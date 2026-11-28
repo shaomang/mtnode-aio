@@ -22,6 +22,15 @@ Right after a brand-new release, Windows SmartScreen may show a blue warning. To
 2. Click **Run anyway** at the bottom.
 3. Windows remembers your choice for that version from then on.
 
+## Installer error `Error writing temporary file. Make sure your temp folder is valid.`
+
+On rare Windows setups, the installer may fail before startup if `TEMP` / `TMP` points to a missing drive, lacks write permissions, exceeds path length limits, or is blocked by security software. Try one of these:
+
+1. **Right-click the installer `.exe` → Run as administrator** so Windows allows fallback to the system temp folder.
+2. **Verify `TEMP` and `TMP` environment variables**: press `Win + R`, run `sysdm.cpl` → **Advanced → Environment Variables**, and confirm both `TEMP` and `TMP` point to an existing local folder (e.g. `C:\Users\<username>\AppData\Local\Temp`) with no quotes, full write permissions, and free space on drive `C:`.
+3. **Check security software**: temporarily allow the installer if Windows Defender **Controlled Folder Access** or third-party antivirus blocks creating `.tmp` files.
+4. **Install via Microsoft Store**: search for **MTNode** in the Microsoft Store to install without temporary extractor files.
+
 ## Freeing disk space
 
 Two built-in cleanup tools clear temporary files without touching your work:

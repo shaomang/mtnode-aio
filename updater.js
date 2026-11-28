@@ -69,6 +69,7 @@ const { app, ipcMain } = require("electron");
 const path = require("path");
 const fs = require("fs");
 const fsp = fs.promises;
+const os = require("os");
 /* 旁路预装要真的跑一次安装器（NSIS），注册表 / 快捷方式 / PowerShell 探测也都走子进程：
    只认 spawn，不经 shell（见下方「旁路预装」一节的守卫口径） */
 const { spawn } = require("child_process");
@@ -1676,6 +1677,95 @@ function killStageChild(child) {
  *     （installSection.nsh:105-109），等于第二实例 + 交换时撞占用（§8.6 #6）。
  * windowsHide + detached + stdio ignore：不弹窗、不占我们的输出管道，主应用照常可用。
  */
+/**
+ * NSIS exehead（WinMain）启动时会按 GetTempPathW 顺序读 TMP → TEMP → USERPROFILE → WINDIR，
+ * 对候选目录做单层 CreateDirectoryW + GetTempFileNameW（路径不得超 MAX_PATH-14=246 字符、
+ * 不可带引号、须可创建并删除 .tmp 文件）；若同时失败且因 asInvoker 无权写 C:\Windows\Temp，
+ * 会直接弹 `Error writing temporary file. Make sure your temp folder is valid.`。
+ * 在应用内拉起安装包（旁路预装 / 就地安装）前先校验 TMP 与 TEMP，异常时就地修复到可写目录。
+ */
+const NSIS_MAX_TEMP_DIR_LEN = 240;
+
+function normalizeTempCandidate(raw) {
+  let s = String(raw == null ? "" : raw).trim();
+  if (!s) return "";
+  if (s.includes('"') || /[\r\n<>|?*]/.test(s)) return "";
+  if (s.length > 3) s = s.replace(/[\\/]+$/, "");
+  if (!s || s.length > NSIS_MAX_TEMP_DIR_LEN) return "";
+  if (process.platform === "win32") {
+    if (!/^(?:[A-Za-z]:\\|\\\\[^\\]+\\[^\\]+)/.test(s)) return "";
+  } else if (!path.isAbsolute(s)) {
+    return "";
+  }
+  return s;
+}
+
+function tryPrepareWritableTempDir(raw) {
+  const dir = normalizeTempCandidate(raw);
+  if (!dir) return "";
+  try {
+    fs.mkdirSync(dir, { recursive: true });
+    const st = fs.statSync(dir);
+    if (!st.isDirectory()) return "";
+    const probe = path.join(
+      dir,
+      ".mtnode-tmp-" + process.pid + "-" + Math.random().toString(36).slice(2, 8) + ".tmp",
+    );
+    fs.writeFileSync(probe, "");
+    try {
+      fs.unlinkSync(probe);
+    } catch (_) {}
+    return dir;
+  } catch (_) {
+    return "";
+  }
+}
+
+/**
+ * 校验并修复拉起 NSIS 安装器时使用的 TMP / TEMP 环境变量。
+ * 两者均合法且可写时原样保留；任一无效（缺盘符/不存在且父目录缺失/超 240 字符/含引号/无写权限）
+ * 则回落到首个确认可写的候选目录（另一方 → os.tmpdir → %LOCALAPPDATA%\Temp → 数据目录\tmp）。
+ */
+function ensureValidTempEnv(baseEnv, opts) {
+  const src = Object.assign({}, baseEnv || process.env || {});
+  const o = opts || {};
+  const tmpOk = tryPrepareWritableTempDir(src.TMP);
+  const tempOk = tryPrepareWritableTempDir(src.TEMP);
+  if (tmpOk && tempOk) {
+    return { changed: false, tempDir: tmpOk, env: src };
+  }
+  const candidates = [];
+  if (tmpOk) candidates.push(tmpOk);
+  if (tempOk) candidates.push(tempOk);
+  if (Array.isArray(o.candidates)) {
+    for (const c of o.candidates) candidates.push(c);
+  } else {
+    try {
+      candidates.push(os.tmpdir());
+    } catch (_) {}
+    const localBase =
+      src.LOCALAPPDATA ||
+      (os.homedir ? path.join(os.homedir(), "AppData", "Local") : "");
+    if (localBase) candidates.push(path.join(localBase, "Temp"));
+    const dataDir = updateDataDir();
+    if (dataDir) candidates.push(path.join(dataDir, "tmp"));
+  }
+  let chosen = "";
+  for (const c of candidates) {
+    const okDir = tryPrepareWritableTempDir(c);
+    if (okDir) {
+      chosen = okDir;
+      break;
+    }
+  }
+  if (!chosen) {
+    return { changed: false, tempDir: "", env: src };
+  }
+  src.TEMP = chosen;
+  src.TMP = chosen;
+  return { changed: true, tempDir: chosen, env: src };
+}
+
 function spawnStageInstaller(installerPath, stageDir) {
   return new Promise((resolve) => {
     let child = null;
@@ -1691,9 +1781,11 @@ function spawnStageInstaller(installerPath, stageDir) {
       resolve(r);
     };
     const args = ["/S", "--updated", "/D=" + stageDir];
+    const tempPrep = ensureValidTempEnv(process.env);
     try {
       child = spawn(installerPath, args, {
         cwd: path.dirname(installerPath),
+        env: tempPrep.env,
         windowsHide: true,
         windowsVerbatimArguments: true,
         detached: true,
@@ -2554,6 +2646,11 @@ function quitAndInstall(opts) {
   }
   try {
     bindInstallDirectory();
+    const tempPrep = ensureValidTempEnv(process.env);
+    if (tempPrep.changed && tempPrep.tempDir) {
+      process.env.TEMP = tempPrep.tempDir;
+      process.env.TMP = tempPrep.tempDir;
+    }
     /* 安装阶段**默认静默**（isSilent=true → NSIS 带 /S）：装的时候一个窗口都不出现，
        装完 --force-run 自动重开新版本。MTNODE_UPDATE_SILENT_INSTALL=0 才退回可见向导（排障用）。
        第二参 isForceRunAfter 恒 true：静默装完必须自己把新版本拉起来（否则用户以为应用没了）。 */
@@ -2887,6 +2984,7 @@ module.exports = {
   STAGE_ENV,
   STAGE_TIMEOUT_MS,
   STAGE_MIN_FREE_BYTES,
+  ensureValidTempEnv,
   /* 重置运行态：仅供冒烟测试在同一进程里跑多场景（生产不调用） */
   __testResetState,
 };
