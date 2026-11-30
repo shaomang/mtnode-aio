@@ -3405,6 +3405,7 @@ function agentSessions() {
   for (const s of S.agentSessions)
     if (s) {
       s.noPlanFlow = !!s.noPlanFlow;
+      s.imAgent = !!s.imAgent;
       /* 画布助手会话标记（本轮需求）：老存档没有这一位 → false = 普通会话 */
       s.assist = !!s.assist;
       s.assistEnded = !!s.assistEnded;
@@ -4721,6 +4722,8 @@ function agentSessionMetaForDisk(s) {
     canvasFree: !!s.canvasFree,
     /* 「不走普通会话计划这条线」：长任务新建窗的引导建图会话由 app-longtask-guide.js 置位 */
     noPlanFlow: !!s.noPlanFlow,
+    /* IM 远控固定会话标记：重启后继续识别，用于豁免计划块与精简工具集 */
+    imAgent: !!s.imAgent,
     /* 画布助手会话标记（本轮需求）：驱动它的正文是助手栏那一份，左栏挂「助手」徽标、
        画布归属显示「全局」、且不进任何「绑定会话」候选。 */
     assist: !!s.assist,
@@ -17689,12 +17692,12 @@ function agentSteerOpenRound(st) {
 }
 
 /* 插话：把这句话塞进正在跑的那一轮。返回 true = 本轮已收到（该清空输入框）。 */
-async function agentSteerNow(st, text) {
+async function agentSteerNow(st, text, opts) {
   const body = String(text || "").trim();
   if (!st || !body) return false;
   /* 这一轮已经跑完 / 桥没有插话能力 → 没有「本轮」可插，按普通一轮发出去（空闲即直接跑） */
   if (!agentSteerCapable() || !sessionIsRunning(st)) {
-    await agentSessionSend(body, { sessionId: st.id });
+    await agentSessionSend(body, Object.assign({ sessionId: st.id }, opts || {}));
     return true;
   }
   /* 已经知道这台引擎没有这枚方法（置灰态）：不再白跑一趟 IPC，直接排队并说明一次。
@@ -19237,8 +19240,16 @@ async function agentSessionSend(text, opts) {
      同一份，判据只在这里算一次 —— 接续轮（「继续」「改一下」）不该因为这一轮没复述关键词
      就丢掉画布 / 浏览器 / 音视频工具。 */
   const turnUserHistory = agentSessionUserHistory(st, null);
+  const imSlimTurn = !!(st.imAgent || opts.imSlim);
+  const imCanvasHit = (() => {
+    if (!imSlimTurn) return true;
+    const re = /画布|节点|连线|端口|端子|工作流|流程图|canvas|\bnodes?\b|workflow|@[^\s@]/i;
+    if (re.test(t)) return true;
+    return turnUserHistory.slice(-2).some((h) => re.test(String(h || "")));
+  })();
   const turnCanvasFree =
     !!st.canvasFree ||
+    (imSlimTurn && !imCanvasHit) ||
     (!devContractMsg &&
       !st.noCanvasRead &&
       !agentCanvasTurnRelated(t, turnUserHistory));
@@ -19763,6 +19774,10 @@ async function agentSessionSend(text, opts) {
      重发只会污染上下文）、开发 / 细化任务书会话（任务书自己那一段【拷问模式】才是它的契约）。 */
   if (grillTurn) systemPrompt += PS("session.grill_contract", GRILL_CONTRACT);
   if (hotfixTurn) systemPrompt += PS("session.hotfix_contract", HOTFIX_CONTRACT);
+  /* IM 精简工具档：把 IM 人设与近期播报放进 systemPrompt，不再塞进用户消息正文
+     （既避免 st.messages 滚雪球，也不触发画布/文件分节假阳性）。 */
+  const imSys = String(opts.imSystemPrompt || "").trim();
+  if (imSys && !pureMode) systemPrompt = imSys + (systemPrompt ? "\n\n" + systemPrompt : "");
   /* AI 活动登记：这一轮到此**真开跑了**（上面每道闸都放行了、消息已进消息流）——
      登记表从这一刻起看得见它，收轮在下面的 finally 里一次定稿。自动修复会话走同一条
      登记（source 由 aiSessIsRepair 标 repair，标题「自动修复 · <插件名>」就是会话
@@ -19824,6 +19839,9 @@ async function agentSessionSend(text, opts) {
          edit / app 三件套整个不注册，约 26.0K 字符/步）。人设同步换成无画布版（见上方
          canvasPersona === "none" 分支），两侧判据同源于 turnCanvasFree（判据只算一次）。 */
       noCanvas: turnCanvasFree,
+      /* IM 精简工具档：摘掉手机无法交互的重型桌面工具（ask_user_question / todo / goal / subagent / jobs），
+         保持 runtime 稳定不抖动冷起，显著压缩每步固定 token 开销。 */
+      imSlim: imSlimTurn,
       /* 真机调试（mtnode_gui）：这条会话「属于某个应用」（st.appId）就带上这一位 →
          网关注入 MTNODE_APP_DEBUG，运行时才注册 GUI 工具，会话能在应用自己的窗口里
          点一遍 / 读文字 / 截图自验。它的用法说明在上面那段人设里，所以只有「真机调试

@@ -560,6 +560,8 @@ contextBridge.exposeInMainWorld('api', {
     return () => ipcRenderer.removeListener('im:incoming', handler);
   },
   imAnswer: (payload) => ipcRenderer.invoke('im:answer', payload || {}),
+  /* 长任务进度回执（只在慢任务 / 派发桌面会话超时阈值后触发，轻聊不发） */
+  imProgress: (payload) => ipcRenderer.invoke('im:progress', payload || {}),
   /* 一站式获取凭据（面板那颗「一键获取」）：起一轮引导 / 采纳会话末条里的值 / 真校验 / 撤销。
      值只往主进程递一次，主进程只回脱敏结论（appIdMasked、hasSecret），明文不出主进程。 */
   imGuideState: () => ipcRenderer.invoke('im:guideState'),

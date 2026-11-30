@@ -203,7 +203,7 @@ function planDefaultProvider() {
    塞给引导会话，模型于是交一份普通会话计划 + Todo 清单；用户看到的就是
    「从长任务创建入口建出来的不是状态机图，而是一份会话计划与任务」。 */
 function planFlowExemptSession(st) {
-  return !!(st && (st.noPlanFlow || st.ltGuide || st.ltBound));
+  return !!(st && (st.noPlanFlow || st.imAgent || st.ltGuide || st.ltBound));
 }
 /* ---------- 「快速热修」轮：不走「复杂任务 → 交计划块 → 弹窗确认」 ----------
  * 用户实报（本次热修）：会话开着「快速热修」，仍然经常弹「计划确认」窗。

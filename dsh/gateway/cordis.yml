@@ -268,6 +268,186 @@
         model: deepseek-v4-pro
         maxTokens: 256000
         retainTokens: 32768
+      - provider: mtnode_p1
+        model: deepseek-v4.1-flash
+        maxTokens: 32768
+        retainTokens: 32768
+      - provider: mtnode_p1
+        model: cat-jam-free
+        maxTokens: 32768
+        retainTokens: 32768
+      - provider: mtnode_p1
+        model: deepseek-v4-pro
+        maxTokens: 32768
+        retainTokens: 32768
+      - provider: mtnode_p1
+        model: glm-5.2
+        maxTokens: 32768
+        retainTokens: 32768
+      - provider: mtnode_p1
+        model: glm-5.3
+        maxTokens: 32768
+        retainTokens: 32768
+      - provider: mtnode_p1
+        model: glm-5.3-flash
+        maxTokens: 32768
+        retainTokens: 32768
+      - provider: mtnode_p1
+        model: hy3
+        maxTokens: 32768
+        retainTokens: 32768
+      - provider: mtnode_p1
+        model: hy4-preview
+        maxTokens: 32768
+        retainTokens: 32768
+      - provider: mtnode_p1
+        model: kimi-k2.7-code
+        maxTokens: 32768
+        retainTokens: 32768
+      - provider: mtnode_p1
+        model: kimi-k3
+        maxTokens: 32768
+        retainTokens: 32768
+      - provider: mtnode_p1
+        model: longcat-2.0
+        maxTokens: 32768
+        retainTokens: 32768
+      - provider: mtnode_p1
+        model: longcat-2.5-preview-free
+        maxTokens: 32768
+        retainTokens: 32768
+      - provider: mtnode_p1
+        model: mimo-v2.5
+        maxTokens: 32768
+        retainTokens: 32768
+      - provider: mtnode_p1
+        model: mimo-v2.5-pro
+        maxTokens: 32768
+        retainTokens: 32768
+      - provider: mtnode_p1
+        model: mimo-v2.6-flash
+        maxTokens: 32768
+        retainTokens: 32768
+      - provider: mtnode_p1
+        model: mimo-v2.6-pro
+        maxTokens: 32768
+        retainTokens: 32768
+      - provider: mtnode_p1
+        model: space-bunny
+        maxTokens: 32768
+        retainTokens: 32768
+      - provider: mtnode_p1
+        model: step-5-preview-free
+        maxTokens: 32768
+        retainTokens: 32768
+      - provider: mtnode_p1
+        model: grok-4.7
+        maxTokens: 32768
+        retainTokens: 32768
+      - provider: mtnode_p1
+        model: muse-spark-1.2-contributor
+        maxTokens: 32768
+        retainTokens: 32768
+      - provider: mtnode_p1
+        model: muse-spark-1.3-contributor
+        maxTokens: 32768
+        retainTokens: 32768
+      - provider: mtnode_p1
+        model: gpt-5.6-luna
+        maxTokens: 32768
+        retainTokens: 32768
+      - provider: mtnode_p1
+        model: gpt-6-luna
+        maxTokens: 32768
+        retainTokens: 32768
+      - provider: mtnode_p1
+        model: claude-haiku-5-5
+        maxTokens: 32768
+        retainTokens: 32768
+      - provider: mtnode_p1
+        model: minimax-m3
+        maxTokens: 32768
+        retainTokens: 32768
+      - provider: mtnode_p1
+        model: minimax-m3.1-flash
+        maxTokens: 32768
+        retainTokens: 32768
+      - provider: mtnode_p1
+        model: step-5-preview
+        maxTokens: 32768
+        retainTokens: 32768
+      - provider: mtnode_p1
+        model: beam-free
+        maxTokens: 32768
+        retainTokens: 32768
+      - provider: mtnode_p1
+        model: qwen3.8-max
+        maxTokens: 32768
+        retainTokens: 32768
+      - provider: mtnode_p1
+        model: qwen3.8-flash
+        maxTokens: 32768
+        retainTokens: 32768
+      - provider: mtnode_p1
+        model: qwen3.7-plus
+        maxTokens: 32768
+        retainTokens: 32768
+      - provider: mtnode_p1
+        model: kimi-k3.1-pro
+        maxTokens: 32768
+        retainTokens: 32768
+      - provider: mtnode_p1
+        model: iceman-contributor-free
+        maxTokens: 32768
+        retainTokens: 32768
+      - provider: mtnode_p1
+        model: gemini-4-argon
+        maxTokens: 32768
+        retainTokens: 32768
+      - provider: mtnode_p1
+        model: hy4
+        maxTokens: 32768
+        retainTokens: 32768
+      - provider: mtnode_p1
+        model: longcat-2.5-free
+        maxTokens: 32768
+        retainTokens: 32768
+      - provider: mtnode_p4
+        model: aoi
+        maxTokens: 32768
+        retainTokens: 32768
+      - provider: mtnode_p4
+        model: Deepseek
+        maxTokens: 32768
+        retainTokens: 32768
+      - provider: mtnode_p4
+        model: gpt-sovits
+        maxTokens: 32768
+        retainTokens: 32768
+      - provider: mtnode_p4
+        model: "123"
+        maxTokens: 32768
+        retainTokens: 32768
+      - provider: mtnode_p5
+        model: claude-opus-5-5-thinking
+        maxTokens: 32768
+        retainTokens: 32768
+      - provider: mtnode_p5
+        model: claude-opus-5-5
+        maxTokens: 32768
+        retainTokens: 32768
+      - provider: mtnode_p5
+        model: gpt-6-luna
+        maxTokens: 32768
+        retainTokens: 32768
+      - provider: mtnode_p7
+        model: deepseek-v4-flash
+        maxTokens: 32768
+        retainTokens: 32768
+      - provider: mtnode_p7
+        model: gpt-image-2.5-all
+        maxTokens: 32768
+        retainTokens: 32768
 
       - provider: mtnode_p1
         model: deepseek-v4-flash
@@ -722,9 +902,9 @@
 # ── user plugins (managed from MTNode settings) ──
 
 
-- id: user-mcp-mx2xegd9
+- id: user-mcp-mx39j1t8
   name: '@deepseek-ai/dsh-mcp-client'
   config:
     serverName: 'mtnode-self'
     transport: 'streamable-http'
-    url: 'http://127.0.0.1:50184/mcp?token=1060b45af71efff13ff3e3dec631772f456977387ba2232e&surface=full'
+    url: 'http://127.0.0.1:51764/mcp?token=d30feadc71f4663b8d1793db7b5635682c8fc3c2327e7754&surface=full'

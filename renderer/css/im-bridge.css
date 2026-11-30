@@ -129,11 +129,11 @@
      .im-once  > .im-actions > button[data-im-act="qq-one" / "wx-one"]（本通道那颗按钮，QQ 引导中置灰 + 一颗「取消」）
                > .im-hint（一行说明；失败时是行内红字 + 会话尾号）
    某个通道完全打通了（QQ：凭据 + 网关连上过 + openid；微信：token + 长轮询通过 + ilink id），
-   整块就不渲染 —— 状态改由下方「手动设置（高级）」里对应通道那一行的一颗点表示（.im-live，
-   实心绿 = 接通 / 空心圈 = 未接通），不再写「QQ 已接通 1020…11」这种句子。
-
-   兜底入口收在 .im-adv（原生 <details>，默认收起）：手填 AppID / Secret / openid / ilink id、
-   前缀、白名单、保存、测试播报、重连、重新扫码。
+   整块就不渲染 —— 状态改由下面通道行里紧挨通道名的那颗点表示（.im-live：绿 = 接通 /
+   灰 = 未启用或还没连上 / 红 = 通道报错），不再写「QQ 已接通 1020…11」这种句子。
+   兜底入口不再有独立折叠区：手填 AppID / Secret / openid / ilink id、白名单、保存、重新扫码，
+   都收在各自通道那一行右侧「配置」按钮展开的 .im-ch-cfg 里（撤掉了「手动设置（高级）」下拉，
+   白名单跟着通道走，也不再给「指令前缀」这个旋钮）。
 
    配色纪律：面板底改成主题变量（--bg2，见上面 .im-panel）之后，这块**一律用主题变量**
    （--ink / --muted / --cyan2 / --line），跟着皮肤一起变 —— 深色皮肤下仍是原来的灰与青，
@@ -156,20 +156,20 @@
   border-top: 1px dashed var(--line, #2b323c);
 }
 
-/* 通道状态点（QQ / 微信那一行）：实心绿 = 已接通，空心圈（--muted 描边）= 未接通。
-   7px 纯 CSS 圆点，不用字符（字符点会跟着字号变、还要跟基线对齐）。
-   颜色只有这两档，别再加黄 / 红：通道报错的原文仍然写在下面那行 .im-hint 里，
-   一颗点说不出「为什么」，也就不该假装能说。 */
+/* 通道状态点（QQ / 微信那一行，**紧挨在通道名右边**）：7px 纯 CSS 圆点，不用字符
+   （字符点会跟着字号变、还要跟基线对齐）。三档（用户口径）：
+     绿 .on  = 完全接通（凭据齐 + 通道通过 + 有收件人）
+     灰（无修饰）= 未启用，或启用了但还没连上 / 还等第一条消息
+     红 .err = 通道报错（腾讯那边回错，或采纳后那次握手判了凭据不可用）
+   三档都填实心：灰是 --muted、绿是 --green、红是 --red，形状一样颜色不同 —— 报错另有
+   下面那行 .im-hint 写原文，一颗点只回答「通没通 / 坏没坏」。 */
 .im-live {
   display: inline-block;
   width: 7px;
   height: 7px;
   border-radius: 50%;
   flex: none;
-  /* 未接通 = 空心圈（--muted 描边），接通 = 实心绿点：形状本身就能区分，
-     不只靠颜色（红绿色盲也读得出「填没填」）。 */
-  background: transparent;
-  box-shadow: inset 0 0 0 1.5px var(--muted, #8b93a1);
+  background: var(--muted, #8b93a1);
 }
 
 /* 绿点用 --green：四套主题各自定义（实测暗色 rgb(182,217,74) / 亮色 rgb(14,91,51)），
@@ -178,6 +178,82 @@
 .im-live.on {
   background: var(--green, #5fd68a);
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--green, #5fd68a) 22%, transparent);
+}
+
+/* 红点同理走 --red（主题里已有，浅色皮肤下是深红）；只在「通道报错」时出现 */
+.im-live.err {
+  background: var(--red, #ff6b6b);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--red, #ff6b6b) 20%, transparent);
+}
+
+/* ── 通道行（QQ / 微信各一行，不再是折叠区）────────────────────────────────
+   一行 = 通道名 + 状态点（紧挨名字）+ 启用开关 + 右侧「配置」按钮；
+   「配置」点开才在下方展开本通道自己的字段（.im-ch-cfg），默认 hidden。 */
+.im-ch {
+  margin-top: 8px;
+}
+
+.im-ch + .im-ch {
+  padding-top: 8px;
+  border-top: 1px dashed var(--line, #2b323c);
+}
+
+.im-ch-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.im-ch-head > b {
+  flex: none;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink, #e6e6e6);
+}
+
+/* 开关与「配置」都靠右，通道名 + 点留在左边：点跟名字是一件事，别被推到行的另一端 */
+.im-ch-head > .im-switch {
+  margin-left: auto;
+}
+
+.im-cfg-btn {
+  flex: none;
+  padding: 2px 9px;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--muted, #8b93a1);
+  background: transparent;
+  border: 1px solid var(--line, #2b323c);
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.im-cfg-btn:hover,
+.im-cfg-btn[aria-expanded="true"] {
+  color: var(--cyan2, #38d6ff);
+  border-color: color-mix(in srgb, var(--cyan2, #38d6ff) 45%, transparent);
+}
+
+.im-cfg-btn:focus-visible {
+  outline: 2px solid var(--cyan2, #38d6ff);
+  outline-offset: 1px;
+}
+
+/* 展开的配置区：给一点内缩与左边一条细线，读起来是「这一行下面的东西」 */
+.im-ch-cfg {
+  margin: 6px 0 2px 0;
+  padding-left: 8px;
+  border-left: 2px solid color-mix(in srgb, var(--ink, #e6e6e6) 12%, transparent);
+}
+
+.im-ch-cfg[hidden] {
+  display: none;
+}
+
+/* 配置区里那行「保存设置」：一颗就够，别让它撑满整行 */
+.im-ch-cfg .im-actions {
+  margin-top: 6px;
 }
 
 /* 「启用」开关：原生 checkbox 藏起来，画成一条 28×16 的滑轨 + 12px 圆钮。
@@ -257,38 +333,8 @@
   background: color-mix(in srgb, var(--cyan2, #38d6ff) 22%, transparent);
 }
 
-/* 兜底入口（AppID / Secret / 剪贴板 / 重扫 / 白名单 / 保存）全收在这个原生 <details> 里，
-   默认收起 —— 主路径是一颗按钮，展开它的是「模型拿不到、页面改版、凭据本来就有」这几种情况。 */
-.im-adv {
-  margin-top: 10px;
-}
-
-.im-adv > summary {
-  padding: 4px 0;
-  color: var(--muted, #8b93a1);
-  font-size: 11.5px;
-  line-height: 1.5;
-  cursor: pointer;
-  list-style: none; /* 收起自带的黑色三角，自己画一个同色 ▸ / ▾（两套皮肤下才一致） */
-}
-
-.im-adv > summary::-webkit-details-marker {
-  display: none;
-}
-
-.im-adv > summary::before {
-  content: "▸";
-  display: inline-block;
-  width: 12px;
-}
-
-.im-adv[open] > summary::before {
-  content: "▾";
-}
-
-.im-adv > summary:hover {
-  color: var(--cyan2, #38d6ff);
-}
+/* 兜底入口不再收在 <details> 里（用户口径：撤掉「手动设置（高级）」下拉）——
+   每个通道自己的「配置」按钮展开 .im-ch-cfg，样式见上面那一块。 */
 
 /* ── IM 会话（#imAgent；DOM 见 renderer/app-im-bridge.js 的 agentHtml / renderAgent）──────
    这块管的是「手机发来的话由哪条固定会话派活」：只读状态行 + 模型下拉 + 自动压缩勾选 +

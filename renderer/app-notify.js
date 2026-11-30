@@ -110,10 +110,26 @@
     return t.length > n ? t.slice(0, n) + "…" : t;
   }
 
+  /* 播报正文（用户口径：IM 播报要写**完整正文**，不是半句话 —— 截断是「半句话」的根因）。
+     剥掉代码块（``` / ~~~ / 未闭合）与工具行（🔧，与 app-db.js 的 stripToolLines 同一判据），
+     行内空白压成一个空格，**换行原样保留**；空行不留（IM 上每行都是有用的信息）。 */
+  function fullBody(rawText) {
+    return String(rawText || "")
+      .replace(/```[\s\S]*?(?:```|$)/g, " ")
+      .replace(/~~~[\s\S]*?(?:~~~|$)/g, " ")
+      .split(/\r?\n/)
+      .filter((l) => !/^\s*🔧/.test(l))
+      .map((l) => l.replace(/[ \t\u00a0]+/g, " ").trim())
+      .filter(Boolean)
+      .join("\n");
+  }
+
   /* 会话最后一段回复：优先用**本轮真实播报的那句话**（msg._tts，见 renderer/app-tts.js
      的 onTurnEnd 回调），没有播报才回落到首句 —— 任务栏通知与语音播报必须是同一句话
      （用户口径：通知内容应与播报内容一致）。同时把 spoken（已就绪的播报稿）与 raw
-     （正文原文）带出去：flush 用 raw 去等那一句、用 spoken 判断还需不需要等。 */
+     （正文原文）带出去：flush 用 raw 去等那一句、用 spoken 判断还需不需要等。
+     full = 完整正文（剥代码块与工具噪声、保留换行）：IM 播报用它，语音与任务栏仍用
+     body 那句短摘要（口径不变）。 */
   function sessionSpeech(st) {
     try {
       const msgs = (st && st.messages) || [];
@@ -121,10 +137,11 @@
         const m = msgs[i];
         if (!m || m.role !== "assistant") continue;
         const rawText = String(m.content || "");
+        const full = fullBody(rawText);
         const spoken = String(m._tts || "")
           .replace(/\s+/g, " ")
           .trim();
-        if (spoken) return { body: clip(spoken, 90), spoken, raw: rawText };
+        if (spoken) return { body: clip(spoken, 90), spoken, raw: rawText, full };
         const raw = rawText
           .replace(/```[\s\S]*?```/g, " ")
           .replace(/[#*`>_~|-]/g, " ")
@@ -132,10 +149,10 @@
           .trim();
         if (!raw) continue;
         const first = raw.split(/[。！？!?\n]/)[0] || raw;
-        return { body: clip(first, 60), spoken: "", raw: rawText };
+        return { body: clip(first, 60), spoken: "", raw: rawText, full };
       }
     } catch (_) {}
-    return { body: "", spoken: "", raw: "" };
+    return { body: "", spoken: "", raw: "", full: "" };
   }
 
   /* 播报里要写的「项目文件夹」（用户口径：播报必须带项目文件夹 / 会话标题 / 简报内容）。
@@ -190,8 +207,12 @@
         title: clip(st.title || rec.title || I18n.t("会话"), 48),
         folder: folderOfSession(st),
         body: sp.body || I18n.t("这一轮已经跑完了"),
+        full: sp.full || "",
         spoken: sp.spoken,
         raw: sp.raw,
+        /* 这条播报属于哪条会话：手机「继续」要派给谁，只认这个 id（im-bridge 的 out 审计行
+           也记它）—— 没有它，手机上根本无从知道该把下一轮交给哪条会话。 */
+        sessionId: String(st.id || ""),
         jump: { type: "session", id: String(st.id) },
       };
     }
@@ -216,9 +237,12 @@
         title,
         folder: folderOfSession(st),
         body: sp.body || I18n.t("这一轮已经跑完了"),
+        full: sp.full || "",
         spoken: sp.spoken,
         raw: sp.raw,
-        jump: { type: "session", id: String(rec.id || "") },
+        /* 会话 id 取解析出来的那条（rec.id 只是队列快照里的 id，拿不到 st 时才回落） */
+        sessionId: String((st && st.id) || rec.id || ""),
+        jump: { type: "session", id: String((st && st.id) || rec.id || "") },
       };
     }
     if (type === "media") {
@@ -420,6 +444,16 @@
     } catch (_) {}
   }
 
+  /* IM 远控会话（手机那条通道自己的会话）的 id：内核在 ensure 时写进 S._imAgentSid，
+     面板刷新 status 时也会补写一份（见 app-im-bridge.js 的 refresh）。 */
+  function imSelfSid() {
+    try {
+      return String((typeof S !== "undefined" && S && S._imAgentSid) || "").trim();
+    } catch (_) {
+      return "";
+    }
+  }
+
   /* ── 对外入口 ─────────────────────────────────────────────────────────── */
   /* 完成批处理：dshRunQueueDoneCheck 每判定出一批就调一次；500ms 内的后续批次并进同一条。 */
   function notifyTaskDone(recs) {
@@ -429,15 +463,32 @@
     try {
       if (Array.isArray(recs) && recs.length && window.MTNodeIm && typeof window.MTNodeIm.push === "function") {
         const items = [];
+        /* IM 远控会话**自己**跑完不播报：它这一轮的答复已经由 app-im-agent 的 runSelf
+           直接回推给手机（sendAnswer），再走一遍「任务完成」播报，手机上就是同一次答复
+           收到两条 —— 用户口径：这条会话完成时不要播报。按会话 id 摘，不按标题猜；
+           一批里混着别的会话时只摘它这一项，剩下的照常播。 */
+        const selfSid = imSelfSid();
+        const now = Date.now();
         for (const r of recs) {
           const n = recOf(r);
-          if (n) items.push(n);
+          if (!n) continue;
+          if (selfSid && String(n.sessionId || "") === selfSid) continue;
+          /* 手机路由派给某桌面会话且正在直等该轮结果回推时，跳过重复的任务完成播报 */
+          const sess = r && r.sess;
+          if (sess && (sess._imDispatchSilent || (sess._imAnsweredAt && now - sess._imAnsweredAt < 4000))) continue;
+          items.push(n);
         }
         if (items.length === 1) {
           window.MTNodeIm.push({
             title: items[0].title,
             folder: items[0].folder,
             brief: items[0].body || items[0].spoken || "",
+            /* 单条播报写**完整正文**（本次需求）：brief 那句短摘要仍留给语音 / 任务栏，
+               手机上的 IM 播报用 full，不再被截成半句话。 */
+            full: items[0].full || items[0].body || items[0].spoken || "",
+            /* 会话 id 一起推给主进程：审计行落盘后，手机消息的默认路由才查得到
+               「最近一条播报是哪条会话」，不用在渲染层再记一份。 */
+            sessionId: items[0].sessionId || "",
           });
         } else if (items.length > 1) {
           /* 一批同时收尾（并行节点 / 批处理）合成一条，别把手机刷成 N 条。

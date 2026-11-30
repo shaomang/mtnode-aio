@@ -47,9 +47,15 @@ const WX_SESSION_EXPIRED = 100014; /* errcode：会话失效，要重新扫码 *
 
 const AUDIT_MAX = 200;
 const MAX_BODY = 600; /* 播报正文的软上限（审计行只留前 300 字） */
-const MAX_SEND = 1000; /* 单条真发出去的消息上限：超了切成多条发完，不再截断（见 chunkBody） */
-/* 微信 iLink 的单条文本比 QQ 更紧（中文按字节算），切得更碎一点更稳 */
-const SEND_LIMIT = { qq: MAX_SEND, wechat: 700 };
+/* 单条真发出去的消息上限一律**按 UTF-8 字节**算（中文 3 字节/字、emoji 4 字节）：
+   平台的限制是字节，按字符预算会悄悄超；1800 字节 ≈ 600 汉字，保守一截最稳。
+   超了切成多条发完，不再截断（见 chunkBody）。
+   微信 iLink 实测（2026-11-30 18:54，scripts/probe-wechat-ilink-limit.mjs）：
+   400 / 800 / 1600 / 3000 字节四条均 HTTP 200，手机端也完整显示到末尾标记，
+   故 iLink 单条真实上限 **≥ 3000 字节**（未测到边界），1800 仍留有余量。
+   证据：docs/wechat-ilink-limit.md / docs/wechat-ilink-limit-probe.json */
+const MAX_SEND = 1800;
+const SEND_LIMIT = { qq: MAX_SEND, wechat: MAX_SEND };
 const GW_CACHE_MS = 10 * 60 * 1000; /* QQ 网关地址缓存：切换启用 / 重连不再每趟都打 /gateway（会被限流） */
 const SEEN_TTL_MS = 10 * 60 * 1000;
 const BACKOFF = [250, 1000, 3000, 5000, 10000, 30000];
@@ -86,20 +92,43 @@ function normBody(text) {
   return clipBody(text, Number.MAX_SAFE_INTEGER);
 }
 
-/** 把长文切成多条消息（优先按空行 → 换行 → 句号切，绝不从句子中间砍）。
-    以前的实现是「超过 600 字直接截断 + …」，手机上看到的是半句话；
-    现在改成切条发完（用户口径：消息不许被截断）。 */
+/** UTF-8 字节数：平台按字节限长，中文一个字 3 字节。 */
+function byteLen(s) {
+  return Buffer.byteLength(String(s || ""), "utf8");
+}
+
+/** 取前 maxBytes 个字节对应的字符串前缀（for…of 按码点走，不把多字节字符劈开）。 */
+function bytePrefix(s, maxBytes) {
+  const lim = Math.max(0, Number(maxBytes) || 0);
+  if (!lim) return "";
+  if (byteLen(s) <= lim) return s;
+  let bytes = 0;
+  let i = 0;
+  for (const ch of s) {
+    const b = Buffer.byteLength(ch, "utf8");
+    if (bytes + b > lim) break;
+    bytes += b;
+    i += ch.length;
+  }
+  return s.slice(0, i);
+}
+
+/** 把长文切成多条消息（max = **字节**预算：优先按空行 → 换行 → 句号切，绝不从句子中间砍，
+     也绝不把一个汉字按字节劈成两半）。
+     以前的实现是「超过 600 字直接截断 + …」，手机上看到的是半句话；
+     现在改成切条发完（用户口径：消息不许被截断）。 */
 function chunkBody(text, max) {
   const lim = Math.max(200, Number(max) || MAX_SEND);
   const s = normBody(text);
   if (!s) return [];
-  if (s.length <= lim) return [s];
+  if (byteLen(s) <= lim) return [s];
   const out = [];
   let rest = s;
-  while (rest.length > lim) {
-    const win = rest.slice(0, lim);
+  while (byteLen(rest) > lim) {
+    const win = bytePrefix(rest, lim); /* 本轮最多能放的字符（字节预算内） */
+    const wl = win.length;
     let cut = Math.max(win.lastIndexOf("\n\n"), win.lastIndexOf("\n"));
-    if (cut < lim * 0.5) {
+    if (cut < wl * 0.5) {
       cut = Math.max(
         win.lastIndexOf("。"),
         win.lastIndexOf("！"),
@@ -108,7 +137,7 @@ function chunkBody(text, max) {
         win.lastIndexOf("；"),
       );
     }
-    if (cut < lim * 0.4) cut = lim - 1;
+    if (cut < 0 || cut < wl * 0.4) cut = wl - 1; /* 找不到句读：按字节窗口硬切，不劈字符 */
     out.push(rest.slice(0, cut + 1).trim());
     rest = rest.slice(cut + 1).replace(/^\s+/, "");
   }
@@ -182,8 +211,12 @@ function createImBridge(opts) {
          与通道开关分开 —— 「不想被播报吵」不等于「关掉这条通道」。 */
       muted: false,
       /* agent.sessionId：渲染层那条固定 IM 会话的 id（手机发来的话由它派活）。
-         由渲染层建会话后经 setConfig 写进来，重启后据此复用同一条，不另建。 */
-      agent: { sessionId: "" },
+         由渲染层建会话后经 setConfig 写进来，重启后据此复用同一条，不另建。
+         agent.route：手机消息派给哪条会话 —— "" = 跟随最近一条播报所属的会话（默认，
+         老配置读出来是空值也走这条）、"self" = IM 会话自己动手、其它值 = 固定那条会话 id。
+         agent.mode：IM 本会话的默认模式 —— "chat" = 轻聊直通（默认，零工具冷启、秒回）、
+         "agent" = 精简工具远控（可直接操作桌面）。老配置缺键默认 "chat"。 */
+      agent: { sessionId: "", route: "", mode: "chat" },
       /* verifiedAt：最近一次「真校验通过」的时间（ISO 串，非秘密）。它不是运行态，
          要和 status 分开存 —— 否则重启后 status 归 off，面板上「已校验」也跟着归零，
          隐藏的按钮下次启动又冒出来。 */
@@ -208,6 +241,13 @@ function createImBridge(opts) {
       cfg.wechat = Object.assign(emptyCfg().wechat, raw.wechat || {});
       cfg.whitelist = Object.assign({ qq: [], wechat: [] }, raw.whitelist || {});
       cfg.agent = Object.assign(emptyCfg().agent, raw.agent || {});
+      /* route 落盘可能被手改成非字符串 / 超长：读出来就地归一，空值留空（= 跟随最近播报） */
+      cfg.agent.route =
+        typeof cfg.agent.route === "string" ? cfg.agent.route.trim().slice(0, 60) : "";
+      cfg.agent.mode =
+        typeof cfg.agent.mode === "string" && cfg.agent.mode.trim().toLowerCase() === "agent"
+          ? "agent"
+          : "chat";
       cfg.muted = !!raw.muted;
       /* 运行态不入盘：每次启动从 off 起，由真正连上改写成 online */
       cfg.qq.status = "off";
@@ -513,7 +553,11 @@ function createImBridge(opts) {
       audit_("bind", "qq", "首次来消息：已自动登记为本人", { ok: true, sender: String(openid) });
       save();
       emitStatus();
-      void sendTo("qq", "MTNode 已接通 QQ：以后任务跑完会播报到这里。", openid).catch(() => {});
+      void sendTo(
+        "qq",
+        "MTNode 已接通 QQ：以后任务跑完会播报到这里。\n直接发消息 = 轻聊（秒回）；需要桌面调用工具请发「/do 你的任务」；发「/help」查看全部指令。",
+        openid,
+      ).catch(() => {});
       return;
     }
     if (!allowed.includes(String(openid))) {
@@ -673,7 +717,11 @@ function createImBridge(opts) {
       audit_("bind", "wechat", "首次来消息：已自动登记为本人", { ok: true, sender: from });
       save();
       emitStatus();
-      void sendTo("wechat", "MTNode 已接通微信：以后任务跑完会播报到这里。", from).catch(() => {});
+      void sendTo(
+        "wechat",
+        "MTNode 已接通微信：以后任务跑完会播报到这里。\n直接发消息 = 轻聊（秒回）；需要桌面调用工具请发「/do 你的任务」；发「/help」查看全部指令。",
+        from,
+      ).catch(() => {});
       return;
     }
     if (!allowed.includes(from)) {
@@ -839,18 +887,33 @@ function createImBridge(opts) {
   }
 
   async function sendTo(channel, text, to) {
-    /* 长文切条发完（不截断）：逐条发、顺序保持，失败即抛出由调用方记审计 */
-    const lim = SEND_LIMIT[channel === "qq" ? "qq" : "wechat"] || MAX_SEND;
+    /* 长文切条发完（不截断）：逐条顺序发；某条失败即停，
+       审计里写清已发条数 / 总条数 / 该条错误，事后能核对到底发出去几条 */
+    const isQq = channel === "qq";
+    const lim = SEND_LIMIT[isQq ? "qq" : "wechat"] || MAX_SEND;
     const parts = chunkBody(text, lim);
+    const target = String((to || (isQq ? cfg.qq.openid : cfg.wechat.userId)) || "");
     let last = null;
+    let sent = 0;
     for (const part of parts) {
-      if (channel === "qq") last = await qqSend(to || cfg.qq.openid, part, "");
-      else last = await wxSend(to || cfg.wechat.userId, part, "");
+      try {
+        last = isQq ? await qqSend(target, part, "") : await wxSend(target, part, "");
+        sent += 1;
+      } catch (e) {
+        const msg = (e && e.message) || String(e);
+        audit_("out", channel, text, {
+          ok: false,
+          target,
+          sent,
+          total: parts.length,
+          failedAt: sent + 1,
+          error: msg,
+        });
+        save();
+        throw e;
+      }
     }
-    audit_("out", channel, text, {
-      ok: true,
-      target: String((channel === "qq" ? to || cfg.qq.openid : to || cfg.wechat.userId) || ""),
-    });
+    audit_("out", channel, text, { ok: true, target, sent, total: parts.length });
     save();
     return last;
   }
@@ -862,29 +925,58 @@ function createImBridge(opts) {
     if (cfg.muted) return { ok: false, skipped: "muted" };
     const title = String((payload && payload.title) || "").trim();
     const body = String((payload && payload.body) || "").trim();
+    /* 这条播报属于哪条会话：只进审计（不进正文、不回给手机）—— 手机消息的默认路由
+       （agent.route 空 = 跟随最近播报）靠 out 审计行上的 sessionId 反查目标会话。 */
+    const sessionId = String((payload && payload.sessionId) || "").trim().slice(0, 60);
     if (!cfg.qq.enabled && !cfg.wechat.enabled) return { ok: false, skipped: "disabled" };
     if (!title && !body) return { ok: false, skipped: "empty" };
     const text = normBody(title ? (body ? title + "\n" + body : title) : body);
     const out = [];
     if (cfg.qq.enabled && cfg.qq.status === "online") {
+      const parts = chunkBody(text, SEND_LIMIT.qq);
+      let sent = 0;
       try {
-        for (const part of chunkBody(text, SEND_LIMIT.qq)) await qqSend(cfg.qq.openid, part, "");
-        audit_("out", "qq", text, { ok: true, kind: "push" });
+        for (const part of parts) {
+          await qqSend(cfg.qq.openid, part, "");
+          sent += 1;
+        }
+        audit_("out", "qq", text, { ok: true, kind: "push", sent, total: parts.length, sessionId });
         out.push({ channel: "qq", ok: true });
       } catch (e) {
         const msg = (e && e.message) || String(e);
-        audit_("out", "qq", text, { ok: false, kind: "push", error: msg });
+        audit_("out", "qq", text, {
+          ok: false,
+          kind: "push",
+          sent,
+          total: parts.length,
+          failedAt: sent + 1,
+          error: msg,
+          sessionId,
+        });
         out.push({ channel: "qq", ok: false, error: msg });
       }
     }
     if (cfg.wechat.enabled && cfg.wechat.status === "online") {
+      const parts = chunkBody(text, SEND_LIMIT.wechat);
+      let sent = 0;
       try {
-        for (const part of chunkBody(text, SEND_LIMIT.wechat)) await wxSend(cfg.wechat.userId, part, "");
-        audit_("out", "wechat", text, { ok: true, kind: "push" });
+        for (const part of parts) {
+          await wxSend(cfg.wechat.userId, part, "");
+          sent += 1;
+        }
+        audit_("out", "wechat", text, { ok: true, kind: "push", sent, total: parts.length, sessionId });
         out.push({ channel: "wechat", ok: true });
       } catch (e) {
         const msg = (e && e.message) || String(e);
-        audit_("out", "wechat", text, { ok: false, kind: "push", error: msg });
+        audit_("out", "wechat", text, {
+          ok: false,
+          kind: "push",
+          sent,
+          total: parts.length,
+          failedAt: sent + 1,
+          error: msg,
+          sessionId,
+        });
         out.push({ channel: "wechat", ok: false, error: msg });
       }
     }
@@ -899,9 +991,14 @@ function createImBridge(opts) {
       prefix: cfg.prefix || "/",
       schema: SCHEMA,
       plaintext: warnPlain || "",
-      /* 播报静音 + 手机指令落到哪条固定会话（渲染层建好后写进来，重启后沿用） */
+      /* 播报静音 + 手机指令落到哪条会话（渲染层建好后写进来，重启后沿用）。
+         route 原样回给面板："" = 跟随最近播报、self = IM 会话自己、其它 = 固定会话 id。 */
       muted: !!cfg.muted,
-      agent: { sessionId: cfg.agent.sessionId || "" },
+      agent: {
+        sessionId: cfg.agent.sessionId || "",
+        route: cfg.agent.route || "",
+        mode: cfg.agent.mode === "agent" ? "agent" : "chat",
+      },
       qq: {
         enabled: !!cfg.qq.enabled,
         appId: cfg.qq.appId || "",
@@ -958,6 +1055,13 @@ function createImBridge(opts) {
     if (p.agent && typeof p.agent === "object" && typeof p.agent.sessionId === "string") {
       cfg.agent.sessionId = p.agent.sessionId.trim().slice(0, 60);
     }
+    if (p.agent && typeof p.agent === "object" && typeof p.agent.route === "string") {
+      /* "" = 跟随最近播报（显式写空串就是「改回跟随」，与老档缺键同一语义）；"self" / 会话 id 照存 */
+      cfg.agent.route = p.agent.route.trim().slice(0, 60);
+    }
+    if (p.agent && typeof p.agent === "object" && typeof p.agent.mode === "string") {
+      cfg.agent.mode = p.agent.mode.trim().toLowerCase() === "agent" ? "agent" : "chat";
+    }
     if (typeof p.muted === "boolean") cfg.muted = p.muted;
     /* agent / muted 是「宿主侧」字段：改它们不用重连长连接（重连会白白掐断正在用的通道）。 */
     const hostOnly =
@@ -970,12 +1074,21 @@ function createImBridge(opts) {
         secrets.qq = Object.assign({}, secrets.qq, { appSecret: p.qq.appSecret.trim() });
       }
       if (typeof p.qq.enabled === "boolean") cfg.qq.enabled = p.qq.enabled;
-      if (typeof p.qq.openid === "string") cfg.qq.openid = p.qq.openid.trim();
+      if (typeof p.qq.openid === "string") {
+        cfg.qq.openid = p.qq.openid.trim();
+        /* 面板上不再单独填白名单（同一件事填两遍）：openid 就是本人，保存时并进白名单，
+           与「设为本人」同一条口径 —— 只填 openid 也能收到指令、也能播报。 */
+        if (cfg.qq.openid) rememberId("qq", cfg.qq.openid);
+      }
     }
     if (p.wechat && typeof p.wechat === "object") {
       if (typeof p.wechat.enabled === "boolean") cfg.wechat.enabled = p.wechat.enabled;
       if (typeof p.wechat.baseUrl === "string" && p.wechat.baseUrl.trim()) cfg.wechat.baseUrl = p.wechat.baseUrl.trim();
-      if (typeof p.wechat.userId === "string") cfg.wechat.userId = p.wechat.userId.trim();
+      if (typeof p.wechat.userId === "string") {
+        cfg.wechat.userId = p.wechat.userId.trim();
+        /* 同 QQ：ilink id 就是本人，保存时自动并入白名单 */
+        if (cfg.wechat.userId) rememberId("wechat", cfg.wechat.userId);
+      }
       if (typeof p.wechat.token === "string" && p.wechat.token) {
         secrets.wechat = Object.assign({}, secrets.wechat, { token: p.wechat.token.trim() });
       }
@@ -993,13 +1106,22 @@ function createImBridge(opts) {
     return status();
   }
 
-  function addToWhitelist(channel, id) {
+  /** 把一个 id 并进某通道的白名单（去重、上限 20）。openid / userId 落盘与「设为本人」共用
+      这一条口径 —— 面板上不再有单独的白名单输入框，免得同一件事让人填两遍。 */
+  function rememberId(channel, id) {
     const v = String(id || "").trim();
-    if (!v) return status();
+    if (!v) return;
     const key = channel === "qq" ? "qq" : "wechat";
     const list = new Set(cfg.whitelist[key] || []);
     list.add(v);
     cfg.whitelist[key] = Array.from(list).slice(0, 20);
+  }
+
+  function addToWhitelist(channel, id) {
+    const v = String(id || "").trim();
+    if (!v) return status();
+    const key = channel === "qq" ? "qq" : "wechat";
+    rememberId(key, v);
     if (key === "qq" && !cfg.qq.openid) cfg.qq.openid = v;
     if (key === "wechat" && !cfg.wechat.userId) cfg.wechat.userId = v;
     save();

@@ -4931,9 +4931,8 @@
     "未绑定": "Not bound",
     "我的 ilink id": "My iLink id",
     "先给机器人发一条消息，再「设为本人」": "Message the bot once, then use “This is me”",
-    "指令前缀": "Command prefix",
-    "白名单 QQ": "QQ allowlist",
-    "白名单微信": "WeChat allowlist",
+    /* 「指令前缀」已按用户口径撤掉（指令一律默认 /）：那条词条不留，免得以后有人以为还有这个旋钮 */
+    /* 「白名单 QQ / 微信」两栏也撤了（openid / ilink id 就是本人，主进程保存时自动并入白名单） */
     "保存设置": "Save settings",
     "发一条测试播报": "Send a test broadcast",
     "重连": "Reconnect",
@@ -4970,6 +4969,40 @@
     "简报内容：": "Summary: ",
     "未命名会话": "Untitled session",
     "这一轮没有文字摘要": "No summary for this round",
+    /* ── 接活会话（im-bridge 的 agent.route：手机消息派给哪条会话执行下一轮）
+       "" = 跟随最近一条播报所属的会话、self = IM 会话自己动手、其它值 = 固定那条会话 id。
+       面板上下拉与状态行、手机上 /帮助 那张指令表共用这一组，别在别处各写一句。 */
+    "接活会话": "Working session",
+    "跟随最近播报": "Follow the latest broadcast",
+    "IM 会话自己": "This IM session",
+    "（本会话）": " (this session)",
+    "（已不存在的会话）": " (deleted session)",
+    "当前接活：": "Working on: ",
+    "当前接活：跟随最近播报（还没有播报，先由本会话处理）":
+      "Working on: follow the latest broadcast (nothing broadcast yet — this session handles it)",
+    "接活会话已不存在（会回落到本会话）：": "The chosen session no longer exists (falls back to this one): ",
+    "手机消息改成跟随最近一条播报的会话": "Phone messages now follow the latest broadcast's session",
+    "手机消息改回由 IM 会话自己动手": "Phone messages go back to this IM session",
+    "手机消息以后派给「": "Phone messages now go to “",
+    /* ── 手机上 /帮助 的指令表（renderer/app-im-agent.js 的 helpText，手机端整段纯文本）
+       每条都以「/指令 + 一句说明」的形式出现：改指令时这两边一起改，别只改正则不改说明。 */
+    "手机上可以直接发这些（不带斜杠的话就是普通指令，派给当前的接活会话）：":
+      "From your phone you can send these (/ off means a normal instruction, routed to the working session):",
+    "/切 看有哪些会话，能派给哪一条": "/list — sessions you can hand the message to",
+    "/给 2 把消息派给第 2 条（也可以 /给 名字；/给 跟随 恢复跟随最近播报）":
+      "/to 2 — hand messages to session 2 (a name works too; /to follow tracks the latest broadcast)",
+    "/回 交回 IM 会话自己处理": "/back — handle messages in this IM session again",
+    "/模型 看当前模型；/模型 名字 换一只": "/model — show the current model; /model <name> to switch",
+    "/压缩 压缩上下文；/清空 清空这条 IM 会话": "/compact — compact context; /clear — clear this IM session",
+    "/播报 开 或 /播报 停；/重发 再发一次上一条播报":
+      "/push on or /push off; /resend — resend the last broadcast",
+    "/确认 执行刚才被拦下的那条；/取消 丢掉它": "/ok — run the blocked one; /cancel — drop it",
+    /* ── 目标会话卡在「计划确认」卡上时给手机的两句话（renderer/app-im-agent.js 的 planWaitHint）
+       判据是 app-plan.js 的挂起记账（_planDlgPending / _planDlgWait / _planOfferLive），这里只提示，不代点。 */
+    "「{name}」正卡在计划确认卡上（那张卡在桌面）：先回桌面点「确认执行」或「取消」，这句我先不发过去（否则会在确认背后白跑一轮）。想换个落点就发 /切 或 /回。":
+      "“{name}” is waiting on its plan-confirmation card (that card is on the desktop): click Confirm or Cancel there first — I'm holding this message back so it doesn't run a wasted round behind the dialog. Send /list or /back to route it elsewhere.",
+    "「{name}」这一轮只交了一份计划，正等你确认（确认卡在桌面，手机点不到）：回桌面点「确认执行」它才开始跑，跑完会自动播报到手机。":
+      "“{name}” only returned a plan this round and is waiting for your confirmation (the card is on the desktop — it can't be tapped from the phone): click Confirm there to start it; the result will be broadcast to your phone when it finishes.",
     /* ── im.guide.*：一站式凭据获取引导（renderer/app-im-bridge.js 的 #imGuide + im-guide.js）
        分组名沿用计划里的 im.guide.*，但本文件的键一律是 T() 里的中文原句（键即原文，zh 直接
        回显键本身），所以这里不写 im.guide.xxx 这种点号键 —— 那样写 t() 永远命中不到。
@@ -5014,22 +5047,13 @@
       "Bot bound. Send it one message to finish (this panel registers you automatically).",
     "通道报错：": "Channel error: ",
     "已经连上 QQ：给机器人发一句话就完成接通。": "QQ gateway is up — send the bot one message to finish connecting.",
-    "QQ 凭据已保存，正在连网关；连不上就展开「手动设置（高级）」看错误。":
-      "QQ credentials saved — connecting to the gateway; if it fails, expand “Manual settings (advanced)” for the error.",
-    "已接通：": "Connected: ",
-    "一键接通（交给 Agent）": "Connect in one click (an agent does the work)",
-    "引导中…": "Guiding…",
-    "手动设置（高级）": "Manual settings (advanced)",
-    "已经接通了：要看细节展开下面的「手动设置（高级）」。":
-      "Already connected — expand “Manual settings (advanced)” for the details.",
-    "要看细节、重填或重新扫码，展开下面的「手动设置（高级）」。":
-      "Expand “Manual settings (advanced)” for details, to re-enter values, or to scan again.",
-    "还差 QQ 凭据和微信绑定": "Still missing QQ credentials and the WeChat binding",
-    "还差 QQ 凭据（AppID / Secret）": "Still missing QQ credentials (AppID / Secret)",
-    "还差微信扫码绑定": "Still missing the WeChat scan-to-bind",
-    "（点上面的按钮）": " (click the button above)",
-    "（通道异常，展开手动设置看原因）":
-      " (channel error — expand manual settings for the reason)",
+    "QQ 凭据已保存，正在连网关；连不上就展开「配置」看错误。":
+      "QQ credentials saved — connecting to the gateway; if it fails, expand “Configure” for the error.",
+    /* 通道行右侧那颗「配置」按钮（点开才显示本通道的字段）。
+       旧的「手动设置（高级）」折叠区已按用户口径撤掉，那几条只服务它的词条跟着删。 */
+    "配置": "Configure",
+    /* 状态点第三档的读屏标签（红点 = 通道报错）；绿 / 灰两档见上面的「已接通 / 未接通」 */
+    "通道报错": "Channel error",
 
     "正在加密保存并确认凭据是否可用…":
       "Saving encrypted and checking whether the credentials work…",
@@ -5066,22 +5090,22 @@
       "Cancelled (the guide session is still there — stop it in the session).",
     "先等这一轮跑完：会话还在运行，插队会把引导话塞进别人的这一轮。":
       "Wait for this round to finish: the session is still running, and cutting in would push the guide text into someone else’s round.",
-    "没有可用的会话发送入口（assistSend 未就绪）：展开「手动设置（高级）」手填。":
-      "No session send entry is available (assistSend is not ready): expand “Manual settings (advanced)” and type the values in.",
-    "引导会话超时（20 分钟没有结果）：先看会话里卡在哪，再展开「手动设置（高级）」手填。":
-      "The guide session timed out (no result in 20 minutes): see where it got stuck, then expand “Manual settings (advanced)” and type the values in.",
-    "没能起会话（可能没配模型或网关没起来）：展开「手动设置（高级）」手填。":
-      "Could not start a session (no model configured, or the gateway is down): expand “Manual settings (advanced)” and type the values in.",
+    "没有可用的会话发送入口（assistSend 未就绪）：展开「配置」手填。":
+      "No session send entry is available (assistSend is not ready): expand “Configure” and type the values in.",
+    "引导会话超时（20 分钟没有结果）：先看会话里卡在哪，再展开「配置」手填。":
+      "The guide session timed out (no result in 20 minutes): see where it got stuck, then expand “Configure” and type the values in.",
+    "没能起会话（可能没配模型或网关没起来）：展开「配置」手填。":
+      "Could not start a session (no model configured, or the gateway is down): expand “Configure” and type the values in.",
     "引导会话不见了（被删除或换了画布）：重开一次吧。":
       "The guide session is gone (deleted, or the canvas changed): start it once more.",
-    "引导会话没跑起来（模型或网关没就绪）：展开「手动设置（高级）」手填。":
-      "The guide session never started (model or gateway not ready): expand “Manual settings (advanced)” and type the values in.",
+    "引导会话没跑起来（模型或网关没就绪）：展开「配置」手填。":
+      "The guide session never started (model or gateway not ready): expand “Configure” and type the values in.",
     "引导会话结束但没有答复正文：先看会话里是不是报错了。":
       "The guide session ended without reply text: check whether the session reported an error.",
-    "没在答复里找到 json 凭据块（```json）：展开「手动设置（高级）」手填。":
-      "No json credential block (```json) in the reply: expand “Manual settings (advanced)” and type them in.",
-    "凭据块缺 AppID 或 AppSecret：展开「手动设置（高级）」手填。":
-      "The credential block lacks AppID or AppSecret: expand “Manual settings (advanced)” and type them in.",
+    "没在答复里找到 json 凭据块（```json）：展开「配置」手填。":
+      "No json credential block (```json) in the reply: expand “Configure” and type them in.",
+    "凭据块缺 AppID 或 AppSecret：展开「配置」手填。":
+      "The credential block lacks AppID or AppSecret: expand “Configure” and type them in.",
     "模型没拿到：": "The model could not get them: ",
     "采纳失败（没拿到原因）": "Adoption failed (no reason given)",
     "没拿到原因": "no reason given",
@@ -5132,6 +5156,34 @@
     "已排队，前面还有一轮": "Queued behind the round that is running",
     "播报已暂停": "Broadcasts paused",
     "已重发上一条": "Last broadcast sent again",
+    /* ── IM 双模轻聊（chat / agent）与英文斜杠指引 ── */
+    "对话模式": "Chat mode",
+    "轻聊（秒回 · 推荐）": "Light chat (fast · recommended)",
+    "工具远控（可操作桌面）": "Agent tools (desktop control)",
+    "手机直接发消息 = 轻聊秒回；需要桌面动手发 /do 任务；发 /help 看全部指令。":
+      "Send text for fast chat; use /do <task> for desktop tools; send /help for all commands.",
+    "已切到工具远控模式（agent）：后续消息直接调用精简桌面工具":
+      "Switched to Agent mode: messages will run with slim desktop tools",
+    "已切到轻聊模式（chat）：直接聊天秒回，需要工具时发 /do 任务":
+      "Switched to Light chat mode: fast replies; send /do <task> when tools are needed",
+    "轻聊模式（chat）": "Light chat (chat)",
+    "工具模式（agent）": "Agent tools (agent)",
+    "MTNode 微信 / QQ 使用指南（当前：{mode}）：": "MTNode WeChat / QQ guide (mode: {mode}):",
+    "直接发文字 = 轻聊对话（秒回，可问桌面近况与播报）": "Plain text = fast light chat (knows desktop status & broadcasts)",
+    "/do 任务 = 单次调用桌面工具干活（如：/do 查下项目版本）": "/do <task> = run one task with desktop tools (e.g. /do check version)",
+    "/mode chat | /mode agent = 切换默认模式（也可直接发 /chat 或 /agent）":
+      "/mode chat | /mode agent = switch default mode (or /chat, /agent)",
+    "/status = 查看当前模式、接活会话与桌面运行状态": "/status = show current mode, target session & running tasks",
+    "/list = 查看有哪些桌面会话可派活": "/list = list desktop sessions you can route to",
+    "/to 2 = 把消息派给第 2 条会话（也支持 /to 名字、/to follow 跟随播报）":
+      "/to 2 = route messages to session #2 (or /to <name>, /to follow)",
+    "/back = 交回 IM 本会话": "/back = switch routing back to this IM session",
+    "/model [名字] = 查看或切换当前模型": "/model [name] = show or switch the current model",
+    "/push on | /push off = 开启或暂停完成播报；/resend 重发上一条":
+      "/push on | /push off = resume or pause broadcasts; /resend resends the last one",
+    "/compact = 压缩上下文；/clear = 清空本会话": "/compact = compact context; /clear = clear this IM session",
+    "/ok 或 /cancel = 确认或取消高危指令（直接回「确认 / 取消」也行）":
+      "/ok or /cancel = confirm or cancel a risky command",
     /* 内核（renderer/app-im-agent.js）回给手机 / 面板的那些句子。
        注入给模型的提示词片段（【最近播报】…、【用户从手机发来】、（提醒：… 不在表里 ——
        它们是人设正文的一部分，翻成英文只会让同一段半中半英。 */

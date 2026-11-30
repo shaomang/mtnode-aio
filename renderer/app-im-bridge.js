@@ -19,20 +19,23 @@
  *     bot id 与你的 ilink id 并登记白名单。
  *   · 「接通」= 完全打通，不是「填过字段」：QQ 要 AppID + Secret + 网关真连上过 + 有你的 openid；
  *     微信要 token + 长轮询真通过 + 有你的 ilink id。缺任一项那颗按钮就留着、说明写清还差什么；
- *     两个通道都打通后整块都不渲染 —— 状态只看「手动设置（高级）」里 QQ / 微信那一行的一颗点
- *     （绿 = 接通 / 空心圈 = 未接通），不再写「QQ 已接通 1020…11」这种句子。
- *     手填 / 重扫这些兜底入口收进「手动设置（高级）」折叠区，默认收起但不删 ——
- *     模型拿不到、页面改版、用户已有凭据时还得靠它们（「从剪贴板填入」已按用户口径撤掉）。
+ *     两个通道都打通后整块都不渲染 —— 状态只看 QQ / 微信那一行**紧挨通道名**的一颗点
+ *     （绿 = 接通 / 灰 = 未启用或还没连上 / 红 = 通道报错），不再写「QQ 已接通 1020…11」这种句子。
+ *     手填 / 重扫这些兜底入口收在**每个通道自己的「配置」**里（点开才展开，默认收起但不删）——
+ *     模型拿不到、页面改版、用户已有凭据时还得靠它们（「从剪贴板填入」「指令前缀」已按用户口径撤掉）。
  *   · 为什么凭据走会话末条、不走临时文件：会话写沙箱是 workspace-write，写不进 %APPDATA%；
  *     而明文中间文件崩在中间删不掉，没法证明没被别人读到。
  *   · 为什么不让主进程抓 DOM：browser 的 op 分发（含 eval）只在运行时插件那一侧、还带会话占用闸，
  *     主进程只有 view 实况通道；硬开要动 gateway.mjs / browser-host.mjs，风险与收益不成比例。
  *
- * 「IM 会话」那一块（面板中部，引导区下方）：手机发来的话由一个**固定的 IM Agent 会话**派活，
- * 它的答复回手机、播报记录注入它的上下文。这一块只给它出「状态 / 模型 / 自动压缩 / 压缩 / 清空 /
- * 打开」这几个入口，内核在 renderer/app-im-agent.js（window.MTNodeImAgent）——面板不复制它的判断，
+ * 「IM 会话」那一块（面板中部，引导区下方）：手机发来的话由一个**固定的 IM Agent 会话**接，
+ * 再按「接活会话」派给目标会话（默认跟随最近一条播报所属的那条，也可以固定某条或交回本会话）。
+ * 它的答复回手机、播报记录注入它的上下文。这一块给它出「接活会话 / 状态 / 模型 / 自动压缩 / 压缩 /
+ * 清空 / 打开」这几个入口，内核在 renderer/app-im-agent.js（window.MTNodeImAgent）——面板不复制它的判断，
  * 内核没加载时只显示一行「未就绪」，不渲染按钮。模型选择改的是**这条会话**的 st.provider / st.model，
  * 不是全局默认模型；改完即写，校验不通过就把原因回显出来（防的是把清单里没有的模型 id 发出去）。
+ * 接活会话改的是主进程 im-bridge 的 cfg.agent.route（手机上的 /切 /给 /回 改的是同一份），
+ * 下拉下面那行文字按内核 resolveTarget 的口径算出「此刻实际派给谁 + 在不在跑」，指向的会话被删了就标红。
  * 指令自检（PS("im.command.guard")）挂在 window.MTNodeIm.guard 上，内核直接取用，不再写第二份提示词。
  *
  * 面板纪律（AGENTS.md 第 3 条）：带输入 / 设置，persistent —— 点外部不关，只走 ✕ / Esc / 再点那颗按钮。
@@ -62,7 +65,8 @@
   let wxNote = ""; /* 微信那一行提示（绑定 / 校验 / 失败原因） */
   let wxNoteErr = false;
   let guideTimer = 0;
-  let advOpen = false; /* 「手动设置（高级）」折叠区是否展开（重绘时保留，否则一刷新就自己合上） */
+  /* 「配置」展开态按通道分开记（重绘时保留）：QQ / 微信各一块，点谁开谁。 */
+  const cfgOpen = { qq: false, wechat: false };
 
   /* 「IM 会话」那块（播报 / 远控共用的固定会话）。结构签名变了才重建 DOM，其余每次只刷文字：
      这颗定时器 1.5s 一跳，无脑重建会把用户正打开的下拉关掉、把勾选框闪一下。 */
@@ -111,7 +115,7 @@
     "③ 进「沙箱配置 / 白名单」把用户本人的 QQ 号加进去（通道只走私聊）。\n" +
     "硬约束：AppSecret 只在最后的 json 里出现一次，正文、中间步骤、文件、日志都不许复述或保存；不许自己点重置 / 删除 / 发布这类不可逆按钮；" +
     "页面和上面写的不一样就停在那一屏说清楚，不要乱点。\n" +
-    "失败降级：没开发者权限 / 页面改版对不上 / 用户没资格建机器人 —— 用一句人话说清卡在哪，并让用户回 MTNode 面板，在「手动设置（高级）」里手填。\n" +
+    "失败降级：没开发者权限 / 页面改版对不上 / 用户没资格建机器人 —— 用一句人话说清卡在哪，并让用户回 MTNode 面板，在「配置」里手填。\n" +
     "收尾（拿到凭据才收尾）：正文先给 1–3 句人话（拿到什么、还差什么），末尾给恰好一个 ```json 代码块，形如 {\"appId\":\"…\",\"appSecret\":\"…\"}；拿不到就写 {\"error\":\"原因\"}。" +
     "面板拿到 json 会自动保存、自动连网关；**还没完全接通**，所以最后一定要让用户给机器人发一句话（任一句），面板会自动认他本人 —— 这一步不说清，通道就会停在「未接通」（面板上那颗点是灰的）。";
   const GUIDE_WECHAT_FALLBACK =
@@ -123,7 +127,7 @@
     "③ 让用户给机器人发一句话 —— 白名单空时面板会把第一条来消息的人自动登记为本人（收不到这句，通道就停在「未接通」）；" +
     "④ 面板上微信那颗点变成绿点才算真的打通；把拿到的 botToken 与 ilinkUserId 收进最后的 json。\n" +
     "硬约束：botToken 只在最后的 json 里出现一次，正文、中间步骤、文件、日志都不许复述；绑定期间不要点「重新扫码绑定」「清空」这类会丢掉现有凭据的按钮 —— 要动先问用户。\n" +
-    "失败降级：二维码迟迟不出 / 轮询超时 / 用户没资格 —— 用一句人话说清，并让用户回面板，在「手动设置（高级）」里手填。\n" +
+    "失败降级：二维码迟迟不出 / 轮询超时 / 用户没资格 —— 用一句人话说清，并让用户回面板，在「配置」里手填。\n" +
     "收尾：正文先给 1–3 句人话（拿到什么、还差什么），末尾给恰好一个 ```json 代码块，形如 {\"botToken\":\"…\",\"ilinkUserId\":\"…\"}；拿不到就写 {\"error\":\"原因\"}。";
   let GUIDE_QQ = GUIDE_QQ_FALLBACK;
   try {
@@ -191,9 +195,10 @@
   /* ── 播报出口：app-notify.js 的完成收口调它（与语音播报同一句话） ────────
      **正文是固定格式**（用户口径）：第一行说明这是 MTNode 的任务完成播报，随后
      项目文件夹 / 会话标题 / 简报内容 各占一行 —— 手机上一眼就能分清哪行是什么，
-     不用在一条长句里找。简报内容就是语音播报那一句（app-notify 的 body/spoken），
-     与语音、任务栏通知保持同一口径；缺哪一项就写人话兜底，不留空行。
-     换行由 im-bridge 的 clipBody 原样保留（它只压行内空白）。 */
+     不用在一条长句里找。简报内容优先用 app-notify 传来的 full（**完整正文**，不截断），
+     没有 full 才回落到 brief 那句短摘要；缺哪一项就写人话兜底，不留空行。
+     另有 sessionId（这条播报属于哪条会话）随 payload 一起转给主进程，只进审计、不进正文。
+     换行由 im-bridge 的 clipBody 原样保留（它只压行内空白），长文由 chunkBody 切条发完。 */
   function pushIm(payload) {
     try {
       if (!api.imPush) return;
@@ -202,25 +207,55 @@
       /* 只显示最后一层子目录名（用户口径）：整条 E:\dev\... 太长，手机上换行后反而看不清 */
       const folder = rawFolder ? rawFolder.replace(/[\\/]+$/, "").split(/[\\/]/).filter(Boolean).pop() || "" : "";
       const brief = String((payload && (payload.brief || payload.body)) || "").trim().slice(0, 300);
-      if (!title && !brief) return;
+      /* 正文（本次需求）：有 full 就**直通完整正文**，只做空白归一（行内空白压成一个空格、
+         行首尾留白去掉、保留换行）—— 300 字截断正是「半句话」的根因，这里不再截。
+         没有 full 的调用方（批量播报 / 测试播报）照旧走 brief。 */
+      const full = payload && payload.full
+        ? String(payload.full)
+            .replace(/\r\n?/g, "\n")
+            .replace(/[ \t\u00a0]+/g, " ")
+            .replace(/ *\n */g, "\n")
+            .replace(/\n{3,}/g, "\n\n")
+            .trim()
+        : "";
+      const body = full || brief;
+      /* 会话 id 原样透传（两个上限都不做）：主进程把它写进 out 审计行，
+         手机消息的默认路由（agent.route 空 = 跟随最近播报）就靠这一行查目标。 */
+      const sessionId = String((payload && payload.sessionId) || "").trim().slice(0, 60);
+      if (!title && !body) return;
       const lines = [
         T("【MTNode 任务完成】"),
         T("项目文件夹：") + (folder || T("未设置目录")),
         T("会话标题：") + (title || T("未命名会话")),
-        T("简报内容：") + (brief || T("这一轮没有文字摘要")),
+        T("简报内容：") + (body || T("这一轮没有文字摘要")),
       ];
-      return api.imPush({ title: "", body: lines.join("\n") });
+      return api.imPush({ title: "", body: lines.join("\n"), sessionId });
     } catch (_) {}
   }
 
   /* ── 面板（persistent） ───────────────────────────────────────────────── */
-  /* 通道状态只用一颗圆点（用户口径：不要「已连接」那种 chip 文字，也不要一长串状态句）：
-     接通 = 绿点、其余 = 灰点。判据是 qqReady() / wxReady()（凭据齐 + 通道通过 + 有收件人），
-     不是「填过几个字段」；形状 / 颜色全在 renderer/css/im-bridge.css 的 .im-live，这里只给状态。
+  /* 通道状态只用一颗圆点（用户口径：不要「已连接」那种 chip 文字，也不要一长串状态句），
+     并且紧挨在通道名右边 —— 不留在那一行最右侧、启用开关的左边：
+     绿 = 接通、灰 = 未启用（或还没连上）、红 = 通道报错。
+     判据见 chLight()（凭据齐 + 通道通过 + 有收件人才算通），不是「填过几个字段」；
+     形状 / 颜色全在 renderer/css/im-bridge.css 的 .im-live，这里只给状态。
      只挂 aria-label 不挂 title：两条一样的提示会被 test/smoke-hint-cleanup.js 判成重复。 */
-  function liveDot(on) {
-    const label = on ? T("已接通") : T("未接通");
-    return `<span class="im-live${on ? " on" : ""}" role="img" aria-label="${esc(label)}"></span>`;
+  function liveDot(state) {
+    const s = state === "on" || state === "err" ? state : "off";
+    const label = s === "on" ? T("已接通") : s === "err" ? T("通道报错") : T("未接通");
+    return `<span class="im-live${s === "off" ? "" : " " + s}" role="img" aria-label="${esc(label)}"></span>`;
+  }
+
+  /* 一颗点说不出「为什么」，只回答「通没通 / 坏没坏」：
+     未启用 → 灰（关掉的通道不该在面板上闪红）；
+     报错（通道自报 error，或采纳后那次握手判了凭据不可用）→ 红；
+     完全打通（qqReady / wxReady）→ 绿；其余（启用了但还没连上 / 还等第一条消息）→ 灰。 */
+  function chLight(ch) {
+    const c = (status && status[ch]) || {};
+    if (!c.enabled) return "off";
+    if (c.status === "error" || probeFail[ch]) return "err";
+    const ok = ch === "qq" ? qqReady() : wxReady();
+    return ok ? "on" : "off";
   }
 
   function esc(s) {
@@ -274,6 +309,8 @@
     const el = e && e.target && e.target.closest ? e.target.closest("[data-im-act]") : null;
     if (!el) return;
     const act = String(el.getAttribute("data-im-act") || "");
+    if (act === "qq-cfg") return void toggleCfg("qq");
+    if (act === "wx-cfg") return void toggleCfg("wechat");
     if (act === "qq-one") return void startQqOne();
     if (act === "wx-one") return void startWxOne();
     if (act === "qq-guide") return void startQqGuide();
@@ -292,12 +329,21 @@
     }
   }
 
+  /* 「配置」展开 / 收起：只翻那一个 DOM 节点 + 记状态，不重绘整块面板
+     （重绘会把另一个通道里正在敲的字冲掉）。 */
+  function toggleCfg(ch) {
+    cfgOpen[ch] = !cfgOpen[ch];
+    const box = panel && panel.querySelector('[data-im-cfg="' + ch + '"]');
+    if (box) box.hidden = !cfgOpen[ch];
+    const btn = panel && panel.querySelector('[data-im-act="' + (ch === "qq" ? "qq-cfg" : "wx-cfg") + '"]');
+    if (btn) btn.setAttribute("aria-expanded", cfgOpen[ch] ? "true" : "false");
+  }
+
   function paint() {
     const p = ensurePanel();
     const st = status || {};
     const qq = st.qq || {};
     const wx = st.wechat || {};
-    const wl = st.whitelist || { qq: [], wechat: [] };
     p.innerHTML = `
       <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px">
         <b style="flex:1">${esc(T("微信 / QQ 播报与远控"))}</b>
@@ -309,78 +355,78 @@
            只重绘这一块，不动上面的手填输入框：1.5s 一次的重绘不会把用户正在敲的字冲掉。 -->
       <div id="imAgent" class="im-agent"></div>
 
-      <!-- 手填 / 重扫 / 白名单这些兜底入口收进折叠区：主路径是两个通道各自一颗按钮，
+      <!-- 手填 / 重扫这些兜底入口收进折叠区：主路径是两个通道各自一颗按钮，
            模型拿不到、页面改版、用户本来就有凭据时才展开这里（默认收起，不删）。
            这一行也是状态点（.im-live）所在处：绿 = 接通、空心圈 = 未接通。 -->
-      <details class="im-adv" id="imAdv"${advOpen ? " open" : ""}>
-        <summary>${esc(T("手动设置（高级）"))}</summary>
-
-      <div style="border-top:1px solid var(--line,#2b323c);padding-top:8px;margin-top:10px">
-        <div style="display:flex;align-items:center;gap:8px">
-          <b style="flex:1">QQ</b>${liveDot(qqReady())}
-          <label class="im-switch"><input type="checkbox" id="imQqOn" ${qq.enabled ? "checked" : ""}><i aria-hidden="true"></i><span>${esc(
+      <div class="im-ch" data-ch="qq">
+        <div class="im-ch-head">
+          <b>QQ</b>${liveDot(chLight("qq"))}
+          <label class="im-switch"><input type="checkbox" id="imQqOn" data-im-switch="qq" ${qq.enabled ? "checked" : ""}><i aria-hidden="true"></i><span>${esc(
             T("启用"),
           )}</span></label>
-        </div>
-        <div style="display:grid;grid-template-columns:86px 1fr;gap:6px;margin-top:6px;align-items:center">
-          <span>${esc(T("AppID"))}</span>
-          <input id="imQqAppId" value="${esc(qq.appId)}" placeholder="102xxxxx"
-                 style="padding:3px 6px;background:color-mix(in srgb, var(--fg,#e6e6e6) 7%, transparent);color:inherit;border:1px solid var(--line,#2b323c);border-radius:6px">
-          <span>${esc(T("AppSecret"))}</span>
-          <input id="imQqSecret" type="password" placeholder="${esc(qq.hasSecret ? T("已保存（留空则不修改）") : T("粘贴一次即可"))}"
-                 style="padding:3px 6px;background:color-mix(in srgb, var(--fg,#e6e6e6) 7%, transparent);color:inherit;border:1px solid var(--line,#2b323c);border-radius:6px">
-          <span>${esc(T("我的 openid"))}</span>
-          <input id="imQqOpenid" value="${esc(qq.openid)}" placeholder="${esc(T("先给机器人发一条消息，再从下方审计里「设为本人」"))}"
-                 style="padding:3px 6px;background:color-mix(in srgb, var(--fg,#e6e6e6) 7%, transparent);color:inherit;border:1px solid var(--line,#2b323c);border-radius:6px">
-        </div>
-        ${
-          qq.lastError
-            ? `<div style="color:#ff8f8f;margin-top:4px">${esc(qq.lastError)}</div>`
-            : ""
-        }
-      </div>
-
-      <div style="border-top:1px solid var(--line,#2b323c);padding-top:8px;margin-top:10px">
-        <div style="display:flex;align-items:center;gap:8px">
-          <b style="flex:1">${esc(T("微信（腾讯 iLink）"))}</b>${liveDot(wxReady())}
-          <label class="im-switch"><input type="checkbox" id="imWxOn" ${wx.enabled ? "checked" : ""}><i aria-hidden="true"></i><span>${esc(
-            T("启用"),
-          )}</span></label>
-        </div>
-        <div style="display:flex;gap:8px;align-items:center;margin-top:6px">
-          <button type="button" id="imWxQr" data-im-act="wx-qr" style="padding:3px 10px">${esc(
-            wx.hasToken ? T("重新扫码绑定") : T("扫码绑定微信"),
+          <button type="button" class="im-cfg-btn" data-im-act="qq-cfg" aria-expanded="${cfgOpen.qq ? "true" : "false"}">${esc(
+            T("配置"),
           )}</button>
-          <span id="imWxQrMsg" style="opacity:.8">${esc(wx.hasToken ? T("已绑定") : T("未绑定"))}</span>
         </div>
-        <div id="imWxQrBox" style="margin-top:6px"></div>
-        ${wx.lastError ? `<div style="color:#ff8f8f;margin-top:4px">${esc(wx.lastError)}</div>` : ""}
-        <div style="display:grid;grid-template-columns:86px 1fr;gap:6px;margin-top:6px;align-items:center">
-          <span>${esc(T("我的 ilink id"))}</span>
-          <input id="imWxUser" value="${esc(wx.userId)}" placeholder="${esc(T("先给机器人发一条消息，再「设为本人」"))}"
-                 style="padding:3px 6px;background:color-mix(in srgb, var(--fg,#e6e6e6) 7%, transparent);color:inherit;border:1px solid var(--line,#2b323c);border-radius:6px">
+        <div class="im-ch-cfg" data-im-cfg="qq"${cfgOpen.qq ? "" : " hidden"}>
+
+          <div style="display:grid;grid-template-columns:86px 1fr;gap:6px;align-items:center">
+            <span>${esc(T("AppID"))}</span>
+            <input id="imQqAppId" value="${esc(qq.appId)}" placeholder="102xxxxx"
+                   style="padding:3px 6px;background:color-mix(in srgb, var(--fg,#e6e6e6) 7%, transparent);color:inherit;border:1px solid var(--line,#2b323c);border-radius:6px">
+            <span>${esc(T("AppSecret"))}</span>
+            <input id="imQqSecret" type="password" placeholder="${esc(qq.hasSecret ? T("已保存（留空则不修改）") : T("粘贴一次即可"))}"
+                   style="padding:3px 6px;background:color-mix(in srgb, var(--fg,#e6e6e6) 7%, transparent);color:inherit;border:1px solid var(--line,#2b323c);border-radius:6px">
+            <!-- 不再单独一栏「白名单」：openid 就是本人（白名单里那一份由主进程保存时自动并入，
+                 口径见 im-bridge.js 的 setConfig），同一件事不让人填两遍。 -->
+            <span>${esc(T("我的 openid"))}</span>
+            <input id="imQqOpenid" value="${esc(qq.openid)}" placeholder="${esc(T("先给机器人发一条消息，再从下方审计里「设为本人」"))}"
+                   style="padding:3px 6px;background:color-mix(in srgb, var(--fg,#e6e6e6) 7%, transparent);color:inherit;border:1px solid var(--line,#2b323c);border-radius:6px">
+          </div>
+          ${qq.lastError ? `<div class="im-hint" style="color:#ff8f8f">${esc(qq.lastError)}</div>` : ""}
+          <div class="im-actions">
+            <button type="button" id="imSave" style="padding:3px 10px">${esc(T("保存设置"))}</button>
+          </div>
         </div>
       </div>
 
-      <div style="border-top:1px solid var(--line,#2b323c);padding-top:8px;margin-top:10px">
-        <div style="display:grid;grid-template-columns:86px 1fr;gap:6px;align-items:center">
-          <span>${esc(T("指令前缀"))}</span>
-          <input id="imPrefix" value="${esc(st.prefix || "/")}" style="padding:3px 6px;background:color-mix(in srgb, var(--fg,#e6e6e6) 7%, transparent);color:inherit;border:1px solid var(--line,#2b323c);border-radius:6px">
-          <span>${esc(T("白名单 QQ"))}</span>
-          <input id="imWlQq" value="${esc((wl.qq || []).join(","))}" placeholder="openid1,openid2"
-                 style="padding:3px 6px;background:color-mix(in srgb, var(--fg,#e6e6e6) 7%, transparent);color:inherit;border:1px solid var(--line,#2b323c);border-radius:6px">
-          <span>${esc(T("白名单微信"))}</span>
-          <input id="imWlWx" value="${esc((wl.wechat || []).join(","))}" placeholder="ilink_user_id"
-                 style="padding:3px 6px;background:color-mix(in srgb, var(--fg,#e6e6e6) 7%, transparent);color:inherit;border:1px solid var(--line,#2b323c);border-radius:6px">
+      <div class="im-ch" data-ch="wechat">
+        <div class="im-ch-head">
+          <b>${esc(T("微信（腾讯 iLink）"))}</b>${liveDot(chLight("wechat"))}
+          <label class="im-switch"><input type="checkbox" id="imWxOn" data-im-switch="wechat" ${wx.enabled ? "checked" : ""}><i aria-hidden="true"></i><span>${esc(
+            T("启用"),
+          )}</span></label>
+          <button type="button" class="im-cfg-btn" data-im-act="wx-cfg" aria-expanded="${cfgOpen.wechat ? "true" : "false"}">${esc(
+            T("配置"),
+          )}</button>
         </div>
-        <div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap">
-          <button type="button" id="imSave" style="padding:3px 10px">${esc(T("保存设置"))}</button>
-          <button type="button" id="imTest" style="padding:3px 10px">${esc(T("发一条测试播报"))}</button>
-          <button type="button" id="imReconnect" style="padding:3px 10px">${esc(T("重连"))}</button>
+        <div class="im-ch-cfg" data-im-cfg="wechat"${cfgOpen.wechat ? "" : " hidden"}>
+          <div style="display:flex;gap:8px;align-items:center">
+            <button type="button" id="imWxQr" data-im-act="wx-qr" style="padding:3px 10px">${esc(
+              wx.hasToken ? T("重新扫码绑定") : T("扫码绑定微信"),
+            )}</button>
+            <span id="imWxQrMsg" style="opacity:.8">${esc(wx.hasToken ? T("已绑定") : T("未绑定"))}</span>
+          </div>
+          <div id="imWxQrBox" style="margin-top:6px"></div>
+          <div style="display:grid;grid-template-columns:86px 1fr;gap:6px;margin-top:6px;align-items:center">
+            <!-- 同 QQ：ilink id 就是本人，白名单不再单独填一遍（主进程保存时自动并入）。 -->
+            <span>${esc(T("我的 ilink id"))}</span>
+            <input id="imWxUser" value="${esc(wx.userId)}" placeholder="${esc(T("先给机器人发一条消息，再「设为本人」"))}"
+                   style="padding:3px 6px;background:color-mix(in srgb, var(--fg,#e6e6e6) 7%, transparent);color:inherit;border:1px solid var(--line,#2b323c);border-radius:6px">
+          </div>
+          ${wx.lastError ? `<div class="im-hint" style="color:#ff8f8f">${esc(wx.lastError)}</div>` : ""}
+          <div class="im-actions">
+            <button type="button" id="imSaveWx" style="padding:3px 10px">${esc(T("保存设置"))}</button>
+          </div>
         </div>
-        ${st.plaintext ? `<div style="color:#f0b429;margin-top:6px">${esc(st.plaintext)}</div>` : ""}
       </div>
-      </details>
+
+      <!-- 两颗通道无关的动作：测试播报走所有已启用通道，重连重建全部长连接 -->
+      <div class="im-actions" style="margin-top:8px">
+        <button type="button" id="imTest" style="padding:3px 10px">${esc(T("发一条测试播报"))}</button>
+        <button type="button" id="imReconnect" style="padding:3px 10px">${esc(T("重连"))}</button>
+      </div>
+      ${st.plaintext ? `<div style="color:#f0b429;margin-top:6px">${esc(st.plaintext)}</div>` : ""}
 
       <div style="border-top:1px solid var(--line,#2b323c);padding-top:8px;margin-top:10px">
         <div style="display:flex;align-items:center;gap:8px">
@@ -394,24 +440,19 @@
     `;
 
     p.querySelector("#imClose").addEventListener("click", hide);
-    /* 折叠区一刷新就被 innerHTML 重建：把展开状态记在外面，否则用户刚摊开就被下一次
-       状态推送合上（引导轮询每 1.5s 会重绘一次）。 */
-    const adv = p.querySelector("#imAdv");
-    if (adv) adv.addEventListener("toggle", () => { advOpen = !!adv.open; });
+    /* 「配置」展开态存在模块态里（cfgOpen），重绘时按它写 hidden —— 否则下一次状态推送
+       就把用户刚摊开的配置合上。切换只翻那一个节点，不重绘整块（输入框里的字不会丢）。 */
     p.querySelector("#imQqOn").addEventListener("change", (e) => save({ qq: { enabled: e.target.checked } }));
     p.querySelector("#imWxOn").addEventListener("change", (e) => save({ wechat: { enabled: e.target.checked } }));
+    /* 每个通道各自保存自己的字段：只提交本通道那份，另一个通道不受影响
+       （主进程的 setConfig 按 key 合并）。白名单不单独提交 —— openid / ilink id 就是本人，
+       主进程保存时自动并进白名单（见 im-bridge.js 的 setConfig）。 */
     p.querySelector("#imSave").addEventListener("click", () => {
       const qqSecret = p.querySelector("#imQqSecret").value.trim();
       const patch = {
-        prefix: p.querySelector("#imPrefix").value.trim() || "/",
         qq: {
           appId: p.querySelector("#imQqAppId").value.trim(),
           openid: p.querySelector("#imQqOpenid").value.trim(),
-        },
-        wechat: { userId: p.querySelector("#imWxUser").value.trim() },
-        whitelist: {
-          qq: splitList(p.querySelector("#imWlQq").value),
-          wechat: splitList(p.querySelector("#imWlWx").value),
         },
       };
       if (qqSecret) {
@@ -420,6 +461,11 @@
         patch.qq.enabled = true;
       }
       save(patch);
+    });
+    p.querySelector("#imSaveWx").addEventListener("click", () => {
+      save({
+        wechat: { userId: p.querySelector("#imWxUser").value.trim() },
+      });
     });
     p.querySelector("#imTest").addEventListener("click", () => {
       pushIm({ title: T("MTNode 测试播报"), body: T("能看到这条，说明通道已经通了。") });
@@ -471,16 +517,8 @@
     return p;
   }
 
-  function splitList(s) {
-    return String(s || "")
-      .split(/[,，\s]+/)
-      .map((x) => x.trim())
-      .filter(Boolean)
-      .slice(0, 20);
-  }
-
   /* ── 一键接通：**两个通道各一块、各一颗按钮** ───────────────────────────
-     只重绘 #imGuide（手填输入框在下面的「手动设置（高级）」里，不在这儿），
+     只重绘 #imGuide（手填输入框在各通道自己的「配置」里，不在这儿），
      所以轮询期间不会把用户正在敲的字冲掉。
      · QQ：缺凭据 → 起 Agent 引导会话；微信：缺绑定 → 取码并轮询。互不等待、互不牵连。
      · 「接通」= 完全打通，不是「填过字段」：QQ 要凭据 + 网关真连上过 + 有你 openid（播报得有收件人）；
@@ -653,6 +691,7 @@
       rounds,
       route: String((sess && sess.provider) || s.provider || "").trim() || "deepseek-official",
       model: String((sess && sess.model) || s.model || "").trim(),
+      mode: String((status && status.agent && status.agent.mode) || s.mode || "chat").trim() === "agent" ? "agent" : "chat",
       auto: !sess || sess._imAuto !== false /* 默认勾上 */,
       last: String((sess && lastAssistantText(sess)) || s.lastText || "").trim(),
       title: String((sess && sess.title) || s.title || "").trim(),
@@ -660,6 +699,78 @@
       tokens: Math.max(0, Number(s.tokens) || 0),
       tokenLimit: Math.max(0, Number(s.tokenLimit) || 0),
     };
+  }
+
+  /* ── 接活会话（主进程 cfg.agent.route：手机消息派给哪条会话执行下一轮）────────
+     面板只负责「看得见 + 改得了」，判断口径与内核 app-im-agent.js 的 resolveTarget 一致：
+       ""     = 跟随最近一条**成功**播报所属的会话（out + kind=push 审计行上的 sessionId）
+       "self" = 这条 IM 会话自己动手
+       <sid>  = 固定那条会话（被删了内核会回落到本会话，这里如实标出来） */
+  function agentRouteCfg() {
+    return String((status && status.agent && status.agent.route) || "").trim();
+  }
+
+  function agentRouteSessions() {
+    try {
+      const list = typeof agentSessions === "function" ? agentSessions() : null;
+      return Array.isArray(list) ? list.filter((x) => x && x.id) : [];
+    } catch (_) {
+      return [];
+    }
+  }
+
+  /* 最近一条成功播报属于哪条会话：审计是**新的在前**（主进程 auditList 已 reverse），
+     所以从 0 往后扫，第一条命中的就是最近的。失败的那条不算 —— 它可能根本没送达。 */
+  function latestPushSid() {
+    const rows = Array.isArray(audit) ? audit : [];
+    for (let i = 0; i < rows.length; i++) {
+      const r = rows[i];
+      if (!r || r.dir !== "out" || r.kind !== "push" || r.ok === false) continue;
+      const sid = String(r.sessionId || "").trim();
+      if (sid) return sid;
+    }
+    return "";
+  }
+
+  /* 现在实际会派给谁：{ val, follow, st, missing, noPush }。
+     missing = 指着的会话已经不存在了；noPush = 跟随播报但还没有任何一条成功的播报。 */
+  function agentRouteTarget(s) {
+    const val = agentRouteCfg();
+    const imSid = String((s && s.sid) || "").trim();
+    const list = agentRouteSessions();
+    const find = (id) => list.find((x) => String(x.id) === String(id)) || null;
+    if (val === "self") return { val, follow: false, st: (s && s.sess) || null, missing: "", noPush: false };
+    if (val) {
+      const st = find(val);
+      return { val, follow: false, st, missing: st ? "" : val, noPush: false };
+    }
+    const sid = latestPushSid();
+    if (sid && sid !== imSid) {
+      const st = find(sid);
+      return { val, follow: true, st, missing: st ? "" : sid, noPush: false };
+    }
+    return { val, follow: true, st: (s && s.sess) || null, missing: "", noPush: !sid };
+  }
+
+  function agentRouteText(s) {
+    const t = agentRouteTarget(s);
+    if (t.missing) return T("接活会话已不存在（会回落到本会话）：") + t.missing.slice(-6);
+    /* 跟随播报但一条播报都还没有（刚装好 / 刚从「IM 会话自己」切过来）：说清此刻落在本会话，
+       别把「跟随」写成它已经在跟某条会话了。 */
+    if (t.follow && t.noPush) return T("当前接活：跟随最近播报（还没有播报，先由本会话处理）");
+    const st = t.st;
+    const title = String((st && st.title) || "").trim() || (t.val === "self" ? T("IM 会话自己") : T("未命名会话"));
+    let running = false;
+    try {
+      running = !!(st && typeof sessionIsRunning === "function" && sessionIsRunning(st));
+    } catch (_) {}
+    return (
+      T("当前接活：") +
+      (t.follow ? T("跟随最近播报") + " · " : "") +
+      title +
+      " · " +
+      (running ? T("运行中") : T("空闲"))
+    );
   }
 
   function tokText(n) {
@@ -704,11 +815,54 @@
     const field =
       "padding:3px 6px;background:color-mix(in srgb, var(--fg,#e6e6e6) 7%, transparent);color:inherit;" +
       "border:1px solid var(--line,#2b323c);border-radius:6px;min-width:0";
+    /* 接活会话下拉：两条固定项（跟随最近播报 / 本会话自己）+ 现有会话各一条。
+       指着的会话被删了就把那个 id 也显出来（标「已不存在的会话」），不偷偷换成别的。 */
+    const rsel = agentRouteTarget(s);
+    const ropts = [
+      `<option value=""${rsel.val === "" ? " selected" : ""}>${esc(T("跟随最近播报"))}</option>`,
+      `<option value="self"${rsel.val === "self" ? " selected" : ""}>${esc(T("IM 会话自己"))}</option>`,
+    ];
+    const seenIds = new Set();
+    const rsess = agentRouteSessions();
+    const shown = rsess.slice(0, 30);
+    /* 固定会话排在 30 条之外时也得出现在清单里，否则下拉会显示成「跟随」而实际派给别的会话 */
+    if (rsel.val && rsel.val !== "self" && !shown.some((x) => String(x.id) === rsel.val)) {
+      const hit = rsess.find((x) => String(x.id) === rsel.val);
+      if (hit) shown.push(hit);
+    }
+    for (const x of shown) {
+      const id = String(x.id);
+      if (seenIds.has(id)) continue;
+      seenIds.add(id);
+      const name = String(x.title || "").trim() || T("未命名会话");
+      ropts.push(
+        `<option value="${esc(id)}"${rsel.val === id ? " selected" : ""}>${esc(name)}${
+          id === s.sid ? " " + esc(T("（本会话）")) : ""
+        }</option>`,
+      );
+    }
+    if (rsel.missing)
+      ropts.push(
+        `<option value="${esc(rsel.missing)}" selected>${esc(rsel.missing.slice(-6) + " " + T("（已不存在的会话）"))}</option>`,
+      );
     return `
       <div class="im-agent-head" style="display:flex;align-items:center;gap:8px;border-top:1px solid var(--line,#2b323c);padding-top:8px;margin-top:10px">
         <b style="flex:1">${esc(T("IM 会话"))}</b>
         <span data-im-live="state" style="opacity:.8">${esc(agentStateText(s))}</span>
       </div>
+      <div class="im-agent-route" style="display:grid;grid-template-columns:86px 1fr;gap:6px;align-items:center;margin-top:6px">
+        <span>${esc(T("接活会话"))}</span>
+        <select data-im-act="agent-route" style="${field}">${ropts.join("")}</select>
+      </div>
+      <div class="im-hint" data-im-live="route">${esc(agentRouteText(s))}</div>
+      <div class="im-agent-mode" style="display:grid;grid-template-columns:86px 1fr;gap:6px;align-items:center;margin-top:6px">
+        <span>${esc(T("对话模式"))}</span>
+        <select data-im-act="agent-mode" style="${field}">
+          <option value="chat"${s.mode === "chat" ? " selected" : ""}>${esc(T("轻聊（秒回 · 推荐）"))}</option>
+          <option value="agent"${s.mode === "agent" ? " selected" : ""}>${esc(T("工具远控（可操作桌面）"))}</option>
+        </select>
+      </div>
+      <div class="im-hint">${esc(T("手机直接发消息 = 轻聊秒回；需要桌面动手发 /do 任务；发 /help 看全部指令。"))}</div>
       <div class="im-agent-model" style="display:grid;grid-template-columns:86px 1fr;gap:6px;align-items:center;margin-top:6px">
         <span>${esc(T("模型"))}</span>
         <select data-im-act="agent-model" style="${field}">${ghost}${opts.join("")}</select>
@@ -751,20 +905,34 @@
     }
     const s = agentSnapshot();
     const groups = agentRoutes();
+    /* 接活目标 / 会话清单也算结构的一部分：手机那头 /给 改过、或新开 / 删了一条会话，
+       下拉里的选项就得跟着变（运行态不进签名，它走下面那行文字，免得 1.5s 重建一次）。 */
+    const rsel = agentRouteTarget(s);
     const sig = [
       s.sid,
       s.route,
       s.model,
+      s.mode,
       s.auto ? "1" : "0",
       groups.map((g) => (g && g.id ? g.id + ":" + ((g.models || []).join(",")) : "")).join("|"),
+      rsel.val + "/" + rsel.missing,
+      agentRouteSessions()
+        .slice(0, 30)
+        .map((x) => String(x.id) + ":" + String(x.title || ""))
+        .join(","),
     ].join("#");
     if (force || sig !== agentSig) {
       box.innerHTML = agentHtml(s, groups);
       agentSig = sig;
     }
-    /* 只刷文字：状态行 / 最近一轮 / 回执（不重建，免得把打开的下拉与焦点冲掉） */
+    /* 只刷文字：状态行 / 接活目标 / 最近一轮 / 回执（不重建，免得把打开的下拉与焦点冲掉） */
     const stateEl = box.querySelector('[data-im-live="state"]');
     if (stateEl) stateEl.textContent = agentStateText(s);
+    const routeEl = box.querySelector('[data-im-live="route"]');
+    if (routeEl) {
+      routeEl.textContent = agentRouteText(s);
+      routeEl.style.color = agentRouteTarget(s).missing ? "#ff9f9f" : "";
+    }
     const tokEl = box.querySelector('[data-im-live="tokens"]');
     if (tokEl) tokEl.textContent = agentTokensText(s);
     const lastEl = box.querySelector('[data-im-live="last"]');
@@ -800,6 +968,54 @@
       agentNote = T("已切换模型：") + model;
       agentNoteErr = false;
     }
+    renderAgent(true);
+  }
+
+  /* 接活会话下拉：改完即写主进程的 cfg.agent.route（面板与手机 /给、/回 改的是同一份）。
+     不走 save()：那会把整块面板重绘一遍，另一个通道里正在敲的字会被冲掉。 */
+  async function onAgentRoute(sel) {
+    const v = String((sel && sel.value) || "").trim();
+    try {
+      await api.imConfig({ agent: { route: v } });
+    } catch (e) {
+      agentNote = T("保存失败：") + ((e && e.message) || e);
+      agentNoteErr = true;
+      renderAgent(true);
+      return;
+    }
+    if (status) status.agent = Object.assign({}, status.agent || {}, { route: v });
+    const s = agentSnapshot();
+    if (v === "") agentNote = T("手机消息改成跟随最近一条播报的会话");
+    else if (v === "self") agentNote = T("手机消息改回由 IM 会话自己动手");
+    else {
+      const st = agentRouteSessions().find((x) => String(x.id) === v);
+      agentNote = T("手机消息以后派给「") + (String((st && st.title) || "").trim() || T("未命名会话")) + "」";
+    }
+    agentNoteErr = false;
+    renderAgent(true);
+    /* 接活目标那行文字也跟着变（签名没变时 box 不会重建，文字得手刷一次） */
+    const routeEl = panel && panel.querySelector('[data-im-live="route"]');
+    if (routeEl) routeEl.textContent = agentRouteText(s);
+  }
+
+  async function onAgentMode(sel) {
+    const v = String((sel && sel.value) || "").trim() === "agent" ? "agent" : "chat";
+    const k = agentKernel();
+    try {
+      if (k && typeof k.setMode === "function") await k.setMode(v);
+      else if (api.imConfig) await api.imConfig({ agent: { mode: v } });
+    } catch (e) {
+      agentNote = T("保存失败：") + ((e && e.message) || e);
+      agentNoteErr = true;
+      renderAgent(true);
+      return;
+    }
+    if (status) status.agent = Object.assign({}, status.agent || {}, { mode: v });
+    agentNote =
+      v === "agent"
+        ? T("已切到工具远控模式（agent）：后续消息直接调用精简桌面工具")
+        : T("已切到轻聊模式（chat）：直接聊天秒回，需要工具时发 /do 任务");
+    agentNoteErr = false;
     renderAgent(true);
   }
 
@@ -912,6 +1128,8 @@
     if (!el || !el.getAttribute) return;
     const act = String(el.getAttribute("data-im-act") || "");
     if (act === "agent-model") return void onAgentModel(el);
+    if (act === "agent-route") return void onAgentRoute(el);
+    if (act === "agent-mode") return void onAgentMode(el);
     if (act === "agent-auto") return void onAgentAuto(el);
   }
 
@@ -983,7 +1201,7 @@
     if (!send) {
       ensureQqRun("failed");
       qqRun.err = true;
-      qqRun.msg = T("没有可用的会话发送入口（assistSend 未就绪）：展开「手动设置（高级）」手填。");
+      qqRun.msg = T("没有可用的会话发送入口（assistSend 未就绪）：展开「配置」手填。");
       renderGuide();
       return;
     }
@@ -1019,7 +1237,7 @@
       toast(
         qq.verifiedAt
           ? T("已经连上 QQ：给机器人发一句话就完成接通。")
-          : T("QQ 凭据已保存，正在连网关；连不上就展开「手动设置（高级）」看错误。"),
+          : T("QQ 凭据已保存，正在连网关；连不上就展开「配置」看错误。"),
       );
       return;
     }
@@ -1084,7 +1302,7 @@
     }
     const now = Date.now();
     if (now - qqRun.startedAt > GUIDE_RUN_MAX_MS) {
-      failQq(T("引导会话超时（20 分钟没有结果）：先看会话里卡在哪，再展开「手动设置（高级）」手填。"));
+      failQq(T("引导会话超时（20 分钟没有结果）：先看会话里卡在哪，再展开「配置」手填。"));
       return;
     }
     if (!qqRun.sid) {
@@ -1095,7 +1313,7 @@
           if (api.imGuideBegin) await api.imGuideBegin({ sessionId: sid, channel: "qq" });
         } catch (_) {}
       } else if (now - qqRun.startedAt > GUIDE_START_GRACE_MS) {
-        failQq(T("没能起会话（可能没配模型或网关没起来）：展开「手动设置（高级）」手填。"));
+        failQq(T("没能起会话（可能没配模型或网关没起来）：展开「配置」手填。"));
         return;
       } else return;
     }
@@ -1123,7 +1341,7 @@
     if (!qqRun.seen) {
       /* assistSend 里有几处 await，会话可能还没点火：给一段宽限，别把这当成「已结束」 */
       if (now - qqRun.startedAt > GUIDE_START_GRACE_MS)
-        failQq(T("引导会话没跑起来（模型或网关没就绪）：展开「手动设置（高级）」手填。"));
+        failQq(T("引导会话没跑起来（模型或网关没就绪）：展开「配置」手填。"));
       return;
     }
     /* 轮结束 → 取末条答复里的凭据块 */
@@ -1174,7 +1392,7 @@
 
   async function adoptFromText(channel, text) {
     const o = pickJson(text);
-    if (!o) return failQq(T("没在答复里找到 json 凭据块（```json）：展开「手动设置（高级）」手填。"));
+    if (!o) return failQq(T("没在答复里找到 json 凭据块（```json）：展开「配置」手填。"));
     if (o.error) return failQq(T("模型没拿到：") + String(o.error));
     const pick = (names) => {
       for (const n of names) {
@@ -1185,7 +1403,7 @@
     const appId = pick(["appId", "appid", "AppID", "clientId"]);
     const appSecret = pick(["appSecret", "appsecret", "AppSecret", "secret", "clientSecret"]);
     if (!appId || !appSecret)
-      return failQq(T("凭据块缺 AppID 或 AppSecret：展开「手动设置（高级）」手填。"));
+      return failQq(T("凭据块缺 AppID 或 AppSecret：展开「配置」手填。"));
     await adopt("qq", { channel: "qq", appId, appSecret });
   }
 
@@ -1394,12 +1612,12 @@
           qrOpened = true;
         } catch (_) {}
       }
-      /* 没弹出浏览器就把「手动设置（高级）」摊开：二维码地址在这儿，否则用户屏幕上什么都看不见
+      /* 没弹出浏览器就把微信的「配置」摊开：二维码地址在这儿，否则用户屏幕上什么都看不见
          （主按钮只留一行提示，不该让人自己去找）。 */
       if (!qrOpened) {
-        advOpen = true;
-        const d = panel && panel.querySelector("#imAdv");
-        if (d) d.open = true;
+        cfgOpen.wechat = true;
+        const d = panel && panel.querySelector('[data-im-cfg="wechat"]');
+        if (d) d.hidden = false;
       }
       box.innerHTML =
         `<div style="opacity:.85">${esc(T("已用默认浏览器打开绑定页：用手机微信扫码，或把下面的地址发到手机打开。"))}</div>` +
@@ -1539,6 +1757,13 @@
   async function refresh() {
     try {
       status = await api.imStatus();
+    } catch (_) {}
+    /* IM 会话 id 在全局留一份：任务完成播报要按它把「IM 会话自己完成」摘掉
+       （见 app-notify.js 的 imSelfSid）。不能等内核 ensure 过一遍才认得出来 ——
+       那之前跑到完成，手机上就又会多一条重复播报。 */
+    try {
+      const sid = String((status && status.agent && status.agent.sessionId) || "").trim();
+      if (sid && typeof S !== "undefined" && S) S._imAgentSid = sid;
     } catch (_) {}
     /* 扫码那轮的提示是一次性的：「请用手机微信扫码」要是留着，会把此刻真正该说的
        「还差 QQ 凭据」盖住（绑定成功后 refresh 里先清掉，再由确认分支写新的一句）。 */

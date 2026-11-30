@@ -125,6 +125,7 @@ const META_KEYS = [
   "noCanvasRead",
   "canvasFree",
   "noPlanFlow",
+  "imAgent",
   "assist",
   "assistEnded",
   "assistRunOpen",

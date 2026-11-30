@@ -2369,6 +2369,24 @@ const NODE_AGENT_TOOL_POLICY = {
    每一步前缀一致 —— 轮内改可见集是从第一个变化的 schema 起整段缓存失效，赔得更多。
    工具族按需注册（browser_* / 素材 / 音视频）也走这条通道：这一轮原话（+ 最近几轮用户
    消息）一句都没提到就整族点名藏掉（判据真源 app-nodes.js agentHiddenToolNames）。 */
+/* IM 远控精简工具档摘除名单（全在 dsh/gateway/tool-visibility.mjs 的 HIDEABLE_TOOLS 白名单里）：
+   手机上点不到桌面弹窗（ask_user_question），也不需要目标/清单/子代理/后台作业编排，整批摘除可省大量 schema token。 */
+const DSH_TOOLS_DROPPED_BY_IM_SLIM = [
+  "ask_user_question",
+  "todo_write",
+  "create_goal",
+  "get_goal",
+  "update_goal",
+  "subagent",
+  "subagent_fork",
+  "list_agents",
+  "send_message",
+  "interrupt_agent",
+  "job_list",
+  "job_output",
+  "job_kill",
+];
+
 function dshHiddenToolsFor(o) {
   if (!o || o.pure) return [];
   let names = [];
@@ -2381,6 +2399,7 @@ function dshHiddenToolsFor(o) {
     names = [];
   }
   names = Array.from(names || []);
+  if (o.imSlim) for (const n of DSH_TOOLS_DROPPED_BY_IM_SLIM) names.push(n);
   if (!o.dbGrounded) names.push("mtnode_db");
   /* 长周期任务状态工具同理：判据是「这一轮的运行体是不是状态机里的一个环节」
      （app-longtask.js 造的伪节点带 _lt 标记），不是就点名藏掉 —— 宿主只会回一句
@@ -3836,6 +3855,7 @@ function dshRunOnce(input, opts) {
        （dshRunTask 冻结在 opts.roundText；续跑轮也不会换成续跑指令）。noBrowser 已整档
        裁掉 browser_* 时不再重复点名。 */
     noBrowser: noBrowserOn,
+    imSlim: !!opts.imSlim,
     roundText: String(opts.roundText == null ? input == null ? "" : input : opts.roundText),
     roundHistory: opts.roundHistory,
   });

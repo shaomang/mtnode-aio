@@ -9980,21 +9980,14 @@ function imAskRenderer(cmd, text) {
       imLastResult.set(sender, msg);
       resolve({ text: msg });
     }, 15 * 60 * 1000);
-    imAnswerWaiters.set(id, { resolve, sender, timer });
+    const reply = cmd && typeof cmd.reply === "function" ? cmd.reply : null;
+    imAnswerWaiters.set(id, { resolve, sender, timer, reply });
     imBroadcast("im:incoming", {
       id,
       channel: String((cmd && cmd.channel) || ""),
       sender,
       text: String(text || ""),
     });
-    /* 3 秒还没结论就先回一句「收到」，免得手机那头以为没送达；结论随后单独发一条。 */
-    setTimeout(() => {
-      if (!imAnswerWaiters.has(id)) return;
-      try {
-        const p = cmd && typeof cmd.reply === "function" ? cmd.reply("收到，开始执行…") : null;
-        if (p && typeof p.catch === "function") p.catch(() => {});
-      } catch (_) {}
-    }, 3000);
   });
 }
 
@@ -10003,51 +9996,34 @@ async function imHandleCommand(cmd) {
   if (!raw) return { text: "" };
   const prefix = (im().status().prefix || "/").trim() || "/";
   const low = raw.toLowerCase();
-  if (low === prefix + "help" || low === "/help") {
+  const hasWin = BrowserWindow.getAllWindows().length > 0;
+  /* /last 秒回（直接读主进程缓存）；/help 与 /status 在界面开着时交渲染层直出完整信息，
+     界面没开时由这里兜底，避免两处指令表分裂，也绝不对斜杠命令触发多余模型自检。 */
+  if (low === prefix + "last" || low === "/last") {
+    const last = imLastResult.get(String(cmd.sender || "")) || "";
+    return { text: last ? clipImText(last) : "还没有最近一条运行结果。" };
+  }
+  if (!hasWin && (low === prefix + "help" || low === "/help")) {
     return {
       text:
-        "能做的事：\n" +
-        prefix + "status 查状态（在跑什么 / 队列）\n" +
-        prefix + "last 最近一条运行结果\n" +
-        "其它任意文字 = 下发给 MTNode 执行一条新指令",
+        "MTNode 微信 / QQ 指令（当前桌面界面未打开）：\n" +
+        prefix + "status 查看运行状态\n" +
+        prefix + "last 查看最近一条结果\n" +
+        "打开 MTNode 桌面端后即可轻聊，或用 /do 任务 调用桌面工具。",
     };
   }
-  if (low === prefix + "status" || low === "/status") {
+  if (!hasWin && (low === prefix + "status" || low === "/status")) {
     try {
       const st = await dsh().status();
       const runs = Number((st && st.running) || 0);
-      return { text: `MTNode 在线 · 运行中 ${runs} 项 · 通道 ${cmd.channel === "qq" ? "QQ" : "微信"}` };
+      return { text: `MTNode 后台在线（界面未开）· 运行中 ${runs} 项 · 通道 ${cmd.channel === "qq" ? "QQ" : "微信"}` };
     } catch (e) {
       return { text: "查状态失败：" + ((e && e.message) || String(e)) };
     }
   }
-  if (low === prefix + "last" || low === "/last") {
-    const last = imLastResult.get(String(cmd.sender || "")) || "";
-    return { text: last ? clipImText(last) : "" };
-  }
 
-  /* 确认卡的回复：确认 / 取消。确认后仍走渲染层那条固定会话（不在这里跑）。 */
-  const pend = imPendingConfirm.get(String(cmd.sender || ""));
-  if (pend && /^(确认|确定|执行|yes|y)$/i.test(raw)) {
-    imPendingConfirm.delete(String(cmd.sender || ""));
-    return imAskRenderer(cmd, pend.text);
-  }
-  if (pend && /^(取消|不用|算了|no|n)$/i.test(raw)) {
-    imPendingConfirm.delete(String(cmd.sender || ""));
-    return { text: "已取消，这条指令没有执行。" };
-  }
-  if (pend) imPendingConfirm.delete(String(cmd.sender || ""));
-
-  const g = await imGuard(raw);
-  if (g && g.verdict === "suspicious") {
-    imPendingConfirm.set(String(cmd.sender || ""), { channel: cmd.channel, text: raw, at: Date.now() });
-    return {
-      text:
-        "这条指令看着有风险" + (g.reason ? "：" + String(g.reason).slice(0, 120) : "") + "\n" +
-        "原文：" + clipImText(raw) + "\n" +
-        "回复「确认」执行，回复「取消」丢弃。",
-    };
-  }
+  /* 确认卡与安全自检统一收敛在渲染层 app-im-agent.js（先解斜杠命令、轻聊免检、
+     高危工具指令单次模型精检），此处不再重复调 imGuard，避免每条消息跑两遍模型。 */
   return imAskRenderer(cmd, raw);
 }
 
@@ -10077,6 +10053,19 @@ ipcMain.handle("im:guardResult", (event, payload) => {
 });
 /* 渲染层固定 IM 会话跑完一轮后，把结论交回这里（imAskRenderer 在等它）。
    迟到的回执（已超时 / 已被下一次覆盖）只回一行说明，不抛错、不假装成功。 */
+ipcMain.handle("im:progress", (event, payload) => {
+  const id = String((payload && payload.id) || "");
+  const text = String((payload && payload.text) || "").trim();
+  const w = imAnswerWaiters.get(id);
+  if (!w || !text || typeof w.reply !== "function") return { ok: false };
+  try {
+    const p = w.reply(text);
+    if (p && typeof p.catch === "function") p.catch(() => {});
+    return { ok: true };
+  } catch (_) {
+    return { ok: false };
+  }
+});
 ipcMain.handle("im:answer", (event, payload) => {
   const id = String((payload && payload.id) || "");
   const w = imAnswerWaiters.get(id);
