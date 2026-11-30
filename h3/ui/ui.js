@@ -269,9 +269,11 @@
      * 这是「超分把 64G 内存跑满、显存空着」那一档的正解开关，默认开 8G。 */
     const cacheGb = Math.max(0, Math.round(Number(st.optCacheRamGb) || 0));
     const map = [
+      ["optDisableDynamic", st.optDisableDynamicVram !== false],
+      ["optDisableCompiler", st.optDisableComfyCompiler !== false],
       ["optPinned", st.optDisablePinnedMemory !== false],
       ["optFp16", st.optFp16Intermediates !== false],
-      ["optExpand", st.optExpandableSegments !== false],
+      ["optExpand", st.optExpandableSegments === true],
       ["optCacheRam", cacheGb > 0],
       ["optRebuildRam", st.optRebuildOnRamHigh !== false],
     ];
@@ -282,6 +284,50 @@
         el.addEventListener("change", saveLaunchOpts);
       }
       if (el) el.checked = !!on;
+    }
+    const resEl = $("optReserveVramGb");
+    if (resEl && !resEl._bound) {
+      resEl._bound = true;
+      resEl.addEventListener("change", saveLaunchOpts);
+    }
+    if (resEl) {
+      const rv = Number(st.optReserveVramGb);
+      resEl.value = String(Number.isFinite(rv) && rv >= 0 ? rv : 1.5);
+    }
+    const tierEl = $("optModelTier");
+    if (tierEl && !tierEl._bound) {
+      tierEl._bound = true;
+      tierEl.addEventListener("change", saveLaunchOpts);
+    }
+    if (tierEl) {
+      tierEl.value = String(st.optModelTier || "auto");
+    }
+    const dlBtn = $("btnDownloadW6a8");
+    if (dlBtn && !dlBtn._bound) {
+      dlBtn._bound = true;
+      dlBtn.addEventListener("click", downloadW6a8Now);
+    }
+    if (dlBtn) {
+      const inv = st.modelInventory || null;
+      const allW6 = !!(inv && inv.hasFlW6 && inv.hasRefW6 && inv.hasVaeInt8);
+      dlBtn.disabled = !!st.installing || !st.installed;
+      dlBtn.textContent = allW6 ? "已装 16G 省显存权重" : "下载 16G 省显存权重";
+    }
+    const tierInfo = $("modelTierInfo");
+    if (tierInfo) {
+      const inv = st.modelInventory || null;
+      if (!inv) {
+        tierInfo.textContent = "";
+      } else {
+        const parts = [];
+        if (inv.hasAnyW6) parts.push("W6A8(14.9G) ✓");
+        if (inv.hasAnyInt8) parts.push("INT8(19.5G) ✓");
+        if (inv.hasVaeInt8) parts.push("VideoVAE INT8(2.6G) ✓");
+        else if (inv.hasVaeFp16) parts.push("VideoVAE FP16(4.9G)");
+        tierInfo.textContent = parts.length
+          ? "已装权重：" + parts.join(" · ")
+          : "已装权重：尚未就绪";
+      }
     }
     const gbEl = $("optCacheRamGb");
     if (gbEl && !gbEl._bound) {
@@ -302,6 +348,20 @@
       thEl.value = String(n > 0 ? n : 0);
     }
     renderMemRail(st);
+  }
+
+  async function downloadW6a8Now() {
+    if (!api.downloadLowVramModels) return;
+    const dlBtn = $("btnDownloadW6a8");
+    if (dlBtn) dlBtn.disabled = true;
+    logLine("开始下载官方 16G 省显存权重（pruned_w6a8 14.9G + video_vae_int8_convrot 2.6G，无额外 LoRA）…");
+    try {
+      const r = await api.downloadLowVramModels();
+      if (r && r.ok) logLine("[w6a8] " + (r.message || "已就绪"));
+      else logLine("[w6a8] 失败：" + ((r && (r.message || r.error)) || "未知错误"));
+    } finally {
+      refresh();
+    }
   }
 
   /* 内存护栏现状：后端自己报的空闲 / 总内存 + 最近一次回收时间。
@@ -347,7 +407,19 @@
     const thEl = $("optArenaThreads");
     const threads = Math.max(0, Math.min(64, Math.round(Number(thEl && thEl.value) || 0)));
     if (thEl) thEl.value = String(threads);
+    const resEl = $("optReserveVramGb");
+    const reserveGb = Math.max(
+      0,
+      Math.min(16, Math.round((Number(resEl && resEl.value) || 0) * 10) / 10),
+    );
+    if (resEl) resEl.value = String(reserveGb);
+    const tierEl = $("optModelTier");
+    const modelTier = String((tierEl && tierEl.value) || "auto");
     const r = await api.setLaunchOpts({
+      optDisableDynamicVram: !!($("optDisableDynamic") && $("optDisableDynamic").checked),
+      optDisableComfyCompiler: !!($("optDisableCompiler") && $("optDisableCompiler").checked),
+      optReserveVramGb: reserveGb,
+      optModelTier: modelTier,
       optDisablePinnedMemory: !!$("optPinned").checked,
       optFp16Intermediates: !!$("optFp16").checked,
       optExpandableSegments: !!$("optExpand").checked,

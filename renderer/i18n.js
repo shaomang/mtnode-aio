@@ -4917,6 +4917,255 @@
      通道，全应用只此一份模型与缓存），所以这一组词条只有「现况 / 下载 / 语言 / 转录块」这几件事，
      旧后端那套「安装目录 / 环境依赖 / 解码器 / 热词」的词条已随插件一并摘除。 */
   Object.assign(EN, {
+    /* 微信 / QQ 通道（renderer/app-im-bridge.js + im-bridge.js）：状态栏那颗 💬 与它的面板 */
+    "微信 / QQ 播报与远控": "WeChat / QQ broadcast & remote control",
+    "关闭面板（Esc）": "Close panel (Esc)",
+    "启用": "Enable",
+    "我的 openid": "My openid",
+    "先给机器人发一条消息，再从下方审计里「设为本人」":
+      "Message the bot once, then use “This is me” in the log below",
+    "微信（腾讯 iLink）": "WeChat (Tencent iLink)",
+    "重新扫码绑定": "Re-scan to rebind",
+    "扫码绑定微信": "Scan to bind WeChat",
+    "已绑定": "Bound",
+    "未绑定": "Not bound",
+    "我的 ilink id": "My iLink id",
+    "先给机器人发一条消息，再「设为本人」": "Message the bot once, then use “This is me”",
+    "指令前缀": "Command prefix",
+    "白名单 QQ": "QQ allowlist",
+    "白名单微信": "WeChat allowlist",
+    "保存设置": "Save settings",
+    "发一条测试播报": "Send a test broadcast",
+    "重连": "Reconnect",
+    "最近记录": "Recent log",
+    "清空": "Clear",
+    "设为本人": "This is me",
+    "还没有记录": "No records yet",
+    "已登记为本人": "Registered as you",
+    "已保存（留空则不修改）": "Saved (leave empty to keep)",
+    "粘贴一次即可": "Paste once",
+    "MTNode 测试播报": "MTNode test broadcast",
+    "能看到这条，说明通道已经通了。": "If you can see this, the channel works.",
+    "已提交一条测试播报（没收到就看下面的记录）": "Test broadcast queued (check the log below if it never arrives)",
+    "已重连": "Reconnected",
+    "正在取二维码…": "Fetching the QR code…",
+    "请用手机微信扫码": "Scan with WeChat on your phone",
+    "微信已绑定": "WeChat bound",
+    "已用默认浏览器打开绑定页：用手机微信扫码，或把下面的地址发到手机打开。":
+      "Opened the binding page in your default browser — scan it with WeChat, or send the URL below to your phone.",
+    "取二维码失败": "Could not fetch the QR code",
+    "已连接": "Connected",
+    "连接中": "Connecting",
+    "未连接": "Disconnected",
+    "异常": "Error",
+    "未启用": "Disabled",
+    "（已启用）": " (on)",
+    "（未启用）": " (off)",
+    /* ── 任务完成播报的固定格式（im-bridge 的 push → 手机微信 / QQ，正文在
+       renderer/app-im-bridge.js 的 pushIm 里拼）：第一行说明这条播报是什么，随后
+       项目文件夹 / 会话标题 / 简报内容 各一行。缺项时用下面三条兜底，不留空行。
+       「项目文件夹：」「未设置目录」两条前面已有（开发节点的项目文件夹那一组）。 */
+    "【MTNode 任务完成】": "[MTNode · Task done]",
+    "会话标题：": "Session: ",
+    "简报内容：": "Summary: ",
+    "未命名会话": "Untitled session",
+    "这一轮没有文字摘要": "No summary for this round",
+    /* ── im.guide.*：一站式凭据获取引导（renderer/app-im-bridge.js 的 #imGuide + im-guide.js）
+       分组名沿用计划里的 im.guide.*，但本文件的键一律是 T() 里的中文原句（键即原文，zh 直接
+       回显键本身），所以这里不写 im.guide.xxx 这种点号键 —— 那样写 t() 永远命中不到。
+       面板现在是「QQ / 微信各一块、各一颗按钮」，所以这里按通道排，不再有「QQ ① / 微信 ①」那种分步卡条目：
+          · 两个通道各自的状态行 / 一键接通按钮 / 还差什么的说明；
+          · 引导会话的过程与失败原因（起不来、超时、答复里没有 json、剪贴板没认出…）；
+          · 微信扫码绑定那几行。
+       旧分步卡专有的词条（「三步」「一键获取（起 Agent）」「QQ ① / ② / ③」「微信（腾讯 iLink）两步」
+       「扫码即绑定」「微信 ① / ②」「凭据已填，还没校验过」「还没有凭据」等）随分步卡一起删了：
+       JS 里已无引用，留着就是一片死词条。
+       手动区那颗「校验凭据」按钮也删了（真校验只留在引导会话采纳后的那一步），它独占的两条
+       「校验凭据」「正在校验并加密保存…」跟着删；采纳后的自动校验还在，只是换了说法
+       （「正在加密保存并确认凭据是否可用…」+「凭据可用」/「凭据不可用：」），这三条在上面。
+       故意不译的几类（都在同一文件里）：
+         · 商品名词：AppID / AppSecret（中英同形，登记了也是原样回显）；
+         · 注入给引导会话的正文片段（「【当前面板状态】」「【收尾】」「正文最后给一个 json 代码块…」
+           「（来自 MTNode「IM 播报」面板 · …）」「面板里已有 AppID：」「还没有 AppSecret」等）：
+           引导正文本身是中文提示词，把标题译成英文只会让同一段里半中半英，更糟；
+         · im-guide.js 里运行期拼出来的步骤说明（「QQ 未填完 · 微信未绑定」「最近一次真校验：<时间>」）
+           是主进程拼好的整串，键对不上，硬译只会留下半截中文。 */
+    "微信": "WeChat",
+    /* 状态点（.im-live）的读屏标签：绿点 = 已接通、灰点 = 未接通。面板上不再写
+       「QQ 已接通 1020…11」这类状态句（用户口径：状态看那颗点），旧的四条跟着删。 */
+    "已接通": "Connected",
+    "未接通": "Not connected",
+    "一键接通 QQ": "Connect QQ",
+    "一键接通微信": "Connect WeChat",
+    "点按钮让 Agent 去 QQ 开放平台取 AppID / AppSecret（登录交给你）":
+      "Click the button and an agent will fetch the AppID / AppSecret from the QQ open platform (you handle the login)",
+    "凭据已保存，正在连 QQ 网关…": "Credentials saved — connecting to the QQ gateway…",
+    "已连上 QQ：给机器人发一句话，面板自动认你为本人并完成接通":
+      "QQ gateway connected: send the bot one message and this panel registers you automatically",
+    "点按钮取二维码，用手机微信扫码确认（码只交给系统浏览器）":
+      "Click the button for a QR code and scan it with WeChat (the code only ever goes to your system browser)",
+    "已绑定机器人：给机器人发一句话，面板自动认你为本人并完成接通":
+      "Bot bound: send it one message and this panel registers you automatically",
+    "正在连 QQ 网关；连上后给机器人发一句话就完全接通。":
+      "Connecting to the QQ gateway; send the bot one message afterwards to finish.",
+    "QQ 凭据已保存，正在连网关；给机器人发一句话就完全接通。":
+      "QQ credentials saved — connecting to the gateway; send the bot one message to finish.",
+    "已绑定机器人。给机器人发一句话就完成接通（面板会自动登记为本人）。":
+      "Bot bound. Send it one message to finish (this panel registers you automatically).",
+    "通道报错：": "Channel error: ",
+    "已经连上 QQ：给机器人发一句话就完成接通。": "QQ gateway is up — send the bot one message to finish connecting.",
+    "QQ 凭据已保存，正在连网关；连不上就展开「手动设置（高级）」看错误。":
+      "QQ credentials saved — connecting to the gateway; if it fails, expand “Manual settings (advanced)” for the error.",
+    "已接通：": "Connected: ",
+    "一键接通（交给 Agent）": "Connect in one click (an agent does the work)",
+    "引导中…": "Guiding…",
+    "手动设置（高级）": "Manual settings (advanced)",
+    "已经接通了：要看细节展开下面的「手动设置（高级）」。":
+      "Already connected — expand “Manual settings (advanced)” for the details.",
+    "要看细节、重填或重新扫码，展开下面的「手动设置（高级）」。":
+      "Expand “Manual settings (advanced)” for details, to re-enter values, or to scan again.",
+    "还差 QQ 凭据和微信绑定": "Still missing QQ credentials and the WeChat binding",
+    "还差 QQ 凭据（AppID / Secret）": "Still missing QQ credentials (AppID / Secret)",
+    "还差微信扫码绑定": "Still missing the WeChat scan-to-bind",
+    "（点上面的按钮）": " (click the button above)",
+    "（通道异常，展开手动设置看原因）":
+      " (channel error — expand manual settings for the reason)",
+
+    "正在加密保存并确认凭据是否可用…":
+      "Saving encrypted and checking whether the credentials work…",
+    "凭据可用": "Credentials work",
+    "凭据不可用：": "Credentials do not work: ",
+    /* ── 手机 IM 头像图（主进程 im-avatar.js → preload imAvatar → 面板里那一块）──
+       产物是 512×512 的 PNG：图标缩到 76% 居中、四周留白，微信 / QQ 按内切圆裁完四角还在。
+       「在文件夹中显示」沿用文件前段既有那条，不重复定义。 */
+    "头像图片": "Avatar image",
+    "已生成头像（512×512，四周留白防圆形裁切）":
+      "Avatar ready (512×512, padded so the round crop never cuts it)",
+    "头像生成失败：": "Avatar generation failed: ",
+    "正在起引导会话…": "Starting the guide session…",
+    "引导已经在跑，等它结束": "A guide is already running — wait for it to finish",
+    "引导会话在跑：跟着它开的那一屏操作就行，跑完这里自动采纳。":
+      "The guide session is running: follow the screen it opened; this panel adopts the result when it finishes.",
+    "引导会话结束了，正在从答复里取凭据…": "The guide session ended — reading the credentials from its reply…",
+    "接着上次那条引导会话在跑…": "Following the earlier guide session…",
+    /* 「已采纳」在文件前段已有（"Adopted"），这里不重复定义 */
+    "已登记为本人：": "Registered as you: ",
+    /* ── 最近记录（分页 / 搜索 / 每条收进下拉）与 IM 会话的上下文用量 ── */
+    "搜索记录": "Search log",
+    "没有匹配的记录": "No matching entries",
+    /* 「上一页 / 下一页 / 压缩」文件前段已有同值词条，这里不重复定义 */
+    "第 {a} / {b} 页": "Page {a} / {b}",
+    "共 {n} 条 · 每页 {p} 条": "{n} entries · {p} per page",
+    "上下文：约 {n} tok": "Context: ~{n} tok",
+    " / 压缩线 {n}": " / compact at {n}",
+    "压缩这条 IM 会话的上下文？较早的消息会折叠成摘要（当前约 {n} tok）。":
+      "Compact this IM session's context? Older messages are folded into a summary (currently ~{n} tok).",
+    "清空这条 IM 会话的所有消息？播报记录与最近结果不受影响，但「接着刚才那个」的上下文就没了。":
+      "Clear every message in this IM session? The push log and recent results stay, but the “continue from earlier” context is gone.",
+    "已取消（引导会话本身还在，去会话里按停它）。":
+      "Cancelled (the guide session is still there — stop it in the session).",
+    "先等这一轮跑完：会话还在运行，插队会把引导话塞进别人的这一轮。":
+      "Wait for this round to finish: the session is still running, and cutting in would push the guide text into someone else’s round.",
+    "没有可用的会话发送入口（assistSend 未就绪）：展开「手动设置（高级）」手填。":
+      "No session send entry is available (assistSend is not ready): expand “Manual settings (advanced)” and type the values in.",
+    "引导会话超时（20 分钟没有结果）：先看会话里卡在哪，再展开「手动设置（高级）」手填。":
+      "The guide session timed out (no result in 20 minutes): see where it got stuck, then expand “Manual settings (advanced)” and type the values in.",
+    "没能起会话（可能没配模型或网关没起来）：展开「手动设置（高级）」手填。":
+      "Could not start a session (no model configured, or the gateway is down): expand “Manual settings (advanced)” and type the values in.",
+    "引导会话不见了（被删除或换了画布）：重开一次吧。":
+      "The guide session is gone (deleted, or the canvas changed): start it once more.",
+    "引导会话没跑起来（模型或网关没就绪）：展开「手动设置（高级）」手填。":
+      "The guide session never started (model or gateway not ready): expand “Manual settings (advanced)” and type the values in.",
+    "引导会话结束但没有答复正文：先看会话里是不是报错了。":
+      "The guide session ended without reply text: check whether the session reported an error.",
+    "没在答复里找到 json 凭据块（```json）：展开「手动设置（高级）」手填。":
+      "No json credential block (```json) in the reply: expand “Manual settings (advanced)” and type them in.",
+    "凭据块缺 AppID 或 AppSecret：展开「手动设置（高级）」手填。":
+      "The credential block lacks AppID or AppSecret: expand “Manual settings (advanced)” and type them in.",
+    "模型没拿到：": "The model could not get them: ",
+    "采纳失败（没拿到原因）": "Adoption failed (no reason given)",
+    "没拿到原因": "no reason given",
+
+    "二维码过期了：点「扫码绑定微信」重新取一张。":
+      "The QR code expired: click “Scan to bind WeChat” for a fresh one.",
+    "取不到二维码：": "Could not get the QR code: ",
+    "请用手机微信扫码并在手机上确认": "Scan with WeChat on your phone and confirm it there",
+    "绑定失败：": "Binding failed: ",
+    "机器人": "Bot",
+    "已绑定。还没记下你的 ilink id：先给机器人发一句话，再从下面「最近记录」里点「设为本人」。":
+      "Bound. Your iLink id is not recorded yet: message the bot once, then click “This is me” in the log below.",
+    "已绑定，但还没记下你的 ilink id：先给机器人发一句话，再从下方审计里点「设为本人」。":
+      "Bound, but your iLink id is not recorded yet: message the bot once, then click “This is me” in the log below.",
+    /* ── IM 会话（renderer/app-im-bridge.js 的 #imAgent → agentHtml / agentAct）──────
+       一条固定的「微信 / QQ 播报远控」Agent 会话的控制面：状态行、模型下拉、自动压缩勾选、
+       立即压缩 / 清空会话 / 打开这条会话，以及每次动作后那一行回执（成功与失败都在这儿）。
+       模型中与「运行中」「第 {n} 轮」「空闲」「没拿到原因」前面已有，不重复定义。
+       最后三条是给 renderer/app-im-agent.js（内核，尚未落地）回给手机的那三句预留的：
+       内核一旦接上就按这三句发，先登记好，免得英文界面里突然冒中文。 */
+    "IM 会话": "IM session",
+    "未就绪": "Not ready",
+    "IM 会话内核还没加载（renderer/app-im-agent.js）：加载后这里会出现模型、自动压缩与清空按钮。":
+      "The IM session kernel has not loaded yet (renderer/app-im-agent.js): once it does, the model picker, auto-compaction and clear controls appear here.",
+    "还没有会话": "No session yet",
+    /* 拼在「空闲 · 」后面（agentStateText），所以是小写开头、不带前导空格 */
+    "已完成 {n} 轮": "completed rounds: {n}",
+    "（不在当前服务商清单里）": " (not in this provider’s model list)",
+    "接近上限自动压缩": "Auto-compact near the limit",
+    "最近一轮：": "Last round: ",
+    "还没有跑过": "nothing has run yet",
+    "立即压缩": "Compact now",
+    "清空会话": "Clear session",
+    "打开这条会话": "Open this session",
+    "已切换模型：": "Model switched: ",
+    "这只模型不属于当前服务商": "That model does not belong to the current provider",
+    "这条会话还没建出来": "This session has not been created yet",
+    "已开启接近上限自动压缩": "Auto-compaction near the limit is on",
+    "已关闭接近上限自动压缩": "Auto-compaction near the limit is off",
+    "正在压缩…": "Compacting…",
+    "压缩没成功：": "Compaction failed: ",
+    "已压缩": "Compacted",
+    "正在跑，等这一轮结束再清空": "It is running — wait for this round to end before clearing",
+    "清空没成功：": "Could not clear: ",
+    "已清空": "Cleared",
+    "已打开这条会话": "Opened this session",
+    /* 内核（renderer/app-im-agent.js）回给手机的三句，暂未落地 */
+    "已排队，前面还有一轮": "Queued behind the round that is running",
+    "播报已暂停": "Broadcasts paused",
+    "已重发上一条": "Last broadcast sent again",
+    /* 内核（renderer/app-im-agent.js）回给手机 / 面板的那些句子。
+       注入给模型的提示词片段（【最近播报】…、【用户从手机发来】、（提醒：… 不在表里 ——
+       它们是人设正文的一部分，翻成英文只会让同一段半中半英。 */
+    "会话接口不可用（newAgentSession 缺失），IM 会话没建起来":
+      "Session API unavailable (newAgentSession missing) — the IM session was not created",
+    "IM 会话没建起来": "The IM session was not created",
+    "已送达": "delivered",
+    "上下文压缩没有生效（没有可压缩的内容或模型调用失败）":
+      "Context compaction had no effect (nothing to compact, or the model call failed)",
+    "没跑成：": "Not run: ",
+    "这一条是空的，没有执行。": "This message is empty — nothing was executed.",
+    "没跑成：会话发送入口不可用（agentSessionSend 缺失）":
+      "Not run: the session send entry is unavailable (agentSessionSend missing)",
+    "这一轮没有拿到文字答复（可能没跑起来，或者只有工具调用）：可以打开桌面上的「{title}」看现场。":
+      "No text reply from this round (it may not have started, or it only made tool calls). Open \"{title}\" on the desktop to see what happened.",
+    "（这一轮没有文字输出）": "(this round produced no text)",
+    "当前模型：": "Current model: ",
+    "可选：": "Available: ",
+    "没换成：": "Could not switch: ",
+    "用法：/播报 开 或 /播报 停": "Usage: /broadcast on  or  /broadcast off",
+    "没设成：": "Could not set: ",
+    "播报已恢复": "Broadcasts resumed",
+    "还没有可重发的播报": "No broadcast to resend yet",
+    "没有等你确认的指令": "There is no command waiting for your confirmation",
+    "已取消，这条指令没有执行。": "Cancelled — this command was not executed.",
+    "这条指令看着有风险": "This command looks risky",
+    "原文：": "Original: ",
+    "回复「确认」执行，回复「取消」丢弃。": "Reply \"confirm\" to run it, or \"cancel\" to discard it.",
+    "没选模型": "No model selected",
+    "只有：": "only: ",
+    "压缩入口不可用（agentCompactRun 缺失）":
+      "Compaction entry unavailable (agentCompactRun missing)",
+    "压缩超时了（模型没有响应），可以稍后再试": "Compaction timed out (the model did not respond) — try again later",
+    "（AppID ": "(AppID ",
     /* 本轮新增：转录按钮 / 文本区 / 运行前闸门（音频节点自己转写，文字节点只取文字） */
     "转录": "Transcribe",
     "已转录": "Transcribed",
@@ -8544,6 +8793,7 @@
       "While recording, data stays in memory — it is written to disk only after you stop: ",
     "用系统默认麦克风采集；Esc 等同「取消」（会再问一次）":
       "Captured from the system default microphone; Esc equals Cancel (it asks once more)",
+    "按住标题栏拖动面板": "Drag the title bar to move this panel",
     "用麦克风现场录一段：录完落成 record_yyyymmddhhmmss.mp3 并绑定本节点":
       "Record from the microphone: the take becomes record_yyyymmddhhmmss.mp3 and is bound to this node",
     "这一次录制还没结束": "This recording has not finished yet",

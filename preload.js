@@ -537,6 +537,60 @@ contextBridge.exposeInMainWorld('api', {
   authWechatLocal: () => ipcRenderer.invoke('auth:wechatLocal'),
   authWechatLaunch: () => ipcRenderer.invoke('auth:wechatLaunch'),
   authMe: () => ipcRenderer.invoke('auth:me'),
+  /* 微信 / QQ 通道（footer 那颗「IM 播报」，主进程 im-bridge.js）：面板只拿状态与审计，
+     凭据（AppSecret / iLink token）永远留在主进程，绝不回传渲染层。 */
+  imStatus: () => ipcRenderer.invoke('im:status'),
+  imConfig: (patch) => ipcRenderer.invoke('im:config', patch || {}),
+  imWhitelistAdd: (channel, id) => ipcRenderer.invoke('im:whitelistAdd', { channel, id }),
+  imAudit: () => ipcRenderer.invoke('im:audit'),
+  imAuditClear: () => ipcRenderer.invoke('im:auditClear'),
+  imQrStart: () => ipcRenderer.invoke('im:qrStart'),
+  imQrPoll: (id) => ipcRenderer.invoke('im:qrPoll', id),
+  imPush: (payload) => ipcRenderer.invoke('im:push', payload || {}),
+  /* 模型自检的回执：主进程把手机发来的指令转过来（im:guard），这里判完把结论送回去 */
+  imGuardResult: (payload) => ipcRenderer.invoke('im:guardResult', payload || {}),
+  /* 入站指令：主进程把手机发来的话转给渲染层的固定 IM 会话（im:incoming），
+     那一轮跑完后用 imAnswer 把结论交回去 —— 超时 / 无人接由主进程兜底，这里不做判断。
+     id 是这一轮的唯一凭据，渲染层必须原样带回来。 */
+  onImIncoming: (cb) => {
+    const handler = (_e, payload) => {
+      try { cb(payload); } catch (_) {}
+    };
+    ipcRenderer.on('im:incoming', handler);
+    return () => ipcRenderer.removeListener('im:incoming', handler);
+  },
+  imAnswer: (payload) => ipcRenderer.invoke('im:answer', payload || {}),
+  /* 一站式获取凭据（面板那颗「一键获取」）：起一轮引导 / 采纳会话末条里的值 / 真校验 / 撤销。
+     值只往主进程递一次，主进程只回脱敏结论（appIdMasked、hasSecret），明文不出主进程。 */
+  imGuideState: () => ipcRenderer.invoke('im:guideState'),
+  imGuideBegin: (payload) => ipcRenderer.invoke('im:guideBegin', payload || {}),
+  imGuideAdopt: (payload) => ipcRenderer.invoke('im:guideAdopt', payload || {}),
+  imGuideProbe: (channel) => ipcRenderer.invoke('im:guideProbe', { channel }),
+  imGuideCancel: () => ipcRenderer.invoke('im:guideCancel'),
+  /* 手机 IM 头像图（主进程 im-avatar.js）：把应用图标做成圆形裁切安全的 512×512 PNG，
+     回本机绝对路径 + 尺寸；面板只把路径交出去 / 展示，自己不拼图、不写盘。 */
+  imAvatar: () => ipcRenderer.invoke('im:avatar'),
+  onImGuard: (cb) => {
+    const handler = (_e, payload) => {
+      try { cb(payload); } catch (_) {}
+    };
+    ipcRenderer.on('im:guard', handler);
+    return () => ipcRenderer.removeListener('im:guard', handler);
+  },
+  onImStatus: (cb) => {
+    const handler = (_e, st) => {
+      try { cb(st); } catch (_) {}
+    };
+    ipcRenderer.on('im:status', handler);
+    return () => ipcRenderer.removeListener('im:status', handler);
+  },
+  onImAudit: (cb) => {
+    const handler = (_e, row) => {
+      try { cb(row); } catch (_) {}
+    };
+    ipcRenderer.on('im:audit', handler);
+    return () => ipcRenderer.removeListener('im:audit', handler);
+  },
   authSetNickname: (opts) => ipcRenderer.invoke('auth:setNickname', opts || {}),
   authBind: (opts) => ipcRenderer.invoke('auth:bind', opts || {}),
   authUnbind: (opts) => ipcRenderer.invoke('auth:unbind', opts || {}),

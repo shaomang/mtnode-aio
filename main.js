@@ -89,6 +89,18 @@ function gifenc() {
 /* dsh agent 适配器（网关侧车）：全部 dsh 能力经此模块，契约见 dsh/DESIGN.md。
    本文件与渲染层不 import 任何 dsh 代码，dsh 升级只触及 dsh/gateway/。 */
 const { createDshAdapter, gatewayPath: dshGatewayPath, dshKernelVersion } = require("./dsh/main-dsh.js");
+/* 微信 / QQ 通道（footer 那颗「IM 播报」）：官方长连接（QQ 开放平台 WS + 腾讯 iLink 长轮询），
+   零依赖、不走中转。本文件只做通道与转发；手机发来的话交给渲染层的**固定 IM 会话**派活
+   （renderer/app-im-agent.js），主进程不自己起一轮无状态运行 —— 那样既没有上下文，也会把
+   全局模型值原样发给网关（`deepseek-v4.1-flash` 那类 400 就是这么来的）。
+   契约见 im-bridge.js 文件头。 */
+const { createImBridge } = require("./im-bridge.js");
+/* 「一站式获取凭据」的校验 / 脱敏 / 真校验内核（im-guide.js）：面板上引 Agent 建机器人、
+   扫码、粘贴都只是「把值递过来」，校验与落盘在这里，主进程不读任何 DOM。 */
+const { createImGuide } = require("./im-guide.js");
+/* 手机 IM 头像图（im-avatar.js）：把应用图标做成圆形裁切安全的 512×512 PNG，
+   面板要「换成这个头像」时直接用产物路径，自己不做图。 */
+const { createImAvatar } = require("./im-avatar.js");
 const { createMcpHost } = require("./mcp-server.js");
 /* 子代理策略（嵌套深度 / 后台并行委派 / fork / 总开关）→ 只改写 cordis.yml 里
    subagent* 这 8 行的配置值与 disabled 取值；dsh 三层契约一字未动。
@@ -9893,6 +9905,265 @@ ipcMain.handle("dsh:cancel", (event, params) => dsh().cancel(params));
 
 ipcMain.handle("dsh:interact", (event, params) => dsh().interact(params));
 
+/* ── 微信 / QQ 通道（footer 那颗「IM 播报」）─────────────────────────────────────
+   通道本体在 im-bridge.js（官方长连接、零依赖）；这里只做三件事：
+   ① IPC 面板读写 / 扫码 / 审计；② 播报出口（渲染层的任务完成收口调 im:push）；
+   ③ 远控入口（手机发来的文字 → 渲染层**固定的 IM 会话**派活 → 结论回手机）。
+   主进程不自己跑无状态运行：那条路没有上下文、也没校验模型是否属于当前路由
+   （`deepseek-v4.1-flash` 那类上游 400 就是它），所以只留三个秒回命令与确认卡，
+   其余一律 imBroadcast("im:incoming") 交给渲染层，等 im:answer 交回正文。 */
+let imBridgeInst = null;
+const imGuardWaiters = new Map(); /* id → resolve({verdict, reason}) */
+const imPendingConfirm = new Map(); /* sender → {channel, text, at} */
+
+function imBroadcast(channel, payload) {
+  for (const w of BrowserWindow.getAllWindows()) {
+    try {
+      w.webContents.send(channel, payload);
+    } catch (_) {}
+  }
+}
+
+function im() {
+  if (!imBridgeInst) {
+    imBridgeInst = createImBridge({
+      dataDir: DATA(),
+      log: (m) => dshLog("[im] " + m),
+      errLog: (m) => errLog("[im] " + m),
+      onStatus: (st) => imBroadcast("im:status", st),
+      onAudit: (row) => imBroadcast("im:audit", row),
+      onCommand: (cmd) => imHandleCommand(cmd),
+    });
+  }
+  return imBridgeInst;
+}
+
+/* 模型自检：把指令丢给渲染层，等它回一个结论（拿不到渲染层就当「没自检」，直接跑）。 */
+function imGuard(text) {
+  return new Promise((resolve) => {
+    const wins = BrowserWindow.getAllWindows();
+    if (!wins.length) {
+      resolve({ verdict: "ok", reason: "" });
+      return;
+    }
+    const id = "g" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+    const t = setTimeout(() => {
+      imGuardWaiters.delete(id);
+      resolve({ verdict: "ok", reason: "" });
+    }, 15000);
+    imGuardWaiters.set(id, (v) => {
+      clearTimeout(t);
+      imGuardWaiters.delete(id);
+      resolve(v || { verdict: "ok", reason: "" });
+    });
+    imBroadcast("im:guard", { id, text });
+  });
+}
+
+/* 把一条手机指令交给渲染层的固定 IM 会话去派活，等它经 im:answer 把结论交回来。
+   为什么不在主进程跑：那条路没有会话上下文、也不校验模型是否属于当前路由
+   （`deepseek-v4.1-flash` 那类上游 400 就是它发的），更没有自动压缩，长命 IM 会话会撑爆。
+   超时只回一句人话（绝不静默当成功）：15 分钟都没有结论就收手，别让手机那头无限等。 */
+const imAnswerWaiters = new Map(); /* id → {resolve, sender, timer} */
+
+function imAskRenderer(cmd, text) {
+  return new Promise((resolve) => {
+    const sender = String((cmd && cmd.sender) || "");
+    if (!BrowserWindow.getAllWindows().length) {
+      resolve({ text: "没跑成：MTNode 界面没有开着，手机指令没人接。" });
+      return;
+    }
+    const id = "a" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+    const timer = setTimeout(() => {
+      imAnswerWaiters.delete(id);
+      const msg = "没跑成：MTNode 界面 15 分钟没有回应（这条指令可能卡住了，可在面板里清空 IM 会话）。";
+      imLastResult.set(sender, msg);
+      resolve({ text: msg });
+    }, 15 * 60 * 1000);
+    imAnswerWaiters.set(id, { resolve, sender, timer });
+    imBroadcast("im:incoming", {
+      id,
+      channel: String((cmd && cmd.channel) || ""),
+      sender,
+      text: String(text || ""),
+    });
+    /* 3 秒还没结论就先回一句「收到」，免得手机那头以为没送达；结论随后单独发一条。 */
+    setTimeout(() => {
+      if (!imAnswerWaiters.has(id)) return;
+      try {
+        const p = cmd && typeof cmd.reply === "function" ? cmd.reply("收到，开始执行…") : null;
+        if (p && typeof p.catch === "function") p.catch(() => {});
+      } catch (_) {}
+    }, 3000);
+  });
+}
+
+async function imHandleCommand(cmd) {
+  const raw = String((cmd && cmd.text) || "").trim();
+  if (!raw) return { text: "" };
+  const prefix = (im().status().prefix || "/").trim() || "/";
+  const low = raw.toLowerCase();
+  if (low === prefix + "help" || low === "/help") {
+    return {
+      text:
+        "能做的事：\n" +
+        prefix + "status 查状态（在跑什么 / 队列）\n" +
+        prefix + "last 最近一条运行结果\n" +
+        "其它任意文字 = 下发给 MTNode 执行一条新指令",
+    };
+  }
+  if (low === prefix + "status" || low === "/status") {
+    try {
+      const st = await dsh().status();
+      const runs = Number((st && st.running) || 0);
+      return { text: `MTNode 在线 · 运行中 ${runs} 项 · 通道 ${cmd.channel === "qq" ? "QQ" : "微信"}` };
+    } catch (e) {
+      return { text: "查状态失败：" + ((e && e.message) || String(e)) };
+    }
+  }
+  if (low === prefix + "last" || low === "/last") {
+    const last = imLastResult.get(String(cmd.sender || "")) || "";
+    return { text: last ? clipImText(last) : "" };
+  }
+
+  /* 确认卡的回复：确认 / 取消。确认后仍走渲染层那条固定会话（不在这里跑）。 */
+  const pend = imPendingConfirm.get(String(cmd.sender || ""));
+  if (pend && /^(确认|确定|执行|yes|y)$/i.test(raw)) {
+    imPendingConfirm.delete(String(cmd.sender || ""));
+    return imAskRenderer(cmd, pend.text);
+  }
+  if (pend && /^(取消|不用|算了|no|n)$/i.test(raw)) {
+    imPendingConfirm.delete(String(cmd.sender || ""));
+    return { text: "已取消，这条指令没有执行。" };
+  }
+  if (pend) imPendingConfirm.delete(String(cmd.sender || ""));
+
+  const g = await imGuard(raw);
+  if (g && g.verdict === "suspicious") {
+    imPendingConfirm.set(String(cmd.sender || ""), { channel: cmd.channel, text: raw, at: Date.now() });
+    return {
+      text:
+        "这条指令看着有风险" + (g.reason ? "：" + String(g.reason).slice(0, 120) : "") + "\n" +
+        "原文：" + clipImText(raw) + "\n" +
+        "回复「确认」执行，回复「取消」丢弃。",
+    };
+  }
+  return imAskRenderer(cmd, raw);
+}
+
+function clipImText(s) {
+  const t = String(s || "").replace(/\s+/g, " ").trim();
+  return t.length > 300 ? t.slice(0, 300) + "…" : t;
+}
+
+/* 每个发送者最近一条结论（/last 用）：由 im:answer 与超时分支写入，都是已截断的可读文本。 */
+const imLastResult = new Map();
+
+ipcMain.handle("im:status", () => im().status());
+ipcMain.handle("im:config", (event, patch) => im().setConfig(patch));
+ipcMain.handle("im:whitelistAdd", (event, { channel, id } = {}) => im().addToWhitelist(channel, id));
+ipcMain.handle("im:audit", () => im().auditList());
+ipcMain.handle("im:auditClear", () => im().clearAudit());
+ipcMain.handle("im:qrStart", () => im().qrStart().catch((e) => ({ error: (e && e.message) || String(e) })));
+ipcMain.handle("im:qrPoll", (event, id) =>
+  im().qrPoll(id).catch((e) => ({ error: (e && e.message) || String(e) })),
+);
+ipcMain.handle("im:push", (event, payload) => im().push(payload));
+ipcMain.handle("im:guardResult", (event, payload) => {
+  const id = String((payload && payload.id) || "");
+  const w = imGuardWaiters.get(id);
+  if (w) w({ verdict: (payload && payload.verdict) || "ok", reason: (payload && payload.reason) || "" });
+  return { ok: !!w };
+});
+/* 渲染层固定 IM 会话跑完一轮后，把结论交回这里（imAskRenderer 在等它）。
+   迟到的回执（已超时 / 已被下一次覆盖）只回一行说明，不抛错、不假装成功。 */
+ipcMain.handle("im:answer", (event, payload) => {
+  const id = String((payload && payload.id) || "");
+  const w = imAnswerWaiters.get(id);
+  if (!w) return { ok: false, error: "这一轮已经结束或超时了" };
+  clearTimeout(w.timer);
+  imAnswerWaiters.delete(id);
+  const body = String((payload && payload.text) || "").trim() || "（这一轮没有文字输出）";
+  imLastResult.set(String(w.sender || ""), clipImText(body));
+  w.resolve({ text: body });
+  return { ok: true };
+});
+
+/* ── 一站式凭据引导（面板「一键获取」背后的 IPC）─────────────────────────────
+   分工：校验 / 脱敏 / 真校验全在 im-guide.js（它不读 DOM、不落中间明文文件）；
+   这里只做转运 —— 值从渲染层递进来、结论回渲染层，一句判断都不做。
+   begin / cancel 只是「这一轮引导起在哪条会话上」的一行内存记录：渲染层要等那条会话
+   跑完才去取末条正文里的凭据块，所以它得知道「现在是哪一轮」。不落盘，进程退出即消失。
+   全部兜底成 {ok:false,error}、绝不 reject（与 dsh:browser 同口径，面板只判 ok）。 */
+let imGuideInst = null;
+let imGuideRun = null; /* { sessionId, channel, at } */
+
+function imGuide() {
+  if (!imGuideInst) {
+    imGuideInst = createImGuide({
+      im: () => im(),
+      log: (m) => dshLog("[im-guide] " + m),
+      errLog: (m) => errLog("[im-guide] " + m),
+      onAudit: (row) => imBroadcast("im:guideAudit", row),
+    });
+  }
+  return imGuideInst;
+}
+
+function imGuideGuard(fn) {
+  return Promise.resolve()
+    .then(fn)
+    .then((r) => (r && typeof r === "object" ? r : { ok: true, value: r === undefined ? null : r }))
+    .catch((e) => ({ ok: false, error: (e && e.message) || String(e) }));
+}
+
+ipcMain.handle("im:guideState", () =>
+  imGuideGuard(() => Object.assign({ ok: true }, imGuide().state(), { run: imGuideRun })),
+);
+ipcMain.handle("im:guideBegin", (event, payload) => {
+  const p = payload || {};
+  imGuideRun = {
+    sessionId: String(p.sessionId || ""),
+    channel: String(p.channel || "") === "wechat" ? "wechat" : "qq",
+    at: new Date().toISOString(),
+  };
+  return imGuideGuard(() => ({ ok: true, run: imGuideRun }));
+});
+ipcMain.handle("im:guideAdopt", (event, payload) => imGuideGuard(() => imGuide().adopt(payload || {})));
+ipcMain.handle("im:guideProbe", (event, payload) => {
+  const ch = String((payload && payload.channel) || payload || "").trim();
+  return imGuideGuard(() => imGuide().probe(ch));
+});
+ipcMain.handle("im:guideCancel", () => {
+  imGuideRun = null;
+  return imGuideGuard(() => ({ ok: true, run: null }));
+});
+
+/* IM 头像图（im-avatar.js）：把应用图标做成圆形裁切安全的 512×512 PNG，产物落
+   数据目录（im-avatar/mtnode-avatar.png），按源文件 mtime+size 幂等复用。
+   判断全在 im-avatar.js；这里只给路径与数据目录，兜底 {ok:false,error}、绝不 reject
+   （与上面 im:guide* 同口径，面板只判 ok）。 */
+let imAvatarInst = null;
+
+function imAvatar() {
+  if (!imAvatarInst) {
+    imAvatarInst = createImAvatar({
+      appDir: APP_DIRS[0] || "",
+      dataDir: DATA(),
+      nativeImage: nativeImage,
+      log: (m) => dshLog("[im-avatar] " + m),
+      errLog: (m) => errLog("[im-avatar] " + m),
+    });
+  }
+  return imAvatarInst;
+}
+
+ipcMain.handle("im:avatar", () =>
+  Promise.resolve()
+    .then(() => imAvatar().get())
+    .catch((e) => ({ ok: false, error: (e && e.message) || String(e) })),
+);
+
 /* ── MCP 服务端：面板读写 / 自检 / 审计 / 抓包 + 渲染层执行回执 ───────────────── */
 ipcMain.handle("mcp:status", () => {
   try {
@@ -10811,6 +11082,13 @@ app.whenReady().then(() => {
   }
   migrateLegacyWorkflows();
   migrateLegacyStoreAuth();
+  /* 微信 / QQ 通道：应用一起来就把通道拉起来（上次是开着的就自动重连）。
+     只在应用运行期间存在 —— 退出即停，不装守护进程（本轮共识）。失败不影响启动。 */
+  try {
+    im();
+  } catch (e) {
+    errLog("[im] 通道初始化失败：" + ((e && e.message) || e));
+  }
   /* 会话转写（agentSessions）从 config.json 拆到 agent-sessions/：首次进入时迁移
      （config.json 那种几十 MB 的会话已确认拆出后，dshConfig / localeFromDisk /
      config:load 读的都只剩设置），迁移失败什么都保留原样（见 store 文件头）。

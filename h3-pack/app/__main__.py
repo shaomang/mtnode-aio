@@ -10,11 +10,20 @@ from app import ROOT, comfy_root
 
 
 MODELS = {
-    "fl2va": "models/diffusion_models/minimax_h3_fl2va_pruned_int8_convrot.safetensors",
-    "ref2va": "models/diffusion_models/minimax_h3_ref2va_pruned_int8_convrot.safetensors",
-    "clip": "models/text_encoders/qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors",
-    "vae_video": "models/vae/minimax_h3_video_vae_fp16.safetensors",
-    "vae_audio": "models/vae/minimax_h3_audio_vae_fp32.safetensors",
+    "fl2va": (
+        "models/diffusion_models/minimax_h3_fl2va_pruned_int8_convrot.safetensors",
+        "models/diffusion_models/minimax_h3_fl2va_pruned_w6a8.safetensors",
+    ),
+    "ref2va": (
+        "models/diffusion_models/minimax_h3_ref2va_pruned_int8_convrot.safetensors",
+        "models/diffusion_models/minimax_h3_ref2va_pruned_w6a8.safetensors",
+    ),
+    "clip": ("models/text_encoders/qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors",),
+    "vae_video": (
+        "models/vae/minimax_h3_video_vae_fp16.safetensors",
+        "models/vae/minimax_h3_video_vae_int8_convrot.safetensors",
+    ),
+    "vae_audio": ("models/vae/minimax_h3_audio_vae_fp32.safetensors",),
 }
 
 # 4K 超分补帧后处理权重（Real-ESRGAN x4 超分 + RIFE 补帧）
@@ -35,9 +44,9 @@ def main() -> int:
         "models": {},
         "cuda": None,
     }
-    for k, rel in MODELS.items():
-        p = cr / Path(rel)
-        report["models"][k] = p.is_file() and p.stat().st_size > 1_000_000
+    for k, rels in MODELS.items():
+        cands = rels if isinstance(rels, (tuple, list)) else (rels,)
+        report["models"][k] = any((cr / Path(r)).is_file() and (cr / Path(r)).stat().st_size > 1_000_000 for r in cands)
 
     report["postModels"] = {}
     for k, rel in POST_MODELS.items():

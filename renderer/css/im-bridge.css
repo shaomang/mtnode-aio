@@ -1,0 +1,445 @@
+/* 微信 / QQ 通道（状态栏那枚微信 + QQ 叠层双图标）—— 实现见 renderer/app-im-bridge.js + im-bridge.js。
+   位置纪律：紧跟在「语音播报」右邻（同一档 order -3，DOM 排在 #btnTts 之后 ⇒ 落在它与
+   语音输入 -2 之间），不改动既有那六颗的整数位：
+   order 链 = 输入补全 -6 · 快捷会话 -5 · DeepSeek -4 · 语音播报 / 微信+QQ -3 · 语音输入 -2 · AI 增强 -1 · 画布截图 0
+   开 / 关状态由 app-im-bridge.js 直接写行内 color（绿=已启用，红=异常），这里只定形状与悬停。 */
+
+.statusbar .sb-im {
+  flex: none;
+  position: relative; /* 两只 SVG 直接绝对定位在按钮里：微信左上、QQ 右下 */
+  order: -3; /* 与语音播报同档：DOM 序决定它落在语音播报右侧 */
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  color: var(--muted);
+  cursor: pointer;
+  font-size: 11px;
+  line-height: 1;
+  opacity: .72;
+}
+
+.statusbar .sb-im svg {
+  display: block;
+  pointer-events: none;
+}
+
+/* 叠层双图标：微信在左上后方、QQ 在右下前方（DOM 顺序 wx → qq，后者天然压在前）。
+   微信**只有一只气泡**（用户口径：原来右下角那只小气泡看着像个椭圆，直接让企鹅顶替）。
+   两个碎片各自往中心收 1px：气泡放大到 15px 并右 / 下挪一点，企鹅缩到 12px 并左 / 上挪一点，
+   于是企鹅正好坐进气泡右下那处缺口，两枚读起来是一个整图标（仍落在 22×22 的按钮内，不溢出）。
+   两只都用 currentColor，所以按钮那套绿 / 红状态色照旧生效；只靠「后层淡一档 + 前层挖边」
+   区分前后，不锁死微信绿 / QQ 蓝 —— 否则状态色会被品牌色吃掉。
+   QQ 那圈描边取 --panel2（状态栏同族底色；浅色皮肤下与状态栏的 #f7f9fb 只差一档，
+   实测不会出现脏边），在深浅皮肤下都等于沿图标挖出一圈背景色，小尺寸叠在一起也不会糊成一团。 */
+.statusbar .sb-im > svg {
+  position: absolute;
+}
+
+.statusbar .sb-im-wx {
+  left: 0.5px;
+  top: 0.5px;
+  width: 16px;
+  height: 16px;
+  opacity: .62;
+}
+
+.statusbar .sb-im-qq {
+  right: 2px;
+  bottom: 2px;
+  width: 12px;
+  height: 12px;
+}
+
+/* 前置 QQ 的挖边垫层：同形状填状态栏底色再描一圈，等于沿企鹅轮廓把后层微信切开。
+   1.4：气泡与企鹅要真咬合（企鹅坐进气泡右下缺口），描边再粗会在两者之间留出一道
+   明显的底色缝，看起来又变成两颗分开的图标了。 */
+.statusbar .sb-im-qq-halo {
+  fill: var(--panel2, #232324);
+  stroke: var(--panel2, #232324);
+  stroke-width: 1.4;
+}
+
+.statusbar .sb-im:hover .sb-im-wx {
+  opacity: .78;
+}
+
+.statusbar .sb-im:hover {
+  color: var(--cyan2, #38d6ff);
+  border-color: var(--bd2);
+  background: rgba(56, 214, 255, .08);
+  opacity: 1;
+}
+
+.statusbar .sb-im[aria-pressed="true"] {
+  border-color: color-mix(in srgb, var(--cyan2, #38d6ff) 45%, transparent);
+  background: rgba(56, 214, 255, .1);
+  opacity: 1;
+}
+
+/* 面板本身（持久浮层，点外部不关：AGENTS.md 第 3 条）。外观与「语音播报」那只气泡同一套
+   （css/tts.css 的 .tts-bubble）：底 / 边 / 圆角 / 阴影 / 字号全取主题变量，跟着皮肤一起变色 ——
+   所以下面整块内容也一律用 --ink / --muted / --cyan2 / --line，不再有「恒深底固定色」。
+   字色用 --ink 而不是 tts.css 里的 --fg：全仓**没有** --fg 这个变量（css/dsh.css:1689 记着同一坑），
+   写 var(--fg, #e6e6e6) 等于恒为 #e6e6e6 —— 浅色皮肤下就是白字压浅底（真机实测对比度 1.0，字看不见）。
+   定位不在这里：app-im-bridge.js 的 placePanel() 取 footer 那颗 #btnImBridge 的 rect 写内联
+   right / bottom / max-height，让面板**贴着按钮上方向上展开**（按钮挪位、窗口缩放都跟得上）。 */
+.im-panel {
+  position: fixed;
+  z-index: 2400; /* 层级上限沿用既有口径：不压状态栏、不抢询问窗 */
+  width: 420px;
+  max-width: calc(100vw - 16px);
+  max-height: 70vh; /* JS 会按按钮上方剩余空间写得更小，这里只是没算过时的兜底 */
+  overflow: auto;
+  padding: 12px 14px;
+  background: var(--bg2, #16181d);
+  border: 1px solid color-mix(in srgb, var(--cyan2, #38d6ff) 40%, transparent);
+  border-radius: 8px;
+  box-shadow: 0 12px 30px rgba(0, 0, 0, .42);
+  color: var(--ink, #e6e6e6);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+/* 向上展开的入场：从按钮上方轻轻抬起一点。只动 transform / opacity，不碰定位值
+   （定位是 placePanel() 写的内联，动画一改 left/top 就会跟它打架）。 */
+@keyframes im-panel-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* 类由 show() 每次打开时重挂一次（display 从 none 变 block 不会自己重跑动画） */
+.im-panel.im-in {
+  animation: im-panel-in .16s ease-out;
+}
+
+/* ── 一键接通（#imGuide；DOM 见 renderer/app-im-bridge.js 的 renderGuide）────────────────
+   这里只放「还没接通的通道」那一块，每块两样（不再有任何状态文字）：
+     .im-once  > .im-actions > button[data-im-act="qq-one" / "wx-one"]（本通道那颗按钮，QQ 引导中置灰 + 一颗「取消」）
+               > .im-hint（一行说明；失败时是行内红字 + 会话尾号）
+   某个通道完全打通了（QQ：凭据 + 网关连上过 + openid；微信：token + 长轮询通过 + ilink id），
+   整块就不渲染 —— 状态改由下方「手动设置（高级）」里对应通道那一行的一颗点表示（.im-live，
+   实心绿 = 接通 / 空心圈 = 未接通），不再写「QQ 已接通 1020…11」这种句子。
+
+   兜底入口收在 .im-adv（原生 <details>，默认收起）：手填 AppID / Secret / openid / ilink id、
+   前缀、白名单、保存、测试播报、重连、重新扫码。
+
+   配色纪律：面板底改成主题变量（--bg2，见上面 .im-panel）之后，这块**一律用主题变量**
+   （--ink / --muted / --cyan2 / --line），跟着皮肤一起变 —— 深色皮肤下仍是原来的灰与青，
+   浅色皮肤下自动翻成深墨 / 浅线 / 深蓝。别再写「深底上可读」的固定色：面板已经不再恒深，
+   固定色在浅色皮肤上就是读不清。
+
+   层级纪律：面板本体 z-index:2400 是既有上限，本文件**一律不写 z-index** —— 这里只做面板
+   内部的排版，任何抬层都会压到询问窗 / 提示条（AGENTS 既有纪律）；定位也不归这里，
+   由 app-im-bridge.js 的 placePanel() 贴 footer 那颗按钮算。 */
+
+/* 一键接通的整块（每个通道一块）：本通道那颗按钮 → 一行说明 */
+.im-once {
+  display: block;
+}
+
+/* 两块之间一条细虚线：QQ / 微信各自独立，别让它们看起来是一件事 */
+.im-once + .im-once {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--line, #2b323c);
+}
+
+/* 通道状态点（QQ / 微信那一行）：实心绿 = 已接通，空心圈（--muted 描边）= 未接通。
+   7px 纯 CSS 圆点，不用字符（字符点会跟着字号变、还要跟基线对齐）。
+   颜色只有这两档，别再加黄 / 红：通道报错的原文仍然写在下面那行 .im-hint 里，
+   一颗点说不出「为什么」，也就不该假装能说。 */
+.im-live {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: none;
+  /* 未接通 = 空心圈（--muted 描边），接通 = 实心绿点：形状本身就能区分，
+     不只靠颜色（红绿色盲也读得出「填没填」）。 */
+  background: transparent;
+  box-shadow: inset 0 0 0 1.5px var(--muted, #8b93a1);
+}
+
+/* 绿点用 --green：四套主题各自定义（实测暗色 rgb(182,217,74) / 亮色 rgb(14,91,51)），
+   写死一个绿（#3ddc84）在亮色面板上只有 1.42:1，换成变量后亮色是深绿 6.54:1、暗色 11.21:1。
+   外圈那 2px 淡绿是给「点只有 7px」补一点存在感，不承担语义。 */
+.im-live.on {
+  background: var(--green, #5fd68a);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--green, #5fd68a) 22%, transparent);
+}
+
+/* 「启用」开关：原生 checkbox 藏起来，画成一条 28×16 的滑轨 + 12px 圆钮。
+   仍是一个 <label><input type="checkbox"></label>：键盘 Tab / 空格、读屏与既有
+   save() 的 change 监听全都不变，只是外观换了（不引第三方开关组件）。 */
+.im-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  user-select: none;
+  color: var(--muted, #8b93a1);
+  font-size: 12px;
+}
+
+.im-switch > input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.im-switch > i {
+  position: relative;
+  width: 28px;
+  height: 16px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ink, #e6e6e6) 24%, transparent);
+  /* 关态那条轨道只有 24% 墨色，压在浅色面板上实测 1.64:1（几乎看不见轨道在哪）：
+     加一圈 55% 描边把形状钉住（暗色 4.6:1 / 亮色 3.4:1），开态被强调色盖住、不受影响。 */
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink, #e6e6e6) 55%, transparent);
+  transition: background .16s ease;
+}
+
+.im-switch > i::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--bg2, #16181d);
+  transition: transform .16s ease;
+}
+
+.im-switch > input:checked + i {
+  background: var(--cyan2, #38d6ff);
+}
+
+.im-switch > input:checked + i::after {
+  transform: translateX(12px);
+}
+
+.im-switch > input:focus-visible + i {
+  outline: 2px solid var(--cyan2, #38d6ff);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .im-switch > i,
+  .im-switch > i::after {
+    transition: none;
+  }
+}
+
+/* 每块里那颗主按钮（.im-actions 里的第一颗，那条规则已把它点亮一档）：再给一层淡青底与加粗，
+   因为这块就这一颗按钮，得让人一眼看出「点这个」；禁用态（QQ 引导中）交给 .im-actions 压暗。 */
+.im-once .im-actions > button:first-child:not(:disabled) {
+  background: color-mix(in srgb, var(--cyan2, #38d6ff) 14%, transparent);
+  border-color: color-mix(in srgb, var(--cyan2, #38d6ff) 50%, transparent);
+  font-weight: 600;
+}
+
+.im-once .im-actions > button:first-child:not(:disabled):hover {
+  background: color-mix(in srgb, var(--cyan2, #38d6ff) 22%, transparent);
+}
+
+/* 兜底入口（AppID / Secret / 剪贴板 / 重扫 / 白名单 / 保存）全收在这个原生 <details> 里，
+   默认收起 —— 主路径是一颗按钮，展开它的是「模型拿不到、页面改版、凭据本来就有」这几种情况。 */
+.im-adv {
+  margin-top: 10px;
+}
+
+.im-adv > summary {
+  padding: 4px 0;
+  color: var(--muted, #8b93a1);
+  font-size: 11.5px;
+  line-height: 1.5;
+  cursor: pointer;
+  list-style: none; /* 收起自带的黑色三角，自己画一个同色 ▸ / ▾（两套皮肤下才一致） */
+}
+
+.im-adv > summary::-webkit-details-marker {
+  display: none;
+}
+
+.im-adv > summary::before {
+  content: "▸";
+  display: inline-block;
+  width: 12px;
+}
+
+.im-adv[open] > summary::before {
+  content: "▾";
+}
+
+.im-adv > summary:hover {
+  color: var(--cyan2, #38d6ff);
+}
+
+/* ── IM 会话（#imAgent；DOM 见 renderer/app-im-bridge.js 的 agentHtml / renderAgent）──────
+   这块管的是「手机发来的话由哪条固定会话派活」：只读状态行 + 模型下拉 + 自动压缩勾选 +
+   三颗按钮（立即压缩 / 清空会话 / 打开这条会话）。
+   布局由 JS 的行内样式给（display / grid / gap），这里只补行内没管、也不该由 JS 记的事情：
+   字号、行高、下拉与勾选的可点范围、键盘焦点的可见描边，以及下拉弹层里 <option> 的配色
+   （原生弹层默认跟系统走，不显式给会突然亮一块白）。
+   配色：面板底现在是主题变量（--bg2，跟皮肤走），所以这块也一律用 --ink / --muted / --cyan2 / --line。
+   控件（下拉 / 按钮 / 勾选）依旧交给主题自己的皮肤，这里只钉强调色与焦点圈 —— 亮色主题对原生
+   控件有自己的 !important 口径，硬压深底浅字反而会打架。
+   层级依旧一个 z-index 都不写。 */
+.im-agent {
+  display: block;
+}
+
+/* 标题「IM 会话」在 JS 里是 <b style="flex:1">（占满左侧，把状态行推到右边） */
+.im-agent-head > b {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink, #e6e6e6);
+  letter-spacing: .2px;
+}
+
+/* 状态行（空闲 / 运行中 · 第 N 轮 / 已完成 N 轮）：数字用等宽字形，定时刷新时右边不抖 */
+.im-agent-head > span[data-im-live="state"] {
+  flex: none;
+  color: var(--muted, #8b93a1);
+  font-size: 11.5px;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+}
+
+.im-agent-model > span {
+  color: var(--muted, #8b93a1);
+  font-size: 11.5px;
+}
+
+.im-agent-model select {
+  max-width: 100%;
+  min-width: 0;
+  font-size: 12px;
+  line-height: 1.4;
+  cursor: pointer;
+  /* 这里**故意不钉颜色**：亮色主题对原生下拉有自己的口径 —— `:root[data-theme="light"] select`
+     用 var(--code)/var(--ink) 加 !important 刷成浅面深字（实测 rgb(16,24,40) on rgb(232,236,243)，
+     约 11:1），而 JS 给它写的是行内 color:inherit。硬钉颜色要在行内声明之上再压 !important，
+     代价是同一块里下拉一种口径、按钮另一种。
+     所以：下拉跟主题走，本文件只负责它的字号 / 可点范围 / 键盘焦点。 */
+}
+
+/* 键盘 Tab 到下拉时给一圈可见焦点：面板里其余控件沿用的是浏览器默认那圈，这里不能没有 */
+.im-agent-model select:focus-visible {
+  outline: 1px solid color-mix(in srgb, var(--cyan2, #38d6ff) 55%, transparent);
+  outline-offset: 1px;
+}
+
+/* 模型清单还没就绪 / 正在写时 JS 可能把它临时禁用 */
+.im-agent-model select:disabled {
+  opacity: .55;
+  cursor: default;
+}
+
+/* 原生弹层里的文字：不显式给颜色就是系统白底，跟面板底撞成一块白 */
+.im-agent-model optgroup {
+  color: var(--muted, #8b93a1);
+  font-style: normal;
+  background: var(--bg2, #16181d);
+}
+
+.im-agent-model option {
+  color: var(--ink, #e6e6e6);
+  background: var(--bg2, #16181d);
+}
+
+/* 自动压缩那一行的勾选：13px 是既有面板里 checkbox 的口径，accent-color 让它跟主题强调色一致 */
+.im-agent label > input[type="checkbox"] {
+  flex: none;
+  width: 13px;
+  height: 13px;
+  margin: 0;
+  accent-color: var(--cyan2, #38d6ff);
+  cursor: pointer;
+}
+
+.im-agent label > span {
+  color: var(--muted, #8b93a1);
+  font-size: 11.5px;
+  line-height: 1.5;
+  cursor: pointer;
+}
+
+.im-agent label:hover > span {
+  color: var(--ink, #e6e6e6);
+}
+
+/* 「最近一轮 / 回执」那条提示在没内容时不要留下一条空行把按钮顶下去 */
+.im-agent .im-hint:empty {
+  margin-top: 0;
+}
+
+/* 灰色说明与降级提示。JS 会给报错那几条写行内 color（红），所以这里只定常态色与排版，
+   不写 !important：报错要的就是压过这条常态色。 */
+.im-hint {
+  margin-top: 2px;
+  color: var(--muted, #8b93a1);
+  font-size: 11.5px;
+  line-height: 1.55;
+  overflow-wrap: anywhere; /* 腾讯原文 / 长 AppID 串不许把面板撑宽 */
+}
+
+/* 按钮行：主按钮（第一颗）亮一档，取消 / 兜底等次要按钮保持常态；禁用的（引导进行中）压暗。
+   .im-agent-acts 是「IM 会话」那块按钮行的类名（agentHtml 里现在直接复用 .im-actions，两者排版
+   完全相同），所以每条规则把它并进同一组选择器 —— 不复制一份规则，也不留一条没人用的空壳。 */
+.im-actions,
+.im-agent-acts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.im-actions > button,
+.im-agent-acts > button {
+  flex: none;
+  border-radius: 6px;
+  cursor: pointer;
+  /* 同样不钉字色：亮色皮肤把按钮刷成浅色渐变（实测 background-image:
+     linear-gradient(rgb(240,244,249)…)），此时字必须跟着继承 .im-panel 的墨色才读得清 ——
+     面板的字色现在也是主题变量（--ink），两种皮肤下都自洽。
+     结论：块内文字一律用 --ink / --muted；控件（下拉 / 按钮 / 勾选）的底与字交给主题，
+     本文件只钉强调色与焦点圈。 */
+}
+
+/* 主按钮的强调色取主题的 --cyan2（深色皮肤下是亮青，浅色下是深蓝）：两种底色上都够看，
+   不用再为浅色皮肤单开一条覆盖。
+   .im-once 里那块也有 first-child 规则（给一键接通那颗再加一层淡青底），
+   两者作用对象不同（一个在通道块里、一个在会话块里），互不覆盖。 */
+.im-actions > button:first-child:not(:disabled),
+.im-agent-acts > button:first-child:not(:disabled) {
+  border-color: color-mix(in srgb, var(--cyan2, #38d6ff) 45%, transparent);
+  color: var(--cyan2, #38d6ff);
+}
+
+.im-actions > button:hover:not(:disabled),
+.im-agent-acts > button:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--cyan2, #38d6ff) 55%, transparent);
+}
+
+.im-actions > button:disabled,
+.im-agent-acts > button:disabled {
+  opacity: .55;
+  cursor: default;
+}

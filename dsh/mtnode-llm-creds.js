@@ -98,7 +98,7 @@ function deepseekProvider(dataDir) {
 
 /**
  * 解析一次 dsh.run 的鉴权参数（与渲染层 dshRunTask / BongoChat 一致）。
- * @returns {{ ok: true, provider: string, apiKey: string, baseUrl: string, webSearchApiKey: string, mtnodeProviders: object[], model: string, maxTokens: number, permissionPreset: string } | { ok: false, error: string }}
+ * @returns {{ ok: true, provider: string, apiKey: string, baseUrl: string, webSearchApiKey: string, mtnodeProviders: object[], model: string, modelNote: string, maxTokens: number, permissionPreset: string } | { ok: false, error: string }}
  */
 function resolveDshRunAuth(dataDir) {
   const appCfg = loadAppConfig(dataDir);
@@ -145,14 +145,25 @@ function resolveDshRunAuth(dataDir) {
     (provider === "deepseek-official" ? String(apiKey || "").trim() : "");
 
   let model = String(dshCfg.model || "").trim();
-  if (!model) {
-    if (provider === "deepseek-official" && dsProv) {
-      model = modelIdsOf(dsProv)[0] || "deepseek-flash";
-    } else {
-      const mp = piProvs.find((x) => "mtnode_" + x.route === provider);
-      model = (mp && mp.models && mp.models[0]) || "deepseek-flash";
-    }
+  let modelNote = "";
+  /* 模型自检：config.dsh.model 是全局值，可能指向另一条路由的模型，或是一只已被服务商下线 /
+     改名的 id（`deepseek-v4.1-flash` 这类）。原样发给网关 = 上游 400「supported API model
+     names are …」，而且那时已经算「跑失败」了。这里先按所选路由的清单校验一次：
+     不在清单里就退到该路由首只，并把替换原因带回（modelNote），让调用方能把话说清楚。 */
+  const routeModels =
+    provider === "deepseek-official"
+      ? dsProv
+        ? modelIdsOf(dsProv)
+        : []
+      : (() => {
+          const mp = piProvs.find((x) => "mtnode_" + x.route === provider);
+          return (mp && mp.models) || [];
+        })();
+  if (model && routeModels.length && routeModels.indexOf(model) < 0) {
+    modelNote = "模型 " + model + " 不在当前服务商（" + provider + "）的清单里，已改用 " + routeModels[0];
+    model = routeModels[0];
   }
+  if (!model) model = routeModels[0] || "deepseek-flash";
 
   return {
     ok: true,
@@ -162,6 +173,8 @@ function resolveDshRunAuth(dataDir) {
     webSearchApiKey,
     mtnodeProviders: piProvs,
     model,
+    /* 非空 = 上面替换过模型（一句话人话，含被替换的 id）；调用方原样展示即可。 */
+    modelNote,
     maxTokens: (() => {
       const n = Number(dshCfg.maxTokens);
       return Number.isFinite(n) && n > 0 ? Math.round(n) : 0;

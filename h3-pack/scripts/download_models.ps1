@@ -1,9 +1,13 @@
 <#
 .SYNOPSIS
-  Download MiniMax H3 24G ComfyUI weights (ModelScope Comfy-Org/MiniMax-H3).
+  Download MiniMax H3 ComfyUI weights (ModelScope Comfy-Org/MiniMax-H3).
+  Supports -ModelTier int8 (24G default) or w6a8 (16G low-VRAM official weights, no extra LoRA).
 #>
 [CmdletBinding()]
-param()
+param(
+    [ValidateSet("int8", "w6a8")]
+    [string]$ModelTier = "int8"
+)
 
 # Force UTF-8 for this process so the host (which decodes our stdout as UTF-8)
 # and every native tool we spawn (pip / git / python) agree on one encoding.
@@ -38,13 +42,25 @@ New-Item -ItemType Directory -Force -Path @(
     (Join-Path $ModelsRoot "vae")
 ) | Out-Null
 
-$files = @(
-    @{ Rel = "diffusion_models/minimax_h3_fl2va_pruned_int8_convrot.safetensors"; Need = $true },
-    @{ Rel = "diffusion_models/minimax_h3_ref2va_pruned_int8_convrot.safetensors"; Need = $true },
-    @{ Rel = "text_encoders/qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors"; Need = $true },
-    @{ Rel = "vae/minimax_h3_video_vae_fp16.safetensors"; Need = $true },
-    @{ Rel = "vae/minimax_h3_audio_vae_fp32.safetensors"; Need = $true }
-)
+if ($ModelTier -eq "w6a8") {
+    Write-Host "[h3-download] tier=w6a8 (16G low-VRAM official weights: pruned_w6a8 14.9GB + video_vae_int8_convrot 2.6GB, no extra LoRA)"
+    $files = @(
+        @{ Rel = "diffusion_models/minimax_h3_fl2va_pruned_w6a8.safetensors"; Need = $true },
+        @{ Rel = "diffusion_models/minimax_h3_ref2va_pruned_w6a8.safetensors"; Need = $true },
+        @{ Rel = "text_encoders/qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors"; Need = $true },
+        @{ Rel = "vae/minimax_h3_video_vae_int8_convrot.safetensors"; Need = $true },
+        @{ Rel = "vae/minimax_h3_audio_vae_fp32.safetensors"; Need = $true }
+    )
+} else {
+    Write-Host "[h3-download] tier=int8 (24G standard official weights: pruned_int8_convrot 19.5GB + video_vae_fp16 4.9GB)"
+    $files = @(
+        @{ Rel = "diffusion_models/minimax_h3_fl2va_pruned_int8_convrot.safetensors"; Need = $true },
+        @{ Rel = "diffusion_models/minimax_h3_ref2va_pruned_int8_convrot.safetensors"; Need = $true },
+        @{ Rel = "text_encoders/qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors"; Need = $true },
+        @{ Rel = "vae/minimax_h3_video_vae_fp16.safetensors"; Need = $true },
+        @{ Rel = "vae/minimax_h3_audio_vae_fp32.safetensors"; Need = $true }
+    )
+}
 
 $modelsEsc = $ModelsRoot.Replace("\", "\\")
 $total = $files.Count

@@ -70,6 +70,9 @@
      base.css 的主题变量（亮色主题自动跟随）。 -->
 <link rel="stylesheet" href="css/take-ui.css">
 <link rel="stylesheet" href="css/tts.css">
+<!-- 微信 / QQ 通道（renderer/app-im-bridge.js）：状态栏那颗微信+QQ 叠层图标与它的 persistent 面板。
+     与上面几份同一写法：独立成一份、跟在 style.css 之后，配色只取 base.css 的主题变量。 -->
+<link rel="stylesheet" href="css/im-bridge.css">
 <!-- 输入补全（renderer/app-fim-settings.js）：状态栏最左一颗 #btnFim 与它的补全设置面板
      （#fimPop）。与上面几份同一写法：独立成一份、用 <link> 跟在 style.css 之后，
      配色只取 base.css 的主题变量（亮色那一条在 theme-daylight-skin.css）。 -->
@@ -810,6 +813,31 @@
        （上传 prompt 音频 / 引用 Breeze 角色 / 试听 / 打开数据目录）。实现见 app-tts.js。 -->
   <button type="button" id="btnTts" class="sb-tts" aria-pressed="false"
           data-i18n-title="语音播报（MOSS-TTS-Nano · F3）· 左键开关，右键换音色">🔇</button>
+  <!-- 微信 / QQ 通道（renderer/app-im-bridge.js + im-bridge.js）：**语音播报的右邻**
+       （同一档 order -3，DOM 排在 #btnTts 之后 ⇒ 落在它与语音输入 -2 之间）。
+       图标是自绘的叠层：微信在左上后方、QQ 在右下前方（两只都用 currentColor，跟随按钮的
+       绿 / 红状态，不锁品牌色）。点一下开 / 关 persistent 的面板：QQ AppID/Secret、微信扫码
+       绑定、白名单、指令前缀、最近收发记录。通道本体在主进程（腾讯官方 QQ 机器人 WS +
+       iLink 长轮询），播报与远控的口径见 im-bridge.js 文件头。 -->
+  <button type="button" id="btnImBridge" class="sb-im" aria-pressed="false"
+          data-i18n-title="微信 / QQ 播报与远控 · 点击开关设置面板" title="微信 / QQ 播报与远控 · 点击开关设置面板"
+          aria-label="微信 / QQ 通道设置">
+    <!-- 两只 SVG 直接挂在按钮下（不套 span）：浅色皮肤有一条
+         `body.ef-skin.theme-light .statusbar span { color: var(--muted) }`，中间夹一层 span 会把
+         currentColor 截成灰色，按钮的绿 / 红状态就传不到图标。 -->
+    <!-- 微信：一只带尾巴的对话气泡，眼睛用 evenodd 挖空。
+         **只有一只气泡**：右下角那只小气泡（原来在 22px 下看着像个椭圆）已按用户口径撤掉，
+         那个位置直接由下面的 QQ 企鹅顶替 —— 不再出现「气泡 + 椭圆 + 企鹅」三层。 -->
+    <svg class="sb-im-wx" viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+      <path fill="currentColor" fill-rule="evenodd" d="M6.4 1.8C3.3 1.8 1 3.75 1 6.15c0 1.4.83 2.65 2.1 3.45l-.55 1.7 1.85-1c.62.2 1.28.3 1.95.3.15 0 .3 0 .45-.02a4.6 4.6 0 0 1-.2-1.33c0-2.5 2.3-4.5 5.15-4.5h.2C11.35 3.1 9.1 1.8 6.4 1.8Zm-1.9 2.3a.75.75 0 1 1 0 1.5.75.75 0 0 1 0-1.5Zm3.75 0a.75.75 0 1 1 0 1.5.75.75 0 0 1 0-1.5Z"/>
+    </svg>
+    <!-- QQ：企鹅剪影（头 + 身体 + 两脚），眼睛同样挖空。前一条是同形状的「挖边」垫层：
+         用状态栏底色把叠在后面的微信沿 QQ 轮廓切开，小尺寸下前后层次才立得住。 -->
+    <svg class="sb-im-qq" viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+      <path class="sb-im-qq-halo" fill-rule="evenodd" d="M8 1.05c-2.2 0-3.95 1.55-4.35 3.66-.9 1.32-1.55 2.96-1.55 4.1 0 .58.24.98.62.98.28 0 .57-.2.86-.57.15.9.44 1.72.83 2.36-.62.25-1.02.65-1.02 1.1 0 .8 1.1 1.45 2.45 1.45.74 0 1.4-.22 1.86-.58.46.36 1.12.58 1.86.58 1.35 0 2.45-.65 2.45-1.45 0-.45-.4-.85-1.02-1.1.39-.64.68-1.46.83-2.36.29.37.58.57.86.57.38 0 .62-.4.62-.98 0-1.14-.65-2.78-1.55-4.1C11.95 2.6 10.2 1.05 8 1.05Zm-1.75 3.4a.85.85 0 1 1 0 1.7.85.85 0 0 1 0-1.7Zm3.5 0a.85.85 0 1 1 0 1.7.85.85 0 0 1 0-1.7Z"/>
+      <path fill="currentColor" fill-rule="evenodd" d="M8 1.05c-2.2 0-3.95 1.55-4.35 3.66-.9 1.32-1.55 2.96-1.55 4.1 0 .58.24.98.62.98.28 0 .57-.2.86-.57.15.9.44 1.72.83 2.36-.62.25-1.02.65-1.02 1.1 0 .8 1.1 1.45 2.45 1.45.74 0 1.4-.22 1.86-.58.46.36 1.12.58 1.86.58 1.35 0 2.45-.65 2.45-1.45 0-.45-.4-.85-1.02-1.1.39-.64.68-1.46.83-2.36.29.37.58.57.86.57.38 0 .62-.4.62-.98 0-1.14-.65-2.78-1.55-4.1C11.95 2.6 10.2 1.05 8 1.05Zm-1.75 3.4a.85.85 0 1 1 0 1.7.85.85 0 0 1 0-1.7Zm3.5 0a.85.85 0 1 1 0 1.7.85.85 0 0 1 0-1.7Z"/>
+    </svg>
+  </button>
   <!-- 画布录制入口（renderer/app-take-ui.js + css/take-ui.css）：
        左下角那四颗按钮之后的「● 录制」，只有登录账号 ms2308 才由脚本显出来
        （其余账号 / 未登录整颗不出现，与研究视图、自重建同一口径）。里面那颗状态牌与
@@ -1624,6 +1652,15 @@
      单行省略，点击向上展开全文 + 清空；播报稿由 app-tts.js 写入，没有播报时回落到
      最新一轮 Agent 答复（app-assist.js 写入）。排在 app-tts.js / app-assist.js 之后。 -->
 <script src="app-speakbar.js"></script>
+<!-- 微信 / QQ 通道（renderer/app-im-bridge.js）：footer 那颗微信+QQ 叠层图标的界面 + 模型自检。
+     必须排在 app-tts.js（播报稿）、app-nodes.js（apiCallTextStream）、
+     agent-prompts-client.js（PS）与 app-notify.js（完成收口调 window.MTNodeIm.push）之后。 -->
+<script src="app-im-bridge.js"></script>
+<!-- 微信 / QQ 远控的固定 IM 会话内核（renderer/app-im-agent.js）：手机发来的指令由它派活、
+      播报摘要由它注入、结论经 im:answer 交回主进程。必须排在 app-im-bridge.js 之后
+      （它要读 window.MTNodeIm.guard 做「像不像误发」自检），也必须在 app-assist.js 之后
+      （newAgentSession / agentSessionSend / agentCompactRun 都在那里）。 -->
+<script src="app-im-agent.js"></script>
 <!-- MCP 执行桥（第三方 MCP 客户端 → 主进程 MCP 服务端 → 这里 → 既有宿主执行路径）：
      自包含（renderer/mcp-bridge.js）。挂在 window.MTNodeMcp，帧由 preload 的 mcpOnEvent
      推来；落地一律复用 app-nodes.js / app-db.js / app-longtask.js / app-assets.js 的既有

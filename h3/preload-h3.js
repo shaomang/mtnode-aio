@@ -34,6 +34,7 @@ const api = {
   openComfyUI: (opts) => ipcRenderer.invoke("h3:openComfyUI", opts || {}),
   freeDisk: () => ipcRenderer.invoke("h3:freeDisk"),
   setLaunchOpts: (opts) => ipcRenderer.invoke("h3:setLaunchOpts", opts || {}),
+  downloadLowVramModels: () => ipcRenderer.invoke("h3:downloadLowVramModels"),
   /* 独立后处理（超分 / 补帧）：与生成解耦，管理窗 / 画布后处理节点单独调用 */
   postProcess: (params) => ipcRenderer.invoke("h3:postProcess", params || {}),
   wfList: (opts) => ipcRenderer.invoke("h3:wfList", opts || {}),

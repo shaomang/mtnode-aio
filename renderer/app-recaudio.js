@@ -49,6 +49,11 @@ const REC_WAVE_MAX_BARS = 360; /* 声波柱上限（约 7 秒视野，超出从�
 const REC_WAVE_GATE_MS = 40;
 const REC_ANALYSER_FFT = 2048;
 const REC_MP3_STEP = 1152; /* lamejs 的建议帧长 */
+/* 停止采集后等 onstop 的兜底时长：某些设备 / 容器上 stop() 的 stop 事件会迟迟不来，
+   现场表现就是「取消后面板关了，节点还挂着录制中，且再也录不了」。超时就自己收尾。 */
+const REC_STOP_GUARD_MS = 1500;
+/* 录音面板自己的外壳类（尺寸 / 拖动样式都挂在它上面，绝不动共享 .overlay-box 的内联样式） */
+const REC_BOX_CLASS = "rec-panel-box";
 const REC_MAX_SEQ = 99; /* 同秒重名的后缀上限（record_x_2 … record_x_99） */
 
 /* 当前这一次录制（同一时刻只允许一次；null = 没有在录） */
@@ -288,6 +293,7 @@ function recPanelMine(live) {
 }
 
 function recPanelClose(live) {
+  recPanelUndress(live);
   if (live && live.keyHandler) {
     try {
       document.removeEventListener("keydown", live.keyHandler, true);
@@ -356,11 +362,108 @@ function recPanelOpen(live) {
   live.keyHandler = (ev) => {
     if (!ev || ev.key !== "Escape") return;
     if (!recLive || recLive !== live) return;
+    /* 取消确认框开着：Esc 交给它自己关（= 继续录制），别在这里吞掉 */
+    if (recConfirmOpen) return;
     ev.preventDefault();
     ev.stopPropagation();
     recAskCancel(live);
   };
   document.addEventListener("keydown", live.keyHandler, true);
+  /* 面板可拖动 + 蒙层几乎透明：录音时还要看得见、挪得开画布内容（本轮需求） */
+  recPanelDress(live);
+  /* 面板被「非本面板」的路径收掉（切画布 / 别处开新窗 / 撤销…）：录制跟着取消。
+     不挂这条的话麦克风还在开、节点按钮永远停在「录制中…」，用户没有任何入口取消。 */
+  if (typeof setOverlayCloseHook === "function") {
+    setOverlayCloseHook(() => {
+      if (recLive === live && !live.done) recStopLive(live, true);
+    });
+  }
+}
+
+/** 面板外观：给共享的 #overlay / .overlay-box 挂本次专用的类，并把标题栏做成拖动把手。
+ *  只挂类 + 只写内联 transform（openOverlay / closeOverlay 会清 cssText），不碰别的窗。 */
+function recPanelDress(live) {
+  if (!live) return;
+  const ov = document.getElementById("overlay");
+  if (!ov || typeof ov.querySelector !== "function" || !ov.classList) return;
+  const box = ov.querySelector(":scope > .overlay-box");
+  if (!box || !box.classList) return;
+  live.ovEl = ov;
+  live.boxEl = box;
+  ov.classList.add("rec-ov");
+  box.classList.add(REC_BOX_CLASS);
+  const head = typeof box.querySelector === "function" ? box.querySelector(".overlay-head") : null;
+  if (!head || typeof head.addEventListener !== "function") return;
+  head.classList.add("rec-drag-handle");
+  head.title = I18n.t("按住标题栏拖动面板");
+  live.drag = { x: 0, y: 0, sx: 0, sy: 0, bx: 0, by: 0, on: false };
+  const move = (ev) => {
+    if (!live.drag || !live.drag.on || !ev) return;
+    live.drag.x = live.drag.bx + (ev.clientX - live.drag.sx);
+    live.drag.y = live.drag.by + (ev.clientY - live.drag.sy);
+    if (box.style) box.style.transform = "translate(" + live.drag.x + "px," + live.drag.y + "px)";
+  };
+  const up = (ev) => {
+    if (!live.drag) return;
+    live.drag.on = false;
+    try {
+      if (ev && ev.pointerId != null && head.releasePointerCapture) head.releasePointerCapture(ev.pointerId);
+    } catch (_) {}
+    try {
+      head.removeEventListener("pointermove", move);
+      head.removeEventListener("pointerup", up);
+      head.removeEventListener("pointercancel", up);
+    } catch (_) {}
+  };
+  const down = (ev) => {
+    if (!ev || (ev.button != null && ev.button !== 0) || !live.drag) return;
+    /* 标题栏上的按钮（关闭 ✕ / 附加下拉）不当作拖动把手 */
+    const t = ev.target;
+    if (t && typeof t.closest === "function" && t.closest("button")) return;
+    live.drag.on = true;
+    live.drag.sx = ev.clientX;
+    live.drag.sy = ev.clientY;
+    live.drag.bx = live.drag.x;
+    live.drag.by = live.drag.y;
+    try {
+      if (ev.pointerId != null && head.setPointerCapture) head.setPointerCapture(ev.pointerId);
+    } catch (_) {}
+    head.addEventListener("pointermove", move);
+    head.addEventListener("pointerup", up);
+    head.addEventListener("pointercancel", up);
+    if (ev.preventDefault) ev.preventDefault();
+  };
+  head.addEventListener("pointerdown", down);
+  live.dragCleanup = () => {
+    try {
+      head.removeEventListener("pointerdown", down);
+    } catch (_) {}
+    up(null);
+    live.drag = null;
+  };
+}
+
+/** 收窗：撤掉本次专用的类与拖动状态（共享窗壳要原样还给别的弹窗） */
+function recPanelUndress(live) {
+  if (!live) return;
+  const cleanup = live.dragCleanup;
+  live.dragCleanup = null;
+  if (typeof cleanup === "function") {
+    try {
+      cleanup();
+    } catch (_) {}
+  }
+  const box = live.boxEl;
+  if (box && box.classList) {
+    box.classList.remove(REC_BOX_CLASS);
+    if (box.style) box.style.transform = "";
+    const head = typeof box.querySelector === "function" ? box.querySelector(".overlay-head") : null;
+    if (head && head.classList) head.classList.remove("rec-drag-handle");
+  }
+  const ov = live.ovEl;
+  if (ov && ov.classList) ov.classList.remove("rec-ov");
+  live.boxEl = null;
+  live.ovEl = null;
 }
 
 /** 取消（丢弃）：录着的时候再问一次 —— 已录的内容不会静默丢掉 */
@@ -380,7 +483,10 @@ function recAskCancel(live) {
   )
     .then((res) => {
       recConfirmOpen = false;
-      if (res === "ok") recStopLive(live, true);
+      /* mtDialogForm 结算的是 { action, text }（取消 / Esc → null），不是 action 字符串：
+         照字符串比 "ok" 永远不成立，取消就是死键（本轮修的 bug）。 */
+      const act = res && (typeof res === "string" ? res : res.action);
+      if (act === "ok") recStopLive(live, true);
     })
     .catch(() => {
       recConfirmOpen = false;
@@ -397,6 +503,14 @@ function recStopLive(live, cancelled) {
   if (live.stopBtn) live.stopBtn.disabled = true;
   if (live.cancelBtn) live.cancelBtn.disabled = true;
   if (live.stateEl) live.stateEl.textContent = cancelled ? I18n.t("正在取消…") : I18n.t("正在生成 mp3…");
+  /* 兜底：stop() 的 stop 事件迟迟不来时自己收尾，别把 recLive 永远占着
+     （那就是「取消后节点还挂着录制中、再也录不了」的另一半根因） */
+  try {
+    live.stopGuard = setTimeout(() => {
+      live.stopGuard = 0;
+      if (!live.done) void recFinish(live);
+    }, REC_STOP_GUARD_MS);
+  } catch (_) {}
   try {
     if (live.mr && live.mr.state !== "inactive") live.mr.stop();
     else if (live.mr) live.mr.onstop();
@@ -418,6 +532,10 @@ async function recFinish(live) {
   if (recLive === live) recLive = null;
   recStopTimers(live);
   recStopStream(live.stream);
+  /* 画布上的「录制中」痕迹当场扫掉：renderCanvas 在签名没变时走复用快速通道（一个节点
+     DOM 都不拆），徽标与「录制中…」的禁用按钮会一直留在屏上 —— 取消后节点还在录、
+     再点录不了，就是这个坑。 */
+  recBadgePurge();
 
   const cancelled = !!live.cancelRequested;
   const blob = cancelled ? null : new Blob(live.chunks, { type: live.mime || "audio/webm" });
@@ -485,6 +603,12 @@ async function recFinish(live) {
 }
 
 function recStopTimers(live) {
+  if (live.stopGuard) {
+    try {
+      clearTimeout(live.stopGuard);
+    } catch (_) {}
+    live.stopGuard = 0;
+  }
   if (live.raf) {
     try {
       cancelAnimationFrame(live.raf);
@@ -587,6 +711,38 @@ function recBadgeSync(nodeId, ms) {
 }
 
 /* ── 对外入口（app-canvas.js 在调用期按 typeof 取）───────────────────────── */
+
+/** 录制收尾时扫掉画布上的残留：删计时徽标，把停在「录制中…」的禁用按钮换回可点的「录制」。
+ *  不能只靠 renderCanvas —— 它在渲染签名没变时走复用快速通道，节点 body 一个都不重建。 */
+function recBadgePurge() {
+  try {
+    document.querySelectorAll("[data-rec-badge]").forEach((el) => {
+      try {
+        el.remove();
+      } catch (_) {}
+    });
+  } catch (_) {}
+  let btns = [];
+  try {
+    btns = Array.prototype.slice.call(document.querySelectorAll("[data-rec-btn]"));
+  } catch (_) {
+    return;
+  }
+  for (const b of btns) {
+    const id = b && b.dataset ? String(b.dataset.recBtn || "") : "";
+    if (!id || recActiveFor(id)) continue;
+    const node = typeof nodeById === "function" ? nodeById(id) : null;
+    if (node && typeof b.replaceWith === "function") {
+      try {
+        b.replaceWith(recOpsButton(node));
+        continue;
+      } catch (_) {}
+    }
+    /* 取不到节点（画布已切走 / 元素已摘）：就地复位，至少不再是一枚点不动的「录制中…」 */
+    b.disabled = false;
+    b.textContent = I18n.t("录制");
+  }
+}
 
 /** 这张节点现在正在录吗（按钮态与徽标都认它） */
 function recActiveFor(nodeId) {

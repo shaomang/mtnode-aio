@@ -146,7 +146,7 @@
 
     <div>
       <h1 class="pk-h1">Minimax H3 <span class="pk-pill is-warn">插件测试中</span> <span class="pk-pill" id="svcBadge">服务关闭</span><span class="pk-sub" id="comfyHint" title="ComfyUI 后端地址">:8188</span></h1>
-      <div class="sub pk-sub">本地 24G 视频方案（ComfyUI 后端）</div>
+      <div class="sub pk-sub">本地 16G / 24G 视频方案（ComfyUI 后端 · 无额外 LoRA）</div>
     </div>
 
     <div class="pk-danger-box sage-banner" id="sageBanner" hidden>
@@ -193,11 +193,27 @@
     </div>
 
     <div class="card pk-card" id="launchOptsCard">
-      <div class="meta pk-sub">24G 启动优化（默认全开 · 下次启动后端生效）</div>
+      <div class="meta pk-sub">16G / 24G 显存与启动优化（下次启动后端生效）</div>
 
-      <label class="meta pk-sub pk-check"><input type="checkbox" id="optPinned" checked /> --disable-pinned-memory（允许 CPU offload）</label>
+      <label class="meta pk-sub pk-check" title="关闭 ComfyUI 0.34+ comfy-aimdo 动态 VBAR 分配，改用确定性分块加载 + 双异步卸载流。根治空闲显存不足 20G 时在 Model Initializing 无限卡死且不报 OOM 的问题，同时确保阶段间自动卸载前序模型。"><input type="checkbox" id="optDisableDynamic" checked /> --disable-dynamic-vram（防 &lt;20G 显存卡死，推荐开启）</label>
+      <label class="meta pk-sub pk-check" title="关闭 ComfyUI aimdo 内存图编译与 CUDA Graph 录制，避免初始化死锁与 Windows 栈溢出崩溃。"><input type="checkbox" id="optDisableCompiler" checked /> --disable-comfy-compiler（防初始化死锁）</label>
+      <label class="meta pk-sub pk-check" title="为系统桌面与其它程序预留的显存安全垫（GB）。旧版写死 4G 会在显存已有占用时过度压榨可用预算，默认改为 1.5G；0 = 使用 ComfyUI 默认。">
+        --reserve-vram
+        <input class="pk-input" type="number" id="optReserveVramGb" min="0" max="16" step="0.5" value="1.5" style="width:64px" /> GB（默认 1.5：安全垫，0=ComfyUI 默认）
+      </label>
+      <label class="meta pk-sub pk-check"><input type="checkbox" id="optPinned" checked /> --disable-pinned-memory（减少主机内存锁定）</label>
       <label class="meta pk-sub pk-check"><input type="checkbox" id="optFp16" checked /> --fp16-intermediates</label>
-      <label class="meta pk-sub pk-check"><input type="checkbox" id="optExpand" checked /> expandable_segments（防碎片 OOM）</label>
+      <label class="meta pk-sub pk-check" title="仅在使用 PyTorch 原生分配器（附带 --disable-cuda-malloc）时生效；cu130 默认走 cudaMallocAsync 会忽略它，默认关闭。"><input type="checkbox" id="optExpand" /> expandable_segments（附带 --disable-cuda-malloc）</label>
+      <div class="row">
+        <label class="meta pk-sub" for="optModelTier">权重档位</label>
+        <select class="pk-select" id="optModelTier" title="自动：空闲显存 <20G 且已装 W6A8 时自动切 16G 省显存档，否则用已装权重；W6A8 为官方 Comfy-Org 14.9G 轻量化权重（无需额外 LoRA）。">
+          <option value="auto">自动（&lt;20G 优先 W6A8）</option>
+          <option value="w6a8">16G 省显存（W6A8 14.9G）</option>
+          <option value="int8">24G 标准（INT8 19.5G）</option>
+        </select>
+        <button class="pk-btn pk-btn-sm" id="btnDownloadW6a8" type="button" title="从 ModelScope / hf-mirror 下载官方 Comfy-Org/MiniMax-H3 的 pruned_w6a8（14.9G）与 video_vae_int8_convrot（2.6G），无需额外 LoRA，可将单阶段峰值压进 ~16G 显存">下载 16G 省显存权重</button>
+      </div>
+      <div class="meta pk-sub" id="modelTierInfo"></div>
       <label class="meta pk-sub pk-check" title="给 ComfyUI 的系统内存（RAM）缓存一个保留下限：内存吃紧时它才会释放中间产物（整段视频的帧张量，float32 一份就是几十 G）。不给上限时 ComfyUI 默认留到 128G 才放，64G 机器会被跑满，而显存反而空着（超分链是逐帧过 GPU、帧张量攒在 RAM，瓶颈在本机内存）。0 = 不加这个参数。">
         <input type="checkbox" id="optCacheRam" checked /> 系统内存缓存保留下限
         <input class="pk-input" type="number" id="optCacheRamGb" min="1" max="128" step="1" value="8" style="width:64px" /> GB（默认 8：内存吃紧时释放 ComfyUI 产物缓存，防 64G 被跑满）

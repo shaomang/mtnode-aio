@@ -1,15 +1,19 @@
-# MiniMax H3（24G）
+# MiniMax H3（16G / 24G）
 
-本地视频生成脚手架：ComfyUI + pruned INT8 DiT + NVFP4 文本编码器。显卡：**RTX 4090 24GB**。
+本地视频生成脚手架：ComfyUI + 官方量化 DiT（`pruned_int8_convrot` 24G 档 / `pruned_w6a8` 16G 档，无额外 LoRA）+ NVFP4 文本编码器。
 
-## 24G 选定方案
+## 24G 标准档 vs 16G 省显存档（均无需额外 LoRA）
 
-| 组件 | 文件 | 约占用 |
-|------|------|--------|
-| DiT FL2VA | `minimax_h3_fl2va_pruned_int8_convrot.safetensors` | ~21GB |
-| DiT Ref2VA | `minimax_h3_ref2va_pruned_int8_convrot.safetensors` | ~21GB |
-| Text Encoder | `qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors` | ~16GB |
-| VAEs | video fp16 + audio fp32 | ~6GB |
+| 组件 | 24G 标准档（`int8`） | 16G 省显存档（`w6a8`） |
+|------|----------------------|------------------------|
+| DiT FL2VA | `minimax_h3_fl2va_pruned_int8_convrot.safetensors` (~19.5GB) | `minimax_h3_fl2va_pruned_w6a8.safetensors` (~14.9GB) |
+| DiT Ref2VA | `minimax_h3_ref2va_pruned_int8_convrot.safetensors` (~19.5GB) | `minimax_h3_ref2va_pruned_w6a8.safetensors` (~14.9GB) |
+| Text Encoder | `qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors` (~14.6GB) | 同左 (~14.6GB) |
+| Video VAE | `minimax_h3_video_vae_fp16.safetensors` (~4.9GB) | `minimax_h3_video_vae_int8_convrot.safetensors` (~2.6GB) |
+| Audio VAE | `minimax_h3_audio_vae_fp32.safetensors` (~0.6GB) | 同左 (~0.6GB) |
+
+- 配合采样前/解码前双 `VRAM_Debug` 卸载栅栏、`--disable-dynamic-vram --disable-comfy-compiler --reserve-vram 1.5`，三个阶段（条件编码 / DiT 采样 / VAE 解码）在显存中严格互斥，空闲显存 ≥14G（约 16G 显存级）即可稳定出片，不再在 `<20G` 时卡死于 `Model Initializing`。
+- 如需拉取 16G 官方省显存权重：`.\scripts\download_models.ps1 -ModelTier w6a8`（或在 MTNode H3 控制台点击「下载 16G 省显存权重」）。
 
 整机建议预留 **≥70GB** 磁盘（含 ComfyUI 与缓存）。
 

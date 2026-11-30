@@ -138,6 +138,32 @@
     return { body: "", spoken: "", raw: "" };
   }
 
+  /* 播报里要写的「项目文件夹」（用户口径：播报必须带项目文件夹 / 会话标题 / 简报内容）。
+     会话侧走 agentWorkspaceInfo（手填 > 所属画布项目根 > 默认，与界面同一真源）；
+     画布节点 / 媒体产物侧按**它自己那条记录**的画布取（rec.wfId，不退回前台画布 ——
+     用户此刻可能正看着另一张图）。解析不出来就回空串，交给上层写「未设置目录」，不编路径。 */
+  function folderOfSession(st) {
+    try {
+      if (st && typeof agentWorkspaceInfo === "function")
+        return String(agentWorkspaceInfo(st).path || "").trim();
+    } catch (_) {}
+    return "";
+  }
+  function folderOfCanvas(wfId) {
+    try {
+      const wf =
+        wfId && typeof canvasWfByIdLoaded === "function" ? canvasWfByIdLoaded(String(wfId)) : null;
+      if (!wf) return "";
+      if (typeof canvasProjectRoot === "function") {
+        const root = canvasProjectRoot(wf);
+        if (root && root.path) return String(root.path).trim();
+      }
+      if (typeof canvasWorkspaceDirOf === "function")
+        return String(canvasWorkspaceDirOf(wf) || "").trim();
+    } catch (_) {}
+    return "";
+  }
+
   /* 开发块 / 工具节点的「绑定会话」在运行队列里被折进那一行（type=dev / node），
      不会有独立的 session 行（见 app.js collectRunQueueAll 的注释）。它们是真正的
      Agent 会话，跑完也该提醒 —— 会话 id 记在节点上，按最近的先找。 */
@@ -162,6 +188,7 @@
       const sp = sessionSpeech(st);
       return {
         title: clip(st.title || rec.title || I18n.t("会话"), 48),
+        folder: folderOfSession(st),
         body: sp.body || I18n.t("这一轮已经跑完了"),
         spoken: sp.spoken,
         raw: sp.raw,
@@ -187,6 +214,7 @@
       const sp = sessionSpeech(st);
       return {
         title,
+        folder: folderOfSession(st),
         body: sp.body || I18n.t("这一轮已经跑完了"),
         spoken: sp.spoken,
         raw: sp.raw,
@@ -197,6 +225,7 @@
       const name = mediaOutputName(rec.node);
       return {
         title: clip(rec.title || I18n.t("媒体生成"), 48),
+        folder: folderOfCanvas(rec.wfId),
         body: name || I18n.t("产物已生成"),
         jump: {
           type: "node",
@@ -215,6 +244,7 @@
       const name = mediaOutputName(rec.node);
       return {
         title: clip(rec.title || I18n.t("媒体生成"), 48),
+        folder: folderOfCanvas(rec.wfId),
         body: name || I18n.t("产物已生成"),
         jump: {
           type: "node",
@@ -393,6 +423,41 @@
   /* ── 对外入口 ─────────────────────────────────────────────────────────── */
   /* 完成批处理：dshRunQueueDoneCheck 每判定出一批就调一次；500ms 内的后续批次并进同一条。 */
   function notifyTaskDone(recs) {
+    /* ① 微信 / QQ 播报（本轮需求）：**先于** popupOn / userAway 两道闸 ——
+       手机播报与「窗口在不在前台」无关，也不跟「应用内完成弹窗」那个开关绑在一起
+       （播报有自己的总开关，在主进程 im-bridge 的配置里）。失败一律静默：提醒不能反噬主流程。 */
+    try {
+      if (Array.isArray(recs) && recs.length && window.MTNodeIm && typeof window.MTNodeIm.push === "function") {
+        const items = [];
+        for (const r of recs) {
+          const n = recOf(r);
+          if (n) items.push(n);
+        }
+        if (items.length === 1) {
+          window.MTNodeIm.push({
+            title: items[0].title,
+            folder: items[0].folder,
+            brief: items[0].body || items[0].spoken || "",
+          });
+        } else if (items.length > 1) {
+          /* 一批同时收尾（并行节点 / 批处理）合成一条，别把手机刷成 N 条。
+             项目文件夹去重后最多列 3 个（并行任务通常来自同一张画布）。 */
+          const folders = [];
+          for (const x of items) {
+            const f = String(x.folder || "").trim();
+            if (f && folders.indexOf(f) < 0) folders.push(f);
+          }
+          window.MTNodeIm.push({
+            title: I18n.t("{n} 项任务已完成", { n: items.length }),
+            folder: folders.slice(0, 3).join("；") + (folders.length > 3 ? " …" : ""),
+            brief: items
+              .map((x) => x.title)
+              .slice(0, 5)
+              .join("、"),
+          });
+        }
+      }
+    } catch (_) {}
     if (!popupOn()) return;
     if (!Array.isArray(recs) || !recs.length) return;
     let added = 0;

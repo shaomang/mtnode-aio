@@ -2857,6 +2857,10 @@ function addProviderDialog() {
     "服务商说明",
   );
   catBox.appendChild(provRow);
+  /* 载入说明（模型数量 / 接口地址 / API 类型），由 updateInfo 填充 */
+  const infoRow = document.createElement("div");
+  infoRow.className = "store-desc";
+  catBox.appendChild(infoRow);
   const nameRow = document.createElement("label");
   nameRow.className = "n-field";
   nameRow.appendChild(document.createTextNode(I18n.t("名称")));

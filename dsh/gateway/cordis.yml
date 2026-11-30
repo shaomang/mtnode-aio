@@ -136,7 +136,7 @@
       mtnode-unattended:
         sandbox: workspace-write
         approval: ask
-    defaultPreset: danger-full-access
+    defaultPreset: mtnode-unattended
 
 - id: tool-bash
   disabled: !!js process.platform === 'win32' || process.env.MTNODE_CHAT_ISOLATE === '1'
@@ -722,9 +722,9 @@
 # ── user plugins (managed from MTNode settings) ──
 
 
-- id: user-mcp-mwyjy862
+- id: user-mcp-mx2xegd9
   name: '@deepseek-ai/dsh-mcp-client'
   config:
     serverName: 'mtnode-self'
     transport: 'streamable-http'
-    url: 'http://127.0.0.1:56519/mcp?token=7ddae4ae7d690f4fdf6f29bda8777e58b292247f1d300d71&surface=full'
+    url: 'http://127.0.0.1:50184/mcp?token=1060b45af71efff13ff3e3dec631772f456977387ba2232e&surface=full'

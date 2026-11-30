@@ -6,6 +6,15 @@
   },
   "files": [
     "main.js",
+    /* 微信 / QQ 通道（footer 那颗 💬）：main.js 顶层 require ./im-bridge.js，
+       漏进白名单 = 打包后启动即 Cannot find module './im-bridge.js'（窗口都出不来）。 */
+    "im-bridge.js",
+    /* 一站式获取凭据（校验 / 脱敏 / 真校验）：main.js 顶层 require ./im-guide.js，
+       同上面那条口径 —— 漏了就是打包后 Cannot find module './im-guide.js'。 */
+    "im-guide.js",
+    /* 手机 IM 头像图（把应用图标做成圆形裁切安全的 512×512 PNG）：main.js 顶层
+       require ./im-avatar.js，同上两条口径 —— 漏了就是打包后 Cannot find module './im-avatar.js'。 */
+    "im-avatar.js",
     "main-exec-launch.js",
     /* 常驻托盘 + 关闭收托盘 + 任务完成系统通知（本次需求）：main.js 顶层 require 它，
        漏进白名单 = 打包后启动即 Cannot find module './main-tray-notify.js'（窗口都出不来）。 */

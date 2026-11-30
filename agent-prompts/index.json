@@ -2,17 +2,66 @@
   "format": "mtnode-agent-prompts-v1",
   "note": "Agent 指示清单：每一项对应代码里一处 PS(id, 默认文本) 调用。新增注入段必须同时在这里登记（冒烟 test/smoke-agent-prompts.js 会对账），否则设置页看不到它。text 列不在这里——出厂默认在代码里，作者「覆盖到源码」后落到 agent-prompts/<id>.md，用户改动落 <数据目录>/builtin-overrides/agent-prompts.json。",
   "groups": [
-    { "id": "session", "title": "会话人设与纪律", "desc": "左侧会话窗口每一轮注入的系统提示" },
-    { "id": "assist", "title": "右侧助手栏", "desc": "画布右侧助手 / 通用助手的分节提示" },
-    { "id": "contract", "title": "模式契约", "desc": "拷问模式、快速热修等会话级契约段" },
-    { "id": "flow", "title": "流程注入", "desc": "计划模式、超频模式等加在用户输入前的固定指示" },
-    { "id": "team", "title": "专家 / 团队", "desc": "专家人设与团队运行提示" },
-    { "id": "subagent", "title": "子代理", "desc": "主代理派单给子代理的固定包装" },
-    { "id": "longtask", "title": "长周期任务", "desc": "长任务 agent 环节的目标模板与审批 / 交付文案" },
-    { "id": "devnode", "title": "开发节点", "desc": "开发 / 细化绑定会话的任务书骨架" },
-    { "id": "app", "title": "应用派单", "desc": "应用开发 / 版本合并会话的派单与人设段" },
-    { "id": "node", "title": "智能节点", "desc": "agent_task / proc_text 等节点运行时垫在用户 task 外的固定壳" },
-    { "id": "research", "title": "研究演示", "desc": "演示稿派单：改写既有页（rewrite.json）与创作档一次成稿（script.md）" }
+    {
+      "id": "session",
+      "title": "会话人设与纪律",
+      "desc": "左侧会话窗口每一轮注入的系统提示"
+    },
+    {
+      "id": "assist",
+      "title": "右侧助手栏",
+      "desc": "画布右侧助手 / 通用助手的分节提示"
+    },
+    {
+      "id": "contract",
+      "title": "模式契约",
+      "desc": "拷问模式、快速热修等会话级契约段"
+    },
+    {
+      "id": "flow",
+      "title": "流程注入",
+      "desc": "计划模式、超频模式等加在用户输入前的固定指示"
+    },
+    {
+      "id": "team",
+      "title": "专家 / 团队",
+      "desc": "专家人设与团队运行提示"
+    },
+    {
+      "id": "subagent",
+      "title": "子代理",
+      "desc": "主代理派单给子代理的固定包装"
+    },
+    {
+      "id": "longtask",
+      "title": "长周期任务",
+      "desc": "长任务 agent 环节的目标模板与审批 / 交付文案"
+    },
+    {
+      "id": "devnode",
+      "title": "开发节点",
+      "desc": "开发 / 细化绑定会话的任务书骨架"
+    },
+    {
+      "id": "app",
+      "title": "应用派单",
+      "desc": "应用开发 / 版本合并会话的派单与人设段"
+    },
+    {
+      "id": "im",
+      "title": "im · 微信 / QQ 通道",
+      "desc": "让模型把播报通道接上的引导（im.guide.*）与远控固定会话的人设（im.agent.persona）"
+    },
+    {
+      "id": "node",
+      "title": "智能节点",
+      "desc": "agent_task / proc_text 等节点运行时垫在用户 task 外的固定壳"
+    },
+    {
+      "id": "research",
+      "title": "研究演示",
+      "desc": "演示稿派单：改写既有页（rewrite.json）与创作档一次成稿（script.md）"
+    }
   ],
   "items": [
     {
@@ -91,7 +140,9 @@
       "group": "session",
       "where": "renderer/app-assist.js · 开发 / 细化绑定会话",
       "desc": "包住开发任务书正文的固定骨架。可用占位符：{{devContract}}。",
-      "vars": ["devContract"]
+      "vars": [
+        "devContract"
+      ]
     },
     {
       "id": "session.grill_contract",
@@ -295,7 +346,9 @@
       "group": "subagent",
       "where": "renderer/app-db.js · dbExtractRowsBatch",
       "desc": "按批次抽表字段的子代理前言。可用占位符：{{columns}}。",
-      "vars": ["columns"]
+      "vars": [
+        "columns"
+      ]
     },
     {
       "id": "subagent.vision",
@@ -310,7 +363,10 @@
       "group": "team",
       "where": "renderer/app-team.js · expertSystemPrompt",
       "desc": "专家四段式人设（身份 / 目标 / 约束 / 输出 + 工具许可）。可用占位符：{{name}}、{{role}}。",
-      "vars": ["name", "role"]
+      "vars": [
+        "name",
+        "role"
+      ]
     },
     {
       "id": "node.remotion_build",
@@ -346,7 +402,9 @@
       "group": "team",
       "where": "renderer/app-team-recruit.js · AUTO_RUN_PROMPT",
       "desc": "把用人需求转成专家角色卡的整段提示（含 JSON 结构与硬约束）。可用占位符：{{iconKeys}}。",
-      "vars": ["iconKeys"]
+      "vars": [
+        "iconKeys"
+      ]
     },
     {
       "id": "longtask.grill_contract",
@@ -389,6 +447,34 @@
       "group": "research",
       "where": "renderer/app-research.js · rsSlidesScriptPrompt（RS_PROMPT_SCRIPT）",
       "desc": "按 brief 与本轮原话写演示脚本：先写一页大纲（每页的主张链，不另交文件）再逐页写，每页只带自己的上下文；文件仍是一次交（没有第二轮）。注入 §15 叙事契约摘要、8 条禁用句式正负例与事实锚点台账路径（slides/<slug>.anchors.md）。占位符 {{root}} {{rel}} {{slug}} {{deckTitle}} {{brief}} {{style}} {{want}} {{online}} {{network}} {{explainBlock}} {{figure}} {{contract}} {{banned}} {{anchors}} 要留着。"
+    },
+    {
+      "id": "im.command.guard",
+      "title": "微信 / QQ 远控 · 指令自检",
+      "group": "flow",
+      "where": "renderer/app-im-bridge.js · guardText（远控指令先过这一道模型判定）",
+      "desc": "把手机发来的一行文字判成 OK / RISK：RISK 时先回一条确认卡，用户回「确认」才执行。只判不做、只输出一行结论；判据是删盘 / 格式化 / 关机 / 改系统 / 支付 / 外发隐私 / 来源不明脚本 / 明显手滑残句 / 一句里塞多个冲突动作。"
+    },
+    {
+      "id": "im.guide.qq",
+      "title": "通道接入 · QQ 机器人凭据",
+      "group": "im",
+      "where": "renderer/app-im-bridge.js · PS(\"im.guide.qq\", GUIDE_QQ_FALLBACK)（面板注入会话）",
+      "desc": "引导模型去 QQ 开放平台（q.qq.com）拿 AppID / AppSecret 并加沙箱白名单：逐步动作、登录与扫码一律交用户（browser_help kind=login）、「重置 Secret」这类破坏性按钮先问人、AppSecret 只最后输出一次且不复述；失败就给一句人话并让用户回面板，在「手动设置（高级）」里手填。三条硬口径：① 打开 q.qq.com 后先 browser_snapshot 看页面，再按实际页面走；② 一旦需要用户登录 / 扫码 / 2FA / 确认，必须调 browser_help kind=\"login\"（登录类求助会把真窗口自动弹到眼前），不许只说「你去点右栏的小键」；③ 用户答完先 browser_snapshot 确认页面再继续。自动化纪律：建机器人的名称 / 描述自己填（名称 MTNode），名称框里已有默认名时先全选删除再输入、不许追加；不许停在 AppID / AppSecret 这一屏向用户索取或让他自己填；拿到凭据前不许把控制权交回用户、不许结束回合。头像纪律：面板在会话首条里给出一张已按圆形裁切留白（512×512、内容缩到 76%）的 mtnode 头像图绝对路径，遇到头像上传就用它，不许换原始 icon、不许自己画；浏览器工具没有文件上传能力，这一步必须把路径原样给用户、请他点选（或拖进已打开的文件夹），并说明这是唯一需要他动手的一步，不许因此结束回合、不许跳过；拿不到路径就如实说一句「头像图没生成出来，先跳过头像」再继续凭据步骤。收尾固定：1–3 句人话 + 一个 ```json 代码块 {\"appId\",\"appSecret\"}（拿不到写 {\"error\"}），并明确让用户给机器人发一句话（面板会自动认本人，否则停在未接通）。"
+    },
+    {
+      "id": "im.guide.wechat",
+      "title": "通道接入 · 微信（腾讯 iLink）凭据",
+      "group": "im",
+      "where": "renderer/app-im-bridge.js · PS(\"im.guide.wechat\", GUIDE_WECHAT_FALLBACK)（面板注入会话）",
+      "desc": "微信侧不用浏览器：让用户在面板点「一键接通微信」自己扫码确认、等轮询报「已绑定」，再给机器人发一句话（白名单空时面板会把第一条来消息的人自动登记为本人）；面板按下按钮时会自己取码并轮询，你只需在会话里确认结果、必要时提醒用户扫码；头像：iLink 绑定没有头像入口，不要去找头像 / 机器人资料，也不要向用户提这件事；botToken 只最后输出一次且不复述、「重新扫码绑定 / 清空」先问人；失败给一句人话并让用户回面板，在「手动设置（高级）」里手填。收尾固定：1–3 句人话 + 一个 ```json 代码块 {\"botToken\",\"ilinkUserId\"}（拿不到写 {\"error\"}），并明确让用户给机器人发一句话（面板会自动认本人，否则停在未接通）。"
+    },
+    {
+      "id": "im.agent.persona",
+      "title": "IM 远控 · 固定会话人设",
+      "group": "im",
+      "where": "renderer/app-im-agent.js · PS(\"im.agent.persona\", PERSONA_FALLBACK)（IM 固定会话每轮注入）",
+      "desc": "微信 / QQ 远控那条固定会话的身份段：回复会原样发到手机（纯文字、先结论、600 字内）、可用桌面全部工具但破坏性操作先问、每轮的「最近播报」是已经推到手机上的历史播报要以它为依据、手机上的短句按意图理解拿不准就问、绝不回显密钥。"
     }
   ]
 }

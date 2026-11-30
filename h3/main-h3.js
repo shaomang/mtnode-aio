@@ -72,7 +72,7 @@ const GENERATE_STALL_MS = 30 * 60 * 1000;
 const GENERATE_MAX_MS = 60 * 60 * 1000;
 const POST_STALL_MS = 20 * 60 * 1000;
 const POST_MAX_MS = 60 * 60 * 1000;
-/* 显存门槛（用户口径，写死、不新增任何设置项）：生成 / 自建要 20G 空闲，后处理 12G。 */
+/* 显存门槛（用户口径，写死、不新增任何设置项）：生成 / 自建要 14G 空闲，后处理 12G。 */
 const vramPre = require("./vram-preflight.js");
 
 /* 管理窗 Console 停靠面板：宽 360（与 h3/ui/index.html 的 .console-pane 成对）。
@@ -116,6 +116,18 @@ const MODELS = {
   vaeVideo: "minimax_h3_video_vae_fp16.safetensors",
   vaeAudio: "minimax_h3_audio_vae_fp32.safetensors",
 };
+
+/* 官方 Comfy-Org/MiniMax-H3 16G 省显存权重档（无需额外 LoRA、ComfyUI 0.34+ / comfy_kitchen 原生支持）：
+ *  · DiT pruned_w6a8（14.89 GB，比 int8_convrot 19.53 GB 少 4.64 GB，混合 asym_w4a8_int8 + int8_convrot）
+ *  · Video VAE int8_convrot（2.62 GB，比 fp16 4.85 GB 少 2.23 GB 且 cu130 上解码更快） */
+const MODELS_LOW_VRAM = {
+  fl2va: "minimax_h3_fl2va_pruned_w6a8.safetensors",
+  ref2va: "minimax_h3_ref2va_pruned_w6a8.safetensors",
+  vaeVideo: "minimax_h3_video_vae_int8_convrot.safetensors",
+};
+
+const DEFAULT_RESERVE_VRAM_GB = 1.5;
+const OPT_VRAM_PROFILE_VER = 2;
 
 const RATIOS = {
   "16:9": [1280, 704], /* 24G 安全上限（4090 实测：1344×768 必卡死，1280×704 安全） */
@@ -1573,17 +1585,42 @@ function writeJson(p, v) {
   fs.renameSync(tmp, p);
 }
 
+function normalizeReserveVramGb(v) {
+  const n = Number(v);
+  if (v == null || v === "" || !Number.isFinite(n) || n < 0) return DEFAULT_RESERVE_VRAM_GB;
+  return Math.min(16, Math.round(n * 10) / 10);
+}
+
+function normalizeModelTier(v) {
+  const s = String(v || "").trim().toLowerCase();
+  if (s === "w6a8" || s === "int8" || s === "auto") return s;
+  return "auto";
+}
+
 function defaultConfig() {
   return {
     installDir: "",
     port: DEFAULT_PORT,
     cudaPython: "",
     wantRunning: false,
-    /* 24G 启动优化：默认开，可在插件控制台关闭 */
+    optVramProfileVer: OPT_VRAM_PROFILE_VER,
+    /* 16G / 24G 防卡死与启动优化：默认开启，可在插件控制台调整
+     *  · optDisableDynamicVram：关闭 ComfyUI 0.34+ comfy-aimdo 动态 VBAR 分配，改用确定性
+     *    ModelPatcher 分块加载 + 双异步卸载流。根治「空闲显存 <20G 时在 Model Initializing
+     *    无限卡死且不报 OOM」以及「0 models unloaded（TE/VAE 未卸载即载 DiT）」问题。
+     *  · optDisableComfyCompiler：关闭 aimdo 内存图编译与 CUDA Graph 录制（即使手动重新开启
+     *    DynamicVRAM，也避免 malloc_graph 死锁 / Windows 栈溢出）。
+     *  · optReserveVramGb：预留给系统/桌面/其它程序的显存安全垫，默认 1.5G（旧版硬编码 4G
+     *    在显存已有占用时会把可用预算进一步砍掉 4G，加剧抖动与卡死）。
+     *  · optExpandableSegments：仅配合 --disable-cuda-malloc（PyTorch 原生分配器）有效；
+     *    cu130 默认走 cudaMallocAsync 会忽略它并报警，故默认关闭。 */
+    optDisableDynamicVram: true,
+    optDisableComfyCompiler: true,
     optDisablePinnedMemory: true,
     optFp16Intermediates: true,
-    optExpandableSegments: true,
-    optReserveVramGb: 4,
+    optExpandableSegments: false,
+    optReserveVramGb: DEFAULT_RESERVE_VRAM_GB,
+    optModelTier: "auto",
     /* 后端 BLAS / OpenMP 线程上限：0 = 不改环境变量（留给想自己调的机器）。
      * 默认 8：线程池每个线程都有自己的 malloc arena 与缓冲，超分链的大块张量被摊在
      * 多份缓存里就再也回不到系统 —— 这是「内存持续攀升」的第二个来源。 */
@@ -1599,7 +1636,18 @@ function defaultConfig() {
   };
 }
 function loadConfig() {
-  const cfg = Object.assign(defaultConfig(), readJson(configPath(), {}) || {});
+  const raw = readJson(configPath(), {}) || {};
+  const cfg = Object.assign(defaultConfig(), raw);
+  /* 一次性迁移旧版配置（v1 时 optReserveVramGb 未暴露到 UI，硬编码 4G；optExpandableSegments
+     与 cu130 默认 cudaMallocAsync 冲突）：仅在未迁移的旧配置上把旧默认值升到 v2，后续用户
+     自己在 UI 里改过的任意数值（含重新改回 4 或开启 expandable_segments）一律原样保留。 */
+  if (Number(raw.optVramProfileVer || 0) < OPT_VRAM_PROFILE_VER) {
+    if (raw.optReserveVramGb === 4) cfg.optReserveVramGb = DEFAULT_RESERVE_VRAM_GB;
+    if (raw.optExpandableSegments === true) cfg.optExpandableSegments = false;
+    cfg.optVramProfileVer = OPT_VRAM_PROFILE_VER;
+  }
+  cfg.optReserveVramGb = normalizeReserveVramGb(cfg.optReserveVramGb);
+  cfg.optModelTier = normalizeModelTier(cfg.optModelTier);
   /* 安装目录空着就按盘上事实认回来（见 recoverInstallDir）：画布 video_gen 只读这里，
    * 配置被清过之后用户补插件根目录 / 在安装窗选目录都不影响它，一路报 empty_dir。 */
   if (!String(cfg.installDir || "").trim()) {
@@ -1839,6 +1887,65 @@ function dirExists(p) {
   }
 }
 
+/** 根据盘上已装权重 + 档位设置 + 当前空闲显存，挑出本次要用的 DiT 与 Video VAE。
+ *  · 支持 24G 档（int8_convrot 19.53G）与 16G 官方轻量化档（pruned_w6a8 14.89G，无额外 LoRA）
+ *  · Video VAE 盘上有 int8_convrot（2.62G，更快）时自动优先，否则用 fp16（4.85G）
+ *  · auto 档：若盘上有 w6a8 且（空闲显存 < 20G 或没装 int8）→ 自动切 w6a8，否则沿用 int8。 */
+function resolveInstalledModels(comfy, opts) {
+  const o = opts && typeof opts === "object" ? opts : {};
+  const hasFlInt8 = !!comfy && modelExists(comfy, ["models", "diffusion_models", MODELS.fl2va]);
+  const hasFlW6 = !!comfy && modelExists(comfy, ["models", "diffusion_models", MODELS_LOW_VRAM.fl2va]);
+  const hasRefInt8 = !!comfy && modelExists(comfy, ["models", "diffusion_models", MODELS.ref2va]);
+  const hasRefW6 = !!comfy && modelExists(comfy, ["models", "diffusion_models", MODELS_LOW_VRAM.ref2va]);
+  const hasVaeFp16 = !!comfy && modelExists(comfy, ["models", "vae", MODELS.vaeVideo]);
+  const hasVaeInt8 = !!comfy && modelExists(comfy, ["models", "vae", MODELS_LOW_VRAM.vaeVideo]);
+
+  const tierReq = normalizeModelTier(o.modelTier);
+  const freeGb = Number(o.freeVramGb);
+  const preferLow =
+    tierReq === "w6a8" || (tierReq === "auto" && Number.isFinite(freeGb) && freeGb > 0 && freeGb < 20);
+
+  const pickPair = (hasInt8, hasW6, int8Name, w6Name) => {
+    if (preferLow) {
+      if (hasW6) return { file: w6Name, tier: "w6a8" };
+      if (hasInt8) return { file: int8Name, tier: "int8" };
+      return { file: w6Name, tier: "w6a8" };
+    }
+    if (tierReq === "int8") {
+      if (hasInt8) return { file: int8Name, tier: "int8" };
+      if (hasW6) return { file: w6Name, tier: "w6a8" };
+      return { file: int8Name, tier: "int8" };
+    }
+    /* auto 且显存宽裕：优先 int8，缺 int8 时自动回落 w6a8 */
+    if (hasInt8) return { file: int8Name, tier: "int8" };
+    if (hasW6) return { file: w6Name, tier: "w6a8" };
+    return { file: int8Name, tier: "int8" };
+  };
+
+  const fl = pickPair(hasFlInt8, hasFlW6, MODELS.fl2va, MODELS_LOW_VRAM.fl2va);
+  const ref = pickPair(hasRefInt8, hasRefW6, MODELS.ref2va, MODELS_LOW_VRAM.ref2va);
+  const vaeVideo = hasVaeInt8 ? MODELS_LOW_VRAM.vaeVideo : MODELS.vaeVideo;
+
+  return {
+    fl2va: fl.file,
+    fl2vaTier: fl.tier,
+    ref2va: ref.file,
+    ref2vaTier: ref.tier,
+    vaeVideo,
+    vaeVideoTier: hasVaeInt8 ? "int8" : "fp16",
+    inventory: {
+      hasFlInt8,
+      hasFlW6,
+      hasRefInt8,
+      hasRefW6,
+      hasVaeFp16,
+      hasVaeInt8,
+      hasAnyW6: hasFlW6 || hasRefW6,
+      hasAnyInt8: hasFlInt8 || hasRefInt8,
+    },
+  };
+}
+
 function projectSignals(dir) {
   const root = String(dir || "").trim();
   if (!root) {
@@ -1860,12 +1967,15 @@ function projectSignals(dir) {
     fs.existsSync(join(root, "main.py"));
   const comfy = comfyDir(root);
   const venv = !!(comfy && fs.existsSync(join(comfy, "venv", "Scripts", "python.exe")));
+  const inv = resolveInstalledModels(comfy).inventory;
+  const hasFl = inv.hasFlInt8 || inv.hasFlW6;
+  const hasVaeVideo = inv.hasVaeFp16 || inv.hasVaeInt8;
   const models =
     !!comfy &&
-    modelExists(comfy, ["models", "diffusion_models", MODELS.fl2va]) &&
+    hasFl &&
     modelExists(comfy, ["models", "text_encoders", MODELS.clip]) &&
-    modelExists(comfy, ["models", "vae", MODELS.vaeVideo]);
-  const hasRef = !!comfy && modelExists(comfy, ["models", "diffusion_models", MODELS.ref2va]);
+    hasVaeVideo;
+  const hasRef = !!comfy && (inv.hasRefInt8 || inv.hasRefW6);
   /* 4K 超分补帧后处理就绪：Real-ESRGAN + RIFE 模型都在 */
   const hasPost =
     !!comfy &&
@@ -1886,6 +1996,7 @@ function projectSignals(dir) {
     venv,
     models,
     hasRef2va: hasRef,
+    modelInventory: inv,
     hasPost,
     customNodes,
     ready: scaffold && venv && models,
@@ -2434,10 +2545,14 @@ async function statusForUi() {
     lock,
     gpu,
     wantRunning: !!cfg.wantRunning,
+    optDisableDynamicVram: cfg.optDisableDynamicVram !== false,
+    optDisableComfyCompiler: cfg.optDisableComfyCompiler !== false,
     optDisablePinnedMemory: cfg.optDisablePinnedMemory !== false,
     optFp16Intermediates: cfg.optFp16Intermediates !== false,
-    optExpandableSegments: cfg.optExpandableSegments !== false,
-    optReserveVramGb: Number(cfg.optReserveVramGb) > 0 ? Number(cfg.optReserveVramGb) : 4,
+    optExpandableSegments: cfg.optExpandableSegments === true,
+    optReserveVramGb: normalizeReserveVramGb(cfg.optReserveVramGb),
+    optModelTier: normalizeModelTier(cfg.optModelTier),
+    modelInventory: sig.modelInventory || null,
     optCacheRamGb: Number(cfg.optCacheRamGb) > 0 ? Math.round(Number(cfg.optCacheRamGb)) : 0,
     /* 内存护栏开关 + 最近一次回收时间：管理窗据此显示「服务进程已经回收过没有」 */
     optRebuildOnRamHigh: cfg.optRebuildOnRamHigh !== false,
@@ -3385,10 +3500,18 @@ async function startBackend() {
   appendConsole("starting ComfyUI…");
   const outFd = fs.openSync(consoleLogPath(), "a");
   const args = ["main.py", "--listen", "127.0.0.1", "--port", String(port)];
+  /* 根治空闲显存 <20G 在 Model Initializing 无限卡死的核心开关：
+   *  ① --disable-dynamic-vram：跳过 comfy-aimdo 动态 VBAR 分配，回退确定性 ModelPatcher
+   *     部分加载 + 双异步卸载流；实测解决 Windows WDDM + 显存被其它任务占用时的死锁与
+   *     「0 models unloaded（TE/VAE 不释放就硬顶 DiT）」问题。
+   *  ② --disable-comfy-compiler：关闭 aimdo 内存图编译 / CUDA Graph 录制（即使手动重开
+   *     DynamicVRAM，也能避免 malloc_graph 死锁与 Windows 栈溢出崩溃）。 */
+  if (cfg.optDisableDynamicVram !== false) args.push("--disable-dynamic-vram");
+  if (cfg.optDisableComfyCompiler !== false) args.push("--disable-comfy-compiler");
   if (cfg.optDisablePinnedMemory !== false) args.push("--disable-pinned-memory");
   if (cfg.optFp16Intermediates !== false) args.push("--fp16-intermediates");
-  const reserveGb = Number(cfg.optReserveVramGb);
-  if (Number.isFinite(reserveGb) && reserveGb > 0) {
+  const reserveGb = normalizeReserveVramGb(cfg.optReserveVramGb);
+  if (reserveGb > 0) {
     args.push("--reserve-vram", String(reserveGb));
   }
   /* 系统内存缓存保留下限：ComfyUI 默认非活跃阈值 = 100% 内存（最高 128G），
@@ -3401,7 +3524,11 @@ async function startBackend() {
     args.push("--cache-ram", String(cacheRamGb), String(inactiveGb));
   }
   const env = Object.assign({}, process.env);
-  if (cfg.optExpandableSegments !== false) {
+  /* expandable_segments 仅对 PyTorch 原生分配器生效；ComfyUI 在 cu130 上默认强制拼接
+   * backend:cudaMallocAsync，并存时 PyTorch 会忽略 expandable_segments 且打警告。
+   * 仅当用户显式开启 optExpandableSegments 时成对加上 --disable-cuda-malloc。 */
+  if (cfg.optExpandableSegments === true) {
+    args.push("--disable-cuda-malloc");
     const prev = String(env.PYTORCH_CUDA_ALLOC_CONF || "").trim();
     if (!/expandable_segments/i.test(prev)) {
       env.PYTORCH_CUDA_ALLOC_CONF = prev
@@ -3585,7 +3712,10 @@ function buildH3Workflow(params, uploaded, notes) {
   const link = (nodeId, output) => [String(nodeId), output];
   const mode = params.mode === "r2v" ? "r2v" : "fl2va";
   const useRef = mode === "r2v";
-  const dit = useRef && params.hasRef2va !== false ? MODELS.ref2va : MODELS.fl2va;
+  const dit =
+    String(params.ditModel || "").trim() ||
+    (useRef && params.hasRef2va !== false ? MODELS.ref2va : MODELS.fl2va);
+  const vaeVideo = String(params.vaeVideoModel || "").trim() || MODELS.vaeVideo;
 
   const imageNodes = [];
   if (mode === "fl2va") {
@@ -3696,7 +3826,7 @@ function buildH3Workflow(params, uploaded, notes) {
   const h3Node = String(id++);
   let modelOut = unetNode;
 
-  nodes[vaeVideoNode] = w("VAELoader", { vae_name: MODELS.vaeVideo });
+  nodes[vaeVideoNode] = w("VAELoader", { vae_name: vaeVideo });
   nodes[vaeAudioNode] = w("VAELoader", { vae_name: MODELS.vaeAudio });
   nodes[unetNode] = w("UNETLoader", { unet_name: dit, weight_dtype: "default" });
   nodes[clipNode] = w("CLIPLoader", { clip_name: MODELS.clip, type: "minimax", device: "default" });
@@ -3833,8 +3963,23 @@ function buildH3Workflow(params, uploaded, notes) {
     steps: Number(params.steps) || 20,
     denoise: useChainRedraw ? chainRedraw : Number(params.denoise) || 1,
   });
+  /* 采样前显存隔离栅栏（默认开）：条件编码（Qwen3-VL-32B 14.6G + VideoVAE 4.9G）完成后立刻卸载全部模型
+   * 并清缓存，再进入 DiT 采样；避免 TE/VAE 与 15~20G DiT 在显存里撞车（ComfyUI 0.34+ DynamicVRAM 下
+   * load_models_gpu 不会为动态模型卸载其它动态模型，实测正是 <20G 卡死在 Model Initializing 的直接诱因）。 */
+  let condForGuider = link(h3Node, 0);
+  if (params.optVramBarrier !== false) {
+    const preVramNode = String(id++);
+    nodes[preVramNode] = w("VRAM_Debug", {
+      empty_cache: true,
+      gc_collect: true,
+      unload_all_models: true,
+      any_input: link(h3Node, 0),
+    });
+    condForGuider = link(preVramNode, 0);
+  }
+
   nodes[samplerNode] = w("KSamplerSelect", { sampler_name: params.sampler || "res_multistep" });
-  nodes[guiderNode] = w("BasicGuider", { model: link(modelForGuider, 0), conditioning: link(h3Node, 0) });
+  nodes[guiderNode] = w("BasicGuider", { model: link(modelForGuider, 0), conditioning: condForGuider });
   nodes[customNode] = w("SamplerCustomAdvanced", {
     noise: link(noiseNode, 0),
     guider: link(guiderNode, 0),
@@ -6560,13 +6705,15 @@ async function generateVideo(params) {
     emitProgress({ phase: "generate", nodeId, message: "正在对齐显存（同一模型连续运行会直接复用）…", pct: 4 });
 
     /* 连续跑同一套权重：先对齐显存（见 prepareModelSlot 头部）——同签名复用、换模型先释放。
-       必须在显存预检**之前**：卡上已经躺着同一套权重时，20G 空闲门槛对本次没有意义
+       必须在显存预检**之前**：卡上已经躺着同一套权重时，14G 空闲门槛对本次没有意义
        （上一个同款任务刚用它跑过），否则连跑第二单会被自己常驻的权重拒单。
-       签名里带上「会改变权重加载方式」的开关（Sage / 低显存注意力）：改了它们就当成换模型，
+       签名里带上「会改变权重加载方式」的开关（Sage / 低显存注意力 / 权重档位）：改了它们就当成换模型，
        老老实实释放重载一次，别把按旧方式补丁过的权重拿来跑新设置。 */
     const genSlotSig =
       "gen:" +
       (sig.hasRef2va ? "r2v" : "fl2va") +
+      ":" +
+      normalizeModelTier(cfg.optModelTier) +
       ":" +
       (params.optSageAttn !== false ? "sage" : "nosage") +
       ":" +
@@ -6577,8 +6724,9 @@ async function generateVideo(params) {
       customWfId ? "自建工作流" : "H3 生成（" + (sig.hasRef2va ? "R2V" : "FL2VA") + "）",
     );
 
-    /* 显存预检（提交前，生成 / 自建 20G 空闲）：不够就当场拒绝，不提交给 ComfyUI 去卡一小时。
+    /* 显存预检（提交前，生成 / 自建 14G 空闲）：不够就当场拒绝，不提交给 ComfyUI 去卡死。
        forceVram = 用户已在节点确认窗里点过「仍然执行」，只对本次这一跑生效。 */
+    let measuredFreeGb = null;
     if (slot.reused) {
       appendConsole("[vram] 同一套权重已在显存里 → 跳过本次显存预检（上一个同款任务已证明这张卡放得下）");
     } else {
@@ -6594,6 +6742,9 @@ async function generateVideo(params) {
           nodeKind: "video_gen",
         });
         return { ok: false, error: "vram_insufficient", message: genVram.message, gpu: genVram.judge };
+      }
+      if (genVram.judge && Number.isFinite(Number(genVram.judge.freeGb))) {
+        measuredFreeGb = Number(genVram.judge.freeGb);
       }
       appendConsole("[job] vram ok " + vramSummaryText(genVram));
     }
@@ -6704,8 +6855,19 @@ async function generateVideo(params) {
 
     if (activeGenerate && activeGenerate.abort) throw new Error("cancelled");
 
+    const resolvedModels = resolveInstalledModels(comfy, {
+      modelTier: cfg.optModelTier,
+      freeVramGb: measuredFreeGb,
+    });
+    const chosenDit = mode === "r2v" && sig.hasRef2va ? resolvedModels.ref2va : resolvedModels.fl2va;
+    const chosenDitTier =
+      mode === "r2v" && sig.hasRef2va ? resolvedModels.ref2vaTier : resolvedModels.fl2vaTier;
+    const tightVram = Number.isFinite(measuredFreeGb) && measuredFreeGb > 0 && measuredFreeGb < 20;
+
     const wfParams = {
       mode,
+      ditModel: chosenDit,
+      vaeVideoModel: resolvedModels.vaeVideo,
       prompt: String(params.prompt || ""),
       width: Number(params.width) || wh[0],
       height: Number(params.height) || wh[1],
@@ -6722,9 +6884,12 @@ async function generateVideo(params) {
       easyStart: clampNum(params.easyStart, EASY_SAFE.start.min, EASY_SAFE.start.max, EASY_SAFE.start.value),
       easyEnd: clampNum(params.easyEnd, EASY_SAFE.end.min, EASY_SAFE.end.max, EASY_SAFE.end.value),
       optLowVramAttn: params.optLowVramAttn !== false,
-      lowVramHeadChunks: params.lowVramHeadChunks != null ? Number(params.lowVramHeadChunks) : 4,
+      /* 显存紧张（<20G 空闲）时默认将注意力的头分块与 SwiGLU FFN 分块翻倍（4→8、2→4），
+         数学输出与原分块完全一致（无任何画质损失、无额外 LoRA），显著压低激活峰值显存。 */
+      lowVramHeadChunks:
+        params.lowVramHeadChunks != null ? Number(params.lowVramHeadChunks) : tightVram ? 8 : 4,
       optChunkFfn: params.optChunkFfn !== false,
-      chunkFfnChunks: params.chunkFfnChunks != null ? Number(params.chunkFfnChunks) : 2,
+      chunkFfnChunks: params.chunkFfnChunks != null ? Number(params.chunkFfnChunks) : tightVram ? 4 : 2,
       chunkFfnSeqThreshold:
         params.chunkFfnSeqThreshold != null ? Number(params.chunkFfnSeqThreshold) : 4096,
       optVramBarrier: params.optVramBarrier !== false,
@@ -6742,6 +6907,19 @@ async function generateVideo(params) {
       chainFrames: params.chainFrames != null ? Number(params.chainFrames) : 22,
       chainDenoise: params.chainDenoise != null ? Number(params.chainDenoise) : 1,
     };
+    appendConsole(
+      "[generate] 权重=" +
+        chosenDit +
+        " (" +
+        chosenDitTier +
+        ") · vae=" +
+        resolvedModels.vaeVideo +
+        " · head_chunks=" +
+        wfParams.lowVramHeadChunks +
+        " · ffn_chunks=" +
+        wfParams.chunkFfnChunks +
+        (tightVram ? "（低显存分块增强）" : ""),
+    );
 
     const clientId = crypto.randomUUID();
     /* 生成只出原生分辨率视频：超分 / 补帧已拆成独立后处理任务
@@ -8505,7 +8683,13 @@ function registerH3Ipc(opts) {
   ipcMain.handle("h3:removePluginMeta", async () => removePluginMetaOnly());
   ipcMain.handle("h3:setLaunchOpts", async (e, opts) => {
     opts = opts || {};
-    const patch = {};
+    const patch = { optVramProfileVer: OPT_VRAM_PROFILE_VER };
+    if (opts.optDisableDynamicVram != null) {
+      patch.optDisableDynamicVram = !!opts.optDisableDynamicVram;
+    }
+    if (opts.optDisableComfyCompiler != null) {
+      patch.optDisableComfyCompiler = !!opts.optDisableComfyCompiler;
+    }
     if (opts.optDisablePinnedMemory != null) {
       patch.optDisablePinnedMemory = !!opts.optDisablePinnedMemory;
     }
@@ -8517,7 +8701,10 @@ function registerH3Ipc(opts) {
     }
     if (opts.optReserveVramGb != null) {
       const n = Number(opts.optReserveVramGb);
-      if (Number.isFinite(n) && n >= 0) patch.optReserveVramGb = n;
+      if (Number.isFinite(n) && n >= 0) patch.optReserveVramGb = normalizeReserveVramGb(n);
+    }
+    if (opts.optModelTier != null) {
+      patch.optModelTier = normalizeModelTier(opts.optModelTier);
     }
     /* 系统内存缓存保留下限（GB）；0 = 不加 --cache-ram，退回 ComfyUI 默认 */
     if (opts.optCacheRamGb != null) {
@@ -8537,15 +8724,53 @@ function registerH3Ipc(opts) {
     const cfg = loadConfig();
     return {
       ok: true,
+      optDisableDynamicVram: cfg.optDisableDynamicVram !== false,
+      optDisableComfyCompiler: cfg.optDisableComfyCompiler !== false,
       optDisablePinnedMemory: cfg.optDisablePinnedMemory !== false,
       optFp16Intermediates: cfg.optFp16Intermediates !== false,
-      optExpandableSegments: cfg.optExpandableSegments !== false,
-      optReserveVramGb: Number(cfg.optReserveVramGb) > 0 ? Number(cfg.optReserveVramGb) : 4,
+      optExpandableSegments: cfg.optExpandableSegments === true,
+      optReserveVramGb: normalizeReserveVramGb(cfg.optReserveVramGb),
+      optModelTier: normalizeModelTier(cfg.optModelTier),
       optCacheRamGb: Number(cfg.optCacheRamGb) > 0 ? Math.round(Number(cfg.optCacheRamGb)) : 0,
       optRebuildOnRamHigh: cfg.optRebuildOnRamHigh !== false,
       optArenaThreads: Number(cfg.optArenaThreads) > 0 ? Math.round(Number(cfg.optArenaThreads)) : 0,
       note: "下次启动后端时生效",
     };
+  });
+  ipcMain.handle("h3:downloadLowVramModels", async () => {
+    if (installing) return { ok: false, error: "installing", message: "当前已有安装或下载任务在运行" };
+    const cfg = loadConfig();
+    const safe = isSafeInstallDir(cfg.installDir);
+    if (!safe.ok) return { ok: false, error: safe.error || "empty_dir", message: "尚未配置 H3 安装目录" };
+    const installDir = safe.path;
+    const comfy = comfyDir(installDir);
+    if (!comfy || !fs.existsSync(join(comfy, "venv", "Scripts", "python.exe"))) {
+      return { ok: false, error: "no_venv", message: "请先完成 H3 基础环境安装后再下载 16G 省显存权重" };
+    }
+    syncScaffoldToInstall(installDir);
+    const dlScript = join(installDir, "scripts", "download_models.ps1");
+    if (!fs.existsSync(dlScript)) {
+      return { ok: false, error: "no_script", message: "缺少下载脚本：" + dlScript };
+    }
+    installing = true;
+    installCancel = false;
+    appendConsole("[w6a8] 开始下载官方 16G 省显存权重（pruned_w6a8 14.9G + video_vae_int8_convrot 2.6G，无额外 LoRA）…");
+    try {
+      const r = await runPs(dlScript, ["-ModelTier", "w6a8"], { cwd: installDir });
+      if (r.code !== 0) {
+        const msg = "下载 16G 省显存权重失败（退出码 " + r.code + "）";
+        appendConsole("[w6a8] " + msg);
+        return { ok: false, error: "download_failed", message: msg };
+      }
+      appendConsole("[w6a8] 16G 省显存权重已就绪（下次生成自动按显存或权重档位选用）");
+      return { ok: true, message: "16G 省显存权重已就绪" };
+    } catch (e) {
+      const msg = String((e && e.message) || e);
+      appendConsole("[w6a8] 下载异常：" + msg);
+      return { ok: false, error: "download_error", message: msg };
+    } finally {
+      installing = false;
+    }
   });
   ipcMain.handle("h3:freeDisk", async () => {
     const cfg = loadConfig();
