@@ -145,38 +145,27 @@ textarea {
   font-family: var(--sans)
 }
 
-/* 控件自身的明暗口径（决定原生插入符 / 滚动条 / 数字微调箭头怎么画）：只在**非亮色主题**
-   钉 dark。以前这条是无条件钉死的，亮色主题下 input / textarea 就成了「暗色口径的控件」——
-   Chromium 按暗色默认画插入符，于是 #ffffff 的输入框里出现一条**白色插入符**，光标与底同色
-   = 看不见（research-slides.css 第 569 行在几张演示稿输入框上撞过一模一样的事，只能逐个打补丁
-   绕过）。亮色主题下现在什么都不声明，直接跟着 html 那条 color-scheme（theme-daylight.css
-   把 :root[data-theme="light"] 设成 light）继承下来；控件自己要改口径仍然说得上话
-   （.rs-deck-input 那几支暗纸输入件就是这么覆盖的）。 */
-:root:not([data-theme="light"]) input,
-:root:not([data-theme="light"]) select,
-:root:not([data-theme="light"]) textarea {
+/* 控件自身的明暗口径（决定原生插入符 / 滚动条 / 数字微调箭头怎么画）：只在非亮色模式下
+   钉 dark。同时兼容 data-theme-mode="light"（新主题系统）与旧 data-theme="light"。 */
+:root[data-theme-mode="light"] {
+  color-scheme: light;
+}
+
+:root:not([data-theme-mode="light"]):not([data-theme="light"]) input,
+:root:not([data-theme-mode="light"]):not([data-theme="light"]) select,
+:root:not([data-theme-mode="light"]):not([data-theme="light"]) textarea {
   color-scheme: dark
 }
 
-/* 原生下拉（select）统一暗色基线 —— 修「设置里部分下拉展开后白底白字」：
-   Chromium 的 select 弹出层是拿**这个 select 自己的 background-color** 去画的
-   （新 SELECT 弹出层口径：背景取自 select 元素本身）。只要控件底色是半透明
-   （rgba / 未设底色走 UA 的 light-dark），弹出层就拿不到暗色底，而文字色仍是
-   --ink 的亮色 —— 于是白底 + 亮字看不清。已知 Chromium 缺陷：
-   https://issues.chromium.org/issues/565453079
-   （「color-scheme: dark 与半透明底混用时的弹出层对比度问题」）。
-   因此这一层只做一件事：给所有原生 select 一个**不透明**的暗色底 + 亮色字，
-   并带上 !important —— 免得别处再写 color:inherit / 半透明底把弹出层拖白
-   （设置 → 语音输入的「识别语言」就是这么坏的：asr.css 的 .asr-set-row > select）。
-   亮色主题在 theme-daylight.css 里用 :root[data-theme="light"] 整段撤销，肉眼不变。 */
-:root:not([data-theme="light"]) select {
+/* 原生下拉（select）统一暗色基线 */
+:root:not([data-theme-mode="light"]):not([data-theme="light"]) select {
   background: var(--code) !important;
   color: var(--ink) !important;
   color-scheme: dark;
 }
 
-:root:not([data-theme="light"]) select option,
-:root:not([data-theme="light"]) select optgroup {
+:root:not([data-theme-mode="light"]):not([data-theme="light"]) select option,
+:root:not([data-theme-mode="light"]):not([data-theme="light"]) select optgroup {
   background: var(--code);
   color: var(--ink);
 }
@@ -227,21 +216,10 @@ select:disabled {
 /* 数字输入的上下箭头：暗色口径下 UA 画的是亮箭头，所以要 invert 一档压成深色；
    亮色口径下 UA 已经画的是深箭头，再 invert 就成了白箭头压白底 = 看不见，
    所以这一档只留给非亮色主题。 */
-:root:not([data-theme="light"]) input[type="number"]::-webkit-inner-spin-button,
-:root:not([data-theme="light"]) input[type="number"]::-webkit-outer-spin-button {
+:root:not([data-theme-mode="light"]):not([data-theme="light"]) input[type="number"]::-webkit-inner-spin-button,
+:root:not([data-theme-mode="light"]):not([data-theme="light"]) input[type="number"]::-webkit-outer-spin-button {
   opacity: .65;
   filter: invert(.85);
-}
-
-.wait-int-lab input {
-  width: 56px;
-  flex: none;
-  background: var(--code);
-  color: var(--ink);
-  border: 1px solid var(--bd2);
-  border-radius: 3px;
-  padding: 3px 6px;
-  font-size: 12px;
 }
 
 .overlay-body input[type="text"],
@@ -1801,7 +1779,6 @@ body.plan-resizing * {
   color: var(--cyan2)
 }
 
-.node-guide-foot-hint,
 .node-guide-dlg .n-empty {
   flex: 1;
   min-width: 0
@@ -2317,23 +2294,6 @@ html:not([lang="en"]) .app-docs-sec-title {
   line-height: 1.6;
   color: var(--orange);
   font-style: italic;
-}
-
-/* 问询回答正文（app-devnode.js devAskShowJob）：等宽保留换行，可滚动 */
-.mt-ask-answer {
-  margin-top: 8px;
-  max-height: 46vh;
-  overflow-y: auto;
-  padding: 10px 12px;
-  font-family: ui-monospace, Consolas, monospace;
-  font-size: 12px;
-  line-height: 1.7;
-  color: var(--ink);
-  background: var(--code);
-  border: 1px solid var(--bd2);
-  border-radius: 3px;
-  white-space: pre-wrap;
-  word-break: break-word;
 }
 
 .mt-sug-opts {

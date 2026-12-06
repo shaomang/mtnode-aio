@@ -14,9 +14,24 @@
 
 const fs = require("fs");
 const path = require("path");
+const { pathToFileURL, fileURLToPath } = require("url");
 const { execFile } = require("child_process");
 const bp = require("../backend-python.js");
 const comfySecurity = require("../comfy/comfy-security.js");
+
+function normalizeLocalFilePath(raw) {
+  let s = String(raw || "").trim();
+  if (!s) return "";
+  if ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'"))) {
+    s = s.slice(1, -1).trim();
+  }
+  if (/^file:\/\//i.test(s)) {
+    try {
+      s = fileURLToPath(s);
+    } catch {}
+  }
+  return s;
+}
 
 const COMFY_CUSTOM_MEDIA_TYPES = new Set(["image", "mask", "video", "audio", "image_list"]);
 
@@ -1179,6 +1194,7 @@ function inspectAudioHeader(filePath) {
 
 const BREEZE_FORMATS = new Set(["wav", "flac", "mp3"]);
 const BREEZE_MODES = new Set(["auto", "clone", "design", "direction"]);
+const BREEZE_PURPOSES = new Set(["voice_design", "node_synth", "audition", "app"]);
 
 const breezeAdapter = {
   modelId: "breeze-tts-local",
@@ -1201,40 +1217,77 @@ const breezeAdapter = {
     const units = Math.round((chars / 1000) * 1e4) / 1e4; // 按千字精确折算
     const keys = new Set((Array.isArray(inputFiles) ? inputFiles : []).map((f) => String(f && f.key)));
     const activeAddons = [];
-    if (p.refAudio || keys.has("refAudio")) activeAddons.push("voiceClone");
+    if (normalizeLocalFilePath(p.refAudio || p.ref_audio_path) || keys.has("refAudio")) {
+      activeAddons.push("voiceClone");
+    }
     return { skuId: "breeze:tts", units, unitLabel: "千字", chars, activeAddons };
   },
 
   collectInputFiles(rawParams) {
     const p = rawParams || {};
+    if (p._resolveError) {
+      return { ok: false, error: String(p._resolveError), message: String(p._resolveMessage || p._resolveError) };
+    }
     const files = [];
-    const ra = String(p.refAudio || "").trim();
-    if (ra && fs.existsSync(ra)) files.push({ key: "refAudio", path: ra, maxBytes: 15 * 1024 * 1024 });
+    const ra = normalizeLocalFilePath(p.refAudio || p.ref_audio_path);
+    if (ra) {
+      if (!fs.existsSync(ra)) {
+        return { ok: false, error: "REF_AUDIO_NOT_FOUND", message: "参考音频文件不存在：" + ra };
+      }
+      files.push({ key: "refAudio", path: ra, maxBytes: 30 * 1024 * 1024 });
+    }
     return { ok: true, files };
   },
 
   sanitizeParams(rawParams, fileMap) {
     const p = rawParams || {};
+    if (p._resolveError) {
+      return { ok: false, error: String(p._resolveError), message: String(p._resolveMessage || p._resolveError) };
+    }
     const text = String(p.text || "").trim();
     if (!text) return { ok: false, error: "MISSING_TEXT", message: "语音合成文本不能为空" };
     if (text.length > 5000) return { ok: false, error: "TEXT_TOO_LONG", message: "算力共享单次合成文本上限 5000 字（防超长任务占用 Host）" };
-    const mode = BREEZE_MODES.has(String(p.mode || "")) ? String(p.mode) : "auto";
+    let mode = BREEZE_MODES.has(String(p.mode || "")) ? String(p.mode) : "auto";
     const fmt = BREEZE_FORMATS.has(String(p.response_format || "").toLowerCase())
       ? String(p.response_format).toLowerCase()
       : "wav";
     const instruction = String(p.instruction || "").trim().slice(0, 1000);
-    /* Breeze 引擎的 tts_plain / ref_clone_tata 模板无负向提示词，instruction 为空时仅支持 cfg_scale=1.0（否则 HTTP 500） */
+    const refText = String(p.refText || p.ref_text || "").trim().slice(0, 1000);
+    const hasRef = !!(fileMap && fileMap.refAudio) || (!fileMap && !!normalizeLocalFilePath(p.refAudio || p.ref_audio_path));
+
+    if (hasRef && !refText) {
+      return { ok: false, error: "ref_text_required", message: "参考音频必须与参考文本成对提供" };
+    }
+    if (!hasRef && refText) {
+      return { ok: false, error: "ref_audio_required", message: "提供了参考文本但缺少参考音频" };
+    }
+    if (mode === "design" && hasRef) {
+      return { ok: false, error: "mode_conflict", message: "音色设计模式不使用参考音频，请改用音色导演或清掉参考音频" };
+    }
+    if (mode === "direction" && !instruction) {
+      if (hasRef) mode = "clone";
+      else return { ok: false, error: "instruction_required", message: "音色导演模式需要提供指令" };
+    }
+    if (mode === "clone" && !hasRef) {
+      return { ok: false, error: "ref_audio_required", message: "音色克隆模式需要参考音频" };
+    }
+
+    /* Breeze 引擎的 tts_plain / ref_clone_tata 模板无负向提示词，instruction 为空或 clone 时仅支持 cfg_scale=1.0（否则 HTTP 500） */
     const rawCfg = clampNum(p.cfgScale, 0.5, 10, instruction ? 2.0 : 1.0);
-    const cfgScale = instruction ? rawCfg : 1.0;
+    const cfgScale = mode === "clone" || !instruction ? 1.0 : rawCfg;
+    const speed = clampNum(p.speed, 0.25, 4.0, 1.0);
+    const purpose = BREEZE_PURPOSES.has(String(p.purpose || "")) ? String(p.purpose) : "";
     const clean = {
       text,
       mode,
       instruction,
-      refText: String(p.refText || "").trim().slice(0, 1000),
+      refText,
       cfgScale,
+      speed,
       seed: clampInt(p.seed, 0, Number.MAX_SAFE_INTEGER, 1),
       response_format: fmt,
     };
+    if (purpose) clean.purpose = purpose;
     if (fileMap && fileMap.refAudio) clean.refAudio = fileMap.refAudio;
     return { ok: true, cleanParams: clean };
   },
@@ -1283,7 +1336,12 @@ const breezeAdapter = {
       return {
         ok: true,
         outputFiles: [{ key: "audio", path: r.path }],
-        outputMeta: { kind: "audio", format: ext },
+        outputMeta: {
+          kind: "audio",
+          format: ext,
+          mode: String(r.mode || ctx.cleanParams.mode || ""),
+          durationSec: Number(r.durationSec) || 0,
+        },
       };
     } finally {
       if (ctx.signal) ctx.signal.removeEventListener("abort", onAbort);
@@ -2289,6 +2347,90 @@ function isRemoteSupportedModel(modelId) {
   return ADAPTERS.has(String(modelId || "").trim());
 }
 
+/**
+ * 提取不含敏感明文/本机路径的安全参数摘要，供算力收支历史统计展示模型与详细参数。
+ */
+function summarizeParamsForHistory(modelId, cleanParams, billing) {
+  const m = String(modelId || "").trim();
+  const p = cleanParams && typeof cleanParams === "object" ? cleanParams : {};
+  const b = billing && typeof billing === "object" ? billing : {};
+  if (m === "breeze-tts-local") {
+    return {
+      mode: String(p.mode || "auto"),
+      chars: Number(b.chars || (p.text ? String(p.text).trim().length : 0)) || 0,
+      cfgScale: Number(p.cfgScale) || 1.0,
+      seed: Number(p.seed) || 0,
+      speed: Number(p.speed) || 1.0,
+      format: String(p.response_format || "wav"),
+      hasRefAudio: !!p.refAudio || (Array.isArray(b.activeAddons) && b.activeAddons.includes("voiceClone")),
+      hasInstruction: !!String(p.instruction || "").trim(),
+      purpose: String(p.purpose || ""),
+    };
+  }
+  if (m === "minimax-h3") {
+    return {
+      resolution: String(p.resolution || "480p"),
+      duration: Number(p.duration || b.units) || 0,
+      steps: Number(p.steps) || 0,
+      workflowId: String(b.workflowId || p.workflowId || p.customWorkflowId || ""),
+      hasRefImage: !!(p.refImage || p.firstFrame || p.lastFrame || p.endFrame),
+      hasRefVideo: !!p.refVideo,
+      hasRefAudio: !!p.refAudio,
+      isCustomWorkflow: !!p.isCustomWorkflow,
+    };
+  }
+  if (m === "qwen-image-local" || m === "flux3-klein-local") {
+    return {
+      width: Number(p.width) || 0,
+      height: Number(p.height) || 0,
+      steps: Number(p.steps) || 0,
+      precision: String(p.precision || p.tier || ""),
+      refImageCount: Array.isArray(p.refImages) ? p.refImages.length : p.refImage ? 1 : 0,
+      hasMask: !!p.maskImage,
+    };
+  }
+  if (m === "yue2-local") {
+    return {
+      durationSec: Number(b.durationSec || p.audioDuration || p.duration) || 0,
+      cot: String(p.cot || "full"),
+      hasAbc: !!String(p.abc || "").trim(),
+    };
+  }
+  if (m === "infinitetalk-local") {
+    return {
+      mode: String(p.mode || ""),
+      durationSec: Number(b.durationSec || p.duration) || 0,
+      resolution: String(p.resolution || ""),
+    };
+  }
+  if (m === "soulxflashhead-local") {
+    return {
+      steps: Number(p.steps) || 0,
+      durationSec: Number(b.durationSec || p.duration) || 0,
+    };
+  }
+  if (m === "moss-music") {
+    return {
+      model: String(p.model || "instruct"),
+      quant: String(p.quant || "int8"),
+      longAudio: !!p.longAudio,
+    };
+  }
+  if (m === "video-upscale-local") {
+    return {
+      scale: Number(p.scale || p.upscaleFactor) || 2,
+      durationSec: Number(b.durationSec || b.units) || 0,
+    };
+  }
+  if (m === "video-interp-local") {
+    return {
+      multiplier: Number(p.multiplier || p.factor) || 2,
+      durationSec: Number(b.durationSec || b.units) || 0,
+    };
+  }
+  return { skuId: String(b.skuId || "") };
+}
+
 module.exports = {
   H3_MIN_FREE_VRAM_GB,
   QWEN21_1MP_MIN_VRAM_GB,
@@ -2307,6 +2449,8 @@ module.exports = {
   getAdapter,
   listAdapters,
   isRemoteSupportedModel,
+  normalizeLocalFilePath,
+  summarizeParamsForHistory,
   inspectPngHeader,
   inspectVideoHeader,
   inspectAudioHeader,

@@ -58,6 +58,7 @@ const { quietPython, pythonHealth, silentEnv, syncShims } = require("../backend-
 /* 国内镜像源单一真源（pip / torch / 权重 / npm / git 代理）：见根目录 cn-mirrors.js */
 const mirrors = require("../cn-mirrors.js");
 const comfyConsole = require("../comfy/main-comfy-console.js");
+const comfyTheme = require("../comfy/comfy-theme.js");
 const comfyRuntime = require("../comfy/comfy-runtime.js");
 const h3GraphCache = comfyRuntime.createGraphCacheTracker();
 
@@ -8935,6 +8936,7 @@ function openConsoleWindow() {
     minWidth: CONSOLE_WIN_MIN_W,
     frame: true,
     show: true,
+    backgroundColor: comfyTheme.windowBgForTheme(comfyTheme.currentTheme()),
     title: "Minimax H3 · 插件测试中",
     webPreferences: {
       partition: H3_CONSOLE_PARTITION,
@@ -8951,6 +8953,7 @@ function openConsoleWindow() {
   loadedUiStamp = stamp;
   consolePaneW = 0; /* 新窗口 = 面板收起，位移记账必须跟着归零 */
   consolePaneApplied = 0;
+  comfyTheme.registerThemeWindow(consoleWin);
   consoleWin.loadFile(entry);
   /* 页面（含界面更新导致的 reload）一装载完就把编辑器视图状态补推一次：
      浮层的真源在宿主，页面重建后必须能原地恢复成「编辑器还开着」。 */

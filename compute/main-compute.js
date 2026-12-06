@@ -25,7 +25,6 @@ const pricing = require("./compute-pricing.js");
 const CONFIG_DIRNAME = "compute-sharing";
 const CONFIG_FILENAME = "config.json";
 const HISTORY_FILENAME = "history.json";
-const MAX_HISTORY_ITEMS = 200;
 
 let inst = null;
 
@@ -228,9 +227,15 @@ function registerComputeIpc(opts) {
 
   function loadHistory() {
     const raw = readJson(historyFile(), null);
+    const provide = raw && Array.isArray(raw.provide) ? raw.provide : [];
+    const rent = raw && Array.isArray(raw.rent) ? raw.rent : [];
+    const hasUsedCompute = Boolean(
+      (raw && raw.hasUsedCompute === true) || provide.length > 0 || rent.length > 0,
+    );
     return {
-      provide: raw && Array.isArray(raw.provide) ? raw.provide : [],
-      rent: raw && Array.isArray(raw.rent) ? raw.rent : [],
+      hasUsedCompute,
+      provide,
+      rent,
     };
   }
 
@@ -245,10 +250,13 @@ function registerComputeIpc(opts) {
       skuId: String(rec.skuId || ""),
       peerNickname: String(rec.peerNickname || ""),
       peerUserId: String(rec.peerUserId || ""),
+      deviceName: String(rec.deviceName || ""),
       ruleName: String(rec.ruleName || ""),
       totalCoins: Number(rec.totalCoins) || 0,
       units: Number(rec.units) || 0,
       unitLabel: String(rec.unitLabel || ""),
+      billingDetail: rec.billingDetail && typeof rec.billingDetail === "object" ? rec.billingDetail : null,
+      paramsSummary: rec.paramsSummary && typeof rec.paramsSummary === "object" ? rec.paramsSummary : null,
       startedAt: Number(rec.startedAt) || Date.now(),
       finishedAt: Number(rec.finishedAt) || Date.now(),
       durationMs: Math.max(0, Number(rec.durationMs) || 0),
@@ -264,7 +272,8 @@ function registerComputeIpc(opts) {
     };
     const list = cur[role].filter((x) => x && x.id !== item.id);
     list.unshift(item);
-    cur[role] = list.slice(0, MAX_HISTORY_ITEMS);
+    cur[role] = list;
+    cur.hasUsedCompute = true;
     try { writeJson(historyFile(), cur); } catch {}
     broadcast("compute:historyUpdated", cur);
     return cur;
@@ -281,6 +290,30 @@ function registerComputeIpc(opts) {
     try { writeJson(historyFile(), cur); } catch {}
     broadcast("compute:historyUpdated", cur);
     return cur;
+  }
+
+  function pruneHistoryBefore(beforeTs, role) {
+    const ts = Number(beforeTs);
+    const cur = loadHistory();
+    if (!Number.isFinite(ts) || ts <= 0) {
+      return Object.assign({ ok: false, error: "invalid_timestamp", removedCount: 0 }, cur);
+    }
+    const r = String(role || "all");
+    const keepItem = (x) => (Number(x && (x.finishedAt || x.startedAt)) || 0) >= ts;
+    let removedCount = 0;
+    if (r === "provide" || r === "all") {
+      const beforeLen = cur.provide.length;
+      cur.provide = cur.provide.filter((x) => x && keepItem(x));
+      removedCount += Math.max(0, beforeLen - cur.provide.length);
+    }
+    if (r === "rent" || r === "all") {
+      const beforeLen = cur.rent.length;
+      cur.rent = cur.rent.filter((x) => x && keepItem(x));
+      removedCount += Math.max(0, beforeLen - cur.rent.length);
+    }
+    try { writeJson(historyFile(), cur); } catch {}
+    broadcast("compute:historyUpdated", cur);
+    return Object.assign({ ok: true, removedCount }, cur);
   }
 
   function loadConfig() {
@@ -584,6 +617,10 @@ function registerComputeIpc(opts) {
   ipcMain.handle("compute:cancelJob", async (_e, jobId, opts) => client.cancelJob(jobId, opts));
   ipcMain.handle("compute:getHistory", async () => Object.assign({ ok: true }, loadHistory()));
   ipcMain.handle("compute:clearHistory", async (_e, role) => Object.assign({ ok: true }, clearHistory(String(role || "all"))));
+  ipcMain.handle("compute:pruneHistoryBefore", async (_e, opts) => {
+    const oPrune = opts && typeof opts === "object" ? opts : {};
+    return pruneHistoryBefore(oPrune.beforeTs, oPrune.role || "all");
+  });
 
   try {
     const cfg = loadConfig();

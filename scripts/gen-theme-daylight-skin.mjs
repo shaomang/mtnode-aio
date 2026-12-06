@@ -64,9 +64,9 @@ const SOURCES = [
   "tips.css", "comments.css", "browser.css", "voice.css", "perf.css",
   "node-params.css", "ws-temp.css", "input-form.css", "canvas-dock.css",
   "theme-endfield.css", "mini-chat.css", "tts.css", "deepseek.css", "take-ui.css",
-  "screenshot.css", "notify.css", "msg.css", "research.css", "research-slides.css",
+  "screenshot.css", "notify.css", "research.css", "research-slides.css",
   "ai-facts.css", "app-publish.css", "assist-isolated.css", "self-rebuild.css",
-  "footer-mascot.css", "input-form.css",
+  "footer-mascot.css", "compute.css", "im-bridge.css", "fim.css",
 ];
 
 /* ── 颜色工具 ───────────────────────────────────────────────────────────── */
@@ -81,6 +81,54 @@ const hex2rgb = (h) => {
   const n = parseInt(s, 16);
   return { r: (n >> 16) & 255, g: (n >> 8) & 255, b: n & 255 };
 };
+const isNeutralRgb = (c) => Math.max(c.r, c.g, c.b) - Math.min(c.r, c.g, c.b) < 26;
+function rgbToHsl(c) {
+  const r = c.r / 255, g = c.g / 255, b = c.b / 255;
+  const max = Math.max(r, g, b), min = Math.min(r, g, b);
+  let h = 0, s = 0, l = (max + min) / 2;
+  if (max !== min) {
+    const d = max - min;
+    s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+    if (max === r) h = ((g - b) / d + (g < b ? 6 : 0)) / 6;
+    else if (max === g) h = ((b - r) / d + 2) / 6;
+    else h = ((r - g) / d + 4) / 6;
+  }
+  return { h, s, l };
+}
+function hslToRgb(h, s, l) {
+  const hue2rgb = (p, q, t) => {
+    if (t < 0) t += 1;
+    if (t > 1) t -= 1;
+    if (t < 1 / 6) return p + (q - p) * 6 * t;
+    if (t < 1 / 2) return q;
+    if (t < 2 / 3) return p + (q - p) * (2 / 3 - t) * 6;
+    return p;
+  };
+  if (s === 0) {
+    const v = Math.round(l * 255);
+    return { r: v, g: v, b: v };
+  }
+  const q = l < 0.5 ? l * (1 + s) : l + s - l * s;
+  const p = 2 * l - q;
+  return {
+    r: Math.round(hue2rgb(p, q, h + 1 / 3) * 255),
+    g: Math.round(hue2rgb(p, q, h) * 255),
+    b: Math.round(hue2rgb(p, q, h - 1 / 3) * 255),
+  };
+}
+function darkenToLum(c, targetLum) {
+  if (lum(c) <= targetLum) return c;
+  const hsl = rgbToHsl(c);
+  const sat = hsl.s > 0.08 ? Math.min(1, Math.max(hsl.s, 0.42)) : hsl.s;
+  let lo = 0, hi = hsl.l;
+  for (let k = 0; k < 14; k++) {
+    const mid = (lo + hi) / 2;
+    const probe = hslToRgb(hsl.h, sat, mid);
+    if (lum(probe) > targetLum) hi = mid;
+    else lo = mid;
+  }
+  return hslToRgb(hsl.h, sat, lo);
+}
 const parseAnyColor = (v) => {
   const s = String(v || "").trim().toLowerCase();
   const m = /^rgba?\(([^)]+)\)$/.exec(s);
@@ -130,6 +178,24 @@ const ACCENTS = [
   ["#e57373", "#96201a"], ["#ba68c8", "#5b3a8c"], ["#4db6ac", "#0f6b5c"],
   // 紫（判断 / 互斥节点那一族）
   ["#c3a6ec", "#5b3a8c"], ["#b3a4f5", "#5b3a8c"], ["#a9a2e0", "#5b3a8c"],
+  // 节点内补充状态 / 徽标亮色（原仅用于暗底）
+  ["#7ee8e0", "#0a6b65"], ["#8dffb5", "#0e5b33"], ["#ffb0b0", "#96201a"],
+  ["#ffe08a", "#6a4d00"], ["#ddc2ff", "#5b3a8c"], ["#6fd8ff", "#0a7489"],
+  ["#7fd4e8", "#0a7489"], ["#9fe8ff", "#0a7489"], ["#ffc98f", "#8a3f03"],
+  ["#ffb0d4", "#9e225c"], ["#a8c8ff", "#155fb0"], ["#9fe3cd", "#0e5b33"],
+  ["#e0c8ff", "#5b3a8c"], ["#dcbcff", "#5b3a8c"], ["#9dc0ff", "#155fb0"],
+  ["#9ff0dd", "#0a6b65"], ["#a3ecbb", "#0e5b33"], ["#d3dde8", "#475467"],
+  ["#a8efc6", "#0e5b33"], ["#a8cfff", "#155fb0"], ["#ffd59b", "#7a4f00"],
+  ["#e0c4f5", "#5b3a8c"], ["#ffbcc7", "#96201a"], ["#e6d8ff", "#5b3a8c"],
+  ["#ffd98a", "#6a4d00"], ["#a3e6d6", "#0f6b5c"], ["#c6e8dd", "#0f6b5c"],
+  ["#b3d4ff", "#155fb0"], ["#f2d3a3", "#7a4f00"], ["#b2e3f5", "#0a7489"],
+  ["#f6c6ab", "#8a3f03"], ["#e8c8e2", "#6e2c64"], ["#cfdae5", "#475467"],
+  ["#56d6b8", "#0f6b5c"], ["#6fe3a5", "#0e5b33"], ["#6db4ff", "#155fb0"],
+  ["#ffb454", "#8a3f03"], ["#ff8fa3", "#96201a"], ["#b18cff", "#5b3a8c"],
+  ["#f0c14d", "#6a4d00"], ["#c9a0ff", "#5b3a8c"], ["#5ec8b0", "#0f6b5c"],
+  ["#9ad0c0", "#0f6b5c"], ["#7eb8ff", "#155fb0"], ["#e8b86a", "#7a4f00"],
+  ["#7ec8e8", "#0a7489"], ["#e8a07a", "#8a3f03"], ["#d0a0c8", "#6e2c64"],
+  ["#8fa4b8", "#475467"],
   /* 注意：#c792ea（应用中心「风格」选中环那支亮紫）**故意不进这张表**。
      它同时被二十来处当边框 / 字色用（顶栏工具键、状态栏语音增强、开发节点的类型色 …），
      进表就会把这些地方一律改成紫色，越出「补漏」的范围；它作为阴影时改由
@@ -253,17 +319,24 @@ function mapColor(raw, kind, hint) {
     const asHex = rgb2hex({ r, g, b });
     if (ACCENT_MAP.has(asHex)) {
       const t = hex2rgb(ACCENT_MAP.get(asHex));
-      return "rgba(" + t.r + ", " + t.g + ", " + t.b + ", " + +a.toFixed(2) + ")";
+      return kind === "text"
+        ? ACCENT_MAP.get(asHex)
+        : "rgba(" + t.r + ", " + t.g + ", " + t.b + ", " + +a.toFixed(2) + ")";
     }
-    /* 文字色：只按「够不够亮」翻成主字 / 次要字，**绝不能**落到背景分档里
-       （落到那儿就是把浅色面当成字色 → 浅底浅字，正好是要防的那种 bug） */
+    /* 文字色：亮度 ≥ 0.30 的亮字 / 粉彩字在浅底一律过暗化钳位（保障 ≥5.5:1），且不做半透明 */
     if (kind === "text") {
       const l = lum({ r, g, b });
-      if (l < 0.62) return null;
-      /* 文字不做半透明：暗色里 rgba(255,255,255,.55) 压在深底上是「弱化标签」，
-         亮色里同一支半透明墨压在浅底上就只剩 3:1 —— 看着就是一片发虚的灰字。
-         这里一律落成不透明的 --ink / --muted（5.9:1 起）。 */
-      return l >= 0.8 ? "#1d2a44" : "#5b6577";
+      if (l < 0.30) return null;
+      if (isNeutralRgb({ r, g, b })) return l >= 0.65 ? "#101828" : "#475467";
+      return rgb2hex(darkenToLum({ r, g, b }, 0.14));
+    }
+    /* 彩色亮边框 / 细线：浅底上同步压深到可见阈值（lum ≤ 0.24） */
+    if (kind === "line") {
+      const l = lum({ r, g, b });
+      if (!isNeutralRgb({ r, g, b }) && l >= 0.35) {
+        const d = darkenToLum({ r, g, b }, 0.24);
+        return a < 0.99 ? "rgba(" + d.r + ", " + d.g + ", " + d.b + ", " + +Math.max(0.45, a).toFixed(2) + ")" : rgb2hex(d);
+      }
     }
     /* 深色半透明面：按背景分档抬亮；线直接落三级令牌（不再 hex + 保 alpha 合成，
        令牌本身已经是亮色侧那一档，再叠 alpha 只会又变回「看不见」） */
@@ -282,9 +355,15 @@ function mapColor(raw, kind, hint) {
   const c = hex2rgb(s);
   const l = lum(c);
   if (kind === "text") {
-    /* 亮字 → 深墨：够亮的走主字色，中间调走次要字色 */
-    if (l >= 0.62) return l >= 0.80 ? "#1d2a44" : "#5b6577";
+    /* 亮字 / 粉彩字 → 深墨 / 深同色系（lum ≥ 0.30 统一压暗至 ≤0.14，杜绝浅底浅字） */
+    if (l >= 0.30) {
+      if (isNeutralRgb(c)) return l >= 0.65 ? "#101828" : "#475467";
+      return rgb2hex(darkenToLum(c, 0.14));
+    }
     return null;
+  }
+  if (kind === "line" && !isNeutralRgb(c) && l >= 0.35) {
+    return rgb2hex(darkenToLum(c, 0.24));
   }
   if (kind === "shadow") {
     /* 写死十六进制的阴影基色分两支，判据是「这是不是一块黑」：
@@ -348,8 +427,15 @@ function glassifyBg(value) {
 function mapValue(value, kind, hint) {
   /* 蒙层：整份值换成一个令牌（只在 background / background-color 上，由调用方保证） */
   if (hint && hint.scrim && kind === "bg" && isScrimValue(value)) return "var(--pop-scrim)";
+  /* 保护 conic-gradient(...) 彩虹边框：内部色标不翻成浅灰/深墨 */
+  const conicSaved = [];
+  const cleanVal = String(value || "").replace(/conic-gradient\((?:[^()]+|\([^()]*\))*\)/gi, (m) => {
+    const idx = conicSaved.length;
+    conicSaved.push(m);
+    return `__MT_CONIC_${idx}__`;
+  });
   let changed = false;
-  const out = value.replace(/(#[0-9a-fA-F]{3,8}\b|rgba?\([^)]*\))/g, (raw) => {
+  let out = cleanVal.replace(/(#[0-9a-fA-F]{3,8}\b|rgba?\([^)]*\))/g, (raw) => {
     const mapped = mapColor(raw, kind, hint);
     if (mapped && mapped !== raw.toLowerCase()) {
       changed = true;
@@ -357,6 +443,9 @@ function mapValue(value, kind, hint) {
     }
     return raw;
   });
+  if (conicSaved.length) {
+    out = out.replace(/__MT_CONIC_(\d+)__/g, (_, i) => conicSaved[Number(i)]);
+  }
   if (!changed) return null;
   /* 兜底值本身被翻成同一个令牌时（var(--line, #2b2b2b) → var(--line, var(--line))）
      折叠成单层，别在生成物里留自指的 var() */
@@ -418,56 +507,38 @@ function splitDecls(body) {
 
 const SKIP_SELECTOR = /^(:root|html|body\.theme-|body\.ef-skin\.theme-daylight)/;
 
-/* ── 节点子树整段不翻译（v7 用户口径：节点保留自己的颜色色调、继续沿用暗色那一套样式）──
-   规则里只要出现下列节点专用类名就跳过（**不是首段也算** —— `.task .n-title`、
-   `.wf-node.sel .n-head` 这类都是从节点类起画的）：
-   亮色层不往卡片上画面，暗色源码（canvas.css / theme-endfield.css 的逐 kind 渐变、
-   按 kind 取色相的标题条、端子环 …）原样生效；节点内部的前景由 theme-daylight.css
-   的「暗色孤岛令牌」（body.ef-skin.theme-light .wf-node 里那一组）负责变亮。
-
-   v8 口径（用户：节点内应当和深色一样）—— 名单从「点名的几个 n-*」放宽成 **整族**
-   `.n-*`：以前只列了 head/body/title/text/status/chip/play/view/wave，于是
-   .n-bgrm-ico / .n-asset-kind / .n-md-pill / .n-setsum* / .n-db-* / .n-agent-* 这些
-   仍然被翻成亮色（淡灰底压在暗色卡片上，字还是岛内 --muted → 花）。现在只要落在节点
-   命名空间里就一律保留暗色源码。
-
-   仍然**不跳**的只有 `.n-field` 一支：它同时出现在设置窗（亮色浮层 .node-settings-form）
-   与节点 body（.n-field.n-prompt 的提示词列）里，全局跳过会让设置窗整片变暗；节点内的
-   那一份由 theme-daylight.css 的「节点内表单件」一段按岛内令牌补回来。
-
-   另加：函数节点的画布（.fn-canvas / .fn-edge）、数据表节点里的 .db-tbl、节点模板
-   缩略图 .tpl-wf-node —— 它们都是「节点自己的面」，同样留在暗色侧。 */
-const NODE_SEL = new RegExp(
-  "\\." +
-  "(wf-node|tpl-wf-node|port|port-badge|pb-[\\w-]+|" +
-  "n-(?!field\\b)[a-z][\\w-]*|" +
-  "ntv-[\\w-]+|lt-?[\\w-]*|" +
-  "fn-(canvas|edge|dot|arrow|stage)[\\w-]*|" +
-  "np-[\\w-]+|mg-path[\\w-]*|db-tbl|" +
-  "super-(folder[\\w-]*|stage|io))" +
-  "\\b"
-);
-const isNodeRule = (prelude) => NODE_SEL.test(prelude);
+const TRANSLATED_VARS = new Map([
+  ["--lod-bg", "bg"],
+  ["--tab-fill", "bg"],
+  ["--lod-line", "line"],
+  ["--rim", "line"],
+  ["--lod-fg", "text"],
+]);
 
 function prefixSelector(sel) {
-  return sel
-    .split(",")
-    .map((s) => s.trim())
-    .filter(Boolean)
-    .map((s) => {
-      /* 已经提级过的（各文件里 migrate 过的亮色覆盖）不要再叠一层：
-         叠成 body.ef-skin.theme-light.theme-light 会多出一个类，权重反而更高，
-         把 theme-daylight.css 里手写的覆盖压掉（实测：搜索遮罩被压成白色 35%）。 */
-      if (/^body\.ef-skin\.theme-light\b/.test(s)) return null;
-      if (/^body\.ef-skin\b/.test(s)) return s.replace(/^body\.ef-skin/, "body.ef-skin.theme-light");
-      if (/^body\b/.test(s)) return s.replace(/^body/, "body.ef-skin.theme-light");
-      return "body.ef-skin.theme-light " + s;
-    })
-    .filter(Boolean)
-    .join(", ");
+  const parts = [];
+  for (const raw of sel.split(",")) {
+    const s = raw.trim();
+    if (!s) continue;
+    if (/^(:root|html|body\.theme-|body\.ef-skin\.theme-|body\.skeuo-skin)/.test(s)) {
+      continue;
+    }
+    if (/^body\.ef-skin\b/.test(s)) {
+      parts.push(s.replace(/^body\.ef-skin/, "body.ef-skin.theme-light"));
+      continue;
+    }
+    if (/^body\b/.test(s)) {
+      parts.push(s.replace(/^body/, "body.ef-skin.theme-light"));
+      parts.push(s.replace(/^body/, 'html[data-theme-mode="light"] body:where(:not(.ef-skin))'));
+      continue;
+    }
+    parts.push("body.ef-skin.theme-light " + s);
+    parts.push('html[data-theme-mode="light"] :where(body:not(.ef-skin)) ' + s);
+  }
+  return parts.join(", ");
 }
 
-let stat = { files: 0, rules: 0, kept: 0, decls: 0, nodeSkipped: 0 };
+let stat = { files: 0, rules: 0, kept: 0, decls: 0 };
 function emit(nodes, out, indent = "") {
   for (const n of nodes) {
     if (n.kind === "at") {
@@ -481,19 +552,10 @@ function emit(nodes, out, indent = "") {
       continue;
     }
     stat.rules++;
-    /* 节点子树（卡片 / 板身 / 端子 / chip / 播放键 / 节点层内部 …）整段不翻译：
-       亮色下节点沿用暗色样式，由暗色源码 + 手写层的「暗色孤岛令牌」负责。 */
-    if (isNodeRule(n.prelude)) {
-      stat.nodeSkipped++;
-      continue;
-    }
     const decls = [];
     /* 这条规则是不是在画控件（输入件 / 按钮 / 色板）：是的话线一律落控件档；
        是不是一块蒙层（#overlay / .mt-dialog / 灯箱 …）：是的话底色整份落 --pop-scrim */
     const hint = { strong: CONTROL_SEL.test(n.prelude), scrim: SCRIM_SEL.test(n.prelude) };
-    /* 先看这条规则映射后的底色是不是「强调色实底」（深且饱和）：是就把深色字翻白。
-       原皮肤是「深字压亮黄 / 亮青」，亮色侧那支强调色已经压深（#0a7489），
-       深字压上去就是 3.4:1 —— 同一处必须成对翻。 */
     let accentFill = false;
     for (const d of n.decls) {
       const prop = d.prop.toLowerCase();
@@ -508,10 +570,11 @@ function emit(nodes, out, indent = "") {
     }
     for (const d of n.decls) {
       const prop = d.prop.toLowerCase();
-      const isColorProp = COLOR_PROPS.has(prop) || COLOR_ONLY.has(prop) || /^(background|border|outline|--)/.test(prop);
+      const varKind = prop.startsWith("--") ? TRANSLATED_VARS.get(prop) : null;
+      const isColorProp = COLOR_PROPS.has(prop) || COLOR_ONLY.has(prop) || !!varKind || /^(background|border|outline)/.test(prop);
       if (!isColorProp) continue;
-      if (prop.startsWith("--")) continue; // 变量由手写令牌层负责
-      const kind = COLOR_ONLY.has(prop) ? "text" : kindOf(prop);
+      if (prop.startsWith("--") && !varKind) continue;
+      const kind = varKind || (COLOR_ONLY.has(prop) ? "text" : kindOf(prop));
       const imp = /!important\s*$/i.test(d.value) ? " !important" : "";
       const rawVal = d.value.replace(/!important\s*$/i, "").trim();
       if (accentFill && prop === "color") {
@@ -537,7 +600,6 @@ function emit(nodes, out, indent = "") {
     if (!decls.length) continue;
     const sel = prefixSelector(n.prelude);
     if (!sel || SKIP_SELECTOR.test(n.prelude.trim())) continue;
-    if (/^body\.ef-skin\.theme-light/.test(n.prelude.trim())) continue;
     stat.kept++;
     stat.decls += decls.length;
     out.push(indent + sel + " {");
@@ -586,7 +648,7 @@ for (const name of SOURCES) {
 }
 
 const text = header + body.join("\n") + "\n";
-console.log("源文件 " + stat.files + " 个 / 扫到规则 " + stat.rules + " 条 / 保留 " + stat.kept + " 条 / 声明 " + stat.decls + " 条 / 节点子树跳过 " + stat.nodeSkipped + " 条");
+console.log("源文件 " + stat.files + " 个 / 扫到规则 " + stat.rules + " 条 / 保留 " + stat.kept + " 条 / 声明 " + stat.decls + " 条");
 console.log("输出 " + (text.length / 1024).toFixed(1) + " KB → " + path.relative(ROOT, OUT));
 if (!DRY) {
   fs.writeFileSync(OUT, text, "utf8");

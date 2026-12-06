@@ -892,29 +892,66 @@ function openSettingsBody() {
   body.appendChild(busyRow);
   busySelEl = busySel;
 
-  /* 主题(4 款: MTNode / DSH / 终末地 / 亮色;默认 MTNode;选完立刻换肤并由 applyTheme 写盘) */
+  /* 主题(工业 HUD 四档 + 新拟真暗/亮两档;默认 MTNode;选完立刻换肤并由 applyTheme 写盘) */
   const themeRow = document.createElement("label");
-  themeRow.className = "n-field";
+  themeRow.className = "n-field settings-theme-row";
   themeRow.style.flexDirection = "row";
   themeRow.style.alignItems = "center";
   themeRow.appendChild(document.createTextNode(I18n.t("主题色：")));
   const themeSel = document.createElement("select");
-  for (const [v, t] of Object.entries(THEMES)) {
-    const o = document.createElement("option");
-    o.value = v;
-    o.textContent = I18n.t(t.name);
-    themeSel.appendChild(o);
+  const themeEntries = Object.entries(THEMES);
+  const hasMultipleSkins = new Set(themeEntries.map(([, t]) => (t && t.skin) || "ef")).size > 1;
+  if (hasMultipleSkins) {
+    const groups = [
+      { skin: "skeuo", label: I18n.t("新拟真风格") },
+      { skin: "ef", label: I18n.t("工业 HUD 风格") },
+    ];
+    for (const g of groups) {
+      const items = themeEntries.filter(([, t]) => ((t && t.skin) || "ef") === g.skin);
+      if (!items.length) continue;
+      const og = document.createElement("optgroup");
+      og.label = g.label;
+      for (const [v, t] of items) {
+        const o = document.createElement("option");
+        o.value = v;
+        o.textContent = I18n.t(t.name);
+        og.appendChild(o);
+      }
+      themeSel.appendChild(og);
+    }
+  } else {
+    for (const [v, t] of themeEntries) {
+      const o = document.createElement("option");
+      o.value = v;
+      o.textContent = I18n.t(t.name);
+      themeSel.appendChild(o);
+    }
   }
-  /* 存档里的主题可能已不在列表里（如暂时隐藏的亮色）：对不上就回显默认档 */
   themeSel.value =
     S.config && THEMES[S.config.theme] ? S.config.theme : "industrial";
+  const themeSwatches = document.createElement("span");
+  themeSwatches.className = "settings-theme-swatches";
+  const paintThemeSwatches = (key) => {
+    const t = THEMES[key] || THEMES.industrial || themeEntries[0]?.[1];
+    themeSwatches.innerHTML = "";
+    if (!t) return;
+    for (const hex of [t.windowBg, t.cyan, t.orange].filter(Boolean)) {
+      const dot = document.createElement("i");
+      dot.className = "settings-theme-dot";
+      dot.style.background = hex;
+      themeSwatches.appendChild(dot);
+    }
+  };
+  paintThemeSwatches(themeSel.value);
   /* applyTheme 内部会自己写盘（全局共用一条路径），这里只补状态行回显，
      免得同一次换肤写出两份 config-backups 快照 */
   themeSel.addEventListener("change", () => {
     applyTheme(themeSel.value);
+    paintThemeSwatches(themeSel.value);
     settingsStampSavedNow();
   });
   themeRow.appendChild(themeSel);
+  themeRow.appendChild(themeSwatches);
   body.appendChild(themeRow);
   const themeSelEl = themeSel;
 

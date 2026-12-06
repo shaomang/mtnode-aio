@@ -6919,15 +6919,13 @@ async function playBreezeGenNode(node, quiet) {
     /* 指令：端口 3 > 节点设置里的 instruction > 角色那一组的指令（空 = 忽略，用组里的） */
     const instruction =
       instructionSlot || String(node.instruction || "").trim() || String(ref.instruction || "").trim();
-    const mode = ref.presetId ? "direction" : modeCfg;
+    /* 选了角色：有 instruction 走「音色导演」，留空则走纯「音色克隆」 */
+    const mode = ref.presetId ? (instruction ? "direction" : "clone") : modeCfg;
     /* 克隆（有参考音频、无导演指令）的引擎模板 ref_clone_tata 没有负向提示词，引擎对
        cfg_scale≠1.0 会直接 500 —— 这一路只下发 1.0，界面填的值不下发（后端还会再钳一层）。 */
-    const cfgLocked = ref.presetId
-      ? false
-      : breezeCfgLockedOf(node, { hasRef: !!ref.audioPath, instruction });
-    const cfgScale = ref.presetId
-      ? breezeCfgScaleOf(node)
-      : breezeCfgScaleForRun(node, { hasRef: !!ref.audioPath, instruction });
+    const cfgLocked =
+      mode === "clone" || breezeCfgLockedOf(node, { hasRef: !!ref.audioPath, instruction });
+    const cfgScale = cfgLocked ? 1 : breezeCfgScaleOf(node);
     node.cfgClamped = cfgLocked && cfgScale !== breezeCfgScaleOf(node);
     /* 参考音频与参考文本必须成对（官方接口要求）。本节点**不做转录**：端口 2 没给文字、
        节点「参考文本」框里也没填，就在这里拦下，并指路（框里填，或去音频节点点「转录」、
@@ -6987,8 +6985,10 @@ async function playBreezeGenNode(node, quiet) {
         presetId: ref.presetId || "",
         presetGroupId: ref.presetGroupId || "",
         cfgScale,
+        speed: isFinite(Number(node && node.speed)) ? Number(node.speed) : undefined,
         seed,
         response_format: fmt,
+        purpose: "node_synth",
         /* 托管：不下发 outputPath（只走 workflowId + nodeId）→ 宿主落托管目录并回传绝对路径 */
         ...(exp.managed ? {} : { outputPath: exp.path }),
       };

@@ -221,13 +221,6 @@
   margin-left: 4px
 }
 
-.wf-ws-label {
-  font-size: 10.5px;
-  color: var(--muted);
-  letter-spacing: 1px;
-  white-space: nowrap
-}
-
 /* 工作目录本体（本轮需求）：一颗可点的目录按钮 —— 点它 = 在资源管理器中打开；
    右侧只跟一颗 ⚙（输入路径 / 选文件夹 / 占用与清理都在设置窗里）。 */
 .wf-ws-chip {
@@ -402,10 +395,17 @@
 }
 
 .fn-stage {
+  /* 阻断画布父元素每帧写入的 --grid-* 变量向下继承进上千个节点 DOM，消除样式级联失效 */
+  --grid-size: 24px;
+  --grid-x: 0px;
+  --grid-y: 0px;
+  --grid-dot-r: 1px;
+  --grid-dot-end: 1.5px;
   position: absolute;
   top: 0;
   left: 0;
-  transform-origin: 0 0
+  transform-origin: 0 0;
+  contain: layout style;
 }
 
 .fn-svg {
@@ -431,6 +431,7 @@
   z-index: 0;
   pointer-events: none;
   overflow: hidden;
+  contain: layout style;
   font-family: var(--mono);
   font-size: 10px;
   line-height: 1;
@@ -1344,30 +1345,6 @@
 
 .wf-node.super .n-resize {
   z-index: 50
-}
-
-.n-super-toggle {
-  flex: none;
-  min-width: 36px;
-  height: 22px;
-  padding: 0 6px;
-  border-radius: 3px;
-  border: 1px solid var(--bd2);
-  background: rgba(255, 255, 255, .04);
-  color: var(--ink);
-  font-size: 11px;
-  cursor: pointer;
-  letter-spacing: .3px;
-}
-
-.n-super-toggle:hover {
-  border-color: var(--cyan);
-  color: var(--cyan2)
-}
-
-.n-super-toggle.on {
-  border-color: rgba(56, 214, 255, .55);
-  color: var(--cyan2)
 }
 
 .n-super-expand {
@@ -2986,10 +2963,6 @@
   box-shadow: 0 0 0 2px #ffd257;
 }
 
-.wf-node.db .n-out-head .n-out-htx {
-  color: var(--cyan2)
-}
-
 /* 双击副本盒 = 进入源数据库节点层的子画布：光标 + hover 轻微高亮 */
 .n-db-replica {
   flex: 1;
@@ -3075,60 +3048,6 @@
   color: var(--muted);
   border: 1px dashed var(--bd2);
   border-radius: 3px;
-}
-
-.super-ops {
-  flex: none;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  margin-top: auto;
-}
-
-.super-ops-bar {
-  flex-direction: row;
-  align-items: center;
-  gap: 8px;
-  margin-top: 0;
-}
-
-.super-folder-hint {
-  font-size: 10.5px;
-  color: var(--muted);
-  font-family: var(--mono);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.super-expand-btn {
-  width: 100%;
-  padding: 7px 10px;
-  border-radius: 3px;
-  border: 1px solid var(--bd2);
-  background: rgba(255, 255, 255, .04);
-  color: var(--ink);
-  font-size: 12px;
-  letter-spacing: .4px;
-  cursor: pointer;
-}
-
-.super-ops-bar .super-expand-btn {
-  width: auto;
-  min-width: 72px
-}
-
-.super-expand-btn:hover {
-  border-color: var(--cyan);
-  color: var(--cyan2);
-  background: rgba(56, 214, 255, .08)
-}
-
-.super-expand-btn.secondary {
-  background: rgba(0, 0, 0, .2);
-  color: var(--muted);
-  font-size: 11px;
-  padding: 5px 10px;
 }
 
 .super-stage {
@@ -3283,19 +3202,6 @@
   --rim: #2f9e6e;
 }
 
-.super-stage .super-folder-hint {
-  position: absolute;
-  left: 8px;
-  top: 6px;
-  right: 8px;
-  z-index: 5;
-  pointer-events: none;
-  margin: 0;
-  padding: 2px 6px;
-  border-radius: 3px;
-  background: rgba(0, 0, 0, .45);
-}
-
 .super-stage-empty {
   position: absolute;
   inset: 0;
@@ -3311,27 +3217,6 @@
 .super-stage>.wf-node {
   position: absolute;
   z-index: 2;
-}
-
-.super-child-list {
-  flex: 1;
-  min-height: 48px;
-  max-height: 180px;
-  overflow: auto;
-  border: 1px dashed var(--bd2);
-  border-radius: 3px;
-  padding: 4px 6px;
-  background: rgba(0, 0, 0, .22);
-}
-
-.super-child-row {
-  font-size: 10.5px;
-  color: var(--muted);
-  font-family: var(--mono);
-  padding: 2px 0;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 .wf-node.ctrl {
@@ -3491,22 +3376,6 @@
 
 .dur-field input[type="number"]:focus {
   border-color: var(--orange)
-}
-
-.cron-row {
-  display: flex;
-  gap: 6px;
-  align-items: center
-}
-
-.cron-row input {
-  flex: 1;
-  min-width: 0
-}
-
-.cron-row .mini {
-  flex: none;
-  white-space: nowrap
 }
 
 /* ===== 端子文字（P/L、序号、成功/失败…）：一律放到节点外侧，与端子同一水平线。
@@ -3871,42 +3740,6 @@
 
 .agent .n-title {
   color: #8eb6ff
-}
-
-.wait-int-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-top: 6px
-}
-
-.wait-int-lab {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 11px;
-  color: var(--muted);
-  flex: 1
-}
-
-.wait-int-lab select {
-  flex: 1;
-  min-width: 0;
-  background: var(--code);
-  color: var(--ink);
-  border: 1px solid var(--bd);
-  border-radius: 3px;
-  padding: 3px 6px;
-  font-size: 12px;
-}
-
-.anim-key-swatch {
-  width: 24px;
-  height: 24px;
-  flex: none;
-  border: 1px solid var(--bd2);
-  border-radius: 3px;
-  background: repeating-conic-gradient(#555 0% 25%, #222 0% 50%) 0 0 / 8px 8px
 }
 
 /* ── 画布面包屑（#taskCrumb，renderer/app.js 的 renderTaskCrumb）──

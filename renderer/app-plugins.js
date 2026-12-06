@@ -2265,8 +2265,8 @@ async function openAppPluginsDialog() {
             version: "1.0.0",
             title: { zh: "本地大模型", en: "Local LLM" },
             subtitle: {
-              zh: I18n.t("本地大模型工作台：模型探索与量化选择、显存适配评估、国内高速下载、自动接入会话与 OpenAI 兼容 API。"),
-              en: "Local LLM workstation: model discovery & quantization picker, VRAM fit estimation, CN-first downloads, chat integration & OpenAI-compatible API.",
+              zh: I18n.t("本地大模型工作台（llama.cpp / Strata）：模型探索与量化选择、显存/内存适配评估、国内高速下载、自动接入会话与 OpenAI 兼容 API。"),
+              en: "Local LLM workstation (llama.cpp / Strata): model discovery & quantization picker, VRAM/RAM fit estimation, CN-first downloads, chat integration & OpenAI-compatible API.",
             },
                         compatible: true,
             installed: true,

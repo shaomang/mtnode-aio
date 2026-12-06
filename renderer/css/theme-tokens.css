@@ -1,0 +1,81 @@
+/* ── 通用 UI 设计令牌契约层（renderer/css/theme-tokens.css）─────────────────────
+ * 为后续新增主题铺路的标准化语义令牌层：
+ *   1. 在 :root, body 上声明「物理表面深度 / 边框与倒角 / 阴影栈 / 几何圆角 / 动效节奏 /
+ *      交互高亮」的标准语义槽位，默认值回落到 base.css 的既有变量，确保现有四档主题零像素变化。
+ *   2. 新主题（如 theme-skeuo.css、未来的新皮肤）只需重写这些语义令牌 + 少量材质覆盖，
+ *      不必再像旧版那样用上千行硬编码覆盖。
+ *   3. 明暗模式统一由 <html data-theme-mode="dark|light"> 与 <html data-theme-skin="ef|skeuo">
+ *      驱动，不再把「亮色」硬编码绑定到某一个主题名。
+ * ────────────────────────────────────────────────────────────────────────────── */
+
+:root,
+body {
+  /* ── 表面高度阶梯（从凹槽井 → 机身底 → 面板 → 抬起卡片 → 浮层 → 玻璃）── */
+  --ui-bg-well: var(--code);
+  --ui-bg-base: var(--bg);
+  --ui-bg-surface: var(--bg2);
+  --ui-bg-panel: var(--panel);
+  --ui-bg-raised: var(--panel2);
+  --ui-bg-overlay: var(--pop-bg, var(--panel));
+  --ui-bg-glass: color-mix(in srgb, var(--panel) 84%, transparent);
+
+  /* ── 边框与物理倒角高光 ── */
+  --ui-border-hair: var(--line-hair, color-mix(in srgb, var(--bd) 70%, transparent));
+  --ui-border: var(--line, var(--bd));
+  --ui-border-strong: var(--line-strong, var(--bd2));
+  --ui-bevel-hi: rgba(255, 255, 255, 0.08);
+  --ui-bevel-lo: rgba(0, 0, 0, 0.35);
+
+  /* ── 阴影栈（凹槽 / 卡片 / 实体控件 / 悬停 / 按下 / 浮层）── */
+  --ui-shadow-inset: inset 0 1px 3px rgba(0, 0, 0, 0.28);
+  --ui-shadow-card: 0 2px 8px rgba(0, 0, 0, 0.22);
+  --ui-shadow-control: 0 1px 2px rgba(0, 0, 0, 0.2);
+  --ui-shadow-control-hover: 0 3px 8px rgba(0, 0, 0, 0.28);
+  --ui-shadow-control-active: inset 0 2px 4px rgba(0, 0, 0, 0.36);
+  --ui-shadow-pop: var(--shadow-pop, 0 12px 32px rgba(0, 0, 0, 0.48));
+
+  /* ── 几何圆角阶梯 ── */
+  --ui-r-xs: 3px;
+  --ui-r-sm: 6px;
+  --ui-r-md: 10px;
+  --ui-r-lg: 14px;
+  --ui-r-xl: 18px;
+  --ui-r-pill: 999px;
+
+  /* ── 物理动效曲线与节奏 ── */
+  --ui-dur-press: 0.09s;
+  --ui-dur-fast: var(--dur-fast, 0.16s);
+  --ui-dur-med: 0.24s;
+  --ui-dur-slow: 0.38s;
+  --ui-ease-out: var(--ease-out, cubic-bezier(0.16, 1, 0.3, 1));
+  --ui-ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+
+  /* ── 交互态与光学晕影 ── */
+  --ui-hover-bg: var(--hover-bg, color-mix(in srgb, var(--ink) 7%, transparent));
+  --ui-sel-bg: var(--sel-bg, color-mix(in srgb, var(--cyan) 14%, transparent));
+  --ui-accent-glow: color-mix(in srgb, var(--cyan) 28%, transparent);
+}
+
+/* 设置页主题预览色点（纯展示，紧邻主题下拉） */
+.settings-theme-row {
+  gap: 8px;
+}
+
+.settings-theme-swatches {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 6px;
+  border-radius: var(--ui-r-pill);
+  background: var(--ui-bg-well);
+  border: 1px solid var(--ui-border);
+  flex: none;
+}
+
+.settings-theme-dot {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  border: 1px solid rgba(128, 128, 128, 0.35);
+}

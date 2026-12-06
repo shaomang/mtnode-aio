@@ -33,6 +33,7 @@ const installKill = require("../plugins/install-cancel.js");
 const selfcheck = require("../plugins/plugin-selfcheck.js");
 const { quietPython, pythonHealth, silentEnv, syncShims } = require("../backend-python.js");
 const mirrors = require("../cn-mirrors.js");
+const comfyTheme = require("../comfy/comfy-theme.js");
 const vramGate = require("../plugins/vram-gate.js");
 const {
   refreshStaleLock,
@@ -1551,7 +1552,7 @@ function openConsoleWindow() {
     minHeight: 560,
     frame: true,
     show: true,
-    backgroundColor: "#0f1218",
+    backgroundColor: comfyTheme.windowBgForTheme(comfyTheme.currentTheme()),
     title: "MOSS-Music · 本地音乐理解",
     webPreferences: {
       contextIsolation: true,
@@ -1560,6 +1561,7 @@ function openConsoleWindow() {
       preload: join(__dirname, "preload-moss-music.js"),
     },
   });
+  comfyTheme.registerThemeWindow(consoleWin);
   consoleWin.loadFile(entry);
   consoleWin.on("closed", () => {
     consoleWin = null;

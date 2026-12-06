@@ -1,0 +1,1875 @@
+/* ══════════════════════════════════════════════════════════════════════════════
+   新拟真主题（New Skeuomorphism · 暗色 skeuo-dark / 亮色 skeuo-light）
+   ──────────────────────────────────────────────────────────────────────────────
+   设计语言（Neo-Skeuomorphism × Tactile Industrial × Liquid Glass）：
+     · 统一 165°–180° 工作室顶光模型：4 层复合投影栈（接触细影 + 结构方向影 +
+       环境遮蔽扩散影 + 顶部 1px 镜面高光倒角 inset 0 1px 0）。
+     · 三级物理材质深度：
+         ① 凹槽井（Recessed Well）：双内影雕刻 —— 画布工作台、输入框、代码槽、
+            进度轨、开关滑道、滚动条轨道；
+         ② 机身壳体（Anodized / Ceramic Body）：微妙纵渐变 + 顶缘高光 —— 顶栏、
+            侧栏、节点模块、卡片、状态栏；
+         ③ 浮起键帽与光学玻璃浮层（Tactile Keycap & Frosted Glass）：4 层立体投影 +
+            毛玻璃折射 —— 实体按钮、弹窗、菜单、底部建造台、悬浮面板。
+     · 硬件微细节：光学 LED 指示灯（高光芯 + 柔晕）、实体键帽按压物理下沉、
+       弹簧物理微弹曲线（cubic-bezier(0.34, 1.56, 0.64, 1)）。
+     · 双模式自适应：
+         - skeuo-dark：阳极氧化黑曜铝 + 暖琥珀铜 & 光学蓝青；
+         - skeuo-light：温润陶瓷灰银（严禁满屏纯白）+ 精密钴蓝 & 阳极赤陶橙，
+           全局一致（节点、画布、面板、弹窗统一亮色雕塑材质，对比度 ≥ 4.5:1）。
+   ══════════════════════════════════════════════════════════════════════════════ */
+
+/* ── 一、主题令牌层（暗色：阳极氧化黑曜铝）──────────────────────────────────── */
+body.skeuo-skin,
+body.skeuo-skin.theme-skeuo-dark {
+  --bg: #181b21;
+  --bg2: #13161b;
+  --panel: #20252e;
+  --panel2: #272d38;
+  --code: #12151a;
+
+  --line-hair: rgba(255, 255, 255, 0.065);
+  --line: #323946;
+  --line-strong: #495368;
+  --bd: var(--line);
+  --bd2: var(--line-strong);
+
+  --ink: #eef2f8;
+  --fg: var(--ink);
+  --muted: #98a4b8;
+
+  --cyan: #4cc3ff;
+  --cyan2: #82d8ff;
+  --orange: #ff8b3d;
+  --orange2: #ffb178;
+  --blue: #5fa0ff;
+  --green: #4cd485;
+  --red: #ff5d57;
+  --yellow: #f5c953;
+
+  --cyan-rgb: 76, 195, 255;
+  --orange-rgb: 255, 139, 61;
+  --blue-rgb: 95, 160, 255;
+  --green-rgb: 76, 212, 133;
+  --red-rgb: 255, 93, 87;
+
+  /* 表单 / 浮层 / 行态令牌 */
+  --field-bg: #14171d;
+  --field-ink: #eef2f8;
+  --field-line: #3c4557;
+  --field-ph: #7c879b;
+  --field-sel: rgba(76, 195, 255, 0.24);
+  --field-disabled-bg: #1b1f27;
+  --field-disabled-ink: #677285;
+
+  --pop-bg: #222731;
+  --pop-ink: #eef2f8;
+  --pop-line: #3d4658;
+  --pop-head: #282e3a;
+  --pop-muted: #98a4b8;
+  --pop-scrim: rgba(8, 10, 15, 0.68);
+
+  --row-alt: #1c2028;
+  --row-head: #252b36;
+  --hover-bg: rgba(255, 255, 255, 0.06);
+  --sel-bg: rgba(76, 195, 255, 0.16);
+  --glass-base: #1b1f27;
+
+  --focus-ring: color-mix(in srgb, var(--cyan) 80%, #ffffff);
+  --focus-halo: rgba(76, 195, 255, 0.26);
+
+  /* 新拟真专属物理光影栈（暗色：顶部边缘光 + 深邃环境遮蔽） */
+  --sk-spec: rgba(255, 255, 255, 0.13);
+  --sk-spec-soft: rgba(255, 255, 255, 0.06);
+  --sk-edge-lo: rgba(0, 0, 0, 0.56);
+  --sk-shell-grad: linear-gradient(180deg, #242934 0%, #1c2028 100%);
+  --sk-panel-grad: linear-gradient(180deg, #252b36 0%, #1e232c 100%);
+  --sk-key-grad: linear-gradient(180deg, #2e3543 0%, #222833 100%);
+  --sk-key-hover-grad: linear-gradient(180deg, #353d4d 0%, #272e3a 100%);
+  --sk-key-pressed: linear-gradient(180deg, #1a1e26 0%, #222731 100%);
+
+  --sk-inset:
+    inset 0 2px 5px rgba(0, 0, 0, 0.58),
+    inset 0 1px 1px rgba(0, 0, 0, 0.45),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.06);
+  --sk-key:
+    0 1px 1px rgba(0, 0, 0, 0.48),
+    0 3px 8px rgba(0, 0, 0, 0.36),
+    inset 0 1px 0 var(--sk-spec),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.35);
+  --sk-key-hover:
+    0 2px 3px rgba(0, 0, 0, 0.5),
+    0 6px 14px rgba(0, 0, 0, 0.42),
+    inset 0 1px 0 rgba(255, 255, 255, 0.18),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.35);
+  --sk-key-active:
+    inset 0 2px 5px rgba(0, 0, 0, 0.65),
+    inset 0 0 0 1px rgba(0, 0, 0, 0.3),
+    0 1px 0 rgba(255, 255, 255, 0.05);
+  --sk-card:
+    0 1px 2px rgba(0, 0, 0, 0.44),
+    0 8px 20px -4px rgba(0, 0, 0, 0.46),
+    inset 0 1px 0 var(--sk-spec),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.32);
+  --sk-pop:
+    0 0 0 1px rgba(255, 255, 255, 0.07),
+    0 10px 28px rgba(0, 0, 0, 0.56),
+    0 24px 56px -10px rgba(0, 0, 0, 0.68),
+    inset 0 1px 0 rgba(255, 255, 255, 0.14);
+
+  --shadow-pop: var(--sk-pop);
+  --sk-chip-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.44),
+    inset 0 1px 0 var(--sk-spec);
+  --nfloat:
+    0 2px 6px rgba(0, 0, 0, 0.42),
+    0 12px 26px -6px rgba(0, 0, 0, 0.48),
+    inset 0 1px 0 rgba(255, 255, 255, 0.12);
+
+  --sk-canvas-dot: rgba(186, 204, 232, 0.17);
+  --sk-glass-bg: rgba(30, 35, 44, 0.82);
+  --sk-glass-dock: linear-gradient(180deg, rgba(38, 44, 56, 0.88), rgba(22, 26, 33, 0.94));
+  --sk-primary-grad: linear-gradient(180deg, #ff9f5a 0%, #ea7424 100%);
+  --sk-primary-ink: #16100a;
+  --sk-accent-grad: linear-gradient(180deg, #62ccff 0%, #219be0 100%);
+  --sk-accent-ink: #07141f;
+
+  /* 语义设计令牌同步 */
+  --ui-bg-well: var(--code);
+  --ui-bg-base: var(--bg);
+  --ui-bg-surface: var(--bg2);
+  --ui-bg-panel: var(--panel);
+  --ui-bg-raised: var(--panel2);
+  --ui-bg-overlay: var(--pop-bg);
+  --ui-bg-glass: var(--sk-glass-bg);
+  --ui-border-hair: var(--line-hair);
+  --ui-border: var(--line);
+  --ui-border-strong: var(--line-strong);
+  --ui-bevel-hi: var(--sk-spec);
+  --ui-bevel-lo: var(--sk-edge-lo);
+  --ui-shadow-inset: var(--sk-inset);
+  --ui-shadow-card: var(--sk-card);
+  --ui-shadow-control: var(--sk-key);
+  --ui-shadow-control-hover: var(--sk-key-hover);
+  --ui-shadow-control-active: var(--sk-key-active);
+  --ui-shadow-pop: var(--sk-pop);
+  --ui-r-sm: 7px;
+  --ui-r-md: 11px;
+  --ui-r-lg: 15px;
+  --ui-r-xl: 18px;
+  --ui-hover-bg: var(--hover-bg);
+  --ui-sel-bg: var(--sel-bg);
+  --ui-accent-glow: rgba(var(--cyan-rgb), 0.34);
+
+  /* DSH 会话 / 助手令牌同步 */
+  --dsh-pane-bg: var(--bg);
+  --dsh-pane-head: var(--panel);
+  --dsh-card-bg: var(--panel);
+  --dsh-card-bg-2: var(--panel2);
+  --dsh-bd: var(--line);
+  --dsh-bd-strong: var(--line-strong);
+  --dsh-ink: var(--ink);
+  --dsh-ink-dim: var(--muted);
+  --dsh-r-sm: 7px;
+  --dsh-r-md: 10px;
+  --dsh-r-lg: 14px;
+}
+
+/* ── 一·二、主题令牌层（亮色：精密陶瓷与温润拉丝银）──────────────────────────── */
+body.skeuo-skin.theme-skeuo-light {
+  --bg: #dde2ea;
+  --bg2: #d3d9e3;
+  --panel: #e8ecf2;
+  --panel2: #f1f4f8;
+  --code: #d8dee8;
+
+  --line-hair: rgba(20, 30, 48, 0.10);
+  --line: #bcc5d3;
+  --line-strong: #6d798d;
+  --bd: var(--line);
+  --bd2: var(--line-strong);
+
+  --ink: #141c2b;
+  --fg: var(--ink);
+  --muted: #455166;
+
+  --cyan: #1455ad;
+  --cyan2: #0f4288;
+  --orange: #9e410c;
+  --orange2: #7c3107;
+  --blue: #1455ad;
+  --green: #146c43;
+  --red: #b42318;
+  --yellow: #7a5200;
+
+  --cyan-rgb: 20, 85, 173;
+  --orange-rgb: 158, 65, 12;
+  --blue-rgb: 20, 85, 173;
+  --green-rgb: 20, 108, 67;
+  --red-rgb: 180, 35, 24;
+
+  --field-bg: #e5eaf1;
+  --field-ink: #141c2b;
+  --field-line: #737f93;
+  --field-ph: #586479;
+  --field-sel: rgba(25, 100, 196, 0.16);
+  --field-disabled-bg: #d9dfe9;
+  --field-disabled-ink: #6a758a;
+
+  --pop-bg: #eef1f6;
+  --pop-ink: #141c2b;
+  --pop-line: #b5bfcf;
+  --pop-head: #e5eaf2;
+  --pop-muted: #455166;
+  --pop-scrim: rgba(20, 28, 43, 0.34);
+
+  --row-alt: #e3e8f0;
+  --row-head: #dbe1eb;
+  --hover-bg: rgba(25, 100, 196, 0.09);
+  --sel-bg: rgba(25, 100, 196, 0.14);
+  --glass-base: #dfe5ee;
+
+  --focus-ring: #1964c4;
+  --focus-halo: rgba(25, 100, 196, 0.22);
+
+  /* 新拟真专属物理光影栈（亮色：高光陶瓷倒角 + 冷灰环境遮蔽） */
+  --sk-spec: rgba(255, 255, 255, 0.88);
+  --sk-spec-soft: rgba(255, 255, 255, 0.56);
+  --sk-edge-lo: rgba(22, 34, 56, 0.14);
+  --sk-shell-grad: linear-gradient(180deg, #edf0f5 0%, #e1e6ee 100%);
+  --sk-panel-grad: linear-gradient(180deg, #eff2f7 0%, #e4e9f0 100%);
+  --sk-key-grad: linear-gradient(180deg, #f5f7fa 0%, #e4e9f1 100%);
+  --sk-key-hover-grad: linear-gradient(180deg, #f8f9fc 0%, #e9edf4 100%);
+  --sk-key-pressed: linear-gradient(180deg, #d7dde7 0%, #e6ebf2 100%);
+
+  --sk-inset:
+    inset 0 2px 4px rgba(20, 32, 54, 0.16),
+    inset 0 1px 1px rgba(20, 32, 54, 0.10),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.78);
+  --sk-key:
+    0 1px 2px rgba(20, 32, 54, 0.12),
+    0 3px 8px -2px rgba(20, 32, 54, 0.14),
+    inset 0 1px 0 var(--sk-spec),
+    inset 0 -1px 0 rgba(20, 32, 54, 0.08);
+  --sk-key-hover:
+    0 2px 4px rgba(20, 32, 54, 0.14),
+    0 6px 14px -2px rgba(20, 32, 54, 0.18),
+    inset 0 1px 0 rgba(255, 255, 255, 0.96),
+    inset 0 -1px 0 rgba(20, 32, 54, 0.08);
+  --sk-key-active:
+    inset 0 2px 5px rgba(20, 32, 54, 0.22),
+    inset 0 0 0 1px rgba(20, 32, 54, 0.08),
+    0 1px 0 rgba(255, 255, 255, 0.7);
+  --sk-card:
+    0 1px 2px rgba(20, 32, 54, 0.09),
+    0 8px 20px -6px rgba(20, 32, 54, 0.14),
+    inset 0 1px 0 var(--sk-spec),
+    inset 0 -1px 0 rgba(20, 32, 54, 0.07);
+  --sk-pop:
+    0 0 0 1px rgba(255, 255, 255, 0.72),
+    0 10px 28px rgba(20, 32, 54, 0.16),
+    0 24px 52px -10px rgba(20, 32, 54, 0.22),
+    inset 0 1px 0 rgba(255, 255, 255, 0.92);
+
+  --shadow-pop: var(--sk-pop);
+  --sk-chip-shadow:
+    0 1px 2px rgba(20, 32, 54, 0.12),
+    inset 0 1px 0 var(--sk-spec);
+  --nfloat:
+    0 1px 3px rgba(20, 32, 54, 0.11),
+    0 10px 22px -6px rgba(20, 32, 54, 0.16),
+    inset 0 1px 0 rgba(255, 255, 255, 0.9);
+
+  --sk-canvas-dot: rgba(48, 66, 98, 0.22);
+  --sk-glass-bg: rgba(238, 241, 246, 0.88);
+  --sk-glass-dock: linear-gradient(180deg, rgba(242, 245, 249, 0.92), rgba(224, 230, 239, 0.95));
+  --sk-primary-grad: linear-gradient(180deg, #d8621c 0%, #b34608 100%);
+  --sk-primary-ink: #ffffff;
+  --sk-accent-grad: linear-gradient(180deg, #1f6bc9 0%, #144d9c 100%);
+  --sk-accent-ink: #ffffff;
+}
+
+/* ── 二、物理动效关键帧（sk-* 弹簧与光学呼吸）──────────────────────────────── */
+@keyframes sk-panel-in {
+  0% {
+    opacity: 0;
+    transform: translateY(8px) scale(0.975);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes sk-pop-in {
+  0% {
+    opacity: 0;
+    transform: translateY(4px) scale(0.97);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes sk-led-pulse {
+  0%,
+  100% {
+    opacity: 0.55;
+    transform: scale(0.92);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.08);
+  }
+}
+
+@keyframes sk-node-run {
+  0%,
+  100% {
+    box-shadow:
+      var(--nfloat),
+      0 0 0 2px rgba(var(--cyan-rgb), 0.42),
+      0 0 16px rgba(var(--cyan-rgb), 0.18);
+  }
+  50% {
+    box-shadow:
+      var(--nfloat),
+      0 0 0 2.5px rgba(var(--cyan-rgb), 0.88),
+      0 0 26px rgba(var(--cyan-rgb), 0.36);
+  }
+}
+
+@keyframes sk-msg-in {
+  0% {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes sk-boot {
+  0% {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* ── 三、全局底座、选区、滚动条、焦点环 ──────────────────────────────────────── */
+body.skeuo-skin {
+  background: var(--bg);
+  color: var(--ink);
+  caret-color: var(--orange);
+  accent-color: var(--cyan);
+}
+
+body.skeuo-skin ::selection {
+  background: color-mix(in srgb, var(--cyan) 26%, transparent);
+  color: var(--ink);
+}
+
+body.skeuo-skin ::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+body.skeuo-skin ::-webkit-scrollbar-track {
+  background: var(--bg2);
+  box-shadow: inset 1px 0 3px rgba(0, 0, 0, 0.22);
+}
+
+body.skeuo-skin.theme-skeuo-light ::-webkit-scrollbar-track {
+  background: #d5dce6;
+  box-shadow: inset 1px 0 3px rgba(20, 32, 54, 0.12);
+}
+
+body.skeuo-skin ::-webkit-scrollbar-thumb {
+  background: var(--sk-key-grad);
+  border: 2px solid transparent;
+  background-clip: padding-box;
+  border-radius: 999px;
+  box-shadow: inset 0 1px 0 var(--sk-spec);
+}
+
+body.skeuo-skin ::-webkit-scrollbar-thumb:hover {
+  background: var(--sk-key-hover-grad);
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+
+/* ── 四、顶栏：拉丝硬件机身 + 3D 光学玻璃 Logo + 实体键帽 ─────────────────────── */
+body.skeuo-skin .topbar {
+  background: var(--sk-shell-grad);
+  border-bottom: 1px solid var(--line);
+  box-shadow:
+    0 2px 6px rgba(0, 0, 0, 0.22),
+    inset 0 1px 0 var(--sk-spec),
+    inset 0 -1px 0 var(--sk-edge-lo);
+  animation: sk-boot var(--ui-dur-med) var(--ui-ease-out) both;
+}
+
+body.skeuo-skin.theme-skeuo-light .topbar {
+  box-shadow:
+    0 2px 8px rgba(20, 32, 54, 0.10),
+    inset 0 1px 0 var(--sk-spec),
+    inset 0 -1px 0 rgba(20, 32, 54, 0.08);
+}
+
+body.skeuo-skin .logo-mark {
+  border-radius: 10px;
+  background: var(--sk-key-grad);
+  border: 1px solid color-mix(in srgb, var(--orange) 58%, var(--line-strong));
+  box-shadow:
+    var(--sk-key),
+    0 0 12px rgba(var(--orange-rgb), 0.22);
+  image-rendering: auto;
+}
+
+body.skeuo-skin .logo-mark::before {
+  border-radius: 3px;
+  background: var(--cyan);
+  box-shadow: 0 0 6px rgba(var(--cyan-rgb), 0.72);
+}
+
+body.skeuo-skin .logo-mark::after {
+  border-radius: 3px;
+  background: var(--orange);
+  box-shadow: 0 0 6px rgba(var(--orange-rgb), 0.72);
+}
+
+body.skeuo-skin .logo-txt > span:first-child {
+  font-weight: 700;
+  letter-spacing: 0.4px;
+  color: var(--ink);
+}
+
+body.skeuo-skin .logo-sub {
+  color: var(--muted);
+}
+
+/* 实体键帽按钮通用家族 */
+body.skeuo-skin .topbar .corner,
+body.skeuo-skin .topbar .btn-ico,
+body.skeuo-skin .topbar .tb-view,
+body.skeuo-skin .topbar .btn-stack,
+body.skeuo-skin .topbar .btn-lang,
+body.skeuo-skin .topbar .wf-pick-btn,
+body.skeuo-skin button.mini,
+body.skeuo-skin .statusbar .sb-btn {
+  border-radius: var(--ui-r-sm);
+  background: var(--sk-key-grad);
+  border: 1px solid var(--line-strong);
+  color: var(--ink);
+  box-shadow: var(--sk-key);
+  transition:
+    transform var(--ui-dur-press) var(--ui-ease-out),
+    box-shadow var(--ui-dur-fast) var(--ui-ease-out),
+    background var(--ui-dur-fast) ease,
+    border-color var(--ui-dur-fast) ease,
+    color var(--ui-dur-fast) ease;
+}
+
+body.skeuo-skin .topbar .corner:hover:not(:disabled):not(.on):not(.primary):not(.btn-update):not([aria-pressed="true"]),
+body.skeuo-skin .topbar .btn-ico:hover:not(:disabled):not(.on):not(.primary):not(.btn-update):not([aria-pressed="true"]),
+body.skeuo-skin .topbar .tb-view:hover:not(:disabled):not(.on):not(.primary):not(.btn-update):not([aria-pressed="true"]),
+body.skeuo-skin .topbar .btn-stack:hover:not(:disabled):not(.on):not(.primary):not(.btn-update):not([aria-pressed="true"]),
+body.skeuo-skin .topbar .btn-lang:hover:not(:disabled):not(.on):not(.primary):not(.btn-update):not([aria-pressed="true"]),
+body.skeuo-skin .topbar .wf-pick-btn:hover:not(:disabled):not(.on):not(.primary):not(.btn-update):not([aria-pressed="true"]),
+body.skeuo-skin button.mini:hover:not(:disabled):not(.on):not(.primary):not(.btn-update):not([aria-pressed="true"]),
+body.skeuo-skin .statusbar .sb-btn:hover:not(:disabled):not(.on):not(.primary):not(.btn-update):not([aria-pressed="true"]) {
+  background: var(--sk-key-hover-grad);
+  border-color: color-mix(in srgb, var(--cyan) 55%, var(--line-strong));
+  box-shadow: var(--sk-key-hover);
+  color: var(--ink);
+  transform: translateY(-0.5px);
+}
+
+body.skeuo-skin .topbar .corner:active:not(:disabled):not(.on):not(.primary):not(.btn-update):not([aria-pressed="true"]),
+body.skeuo-skin .topbar .btn-ico:active:not(:disabled):not(.on):not(.primary):not(.btn-update):not([aria-pressed="true"]),
+body.skeuo-skin .topbar .tb-view:active:not(:disabled):not(.on):not(.primary):not(.btn-update):not([aria-pressed="true"]),
+body.skeuo-skin .topbar .btn-stack:active:not(:disabled):not(.on):not(.primary):not(.btn-update):not([aria-pressed="true"]),
+body.skeuo-skin button.mini:active:not(:disabled):not(.on):not(.primary):not(.btn-update):not([aria-pressed="true"]),
+body.skeuo-skin .statusbar .sb-btn:active:not(:disabled):not(.on):not(.primary):not(.btn-update):not([aria-pressed="true"]) {
+  background: var(--sk-key-pressed);
+  box-shadow: var(--sk-key-active);
+  transform: translateY(1px);
+}
+
+/* 顶栏主切换键 / 高亮开关选中态（含悬停 / 按下保持强调实底与高对比文字图标） */
+body.skeuo-skin .topbar .tb-view.on,
+body.skeuo-skin .topbar .corner.on,
+body.skeuo-skin .topbar .btn-ico.on,
+body.skeuo-skin .topbar .btn-stack.on,
+body.skeuo-skin .topbar .btn-compute.on,
+body.skeuo-skin .topbar .btn-plugins.on,
+body.skeuo-skin .topbar .btn-tools.on,
+body.skeuo-skin .topbar .btn-assets.on,
+body.skeuo-skin .topbar .btn-perf.on,
+body.skeuo-skin .topbar .btn-apps.on,
+body.skeuo-skin .topbar .corner[aria-pressed="true"] {
+  background: var(--sk-accent-grad);
+  border-color: color-mix(in srgb, var(--cyan2) 60%, var(--cyan));
+  color: var(--sk-accent-ink);
+  box-shadow:
+    0 2px 8px rgba(var(--cyan-rgb), 0.34),
+    inset 0 1px 0 rgba(255, 255, 255, 0.38),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.2);
+}
+
+body.skeuo-skin .topbar .tb-view.on:hover:not(:disabled),
+body.skeuo-skin .topbar .corner.on:hover:not(:disabled),
+body.skeuo-skin .topbar .btn-ico.on:hover:not(:disabled),
+body.skeuo-skin .topbar .btn-stack.on:hover:not(:disabled),
+body.skeuo-skin .topbar .btn-compute.on:hover:not(:disabled),
+body.skeuo-skin .topbar .corner[aria-pressed="true"]:hover:not(:disabled) {
+  background: var(--sk-accent-grad);
+  border-color: color-mix(in srgb, var(--cyan2) 75%, var(--cyan));
+  color: var(--sk-accent-ink);
+  box-shadow:
+    0 3px 12px rgba(var(--cyan-rgb), 0.44),
+    inset 0 1px 0 rgba(255, 255, 255, 0.42),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.22);
+  transform: translateY(-0.5px);
+}
+
+body.skeuo-skin .topbar .tb-view.on:active:not(:disabled),
+body.skeuo-skin .topbar .corner.on:active:not(:disabled),
+body.skeuo-skin .topbar .btn-ico.on:active:not(:disabled),
+body.skeuo-skin .topbar .btn-stack.on:active:not(:disabled),
+body.skeuo-skin .topbar .btn-compute.on:active:not(:disabled),
+body.skeuo-skin .topbar .corner[aria-pressed="true"]:active:not(:disabled) {
+  background: var(--sk-accent-grad);
+  color: var(--sk-accent-ink);
+  filter: brightness(0.95);
+  box-shadow: var(--sk-key-active);
+  transform: translateY(1px);
+}
+
+body.skeuo-skin .topbar .tb-view.on .tb-view-txt,
+body.skeuo-skin .topbar .tb-view.on svg,
+body.skeuo-skin .topbar .corner.on .btn-ico-txt,
+body.skeuo-skin .topbar .corner.on .btn-stack-txt,
+body.skeuo-skin .topbar .corner.on svg,
+body.skeuo-skin .topbar .btn-ico.on .btn-ico-txt,
+body.skeuo-skin .topbar .btn-stack.on .btn-stack-txt,
+body.skeuo-skin .topbar .btn-compute.on .btn-stack-txt,
+body.skeuo-skin .topbar .btn-compute.on svg,
+body.skeuo-skin .topbar .corner[aria-pressed="true"] .btn-ico-txt,
+body.skeuo-skin .topbar .corner[aria-pressed="true"] .btn-stack-txt,
+body.skeuo-skin .topbar .corner[aria-pressed="true"] svg {
+  color: var(--sk-accent-ink);
+}
+
+body.skeuo-skin .topbar .btn-ico-txt,
+body.skeuo-skin .topbar .btn-stack-txt,
+body.skeuo-skin .topbar .tb-view-txt {
+  color: inherit;
+}
+
+body.skeuo-skin .topbar .sep {
+  width: 2px;
+  height: 20px;
+  border-radius: 1px;
+  background: var(--line);
+  box-shadow: 1px 0 0 var(--sk-spec-soft);
+}
+
+/* 主操作按钮（橙色硬件键帽） */
+body.skeuo-skin button.mini.primary,
+body.skeuo-skin .btn-primary,
+body.skeuo-skin .topbar .corner.btn-update {
+  background: var(--sk-primary-grad);
+  border-color: color-mix(in srgb, var(--orange2) 55%, var(--orange));
+  color: var(--sk-primary-ink);
+  font-weight: 700;
+  box-shadow:
+    0 2px 6px rgba(var(--orange-rgb), 0.32),
+    inset 0 1px 0 rgba(255, 255, 255, 0.38),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.24);
+}
+
+body.skeuo-skin button.mini.primary:hover:not(:disabled),
+body.skeuo-skin .btn-primary:hover:not(:disabled),
+body.skeuo-skin .topbar .corner.btn-update:hover:not(:disabled) {
+  background: var(--sk-primary-grad);
+  color: var(--sk-primary-ink);
+  filter: brightness(1.06);
+  box-shadow:
+    0 4px 12px rgba(var(--orange-rgb), 0.44),
+    inset 0 1px 0 rgba(255, 255, 255, 0.45),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.22);
+}
+
+body.skeuo-skin button.mini.primary:active:not(:disabled),
+body.skeuo-skin .btn-primary:active:not(:disabled),
+body.skeuo-skin .topbar .corner.btn-update:active:not(:disabled) {
+  background: var(--sk-primary-grad);
+  color: var(--sk-primary-ink);
+  filter: brightness(0.95);
+  box-shadow: var(--sk-key-active);
+  transform: translateY(1px);
+}
+
+body.skeuo-skin .topbar .btn-ico:disabled,
+body.skeuo-skin .topbar .tb-view:disabled,
+body.skeuo-skin .topbar .btn-stack:disabled,
+body.skeuo-skin .topbar .corner:disabled,
+body.skeuo-skin button.mini:disabled {
+  opacity: 1;
+  background: var(--field-disabled-bg);
+  border-color: var(--line);
+  color: var(--field-disabled-ink);
+  box-shadow: none;
+  transform: none;
+}
+
+body.skeuo-skin .topbar .btn-ico:disabled *,
+body.skeuo-skin .topbar .tb-view:disabled *,
+body.skeuo-skin .topbar .btn-stack:disabled *,
+body.skeuo-skin .topbar .corner:disabled * {
+  color: var(--field-disabled-ink);
+}
+
+/* ── 五、表单控件：凹槽雕刻输入井 + 实体选择框 + 弹簧开关 ────────────────────── */
+body.skeuo-skin input[type="text"],
+body.skeuo-skin input[type="number"],
+body.skeuo-skin input[type="password"],
+body.skeuo-skin input[type="datetime-local"],
+body.skeuo-skin input[type="date"],
+body.skeuo-skin input[type="time"],
+body.skeuo-skin input[type="search"],
+body.skeuo-skin input:not([type]),
+body.skeuo-skin textarea,
+body.skeuo-skin .fn-search,
+body.skeuo-skin .side-search input,
+body.skeuo-skin #sideFilter,
+body.skeuo-skin #sideFilesSearch,
+body.skeuo-skin .agent-side-search input {
+  background: var(--field-bg);
+  color: var(--field-ink);
+  border: 1px solid var(--field-line);
+  border-radius: var(--ui-r-sm);
+  box-shadow: var(--sk-inset);
+  transition: border-color var(--ui-dur-fast) ease, box-shadow var(--ui-dur-fast) ease;
+}
+
+body.skeuo-skin input[type="text"]:focus,
+body.skeuo-skin input[type="number"]:focus,
+body.skeuo-skin input[type="password"]:focus,
+body.skeuo-skin input[type="datetime-local"]:focus,
+body.skeuo-skin input[type="date"]:focus,
+body.skeuo-skin input[type="time"]:focus,
+body.skeuo-skin input[type="search"]:focus,
+body.skeuo-skin input:not([type]):focus,
+body.skeuo-skin textarea:focus,
+body.skeuo-skin .fn-search:focus,
+body.skeuo-skin #sideFilter:focus {
+  border-color: var(--cyan);
+  box-shadow:
+    var(--sk-inset),
+    0 0 0 3px var(--focus-halo);
+}
+
+body.skeuo-skin select {
+  background: var(--sk-key-grad) !important;
+  color: var(--field-ink) !important;
+  border: 1px solid var(--field-line);
+  border-radius: var(--ui-r-sm);
+  box-shadow: var(--sk-key);
+}
+
+body.skeuo-skin select:focus {
+  border-color: var(--cyan);
+  box-shadow: var(--sk-key), 0 0 0 3px var(--focus-halo);
+}
+
+/* ── 六、左侧栏 & 分隔手柄 ────────────────────────────────────────────────────── */
+body.skeuo-skin .sidebar {
+  background: var(--sk-panel-grad);
+  border-right: 1px solid var(--line);
+  box-shadow:
+    2px 0 12px rgba(0, 0, 0, 0.14),
+    inset -1px 0 0 var(--sk-spec-soft);
+}
+
+body.skeuo-skin .side-tabs {
+  margin: 8px 8px 4px;
+  padding: 3px;
+  border-radius: var(--ui-r-md);
+  background: var(--code);
+  border: 1px solid var(--line);
+  box-shadow: var(--sk-inset);
+  gap: 4px;
+}
+
+body.skeuo-skin .side-tab {
+  border-radius: var(--ui-r-sm);
+  border: 1px solid transparent;
+  color: var(--muted);
+  transition: all var(--ui-dur-fast) var(--ui-ease-out);
+}
+
+body.skeuo-skin .side-tab:hover:not(.on) {
+  color: var(--ink);
+  background: var(--hover-bg);
+}
+
+body.skeuo-skin .side-tab.on {
+  background: var(--sk-key-grad);
+  border-color: var(--line-strong);
+  color: var(--cyan);
+  box-shadow: var(--sk-key);
+  font-weight: 600;
+}
+
+body.skeuo-skin .side-item {
+  border-radius: var(--ui-r-sm);
+  background: var(--panel2);
+  border: 1px solid var(--line);
+  color: var(--ink);
+  box-shadow: var(--sk-key);
+  transition: transform var(--ui-dur-press) var(--ui-ease-out), box-shadow var(--ui-dur-fast) ease, border-color var(--ui-dur-fast) ease;
+}
+
+body.skeuo-skin .side-item:hover {
+  border-color: color-mix(in srgb, var(--cyan) 50%, var(--line-strong));
+  box-shadow: var(--sk-key-hover);
+  transform: translateY(-1px);
+}
+
+body.skeuo-skin .side-item-desc,
+body.skeuo-skin .side-group-title,
+body.skeuo-skin .side-cat-title {
+  color: var(--muted);
+}
+
+/* 文件树侧栏 */
+body.skeuo-skin .sf-head,
+body.skeuo-skin .sf-row {
+  color: var(--ink);
+}
+
+body.skeuo-skin .sf-row:hover {
+  background: var(--hover-bg);
+  border-radius: var(--ui-r-xs);
+}
+
+body.skeuo-skin .sf-row.sel,
+body.skeuo-skin .sf-row.cur {
+  background: var(--sel-bg);
+  box-shadow: inset 2px 0 0 var(--cyan);
+}
+
+body.skeuo-skin .side-resizer,
+body.skeuo-skin .agent-side-resize,
+body.skeuo-skin .assist-resize,
+body.skeuo-skin .ba-resize,
+body.skeuo-skin .ba-vresize,
+body.skeuo-skin .apps-dev-resize {
+  background-color: transparent;
+}
+
+body.skeuo-skin .side-resizer:hover,
+body.skeuo-skin .agent-side-resize:hover,
+body.skeuo-skin .assist-resize:hover {
+  background: color-mix(in srgb, var(--cyan) 40%, transparent);
+}
+
+/* ── 七、画布工作台、页签条与底部建造台 ─────────────────────────────────────── */
+body.skeuo-skin .wf-wrap {
+  background: var(--bg);
+}
+
+body.skeuo-skin .fn-toolbar {
+  height: 44px;
+  min-height: 44px;
+  padding: 5px 8px 0;
+  gap: 6px;
+  background: var(--sk-panel-grad);
+  border: 1px solid var(--line);
+  border-bottom: none;
+  border-radius: var(--ui-r-md) var(--ui-r-md) 0 0;
+  box-shadow: inset 0 1px 0 var(--sk-spec);
+}
+
+/* 页签：精密硬件圆角分页耳（取消 45° clip-path 切角） */
+body.skeuo-skin .wf-tabs {
+  gap: 4px;
+  align-items: flex-end;
+}
+
+body.skeuo-skin .wf-tab {
+  clip-path: none;
+  height: 34px;
+  border-radius: 10px 10px 0 0;
+  border: 1px solid var(--line);
+  border-bottom: none;
+  background-image: none;
+  background: var(--bg2);
+  color: var(--muted);
+  box-shadow: inset 0 1px 0 var(--sk-spec-soft);
+  transition: background var(--ui-dur-fast) ease, color var(--ui-dur-fast) ease, box-shadow var(--ui-dur-fast) ease;
+}
+
+body.skeuo-skin .wf-tab:hover {
+  background: var(--panel);
+  color: var(--ink);
+}
+
+body.skeuo-skin .wf-tab.active {
+  height: 36px;
+  margin-bottom: -1px;
+  background: var(--bg);
+  color: var(--ink);
+  font-weight: 600;
+  border-color: var(--line-strong);
+  box-shadow:
+    0 -2px 8px rgba(0, 0, 0, 0.14),
+    inset 0 2px 0 var(--cyan),
+    inset 0 1px 0 var(--sk-spec);
+}
+
+body.skeuo-skin .wf-tab-close {
+  border-radius: 50%;
+  color: var(--muted);
+}
+
+body.skeuo-skin .wf-tab-close:hover {
+  background: rgba(var(--red-rgb), 0.16);
+  color: var(--red);
+}
+
+body.skeuo-skin .wf-ws-chip {
+  background: var(--sk-key-grad);
+  color: var(--ink);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--ui-r-sm);
+  box-shadow: var(--sk-key);
+}
+
+body.skeuo-skin .wf-ws-chip:hover {
+  border-color: var(--cyan);
+  box-shadow: var(--sk-key-hover);
+}
+
+/* 画布凹陷台面（单层底色 + 伪元素微刻点阵，平移零闪烁） */
+body.skeuo-skin .fn-canvas {
+  background: var(--bg);
+  border: 1px solid var(--line-strong);
+  border-radius: 0 0 var(--ui-r-md) var(--ui-r-md);
+  box-shadow: var(--sk-inset);
+}
+
+body.skeuo-skin .fn-canvas::before {
+  background:
+    radial-gradient(circle at 1px 1px, var(--sk-canvas-dot) var(--grid-dot-r), transparent var(--grid-dot-end))
+    var(--grid-x) var(--grid-y) / var(--grid-size) var(--grid-size);
+}
+
+/* 画布悬浮面包屑 & 缩放 HUD（采用高不透明实底材质梯度，避免平移/缩放画布时触发全屏背景模糊重绘） */
+body.skeuo-skin .task-crumb-bar {
+  background: var(--sk-panel-grad);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--ui-r-md);
+  box-shadow: var(--sk-card);
+}
+
+body.skeuo-skin .task-crumb-item,
+body.skeuo-skin .task-crumb-back {
+  border-radius: var(--ui-r-sm);
+  color: var(--ink);
+}
+
+body.skeuo-skin .task-crumb-item:hover,
+body.skeuo-skin .task-crumb-back:hover {
+  background: var(--hover-bg);
+  color: var(--cyan);
+}
+
+/* 底部建造面板（.cdock）：光学玻璃悬浮台 + 实体方键帽 */
+body.skeuo-skin .cdock {
+  --cdock-panel: var(--panel);
+  --cdock-panel-2: var(--bg2);
+  --cdock-line: var(--line);
+  --cdock-line-2: var(--line-strong);
+  --cdock-accent: var(--cyan);
+  --cdock-olive: var(--orange);
+  --cdock-txt: var(--ink);
+  --cdock-mute: var(--muted);
+}
+
+body.skeuo-skin .cdock-bar::before {
+  background: var(--sk-shell-grad);
+  border-top: 1px solid var(--line-strong);
+  box-shadow:
+    0 -4px 16px rgba(0, 0, 0, 0.18),
+    inset 0 1px 0 var(--sk-spec);
+}
+
+body.skeuo-skin .cdock-tab:hover {
+  color: var(--cyan);
+  background: var(--hover-bg);
+}
+
+body.skeuo-skin .cdock-btn {
+  border-radius: var(--ui-r-sm);
+  margin: 4px 2px;
+  height: calc(var(--cdock-btn) - 8px);
+  border: 1px solid transparent;
+  color: var(--ink);
+  transition: transform var(--ui-dur-press) var(--ui-ease-out), background var(--ui-dur-fast) ease, box-shadow var(--ui-dur-fast) ease;
+}
+
+body.skeuo-skin .cdock-btn:hover:not(.on) {
+  background: var(--sk-key-grad);
+  border-color: var(--line-strong);
+  box-shadow: var(--sk-key);
+  color: var(--cyan);
+}
+
+body.skeuo-skin .cdock-btn.on,
+body.skeuo-skin .cdock-btn.on:hover {
+  background: var(--sk-accent-grad);
+  border-color: var(--cyan2);
+  color: var(--sk-accent-ink);
+  box-shadow: 0 2px 8px rgba(var(--cyan-rgb), 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.35);
+}
+
+body.skeuo-skin .cdock-pop {
+  background: var(--pop-bg);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--ui-r-md);
+  box-shadow: var(--sk-pop);
+  animation: sk-pop-in var(--ui-dur-fast) var(--ui-ease-spring) both;
+}
+
+body.skeuo-skin .cdock-it {
+  border-radius: var(--ui-r-sm);
+  background: var(--panel2);
+  border: 1px solid var(--line);
+  color: var(--ink);
+  box-shadow: var(--sk-key);
+}
+
+body.skeuo-skin .cdock-it:hover {
+  border-color: var(--cyan);
+  box-shadow: var(--sk-key-hover);
+  transform: translateY(-1px);
+}
+
+/* 左下角运行队列悬浮舱（实底硬件舱体，不阻滞画布交互合成） */
+body.skeuo-skin .run-queue {
+  background: var(--pop-bg);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--ui-r-md);
+  box-shadow: var(--sk-pop);
+  clip-path: none;
+}
+
+body.skeuo-skin .rq-head {
+  background: var(--pop-head);
+  border-bottom: 1px solid var(--line);
+  color: var(--ink);
+}
+
+body.skeuo-skin .rq-item {
+  border-bottom: 1px solid var(--line-hair);
+  color: var(--ink);
+}
+
+/* ── 八、画布节点模块（Eurorack 实体硬件卡）与端子 / 连线 ─────────────────────── */
+body.skeuo-skin .wf-node {
+  border-radius: 12px;
+  border: 1px solid var(--line-strong);
+  background: var(--sk-panel-grad);
+  color: var(--ink);
+  box-shadow: var(--nfloat);
+  overflow-clip-margin: 96px;
+  contain: layout style;
+  transition: box-shadow var(--ui-dur-fast) var(--ui-ease-out), border-color var(--ui-dur-fast) ease;
+}
+
+body.skeuo-skin .wf-node.sel,
+body.skeuo-skin .wf-node:hover,
+body.skeuo-skin .wf-node.dup-flash {
+  overflow-clip-margin: 400px;
+}
+
+/* 节点头部与主体 */
+body.skeuo-skin .wf-node .n-head {
+  border-radius: 11px 11px 0 0;
+  border-bottom: 1px solid var(--line);
+  background: linear-gradient(180deg, rgba(var(--nk-rgb, 120, 140, 170), 0.14), rgba(var(--nk-rgb, 120, 140, 170), 0.04));
+  box-shadow: inset 0 1px 0 var(--sk-spec);
+}
+
+body.skeuo-skin.theme-skeuo-light .wf-node .n-head {
+  background: linear-gradient(180deg, rgba(var(--nk-rgb, 80, 110, 160), 0.16), rgba(var(--nk-rgb, 80, 110, 160), 0.06));
+}
+
+body.skeuo-skin .wf-node .n-title {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+body.skeuo-skin .wf-node .n-body {
+  background: transparent;
+  color: var(--ink);
+}
+
+body.skeuo-skin .wf-node .n-foot {
+  border-top: 1px solid var(--line-hair);
+  background: color-mix(in srgb, var(--bg2) 45%, transparent);
+  color: var(--muted);
+}
+
+body.skeuo-skin .wf-node .n-out {
+  background: var(--code);
+  border: 1px solid var(--line);
+  border-radius: var(--ui-r-sm);
+  color: var(--ink);
+  box-shadow: var(--sk-inset);
+}
+
+/* 节点内按钮与徽章 */
+body.skeuo-skin .wf-node .n-play,
+body.skeuo-skin .wf-node .n-drag-handle,
+body.skeuo-skin .wf-node .n-chip,
+body.skeuo-skin .wf-node .n-super-expand {
+  border-radius: var(--ui-r-sm);
+  background: var(--sk-key-grad);
+  border: 1px solid var(--line-strong);
+  color: var(--ink);
+  box-shadow: var(--sk-chip-shadow, var(--sk-key));
+}
+
+body.skeuo-skin .wf-node .n-play:hover,
+body.skeuo-skin .wf-node .n-drag-handle:hover,
+body.skeuo-skin .wf-node .n-chip:hover {
+  border-color: var(--cyan);
+  color: var(--cyan);
+  box-shadow: var(--sk-key-hover);
+}
+
+/* 全部节点类型统一采用硬件模块质感 + 彩色头部光带（亮色下不再保留深色渐变！） */
+body.skeuo-skin .wf-node.in { --nk-rgb: 56, 189, 248; border-color: color-mix(in srgb, var(--cyan) 52%, var(--line-strong)); }
+body.skeuo-skin .wf-node.proc,
+body.skeuo-skin .wf-node.tool-node:not(.super-open) { --nk-rgb: 234, 128, 48; }
+body.skeuo-skin .wf-node.proc-img { --nk-rgb: 228, 86, 152; }
+body.skeuo-skin .wf-node.music { --nk-rgb: 92, 148, 242; }
+body.skeuo-skin .wf-node.video { --nk-rgb: 54, 178, 144; }
+body.skeuo-skin .wf-node.tts { --nk-rgb: 168, 122, 232; }
+body.skeuo-skin .wf-node.net { --nk-rgb: 158, 108, 236; }
+body.skeuo-skin .wf-node.agent,
+body.skeuo-skin .wf-node.agent-super { --nk-rgb: 72, 134, 244; }
+body.skeuo-skin .wf-node.db-tbl { --nk-rgb: 54, 186, 156; }
+body.skeuo-skin .wf-node.sv { --nk-rgb: 64, 188, 118; }
+body.skeuo-skin .wf-node.exec { --nk-rgb: 218, 162, 58; }
+body.skeuo-skin .wf-node.ctrl,
+body.skeuo-skin .wf-node.gate { --nk-rgb: 224, 168, 58; }
+body.skeuo-skin .wf-node.judge,
+body.skeuo-skin .wf-node.sequencer { --nk-rgb: 168, 124, 236; }
+body.skeuo-skin .wf-node.wait,
+body.skeuo-skin .wf-node.delayer { --nk-rgb: 62, 184, 162; }
+body.skeuo-skin .wf-node.timer,
+body.skeuo-skin .wf-node.splitter { --nk-rgb: 94, 168, 242; }
+body.skeuo-skin .wf-node.counter { --nk-rgb: 224, 142, 92; }
+body.skeuo-skin .wf-node.mutex { --nk-rgb: 196, 128, 186; }
+body.skeuo-skin .wf-node.appnode { --nk-rgb: 68, 164, 224; }
+body.skeuo-skin .wf-node.global { --nk-rgb: 118, 142, 176; }
+
+body.skeuo-skin.theme-skeuo-dark .wf-node:not(.super-open) {
+  background: linear-gradient(180deg, color-mix(in srgb, rgb(var(--nk-rgb, 120, 140, 170)) 10%, #242934), #1b2029);
+  border-color: color-mix(in srgb, rgb(var(--nk-rgb, 120, 140, 170)) 40%, var(--line-strong));
+}
+
+body.skeuo-skin.theme-skeuo-light .wf-node:not(.super-open) {
+  background: linear-gradient(180deg, color-mix(in srgb, rgb(var(--nk-rgb, 80, 110, 160)) 8%, #f3f5f9), #e6ebf2);
+  border-color: color-mix(in srgb, rgb(var(--nk-rgb, 80, 110, 160)) 38%, var(--line-strong));
+}
+
+body.skeuo-skin.theme-skeuo-light .wf-node.global,
+body.skeuo-skin.theme-skeuo-light .wf-node.agent-super {
+  background:
+    linear-gradient(180deg, #f5f7fb, #e8edf5) padding-box,
+    conic-gradient(from var(--g-ang), #e05268, #d88b16, #1f9e55, #1b7fd4, #7c5fd8, #e05268) border-box;
+  background-origin: border-box;
+  background-clip: padding-box, border-box;
+}
+
+body.skeuo-skin.theme-skeuo-light .wf-node .n-title,
+body.skeuo-skin.theme-skeuo-light .wf-node.agent .n-title,
+body.skeuo-skin.theme-skeuo-light .wf-node.proc .n-title,
+body.skeuo-skin.theme-skeuo-light .wf-node.ctrl .n-title,
+body.skeuo-skin.theme-skeuo-light .wf-node.judge .n-title {
+  color: var(--ink);
+}
+
+body.skeuo-skin.theme-skeuo-light .wf-node.timer .n-drag-handle,
+body.skeuo-skin.theme-skeuo-light .wf-node.delayer .n-drag-handle,
+body.skeuo-skin.theme-skeuo-light .wf-node.sequencer .n-drag-handle,
+body.skeuo-skin.theme-skeuo-light .wf-node.gate .n-drag-handle,
+body.skeuo-skin.theme-skeuo-light .wf-node.splitter .n-drag-handle,
+body.skeuo-skin.theme-skeuo-light .wf-node.counter .n-drag-handle,
+body.skeuo-skin.theme-skeuo-light .wf-node.mutex .n-drag-handle {
+  color: var(--ink);
+  border-color: var(--line-strong);
+}
+
+/* 节点层（super）展开舞台 */
+body.skeuo-skin .wf-node.super {
+  background: var(--sk-panel-grad);
+}
+
+body.skeuo-skin .super-stage {
+  background-color: var(--code);
+  border-top: 1px solid var(--line);
+  box-shadow: var(--sk-inset);
+}
+
+/* 节点选中与运行态光学脉冲 */
+body.skeuo-skin .wf-node.sel {
+  border-color: var(--cyan);
+  box-shadow:
+    var(--nfloat),
+    0 0 0 2px rgba(var(--cyan-rgb), 0.72),
+    0 0 20px rgba(var(--cyan-rgb), 0.25);
+}
+
+body.skeuo-skin .wf-node.is-ctrl.sel {
+  border-color: var(--orange);
+  box-shadow:
+    var(--nfloat),
+    0 0 0 2px rgba(var(--orange-rgb), 0.78),
+    0 0 20px rgba(var(--orange-rgb), 0.28);
+}
+
+body.skeuo-skin .wf-node.dev-running,
+body.skeuo-skin .wf-node.is-running {
+  animation: sk-node-run 2.2s ease-in-out infinite;
+}
+
+/* 硬件 LED 状态点 */
+body.skeuo-skin .n-status.run::before,
+body.skeuo-skin .dsh-live-dot,
+body.skeuo-skin .sb-cmp-ledger-led {
+  border-radius: 50%;
+  animation: sk-led-pulse 1.8s ease-in-out infinite;
+}
+
+/* 端子插孔（物理凹陷孔环） */
+body.skeuo-skin .port {
+  box-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.26),
+    inset 0 1px 1px rgba(255, 255, 255, 0.25);
+  transition: transform var(--ui-dur-fast) var(--ui-ease-spring), box-shadow var(--ui-dur-fast) ease;
+}
+
+body.skeuo-skin .port:hover {
+  transform: scale(1.16);
+  box-shadow: 0 0 0 3px rgba(var(--cyan-rgb), 0.28), 0 2px 6px rgba(0, 0, 0, 0.3);
+}
+
+body.skeuo-skin .port-badge,
+body.skeuo-skin .port > .port-badge,
+body.skeuo-skin .wf-node > .port.in.np-port .np-port-badge {
+  background: var(--sk-panel-grad);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--ui-r-sm);
+  color: var(--ink);
+  box-shadow: var(--sk-chip-shadow, var(--sk-key));
+  text-shadow: none;
+  padding: 1px 5px;
+  line-height: 1.2;
+}
+
+body.skeuo-skin .port-badge .pb-name {
+  max-width: 56px;
+}
+
+body.skeuo-skin .wf-node.sel .port-badge .pb-name,
+body.skeuo-skin .wf-node:hover .port-badge .pb-name {
+  max-width: 340px;
+}
+
+body.skeuo-skin.theme-skeuo-light .port.grp-port > .port-badge,
+body.skeuo-skin.theme-skeuo-light .port.out.grp-out > .port-badge {
+  color: #5b3a8c;
+  border-color: #8f72bd;
+}
+
+body.skeuo-skin.theme-skeuo-light .port.img > .port-badge {
+  color: #9e225c;
+  border-color: #c86d98;
+}
+
+body.skeuo-skin.theme-skeuo-light .port.aud > .port-badge {
+  color: #1455ad;
+  border-color: #6b96d4;
+}
+
+body.skeuo-skin.theme-skeuo-light .port.vid > .port-badge {
+  color: #0e5b33;
+  border-color: #63a884;
+}
+
+body.skeuo-skin.theme-skeuo-light .wf-node > .port.in.np-port .np-port-badge {
+  color: #7a5200;
+  border-color: #b48c38;
+}
+
+body.skeuo-skin .port-tip {
+  background: var(--pop-bg);
+  border: 1px solid var(--pop-line);
+  border-radius: var(--ui-r-md);
+  color: var(--pop-ink);
+  box-shadow: var(--sk-pop);
+}
+
+/* 智能任务节点内嵌会话区（覆盖 canvas.css 的 #0f141b 深色写死） */
+body.skeuo-skin .agent-conv {
+  background: var(--code);
+  border: 1px solid var(--line);
+  border-radius: var(--ui-r-sm);
+  color: var(--ink);
+  box-shadow: var(--sk-inset);
+}
+
+body.skeuo-skin .agent-conv .agent-empty {
+  color: var(--muted);
+}
+
+body.skeuo-skin .n-agent-perm {
+  background: var(--sk-key-grad);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--ui-r-xs);
+  color: var(--ink);
+  box-shadow: var(--sk-key);
+  text-shadow: none;
+}
+
+body.skeuo-skin .n-agent-perm:hover:not(.on) {
+  border-color: var(--cyan);
+  color: var(--cyan);
+  background: var(--sk-key-hover-grad);
+  box-shadow: var(--sk-key-hover);
+}
+
+body.skeuo-skin .n-agent-perm.on,
+body.skeuo-skin .n-agent-perm.on:hover {
+  color: #ffffff;
+  border-color: transparent;
+  background:
+    linear-gradient(180deg, #1a1618, #121016) padding-box,
+    conic-gradient(from var(--g-ang), #ff4d6d, #ffc14a, #5dff8a, #4ad6ff, #8a6bff, #ff4d6d) border-box;
+  background-origin: border-box;
+  background-clip: padding-box, border-box;
+}
+
+/* 画布分组框 */
+body.skeuo-skin .wf-group {
+  border-radius: var(--ui-r-lg);
+  border: 1px solid var(--line-strong);
+  background: color-mix(in srgb, var(--panel) 42%, transparent);
+  box-shadow: inset 0 1px 0 var(--sk-spec-soft), 0 4px 16px rgba(0, 0, 0, 0.12);
+}
+
+/* 函数节点 JS 编辑器亮色语法高亮（防止 skeuo-light 下浅色 token 看不清） */
+body.skeuo-skin.theme-skeuo-light .js-edit-gutter { background: #d4dce8; }
+body.skeuo-skin.theme-skeuo-light .js-ln { color: #5b677c; opacity: 1; }
+body.skeuo-skin.theme-skeuo-light .js-ln.cur { color: var(--cyan); font-weight: 700; }
+body.skeuo-skin.theme-skeuo-light .jsl-com { color: #556173; }
+body.skeuo-skin.theme-skeuo-light .jsl-str { color: #1b6b3a; }
+body.skeuo-skin.theme-skeuo-light .jsl-num { color: #8c4d00; }
+body.skeuo-skin.theme-skeuo-light .jsl-punc { color: #394457; }
+body.skeuo-skin.theme-skeuo-light .jsl-kw { color: #7c229e; }
+body.skeuo-skin.theme-skeuo-light .jsl-bool { color: #8c4d00; }
+body.skeuo-skin.theme-skeuo-light .jsl-con { color: #7e5200; }
+body.skeuo-skin.theme-skeuo-light .jsl-fn { color: #16559c; }
+body.skeuo-skin.theme-skeuo-light .jsl-prop { color: #0c6288; }
+
+/* ── 九、会话 / 助手 / 轨迹 / 批注 / 悬浮窗 #ixPanel ────────────────────────── */
+body.skeuo-skin .agent-pane,
+body.skeuo-skin .agent-main {
+  background: var(--bg);
+  color: var(--ink);
+}
+
+body.skeuo-skin .agent-side,
+body.skeuo-skin .assist-pane {
+  background: var(--sk-panel-grad);
+  border-color: var(--line);
+  color: var(--ink);
+}
+
+body.skeuo-skin .agent-side-logo,
+body.skeuo-skin .agent-side-name {
+  color: var(--ink);
+}
+
+body.skeuo-skin .agent-side-ver {
+  color: var(--muted);
+  background: var(--code);
+  border: 1px solid var(--line);
+}
+
+body.skeuo-skin .agent-side-new {
+  background: var(--sk-key-grad);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--ui-r-sm);
+  color: var(--ink);
+  box-shadow: var(--sk-key);
+}
+
+body.skeuo-skin .agent-side-new:hover {
+  background: var(--sk-key-hover-grad);
+  border-color: var(--cyan);
+  box-shadow: var(--sk-key-hover);
+}
+
+body.skeuo-skin .agent-empty,
+body.skeuo-skin .agent-round,
+body.skeuo-skin .agent-chip-icon {
+  color: var(--muted);
+}
+
+body.skeuo-skin .agent-head,
+body.skeuo-skin .assist-head {
+  background: var(--sk-panel-grad);
+  border-bottom: 1px solid var(--line);
+  box-shadow: inset 0 1px 0 var(--sk-spec-soft);
+}
+
+body.skeuo-skin .side-group,
+body.skeuo-skin .side-sess-time,
+body.skeuo-skin .side-sess-wf {
+  color: var(--muted);
+  opacity: 1;
+}
+
+body.skeuo-skin .side-sess {
+  border-radius: var(--ui-r-sm);
+  border: 1px solid transparent;
+  color: var(--ink);
+  transition: background var(--ui-dur-fast) ease, border-color var(--ui-dur-fast) ease, box-shadow var(--ui-dur-fast) ease;
+}
+
+body.skeuo-skin .side-sess:hover {
+  background: var(--hover-bg);
+}
+
+body.skeuo-skin .side-sess.active {
+  background: var(--sk-key-grad);
+  border-color: var(--line-strong);
+  box-shadow: var(--sk-key), inset 3px 0 0 var(--cyan);
+}
+
+body.skeuo-skin .side-sess-btn,
+body.skeuo-skin .side-apps-new {
+  background: var(--sk-key-grad);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--ui-r-xs);
+  color: var(--ink);
+  box-shadow: var(--sk-key);
+}
+
+/* 会话子页签（对话 / 轨迹 / 改动） */
+body.skeuo-skin .dsh-view-tabs {
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+}
+
+body.skeuo-skin .dsh-view-tab {
+  color: var(--muted);
+}
+
+body.skeuo-skin .dsh-view-tab.on {
+  color: var(--cyan);
+  font-weight: 600;
+}
+
+/* 消息卡、用户气泡与输入控制台 */
+body.skeuo-skin .dsh-msg {
+  animation: sk-msg-in var(--ui-dur-fast) var(--ui-ease-out) both;
+}
+
+body.skeuo-skin .dsh-msg.me .dsh-msg-body,
+body.skeuo-skin .dsh-user-bubble {
+  background: var(--sk-key-grad);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--ui-r-md);
+  color: var(--ink);
+  box-shadow: var(--sk-card);
+}
+
+body.skeuo-skin .dsh-tool-chip,
+body.skeuo-skin .agent-chip,
+body.skeuo-skin .assist-chip {
+  background: var(--sk-key-grad);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--ui-r-pill);
+  color: var(--ink);
+  box-shadow: var(--sk-key);
+  transition: transform var(--ui-dur-press) ease, box-shadow var(--ui-dur-fast) ease, border-color var(--ui-dur-fast) ease;
+}
+
+body.skeuo-skin .dsh-tool-chip:hover,
+body.skeuo-skin .agent-chip:hover,
+body.skeuo-skin .assist-chip:hover {
+  border-color: var(--cyan);
+  box-shadow: var(--sk-key-hover);
+}
+
+body.skeuo-skin .agent-chip.on,
+body.skeuo-skin .assist-chip.on {
+  background: var(--sel-bg);
+  border-color: var(--cyan);
+  color: var(--cyan2);
+}
+
+body.skeuo-skin.theme-skeuo-light .agent-chip.agent-chip-compact:disabled,
+body.skeuo-skin.theme-skeuo-light .assist-chip:disabled {
+  opacity: 1;
+  color: var(--field-ph);
+  background: var(--field-disabled-bg);
+  border-color: var(--line);
+  box-shadow: none;
+}
+
+body.skeuo-skin .agent-composer-card,
+body.skeuo-skin .assist-input-row {
+  background: var(--sk-panel-grad);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--ui-r-lg);
+  box-shadow: var(--sk-card);
+}
+
+body.skeuo-skin .agent-composer-card textarea,
+body.skeuo-skin .assist-input-row textarea {
+  background: var(--field-bg);
+  color: var(--field-ink);
+  border: 1px solid var(--line);
+  border-radius: var(--ui-r-md);
+  box-shadow: var(--sk-inset);
+}
+
+body.skeuo-skin .agent-send,
+body.skeuo-skin .assist-send {
+  border-radius: var(--ui-r-md);
+  background: var(--sk-accent-grad);
+  border: 1px solid var(--cyan2);
+  color: var(--sk-accent-ink);
+  box-shadow: 0 2px 8px rgba(var(--cyan-rgb), 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.38);
+}
+
+body.skeuo-skin .agent-send:hover:not(:disabled),
+body.skeuo-skin .assist-send:hover:not(:disabled) {
+  filter: brightness(1.07);
+  transform: translateY(-1px);
+}
+
+body.skeuo-skin .agent-send.stop,
+body.skeuo-skin .assist-send.stop {
+  background: linear-gradient(180deg, color-mix(in srgb, var(--red) 88%, #fff), var(--red));
+  border-color: var(--red);
+  color: #ffffff;
+}
+
+/* 轨迹时间轴标尺 & 滑窗 */
+body.skeuo-skin .dsh-trace-ruler {
+  background: var(--code);
+  border-bottom: 1px solid var(--line-strong);
+  box-shadow: var(--sk-inset);
+}
+
+body.skeuo-skin .dsh-trace-window {
+  background: color-mix(in srgb, var(--cyan) 14%, transparent);
+  border: 1px solid var(--cyan);
+  border-radius: var(--ui-r-xs);
+  box-shadow: 0 1px 4px rgba(var(--cyan-rgb), 0.25);
+}
+
+/* #ixPanel 悬浮交互卡片（玻璃物理化） */
+body.skeuo-skin #ixPanel {
+  background: var(--sk-glass-bg);
+  backdrop-filter: blur(18px) saturate(1.3);
+  -webkit-backdrop-filter: blur(18px) saturate(1.3);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--ui-r-lg);
+  box-shadow: var(--sk-pop);
+  color: var(--ink);
+}
+
+/* ── 十、全部弹窗、对话框、菜单、复选/开关控件 ────────────────────────────────── */
+body.skeuo-skin #overlay,
+body.skeuo-skin .mt-dialog {
+  background: var(--pop-scrim);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+}
+
+body.skeuo-skin .overlay-box,
+body.skeuo-skin .mt-dialog-box,
+body.skeuo-skin .apps-modal-box {
+  clip-path: none;
+  border-radius: var(--ui-r-xl);
+  background: var(--pop-bg);
+  color: var(--pop-ink);
+  border: 1px solid var(--pop-line);
+  box-shadow: var(--sk-pop);
+  animation: sk-panel-in var(--ui-dur-med) var(--ui-ease-spring) both;
+}
+
+body.skeuo-skin .mt-dialog-box {
+  border-top: 3px solid var(--orange);
+}
+
+body.skeuo-skin .overlay-head,
+body.skeuo-skin .mt-dialog-head {
+  background: var(--sk-panel-grad);
+  border-bottom: 1px solid var(--line);
+  border-radius: var(--ui-r-xl) var(--ui-r-xl) 0 0;
+  color: var(--ink);
+  box-shadow: inset 0 1px 0 var(--sk-spec);
+}
+
+body.skeuo-skin .overlay-foot,
+body.skeuo-skin .mt-dialog-foot {
+  background: var(--sk-panel-grad);
+  border-top: 1px solid var(--line);
+  border-radius: 0 0 var(--ui-r-xl) var(--ui-r-xl);
+}
+
+body.skeuo-skin .fn-ctx,
+body.skeuo-skin .wf-menu,
+body.skeuo-skin .gs-box,
+body.skeuo-skin .fd-bar,
+body.skeuo-skin .node-help-tip,
+body.skeuo-skin .agent-tools-menu,
+body.skeuo-skin .agent-menu,
+body.skeuo-skin .mt-plan-model-pop,
+body.skeuo-skin .mt-pop {
+  background: var(--sk-glass-bg);
+  backdrop-filter: blur(16px) saturate(1.25);
+  -webkit-backdrop-filter: blur(16px) saturate(1.25);
+  border: 1px solid var(--pop-line);
+  border-radius: var(--ui-r-md);
+  color: var(--pop-ink);
+  box-shadow: var(--sk-pop);
+  animation: sk-pop-in var(--ui-dur-fast) var(--ui-ease-spring) both;
+}
+
+body.skeuo-skin .fn-ctx button:hover,
+body.skeuo-skin .wf-menu button:hover,
+body.skeuo-skin .agent-menu-option:hover {
+  background: var(--hover-bg);
+  border-radius: var(--ui-r-sm);
+}
+
+/* 实体开关（模式菜单 / 算力中心） */
+body.skeuo-skin .agent-tools-toggle .agent-mode-track {
+  background: var(--code);
+  border: 1px solid var(--line-strong);
+  box-shadow: var(--sk-inset);
+}
+
+body.skeuo-skin .agent-tools-toggle .agent-mode-track::after {
+  background: var(--sk-key-grad);
+  box-shadow: var(--sk-key);
+}
+
+body.skeuo-skin .agent-tools-toggle.on .agent-mode-track {
+  background: color-mix(in srgb, var(--green) 36%, var(--code));
+  border-color: var(--green);
+}
+
+/* DeepSeek 引导横幅（覆盖 components.css 的 var(--fg, #e8e8e8) 与 :hover #fff） */
+body.skeuo-skin .ds-topup {
+  background: color-mix(in srgb, var(--cyan) 10%, var(--panel));
+  border: 1px solid color-mix(in srgb, var(--cyan) 38%, var(--line));
+  border-left: 3px solid var(--cyan);
+  border-radius: var(--ui-r-md);
+  box-shadow: var(--sk-card);
+}
+
+body.skeuo-skin .ds-topup-text {
+  color: var(--muted);
+}
+
+body.skeuo-skin .ds-topup-text b {
+  color: var(--ink);
+}
+
+body.skeuo-skin .ds-topup-link {
+  color: var(--orange2);
+}
+
+body.skeuo-skin .ds-topup-link:hover {
+  color: var(--cyan);
+}
+
+/* ── 十一、算力中心（compute.css）实体仪表台覆盖 ─────────────────────────────── */
+body.skeuo-skin .compute-modal,
+body.skeuo-skin .compute-picker-modal,
+body.skeuo-skin .cmp-sub-dialog,
+body.skeuo-skin .cmp-ledger-hover {
+  clip-path: none;
+  border-radius: var(--ui-r-xl);
+  background: var(--pop-bg);
+  border: 1px solid var(--line-strong);
+  color: var(--ink);
+  box-shadow: var(--sk-pop);
+  animation: sk-panel-in var(--ui-dur-med) var(--ui-ease-spring) both;
+}
+
+body.skeuo-skin .compute-modal-hd,
+body.skeuo-skin .compute-picker-hd,
+body.skeuo-skin .cmp-sub-hd,
+body.skeuo-skin .cmp-ledger-hover-hd {
+  background: var(--sk-panel-grad);
+  border-bottom: 1px solid var(--line);
+  box-shadow: inset 0 1px 0 var(--sk-spec);
+}
+
+body.skeuo-skin .compute-tabs {
+  background: var(--code);
+  border: 1px solid var(--line);
+  border-radius: var(--ui-r-pill);
+  padding: 3px;
+  box-shadow: var(--sk-inset);
+}
+
+body.skeuo-skin .compute-tab-btn {
+  border-radius: var(--ui-r-pill);
+  color: var(--muted);
+}
+
+body.skeuo-skin .compute-tab-btn.active,
+body.skeuo-skin .compute-tab-btn.active:hover {
+  background: var(--sk-key-grad);
+  color: var(--ink);
+  box-shadow: var(--sk-key);
+}
+
+body.skeuo-skin .cmp-card,
+body.skeuo-skin .cmp-card-soft,
+body.skeuo-skin .cmp-svc-card,
+body.skeuo-skin .cmp-mode-card,
+body.skeuo-skin .cmp-budget-card,
+body.skeuo-skin .cmp-provider-card,
+body.skeuo-skin .cmp-pick-item {
+  border-radius: var(--ui-r-md);
+  background: var(--sk-panel-grad);
+  border: 1px solid var(--line);
+  color: var(--ink);
+  box-shadow: var(--sk-card);
+}
+
+body.skeuo-skin .cmp-mode-card.active,
+body.skeuo-skin .cmp-rule-item.active,
+body.skeuo-skin .cmp-pick-item.selected {
+  border-color: var(--cyan);
+  background: color-mix(in srgb, var(--cyan) 10%, var(--panel2));
+  box-shadow: var(--sk-card), 0 0 0 1px rgba(var(--cyan-rgb), 0.45);
+}
+
+body.skeuo-skin .cmp-btn,
+body.skeuo-skin .compute-icon-btn,
+body.skeuo-skin .sb-cmp-ledger {
+  clip-path: none;
+  border-radius: var(--ui-r-sm);
+  background: var(--sk-key-grad);
+  border: 1px solid var(--line-strong);
+  color: var(--ink);
+  box-shadow: var(--sk-key);
+}
+
+body.skeuo-skin .cmp-btn.primary {
+  background: var(--sk-accent-grad);
+  border-color: var(--cyan2);
+  color: var(--sk-accent-ink);
+}
+
+body.skeuo-skin .cmp-switch-track {
+  background: var(--code);
+  border: 1px solid var(--line-strong);
+  box-shadow: var(--sk-inset);
+}
+
+body.skeuo-skin .cmp-switch-track::after {
+  background: var(--sk-key-grad);
+  box-shadow: var(--sk-key);
+}
+
+body.skeuo-skin .cmp-ledger-table th {
+  background: var(--row-head);
+  color: var(--cyan);
+  border-bottom: 1px solid var(--line-strong);
+}
+
+body.skeuo-skin .cmp-ledger-table td {
+  border-bottom: 1px solid var(--line-hair);
+  color: var(--ink);
+}
+
+/* ── 十二、全业务模块兼容覆盖（亮色/暗色双端可读 + 新拟真质感）──────────────── */
+/* 应用中心 / 专家团 / 插件卡片 / 钱包 / 打赏 / 评论 / 账户 */
+body.skeuo-skin .apps-card,
+body.skeuo-skin .plugin-card,
+body.skeuo-skin .dsh-plugin-card,
+body.skeuo-skin .dsh-plugin-info,
+body.skeuo-skin .wl-card,
+body.skeuo-skin .wl-tier,
+body.skeuo-skin .team-card,
+body.skeuo-skin .acct-card,
+body.skeuo-skin .breeze-preset-item,
+body.skeuo-skin .breeze-group-card,
+body.skeuo-skin .breeze-cand-card {
+  background: var(--sk-panel-grad);
+  border: 1px solid var(--line);
+  border-radius: var(--ui-r-md);
+  color: var(--ink);
+  box-shadow: var(--sk-card);
+  transition: transform var(--ui-dur-fast) var(--ui-ease-out), box-shadow var(--ui-dur-fast) ease, border-color var(--ui-dur-fast) ease;
+}
+
+body.skeuo-skin .apps-card:hover,
+body.skeuo-skin .wl-tier:hover,
+body.skeuo-skin .team-card:hover {
+  transform: translateY(-2px);
+  border-color: color-mix(in srgb, var(--cyan) 50%, var(--line-strong));
+  box-shadow: var(--sk-key-hover);
+}
+
+body.skeuo-skin .apps-dev-framewrap,
+body.skeuo-skin .apps-dev-loading,
+body.skeuo-skin .ba-live-stage,
+body.skeuo-skin .ba-live-mask,
+body.skeuo-skin .rec-wave,
+body.skeuo-skin .pdf-pv-body,
+body.skeuo-skin .plg-repair-pre {
+  background: var(--code);
+  border: 1px solid var(--line);
+  border-radius: var(--ui-r-md);
+  color: var(--ink);
+  box-shadow: var(--sk-inset);
+}
+
+/* 浏览器活动 / 文件查看 / 语音 / TTS / FIM / 通知 / DeepSeek 抽屉 / 表单输入节点 */
+body.skeuo-skin .ba-col,
+body.skeuo-skin .ba-filter,
+body.skeuo-skin .ba-list,
+body.skeuo-skin .fp-box,
+body.skeuo-skin .gv-note,
+body.skeuo-skin .gv-menu,
+body.skeuo-skin .tts-confirm,
+body.skeuo-skin .tts-caption,
+body.skeuo-skin .np-q-tip,
+body.skeuo-skin .np-json-scroll,
+body.skeuo-skin .yaml-viewer-outline,
+body.skeuo-skin .ds-drawer,
+body.skeuo-skin .nt-card,
+body.skeuo-skin .fim-pop {
+  background: var(--pop-bg);
+  border-color: var(--pop-line);
+  color: var(--pop-ink);
+  box-shadow: var(--sk-pop);
+}
+
+body.skeuo-skin .tts-speak-ta,
+body.skeuo-skin .tts-param-num,
+body.skeuo-skin .dsh-mcp-res-body,
+body.skeuo-skin .dsh-closed-raw {
+  background: var(--field-bg);
+  color: var(--field-ink);
+  border: 1px solid var(--line);
+  box-shadow: var(--sk-inset);
+}
+
+/* 研究视图顶栏与 PPT 遮罩 */
+body.skeuo-skin #researchPane .rs-top,
+body.skeuo-skin #researchPane .rs-subbar,
+body.skeuo-skin .rv-head,
+body.skeuo-skin .rv-foot {
+  background: var(--sk-panel-grad);
+  border-color: var(--line);
+  color: var(--ink);
+}
+
+/* 亮色模式下确保任何深色兜底文字与底色保持 ≥ 4.5:1 */
+body.skeuo-skin.theme-skeuo-light .apps-cover-name,
+body.skeuo-skin.theme-skeuo-light .apps-cover-author {
+  color: #ffffff;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.72);
+}
+
+body.skeuo-skin.theme-skeuo-light .n-chip-act:hover,
+body.skeuo-skin.theme-skeuo-light .g-ref-jump:hover,
+body.skeuo-skin.theme-skeuo-light .wf-node.net .n-drag-handle:hover {
+  color: var(--cyan);
+}
+
+/* ── 十三、状态栏：凹刻精密仪器底栏 ─────────────────────────────────────────── */
+body.skeuo-skin .statusbar {
+  background: var(--sk-shell-grad);
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  box-shadow:
+    0 -2px 8px rgba(0, 0, 0, 0.14),
+    inset 0 1px 0 var(--sk-spec);
+  font-variant-numeric: tabular-nums;
+}
+
+body.skeuo-skin .ver-tag {
+  background: var(--code);
+  border: 1px solid var(--line);
+  border-radius: var(--ui-r-sm);
+  color: var(--ink);
+  box-shadow: var(--sk-inset);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── 十四、画布平移/缩放性能护栏 + 动效关闭与无障碍降级 ──────────────────────── */
+body.skeuo-skin .fn-canvas.is-panning .wf-node,
+body.skeuo-skin .fn-canvas.is-panning .wf-group,
+body.skeuo-skin .fn-canvas.is-panning .port-dot,
+body.skeuo-skin .fn-canvas.is-zooming .wf-node,
+body.skeuo-skin .fn-canvas.is-zooming .wf-group,
+body.skeuo-skin .fn-canvas.is-zooming .port-dot {
+  transition: none !important;
+}
+
+body.skeuo-skin.ef-motion-off *,
+body.skeuo-skin.ef-motion-off *::before,
+body.skeuo-skin.ef-motion-off *::after {
+  animation: none !important;
+  transition: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  body.skeuo-skin *,
+  body.skeuo-skin *::before,
+  body.skeuo-skin *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* 打印 / 导出 PDF 不带阴影与背景滤镜 */
+@media print {
+  body.skeuo-skin *,
+  body.skeuo-skin *::before,
+  body.skeuo-skin *::after {
+    box-shadow: none !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
+}

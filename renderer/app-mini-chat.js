@@ -1433,6 +1433,11 @@
       scrollAtBottom = stick;
       render();
     });
+    if (typeof api.onThemeChanged === "function") {
+      api.onThemeChanged(function (info) {
+        if (window.MTTheme && info && info.theme) window.MTTheme.apply(info.theme);
+      });
+    }
     api
       .state()
       .then(applyState)

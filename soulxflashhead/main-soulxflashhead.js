@@ -32,6 +32,7 @@ const installKill = require("../plugins/install-cancel.js");
 const selfcheck = require("../plugins/plugin-selfcheck.js");
 const mirrors = require("../cn-mirrors.js");
 const bp = require("../backend-python.js");
+const comfyTheme = require("../comfy/comfy-theme.js");
 
 const PLUGIN_ID = "soulxflashhead-local";
 const NODE_KIND = "soulxflashhead_gen";
@@ -877,7 +878,7 @@ function openConsoleWindow() {
     width: 1080,
     height: 780,
     title: "SoulX-FlashHead Lite",
-    backgroundColor: "#0f1115",
+    backgroundColor: comfyTheme.windowBgForTheme(comfyTheme.currentTheme()),
     autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, "preload-soulxflashhead.js"),
@@ -886,6 +887,7 @@ function openConsoleWindow() {
       sandbox: false,
     },
   });
+  comfyTheme.registerThemeWindow(consoleWin);
   consoleWin.loadFile(path.join(__dirname, "ui", "index.html"));
   consoleWin.on("closed", () => {
     consoleWin = null;

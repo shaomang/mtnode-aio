@@ -4,16 +4,25 @@
    九支 --ins-* 与 plugins/plugin-kit.css 的令牌同值（安装窗不加载 kit，所以在这里落
    一份同值）：bg=--bg · panel=--panel · line=--bd · fg=--ink · dim=--muted ·
    acc=--orange · ok=--green · fail=--red · run=--yellow。要改色先改 kit 那边。 */
-:root {
-  --ins-bg: #151517;      /* kit --bg */
-  --ins-panel: #1b1b1c;   /* kit --panel */
-  --ins-line: #2a2a2d;    /* kit --bd */
-  --ins-fg: #ebedf2;      /* kit --ink */
-  --ins-dim: #818590;     /* kit --muted */
-  --ins-acc: #ff8f2e;     /* kit --orange */
-  --ins-ok: #5fd68a;      /* kit --green */
-  --ins-fail: #ff5f56;    /* kit --red */
-  --ins-run: #ffd166;     /* kit --yellow */
+:root,
+html[data-theme="dsh"] {
+  color-scheme: dark;
+  --ins-bg: #101010;      /* Endfield Graphite 底盘 + DSH 蓝强调 */
+  --ins-panel: #1b1b1b;
+  --ins-panel2: #232323;
+  --ins-code: #0d0d0d;
+  --ins-line: #3b3b3b;
+  --ins-line2: #525252;
+  --ins-fg: #f4f4f4;
+  --ins-dim: #a8a8a8;
+  --ins-acc: #5686fe;
+  --ins-acc2: #7ca2fe;
+  --ins-ok: #b6d94a;
+  --ins-fail: #ff4a3d;
+  --ins-run: #ffd166;
+  --ins-r-sm: 0px;
+  --ins-r-md: 0px;
+  --ins-pri-ink: #ffffff;
 }
 * { box-sizing: border-box; }
 html, body {
@@ -40,7 +49,7 @@ body { display: flex; flex-direction: column; }
 .ins-state.is-failed { color: var(--ins-fail); }
 .ins-icon {
   border: 1px solid var(--ins-line); background: transparent; color: var(--ins-fg);
-  width: 26px; height: 24px; border-radius: 6px; cursor: pointer;
+  width: 26px; height: 24px; border-radius: var(--ins-r-sm, 0px); cursor: pointer;
 }
 .ins-icon:hover { border-color: var(--ins-acc); color: var(--ins-acc); }
 
@@ -80,13 +89,13 @@ body { display: flex; flex-direction: column; }
 .ins-loghead > span:first-child { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ins-mini {
   border: 1px solid var(--ins-line); background: transparent; color: var(--ins-dim);
-  border-radius: 6px; padding: 2px 8px; font-size: 11px; cursor: pointer;
+  border-radius: var(--ins-r-sm, 0px); padding: 2px 8px; font-size: 11px; cursor: pointer;
 }
 .ins-mini:hover { color: var(--ins-fg); border-color: var(--ins-acc); }
 .ins-mini.is-on { color: var(--ins-acc); border-color: var(--ins-acc); }
 .ins-log {
   flex: 1; margin: 0; padding: 10px 12px; overflow: auto; white-space: pre-wrap; word-break: break-all;
-  font: 12px/1.55 Consolas, "Cascadia Mono", monospace; color: var(--ins-fg); background: #111113; /* #111113 = kit --code */
+  font: 12px/1.55 Consolas, "Cascadia Mono", monospace; color: var(--ins-fg); background: var(--ins-code, #0d0d0d);
 }
 
 /* 底栏：目录 / 卸载确认 / 门槛开关 / 动作按钮。
@@ -128,18 +137,18 @@ body { display: flex; flex-direction: column; }
 .ins-force[hidden] { display: none; }
 .ins-force input { accent-color: var(--ins-acc); margin: 0; }
 .ins-btn {
-  border: 1px solid var(--ins-line); background: color-mix(in srgb, var(--ins-fg) 8%, var(--ins-panel));
+  border: 1px solid var(--ins-line2, var(--ins-line)); background: var(--ins-panel2, color-mix(in srgb, var(--ins-fg) 8%, var(--ins-panel)));
   color: var(--ins-fg);
-  border-radius: 6px; padding: 5px 12px; font-size: 12px; cursor: pointer;
+  border-radius: var(--ins-r-sm, 0px); padding: 5px 12px; font-size: 12px; cursor: pointer;
 }
 .ins-btn:hover { border-color: var(--ins-acc); color: var(--ins-fg); }
 .ins-btn.primary {
-  background: color-mix(in srgb, var(--ins-acc) 18%, color-mix(in srgb, var(--ins-fg) 8%, var(--ins-panel)));
-  border-color: color-mix(in srgb, var(--ins-acc) 55%, var(--ins-line));
-  color: color-mix(in srgb, var(--ins-acc) 60%, var(--ins-fg)); font-weight: 600;
+  background: color-mix(in srgb, var(--ins-acc) 22%, var(--ins-panel2, var(--ins-panel)));
+  border-color: color-mix(in srgb, var(--ins-acc) 60%, var(--ins-line2, var(--ins-line)));
+  color: var(--ins-acc2, var(--ins-fg)); font-weight: 600;
 }
 .ins-btn.primary:hover {
-  background: color-mix(in srgb, var(--ins-acc) 26%, color-mix(in srgb, var(--ins-fg) 8%, var(--ins-panel)));
+  background: color-mix(in srgb, var(--ins-acc) 30%, var(--ins-panel2, var(--ins-panel)));
   border-color: var(--ins-acc);
 }
 
@@ -215,3 +224,171 @@ body { display: flex; flex-direction: column; }
 .ins-s-steps li.is-skip { color: var(--ins-run); }
 .ins-s-arts li { cursor: pointer; text-decoration: underline dotted; }
 .ins-s-acts { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 2px; }
+
+/* ── 6 档主题完整对齐（industrial / dsh / endfield / light / skeuo-dark / skeuo-light）── */
+html[data-theme="industrial"] {
+  color-scheme: dark;
+  --ins-bg: #101010;
+  --ins-panel: #1b1b1b;
+  --ins-panel2: #232323;
+  --ins-code: #0d0d0d;
+  --ins-line: #3b3b3b;
+  --ins-line2: #525252;
+  --ins-fg: #f4f4f4;
+  --ins-dim: #a8a8a8;
+  --ins-acc: #38d6ff;
+  --ins-acc2: #7ce8ff;
+  --ins-ok: #b6d94a;
+  --ins-fail: #ff4a3d;
+  --ins-run: #ffd166;
+  --ins-r-sm: 0px;
+  --ins-r-md: 0px;
+}
+
+html[data-theme="endfield"] {
+  color-scheme: dark;
+  --ins-bg: #101010;
+  --ins-panel: #1b1b1b;
+  --ins-panel2: #232323;
+  --ins-code: #0d0d0d;
+  --ins-line: #3b3b3b;
+  --ins-line2: #525252;
+  --ins-fg: #f4f4f4;
+  --ins-dim: #a8a8a8;
+  --ins-acc: #fffa00;
+  --ins-acc2: #f2f27a;
+  --ins-ok: #b6d94a;
+  --ins-fail: #ff4a3d;
+  --ins-run: #fffa00;
+  --ins-r-sm: 0px;
+  --ins-r-md: 0px;
+}
+
+html[data-theme="endfield"] .ins-btn.primary {
+  background: linear-gradient(180deg, #fffa00, #d8d400);
+  border-color: #d8d400;
+  color: #121212;
+  font-weight: 700;
+}
+html[data-theme="endfield"] .ins-btn.primary:hover {
+  background: linear-gradient(180deg, #fffc5c, #e5e000);
+  border-color: #fffa00;
+  color: #121212;
+}
+
+html[data-theme="light"] {
+  color-scheme: light;
+  --ins-bg: #e8ecf3;
+  --ins-panel: #f7f9fb;
+  --ins-panel2: #f0f4f9;
+  --ins-code: #e8ecf3;
+  --ins-line: #c6ccd6;
+  --ins-line2: #79838f;
+  --ins-fg: #101828;
+  --ins-dim: #475467;
+  --ins-acc: #10457f;
+  --ins-acc2: #0b3563;
+  --ins-ok: #0e5b33;
+  --ins-fail: #96201a;
+  --ins-run: #6a4d00;
+  --ins-r-sm: 6px;
+  --ins-r-md: 8px;
+}
+
+html[data-theme="light"] .ins-btn.primary {
+  background: #10457f;
+  border-color: #10457f;
+  color: #ffffff;
+}
+html[data-theme="light"] .ins-btn.primary:hover {
+  background: #0b3563;
+  border-color: #0b3563;
+  color: #ffffff;
+}
+
+html[data-theme="skeuo-dark"] {
+  color-scheme: dark;
+  --ins-bg: #181b21;
+  --ins-panel: #20252e;
+  --ins-panel2: #272d38;
+  --ins-code: #12151a;
+  --ins-line: #323946;
+  --ins-line2: #495368;
+  --ins-fg: #eef2f8;
+  --ins-dim: #98a4b8;
+  --ins-acc: #ff8b3d;
+  --ins-acc2: #ffb178;
+  --ins-ok: #4cd485;
+  --ins-fail: #ff5d57;
+  --ins-run: #f5c953;
+  --ins-r-sm: 7px;
+  --ins-r-md: 11px;
+  --ins-key-grad: linear-gradient(180deg, #2e3543 0%, #222833 100%);
+  --ins-pri-grad: linear-gradient(180deg, #ff9f5a 0%, #ea7424 100%);
+  --ins-pri-bd: #d46519;
+  --ins-pri-ink: #16100a;
+  --ins-shadow-key: 0 1px 2px rgba(0, 0, 0, 0.44), 0 3px 8px rgba(0, 0, 0, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.13);
+  --ins-shadow-inset: inset 0 2px 5px rgba(0, 0, 0, 0.56), inset 0 -1px 0 rgba(255, 255, 255, 0.06);
+}
+
+html[data-theme="skeuo-light"] {
+  color-scheme: light;
+  --ins-bg: #dde2ea;
+  --ins-panel: #e8ecf2;
+  --ins-panel2: #f1f4f8;
+  --ins-code: #d8dee8;
+  --ins-line: #bcc5d3;
+  --ins-line2: #6d798d;
+  --ins-fg: #141c2b;
+  --ins-dim: #455166;
+  --ins-acc: #9e410c;
+  --ins-acc2: #7c3107;
+  --ins-ok: #146c43;
+  --ins-fail: #b42318;
+  --ins-run: #7a5200;
+  --ins-r-sm: 7px;
+  --ins-r-md: 11px;
+  --ins-key-grad: linear-gradient(180deg, #f8fafe 0%, #dfe5ef 100%);
+  --ins-pri-grad: linear-gradient(180deg, #b85015 0%, #8f3909 100%);
+  --ins-pri-bd: #7c3107;
+  --ins-pri-ink: #ffffff;
+  --ins-shadow-key: 0 1px 2px rgba(20, 32, 54, 0.12), 0 3px 8px -2px rgba(20, 32, 54, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.88);
+  --ins-shadow-inset: inset 0 2px 4px rgba(20, 32, 54, 0.16), inset 0 -1px 0 rgba(255, 255, 255, 0.78);
+}
+
+html[data-theme="light"] .ins-toast.is-err,
+html[data-theme="skeuo-light"] .ins-toast.is-err {
+  color: var(--ins-fail);
+}
+
+html[data-theme-skin="skeuo"] .ins-head,
+html[data-theme-skin="skeuo"] .ins-foot,
+html[data-theme="skeuo-dark"] .ins-head,
+html[data-theme="skeuo-dark"] .ins-foot {
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12);
+}
+
+html[data-theme="skeuo-light"] .ins-head,
+html[data-theme="skeuo-light"] .ins-foot {
+  background: linear-gradient(180deg, #eff2f7, #e4e9f0);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.88);
+}
+
+:is(html[data-theme="skeuo-dark"], html[data-theme="skeuo-light"], html[data-theme-skin="skeuo"]) .ins-mini,
+:is(html[data-theme="skeuo-dark"], html[data-theme="skeuo-light"], html[data-theme-skin="skeuo"]) .ins-icon,
+:is(html[data-theme="skeuo-dark"], html[data-theme="skeuo-light"], html[data-theme-skin="skeuo"]) .ins-btn {
+  border-radius: 7px;
+  background: var(--ins-key-grad);
+  box-shadow: var(--ins-shadow-key);
+}
+
+:is(html[data-theme="skeuo-dark"], html[data-theme="skeuo-light"], html[data-theme-skin="skeuo"]) .ins-btn.primary {
+  background: var(--ins-pri-grad);
+  border-color: var(--ins-pri-bd);
+  color: var(--ins-pri-ink);
+}
+
+:is(html[data-theme="skeuo-dark"], html[data-theme="skeuo-light"], html[data-theme-skin="skeuo"]) .ins-log,
+:is(html[data-theme="skeuo-dark"], html[data-theme="skeuo-light"], html[data-theme-skin="skeuo"]) .ins-bar {
+  box-shadow: var(--ins-shadow-inset);
+}

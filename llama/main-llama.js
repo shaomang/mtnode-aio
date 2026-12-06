@@ -39,6 +39,7 @@ const uiBridge = require("./ui-bridge.js");
 /* 控制台窗共享样式表（plugin-kit.css）的运行时同步：ui/ 复制到数据目录后，
    页面里的 ../../plugins/plugin-kit.css 落点也跟着变，必须把它一起补上（见该文件头） */
 const { ensureKitForUiDir } = require("../plugins/plugin-kit-sync.js");
+const comfyTheme = require("../comfy/comfy-theme.js");
 
 const { mergeManagedProvider } = require("../config-providers.js");
 /* 登记链的单一真源（清单来源 / 模型行状态 / 托盘信号）：见 llama/provider-sync.js 头部口径。
@@ -642,9 +643,9 @@ function readMtnodeTheme() {
   try {
     const cfg = readJson(join(getDataDir(), "config.json"), {});
     const t = String((cfg && cfg.theme) || "").trim();
-    if (t === "industrial" || t === "dsh" || t === "endfield" || t === "light") return t;
+    if (t) return comfyTheme.normalizeTheme(t);
   } catch {}
-  return "endfield";
+  return comfyTheme.currentTheme();
 }
 
 /* 登记刷新：后端在线时 5 秒一轮（部署成功 / 下载完成 / 进程自己死掉都能被认出来）；
@@ -1132,6 +1133,7 @@ async function startBackend() {
         PYTHONIOENCODING: "utf-8",
         LLAMA_API_PORT: String(port),
         MTNODE_LLAMA_DATA: llamaRoot(),
+        MTNODE_GH_PROXIES: mirrors.ghProxyList().join(","),
       }),
     ),
   });
@@ -1754,12 +1756,13 @@ function readLocalModelsFromRegistry() {
   for (const inst of deployed.instances || []) {
     if (inst && inst.modelId) depMap.set(inst.modelId, inst);
   }
-  return (reg.models || []).map((m) => {
+  const out = (reg.models || []).map((m) => {
     const inst = depMap.get(m.id);
     const st = inst && inst.status ? inst.status : "idle";
     return {
       id: m.id,
       kind: m.kind || "llm",
+      backend: "llama.cpp",
       quant: m.quant || m.ggufQuant || "",
       sizeGb: m.sizeGb || 0,
       status: st,
@@ -1767,6 +1770,30 @@ function readLocalModelsFromRegistry() {
       port: inst && inst.port,
     };
   });
+
+  const sRoot = join(root, "strata");
+  const sReg = readJson(join(sRoot, ".strata-registry.json"), { models: [] });
+  const sDep = readJson(join(sRoot, ".strata-deployed.json"), { instances: [] });
+  const sDepMap = new Map();
+  for (const inst of sDep.instances || []) {
+    if (inst && inst.modelId) sDepMap.set(inst.modelId, inst);
+  }
+  for (const m of sReg.models || []) {
+    if (!m || !m.id) continue;
+    const inst = sDepMap.get(m.id);
+    const st = inst && inst.status ? inst.status : "idle";
+    out.push({
+      id: m.id,
+      kind: m.kind || "llm",
+      backend: "strata",
+      quant: m.quant || m.ggufQuant || "",
+      sizeGb: m.sizeGb || 0,
+      status: st,
+      deployed: !!(inst && st === "running"),
+      port: inst && inst.port,
+    });
+  }
+  return out;
 }
 
 async function statusForUi() {
@@ -1926,6 +1953,7 @@ function openLogPanel() {
     show: false,
     skipTaskbar: true,
     autoHideMenuBar: true,
+    backgroundColor: comfyTheme.windowBgForTheme(comfyTheme.currentTheme()),
     title: "本地大模型 · Console",
     webPreferences: {
       contextIsolation: true,
@@ -1934,6 +1962,7 @@ function openLogPanel() {
       preload: join(__dirname, "preload-llama.js"),
     },
   });
+  comfyTheme.registerThemeWindow(consoleLogWin);
   consoleLogWin.setMenuBarVisibility(false);
   consoleLogWin.loadFile(entry);
   consoleLogWin.on("closed", () => {
@@ -2031,6 +2060,7 @@ function openConsoleWindow() {
     y: Math.round(wa.y + Math.max(20, (wa.height - winH) / 2)),
     frame: true,
     show: true,
+    backgroundColor: comfyTheme.windowBgForTheme(comfyTheme.currentTheme()),
     title: "本地大模型",
     webPreferences: {
       contextIsolation: true,
@@ -2039,6 +2069,7 @@ function openConsoleWindow() {
       preload: join(__dirname, "preload-llama.js"),
     },
   });
+  comfyTheme.registerThemeWindow(consoleWin);
   consoleWin.loadFile(entry);
   consoleWin.on("closed", () => {
     closeLogPanel();
@@ -2270,11 +2301,12 @@ function registerLlamaIpc(opts) {
     });
   });
   ipcMain.handle("llama:syncProvider", async () => syncProviderToMtnode());
-  ipcMain.handle("llama:openModelsDir", async () => {
+  ipcMain.handle("llama:openModelsDir", async (e, opts) => {
     const cfg = loadConfig();
     const safe = isSafeInstallDir(cfg.installDir);
     if (!safe.ok) return { ok: false, error: safe.error || "no_install_dir" };
-    const dir = mk(join(safe.path, "models"));
+    const isStrata = opts && String(opts.backend || "").toLowerCase() === "strata";
+    const dir = mk(isStrata ? join(safe.path, "strata", "models") : join(safe.path, "models"));
     const err = await shell.openPath(dir);
     return err ? { ok: false, error: err } : { ok: true, path: dir };
   });
@@ -2284,19 +2316,29 @@ function registerLlamaIpc(opts) {
     shell.showItemInFolder(p);
     return { ok: true };
   });
-  ipcMain.handle("llama:pickGgufFile", async () => {
+  ipcMain.handle("llama:pickGgufFile", async (e, opts) => {
     const cfg = loadConfig();
-    const defDir = cfg.installDir && fs.existsSync(join(cfg.installDir, "models"))
-      ? join(cfg.installDir, "models")
-      : cfg.installDir || undefined;
+    const isStrata = opts && String(opts.backend || "").toLowerCase() === "strata";
+    const strataModels = cfg.installDir ? join(cfg.installDir, "strata", "models") : "";
+    const llamaModels = cfg.installDir ? join(cfg.installDir, "models") : "";
+    const defDir = isStrata && strataModels && fs.existsSync(strataModels)
+      ? strataModels
+      : llamaModels && fs.existsSync(llamaModels)
+        ? llamaModels
+        : cfg.installDir || undefined;
     const r = dialog.showOpenDialogSync(consoleWin || undefined, {
-      title: "选择本地 GGUF 模型文件",
+      title: isStrata ? "选择本地 Strata / GGUF 模型文件" : "选择本地 GGUF 模型文件",
       defaultPath: defDir,
       properties: ["openFile"],
-      filters: [
-        { name: "GGUF Models", extensions: ["gguf"] },
-        { name: "All Files", extensions: ["*"] },
-      ],
+      filters: isStrata
+        ? [
+            { name: "Strata / GGUF Models", extensions: ["gguf", "strata"] },
+            { name: "All Files", extensions: ["*"] },
+          ]
+        : [
+            { name: "GGUF Models", extensions: ["gguf"] },
+            { name: "All Files", extensions: ["*"] },
+          ],
     });
     if (!r || !r[0]) return { ok: false, cancelled: true };
     return { ok: true, path: r[0] };

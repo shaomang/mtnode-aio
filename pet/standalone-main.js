@@ -25,6 +25,22 @@ const https = require("https");
 const { pathToFileURL } = require("url");
 /* 对话服务商解析（官方 DeepSeek 路由 / mtnode_* 路由 / 模型回落）唯一真源 */
 const PetProvider = require("./pet-provider.js");
+let _themeApi = null;
+try {
+  _themeApi = require("../renderer/theme-boot.js");
+} catch {}
+const normalizeTheme = (_themeApi && _themeApi.normalizeTheme) || ((t) => {
+  const s = String(t || "").trim();
+  return ["dsh", "industrial", "endfield", "light", "skeuo-dark", "skeuo-light"].includes(s) ? s : "industrial";
+});
+const getThemeMeta = (_themeApi && _themeApi.getThemeMeta) || ((t) => ({
+  id: normalizeTheme(t),
+  mode: t === "light" || t === "skeuo-light" ? "light" : "dark",
+  skin: t === "skeuo-dark" || t === "skeuo-light" ? "skeuo" : "ef",
+}));
+const windowBgForTheme = (_themeApi && _themeApi.windowBgForTheme) || ((t) => (
+  t === "light" ? "#e8ecf3" : t === "skeuo-light" ? "#dde2ea" : t === "skeuo-dark" ? "#181b21" : "#101010"
+));
 
 /* 中转卡（source="mtnode-relay"）的凭据**就在配置里**（本轮口径，见 docs/relay-admin.md）：
    主进程把账号托管的中转 Key 写进 DATA/config.json 那张卡的 apiKey，桌宠读同一份配置即可用 ——
@@ -1184,6 +1200,41 @@ function openPersonaDialog() {
   openPersonaEditor();
 }
 
+function readHostTheme() {
+  try {
+    const cfg = readJson(join(DATA, "config.json"), {});
+    if (cfg && cfg.theme) return normalizeTheme(cfg.theme);
+  } catch {}
+  return "industrial";
+}
+
+function applyThemeToPetWin(win, transparent, theme) {
+  if (!win || win.isDestroyed()) return;
+  const t = normalizeTheme(theme || readHostTheme());
+  const meta = getThemeMeta(t);
+  if (!transparent) {
+    try {
+      if (typeof win.setBackgroundColor === "function") win.setBackgroundColor(windowBgForTheme(t));
+    } catch {}
+  }
+  try {
+    const wc = win.webContents;
+    if (wc && !wc.isDestroyed() && typeof wc.executeJavaScript === "function") {
+      const js = `(function(){try{var r=document.documentElement;if(!r)return;r.setAttribute("data-theme",${JSON.stringify(t)});r.setAttribute("data-theme-mode",${JSON.stringify(meta.mode)});r.setAttribute("data-theme-skin",${JSON.stringify(meta.skin)});r.style.colorScheme=${JSON.stringify(meta.mode)};if(typeof CustomEvent==="function"){window.dispatchEvent(new CustomEvent("mtnode:theme-change",{detail:{theme:${JSON.stringify(t)},mode:${JSON.stringify(meta.mode)},skin:${JSON.stringify(meta.skin)}}}));}}catch(e){}})();`;
+      Promise.resolve(wc.executeJavaScript(js)).catch(() => {});
+    }
+  } catch {}
+}
+
+function attachPetWinTheme(win, transparent) {
+  if (!win || win.isDestroyed()) return;
+  const sync = () => applyThemeToPetWin(win, transparent);
+  try {
+    win.webContents.on("dom-ready", sync);
+    win.webContents.on("did-finish-load", sync);
+  } catch {}
+}
+
 function openPersonaEditor() {
   syncRuntimeFromLocalPack();
   const htmlPath = join(runtimeDir(), "persona.html");
@@ -1199,6 +1250,7 @@ function openPersonaEditor() {
     resizable: true,
     alwaysOnTop: true,
     skipTaskbar: true,
+    backgroundColor: windowBgForTheme(readHostTheme()),
     title: "角色设定",
     webPreferences: {
       contextIsolation: true,
@@ -1209,6 +1261,7 @@ function openPersonaEditor() {
   });
   win.setMenu(null);
   win.setBounds(pos);
+  attachPetWinTheme(win, false);
   if (fs.existsSync(htmlPath)) win.loadFile(htmlPath);
   else {
     win.loadURL(
@@ -1492,6 +1545,7 @@ function createChatWindow() {
   chatWin.webContents.on("will-navigate", (ev, url) => {
     if (url && url !== chatWin.getURL()) ev.preventDefault();
   });
+  attachPetWinTheme(chatWin, true);
   const chatHtml = resolveChatHtml();
   if (fs.existsSync(chatHtml)) chatWin.loadFile(chatHtml);
   else {
@@ -1885,11 +1939,33 @@ function watchSharedConfig() {
   } catch {}
 }
 
+function watchHostThemeConfig() {
+  let lastTheme = readHostTheme();
+  let timer = null;
+  try {
+    fs.mkdirSync(DATA, { recursive: true });
+    fs.watch(DATA, { persistent: false }, (_ev, filename) => {
+      if (filename && String(filename) !== "config.json") return;
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => {
+        try {
+          const next = readHostTheme();
+          if (next === lastTheme) return;
+          lastTheme = next;
+          if (chatWin && !chatWin.isDestroyed()) applyThemeToPetWin(chatWin, true, next);
+          if (personaEditorWin && !personaEditorWin.isDestroyed()) applyThemeToPetWin(personaEditorWin, false, next);
+        } catch {}
+      }, 90);
+    });
+  } catch {}
+}
+
 app.whenReady().then(() => {
   Menu.setApplicationMenu(null);
   registerIpc();
   watchParent();
   watchSharedConfig();
+  watchHostThemeConfig();
   hydrateChatFromDisk();
   createPetWindow();
   writeJson(join(petRoot(), "pet-pid.json"), {

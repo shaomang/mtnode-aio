@@ -14,6 +14,12 @@
  * ============================================================ */
 const { contextBridge, ipcRenderer } = require("electron");
 
+const bootThemeArg = process.argv.find((a) => a.startsWith("--mtnode-theme="));
+contextBridge.exposeInMainWorld(
+  "__MTNODE_BOOT_THEME__",
+  bootThemeArg ? bootThemeArg.slice("--mtnode-theme=".length) : ""
+);
+
 /* 订阅一条固定通道：回调只收数据，退订函数照旧返回（页面关的时候自己退）。 */
 function on(channel, cb) {
   if (typeof cb !== "function") return () => {};
@@ -46,4 +52,5 @@ contextBridge.exposeInMainWorld("assistIso", {
   act: (type, payload) => ipcRenderer.invoke("assist:iso:act", { type: String(type || ""), payload: payload || {} }),
   /* 文件树：只读一层（主进程校验必须落在已公布的工作区根下面）。 */
   readDir: (dir) => ipcRenderer.invoke("assist:iso:readDir", String(dir || "")),
+  onThemeChanged: (cb) => on("mtnode:themeChanged", cb),
 });

@@ -1915,3 +1915,478 @@ body.ef-skin .cmp-pick-total {
     animation: none !important;
   }
 }
+
+/* ═════════ Footer 算力收支 HUD 指示器 + 近 20 条悬浮舱 + 完整遥测账本窗 ═════════ */
+.sb-cmp-ledger {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 22px;
+  padding: 0 9px;
+  margin-right: 6px;
+  border: 1px solid color-mix(in srgb, var(--ef-signal, var(--cyan)) 42%, var(--bd2));
+  background: color-mix(in srgb, var(--panel2) 86%, rgba(8, 15, 24, 0.92));
+  border-radius: 0;
+  color: var(--ink);
+  font-family: var(--mono);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  user-select: none;
+  white-space: nowrap;
+  transition: border-color 0.16s ease, background 0.16s ease, box-shadow 0.16s ease;
+}
+.sb-cmp-ledger[hidden] {
+  display: none !important;
+}
+.sb-cmp-ledger:hover,
+.sb-cmp-ledger:focus-visible {
+  outline: none;
+  border-color: var(--ef-signal, var(--cyan));
+  background: color-mix(in srgb, var(--ef-signal, var(--cyan)) 10%, var(--panel2));
+  box-shadow: 0 0 12px color-mix(in srgb, var(--ef-signal, var(--cyan)) 24%, transparent);
+}
+.sb-cmp-ledger-led {
+  width: 6px;
+  height: 6px;
+  background: var(--ef-signal, var(--cyan));
+  box-shadow: 0 0 7px var(--ef-signal, var(--cyan));
+  animation: cmpLedBreath 2.2s ease-in-out infinite;
+  flex: none;
+}
+.sb-cmp-ledger-tag {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--ef-signal, var(--cyan));
+}
+.sb-cmp-ledger-pair {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.sb-cmp-ledger-in {
+  color: var(--ef-ok, var(--green));
+  font-weight: 700;
+}
+.sb-cmp-ledger-out {
+  color: var(--orange, #f59e0b);
+  font-weight: 700;
+}
+.sb-cmp-ledger-sep {
+  color: var(--bd2);
+}
+
+/* 悬浮近 20 条记录舱 */
+.cmp-ledger-hover {
+  position: fixed;
+  z-index: 9850;
+  width: 440px;
+  max-width: calc(100vw - 24px);
+  background: color-mix(in srgb, var(--panel) 97%, #050910);
+  border: 1px solid var(--ef-signal, var(--cyan));
+  border-radius: 0;
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.72), 0 0 18px color-mix(in srgb, var(--ef-signal, var(--cyan)) 18%, transparent);
+  color: var(--ink);
+  font-family: var(--sans);
+  overflow: hidden;
+}
+.cmp-ledger-hover-hd {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 12px;
+  border-bottom: 1px solid color-mix(in srgb, var(--ef-signal, var(--cyan)) 35%, var(--bd));
+  background: linear-gradient(90deg, color-mix(in srgb, var(--ef-signal, var(--cyan)) 14%, var(--panel2)), var(--panel2));
+}
+.cmp-ledger-hover-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: var(--ink);
+}
+.cmp-ledger-hover-sub {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--ef-signal, var(--cyan));
+}
+.cmp-ledger-hover-list {
+  max-height: 360px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+}
+.cmp-ledger-hover-row {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 12px;
+  border-bottom: 1px solid color-mix(in srgb, var(--bd) 70%, transparent);
+  font-size: 11.5px;
+  cursor: pointer;
+  transition: background 0.12s ease;
+}
+.cmp-ledger-hover-row:last-child {
+  border-bottom: none;
+}
+.cmp-ledger-hover-row:hover {
+  background: color-mix(in srgb, var(--ef-signal, var(--cyan)) 9%, transparent);
+}
+.cmp-ledger-dir-tag {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1px 6px;
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 700;
+  border: 1px solid currentColor;
+  letter-spacing: 0.04em;
+}
+.cmp-ledger-dir-tag.in {
+  color: var(--ef-ok, var(--green));
+  background: color-mix(in srgb, var(--ef-ok, var(--green)) 12%, transparent);
+}
+.cmp-ledger-dir-tag.out {
+  color: var(--orange, #f59e0b);
+  background: color-mix(in srgb, var(--orange, #f59e0b) 12%, transparent);
+}
+.cmp-ledger-hover-main {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.cmp-ledger-hover-m1 {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 600;
+}
+.cmp-ledger-hover-m2 {
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cmp-ledger-hover-amt {
+  text-align: right;
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+.cmp-ledger-hover-ft {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 7px 12px;
+  border-top: 1px solid var(--bd);
+  background: var(--panel2);
+  font-size: 11px;
+  color: var(--muted);
+}
+
+/* 完整算力收支遥测控制台模态框（严格 persistent + 科幻直角 HUD） */
+.compute-ledger-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 9400;
+  background: rgba(5, 9, 15, 0.78);
+  backdrop-filter: blur(7px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 18px;
+}
+.compute-ledger-backdrop[hidden] {
+  display: none !important;
+}
+.compute-ledger-modal {
+  width: min(1240px, 95vw);
+  max-height: 90vh;
+  display: flex;
+  flex-direction: column;
+  background: var(--panel);
+  color: var(--ink);
+  border: 1px solid var(--ef-signal, var(--cyan));
+  border-radius: 0;
+  box-shadow: 0 28px 80px rgba(0, 0, 0, 0.72), 0 0 28px color-mix(in srgb, var(--ef-signal, var(--cyan)) 14%, transparent);
+  overflow: hidden;
+  font-family: var(--sans);
+  animation: cmpPanelEdgeBreath 3.8s ease-in-out infinite;
+}
+.compute-ledger-hd {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 13px 18px;
+  border-bottom: 1px solid color-mix(in srgb, var(--ef-signal, var(--cyan)) 40%, var(--bd));
+  background:
+    linear-gradient(90deg, color-mix(in srgb, var(--ef-signal, var(--cyan)) 14%, var(--panel2)) 0%, var(--panel2) 55%);
+}
+.compute-ledger-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.compute-ledger-badge {
+  width: 32px;
+  height: 32px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--ef-signal, var(--cyan));
+  background: color-mix(in srgb, var(--ef-signal, var(--cyan)) 12%, var(--bg));
+  border-radius: 0;
+  color: var(--ef-signal, var(--cyan));
+  font-size: 16px;
+}
+.compute-ledger-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.compute-ledger-sub {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--muted);
+  margin-top: 2px;
+}
+.compute-ledger-hd-ops {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+.compute-ledger-body {
+  padding: 16px 18px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.cmp-ledger-kpis {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+  gap: 10px;
+}
+.cmp-ledger-kpi {
+  position: relative;
+  padding: 11px 13px;
+  border: 1px solid var(--bd2);
+  background: color-mix(in srgb, var(--panel2) 78%, var(--bg));
+  border-radius: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.cmp-ledger-kpi.income {
+  border-color: color-mix(in srgb, var(--ef-ok, var(--green)) 45%, var(--bd2));
+  box-shadow: inset 3px 0 0 var(--ef-ok, var(--green));
+}
+.cmp-ledger-kpi.expense {
+  border-color: color-mix(in srgb, var(--orange, #f59e0b) 45%, var(--bd2));
+  box-shadow: inset 3px 0 0 var(--orange, #f59e0b);
+}
+.cmp-ledger-kpi.accent {
+  border-color: color-mix(in srgb, var(--ef-signal, var(--cyan)) 45%, var(--bd2));
+  box-shadow: inset 3px 0 0 var(--ef-signal, var(--cyan));
+}
+.cmp-ledger-kpi-lbl {
+  font-size: 11px;
+  color: var(--muted);
+  font-family: var(--mono);
+  letter-spacing: 0.03em;
+}
+.cmp-ledger-kpi-val {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--ink);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.cmp-ledger-kpi-sub {
+  font-size: 11px;
+  color: var(--muted);
+  font-family: var(--mono);
+}
+.cmp-ledger-models {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.cmp-ledger-model-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border: 1px solid var(--bd2);
+  background: var(--bg);
+  color: var(--ink);
+  font-size: 11.5px;
+  cursor: pointer;
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+.cmp-ledger-model-chip:hover {
+  border-color: var(--ef-signal, var(--cyan));
+}
+.cmp-ledger-model-chip.active {
+  border-color: var(--ef-signal, var(--cyan));
+  background: color-mix(in srgb, var(--ef-signal, var(--cyan)) 12%, var(--panel2));
+  color: var(--ef-signal, var(--cyan));
+}
+.cmp-ledger-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--bd2);
+  background: var(--panel2);
+}
+.cmp-ledger-filters {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+.cmp-ledger-filters input,
+.cmp-ledger-filters select,
+.cmp-ledger-prune input {
+  height: 28px;
+  padding: 0 9px;
+  border: 1px solid var(--bd2);
+  background: var(--bg);
+  color: var(--ink);
+  font-size: 12px;
+  border-radius: 0;
+}
+.cmp-ledger-filters input:focus,
+.cmp-ledger-filters select:focus,
+.cmp-ledger-prune input:focus {
+  outline: none;
+  border-color: var(--ef-signal, var(--cyan));
+}
+.cmp-ledger-prune {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.cmp-ledger-table-wrap {
+  border: 1px solid var(--bd2);
+  background: var(--bg);
+  overflow-x: auto;
+}
+.cmp-ledger-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+.cmp-ledger-table th {
+  text-align: left;
+  padding: 9px 11px;
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--ef-signal, var(--cyan));
+  background: var(--panel2);
+  border-bottom: 1px solid color-mix(in srgb, var(--ef-signal, var(--cyan)) 35%, var(--bd));
+  white-space: nowrap;
+}
+.cmp-ledger-table td {
+  padding: 10px 11px;
+  border-bottom: 1px solid color-mix(in srgb, var(--bd) 75%, transparent);
+  vertical-align: top;
+}
+.cmp-ledger-table tbody tr:hover {
+  background: color-mix(in srgb, var(--ef-signal, var(--cyan)) 5%, transparent);
+}
+.cmp-ledger-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 4px;
+}
+.cmp-ledger-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 6px;
+  border: 1px solid var(--bd2);
+  background: var(--panel2);
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--ink);
+}
+.cmp-ledger-chip.addon {
+  border-color: color-mix(in srgb, var(--ef-signal, var(--cyan)) 45%, var(--bd2));
+  color: var(--ef-signal, var(--cyan));
+}
+.cmp-ledger-chip.relay {
+  border-color: color-mix(in srgb, var(--orange, #f59e0b) 45%, var(--bd2));
+  color: var(--orange, #f59e0b);
+}
+.cmp-ledger-fav-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 7px;
+  margin-top: 4px;
+  border: 1px solid var(--bd2);
+  background: var(--panel2);
+  color: var(--muted);
+  font-size: 11px;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+.cmp-ledger-fav-btn:hover {
+  border-color: var(--yellow, #facc15);
+  color: var(--ink);
+}
+.cmp-ledger-fav-btn.is-fav {
+  border-color: color-mix(in srgb, var(--yellow, #facc15) 65%, var(--bd2));
+  background: color-mix(in srgb, var(--yellow, #facc15) 14%, transparent);
+  color: var(--yellow, #facc15);
+  font-weight: 600;
+}
+.cmp-ledger-pager {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 4px;
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--muted);
+}
+@media (prefers-reduced-motion: reduce) {
+  .sb-cmp-ledger-led,
+  .compute-ledger-modal {
+    animation: none !important;
+  }
+}

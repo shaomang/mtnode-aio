@@ -524,6 +524,26 @@ function createComputeProvider(opts) {
         installedWeights: capPre && Array.isArray(capPre.installedWeights) ? capPre.installedWeights : undefined,
       });
       if (!san.ok) throw new Error(san.error + ": " + (san.message || ""));
+      try {
+        const specPre = pricing.getServiceSpec ? pricing.getServiceSpec(job.modelId) : null;
+        const fileKeys = Object.keys(unpacked.fileMap || {}).map((k) => ({ key: k }));
+        const bInfo = typeof adapter.resolveBilling === "function" ? adapter.resolveBilling(san.cleanParams, fileKeys) : {};
+        job.paramsSummary =
+          typeof adapters.summarizeParamsForHistory === "function"
+            ? adapters.summarizeParamsForHistory(job.modelId, san.cleanParams, bInfo)
+            : null;
+        job.billingDetail = {
+          units: Number(job.units || bInfo.units) || 0,
+          unitLabel: String((specPre && specPre.unitLabel) || bInfo.unitLabel || ""),
+          activeAddons: Array.isArray(bInfo.activeAddons) ? bInfo.activeAddons : [],
+          baseCoins: Number(job.pricing && (job.pricing.baseCoins != null ? job.pricing.baseCoins : job.pricing.unitCoins)) || 0,
+          addonCoins: Number((job.pricing && job.pricing.addonCoins) || 0),
+          effectiveUnitCoins: Number((job.pricing && job.pricing.effectiveUnitCoins) || 0),
+          addonBreakdown: Array.isArray(job.pricing && job.pricing.addonBreakdown) ? job.pricing.addonBreakdown : [],
+          workflowId: String(bInfo.workflowId || ""),
+          isFree: Number((job.pricing && job.pricing.totalCoins) || 0) === 0,
+        };
+      } catch {}
 
       /* 阶段二显存复检：输入密文传输期间若宿主机显存突然被其他进程吃掉，先尝试清场再判不足，避免拉起模型 OOM */
       try {
@@ -674,10 +694,13 @@ function createComputeProvider(opts) {
           skuId: job.skuId,
           peerNickname: job.reqNickname || "",
           peerUserId: job.reqUserId || "",
+          deviceName: (getConfig() || {}).deviceName || "",
           ruleName: (job.pricing && job.pricing.ruleName) || "",
           totalCoins: Number((job.pricing && job.pricing.totalCoins) || 0),
           units: Number(job.units) || 0,
           unitLabel: (spec && spec.unitLabel) || "",
+          billingDetail: job.billingDetail || null,
+          paramsSummary: job.paramsSummary || null,
           startedAt: job.startedAt,
           finishedAt: Date.now(),
           durationMs: Math.max(0, Date.now() - job.startedAt),
@@ -701,10 +724,13 @@ function createComputeProvider(opts) {
             skuId: job.skuId,
             peerNickname: job.reqNickname || "",
             peerUserId: job.reqUserId || "",
+            deviceName: (getConfig() || {}).deviceName || "",
             ruleName: (job.pricing && job.pricing.ruleName) || "",
             totalCoins: cMeta.forfeited ? Number(cMeta.settledCoins || (job.pricing && job.pricing.totalCoins) || 0) : Number((job.pricing && job.pricing.totalCoins) || 0),
             units: Number(job.units) || 0,
             unitLabel: (spec && spec.unitLabel) || "",
+            billingDetail: job.billingDetail || null,
+            paramsSummary: job.paramsSummary || null,
             startedAt: job.startedAt,
             finishedAt: Date.now(),
             durationMs: Math.max(0, Date.now() - job.startedAt),
@@ -731,10 +757,13 @@ function createComputeProvider(opts) {
             skuId: job.skuId,
             peerNickname: job.reqNickname || "",
             peerUserId: job.reqUserId || "",
+            deviceName: (getConfig() || {}).deviceName || "",
             ruleName: (job.pricing && job.pricing.ruleName) || "",
             totalCoins: Number((job.pricing && job.pricing.totalCoins) || 0),
             units: Number(job.units) || 0,
             unitLabel: (spec && spec.unitLabel) || "",
+            billingDetail: job.billingDetail || null,
+            paramsSummary: job.paramsSummary || null,
             startedAt: job.startedAt,
             finishedAt: Date.now(),
             durationMs: Math.max(0, Date.now() - job.startedAt),
@@ -761,10 +790,13 @@ function createComputeProvider(opts) {
             skuId: job.skuId,
             peerNickname: job.reqNickname || "",
             peerUserId: job.reqUserId || "",
+            deviceName: (getConfig() || {}).deviceName || "",
             ruleName: (job.pricing && job.pricing.ruleName) || "",
             totalCoins: Number((job.pricing && job.pricing.totalCoins) || 0),
             units: Number(job.units) || 0,
             unitLabel: (spec && spec.unitLabel) || "",
+            billingDetail: job.billingDetail || null,
+            paramsSummary: job.paramsSummary || null,
             startedAt: job.startedAt,
             finishedAt: Date.now(),
             durationMs: Math.max(0, Date.now() - job.startedAt),

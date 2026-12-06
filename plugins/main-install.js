@@ -44,6 +44,10 @@ const { normDir: rootNormDir } = require("./plugin-root.js");
 /* 产出物缓存内核（本轮需求）：插件安装目录里 output / ComfyUI/output 等长期积累的清理出口。
    统计与删除的纪律全在那边（单点白名单 + 逐条路径校验 + 占用文件只记不中断），本模块只转手。 */
 const cacheClean = require("./plugin-cache-clean.js");
+let comfyTheme = null;
+try {
+  comfyTheme = require("../comfy/comfy-theme.js");
+} catch {}
 
 /** 窗单例：同一时刻只开一只安装窗（切插件 = 原地换内容，不叠窗）。 */
 let installWin = null;
@@ -904,6 +908,8 @@ function ensureWindow() {
   } catch {}
   const width = Math.max(760, Math.min(1080, Math.round(wa.width * 0.62)));
   const height = Math.max(560, Math.min(860, Math.round(wa.height * 0.82)));
+  const curTheme = comfyTheme && typeof comfyTheme.currentTheme === "function" ? comfyTheme.currentTheme() : "industrial";
+  const bgHex = comfyTheme && typeof comfyTheme.windowBgForTheme === "function" ? comfyTheme.windowBgForTheme(curTheme) : "#14161c";
   installWin = new BrowserWindow({
     width,
     height,
@@ -913,15 +919,19 @@ function ensureWindow() {
     minHeight: 520,
     frame: true,
     show: true,
-    backgroundColor: "#14161c",
+    backgroundColor: bgHex,
     title: "插件安装",
     webPreferences: {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: false,
       preload: path.join(__dirname, "install-preload.js"),
+      additionalArguments: ["--mtnode-theme=" + curTheme],
     },
   });
+  if (comfyTheme && typeof comfyTheme.registerThemeWindow === "function") {
+    comfyTheme.registerThemeWindow(installWin);
+  }
   installWin.loadFile(installEntry());
   installWin.on("closed", () => {
     installWin = null;

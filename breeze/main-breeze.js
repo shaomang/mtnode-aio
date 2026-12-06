@@ -37,6 +37,7 @@ const { registerPluginSelfcheck } = require("../plugins/plugin-selfcheck.js");
 /* 控制台窗共享样式表（plugin-kit.css）的运行时同步：ui/ 复制到数据目录后，
    页面里的 ../../plugins/plugin-kit.css 落点也跟着变，必须把它一起补上（见该文件头） */
 const { ensureKitForUiDir } = require("../plugins/plugin-kit-sync.js");
+const comfyTheme = require("../comfy/comfy-theme.js");
 const { quietPython, pythonHealth, silentEnv } = require("../backend-python.js");
 /* 国内镜像源单一真源（pip / torch / 权重 / npm / git 代理）：见根目录 cn-mirrors.js */
 const mirrors = require("../cn-mirrors.js");
@@ -1723,6 +1724,7 @@ function openLogPanel() {
     show: false,
     skipTaskbar: true,
     autoHideMenuBar: true,
+    backgroundColor: comfyTheme.windowBgForTheme(comfyTheme.currentTheme()),
     title: "Breeze TTS 2 Console",
     webPreferences: {
       contextIsolation: true,
@@ -1731,6 +1733,7 @@ function openLogPanel() {
       preload: join(__dirname, "preload-breeze.js"),
     },
   });
+  comfyTheme.registerThemeWindow(consoleLogWin);
   consoleLogWin.setMenuBarVisibility(false);
   consoleLogWin.loadFile(entry);
   consoleLogWin.on("closed", () => {
@@ -1820,6 +1823,7 @@ function openConsoleWindow() {
     y: wa.y + 40,
     frame: true,
     show: true,
+    backgroundColor: comfyTheme.windowBgForTheme(comfyTheme.currentTheme()),
     title: PLUGIN_NAME,
     webPreferences: {
       contextIsolation: true,
@@ -1828,6 +1832,7 @@ function openConsoleWindow() {
       preload: join(__dirname, "preload-breeze.js"),
     },
   });
+  comfyTheme.registerThemeWindow(consoleWin);
   consoleWin.loadFile(entry);
   consoleWin.on("closed", () => {
     closeLogPanel();
@@ -2101,8 +2106,12 @@ async function synthesizeBreezeFile(params) {
       ref_text: refText,
       ref_audio_path: refAudio,
       instruction,
-      /* 选了角色预设 = 参考音频 + 指令同给，口径是「音色导演」；没选预设才按节点的 auto 推导 */
-      mode: String(params.mode || (presetRef ? "direction" : "auto")),
+      /* 选了角色预设：有 instruction 走「音色导演」，留空 instruction 则走纯「音色克隆」 */
+      mode: (() => {
+        let m = String(params.mode || (presetRef ? (instruction ? "direction" : "clone") : "auto"));
+        if (m === "direction" && !instruction && refAudio) m = "clone";
+        return m;
+      })(),
       cfg_scale: params.cfgScale != null ? Number(params.cfgScale) : undefined,
       seed: params.seed != null ? Number(params.seed) : undefined,
       speed: params.speed != null ? Number(params.speed) : 1,
@@ -2457,6 +2466,54 @@ function presetsCandidatesDir() {
 function candidateAudioPath(c) {
   const f = String((c && c.audioFile) || "");
   return f ? join(presetsCandidatesDir(), f) : "";
+}
+function readWavDurationSec(filePath) {
+  try {
+    if (!filePath || !fs.existsSync(filePath)) return 0;
+    const buf = fs.readFileSync(filePath);
+    if (buf.length < 44 || buf.slice(0, 4).toString("ascii") !== "RIFF" || buf.slice(8, 12).toString("ascii") !== "WAVE") {
+      return 0;
+    }
+    let off = 12;
+    let byteRate = 0;
+    let dataSize = 0;
+    while (off + 8 <= buf.length) {
+      const id = buf.slice(off, off + 4).toString("ascii");
+      const sz = buf.readUInt32LE(off + 4);
+      const bodyStart = off + 8;
+      if (id === "fmt " && bodyStart + 12 <= buf.length) {
+        byteRate = buf.readUInt32LE(bodyStart + 8);
+      } else if (id === "data") {
+        dataSize = Math.min(sz, Math.max(0, buf.length - bodyStart));
+        break;
+      }
+      off = bodyStart + sz + (sz % 2);
+    }
+    if (byteRate > 0 && dataSize > 0) {
+      return Math.round((dataSize / byteRate) * 10) / 10;
+    }
+  } catch {}
+  return 0;
+}
+function resolveVoiceAudioLocal(voiceId) {
+  const vid = String(voiceId || "").trim();
+  if (!vid) return null;
+  try {
+    const installDir = String(loadConfig().installDir || "").trim();
+    if (!installDir) return null;
+    const dir = join(installDir, "voices", vid);
+    if (!fs.existsSync(dir)) return null;
+    const entries = fs.readdirSync(dir);
+    const audioName = entries.find((f) => PRESET_AUDIO_EXTS.includes(path.extname(f).toLowerCase()));
+    if (!audioName) return null;
+    let refText = "";
+    try {
+      refText = fs.readFileSync(join(dir, "ref.txt"), "utf8").trim();
+    } catch {}
+    return { audioPath: join(dir, audioName), refText };
+  } catch {
+    return null;
+  }
 }
 function presetCandidatePublic(c) {
   const p = candidateAudioPath(c);
@@ -3360,6 +3417,66 @@ async function presetCandidateGenerate(payload) {
   writePresetsIndex(idx);
   return { ok: true, candidate: presetCandidatePublic(cand), preset: presetPublic(preset) };
 }
+/** 将外部 / 云端算力合成的候选音频导入预设候选池（格式与本地 presetCandidateGenerate 完全一致）。 */
+function presetCandidateImport(payload) {
+  const src = payload && typeof payload === "object" ? payload : {};
+  const idx = readPresetsIndex();
+  const preset = presetById(idx, src.presetId);
+  if (!preset) return { ok: false, error: "preset_missing" };
+  const text = String(src.line || "").trim();
+  if (!text) return { ok: false, error: "text_required" };
+  const audioSrc = String(src.audioPath || "").trim();
+  if (!audioSrc || !fs.existsSync(audioSrc)) return { ok: false, error: "candidate_audio_missing" };
+  let st = null;
+  try {
+    st = fs.statSync(audioSrc);
+  } catch {}
+  if (!st || !st.size) return { ok: false, error: "candidate_audio_empty" };
+  const instruction = String(
+    src.instruction || (preset.groups.find((g) => g.id === preset.baseGroupId) || {}).instruction || preset.design.instruction || "",
+  ).trim();
+  const cfg = Math.max(3, Math.min(5, Number(src.cfg) || presetRandomCfg()));
+  const seed = Number.isFinite(Number(src.seed)) && Number(src.seed) > 0 ? Math.round(Number(src.seed)) : presetRandomSeed();
+  const ext = PRESET_AUDIO_EXTS.includes(path.extname(audioSrc).toLowerCase()) ? path.extname(audioSrc).toLowerCase() : ".wav";
+  const cid = presetUid("c");
+  const dir = mk(join(presetsCandidatesDir(), preset.id));
+  const file = cid + ext;
+  const dest = join(dir, file);
+  try {
+    fs.copyFileSync(audioSrc, dest);
+  } catch (e) {
+    return { ok: false, error: "preset_write_failed", message: String((e && e.message) || e) };
+  }
+  const dur = Number(src.durationSec) > 0 ? Number(src.durationSec) : readWavDurationSec(dest);
+  const cand = {
+    id: cid,
+    line: text,
+    instruction,
+    seed,
+    cfg,
+    audioFile: preset.id + "/" + file,
+    audioName: (presetNameText(preset.name) || "candidate") + "-" + cid + ext,
+    durationSec: dur,
+    createdAt: Date.now(),
+  };
+  preset.candidates = (preset.candidates || []).filter((c) => c.id !== cid);
+  const replaceId = String(src.replaceCandidateId || "").trim();
+  if (replaceId && replaceId !== cid) {
+    const old = preset.candidates.find((c) => c.id === replaceId);
+    if (old) {
+      const op = candidateAudioPath(old);
+      if (op) {
+        try {
+          fs.unlinkSync(op);
+        } catch {}
+      }
+      preset.candidates = preset.candidates.filter((c) => c.id !== replaceId);
+    }
+  }
+  preset.candidates.push(cand);
+  writePresetsIndex(idx);
+  return { ok: true, candidate: presetCandidatePublic(cand), preset: presetPublic(preset) };
+}
 /** 删一条候选（连音频文件）。 */
 function presetCandidateDelete(payload) {
   const src = payload && typeof payload === "object" ? payload : {};
@@ -3581,6 +3698,7 @@ function registerBreezeIpc(opts) {
   ipcMain.handle("breeze:presetOptimize", async (e, p) => presetOptimizeInstruction(p || {}));
   ipcMain.handle("breeze:presetLines", async (e, p) => presetWriteLines(p || {}));
   ipcMain.handle("breeze:presetCandidate", async (e, p) => presetCandidateGenerate(p || {}));
+  ipcMain.handle("breeze:presetCandidateImport", async (e, p) => presetCandidateImport(p || {}));
   ipcMain.handle("breeze:presetCandidateDelete", async (e, p) => presetCandidateDelete(p || {}));
   ipcMain.handle("breeze:presetCandidatePick", async (e, p) => presetCandidatePick(p || {}));
   ipcMain.handle("breeze:presetResolve", async (e, p) => {
@@ -3671,6 +3789,9 @@ module.exports = {
   /* MCP 自用回环（mtnode_generate kind:speech）复用画布节点那条出口，不另造一套合成实现：
      同一个后端地址、同一份预设解析、同一套托管目录规则（见根目录 mcp-media-agent.js）。 */
   generateBreezeFile,
+  presetResolveForRun,
+  presetCandidateImport,
+  resolveVoiceAudioLocal,
   statusForUi,
   cancelBreezeRuns,
   shutdownBreezeUiOnly,

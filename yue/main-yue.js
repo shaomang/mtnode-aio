@@ -67,6 +67,7 @@ const { ensureKitForUiDir } = require("../plugins/plugin-kit-sync.js");
 const { quietPython, pythonHealth, silentEnv, syncShims } = require("../backend-python.js");
 /* 国内镜像源单一真源（pip / torch / 权重 / npm / git 代理）：见根目录 cn-mirrors.js */
 const mirrors = require("../cn-mirrors.js");
+const comfyTheme = require("../comfy/comfy-theme.js");
 
 /* 插件 id = 卡片 id（catalog.default.json 的 "yue2-local" / renderer/app-plugins.js 的
    BACKEND_INSTALL_IDS.yue2 / 安装窗 registerInstallTarget 的 id）——**三者必须逐字相同**。
@@ -3428,6 +3429,7 @@ function openConsoleWindow() {
     y: wa.y + 40,
     frame: true,
     show: true,
+    backgroundColor: comfyTheme.windowBgForTheme(comfyTheme.currentTheme()),
     title: "YuE 音乐生成 · 插件测试中",
     webPreferences: {
       contextIsolation: true,
@@ -3436,6 +3438,7 @@ function openConsoleWindow() {
       preload: join(__dirname, "preload-yue.js"),
     },
   });
+  comfyTheme.registerThemeWindow(consoleWin);
   consoleWin.loadFile(entry);
   consoleWin.on("closed", () => {
     consoleWin = null;

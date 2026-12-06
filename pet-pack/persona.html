@@ -4,13 +4,70 @@
 <meta charset="UTF-8">
 <title>角色设定</title>
 <style>
-:root {
-  --bg: #0d1016;
-  --panel: #161b25;
-  --bd: #2a3544;
-  --tx: #e8eef7;
-  --tx2: #9aa8bc;
-  --orange: #ff8f2e;
+:root,
+html[data-theme="industrial"] {
+  color-scheme: dark;
+  --bg: #101010;
+  --panel: #1b1b1b;
+  --bd: #3b3b3b;
+  --tx: #f4f4f4;
+  --tx2: #a8a8a8;
+  --orange: #38d6ff;
+  --r-ctl: 2px;
+  --pri-bg: linear-gradient(180deg, #7ce8ff, #38d6ff);
+  --pri-ink: #07141c;
+}
+html[data-theme="dsh"] {
+  color-scheme: dark;
+  --orange: #5686fe;
+  --pri-bg: linear-gradient(180deg, #446fe3, #335bc8);
+  --pri-ink: #ffffff;
+}
+html[data-theme="endfield"] {
+  color-scheme: dark;
+  --orange: #fffa00;
+  --pri-bg: linear-gradient(180deg, #fffa00, #d8d400);
+  --pri-ink: #121212;
+}
+html[data-theme="light"] {
+  color-scheme: light;
+  --bg: #f4f7fb;
+  --panel: #f7f9fb;
+  --bd: #c6ccd6;
+  --tx: #101828;
+  --tx2: #475467;
+  --orange: #10457f;
+  --r-ctl: 7px;
+  --pri-bg: linear-gradient(180deg, #1b5da8, #10457f);
+  --pri-ink: #ffffff;
+}
+html[data-theme="skeuo-dark"] {
+  color-scheme: dark;
+  --bg: #14171d;
+  --panel: #20252e;
+  --bd: #323946;
+  --tx: #eef2f8;
+  --tx2: #98a4b8;
+  --orange: #ff8b3d;
+  --r-ctl: 8px;
+  --pri-bg: linear-gradient(180deg, #ff9f5a 0%, #ea7424 100%);
+  --pri-ink: #16100a;
+  --sk-key: 0 1px 2px rgba(0, 0, 0, 0.44), inset 0 1px 0 rgba(255, 255, 255, 0.13);
+  --sk-inset: inset 0 2px 5px rgba(0, 0, 0, 0.56), inset 0 -1px 0 rgba(255, 255, 255, 0.06);
+}
+html[data-theme="skeuo-light"] {
+  color-scheme: light;
+  --bg: #e5eaf1;
+  --panel: #e8ecf2;
+  --bd: #bcc5d3;
+  --tx: #141c2b;
+  --tx2: #455166;
+  --orange: #9e410c;
+  --r-ctl: 8px;
+  --pri-bg: linear-gradient(180deg, #b85015 0%, #8f3909 100%);
+  --pri-ink: #ffffff;
+  --sk-key: 0 1px 2px rgba(20, 32, 54, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.88);
+  --sk-inset: inset 0 2px 4px rgba(20, 32, 54, 0.16), inset 0 -1px 0 rgba(255, 255, 255, 0.78);
 }
 * { box-sizing: border-box; }
 body {
@@ -24,17 +81,17 @@ input, textarea {
   border: 1px solid var(--bd);
   background: var(--bg);
   color: var(--tx);
-  border-radius: 6px;
+  border-radius: var(--r-ctl, 6px);
   padding: 8px;
 }
 textarea { height: 140px; resize: vertical; line-height: 1.45; }
 .row { display: flex; gap: 8px; justify-content: flex-end; margin-top: 14px; }
 button {
-  border: 0; border-radius: 6px; padding: 8px 14px; cursor: pointer;
+  border: 0; border-radius: var(--r-ctl, 6px); padding: 8px 14px; cursor: pointer;
 }
-.ok { background: var(--orange); color: #111; font-weight: 600; }
+.ok { background: var(--pri-bg, var(--orange)); color: var(--pri-ink, #111); font-weight: 600; }
 .cancel { background: var(--bd); color: var(--tx); }
-.hint { font-size: 11px; color: #7a8799; margin-top: 8px; }
+.hint { font-size: 11px; color: var(--tx2); margin-top: 8px; }
 .mode {
   display: flex; gap: 8px; margin-top: 8px;
   -webkit-user-select: none;
@@ -49,18 +106,25 @@ button {
 }
 .mode button.on {
   border-color: var(--orange);
-  color: #fff;
-  background: rgba(255,143,46,0.2);
+  color: var(--tx);
+  background: color-mix(in srgb, var(--orange) 18%, var(--panel));
 }
 #customWrap[hidden] { display: none !important; }
 .locked {
   margin-top: 8px;
   padding: 10px 12px;
   border: 1px dashed var(--bd);
-  border-radius: 6px;
+  border-radius: var(--r-ctl, 6px);
   color: var(--tx2);
   font-size: 12px;
-  background: rgba(0,0,0,0.2);
+  background: color-mix(in srgb, var(--bg) 75%, transparent);
+}
+:is(html[data-theme="skeuo-dark"], html[data-theme="skeuo-light"], html[data-theme-skin="skeuo"]) input,
+:is(html[data-theme="skeuo-dark"], html[data-theme="skeuo-light"], html[data-theme-skin="skeuo"]) textarea {
+  box-shadow: var(--sk-inset);
+}
+:is(html[data-theme="skeuo-dark"], html[data-theme="skeuo-light"], html[data-theme-skin="skeuo"]) button {
+  box-shadow: var(--sk-key);
 }
 </style>
 </head>

@@ -82,8 +82,8 @@
         "en": "Local LLM"
       },
       "subtitle": {
-        "zh": "本地大模型工作台（基于 llama.cpp）：模型探索与量化选择、硬件显存适配评估、ModelScope / HF 镜像断点续传高速下载、本地部署调优、自动接入 MTNode 会话与 OpenAI 兼容 API。服务不随 MTNode 退出，托盘可手动关闭。",
-        "en": "Local LLM workstation (powered by llama.cpp): model discovery & quantization picker, hardware VRAM fit estimation, China-first ModelScope / HF mirror resumable downloads, per-model load tuning, auto-sync to MTNode chat & OpenAI-compatible API. Service survives MTNode exit; close via tray."
+        "zh": "本地大模型工作台（支持 llama.cpp / Strata 双引擎切换）：模型探索与量化选择、硬件显存/内存适配评估、ModelScope / HF 镜像断点续传高速下载、本地部署调优、自动接入 MTNode 会话与 OpenAI 兼容 API。服务不随 MTNode 退出，托盘可手动关闭。",
+        "en": "Local LLM workstation (llama.cpp / Strata dual-backend): model discovery & quantization picker, hardware VRAM/RAM fit estimation, China-first ModelScope / HF mirror resumable downloads, per-model load tuning, auto-sync to MTNode chat & OpenAI-compatible API. Service survives MTNode exit; close via tray."
       }
     },
     {

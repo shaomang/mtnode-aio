@@ -20,7 +20,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel
 
-from app import catalog, downloader, explore, models
+from app import catalog, downloader, explore, models, strata_backend, strata_catalog
 from app.console_banner import show_service_banner
 from app.console_log import log_line
 from app.gpu import query_gpu, query_system_hardware
@@ -98,6 +98,20 @@ async def _idle_unload_loop() -> None:
                 if now - last_used >= mins * 60:
                     _log(f"idle auto-unload {mid} after {mins}m")
                     await asyncio.to_thread(models.stop_model, mid, False)
+            for inst in list(strata_backend.load_deployed().get("instances", [])):
+                if inst.get("status") != "running":
+                    continue
+                mid = str(inst.get("modelId") or "").strip()
+                if not mid:
+                    continue
+                cfg = strata_backend.get_model_config(mid)
+                mins = int(cfg.get("idleUnloadMinutes") or 0)
+                if mins <= 0:
+                    continue
+                last_used = float(inst.get("lastUsedAt") or inst.get("startedAt") or now)
+                if now - last_used >= mins * 60:
+                    _log(f"idle auto-unload strata {mid} after {mins}m")
+                    await asyncio.to_thread(strata_backend.stop_model, mid, False)
         except asyncio.CancelledError:
             raise
         except Exception as e:
@@ -111,6 +125,10 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         models.scan_existing_models()
     except Exception as e:
         _log("scan existing failed: " + str(e))
+    try:
+        strata_backend.scan_existing_models()
+    except Exception as e:
+        _log("scan strata existing failed: " + str(e))
     task: asyncio.Task | None = None
     if _autosync_enabled():
         task = asyncio.create_task(_autosync_loop(), name="catalog-autosync")
@@ -163,7 +181,13 @@ def require_key(authorization: str | None, x_api_key: str | None = None) -> None
 
 def _instance_for_model(model_name: str) -> dict[str, Any] | None:
     models.refresh_deployed_status()
-    for inst in models.load_deployed().get("instances", []):
+    strata_backend.refresh_deployed_status()
+    all_insts = [
+        dict(i, backend="llama.cpp") for i in models.load_deployed().get("instances", [])
+    ] + [
+        dict(i, backend="strata") for i in strata_backend.load_deployed().get("instances", [])
+    ]
+    for inst in all_insts:
         if inst.get("servedName") == model_name or inst.get("modelId") == model_name:
             return inst
         mid = str(inst.get("modelId") or "")
@@ -192,17 +216,26 @@ class DownloadStartBody(BaseModel):
     preferredSource: str = "auto"
     kind: str = "llm"
     pipelineTag: str = ""
+    backend: str = "llama.cpp"
+    strataFamily: str = ""
+    strataModel: str = ""
 
 
 class DeployBody(BaseModel):
     modelId: str
+    backend: str = ""
     config: dict[str, Any] | None = None
+
+
+class BackendSelectBody(BaseModel):
+    backend: str
 
 
 class ImportLocalBody(BaseModel):
     filePath: str
     modelId: str = ""
     copyFile: bool = False
+    backend: str = "llama.cpp"
 
 
 class TestModelBody(BaseModel):
@@ -212,14 +245,26 @@ class TestModelBody(BaseModel):
 
 @app.get("/api/health")
 async def health():
-    return {"ok": True, "ts": time.time(), "engine": "llama.cpp"}
+    return {"ok": True, "ts": time.time(), "engine": strata_backend.get_active_backend()}
 
 
-@app.get("/api/status")
-async def status():
+def _build_status_payload() -> dict[str, Any]:
     key = get_api_key()
-    deployed = models.refresh_deployed_status()
+    active = strata_backend.get_active_backend()
+    llama_deployed = [dict(i, backend="llama.cpp") for i in models.refresh_deployed_status()]
+    strata_deployed = [dict(i, backend="strata") for i in strata_backend.refresh_deployed_status()]
+    deployed = strata_deployed + llama_deployed
     eng_devs = models.probe_engine_gpu_devices()
+    hw = strata_backend.query_strata_hardware() if active == "strata" else query_system_hardware(models.MODELS_DIR)
+    strata_sum = strata_backend.status_summary()
+    backends = {
+        "llama.cpp": {
+            "installed": True,
+            "gpuReady": bool(eng_devs),
+            "runningCount": sum(1 for i in llama_deployed if i.get("status") in ("running", "starting")),
+        },
+        "strata": strata_sum,
+    }
     return {
         "ok": True,
         "apiBase": f"http://127.0.0.1:{DEFAULT_PORT}/v1",
@@ -230,15 +275,197 @@ async def status():
         # 不一致时不静默复用，插件卡片会出告警让用户选，见 llama/main-llama.js 的 llamaRootState）
         "installRoot": str(ROOT),
         "deployed": deployed,
-        "deployedModels": models.deployed_model_names(),
+        "deployedModels": models.deployed_model_names() + strata_backend.deployed_model_names(),
         "downloads": models.list_downloads(),
-        "gpu": query_gpu(),
+        "gpu": hw.get("gpu") or query_gpu(),
         "engineDevices": eng_devs,
         "gpuReady": bool(eng_devs),
-        "hardware": query_system_hardware(models.MODELS_DIR),
+        "hardware": hw,
         "allocatedVramGb": models._allocated_vram_gb(),
-        "engine": "llama.cpp",
+        "engine": active,
+        "activeBackend": active,
+        "backends": backends,
     }
+
+
+def _build_backend_info_payload() -> dict[str, Any]:
+    active = strata_backend.get_active_backend()
+    eng_devs = models.probe_engine_gpu_devices()
+    llama_deployed = models.refresh_deployed_status()
+    return {
+        "ok": True,
+        "activeBackend": active,
+        "backends": {
+            "llama.cpp": {
+                "installed": True,
+                "gpuReady": bool(eng_devs),
+                "runningCount": sum(1 for i in llama_deployed if i.get("status") in ("running", "starting")),
+            },
+            "strata": strata_backend.status_summary(),
+        },
+    }
+
+
+@app.get("/api/status")
+async def status():
+    return await asyncio.to_thread(_build_status_payload)
+
+
+@app.get("/api/backend")
+async def get_backend_info():
+    return await asyncio.to_thread(_build_backend_info_payload)
+
+
+@app.post("/api/backend/select")
+async def select_backend_api(body: BackendSelectBody, authorization: str | None = Header(None)):
+    require_key(authorization)
+    res = await asyncio.to_thread(strata_backend.select_backend, body.backend)
+    if not res.get("ok"):
+        raise HTTPException(status_code=400, detail=str(res.get("error") or "select_backend_failed"))
+    return res
+
+
+@app.get("/api/strata/status")
+async def strata_status_api():
+    summary = await asyncio.to_thread(strata_backend.status_summary)
+    return {"ok": True, **summary}
+
+
+@app.post("/api/strata/install")
+async def strata_install_api(authorization: str | None = Header(None)):
+    require_key(authorization)
+    return strata_backend.start_install(DEFAULT_PORT)
+
+
+@app.post("/api/strata/install/cancel")
+async def strata_install_cancel_api(authorization: str | None = Header(None)):
+    require_key(authorization)
+    return strata_backend.cancel_install()
+
+
+_STRATA_FEED_CACHE: dict[str, tuple[float, int, dict[str, str], bytes]] = {}
+_STRATA_FEED_CACHE_TTL = 300.0
+_STRATA_FEED_CACHE_MAX_BYTES = 2 * 1024 * 1024
+_CACHEABLE_FEED_SUFFIXES = (
+    "/strata-feed.json",
+    "/strata-feed.json.sig",
+    "/strata-feed-linux-aarch64.json",
+    "/strata-feed-linux-aarch64.json.sig",
+    "/install-manifest.txt",
+)
+_NON_HTML_EXTS = (".json", ".sig", ".txt", ".zip", ".tar.gz", ".tar.xz")
+
+
+async def _proxy_github_release_stream(target_url: str, request: Request) -> Response:
+    if not strata_backend.is_allowed_strata_github_url(target_url):
+        raise HTTPException(status_code=403, detail="forbidden_proxy_target")
+
+    req_headers = {"User-Agent": "MTNode-Strata-Proxy/1.0"}
+    rng = request.headers.get("range")
+    if rng:
+        req_headers["Range"] = rng
+
+    low_url = target_url.lower()
+    is_cacheable = (not rng) and low_url.endswith(_CACHEABLE_FEED_SUFFIXES)
+    if is_cacheable:
+        cached = _STRATA_FEED_CACHE.get(target_url)
+        if cached and cached[0] > time.time():
+            return Response(content=cached[3], status_code=cached[1], headers=cached[2])
+
+    last_err = "proxy_failed"
+    for host, cand_url in strata_backend.gh_proxy_candidates(target_url):
+        client = httpx.AsyncClient(timeout=httpx.Timeout(45.0, connect=5.0), follow_redirects=True)
+        try:
+            req = client.build_request("GET", cand_url, headers=req_headers)
+            resp = await client.send(req, stream=True)
+            if resp.status_code >= 400 and resp.status_code != 416:
+                strata_backend.gh_mark_failure(host)
+                last_err = f"{host}: HTTP {resp.status_code}"
+                await resp.aclose()
+                await client.aclose()
+                continue
+
+            ctype = (resp.headers.get("content-type") or "").lower()
+            if low_url.endswith(_NON_HTML_EXTS) and "text/html" in ctype:
+                strata_backend.gh_mark_failure(host)
+                last_err = f"{host}: html_error_page"
+                await resp.aclose()
+                await client.aclose()
+                continue
+
+            fwd_headers = {}
+            for hk in ("content-type", "content-length", "content-range", "accept-ranges", "etag", "last-modified"):
+                if hk in resp.headers:
+                    fwd_headers[hk] = resp.headers[hk]
+
+            if is_cacheable:
+                body = await resp.aread()
+                await resp.aclose()
+                await client.aclose()
+                if not body or len(body) > _STRATA_FEED_CACHE_MAX_BYTES:
+                    strata_backend.gh_mark_failure(host)
+                    last_err = f"{host}: invalid_feed_size"
+                    continue
+                if body.lstrip()[:15].lower().startswith((b"<!doctype html", b"<html")):
+                    strata_backend.gh_mark_failure(host)
+                    last_err = f"{host}: html_body"
+                    continue
+                if low_url.endswith(".json"):
+                    try:
+                        json.loads(body)
+                    except Exception:
+                        strata_backend.gh_mark_failure(host)
+                        last_err = f"{host}: invalid_json"
+                        continue
+                strata_backend.gh_mark_success(host)
+                _STRATA_FEED_CACHE[target_url] = (
+                    time.time() + _STRATA_FEED_CACHE_TTL,
+                    resp.status_code,
+                    fwd_headers,
+                    body,
+                )
+                return Response(content=body, status_code=resp.status_code, headers=fwd_headers)
+
+            strata_backend.gh_mark_success(host)
+
+            async def _iter():
+                try:
+                    async for chunk in resp.aiter_bytes(chunk_size=262144):
+                        yield chunk
+                finally:
+                    await resp.aclose()
+                    await client.aclose()
+
+            return StreamingResponse(
+                _iter(),
+                status_code=resp.status_code,
+                headers=fwd_headers,
+                media_type=resp.headers.get("content-type", "application/octet-stream"),
+            )
+        except Exception as e:
+            strata_backend.gh_mark_failure(host)
+            last_err = f"{host}: {str(e)[:120]}"
+            try:
+                await client.aclose()
+            except Exception:
+                pass
+            continue
+
+    raise HTTPException(status_code=502, detail=f"strata_proxy_unreachable: {last_err}")
+
+
+@app.get("/api/strata/feed/{filename:path}")
+async def strata_feed_proxy(filename: str, request: Request):
+    clean = str(filename or "").lstrip("/")
+    if not clean or ".." in clean.split("/") or "\\" in clean:
+        raise HTTPException(status_code=400, detail="invalid_feed_path")
+    target_url = f"{strata_backend.STRATA_RELEASE_BASE}/{clean}"
+    return await _proxy_github_release_stream(target_url, request)
+
+
+@app.get("/api/strata/ghproxy")
+async def strata_gh_proxy(url: str, request: Request):
+    return await _proxy_github_release_stream(url, request)
 
 
 @app.get("/api/gpu")
@@ -264,7 +491,18 @@ async def api_explore(
     sizeBand: str = "",
     fitOnly: bool = False,
     limit: int = 36,
+    backend: str = "",
 ):
+    use_backend = (backend or strata_backend.get_active_backend()).strip().lower()
+    if use_backend == "strata":
+        return await strata_catalog.explore_strata_models(
+            q=q,
+            source=source,
+            tab=tab,
+            size_band=sizeBand,
+            fit_only=fitOnly,
+            limit=limit,
+        )
     return await explore.explore_models(
         q=q,
         source=source,
@@ -281,9 +519,18 @@ async def api_explore_options(
     msRepo: str = "",
     hfRepo: str = "",
     source: str = "auto",
+    backend: str = "",
 ):
     if not modelId.strip():
         raise HTTPException(status_code=400, detail="modelId_required")
+    use_backend = (backend or strata_backend.get_active_backend()).strip().lower()
+    if use_backend == "strata" or modelId.strip().lower().startswith("strata/"):
+        return await strata_catalog.get_strata_model_options(
+            model_id=modelId.strip(),
+            ms_repo=msRepo.strip(),
+            hf_repo=hfRepo.strip(),
+            source=source.strip() or "auto",
+        )
     return await explore.get_model_options(
         model_id=modelId.strip(),
         ms_repo=msRepo.strip(),
@@ -413,9 +660,22 @@ async def catalog_detail(modelId: str = ""):
     return {"ok": True, "detail": detail}
 
 
+def _list_local_models_sync(backend: str = "all") -> list[dict[str, Any]]:
+    b = str(backend or "all").strip().lower()
+    items: list[dict[str, Any]] = []
+    if b in ("all", "llama.cpp", "llama"):
+        for m in models.list_local_models():
+            items.append({**m, "backend": "llama.cpp"})
+    if b in ("all", "strata"):
+        for m in strata_backend.list_local_models():
+            items.append({**m, "backend": "strata"})
+    return items
+
+
 @app.get("/api/models")
-async def local_models():
-    return {"ok": True, "items": models.list_local_models()}
+async def local_models(backend: str = "all"):
+    items = await asyncio.to_thread(_list_local_models_sync, backend)
+    return {"ok": True, "items": items}
 
 
 @app.get("/api/downloads")
@@ -437,6 +697,9 @@ async def downloads_start(body: DownloadStartBody, authorization: str | None = H
         preferred_source=body.preferredSource,
         kind=body.kind,
         pipeline_tag=body.pipelineTag,
+        backend=body.backend,
+        strata_family=body.strataFamily,
+        strata_model=body.strataModel,
         wait=False,
     )
     if not res.get("ok"):
@@ -508,11 +771,25 @@ async def download(body: DownloadBody, authorization: str | None = Header(None))
         raise HTTPException(status_code=500, detail=str(e)) from e
 
 
+def _deploy_with_mutex(model_id: str, backend_hint: str, api_key: str, cfg_override: dict[str, Any] | None) -> dict[str, Any]:
+    use_strata = (
+        str(backend_hint or "").strip().lower() == "strata"
+        or strata_backend.has_model(model_id)
+    )
+    with strata_backend.BACKEND_LOCK:
+        if use_strata:
+            return strata_backend.deploy_model(model_id, DEFAULT_PORT, cfg_override)
+        # Mutual exclusion: stop any running Strata instance before deploying llama.cpp
+        strata_backend.stop_all()
+        strata_backend.set_active_backend("llama.cpp")
+        return models.deploy_model(model_id, api_key, cfg_override)
+
+
 @app.post("/api/models/deploy")
 async def deploy(body: DeployBody, authorization: str | None = Header(None)):
     require_key(authorization)
     # deploy_model 会同步扫架构 / 起子进程 / 落盘（秒级），同样别占着事件循环。
-    result = await asyncio.to_thread(models.deploy_model, body.modelId, get_api_key(), body.config)
+    result = await asyncio.to_thread(_deploy_with_mutex, body.modelId, body.backend, get_api_key(), body.config)
     if not result.get("ok"):
         raise HTTPException(status_code=400, detail=result.get("error", "deploy_failed"))
     return result
@@ -521,6 +798,8 @@ async def deploy(body: DeployBody, authorization: str | None = Header(None)):
 @app.get("/api/models/{model_id:path}/config")
 async def get_model_cfg(model_id: str, authorization: str | None = Header(None)):
     require_key(authorization)
+    if strata_backend.has_model(model_id):
+        return {"ok": True, "modelId": model_id, "config": strata_backend.get_model_config(model_id)}
     return {"ok": True, "modelId": model_id, "config": models.get_model_config(model_id)}
 
 
@@ -528,7 +807,11 @@ async def get_model_cfg(model_id: str, authorization: str | None = Header(None))
 async def put_model_cfg(model_id: str, request: Request, authorization: str | None = Header(None)):
     require_key(authorization)
     body = await request.json()
-    saved = models.save_model_config(model_id, body if isinstance(body, dict) else {})
+    patch = body if isinstance(body, dict) else {}
+    if strata_backend.has_model(model_id):
+        saved = strata_backend.save_model_config(model_id, patch)
+    else:
+        saved = models.save_model_config(model_id, patch)
     return {"ok": True, "modelId": model_id, "config": saved}
 
 
@@ -536,10 +819,17 @@ async def put_model_cfg(model_id: str, request: Request, authorization: str | No
 async def import_local_model(body: ImportLocalBody, authorization: str | None = Header(None)):
     require_key(authorization)
     p = Path(body.filePath)
-    if not p.is_file() or p.suffix.lower() != ".gguf":
-        raise HTTPException(status_code=400, detail="invalid_gguf_file")
-    mid = body.modelId.strip() or f"local/{p.stem}"
-    info = await asyncio.to_thread(models.import_local_gguf, mid, p, body.copyFile)
+    is_strata = str(body.backend or "").strip().lower() == "strata"
+    if is_strata:
+        if not p.exists() or (p.is_file() and p.suffix.lower() not in (".gguf", ".strata")):
+            raise HTTPException(status_code=400, detail="invalid_strata_or_gguf_file")
+        mid = body.modelId.strip() or f"strata-local/{p.stem}"
+        info = await asyncio.to_thread(strata_backend.import_local_model, p, mid, body.copyFile)
+    else:
+        if not p.is_file() or p.suffix.lower() != ".gguf":
+            raise HTTPException(status_code=400, detail="invalid_gguf_file")
+        mid = body.modelId.strip() or f"local/{p.stem}"
+        info = await asyncio.to_thread(models.import_local_gguf, mid, p, body.copyFile)
     if info.get("ok") is False:
         raise HTTPException(status_code=400, detail=str(info.get("error") or "import_failed"))
     downloader._mark_provider_dirty(mid)
@@ -554,9 +844,10 @@ async def test_running_model(body: TestModelBody, authorization: str | None = He
         raise HTTPException(status_code=400, detail="model_not_running")
     port = int(inst.get("port") or 0)
     served = str(inst.get("servedName") or body.modelId)
+    req_model = str(inst.get("upstreamModel") or served)
     t0 = time.time()
     payload = {
-        "model": served,
+        "model": req_model,
         "messages": [{"role": "user", "content": body.prompt}],
         "max_tokens": 64,
         "temperature": 0.2,
@@ -566,7 +857,10 @@ async def test_running_model(body: TestModelBody, authorization: str | None = He
         r.raise_for_status()
         data = r.json()
     elapsed = max(0.01, time.time() - t0)
-    models.touch_instance_used(inst["modelId"])
+    if inst.get("backend") == "strata":
+        strata_backend.touch_instance_used(inst["modelId"])
+    else:
+        models.touch_instance_used(inst["modelId"])
     usage = data.get("usage") or {}
     comp_tokens = int(usage.get("completion_tokens") or 0)
     tps = round(comp_tokens / elapsed, 1) if comp_tokens > 0 else None
@@ -593,24 +887,39 @@ async def restore_wanted(authorization: str | None = Header(None)):
     return await asyncio.to_thread(models.restore_wanted_deploys, get_api_key())
 
 
+def _stop_any_model(model_id: str) -> dict[str, Any]:
+    if strata_backend.has_model(model_id) or any(
+        i.get("modelId") == model_id for i in strata_backend.load_deployed().get("instances", [])
+    ):
+        return strata_backend.stop_model(model_id)
+    return models.stop_model(model_id)
+
+
+def _delete_any_model(model_id: str) -> dict[str, Any]:
+    if strata_backend.has_model(model_id):
+        return strata_backend.delete_model(model_id)
+    return models.delete_model(model_id)
+
+
 @app.post("/api/models/stop")
 async def stop(body: DeployBody, authorization: str | None = Header(None)):
     require_key(authorization)
     # stop_model 里有 taskkill（同步等待），挪出循环免得「停止」期间界面假死。
-    return await asyncio.to_thread(models.stop_model, body.modelId)
+    return await asyncio.to_thread(_stop_any_model, body.modelId)
 
 
 @app.delete("/api/models/{model_id:path}")
 async def delete_model(model_id: str, authorization: str | None = Header(None)):
     require_key(authorization)
     # delete_model = 停引擎 + shutil.rmtree（几十 GB 的目录，同步删要好几秒）。
-    return await asyncio.to_thread(models.delete_model, model_id)
+    return await asyncio.to_thread(_delete_any_model, model_id)
 
 
 @app.post("/api/shutdown")
 async def shutdown(authorization: str | None = Header(None)):
     require_key(authorization)
     models.stop_all(clear_want=True)
+    strata_backend.stop_all()
     _log("shutdown requested — exiting manager")
 
     def _exit_soon() -> None:
@@ -626,7 +935,7 @@ async def shutdown(authorization: str | None = Header(None)):
 @app.get("/v1/models")
 async def openai_models(authorization: str | None = Header(None)):
     require_key(authorization)
-    names = models.deployed_model_names()
+    names = models.deployed_model_names() + strata_backend.deployed_model_names()
     data = [{"id": n, "object": "model"} for n in names]
     return {"object": "list", "data": data}
 
@@ -636,22 +945,40 @@ async def proxy_v1(path: str, request: Request, authorization: str | None = Head
     require_key(authorization)
     body = await request.body()
     model_name = ""
+    payload_obj: dict[str, Any] | None = None
     if body:
         try:
-            payload = json.loads(body)
-            model_name = str(payload.get("model") or "")
+            parsed = json.loads(body)
+            if isinstance(parsed, dict):
+                payload_obj = parsed
+                model_name = str(parsed.get("model") or "")
         except Exception:
             pass
     inst = _instance_for_model(model_name) if model_name else None
     if not inst:
-        running = [i for i in models.load_deployed().get("instances", []) if i.get("status") == "running"]
+        running = [
+            dict(i, backend="llama.cpp")
+            for i in models.load_deployed().get("instances", [])
+            if i.get("status") == "running"
+        ] + [
+            dict(i, backend="strata")
+            for i in strata_backend.load_deployed().get("instances", [])
+            if i.get("status") == "running"
+        ]
         inst = running[0] if len(running) == 1 else None
     if not inst:
         raise HTTPException(status_code=503, detail="no_running_model")
     port = int(inst.get("port") or 0)
     if not port:
         raise HTTPException(status_code=503, detail="engine_not_ready")
-    models.touch_instance_used(str(inst.get("modelId") or ""))
+    if inst.get("backend") == "strata":
+        strata_backend.touch_instance_used(str(inst.get("modelId") or ""))
+        upstream_model = str(inst.get("upstreamModel") or "").strip()
+        if upstream_model and payload_obj is not None and "model" in payload_obj:
+            payload_obj["model"] = upstream_model
+            body = json.dumps(payload_obj, ensure_ascii=False).encode("utf-8")
+    else:
+        models.touch_instance_used(str(inst.get("modelId") or ""))
     url = f"http://127.0.0.1:{port}/v1/{path}"
     headers = {k: v for k, v in request.headers.items() if k.lower() not in ("host", "content-length")}
     client = httpx.AsyncClient(timeout=httpx.Timeout(600.0, connect=10.0))

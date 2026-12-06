@@ -3105,20 +3105,25 @@
     host.classList.toggle("rs-bg-paper-light", light);
   }
   /* 把视图偏好落到页面根上（皮肤类 + 字号 + 纸色变量）：进入视图 / 换画布 / 点按钮都只走这一处 */
-  /* 全局主题变过一次就重刷一次皮肤（亮暗 toggle 已移除，.rs-light 只跟 body.theme-light 走） */
+  /* 全局主题变过一次就重刷一次皮肤（亮暗 toggle 已移除，.rs-light 随全局主题明暗口径走） */
   let rsThemeObs = null;
   function rsWatchTheme() {
     if (rsThemeObs || typeof MutationObserver === "undefined" || !document.body) return;
     rsThemeObs = new MutationObserver(() => applyViewSkin());
     rsThemeObs.observe(document.body, { attributes: true, attributeFilter: ["class"] });
+    if (document.documentElement) {
+      rsThemeObs.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "data-theme-mode"] });
+    }
   }
   function applyViewSkin() {
     const host = pane();
     if (!host) return;
     rsWatchTheme();
-    /* 亮暗没有单独开关了：跟随全局主题（设置里的主题切亮色才亮），纸色另由水滴取色决定。
+    /* 亮暗没有单独开关了：跟随全局主题（light / skeuo-light 等亮色主题均切亮），纸色另由水滴取色决定。
        只在状态真的变了才写类：body 的 class 变动会反复叫到这里（见 rsWatchTheme）。 */
-    const wantLight = !!(document.body && document.body.classList.contains("theme-light"));
+    const wantLight =
+      (document.documentElement && document.documentElement.dataset.themeMode === "light") ||
+      !!(document.body && document.body.classList.contains("theme-light"));
     if (host.classList.contains("rs-light") !== wantLight) host.classList.toggle("rs-light", wantLight);
     host.style.setProperty("--rs-fs", rsFsVal(RS.fs) + "px");
     rsApplyBgSkin(host);

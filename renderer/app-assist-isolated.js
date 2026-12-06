@@ -379,6 +379,11 @@
   bridge.onEvent((ev) => {
     store.applyEvent(ev || {});
   });
+  if (typeof bridge.onThemeChanged === "function") {
+    bridge.onThemeChanged((info) => {
+      if (window.MTTheme && info && info.theme) window.MTTheme.apply(info.theme);
+    });
+  }
 
   /* 页面挂好 → 要一次对齐快照（主进程可能已经攒了一堆 patch） */
   bridge

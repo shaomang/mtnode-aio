@@ -313,7 +313,9 @@
       /* 海报有深 / 亮两版（deepseek-guide.svg / -light.svg）：跟着当前主题选，
        applyTheme 里也挂了同一条判定（按 #dsKeyPoster 找这张图）—— 切主题时当场换掉。 */
       '<img class="ds-key-poster" id="dsKeyPoster" src="' +
-      (document.body.classList.contains("theme-light") ? "deepseek-guide-light.svg" : "deepseek-guide.svg") +
+      ((window.MTTheme && window.MTTheme.isLight ? window.MTTheme.isLight() : document.body.classList.contains("theme-light"))
+        ? "deepseek-guide-light.svg"
+        : "deepseek-guide.svg") +
       '" alt="" />' +
       "</div>" +
       '<div class="ds-key-links">' +

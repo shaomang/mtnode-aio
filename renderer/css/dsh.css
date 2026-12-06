@@ -39,20 +39,6 @@
   background: rgba(255, 143, 46, .12);
 }
 
-.mini-toggle {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 11px;
-  color: var(--cyan2);
-  cursor: pointer;
-  user-select: none
-}
-
-.mini-toggle input {
-  accent-color: var(--cyan)
-}
-
 .agent-ws {
   flex: 1;
   min-width: 0;
@@ -67,25 +53,6 @@
 }
 
 .agent-ws:focus {
-  border-color: var(--cyan)
-}
-
-.agent-task-input {
-  flex: 1;
-  min-height: 0;
-  resize: none;
-  background: var(--code);
-  color: var(--ink);
-  border: 1px solid var(--bd2);
-  border-radius: 3px;
-  padding: 6px;
-  font-size: 12px;
-  font-family: var(--mono);
-  outline: none;
-  line-height: 1.5;
-}
-
-.agent-task-input:focus {
   border-color: var(--cyan)
 }
 
@@ -194,35 +161,6 @@
   user-select: text
 }
 
-.dsh-plugin-fold {
-  margin-top: 4px
-}
-
-.dsh-plugin-fold>summary {
-  cursor: pointer;
-  font-size: 10.5px;
-  color: var(--muted);
-  user-select: none;
-  padding: 4px 2px;
-  list-style: none;
-}
-
-.dsh-plugin-fold>summary::-webkit-details-marker {
-  display: none
-}
-
-.dsh-plugin-fold>summary::before {
-  content: "▸ "
-}
-
-.dsh-plugin-fold[open]>summary::before {
-  content: "▾ "
-}
-
-.dsh-plugin-fold>summary:hover {
-  color: var(--cyan2)
-}
-
 /* ── 扩展商店 ── */
 .store-form {
   display: flex;
@@ -239,10 +177,6 @@
 
 .store-tab-x {
   margin-left: 2px
-}
-
-.store-content {
-  min-height: 0
 }
 
 .store-grid {
@@ -1279,13 +1213,6 @@ button.mini.btn-sq.tpl-ico {
   margin-top: 2px
 }
 
-.dsh-status-line {
-  font-size: 11px;
-  color: var(--muted);
-  font-family: var(--mono);
-  word-break: break-all
-}
-
 .dsh-btn-row {
   display: flex;
   gap: 6px;
@@ -1304,66 +1231,14 @@ button.mini.btn-sq.tpl-ico {
   outline: none;
 }
 
-.dsh-plugin-list {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  max-height: 220px;
-  overflow: auto;
-  font-size: 11px;
-  color: var(--muted);
-  font-family: var(--mono)
-}
-
-.dsh-plugin-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  justify-content: space-between;
-  background: rgba(0, 0, 0, .25);
-  border: 1px dashed var(--bd2);
-  border-radius: 3px;
-  padding: 4px 8px
-}
-
-.dsh-plugin-row.off {
-  opacity: .55
-}
-
 .dsh-plugin-btns {
   display: flex;
   gap: 4px;
   flex: none
 }
 
-.dsh-plugin-sec-title {
-  font-size: 10.5px;
-  letter-spacing: 1px;
-  color: var(--cyan2);
-  margin-top: 2px
-}
-
 .dsh-plugin-empty {
   opacity: .6
-}
-
-.dsh-plugin-builtin summary {
-  font-size: 10.5px;
-  color: var(--muted);
-  cursor: pointer;
-  user-select: none
-}
-
-.dsh-plugin-builtin summary:hover {
-  color: var(--cyan2)
-}
-
-.dsh-plugin-builtin>div {
-  padding: 6px 8px;
-  font-size: 10px;
-  line-height: 1.7;
-  word-break: break-all;
-  opacity: .85
 }
 
 .dsh-plugin-manage-row {
@@ -1568,22 +1443,6 @@ button.mini.btn-sq.tpl-ico {
 
 .dsh-plugin-search:focus {
   border-color: var(--cyan)
-}
-
-.dsh-plugin-browse {
-  display: grid;
-  grid-template-columns: minmax(180px, 42%) minmax(0, 1fr);
-  gap: 8px;
-  min-height: 220px;
-  max-height: 340px;
-}
-
-.dsh-plugin-grid {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  overflow: auto;
-  min-height: 0;
 }
 
 .dsh-plugin-info {
@@ -1840,14 +1699,6 @@ button.mini.btn-sq.tpl-ico {
   border-color: var(--cyan)
 }
 
-.dsh-plugin-card-body {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 6px 8px;
-  border-top: 1px dashed var(--bd)
-}
-
 .dsh-plugin-full {
   font-size: 10px;
   color: var(--muted);
@@ -1872,15 +1723,6 @@ button.mini.btn-sq.tpl-ico {
 }
 
 @media (max-width:720px) {
-  .dsh-plugin-browse {
-    grid-template-columns: 1fr;
-    max-height: none
-  }
-
-  .dsh-plugin-grid {
-    max-height: 180px
-  }
-
   .dsh-plugin-info {
     min-height: 140px;
     max-height: 240px
@@ -1957,22 +1799,6 @@ button.mini.btn-sq.tpl-ico {
   display: none;
 }
 
-.dsh-skill-desc {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  opacity: .7
-}
-
-.dsh-skill-locked {
-  flex: 0 0 auto;
-  font-size: 11px;
-  opacity: .55;
-  white-space: nowrap
-}
-
 /* ── 智能运行指标与工具轨迹 ── */
 .dsh-metrics-line {
   flex: none;
@@ -2039,16 +1865,6 @@ button.mini.btn-sq.tpl-ico {
   display: flex;
   flex-direction: column;
   gap: 4px;
-}
-
-.dsh-stat {
-  font-size: 10.5px;
-  color: var(--cyan2);
-  font-family: var(--mono);
-  max-width: 44%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap
 }
 
 /* ── 智能会话画布（dsh web 完全一致：三栏 frame / 侧栏 / 对话 / 输入） ── */
@@ -2248,22 +2064,6 @@ button.mini.btn-sq.tpl-ico {
   gap: 1px
 }
 
-.agent-side-foot {
-  flex: none;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 12px 14px;
-  border-top: 1px solid rgba(255, 255, 255, .06)
-}
-
-.agent-side-region {
-  flex: 1;
-  font-size: 11px;
-  color: rgb(129, 133, 140);
-  font-family: inherit
-}
-
 .agent-main {
   min-width: 0;
   display: flex;
@@ -2280,34 +2080,6 @@ button.mini.btn-sq.tpl-ico {
   flex-wrap: wrap;
   padding: 10px 18px;
   border-bottom: 1px solid rgba(255, 255, 255, .06);
-}
-
-.agent-ws-line {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex: none
-}
-
-.agent-ws-label {
-  font-size: 11px;
-  color: rgb(129, 133, 140)
-}
-
-.agent-ws-line input {
-  width: 260px;
-  background: #1b1b1c;
-  color: #ebedf2;
-  border: 1px solid rgba(255, 255, 255, .08);
-  border-radius: 8px;
-  padding: 6px 10px;
-  font-size: 12px;
-  outline: none;
-  font-family: inherit;
-}
-
-.agent-ws-line input:focus {
-  border-color: rgb(86, 134, 254)
 }
 
 .agent-body {
@@ -2357,7 +2129,6 @@ button.mini.btn-sq.tpl-ico {
    （历史实现用的是 .dsh-view-tabs + .dsh-view-tab，见 app-assist.js 的 agentBriefTabsSync）。
    颜色一律取 dsh-tokens 的 --dsh-* 令牌（令牌值引用 base.css 的槽位）：theme-daylight /
    endfield 等皮肤重定义槽位后本块自动跟随，这里不写任何 rgb / hex 死色。 */
-.dsh-subtabs,
 .dsh-view-tabs.agent-brief-tabs,
 .agent-brief-tabs {
   flex: none;
@@ -2371,9 +2142,6 @@ button.mini.btn-sq.tpl-ico {
   user-select: none
 }
 
-.dsh-subtabs .dsh-subtab,
-.dsh-subtabs .dsh-view-tab,
-.agent-brief-tabs .dsh-subtab,
 .agent-brief-tabs .dsh-view-tab,
 .dsh-view-tab.agent-brief-tab,
 .agent-brief-tab {
@@ -2395,9 +2163,6 @@ button.mini.btn-sq.tpl-ico {
   transition: color .12s, background .12s
 }
 
-.dsh-subtabs .dsh-subtab:hover,
-.dsh-subtabs .dsh-view-tab:hover,
-.agent-brief-tabs .dsh-subtab:hover,
 .agent-brief-tabs .dsh-view-tab:hover,
 .dsh-view-tab.agent-brief-tab:hover,
 .agent-brief-tab:hover {
@@ -2407,9 +2172,6 @@ button.mini.btn-sq.tpl-ico {
 
 /* 选中态：淡强调底 + 正文字色。**不用下划线** —— 那是上一级 .dsh-view-tab 的层级记号，
    两级都画下划线就又变成一排平级标签了。 */
-.dsh-subtabs .dsh-subtab.on,
-.dsh-subtabs .dsh-view-tab.on,
-.agent-brief-tabs .dsh-subtab.on,
 .agent-brief-tabs .dsh-view-tab.on,
 .dsh-view-tab.agent-brief-tab.on,
 .agent-brief-tab.on {
@@ -2417,15 +2179,11 @@ button.mini.btn-sq.tpl-ico {
   background: var(--dsh-accent-soft)
 }
 
-.dsh-subtabs .dsh-view-tab.on::after,
 .agent-brief-tabs .dsh-view-tab.on::after,
 .agent-brief-tab.on::after {
   display: none
 }
 
-.dsh-subtabs .dsh-subtab:focus-visible,
-.dsh-subtabs .dsh-view-tab:focus-visible,
-.agent-brief-tabs .dsh-subtab:focus-visible,
 .agent-brief-tabs .dsh-view-tab:focus-visible,
 .dsh-view-tab.agent-brief-tab:focus-visible,
 .agent-brief-tab:focus-visible {
@@ -2451,7 +2209,6 @@ button.mini.btn-sq.tpl-ico {
 
 /* .dsh-view-tabs 自己的 display:flex 会盖掉浏览器默认的 [hidden]，必须自己压回去
    （同 .agent-round[hidden] 那一条的写法）；简报区同理，显式写死省一份推理。 */
-.dsh-subtabs[hidden],
 .agent-brief-tabs[hidden],
 .agent-brief-pane[hidden] {
   display: none
@@ -2467,7 +2224,6 @@ button.mini.btn-sq.tpl-ico {
 
 /* 轨迹 / 改动视图下会话主体整块让位（.dsh-trace-on 由 app-trajectory.js 的 applyViewChrome
    挂在宿主上）：这两件也是「对话视图自己的」，一起收掉。 */
-.dsh-trace-on .dsh-subtabs,
 .dsh-trace-on .agent-brief-tabs,
 .dsh-trace-on .agent-brief-pane {
   display: none !important
@@ -2900,38 +2656,6 @@ button.mini.btn-sq.tpl-ico {
   opacity: .6
 }
 
-.agent-ctrl {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap
-}
-
-.agent-ctrl-item {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  font-size: 11px;
-  color: rgb(129, 133, 140)
-}
-
-.agent-ctrl-item select,
-.agent-ctrl-item input {
-  background: #1b1b1c;
-  color: #ebedf2;
-  border: 1px solid rgba(255, 255, 255, .1);
-  border-radius: 8px;
-  padding: 5px 8px;
-  font-size: 12px;
-  outline: none;
-  max-width: 150px;
-}
-
-.agent-ctrl-item select:focus,
-.agent-ctrl-item input:focus {
-  border-color: rgb(86, 134, 254)
-}
-
 /* ── 任务清单的状态标记 ──
    形状：统一是**小方块**（2px 圆角），状态靠「框 + 框内填充」两件事区分：
      待处理  空框（无填充）；
@@ -3218,60 +2942,6 @@ button.mini.btn-sq.tpl-ico {
 .agent-send.agent-pause:hover {
   background: rgb(240, 130, 90);
   color: rgb(28, 28, 30);
-}
-
-/* ── 语音输入（历史遗留：对话输入框旁那枚录音键的样式） ──
-   本轮把语音输入改成**全局**入口（状态栏最左那枚话筒，见 renderer/app-voice.js 与
-   css/voice.css 的 .sb-voice / .gv-note），app-voice.js 不再生成 .agent-voice 按钮，
-   所以下面这组规则目前没有活引用。按要求（只做必要改动）本轮不删这组样式，留着也不会命中；
-   新写全局语音相关样式请一律进 css/voice.css，别再往这里加。
-   当年的四种状态：🎤 常态 / ■ .is-rec 录音中 / … .is-busy 转写中 / ↓ .is-setup 下载中。 */
-.agent-send.agent-voice {
-  width: auto;
-  min-width: 34px;
-  padding: 0 8px;
-  border-color: rgba(120, 200, 170, .4);
-  background: rgba(120, 200, 170, .12);
-  color: rgb(140, 214, 186);
-  font-size: 12px;
-  line-height: 1;
-  white-space: nowrap;
-}
-
-.agent-send.agent-voice:hover {
-  background: rgb(120, 200, 170);
-  color: rgb(20, 30, 27);
-}
-
-.agent-send.agent-voice.is-rec {
-  border-color: rgba(240, 110, 110, .75);
-  background: rgba(240, 110, 110, .22);
-  color: rgb(255, 150, 150);
-  animation: voice-rec-pulse 1.15s ease-in-out infinite;
-}
-
-.agent-send.agent-voice.is-busy {
-  border-color: rgba(140, 160, 200, .35);
-  background: rgba(140, 160, 200, .12);
-  color: rgb(170, 186, 214);
-}
-
-.agent-send.agent-voice.is-setup {
-  border-color: rgba(232, 178, 74, .45);
-  background: rgba(232, 178, 74, .14);
-  color: rgb(232, 178, 74);
-  font-size: 10px;
-  letter-spacing: 0;
-}
-
-@keyframes voice-rec-pulse {
-  0%,
-  100% {
-    opacity: 1;
-  }
-  50% {
-    opacity: .5;
-  }
 }
 
 /* 桥没有这枚方法：JS 直接 style.display='none' 收起（不用 [hidden] ——
@@ -3771,11 +3441,6 @@ button.mini.btn-sq.tpl-ico {
   white-space: nowrap
 }
 
-.agent-tool-caret {
-  color: rgb(173, 178, 184);
-  font-size: 10px
-}
-
 .agent-composer-card {
   position: relative;
   display: flex;
@@ -4252,15 +3917,6 @@ button.mini.btn-sq.tpl-ico {
   font-size: 14px;
   line-height: 20px;
   font-weight: 500;
-  text-overflow: ellipsis;
-  white-space: nowrap
-}
-
-.agent-menu-option-desc {
-  overflow: hidden;
-  color: rgb(173, 178, 184);
-  font-size: 12px;
-  line-height: 18px;
   text-overflow: ellipsis;
   white-space: nowrap
 }

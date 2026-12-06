@@ -6640,11 +6640,19 @@ function openBreezePresetDialog(node, onDone) {
     if (wrap.isConnected) paint();
   };
 
+  const isCloudOn = () => !!(window.MTNodeCompute && window.MTNodeCompute.resolveTargetFor(node, "breeze-tts-local"));
+
   /* 本地后端只管「合成音频」这一步，而且合成时主进程会自己拉起（ensureBackendForJob）：
      创建音色 / 写提示词 / 出台词走的是云端模型，后端没跑一律放行 —— 绝不拿后端状态当门禁
      （其它插件同口径：只走云端的步骤不因为本地后端没启用而置灰）。
-     这里只在第二步（真要合成音频）留一行说明，并给「去启用」当预热入口。 */
+     这里只在第二步（真要合成音频）留一行说明，并给「去启用」当预热入口；若节点已开启云端算力，则走云端计费链路。 */
   const readyHint = (container) => {
+    if (isCloudOn()) {
+      const r = el("div", "bpf-ok");
+      r.textContent = T("☁ 云端算力已开启：候选音频将通过算力共享远程合成并按量计费（无需启动本机 Breeze 后端）");
+      container.appendChild(r);
+      return true;
+    }
     if (!sys.checked || sys.apiUp) return false;
     const r = el("div", "bpf-err");
     r.textContent = sys.installing
@@ -7277,6 +7285,9 @@ function openBreezePresetDialog(node, onDone) {
     const w = wiz;
     if (w && w.busy) {
       w.canceled = true;
+      if (w.activeCloudNodeId && window.MTNodeCompute && typeof window.MTNodeCompute.cancelCloudNodeJob === "function") {
+        try { window.MTNodeCompute.cancelCloudNodeJob(w.activeCloudNodeId); } catch (_) {}
+      }
       w.err = T("已取消：已经出来的候选保留着。");
       paint();
       return;
@@ -7356,8 +7367,105 @@ function openBreezePresetDialog(node, onDone) {
     if (!c.cfgTouched) c.cfg = rndCfg();
     const prevCid = c.id || "";
     c.status = "running";
+    c.cloudMsg = "";
     c.error = "";
     paint();
+    if (isCloudOn()) {
+      if (!(await ensureDraft())) {
+        c.status = "error";
+        c.error = w.err || T("创建草稿失败");
+        paint();
+        return false;
+      }
+      const candNodeId = String((node && node.id) || "breeze") + ":cand:" + String(c.key || Date.now());
+      w.activeCloudNodeId = candNodeId;
+      try {
+        const cloudNodeStub = {
+          id: candNodeId,
+          kind: "breeze_gen",
+          useCloudCompute: true,
+          computeTarget: node.computeTarget,
+        };
+        const cloudParams = {
+          nodeId: candNodeId,
+          workflowId: (typeof S !== "undefined" && S && S.wf && S.wf.id) || "",
+          text: String(c.line || "").trim(),
+          instruction: String(w.instruction || "").trim(),
+          mode: "design",
+          cfgScale: c.cfg,
+          seed: c.seed,
+          response_format: "wav",
+          purpose: "voice_design",
+        };
+        const cr = await window.MTNodeCompute.runNodeWithCloud("breeze-tts-local", cloudNodeStub, cloudParams, (ev) => {
+          if (!ev) return;
+          const pct = Number.isFinite(Number(ev.pct)) ? ` (${Number(ev.pct)}%)` : "";
+          c.cloudMsg = String(ev.message || ev.stage || T("云端合成中…")) + pct;
+          if (wrap.isConnected) {
+            const stEl = wrap.querySelector(`[data-cand-st="${c.key}"]`);
+            if (stEl) stEl.textContent = c.cloudMsg;
+          }
+        });
+        if (!cr || !cr.ok || !cr.path) {
+          c.status = "error";
+          c.error = cr && cr.cancelled ? T("已取消") : String((cr && (cr.message || cr.error)) || T("云端合成失败"));
+        } else if (typeof api.breezePresetCandidateImport === "function") {
+          let ir = await api.breezePresetCandidateImport({
+            presetId: w.presetId,
+            line: c.line,
+            instruction: w.instruction,
+            seed: c.seed,
+            cfg: c.cfg,
+            audioPath: cr.path,
+            durationSec: Number(cr.durationSec) || 0,
+            replaceCandidateId: prevCid,
+          });
+          if (ir && !ir.ok && ir.error === "preset_missing") {
+            const pid = await ensureDraft(true);
+            if (pid) {
+              ir = await api.breezePresetCandidateImport({
+                presetId: pid,
+                line: c.line,
+                instruction: w.instruction,
+                seed: c.seed,
+                cfg: c.cfg,
+                audioPath: cr.path,
+                durationSec: Number(cr.durationSec) || 0,
+                replaceCandidateId: prevCid,
+              });
+            }
+          }
+          if (ir && ir.ok && ir.candidate) {
+            c.status = "done";
+            c.id = ir.candidate.id;
+            c.audioPath = ir.candidate.audioPath;
+            c.durationSec = ir.candidate.durationSec;
+            c.seed = ir.candidate.seed != null ? ir.candidate.seed : c.seed;
+            c.cfg = ir.candidate.cfg != null ? ir.candidate.cfg : c.cfg;
+            c.error = "";
+            c.stale = false;
+          } else {
+            c.status = "error";
+            c.error = String((ir && (ir.message || ir.error)) || T("写入候选音色失败"));
+          }
+        } else {
+          c.status = "done";
+          c.audioPath = cr.path;
+          c.durationSec = Number(cr.durationSec) || 0;
+          c.error = "";
+          c.stale = false;
+        }
+      } catch (e) {
+        c.status = "error";
+        c.error = String((e && e.message) || e);
+      } finally {
+        if (w.activeCloudNodeId === candNodeId) w.activeCloudNodeId = "";
+        c.cloudMsg = "";
+      }
+      queueWizSave();
+      if (wrap.isConnected) paint();
+      return c.status === "done";
+    }
     const ask = async () => {
       try {
         return await api.breezePresetCandidate({
@@ -8066,19 +8174,19 @@ function openBreezePresetDialog(node, onDone) {
         const left = el("span");
         left.textContent = T("候选 {n}", { n: i + 1 });
         head.appendChild(left);
-        head.appendChild(
-          el(
-            "span",
-            "bp-sub",
-            c.status === "running"
-              ? T("合成中…")
-              : c.status === "error"
-                ? T("失败：{m}", { m: c.error || "" })
-                : /* 拿不到时长（后端没回 x-breeze-duration）也要说清楚「已经出结果了」，
-                     否则卡片明明能播、标题却还挂着「等合成」 */
-                  (c.status === "done" ? fmtSec(c.durationSec) || T("已生成") : T("等生成")),
-          ),
+        const stSpan = el(
+          "span",
+          "bp-sub",
+          c.status === "running"
+            ? c.cloudMsg || T("合成中…")
+            : c.status === "error"
+              ? T("失败：{m}", { m: c.error || "" })
+              : /* 拿不到时长（后端没回 x-breeze-duration）也要说清楚「已经出结果了」，
+                   否则卡片明明能播、标题却还挂着「等合成」 */
+                (c.status === "done" ? fmtSec(c.durationSec) || T("已生成") : T("等生成")),
         );
+        if (c.key) stSpan.setAttribute("data-cand-st", String(c.key));
+        head.appendChild(stSpan);
         card.appendChild(head);
 
         const ta = areaOf(c.line, 3);

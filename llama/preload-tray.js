@@ -65,9 +65,9 @@ contextBridge.exposeInMainWorld("llamaApi", {
      并留一个 .provider-dirty.json 信号给正开着的 MTNode 立刻刷新（见 tray-main.js 的
      syncProviderFromTray —— 本函数从前是空实现，托盘里部署的模型因此从不登记）。 */
   syncProvider: () => ipcRenderer.invoke("llama:syncProvider"),
-  openModelsDir: async () => ({ ok: false, error: "tray_mode" }),
+  openModelsDir: async (_opts) => ({ ok: false, error: "tray_mode" }),
   revealFile: async () => ({ ok: false, error: "tray_mode" }),
-  pickGgufFile: async () => ({ ok: false, error: "tray_mode" }),
+  pickGgufFile: async (_opts) => ({ ok: false, error: "tray_mode" }),
   copyText: async (text) => {
     try {
       clipboard.writeText(String(text || ""));

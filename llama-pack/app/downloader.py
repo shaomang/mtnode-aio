@@ -12,7 +12,7 @@ from urllib.parse import quote
 
 import httpx
 
-from app import models
+from app import models, strata_backend
 from app.console_log import log_line
 
 MODELSCOPE_BASE = "https://www.modelscope.cn"
@@ -109,10 +109,15 @@ class DownloadManager:
             tasks[tid] = item
         return tasks
 
+    def _dest_dir_for_task(self, task: dict[str, Any]) -> Path:
+        if str(task.get("backend") or "").strip().lower() == "strata":
+            return strata_backend.model_dir(task["modelId"])
+        return models.model_dir(task["modelId"])
+
     def _local_progress(self, task: dict[str, Any]) -> dict[str, Any]:
         """Recount progress from finished files and .part leftovers on disk."""
         try:
-            dest_dir = models.model_dir(task["modelId"])
+            dest_dir = self._dest_dir_for_task(task)
         except Exception:
             return {}
         received = 0
@@ -183,15 +188,19 @@ class DownloadManager:
         preferred_source: str = "auto",
         kind: str = "llm",
         pipeline_tag: str = "",
+        backend: str = "llama.cpp",
+        strata_family: str = "",
+        strata_model: str = "",
         wait: bool = False,
     ) -> dict[str, Any]:
         mid = str(model_id or "").strip()
         if not mid:
             return {"ok": False, "error": "modelId_required"}
+        backend_norm = "strata" if str(backend or "").strip().lower() == "strata" else "llama.cpp"
         file_list = [str(f).strip() for f in (files or []) if str(f).strip()]
         if not file_list and gguf_file:
             file_list = [str(gguf_file).strip()]
-        if not file_list:
+        if not file_list and backend_norm != "strata":
             # Resolve automatically via models._pick_gguf_file or ModelScope
             picked = models._pick_gguf_file(hf_repo or mid)
             if picked and picked.get("file"):
@@ -210,14 +219,17 @@ class DownloadManager:
             return {"ok": True, "task": existing, "reused": True}
 
         # Determine registry id: keep clean repo id if repo has no other quant, else repo:quant
-        reg_id = mid
-        existing_reg = models.load_registry()
-        same_repo_other_file = next(
-            (m for m in existing_reg if m.get("id") == mid and m.get("ggufFile") and m.get("ggufFile") != primary_name),
-            None,
-        )
-        if same_repo_other_file and quant:
-            reg_id = f"{mid}:{quant}"
+        if backend_norm == "strata":
+            reg_id = f"{mid}:{quant}" if quant else mid
+        else:
+            reg_id = mid
+            existing_reg = models.load_registry()
+            same_repo_other_file = next(
+                (m for m in existing_reg if m.get("id") == mid and m.get("ggufFile") and m.get("ggufFile") != primary_name),
+                None,
+            )
+            if same_repo_other_file and quant:
+                reg_id = f"{mid}:{quant}"
 
         task_id = uuid.uuid4().hex[:12]
         now = time.time()
@@ -226,6 +238,9 @@ class DownloadManager:
             "modelId": reg_id,
             "repoId": mid,
             "displayName": mid.split("/")[-1],
+            "backend": backend_norm,
+            "strataFamily": strata_family,
+            "strataModel": strata_model or quant,
             "msRepo": ms_repo or mid,
             "hfRepo": hf_repo or mid,
             "ggufFile": primary_name,
@@ -326,7 +341,7 @@ class DownloadManager:
         return {"ok": True}
 
     def _cleanup_partials(self, task: dict[str, Any]) -> None:
-        dest_dir = models.model_dir(task["modelId"])
+        dest_dir = self._dest_dir_for_task(task)
         for rel in task.get("files") or []:
             name = rel.rsplit("/", 1)[-1]
             for suffix in (".part",):
@@ -366,7 +381,8 @@ class DownloadManager:
         final_path = dest_dir / fname
         part_path = dest_dir / f"{fname}.part"
 
-        if final_path.is_file() and final_path.stat().st_size > 1024:
+        min_size = 1 if fname.lower().endswith((".json", ".jinja", ".txt")) else 1024
+        if final_path.is_file() and final_path.stat().st_size >= min_size:
             sz = final_path.stat().st_size
             return final_path, sz, "local"
 
@@ -477,7 +493,7 @@ class DownloadManager:
                     got = part_path.stat().st_size if part_path.is_file() else 0
                     if file_total > 0 and got != file_total:
                         raise RuntimeError(f"incomplete_file {got}/{file_total}")
-                    if got < 1024:
+                    if got < min_size:
                         raise RuntimeError("downloaded_file_too_small")
                     os.replace(str(part_path), str(final_path))
                     return final_path, got, src_tag
@@ -500,7 +516,8 @@ class DownloadManager:
 
         reg_id = task["modelId"]
         repo_id = task["repoId"]
-        dest_dir = models.model_dir(reg_id)
+        is_strata = str(task.get("backend") or "").strip().lower() == "strata"
+        dest_dir = self._dest_dir_for_task(task)
         dest_dir.mkdir(parents=True, exist_ok=True)
         files = list(task.get("files") or [])
 
@@ -537,34 +554,65 @@ class DownloadManager:
                 pct=99.5,
                 speedBps=0,
                 etaSec=0,
-                message="正在校验 GGUF 文件头与配置模板…",
+                message="正在校验模型文件头与配置…",
             )
             primary_path = downloaded_paths[0]
-            with open(primary_path, "rb") as fp:
-                magic = fp.read(4)
-            if magic != b"GGUF":
-                raise RuntimeError("invalid_gguf_header")
+            if is_strata:
+                suf = primary_path.suffix.lower()
+                with open(primary_path, "rb") as fp:
+                    head = fp.read(6)
+                if suf == ".gguf" and head[:4] != b"GGUF":
+                    raise RuntimeError("invalid_gguf_header")
+                if suf == ".strata" and head[:6] != b"STRATA":
+                    raise RuntimeError("invalid_strata_header")
+                quant = task.get("quant") or models._quant_of(primary_path.name) or "Strata"
+                entry = strata_backend.upsert_registry(
+                    reg_id,
+                    repoId=repo_id,
+                    kind=task.get("kind") or "llm",
+                    pipelineTag=task.get("pipelineTag") or "",
+                    strataFamily=task.get("strataFamily") or "",
+                    strataModel=task.get("strataModel") or quant,
+                    msRepo=task.get("msRepo") or repo_id,
+                    hfRepo=task.get("hfRepo") or repo_id,
+                    primaryFile=primary_path.name,
+                    ggufFile=primary_path.name,
+                    files=[p.name for p in downloaded_paths],
+                    sizeBytes=prior_received,
+                    sizeGb=round(prior_received / (1024**3), 2),
+                    quant=quant,
+                    source=used_source or "local",
+                    status="downloaded",
+                )
+                info_entry = strata_backend.local_model_info(entry)
+            else:
+                with open(primary_path, "rb") as fp:
+                    magic = fp.read(4)
+                if magic != b"GGUF":
+                    raise RuntimeError("invalid_gguf_header")
 
-            tpl_path = models._ensure_chat_template(reg_id, {"chat_template_repo": repo_id})
-            quant = task.get("quant") or models._quant_of(primary_path.name)
-            entry = models._upsert_registry(
-                reg_id,
-                repoId=repo_id,
-                kind=task.get("kind") or "llm",
-                pipelineTag=task.get("pipelineTag") or "",
-                ggufRepo=repo_id,
-                msRepo=task.get("msRepo") or repo_id,
-                hfRepo=task.get("hfRepo") or repo_id,
-                ggufFile=primary_path.name,
-                files=[p.name for p in downloaded_paths],
-                sizeBytes=prior_received,
-                sizeGb=round(prior_received / (1024**3), 2),
-                chatTemplate="",
-                chatTemplateFile=str(tpl_path) if tpl_path else "",
-                quant=quant,
-                source=used_source or "local",
-                status="downloaded",
-            )
+                tpl_path = models._ensure_chat_template(reg_id, {"chat_template_repo": repo_id})
+                quant = task.get("quant") or models._quant_of(primary_path.name)
+                entry = models._upsert_registry(
+                    reg_id,
+                    repoId=repo_id,
+                    kind=task.get("kind") or "llm",
+                    pipelineTag=task.get("pipelineTag") or "",
+                    ggufRepo=repo_id,
+                    msRepo=task.get("msRepo") or repo_id,
+                    hfRepo=task.get("hfRepo") or repo_id,
+                    ggufFile=primary_path.name,
+                    files=[p.name for p in downloaded_paths],
+                    sizeBytes=prior_received,
+                    sizeGb=round(prior_received / (1024**3), 2),
+                    chatTemplate="",
+                    chatTemplateFile=str(tpl_path) if tpl_path else "",
+                    quant=quant,
+                    source=used_source or "local",
+                    status="downloaded",
+                )
+                info_entry = models.local_model_info(entry)
+
             _mark_provider_dirty(reg_id)
             _log(f"completed {reg_id} ({primary_path.name}, {prior_received} bytes) via {used_source}")
             self._update(
@@ -577,7 +625,7 @@ class DownloadManager:
                 etaSec=0,
                 completedAt=time.time(),
                 message="下载完成 · 已登记到本地大模型",
-                entry=models.local_model_info(entry),
+                entry=info_entry,
             )
         except _PauseRequested:
             _log(f"paused {reg_id}")

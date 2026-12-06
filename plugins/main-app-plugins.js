@@ -19,6 +19,7 @@ const pluginErrors = require("../plugin-error-repair.js");
    步骤表（prepare / download / verify / extract / done）的真源在 plugins/main-install.js
    的 WINDOW_PLUGIN_MANIFEST，本模块只负责把 appPlugins:progress 翻成步骤事件。 */
 const installHost = require("./main-install.js");
+const comfyTheme = require("../comfy/comfy-theme.js");
 
 const PLUGIN_FEED =
   process.env.MTNODE_PLUGIN_URL || "http://mt-agent.com/mtnode/plugins";
@@ -1382,6 +1383,7 @@ function openWindowPlugin(id) {
     winTitle = (spec && spec.title && spec.title.zh) || id;
   }
   const pos = pluginRightBounds(winSpec.width, winSpec.height);
+  const curTheme = comfyTheme.currentTheme();
   const w = new BrowserWindow({
     width: pos.width,
     height: pos.height,
@@ -1391,7 +1393,7 @@ function openWindowPlugin(id) {
     minHeight: Number(winSpec.minHeight) > 0 ? Number(winSpec.minHeight) : 320,
     frame: !!winSpec.frame,
     transparent: !!winSpec.transparent,
-    backgroundColor: winSpec.transparent ? "#00000000" : "#0d1016",
+    backgroundColor: winSpec.transparent ? "#00000000" : comfyTheme.windowBgForTheme(curTheme),
     hasShadow: true,
     alwaysOnTop: !!winSpec.alwaysOnTop,
     skipTaskbar: !!winSpec.skipTaskbar,
@@ -1400,12 +1402,13 @@ function openWindowPlugin(id) {
     title: winTitle,
     webPreferences: {
       preload: join(__dirname, "preload-window.js"),
-      additionalArguments: ["--mtnode-plugin-id=" + id],
+      additionalArguments: ["--mtnode-plugin-id=" + id, "--mtnode-theme=" + curTheme],
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: false,
     },
   });
+  comfyTheme.registerThemeWindow(w, { transparent: !!winSpec.transparent });
   w.setMenu(null);
   if (winSpec.alwaysOnTop) {
     try { w.setAlwaysOnTop(true, "screen-saver"); } catch {}

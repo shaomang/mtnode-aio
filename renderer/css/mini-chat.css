@@ -1156,3 +1156,148 @@ body.mc-body {
 ::-webkit-scrollbar-track {
   background: transparent;
 }
+
+/* ── 主题适配（亮色 + 新拟真暗/亮双色）────────────────────────────────────── */
+body.mc-body.skeuo-skin,
+body.mc-body.skeuo-skin.theme-skeuo-dark {
+  background: #181b21;
+  color: #eef2f8;
+}
+
+body.mc-body.skeuo-skin .mc-shell {
+  border-radius: 14px;
+  border-color: #3a4252;
+  background: #181b21;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12);
+}
+
+body.mc-body.skeuo-skin .mc-head,
+body.mc-body.skeuo-skin .mc-side {
+  background: linear-gradient(180deg, #242934, #1c2028);
+  border-color: #323946;
+}
+
+body.mc-body.skeuo-skin .mc-model,
+body.mc-body.skeuo-skin .mc-mode,
+body.mc-body.skeuo-skin .mc-icon {
+  background: linear-gradient(180deg, #2e3543, #222833);
+  border-color: #495368;
+  color: #eef2f8;
+  border-radius: 7px;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+}
+
+body.mc-body.skeuo-skin #mcInput {
+  background: #14171d;
+  color: #eef2f8;
+  border-color: #3c4557;
+  border-radius: 9px;
+  box-shadow: inset 0 2px 5px rgba(0, 0, 0, 0.56);
+}
+
+body.mc-body.skeuo-skin .mc-send {
+  background: linear-gradient(180deg, #62ccff, #219be0);
+  border-color: #82d8ff;
+  color: #07141f;
+  border-radius: 8px;
+  font-weight: 700;
+  box-shadow: 0 2px 8px rgba(76, 195, 255, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.38);
+}
+
+/* 亮色系列（light 与 skeuo-light） */
+html[data-theme-mode="light"] body.mc-body,
+body.mc-body.ef-skin.theme-light,
+body.mc-body.skeuo-skin.theme-skeuo-light {
+  background: #dde2ea;
+  color: #141c2b;
+}
+
+html[data-theme-mode="light"] body.mc-body .mc-shell {
+  background: #e4e9f0;
+  border-color: #bcc5d3;
+  color: #141c2b;
+}
+
+html[data-theme-mode="light"] body.mc-body .mc-head,
+html[data-theme-mode="light"] body.mc-body .mc-side,
+html[data-theme-mode="light"] body.mc-body .mc-sessbar,
+html[data-theme-mode="light"] body.mc-body .mc-foot {
+  background: linear-gradient(180deg, #eff2f7, #e4e9f0);
+  border-color: #bcc5d3;
+  color: #141c2b;
+}
+
+html[data-theme-mode="light"] body.mc-body .mc-title,
+html[data-theme-mode="light"] body.mc-body .mc-sessname,
+html[data-theme-mode="light"] body.mc-body .mc-wsrow,
+html[data-theme-mode="light"] body.mc-body .mc-usertag,
+html[data-theme-mode="light"] body.mc-body .mc-empty {
+  color: #455166;
+}
+
+html[data-theme-mode="light"] body.mc-body .mc-reply,
+html[data-theme-mode="light"] body.mc-body .mc-user {
+  color: #141c2b;
+}
+
+html[data-theme-mode="light"] body.mc-body .mc-userturn {
+  background: #eef1f6;
+  border-color: #bcc5d3;
+}
+
+html[data-theme-mode="light"] body.mc-body .mc-model,
+html[data-theme-mode="light"] body.mc-body .mc-mode,
+html[data-theme-mode="light"] body.mc-body .mc-icon {
+  background: linear-gradient(180deg, #f5f7fa, #e4e9f1);
+  border-color: #737f93;
+  color: #141c2b;
+  box-shadow: 0 1px 2px rgba(20, 32, 54, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.88);
+}
+
+html[data-theme-mode="light"] body.mc-body .mc-model option,
+html[data-theme-mode="light"] body.mc-body .mc-model optgroup {
+  background: #eef1f6;
+  color: #141c2b;
+}
+
+html[data-theme-mode="light"] body.mc-body .mc-mode[aria-pressed="true"] {
+  background: rgba(25, 100, 196, 0.14);
+  border-color: #1964c4;
+  color: #134e9c;
+}
+
+html[data-theme-mode="light"] body.mc-body #mcInput {
+  background: #e5eaf1;
+  color: #141c2b;
+  border-color: #737f93;
+  box-shadow: inset 0 2px 4px rgba(20, 32, 54, 0.14);
+}
+
+html[data-theme-mode="light"] body.mc-body .mc-send {
+  background: linear-gradient(180deg, #2777dc, #1656aa);
+  border-color: #134e9c;
+  color: #ffffff;
+}
+
+html[data-theme-mode="light"] body.mc-body .mc-note {
+  background: #eef1f6;
+  border-color: #bcc5d3;
+  color: #141c2b;
+  box-shadow: 0 4px 12px rgba(20, 32, 54, 0.14);
+}
+
+html[data-theme-mode="light"] body.mc-body .mc-icon[aria-pressed="true"] {
+  color: #1455ad;
+  border-color: rgba(20, 85, 173, 0.45);
+  background: rgba(20, 85, 173, 0.1);
+}
+
+html[data-theme-mode="light"] body.mc-body .mc-pill.is-queued {
+  color: #1455ad;
+  border-color: rgba(20, 85, 173, 0.45);
+}
+
+html[data-theme-mode="light"] body.mc-body .mc-pill.is-paused {
+  color: #8a5600;
+  border-color: rgba(138, 86, 0, 0.48);
+}

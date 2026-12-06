@@ -9,6 +9,12 @@
  */
 const { contextBridge, ipcRenderer } = require("electron");
 
+const bootThemeArg = process.argv.find((a) => a.startsWith("--mtnode-theme="));
+contextBridge.exposeInMainWorld(
+  "__MTNODE_BOOT_THEME__",
+  bootThemeArg ? bootThemeArg.slice("--mtnode-theme=".length) : ""
+);
+
 contextBridge.exposeInMainWorld("miniChat", {
   i18n: () => ipcRenderer.invoke("minichat:i18n"),
   /* 输入框上方那两枚模式开关（本轮需求）：整个小窗共用一份，主进程落盘（重启仍生效） */
@@ -62,6 +68,20 @@ contextBridge.exposeInMainWorld("miniChat", {
     return () => {
       try {
         ipcRenderer.removeListener("minichat:push", h);
+      } catch (_) {}
+    };
+  },
+  onThemeChanged: (cb) => {
+    if (typeof cb !== "function") return () => {};
+    const h = (_e, d) => {
+      try {
+        cb(d);
+      } catch (_) {}
+    };
+    ipcRenderer.on("mtnode:themeChanged", h);
+    return () => {
+      try {
+        ipcRenderer.removeListener("mtnode:themeChanged", h);
       } catch (_) {}
     };
   },

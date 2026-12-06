@@ -40,6 +40,34 @@
     .brand-title { font-size: 14px; font-weight: 700; letter-spacing: .02em; line-height: 1.2; }
     .brand-sub { font: 10px/1.2 var(--mono); color: var(--muted); letter-spacing: .05em; }
 
+    /* Backend Segmented Switcher (llama.cpp | Strata — mutually exclusive) */
+    .backend-switch {
+      display: inline-flex; align-items: center; flex-shrink: 0;
+      padding: 2px; background: var(--code); border: 1px solid var(--bd2); gap: 2px;
+    }
+    .bs-btn {
+      height: 24px; padding: 0 9px; border: 1px solid transparent; background: transparent;
+      color: var(--muted); font: 600 11px/1 var(--mono); cursor: pointer;
+      display: inline-flex; align-items: center; gap: 5px;
+      transition: background var(--dur-fast), color var(--dur-fast), border-color var(--dur-fast);
+    }
+    .bs-btn:hover { color: var(--ink); }
+    .bs-btn.active {
+      background: color-mix(in srgb, var(--orange) 16%, var(--panel2));
+      border-color: var(--orange); color: var(--orange2);
+    }
+    .bs-btn:disabled { opacity: .55; cursor: not-allowed; }
+
+    /* Strata Runtime Install Banner */
+    .strata-banner {
+      display: flex; align-items: center; gap: 10px; padding: 7px 12px;
+      background: color-mix(in srgb, var(--cyan) 7%, var(--panel));
+      border-bottom: 1px solid color-mix(in srgb, var(--cyan) 40%, var(--bd));
+      font-size: 11px; color: var(--ink); flex-shrink: 0;
+    }
+    .strata-banner[hidden] { display: none; }
+    .strata-banner-prog { width: 150px; flex-shrink: 0; }
+
     .svc-ctl { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
 
     /* Loaded model quick slot (Bionic top instance bar) */
@@ -462,6 +490,55 @@
       padding: 6px 8px; font: 11px/1.4 var(--mono); resize: vertical;
     }
     .cb-params textarea:focus { outline: none; border-color: var(--orange); }
+
+    /* Light & New Skeuomorphism overrides */
+    html[data-theme="light"] .brand-mark,
+    html[data-theme="light"] .detail-head,
+    html[data-theme="light"] .modal,
+    html[data-theme="light"] .cb-welcome,
+    :is(html[data-theme="skeuo-dark"], html[data-theme="skeuo-light"], html[data-theme-skin="skeuo"]) .brand-mark,
+    :is(html[data-theme="skeuo-dark"], html[data-theme="skeuo-light"], html[data-theme-skin="skeuo"]) .detail-head,
+    :is(html[data-theme="skeuo-dark"], html[data-theme="skeuo-light"], html[data-theme-skin="skeuo"]) .modal,
+    :is(html[data-theme="skeuo-dark"], html[data-theme="skeuo-light"], html[data-theme-skin="skeuo"]) .cb-welcome {
+      clip-path: none;
+      border-radius: var(--r-md);
+    }
+    html[data-theme="light"] .tag.bad,
+    html[data-theme="light"] .notice-box.bad,
+    html[data-theme="skeuo-light"] .tag.bad,
+    html[data-theme="skeuo-light"] .notice-box.bad { color: var(--red); }
+    html[data-theme="light"] .bs-btn.active,
+    html[data-theme="skeuo-light"] .bs-btn.active { color: var(--orange2); }
+    :is(html[data-theme="skeuo-dark"], html[data-theme="skeuo-light"], html[data-theme-skin="skeuo"]) .hud-top,
+    :is(html[data-theme="skeuo-dark"], html[data-theme="skeuo-light"], html[data-theme-skin="skeuo"]) .cb-composer {
+      background: var(--pk-panel-grad);
+      box-shadow: inset 0 1px 0 var(--pk-spec);
+    }
+    :is(html[data-theme="skeuo-dark"], html[data-theme="skeuo-light"], html[data-theme-skin="skeuo"]) .loaded-slot,
+    :is(html[data-theme="skeuo-dark"], html[data-theme="skeuo-light"], html[data-theme-skin="skeuo"]) .hud-meters,
+    :is(html[data-theme="skeuo-dark"], html[data-theme="skeuo-light"], html[data-theme-skin="skeuo"]) .backend-switch,
+    :is(html[data-theme="skeuo-dark"], html[data-theme="skeuo-light"], html[data-theme-skin="skeuo"]) .kv-box,
+    :is(html[data-theme="skeuo-dark"], html[data-theme="skeuo-light"], html[data-theme-skin="skeuo"]) .keybox,
+    :is(html[data-theme="skeuo-dark"], html[data-theme="skeuo-light"], html[data-theme-skin="skeuo"]) .cb-input,
+    :is(html[data-theme="skeuo-dark"], html[data-theme="skeuo-light"], html[data-theme-skin="skeuo"]) .cb-params textarea {
+      border-radius: var(--r-sm);
+      box-shadow: var(--pk-shadow-inset);
+    }
+    :is(html[data-theme="skeuo-dark"], html[data-theme="skeuo-light"], html[data-theme-skin="skeuo"]) .detail-head,
+    :is(html[data-theme="skeuo-dark"], html[data-theme="skeuo-light"], html[data-theme-skin="skeuo"]) .q-row,
+    :is(html[data-theme="skeuo-dark"], html[data-theme="skeuo-light"], html[data-theme-skin="skeuo"]) .cfg-grid,
+    :is(html[data-theme="skeuo-dark"], html[data-theme="skeuo-light"], html[data-theme-skin="skeuo"]) .dl-card,
+    :is(html[data-theme="skeuo-dark"], html[data-theme="skeuo-light"], html[data-theme-skin="skeuo"]) .cb-msg,
+    :is(html[data-theme="skeuo-dark"], html[data-theme="skeuo-light"], html[data-theme-skin="skeuo"]) .cb-welcome {
+      border-radius: var(--r-md);
+      background: var(--pk-panel-grad);
+      box-shadow: var(--pk-shadow-card);
+    }
+    :is(html[data-theme="skeuo-dark"], html[data-theme="skeuo-light"], html[data-theme-skin="skeuo"]) .bs-btn.active {
+      border-radius: var(--r-sm);
+      background: var(--pk-key-grad);
+      box-shadow: var(--pk-shadow-btn);
+    }
   </style>
 </head>
 <body>
@@ -472,8 +549,13 @@
         <div class="brand-mark">LLM</div>
         <div>
           <div class="brand-title">本地大模型</div>
-          <div class="brand-sub">LOCAL LLM · MODELSCOPE / HF</div>
+          <div class="brand-sub" id="brandSub">LLAMA.CPP · MODELSCOPE / HF</div>
         </div>
+      </div>
+
+      <div class="backend-switch" id="backendSwitch" title="推理后端（同一时间仅允许开启一个）">
+        <button class="bs-btn active" data-backend="llama.cpp">llama.cpp</button>
+        <button class="bs-btn" data-backend="strata">Strata</button>
       </div>
 
       <div class="svc-ctl">
@@ -511,6 +593,16 @@
       <span id="rootMismatchText" style="flex:1">—</span>
       <button id="btnUseOwnPort" class="pk-btn pk-btn-sm pk-btn-primary">换端口起自己的</button>
       <button id="btnUseExternal" class="pk-btn pk-btn-sm">继续用这份</button>
+    </div>
+
+    <!-- Strata Runtime Install Banner -->
+    <div class="strata-banner" id="strataBanner" hidden>
+      <span class="tag info" id="strataBannerTag">Strata 运行时</span>
+      <span id="strataBannerText" style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Strata 引擎尚未安装，模型下载后需安装 Strata 运行时方可执行推理（支持 NVIDIA / AMD / Intel / Apple）。</span>
+      <div class="pk-progress strata-banner-prog" id="strataBannerProg" hidden><i id="strataBannerBar"></i></div>
+      <span class="mono" id="strataBannerPct" hidden>0%</span>
+      <button id="btnStrataInstall" class="pk-btn pk-btn-sm pk-btn-primary">一键安装 Strata</button>
+      <button id="btnStrataInstallCancel" class="pk-btn pk-btn-sm pk-btn-danger" hidden>取消</button>
     </div>
 
     <!-- Body -->

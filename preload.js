@@ -1052,6 +1052,7 @@ contextBridge.exposeInMainWorld('api', {
   breezePresetOptimize: (o) => ipcRenderer.invoke('breeze:presetOptimize', o || {}),
   breezePresetLines: (o) => ipcRenderer.invoke('breeze:presetLines', o || {}),
   breezePresetCandidate: (o) => ipcRenderer.invoke('breeze:presetCandidate', o || {}),
+  breezePresetCandidateImport: (o) => ipcRenderer.invoke('breeze:presetCandidateImport', o || {}),
   breezePresetCandidateDelete: (o) => ipcRenderer.invoke('breeze:presetCandidateDelete', o || {}),
   breezePresetCandidatePick: (o) => ipcRenderer.invoke('breeze:presetCandidatePick', o || {}),
   /* 插件界面内嵌 console 用：日志尾部 + 后端求助通知（不再自动弹控制台窗） */
@@ -1158,6 +1159,7 @@ contextBridge.exposeInMainWorld('api', {
   computeCancelJob: (jobId, opts) => ipcRenderer.invoke('compute:cancelJob', jobId || '', opts || {}),
   computeGetHistory: () => ipcRenderer.invoke('compute:getHistory'),
   computeClearHistory: (role) => ipcRenderer.invoke('compute:clearHistory', role || 'all'),
+  computePruneHistoryBefore: (opts) => ipcRenderer.invoke('compute:pruneHistoryBefore', opts || {}),
   computeOnProviderStatus: (fn) => {
     if (typeof fn !== 'function') return () => {};
     const h = (_e, ev) => { try { fn(ev); } catch {} };

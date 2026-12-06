@@ -39,6 +39,7 @@ const { registerPluginSelfcheck } = require("../plugins/plugin-selfcheck.js");
 /* 控制台窗共享样式表（plugin-kit.css）的运行时同步：ui/ 复制到数据目录后，
    页面里的 ../../plugins/plugin-kit.css 落点也跟着变，必须把它一起补上（见该文件头） */
 const { ensureKitForUiDir } = require("../plugins/plugin-kit-sync.js");
+const comfyTheme = require("../comfy/comfy-theme.js");
 /* 一次性 TCP 探测（npm 源可达性）：环境自检里只用它，不下载任何东西 */
 const net = require("net");
 const {
@@ -4192,6 +4193,7 @@ function openConsoleWindow() {
     y: wa.y + 40,
     frame: true,
     show: true,
+    backgroundColor: comfyTheme.windowBgForTheme(comfyTheme.currentTheme()),
     title: "Remotion · 本地渲染",
     webPreferences: {
       contextIsolation: true,
@@ -4200,6 +4202,7 @@ function openConsoleWindow() {
       preload: join(__dirname, "preload-remotion.js"),
     },
   });
+  comfyTheme.registerThemeWindow(consoleWin);
   consoleWin.loadFile(entry);
   consoleWin.on("closed", () => {
     consoleWin = null;

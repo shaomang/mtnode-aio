@@ -7163,11 +7163,11 @@ function syncCanvasGrid() {
   const ie = dotEnd + "px";
   if (canvas._gridSig === size + "|" + px + "|" + py + "|" + ir + "|" + ie) return;
   canvas._gridSig = size + "|" + px + "|" + py + "|" + ir + "|" + ie;
-  canvas.style.setProperty("--grid-size", size);
-  canvas.style.setProperty("--grid-x", px);
-  canvas.style.setProperty("--grid-y", py);
-  canvas.style.setProperty("--grid-dot-r", ir);
-  canvas.style.setProperty("--grid-dot-end", ie);
+  if (canvas._gSize !== size) { canvas._gSize = size; canvas.style.setProperty("--grid-size", size); }
+  if (canvas._gX !== px) { canvas._gX = px; canvas.style.setProperty("--grid-x", px); }
+  if (canvas._gY !== py) { canvas._gY = py; canvas.style.setProperty("--grid-y", py); }
+  if (canvas._gR !== ir) { canvas._gR = ir; canvas.style.setProperty("--grid-dot-r", ir); }
+  if (canvas._gE !== ie) { canvas._gE = ie; canvas.style.setProperty("--grid-dot-end", ie); }
 }
 /* ── 画布坐标轴（横轴 / 纵轴边缘的灰色小数字）────────────────────────────────
    只是坐标提示：屏幕像素 → 世界坐标 = (屏幕像素 - 相机平移) / 缩放（与 toStage 同一份口径），
@@ -7197,20 +7197,25 @@ function paintCanvasAxis(host, items, axis) {
       el.className = "ca-tick";
       host.appendChild(el);
     }
-    el.style.display = "";
-    el.textContent = items[i].t;
-    if (axis === "x") el.style.left = items[i].p + "px";
-    else el.style.top = items[i].p + "px";
+    if (el._vis !== true) { el._vis = true; el.style.display = ""; }
+    if (el._t !== items[i].t) { el._t = items[i].t; el.textContent = items[i].t; }
+    if (el._p !== items[i].p) {
+      el._p = items[i].p;
+      if (axis === "x") el.style.left = items[i].p + "px";
+      else el.style.top = items[i].p + "px";
+    }
   }
-  for (let i = items.length; i < kids.length; i++) kids[i].style.display = "none";
+  for (let i = items.length; i < kids.length; i++) {
+    if (kids[i]._vis !== false) { kids[i]._vis = false; kids[i].style.display = "none"; }
+  }
 }
 function syncCanvasAxis() {
   const canvas = $("#canvas"),
     ax = $("#canvasAxisX"),
     ay = $("#canvasAxisY");
   if (!canvas || !ax || !ay || !S.cam) return;
-  const w = canvas.clientWidth,
-    h = canvas.clientHeight;
+  const w = canvas._cw || canvas.clientWidth,
+    h = canvas._ch || canvas.clientHeight;
   if (!w || !h) return;
   const z = S.cam.z > 0 && isFinite(S.cam.z) ? S.cam.z : 1;
   const step = axisStepWorld();
@@ -7237,12 +7242,20 @@ function syncCanvasAxis() {
 }
 /** 坐标轴挂载：首次画出 + 画布尺寸变化（窗口缩放 / 左右栏拖动）后重排 */
 function bindCanvasAxis() {
-  syncCanvasAxis();
   const canvas = $("#canvas");
+  if (canvas) {
+    canvas._cw = canvas.clientWidth;
+    canvas._ch = canvas.clientHeight;
+  }
+  syncCanvasAxis();
   if (!canvas || typeof ResizeObserver !== "function") return;
   try {
-    /* 观察器挂在画布元素上（不挂全局）：窗口缩放 / 左右栏拖动改尺寸后刻度跟着重排 */
-    canvas._canvasAxisRo = new ResizeObserver(() => syncCanvasAxis());
+    /* 观察器挂在画布元素上（不挂全局）：窗口缩放 / 左右栏拖动改尺寸后先刷缓存宽高再重排刻度 */
+    canvas._canvasAxisRo = new ResizeObserver(() => {
+      canvas._cw = canvas.clientWidth;
+      canvas._ch = canvas.clientHeight;
+      syncCanvasAxis();
+    });
     canvas._canvasAxisRo.observe(canvas);
   } catch (_) {}
 }
@@ -15191,7 +15204,7 @@ function applyTransform() {
   const st = $("#stage");
   if (!st) return;
   clampCam();
-  st.style.transform = `translate(${S.cam.x}px, ${S.cam.y}px) scale(${S.cam.z})`;
+  st.style.transform = `translate3d(${S.cam.x}px, ${S.cam.y}px, 0) scale(${S.cam.z})`;
   /* 录制旁路：S.cam 的唯一汇聚点就在这一句之后（不录时是一句布尔判断，零开销） */
   takeRecordCam();
   /* 缩略模式跟着相机走：高清总览图逐块挪相机时也走到这里，所以「拍出来的图跟当前
@@ -15239,9 +15252,12 @@ function setCanvasPanning(on) {
   if (st) {
     /* 平移全程只改 stage 的 transform（不整幅重绘）：把变换显式交给合成器，
        别让浏览器在每一帧重新栅格化整棵子树 —— 图像 / 视频预览因此不再发虚、闪动。
-       抬起时立刻撤掉 will-change，不留长期图层占用。 */
+       抬起时立刻撤掉 will-change（若同时处于滚轮缩放尾段则留给缩放定时器收尾）。 */
     if (on) st.style.willChange = "transform";
-    else st.style.willChange = "";
+    else if (!canvas || !canvas.classList.contains("is-zooming")) {
+      st.style.willChange = "";
+      S._panBounds = null;
+    }
   }
   /* 节点本身也要提层：媒体元素在缩放的父层里每帧重采样一次，是最显眼的「闪」 */
   try {
@@ -15249,6 +15265,30 @@ function setCanvasPanning(on) {
       .querySelectorAll(".fn-canvas .wf-node")
       .forEach((el) => el.classList.toggle("pan-live", !!on));
   } catch (_) {}
+}
+
+let _zoomInteractTimer = 0;
+function bumpZoomInteraction() {
+  const canvas = $("#canvas");
+  if (canvas && !canvas.classList.contains("is-zooming")) {
+    canvas.classList.add("is-zooming");
+  }
+  const st = $("#stage");
+  if (st && st.style.willChange !== "transform") {
+    st.style.willChange = "transform";
+  }
+  if (_zoomInteractTimer) clearTimeout(_zoomInteractTimer);
+  _zoomInteractTimer = setTimeout(() => {
+    _zoomInteractTimer = 0;
+    const c = $("#canvas");
+    if (c) c.classList.remove("is-zooming");
+    const s = $("#stage");
+    if (s && (!c || !c.classList.contains("is-panning"))) {
+      s.style.willChange = "";
+      S._panBounds = null;
+    }
+    try { rememberLevelView(S.wf); } catch (_) {}
+  }, 160);
 }
 
 /* 一键居中：重新定位到当前画布可见内容中心。
@@ -15324,12 +15364,13 @@ function clampCam() {
      这里再夹一次会把最后一行/列推回可平移范围，那一块的画面就整体左/上移，
      成图右（下）边多出一条重复内容。故截图期间一律不夹。 */
   if (S._capturingCanvas) return;
-  const bounds = canvasWorldBounds();
-  if (!bounds || !S.cam) return;
   const canvas = $("#canvas");
-  if (!canvas) return;
-  const vw = canvas.clientWidth || 800;
-  const vh = canvas.clientHeight || 600;
+  if (!canvas || !S.cam) return;
+  const interacting = canvas.classList.contains("is-panning") || canvas.classList.contains("is-zooming");
+  const bounds = interacting ? (S._panBounds || (S._panBounds = canvasWorldBounds())) : ((S._panBounds = null), canvasWorldBounds());
+  if (!bounds) return;
+  const vw = canvas._cw || canvas.clientWidth || 800;
+  const vh = canvas._ch || canvas.clientHeight || 600;
   const z = S.cam.z > 0 && isFinite(S.cam.z) ? S.cam.z : 1;
   const pad = CAM_PAN_PAD;
   const { minX, minY, maxX, maxY } = bounds;
@@ -24275,11 +24316,10 @@ function bindCanvas() {
       S.cam.x = mx - (mx - S.cam.x) * ratio;
       S.cam.y = my - (my - S.cam.y) * ratio;
       S.cam.z = nz;
-      /* 缩放只改 stage transform，连线在 stage 内无需重算；状态栏合并到下一帧 */
+      /* 缩放只改 stage transform，连线在 stage 内无需重算；状态栏与镜头存档在 160ms 防抖后收尾 */
       S._zoomStatusPending = true;
+      bumpZoomInteraction();
       applyTransformSoon();
-      /* 滚轮缩放结束即写回当前层的镜头（下次回到这一层还是这个取景） */
-      rememberLevelView(S.wf);
     },
     { passive: false },
   );

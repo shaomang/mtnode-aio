@@ -33,6 +33,7 @@ const stepReporter = require("../plugins/install-step-reporter.js");
 const installKill = require("../plugins/install-cancel.js");
 const selfcheck = require("../plugins/plugin-selfcheck.js");
 const mirrors = require("../cn-mirrors.js");
+const comfyTheme = require("../comfy/comfy-theme.js");
 const bp = require("../backend-python.js");
 const it = require("./infinitetalk-workflows.js");
 const comfyWf = require("../comfy/comfy-workflows.js");
@@ -1471,7 +1472,7 @@ function openConsoleWindow() {
     width: 1080,
     height: 760,
     title: "InfiniteTalk 数字人",
-    backgroundColor: "#0f1115",
+    backgroundColor: comfyTheme.windowBgForTheme(comfyTheme.currentTheme()),
     autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, "preload-infinitetalk.js"),
@@ -1480,6 +1481,7 @@ function openConsoleWindow() {
       sandbox: false,
     },
   });
+  comfyTheme.registerThemeWindow(consoleWin);
   consoleWin.loadFile(path.join(__dirname, "ui", "index.html"));
   consoleWin.on("closed", () => {
     consoleWin = null;

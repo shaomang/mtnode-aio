@@ -60,6 +60,7 @@ function createMiniChat(opts) {
   /* 迷你窗自己的界面词条：键 = 小窗用的稳定 id，值 = 已本地化的文案。
      只有这里一处产出，页面拿到的就是成品字符串（页面不做语言判断）。 */
   const i18nDict = typeof o.i18nDict === "function" ? o.i18nDict : () => ({});
+  const themeBus = o.themeBus && typeof o.themeBus === "object" ? o.themeBus : null;
   const log = typeof o.log === "function" ? o.log : () => {};
 
   let win = null;
@@ -263,6 +264,8 @@ function createMiniChat(opts) {
     const saved = readStore();
     const bw = Math.max(MIN_W, Number(bounds && bounds.width) || Number(saved.width) || DEFAULT_W);
     const bh = Math.max(MIN_H, Number(bounds && bounds.height) || Number(saved.height) || DEFAULT_H);
+    const curTheme = themeBus && typeof themeBus.currentTheme === "function" ? themeBus.currentTheme() : "industrial";
+    const bgHex = themeBus && typeof themeBus.windowBgForTheme === "function" ? themeBus.windowBgForTheme(curTheme) : "#0d1016";
     const w = new BrowserWindow({
       width: bw,
       height: bh,
@@ -277,7 +280,7 @@ function createMiniChat(opts) {
       show: false,
       title: t("快捷会话"),
       icon: iconPath || undefined,
-      backgroundColor: "#0d1016",
+      backgroundColor: bgHex,
       webPreferences: {
         preload: preloadPath,
         contextIsolation: true,
@@ -285,8 +288,12 @@ function createMiniChat(opts) {
         sandbox: true,
         webviewTag: false,
         spellcheck: false,
+        additionalArguments: ["--mtnode-theme=" + curTheme],
       },
     });
+    if (themeBus && typeof themeBus.registerThemeWindow === "function") {
+      themeBus.registerThemeWindow(w);
+    }
     try {
       w.setMenu(null);
     } catch (_) {}

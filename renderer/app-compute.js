@@ -190,10 +190,21 @@
     },
     catalog: DEFAULT_CATALOG,
     history: {
+      hasUsedCompute: false,
       provide: [],
       rent: [],
       filterModel: "",
       search: "",
+    },
+    ledger: {
+      open: false,
+      direction: "all", // 'all' | 'provide' | 'rent'
+      model: "",
+      status: "all", // 'all' | 'completed' | 'failed' | 'cancelled'
+      search: "",
+      page: 1,
+      pageSize: 80,
+      pruneBeforeIso: "",
     },
     market: {
       loading: false,
@@ -505,6 +516,7 @@
       m.loading = false;
       paintHeader();
       if (modalEl && !modalEl.hidden) renderBody();
+      if (ledgerModalEl && !ledgerModalEl.hidden) renderLedgerModal();
     }
   }
 
@@ -515,8 +527,15 @@
       if (r && r.ok) {
         state.history.provide = Array.isArray(r.provide) ? r.provide : [];
         state.history.rent = Array.isArray(r.rent) ? r.rent : [];
+        state.history.hasUsedCompute = !!(
+          r.hasUsedCompute ||
+          state.history.provide.length > 0 ||
+          state.history.rent.length > 0
+        );
       }
     } catch {}
+    paintFooterLedger();
+    if (ledgerModalEl && !ledgerModalEl.hidden) renderLedgerModal();
   }
 
   async function refreshAll() {
@@ -3145,6 +3164,873 @@
     });
   }
 
+  let ledgerModalEl = null;
+  let ledgerHoverEl = null;
+  let ledgerHoverHideTimer = null;
+  let ledgerLastBoundaryMs = 0;
+
+  /** 获取本地时间每日 05:00 作为「本日」起始时间戳（早于 05:00 则归属前一日 05:00 起）。 */
+  function getDailyResetBoundaryMs(nowMs) {
+    const d = new Date(Number(nowMs) || Date.now());
+    const b = new Date(d.getFullYear(), d.getMonth(), d.getDate(), 5, 0, 0, 0);
+    if (d.getHours() < 5) b.setDate(b.getDate() - 1);
+    return b.getTime();
+  }
+
+  function formatDateTimeLocalValue(ts) {
+    const d = new Date(Number(ts) || Date.now());
+    const pad = (v) => String(v).padStart(2, "0");
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  }
+
+  function fmtHoverTimeShort(ts) {
+    const n = Number(ts);
+    if (!Number.isFinite(n) || n <= 0) return "--:--";
+    const d = new Date(n);
+    const pad = (v) => String(v).padStart(2, "0");
+    return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  }
+
+  function calcLedgerRecordDelta(rec) {
+    if (!rec) return 0;
+    const settled = rec.status === "completed" || (rec.status === "cancelled" && rec.forfeited);
+    if (rec.role === "provide") {
+      return settled ? Math.round((Number(rec.totalCoins) || 0) * 10000) / 10000 : 0;
+    }
+    const base = settled ? Number(rec.totalCoins) || 0 : 0;
+    const relay = Number(rec.relayCoins) || 0;
+    return Math.round((base + relay) * 10000) / 10000;
+  }
+
+  function getMergedLedgerRecords() {
+    const out = [];
+    for (const r of state.history.provide || []) {
+      if (r) out.push(Object.assign({}, r, { role: "provide" }));
+    }
+    for (const r of state.history.rent || []) {
+      if (r) out.push(Object.assign({}, r, { role: "rent" }));
+    }
+    out.sort((a, b) => {
+      const tb = Number(b.finishedAt || b.startedAt) || 0;
+      const ta = Number(a.finishedAt || a.startedAt) || 0;
+      return tb - ta;
+    });
+    return out;
+  }
+
+  function computeLedgerSummary(nowMs) {
+    const boundaryMs = getDailyResetBoundaryMs(nowMs);
+    const all = getMergedLedgerRecords();
+    let todayIncome = 0;
+    let todayExpense = 0;
+    let todayCount = 0;
+    let totalIncome = 0;
+    let totalExpense = 0;
+    let incomeCount = 0;
+    let expenseCount = 0;
+    let successCount = 0;
+    let totalRelayCoins = 0;
+    let totalRelayBytes = 0;
+    const byModel = new Map();
+
+    for (const rec of all) {
+      const ts = Number(rec.finishedAt || rec.startedAt) || 0;
+      const amt = calcLedgerRecordDelta(rec);
+      const isProv = rec.role === "provide";
+      if (rec.status === "completed") successCount += 1;
+      if (!isProv) {
+        totalRelayCoins += Number(rec.relayCoins) || 0;
+        totalRelayBytes += Number(rec.relayBytes) || 0;
+      }
+      if (isProv) {
+        incomeCount += 1;
+        totalIncome += amt;
+        if (ts >= boundaryMs) {
+          todayIncome += amt;
+          todayCount += 1;
+        }
+      } else {
+        expenseCount += 1;
+        totalExpense += amt;
+        if (ts >= boundaryMs) {
+          todayExpense += amt;
+          todayCount += 1;
+        }
+      }
+      const mid = String(rec.modelId || "unknown");
+      if (!byModel.has(mid)) {
+        byModel.set(mid, { modelId: mid, count: 0, income: 0, expense: 0 });
+      }
+      const mb = byModel.get(mid);
+      mb.count += 1;
+      if (isProv) mb.income += amt;
+      else mb.expense += amt;
+    }
+
+    const r2 = (n) => Math.round(n * 100) / 100;
+    return {
+      boundaryMs,
+      all,
+      todayIncome: r2(todayIncome),
+      todayExpense: r2(todayExpense),
+      todayNet: r2(todayIncome - todayExpense),
+      todayCount,
+      totalIncome: r2(totalIncome),
+      totalExpense: r2(totalExpense),
+      totalNet: r2(totalIncome - totalExpense),
+      totalCount: all.length,
+      incomeCount,
+      expenseCount,
+      successCount,
+      successRate: all.length ? Math.round((successCount / all.length) * 100) : 0,
+      totalRelayCoins: r2(totalRelayCoins),
+      totalRelayBytes,
+      byModel: Array.from(byModel.values()).sort((a, b) => b.count - a.count),
+    };
+  }
+
+  function hasUsedComputeSharing() {
+    return !!(
+      state.history.hasUsedCompute ||
+      (state.history.provide && state.history.provide.length > 0) ||
+      (state.history.rent && state.history.rent.length > 0)
+    );
+  }
+
+  function isPeerFavorite(uid) {
+    const id = String(uid || "").trim();
+    if (!id) return false;
+    return Array.isArray(state.market.favorites) && state.market.favorites.includes(id);
+  }
+
+  async function toggleLedgerFavorite(uid) {
+    const id = String(uid || "").trim();
+    if (!id || !window.api || !window.api.computeToggleFavorite) return;
+    try {
+      const r = await window.api.computeToggleFavorite(id);
+      if (r && r.ok) {
+        if (Array.isArray(r.favorites)) state.market.favorites = r.favorites;
+        else {
+          const cur = Array.isArray(state.market.favorites) ? state.market.favorites.slice() : [];
+          const idx = cur.indexOf(id);
+          if (r.favorited && idx < 0) cur.push(id);
+          else if (!r.favorited && idx >= 0) cur.splice(idx, 1);
+          state.market.favorites = cur;
+        }
+        if (typeof toast === "function") {
+          toast(isPeerFavorite(id) ? T("已收藏该算力用户") : T("已取消收藏该用户"), "ok");
+        }
+        if (ledgerModalEl && !ledgerModalEl.hidden) renderLedgerModal();
+        if (modalEl && !modalEl.hidden && state.activeTab === "market") renderBody();
+      } else if (typeof toast === "function") {
+        toast((r && (r.message || r.error)) || T("收藏操作失败，请确认已登录账号"), "err");
+      }
+    } catch (e) {
+      if (typeof toast === "function") toast(String((e && e.message) || e), "err");
+    }
+  }
+
+  function addonLabelsForRecord(rec) {
+    const detail = rec && rec.billingDetail && typeof rec.billingDetail === "object" ? rec.billingDetail : null;
+    if (!detail) return [];
+    const spec = specOf(rec.modelId);
+    const catalogAddons = (spec && Array.isArray(spec.addons) ? spec.addons : []);
+    const active = Array.isArray(detail.activeAddons) ? detail.activeAddons : [];
+    const bd = Array.isArray(detail.addonBreakdown) ? detail.addonBreakdown : [];
+    const out = [];
+    for (const k of active) {
+      const def = catalogAddons.find((a) => a && a.key === k);
+      const bdItem = bd.find((b) => b && b.key === k);
+      const label = (def && def.label) || String(k);
+      const coinsTxt = bdItem && Number(bdItem.coins) > 0 ? ` (+${formatCoins(bdItem.coins)})` : "";
+      out.push(label + coinsTxt);
+    }
+    return out;
+  }
+
+  function formatParamChipsHtml(rec) {
+    const ps = rec && rec.paramsSummary && typeof rec.paramsSummary === "object" ? rec.paramsSummary : null;
+    if (!ps) return "";
+    const mid = String((rec && rec.modelId) || "");
+    const chips = [];
+    if (mid === "breeze-tts-local") {
+      const modeMap = { design: T("音色设计"), clone: T("音色克隆"), direction: T("音色导演"), auto: T("自动") };
+      if (ps.mode) chips.push(modeMap[ps.mode] || ps.mode);
+      if (ps.purpose === "voice_design") chips.push(T("音色构建试听"));
+      if (ps.chars) chips.push(`${ps.chars} ${T("字")}`);
+      if (ps.hasRefAudio) chips.push(T("含参考音频"));
+      if (ps.cfgScale) chips.push(`CFG ${ps.cfgScale}`);
+      if (ps.seed) chips.push(`Seed ${ps.seed}`);
+      if (ps.speed && Number(ps.speed) !== 1) chips.push(`${ps.speed}×`);
+      if (ps.format) chips.push(String(ps.format).toUpperCase());
+    } else if (mid === "minimax-h3") {
+      if (ps.resolution) chips.push(ps.resolution);
+      if (ps.duration) chips.push(`${ps.duration}s`);
+      if (ps.steps) chips.push(`${ps.steps} ${T("步")}`);
+      if (ps.workflowId) chips.push(`${T("工作流")}: ${ps.workflowId}`);
+      if (ps.hasRefImage) chips.push(T("参考图"));
+      if (ps.hasRefVideo) chips.push(T("参考视频"));
+      if (ps.hasRefAudio) chips.push(T("参考音频"));
+    } else if (mid === "qwen-image-local" || mid === "flux3-klein-local") {
+      if (ps.width && ps.height) chips.push(`${ps.width}×${ps.height}`);
+      if (ps.steps) chips.push(`${ps.steps} ${T("步")}`);
+      if (ps.precision) chips.push(String(ps.precision).toUpperCase());
+      if (ps.refImageCount > 0) chips.push(`${T("参考图")} ×${ps.refImageCount}`);
+      if (ps.hasMask) chips.push(T("蒙版重绘"));
+    } else if (mid === "yue2-local") {
+      if (ps.durationSec) chips.push(`${ps.durationSec}s`);
+      if (ps.cot) chips.push(`CoT: ${ps.cot}`);
+      if (ps.hasAbc) chips.push("ABC");
+    } else if (mid === "infinitetalk-local") {
+      if (ps.mode) chips.push(ps.mode.toUpperCase());
+      if (ps.resolution) chips.push(ps.resolution);
+      if (ps.durationSec) chips.push(`${ps.durationSec}s`);
+    } else if (mid === "soulxflashhead-local") {
+      if (ps.durationSec) chips.push(`${ps.durationSec}s`);
+      if (ps.steps) chips.push(`${ps.steps} ${T("步")}`);
+    } else if (mid === "moss-music") {
+      if (ps.model) chips.push(ps.model);
+      if (ps.quant) chips.push(String(ps.quant).toUpperCase());
+      if (ps.longAudio) chips.push(T("长音频分块"));
+    } else if (mid === "video-upscale-local") {
+      if (ps.scale) chips.push(`${ps.scale}× ${T("超分")}`);
+      if (ps.durationSec) chips.push(`${ps.durationSec}s`);
+    } else if (mid === "video-interp-local") {
+      if (ps.multiplier) chips.push(`${ps.multiplier}× ${T("补帧")}`);
+      if (ps.durationSec) chips.push(`${ps.durationSec}s`);
+    } else if (ps.skuId) {
+      chips.push(ps.skuId);
+    }
+    return chips.map((c) => `<span class="cmp-ledger-chip">${escHtml(c)}</span>`).join("");
+  }
+
+  function closeLedgerHoverPop() {
+    if (ledgerHoverHideTimer) {
+      clearTimeout(ledgerHoverHideTimer);
+      ledgerHoverHideTimer = null;
+    }
+    if (ledgerHoverEl) {
+      try { ledgerHoverEl.remove(); } catch {}
+      ledgerHoverEl = null;
+    }
+  }
+
+  function scheduleCloseLedgerHoverPop() {
+    if (ledgerHoverHideTimer) clearTimeout(ledgerHoverHideTimer);
+    ledgerHoverHideTimer = setTimeout(() => {
+      closeLedgerHoverPop();
+    }, 180);
+  }
+
+  function openLedgerHoverPop() {
+    const anchor = document.getElementById("sbComputeLedger");
+    if (!anchor || anchor.hidden || !hasUsedComputeSharing()) return;
+    if (ledgerHoverHideTimer) {
+      clearTimeout(ledgerHoverHideTimer);
+      ledgerHoverHideTimer = null;
+    }
+    const summary = computeLedgerSummary(Date.now());
+    const recent20 = summary.all.slice(0, 20);
+    if (!ledgerHoverEl) {
+      ledgerHoverEl = document.createElement("div");
+      ledgerHoverEl.id = "cmpLedgerHoverPop";
+      ledgerHoverEl.className = "cmp-ledger-hover";
+      ledgerHoverEl.addEventListener("mouseenter", () => {
+        if (ledgerHoverHideTimer) {
+          clearTimeout(ledgerHoverHideTimer);
+          ledgerHoverHideTimer = null;
+        }
+      });
+      ledgerHoverEl.addEventListener("mouseleave", () => {
+        scheduleCloseLedgerHoverPop();
+      });
+      document.body.appendChild(ledgerHoverEl);
+    }
+
+    const rowsHtml = recent20.length
+      ? recent20
+          .map((it) => {
+            const isProv = it.role === "provide";
+            const meta = MODEL_META[it.modelId] || { icon: "⚡", shortName: it.modelId };
+            const peerName = it.peerNickname || it.peerUserId || (isProv ? T("远端用户") : T("云端节点"));
+            const amt = calcLedgerRecordDelta(it);
+            const settled = it.status === "completed" || (it.status === "cancelled" && it.forfeited);
+            const amtHtml = settled
+              ? amt > 0
+                ? `<span style="color:${isProv ? "var(--ef-ok, var(--green))" : "var(--orange, #f59e0b)"}">${isProv ? "+" : "-"}${formatCoins(amt)}</span>`
+                : `<span style="color:var(--green)">0</span>`
+              : `<span class="cmp-muted">${escHtml(it.status === "cancelled" ? T("已退") : T("失败"))}</span>`;
+            const unitTxt = Number(it.units) > 0 && it.unitLabel ? `${formatNumTrim(it.units)}${it.unitLabel}` : "";
+            return (
+              `<div class="cmp-ledger-hover-row" data-hover-open="1">` +
+              `  <span class="cmp-ledger-dir-tag ${isProv ? "in" : "out"}">${isProv ? T("收") : T("支")}</span>` +
+              `  <div class="cmp-ledger-hover-main">` +
+              `    <div class="cmp-ledger-hover-m1"><span>${meta.icon}</span><span>${escHtml(meta.shortName)}</span>${unitTxt ? `<span class="cmp-muted" style="font-weight:400">· ${escHtml(unitTxt)}</span>` : ""}</div>` +
+              `    <div class="cmp-ledger-hover-m2">${escHtml(peerName)} · ${escHtml(fmtHoverTimeShort(it.finishedAt || it.startedAt))}</div>` +
+              `  </div>` +
+              `  <div class="cmp-ledger-hover-amt">${amtHtml}</div>` +
+              `</div>`
+            );
+          })
+          .join("")
+      : `<div style="padding:18px;text-align:center;color:var(--muted);font-size:11.5px">${escHtml(T("已有算力调用记录将在此显示"))}</div>`;
+
+    ledgerHoverEl.innerHTML =
+      `<div class="cmp-ledger-hover-hd">` +
+      `  <div class="cmp-ledger-hover-title"><span class="sb-cmp-ledger-led"></span><span>${escHtml(T("算力收支遥测 · 最近 20 条"))}</span></div>` +
+      `  <span class="cmp-ledger-hover-sub">${escHtml(T("05:00日清零"))}</span>` +
+      `</div>` +
+      `<div class="cmp-ledger-hover-list">${rowsHtml}</div>` +
+      `<div class="cmp-ledger-hover-ft">` +
+      `  <span>${escHtml(T("累计"))}: <strong style="color:var(--green)">+${formatCoins(summary.totalIncome)}</strong> / <strong style="color:var(--orange)">-${formatCoins(summary.totalExpense)}</strong></span>` +
+      `  <span style="color:var(--ef-signal, var(--cyan));cursor:pointer" data-hover-open="1">${escHtml(T("点击打开完整统计 ↗"))}</span>` +
+      `</div>`;
+
+    ledgerHoverEl.querySelectorAll("[data-hover-open]").forEach((n) => {
+      n.onclick = (ev) => {
+        ev.stopPropagation();
+        closeLedgerHoverPop();
+        openLedgerModal();
+      };
+    });
+
+    const rect = anchor.getBoundingClientRect();
+    const popW = Math.min(440, window.innerWidth - 24);
+    const left = Math.max(12, Math.min(rect.right - popW, window.innerWidth - popW - 12));
+    const bottom = Math.max(36, window.innerHeight - rect.top + 8);
+    ledgerHoverEl.style.left = left + "px";
+    ledgerHoverEl.style.bottom = bottom + "px";
+  }
+
+  function paintFooterLedger() {
+    const el = document.getElementById("sbComputeLedger");
+    if (!el) return;
+    if (!hasUsedComputeSharing()) {
+      el.hidden = true;
+      el.textContent = "";
+      closeLedgerHoverPop();
+      return;
+    }
+    el.hidden = false;
+    const nowMs = Date.now();
+    ledgerLastBoundaryMs = getDailyResetBoundaryMs(nowMs);
+    const s = computeLedgerSummary(nowMs);
+    el.innerHTML =
+      `<span class="sb-cmp-ledger-led" aria-hidden="true"></span>` +
+      `<span class="sb-cmp-ledger-tag">${escHtml(T("算力"))}</span>` +
+      `<span class="sb-cmp-ledger-pair">` +
+      `  <span class="sb-cmp-ledger-in">+${escHtml(formatCoins(s.todayIncome))}</span>` +
+      `  <span class="sb-cmp-ledger-sep">/</span>` +
+      `  <span class="sb-cmp-ledger-out">-${escHtml(formatCoins(s.todayExpense))}</span>` +
+      `</span>` +
+      coinIconHtml("sm");
+
+    if (!el.dataset.boundLedger) {
+      el.dataset.boundLedger = "1";
+      el.addEventListener("mouseenter", () => openLedgerHoverPop());
+      el.addEventListener("mouseleave", () => scheduleCloseLedgerHoverPop());
+      el.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        closeLedgerHoverPop();
+        openLedgerModal();
+      });
+      el.addEventListener("keydown", (ev) => {
+        if (ev.key === "Enter" || ev.key === " ") {
+          ev.preventDefault();
+          closeLedgerHoverPop();
+          openLedgerModal();
+        }
+      });
+    }
+  }
+
+  function openConfirmPruneLedgerModal(beforeTs, matchCount) {
+    return new Promise((resolve) => {
+      const wrap = document.createElement("div");
+      wrap.className = "compute-picker-backdrop";
+      wrap.setAttribute("role", "dialog");
+      wrap.setAttribute("aria-modal", "true");
+      wrap.setAttribute("data-persistent", "1");
+
+      wrap.innerHTML =
+        `<div class="compute-picker-modal" style="width:min(460px,92vw)">` +
+        `  <div class="compute-picker-hd">` +
+        `    <h4>🗑️ ${escHtml(T("确认清空指定时间之前的算力记录"))}</h4>` +
+        `    <button type="button" class="compute-icon-btn" id="cmpPruneX">✕</button>` +
+        `  </div>` +
+        `  <div class="compute-picker-body">` +
+        `    <div style="font-size:12.5px;line-height:1.65;color:var(--ink)">` +
+        `      ${escHtml(T("将永久删除早于以下时间的所有算力收入/支出记录（该时间之后的记录将完整保留）："))}` +
+        `    </div>` +
+        `    <div class="cmp-card-soft" style="font-family:var(--mono);font-size:12px">` +
+        `      <div>${escHtml(T("截止时间"))}: <strong>${escHtml(fmtHistTime(beforeTs))}</strong></div>` +
+        `      <div style="margin-top:4px;color:var(--orange)">${escHtml(T("预计清除条数"))}: <strong>${matchCount}</strong> ${escHtml(T("条"))}</div>` +
+        `    </div>` +
+        `  </div>` +
+        `  <div class="compute-picker-ft">` +
+        `    <button type="button" class="cmp-btn ghost" id="cmpPruneCancel">${escHtml(T("取消"))}</button>` +
+        `    <button type="button" class="cmp-btn danger" id="cmpPruneConfirm">${escHtml(T("确认清空"))}</button>` +
+        `  </div>` +
+        `</div>`;
+
+      document.body.appendChild(wrap);
+      const cleanup = (ans) => {
+        document.removeEventListener("keydown", onKey, true);
+        try { wrap.remove(); } catch {}
+        resolve(ans);
+      };
+      const onKey = (ev) => {
+        if (ev.key === "Escape") {
+          ev.stopPropagation();
+          cleanup(false);
+        }
+      };
+      document.addEventListener("keydown", onKey, true);
+      wrap.querySelector("#cmpPruneX").onclick = () => cleanup(false);
+      wrap.querySelector("#cmpPruneCancel").onclick = () => cleanup(false);
+      wrap.querySelector("#cmpPruneConfirm").onclick = () => cleanup(true);
+    });
+  }
+
+  function ensureLedgerModal() {
+    if (ledgerModalEl) return ledgerModalEl;
+    const wrap = document.createElement("div");
+    wrap.id = "computeLedgerBackdrop";
+    wrap.className = "compute-ledger-backdrop";
+    wrap.hidden = true;
+    wrap.setAttribute("role", "dialog");
+    wrap.setAttribute("aria-modal", "true");
+    wrap.setAttribute("data-persistent", "1");
+    wrap.innerHTML =
+      `<div class="compute-ledger-modal" id="computeLedgerModal">` +
+      `  <div class="compute-ledger-hd">` +
+      `    <div class="compute-ledger-title-wrap">` +
+      `      <div class="compute-ledger-badge">◈</div>` +
+      `      <div>` +
+      `        <h3 class="compute-ledger-title"><span class="sb-cmp-ledger-led"></span><span>${escHtml(T("算力收支遥测统计"))}</span></h3>` +
+      `        <div class="compute-ledger-sub">COMPUTE TELEMETRY LEDGER // DAILY RESET 05:00 LOCAL // E2EE VERIFIED</div>` +
+      `      </div>` +
+      `    </div>` +
+      `    <div class="compute-ledger-hd-ops">` +
+      `      <button type="button" class="cmp-btn sm" id="cmpLedgerOpenCenter">⚡ ${escHtml(T("算力中心"))}</button>` +
+      `      <button type="button" class="cmp-btn sm" id="cmpLedgerRefresh">↻ ${escHtml(T("刷新"))}</button>` +
+      `      <button type="button" class="compute-icon-btn" id="cmpLedgerCloseX" title="${escHtml(T("关闭"))}">✕</button>` +
+      `    </div>` +
+      `  </div>` +
+      `  <div class="compute-ledger-body" id="cmpLedgerBody"></div>` +
+      `  <div class="compute-picker-ft" style="justify-content:space-between">` +
+      `    <span style="font-family:var(--mono);font-size:11px;color:var(--muted)" id="cmpLedgerFtMeta"></span>` +
+      `    <button type="button" class="cmp-btn sm" id="cmpLedgerCloseBtn">${escHtml(T("关闭"))}</button>` +
+      `  </div>` +
+      `</div>`;
+
+    document.body.appendChild(wrap);
+    wrap.querySelector("#cmpLedgerCloseX").onclick = closeLedgerModal;
+    wrap.querySelector("#cmpLedgerCloseBtn").onclick = closeLedgerModal;
+    wrap.querySelector("#cmpLedgerOpenCenter").onclick = () => {
+      closeLedgerModal();
+      openModal("market");
+    };
+    wrap.querySelector("#cmpLedgerRefresh").onclick = async () => {
+      await refreshHistory();
+      await refreshMarket({ all: true });
+      renderLedgerModal();
+    };
+    ledgerModalEl = wrap;
+    return wrap;
+  }
+
+  function closeLedgerModal() {
+    state.ledger.open = false;
+    if (ledgerModalEl) {
+      ledgerModalEl.hidden = true;
+      ledgerModalEl.setAttribute("aria-hidden", "true");
+    }
+    document.removeEventListener("keydown", onLedgerEscKey, true);
+  }
+
+  function onLedgerEscKey(ev) {
+    if (ev.key === "Escape" && ledgerModalEl && !ledgerModalEl.hidden) {
+      if (document.querySelector(".compute-picker-backdrop")) return;
+      ev.stopPropagation();
+      closeLedgerModal();
+    }
+  }
+
+  function openLedgerModal() {
+    const wrap = ensureLedgerModal();
+    state.ledger.open = true;
+    state.ledger.page = 1;
+    if (!state.ledger.pruneBeforeIso) {
+      state.ledger.pruneBeforeIso = formatDateTimeLocalValue(Date.now() - 30 * 86400 * 1000);
+    }
+    wrap.hidden = false;
+    wrap.setAttribute("aria-hidden", "false");
+    document.addEventListener("keydown", onLedgerEscKey, true);
+    renderLedgerModal();
+    refreshHistory();
+    if (!state.market.loaded && !state.market.loading) {
+      refreshMarket({ all: true }).catch(() => {});
+    }
+  }
+
+  function renderLedgerModal() {
+    if (!ledgerModalEl || ledgerModalEl.hidden) return;
+    const body = ledgerModalEl.querySelector("#cmpLedgerBody");
+    const ftMeta = ledgerModalEl.querySelector("#cmpLedgerFtMeta");
+    if (!body) return;
+
+    let focusId = "";
+    let focusPos = null;
+    const ae = document.activeElement;
+    if (ae && body.contains(ae) && ae.id) {
+      focusId = ae.id;
+      if (typeof ae.selectionStart === "number") {
+        focusPos = [ae.selectionStart, ae.selectionEnd];
+      }
+    }
+    const prevScrollTop = body.scrollTop;
+
+    const L = state.ledger;
+    const sum = computeLedgerSummary(Date.now());
+    const q = String(L.search || "").trim().toLowerCase();
+
+    const filtered = sum.all.filter((it) => {
+      if (!it) return false;
+      if (L.direction === "provide" && it.role !== "provide") return false;
+      if (L.direction === "rent" && it.role !== "rent") return false;
+      if (L.model && it.modelId !== L.model) return false;
+      if (L.status !== "all" && it.status !== L.status) return false;
+      if (q) {
+        const meta = MODEL_META[it.modelId] || {};
+        const paramsStr = it.paramsSummary ? JSON.stringify(it.paramsSummary) : "";
+        const addonsStr = addonLabelsForRecord(it).join(" ");
+        const hay = `${it.id || ""} ${it.modelId || ""} ${meta.shortName || ""} ${it.skuId || ""} ${it.peerNickname || ""} ${it.peerUserId || ""} ${it.deviceName || ""} ${it.ruleName || ""} ${it.error || ""} ${paramsStr} ${addonsStr}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+
+    const totalPages = Math.max(1, Math.ceil(filtered.length / L.pageSize));
+    if (L.page > totalPages) L.page = totalPages;
+    if (L.page < 1) L.page = 1;
+    const startIdx = (L.page - 1) * L.pageSize;
+    const pageRows = filtered.slice(startIdx, startIdx + L.pageSize);
+
+    const modelChipsHtml = sum.byModel
+      .map((mb) => {
+        const meta = MODEL_META[mb.modelId] || { icon: "⚡", shortName: mb.modelId };
+        const act = L.model === mb.modelId ? " active" : "";
+        return (
+          `<button type="button" class="cmp-ledger-model-chip${act}" data-ledger-model="${escHtml(mb.modelId)}">` +
+          `  <span>${meta.icon}</span>` +
+          `  <strong>${escHtml(meta.shortName)}</strong>` +
+          `  <span class="cmp-muted">(${mb.count})</span>` +
+          (mb.income > 0 ? `<span style="color:var(--ef-ok,var(--green));font-family:var(--mono)">+${formatCoins(mb.income)}</span>` : "") +
+          (mb.expense > 0 ? `<span style="color:var(--orange,#f59e0b);font-family:var(--mono)">-${formatCoins(mb.expense)}</span>` : "") +
+          `</button>`
+        );
+      })
+      .join("");
+
+    const modelOptionsHtml = [`<option value="">${escHtml(T("全部模型"))}</option>`]
+      .concat(
+        catalogList().map((s) => {
+          const meta = MODEL_META[s.modelId] || { icon: "⚡", shortName: s.shortLabel || s.label };
+          return `<option value="${escHtml(s.modelId)}"${L.model === s.modelId ? " selected" : ""}>${escHtml(meta.icon + " " + meta.shortName)}</option>`;
+        }),
+      )
+      .join("");
+
+    const rowsHtml = pageRows.length
+      ? pageRows
+          .map((it) => {
+            const isProv = it.role === "provide";
+            const meta = MODEL_META[it.modelId] || { icon: "⚡", shortName: it.modelId };
+            const spec = specOf(it.modelId);
+            const peerUid = String(it.peerUserId || "").trim();
+            const peerName = it.peerNickname || peerUid || (isProv ? T("远端用户") : T("云端节点"));
+            const fav = isPeerFavorite(peerUid);
+            const ts = Number(it.finishedAt || it.startedAt) || 0;
+            const amt = calcLedgerRecordDelta(it);
+            const settled = it.status === "completed" || (it.status === "cancelled" && it.forfeited);
+            const bd = it.billingDetail || {};
+            const baseCoins = Number(bd.baseCoins) || 0;
+            const addons = addonLabelsForRecord(it);
+            const relayBytes = Number(it.relayBytes) || 0;
+            const relayCoins = Number(it.relayCoins) || 0;
+            const relayMbTxt = relayBytes > 0 ? (relayBytes / (1024 * 1024)).toFixed(2) + " MB" : "";
+            const unitTxt = Number(it.units) > 0 && it.unitLabel ? `${formatNumTrim(it.units)} ${it.unitLabel}` : it.skuId || "—";
+
+            const stCls = it.status === "completed" ? "ok" : it.status === "cancelled" ? "warn" : "bad";
+            const stLabel =
+              it.status === "completed"
+                ? T("已完成")
+                : it.providerCancelled
+                  ? T("主动取消(失败)")
+                  : it.status === "cancelled"
+                    ? it.forfeited
+                      ? isProv
+                        ? T("对方取消(已赔付)")
+                        : T("中途取消(扣费)")
+                      : T("已取消(退回)")
+                    : T("失败");
+
+            const coinDisplayHtml = settled
+              ? amt > 0
+                ? `<div style="font-size:13.5px;font-weight:700;color:${isProv ? "var(--ef-ok,var(--green))" : "var(--orange,#f59e0b)"}">${isProv ? "+" : "-"}${coinBadgeHtml(amt)}</div>`
+                : `<div style="color:var(--ef-ok,var(--green));font-weight:700">${escHtml(T("免费 (0)"))}</div>`
+              : `<div class="cmp-muted">${it.totalCoins > 0 ? T("已全额退回") : T("未扣费")}</div>`;
+
+            return (
+              `<tr>` +
+              `  <td class="cmp-hist-mono">` +
+              `    <div style="color:var(--ink);font-weight:600">${escHtml(fmtHistTime(ts))}</div>` +
+              `    <div class="cmp-hist-sub">${escHtml(T("耗时"))} ${escHtml(fmtHistDuration(it.durationMs))} · ${it.transport === "webrtc" ? "P2P直连" : it.transport === "relay" ? T("加密中转") : "—"}</div>` +
+              `    <div class="cmp-hist-sub" title="${escHtml(it.id)}">ID: ${escHtml(String(it.id || "").slice(0, 14))}</div>` +
+              `  </td>` +
+              `  <td>` +
+              `    <div class="cmp-hist-model">` +
+              `      <span class="cmp-ledger-dir-tag ${isProv ? "in" : "out"}">${isProv ? T("▲ 收入") : T("▼ 支出")}</span>` +
+              `      <span>${meta.icon}</span>` +
+              `      <strong>${escHtml((spec && spec.label) || meta.shortName)}</strong>` +
+              `    </div>` +
+              `    <div class="cmp-hist-sub">${escHtml(T("用量"))}: ${escHtml(unitTxt)}${it.deviceName ? ` · ${escHtml(it.deviceName)}` : ""}</div>` +
+              `  </td>` +
+              `  <td>` +
+              `    <div style="font-weight:600">${escHtml(peerName)}</div>` +
+              (peerUid
+                ? `<div class="cmp-hist-sub cmp-hist-mono" style="display:flex;align-items:center;gap:5px">` +
+                  `  <span>UID: ${escHtml(peerUid)}</span>` +
+                  `  <button type="button" class="cmp-btn sm ghost" style="padding:0 5px;font-size:10px;height:18px" data-ledger-copy="${escHtml(peerUid)}">${escHtml(T("复制"))}</button>` +
+                  `</div>` +
+                  `<button type="button" class="cmp-ledger-fav-btn${fav ? " is-fav" : ""}" data-ledger-fav="${escHtml(peerUid)}" title="${escHtml(fav ? T("取消收藏该用户") : T("收藏该算力用户"))}">` +
+                  `  ${fav ? "★ " + escHtml(T("已收藏")) : "☆ " + escHtml(T("收藏用户"))}` +
+                  `</button>`
+                : "") +
+              `  </td>` +
+              `  <td>` +
+              `    <div style="font-size:11.5px;color:var(--ink)">` +
+              (it.ruleName ? `<span class="cmp-ledger-chip">${escHtml(T("规则"))}: ${escHtml(it.ruleName)}</span> ` : "") +
+              (baseCoins > 0 ? `<span class="cmp-ledger-chip">${escHtml(T("基准"))}: ${formatCoins(baseCoins)}/${escHtml(it.unitLabel || T("次"))}</span>` : "") +
+              `    </div>` +
+              `    <div class="cmp-ledger-chips">` +
+              formatParamChipsHtml(it) +
+              addons.map((a) => `<span class="cmp-ledger-chip addon">+ ${escHtml(a)}</span>`).join("") +
+              (relayBytes > 0
+                ? `<span class="cmp-ledger-chip relay">${escHtml(T("中转"))} ${escHtml(relayMbTxt)}${relayCoins > 0 ? ` (-${formatCoins(relayCoins)})` : ""}</span>`
+                : "") +
+              `    </div>` +
+              `  </td>` +
+              `  <td style="white-space:nowrap">` +
+              `    ${coinDisplayHtml}` +
+              `    <div style="margin-top:4px"><span class="cmp-pill ${stCls}">${escHtml(stLabel)}</span></div>` +
+              (it.error ? `<div class="cmp-hist-err" title="${escHtml(it.error)}">${escHtml(it.error)}</div>` : "") +
+              `  </td>` +
+              `</tr>`
+            );
+          })
+          .join("")
+      : `<tr><td colspan="5" class="cmp-hist-empty">${escHtml(T("暂无符合条件的算力调用记录"))}</td></tr>`;
+
+    body.innerHTML =
+      `<div class="cmp-ledger-kpis">` +
+      `  <div class="cmp-ledger-kpi income">` +
+      `    <span class="cmp-ledger-kpi-lbl">${escHtml(T("今日算力收入 (05:00起)"))}</span>` +
+      `    <div class="cmp-ledger-kpi-val" style="color:var(--ef-ok,var(--green))">+${coinBadgeHtml(sum.todayIncome)}</div>` +
+      `    <span class="cmp-ledger-kpi-sub">${escHtml(T("自"))} ${escHtml(fmtHistTime(sum.boundaryMs))}</span>` +
+      `  </div>` +
+      `  <div class="cmp-ledger-kpi expense">` +
+      `    <span class="cmp-ledger-kpi-lbl">${escHtml(T("今日算力支出 (05:00起)"))}</span>` +
+      `    <div class="cmp-ledger-kpi-val" style="color:var(--orange,#f59e0b)">-${coinBadgeHtml(sum.todayExpense)}</div>` +
+      `    <span class="cmp-ledger-kpi-sub">${escHtml(T("今日总调用"))} ${sum.todayCount} ${escHtml(T("次"))}</span>` +
+      `  </div>` +
+      `  <div class="cmp-ledger-kpi accent">` +
+      `    <span class="cmp-ledger-kpi-lbl">${escHtml(T("今日净收益"))}</span>` +
+      `    <div class="cmp-ledger-kpi-val" style="color:${sum.todayNet >= 0 ? "var(--ef-ok,var(--green))" : "var(--orange,#f59e0b)"}">${sum.todayNet >= 0 ? "+" : "-"}${coinBadgeHtml(Math.abs(sum.todayNet))}</div>` +
+      `    <span class="cmp-ledger-kpi-sub">${escHtml(T("每日 05:00 自动归零"))}</span>` +
+      `  </div>` +
+      `  <div class="cmp-ledger-kpi income">` +
+      `    <span class="cmp-ledger-kpi-lbl">${escHtml(T("历史累计总收入"))}</span>` +
+      `    <div class="cmp-ledger-kpi-val" style="color:var(--ef-ok,var(--green))">+${coinBadgeHtml(sum.totalIncome)}</div>` +
+      `    <span class="cmp-ledger-kpi-sub">${escHtml(T("提供服务"))} ${sum.incomeCount} ${escHtml(T("次"))}</span>` +
+      `  </div>` +
+      `  <div class="cmp-ledger-kpi expense">` +
+      `    <span class="cmp-ledger-kpi-lbl">${escHtml(T("历史累计总支出"))}</span>` +
+      `    <div class="cmp-ledger-kpi-val" style="color:var(--orange,#f59e0b)">-${coinBadgeHtml(sum.totalExpense)}</div>` +
+      `    <span class="cmp-ledger-kpi-sub">${escHtml(T("租用算力"))} ${sum.expenseCount} ${escHtml(T("次"))}${sum.totalRelayCoins > 0 ? ` · ${escHtml(T("含中转"))} ${formatCoins(sum.totalRelayCoins)}` : ""}</span>` +
+      `  </div>` +
+      `  <div class="cmp-ledger-kpi accent">` +
+      `    <span class="cmp-ledger-kpi-lbl">${escHtml(T("累计净收支 & 成功率"))}</span>` +
+      `    <div class="cmp-ledger-kpi-val" style="color:var(--ef-signal,var(--cyan))">${sum.totalNet >= 0 ? "+" : "-"}${formatCoins(Math.abs(sum.totalNet))} <span style="font-size:12px;color:var(--muted)">/ ${sum.successRate}%</span></div>` +
+      `    <span class="cmp-ledger-kpi-sub">${escHtml(T("永久保留全部"))} ${sum.totalCount} ${escHtml(T("条记录"))}</span>` +
+      `  </div>` +
+      `</div>` +
+      (sum.byModel.length ? `<div class="cmp-ledger-models">${modelChipsHtml}</div>` : "") +
+      `<div class="cmp-ledger-toolbar">` +
+      `  <div class="cmp-ledger-filters">` +
+      `    <button type="button" class="cmp-btn sm${L.direction === "all" ? " primary" : ""}" data-ledger-dir="all">${escHtml(T("全部"))}</button>` +
+      `    <button type="button" class="cmp-btn sm${L.direction === "provide" ? " primary" : ""}" data-ledger-dir="provide">${escHtml(T("▲ 收入(提供)"))}</button>` +
+      `    <button type="button" class="cmp-btn sm${L.direction === "rent" ? " primary" : ""}" data-ledger-dir="rent">${escHtml(T("▼ 支出(租用)"))}</button>` +
+      `    <select id="cmpLedgerModelSel">${modelOptionsHtml}</select>` +
+      `    <select id="cmpLedgerStatusSel">` +
+      `      <option value="all"${L.status === "all" ? " selected" : ""}>${escHtml(T("全部状态"))}</option>` +
+      `      <option value="completed"${L.status === "completed" ? " selected" : ""}>${escHtml(T("已完成"))}</option>` +
+      `      <option value="failed"${L.status === "failed" ? " selected" : ""}>${escHtml(T("失败"))}</option>` +
+      `      <option value="cancelled"${L.status === "cancelled" ? " selected" : ""}>${escHtml(T("已取消"))}</option>` +
+      `    </select>` +
+      `    <input type="text" id="cmpLedgerSearch" style="width:220px" value="${escHtml(L.search)}" placeholder="${escHtml(T("搜模型 / 用户 / UID / 参数 / 规则…"))}" />` +
+      `  </div>` +
+      `  <div class="cmp-ledger-prune">` +
+      `    <span style="font-size:11px;color:var(--muted)">${escHtml(T("清理早于:"))}</span>` +
+      `    <button type="button" class="cmp-btn sm ghost" data-prune-days="7">7${escHtml(T("天前"))}</button>` +
+      `    <button type="button" class="cmp-btn sm ghost" data-prune-days="30">30${escHtml(T("天前"))}</button>` +
+      `    <button type="button" class="cmp-btn sm ghost" data-prune-days="90">90${escHtml(T("天前"))}</button>` +
+      `    <input type="datetime-local" id="cmpLedgerPruneInput" value="${escHtml(L.pruneBeforeIso)}" />` +
+      `    <button type="button" class="cmp-btn sm danger" id="cmpLedgerPruneBtn">${escHtml(T("清空此时间之前"))}</button>` +
+      `  </div>` +
+      `</div>` +
+      `<div class="cmp-ledger-table-wrap">` +
+      `  <table class="cmp-ledger-table">` +
+      `    <thead><tr>` +
+      `      <th>${escHtml(T("时间 / 耗时 / 通道"))}</th>` +
+      `      <th>${escHtml(T("方向 & 模型"))}</th>` +
+      `      <th>${escHtml(T("对端用户 & 收藏"))}</th>` +
+      `      <th>${escHtml(T("详细参数 & 计费明细"))}</th>` +
+      `      <th>${escHtml(T("鲸圆币 & 状态"))}</th>` +
+      `    </tr></thead>` +
+      `    <tbody>${rowsHtml}</tbody>` +
+      `  </table>` +
+      `</div>` +
+      (filtered.length > L.pageSize
+        ? `<div class="cmp-ledger-pager">` +
+          `  <span>${escHtml(T("共"))} ${filtered.length} ${escHtml(T("条 · 第"))} ${L.page}/${totalPages} ${escHtml(T("页"))}</span>` +
+          `  <div style="display:flex;gap:6px">` +
+          `    <button type="button" class="cmp-btn sm" id="cmpLedgerPrev" ${L.page <= 1 ? "disabled" : ""}>← ${escHtml(T("上一页"))}</button>` +
+          `    <button type="button" class="cmp-btn sm" id="cmpLedgerNext" ${L.page >= totalPages ? "disabled" : ""}>${escHtml(T("下一页"))} →</button>` +
+          `  </div>` +
+          `</div>`
+        : "");
+
+    if (ftMeta) {
+      ftMeta.textContent = `${T("已匹配")} ${filtered.length} / ${sum.totalCount} ${T("条算力调用记录 · 全量持久化存储")}`;
+    }
+
+    body.querySelectorAll("[data-ledger-dir]").forEach((btn) => {
+      btn.onclick = () => {
+        L.direction = btn.getAttribute("data-ledger-dir") || "all";
+        L.page = 1;
+        renderLedgerModal();
+      };
+    });
+    body.querySelectorAll("[data-ledger-model]").forEach((btn) => {
+      btn.onclick = () => {
+        const mid = btn.getAttribute("data-ledger-model") || "";
+        L.model = L.model === mid ? "" : mid;
+        L.page = 1;
+        renderLedgerModal();
+      };
+    });
+    const mSel = body.querySelector("#cmpLedgerModelSel");
+    if (mSel) {
+      mSel.onchange = () => {
+        L.model = mSel.value || "";
+        L.page = 1;
+        renderLedgerModal();
+      };
+    }
+    const sSel = body.querySelector("#cmpLedgerStatusSel");
+    if (sSel) {
+      sSel.onchange = () => {
+        L.status = sSel.value || "all";
+        L.page = 1;
+        renderLedgerModal();
+      };
+    }
+    const sInp = body.querySelector("#cmpLedgerSearch");
+    if (sInp) {
+      sInp.oninput = () => {
+        L.search = sInp.value;
+        L.page = 1;
+        renderLedgerModal();
+      };
+    }
+    body.querySelectorAll("[data-ledger-copy]").forEach((btn) => {
+      btn.onclick = async () => {
+        const uid = btn.getAttribute("data-ledger-copy") || "";
+        try {
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            await navigator.clipboard.writeText(uid);
+          }
+          if (typeof toast === "function") toast(T("已复制 UID") + ": " + uid, "ok");
+        } catch {}
+      };
+    });
+    body.querySelectorAll("[data-ledger-fav]").forEach((btn) => {
+      btn.onclick = () => toggleLedgerFavorite(btn.getAttribute("data-ledger-fav"));
+    });
+
+    const pruneInp = body.querySelector("#cmpLedgerPruneInput");
+    if (pruneInp) {
+      pruneInp.onchange = () => {
+        L.pruneBeforeIso = pruneInp.value;
+      };
+    }
+    body.querySelectorAll("[data-prune-days]").forEach((btn) => {
+      btn.onclick = () => {
+        const days = Number(btn.getAttribute("data-prune-days")) || 30;
+        L.pruneBeforeIso = formatDateTimeLocalValue(Date.now() - days * 86400 * 1000);
+        if (pruneInp) pruneInp.value = L.pruneBeforeIso;
+      };
+    });
+    const pruneBtn = body.querySelector("#cmpLedgerPruneBtn");
+    if (pruneBtn) {
+      pruneBtn.onclick = async () => {
+        const val = (pruneInp && pruneInp.value) || L.pruneBeforeIso;
+        const ts = val ? new Date(val).getTime() : NaN;
+        if (!Number.isFinite(ts) || ts <= 0) {
+          if (typeof toast === "function") toast(T("请先选择有效的截止日期时间"), "warn");
+          return;
+        }
+        L.pruneBeforeIso = val;
+        const toDel = sum.all.filter((x) => (Number(x && (x.finishedAt || x.startedAt)) || 0) < ts).length;
+        if (toDel === 0) {
+          if (typeof toast === "function") toast(T("该时间之前没有需要清空的记录"), "ok");
+          return;
+        }
+        const confirmed = await openConfirmPruneLedgerModal(ts, toDel);
+        if (!confirmed) return;
+        if (window.api && typeof window.api.computePruneHistoryBefore === "function") {
+          const res = await window.api.computePruneHistoryBefore({ beforeTs: ts, role: "all" });
+          if (res && res.ok) {
+            state.history.provide = Array.isArray(res.provide) ? res.provide : [];
+            state.history.rent = Array.isArray(res.rent) ? res.rent : [];
+            if (res.hasUsedCompute !== undefined) state.history.hasUsedCompute = !!res.hasUsedCompute;
+            paintFooterLedger();
+            renderLedgerModal();
+            if (typeof toast === "function") toast(`${T("已清空")} ${res.removedCount} ${T("条历史记录")}`, "ok");
+          }
+        }
+      };
+    }
+
+    const prevBtn = body.querySelector("#cmpLedgerPrev");
+    if (prevBtn) prevBtn.onclick = () => { L.page = Math.max(1, L.page - 1); renderLedgerModal(); };
+    const nextBtn = body.querySelector("#cmpLedgerNext");
+    if (nextBtn) nextBtn.onclick = () => { L.page = Math.min(totalPages, L.page + 1); renderLedgerModal(); };
+
+    body.scrollTop = prevScrollTop;
+    if (focusId) {
+      const nextEl = body.querySelector("#" + focusId);
+      if (nextEl && document.activeElement !== nextEl) {
+        try { nextEl.focus({ preventScroll: true }); } catch {}
+        if (focusPos && typeof nextEl.setSelectionRange === "function") {
+          try { nextEl.setSelectionRange(focusPos[0], focusPos[1]); } catch {}
+        }
+      }
+    }
+  }
+
   function openModal(tab) {
     if (tab === "distribute" || tab === "rent" || tab === "market") {
       state.activeTab = tab;
@@ -3210,6 +4096,13 @@
         if (!h || typeof h !== "object") return;
         if (Array.isArray(h.provide)) state.history.provide = h.provide;
         if (Array.isArray(h.rent)) state.history.rent = h.rent;
+        state.history.hasUsedCompute = !!(
+          h.hasUsedCompute ||
+          state.history.provide.length > 0 ||
+          state.history.rent.length > 0
+        );
+        paintFooterLedger();
+        if (ledgerModalEl && !ledgerModalEl.hidden) renderLedgerModal();
         if (
           modalEl &&
           !modalEl.hidden &&
@@ -3238,11 +4131,23 @@
     }
     refreshConfig();
     refreshHistory();
+    paintFooterLedger();
+    setInterval(() => {
+      const curB = getDailyResetBoundaryMs(Date.now());
+      if (ledgerLastBoundaryMs && curB !== ledgerLastBoundaryMs) {
+        paintFooterLedger();
+        if (ledgerModalEl && !ledgerModalEl.hidden) renderLedgerModal();
+      }
+    }, 60000);
   }
 
   window.MTNodeCompute = {
     openModal,
     closeModal,
+    openLedgerModal,
+    closeLedgerModal,
+    paintFooterLedger,
+    getDailyResetBoundaryMs,
     refreshAll,
     resolveTargetFor,
     getRentModeLabel,

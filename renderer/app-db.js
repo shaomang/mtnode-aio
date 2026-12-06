@@ -7388,11 +7388,16 @@ function applyTheme(name) {
   /* theme-boot.js 是 <body> 第一个子元素，正常一定已装载；万一没装载（单独引用本文件的页面）
      就退回一个能用的名字，别让换肤把后续写盘 / 联动全带崩。 */
   const theme = window.MTTheme ? window.MTTheme.apply(name) : (THEMES[name] ? name : "industrial");
+  const isLight = window.MTTheme && window.MTTheme.isLight ? window.MTTheme.isLight(theme) : theme === "light";
+  const skin = window.MTTheme && window.MTTheme.getSkin ? window.MTTheme.getSkin(theme) : "ef";
   S.config.theme = theme;
   /* DeepSeek 引导海报有深 / 亮两版：切主题时正在显示的那一张当场换掉，不留深色残留 */
   const poster = document.getElementById("dsKeyPoster");
-  if (poster) poster.src = theme === "light" ? "deepseek-guide-light.svg" : "deepseek-guide.svg";
+  if (poster) poster.src = isLight ? "deepseek-guide-light.svg" : "deepseek-guide.svg";
   window.api.configSave(S.config).catch(() => {});
+  try {
+    window.dispatchEvent(new CustomEvent("mtnode:theme-change", { detail: { theme, isLight, skin } }));
+  } catch (_) {}
   if (S.view === "agent") renderAgentSession();
 }
 

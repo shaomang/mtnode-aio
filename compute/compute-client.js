@@ -235,9 +235,46 @@ function createComputeClient(opts) {
     return p;
   }
 
+  function enrichLocalParams(modelId, params) {
+    const p = attachLocalCustomWorkflowGraph(modelId, params);
+    if (String(modelId || "") === "breeze-tts-local") {
+      try {
+        const breezeHost = require("../breeze/main-breeze.js");
+        if ((p.presetId || p.presetGroupId) && !String(p.refAudio || p.ref_audio_path || "").trim()) {
+          if (typeof breezeHost.presetResolveForRun === "function") {
+            const resolved = breezeHost.presetResolveForRun(p);
+            if (resolved && resolved.error) {
+              p._resolveError = resolved.error;
+              p._resolveMessage = resolved.error;
+            } else if (resolved) {
+              if (resolved.audioPath) p.refAudio = resolved.audioPath;
+              if (!String(p.refText || p.ref_text || "").trim() && resolved.refText) p.refText = resolved.refText;
+              if (!String(p.instruction || "").trim() && resolved.instruction) p.instruction = resolved.instruction;
+              if ((!p.mode || p.mode === "direction") && !String(p.instruction || "").trim() && p.refAudio) {
+                p.mode = "clone";
+              }
+            }
+          }
+        } else if (!String(p.refAudio || p.ref_audio_path || "").trim() && String(p.voice || "").trim()) {
+          if (typeof breezeHost.resolveVoiceAudioLocal === "function") {
+            const v = breezeHost.resolveVoiceAudioLocal(p.voice);
+            if (v && v.audioPath) {
+              p.refAudio = v.audioPath;
+              if (!String(p.refText || p.ref_text || "").trim() && v.refText) p.refText = v.refText;
+            } else {
+              p._resolveError = "voice_not_found";
+              p._resolveMessage = "未在本机找到音色库音色：" + String(p.voice);
+            }
+          }
+        }
+      } catch {}
+    }
+    return p;
+  }
+
   async function quoteJob(req) {
     const modelId = String((req && req.modelId) || "").trim();
-    const rawParams = attachLocalCustomWorkflowGraph(modelId, (req && req.params) || {});
+    const rawParams = enrichLocalParams(modelId, (req && req.params) || {});
     const adapter = adapters.getAdapter(modelId);
     if (!adapter) return { ok: false, error: "unsupported_model", message: "不支持的模型：" + modelId };
     const collected = adapter.collectInputFiles(rawParams);
@@ -301,7 +338,7 @@ function createComputeClient(opts) {
   async function runRemoteJob(req) {
     const t0 = Date.now();
     const modelId = String((req && req.modelId) || "").trim();
-    const rawParams = attachLocalCustomWorkflowGraph(modelId, (req && req.params) || {});
+    const rawParams = enrichLocalParams(modelId, (req && req.params) || {});
     const target = (req && req.target) || {};
     const onProgress = typeof (req && req.onProgress) === "function" ? req.onProgress : () => {};
 
@@ -456,6 +493,22 @@ function createComputeClient(opts) {
       const hint = (target && target.providerHint) || {};
       const peerNickname = String((provInfo && (provInfo.ownerNickname || provInfo.ownerUsername)) || hint.nickname || "");
       const peerUserId = String((provInfo && provInfo.ownerId) || hint.userId || "");
+      const peerDeviceName = String((provInfo && provInfo.deviceName) || hint.deviceName || "");
+      const clientParamsSummary =
+        typeof adapters.summarizeParamsForHistory === "function"
+          ? adapters.summarizeParamsForHistory(modelId, preSan.cleanParams, billing)
+          : null;
+      const clientBillingDetail = {
+        units: Number(billing.units) || 0,
+        unitLabel: String(billing.unitLabel || ""),
+        activeAddons: Array.isArray(billing.activeAddons) ? billing.activeAddons.slice() : [],
+        baseCoins: Number(jobPricing && (jobPricing.baseCoins != null ? jobPricing.baseCoins : jobPricing.unitCoins)) || 0,
+        addonCoins: Number((jobPricing && jobPricing.addonCoins) || 0),
+        effectiveUnitCoins: Number((jobPricing && jobPricing.effectiveUnitCoins) || 0),
+        addonBreakdown: Array.isArray(jobPricing && jobPricing.addonBreakdown) ? jobPricing.addonBreakdown : [],
+        workflowId: String(billing.workflowId || ""),
+        isFree: Number((jobPricing && jobPricing.totalCoins) || 0) === 0,
+      };
       let historyRecorded = false;
       recordRent = (status, errMsg, extra) => {
         if (historyRecorded || !jobId) return;
@@ -470,10 +523,13 @@ function createComputeClient(opts) {
                 skuId: billing.skuId,
                 peerNickname,
                 peerUserId,
+                deviceName: peerDeviceName,
                 ruleName: (jobPricing && jobPricing.ruleName) || hint.ruleName || "",
                 totalCoins: Number((jobPricing && jobPricing.totalCoins) || 0),
                 units: Number(billing.units) || 0,
                 unitLabel: String(billing.unitLabel || ""),
+                billingDetail: clientBillingDetail,
+                paramsSummary: clientParamsSummary,
                 startedAt: t0,
                 finishedAt: Date.now(),
                 durationMs: Math.max(0, Date.now() - t0),
@@ -914,6 +970,9 @@ function createComputeClient(opts) {
               model: outMeta.model || "instruct",
               quant: outMeta.quant || "int8",
             }
+          : {},
+        outMeta.kind === "audio"
+          ? { durationSec: Number(outMeta.durationSec) || 0, mode: String(outMeta.mode || "") }
           : {},
         outMeta.fps ? { fps: outMeta.fps, rtf: outMeta.rtf, chunks: outMeta.chunks, durationSec: outMeta.durationSec } : {},
       );

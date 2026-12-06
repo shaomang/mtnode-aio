@@ -391,15 +391,6 @@
   padding: 12px;
 }
 
-.assist-hint {
-  flex: none;
-  padding: 4px 10px;
-  font-size: 10px;
-  color: var(--muted);
-  letter-spacing: .3px;
-  border-top: 1px dashed var(--bd);
-}
-
 /* 子代理状态条（本次需求 · app-assist.js 的 paintAssistSubagentStrip）：
    贴在输入框正上方 —— 用户盯着输入框等助手回话时，这里能看见「后台还有一只子代理
    在跑、跑了多久」。没有在跑的子代理时整块 hidden，不占高度。 */
@@ -1373,34 +1364,6 @@
   color: #fff;
   border-color: #d3a8ff;
   background: rgba(192, 139, 255, .16)
-}
-
-.net-row {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin: 4px 0
-}
-
-.net-lbl {
-  font-size: 11px;
-  color: var(--muted);
-  min-width: 34px;
-  white-space: nowrap
-}
-
-.net-num {
-  width: 74px;
-  flex: 0 0 auto
-}
-
-.net-sel {
-  flex: 0 0 auto
-}
-
-.net-txt {
-  flex: 1;
-  min-width: 0
 }
 
 .net-ops {

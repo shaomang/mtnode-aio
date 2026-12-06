@@ -265,8 +265,7 @@ body.ef-skin.theme-dsh {
 body.ef-skin .ver-tag,
 body.ef-skin .statusbar,
 body.ef-skin .port-badge,
-body.ef-skin .n-stat,
-body.ef-skin .lt-s-label {
+body.ef-skin .n-stat {
   font-variant-numeric: tabular-nums;
 }
 
@@ -611,12 +610,19 @@ body.ef-skin .wf-node {
   --n-accent: var(--ef-plate);
   border-radius: 0;
   border: 1px solid #555555;
+  overflow-clip-margin: 96px;
   background: linear-gradient(180deg, #232323, #181818);
   box-shadow:
     0 0 0 1px rgba(0, 0, 0, .55),
     3px 3px 0 0 rgba(0, 0, 0, .5),
     4px 8px 14px -4px rgba(0, 0, 0, .55),
     inset 0 1px 0 rgba(255, 255, 255, .05);
+}
+
+body.ef-skin .wf-node.sel,
+body.ef-skin .wf-node:hover,
+body.ef-skin .wf-node.dup-flash {
+  overflow-clip-margin: 400px;
 }
 
 body.ef-skin .wf-node:hover {
@@ -1429,14 +1435,8 @@ body.ef-skin .side-sess.active {
   box-shadow: inset 2px 0 0 var(--ef-signal);
 }
 
-body.ef-skin .side-sess-status,
-body.ef-skin .side-sess-spinner {
+body.ef-skin .side-sess-status {
   color: var(--ef-signal);
-}
-
-body.ef-skin .side-sess-spinner {
-  border-color: rgba(var(--ef-signal-rgb), .22);
-  border-top-color: var(--ef-signal);
 }
 
 /* 消息卡片 / 输入框：直角、左侧发丝黄线 */
@@ -1447,22 +1447,9 @@ body.ef-skin .ix-card {
 }
 
 body.ef-skin .chat-input,
-body.ef-skin .dsh-input,
 body.ef-skin .assist-input {
   border-radius: 0;
   border: 1px solid var(--ef-line);
-}
-
-/* 正在运行 / 生成中的呼吸灯：黄，2 秒一次（终末地的「系统在工作」提示）。
-   辉光是**静态**的一层 box-shadow，关键帧只动 opacity —— 原来这里在关键帧里插值
-   filter: drop-shadow，等于每帧重算一遍小范围滤镜，是本主题唯一的「动画型 filter」，
-   第十三节（性能护栏）点名要清掉的就是它。opacity 走合成层，辉光随整体淡入淡出，
-   观感与改前一致：谷值 .35 时连辉光一起暗下去。 */
-body.ef-skin .side-sess-spinner,
-body.ef-skin .dsh-spinner,
-body.ef-skin .sb-live-dot {
-  box-shadow: 0 0 6px rgba(var(--ef-signal-rgb), .75);
-  animation: ef-pulse 1.8s ease-in-out infinite;
 }
 
 @keyframes ef-pulse {
@@ -1478,25 +1465,10 @@ body.ef-skin .sb-live-dot {
 }
 
 /* ── 十、Tab / 列表选中态统一成「黄底黑字」或「黄条」 ─────────────────────── */
-body.ef-skin .tab.on,
-body.ef-skin .tabbtn.on,
-body.ef-skin .seg-btn.on {
+body.ef-skin .tab.on {
   border-color: var(--ef-signal);
   color: #111;
   background: linear-gradient(180deg, var(--ef-signal), var(--ef-signal-deep));
-}
-
-body.ef-skin .apps-tab.on,
-body.ef-skin .settings-tab.on {
-  color: var(--ef-signal);
-  border-bottom: 2px solid var(--ef-signal);
-}
-
-/* 长周期任务 / 任务节点的状态条：沿用语义色，但统一直角 + 等宽标签 */
-body.ef-skin .lt-s-label,
-body.ef-skin .lt-edge-label {
-  font-family: var(--mono);
-  letter-spacing: .4px;
 }
 
 /* ── 十一、页面级弹入：整窗首次绘制时的一次「上电」 ───────────────────────── */
@@ -2346,7 +2318,6 @@ body.ef-skin .sb-rq-txt {
    永久顶掉 —— 一个 10px 的计数不值得为它改观感。 */
 body.ef-skin .ver-tag,
 body.ef-skin .n-stat,
-body.ef-skin .lt-s-label,
 body.ef-skin .apps-prog-txt {
   animation: ef-readout-tick var(--ef-dur-2) var(--ef-ease-out) both;
 }

@@ -33,6 +33,7 @@ const path = require("path");
 const fs = require("fs");
 const os = require("os");
 const net = require("net");
+const comfyTheme = require("../comfy/comfy-theme.js");
 const crypto = require("crypto");
 const https = require("https");
 const http = require("http");
@@ -1454,6 +1455,7 @@ function openConsoleWindow() {
     y: wa.y + 30,
     frame: true,
     show: true,
+    backgroundColor: comfyTheme.windowBgForTheme(comfyTheme.currentTheme()),
     title: PLUGIN_NAME,
     webPreferences: {
       contextIsolation: true,
@@ -1462,6 +1464,7 @@ function openConsoleWindow() {
       preload: path.join(__dirname, "preload-blender.js"),
     },
   });
+  comfyTheme.registerThemeWindow(consoleWin);
   consoleWin.loadFile(entry);
   consoleWin.on("closed", () => {
     consoleWin = null;

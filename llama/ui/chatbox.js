@@ -263,16 +263,30 @@
         statusEl.innerHTML = '<span class="pk-pill is-run"><i class="pk-dot"></i><span>加载中…</span></span>';
         loadBtn.hidden = true;
       } else {
-        statusEl.innerHTML = '<span class="pk-pill"><i class="pk-dot"></i><span>未加载（发送将自动 GPU 加载）</span></span>';
+        statusEl.innerHTML = '<span class="pk-pill"><i class="pk-dot"></i><span>未加载（发送将自动加载）</span></span>';
         loadBtn.hidden = false;
-        loadBtn.disabled = !st.apiUp || !st.gpuReady || (cur && cur.fit && cur.fit.state === "too_large");
+        const isStrata = st.activeBackend === "strata";
+        const strataReady = !!(st.backends && st.backends.strata && st.backends.strata.installed);
+        loadBtn.disabled = isStrata
+          ? (!st.apiUp || !strataReady)
+          : (!st.apiUp || !st.gpuReady || (cur && cur.fit && cur.fit.state === "too_large"));
       }
     }
 
     if (gpuTag) {
+      const isStrata = st.activeBackend === "strata";
+      const strataReady = !!(st.backends && st.backends.strata && st.backends.strata.installed);
       if (!st.apiUp) {
         gpuTag.className = "tag warn";
         gpuTag.textContent = "管理服务未启动";
+      } else if (isStrata) {
+        if (!strataReady) {
+          gpuTag.className = "tag warn";
+          gpuTag.textContent = "Strata 未安装";
+        } else {
+          gpuTag.className = "tag info";
+          gpuTag.textContent = "Strata · GPU+RAM";
+        }
       } else if (!st.gpuReady) {
         gpuTag.className = "tag bad";
         gpuTag.textContent = "无可用 GPU";
@@ -320,7 +334,7 @@
       feed.innerHTML =
         '<div class="cb-welcome">' +
         '<div class="cb-welcome-title">独立自由对话 · RAW CHATBOX</div>' +
-        '<div class="cb-welcome-sub">与 MTNode 智能会话完全解耦，直接连接本地 llama-server OpenAI 端点（<code>/v1/chat/completions</code>）。<br/>' +
+        '<div class="cb-welcome-sub">与 MTNode 智能会话完全解耦，直接连接本地 llama.cpp / Strata OpenAI 端点（<code>/v1/chat/completions</code>）。<br/>' +
         '无系统提示词注入，完整开放模型原生能力：<b>思考链 (&lt;think&gt; / reasoning_content)</b>、<b>多模态图像（粘贴或上传，支持 mmproj）</b>、<b>采样与结构化 JSON 参数</b>。</div>' +
         "</div>";
       return;
@@ -477,12 +491,18 @@
     if (!ctx || !ctx.state.apiUp) {
       throw new Error("请先点击顶部「启动服务」启动本地大模型管理后端。");
     }
-    if (!ctx.state.gpuReady) {
+    const isStrata = (m.backend || ctx.state.activeBackend) === "strata";
+    if (isStrata) {
+      const strataReady = !!(ctx.state.backends && ctx.state.backends.strata && ctx.state.backends.strata.installed);
+      if (!strataReady) {
+        throw new Error("Strata 运行时尚未安装，请点击顶部「一键安装 Strata」。");
+      }
+    } else if (!ctx.state.gpuReady) {
       throw new Error("未检测到引擎可用 GPU 设备，请在插件卡片点击「重装」修复 CUDA 运行时。");
     }
     if (m.status === "running") return m;
-    if (ctx.showToast) ctx.showToast("正在 GPU 加载模型 " + (m.servedName || m.id) + "…", "ok");
-    await ctx.apiCall("/api/models/deploy", "POST", { modelId: m.id });
+    if (ctx.showToast) ctx.showToast("正在加载模型 " + (m.servedName || m.id) + "…", "ok");
+    await ctx.apiCall("/api/models/deploy", "POST", { modelId: m.id, backend: m.backend || ctx.state.activeBackend });
     for (let i = 0; i < 90; i++) {
       await new Promise((r) => setTimeout(r, 1200));
       await ctx.loadLocal();

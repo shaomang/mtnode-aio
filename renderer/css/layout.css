@@ -2125,80 +2125,6 @@ body.view-team .agent-side {
   line-height: 1.5;
 }
 
-/* ===== 画布锚点列表（团队视图左栏第一段：一位专家团队挂在一张画布上） =====
-   当前画布高亮用主题色，右侧角标显示该锚点下的专家数。
-   配色只取 base.css 变量，暗色 / 工业 / 亮色三套主题自动跟随。 */
-.team-anchor-list {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.team-anchor-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 8px;
-  border: 1px solid transparent;
-  border-radius: 8px;
-  cursor: pointer;
-  color: var(--ink);
-  font-size: 13px;
-}
-
-.team-anchor-row:hover {
-  background: var(--panel2);
-}
-
-/* 当前画布 */
-.team-anchor-row.on {
-  background: color-mix(in srgb, var(--cyan) 14%, var(--panel2));
-  border-color: color-mix(in srgb, var(--cyan) 35%, var(--bd));
-}
-
-.team-anchor-glyph {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  line-height: 0;
-  color: var(--muted);
-}
-
-.team-anchor-glyph svg {
-  display: block;
-  width: 15px;
-  height: 15px;
-}
-
-.team-anchor-name {
-  flex: 1 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-/* 专家数角标 */
-.team-anchor-count {
-  flex: none;
-  margin-left: auto;
-  min-width: 18px;
-  padding: 0 6px;
-  border-radius: 999px;
-  border: 1px solid var(--bd2);
-  background: var(--panel2);
-  color: var(--muted);
-  font-size: 10px;
-  line-height: 16px;
-  text-align: center;
-}
-
-.team-anchor-row.on .team-anchor-count {
-  color: var(--cyan2);
-  border-color: color-mix(in srgb, var(--cyan) 45%, var(--bd2));
-}
-
 .team-anchor-del {
   flex: none;
   border: 0;
@@ -2613,31 +2539,6 @@ button.mini.btn-sq.ws-browse svg {
   height: 14px;
   display: block;
   flex: none
-}
-
-.pane-head {
-  flex: none;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 6px 12px;
-  background: var(--panel);
-  border-bottom: 2px solid var(--bd);
-  font-size: 11px;
-  letter-spacing: 2px;
-  color: var(--muted);
-  user-select: none;
-}
-
-.pane-head b {
-  color: var(--orange);
-  font-weight: 700
-}
-
-.pane-head .tag {
-  margin-left: auto;
-  color: var(--cyan);
-  letter-spacing: 1px
 }
 
 /* ===== 状态栏 ===== */
@@ -3107,23 +3008,6 @@ button.mini.btn-sq.ws-browse svg {
   line-height: 1;
 }
 
-.pg-pager .pg-dots {
-  display: flex;
-  gap: 4px;
-  align-items: center;
-}
-
-.pg-pager .pg-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--bd2);
-}
-
-.pg-pager .pg-dot.on {
-  background: var(--cyan);
-}
-
 /* ── 重后端注册中心（插件页第二块，自成一区） ───────────────────────
    与商店插件卡片同一套视觉语言，但内容不同：名称 / 类型 / 来源 / 状态 / 动作。
    详情与登记表单走 .br-pop（persistent：点外部不关，只走 ✕ / Esc / 再点一次）。 */
@@ -3349,23 +3233,6 @@ button.mini.btn-sq.ws-browse svg {
   font-size: 10.5px;
   color: #9fb3c8;
   white-space: pre-wrap;
-  word-break: break-all;
-}
-
-.br-audit {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  font-family: var(--mono);
-  font-size: 10.5px;
-  color: var(--muted);
-  max-height: 180px;
-  overflow: auto;
-}
-
-.br-audit li {
-  padding: 2px 0;
-  border-bottom: 1px dashed var(--bd);
   word-break: break-all;
 }
 

@@ -18,43 +18,43 @@
 :root,
 html[data-theme="dsh"] {
   color-scheme: dark;
-  /* 底色与面板：三层（窗底 / 面板 / 浮起） */
-  --bg: #151517;
-  --bg2: #1b1b1c;
-  --panel: #1b1b1c;
-  --panel2: #232324;
-  --bd: #2a2a2d;
-  --bd2: #3a3a3e;
+  /* 终末地 HUD 石墨底盘 + DSH 蓝强调（与主界面 theme-endfield.css .theme-dsh 一致） */
+  --bg: #101010;
+  --bg2: #161616;
+  --panel: #1b1b1b;
+  --panel2: #232323;
+  --bd: #3b3b3b;
+  --bd2: #525252;
   /* 文字：正文 / 次要 */
-  --ink: #ebedf2;
-  --muted: #818590;
-  /* 强调：橙 = 动作与主强调，青 = 信息、链接与可点 */
-  --orange: #ff8f2e;
-  --orange2: #ffb066;
-  --cyan: #38d6ff;
-  --cyan2: #7ce8ff;
+  --ink: #f4f4f4;
+  --muted: #a8a8a8;
+  /* 强调：DSH 蓝 */
+  --orange: #5686fe;
+  --orange2: #7ca2fe;
+  --cyan: #5686fe;
+  --cyan2: #7ca2fe;
   /* 语义色 */
-  --green: #5fd68a;
-  --red: #ff5f56;
+  --green: #b6d94a;
+  --red: #ff4a3d;
   --yellow: #ffd166;
-  --blue: #4d9bff;
+  --blue: #5686fe;
   /* 代码 / 日志底 */
-  --code: #111113;
-  /* 输入件 / 浮层令牌（暗色回落值） */
-  --field-bg: var(--code);
+  --code: #0d0d0d;
+  /* 输入件 / 浮层令牌 */
+  --field-bg: #171717;
   --field-ink: var(--ink);
   --field-line: var(--bd2);
   --field-ph: var(--muted);
-  --pop-bg: var(--panel);
-  --pop-head: var(--panel2);
-  --pop-scrim: rgba(0, 0, 0, .55);
-  --line-hair: var(--bd);
-  --line: var(--bd);
-  --line-strong: var(--bd2);
-  --hover-bg: color-mix(in srgb, var(--panel2) 70%, var(--ink) 8%);
+  --pop-bg: #1b1b1b;
+  --pop-head: #232323;
+  --pop-scrim: rgba(0, 0, 0, .62);
+  --line-hair: #3b3b3b;
+  --line: #3b3b3b;
+  --line-strong: #565656;
+  --hover-bg: color-mix(in srgb, var(--panel2) 70%, var(--orange) 10%);
   --sel-bg: color-mix(in srgb, var(--orange) 16%, transparent);
   --glass-base: transparent;
-  /* 字族与锐角几何（终末地 HUD 统一零圆角，仅 light 主题保留柔和圆角） */
+  /* 字族与锐角几何（终末地 HUD 统一零圆角，light 保留柔和圆角，skeuo 用物理微圆角） */
   --mono: 'Cascadia Code', 'Consolas', 'JetBrains Mono', monospace;
   --sans: 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif;
   --r-sm: 0px;
@@ -64,10 +64,10 @@ html[data-theme="dsh"] {
   --pk-frame-hi: #5686fe;
   --pk-edge: var(--bd2);
   /* 焦点 / 浮层 / 节奏 */
-  --focus-ring: color-mix(in srgb, var(--cyan) 70%, var(--ink));
+  --focus-ring: color-mix(in srgb, var(--cyan) 78%, #ffffff);
   --focus-halo: color-mix(in srgb, var(--cyan) 22%, transparent);
-  --shadow-pop: 0 2px 6px rgba(0, 0, 0, .28), 0 12px 32px -6px rgba(0, 0, 0, .5);
-  --ease-out: cubic-bezier(.16, 1, .3, 1);
+  --shadow-pop: 0 2px 4px rgba(0, 0, 0, .5), 0 14px 34px -6px rgba(0, 0, 0, .62);
+  --ease-out: cubic-bezier(.2, .8, .2, 1);
   --dur-fast: .16s;
   /* 状态胶囊 / 日志分级用的半透明底色 */
   --tint-orange: color-mix(in srgb, var(--orange) 14%, transparent);
@@ -77,38 +77,38 @@ html[data-theme="dsh"] {
   --tint-yellow: color-mix(in srgb, var(--yellow) 14%, transparent);
 }
 
-/* MTNode 工业暗色（Industrial） */
+/* MTNode 默认主题（Industrial：同石墨 HUD 底盘 + 青 #38d6ff 主强调，对齐 theme-endfield.css .theme-industrial） */
 html[data-theme="industrial"] {
   color-scheme: dark;
-  --bg: #0d1016;
-  --bg2: #12161f;
-  --panel: #161b25;
-  --panel2: #1b2230;
-  --bd: #2a3342;
-  --bd2: #39465c;
-  --ink: #d8dee8;
-  --muted: #7f8a9c;
-  --orange: #ff8f2e;
-  --orange2: #ffb066;
+  --bg: #101010;
+  --bg2: #161616;
+  --panel: #1b1b1b;
+  --panel2: #232323;
+  --bd: #3b3b3b;
+  --bd2: #525252;
+  --ink: #f4f4f4;
+  --muted: #a8a8a8;
+  --orange: #38d6ff;
+  --orange2: #7ce8ff;
   --cyan: #38d6ff;
   --cyan2: #7ce8ff;
   --blue: #4d9bff;
-  --green: #5fd68a;
-  --red: #ff5f56;
+  --green: #b6d94a;
+  --red: #ff4a3d;
   --yellow: #ffd166;
-  --code: #0c0f15;
-  --field-bg: var(--code);
+  --code: #0d0d0d;
+  --field-bg: #171717;
   --field-ink: var(--ink);
   --field-line: var(--bd2);
   --field-ph: var(--muted);
-  --pop-bg: var(--panel);
-  --pop-head: var(--panel2);
-  --pop-scrim: rgba(0, 0, 0, .58);
-  --line-hair: var(--bd);
-  --line: var(--bd);
-  --line-strong: var(--bd2);
-  --hover-bg: color-mix(in srgb, var(--panel2) 70%, var(--ink) 8%);
-  --sel-bg: color-mix(in srgb, var(--cyan) 14%, transparent);
+  --pop-bg: #1b1b1b;
+  --pop-head: #232323;
+  --pop-scrim: rgba(0, 0, 0, .62);
+  --line-hair: #3b3b3b;
+  --line: #3b3b3b;
+  --line-strong: #565656;
+  --hover-bg: color-mix(in srgb, var(--panel2) 70%, var(--cyan) 10%);
+  --sel-bg: color-mix(in srgb, var(--cyan) 16%, transparent);
   --glass-base: transparent;
   --pk-frame: #1a7f96;
   --pk-frame-hi: #38d6ff;
@@ -202,6 +202,11 @@ html[data-theme="light"] {
 
 /* ── 页面底座（只管观感，不管布局）───────────────────────────────────────── */
 :where(html) { color-scheme: dark; }
+html[data-theme-mode="light"],
+html[data-theme="light"],
+html[data-theme="skeuo-light"] {
+  color-scheme: light;
+}
 
 :where(html, body) {
   margin: 0;
@@ -346,6 +351,20 @@ html[data-theme="light"] {
   color: color-mix(in srgb, var(--red) 88%, var(--ink));
 }
 
+/* 终末地信号黄主按钮：实心信号黄 + 墨字 #121212，与主界面 theme-endfield.css 对齐 */
+html[data-theme="endfield"] :where(.pk-btn-primary) {
+  border-color: #d8d400;
+  background: linear-gradient(180deg, #fffa00, #d8d400);
+  color: #121212;
+  font-weight: 700;
+}
+html[data-theme="endfield"] :where(.pk-btn-primary:hover) {
+  border-color: #fffa00;
+  background: linear-gradient(180deg, #fffc5c, #e5e000);
+  color: #121212;
+  box-shadow: 0 0 12px rgba(255, 250, 0, 0.3);
+}
+
 /* 亮色模式下主按钮用白字（--orange 在亮色下是深蓝 #10457f，半透明底配浅字会反差不足，改为实底白字） */
 html[data-theme="light"] :where(.pk-btn-primary) {
   border-color: var(--orange);
@@ -370,6 +389,11 @@ html[data-theme="light"] :where(.pk-pill.is-warn) {
 }
 html[data-theme="light"] :where(.pk-pill.is-info) {
   color: var(--cyan2);
+}
+html[data-theme="light"] :where(.pk-btn:disabled, .pk-btn[aria-disabled="true"], .pk-btn.is-disabled),
+html[data-theme="skeuo-light"] :where(.pk-btn:disabled, .pk-btn[aria-disabled="true"], .pk-btn.is-disabled) {
+  opacity: .62;
+  filter: saturate(0.7);
 }
 
 /* 危险动作的二次确认块（卸载清单 / 删除范围）：红边 + 比面板稍暗的底 */
@@ -488,7 +512,7 @@ html[data-theme="light"] :where(.pk-pill.is-info) {
   50% { border-color: var(--pk-frame-hi, var(--cyan)); }
 }
 
-html:not([data-theme="light"]) :where(.pk-card) {
+html:not([data-theme="light"]):not([data-theme="skeuo-dark"]):not([data-theme="skeuo-light"]):not([data-theme-skin="skeuo"]) :where(.pk-card) {
   background:
     linear-gradient(to top right,
       transparent calc(50% - 1px),
@@ -692,4 +716,214 @@ html[data-theme="light"] :where(.pk-dot) { border-radius: 50%; }
   }
 
   :where(.pk-progress.is-indeterminate > i) { width: 100% !important; transform: none; }
+}
+
+/* ── 新拟真主题（skeuo-dark / skeuo-light）────────────────────────────────── */
+html[data-theme="skeuo-dark"] {
+  color-scheme: dark;
+  --bg: #181b21;
+  --bg2: #13161b;
+  --panel: #20252e;
+  --panel2: #272d38;
+  --bd: #323946;
+  --bd2: #495368;
+  --ink: #eef2f8;
+  --muted: #98a4b8;
+  --orange: #ff8b3d;
+  --orange2: #ffb178;
+  --cyan: #4cc3ff;
+  --cyan2: #82d8ff;
+  --blue: #5fa0ff;
+  --green: #4cd485;
+  --red: #ff5d57;
+  --yellow: #f5c953;
+  --code: #12151a;
+  --field-bg: #14171d;
+  --field-ink: #eef2f8;
+  --field-line: #3c4557;
+  --field-ph: #7c879b;
+  --pop-bg: #222731;
+  --pop-head: #282e3a;
+  --pop-scrim: rgba(8, 10, 15, 0.68);
+  --line-hair: rgba(255, 255, 255, 0.065);
+  --line: #323946;
+  --line-strong: #495368;
+  --hover-bg: rgba(255, 255, 255, 0.06);
+  --sel-bg: rgba(76, 195, 255, 0.16);
+  --glass-base: #1b1f27;
+  --r-sm: 7px;
+  --r-md: 11px;
+  --r-lg: 15px;
+  --sk-spec: rgba(255, 255, 255, 0.13);
+  --pk-spec: var(--sk-spec);
+  --pk-panel-grad: linear-gradient(180deg, #252b36 0%, #1e232c 100%);
+  --pk-key-grad: linear-gradient(180deg, #2e3543 0%, #222833 100%);
+  --pk-key-hover-grad: linear-gradient(180deg, #353d4d 0%, #272e3a 100%);
+  --pk-primary-grad: linear-gradient(180deg, #ff9f5a 0%, #ea7424 100%);
+  --pk-primary-bd: #d46519;
+  --pk-primary-ink: #16100a;
+  --pk-shadow-card: 0 2px 6px rgba(0, 0, 0, 0.36), 0 8px 20px -4px rgba(0, 0, 0, 0.44), inset 0 1px 0 var(--pk-spec);
+  --pk-shadow-btn: 0 1px 2px rgba(0, 0, 0, 0.44), 0 3px 8px rgba(0, 0, 0, 0.34), inset 0 1px 0 var(--pk-spec), inset 0 -1px 0 rgba(0, 0, 0, 0.32);
+  --pk-shadow-btn-hover: 0 2px 4px rgba(0, 0, 0, 0.48), 0 6px 14px rgba(0, 0, 0, 0.40), inset 0 1px 0 rgba(255, 255, 255, 0.18), inset 0 -1px 0 rgba(0, 0, 0, 0.32);
+  --pk-shadow-inset: inset 0 2px 5px rgba(0, 0, 0, 0.56), inset 0 -1px 0 rgba(255, 255, 255, 0.06);
+  --shadow-pop: 0 0 0 1px rgba(255, 255, 255, 0.07), 0 10px 28px rgba(0, 0, 0, 0.56), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+}
+
+html[data-theme="skeuo-light"] {
+  color-scheme: light;
+  --bg: #dde2ea;
+  --bg2: #d3d9e3;
+  --panel: #e8ecf2;
+  --panel2: #f1f4f8;
+  --line-hair: rgba(20, 30, 48, 0.10);
+  --line: #bcc5d3;
+  --line-strong: #6d798d;
+  --bd: var(--line);
+  --bd2: var(--line-strong);
+  --ink: #141c2b;
+  --muted: #455166;
+  --orange: #9e410c;
+  --orange2: #7c3107;
+  --cyan: #1455ad;
+  --cyan2: #0f4288;
+  --blue: #1455ad;
+  --green: #146c43;
+  --red: #b42318;
+  --yellow: #7a5200;
+  --code: #d8dee8;
+  --field-bg: #e5eaf1;
+  --field-ink: #141c2b;
+  --field-line: #737f93;
+  --field-ph: #586479;
+  --pop-bg: #eef1f6;
+  --pop-head: #e5eaf2;
+  --pop-scrim: rgba(20, 28, 43, 0.34);
+  --hover-bg: rgba(25, 100, 196, 0.09);
+  --sel-bg: rgba(25, 100, 196, 0.14);
+  --glass-base: #dfe5ee;
+  --r-sm: 7px;
+  --r-md: 11px;
+  --r-lg: 15px;
+  --focus-ring: var(--cyan);
+  --focus-halo: rgba(25, 100, 196, 0.22);
+  --tint-orange: color-mix(in srgb, var(--orange) 14%, var(--glass-base));
+  --tint-cyan: color-mix(in srgb, var(--cyan) 14%, var(--glass-base));
+  --tint-green: color-mix(in srgb, var(--green) 14%, var(--glass-base));
+  --tint-red: color-mix(in srgb, var(--red) 14%, var(--glass-base));
+  --tint-yellow: color-mix(in srgb, var(--yellow) 14%, var(--glass-base));
+  --pk-spec: rgba(255, 255, 255, 0.88);
+  --pk-panel-grad: linear-gradient(180deg, #eef2f7 0%, #e4e9f1 100%);
+  --pk-key-grad: linear-gradient(180deg, #f8fafe 0%, #dfe5ef 100%);
+  --pk-key-hover-grad: linear-gradient(180deg, #ffffff 0%, #e7ecf4 100%);
+  --pk-primary-grad: linear-gradient(180deg, #b85015 0%, #8f3909 100%);
+  --pk-primary-bd: #7c3107;
+  --pk-primary-ink: #ffffff;
+  --pk-shadow-card: 0 1px 3px rgba(20, 32, 54, 0.10), 0 8px 20px -6px rgba(20, 32, 54, 0.14), inset 0 1px 0 var(--pk-spec), inset 0 -1px 0 rgba(22, 34, 56, 0.08);
+  --pk-shadow-btn: 0 1px 2px rgba(20, 32, 54, 0.12), 0 3px 8px -2px rgba(20, 32, 54, 0.14), inset 0 1px 0 var(--pk-spec), inset 0 -1px 0 rgba(22, 34, 56, 0.10);
+  --pk-shadow-btn-hover: 0 2px 4px rgba(20, 32, 54, 0.15), 0 6px 14px -3px rgba(20, 32, 54, 0.18), inset 0 1px 0 #ffffff, inset 0 -1px 0 rgba(22, 34, 56, 0.10);
+  --pk-shadow-inset: inset 0 2px 4px rgba(20, 32, 54, 0.16), inset 0 -1px 0 rgba(255, 255, 255, 0.78);
+  --shadow-pop: 0 2px 4px rgba(20, 32, 54, 0.10), 0 14px 36px -6px rgba(20, 32, 54, 0.22), inset 0 1px 0 var(--pk-spec);
+}
+
+:is(html[data-theme="skeuo-dark"], html[data-theme="skeuo-light"], html[data-theme-skin="skeuo"]) :where(.pk-card) {
+  clip-path: none;
+  border-radius: var(--r-md);
+  border-color: var(--bd);
+  background: var(--pk-panel-grad);
+  box-shadow: var(--pk-shadow-card);
+}
+
+:is(html[data-theme="skeuo-dark"], html[data-theme="skeuo-light"], html[data-theme-skin="skeuo"]) :where(.pk-card-head) {
+  box-shadow: inset 0 1px 0 var(--pk-spec);
+}
+
+:is(html[data-theme="skeuo-dark"], html[data-theme="skeuo-light"], html[data-theme-skin="skeuo"]) :where(.pk-btn) {
+  border-radius: var(--r-sm);
+  background: var(--pk-key-grad);
+  box-shadow: var(--pk-shadow-btn);
+  transition: transform 90ms cubic-bezier(.22, 1, .36, 1), box-shadow var(--dur-fast) ease, border-color var(--dur-fast) ease, background var(--dur-fast) ease;
+}
+
+:is(html[data-theme="skeuo-dark"], html[data-theme="skeuo-light"], html[data-theme-skin="skeuo"]) :where(.pk-btn:hover:not(:disabled)) {
+  background: var(--pk-key-hover-grad);
+  box-shadow: var(--pk-shadow-btn-hover);
+  transform: translateY(-0.5px);
+}
+
+:is(html[data-theme="skeuo-dark"], html[data-theme="skeuo-light"], html[data-theme-skin="skeuo"]) :where(.pk-btn:active:not(:disabled)) {
+  box-shadow: var(--pk-shadow-inset);
+  transform: translateY(1px);
+}
+
+:is(html[data-theme="skeuo-dark"], html[data-theme="skeuo-light"], html[data-theme-skin="skeuo"]) :where(.pk-btn-ghost) {
+  background: transparent;
+  box-shadow: none;
+}
+
+:is(html[data-theme="skeuo-dark"], html[data-theme="skeuo-light"], html[data-theme-skin="skeuo"]) :where(.pk-btn-ghost:hover:not(:disabled)) {
+  background: var(--hover-bg);
+  box-shadow: var(--pk-shadow-btn);
+}
+
+:is(html[data-theme="skeuo-dark"], html[data-theme="skeuo-light"], html[data-theme-skin="skeuo"]) :where(.pk-btn-primary) {
+  background: var(--pk-primary-grad);
+  border-color: var(--pk-primary-bd);
+  color: var(--pk-primary-ink);
+  font-weight: 600;
+  box-shadow: var(--pk-shadow-btn);
+}
+
+:is(html[data-theme="skeuo-dark"], html[data-theme="skeuo-light"], html[data-theme-skin="skeuo"]) :where(.pk-btn-primary:hover:not(:disabled)) {
+  filter: brightness(1.06);
+  background: var(--pk-primary-grad);
+  border-color: var(--pk-primary-bd);
+  color: var(--pk-primary-ink);
+  box-shadow: var(--pk-shadow-btn-hover);
+}
+
+:is(html[data-theme="skeuo-dark"], html[data-theme="skeuo-light"], html[data-theme-skin="skeuo"]) :where(.pk-input, .pk-select, .pk-textarea) {
+  border-radius: var(--r-sm);
+  box-shadow: var(--pk-shadow-inset);
+}
+
+:is(html[data-theme="skeuo-dark"], html[data-theme="skeuo-light"], html[data-theme-skin="skeuo"]) :where(.pk-log) {
+  border-radius: var(--r-md);
+  box-shadow: var(--pk-shadow-inset);
+}
+
+:is(html[data-theme="skeuo-dark"], html[data-theme="skeuo-light"], html[data-theme-skin="skeuo"]) :where(.pk-progress) {
+  border-radius: 999px;
+  background: var(--code);
+  box-shadow: var(--pk-shadow-inset);
+}
+
+:is(html[data-theme="skeuo-dark"], html[data-theme="skeuo-light"], html[data-theme-skin="skeuo"]) :where(.pk-pill) {
+  border-radius: 999px;
+  box-shadow: var(--pk-shadow-btn);
+}
+
+:is(html[data-theme="skeuo-dark"], html[data-theme="skeuo-light"], html[data-theme-skin="skeuo"]) :where(.pk-dot) {
+  border-radius: 50%;
+}
+
+html[data-theme="skeuo-light"] :where(.pk-btn-danger),
+html[data-theme="skeuo-light"] :where(.pk-danger-box > b),
+html[data-theme="skeuo-light"] :where(.pk-pill.is-fail),
+html[data-theme="skeuo-light"] :where(.pk-log-line.is-fail) {
+  color: var(--red);
+}
+html[data-theme="skeuo-light"] :where(.pk-pill.is-warn),
+html[data-theme="skeuo-light"] :where(.pk-log-line.is-warn) {
+  color: var(--yellow);
+}
+html[data-theme="skeuo-light"] :where(.pk-pill.is-info),
+html[data-theme="skeuo-light"] :where(.pk-log-line.is-info) {
+  color: var(--cyan2);
+}
+
+:where(html[data-theme-skin="skeuo"] .pk-log),
+:where(html[data-theme-skin="skeuo"] .pk-progress),
+:where(html[data-theme-skin="skeuo"] input),
+:where(html[data-theme-skin="skeuo"] textarea) {
+  box-shadow: var(--pk-shadow-inset);
 }

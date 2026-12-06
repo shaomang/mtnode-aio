@@ -11,15 +11,6 @@
   box-shadow: var(--shadow-pop);
 }
 
-.fn-ctx .ctx-title {
-  font-size: 11px;
-  letter-spacing: 1px;
-  color: var(--orange);
-  padding: 4px 8px 5px;
-  border-bottom: 1px dashed var(--bd);
-  margin-bottom: 2px;
-}
-
 .fn-ctx button {
   display: block;
   width: 100%;
@@ -255,55 +246,6 @@
   gap: 8px;
   align-items: center;
   justify-content: flex-end
-}
-
-.raw-actions {
-  display: flex;
-  gap: 8px;
-  margin-top: 10px;
-  justify-content: flex-end
-}
-
-.help-body h3 {
-  color: var(--orange2);
-  margin: 16px 0 6px;
-  font-size: 15px;
-  letter-spacing: 1px
-}
-
-.help-body h3:first-child {
-  margin-top: 0
-}
-
-.help-body p {
-  color: var(--ink);
-  line-height: 1.9;
-  font-size: 13px;
-  margin: 4px 0
-}
-
-.help-body ul {
-  margin: 4px 0 4px 18px;
-  color: var(--ink)
-}
-
-.help-body li {
-  margin: 4px 0;
-  line-height: 1.8;
-  font-size: 13px
-}
-
-.help-body code {
-  font-family: var(--mono);
-  background: var(--code);
-  border: 1px solid var(--bd);
-  padding: 1px 6px;
-  color: var(--cyan2);
-  font-size: 12px
-}
-
-.help-body b {
-  color: #fff
 }
 
 /* ===== 设置面板 ===== */
@@ -1180,20 +1122,6 @@ button.pk-badge.pk-btn:hover {
   border-radius: 3px;
   padding: 0 5px;
   white-space: nowrap;
-}
-
-.pf .pw-wrap {
-  display: flex;
-  gap: 4px
-}
-
-.pf .pw-wrap input {
-  flex: 1
-}
-
-.pf .pw-wrap button {
-  padding: 4px 7px;
-  font-size: 11px
 }
 
 /* ===== Toast ===== */
@@ -3327,23 +3255,6 @@ body.ef-skin.theme-light .think-doc.md-viewer-doc {
   color: var(--red)
 }
 
-.g-ref-jump {
-  display: block;
-  width: 100%;
-  text-align: left;
-  background: transparent;
-  border: none;
-  cursor: pointer;
-  padding: 0;
-  font: inherit;
-  color: inherit;
-}
-
-.g-ref-jump:hover {
-  color: #fff;
-  text-decoration: underline
-}
-
 .overlay-box.wide.g-ref-wide {
   height: min(78vh, 820px)
 }
@@ -3607,34 +3518,6 @@ body.ef-skin.theme-light .think-doc.md-viewer-doc {
 .n-chip-act:hover {
   color: #fff;
   background: rgba(255, 143, 46, .25)
-}
-
-.n-batch-bar {
-  flex: none;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 11px;
-  color: var(--muted)
-}
-
-.n-batch-bar label {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  cursor: pointer;
-  user-select: none
-}
-
-.n-batch-bar input[type=checkbox] {
-  accent-color: var(--orange)
-}
-
-.n-batch-count {
-  margin-left: auto;
-  color: var(--cyan);
-  font-family: var(--mono);
-  font-size: 10px
 }
 
 .n-bentries {
@@ -5200,7 +5083,6 @@ textarea.asset-form-input {
 
 /* 行内标题输入框（与设置框里的标题框同一观感） */
 .asset-detail-row input[type="text"],
-.asset-detail-row .asset-detail-tin,
 .asset-detail-row .asset-set-title {
   flex: 1 1 150px;
   min-width: 90px;
@@ -5216,13 +5098,11 @@ textarea.asset-form-input {
 }
 
 .asset-detail-row input[type="text"]:focus,
-.asset-detail-row .asset-detail-tin:focus,
 .asset-detail-row .asset-set-title:focus {
   border-color: var(--cyan);
 }
 
 /* 类型 chip */
-.asset-detail-row .asset-detail-kind,
 .asset-detail-row .asset-set-kind {
   flex: none;
   font-size: 9.5px;
@@ -5234,7 +5114,6 @@ textarea.asset-form-input {
 }
 
 /* 文件按钮（沿用设置框里文件按钮的观感，超长省略） */
-.asset-detail-row .asset-detail-file,
 .asset-detail-row .asset-set-file {
   flex: none;
   max-width: 200px;
@@ -5253,7 +5132,6 @@ textarea.asset-form-input {
   text-align: left;
 }
 
-.asset-detail-row .asset-detail-file:hover,
 .asset-detail-row .asset-set-file:hover {
   color: var(--cyan2);
 }
@@ -5298,7 +5176,6 @@ textarea.asset-form-input {
 
 /* 行内标题输入框：宽栏下按剩余空间铺开（动作组仍靠右 margin-left:auto） */
 .asset-detail-row input[type="text"],
-.asset-detail-row .asset-detail-tin,
 .asset-detail-row .asset-set-title {
   flex: 1 1 auto;
 }

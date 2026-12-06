@@ -10509,6 +10509,7 @@ assistIso.init({
   page: ASSIST_ISO_PAGE,
   preload: ASSIST_ISO_PRELOAD,
   mode: assistIsolationModeFromDisk(),
+  themeBus: comfyTheme,
   log: (m) => {
     try {
       errLog("[assist-iso] " + m);
@@ -11139,8 +11140,7 @@ app.whenReady().then(() => {
   const bootThemeName = (() => {
     try {
       const c = loadConfigText(join(DATA(), "config.json"));
-      const t = c && c.obj && c.obj.theme;
-      return t === "light" || t === "dsh" || t === "endfield" ? t : "industrial";
+      return comfyTheme.normalizeTheme(c && c.obj && c.obj.theme);
     } catch (_) {
       return "industrial";
     }
@@ -11162,8 +11162,8 @@ app.whenReady().then(() => {
     minHeight: 640,
     title: I18n.t("MTNode AI工作站 · MTNode AI Orchestrator"),
     icon: join(__dirname, "build", "icon.png"),
-    /* 底色 = 主题底（亮色 #eef1f5 对齐 css/theme-daylight.css 的 --bg；其余四档暗底同值） */
-    backgroundColor: bootThemeName === "light" ? "#eef1f5" : "#0d1016",
+    /* 底色 = 主题底（对齐 renderer/theme-boot.js 的 THEME_WINDOW_BG） */
+    backgroundColor: comfyTheme.windowBgForTheme(bootThemeName),
     webPreferences: {
       contextIsolation: true,
       nodeIntegration: false,
@@ -11439,6 +11439,7 @@ app.whenReady().then(() => {
       preloadPath: join(__dirname, "preload-mini-chat.js"),
       /* 尺寸 / 位置记忆只写用户数据目录（不落应用文件夹，见 AGENTS.md） */
       storePath: join(DATA(), "mini-chat.json"),
+      themeBus: comfyTheme,
       t: (s) => I18n.t(s),
       i18nDict: () => ({
         title: I18n.t("快捷会话"),

@@ -74,6 +74,24 @@ function mainWindow() {
   }
 }
 
+function currentThemeName() {
+  try {
+    if (ctx && ctx.themeBus && typeof ctx.themeBus.currentTheme === "function") {
+      return ctx.themeBus.currentTheme();
+    }
+  } catch {}
+  return "industrial";
+}
+
+function currentThemeBg() {
+  try {
+    if (ctx && ctx.themeBus && typeof ctx.themeBus.windowBgForTheme === "function") {
+      return ctx.themeBus.windowBgForTheme(currentThemeName());
+    }
+  } catch {}
+  return "#0d1016";
+}
+
 function webPrefs() {
   return {
     preload: ctx.preload,
@@ -82,6 +100,7 @@ function webPrefs() {
     sandbox: true,
     webSecurity: true,
     spellcheck: false,
+    additionalArguments: ["--mtnode-theme=" + currentThemeName()],
     /* 这一页跟会话同生共死：后台节流会让「跑完那一条」迟迟不画，用户看到的是卡住的界面 */
     backgroundThrottling: false,
   };
@@ -163,9 +182,12 @@ function open(mode) {
         show: false,
         title: "助手副驾（独立进程）",
         autoHideMenuBar: true,
-        backgroundColor: "#0d1016",
+        backgroundColor: currentThemeBg(),
         webPreferences: webPrefs(),
       });
+      if (ctx && ctx.themeBus && typeof ctx.themeBus.registerThemeWindow === "function") {
+        ctx.themeBus.registerThemeWindow(w2);
+      }
       try {
         w2.setMenu(null);
       } catch {}

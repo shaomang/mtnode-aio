@@ -36,6 +36,7 @@ const installHost = require("../plugins/main-install.js");
 const stepReporter = require("../plugins/install-step-reporter.js");
 const installKill = require("../plugins/install-cancel.js");
 const selfcheck = require("../plugins/plugin-selfcheck.js");
+const comfyTheme = require("../comfy/comfy-theme.js");
 const mirrors = require("../cn-mirrors.js");
 const bp = require("../backend-python.js");
 const fw = require("./qwenimage-workflows.js");
@@ -1181,7 +1182,7 @@ function openConsoleWindow() {
     minWidth: 860,
     minHeight: 560,
     title: "Qwen Image 2.1 控制台",
-    backgroundColor: "#12151b",
+    backgroundColor: comfyTheme.windowBgForTheme(comfyTheme.currentTheme()),
     autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, "preload-qwenimage.js"),
@@ -1189,6 +1190,7 @@ function openConsoleWindow() {
       nodeIntegration: false,
     },
   });
+  comfyTheme.registerThemeWindow(consoleWin);
   consoleWin.loadFile(path.join(__dirname, "ui", "index.html"));
   consoleWin.on("closed", () => {
     consoleWin = null;

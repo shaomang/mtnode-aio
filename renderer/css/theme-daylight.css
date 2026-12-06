@@ -512,13 +512,7 @@ body.ef-skin.theme-light select:disabled {
 body.ef-skin.theme-light .gs-box,
 body.ef-skin.theme-light .fd-bar,
 body.ef-skin.theme-light .node-help-tip,
-body.ef-skin.theme-light .agent-cmd-menu,
-body.ef-skin.theme-light .agent-model-menu,
-body.ef-skin.theme-light .agent-mode-menu,
 body.ef-skin.theme-light .agent-tools-menu,
-body.ef-skin.theme-light .agent-ws-menu,
-body.ef-skin.theme-light .assist-model-menu,
-body.ef-skin.theme-light .ctx-menu,
 body.ef-skin.theme-light .mt-plan-model-pop {
   background: var(--pop-bg);
   border: 1px solid var(--pop-line);
@@ -687,18 +681,16 @@ body.ef-skin.theme-light .statusbar {
 body.ef-skin.theme-light .topbar .btn-ico,
 body.ef-skin.theme-light .topbar .tb-view,
 body.ef-skin.theme-light .topbar .btn-stack,
-body.ef-skin.theme-light .topbar .corner,
-body.ef-skin.theme-light .statusbar .sb-btn {
+body.ef-skin.theme-light .topbar .corner {
   background: var(--panel2);
   border: 1px solid var(--line-strong);
   box-shadow: none;
 }
 
-body.ef-skin.theme-light .topbar .btn-ico:hover,
-body.ef-skin.theme-light .topbar .tb-view:hover,
-body.ef-skin.theme-light .topbar .btn-stack:hover,
-body.ef-skin.theme-light .topbar .corner:hover,
-body.ef-skin.theme-light .statusbar .sb-btn:hover {
+body.ef-skin.theme-light .topbar .btn-ico:hover:not(:disabled):not(.on):not(.btn-update):not([aria-pressed="true"]),
+body.ef-skin.theme-light .topbar .tb-view:hover:not(:disabled):not(.on):not(.btn-update):not([aria-pressed="true"]),
+body.ef-skin.theme-light .topbar .btn-stack:hover:not(:disabled):not(.on):not(.btn-update):not([aria-pressed="true"]),
+body.ef-skin.theme-light .topbar .corner:hover:not(:disabled):not(.on):not(.btn-update):not([aria-pressed="true"]) {
   background: var(--hover-bg);
   border-color: var(--line-strong);
   color: var(--ink);
@@ -709,8 +701,7 @@ body.ef-skin.theme-light .statusbar .sb-btn:hover {
 body.ef-skin.theme-light .topbar .btn-ico:disabled,
 body.ef-skin.theme-light .topbar .tb-view:disabled,
 body.ef-skin.theme-light .topbar .btn-stack:disabled,
-body.ef-skin.theme-light .topbar .corner:disabled,
-body.ef-skin.theme-light .statusbar .sb-btn:disabled {
+body.ef-skin.theme-light .topbar .corner:disabled {
   opacity: 1;
   background: var(--field-disabled-bg);
   border-color: var(--line);
@@ -802,8 +793,8 @@ body.ef-skin.theme-light .topbar .btn-assets.on,
 body.ef-skin.theme-light .topbar .btn-perf.on,
 body.ef-skin.theme-light .topbar .btn-apps.on,
 body.ef-skin.theme-light .topbar .corner.on,
-body.ef-skin.theme-light .side-tab.on,
-body.ef-skin.theme-light .seg-btn.on {
+body.ef-skin.theme-light .topbar .corner[aria-pressed="true"],
+body.ef-skin.theme-light .side-tab.on {
   color: #ffffff;
   border-color: var(--ef-signal-deep);
   background: linear-gradient(180deg, var(--ef-signal), var(--ef-signal-deep));
@@ -819,6 +810,7 @@ body.ef-skin.theme-light .topbar .btn-assets.on svg,
 body.ef-skin.theme-light .topbar .btn-perf.on svg,
 body.ef-skin.theme-light .topbar .btn-apps.on svg,
 body.ef-skin.theme-light .topbar .corner.on svg,
+body.ef-skin.theme-light .topbar .corner[aria-pressed="true"] svg,
 body.ef-skin.theme-light .side-tab.on svg {
   stroke: #ffffff;
   fill: none;
@@ -828,94 +820,113 @@ body.ef-skin.theme-light .side-tab.on svg {
    给的是 --muted，权重低于这里（多一层 .on），所以选中态一定落到白字。 */
 body.ef-skin.theme-light .topbar .btn-ico.on .btn-ico-txt,
 body.ef-skin.theme-light .topbar .btn-stack.on .btn-stack-txt,
-body.ef-skin.theme-light .topbar .tb-view.on .tb-view-txt {
+body.ef-skin.theme-light .topbar .tb-view.on .tb-view-txt,
+body.ef-skin.theme-light .topbar .corner.on .btn-ico-txt,
+body.ef-skin.theme-light .topbar .corner.on .btn-stack-txt,
+body.ef-skin.theme-light .topbar .corner[aria-pressed="true"] .btn-ico-txt,
+body.ef-skin.theme-light .topbar .corner[aria-pressed="true"] .btn-stack-txt {
   color: #ffffff;
 }
 
-/* ── 节点＝暗色孤岛（v7 用户口径）─────────────────────────────────────────────
-   亮色下节点不再涂成近白面：**保留每个节点自己的类型色调，卡片与板身继续沿用暗色那一套
-   样式**，只有画布壳 / 面板 / 浮层继续走亮色令牌。
-
-   落地方式分两半，缺一半就会出「暗底暗字」：
-     · 卡片的面与描边：手写层与生成层都不再往 .wf-node 上画 —— 由 canvas.css 的暗色渐变
-       （每个 kind 一支色调：proc 暖橙 / video 青绿 / tts 紫 …）原样负责，色调不丢；
-       标题条 .n-head 也交回暗色源码（那边是「按 kind 取色相的渐变头 + 发丝分隔」）。
-     · 岛内令牌：下面把 --ink / --muted / --panel / --code / --bd / 强调色整族重定义成
-       暗色侧的值。节点里凡是 var() 驱动的内部件（.n-text 提示词框、.n-chip、.n-play、
-       .n-wave、.n-view 浏览态、.n-status、.port-badge …）自动跟着变亮，不必逐条覆盖；
-       生成层对节点子树的规则也整体跳过（scripts/gen-theme-daylight-skin.mjs 的 NODE_SEL），
-       暗色源码原样生效，浅面 / 深墨字不会再漏进卡片里。 */
+/* ── 节点与画布整体主题和谐统一（亮色瓷白卡片 + 按节点类型柔和色相头）────────────
+   节点不再独立锁定为「暗色孤岛」：卡片表面、输入框、子控件直接继承 body.ef-skin.theme-light
+   的亮色对比度令牌与生成层翻译规则，仅保留媒体视口（.mv-slot / 视频缩略槽）的暗场。 */
 body.ef-skin.theme-light .wf-node {
-  /* 取值与 base.css 的暗色主题同源；--code 再深一档，节点里的提示词框才有「凹陷面」 */
-  --ink: #d8dee8;
-  --muted: #7f8a9c;
-  --bg: #0d1016;
-  --bg2: #12161f;
-  --panel: #161b25;
-  --panel2: #1b2230;
-  --code: #0c0f15;
-  --code-bg: #0c0f15;
-  --code-ink: #d8dee8;
-  --code-line: #1e2630;
-  --line-hair: #1e2630;
-  --line: #2a3342;
-  --line-strong: #39465c;
-  --bd: var(--line);
-  --bd2: var(--line-strong);
-  --field-bg: #12161f;
-  --field-ink: #d8dee8;
-  --field-line: var(--line-strong);
-  --field-ph: #7f8a9c;
-  --glass-base: #1b2230;
-  --hover-bg: rgba(120, 200, 255, .10);
-  --sel-bg: rgba(120, 200, 255, .16);
-  --orange: #ff8f2e;
-  --orange2: #ffb066;
-  --cyan: #38d6ff;
-  --cyan2: #7ce8ff;
-  --blue: #4d9bff;
-  --green: #5fd68a;
-  --red: #ff5f56;
-  --yellow: #ffd166;
-  --cyan-rgb: 56, 214, 255;
-  --orange-rgb: 255, 143, 46;
-  --blue-rgb: 77, 155, 255;
-  --green-rgb: 95, 214, 138;
-  --red-rgb: 255, 95, 86;
-  --ef-card: #161b25;
-  --ef-panel: #161b25;
-  --ef-surface: #12161f;
-  --ef-input: #12161f;
-  --ef-text: #d8dee8;
-  --ef-muted: #7f8a9c;
-  --ef-line: #2a3342;
-  --ef-line-2: #39465c;
-  --ef-plate: #d8dee8;
-  /* 继承口径（v8）：卡片里没自己声明 color 的元素（.n-empty / .n-setsum* / .n-status 一类）
-     以前继承的是 body 计算后的亮色 --ink（#101828）—— 变量只在声明它的元素上解析一次，
-     后代继承的是**算好的颜色**，不会因为岛内重定义了 --ink 就跟着变。于是暗色卡片里出现
-     一批「深墨字压在暗底上」的暗底暗字（真机量到 .n-empty 的字是 #101828）。这里把卡片
-     根节点的 color 也钉成岛内值，整棵子树默认就落在 --ink 这一档，需要例外的小件自己覆盖。 */
   color: var(--ink);
-  /* 浮空投影：暗色卡片压在亮色画布上，改用冷灰软影（canvas.css 那版是黑厚度块） */
+  border-radius: 10px;
+  border-color: var(--line-strong);
+  overflow-clip-margin: 96px;
+  background: linear-gradient(180deg, color-mix(in srgb, rgb(var(--nk-rgb, 96, 124, 168)) 7%, #fafcff), #eff3f8);
   --nfloat:
-    0 0 0 1px rgba(16, 24, 40, .20),
-    0 2px 5px rgba(16, 24, 40, .12),
-    0 12px 26px -10px rgba(16, 24, 40, .30);
-  box-shadow: var(--nfloat), inset 0 1px 0 rgba(255, 255, 255, .06);
+    0 1px 2px rgba(16, 24, 40, .08),
+    0 6px 16px -4px rgba(16, 24, 40, .11);
+  box-shadow: var(--nfloat), inset 0 1px 0 rgba(255, 255, 255, .9);
 }
 
-/* 拖拽中：canvas.css 的 .node-dragging 又写回一版黑色 --nfloat（40~45% 的黑 + 黑厚度块），
-   浅底上一拖就跳回黑投影。这里按「上浮一档」重写：描边不动，软影加深一档、远距拉长。 */
+body.ef-skin.theme-light .wf-node.sel,
+body.ef-skin.theme-light .wf-node:hover,
+body.ef-skin.theme-light .wf-node.dup-flash {
+  overflow-clip-margin: 400px;
+}
+
 body.ef-skin.theme-light .wf-node.node-dragging {
   --nfloat:
-    0 0 0 1px var(--line),
-    0 3px 6px rgba(16, 24, 40, .08),
-    0 16px 32px -10px rgba(16, 24, 40, .22);
+    0 0 0 1px var(--line-strong),
+    0 4px 10px rgba(16, 24, 40, .10),
+    0 16px 32px -10px rgba(16, 24, 40, .20);
 }
 
-/* 节点层（super）/ 工具节点收起态 / 包体面板：一律留在暗色侧 —— 底色与包体渐变都交回
-   canvas.css 与 theme-endfield.css（那边每个状态一支色相），手写层不画浅面。 */
+body.ef-skin.theme-light .wf-node .n-head {
+  border-bottom: 1px solid var(--line);
+  background: linear-gradient(180deg, rgba(var(--nk-rgb, 96, 124, 168), .14), rgba(var(--nk-rgb, 96, 124, 168), .05));
+  color: var(--ink);
+}
+
+body.ef-skin.theme-light .wf-node .n-title {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+body.ef-skin.theme-light .wf-node .n-body {
+  background: transparent;
+  color: var(--ink);
+}
+
+body.ef-skin.theme-light .wf-node .n-foot {
+  border-top: 1px solid var(--line-hair);
+  background: color-mix(in srgb, var(--bg2) 42%, transparent);
+  color: var(--muted);
+}
+
+body.ef-skin.theme-light .wf-node .n-out {
+  background: var(--code);
+  border: 1px solid var(--line);
+  color: var(--ink);
+}
+
+body.ef-skin.theme-light .wf-node .n-play,
+body.ef-skin.theme-light .wf-node .n-drag-handle,
+body.ef-skin.theme-light .wf-node .n-chip,
+body.ef-skin.theme-light .wf-node .n-super-expand {
+  background: var(--panel2);
+  border: 1px solid var(--line-strong);
+  color: var(--ink);
+}
+
+body.ef-skin.theme-light .wf-node .n-play:hover,
+body.ef-skin.theme-light .wf-node .n-drag-handle:hover,
+body.ef-skin.theme-light .wf-node .n-chip:hover {
+  border-color: var(--cyan);
+  color: var(--cyan2);
+}
+
+/* 节点类型柔和色相头与边界 */
+body.ef-skin.theme-light .wf-node.in { --nk-rgb: 21, 95, 176; border-color: color-mix(in srgb, rgb(var(--nk-rgb)) 42%, var(--line-strong)); }
+body.ef-skin.theme-light .wf-node.proc,
+body.ef-skin.theme-light .wf-node.tool-node:not(.super-open) { --nk-rgb: 196, 90, 14; }
+body.ef-skin.theme-light .wf-node.proc-img { --nk-rgb: 192, 46, 114; }
+body.ef-skin.theme-light .wf-node.music { --nk-rgb: 56, 102, 204; }
+body.ef-skin.theme-light .wf-node.video { --nk-rgb: 20, 132, 104; }
+body.ef-skin.theme-light .wf-node.tts { --nk-rgb: 122, 66, 198; }
+body.ef-skin.theme-light .wf-node.net { --nk-rgb: 118, 64, 196; }
+body.ef-skin.theme-light .wf-node.agent,
+body.ef-skin.theme-light .wf-node.agent-super { --nk-rgb: 38, 102, 206; }
+body.ef-skin.theme-light .wf-node.db-tbl { --nk-rgb: 18, 134, 112; }
+body.ef-skin.theme-light .wf-node.sv { --nk-rgb: 22, 134, 72; }
+body.ef-skin.theme-light .wf-node.exec { --nk-rgb: 170, 110, 12; }
+body.ef-skin.theme-light .wf-node.ctrl,
+body.ef-skin.theme-light .wf-node.gate { --nk-rgb: 176, 114, 14; }
+body.ef-skin.theme-light .wf-node.judge,
+body.ef-skin.theme-light .wf-node.sequencer { --nk-rgb: 122, 70, 198; }
+body.ef-skin.theme-light .wf-node.wait,
+body.ef-skin.theme-light .wf-node.delayer { --nk-rgb: 22, 134, 116; }
+body.ef-skin.theme-light .wf-node.timer,
+body.ef-skin.theme-light .wf-node.splitter { --nk-rgb: 52, 114, 204; }
+body.ef-skin.theme-light .wf-node.counter { --nk-rgb: 184, 88, 36; }
+body.ef-skin.theme-light .wf-node.mutex { --nk-rgb: 148, 72, 140; }
+body.ef-skin.theme-light .wf-node.appnode { --nk-rgb: 24, 118, 184; }
+body.ef-skin.theme-light .wf-node.global { --nk-rgb: 76, 102, 138; }
+
 body.ef-skin.theme-light .n-super-note-btn {
   border-color: var(--line-strong);
   background: var(--panel2);
@@ -924,73 +935,51 @@ body.ef-skin.theme-light .n-super-note-btn {
 
 body.ef-skin.theme-light .n-super-note-btn.on {
   border-color: var(--cyan);
-  background: rgba(56, 214, 255, .16);
-  color: var(--ink);
+  background: rgba(var(--cyan-rgb), .14);
+  color: var(--cyan2);
 }
 
-/* 各类型节点的底色 / 描边一律回到 canvas.css 的暗色那套（每个 kind 一支色相：proc 暖橙、
-   proc-img 粉、video 青绿、tts / net / judge 紫、task 青、ctrl 琥珀 …）—— 节点卡片就是
-   「保留自己的颜色色调」，所以这里不再逐个 kind 画浅面，只留两处「岛内小件」的令牌补正。 */
 body.ef-skin.theme-light .wf-node.in-media .n-av-el {
-  background: var(--panel);
+  background: var(--panel2);
 }
 
-/* 音频 / 视频节点上的「输出 URL」徽标：岛内底是暗的，字与描边取亮青那一支 */
 body.ef-skin.theme-light .wf-node.in-media .n-chip.av-chip {
   color: var(--cyan2);
-  border-color: rgba(56, 214, 255, .45);
+  border-color: rgba(var(--cyan-rgb), .42);
 }
 
-/* 生成层里还剩三处「只翻了字、没翻底」的节点内小字（db 控制台 / 转写状态 / 提示词高亮删除）：
-   它们的底来自暗色源码，深墨压上去就是暗底暗字，岛内按 --muted 这一档拉回来。 */
 body.ef-skin.theme-light .wf-node .n-db-console-calc,
 body.ef-skin.theme-light .wf-node .n-asr-state,
 body.ef-skin.theme-light .wf-node .n-prompt-hl .pc-del:hover {
   color: var(--muted);
 }
 
-/* ── 节点内的表单件（v8：这一族以前是浅底浅字的最后一处漏网）──────────────────────
-   来历：亮色层有一条**全局**字段件规则
-     body.ef-skin.theme-light input[type=text], textarea, select { background: #f7f9fb }（生成层）
-   它不带任何节点类名，选不中 NODE_SEL，权重（0,3,1）又压过 `.n-text { background: var(--code) }`
-   （0,1,0）—— 于是任务 / 判定 / 智能任务节点里的提示词框被刷成 **#f7f9fb 的亮面**，而字色来
-   自岛内令牌 `--ink` = #d8dee8 → **白底浅字，框里看不见字**（真机截图与逐元素量测都坐实了：
-   textarea.n-text 的 bg 是 rgb(247,249,251)、color 是 rgb(216,222,232)）。
-   这里按暗色源码的原始口径钉回来：普通字段件走 --field-bg，提示词 / 正文框走更凹一档的 --code。
-   color-scheme 一并翻回 dark —— 暗底上的原生插入符必须走亮色，否则白底白光标的老问题
-   会在节点里复现（验收脚本对「自己声明了 color-scheme 的控件」是放行的，不冲突）。 */
+/* 节点内表单件与主题一致走亮色口径 */
 body.ef-skin.theme-light .wf-node textarea,
 body.ef-skin.theme-light .wf-node input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
 body.ef-skin.theme-light .wf-node select {
   background-color: var(--field-bg);
   color: var(--ink);
-  border-color: var(--bd2);
-  color-scheme: dark;
+  border-color: var(--field-line);
+  color-scheme: light;
 }
 
-/* 提示词 / 正文框是「凹陷面」：canvas.css 的 .n-text 走 --code */
 body.ef-skin.theme-light .wf-node textarea.n-text {
   background-color: var(--code);
+  color: var(--ink);
 }
 
-/* 镜面输入框必须恒定透明：它的字不在这里画（color / -webkit-text-fill-color 都是 transparent，
-   字由下层镜像 .n-prompt-hl / .js-edit-hl 负责），刷任何不透明底色都会把镜像整块盖掉 ——
-   现象是「一点进去 / 一打字，框里就空了」。这条与 theme-endfield.css 的同一例外口径对齐，
-   只是因为这里的权重更高（.wf-node 多一个类）而必须再声明一次。 */
+/* 镜面输入框恒定透明：由下层 .n-prompt-hl / .js-edit-hl 绘制高亮文字，仅插入符走 --ink */
 body.ef-skin.theme-light .wf-node textarea.n-text-layered,
 body.ef-skin.theme-light .wf-node textarea.js-edit-input,
 body.ef-skin.theme-light .wf-node textarea.n-text-layered:focus,
 body.ef-skin.theme-light .wf-node textarea.js-edit-input:focus {
   background-color: transparent;
-  /* 字也必须留在透明口径：上面那条 .wf-node textarea 给了 color: var(--ink)，
-     权重（0,3,1）压过 canvas.css 的 .n-text.n-text-layered（0,2,0）—— 不在这里翻回去，
-     镜面层 + textarea 层会各画一份字，重叠成「双层描边」的糊字。caret 仍走 --ink。 */
   color: transparent;
   -webkit-text-fill-color: transparent;
   caret-color: var(--ink);
 }
 
-/* 占位字：暗色源码走 --field-ph，亮色层的全局 ::placeholder 会把它刷成深墨（暗底上看不见） */
 body.ef-skin.theme-light .wf-node textarea::placeholder,
 body.ef-skin.theme-light .wf-node input::placeholder {
   color: var(--field-ph);
@@ -998,78 +987,66 @@ body.ef-skin.theme-light .wf-node input::placeholder {
   opacity: 1;
 }
 
-/* 勾选 / 单选 / 滑块：这三类不是「框」，上面那条字段件规则把它们排除了，于是它们沿用
-   UA 的 light 口径 —— 亮色主题下等于给它们刷了原生白槽（实测音量滑块 input.n-wave-vol-range
-   的底是 rgb(255,255,255)，暗色卡片里一条纯白横杠）。节点内一律翻回 dark 口径，
-   滑块再把 UA 那个白底撤掉（轨道由 accent-color 画）。 */
 body.ef-skin.theme-light .wf-node input[type="checkbox"],
 body.ef-skin.theme-light .wf-node input[type="radio"],
 body.ef-skin.theme-light .wf-node input[type="range"] {
-  color-scheme: dark;
+  color-scheme: light;
 }
 body.ef-skin.theme-light .wf-node input[type="range"] {
   background-color: transparent;
 }
 
-/* 媒体槽位（视频节点的首帧槽 / 波形旁的预览槽）：components.css 的暗色原值是 #0a0c10 的
-   「黑场」，皮肤层把它翻成了 --panel 的亮面 —— 暗色卡片里就像挖了个白洞。节点内回到黑场，
-   槽位中央那颗播放按钮跟着翻回浅字（它在亮面时是深墨字 + 浅描边）。 */
+/* 视频 / 媒体预览框本身仍保持暗场观感 */
 body.ef-skin.theme-light .wf-node .mv-slot,
 body.ef-skin.theme-light .wf-node .mv-slot > video {
   background: #0a0c10;
 }
 body.ef-skin.theme-light .wf-node .mv-slot > .mv-play {
   border-color: var(--line-strong);
-  background: rgba(0, 0, 0, .38);
-  color: var(--ink);
+  background: rgba(16, 24, 40, .62);
+  color: #ffffff;
 }
 
-/* 控制类金色外圈：降为柔和描边 */
 body.ef-skin.theme-light .wf-node.is-ctrl {
-  box-shadow: var(--nfloat), 0 0 0 1.5px rgba(216, 168, 74, .65);
+  box-shadow: var(--nfloat), 0 0 0 1.5px rgba(176, 114, 14, .58);
 }
 
-/* 全局 / 智能超限：彩虹环保留（那是它的身份），内底仍走暗色侧 */
-body.ef-skin.theme-light .wf-node.global {
+/* 全局 / 智能超限：保留彩虹外环，内底改走明亮瓷白渐变 */
+body.ef-skin.theme-light .wf-node.global,
+body.ef-skin.theme-light .wf-node.agent-super {
   background:
-    linear-gradient(180deg, #1a2230, #10161f) padding-box,
-    conic-gradient(from var(--g-ang), #ff7d8d, #ffcf6a, #7ce6a0, #7ec7f0, #b3a4f5, #ff7d8d) border-box;
+    linear-gradient(180deg, #fafcff, #eef2f8) padding-box,
+    conic-gradient(from var(--g-ang), #e05268, #d88b16, #1f9e55, #1b7fd4, #7c5fd8, #e05268) border-box;
   background-origin: border-box;
   background-clip: padding-box, border-box;
 }
 
-/* ── 选中高亮：去掉高亮霓虹光晕，改为清晰的浅色描边环 ── */
+/* ── 选中高亮：清晰的亮色主题描边环 ── */
 body.ef-skin.theme-light .wf-node.sel {
-  border-color: #5b9fd8;
+  border-color: var(--cyan);
   box-shadow:
-    0 0 0 1.5px rgba(91, 159, 216, .55),
-    0 0 6px rgba(91, 159, 216, .25),
+    0 0 0 1.5px rgba(var(--cyan-rgb), .55),
+    0 0 6px rgba(var(--cyan-rgb), .22),
     var(--nfloat);
 }
 
 body.ef-skin.theme-light .wf-node:not(.global):not(.agent-super).sel {
-  outline: 1.5px solid rgba(91, 159, 216, .75);
+  outline: 1.5px solid rgba(var(--cyan-rgb), .78);
   outline-offset: 2px;
 }
 
-/* 开发节点运行中 + 选中：呼吸灯继续并且更亮。浅底上青色霓虹会发灰，
-   故选中环与动画里的青色光晕（--dev-sel-rgb）一起换成主题蓝。 */
 body.ef-skin.theme-light .wf-node.super.dev-el.dev-running.sel {
-  --dev-sel-rgb: 91, 159, 216;
-  outline: 2px solid rgba(91, 159, 216, .95);
+  --dev-sel-rgb: 21, 95, 176;
+  outline: 2px solid rgba(21, 95, 176, .95);
   outline-offset: 2px;
 }
 
-/* 建议调研中（sug）+ 选中：琥珀呼吸灯照旧，选中环同样换主题蓝（浅底不刺眼） */
 body.ef-skin.theme-light .wf-node.super.dev-el.dev-running-sug.sel {
-  --dev-sel-rgb: 91, 159, 216;
-  outline: 2px solid rgba(91, 159, 216, .95);
+  --dev-sel-rgb: 21, 95, 176;
+  outline: 2px solid rgba(21, 95, 176, .95);
   outline-offset: 2px;
 }
 
-/* 「运行本层」呼吸灯（canvas.css 的 .super-run-live / .super-run-focus）：
-   浅底上高饱和霓虹绿会发灰，换一套偏深的绿 + 自带一组 keyframes
-   （动画里的颜色是写死的，不能只改 outline-color 就生效）。 */
 body.ef-skin.theme-light .wf-node.super-run-focus {
   outline-color: rgba(47, 158, 99, .85);
   animation-name: superRunFocusBreatheLight;
@@ -1096,7 +1073,6 @@ body.ef-skin.theme-light .wf-node.super.super-run-live {
   }
 }
 
-/* 选中 + 运行中：浅色主题的 .sel 描边同样会压掉环宽，按同权重的选择器拿回来 */
 body.ef-skin.theme-light .wf-node.super.super-run-live.sel {
   outline-width: 2.5px;
   outline-offset: 3px;
@@ -1107,34 +1083,22 @@ body.ef-skin.theme-light .wf-node.super-run-focus:not(.global):not(.agent-super)
   outline-offset: 2px;
 }
 
-body.ef-skin.theme-light .wf-node.agent-super {
-  background:
-    linear-gradient(180deg, #1a2230, #10161f) padding-box,
-    conic-gradient(from var(--g-ang), #ff7d8d, #ffcf6a, #7ce6a0, #7ec7f0, #b3a4f5, #ff7d8d) border-box;
-  background-origin: border-box;
-  background-clip: padding-box, border-box;
-}
+body.ef-skin.theme-light .wf-node.ctrl.sel { border-color: #b0720e; }
+body.ef-skin.theme-light .wf-node.wait.sel { border-color: #168674; }
+body.ef-skin.theme-light .wf-node.proc-img.sel { border-color: #c02e72; }
+body.ef-skin.theme-light .wf-node.music.sel { border-color: #3866cc; }
+body.ef-skin.theme-light .wf-node.video.sel { border-color: #148468; }
+body.ef-skin.theme-light .wf-node.tts.sel { border-color: #7a42c6; }
+body.ef-skin.theme-light .wf-node.agent.sel { border-color: #2666ce; }
 
-body.ef-skin.theme-light .wf-node.ctrl.sel { border-color: #dcae52; }
-body.ef-skin.theme-light .wf-node.wait.sel { border-color: #7ec7ae; }
-body.ef-skin.theme-light .wf-node.proc-img.sel { border-color: #ec88b4; }
-body.ef-skin.theme-light .wf-node.music.sel { border-color: #8aa8f0; }
-body.ef-skin.theme-light .wf-node.video.sel { border-color: #7cc7ac; }
-body.ef-skin.theme-light .wf-node.tts.sel { border-color: #c3a6ec; }
-body.ef-skin.theme-light .wf-node.agent.sel { border-color: #8aa8f0; }
-
-body.ef-skin.theme-light .wf-node.judge.sel { border-color: #c3a6ec; }
-body.ef-skin.theme-light .wf-node.timer.sel { border-color: #97b1ec; }
-body.ef-skin.theme-light .wf-node.delayer.sel { border-color: #96c9b4; }
-body.ef-skin.theme-light .wf-node.sequencer.sel { border-color: #c3a6ec; }
-body.ef-skin.theme-light .wf-node.gate.sel { border-color: #e3c088; }
-body.ef-skin.theme-light .wf-node.splitter.sel { border-color: #93bae4; }
-body.ef-skin.theme-light .wf-node.counter.sel { border-color: #e8b092; }
-body.ef-skin.theme-light .wf-node.mutex.sel { border-color: #d6a8cb; }
-
-/* ── 拖拽把手 / 节点层内部画布凹槽 / 端子徽标：全部留在暗色侧 ──
-   把手底色、凹槽内凹线、徽标文字阴影都是「暗底上的浅色件」，岛内令牌（--line-strong /
-   --ink / --muted）已经给了对的一档，这里不再单独画浅色版本。 */
+body.ef-skin.theme-light .wf-node.judge.sel { border-color: #7a46c6; }
+body.ef-skin.theme-light .wf-node.timer.sel { border-color: #3472cc; }
+body.ef-skin.theme-light .wf-node.delayer.sel { border-color: #168674; }
+body.ef-skin.theme-light .wf-node.sequencer.sel { border-color: #7a46c6; }
+body.ef-skin.theme-light .wf-node.gate.sel { border-color: #b0720e; }
+body.ef-skin.theme-light .wf-node.splitter.sel { border-color: #3472cc; }
+body.ef-skin.theme-light .wf-node.counter.sel { border-color: #b85824; }
+body.ef-skin.theme-light .wf-node.mutex.sel { border-color: #94488c; }
 
 /* ── 网络 / 调试等深色浮层：改浅 ── */
 /* （.n-api-panel 节点内联设置面板已废除 —— 设置统一走 #overlay 跳窗，浅色随 overlay 现成规则） */
@@ -1196,13 +1160,6 @@ body.ef-skin.theme-light .agent-side-search input:focus {
   border-color: var(--cyan);
 }
 body.ef-skin.theme-light .agent-side-search input::placeholder {
-  color: var(--muted);
-}
-
-body.ef-skin.theme-light .agent-side-foot {
-  border-top: 1px solid var(--line);
-}
-body.ef-skin.theme-light .agent-side-region {
   color: var(--muted);
 }
 
@@ -1274,20 +1231,9 @@ body.ef-skin.theme-light .agent-load-earlier button:hover {
   background: var(--line);
 }
 
-/* ── 会话空状态 / 工作目录 ── */
+/* ── 会话空状态 ── */
 body.ef-skin.theme-light .agent-empty {
   color: var(--muted);
-}
-body.ef-skin.theme-light .agent-ws-label {
-  color: var(--muted);
-}
-body.ef-skin.theme-light .agent-ws-line input {
-  background: var(--bg2);
-  color: var(--ink);
-  border: 1px solid var(--line-strong);
-}
-body.ef-skin.theme-light .agent-ws-line input:focus {
-  border-color: var(--cyan);
 }
 
 /* ── 消息文本：AI 消息用深色正文，用户气泡用浅蓝灰底深字 ── */
@@ -1822,7 +1768,6 @@ body.ef-skin.theme-light .agent-menu-option:hover {
 }
 body.ef-skin.theme-light .agent-menu-cell-value,
 body.ef-skin.theme-light .agent-menu-cell-chevron,
-body.ef-skin.theme-light .agent-menu-option-desc,
 body.ef-skin.theme-light .agent-menu-option-copy {
   color: var(--muted);
 }
@@ -1944,9 +1889,16 @@ body.ef-skin.theme-light .agent-chip.on {
   border-color: var(--cyan);
   color: var(--ef-signal-2);
 }
-body.ef-skin.theme-light .agent-chip-icon,
-body.ef-skin.theme-light .agent-tool-caret {
+body.ef-skin.theme-light .agent-chip-icon {
   color: var(--muted);
+}
+
+body.ef-skin.theme-light .agent-chip.agent-chip-compact:disabled,
+body.ef-skin.theme-light .assist-chip:disabled {
+  opacity: 1;
+  color: var(--field-ph);
+  background: var(--field-disabled-bg);
+  border-color: var(--line);
 }
 
 /* ── 右侧全局助手面板：去暗色底，改浅 ── */
@@ -2126,10 +2078,6 @@ body.ef-skin.theme-light .dsh-mcp-res-row {
 }
 
 /* 控件：input / select / 按钮的可见边界 → 三级档（WCAG 1.4.11 要求 ≥3:1） */
-body.ef-skin.theme-light .agent-ctrl-item select,
-body.ef-skin.theme-light .agent-ctrl-item input {
-  border-color: var(--line-strong);
-}
 body.ef-skin.theme-light .exec-play,
 body.ef-skin.theme-light .exec-icon-item {
   border-color: var(--line-strong);

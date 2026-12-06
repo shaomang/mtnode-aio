@@ -19,6 +19,10 @@ const state = {
   hardware: null,
   engineDevices: [],
   gpuReady: true,
+  activeBackend: "llama.cpp",
+  backends: null,
+  strataState: null,
+  switchingBackend: false,
   lastDeployedSig: "",
   exploreItems: [],
   exploreSource: "auto",
@@ -172,9 +176,15 @@ async function apiCall(path, method, body, needKey) {
 
 /* ── Theme & Telemetry ── */
 function applyTheme(theme) {
-  const t = String(theme || "").trim();
-  const valid = t === "industrial" || t === "dsh" || t === "endfield" || t === "light" ? t : "endfield";
-  document.documentElement.setAttribute("data-theme", valid);
+  const valid = new Set(["industrial", "dsh", "endfield", "light", "skeuo-dark", "skeuo-light"]);
+  const raw = String(theme || "").trim();
+  const t = valid.has(raw) ? raw : "endfield";
+  const mode = t === "light" || t === "skeuo-light" ? "light" : "dark";
+  const skin = t === "skeuo-dark" || t === "skeuo-light" ? "skeuo" : "ef";
+  document.documentElement.setAttribute("data-theme", t);
+  document.documentElement.setAttribute("data-theme-mode", mode);
+  document.documentElement.setAttribute("data-theme-skin", skin);
+  document.documentElement.style.colorScheme = mode;
 }
 
 function applyHardware(hw, gpuOnly) {
@@ -212,10 +222,183 @@ function fitTagHtml(fit) {
   const f = fit || {};
   const st = f.state || "unknown";
   if (st === "full_gpu") return '<span class="tag ok" title="' + escapeAttr(f.detail || "") + '">可完全载入 GPU</span>';
+  if (st === "hybrid_gpu_ram") return '<span class="tag info" title="' + escapeAttr(f.detail || "") + '">' + escapeHtml(f.label || "GPU+内存分层运行") + "</span>";
+  if (st === "ssd_spill") return '<span class="tag warn" title="' + escapeAttr(f.detail || "") + '">' + escapeHtml(f.label || "需 SSD 换页") + "</span>";
   if (st === "too_large") {
     return '<span class="tag bad" title="' + escapeAttr(f.detail || "") + '">' + escapeHtml(f.label || "显存不足") + "</span>";
   }
   return '<span class="tag">' + escapeHtml(f.label || "点击查看适配") + "</span>";
+}
+
+function backendLabel(b) {
+  return b === "strata" ? "Strata" : "llama.cpp";
+}
+
+function isStrataInstalled() {
+  return !!(state.backends && state.backends.strata && state.backends.strata.installed);
+}
+
+function renderBackendUi() {
+  const isStrata = state.activeBackend === "strata";
+  document.querySelectorAll("#backendSwitch .bs-btn").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.backend === state.activeBackend);
+    btn.disabled = !!state.switchingBackend;
+  });
+
+  if ($("brandSub")) {
+    $("brandSub").textContent = isStrata
+      ? "STRATA · GPU+RAM+SSD · MODELSCOPE / HF"
+      : "LLAMA.CPP · MODELSCOPE / HF";
+  }
+  if ($("searchQ")) {
+    $("searchQ").placeholder = isStrata
+      ? "搜索 Strata 模型（如 Qwen4、Inkling、Qwen3.8-Flash、Hy4）…"
+      : "搜索 ModelScope / HF 镜像模型（如 Qwen3、Gemma-4、DeepSeek-R1）…";
+  }
+  if ($("btnImportGguf")) {
+    $("btnImportGguf").textContent = isStrata ? "导入本地 GGUF / .strata…" : "导入本地 GGUF…";
+  }
+
+  const banner = $("strataBanner");
+  if (!banner) return;
+  const sInfo = (state.backends && state.backends.strata) || null;
+  const st = state.strataState || (sInfo && sInfo.installState) || null;
+  const installed = !!(sInfo ? sInfo.installed : st && st.installed);
+  const installing = !!(st && st.installing);
+
+  if (!isStrata || !state.apiUp || (installed && !installing)) {
+    banner.hidden = true;
+    return;
+  }
+
+  banner.hidden = false;
+  const progBox = $("strataBannerProg");
+  const bar = $("strataBannerBar");
+  const pctEl = $("strataBannerPct");
+  const btnInst = $("btnStrataInstall");
+  const btnCan = $("btnStrataInstallCancel");
+  const txt = $("strataBannerText");
+
+  if (installing) {
+    const pct = Math.round(Number(st.pct) || 0);
+    progBox.hidden = false;
+    pctEl.hidden = false;
+    bar.style.width = Math.max(0, Math.min(100, pct)) + "%";
+    pctEl.textContent = pct + "%" + (st.speedBps ? " · " + fmtSpeed(st.speedBps) : "");
+    txt.textContent = st.message || "正在安装 Strata 运行时…";
+    btnInst.hidden = true;
+    btnCan.hidden = false;
+  } else {
+    progBox.hidden = true;
+    pctEl.hidden = true;
+    btnInst.hidden = false;
+    btnCan.hidden = true;
+    if (st && st.error) {
+      btnInst.textContent = "重试安装 Strata";
+      txt.textContent = "Strata 安装失败：" + st.error + "（已保留断点，可重试）";
+    } else {
+      btnInst.textContent = "一键安装 Strata";
+      txt.textContent = "Strata 运行时尚未安装（通过国内代理拉取），下载模型前后均可一键安装。";
+    }
+  }
+}
+
+async function switchBackend(target) {
+  const b = target === "strata" ? "strata" : "llama.cpp";
+  if (state.switchingBackend || state.activeBackend === b) return;
+  if (!state.apiUp) {
+    state.activeBackend = b;
+    state.exploreSelectedId = "";
+    state.exploreOptionsMap = {};
+    renderBackendUi();
+    await Promise.all([loadExplore(), loadLocal()]);
+    showToast("已切换界面至 " + backendLabel(b) + "（启动服务后生效）", "ok");
+    return;
+  }
+
+  const deployed = state.backends
+    ? ((state.backends["llama.cpp"] && state.backends["llama.cpp"].runningCount) || 0) +
+      ((state.backends.strata && state.backends.strata.runningCount) || 0)
+    : 0;
+  if (deployed > 0) {
+    const ok = await askConfirm(
+      "切换推理后端",
+      `同一时间仅允许开启一个后端（llama.cpp 与 Strata 互斥）。\n\n切换到 ${backendLabel(b)} 将自动停止当前正在运行的 ${backendLabel(state.activeBackend)} 模型实例并释放显存。\n\n确定切换吗？`,
+      "确认切换",
+      false,
+    );
+    if (!ok) return;
+  }
+
+  state.switchingBackend = true;
+  renderBackendUi();
+  try {
+    const r = await apiCall("/api/backend/select", "POST", { backend: b });
+    state.activeBackend = (r && r.activeBackend) || b;
+    state.exploreSelectedId = "";
+    state.exploreOptionsMap = {};
+    await refreshStatus();
+    await Promise.all([loadExplore(), loadLocal(), pollDownloadsOnce()]);
+    if (api.syncProvider) api.syncProvider().catch(() => {});
+    showToast("已切换至 " + backendLabel(state.activeBackend) + " 后端", "ok");
+  } catch (e) {
+    showToast("切换后端失败：" + e.message, "err");
+  } finally {
+    state.switchingBackend = false;
+    renderBackendUi();
+  }
+}
+
+document.querySelectorAll("#backendSwitch .bs-btn").forEach((btn) => {
+  btn.onclick = () => switchBackend(btn.dataset.backend);
+});
+
+if ($("btnStrataInstall")) {
+  $("btnStrataInstall").onclick = async () => {
+    if (!state.apiUp) {
+      showToast("请先点击顶部「启动服务」", "err");
+      return;
+    }
+    try {
+      const r = await apiCall("/api/strata/install", "POST", {});
+      if (r && r.state) state.strataState = r.state;
+      renderBackendUi();
+      showToast("已开始安装 Strata 运行时（走国内加速源）", "ok");
+    } catch (e) {
+      showToast("发起安装失败：" + e.message, "err");
+    }
+  };
+}
+
+if ($("btnStrataInstallCancel")) {
+  $("btnStrataInstallCancel").onclick = async () => {
+    try {
+      await apiCall("/api/strata/install/cancel", "POST", {});
+      await pollStrataInstallOnce();
+    } catch (e) {
+      showToast("取消失败：" + e.message, "err");
+    }
+  };
+}
+
+async function pollStrataInstallOnce() {
+  if (!state.apiUp || !state.strataState || !state.strataState.installing) return;
+  try {
+    const r = await apiCall("/api/strata/status", "GET", null, false);
+    if (r && r.installState) {
+      const wasInstalling = !!(state.strataState && state.strataState.installing);
+      state.strataState = r.installState;
+      if (state.backends && state.backends.strata) {
+        Object.assign(state.backends.strata, r);
+      }
+      renderBackendUi();
+      if (wasInstalling && !r.installState.installing) {
+        if (r.installed) showToast("Strata 运行时安装完成", "ok");
+        await refreshStatus();
+        await loadLocal();
+      }
+    }
+  } catch {}
 }
 
 function escapeHtml(s) {
@@ -276,10 +459,20 @@ async function refreshStatus() {
       } else if (st.apiStatus.hardware && typeof st.apiStatus.hardware.gpuReady === "boolean") {
         state.gpuReady = st.apiStatus.hardware.gpuReady;
       }
+      if (st.apiStatus.activeBackend) {
+        state.activeBackend = st.apiStatus.activeBackend;
+      }
+      if (st.apiStatus.backends) {
+        state.backends = st.apiStatus.backends;
+        if (st.apiStatus.backends.strata && st.apiStatus.backends.strata.installState) {
+          state.strataState = st.apiStatus.backends.strata.installState;
+        }
+      }
       if (Array.isArray(st.apiStatus.downloads)) {
         handleDownloadSnapshot(st.apiStatus.downloads);
       }
     }
+    renderBackendUi();
     applyHardware(state.hardware, st.gpu);
     if (window.llamaChatBox && typeof window.llamaChatBox.onStatus === "function") {
       window.llamaChatBox.onStatus();
@@ -350,12 +543,11 @@ async function refreshStatus() {
       mm.hidden = true;
     }
 
-    if (!st.apiUp && Array.isArray(st.localModels)) {
-      if (!state.localModels.length) {
-        state.localModels = st.localModels;
-        $("cntLocal").textContent = String(state.localModels.length);
-        if (state.nav === "local") renderLocal();
-      }
+  if (!st.apiUp && Array.isArray(st.localModels)) {
+      const filteredLocal = st.localModels.filter((m) => (m.backend || "llama.cpp") === state.activeBackend);
+      state.localModels = filteredLocal;
+      $("cntLocal").textContent = String(state.localModels.length);
+      if (state.nav === "local") renderLocal();
     }
     return st;
   } catch (e) {
@@ -437,6 +629,7 @@ async function loadExplore() {
     sizeBand: state.exploreSize,
     fitOnly: state.exploreFitOnly ? "true" : "false",
     limit: "40",
+    backend: state.activeBackend,
   });
   try {
     const r = await apiCall("/api/explore?" + params.toString(), "GET", null, false);
@@ -531,7 +724,7 @@ async function selectExploreModel(m) {
   renderExploreList();
   renderExploreDetail(m, null, true);
 
-  const cached = state.exploreOptionsMap[m.id + "|" + state.exploreSource];
+  const cached = state.exploreOptionsMap[state.activeBackend + "|" + m.id + "|" + state.exploreSource];
   if (cached) {
     renderExploreDetail(m, cached, false);
     return;
@@ -543,9 +736,10 @@ async function selectExploreModel(m) {
       msRepo: m.msRepo || m.id,
       hfRepo: m.hfRepo || m.id,
       source: state.exploreSource,
+      backend: state.activeBackend,
     });
     const r = await apiCall("/api/explore/options?" + params.toString(), "GET", null, false);
-    state.exploreOptionsMap[m.id + "|" + state.exploreSource] = r;
+    state.exploreOptionsMap[state.activeBackend + "|" + m.id + "|" + state.exploreSource] = r;
     if (state.exploreSelectedId === m.id) {
       renderExploreDetail(m, r, false);
     }
@@ -705,6 +899,9 @@ async function startQuantDownload(m, opt, optResp) {
       totalBytes: opt.sizeBytes || 0,
       preferredSource: state.exploreSource === "auto" ? "auto" : state.exploreSource,
       kind: "llm",
+      backend: state.activeBackend,
+      strataFamily: opt.strataFamily || m.strataFamily || "",
+      strataModel: opt.strataModel || opt.quant || "",
     });
     showToast(`已加入下载队列：${m.name || m.id} (${opt.quant})`, "ok");
     if (r && r.task) {
@@ -751,11 +948,12 @@ document.querySelectorAll("#sizeChips .chip").forEach((c) => {
 async function loadLocal() {
   try {
     if (state.apiUp && state.apiKey) {
-      const r = await apiCall("/api/models", "GET");
+      const r = await apiCall("/api/models?backend=" + encodeURIComponent(state.activeBackend), "GET");
       state.localModels = Array.isArray(r.items) ? r.items : [];
     } else {
       const st = await api.getStatus();
-      state.localModels = Array.isArray(st.localModels) ? st.localModels : [];
+      const raw = Array.isArray(st.localModels) ? st.localModels : [];
+      state.localModels = raw.filter((m) => (m.backend || "llama.cpp") === state.activeBackend);
     }
     $("cntLocal").textContent = String(state.localModels.length);
     const totGb = state.localModels.reduce((acc, m) => acc + (Number(m.sizeGb) || 0), 0);
@@ -801,7 +999,10 @@ function renderLocal() {
     else if (isFailed) pill = '<span class="pk-pill is-fail"><i class="pk-dot"></i><span>加载失败</span></span>';
 
     const quickBtn = document.createElement("button");
-    const blockedByGpu = !isRunning && (!state.gpuReady || (m.fit && m.fit.state === "too_large"));
+    const isStrata = m.backend === "strata";
+    const blockedByGpu = isStrata
+      ? (!isRunning && !isStrataInstalled())
+      : (!isRunning && (!state.gpuReady || (m.fit && m.fit.state === "too_large")));
     quickBtn.className = "pk-btn pk-btn-sm " + (isRunning ? "pk-btn-danger" : "pk-btn-primary");
     quickBtn.textContent = isStarting ? "等待中" : isRunning ? "弹出" : "加载";
     quickBtn.disabled = isStarting || m.archStatus === "unsupported" || !state.apiUp || blockedByGpu;
@@ -836,44 +1037,90 @@ function renderLocal() {
 
 function renderLocalDetail(m) {
   const pane = $("localDetail");
-  const cfg = m.config || {
-    ctxSize: 16384,
-    gpuLayers: 99,
-    flashAttn: "on",
-    kvCacheType: "",
-    reasoning: "auto",
-    idleUnloadMinutes: 0,
-    extraArgs: "",
-  };
+  const isStrata = m.backend === "strata";
+  const cfg = m.config || (isStrata
+    ? {
+        ctxSize: 32768,
+        kvCacheType: "int8",
+        vision: "auto",
+        parallel: 0,
+        idleUnloadMinutes: 0,
+        extraArgs: "",
+      }
+    : {
+        ctxSize: 16384,
+        gpuLayers: 99,
+        flashAttn: "on",
+        kvCacheType: "",
+        reasoning: "auto",
+        idleUnloadMinutes: 0,
+        extraArgs: "",
+      });
   const isRunning = m.status === "running";
   const isStarting = m.status === "starting" || state.deployBusyIds.has(m.id);
   const served = m.servedName || m.id.split("/").pop().replace(/[.:]/g, "-");
   const testRes = state.testResults[m.id];
+  const strataReady = isStrataInstalled();
 
-  pane.innerHTML = `
-    <div class="detail-head">
-      <div class="detail-title-row">
-        <div class="detail-title">${escapeHtml(m.id)}</div>
-        ${m.quant ? `<span class="tag staff">${escapeHtml(m.quant)}</span>` : ""}
+  const paramsHtml = isStrata
+    ? `
+      <div class="cfg-item">
+        <label><span>上下文长度 (Context Length)</span></label>
+        <select id="cfgCtx" class="pk-select">
+          <option value="32768" ${Number(cfg.ctxSize) === 32768 ? "selected" : ""}>32,768（推荐）</option>
+          <option value="65536" ${Number(cfg.ctxSize) === 65536 ? "selected" : ""}>65,536</option>
+          <option value="131072" ${Number(cfg.ctxSize) === 131072 ? "selected" : ""}>131,072</option>
+          <option value="262144" ${Number(cfg.ctxSize) === 262144 ? "selected" : ""}>262,144</option>
+          <option value="0" ${Number(cfg.ctxSize) === 0 ? "selected" : ""}>默认（自动）</option>
+        </select>
       </div>
-      <div class="detail-repo">${escapeHtml(m.path || "")}</div>
-      <div class="detail-meta-grid">
-        <div class="kv-box"><span>MTNode 会话模型 ID</span><b class="mono">${escapeHtml(served)}</b></div>
-        <div class="kv-box"><span>磁盘占用</span><b>${m.sizeGb ? m.sizeGb + " GB" : fmtBytes(m.sizeBytes)}</b></div>
-        <div class="kv-box"><span>入库日期</span><b class="mono">${escapeHtml(m.downloadedDate || "—")}</b></div>
-        <div class="kv-box"><span>架构${m.hasMmproj ? " / 多模态" : ""}</span><b>${escapeHtml(m.arch || "未确认")}${m.hasMmproj ? " + mmproj" : ""}</b></div>
-        <div class="kv-box" style="grid-column:span 2"><span>硬件适配</span><b>${fitTagHtml(m.fit)}</b></div>
+      <div class="cfg-item">
+        <label><span>Strata 硬件调度</span><b class="mono" style="color:var(--cyan2)">GPU + RAM + SSD</b></label>
+        <div class="keybox" style="padding:5px 8px;font-size:11px;color:var(--ink)">自动分层调度（NVIDIA / AMD / Intel / Apple）</div>
       </div>
-      ${!state.gpuReady ? '<div class="notice-box bad" style="margin-top:6px"><span>未检测到引擎可用的 GPU 设备（--list-devices 为空）。请先在插件卡片点击「重装」修复 CUDA 运行时。</span></div>' : ""}
-      ${m.fit && m.fit.state === "too_large" ? `<div class="notice-box bad" style="margin-top:6px"><span>${escapeHtml(m.fit.detail || "显存不足")}</span></div>` : ""}
-      ${m.error ? `<div class="notice-box bad" style="margin-top:6px"><span>上次错误：${escapeHtml(m.error)}</span></div>` : ""}
-    </div>
-
-    <div class="sec-head">
-      <span>加载与推理配置 · LOAD PARAMETERS</span>
-      <span>保存后加载生效</span>
-    </div>
-    <div class="cfg-grid">
+      <div class="cfg-item">
+        <label><span>KV 缓存精度 (KV Format)</span></label>
+        <select id="cfgKv" class="pk-select">
+          <option value="int8" ${!cfg.kvCacheType || cfg.kvCacheType === "int8" ? "selected" : ""}>int8（默认推荐）</option>
+          <option value="q4_0" ${cfg.kvCacheType === "q4_0" ? "selected" : ""}>q4_0（节省一半显存）</option>
+          <option value="k8v4" ${cfg.kvCacheType === "k8v4" ? "selected" : ""}>k8v4（混合精度）</option>
+          <option value="fp16" ${cfg.kvCacheType === "fp16" ? "selected" : ""}>fp16（最高精度）</option>
+        </select>
+      </div>
+      <div class="cfg-item">
+        <label><span>视觉读图 (Vision)</span></label>
+        <select id="cfgVision" class="pk-select">
+          <option value="auto" ${!cfg.vision || cfg.vision === "auto" ? "selected" : ""}>自动（随模型）</option>
+          <option value="on" ${cfg.vision === "on" ? "selected" : ""}>开启（智能选设备）</option>
+          <option value="gpu" ${cfg.vision === "gpu" ? "selected" : ""}>强制 GPU 编码器</option>
+          <option value="cpu" ${cfg.vision === "cpu" ? "selected" : ""}>强制 CPU 编码器</option>
+          <option value="off" ${cfg.vision === "off" ? "selected" : ""}>关闭（省显存）</option>
+        </select>
+      </div>
+      <div class="cfg-item">
+        <label><span>并发槽位 (Parallel)</span></label>
+        <select id="cfgParallel" class="pk-select">
+          <option value="0" ${!cfg.parallel || Number(cfg.parallel) === 0 ? "selected" : ""}>自动适配显卡</option>
+          <option value="1" ${Number(cfg.parallel) === 1 ? "selected" : ""}>1（单路最高速）</option>
+          <option value="2" ${Number(cfg.parallel) === 2 ? "selected" : ""}>2</option>
+          <option value="4" ${Number(cfg.parallel) === 4 ? "selected" : ""}>4</option>
+        </select>
+      </div>
+      <div class="cfg-item">
+        <label><span>闲置自动卸载 (Idle TTL)</span></label>
+        <select id="cfgIdle" class="pk-select">
+          <option value="0" ${Number(cfg.idleUnloadMinutes) === 0 ? "selected" : ""}>不自动卸载</option>
+          <option value="5" ${Number(cfg.idleUnloadMinutes) === 5 ? "selected" : ""}>闲置 5 分钟卸载</option>
+          <option value="15" ${Number(cfg.idleUnloadMinutes) === 15 ? "selected" : ""}>闲置 15 分钟卸载</option>
+          <option value="30" ${Number(cfg.idleUnloadMinutes) === 30 ? "selected" : ""}>闲置 30 分钟卸载</option>
+        </select>
+      </div>
+      <div class="cfg-item full">
+        <label><span>附加启动参数（可选，如 --tune quick）</span></label>
+        <input id="cfgExtra" class="pk-input mono" value="${escapeAttr(cfg.extraArgs || "")}" placeholder="例：--set prefill=65536" />
+      </div>
+    `
+    : `
       <div class="cfg-item">
         <label><span>上下文长度 (Context Length)</span></label>
         <select id="cfgCtx" class="pk-select">
@@ -927,6 +1174,35 @@ function renderLocalDetail(m) {
         <label><span>附加启动参数（可选，如 --temp 0.7）</span></label>
         <input id="cfgExtra" class="pk-input mono" value="${escapeAttr(cfg.extraArgs || "")}" placeholder="例：--parallel 2 --temp 0.7" />
       </div>
+    `;
+
+  pane.innerHTML = `
+    <div class="detail-head">
+      <div class="detail-title-row">
+        <div class="detail-title">${escapeHtml(m.id)}</div>
+        <span class="tag ${isStrata ? "info" : ""}">${isStrata ? "Strata" : "llama.cpp"}</span>
+        ${m.quant ? `<span class="tag staff">${escapeHtml(m.quant)}</span>` : ""}
+      </div>
+      <div class="detail-repo">${escapeHtml(m.path || "")}</div>
+      <div class="detail-meta-grid">
+        <div class="kv-box"><span>MTNode 会话模型 ID</span><b class="mono">${escapeHtml(served)}</b></div>
+        <div class="kv-box"><span>磁盘占用</span><b>${m.sizeGb ? m.sizeGb + " GB" : fmtBytes(m.sizeBytes)}</b></div>
+        <div class="kv-box"><span>入库日期</span><b class="mono">${escapeHtml(m.downloadedDate || "—")}</b></div>
+        <div class="kv-box"><span>架构${m.hasMmproj ? " / 多模态" : ""}</span><b>${escapeHtml(m.arch || "未确认")}${m.hasMmproj ? " + mmproj" : ""}</b></div>
+        <div class="kv-box" style="grid-column:span 2"><span>硬件适配</span><b>${fitTagHtml(m.fit)}</b></div>
+      </div>
+      ${isStrata && !strataReady ? '<div class="notice-box bad" style="margin-top:6px"><span>Strata 运行时尚未安装，请点击上方「一键安装 Strata」后再加载推理。</span></div>' : ""}
+      ${!isStrata && !state.gpuReady ? '<div class="notice-box bad" style="margin-top:6px"><span>未检测到引擎可用的 GPU 设备（--list-devices 为空）。请先在插件卡片点击「重装」修复 CUDA 运行时。</span></div>' : ""}
+      ${!isStrata && m.fit && m.fit.state === "too_large" ? `<div class="notice-box bad" style="margin-top:6px"><span>${escapeHtml(m.fit.detail || "显存不足")}</span></div>` : ""}
+      ${m.error ? `<div class="notice-box bad" style="margin-top:6px"><span>上次错误：${escapeHtml(m.error)}</span></div>` : ""}
+    </div>
+
+    <div class="sec-head">
+      <span>加载与推理配置 · LOAD PARAMETERS</span>
+      <span>保存后加载生效</span>
+    </div>
+    <div class="cfg-grid">
+      ${paramsHtml}
     </div>
 
     <div class="pk-row" style="flex-wrap:wrap">
@@ -942,15 +1218,24 @@ function renderLocalDetail(m) {
     ${testRes ? `<div class="notice-box"><span>测试结果：<b>${escapeHtml(testRes.tokPerSec || "—")} tok/s</b> · 延迟 ${testRes.latencyMs}ms · 回复：${escapeHtml(testRes.reply || "")}</span></div>` : ""}
   `;
 
-  const collectCfg = () => ({
-    ctxSize: Number($("cfgCtx").value) || 0,
-    gpuLayers: 999,
-    flashAttn: $("cfgFa").value,
-    kvCacheType: $("cfgKv").value,
-    reasoning: $("cfgReason").value,
-    idleUnloadMinutes: Number($("cfgIdle").value) || 0,
-    extraArgs: $("cfgExtra").value.trim(),
-  });
+  const collectCfg = () => isStrata
+    ? {
+        ctxSize: Number($("cfgCtx").value) || 0,
+        kvCacheType: $("cfgKv").value,
+        vision: $("cfgVision").value,
+        parallel: Number($("cfgParallel").value) || 0,
+        idleUnloadMinutes: Number($("cfgIdle").value) || 0,
+        extraArgs: $("cfgExtra").value.trim(),
+      }
+    : {
+        ctxSize: Number($("cfgCtx").value) || 0,
+        gpuLayers: 999,
+        flashAttn: $("cfgFa").value,
+        kvCacheType: $("cfgKv").value,
+        reasoning: $("cfgReason").value,
+        idleUnloadMinutes: Number($("cfgIdle").value) || 0,
+        extraArgs: $("cfgExtra").value.trim(),
+      };
 
   $("btnLocalSaveCfg").onclick = async () => {
     try {
@@ -962,12 +1247,15 @@ function renderLocalDetail(m) {
       showToast("保存失败：" + e.message, "err");
     }
   };
-  $("btnLocalDeploy").disabled =
-    isStarting ||
-    m.archStatus === "unsupported" ||
-    !state.apiUp ||
-    !state.gpuReady ||
-    (m.fit && m.fit.state === "too_large");
+  $("btnLocalDeploy").disabled = isStrata
+    ? (isStarting || !state.apiUp || !strataReady)
+    : (
+        isStarting ||
+        m.archStatus === "unsupported" ||
+        !state.apiUp ||
+        !state.gpuReady ||
+        (m.fit && m.fit.state === "too_large")
+      );
   $("btnLocalDeploy").onclick = () => deployLocalModel(m, collectCfg());
 
   if ($("btnLocalEject")) $("btnLocalEject").onclick = () => ejectLocalModel(m);
@@ -985,10 +1273,10 @@ async function deployLocalModel(m, cfgOverride) {
   state.deployBusyIds.add(m.id);
   renderLocal();
   try {
-    await apiCall("/api/models/deploy", "POST", { modelId: m.id, config: cfgOverride || null });
+    await apiCall("/api/models/deploy", "POST", { modelId: m.id, backend: m.backend || state.activeBackend, config: cfgOverride || null });
     for (let i = 0; i < 180; i++) {
       await new Promise((r) => setTimeout(r, 1200));
-      const r = await apiCall("/api/models", "GET");
+      const r = await apiCall("/api/models?backend=" + encodeURIComponent(state.activeBackend), "GET");
       state.localModels = Array.isArray(r.items) ? r.items : [];
       const cur = state.localModels.find((x) => x.id === m.id);
       if (cur && cur.status === "running") {
@@ -1070,19 +1358,24 @@ $("btnSyncMtnode").onclick = async () => {
     showToast("同步失败：" + e.message, "err");
   }
 };
-$("btnOpenModelsDir").onclick = () => api.openModelsDir && api.openModelsDir();
+$("btnOpenModelsDir").onclick = () => api.openModelsDir && api.openModelsDir({ backend: state.activeBackend });
 $("btnImportGguf").onclick = async () => {
   if (!api.pickGgufFile) return;
-  const pick = await api.pickGgufFile();
+  const pick = await api.pickGgufFile({ backend: state.activeBackend });
   if (!pick || !pick.ok || !pick.path) return;
   if (!state.apiUp) {
     showToast("请先启动本地大模型服务后再导入", "err");
     return;
   }
   try {
-    await apiCall("/api/models/import", "POST", { filePath: pick.path, copyFile: false });
+    await apiCall("/api/models/import", "POST", { filePath: pick.path, copyFile: false, backend: state.activeBackend });
     await api.syncProvider();
-    showToast("已直接引用本地 GGUF（零额外磁盘拷贝）", "ok");
+    showToast(
+      state.activeBackend === "strata"
+        ? "已直接引用本地 Strata / GGUF 模型（零额外磁盘拷贝）"
+        : "已直接引用本地 GGUF（零额外磁盘拷贝）",
+      "ok",
+    );
     await loadLocal();
     switchNav("local");
   } catch (e) {
@@ -1175,6 +1468,7 @@ function renderDownloads() {
     card.innerHTML = `
       <div class="dl-card-head">
         <span class="dl-card-title">${escapeHtml(t.modelId)} ${t.quant ? `(${escapeHtml(t.quant)})` : ""}</span>
+        <span class="tag ${t.backend === "strata" ? "info" : ""}">${t.backend === "strata" ? "Strata" : "llama.cpp"}</span>
         ${t.sourceHost || t.source ? `<span class="tag ms">${escapeHtml(t.sourceHost || t.source)}</span>` : ""}
         <span class="pk-pill ${stCls}"><i class="pk-dot"></i><span>${stLabel}</span></span>
       </div>
@@ -1277,6 +1571,9 @@ window.__llamaApp = {
   if (st && !st.apiUp && st.localModels && st.localModels.length && !state.exploreItems.length) {
     // Keep explore tab visible with start prompt
   }
-  setInterval(pollDownloadsOnce, 900);
+  setInterval(() => {
+    void pollDownloadsOnce();
+    void pollStrataInstallOnce();
+  }, 900);
   setInterval(refreshStatus, 4500);
 })();

@@ -1,28 +1,173 @@
 /* MTNode 讨论区 · 列表页 / 话题详情页 / Markdown 编辑器 */
-:root {
-  --bg: #0d1016;
-  --bg2: #12161f;
-  --panel: #161b25;
-  --panel2: #1b2230;
-  --bd: #2a3544;
-  --bd2: #37455a;
-  --tx: #e8eef7;
-  --tx2: #9aa8bc;
-  --tx3: #6f7d91;
-  --orange: #ff8f2e;
-  --orange2: #ffb066;
-  --green: #3ecf8e;
-  --red: #ff5d5d;
-  --blue: #4aa8ff;
+:root,
+html[data-theme="industrial"] {
+  color-scheme: dark;
+  --bg: #101010;
+  --bg2: #161616;
+  --panel: #1b1b1b;
+  --panel2: #232323;
+  --bd: #3b3b3b;
+  --bd2: #525252;
+  --tx: #f4f4f4;
+  --tx2: #a8a8a8;
+  --tx3: #8a8e99;
+  --orange: #38d6ff;
+  --orange2: #7ce8ff;
+  --green: #b6d94a;
+  --red: #ff4a3d;
+  --blue: #4d9bff;
   --violet: #a78bfa;
-  /* 主应用（renderer/）的语义槽位同名映射：本窗直接复用 renderer/css/comments.css
-     （评论区在主应用与讨论区共用同一套组件与 DOM），那份样式取的是 --ink / --muted /
-     --yellow 这些主应用槽位名 —— 这里按讨论区自己的调色板等价映射，不复制样式、
-     也不改主应用那份的颜色口径。（打赏样式 css/tips.css 已不随本窗加载。） */
+  --cyan: #38d6ff;
+  --cyan2: #7ce8ff;
+  --code: #0d0d0d;
+  --field-bg: #171717;
+  --field-ink: var(--tx);
+  --field-line: var(--bd2);
+  --line: var(--bd);
+  --line-strong: var(--bd2);
+  --hover-bg: color-mix(in srgb, var(--panel2) 72%, var(--orange) 10%);
+  --sel-bg: color-mix(in srgb, var(--orange) 16%, transparent);
   --ink: var(--tx);
   --muted: var(--tx2);
-  --yellow: #e8c46a;
+  --yellow: #ffd166;
   --mono: "Cascadia Mono", Consolas, monospace;
+  --r-panel: 0px;
+  --r-ctl: 0px;
+  --pri-bg: linear-gradient(180deg, #7ce8ff, #38d6ff);
+  --pri-ink: #07141c;
+}
+html[data-theme="dsh"] {
+  color-scheme: dark;
+  --orange: #5686fe;
+  --orange2: #7ca2fe;
+  --cyan: #5686fe;
+  --cyan2: #7ca2fe;
+  --blue: #5686fe;
+  --pri-bg: linear-gradient(180deg, #446fe3, #335bc8);
+  --pri-ink: #ffffff;
+}
+html[data-theme="endfield"] {
+  color-scheme: dark;
+  --orange: #fffa00;
+  --orange2: #f2f27a;
+  --cyan: #e2dfd2;
+  --cyan2: #f6f4ea;
+  --yellow: #fffa00;
+  --pri-bg: linear-gradient(180deg, #fffa00, #d8d400);
+  --pri-ink: #121212;
+}
+html[data-theme="light"] {
+  color-scheme: light;
+  --bg: #e8ecf3;
+  --bg2: #e1e6ef;
+  --panel: #f7f9fb;
+  --panel2: #eef2f8;
+  --bd: #c6ccd6;
+  --bd2: #79838f;
+  --tx: #101828;
+  --tx2: #475467;
+  --tx3: #667085;
+  --orange: #10457f;
+  --orange2: #0b3563;
+  --green: #0e5b33;
+  --red: #96201a;
+  --blue: #155fb0;
+  --violet: #5b3a8c;
+  --cyan: #155fb0;
+  --cyan2: #10457f;
+  --code: #eef2f8;
+  --field-bg: #f4f7fb;
+  --field-ink: #101828;
+  --field-line: #79838f;
+  --line: #c6ccd6;
+  --line-strong: #79838f;
+  --hover-bg: rgba(21, 95, 176, 0.10);
+  --sel-bg: rgba(21, 95, 176, 0.14);
+  --ink: var(--tx);
+  --muted: var(--tx2);
+  --yellow: #6a4d00;
+  --r-panel: 10px;
+  --r-ctl: 7px;
+  --pri-bg: linear-gradient(180deg, #1b5da8, #10457f);
+  --pri-ink: #ffffff;
+}
+html[data-theme="skeuo-dark"] {
+  color-scheme: dark;
+  --bg: #181b21;
+  --bg2: #1c2028;
+  --panel: #20252e;
+  --panel2: #272d38;
+  --bd: #323946;
+  --bd2: #495368;
+  --tx: #eef2f8;
+  --tx2: #98a4b8;
+  --tx3: #7c879b;
+  --orange: #ff8b3d;
+  --orange2: #ffb178;
+  --green: #4cd485;
+  --red: #ff5d57;
+  --blue: #5fa0ff;
+  --violet: #a78bfa;
+  --cyan: #4cc3ff;
+  --cyan2: #82d8ff;
+  --code: #12151a;
+  --field-bg: #14171d;
+  --field-ink: #eef2f8;
+  --field-line: #3c4557;
+  --line: #323946;
+  --line-strong: #495368;
+  --hover-bg: rgba(255, 255, 255, 0.06);
+  --sel-bg: rgba(76, 195, 255, 0.16);
+  --ink: var(--tx);
+  --muted: var(--tx2);
+  --yellow: #f5c953;
+  --r-panel: 14px;
+  --r-ctl: 8px;
+  --pri-bg: linear-gradient(180deg, #ff9f5a 0%, #ea7424 100%);
+  --pri-ink: #16100a;
+  --sk-spec: rgba(255, 255, 255, 0.13);
+  --sk-shadow-card: 0 2px 6px rgba(0, 0, 0, 0.36), 0 8px 20px -4px rgba(0, 0, 0, 0.44), inset 0 1px 0 var(--sk-spec);
+  --sk-shadow-btn: 0 1px 2px rgba(0, 0, 0, 0.44), 0 3px 8px rgba(0, 0, 0, 0.32), inset 0 1px 0 var(--sk-spec);
+  --sk-shadow-inset: inset 0 2px 5px rgba(0, 0, 0, 0.56), inset 0 -1px 0 rgba(255, 255, 255, 0.06);
+}
+html[data-theme="skeuo-light"] {
+  color-scheme: light;
+  --bg: #dde2ea;
+  --bg2: #d3d9e3;
+  --panel: #e8ecf2;
+  --panel2: #f1f4f8;
+  --bd: #bcc5d3;
+  --bd2: #6d798d;
+  --tx: #141c2b;
+  --tx2: #455166;
+  --tx3: #586479;
+  --orange: #9e410c;
+  --orange2: #7c3107;
+  --green: #146c43;
+  --red: #b42318;
+  --blue: #1455ad;
+  --violet: #5b3a8c;
+  --cyan: #1455ad;
+  --cyan2: #0f4288;
+  --code: #d8dee8;
+  --field-bg: #e5eaf1;
+  --field-ink: #141c2b;
+  --field-line: #737f93;
+  --line: #bcc5d3;
+  --line-strong: #6d798d;
+  --hover-bg: rgba(25, 100, 196, 0.09);
+  --sel-bg: rgba(25, 100, 196, 0.14);
+  --ink: var(--tx);
+  --muted: var(--tx2);
+  --yellow: #7a5200;
+  --r-panel: 14px;
+  --r-ctl: 8px;
+  --pri-bg: linear-gradient(180deg, #b85015 0%, #8f3909 100%);
+  --pri-ink: #ffffff;
+  --sk-spec: rgba(255, 255, 255, 0.88);
+  --sk-shadow-card: 0 1px 3px rgba(20, 32, 54, 0.10), 0 8px 20px -6px rgba(20, 32, 54, 0.14), inset 0 1px 0 var(--sk-spec);
+  --sk-shadow-btn: 0 1px 2px rgba(20, 32, 54, 0.12), 0 3px 8px -2px rgba(20, 32, 54, 0.14), inset 0 1px 0 var(--sk-spec);
+  --sk-shadow-inset: inset 0 2px 4px rgba(20, 32, 54, 0.16), inset 0 -1px 0 rgba(255, 255, 255, 0.78);
 }
 * { box-sizing: border-box; }
 html, body {
@@ -37,9 +182,9 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .panel {
   position: absolute; inset: 8px;
   display: flex; flex-direction: column; min-height: 0;
-  border-radius: 10px;
+  border-radius: var(--r-panel, 0px);
   background: var(--panel);
-  border: 1px solid rgba(255, 143, 46, 0.4);
+  border: 1px solid color-mix(in srgb, var(--orange) 42%, var(--bd));
   box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
   overflow: hidden;
 }
@@ -60,10 +205,10 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .head .btns { -webkit-app-region: no-drag; display: flex; gap: 5px; flex: none; }
 .head button {
   border: 1px solid var(--bd); background: var(--bg2); color: var(--tx2);
-  min-width: 28px; height: 24px; border-radius: 4px; cursor: pointer;
+  min-width: 28px; height: 24px; border-radius: var(--r-ctl, 4px); cursor: pointer;
   font-size: 12px; line-height: 1; padding: 0 6px;
 }
-.head button:hover { border-color: var(--orange); color: #fff; background: rgba(255, 143, 46, 0.18); }
+.head button:hover { border-color: var(--orange); color: var(--tx); background: color-mix(in srgb, var(--orange) 18%, var(--panel2)); }
 
 /* ── 视图切换 ── */
 .view { flex: 1; min-height: 0; display: flex; flex-direction: column; }
@@ -86,17 +231,17 @@ select {
 }
 select:focus { border-color: var(--orange); }
 button.primary {
-  border: 0; border-radius: 7px; padding: 7px 14px; cursor: pointer;
-  background: linear-gradient(180deg, #ffc878, var(--orange)); color: #1a1208; font-weight: 700;
+  border: 0; border-radius: var(--r-ctl, 7px); padding: 7px 14px; cursor: pointer;
+  background: var(--pri-bg, linear-gradient(180deg, #ffc878, var(--orange))); color: var(--pri-ink, #1a1208); font-weight: 700;
   white-space: nowrap;
 }
 button.primary:hover { filter: brightness(1.06); }
 button.primary:disabled { opacity: 0.5; cursor: default; }
 button.ghost {
   border: 1px solid var(--bd); background: var(--bg2); color: var(--tx2);
-  border-radius: 7px; padding: 7px 12px; cursor: pointer;
+  border-radius: var(--r-ctl, 7px); padding: 7px 12px; cursor: pointer;
 }
-button.ghost:hover { border-color: var(--orange); color: #fff; }
+button.ghost:hover { border-color: var(--orange); color: var(--tx); }
 button.linkbtn {
   border: 0; background: none; color: var(--orange2); cursor: pointer;
   padding: 0 2px; font-size: 12px; text-decoration: underline;
@@ -117,15 +262,15 @@ button.linkbtn.danger:hover { color: var(--red); }
   border-radius: 999px; padding: 4px 11px; cursor: pointer; font-size: 12px;
 }
 .chip:hover { border-color: var(--bd2); color: var(--tx); }
-.chip.on { border-color: var(--orange); color: #fff; background: rgba(255, 143, 46, 0.2); }
+.chip.on { border-color: var(--orange); color: var(--orange2); background: color-mix(in srgb, var(--orange) 18%, var(--panel2)); }
 .scroll { flex: 1; min-height: 0; overflow: auto; padding: 4px 12px 14px; }
 .topic {
   display: flex; align-items: center; gap: 8px;
   padding: 9px 10px; margin-bottom: 6px;
-  border: 1px solid transparent; border-radius: 8px;
+  border: 1px solid transparent; border-radius: var(--r-ctl, 8px);
   background: var(--bg2); cursor: pointer;
 }
-.topic:hover { border-color: var(--bd2); background: #151c27; }
+.topic:hover { border-color: var(--bd2); background: var(--hover-bg, var(--panel2)); }
 .topic .t-main { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; }
 .topic .t-title {
   min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
@@ -163,7 +308,7 @@ button.linkbtn.danger:hover { color: var(--red); }
   border: 1px solid var(--bd); background: var(--bg2); color: var(--tx2);
   border-radius: 7px; padding: 6px 18px; cursor: pointer;
 }
-.morebar button:hover { border-color: var(--orange); color: #fff; }
+.morebar button:hover { border-color: var(--orange); color: var(--tx); }
 
 /* ── 详情页 ── */
 .tdhead {
@@ -210,22 +355,22 @@ button.linkbtn.danger:hover { color: var(--red); }
 .replyfoot { display: flex; align-items: center; gap: 10px; margin-top: 8px; }
 .replyfoot .err { flex: 1; }
 .replyfoot .primary { margin-left: auto; }
-.err { color: #ff8a8a; font-size: 12px; min-height: 16px; }
+.err { color: var(--red); font-size: 12px; min-height: 16px; }
 
 /* ── Markdown 正文 ── */
 .md { user-select: text; line-height: 1.65; word-break: break-word; }
 .md > :first-child { margin-top: 0; }
 .md > :last-child { margin-bottom: 0; }
-.md h1, .md h2, .md h3, .md h4 { margin: 14px 0 6px; line-height: 1.3; color: #fff; }
+.md h1, .md h2, .md h3, .md h4 { margin: 14px 0 6px; line-height: 1.3; color: var(--tx); }
 .md h1 { font-size: 18px; } .md h2 { font-size: 16px; } .md h3 { font-size: 14px; } .md h4 { font-size: 13px; }
 .md p { margin: 8px 0; }
 .md a { color: var(--blue); text-decoration: none; }
 .md a:hover { text-decoration: underline; }
 .md code {
-  background: #0a0e14; border: 1px solid var(--bd); border-radius: 4px;
+  background: var(--code, #0d0d0d); border: 1px solid var(--bd); border-radius: 4px;
   padding: 1px 5px; font-family: Consolas, "Courier New", monospace; font-size: 12px;
 }
-.md pre { background: #0a0e14; border: 1px solid var(--bd); border-radius: 7px; padding: 10px; overflow: auto; }
+.md pre { background: var(--code, #0d0d0d); border: 1px solid var(--bd); border-radius: 7px; padding: 10px; overflow: auto; }
 .md pre code { border: 0; background: none; padding: 0; }
 .md blockquote {
   margin: 8px 0; padding: 2px 10px; border-left: 3px solid var(--bd2);
@@ -259,7 +404,7 @@ button.linkbtn.danger:hover { color: var(--red); }
   border-radius: 5px; min-width: 26px; height: 24px; padding: 0 5px;
   cursor: pointer; font-size: 12px; line-height: 1;
 }
-.mdtools button:hover { background: rgba(255, 143, 46, 0.16); color: #fff; border-color: var(--bd2); }
+.mdtools button:hover { background: color-mix(in srgb, var(--orange) 16%, transparent); color: var(--tx); border-color: var(--bd2); }
 .mdtools .sep { width: 1px; margin: 3px 4px; background: var(--bd); }
 .mdpanes { position: relative; }
 .mdedit textarea.mdsrc {
@@ -285,12 +430,12 @@ button.linkbtn.danger:hover { color: var(--red); }
   padding: 4px 8px; border-top: 1px solid var(--bd); background: var(--panel2);
 }
 .mdfoot .mdmsg { flex: 1; color: var(--tx3); font-size: 11px; min-height: 14px; }
-.mdfoot .mdmsg.bad { color: #ff8a8a; }
+.mdfoot .mdmsg.bad { color: var(--red); }
 .mdfoot .mdtoggle {
   border: 1px solid var(--bd); background: var(--bg); color: var(--tx2);
   border-radius: 5px; padding: 3px 10px; cursor: pointer; font-size: 12px;
 }
-.mdfoot .mdtoggle:hover { border-color: var(--orange); color: #fff; }
+.mdfoot .mdtoggle:hover { border-color: var(--orange); color: var(--tx); }
 
 /* 登录卡样式（.auth 一整块）已随论坛登录入口整体删除：全 MTNode 唯一登录入口
    是顶栏右上角「账户」按钮（renderer/app-auth.js），本窗不再有任何登录表单。 */
@@ -328,19 +473,19 @@ button.linkbtn.danger:hover { color: var(--red); }
 .toast {
   position: absolute; left: 50%; bottom: 22px; transform: translateX(-50%);
   z-index: 30; max-width: 82%;
-  padding: 7px 14px; border-radius: 8px;
-  background: #202a38; color: var(--tx); border: 1px solid var(--bd2);
+  padding: 7px 14px; border-radius: var(--r-ctl, 8px);
+  background: var(--panel2); color: var(--tx); border: 1px solid var(--bd2);
   font-size: 12px; box-shadow: 0 8px 20px rgba(0, 0, 0, 0.4);
 }
 .toast[hidden] { display: none; }
-.toast.bad { border-color: #7e3535; color: #ffb4b4; }
+.toast.bad { border-color: color-mix(in srgb, var(--red) 60%, var(--bd2)); color: var(--red); }
 
 /* 滚动条 */
 .scroll::-webkit-scrollbar, .mbox::-webkit-scrollbar, .auth::-webkit-scrollbar { width: 9px; }
 .scroll::-webkit-scrollbar-thumb, .mbox::-webkit-scrollbar-thumb, .auth::-webkit-scrollbar-thumb {
-  background: #2b3746; border-radius: 5px;
+  background: var(--bd2); border-radius: 5px;
 }
-.scroll::-webkit-scrollbar-thumb:hover { background: #3a4a5e; }
+.scroll::-webkit-scrollbar-thumb:hover { background: color-mix(in srgb, var(--bd2) 70%, var(--tx)); }
 
 /* ── 评论（复用 renderer/css/comments.css 的组件；
        这里只给本窗特有的两处：话题详情页的页签条、回复行下方那排按钮） ── */
@@ -361,3 +506,42 @@ button.linkbtn.danger:hover { color: var(--red); }
 /* 打赏入口已从讨论区移除（本轮需求）：.tip-btn / .tip-meta 那几条随之删掉，不留死样式；
    评论按钮那一枚照旧（与主应用同一套 .cmt-btn）。 */
 .cmt-btn { font-size: 11.5px; padding: 3px 8px; }
+
+/* 亮色 / 终末地 / 新拟真皮肤局部对齐 */
+html[data-theme="light"] .badge[data-s="general"],
+html[data-theme="skeuo-light"] .badge[data-s="general"] { color: #394457; background: rgba(69, 81, 102, 0.12); border-color: #9aa6b8; }
+html[data-theme="light"] .badge[data-s="help"],
+html[data-theme="skeuo-light"] .badge[data-s="help"] { color: #7c3107; background: rgba(158, 65, 12, 0.12); border-color: #c4805a; }
+html[data-theme="light"] .badge[data-s="idea"],
+html[data-theme="skeuo-light"] .badge[data-s="idea"] { color: #10457f; background: rgba(20, 85, 173, 0.12); border-color: #6b96d4; }
+html[data-theme="light"] .badge[data-s="bug"],
+html[data-theme="skeuo-light"] .badge[data-s="bug"] { color: #96201a; background: rgba(180, 35, 24, 0.12); border-color: #cc7b75; }
+html[data-theme="light"] .badge[data-s="solved"],
+html[data-theme="skeuo-light"] .badge[data-s="solved"] { color: #0e5b33; background: rgba(20, 108, 67, 0.12); border-color: #63a884; }
+html[data-theme="light"] .topic .t-act.solve,
+html[data-theme="skeuo-light"] .topic .t-act.solve { color: #0e5b33; border-color: #63a884; background: rgba(20, 108, 67, 0.10); }
+html[data-theme="light"] .topic .t-act.undo,
+html[data-theme="skeuo-light"] .topic .t-act.undo { color: #96201a; border-color: #cc7b75; background: rgba(180, 35, 24, 0.10); }
+html[data-theme="light"] .modal,
+html[data-theme="skeuo-light"] .modal { background: rgba(20, 28, 43, 0.34); }
+:is(html[data-theme="skeuo-dark"], html[data-theme="skeuo-light"], html[data-theme-skin="skeuo"]) .panel,
+:is(html[data-theme="skeuo-dark"], html[data-theme="skeuo-light"], html[data-theme-skin="skeuo"]) .mbox {
+  box-shadow: var(--sk-shadow-card);
+}
+:is(html[data-theme="skeuo-dark"], html[data-theme="skeuo-light"], html[data-theme-skin="skeuo"]) .head button,
+:is(html[data-theme="skeuo-dark"], html[data-theme="skeuo-light"], html[data-theme-skin="skeuo"]) button.primary,
+:is(html[data-theme="skeuo-dark"], html[data-theme="skeuo-light"], html[data-theme-skin="skeuo"]) button.ghost,
+:is(html[data-theme="skeuo-dark"], html[data-theme="skeuo-light"], html[data-theme-skin="skeuo"]) .chip {
+  box-shadow: var(--sk-shadow-btn);
+}
+:is(html[data-theme="skeuo-dark"], html[data-theme="skeuo-light"], html[data-theme-skin="skeuo"]) .listbar input[type="search"],
+:is(html[data-theme="skeuo-dark"], html[data-theme="skeuo-light"], html[data-theme-skin="skeuo"]) .mbox > input[type="text"],
+:is(html[data-theme="skeuo-dark"], html[data-theme="skeuo-light"], html[data-theme-skin="skeuo"]) .mdedit {
+  background: var(--field-bg);
+  box-shadow: var(--sk-shadow-inset);
+}
+:is(html[data-theme="skeuo-dark"], html[data-theme="skeuo-light"], html[data-theme-skin="skeuo"]) .topic,
+:is(html[data-theme="skeuo-dark"], html[data-theme="skeuo-light"], html[data-theme-skin="skeuo"]) .card,
+:is(html[data-theme="skeuo-dark"], html[data-theme="skeuo-light"], html[data-theme-skin="skeuo"]) .reply {
+  box-shadow: var(--sk-shadow-card);
+}

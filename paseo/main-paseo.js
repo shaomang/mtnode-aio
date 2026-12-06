@@ -60,6 +60,7 @@ const selfcheck = require("../plugins/plugin-selfcheck.js");
 /* 控制台窗共享样式表（plugin-kit.css）的运行时同步：数据目录里的入口副本会让
    页面里的 ../../plugins/plugin-kit.css 落点变到 <数据目录>/plugins/（见该文件头） */
 const { ensureKitForUiDir } = require("../plugins/plugin-kit-sync.js");
+const comfyTheme = require("../comfy/comfy-theme.js");
 
 const PLUGIN_ID = "paseo-remote";
 const KIND = "paseo";
@@ -2792,6 +2793,7 @@ function openConsoleWindow() {
     y: wa.y + 30,
     frame: true,
     show: true,
+    backgroundColor: comfyTheme.windowBgForTheme(comfyTheme.currentTheme()),
     title: "Paseo 手机接管",
     webPreferences: {
       contextIsolation: true,
@@ -2800,6 +2802,7 @@ function openConsoleWindow() {
       preload: join(__dirname, "preload-paseo.js"),
     },
   });
+  comfyTheme.registerThemeWindow(consoleWin);
   consoleWin.loadFile(entry);
   consoleWin.on("closed", () => {
     consoleWin = null;

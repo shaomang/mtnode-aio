@@ -24,9 +24,9 @@ contextBridge.exposeInMainWorld("llamaApi", {
   deployModel: (modelId) => ipcRenderer.invoke("llama:deployModel", modelId),
   stopModel: (modelId) => ipcRenderer.invoke("llama:stopModel", modelId),
   resolveRootChoice: (mode) => ipcRenderer.invoke("llama:resolveRootChoice", mode),
-  openModelsDir: () => ipcRenderer.invoke("llama:openModelsDir"),
+  openModelsDir: (opts) => ipcRenderer.invoke("llama:openModelsDir", opts || {}),
   revealFile: (filePath) => ipcRenderer.invoke("llama:revealFile", filePath),
-  pickGgufFile: () => ipcRenderer.invoke("llama:pickGgufFile"),
+  pickGgufFile: (opts) => ipcRenderer.invoke("llama:pickGgufFile", opts || {}),
   copyText: (text) => ipcRenderer.invoke("llama:copyText", text),
   onModelLoading: (cb) => {
     const handler = (_e, data) => {

@@ -5,6 +5,10 @@
  */
 const { contextBridge, ipcRenderer } = require("electron");
 
+const bootThemeArg = process.argv.find((a) => a.startsWith("--mtnode-theme="));
+const bootTheme = bootThemeArg ? bootThemeArg.slice("--mtnode-theme=".length) : "";
+contextBridge.exposeInMainWorld("__MTNODE_BOOT_THEME__", bootTheme);
+
 contextBridge.exposeInMainWorld("mtnodeInstall", {
   /** 拉一份状态：不带 id = 当前窗里显示的那个插件的快照 */
   state: (id) => ipcRenderer.invoke("mtnodeInstall:state", { id: id || "" }),
@@ -59,5 +63,15 @@ contextBridge.exposeInMainWorld("mtnodeInstall", {
     const fn = (_e, payload) => cb(payload);
     ipcRenderer.on("mtnodeInstall:weights", fn);
     return () => ipcRenderer.removeListener("mtnodeInstall:weights", fn);
+  },
+  onThemeChanged: (cb) => {
+    if (typeof cb !== "function") return () => {};
+    const fn = (_e, payload) => {
+      try {
+        cb(payload);
+      } catch {}
+    };
+    ipcRenderer.on("mtnode:themeChanged", fn);
+    return () => ipcRenderer.removeListener("mtnode:themeChanged", fn);
   },
 });

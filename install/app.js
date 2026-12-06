@@ -15,6 +15,24 @@
   const api = window.mtnodeInstall;
   const $ = (id) => document.getElementById(id);
 
+  function applyInstallTheme(info) {
+    if (typeof document === "undefined" || !document.documentElement) return;
+    const name = typeof info === "string" ? info : info && info.theme ? info.theme : "";
+    let boot = "";
+    try { boot = window.__MTNODE_BOOT_THEME__ || ""; } catch (_) {}
+    const t = String(name || boot || "industrial").trim().toLowerCase() || "industrial";
+    const mode = (info && info.mode) || (t === "light" || t === "skeuo-light" ? "light" : "dark");
+    const skin = (info && info.skin) || (t.startsWith("skeuo-") ? "skeuo" : "ef");
+    const root = document.documentElement;
+    root.dataset.theme = t;
+    root.dataset.themeMode = mode;
+    root.dataset.themeSkin = skin;
+  }
+  applyInstallTheme();
+  if (api && typeof api.onThemeChanged === "function") {
+    api.onThemeChanged((info) => applyInstallTheme(info));
+  }
+
   /* ── 词条（本窗自足：安装窗不加载主窗口的 i18n 模块） ── */
   const ZH = /^zh/i.test(String(navigator.language || "zh"));
   const T = (zh, en) => (ZH ? zh : en);

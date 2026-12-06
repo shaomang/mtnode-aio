@@ -1,5 +1,7 @@
 /* MTNode 样式聚合入口：分片见 css/ */
 @import url("./css/base.css");
+/* 标准化语义设计令牌契约层：为新主题（如新拟真）与未来扩展提供统一表面/边框/阴影/几何/动效槽位 */
+@import url("./css/theme-tokens.css");
 @import url("./css/layout.css");
 @import url("./css/canvas.css");
 @import url("./css/components.css");
@@ -89,10 +91,13 @@
    二/三级小面板 + 全息幽灵。放最后一份：只加自己那几个 .cdock-* 类，
    颜色优先吃终末地皮肤槽位（--ef-*），三档主题下都有兜底值。 */
 @import url("./css/canvas-dock.css");
-/* 亮色主题 · 皮肤层（**生成物**）：scripts/gen-theme-daylight-skin.mjs 按一张
-   显式的「字面值 → 令牌」映射表，把四档共用皮肤里写死的深色面 / 深色线 / 黑色阴影 /
-   亮字批量翻成亮色侧的值。必须排在 theme-daylight.css **之前**：手写层要压得住它。 */
+/* 亮色主题 · 皮肤层（**生成物**）：scripts/gen-theme-daylight-skin.mjs 按「字面值 → 令牌 / 亮度钳位」
+   批量生成，同时覆盖 body.ef-skin.theme-light 与所有 data-theme-mode="light" 亮色主题。
+   排在 theme-skeuo.css 与 theme-daylight.css **之前**，让两者的手写皮肤规则稳定胜出。 */
 @import url("./css/theme-daylight-skin.css");
+/* 新拟真主题（New Skeuomorphism · skeuo-dark / skeuo-light）：所有规则以 body.skeuo-skin
+   起头，与 ef-skin 皮肤完全隔离，且排在 theme-daylight.css 之前以守住亮色收尾规则。 */
+@import url("./css/theme-skeuo.css");
 /* 亮色主题（Daylight）：令牌层 + 逐部件覆盖层，唯一定义处。
    必须放在**最后一个** —— 它要压掉 css/theme-endfield.css 那份三档共用的
    body.ef-skin 皮肤里写死的石墨色（同权重时按导入顺序定胜负），

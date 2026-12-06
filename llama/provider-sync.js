@@ -160,10 +160,27 @@ function readInstallState(installDir) {
   if (!root) return { registry: [], deployed: [] };
   const reg = readJson(path.join(root, ".registry.json"), { models: [] }) || { models: [] };
   const dep = readJson(path.join(root, ".deployed.json"), { instances: [] }) || { instances: [] };
-  return {
-    registry: Array.isArray(reg.models) ? reg.models : [],
-    deployed: Array.isArray(dep.instances) ? dep.instances : [],
-  };
+  const registry = (Array.isArray(reg.models) ? reg.models : []).map((m) =>
+    Object.assign({ backend: "llama.cpp" }, m || {}),
+  );
+  const deployed = (Array.isArray(dep.instances) ? dep.instances : []).map((i) =>
+    Object.assign({ backend: "llama.cpp" }, i || {}),
+  );
+
+  const strataRoot = path.join(root, "strata");
+  const sReg = readJson(path.join(strataRoot, ".strata-registry.json"), null);
+  const sDep = readJson(path.join(strataRoot, ".strata-deployed.json"), null);
+  if (sReg && Array.isArray(sReg.models)) {
+    for (const m of sReg.models) {
+      if (m) registry.push(Object.assign({}, m, { backend: "strata" }));
+    }
+  }
+  if (sDep && Array.isArray(sDep.instances)) {
+    for (const i of sDep.instances) {
+      if (i) deployed.push(Object.assign({}, i, { backend: "strata" }));
+    }
+  }
+  return { registry, deployed };
 }
 
 /** 安装目录里的 api key（离线回退用；与服务端 server.py 的 API_KEY_PATH 同路径） */
@@ -223,6 +240,7 @@ function modelRows(opts) {
       quant: String((entry && (entry.quant || entry.ggufQuant)) || ""),
       sizeGb: Number((entry && entry.sizeGb) || 0) || 0,
       vramGb: Number((entry && entry.vramGb) || (inst && inst.vramGb) || 0) || 0,
+      backend: String((entry && entry.backend) || (inst && inst.backend) || "llama.cpp"),
     });
   };
   if (Array.isArray(o.apiModels) && o.apiModels.length) o.apiModels.forEach(push);
@@ -274,6 +292,7 @@ function buildProviderItem(opts) {
       error: r.error || "",
       quant: r.quant || "",
       sizeGb: r.sizeGb || 0,
+      backend: r.backend || "llama.cpp",
     });
   }
   const item = {

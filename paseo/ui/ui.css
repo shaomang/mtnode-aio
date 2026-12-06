@@ -160,3 +160,48 @@ pre#log {
 .toast.ok { border-color: color-mix(in srgb, var(--green) 55%, var(--bd2)); background: var(--tint-green); color: var(--green); }
 .toast.err { border-color: color-mix(in srgb, var(--red) 55%, var(--bd2)); background: var(--tint-red); color: color-mix(in srgb, var(--red) 85%, var(--ink)); }
 .hr { height: 1px; background: var(--line); margin: 8px 0; }
+
+/* 全主题对齐补丁（endfield / light / skeuo-dark / skeuo-light） */
+html[data-theme="endfield"] .mini.primary {
+  background: linear-gradient(180deg, #fffa00, #d8d400);
+  border-color: #d8d400;
+  color: #121212;
+  font-weight: 700;
+}
+html[data-theme="light"] .mini.primary {
+  background: var(--orange);
+  border-color: var(--orange);
+  color: #ffffff;
+}
+html[data-theme="light"] .mini.danger,
+html[data-theme="light"] .pill.err,
+html[data-theme="light"] .tip.err,
+html[data-theme="light"] .toast.err,
+html[data-theme="skeuo-light"] .mini.danger,
+html[data-theme="skeuo-light"] .pill.err,
+html[data-theme="skeuo-light"] .tip.err,
+html[data-theme="skeuo-light"] .toast.err {
+  color: var(--red);
+}
+:is(html[data-theme="skeuo-dark"], html[data-theme="skeuo-light"], html[data-theme-skin="skeuo"]) header {
+  background: var(--pk-panel-grad);
+  box-shadow: inset 0 1px 0 var(--pk-spec);
+}
+:is(html[data-theme="skeuo-dark"], html[data-theme="skeuo-light"], html[data-theme-skin="skeuo"]) .body {
+  background: var(--pk-panel-grad);
+  border-radius: var(--r-md);
+  box-shadow: var(--pk-shadow-card);
+}
+:is(html[data-theme="skeuo-dark"], html[data-theme="skeuo-light"], html[data-theme-skin="skeuo"]) .mini {
+  background: var(--pk-key-grad);
+  box-shadow: var(--pk-shadow-btn);
+}
+:is(html[data-theme="skeuo-dark"], html[data-theme="skeuo-light"], html[data-theme-skin="skeuo"]) .mini.primary {
+  background: var(--pk-primary-grad);
+  border-color: var(--pk-primary-bd);
+  color: var(--pk-primary-ink);
+}
+:is(html[data-theme="skeuo-dark"], html[data-theme="skeuo-light"], html[data-theme-skin="skeuo"]) .linkline input,
+:is(html[data-theme="skeuo-dark"], html[data-theme="skeuo-light"], html[data-theme-skin="skeuo"]) pre#log {
+  box-shadow: var(--pk-shadow-inset);
+}
