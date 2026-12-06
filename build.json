@@ -78,6 +78,12 @@
     "assets-store.js",
     "shots-cache.js",
     "apps-store.js",
+    /* Standalone 独立应用体系：原生 .exe 启动器生成 / 宿主桥接 / 独立 AI 内核 / 独立 Electron 进程入口。
+       main.js 与 apps-store.js 顶层 require 它们，漏进白名单 = 打包后 Cannot find module。 */
+    "app-standalone-launcher.js",
+    "app-standalone-bridge.js",
+    "app-standalone-ai.js",
+    "app-standalone-main.js",
     /* iframe（开发页预览 / 画布应用节点）的播放通道：apps-store.js require 它，
        漏进白名单 = 打包后 Cannot find module './preview-media.js'（应用节点里试听直接崩） */
     "preview-media.js",
@@ -135,10 +141,13 @@
        而且会退回「每次轮询都在主线程起子进程」的老路（每 2 秒一次 50-70ms 卡顿）。 */
     "gpu-poll.js",
     "gpu-poll-worker.js",
-    /* 本地后端解释器口径（pythonw 不弹控制台）：llama / breeze / music3 / yue / h3 五个插件宿主
-       六个插件宿主都 require 它，漏进白名单就是打包后 Cannot find module '../backend-python.js'。 */
+    /* 本地模型算力共享（Phase 0 私密算力桥：E2EE / 打包 / H3 与 Qwen 2.1 适配器 / WebRTC P2P 桥 / 提供方与客户端）：
+       main.js 顶层 require ./compute/main-compute.js，漏进白名单 = 打包后 Cannot find module。 */
+    "compute/**",
+    /* 本地后端解释器口径（pythonw 不弹控制台）：llama / breeze / yue / h3 四个插件宿主
+       都 require 它，漏进白名单就是打包后 Cannot find module '../backend-python.js'。 */
     "backend-python.js",
-    /* 国内镜像源单一真源：6 个插件宿主（breeze / llama / h3 / music3 / yue /
+    /* 国内镜像源单一真源：5 个插件宿主（breeze / llama / h3 / yue /
        remotion）与网关都 require 它，漏进白名单就是打包后
        Cannot find module '../cn-mirrors.js' —— 安装链会退回官方源。 */
     "cn-mirrors.js",
@@ -199,7 +208,6 @@
        mtnode.subtitle 桥会 require 它，漏进白名单 = 打包后 Cannot find module
        './media-subtitle.js'（工具一点就报「字幕后端未接线」）。 */
     "media-subtitle.js",
-    "longtask-store.js",
     "ai-facts-store.js",
     "activity-store.js",
     "mtnode-agent-skills/**",
@@ -218,7 +226,6 @@
     "pet/pet-provider.js",
     "pet/preload-pet.js",
     "pet/chat-ui/**",
-    "music3/**",
     "yue/**",
     "h3/**",
     /* MOSS-Music 本地音乐理解（kind mossmusic）：主进程宿主 + 控制台窗 + 预加载桥。
@@ -247,6 +254,7 @@
     "qwenimage/**",
     "remotion/**",
     "plugins/**",
+    "comfy/**",
     "forum/**",
     "dsh/main-dsh.js",
     /* 网关单文件归档格式（打包侧 dsh/after-pack.cjs 写、运行期 dsh-node.js 读，共用这一份）：
@@ -397,31 +405,6 @@
         "live2d.bundle.js",
         "models/**",
         "vendor/**"
-      ]
-    },
-    {
-      "from": "music3-pack",
-      "to": "music3-pack",
-      "filter": [
-        "app/**",
-        "scripts/**",
-        "prompts/**",
-        "workflows/**",
-        "requirements.txt",
-        "README.md",
-        "start_backend.cmd",
-        ".gitignore",
-        /* 静默垫片（真源 pack-shims/sitecustomize.py）：后端 spawn 时挂在 PYTHONPATH 最前，
-           进程级给 subprocess / os.system 补 CREATE_NO_WINDOW；漏进白名单 = 打包后装出来的
-           目录里没有它，训练 / 推理里的 ffmpeg 之类又会逐个弹终端窗。 */
-        "shims/**",
-        /* 开发机上跑过一次 python 就会留下 __pycache__：别打进安装包（宿主拷贝侧 copyDirRecursive
-           本来就跳过它，这里把打包侧也对齐）。 */
-        "!**/__pycache__/**",
-        /* 安装窗的开窗步骤表（与 scripts/install.ps1 的步骤 id 同源）：
-           漏进白名单 = 打包后安装窗开窗时列不出步骤表。 */
-        "steps.json",
-        "manifest.json"
       ]
     },
     {

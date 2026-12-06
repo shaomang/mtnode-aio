@@ -93,7 +93,10 @@ function soulxflashheadWatchProgress(node) {
 }
 
 async function playSoulxflashheadNode(node, quiet) {
-  if (!window.api || !window.api.soulxflashheadGenerate) {
+  const useCloud = !!(
+    window.MTNodeCompute && window.MTNodeCompute.resolveTargetFor(node, "soulxflashhead-local")
+  );
+  if (!useCloud && (!window.api || !window.api.soulxflashheadGenerate)) {
     toast(I18n.t("SoulX 实时数字人插件未就绪"), "err");
     return;
   }
@@ -127,9 +130,11 @@ async function playSoulxflashheadNode(node, quiet) {
   }
 
   let st = null;
-  try {
-    st = await window.api.soulxflashheadStatus();
-  } catch {}
+  if (!useCloud) {
+    try {
+      st = await window.api.soulxflashheadStatus();
+    } catch {}
+  }
   {
     const ui = typeof ensureBackendUiState === "function" ? ensureBackendUiState(node) : null;
     if (ui) {
@@ -137,7 +142,7 @@ async function playSoulxflashheadNode(node, quiet) {
       ui.info =
         st && typeof summarizeMediaBackendStatus === "function" ? summarizeMediaBackendStatus(node, st) : null;
       ui.genPct = 2;
-      ui.genMsg = I18n.t("启动后端并生成…");
+      ui.genMsg = useCloud ? I18n.t("正在连接云端算力生成数字人…") : I18n.t("启动后端并生成…");
     }
   }
   if (typeof mediaRunStopped === "function" && mediaRunStopped(node)) {
@@ -148,9 +153,11 @@ async function playSoulxflashheadNode(node, quiet) {
   node.running = true;
   node.error = null;
   if (typeof beginNodeRun === "function") beginNodeRun(node);
-  soulxflashheadSetStatus(node, I18n.t("启动后端并生成…"));
-  soulxflashheadWatchProgress(node);
-  if (typeof startMediaBackendRunWatcher === "function") startMediaBackendRunWatcher(node);
+  soulxflashheadSetStatus(node, useCloud ? I18n.t("正在连接云端算力生成数字人…") : I18n.t("启动后端并生成…"));
+  if (!useCloud) {
+    soulxflashheadWatchProgress(node);
+    if (typeof startMediaBackendRunWatcher === "function") startMediaBackendRunWatcher(node);
+  }
   renderCanvas();
 
   const t0 = Date.now();
@@ -167,8 +174,15 @@ async function playSoulxflashheadNode(node, quiet) {
       outputPath: String((exp && exp.path) || ""),
       canvasWorkflowId: (typeof S !== "undefined" && S.wf && S.wf.id) || "",
     };
-    const r =
-      typeof withVramConfirm === "function"
+    const r = useCloud
+      ? await window.MTNodeCompute.runNodeWithCloud("soulxflashhead-local", node, params, (ev) => {
+          const ui = typeof ensureBackendUiState === "function" ? ensureBackendUiState(node) : null;
+          if (ui && ev && Number.isFinite(Number(ev.pct))) ui.genPct = Number(ev.pct);
+          const msg = ((ev && (ev.message || ev.stage)) || I18n.t("云端生成中…")) + (ev && ev.pct ? ` (${ev.pct}%)` : "");
+          if (ui) ui.genMsg = msg;
+          soulxflashheadSetStatus(node, msg);
+        })
+      : typeof withVramConfirm === "function"
         ? await withVramConfirm((forceVram) =>
             window.api.soulxflashheadGenerate(forceVram ? Object.assign({}, params, { forceVram: true }) : params),
           )
@@ -222,8 +236,13 @@ async function playSoulxflashheadNode(node, quiet) {
   } finally {
     node.running = false;
     node._aborted = false;
+    node._prestart = false;
+    if (typeof clearPendingRun === "function") clearPendingRun(node.id);
+    if (typeof stopMediaBackendRunWatcher === "function") stopMediaBackendRunWatcher(node.id);
     if (typeof refreshMediaNodeUi === "function") refreshMediaNodeUi(node, { soft: true });
+    if (typeof refreshNodeEl === "function") refreshNodeEl(node.id);
     renderCanvas();
+    if (typeof updateRunQueuePanel === "function") updateRunQueuePanel();
     if (typeof scheduleSave === "function") scheduleSave();
   }
 }

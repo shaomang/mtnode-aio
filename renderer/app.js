@@ -130,9 +130,6 @@ const S = {
   agentPlanH: 120,
   /* 排队等待上游执行的节点 id（▶ 显示 pending 动效） */
   pendingRun: new Set(),
-  /* 任务节点「进入」：只显示 parentTaskId === taskFocus 的节点 */
-  taskFocus: "",
-  taskStack: [],
   /* 节点层内部：只显示 parentSuperId === superFocus 的节点 */
   superFocus: "",
   superStack: [],
@@ -141,8 +138,8 @@ const S = {
      一处（后台换画布编辑 runAgainstWf 不经这里，不会串到用户没在看的图）。 */
   wfViews: {},
   /* 分层视角记忆（只存内存 · 键 = 画布 id + 层路径）：同一张画布里「根画布 / 每个超级
-     节点内部 / 每个任务内部」各记一份相机（平移 + 缩放）。返回上一层立刻回到离开时的
-     镜头，不再被进层时的 fit 冲掉 —— 与 wfViews（每张画布一条）分开放，互不覆盖。 */
+     节点内部」各记一份相机（平移 + 缩放）。返回上一层立刻回到离开时的镜头，不再被进层
+     时的 fit 冲掉 —— 与 wfViews（每张画布一条）分开放，互不覆盖。 */
   levelViews: {},
   /* 待居中标记：交接 / 首次打开画布时该层没有缓存 → 等 renderCanvas 把 DOM 摆好再居中
      （applyWfView 那一刻还没有节点尺寸，直接 fit 会按空内容算出错误缩放） */
@@ -162,7 +159,7 @@ const S = {
 
 /* 节点粘贴板（Ctrl+C 复制 / Ctrl+V 粘贴）：仅保存最近一次。
    保存选中节点（含全部后代）与两端都在复制集内的连线；
-   内部子节点归属（parentTaskId / parentSuperId）随节点一起保存，粘贴时重建。 */
+   内部子节点归属（parentSuperId）随节点一起保存，粘贴时重建。 */
 let nodeClipboard = null;
 
 /* ── 应用插件目录缓存：菜单项可见性 / 节点未安装警示条 ──
@@ -238,8 +235,8 @@ function appPluginMissing(id) {
   return S.pluginsReady === true && !appPluginInstalled(id);
 }
 /* ── 显存门槛（本轮需求：显存不够的本地后端插件直接隐藏）──
-   名单与门槛的唯一真源在主进程 plugins/vram-gate.js：minimax-music3 24G ·
-   yue2-local 16G · minimax-h3 16G。两路判据（都要看，因为被隐藏的插件**根本不在目录里**）：
+   名单与门槛的唯一真源在主进程 plugins/vram-gate.js：yue2-local 16G · minimax-h3 16G。
+   两路判据（都要看，因为被隐藏的插件**根本不在目录里**）：
      · ① 目录条目上的 vram.hide（已装 / 显存够的条目恒为 false）；
      · ② S.pluginsVramHidden（appPluginsVramState 的 hidden 名单 —— 被滤掉的那几个只在这里）。
    画布入口的可见性与插件列表同源：列表框里看不到，这里也就不列出对应节点（用户共识）；
@@ -261,7 +258,6 @@ function appPluginUsable(id) {
    注意：节点「未装警示条」（如 yue_gen / remotion）仍按 appPluginInstalled 各自判，
    这里只回答一件事：**显存门槛**有没有把它挡掉。 */
 const NODE_KIND_PLUGIN = {
-  music_gen: "minimax-music3",
   /* FLUX 3 Image Klein：独立 ComfyUI（8197）上的本机出图，见 flux3klein/main-flux3klein.js */
   flux3klein_gen: "flux3-klein-local",
   /* Qwen Image 2.1：独立 ComfyUI（8196）上的本机出图，见 qwenimage/main-qwenimage.js */
@@ -270,7 +266,7 @@ const NODE_KIND_PLUGIN = {
   breeze_gen: "breeze-tts-local",
   /* InfiniteTalk 数字人：不设显存门槛（装得下就试，跑不动由控制台日志说话） */
   remotion: "remotion",
-  /* H3（本地视频生成）与 Music 3 同为本地后端：门槛 16G（真源在 plugins/vram-gate.js） */
+  /* H3（本地视频生成）也是本地后端：门槛 16G（真源在 plugins/vram-gate.js） */
   video_gen: "minimax-h3",
   /* MOSS-Music 本地音乐理解（门槛 24G，真源 plugins/vram-gate.js） */
   moss_music: "moss-music",
@@ -278,10 +274,33 @@ const NODE_KIND_PLUGIN = {
 function nodeKindPluginId(kind) {
   return NODE_KIND_PLUGIN[String(kind || "")] || "";
 }
-/** 纯显存门槛判定（不要求已安装）：给「插件没装也照样列」的那几处节点入口用 */
-function nodeKindHiddenByVram(kind) {
+/** 已接入算力共享的画布节点类型：本机显存不足时不隐藏，保留入口并带云端图标标识（仅可借用其他设备算力） */
+const CLOUD_COMPUTE_NODE_KINDS = new Set([
+  "video_gen",
+  "video_upscale",
+  "video_interp",
+  "qwenimage_gen",
+  "flux3klein_gen",
+  "breeze_gen",
+  "yue_gen",
+  "infinitetalk_gen",
+  "soulxflashhead_gen",
+  "moss_music",
+]);
+function nodeKindLocalVramInsufficient(kind) {
   const pid = nodeKindPluginId(kind);
   return !!pid && appPluginHiddenByVram(pid);
+}
+/** 本机显存不足但支持算力共享：允许在画布创建，展示云端 icon 标识并默认开启云端算力 */
+function nodeKindCloudOnlyByVram(kind) {
+  const k = String(kind || "");
+  return CLOUD_COMPUTE_NODE_KINDS.has(k) && nodeKindLocalVramInsufficient(k);
+}
+/** 纯显存门槛判定（不要求已安装）：支持算力共享的节点不隐藏，由云端算力兜底；其余高显存本地节点照旧隐藏 */
+function nodeKindHiddenByVram(kind) {
+  const k = String(kind || "");
+  if (CLOUD_COMPUTE_NODE_KINDS.has(k)) return false;
+  return nodeKindLocalVramInsufficient(k);
 }
 
 const HEAD = 28;
@@ -398,18 +417,6 @@ const KIND_CLS = {
   input_file: "in",
   /* 表单输入：与文本 / 图像同族（in 青色描边），本体是一份结构化 JSON（见 app-input-form.js） */
   input_form: "in",
-  /* 交付节点（长周期任务的人工「内容交付」落点）：由 app-longtask.js 创建并赋 uid，
-     一切手动入口被 LT.LOCKED 挡掉（NODE_DEFAULTS 有它才能渲染，但 addNode / 复制 /
-     智能体建图三处都单独拦）。外观走 .dlv 一族，配色在 css/longtask.css。 */
-  deliver: "dlv",
-  /* 产出节点（kind ltout）：长周期任务执行中生成的信息 / 文件内容落到画布上的可编辑落点。
-     系统建、用户可改可删，手动入口（右键 / 复制 / 模板 / 搜索）被 LT.LOCKED 挡掉；
-     外观走 .ltout 一族，配色与既有语义见 css/longtask.css。 */
-  ltout: "ltout",
-  /* 产物节点（kind ltart）：长周期任务每个环节完成时，把清点并挑出的**关键文件**逐件摆到
-     画布上的落点（一件产物一颗）。系统建、用户可删可挪；手动入口（右键 / 复制 / 模板 / 搜索）
-     被 LT.LOCKED 挡掉；外观走 .ltart 一族，配色见 css/longtask.css。无端子（连不了线）。 */
-  ltart: "ltart",
   /* 音频 / 视频输入：与图像输入同族（in 青色描边），nodeElement 再补 .in-media */
   input_audio: "in",
   input_video: "in",
@@ -423,7 +430,6 @@ const KIND_CLS = {
   save_image: "sv",
   /* PDF 生成：与保存节点同配色（sv）—— 它就是把文本落盘成文件的保存族节点 */
   save_pdf: "sv",
-  task: "task",
   agent_task: "agent",
   control: "ctrl",
   wait_file: "wait",
@@ -445,7 +451,6 @@ const KIND_CLS = {
   counter: "counter",
   mutex: "mutex",
   global: "global",
-  music_gen: "music",
   /* YuE2 音乐生成（本地 YuE2 后端 · 歌词 → 整曲 · 可编辑 ABC 谱面）：复用音乐族配色 */
   yue_gen: "music",
   /* MOSS-Music 音乐理解：复用音乐族配色（产物是分析文本，不是音频） */
@@ -488,11 +493,6 @@ const KIND_ICON_SVG = (typeof MTKindIcons !== 'undefined' && MTKindIcons && MTKi
 function nodeKindIconKey(node) {
   if (!node) return "proc_text";
   if (node.kind === "proc_text" && node.agent) return "agent_task";
-  if (node.kind === "control") {
-    if (node.ctrlRole === "start") return "ctrl_start";
-    if (node.ctrlRole === "endSuccess") return "ctrl_end_ok";
-    if (node.ctrlRole === "endFail") return "ctrl_end_fail";
-  }
   /* 工具节点变体（super + tool:true）：扳手图标 */
   if (node.kind === "super" && node.tool) return "tool";
   return node.kind || "proc_text";
@@ -500,11 +500,6 @@ function nodeKindIconKey(node) {
 
 function nodeKindIconCls(node) {
   if (!node) return "proc";
-  if (node.kind === "control") {
-    if (node.ctrlRole === "endSuccess") return "ctrl-ok";
-    if (node.ctrlRole === "endFail") return "ctrl-fail";
-    if (node.ctrlRole === "start") return "ctrl-start";
-  }
   return KIND_CLS[node.kind] || "proc";
 }
 
@@ -812,55 +807,6 @@ const NODE_DEFAULTS = {
     title: "文件",
     files: [],
   },
-  /* 交付节点（kind deliver）：结构与「文件节点」同族（files[] 承载已交付文件），但只由
-     长周期任务系统创建；lt* 字段是它跟状态机环节的绑定（uid / 环节路径 / 清单镜像）。 */
-  deliver: {
-    w: 300,
-    h: 200,
-    title: "交付",
-    files: [],
-    ltUid: "",
-    ltTaskUid: "",
-    ltRunId: "",
-    ltPath: "",
-    ltGoal: "",
-    ltItems: [],
-    ltState: "",
-  },
-  /* 产出节点（kind ltout）：长周期任务执行中生成的信息 / 文件内容**同步写进画布**，
-     用户随时可查看、可直接改正文；改过以后后续环节以画布上的现内容为准
-     （判据见 app-longtask.js 的 ltOutputDirty）。结构与文本节点同族（正文 = text），
-     ltRefs 是只读的文件引用清单（由引擎回写，不参与编辑）。无端子（连不了线）。 */
-  ltout: {
-    w: 360,
-    h: 260,
-    title: "产出",
-    text: "",
-    ltRefs: [],
-    ltTaskUid: "",
-    ltRunId: "",
-    ltPath: "",
-    ltAt: 0,
-  },
-  /* 产物节点（kind ltart）：长周期任务每个环节完成时，把这次跑出来的**关键文件**（报告文档 /
-     数据表 / 成品图）逐件摆上画布（一件一颗，见 renderer/app-longtask-artifacts.js；中间件 /
-     日志 / 音视频不占画布）。ltFile 是产物的绝对路径，
-     ltType 决定渲染形态（image / video / audio / text / file），ltSize / ltMtime 供预览
-     bust 与改后重读。系统建（LT.LOCKED），用户可删可挪，不参与连线。 */
-  ltart: {
-    w: 260,
-    h: 210,
-    title: "产物",
-    ltTaskUid: "",
-    ltRunId: "",
-    ltPath: "",
-    ltFile: "",
-    ltType: "",
-    ltName: "",
-    ltSize: 0,
-    ltMtime: 0,
-    ltAt: 0,
-  },
   /* 数据库 · 表节点：从「文件节点」读取，agent 抽元数据→用户确认表单→按表单建表 */
   db_table: {
     w: 360,
@@ -1023,19 +969,6 @@ const NODE_DEFAULTS = {
   split: { w: 260, h: 190, title: "拆分" },
   merge: { w: 230, h: 150, title: "合并" },
   global: { w: 260, h: 160, title: "全局", tagFilter: [], tags: [] },
-  task: {
-    w: 320,
-    h: 280,
-    title: "任务",
-    goal: "",
-    steps: [],
-    parentTaskId: "",
-    taskStatus: "pending",
-    output: null,
-    error: null,
-    ranAt: 0,
-    running: false,
-  },
   super: {
     w: 280,
     h: 200,
@@ -1047,16 +980,7 @@ const NODE_DEFAULTS = {
     subFolder: "",
     innerPanX: 0,
     innerPanY: 0,
-    parentTaskId: "",
     parentSuperId: "",
-    /* 长周期任务壳（父壳 / 环节子壳 · 见 renderer/app-longtask-shell.js）：
-       ltShellTask = 归属的长任务 uid（空 = 不是长任务壳）；ltShellPath = 环节路径（空 = 父壳）；
-       ltShellName / ltShellTitle 是建壳时记下的任务名与环节名（只用于显示与标题同步）。
-       壳的落位判据只看这四个字段，靠它认人 / 复用 / 删任务时清绑定。 */
-    ltShellTask: "",
-    ltShellPath: "",
-    ltShellName: "",
-    ltShellTitle: "",
     /* 数据库节点层：收纳事实（信息节点 + 子文件夹文件），编译生成副本 */
     db: false,
     /* db 节点展示形态：super=节点层形态；db=数据库形态（内嵌查询/调试控制台） */
@@ -1098,7 +1022,6 @@ const NODE_DEFAULTS = {
     title: "端口",
     superIo: "in",
     superIoIndex: 0,
-    parentTaskId: "",
     parentSuperId: "",
     pinned: true,
   },
@@ -1110,7 +1033,6 @@ const NODE_DEFAULTS = {
     dbName: "",
     compiledAt: 0,
     count: 0,
-    parentTaskId: "",
     parentSuperId: "",
   },
   agent_task: {
@@ -1148,8 +1070,6 @@ const NODE_DEFAULTS = {
     title: "控制",
     ctrlAction: "run",
     ctrlFillOnly: false,
-    ctrlRole: "",
-    ctrlPinned: false,
     running: false,
   },
   judge: {
@@ -1341,25 +1261,6 @@ const NODE_DEFAULTS = {
     ranAt: 0,
     running: false,
   },
-  music_gen: {
-    w: 360,
-    h: 300,
-    /* 一级菜单「音频生成」成员：新建节点默认标题用后端名 */
-    title: "Minimax Music 3 节点",
-    attempts: 1,
-    audioDuration: 60,
-    seed: 0,
-    rerollSeed: true,
-    outputPath: "",
-    filename: "",
-    boundSaveId: "",
-    offload: true,
-    musicStatus: "",
-    output: null,
-    error: null,
-    ranAt: 0,
-    running: false,
-  },
   /* DeepSeek 云端语音合成（官方 API · POST /v1/tools/tts）：
      输入 端口0=文本 · 端口1=控制输入；输出 端口0=音频 · 端口1=控制输出。
      没有「换一家」的入口：服务商恒为官方 DeepSeek（见 renderer/app-ds-speech.js）。 */
@@ -1456,6 +1357,13 @@ const NODE_DEFAULTS = {
     lyrics: "",
     abc: "",
     cot: "full", /* 思维链档位 full | melody | off */
+    audioDuration: 0, /* 最大时长（秒）：0 = 自动按歌词结束（最长 360s）；10–360 = 按 25 tokens/s 限长 */
+    cfgScale: 0, /* 文本引导强度：0 = 后端默认；0.1–20 */
+    odeSteps: 0, /* Flow-Matching 合成步数：0 = 默认 32 */
+    temperature: 0, /* 采样温度：0 = 默认 1.0 */
+    topP: 0, /* 核采样 top_p：0 = 默认 0.95 */
+    topK: 0, /* top_k：0 = 默认 100 */
+    repetitionPenalty: 0, /* 重复惩罚：0 = 默认 1.2 */
     attempts: 1,
     seed: 0,
     rerollSeed: true,
@@ -1517,7 +1425,7 @@ const NODE_DEFAULTS = {
   },
   /* Breeze 语音生成（Breeze TTS 2 本机后端 · 文本转语音 · 音色克隆 / 设计 / 导演）：
      端子 —— 输入 端口0=待合成文本 · 端口1=参考音频 · 端口2=参考文稿 · 端口3=指令 instruction
-     · 端口4=控制输入；输出 端口0=音频内容 · 端口1=控制输出。尺寸参照 music_gen。
+     · 端口4=控制输入；输出 端口0=音频内容 · 端口1=控制输出。尺寸参照 video_gen。
      参考源优先级：端子优先，端子空了才用节点设置里选的音色（后端音色库 voices/<id>）。 */
   breeze_gen: {
     /* 420 起：body 第一行要并排放「角色 + 组名」两枚带标签的下拉（head 只留 👤） */
@@ -1875,18 +1783,6 @@ NODE_DEFAULTS.tool = Object.assign({}, NODE_DEFAULTS.super, NODE_DEFAULTS.tool, 
   tool: true,
 });
 
-const TASK_STATUS_LABEL = {
-  pending: "待办",
-  running: "进行中",
-  done: "完成",
-  failed: "失败",
-  blocked: "需干涉",
-  skipped: "跳过",
-};
-
-function currentTaskFocus() {
-  return S.taskFocus || "";
-}
 function currentSuperFocus() {
   return S.superFocus || "";
 }
@@ -1896,9 +1792,6 @@ function currentDbSuper() {
   if (!sf) return null;
   const n = nodeById(sf);
   return n && n.kind === "super" && n.db ? n : null;
-}
-function nodeParentTaskId(n) {
-  return (n && n.parentTaskId) || "";
 }
 function nodeParentSuperId(n) {
   return (n && n.parentSuperId) || "";
@@ -1920,9 +1813,6 @@ function nodeInsideSuper(n, superId) {
   }
   return false;
 }
-function markParentTaskId(m) {
-  return (m && m.parentTaskId) || "";
-}
 function markParentSuperId(m) {
   return (m && m.parentSuperId) || "";
 }
@@ -1937,12 +1827,11 @@ function nodeInCurrentScope(n) {
       seen.add(sid);
       const host = nodeById(sid);
       if (!host || host.kind !== "super" || !host.superOpen) return false;
-      if (nodeParentTaskId(host) !== currentTaskFocus()) return false;
       sid = nodeParentSuperId(host);
     }
     return true;
   }
-  return nodeParentTaskId(n) === currentTaskFocus();
+  return true;
 }
 /** 这颗节点在当前这一屏「看得见」吗 —— 拖拽落定 / 壳层命中 / 悬停展开共用这一份口径。
     与 nodeInCurrentScope 只差全屏进入态（子画布）那一支：那里 nodeInCurrentScope 只认焦点壳的
@@ -1962,7 +1851,6 @@ function nodeVisibleInSuperFocus(n) {
     seen.add(sid);
     const host = nodeById(sid);
     if (!host || host.kind !== "super" || !host.superOpen) return false;
-    if (nodeParentTaskId(host) !== currentTaskFocus()) return false;
     sid = nodeParentSuperId(host);
   }
   return false;
@@ -1978,12 +1866,11 @@ function markInCurrentScope(m) {
       seen.add(sid);
       const host = nodeById(sid);
       if (!host || host.kind !== "super" || !host.superOpen) return false;
-      if (nodeParentTaskId(host) !== currentTaskFocus()) return false;
       sid = nodeParentSuperId(host);
     }
     return true;
   }
-  return markParentTaskId(m) === currentTaskFocus();
+  return true;
 }
 function visibleWfNodes() {
   return ((S.wf && S.wf.nodes) || []).filter(
@@ -1992,10 +1879,6 @@ function visibleWfNodes() {
 }
 function visibleMarks() {
   return marksOf().filter(markInCurrentScope);
-}
-function taskChildrenOf(id) {
-  if (!id || !S.wf) return [];
-  return (S.wf.nodes || []).filter((n) => n.parentTaskId === id);
 }
 function superChildrenOf(id) {
   if (!id || !S.wf) return [];
@@ -2172,7 +2055,7 @@ function superInternalBridgeWires(superNode, wf) {
 }
 /* ── 处理类节点的「末位控制出」 ───────────────────────────────────────────────
    proc_text / proc_image / agent_task / moss_music：**数据口一个号都不动**（旧档里的
-   连线不位移），控制出恒挂在数据口之后那一位 —— 与 music_gen / video_gen 端口 1 同一
+   连线不位移），控制出恒挂在数据口之后那一位 —— 与 video_gen 端口 1 同一
    语义（处理完毕 = 该口激活，驱动下游控制目标；控制线永不参与数据取值）。
    数据口数只在这里定义一次：outputCount / nodeEmitsControlOnPort / wireFromIsControl
    （app.js）、端子配色与徽标（app-canvas.js）、端口表（app-nodes.js 的 editPort*）都问它。 */
@@ -2208,9 +2091,14 @@ function nodeEmitsControlOnPort(node, portIndex, wf, seen) {
   if (node.kind === "net_recv") return Number(portIndex || 0) >= 1;
   /* Breeze 语音：输出 0=音频 · 1=控制 → 控制口从 1 起（端口 1 与端口 2+ 都是控制语义） */
   if (node.kind === "breeze_gen") return Number(portIndex || 0) >= 1;
+  if (
+    typeof isCustomComfyNode === "function" &&
+    isCustomComfyNode(node) &&
+    typeof comfyCustomOutputSpecs === "function"
+  )
+    return Number(portIndex || 0) >= comfyCustomOutputSpecs(node).length;
   /* 音乐 / 视频 / 语音 / Remotion：端口1 为控制输出（生成完成后触发下游控制目标） */
   if (
-    node.kind === "music_gen" ||
     node.kind === "yue_gen" ||
     node.kind === "flux3klein_gen" ||
     node.kind === "qwenimage_gen" ||
@@ -2870,7 +2758,6 @@ function findSuperAtWorld(x, y, exceptIds, requireOpen) {
   for (const n of (S.wf && S.wf.nodes) || []) {
     if (!n || n.kind !== "super") continue;
     if (skip.has(n.id)) continue;
-    if (nodeParentTaskId(n) !== currentTaskFocus()) continue;
     if (requireOpen && !n.superOpen) continue;
     /* 嵌套节点层仅在祖先链均展开时可见可投；全屏进入态下按「祖先链走到焦点壳」判
        （见 nodeVisibleInSuperFocus：焦点壳里再套一层展开壳，里面那颗子壳同样是可投落点） */
@@ -3290,8 +3177,7 @@ function rewriteNodePathsForSuperContext(node, oldPrefix) {
     applySavePathExt(node);
   }
   if (
-    (node.kind === "music_gen" ||
-      node.kind === "yue_gen" ||
+    (node.kind === "yue_gen" ||
       node.kind === "breeze_gen" ||
       node.kind === "video_gen" ||
       node.kind === "infinitetalk_gen" ||
@@ -3363,7 +3249,6 @@ function findOpenSuperAtWorld(x, y, exceptIds) {
   for (const n of (S.wf && S.wf.nodes) || []) {
     if (!n || n.kind !== "super" || !n.superOpen) continue;
     if (skip.has(n.id)) continue;
-    if (nodeParentTaskId(n) !== currentTaskFocus()) continue;
     /* 可见性（拖拽落定同源口径）：根画布 = 祖先链均展开；全屏进入态 = 祖先链一路走到焦点壳
        —— 焦点壳里再套一层展开壳时，那层壳里的落点也算数，不再被「只认直接子壳」挡掉 */
     if (!nodeVisibleInSuperFocus(n)) continue;
@@ -3417,7 +3302,6 @@ function findOpenSuperContainingRect(r, exceptIds, tol) {
   for (const n of (S.wf && S.wf.nodes) || []) {
     if (!n || n.kind !== "super" || !n.superOpen) continue;
     if (skip.has(n.id)) continue;
-    if (nodeParentTaskId(n) !== currentTaskFocus()) continue;
     /* 可见性（拖拽落定同源口径）：根画布 = 祖先链均展开；全屏进入态 = 祖先链一路走到焦点壳
        —— 焦点壳里再套一层展开壳时，那层壳里的落点也算数，不再被「只认直接子壳」挡掉 */
     if (!nodeVisibleInSuperFocus(n)) continue;
@@ -3860,7 +3744,6 @@ function finalizeNodeDragNest(ids, curWorld, cursorPt) {
       const ny = snap(wy - anchor.y - o.oy - pan.y);
       if (host.id !== cur || n.x !== nx || n.y !== ny) {
         n.parentSuperId = host.id;
-        n.parentTaskId = host.parentTaskId || "";
         n.x = nx;
         n.y = ny;
         changed = true;
@@ -3869,12 +3752,10 @@ function finalizeNodeDragNest(ids, curWorld, cursorPt) {
       /* 根画布：拖离展开壳（或本来就在画布空白处）→ 世界坐标归位、脱离壳体。
          只在「归属会变 / 坐标会变」时才 report 一次变化（拖动中的节点 x/y 已经跟着
          位移走，这里通常只补归属），避免把「原样没动」也当成落壳。 */
-      const host0 = nodeById(cur);
       const nx = snap(wx);
       const ny = snap(wy);
       if (cur || n.x !== nx || n.y !== ny) {
         n.parentSuperId = "";
-        n.parentTaskId = host0 ? host0.parentTaskId || "" : currentTaskFocus();
         n.x = nx;
         n.y = ny;
         changed = true;
@@ -3891,7 +3772,6 @@ function finalizeNodeDragNest(ids, curWorld, cursorPt) {
     } else {
       /* 子画布（全屏进入态）拖到当层子壳之外：仍留在本层（拖出去不等于掉到看不见的上一层） */
       n.parentSuperId = focusId;
-      n.parentTaskId = (nodeById(focusId) || {}).parentTaskId || "";
       n.x = snap(wx);
       n.y = snap(wy);
       changed = true;
@@ -3904,22 +3784,6 @@ function finalizeNodeDragNest(ids, curWorld, cursorPt) {
     fitAllOpenSuperShells();
   }
   return changed;
-}
-function taskChildTasksOf(id) {
-  return taskChildrenOf(id).filter((n) => n.kind === "task");
-}
-function ctrlRoleOf(n) {
-  return n && n.kind === "control" ? String(n.ctrlRole || "") : "";
-}
-function isExecStart(n) {
-  return ctrlRoleOf(n) === "start";
-}
-function isExecEnd(n) {
-  const r = ctrlRoleOf(n);
-  return r === "endSuccess" || r === "endFail";
-}
-function isPinnedCtrl(n) {
-  return !!(n && n.kind === "control" && n.ctrlPinned);
 }
 function isSaveKind(kind) {
   return (
@@ -4407,7 +4271,7 @@ function assetBindNode(node, summary) {
  * （文本条目只能靠它，app-assets.js · ASSET_ITEM_VIEW）。
  * 输出形状与既有静态源逐字同口径：文本 → {kind:"text",text}；
  * 图像 / 音频 / 视频 → {kind,path,url,text=url}（与 mediaInputValueOf 同一形状，
- * 下游 proc_image / video_gen / music_gen 的媒体端子直接可用）。 */
+ * 下游 proc_image / video_gen 的媒体端子直接可用）。 */
 /** 条目在库摘要里的那一项（没扫过 / 库里没这条 → null） */
 function assetItemSummary(node, itemId) {
   if (!node || !itemId) return null;
@@ -4584,7 +4448,15 @@ function assetDisplayValueOfPort(node, portIdx) {
    在「流向壳外」时取的是壳内汇入的值（见 valueForInput 的 super 分支）。 */
 function inferMediaFromSource(from, fromIndex, consumer) {
   if (!from) return "text";
-  if (from.kind === "music_gen" || from.kind === "yue_gen" || from.kind === "breeze_gen")
+  if (
+    typeof isCustomComfyNode === "function" &&
+    isCustomComfyNode(from) &&
+    typeof comfyCustomOutputMeta === "function"
+  ) {
+    const cm = comfyCustomOutputMeta(from, Number(fromIndex || 0));
+    if (cm && (cm.kind === "image" || cm.kind === "video" || cm.kind === "audio")) return cm.kind;
+  }
+  if (from.kind === "yue_gen" || from.kind === "breeze_gen")
     return "audio";
   if (
     from.kind === "video_gen" ||
@@ -4684,7 +4556,7 @@ function saveMediaKind(node) {
   if (node.kind === "save_pdf") return "pdf";
   if (node.boundFromId) {
     const g = nodeById(node.boundFromId);
-    if (g && (g.kind === "music_gen" || g.kind === "yue_gen")) return "audio";
+    if (g && g.kind === "yue_gen") return "audio";
     if (g && g.kind === "flux3klein_gen") return "image";
     if (g && g.kind === "qwenimage_gen") return "image";
     if (
@@ -4734,7 +4606,7 @@ function saveMediaCertain(node) {
   if (node.kind === "save_pdf") return true;
   if (node.boundFromId) {
     const g = nodeById(node.boundFromId);
-    if (g && (isMediaGenNode(g) || g.kind === "music_gen")) return true;
+    if (g && isMediaGenNode(g)) return true;
   }
   if (node.legacySaveMedia) return true;
   if (node.kind === "save_text" || node.kind === "save_image") return true;
@@ -4859,10 +4731,11 @@ function mediaGenExt(node) {
 }
 /**
  * Resolve music/video export to { ok, outputDir, filename, path }.
- * Path must be set on the node — unless its data output is wired to a Save node
- * (managed, see nodeFeedsSaveNode). Relative paths need workspace.
- * 例外：节点自己没配路径、但数据输出接了保存节点 → { ok:true, managed:true }，
- * outputDir / filename / path 全留空（命名与落盘归保存节点与宿主，见 nodeFeedsSaveNode）。
+ * 媒体生成类一律允许缺路径：节点自己没配输出路径 → managed（缓存口径与图像节点一致，
+ * 产物落应用托管目录 / 画布资产目录，宿主 resolveManagedOutDir 兜底）。
+ * 数据输出还接了保存节点时，命名与落盘同样归保存节点（explicit savePath 由它落盘）。
+ * Relative paths need workspace.
+ * 返回 { ok:true, managed:true }，outputDir / filename / path 全留空（命名与落盘归宿主）。
  */
 function resolveMediaGenExport(node) {
   const ext = mediaGenExt(node);
@@ -4872,11 +4745,10 @@ function resolveMediaGenExport(node) {
     !combined ||
     /^output$/i.test(String(combined).replace(/\\/g, "/").replace(/^\.\//, ""));
   if (unset) {
-    /* 数据输出接了保存节点 → 路径归保存节点 / 宿主管（managed）：不报错、不写节点状态行，
-       也不在渲染层拼路径（outputDir / filename / path 都留空，命名与落盘由宿主决定）。 */
-    if (nodeFeedsSaveNode(node))
-      return { ok: true, managed: true, outputDir: "", filename: "", path: "" };
-    return { ok: false, code: "empty", outputDir: "", filename: "" };
+    /* 缺路径不再拦下生成：产物进托管目录（与 proc_image 同一条缓存口径），
+       接了保存节点则由它按自己的保存路径落盘（managed：不在渲染层拼路径，
+       outputDir / filename / path 都留空，命名与落盘由宿主 / 保存节点决定）。 */
+    return { ok: true, managed: true, outputDir: "", filename: "", path: "" };
   }
   const forced = forcePathExt(combined, ext);
   const r = resolveSavePath(forced, node);
@@ -4897,7 +4769,6 @@ function requireMediaGenExport(node, quiet) {
   const msg = savePathResolveError(exp && exp.code);
   if (!quiet) toast(msg, "warn");
   if (node) {
-    if (node.kind === "music_gen") node.musicStatus = msg;
     if (node.kind === "yue_gen") node.yueStatus = msg;
   if (node.kind === "flux3klein_gen") node.flux3kleinStatus = msg;
     if (node.kind === "qwenimage_gen") node.qwenimageStatus = msg;
@@ -4909,12 +4780,12 @@ function requireMediaGenExport(node, quiet) {
   }
   return null;
 }
-/** managed 口径的显示文案：节点自己没配输出路径、数据输出接了保存节点
- *  （resolveMediaGenExport → managed）—— 命名与落盘归保存节点 / 宿主。
+/** managed 口径的显示文案：节点自己没配输出路径 → 产物缓存进托管目录（画布资产目录），
+ *  接了保存节点的由该节点按自己的保存路径落盘（resolveMediaGenExport → managed）。
  *  节点体摘要与状态行统一用它，免得显示成「（未设置）」让人以为还得自己填路径。 */
 function mediaGenManagedHint(node) {
   const exp = resolveMediaGenExport(node);
-  return exp && exp.managed ? I18n.t("托管目录 · 由保存节点落盘") : "";
+  return exp && exp.managed ? I18n.t("托管目录 · 画布资产缓存") : "";
 }
 async function pathExistsAbs(p) {
   const abs = String(p || "").trim();
@@ -5007,7 +4878,6 @@ async function fetchMediaGenLock() {
   if (!window.api) return null;
   const fn =
     window.api.mediaGenGetLock ||
-    window.api.music3GetLock ||
     window.api.h3GetLock;
   if (!fn) return null;
   try {
@@ -5035,7 +4905,6 @@ const MEDIA_BUSY_STATUS_FIELDS = [
   "videoStatus",
   "remotionStatus",
   "breezeStatus",
-  "musicStatus",
   "status",
 ];
 function isMediaBusyErrorText(s) {
@@ -5198,14 +5067,9 @@ function outputCount(n) {
   /* 表单输入：固定 1 个数据输出端子 = 整份 JSON 文本（无控制出） */
   if (n.kind === "input_form") return 1;
   if (n.kind === "global") return 0;
-  /* 产出节点：末端落点，不向下游出数据 → 无输出端子 */
-  if (n.kind === "ltout") return 0;
-  /* 产物节点（ltart）：每件产物一颗的展示落点，同样不向下游出数据 */
-  if (n.kind === "ltart") return 0;
   /* 保存节点：唯一输出端子 = 本次保存的那份内容（保存什么就给下游什么，
      取值见 saveNodeOutputValue）—— 数据端子，不占控制语义。 */
   if (isSaveNode(n)) return 1;
-  if (isExecEnd(n)) return 0;
   if (n.kind === "execute") return 0; /* 执行节点：独立工具 · 无输出 */
   if (n.kind === "appnode") return 0; /* 应用节点：纯启动器 · 无输出 */
   /* 素材节点：输出端子 = 内容条目（第 i 出 = 第 i 个条目的内容），无控制输出端子 */
@@ -5231,7 +5095,7 @@ function outputCount(n) {
     const maxIdx = open ? Math.max(maxFrom, maxTo) : maxTo;
     return superDynamicPortCount(maxIdx, open);
   }
-  if (n.kind === "judge" || n.kind === "task") return 2;
+  if (n.kind === "judge") return 2;
   /* 质检节点：0=报告 JSON · 1=控制·通过 · 2=控制·未过（门禁分流）—— 判定口已撤掉 */
   if (typeof isQaKindNode === "function" && isQaKindNode(n)) return 3;
   /* 处理类节点（proc_text / proc_image / agent_task / moss_music）：数据口 0..N-1 的
@@ -5244,9 +5108,14 @@ function outputCount(n) {
   if (n.kind === "deepseek_tts" || n.kind === "deepseek_asr") return 2;
   /* MT 音频频谱分析：0=分析结果 JSON · 1=频谱图 PNG · 2=控制输出（分析完成后触发下游） */
   if (n.kind === "audio_spectrum") return 3;
+  if (
+    typeof isCustomComfyNode === "function" &&
+    isCustomComfyNode(n) &&
+    typeof comfyCustomOutputCount === "function"
+  )
+    return comfyCustomOutputCount(n);
   /* 音乐 / 语音 / 视频 / Remotion：端口0=内容输出(数据) · 端口1=控制输出（完成后触发下游控制目标） */
   if (
-    n.kind === "music_gen" ||
     n.kind === "yue_gen" ||
     n.kind === "breeze_gen" ||
     n.kind === "infinitetalk_gen" ||
@@ -5272,122 +5141,6 @@ function uniqueTitleInWf(wf, desired) {
   while (taken.has(base + " " + i)) i++;
   return base + " " + i;
 }
-function ensureTaskScaffold(task, wf) {
-  wf = wf || S.wf;
-  if (!task || task.kind !== "task" || !wf) return;
-  if (!Array.isArray(wf.nodes)) wf.nodes = [];
-  const kids = wf.nodes.filter((n) => n.parentTaskId === task.id);
-  const mk = (role, x, y, title) => {
-    const d = NODE_DEFAULTS.control;
-    const node = {
-      id: uid("n"),
-      kind: "control",
-      x: snap(x),
-      y: snap(y),
-      w: 180,
-      h: 96,
-    };
-    for (const [k, v] of Object.entries(d)) {
-      if (k === "w" || k === "h") continue;
-      node[k] = JSON.parse(JSON.stringify(v));
-    }
-    node.parentTaskId = task.id;
-    node.ctrlRole = role;
-    node.ctrlPinned = true;
-    node.ctrlAction = "run";
-    node.title = uniqueTitleInWf(wf, I18n.t(title));
-    wf.nodes.push(node);
-    return node;
-  };
-  if (!kids.some(isExecStart)) mk("start", 48, 96, "起点");
-  if (!kids.some((n) => ctrlRoleOf(n) === "endSuccess"))
-    mk("endSuccess", 520, 48, "成功终点");
-  if (!kids.some((n) => ctrlRoleOf(n) === "endFail"))
-    mk("endFail", 520, 200, "失败终点");
-}
-function taskStartOf(taskId, wf) {
-  wf = wf || S.wf;
-  return (
-    ((wf && wf.nodes) || []).find(
-      (n) => n.parentTaskId === taskId && isExecStart(n),
-    ) || null
-  );
-}
-function taskDescendantIds(taskId, wf) {
-  wf = wf || S.wf;
-  const out = [];
-  const q = [taskId];
-  const seen = new Set();
-  while (q.length) {
-    const id = q.shift();
-    for (const n of (wf && wf.nodes) || []) {
-      if (n.parentTaskId !== id || seen.has(n.id)) continue;
-      seen.add(n.id);
-      out.push(n.id);
-      if (n.kind === "task") q.push(n.id);
-    }
-  }
-  return out;
-}
-function normalizeTaskSteps(node) {
-  if (!node || node.kind !== "task") return;
-  if (!Array.isArray(node.steps)) node.steps = [];
-  for (const s of node.steps) {
-    if (!s || typeof s !== "object") continue;
-    if (!s.id) s.id = uid("ts");
-    if (typeof s.title !== "string") s.title = "";
-    s.done = !!s.done;
-  }
-  node.steps = node.steps.filter((s) => s && typeof s === "object");
-  if (typeof node.goal !== "string") node.goal = "";
-  if (!node.taskStatus) node.taskStatus = "pending";
-  if (typeof node.parentTaskId !== "string") node.parentTaskId = "";
-}
-function taskAncestorChain(taskId) {
-  const chain = [];
-  const seen = new Set();
-  let id = taskId;
-  while (id && !seen.has(id)) {
-    seen.add(id);
-    const n = nodeById(id);
-    if (!n || n.kind !== "task") break;
-    chain.unshift(n);
-    id = n.parentTaskId || "";
-  }
-  return chain;
-}
-function resetTaskFocus() {
-  S.taskFocus = "";
-  S.taskStack = [];
-  resetSuperFocus();
-  renderTaskCrumb();
-}
-function setTaskFocus(taskId, opts) {
-  opts = opts || {};
-  const id = taskId || "";
-  if (id) {
-    const n = nodeById(id);
-    if (!n || n.kind !== "task") return;
-    /* 换层之前先把「现在这一层」的镜头写回它自己那份（否则切走的那一眼就丢了）。
-       noViewSave：调用方紧接着自己会取景 / 只是借道换焦点，别把过渡画面当用户视角存。 */
-    if (!opts.noViewSave) rememberLevelView(S.wf);
-    S.taskFocus = id;
-    S.taskStack = taskAncestorChain(id).map((x) => x.id);
-  } else {
-    if (!opts.noViewSave) rememberLevelView(S.wf);
-    S.taskFocus = "";
-    S.taskStack = [];
-  }
-  S.sel = null;
-  if (S.selSet) S.selSet.clear();
-  S.selWire = null;
-  S.selGroup = null;
-  renderTaskCrumb();
-  if (opts.render !== false) {
-    renderCanvas();
-    renderStatus();
-  }
-}
 function tidyLayoutScope(nodes, opts) {
   opts = opts || {};
   const list = (nodes || []).filter(Boolean);
@@ -5410,62 +5163,6 @@ function tidyLayoutScope(nodes, opts) {
     if (opts.save !== false) scheduleSave(true);
   }
   return { ok: true, nodes: list.length };
-}
-function enterTask(node, opts) {
-  opts = opts || {};
-  if (!node || node.kind !== "task") return;
-  /* 进任务 = 换一层画布：先把「壳内焦点」放开（本次修复）。
-     两层焦点同时活着时，作用域判定里节点层优先（nodeInCurrentScope 的 sf 分支），
-     于是「点了 ↪ 进了子任务」画面上却仍是那颗壳的内部，连取景都会跳到画面外的子节点
-     （enterTask 下面的 tidyLayoutScope 会 fit 本任务的子节点）；而面包屑的「← 返回」
-     先退节点层 —— 看着像又往里进了一层，要退回外层得点两次。
-     放开后：进去就是本任务的内部画布，「← 返回」退一层即达外层；那颗壳仍留在画布上，
-     随时可再 ↪ / 双击进去（侧栏进壳那条路 focusSuperFromSidebar 照旧先摆好所属任务）。 */
-  /* 先存好当前这一层的镜头（可能是壳内部），再把两个焦点切到目标任务 —— 这两次切焦点
-     都是「借道」，不许把过渡画面写进中间经过的层（父任务层）。 */
-  rememberLevelView(S.wf);
-  if (currentSuperFocus())
-    setSuperFocus("", { render: false, noViewSave: true });
-  setTaskFocus(node.id, { render: false, noViewSave: true });
-  const kids = taskChildrenOf(node.id);
-  if (kids.length) {
-    /* 排版顺带的 fit 不是用户视角：别让它变成这一层的「第一眼」，
-       真正的取景交给下面统一那一句（第一次进来 = 与「一键居中」同一口径）。 */
-    const prevNoSave = S._noLevelViewSave;
-    S._noLevelViewSave = true;
-    try {
-      tidyLayoutScope(kids, {
-        history: false,
-        fit: true,
-        render: false,
-        save: false,
-        origin: { x: snap(48), y: snap(48) },
-      });
-    } finally {
-      S._noLevelViewSave = prevNoSave;
-    }
-  }
-  renderCanvas();
-  renderStatus();
-  /* 这一层来过 → 回到离开时的镜头；第一次来 → 居中（不再被上面的 tidy fit 定死） */
-  restoreLevelView(S.wf);
-  if (opts.toast !== false)
-    toast(I18n.t("已进入任务：") + (node.title || I18n.t("任务")), "ok");
-}
-function leaveTask() {
-  const stack = S.taskStack || [];
-  if (!stack.length) {
-    resetTaskFocus();
-    renderCanvas();
-    renderStatus();
-    restoreLevelView(S.wf);
-    return;
-  }
-  stack.pop();
-  const prev = stack[stack.length - 1] || "";
-  setTaskFocus(prev);
-  /* 退回上一层任务：用那一层自己缓存过的镜头（没有才居中） */
-  restoreLevelView(S.wf);
 }
 
 function resetSuperFocus() {
@@ -5662,7 +5359,6 @@ function moveNodesIntoSuper(superNode, nodes) {
   for (const n of list) {
     const wp = nodeWorldPos(n);
     n.parentSuperId = superNode.id;
-    n.parentTaskId = superNode.parentTaskId || "";
     if (open) {
       const pan = superInnerPan(superNode);
       const anchor = superInnerAnchor(superNode);
@@ -5683,10 +5379,8 @@ function moveNodesOutOfSuper(nodes) {
   if (!list.length) return 0;
   pushHistory();
   for (const n of list) {
-    const host = nodeById(n.parentSuperId);
     const wp = nodeWorldPos(n);
     n.parentSuperId = "";
-    n.parentTaskId = host ? host.parentTaskId || "" : currentTaskFocus();
     n.x = snap(wp.x);
     n.y = snap(wp.y);
   }
@@ -5752,7 +5446,6 @@ async function unwrapSuperToOuter(host) {
     !!(b && b.nodeIds && b.nodeIds.some((id) => kidIds.has(id)));
   pushHistory();
   const hostParentSuper = nodeParentSuperId(host) || "";
-  const hostParentTask = nodeParentTaskId(host) || "";
   const markDel = new Set();
   for (const m of innerMarks) {
     /* 绑不到任何内部节点的绘制（只罩着壳 / 绑的是壳外节点）：跟着壳走，否则会悬在无关节点上 */
@@ -5770,7 +5463,6 @@ async function unwrapSuperToOuter(host) {
     const wp = worlds.get(n.id) || { x: n.x || 0, y: n.y || 0 };
     const p = outerLocalTarget(wp.x, wp.y, hostParentSuper);
     n.parentSuperId = hostParentSuper;
-    n.parentTaskId = hostParentTask;
     n.x = Math.round(p.x + dx);
     n.y = Math.round(p.y + dy);
   }
@@ -5781,7 +5473,6 @@ async function unwrapSuperToOuter(host) {
     const y2 = m.y2 != null ? Number(m.y2) : null;
     const p = outerLocalTarget(Number(m.x) || 0, Number(m.y) || 0, hostParentSuper);
     m.parentSuperId = hostParentSuper;
-    m.parentTaskId = hostParentTask;
     m.x = Math.round(p.x + dx);
     m.y = Math.round(p.y + dy);
     if (x2 != null && y2 != null) {
@@ -5915,11 +5606,9 @@ function wrapSelectionAsSuper() {
   host.innerPanX = 0;
   host.innerPanY = 0;
   host.note = "";
-  host.parentTaskId = currentTaskFocus();
   host.parentSuperId = commonParent;
   if (commonParent) {
     const p = nodeById(commonParent);
-    host.parentTaskId = p ? p.parentTaskId || "" : currentTaskFocus();
     const o = superInnerOrigin(p);
     const pan = superInnerPan(p);
     const pwp = nodeWorldPos(p);
@@ -5933,7 +5622,6 @@ function wrapSelectionAsSuper() {
   for (const n of list) {
     const wp = nodeWorldPos(n);
     n.parentSuperId = host.id;
-    n.parentTaskId = host.parentTaskId || "";
     n.x = snap(wp.x - worldX - ox);
     n.y = snap(wp.y - worldY - oy);
     rewriteNodePathsForSuperContext(n);
@@ -5954,9 +5642,8 @@ function wrapSelectionAsSuper() {
 function renderTaskCrumb() {
   const el = $("#taskCrumb");
   if (!el) return;
-  const focus = currentTaskFocus();
   const sf = currentSuperFocus();
-  if (!focus && !sf) {
+  if (!sf) {
     el.hidden = true;
     el.innerHTML = "";
     return;
@@ -5970,42 +5657,18 @@ function renderTaskCrumb() {
   root.title = I18n.t("返回顶层画布");
   root.onclick = (ev) => {
     ev.stopPropagation();
-    /* 回顶层：先存好当前这一层，再切焦点（两次切焦点都是借道），最后取根层自己的镜头 */
+    /* 回顶层：先存好当前这一层，再清焦点，最后取根层自己的镜头 */
     rememberLevelView(S.wf);
     resetSuperFocus();
-    setTaskFocus("", { noViewSave: true });
     restoreLevelView(S.wf);
   };
   el.appendChild(root);
-  /* 中间这一整段「路径条目」（画布 → 任务… → 壳…）整体包一层可压缩容器（.task-crumb-path）。
-     为什么：整条面包屑是**画布左上角的悬浮层**（.task-crumb，宽度跟着画布走），标题一长 /
-     层级一多就得有人先让位 —— 路径区自己压缩（条目各自可省略），末尾那枚「← 返回」永远
-     留在可见区内；层级再多也只是路径区里的条目变窄。 */
+  /* 中间这一整段「路径条目」（画布 → 壳…）整体包一层可压缩容器（.task-crumb-path），
+     末尾那枚「← 返回」永远留在可见区内。 */
   const path = document.createElement("span");
   path.className = "task-crumb-path";
   el.appendChild(path);
-  if (focus) {
-    const chain = taskAncestorChain(focus);
-    chain.forEach((n, i) => {
-      const sep = document.createElement("span");
-      sep.className = "task-crumb-sep";
-      sep.textContent = "/";
-      path.appendChild(sep);
-      const b = document.createElement("button");
-      b.type = "button";
-      b.className =
-        "task-crumb-item" + (!sf && i === chain.length - 1 ? " on" : "");
-      b.textContent = n.title || I18n.t("任务");
-      b.title = I18n.t("进入任务：") + (n.title || "");
-      b.onclick = (ev) => {
-        ev.stopPropagation();
-        resetSuperFocus();
-        enterTask(n, { toast: false });
-      };
-      path.appendChild(b);
-    });
-  }
-  if (sf) {
+  {
     const chain = [];
     let cur = nodeById(sf);
     while (cur && cur.kind === "super") {
@@ -6037,8 +5700,7 @@ function renderTaskCrumb() {
   back.title = I18n.t("返回上一层");
   back.onclick = (ev) => {
     ev.stopPropagation();
-    if (currentSuperFocus()) leaveSuper();
-    else leaveTask();
+    leaveSuper();
   };
   el.appendChild(back);
 }
@@ -6047,10 +5709,9 @@ function groupVisibleInScope(g) {
   ensureGroupArrays(g);
   if ((g.nodeIds || []).some((id) => nodeInCurrentScope(nodeById(id))))
     return true;
-  const f = currentTaskFocus();
   return (g.markIds || []).some((id) => {
     const m = (S.wf.marks || []).find((x) => x.id === id);
-    return m && markParentTaskId(m) === f;
+    return m && markInCurrentScope(m);
   });
 }
 function topoOrderByWires(nodes) {
@@ -6089,39 +5750,6 @@ function topoOrderByWires(nodes) {
     if (!seen.has(n.id)) out.push(n);
   }
   return out;
-}
-function taskSummaryText(node, ran) {
-  normalizeTaskSteps(node);
-  const lines = [];
-  lines.push("# " + (node.title || I18n.t("任务")));
-  if (node.goal) {
-    lines.push("");
-    lines.push(node.goal);
-  }
-  if (node.steps.length) {
-    lines.push("");
-    lines.push(I18n.t("步骤："));
-    for (const s of node.steps) {
-      lines.push((s.done ? "- [x] " : "- [ ] ") + (s.title || ""));
-    }
-  }
-  const kids = taskChildTasksOf(node.id);
-  if (kids.length) {
-    lines.push("");
-    lines.push(I18n.t("子任务："));
-    for (const k of kids) {
-      const st = TASK_STATUS_LABEL[k.taskStatus] || k.taskStatus || "pending";
-      lines.push("- " + (k.title || I18n.t("任务")) + " · " + I18n.t(st));
-    }
-  }
-  if (ran && ran.length) {
-    lines.push("");
-    lines.push(I18n.t("已执行：") + I18n.listJoin(ran));
-  }
-  const r = selResult(node);
-  if (r && r.output && r.output.kind === "text" && r.output.text && !ran)
-    return r.output.text;
-  return lines.join("\n");
 }
 
 const PROVIDER_TYPE_LABELS = [
@@ -6655,6 +6283,32 @@ function visionModelsForProvider(providerId) {
     }
   }
   return out;
+}
+
+/* 这次请求的「服务商 + 模型」能不能看图：目录里该模型声明了 image，或服务商勾了「支持视觉」
+   （visionModelsForProvider 已经把这两条合在一起）。它是**唯一**判据 —— 文本节点接的参考图
+   要不要真下发、智能节点要不要把图片塞进运行时消息，都走这一条（见 app-nodes.js 的
+   buildSpec / taskModelReadsImages）。providerId 允许是卡 id（mtnode_ 前缀可有可无），
+   也允许是目录路由名（如 opencode-go），按 source 回查本机那张卡。 */
+function modelReadsImages(providerId, model) {
+  const id = String(model || "").trim();
+  const pid = String(providerId || "").trim();
+  if (!id || !pid) return false;
+  const hit = (pidOf) => {
+    try {
+      return (visionModelsForProvider(pidOf) || []).some(
+        (m) => String((m && m.id) || "") === id,
+      );
+    } catch (_) {
+      return false;
+    }
+  };
+  if (hit(pid)) return true;
+  const p = (S.config.providers || []).find(
+    (x) =>
+      (typeof catalogSourceOf === "function" ? catalogSourceOf(x) : x.source) === pid,
+  );
+  return p ? hit(p.id) : false;
 }
 
 /* 节点已连接的图像输入节点（含全局节点广播） */
@@ -7638,8 +7292,7 @@ function isControlKind(n) {
       n.kind === "splitter" ||
       n.kind === "counter" ||
       n.kind === "mutex" ||
-      n.kind === "judge" ||
-      n.kind === "task")
+      n.kind === "judge")
   );
 }
 
@@ -7656,7 +7309,7 @@ function isControlKind(n) {
 /* ── 动态端子节点（端子随已连数据线增量）的**专用控制端子** ────────────────
    proc_text / proc_image / agent_task / input_*：输入端子 0 = 提示词 /
    内容入口，之后每多一条数据线多一颗；控制端子固定在数据槽之后**单独一颗**，
-   数据线永远不占它、控制线也只能落它（与 music_gen / video_gen 的固定控制口同一语义，
+   数据线永远不占它、控制线也只能落它（与 video_gen 的固定控制口同一语义，
    区别只是号随数据槽增长 —— 数据槽一变就由 syncDynCtrlWires 把控制线重绑过去）。
    判据与端子数、配色、接线校验、落点、快照共用这一处，不许各处自算一份：
    inPortIsControl / inPortKindOf / inputCount（app.js）、dataNodeControlInPort /
@@ -7740,13 +7393,19 @@ function inPortIsControl(node, idx) {
   if (node.kind === "super") return superInPortIsControl(node, i);
   if (isControlKind(node)) return true;
   if (node.kind === "net_send") return i === 1; /* 端口0=信息 · 端口1=控制输入 */
-  if (node.kind === "music_gen") return i === 2;
   if (node.kind === "yue_gen") return i === 3;
   /* MOSS-Music：0=音频/视频 · 1=自由提问 · 2=控制输入 */
   if (node.kind === "moss_music") return i === 2;
   if (node.kind === "breeze_gen") return i === 4; /* 端口4=控制输入 */
   /* DeepSeek 云端语音：0=内容输入（文本 / 音频）· 1=控制输入 */
   if (node.kind === "deepseek_tts" || node.kind === "deepseek_asr") return i === 1;
+  /* InfiniteTalk / FLUX 3 / Qwen Image：自定义工作流模式固定 0 号为控制输入，否则保持各自内置端口 */
+  if (
+    (node.kind === "infinitetalk_gen" || node.kind === "flux3klein_gen" || node.kind === "qwenimage_gen") &&
+    typeof isCustomComfyNode === "function" &&
+    isCustomComfyNode(node)
+  )
+    return i === 0;
   /* InfiniteTalk 数字人：0=人物图 · 1=语音 · 2=源视频 · 3=提示词 · 4=控制输入（固定 5 颗端子） */
   if (node.kind === "infinitetalk_gen") return i === 4;
   /* SoulX-FlashHead Lite：0=人物图 · 1=语音 · 2=控制输入（固定 3 颗端子） */
@@ -7788,7 +7447,6 @@ function remotionPortIsControl(node, idx) {
 }
 const IN_PORT_DATA_KINDS = {
   net_send: ["text", "control"],
-  music_gen: ["text", "text", "control"],
   yue_gen: ["text", "text", "text", "control"],
   /* MOSS-Music：0=音频/视频（任意路径）· 1=自由提问 · 2=控制输入 */
   moss_music: [null, "text", "control"],
@@ -7850,6 +7508,16 @@ function inPortKindOf(node, idx) {
   /* 动态端子节点：专用控制端子声明 control，数据槽不声明类型（任意） */
   if (typeof isDynCtrlNode === "function" && isDynCtrlNode(node))
     return typeof dynCtrlInPortIndex === "function" && i === dynCtrlInPortIndex(node) ? "control" : null;
+  if (
+    (node.kind === "infinitetalk_gen" || node.kind === "flux3klein_gen" || node.kind === "qwenimage_gen") &&
+    typeof isCustomComfyNode === "function" &&
+    isCustomComfyNode(node) &&
+    typeof comfyCustomInputMeta === "function"
+  ) {
+    if (i === 0) return "control";
+    const cm = comfyCustomInputMeta(node, i);
+    return cm ? (cm.kind === "ctrl" ? "control" : cm.kind) : null;
+  }
   const table = IN_PORT_DATA_KINDS[node.kind];
   if (table) return i < table.length ? table[i] : null;
   if (isVideoPostKind(node)) return i === 0 ? "control" : null;
@@ -7861,6 +7529,17 @@ function inPortKindOf(node, idx) {
    渲染层按数组取（见 app-flux3klein.js 的 flux3kleinRefPaths，宿主收 refs[]）。 */
 function inPortMultiWireIndexes(node) {
   if (!node) return [];
+  if (
+    typeof isCustomComfyNode === "function" &&
+    isCustomComfyNode(node) &&
+    typeof comfyCustomPortParams === "function"
+  ) {
+    const out = [];
+    comfyCustomPortParams(node).forEach((p, idx) => {
+      if (p && p.type === "image_list") out.push(idx + 1);
+    });
+    if (node.kind !== "video_gen") return out;
+  }
   if (node.kind === "flux3klein_gen") return [1];
   if (node.kind === "qwenimage_gen") return [1];
   /* 质检节点：1 号端子收「质检要求」数组（文字口径 + 角色 / 场景设定图、样片，可以接好几条） */
@@ -7879,12 +7558,10 @@ function hasFixedInPorts(n) {
   /* 用户插件节点：端子由清单声明，断线绝不重排端子号 */
   if (typeof isPluginKind === "function" && isPluginKind(n)) return true;
   return (
-    n.kind === "deliver" ||
-      n.kind === "gate" ||
+    n.kind === "gate" ||
       /* 表单输入：固定 1 颗「引用」入端子 —— 断线不重排、端子号恒为 0 */
       n.kind === "input_form" ||
       n.kind === "mutex" ||
-      n.kind === "music_gen" ||
       n.kind === "yue_gen" ||
       n.kind === "moss_music" ||
       n.kind === "breeze_gen" ||
@@ -7898,7 +7575,6 @@ function hasFixedInPorts(n) {
       /* Remotion 未固化时是无差别动态端子（与 proc_text 同族）：断线可以重排端子号，
          控制语义按连线反推而不是按节点固定；**固化后端子由契约钉死**，断线绝不重排 */
       (n.kind === "remotion" && remotionContractOf(n).length > 0) ||
-      n.kind === "task" ||
       n.kind === "super" ||
       n.kind === "net_send" ||
       /* 素材节点：端子号 = 内容条目序号，断一条线绝不能把后面的端子号左移（会串条目） */
@@ -7982,13 +7658,19 @@ function wireFromIsControl(w, wf) {
   if (from.kind === "breeze_gen" && Number(w.fromIndex || 0) >= 1) return true;
   /* MT 音频频谱分析：0=JSON · 1=频谱图 · 2=控制 → 控制口从 2 起 */
   if (from.kind === "audio_spectrum" && Number(w.fromIndex || 0) >= 2) return true;
+  if (
+    typeof isCustomComfyNode === "function" &&
+    isCustomComfyNode(from) &&
+    typeof comfyCustomOutputSpecs === "function"
+  )
+    return Number(w.fromIndex || 0) >= comfyCustomOutputSpecs(from).length;
   /* 音乐 / 视频 / 语音 / Remotion：端口1 为控制输出（生成完成后触发下游控制目标） */
   if (
-    (from.kind === "music_gen" ||
-      from.kind === "yue_gen" ||
+    (from.kind === "yue_gen" ||
       from.kind === "flux3klein_gen" ||
       from.kind === "qwenimage_gen" ||
       from.kind === "video_gen" ||
+      from.kind === "infinitetalk_gen" ||
       isVideoPostKind(from) ||
       from.kind === "remotion") &&
     Number(w.fromIndex || 0) >= 1
@@ -8079,10 +7761,9 @@ function isTextSource(n) {
     n.kind === "merge" ||
     n.kind === "split" ||
     /* 音视频输入：输出的是该文件的 URL，本质就是一段可用的文件地址文本
-       （与 music_gen / video_gen 把产物路径当文本对外同口径），可进文本 / 媒体路径端子 */
+       （与 video_gen 把产物路径当文本对外同口径），可进文本 / 媒体路径端子 */
     n.kind === "input_audio" ||
     n.kind === "input_video" ||
-    n.kind === "music_gen" ||
     n.kind === "yue_gen" ||
     n.kind === "moss_music" ||
     n.kind === "breeze_gen" ||
@@ -8100,9 +7781,21 @@ function isTextSource(n) {
   );
 }
 function isImageSource(n) {
+  if (
+    typeof isCustomComfyNode === "function" &&
+    isCustomComfyNode(n) &&
+    typeof comfyCustomOutputSpecs === "function"
+  ) {
+    if (comfyCustomOutputSpecs(n).some((s) => s && s.kind === "image")) return true;
+  }
   return (
     n.kind === "input_image" ||
     n.kind === "proc_image" ||
+    /* 本机出图（FLUX 3 Image Klein / Qwen Image 2.1）与文生图节点同一口径：
+       产物就是 {kind:"image", path}。漏了这两支，它们的图像输出接不进保存节点 /
+       图像端子（connectError 判「图像保存需要图像来源」）。 */
+    n.kind === "flux3klein_gen" ||
+    n.kind === "qwenimage_gen" ||
     n.kind === "merge" ||
     n.kind === "split"
   );
@@ -8113,6 +7806,14 @@ function isImageSource(n) {
    其余节点仍只看源节点 kind（行为逐字不变）。 */
 function isImageWireFrom(n, fromIndex) {
   if (!n) return false;
+  if (
+    typeof isCustomComfyNode === "function" &&
+    isCustomComfyNode(n) &&
+    typeof comfyCustomOutputMeta === "function"
+  ) {
+    const cm = comfyCustomOutputMeta(n, Number(fromIndex || 0));
+    if (cm && cm.kind !== "control") return cm.kind === "image";
+  }
   /* 保存节点：整节点没有单一媒体类型，只有「保存结果」那颗端子说得清
      （saveMediaKind 判音频 / 图像 / 视频 / 文本），与工具 / 素材同口径按端子判 */
   if (
@@ -8130,6 +7831,14 @@ function isImageWireFrom(n, fromIndex) {
 }
 function isAudioWireFrom(n, fromIndex) {
   if (!n) return false;
+  if (
+    typeof isCustomComfyNode === "function" &&
+    isCustomComfyNode(n) &&
+    typeof comfyCustomOutputMeta === "function"
+  ) {
+    const cm = comfyCustomOutputMeta(n, Number(fromIndex || 0));
+    if (cm && cm.kind !== "control") return cm.kind === "audio";
+  }
   /* 音频 / 视频输入节点：端口 1 是转写文字（文本线），不按音频上色 */
   if (n.kind === "input_audio")
     return Number(fromIndex || 0) === 0;
@@ -8140,13 +7849,20 @@ function isAudioWireFrom(n, fromIndex) {
   )
     return wireSourceMediaType(n, fromIndex) === "audio";
   return (
-    n.kind === "music_gen" ||
     n.kind === "yue_gen" ||
     n.kind === "breeze_gen"
   );
 }
 function isVideoWireFrom(n, fromIndex) {
   if (!n) return false;
+  if (
+    typeof isCustomComfyNode === "function" &&
+    isCustomComfyNode(n) &&
+    typeof comfyCustomOutputMeta === "function"
+  ) {
+    const cm = comfyCustomOutputMeta(n, Number(fromIndex || 0));
+    if (cm && cm.kind !== "control") return cm.kind === "video";
+  }
   /* 视频输入节点：端口 1 是转写文字（文本线），不按视频上色 */
   if (n.kind === "input_video")
     return Number(fromIndex || 0) === 0;
@@ -9126,8 +8842,7 @@ function inputCount(node) {
     node.kind === "db_replica" ||
     node.kind === "execute" ||
     /* 应用节点（kind appnode）：纯启动器，无端子（点卡片开界面，不参与连线） */
-    node.kind === "appnode" ||
-    isExecStart(node)
+    node.kind === "appnode"
   )
     return 0;
   /* 表单输入：固定 1 颗输入端子（标题「引用」）——连进来的上游内容会被**复制一份**进表单
@@ -9137,19 +8852,6 @@ function inputCount(node) {
   /* 素材节点：输入端子 = 内容条目（第 i 入 ↔ 第 i 出 · 一个条目最多挂一条数据线），
      没有控制端子 → 与 input_* 同族：只当内容源，不参与控制流。 */
   if (node.kind === "asset") return assetItems(node).length;
-  /* 交付节点（kind deliver）：**一个还没交的文件项 = 一个仅输入端子**（端子标签 = 文件名，
-     见 renderer/app-longtask.js 的 ltDeliverPendingItems）。文件交掉（上传 / 连线收下）后
-     该端子消失、其余端子按序重排；已连的线按文件项 id 重绑，不跟端子号漂移。
-     文本 / 选项类条目不占端子（在条带人工卡里就地填）→ 端子数可能为 0（此时节点不接受输入）。 */
-  if (node.kind === "deliver") {
-    if (window.LT && typeof window.LT.deliverPendingItems === "function")
-      return window.LT.deliverPendingItems(node).length;
-    return 0;
-  }
-  /* 产出节点：纯落点（系统写、用户改），不经端子取数 → 无输入端子 */
-  if (node.kind === "ltout") return 0;
-  /* 产物节点（ltart）：纯展示落点（系统摆、用户看 / 挪）→ 同样无输入端子 */
-  if (node.kind === "ltart") return 0;
   /* 函数 / 工具节点：输入 0 = 控制入（固定）+ 各输入参数（参数增删即端子增删） */
   if (isFnToolNode(node)) return fnToolParamList(node, "in").length + 1;
   if (node.kind === "super") {
@@ -9167,7 +8869,6 @@ function inputCount(node) {
     const maxIdx = open ? Math.max(maxExt, maxBr) : maxBr;
     return superDynamicPortCount(maxIdx, open);
   }
-  if (node.kind === "task") return 1;
   /* 质检节点：固定 3 颗输入端子（被检内容 / 质检要求数组 / 控制），断线不重排。
      端口从 4 颗收到 3 颗后，「参考基准」并入「质检要求」；老图上 toIndex>=3 的线不再有对应端子，
      渲染与取值都忽略，节点 body 里给一行「旧图需重连」。 */
@@ -9176,7 +8877,6 @@ function inputCount(node) {
     return Math.max(2, Math.min(8, Math.round(Number(node.gateInputs) || 2)));
   if (node.kind === "mutex")
     return Math.max(2, Math.min(8, Math.round(Number(node.mutexInputs) || 2)));
-  if (node.kind === "music_gen") return 3; /* 端口0=提示词 · 端口1=歌词 · 端口2=控制输入 */
   /* YuE2：端口0=风格提示词 · 端口1=歌词 · 端口2=ABC 谱（可选）· 端口3=控制输入 */
   if (node.kind === "yue_gen") return 4;
   /* MOSS-Music：端口0=音频/视频 · 端口1=自由提问 · 端口2=控制输入（固定 3 颗） */
@@ -9187,6 +8887,14 @@ function inputCount(node) {
   if (node.kind === "audio_spectrum") return 1;
   /* DeepSeek 云端语音：0=文本 / 音频 · 1=控制输入（固定 2 颗，不随连线增量） */
   if (node.kind === "deepseek_tts" || node.kind === "deepseek_asr") return 2;
+  /* InfiniteTalk / FLUX 3 / Qwen Image：自定义工作流模式按参数表动态生端口，内置模式保持固定 */
+  if (
+    (node.kind === "infinitetalk_gen" || node.kind === "flux3klein_gen" || node.kind === "qwenimage_gen") &&
+    typeof isCustomComfyNode === "function" &&
+    isCustomComfyNode(node) &&
+    typeof comfyCustomInputCount === "function"
+  )
+    return comfyCustomInputCount(node);
   /* InfiniteTalk 数字人：端口0=人物图 · 1=语音 · 2=源视频 · 3=提示词 · 4=控制输入（固定 5 颗，不随连线增量） */
   if (node.kind === "infinitetalk_gen") return 5;
   /* SoulX-FlashHead Lite：0=人物图 · 1=语音 · 2=控制输入（固定 3 颗，不随连线增量） */
@@ -9351,11 +9059,13 @@ function customWfSlotMeta(node, index) {
   const files = videoGenWfFileParams(node);
   const p = files[index - 2];
   if (!p) return { kind: "text", key: "wfText", label: "提示词", param: null };
-  /* 文件槽显示名：优先映射字段名（图片1 / 视频1 / 音频1 或 image / video / audio），
-     其次参数 label，最后 key——三个槽同名会让用户把视频接进音频槽。
-     截断放宽到 10，保证「图片1 / 视频1 / 音频1」这类字段名不被截掉。 */
+  /* 文件槽显示名：优先采用有意义的参数 label（如「首帧图像 / 末帧图像」），
+     仅当 label 为空或为泛型「图像素材/视频素材/音频素材」时才回退字段名或 key，
+     避免两个 LoadImage 端口在画布上都显示为 "image"。 */
+  const rawLabel = String(p.label || "").trim();
   const field = String((p.source && p.source.field) || "").trim();
-  const label = field || String(p.label || "").trim() || String(p.key || "p" + index);
+  const genericLabel = rawLabel === "图像素材" || rawLabel === "视频素材" || rawLabel === "音频素材";
+  const label = (!genericLabel && rawLabel) || field || rawLabel || String(p.key || "p" + index);
   return {
     kind: p.type === "image" ? "image" : p.type === "video" ? "video" : "audio",
     key: String(p.key || "p" + index),
@@ -9474,8 +9184,6 @@ function minWFor(n) {
       return 360;
     case "agent_task":
       return 380;
-    case "music_gen":
-      return 320;
     case "yue_gen":
       return 320;
     /* MOSS-Music 音乐理解：预设 + 提问 + 长音频开关 + 后端面板 + 结果预览 */
@@ -9508,8 +9216,6 @@ function minWFor(n) {
       return 300;
     case "net_send":
       return 320;
-    case "task":
-      return 280;
     case "global":
       return 260;
     case "save":
@@ -9542,8 +9248,6 @@ function minHFor(n) {
   switch (k) {
     case "super_io":
       return 56;
-    case "music_gen":
-      return 220;
     case "yue_gen":
       return 220;
     /* MOSS-Music：预设下拉 + 提问框 + 长音频 + 后端面板 + 结果预览 */
@@ -9577,8 +9281,6 @@ function minHFor(n) {
       return 140;
     case "agent_task":
       return 240;
-    case "task":
-      return 180;
     case "proc_text":
     case "proc_image":
       return 140;
@@ -9747,7 +9449,6 @@ function nodeKindLabel(node) {
     save: "保存",
     save_text: "保存",
     save_image: "保存",
-    task: "任务",
     wait_file: "等待",
     timer: "定时",
     delayer: "延时",
@@ -9773,15 +9474,8 @@ function nodeKindLabel(node) {
     input_any: "上传文件",
     input_form: "表单",
     input_file: "文件",
-    /* 交付节点：长周期任务的人工交付落点（系统建，出现在节点列表与搜索里，但不给创建入口） */
-    deliver: "交付",
-    /* 产出节点：长周期任务执行中产出的可编辑落点（系统建，不给创建入口） */
-    ltout: "产出",
-    /* 产物节点：长周期任务每个环节完成时逐件摆上画布的产物（系统建，不给创建入口） */
-    ltart: "产物",
     db_table: "表",
     global: "全局",
-    music_gen: "Minimax Music 3",
     yue_gen: "YuE2",
     moss_music: "MOSS-Music 音乐理解",
     flux3klein_gen: "FLUX 3 Klein",
@@ -9838,15 +9532,11 @@ function nodeKindPurposeKey(node) {
     input_form:
       "表单节点（结构化 JSON · 字段可自定义 · 拖入图像 / 视频并写描述与注释 · 识图自动补充 · @引用 时 Agent 可见）",
     input_file: "文件节点（批量导入任意文件）",
-    deliver: "交付节点（长周期任务 · 人工交付清单）",
-    ltout: "产出节点（长周期任务 · 执行中产出 · 可直接编辑）",
-    ltart: "产物节点（长周期任务 · 每件产物一颗 · 板身预览 · ✎ 编辑保存 · ⇢ 打开）",
     db_table: "表（读取文件 · agent 建表）",
     proc_text: "文本处理（LLM）",
     /* 节点类型名 = 图像生成（缺省标题见 NODE_DEFAULTS.proc_image）；
        括号里只留稳定的区分字段「云端服务商」，与本地图像节点区分 */
     proc_image: "图像生成（云端服务商）",
-    music_gen: "Minimax Music 3（音乐生成 · 提示词 + 歌词）",
     yue_gen: "YuE2（音乐生成 · 风格提示词 + 歌词 → 整曲 · 可编辑 ABC 谱面）",
     moss_music:
       "MOSS-Music 音乐理解（本地音乐理解 · 音频 / 视频 → 时间戳歌词 / 曲式与和弦 / 情绪标签 / 自由提问）",
@@ -9882,7 +9572,6 @@ function nodeKindPurposeKey(node) {
     split: "拆分（批次 → 单项只读节点）",
     merge: "合并（多节点 → 批次）",
     agent_task: "智能任务（读文件 / 联网 / 执行命令）",
-    task: "任务（规划 · 可进入分段解决）",
     super: "节点层（收纳 · 展开子画布）",
     wait_file: "需求等待（监视文件）",
     timer: "定时触发器（计划 / Cron）",
@@ -11277,7 +10966,7 @@ function stopSessionRuns(st, clearRunning) {
 
 /* 行内 ■ = 只停这一条（语义与各处的单条停止完全一致，不动别的运行项）：
    节点沿用 stopNode（开发块分支会递归停后代 + 绑定会话，生成节点走
-   music_gen/video_gen 分支：关监视器 + 作废排队 + 取消后端任务）；
+   video_gen 分支：关监视器 + 作废排队 + 取消后端任务）；
    会话与「全部终止」里同款：标记作废 + 关掉该会话自己的运行时进程，
    并在跑的是计划并行组时逐个取消那一组的 runKey（stopSessionRuns）。 */
 async function stopRunQueueItem(it) {
@@ -12571,12 +12260,7 @@ function mtDialogForm(opts) {
 function nodeGuideId(node) {
   if (!node) return "";
   if (isSaveNode(node)) return "save";
-  if (node.kind === "control") {
-    if (node.ctrlRole === "start") return "ctrl-start";
-    if (node.ctrlRole === "endSuccess") return "ctrl-end-ok";
-    if (node.ctrlRole === "endFail") return "ctrl-end-fail";
-    return "control";
-  }
+  if (node.kind === "control") return "control";
   return node.kind || "";
 }
 
@@ -14831,7 +14515,6 @@ function addExecNodeInsideSuper(host) {
   if (n.parentSuperId !== host.id) {
     pushHistory();
     n.parentSuperId = host.id;
-    n.parentTaskId = host.parentTaskId || "";
     n.x = 32;
     n.y = 32;
     renderCanvas();
@@ -16326,12 +16009,6 @@ function clearDownstream(startId) {
       n.waitStatus = "";
       n.waitReady = false;
     }
-    if (n.kind === "task") {
-      n.output = null;
-      n.error = null;
-      n.ranAt = 0;
-      n.taskStatus = "pending";
-    }
     if (S.thinking && S.thinking[n.id]) S.thinking[n.id] = [];
     if (isSaveNode(n)) {
       /* 上游失效：清除「已保存」状态，避免预览继续显示旧文件 / 输出端子继续给旧内容 */
@@ -17004,12 +16681,6 @@ function valueForInput(src, idx, consumer, seen) {
       return externalValueIntoSuper(src, idx, next);
     return valueForSuperOutput(src, idx, next);
   }
-  if (src.kind === "task") {
-    const r = selResult(src);
-    return r && r.output && r.output.kind === "text"
-      ? { kind: "text", text: r.output.text }
-      : { kind: "text", text: taskSummaryText(src) };
-  }
   if (src.kind === "split") {
     const it = splitSelected(src);
     return it ? it.value : null;
@@ -17162,7 +16833,6 @@ function valueForInput(src, idx, consumer, seen) {
     return text ? { kind: "text", text } : null;
   }
   if (
-    src.kind === "music_gen" ||
     src.kind === "yue_gen" ||
     src.kind === "breeze_gen" ||
     src.kind === "deepseek_tts"
@@ -17178,6 +16848,24 @@ function valueForInput(src, idx, consumer, seen) {
     if (!p) return null;
     /* 与音视频输入节点同口径：path 供本机后端直接用，url 是对外输出地址 */
     return { kind: "audio", path: String(p), url: mediaFileUrlOf(p), text: String(p) };
+  }
+  if (
+    typeof isCustomComfyNode === "function" &&
+    isCustomComfyNode(src) &&
+    Array.isArray(src.wfOutputResults) &&
+    src.wfOutputResults.length
+  ) {
+    const oi = Math.max(0, Number(idx) || 0);
+    const outItem = src.wfOutputResults[oi] || (oi === 0 ? src.wfOutputResults[0] : null);
+    if (outItem && outItem.path) {
+      const k = outItem.kind || (src.kind === "flux3klein_gen" || src.kind === "qwenimage_gen" ? "image" : "video");
+      return {
+        kind: k,
+        path: String(outItem.path),
+        url: typeof mediaFileUrlOf === "function" ? mediaFileUrlOf(outItem.path) : String(outItem.path),
+        text: String(outItem.path),
+      };
+    }
   }
   if (
     src.kind === "video_gen" ||
@@ -17532,14 +17220,6 @@ function allTextItems(src, consumer, portIdx) {
       return [{ title: src.title, text: r.output.text }];
     return [];
   }
-  if (src.kind === "task") {
-    const r = selResult(src);
-    const t =
-      r && r.output && r.output.kind === "text"
-        ? r.output.text
-        : taskSummaryText(src);
-    return t ? [{ title: src.title, text: t }] : [];
-  }
   if (src.kind === "net_recv") {
     const o = src.output;
     return o && o.kind === "text" ? [{ title: src.title, text: o.text }] : [];
@@ -17803,12 +17483,6 @@ function displayValueOf(src, consumer) {
     if (v.kind === "text") return { text: v.text };
     if (v.kind === "image") return { image: v.path, title: src.title };
     return null;
-  }
-  if (src.kind === "task") {
-    const r = selResult(src);
-    if (r && r.output && r.output.kind === "text") return { text: r.output.text };
-    const t = taskSummaryText(src);
-    return t ? { text: t } : null;
   }
   if (src.kind === "split") {
     const it = splitSelected(src);
@@ -21299,35 +20973,13 @@ async function deleteNodes(ids, quiet) {
     grew = false;
     for (const n of S.wf.nodes || []) {
       if (expanded.has(n.id)) continue;
-      if (n.parentTaskId && expanded.has(n.parentTaskId)) {
-        expanded.add(n.id);
-        grew = true;
-        continue;
-      }
       if (n.parentSuperId && expanded.has(n.parentSuperId)) {
         expanded.add(n.id);
         grew = true;
       }
     }
   }
-  const blocked = [];
-  const finalIds = [];
-  for (const id of expanded) {
-    const n = nodeById(id);
-    if (!n) continue;
-    if (isPinnedCtrl(n) && !(n.parentTaskId && expanded.has(n.parentTaskId))) {
-      blocked.push(n);
-      continue;
-    }
-    finalIds.push(id);
-  }
-  if (blocked.length && !finalIds.length) {
-    if (!quiet) toast(I18n.t("固定节点无法删除（起点 / 终点）"), "warn");
-    return false;
-  }
-  if (blocked.length && !quiet)
-    toast(I18n.t("已跳过固定节点（起点 / 终点）"), "warn");
-  ids = finalIds;
+  ids = [...expanded].filter((id) => !!nodeById(id));
   if (!ids.length) return false;
   /* 数据库节点删除联动：其副本节点一并删除 */
   for (const n of S.wf.nodes) {
@@ -21385,13 +21037,6 @@ async function deleteNodes(ids, quiet) {
   }
   if (!quiet) pushHistory();
   const set = new Set(ids);
-  if (S.taskFocus && set.has(S.taskFocus)) {
-    const cur = nodeById(S.taskFocus);
-    const up = cur && cur.parentTaskId && !set.has(cur.parentTaskId)
-      ? cur.parentTaskId
-      : "";
-    setTaskFocus(up, { render: false });
-  }
   if (S.superFocus && set.has(S.superFocus)) {
     let pid = "";
     const cur = nodeById(S.superFocus);
@@ -21406,11 +21051,6 @@ async function deleteNodes(ids, quiet) {
        层内部，屏幕上是一片空区域、也没有面包屑，用户回不到根画布（本次需求）。
        让紧接着的那一拍按新那层（祖先壳 / 根画布）自己缓存过的镜头重新取景。 */
     S._pendingLayerCenter = true;
-  }
-  for (const n of S.wf.nodes) {
-    if (!n.parentTaskId || !set.has(n.parentTaskId) || set.has(n.id)) continue;
-    const p = nodeById(n.parentTaskId);
-    n.parentTaskId = (p && p.parentTaskId) || "";
   }
   /* 函数 / 工具节点删除即回收：它们在主进程独立线程里的运行、以及由此拉起的外部进程，
      不能因为节点对象从画布上消失就变成没人管的孤儿（进程还活着、锁还没释放）。
@@ -21467,9 +21107,6 @@ async function deleteNodes(ids, quiet) {
   S.wf.wires = S.wf.wires.filter(
     (w) => !set.has(w.from) && !set.has(w.to),
   );
-  /* 删节点会带走它连进 / 连出的线：交付节点上剩下的线可能又有「现在才拿得到文件」的一件，
-     删完叫一次自动收线（节流 + 重入闸在 LT 侧；没连到交付节点时是一次空叫）。 */
-  if (window.LT && typeof window.LT.autoCollectSoon === "function") window.LT.autoCollectSoon();
   for (const id of ids) {
     stopMediaBackendProbe(id);
     stopMediaBackendRunWatcher(id);
@@ -21535,7 +21172,6 @@ function duplicateNodes(nodes) {
   S.wf.nodes.push(...cps);
   if (wireCps.length) S.wf.wires.push(...wireCps);
   for (const cp of cps) {
-    if (cp.kind === "task") ensureTaskScaffold(cp);
     if (isMediaGenNode(cp)) {
       probeMediaBackend(cp, { quiet: true });
     }
@@ -21623,7 +21259,6 @@ function duplicateSelection() {
     S.wf.nodes.push(...nodeCps);
     if (wireCps.length) S.wf.wires.push(...wireCps);
     for (const cp of nodeCps) {
-      if (cp.kind === "task") ensureTaskScaffold(cp);
       if (isMediaGenNode(cp)) probeMediaBackend(cp, { quiet: true });
     }
     marksOf().push(...markCps);
@@ -21697,8 +21332,7 @@ function flashCopiedNodes(ids) {
    覆盖，随后按 Ctrl+V 粘的仍是旧内容）。
    内容口径与 Ctrl+V 同源（cloneNodesDeep + cloneWiresForSet）：正文 / 提示词 / 参数 /
    子节点 / 集内连线照带，运行结果字段清空，标题原样保留（不改名、不加序号）。
-   ⚠ 旧口径是「只复制类型、不复制内容」，与需求「等同于复制再粘贴」相反，别再退回。
-   ⚠ 不可复制的节点（固定起点 / 终点、交付节点）由 cloneNodesDeep 统一挡掉。 */
+   ⚠ 旧口径是「只复制类型、不复制内容」，与需求「等同于复制再粘贴」相反，别再退回。 */
 function duplicateNodesBeside(nodes) {
   const list = (nodes || []).filter(Boolean);
   if (!list.length) {
@@ -21710,10 +21344,7 @@ function duplicateNodesBeside(nodes) {
     keepOrphanParent: true,
     keepInnerSavePaths: true,
   });
-  if (!cps.length) {
-    toast(I18n.t("起点 / 终点为固定节点，无法复制"), "warn");
-    return true;
-  }
+  if (!cps.length) return true;
   pushHistory();
   /* 落层：复制品一律落在当前画布层级（不跟源节点所在的层走） */
   rebaseCopiedNodesToCurrentLayer(pairs);
@@ -21729,7 +21360,6 @@ function duplicateNodesBeside(nodes) {
   S.wf.nodes.push(...cps);
   if (wireCps.length) S.wf.wires.push(...wireCps);
   for (const cp of cps) {
-    if (cp.kind === "task") ensureTaskScaffold(cp);
     if (isMediaGenNode(cp)) probeMediaBackend(cp, { quiet: true });
   }
   S.selSet = new Set(cps.map((c) => c.id));
@@ -21747,7 +21377,7 @@ function duplicateNodesBeside(nodes) {
   return true;
 }
 /* ============ 节点粘贴板（Ctrl+C / Ctrl+V） ============ */
-/* 扩展节点集：任意深度的任务子节点 / 节点层内部节点一并收入（父在集合内即迭代至不再变化） */
+/* 扩展节点集：节点层内部节点一并收入（父在集合内即迭代至不再变化） */
 function collectWithDescendants(srcs, wf) {
   wf = wf || S.wf;
   const seen = new Set();
@@ -21763,7 +21393,7 @@ function collectWithDescendants(srcs, wf) {
       changed = false;
       for (const n of wf.nodes) {
         if (seen.has(n.id)) continue;
-        const p = n.parentTaskId || n.parentSuperId;
+        const p = n.parentSuperId;
         if (p && seen.has(p)) {
           seen.add(n.id);
           out.push(n);
@@ -21824,10 +21454,7 @@ function cloneNodesDeep(srcs, opts) {
     return false;
   };
   for (const src of srcs) {
-    if (!src || isPinnedCtrl(src)) continue;
-    /* 交付节点不可复制：它是状态机环节在主画布上的唯一落点，复制出第二个就对不上账了
-       （用户可以删，删了系统会按「需重建」处理）。 */
-    if (window.LT && window.LT.LOCKED && window.LT.LOCKED.indexOf(src.kind) >= 0) continue;
+    if (!src) continue;
     const cp = JSON.parse(JSON.stringify(src));
     const nid = uid("n");
     idMap.set(src.id, nid);
@@ -21841,13 +21468,6 @@ function cloneNodesDeep(srcs, opts) {
     cp.attemptOutputs = null;
     cp.attemptIdx = 0;
     cp.attemptsDone = 0;
-    /* 长任务壳不可「复制出第二个」：壳的身份 = 任务 uid + 环节路径，复制品若沿用同一份
-       身份，认人（rootShellOf / stepShellOf）就会撞车、产出可能落进复制品。复制出来的一律
-       当普通节点层用（内容照拷，壳身份摘掉）。 */
-    cp.ltShellTask = "";
-    cp.ltShellPath = "";
-    cp.ltShellName = "";
-    cp.ltShellTitle = "";
     if (isMediaGenNode(cp)) {
       cp.running = false;
       cp.backendUi = {
@@ -21892,12 +21512,6 @@ function cloneNodesDeep(srcs, opts) {
     pairs.push({ src, cp });
   }
   for (const cp of cps) {
-    cp.parentTaskId =
-      cp.parentTaskId && idMap.has(cp.parentTaskId)
-        ? idMap.get(cp.parentTaskId)
-        : opts.keepOrphanParent
-          ? cp.parentTaskId
-          : "";
     cp.parentSuperId =
       cp.parentSuperId && idMap.has(cp.parentSuperId)
         ? idMap.get(cp.parentSuperId)
@@ -21977,19 +21591,13 @@ function rebaseCopiedNodesToCurrentLayer(pairs) {
   const holder = sf ? nodeById(sf) : null;
   const target = holder && holder.kind === "super" ? holder : null;
   const targetId = target ? target.id : "";
-  const targetTask = target ? target.parentTaskId || "" : currentTaskFocus();
   let moved = 0;
   for (const { src, cp } of list) {
     /* 父级也在本次复制集里：它属于复制出来的那颗壳，层次原样跟着新壳 */
     if (cp.parentSuperId && newIds.has(cp.parentSuperId)) continue;
-    if ((cp.parentSuperId || "") === targetId) {
-      /* 本来就在当前层：坐标不动，只把任务归属对齐 */
-      cp.parentTaskId = targetTask;
-      continue;
-    }
+    if ((cp.parentSuperId || "") === targetId) continue;
     const wp = nodeWorldPos(src);
     cp.parentSuperId = targetId;
-    cp.parentTaskId = targetTask;
     /* 全屏进入态（S.superFocus）里焦点壳的子节点就以舞台坐标呈现（nodeWorldPos 对它们
        直接返回 n.x / n.y），所以这里只补父级归属、坐标原样落 —— 再减锚点 / 内原点 / 内平移
        会把复制品甩到壳外很远的地方（「复制了却看不到节点」）。与 adoptPastedNodeToCurrentLayer
@@ -22180,13 +21788,8 @@ function copyNodesToClipboard() {
   const ns = currentSelection();
   const marks = selectedMarks();
   if (!ns.length && !marks.length) return false;
-  const srcs = collectWithDescendants(ns);
-  /* 固定起点 / 终点（ctrlPinned）不入粘贴板：粘贴任务节点时由 ensureTaskScaffold 重新生成 */
-  const nodeList = srcs.filter((n) => !isPinnedCtrl(n));
-  if (!nodeList.length && !marks.length) {
-    toast(I18n.t("起点 / 终点为固定节点，无法复制"), "warn");
-    return true;
-  }
+  const nodeList = collectWithDescendants(ns);
+  if (!nodeList.length && !marks.length) return false;
   /* 保持连线：仅收录两端都在复制集内的连线 */
   const copyIds = new Set(nodeList.map((n) => n.id));
   const wireList = (S.wf.wires || []).filter(
@@ -22280,18 +21883,14 @@ function pasteNodesFromClipboard() {
      再查一次必然命中失败、把壳内节点（含嵌套壳、super_io 端子）全清成顶层 —— 那就是
      「复制节点层，壳和里面内容被摊到同一层」的 bug（旧代码在这里重复了一遍同样的三行）。
      这一圈只做一件事：本来就没有父级的顶层节点，落进当前任务 / 当前展开的壳。 */
-  const taskFocus = currentTaskFocus();
   const superFocus = currentSuperFocus();
   const sfHost = superFocus ? nodeById(superFocus) : null;
   const inSuper = !!(sfHost && sfHost.kind === "super");
   for (const cp of cps) {
-    if (cp.parentTaskId || cp.parentSuperId) continue;
-    /* 无内部父级（顶层节点）：落到当前任务 / 节点层作用域，与新建节点一致 */
+    if (cp.parentSuperId) continue;
+    /* 无内部父级（顶层节点）：落到当前节点层作用域，与新建节点一致 */
     if (inSuper) {
       cp.parentSuperId = superFocus;
-      cp.parentTaskId = sfHost.parentTaskId || "";
-    } else if (taskFocus) {
-      cp.parentTaskId = taskFocus;
     }
   }
   /* 粘贴位置：包围盒左上角对准鼠标指针（吸附网格）；没有指针落点时才把包围盒中心
@@ -22357,7 +21956,6 @@ function pasteNodesFromClipboard() {
   const wireCps = cloneWiresForSet(nodeClipboard && nodeClipboard.wires, idMap);
   if (wireCps.length) S.wf.wires.push(...wireCps);
   for (const cp of cps) {
-    if (cp.kind === "task") ensureTaskScaffold(cp);
     if (isMediaGenNode(cp)) probeMediaBackend(cp, { quiet: true });
   }
   const mkCps = [];
@@ -22367,21 +21965,12 @@ function pasteNodesFromClipboard() {
     cp.x = snap((cp.x || 0) + dx);
     cp.y = snap((cp.y || 0) + dy);
     /* 标注归属与节点一致：父在粘贴集内指新 id，否则落当前作用域 */
-    cp.parentTaskId =
-      cp.parentTaskId && idMap.has(cp.parentTaskId)
-        ? idMap.get(cp.parentTaskId)
-        : "";
     cp.parentSuperId =
       cp.parentSuperId && idMap.has(cp.parentSuperId)
         ? idMap.get(cp.parentSuperId)
         : "";
-    if (!cp.parentTaskId && !cp.parentSuperId) {
-      if (inSuper) {
-        cp.parentSuperId = superFocus;
-        cp.parentTaskId = sfHost.parentTaskId || "";
-      } else if (taskFocus) {
-        cp.parentTaskId = taskFocus;
-      }
+    if (!cp.parentSuperId && inSuper) {
+      cp.parentSuperId = superFocus;
     }
     mkCps.push(cp);
   }
@@ -22674,13 +22263,11 @@ function adoptPastedNodeToCurrentLayer(node, wx, wy) {
        世界坐标在焦点态就等于舞台坐标，直接落即可；只补父级归属。
        （仅根画布 + 展开壳那条路才需要减锚点，见 superInnerAnchor 的注释。） */
     node.parentSuperId = host.id;
-    node.parentTaskId = host.parentTaskId || "";
     node.x = snap(wx);
     node.y = snap(wy);
     return node;
   }
   node.parentSuperId = "";
-  node.parentTaskId = currentTaskFocus();
   node.x = snap(wx);
   node.y = snap(wy);
   return node;
@@ -22873,7 +22460,7 @@ function sideCatMatches(n, kinds) {
 const SIDE_CATS = [
   ["输入节点", ["input_text", "input_image", "input_audio", "input_video", "input_any", "input_form", "input_file", "db_table"]],
   ["全局节点", ["global"]],
-  ["处理节点", ["proc_text", "proc_image", "flux3klein_gen", "qwenimage_gen", "music_gen", "yue_gen", "moss_music", "audio_spectrum", "breeze_gen", "deepseek_tts", "deepseek_asr", "video_gen", "infinitetalk_gen", "soulxflashhead_gen", "video_upscale", "video_interp", "remotion"]],
+  ["处理节点", ["proc_text", "proc_image", "flux3klein_gen", "qwenimage_gen", "yue_gen", "moss_music", "audio_spectrum", "breeze_gen", "deepseek_tts", "deepseek_asr", "video_gen", "infinitetalk_gen", "soulxflashhead_gen", "video_upscale", "video_interp", "remotion"]],
   ["质检节点", ["qa_text", "qa_image", "qa_video", "qa_audio", "qa_file"]],
   ["保存节点", ["save", "save_pdf"]],
   ["工具节点", ["split", "merge", "function", "tool"]],
@@ -22903,7 +22490,6 @@ const KIND_TAGS = {
   proc_image: "图像生成",
   flux3klein_gen: "图像生成",
   qwenimage_gen: "图像生成",
-  music_gen: "音乐",
   yue_gen: "音乐",
   moss_music: "音乐理解",
   /* MT 音频频谱分析：侧栏 / 节点徽标上的短名 */
@@ -22949,9 +22535,8 @@ const KIND_TAGS = {
   db_replica: "数据库",
 };
 function sidebarSupersInTask() {
-  const task = currentTaskFocus();
   return ((S.wf && S.wf.nodes) || []).filter(
-    (n) => n && n.kind === "super" && nodeParentTaskId(n) === task,
+    (n) => n && n.kind === "super",
   );
 }
 function sidebarSuperChildren(supers, parentId) {
@@ -22977,15 +22562,9 @@ function sidebarSuperRoots(supers) {
 function focusSuperFromSidebar(id) {
   const n = nodeById(id);
   if (!n || n.kind !== "super") return;
-  const wantTask = nodeParentTaskId(n);
-  /* 侧栏「定位」= 借道换任务焦点再进壳：中间经过的那一层不是用户视角，禁写层记忆；
-     目标壳那一层由 enterSuper 里的 restoreLevelView 自己写（force）。 */
   const prevNoSave = S._noLevelViewSave;
   S._noLevelViewSave = true;
   try {
-    if (wantTask !== currentTaskFocus()) {
-      setTaskFocus(wantTask, { render: false });
-    }
     enterSuper(n, { toast: true });
   } finally {
     S._noLevelViewSave = prevNoSave;
@@ -23009,16 +22588,14 @@ function bindSidebarNodeCtx(el, node) {
         ctxAction(I18n.t("定位"), () => focusNode(node.id), "expand"),
       );
     }
-    if (!isPinnedCtrl(node)) {
-      items.push(
-        ctxAction(
-          I18n.t("删除"),
-          () => deleteNodes([node.id]),
-          "menu_delete",
-          { iconCls: "danger", cls: "ctx-danger" },
-        ),
-      );
-    }
+    items.push(
+      ctxAction(
+        I18n.t("删除"),
+        () => deleteNodes([node.id]),
+        "menu_delete",
+        { iconCls: "danger", cls: "ctx-danger" },
+      ),
+    );
     showCtx(ev.clientX, ev.clientY, [[I18n.t("节点操作"), items]]);
   });
 }
@@ -23368,12 +22945,7 @@ function renderSidebar() {
     if (!maybeSuperHit) {
       const e = document.createElement("div");
       e.className = "side-empty";
-      if (currentTaskFocus() && !f) {
-        e.textContent =
-          I18n.t("当前任务内部暂无节点或绘图") +
-          " · " +
-          I18n.t("可从右键菜单添加，或返回上层");
-      } else if (currentSuperFocus() && !f) {
+      if (currentSuperFocus() && !f) {
         e.textContent =
           I18n.t("当前节点层内部暂无节点或绘图") +
           " · " +
@@ -23400,10 +22972,6 @@ function renderSidebar() {
 function focusNode(id) {
   const n = nodeById(id);
   if (!n) return;
-  const want = nodeParentTaskId(n);
-  /* 「定位」= 借道换焦点、紧接着由本函数自己摆镜头，过渡画面不写层记忆 */
-  if (want !== currentTaskFocus())
-    setTaskFocus(want, { render: false, noViewSave: true });
   /* 节点在节点层内：确保目标 super 处于可见状态。
    * - 宿主是展开壳（superOpen）且非当前 focus → 直接定位（nodeWorldPos 会算世界坐标）。
    * - 宿主收起 / 处于 focus 模式 → 进入宿主 focus 视图（S.superFocus = 直接宿主），
@@ -23415,9 +22983,6 @@ function focusNode(id) {
       const inOpenShell = host.superOpen && hostSuperId !== currentSuperFocus();
       if (!inOpenShell) {
         setSuperFocus(hostSuperId, { render: false, noViewSave: true });
-        /* 进入 focus 视图后，宿主作为根展示其子节点；task 焦点重置 */
-        if (nodeParentTaskId(host) !== currentTaskFocus())
-          setTaskFocus(nodeParentTaskId(host), { render: false, noViewSave: true });
       }
     }
   }
@@ -23451,9 +23016,6 @@ function markSidebarTitle(m) {
 function focusMark(id) {
   const m = markById(id);
   if (!m) return;
-  const want = markParentTaskId(m);
-  if (want !== currentTaskFocus())
-    setTaskFocus(want, { render: false, noViewSave: true });
   const b = markBounds(m) || { x: Number(m.x) || 0, y: Number(m.y) || 0, w: 40, h: 40 };
   const vw = $("#canvas").clientWidth,
     vh = $("#canvas").clientHeight;
@@ -23652,13 +23214,8 @@ function canvasCreateMenuGroups(pt) {
               ]
             : []),
         ])),
-        ctxSubmenu(I18n.t("音频生成"), "music_gen", "music", ctxDropVramHidden([
-          /* Minimax Music 3 与 YuE2：显存档不够（未装 + 低于门槛）时由 ctxDropVramHidden 收掉 */
-          ctxKindItem(
-            "music_gen",
-            I18n.t("Minimax Music 3（音乐生成 · 提示词 + 歌词）"),
-            () => addNode("music_gen", pt.x, pt.y),
-          ),
+        ctxSubmenu(I18n.t("音频生成"), "yue_gen", "music", ctxDropVramHidden([
+          /* YuE2 / MOSS-Music / Breeze / 频谱 / 云端语音：显存档不够（未装 + 低于门槛）时由 ctxDropVramHidden 收掉 */
           ctxKindItem(
             "yue_gen",
             I18n.t("YuE2（歌词→整曲 · 可编辑谱面）"),
@@ -23862,9 +23419,6 @@ function canvasCreateMenuGroups(pt) {
           iconKey: "control",
           iconCls: "ctrl",
           submenu: [
-            ctxKindItem("task", I18n.t("任务（规划 · 可进入分段解决）"), () =>
-              addNode("task", pt.x, pt.y),
-            ),
             ctxKindItem("control", I18n.t("执行 / 清空"), () =>
               addNode("control", pt.x, pt.y),
             ),
@@ -23897,26 +23451,6 @@ function canvasCreateMenuGroups(pt) {
             ),
             ctxKindItem("judge", I18n.t("判断（是 / 否）"), () =>
               addNode("judge", pt.x, pt.y),
-            ),
-            ctxKindItem(
-              "control",
-              I18n.t("成功终点"),
-              () =>
-                addNode("control", pt.x, pt.y, {
-                  ctrlRole: "endSuccess",
-                  title: I18n.t("成功终点"),
-                }),
-              { ctrlRole: "endSuccess", iconCls: "ctrl-ok" },
-            ),
-            ctxKindItem(
-              "control",
-              I18n.t("失败终点"),
-              () =>
-                addNode("control", pt.x, pt.y, {
-                  ctrlRole: "endFail",
-                  title: I18n.t("失败终点"),
-                }),
-              { ctrlRole: "endFail", iconCls: "ctrl-fail" },
             ),
           ],
         },
@@ -26059,6 +25593,18 @@ function appendCtxItem(parent, it) {
   } else {
     b.textContent = applyCtxParenHover(b, it.label);
   }
+  if (it.cloudOnly) {
+    const cloud = document.createElement("span");
+    cloud.className = "ctx-cloud-badge";
+    cloud.title = I18n.t("本机显存不足，仅支持通过云端算力借用其他设备运行");
+    cloud.innerHTML =
+      '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+      '<path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/>' +
+      "</svg>";
+    b.appendChild(cloud);
+    const tip = I18n.t("本机显存不足，仅支持借用云端算力");
+    b.title = b.title ? b.title + " · " + tip : tip;
+  }
   b.onclick = () => {
     hideCtx();
     if (typeof it.run === "function") it.run();
@@ -26068,14 +25614,16 @@ function appendCtxItem(parent, it) {
 
 function ctxKindItem(kind, label, run, extra) {
   extra = extra || {};
-  const dummy = { kind: kind, ctrlRole: extra.ctrlRole || "" };
+  const dummy = { kind: kind };
+  const k = String(kind || "");
   return {
     label,
     /* kind 也带回菜单项：菜单按类型收项（显存门槛的 ctxDropVramHidden、冒烟的展平断言）要用它。
        （显存门槛的 ctxDropVramHidden 就是靠它认人的） */
-    kind: String(kind || ""),
+    kind: k,
     iconKey: extra.iconKey || nodeKindIconKey(dummy),
     iconCls: extra.iconCls || nodeKindIconCls(dummy),
+    cloudOnly: nodeKindCloudOnlyByVram(k),
     run,
   };
 }
@@ -26133,7 +25681,6 @@ const WIRE_DROP_TARGETS = [
   { kind: "qa_text", g: "质检节点" },
   { kind: "qa_audio", g: "质检节点" },
   { kind: "qa_file", g: "质检节点" },
-  { kind: "music_gen", g: "处理节点", vramKind: "music_gen" },
   { kind: "yue_gen", g: "处理节点", vramKind: "yue_gen" },
   { kind: "moss_music", g: "处理节点", vramKind: "moss_music" },
   /* MT 音频频谱分析：纯 CPU（numpy FFT），不挂 vramKind、不进媒体生成锁 */
@@ -26156,7 +25703,6 @@ const WIRE_DROP_TARGETS = [
   { kind: "super", g: "其他节点" },
   { kind: "tool", g: "其他节点" },
   { kind: "function", g: "其他节点" },
-  { kind: "task", g: "控制节点" },
   { kind: "control", g: "控制节点", label: "执行 / 清空" },
   { kind: "judge", g: "控制节点" },
   { kind: "delayer", g: "控制节点" },
@@ -26166,20 +25712,6 @@ const WIRE_DROP_TARGETS = [
   { kind: "splitter", g: "控制节点" },
   { kind: "counter", g: "控制节点" },
   { kind: "mutex", g: "控制节点" },
-  {
-    kind: "control",
-    g: "控制节点",
-    label: "成功终点",
-    titleKey: "成功终点",
-    ctrlRole: "endSuccess",
-  },
-  {
-    kind: "control",
-    g: "控制节点",
-    label: "失败终点",
-    titleKey: "失败终点",
-    ctrlRole: "endFail",
-  },
   { kind: "split", g: "批次节点" },
   { kind: "merge", g: "批次节点" },
   { kind: "net_send", g: "网络节点", net: true },
@@ -26194,7 +25726,6 @@ const WIRE_DROP_TARGETS = [
 /** 候选项建节点时要带的参数（试连与真正建节点共用同一份，保证判定结果一致） */
 function wireDropExtraOf(spec) {
   const extra = {};
-  if (spec.ctrlRole) extra.ctrlRole = spec.ctrlRole;
   if (spec.net) {
     extra.netChannel = nextNetChannel();
     extra.netProto = "tcp";
@@ -26262,7 +25793,6 @@ function wireDropMenuGroups(fromNode, fromIndex, worldPt) {
           if (!node || !nodeById(node.id)) return;
           connect(fromNode.id, node.id, null, Number(fromIndex || 0));
         },
-        { ctrlRole: spec.ctrlRole || "" },
       ),
     );
   }
@@ -26983,12 +26513,10 @@ function makeNode(kind, x, y) {
   /* 工具 / 函数节点：「AI 调用」设定按当前默认路由 / 默认预设补种（见 app-aicall.js）；
      开发节点不补种（空 = 跟随默认，与既有语义一致）。 */
   if (typeof aiCallSeedDefaults === "function") aiCallSeedDefaults(node);
-  node.parentTaskId = currentTaskFocus();
   const sf = currentSuperFocus();
   const sfHost = sf ? nodeById(sf) : null;
   if (sf && sfHost && sfHost.kind === "super") {
     node.parentSuperId = sf;
-    node.parentTaskId = sfHost.parentTaskId || "";
   } else {
     /* superFocus 失效（指向已不存在的节点层）时不挂幽灵父级，退回按坐标找宿主 */
     const host = superHostAtWorld(x, y);
@@ -26997,7 +26525,6 @@ function makeNode(kind, x, y) {
       const pan = superInnerPan(host);
       const anchor = superInnerAnchor(host);
       node.parentSuperId = host.id;
-      node.parentTaskId = host.parentTaskId || "";
       node.x = snap(Math.max(8, x - anchor.x - o.ox - pan.x));
       node.y = snap(Math.max(8, y - anchor.y - o.oy - pan.y));
     } else {
@@ -27024,18 +26551,16 @@ function addNode(kind, x, y, extra) {
   if (kind === "save_text" || kind === "save_image") kind = "save";
   const d = NODE_DEFAULTS[kind];
   if (!d) return;
-  /* 系统专属 kind（交付节点）：只有长周期任务模块带 __ltSystem 才建得出来，
-     右键 / 拖线落点 / 模板 / 工具库等手动入口一律拿不到它（需求 2）。 */
-  if (window.LT && window.LT.LOCKED && window.LT.LOCKED.indexOf(kind) >= 0 && !(extra && extra.__ltSystem)) {
-    if (typeof toast === "function") toast(I18n.t("交付节点由长周期任务自动创建，不能手动添加"), "warn");
-    return;
-  }
   const node = makeNode(kind, x, y);
   if (extra && typeof extra === "object") {
     for (const [k, v] of Object.entries(extra)) {
       if (k === "title") continue;
       node[k] = v;
     }
+  }
+  /* 本机显存不足但支持算力共享的节点：创建后默认点亮「云」算力开关，开箱即可借用其他设备算力 */
+  if (nodeKindCloudOnlyByVram(kind) && node.useCloudCompute === undefined) {
+    node.useCloudCompute = true;
   }
   const want =
     extra && extra.title
@@ -27059,7 +26584,6 @@ function addNode(kind, x, y, extra) {
   ensureDefaultSavePath(node);
   pushHistory();
   S.wf.nodes.push(node);
-  if (kind === "task") ensureTaskScaffold(node);
   S.sel = node.id;
   S.selWire = null;
   renderCanvas();
@@ -27343,6 +26867,20 @@ function toggleBatch(node) {
 
 /* 停止运行：立即中止模型请求并回到未处理状态 */
 async function stopNode(node) {
+  /* 云端算力运行中的节点：先检查是否需要弹出「主动取消消费不退 / 超时 >15 分钟无损」确认窗；
+     用户点「继续等待」时严禁调 bumpNodeStop，保持原运行任务完整继续！ */
+  let handledCloudCancel = false;
+  if (
+    node &&
+    node.running &&
+    window.MTNodeCompute &&
+    typeof window.MTNodeCompute.getActiveCloudJob === "function" &&
+    window.MTNodeCompute.getActiveCloudJob(node.id)
+  ) {
+    const cloudRes = await window.MTNodeCompute.cancelCloudNodeJob(node);
+    if (cloudRes && cloudRes.handled && !cloudRes.proceed) return;
+    if (cloudRes && cloudRes.handled) handledCloudCancel = true;
+  }
   /* 函数 / 工具节点（计算执行类）先记账：它（含工具壳内）到底在不在跑 / 在不在排队。
      下面的 bumpNodeStop 会把排队项就地打掉，之后再问就什么都问不出来了。 */
   const computeRunning =
@@ -27529,13 +27067,14 @@ async function stopNode(node) {
     return;
   }
   if (
-    node.kind === "music_gen" ||
     node.kind === "yue_gen" ||
     node.kind === "moss_music" ||
     node.kind === "flux3klein_gen" ||
     node.kind === "qwenimage_gen" ||
     node.kind === "breeze_gen" ||
     node.kind === "video_gen" ||
+    node.kind === "infinitetalk_gen" ||
+    node.kind === "soulxflashhead_gen" ||
     node.kind === "remotion" ||
     /* 视频后处理（超分 / 补帧）：与 video_gen 同走后端与全局媒体锁，停止口径一致 */
     isVideoPostKind(node)
@@ -27577,38 +27116,41 @@ async function stopNode(node) {
     stopMediaGenRestoreWatch(node.id);
     const wasRunning = !!node.running;
     node.running = false;
-    if (wasRunning) mediaGenCancelRemote(node);
-    if (node.kind === "music_gen") node.musicStatus = I18n.t("已取消");
-    else if (node.kind === "yue_gen") node.yueStatus = I18n.t("已取消");
+    if (wasRunning && !handledCloudCancel) mediaGenCancelRemote(node);
+    if (node.kind === "yue_gen") node.yueStatus = I18n.t("已取消");
     else if (node.kind === "moss_music")
       node.mossStatus = I18n.t("已终止（显存已释放）");
     else if (node.kind === "breeze_gen") node.breezeStatus = I18n.t("已取消");
+    else if (node.kind === "infinitetalk_gen") node.infinitetalkStatus = I18n.t("已取消");
+    else if (node.kind === "soulxflashhead_gen") node.soulxflashheadStatus = I18n.t("已取消");
     else if (node.kind === "video_gen" || isVideoPostKind(node))
       node.videoStatus = I18n.t("已取消");
     else node.remotionStatus = I18n.t("已取消");
     node.error = null;
-    toast(
-      I18n.t(
-        node.kind === "music_gen"
-          ? "已取消音乐生成"
-          : node.kind === "yue_gen"
+    if (!handledCloudCancel) {
+      toast(
+        I18n.t(
+          node.kind === "yue_gen"
             ? "已取消音乐生成"
             : node.kind === "moss_music"
               ? "已终止音乐理解（显存已释放）"
               : node.kind === "flux3klein_gen"
-              ? "已取消图像生成"
-              : node.kind === "qwenimage_gen"
                 ? "已取消图像生成"
-              : node.kind === "breeze_gen"
-                ? "已取消语音合成"
-                : node.kind === "video_gen"
-                  ? "已取消视频生成"
-                  : isVideoPostKind(node)
-                    ? "已取消视频后处理"
-                    : "已取消 Remotion 渲染",
-      ),
-      "warn",
-    );
+                : node.kind === "qwenimage_gen"
+                  ? "已取消图像生成"
+                  : node.kind === "breeze_gen"
+                    ? "已取消语音合成"
+                    : node.kind === "infinitetalk_gen" || node.kind === "soulxflashhead_gen"
+                      ? "已取消数字人生成"
+                      : node.kind === "video_gen"
+                        ? "已取消视频生成"
+                        : isVideoPostKind(node)
+                          ? "已取消视频后处理"
+                          : "已取消 Remotion 渲染",
+        ),
+        "warn",
+      );
+    }
     renderCanvas();
     updateRunQueuePanel();
     return;
@@ -27656,33 +27198,6 @@ async function stopNode(node) {
     node._aborted = true;
     toast(I18n.t("已请求停止等待…"), "warn");
     renderCanvas();
-    return;
-  }
-  if (node.kind === "task") {
-    /* 任务里的函数 / 工具节点：执行体在主进程独立线程里，只打标记停不掉，
-       abortTaskTree 顺带把「算在跑」的计算执行节点登记出来，这里按 runId 真取消 */
-    const seenFn = new Set();
-    const fnIn = (abortTaskTree(node, []) || []).filter((c) => {
-      if (!c || !c.id || seenFn.has(String(c.id))) return false;
-      seenFn.add(String(c.id));
-      return true;
-    });
-    let nFnProc = 0;
-    for (const c of fnIn) {
-      try {
-        const r = await fnCancelRunsOf(c);
-        if (r && r.procs) nFnProc += Number(r.procs) || 0;
-      } catch (_) {}
-    }
-    toast(
-      I18n.t("已请求停止任务…") +
-        (nFnProc
-          ? I18n.t(" · 回收 ") + nFnProc + I18n.t(" 个进程")
-          : ""),
-      "warn",
-    );
-    renderCanvas();
-    updateRunQueuePanel();
     return;
   }
   if (node.kind === "judge") {
@@ -33439,43 +32954,6 @@ async function playDelayerNode(node, quiet) {
   scheduleSave(true);
 }
 
-async function pulseSequencer(node, task, seen) {
-  normalizeSequencerNode(node);
-  const nOut = outputCount(node);
-  const gapMs = Math.max(0, Number(node.seqGapSec) || 0) * 1000;
-  node.running = true;
-  node.error = null;
-  const results = [];
-  for (let i = 0; i < nOut; i++) {
-    if ((task && task._aborted) || node._aborted) {
-      node.running = false;
-      node.seqStatus = I18n.t("已取消");
-      return "abort";
-    }
-    node.seqStatus = I18n.t("序列 ") + (i + 1) + "/" + nOut;
-    renderCanvas();
-    if (i > 0 && gapMs > 0) {
-      const aborted = await sleepMs(gapMs, () =>
-        !!(task && task._aborted) || !!node._aborted,
-      );
-      if (aborted) {
-        node.running = false;
-        node.seqStatus = I18n.t("已取消");
-        return "abort";
-      }
-    }
-    /* 每路独立 seen 副本，避免前一路节点挡住后一路汇合路径 */
-    const branchSeen = new Set(seen);
-    results.push(
-      mergePulseResults(await pulseExecOutgoing(node, i, task, branchSeen)),
-    );
-  }
-  node.running = false;
-  node.ranAt = Date.now();
-  node.seqStatus = I18n.t("序列完成");
-  return mergePulseResults(results);
-}
-
 async function playSequencerNode(node, quiet) {
   if (!node || node.kind !== "sequencer") return;
   if (node.running) {
@@ -33537,55 +33015,7 @@ function gateConnectedKeys(node) {
   return keys;
 }
 
-async function pulseGate(node, task, seen, toIndex) {
-  normalizeGateNode(node);
-  const needed = gateConnectedKeys(node);
-  const key =
-    toIndex == null || !isFinite(Number(toIndex))
-      ? null
-      : String(Number(toIndex));
-  if (key == null || !needed.includes(key)) {
-    node.gateStatus = I18n.t("脉冲未落在配置输入口内");
-    return "open";
-  }
-  if (!node.gateArrived || typeof node.gateArrived !== "object")
-    node.gateArrived = {};
-  node.gateArrived[key] = true;
-  const got = needed.filter((k) => node.gateArrived[k]).length;
-  const wired = new Set(allWiresTo(node.id).map((w) => String(w.toIndex)));
-  const unwired = needed.filter((k) => !wired.has(k)).length;
-  node.gateStatus =
-    I18n.t("已到 ") +
-    got +
-    "/" +
-    needed.length +
-    (unwired
-      ? I18n.t(" · 尚有 ") + unwired + I18n.t(" 路未接线")
-      : "");
-  node.error = null;
-  renderCanvas();
-  if (!needed.every((k) => node.gateArrived[k])) return "open";
-  if (node._gateFiring) return "open";
-  node._gateFiring = true;
-  node.gateArrived = {};
-  node.running = true;
-  node.gateStatus = I18n.t("闸门已放行");
-  try {
-    const fireSeen = new Set(seen);
-    fireSeen.add(node.id);
-    const r = mergePulseResults(
-      await pulseExecOutgoing(node, 0, task, fireSeen),
-    );
-    node.ranAt = Date.now();
-    return r;
-  } finally {
-    node.running = false;
-    node._gateFiring = false;
-    renderCanvas();
-  }
-}
-
-/* ── 控制线到达闸门：与任务脉冲同口径的「多路 AND」 ──────────────────────
+/* ── 控制线到达闸门：「多路 AND」 ──────────────────────
    runControlledNode（控制节点 ▶ / 序列器 / 分发器 / 媒体节点控制输出 / 定时器）
    是「控制线」那一套调度：它原本把闸门当普通目标直接 playGateNode = 强制放行，
    于是**上游只来了第一路信号就自动放闸**（多路 AND 语义被整条绕开）。
@@ -33691,35 +33121,6 @@ async function playGateNode(node, quiet) {
   }
 }
 
-async function pulseSplitter(node, task, seen) {
-  normalizeSplitterNode(node);
-  const nOut = outputCount(node);
-  node.running = true;
-  node.error = null;
-  node.splitStatus = I18n.t("并行分发 ") + nOut;
-  renderCanvas();
-  try {
-    const jobs = [];
-    for (let i = 0; i < nOut; i++) {
-      const branchSeen = new Set(seen);
-      branchSeen.add(node.id);
-      jobs.push(pulseExecOutgoing(node, i, task, branchSeen));
-    }
-    const parts = await Promise.all(jobs);
-    const flat = [];
-    for (const p of parts) {
-      if (Array.isArray(p)) flat.push(...p);
-      else flat.push(p);
-    }
-    node.ranAt = Date.now();
-    node.splitStatus = I18n.t("分发完成");
-    return mergePulseResults(flat);
-  } finally {
-    node.running = false;
-    renderCanvas();
-  }
-}
-
 async function playSplitterNode(node, quiet) {
   if (!node || node.kind !== "splitter") return;
   if (node.running) {
@@ -33767,31 +33168,6 @@ async function playSplitterNode(node, quiet) {
     node.running = false;
     renderCanvas();
     scheduleSave(true);
-  }
-}
-
-async function pulseCounter(node, task, seen) {
-  normalizeCounterNode(node);
-  node.counterCount = (Number(node.counterCount) || 0) + 1;
-  const every = node.counterEvery;
-  node.error = null;
-  node.counterStatus = I18n.t("当前 ") + node.counterCount + "/" + every;
-  renderCanvas();
-  if (node.counterCount < every) return "open";
-  node.counterCount = 0;
-  node.running = true;
-  node.counterStatus = I18n.t("计数放行");
-  try {
-    const fireSeen = new Set(seen);
-    fireSeen.add(node.id);
-    const r = mergePulseResults(
-      await pulseExecOutgoing(node, 0, task, fireSeen),
-    );
-    node.ranAt = Date.now();
-    return r;
-  } finally {
-    node.running = false;
-    renderCanvas();
   }
 }
 
@@ -33858,38 +33234,6 @@ function mutexPickPort(node, preferredIndex) {
   return ports[0];
 }
 
-async function pulseMutex(node, task, seen, toIndex) {
-  normalizeMutexNode(node);
-  const wires = allWiresTo(node.id);
-  if (!wires.length) {
-    node.mutexStatus = I18n.t("未连接输入");
-    return "open";
-  }
-  const win =
-    toIndex != null && isFinite(Number(toIndex))
-      ? Number(toIndex)
-      : Number(wires[0].toIndex) || 0;
-  node.mutexStatus =
-    I18n.t("选中输入 ") +
-    (win + 1) +
-    " · " +
-    mutexModeLabel(node.mutexMode);
-  node.running = true;
-  node.error = null;
-  try {
-    const fireSeen = new Set(seen);
-    fireSeen.add(node.id);
-    const r = mergePulseResults(
-      await pulseExecOutgoing(node, 0, task, fireSeen),
-    );
-    node.ranAt = Date.now();
-    return r;
-  } finally {
-    node.running = false;
-    renderCanvas();
-  }
-}
-
 async function playMutexNode(node, quiet) {
   if (!node || node.kind !== "mutex") return;
   normalizeMutexNode(node);
@@ -33924,41 +33268,6 @@ async function playMutexNode(node, quiet) {
     renderCanvas();
     scheduleSave(true);
   }
-}
-
-function addInnerTask(parent) {
-  if (!parent || parent.kind !== "task") return;
-  pushHistory();
-  ensureTaskScaffold(parent);
-  const n = taskChildTasksOf(parent.id).length;
-  const start = taskStartOf(parent.id);
-  const endOk =
-    (S.wf.nodes || []).find(
-      (x) => x.parentTaskId === parent.id && ctrlRoleOf(x) === "endSuccess",
-    ) || null;
-  const child = makeNode(
-    "task",
-    start ? start.x + (start.w || 180) + 72 : 240,
-    start ? start.y : 280 + n * 36,
-  );
-  child.parentTaskId = parent.id;
-  child.title = uniqueNodeTitle(I18n.t("任务"));
-  child.goal = "";
-  child.taskStatus = "pending";
-  S.wf.nodes.push(child);
-  ensureTaskScaffold(child);
-  /* 默认串进控制流：起点 → 子任务 → 成功终点 */
-  if (start) {
-    const err = connectError(start.id, child.id, null, 0);
-    if (!err) addWire(start.id, child.id, null, { fromIndex: 0 });
-  }
-  if (endOk) {
-    const err = connectError(child.id, endOk.id, null, 0);
-    if (!err) addWire(child.id, endOk.id, null, { fromIndex: 0 });
-  }
-  scheduleSave(true);
-  renderCanvas();
-  toast(I18n.t("已添加子任务：") + child.title, "ok");
 }
 
 function pickTextProviderForJudge(node) {
@@ -34006,15 +33315,14 @@ async function playJudgeNode(node, quiet) {
   renderCanvas();
   const runP = (async () => {
     try {
-      const parent = nodeById(node.parentTaskId);
       /* 判断标准里的内嵌图像胶囊 token 换成可读注记：judge 只做文本判读（images: []），
          不能让「@img:xxxxxxx」原样漏进判据。 */
       const goal = promptCapsulesToText(
-        String((node.prompt || "").trim() || (parent && parent.goal) || "").trim(),
+        String(node.prompt || "").trim(),
         node,
       );
       if (!goal) {
-        node.error = I18n.t("请先填写任务目标或判断标准");
+        node.error = I18n.t("请先填写判断标准");
         return null;
       }
       const bits = [];
@@ -34096,357 +33404,6 @@ function execOutWires(node, fromIndex) {
   return ((S.wf && S.wf.wires) || []).filter(
     (w) => w.from === node.id && Number(w.fromIndex || 0) === fi,
   );
-}
-
-async function pulseExecFrom(node, task, seen, toIndex) {
-  if (!node || !task) return "open";
-  if (task._aborted) return "abort";
-
-  /* 闸门 / 计数 / 互斥可多次进入，不走通用 seen 拦截 */
-  if (node.kind === "gate") {
-    return pulseGate(node, task, seen, toIndex);
-  }
-  if (node.kind === "counter") {
-    return pulseCounter(node, task, seen);
-  }
-  if (node.kind === "mutex") {
-    return pulseMutex(node, task, seen, toIndex);
-  }
-  if (node.kind === "splitter") {
-    if (seen.has(node.id)) return "open";
-    seen.add(node.id);
-    return pulseSplitter(node, task, seen);
-  }
-
-  if (seen.has(node.id)) return "open";
-  seen.add(node.id);
-  const role = ctrlRoleOf(node);
-  if (role === "endSuccess") return "success";
-  if (role === "endFail") return "fail";
-
-  if (node.kind === "judge") {
-    const yn = await playJudgeNode(node, true);
-    if (task._aborted) return "abort";
-    if (yn === "abort") return "abort";
-    if (yn === "blocked" || yn == null) return "blocked";
-    return mergePulseResults(
-      await pulseExecOutgoing(node, yn ? 0 : 1, task, seen),
-    );
-  }
-
-  if (typeof isQaKindNode === "function" && isQaKindNode(node)) {
-    /* 质检门禁：通过 → 输出 1（控制·通过）；未过 / 需干涉 → 输出 2（控制·未过）。
-       「需干涉」也算控制流里的失败分支：超上限后已经弹过审批卡，这里不再重跑。 */
-    let vr = "blocked";
-    try {
-      if (typeof playQaNode === "function") {
-        const r = await playQaNode(node, true);
-        vr = (r && r.verdict) || node.qaVerdict || "blocked";
-      } else {
-        node.error = "质检执行体未加载（renderer/app-qa.js）";
-      }
-    } catch (e) {
-      node.error = (e && e.message) || String(e);
-      vr = "blocked";
-    }
-    if (task._aborted) return "abort";
-    if (vr === "blocked") return "blocked";
-    if (vr === "pass") return mergePulseResults(await pulseExecOutgoing(node, 1, task, seen));
-    return mergePulseResults(await pulseExecOutgoing(node, 2, task, seen));
-  }
-
-  if (node.kind === "timer") {
-    const r = await waitForTimerPulse(node, task);
-    if (task._aborted || r === "abort") return "abort";
-    if (r === "blocked") return "blocked";
-    return mergePulseResults(await pulseExecOutgoing(node, 0, task, seen));
-  }
-
-  if (node.kind === "delayer") {
-    const r = await waitForDelayerPulse(node, task);
-    if (task._aborted || r === "abort") return "abort";
-    return mergePulseResults(await pulseExecOutgoing(node, 0, task, seen));
-  }
-
-  /* 弹窗节点：弹出浮层等用户确认（可改正文），确定后继续点火输出端目标 */
-  if (node.kind === "popup") {
-    const r = await waitForPopupConfirm(node, task);
-    if (task._aborted || r === "abort" || r === "busy") return "abort";
-    return mergePulseResults(await pulseExecOutgoing(node, 0, task, seen));
-  }
-
-  if (node.kind === "sequencer") {
-    return pulseSequencer(node, task, seen);
-  }
-
-  if (role !== "start") {
-    try {
-      if (node.kind === "task") {
-        await playTaskNode(node, true, { emitOut: false });
-        if (task._aborted) return "abort";
-        if (node.taskStatus === "blocked") return "blocked";
-        const fi = taskControlOutIndex(node);
-        if (fi < 0) {
-          if (node.taskStatus === "pending") return "abort";
-          return "fail";
-        }
-        return mergePulseResults(await pulseExecOutgoing(node, fi, task, seen));
-      } else if (node.kind === "wait_file") await playWaitFileNode(node, true);
-      else if (isSaveNode(node))
-        await saveNodeAction(node);
-      else if (
-        node.kind === "proc_text" ||
-        node.kind === "proc_image" ||
-        node.kind === "agent_task"
-      )
-        await playNode(node, true);
-    } catch (e) {
-      node.error = e.message || String(e);
-    }
-    if (task._aborted) return "abort";
-    if (node.kind === "wait_file" && node.running) return "blocked";
-    if (
-      node.kind === "agent_task" &&
-      node.running &&
-      String(node.error || "").indexOf("等待") >= 0
-    )
-      return "blocked";
-  }
-  return mergePulseResults(await pulseExecOutgoing(node, 0, task, seen));
-}
-
-async function pulseExecOutgoing(node, fromIndex, task, seen) {
-  const wires = execOutWires(node, fromIndex);
-  if (!wires.length) return ["open"];
-  const out = [];
-  for (const w of wires) {
-    if (task._aborted) {
-      out.push("abort");
-      break;
-    }
-    const next = nodeById(w.to);
-    if (!next) continue;
-    /* 控制脉冲经节点层端子隧穿到另一侧 */
-    if (next.kind === "super" && nodeParentSuperId(node) !== next.id) {
-      const ti = Number(w.toIndex || 0);
-      let any = false;
-      for (const bw of superInternalBridgeWiresAll(next)) {
-        if (Number(bw.fromIndex || 0) !== ti) continue;
-        const child = nodeById(bw.to);
-        if (!child) continue;
-        if (nodeParentTaskId(child) !== task.id && child.id !== task.id) continue;
-        any = true;
-        out.push(
-          await pulseExecFrom(child, task, seen, Number(bw.toIndex || 0)),
-        );
-      }
-      if (!any) out.push("open");
-      continue;
-    }
-    if (next.kind === "super" && nodeParentSuperId(node) === next.id) {
-      const ti = Number(w.toIndex || 0);
-      let any = false;
-      for (const ow of superExternalOutWiresAll(next)) {
-        if (Number(ow.fromIndex || 0) !== ti) continue;
-        const dest = nodeById(ow.to);
-        if (!dest) continue;
-        if (nodeParentTaskId(dest) !== task.id && dest.id !== task.id) continue;
-        any = true;
-        out.push(
-          await pulseExecFrom(dest, task, seen, Number(ow.toIndex || 0)),
-        );
-      }
-      if (!any) out.push("open");
-      continue;
-    }
-    if (nodeParentTaskId(next) !== task.id && next.id !== task.id) continue;
-    out.push(
-      await pulseExecFrom(next, task, seen, Number(w.toIndex || 0)),
-    );
-  }
-  return out.length ? out : ["open"];
-}
-
-function mergePulseResults(list) {
-  /* 多路控制流优先级：失败 < 需干涉 < 成功（任一路到达成功即成功，忽略途中失败节点） */
-  const arr = Array.isArray(list) ? list : [list];
-  if (arr.includes("abort")) return "abort";
-  if (arr.includes("success")) return "success";
-  if (arr.includes("blocked")) return "blocked";
-  if (arr.includes("fail")) return "fail";
-  return "open";
-}
-
-function abortTaskTree(node, out) {
-  if (!node) return out;
-  /* 统一走 bumpNodeStop：整棵子树（含任务内的媒体 / 处理节点）批次作废，
-     在途运行体在下一个检查点退出，排队项也不再起跑 */
-  bumpNodeStop(node);
-  /* 函数 / 工具节点：线程在主进程里，光打标记停不掉 —— 登记下来交给调用方按 runId
-     真取消（否则「停了任务，任务里的函数线程照跑、外部进程照活」） */
-  if (out && isComputeExecKind(node) && computeExecNodeActive(node))
-    out.push(node);
-  for (const t of taskChildTasksOf(node.id)) abortTaskTree(t, out);
-  for (const n of taskChildrenOf(node.id)) {
-    if (n.running) bumpNodeStop(n);
-    if (out && isComputeExecKind(n) && computeExecNodeActive(n)) out.push(n);
-  }
-  return out;
-}
-
-function askAssistDecomposeTask(node) {
-  if (!node || node.kind !== "task") return;
-  const sup = dshSupported();
-  if (!sup.ok) {
-    toast(sup.reason, "warn");
-    return;
-  }
-  S.sel = node.id;
-  if (S.selSet) {
-    S.selSet.clear();
-    S.selSet.add(node.id);
-  }
-  S.selWire = null;
-  setAssistOpen(true);
-  const goal = String(node.goal || "").trim();
-  const arg = [
-    "请拆解任务节点「" +
-      (node.title || I18n.t("任务")) +
-      "」（id=" +
-      node.id +
-      "）。",
-    goal
-      ? "任务目标：" + goal
-      : "请根据标题理解目标；必要时先更新该节点的 goal。",
-  ].join("\n");
-  /* 走助手栏的唯一发送入口（本轮需求 · 单一根源）：与会话视图发送同一条链 */
-  if (typeof assistPanelSend === "function") assistPanelSend(arg);
-  else assistSend(arg);
-}
-
-async function playTaskNode(node, quiet, opts) {
-  opts = opts || {};
-  const emitOut = opts.emitOut !== false;
-  if (!node || node.kind !== "task") return;
-  if (node.running) {
-    const p = S.runPromises.get(node.id);
-    if (p) await p;
-    return;
-  }
-  let pendingIds = null;
-  if (!quiet) {
-    pendingIds = collectPendingRunIds(node, true);
-    addPendingRun(pendingIds);
-    const ranUp = [];
-    try {
-      await ensureProcessedAll(procSourcesOf(node), ranUp);
-    } catch (e) {
-      if (pendingIds) clearPendingRun(pendingIds);
-      throw e;
-    }
-  }
-  if (S.pendingRun) S.pendingRun.delete(node.id);
-  ensureTaskScaffold(node);
-  node.running = true;
-  node.error = null;
-  node._aborted = false;
-  node.taskStatus = "running";
-  renderCanvas();
-  renderStatus();
-  const runP = (async () => {
-    try {
-      const start = taskStartOf(node.id);
-      if (!start) {
-        node.taskStatus = "failed";
-        node.error = I18n.t("缺少起点");
-        return;
-      }
-      const outcome = await pulseExecFrom(start, node, new Set());
-      if (node._aborted || outcome === "abort") {
-        node.error = I18n.t("已手动停止");
-        node.taskStatus = "pending";
-        return;
-      }
-      if (outcome === "blocked") {
-        node.taskStatus = "blocked";
-        node.error = node.error || I18n.t("需要干涉后才能继续");
-        if (!quiet) toast(I18n.t("任务需要干涉：") + (node.title || ""), "warn");
-        return;
-      }
-      if (outcome === "fail") {
-        node.taskStatus = "failed";
-        node.ranAt = Date.now();
-        node.output = {
-          kind: "text",
-          text: taskSummaryText(node, [I18n.t("到达失败终点")]),
-        };
-        if (!quiet)
-          toast(I18n.t("任务失败：") + (node.title || I18n.t("任务")), "err");
-        return;
-      }
-      if (outcome === "success") {
-        node.taskStatus = "done";
-        node.ranAt = Date.now();
-        node.output = {
-          kind: "text",
-          text: taskSummaryText(node, [I18n.t("到达成功终点")]),
-        };
-        if (!quiet)
-          toast(I18n.t("任务完成：") + (node.title || I18n.t("任务")), "ok");
-        return;
-      }
-      node.taskStatus = "failed";
-      node.error = I18n.t("控制流未到达终点");
-      if (!quiet) toast(I18n.t("控制流未到达终点"), "err");
-    } catch (e) {
-      node.error = node._aborted
-        ? I18n.t("已手动停止")
-        : e.message || String(e);
-      node.taskStatus = "failed";
-      if (!quiet && !node._aborted)
-        toast(I18n.t("任务执行失败：") + node.error, "err");
-    } finally {
-      node.running = false;
-      if (pendingIds) clearPendingRun(pendingIds);
-      renderCanvas();
-      renderStatus();
-      scheduleSave(true);
-    }
-  })();
-  S.runPromises.set(node.id, runP);
-  try {
-    await runP;
-  } finally {
-    if (S.runPromises.get(node.id) === runP) S.runPromises.delete(node.id);
-  }
-  if (emitOut) await fireTaskControlOutputs(node);
-}
-
-function taskControlOutIndex(node) {
-  if (!node) return -1;
-  if (node.taskStatus === "done") return 0;
-  if (node.taskStatus === "failed") return 1;
-  return -1;
-}
-
-async function fireTaskControlOutputs(node, seen) {
-  if (!node || node.kind !== "task") return;
-  const fi = taskControlOutIndex(node);
-  if (fi < 0) return;
-  seen = seen || new Set();
-  seen.add(node.id);
-  const wires = execOutWires(node, fi);
-  for (const w of wires) {
-    const next = nodeById(w.to);
-    if (!next || seen.has(next.id)) continue;
-    if (nodeParentTaskId(next) === node.id) continue;
-    if (!canControlRun(next)) continue;
-    try {
-      await runControlledNode(next, seen, Number(w.toIndex || 0), node.id);
-    } catch (e) {
-      if (next) next.error = (e && e.message) || String(e);
-    }
-  }
 }
 
 /* ============ 文本节点导入本机文件 ============
@@ -34615,7 +33572,6 @@ function convertAnyNodeTo(node, targetKind) {
   nn.id = node.id;
   nn.title = node.title;
   nn.parentSuperId = node.parentSuperId || "";
-  nn.parentTaskId = node.parentTaskId || "";
   S.wf.nodes[idx] = nn;
   return nn;
 }
@@ -35147,8 +34103,7 @@ function levelViewKeyOf(wf) {
   const wfId = w && w.id != null ? String(w.id) : "";
   if (!wfId) return "";
   const sf = String(S.superFocus || "");
-  const tf = String(S.taskFocus || "");
-  const layer = sf ? "s:" + sf : tf ? "t:" + tf : "root";
+  const layer = sf ? "s:" + sf : "root";
   return wfId + "\u0000" + layer;
 }
 function levelViewStore() {
@@ -35229,8 +34184,6 @@ function rememberWfView(wf) {
   if (wfWriteBlocked(wf)) return;
   const cam = S.cam || {};
   S.wfViews[key] = {
-    taskFocus: S.taskFocus || "",
-    taskStack: (S.taskStack || []).slice(),
     superFocus: S.superFocus || "",
     superStack: (S.superStack || []).slice(),
     cam: {
@@ -35273,9 +34226,6 @@ function applyWfView(wf) {
   const prevNoSave = S._noLevelViewSave;
   S._noLevelViewSave = true;
   try {
-    setTaskFocus(v ? aliveWfFocus(wf, v.taskStack, v.taskFocus, "task") : "", {
-      render: false,
-    });
     setSuperFocus(v ? aliveWfFocus(wf, v.superStack, v.superFocus, "super") : "", {
       render: false,
     });
@@ -35736,6 +34686,66 @@ function migrateWf(wf) {
   wf.wires = wf.wires || [];
   wf.groups = Array.isArray(wf.groups) ? wf.groups : [];
   wf.marks = Array.isArray(wf.marks) ? wf.marks : [];
+  /* 移除已下线的长任务机制（wf.longtask）、deliver / ltout / ltart / task 节点、
+     固定起点/终点控制节点及其连线；将旧长任务壳（super + ltShellTask）降级为普通节点层
+     并保留其余子节点；清理残余字段。返回标记位确保迁移后自动落盘。 */
+  let ltMigrated = false;
+  if ("longtask" in wf) {
+    delete wf.longtask;
+    ltMigrated = true;
+  }
+  {
+    const LT_RM_KINDS = new Set(["deliver", "ltout", "ltart", "task"]);
+    const LT_RM_ROLES = new Set(["start", "endSuccess", "endFail"]);
+    const isLegacyLtNode = (n) => {
+      if (!n || typeof n !== "object") return false;
+      if (LT_RM_KINDS.has(n.kind)) return true;
+      if (n.kind === "control" && (n.ctrlPinned || LT_RM_ROLES.has(n.ctrlRole)))
+        return true;
+      return false;
+    };
+    const ltRemovedIds = new Set();
+    for (let i = wf.nodes.length - 1; i >= 0; i--) {
+      const n = wf.nodes[i];
+      if (isLegacyLtNode(n)) {
+        if (n && n.id) ltRemovedIds.add(n.id);
+        wf.nodes.splice(i, 1);
+        ltMigrated = true;
+      }
+    }
+    if (ltRemovedIds.size) {
+      const beforeW = wf.wires.length;
+      dropWiresInPlace(wf.wires, (w) => w && (ltRemovedIds.has(w.from) || ltRemovedIds.has(w.to)));
+      if (wf.wires.length !== beforeW) ltMigrated = true;
+    }
+    const LT_NODE_FIELDS = [
+      "parentTaskId",
+      "ltShellTask",
+      "ltShellPath",
+      "ltShellName",
+      "ltShellTitle",
+      "ltGenType",
+      "__ltSystem",
+      "ctrlPinned",
+      "ctrlRole",
+    ];
+    for (const n of wf.nodes) {
+      if (!n || typeof n !== "object") continue;
+      for (const k of LT_NODE_FIELDS) {
+        if (k in n) {
+          delete n[k];
+          ltMigrated = true;
+        }
+      }
+    }
+    for (const m of wf.marks) {
+      if (!m || typeof m !== "object") continue;
+      if ("parentTaskId" in m) {
+        delete m.parentTaskId;
+        ltMigrated = true;
+      }
+    }
+  }
   stripSuperIoNodes(wf);
   if (typeof wf.workspace !== "string") wf.workspace = "";
   {
@@ -35989,7 +34999,6 @@ function migrateWf(wf) {
       if (!Array.isArray(n.items)) n.items = [];
       delete n.assetLost;
     }
-    if (typeof n.parentTaskId !== "string") n.parentTaskId = "";
     if (n.kind === "anim") {
       const gifPath =
         (n.output && n.output.path) ||
@@ -36014,7 +35023,6 @@ function migrateWf(wf) {
       if (n.attemptIdx == null) n.attemptIdx = 0;
     }
     if (
-      n.kind === "music_gen" ||
       n.kind === "yue_gen" ||
       n.kind === "flux3klein_gen" ||
       n.kind === "qwenimage_gen" ||
@@ -36053,14 +35061,6 @@ function migrateWf(wf) {
       flux3kleinNormalize(n);
     if (n.kind === "qwenimage_gen" && typeof qwenimageNormalize === "function")
       qwenimageNormalize(n);
-    if (n.kind === "task") {
-      normalizeTaskSteps(n);
-      n.running = false;
-      n.output = n.output || null;
-      if (n.taskStatus === "running") n.taskStatus = "pending";
-      if (n.taskStatus !== "done" && n.taskStatus !== "failed" && n.taskStatus !== "blocked")
-        n.taskStatus = n.taskStatus || "pending";
-    }
     if (n.kind === "super") {
       if (typeof n.note !== "string") n.note = "";
       if (!n.expandW) n.expandW = 720;
@@ -36105,8 +35105,6 @@ function migrateWf(wf) {
     if (n.kind === "control") {
       if (n.ctrlAction !== "clear") n.ctrlAction = "run";
       n.ctrlFillOnly = !!n.ctrlFillOnly;
-      n.ctrlRole = n.ctrlRole || "";
-      n.ctrlPinned = !!n.ctrlPinned;
       n.running = false;
     }
     if (n.kind === "judge") {
@@ -36178,16 +35176,26 @@ function migrateWf(wf) {
       n.output = null;
       n.running = false;
     }
-    if (n.kind === "music_gen") {
-      const d = Math.round(Number(n.audioDuration) || 60);
-      n.audioDuration = Math.max(10, Math.min(150, isFinite(d) ? d : 60));
-    }
-    /* YuE2 音乐节点：字段归一（cot 三档 · 文本字段 · 种子 / 摇数） */
+    /* YuE2 音乐节点：字段归一（cot 三档 · 时长/步数/采样参数 · 文本字段 · 种子 / 摇数） */
     if (n.kind === "yue_gen") {
       if (typeof n.style !== "string") n.style = "";
       if (typeof n.lyrics !== "string") n.lyrics = "";
       if (typeof n.abc !== "string") n.abc = "";
       if (n.cot !== "melody" && n.cot !== "off") n.cot = "full";
+      const yd = Number(n.audioDuration);
+      n.audioDuration = Number.isFinite(yd) && yd > 0 ? Math.max(10, Math.min(360, Math.round(yd))) : 0;
+      const yc = Number(n.cfgScale);
+      n.cfgScale = Number.isFinite(yc) && yc > 0 ? Math.max(0.1, Math.min(20, yc)) : 0;
+      const yo = Number(n.odeSteps);
+      n.odeSteps = Number.isFinite(yo) && yo > 0 ? Math.max(4, Math.min(64, Math.round(yo))) : 0;
+      const yt = Number(n.temperature);
+      n.temperature = Number.isFinite(yt) && yt > 0 ? Math.max(0.1, Math.min(2, yt)) : 0;
+      const ytp = Number(n.topP);
+      n.topP = Number.isFinite(ytp) && ytp > 0 ? Math.max(0.1, Math.min(1, ytp)) : 0;
+      const ytk = Number(n.topK);
+      n.topK = Number.isFinite(ytk) && ytk > 0 ? Math.max(1, Math.min(500, Math.round(ytk))) : 0;
+      const yrp = Number(n.repetitionPenalty);
+      n.repetitionPenalty = Number.isFinite(yrp) && yrp >= 1 ? Math.max(1, Math.min(2, yrp)) : 0;
       if (typeof n.yueStatus !== "string") n.yueStatus = "";
       if (typeof n.outputPath !== "string") n.outputPath = "";
       if (n.seed == null || !isFinite(Number(n.seed))) n.seed = 0;
@@ -36229,27 +35237,6 @@ function migrateWf(wf) {
       delete n.filename;
     }
   }
-  /* 修复音乐节点固定端子 toIndex 被压缩错位（P=0 / L=1） */
-  {
-    const byId = new Map(wf.nodes.map((n) => [n.id, n]));
-    const isCtrl = (id) => isControlKind(byId.get(id));
-    for (const n of wf.nodes) {
-      if (n.kind !== "music_gen") continue;
-      const dataWs = (wf.wires || []).filter(
-        (w) => w.to === n.id && !isCtrl(w.from),
-      );
-      if (dataWs.length < 1) continue;
-      const idxs = dataWs.map((w) => Number(w.toIndex));
-      const uniq = new Set(idxs.filter((i) => i === 0 || i === 1));
-      if (uniq.size === dataWs.length && dataWs.length <= 2) continue;
-      dataWs
-        .slice()
-        .sort((a, b) => Number(a.toIndex) - Number(b.toIndex) || String(a.id).localeCompare(String(b.id)))
-        .forEach((w, i) => {
-          w.toIndex = Math.min(i, 1);
-        });
-    }
-  }
   /* 视频节点（Minimax H3）端子布局历史：
       · v1（无 videoPortV2）= 端口0=提示词 + 数据槽 + 末尾动态控制槽；
       · v2（有 videoPortV2）= 端口0=控制 + 端口1=提示词 + 数据槽（控制口在最前）；
@@ -36289,9 +35276,6 @@ function migrateWf(wf) {
   {
     const ids = new Set(wf.nodes.map((n) => n.id));
     const byId = new Map(wf.nodes.map((n) => [n.id, n]));
-    for (const n of wf.nodes) {
-      if (n.parentTaskId && !ids.has(n.parentTaskId)) n.parentTaskId = "";
-    }
     /* 孤儿节点层引用自愈：父级不存在或不是节点层时清空，
        避免节点挂到幽灵父级后从层级视图 / 左侧栏中消失（历史数据损坏的降级：
        节点回到顶层画布，至少可见可操作，不再整体消失）。
@@ -36299,9 +35283,6 @@ function migrateWf(wf) {
     for (const n of wf.nodes) {
       const host = n.parentSuperId ? byId.get(n.parentSuperId) : null;
       if (n.parentSuperId && (!host || !isSuperLikeNode(host))) n.parentSuperId = "";
-    }
-    for (const n of wf.nodes) {
-      if (n.kind === "task") ensureTaskScaffold(n, wf);
     }
     for (const w of wf.wires || []) {
       if (w.fromIndex == null || !isFinite(Number(w.fromIndex))) w.fromIndex = 0;
@@ -36317,17 +35298,10 @@ function migrateWf(wf) {
         const to = byId2.get(w.to);
         const from = byId2.get(w.from);
         if (!to || !from) return false;
-        if (to.kind === "task" && !isControlKind(from)) return false;
-        if (from.kind === "task") {
-          const fi = Number(w.fromIndex || 0);
-          w.fromIndex = fi === 1 ? 1 : 0;
-        }
         return true;
       });
     }
     for (const m of wf.marks || []) {
-      if (typeof m.parentTaskId !== "string") m.parentTaskId = "";
-      if (m.parentTaskId && !ids.has(m.parentTaskId)) m.parentTaskId = "";
       if (typeof m.parentSuperId !== "string") m.parentSuperId = "";
       const mhost = m.parentSuperId ? byId.get(m.parentSuperId) : null;
       if (m.parentSuperId && (!mhost || mhost.kind !== "super")) m.parentSuperId = "";
@@ -36399,23 +35373,19 @@ function migrateWf(wf) {
       }
     }
   }
-  /* 需求等待 / 起点无输入端子：去掉指向它们的旧连线；终点无输出端子 */
+  /* 需求等待无输入端子：去掉指向它们的旧连线 */
   {
     const noIn = new Set(
       wf.nodes
-        .filter(
-          (n) =>
-            n.kind === "wait_file" || n.kind === "timer" || isExecStart(n),
-        )
+        .filter((n) => n.kind === "wait_file" || n.kind === "timer")
         .map((n) => n.id),
     );
-    const noOut = new Set(wf.nodes.filter(isExecEnd).map((n) => n.id));
-    if (noIn.size || noOut.size)
+    if (noIn.size)
       /* 就地删除：整体赋值会换掉数组对象，外部还攥着旧引用的地方（调用方 / 连线袋）
          就会看不到这次清理，与上层共享同一份 wf 的迁移必须保持数组同一性。 */
       wf.wires = dropWiresInPlace(
         wf.wires,
-        (w) => !(w.rel || (!noIn.has(w.to) && !noOut.has(w.from))),
+        (w) => !(w.rel || !noIn.has(w.to)),
       );
   }
   /* 清理组：移除指向不存在节点的引用，空组删除 */
@@ -36441,6 +35411,7 @@ function migrateWf(wf) {
   const dynCtrlMoved =
     typeof syncAllDynCtrlWires === "function" && syncAllDynCtrlWires(wf);
   return (
+    ltMigrated ||
     videoPortMigrated ||
     shellBridgeFilled ||
     layerPruned > 0 ||

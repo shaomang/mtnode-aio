@@ -67,9 +67,6 @@ const NP_EXCLUDE_KINDS = {
   input_file: 1,
   asset: 1,
   super: 1,
-  deliver: 1,
-  ltout: 1,
-  ltart: 1,
   db_table: 1,
   db_replica: 1,
   __empty__: 1,
@@ -79,7 +76,7 @@ const NP_EXCLUDE_KINDS = {
 const NP_DENY_KEYS = {
   id: 1, kind: 1, title: 1, w: 1, h: 1, x: 1, y: 1, note: 1, tags: 1,
   ro: 1, batch: 1, batchMode: 1, entries: 1, items: 1,
-  text: 1, prompt: 1, task: 1, goal: 1, steps: 1, jscode: 1, description: 1,
+  text: 1, prompt: 1, goal: 1, steps: 1, jscode: 1, description: 1,
   files: 1, tableDef: 1, rows: 1, toolConfig: 1,
   devStatus: 1, devFiles: 1, devPath: 1, devKind: 1, devColor: 1, devModel: 1,
   devProvider: 1, devPreset: 1, devEffort: 1,
@@ -100,23 +97,45 @@ const NP_DENY_KEYS = {
   /* 「文本处理节点转智能节点」已移除：这条不再是可覆写配置 */
   agent: 1,
 };
-/* lt*（长周期任务的绑定字段）与一批运行期字段按前缀排除；*Status 是节点自己写的运行态 */
-const NP_DENY_PREFIX = ["lt", "np"];
+/* np* 等运行期字段按前缀排除；*Status 是节点自己写的运行态 */
+const NP_DENY_PREFIX = ["np"];
 
 /* 同名键的按节点类型豁免（键 → 类型）。上面的名单是**全局**的，为「内容 / 结构」而设，
-   但同一个名字在另一些节点上是正式配置 —— 典型是 `steps`：task 节点是子步骤标题数组
-   （内容，走连线 / 节点字段），video_gen（Minimax H3）是采样步数（数字，NODE_DEFAULTS 里
-   默认 20，运行时 Number(node.steps) || 20 下发给后端）。全局名单把后者一起拦了，跑 H3
-   时就弹「steps 是结构 / 内容字段」并丢掉这个配置。这里只放开点名的键，其余照旧禁止。 */
+   但同一个名字在另一些节点上是正式配置 —— 典型是 `steps`：video_gen（Minimax H3）是
+   采样步数（数字，NODE_DEFAULTS 里默认 20，运行时 Number(node.steps) || 20 下发给后端）。
+   全局名单把后者一起拦了，跑 H3 时就弹「steps 是结构 / 内容字段」并丢掉这个配置。 */
 const NP_DENY_EXEMPT = {
   video_gen: { steps: "number" },
 };
+
+function npComfyCustomParams(node) {
+  if (!node || !String(node.workflowId || "").trim()) return [];
+  const isComfy =
+    (typeof isCustomComfyNode === "function" && isCustomComfyNode(node)) ||
+    (typeof isCustomVideoGen === "function" && isCustomVideoGen(node)) ||
+    (Array.isArray(node.wfParams) && node.wfParams.length > 0);
+  if (!isComfy || !Array.isArray(node.wfParams)) return [];
+  return node.wfParams.filter((p) => p && typeof p.key === "string" && p.key.trim() && !p.stale);
+}
+
+function npWfParamJsonType(pType) {
+  const t = String(pType || "text").toLowerCase();
+  if (t === "number" || t === "seed") return "number";
+  if (t === "boolean") return "boolean";
+  if (t === "image_list") return "array";
+  return "string";
+}
 
 function npIsDeniedKey(k, node) {
   const s = String(k || "");
   if (!s) return true;
   const ex = node && node.kind ? NP_DENY_EXEMPT[node.kind] : null;
   if (ex && Object.prototype.hasOwnProperty.call(ex, s)) return false;
+  const wfParams = npComfyCustomParams(node);
+  if (wfParams.length) {
+    if (s === "wfParamValues") return false;
+    if (wfParams.some((p) => p.key === s)) return false;
+  }
   if (NP_DENY_KEYS[s]) return true;
   if (/Status$/.test(s)) return true;
   for (const p of NP_DENY_PREFIX) if (s.indexOf(p) === 0 && s.length > p.length) {
@@ -131,7 +150,7 @@ function npDenyHint(key, node) {
   const kind = (node && node.kind) || "";
   if (key === "agent")
     return I18n.t("「文本处理节点转智能节点」已移除，不能由参数开启（只保留旧节点原状）");
-  if (key === "steps" && (kind === "task" || kind === "agent_task"))
+  if (key === "steps" && kind === "agent_task")
     return I18n.t("是该节点的子步骤内容，不能由参数覆写（请用节点 steps 字段 / canvas_edit 的 steps）");
   return I18n.t("是结构 / 内容字段，不能由参数覆写（已忽略）");
 }
@@ -244,6 +263,21 @@ function npAllowedMap(node) {
     if (out[k] || npIsDeniedKey(k, node)) continue;
     out[k] = { type: "string", def: "" };
   }
+  /* 自建 ComfyUI 工作流节点（含社区工作流）：把已映射的 wfParams 键和 wfParamValues 暴露为 9001 可覆写键 */
+  const wfParams = npComfyCustomParams(node);
+  if (wfParams.length) {
+    const bag = {};
+    for (const p of wfParams) {
+      const jt = npWfParamJsonType(p.type);
+      bag[p.key] = { type: jt, def: p.defaultValue };
+      out[p.key] = {
+        type: jt,
+        def: p.defaultValue !== undefined ? p.defaultValue : out[p.key] ? out[p.key].def : undefined,
+        _wfParam: p,
+      };
+    }
+    out.wfParamValues = { type: "object", def: bag, fields: bag, _wfParamBag: true };
+  }
   return out;
 }
 /* 少数「设置窗里有、NODE_DEFAULTS 里没有」的配置项（保持显式，不猜） */
@@ -258,12 +292,26 @@ const NP_EXTRA_KEYS = {
 /** canvas_get / 设置窗用的 schema 列表。 */
 function npSchemaOf(node) {
   const map = npAllowedMap(node);
-  return Object.keys(map).map((k) => ({
-    key: k,
-    type: map[k].type,
-    def: map[k].def,
-    now: node ? node[k] : undefined,
-  }));
+  const wfVals = node && npIsPlainObject(node.wfParamValues) ? node.wfParamValues : {};
+  return Object.keys(map).map((k) => {
+    const entry = map[k];
+    const now = entry._wfParam
+      ? Object.prototype.hasOwnProperty.call(wfVals, k)
+        ? wfVals[k]
+        : entry.def
+      : entry._wfParamBag
+        ? wfVals
+        : node
+          ? node[k]
+          : undefined;
+    return {
+      key: k,
+      type: entry.type,
+      def: entry.def,
+      now,
+      _wfParam: entry._wfParam || null,
+    };
+  });
 }
 
 /* ───────────── 参数说明表（「参数覆写」右上文档按钮的数据源） ─────────────
@@ -292,7 +340,7 @@ const NP_KEY_DOC = {
   attempts: "抽卡次数 1–10；多次时输出带 #1、#2…",
   seed: "随机种子；0 = 每次随机",
   rerollSeed: "每次运行后种子 +1（连抽不同结果）",
-  steps: "采样步数（Minimax H3）：越多越细、越慢，常用 20；task 节点的子步骤不走这个键",
+  steps: "采样步数（Minimax H3）：越多越细、越慢，常用 20",
   duration: "时长（秒）",
   fps: "帧率 1–60",
   size: "尺寸 / 画幅（图像尺寸档，或视频分辨率 宽x高）",
@@ -413,6 +461,19 @@ const NP_KEY_DOC = {
 
 /** 一个键的说明；没有收录时按类型 + 默认值兜一句（文档窗不留空）。 */
 function npKeyDoc(key, info) {
+  if (info && info._wfParam) {
+    const p = info._wfParam;
+    return (
+      "工作流参数（" +
+      String(p.label || p.key) +
+      " · " +
+      String(p.type || "text") +
+      "）"
+    );
+  }
+  if (String(key || "") === "wfParamValues") {
+    return "自建工作流参数映射值对象（{ 键: 值 }）；也可直接在 JSON 顶层写各工作流参数键名覆写";
+  }
   const hit = NP_KEY_DOC[String(key || "")];
   if (hit) return hit;
   if (/(Path|path)$/.test(String(key))) return "路径；相对路径按画布工作目录解析";
@@ -700,11 +761,66 @@ function npDefaultOf(node, key) {
   return undefined;
 }
 
-/** 把一份参数套到节点上（临时）；返回 restore()。pluginParams 走浅合并 + 还原。 */
+/** 把一份参数套到节点上（临时）；返回 restore()。pluginParams 与 wfParamValues 走合并 + 还原。 */
 function npApplyValues(node, read) {
   const saved = [];
   const applied = {};
+  const allowed = npAllowedMap(node);
   const keys = Object.keys(read.values || {});
+
+  let wfValsPrepared = false;
+  let nextWfVals = null;
+  const ensureWfVals = () => {
+    if (wfValsPrepared) return;
+    wfValsPrepared = true;
+    const hadWf = Object.prototype.hasOwnProperty.call(node, "wfParamValues");
+    const oldWf = node.wfParamValues;
+    saved.push(() => {
+      if (hadWf) node.wfParamValues = oldWf;
+      else delete node.wfParamValues;
+    });
+    nextWfVals = npIsPlainObject(oldWf) ? Object.assign({}, oldWf) : {};
+    node.wfParamValues = nextWfVals;
+  };
+
+  let seedSaved = false;
+  const overrideSeed = (seedNum) => {
+    if (!Number.isFinite(seedNum)) return;
+    if (!seedSaved) {
+      seedSaved = true;
+      const hadSeed = Object.prototype.hasOwnProperty.call(node, "seed");
+      const oldSeed = node.seed;
+      const hadReroll = Object.prototype.hasOwnProperty.call(node, "rerollSeed");
+      const oldReroll = node.rerollSeed;
+      saved.push(() => {
+        if (hadSeed) node.seed = oldSeed;
+        else delete node.seed;
+        if (hadReroll) node.rerollSeed = oldReroll;
+        else delete node.rerollSeed;
+      });
+    }
+    node.seed = Math.round(seedNum);
+    node.rerollSeed = false;
+  };
+
+  const applyOneWfParam = (pKey, pDef, rawVal) => {
+    ensureWfVals();
+    if (rawVal === null) {
+      delete nextWfVals[pKey];
+      return undefined;
+    }
+    const pType = String((pDef && pDef.type) || "text").toLowerCase();
+    let v = rawVal;
+    if (pType === "image" || pType === "mask" || pType === "video" || pType === "audio") {
+      v = npResolvePathValue("filePath", v);
+    } else if (pType === "image_list" && Array.isArray(v)) {
+      v = v.map((item) => (typeof item === "string" ? npResolvePathValue("filePath", item) : item));
+    }
+    nextWfVals[pKey] = v;
+    if (pKey === "seed" || pType === "seed") overrideSeed(Number(v));
+    return v;
+  };
+
   for (const key of keys) {
     const val = read.values[key];
     if (key === "pluginParams") {
@@ -714,6 +830,21 @@ function npApplyValues(node, read) {
       });
       node.pluginParams = npDeepMerge(cur, val);
       applied[key] = val;
+      continue;
+    }
+    if (key === "wfParamValues" && npIsPlainObject(val)) {
+      const wfParams = npComfyCustomParams(node);
+      const outBag = {};
+      for (const [pk, pv] of Object.entries(val)) {
+        const pDef = wfParams.find((p) => p.key === pk) || null;
+        outBag[pk] = applyOneWfParam(pk, pDef, pv);
+      }
+      applied[key] = outBag;
+      continue;
+    }
+    const entry = allowed[key];
+    if (entry && entry._wfParam) {
+      applied[key] = applyOneWfParam(key, entry._wfParam, val);
       continue;
     }
     const had = Object.prototype.hasOwnProperty.call(node, key);
@@ -1178,10 +1309,20 @@ function npSettingsSection(ctx) {
       none.style.cssText = "grid-column:1 / -1;opacity:.7";
       table.appendChild(none);
     }
+    const allowed = npAllowedMap(node);
+    const wfVals = npIsPlainObject(node.wfParamValues) ? node.wfParamValues : {};
     for (const k of keys) {
-      const cur = k === "pluginParams" ? JSON.stringify(node.pluginParams || {}) : String(node[k]);
-      const eff =
+      const ent = allowed[k];
+      const cur =
         k === "pluginParams"
+          ? JSON.stringify(node.pluginParams || {})
+          : k === "wfParamValues"
+            ? JSON.stringify(wfVals)
+            : ent && ent._wfParam
+              ? String(Object.prototype.hasOwnProperty.call(wfVals, k) ? wfVals[k] : ent.def)
+              : String(node[k]);
+      const eff =
+        k === "pluginParams" || k === "wfParamValues"
           ? JSON.stringify(read.values[k])
           : String(npResolvePathValue(k, read.values[k]));
       const a = npEl("div", "", k);

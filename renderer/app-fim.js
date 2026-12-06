@@ -1834,7 +1834,139 @@
       } catch (_) {}
     }
     if (!on) hide(); /* 关掉总开关：正在显示的 ghost 立刻收 */
+    try {
+      syncAppFimBtn(on);
+    } catch (_) {}
+    try {
+      window.dispatchEvent(new CustomEvent("mtnode-fim-changed", { detail: { on: on } }));
+    } catch (_) {}
     return done;
+  }
+
+  /* ── 应用窗口基座：footer 输入补全开关按钮（#mtnode-fim-toggle）─────────────
+     仅在应用窗口（非 MTNode 主窗口，主窗口已有左下 #btnFim）挂载；融入应用自己的
+     footer（紧邻听写条 / 作者标签同一行），没 footer 时退回宿主固定底栏，绝不浮空挡内容。 */
+  let appFimBtn = null;
+  let appFimStyle = null;
+  function isAppWindowContext() {
+    try {
+      if (document.getElementById("btnFim")) return false; /* 主窗口已有专用 #btnFim */
+      const c = cfg();
+      if (c && c.app === true) return true;
+      return !!(window.appHost && typeof window.appHost.textGenStream === "function");
+    } catch (_) {
+      return false;
+    }
+  }
+  function ensureAppFimBtnCss() {
+    if (appFimStyle && appFimStyle.parentElement) return;
+    if (!document.head && !document.documentElement) return;
+    if (document.getElementById("mtnode-fim-toggle-css")) return;
+    const st = document.createElement("style");
+    st.id = "mtnode-fim-toggle-css";
+    st.textContent =
+      ".mtn-fim-btn{display:inline-flex;align-items:center;gap:5px;padding:1px 9px;margin:0 0 0 6px;" +
+      "border:1px solid var(--line,var(--border,rgba(127,127,127,.35)));border-radius:999px;" +
+      "background:transparent;color:var(--fg,var(--text,inherit));font:inherit;font-size:.86em;line-height:1.6;" +
+      "cursor:pointer;white-space:nowrap;flex:0 0 auto;vertical-align:middle;user-select:none;opacity:.68;" +
+      "transition:opacity .14s ease,border-color .14s ease,color .14s ease,background .14s ease}" +
+      ".mtn-fim-btn:hover,.mtn-fim-btn:focus-visible{opacity:1;border-color:var(--accent,#5ea8ff)}" +
+      ".mtn-fim-btn:focus{outline:none}" +
+      ".mtn-fim-btn .mtn-fim-dot{width:6px;height:6px;border-radius:50%;background:currentColor;opacity:.42;flex:0 0 auto;" +
+      "transition:background .14s ease,opacity .14s ease,box-shadow .14s ease}" +
+      ".mtn-fim-btn.is-on{position:relative;opacity:1;border-color:var(--accent,#38b27a)}" +
+      ".mtn-fim-btn.is-on .mtn-fim-dot{background:var(--accent,#38b27a);opacity:1;box-shadow:0 0 6px var(--accent,#38b27a)}" +
+      /* 呼吸灯外框（用户口径）：环在按钮外沿，只呼吸它自己的透明度与光晕 */
+      "@keyframes mtnFimBreathRing{0%,100%{opacity:.22;box-shadow:0 0 0 0 rgba(56,178,122,0)}50%{opacity:.95;box-shadow:0 0 8px 1px rgba(56,178,122,.5)}}" +
+      ".mtn-fim-btn.is-on::after{content:\"\";position:absolute;inset:-3px;border-radius:999px;" +
+      "border:1px solid var(--accent,#38b27a);pointer-events:none;animation:mtnFimBreathRing 1.9s ease-in-out infinite}" +
+      "@media (prefers-reduced-motion: reduce){.mtn-fim-btn.is-on::after{animation:none;opacity:.7}}";
+    (document.head || document.documentElement).appendChild(st);
+    appFimStyle = st;
+  }
+  function syncAppFimBtn(forcedOn) {
+    if (!appFimBtn) return;
+    const on = typeof forcedOn === "boolean" ? forcedOn : !!cfg().on;
+    appFimBtn.classList.toggle("is-on", on);
+    appFimBtn.setAttribute("aria-pressed", on ? "true" : "false");
+    const zh = (() => {
+      try {
+        const l = String(document.documentElement.getAttribute("lang") || "").toLowerCase();
+        if (l.indexOf("en") === 0) return false;
+      } catch (_) {}
+      return true;
+    })();
+    const label = zh ? "补全" : "FIM";
+    const tip = on
+      ? zh
+        ? "AI 输入补全：已开启（点击或按 Ctrl+Tab 关闭；输入框按 Tab 触发/采纳）"
+        : "AI completion: ON (click or Ctrl+Tab to turn off; press Tab in inputs)"
+      : zh
+        ? "AI 输入补全：已关闭（点击或按 Ctrl+Tab 开启）"
+        : "AI completion: OFF (click or Ctrl+Tab to turn on)";
+    appFimBtn.title = tip;
+    appFimBtn.setAttribute("aria-label", tip);
+    const txt = appFimBtn.querySelector(".mtn-fim-txt");
+    if (txt) txt.textContent = label;
+  }
+  function placeAppFimBtn() {
+    if (!appFimBtn || !document.body) return;
+    try {
+      /* 优先跟在作者目录组 / 作者按钮 / 听写区同一行；其次应用自己的 footer；最后宿主底栏 */
+      const dirs = document.getElementById("mtnode-author-dirs");
+      const auth = document.getElementById("mtnode-author");
+      const dict = document.getElementById("mtnode-dictate-zone");
+      const anchor = (dirs && dirs.parentElement) || (auth && auth.parentElement) || (dict && dict.parentElement);
+      if (anchor) {
+        const ref = (dirs && dirs.parentElement === anchor && dirs) || (auth && auth.parentElement === anchor && auth) || (dict && dict.parentElement === anchor && dict);
+        if (ref) {
+          if (appFimBtn.parentElement !== anchor || appFimBtn.previousSibling !== ref) {
+            anchor.insertBefore(appFimBtn, ref.nextSibling);
+          }
+          return;
+        }
+      }
+      const sels = ["footer", ".app-foot", ".foot", "#appFoot"];
+      for (let i = 0; i < sels.length; i++) {
+        const f = document.querySelector(sels[i]);
+        if (f && f.id !== "mtnode-author-bar" && f.id !== "mtnode-dictate-bar") {
+          if (appFimBtn.parentElement !== f) f.appendChild(appFimBtn);
+          return;
+        }
+      }
+      const bar = document.getElementById("mtnode-author-bar") || document.getElementById("mtnode-dictate-bar");
+      if (bar) {
+        if (appFimBtn.parentElement !== bar) bar.appendChild(appFimBtn);
+        return;
+      }
+    } catch (_) {}
+  }
+  function mountAppFimBtn() {
+    if (appFimBtn || !document.body || !isAppWindowContext()) return;
+    ensureAppFimBtnCss();
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.id = "mtnode-fim-toggle";
+    btn.className = "mtn-fim-btn";
+    btn.innerHTML = '<span class="mtn-fim-dot" aria-hidden="true"></span><span class="mtn-fim-txt"></span>';
+    btn.addEventListener("click", function (ev) {
+      if (ev && ev.preventDefault) ev.preventDefault();
+      if (ev && ev.stopPropagation) ev.stopPropagation();
+      toggleOn(!cfg().on);
+    });
+    appFimBtn = btn;
+    syncAppFimBtn();
+    placeAppFimBtn();
+    [150, 600, 1500].forEach(function (ms) {
+      setTimeout(placeAppFimBtn, ms);
+    });
+    try {
+      window.addEventListener("mtnode-fim-changed", function (ev) {
+        const d = ev && ev.detail;
+        syncAppFimBtn(d && typeof d.on === "boolean" ? d.on : undefined);
+      });
+      window.addEventListener("mtnode-dictate-zone", placeAppFimBtn);
+    } catch (_) {}
   }
 
   /* Tab 仲裁（本轮的两模式口径，改之前先读完这段）：
@@ -1949,6 +2081,9 @@
         window.MTNodeFim.onChange(function (c) {
           if (!c || c.on !== true) hide();
         });
+    } catch (_) {}
+    try {
+      mountAppFimBtn();
     } catch (_) {}
   }
 

@@ -26,6 +26,7 @@ import {
 } from "./alipay-provider.mjs";
 import { qrDataUrl } from "./qr-encode.mjs";
 import { createRelay } from "./relay.mjs";
+import { createComputeBridge } from "./compute-bridge.mjs";
 import { makeAppThumb, makeAppShot, decodeImage, THUMB_W, THUMB_H } from "./thumb.mjs";
 import { createTips, TIP_TARGET_KINDS } from "./tips.mjs";
 import { createComments } from "./comments.mjs";
@@ -426,6 +427,10 @@ for (const sig of ["SIGINT", "SIGTERM"]) {
   });
 }
 
+// 用户 O(1) 内存索引 + 按 userId 串行写穿链（必须位于 top-level await bootstrapAccountStore() 之前避免 TDZ）
+const userByIdMap = new Map();
+const userPatchQueues = new Map();
+
 // 启动即从账户存储把 users / sessions / identities 载入内存缓存（见 bootstrapAccountStore）。
 await bootstrapAccountStore();
 
@@ -549,6 +554,7 @@ async function ensureIdentityIndex() {
 async function bootstrapAccountStore() {
   await accountStore.ready();
   db.users = await accountStore.listUsers();
+  rebuildUserByIdIndex();
   db.sessions = await accountStore.listSessions();
   db.identities = await accountStore.listIdentities();
   await ensureIdentityIndex();
@@ -1113,18 +1119,49 @@ function normalizeNickname(raw) {
 async function createUser(fields) {
   const u = await accountStore.createUser(fields);
   db.users.push(u);
+  if (u && u.id) userByIdMap.set(String(u.id), u);
   return u;
 }
 
-// 用户字段写穿：先落 account-store，成功后同步内存缓存；返回落库后的用户（失败为 null）。
-async function applyUserPatch(id, patch) {
-  const next = await accountStore.updateUser(id, patch);
-  if (next) {
-    const i = db.users.findIndex((x) => x.id === id);
-    if (i >= 0) db.users[i] = next;
-    else db.users.push(next);
+function rebuildUserByIdIndex() {
+  userByIdMap.clear();
+  for (const u of db.users || []) {
+    if (u && u.id) userByIdMap.set(String(u.id), u);
   }
-  return next;
+}
+function getUserCached(uid) {
+  const k = String(uid || "");
+  if (!k) return null;
+  const hit = userByIdMap.get(k);
+  if (hit) return hit;
+  const found = (db.users || []).find((u) => u && u.id === k) || null;
+  if (found) userByIdMap.set(k, found);
+  return found;
+}
+
+// 用户字段写穿：按 id 串行化 → 先落 account-store → 成功后同步内存缓存与 O(1) 索引。
+async function applyUserPatch(id, patch) {
+  const uid = String(id || "");
+  if (!uid) return null;
+  const prev = userPatchQueues.get(uid) || Promise.resolve();
+  const cur = prev
+    .catch(() => {})
+    .then(async () => {
+      const next = await accountStore.updateUser(uid, patch);
+      if (next) {
+        const i = db.users.findIndex((x) => x.id === uid);
+        if (i >= 0) db.users[i] = next;
+        else db.users.push(next);
+        userByIdMap.set(uid, next);
+      }
+      return next;
+    });
+  userPatchQueues.set(uid, cur);
+  try {
+    return await cur;
+  } finally {
+    if (userPatchQueues.get(uid) === cur) userPatchQueues.delete(uid);
+  }
 }
 
 /* ========================================================================== *
@@ -1679,6 +1716,7 @@ async function resolveWechatOwner({ userId, unionid, openid, nickname }) {
       db.sessions = (db.sessions || []).filter((s) => s.userId !== owner.id);
       await accountStore.deleteUser(owner.id);
       db.users = (db.users || []).filter((u) => u.id !== owner.id);
+      userByIdMap.delete(String(owner.id));
       // 清掉临时账号残留的身份索引（占位 username 等）：删号不会自动清身份，
       // 不清就会永久占着那个占位名（悬挂条目指向已不存在的 userId）。
       await ensureIdentityIndex();
@@ -5975,6 +6013,11 @@ async function handle(req, res) {
     return relay.handle({ req, res, p, method, user, url, clientIp: clientIp(req) });
   }
 
+  // 算力共享（Phase 0 私密算力桥：在线节点发现 / 好友共享组 / 加密兜底槽 / 密钥公平交换）。
+  if (p === "/api/compute" || p.startsWith("/api/compute/")) {
+    return computeBridge.handleHttp({ req, res, p, method, user, url });
+  }
+
   const jsonBody = async () => {
     /* 上架链路的写接口放宽到 MAX_BODY_APP_UPLOAD（见 appUploadRoute 的注释），
        其它接口一字不动地守 MAX_BODY。 */
@@ -6032,6 +6075,7 @@ async function handle(req, res) {
           publicBase: RELAY_PUBLIC_BASE,
         };
       })(),
+      compute: computeBridge && typeof computeBridge.getMetrics === "function" ? computeBridge.getMetrics() : null,
     });
   }
 
@@ -6337,6 +6381,7 @@ async function handle(req, res) {
         // 极端并发：号码已被其它账号认领，回退为登录既有账号。
         await accountStore.deleteUser(u.id);
         db.users = db.users.filter((x) => x.id !== u.id);
+        userByIdMap.delete(String(u.id));
         u = identityGet("phone", phone);
         created = false;
       }
@@ -9703,6 +9748,42 @@ async function handle(req, res) {
     return send(res, 200, out);
   }
 
+  // 批量调账：勾选多个账号后一次提交，逐个账号各记一笔（逐个走 wallet.adjustBalance，逐条回执）。
+  if (method === "POST" && p === "/api/admin/users/adjust-batch") {
+    const a = requireAdmin(req, res);
+    if (!a) return;
+    const b = await jsonBody();
+    const ids = Array.from(new Set(
+      (Array.isArray(b.ids) ? b.ids : []).map((x) => String(x || "").trim()).filter(Boolean),
+    ));
+    if (!ids.length) return send(res, 400, { ok: false, code: "NO_TARGETS", error: "先勾选至少一个账号" });
+    const deltaCents = Math.round(centsOfYuan(Number(b.deltaYuan)));
+    if (!deltaCents) return send(res, 400, { ok: false, code: "INVALID_AMOUNT", error: "调账金额无效（不得为 0）" });
+    const note = String(b.note || "").trim();
+    if (!note) return send(res, 400, { ok: false, code: "NOTE_REQUIRED", error: "调账必须填写备注" });
+    const operator = a.user.username || a.user.id;
+    const items = [];
+    for (const id of ids) {
+      const target = (db.users || []).find((u) => u.id === id) || findUserByName(id);
+      if (!target) {
+        items.push({ id: id, name: id, ok: false, code: "USER_NOT_FOUND", error: "账号不存在" });
+        continue;
+      }
+      const r = await wallet.adjustBalance({ user: target, deltaCents: deltaCents, note: note, operator: operator });
+      if (!r.ok) {
+        items.push({ id: target.id, name: target.username || target.id, ok: false, code: r.code, error: r.error });
+        continue;
+      }
+      items.push({ id: target.id, name: target.username || target.id, ok: true, balanceYuan: yuanOfCents(totalCentsOf(target)) });
+    }
+    const applied = items.filter((x) => x.ok).length;
+    console.log(
+      "[admin] 批量调账 " + yuanOfCents(deltaCents) + " 元 · 成功 " + applied + " / " + ids.length +
+        " by " + operator + "：" + note,
+    );
+    return send(res, 200, { ok: true, applied: applied, failed: ids.length - applied, items: items });
+  }
+
   /* 管理台「流水」页的时间窗口（本次需求：每笔中转扣费都会写一条流水，页面默认只看近 30 天）。
      档位与大页「调用流水」同一套（今日 / 近 7 天 / 近 30 天 / 全部），起点按**服务器本地时区的自然日**；
      窗口只影响列表与 CSV 导出的范围，不碰任何记账、金额与保留策略（账本一条不删）。 */
@@ -10472,6 +10553,24 @@ async function appLegacyVisibilityHealOnce() {
   return hit.length;
 }
 
+const computeBridge = createComputeBridge({
+  dataDir: DATA_DIR,
+  wallet,
+  getUserById: (uid) => getUserCached(uid),
+  searchUsers: (q) => {
+    const kw = String(q || "").trim().toLowerCase();
+    if (!kw) return [];
+    return (db.users || []).filter(
+      (u) =>
+        u &&
+        (String(u.id || "").toLowerCase().includes(kw) ||
+          String(u.username || "").toLowerCase().includes(kw) ||
+          String(u.nickname || "").toLowerCase().includes(kw)),
+    );
+  },
+  log: (line) => console.log(line),
+});
+
 const server = http.createServer((req, res) => {
   const _t0 = process.hrtime.bigint();
   const _path = String(req.url || "").split("?")[0];
@@ -10487,6 +10586,17 @@ const server = http.createServer((req, res) => {
       console.error("[mtnode-store] " + (req.method || "GET") + " " + _path + " 失败：" + ((e && e.stack) || e));
     }
     if (!res.headersSent) send(res, status, { ok: false, error: e.message || String(e) });
+  });
+});
+
+server.on("upgrade", (req, socket, head) => {
+  computeBridge.handleUpgrade(req, socket, head, (r, isRelay) => authUser(r, isRelay)).then((handled) => {
+    if (!handled) {
+      socket.write("HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n");
+      socket.destroy();
+    }
+  }).catch(() => {
+    try { socket.destroy(); } catch {}
   });
 });
 

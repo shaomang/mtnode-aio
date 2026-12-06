@@ -4,6 +4,11 @@ if (process.argv.includes("--mtnode-pet")) {
   require("./pet/standalone-main.js");
   return;
 }
+/* 应用独立进程（Standalone）：彻底脱离 MTNode 主进程运行，必须带 --mtnode-app-standalone */
+if (process.argv.includes("--mtnode-app-standalone")) {
+  require("./app-standalone-main.js");
+  return;
+}
 /* llama.cpp 托盘独立进程：MTNode 退出时由宿主收尾一并结束（见本文件 before-quit） */
 if (process.argv.includes("--mtnode-llama-tray")) {
   require("./llama/tray-main.js");
@@ -150,11 +155,10 @@ const { registerBackendRegistryIpc, shutdownBackendRegistry } = require("./main-
 const { registerManifestIpc } = require("./main-manifest.js");
 /* 质检节点（qa_text / qa_image / qa_video / qa_audio / qa_file）：ffprobe 硬指标 / 抽帧交给 VLM / 评分模板扫描 / 报告落盘 qa/reports/（见 main-qa-media.js） */
 const { registerQaMediaIpc } = require("./main-qa-media.js");
-const { registerMusic3Ipc, shutdownMusic3UiOnly } = require("./music3/main-music3.js");
 /* MOSS-Music 本地音乐理解（kind mossmusic）：主进程宿主 + 控制台窗；后端单例有意不随 MTNode 退出
    （见 moss-music/main-moss-music.js 文件头）—— before-quit 只关控制台窗，不停它的 8790 服务。 */
 const { registerMossMusicIpc, shutdownMossMusicUiOnly } = require("./moss-music/main-moss-music.js");
-/* 本地音乐生成后端（YuE2）：与 Music3 同族，退出时由 before-quit 收尾一并结束 */
+/* 本地音乐生成后端（YuE2）：退出时由 before-quit 收尾一并结束 */
 const { registerYueIpc, shutdownYueUiOnly } = require("./yue/main-yue.js");
 const { registerH3Ipc, shutdownH3UiOnly } = require("./h3/main-h3.js");
 const {
@@ -167,6 +171,9 @@ const { initPluginErrorBus, resetDebounce } = require("./plugin-error-repair.js"
 /* 插件**安装窗**编排：8 个后端宿主 + 窗口插件 + 桌宠的安装链统一在这只窗里逐步骤显示；
    各宿主把安装脚本的步骤行上报到这里，失败停在失败步并给「交给 mtnode 会话修复」（见 plugins/main-install.js） */
 const installHost = require("./plugins/main-install.js");
+/* ComfyUI 统一控制台主题总线（4 档主题实时同步到已开的控制台窗口） */
+const comfyTheme = require("./comfy/comfy-theme.js");
+const comfyConsoleHost = require("./comfy/main-comfy-console.js");
 /* 安装进程树的统一登记/强杀（powershell → pip / python / curl）：取消安装与**应用退出**都走它 */
 const installKillCore = require("./plugins/install-cancel.js");
 /* 插件**安装后自检**的内核（本轮需求）：各生成类宿主在 require 期登记自己的自检，
@@ -240,6 +247,7 @@ const {
   registerAppsIpc,
   shutdownApps,
   setQuitHandler,
+  notifyWindowChanged: notifyAppWindowChanged,
   /* 画布镜像的脏标记 + 空闲/退出刷（任务 7/8）：画布落盘链只记脏，不再每次同步镜像一份
      （真正的写镜像在 apps-store.js 的 mirrorAppCanvas 里，这里不再需要它） */
   markAppCanvasMirror,
@@ -249,6 +257,10 @@ const {
   hostImageGenerate,
   imageBackendsForUi,
 } = require("./apps-store.js");
+/* Standalone 独立应用入口生成（.exe）与本机宿主桥接服务（独立应用按需回调 MTNode） */
+const { writeRuntimeManifest } = require("./app-standalone-launcher.js");
+const { createHostBridgeServer } = require("./app-standalone-bridge.js");
+let standaloneHostBridge = null;
 /* 应用节点（画布上的 kind appnode）：可绑清单 / 应用解析 / 数据根（落在画布工作目录的
    apps-data 里）/ 工作目录内文件读写。见 apps-node-store.js。 */
 const { registerAppsNodeIpc } = require("./apps-node-store.js");
@@ -257,17 +269,15 @@ const { registerAppsNodeIpc } = require("./apps-node-store.js");
 const { createAppHostBridge } = require("./app-host-bridge.js");
 /* 全局音视频互斥锁（本地大模型一张卡只跑一个）：应用通道列图像后端 / 出图前先看它 */
 const mediaGenLock = require("./media-gen-global-lock.js");
-/* 本地模型显存释放编排器（h3 / music3 / yue / llama 共用一套口径）：
+/* 本地模型显存释放编排器（h3 / yue / llama 共用一套口径）：
    运行前先释放别人的、收尾再释放自己的，治好「显存没还回去 → 下一个后端卡死」（见 local-model-vram.js） */
 const vramRelease = require("./local-model-vram.js");
 /* 系统资源探针（顶栏「性能」面板的数据真源：CPU / 内存 / GPU / 磁盘 / 网速 / 连接数 /
    后端端口监听）。采样要 spawn nvidia-smi / PowerShell / netstat，且重查询必须缓存，
    所以统一收在主进程一处，渲染层只拉读数（见 perf-probe.js 顶部口径）。 */
 const perfProbe = require("./perf-probe.js");
-/* 长周期任务系统：运行态 checkpoint / 交付目录 / 长期记忆（SQLite+FTS5），全在数据目录 */
-const { registerLongtaskIpc } = require("./longtask-store.js");
 /* AI 事实库（每张画布一份的极简条例库）：固定文件 <画布文件夹>/团队事实库/AI/ai-facts.json
-   的主进程读写 + 落盘守卫，并承接旧长期记忆的一次性迁移（见 ai-facts-store.js） */
+   的主进程读写 + 落盘守卫（见 ai-facts-store.js） */
 const { registerAiFactsIpc } = require("./ai-facts-store.js");
 /* 「活动流」留痕库（浏览器动作 + shell 命令 + 文件读写摘要；只落个人数据目录，
    不进模型上下文）。见 activity-store.js 顶部口径。 */
@@ -480,10 +490,6 @@ function dsh() {
       onEvent: (ev) => {
         dshSendEvent(ev);
         try {
-          const { onMusic3DshEvent } = require("./music3/main-music3.js");
-          if (typeof onMusic3DshEvent === "function") onMusic3DshEvent(ev);
-        } catch {}
-        try {
           const { onYueDshEvent } = require("./yue/main-yue.js");
           if (typeof onYueDshEvent === "function") onYueDshEvent(ev);
         } catch {}
@@ -565,7 +571,7 @@ async function applySelfLoop(cfg) {
 }
 
 let mcpHost = null;
-/* 媒体生成执行体（MCP 的 mtnode_generate 用）：单例，四路后端按需 require ——
+/* 媒体生成执行体（MCP 的 mtnode_generate 用）：单例，三路后端按需 require ——
    没装/没启用的后端不该在启动时就把它那套依赖拉起来。 */
 let mediaAgentInst = null;
 function mediaAgent() {
@@ -573,9 +579,7 @@ function mediaAgent() {
     mediaAgentInst = require("./mcp-media-agent.js").createMediaAgent({
       image: (p) => fnImageCall(p),
       speech: (p) => require("./breeze/main-breeze.js").generateBreezeFile(p),
-      music: (p) => require("./music3/main-music3.js").generateMusic(p),
       video: (p) => require("./h3/main-h3.js").generateVideo(p),
-      cancelMusic: (id) => require("./music3/main-music3.js").cancelGenerate(id),
       cancelVideo: (id) => require("./h3/main-h3.js").cancelGenerate(id),
       archive: (a) => require("./assets-store.js").importPathsIntoLibrary(a),
       log: (line) => {
@@ -663,7 +667,7 @@ const mk = (p) => {
   return p;
 };
 
-/** 取某本地后端宿主登记的显存释放钩子（h3 / music3 / yue / llama / breeze / infinitetalk）。
+/** 取某本地后端宿主登记的显存释放钩子（h3 / yue / llama / breeze / infinitetalk）。
  *  宿主只 export 一个 vramHooks()，模块加载失败或没接这一钩子时返回 {} ——
  *  那个后端就不参与释放，绝不影响其余的（也不影响启动）。 */
 function vramHooksOf(host) {
@@ -1593,6 +1597,10 @@ ipcMain.handle("config:save", (e, cfg) =>
     rememberConfigWritten(fp, next, text);
   }
   if (next && (next.locale === "en" || next.locale === "zh")) applyMainLocale(next.locale);
+  /* 主题同步到全部已打开的 ComfyUI 控制台窗 */
+  try {
+    comfyTheme.broadcastTheme(next && next.theme);
+  } catch {}
   /* 子代理策略随配置一起落进 cordis.yml（不返回给渲染层，失败只进 dsh.log） */
   syncSubagentPolicy(next);
   /* 上下文压缩策略同源：写 compaction-basic 那一行的 config（开关 / 档位） */
@@ -5557,7 +5565,6 @@ function appDirDataCandidates() {
       ["讨论区缓存 forum", "forum"],
       ["工坊缓存 store-cache", "store-cache"],
       ["工作流 workflows", "workflows"],
-      ["长周期任务 longtask", "longtask"],
       ["dsh 工作区 dsh-workspace", "dsh-workspace"],
       ["运行日志 dsh.log", "dsh.log"],
       ["错误日志 error.log", "error.log"],
@@ -6782,7 +6789,7 @@ function ensureRelayCredential(opts) {
   return p;
 }
 
-/* 主进程插件宿主（Music3 / H3 等）解析 dsh.run 凭据时也读同一份 config.json：
+/* 主进程插件宿主（H3 等）解析 dsh.run 凭据时也读同一份 config.json：
    把解析器注入 dsh/mtnode-llm-creds.js，它就不必自己去解 auth-store 的加密凭据；
    注入不到时那边会跳过中转服务商（宁可说「没有可用服务商」，也不拿占位串去撞 401）。 */
 try {
@@ -11138,6 +11145,16 @@ app.whenReady().then(() => {
       return "industrial";
     }
   })();
+  comfyTheme.initThemeBus({
+    getTheme: () => {
+      try {
+        const c = loadConfigText(join(DATA(), "config.json"));
+        return c && c.obj && c.obj.theme;
+      } catch {
+        return bootThemeName;
+      }
+    },
+  });
   mainWin = new BrowserWindow({
     width: 1500,
     height: 940,
@@ -11717,7 +11734,7 @@ app.whenReady().then(() => {
   /* 用户自建插件的启动体检（只读扫目录）：哪些插件没被加载、为什么，写进日志；
      有问题的插件同时上报插件报错总线（弹窗 + 会话修复）—— 见 plugins/user-plugins.js */
   try { runUserPluginsHealth(); } catch (e) { console.log("[user-plugins] health failed:", (e && e.message) || e); }
-  /* Music3 / H3 等本地后端：此处只注册 IPC / 控制台窗；后端进程由退出收尾统一结束（见 before-quit） */
+  /* H3 等本地后端：此处只注册 IPC / 控制台窗；后端进程由退出收尾统一结束（见 before-quit） */
   /* 报错总线先 init：宿主模块在各自 register 里 registerPluginHost，之后失败即上报主窗 */
   initPluginErrorBus({ getMainWin: () => mainWin });
   /* 安装窗编排先 init：各宿主在自己 register 里 registerInstallTarget + 把步骤行上报到这里；
@@ -11747,15 +11764,6 @@ app.whenReady().then(() => {
     },
   });
   ipcMain.handle("plugin-selfcheck:summary", async () => pluginSelfcheck.selfcheckSummary());
-  registerMusic3Ipc({
-    getDataDir: DATA,
-    getMainWin: () => mainWin,
-    appRoot: __dirname,
-    getDsh: () => dsh(),
-    /* 画布节点产物落应用资产目录（%APPDATA%\pipeline-console\assets\<wfId>，与 proc_image 同一去处）：
-       调用方没给输出路径时由宿主兜底复进这里，显式传路径的调用方不受影响 */
-    assetDirFor: (wfId) => assetDir(wfId),
-  });
   registerMossMusicIpc({
     getDataDir: DATA,
     getMainWin: () => mainWin,
@@ -11775,6 +11783,13 @@ app.whenReady().then(() => {
     getDsh: () => dsh(),
     /* 同上：YuE2 音乐节点的托管兜底落点 */
     assetDirFor: (wfId) => assetDir(wfId),
+  });
+  /* 统一 ComfyUI 控制台底座（4 款 ComfyUI 插件共用；须在 registerH3Ipc 之前初始化） */
+  comfyConsoleHost.initComfyConsole({
+    getDataDir: DATA,
+    getMainWin: () => mainWin,
+    appRoot: __dirname,
+    installHost,
   });
   registerH3Ipc({
     getDataDir: DATA,
@@ -11867,6 +11882,25 @@ app.whenReady().then(() => {
     appRoot: __dirname,
     assetDirFor: (wfId) => assetDir(wfId),
   });
+  /* 本地模型算力共享（Phase 0 私密算力桥：复用 authStore、全局媒体锁、显存编排器与 gpu-poll） */
+  require("./compute/main-compute.js").registerComputeIpc({
+    getDataDir: DATA,
+    getMainWin: () => mainWin,
+    appRoot: __dirname,
+    getAuth: () => {
+      try {
+        const cur = authStore.load();
+        return { serverUrl: STORE_BASE, token: (cur && cur.token) || "" };
+      } catch {
+        return { serverUrl: STORE_BASE, token: "" };
+      }
+    },
+    getAssetDir: (wfId) => assetDir(wfId),
+    mediaLock: require("./media-gen-global-lock.js"),
+    vramOrchestrator: require("./local-model-vram.js"),
+    gpuExecFile: require("./gpu-poll.js").gpuExecFile,
+    log: (line) => errLog(String(line || "")),
+  });
   /* ── 本地模型显存释放（local-model-vram.js）─────────────────────────────
      把各后端宿主登记的释放回调收进**一张表**：画布本地模型节点 / 应用出图入口走
      「运行前先释放别人的、收尾再释放自己的」，顶栏那枚按钮也走同一张表。
@@ -11879,14 +11913,14 @@ app.whenReady().then(() => {
   /* 登记 = 展示名 + 子目录（控制台日志）+ 宿主给的能力回调（isRunning / isBusy / soft / hard） */
   for (const def of [
     Object.assign({ id: "h3", label: "H3（ComfyUI 视频）", host: "h3", subdir: "h3" }, vramHooksOf("h3")),
-    Object.assign({ id: "music3", label: "Music3（音乐）", host: "music3", subdir: "music3" }, vramHooksOf("music3")),
     Object.assign({ id: "yue", label: "YuE2（音乐）", host: "yue", subdir: "yue" }, vramHooksOf("yue")),
-    Object.assign({ id: "llama", label: "llama.cpp（本地大模型）", host: "llama", subdir: "llama" }, vramHooksOf("llama")),
+    Object.assign({ id: "llama", label: "本地大模型", host: "llama", subdir: "llama" }, vramHooksOf("llama")),
     Object.assign({ id: "breeze", label: "Breeze TTS 2（语音）", host: "breeze", subdir: "breeze-tts" }, vramHooksOf("breeze")),
     Object.assign({ id: "infinitetalk", label: "InfiniteTalk 数字人（ComfyUI）", host: "infinitetalk", subdir: "infinitetalk-local" }, vramHooksOf("infinitetalk")),
     Object.assign({ id: "soulxflashhead", label: "SoulX-FlashHead Lite（实时数字人）", host: "soulxflashhead", subdir: "soulxflashhead-local" }, vramHooksOf("soulxflashhead")),
     Object.assign({ id: "flux3klein", label: "FLUX 3 Image Klein（本机出图）", host: "flux3klein", subdir: "flux3-klein-local" }, vramHooksOf("flux3klein")),
     Object.assign({ id: "qwenimage", label: "Qwen Image 2.1（本机出图）", host: "qwenimage", subdir: "qwen-image-local" }, vramHooksOf("qwenimage")),
+    Object.assign({ id: "mossmusic", label: "MOSS-Music 8B（音乐理解）", host: "mossmusic", subdir: "moss-music" }, vramHooksOf("moss-music")),
   ]) {
     if (typeof def.isRunning !== "function") continue; /* 宿主没接这一钩子 = 不参与释放，不影响其余后端 */
     vramRelease.vramRegister(def);
@@ -11932,10 +11966,7 @@ app.whenReady().then(() => {
   } catch (e) {
     errLog("[thumb] 缩略图协议注册失败：" + String((e && e.message) || e));
   }
-  /* 长周期任务系统：run checkpoint / 交付目录 / 长期记忆库（见 longtask-store.js） */
-  registerLongtaskIpc({ getDataDir: DATA, t: (s) => I18n.t(s) });
-  /* AI 事实库：固定文件读写 / 落盘守卫 / 旧长期记忆一次性迁移（见 ai-facts-store.js）。
-     必须排在上一条之后 —— 迁移要读的 <数据目录>/longtask/memory.db 由 longtask-store 定位。 */
+  /* AI 事实库：固定文件读写 / 落盘守卫（见 ai-facts-store.js） */
   registerAiFactsIpc({ t: (s) => I18n.t(s) });
   /* 应用节点（画布上的 kind appnode）：清单 / 解析 / 数据根 / 工作目录内文件。
      数据根落在**画布工作目录**的 apps-data/<appId> 里（与应用中心窗口那份互不相干）。 */
@@ -11979,8 +12010,59 @@ app.whenReady().then(() => {
       emptyCanvas: (id, name) => replaceEmptyCanvas(id, name),
       writeCanvas: (id, wf) => replaceWriteCanvas(id, wf),
     },
+    /* Standalone 彻底独立模式：MTNode 内点击启动统一以独立进程拉起（脱离 MTNode 生命周期，支持多开） */
+    standalone: {
+      enabled: true,
+      runtimeInfo: () => ({
+        execPath: process.execPath,
+        appPath: app.getAppPath(),
+        isPackaged: !!app.isPackaged,
+        dataDir: DATA(),
+        version: app.getVersion(),
+      }),
+    },
     locale: () => I18n.getLocale(),
   });
+  /* 写入当前 MTNode 运行时清单（standalone-runtime.json），让本机所有已生成的应用 .exe 自动定位最新运行时 */
+  try {
+    writeRuntimeManifest(DATA(), {
+      execPath: process.execPath,
+      appPath: app.getAppPath(),
+      isPackaged: !!app.isPackaged,
+      version: app.getVersion(),
+    });
+  } catch (err) {
+    try { errLog("[standalone] 写入运行时清单失败：" + ((err && err.message) || err)); } catch {}
+  }
+  /* 启动本机 loopback 桥接服务：供独立运行的 standalone 应用按需调用 Agent / 画布 / Breeze / SenseVoice */
+  try {
+    standaloneHostBridge = createHostBridgeServer({
+      getDataDir: DATA,
+      getMainWin: () => mainWin,
+      getHostBridge: () => appHostBridge(),
+      getAsrHandlers: () => ({
+        speech: async (req) => {
+          const payload = (req && req.opts) || {};
+          return await dsh().speech(payload);
+        },
+      }),
+      onAppWindowChanged: (appId, open) => {
+        try { notifyAppWindowChanged(appId, open); } catch {}
+      },
+      runtimeInfo: () => ({
+        execPath: process.execPath,
+        appPath: app.getAppPath(),
+        isPackaged: !!app.isPackaged,
+        version: app.getVersion(),
+      }),
+      log: (line) => {
+        try { errLog(line); } catch {}
+      },
+    });
+    standaloneHostBridge.start().catch(() => {});
+  } catch (err) {
+    try { errLog("[standalone] 启动桥接服务失败：" + ((err && err.message) || err)); } catch {}
+  }
   /* 应用窗口里的 appHost.quit()：先把该应用收尾关掉，再请主进程走正常退出流程
      （before-quit → shutdownApps 再收一遍，幂等；见 apps-store.js 的 quitFromAppWindow） */
   setQuitHandler(() => app.quit());
@@ -12040,7 +12122,8 @@ app.on("before-quit", (ev) => {
   try { shutdownPet(); } catch {}
   try { shutdownAppPlugins(); } catch {}
   try { shutdownApps(); } catch {}
-  try { shutdownMusic3UiOnly(); } catch {}
+  /* 仅关闭宿主桥接服务端，绝不关闭已独立运行的 standalone 应用进程 */
+  try { if (standaloneHostBridge) standaloneHostBridge.stop(); } catch {}
   /* MOSS-Music：只关控制台窗，**不停 8790 后端** —— 它是有意的常驻单例（不登记 vramShutdownAll），
      用户下次开 MTNode 时 status / start 会探测 /health 直接复用。要停请走控制台「停止服务」。 */
   try { shutdownMossMusicUiOnly(); } catch {}
@@ -12057,7 +12140,7 @@ app.on("before-quit", (ev) => {
   /* Blender 本地插件：它不托管常驻后端，但**插件自己拉起的 Blender**（控制台「启动」/ 冒烟中途）
      必须跟着收掉，否则会留一只没人管的窗口；用户自己开的 Blender 不在它的 pid 记录里，动不到。 */
   try { blenderPlugin.shutdownBlenderUiOnly(); } catch {}
-  /* 各本地后端（InfiniteTalk / SoulX / H3 / Music3 / YuE2 / llama / Breeze）的控制台窗
+  /* 各本地后端（InfiniteTalk / SoulX / H3 / YuE2 / llama / Breeze）的控制台窗
      这一趟先关；它们**后台跑的 python 进程**由下面的异步阶段统一结束，不再留在机器上占显存。 */
   try { shutdownInfinitetalkUiOnly(); } catch {}
   try { shutdownSoulxflashheadUiOnly(); } catch {}
@@ -12065,6 +12148,8 @@ app.on("before-quit", (ev) => {
   try { shutdownFlux3KleinUiOnly(); } catch {}
   /* Qwen Image 2.1：控制台窗先关；后台 ComfyUI 进程由下面的 vramShutdownAll 走宿主 hard() 结束。 */
   try { shutdownQwenImageUiOnly(); } catch {}
+  try { comfyConsoleHost.shutdownAllConsoles(); } catch {}
+  try { require("./compute/main-compute.js").shutdownCompute(); } catch {}
   /* 会话追加段（delta）：退出前整份压回基线（<id>.jsonl → <id>.json 并删追加段）。
      幂等：没有追加段的会话一个字节都不动；压缩本身是「先原子写基线、再删追加段」，
      崩在中间也不会重复贴（基线的 _deltaVer 兜底）。 */

@@ -333,9 +333,9 @@ function cdockFillPop(pop, items, parentKey) {
     const key = parentKey + "." + si;
     const tile = document.createElement("button");
     tile.type = "button";
-    tile.className = "cdock-it" + (cdockHasSub(it) ? " has-sub" : "");
+    tile.className = "cdock-it" + (cdockHasSub(it) ? " has-sub" : "") + (it.cloudOnly ? " is-cloud-only" : "");
     tile.dataset.key = key;
-    tile.title = String(it.label || "");
+    tile.title = String(it.label || "") + (it.cloudOnly ? " · " + I18n.t("本机显存不足，仅支持借用云端算力") : "");
     const ic = document.createElement("span");
     /* 同底部条：与右键菜单同一对 class，图标颜色自动跟随 .kind-* */
     ic.className = "cdock-it-ic ctx-kind-icon kind-" + (it.iconCls || "proc");
@@ -345,6 +345,16 @@ function cdockFillPop(pop, items, parentKey) {
     tx.textContent = cdockShort(it.label);
     tile.appendChild(ic);
     tile.appendChild(tx);
+    if (it.cloudOnly) {
+      const cb = document.createElement("span");
+      cb.className = "cdock-cloud-badge";
+      cb.setAttribute("aria-hidden", "true");
+      cb.innerHTML =
+        '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">' +
+        '<path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/>' +
+        "</svg>";
+      tile.appendChild(cb);
+    }
     if (cdockHasSub(it)) {
       const caret = document.createElement("span");
       caret.className = "cdock-it-caret";

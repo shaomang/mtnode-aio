@@ -2,8 +2,8 @@
   "version": 1,
   "plugin": "llama-local",
   "title": {
-    "zh": "llama.cpp 本地模型",
-    "en": "llama.cpp Local Models"
+    "zh": "本地大模型",
+    "en": "Local LLM"
   },
   "steps": [
     { "id": "python", "title": "检查 Python 3.10+", "hint": "脚本先找 py -3.10 / 3.11 / 3.12，再退到 PATH 里的 python。都没有就装一个 Python 后重跑。" },

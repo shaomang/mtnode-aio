@@ -130,7 +130,7 @@
   - 文件：`mtnode/local-media/SKILL.md`
 - **mtnode-mcp-server** — MTNode MCP 服务端（第三方接进来操作）：从 MTNode 外面经 MCP 操作本机 MTNode：17 个工具、先读图拿 contentHash、权限与审计。
   - 文件：`mtnode/mcp-server/SKILL.md`
-- **mtnode-media-gen-nodes** — 音乐/语音/视频生成节点：music_gen / yue_gen / breeze_gen / video_gen：输出路径、抽卡、单任务互斥与媒体端子。
+- **mtnode-media-gen-nodes** — 音乐/语音/视频生成节点：yue_gen / breeze_gen / video_gen：输出路径、抽卡、单任务互斥与媒体端子。
   - 文件：`mtnode/media-gen-nodes/SKILL.md`
 - **mtnode-research** — 研究画布（知识图谱 + 文献层）：在研究视图里以课题为核心建知识图谱：Markdown 笔记规范（frontmatter / callout / wikilink / 引用 / 公式）、图谱查询与文献检索脚本、验证状态与溯源口径。改研究笔记或做文献调研前读它。
   - 文件：`mtnode/research/SKILL.md`

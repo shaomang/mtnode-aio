@@ -90,6 +90,7 @@
 <!-- 输入框自适应高度 + 拖上边框（renderer/app-grow-input.js，五只输入框共用一份）：
      放在这一组最后，才压得过各输入框自己写死的 max-height / resize。 -->
 <link rel="stylesheet" href="css/grow-input.css">
+<link rel="stylesheet" href="css/compute.css">
 </head>
 <body>
 
@@ -127,13 +128,17 @@
         <svg class="btn-stack-ico" viewBox="0 0 16 16" aria-hidden="true"><rect x="2.2" y="2.2" width="4.8" height="4.8" rx="1.1" fill="none" stroke="currentColor" stroke-width="1.25"/><rect x="8.8" y="2.2" width="4.8" height="4.8" rx="1.1" fill="none" stroke="currentColor" stroke-width="1.25"/><rect x="2.2" y="8.8" width="4.8" height="4.8" rx="1.1" fill="none" stroke="currentColor" stroke-width="1.25"/><path d="M11.2 8.6v5.2M8.8 11.4l2.4 2.4 2.4-2.4" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/></svg>
         <span class="btn-stack-txt" data-i18n="应用">应用</span>
       </button>
+      <button type="button" id="btnCompute" class="corner mini btn-stack btn-compute" data-i18n-title="算力共享：连接自有设备或好友的高显存显卡，或将本机闲置显卡共享给自己的其他设备" title="算力共享：连接自有设备或好友的高显存显卡，或将本机闲置显卡共享给自己的其他设备" aria-label="算力">
+        <svg class="btn-stack-ico" viewBox="0 0 16 16" aria-hidden="true"><circle cx="4" cy="4.2" r="2" fill="none" stroke="currentColor" stroke-width="1.25"/><circle cx="12" cy="4.2" r="2" fill="none" stroke="currentColor" stroke-width="1.25"/><circle cx="8" cy="12" r="2" fill="none" stroke="currentColor" stroke-width="1.25"/><path d="M5.7 5.3l1.6 4.8M10.3 5.3l-1.6 4.8M6 4.2h4" fill="none" stroke="currentColor" stroke-width="1.15" stroke-linecap="round"/></svg>
+        <span class="btn-stack-txt" data-i18n="算力">算力</span>
+      </button>
       <button type="button" id="btnDocs" class="corner mini btn-stack btn-docs" data-i18n-title="使用手册：界面说明与常见问题" title="使用手册：界面说明与常见问题">
         <svg class="btn-stack-ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.4 2.6h7.4A1.4 1.4 0 0 1 12.2 4v9.2H4.6A1.2 1.2 0 0 1 3.4 12V2.6z" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linejoin="round"/><path d="M12.2 13.2h.8V4.4A1.4 1.4 0 0 0 11.6 3" fill="none" stroke="currentColor" stroke-width="1.15" stroke-linecap="round"/><path d="M5.6 5.2h4.2M5.6 7.4h4.2M5.6 9.6h2.6" fill="none" stroke="currentColor" stroke-width="1.15" stroke-linecap="round"/></svg>
         <span class="btn-stack-txt" data-i18n="文档">文档</span>
       </button>
-      <!-- 讨论区入口：只在**已登录**时显示（renderer/app-auth.js 的 paintEntry 按登录态切 hidden），
-           未登录时连入口都不给 —— 讨论区不再有登录入口，全 MTNode 唯一登录 = 上面的账户按钮。
-           初值 hidden：首绘（登录态还没回来）不闪一下未登录态的入口。
+      <!-- 讨论区入口：**已隐藏**（讨论区后续可能废除，按钮与界面暂不再暴露）。
+           按钮保留在 DOM 里便于恢复：renderer/app-auth.js 的 paintEntry 现在恒置 hidden，
+           要恢复就改回按登录态切 hidden（原口径：只在已登录时显示）。
            hidden 要真收得起来：css/layout.css 的 .topbar .btn-forum[hidden] 必须压回 display:none
            （.btn-stack 的 display:flex 会盖掉浏览器默认 [hidden]，同 .btn-apps / .btn-account）。 -->
       <button type="button" id="btnForum" class="corner mini btn-stack btn-forum" hidden data-i18n-title="MTNode 讨论区：登录后可浏览话题与回复、发话题、回帖并改状态（与创意工坊同一账户）" title="MTNode 讨论区：登录后可浏览话题与回复、发话题、回帖并改状态（与创意工坊同一账户）" aria-label="讨论区">
@@ -772,7 +777,7 @@
        flash 标「推荐」）/ 触发延迟 / 最大补全长度 / 状态行 / 本次统计 / 隐私提示；
        设置写 S.config.fim（应用窗口里读的是 preload 注入的 window.__mtnodeFimSettings）。 -->
   <button type="button" id="btnFim" class="sb-fim" aria-pressed="false"
-          data-i18n-title="输入补全（点击开关设置面板；Ctrl + Tab 开 / 关）" title="输入补全（点击开关设置面板；Ctrl + Tab 开 / 关）"
+          data-i18n-title="输入补全（点击开关设置面板）" title="输入补全（点击开关设置面板）"
           aria-label="输入补全设置">
     <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true" focusable="false">
       <path fill="currentColor" d="M3 5h9v2H3zM3 11h6v2H3zM3 17h9v2H3zM17 5h2v5h5v2h-5v5h-2v-5h-5v-2h5z"/>
@@ -947,7 +952,7 @@
        plugins/preload-window.js       →  window.pluginApi  窗口插件 / 讨论区
                                        →  window.forumApi
        pet/preload-pet.js              →  window.petApi     桌宠（含 pet-pack 同名副本）
-       asr/preload-asr.js              →  window.asrApi     插件控制台（其余同口径：h3Api / music3Api /
+       asr/preload-asr.js              →  window.asrApi     插件控制台（其余同口径：h3Api /
        h3/preload-h3.js                →  window.h3Api       yueApi / ttsApi / llamaApi /
        …（每个 <插件>/preload-<插件>.js）                      remotionApi …）
 
@@ -1177,6 +1182,10 @@
      跟着元素生命周期走）；取用 app-mediaview.js 的 mediaRememberPlayback 全在调用期，
      没有装载期依赖，也不改动上面任何脚本的相对次序。 -->
 <script src="app-preview-lazy.js"></script>
+<!-- 通用 ComfyUI 自定义工作流画布集成核心（renderer/app-comfy-workflow.js）：
+     覆盖 video_gen / flux3klein_gen / qwenimage_gen / infinitetalk_gen 4 款节点；
+     排在对应节点脚本与 app-nodes.js 之前，顶层绝不引用后加载绑定。 -->
+<script src="app-comfy-workflow.js"></script>
 <!-- InfiniteTalk 数字人节点（infinitetalk_gen）：执行体 + ⚙ 设置表单。
      放在 app-canvas.js 之后（注册节点设置表单要它先定义 registerNodeSettingsForm），
      执行体由 app-nodes.js 的 playNodeBody 在调用期取 playInfinitetalkNode。 -->
@@ -1442,55 +1451,6 @@
       document 捕获段，因此不依赖本行的加载顺序（app.js 先加载也能被它消费掉）。 -->
 <script src="app-find.js"></script>
 <script src="app-plan.js"></script>
-<!-- 长周期任务（LangGraph 式状态机 · 人在环 · 长期记忆）：
-     app-longtask.js = 引擎 / 数据模型 / 记忆 / 交付目录（window.LT，无 UI）；
-     app-longtask-ui.js = 画布上方那根细线 handler 展开出来的状态机编辑器与人工任务卡。
-     两者都只消费既有全局（S / addNode / renderCanvas / openOverlay / toast），
-     不新开框架；主进程侧真源在 longtask-store.js，网关侧在 dsh/gateway/longtask-plugin.mjs。 -->
-<script src="app-longtask.js"></script>
-<!-- 长任务的「产出回流」（自包含新模块，挂 window.LTOUT）：把画布上产出节点的现内容
-     摆进 Agent 环节的 prompt（【产出（以画布为准）】），核对产出有没有被用户改过，
-     判不准就把确认问题落进条带人工卡等用户答复。只调用 app-longtask.js 的登记层与
-     交付节点建法，故必须排在它之后、且不依赖界面脚本（界面只从 run.waits / 节点读结果）。 -->
-<script src="app-longtask-out.js"></script>
-<!-- 长任务的「产物上画布」（自包含新模块，挂 window.LTART）：每个环节完成时清点本次产物，
-     先按「关键文件」口径挑一道（报告文档 / 数据表 / 成品图才摆；中间件、日志、音视频不占画布），
-     再把挑出来的逐件摆成主画布上的产物节点（kind ltart，一件一颗）并排好版（同环节产出节点
-     右侧的空位网格 · 已有节点不挪）。只调用 app-longtask.js 的登记层与 app.js 的 makeNode，
-     故必须排在 app-longtask.js 之后；app-longtask.js 的 ltOutputPublish 按全局判空调用它，
-     模块缺席时静默跳过（产出回流不因此断链）。 -->
-<script src="app-longtask-artifacts.js"></script>
-<!-- 长任务的「节点层壳 + 生成工作流预置」（自包含新模块，挂 window.LTSHELL）：
-     每个环节的产出 / 产物落进它自己的节点层子壳（父壳一颗 / 一条任务，懒建 · 删了不偷偷重长），
-     涉及内容生成时在子壳里预置生成节点 + 控制节点，一律不自动运行（由用户点 ▶ 执行）。
-     必须排在 app-longtask.js 与 app-longtask-artifacts.js 之后（用到它们的登记层与 makeNode /
-     superChildrenOf），两份模块都按全局判空调用它，模块缺席时产出回落主画布层。 -->
-<script src="app-longtask-shell.js"></script>
-<!-- 长任务设置的统一可搜索下拉控件（自包含工厂，挂 window.LT.ui.ctl）：
-     输入框只用来过滤，值只能从清单里点出来；模型按服务商分组也走它。
-     必须排在 app-longtask-ui.js 之前 —— 检查器 / 设置窗都从这里取控件。
-     只做控件：不认识任何长任务业务字段，业务语义仍在 app-longtask-ui.js。 -->
-<script src="app-longtask-ctl.js"></script>
-<script src="app-longtask-ui.js"></script>
-<!-- 新建长周期任务对话框（窗口 window.openLtCreateDlg）：条带头部 / 空态 / 设置窗
-     三处「＋ 创建长任务」入口都开它，窗内右上角「手动新建」调 app-longtask-ui.js 的
-     ltNewTask（第二参 = 本窗顶部「Agent 选型」那份继承上下文），故必须排在
-     app-longtask-ui.js 之后；顶部四只选型下拉取自 app-longtask-ctl.js 的 ctl，
-     关窗不丢内容（正文与选型各记一份 localStorage）。自包含 + css/longtask.css 的 .ltc-*。 -->
-<script src="app-longtask-create.js"></script>
-<!-- 新建窗里的「Agent 引导建图」：wrap window.openLtCreateDlg，把 #ltcMain 换成
-     一条专用会话（agentContractSession + _devContract 拷问契约）的对话区，
-     回执解读与「启用并绑定」也在这里；故必须排在 app-longtask-create.js 之后。
-     自包含 + css/longtask.css 的 .ltg-*。 -->
-<script src="app-longtask-guide.js"></script>
-<!-- 任务链修改对话框（窗口 window.ltOpenEditDlg）：条带头部那颗「✎ 修改任务链」
-     （app-longtask-ui.js 的 ltOpenEditDlg）开它；用户写一句修改要求，Agent 用
-     mtnode_app 的 get_longtask / update_longtask 读完现状后原地改图。
-     必须排在 app-longtask-ui.js 与 app-longtask-guide.js 之后：
-       · 前者提供入口与按钮/弹窗样式基座（ltBtn / ltT / openOverlay 调法），
-       · 后者提供回执里的图 JSON 解析（ltgParseGraph）与同一套契约会话口径；
-     自包含 + css/longtask.css 的 .lte-*。 -->
-<script src="app-longtask-edit.js"></script>
 <!-- 统一账户客户端模块（自包含；IPC 契约见文件头注释）——放在 boot 之前，
      顶栏 #btnAccount 已在上方 DOM 里，init 直接接管点击 -->
 <script src="app-auth.js"></script>
@@ -1746,5 +1706,7 @@
      F3 语音播报 · F4 语音输入。排在最后 —— 它按现成的按钮 / window.VoiceInput /
      window.MTNodeTts 转发，不自己另存一份动作表。 -->
 <script src="app-status-keys.js"></script>
+<!-- 本地模型算力共享（Phase 0 私密算力桥控制窗 + H3 / Qwen 2.1 远程执行路由） -->
+<script src="app-compute.js"></script>
 </body>
 </html>

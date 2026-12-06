@@ -35,6 +35,10 @@ const selfcheck = require("../plugins/plugin-selfcheck.js");
 const mirrors = require("../cn-mirrors.js");
 const bp = require("../backend-python.js");
 const it = require("./infinitetalk-workflows.js");
+const comfyWf = require("../comfy/comfy-workflows.js");
+const comfyRuntime = require("../comfy/comfy-runtime.js");
+const itGraphCache = comfyRuntime.createGraphCacheTracker();
+const comfyConsole = require("../comfy/main-comfy-console.js");
 
 const PLUGIN_ID = "infinitetalk-local";
 const NODE_KIND = "infinitetalk_gen";
@@ -172,6 +176,7 @@ function appendConsole(line) {
     }
   } catch {}
   send("infinitetalk:consoleChanged", { at: Date.now() });
+  if (_comfyReg) _comfyReg.broadcastEvent("comfy:console", { pluginId: PLUGIN_ID, line: text });
 }
 function consoleTail(maxBytes) {
   const cap = Number(maxBytes) || 64 * 1024;
@@ -198,7 +203,9 @@ function send(channel, payload) {
   } catch {}
 }
 function emitProgress(patch) {
-  send("infinitetalk:progress", Object.assign({ at: Date.now() }, patch || {}));
+  const payload = Object.assign({ at: Date.now() }, patch || {});
+  send("infinitetalk:progress", payload);
+  if (_comfyReg) _comfyReg.broadcastEvent("comfy:progress", { pluginId: PLUGIN_ID, ...payload });
 }
 function reportErr(code, message, extra) {
   try {
@@ -741,7 +748,7 @@ async function startBackend() {
       return { ok: true, port, reused: true };
     }
     appendConsole("[start] launching ComfyUI on " + port);
-    /* 静默口径（真源 backend-python.js，与 h3 / music3 / llama 一致）：
+    /* 静默口径（真源 backend-python.js，与 h3 / llama 一致）：
        · 解释器先体检（venv 重定向器的基座被删时 pythonw 会弹系统消息框，拦在起进程之前）；
        · python.exe → pythonw.exe（GUI 子系统，宿主不给它分配控制台 ⇒ 不会多出一只终端窗口）；
        · pack 的 shims/sitecustomize.py 同步进安装目录并挂 PYTHONPATH，ComfyUI 起的每条外部命令
@@ -808,17 +815,56 @@ async function startBackend() {
   }
 }
 
-async function stopBackend() {
-  const meta = readJson(pidMetaPath(), null);
-  if (meta && meta.pid) {
+function killPidWin(pid) {
+  const n = Number(pid);
+  if (!Number.isFinite(n) || n <= 0) return Promise.resolve();
+  return new Promise((resolve) => {
     try {
-      spawn("cmd.exe", ["/d", "/s", "/c", `taskkill /PID ${Number(meta.pid)} /T /F`], { windowsHide: true });
-    } catch {}
+      const c = spawn("cmd.exe", ["/d", "/s", "/c", `taskkill /PID ${n} /T /F`], { windowsHide: true });
+      const t = setTimeout(resolve, 3500);
+      c.on("exit", () => { clearTimeout(t); resolve(); });
+      c.on("error", () => { clearTimeout(t); resolve(); });
+    } catch {
+      resolve();
+    }
+  });
+}
+
+function findListeningPid(listenPort) {
+  return new Promise((resolve) => {
+    const p = Number(listenPort);
+    if (!p || process.platform !== "win32") return resolve(0);
+    execFile("netstat.exe", ["-ano", "-p", "TCP"], { windowsHide: true, timeout: 4000 }, (err, stdout) => {
+      if (err) return resolve(0);
+      const re = new RegExp(`:${p}\\s+\\S+\\s+LISTENING\\s+(\\d+)`, "i");
+      for (const line of String(stdout || "").split(/\r?\n/)) {
+        const m = line.match(re);
+        if (m) {
+          const n = parseInt(m[1], 10);
+          if (Number.isFinite(n) && n > 0) return resolve(n);
+        }
+      }
+      resolve(0);
+    });
+  });
+}
+
+async function stopBackend() {
+  const port = Number(loadConfig().port) || DEFAULT_PORT;
+  const meta = readJson(pidMetaPath(), null);
+  const pid = meta && Number(meta.pid);
+  if (pid) await killPidWin(pid);
+  const listenPid = await findListeningPid(port);
+  if (listenPid && listenPid !== pid) {
+    appendConsole("[stop] killing orphan port :" + port + " listener pid=" + listenPid);
+    await killPidWin(listenPid);
   }
   try {
     fs.unlinkSync(pidMetaPath());
   } catch {}
   stopGpuPolling();
+  itGraphCache.clear();
+  comfyRuntime.clearPortCacheTracker(port);
   appendConsole("[stop] backend stop requested");
   return { ok: true };
 }
@@ -931,16 +977,39 @@ async function generateChunk(port, o) {
     prevFramesName: uploads.prevFramesName,
     audioName: uploads.audioName,
   });
-  const posted = await httpJson(port, "POST", "/prompt", { prompt: built.prompt, client_id: "mtnode-infinitetalk" }, 60000);
-  if (!posted || posted.status !== 200 || !posted.json || !posted.json.prompt_id) {
-    const detail = posted && (posted.text || "").slice(0, 600);
-    throw new Error("comfy_reject: " + detail);
+  const fp = comfyRuntime.graphExecutionFingerprint(built.prompt);
+  if (o.forceFresh === true || itGraphCache.has(fp)) {
+    appendConsole("[cache] 检测到与当前 ComfyUI 会话已缓存图一致 → 清理执行缓存后重新执行");
+    await comfyRuntime.clearComfyExecutionCache(port, { unloadModels: false });
+    itGraphCache.clear();
   }
-  const promptId = posted.json.prompt_id;
-  if (activeJob && activeJob.promptIds) activeJob.promptIds.add(promptId);
-  emitProgress({ phase: "generate", step: "submitted", promptId, message: "已提交 ComfyUI 任务" });
-  const startedAt = Date.now();
-  await waitPrompt(port, promptId, signal);
+  let promptId = "";
+  let startedAt = Date.now();
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const runGraph = comfyRuntime.stampOutputNodePrefixes(built.prompt);
+    const posted = await httpJson(port, "POST", "/prompt", { prompt: runGraph, client_id: "mtnode-infinitetalk" }, 60000);
+    if (!posted || posted.status !== 200 || !posted.json || !posted.json.prompt_id) {
+      const detail = posted && (posted.text || "").slice(0, 600);
+      throw new Error("comfy_reject: " + detail);
+    }
+    promptId = posted.json.prompt_id;
+    if (activeJob && activeJob.promptIds) activeJob.promptIds.add(promptId);
+    emitProgress({ phase: "generate", step: "submitted", promptId, message: "已提交 ComfyUI 任务" });
+    startedAt = Date.now();
+    const entry = await waitPrompt(port, promptId, signal);
+    if (attempt === 0 && comfyRuntime.isFullyCachedExecution(runGraph, entry && entry.status && entry.status.messages)) {
+      appendConsole("[cache] ComfyUI 命中预存执行缓存 → 清理执行缓存并重试一次");
+      try {
+        await httpJson(port, "POST", "/free", { unload_models: true, free_memory: true }, 15000);
+      } catch {}
+      itGraphCache.clear();
+      comfyRuntime.clearPortCacheTracker(port);
+      await new Promise((r) => setTimeout(r, 800));
+      continue;
+    }
+    break;
+  }
+  itGraphCache.mark(fp);
   /* 找产物：SaveVideo 按 prefix 写进 ComfyUI 的 output 目录 */
   const outDir = path.join(comfyRoot(loadConfig().installDir), "output", path.dirname(o.prefix));
   let hit = newestMp4(outDir, startedAt);
@@ -998,6 +1067,52 @@ async function generate(params) {
   const p = params || {};
   const nodeId = String(p.nodeId || "").trim() || "node";
   if (activeJob) return { ok: false, error: "busy", message: "已有 InfiniteTalk 任务在跑（全局同一时刻只允许一个媒体任务）" };
+
+  const customWfId = resolveCustomWorkflowId(p);
+  const directGraph =
+    (p.rawGraph && typeof p.rawGraph === "object" && p.rawGraph) ||
+    (p.customWorkflowGraph && typeof p.customWorkflowGraph === "object" && p.customWorkflowGraph) ||
+    null;
+  if (customWfId || directGraph) {
+    const cfg = loadConfig();
+    const ready = await ensureReady();
+    if (!ready.ok) return { ok: false, error: ready.error || "backend", message: ready.message || "后端未就绪" };
+    const acq = lock.tryAcquireLock({ nodeId, workflowId: String(p.canvasWorkflowId || ""), kind: NODE_KIND, host: "infinitetalk" });
+    if (!acq.ok) return { ok: false, error: "busy", message: lock.busyMessage(acq.lock) };
+    activeJob = { nodeId, aborted: false, promptIds: new Set() };
+    const signal = { get aborted() { return !activeJob || activeJob.aborted; } };
+    try {
+      const outDir = outputRootFor(p);
+      const r = await comfyRuntime.runCustomWorkflow({
+        port: ready.port || cfg.port,
+        library: workflowLibrary(),
+        workflowId: customWfId,
+        rawGraph: directGraph,
+        wfParams: p.wfParams,
+        wfParamValues: p.wfParamValues || p.wfValues,
+        wfOutputs: p.wfOutputs,
+        customOutputNodeId: p.customOutputNodeId,
+        seed: p.seed,
+        outDir,
+        sandboxMode: !!p.sandboxMode,
+        forceOutputPrefix: p.forceOutputPrefix || (p.sandboxMode ? "mtnode_sandbox_it_" + nodeId : ""),
+        preferredOutputKind: "video",
+        signal,
+        forceFresh: p.forceFresh === true,
+        onProgress: (ev) => emitProgress({ nodeId, phase: "generate", ...ev }),
+      });
+      if (!r || !r.ok) return { ok: false, error: (r && r.error) || "custom_failed", message: (r && r.message) || "自定义工作流执行失败" };
+      emitProgress({ nodeId, phase: "done", message: "生成完成", pct: 100, path: r.path });
+      return { ok: true, path: r.path, outputs: r.outputs, promptId: r.promptId || "" };
+    } catch (e) {
+      const msg = String((e && e.message) || e);
+      return { ok: false, error: msg === "cancelled" ? "cancelled" : "generate_failed", message: msg };
+    } finally {
+      lock.releaseLock(nodeId);
+      activeJob = null;
+    }
+  }
+
   const imagePath = String(p.imagePath || "").trim();
   const videoPath = String(p.videoPath || "").trim();
   const audioPath = String(p.audioPath || "").trim();
@@ -1156,6 +1271,7 @@ async function generate(params) {
         prompt: p.prompt,
         negative: p.negative,
         prefix: `infinitetalk/${jobId}/${String(i).padStart(3, "0")}`,
+        forceFresh: p.forceFresh === true && i === 0,
       }));
       run.chunks.push(mp4);
       saveJob(nodeId, run);
@@ -1197,6 +1313,15 @@ async function generate(params) {
       resume: msg !== "cancelled",
     };
   } finally {
+    if (p.sandboxMode) {
+      /* 算力共享沙箱模式：阅后即焚清理分块缓存与 ComfyUI 输出目录 */
+      try { fs.rmSync(jobDir, { recursive: true, force: true }); } catch {}
+      try { fs.unlinkSync(jobPath(nodeId)); } catch {}
+      try {
+        const comfyJobOut = path.join(comfyRoot(cfg.installDir), "output", "infinitetalk", jobId);
+        fs.rmSync(comfyJobOut, { recursive: true, force: true });
+      } catch {}
+    }
     lock.releaseLock(nodeId);
     activeJob = null;
   }
@@ -1266,7 +1391,77 @@ async function statusForUi() {
   };
 }
 
+let _wfLibrary = null;
+let _comfyEditor = null;
+let _comfyReg = null;
+
+function builtinTemplates() {
+  return [
+    {
+      id: "builtin:i2v",
+      mode: "i2v",
+      title: "InfiniteTalk · I2V 单图口型驱动",
+      notes: "人物图 + 驱动音频 → 480p 口型同步视频（WanInfiniteTalkToVideo 原生链）。",
+      graph: it.buildPrompt({ mode: "i2v", imageName: "portrait.png", audioName: "voice.wav", width: 832, height: 480, steps: 4, seed: 42 }).prompt,
+    },
+    {
+      id: "builtin:v2v",
+      mode: "v2v",
+      title: "InfiniteTalk · V2V 视频换口型",
+      notes: "源视频 + 驱动音频 → 保留镜头与身体动态的口型同步视频。",
+      graph: it.buildPrompt({ mode: "v2v", videoName: "source.mp4", audioName: "voice.wav", width: 832, height: 480, steps: 4, seed: 42 }).prompt,
+    },
+  ];
+}
+
+function workflowLibrary() {
+  const dataDir = typeof getDataDir === "function" ? getDataDir() : root();
+  const cDir = comfyRoot(loadConfig().installDir);
+  const wfDir = cDir ? path.join(cDir, "user", "default", "workflows") : "";
+  if (!_wfLibrary) {
+    _wfLibrary = comfyWf.createWorkflowStore({
+      pluginId: PLUGIN_ID,
+      dataDir,
+      builtinTemplates: builtinTemplates(),
+      comfyUserWorkflowsDir: wfDir,
+      defaultOutputKind: "video",
+    }).library;
+  } else {
+    _wfLibrary.setComfyDir(wfDir);
+  }
+  return _wfLibrary;
+}
+
+function resolveCustomWorkflowId(params) {
+  const o = params && typeof params === "object" ? params : {};
+  const direct = String(o.customWorkflowId || "").trim();
+  if (direct) return direct;
+  const legacy = String(o.workflowId || "").trim();
+  if (!legacy) return "";
+  try {
+    return workflowLibrary().get(legacy) ? legacy : "";
+  } catch {
+    return "";
+  }
+}
+
+function comfyEditorCtrl() {
+  if (!_comfyEditor) {
+    _comfyEditor = comfyRuntime.createComfyEditorController({
+      pluginId: PLUGIN_ID,
+      getLibrary: () => workflowLibrary(),
+      getComfyDir: () => comfyRoot(loadConfig().installDir),
+      getPort: () => Number(loadConfig().port) || DEFAULT_PORT,
+      ensureRunning: () => ensureReady(),
+      onWorkflowSynced: (info) => { if (_comfyReg) _comfyReg.notifyWorkflowSynced(info); },
+      broadcast: (ch, payload) => { if (_comfyReg) _comfyReg.broadcastEvent(ch, payload); },
+    });
+  }
+  return _comfyEditor;
+}
+
 function openConsoleWindow() {
+  if (_comfyReg) return _comfyReg.openConsoleWindow();
   if (consoleWin && !consoleWin.isDestroyed()) {
     consoleWin.show();
     consoleWin.focus();
@@ -1294,6 +1489,9 @@ function openConsoleWindow() {
   return { ok: true };
 }
 function closeConsoleWindow() {
+  if (_comfyReg) {
+    try { _comfyReg.closeConsoleWindow(); } catch {}
+  }
   try {
     if (consoleWin && !consoleWin.isDestroyed()) consoleWin.close();
   } catch {}
@@ -1398,6 +1596,75 @@ function registerInfinitetalkIpc(opts) {
     isAlive: () => backendRunning(),
   });
 
+  _comfyReg = comfyConsole.registerComfyPlugin({
+    pluginId: PLUGIN_ID,
+    title: "InfiniteTalk 数字人",
+    subtitle: "Wan2.1 I2V 14B 数字人（独立 ComfyUI :8199 · 支持 I2V / V2V / 长音频续写 / 自定义工作流）",
+    defaultPort: DEFAULT_PORT,
+    nodeKind: NODE_KIND,
+    defaultOutputKind: "video",
+    getPort: () => Number(loadConfig().port) || DEFAULT_PORT,
+    getComfyDir: () => comfyRoot(loadConfig().installDir),
+    getLibrary: () => workflowLibrary(),
+    getEditor: () => comfyEditorCtrl(),
+    getStatus: async () => {
+      const st = await statusForUi();
+      return {
+        ...st,
+        config: { resolution: st.resolution, steps: st.steps, vramMode: st.vramMode },
+      };
+    },
+    start: () => startBackend(),
+    stop: () => stopBackend(),
+    forceKill: () => stopBackend(),
+    gpuProbe: () => queryGpu(),
+    consoleTail: (n) => ({ ok: true, text: consoleTail(n) }),
+    consoleClear: () => {
+      try { fs.writeFileSync(consolePath(), ""); } catch {}
+      send("infinitetalk:consoleChanged", { at: Date.now() });
+      return { ok: true };
+    },
+    setRuntimeConfig: async (patch) => {
+      const p = patch || {};
+      const next = {};
+      if (it.RESOLUTION_KEYS.includes(p.resolution)) next.resolution = p.resolution;
+      if (p.steps != null) next.steps = Math.max(1, Math.min(40, Number(p.steps) || it.DEFAULT_STEPS));
+      if (["auto", "low"].includes(p.vramMode)) next.vramMode = p.vramMode;
+      saveConfig(next);
+      return { ok: true, config: loadConfig() };
+    },
+    runPlayground: async (pl) => generate({
+      nodeId: "playground",
+      customWorkflowId: pl.workflowId,
+      wfParams: pl.wfParams,
+      wfParamValues: pl.wfParamValues,
+      wfOutputs: pl.wfOutputs,
+      seed: Math.floor(Math.random() * 1e9),
+    }),
+    cancelGenerate: () => cancelGenerate(""),
+    runtimeFields: [
+      {
+        key: "resolution",
+        label: "默认分辨率",
+        type: "select",
+        options: [
+          { value: "480p", label: "480p (832×480 · 推荐)" },
+          { value: "720p", label: "720p (1280×768 · 更高清)" },
+        ],
+      },
+      { key: "steps", label: "采样步数", type: "number", min: 1, max: 40, step: 1 },
+      {
+        key: "vramMode",
+        label: "显存策略",
+        type: "select",
+        options: [
+          { value: "auto", label: "自动（推荐）" },
+          { value: "low", label: "低显存（强制分层卸载）" },
+        ],
+      },
+    ],
+  });
+
   ipcMain.handle("infinitetalk:getStatus", async () => statusForUi());
   ipcMain.handle("infinitetalk:pickInstallDir", async () => pickInstallDir());
   ipcMain.handle("infinitetalk:setInstallDir", async (e, dir) => {
@@ -1446,6 +1713,7 @@ function registerInfinitetalkIpc(opts) {
       fs.writeFileSync(consolePath(), "");
     } catch {}
     send("infinitetalk:consoleChanged", { at: Date.now() });
+  if (_comfyReg) _comfyReg.broadcastEvent("comfy:console", { pluginId: PLUGIN_ID, line: text });
     return { ok: true };
   });
   ipcMain.handle("infinitetalk:open", async () => openConsoleWindow());
@@ -1475,11 +1743,16 @@ function registerInfinitetalkIpc(opts) {
 
 function vramHooks() {
   return {
-    isRunning: () => backendRunning(),
+    host: "infinitetalk",
+    port: DEFAULT_PORT,
+    isRunning: async () => probeBackend(loadConfig().port),
     isBusy: () => !!activeJob,
     soft: async () => {
       try {
-        await httpJson(loadConfig().port, "POST", "/free", { unload_models: true, free_memory: true }, 15000);
+        const port = loadConfig().port;
+        await httpJson(port, "POST", "/free", { unload_models: true, free_memory: true }, 15000);
+        itGraphCache.clear();
+        comfyRuntime.clearPortCacheTracker(port);
       } catch {}
       return { ok: true };
     },
@@ -1492,6 +1765,15 @@ function shutdownInfinitetalkUiOnly() {
   stopGpuPolling();
 }
 
+function getInstalledWeights() {
+  try {
+    const cfg = loadConfig();
+    return comfyRuntime.listInstalledWeights(comfyRoot(cfg.installDir)).flat || [];
+  } catch {
+    return [];
+  }
+}
+
 module.exports = {
   registerInfinitetalkIpc,
   statusForUi,
@@ -1502,6 +1784,8 @@ module.exports = {
   stopBackend,
   ensureReady,
   selfcheckInfinitetalk,
+  workflowLibrary,
+  getInstalledWeights,
   vramHooks,
   shutdownInfinitetalkUiOnly,
   PLUGIN_ID,

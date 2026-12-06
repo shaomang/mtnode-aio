@@ -754,4 +754,4 @@ async function shutdownBackendRegistry() {
   return { stopped: ids.length };
 }
 
-module.exports = { registerBackendRegistryIpc, shutdownBackendRegistry, isSafeDeleteTarget, installFromApp };
+module.exports = { registerBackendRegistryIpc, shutdownBackendRegistry, isSafeDeleteTarget, installFromApp, callItem, publicList };

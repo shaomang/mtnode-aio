@@ -2245,6 +2245,7 @@ function dshRunSigOf(p) {
       p.tools || "", /* provHash 的 tl:（工具描述子 JSON，取原文） */
       p.envPatch || "", /* provHash 的 envPatch（服务商密钥表 JSON，取原文） */
       p.officialModels || "", /* 官方可吃图模型清单 JSON（取原文；名单漂移 = 换 runtime） */
+      p.chatBare ? 1 : 0,
     ].join("|"),
   );
 }
@@ -2330,9 +2331,6 @@ const DSH_TOOLS_DROPPED_BY_NO_READ = [
   "mtnode_canvas_edit",
   "mtnode_app",
 ];
-/* 长周期任务环节勾了「允许读取画布」（canvasReadOnly）：只放读，改图与应用两件套点名藏掉
-   （整档闸不能开 —— 开了连 mtnode_canvas_get 都不注册，授权就读不到任何东西）。 */
-const DSH_TOOLS_DROPPED_BY_CANVAS_READONLY = ["mtnode_canvas_edit", "mtnode_app"];
 /* 画布智能节点（agent_task / proc_text 智能模式）：读画布与「节点与连线」本轮放行
    （组输入注入的是节点 id 清单，模型得自己去取正文；用户明确要求时也该能建节点 / 接线），
    但**应用两件套仍然藏掉** —— 画布改名 / 删画布 / 装插件不属于节点该干的事。 */
@@ -2387,6 +2385,21 @@ const DSH_TOOLS_DROPPED_BY_IM_SLIM = [
   "job_kill",
 ];
 
+/* 简单问答 / 闲聊路由（chatSlim）：去掉画布、重型编排、清单/技能目录与冗余编辑工具，仅保留基础能力以大幅省 token。 */
+const DSH_TOOLS_DROPPED_BY_CHAT_SLIM = DSH_TOOLS_DROPPED_BY_IM_SLIM.concat([
+  "skill",
+  "str_replace_editor",
+  "workflow",
+  "exit_plan_mode",
+  "working_directory",
+  "mtnode_manifest",
+  "mtnode_screenshot",
+  "mtnode_vision",
+  "mtnode_canvas_edit",
+  "mtnode_canvas_get",
+  "mtnode_app",
+]);
+
 function dshHiddenToolsFor(o) {
   if (!o || o.pure) return [];
   let names = [];
@@ -2400,18 +2413,13 @@ function dshHiddenToolsFor(o) {
   }
   names = Array.from(names || []);
   if (o.imSlim) for (const n of DSH_TOOLS_DROPPED_BY_IM_SLIM) names.push(n);
+  if (o.chatSlim) for (const n of DSH_TOOLS_DROPPED_BY_CHAT_SLIM) names.push(n);
   if (!o.dbGrounded) names.push("mtnode_db");
-  /* 长周期任务状态工具同理：判据是「这一轮的运行体是不是状态机里的一个环节」
-     （app-longtask.js 造的伪节点带 _lt 标记），不是就点名藏掉 —— 宿主只会回一句
-     「不属于任何长任务」，白占每步重发的工具定义。lt_memory 已下线，不再出现在这份名单里。 */
-  if (!o.ltGrounded) names.push("lt_state");
   /* 开发绑定会话（noCanvasRead）：画布三件套点名进名单（含 mtnode_canvas_edit）。走的是
      「按名字」这条通道，而不是 MTNODE_NO_CANVAS 整档闸 —— 这一档只是不碰画布，别的画布
      干线与大档位互不牵连。若 lean / noCanvas 已经把这些名字裁掉，
      下面 covered 判据让它不重复出现。 */
   if (o.noCanvasRead) for (const n of DSH_TOOLS_DROPPED_BY_NO_READ) names.push(n);
-  /* 只读画布档（长任务环节勾了 canvasRead）：读图留着，改图 / 应用点名藏掉。 */
-  if (o.canvasReadOnly) for (const n of DSH_TOOLS_DROPPED_BY_CANVAS_READONLY) names.push(n);
   /* 画布智能节点：读画布 / 改画布本轮都放行，只把应用两件套点名藏掉。 */
   if (o.nodeAgent) for (const n of DSH_TOOLS_DROPPED_BY_NODE_AGENT) names.push(n);
   /* 工具族按需注册（browser_* / 素材 / 音视频）：这一轮原话 + 最近几轮用户消息一句都没
@@ -2429,6 +2437,7 @@ function dshHiddenToolsFor(o) {
     for (const n of family) {
       /* noBrowser 整档闸已经让 browser_* 一个都不注册：不重复点名（同一件事不说两遍） */
       if (o.noBrowser && n.indexOf("browser_") === 0) continue;
+      if (o.hasImages && n === "mtnode_vision") continue;
       names.push(n);
     }
   }
@@ -3740,15 +3749,7 @@ function dshRunOnce(input, opts) {
      解析不到对象才退回用户此刻看到的画布。此后工作区、工具快照、数据库接地、
      beginCanvasRun 与画布事件路由全用这一个对象 —— 用户中途切画布，本轮不漂。 */
   if (!boundWf) boundWf = currentVisibleWf() || S.wf;
-  /* 长周期任务的 Agent 环节可以按环节勾「允许读取画布」（app-longtask.js 的伪节点把它带在
-     _lt.canvasRead 上）。这一档不是「放开智能节点」：只放**读**，改图与应用两件套仍进
-     hideTools 点名名单；它必须绕开 nodeLock，因为 nodeLock 会按「画布智能节点」的许可
-     放行读 + 节点 / 连线（含 mtnode_canvas_edit），那样这个「只允许读」的开关就成了一句
-     兑现不了的承诺。 */
-  const ltCanvasRead = !!(opts.node && opts.node._lt && opts.node._lt.canvasRead);
-  const nodeScoped = isCanvasScopedAgentNode(opts.node);
-  const nodeLock = nodeScoped && !ltCanvasRead;
-  const canvasReadOnly = nodeScoped && ltCanvasRead;
+  const nodeLock = isCanvasScopedAgentNode(opts.node);
   /* 提示词档位（用户口径 · 三档互斥，判据由调用方给：会话侧 app-assist.js agentSessionSend）：
      · pureOn  = 真·纯净模式（opts.pure）：**真正的无 prompt** —— 分节表整份为空，systemPrompt
        空串；网关侧再按 pure 标记强制空预设文本，运行时 pure-prompt 插件清空 sections/contexts。
@@ -3824,7 +3825,7 @@ function dshRunOnce(input, opts) {
   const runKey = String(opts.runKey || (opts.node && opts.node.id) || "default");
   /* 画布智能节点：本轮装一份作用域工具许可（读画布 / 节点与连线放行，控制类 / 节点层 /
      绘图 / 排版询问，应用与删除画布拒绝）。调用方显式带了 toolPolicy / toolAllow
-     （专家运行、长任务环节）就以它为准 —— 那是更外层、更具体的授权。 */
+     （专家运行）就以它为准 —— 那是更外层、更具体的授权。 */
   if (
     nodeLock &&
     !pureOn &&
@@ -3844,18 +3845,14 @@ function dshRunOnce(input, opts) {
     lean: leanOn,
     noCanvas: noCanvasOn,
     noCanvasRead: noReadOn,
-    canvasReadOnly /* 长任务环节的 canvasRead：只读档，点名藏掉改图与应用 */,
     nodeAgent: nodeLock && !pureOn /* 画布智能节点：只藏应用两件套（读画布 / 改画布放行） */,
-    /* 长任务状态工具（lt_state）的接地判据：只有状态机里跑起来的伪节点
-       （app-longtask.js 造的，带 _lt）接得住；普通会话 / 助手 / 普通智能节点不传这个字段，
-       这个名字就进名单 —— 宿主对它只会回「不属于任何长任务」，白占每步重发的定义。
-       （原 lt_memory 已下线，长期记忆沉淀改走 mtnode_facts。） */
-    ltGrounded: !!(opts.node && opts.node._lt),
     /* 工具族按需注册（browser_* / 素材 / 音视频）：判据 = 这一轮原话 + 最近几轮用户消息
        （dshRunTask 冻结在 opts.roundText；续跑轮也不会换成续跑指令）。noBrowser 已整档
        裁掉 browser_* 时不再重复点名。 */
     noBrowser: noBrowserOn,
     imSlim: !!opts.imSlim,
+    chatSlim: !!opts.chatSlim,
+    hasImages: !!(Array.isArray(opts.images) && opts.images.length),
     roundText: String(opts.roundText == null ? input == null ? "" : input : opts.roundText),
     roundHistory: opts.roundHistory,
   });
@@ -4002,6 +3999,7 @@ function dshRunOnce(input, opts) {
     /* 联网搜索总开关也进签名：它决定网关 runtime key 的 wt: 成分（换档 = 换一台 runtime）。
        不把回放内容算进来 —— 那是每轮变化的数据，不是 runtime 配置。 */
     webTools: runWebSearch ? 1 : 0,
+    chatBare: !!opts.chatBare,
   });
   /* 命中不到完整一节的情况（续跑轮的宿主人设已经落在被 resumed 的 session 里，见 dshRunTask
      的 systemPrompt:""；纯净轮一节都不发、基线条只发命中的那几节）一律作废快照并走全量旁路
@@ -4047,9 +4045,6 @@ function dshRunOnce(input, opts) {
         nodeLock,
         noCanvasRead: noReadOn && !noCanvasOn,
         runKey,
-        /* 只读画布档（长任务环节勾了 canvasRead）：就地从伪节点标记算一遍，不引切片外的
-           局部量 —— 分节装配段被 smoke-systemprompt-sections 原样抠出来单独求值。 */
-        canvasReadOnly: !!(opts.node && opts.node._lt && opts.node._lt.canvasRead),
       }),
     },
     {
@@ -4124,8 +4119,7 @@ function dshRunOnce(input, opts) {
        「仅会话；纯净模式与画布节点不注册」：
          · 画布智能节点（nodeLock）= 没人看着的自动运行 → 整只不注册；
          · 用户声明「与画布无关」的会话 → 一并按不注册处理（那个开关的意图是省 token /
-           与工程无关，不是「让浏览器自动跑」）；
-         · 长周期任务图里未显式授权的环节 → 由长任务侧另打同一个标记。
+           与工程无关，不是「让浏览器自动跑」）。
        网关把它注入 spawn env（MTNODE_NO_BROWSER）并写进 runtime key：可见集变了就
        换一台运行时，与 lean / noCanvas 同一判据。老网关忽略未知字段 = 照旧注册。 */
     noBrowser: noBrowserOn,
@@ -4176,6 +4170,7 @@ function dshRunOnce(input, opts) {
        长任务续跑都是 runKey = "agent:<会话id>"）> 节点绑定的会话（画布上的智能任务节点）。
        都没有（助手 / 未绑定节点）＝不带，那类条目不算进任何会话的账上。 */
     hostSessionId: dshHostSessionIdOf(runKey, opts),
+    chatBare: !!opts.chatBare,
   };
   /* 本轮配置指纹：与网关报回的 session id 一起登记（见 captureRunSession），
      重发闸据此判断「这条会话还是不是这一套配置跑出来的」；runSig 已在分节装配前
@@ -4271,10 +4266,6 @@ function dshRunOnce(input, opts) {
        canvas_read 读画布、用 canvas_nodes 建节点 / 连线（临界类别走工具许可询问），
        硬锁会让「读画布」这条授权兑现不了（见 NODE_AGENT_TOOL_POLICY）。 */
   }
-  /* 长任务「只读画布」档也要锁本画布（别的画布看不见），但不能进 nodeLock 那档
-     （那档会把人设与工具许可切成「画布智能节点」口径，与「只放读」的授权不一致）。
-     单独一盏计数，供 restrictOtherCanvases 与「edit / app 仍旧拒」这两处判据用。 */
-  if (canvasReadOnly) S._ltCanvasReadDepth = (S._ltCanvasReadDepth || 0) + 1;
   if (opts.node && boundWf) {
     S.nodeWfId = S.nodeWfId || {};
     S.nodeWfId[opts.node.id] = boundWf.id;
@@ -4360,8 +4351,6 @@ function dshRunOnce(input, opts) {
           (S._canvasNodeAgentDepth || 1) - 1,
         );
       }
-      if (canvasReadOnly)
-        S._ltCanvasReadDepth = Math.max(0, (S._ltCanvasReadDepth || 1) - 1);
       /* 本轮跑完了（成功）：它登记的可续跑会话就此作废，绝不留给下一次运行 ——
          下一次是新的任务，拿旧会话续跑会把上一轮的上下文灌进来。
          失败收尾不清：正是失败那一轮留着的会话才是重发闸的续跑原料。
@@ -4519,15 +4508,6 @@ function dshRunOnce(input, opts) {
                 按「素材库与截图」（assets_read）判：拒 = ok:false 错误文本回执，
                 会话不中断（与 db / tool-run 同一口径）。 */
             handleAssetToolEvent(msg.data || {}, runKey);
-            return;
-          }
-          if (msg.type === "lt") {
-            /* 长周期任务状态工具（lt_state）：宿主按伪节点找回它属于哪个 run、
-               哪个命名空间，越权写键与非长任务轮都由 app-longtask.js 回错误文本
-               （工具失败但不中断会话，与 db / tool-run 同一口径）。原 lt_memory 已下线。 */
-            try {
-              if (window.LT && window.LT.handleToolEvent) window.LT.handleToolEvent(msg.data || {}, opts.node, boundWf);
-            } catch (_) {}
             return;
           }
           if (msg.type === "tool-run") {
@@ -4781,10 +4761,6 @@ function dshRunOnce(input, opts) {
 /* 智能任务节点正在跑、且已关联到该会话时,会话页应镜像节点的流式日志 */
 function liveNodeForSession(st) {
   if (!st || !st.id) return null;
-  /* 长任务 Agent 环节的伪节点：它不在任何画布的 nodes 里（下面 scan 扫不到），
-     只有运行期注册表 S.ltLiveNodes[会话id] 认得它（见 app-longtask.js 的
-     ltBindAgentSession / ltReleaseAgentSession，收尾即删除）。 */
-  if (S.ltLiveNodes && S.ltLiveNodes[st.id]) return S.ltLiveNodes[st.id];
   const scan = (wf) => {
     if (!wf || !Array.isArray(wf.nodes)) return null;
     for (const n of wf.nodes) {

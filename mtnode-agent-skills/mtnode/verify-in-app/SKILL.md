@@ -50,7 +50,7 @@ MCP 服务端**默认开启**（`mcp-server.js` 的 `enabled: true`），实例�
 ```bash
 node tools/mtnode-gui.mjs discover --data "<out>\verify-<ts>\clean"
 # → ok:true · health{port,pid} · tools:[mtnode_canvas_get, mtnode_app, mtnode_canvas_edit,
-#    mtnode_vision, mtnode_db, mtnode_facts, lt_state, mtnode_assets, mtnode_gui] · hasGui:true
+#    mtnode_vision, mtnode_db, mtnode_facts, mtnode_assets, mtnode_gui] · hasGui:true
 ```
 
 **握手这一步就是第一条判据**：`ok:true` 且 `tools/list` 里见到你要用的工具（窗口动作看 `hasGui`）。端口是随机分配的，所以永远由脚本发现，不要去猜。

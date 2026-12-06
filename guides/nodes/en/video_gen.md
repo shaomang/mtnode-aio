@@ -11,7 +11,7 @@ Right-click the canvas → **Process Node › Video generation › Minimax H3**.
 ## Settings
 - Change them in the **⚙ Settings** window opened from the node header.
 - **Output path**: where the `.mp4` goes (relative to the working directory / node-layer subfolder). Empty is fine once a Save node is wired — that node writes it. Without one it is required, and ▶ warns “Generation cannot start until an output path is set”.
-- **Mode**: `fl2va` first/last frame (default) / `r2v` multi-reference · **Aspect ratio**: 16:9 (default) / 9:16 / 1:1 / 4:3 / 3:4 / 21:9 · **Output resolution**: auto (default, proportional) / 480p / 720p / 1080p (auto-downscaled on low VRAM; the long side is clamped to ≤1280 on 24G)
+- **Mode**: `fl2va` first/last frame (default) / `r2v` multi-reference · **Aspect ratio**: 16:9 (default) / 9:16 / 1:1 / 4:3 / 3:4 / 21:9 · **Output resolution**: auto (default, proportional) / 480p / 720p / 1080p (`1920×1088`; requires 24 GB-class VRAM with chunked attention + DynamicVRAM; when running via Cloud Compute, requires provider `1080p` opt-in and caps duration at `≤8 s`, `≤24` steps, no reference video)
 - **Duration**: 4–15 s (default 5) · **Sampling steps** (default 20) · **sampler** `res_multistep` (default) · **scheduler** `simple` (default) · **denoise** (default 1) · **fps** (default 24) · **bit depth** 8bit (default) / 16bit · **container** auto / mp4 / webm · **codec** auto / h264 / vp9
 - **Roll count** (1–10) · **Seed** + **Reroll (seed +1 on every run)**
 - **24G optimisation (all on by default)** — EasyCache · Sage Attention · Low VRAM Attention · Chunk FeedForward · unload models before VAE
@@ -21,14 +21,14 @@ Right-click the canvas → **Process Node › Video generation › Minimax H3**.
 - H3 generates at most 15 s per run; for longer cuts generate segments: run segment 1 → from segment 2 on wire the previous output into the **↩** port → repeat to the target length → stitch in order in your editor.
 - `fl2va`: the previous segment's last frame doubles as the first frame (a wired first frame wins). `r2v`: the last N frames take one reference-video slot; with all three wired it **replaces V3** and the status line names the slot used.
 
-## Custom ComfyUI workflow
-- Set **Workflow source** to **Custom ComfyUI workflow**. The library lives in `<data dir>/h3-workflows/` and is imported in the H3 manager window's custom workflow library (drop / paste JSON; API and UI formats both work); **Open** only edits a copy in the embedded editor and never overwrites the stored template.
+## Built-in, community & custom ComfyUI workflows (dropdown)
+- Use the **Workflow source** dropdown to pick built-in templates (`FL2VA` / `R2V`), curated community presets (such as Combat V3 / fal Realism / LightX2V Turbo), or your own **Custom ComfyUI workflow**. The library lives in `<data dir>/h3-workflows/` and imports JSON (API or UI format) in the H3 manager window; **Open** edits a copy in the embedded editor and never overwrites the stored template.
 - **Ports**: data terminal 1 = text · 2+ = media (image / video / audio), port 0 stays the control input; a wired port wins over the literal value typed in settings.
 - With several `Save*` nodes, **Output node** picks the artifact (blank = last video); the seed is written into every `seed` / `noise_seed` field in the graph.
-- In custom mode the built-in duration / resolution / sampler options no longer apply and no 24G clamping happens.
+- Built-in `R2V` / `FL2VA` complete `1080p` cleanly on 24 GB GPUs, while LoRA-heavy community workflows double per-step runtime at `1080p`; in Compute Center, hosts can opt in per workflow for **Accept jobs** and **Allow 1080p**.
 
 ## Notes
-- Only **1 audio/video task** runs globally at a time (music / video are mutually exclusive); 24G VRAM caps the resolution tiers.
+- Only **1 local audio/video task** runs globally at a time (music / video share one local GPU lock); **turning on the node header's ☁ Cloud toggle delegates execution to Compute Sharing and completely bypasses the local lock, allowing parallel video jobs across your canvas**.
 - **This node outputs the native clip only**: upscale / interpolation are separate nodes (Process Node › Video generation › Video upscale / Video interpolation), chainable as **H3 → Video upscale → Video interpolation**.
 - **Sage Attention is required**: `triton-windows` and a matching `sageattention` wheel must be installed as a pair; without it the backend refuses to start and nothing renders. Turning the Sage Attention switch off exempts this node (about 1.5–2× slower, with a warning in the status line).
 - If a reference “does not take effect”, read the status line first: an unreadable asset is named (e.g. `I1（参考图）`) and left out of this request.

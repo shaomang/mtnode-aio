@@ -308,6 +308,8 @@ const appHost = {
   dataDirGet: () => ipcRenderer.invoke("apps:hostDataDirGet"),
   dataDirPick: () => ipcRenderer.invoke("apps:hostDataDirPick", { q: true }),
   dataDirOpen: () => ipcRenderer.invoke("apps:hostDataDirOpen"),
+  /* 打开当前应用自己的文件夹（含独立可执行文件 .exe，方便用户拖动创建快捷方式） */
+  appDirOpen: () => ipcRenderer.invoke("apps:hostAppDirOpen"),
   /* 回到默认数据文件夹（<数据目录>/apps-data/<id>/）：只删「用户选过」的指针，
      原目录里的数据一个字节都不动 */
   dataDirReset: () => ipcRenderer.invoke("apps:hostDataDirReset"),
@@ -697,6 +699,11 @@ function exposeWorld(key, value) {
  *     fim:changed，主窗那颗按钮（与别的应用窗口）一起跟着变。
  * 只在声明了 showComplete 的应用里露出（与注入同一条闸）。 */
 let fimOnNow = false;
+function notifyFimChanged() {
+  try {
+    window.dispatchEvent(new CustomEvent("mtnode-fim-changed", { detail: { on: fimOnNow === true } }));
+  } catch {}
+}
 function fimWorldBridge(fim) {
   fimOnNow = !!(fim && fim.on === true); /* 没写过 = 默认关（用户 2026-11 复议：补全默认不开启） */
   const put = exposeWorld;
@@ -705,12 +712,16 @@ function fimWorldBridge(fim) {
   put("__mtnodeFimSetEnabled", (on) => {
     const want = on !== false;
     fimOnNow = want; /* 先本地生效：页面里的补全内核读 __mtnodeFimOn()，主进程慢一点也不碍事 */
+    notifyFimChanged();
     return Promise.resolve(ipcRenderer.invoke("fim:setEnabled", want)).catch(() => ({ ok: false }));
   });
   /* 主窗那边改了总开关（面板勾选 / 主窗 Ctrl+Tab / 另一只应用窗口）：广播回来同步本窗 */
   try {
     ipcRenderer.on("fim:changed", (ev, d) => {
-      if (d && typeof d.on === "boolean") fimOnNow = d.on;
+      if (d && typeof d.on === "boolean") {
+        fimOnNow = d.on;
+        notifyFimChanged();
+      }
     });
   } catch {}
 }

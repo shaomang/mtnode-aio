@@ -38,7 +38,6 @@ export const MCP_PLUGIN_FILES = [
   'db-plugin.mjs',
   'manifest-plugin.mjs',
   'ai-facts-plugin.mjs',
-  'longtask-plugin.mjs',
   'assets-plugin.mjs',
   'screenshot-plugin.mjs',
   'gui-plugin.mjs',
@@ -62,7 +61,6 @@ export const TOOL_FAMILY = {
      文件本身由主进程 manifest-store.js 写 —— 与 db / facts 同一条帧链路。 */
   mtnode_manifest: 'manifest',
   mtnode_facts: 'facts',
-  lt_state: 'lt',
   mtnode_assets: 'asset',
   /* 截屏标注（mtnode_screenshot）：渲染层 app-shot.js 执行（转手给主进程的浮层），
      抢屏之前先在主窗上问一句 —— 第三方客户端调它也一样要用户点头。 */
@@ -268,7 +266,7 @@ export async function buildContract() {
   const tools = []
   for (const file of MCP_PLUGIN_FILES) {
     for (const spec of captureToolSpecs(file, defineTool)) {
-      if (!/^(mtnode_|lt_)/.test(spec.name)) continue
+      if (!/^mtnode_/.test(spec.name)) continue
       tools.push({
         name: spec.name,
         description: spec.description,

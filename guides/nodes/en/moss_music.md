@@ -1,6 +1,6 @@
 # MOSS-Music music understanding (local · audio / video → analysis)
 
-Right-click the canvas → **Process Node › Audio generation › MOSS-Music music understanding** (node kind `moss_music`). A resident local backend (default port 8790) runs OpenMOSS's 8B music-understanding Instruct model: feed it audio or a video with a soundtrack and it returns a **written analysis**. It only understands, it never generates audio — for “lyrics → full song” use `yue_gen` / `music_gen`.
+Right-click the canvas → **Process Node › Audio generation › MOSS-Music music understanding** (node kind `moss_music`). A resident local backend (default port 8790) runs OpenMOSS's 8B music-understanding Instruct model: feed it audio or a video with a soundtrack and it returns a **written analysis**. It only understands, it never generates audio — for “lyrics → full song” use `yue_gen`.
 
 ## Ports
 - **In**: port 0 = audio / video (required; the audio track is extracted from video) · port 1 = free-form question (text; empty = task preset) · port 2 = control input

@@ -1,0 +1,1136 @@
+"use strict";
+/* ═══════════════════════════════════════════════════════════════════════════
+ * MTNode · MiniMax H3 社区精选工作流与按需模型拉取模块（h3/h3-community-presets.js）
+ *
+ * 职责：
+ *   1. 定义经实测验证的三套社区精选工作流预设（只读 builtin 模板）：
+ *      · 动作武打连续性增强（JOKER141 Combat V3 · 147.9 MB）
+ *      · 电影级写实与人像质感（fal Realism People · 125.2 MB）
+ *      · LightX2V 8 步极速蒸馏生成（LightX2V Turbo v1.2 · 2.0 GB）
+ *   2. 提供工作流图 / 预设的额外依赖模型探测（resolveRequiredModelsForGraph / inspectRequiredModels）
+ *   3. 提供断点续传 + 国内镜像自动回退 + safetensors 头校验的按需下载器（ensureModelsDownloaded），
+ *      复用 ../cn-mirrors.js（ModelScope → hf-mirror → huggingface.co）。
+ *
+ * 纯 Node 实现，零 Electron / DOM 依赖。
+ * ═══════════════════════════════════════════════════════════════════════════ */
+
+const fs = require("fs");
+const path = require("path");
+const mirrors = require("../cn-mirrors.js");
+
+const MODELSCOPE_BASE = String(mirrors.MODELSCOPE || "https://www.modelscope.cn").replace(/\/+$/, "");
+const HF_OFFICIAL_BASE = String(mirrors.HF_OFFICIAL || "https://huggingface.co").replace(/\/+$/, "");
+
+/** 已验证的社区额外 LoRA 权重清单（单段安全文件名 + 多源镜像 + 最小尺寸与 safetensors 头校验） */
+const COMMUNITY_MODELS = Object.freeze({
+  "H3_COMBAT_V3.safetensors": Object.freeze({
+    key: "H3_COMBAT_V3.safetensors",
+    filename: "H3_COMBAT_V3.safetensors",
+    subdir: "loras",
+    repo: "JOKER141/MiniMax-H3-Combat-Base-V2",
+    sizeBytes: 155110280,
+    sizeLabel: "147.9 MB",
+    minBytes: 100 * 1024 * 1024,
+    modelscopeRepo: "",
+    hfRepo: "JOKER141/MiniMax-H3-Combat-Base-V2",
+    hfPath: "H3_COMBAT_V3.safetensors",
+    description: "武打格斗与连续动作交互 LoRA（JOKER141 Combat Base V3）",
+  }),
+  "h3-realism-people-t2v-i2v-r2v.safetensors": Object.freeze({
+    key: "h3-realism-people-t2v-i2v-r2v.safetensors",
+    filename: "h3-realism-people-t2v-i2v-r2v.safetensors",
+    subdir: "loras",
+    repo: "fal/MiniMax-H3-Realism-People-LoRA",
+    sizeBytes: 131229656,
+    sizeLabel: "125.2 MB",
+    minBytes: 80 * 1024 * 1024,
+    modelscopeRepo: "fal/MiniMax-H3-Realism-People-LoRA",
+    modelscopePath: "h3-realism-people-t2v-i2v-r2v.safetensors",
+    hfRepo: "fal/MiniMax-H3-Realism-People-LoRA",
+    hfPath: "h3-realism-people-t2v-i2v-r2v.safetensors",
+    description: "电影级皮肤质感、微表情与自然布光人像 LoRA（fal Realism）",
+  }),
+  "minimax_h3_fl2v_turbo_8step_v1.2_768p_comfyui_bf16.safetensors": Object.freeze({
+    key: "minimax_h3_fl2v_turbo_8step_v1.2_768p_comfyui_bf16.safetensors",
+    filename: "minimax_h3_fl2v_turbo_8step_v1.2_768p_comfyui_bf16.safetensors",
+    subdir: "loras",
+    repo: "lightx2v/Minimax-h3-Turbo",
+    sizeBytes: 2115772012,
+    sizeLabel: "2.0 GB",
+    minBytes: 1500 * 1024 * 1024,
+    modelscopeRepo: "lightx2v/Minimax-h3-Turbo",
+    modelscopePath: "minimax_h3_fl2v_turbo_8step_v1.2_768p_comfyui_bf16.safetensors",
+    hfRepo: "lightx2v/Minimax-h3-Turbo",
+    hfPath: "minimax_h3_fl2v_turbo_8step_v1.2_768p_comfyui_bf16.safetensors",
+    description: "LightX2V 8 步极速蒸馏 LoRA v1.2（FL2V 768p ComfyUI bf16）",
+  }),
+  "minimax_h3_ref2v_turbo_8step_v1.1_768p_comfyui_bf16.safetensors": Object.freeze({
+    key: "minimax_h3_ref2v_turbo_8step_v1.1_768p_comfyui_bf16.safetensors",
+    filename: "minimax_h3_ref2v_turbo_8step_v1.1_768p_comfyui_bf16.safetensors",
+    subdir: "loras",
+    repo: "lightx2v/Minimax-h3-Turbo",
+    sizeBytes: 1956193000,
+    sizeLabel: "1.82 GB",
+    minBytes: 1200 * 1024 * 1024,
+    modelscopeRepo: "lightx2v/Minimax-h3-Turbo",
+    modelscopePath: "minimax_h3_ref2v_turbo_8step_v1.1_768p_comfyui_bf16.safetensors",
+    hfRepo: "lightx2v/Minimax-h3-Turbo",
+    hfPath: "minimax_h3_ref2v_turbo_8step_v1.1_768p_comfyui_bf16.safetensors",
+    description: "LightX2V 8 步极速蒸馏 LoRA v1.1（R2V 多参考 768p ComfyUI bf16）",
+  }),
+});
+
+/** 精选社区预设（builtin 只读模板，所有社区工作流均支持 R2V 多参考与 FL2VA 首末帧，且优先列出 R2V 多参考） */
+const COMMUNITY_PRESETS = Object.freeze([
+  Object.freeze({
+    id: "builtin:community_combat_action_r2v",
+    mode: "r2v",
+    category: "action",
+    categoryLabel: "动作武打",
+    title: "社区 · 武打与动作连续性（R2V 多参考 · Combat V3）",
+    notes:
+      "R2V 多主体武打/格斗与连续动作增强（JOKER141 Combat V3，147.9 MB）：支持接入 1–3 张参考图（<Picture 1..3>）、1–3 段参考视频（<Video 1..3>）及 1–3 段参考音频（<Audio 1..3>），" +
+      "强化招式连贯、受击反馈与肢体表演。默认无需触发词；强攻击性可加 prfight2，重击/击飞加 prfight2, prfin1；建议「动作 → 对白」结构。",
+    triggerWords: Object.freeze(["prfight2", "prfin1"]),
+    requiredModels: Object.freeze(["H3_COMBAT_V3.safetensors"]),
+    params: Object.freeze({
+      mode: "r2v",
+      steps: 20,
+      sampler: "res_multistep",
+      scheduler: "simple",
+      denoise: 1,
+      optEasyCache: true,
+      loras: Object.freeze([{ name: "H3_COMBAT_V3.safetensors", strength: 0.9 }]),
+    }),
+  }),
+  Object.freeze({
+    id: "builtin:community_cinematic_realism_r2v",
+    mode: "r2v",
+    category: "realism",
+    categoryLabel: "电影质感",
+    title: "社区 · 电影级写实人像（R2V 多参考 · fal Realism）",
+    notes:
+      "R2V 多主体一致写实预设（fal Realism People，125.2 MB）：支持接入 1–3 张参考图（<Picture 1..3>）、参考视频（<Video 1..3>）及参考音频（<Audio 1..3>），" +
+      "兼具主体面部特征保持与电影感肌肤布光，建议提示词开头加触发词 r34l1sm，默认强度 0.85。",
+    triggerWords: Object.freeze(["r34l1sm"]),
+    requiredModels: Object.freeze(["h3-realism-people-t2v-i2v-r2v.safetensors"]),
+    params: Object.freeze({
+      mode: "r2v",
+      steps: 20,
+      sampler: "res_multistep",
+      scheduler: "simple",
+      denoise: 1,
+      optEasyCache: true,
+      loras: Object.freeze([{ name: "h3-realism-people-t2v-i2v-r2v.safetensors", strength: 0.85 }]),
+    }),
+  }),
+  Object.freeze({
+    id: "builtin:community_turbo_8step_r2v",
+    mode: "r2v",
+    category: "speedup",
+    categoryLabel: "极速加速",
+    title: "社区 · LightX2V 8 步极速生成（R2V 多参考 · Turbo v1.1）",
+    notes:
+      "R2V 多参考 8 步蒸馏极速生成（LightX2V Ref2V Turbo v1.1，1.82 GB）：支持 1–3 张参考图（<Picture 1..3>）、参考视频（<Video 1..3>）及参考音频（<Audio 1..3>）且 8 步出片，已关闭 EasyCache。",
+    triggerWords: Object.freeze([]),
+    requiredModels: Object.freeze(["minimax_h3_ref2v_turbo_8step_v1.1_768p_comfyui_bf16.safetensors"]),
+    params: Object.freeze({
+      mode: "r2v",
+      steps: 8,
+      sampler: "euler",
+      scheduler: "simple",
+      denoise: 1,
+      optEasyCache: false,
+      loras: Object.freeze([
+        { name: "minimax_h3_ref2v_turbo_8step_v1.1_768p_comfyui_bf16.safetensors", strength: 1.0 },
+      ]),
+    }),
+  }),
+  Object.freeze({
+    id: "builtin:community_combat_action",
+    mode: "fl2va",
+    category: "action",
+    categoryLabel: "动作武打",
+    title: "社区 · 武打与动作连续性（首末帧 · Combat V3）",
+    notes:
+      "武打/格斗与连续动作增强（JOKER141 Combat V3，147.9 MB）：强化招式连贯、受击反馈与肢体表演。" +
+      "默认无需触发词；强攻击性可加 prfight2，重击/击飞加 prfight2, prfin1；建议「动作 → 对白」结构。",
+    triggerWords: Object.freeze(["prfight2", "prfin1"]),
+    requiredModels: Object.freeze(["H3_COMBAT_V3.safetensors"]),
+    params: Object.freeze({
+      mode: "fl2va",
+      steps: 20,
+      sampler: "res_multistep",
+      scheduler: "simple",
+      denoise: 1,
+      optEasyCache: true,
+      loras: Object.freeze([{ name: "H3_COMBAT_V3.safetensors", strength: 0.9 }]),
+    }),
+  }),
+  Object.freeze({
+    id: "builtin:community_cinematic_realism",
+    mode: "fl2va",
+    category: "realism",
+    categoryLabel: "电影质感",
+    title: "社区 · 电影级写实与人像质感（fal Realism · 首末帧）",
+    notes:
+      "电影写实与人像肌理增强（fal Realism People，125.2 MB）：自然皮肤纹理、微表情连贯与棚拍布光，保留原生同步音轨。" +
+      "建议在提示词开头加触发词 r34l1sm，默认强度 0.85（轻度质感可调 0.6–0.8）。",
+    triggerWords: Object.freeze(["r34l1sm"]),
+    requiredModels: Object.freeze(["h3-realism-people-t2v-i2v-r2v.safetensors"]),
+    params: Object.freeze({
+      mode: "fl2va",
+      steps: 20,
+      sampler: "res_multistep",
+      scheduler: "simple",
+      denoise: 1,
+      optEasyCache: true,
+      loras: Object.freeze([{ name: "h3-realism-people-t2v-i2v-r2v.safetensors", strength: 0.85 }]),
+    }),
+  }),
+  Object.freeze({
+    id: "builtin:community_turbo_8step",
+    mode: "fl2va",
+    category: "speedup",
+    categoryLabel: "极速加速",
+    title: "社区 · LightX2V 8 步极速生成（首末帧 · Turbo v1.2）",
+    notes:
+      "8 步蒸馏极速生成（LightX2V Turbo v1.2，2.0 GB）：将标准 20 步采样压至 8 步，速度提升约 2.5–3 倍且保留原生音画同步。" +
+      "已自动关闭 EasyCache 以防少步数跳步伪影，无需触发词。",
+    triggerWords: Object.freeze([]),
+    requiredModels: Object.freeze(["minimax_h3_fl2v_turbo_8step_v1.2_768p_comfyui_bf16.safetensors"]),
+    params: Object.freeze({
+      mode: "fl2va",
+      steps: 8,
+      sampler: "euler",
+      scheduler: "simple",
+      denoise: 1,
+      optEasyCache: false,
+      loras: Object.freeze([
+        { name: "minimax_h3_fl2v_turbo_8step_v1.2_768p_comfyui_bf16.safetensors", strength: 1.0 },
+      ]),
+    }),
+  }),
+]);
+
+const PRESETS_BY_ID = new Map(COMMUNITY_PRESETS.map((p) => [p.id, p]));
+const MODEL_BY_LOWER = new Map(
+  Object.values(COMMUNITY_MODELS).map((m) => [m.filename.toLowerCase(), m]),
+);
+
+const MODEL_FIELD_NAMES = new Set([
+  "lora_name",
+  "unet_name",
+  "ckpt_name",
+  "vae_name",
+  "clip_name",
+  "model_name",
+]);
+
+const DEFAULT_MAX_SAFE_HEADER_BYTES = 100 * 1024 * 1024;
+const inFlightDownloads = new Map();
+
+function sanitizeSingleFileName(name) {
+  const s = String(name == null ? "" : name).trim();
+  if (!s || s === "." || s === "..") return "";
+  if (/[\\/\0]/.test(s) || s.includes("..")) return "";
+  return s;
+}
+
+/** 根据 ../cn-mirrors.js 生成模型下载源列表（ModelScope → hf-mirror → HuggingFace 官方） */
+function resolveModelSources(spec) {
+  if (!spec || typeof spec !== "object") return [];
+  const hfEnv =
+    (process.env.MTNODE_HF_ENDPOINT && String(process.env.MTNODE_HF_ENDPOINT).trim()) ||
+    (process.env.HF_ENDPOINT && String(process.env.HF_ENDPOINT).trim()) ||
+    String(mirrors.HF_ENDPOINT || "https://hf-mirror.com");
+  const hfMirrorBase = hfEnv.replace(/\/+$/, "");
+
+  const list = [];
+  const seenUrl = new Set();
+  const push = (provider, url) => {
+    const u = String(url || "").trim();
+    if (!u || seenUrl.has(u)) return;
+    seenUrl.add(u);
+    list.push({ provider, url: u });
+  };
+
+  if (spec.modelscopeRepo && spec.modelscopePath) {
+    const segs = String(spec.modelscopePath)
+      .split("/")
+      .map((x) => encodeURIComponent(x))
+      .join("/");
+    push("modelscope", `${MODELSCOPE_BASE}/models/${spec.modelscopeRepo}/resolve/master/${segs}`);
+  }
+  if (spec.hfRepo && spec.hfPath) {
+    const segs = String(spec.hfPath)
+      .split("/")
+      .map((x) => encodeURIComponent(x))
+      .join("/");
+    push("hf-mirror", `${hfMirrorBase}/${spec.hfRepo}/resolve/main/${segs}`);
+    push("huggingface", `${HF_OFFICIAL_BASE}/${spec.hfRepo}/resolve/main/${segs}`);
+  }
+  return list;
+}
+
+/** 根据 ID 获取社区预设元信息 */
+function getCommunityPreset(id) {
+  return PRESETS_BY_ID.get(String(id || "").trim()) || null;
+}
+
+/** 从生成的社区预设图提取节点编号，装配完整开箱即用的端口与面板参数映射表 */
+function buildPresetDefaultParams(graph, preset) {
+  const entries = Object.entries(graph || {});
+  const findId = (pred) => {
+    const hit = entries.find(([, n]) => n && pred(n));
+    return hit ? String(hit[0]) : "";
+  };
+  const h3Entry = entries.find(
+    ([, n]) => n && (n.class_type === "MiniMaxH3ImageToVideo" || n.class_type === "MiniMaxH3ReferenceToVideo"),
+  );
+  const h3Id = h3Entry ? String(h3Entry[0]) : "";
+  const isR2v = !!(h3Entry && h3Entry[1] && h3Entry[1].class_type === "MiniMaxH3ReferenceToVideo");
+  const firstImgId = findId(
+    (n) => n.class_type === "LoadImage" && n.inputs && n.inputs.image === "__optional_first_frame__",
+  );
+  const lastImgId = findId(
+    (n) => n.class_type === "LoadImage" && n.inputs && n.inputs.image === "__optional_last_frame__",
+  );
+  const loraId = findId((n) => n.class_type === "LoraLoaderModelOnly");
+  const schedId = findId((n) => n.class_type === "BasicScheduler");
+  const samplerId = findId((n) => n.class_type === "KSamplerSelect");
+  const noiseId = findId((n) => n.class_type === "RandomNoise");
+  const shiftId = findId((n) => n.class_type === "MiniMaxH3SigmaShift");
+  const createVidId = findId((n) => n.class_type === "CreateVideo");
+  const saveVidId = findId((n) => n.class_type === "SaveVideo");
+  const easyId = findId((n) => n.class_type === "EasyCache");
+  const lowVramId = findId((n) => n.class_type === "MiniMaxLowVRAMAttention");
+  const chunkFfnId = findId((n) => n.class_type === "MiniMaxChunkFeedForward");
+  const sageId = findId((n) => n.class_type === "PathchSageAttentionKJ");
+
+  const list = [];
+  if (h3Id) {
+    list.push({
+      key: "prompt",
+      label: "画面提示词",
+      type: "text",
+      role: "prompt",
+      exposure: "port",
+      source: { nodeId: h3Id, field: "prompt" },
+      defaultValue: "",
+    });
+  }
+  if (isR2v) {
+    for (let idx = 0; idx < 3; idx++) {
+      const token = `__optional_ref_image_${idx}__`;
+      const refId = findId((n) => n.class_type === "LoadImage" && n.inputs && n.inputs.image === token);
+      if (!refId) continue;
+      list.push({
+        key: `ref_image_${idx}`,
+        label: `参考图 ${idx + 1}`,
+        type: "image",
+        role: "image",
+        exposure: "port",
+        optional: true,
+        source: { nodeId: refId, field: "image" },
+        defaultValue: token,
+      });
+    }
+    for (let idx = 0; idx < 3; idx++) {
+      const token = `__optional_ref_video_${idx}__`;
+      const vidId = findId((n) => n.class_type === "LoadVideo" && n.inputs && n.inputs.file === token);
+      if (!vidId) continue;
+      list.push({
+        key: `ref_video_${idx}`,
+        label: `参考视频 ${idx + 1}`,
+        type: "video",
+        role: "video",
+        exposure: "port",
+        optional: true,
+        source: { nodeId: vidId, field: "file" },
+        defaultValue: token,
+      });
+    }
+    for (let idx = 0; idx < 3; idx++) {
+      const token = `__optional_ref_audio_${idx}__`;
+      const audId = findId((n) => n.class_type === "LoadAudio" && n.inputs && n.inputs.audio === token);
+      if (!audId) continue;
+      list.push({
+        key: `ref_audio_${idx}`,
+        label: `参考音频 ${idx + 1}`,
+        type: "audio",
+        role: "audio",
+        exposure: "port",
+        optional: true,
+        source: { nodeId: audId, field: "audio" },
+        defaultValue: token,
+      });
+    }
+  } else {
+    if (firstImgId) {
+      list.push({
+        key: "first_frame",
+        label: "首帧图像",
+        type: "image",
+        role: "image",
+        exposure: "port",
+        optional: true,
+        source: { nodeId: firstImgId, field: "image" },
+        defaultValue: "__optional_first_frame__",
+      });
+    }
+    if (lastImgId) {
+      list.push({
+        key: "last_frame",
+        label: "末帧图像",
+        type: "image",
+        role: "image",
+        exposure: "port",
+        optional: true,
+        source: { nodeId: lastImgId, field: "image" },
+        defaultValue: "__optional_last_frame__",
+      });
+    }
+  }
+  if (loraId) {
+    const defStr =
+      preset && preset.params && Array.isArray(preset.params.loras) && preset.params.loras[0]
+        ? Number(preset.params.loras[0].strength) || 1.0
+        : 1.0;
+    list.push({
+      key: "lora_strength",
+      label: "LoRA 强度",
+      type: "number",
+      role: "lora_strength",
+      exposure: "panel",
+      min: 0,
+      max: 2,
+      step: 0.05,
+      source: { nodeId: loraId, field: "strength_model" },
+      defaultValue: defStr,
+    });
+  }
+  if (h3Id) {
+    list.push(
+      {
+        key: "width",
+        label: "宽度",
+        type: "number",
+        role: "width",
+        exposure: "panel",
+        min: 256,
+        max: 2560,
+        step: 32,
+        source: { nodeId: h3Id, field: "width" },
+        defaultValue: 832,
+      },
+      {
+        key: "height",
+        label: "高度",
+        type: "number",
+        role: "height",
+        exposure: "panel",
+        min: 256,
+        max: 2560,
+        step: 32,
+        source: { nodeId: h3Id, field: "height" },
+        defaultValue: 480,
+      },
+      {
+        key: "length",
+        label: "视频帧数",
+        type: "number",
+        role: "length",
+        exposure: "panel",
+        min: 22,
+        max: 362,
+        step: 17,
+        source: { nodeId: h3Id, field: "length" },
+        defaultValue: 124,
+      },
+    );
+    if (isR2v) {
+      list.push({
+        key: "ref_image_size",
+        label: "参考图尺寸",
+        type: "enum",
+        role: "ref_image_size",
+        exposure: "panel",
+        options: ["match", "max"],
+        source: { nodeId: h3Id, field: "ref_image_size" },
+        defaultValue: "match",
+      });
+    }
+  }
+  if (schedId) {
+    const defSteps = preset && preset.params && preset.params.steps ? Number(preset.params.steps) : 20;
+    const defScheduler = (preset && preset.params && preset.params.scheduler) || "simple";
+    const defDenoise = preset && preset.params && preset.params.denoise != null ? Number(preset.params.denoise) : 1;
+    list.push(
+      {
+        key: "steps",
+        label: "采样步数",
+        type: "number",
+        role: "steps",
+        exposure: "panel",
+        min: 1,
+        max: 60,
+        step: 1,
+        source: { nodeId: schedId, field: "steps" },
+        defaultValue: defSteps,
+      },
+      {
+        key: "scheduler",
+        label: "调度器",
+        type: "enum",
+        role: "scheduler",
+        exposure: "panel",
+        options: ["simple", "normal", "karras", "exp"],
+        source: { nodeId: schedId, field: "scheduler" },
+        defaultValue: defScheduler,
+      },
+      {
+        key: "denoise",
+        label: "去噪 denoise",
+        type: "number",
+        role: "denoise",
+        exposure: "panel",
+        min: 0,
+        max: 1,
+        step: 0.01,
+        source: { nodeId: schedId, field: "denoise" },
+        defaultValue: defDenoise,
+      },
+    );
+  }
+  if (samplerId) {
+    const defSampler = (preset && preset.params && preset.params.sampler) || "res_multistep";
+    list.push({
+      key: "sampler",
+      label: "采样器",
+      type: "enum",
+      role: "sampler",
+      exposure: "panel",
+      options: ["res_multistep", "euler", "euler_ancestral", "dpmpp_2m", "dpmpp_2m_sde", "dpmpp_3m_sde", "dpmpp_sde"],
+      source: { nodeId: samplerId, field: "sampler_name" },
+      defaultValue: defSampler,
+    });
+  }
+  if (shiftId) {
+    list.push(
+      {
+        key: "shift_video",
+        label: "视频位移 shift",
+        type: "number",
+        role: "shift_video",
+        exposure: "panel",
+        min: 0.01,
+        max: 100,
+        step: 0.1,
+        source: { nodeId: shiftId, field: "shift_video" },
+        defaultValue: 12,
+      },
+      {
+        key: "shift_audio",
+        label: "音频位移 shift",
+        type: "number",
+        role: "shift_audio",
+        exposure: "panel",
+        min: 0.01,
+        max: 100,
+        step: 0.1,
+        source: { nodeId: shiftId, field: "shift_audio" },
+        defaultValue: 3,
+      },
+    );
+  }
+  if (createVidId) {
+    list.push(
+      {
+        key: "fps",
+        label: "帧率 fps",
+        type: "number",
+        role: "fps",
+        exposure: "panel",
+        min: 1,
+        max: 60,
+        step: 1,
+        source: { nodeId: createVidId, field: "fps" },
+        defaultValue: 24,
+      },
+      {
+        key: "bit_depth",
+        label: "位深",
+        type: "number",
+        role: "bit_depth",
+        exposure: "panel",
+        min: 8,
+        max: 16,
+        step: 8,
+        source: { nodeId: createVidId, field: "bit_depth" },
+        defaultValue: 8,
+      },
+    );
+  }
+  if (saveVidId) {
+    list.push(
+      {
+        key: "video_format",
+        label: "封装格式",
+        type: "enum",
+        role: "video_format",
+        exposure: "panel",
+        options: ["auto", "mp4", "webm"],
+        source: { nodeId: saveVidId, field: "format" },
+        defaultValue: "auto",
+      },
+      {
+        key: "video_codec",
+        label: "编解码",
+        type: "enum",
+        role: "video_codec",
+        exposure: "panel",
+        options: ["auto", "h264", "vp9"],
+        source: { nodeId: saveVidId, field: "codec" },
+        defaultValue: "auto",
+      },
+    );
+  }
+  if (easyId) {
+    list.push(
+      {
+        key: "easy_reuse",
+        label: "easyReuse",
+        type: "number",
+        role: "easy_reuse",
+        exposure: "panel",
+        min: 0.01,
+        max: 0.2,
+        step: 0.01,
+        source: { nodeId: easyId, field: "reuse_threshold" },
+        defaultValue: 0.08,
+      },
+      {
+        key: "easy_start",
+        label: "easyStart%",
+        type: "number",
+        role: "easy_start",
+        exposure: "panel",
+        min: 0.15,
+        max: 0.6,
+        step: 0.01,
+        source: { nodeId: easyId, field: "start_percent" },
+        defaultValue: 0.3,
+      },
+      {
+        key: "easy_end",
+        label: "easyEnd%",
+        type: "number",
+        role: "easy_end",
+        exposure: "panel",
+        min: 0.6,
+        max: 1,
+        step: 0.01,
+        source: { nodeId: easyId, field: "end_percent" },
+        defaultValue: 0.9,
+      },
+    );
+  }
+  if (lowVramId) {
+    list.push({
+      key: "low_vram_head_chunks",
+      label: "LowVRAM head_chunks",
+      type: "number",
+      role: "low_vram_head_chunks",
+      exposure: "panel",
+      min: 1,
+      max: 64,
+      step: 1,
+      source: { nodeId: lowVramId, field: "head_chunks" },
+      defaultValue: 4,
+    });
+  }
+  if (chunkFfnId) {
+    list.push(
+      {
+        key: "chunk_ffn_chunks",
+        label: "ChunkFFN chunks",
+        type: "number",
+        role: "chunk_ffn_chunks",
+        exposure: "panel",
+        min: 1,
+        max: 32,
+        step: 1,
+        source: { nodeId: chunkFfnId, field: "chunks" },
+        defaultValue: 2,
+      },
+      {
+        key: "chunk_ffn_seq_threshold",
+        label: "ChunkFFN seq_threshold",
+        type: "number",
+        role: "chunk_ffn_seq_threshold",
+        exposure: "panel",
+        min: 256,
+        max: 65536,
+        step: 1,
+        source: { nodeId: chunkFfnId, field: "seq_threshold" },
+        defaultValue: 4096,
+      },
+    );
+  }
+  if (sageId) {
+    list.push(
+      {
+        key: "sage_attention",
+        label: "Sage Attention",
+        type: "enum",
+        role: "sage_attention",
+        exposure: "panel",
+        options: ["auto", "disabled", "triton", "cuda"],
+        source: { nodeId: sageId, field: "sage_attention" },
+        defaultValue: "auto",
+      },
+      {
+        key: "sage_compile",
+        label: "Sage 编译",
+        type: "boolean",
+        role: "sage_compile",
+        exposure: "panel",
+        source: { nodeId: sageId, field: "allow_compile" },
+        defaultValue: false,
+      },
+    );
+  }
+  if (noiseId) {
+    list.push({
+      key: "seed",
+      label: "随机种子",
+      type: "seed",
+      role: "seed",
+      exposure: "panel",
+      source: { nodeId: noiseId, field: "noise_seed" },
+      defaultValue: 0,
+    });
+  }
+  return list;
+}
+
+/** 构造可注册到 H3WorkflowLibrary.builtins 的社区模板列表 */
+function buildCommunityBuiltinTemplates(graphFactory) {
+  if (typeof graphFactory !== "function") {
+    throw new TypeError("buildCommunityBuiltinTemplates requires graphFactory(params, uploaded)");
+  }
+  return COMMUNITY_PRESETS.map((p) => {
+    const uploadedStub =
+      p.mode === "r2v"
+        ? {
+            refs: [
+              "__optional_ref_image_0__",
+              "__optional_ref_image_1__",
+              "__optional_ref_image_2__",
+            ],
+            videos: [
+              "__optional_ref_video_0__",
+              "__optional_ref_video_1__",
+              "__optional_ref_video_2__",
+            ],
+            audios: [
+              "__optional_ref_audio_0__",
+              "__optional_ref_audio_1__",
+              "__optional_ref_audio_2__",
+            ],
+          }
+        : {
+            first: "__optional_first_frame__",
+            last: "__optional_last_frame__",
+          };
+    const graph = graphFactory(
+      JSON.parse(JSON.stringify(Object.assign({ optionalFrames: true }, p.params))),
+      uploadedStub,
+    );
+    return {
+      id: p.id,
+      mode: p.mode,
+      title: p.title,
+      notes: p.notes,
+      requiredModels: p.requiredModels.slice(),
+      defaultParams: buildPresetDefaultParams(graph, p),
+      presetMeta: {
+        category: p.category,
+        categoryLabel: p.categoryLabel,
+        triggerWords: p.triggerWords.slice(),
+      },
+      graph,
+    };
+  });
+}
+
+/** 扫描 API 图与可选显式列表，提取其中涉及的已知社区额外模型规格 */
+function resolveRequiredModelsForGraph(graph, explicitList) {
+  const keys = [];
+  const seen = new Set();
+  const addKey = (raw) => {
+    const name = String(raw == null ? "" : raw).trim();
+    if (!name) return;
+    const base = path.basename(name.replace(/\\/g, "/")).toLowerCase();
+    const hit = MODEL_BY_LOWER.get(base);
+    if (hit && !seen.has(hit.key)) {
+      seen.add(hit.key);
+      keys.push(hit);
+    }
+  };
+
+  if (Array.isArray(explicitList)) {
+    for (const item of explicitList) {
+      addKey(typeof item === "string" ? item : item && (item.key || item.filename));
+    }
+  }
+  if (graph && typeof graph === "object" && !Array.isArray(graph)) {
+    for (const node of Object.values(graph)) {
+      if (!node || typeof node !== "object" || !node.inputs || typeof node.inputs !== "object") continue;
+      for (const field of Object.keys(node.inputs)) {
+        if (!MODEL_FIELD_NAMES.has(field)) continue;
+        const val = node.inputs[field];
+        if (typeof val === "string") addKey(val);
+      }
+    }
+  }
+  return keys;
+}
+
+/** 校验 .safetensors 文件完整性（字节下限 + little-endian uint64 JSON 头长度 + 首字节 '{'） */
+function isValidSafetensorsFile(filePath, minBytes) {
+  try {
+    const st = fs.statSync(filePath);
+    const floor = Number.isFinite(Number(minBytes)) && Number(minBytes) > 0 ? Number(minBytes) : 1024;
+    if (!st.isFile() || st.size < floor || st.size < 16) return false;
+    const fd = fs.openSync(filePath, "r");
+    try {
+      const buf = Buffer.alloc(9);
+      const n = fs.readSync(fd, buf, 0, 9, 0);
+      if (n < 9) return false;
+      const headerLen = buf.readBigUInt64LE(0);
+      if (headerLen <= 0n || headerLen > BigInt(DEFAULT_MAX_SAFE_HEADER_BYTES)) return false;
+      if (BigInt(st.size) < 8n + headerLen) return false;
+      return buf[8] === 0x7b; // '{'
+    } finally {
+      fs.closeSync(fd);
+    }
+  } catch {
+    return false;
+  }
+}
+
+/** 检查指定工作流 / 图中所依赖的社区模型在本地 ComfyUI/models 的安装情况 */
+function inspectRequiredModels(comfyModelsDir, modelKeysOrGraph, explicitList) {
+  const modelsRoot = comfyModelsDir ? path.resolve(String(comfyModelsDir)) : "";
+  let specs = [];
+  if (Array.isArray(modelKeysOrGraph)) {
+    specs = resolveRequiredModelsForGraph(null, modelKeysOrGraph);
+  } else if (typeof modelKeysOrGraph === "string") {
+    const preset = getCommunityPreset(modelKeysOrGraph);
+    specs = preset
+      ? resolveRequiredModelsForGraph(null, preset.requiredModels)
+      : resolveRequiredModelsForGraph(null, [modelKeysOrGraph]);
+  } else {
+    specs = resolveRequiredModelsForGraph(modelKeysOrGraph, explicitList);
+  }
+
+  let totalBytes = 0;
+  let missingBytes = 0;
+  const items = specs.map((spec) => {
+    const destPath = modelsRoot ? path.join(modelsRoot, spec.subdir, spec.filename) : "";
+    const installed = !!(destPath && isValidSafetensorsFile(destPath, spec.minBytes));
+    totalBytes += Number(spec.sizeBytes) || 0;
+    if (!installed) missingBytes += Number(spec.sizeBytes) || 0;
+    return {
+      key: spec.key,
+      filename: spec.filename,
+      subdir: spec.subdir,
+      repo: spec.repo,
+      sizeBytes: spec.sizeBytes,
+      sizeLabel: spec.sizeLabel,
+      description: spec.description,
+      destPath,
+      installed,
+      sources: resolveModelSources(spec),
+    };
+  });
+
+  return {
+    ready: items.every((it) => it.installed),
+    totalBytes,
+    missingBytes,
+    items,
+  };
+}
+
+function makeAbortError() {
+  const err = new Error("cancelled");
+  err.code = "ABORT_ERR";
+  err.name = "AbortError";
+  return err;
+}
+
+async function downloadSingleModel(spec, comfyModelsDir, opts) {
+  const safeSubdir = sanitizeSingleFileName(spec.subdir || "loras");
+  const safeFilename = sanitizeSingleFileName(spec.filename);
+  if (!safeSubdir || !safeFilename) {
+    throw new Error(`非法模型路径参数：${spec.subdir}/${spec.filename}`);
+  }
+  const targetDir = path.join(comfyModelsDir, safeSubdir);
+  const destPath = path.join(targetDir, safeFilename);
+  const partPath = destPath + ".part";
+  const fetchFn = typeof opts.fetchImpl === "function" ? opts.fetchImpl : globalThis.fetch;
+  if (typeof fetchFn !== "function") {
+    throw new Error("当前运行环境不支持 fetch");
+  }
+
+  if (isValidSafetensorsFile(destPath, spec.minBytes)) {
+    return { skipped: true, destPath, provider: "local" };
+  }
+
+  fs.mkdirSync(targetDir, { recursive: true });
+  const sources = resolveModelSources(spec);
+  if (!sources.length) {
+    throw new Error(`模型 ${safeFilename} 没有可用的镜像源配置`);
+  }
+
+  const errors = [];
+  for (const src of sources) {
+    if (opts.signal && opts.signal.aborted) throw makeAbortError();
+    let existingOffset = 0;
+    try {
+      if (fs.existsSync(partPath)) {
+        existingOffset = fs.statSync(partPath).size || 0;
+      }
+    } catch {
+      existingOffset = 0;
+    }
+    const headers = {
+      "User-Agent": "MTNode-ComfyUI-ModelFetcher/1.0",
+    };
+    if (existingOffset > 0) {
+      headers.Range = `bytes=${existingOffset}-`;
+    }
+
+    if (typeof opts.onLog === "function") {
+      opts.onLog(
+        `[h3-model] 下载 ${safeFilename}（${src.provider}${existingOffset > 0 ? `，续传 @ ${(existingOffset / 1024 / 1024).toFixed(1)} MB` : ""}）：${src.url}`,
+      );
+    }
+
+    let ws = null;
+    try {
+      const res = await fetchFn(src.url, {
+        method: "GET",
+        headers,
+        redirect: "follow",
+        signal: opts.signal,
+      });
+
+      if (!res || (!res.ok && res.status !== 206)) {
+        const status = res ? res.status : "NO_RESPONSE";
+        // If 416 Range Not Satisfiable, clear stale .part and treat as error to trigger clean retry
+        if (res && res.status === 416) {
+          try { fs.rmSync(partPath, { force: true }); } catch {}
+        }
+        throw new Error(`HTTP ${status}`);
+      }
+
+      const contentType = res.headers && typeof res.headers.get === "function"
+        ? String(res.headers.get("content-type") || "").toLowerCase()
+        : "";
+      if (/text\/html|application\/json/i.test(contentType)) {
+        throw new Error(`镜像返回非二进制响应（${contentType}）`);
+      }
+
+      const appendMode = res.status === 206 && existingOffset > 0;
+      let received = appendMode ? existingOffset : 0;
+      const contentLenHeader = res.headers && typeof res.headers.get === "function"
+        ? Number(res.headers.get("content-length") || 0)
+        : 0;
+      const totalBytes =
+        (appendMode && contentLenHeader > 0 ? existingOffset + contentLenHeader : contentLenHeader) ||
+        Number(spec.sizeBytes) ||
+        0;
+
+      ws = fs.createWriteStream(partPath, { flags: appendMode ? "a" : "w" });
+      let lastEmitAt = 0;
+      const emit = (force) => {
+        const now = Date.now();
+        if (!force && now - lastEmitAt < 250) return;
+        lastEmitAt = now;
+        if (typeof opts.onProgress === "function") {
+          const pct = totalBytes > 0 ? Math.min(99, Math.round((received / totalBytes) * 100)) : 0;
+          opts.onProgress({
+            filename: safeFilename,
+            provider: src.provider,
+            receivedBytes: received,
+            totalBytes,
+            pct,
+            index: opts.index,
+            total: opts.total,
+          });
+        }
+      };
+
+      emit(true);
+      if (res.body && typeof res.body.getReader === "function") {
+        const reader = res.body.getReader();
+        while (true) {
+          if (opts.signal && opts.signal.aborted) {
+            try { await reader.cancel(); } catch {}
+            throw makeAbortError();
+          }
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (value && value.byteLength) {
+            received += value.byteLength;
+            const buf = Buffer.from(value.buffer, value.byteOffset, value.byteLength);
+            if (!ws.write(buf)) {
+              await new Promise((resolve, reject) => {
+                ws.once("drain", resolve);
+                ws.once("error", reject);
+              });
+            }
+            emit(false);
+          }
+        }
+      } else {
+        const arrBuf = await res.arrayBuffer();
+        const buf = Buffer.from(arrBuf);
+        received += buf.byteLength;
+        ws.write(buf);
+      }
+
+      await new Promise((resolve, reject) => {
+        ws.on("error", reject);
+        ws.end(resolve);
+      });
+      ws = null;
+
+      if (!isValidSafetensorsFile(partPath, spec.minBytes)) {
+        try { fs.rmSync(partPath, { force: true }); } catch {}
+        throw new Error("下载文件完整性校验未通过（非完整 safetensors 权重文件）");
+      }
+
+      if (fs.existsSync(destPath)) {
+        try { fs.rmSync(destPath, { force: true }); } catch {}
+      }
+      fs.renameSync(partPath, destPath);
+
+      if (typeof opts.onProgress === "function") {
+        opts.onProgress({
+          filename: safeFilename,
+          provider: src.provider,
+          receivedBytes: received,
+          totalBytes: totalBytes || received,
+          pct: 100,
+          index: opts.index,
+          total: opts.total,
+        });
+      }
+      if (typeof opts.onLog === "function") {
+        opts.onLog(`[h3-model] 就绪 ${safeFilename}（来源 ${src.provider}）`);
+      }
+      return { skipped: false, destPath, provider: src.provider };
+    } catch (err) {
+      if (ws) {
+        try { ws.destroy(); } catch {}
+        ws = null;
+      }
+      if (opts.signal && opts.signal.aborted) throw err;
+      const msg = String((err && err.message) || err);
+      errors.push(`${src.provider}: ${msg}`);
+      if (typeof opts.onLog === "function") {
+        opts.onLog(`[h3-model] ${src.provider} 源失败（${msg}），尝试下一个稳定源…`);
+      }
+    }
+  }
+
+  throw new Error(
+    `额外模型 ${safeFilename} 自动拉取失败（${errors.join("；")}）。` +
+      `请检查网络后重试，或手动下载放入 ${targetDir}`,
+  );
+}
+
+/**
+ * 批量检查并下载缺失的社区额外模型（支持去重并发 + 断点续传 + 多镜像自动回退）
+ */
+async function ensureModelsDownloaded({ comfyModelsDir, models, onProgress, onLog, signal, fetchImpl } = {}) {
+  const root = String(comfyModelsDir || "").trim();
+  if (!root) {
+    return {
+      ok: false,
+      error: "comfy_models_dir_missing",
+      message: "ComfyUI models 目录未定位（请先安装并配置 MiniMax H3 插件目录）",
+    };
+  }
+  const checked = inspectRequiredModels(root, models);
+  const downloaded = [];
+  const skipped = [];
+  const missing = checked.items.filter((it) => !it.installed);
+  for (const it of checked.items) {
+    if (it.installed) skipped.push(it.filename);
+  }
+
+  let idx = 0;
+  for (const item of missing) {
+    idx++;
+    const spec = COMMUNITY_MODELS[item.key] || item;
+    const dedupeKey = path.resolve(item.destPath);
+    let task = inFlightDownloads.get(dedupeKey);
+    if (!task) {
+      task = downloadSingleModel(spec, root, {
+        onProgress,
+        onLog,
+        signal,
+        fetchImpl,
+        index: idx,
+        total: missing.length,
+      }).finally(() => {
+        inFlightDownloads.delete(dedupeKey);
+      });
+      inFlightDownloads.set(dedupeKey, task);
+    }
+    try {
+      const r = await task;
+      if (r && r.skipped) {
+        if (!skipped.includes(item.filename)) skipped.push(item.filename);
+      } else if (r) {
+        downloaded.push({ filename: item.filename, provider: r.provider, destPath: r.destPath });
+      }
+    } catch (err) {
+      const msg = String((err && err.message) || err);
+      return {
+        ok: false,
+        error: signal && signal.aborted ? "cancelled" : "model_download_failed",
+        message: msg,
+        downloaded,
+        skipped,
+        items: inspectRequiredModels(root, models).items,
+      };
+    }
+  }
+
+  const finalCheck = inspectRequiredModels(root, models);
+  return {
+    ok: finalCheck.ready,
+    downloaded,
+    skipped,
+    items: finalCheck.items,
+  };
+}
+
+module.exports = {
+  COMMUNITY_MODELS,
+  COMMUNITY_PRESETS,
+  resolveModelSources,
+  getCommunityPreset,
+  buildCommunityBuiltinTemplates,
+  resolveRequiredModelsForGraph,
+  isValidSafetensorsFile,
+  inspectRequiredModels,
+  ensureModelsDownloaded,
+};

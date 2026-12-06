@@ -657,6 +657,7 @@ function Invoke-Download {
 # re-download a 100 MB+ zip just to reach the remaining steps -- that is also what makes the
 # retry path after a network failure cheap.
 $server = Join-Path $binDir "llama-server.exe"
+$chosenVariant = "cuda-12.4"
 if (Test-Path $server) {
   Write-Host "[llama-install] llama-server.exe already in bin\, skipping download"
   Step-Skip "server" "llama-server.exe already present"
@@ -671,6 +672,7 @@ if (Test-Path $server) {
     Write-Host "[llama-install] progress: 65"
     Step-Begin "server" "" 45 "release $release | $variant"
     if (Invoke-Download -Url $url -Out $zipPath) {
+      $chosenVariant = $variant
       $downloaded = $true
       break
     }
@@ -738,6 +740,81 @@ if (-not (Test-Path $server)) {
 if (-not (Test-Path $server)) {
   Step-Fail "server" "llama-server.exe was not found after extracting (the release layout may have changed). Unzip that release into bin\ by hand and rerun, or pick another release."
   throw "llama-server.exe not found after extract"
+}
+
+# Strict GPU-only verification: llama-server --list-devices must report at least one GPU device
+# (CUDA/Vulkan/ROCm/SYCL). If cudart64 / cublas64 companion DLLs are missing, try copying them
+# from existing CUDA/plugin environments or download the companion cudart release zip.
+function Test-LlamaGpuDevices {
+  param([string]$ExePath)
+  $devOut = Join-Path $env:TEMP ("mtnode-llama-dev-" + [guid]::NewGuid().ToString("N") + ".out")
+  $devErr = $devOut + ".err"
+  try {
+    $prev = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    & $ExePath --list-devices 1> $devOut 2> $devErr
+    $ErrorActionPreference = $prev
+    $txt = ((Get-Content $devOut -Encoding UTF8 -ErrorAction SilentlyContinue) -join "`n")
+    $errTxt = ((Get-Content $devErr -Encoding UTF8 -ErrorAction SilentlyContinue) -join "`n")
+    return ($txt + "`n" + $errTxt)
+  } finally {
+    Remove-Item $devOut, $devErr -Force -ErrorAction SilentlyContinue
+  }
+}
+
+$devProbe = Test-LlamaGpuDevices -ExePath $server
+if ($devProbe -notmatch "(?im)\b(CUDA|Vulkan|ROCm|SYCL|Metal)\d+\b") {
+  Write-Host "[llama-install] GPU device probe returned none; searching CUDA runtime companion DLLs..."
+  $dllRoots = @()
+  if ($env:CUDA_PATH) { $dllRoots += (Join-Path $env:CUDA_PATH "bin") }
+  $pluginsParent = Split-Path $InstallDir -Parent
+  if ($pluginsParent -and (Test-Path $pluginsParent)) {
+    Get-ChildItem $pluginsParent -Directory -ErrorAction SilentlyContinue | ForEach-Object {
+      $sp = Join-Path $_.FullName ".venv\Lib\site-packages"
+      $dllRoots += (Join-Path $sp "torch\lib")
+      $dllRoots += (Join-Path $sp "nvidia\cuda_runtime\bin")
+      $dllRoots += (Join-Path $sp "nvidia\cublas\bin")
+    }
+  }
+  foreach ($dr in $dllRoots) {
+    if (-not (Test-Path $dr)) { continue }
+    $hasRt = Get-ChildItem $dr -Filter "cudart64_*.dll" -ErrorAction SilentlyContinue | Select-Object -First 1
+    $hasBlas = Get-ChildItem $dr -Filter "cublas64_*.dll" -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($hasRt -and $hasBlas) {
+      Write-Host "[llama-install] copying CUDA companion DLLs from $dr -> $binDir"
+      foreach ($pat in @("cudart64_*.dll", "cublas64_*.dll", "cublasLt64_*.dll")) {
+        Get-ChildItem $dr -Filter $pat -ErrorAction SilentlyContinue | ForEach-Object {
+          Copy-Item $_.FullName (Join-Path $binDir $_.Name) -Force -ErrorAction SilentlyContinue
+        }
+      }
+      $devProbe = Test-LlamaGpuDevices -ExePath $server
+      if ($devProbe -match "(?im)\b(CUDA|Vulkan|ROCm|SYCL|Metal)\d+\b") { break }
+    }
+  }
+}
+
+if ($devProbe -notmatch "(?im)\b(CUDA|Vulkan|ROCm|SYCL|Metal)\d+\b") {
+  $cudartZipName = "cudart-llama-bin-win-$chosenVariant-x64.zip"
+  $cudartZipUrl = "https://github.com/ggml-org/llama.cpp/releases/download/$release/$cudartZipName"
+  $cudartZipPath = Join-Path $dlDir $cudartZipName
+  Write-Host "[llama-install] downloading CUDA companion runtime $cudartZipName..."
+  if (Invoke-Download -Url $cudartZipUrl -Out $cudartZipPath) {
+    if (Test-ZipMagic -Path $cudartZipPath) {
+      try { Expand-Archive -Path $cudartZipPath -DestinationPath $binDir -Force } catch {}
+    }
+    Remove-Item $cudartZipPath -Force -ErrorAction SilentlyContinue
+    $devProbe = Test-LlamaGpuDevices -ExePath $server
+  }
+}
+
+if ($devProbe -notmatch "(?im)\b(CUDA|Vulkan|ROCm|SYCL|Metal)\d+\b") {
+  Step-Fail "server" "GPU backend probe failed (llama-server --list-devices returned no GPU devices; CPU fallback is strictly forbidden). Ensure NVIDIA driver and CUDA runtime DLLs (cudart64/cublas64) exist in bin\."
+  throw "llama.cpp GPU device check failed; CPU fallback is forbidden."
+} else {
+  Write-Host "[llama-install] GPU devices verified:"
+  ($devProbe -split "`r?`n") | Where-Object { $_ -match "(CUDA|Vulkan|ROCm|SYCL|Metal)\d+" } | ForEach-Object {
+    Write-Host "[llama-install]   $($_.Trim())"
+  }
 }
 if ($downloaded) { Step-Ok "server" 82 }
 

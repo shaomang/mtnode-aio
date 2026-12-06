@@ -180,6 +180,9 @@ th, td { padding: 9px 12px; text-align: left; border-bottom: 1px solid var(--lin
 th { color: var(--muted); font-weight: 500; background: var(--panel2); position: sticky; top: 0; }
 tbody tr:hover { background: var(--panel2); }
 td.num { font-variant-numeric: tabular-nums; text-align: right; }
+/* 批量操作勾选列（用户表最左边的多选框）：只占一条窄缝，表头带「全选本页」 */
+.sel-cell { width: 28px; text-align: center; }
+.sel-cell input { cursor: pointer; }
 td .actions { display: flex; gap: 6px; }
 .mono { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: 12px; }
 .pos { color: var(--ok); }

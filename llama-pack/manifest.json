@@ -1,14 +1,14 @@
 {
   "id": "llama-local",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "minAppVersion": "1.1.26",
   "title": {
-    "zh": "llama.cpp Local Models",
-    "en": "llama.cpp Local Models"
+    "zh": "Local LLM",
+    "en": "Local LLM"
   },
   "subtitle": {
-    "zh": "Local GGUF model manager on llama.cpp: download, deploy, OpenAI-compatible API.",
-    "en": "Local GGUF model manager on llama.cpp: download, deploy, OpenAI-compatible API."
+    "zh": "Local LLM workstation on llama.cpp: explore, quantization picker, China-first download, deploy, OpenAI-compatible API.",
+    "en": "Local LLM workstation on llama.cpp: explore, quantization picker, China-first download, deploy, OpenAI-compatible API."
   },
   "diskHintGb": 15,
   "apiPort": 8765,

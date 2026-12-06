@@ -22,7 +22,10 @@
 from __future__ import annotations
 
 import contextlib
+import dataclasses
+import inspect
 import json
+import math
 import os
 import random
 import sys
@@ -37,6 +40,11 @@ VAE_ID = "m-a-p/YuE2-Vae"
 # cot（chain-of-thought 符号规划）三档：full = 旋律 + 和弦，melody = 只给旋律（翻唱推荐），off = 不做符号规划
 COT_MODES = ("full", "melody", "off")
 DEFAULT_COT = "full"
+# YuE2 VAE: sample_rate=48000, downsampling_ratio=1920 -> 精确 25 Hz (25 semantic tokens / sec)
+SEMANTIC_TOKENS_PER_SEC = 25
+MIN_DURATION_SEC = 10
+MAX_DURATION_SEC = 360
+MAX_SEMANTIC_TOKENS = 9000
 
 _ROOT = Path(__file__).resolve().parent.parent
 
@@ -390,7 +398,35 @@ class YuE2Engine:
     # ---------------- 加载 / 关闭 ----------------
 
     def _load_kwargs(self) -> Dict[str, Any]:
-        return {"device": self._pick_device(), "vae": self.vae_source()}
+        dev = self._pick_device()
+        kw: Dict[str, Any] = {"device": dev, "vae": self.vae_source()}
+        if str(dev).startswith("cuda"):
+            try:
+                import torch
+                if torch.cuda.is_available():
+                    free_b, total_b = torch.cuda.mem_get_info()
+                    free_gib = free_b / (1024 ** 3)
+                    total_gib = total_b / (1024 ** 3)
+                    # Windows WDDM 桌面与宿主进程会占用 2~4GB 显存；按真实可用空闲显存留 2GB 余量设预算，
+                    # 并在可用显存 < 22GB 时开启 offload_ar=True，防止 NAR Synthesizing 阶段撞满显存
+                    # 触发 Windows 共享内存抖动（实测无 offload_ar 时 5625 token 歌曲会卡死 >8 分钟）。
+                    budget = max(8.0, round(min(free_gib - 2.0, total_gib - 3.0, 20.0), 1))
+                    env_offload = (os.environ.get("YUE2_OFFLOAD_AR") or "").strip().lower()
+                    offload_ar = (
+                        False if env_offload in ("0", "false", "no", "off")
+                        else True if env_offload in ("1", "true", "yes", "on")
+                        else (free_gib < 22.0)
+                    )
+                    kw["memory_budget_gib"] = budget
+                    kw["offload_ar"] = offload_ar
+                    kw["vae_core_frames"] = 512 if budget <= 16.0 else 1024
+                    log(
+                        f"显存自适应：free={free_gib:.1f}GiB/{total_gib:.1f}GiB → "
+                        f"memory_budget_gib={budget} offload_ar={offload_ar} vae_core_frames={kw['vae_core_frames']}"
+                    )
+            except Exception:
+                pass
+        return kw
 
     def _new_pipeline(self) -> Any:
         """构造 pipeline（官方 `YuE2Pipeline.from_pretrained(repo, device=..., vae=...)`）。"""
@@ -408,9 +444,12 @@ class YuE2Engine:
         try:
             return YuE2Pipeline.from_pretrained(repo, **kwargs)
         except TypeError:
-            legacy = dict(kwargs)
-            legacy.pop("vae", None)
-            return YuE2Pipeline.from_pretrained(repo, **legacy)
+            legacy = {"device": kwargs.get("device"), "vae": kwargs.get("vae")}
+            try:
+                return YuE2Pipeline.from_pretrained(repo, **legacy)
+            except TypeError:
+                legacy.pop("vae", None)
+                return YuE2Pipeline.from_pretrained(repo, **legacy)
 
     def ensure_loaded(self) -> Any:
         """懒加载并常驻 pipeline；mock 模式什么都不做。加载失败抛 EngineError。"""
@@ -495,10 +534,65 @@ class YuE2Engine:
         abc = str(req.get("abc") or "")
         seed = _as_int(req.get("seed"))
         cfg_scale = _as_float(req.get("cfgScale", req.get("cfg_scale")))
-        extra = req.get("extra") if isinstance(req.get("extra"), dict) else {}
+        extra = dict(req.get("extra")) if isinstance(req.get("extra"), dict) else {}
+
+        # 时长限制（秒 → semantic_sampling.max_tokens，25 tokens/秒；0 或不传 = 不强制上限，最长默认 9000 tokens ≈ 360s）
+        duration_sec_raw = _as_float(
+            req.get("durationSec", req.get("audioDuration", req.get("maxDurationSec")))
+        )
+        duration_sec = (
+            max(float(MIN_DURATION_SEC), min(float(MAX_DURATION_SEC), float(duration_sec_raw)))
+            if duration_sec_raw is not None and math.isfinite(duration_sec_raw) and duration_sec_raw > 0
+            else None
+        )
+        max_tokens = (
+            min(MAX_SEMANTIC_TOKENS, max(MIN_DURATION_SEC * SEMANTIC_TOKENS_PER_SEC, int(round(duration_sec * SEMANTIC_TOKENS_PER_SEC))))
+            if duration_sec is not None
+            else None
+        )
+
+        # Flow-Matching ODE 步数与语义采样覆盖参数
+        ode_raw = _as_int(req.get("odeSteps", req.get("ode_steps", extra.get("odeSteps", extra.get("ode_steps")))))
+        ode_steps = max(4, min(64, int(ode_raw))) if ode_raw is not None and ode_raw > 0 else None
+
+        sem_sampling: Dict[str, Any] = {}
+        if isinstance(extra.get("semantic_sampling"), dict):
+            sem_sampling.update(extra["semantic_sampling"])
+        if max_tokens is not None:
+            sem_sampling["max_tokens"] = max_tokens
+            # Sampling.__post_init__ 要求 0 <= min_tokens <= max_tokens（默认 min_tokens=200）
+            cur_min = _as_int(sem_sampling.get("min_tokens"))
+            if cur_min is None:
+                sem_sampling["min_tokens"] = min(200, max_tokens)
+            else:
+                sem_sampling["min_tokens"] = max(0, min(cur_min, max_tokens))
+
+        temp_raw = _as_float(req.get("temperature", extra.get("temperature")))
+        if temp_raw is not None and math.isfinite(temp_raw) and temp_raw > 0:
+            sem_sampling["temperature"] = round(max(0.1, min(2.0, float(temp_raw))), 4)
+        top_p_raw = _as_float(req.get("topP", req.get("top_p", extra.get("topP", extra.get("top_p")))))
+        if top_p_raw is not None and math.isfinite(top_p_raw) and top_p_raw > 0:
+            sem_sampling["top_p"] = round(max(0.1, min(1.0, float(top_p_raw))), 4)
+        top_k_raw = _as_int(req.get("topK", req.get("top_k", extra.get("topK", extra.get("top_k")))))
+        if top_k_raw is not None and top_k_raw > 0:
+            sem_sampling["top_k"] = max(1, min(500, int(top_k_raw)))
+        rep_raw = _as_float(
+            req.get("repetitionPenalty", req.get("repetition_penalty", extra.get("repetitionPenalty", extra.get("repetition_penalty"))))
+        )
+        if rep_raw is not None and math.isfinite(rep_raw) and rep_raw >= 1.0:
+            sem_sampling["repetition_penalty"] = round(max(1.0, min(2.0, float(rep_raw))), 4)
+
+        if cfg_scale is not None:
+            if not math.isfinite(cfg_scale) or cfg_scale <= 0:
+                cfg_scale = None
+            else:
+                cfg_scale = max(0.1, min(20.0, float(cfg_scale)))
 
         if cot not in COT_MODES:
             raise EngineError("unknown_cot", f"cot 必须是 {' / '.join(COT_MODES)} 之一，收到：{cot}")
+        if cot == "off" and abc.strip():
+            log("警告：cot=off 不支持外部 ABC 乐谱（SongRequest 禁传 abc），本次自动忽略外部 ABC")
+            abc = ""
         if not style:
             raise EngineError("bad_request", "style（风格提示词）不能为空")
         if not lyrics.strip():
@@ -514,8 +608,17 @@ class YuE2Engine:
         try:
             if self.mock:
                 result = self._mock_run(style, lyrics, cot, abc, seed, out_dir)
+                if duration_sec is not None:
+                    result["maxDurationSec"] = duration_sec
+                if sem_sampling:
+                    result["semanticSampling"] = sem_sampling
+                if ode_steps is not None:
+                    result["odeSteps"] = ode_steps
             else:
-                result = self._real_run(style, lyrics, cot, abc, seed, cfg_scale, extra, out_dir)
+                result = self._real_run(
+                    style, lyrics, cot, abc, seed, cfg_scale, extra, out_dir,
+                    sem_sampling=sem_sampling, ode_steps=ode_steps,
+                )
         except Cancelled as e:
             self.progress.cancelled = True
             self.progress.fail(str(e), stage="cancelled")
@@ -564,14 +667,26 @@ class YuE2Engine:
         cfg_scale: Optional[float],
         extra: Dict[str, Any],
         out_dir: Path,
+        sem_sampling: Optional[Dict[str, Any]] = None,
+        ode_steps: Optional[int] = None,
     ) -> Dict[str, Any]:
         kwargs: Dict[str, Any] = {"style": style, "lyrics": lyrics, "cot": cot, "seed": int(seed)}
-        if abc.strip():
+        if abc.strip() and cot != "off":
             kwargs["abc"] = abc
         if cfg_scale is not None:
             kwargs["cfg_scale"] = float(cfg_scale)
+        if sem_sampling:
+            kwargs["semantic_sampling"] = dict(sem_sampling)
+        _RESERVED_EXTRA = {
+            "outputDir", "output_dir", "cot_scale",
+            "durationSec", "audioDuration", "maxDurationSec",
+            "odeSteps", "ode_steps",
+            "temperature", "topP", "top_p", "topK", "top_k",
+            "repetitionPenalty", "repetition_penalty",
+            "semantic_sampling",
+        }
         for k, v in extra.items():
-            if k not in kwargs and k not in ("outputDir", "output_dir", "cot_scale"):
+            if k not in kwargs and k not in _RESERVED_EXTRA:
                 kwargs[str(k)] = v
 
         per_request = (os.environ.get("YUE2_LOAD_PER_REQUEST") or "").strip() == "1"
@@ -584,7 +699,7 @@ class YuE2Engine:
                 if hasattr(pipe, "__enter__"):
                     pipe.__enter__()
                     entered = True
-                return self._render(pipe, kwargs, out_dir)
+                return self._render(pipe, kwargs, out_dir, ode_steps=ode_steps)
             except Cancelled:
                 raise
             except EngineError:
@@ -604,7 +719,7 @@ class YuE2Engine:
         pipe = self.ensure_loaded()
         self.progress.set("generate", 25, "开始生成（符号规划 → 语义 token → 声学 latent → VAE 解码）")
         try:
-            return self._render(pipe, kwargs, out_dir)
+            return self._render(pipe, kwargs, out_dir, ode_steps=ode_steps)
         except Cancelled:
             raise
         except EngineError:
@@ -614,13 +729,46 @@ class YuE2Engine:
                 raise _attention_engine_error(e) from e
             raise EngineError("generate_failed", f"生成失败：{str(e)[:400]}") from e
 
-    def _render(self, pipe: Any, kwargs: Dict[str, Any], out_dir: Path) -> Dict[str, Any]:
+    def _render(
+        self,
+        pipe: Any,
+        kwargs: Dict[str, Any],
+        out_dir: Path,
+        ode_steps: Optional[int] = None,
+    ) -> Dict[str, Any]:
         """一次 pipeline 调用 + 产物落盘；pipeline 的阶段日志经 tee 推进进度。"""
         if self._cancel.is_set():
             raise Cancelled("用户取消")
+        call_kwargs = dict(kwargs)
+        try:
+            sig = inspect.signature(pipe)
+            if "cancelled" in sig.parameters or any(
+                p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
+            ):
+                call_kwargs["cancelled"] = self._cancel.is_set
+        except Exception:
+            pass
+
+        orig_gc = None
+        gc_swapped = False
+        if ode_steps is not None and hasattr(pipe, "generation_config") and pipe.generation_config is not None:
+            try:
+                orig_gc = pipe.generation_config
+                if dataclasses.is_dataclass(orig_gc):
+                    pipe.generation_config = dataclasses.replace(orig_gc, ode_steps=int(ode_steps))
+                    gc_swapped = True
+            except Exception as e:
+                log(f"覆盖 ode_steps={ode_steps} 失败（沿用默认）：{str(e)[:120]}")
+
         song = None
-        with self._capture_stdout():
-            song = pipe(**kwargs)
+        try:
+            with self._capture_stdout():
+                song = pipe(**call_kwargs)
+        except InterruptedError as e:
+            raise Cancelled("用户取消") from e
+        finally:
+            if gc_swapped and orig_gc is not None:
+                pipe.generation_config = orig_gc
         if self._cancel.is_set():
             raise Cancelled("用户取消")
         if song is None:

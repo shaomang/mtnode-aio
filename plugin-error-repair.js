@@ -2,7 +2,7 @@
 /**
  * 插件报错总线（主进程）：宿主注册 + 错误上报 + 去抖 + 可修复性判定 + 一键修复回执。
  *
- * 为什么存在：各本地后端宿主（H3 / Music3 / TTS / llama.cpp / ASR / Remotion）的失败
+ * 为什么存在：各本地后端宿主（H3 / TTS / llama.cpp / ASR / Remotion）的失败
  * 原先只落在自己控制台窗内的 toast 与画布节点状态里，**跨窗不可见、也没有统一入口**：
  * 主窗口看到「生成失败」，却既不知道根因、也不知道哪里点一下能修好。
  * 本模块把各宿主已有失败出口收成一个事件流，一次事件同时推两处：
@@ -201,7 +201,7 @@ function normCode(raw, message) {
  * opts = { installDir }：本次事件实际拿到的安装目录（宿主没注册 getInstallDir、但上报里带了也算）。
  */
 /**
- * 各包安装脚本用的**带前缀**稳定码（h3.gpu.none / music3.python.missing / yue2.gpu.driver_old …）
+ * 各包安装脚本用的**带前缀**稳定码（h3.gpu.none / yue2.python.missing / yue2.gpu.driver_old …）
  * → 上面那张不分包的口径表。
  *
  * 为什么需要这一层：`h3.gpu.driver_old` 里带 "driver_old"，直接丢进 CODE_HINTS 会被

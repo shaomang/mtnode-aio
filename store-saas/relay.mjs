@@ -725,10 +725,15 @@ export function createRelay(deps) {
     const doc = docRaw && typeof docRaw === "object" ? docRaw : {};
     const upstreams = (Array.isArray(doc.upstreams) ? doc.upstreams : []).map((u) => {
       const o = u && typeof u === "object" ? u : {};
-      const cur = (cfg.upstreams || []).find((x) => x.id === slug(o.id, "")) || null;
+      const id = slug(o.id, "");
+      const cur = (cfg.upstreams || []).find((x) => x.id === id) || null;
       // 界面不回传明文：没给新 key 就沿用库里那份（绝不用 env 的 Key 去顶替）
       const dbKey = String(o.key || "").trim() || (cur ? cur.keyFrom === "db" ? cur.key : "" : "");
-      return Object.assign({}, o, { id: slug(o.id, ""), key: dbKey, enabled: o.enabled !== false });
+      /* 界面既拿不到 Key 明文，也不回传环境变量名：没动过的上游必须把「兜底环境变量名」从
+         当前生效配置里接过来，否则「只更新模型列表」也会被校验判成「上游缺 Key」整份拒掉。 */
+      const keyEnv = String(o.keyEnv || (cur && cur.keyEnv) || "").trim();
+      const baseEnv = String(o.baseEnv || (cur && cur.baseEnv) || "").trim();
+      return Object.assign({}, o, { id: id, key: dbKey, keyEnv: keyEnv, baseEnv: baseEnv, enabled: o.enabled !== false });
     });
     const models = (Array.isArray(doc.models) ? doc.models : []).map((m) => {
       const o = m && typeof m === "object" ? m : {};

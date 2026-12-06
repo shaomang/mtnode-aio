@@ -431,7 +431,7 @@ body.ef-skin.theme-light .n-title {
   color: var(--ink);
 }
 
-/* 各类型节点的标题在 canvas.css 里是「亮色粉彩 + 2 个类」（.task .n-title / .ctrl .n-title…），
+/* 各类型节点的标题在 canvas.css 里是「亮色粉彩 + 2 个类」（.ctrl .n-title / .judge .n-title…），
    生成层把它们统一翻成 #5b6577 —— 亮卡 + 浅色标题条上只有 3.8:1，12px 标题掉出正文档。
    这里按 3 个类把它拉回 --ink（对白卡 18.4:1）：节点类型已经由卡片描边与底色区分，
    标题本身必须是正文级可读。 */
@@ -1029,14 +1029,6 @@ body.ef-skin.theme-light .wf-node.is-ctrl {
   box-shadow: var(--nfloat), 0 0 0 1.5px rgba(216, 168, 74, .65);
 }
 
-body.ef-skin.theme-light .wf-node.ctrl-ok.is-ctrl {
-  box-shadow: var(--nfloat), 0 0 0 1.5px rgba(216, 168, 74, .65), 0 0 6px rgba(120, 200, 150, .35);
-}
-
-body.ef-skin.theme-light .wf-node.ctrl-fail.is-ctrl {
-  box-shadow: var(--nfloat), 0 0 0 1.5px rgba(216, 168, 74, .65), 0 0 6px rgba(220, 130, 120, .35);
-}
-
 /* 全局 / 智能超限：彩虹环保留（那是它的身份），内底仍走暗色侧 */
 body.ef-skin.theme-light .wf-node.global {
   background:
@@ -1130,42 +1122,8 @@ body.ef-skin.theme-light .wf-node.music.sel { border-color: #8aa8f0; }
 body.ef-skin.theme-light .wf-node.video.sel { border-color: #7cc7ac; }
 body.ef-skin.theme-light .wf-node.tts.sel { border-color: #c3a6ec; }
 body.ef-skin.theme-light .wf-node.agent.sel { border-color: #8aa8f0; }
-body.ef-skin.theme-light .wf-node.task.st-done { border-color: #7cc99a; }
-body.ef-skin.theme-light .wf-node.task.st-running,
-body.ef-skin.theme-light .wf-node.task.st-run { border-color: #e8a860; }
-body.ef-skin.theme-light .wf-node.task.st-failed { border-color: #e0899a; }
-
-/* 任务节点：状态灯 + 选中。浅底上高饱和霓虹会发灰，所以选中环换成主题蓝，
-   并把各状态灯的 RGB 三元组（--task-glow-rgb）换成上面这套浅底专用色 ——
-   选中后状态灯依旧保留（同一 hue，只是光晕更浓 + 一圈蓝色描边），不熄灭。
-   阻塞中的闪烁（task-block-blink-sel）读的就是这两个变量，跟着一起换色。 */
-body.ef-skin.theme-light .wf-node.task { --task-sel-rgb: 91, 159, 216; }
-body.ef-skin.theme-light .wf-node.task.st-done { --task-glow-rgb: 60, 150, 96; }
-body.ef-skin.theme-light .wf-node.task.st-running,
-body.ef-skin.theme-light .wf-node.task.st-run { --task-glow-rgb: 206, 128, 32; }
-body.ef-skin.theme-light .wf-node.task.st-failed { --task-glow-rgb: 198, 78, 104; }
-body.ef-skin.theme-light .wf-node.task.st-blocked,
-body.ef-skin.theme-light .wf-node.task.st-block { --task-glow-rgb: 176, 138, 24; }
-
-body.ef-skin.theme-light .wf-node.task.st-done.sel,
-body.ef-skin.theme-light .wf-node.task.st-running.sel,
-body.ef-skin.theme-light .wf-node.task.st-run.sel,
-body.ef-skin.theme-light .wf-node.task.st-failed.sel,
-body.ef-skin.theme-light .wf-node.task.st-blocked.sel,
-body.ef-skin.theme-light .wf-node.task.st-block.sel {
-  border-color: rgb(var(--task-glow-rgb, 60, 150, 96));
-  box-shadow:
-    0 0 0 1.5px rgba(var(--task-glow-rgb, 60, 150, 96), .5),
-    0 0 12px rgba(var(--task-glow-rgb, 60, 150, 96), .32),
-    0 0 8px rgba(var(--task-sel-rgb, 91, 159, 216), .26),
-    var(--nfloat);
-  outline: 2px solid rgba(var(--task-sel-rgb, 91, 159, 216), .95);
-  outline-offset: 2px;
-}
 
 body.ef-skin.theme-light .wf-node.judge.sel { border-color: #c3a6ec; }
-body.ef-skin.theme-light .wf-node.ctrl-ok.sel { border-color: #8cc9a0; }
-body.ef-skin.theme-light .wf-node.ctrl-fail.sel { border-color: #e6a19a; }
 body.ef-skin.theme-light .wf-node.timer.sel { border-color: #97b1ec; }
 body.ef-skin.theme-light .wf-node.delayer.sel { border-color: #96c9b4; }
 body.ef-skin.theme-light .wf-node.sequencer.sel { border-color: #c3a6ec; }
@@ -2412,28 +2370,21 @@ body.ef-skin.theme-light .fn-ctx .ctx-kind-icon.kind-dk-file {
 /* 绿族（服务 / 等待 / 延迟 / 控制出边）→ --green */
 body.ef-skin.theme-light .fn-ctx .ctx-kind-icon.kind-sv,
 body.ef-skin.theme-light .fn-ctx .ctx-kind-icon.kind-wait,
-body.ef-skin.theme-light .fn-ctx .ctx-kind-icon.kind-delayer,
-body.ef-skin.theme-light .fn-ctx .ctx-kind-icon.kind-ctrl-ok {
+body.ef-skin.theme-light .fn-ctx .ctx-kind-icon.kind-delayer {
   color: var(--green);
-}
-/* 青族（任务）：色卡里没有青令牌，沿用生成层那一支青的深档 #0a7489（白底 6.0:1） */
-body.ef-skin.theme-light .fn-ctx .ctx-kind-icon.kind-task {
-  color: #0a7489;
 }
 /* 橙 / 琥珀族（处理 / 工作流 / 闸门 / 控制 / 引导 / 计数器 / 类节点）→ --ef-warn */
 body.ef-skin.theme-light .fn-ctx .ctx-kind-icon.kind-proc,
 body.ef-skin.theme-light .fn-ctx .ctx-kind-icon.kind-wf,
 body.ef-skin.theme-light .fn-ctx .ctx-kind-icon.kind-gate,
 body.ef-skin.theme-light .fn-ctx .ctx-kind-icon.kind-ctrl,
-body.ef-skin.theme-light .fn-ctx .ctx-kind-icon.kind-ctrl-start,
 body.ef-skin.theme-light .fn-ctx .ctx-kind-icon.kind-guide,
 body.ef-skin.theme-light .fn-ctx .ctx-kind-icon.kind-counter,
 body.ef-skin.theme-light .fn-ctx .ctx-kind-icon.kind-dk-class {
   color: var(--ef-warn);
 }
-/* 红族（图像处理 / 失败 / 枚举）→ --red */
+/* 红族（图像处理 / 枚举）→ --red */
 body.ef-skin.theme-light .fn-ctx .ctx-kind-icon.kind-proc-img,
-body.ef-skin.theme-light .fn-ctx .ctx-kind-icon.kind-ctrl-fail,
 body.ef-skin.theme-light .fn-ctx .ctx-kind-icon.kind-dk-enum {
   color: var(--red);
 }

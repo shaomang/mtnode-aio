@@ -24,6 +24,10 @@ function isolateOn() {
   return String(process.env.MTNODE_CHAT_ISOLATE || '') === '1'
 }
 
+function noToolsOn() {
+  return String(process.env.MTNODE_CHAT_NO_TOOLS || '') === '1'
+}
+
 function hostPersonaText() {
   return String(process.env.MTNODE_HOST_PERSONA || '').trim()
 }
@@ -40,7 +44,18 @@ export function apply(ctx) {
         ? [{ name: 'deployment:persona', text }]
         : [],
       contexts: [],
-      tools: (assembled.tools || []).filter((t) => t && isWebTool(t.name)),
+      tools: noToolsOn() ? [] : (assembled.tools || []).filter((t) => t && isWebTool(t.name)),
     }
   })
+
+  if (isolateOn() && noToolsOn()) {
+    ctx.on('agent/pre-step', async (_payload, next) => {
+      const decision = await next()
+      if (!decision || decision.kind === 'reject' || !Array.isArray(decision.messages)) return decision
+      return {
+        ...decision,
+        messages: decision.messages.filter((m) => !(m && m.source && m.source.kind === 'runtime-context')),
+      }
+    })
+  }
 }

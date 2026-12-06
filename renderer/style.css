@@ -51,9 +51,6 @@
 @import url("./css/repair.css");
 /* 工具构建：节点入口 / 状态徽标 / 方案 + 进度对话框（renderer/app-toolbuild.js · app-canvas.js） */
 @import url("./css/toolbuild.css");
-/* 长周期任务：画布上方细线 handler ⇄ 状态机编辑器 + 人工任务卡 + 交付节点 body
-   （renderer/app-longtask.js / app-longtask-ui.js）；亮色覆盖在文件末尾。 */
-@import url("./css/longtask.css");
 /* 应用中心（顶栏「应用」）：整屏浮层页 #appsHub（左导航 应用 / 库 / 开发）
    （renderer/app-apps.js）；亮色覆盖在文件末尾。 */
 @import url("./css/apps.css");

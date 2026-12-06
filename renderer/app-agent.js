@@ -1754,9 +1754,13 @@ function tokRoundPerfLine(rec) {
 function tokRoundCost(owner, rec) {
   const bm = rec && rec.byModel && typeof rec.byModel === "object" ? rec.byModel : {};
   const at = tokNum(rec && rec.endedAt) || tokNum(rec && rec.at);
+  /* 这一轮的计价区间（起始 → 结束）：压在峰谷边界上的轮次由 app-cost.js 按时间
+     占比切两段各自算；落在同一档内与旧口径逐字一致。 */
+  const from = tokNum(rec && rec.at) || tokNum(rec && rec.startedAt) || at;
   const acc = { amount: 0, currency: "" };
   const byCur = {};
-  for (const k of Object.keys(bm)) tokCostAdd(acc, bm[k] || {}, at, { byCur: byCur });
+  for (const k of Object.keys(bm))
+    tokCostAdd(acc, bm[k] || {}, at, { byCur: byCur, spanStart: from, spanEnd: at });
   if (!acc.amount && !acc.currency) return null;
   const out = {
     currency: acc.currency || "CNY",
@@ -1987,7 +1991,10 @@ function tokCostAdd(acc, b, at, opts) {
   };
   if (typeof costOfBucket === "function") {
     let c = null;
-    try { c = costOfBucket(b && b.provider, b && b.model, b, t); } catch {}
+    /* 计价区间：一轮的起止时刻（opts.spanStart / opts.spanEnd）。跨了峰谷边界时
+       app-cost.js 按时间占比把两档各自计价再相加；同一档内与旧口径逐字一致。 */
+    const span = { start: tokNum(opts && opts.spanStart) || t, end: tokNum(opts && opts.spanEnd) || 0 };
+    try { c = costOfBucket(b && b.provider, b && b.model, b, t, span); } catch {}
     addOne(c);
   }
   const n = tokNum(b && b.images);
@@ -2048,13 +2055,22 @@ function tokCostCurve(owner, atOf) {
   for (const rec of rounds) {
     const at = tokNum(rec && rec.endedAt) || tokNum(rec && rec.at);
     if (!(at > 0)) continue;
+    /* 这一轮的计价区间：起始时刻（rec.at / startedAt）→ 结束时刻。正好压在峰谷
+       边界上的轮次由计价侧按时间占比切两段各自算，不再拿一个时刻覆盖整轮。 */
+    const from = tokNum(rec && rec.at) || tokNum(rec && rec.startedAt) || at;
     markPeak(allAt, at);
     const bm = rec && rec.byModel && typeof rec.byModel === "object" ? rec.byModel : {};
     for (const k of Object.keys(bm)) {
-      const part = tokCostAdd({ amount: 0, currency: "" }, bm[k] || {}, at, { byCur: byCur });
+      const part = tokCostAdd({ amount: 0, currency: "" }, bm[k] || {}, at, {
+        byCur: byCur,
+        spanStart: from,
+        spanEnd: at,
+      });
       const aux = atOf && atOf[k];
       tokCostFoldAux(part, aux, at);
       if (part.amount || part.currency) {
+        if (part.peak) allAt.peak = true;
+        if (part.offPeak) allAt.offPeak = true;
         acc.amount += part.amount;
         if (part.currency && !acc.currency) acc.currency = part.currency;
         if (part.estimated) acc.estimated = true;

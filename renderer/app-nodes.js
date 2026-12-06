@@ -30,6 +30,19 @@ function requestModelOf(node, prov) {
   return node.model || ((prov && prov.models) || [])[0] || "";
 }
 
+/* 本次请求的服务商对象：底座走 requestProviderOf 的形态纠偏；模型在目录里声明可识图
+   （如 opencode 的 deepseek-v4.1-flash）而卡上没勾「支持视觉」时，再按请求复制一份点亮
+   vision —— main.js 的 buildRequestSpec 只认这个字段决定要不要把 images 拼成 image_url
+   分片。复制件不落盘，绝不回写 S.config.providers；没有这面旗时图会被静默丢掉，模型只
+   看到正文里「第1张参考图」几个字（用户原话：对话里只有文字，没有可查看的图片）。 */
+function requestProviderWithVision(prov, modelId) {
+  const p = requestProviderOf(prov, modelId);
+  if (!p || p.vision) return p;
+  if (typeof modelReadsImages !== "function") return p;
+  if (!modelReadsImages(prov && prov.id, modelId)) return p;
+  return Object.assign({}, p, { vision: true });
+}
+
 function buildSpec(node, prov, idx, skillWrap) {
   /* 图像参数（quality / background / 蒙版）先归一，旧画布缺字段也拿得到确定值 */
   if (node.kind === "proc_image" && typeof normalizeImgParams === "function")
@@ -80,7 +93,7 @@ function buildSpec(node, prov, idx, skillWrap) {
   );
   const modelOf = requestModelOf(node, prov);
   return {
-    provider: requestProviderOf(prov, modelOf),
+    provider: requestProviderWithVision(prov, modelOf),
     kind:
       node.kind === "proc_text" || node.kind === "agent_task" ? "text" : "image",
     model: modelOf,
@@ -254,6 +267,20 @@ function ensureProcTextVision(node, opts) {
     if (opts.save !== false) scheduleSave(true);
   }
   return { ok: true, switched, provider: pick, model };
+}
+
+/* 智能节点这一轮的模型自己能不能看图（目录里标了 image，或服务商勾了「支持视觉」）。
+   只有这种模型才值得把图片当多模态真塞进本轮消息 —— 不吃图的模型仍走「路径 +
+   mtnode_vision」那条兜底路，不多花 Token。判据只看本地目录，不联网。
+   路由字段两套都要认：agent_task 存 provider（可能是目录路由名），proc_text 存 providerId
+   （开智能模式后走这里）—— 以前只读 node.provider，智能文本节点于是恒判「不吃图」。 */
+function taskModelReadsImages(node) {
+  if (!node || typeof modelReadsImages !== "function") return false;
+  const pid =
+    String(node.provider || "").trim() ||
+    String(node.providerId || "").trim() ||
+    "deepseek-official";
+  return modelReadsImages(pid, node.model);
 }
 
 async function runDshOnce(node, spec, attemptT, images) {
@@ -530,14 +557,15 @@ async function runOnce(node, prov, idx, itemTitle, attemptT) {
     /* AI 活动登记：这一路是 dsh 轮次（逐帧步骤归会话族），这里只登记 + 起手一句 */
     const dshAct = aiNodeBegin(node, "dsh");
     aiNodeStep(dshAct, "connect", I18n.t("已发出请求"));
-    return await runDshOnce(
-      node,
-      spec,
-      attemptT,
-      taskVis && imgNodes.length
+    /* 图片本体：模型自己声明可识图（目录里带 image）就真当多模态下发；否则维持
+       「只给路径 + mtnode_vision 兜底」。以前这里只有 taskVis 非空才发，而
+       resolveVisionForRun 对智能节点恒返回 null —— 图片从来没进过消息，用户看到
+       的正是「节点里带了图，模型没参考」（opencode 的 deepseek 尤其明显）。 */
+    const runImages =
+      imgNodes.length && taskModelReadsImages(node)
         ? collectTaskImagePaths(node, spec, idx)
-        : undefined,
-    );
+        : [];
+    return await runDshOnce(node, spec, attemptT, runImages.length ? runImages : undefined);
   }
   spec.abKey = node._abKey || "";
   /* 蒙版局部重绘：前置校验（服务商 / 原图），并在开启时让位画幅锁定（见 app.js 同名函数）。
@@ -769,7 +797,7 @@ function buildSpecAgg(node, prov, skillWrap) {
   );
   const modelOf = requestModelOf(node, prov);
   return {
-    provider: requestProviderOf(prov, modelOf),
+    provider: requestProviderWithVision(prov, modelOf),
     kind:
       node.kind === "proc_text" || node.kind === "agent_task" ? "text" : "image",
     model: modelOf,
@@ -849,14 +877,12 @@ async function runOnceAgg(node, prov, attemptT) {
         spec.vm = taskVis.model;
       }
     }
-    return await runDshOnce(
-      node,
-      spec,
-      attemptT,
-      taskVis && imgNodes.length
+    /* 同 runOnce：模型可识图才把图当多模态下发（聚合路径的图片路径收集不按条目切） */
+    const runImages =
+      imgNodes.length && taskModelReadsImages(node)
         ? collectTaskImagePaths(node, spec)
-        : undefined,
-    );
+        : [];
+    return await runDshOnce(node, spec, attemptT, runImages.length ? runImages : undefined);
   }
   spec.abKey = node._abKey || "";
   /* 蒙版局部重绘：前置校验（服务商 / 原图），并在开启时让位画幅锁定（见 app.js 同名函数）。
@@ -1137,7 +1163,6 @@ function isAutoProcKind(n) {
     (n.kind === "proc_text" ||
       n.kind === "proc_image" ||
       n.kind === "agent_task" ||
-      n.kind === "music_gen" ||
       n.kind === "yue_gen" ||
       /* MOSS-Music 音乐理解：跑完自动级联下游（结果文本 / JSON / 产物路径） */
       n.kind === "moss_music" ||
@@ -1219,8 +1244,6 @@ function nodeHasOutputContent(node) {
     );
   if (node.kind === "control") return false;
   if (node.kind === "wait_file") return !!node.waitReady;
-  if (node.kind === "task")
-    return node.taskStatus === "done" && !!(node.output && node.output.text);
   if (usesAttemptSlots(node)) {
     const outs = node.attemptOutputs || [];
     return outs.some(
@@ -1782,7 +1805,6 @@ async function decideCascadeAfterPlay(node, quiet, opts) {
 async function runCascadeNode(n, seen) {
   if (!n || seen.has(n.id)) return;
   seen.add(n.id);
-  if (n.kind === "task") return playTaskNode(n, true);
   if (isSaveNode(n))
     return saveNodeAction(n);
   if (isComputeExecKind(n))
@@ -1928,6 +1950,70 @@ function ensureRunWorkspace(node) {
   return p;
 }
 
+/* 判断节点是否已有可被覆盖的缓存产物（仅用于用户手动 ▶ 的替换确认，控制/级联/超级运行各有自己的策略） */
+function nodeHasCachedArtifactForOverwrite(node) {
+  if (!node || node.running) return false;
+  if (typeof isNodePending === "function" && isNodePending(node)) return false;
+  const isMediaOrPlugin =
+    (typeof isMediaGenNode === "function" && isMediaGenNode(node)) ||
+    node.kind === "deepseek_tts" ||
+    node.kind === "deepseek_asr" ||
+    node.kind === "audio_spectrum";
+  if (!isMediaOrPlugin) return false;
+  if (typeof nodeHasOutputContent === "function" && nodeHasOutputContent(node)) return true;
+  if (Array.isArray(node.genPaths) && node.genPaths.length > 0) return true;
+  if (Array.isArray(node.wfOutputResults) && node.wfOutputResults.length > 0) return true;
+  return false;
+}
+
+function clearMediaNodeCachedOutput(node) {
+  if (!node) return;
+  node.output = null;
+  node.genPaths = [];
+  node.wfOutputResults = null;
+  node.ranAt = 0;
+  node.error = null;
+  node.genRollDone = 0;
+  if (typeof isMediaGenNode === "function" && isMediaGenNode(node) && typeof mediaStatusTextSet === "function") {
+    mediaStatusTextSet(node, "");
+  }
+  if (typeof ensureBackendUiState === "function" && typeof isMediaGenNode === "function" && isMediaGenNode(node)) {
+    const ui = ensureBackendUiState(node);
+    ui.genPct = 0;
+    ui.genMsg = "";
+  }
+  node._forceFreshRun = true;
+  if (typeof renderCanvas === "function") renderCanvas();
+  if (typeof fillPreviews === "function") {
+    try {
+      fillPreviews();
+    } catch (_) {}
+  }
+  if (typeof scheduleSave === "function") scheduleSave();
+}
+
+async function confirmOverwriteNodeCacheIfNeeded(node, opts) {
+  if (!node || (opts && opts.skipCacheConfirm)) return true;
+  if (!nodeHasCachedArtifactForOverwrite(node)) return true;
+  if (typeof confirmDialog !== "function") {
+    clearMediaNodeCachedOutput(node);
+    return true;
+  }
+  const ok = await confirmDialog(
+    I18n.t(
+      "当前节点已存在缓存产物，重新运行将替换该缓存内容。如果需要保存，请使用保存节点。\n确定继续运行并覆盖吗？",
+    ),
+    {
+      title: I18n.t("覆盖缓存内容"),
+      okText: I18n.t("覆盖并运行"),
+      cancelText: I18n.t("取消"),
+    },
+  );
+  if (!ok) return false;
+  clearMediaNodeCachedOutput(node);
+  return true;
+}
+
 /* 用户点节点 ▶ 的统一入口：先过工作目录闸门，再执行；放弃则不起跑、也不报错。
    内部驱动的执行（控制流 / 级联 / 补跑）直接调 playNode(..., quiet=true)，
    闸门只在用户真正发起的那一次问（否则一批 N 个下游会连问 N 次）。 */
@@ -1939,6 +2025,10 @@ async function playUserNode(node, opts) {
     return;
   }
   if (isSaveNode(node)) return saveNodeAction(node, { skipWsGate: true });
+  if (typeof confirmOverwriteNodeCacheIfNeeded === "function") {
+    const proceed = await confirmOverwriteNodeCacheIfNeeded(node, opts);
+    if (!proceed) return;
+  }
   await playNode(node, false, opts || {});
 }
 
@@ -2041,11 +2131,166 @@ const mediaBackendProbeTimers = new Map();
 const mediaBackendRunWatchers = new Map();
 let mediaBackendListenersBound = false;
 
+/* ── 重型模型节点执行计时器（mm:ss）：开始执行时起计，结束 / 停止后停表 ─────────
+   覆盖所有本地重型模型节点（isMediaGenNode：video_gen / video_upscale / video_interp /
+   infinitetalk_gen / soulxflashhead_gen / yue_gen / moss_music /
+   flux3klein_gen / qwenimage_gen / breeze_gen / remotion）。
+   纯运行态内存表（不落盘进工作流 JSON），共用一只 1s 定时器，空闲时自动停掉（零常驻开销）。 */
+const mediaRunTimers = new Map(); /* nodeId -> { startAt, elapsedMs, running } */
+let mediaRunTimerIv = null;
+
+function formatMediaRunElapsed(ms) {
+  const sec = Math.max(0, Math.floor((Number(ms) || 0) / 1000));
+  const mm = Math.floor(sec / 60);
+  const ss = sec % 60;
+  return String(mm).padStart(2, "0") + ":" + String(ss).padStart(2, "0");
+}
+
+function mediaRunTimerElapsedMs(entry) {
+  if (!entry) return 0;
+  if (entry.running) return Math.max(0, Date.now() - (Number(entry.startAt) || Date.now()));
+  return Math.max(0, Number(entry.elapsedMs) || 0);
+}
+
+function syncMediaRunTimerDom(nodeId) {
+  if (typeof document === "undefined") return;
+  const id = String(nodeId || "");
+  if (!id) return;
+  const entry = mediaRunTimers.get(id);
+  const els = document.querySelectorAll(".n-media-timer");
+  let found = 0;
+  for (let i = 0; i < els.length; i++) {
+    const el = els[i];
+    if (!el || !el.dataset || el.dataset.mediaTimer !== id) continue;
+    found++;
+    if (!entry) {
+      el.remove();
+      continue;
+    }
+    const text = formatMediaRunElapsed(mediaRunTimerElapsedMs(entry));
+    if (el.textContent !== text) el.textContent = text;
+    el.classList.toggle("running", !!entry.running);
+    el.title = entry.running
+      ? I18n.t("执行中 · 已耗时 ") + text
+      : I18n.t("已停止 · 本次耗时 ") + text;
+  }
+  if (!found && entry) {
+    const nodeEl = document.querySelector('.wf-node[data-nid="' + id + '"]');
+    const head = nodeEl ? nodeEl.querySelector(":scope > .n-head") || nodeEl.querySelector(".n-head") : null;
+    if (head) {
+      const text = formatMediaRunElapsed(mediaRunTimerElapsedMs(entry));
+      const timerEl = document.createElement("span");
+      timerEl.className = "n-media-timer" + (entry.running ? " running" : "");
+      timerEl.dataset.mediaTimer = id;
+      timerEl.textContent = text;
+      timerEl.title = entry.running
+        ? I18n.t("执行中 · 已耗时 ") + text
+        : I18n.t("已停止 · 本次耗时 ") + text;
+      const anchor = head.querySelector(".n-help") || head.querySelector(".n-del");
+      if (anchor && anchor.parentNode === head) head.insertBefore(timerEl, anchor);
+      else head.appendChild(timerEl);
+    }
+  }
+}
+
+function stopMediaRunTimerTickerIfIdle() {
+  if (!mediaRunTimerIv) return;
+  for (const st of mediaRunTimers.values()) {
+    if (st && st.running) return;
+  }
+  clearInterval(mediaRunTimerIv);
+  mediaRunTimerIv = null;
+}
+
+function ensureMediaRunTimerTicker() {
+  if (mediaRunTimerIv) return;
+  mediaRunTimerIv = setInterval(() => {
+    let anyRunning = false;
+    for (const [id, st] of mediaRunTimers.entries()) {
+      if (!st || !st.running) continue;
+      const n = typeof nodeById === "function" ? nodeById(id) : null;
+      if (!n) {
+        mediaRunTimers.delete(id);
+        continue;
+      }
+      if (!n.running) {
+        st.elapsedMs = Math.max(0, Date.now() - (Number(st.startAt) || Date.now()));
+        st.running = false;
+        syncMediaRunTimerDom(id);
+        continue;
+      }
+      anyRunning = true;
+      syncMediaRunTimerDom(id);
+    }
+    if (!anyRunning) stopMediaRunTimerTickerIfIdle();
+  }, 1000);
+}
+
+function startMediaRunTimer(node, opts) {
+  if (!node || !node.id || !isMediaGenNode(node)) return;
+  const id = String(node.id);
+  const o = opts || {};
+  const cur = mediaRunTimers.get(id);
+  if (o.keepIfPrestart && cur && cur.running) {
+    ensureMediaRunTimerTicker();
+    syncMediaRunTimerDom(id);
+    return;
+  }
+  const startAt = Number(o.startAt) > 0 ? Number(o.startAt) : Date.now();
+  mediaRunTimers.set(id, {
+    startAt,
+    elapsedMs: Math.max(0, Date.now() - startAt),
+    running: true,
+  });
+  ensureMediaRunTimerTicker();
+  syncMediaRunTimerDom(id);
+}
+
+function stopMediaRunTimer(nodeOrId) {
+  const id =
+    nodeOrId && typeof nodeOrId === "object"
+      ? String(nodeOrId.id || "")
+      : String(nodeOrId || "");
+  if (!id) return;
+  const cur = mediaRunTimers.get(id);
+  if (!cur) return;
+  if (cur.running) {
+    cur.elapsedMs = Math.max(0, Date.now() - (Number(cur.startAt) || Date.now()));
+    cur.running = false;
+    syncMediaRunTimerDom(id);
+  }
+  stopMediaRunTimerTickerIfIdle();
+}
+
+function appendMediaRunTimerBadge(head, node) {
+  if (!head || !node || !node.id || !isMediaGenNode(node)) return;
+  const id = String(node.id);
+  let st = mediaRunTimers.get(id);
+  if (node.running) {
+    if (!st || !st.running) {
+      startMediaRunTimer(node);
+      st = mediaRunTimers.get(id);
+    }
+  } else if (st && st.running) {
+    stopMediaRunTimer(id);
+    st = mediaRunTimers.get(id);
+  }
+  if (!st) return;
+  const text = formatMediaRunElapsed(mediaRunTimerElapsedMs(st));
+  const timerEl = document.createElement("span");
+  timerEl.className = "n-media-timer" + (st.running ? " running" : "");
+  timerEl.dataset.mediaTimer = id;
+  timerEl.textContent = text;
+  timerEl.title = st.running
+    ? I18n.t("执行中 · 已耗时 ") + text
+    : I18n.t("已停止 · 本次耗时 ") + text;
+  head.appendChild(timerEl);
+}
+
 function isMediaGenNode(node) {
   return !!(
     node &&
-    (node.kind === "music_gen" ||
-      node.kind === "yue_gen" ||
+    (node.kind === "yue_gen" ||
       /* MOSS-Music 音乐理解（moss_music）：本机常驻后端分析音频 / 视频，探活 / 排队 / 终止同待遇 */
       node.kind === "moss_music" ||
       /* FLUX 3 Image Klein（flux3klein_gen）：本机 ComfyUI 出图，探活 / 排队 / 终止同待遇 */
@@ -2561,7 +2806,8 @@ function stopMediaBackendProbe(nodeId) {
   }
 }
 
-function stopMediaBackendRunWatcher(nodeId) {
+function stopMediaBackendRunWatcher(nodeId, opts) {
+  if (!(opts && opts.keepTimer) && typeof stopMediaRunTimer === "function") stopMediaRunTimer(nodeId);
   const t = mediaBackendRunWatchers.get(nodeId);
   if (!t) return;
   clearInterval(t);
@@ -2608,8 +2854,7 @@ const MEDIA_LOCK_SETTLE_MIN_MS = 15000;
 function mediaStatusTextSet(node, msg) {
   if (!node) return;
   const t = String(msg || "");
-  if (node.kind === "music_gen") node.musicStatus = t;
-  else if (node.kind === "yue_gen") node.yueStatus = t;
+  if (node.kind === "yue_gen") node.yueStatus = t;
   else if (node.kind === "breeze_gen") node.breezeStatus = t;
   else if (node.kind === "flux3klein_gen") node.flux3kleinStatus = t;
   else if (node.kind === "qwenimage_gen") node.qwenimageStatus = t;
@@ -2647,7 +2892,10 @@ function settleStuckMediaRun(node, reason, ranAt0) {
 
 function startMediaBackendRunWatcher(node) {
   if (!node || !isMediaGenNode(node)) return;
-  stopMediaBackendRunWatcher(node.id);
+  stopMediaBackendRunWatcher(node.id, { keepTimer: true });
+  if (node.running && typeof startMediaRunTimer === "function") {
+    startMediaRunTimer(node, { keepIfPrestart: true });
+  }
   /* 记录起跑时的停止代号：一旦该节点被停止 / 「全部终止」，监视器立刻自毁，
      不再探测回写（旧实现会让已终止的节点继续占用运行队列） */
   const stopTick = Number(node._stopTick) || 0;
@@ -2717,7 +2965,7 @@ function markMediaBackendDown(node, st) {
 }
 
 /* GPU 读数的形状归一（节点面板只认单帧形）。
-   push 通道（onMusic3Gpu / onYueGpu / onH3Gpu）一律是单帧：
+   push 通道（onYueGpu / onH3Gpu 等）一律是单帧：
      { name, memUsed, memTotal, util, memPct }
    但各宿主 status 里的 gpu 字段形状不齐（探测形如 gpus:[{ memTotalMb, memUsedMb }]、
    breeze 的旧键名 utilPct / memUsedMb），节点面板读的是单帧字段，不折算就会读到 undefined →
@@ -2762,7 +3010,7 @@ function normalizeGpuReading(gpu) {
 function summarizeMediaBackendStatus(node, st) {
   if (!st) return null;
   const apiUp =
-    node.kind === "music_gen" || node.kind === "yue_gen"
+    node.kind === "yue_gen"
       ? !!st.gradioUp
       : node.kind === "moss_music"
         ? !!(st.ready || (st.health && st.health.ok))
@@ -2841,6 +3089,7 @@ function refreshMediaNodeUi(node, opts) {
       } else if (errEl) {
         errEl.remove();
       }
+      if (typeof syncMediaRunTimerDom === "function") syncMediaRunTimerDom(node.id);
       return;
     } catch {
       /* fall through */
@@ -2857,8 +3106,6 @@ function refreshMediaNodeUi(node, opts) {
    remotion 无远端后端，调用方自行早退。取不到（插件未装 / IPC 异常）一律返回 null。 */
 async function fetchMediaBackendStatus(node) {
   if (!node || !window.api) return null;
-  if (node.kind === "music_gen")
-    return window.api.music3Status ? await window.api.music3Status() : null;
   if (node.kind === "yue_gen")
     return window.api.yue2Status ? await window.api.yue2Status() : null;
   if (node.kind === "moss_music")
@@ -2947,33 +3194,6 @@ function ensureMediaBackendProbesForWorkflow(opts) {
 function bindMediaBackendListeners() {
   if (mediaBackendListenersBound || !window.api) return;
   mediaBackendListenersBound = true;
-  if (window.api.onMusic3Progress) {
-    window.api.onMusic3Progress((data) => {
-      if (!data || data.phase !== "generate" || !data.nodeId) return;
-      const n = nodeById(data.nodeId);
-      if (!n || n.kind !== "music_gen") return;
-      const ui = ensureBackendUiState(n);
-      if (data.cancelled || n._aborted || String(data.message || "") === "已取消") {
-        n.running = false;
-        n.error = null;
-        n.musicStatus = I18n.t("已取消");
-        ui.genMsg = I18n.t("已取消");
-        ui.genPct = 0;
-        stopMediaBackendRunWatcher(n.id);
-        refreshMediaNodeUi(n, { soft: true });
-        return;
-      }
-      if (data.pct != null) ui.genPct = Math.max(0, Math.min(100, Number(data.pct) || 0));
-      if (data.message) {
-        ui.genMsg = mediaGenRollProgressTag(n) + String(data.message);
-        n.musicStatus = ui.genMsg;
-      }
-      if (data.error && looksLikeBackendConnError(data.message)) {
-        markMediaBackendDown(n);
-      }
-      refreshMediaNodeUi(n, { soft: true });
-    });
-  }
   if (window.api.onYueProgress) {
     window.api.onYueProgress((data) => {
       if (!data || data.phase !== "generate" || !data.nodeId) return;
@@ -3036,19 +3256,6 @@ function bindMediaBackendListeners() {
         markMediaBackendDown(n);
       }
       refreshMediaNodeUi(n, { soft: true });
-    });
-  }
-  if (window.api.onMusic3Gpu) {
-    window.api.onMusic3Gpu((gpu) => {
-      if (!gpu || !S.wf) return;
-      for (const n of S.wf.nodes || []) {
-        if (n.kind !== "music_gen") continue;
-        const ui = ensureBackendUiState(n);
-        if (ui.ok !== true && !n.running) continue;
-        ui.info = ui.info || {};
-        ui.info.gpu = gpu;
-        if (n.running || S.sel === n.id) refreshMediaNodeUi(n, { soft: true });
-      }
     });
   }
   if (window.api.onYueGpu) {
@@ -3228,7 +3435,7 @@ function appendMediaConsoleBtn(head, node) {
   const isH3 =
     node.kind === "video_gen" ||
     (typeof isVideoPostKind === "function" && isVideoPostKind(node));
-  /* InfiniteTalk 数字人是独立插件（自己的 ComfyUI 与控制台窗），不能落进 music3 兜底 */
+  /* InfiniteTalk 数字人是独立插件（自己的 ComfyUI 与控制台窗），不落进 H3 兜底 */
   const isInfinitetalk = node.kind === "infinitetalk_gen";
   /* SoulX-FlashHead Lite 也是独立插件（自带服务与控制台窗） */
   const isSoulxflashhead = node.kind === "soulxflashhead_gen";
@@ -3248,7 +3455,7 @@ function appendMediaConsoleBtn(head, node) {
             ? I18n.t("打开 MOSS-Music 控制台")
           : node.kind === "breeze_gen"
             ? I18n.t("打开 Breeze TTS 2 控制台")
-            : I18n.t("打开 Music 3 控制台日志");
+            : I18n.t("打开后端控制台日志");
   b.onclick = async (ev) => {
     ev.stopPropagation();
     if (!window.api) return;
@@ -3286,9 +3493,7 @@ function appendMediaConsoleBtn(head, node) {
                   ? window.api.breezeOpen
                     ? await window.api.breezeOpen()
                     : null
-                  : window.api.music3Open
-                    ? await window.api.music3Open()
-                    : null;
+                  : null;
       if (!r || !r.ok) {
         toast(
           I18n.t("打开控制台失败：") + ((r && r.error) || I18n.t("未知错误")),
@@ -3303,7 +3508,7 @@ function appendMediaConsoleBtn(head, node) {
 }
 
 /* ── 生成族节点头部那对键：▶（起跑）+ ■（终止）─────────────────────────────
-   本函数是这 6 个节点（music_gen / yue_gen / video_gen / 视频后处理 /
+   本函数是这 5 个节点（yue_gen / video_gen / 视频后处理 /
    breeze_gen / remotion）头部这对键的**唯一实现**：以前每个块各抄一遍，规则
    一改就得改七处（这次就漏了一处 —— 见下）。
    本轮 bug（用户报：breeze 节点「处理完仍然显示等待中，且无法关闭」）的两半都修在这里：
@@ -3434,7 +3639,7 @@ function appendMediaBackendPanel(body, node) {
   if (info.apiUp != null)
     row.appendChild(
       pill(
-        node.kind === "music_gen" || node.kind === "yue_gen"
+        node.kind === "yue_gen"
           ? "Gradio"
           : node.kind === "moss_music"
             ? "MOSS"
@@ -3547,9 +3752,8 @@ function appendMediaBackendPanel(body, node) {
   body.appendChild(panel);
 }
 
-/* 歌词端子（L）未接入 / 节点上留空时提交的纯器乐占位 —— 两个音乐节点的共用约定：
-   Music 3（music_gen）与 YuE2（yue_gen）的后端都不认识空歌词，会直接报错
-   （music3-pack/app/pipeline.py 与 yue-pack/app/engine.py 都会因空歌词拒单），
+/* 歌词端子（L）未接入 / 节点上留空时提交的纯器乐占位 —— YuE2（yue_gen）的后端
+   不认识空歌词，会直接报错（yue-pack/app/engine.py 会因空歌词拒单），
    而「纯器乐」在两边都写作 `[instrumental]`。 */
 const MUSIC_GEN_INSTRUMENTAL = "[instrumental]";
 
@@ -3598,7 +3802,7 @@ function nextMediaGenSeed(node) {
   }
   return s;
 }
-/* ═══════════ 生成类节点（music_gen / yue_gen / video_gen）的设置与摘要 ═══════════
+/* ═══════════ 生成类节点（yue_gen / video_gen）的设置与摘要 ═══════════
  * 立规：设置一律在 ⚙ 跳窗里改，节点 body 只留「一行只读摘要 + 动作按钮」。
  *   nsMediaGenParamFields / nsMediaGenPathField → 跳窗里的可编辑控件（app-canvas.js
  *     的 NODE_SETTINGS_FORMS 登记表单调用它们，字段真源与老 body 面板完全一致）；
@@ -3608,12 +3812,10 @@ function nextMediaGenSeed(node) {
  * 动作按钮（浏览 / 位置 / 打开）留在摘要行上：它们是动作，不是设置。
  */
 function mediaGenDurValue(node) {
-  if (node.kind === "music_gen") return Number(node.audioDuration) || 60;
   return node.duration != null ? Number(node.duration) : 5;
 }
-/* 抽卡 / 时长 / 种子 / 摇数（music_gen · video_gen 专用，别调别的 kind） */
+/* 抽卡 / 时长 / 种子 / 摇数（video_gen 专用，别调别的 kind） */
 function nsMediaGenParamFields(ctx, node) {
-  const isMusic = node.kind === "music_gen";
   const isCustomVid = node.kind === "video_gen" && isCustomVideoGen(node);
   nsNumber(
     ctx,
@@ -3632,43 +3834,32 @@ function nsMediaGenParamFields(ctx, node) {
       syncNodeSettingsValue(node, "mgrolls", String(node.attempts));
     },
   );
-  if (isCustomVid) {
-    /* 自建工作流：时长 / 分辨率 / 后处理由工作流图自身决定 → 不给时长字段 */
-    ctx.hint(I18n.t("自建工作流：时长 / 分辨率 / 后处理由工作流图自身决定"));
-  } else {
-    nsNumber(
-      ctx,
-      I18n.t("时长（秒）"),
-      mediaGenDurValue(node),
-      isMusic
-        ? {
-            id: nodeSettingsCtlId("mgdur", node.id),
-            min: 10,
-            max: 150,
-            step: 1,
-            fallback: 60,
-            title: I18n.t("时长（秒，≤150）"),
-          }
-        : {
-            id: nodeSettingsCtlId("mgdur", node.id),
-            min: 4,
-            max: 15,
-            step: 0.5,
-            fallback: 5,
-            title: I18n.t("时长（秒，4–15）"),
-          },
-      (v) => {
-        if (isMusic) node.audioDuration = Math.max(10, Math.min(150, v || 60));
-        else node.duration = Math.max(4, Math.min(15, v || 5));
-        syncNodeSettingsValue(
-          node,
-          "mgdur",
-          String(mediaGenDurValue(node)) + "s",
-          String(mediaGenDurValue(node)),
-        );
-      },
-    );
-  }
+  /* 抽卡次数 / 时长 / 种子 / 输出路径：自建与内置对齐（同一套控件与范围） */
+  nsNumber(
+    ctx,
+    I18n.t("时长（秒）"),
+    mediaGenDurValue(node),
+    {
+      id: nodeSettingsCtlId("mgdur", node.id),
+      min: 4,
+      max: 15,
+      step: 0.5,
+      fallback: 5,
+      title: I18n.t("时长（秒，4–15）"),
+    },
+    (v) => {
+      node.duration = Math.max(4, Math.min(15, v || 5));
+      if (isCustomVid && typeof clearH3WfAlignedOverride === "function") {
+        clearH3WfAlignedOverride(node, ["length"]);
+      }
+      syncNodeSettingsValue(
+        node,
+        "mgdur",
+        String(mediaGenDurValue(node)) + "s",
+        String(mediaGenDurValue(node)),
+      );
+    },
+  );
   nsNumber(
     ctx,
     I18n.t("种子"),
@@ -3696,11 +3887,11 @@ function nsMediaGenParamFields(ctx, node) {
   );
 }
 
-/* 输出路径（媒体生成默认自己填落盘位置；**数据输出接到保存节点的可以留空** ——
-   那时路径归保存节点 / 宿主管（managed）：产物先落应用托管目录，命名与落盘由保存节点负责。
-   判定真源见 app.js 的 nodeFeedsSaveNode，导出解析见 resolveMediaGenExport 的 managed 分支）
-   托管态下这一格整套文案换口径：placeholder「留空 = 交给下游保存节点落盘」、tooltip 说明归谁落盘、
-   下面那句说明不再是「未设置输出路径时无法启动生成」（老口径只留给没接保存节点的情形）。
+/* 输出路径（媒体生成类一律可以留空：留空时产物缓存到画布资产目录，与图像节点同一口径；
+   数据输出还接了保存节点时，命名与落盘归保存节点（managed），它按自己的保存路径落盘。
+   判定真源见 app.js 的 resolveMediaGenExport（managed 分支），导出解析同源）
+   托管态下这一格整套文案换口径：placeholder「留空 = 缓存到画布资产目录」、tooltip 说明产物去哪儿 /
+   接保存节点后归谁落盘、下面那句说明也不再是「未设置输出路径时无法启动生成」。
    设置窗与节点体摘要同源走这里 + mediaGenManagedHint，别在别处再写第二种说法。 */
 function mediaGenPathManaged(node) {
   const exp = typeof resolveMediaGenExport === "function" ? resolveMediaGenExport(node) : null;
@@ -3725,13 +3916,13 @@ function nsMediaGenPathField(ctx, node, media) {
       span: true,
       live: true,
       placeholder: managed
-        ? I18n.t("留空 = 交给下游保存节点落盘（") + extHint + I18n.t("）…")
+        ? I18n.t("留空 = 缓存到画布资产目录（") + extHint + I18n.t("）…")
         : hasWs
           ? I18n.t("相对工作目录或绝对路径（") + extHint + I18n.t("）…")
           : I18n.t("输出路径（必须设置，") + extHint + I18n.t("）…"),
       title: managed
         ? I18n.t(
-            "输出路径可留空：数据输出已接入保存节点，留空时产物先落应用托管目录，再由该保存节点按自己的保存路径落盘。也可以自己填一个固定路径（填了就以这里为准）。",
+            "输出路径可留空：留空时产物缓存到画布资产目录（与图像节点同一条缓存口径）；数据输出接了保存节点时，再由该保存节点按自己的保存路径落盘。也可以自己填一个固定路径（填了就以这里为准）。",
           )
         : I18n.t(
             "输出文件路径；相对路径需先设顶栏工作目录。后缀由输出类型固定（语音跟随所选输出格式）。",
@@ -3751,8 +3942,8 @@ function nsMediaGenPathField(ctx, node, media) {
     },
   );
   if (managed) {
-    /* 托管态：不再报「无法启动生成」（那正是本轮要消掉的老口径），改说明产物归谁 */
-    if (empty) ctx.hint(I18n.t("留空 = 交给下游保存节点落盘…"));
+    /* 托管态：不再报「无法启动生成」（老口径已废），改说明产物去哪儿 */
+    if (empty) ctx.hint(I18n.t("留空 = 缓存到画布资产目录，接入保存节点后由它按自己的保存路径落盘…"));
   } else if (empty) ctx.hint(I18n.t("未设置输出路径时无法启动生成"));
 }
 
@@ -3845,13 +4036,13 @@ function mediaGenPathActionButtons(node, media) {
     btns.push(openBtn);
   } else if (mediaGenPathManaged(node)) {
     /* 托管态且还没有产物：「位置 / 打开」不出现（本节点确实没有可打开的文件），
-       用一个禁用小标说明为什么，免得与摘要行的「托管目录 · 由保存节点落盘」看着矛盾
+       用一个禁用小标说明为什么，免得与摘要行的「托管目录 · 画布资产缓存」看着矛盾
        （class 沿用 .mini：设置窗里它跟「浏览」并排，节点体摘要行里同型压一档高度） */
     const tag = document.createElement("button");
     tag.className = "mini";
     tag.disabled = true;
-    tag.textContent = I18n.t("由保存节点落盘，本节点没有可打开的文件");
-    tag.title = I18n.t("产物由下游保存节点落盘：路径填在该保存节点自己的保存路径上");
+    tag.textContent = I18n.t("缓存到画布资产目录，暂无固定文件");
+    tag.title = I18n.t("输出路径留空：产物缓存到画布资产目录；接上保存节点后由它按自己的保存路径落盘");
     btns.push(tag);
   }
   return btns;
@@ -3859,21 +4050,15 @@ function mediaGenPathActionButtons(node, media) {
 
 /* body 摘要：一行参数 +（媒体类）一行输出路径（带动作按钮）。 */
 function appendMediaGenSummaryBody(node, body, media) {
-  const isCustomVid = node.kind === "video_gen" && isCustomVideoGen(node);
-  const slots = [];
-  if (isCustomVid) {
-    slots.push({ label: I18n.t("工作流"), value: (node.wfMeta && node.wfMeta.title) || I18n.t("（未选择）") });
-    slots.push({ id: "mgrolls-" + node.id, label: I18n.t("抽卡"), value: String(attemptCount(node)) });
-    slots.push({ id: "mgseed-" + node.id, label: I18n.t("种子"), value: mediaGenSeedSlotText(node) });
-  } else {
-    slots.push({
+  const slots = [
+    {
       id: "mgdur-" + node.id,
       label: I18n.t("时长"),
       value: mediaGenDurValue(node) + "s",
-    });
-    slots.push({ id: "mgrolls-" + node.id, label: I18n.t("抽卡"), value: String(attemptCount(node)) });
-    slots.push({ id: "mgseed-" + node.id, label: I18n.t("种子"), value: mediaGenSeedSlotText(node) });
-  }
+    },
+    { id: "mgrolls-" + node.id, label: I18n.t("抽卡"), value: String(attemptCount(node)) },
+    { id: "mgseed-" + node.id, label: I18n.t("种子"), value: mediaGenSeedSlotText(node) },
+  ];
   appendNodeSettingsSummary(node, body, { slots, cls: "mg-sum" });
   const pslots = [
     {
@@ -3903,31 +4088,6 @@ function mediaGenSeedSlotText(node) {
   );
 }
 
-/* 同一批字段的「一行文本」版：登记表单要 summary（浏览态、别处引用）时用这个，
-   与 appendMediaGenSummaryBody 的片段口径一一对应，不另起一套说法。 */
-function mediaGenParamSummaryText(node) {
-  const isCustomVid = node.kind === "video_gen" && isCustomVideoGen(node);
-  const parts = [];
-  if (isCustomVid)
-    parts.push(
-      I18n.t("工作流") +
-        " " +
-        ((node.wfMeta && node.wfMeta.title) ||
-          node.workflowId ||
-          I18n.t("（未选择）")),
-    );
-  else parts.push(I18n.t("时长 ") + mediaGenDurValue(node) + "s");
-  parts.push(I18n.t("抽卡 ") + attemptCount(node));
-  parts.push(I18n.t("种子 ") + mediaGenSeedSlotText(node));
-  parts.push(
-    I18n.t("输出 ") +
-      (mediaGenOutputRaw(node) ||
-        String(node.outputPath || "").trim() ||
-        mediaGenManagedHint(node) ||
-        I18n.t("（未设置）")),
-  );
-  return parts.join(" · ");
-}
 
 /* ═══════════ Breeze 语音节点（breeze_gen）的设置与摘要 ═══════════
  * Breeze TTS 2 的参数（能力 / 指令 / cfg_scale / seed / 三种格式）走自己的一套摘要与字段；
@@ -4025,11 +4185,29 @@ function breezeGenParamSummaryText(node) {
 }
 
 /* ═══════════ YuE2 音乐节点（yue_gen）的设置与摘要 ═══════════
- * 抽卡 / 种子 / 摇数 / 输出路径 / offload 全部复用 music_gen 那一套实现
+ * 抽卡 / 种子 / 摇数 / 输出路径 / offload 全部复用媒体族那一套实现
  * （控件 id 也是 mgrolls- / mgseed- / mgpath-，运行期回填同一份口径）；
  * 另加「思维链档位」三挡下拉（full / melody / off）。时长由后端按歌词决定，
  * 所以没有「时长」字段。 */
 function nsYueGenParamFields(ctx, node) {
+  nsNumber(
+    ctx,
+    I18n.t("最大时长（秒）"),
+    yueGenDurationOf(node),
+    {
+      id: nodeSettingsCtlId("mgdur", node.id),
+      min: 0,
+      max: 360,
+      step: 5,
+      fallback: 0,
+      title: I18n.t("0 = 自动按歌词结束（最长 360 秒）；10–360 = 硬限制最长生成秒数（按 25 tokens/秒换算上限）"),
+    },
+    (v) => {
+      const n = Math.round(Number(v));
+      node.audioDuration = Number.isFinite(n) && n > 0 ? Math.max(10, Math.min(360, n)) : 0;
+      syncNodeSettingsValue(node, "mgdur", node.audioDuration ? `${node.audioDuration}s` : I18n.t("自动"));
+    },
+  );
   nsNumber(
     ctx,
     I18n.t("抽卡次数"),
@@ -4063,6 +4241,106 @@ function nsYueGenParamFields(ctx, node) {
   );
   nsNumber(
     ctx,
+    I18n.t("引导强度 cfgScale"),
+    yueGenCfgScaleOf(node),
+    {
+      id: nodeSettingsCtlId("mgcfg", node.id),
+      min: 0,
+      max: 20,
+      step: 0.1,
+      fallback: 0,
+      title: I18n.t("文本引导强度：0 = 用后端默认（官方建议试 1.2，上限 20）；调高更贴提示词"),
+    },
+    (v) => {
+      const n = Number(v);
+      node.cfgScale = Number.isFinite(n) && n > 0 ? Math.min(20, Math.max(0.1, n)) : 0;
+      syncNodeSettingsValue(node, "mgcfg", String(node.cfgScale || I18n.t("默认")));
+    },
+  );
+  nsNumber(
+    ctx,
+    I18n.t("合成步数 odeSteps"),
+    yueGenOdeStepsOf(node),
+    {
+      id: nodeSettingsCtlId("mgode", node.id),
+      min: 0,
+      max: 64,
+      step: 1,
+      fallback: 0,
+      title: I18n.t("Flow-Matching 合成步数：0 = 默认 32（4–64；降低更快、升高更细腻）"),
+    },
+    (v) => {
+      const n = Math.round(Number(v));
+      node.odeSteps = Number.isFinite(n) && n > 0 ? Math.max(4, Math.min(64, n)) : 0;
+      syncNodeSettingsValue(node, "mgode", String(node.odeSteps || I18n.t("默认")));
+    },
+  );
+  nsNumber(
+    ctx,
+    I18n.t("采样温度 temperature"),
+    yueGenSamplingOf(node).temperature,
+    {
+      min: 0,
+      max: 2,
+      step: 0.05,
+      fallback: 0,
+      title: I18n.t("语义 token 采样温度：0 = 默认 1.0（0.1–2.0）"),
+    },
+    (v) => {
+      const n = Number(v);
+      node.temperature = Number.isFinite(n) && n > 0 ? Math.min(2, Math.max(0.1, n)) : 0;
+    },
+  );
+  nsNumber(
+    ctx,
+    "Top-P",
+    yueGenSamplingOf(node).topP,
+    {
+      min: 0,
+      max: 1,
+      step: 0.05,
+      fallback: 0,
+      title: I18n.t("核采样阈值 top_p：0 = 默认 0.95（0.1–1.0）"),
+    },
+    (v) => {
+      const n = Number(v);
+      node.topP = Number.isFinite(n) && n > 0 ? Math.min(1, Math.max(0.1, n)) : 0;
+    },
+  );
+  nsNumber(
+    ctx,
+    "Top-K",
+    yueGenSamplingOf(node).topK,
+    {
+      min: 0,
+      max: 500,
+      step: 1,
+      fallback: 0,
+      title: I18n.t("Top-K 候选数：0 = 默认 100（1–500）"),
+    },
+    (v) => {
+      const n = Math.round(Number(v));
+      node.topK = Number.isFinite(n) && n > 0 ? Math.min(500, Math.max(1, n)) : 0;
+    },
+  );
+  nsNumber(
+    ctx,
+    I18n.t("重复惩罚 repetitionPenalty"),
+    yueGenSamplingOf(node).repetitionPenalty,
+    {
+      min: 0,
+      max: 2,
+      step: 0.05,
+      fallback: 0,
+      title: I18n.t("语义 token 重复惩罚：0 = 默认 1.2（1.0–2.0）"),
+    },
+    (v) => {
+      const n = Number(v);
+      node.repetitionPenalty = Number.isFinite(n) && n >= 1 ? Math.min(2, Math.max(1, n)) : 0;
+    },
+  );
+  nsNumber(
+    ctx,
     I18n.t("种子"),
     node.seed != null ? node.seed : 0,
     {
@@ -4090,8 +4368,11 @@ function nsYueGenParamFields(ctx, node) {
 
 /* yue_gen 摘要的一行文本版（登记表单的 summary 用） */
 function yueGenParamSummaryText(node) {
+  const dur = yueGenDurationOf(node);
   return [
+    I18n.t("时长 ") + (dur > 0 ? dur + "s" : I18n.t("自动")),
     I18n.t("思维链 ") + yueGenCotOf(node),
+    I18n.t("引导强度 ") + (yueGenCfgScaleOf(node) || I18n.t("默认")),
     I18n.t("抽卡 ") + attemptCount(node),
     I18n.t("种子 ") + mediaGenSeedSlotText(node),
     I18n.t("输出 ") +
@@ -4104,11 +4385,14 @@ function yueGenParamSummaryText(node) {
 
 /* yue_gen 的 body 摘要：参数行 +（带动作按钮的）输出路径行 */
 function appendYueGenSummaryBody(node, body) {
+  const dur = yueGenDurationOf(node);
   appendNodeSettingsSummary(node, body, {
     slots: [
+      { id: "mgdur-" + node.id, label: I18n.t("时长"), value: dur > 0 ? dur + "s" : I18n.t("自动") },
       { id: "mgrolls-" + node.id, label: I18n.t("抽卡"), value: String(attemptCount(node)) },
       { id: "mgseed-" + node.id, label: I18n.t("种子"), value: mediaGenSeedSlotText(node) },
       { label: I18n.t("思维链"), value: yueGenCotOf(node) },
+      { id: "mgcfg-" + node.id, label: I18n.t("引导强度"), value: String(yueGenCfgScaleOf(node) || I18n.t("默认")) },
     ],
     cls: "mg-sum",
   });
@@ -4139,7 +4423,7 @@ function appendYueGenSummaryBody(node, body) {
  *  端口 0 = 控制输入，固定在最前）。
  * 空 node.workflowId = 内置 FL2VA / R2V 链，这条路径上的代码一概不走（零回归）。
  */
-const H3_WF_TYPES = ["text", "number", "image", "video", "audio", "seed"];
+const H3_WF_TYPES = ["text", "number", "image", "video", "audio", "seed", "enum", "boolean"];
 const H3_WF_FILE_TYPES = ["image", "video", "audio"];
 const H3_WF_LIB_TTL_MS = 60000;
 const H3_WF_FILE_FILTERS = {
@@ -4250,6 +4534,264 @@ function h3WfUniqueKey(node, base) {
   while (list.some((p) => p && p.key === k)) k = b + "_" + i++;
   return k;
 }
+/* ── 自定义 / 社区 H3 工作流参数与内置 H3 对齐口径（单一换算与映射真源）── */
+function videoGenResolveWh(ratio, outputRes) {
+  const RATIOS = {
+    "16:9": [1280, 704],
+    "9:16": [704, 1280],
+    "1:1": [960, 960],
+    "4:3": [1024, 768],
+    "3:4": [768, 1024],
+    "21:9": [1280, 544],
+  };
+  const RATIOS_1080P = {
+    "16:9": [1920, 1088],
+    "9:16": [1088, 1920],
+    "1:1": [1088, 1088],
+    "4:3": [1440, 1088],
+    "3:4": [1088, 1440],
+    "21:9": [1920, 832],
+  };
+  const clamp32 = (v) => {
+    let x = Math.max(32, Math.round(v / 32) * 32);
+    if (x % 2) x += 1;
+    return x;
+  };
+  const r = String(ratio || "16:9").trim() || "16:9";
+  const outRes = String(outputRes || "auto").trim().toLowerCase();
+  if (outRes === "1080p") {
+    const pair = RATIOS_1080P[r] || RATIOS_1080P["16:9"];
+    return [pair[0], pair[1]];
+  }
+  const base = RATIOS[r] || RATIOS["16:9"];
+  let wh = base.slice();
+  if (outRes !== "auto" && outRes !== "") {
+    const targetShort = outRes === "480p" ? 480 : outRes === "720p" ? 720 : 0;
+    if (targetShort > 0) {
+      const short = Math.min(base[0], base[1]);
+      const scale = targetShort / short;
+      wh = [clamp32(base[0] * scale), clamp32(base[1] * scale)];
+    }
+  }
+  let rw = wh[0];
+  let rh = wh[1];
+  if (Math.max(rw, rh) > 1280 || (rw * rh) / 1e6 > 0.98) {
+    const scale = Math.min(1280 / Math.max(rw, rh), Math.sqrt(0.98e6 / (rw * rh)));
+    rw = clamp32(rw * scale);
+    rh = clamp32(rh * scale);
+  }
+  return [rw, rh];
+}
+function videoGenCalcLength(duration, fps) {
+  const sec = Number(duration);
+  const f = Number(fps) > 0 ? Number(fps) : 24;
+  const a = Math.max(5, Math.round((Number.isFinite(sec) && sec > 0 ? sec : 5) * f));
+  return a + ((5 - (a % 17)) % 17);
+}
+function h3WfAlignedFieldOf(p) {
+  if (!p || typeof p !== "object") return "";
+  const BY_ROLE = {
+    width: "width",
+    height: "height",
+    length: "length",
+    steps: "steps",
+    sampler: "sampler",
+    scheduler: "scheduler",
+    denoise: "denoise",
+    shift_video: "shiftVideo",
+    shift_audio: "shiftAudio",
+    ref_image_size: "refImageSize",
+    fps: "fps",
+    bit_depth: "bitDepth",
+    video_format: "videoFormat",
+    video_codec: "videoCodec",
+    easy_reuse: "easyReuse",
+    easy_start: "easyStart",
+    easy_end: "easyEnd",
+    low_vram_head_chunks: "lowVramHeadChunks",
+    chunk_ffn_chunks: "chunkFfnChunks",
+    chunk_ffn_seq_threshold: "chunkFfnSeqThreshold",
+    sage_attention: "sageAttention",
+    sage_compile: "sageCompile",
+    seed: "seed",
+  };
+  const BY_KEY = {
+    width: "width",
+    height: "height",
+    length: "length",
+    steps: "steps",
+    sampler: "sampler",
+    sampler_name: "sampler",
+    scheduler: "scheduler",
+    denoise: "denoise",
+    shift_video: "shiftVideo",
+    shift_audio: "shiftAudio",
+    ref_image_size: "refImageSize",
+    fps: "fps",
+    bit_depth: "bitDepth",
+    video_format: "videoFormat",
+    video_codec: "videoCodec",
+    easy_reuse: "easyReuse",
+    easy_start: "easyStart",
+    easy_end: "easyEnd",
+    low_vram_head_chunks: "lowVramHeadChunks",
+    chunk_ffn_chunks: "chunkFfnChunks",
+    chunk_ffn_seq_threshold: "chunkFfnSeqThreshold",
+    sage_attention: "sageAttention",
+    sage_compile: "sageCompile",
+    seed: "seed",
+  };
+  const BY_FIELD = {
+    width: "width",
+    height: "height",
+    length: "length",
+    frames: "length",
+    num_frames: "length",
+    video_length: "length",
+    frame_count: "length",
+    steps: "steps",
+    sampler_name: "sampler",
+    scheduler: "scheduler",
+    denoise: "denoise",
+    shift_video: "shiftVideo",
+    shift_audio: "shiftAudio",
+    ref_image_size: "refImageSize",
+    fps: "fps",
+    frame_rate: "fps",
+    bit_depth: "bitDepth",
+    format: "videoFormat",
+    codec: "videoCodec",
+    reuse_threshold: "easyReuse",
+    start_percent: "easyStart",
+    end_percent: "easyEnd",
+    head_chunks: "lowVramHeadChunks",
+    chunks: "chunkFfnChunks",
+    seq_threshold: "chunkFfnSeqThreshold",
+    sage_attention: "sageAttention",
+    allow_compile: "sageCompile",
+  };
+  const pt = String(p.type || "");
+  if (pt === "text" || pt === "image" || pt === "video" || pt === "audio" || pt === "mask" || pt === "image_list") {
+    return "";
+  }
+  const role = String(p.role || "").trim();
+  if (role && BY_ROLE[role]) return BY_ROLE[role];
+  const key = String(p.key || "").trim();
+  if (key && BY_KEY[key]) return BY_KEY[key];
+  const field = String((p.source && p.source.field) || "").trim();
+  if (field && BY_FIELD[field]) {
+    if (field === "format" || field === "codec") {
+      return role === "video_format" || key.includes("format")
+        ? "videoFormat"
+        : role === "video_codec" || key.includes("codec")
+          ? "videoCodec"
+          : "";
+    }
+    if (field === "width" || field === "height") {
+      return key.includes("width") || key.includes("height") || role === "size" || role === "width" || role === "height"
+        ? field
+        : "";
+    }
+    return BY_FIELD[field];
+  }
+  return "";
+}
+function h3WfHasAlignedField(node, fieldName) {
+  const list = Array.isArray(node && node.wfParams) ? node.wfParams : [];
+  return list.some((p) => p && !p.stale && h3WfAlignedFieldOf(p) === fieldName);
+}
+function clearH3WfAlignedOverride(node, fieldNames) {
+  if (!node || !node.wfParamValues || typeof node.wfParamValues !== "object") return;
+  const targets = new Set(Array.isArray(fieldNames) ? fieldNames : [fieldNames]);
+  const list = Array.isArray(node.wfParams) ? node.wfParams : [];
+  for (const p of list) {
+    if (!p || !p.key) continue;
+    if (targets.has(h3WfAlignedFieldOf(p))) delete node.wfParamValues[p.key];
+  }
+}
+function syncVideoGenFieldsFromWfDefaults(node, wfParams, opts) {
+  if (!node || !Array.isArray(wfParams) || !wfParams.length) return;
+  const o = opts || {};
+  const onlyMissing = !!o.onlyMissing;
+  const byAligned = new Map();
+  for (const p of wfParams) {
+    if (!p || p.stale) continue;
+    const af = h3WfAlignedFieldOf(p);
+    if (af && !byAligned.has(af)) byAligned.set(af, p.defaultValue);
+  }
+  const setNum = (prop, af, fb) => {
+    if (!byAligned.has(af)) return;
+    if (onlyMissing && node[prop] !== undefined && node[prop] !== fb) return;
+    const n = Number(byAligned.get(af));
+    if (Number.isFinite(n)) node[prop] = n;
+  };
+  const setStr = (prop, af, fb) => {
+    if (!byAligned.has(af)) return;
+    if (onlyMissing && node[prop] !== undefined && node[prop] !== fb) return;
+    const s = String(byAligned.get(af) == null ? "" : byAligned.get(af)).trim();
+    if (s) node[prop] = s;
+  };
+  setNum("steps", "steps", 20);
+  setStr("sampler", "sampler", "res_multistep");
+  setStr("scheduler", "scheduler", "simple");
+  setNum("denoise", "denoise", 1);
+  setNum("shiftVideo", "shiftVideo", 12);
+  setNum("shiftAudio", "shiftAudio", 3);
+  setStr("refImageSize", "refImageSize", "match");
+  setNum("fps", "fps", 24);
+  setNum("bitDepth", "bitDepth", 8);
+  setStr("videoFormat", "videoFormat", "auto");
+  setStr("videoCodec", "videoCodec", "auto");
+  setNum("easyReuse", "easyReuse", 0.08);
+  setNum("easyStart", "easyStart", 0.30);
+  setNum("easyEnd", "easyEnd", 0.90);
+  setNum("lowVramHeadChunks", "lowVramHeadChunks", 4);
+  setNum("chunkFfnChunks", "chunkFfnChunks", 2);
+  setNum("chunkFfnSeqThreshold", "chunkFfnSeqThreshold", 4096);
+  if (byAligned.has("sageCompile") && (!onlyMissing || !node.sageCompile)) {
+    node.sageCompile = !!byAligned.get("sageCompile");
+  }
+  if (byAligned.has("sageAttention") && (!onlyMissing || node.optSageAttn === undefined)) {
+    const sm = String(byAligned.get("sageAttention") || "auto").trim();
+    node.optSageAttn = !/^(disabled|off|none|false|0)$/i.test(sm);
+    node.sageMode = sm || "auto";
+  }
+  if (byAligned.has("length") && (!onlyMissing || node.duration === undefined || node.duration === 5)) {
+    const len = Number(byAligned.get("length"));
+    const fps = Number(node.fps) > 0 ? Number(node.fps) : 24;
+    if (Number.isFinite(len) && len > 0) {
+      node.duration = Math.max(4, Math.min(15, Math.round((len / fps) * 2) / 2));
+    }
+  }
+  if (byAligned.has("width") && byAligned.has("height") && (!onlyMissing || !node.outputRes || node.outputRes === "auto")) {
+    const dw = Number(byAligned.get("width"));
+    const dh = Number(byAligned.get("height"));
+    if (Number.isFinite(dw) && Number.isFinite(dh) && dw > 0 && dh > 0) {
+      let matched = false;
+      for (const res of ["480p", "720p", "1080p"]) {
+        for (const r of ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"]) {
+          const [tw, th] = videoGenResolveWh(r, res);
+          if (tw === dw && th === dh) {
+            node.ratio = r;
+            node.outputRes = res;
+            matched = true;
+            break;
+          }
+        }
+        if (matched) break;
+      }
+      /* 非标准比例/尺寸工作流：保留工作流原生宽高在 wfParamValues，直到用户在设置里重新选择比例/档位 */
+      if (!matched) {
+        const wp = wfParams.find((x) => x && h3WfAlignedFieldOf(x) === "width");
+        const hp = wfParams.find((x) => x && h3WfAlignedFieldOf(x) === "height");
+        const vals = h3WfValues(node);
+        if (wp && wp.key && vals[wp.key] == null) vals[wp.key] = dw;
+        if (hp && hp.key && vals[hp.key] == null) vals[hp.key] = dh;
+      }
+    }
+  }
+}
+
 /** 切换 / 清空自建工作流：wfId 空 = 回到内置链（清掉全部映射，零回归） */
 async function setVideoGenWorkflow(node, wfId) {
   const id = String(wfId || "").trim();
@@ -4260,7 +4802,7 @@ async function setVideoGenWorkflow(node, wfId) {
     if (hit && hit.executable === false) {
       toast(
         I18n.t("这条工作流不能直接执行：") + String(hit.executableReason || "") +
-          I18n.t("（可以「打开」进编辑器查看，或先另存 / 导入副本再改）"),
+          I18n.t("（可以「打开」进编辑器查看）"),
         "warn",
       );
       renderCanvas();
@@ -4279,15 +4821,16 @@ async function setVideoGenWorkflow(node, wfId) {
     renderCanvas();
     return;
   }
-  await loadVideoGenWfMeta(node, id);
+  await loadVideoGenWfMeta(node, id, { syncDefaults: true });
   /* 端子数量随参数表变化：把落到不存在端口上的旧连线清掉，避免悬空线 */
   pruneVideoGenWfWires(node);
   scheduleSave();
   renderCanvas();
 }
 /** 读一条工作流的扫描结果（候选 + 建议映射 + 输出节点），填进 node.wfMeta */
-async function loadVideoGenWfMeta(node, id) {
+async function loadVideoGenWfMeta(node, id, opts) {
   if (!window.api || !window.api.h3WorkflowGet) return null;
+  const o = opts || {};
   const r = await window.api.h3WorkflowGet(id).catch((e) => ({ ok: false, error: String((e && e.message) || e) }));
   if (!r || !r.ok) {
     toast(I18n.t("读取工作流失败：") + String((r && r.error) || ""), "err");
@@ -4305,6 +4848,10 @@ async function loadVideoGenWfMeta(node, id) {
     executable,
     executableReason: executable ? "" : String(rec.executableReason || ""),
     validation: rec.validation || { status: "unchecked", checkedAt: "" },
+    notes: String(rec.notes || ""),
+    requiredModels: Array.isArray(rec.requiredModels) ? rec.requiredModels : [],
+    modelsReady: rec.modelsReady !== false,
+    presetMeta: rec.presetMeta || null,
     nodeCount: Number(scan.nodeCount) || 0,
     candidates: Array.isArray(scan.candidates) ? scan.candidates : [],
     outputs: Array.isArray(scan.outputs) ? scan.outputs : [],
@@ -4313,17 +4860,20 @@ async function loadVideoGenWfMeta(node, id) {
   if (!executable) {
     toast(
       I18n.t("这条工作流不能直接执行：") + String(rec.executableReason || "") +
-        I18n.t("（可以「打开」进编辑器查看，或先在库里另存 / 导入副本再改）"),
+        I18n.t("（可以「打开」进编辑器查看）"),
       "warn",
     );
   }
-  /* 新选工作流 = 直接用主进程算好的建议映射（用户之后在面板上增删改） */
+  /* 自动映射全部可用工作流参数，无需用户手动挑选 */
   node.wfParams = (Array.isArray(r.suggestedParams) ? r.suggestedParams : []).map(
     (p) => Object.assign({}, p),
   );
+  if (o.syncDefaults || o.onlyMissing) {
+    syncVideoGenFieldsFromWfDefaults(node, node.wfParams, { onlyMissing: !!o.onlyMissing });
+  }
   return node.wfMeta;
 }
-/** ↻ 刷新：让主进程把「节点已存参数表」与该图最新扫描合并（保留改名 / 补新建议 / 标失效） */
+/** ↻ 刷新：让主进程把「节点已存参数表」与该图最新扫描合并（补齐音频/视频参考及全部内置对齐参数） */
 async function refreshVideoGenWorkflow(node, opts) {
   const o = opts || {};
   const id = String(node.workflowId || "").trim();
@@ -4335,7 +4885,6 @@ async function refreshVideoGenWorkflow(node, opts) {
       .h3WorkflowSyncParams({ id, params: h3WfParamList(node) })
       .catch((e) => ({ ok: false, error: String((e && e.message) || e) }));
     if (!r || !r.ok) {
-      /* 不可直接执行的条目：不是「刷新失败」，把原因留在 wfMeta 上让面板照着说 */
       if (r && r.executable === false) {
         node.wfMeta = Object.assign({}, node.wfMeta || {}, {
           id,
@@ -4360,11 +4909,19 @@ async function refreshVideoGenWorkflow(node, opts) {
       outputs: Array.isArray(r.outputs) ? r.outputs : [],
       seedFields: Array.isArray(r.seedFields) ? r.seedFields : [],
       validation: r.validation || (node.wfMeta && node.wfMeta.validation) || { status: "unchecked" },
+      notes: r.notes != null ? String(r.notes) : String((node.wfMeta && node.wfMeta.notes) || ""),
+      requiredModels: Array.isArray(r.requiredModels)
+        ? r.requiredModels
+        : Array.isArray(node.wfMeta && node.wfMeta.requiredModels)
+          ? node.wfMeta.requiredModels
+          : [],
+      modelsReady: r.modelsReady != null ? !!r.modelsReady : (node.wfMeta && node.wfMeta.modelsReady !== false),
+      presetMeta: r.presetMeta || (node.wfMeta && node.wfMeta.presetMeta) || null,
     });
     node.wfParams = Array.isArray(r.params) ? r.params : [];
     if (!o.quiet) {
       if (r.stale) toast(I18n.t("有 ") + r.stale + I18n.t(" 个参数落点已失效（图里改了）"), "warn");
-      else if (r.added) toast(I18n.t("已同步：新增 ") + r.added + I18n.t(" 个建议参数"), "ok");
+      else if (r.added) toast(I18n.t("已同步：新增 ") + r.added + I18n.t(" 个自动参数"), "ok");
       else toast(I18n.t("工作流已是最新"), "ok");
     }
     pruneVideoGenWfWires(node);
@@ -4396,6 +4953,10 @@ function h3WfValidationText(v) {
   return miss ? base + "（" + miss + "）" : base;
 }
 
+function isBaseBuiltinH3Wf(it) {
+  const id = String((it && it.id) || "").trim();
+  return id === "builtin:fl2va" || id === "builtin:r2v";
+}
 /** 面板 · 自建工作流区（由 app-canvas.js 在 video_gen 展开面板顶部调用） */
 function appendVideoGenWorkflowControls(panel, node, addField) {
   const apiReady = !!(window.api && window.api.h3WorkflowList);
@@ -4416,13 +4977,13 @@ function appendVideoGenWorkflowControls(panel, node, addField) {
       return;
     }
     const items = apiReady ? await loadH3WorkflowLibrary(true) : [];
-    /* 只把「能直接执行」的挑出来：库里可能只有几条不可执行的镜像 */
-    const usable = items.filter((it) => it && it.executable !== false);
+    /* 只把「能直接执行」且非基础内置模板的条目挑出来（基础首末帧/多参考已在上一级来源里） */
+    const usable = items.filter((it) => it && it.executable !== false && !isBaseBuiltinH3Wf(it));
     if (!usable.length) {
       srcSel.value = "";
       toast(
         items.length
-          ? I18n.t("库里的工作流都不能直接执行 · 请先在 H3 管理窗口另存 / 导入一份")
+          ? I18n.t("库里的工作流都不能直接执行 · 请先在 H3 管理窗口导入可用的 API 图")
           : I18n.t("自建工作流库为空 · 请先在 H3 管理窗口导入"),
         "warn",
       );
@@ -4449,25 +5010,28 @@ function appendVideoGenWorkflowControls(panel, node, addField) {
   wfSel.className = "mgwf-grow";
   const paint = (items) => {
     const cur = String(node.workflowId || "");
+    const visible = (Array.isArray(items) ? items : []).filter(
+      (it) => it && (!isBaseBuiltinH3Wf(it) || String(it.id) === cur),
+    );
     wfSel.innerHTML = "";
-    if (!items.length && !cur) {
+    if (!visible.length && !cur) {
       const o = document.createElement("option");
       o.textContent = I18n.t("（库为空）");
       wfSel.appendChild(o);
       return;
     }
-    /* 三区按组列出：内置模板（只读）/ ComfyUI 工作流（只读镜像）/ 我的工作流。
+    /* 三区按组列出：内置模板（社区预设，基础模板已隐藏）/ ComfyUI 工作流 / 我的工作流。
        只读条目可以直接选中执行 —— 想改图才需要另存 / 导入副本。
        不可直接执行的条目照样列出（否则用户以为丢了），但禁用并把原因写进 title。 */
     let found = false;
     const keys = ["builtin", "comfy", "mine"];
     /* 宿主将来若加组，排在已知三区后面，别把条目漏掉 */
-    for (const it of items) {
+    for (const it of visible) {
       const g = String(it.group || "mine");
       if (keys.indexOf(g) < 0) keys.push(g);
     }
     for (const key of keys) {
-      const inGroup = items.filter((it) => String(it.group || "mine") === key);
+      const inGroup = visible.filter((it) => String(it.group || "mine") === key);
       if (!inGroup.length) continue;
       const og = document.createElement("optgroup");
       og.label = h3WfGroupTitle(key) + "（" + inGroup.length + "）";
@@ -4487,9 +5051,9 @@ function appendVideoGenWorkflowControls(panel, node, addField) {
           o.textContent = "⊘ " + o.textContent + I18n.t(" · 不可直接执行");
           o.title = String(it.executableReason || "");
         } else if (it.group === "comfy") {
-          o.title = I18n.t("来自 ComfyUI 的 user/default/workflows（只读）：选中即按这条跑；要改图请先在管理窗「导入副本」");
+          o.title = I18n.t("来自 ComfyUI 的 user/default/workflows（只读）：选中即按这条跑");
         } else if (it.group === "builtin") {
-          o.title = I18n.t("内置模板（只读）：选中即按这条跑；要改图请先在管理窗「另存为我的副本」");
+          o.title = I18n.t("内置社区工作流（只读）：选中即直接运行");
         }
         if (String(it.id) === cur) {
           o.selected = true;
@@ -4525,6 +5089,16 @@ function appendVideoGenWorkflowControls(panel, node, addField) {
   mkBtn("↻", I18n.t("重新读取工作流（与库内最新图同步参数表）"), () =>
     refreshVideoGenWorkflow(node, { quiet: false }),
   );
+  mkBtn(I18n.t("在 ComfyUI 中编辑"), I18n.t("在统一控制台内嵌 ComfyUI 中打开并双向同步"), async () => {
+    if (window.api && typeof window.api.comfyWfOpenInEditor === "function") {
+      const r = await window.api
+        .comfyWfOpenInEditor("minimax-h3", node.workflowId)
+        .catch((e) => ({ ok: false, error: String((e && e.message) || e) }));
+      if (r && !r.ok) toast(I18n.t("打开编辑器失败：") + String(r.error || r.message || ""), "err");
+    } else if (window.api && window.api.h3Open) {
+      window.api.h3Open();
+    }
+  });
   mkBtn(I18n.t("管理"), I18n.t("打开 H3 管理窗口 · 导入 / 删除自建工作流"), () => {
     if (window.api.h3Open) window.api.h3Open();
   });
@@ -4545,7 +5119,7 @@ function appendVideoGenWorkflowControls(panel, node, addField) {
   if (meta.executable === false) {
     info.textContent =
       I18n.t("不可直接执行：") + String(meta.executableReason || "") +
-      I18n.t(" · 可以「打开」进编辑器查看，或先在管理窗另存 / 导入副本再改");
+      I18n.t(" · 可在 ComfyUI 中打开查看或调整");
     info.style.color = "var(--warn, #d8a13a)";
     panel.appendChild(info);
     return;
@@ -4556,35 +5130,55 @@ function appendVideoGenWorkflowControls(panel, node, addField) {
       : "") +
     (meta.nodeCount || 0) +
     I18n.t(" 节点 · ") +
-    (String(meta.format || "api").toUpperCase() === "API" ? I18n.t("API 格式") : meta.format) +
-    " · " +
-    h3WfValidationText(meta.validation);
-  info.title = I18n.t("校验按后端 /object_info 比对节点包（后端未运行时跳过，不阻断生成）");
+    (String(meta.format || "api").toUpperCase() === "API" ? I18n.t("API 格式") : meta.format);
   panel.appendChild(info);
-  const valBtn = document.createElement("button");
-  valBtn.className = "mini";
-  valBtn.textContent = I18n.t("校验节点包");
-  valBtn.onclick = async (ev) => {
-    ev.stopPropagation();
-    toast(I18n.t("正在按后端 /object_info 校验…"), "info");
-    const r = await window.api
-      .h3WorkflowValidate(node.workflowId)
-      .catch((e) => ({ ok: false, error: String((e && e.message) || e) }));
-    if (!r || !r.ok) toast(I18n.t("校验失败：") + String((r && r.error) || ""), "err");
-    else {
-      node.wfMeta = Object.assign({}, node.wfMeta, {
-        validation: {
-          status: String(r.status || "unchecked"),
-          missing: Array.isArray(r.missing) ? r.missing : [],
-          checkedAt: new Date().toISOString(),
-        },
-      });
-      scheduleSave();
-      toast(String(r.message || ""), r.status === "ok" ? "ok" : "warn");
-      renderCanvas();
+
+  if (meta.notes) {
+    const noteEl = document.createElement("div");
+    noteEl.className = "n-backend-hint";
+    noteEl.textContent = String(meta.notes);
+    panel.appendChild(noteEl);
+  }
+  const reqModels = Array.isArray(meta.requiredModels) ? meta.requiredModels : [];
+  if (reqModels.length) {
+    const ready = meta.modelsReady !== false && reqModels.every((m) => m && m.installed);
+    const depRow = document.createElement("div");
+    depRow.className = "mgwf-row";
+    const depTxt = document.createElement("div");
+    depTxt.className = "n-backend-hint mgwf-grow";
+    const labelList = reqModels.map((m) => `${m.filename} (${m.sizeLabel || ""})`).join("、");
+    depTxt.textContent = ready
+      ? `${I18n.t("额外依赖模型已就绪：")}${labelList}`
+      : `${I18n.t("缺少额外依赖模型（首次运行时自动拉取）：")}${labelList}`;
+    if (!ready) depTxt.style.color = "var(--warn, #d8a13a)";
+    depRow.appendChild(depTxt);
+    if (!ready && window.api && typeof window.api.h3WorkflowEnsureModels === "function") {
+      const pullBtn = document.createElement("button");
+      pullBtn.className = "mini";
+      pullBtn.textContent = I18n.t("立即拉取模型");
+      pullBtn.onclick = async (ev) => {
+        ev.stopPropagation();
+        pullBtn.disabled = true;
+        pullBtn.textContent = I18n.t("拉取中…");
+        toast(I18n.t("正在从稳定镜像拉取社区依赖模型…"), "info");
+        try {
+          const dr = await window.api
+            .h3WorkflowEnsureModels(node.workflowId)
+            .catch((e) => ({ ok: false, message: String((e && e.message) || e) }));
+          if (!dr || !dr.ok) {
+            toast(I18n.t("模型拉取失败：") + String((dr && (dr.message || dr.error)) || ""), "err");
+          } else {
+            toast(I18n.t("社区依赖模型已就绪"), "ok");
+            await refreshVideoGenWorkflow(node, { quiet: true });
+          }
+        } finally {
+          pullBtn.disabled = false;
+        }
+      };
+      depRow.appendChild(pullBtn);
     }
-  };
-  panel.appendChild(valBtn);
+    panel.appendChild(depRow);
+  }
 
   /* 输出节点 */
   const outs = Array.isArray(meta.outputs) ? meta.outputs : [];
@@ -4611,255 +5205,15 @@ function appendVideoGenWorkflowControls(panel, node, addField) {
   outSel.title = outs.length
     ? I18n.t("多个输出节点时指定取哪一个作为本节点的视频产物")
     : I18n.t("该工作流没有 Save* 输出节点，生成可能拿不到产物");
-  addField(I18n.t("输出节点"), outSel);
-
-  /* 参数表 */
-  const head = document.createElement("div");
-  head.className = "n-field-hint mgwf-head";
-  head.textContent = I18n.t("提升为节点参数");
-  panel.appendChild(head);
-  const tip = document.createElement("div");
-  tip.className = "n-backend-hint";
-  tip.textContent = I18n.t("每项在节点上占一个端子（端口 1 = 文本 · 端口 2+ = 素材）；未提升的字段沿用工作流里的默认值。");
-  panel.appendChild(tip);
-
-  const list = h3WfParamList(node);
-  if (!list.length) {
-    const e0 = document.createElement("div");
-    e0.className = "n-backend-hint";
-    e0.textContent = I18n.t("当前没有提升任何参数：全部沿用工作流默认值（可只跑固定图）。");
-    panel.appendChild(e0);
+  if (outs.length > 1 || node.customOutputNodeId) {
+    addField(I18n.t("输出节点"), outSel);
   }
-  list.forEach((p, i) => {
-    appendVideoGenWfParamRow(panel, node, p, i, list.length);
-  });
-
-  /* 从候选里添加 */
-  const candSel = document.createElement("select");
-  {
-    const o0 = document.createElement("option");
-    o0.value = "";
-    o0.textContent = I18n.t("（选择要提升的参数…）");
-    candSel.appendChild(o0);
-    for (const c of meta.candidates || []) {
-      if (h3WfHasSource(node, c.nodeId, c.field)) continue;
-      const o = document.createElement("option");
-      o.value = c.nodeId + "|" + c.field;
-      o.textContent =
-        (c.nodeTitle || c.classType || c.field) + " · " + c.field + " · " + c.type;
-      candSel.appendChild(o);
-    }
-  }
-  if (candSel.options.length > 1) {
-    const addRow = document.createElement("div");
-    addRow.className = "mgwf-row";
-    candSel.className = "mgwf-grow";
-    const add = document.createElement("button");
-    add.className = "mini";
-    add.textContent = "＋ " + I18n.t("提升");
-    add.onclick = (ev) => {
-      ev.stopPropagation();
-      const v = String(candSel.value || "");
-      if (!v) return;
-      const [nid, field] = v.split("|");
-      const c = (meta.candidates || []).find(
-        (x) => String(x.nodeId) === String(nid) && String(x.field) === String(field),
-      );
-      if (!c) return;
-      pushHistory();
-      list.push({
-        key: h3WfUniqueKey(node, c.type + "_" + c.nodeId + "_" + c.field),
-        label: c.nodeTitle || c.label || c.field,
-        type: H3_WF_TYPES.includes(c.type) ? c.type : "text",
-        role: c.role || "",
-        source: { nodeId: String(c.nodeId), field: String(c.field) },
-        defaultValue: c.currentValue,
-      });
-      scheduleSave();
-      renderCanvas();
-    };
-    addRow.appendChild(candSel);
-    addRow.appendChild(add);
-    panel.appendChild(addRow);
-  }
-  const resetRow = document.createElement("div");
-  resetRow.className = "mgwf-row";
-  const reset = document.createElement("button");
-  reset.className = "mini";
-  reset.textContent = I18n.t("恢复建议映射");
-  reset.title = I18n.t("丢掉本节点上的改动，按工作流扫描结果重建参数表");
-  reset.onclick = async (ev) => {
-    ev.stopPropagation();
-    pushHistory();
-    const r = await window.api.h3WorkflowGet(node.workflowId).catch(() => null);
-    if (!r || !r.ok) {
-      toast(I18n.t("读取工作流失败"), "err");
-      return;
-    }
-    node.wfParams = (Array.isArray(r.suggestedParams) ? r.suggestedParams : []).map((p) =>
-      Object.assign({}, p),
-    );
-    node.wfParamValues = {};
-    pruneVideoGenWfWires(node);
-    scheduleSave();
-    renderCanvas();
-  };
-  resetRow.appendChild(reset);
-  panel.appendChild(resetRow);
-}
-
-/** 一行参数：类型 / 名称 / 端口 / 排序 / 移除 + 直填值（端口有数据时端口优先覆盖） */
-function appendVideoGenWfParamRow(panel, node, p, index, total) {
-  if (!p || !p.key) return;
-  const vals = h3WfValues(node);
-  const row = document.createElement("div");
-  row.className = "mgwf-row";
-  const typeSel = document.createElement("select");
-  typeSel.className = "mgwf-type";
-  H3_WF_TYPES.forEach((t) => {
-    const o = document.createElement("option");
-    o.value = t;
-    o.textContent = t;
-    if ((p.type || "text") === t) o.selected = true;
-    typeSel.appendChild(o);
-  });
-  typeSel.title = I18n.t("参数类型决定它在节点上占用哪种端子");
-  typeSel.addEventListener("change", () => {
-    pushHistory();
-    p.type = typeSel.value;
-    delete vals[p.key];
-    pruneVideoGenWfWires(node);
-    scheduleSave();
-    renderCanvas();
-  });
-  const lab = document.createElement("input");
-  lab.className = "mgwf-grow";
-  lab.type = "text";
-  lab.value = String(p.label || p.key);
-  lab.title = I18n.t("端子与面板上显示的名称");
-  lab.addEventListener("change", () => {
-    p.label = String(lab.value || "").trim() || p.key;
-    scheduleSave();
-  });
-  lab.addEventListener("mousedown", (ev) => ev.stopPropagation());
-  lab.addEventListener("pointerdown", (ev) => ev.stopPropagation());
-  const port = h3WfPortOf(node, p.key);
-  const badge = document.createElement("span");
-  badge.className = "mgwf-port" + (port ? "" : " off");
-  badge.textContent = port ? I18n.t("端子 ") + port : I18n.t("直填");
-  badge.title = port
-    ? I18n.t("该参数由节点第 ") + port + I18n.t(" 号数据端子注入（端子优先于直填）")
-    : I18n.t("超出端子数（图 / 视频 / 音频上限 9 / 3 / 3）：只能用下方直填值");
-  const mv = (dir) => {
-    const list = h3WfParamList(node);
-    const j = index + dir;
-    if (j < 0 || j >= list.length) return;
-    pushHistory();
-    const [it] = list.splice(index, 1);
-    list.splice(j, 0, it);
-    pruneVideoGenWfWires(node);
-    scheduleSave();
-    renderCanvas();
-  };
-  const btn = (text, title, fn, danger) => {
-    const b = document.createElement("button");
-    b.className = "mini" + (danger ? " danger" : "");
-    b.textContent = text;
-    b.title = title;
-    b.disabled = !fn;
-    if (fn)
-      b.onclick = (ev) => {
-        ev.stopPropagation();
-        fn();
-      };
-    row.appendChild(b);
-    return b;
-  };
-  row.appendChild(typeSel);
-  row.appendChild(lab);
-  row.appendChild(badge);
-  btn("▲", I18n.t("上移（调整端子顺序）"), index > 0 ? () => mv(-1) : null);
-  btn("▼", I18n.t("下移（调整端子顺序）"), index < total - 1 ? () => mv(1) : null);
-  btn("✕", I18n.t("取消提升此参数"), () => {
-    pushHistory();
-    const list = h3WfParamList(node);
-    const at = list.indexOf(p);
-    if (at >= 0) list.splice(at, 1);
-    delete h3WfValues(node)[p.key];
-    pruneVideoGenWfWires(node);
-    scheduleSave();
-    renderCanvas();
-  }, true);
-  panel.appendChild(row);
-
-  /* 第二行：直填值 / 素材路径 / 来源说明 */
-  const row2 = document.createElement("div");
-  row2.className = "mgwf-row mgwf-row-sub";
-  const src = p.source || {};
-  const note = document.createElement("span");
-  note.className = "mgwf-src";
-  note.textContent =
-    I18n.t("节点 ") + String(src.nodeId || "?") + " · " + String(src.field || "?") +
-    (p.stale ? " · " + I18n.t("落点已失效") : "");
-  note.title = p.stale
-    ? I18n.t("当前工作流图里已找不到这个落点（图被改过）：点 ↻ 刷新或移除该参数")
-    : I18n.t("注入位置：该节点的该字段");
-  if (p.type === "seed") {
-    note.textContent += " · " + I18n.t("种子由上方「种子 / 摇数」统一下发");
-    row2.appendChild(note);
-    panel.appendChild(row2);
-    return;
-  }
-  const inp = document.createElement("input");
-  inp.type = p.type === "number" ? "number" : "text";
-  inp.className = "mgwf-grow";
-  const cur = Object.prototype.hasOwnProperty.call(vals, p.key) ? vals[p.key] : p.defaultValue;
-  inp.value = cur == null ? "" : String(cur);
-  inp.placeholder =
-    p.type === "number"
-      ? I18n.t("留空 = 用工作流默认值 ") + String(p.defaultValue == null ? "" : p.defaultValue)
-      : I18n.t("留空 = 用工作流默认值");
-  inp.title = I18n.t("端口没接数据时用这里的值");
-  inp.addEventListener("input", () => {
-    const raw = inp.value;
-    if (raw === "") delete vals[p.key];
-    else vals[p.key] = p.type === "number" ? Number(raw) : raw;
-  });
-  inp.addEventListener("change", () => scheduleSave());
-  inp.addEventListener("mousedown", (ev) => ev.stopPropagation());
-  inp.addEventListener("pointerdown", (ev) => ev.stopPropagation());
-  row2.appendChild(inp);
-  if (H3_WF_FILE_TYPES.includes(p.type)) {
-    const br = document.createElement("button");
-    br.className = "mini";
-    br.textContent = I18n.t("浏览");
-    br.onclick = async (ev) => {
-      ev.stopPropagation();
-      const r = await window.api.fileOpenDialog({
-        title: I18n.t("选择素材文件"),
-        filters: [
-          { name: I18n.t("素材文件"), extensions: H3_WF_FILE_FILTERS[p.type] || ["*"] },
-        ],
-      });
-      if (!r || !r.path) return;
-      vals[p.key] = r.path;
-      inp.value = r.path;
-      scheduleSave();
-    };
-    row2.appendChild(br);
-    const up = document.createElement("span");
-    up.className = "mgwf-src";
-    up.textContent = I18n.t("（生成时自动上传到 ComfyUI）");
-    row2.appendChild(up);
-  } else {
-    row2.appendChild(note);
-  }
-  panel.appendChild(row2);
-  if (H3_WF_FILE_TYPES.includes(p.type)) {
-    const row3 = document.createElement("div");
-    row3.className = "mgwf-row mgwf-row-sub";
-    row3.appendChild(note);
-    panel.appendChild(row3);
+  /* 升级/补齐旧画布已存节点的参数表（补齐音频/视频参考及全部对齐参数） */
+  const hasMissingCore =
+    !(Array.isArray(node.wfParams) && node.wfParams.length) ||
+    (meta.presetMeta && !h3WfHasAlignedField(node, "sampler"));
+  if (hasMissingCore && !_h3WfMetaLoading.has(node.id)) {
+    refreshVideoGenWorkflow(node, { quiet: true });
   }
 }
 
@@ -4900,10 +5254,11 @@ function syncMediaGenPathFromExport(node, expOrPath) {
   applyMediaGenConfiguredPath(node, abs, isVideo ? "video" : "audio");
 }
 
-/* 状态行后缀：本次走托管口径（节点没配输出路径、产物归下游保存节点）时标一句，
-   免得用户看到一个没有输出路径的节点以为产物没地方去。 */
+/* 状态行后缀：本次走托管口径（节点没配输出路径 → 产物缓存进画布资产目录，
+   接了保存节点的再由它按自己的保存路径落盘）时标一句，免得用户看到一个没有输出路径的
+   节点以为产物没地方去。 */
 function mediaGenManagedTag(managed) {
-  return managed ? " · " + I18n.t("托管目录 · 由保存节点落盘") : "";
+  return managed ? " · " + I18n.t("托管目录 · 画布资产缓存") : "";
 }
 
 function resolveMusicOutputDir(node) {
@@ -5152,7 +5507,10 @@ function mossMusicAppendNodeBody(node, body) {
 }
 
 async function playMossMusicNode(node, quiet) {
-  if (!window.api || !window.api.mossmusicGenerate) {
+  const useCloud = !!(
+    window.MTNodeCompute && window.MTNodeCompute.resolveTargetFor(node, "moss-music")
+  );
+  if (!useCloud && (!window.api || !window.api.mossmusicGenerate)) {
     toast(I18n.t("MOSS-Music 插件未就绪"), "err");
     return;
   }
@@ -5163,18 +5521,20 @@ async function playMossMusicNode(node, quiet) {
     mediaGenMarkDropped(node, false);
     return;
   }
-  /* 全局互斥：音视频生成全局仅允许 1 个（MOSS 也占同一把锁） */
-  try {
-    const lock = await fetchMediaGenLock();
-    if (lock && lock.nodeId && lock.nodeId !== node.id) {
-      node.error = mediaGenLockBusyMsg(lock);
-      node._busyErrAt = Date.now();
-      node.mossStatus = node.error;
-      if (!quiet) toast(node.error, "warn");
-      renderCanvas();
-      return;
-    }
-  } catch {}
+  /* 全局互斥：音视频生成全局仅允许 1 个（云端算力不占本机锁） */
+  if (!useCloud) {
+    try {
+      const lock = await fetchMediaGenLock();
+      if (lock && lock.nodeId && lock.nodeId !== node.id) {
+        node.error = mediaGenLockBusyMsg(lock);
+        node._busyErrAt = Date.now();
+        node.mossStatus = node.error;
+        if (!quiet) toast(node.error, "warn");
+        renderCanvas();
+        return;
+      }
+    } catch {}
+  }
   const audioPath = mossMusicMediaPathOf(node);
   if (!audioPath) {
     node.error = mossMusicErrorText("audio_missing");
@@ -5193,15 +5553,17 @@ async function playMossMusicNode(node, quiet) {
   const quant = ["int8", "int4"].includes(node.quant) ? node.quant : "int8";
 
   let st = null;
-  try {
-    st = await window.api.mossmusicStatus();
-  } catch {}
-  if (st && st.installed === false) {
-    node.error = mossMusicErrorText("not_installed");
-    node.mossStatus = node.error;
-    if (!quiet) toast(node.error, "warn");
-    renderCanvas();
-    return;
+  if (!useCloud) {
+    try {
+      st = await window.api.mossmusicStatus();
+    } catch {}
+    if (st && st.installed === false) {
+      node.error = mossMusicErrorText("not_installed");
+      node.mossStatus = node.error;
+      if (!quiet) toast(node.error, "warn");
+      renderCanvas();
+      return;
+    }
   }
   if (mediaRunStopped(node)) {
     mediaGenMarkDropped(node, false);
@@ -5209,11 +5571,12 @@ async function playMossMusicNode(node, quiet) {
   }
   node.running = true;
   node.error = null;
-  node.mossStatus =
-    qTag +
-    (st && st.ready
-      ? I18n.t("分析中…（长音频分块会更久）")
-      : I18n.t("正在拉起后端并装载模型（首次约 30~60 秒）…"));
+  node.mossStatus = useCloud
+    ? qTag + I18n.t("正在连接云端算力分析音乐…")
+    : qTag +
+      (st && st.ready
+        ? I18n.t("分析中…（长音频分块会更久）")
+        : I18n.t("正在拉起后端并装载模型（首次约 30~60 秒）…"));
   beginNodeRun(node);
   {
     const ui = ensureBackendUiState(node);
@@ -5223,11 +5586,16 @@ async function playMossMusicNode(node, quiet) {
     ui.genMsg = node.mossStatus;
     stopMediaBackendProbe(node.id);
   }
-  startMediaBackendRunWatcher(node);
+  if (!useCloud) startMediaBackendRunWatcher(node);
   renderCanvas();
+  if (S._deferCanvasForFieldEdit && typeof refreshNodeEl === "function") {
+    try {
+      refreshNodeEl(node.id);
+    } catch (_) {}
+  }
   const t0 = Date.now();
   try {
-    const r = await window.api.mossmusicGenerate({
+    const mossParams = {
       nodeId: node.id,
       workflowId: (S.wf && S.wf.id) || "",
       audioPath,
@@ -5236,7 +5604,17 @@ async function playMossMusicNode(node, quiet) {
       model,
       quant,
       maxNewTokens: [2048, 4096, 8192].includes(node.maxNewTokens) ? node.maxNewTokens : 4096,
-    });
+    };
+    const r = useCloud
+      ? await window.MTNodeCompute.runNodeWithCloud("moss-music", node, mossParams, (ev) => {
+          const ui = ensureBackendUiState(node);
+          if (ev && Number.isFinite(Number(ev.pct))) ui.genPct = Number(ev.pct);
+          const msg = ((ev && (ev.message || ev.stage)) || I18n.t("云端分析中…")) + (ev && ev.pct ? ` (${ev.pct}%)` : "");
+          ui.genMsg = msg;
+          node.mossStatus = qTag + msg;
+          refreshMediaNodeUi(node, { soft: true });
+        })
+      : await window.api.mossmusicGenerate(mossParams);
     if (node._aborted || (r && (r.error === "cancelled" || r.cancelled))) {
       node.error = null;
       node.mossStatus = I18n.t("已终止（显存已释放）");
@@ -5325,11 +5703,15 @@ async function playMossMusicNode(node, quiet) {
     const wasStopped = mediaRunStopped(node);
     node.running = false;
     node._aborted = false;
+    node._prestart = false;
+    if (typeof clearPendingRun === "function") clearPendingRun(node.id);
     stopMediaBackendRunWatcher(node.id);
+    if (typeof refreshNodeEl === "function") refreshNodeEl(node.id);
     renderCanvas();
+    if (typeof updateRunQueuePanel === "function") updateRunQueuePanel();
     scheduleSave();
     /* 分析成功：触发控制输出端子（端口 3 = 结果文本 / JSON / 产物路径之后那颗控制出）
-       驱动下游控制目标。失败 / 被终止 / 本批已作废一律不点火（与 music_gen 端口 1 同一口径）。 */
+       驱动下游控制目标。失败 / 被终止 / 本批已作废一律不点火（与 yue_gen 端口 1 同一口径）。 */
     const ctrlOut =
       typeof procNodeControlOutPort === "function" ? procNodeControlOutPort(node) : 3;
     if (!wasStopped && ctrlOut >= 0 && nodePlaySucceeded(node))
@@ -5337,211 +5719,11 @@ async function playMossMusicNode(node, quiet) {
   }
 }
 
-async function playMusicGenNode(node, quiet) {
-  if (!window.api || !window.api.music3Generate) {
-    toast(I18n.t("音乐生成插件未就绪"), "err");
-    return;
-  }
-  /* 串行链出队后由 mediaRunPrestart 先点亮了运行态（显存预释放那段也算本次运行）：
-     那一下是本运行体的交接，不是「已经在跑」，必须放行 */
-  if (node.running && !node._prestart) return;
-  /* 「全部终止 / 单独停止」之后不得再起跑（含串行队列里排到点的任务） */
-  if (mediaRunStopped(node)) {
-    mediaGenMarkDropped(node, false);
-    return;
-  }
-
-  /* 全局互斥：音视频生成全局仅允许 1 个 */
-  try {
-    const lock = await fetchMediaGenLock();
-    if (lock && lock.nodeId && lock.nodeId !== node.id) {
-      node.error = mediaGenLockBusyMsg(lock);
-      node._busyErrAt = Date.now(); /* 见 app.js sweepStaleMediaBusyErrors：新报的别当场扫掉 */
-      node.musicStatus = node.error;
-      if (!quiet) toast(node.error, "warn");
-      renderCanvas();
-      return;
-    }
-  } catch {}
-
-  const prompt = musicGenSlotText(node, 0).trim();
-  /* 歌词端子（L）可以不接：未接入按纯器乐提交 —— Music 3 的器乐约定就是 [instrumental]，
-     不接歌词不再拦下运行，也就与「设置里留空 = 纯器乐」的文档口径一致。 */
-  const lyrics = musicGenSlotText(node, 1).trim() || MUSIC_GEN_INSTRUMENTAL;
-  if (!prompt) {
-    toast(I18n.t("请连接提示词输入（端子 P）"), "warn");
-    return;
-  }
-
-  const exp0 = requireMediaGenExport(node, quiet);
-  if (!exp0) {
-    renderCanvas();
-    return;
-  }
-  const nRolls = attemptCount(node);
-
-  let st = null;
-  try {
-    st = await window.api.music3Status();
-  } catch {}
-  {
-    const ui = ensureBackendUiState(node);
-    ui.ok = null;
-    ui.info = summarizeMediaBackendStatus(node, st);
-    ui.genPct = 2;
-    ui.genMsg = I18n.t("启动后端并生成…");
-    stopMediaBackendProbe(node.id);
-  }
-
-  /* 上面这些 await（取全局锁 / 查后端状态）期间可能已被终止 → 不占锁、不起跑 */
-  if (mediaRunStopped(node)) {
-    mediaGenMarkDropped(node, false);
-    return;
-  }
-  node.running = true;
-  node.error = null;
-  beginNodeRun(node);
-  node.genRollDone = 0;
-  node.genPaths = [];
-  node.musicStatus = I18n.t("启动后端并生成…");  startMediaBackendRunWatcher(node);
-  renderCanvas();
-
-  const duration = Math.max(10, Math.min(150, Number(node.audioDuration) || 60));
-  const t0 = Date.now();
-  let okCount = 0;
-  let lastPath = "";
-  /* 本次是否走托管口径（没配输出路径、输出接保存节点）：托管时不下发 outputDir / filename，
-     命名与落盘由宿主兜底，回执里的绝对路径只写进 node.output。 */
-  let managedRun = false;
-
-  try {
-    for (let roll = 1; roll <= nRolls; roll++) {
-      if (mediaRunStopped(node)) break;
-      const exp = await prepareMediaGenRollExport(node, roll, nRolls);
-      if (!exp || !exp.ok) {
-        requireMediaGenExport(node, quiet);
-        node.error = savePathResolveError(exp && exp.code);
-        node.musicStatus = node.error;
-        if (!quiet) toast(node.error, "warn");
-        return;
-      }
-      if (roll === 1 && nRolls === 1 && exp.renamed) {
-        syncMediaGenPathFromExport(node, exp);
-        if (!quiet) toast(I18n.t("目标文件已存在，改为保存为：") + exp.filename, "ok");
-      }
-      if (exp.managed) managedRun = true;
-      const seed = nextMediaGenSeed(node);
-      {
-        const ui = ensureBackendUiState(node);
-        ui.genPct = Math.max(2, ui.genPct || 2);
-        ui.genMsg =
-          mediaGenRollProgressTag(node) +
-          (nRolls > 1 ? I18n.t("生成中…") : I18n.t("启动后端并生成…"));
-        node.musicStatus = ui.genMsg;
-      }
-      node.genRollDone = roll - 1;
-      refreshMediaNodeUi(node, { soft: true });
-
-      const r = await window.api.music3Generate({
-        nodeId: node.id,
-        workflowId: (S.wf && S.wf.id) || "",
-        prompt,
-        lyrics,
-        audioDuration: duration,
-        seed,
-        /* 托管：不下发 outputDir / filename → 宿主写进托管目录并回传绝对路径 */
-        ...(exp.managed ? {} : { outputDir: exp.outputDir, filename: exp.filename }),
-        offload: node.offload !== false,
-      });
-      if (node._aborted || (r && (r.error === "cancelled" || r.cancelled))) {
-        node.error = null;
-        node.musicStatus = I18n.t("已取消");
-        const ui = ensureBackendUiState(node);
-        ui.genMsg = I18n.t("已取消");
-        ui.genPct = 0;
-        return;
-      }
-      if (!r || !r.ok) {
-        const err = (r && (r.message || r.error)) || I18n.t("生成失败");
-        if (err === "busy_other_node" || (r && r.error === "busy_other_node")) {
-          node.error = I18n.t("已有音视频生成任务进行中，已中断本节点（全局仅 1 个，禁止并行）");
-          node._busyErrAt = Date.now();
-        } else if (String(err) === "cancelled") {
-          node.error = null;
-          node.musicStatus = I18n.t("已取消");
-          return;
-        } else {
-          node.error = String(err);
-        }
-        node.musicStatus = node.error;
-        if (looksLikeBackendConnError(err)) markMediaBackendDown(node);
-        if (!quiet) toast(node.error, "err");
-        return;
-      }
-      okCount++;
-      lastPath = String(r.path || "");
-      if (lastPath) node.genPaths.push(lastPath);
-      node.output = { kind: "audio", path: lastPath, text: lastPath };
-      node.ranAt = Date.now();
-      /* 托管：宿主回传的绝对路径只进 node.output（下游保存节点取它落盘），
-         绝不写回节点自己的 outputPath 配置 —— 一写就退回「已配路径」口径。 */
-      if (lastPath && nRolls === 1 && !exp.managed) syncMediaGenPathFromExport(node, lastPath);
-      node.genRollDone = roll;
-    }
-    if (node._aborted) {
-      node.error = null;
-      node.musicStatus = I18n.t("已取消");
-      const ui = ensureBackendUiState(node);
-      ui.genMsg = I18n.t("已取消");
-      ui.genPct = 0;
-      return;
-    }
-    if (!okCount) return;
-    const doneMsg = mediaGenDoneMsg(Date.now() - t0) + mediaGenManagedTag(managedRun);
-    node.musicStatus = doneMsg;
-    {
-      const ui = ensureBackendUiState(node);
-      ui.genPct = 100;
-      ui.genMsg = doneMsg;
-      ui.ok = false;
-    }
-    if (!quiet) {
-      toast(
-        nRolls > 1
-          ? I18n.t("音乐已生成：") + okCount + "/" + nRolls + I18n.t(" 次")
-          : I18n.t("音乐已生成：") + lastPath,
-        "ok",
-      );
-    }
-  } catch (e) {
-    if (node._aborted) {
-      node.error = null;
-      node.musicStatus = I18n.t("已取消");
-    } else {
-      node.error = (e && e.message) || String(e);
-      node.musicStatus = node.error;
-      if (looksLikeBackendConnError(node.error)) markMediaBackendDown(node);
-      if (!quiet) toast(node.error, "err");
-    }
-  } finally {
-    /* 被用户终止（单独停止 / 全部终止）时不再驱动下游控制线，
-       否则「已全部终止」之后队列里又会长出新的生成任务。 */
-    const wasStopped = mediaRunStopped(node);
-    node.running = false;
-    node._aborted = false;
-    stopMediaBackendRunWatcher(node.id);
-    renderCanvas();
-    scheduleSave();
-    /* 生成成功：触发控制输出端子（端口1）驱动下游控制目标 */
-    if (!wasStopped && nodeHasOutputContent(node))
-      await fireControlOutgoing(node, 1, new Set([node.id]));
-  }
-}
 
 /* ── YuE2 音乐生成（yue_gen）：接入本机 YuE2 插件（yue2-local）─────────────
    后端 = 插件「YuE2 本地音乐」：主进程 yue/main-yue.js 拉起本地服务，节点经
    api.yue2Generate → yue:generate → 后端产出音频并回传绝对路径。
-   与 music_gen 共用同一条渲染层串行链、同一套后端状态机与**同一个主进程全局
+   与 video_gen 共用同一条渲染层串行链、同一套后端状态机与**同一个主进程全局
    音视频大锁**（kind='yue_gen'）—— 音视频全局仅允许 1 个任务。
    端子：0=风格提示词 · 1=歌词 · 2=ABC 谱（可选）· 3=控制输入；未接线时回落到
    节点上直接填写的 style / lyrics / abc（本地后端的特点是可以手写谱面）。 */
@@ -5564,9 +5746,38 @@ function yueGenCotLabel(v) {
       ? I18n.t("off（关思维链）")
       : I18n.t("full（完整思维链）");
 }
+/* 引导强度（cfgScale）：0 = 不传、交给 yue2 默认；其余夹到 (0.1, 20] */
+function yueGenCfgScaleOf(node) {
+  const v = Number(node.cfgScale);
+  return Number.isFinite(v) && v > 0 ? Math.min(20, Math.max(0.1, v)) : 0;
+}
+function yueGenDurationOf(node) {
+  const v = Math.round(Number(node && node.audioDuration));
+  return Number.isFinite(v) && v > 0 ? Math.max(10, Math.min(360, v)) : 0;
+}
+function yueGenOdeStepsOf(node) {
+  const v = Math.round(Number(node && node.odeSteps));
+  return Number.isFinite(v) && v > 0 ? Math.max(4, Math.min(64, v)) : 0;
+}
+function yueGenSamplingOf(node) {
+  const t = Number(node && node.temperature);
+  const tp = Number(node && node.topP);
+  const tk = Math.round(Number(node && node.topK));
+  const rp = Number(node && node.repetitionPenalty);
+  return {
+    temperature: Number.isFinite(t) && t > 0 ? Math.min(2, Math.max(0.1, t)) : 0,
+    topP: Number.isFinite(tp) && tp > 0 ? Math.min(1, Math.max(0.1, tp)) : 0,
+    topK: Number.isFinite(tk) && tk > 0 ? Math.min(500, Math.max(1, tk)) : 0,
+    repetitionPenalty: Number.isFinite(rp) && rp >= 1 ? Math.min(2, Math.max(1, rp)) : 0,
+  };
+}
 
 async function playYueGenNode(node, quiet) {
-  if (!window.api || !window.api.yue2Generate) {
+  const useCloud = !!(
+    window.MTNodeCompute &&
+    window.MTNodeCompute.resolveTargetFor(node, "yue2-local")
+  );
+  if (!useCloud && (!window.api || !window.api.yue2Generate)) {
     toast(I18n.t("YuE2 音乐插件未就绪"), "err");
     return;
   }
@@ -5579,18 +5790,20 @@ async function playYueGenNode(node, quiet) {
     return;
   }
 
-  /* 全局互斥：音视频生成全局仅允许 1 个 */
-  try {
-    const lock = await fetchMediaGenLock();
-    if (lock && lock.nodeId && lock.nodeId !== node.id) {
-      node.error = mediaGenLockBusyMsg(lock);
-      node._busyErrAt = Date.now(); /* 见 app.js sweepStaleMediaBusyErrors：新报的别当场扫掉 */
-      node.yueStatus = node.error;
-      if (!quiet) toast(node.error, "warn");
-      renderCanvas();
-      return;
-    }
-  } catch {}
+  /* 全局互斥：本机音视频生成全局仅允许 1 个（走云端算力不占本机显存锁） */
+  if (!useCloud) {
+    try {
+      const lock = await fetchMediaGenLock();
+      if (lock && lock.nodeId && lock.nodeId !== node.id) {
+        node.error = mediaGenLockBusyMsg(lock);
+        node._busyErrAt = Date.now(); /* 见 app.js sweepStaleMediaBusyErrors：新报的别当场扫掉 */
+        node.yueStatus = node.error;
+        if (!quiet) toast(node.error, "warn");
+        renderCanvas();
+        return;
+      }
+    } catch {}
+  }
 
   const prompt = (yueGenSlotText(node, 0).trim() || String(node.style || "").trim());
   /* 歌词可以不接、也可以不在节点上填：未给歌词时按纯器乐提交 —— YuE2 的器乐约定同 Music 3
@@ -5611,15 +5824,17 @@ async function playYueGenNode(node, quiet) {
   const nRolls = attemptCount(node);
 
   let st = null;
-  try {
-    if (window.api.yue2Status) st = await window.api.yue2Status();
-  } catch {}
+  if (!useCloud) {
+    try {
+      if (window.api.yue2Status) st = await window.api.yue2Status();
+    } catch {}
+  }
   {
     const ui = ensureBackendUiState(node);
     ui.ok = null;
-    ui.info = summarizeMediaBackendStatus(node, st);
+    ui.info = useCloud ? {} : summarizeMediaBackendStatus(node, st);
     ui.genPct = 2;
-    ui.genMsg = I18n.t("启动后端并生成…");
+    ui.genMsg = useCloud ? I18n.t("正在匹配云端算力…") : I18n.t("启动后端并生成…");
     stopMediaBackendProbe(node.id);
   }
 
@@ -5633,9 +5848,14 @@ async function playYueGenNode(node, quiet) {
   beginNodeRun(node);
   node.genRollDone = 0;
   node.genPaths = [];
-  node.yueStatus = I18n.t("启动后端并生成…");
-  startMediaBackendRunWatcher(node);
+  node.yueStatus = useCloud ? I18n.t("正在匹配云端算力…") : I18n.t("启动后端并生成…");
+  if (!useCloud) startMediaBackendRunWatcher(node);
   renderCanvas();
+  if (S._deferCanvasForFieldEdit && typeof refreshNodeEl === "function") {
+    try {
+      refreshNodeEl(node.id);
+    } catch (_) {}
+  }
 
   const cot = yueGenCotOf(node);
   const t0 = Date.now();
@@ -5671,18 +5891,36 @@ async function playYueGenNode(node, quiet) {
       node.genRollDone = roll - 1;
       refreshMediaNodeUi(node, { soft: true });
 
-      const r = await window.api.yue2Generate({
+      const samp = yueGenSamplingOf(node);
+      const yueParams = {
         nodeId: node.id,
         workflowId: (S.wf && S.wf.id) || "",
         prompt,
         lyrics,
         abc,
         cot,
+        audioDuration: yueGenDurationOf(node),
+        cfgScale: yueGenCfgScaleOf(node),
+        odeSteps: yueGenOdeStepsOf(node),
+        temperature: samp.temperature,
+        topP: samp.topP,
+        topK: samp.topK,
+        repetitionPenalty: samp.repetitionPenalty,
         seed,
         /* 托管：不下发 outputDir / filename → 宿主写进托管目录并回传绝对路径 */
         ...(exp.managed ? {} : { outputDir: exp.outputDir, filename: exp.filename }),
         offload: node.offload !== false,
-      });
+      };
+      const r = useCloud
+        ? await window.MTNodeCompute.runNodeWithCloud("yue2-local", node, yueParams, (ev) => {
+            if (!ev) return;
+            const ui = ensureBackendUiState(node);
+            if (Number.isFinite(Number(ev.pct))) ui.genPct = Number(ev.pct);
+            ui.genMsg = (ev.message || ev.stage || I18n.t("云端音乐生成中…")) + (ev.pct ? ` (${ev.pct}%)` : "");
+            node.yueStatus = ui.genMsg;
+            refreshMediaNodeUi(node, { soft: true });
+          })
+        : await window.api.yue2Generate(yueParams);
       if (node._aborted || (r && (r.error === "cancelled" || r.cancelled))) {
         node.error = null;
         node.yueStatus = I18n.t("已取消");
@@ -5757,13 +5995,26 @@ async function playYueGenNode(node, quiet) {
     /* 被用户终止（单独停止 / 全部终止）时不再驱动下游控制线 */
     const wasStopped = mediaRunStopped(node);
     node.running = false;
+    node._prestart = false;
     node._aborted = false;
     stopMediaBackendRunWatcher(node.id);
+    clearPendingRun([node.id]);
+    sweepOrphanPendingRuns();
+    try {
+      if (typeof refreshNodeEl === "function") refreshNodeEl(node.id);
+    } catch (_) {}
     renderCanvas();
+    try {
+      updateRunQueuePanel();
+    } catch (_) {}
     scheduleSave();
-    /* 生成成功：触发控制输出端子（端口1）驱动下游控制目标 */
-    if (!wasStopped && nodeHasOutputContent(node))
-      await fireControlOutgoing(node, 1, new Set([node.id]));
+    /* 生成成功：触发控制输出端子（默认端口1，多输出自定义工作流取末位控制端） */
+    const ctrlOut =
+      isCustomVideoGen(node) && typeof comfyCustomOutputSpecs === "function"
+        ? comfyCustomOutputSpecs(node).length
+        : 1;
+    if (!wasStopped && okCount > 0 && !node.error && nodeHasOutputContent(node))
+      await fireControlOutgoing(node, ctrlOut, new Set([node.id]));
   }
 }
 
@@ -5933,7 +6184,7 @@ function breezeIsMediaValue(v) {
    文本槽上的**媒体值一律不算文字**，不管它从哪来：
    · 音频 / 视频输入节点端口 0 给的是该文件的 file:/// URL（app.js 的 displayValueOf
      对音视频输入的口径），端口 1 = 转写输出才是文字 —— 只认端口 1；
-   · 保存节点（音频 / 视频）、breeze_gen / music_gen / video_gen、素材的音频条目、
+   · 保存节点（音频 / 视频）、breeze_gen / video_gen、素材的音频条目、
      函数或工具节点给出的裸本机路径（`E:\…\ref.wav`）同样不是文字。
    命中就回空串：文本框显示「空」，而该路音频由 breezeAudioSlotPath 归一回本机路径，
    在参考源里当参考音频 —— 与「参考文本必须与参考音频成对」的本地拦停口径一致。
@@ -6527,7 +6778,11 @@ async function ensureBreezeBackendReady(node) {
 }
 
 async function playBreezeGenNode(node, quiet) {
-  if (!window.api || !window.api.breezeGenerate) {
+  const useCloud = !!(
+    window.MTNodeCompute &&
+    window.MTNodeCompute.resolveTargetFor(node, "breeze-tts-local")
+  );
+  if (!useCloud && (!window.api || !window.api.breezeGenerate)) {
     toast(I18n.t("Breeze 语音插件未就绪"), "err");
     return;
   }
@@ -6560,20 +6815,20 @@ async function playBreezeGenNode(node, quiet) {
     renderCanvas();
     return;
   }
-  /* 全局互斥：本地大模型（音乐 / 视频 / 图像 / 语音）全局仅允许 1 个任务 ——
-     Breeze 引擎 eager 就要约 7.7GB 显存，与音乐 / 视频抢同一张卡，所以照音乐 / 视频的口径占锁。
-     真正持锁的是主进程宿主（generateBreezeFile），这里只做「别人占着就先别起跑」的前置判定。 */
-  try {
-    const lock = await fetchMediaGenLock();
-    if (lock && lock.nodeId && lock.nodeId !== node.id) {
-      node.error = mediaGenLockBusyMsg(lock);
-      node._busyErrAt = Date.now(); /* 见 app.js sweepStaleMediaBusyErrors：新报的别当场扫掉 */
-      node.breezeStatus = node.error;
-      if (!quiet) toast(node.error, "warn");
-      renderCanvas();
-      return;
-    }
-  } catch {}
+  /* 全局互斥：本地大模型（音乐 / 视频 / 图像 / 语音）全局仅允许 1 个任务（走云端算力不占本机显存锁） */
+  if (!useCloud) {
+    try {
+      const lock = await fetchMediaGenLock();
+      if (lock && lock.nodeId && lock.nodeId !== node.id) {
+        node.error = mediaGenLockBusyMsg(lock);
+        node._busyErrAt = Date.now(); /* 见 app.js sweepStaleMediaBusyErrors：新报的别当场扫掉 */
+        node.breezeStatus = node.error;
+        if (!quiet) toast(node.error, "warn");
+        renderCanvas();
+        return;
+      }
+    } catch {}
+  }
   const exp0 = requireMediaGenExport(node, quiet);
   if (!exp0) {
     renderCanvas();
@@ -6610,30 +6865,40 @@ async function playBreezeGenNode(node, quiet) {
   let lastPath = "";
   let managedRun = false;
   try {
-    const ready = await ensureBreezeBackendReady(node);
-    if (!ready.ok) {
-      if (ready.cancelled || node._aborted) {
-        node.error = null;
-        node.breezeStatus = I18n.t("已取消");
-        const ui0 = ensureBackendUiState(node);
-        ui0.genMsg = I18n.t("已取消");
-        ui0.genPct = 0;
+    let voices = [];
+    if (!useCloud) {
+      const ready = await ensureBreezeBackendReady(node);
+      if (!ready.ok) {
+        if (ready.cancelled || node._aborted) {
+          node.error = null;
+          node.breezeStatus = I18n.t("已取消");
+          const ui0 = ensureBackendUiState(node);
+          ui0.genMsg = I18n.t("已取消");
+          ui0.genPct = 0;
+          return;
+        }
+        node.error = ready.error;
+        node.breezeStatus = ready.error;
+        markMediaBackendDown(node, ready.st);
+        if (!quiet) toast(node.error, "err");
         return;
       }
-      node.error = ready.error;
-      node.breezeStatus = ready.error;
-      markMediaBackendDown(node, ready.st);
-      if (!quiet) toast(node.error, "err");
-      return;
-    }
-    {
+      {
+        const ui = ensureBackendUiState(node);
+        ui.ok = true;
+        ui.info = summarizeMediaBackendStatus(node, ready.st);
+        stopMediaBackendProbe(node.id);
+        ui.genPct = 20;
+      }
+      startMediaBackendRunWatcher(node);
+      voices = (ready.st && ready.st.apiStatus && ready.st.apiStatus.voices) || [];
+    } else {
       const ui = ensureBackendUiState(node);
-      ui.ok = true;
-      ui.info = summarizeMediaBackendStatus(node, ready.st);
-      stopMediaBackendProbe(node.id);
-      ui.genPct = 20;
+      ui.info = {};
+      ui.genPct = 5;
+      ui.genMsg = I18n.t("正在匹配云端算力…");
+      node.breezeStatus = ui.genMsg;
     }
-    startMediaBackendRunWatcher(node);
 
     /* 取数期间可能已被终止 → 不再往下走（不白跑一趟引擎） */
     if (node._aborted || mediaRunStopped(node)) {
@@ -6641,9 +6906,8 @@ async function playBreezeGenNode(node, quiet) {
       return;
     }
 
-    const voices = (ready.st && ready.st.apiStatus && ready.st.apiStatus.voices) || [];
     /* 角色预设：清单读失败也照常跑（退回端子模式），但选了角色却读不到就得拦住 —— 不能默默换声 */
-    const presets = await breezePresetsLoad(true);
+    const presets = await breezePresetsLoad(true).catch(() => []);
     const presetProblem = breezePresetProblemOf(node, presets);
     if (presetProblem) {
       node.error = presetProblem;
@@ -6710,7 +6974,7 @@ async function playBreezeGenNode(node, quiet) {
       node.genRollDone = roll - 1;
       refreshMediaNodeUi(node, { soft: true });
 
-      const r = await window.api.breezeGenerate({
+      const breezeParams = {
         nodeId: node.id,
         workflowId: (S.wf && S.wf.id) || "",
         text,
@@ -6727,7 +6991,17 @@ async function playBreezeGenNode(node, quiet) {
         response_format: fmt,
         /* 托管：不下发 outputPath（只走 workflowId + nodeId）→ 宿主落托管目录并回传绝对路径 */
         ...(exp.managed ? {} : { outputPath: exp.path }),
-      });
+      };
+      const r = useCloud
+        ? await window.MTNodeCompute.runNodeWithCloud("breeze-tts-local", node, breezeParams, (ev) => {
+            if (!ev) return;
+            const ui = ensureBackendUiState(node);
+            if (Number.isFinite(Number(ev.pct))) ui.genPct = Number(ev.pct);
+            ui.genMsg = (ev.message || ev.stage || I18n.t("云端语音合成中…")) + (ev.pct ? ` (${ev.pct}%)` : "");
+            node.breezeStatus = ui.genMsg;
+            refreshMediaNodeUi(node, { soft: true });
+          })
+        : await window.api.breezeGenerate(breezeParams);
       if (node._aborted) {
         node.error = null;
         node.breezeStatus = I18n.t("已取消");
@@ -6798,19 +7072,20 @@ async function playBreezeGenNode(node, quiet) {
     /* 被用户终止时不再驱动下游控制线（否则「已全部终止」后队列又长出新任务） */
     const wasStopped = mediaRunStopped(node);
     node.running = false;
+    node._prestart = false;
     node._aborted = false;
     stopMediaBackendRunWatcher(node.id);
-    /* 本节点这一趟已经收摊：它的「等待中」标记不该再留着。
-       媒体串行链的出队点（runMediaGenSerial）已经清过一次，这里再兜一次 ——
-       一轮跑完之后 id 还挂在 S.pendingRun 上时，节点头部 ▶ 会被钉成「排队等待中…」
-       且点不动、也没有 ■ 可按（用户报的「处理完仍然显示等待中，且无法关闭」）。
-       clearPendingRun 默认会为「仍在串行链上排队」的 id 保留等待态，所以这里再排队
-       一次也不会被误清；顺手扫一遍整表的幽灵项（别的节点早先留下的）。 */
     clearPendingRun([node.id]);
     sweepOrphanPendingRuns();
+    try {
+      if (typeof refreshNodeEl === "function") refreshNodeEl(node.id);
+    } catch (_) {}
     renderCanvas();
+    try {
+      updateRunQueuePanel();
+    } catch (_) {}
     scheduleSave();
-    if (!wasStopped && nodeHasOutputContent(node))
+    if (!wasStopped && okCount > 0 && !node.error && nodeHasOutputContent(node))
       await fireControlOutgoing(node, 1, new Set([node.id]));
   }
 }
@@ -6836,6 +7111,7 @@ function markGlobalStop() {
 /* 起跑 / 排队前记下车时的代号（每个节点真正的起跑点都会调用） */
 function beginNodeRun(node) {
   if (!node) return;
+  const wasPrestart = !!node._prestart;
   node._runTick = Number(node._stopTick) || 0;
   node._runSeq = GLOBAL_STOP_SEQ;
   node._aborted = false;
@@ -6843,6 +7119,14 @@ function beginNodeRun(node) {
   node._ghostCleared = false;
   /* 串行链预点亮的交接标记到此结束（见 mediaRunPrestart）：从这里起「running 已置」就是真的在跑 */
   node._prestart = false;
+  if (
+    (node.running || wasPrestart) &&
+    typeof isMediaGenNode === "function" &&
+    isMediaGenNode(node) &&
+    typeof startMediaRunTimer === "function"
+  ) {
+    startMediaRunTimer(node, { keepIfPrestart: wasPrestart });
+  }
 }
 /* 停止本节点当前批次：_aborted 让在途运行体在下一个检查点退出，
    _stopTick 让「还没起跑」的排队项（媒体串行队列）直接作废 */
@@ -6851,6 +7135,9 @@ function bumpNodeStop(node) {
   node._stopTick = (Number(node._stopTick) || 0) + 1;
   node._aborted = true;
   node._stopAt = Date.now();
+  if (typeof isMediaGenNode === "function" && isMediaGenNode(node) && typeof stopMediaRunTimer === "function") {
+    stopMediaRunTimer(node);
+  }
   /* 计算执行并发闸的排队项：入队后单独停止 = 立刻作废并退出「等待中」，
      不必等到下一次出队才从面板上消失（函数 / 工具节点的排队看得见也停得掉） */
   try {
@@ -6953,9 +7240,7 @@ function stopAllMediaBackendRunWatchers() {
 function mediaGenCancelRemote(node) {
   if (!node || !window.api) return;
   try {
-    if (node.kind === "music_gen" && window.api.music3CancelGenerate)
-      window.api.music3CancelGenerate(node.id);
-    else if (node.kind === "yue_gen" && window.api.yue2CancelGenerate)
+    if (node.kind === "yue_gen" && window.api.yue2CancelGenerate)
       window.api.yue2CancelGenerate(node.id);
     else if (node.kind === "flux3klein_gen" && window.api.flux3kleinCancelGenerate)
       window.api.flux3kleinCancelGenerate(node.id);
@@ -6999,8 +7284,7 @@ function mediaGenMarkDropped(node, wasRunning) {
     : I18n.t("已终止（排队中的生成任务已取消）");
   node.running = false;
   node.error = null;
-  if (node.kind === "music_gen") node.musicStatus = msg;
-  else if (node.kind === "yue_gen") node.yueStatus = msg;
+  if (node.kind === "yue_gen") node.yueStatus = msg;
   else if (node.kind === "breeze_gen") node.breezeStatus = msg;
   else if (node.kind === "flux3klein_gen") node.flux3kleinStatus = msg;
   else if (node.kind === "qwenimage_gen") node.qwenimageStatus = msg;
@@ -7020,25 +7304,25 @@ function mediaGenMarkDropped(node, wasRunning) {
 async function restoreMediaGenLocks() {
   const fn =
     window.api &&
-    (window.api.mediaGenGetLock ||
-      window.api.music3GetLock ||
-      window.api.h3GetLock);
+    (window.api.mediaGenGetLock || window.api.h3GetLock);
   if (!fn) return;
   try {
     const lk = await fn();
     const lock = lk && lk.lock;
     if (!lock || !lock.nodeId) return;
     const n = nodeById(lock.nodeId);
-      /* 媒体族里 music_gen / yue_gen / video_gen+后处理 / breeze_gen 会占后端大锁
+      /* 媒体族里 yue_gen / video_gen+后处理 / breeze_gen 会占后端大锁
        （remotion 走本地渲染、不占锁）：其余一律不认领 */
     if (!n || !isMediaGenNode(n) || n.kind === "remotion")
       return;
     /* 本批已被终止：不要再把节点标成运行中（否则终止后队列复活） */
     if (runBatchStopped(n)) return;
     n.running = true;
+    if (typeof startMediaRunTimer === "function") {
+      startMediaRunTimer(n, { startAt: Number(lock.startedAt || lock.at) || Date.now() });
+    }
     const msg = I18n.t("后端任务进行中（已从锁恢复）…");
-    if (n.kind === "music_gen") n.musicStatus = msg;
-    else if (n.kind === "yue_gen") n.yueStatus = msg;
+    if (n.kind === "yue_gen") n.yueStatus = msg;
     else if (n.kind === "flux3klein_gen") n.flux3kleinStatus = msg;
     else if (n.kind === "qwenimage_gen") n.qwenimageStatus = msg;
     else n.videoStatus = msg;
@@ -7064,8 +7348,7 @@ async function restoreMediaGenLocks() {
           stopMediaGenRestoreWatch(n.id);
           n.running = false;
           const done = I18n.t("任务已结束");
-          if (n.kind === "music_gen") n.musicStatus = done;
-          else if (n.kind === "yue_gen") n.yueStatus = done;
+          if (n.kind === "yue_gen") n.yueStatus = done;
           else if (n.kind === "flux3klein_gen") n.flux3kleinStatus = done;
           else if (n.kind === "qwenimage_gen") n.qwenimageStatus = done;
           else n.videoStatus = done;
@@ -7309,6 +7592,46 @@ function collectVideoGenWfValues(node) {
     if (!p || !p.key) continue;
     if (Object.prototype.hasOwnProperty.call(pv, p.key)) put(p.key, pv[p.key]);
   }
+  /* 对齐内置 H3 设置字段：未在 wfParamValues 中手填/9001 覆写的映射参数，按节点统一设置自动下发 */
+  const hasWhNodeFields = node.ratio != null || node.outputRes != null;
+  const wh = hasWhNodeFields ? videoGenResolveWh(node.ratio, node.outputRes) : null;
+  const fpsVal = node.fps != null ? Number(node.fps) : 24;
+  for (const p of list) {
+    if (!p || !p.key || Object.prototype.hasOwnProperty.call(out, p.key)) continue;
+    const af = h3WfAlignedFieldOf(p);
+    if (!af) continue;
+    if (af === "width" && wh) put(p.key, wh[0]);
+    else if (af === "height" && wh) put(p.key, wh[1]);
+    else if (af === "length" && node.duration != null) put(p.key, videoGenCalcLength(node.duration, fpsVal));
+    else if (af === "steps" && node.steps != null) put(p.key, Number(node.steps));
+    else if (af === "sampler" && node.sampler) put(p.key, String(node.sampler));
+    else if (af === "scheduler" && node.scheduler) put(p.key, String(node.scheduler));
+    else if (af === "denoise" && node.denoise != null) put(p.key, Number(node.denoise));
+    else if (af === "shiftVideo" && node.shiftVideo != null) put(p.key, Number(node.shiftVideo));
+    else if (af === "shiftAudio" && node.shiftAudio != null) put(p.key, Number(node.shiftAudio));
+    else if (af === "refImageSize" && node.refImageSize) put(p.key, String(node.refImageSize));
+    else if (af === "fps" && node.fps != null) put(p.key, Number(node.fps));
+    else if (af === "bitDepth" && node.bitDepth != null) put(p.key, Number(node.bitDepth));
+    else if (af === "videoFormat" && node.videoFormat) put(p.key, String(node.videoFormat));
+    else if (af === "videoCodec" && node.videoCodec) put(p.key, String(node.videoCodec));
+    else if (af === "easyReuse" && node.easyReuse != null) put(p.key, Number(node.easyReuse));
+    else if (af === "easyStart" && node.easyStart != null) put(p.key, Number(node.easyStart));
+    else if (af === "easyEnd" && node.easyEnd != null) put(p.key, Number(node.easyEnd));
+    else if (af === "lowVramHeadChunks" && node.lowVramHeadChunks != null) put(p.key, Number(node.lowVramHeadChunks));
+    else if (af === "chunkFfnChunks" && node.chunkFfnChunks != null) put(p.key, Number(node.chunkFfnChunks));
+    else if (af === "chunkFfnSeqThreshold" && node.chunkFfnSeqThreshold != null) put(p.key, Number(node.chunkFfnSeqThreshold));
+    else if (af === "sageCompile" && typeof node.sageCompile === "boolean") put(p.key, node.sageCompile);
+    else if (af === "sageAttention" && (node.sageMode != null || typeof node.optSageAttn === "boolean")) {
+      put(
+        p.key,
+        node.optSageAttn === false
+          ? "disabled"
+          : !node.sageMode || node.sageMode === "disabled"
+            ? "auto"
+            : String(node.sageMode),
+      );
+    }
+  }
   const v1 = videoGenSlotValue(node, 1);
   if (v1 && v1.text) {
     let tk = null;
@@ -7349,13 +7672,21 @@ async function videoGenRefSlotsPreflight(node) {
     const meta = videoGenSlotMeta(node, slot);
     return meta && meta.kind ? String(meta.kind) : "";
   };
-  const maxImg = videoGenMaxImages(node);
-  const maxVid = videoGenMaxVideos(node);
-  const maxAud = videoGenMaxAudios(node);
   const slots = [];
-  for (let i = 0; i < maxImg; i++) slots.push(2 + i);
-  for (let i = 0; i < maxVid; i++) slots.push(2 + maxImg + i);
-  for (let i = 0; i < maxAud; i++) slots.push(2 + maxImg + maxVid + i);
+  if (isCustomVideoGen(node)) {
+    const total = Math.max(1, customWfInputCount(node) || 1);
+    for (let slot = 2; slot <= total; slot++) {
+      const k = typeOf(slot);
+      if (k === "image" || k === "video" || k === "audio") slots.push(slot);
+    }
+  } else {
+    const maxImg = videoGenMaxImages(node);
+    const maxVid = videoGenMaxVideos(node);
+    const maxAud = videoGenMaxAudios(node);
+    for (let i = 0; i < maxImg; i++) slots.push(2 + i);
+    for (let i = 0; i < maxVid; i++) slots.push(2 + maxImg + i);
+    for (let i = 0; i < maxAud; i++) slots.push(2 + maxImg + maxVid + i);
+  }
   const occupied = new Set(
     allWiresTo(node.id)
       .filter((w) => !wireFromIsControl(w))
@@ -7579,37 +7910,73 @@ function videoErrorToast(node, msg) {
     .catch(() => toast(line, "err"));
 }
 
-async function playVideoGenNode(node, quiet) {
-  if (!window.api || !window.api.h3Generate) {
+/** H3 起跑前要不要先补跑上游数据节点：内置模式 + 用户亲手起跑（或显式 ensureUpstream）。
+ *  自建 ComfyUI 工作流不补：它的文本参数未必在端口 1，工作流里自己带默认值。
+ *  真源在 playNode 的 video_gen 分派处调用（进媒体串行链之前，避免与串行槽位互相等死锁）。 */
+function videoGenNeedsUpstream(node, quiet, opts) {
+  if (!node || isCustomVideoGen(node)) return false;
+  return !quiet || !!(opts && opts.ensureUpstream);
+}
+
+async function playVideoGenNode(node, quiet, opts) {
+  const useCloud = !!(
+    window.MTNodeCompute &&
+    window.MTNodeCompute.resolveTargetFor(node, "minimax-h3")
+  );
+  if (!useCloud && (!window.api || !window.api.h3Generate)) {
     toast(I18n.t("视频生成插件未就绪"), "err");
     return;
   }
-  /* 串行链出队后由 mediaRunPrestart 先点亮了运行态（显存预释放那段也算本次运行）：放行这一次交接 */
-  if (node.running && !node._prestart) return;
+  /* 串行链出队后由 mediaRunPrestart 先点亮了运行态（显存预释放那段也算本次运行）：放行这一次交接。
+     其余「running 且不是预点亮」的只有一种可能 —— 上一次留下的**残状态**（没有运行体）。
+     旧写法在这里静默 return：用户点了 ▶ 却一行都没跑，随后收尾把 running 清掉、状态行留空，
+     现场就是「执行过一次后再点执行，秒级就结束、没有任何新产物」（MiniMax H3 用户报的就是这条）。
+     现在改成：没有运行体证据就地摘掉残状态照常起跑；真在跑（有证据）才照旧等它。 */
+  if (node.running && !node._prestart) {
+    if (nodeRunAliveEvidence(node)) return;
+    clearGhostRunningNode(node, "H3 起跑入口：running 残状态（无运行体）");
+  }
   /* 同音乐节点：被终止过的节点不得再起跑 */
   if (mediaRunStopped(node)) {
     mediaGenMarkDropped(node, false);
     return;
   }
 
-  try {
-    const lock = await fetchMediaGenLock();
-    if (lock && lock.nodeId && lock.nodeId !== node.id) {
-      node.error = mediaGenLockBusyMsg(lock);
-      node._busyErrAt = Date.now(); /* 见 app.js sweepStaleMediaBusyErrors：新报的别当场扫掉 */
-      node.videoStatus = node.error;
-      if (!quiet) toast(node.error, "warn");
-      renderCanvas();
-      return;
-    }
-  } catch {}
+  if (!useCloud) {
+    try {
+      const lock = await fetchMediaGenLock();
+      if (lock && lock.nodeId && lock.nodeId !== node.id) {
+        node.error = mediaGenLockBusyMsg(lock);
+        node._busyErrAt = Date.now(); /* 见 app.js sweepStaleMediaBusyErrors：新报的别当场扫掉 */
+        node.videoStatus = node.error;
+        if (!quiet) toast(node.error, "warn");
+        renderCanvas();
+        return;
+      }
+    } catch {}
+  }
 
   const customVid = isCustomVideoGen(node);
+  /* 上游数据节点的补跑**不在这里**：本函数已经站在媒体串行链的槽位里（runMediaGenSerial
+     在出队后才调它），在槽位里再去驱动另一个媒体节点会互相等死锁。
+     补跑统一在 playNode 分派处「进串行链之前」做，见 playVideoGenNode 上方 ensureVideoGenUpstream。 */
   const promptVal = videoGenSlotValue(node, 1);
   const prompt = (promptVal && promptVal.text ? promptVal.text : "").trim();
+  const forceFresh = !!node._forceFreshRun;
+  node._forceFreshRun = false;
   /* 自建工作流：文本参数可能不在端口1（或根本没有文本参数），不强制要求提示词 */
   if (!customVid && !prompt) {
-    toast(I18n.t("请连接提示词输入（端子 P）"), "warn");
+    /* 报错要分得清「没接线」与「接了线但上游没有输出」：后者让用户去点运行，前者才让他接线 */
+    const wP = wiresTo(node.id).find((x) => Number(x.toIndex) === videoGenPortOfSlot(1));
+    const srcP = wP ? nodeById(wP.from) : null;
+    node.error = srcP
+      ? I18n.t("上游「{name}」还没有输出：先运行它（或整层运行）再生成", {
+          name: srcP.title || srcP.kind || "",
+        })
+      : I18n.t("请连接提示词输入（端子 P）");
+    node.videoStatus = node.error;
+    toast(node.error, "warn");
+    renderCanvas();
     return;
   }
 
@@ -7621,15 +7988,17 @@ async function playVideoGenNode(node, quiet) {
   const nRolls = attemptCount(node);
 
   let st = null;
-  try {
-    st = await window.api.h3Status();
-  } catch {}
+  if (!useCloud) {
+    try {
+      st = await window.api.h3Status();
+    } catch {}
+  }
   {
     const ui = ensureBackendUiState(node);
     ui.ok = null;
-    ui.info = summarizeMediaBackendStatus(node, st);
+    ui.info = useCloud ? {} : summarizeMediaBackendStatus(node, st);
     ui.genPct = 2;
-    ui.genMsg = I18n.t("启动后端并生成…");
+    ui.genMsg = useCloud ? I18n.t("正在匹配云端算力…") : I18n.t("启动后端并生成…");
     stopMediaBackendProbe(node.id);
   }
 
@@ -7643,15 +8012,20 @@ async function playVideoGenNode(node, quiet) {
   beginNodeRun(node);
   node.genRollDone = 0;
   node.genPaths = [];
-  node.videoStatus = I18n.t("启动后端并生成…");
-  startMediaBackendRunWatcher(node);
+  node.videoStatus = useCloud ? I18n.t("正在匹配云端算力…") : I18n.t("启动后端并生成…");
+  if (!useCloud) startMediaBackendRunWatcher(node);
   renderCanvas();
+  if (S._deferCanvasForFieldEdit && typeof refreshNodeEl === "function") {
+    try {
+      refreshNodeEl(node.id);
+    } catch (_) {}
+  }
 
   const mode = videoGenMode(node);
   /* 参考素材跑前预检（详见 videoGenRefSlotsPreflight）：把占线素材条目的内容请到位再取值，
      仍取不到的明确报出来 —— 不再让「端口上有线、值却是 null」静默变成一张没有参考图的请求。 */
   const refMissing =
-    mode === "r2v" ? await videoGenRefSlotsPreflight(node) : [];
+    mode === "r2v" || customVid ? await videoGenRefSlotsPreflight(node) : [];
   const refWarn = videoGenRefSlotsWarning(refMissing);
   if (refWarn) {
     node.videoStatus = refWarn;
@@ -7757,7 +8131,18 @@ async function playVideoGenNode(node, quiet) {
           refAudios,
           exp,
         });
+        if (forceFresh || roll > 1) params.forceFresh = true;
         if (forceVram) params.forceVram = true;
+        if (useCloud) {
+          return window.MTNodeCompute.runNodeWithCloud("minimax-h3", node, params, (ev) => {
+            if (!ev) return;
+            const ui = ensureBackendUiState(node);
+            if (Number.isFinite(Number(ev.pct))) ui.genPct = Number(ev.pct);
+            ui.genMsg = (ev.message || ev.stage || I18n.t("云端视频生成中…")) + (ev.pct ? ` (${ev.pct}%)` : "");
+            node.videoStatus = ui.genMsg;
+            refreshMediaNodeUi(node, { soft: true });
+          });
+        }
         return window.api.h3Generate(params);
       });
       if (node._aborted || (r && (r.error === "cancelled" || r.cancelled))) {
@@ -7787,12 +8172,27 @@ async function playVideoGenNode(node, quiet) {
       }
       okCount++;
       lastPath = String(r.path || "");
-      if (lastPath) node.genPaths.push(lastPath);
-      node.output = { kind: "video", path: lastPath, text: lastPath };
+      /* 回执说成功但一个产物路径都没有 = 这次没有真正生成（后端命中执行缓存 / 空回执）。
+         旧写法照记「完成」+ ranAt，用户看到的就是「秒级完成、没有任何新产物」。
+         这里明确报出来，绝不把「没产物」写成完成。 */
+      if (!lastPath) {
+        okCount--;
+        node.error = I18n.t("后端回执里没有产物路径：这次没有真正生成，请重跑（若反复出现，请清一次后端执行缓存）");
+        node.videoStatus = node.error;
+        videoErrorToast(node, node.error);
+        return;
+      }
+      node.genPaths.push(lastPath);
+      const outs = Array.isArray(r.outputs) && r.outputs.length
+        ? r.outputs
+        : [{ key: "out_0", kind: "video", path: lastPath }];
+      node.wfOutputResults = outs;
+      const outKind = (outs[0] && outs[0].kind) || "video";
+      node.output = { kind: outKind, path: lastPath, text: lastPath };
       node.ranAt = Date.now();
       /* 托管：宿主回传的绝对路径只进 node.output（下游保存节点取它落盘），
          绝不写回节点自己的 outputPath 配置 —— 一写就退回「已配路径」口径。 */
-      if (lastPath && nRolls === 1 && !exp.managed) syncMediaGenPathFromExport(node, lastPath);
+      if (nRolls === 1 && !exp.managed) syncMediaGenPathFromExport(node, lastPath);
       node.genRollDone = roll;
     }
     if (node._aborted) {
@@ -7803,7 +8203,17 @@ async function playVideoGenNode(node, quiet) {
       ui.genPct = 0;
       return;
     }
-    if (!okCount) return;
+    if (!okCount) {
+      /* 一次都没成、也没有留下任何报错（循环提前 return 的那些分支都会写 node.error）：
+         绝不静默收场 —— 否则节点停在上一次的状态行上，看着就像「这次跑完了」（用户报的现场）。 */
+      if (!node.error && !mediaRunStopped(node)) {
+        node.videoStatus = I18n.t("本次没有产出（已结束，检查上面的状态再重跑）");
+        const ui = ensureBackendUiState(node);
+        ui.genMsg = node.videoStatus;
+        ui.genPct = 0;
+      }
+      return;
+    }
     const doneMsg = mediaGenDoneMsg(Date.now() - t0);
     const doneLine =
       (chainStatus ? chainStatus + " · " : "") +
@@ -7841,13 +8251,28 @@ async function playVideoGenNode(node, quiet) {
        否则「已全部终止」之后队列里又会长出新的生成任务。 */
     const wasStopped = mediaRunStopped(node);
     node.running = false;
+    node._prestart = false;
     node._aborted = false;
     stopMediaBackendRunWatcher(node.id);
+    clearPendingRun([node.id]);
+    sweepOrphanPendingRuns();
+    /* 强制按节点重建头部 ▶ 按钮：若用户此时在提示词文本框内打字，renderCanvas() 会因焦点守卫推迟整幅重绘，
+       refreshNodeEl 只检查本节点内是否有输入焦点，能立刻把 H3 顶部的运行中按钮恢复为绿色三角 ▶。 */
+    try {
+      if (typeof refreshNodeEl === "function") refreshNodeEl(node.id);
+    } catch (_) {}
     renderCanvas();
+    try {
+      updateRunQueuePanel();
+    } catch (_) {}
     scheduleSave();
-    /* 生成成功：触发控制输出端子（端口1）驱动下游控制目标 */
-    if (!wasStopped && nodeHasOutputContent(node))
-      await fireControlOutgoing(node, 1, new Set([node.id]));
+    /* 生成成功：触发控制输出端子（默认端口1，多输出自定义工作流取末位控制端） */
+    const ctrlOut =
+      isCustomVideoGen(node) && typeof comfyCustomOutputSpecs === "function"
+        ? comfyCustomOutputSpecs(node).length
+        : 1;
+    if (!wasStopped && okCount > 0 && !node.error && nodeHasOutputContent(node))
+      await fireControlOutgoing(node, ctrlOut, new Set([node.id]));
   }
 }
 
@@ -8067,7 +8492,12 @@ function buildVideoPostRunParams(node, ctx) {
 }
 
 async function playVideoPostNode(node, quiet) {
-  if (!window.api || !window.api.h3PostProcess) {
+  const postModelId = node.kind === "video_interp" ? "video-interp-local" : "video-upscale-local";
+  const useCloud = !!(
+    window.MTNodeCompute &&
+    window.MTNodeCompute.resolveTargetFor(node, postModelId)
+  );
+  if (!useCloud && (!window.api || !window.api.h3PostProcess)) {
     toast(I18n.t("视频生成插件未就绪"), "err");
     return;
   }
@@ -8081,6 +8511,8 @@ async function playVideoPostNode(node, quiet) {
 
   const kind = node.kind === "video_interp" ? "interp" : "upscale";
   const label = kind === "interp" ? I18n.t("视频补帧") : I18n.t("视频超分");
+  const forceFresh = !!node._forceFreshRun;
+  node._forceFreshRun = false;
   const srcVal = videoPostSlotValue(node, 1);
   const sourcePath = String((srcVal && srcVal.path) || "").trim();
   if (!sourcePath) {
@@ -8127,17 +8559,19 @@ async function playVideoPostNode(node, quiet) {
     return;
   }
 
-  try {
-    const lock = await fetchMediaGenLock();
-    if (lock && lock.nodeId && lock.nodeId !== node.id) {
-      node.error = mediaGenLockBusyMsg(lock);
-      node._busyErrAt = Date.now(); /* 见 app.js sweepStaleMediaBusyErrors：新报的别当场扫掉 */
-      node.videoStatus = node.error;
-      if (!quiet) toast(node.error, "warn");
-      renderCanvas();
-      return;
-    }
-  } catch {}
+  if (!useCloud) {
+    try {
+      const lock = await fetchMediaGenLock();
+      if (lock && lock.nodeId && lock.nodeId !== node.id) {
+        node.error = mediaGenLockBusyMsg(lock);
+        node._busyErrAt = Date.now(); /* 见 app.js sweepStaleMediaBusyErrors：新报的别当场扫掉 */
+        node.videoStatus = node.error;
+        if (!quiet) toast(node.error, "warn");
+        renderCanvas();
+        return;
+      }
+    } catch {}
+  }
 
   const exp0 = requireVideoPostExport(node, quiet);
   if (!exp0) {
@@ -8147,15 +8581,17 @@ async function playVideoPostNode(node, quiet) {
   const nRolls = attemptCount(node);
 
   let st = null;
-  try {
-    st = await window.api.h3Status();
-  } catch {}
+  if (!useCloud) {
+    try {
+      st = await window.api.h3Status();
+    } catch {}
+  }
   {
     const ui = ensureBackendUiState(node);
     ui.ok = null;
-    ui.info = summarizeMediaBackendStatus(node, st);
+    ui.info = useCloud ? {} : summarizeMediaBackendStatus(node, st);
     ui.genPct = 2;
-    ui.genMsg = I18n.t("启动后端并处理…");
+    ui.genMsg = useCloud ? I18n.t("正在匹配云端算力…") : I18n.t("启动后端并处理…");
     stopMediaBackendProbe(node.id);
   }
 
@@ -8214,7 +8650,19 @@ async function playVideoPostNode(node, quiet) {
           width: meta.width,
           height: meta.height,
         });
+        if (meta && Number(meta.duration) > 0) params.durationSec = Number(meta.duration);
+        if (forceFresh || roll > 1) params.forceFresh = true;
         if (forceVram) params.forceVram = true;
+        if (useCloud) {
+          return window.MTNodeCompute.runNodeWithCloud(postModelId, node, params, (ev) => {
+            if (!ev) return;
+            const ui = ensureBackendUiState(node);
+            if (Number.isFinite(Number(ev.pct))) ui.genPct = Number(ev.pct);
+            ui.genMsg = (ev.message || ev.stage || I18n.t("云端后处理中…")) + (ev.pct ? ` (${ev.pct}%)` : "");
+            node.videoStatus = ui.genMsg;
+            refreshMediaNodeUi(node, { soft: true });
+          });
+        }
         return window.api.h3PostProcess(params);
       });
       if (node._aborted || (r && (r.error === "cancelled" || r.cancelled))) {
@@ -8244,12 +8692,27 @@ async function playVideoPostNode(node, quiet) {
       }
       okCount++;
       lastPath = String(r.path || "");
-      if (lastPath) node.genPaths.push(lastPath);
-      node.output = { kind: "video", path: lastPath, text: lastPath };
+      /* 回执说成功但一个产物路径都没有 = 这次没有真正生成（后端命中执行缓存 / 空回执）。
+         旧写法照记「完成」+ ranAt，用户看到的就是「秒级完成、没有任何新产物」。
+         这里明确报出来，绝不把「没产物」写成完成。 */
+      if (!lastPath) {
+        okCount--;
+        node.error = I18n.t("后端回执里没有产物路径：这次没有真正生成，请重跑（若反复出现，请清一次后端执行缓存）");
+        node.videoStatus = node.error;
+        videoErrorToast(node, node.error);
+        return;
+      }
+      node.genPaths.push(lastPath);
+      const outs = Array.isArray(r.outputs) && r.outputs.length
+        ? r.outputs
+        : [{ key: "out_0", kind: "video", path: lastPath }];
+      node.wfOutputResults = outs;
+      const outKind = (outs[0] && outs[0].kind) || "video";
+      node.output = { kind: outKind, path: lastPath, text: lastPath };
       node.ranAt = Date.now();
       /* 托管：宿主回传的绝对路径只进 node.output（下游保存节点取它落盘），
          绝不写回节点自己的 outputPath 配置 —— 一写就退回「已配路径」口径。 */
-      if (lastPath && nRolls === 1 && !exp.managed) syncMediaGenPathFromExport(node, lastPath);
+      if (nRolls === 1 && !exp.managed) syncMediaGenPathFromExport(node, lastPath);
       node.genRollDone = roll;
     }
     if (node._aborted) {
@@ -8295,7 +8758,7 @@ async function playVideoPostNode(node, quiet) {
     stopMediaBackendRunWatcher(node.id);
     renderCanvas();
     scheduleSave();
-    if (!wasStopped && nodeHasOutputContent(node))
+    if (!wasStopped && okCount > 0 && !node.error && nodeHasOutputContent(node))
       await fireControlOutgoing(node, 1, new Set([node.id]));
   }
 }
@@ -9559,6 +10022,7 @@ async function playRemotionNode(node, quiet) {
 
   const seed = nextMediaGenSeed(node);
   const t0 = Date.now();
+  let ranOk = false;
   try {
     if (node._aborted || !node.running || mediaRunStopped(node)) {
       node.error = null;
@@ -9634,6 +10098,7 @@ async function playRemotionNode(node, quiet) {
     if (!path) throw new Error(I18n.t("渲染完成但未返回输出路径"));
     node.output = { kind: "video", path, text: path };
     node.ranAt = Date.now();
+    ranOk = true;
     node.remotionPct = 100;
     node.remotionStatus = mediaGenDoneMsg(Date.now() - t0);
     if (!quiet) toast(I18n.t("视频已生成：") + path, "ok");
@@ -9664,9 +10129,13 @@ async function playRemotionNode(node, quiet) {
     node._aborted = false;
     renderCanvas();
     scheduleSave();
-    /* 生成成功：触发控制输出端子（端口1）驱动下游控制目标 */
-    if (!wasStopped && nodeHasOutputContent(node))
-      await fireControlOutgoing(node, 1, new Set([node.id]));
+    /* 生成成功：触发控制输出端子（默认端口1，多输出自定义工作流取末位控制端） */
+    const ctrlOut =
+      isCustomVideoGen(node) && typeof comfyCustomOutputSpecs === "function"
+        ? comfyCustomOutputSpecs(node).length
+        : 1;
+    if (!wasStopped && ranOk && !node.error && nodeHasOutputContent(node))
+      await fireControlOutgoing(node, ctrlOut, new Set([node.id]));
   }
 }
 
@@ -9736,7 +10205,7 @@ function syncRemotionToSession(node, info) {
   agentMarkSessionDirty(sess.id);
 }
 
-/* 全局媒体生成串行链：video_gen / music_gen 共享主进程单一后端，
+/* 全局媒体生成串行链：video_gen / yue_gen 共享主进程单一后端，
    控制节点并行触发 / 多次尝试并发时排队串行执行，避免并发 busy 与后端竞争。
    排队项登记在 mediaGenWaiters：「全部终止」清空该表后，排队项直接作废，
    绝不再启动后端任务（旧实现是一个无法撤销的 Promise 链，终止后仍会依次开跑）。 */
@@ -9749,56 +10218,113 @@ let _mediaGenChain = Promise.resolve();
  * 纪律：任何释放失败都**不判本次运行失败**；节点没在跑（排队中被终止）/ 桥就绪不了时直接跳过。
  */
 function vramHookSkipped(node) {
-  return !node || mediaRunStopped(node);
+  if (!node || mediaRunStopped(node)) return true;
+  if (node.useCloudCompute === true) return true;
+  if (typeof nodeKindCloudOnlyByVram === "function" && nodeKindCloudOnlyByVram(node.kind)) return true;
+  return false;
 }
-/* 媒体串行链出队后、运行体接手前，先把节点点亮成「运行中」。
-   为什么要抢这一步：显存预释放（vramPreRunNode）实测要 1.4–5.6s（软释放 / 硬杀进程树，
-   见 vram-release.log），而 node.running 一直是 playXxxGenNode 里才置真的 —— 用户点 ▶ 之后
-   这几秒里卡片既不显示运行中、也不在等待态（排队位在出队那一刻就摘了），看着像「点了没反应」。
-   这里只借运行态的外观（running + 进度行），真正的起跑仍由 play 函数负责：
-   play 开头的「已在跑就直接返回」守卫按 _prestart 放行这一次交接，并由 beginNodeRun 清掉标记。 */
 function mediaRunPrestart(node) {
   if (!node || !node.id || node.running) return;
-  beginNodeRun(node);
   node.running = true;
+  beginNodeRun(node);
   node._prestart = true;
   try {
     const ui = ensureBackendUiState(node);
     ui.genPct = 2;
-    ui.genMsg = I18n.t("正在释放显存，准备起跑…");
+    ui.genMsg = vramHookSkipped(node)
+      ? I18n.t("正在匹配云端算力…")
+      : I18n.t("正在释放显存，准备起跑…");
   } catch (_) {}
   renderCanvas();
+  if (S._deferCanvasForFieldEdit && typeof refreshNodeEl === "function") {
+    try {
+      refreshNodeEl(node.id);
+    } catch (_) {}
+  }
   try {
     updateRunQueuePanel();
   } catch (_) {}
+}
+function isCloudComputeNodeRun(node) {
+  return !!(
+    node &&
+    node.useCloudCompute === true &&
+    window.MTNodeCompute &&
+    typeof window.MTNodeCompute.resolveTargetFor === "function" &&
+    window.MTNodeCompute.resolveTargetFor(node)
+  );
 }
 function runMediaGenSerial(node, fn) {
   /* AI 活动登记（docs/ai-activity.md §5.2 媒体族）：整段（排队 → 在途生成 → 收尾）一条活动，
      键与运行队列同一把 node:<id>。阶段文案就用既有 stateText 那句「在途生成」。
      出队 / 被终止都不例外地收尾 —— 活动表只认一次 end，重复调用无害。 */
+  const isCloudRun = isCloudComputeNodeRun(node);
   const actKey = aiNodeBegin(node, "model-once", ["queued", "media", "done"]);
-  aiNodeStep(actKey, "queued", I18n.t("排队生成"));
+  aiNodeStep(actKey, isCloudRun ? "media" : "queued", I18n.t(isCloudRun ? "云端并行生成" : "排队生成"));
   const actBody = function () {
-    aiNodeStep(actKey, "media", I18n.t("在途生成"));
+    aiNodeStep(actKey, "media", I18n.t(isCloudRun ? "云端并行生成" : "在途生成"));
     return fn();
   };
   const settle = function (p) {
     return Promise.resolve(p).then(
       function (v) {
+        if (typeof stopMediaRunTimer === "function") stopMediaRunTimer(node);
         aiNodeEndByState(node, actKey);
         return v;
       },
       function (e) {
+        if (typeof stopMediaRunTimer === "function") stopMediaRunTimer(node);
         aiNodeEndByState(node, actKey);
         throw e;
       },
     );
   };
+  /* 云端算力运行：不进本地媒体串行链（不入 mediaGenWaiters / _mediaGenChain），不吃本机显存锁与显存预释放，
+     允许画布同时并发任意多个云端节点（仍保留 trackNodeRunPromise 给假处理中巡检作证）。 */
+  if (isCloudRun) {
+    return settle(
+      trackNodeRunPromise(node, async () => {
+        mediaRunPrestart(node);
+        try {
+          return await actBody();
+        } catch (e) {
+          if (node && !mediaRunStopped(node)) {
+            node.error = (e && e.message) || String(e || "") || I18n.t("执行失败");
+            try {
+              toast(node.error, "err");
+            } catch (_) {}
+          }
+        } finally {
+          if (node && (node._prestart || node.running)) {
+            node._prestart = false;
+            node.running = false;
+            try {
+              const ui = ensureBackendUiState(node);
+              ui.genPct = 0;
+              ui.genMsg = "";
+            } catch (_) {}
+            try {
+              stopMediaBackendRunWatcher(node.id);
+            } catch (_) {}
+            renderCanvas();
+            try {
+              updateRunQueuePanel();
+            } catch (_) {}
+          }
+        }
+      }),
+    );
+  }
   const hooked =
     typeof vramPreRunNode === "function" &&
     typeof vramPostRunNode === "function" &&
     !!vramBackendOfNode(node);
-  if (!hooked) return settle(mediaGenQueueRun(node, actBody));
+  if (!hooked) {
+    const runBody = () => mediaGenQueueRun(node, actBody);
+    return settle(
+      typeof trackNodeRunPromise === "function" ? trackNodeRunPromise(node, runBody) : runBody(),
+    );
+  }
   /* 整段（出队 → 显存预释放 → 运行体 → 收尾释放）都登记成这个节点的运行体：
      后端在途 watcher 要等 play 里 ensureBackend 之后才起（冷启动时是好几秒），
      这之前节点一条「它还活着」的证据都没有，「假处理中」巡检（sweepGhostRunningNodes）
@@ -9859,8 +10385,7 @@ async function mediaPostRunNote(node) {
       const note = post && typeof vramRunNote === "function" ? vramRunNote(post) : "";
       if (note) {
         /* 状态行后缀：只写事实（释放了谁、腾出多少），不覆盖原本的完成 / 报错文案 */
-        if (node.kind === "music_gen") node.musicStatus = String(node.musicStatus || "") + note;
-        else if (node.kind === "yue_gen") node.yueStatus = String(node.yueStatus || "") + note;
+        if (node.kind === "yue_gen") node.yueStatus = String(node.yueStatus || "") + note;
         else if (node.kind === "flux3klein_gen")
           node.flux3kleinStatus = String(node.flux3kleinStatus || "") + note;
         else if (node.kind === "qwenimage_gen")
@@ -9962,10 +10487,18 @@ function stopAllMediaGen() {
     const n = findMediaGenNodeById(id);
     if (!n) continue;
     const hadJob = !!n.running;
+    const cloudJob =
+      window.MTNodeCompute &&
+      typeof window.MTNodeCompute.getActiveCloudJob === "function"
+        ? window.MTNodeCompute.getActiveCloudJob(n.id)
+        : null;
     bumpNodeStop(n);
     n.running = false;
     mediaGenMarkDropped(n, hadJob);
-    if (hadJob) {
+    if (cloudJob && cloudJob.jobId && window.api && window.api.computeCancelJob) {
+      window.api.computeCancelJob(cloudJob.jobId, { byUser: true, reason: "stop_all" }).catch(() => {});
+      cancelled++;
+    } else if (hadJob) {
       mediaGenCancelRemote(n);
       cancelled++;
     }
@@ -10050,9 +10583,6 @@ async function playNodeBody(node, quiet, opts) {
   if (node.kind === "moss_music") {
     return runMediaGenSerial(node, () => playMossMusicNode(node, quiet));
   }
-  if (node.kind === "music_gen") {
-    return runMediaGenSerial(node, () => playMusicGenNode(node, quiet));
-  }
   if (node.kind === "yue_gen") {
     return runMediaGenSerial(node, () => playYueGenNode(node, quiet));
   }
@@ -10069,7 +10599,22 @@ async function playNodeBody(node, quiet, opts) {
     return runMediaGenSerial(node, () => playBreezeGenNode(node, quiet));
   }
   if (node.kind === "video_gen") {
-    return runMediaGenSerial(node, () => playVideoGenNode(node, quiet));
+    /* 提示词槽多半接的是上游文本节点（proc_text / agent_task / @来源），参考图也可能来自
+       上游出图节点：它们没跑过就没有输出，取值自然是空的。旧写法直接判「请连接提示词输入
+       （端子 P）」——线明明接着，用户点 ▶ 却一行都没跑（现场：PV-Jazz 的 H3 节点接了一颗
+       从没运行过的「文本处理节点 2」）。
+       与文本 / 图节点同一口径：用户亲手起跑（非 quiet）时先把上游数据节点补跑一遍。
+       **必须在进媒体串行链之前**：串行链的槽位在这一单跑完前不释放，槽位里再驱动另一个
+       媒体上游（H3 / 音乐 / 出图）会互相等死锁。 */
+    if (videoGenNeedsUpstream(node, quiet, opts)) {
+      try {
+        const ranUp = [];
+        await ensureProcessedAll(procSourcesOutsideSchedule(node), ranUp, true);
+        if (ranUp.length && !quiet)
+          toast(I18n.t("已自动执行上游节点：") + I18n.listJoin(ranUp), "ok");
+      } catch (_) {}
+    }
+    return runMediaGenSerial(node, () => playVideoGenNode(node, quiet, opts));
   }
   /* InfiniteTalk 数字人：进同一条媒体串行链 + 全局音视频锁（与 H3 / 音乐 / 语音互斥） */
   if (node.kind === "infinitetalk_gen") {
@@ -10092,14 +10637,6 @@ async function playNodeBody(node, quiet, opts) {
   }
   if (node.kind === "wait_file") {
     return playWaitFileNode(node, quiet);
-  }
-  if (node.kind === "deliver") {
-    /* 交付节点不可执行：它是长周期任务某个人工环节在主画布上的落点，没有提示词也没有参数。
-       点 ▶ 的语义 = 展开顶部条带、把这一环的卡片亮出来给人处理。绝不能落到下面的通用文本
-       执行链（那会拿空提示词真发一次模型请求，白烧一次调用还写出个假输出）。 */
-    if (window.LT && window.LT.ui && window.LT.ui.open) window.LT.ui.open(true);
-    else if (!quiet) toast(I18n.t("交付节点由长周期任务驱动：展开画布上方的细线处理这一环"), "warn");
-    return;
   }
   if (node.kind === "net_recv") {
     return playNetRecvNode(node, quiet);
@@ -10144,9 +10681,6 @@ async function playNodeBody(node, quiet, opts) {
       return;
     }
     return playQaNode(node, quiet, opts);
-  }
-  if (node.kind === "task") {
-    return playTaskNode(node, quiet);
   }
   /* 函数节点 / 工具节点：自身的运行时执行引擎（JS 执行 / 内部图运行），
      复用本文件其余执行器（runAttempt / apiCall* / 上游补跑 / 持久化）。
@@ -12183,7 +12717,6 @@ async function saveNodeAction(node, opts) {
       (src.kind !== "proc_text" &&
         src.kind !== "proc_image" &&
         src.kind !== "agent_task" &&
-        src.kind !== "music_gen" &&
         src.kind !== "yue_gen" &&
         src.kind !== "breeze_gen" &&
         src.kind !== "video_gen" &&
@@ -12325,8 +12858,6 @@ function controlTargets(node) {
 function canControlRun(n) {
   return (
     !!n &&
-    !isExecStart(n) &&
-    !isExecEnd(n) &&
     (n.kind === "proc_text" ||
       n.kind === "proc_image" ||
       n.kind === "agent_task" ||
@@ -12341,13 +12872,12 @@ function canControlRun(n) {
       n.kind === "splitter" ||
       n.kind === "counter" ||
       n.kind === "mutex" ||
-      n.kind === "task" ||
       n.kind === "judge" ||
       isSaveNode(n) ||
-      n.kind === "music_gen" ||
       n.kind === "moss_music" ||
       n.kind === "breeze_gen" ||
       n.kind === "video_gen" ||
+      (typeof isMediaGenNode === "function" && isMediaGenNode(n)) ||
       (typeof isVideoPostKind === "function" && isVideoPostKind(n)) ||
       n.kind === "remotion" ||
       n.kind === "control" ||
@@ -12379,6 +12909,19 @@ function invalidateControlRunTargets(nodes) {
         n.waitReady = false;
       }
       if (n.kind === "task") n.taskStatus = "pending";
+    }
+    if (
+      (typeof isMediaGenNode === "function" && isMediaGenNode(n)) ||
+      n.kind === "deepseek_tts" ||
+      n.kind === "deepseek_asr" ||
+      n.kind === "audio_spectrum"
+    ) {
+      n.output = null;
+      n.genPaths = [];
+      n.wfOutputResults = null;
+      n.error = null;
+      n.ranAt = 0;
+      n.genRollDone = 0;
     }
     if (isSaveNode(n)) {
       n.savedPaths = [];
@@ -12507,24 +13050,32 @@ async function runControlRunnableQueue(controlNode, runnable, seen, runOne) {
       await runExec(list[0]);
       return;
     }
-    /* 控制范围内最多同时并行 10 个目标；超出部分等有槽位再启动 */
+    /* 本地目标最多同时并行 10 个；点亮「云」的节点豁免并发上限，允许无限量并发。 */
     const MAX_CONCURRENT = 10;
     const indegLeft = { ...indeg };
     const launched = new Set();
     const queued = [];
     let inFlight = 0;
+    let localInFlight = 0;
     let settle = () => {};
     const done = new Promise((r) => {
       settle = r;
     });
 
     const pump = () => {
-      while (inFlight < MAX_CONCURRENT && queued.length) {
+      const nextDeferred = [];
+      while (queued.length) {
         const n = queued.shift();
         if (!n || launched.has(n.id)) continue;
         if (stopped()) continue;
-        launch(n);
+        const isCloudTarget = typeof isCloudComputeNodeRun === "function" && isCloudComputeNodeRun(n);
+        if (isCloudTarget || localInFlight < MAX_CONCURRENT) {
+          launch(n, isCloudTarget);
+        } else {
+          nextDeferred.push(n);
+        }
       }
+      if (nextDeferred.length) queued.push(...nextDeferred);
       if (inFlight === 0 && !queued.length) {
         if (stopped()) {
           queued.length = 0;
@@ -12543,11 +13094,12 @@ async function runControlRunnableQueue(controlNode, runnable, seen, runOne) {
       }
     };
 
-    const launch = (n) => {
+    const launch = (n, isCloudTarget) => {
       if (!n || launched.has(n.id)) return;
       if (stopped()) return;
       launched.add(n.id);
       inFlight++;
+      if (!isCloudTarget) localInFlight++;
       Promise.resolve()
         .then(() => {
           if (stopped()) return;
@@ -12562,6 +13114,7 @@ async function runControlRunnableQueue(controlNode, runnable, seen, runOne) {
             if (indegLeft[toId] === 0) queued.push(byId[toId]);
           }
           inFlight--;
+          if (!isCloudTarget) localInFlight--;
           pump();
         });
     };
@@ -12627,7 +13180,6 @@ async function runControlledNode(n, seen, viaIndexes, sourceId) {
   if (!n || seen.has(n.id)) return;
   if (n.kind === "control") return playControlNode(n, seen);
   seen.add(n.id);
-  if (n.kind === "task") return playTaskNode(n, false);
   if (isSaveNode(n))
     return saveNodeAction(n);
   /* 控制类节点：由各自 play 语义执行（计数累加 / 闸门放行 / 互斥选口 / 延时 / 序列 / 分发 / 定时 / 判断） */
@@ -12654,11 +13206,14 @@ async function runControlledNode(n, seen, viaIndexes, sourceId) {
     n.kind === "agent_task" ||
     isFunctionNode(n) ||
     isToolNode(n) ||
-    n.kind === "music_gen" ||
     n.kind === "yue_gen" ||
     n.kind === "moss_music" ||
+    n.kind === "flux3klein_gen" ||
+    n.kind === "qwenimage_gen" ||
     n.kind === "breeze_gen" ||
     n.kind === "video_gen" ||
+    n.kind === "infinitetalk_gen" ||
+    n.kind === "soulxflashhead_gen" ||
     (typeof isVideoPostKind === "function" && isVideoPostKind(n)) ||
     n.kind === "remotion" ||
     n.kind === "wait_file" ||
@@ -13652,7 +14207,7 @@ function fileWireSupportError(from, fi, to) {
 /* ── 线的「来源端子发不发控制」的单一判据 ────────────────────────────────────
    控制语义属于**端子**，不属于整颗节点：处理类节点（proc_text / proc_image / agent_task /
    moss_music）的 0 号口发内容、末位那颗发控制（app.js procNodeControlOutPort）；生成类节点
-   （music_gen / video_gen / breeze_gen …）、函数 / 工具节点的控制口同理 —— 同一个节点上
+   （video_gen / breeze_gen …）、函数 / 工具节点的控制口同理 —— 同一个节点上
    两种端子并存。判定真源是 app.js 的 nodeEmitsControlOnPort（读侧 wireFromIsControl 用的
    就是它），这里只补一层空值兜底。
    历史写法一律 isControlKind(整节点)，于是「处理完毕的控制出」在落点与校验里都被当成数据线：
@@ -13971,7 +14526,7 @@ function connectError(fromId, toId, toIndex, fromIndex) {
      旧写法只比 from / fromIndex，把「同一张图分接首帧与末帧」（端口 2 / 3，来源同一个）
      也判成「这两节点已连接」—— 视频节点的首末帧因此接不上同一个图像节点，
      H3 动态静图那种「一张图首尾相接」的接法直接做不出来。固定端子节点（video_gen /
-     music_gen / yue_gen / breeze_gen…）本来就有逐端子的占用判定，来源相同但端子不同
+     （video_gen / yue_gen / breeze_gen…）本来就有逐端子的占用判定，来源相同但端子不同
      是合法接法；同一颗端子仍是重复（占用判定也照旧会报）。未指定端子（拖到节点身上 /
      agent connect）保持旧口径：不看端子就判重复，重复调用不会静默多接一条线。
      替换语义：显式端子时「拖的是同一根线」= 无操作 → 静默放行（connect / addWire 都会去重，
@@ -14050,31 +14605,6 @@ function connectError(fromId, toId, toIndex, fromIndex) {
       !inPortReplaceable(to, toIndex == null ? 0 : Number(toIndex), false)
     )
       return I18n.t("拆分节点仅接受 1 个输入");
-  } else if (!fromCtrl && to.kind === "music_gen") {
-    if (!wireActsAsText(from, fi, to))
-      return I18n.t("音乐生成节点需要文本来源（提示词 / 歌词）");
-    const slot = toIndex == null ? null : Number(toIndex);
-    if (slot != null && (slot < 0 || slot > 1)) return I18n.t("无效的输入端子");
-    if (slot != null) {
-      if (
-        S.wf.wires.some((w) => !w.rel && w.to === toId && Number(w.toIndex) === slot && !wireFromIsControl(w)) &&
-        !inPortReplaceable(to, slot, false)
-      )
-        return I18n.t("该输入端子已被占用");
-    } else if (nextFreeMediaDataSlot(to, from, fi) == null) {
-      return I18n.t("该输入端子已被占用");
-    }
-  } else if (fromCtrl && to.kind === "music_gen") {
-    /* 控制线：仅允许连到控制输入端子（端口2）；未指定端子时自动落到控制输入 */
-    const ctrlSlot = 2;
-    const slot = toIndex == null ? ctrlSlot : Number(toIndex);
-    if (slot !== ctrlSlot) return I18n.t("音乐生成节点控制输入端子为端口 2");
-    if (
-      S.wf.wires.some(
-        (w) => !w.rel && w.to === toId && Number(w.toIndex) === ctrlSlot && !wireFromIsControl(w),
-      )
-    )
-      return I18n.t("控制输入端子已被数据线占用");
   } else if (!fromCtrl && to.kind === "yue_gen") {
     /* YuE2：端口0=风格提示词 · 端口1=歌词 · 端口2=ABC 谱（可选），只接受文本来源；
        端口3=控制输入不进数据槽 */
@@ -14449,23 +14979,6 @@ function connectError(fromId, toId, toIndex, fromIndex) {
       );
     return null;
   }
-  /* 交付节点（kind deliver）：**一个未交文件项 = 一个仅输入端子**（端子标签 = 文件名），
-     端子号 = 未交文件项在清单里的顺序（真源见 app-longtask.js 的 ltDeliverPendingItems）。
-     · 控制线一律挡在门外：端子是「喂这个文件」的入口，控制线连进来会占掉一个文件端子，
-       而且这一项交掉后端子连同控制线一起消失，执行链会莫名断掉。
-     · 数据线必须落在一个真实存在的文件端子上（落空 = 该端子号没有对应的待交付文件）。
-     通用「按已挂线条数顺延」的占用判定对固定端子本就失真（见下），这里独立收口。 */
-  if (to.kind === "deliver") {
-    if (fromCtrl)
-      return I18n.t("交付节点的端子对应待交付文件，只接受数据连线（控制线请连真正要执行的节点）");
-    const pending = typeof window !== "undefined" && window.LT && window.LT.deliverPendingItems ? window.LT.deliverPendingItems(to) : [];
-    if (!pending.length) return I18n.t("该交付节点当前没有待交付文件的端子（文件交齐后端子就消失了）");
-    const ti = toIndex == null ? null : Number(toIndex);
-    if (ti == null || ti < 0 || ti >= pending.length) return I18n.t("无效的输入端子");
-    if (inPortWireCount(to, ti) > 0 && !inPortReplaceable(to, ti, false))
-      return I18n.t("该输入端子已被占用");
-    return null;
-  }
   /* 通用占用判定：**所有节点**一律逐号问这条端子上挂没挂线（inPortWireCount），
      与画布端子空闲高亮 inPortIsSpare、addWire 的自动落点共用同一份口径 ——
      三处不同源正是「空闲的端子接不上、接了线的端子显示空闲」这类错觉的根源。
@@ -14490,7 +15003,6 @@ function connectError(fromId, toId, toIndex, fromIndex) {
     !dynCtrlShare &&
     !manyWireShare &&
     toIndex != null &&
-    to.kind !== "music_gen" &&
     to.kind !== "yue_gen" &&
     to.kind !== "video_gen"
   ) {
@@ -14517,7 +15029,7 @@ function connectError(fromId, toId, toIndex, fromIndex) {
      remotion 不在此列 —— 它的输入端子与 proc_image 同为泛用增量
    （连一条多一条），多输入本就接得下；对它们说「请用 super 汇聚」是错的指路。 */
 const SINGLE_DATA_IN_KINDS = [
-  "video_gen", "music_gen", "proc_image",
+  "video_gen", "proc_image",
 ];
 function connectPortAdvice(fromId, toId, toIndex, fromIndex, err) {
   /* 只对「端子 / 占用 / 类型」类错误给候选清单：回路、跨壳违规这些与端口无关，
@@ -14617,10 +15129,6 @@ function nextFreeMediaDataSlot(node, from, fromIndex) {
     (S.wf.wires || []).some(
       (w) => !w.rel && w.to === node.id && Number(w.toIndex) === i && !wireFromIsControl(w),
     );
-  if (node.kind === "music_gen") {
-    for (let i = 0; i < 2; i++) if (!occupied(i)) return i;
-    return null;
-  }
   if (node.kind === "yue_gen") {
     /* 端口0=风格提示词 · 端口1=歌词 · 端口2=ABC 谱（可选）；端口3=控制输入不占数据槽 */
     for (let i = 0; i < 3; i++) if (!occupied(i)) return i;
@@ -14702,18 +15210,6 @@ function addWire(fromId, toId, toIndex, opts) {
   const isCtrlFrom = (n, i) =>
     !!(n && isControlKind(n)) ||
     (typeof wireSourceIsControl === "function" && wireSourceIsControl(n, i));
-  /* 交付节点：落点 = 第一个「没接线且对应一个待交付文件」的端子（端子号 = 未交文件项顺序，
-     交掉的项不再占端子）。用入线总数当落点会落到「被已交文件空出来的错位端子号」上，
-     线接到一个不存在的端子上（页面上看不见、也永远取不到文件）。 */
-  if (toIndex == null && toN && toN.kind === "deliver" && !isCtrlFrom(fromN, fromIdx)) {
-    const pending = window.LT && window.LT.deliverPendingItems ? window.LT.deliverPendingItems(toN) : [];
-    for (let s = 0; s < pending.length; s++) {
-      if (inPortWireCount(toN, s) === 0) {
-        idx = s;
-        break;
-      }
-    }
-  }
   /* Remotion 固化端子：数据线按契约类型挑口，控制线落末位专用控制端子 */
   if (toIndex == null && toN && toN.kind === "remotion" && remotionContractOf(toN).length) {
     if (isCtrlFrom(fromN, fromIdx)) idx = remotionContractOf(toN).length;
@@ -14760,28 +15256,25 @@ function addWire(fromId, toId, toIndex, opts) {
     toIndex == null &&
     toN &&
     (toN.kind === "video_gen" ||
-      toN.kind === "music_gen" ||
       toN.kind === "yue_gen" ||
       toN.kind === "moss_music" ||
       isVideoPostKind(toN))
   ) {
     if (isCtrlFrom(fromN, fromIdx)) {
       /* 控制线：video_gen 固定落到端口 0 的控制输入（第一个端子）；
-         music_gen 落到端口2；yue_gen 落到端口3。
+         yue_gen 落到端口3。
          （此前漏了后处理两支：控制线按「入线总数」顺延 → 第二根线落到端口 1 被 connectError
          判「后处理节点控制输入端子为端口 0」，▶ 永远接不上。）
            remotion 不在此列：它没有固定控制端子，控制线与数据线
          一律落第一个空闲端子（见上面动态端子落点）。 */
       idx =
-        toN.kind === "music_gen"
-          ? 2
-          : toN.kind === "yue_gen"
-            ? 3
-            : toN.kind === "moss_music"
-              ? 2
-            : toN.kind === "video_gen"
-              ? videoGenControlPort(toN)
-              : 0;
+        toN.kind === "yue_gen"
+          ? 3
+          : toN.kind === "moss_music"
+            ? 2
+          : toN.kind === "video_gen"
+            ? videoGenControlPort(toN)
+            : 0;
     } else {
       /* 数据线：落到空闲数据槽（跳过端口 0 的控制输入），避免误占控制端子。
          未列这一支时它落到「入线总数」= 端口 0，正是「第一个没接的控制端子被上色」的元凶。
@@ -14824,22 +15317,9 @@ function addWire(fromId, toId, toIndex, opts) {
     fromIndex: fromIdx,
     pinned: !!opts.pinned,
   });
-  /* 交付节点的线要记住自己喂的是哪个待交付文件（文件项 id）：端子会随着「交掉一项」
-     消失并让其余端子重排，线按 id 重绑才不会错指到别的文件上（见 app-longtask.js 的
-     ltDeliverRebindWires）。这里在建线的那一刻就登记归属，旧档靠 rebind 现补。 */
-  if (toN && toN.kind === "deliver" && window.LT && window.LT.deliverPortItem) {
-    const it = window.LT.deliverPortItem(toN, idx);
-    if (it && it.id != null) S.wf.wires[S.wf.wires.length - 1].ltItem = String(it.id);
-  }
   /* 动态端子节点：数据槽一变，专用控制端子的号就跟着变 —— 把已有的控制线挪到新号
      （数据线一个号都不改）。控制线刚落在这颗口上时这里是无操作。 */
   if (toN && typeof syncDynCtrlWires === "function") syncDynCtrlWires(toN);
-  /* 连线落定的那一刻就叫一次「交付连线自动收下」：连到交付节点的线若上游已经产出文件，
-     这一件当场算已交 —— 用户不必再去条带右栏点一次「从画布连线取」。
-     （**只收线、不放行**：收齐之后仍由用户点「确认交付完成」往下走。）
-     交付文件自动从连线取（本次需求本体）：连线是控制/数据都有的动作，改图不走引擎主循环，
-     所以在这里显式叫；节流 + 重入闸在 LT 侧，连一次线只干一次活。 */
-  if (toN && toN.kind === "deliver" && window.LT && typeof window.LT.autoCollectSoon === "function") window.LT.autoCollectSoon();
   /* 控制线不改下游内容（只「去执行」）→ 不作废下游缓存；数据线照旧作废 */
   if (!isCtrlFrom(fromN, fromIdx)) clearDownstream(toId);
   /* 文本处理节点接到图像：自动切到视觉服务商/模型 */
@@ -15552,7 +16032,7 @@ function canvasDocHost() {
     defaultImageSize: MTCanvasDoc.DEFAULT_IMAGE_SIZE,
     nodeDefaults: typeof NODE_DEFAULTS === "object" ? NODE_DEFAULTS : {},
     /* 节点原语（读侧的全部外部依赖都在这一段，逐个点名 = 一眼看得全） */
-    nodeById, currentTaskFocus, currentSuperFocus, nodeInCurrentScope, markInCurrentScope,
+    nodeById, currentSuperFocus, nodeInCurrentScope, markInCurrentScope,
     isSuperIoNode, nodeParentSuperId, wfTagCatalog, isFunctionNode, canUseGlobalRefs,
     normalizeNodeTags, isToolNode, ensureFnToolNodeState, fnToolParamList, execIconKeyOf,
     execColorOf, isNetNode, isCustomVideoGen, h3WfPortOf, mediaGenOutputRaw, yueGenCotOf,
@@ -15930,7 +16410,6 @@ function isCanvasScopedAgentNode(n) {
 const MEDIA_BACKEND_ROWS = [
   ["minimax-h3", "视频生成 video_gen"],
   ["remotion", "动效渲染 remotion"],
-  ["minimax-music3", "音乐生成 music_gen"],
   ["breeze-tts-local", "语音合成 breeze_gen"],
   ["yue2-local", "整曲生成 yue_gen"],
 ];
@@ -15997,9 +16476,6 @@ function agentNodeCapabilityNote() {
 const PLAN_DENIED_APP_ACTIONS = new Set([
   "rename_workflow",
   "delete_workflow",
-  "create_longtask",
-  /* 原地改一张已有长任务的图（「任务链修改」走这条）= 改画布，规划模式下一律拒绝 */
-  "update_longtask",
   "select_nodes",
   "undo",
   "redo",
@@ -16043,9 +16519,6 @@ function planModeSystemNote() {
    不是用户此刻看到的画布）；画布助手仅在「仅当前画布」范围时锁定。 */
 function restrictOtherCanvases() {
   if ((S._canvasNodeAgentDepth || 0) > 0) return true;
-  /* 长任务「只读画布」档：不进 nodeLock（那档放行读 + 节点 / 连线，会盖过本档的
-     「只读」授权），但同样只准看本轮绑定的那张画布。 */
-  if ((S._ltCanvasReadDepth || 0) > 0) return true;
   if (anyAgentSessionRunning()) return true;
   if (S.assistRunActive && assistScopeIsCurrent()) return true;
   return false;
@@ -16508,11 +16981,6 @@ async function applyAppOp(params, runWf, runKey) {
     action === "status" ||
     action === "list_workflows" ||
     action === "rename_workflow" ||
-    action === "create_longtask" ||
-    /* 长任务图的两只动作也归 app_ops（「应用操作」这一档许可 → 权限面板里能单独关掉）：
-       get_longtask 只读现况，update_longtask 原地改图（两者都靠 LT 模块，见各自分支）。 */
-    action === "get_longtask" ||
-    action === "update_longtask" ||
     action === "select_nodes" ||
     action === "undo" ||
     action === "redo"
@@ -16624,58 +17092,6 @@ async function applyAppOp(params, runWf, runKey) {
       restarted: !!(rr && rr.restarted),
       plugins: (rr && rr.plugins) || [],
     };
-  }
-
-  if (action === "create_longtask") {
-    /* 总开关关着（app-longtask.js 的 window.LT_DISABLED）：长周期任务整块停用，
-       这三个动作一律拒绝，不让 Agent 在停用期往画布里落状态机数据。 */
-    if (window.LT_DISABLED) throw new Error(I18n.t("长周期任务暂时停用（正在修复中），入口与状态机已隐藏"));
-    /* Agent（mtnode_app 的 create_longtask）按 mtnode-grill-me 的图契约产出一张
-       状态机图 → 落库到本会话「所属画布」的长周期任务列表。归一 + 校验都在
-       LT.createFromGraph 里；有 err 就整条拒绝并把 err 文本回给 Agent 去修。
-       落库后任务 enabled:false，等用户在条带上「启用并绑定」；这里不触发运行。 */
-    if (!boundWf) throw new Error(I18n.t("当前没有打开的画布"));
-    const LT = window.LT;
-    if (!LT || typeof LT.createFromGraph !== "function")
-      throw new Error(I18n.t("长周期任务模块还没就绪"));
-    const r = LT.createFromGraph(params.name != null ? String(params.name) : "", params.graph, boundWf);
-    if (!r || !r.ok) throw new Error((r && r.error) || I18n.t("长周期任务图校验未通过："));
-    return Object.assign({ ok: true, action }, r);
-  }
-
-  if (action === "get_longtask") {
-    if (window.LT_DISABLED) throw new Error(I18n.t("长周期任务暂时停用（正在修复中），入口与状态机已隐藏"));
-    /* 「任务链修改」的第一步：Agent 要改图，先得看清「现在这张图 + 现在跑到哪」。
-        与 create 分支读同一份数据源（wf.longtask），返回 LT.graphOf 的现况快照
-        （身份 / ver / enabled / 运行态 / 整张图定义）；uid 可省 = 本画布当前任务。
-        只读动作，不改任何东西，也不弹确认。 */
-    if (!boundWf) throw new Error(I18n.t("当前没有打开的画布"));
-    const LT = window.LT;
-    if (!LT || typeof LT.graphOf !== "function")
-      throw new Error(I18n.t("长周期任务模块还没就绪"));
-    const snap = LT.graphOf(boundWf, params.uid != null ? String(params.uid) : "");
-    if (!snap) throw new Error(I18n.t("没有找到这张长任务（可能已被删除）"));
-    return Object.assign({ ok: true, action }, snap);
-  }
-
-  if (action === "update_longtask") {
-    if (window.LT_DISABLED) throw new Error(I18n.t("长周期任务暂时停用（正在修复中），入口与状态机已隐藏"));
-    /* 「任务链修改」的落点：Agent 交回一张**完整的新图**→ 原地替换既有任务的图定义
-        （同一个 uid / 名字 / enabled / activeRun 都保留，ver +1）。归一 + 校验都在
-        LT.updateFromGraph 里；有 err 就整条拒绝并把 err 文本回给 Agent 去修。
-        在跑的 run 拿的是启用那刻的快照，改图不影响它（回执里带 runNote 说明）。 */
-    if (!boundWf) throw new Error(I18n.t("当前没有打开的画布"));
-    const LT = window.LT;
-    if (!LT || typeof LT.updateFromGraph !== "function")
-      throw new Error(I18n.t("长周期任务模块还没就绪"));
-    const r = LT.updateFromGraph(
-      boundWf,
-      params.uid != null ? String(params.uid) : "",
-      params.graph,
-      params.name != null ? String(params.name) : "",
-    );
-    if (!r || !r.ok) throw new Error((r && r.error) || I18n.t("长周期任务图校验未通过："));
-    return Object.assign({ ok: true, action }, r);
   }
 
   if (action === "rename_workflow") {
@@ -17374,6 +17790,12 @@ const AGENT_TOOL_FAMILY_TOOLS = {
   assets: ["mtnode_assets"],
   /* 本地媒体：转写 / 字幕 / ffmpeg 是同一类活（听音频、做字幕、看视频、抽帧转码） */
   media: ["audio_transcribe", "audio_subtitle", "ffmpeg"],
+  /* 项目资产清单（manifest.json）：只有在管理镜头/资产依赖时才用（约 4.6K 字符） */
+  manifest: ["mtnode_manifest"],
+  /* 截屏标注（mtnode_screenshot）：按需注册（约 1.0K 字符） */
+  screenshot: ["mtnode_screenshot"],
+  /* 识图（mtnode_vision）：带图或视觉相关轮次保留，其余普通文本轮次按需省掉（约 1.5K 字符） */
+  vision: ["mtnode_vision"],
 };
 
 /* 每一族的「提到了」判据（中英混写，按词面命中即算提到）。
@@ -17384,6 +17806,10 @@ const AGENT_TOOL_FAMILY_HINTS = {
   assets: /(素材|素材库|资源库|缩略图|截图|asset|screenshot)/i,
   media:
     /(音频|视频|音轨|语音|字幕|转写|转录|逐字稿|录音|录像|抽帧|配音|播客|ffmpeg|\bmp3\b|\bmp4\b|\bwav\b|\bm4a\b|\bflac\b|\bsrt\b|\bvtt\b)/i,
+  manifest: /(manifest|清单|资产登记|资产追踪|asset_id|依赖图|stale_plan|增量重建|镜头登记)/i,
+  screenshot: /(截屏|截图|标注|框选|抓屏|screenshot|screen\s?shot|capture)/i,
+  vision:
+    /(图|图片|图像|截图|截屏|照片|画面|视觉|识图|看图|界面|UI|像素|颜色|排版|样式|封面|海报|图标|logo|svg|png|jpg|jpeg|webp|gif|ocr|image|picture|photo|screenshot|vision|visual|render|diagram)/i,
 };
 
 /**
@@ -17509,13 +17935,6 @@ function collectCanvasEditToolKeys(params) {
         : token;
     const kind = peekKind(raw);
     keys.add(kind ? canvasKindToolKey(kind) : "canvas_nodes");
-    const n = peekNode(raw);
-    if (n && n.kind === "task" && typeof taskDescendantIds === "function") {
-      for (const id of taskDescendantIds(n.id)) {
-        const d = nodeById(id);
-        if (d) keys.add(canvasKindToolKey(d.kind));
-      }
-    }
   }
   if (createMarks.length || updateMarks.length || removeMarksList.length)
     keys.add("canvas_draw");
@@ -18731,11 +19150,6 @@ async function applyCanvasOp(op, params, runCtx) {
   /* 本轮运行键：按运行的工具许可（专家自带 perm.toolAllow）以它为作用域，
      缺省（老会话 / 裸节点 / 助手）无策略 → 回退全局预设，行为不变。 */
   const runKey = (runCtx && runCtx.runKey) || "";
-  /* 长任务「只读画布」档：get 是这一档授权的全部内容；edit / app 即便从别的路径注册出来，
-     在这里也一律拒 —— 授权只是「读」，不是「改」。 */
-  if ((S._ltCanvasReadDepth || 0) > 0 && (op === "edit" || op === "app")) {
-    throw new Error(I18n.t("本环节只授权读取画布：不能改动画布或应用。"));
-  }
   if (op === "app") return applyAppOp(params || {}, boundWf, runKey);
   if (op === "vision") {
     return await applyVisionInspect(params || {}, runKey);
@@ -18881,12 +19295,6 @@ function handleCanvasEvent(data, runCtx) {  const id = data && data.id;
       .catch(() => {});
   };
   const opEarly = data.op || "get";
-  /* 长任务「只读画布」档：get 放行（授权只有读），edit / app 直接失败，不弹确认框。 */
-  if ((S._ltCanvasReadDepth || 0) > 0 && (opEarly === "edit" || opEarly === "app")) {
-    const err = I18n.t("本环节只授权读取画布：不能改动画布或应用。");
-    finish({ ok: false, error: err }, err);
-    return;
-  }
   /* 规划模式：只读放行，任何画布 / 应用改动由宿主硬性拒绝（不弹确认，直接失败） */
   if (isPlanModeCanvasRun(runCtx) && canvasOpMutates(opEarly, data.params || {})) {
     const err = planModeCanvasDeniedError();
@@ -19125,20 +19533,18 @@ function resolvePlacedOverlaps(nodes, obstacles, opts) {
    局部画布（scope / 父壳）里的新节点用的是舞台局部坐标，所以障碍物按同一层级取。 */
 function nodePlacementObstacles(cand) {
   const sid = String(nodeParentSuperId(cand) || "");
-  const tid = String(nodeParentTaskId(cand) || "");
   return (S.wf.nodes || []).filter((n) => {
     if (!n || n.id === cand.id) return false;
     if (isSuperIoNode(n)) return false;
-    const s = layoutNodeSize(n);
     const onSid = String(nodeParentSuperId(n) || "");
-    return sid ? onSid === sid : !onSid && String(nodeParentTaskId(n) || "") === tid;
+    return sid ? onSid === sid : !onSid;
   });
 }
 
 /** 新节点就近摆位（2026-02 需求：编辑不再自动排版）：只摆「本笔新建且没给 x/y」的节点。
  *  给了坐标的、已有的一律不动；障碍物 = 同一层级的既有节点 + 本批已摆好的新节点
  *  （逐个重算，同批也不重叠）；局部画布（scope）下跳过界外节点，与其余写入闸同一口径。
- *  @param {Array} created 本笔新建的节点（已在 S.wf.nodes 里、父壳 / 父任务已解析完）
+ *  @param {Array} created 本笔新建的节点（已在 S.wf.nodes 里、父壳已解析完）
  *  @param {{origin:{x:number,y:number}, pinned:Set<string>, outOfScope:(n)=>boolean}} opts */
 function applyNewNodePlacement(created, opts) {
   const o = opts || {};
@@ -19149,9 +19555,9 @@ function applyNewNodePlacement(created, opts) {
     if (!node || !nodeById(node.id)) continue;
     if (outOfScope(node)) continue;
     if (pinned.has(node.id)) continue;
-    /* 顶层用「已有内容右边」当起点；壳 / 任务内部用的是舞台局部坐标，
+    /* 顶层用「已有内容右边」当起点；壳内部用的是舞台局部坐标，
        起点取壳内左上（与 tidyOneSuperInner 的 16/16 同一口径），否则会飘到壳外很远。 */
-    const inShell = !!(nodeParentSuperId(node) || nodeParentTaskId(node));
+    const inShell = !!nodeParentSuperId(node);
     const origin = inShell ? { x: snap(16), y: snap(16) } : originTop;
     const spot = freeSpotForNode(node, origin, nodePlacementObstacles(node));
     node.x = spot.x;
@@ -19201,10 +19607,7 @@ function freeSpotForNode(cand, origin, obstacles) {
 
 function layoutNodePriority(n) {
   if (!n) return 9;
-  if (isExecStart(n)) return -1;
-  if (isExecEnd(n)) return 8;
   if (n.kind === "control") return 0;
-  if (n.kind === "task") return 1;
   if (
     n.kind === "input_text" ||
     n.kind === "input_image" ||
@@ -20248,15 +20651,7 @@ function sizeNodeForTidy(node) {
   };
 
   if (kind === "control") {
-    if (isExecStart(node) || isExecEnd(node)) {
-      set(180, 96);
-      return;
-    }
     set(d.w, d.h);
-    return;
-  }
-  if (kind === "task") {
-    set(Math.max(d.w, 280), Math.max(d.h, 220));
     return;
   }
   if (kind === "judge") {
@@ -20513,12 +20908,8 @@ function tidyLayoutWorkflow(opts) {
      不再越级去排整张画布；只有显式 scope:"global" 才排整图（顶层 + 可选各壳内部）。 */
   const levelHost = opts.scope === "global" ? null : currentTidyLevelHost();
   if (levelHost) return tidyLayoutCurrentSuperLevel(levelHost, opts);
-  const focus = currentTaskFocus();
   const topNodes = (S.wf.nodes || []).filter(
-    (n) =>
-      !isSuperIoNode(n) &&
-      !nodeParentSuperId(n) &&
-      nodeParentTaskId(n) === focus,
+    (n) => !isSuperIoNode(n) && !nodeParentSuperId(n),
   );
   if (!topNodes.length && !opts.includeSuperInner) {
     if (opts.notify !== false) toast(I18n.t("画布上没有节点"), "warn");
@@ -20747,9 +21138,8 @@ function tidyAllSuperInners(opts) {
   opts = opts || {};
   if (!S.wf) return { ok: false, nodes: 0 };
   if (opts.history && !S._skipCanvasHistory) pushHistory();
-  const focus = currentTaskFocus();
   const supers = (S.wf.nodes || []).filter(
-    (n) => n.kind === "super" && nodeParentTaskId(n) === focus,
+    (n) => n.kind === "super",
   );
   /* 由内向外：深层壳层先撑开，父壳层才量得准 */
   supers.sort((a, b) => superNestDepth(b) - superNestDepth(a));
@@ -20768,7 +21158,6 @@ async function oneClickAutoLayout(opts) {
     toast(I18n.t("画布上没有节点"), "warn");
     return;
   }
-  const focus = currentTaskFocus();
   const levelHost = opts.scope === "global" ? null : currentTidyLevelHost();
   let scope = opts.scope === "global" ? "global" : "";
   let includeInner =
@@ -20818,7 +21207,6 @@ async function oneClickAutoLayout(opts) {
       const hasInner = (S.wf.nodes || []).some(
         (n) =>
           n.kind === "super" &&
-          nodeParentTaskId(n) === focus &&
           superChildrenOf(n.id).some((c) => !isSuperIoNode(c)),
       );
       if (hasInner && opts.includeSuperInner == null) {
@@ -20846,7 +21234,7 @@ async function oneClickAutoLayout(opts) {
 function sizeNodeForContent(node) {
   const d = NODE_DEFAULTS[node.kind];
   if (!d) return;
-  const body = String(node.text || node.prompt || node.task || node.goal || "");
+  const body = String(node.text || node.prompt || node.task || "");
   const extra = Math.min(160, Math.floor(Math.max(0, body.length - 48) / 72) * 18);
   node.h = Math.max(d.h, d.h + extra);
   if (!(node.w >= d.w)) node.w = d.w;
@@ -20932,30 +21320,7 @@ function applyNodePatch(node, patch, warnings) {
      把一份参数挂成 node.npParams，运行时压住 ⚙ 里的值，用户就改不动自己的参数了）。
      写入口的闸在 applyCanvasEdit：带 params 的编辑整笔拒绝。 */
   if (patch.paramStrict !== undefined) node._npStrict = !!patch.paramStrict;
-  if (node.kind === "task") {
-    if (patch.goal != null) node.goal = String(patch.goal);
-    if (patch.steps != null) {
-      const arr = Array.isArray(patch.steps) ? patch.steps : [];
-      node.steps = arr.map((s) => {
-        if (typeof s === "string")
-          return { id: uid("ts"), title: s, done: false };
-        return {
-          id: (s && s.id) || uid("ts"),
-          title: String((s && s.title) || ""),
-          done: !!(s && s.done),
-        };
-      });
-    }
-  }
-  if (patch.parentTaskId != null) {
-    const raw = String(patch.parentTaskId || "").trim();
-    if (!raw) node.parentTaskId = "";
-    else {
-      const p = nodeById(raw);
-      if (p && p.kind === "task" && p.id !== node.id)
-        node.parentTaskId = p.id;
-    }
-  }
+  if (patch.useCloudCompute !== undefined) node.useCloudCompute = !!patch.useCloudCompute;
   /* parentSuperId / packIntoSuper：create 批次内 alias 在 applyCanvasEdit 后置循环解析；
      此处仅处理已是真实 id 的更新，或清空拆出 */
   if (patch.parentSuperId != null || patch.packIntoSuper != null) {
@@ -20968,7 +21333,6 @@ function applyNodePatch(node, patch, warnings) {
       const p = nodeById(raw);
       if (p && p.kind === "super" && canMoveNodeIntoSuper(p, node)) {
         node.parentSuperId = p.id;
-        node.parentTaskId = p.parentTaskId || "";
         rewriteNodePathsForSuperContext(node);
       }
     }
@@ -21263,16 +21627,6 @@ function applyNodePatch(node, patch, warnings) {
     node.batchMode = patch.batchMode;
   if (patch.ctrlAction === "clear" || patch.ctrlAction === "run")
     node.ctrlAction = patch.ctrlAction;
-  if (node.kind === "control") {
-    if (
-      patch.ctrlRole === "start" ||
-      patch.ctrlRole === "endSuccess" ||
-      patch.ctrlRole === "endFail" ||
-      patch.ctrlRole === ""
-    )
-      node.ctrlRole = patch.ctrlRole || "";
-    if (patch.ctrlPinned != null) node.ctrlPinned = !!patch.ctrlPinned;
-  }
   if (patch.prompt != null && node.kind === "judge")
     node.prompt = String(patch.prompt);
   if (patch.ctrlFillOnly != null) node.ctrlFillOnly = !!patch.ctrlFillOnly;
@@ -21323,10 +21677,10 @@ function applyNodePatch(node, patch, warnings) {
     node.w = snapDim(patch.w, minWFor(node));
   if (typeof patch.h === "number" && isFinite(patch.h))
     node.h = snapDim(patch.h, minHFor(node));
-  /* video_gen / music_gen：输出路径 patch（remotion 输出由下游保存节点负责，不接受） */
+  /* video_gen / yue_gen：输出路径 patch（remotion 输出由下游保存节点负责，不接受） */
   if (
     patch.attempts != null &&
-    (node.kind === "video_gen" || node.kind === "music_gen" || node.kind === "yue_gen" || node.kind === "breeze_gen" || node.kind === "remotion" ||
+    (node.kind === "video_gen" || node.kind === "yue_gen" || node.kind === "breeze_gen" || node.kind === "remotion" ||
       (typeof isVideoPostKind === "function" && isVideoPostKind(node)))
   ) {
     const n = Math.round(Number(patch.attempts));
@@ -21334,7 +21688,7 @@ function applyNodePatch(node, patch, warnings) {
   }
   if (
     patch.outputPath != null &&
-    (node.kind === "video_gen" || node.kind === "music_gen" || node.kind === "yue_gen" || node.kind === "breeze_gen" ||
+    (node.kind === "video_gen" || node.kind === "yue_gen" || node.kind === "breeze_gen" ||
       (typeof isVideoPostKind === "function" && isVideoPostKind(node)))
   ) {
     const p = String(patch.outputPath).trim();
@@ -21342,11 +21696,11 @@ function applyNodePatch(node, patch, warnings) {
       applyMediaGenConfiguredPath(
         node,
         p,
-        (node.kind === "music_gen" || node.kind === "yue_gen") ? "audio" : "video",
+        node.kind === "yue_gen" ? "audio" : "video",
       );
     }
   }
-  /* yue_gen：思维链档位 / 风格提示词 / 歌词 / ABC 谱（YuE2 音乐节点） */
+  /* yue_gen：思维链档位 / 风格提示词 / 歌词 / ABC 谱 / 时长与采样参数（YuE2 音乐节点） */
   if (node.kind === "yue_gen") {
     if (patch.cot != null) {
       const v = String(patch.cot).trim();
@@ -21355,6 +21709,34 @@ function applyNodePatch(node, patch, warnings) {
     if (patch.style != null) node.style = String(patch.style);
     if (patch.lyrics != null) node.lyrics = String(patch.lyrics);
     if (patch.abc != null) node.abc = String(patch.abc);
+    if (patch.audioDuration != null) {
+      const n = Math.round(Number(patch.audioDuration));
+      node.audioDuration = Number.isFinite(n) && n > 0 ? Math.max(10, Math.min(360, n)) : 0;
+    }
+    if (patch.cfgScale != null) {
+      const n = Number(patch.cfgScale);
+      node.cfgScale = Number.isFinite(n) && n > 0 ? Math.min(20, Math.max(0.1, n)) : 0;
+    }
+    if (patch.odeSteps != null) {
+      const n = Math.round(Number(patch.odeSteps));
+      node.odeSteps = Number.isFinite(n) && n > 0 ? Math.max(4, Math.min(64, n)) : 0;
+    }
+    if (patch.temperature != null) {
+      const n = Number(patch.temperature);
+      node.temperature = Number.isFinite(n) && n > 0 ? Math.min(2, Math.max(0.1, n)) : 0;
+    }
+    if (patch.topP != null) {
+      const n = Number(patch.topP);
+      node.topP = Number.isFinite(n) && n > 0 ? Math.min(1, Math.max(0.1, n)) : 0;
+    }
+    if (patch.topK != null) {
+      const n = Math.round(Number(patch.topK));
+      node.topK = Number.isFinite(n) && n > 0 ? Math.min(500, Math.max(1, n)) : 0;
+    }
+    if (patch.repetitionPenalty != null) {
+      const n = Number(patch.repetitionPenalty);
+      node.repetitionPenalty = Number.isFinite(n) && n >= 1 ? Math.min(2, Math.max(1, n)) : 0;
+    }
   }
   /* breeze_gen：音色 / 能力 / 指令 / cfg_scale / seed / 输出格式（Breeze TTS 2 语音节点） */
   if (node.kind === "breeze_gen") {
@@ -22061,8 +22443,6 @@ function editPortNameOf(node, dir, i, isFnT) {
       i === dynCtrlInPortIndex(node)
     )
       return I18n.t("控制");
-    if (k === "music_gen")
-      return i === 0 ? I18n.t("提示词") : i === 1 ? I18n.t("歌词") : I18n.t("控制");
     if (k === "yue_gen")
       return i === 0
         ? I18n.t("风格提示词")
@@ -22091,6 +22471,16 @@ function editPortNameOf(node, dir, i, isFnT) {
         [I18n.t("被检内容"), I18n.t("质检要求"), I18n.t("控制")][i] ||
         I18n.t("输入端子 ") + (i + 1)
       );
+    /* FLUX 3 / Qwen Image / InfiniteTalk：自定义工作流模式动态返回端口名 */
+    if (
+      (k === "flux3klein_gen" || k === "qwenimage_gen" || k === "infinitetalk_gen") &&
+      typeof isCustomComfyNode === "function" &&
+      isCustomComfyNode(node) &&
+      typeof comfyCustomInputMeta === "function"
+    ) {
+      const cm = comfyCustomInputMeta(node, i);
+      return cm ? (cm.kind === "control" ? I18n.t("控制") : I18n.t(cm.label || "输入端子 " + i)) : I18n.t("输入端子 ") + (i + 1);
+    }
     /* FLUX 3 Image Klein：0=提示词 · 1=参考图（可多接）· 2=控制输入 */
     if (k === "flux3klein_gen")
       return i === 0
@@ -22138,12 +22528,20 @@ function editPortNameOf(node, dir, i, isFnT) {
     return I18n.t("输入端子 ") + (i + 1);
   }
   if (k === "task") return i === 0 ? I18n.t("成功") : I18n.t("失败");
+  if (
+    (k === "flux3klein_gen" || k === "qwenimage_gen" || k === "infinitetalk_gen") &&
+    typeof isCustomComfyNode === "function" &&
+    isCustomComfyNode(node) &&
+    typeof comfyCustomOutputMeta === "function"
+  ) {
+    const cm = comfyCustomOutputMeta(node, i);
+    return cm ? (cm.kind === "control" ? I18n.t("控制") : String(cm.label || I18n.t("输出"))) : I18n.t("输出端子 ") + (i + 1);
+  }
   /* InfiniteTalk 数字人：输出 0 = 数字人视频 mp4 · 输出 1 = 控制 */
   if (k === "infinitetalk_gen") return i === 0 ? I18n.t("视频") : I18n.t("控制");
   /* SoulX-FlashHead Lite：输出 0 = 数字人视频 mp4（含原音轨）· 输出 1 = 控制 */
   if (k === "soulxflashhead_gen") return i === 0 ? I18n.t("视频") : I18n.t("控制");
   if (
-    k === "music_gen" ||
     k === "yue_gen" ||
     k === "breeze_gen" ||
     k === "video_gen" ||
@@ -22196,11 +22594,21 @@ function editPortKindOf(node, dir, i, isFnT) {
   if (isAssetNode(node)) return assetPortKind(node, dir, i) || "control";
   if (dir === "in") {
     if (k === "net_send") return i === 1 ? "control" : "text";
-    if (k === "music_gen") return i === 2 ? "control" : "text";
     if (k === "yue_gen") return i === 3 ? "control" : "text";
     /* Breeze 语音：端口1=参考音频（audio 文件 URL）· 端口4=控制；其余数据口是文本 */
     if (k === "breeze_gen")
       return i === 4 ? "control" : i === 1 ? "audio" : "text";
+    /* FLUX 3 / Qwen Image / InfiniteTalk：自定义工作流模式按 wfParams 返回端口类型 */
+    if (
+      (k === "flux3klein_gen" || k === "qwenimage_gen" || k === "infinitetalk_gen") &&
+      typeof isCustomComfyNode === "function" &&
+      isCustomComfyNode(node) &&
+      typeof comfyCustomInputMeta === "function"
+    ) {
+      if (i === 0) return "control";
+      const cm = comfyCustomInputMeta(node, i);
+      return cm ? (cm.kind === "ctrl" || cm.kind === "control" ? "control" : cm.kind || "any") : "any";
+    }
     /* FLUX 3 Image Klein：0=提示词（text）· 1=参考图（image）· 2=控制输入 */
     if (k === "flux3klein_gen")
       return i === 2 ? "control" : i === 1 ? "image" : "text";
@@ -22282,7 +22690,7 @@ function editPortKindOf(node, dir, i, isFnT) {
   }
   /* MOSS-Music：0 / 1 / 2 是文本数据口 · 3 = 控制出 */
   if (k === "moss_music") return i === 3 ? "control" : "text";
-  if (k === "music_gen" || k === "yue_gen" || k === "breeze_gen")
+  if (k === "yue_gen" || k === "breeze_gen")
     return i === 0 ? "audio" : "control";
   if (k === "flux3klein_gen") return i === 0 ? "image" : "control";
   if (k === "qwenimage_gen") return i === 0 ? "image" : "control";
@@ -22477,8 +22885,8 @@ function canvasEditHostCtx() {
     importImagePathsForNode, imagePathsFromPatch, ensureDefaultSavePath, sizeNodeForContent,
     /* 引用解析 / 归属 */
     resolveCanvasRef, canMoveNodeIntoSuper, rewriteNodePathsForSuperContext,
-    applyNewNodePlacement, ensurePromptRefs, ensureTaskScaffold, nodeById,
-    nodeParentTaskId, nodeParentSuperId, isSuperIoNode, isPinnedCtrl, taskDescendantIds,
+    applyNewNodePlacement, ensurePromptRefs, nodeById,
+    nodeParentSuperId, isSuperIoNode,
     /* 连线 */
     relConnectError, addRelWire, dataInPortIndexForWire, connectError, wireKeepsLayerRule,
     bridgeNodesBetween, connectPortAdvice, dropWiresForReplace, isControlKind, addWire,
@@ -22493,8 +22901,6 @@ function canvasEditHostCtx() {
     /* 回执字段 */
     editNodePortSummary, nodeHasImage, canUseGlobalRefs,
     IMAGE_SIZES, DEFAULT_IMAGE_SIZE,
-    /* 交付节点禁建表（引擎里叫 lockedKinds，原 window.LT.LOCKED） */
-    lockedKinds: (window.LT && window.LT.LOCKED) || null,
     /* 现场出口 / 许可闸 */
     pushHistory, trackWorkflow, closeNodeSettingsDialogIfStale, collectEditStaticWarnings,
     ensureCanvasEditTools, NParam,
@@ -22702,6 +23108,18 @@ async function applyCanvasEdit(params, ctx) {
   /* 「没有改动」：与搬家前一致 —— 不重绘、不落盘，直接回一份无参快照 */
   if (out.effects && out.effects.noChange)
     return Object.assign(receipt, canvasSnapshot());
+  /* 自建 ComfyUI 工作流节点（MCP / Agent 设了 workflowId 但还没加载 wfParams）：自动加载映射表，
+     让同一轮之后连线和 9001 参数覆写立即可见、立即生效。 */
+  for (const n of Array.isArray(editWf.nodes) ? editWf.nodes : []) {
+    if (!n || !String(n.workflowId || "").trim()) continue;
+    const isComfy = n.kind === "video_gen" || (typeof isComfyWorkflowNode === "function" && isComfyWorkflowNode(n));
+    if (!isComfy) continue;
+    if (n.wfMeta && Array.isArray(n.wfParams) && n.wfParams.length) continue;
+    try {
+      if (n.kind === "video_gen") await loadVideoGenWfMeta(n, n.workflowId, { onlyMissing: true });
+      else if (typeof loadComfyNodeWfMeta === "function") await loadComfyNodeWfMeta(n, n.workflowId);
+    } catch {}
+  }
   /* 收尾：只有「这张就是用户正看着的画布」才重绘 + 走前台保存通道；否则按对象自己的
      id 落盘。事务开着且有回合归属 → 攒到回合末（见上方 canvasEditTxnOn 的说明）。 */
   const visible = editWf === currentVisibleWf() && S._canvasEditVisible !== false;
@@ -22752,10 +23170,6 @@ function removeWire(id) {
   if (!wireFromIsControl(w)) clearDownstream(w.to);
   /* 音视频输入节点的内容随入线改变（拔线 → 回落到自己的文件）→ 就地重建这些卡片 */
   refreshMediaInputCards([w.to, w.from]);
-  /* 断线也要叫一次：交付节点上的端子重排 / 归属重绑之后，剩下的线里可能又有「现在才拿得到
-     文件」的一件（上游刚产出）—— 自动收线不看「刚发生了什么」，只按当下的事实算。
-     断线本身不会把已交的件退回（那是「撤回」的事，由用户显式发起）。 */
-  if (toNode && toNode.kind === "deliver" && window.LT && typeof window.LT.autoCollectSoon === "function") window.LT.autoCollectSoon();
 }
 
 function deleteNode(id) {

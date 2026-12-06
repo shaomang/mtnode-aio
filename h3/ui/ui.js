@@ -269,7 +269,7 @@
      * 这是「超分把 64G 内存跑满、显存空着」那一档的正解开关，默认开 8G。 */
     const cacheGb = Math.max(0, Math.round(Number(st.optCacheRamGb) || 0));
     const map = [
-      ["optDisableDynamic", st.optDisableDynamicVram !== false],
+      ["optDisableDynamic", st.optDisableDynamicVram === true],
       ["optDisableCompiler", st.optDisableComfyCompiler !== false],
       ["optPinned", st.optDisablePinnedMemory !== false],
       ["optFp16", st.optFp16Intermediates !== false],
@@ -284,6 +284,16 @@
         el.addEventListener("change", saveLaunchOpts);
       }
       if (el) el.checked = !!on;
+    }
+    const hrEl = $("optVramHeadroomGb");
+    if (hrEl && !hrEl._bound) {
+      hrEl._bound = true;
+      hrEl.addEventListener("change", saveLaunchOpts);
+    }
+    if (hrEl) {
+      const hv = Number(st.optVramHeadroomGb);
+      hrEl.value = String(Number.isFinite(hv) && hv >= 0 ? hv : 2);
+      hrEl.disabled = st.optDisableDynamicVram === true;
     }
     const resEl = $("optReserveVramGb");
     if (resEl && !resEl._bound) {
@@ -413,11 +423,21 @@
       Math.min(16, Math.round((Number(resEl && resEl.value) || 0) * 10) / 10),
     );
     if (resEl) resEl.value = String(reserveGb);
+    const hrEl = $("optVramHeadroomGb");
+    const headroomGb = Math.max(
+      0,
+      Math.min(16, Math.round((Number(hrEl && hrEl.value) || 0) * 10) / 10),
+    );
+    if (hrEl) {
+      hrEl.value = String(headroomGb);
+      hrEl.disabled = !!($("optDisableDynamic") && $("optDisableDynamic").checked);
+    }
     const tierEl = $("optModelTier");
     const modelTier = String((tierEl && tierEl.value) || "auto");
     const r = await api.setLaunchOpts({
       optDisableDynamicVram: !!($("optDisableDynamic") && $("optDisableDynamic").checked),
       optDisableComfyCompiler: !!($("optDisableCompiler") && $("optDisableCompiler").checked),
+      optVramHeadroomGb: headroomGb,
       optReserveVramGb: reserveGb,
       optModelTier: modelTier,
       optDisablePinnedMemory: !!$("optPinned").checked,

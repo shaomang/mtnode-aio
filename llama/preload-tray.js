@@ -3,7 +3,7 @@
  * 托盘进程专用 preload：管理服务走 HTTP，不依赖 MTNode 主进程 IPC。
  * 日志窗由本进程承载时，「清空」也落在本进程（tray-main.js 注册 IPC 真删日志文件）。
  */
-const { contextBridge, ipcRenderer } = require("electron");
+const { contextBridge, ipcRenderer, clipboard } = require("electron");
 
 const API_PORT = Number(process.env.MTNODE_LLAMA_PORT || 8765);
 const BASE = `http://127.0.0.1:${API_PORT}`;
@@ -65,6 +65,17 @@ contextBridge.exposeInMainWorld("llamaApi", {
      并留一个 .provider-dirty.json 信号给正开着的 MTNode 立刻刷新（见 tray-main.js 的
      syncProviderFromTray —— 本函数从前是空实现，托盘里部署的模型因此从不登记）。 */
   syncProvider: () => ipcRenderer.invoke("llama:syncProvider"),
+  openModelsDir: async () => ({ ok: false, error: "tray_mode" }),
+  revealFile: async () => ({ ok: false, error: "tray_mode" }),
+  pickGgufFile: async () => ({ ok: false, error: "tray_mode" }),
+  copyText: async (text) => {
+    try {
+      clipboard.writeText(String(text || ""));
+      return { ok: true };
+    } catch (e) {
+      return { ok: false, error: String((e && e.message) || e) };
+    }
+  },
   /* 日志窗在本进程时「清空」由 tray-main.js 真删日志文件（truncate 到 0 字节） */
   consoleClear: () => ipcRenderer.invoke("llama:consoleClear"),
   onConsoleCleared: (cb) => {

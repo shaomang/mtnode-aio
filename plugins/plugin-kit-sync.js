@@ -4,7 +4,7 @@
  *   <link rel="stylesheet" href="../../plugins/plugin-kit.css">
  * 解析到 <app>/plugins/plugin-kit.css —— 那份随包就有，应用内直接加载时一切正常。
  *
- * 但有 6 个后端插件（h3 / music3 / yue / llama / breeze / remotion）会把 ui/ 复制到
+ * 但有 5 个后端插件（h3 / yue / llama / breeze / remotion）会把 ui/ 复制到
  *   <数据目录>/<plugin>/ui/ 再 loadFile（见各自 main-*.js 的 ensureUiRuntime）。同一个相对
  * 路径此时变成 <数据目录>/plugins/plugin-kit.css —— 这份文件没人建，页面拿到的是一张
  * 不存在的样式表：所有令牌 / 控件类全丢，整窗退化成白底 + 原生灰白控件（2026-11 现场）。

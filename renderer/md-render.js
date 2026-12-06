@@ -201,6 +201,19 @@
     });
   }
 
+  function unescapeCodeBlocks(html) {
+    return String(html || "").replace(
+      /(<code\b[^>]*>)([\s\S]*?)(<\/code>)/gi,
+      function (_m, open, inner, close) {
+        return (
+          open +
+          inner.replace(/&amp;(quot|lt|gt|amp|#39|#x27);/g, "&$1;") +
+          close
+        );
+      },
+    );
+  }
+
   function toHtml(mdText, opts) {
     var o = opts || {};
     var esc = typeof o.escapeHtml === "function" ? o.escapeHtml : escapeHtml;
@@ -227,6 +240,7 @@
     } catch (_) {
       html = "<pre>" + escaped + "</pre>";
     }
+    html = unescapeCodeBlocks(html);
     /* 占位符换回 <img>：这一步之后 marked 已经跑完，路径原文原样落到 src 上 */
     html = restoreAbsImages(html, picked.items, esc);
     html = String(html).replace(/<a href="([^"]*)"/g, function (m, u) {
@@ -309,5 +323,11 @@
     return html;
   }
 
-  global.MTRender = { escapeHtml: escapeHtml, toHtml: toHtml, inlineHtml: inlineHtml, inlineMd: inlineMd };
+  global.MTRender = {
+    escapeHtml: escapeHtml,
+    unescapeCodeBlocks: unescapeCodeBlocks,
+    toHtml: toHtml,
+    inlineHtml: inlineHtml,
+    inlineMd: inlineMd,
+  };
 })(typeof window !== "undefined" ? window : this);

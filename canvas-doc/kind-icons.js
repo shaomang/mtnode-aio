@@ -71,15 +71,6 @@
   /* PDF 生成：文档纸 + 折角 + 导出箭头（与保存族同色） */
   save_pdf:
     '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2.6h5.2L12 5.6V13a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V2.6z" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linejoin="round"/><path d="M9.1 2.9V5.5H11.8" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/><path d="M8 7.3v3.5" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"/><path d="M6.5 9.4L8 10.9l1.5-1.5" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/></svg>',
-  /* 交付节点：收件箱 + 勾选（长周期任务的人工交付落点） */
-  deliver:
-    '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.4 9.2 4 3.4h8l1.6 5.8V12a1 1 0 0 1-1 1H3.4a1 1 0 0 1-1-1V9.2z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/><path d="M2.4 9.2h3.2l.7 1.4h3.4l.7-1.4h3.2" fill="none" stroke="currentColor" stroke-width="1.15" stroke-linejoin="round"/><path d="M6.3 6.1l1.3 1.3 2.4-2.5" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/></svg>',
-  /* 产出节点：文档纸 + 铅笔（长周期任务执行中产出的可编辑落点） */
-  ltout:
-    '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.6 2.6h5.4l3 3v7.8a1 1 0 0 1-1 1H4.6a1 1 0 0 1-1-1V2.6z" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linejoin="round"/><path d="M8.9 2.9v2.9h2.9" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/><path d="M5.7 8.1h3.2M5.7 10.2h2.2" fill="none" stroke="currentColor" stroke-width="1.15" stroke-linecap="round"/><path d="M12.9 8.2l1 1-2.7 2.7-1.3.3.3-1.3z" fill="currentColor" opacity=".85"/></svg>',
-  /* 任务 · 规划步骤 */
-  task:
-    '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2.4" y="2.4" width="11.2" height="11.2" rx="1.4" fill="none" stroke="currentColor" stroke-width="1.25"/><path d="M4.6 6.1l1.5 1.5 3.4-3.5" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/><path d="M4.6 10.6h6.8M4.6 12.4h4.4" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>',
   /* 节点层 */
   super:
     '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2.2" y="2.2" width="11.6" height="11.6" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.25"/><rect x="4.2" y="4.2" width="7.6" height="7.6" rx="1" fill="none" stroke="currentColor" stroke-width="1.15" opacity=".85"/><path d="M5.6 8h4.8M8 5.6v4.8" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>',
@@ -106,12 +97,6 @@
   /* 控制 */
   control:
     '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.2" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M6.6 5.8l4.2 2.2-4.2 2.2V5.8z" fill="currentColor"/></svg>',
-  ctrl_start:
-    '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.2" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M6.5 5.6l4.4 2.4-4.4 2.4V5.6z" fill="currentColor"/></svg>',
-  ctrl_end_ok:
-    '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.2" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M5.2 8.2l1.8 1.8 3.8-4" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>',
-  ctrl_end_fail:
-    '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.2" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M6 6l4 4M10 6l-4 4" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>',
   judge:
     '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.4l5.4 5.6L8 13.6 2.6 8z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M8 6.2v2.2M8 10.4h.01" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>',
   /* 质检节点（五种共用「对勾徽标」语汇：主体 = 被检对象的样子，右下角永远有一枚勾，
@@ -165,8 +150,8 @@
   /* 全局 · 广播参考 */
   global:
     '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.3" fill="none" stroke="currentColor" stroke-width="1.3"/><ellipse cx="8" cy="8" rx="2.4" ry="5.3" fill="none" stroke="currentColor" stroke-width="1.15"/><path d="M2.8 8h10.4M3.6 5.2h8.8M3.6 10.8h8.8" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linecap="round"/></svg>',
-  /* 音乐生成 */
-  music_gen:
+  /* MOSS-Music 音乐理解：音符（输入音频 / 视频，产出分析文本） */
+  moss_music:
     '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6.2 11.2a1.8 1.8 0 1 1-1.6-1.78V4.4l7.2-1.4v6.9a1.8 1.8 0 1 1-1.6-1.78V5.1L6.2 6v5.2z" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linejoin="round"/></svg>',
   /* YuE2 音乐生成：音符 + 下方 ABC 谱线（歌词 → 整曲 · 可编辑谱面） */
   yue_gen:
@@ -241,8 +226,6 @@ SVG.infinitetalk_gen = SVG.video_gen;
 SVG.soulxflashhead_gen = SVG.video_gen;
 SVG.flux3klein_gen = SVG.proc_image;
 SVG.qwenimage_gen = SVG.proc_image;
-/* MOSS-Music 音乐理解：与音乐生成节点同一枚音符图标（输入音频 / 视频，产出分析文本） */
-SVG.moss_music = SVG.music_gen;
 /* DeepSeek 云端语音合成：麦克风 + 云端小云朵（与本地 Breeze 语音区分「云端」） */
 SVG.deepseek_tts =
   '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="4.2" y="1.7" width="3.4" height="7" rx="1.7" fill="none" stroke="currentColor" stroke-width="1.25"/><path d="M2 6.8v.6a4 4 0 0 0 8 0v-.6" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"/><path d="M6 10.4v1.5M4.2 11.9h3.6" fill="none" stroke="currentColor" stroke-width="1.15" stroke-linecap="round"/><path d="M10.2 12.6a2.1 2.1 0 0 1 .4-4.15 2.7 2.7 0 0 1 5.1.75 1.85 1.85 0 0 1-.5 3.4z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/></svg>';

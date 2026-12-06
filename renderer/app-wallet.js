@@ -802,7 +802,14 @@
       });
       box.appendChild(t);
     }
-    if (ST.ledger.length) {
+    var visibleLedger = (ST.ledger || []).filter(function (e) {
+      if (!e) return false;
+      /* 算力结算时租用方的 0 变动回执（compute_settle_out）属于内部记账，已在算力租用（compute_freeze）扣款，
+         对用户无实际余额变化，过滤掉避免混淆。 */
+      if (e.type === "compute_settle_out" && (Number(e.deltaYuan) || 0) === 0) return false;
+      return true;
+    });
+    if (visibleLedger.length) {
       box.appendChild(el("div", "wl-h-title", T("余额变动")));
       var t2 = el("table", "wl-table");
       var h2 = el("tr");
@@ -810,7 +817,20 @@
         h2.appendChild(el("th", "", h));
       });
       t2.appendChild(h2);
-      var TY = { recharge: T("充值入账"), refund: T("退款"), adjust: T("人工调账"), mismatch: T("金额不符"), relay: T("中转扣费") };
+      var TY = {
+        recharge: T("充值入账"),
+        refund: T("退款"),
+        adjust: T("人工调账"),
+        mismatch: T("金额不符"),
+        relay: T("中转扣费"),
+        tip_out: T("打赏支出"),
+        tip_in: T("打赏收入"),
+        compute_freeze: T("算力租用"),
+        compute_settle_in: T("算力收益"),
+        compute_refund: T("算力退回"),
+        compute_fee: T("算力服务费"),
+        compute_relay_fee: T("算力中转流量费"),
+      };
       /* 流水金额 = 鲸圆币 4 位小数（不足最小位给「<0.0001」）：云端按 1e-8 元计费，
          一笔小额扣费取整到整数币会显示成「0」（本次需求：不再取整）。 */
       var flowText = function (yuan) {
@@ -843,7 +863,7 @@
          （服务端口径），不折叠的话 20 条摘要很快被小额扣费刷满，充值与退款就看不见了。
          只合并**挨着**的那些（被打赏 / 充值隔开就断开），时间倒序里顺序即时间顺序。
          折法抽成纯函数 foldLedgerRows（放在本文件底部、随 MtWallet 暴露），冒烟能真跑。 */
-      var rows = foldLedgerRows(ST.ledger.slice(0, 20));
+      var rows = foldLedgerRows(visibleLedger.slice(0, 20));
       if (!ST.ledgerOpen) ST.ledgerOpen = {};
       /* 显示多少条：非 relay 行 + 折叠行（展开的行内逐笔另算，不占这 8 条） */
       rows.slice(0, 8).forEach(function (r) {

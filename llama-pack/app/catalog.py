@@ -1080,7 +1080,7 @@ async def _hf_search(q: str, kind: str, limit: int, sort: str) -> list[dict[str,
 
     _sync_set(phase="listing", page=1, pagesFetched=1)
     try:
-        async with httpx.AsyncClient(timeout=45.0) as client:
+        async with httpx.AsyncClient(timeout=45.0, follow_redirects=True) as client:
             r = await client.get(f"{HF_API}/models", params=params)
             r.raise_for_status()
             raw_list = r.json()
@@ -1206,7 +1206,7 @@ async def _hf_search_newest(
         pages += 1
         _sync_set(phase="listing", page=pages, pagesFetched=pages)
         try:
-            async with httpx.AsyncClient(timeout=max(3.0, min(15.0, left))) as client:
+            async with httpx.AsyncClient(timeout=max(3.0, min(15.0, left)), follow_redirects=True) as client:
                 r = await client.get(f"{HF_API}/models", params=params)
                 r.raise_for_status()
                 raw_list = r.json()
@@ -1408,7 +1408,7 @@ async def model_detail(model_id: str) -> dict[str, Any]:
         return await _with_arch(d, dict(hit))
 
     try:
-        async with httpx.AsyncClient(timeout=45.0) as client:
+        async with httpx.AsyncClient(timeout=45.0, follow_redirects=True) as client:
             r = await client.get(f"{HF_API}/models/{mid}")
             r.raise_for_status()
             raw = r.json()

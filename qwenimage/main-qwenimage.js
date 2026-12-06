@@ -28,7 +28,7 @@ const fs = require("fs");
 const os = require("os");
 const http = require("http");
 const crypto = require("crypto");
-const { spawn } = require("child_process");
+const { spawn, execFile } = require("child_process");
 
 const lock = require("../media-gen-global-lock.js");
 const pluginErrors = require("../plugin-error-repair.js");
@@ -39,6 +39,10 @@ const selfcheck = require("../plugins/plugin-selfcheck.js");
 const mirrors = require("../cn-mirrors.js");
 const bp = require("../backend-python.js");
 const fw = require("./qwenimage-workflows.js");
+const comfyWf = require("../comfy/comfy-workflows.js");
+const comfyRuntime = require("../comfy/comfy-runtime.js");
+const qwenGraphCache = comfyRuntime.createGraphCacheTracker();
+const comfyConsole = require("../comfy/main-comfy-console.js");
 
 const PLUGIN_ID = "qwen-image-local";
 const NODE_KIND = "qwenimage_gen";
@@ -186,6 +190,7 @@ function appendConsole(line) {
   try {
     if (consoleWin && !consoleWin.isDestroyed()) consoleWin.webContents.send("qwenimage:console", { line: s });
   } catch {}
+  if (_comfyReg) _comfyReg.broadcastEvent("comfy:console", { pluginId: PLUGIN_ID, line: s });
 }
 function consoleTail(maxLines) {
   try {
@@ -238,8 +243,14 @@ function broadcast(channel, payload) {
     if (consoleWin && !consoleWin.isDestroyed()) consoleWin.webContents.send(channel, payload);
   } catch {}
 }
+let sandboxProgressHook = null;
 function emitProgress(ev) {
-  broadcast("qwenimage:progress", Object.assign({ at: Date.now() }, ev || {}));
+  const payload = Object.assign({ at: Date.now() }, ev || {});
+  if (typeof sandboxProgressHook === "function") {
+    try { sandboxProgressHook(payload); } catch {}
+  }
+  broadcast("qwenimage:progress", payload);
+  if (_comfyReg) _comfyReg.broadcastEvent("comfy:progress", { pluginId: PLUGIN_ID, ...payload });
 }
 function notifyConsoleChanged() {
   broadcast("qwenimage:consoleChanged", { at: Date.now() });
@@ -598,7 +609,30 @@ async function startBackend() {
     const py = bp.quietPython(pyExe);
     appendConsole("[start] interpreter " + py);
     const args = ["main.py", "--port", String(port), "--listen", "127.0.0.1", "--disable-auto-launch"];
-    if (cfg.vramMode === "low") args.push("--lowvram");
+    let useLowVram = cfg.vramMode === "low";
+    let reserveGb = 0;
+    if (cfg.vramMode !== "normal") {
+      try {
+        const g = await queryGpu();
+        if (g && g.hasNvidia && g.totalMb > 0) {
+          const totalGb = g.totalMb / 1024;
+          const usedGb = Math.max(0, (g.usedMb || 0) / 1024);
+          const freeGb = Math.max(0, totalGb - usedGb);
+          /* 当空闲显存 < 16GB（含高显存卡被外部程序占去一半的情形），自动启用 --lowvram + --reserve-vram，
+             防止 ComfyUI 仍按总显存 24GB 缓存主模型导致 WanVAE 解码撞入共享内存卡死 */
+          if (freeGb < 16.0) useLowVram = true;
+          if (usedGb >= 3.0) {
+            reserveGb = Math.min(Math.max(1.5, Math.ceil(usedGb + 1.5)), Math.max(1.5, Math.floor(totalGb - 4)));
+          }
+          appendConsole(
+            `[start] vram free=${freeGb.toFixed(1)}G/${totalGb.toFixed(1)}G used=${usedGb.toFixed(1)}G -> lowvram=${useLowVram} reserve=${reserveGb}G`,
+          );
+        }
+      } catch {}
+    }
+    if (useLowVram) args.push("--lowvram");
+    if (reserveGb > 0) args.push("--reserve-vram", String(reserveGb));
+    startedLowVram = useLowVram;
     appendConsole("[start] flags " + args.slice(1).join(" "));
     const outFd = fs.openSync(path.join(mk(root()), "backend.log"), "a");
     let child;
@@ -646,24 +680,90 @@ async function startBackend() {
   }
 }
 
-async function stopBackend() {
-  const meta = readJson(pidMetaPath(), null);
-  if (meta && meta.pid) {
+function killPidWin(pid) {
+  const n = Number(pid);
+  if (!Number.isFinite(n) || n <= 0) return Promise.resolve();
+  return new Promise((resolve) => {
     try {
-      spawn("cmd.exe", ["/d", "/s", "/c", `taskkill /PID ${Number(meta.pid)} /T /F`], { windowsHide: true });
-    } catch {}
+      const c = spawn("cmd.exe", ["/d", "/s", "/c", `taskkill /PID ${n} /T /F`], {
+        windowsHide: true,
+      });
+      const t = setTimeout(resolve, 3500);
+      c.on("exit", () => {
+        clearTimeout(t);
+        resolve();
+      });
+      c.on("error", () => {
+        clearTimeout(t);
+        resolve();
+      });
+    } catch {
+      resolve();
+    }
+  });
+}
+
+function findListeningPid(listenPort) {
+  return new Promise((resolve) => {
+    const p = Number(listenPort);
+    if (!p || process.platform !== "win32") return resolve(0);
+    execFile("netstat.exe", ["-ano", "-p", "TCP"], { windowsHide: true, timeout: 4000 }, (err, stdout) => {
+      if (err) return resolve(0);
+      const re = new RegExp(`:${p}\\s+\\S+\\s+LISTENING\\s+(\\d+)`, "i");
+      for (const line of String(stdout || "").split(/\r?\n/)) {
+        const m = line.match(re);
+        if (m) {
+          const n = parseInt(m[1], 10);
+          if (Number.isFinite(n) && n > 0) return resolve(n);
+        }
+      }
+      resolve(0);
+    });
+  });
+}
+
+async function stopBackend() {
+  const port = Number(loadConfig().port) || DEFAULT_PORT;
+  const meta = readJson(pidMetaPath(), null);
+  const pid = meta && Number(meta.pid);
+  if (pid) await killPidWin(pid);
+  /* uv/venv trampoline 会派生独立 pythonw 监听子进程，仅杀 pidMeta 可能漏掉真实占显存的监听进程 */
+  const listenPid = await findListeningPid(port);
+  if (listenPid && listenPid !== pid) {
+    appendConsole("[stop] killing orphan port :" + port + " listener pid=" + listenPid);
+    await killPidWin(listenPid);
   }
   try {
     fs.unlinkSync(pidMetaPath());
   } catch {}
   stopGpuPolling();
+  qwenGraphCache.clear();
+  comfyRuntime.clearPortCacheTracker(port);
   appendConsole("[stop] backend stop requested");
   return { ok: true };
 }
 
+let startedLowVram = false;
+
 async function ensureReady() {
-  const port = loadConfig().port;
-  if (await probeBackend(port)) return { ok: true, port, reused: true };
+  const cfg = loadConfig();
+  const port = cfg.port;
+  if (await probeBackend(port)) {
+    if (!startedLowVram && cfg.vramMode !== "normal") {
+      try {
+        const g = await queryGpu();
+        if (g && g.hasNvidia && g.totalMb > 0) {
+          const freeGb = Math.max(0, (g.totalMb - (g.usedMb || 0)) / 1024);
+          if (freeGb < 15.5) {
+            appendConsole(`[ensure] free VRAM dropped to ${freeGb.toFixed(1)}G while running in normalvram -> restarting in --lowvram`);
+            await stopBackend();
+            return startBackend();
+          }
+        }
+      } catch {}
+    }
+    return { ok: true, port, reused: true };
+  }
   return startBackend();
 }
 
@@ -791,14 +891,58 @@ async function generate(params) {
 
   const port = ready.port || cfg.port;
   const ac = new AbortController();
+  const isSandbox = p.sandboxMode === true;
+  const silentUi = p.silentUi === true;
+  if (typeof p.onProgress === "function") sandboxProgressHook = p.onProgress;
   activeJob = { nodeId: p.nodeId || "", startedAt: Date.now(), signal: ac, promptId: "" };
   const t0 = Date.now();
+  const uploadedComfyNames = [];
+  let comfyOutputSrc = "";
   try {
+    const customWfId = resolveCustomWorkflowId(p);
+    const directGraph =
+      (p.rawGraph && typeof p.rawGraph === "object" && p.rawGraph) ||
+      (p.customWorkflowGraph && typeof p.customWorkflowGraph === "object" && p.customWorkflowGraph) ||
+      null;
+    if (customWfId || directGraph) {
+      const dir = outputRootFor(p);
+      const r = await comfyRuntime.runCustomWorkflow({
+        port,
+        library: workflowLibrary(),
+        workflowId: customWfId,
+        rawGraph: directGraph,
+        wfParams: p.wfParams,
+        wfParamValues: p.wfParamValues || p.wfValues,
+        wfOutputs: p.wfOutputs,
+        customOutputNodeId: p.customOutputNodeId,
+        seed: p.seed,
+        outDir: dir,
+        sandboxMode: isSandbox,
+        forceOutputPrefix: p.forceOutputPrefix || (isSandbox ? "mtnode_sandbox_qwen_" + (p.nodeId || "job") : ""),
+        preferredOutputKind: "image",
+        signal: ac.signal,
+        forceFresh: p.forceFresh === true,
+        onProgress: (ev) => emitProgress({ phase: "generate", ...ev }),
+      });
+      if (!r || !r.ok) {
+        throw new Error((r && (r.message || r.error)) || "自定义工作流执行失败");
+      }
+      const seconds = Math.round((Date.now() - t0) / 100) / 10;
+      emitProgress({ phase: "generate", step: "done", pct: 100, message: "出图完成", path: r.path, seconds });
+      return { ok: true, path: r.path, outputs: r.outputs, seconds, promptId: r.promptId || "" };
+    }
     const refs = (Array.isArray(p.refs) ? p.refs : []).filter((f) => f && fs.existsSync(f)).slice(0, fw.MAX_REFS);
     const uploads = [];
-    for (const f of refs) uploads.push(await uploadFile(port, f));
+    for (const f of refs) {
+      const upName = await uploadFile(port, f);
+      uploads.push(upName);
+      uploadedComfyNames.push(upName);
+    }
     let maskName = "";
-    if (p.maskPath && fs.existsSync(p.maskPath)) maskName = await uploadFile(port, p.maskPath);
+    if (p.maskPath && fs.existsSync(p.maskPath)) {
+      maskName = await uploadFile(port, p.maskPath);
+      uploadedComfyNames.push(maskName);
+    }
 
     /* 画幅入口统一在这里校验一次（按 32 对齐、256–3072），与 buildGraph 同一口径 */
     const width = fw.align32(p.width);
@@ -815,39 +959,78 @@ async function generate(params) {
       variant: p.variant || p.precision || cfg.precision,
       refs: maskName ? refs.slice(0, 1).map(() => uploads[0]) : uploads,
       mask: maskName,
-      filenamePrefix: "qwenimage",
+      filenamePrefix: isSandbox ? "mtnode_sandbox_qwen" : "qwenimage",
     });
 
-    const posted = await httpJson(port, "POST", "/prompt", { prompt: graph, client_id: "mtnode-qwenimage" }, 60000);
-    if (!posted || posted.status !== 200 || !posted.json || !posted.json.prompt_id) {
-      const detail = posted && (posted.text || "").slice(0, 600);
-      throw new Error("comfy_reject: " + detail);
+    const fp = comfyRuntime.graphExecutionFingerprint(graph);
+    if (p.forceFresh === true || qwenGraphCache.has(fp)) {
+      appendConsole("[cache] 检测到与当前 ComfyUI 会话已缓存图一致 → 清理执行缓存后重新执行");
+      await comfyRuntime.clearComfyExecutionCache(port, { unloadModels: false });
+      qwenGraphCache.clear();
     }
-    const promptId = posted.json.prompt_id;
-    activeJob.promptId = promptId;
-    emitProgress({ phase: "generate", step: "queued", message: "已提交 ComfyUI", promptId });
 
-    const entry = await waitPrompt(port, promptId, ac.signal);
+    let promptId = "";
+    let entry = null;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const runGraph = comfyRuntime.stampOutputNodePrefixes(graph);
+      const posted = await httpJson(port, "POST", "/prompt", { prompt: runGraph, client_id: "mtnode-qwenimage" }, 60000);
+      if (!posted || posted.status !== 200 || !posted.json || !posted.json.prompt_id) {
+        const detail = posted && (posted.text || "").slice(0, 600);
+        throw new Error("comfy_reject: " + detail);
+      }
+      promptId = posted.json.prompt_id;
+      activeJob.promptId = promptId;
+      emitProgress({ phase: "generate", step: "queued", pct: 20, message: "已提交 ComfyUI", promptId });
+
+      entry = await waitPrompt(port, promptId, ac.signal);
+      if (attempt === 0 && comfyRuntime.isFullyCachedExecution(runGraph, entry && entry.status && entry.status.messages)) {
+        appendConsole("[cache] ComfyUI 命中预存执行缓存 → 清理执行缓存并重试一次");
+        try {
+          await httpJson(port, "POST", "/free", { unload_models: true, free_memory: true }, 20000);
+        } catch {}
+        qwenGraphCache.clear();
+        comfyRuntime.clearPortCacheTracker(port);
+        await new Promise((res) => setTimeout(res, 800));
+        continue;
+      }
+      break;
+    }
+    qwenGraphCache.mark(fp);
     const img = firstImageOf(entry);
     if (!img) throw new Error("no_output: ComfyUI 完成但没有返回图像");
     const src = path.join(comfyRoot(cfg.installDir), "output", img.subfolder || "", img.filename);
+    comfyOutputSrc = src;
     if (!fs.existsSync(src)) throw new Error("output_missing: " + src);
 
     const dir = outputRootFor(p);
     const out = uniquePath(dir, "qwen-image-" + stamp(), ".png");
     fs.copyFileSync(src, out);
     const seconds = Math.round((Date.now() - t0) / 100) / 10;
-    emitProgress({ phase: "generate", step: "done", message: "出图完成", path: out, seconds });
+    emitProgress({ phase: "generate", step: "done", pct: 100, message: "出图完成", path: out, seconds });
     appendConsole("[gen] done in " + seconds + "s -> " + out);
     return { ok: true, path: out, seconds, promptId };
   } catch (e) {
     const msg = String((e && e.message) || e);
     appendConsole("[gen] failed: " + msg);
-    if (msg !== "cancelled") reportErr("generate_failed", "出图失败：" + msg.slice(0, 500), { phase: "generate" });
+    if (msg !== "cancelled" && !silentUi) reportErr("generate_failed", "出图失败：" + msg.slice(0, 500), { phase: "generate" });
     emitProgress({ phase: "generate", step: "error", message: msg.slice(0, 300), error: true });
     return { ok: false, error: msg === "cancelled" ? "cancelled" : "generate_failed", message: msg };
   } finally {
+    sandboxProgressHook = null;
     activeJob = null;
+    /* 沙箱模式阅后即焚：清理本次上传到 ComfyUI input/ 与生成的 output/ 临时文件 */
+    if (isSandbox) {
+      try {
+        if (comfyOutputSrc && fs.existsSync(comfyOutputSrc)) fs.unlinkSync(comfyOutputSrc);
+      } catch {}
+      const inDir = path.join(comfyRoot(cfg.installDir), "input");
+      for (const nm of uploadedComfyNames) {
+        try {
+          const fp = path.join(inDir, String(nm || ""));
+          if (nm && fs.existsSync(fp)) fs.unlinkSync(fp);
+        } catch {}
+      }
+    }
   }
 }
 
@@ -909,7 +1092,84 @@ async function statusForUi() {
   };
 }
 
+let _wfLibrary = null;
+let _comfyEditor = null;
+let _comfyReg = null;
+
+function builtinTemplates() {
+  return [
+    {
+      id: "builtin:int8",
+      mode: "int8",
+      title: "Qwen Image 2.1 · INT8 标准（40 步）",
+      notes: "官方原生节点链：UNETLoader + CLIPLoader(qwen_image) + TextEncodeQwenImage21 + KSampler + SaveImage。",
+      graph: fw.buildGraph({ variant: "int8", prompt: "a red fox standing in fresh snow", width: 1024, height: 1024, steps: 40, cfg: 1, seed: 42 }),
+    },
+    {
+      id: "builtin:turbo",
+      mode: "turbo",
+      title: "Qwen Image 2.1 · Turbo INT8（8 步）",
+      notes: "官方 8 步 ManualSigmas + SamplerCustomAdvanced 快速出图模板。",
+      graph: fw.buildGraph({ variant: "turbo", prompt: "a red fox standing in fresh snow", width: 1024, height: 1024, steps: 8, cfg: 1, seed: 42 }),
+    },
+    {
+      id: "builtin:edit",
+      mode: "edit",
+      title: "Qwen Image 2.1 · 多参考图编辑",
+      notes: "通过 TextEncodeQwenImage21.images.image_1..N 进行参考图编辑。",
+      graph: fw.buildGraph({ variant: "int8", prompt: "edit the portrait into cyberpunk neon night", width: 1024, height: 1024, steps: 40, cfg: 1, seed: 42, refs: ["example_ref.png"] }),
+    },
+  ];
+}
+
+function workflowLibrary() {
+  const dataDir = typeof getDataDir === "function" ? getDataDir() : root();
+  const cDir = comfyRoot(loadConfig().installDir);
+  const wfDir = cDir ? path.join(cDir, "user", "default", "workflows") : "";
+  if (!_wfLibrary) {
+    _wfLibrary = comfyWf.createWorkflowStore({
+      pluginId: PLUGIN_ID,
+      dataDir,
+      builtinTemplates: builtinTemplates(),
+      comfyUserWorkflowsDir: wfDir,
+      defaultOutputKind: "image",
+    }).library;
+  } else {
+    _wfLibrary.setComfyDir(wfDir);
+  }
+  return _wfLibrary;
+}
+
+function resolveCustomWorkflowId(params) {
+  const o = params && typeof params === "object" ? params : {};
+  const direct = String(o.customWorkflowId || "").trim();
+  if (direct) return direct;
+  const legacy = String(o.workflowId || "").trim();
+  if (!legacy) return "";
+  try {
+    return workflowLibrary().get(legacy) ? legacy : "";
+  } catch {
+    return "";
+  }
+}
+
+function comfyEditorCtrl() {
+  if (!_comfyEditor) {
+    _comfyEditor = comfyRuntime.createComfyEditorController({
+      pluginId: PLUGIN_ID,
+      getLibrary: () => workflowLibrary(),
+      getComfyDir: () => comfyRoot(loadConfig().installDir),
+      getPort: () => Number(loadConfig().port) || DEFAULT_PORT,
+      ensureRunning: () => ensureReady(),
+      onWorkflowSynced: (info) => { if (_comfyReg) _comfyReg.notifyWorkflowSynced(info); },
+      broadcast: (ch, payload) => { if (_comfyReg) _comfyReg.broadcastEvent(ch, payload); },
+    });
+  }
+  return _comfyEditor;
+}
+
 function openConsoleWindow() {
+  if (_comfyReg) return _comfyReg.openConsoleWindow();
   if (consoleWin && !consoleWin.isDestroyed()) {
     consoleWin.show();
     consoleWin.focus();
@@ -936,6 +1196,9 @@ function openConsoleWindow() {
   return { ok: true };
 }
 function closeConsoleWindow() {
+  if (_comfyReg) {
+    try { _comfyReg.closeConsoleWindow(); } catch {}
+  }
   try {
     if (consoleWin && !consoleWin.isDestroyed()) consoleWin.close();
   } catch {}
@@ -1003,7 +1266,10 @@ function vramHooks() {
     isBusy: () => !!(activeJob && activeJob.nodeId),
     soft: async () => {
       try {
-        await httpJson(loadConfig().port, "POST", "/free", { unload_models: true, free_memory: true }, 20000);
+        const port = loadConfig().port;
+        await httpJson(port, "POST", "/free", { unload_models: true, free_memory: true }, 20000);
+        qwenGraphCache.clear();
+        comfyRuntime.clearPortCacheTracker(port);
         return { ok: true };
       } catch (e) {
         return { ok: false, error: String((e && e.message) || e) };
@@ -1062,6 +1328,73 @@ function registerQwenImageIpc(opts) {
   lock.registerHostProbe("qwenimage", {
     isBusy: () => (activeJob && activeJob.nodeId) || "",
     isAlive: () => backendRunning(),
+  });
+
+  _comfyReg = comfyConsole.registerComfyPlugin({
+    pluginId: PLUGIN_ID,
+    title: "Qwen Image 2.1",
+    subtitle: "7B DiT 出图（独立 ComfyUI :8196 · INT8 40 步 / Turbo 8 步 / 原生透明背景 / 自定义工作流）",
+    defaultPort: DEFAULT_PORT,
+    nodeKind: NODE_KIND,
+    defaultOutputKind: "image",
+    getPort: () => Number(loadConfig().port) || DEFAULT_PORT,
+    getComfyDir: () => comfyRoot(loadConfig().installDir),
+    getLibrary: () => workflowLibrary(),
+    getEditor: () => comfyEditorCtrl(),
+    getStatus: async () => {
+      const st = await statusForUi();
+      return {
+        ...st,
+        config: { precision: st.precision, vramMode: st.vramMode },
+      };
+    },
+    start: () => startBackend(),
+    stop: () => stopBackend(),
+    forceKill: () => stopBackend(),
+    gpuProbe: () => queryGpu(),
+    consoleTail: (n) => ({ ok: true, text: consoleTail(n) }),
+    consoleClear: () => {
+      try { fs.writeFileSync(consoleLogPath(), "", "utf8"); } catch {}
+      return { ok: true };
+    },
+    setRuntimeConfig: async (patch) => {
+      const p = patch || {};
+      const next = {};
+      if (p.precision != null) next.precision = p.precision === "turbo" ? "turbo" : "int8";
+      if (p.vramMode != null) next.vramMode = ["auto", "low", "normal"].includes(p.vramMode) ? p.vramMode : "auto";
+      saveConfig(next);
+      return { ok: true, config: loadConfig() };
+    },
+    runPlayground: async (pl) => generate({
+      nodeId: "playground",
+      customWorkflowId: pl.workflowId,
+      wfParams: pl.wfParams,
+      wfParamValues: pl.wfParamValues,
+      wfOutputs: pl.wfOutputs,
+      seed: Math.floor(Math.random() * 1e9),
+    }),
+    cancelGenerate: () => cancelGenerate(),
+    runtimeFields: [
+      {
+        key: "precision",
+        label: "默认量化档位",
+        type: "select",
+        options: [
+          { value: "int8", label: "INT8（7.3GB · 默认 · 40 步）" },
+          { value: "turbo", label: "Turbo INT8（7.3GB · 官方 8 步）" },
+        ],
+      },
+      {
+        key: "vramMode",
+        label: "显存策略",
+        type: "select",
+        options: [
+          { value: "auto", label: "自动（按空闲显存切换）" },
+          { value: "normal", label: "常规（normalvram）" },
+          { value: "low", label: "低显存（lowvram）" },
+        ],
+      },
+    ],
   });
 
   ipcMain.handle("qwenimage:getStatus", async () => statusForUi());
@@ -1125,6 +1458,15 @@ function shutdownQwenImageUiOnly() {
   closeConsoleWindow();
 }
 
+function getInstalledWeights() {
+  try {
+    const cfg = loadConfig();
+    return comfyRuntime.listInstalledWeights(comfyRoot(cfg.installDir)).flat || [];
+  } catch {
+    return [];
+  }
+}
+
 module.exports = {
   registerQwenImageIpc,
   statusForUi,
@@ -1134,6 +1476,8 @@ module.exports = {
   stopBackend,
   ensureReady,
   selfcheckQwenImage,
+  workflowLibrary,
+  getInstalledWeights,
   vramHooks,
   shutdownQwenImageUiOnly,
   PLUGIN_ID,

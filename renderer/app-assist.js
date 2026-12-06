@@ -227,6 +227,32 @@ function assistCanvasTurnRelated(text) {
   return agentCanvasTurnRelated(text, null);
 }
 
+/* 简单闲聊 / 问答路由（默认档与纯净档共用）：短句、无文件/网址/画布/开发/规划/图片/联网搜索/反查意图 → 走无工具零冗余快径 */
+function agentIsSimpleChatTurn(text, hist, opts) {
+  opts = opts || {};
+  if (
+    opts.planMode ||
+    opts.hotfix ||
+    opts.devContract ||
+    opts.planCarry ||
+    opts.hasImages ||
+    opts.hasFiles ||
+    opts.skillWrap
+  ) {
+    return false;
+  }
+  const s = String(text == null ? "" : text).trim();
+  if (!s || s.length > 140) return false;
+  const checkRe =
+    /@[^\s@]|[a-zA-Z]:\\|\/[\w.-]+\/|https?:\/\/|localhost|\.(?:js|mjs|cjs|ts|tsx|py|json|md|yml|yaml|html|css|ps1|sh|txt|csv|log|pdf|png|jpg|svg)\b|(?:画布|节点|连线|端口|端子|排版|分组|工作流|流程图|智能节点|开发节点|批处理|数据库|事实库|素材|清单|文件|目录|路径|读写|读取|写入|修改|新建|创建|删除|重构|实现|开发|搭建|设计|优化|迁移|集成|排查|修复|调试|测试|运行|执行|编译|安装|部署|代码|源码|函数|接口|脚本|命令|终端|项目|仓库|日志|配置|报错|异常|浏览器|网页|网站|截图|截屏|音频|视频|字幕|转写|ffmpeg|技能|应用|插件|窗口|计划|方案|规划|拆解|步骤|任务清单|并行|子代理|图片|图像|识图|搜索|联网|查一下|查询|最新|今日|今天|天气|新闻|回忆|刚才|之前|上文|历史|记住|canvas|\bnode\b|workflow|superConnect|bug|error|fix|debug|implement|build|create|edit|write|read|run|test|install|refactor|shell|cmd|powershell|npm|python|plan|todo|subagent|browser|plugin|skill|image|screenshot|search|web|google|recall|remember|history|weather|news)/i;
+  if (checkRe.test(s)) return false;
+  const back = Array.isArray(hist) ? hist.slice(-4) : [];
+  for (const h of back) {
+    if (checkRe.test(String(h || ""))) return false;
+  }
+  return true;
+}
+
 /* ── 「先拷问需求（grill-me）」：会话窗口 + 右侧助手栏的模式开关（本次开发需求）──
    口径（用户拷问四轮已确认）：
      · 会话级缺省开（st.grill：没写过 = 开，点关之后这条会话记住，随会话落盘）；
@@ -2670,7 +2696,7 @@ async function assistSend(text, opts) {
     "  · 图像参考节点用 kind input_image，把本机绝对路径写进 imagePath（应用会复制进画布资产），已知路径就不要让用户再拖拽；多图 batch:true + imagePaths。\n" +
     "  · 改节点模型：create/update 传 model，文本 / 图像节点配 providerId（服务商 id 或唯一名称），智能任务配 provider（deepseek-official 或 mtnode_<id> / 名称）。\n" +
     "  · 工具回执（created[] / updated[] / hasImage / warnings）才是事实依据：没出现在回执里的结果，不要向用户声称已完成。\n" +
-    "  · 音 / 视频生成节点（music_gen / breeze_gen / video_gen / remotion）的后端、outputPath、抽卡与显存互斥口径见技能 mtnode-media-gen-nodes；写 music_gen / yue_gen 的风格提示词与歌词先加载内置技能 minimax-music-prompt / minimax-music-lyrics（提示词 = 一段六句英文散文，不是标签堆）；批次与文生图的防 N² 细则见技能 mtnode-canvas-edit-rules（细则再进 mtnode-canvas-batch-safety）。\n";
+    "  · 音 / 视频生成节点（yue_gen / breeze_gen / video_gen / remotion）的后端、outputPath、抽卡与显存互斥口径见技能 mtnode-media-gen-nodes；写 yue_gen 的风格提示词与歌词先加载内置技能 minimax-music-prompt / minimax-music-lyrics（提示词 = 一段六句英文散文，不是标签堆）；批次与文生图的防 N² 细则见技能 mtnode-canvas-edit-rules（细则再进 mtnode-canvas-batch-safety）。\n";
   /* @引用、save / wait_file、端子与批次规则已由技能 mtnode-canvas-edit-rules 承载
      （mtnode_canvas_edit 只留卡口与一句指向）；这里只留助手侧的排版动作。 */
   const layoutRules = assistCanvasFree
@@ -3351,7 +3377,7 @@ function canvasWfIdForNode(node) {
 /* ── 自检与长时纪律（会话系统提示的行为纪律，唯一一处）────────────────────
    瘦身口径（用户已确认）：系统提示只留**四条硬闸短句**，「可删软性建议，只留硬闸」——
    理由、做法、清单与留痕细则搬到内置技能 mtnode-agent-skills/mtnode/self-check/SKILL.md，
-   这里只留一句指向。删掉的软性条目（不空转、长任务建图建议、浏览器留痕）都在技能里。
+   这里只留一句指向。删掉的软性条目（不空转、浏览器留痕）都在技能里。
    保留的四条：
      · 问用户的两个入口（浏览器 → browser_help，其余 → ask_user_question）；
      · 两道自检（阶段自检 + 交付前全检）；
@@ -3365,7 +3391,7 @@ const SELF_CHECK_DISCIPLINE =
   "· 自检两道：每个阶段 / 大步骤后自检一次（产出对不对、证据齐不齐），交付前对照最初目标做一次全检，漏项与猜测都算不合格。\n" +
   "· todo_write 清单随手收口：每条做完立刻标 completed，交付前把整份状态写死，绝不留模糊条目收尾。\n" +
   "· 产出与原目标不符或缺证据时：先自己修好 / 补证据并重跑那一步，修不好才带「试过什么、卡在哪、需要什么」来问；硬断言必须给可复核依据（来源 URL / 命令输出摘要 / 文件或截图绝对路径），拿不到就说「未验证」，不用印象补全。\n" +
-  "细则（自修口径、证据形态、不空转、长任务建图建议、浏览器留痕）见技能 mtnode-self-check。";
+  "细则（自修口径、证据形态、不空转、浏览器留痕）见技能 mtnode-self-check。";
 
 /* 快速热修轮的「自检与硬闸」变体（用户口径：热修只求最快且高效地修完）：
    上面那段里有两条正好在拖慢热修 —— 「每个阶段 / 大步骤后自检一次 + 交付前全检」
@@ -3399,9 +3425,8 @@ function agentSessions() {
       s.titleAuto = !!s.titleAuto;
       s.titleLocked = !!s.titleLocked;
     }
-  /* 计划闸豁免位水合：noPlanFlow（长任务新建窗的引导建图会话）与 ltBound（长任务环节的
-     运行档案会话）都参与 app-plan.js 的 planFlowExemptSession 判据；落盘见 persistAgentSession，
-     这里把从配置载回 / 旧存档缺位的会话归一好，保证重启后这类会话仍不走普通会话计划线。 */
+  /* 计划闸豁免位水合：noPlanFlow 与 imAgent 参与 app-plan.js 的 planFlowExemptSession 判据；
+     落盘见 persistAgentSession，这里把从配置载回 / 旧存档缺位的会话归一好。 */
   for (const s of S.agentSessions)
     if (s) {
       s.noPlanFlow = !!s.noPlanFlow;
@@ -3409,14 +3434,6 @@ function agentSessions() {
       /* 画布助手会话标记（本轮需求）：老存档没有这一位 → false = 普通会话 */
       s.assist = !!s.assist;
       s.assistEnded = !!s.assistEnded;
-      s.ltBound =
-        s.ltBound && typeof s.ltBound === "object"
-          ? {
-              wfId: String(s.ltBound.wfId || ""),
-              runId: String(s.ltBound.runId || ""),
-              path: String(s.ltBound.path || ""),
-            }
-          : null;
     }
   /* 从配置载回的会话做一次水合（planDelivered / plan → 运行时字段）；
      水合过就有 _planHydrated 标记，后续调用只是几次属性读，开销可忽略。 */
@@ -4720,7 +4737,7 @@ function agentSessionMetaForDisk(s) {
     /* 开发绑定会话「不读画布」标记：必须随会话落盘（丢了可见集漂移 → 换 runtime 冷起） */
     noCanvasRead: !!s.noCanvasRead,
     canvasFree: !!s.canvasFree,
-    /* 「不走普通会话计划这条线」：长任务新建窗的引导建图会话由 app-longtask-guide.js 置位 */
+    /* 「不走普通会话计划这条线」 */
     noPlanFlow: !!s.noPlanFlow,
     /* IM 远控固定会话标记：重启后继续识别，用于豁免计划块与精简工具集 */
     imAgent: !!s.imAgent,
@@ -4732,15 +4749,6 @@ function agentSessionMetaForDisk(s) {
     /* 助手栏运行区（计划 / 清单 / 队列 / 暂停）那一行的展开态：会话自己的字段，
        与 todosCollapsed / planCollapsed 同族 —— 每条会话各记各的，重启后照旧。 */
     assistRunOpen: !!s.assistRunOpen,
-    /* 长任务环节绑定标记（app-longtask.js 的 ltBindAgentSession 写）：{wfId,runId,path} */
-    ltBound:
-      s.ltBound && typeof s.ltBound === "object"
-        ? {
-            wfId: String(s.ltBound.wfId || ""),
-            runId: String(s.ltBound.runId || ""),
-            path: String(s.ltBound.path || ""),
-          }
-        : null,
     draft: s._draft || "",
     archived: !!s.archived,
     /* 时间戳：索引的排序基准（正文没读回来时左栏按它排；读回来也不改口径） */
@@ -6941,12 +6949,12 @@ function agentModeEntryOf(key) {
     return {
       key: "pure",
       label: "纯净模式",
-      hint: "纯净模式：移除全部 system prompt 与运行时上下文，只摘掉 MTNode 自己注入的工具（画布 / 数据库 / 浏览器 / 识图子代理等）；模型自带的读写 / 命令 / 联网 / 识图照常可用",
+      hint: "纯净模式：移除全部 system prompt、技能清单与运行时上下文，摘掉 MTNode 与重型编排工具，仅保留核心基础能力（读写 / 命令 / 联网 / 识图）",
       on: !!st.pure,
       /* 开关 tooltip 复用已有整句词条（中英成对），不另造碎片键 */
       title: st.pure
         ? "纯净模式：开启中，点击关闭（MTNode 工具已摘，模型自带能力保留）"
-        : "纯净模式：移除全部 system prompt 与运行时上下文，只摘掉 MTNode 自己注入的工具（画布 / 数据库 / 浏览器 / 识图子代理等）；模型自带的读写 / 命令 / 联网 / 识图照常可用",
+        : "纯净模式：移除全部 system prompt、技能清单与运行时上下文，摘掉 MTNode 与重型编排工具，仅保留核心基础能力（读写 / 命令 / 联网 / 识图）",
       toggle: () => {
         st.pure = st.pure !== true;
         /* 用户亲手点过 → 打上「语义已迁移」标记：否则 agentSessions() 的老存档迁移下一次
@@ -7117,10 +7125,10 @@ function agentModeEntryOf(key) {
       key: "assistPure",
       label: "纯净模式",
       hint:
-        "纯净模式：移除全部 system prompt 与运行时上下文，只摘掉 MTNode 自己注入的工具（画布 / 数据库 / 浏览器 / 识图子代理等）；模型自带的读写 / 命令 / 联网 / 识图照常可用",
+        "纯净模式：移除全部 system prompt、技能清单与运行时上下文，摘掉 MTNode 与重型编排工具，仅保留核心基础能力（读写 / 命令 / 联网 / 识图）",
       title: on
         ? "纯净模式：开启中，点击关闭（MTNode 工具已摘，模型自带能力保留）"
-        : "纯净模式：移除全部 system prompt 与运行时上下文，只摘掉 MTNode 自己注入的工具（画布 / 数据库 / 浏览器 / 识图子代理等）；模型自带的读写 / 命令 / 联网 / 识图照常可用",
+        : "纯净模式：移除全部 system prompt、技能清单与运行时上下文，摘掉 MTNode 与重型编排工具，仅保留核心基础能力（读写 / 命令 / 联网 / 识图）",
       on,
       onPick() {
         agentAssistSwitchSet("pure", !agentAssistSwitchOn("pure"));
@@ -7843,7 +7851,6 @@ const DSH_TOOL_TITLE_RULES = [
   [/^mtnode_assets$/i, "素材库"],
   /* 真机调试（只有应用开发会话注册它）：开应用窗口、点、读文字、截图 */
   [/^mtnode_gui$/i, "调试应用窗口"],
-  [/^lt_state$/i, "长任务状态"],
   [/^browser_launch$/i, "浏览器启动"],
   [/^browser_snapshot$/i, "浏览器快照"],
   [/^browser_navigate$/i, "浏览器导航"],
@@ -10582,7 +10589,21 @@ function dshThinkMdHtml(raw) {
   try {
     if (typeof rvMarkdownHtml === "function") {
       const h = rvMarkdownHtml(esc);
-      if (h) return h;
+      if (h) {
+        if (
+          typeof window !== "undefined" &&
+          window.MTRender &&
+          typeof window.MTRender.unescapeCodeBlocks === "function"
+        ) {
+          return window.MTRender.unescapeCodeBlocks(h);
+        }
+        return String(h).replace(
+          /(<code\b[^>]*>)([\s\S]*?)(<\/code>)/gi,
+          function (_m, o, inner, c) {
+            return o + inner.replace(/&amp;(quot|lt|gt|amp|#39|#x27);/g, "&$1;") + c;
+          },
+        );
+      }
     }
   } catch (_) {}
   return typeof plainTextToLinkHtml === "function" ? plainTextToLinkHtml(s) : esc;
@@ -16161,30 +16182,10 @@ function renderAgentSessionRaw(opts) {
     inp.placeholder = chatEnterSend
       ? I18n.t("描述任务…（Enter 发送，Shift+Enter 换行；输入 / 呼出技能与命令）")
       : I18n.t("描述任务…（Enter 换行，Ctrl+Enter 发送；输入 / 呼出技能与命令）");
-    if (st.ltBound)
-      inp.title = I18n.t("由长任务驱动：你发的消息会排队等本轮结束（不会插话打断）");
-    else inp.removeAttribute("title");
+    inp.removeAttribute("title");
   }
-  /* 长任务驱动的绑定会话：输入区头部（chips 上方）挂一条归属说明。
-     这条会话的运行由长任务引擎点火（app-longtask.js），用户看到的「运行中」
-     不是等他插话的那一轮 —— 明说「由长任务驱动」，就不会误以为能直接对话打断；
-     真要发消息仍走现成队列（app-boot.js doSend 的忙时入队），发送逻辑一行不改。 */
   const composer = inp ? inp.closest(".agent-composer") : null;
   if (composer) {
-    let ltNote = composer.querySelector(".agent-lt-note");
-    if (st.ltBound) {
-      if (!ltNote) {
-        ltNote = document.createElement("div");
-        ltNote.className = "agent-lt-note";
-        composer.insertBefore(ltNote, composer.firstChild);
-      }
-      ltNote.textContent = I18n.t("由长任务驱动 · 这条会话归长周期任务所有");
-      ltNote.title = I18n.t(
-        "过程与结果由长任务自动写入；运行中你发的消息会排在后面等本轮结束，不会打断它",
-      );
-    } else if (ltNote) {
-      ltNote.remove();
-    }
     /* 助手会话（本轮需求 · 会话为主体）：不再往输入框上方摆任何身份 / 运行态说明 ——
        它与会话列表里任何一条会话长得一样（唯一标识是左栏那枚「助手」徽标），
        运行中能不能发由发送按钮自己表达（忙 = 排队 / 终止），不另写「只读」这类话。 */
@@ -16590,28 +16591,13 @@ function renderAgentSessionSidebar() {
        开发 / 细化 / 问询 / 建议这类节点绑定会话标题已写着「开发 · 模块名」，
        行内不再追加（两行元信息挤在一起，噪声盖过信息），归属仍留在悬浮说明里。 */
     const canvasShown = sessionIsDevBoundTitle(s) ? "" : sessionCanvasName(s);
-    /* 长任务归属徽标：st.ltBound = 这条会话由长周期任务的某个环节驱动
-       （app-longtask.js 的 ltBindAgentSession 写）。标题前缀「长任务 · 任务名 · 环节」
-       可能被用户改名或行宽省略，所以再挂一枚小徽标 —— 扫一眼列表就能分出
-       「哪条不是我自己的会话」。它说明身份，不随悬停让位（与「▣ 所属画布」不同）。 */
-    /* 画布助手会话徽标（本轮需求 · 共识 q3）：助手对话就是一条普通会话，
-       靠这枚徽标把它与「你自己起的会话」分开；说明身份、不随悬停让位。 */
     let asEl = null;
     if (s.assist) {
       asEl = document.createElement("span");
-      asEl.className = "side-sess-lt";
+      asEl.className = "side-sess-as";
       asEl.textContent = I18n.t("助手");
       asEl.title = I18n.t(
         "右侧画布助手的会话：与助手栏是同一份对话；清空＝在这里换一条新的",
-      );
-    }
-    let ltEl = null;
-    if (s.ltBound) {
-      ltEl = document.createElement("span");
-      ltEl.className = "side-sess-lt";
-      ltEl.textContent = I18n.t("长任务");
-      ltEl.title = I18n.t(
-        "由长任务驱动：这条会话归长周期任务的环节所有，过程与结果自动写入；你的消息会排队等本轮结束（不打断运行）",
       );
     }
     let wfEl = null;
@@ -16772,7 +16758,6 @@ function renderAgentSessionSidebar() {
     row.appendChild(stt);
     row.appendChild(nm);
     if (asEl) row.appendChild(asEl);
-    if (ltEl) row.appendChild(ltEl);
     if (baEl) row.appendChild(baEl);
     if (subEl) row.appendChild(subEl);
     if (wsBadEl) row.appendChild(wsBadEl);
@@ -17870,11 +17855,10 @@ function agentSteerSettleRound(st) {
        （它自己会在「这一轮已经结束 / 引擎不支持」时回落成立即发送或排队，一字不丢）。
    · doSend 的三个入口（Enter / Ctrl+Enter / ↑ 按钮）共用这一对，行为不可能分叉。
 
-   ── 不弹卡的四种情形（一律按旧口径排队，老运行时行为一字不变）──────────
-     ① st.ltBound（长任务绑定会话：那一轮由长任务驱动，插话没有意义）；
-     ② agentSteerCapable() 为假（老主进程 / preload 没有 dshSteer）；
-     ③ S._steerUnsupported（引擎已明确没有 session/steer，见 agentSteerNow）；
-     ④ 设置里记住了「直接排队 / 直接插话」（config.dsh.busySend，缺省 'ask' 才问）。
+   ── 不弹卡的三种情形（一律按旧口径排队，老运行时行为一字不变）──────────
+     ① agentSteerCapable() 为假（老主进程 / preload 没有 dshSteer）；
+     ② S._steerUnsupported（引擎已明确没有 session/steer，见 agentSteerNow）；
+     ③ 设置里记住了「直接排队 / 直接插话」（config.dsh.busySend，缺省 'ask' 才问）。
 
    ── 卡片纪律 ───────────────────────────────────────────────────
    · persistent 浮层（AGENTS.md）：没有蒙层，点外部 / 点输入框都不关，关闭只走窗内按钮 / Esc；
@@ -17911,10 +17895,9 @@ function busySendAskMode() {
   }
 }
 
-/* 这一条会话为什么弹不出卡（返回空串 = 可以问）。四种情形见上面注释。 */
+/* 这一条会话为什么弹不出卡（返回空串 = 可以问）。三种情形见上面注释。 */
 function busySendAskWhyNoCard(st) {
   if (!st) return "no-session";
-  if (st.ltBound) return "lt-bound";
   if (!agentSteerCapable()) return "no-bridge";
   if (S._steerUnsupported) return "unsupported";
   return "";
@@ -19508,16 +19491,40 @@ async function agentSessionSend(text, opts) {
         })
       : "";
   const hist = histNote ? histNote + (histBody ? "\n\n" + histBody : "") : histBody;
+  const pureMode = !!st.pure;
+  const planMode = !!st.planNext;
+  const overclockOn = !!st.overclock;
+  const modeDevContract = !!String(st._devContract || "").trim();
+  const hotfixTurn =
+    !pureMode &&
+    hotfixTurnOn(st, {
+      autoContinue: !!opts._autoContinue,
+      resumeRound,
+      devContract: !!modeDevContract,
+      hotfixOverride: opts.hotfixOverride,
+    });
+  const roundImages =
+    resumeRound || typeof dshRunImages !== "function" ? [] : dshRunImages(t);
+  const chatBareTurn = agentIsSimpleChatTurn(t, turnUserHistory, {
+    planMode,
+    hotfix: hotfixTurn,
+    devContract: !!modeDevContract || !!devContractMsg,
+    planCarry: typeof planCarryOpen === "function" && planCarryOpen(st),
+    hasImages: roundImages.length > 0,
+    hasFiles: roundFiles.length > 0,
+    skillWrap: !!skillWrap,
+  });
+  const chatSlimTurn = !pureMode && chatBareTurn;
   /* 「任务流程」指令：会话里已有未跑完的计划时注入的是「沿用 / 续跑」那段，
-     而不是逼模型再规划一份新的（新旧计划互相覆盖 · 已执行项被重跑） */
+     而不是逼模型再规划一份新的（新旧计划互相覆盖 · 已执行项被重跑）；纯净模式或简单问答跳过。 */
   let flowText = "";
   try {
-    if (resumeRound || todoSyncMsg) flowText = "";
+    if (resumeRound || todoSyncMsg || pureMode || chatSlimTurn) flowText = "";
     else if (typeof planFlowInjectText === "function")
-      flowText = String(planFlowInjectText(st, opts, planExecMsg) || "");
+      flowText = String(planFlowInjectText(st, opts, planExecMsg, t) || "");
     else if (
       typeof planFlowInjectNeeded === "function" &&
-      planFlowInjectNeeded(st, opts, planExecMsg) &&
+      planFlowInjectNeeded(st, opts, planExecMsg, t) &&
       typeof planFlowDirective === "function"
     )
       flowText = planFlowDirective();
@@ -19533,13 +19540,16 @@ async function agentSessionSend(text, opts) {
     (typeof planFlowAsksForNewPlan !== "function" ||
       planFlowAsksForNewPlan(flowText));
   /* 技能轮：用户原话并进技能任务书（skillTaskPrompt），「任务流程」指令被它取代；
-     普通轮：用户原话在前、注入指令在后。首轮（hist 为空）同样走这一条 ——
-     原先把长契约排在用户原话之前、只补一枚「用户(最新)：」标记是不够的：
-     模型仍会把整条消息当成系统设定（首轮正文被忽略的现场，见 app-plan.js 的
-     agentUserTurnInput 注释）。 */
+     纯净模式或简单问答首轮直接发原文；普通轮：用户原话在前、注入指令在后。 */
   const flowInjected = skillWrap ? "" : flowText;
   const latest = skillWrap ? skillTaskPrompt(skillWrap) : t;
-  let input = resumeRound
+  const rawTurnOk =
+    (pureMode || chatSlimTurn || chatBareTurn) &&
+    !hist &&
+    !flowInjected &&
+    !planMode &&
+    !overclockOn;
+  let input = resumeRound || rawTurnOk
     ? latest
     : typeof agentUserTurnInput === "function"
       ? agentUserTurnInput(hist, flowInjected, latest)
@@ -19567,49 +19577,28 @@ async function agentSessionSend(text, opts) {
   }
   /* 规划模式：本轮只出计划，不做任何改动（系统提示 + 用户指令双重约束，
      画布 / 应用改动另由宿主在 handleCanvasEvent 中硬性拒绝） */
-  const planMode = !!st.planNext;
   if (planMode)
     input = PS("flow.plan_mode_directive", PLAN_MODE_USER_DIRECTIVE) + input;
   /* 超频模式（会话级开关 st.overclock）：思考档强制 Max，并注入极限测试提示词 */
-  const overclockOn = !!st.overclock;
   if (overclockOn) input = PS("flow.overclock_directive", OVERCLOCK_DIRECTIVE) + input;
   /* 提示词档位（用户口径 · 三档互斥，判据只在这里定一次）：
      · "none" 纯 净 模 式（st.pure）= **真正的无 prompt**：整段 systemPrompt 置空 —— 人设 /
        自检 / 反查 / 真机调试 / 开发任务书 / 拷问与热修契约一个都不拼；网关侧按 pure 标记
        强制空预设文本，运行时 pure-prompt 插件再把 sections / contexts 清空。
-     · "trim" 基 线 档（纯净关、其它模式也关）= 命中表（renderer/app-prompt-sections.js 的
-       promptTrimSections）：只发本轮原话命中的分节，一节都没命中就什么都不发 ——
-       这正是「纯净模式」改语义之前的那份设置，现在成了普通轮的默认。
-     · "full" 全 量 档（开着「先拷问需求 / 快速热修」）= 那两段契约必须贴进 system prompt，
-       所以这一轮回落到全量注入。
-     **工具侧口径（用户口径 · 本轮修正）**：纯净轮只摘 MTNode 注入的工具 —— 网关按 pure 位注入
-     MTNODE_PURE_TOOLS，运行时装 restrict({ deny: PURE_DROP_TOOLS })：画布 / 数据库 /
-     识图子代理 / 浏览器 / 媒体 / 素材摘掉，引擎自带的读写 / 命令 / 联网 / read_image 识图 /
-     待办 / 子代理一律保留（真源 dsh/gateway/tool-visibility.mjs）—— 纯净 = 只排除 MTNode
-     相关注入，模型自身能力与 dsh 独立运行一致（旧版是十一只 allow 白名单，把识图挡掉了）。
-     基线条与全量档照旧全量注册，所以本节主要影响「拼哪些文字」，纯净档额外影响「模型看得见哪些工具」。 */
-  const pureMode = !!st.pure;
-  /* 其它模式（拷问 / 热修）在这一轮到底在不在：判据与下面注入契约用的是同一份函数、
-     同一批入参（只提前算，不另立第二套）。纯粹净轮一律不算（那两段契约本就不该进）。 */
-  const modeDevContract = !!String(st._devContract || "").trim();
-  const hotfixTurn =
-    !pureMode &&
-    hotfixTurnOn(st, {
-      autoContinue: !!opts._autoContinue,
-      resumeRound,
-      devContract: !!modeDevContract,
-      hotfixOverride: opts.hotfixOverride,
-    });
+     · "trim" 基 线 档（纯净关、热修关）= 命中表（renderer/app-prompt-sections.js 的
+       promptTrimSections）：只发本轮原话命中的分节，一节都没命中就什么都不发（含普通默认会话；
+       若本轮另判定需拷问，只在尾部追加 GRILL_CONTRACT）。
+     · "full" 全 量 档（快速热修）= 热修契约与全量人设。 */
   const grillTurn =
     !pureMode &&
     grillTurnOn(st, {
       autoContinue: !!opts._autoContinue,
       resumeRound,
       devContract: !!modeDevContract,
-      /* 互斥兜底：热修那一段要进去了，拷问这一段这一轮就不再进（热修优先） */
-      grillOverride: hotfixTurn ? false : opts.grillOverride,
+      /* 互斥兜底：热修或简单问答轮不带拷问契约 */
+      grillOverride: hotfixTurn || chatSlimTurn ? false : opts.grillOverride,
     });
-  const trimMode = !pureMode && !hotfixTurn && !grillTurn;
+  const trimMode = !pureMode && !hotfixTurn;
   /* 命中判据的输入 = 这一轮真正发给模型的原话（技能轮用展开后的任务书正文，不是那句 /skill） */
   const pureSections =
     trimMode && typeof promptTrimSections === "function"
@@ -19784,12 +19773,7 @@ async function agentSessionSend(text, opts) {
      自己的标题）。 */
   agentAiSessionBegin(st, { model: opts.model || st.model, provider: opts.provider || st.provider });
   try {
-    /* 本轮的图像附件（只发这一轮新增的图）：本轮正文里的内嵌图行 → 网关 attachImages
-       → 用户消息的 image 内容块（模型这才真正「看见」那张图，而不是只读到一行路径）。
-       续跑轮（暂停后点「继续」）不下发：那份会话里图已在上下文里，重发等于再计一次费。
-       图行本身仍原样留在消息正文里，所以回看历史消息时缩略图照旧（见 dshMsgBlock）。 */
-    const roundImages =
-      resumeRound || typeof dshRunImages !== "function" ? [] : dshRunImages(t);
+    /* roundImages 已在上方分流判据处算出，此处直接透传给网关。 */
     const final = await dshRunTask(input, {
       runKey: "agent:" + st.id,
       /* 会话轮号（本次需求）：第 N 轮 = 该会话里用户第几次发送。同一次发送的全部段
@@ -19842,6 +19826,8 @@ async function agentSessionSend(text, opts) {
       /* IM 精简工具档：摘掉手机无法交互的重型桌面工具（ask_user_question / todo / goal / subagent / jobs），
          保持 runtime 稳定不抖动冷起，显著压缩每步固定 token 开销。 */
       imSlim: imSlimTurn,
+      chatSlim: chatSlimTurn,
+      chatBare: chatBareTurn,
       /* 真机调试（mtnode_gui）：这条会话「属于某个应用」（st.appId）就带上这一位 →
          网关注入 MTNODE_APP_DEBUG，运行时才注册 GUI 工具，会话能在应用自己的窗口里
          点一遍 / 读文字 / 截图自验。它的用法说明在上面那段人设里，所以只有「真机调试

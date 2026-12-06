@@ -22,7 +22,7 @@ const path = require("path");
 const fs = require("fs");
 const os = require("os");
 const http = require("http");
-const { spawn } = require("child_process");
+const { spawn, execFile } = require("child_process");
 
 const lock = require("../media-gen-global-lock.js");
 const pluginErrors = require("../plugin-error-repair.js");
@@ -512,7 +512,7 @@ async function startBackend() {
       return { ok: true, port, reused: true };
     }
     appendConsole("[start] launching FlashHead service on " + port);
-    /* 静默口径与 h3 / music3 / infinitetalk 同源（backend-python.js）：
+    /* 静默口径与 h3 / infinitetalk 同源（backend-python.js）：
        venv 解释器体检 → pythonw.exe → shims/sitecustomize.py → 日志落 backend.log。 */
     const pyExe = venvPython(safe.path);
     const health = bp.pythonHealth(pyExe);
@@ -576,12 +576,49 @@ async function startBackend() {
   }
 }
 
-async function stopBackend() {
-  const meta = readJson(pidMetaPath(), null);
-  if (meta && meta.pid) {
+function killPidWin(pid) {
+  const n = Number(pid);
+  if (!Number.isFinite(n) || n <= 0) return Promise.resolve();
+  return new Promise((resolve) => {
     try {
-      spawn("cmd.exe", ["/d", "/s", "/c", `taskkill /PID ${Number(meta.pid)} /T /F`], { windowsHide: true });
-    } catch {}
+      const c = spawn("cmd.exe", ["/d", "/s", "/c", `taskkill /PID ${n} /T /F`], { windowsHide: true });
+      const t = setTimeout(resolve, 3500);
+      c.on("exit", () => { clearTimeout(t); resolve(); });
+      c.on("error", () => { clearTimeout(t); resolve(); });
+    } catch {
+      resolve();
+    }
+  });
+}
+
+function findListeningPid(listenPort) {
+  return new Promise((resolve) => {
+    const p = Number(listenPort);
+    if (!p || process.platform !== "win32") return resolve(0);
+    execFile("netstat.exe", ["-ano", "-p", "TCP"], { windowsHide: true, timeout: 4000 }, (err, stdout) => {
+      if (err) return resolve(0);
+      const re = new RegExp(`:${p}\\s+\\S+\\s+LISTENING\\s+(\\d+)`, "i");
+      for (const line of String(stdout || "").split(/\r?\n/)) {
+        const m = line.match(re);
+        if (m) {
+          const n = parseInt(m[1], 10);
+          if (Number.isFinite(n) && n > 0) return resolve(n);
+        }
+      }
+      resolve(0);
+    });
+  });
+}
+
+async function stopBackend() {
+  const port = Number(loadConfig().port) || DEFAULT_PORT;
+  const meta = readJson(pidMetaPath(), null);
+  const pid = meta && Number(meta.pid);
+  if (pid) await killPidWin(pid);
+  const listenPid = await findListeningPid(port);
+  if (listenPid && listenPid !== pid) {
+    appendConsole("[stop] killing orphan port :" + port + " listener pid=" + listenPid);
+    await killPidWin(listenPid);
   }
   try {
     fs.unlinkSync(pidMetaPath());
@@ -1034,7 +1071,9 @@ function registerSoulxflashheadIpc(opts) {
 
 function vramHooks() {
   return {
-    isRunning: () => backendRunning(),
+    host: "soulxflashhead",
+    port: DEFAULT_PORT,
+    isRunning: async () => probeBackend(loadConfig().port),
     isBusy: () => !!activeJob,
     soft: async () => {
       try {

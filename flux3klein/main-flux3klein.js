@@ -26,7 +26,7 @@ const fs = require("fs");
 const os = require("os");
 const http = require("http");
 const crypto = require("crypto");
-const { spawn } = require("child_process");
+const { spawn, execFile } = require("child_process");
 
 const lock = require("../media-gen-global-lock.js");
 const pluginErrors = require("../plugin-error-repair.js");
@@ -37,6 +37,10 @@ const selfcheck = require("../plugins/plugin-selfcheck.js");
 const mirrors = require("../cn-mirrors.js");
 const bp = require("../backend-python.js");
 const fw = require("./flux3klein-workflows.js");
+const comfyWf = require("../comfy/comfy-workflows.js");
+const comfyRuntime = require("../comfy/comfy-runtime.js");
+const fluxGraphCache = comfyRuntime.createGraphCacheTracker();
+const comfyConsole = require("../comfy/main-comfy-console.js");
 
 const PLUGIN_ID = "flux3-klein-local";
 const NODE_KIND = "flux3klein_gen";
@@ -183,6 +187,7 @@ function appendConsole(line) {
   try {
     if (consoleWin && !consoleWin.isDestroyed()) consoleWin.webContents.send("flux3klein:console", { line: s });
   } catch {}
+  if (_comfyReg) _comfyReg.broadcastEvent("comfy:console", { pluginId: PLUGIN_ID, line: s });
 }
 function consoleTail(maxLines) {
   try {
@@ -236,7 +241,9 @@ function broadcast(channel, payload) {
   } catch {}
 }
 function emitProgress(ev) {
-  broadcast("flux3klein:progress", Object.assign({ at: Date.now() }, ev || {}));
+  const payload = Object.assign({ at: Date.now() }, ev || {});
+  broadcast("flux3klein:progress", payload);
+  if (_comfyReg) _comfyReg.broadcastEvent("comfy:progress", { pluginId: PLUGIN_ID, ...payload });
 }
 function notifyConsoleChanged() {
   broadcast("flux3klein:consoleChanged", { at: Date.now() });
@@ -595,7 +602,28 @@ async function startBackend() {
     const py = bp.quietPython(pyExe);
     appendConsole("[start] interpreter " + py);
     const args = ["main.py", "--port", String(port), "--listen", "127.0.0.1", "--disable-auto-launch"];
-    if (cfg.vramMode === "low") args.push("--lowvram");
+    let useLowVram = cfg.vramMode === "low";
+    let reserveGb = 0;
+    if (cfg.vramMode !== "normal") {
+      try {
+        const g = await queryGpu();
+        if (g && g.hasNvidia && g.totalMb > 0) {
+          const totalGb = g.totalMb / 1024;
+          const usedGb = Math.max(0, (g.usedMb || 0) / 1024);
+          const freeGb = Math.max(0, totalGb - usedGb);
+          if (freeGb < 16.0) useLowVram = true;
+          if (usedGb >= 3.0) {
+            reserveGb = Math.min(Math.max(1.5, Math.ceil(usedGb + 1.5)), Math.max(1.5, Math.floor(totalGb - 4)));
+          }
+          appendConsole(
+            `[start] vram free=${freeGb.toFixed(1)}G/${totalGb.toFixed(1)}G used=${usedGb.toFixed(1)}G -> lowvram=${useLowVram} reserve=${reserveGb}G`,
+          );
+        }
+      } catch {}
+    }
+    if (useLowVram) args.push("--lowvram");
+    if (reserveGb > 0) args.push("--reserve-vram", String(reserveGb));
+    startedLowVram = useLowVram;
     appendConsole("[start] flags " + args.slice(1).join(" "));
     const outFd = fs.openSync(path.join(mk(root()), "backend.log"), "a");
     let child;
@@ -643,24 +671,82 @@ async function startBackend() {
   }
 }
 
-async function stopBackend() {
-  const meta = readJson(pidMetaPath(), null);
-  if (meta && meta.pid) {
+function killPidWin(pid) {
+  const n = Number(pid);
+  if (!Number.isFinite(n) || n <= 0) return Promise.resolve();
+  return new Promise((resolve) => {
     try {
-      spawn("cmd.exe", ["/d", "/s", "/c", `taskkill /PID ${Number(meta.pid)} /T /F`], { windowsHide: true });
-    } catch {}
+      const c = spawn("cmd.exe", ["/d", "/s", "/c", `taskkill /PID ${n} /T /F`], { windowsHide: true });
+      const t = setTimeout(resolve, 3500);
+      c.on("exit", () => { clearTimeout(t); resolve(); });
+      c.on("error", () => { clearTimeout(t); resolve(); });
+    } catch {
+      resolve();
+    }
+  });
+}
+
+function findListeningPid(listenPort) {
+  return new Promise((resolve) => {
+    const p = Number(listenPort);
+    if (!p || process.platform !== "win32") return resolve(0);
+    execFile("netstat.exe", ["-ano", "-p", "TCP"], { windowsHide: true, timeout: 4000 }, (err, stdout) => {
+      if (err) return resolve(0);
+      const re = new RegExp(`:${p}\\s+\\S+\\s+LISTENING\\s+(\\d+)`, "i");
+      for (const line of String(stdout || "").split(/\r?\n/)) {
+        const m = line.match(re);
+        if (m) {
+          const n = parseInt(m[1], 10);
+          if (Number.isFinite(n) && n > 0) return resolve(n);
+        }
+      }
+      resolve(0);
+    });
+  });
+}
+
+let startedLowVram = false;
+
+async function stopBackend() {
+  const port = Number(loadConfig().port) || DEFAULT_PORT;
+  const meta = readJson(pidMetaPath(), null);
+  const pid = meta && Number(meta.pid);
+  if (pid) await killPidWin(pid);
+  const listenPid = await findListeningPid(port);
+  if (listenPid && listenPid !== pid) {
+    appendConsole("[stop] killing orphan port :" + port + " listener pid=" + listenPid);
+    await killPidWin(listenPid);
   }
   try {
     fs.unlinkSync(pidMetaPath());
   } catch {}
   stopGpuPolling();
+  fluxGraphCache.clear();
+  comfyRuntime.clearPortCacheTracker(port);
   appendConsole("[stop] backend stop requested");
   return { ok: true };
 }
 
 async function ensureReady() {
-  const port = loadConfig().port;
-  if (await probeBackend(port)) return { ok: true, port, reused: true };
+  const cfg = loadConfig();
+  const port = cfg.port;
+  if (await probeBackend(port)) {
+    if (!startedLowVram && cfg.vramMode !== "normal") {
+      try {
+        const g = await queryGpu();
+        if (g && g.hasNvidia && g.totalMb > 0) {
+          const freeGb = Math.max(0, (g.totalMb - (g.usedMb || 0)) / 1024);
+          if (freeGb < 12.0) {
+            appendConsole(`[ensureReady] free VRAM ${freeGb.toFixed(1)}G < 12G -> restart with --lowvram`);
+            await stopBackend();
+            await new Promise((r) => setTimeout(r, 1500));
+            return startBackend();
+          }
+        }
+      } catch {}
+    }
+    return { ok: true, port, reused: true };
+  }
   return startBackend();
 }
 
@@ -788,6 +874,38 @@ async function generate(params) {
   activeJob = { nodeId: p.nodeId || "", startedAt: Date.now(), signal: ac, promptId: "" };
   const t0 = Date.now();
   try {
+    const customWfId = resolveCustomWorkflowId(p);
+    const directGraph =
+      (p.rawGraph && typeof p.rawGraph === "object" && p.rawGraph) ||
+      (p.customWorkflowGraph && typeof p.customWorkflowGraph === "object" && p.customWorkflowGraph) ||
+      null;
+    if (customWfId || directGraph) {
+      const dir = outputRootFor(p);
+      const r = await comfyRuntime.runCustomWorkflow({
+        port,
+        library: workflowLibrary(),
+        workflowId: customWfId,
+        rawGraph: directGraph,
+        wfParams: p.wfParams,
+        wfParamValues: p.wfParamValues || p.wfValues,
+        wfOutputs: p.wfOutputs,
+        customOutputNodeId: p.customOutputNodeId,
+        seed: p.seed,
+        outDir: dir,
+        sandboxMode: !!p.sandboxMode,
+        forceOutputPrefix: p.forceOutputPrefix || (p.sandboxMode ? "mtnode_sandbox_flux3_" + (p.nodeId || "job") : ""),
+        preferredOutputKind: "image",
+        signal: ac.signal,
+        forceFresh: p.forceFresh === true,
+        onProgress: (ev) => emitProgress({ phase: "generate", ...ev }),
+      });
+      if (!r || !r.ok) {
+        throw new Error((r && (r.message || r.error)) || "自定义工作流执行失败");
+      }
+      const seconds = Math.round((Date.now() - t0) / 100) / 10;
+      emitProgress({ phase: "generate", step: "done", pct: 100, message: "出图完成", path: r.path, seconds });
+      return { ok: true, path: r.path, outputs: r.outputs, seconds, promptId: r.promptId || "" };
+    }
     const refs = (Array.isArray(p.refs) ? p.refs : []).filter((f) => f && fs.existsSync(f)).slice(0, fw.MAX_REFS);
     const uploads = [];
     for (const f of refs) uploads.push(await uploadFile(port, f));
@@ -808,16 +926,40 @@ async function generate(params) {
       filenamePrefix: "flux3klein",
     });
 
-    const posted = await httpJson(port, "POST", "/prompt", { prompt: graph, client_id: "mtnode-flux3klein" }, 60000);
-    if (!posted || posted.status !== 200 || !posted.json || !posted.json.prompt_id) {
-      const detail = posted && (posted.text || "").slice(0, 600);
-      throw new Error("comfy_reject: " + detail);
+    const fp = comfyRuntime.graphExecutionFingerprint(graph);
+    if (p.forceFresh === true || fluxGraphCache.has(fp)) {
+      appendConsole("[cache] 检测到与当前 ComfyUI 会话已缓存图一致 → 清理执行缓存后重新执行");
+      await comfyRuntime.clearComfyExecutionCache(port, { unloadModels: false });
+      fluxGraphCache.clear();
     }
-    const promptId = posted.json.prompt_id;
-    activeJob.promptId = promptId;
-    emitProgress({ phase: "generate", step: "queued", message: "已提交 ComfyUI", promptId });
 
-    const entry = await waitPrompt(port, promptId, ac.signal);
+    let promptId = "";
+    let entry = null;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const runGraph = comfyRuntime.stampOutputNodePrefixes(graph);
+      const posted = await httpJson(port, "POST", "/prompt", { prompt: runGraph, client_id: "mtnode-flux3klein" }, 60000);
+      if (!posted || posted.status !== 200 || !posted.json || !posted.json.prompt_id) {
+        const detail = posted && (posted.text || "").slice(0, 600);
+        throw new Error("comfy_reject: " + detail);
+      }
+      promptId = posted.json.prompt_id;
+      activeJob.promptId = promptId;
+      emitProgress({ phase: "generate", step: "queued", message: "已提交 ComfyUI", promptId });
+
+      entry = await waitPrompt(port, promptId, ac.signal);
+      if (attempt === 0 && comfyRuntime.isFullyCachedExecution(runGraph, entry && entry.status && entry.status.messages)) {
+        appendConsole("[cache] ComfyUI 命中预存执行缓存 → 清理执行缓存并重试一次");
+        try {
+          await httpJson(port, "POST", "/free", { unload_models: true, free_memory: true }, 20000);
+        } catch {}
+        fluxGraphCache.clear();
+        comfyRuntime.clearPortCacheTracker(port);
+        await new Promise((res) => setTimeout(res, 800));
+        continue;
+      }
+      break;
+    }
+    fluxGraphCache.mark(fp);
     const img = firstImageOf(entry);
     if (!img) throw new Error("no_output: ComfyUI 完成但没有返回图像");
     const src = path.join(comfyRoot(cfg.installDir), "output", img.subfolder || "", img.filename);
@@ -826,6 +968,15 @@ async function generate(params) {
     const dir = outputRootFor(p);
     const out = uniquePath(dir, "flux3-klein-" + stamp(), ".png");
     fs.copyFileSync(src, out);
+    if (p.sandboxMode) {
+      /* 算力共享沙箱模式：阅后即焚清理 ComfyUI 落地输出与上传参考图，零残留在宿主机磁盘 */
+      try { fs.unlinkSync(src); } catch {}
+      try {
+        const inDir = path.join(comfyRoot(cfg.installDir), "input");
+        for (const u of uploads) { if (u) try { fs.unlinkSync(path.join(inDir, u)); } catch {} }
+        if (maskName) try { fs.unlinkSync(path.join(inDir, maskName)); } catch {}
+      } catch {}
+    }
     const seconds = Math.round((Date.now() - t0) / 100) / 10;
     emitProgress({ phase: "generate", step: "done", message: "出图完成", path: out, seconds });
     appendConsole("[gen] done in " + seconds + "s -> " + out);
@@ -899,7 +1050,85 @@ async function statusForUi() {
   };
 }
 
+let _wfLibrary = null;
+let _comfyEditor = null;
+let _comfyReg = null;
+
+function builtinTemplates() {
+  return [
+    {
+      id: "builtin:t2i",
+      mode: "t2i",
+      title: "FLUX 3 Klein · 文生图（标准）",
+      notes: "官方原生节点链：UNETLoader + CLIPLoader(flux3) + KSampler + VAEDecode + SaveImage。",
+      graph: fw.buildGraph({ prompt: "a red fox standing in fresh snow", width: 1024, height: 1024, steps: 16, cfg: 1, seed: 42 }),
+    },
+    {
+      id: "builtin:edit",
+      mode: "edit",
+      title: "FLUX 3 Klein · 多参考图编辑",
+      notes: "带 ReferenceMultiLatent 与 ModelSamplingFlux 的官方参考图编辑模板。",
+      graph: fw.buildGraph({
+        prompt: "<ref_image_0> change background to sunset forest",
+        width: 1024,
+        height: 1024,
+        steps: 16,
+        cfg: 1,
+        seed: 42,
+        refs: ["example_ref.png"],
+      }),
+    },
+  ];
+}
+
+function workflowLibrary() {
+  const dataDir = typeof getDataDir === "function" ? getDataDir() : root();
+  const cDir = comfyRoot(loadConfig().installDir);
+  const wfDir = cDir ? path.join(cDir, "user", "default", "workflows") : "";
+  if (!_wfLibrary) {
+    _wfLibrary = comfyWf.createWorkflowStore({
+      pluginId: PLUGIN_ID,
+      dataDir,
+      builtinTemplates: builtinTemplates(),
+      comfyUserWorkflowsDir: wfDir,
+      defaultOutputKind: "image",
+    }).library;
+  } else {
+    _wfLibrary.setComfyDir(wfDir);
+  }
+  return _wfLibrary;
+}
+
+function resolveCustomWorkflowId(params) {
+  const o = params && typeof params === "object" ? params : {};
+  const direct = String(o.customWorkflowId || "").trim();
+  if (direct) return direct;
+  const legacy = String(o.workflowId || "").trim();
+  if (!legacy) return "";
+  try {
+    return workflowLibrary().get(legacy) ? legacy : "";
+  } catch {
+    return "";
+  }
+}
+
+function comfyEditorCtrl() {
+  if (!_comfyEditor) {
+    _comfyEditor = comfyRuntime.createComfyEditorController({
+      pluginId: PLUGIN_ID,
+      getLibrary: () => workflowLibrary(),
+      getComfyDir: () => comfyRoot(loadConfig().installDir),
+      getPort: () => Number(loadConfig().port) || DEFAULT_PORT,
+      ensureRunning: () => ensureReady(),
+      onWorkflowSynced: (info) => { if (_comfyReg) _comfyReg.notifyWorkflowSynced(info); },
+      broadcast: (ch, payload) => { if (_comfyReg) _comfyReg.broadcastEvent(ch, payload); },
+    });
+  }
+  return _comfyEditor;
+}
+
 function openConsoleWindow() {
+  if (_comfyReg) return _comfyReg.openConsoleWindow();
   if (consoleWin && !consoleWin.isDestroyed()) {
     consoleWin.show();
     consoleWin.focus();
@@ -926,6 +1155,9 @@ function openConsoleWindow() {
   return { ok: true };
 }
 function closeConsoleWindow() {
+  if (_comfyReg) {
+    try { _comfyReg.closeConsoleWindow(); } catch {}
+  }
   try {
     if (consoleWin && !consoleWin.isDestroyed()) consoleWin.close();
   } catch {}
@@ -984,11 +1216,16 @@ async function selfcheckFlux3Klein(ctx) {
 
 function vramHooks() {
   return {
+    host: "flux3klein",
+    port: DEFAULT_PORT,
     isRunning: async () => probeBackend(loadConfig().port),
     isBusy: () => !!(activeJob && activeJob.nodeId),
     soft: async () => {
       try {
-        await httpJson(loadConfig().port, "POST", "/free", { unload_models: true, free_memory: true }, 20000);
+        const port = loadConfig().port;
+        await httpJson(port, "POST", "/free", { unload_models: true, free_memory: true }, 20000);
+        fluxGraphCache.clear();
+        comfyRuntime.clearPortCacheTracker(port);
         return { ok: true };
       } catch (e) {
         return { ok: false, error: String((e && e.message) || e) };
@@ -1047,6 +1284,73 @@ function registerFlux3KleinIpc(opts) {
   lock.registerHostProbe("flux3klein", {
     isBusy: () => (activeJob && activeJob.nodeId) || "",
     isAlive: () => backendRunning(),
+  });
+
+  _comfyReg = comfyConsole.registerComfyPlugin({
+    pluginId: PLUGIN_ID,
+    title: "FLUX 3 Image Klein",
+    subtitle: "5.6B 蒸馏出图（独立 ComfyUI :8197 · 支持 INT8 / BF16 / 多参考编辑 / 自定义工作流）",
+    defaultPort: DEFAULT_PORT,
+    nodeKind: NODE_KIND,
+    defaultOutputKind: "image",
+    getPort: () => Number(loadConfig().port) || DEFAULT_PORT,
+    getComfyDir: () => comfyRoot(loadConfig().installDir),
+    getLibrary: () => workflowLibrary(),
+    getEditor: () => comfyEditorCtrl(),
+    getStatus: async () => {
+      const st = await statusForUi();
+      return {
+        ...st,
+        config: { precision: st.precision, vramMode: st.vramMode },
+      };
+    },
+    start: () => startBackend(),
+    stop: () => stopBackend(),
+    forceKill: () => stopBackend(),
+    gpuProbe: () => queryGpu(),
+    consoleTail: (n) => ({ ok: true, text: consoleTail(n) }),
+    consoleClear: () => {
+      try { fs.writeFileSync(consoleLogPath(), "", "utf8"); } catch {}
+      return { ok: true };
+    },
+    setRuntimeConfig: async (patch) => {
+      const p = patch || {};
+      const next = {};
+      if (p.precision != null) next.precision = p.precision === "bf16" ? "bf16" : "int8";
+      if (p.vramMode != null) next.vramMode = ["auto", "low", "normal"].includes(p.vramMode) ? p.vramMode : "auto";
+      saveConfig(next);
+      return { ok: true, config: loadConfig() };
+    },
+    runPlayground: async (pl) => generate({
+      nodeId: "playground",
+      customWorkflowId: pl.workflowId,
+      wfParams: pl.wfParams,
+      wfParamValues: pl.wfParamValues,
+      wfOutputs: pl.wfOutputs,
+      seed: Math.floor(Math.random() * 1e9),
+    }),
+    cancelGenerate: () => cancelGenerate(),
+    runtimeFields: [
+      {
+        key: "precision",
+        label: "默认精度",
+        type: "select",
+        options: [
+          { value: "int8", label: "INT8（5.6GB · 8G 显存起）" },
+          { value: "bf16", label: "BF16（11.1GB · 24G 卡推荐）" },
+        ],
+      },
+      {
+        key: "vramMode",
+        label: "显存策略",
+        type: "select",
+        options: [
+          { value: "auto", label: "自动（按空闲显存切换）" },
+          { value: "normal", label: "常规（normalvram）" },
+          { value: "low", label: "低显存（lowvram）" },
+        ],
+      },
+    ],
   });
 
   ipcMain.handle("flux3klein:getStatus", async () => statusForUi());
@@ -1110,6 +1414,15 @@ function shutdownFlux3KleinUiOnly() {
   closeConsoleWindow();
 }
 
+function getInstalledWeights() {
+  try {
+    const cfg = loadConfig();
+    return comfyRuntime.listInstalledWeights(comfyRoot(cfg.installDir)).flat || [];
+  } catch {
+    return [];
+  }
+}
+
 module.exports = {
   registerFlux3KleinIpc,
   statusForUi,
@@ -1119,6 +1432,8 @@ module.exports = {
   stopBackend,
   ensureReady,
   selfcheckFlux3Klein,
+  workflowLibrary,
+  getInstalledWeights,
   vramHooks,
   shutdownFlux3KleinUiOnly,
   PLUGIN_ID,

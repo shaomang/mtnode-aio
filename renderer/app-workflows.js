@@ -684,10 +684,8 @@ async function insertWorkflowToCanvas(entry) {
     cp.x = snap((Number(cp.x) || 0) + dx);
     cp.y = snap((Number(cp.y) || 0) + dy);
   }
-  const taskFocus = currentTaskFocus();
   const superFocus = currentSuperFocus();
   const rootCp = cps[ri0 >= 0 ? ri0 : 0] || cps[0];
-  rootCp.parentTaskId = taskFocus || "";
   rootCp.parentSuperId = superFocus || "";
 
   S.wf.nodes.push(...cps);
@@ -703,11 +701,6 @@ async function insertWorkflowToCanvas(entry) {
   }
   for (const cp of cps) {
     if (cp.kind === "super") cp.superOpen = false;
-    if (cp.kind === "task" && typeof ensureTaskScaffold === "function") {
-      try {
-        ensureTaskScaffold(cp);
-      } catch (_) {}
-    }
   }
   S.selSet = new Set(cps.map((x) => x.id));
   S.sel = rootCp.id;

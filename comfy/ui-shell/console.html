@@ -1,0 +1,252 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self' http://127.0.0.1:* http://localhost:*; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' file:; img-src 'self' data: file: http://127.0.0.1:*; media-src 'self' file: http://127.0.0.1:*; frame-src http://127.0.0.1:* http://localhost:*" />
+  <title>ComfyUI 控制台</title>
+  <link rel="stylesheet" href="../../plugins/plugin-kit.css" />
+  <link rel="stylesheet" href="console.css" />
+</head>
+<body>
+  <div class="cc-shell">
+    <!-- 顶部固定栏 -->
+    <header class="cc-topbar">
+      <div class="cc-brand">
+        <div class="cc-icon" aria-hidden="true">
+          <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6">
+            <rect x="2.5" y="3" width="6" height="5.5" rx="1.2"/>
+            <rect x="11.5" y="3" width="6" height="5.5" rx="1.2"/>
+            <rect x="6.5" y="11.5" width="7" height="5.5" rx="1.2"/>
+            <path d="M5.5 8.5v2.2c0 .6.4 1 1 1h.5M14.5 8.5v2.2c0 .6-.4 1-1 1h-.5"/>
+          </svg>
+        </div>
+        <div class="cc-title-col">
+          <div class="cc-title-row">
+            <h1 class="pk-h1" id="pluginTitle">ComfyUI 控制台</h1>
+            <span class="pk-pill" id="svcPill"><span class="pk-dot"></span><span id="svcText">检查中…</span></span>
+            <span class="pk-pill is-info pk-mono" id="portPill">:8188</span>
+          </div>
+          <div class="pk-sub cc-subtitle" id="pluginSubtitle"></div>
+        </div>
+      </div>
+
+      <div class="cc-top-actions">
+        <button class="pk-btn pk-btn-primary pk-btn-sm" id="btnToggleSvc" type="button">启动后端</button>
+        <button class="pk-btn pk-btn-sm" id="btnOpenComfy" type="button">ComfyUI 编辑器</button>
+        <button class="pk-btn pk-btn-ghost pk-btn-sm" id="btnOpenComfyExternal" type="button" title="在系统默认浏览器中打开 ComfyUI（如未启动则先后台拉起）">浏览器打开</button>
+        <button class="pk-btn pk-btn-sm" id="btnInstallMgr" type="button">安装 / 管理</button>
+        <button class="pk-btn pk-btn-sm" id="btnConsoleToggle" type="button">
+          日志
+          <span class="cc-badge" id="consoleUnread" hidden>0</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- 三标签导航 -->
+    <nav class="cc-tabs" role="tablist">
+      <button class="cc-tab is-active" id="tabOverview" data-tab="overview" role="tab" aria-selected="true" type="button">运行概览</button>
+      <button class="cc-tab" id="tabWorkflows" data-tab="workflows" role="tab" aria-selected="false" type="button">工作流库</button>
+      <button class="cc-tab" id="tabPlayground" data-tab="playground" role="tab" aria-selected="false" type="button">快速试跑</button>
+      <span class="cc-tab-spacer"></span>
+      <span class="pk-sub cc-dir-hint pk-path" id="installDirHint" title="">—</span>
+    </nav>
+
+    <!-- 主工作区 + 可停靠日志抽屉 -->
+    <div class="cc-workspace">
+      <main class="cc-main">
+        <!-- Tab 1: 运行概览 -->
+        <section class="cc-panel" id="panelOverview">
+          <div class="pk-danger-box cc-alert" id="alertBanner" hidden>
+            <div class="cc-alert-body">
+              <strong id="alertTitle">环境注意</strong>
+              <div class="pk-sub" id="alertText"></div>
+            </div>
+            <button class="pk-btn pk-btn-sm" id="btnAlertAction" type="button"></button>
+          </div>
+
+          <div class="cc-grid2">
+            <!-- 服务与显存监控卡 -->
+            <div class="pk-card">
+              <div class="pk-card-head">
+                <span class="pk-h2">服务与硬件状态</span>
+                <span class="pk-grow"></span>
+                <button class="pk-btn pk-btn-ghost pk-btn-sm" id="btnOpenDir" type="button">打开目录</button>
+              </div>
+              <div class="pk-card-body cc-stack">
+                <div class="cc-kv-list">
+                  <div class="cc-kv"><span>安装状态</span><strong id="kvInstalled">—</strong></div>
+                  <div class="cc-kv"><span>监听端口</span><strong class="pk-mono" id="kvPort">—</strong></div>
+                  <div class="cc-kv"><span>当前任务</span><strong id="kvBusy">空闲</strong></div>
+                </div>
+
+                <div class="cc-meter">
+                  <div class="cc-meter-head"><span>GPU 显存</span><span class="pk-mono" id="gpuMemTxt">—</span></div>
+                  <div class="pk-progress pk-progress-lg is-done" id="gpuMemBar"><i></i></div>
+                </div>
+                <div class="cc-meter">
+                  <div class="cc-meter-head"><span>GPU 利用率</span><span class="pk-mono" id="gpuUtilTxt">—</span></div>
+                  <div class="pk-progress pk-progress-lg is-info" id="gpuUtilBar"><i></i></div>
+                </div>
+
+                <div class="cc-btn-row">
+                  <button class="pk-btn pk-btn-sm" id="btnStart" type="button">启动后端</button>
+                  <button class="pk-btn pk-btn-sm" id="btnStop" type="button">停止后端</button>
+                  <button class="pk-btn pk-btn-danger pk-btn-sm" id="btnForceKill" type="button">强制释放显存</button>
+                  <button class="pk-btn pk-btn-ghost pk-btn-sm" id="btnUninstall" type="button">卸载插件</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- 权重体检卡 -->
+            <div class="pk-card">
+              <div class="pk-card-head">
+                <span class="pk-h2">模型权重体检</span>
+                <span class="pk-grow"></span>
+                <span class="pk-sub pk-mono" id="weightsSummary">—</span>
+                <button class="pk-btn pk-btn-ghost pk-btn-sm" id="btnRefreshStatus" type="button">刷新</button>
+              </div>
+              <div class="pk-card-body cc-weights-box" id="weightsList">
+                <div class="pk-sub">正在扫描 models/ 目录…</div>
+              </div>
+            </div>
+          </div>
+
+          <!-- 声明式运行配置卡 -->
+          <div class="pk-card" id="runtimeConfigCard">
+            <div class="pk-card-head">
+              <span class="pk-h2">运行参数与显存优化</span>
+              <span class="pk-grow"></span>
+              <span class="pk-sub">变更后将在下次启动后端时生效</span>
+            </div>
+            <div class="pk-card-body cc-runtime-grid" id="runtimeFieldsHost"></div>
+          </div>
+        </section>
+
+        <!-- Tab 2: 工作流库 -->
+        <section class="cc-panel" id="panelWorkflows" hidden>
+          <div class="cc-wf-toolbar">
+            <input class="pk-input cc-wf-search" id="wfSearch" type="search" placeholder="搜索工作流名称 / 节点类…" />
+            <span class="pk-sub" id="wfStatsTxt"></span>
+            <span class="pk-grow"></span>
+            <button class="pk-btn pk-btn-sm" id="btnWfImport" type="button">导入 JSON</button>
+            <button class="pk-btn pk-btn-sm" id="btnWfPaste" type="button">粘贴导入</button>
+            <button class="pk-btn pk-btn-sm" id="btnWfRefresh" type="button">刷新目录</button>
+          </div>
+          <div class="cc-wf-sections" id="wfListHost"></div>
+        </section>
+
+        <!-- Tab 3: 快速试跑 -->
+        <section class="cc-panel" id="panelPlayground" hidden>
+          <div class="cc-grid2 cc-pg-layout">
+            <div class="pk-card">
+              <div class="pk-card-head">
+                <span class="pk-h2">试跑参数</span>
+                <span class="pk-grow"></span>
+                <button class="pk-btn pk-btn-ghost pk-btn-sm" id="btnPgReloadSchema" type="button">同步字段</button>
+              </div>
+              <div class="pk-card-body cc-stack">
+                <div>
+                  <label class="pk-label" for="pgWfSelect">目标工作流</label>
+                  <select class="pk-select" id="pgWfSelect"></select>
+                </div>
+                <div class="cc-stack" id="pgFormHost"></div>
+                <div class="cc-btn-row">
+                  <button class="pk-btn pk-btn-primary" id="btnPgRun" type="button">开始生成</button>
+                  <button class="pk-btn pk-btn-danger" id="btnPgCancel" type="button" disabled>取消任务</button>
+                  <span class="pk-sub" id="pgStatusTxt"></span>
+                </div>
+                <div class="pk-progress pk-progress-lg" id="pgProgressBar"><i></i></div>
+              </div>
+            </div>
+
+            <div class="pk-card">
+              <div class="pk-card-head">
+                <span class="pk-h2">输出预览</span>
+                <span class="pk-grow"></span>
+                <button class="pk-btn pk-btn-ghost pk-btn-sm" id="btnPgOpenOutDir" type="button" hidden>打开输出位置</button>
+              </div>
+              <div class="pk-card-body cc-preview-box" id="pgPreviewHost">
+                <div class="pk-sub">尚未运行试生成。选择工作流并填写参数后点击「开始生成」。</div>
+              </div>
+            </div>
+          </div>
+        </section>
+      </main>
+
+      <!-- 可停靠右侧日志抽屉 -->
+      <aside class="cc-console-drawer" id="consoleDrawer" hidden>
+        <div class="cc-drawer-head">
+          <span class="pk-h2">后端运行日志</span>
+          <input class="pk-input cc-log-filter" id="logFilter" type="search" placeholder="过滤关键字…" />
+          <label class="pk-check"><input type="checkbox" id="chkAutoScroll" checked /> 自动滚动</label>
+          <button class="pk-btn pk-btn-sm" id="btnCopyLog" type="button">复制</button>
+          <button class="pk-btn pk-btn-sm" id="btnClearLog" type="button">清空</button>
+          <button class="pk-btn pk-btn-ghost pk-btn-sm" id="btnCloseConsole" type="button" title="收起日志抽屉">✕</button>
+        </div>
+        <div class="pk-log" id="consoleLog"></div>
+      </aside>
+    </div>
+  </div>
+
+  <!-- Persistent Modal: 粘贴导入 JSON -->
+  <div class="cc-modal-bg" id="pasteModal" hidden>
+    <div class="pk-card cc-modal" role="dialog" aria-modal="true" aria-labelledby="pasteModalTitle">
+      <div class="pk-card-head">
+        <span class="pk-h1" id="pasteModalTitle">粘贴工作流 JSON</span>
+        <span class="pk-grow"></span>
+        <button class="pk-btn pk-btn-ghost pk-btn-sm" id="btnPasteCloseX" type="button">✕</button>
+      </div>
+      <div class="pk-card-body cc-stack">
+        <div class="pk-sub">支持 ComfyUI「导出 (API)」与前端 UI 格式（{nodes, links} 自动转换）。</div>
+        <div>
+          <label class="pk-label" for="pasteTitleInput">工作流名称</label>
+          <input class="pk-input" id="pasteTitleInput" placeholder="留空自动命名" />
+        </div>
+        <div>
+          <label class="pk-label" for="pasteJsonInput">工作流 JSON</label>
+          <textarea class="pk-textarea cc-paste-area" id="pasteJsonInput" spellcheck="false" placeholder='{"1":{"class_type":"CLIPTextEncode","inputs":{...}}}'></textarea>
+        </div>
+        <div class="cc-btn-row cc-right">
+          <button class="pk-btn" id="btnPasteCancel" type="button">取消</button>
+          <button class="pk-btn pk-btn-primary" id="btnPasteOk" type="button">导入工作流</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Persistent Modal: 重命名工作流 -->
+  <div class="cc-modal-bg" id="renameModal" hidden>
+    <div class="pk-card cc-modal cc-modal-sm" role="dialog" aria-modal="true" aria-labelledby="renameModalTitle">
+      <div class="pk-card-head">
+        <span class="pk-h1" id="renameModalTitle">重命名工作流</span>
+        <span class="pk-grow"></span>
+        <button class="pk-btn pk-btn-ghost pk-btn-sm" id="btnRenameCloseX" type="button">✕</button>
+      </div>
+      <div class="pk-card-body cc-stack">
+        <input class="pk-input" id="renameInput" placeholder="输入新的工作流名称" />
+        <div class="cc-btn-row cc-right">
+          <button class="pk-btn" id="btnRenameCancel" type="button">取消</button>
+          <button class="pk-btn pk-btn-primary" id="btnRenameOk" type="button">保存</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Persistent Overlay: 内嵌 ComfyUI 工作流编辑器 -->
+  <div class="cc-editor-overlay" id="editorOverlay" hidden>
+    <div class="cc-editor-head">
+      <span class="pk-h1" id="editorTitle">ComfyUI 工作流编辑器</span>
+      <span class="pk-pill is-info pk-mono" id="editorFileBadge" hidden></span>
+      <span class="pk-sub cc-editor-note" id="editorNote"></span>
+      <span class="pk-grow"></span>
+      <button class="pk-btn pk-btn-primary pk-btn-sm" id="btnEditorSaveSync" type="button">保存并同步回画布</button>
+      <button class="pk-btn pk-btn-ghost pk-btn-sm" id="btnEditorOpenExternal" type="button">外部浏览器打开</button>
+      <button class="pk-btn pk-btn-sm" id="btnEditorClose" type="button">✕ 关闭</button>
+    </div>
+    <iframe id="editorFrame" title="ComfyUI 工作流编辑器"></iframe>
+  </div>
+
+  <script src="console.js"></script>
+</body>
+</html>

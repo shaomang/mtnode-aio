@@ -7,8 +7,8 @@
  * 连续运行偶发卡死就属于这一类（上一单的 DiT/VAE 与残留张量还挂在卡上，第二次提交时
  * 显存不够又不敢报错，看起来就是卡住）。
  *
- * 本轮登记的六个后端（就是「本地模型」那六个，也是界面上有独立后端的那六个）：
- *   h3（ComfyUI 视频 / 超分 / 补帧）· music3 · yue（YuE2）·
+ * 本轮登记的五个后端（就是「本地模型」那五个，也是界面上有独立后端的那五个）：
+ *   h3（ComfyUI 视频 / 超分 / 补帧）· yue（YuE2）·
  *   llama（本地大模型）· breeze（语音 TTS：引擎也占显存，跑 H3 这类重型模型前必须先释放它 ——
  *   语音后端的 soft 只卸引擎、保留管理服务宿主，下次合成自己会重新加载）。
  *   以后要收进来，只需在 main.js 的登记表里多写一行，本模块一个字不用改。
@@ -237,10 +237,10 @@ async function releaseOne(id, opts) {
   let running = false;
   let busy = false;
   try {
-    running = !!def.isRunning();
+    running = !!(await Promise.resolve(def.isRunning()));
   } catch {}
   try {
-    busy = !!def.isBusy();
+    busy = !!(await Promise.resolve(def.isBusy()));
   } catch {}
   /* 全局媒体锁记在**别人**的节点上 = 另一个本地模型任务正在进行（锁是在任何 await 之前占的，
      比各后端自己的在途标志更早、更可靠）：这时释放 = 直接打断别人的活，所以只如实报占用。 */
@@ -356,7 +356,7 @@ async function releaseMany(ids, opts) {
 
 /**
  * 运行前：释放「除了本次要用的后端以外」的全部本地后端。
- * except：本次要用的后端 id（"h3" / "music3" / "yue" / "llama" / "breeze"）；
+ * except：本次要用的后端 id（"h3" / "yue" / "llama" / "breeze"）；
  * jobNodeId：本次任务的节点 id（用于认出全局媒体锁是不是自己占的）。
  */
 async function releaseOthers(opts) {
@@ -439,7 +439,7 @@ async function shutdownAll(opts) {
     cancelKeepWarm(def.id, "应用退出");
     let running = false;
     try {
-      running = !!def.isRunning();
+      running = !!(await Promise.resolve(def.isRunning()));
     } catch {}
     const step = {
       id: def.id,
@@ -554,7 +554,7 @@ async function releaseAfterUse(id, opts) {
   if (!warmMs) return releaseMany([key], o);
   let running = false;
   try {
-    running = !!def.isRunning();
+    running = !!(await Promise.resolve(def.isRunning()));
   } catch {}
   if (!running) {
     /* 已经不在了（用户手动停过 / 进程掉了）：没东西可常驻，走原来的口径留一条如实回执 */
@@ -614,13 +614,13 @@ async function vramSnapshot() {
     let busy = false;
     let loaded = false;
     try {
-      running = !!def.isRunning();
+      running = !!(await Promise.resolve(def.isRunning()));
     } catch {}
     try {
-      busy = !!def.isBusy();
+      busy = !!(await Promise.resolve(def.isBusy()));
     } catch {}
     try {
-      loaded = !!def.isLoaded();
+      loaded = !!(await Promise.resolve(def.isLoaded()));
     } catch {}
     backends.push({
       id: def.id,

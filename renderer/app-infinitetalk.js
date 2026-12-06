@@ -99,13 +99,116 @@ function infinitetalkWatchProgress(node) {
 }
 
 async function playInfinitetalkNode(node, quiet) {
-  if (!window.api || !window.api.infinitetalkGenerate) {
+  const useCloud = !!(
+    window.MTNodeCompute && window.MTNodeCompute.resolveTargetFor(node, "infinitetalk-local")
+  );
+  if (!useCloud && (!window.api || !window.api.infinitetalkGenerate)) {
     toast(I18n.t("InfiniteTalk 数字人插件未就绪"), "err");
     return;
   }
   if (node.running && !node._prestart) return;
   if (typeof mediaRunStopped === "function" && mediaRunStopped(node)) {
     if (typeof mediaGenMarkDropped === "function") mediaGenMarkDropped(node, false);
+    return;
+  }
+
+  const forceFresh = !!node._forceFreshRun;
+  node._forceFreshRun = false;
+  /* ───── 自定义 ComfyUI 工作流分支 ───── */
+  if (typeof isCustomComfyNode === "function" && isCustomComfyNode(node) && typeof collectComfyCustomRunPayload === "function") {
+    const exp = typeof requireMediaGenExport === "function" ? requireMediaGenExport(node, quiet) : { ok: true, managed: true, path: "" };
+    if (!exp) {
+      renderCanvas();
+      return;
+    }
+    const ui0 = typeof ensureBackendUiState === "function" ? ensureBackendUiState(node) : null;
+    if (ui0) {
+      ui0.ok = null;
+      ui0.genPct = 2;
+      ui0.genMsg = useCloud ? I18n.t("正在连接云端算力执行工作流…") : I18n.t("启动后端并执行自定义工作流…");
+    }
+    node.running = true;
+    node.error = null;
+    if (typeof beginNodeRun === "function") beginNodeRun(node);
+    infinitetalkSetStatus(node, ui0 ? ui0.genMsg : I18n.t("执行自定义工作流…"));
+    if (!useCloud) {
+      infinitetalkWatchProgress(node);
+      if (typeof startMediaBackendRunWatcher === "function") startMediaBackendRunWatcher(node);
+    }
+    renderCanvas();
+    const t0Custom = Date.now();
+    let customOk = false;
+    try {
+      const wfPayload = collectComfyCustomRunPayload(node);
+      const params = Object.assign(
+        {
+          nodeId: node.id,
+          canvasWorkflowId: (typeof S !== "undefined" && S.wf && S.wf.id) || "",
+          outputPath: String((exp && exp.path) || ""),
+          forceFresh,
+        },
+        wfPayload,
+      );
+      const r = useCloud
+        ? await window.MTNodeCompute.runNodeWithCloud("infinitetalk-local", node, params, (ev) => {
+            const ui = typeof ensureBackendUiState === "function" ? ensureBackendUiState(node) : null;
+            if (ui && ev && Number.isFinite(Number(ev.pct))) ui.genPct = Number(ev.pct);
+            const msg = ((ev && (ev.message || ev.stage)) || I18n.t("云端生成中…")) + (ev && ev.pct ? ` (${ev.pct}%)` : "");
+            if (ui) ui.genMsg = msg;
+            infinitetalkSetStatus(node, msg);
+          })
+        : await window.api.infinitetalkGenerate(params);
+      if (node._aborted || (r && (r.error === "cancelled" || r.cancelled))) {
+        node.error = null;
+        infinitetalkSetStatus(node, I18n.t("已取消"));
+        return;
+      }
+      if (!r || !r.ok) {
+        const err = (r && (r.message || r.error)) || I18n.t("生成失败");
+        node.error = String(err);
+        infinitetalkSetStatus(node, node.error);
+        if (!quiet) toast(node.error, "err");
+        return;
+      }
+      const out = String(r.path || "");
+      const outs = Array.isArray(r.outputs) && r.outputs.length
+        ? r.outputs
+        : out
+          ? [{ key: "out_0", kind: "video", path: out }]
+          : [];
+      node.wfOutputResults = outs;
+      const outKind = (outs[0] && outs[0].kind) || "video";
+      node.output = out ? { kind: outKind, path: out, text: out } : null;
+      node.ranAt = Date.now();
+      customOk = !!out;
+      if (!Array.isArray(node.genPaths)) node.genPaths = [];
+      if (out) node.genPaths.push(out);
+      infinitetalkSetStatus(node, I18n.t("完成 · ") + ((Date.now() - t0Custom) / 1000).toFixed(1) + "s");
+      if (ui0) {
+        ui0.genPct = 100;
+        ui0.genMsg = I18n.t("完成");
+      }
+      if (!quiet && out) toast(I18n.t("工作流已生成：") + out);
+    } catch (e) {
+      node.error = (e && e.message) || String(e);
+      infinitetalkSetStatus(node, node.error);
+      if (!quiet) toast(node.error, "err");
+    } finally {
+      const wasStopped = typeof mediaRunStopped === "function" && mediaRunStopped(node);
+      node.running = false;
+      node._aborted = false;
+      node._prestart = false;
+      if (typeof clearPendingRun === "function") clearPendingRun(node.id);
+      if (typeof stopMediaBackendRunWatcher === "function") stopMediaBackendRunWatcher(node.id);
+      if (typeof refreshMediaNodeUi === "function") refreshMediaNodeUi(node, { soft: true });
+      if (typeof refreshNodeEl === "function") refreshNodeEl(node.id);
+      renderCanvas();
+      if (typeof updateRunQueuePanel === "function") updateRunQueuePanel();
+      if (typeof scheduleSave === "function") scheduleSave();
+      const ctrlOut = typeof comfyCustomOutputSpecs === "function" ? comfyCustomOutputSpecs(node).length : 1;
+      if (!wasStopped && customOk && !node.error && typeof nodeHasOutputContent === "function" && nodeHasOutputContent(node))
+        await fireControlOutgoing(node, ctrlOut, new Set([node.id]));
+    }
     return;
   }
 
@@ -135,9 +238,11 @@ async function playInfinitetalkNode(node, quiet) {
   }
 
   let st = null;
-  try {
-    st = await window.api.infinitetalkStatus();
-  } catch {}
+  if (!useCloud) {
+    try {
+      st = await window.api.infinitetalkStatus();
+    } catch {}
+  }
   {
     const ui = typeof ensureBackendUiState === "function" ? ensureBackendUiState(node) : null;
     if (ui) {
@@ -148,7 +253,7 @@ async function playInfinitetalkNode(node, quiet) {
           : null
         : null;
       ui.genPct = 2;
-      ui.genMsg = I18n.t("启动后端并生成…");
+      ui.genMsg = useCloud ? I18n.t("正在连接云端算力生成数字人…") : I18n.t("启动后端并生成…");
     }
   }
   if (typeof mediaRunStopped === "function" && mediaRunStopped(node)) {
@@ -159,15 +264,19 @@ async function playInfinitetalkNode(node, quiet) {
   node.running = true;
   node.error = null;
   if (typeof beginNodeRun === "function") beginNodeRun(node);
-  infinitetalkSetStatus(node, I18n.t("启动后端并生成…"));
-  infinitetalkWatchProgress(node);
-  if (typeof startMediaBackendRunWatcher === "function") startMediaBackendRunWatcher(node);
+  infinitetalkSetStatus(node, useCloud ? I18n.t("正在连接云端算力生成数字人…") : I18n.t("启动后端并生成…"));
+  if (!useCloud) {
+    infinitetalkWatchProgress(node);
+    if (typeof startMediaBackendRunWatcher === "function") startMediaBackendRunWatcher(node);
+  }
   renderCanvas();
 
   const t0 = Date.now();
   try {
     const params = {
       nodeId: node.id,
+      canvasWorkflowId: (typeof S !== "undefined" && S.wf && S.wf.id) || "",
+      forceFresh,
       mode: videoPath ? "v2v" : "i2v",
       imagePath: imagePath,
       videoPath: videoPath,
@@ -182,8 +291,15 @@ async function playInfinitetalkNode(node, quiet) {
           : Number(node.seed) || 42,
       outputPath: String((exp && exp.path) || ""),
     };
-    const r =
-      typeof withVramConfirm === "function"
+    const r = useCloud
+      ? await window.MTNodeCompute.runNodeWithCloud("infinitetalk-local", node, params, (ev) => {
+          const ui = typeof ensureBackendUiState === "function" ? ensureBackendUiState(node) : null;
+          if (ui && ev && Number.isFinite(Number(ev.pct))) ui.genPct = Number(ev.pct);
+          const msg = ((ev && (ev.message || ev.stage)) || I18n.t("云端生成中…")) + (ev && ev.pct ? ` (${ev.pct}%)` : "");
+          if (ui) ui.genMsg = msg;
+          infinitetalkSetStatus(node, msg);
+        })
+      : typeof withVramConfirm === "function"
         ? await withVramConfirm((forceVram) =>
             window.api.infinitetalkGenerate(forceVram ? Object.assign({}, params, { forceVram: true }) : params),
           )
@@ -228,14 +344,26 @@ async function playInfinitetalkNode(node, quiet) {
   } finally {
     node.running = false;
     node._aborted = false;
+    node._prestart = false;
+    if (typeof clearPendingRun === "function") clearPendingRun(node.id);
+    if (typeof stopMediaBackendRunWatcher === "function") stopMediaBackendRunWatcher(node.id);
     if (typeof refreshMediaNodeUi === "function") refreshMediaNodeUi(node, { soft: true });
+    if (typeof refreshNodeEl === "function") refreshNodeEl(node.id);
     renderCanvas();
+    if (typeof updateRunQueuePanel === "function") updateRunQueuePanel();
     if (typeof scheduleSave === "function") scheduleSave();
   }
 }
 
 /** ⚙ 设置窗：画幅 / 步数 / 种子 / 提示词 / 负面提示词 / 输出路径 */
 function infinitetalkParamSummary(node) {
+  if (typeof isCustomComfyNode === "function" && isCustomComfyNode(node)) {
+    return (
+      I18n.t("自建工作流") +
+      " · " +
+      ((node.wfMeta && node.wfMeta.title) || node.workflowId || I18n.t("（未选择）"))
+    );
+  }
   return (
     String(node.resolution || "480p") +
     " · " +
@@ -245,10 +373,45 @@ function infinitetalkParamSummary(node) {
 }
 if (typeof registerNodeSettingsForm === "function") {
   registerNodeSettingsForm("infinitetalk_gen", {
-    gearTitle: () => I18n.t("画幅 / 步数 / 种子 / 提示词 / 输出路径"),
+    gearTitle: () => I18n.t("工作流 / 画幅 / 步数 / 种子 / 提示词 / 输出路径"),
     summary: (node) => infinitetalkParamSummary(node),
+    signature: (node) =>
+      typeof comfyCustomSettingsSignature === "function"
+        ? comfyCustomSettingsSignature(node)
+        : typeof isCustomComfyNode === "function" && isCustomComfyNode(node)
+          ? "custom:" + String(node.workflowId || "")
+          : "builtin",
     build: (ctx) => {
       const node = ctx.node;
+      if (typeof appendComfyWorkflowControls === "function") {
+        const wfHost = document.createElement("div");
+        ctx.append(wfHost);
+        const addField = (label, el) => {
+          const f = document.createElement("label");
+          f.className = "n-field";
+          f.appendChild(document.createTextNode(String(label)));
+          f.appendChild(el);
+          wfHost.appendChild(f);
+        };
+        appendComfyWorkflowControls(wfHost, node, addField);
+      }
+      if (typeof isCustomComfyNode === "function" && isCustomComfyNode(node)) {
+        if (typeof appendComfyMappedParamSettings === "function") {
+          appendComfyMappedParamSettings(ctx, node);
+        }
+        ctx.section(I18n.t("生成参数"));
+        nsCheck(
+          ctx,
+          I18n.t("摇数（每次执行种子 +1）"),
+          node.rerollSeed !== false,
+          (v) => {
+            node.rerollSeed = !!v;
+          },
+          null,
+        );
+        nsMediaGenPathField(ctx, node, "video");
+        return;
+      }
       ctx.section(I18n.t("生成"));
       nsSelect(
         ctx,

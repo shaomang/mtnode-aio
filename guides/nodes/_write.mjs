@@ -84,18 +84,6 @@ const diagrams = {
     box(380, 90, 120, 40, "保存 · 视频", GRN, "#101610"),
     `  <text x="250" y="150" text-anchor="middle" fill="#5a6472" font-size="11" font-family="Segoe UI,sans-serif">1 个数据输出端子 = file:/// URL · 可 @引用</text>`,
   ].join("\n"), 520, 180),
-  "music_gen": diagram("music_gen", [
-    box(20, 36, 90, 40, "提示词", CYAN, FILL_D),
-    box(20, 92, 90, 40, "歌词", CYAN, FILL_D),
-    arrow(110, 56, 156, 66, CYAN),
-    arrow(110, 112, 156, 96, CYAN),
-    box(156, 44, 140, 64, "Minimax Music 3", "#ff8fa3", "#1a1014"),
-    arrow(296, 62, 350, 48, GRN),
-    arrow(296, 96, 350, 116, GOLD),
-    box(350, 28, 130, 40, "音频 · wav", GRN, "#101610"),
-    box(350, 98, 130, 40, "控制下游", GOLD, FILL_C),
-    `  <text x="250" y="152" text-anchor="middle" fill="#5a6472" font-size="11" font-family="Segoe UI,sans-serif">自带输出路径 · 全局仅 1 个音视频任务</text>`,
-  ].join("\n"), 520, 180),
   "video_gen": diagram("video_gen", [
     box(20, 30, 90, 36, "脉冲", GOLD, FILL_C),
     box(20, 76, 90, 36, "文本", CYAN, FILL_D),
@@ -181,15 +169,6 @@ const diagrams = {
     arrow(280, 88, 340, 88, ORNG),
     box(340, 64, 110, 48, "一份文本", GRN, "#101610"),
   ].join("\n")),
-  "task": diagram("task", [
-    box(20, 60, 80, 44, "起点", GOLD, FILL_C),
-    arrow(100, 82, 150, 82),
-    box(150, 60, 90, 44, "子任务", "#3ecfcf", "#101818"),
-    arrow(240, 82, 290, 50),
-    arrow(240, 82, 290, 114),
-    box(290, 28, 90, 40, "成功终点", GRN, "#101610"),
-    box(290, 96, 90, 40, "失败终点", RED, "#1a1010"),
-  ].join("\n")),
   "agent_task": diagram("agent_task", [
     box(20, 50, 90, 52, "任务描述", CYAN, FILL_D),
     arrow(110, 76, 160, 76, CYAN),
@@ -202,23 +181,6 @@ const diagrams = {
     arrow(150, 76, 220, 76),
     box(220, 24, 100, 40, "处理 A", ORNG, FILL_P),
     box(220, 88, 100, 40, "处理 B", ORNG, FILL_P),
-  ].join("\n")),
-  "ctrl-start": diagram("ctrl-start", [
-    box(30, 60, 90, 44, "起点", GOLD, FILL_C),
-    arrow(120, 82, 180, 82),
-    box(180, 60, 100, 44, "工作节点", ORNG, FILL_P),
-    arrow(280, 82, 340, 82),
-    box(340, 60, 100, 44, "终点", GRN, "#101610"),
-  ].join("\n")),
-  "ctrl-end-ok": diagram("ctrl-end-ok", [
-    box(40, 60, 120, 44, "控制流", GOLD, FILL_C),
-    arrow(160, 82, 230, 82, GRN),
-    box(230, 60, 120, 44, "成功终点", GRN, "#101610"),
-  ].join("\n")),
-  "ctrl-end-fail": diagram("ctrl-end-fail", [
-    box(40, 60, 120, 44, "控制流", GOLD, FILL_C),
-    arrow(160, 82, 230, 82, RED),
-    box(230, 60, 120, 44, "失败终点", RED, "#1a1010"),
   ].join("\n")),
   "judge": diagram("judge", [
     box(20, 60, 80, 44, "脉冲", GOLD, FILL_C),
@@ -335,7 +297,7 @@ const guides = {
 ## 说明
 - 只记录文件的**原始绝对路径**（不复制进工作流资产，音频可能很大）；文件被移走后要重新选一次
 - 拖错类型（比如视频）会提示，不会改节点内容
-- 要**生成**音频：语音用「音频生成 › Breeze 语音」，音乐用「音频生成 › Minimax Music 3」`,
+- 要**生成**音频：语音用「音频生成 › Breeze 语音」，音乐用「音频生成 › YuE2」`,
   },
   input_video: {
     title: "视频输入（选择文件 · 输出 URL）",
@@ -354,26 +316,6 @@ const guides = {
 - 只记录文件的**原始绝对路径**（不复制进工作流资产，视频可能很大）；文件被移走后要重新选一次
 - 预览走系统播放器内核，编码不支持时只显示提示文字
 - 要**生成**视频：实拍感用「视频生成 › Minimax H3」，动效用「视频生成 › Remotion 视频」`,
-  },
-  music_gen: {
-    title: "Minimax Music 3（音乐生成）",
-    body: `画布右键 → **处理节点 › 音频生成 › Minimax Music 3**。本地 MiniMax Music 3 后端（Gradio）。**每次运行只生成一个音频文件**（\`.wav\`），写入节点自带的 \`outputPath\`。**输出路径也可以留空**：把它的**数据输出**接到下游的「保存」节点，路径就归那个保存节点管 —— 产物先落**应用托管目录**（应用数据目录下的画布资产 / 临时区），再由那个保存节点落盘到你填的保存路径。
-
-## 端子
-- **输入**：端口 0 = 提示词 · 端口 1 = 歌词（可选，不接则按纯器乐 `[instrumental]` 生成）· 端口 2 = 控制输入
-- **输出**：端口 0 = 音频（下游可试听 / 保存）· 端口 1 = 控制输出
-
-## 参数
-点节点头部 **⚙ 设置** 打开设置窗口来改；改完即时生效，节点卡片上只显示一行当前摘要。
-
-- **输出路径**：\`.wav\` 保存位置（相对工作目录 / 节点层子文件夹）；**接了保存节点就可以留空** —— 那时路径归那个保存节点管，产物先落应用托管目录、再由它落盘（见「保存」节点指南）。没接保存节点时必填，留空点 ▶ 会提示「未设置输出路径时无法启动生成」。
-- **抽卡次数**：多次尝试（1–10），取其中一次结果
-- **种子**：固定种子可复现；每次抽卡种子 +1
-
-## 注意
-- 全局同一时刻只允许 **1 个音视频任务**（音乐 / 视频互斥），其它任务会排队等待。
-- 每个后端实例全局只有一个，多个音乐节点共享同一后端。
-- 歌词与风格提示词的写法见**内置技能** \`minimax-music-lyrics\`（端口 1）/ \`minimax-music-prompt\`（端口 0）——两份随应用一起发版，**不用再去创意工坊下载**，在会话里打 \`/minimax-music-prompt 你的想法\` 就能直接用。风格提示词的产出形态固定为**一段六句英文散文**：曲风+情绪 → 速度与律动 → 乐器 → 人声 → 段落对比 → 制作混音。`,
   },
   video_gen: {
     title: "Minimax H3（视频生成）",
@@ -561,16 +503,6 @@ const guides = {
 - **输入**：多路文本
 - **输出**：合并文本`,
   },
-  task: {
-    title: "任务",
-    body: `容器节点：进入后是一张控制流图（起点 → 工作 / 子任务 / 判断 → 成功或失败终点）。父级格子展示子任务。
-
-## 端子
-- **输入 / 输出**：控制（任务本身可被控制流点燃）
-
-## 运行
-点 ▶ 从内部**起点**发脉冲，到达哪类终点决定任务成功或失败。`,
-  },
   agent_task: {
     title: "智能任务",
     body: `通用 agent：按任务描述读文件、联网、执行命令，结果回填输出。服务商走 DeepSeek 路由。
@@ -596,7 +528,7 @@ const guides = {
     body: `批控节点。把要操作的节点连到本节点（连出或连入均可），点 ▶ 一次执行或清空。
 
 ## 设置
-**动作（执行 / 清空）、「补缺」与「固定节点」**在节点头部 **⚙ 设置** 打开的设置窗口里改；要改「管哪些节点」仍在画布上连线，设置窗口里只列清单。
+**动作（执行 / 清空）与「补缺」**在节点头部 **⚙ 设置** 打开的设置窗口里改；要改「管哪些节点」仍在画布上连线，设置窗口里只列清单。
 
 ## 端子
 - **输入 / 输出**：控制（双向都算目标）
@@ -605,30 +537,6 @@ const guides = {
 - **执行**：对已连接节点跑 ▶
 - **清空**：清掉已连接节点的结果
 - **补缺**：只跑还没有输出的节点`,
-  },
-  "ctrl-start": {
-    title: "起点",
-    body: `任务内部固定入口。点任务 ▶ 时从此发出控制脉冲。无法删除。
-
-## 端子
-- **输入**：无
-- **输出**：控制`,
-  },
-  "ctrl-end-ok": {
-    title: "成功终点",
-    body: `控制流到达此处 → 所属任务标记为成功。任务自带一个固定成功终点；也可再加额外终点。
-
-## 端子
-- **输入**：控制
-- **输出**：无`,
-  },
-  "ctrl-end-fail": {
-    title: "失败终点",
-    body: `控制流到达此处 → 所属任务标记为失败。
-
-## 端子
-- **输入**：控制
-- **输出**：无`,
   },
   judge: {
     title: "判断",
@@ -780,7 +688,7 @@ const en = {
 ## Notes
 - Stores the file's **original absolute path** only (nothing is copied into the workflow assets, audio can be large). Move the file away and you need to pick it again.
 - Dropping the wrong media type is refused with a hint.
-- To **generate** audio: speech via “Audio gen › Breeze speech”, music via “Audio gen › Minimax Music 3”.` },
+- To **generate** audio: speech via “Audio gen › Breeze speech”, music via “Audio gen › YuE2”.` },
   input_video: { title: "Video input (pick a file · outputs a URL)", body: `Hold a local video file as **material**: click “Pick video”, or drop an mp4 / webm / mov / mkv / avi file onto the node.
 
 ## Ports
@@ -796,23 +704,6 @@ const en = {
 - Stores the file's **original absolute path** only (nothing is copied into the workflow assets, video can be large). Move the file away and you need to pick it again.
 - Playback uses the built-in player; an unsupported codec shows a hint instead.
 - To **generate** video: live-action style via “Video gen › Minimax H3”, motion graphics via “Video gen › Remotion video”.` },
-  music_gen: { title: "Minimax Music 3 (music generation)", body: `Right-click the canvas → **Process › Audio generation › Minimax Music 3**. Local MiniMax Music 3 backend (Gradio). **Each run produces exactly one audio file** (\`.wav\`) written to the node's own \`outputPath\`. **The output path may be left empty too**: wire its **data output** into a downstream **Save** node and the path becomes that node's job — the file lands in the **app-managed folder** (the canvas-asset / temp area under the app data directory) first, and that Save node then writes it to the save path you set.
-
-## Ports
-- **Input**: port 0 = prompt · port 1 = lyrics (optional — leave it unwired to generate pure instrumental `[instrumental]`) · port 2 = control input
-- **Output**: port 0 = audio (play / save downstream) · port 1 = control output
-
-## Options
-Click **⚙ Settings** in the node header to open the settings window; changes apply immediately and the card itself keeps showing just a one-line summary.
-
-- **Output path**: \`.wav\` destination (relative to workspace / super subfolder). **Empty is fine once a Save node is wired** — the path then belongs to that Save node: the file lands in the app-managed folder first and the Save node writes it (see the Save node guide). Without a Save node it is required, and ▶ warns “Generation cannot start until an output path is set”.
-- **Attempts**: gacha rolls (1–10); keep one result
-- **Seed**: fixed seed reproduces; each roll bumps the seed by +1
-
-## Notes
-- Only **1 audio/video task** is allowed globally at a time (music and video are mutually exclusive); other tasks queue.
-- One backend instance per plugin; multiple music nodes share it.
-- Lyrics and style-prompt conventions live in the **built-in skills** \`minimax-music-lyrics\` (port 1) / \`minimax-music-prompt\` (port 0) — both ship with the app, **no Creative Workshop download needed**; type \`/minimax-music-prompt <your idea>\` in a session to use them. A style prompt is delivered as **one English paragraph of six sentences**: style + mood → tempo & groove → instruments → vocals → structure & contrast → production.` },
   video_gen: { title: "Minimax H3 (video generation)", body: `Right-click the canvas → **Process › Video generation › Minimax H3**. Local MiniMax H3 backend (ComfyUI). **Each run produces exactly one video file** (\`.mp4\`) written to the node's own \`outputPath\`. **The output path may be left empty too**: wire its **data output** into a downstream **Save** node and the path becomes that node's job — the file lands in the **app-managed folder** (the canvas-asset / temp area under the app data directory) first, and that Save node then writes it to the save path you set.
 
 ## Ports
@@ -957,9 +848,6 @@ Placing music or video gen also creates a bound save node on the right (fixed of
 ## Ports
 - **In**: many texts
 - **Out**: one text` },
-  task: { title: "Task", body: `A container with its own control graph: start → work / subtasks / judge → success or fail end.
-
-▶ fires the inner **start** port.` },
   agent_task: { title: "Agent task", body: `Agent run: files, web, shell. Output is filled from the run. Tool allowlist is the Approvals preset.
 
 ## Settings
@@ -973,22 +861,7 @@ The **💬** button in the node header switches to chat mode: WeChat-style bubbl
   control: { title: "Run / Clear", body: `Batch control. Wire targets in or out, then ▶ to run or clear them. Fill-only skips nodes that already have output.
 
 ## Settings
-**The action (run / clear), “fill gaps” and “pinned”** are edited in the settings window opened by **⚙ Settings** in the node header; which nodes it governs is still changed by wiring on the canvas — the window just lists them.` },
-  "ctrl-start": { title: "Start", body: `Fixed task entry. Task ▶ pulses from here. Cannot delete.
-
-## Ports
-- **In**: none
-- **Out**: control` },
-  "ctrl-end-ok": { title: "Success end", body: `Reaching here marks the task successful.
-
-## Ports
-- **In**: control
-- **Out**: none` },
-  "ctrl-end-fail": { title: "Fail end", body: `Reaching here marks the task failed.
-
-## Ports
-- **In**: control
-- **Out**: none` },
+**The action (run / clear) and “fill gaps”** are edited in the settings window opened by **⚙ Settings** in the node header; which nodes it governs is still changed by wiring on the canvas — the window just lists them.` },
   judge: { title: "Judge", body: `A text model decides yes/no against the task goal (or this node's criterion).
 
 ## Ports
@@ -1063,13 +936,14 @@ In a task control flow, an incoming pulse waits until the **next** scheduled tim
 /* 已随发布版同步的节点指南以磁盘 md 为准（正文比这里的内嵌模板新，
    例如「图像生成」的双通道抠图段、「保存」的节点层路径段）：
    再生成时不要把它们覆盖回旧内容。 diagrams 仍会刷新。
-   video_gen / music_gen：磁盘两版都补了「分段衔接 / 后处理独立节点 /
+   video_gen：磁盘两版都补了「分段衔接 / 后处理独立节点 /
    插件报错弹窗与自动修复」这些新口径，内嵌模板还没跟上 → 一并交给磁盘。 */
-const diskOwned = new Set(["proc_image", "save", "video_gen", "music_gen"]);
+const diskOwned = new Set(["proc_image", "save", "video_gen"]);
 
 /* 已移除的节点 kind：清单里不再出现（旧 md 由本次运行后手工删除）。
-   tts_gen（SoVITS 语音）已随 GPT-SoVITS 插件整块移除，中英 md 与 img/tts_gen.svg 已删。 */
-const removedKinds = new Set(["chat", "tts_gen"]);
+   tts_gen（SoVITS 语音）已随 GPT-SoVITS 插件整块移除，中英 md 与 img/tts_gen.svg 已删。
+   music_gen（MiniMax Music 3）已整块移除，中英 md 已删（img/music_gen.svg 随之不再生成）。 */
+const removedKinds = new Set(["chat", "tts_gen", "music_gen"]);
 
 const indexFile = path.join(root, "index.json");
 let prevIds = [];

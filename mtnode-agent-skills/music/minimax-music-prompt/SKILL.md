@@ -11,7 +11,7 @@ description: 【内置】把一句话想法写成 MiniMax Music 风格提示词�
 
 本技能**只产出风格侧那一段文本**。要唱出来的词交给内置技能 `minimax-music-lyrics`；同一件事不要在两边各写一遍。
 
-依据：[MiniMax Music Prompt Guide](https://www.minimax-music.com/blog/minimax-music-prompt-guide)（七层公式、逐层写法、六步搭建、迭代与故障速修均出自该文）。MTNode 口径：「Minimax Music 3」节点（`music_gen`）**端口 0 = 提示词**、端口 1 = 歌词；「YuE2」节点（`yue_gen`）同为提示词 + 歌词两端口。
+依据：[MiniMax Music Prompt Guide](https://www.minimax-music.com/blog/minimax-music-prompt-guide)（七层公式、逐层写法、六步搭建、迭代与故障速修均出自该文）。MTNode 口径：本地音乐节点是「YuE2」（`yue_gen`）**端口 0 = 风格提示词**、端口 1 = 歌词。
 
 ## 输出格式（硬口径，不可改形态）
 
@@ -184,6 +184,6 @@ description: 【内置】把一句话想法写成 MiniMax Music 风格提示词�
 ## 交付
 
 1. **风格提示词**：唯一供粘贴的那一段（不加围栏、不加标题）。
-2. **一行边界说明**：本段不含唱词；段落标签与唱词见内置技能 `minimax-music-lyrics`（`music_gen` 端口 1）。
+2. **一行边界说明**：本段不含唱词；段落标签与唱词见内置技能 `minimax-music-lyrics`（歌词那份文本）。
 3. 用户说了上一版的问题 → 只列**最小改动**，整段重贴一份改后版本。
 4. 用户只要「再来一版」→ 保持同一人声角色与核心乐器，换掉情绪与制作句，别整块换声。

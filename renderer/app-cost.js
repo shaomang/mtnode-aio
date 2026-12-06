@@ -473,6 +473,32 @@ function costOffPeakRatio() {
   return DS_OFFPEAK_RATIO;
 }
 
+/* 一段计价区间的「高峰占比」（0 = 整段空闲 / 1 = 整段高峰）。
+ * 一轮运行正好压在峰谷边界上时，过去是拿**一个时刻**给整轮定档：整轮的 token
+ * 全按结束时刻那一档计价（谷时结束 → 全轮半价，高峰结束 → 全轮全价），把真正
+ * 落在另一档里的那部分也一起覆盖掉了。这里按分钟积分给出两档各自的占比，
+ * 由 costOfBucket 分别乘各自的价 —— 同一档内的区间结果仍是 0 / 1，与旧口径逐字一致。
+ * 判据（官方 / 中转 + 节假日豁免）由调用方以 isPeak(t) 传入，与单点判定同源。
+ * 没有开始时刻（老台账）→ 1：该时刻自己那一档，不做无依据的拆分。 */
+function costPeakShare(startAt, endAt, isPeak) {
+  const s = Number(startAt) || 0;
+  if (!(s > 0)) return 1;
+  const f = typeof isPeak === "function" ? isPeak : costIsPeakAt;
+  const e = Number(endAt) || 0;
+  if (!(e > s)) return f(s) ? 1 : 0;
+  const STEP = 60 * 1000; /* 时段判据本来就是分钟粒度 */
+  const CAP = 7 * 24 * 60; /* 极端值不空转：超过 7 天按起点那一档算 */
+  if ((e - s) / STEP > CAP) return f(s) ? 1 : 0;
+  let peak = 0;
+  let total = 0;
+  for (let t = s; t < e; t += STEP) {
+    const d = Math.min(STEP, e - t);
+    total += d;
+    if (f(t)) peak += d;
+  }
+  return total > 0 ? peak / total : f(s) ? 1 : 0;
+}
+
 /* 单个 token 桶的费用（返回 { currency, amount, … }；currency = "CNY" | "COIN"）：
  *   缓存命中 = cacheReadTokens，未命中 = inputTokens + cacheWriteTokens，输出 = outputTokens。
  *   · MTNode 中转（provider 命中 source=mtnode-relay）：按**币**，公式与云端 textCostYuan
@@ -483,12 +509,18 @@ function costOffPeakRatio() {
  *   · 第三方服务商（opencode 等）转售的 DeepSeek：同样按 ¥ / 同一套峰谷算，
  *     但返回对象带 **apiPrice:true** —— 这笔只是「按 API 价格」的折算，展示层要标注。
  * 其余路由 / 未知单价（且不是 DeepSeek） → null（不猜价）。 */
-function costOfBucket(provider, model, bucket, atFallback) {
+/* span（可省）：这笔用量真正发生的时间区间 { start, end }。给了且跨了峰谷边界 →
+ * 按 costPeakShare 的占比把高峰 / 空闲两段各自计价再相加；不给或落在同一档 →
+ * 与旧口径（at 一个时刻定档）逐字一致。 */
+function costOfBucket(provider, model, bucket, atFallback, span) {
   if (!bucket) return null;
   const relay = costIsRelay(provider);
   const price = costPriceFor(provider, model);
   const fb = Number(atFallback);
   const at = costBucketAt(bucket) || (Number.isFinite(fb) && fb > 0 ? fb : 0);
+  /* 计价区间：span.start 缺省 = 这笔的记账时刻；span.end 缺省 = 无跨度（单点定档） */
+  const spanStart = Number(span && span.start) || at;
+  const spanEnd = Number(span && span.end) || 0;
   if (relay) {
     /* ── MTNode 中转：按币 ──────────────────────────────────────
        有价目才计价（没有 → null，不猜）：与云端 textCostYuan 同一公式，
@@ -497,22 +529,23 @@ function costOfBucket(provider, model, bucket, atFallback) {
        空闲 = 1 倍，高峰 = × peakMultiplier（**不是**官方的空闲半价）。 */
     if (!price) return null;
     const rp = relayPriceOf(provider, model) || {};
-    /* 高峰 = 「贵的那一档」；peakFlag 是**时段判据**（与下面返回的 peak / offPeak 同源），
-       与 peak 倍数分开记 —— peakMultiplier 为 1 时 peak 仍是 1，靠 peak > 1 判档会把
-       中转的高峰行当成空闲行（本轮需求：模型行要按峰 / 谷上色，两档必须都能认出来）。 */
-    const peakFlag = costRelayIsPeak(provider, at);
-    const peak = peakFlag ? costNum(rp.peakMultiplier) || 1 : 1;
+    /* 高峰 = 「贵的那一档」；share 是**时间占比**（跨边界时 0<share<1）：
+       高峰份量 × peakMultiplier、空闲份量 × 1 —— 「正好在峰谷边界」不再让一个
+       时刻的档位覆盖整笔。同一档内 share 仍是 0 / 1，与旧口径一致。
+       peakMultiplier 为 1 时 peak 倍数仍是 1，但档位标记（peak / offPeak）照样给全。 */
+    const pm = costNum(rp.peakMultiplier) || 1;
+    const share = costPeakShare(spanStart, spanEnd, (t) => costRelayIsPeak(provider, t));
+    const factor = share * pm + (1 - share);
     const hit = costNum(bucket.cacheReadTokens);
     const miss = costNum(bucket.inputTokens) + costNum(bucket.cacheWriteTokens);
     const out = costNum(bucket.outputTokens);
-    const yuan =
-      ((hit * price.cacheHit + miss * price.cacheMiss + out * price.output) / 1e6) * peak;
+    const yuan = ((hit * price.cacheHit + miss * price.cacheMiss + out * price.output) / 1e6) * factor;
     return {
       currency: "COIN",
       amount: costCoinOfYuan(provider, yuan),
       yuan: yuan,
-      peak: peakFlag, /* 展示层据此标峰谷（绿 = 峰、橙红 = 谷） */
-      offPeak: !peakFlag,
+      peak: share > 0, /* 展示层据此标峰谷（谷 = 绿、峰 = 橙红） */
+      offPeak: share < 1,
       estimated: false,
     };
   }
@@ -520,18 +553,20 @@ function costOfBucket(provider, model, bucket, atFallback) {
   const hit = costNum(bucket.cacheReadTokens);
   const miss = costNum(bucket.inputTokens) + costNum(bucket.cacheWriteTokens);
   const out = costNum(bucket.outputTokens);
-  const peakFlag = !at || costIsPeakAt(at); /* 无时刻信息 → 按高峰（表内就是高峰价） */
-  const offPeak = !peakFlag;
-  const ratio = offPeak ? costOffPeakRatio() : 1;
+  /* 无时刻信息 → 按高峰（表内就是高峰价）：costPeakShare 对 start<=0 回 1 */
+  const share = costPeakShare(spanStart, spanEnd, costIsPeakAt);
+  const ratio = costOffPeakRatio();
+  const factor = share + (1 - share) * ratio;
   const amount =
-    ((hit * price.cacheHit + miss * price.cacheMiss + out * price.output) / 1e6) * ratio;
+    ((hit * price.cacheHit + miss * price.cacheMiss + out * price.output) / 1e6) * factor;
   /* peak 与 offPeak 都给全：调用方（tokCostFoldAux / tokRoundCost / 圆点）不必各自再判一次
-     时段 —— 两档都能从费用对象上读出来，行与行之间也不会一个有一档、另一个什么都没有。 */
+     时段 —— 两档都能从费用对象上读出来，行与行之间也不会一个有一档、另一个什么都没有。
+     跨了边界的行两个标记都为真（这一笔里两档都发生过）。 */
   return {
     currency: "CNY",
     amount,
-    peak: peakFlag,
-    offPeak,
+    peak: share > 0,
+    offPeak: share < 1,
     estimated: !!price.estimated,
     /* **官方路由不标；第三方服务商（opencode 等）转售的 DeepSeek 标 apiPrice:true** ——
        金额是拿 DeepSeek 官方 API 价目折算的（同一张 DS_PRICE + 同一套峰谷），但钱付给

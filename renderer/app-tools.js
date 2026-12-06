@@ -262,13 +262,11 @@ async function insertToolToCanvas(pkg) {
     cp.x = snap((cp.x || 0) + dx);
     cp.y = snap((cp.y || 0) + dy);
   }
-  const taskFocus = currentTaskFocus();
   const superFocus = currentSuperFocus();
   let rootCp = cps[0];
   const rootId = String(g.rootId || "");
   const ri = nodes.findIndex((n) => n && String(n.id || "") === rootId);
   if (ri >= 0 && cps[ri]) rootCp = cps[ri];
-  rootCp.parentTaskId = taskFocus || "";
   rootCp.parentSuperId = superFocus || "";
   rootCp.toolLibId = pkg.id || "";
   rootCp.toolAlways = !!pkg.always;
@@ -280,11 +278,6 @@ async function insertToolToCanvas(pkg) {
        也是同一批 id 与端子序号，故不需要改写连线。 */
     migrateToolNodeToSuperForm(cp);
     if (isFnToolNode(cp)) ensureFnToolNodeState(cp);
-    if (cp.kind === "task" && typeof ensureTaskScaffold === "function") {
-      try {
-        ensureTaskScaffold(cp);
-      } catch (_) {}
-    }
     /* 工具壳（super 变体）默认折叠插入，避免抢占画布；需要编辑内部图时再展开。
        函数包＝单节点图，kind 是 "function" 而非 "super"，该折叠口径天然不适用。 */
     if (cp.kind === "super") cp.superOpen = false;
@@ -1329,10 +1322,9 @@ async function runLibToolShadowForAgent(desc, args, wf) {
     if (isFnToolNode(cp)) ensureFnToolNodeState(cp);
     cp.running = false;
   }
-  /* 临时副本只活在本次调用：外壳独立到画布顶层，不挂任何父级（避免被误认为
-     其它超级/任务的子节点），用完即清 */
+  /* 临时副本只活在本次调用：外壳独立到画布顶层，不挂父层（避免被误认为
+     其它超级节点的子节点），用完即清 */
   rootCp.parentSuperId = "";
-  rootCp.parentTaskId = "";
   if (rootCp.kind === "super") rootCp.superOpen = false;
   const shadowIds = new Set(cps.map((c) => c.id));
   wf.nodes.push(...cps);

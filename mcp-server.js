@@ -70,7 +70,6 @@ const TOOL_OPS = {
      文件由主进程 manifest-store.js 写；root 缺省取目标画布的工作目录。 */
   mtnode_manifest: { op: "manifest", family: "manifest", write: true },
   mtnode_facts: { op: "facts", family: "facts", write: true },
-  lt_state: { op: "lt", family: "lt", write: true },
   mtnode_assets: { op: "asset", family: "asset", write: true },
   /* 截屏标注（mtnode_screenshot）：与 asset 同一条渲染层帧链路 —— 渲染层只做转手，
      真正抢屏 / 浮层 / 落盘在主进程。第三方客户端调它同样会弹询问窗（用户不点头就没有
@@ -711,7 +710,7 @@ function createMcpHost(o) {
     if (op.family === "gen") {
       if (!media) throw mcpFail(-32603, "媒体生成执行器不可用（主进程没有注入 mcp-media-agent）");
       const kind = String(params.kind || "").trim();
-      if (!kind) throw mcpFail(-32602, "mtnode_generate 需要 kind（image / music / speech / video）");
+      if (!kind) throw mcpFail(-32602, "mtnode_generate 需要 kind（image / speech / video）");
       const rec = jobStart(kind, name, async (jobId) => {
         const out = await media.run(kind, params, { jobId });
         if (!out || !out.ok) return out;
@@ -1622,11 +1621,10 @@ function createMcpHost(o) {
   /* 第二层：完整规范（mtnode_catalog 与资源 mtnode://guide/agent-handoff 回的那一份）。
      第一层 instructions 只留「优先交接 + 怎么展开」，老的 19 工具长文全部搬到这里。 */
   const FULL_GUIDE = [
-    "MTNode 桌面端（本机）的 MCP 服务端。工具名一律以 mtnode_ / lt_ 开头，与别的 MCP 服务端不会撞名。",
+    "MTNode 桌面端（本机）的 MCP 服务端。工具名一律以 mtnode_ 开头，与别的 MCP 服务端不会撞名。",
     "画布类工具默认操作「当前打开的画布」；要操作别的画布时传 canvas 参数（画布 id 或精确名称，见资源 mtnode://canvases）。",
     "写画布前必须先 mtnode_canvas_get 读一遍，并把回执里的 contentHash 原样作为调用参数 baseHash 传回来；哈希对不上说明期间有人改过这张图，调用会被拒绝（重新读一次再改）。",
     "完整操作规范（建图 / 连线 / 批次的硬规则）在资源 mtnode://skill/mtnode-canvas-edit-rules；按需读，不要凭记忆建图。",
-    "长任务：可用 lt_state 读写本轮共享状态，但「启动 / 推进运行」由应用侧的人在界面上操作，MCP 不做（见 guides/mcp-server.md）。",
     "要它自己去干活：mtnode_generate（图像 / 音乐 / 语音 / 视频）、mtnode_run（跑单个节点或整张图）、mtnode_tools（列 / 调当前画布的用户工具节点）、mtnode_session（新开一条会话跑任务）。前两个是异步作业：调用立刻回 jobId，结果用 {action:\"status\",jobId} 取（或 wait:true 就地等，上限 15 分钟）；作业只在内存里，应用重启后旧 id 一律 JOB_GONE。",
     "媒体内容怎么读：canvas_get 的回执里有 media.files（每个媒体槽的 kind / 标题 / 绝对路径 / 存在性 / 字节数 / 时长或像素尺寸）。看图像帧用 mtnode_vision（给路径 + question）；音频转写用 mtnode_media（action:\"audio\"）；视频要画面用 mtnode_media（action:\"frames\"）拿到本机 PNG 路径，再逐帧交 mtnode_vision。",
     "调用全部写进本机审计日志（数据目录 mcp-audit/），应用「扩展能力管理 → MCP 服务端」里可查看与吊销令牌。",

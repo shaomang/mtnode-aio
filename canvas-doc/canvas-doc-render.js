@@ -23,8 +23,8 @@
  *   连线      <path class="fn-edge …" id="wire-ID"> 的 d（重力垂线，与 wirePathAB 同一公式）
  *   标注      .wf-mark.mk-text + .mk-text（文本 / 颜色 / 字号）
  *   组框      .wf-group[data-gid] + .wg-title（= groupBounds + GROUP_PAD 16）
- *   种类图标键 场景里的 node.badge.text（值 = kind；control 走 ctrl_start / ctrl_end_ok /
- *             ctrl_end_fail，db_replica / super(db) 走 db，super(dev) 走 dev，super(tool) 走
+ *   种类图标键 场景里的 node.badge.text（值 = kind；
+ *             db_replica / super(db) 走 db，super(dev) 走 dev，super(tool) 走 tool）
  *             tool —— 与 app.js nodeKindIconKey + fillNodeKindIcon 同口径）
  *   正文摘要  .n-summary（kind 对应字段的前 120 字）
  *
@@ -84,7 +84,6 @@
     save_text: "sv",
     save_image: "sv",
     save_pdf: "sv",
-    task: "task",
     judge: "judge",
     qa_text: "judge",
     qa_image: "judge",
@@ -107,7 +106,6 @@
     execute: "exec",
     db_table: "db-tbl",
     db_replica: "db",
-    music_gen: "music",
     yue_gen: "music",
     moss_music: "music",
     /* MT 音频频谱分析（产物是分析 JSON + 频谱图）：与音乐理解同族配色 */
@@ -137,7 +135,6 @@
     "counter",
     "mutex",
     "judge",
-    "task",
   ];
   const QA_KINDS = ["qa_text", "qa_image", "qa_video", "qa_audio", "qa_file"];
   const DYN_KINDS = [
@@ -183,7 +180,6 @@
     save_text: "savePath",
     save_image: "savePath",
     save_pdf: "savePath",
-    task: "goal",
     judge: "prompt",
   };
 
@@ -262,29 +258,18 @@
     if (n.kind === "super" && !(opts && opts.supers)) return false;
     return !!KIND_CLS[n.kind];
   }
-  /* 卡片类名（app-canvas.js nodeElement 的三目）：proc_text(agent) → agent；
-     control 的角色 → "ctrl ctrl-ok|ctrl-fail|ctrl-start"（两个 token，第二颗是角色） */
+  /* 卡片类名（app-canvas.js nodeElement 的三目）：proc_text(agent) → agent */
   function kindClsOf(n) {
     if (!n) return "proc";
     if (n.kind === "proc_text" && n.agent) return "agent";
-    if (n.kind === "control") {
-      if (n.ctrlRole === "endSuccess") return "ctrl ctrl-ok";
-      if (n.ctrlRole === "endFail") return "ctrl ctrl-fail";
-      if (n.ctrlRole === "start") return "ctrl ctrl-start";
-    }
     return KIND_CLS[n.kind] || "proc";
   }
   /* 种类图标键（app.js nodeKindIconKey + fillNodeKindIcon）：卡片标题栏那颗图标认的键。
-     与 kind 的差别：agent / control 角色 / 节点层的三个变体（db / dev / tool）/ execute。
+     与 kind 的差别：agent / 节点层的三个变体（db / dev / tool）/ execute。
      内核只算键，图标长什么样问 canvas-doc/kind-icons.js。 */
   function iconKeyOf(n) {
     if (!n || !n.kind) return "proc_text";
     if (n.kind === "proc_text" && n.agent) return "agent_task";
-    if (n.kind === "control") {
-      if (n.ctrlRole === "start") return "ctrl_start";
-      if (n.ctrlRole === "endSuccess") return "ctrl_end_ok";
-      if (n.ctrlRole === "endFail") return "ctrl_end_fail";
-    }
     if (n.kind === "super" && n.tool) return "tool";
     /* app.js fillNodeKindIcon：数据库副本 / 数据库层换成库体图标，开发节点换立方体 */
     if (n.kind === "db_replica" || (n.kind === "super" && n.db)) return "db";
@@ -340,8 +325,7 @@
     if ((from.kind === "deepseek_tts" || from.kind === "deepseek_asr") && num(w.fromIndex, 0) >= 1)
       return true;
     if (
-      (from.kind === "music_gen" ||
-        from.kind === "yue_gen" ||
+      (from.kind === "yue_gen" ||
         from.kind === "flux3klein_gen" ||
         from.kind === "qwenimage_gen" ||
         from.kind === "infinitetalk_gen" ||
@@ -363,7 +347,6 @@
     if (!n) return false;
     if (isControlKind(n)) return true;
     if (n.kind === "net_send") return i === 1;
-    if (n.kind === "music_gen") return i === 2;
     if (n.kind === "yue_gen") return i === 3;
     if (n.kind === "moss_music") return i === 2;
     if (n.kind === "breeze_gen") return i === 4;
@@ -387,7 +370,6 @@
     /* MT 音频频谱分析：0=JSON · 1=频谱图 → 控制口从 2 起 */
     if (n.kind === "audio_spectrum") return num(i, 0) >= 2;
     if (
-      n.kind === "music_gen" ||
       n.kind === "yue_gen" ||
       n.kind === "flux3klein_gen" ||
       n.kind === "qwenimage_gen" ||
@@ -438,14 +420,11 @@
       kind === "appnode"
     )
       ic = 0;
-    else if (kind === "control" && n.ctrlRole === "start") ic = 0;
     else if (kind === "input_form") ic = 1;
     else if (isDynCtrl(n)) ic = dynCtrlIndex(D, n) + 1;
-    else if (kind === "task") ic = 1;
     else if (isQaKind(n)) ic = 3;
     else if (kind === "gate") ic = Math.max(2, Math.min(8, Math.round(num(n.gateInputs, 2) || 2)));
     else if (kind === "mutex") ic = Math.max(2, Math.min(8, Math.round(num(n.mutexInputs, 2) || 2)));
-    else if (kind === "music_gen") ic = 3;
     else if (kind === "yue_gen") ic = 4;
     else if (kind === "moss_music") ic = 3;
     else if (kind === "breeze_gen") ic = 5;
@@ -460,10 +439,9 @@
     else ic = Math.max(1, to.length + 1);
 
     let oc;
-    if (kind === "control" && (n.ctrlRole === "endSuccess" || n.ctrlRole === "endFail")) oc = 0;
-    else if (kind === "global" || kind === "execute" || kind === "net_send") oc = 0;
+    if (kind === "global" || kind === "execute" || kind === "net_send") oc = 0;
     else if (kind === "input_audio" || kind === "input_video") oc = 2;
-    else if (kind === "task" || kind === "judge") oc = 2;
+    else if (kind === "judge") oc = 2;
     else if (isQaKind(n)) oc = 3;
     /* 处理类节点：数据口 0..N-1 之后恒有末位控制出（proc 族 2 颗 · moss_music 4 颗）——
        不把这一颗算进来，端子数与旧路 outputCount 差一颗，控制线也没处可接。 */
@@ -471,7 +449,6 @@
     /* MT 音频频谱分析：0=分析 JSON · 1=频谱图 · 2=控制出 */
     else if (kind === "audio_spectrum") oc = 3;
     else if (
-      kind === "music_gen" ||
       kind === "yue_gen" ||
       kind === "breeze_gen" ||
       kind === "infinitetalk_gen" ||
@@ -608,7 +585,7 @@
   function summaryOf(n) {
     const key = SUMMARY_FIELDS[n.kind] || (n.kind === "save_text" || n.kind === "save_image" ? "savePath" : "");
     let v = key ? n[key] : "";
-    if (!v) v = n.text || n.prompt || n.task || n.goal || n.savePath || "";
+    if (!v) v = n.text || n.prompt || n.task || n.savePath || "";
     if (Array.isArray(v)) v = v.join(" · ");
     return clip(String(v == null ? "" : v).replace(/\s+/g, " ").trim(), 120);
   }
@@ -656,7 +633,7 @@
       );
       const ctrl = outPortIsControl(n, i);
       const cls = ["port", "out"];
-      if (n.kind === "judge" || n.kind === "task") cls.push(i === 0 ? "yes" : "no");
+      if (n.kind === "judge") cls.push(i === 0 ? "yes" : "no");
       else if ((n.kind === "flux3klein_gen" || n.kind === "qwenimage_gen") && i === 0) cls.push("img");
       else if (ctrl) cls.push("ctrl");
       if (linked) cls.push("linked");
@@ -727,13 +704,12 @@
       if (browse) cls.push("browse");
       if (isControlKind(n)) cls.push("is-ctrl");
       if (n.kind === "input_audio" || n.kind === "input_video") cls.push("in-media");
-      /* 节点层的变体（展开 / 工具 / 开发 / 长任务壳）：类名与 app-canvas.js 的 nodeElement
+      /* 节点层的变体（展开 / 工具 / 开发）：类名与 app-canvas.js 的 nodeElement
          一致，canvas.css 里那些描边与配色规则才会照常生效。只加类，不加内容。 */
       if (n.kind === "super") {
         if (n.superOpen) cls.push("super-open");
         if (n.tool) cls.push("tool-node");
         if (n.dev && !n.db) cls.push("dev-el", "dev-el-" + String(n.devKind || "module"));
-        if (String(n.ltShellTask || "").trim()) cls.push("lt-shell");
       }
       nodes.push({
         id: String(n.id || ""),

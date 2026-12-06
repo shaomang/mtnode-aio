@@ -3171,6 +3171,63 @@ async function appsAppSettingsOpen() {
   if (!dataDir) dataRow.querySelector(".apps-set-v").textContent = appsT("（还没建：应用第一次写存储时生成）");
   body.appendChild(dataRow);
 
+  /* ②-b 应用图标（显示在任务栏、窗口标题、独立 .exe 与卡片封面） */
+  const iconValText = String((app && app.icon) || "").trim();
+  const iconRow = appsHubSettingsRow(
+    "应用图标",
+    iconValText || appsT("未设置（使用默认图标；建议 256×256 PNG / ICO）"),
+    {
+      buttons: [
+        appsSetMiniBtn(
+          "选择图标",
+          async () => {
+            const api = window.api || {};
+            if (typeof api.appsIconPick !== "function") {
+              appsBridgeMissing();
+              return;
+            }
+            try {
+              const r = await api.appsIconPick(appId, rootKind);
+              if (!r || r.ok === false) {
+                if (r && r.code === "cancelled") return;
+                appsToast(appsT("设置图标失败：") + appsErrText(r || {}), "err");
+                return;
+              }
+              const vEl = iconRow.querySelector(".apps-set-v");
+              if (vEl) {
+                vEl.textContent = String(r.icon || "");
+                if (r.dataUrl) {
+                  let img = iconRow.querySelector(".apps-set-ico-preview");
+                  if (!img) {
+                    img = document.createElement("img");
+                    img.className = "apps-set-ico-preview";
+                    img.style.cssText =
+                      "width:22px;height:22px;border-radius:5px;object-fit:cover;vertical-align:middle;margin-right:8px;border:1px solid var(--border,rgba(127,127,127,.3));";
+                    vEl.insertBefore(img, vEl.firstChild);
+                  }
+                  img.src = r.dataUrl;
+                }
+              }
+              appsToast(
+                r.exeUpdated
+                  ? appsT("已更新应用图标并同步刷新 .exe 图标（重启独立窗口后任务栏即刻生效）")
+                  : appsT("已更新应用图标（重启应用窗口后任务栏即刻生效）"),
+                "ok",
+              );
+              try {
+                if (typeof appsListLoad === "function") await appsListLoad(true);
+              } catch (_) {}
+            } catch (err) {
+              appsToast(appsT("设置图标失败：") + ((err && err.message) || String(err)), "err");
+            }
+          },
+          "选择一张图片作为应用图标（用于下方任务栏图标、独立 .exe 图标与应用卡片）",
+        ),
+      ],
+    },
+  );
+  body.appendChild(iconRow);
+
   /* ③ 应用能力（app.json 的 capabilities）：原来在开发页工具栏那一枚「应用能力…」
      对话框里，本轮之前整体搬进这只窗、并且还留着窗内那枚「保存」。
      **本轮口径（用户共识）**：能力位不再单独保存 —— 勾一下/取消一下**当场写盘**（只写 app.json
@@ -3273,6 +3330,69 @@ async function appsAppSettingsOpen() {
 
   /* （「维持状态」**本轮从这只窗移走**：它是整个开发页预览的全局开关，不是某一个应用的属性 ——
      新家是右上角齿轮那只「目录设置」窗里的一节「预览」，见 appsDirSettingsOpen。） */
+
+  /* ④-b 独立运行入口（Standalone）：生成原生 .exe 可执行入口与桌面快捷方式 */
+  body.appendChild(
+    appsSetSection(
+      "独立可执行入口",
+      "应用现以彻底独立的进程运行（关闭 MTNode 后照常运行，支持多开）；生成 .exe 入口后无需打开 MTNode 即可双击启动，仅在调用 Agent / 画布 / 本地语音等 MTNode 能力时按需打开 MTNode。",
+    ),
+  );
+  const saRow = appsHubSettingsRow("可执行入口", appsT("正在读取…"), {
+    buttons: [
+      appsSetMiniBtn(
+        "生成 .exe",
+        async () => {
+          await appsStandaloneBuildNow(appId, rootKind, { force: true });
+          await refreshStandaloneRow();
+        },
+        "在应用目录中生成或更新独立的 .exe 可执行文件入口",
+      ),
+      appsSetMiniBtn(
+        "另存到…",
+        async () => {
+          await appsStandaloneBuildNow(appId, rootKind, { force: true, pickDir: true });
+          await refreshStandaloneRow();
+        },
+        "选择任意文件夹生成该应用的独立 .exe 可执行文件入口",
+      ),
+      appsSetMiniBtn(
+        "发送到桌面",
+        async () => {
+          await appsStandaloneShortcutNow(appId, rootKind);
+          await refreshStandaloneRow();
+        },
+        "生成独立 .exe 入口并在桌面创建快捷方式（带应用图标）",
+      ),
+    ],
+  });
+  body.appendChild(saRow);
+  const refreshStandaloneRow = async () => {
+    const valEl = saRow.querySelector(".apps-set-v");
+    if (!valEl) return;
+    const api = window.api || {};
+    if (typeof api.appsStandaloneInfo !== "function") {
+      valEl.textContent = appsT("（当前宿主不支持独立入口）");
+      return;
+    }
+    try {
+      const info = await api.appsStandaloneInfo(appId, rootKind);
+      if (!info || !info.ok) {
+        valEl.textContent = appsT("读取失败：") + appsErrText(info || {});
+        return;
+      }
+      if (info.exists) {
+        valEl.textContent =
+          String(info.exePath || "") +
+          (info.desktopShortcutExists ? "  " + appsT("（已创建桌面快捷方式）") : "");
+      } else {
+        valEl.textContent = appsT("尚未生成（启动应用时自动生成，或点击右侧「生成 .exe」）");
+      }
+    } catch (err) {
+      valEl.textContent = appsT("读取失败：") + ((err && err.message) || String(err));
+    }
+  };
+  void refreshStandaloneRow();
 
   /* ⑤ 删除应用（危险动作放最后） */
   body.appendChild(
@@ -3949,19 +4069,59 @@ function appsOpenKindOf(id) {
   const dev = sid ? appsLocalById(sid, "dev") : null;
   return dev ? "dev" : "down";
 }
+async function appsStandaloneBuildNow(id, kind, opts) {
+  const api = window.api || {};
+  if (typeof api.appsStandaloneBuild !== "function") {
+    appsBridgeMissing();
+    return null;
+  }
+  const sid = String(id || "").trim();
+  if (!sid) return null;
+  try {
+    const r = await api.appsStandaloneBuild(
+      Object.assign({ id: sid, kind: kind ? String(kind) : appsOpenKindOf(sid) }, opts || {}),
+    );
+    if (!r || r.ok === false) {
+      if (r && r.code === "cancelled") return null;
+      appsToast(appsT("生成独立入口失败：") + appsErrText(r || {}), "err");
+      return null;
+    }
+    appsToast(appsT("已生成独立可执行入口：") + String(r.exePath || ""), "ok");
+    return r;
+  } catch (err) {
+    appsToast(appsT("生成独立入口失败：") + ((err && err.message) || String(err)), "err");
+    return null;
+  }
+}
+
+async function appsStandaloneShortcutNow(id, kind) {
+  const api = window.api || {};
+  if (typeof api.appsStandaloneShortcut !== "function") {
+    appsBridgeMissing();
+    return null;
+  }
+  const sid = String(id || "").trim();
+  if (!sid) return null;
+  try {
+    const r = await api.appsStandaloneShortcut(sid, kind ? String(kind) : appsOpenKindOf(sid));
+    if (!r || r.ok === false) {
+      appsToast(appsT("创建桌面快捷方式失败：") + appsErrText(r || {}), "err");
+      return null;
+    }
+    appsToast(appsT("已生成独立 .exe 并创建桌面快捷方式"), "ok");
+    return r;
+  } catch (err) {
+    appsToast(appsT("创建桌面快捷方式失败：") + ((err && err.message) || String(err)), "err");
+    return null;
+  }
+}
+
 async function appsOpenApp(id, kind) {
   const api = window.api || {};
   if (typeof api.appsOpenWindow !== "function") {
     appsBridgeMissing();
     return;
   }
-  /* 同一时间只允许一个应用打开（用户口径：几个应用同时活着会抢后端 / 抢数据）：
-     画布里正在跑的应用界面**停掉**，不是「收到后台」—— 后台那只 iframe 仍是一份活实例。
-     老版本渲染层没有 appNodeStopRunning 时退回原来的收起口径。 */
-  try {
-    if (typeof window.appNodeStopRunning === "function") window.appNodeStopRunning();
-    else if (typeof window.appNodeCollapseForOther === "function") window.appNodeCollapseForOther(id);
-  } catch (_) {}
   const k = kind ? String(kind) : appsOpenKindOf(id);
   let r = null;
   try {
@@ -3973,8 +4133,6 @@ async function appsOpenApp(id, kind) {
     appsToast(appsT("打开失败：") + appsErrText(r), "err");
     return;
   }
-  /* 主进程开窗时会把别的应用窗口收掉（同一时间只开一个）：这里如实说一句，
-     免得用户以为自己的窗口「自己没了」。 */
   const closedOthers = Array.isArray(r.closedOthers) ? r.closedOthers : [];
   if (closedOthers.length) {
     appsToast(appsT("已关闭另一个应用窗口（同一时间只允许一个应用打开）"), "warn");
@@ -7647,6 +7805,11 @@ function appsDetailFootActsPaint(id, host) {
   const dirBtn = appsMiniBtn("📂 " + appsT("数据目录"), () => appsDataOpenNow(sid));
   dirBtn.title = appsT("打开这个应用的数据目录（默认在 MTNode 数据目录下按应用 id 建）");
   host.appendChild(dirBtn);
+  const exeBtn = appsMiniBtn(appsT("发送到桌面"), () =>
+    appsStandaloneShortcutNow(sid, appsLocalRootKind(local)),
+  );
+  exeBtn.title = appsT("生成独立的 .exe 可执行入口并在桌面创建快捷方式（脱离 MTNode 独立运行）");
+  host.appendChild(exeBtn);
   host.appendChild(appsSecondaryDevBtnEl(local || { id: sid }));
   /* 与「本机应用」动作区同一枚「删除应用」（本轮需求：卸载 / 移除登记统一成删除应用） */
   const del = appsMiniBtn(appsT("删除应用"), () => appsAppDeleteRun(local || { id: sid }));

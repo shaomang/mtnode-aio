@@ -33,11 +33,6 @@
       "desc": "主代理派单给子代理的固定包装"
     },
     {
-      "id": "longtask",
-      "title": "长周期任务",
-      "desc": "长任务 agent 环节的目标模板与审批 / 交付文案"
-    },
-    {
       "id": "devnode",
       "title": "开发节点",
       "desc": "开发 / 细化绑定会话的任务书骨架"
@@ -405,13 +400,6 @@
       "vars": [
         "iconKeys"
       ]
-    },
-    {
-      "id": "longtask.grill_contract",
-      "title": "长周期任务 · 建图会话契约",
-      "group": "longtask",
-      "where": "renderer/app-longtask-guide.js · ltgContractText",
-      "desc": "「长任务建图」会话每轮注入的整份契约（先拷问、共识后 create_longtask 落库）。"
     },
     {
       "id": "app.merge.order",

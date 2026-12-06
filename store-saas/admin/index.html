@@ -106,12 +106,14 @@
       <div class="toolbar">
         <input id="fUserQuery" type="search" placeholder="用户名 / 昵称 / 账号ID / 手机号">
         <button id="btnUserSearch" class="btn">查询</button>
+        <button id="btnUserBatchAdjust" class="btn" title="勾选多个账号后一次调账（正数赠送 / 负数扣减，逐账号各记一笔流水）">批量调账（0）</button>
         <span class="spacer"></span>
         <button id="btnGcObjects" class="btn" title="清理没有任何应用记录引用的图片对象（正在被引用的绝不动）">清理无主图片</button>
       </div>
       <div class="hint">
         存储列 = 该账号云端应用包的「已用 / 上限」与「应用条数（N / M 个应用）」；上限写「不限」表示这一维度不设上限。
         行内「改上限」给单个账号单独放宽或收紧：留空 = 回到全局默认，勾「不限」= 该账号不设上限。
+        每行最左边的勾选框可多选（跨页保留），勾完点「批量调账」一次给这些账号各调一笔。
       </div>
       <!-- 清理回执常驻一行（点「清理无主图片」后才有内容；未清理过时整行隐藏） -->
       <div id="gcResult" class="hint q-gc-result hidden"></div>

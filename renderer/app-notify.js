@@ -246,6 +246,8 @@
       };
     }
     if (type === "media") {
+      /* 租用云端算力执行的媒体节点：完成后不必播报（用户口径） */
+      if (rec.node && rec.node.useCloudCompute) return null;
       const name = mediaOutputName(rec.node);
       return {
         title: clip(rec.title || I18n.t("媒体生成"), 48),
@@ -260,6 +262,7 @@
       };
     }
     if (type === "node" || type === "dev") {
+      if (rec.node && rec.node.useCloudCompute) return null;
       /* 先看它名下有没有正在收尾的绑定会话（开发块 / 工具节点 / 函数节点的开发会话） */
       const sessRec = boundSessionRec(rec.node, rec);
       if (sessRec) return sessRec;
@@ -469,9 +472,18 @@
            一批里混着别的会话时只摘它这一项，剩下的照常播。 */
         const selfSid = imSelfSid();
         const now = Date.now();
+        /* 画布播报开关（面板上那颗，配置里 canvasBroadcast，默认开）：关掉后画布上的
+           模型节点（视频 / 图片 / 语音…）跑完不再往手机推 —— 只看会话完成。
+           判据取 n.jump.type：'node' = 画布节点完成，'session' = 会话完成（照旧播报）。 */
+        let canvasOn = true;
+        try {
+          if (window.MTNodeIm && typeof window.MTNodeIm.canvasBroadcastOn === "function")
+            canvasOn = window.MTNodeIm.canvasBroadcastOn() !== false;
+        } catch (_) {}
         for (const r of recs) {
           const n = recOf(r);
           if (!n) continue;
+          if (!canvasOn && n.jump && n.jump.type === "node") continue;
           if (selfSid && String(n.sessionId || "") === selfSid) continue;
           /* 手机路由派给某桌面会话且正在直等该轮结果回推时，跳过重复的任务完成播报 */
           const sess = r && r.sess;

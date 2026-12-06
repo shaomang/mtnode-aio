@@ -1765,6 +1765,22 @@ button:disabled:active {
   color: #fff
 }
 
+/* 官方 QQ 群（版本号弹窗里的一行）：可点，但点下去是「复制群号」而不是跳网页，
+   所以做成无框按钮（继承正文字号与字体，只留颜色），与上面那条主页链接分开。 */
+.author-qq {
+  border: 0;
+  background: none;
+  padding: 0;
+  font: inherit;
+  font-size: 13px;
+  color: var(--cyan2);
+  cursor: pointer
+}
+
+.author-qq:hover {
+  color: #fff
+}
+
 /* ===== 主体布局 ===== */
 .layout {
   flex: 1;

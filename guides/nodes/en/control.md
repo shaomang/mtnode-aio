@@ -11,7 +11,6 @@ Batch control: wire the target nodes to it (in or out), then ▶ runs or clears 
 ## Settings
 - In the settings window opened by **⚙ Settings** in the node header; **Action**: run / clear (default run)
 - **Fill gaps: only run nodes that have no output yet** (off by default)
-- **Pinned node (cannot be deleted)** (off by default)
 - Which nodes it governs is still set by wiring on the canvas; the window only lists them
 
 ## Usage

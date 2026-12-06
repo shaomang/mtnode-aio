@@ -270,13 +270,27 @@ async function flux3kleinRestickMask(node, outPath, basePath) {
   }
 }
 
-/** 一次请求（宿主负责上传 / 排队 / 轮询 / 落盘）；返回 { ok, path, seconds } */
+/** 一次请求（宿主负责上传 / 排队 / 轮询 / 落盘；点亮节点「云」按钮时路由至云端算力） */
 function flux3kleinRunOnce(node, params) {
+  if (window.MTNodeCompute && window.MTNodeCompute.resolveTargetFor(node, "flux3-klein-local")) {
+    return window.MTNodeCompute.runNodeWithCloud("flux3-klein-local", node, params, (ev) => {
+      if (ev) {
+        const ui = typeof ensureBackendUiState === "function" ? ensureBackendUiState(node) : null;
+        if (ui && Number.isFinite(Number(ev.pct))) ui.genPct = Number(ev.pct);
+        const msg = (ev.message || ev.stage || I18n.t("云端出图中…")) + (ev.pct ? ` (${ev.pct}%)` : "");
+        if (ui) ui.genMsg = msg;
+        flux3kleinStatus(node, msg);
+      }
+    });
+  }
   return window.api.flux3kleinGenerate(params);
 }
 
 async function playFlux3KleinNode(node, quiet) {
-  if (!window.api || !window.api.flux3kleinGenerate) {
+  const useCloud = !!(
+    window.MTNodeCompute && window.MTNodeCompute.resolveTargetFor(node, "flux3-klein-local")
+  );
+  if (!useCloud && (!window.api || !window.api.flux3kleinGenerate)) {
     toast(I18n.t("FLUX 3 Image Klein 插件未就绪：请在顶栏「插件」里安装并启用"), "err");
     return;
   }
@@ -286,19 +300,109 @@ async function playFlux3KleinNode(node, quiet) {
     return;
   }
   flux3kleinNormalize(node);
+  const forceFresh = !!node._forceFreshRun;
+  node._forceFreshRun = false;
 
-  /* 全局互斥：本机大模型（音乐 / 视频 / 图像）同时只跑 1 个 */
-  try {
-    const lk = typeof fetchMediaGenLock === "function" ? await fetchMediaGenLock() : null;
-    if (lk && lk.nodeId && lk.nodeId !== node.id) {
-      node.error = mediaGenLockBusyMsg(lk);
-      node._busyErrAt = Date.now();
-      flux3kleinStatus(node, node.error);
-      if (!quiet) toast(node.error, "warn");
-      renderCanvas();
-      return;
+  /* 全局互斥：本机大模型（音乐 / 视频 / 图像）同时只跑 1 个（云端算力不占本机锁） */
+  if (!useCloud) {
+    try {
+      const lk = typeof fetchMediaGenLock === "function" ? await fetchMediaGenLock() : null;
+      if (lk && lk.nodeId && lk.nodeId !== node.id) {
+        node.error = mediaGenLockBusyMsg(lk);
+        node._busyErrAt = Date.now();
+        flux3kleinStatus(node, node.error);
+        if (!quiet) toast(node.error, "warn");
+        renderCanvas();
+        return;
+      }
+    } catch {}
+  }
+
+  /* ───── 自定义 ComfyUI 工作流分支 ───── */
+  if (typeof isCustomComfyNode === "function" && isCustomComfyNode(node) && typeof collectComfyCustomRunPayload === "function") {
+    const ui0 = typeof ensureBackendUiState === "function" ? ensureBackendUiState(node) : null;
+    if (ui0) {
+      ui0.ok = null;
+      ui0.genPct = 2;
+      ui0.genMsg = useCloud ? I18n.t("正在匹配云端算力…") : I18n.t("启动后端并执行自定义工作流…");
     }
-  } catch {}
+    node.running = true;
+    node.error = null;
+    if (typeof beginNodeRun === "function") beginNodeRun(node);
+    node.genPaths = [];
+    flux3kleinStatus(node, ui0 ? ui0.genMsg : I18n.t("执行自定义工作流…"));
+    if (!useCloud && typeof startMediaBackendRunWatcher === "function") startMediaBackendRunWatcher(node);
+    renderCanvas();
+    const t0Custom = Date.now();
+    let customOk = false;
+    try {
+      const wfPayload = collectComfyCustomRunPayload(node);
+      const r = await flux3kleinRunOnce(
+        node,
+        Object.assign(
+          {
+            nodeId: node.id,
+            canvasWorkflowId: (typeof S !== "undefined" && S.wf && S.wf.id) || "",
+            forceFresh,
+          },
+          wfPayload,
+        ),
+      );
+      if (node._aborted || (r && (r.error === "cancelled" || r.cancelled))) {
+        node.error = null;
+        flux3kleinStatus(node, I18n.t("已取消"));
+        return;
+      }
+      if (!r || !r.ok) {
+        const code = String((r && r.error) || "generate_failed");
+        node.error = flux3kleinErrorText(code, r && (r.message || r.detail));
+        flux3kleinStatus(node, node.error);
+        if (typeof looksLikeBackendConnError === "function" && looksLikeBackendConnError(code)) {
+          markMediaBackendDown(node, r);
+        }
+        if (!quiet) toast(node.error, "err");
+        return;
+      }
+      const outPath = String(r.path || "");
+      const outs = Array.isArray(r.outputs) && r.outputs.length
+        ? r.outputs
+        : outPath
+          ? [{ key: "out_0", kind: "image", path: outPath }]
+          : [];
+      node.wfOutputResults = outs;
+      if (outPath) node.genPaths.push(outPath);
+      const outKind = (outs[0] && outs[0].kind) || "image";
+      node.output = outPath ? { kind: outKind, path: outPath, text: outPath } : null;
+      node.ranAt = Date.now();
+      customOk = !!outPath;
+      flux3kleinStatus(node, I18n.t("完成 · ") + ((Date.now() - t0Custom) / 1000).toFixed(1) + "s");
+      if (ui0) {
+        ui0.genPct = 100;
+        ui0.genMsg = I18n.t("完成");
+      }
+      if (!quiet && outPath) toast(I18n.t("工作流已生成：") + outPath, "ok");
+    } catch (e) {
+      node.error = (e && e.message) || String(e);
+      flux3kleinStatus(node, node.error);
+      if (!quiet) toast(node.error, "err");
+    } finally {
+      const wasStopped = typeof mediaRunStopped === "function" && mediaRunStopped(node);
+      node.running = false;
+      node._aborted = false;
+      node._prestart = false;
+      if (typeof clearPendingRun === "function") clearPendingRun(node.id);
+      if (typeof stopMediaBackendRunWatcher === "function") stopMediaBackendRunWatcher(node.id);
+      if (typeof refreshMediaNodeUi === "function") refreshMediaNodeUi(node, { soft: true });
+      if (typeof refreshNodeEl === "function") refreshNodeEl(node.id);
+      renderCanvas();
+      if (typeof updateRunQueuePanel === "function") updateRunQueuePanel();
+      if (typeof scheduleSave === "function") scheduleSave();
+      const ctrlOut = typeof comfyCustomOutputSpecs === "function" ? comfyCustomOutputSpecs(node).length : 1;
+      if (!wasStopped && customOk && !node.error && typeof nodeHasOutputContent === "function" && nodeHasOutputContent(node))
+        await fireControlOutgoing(node, ctrlOut, new Set([node.id]));
+    }
+    return;
+  }
 
   let basePrompt = flux3kleinPromptText(node).trim();
   if (!basePrompt) {
@@ -371,6 +475,7 @@ async function playFlux3KleinNode(node, quiet) {
     const r = await flux3kleinRunOnce(node, {
       nodeId: node.id,
       canvasWorkflowId: (S.wf && S.wf.id) || "",
+      forceFresh: forceFresh || nRolls > 1,
       prompt,
       negative: String(node.negative || ""),
       width,
@@ -506,11 +611,15 @@ async function playFlux3KleinNode(node, quiet) {
     const wasStopped = typeof mediaRunStopped === "function" && mediaRunStopped(node);
     node.running = false;
     node._aborted = false;
+    node._prestart = false;
+    if (typeof clearPendingRun === "function") clearPendingRun(node.id);
     if (typeof stopMediaBackendRunWatcher === "function") stopMediaBackendRunWatcher(node.id);
     if (typeof refreshMediaNodeUi === "function") refreshMediaNodeUi(node, { soft: true });
+    if (typeof refreshNodeEl === "function") refreshNodeEl(node.id);
     renderCanvas();
+    if (typeof updateRunQueuePanel === "function") updateRunQueuePanel();
     if (typeof scheduleSave === "function") scheduleSave();
-    if (!wasStopped && typeof nodeHasOutputContent === "function" && nodeHasOutputContent(node))
+    if (!wasStopped && okCount > 0 && !node.error && typeof nodeHasOutputContent === "function" && nodeHasOutputContent(node))
       await fireControlOutgoing(node, 1, new Set([node.id]));
   }
 }
@@ -552,7 +661,16 @@ function flux3kleinErrorText(code, detail) {
 
 /* ═══════════ ⚙ 设置窗 ═══════════ */
 function flux3kleinParamSummary(node) {
+  if (typeof isCustomComfyNode === "function" && isCustomComfyNode(node)) {
+    return (
+      I18n.t("自建工作流") +
+      " · " +
+      ((node.wfMeta && node.wfMeta.title) || node.workflowId || I18n.t("（未选择）"))
+    );
+  }
   flux3kleinNormalize(node);
+  const forceFresh = !!node._forceFreshRun;
+  node._forceFreshRun = false;
   const bits = [String(node.ratioBucket)];
   bits.push(String(Number(node.steps) || 16) + I18n.t(" 步"));
   bits.push(node.precision === "bf16" ? "BF16" : "INT8");
@@ -565,7 +683,21 @@ function flux3kleinParamSummary(node) {
 /* 节点 body 里的只读摘要（两行：生成参数 / 后处理开关）——与 proc_image 同族写法 */
 function appendFlux3KleinSummaryBody(node, body) {
   if (typeof appendNodeSettingsSummary !== "function") return;
+  if (typeof isCustomComfyNode === "function" && isCustomComfyNode(node)) {
+    const nIn = typeof comfyCustomPortParams === "function" ? comfyCustomPortParams(node).length : 0;
+    const nOut = typeof comfyCustomOutputSpecs === "function" ? comfyCustomOutputSpecs(node).length : 1;
+    appendNodeSettingsSummary(node, body, {
+      slots: [
+        { label: I18n.t("工作流"), value: (node.wfMeta && node.wfMeta.title) || String(node.workflowId || "") },
+        { label: I18n.t("输入/输出"), value: nIn + " / " + nOut },
+      ],
+      cls: "mg-sum",
+    });
+    return;
+  }
   flux3kleinNormalize(node);
+  const forceFresh = !!node._forceFreshRun;
+  node._forceFreshRun = false;
   appendNodeSettingsSummary(node, body, {
     slots: [
       {
@@ -637,11 +769,47 @@ function flux3kleinMattePanel(ctx, node) {
 
 if (typeof registerNodeSettingsForm === "function") {
   registerNodeSettingsForm("flux3klein_gen", {
-    gearTitle: () => I18n.t("比例 / 精度 / 步数 / 种子 / 抽卡 / 蒙版 / 透明背景"),
+    gearTitle: () => I18n.t("工作流 / 比例 / 精度 / 步数 / 种子 / 抽卡 / 蒙版"),
     summary: (node) => flux3kleinParamSummary(node),
+    signature: (node) =>
+      typeof comfyCustomSettingsSignature === "function"
+        ? comfyCustomSettingsSignature(node)
+        : typeof isCustomComfyNode === "function" && isCustomComfyNode(node)
+          ? "custom:" + String(node.workflowId || "")
+          : "builtin",
     build: (ctx) => {
       const node = ctx.node;
       flux3kleinNormalize(node);
+  const forceFresh = !!node._forceFreshRun;
+  node._forceFreshRun = false;
+      if (typeof appendComfyWorkflowControls === "function") {
+        const wfHost = document.createElement("div");
+        ctx.append(wfHost);
+        const addField = (label, el) => {
+          const f = document.createElement("label");
+          f.className = "n-field";
+          f.appendChild(document.createTextNode(String(label)));
+          f.appendChild(el);
+          wfHost.appendChild(f);
+        };
+        appendComfyWorkflowControls(wfHost, node, addField);
+      }
+      if (typeof isCustomComfyNode === "function" && isCustomComfyNode(node)) {
+        if (typeof appendComfyMappedParamSettings === "function") {
+          appendComfyMappedParamSettings(ctx, node);
+        }
+        ctx.section(I18n.t("生成参数"));
+        nsCheck(
+          ctx,
+          I18n.t("摇数（每次执行种子 +1）"),
+          node.rerollSeed !== false,
+          (v) => {
+            node.rerollSeed = !!v;
+          },
+          null,
+        );
+        return;
+      }
       ctx.section(I18n.t("生成"));
       nsSelect(
         ctx,

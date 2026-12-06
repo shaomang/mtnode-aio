@@ -1227,7 +1227,7 @@ function appNodeFieldOf(n, key) {
   return null;
 }
 /* ── 应用侧「工具」= 注册中心登记的工具 + 已安装的插件本机后端 ──────────────────
- * 插件后端（breeze / qwen-image / flux3-klein / h3 / music3 …）不进注册表（启停走插件界面），
+ * 插件后端（breeze / qwen-image / flux3-klein / h3 …）不进注册表（启停走插件界面），
  * 但应用要**看得见**它们、并且能按 id 调到真正能跑的那一段，否则应用永远只看到一张空清单
  * （截图里那句「没有匹配到 breeze 工具」就是这么来的）。
  *   · qwen-image-local / flux3-klein-local → 本机出图（window.api.*Generate，与画布节点同一条出口）

@@ -91,20 +91,14 @@ body.ef-skin.theme-light .node-guide-body img {
 body.ef-skin.theme-light .app-docs-dlg .mt-dialog-box.app-docs-box {
   box-shadow: 0 16px 48px rgba(29, 42, 68, 0.2);
 }
-body.ef-skin.theme-light .app-docs-nav {
-  background: rgba(29, 42, 68, 0.09);
-}
 body.ef-skin.theme-light .app-docs-page-btn.on {
   background: rgba(169, 79, 8, 0.08);
 }
 body.ef-skin.theme-light .app-docs-article.md img {
   background: #f7f9fb;
 }
-body.ef-skin.theme-light .app-docs-ask {
-  background: linear-gradient(180deg, #f7f9fb, var(--panel));
-}
-body.ef-skin.theme-light .app-docs-ask-msg.ai .chat-bubble {
-  background: #f7f9fb;
+body.ef-skin.theme-light .app-docs-ask-msg.me .chat-bubble {
+  color: #1d2a44;
 }
 body.ef-skin.theme-light .mt-sug-pri.pr-high {
   color: #5b6577;
@@ -210,6 +204,9 @@ body.ef-skin.theme-light .author-name:hover {
   color: #1d2a44;
 }
 body.ef-skin.theme-light .author-link:hover {
+  color: #1d2a44;
+}
+body.ef-skin.theme-light .author-qq:hover {
   color: #1d2a44;
 }
 body.ef-skin.theme-light .team-pane-loading {
@@ -388,30 +385,6 @@ body.ef-skin.theme-light .task-crumb-item:hover {
 body.ef-skin.theme-light .task-crumb-item.on {
   color: #5b6577;
 }
-body.ef-skin.theme-light .task-grid {
-  background: rgba(29, 42, 68, 0.11);
-}
-body.ef-skin.theme-light .task-cell {
-  color: #1d2a44;
-  background: rgba(247, 249, 251, 0.6);
-}
-body.ef-skin.theme-light .task-cell:hover {
-  color: #1d2a44;
-}
-body.ef-skin.theme-light .task-cell.st-done {
-  border-color: #0e5b33;
-  color: #1d2a44;
-}
-body.ef-skin.theme-light .task-cell.st-running, body.ef-skin.theme-light .task-cell.st-run {
-  border-color: #a94f08;
-  color: #5b6577;
-}
-body.ef-skin.theme-light .task-cell.st-failed {
-  border-color: var(--line-strong);
-}
-body.ef-skin.theme-light .task-cell.st-blocked, body.ef-skin.theme-light .task-cell.st-block {
-  color: #5b6577;
-}
 body.ef-skin.theme-light .ctx-kind-icon.kind-in {
   color: #0a7489;
 }
@@ -419,9 +392,6 @@ body.ef-skin.theme-light .ctx-kind-icon.kind-proc {
   color: #a94f08;
 }
 body.ef-skin.theme-light .ctx-kind-icon.kind-sv {
-  color: #0e5b33;
-}
-body.ef-skin.theme-light .ctx-kind-icon.kind-ctrl-ok {
   color: #0e5b33;
 }
 body.ef-skin.theme-light .ctx-kind-icon.kind-wf {
@@ -1166,10 +1136,9 @@ body.ef-skin.theme-light .side-sess.active {
 body.ef-skin.theme-light .side-sess-status {
   color: rgba(21, 95, 176, 1);
 }
-body.ef-skin.theme-light .side-sess-lt {
-  color: rgba(21, 95, 176, 1);
-  background: rgba(21, 95, 176, 0.12);
-  border: 1px solid rgba(21, 95, 176, 0.3);
+body.ef-skin.theme-light .side-sess-as {
+  background: rgba(225, 230, 239, 0.35);
+  border: 1px solid var(--line-strong);
 }
 body.ef-skin.theme-light .side-sess-sub {
   background: rgba(225, 230, 239, 0.35);
@@ -1269,11 +1238,6 @@ body.ef-skin.theme-light .agent-send.queue-mode {
   border-color: rgba(21, 95, 176, 0.5);
   background: rgba(21, 95, 176, 1);
   color: #1d2a44;
-}
-body.ef-skin.theme-light .agent-lt-note {
-  border: 1px solid rgba(21, 95, 176, 0.26);
-  background: rgba(21, 95, 176, 0.1);
-  color: rgba(21, 95, 176, 1);
 }
 body.ef-skin.theme-light .agent-chip {
   border: 1px solid var(--line-strong);
@@ -2025,6 +1989,9 @@ body.ef-skin.theme-light .asr-set-row > select {
 }
 
 /* ── 源：css/recaudio.css ─────────────────────────────────────────────── */
+body.ef-skin.theme-light #overlay.rec-ov {
+  background: rgba(29, 42, 68, 0.09);
+}
 body.ef-skin.theme-light .rec-wave {
   border: 1px solid var(--line);
   background: rgba(29, 42, 68, 0.14);
@@ -2126,19 +2093,29 @@ body.ef-skin.theme-light .apps-tile:hover, body.ef-skin.theme-light .apps-tile:f
 body.ef-skin.theme-light .apps-tile.open {
   border-color: var(--line-strong);
 }
+body.ef-skin.theme-light .apps-launch-run {
+  border-top-color: color-mix(in srgb, var(--green, #0e5b33) 45%, var(--bd));
+  background: color-mix(in srgb, var(--green, #0e5b33) 12%, var(--panel));
+  color: var(--green, #0e5b33);
+}
+body.ef-skin.theme-light .apps-launch-run:hover, body.ef-skin.theme-light .apps-launch-run:focus-visible {
+  border-top-color: var(--green, #0e5b33);
+  background: color-mix(in srgb, var(--green, #0e5b33) 20%, var(--panel));
+  color: var(--green, #0e5b33);
+}
 body.ef-skin.theme-light .apps-cover-shade {
   background: linear-gradient(180deg, rgba(29, 42, 68, 0.05), rgba(29, 42, 68, 0.14) 55%, rgba(29, 42, 68, 0.14));
 }
-/* 标题那一格现在垫的是**半透明暗色片**（apps.css 的 .apps-cover-cap，用户口径要的
-   「暗色垫 + 白字」），所以浅色主题下也必须是白字 —— 以前那种「浅底 + 深字」在这块
-   暗片上会糊掉。作者行同理，压到 82% 白。 */
+body.ef-skin.theme-light .apps-cover-cap {
+  background: rgba(29, 42, 68, 0.14);
+}
 body.ef-skin.theme-light .apps-cover-name {
-  color: #fff;
-  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.6);
+  color: #1d2a44;
+  text-shadow: 0 1px 3px rgba(29, 42, 68, 0.2);
 }
 body.ef-skin.theme-light .apps-cover-author {
-  color: rgba(255, 255, 255, 0.82);
-  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.6);
+  color: rgba(29, 42, 68, 0.82);
+  text-shadow: 0 1px 3px rgba(29, 42, 68, 0.2);
 }
 body.ef-skin.theme-light .apps-cover-acts .apps-ico-btn {
   background: rgba(29, 42, 68, 0.14);

@@ -1,0 +1,1917 @@
+/* ============ MTNode 算力中心（三 Tab 近全屏工作站 + 节点「云」按钮 + 节点挑选弹窗）============ */
+
+/* ── 画布节点头「云」开关按钮 ─────────────────────────────────────────────── */
+.n-play.n-cloud {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  padding: 0 5px;
+  color: var(--muted);
+  transition: background 0.16s ease, color 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
+}
+.n-play.n-cloud:hover {
+  color: var(--cyan);
+  border-color: color-mix(in srgb, var(--cyan) 48%, var(--bd2));
+  background: color-mix(in srgb, var(--cyan) 12%, transparent);
+}
+.n-play.n-cloud.on {
+  color: #fff;
+  border-color: color-mix(in srgb, var(--cyan) 75%, transparent);
+  background: linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--cyan) 78%, var(--blue)),
+    color-mix(in srgb, var(--blue) 82%, var(--cyan))
+  );
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--cyan) 30%, transparent),
+    0 2px 8px color-mix(in srgb, var(--cyan) 28%, transparent);
+}
+
+/* ── 画布创建菜单（右键 / 拖线落点）& 底部建造面板：低显存仅支持云端算力标识 ── */
+.ctx-cloud-badge {
+  margin-left: auto;
+  padding-left: 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--cyan);
+  flex-shrink: 0;
+  opacity: 0.92;
+}
+.cdock-it.is-cloud-only {
+  position: relative;
+}
+.cdock-cloud-badge {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 16px;
+  height: 16px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--cyan);
+  background: color-mix(in srgb, var(--cyan) 14%, var(--panel));
+  border: 1px solid color-mix(in srgb, var(--cyan) 42%, var(--bd2));
+  pointer-events: none;
+}
+
+/* ── 主工作站浮层（严格 persistent，近全屏居中）───────────────────────────── */
+.compute-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 9200;
+  background: rgba(8, 10, 15, 0.72);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 18px;
+}
+.compute-modal-backdrop[hidden] {
+  display: none !important;
+}
+
+.compute-modal {
+  width: min(1220px, 95vw);
+  height: min(860px, 92vh);
+  background: var(--bg);
+  color: var(--ink);
+  border: 1px solid var(--bd2);
+  border-radius: 16px;
+  box-shadow: 0 28px 80px rgba(0, 0, 0, 0.58), 0 0 0 1px rgba(255, 255, 255, 0.04) inset;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  font-family: var(--sans);
+}
+
+/* ── 顶栏（品牌 + 三段 Tab + 余额 + 刷新 + 关闭）────────────────────────── */
+.compute-modal-hd {
+  flex: 0 0 auto;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: 16px;
+  padding: 12px 20px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--bd);
+}
+.compute-hd-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.compute-brand-icon {
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--cyan) 26%, var(--panel2)),
+    color-mix(in srgb, var(--blue) 22%, var(--panel2))
+  );
+  border: 1px solid color-mix(in srgb, var(--cyan) 42%, var(--bd2));
+  color: var(--cyan);
+  flex-shrink: 0;
+}
+.compute-hd-title {
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: 0.2px;
+  white-space: nowrap;
+}
+.compute-live-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 500;
+  background: var(--panel2);
+  border: 1px solid var(--bd);
+  color: var(--muted);
+  white-space: nowrap;
+}
+.compute-live-pill .dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--muted);
+}
+.compute-live-pill.online {
+  color: var(--green);
+  border-color: color-mix(in srgb, var(--green) 42%, var(--bd));
+  background: color-mix(in srgb, var(--green) 11%, transparent);
+}
+.compute-live-pill.online .dot {
+  background: var(--green);
+  box-shadow: 0 0 8px var(--green);
+}
+.compute-live-pill.busy {
+  color: var(--yellow);
+  border-color: color-mix(in srgb, var(--yellow) 45%, var(--bd));
+  background: color-mix(in srgb, var(--yellow) 12%, transparent);
+}
+.compute-live-pill.busy .dot {
+  background: var(--yellow);
+}
+
+/* 三段 Tab 切换器 */
+.compute-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  background: var(--bg);
+  border: 1px solid var(--bd);
+  border-radius: 11px;
+}
+.compute-tab-btn {
+  appearance: none;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  padding: 6px 16px;
+  border-radius: 8px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  transition: all 0.16s ease;
+  white-space: nowrap;
+}
+.compute-tab-btn:hover {
+  color: var(--ink);
+  background: color-mix(in srgb, var(--panel2) 65%, transparent);
+}
+.compute-tab-btn.active {
+  color: var(--ink);
+  background: var(--panel2);
+  border-color: color-mix(in srgb, var(--cyan) 38%, var(--bd2));
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.22);
+}
+.compute-tab-badge {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--cyan) 16%, var(--bg));
+  color: var(--cyan);
+}
+.compute-tab-btn:not(.active) .compute-tab-badge {
+  background: var(--panel);
+  color: var(--muted);
+}
+
+.compute-hd-right {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+}
+.compute-wallet-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 11px;
+  border-radius: 999px;
+  background: var(--bg);
+  border: 1px solid var(--bd);
+  font-size: 12px;
+  color: var(--ink);
+  white-space: nowrap;
+}
+.compute-wallet-chip .lbl {
+  color: var(--muted);
+  font-size: 11px;
+}
+.compute-icon-btn {
+  appearance: none;
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  border: 1px solid var(--bd);
+  background: var(--panel2);
+  color: var(--ink);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  transition: all 0.15s ease;
+}
+.compute-icon-btn:hover {
+  border-color: var(--bd2);
+  background: color-mix(in srgb, var(--cyan) 14%, var(--panel2));
+  color: var(--cyan);
+}
+
+/* ── 主体容器 ─────────────────────────────────────────────────────────────── */
+.compute-modal-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--bg);
+}
+
+/* 通用按钮与表单控件 */
+.cmp-btn {
+  appearance: none;
+  border: 1px solid var(--bd2);
+  background: var(--panel2);
+  color: var(--ink);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  padding: 6px 13px;
+  border-radius: 8px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  transition: all 0.15s ease;
+  white-space: nowrap;
+}
+.cmp-btn:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--cyan) 55%, var(--bd2));
+  background: color-mix(in srgb, var(--cyan) 12%, var(--panel2));
+}
+.cmp-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.cmp-btn.primary {
+  background: linear-gradient(135deg, var(--cyan), var(--blue));
+  border-color: transparent;
+  color: #09131d;
+  font-weight: 600;
+}
+.cmp-btn.primary:hover:not(:disabled) {
+  filter: brightness(1.08);
+  box-shadow: 0 4px 14px color-mix(in srgb, var(--cyan) 34%, transparent);
+}
+.cmp-btn.danger {
+  border-color: color-mix(in srgb, var(--red) 45%, var(--bd));
+  color: var(--red);
+  background: color-mix(in srgb, var(--red) 10%, var(--panel2));
+}
+.cmp-btn.danger:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--red) 18%, var(--panel2));
+  border-color: var(--red);
+}
+.cmp-btn.ghost {
+  background: transparent;
+  border-color: var(--bd);
+  color: var(--muted);
+}
+.cmp-btn.ghost:hover:not(:disabled) {
+  color: var(--ink);
+  border-color: var(--bd2);
+  background: var(--panel2);
+}
+.cmp-btn.sm {
+  padding: 4px 9px;
+  font-size: 11px;
+  border-radius: 6px;
+}
+
+.cmp-input,
+.cmp-select {
+  background: var(--bg);
+  color: var(--ink);
+  border: 1px solid var(--bd2);
+  border-radius: 7px;
+  padding: 6px 10px;
+  font-family: inherit;
+  font-size: 12px;
+  outline: none;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+.cmp-input:focus,
+.cmp-select:focus {
+  border-color: var(--cyan);
+  box-shadow: 0 0 0 3px var(--focus-halo);
+}
+.cmp-input.num {
+  width: 82px;
+  text-align: right;
+  font-family: var(--mono);
+  font-weight: 500;
+}
+
+/* 优雅开关 Switch */
+.cmp-switch {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  user-select: none;
+  font-size: 12px;
+}
+.cmp-switch input {
+  position: absolute;
+  opacity: 0;
+  width: 0;
+  height: 0;
+}
+.cmp-switch-track {
+  width: 34px;
+  height: 19px;
+  border-radius: 999px;
+  background: var(--bd2);
+  position: relative;
+  transition: background 0.18s ease;
+  flex-shrink: 0;
+}
+.cmp-switch-track::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  background: #fff;
+  transition: transform 0.18s var(--ease-out);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+}
+.cmp-switch input:checked + .cmp-switch-track {
+  background: var(--cyan);
+}
+.cmp-switch input:checked + .cmp-switch-track::after {
+  transform: translateX(15px);
+}
+.cmp-switch input:disabled + .cmp-switch-track {
+  opacity: 0.4;
+}
+
+/* 标签 Pill */
+.cmp-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 500;
+  background: var(--panel2);
+  border: 1px solid var(--bd);
+  color: var(--muted);
+  white-space: nowrap;
+}
+.cmp-pill.ok {
+  color: var(--green);
+  border-color: color-mix(in srgb, var(--green) 40%, var(--bd));
+  background: color-mix(in srgb, var(--green) 11%, transparent);
+}
+.cmp-pill.cyan {
+  color: var(--cyan);
+  border-color: color-mix(in srgb, var(--cyan) 42%, var(--bd));
+  background: color-mix(in srgb, var(--cyan) 12%, transparent);
+}
+.cmp-pill.warn {
+  color: var(--yellow);
+  border-color: color-mix(in srgb, var(--yellow) 42%, var(--bd));
+  background: color-mix(in srgb, var(--yellow) 11%, transparent);
+}
+.cmp-pill.err {
+  color: var(--red);
+  border-color: color-mix(in srgb, var(--red) 42%, var(--bd));
+  background: color-mix(in srgb, var(--red) 11%, transparent);
+}
+.cmp-pill.gold {
+  color: #f5c542;
+  border-color: rgba(245, 197, 66, 0.42);
+  background: rgba(245, 197, 66, 0.12);
+}
+
+/* ── TAB 1：分发（双栏工作站布局）─────────────────────────────────────────── */
+.cmp-distribute-layout {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 300px 1fr;
+  overflow: hidden;
+}
+.cmp-dist-sidebar {
+  border-right: 1px solid var(--bd);
+  background: var(--panel);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 16px;
+  gap: 14px;
+}
+.cmp-dist-main {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 18px 22px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.cmp-card {
+  background: var(--panel);
+  border: 1px solid var(--bd);
+  border-radius: 12px;
+  padding: 14px 16px;
+}
+.cmp-card-soft {
+  background: var(--panel2);
+  border: 1px solid var(--bd);
+  border-radius: 11px;
+  padding: 13px 14px;
+}
+.cmp-section-hd {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+.cmp-section-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.cmp-muted {
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.5;
+}
+
+/* GPU 显存进度条 */
+.cmp-vram-box {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.cmp-vram-gpu {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cmp-vram-bar {
+  height: 7px;
+  border-radius: 999px;
+  background: var(--bg);
+  border: 1px solid var(--bd);
+  overflow: hidden;
+}
+.cmp-vram-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--green), var(--cyan));
+  transition: width 0.3s ease;
+}
+.cmp-vram-meta {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11px;
+  color: var(--muted);
+  font-family: var(--mono);
+}
+
+/* 规则侧栏列表 */
+.cmp-rule-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.cmp-rule-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 11px;
+  border-radius: 9px;
+  border: 1px solid var(--bd);
+  background: var(--bg);
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+.cmp-rule-item:hover {
+  border-color: var(--bd2);
+  background: var(--panel2);
+}
+.cmp-rule-item.active {
+  border-color: color-mix(in srgb, var(--cyan) 55%, var(--bd2));
+  background: color-mix(in srgb, var(--cyan) 10%, var(--panel2));
+}
+.cmp-rule-name {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cmp-rule-sub {
+  font-size: 11px;
+  color: var(--muted);
+  margin-top: 2px;
+}
+.cmp-rule-del {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  padding: 2px 5px;
+  border-radius: 5px;
+  font-size: 12px;
+  opacity: 0.65;
+}
+.cmp-rule-del:hover {
+  color: var(--red);
+  background: color-mix(in srgb, var(--red) 14%, transparent);
+  opacity: 1;
+}
+
+/* 白名单芯片区 */
+.cmp-wl-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+.cmp-wl-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 9px;
+  border-radius: 999px;
+  background: var(--bg);
+  border: 1px solid var(--bd2);
+  font-size: 12px;
+}
+.cmp-wl-chip .uid {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--muted);
+}
+.cmp-wl-chip button {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  padding: 0 2px;
+  font-size: 12px;
+  line-height: 1;
+}
+.cmp-wl-chip button:hover {
+  color: var(--red);
+}
+.cmp-user-search-wrap {
+  position: relative;
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
+}
+.cmp-user-dropdown {
+  position: absolute;
+  top: calc(100% + 5px);
+  left: 0;
+  right: 0;
+  z-index: 30;
+  background: var(--panel);
+  border: 1px solid var(--bd2);
+  border-radius: 10px;
+  box-shadow: var(--shadow-pop);
+  max-height: 220px;
+  overflow-y: auto;
+  padding: 4px;
+}
+.cmp-user-opt {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 7px 10px;
+  border-radius: 7px;
+  cursor: pointer;
+  font-size: 12px;
+}
+.cmp-user-opt:hover {
+  background: color-mix(in srgb, var(--cyan) 12%, var(--panel2));
+}
+
+/* 服务定价卡片 */
+.cmp-svc-list {
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+}
+.cmp-svc-card {
+  background: var(--panel);
+  border: 1px solid var(--bd);
+  border-radius: 12px;
+  padding: 13px 15px;
+  transition: border-color 0.16s ease, opacity 0.16s ease;
+}
+.cmp-svc-card.installed {
+  border-color: color-mix(in srgb, var(--bd2) 85%, transparent);
+}
+.cmp-svc-card.uninstalled {
+  opacity: 0.62;
+  background: color-mix(in srgb, var(--panel) 65%, var(--bg));
+}
+.cmp-svc-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.cmp-svc-id {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  min-width: 220px;
+}
+.cmp-svc-badge {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 15px;
+  font-weight: 700;
+  flex-shrink: 0;
+  border: 1px solid var(--bd2);
+  background: var(--panel2);
+}
+.cmp-svc-badge.video {
+  color: #b794f6;
+  border-color: rgba(183, 148, 246, 0.35);
+  background: rgba(183, 148, 246, 0.12);
+}
+.cmp-svc-badge.image {
+  color: var(--cyan);
+  border-color: color-mix(in srgb, var(--cyan) 38%, transparent);
+  background: color-mix(in srgb, var(--cyan) 12%, transparent);
+}
+.cmp-svc-badge.voice {
+  color: var(--green);
+  border-color: color-mix(in srgb, var(--green) 38%, transparent);
+  background: color-mix(in srgb, var(--green) 12%, transparent);
+}
+.cmp-svc-badge.music {
+  color: var(--orange);
+  border-color: color-mix(in srgb, var(--orange) 38%, transparent);
+  background: color-mix(in srgb, var(--orange) 12%, transparent);
+}
+.cmp-svc-name {
+  font-size: 13.5px;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+.cmp-svc-meta {
+  font-size: 11.5px;
+  color: var(--muted);
+  margin-top: 2px;
+}
+.cmp-svc-controls {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.cmp-price-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--bg);
+  border: 1px solid var(--bd2);
+  border-radius: 8px;
+  padding: 3px 8px 3px 6px;
+}
+.cmp-price-field input {
+  width: 68px;
+  border: none;
+  background: transparent;
+  color: var(--ink);
+  font-family: var(--mono);
+  font-size: 13px;
+  font-weight: 600;
+  text-align: right;
+  outline: none;
+}
+.cmp-price-unit {
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+/* 参数附加费折叠抽屉 */
+.cmp-addons-wrap {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--bd);
+}
+.cmp-addons-toggle {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  font-family: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 0;
+}
+.cmp-addons-toggle:hover {
+  color: var(--cyan);
+}
+.cmp-addons-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+  gap: 8px;
+  margin-top: 9px;
+}
+.cmp-addon-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: var(--bg);
+  border: 1px solid var(--bd);
+}
+.cmp-addon-label {
+  font-size: 12px;
+  color: var(--ink);
+}
+.cmp-addon-sub {
+  font-size: 10.5px;
+  color: var(--muted);
+}
+
+/* ── TAB 2：租用（预算与策略）─────────────────────────────────────────────── */
+.cmp-scroll-pane {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 20px 26px 28px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+.cmp-mode-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+}
+.cmp-mode-card {
+  position: relative;
+  border: 1px solid var(--bd2);
+  background: var(--panel);
+  border-radius: 13px;
+  padding: 16px 18px;
+  cursor: pointer;
+  transition: all 0.16s ease;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.cmp-mode-card:hover {
+  border-color: color-mix(in srgb, var(--cyan) 50%, var(--bd2));
+  background: color-mix(in srgb, var(--cyan) 5%, var(--panel));
+}
+.cmp-mode-card.active {
+  border-color: var(--cyan);
+  background: color-mix(in srgb, var(--cyan) 10%, var(--panel));
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--cyan) 35%, transparent),
+    0 8px 24px rgba(0, 0, 0, 0.22);
+}
+.cmp-mode-title {
+  font-size: 14px;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.cmp-mode-radio {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 2px solid var(--bd2);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.cmp-mode-card.active .cmp-mode-radio {
+  border-color: var(--cyan);
+}
+.cmp-mode-card.active .cmp-mode-radio::after {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--cyan);
+}
+
+.cmp-budget-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.cmp-budget-card {
+  background: var(--panel);
+  border: 1px solid var(--bd);
+  border-radius: 12px;
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.cmp-policy-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--bd);
+}
+.cmp-policy-row:last-child {
+  border-bottom: none;
+  padding-bottom: 0;
+}
+.cmp-quick-pills {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+.cmp-qpill {
+  appearance: none;
+  border: 1px solid var(--bd);
+  background: var(--bg);
+  color: var(--muted);
+  border-radius: 999px;
+  padding: 3px 9px;
+  font-size: 11px;
+  cursor: pointer;
+  font-family: inherit;
+}
+.cmp-qpill:hover,
+.cmp-qpill.active {
+  color: var(--cyan);
+  border-color: color-mix(in srgb, var(--cyan) 50%, var(--bd));
+  background: color-mix(in srgb, var(--cyan) 12%, transparent);
+}
+
+/* ── TAB 3：市场（分发者卡片网格）─────────────────────────────────────────── */
+.cmp-market-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 14px 22px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--bd);
+}
+.cmp-filter-pills {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.cmp-fpill {
+  appearance: none;
+  border: 1px solid var(--bd);
+  background: var(--bg);
+  color: var(--muted);
+  font-family: inherit;
+  font-size: 12px;
+  padding: 5px 11px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+.cmp-fpill:hover {
+  color: var(--ink);
+  border-color: var(--bd2);
+}
+.cmp-fpill.active {
+  color: var(--cyan);
+  border-color: color-mix(in srgb, var(--cyan) 55%, var(--bd));
+  background: color-mix(in srgb, var(--cyan) 14%, var(--bg));
+  font-weight: 500;
+}
+.cmp-market-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(360px, 1fr));
+  gap: 14px;
+}
+.cmp-provider-card {
+  background: var(--panel);
+  border: 1px solid var(--bd);
+  border-radius: 13px;
+  padding: 15px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  transition: border-color 0.16s ease, transform 0.16s ease;
+}
+.cmp-provider-card:hover {
+  border-color: color-mix(in srgb, var(--cyan) 42%, var(--bd2));
+}
+.cmp-provider-card.mine {
+  border-color: color-mix(in srgb, var(--cyan) 45%, var(--bd));
+}
+.cmp-prov-hd {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+.cmp-prov-user {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.cmp-avatar {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  background: linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--cyan) 32%, var(--panel2)),
+    color-mix(in srgb, var(--blue) 28%, var(--panel2))
+  );
+  border: 1px solid var(--bd2);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 700;
+  font-size: 14px;
+  color: var(--ink);
+  flex-shrink: 0;
+}
+.cmp-prov-nick {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ink);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.cmp-uid-chip {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--muted);
+  background: var(--bg);
+  border: 1px solid var(--bd);
+  padding: 1px 6px;
+  border-radius: 5px;
+  cursor: pointer;
+}
+.cmp-uid-chip:hover {
+  color: var(--cyan);
+  border-color: color-mix(in srgb, var(--cyan) 45%, var(--bd));
+}
+.cmp-star-btn {
+  appearance: none;
+  border: 1px solid var(--bd);
+  background: var(--bg);
+  color: var(--muted);
+  border-radius: 8px;
+  padding: 4px 9px;
+  font-size: 12px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  transition: all 0.14s ease;
+  flex-shrink: 0;
+}
+.cmp-star-btn:hover {
+  border-color: rgba(245, 197, 66, 0.55);
+  color: #f5c542;
+}
+.cmp-star-btn.on {
+  border-color: rgba(245, 197, 66, 0.55);
+  background: rgba(245, 197, 66, 0.14);
+  color: #f5c542;
+}
+.cmp-prov-hw {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 11.5px;
+  color: var(--muted);
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: var(--bg);
+  border: 1px solid var(--bd);
+}
+.cmp-prov-svcs {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.cmp-prov-svc-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 9px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--panel2) 70%, transparent);
+  font-size: 12px;
+}
+.cmp-price-strong {
+  font-family: var(--mono);
+  font-weight: 600;
+  color: var(--ink);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.cmp-price-free {
+  color: var(--green);
+  font-weight: 600;
+}
+
+/* 隐私提示横幅 */
+.cmp-privacy-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 11px 14px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--yellow) 32%, var(--bd));
+  background: color-mix(in srgb, var(--yellow) 7%, var(--panel));
+  font-size: 12px;
+  color: var(--ink);
+  line-height: 1.55;
+}
+.cmp-privacy-banner .ico {
+  color: var(--yellow);
+  font-size: 15px;
+  line-height: 1.3;
+  flex-shrink: 0;
+}
+
+/* 空状态 */
+.cmp-empty {
+  padding: 48px 24px;
+  text-align: center;
+  color: var(--muted);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  border: 1px dashed var(--bd2);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--panel) 50%, transparent);
+}
+.cmp-empty-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+/* ── 底部状态栏 ───────────────────────────────────────────────────────────── */
+.compute-modal-ft {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 20px;
+  background: var(--panel);
+  border-top: 1px solid var(--bd);
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+/* ── 二级弹窗：手动挑选节点 & 自动模式防误触确认（严格 persistent）─────────── */
+.compute-picker-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 9400;
+  background: rgba(6, 9, 14, 0.72);
+  backdrop-filter: blur(6px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 18px;
+}
+.compute-picker-modal {
+  width: min(680px, 94vw);
+  max-height: min(760px, 88vh);
+  background: var(--panel);
+  color: var(--ink);
+  border: 1px solid var(--bd2);
+  border-radius: 15px;
+  box-shadow: 0 24px 72px rgba(0, 0, 0, 0.62);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  font-family: var(--sans);
+}
+.compute-picker-hd {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--bd);
+  background: var(--panel2);
+}
+.compute-picker-hd h4 {
+  font-size: 14.5px;
+  font-weight: 600;
+}
+.compute-picker-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 16px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.compute-picker-ft {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 18px;
+  border-top: 1px solid var(--bd);
+  background: var(--panel2);
+}
+.cmp-pick-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 11px 13px;
+  border-radius: 10px;
+  border: 1px solid var(--bd);
+  background: var(--bg);
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+.cmp-pick-item:hover {
+  border-color: color-mix(in srgb, var(--cyan) 50%, var(--bd2));
+}
+.cmp-pick-item.selected {
+  border-color: var(--cyan);
+  background: color-mix(in srgb, var(--cyan) 10%, var(--bg));
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--cyan) 35%, transparent);
+}
+.cmp-pick-item.disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+.cmp-pick-price {
+  text-align: right;
+  flex-shrink: 0;
+}
+.cmp-pick-total {
+  font-size: 15px;
+  font-weight: 700;
+  font-family: var(--mono);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.cmp-breakdown-box {
+  padding: 10px 12px;
+  border-radius: 9px;
+  background: var(--bg);
+  border: 1px solid var(--bd);
+  font-size: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.cmp-breakdown-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+/* 响应式适配小屏 */
+@media (max-width: 860px) {
+  .compute-modal-hd {
+    grid-template-columns: 1fr auto;
+    row-gap: 10px;
+  }
+  .compute-tabs {
+    grid-column: 1 / -1;
+    justify-self: center;
+  }
+  .cmp-distribute-layout {
+    grid-template-columns: 1fr;
+  }
+  .cmp-dist-sidebar {
+    border-right: none;
+    border-bottom: 1px solid var(--bd);
+    max-height: 280px;
+  }
+  .cmp-mode-grid,
+  .cmp-budget-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* ── Host 端左下角：云端算力运行与排队实时提示 HUD ────────────────────────── */
+.compute-host-hud {
+  position: fixed;
+  left: 16px;
+  bottom: 44px;
+  z-index: 8600;
+  width: min(312px, calc(100vw - 32px));
+  background: color-mix(in srgb, var(--panel) 94%, transparent);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  color: var(--ink);
+  border: 1px solid color-mix(in srgb, var(--cyan) 48%, var(--bd2));
+  border-radius: 12px;
+  padding: 11px 13px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.42), 0 0 0 1px color-mix(in srgb, var(--cyan) 16%, transparent) inset;
+  font-family: var(--sans);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  transition: transform 0.16s ease, border-color 0.16s ease, opacity 0.18s ease;
+}
+.compute-host-hud[hidden] {
+  display: none !important;
+}
+.compute-host-hud:hover {
+  border-color: var(--cyan);
+  transform: translateY(-1px);
+}
+.compute-hud-hd {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.compute-hud-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.compute-hud-pulse {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--cyan);
+  box-shadow: 0 0 0 0 color-mix(in srgb, var(--cyan) 70%, transparent);
+  animation: computeHudPulse 1.6s infinite;
+  flex-shrink: 0;
+}
+@keyframes computeHudPulse {
+  0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--cyan) 70%, transparent); }
+  70% { box-shadow: 0 0 0 7px transparent; }
+  100% { box-shadow: 0 0 0 0 transparent; }
+}
+.compute-hud-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.compute-hud-bar {
+  height: 5px;
+  border-radius: 999px;
+  background: var(--bg);
+  border: 1px solid var(--bd);
+  overflow: hidden;
+}
+.compute-hud-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--cyan), var(--blue));
+  transition: width 0.25s ease;
+}
+.compute-hud-queue {
+  border-top: 1px dashed var(--bd);
+  padding-top: 7px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.compute-hud-queue-hd {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--yellow);
+}
+.compute-hud-queue-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--muted);
+}
+.compute-hud-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 2px;
+}
+.compute-hud-act-btn {
+  flex: 1 1 0;
+  padding: 4px 8px;
+  border-radius: 7px;
+  border: 1px solid var(--bd2);
+  background: var(--bg);
+  color: var(--ink);
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+.compute-hud-act-btn:hover {
+  border-color: var(--cyan);
+  background: var(--panel2);
+}
+.compute-hud-act-btn.danger {
+  border-color: color-mix(in srgb, #ef4444 45%, var(--bd2));
+  color: #fca5a5;
+  background: color-mix(in srgb, #ef4444 10%, var(--bg));
+}
+.compute-hud-act-btn.danger:hover {
+  border-color: #ef4444;
+  background: color-mix(in srgb, #ef4444 20%, var(--bg));
+}
+/* 兼容二级确认浮层（如 P2P 打洞降级中转确认） */
+.cmp-overlay.cmp-sub-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 9500;
+  background: rgba(6, 9, 14, 0.72);
+  backdrop-filter: blur(6px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 18px;
+}
+.cmp-sub-dialog {
+  width: min(500px, 94vw);
+  max-height: 88vh;
+  background: var(--panel);
+  color: var(--ink);
+  border: 1px solid var(--bd2);
+  border-radius: 15px;
+  box-shadow: 0 24px 72px rgba(0, 0, 0, 0.62);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  font-family: var(--sans);
+}
+.cmp-sub-hd {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--bd);
+  background: var(--panel2);
+}
+.cmp-sub-bd {
+  padding: 16px 18px;
+  overflow-y: auto;
+}
+.cmp-sub-ft {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 12px 18px;
+  border-top: 1px solid var(--bd);
+  background: var(--panel2);
+}
+.cmp-icon-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  border: 1px solid var(--bd);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+.cmp-icon-btn:hover {
+  color: var(--ink);
+  border-color: var(--bd2);
+}
+
+/* ── 分发 / 租用 历史记录视图 ── */
+.cmp-sidebar-sep {
+  height: 1px;
+  background: var(--bd);
+  margin: 4px 0;
+}
+.cmp-hist-kpis {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+.cmp-hist-kpi {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px 14px;
+}
+.cmp-hist-kpi-val {
+  font-size: 19px;
+  font-weight: 700;
+  color: var(--ink);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.cmp-hist-table-wrap {
+  overflow-x: auto;
+  border: 1px solid var(--bd);
+  border-radius: 10px;
+}
+.cmp-hist-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12.5px;
+}
+.cmp-hist-table th {
+  text-align: left;
+  padding: 9px 12px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--muted);
+  background: color-mix(in srgb, var(--panel2) 70%, transparent);
+  border-bottom: 1px solid var(--bd);
+  white-space: nowrap;
+}
+.cmp-hist-table td {
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--bd);
+  vertical-align: top;
+}
+.cmp-hist-table tbody tr:last-child td {
+  border-bottom: none;
+}
+.cmp-hist-table tbody tr:hover {
+  background: color-mix(in srgb, var(--cyan) 5%, transparent);
+}
+.cmp-hist-model {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.cmp-hist-mono {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.cmp-hist-sub {
+  font-size: 11px;
+  color: var(--muted);
+  margin-top: 2px;
+}
+.cmp-hist-err {
+  font-size: 11px;
+  color: var(--red);
+  margin-top: 3px;
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cmp-hist-empty {
+  text-align: center;
+  padding: 36px 16px !important;
+  color: var(--muted);
+}
+.cmp-pill.bad {
+  color: var(--red);
+  border-color: color-mix(in srgb, var(--red) 45%, var(--bd));
+  background: color-mix(in srgb, var(--red) 12%, transparent);
+}
+
+/* ── 本机 GPU 显存占用进程列表（只读诊断面板） & H3 1080p/工作流授权面板 ── */
+.cmp-vram-proc-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 2px;
+}
+.cmp-vram-procs-panel {
+  margin-top: 6px;
+  border: 1px solid var(--bd);
+  background: var(--bg);
+  padding: 6px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.cmp-vram-procs-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 10.5px;
+  color: var(--muted);
+  font-family: var(--mono);
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--bd);
+}
+.cmp-vram-procs-list {
+  max-height: 168px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.cmp-vram-proc-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 4px;
+  font-size: 11px;
+  background: color-mix(in srgb, var(--panel) 55%, transparent);
+}
+.cmp-vram-proc-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink);
+}
+.cmp-vram-proc-pid {
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--muted);
+  margin-left: 4px;
+}
+.cmp-vram-proc-mem {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--cyan);
+  white-space: nowrap;
+}
+.cmp-vram-proc-mini {
+  grid-column: 1 / -1;
+  height: 2px;
+  background: var(--panel2);
+  overflow: hidden;
+}
+.cmp-vram-proc-mini > i {
+  display: block;
+  height: 100%;
+  background: linear-gradient(90deg, var(--cyan), var(--orange));
+}
+
+.cmp-h3-caps-box {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--bd);
+  background: var(--bg);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.cmp-h3-caps-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.cmp-h3-wf-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
+  gap: 6px;
+  max-height: 210px;
+  overflow-y: auto;
+}
+.cmp-h3-wf-item {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 7px 9px;
+  border: 1px solid var(--bd);
+  background: var(--panel2);
+  font-size: 11.5px;
+}
+.cmp-h3-wf-item.is-disabled {
+  opacity: 0.62;
+}
+.cmp-h3-wf-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.cmp-h3-wf-sub {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 10.5px;
+  color: var(--muted);
+}
+
+/* ── 终末地（Endfield）HUD 工业切角 + 呼吸灯 + 零圆角统一风格（对齐 theme-endfield.css） ── */
+@keyframes cmpLedBreath {
+  0%, 100% {
+    opacity: 0.68;
+    box-shadow: 0 0 4px color-mix(in srgb, var(--ef-signal, var(--cyan)) 45%, transparent);
+  }
+  50% {
+    opacity: 1;
+    box-shadow: 0 0 11px color-mix(in srgb, var(--ef-signal, var(--cyan)) 92%, transparent);
+  }
+}
+
+@keyframes cmpPanelEdgeBreath {
+  0%, 100% {
+    --ef-edge: var(--ef-frame, color-mix(in srgb, var(--cyan) 62%, var(--bd2)));
+  }
+  50% {
+    --ef-edge: var(--ef-frame-hi, var(--cyan));
+  }
+}
+
+body.ef-skin .compute-modal,
+body.ef-skin .compute-picker-modal,
+body.ef-skin .cmp-sub-dialog {
+  border-radius: 0;
+  --ef-edge: var(--ef-frame, color-mix(in srgb, var(--cyan) 65%, var(--bd2)));
+  border: 1px solid var(--ef-edge);
+  background:
+    linear-gradient(to top right,
+      transparent calc(50% - var(--ef-cut-w, 1px)),
+      var(--ef-edge) calc(50% - var(--ef-cut-w, 1px)),
+      var(--ef-edge) calc(50% + 1px),
+      transparent calc(50% + 1px)) no-repeat right top / 18px 18px border-box,
+    linear-gradient(180deg, var(--ef-panel, var(--panel)), var(--bg));
+  clip-path: polygon(0 0, calc(100% - 18px) 0, 100% 18px, 100% 100%, 0 100%);
+  box-shadow: none;
+  animation: ef-panel-in .24s var(--ef-ease-back, cubic-bezier(.175, .885, .32, 1.275)) both,
+    cmpPanelEdgeBreath 5.6s ease-in-out .3s infinite;
+}
+
+/* 头顶这块底是不透明的 var(--panel)，正好盖在面板自己那条斜边色带上面 ——
+   右上角于是只剩「被切掉一块」而斜边上没有线，看起来就是缺角（四边有线、斜边空着）。
+   所以头部自己再补一条，取法与 .overlay-box（设置窗）/ .cmp-price-field 完全同一口径：
+   right top / 18px 18px border-box —— 位置**不能再往外偏移**。
+   实测（真 Electron 离屏渲染，逐像素量 22×22 切角区，dpr 1 / 1.25 / 1.5 / 2）：
+   · right top            → 四档下斜边每一行都亮，峰值 rgb(198,194,0)，与右边框同色；
+   · right -1px top -1px  → dpr 1 看着还行（线被裁掉一半），dpr 1.25 第 18 行起断线，
+                            dpr 1.5 整条消失（只剩顶端 1 个像素），dpr 2 第 16 行起断。
+   clip-path 的边界在分数倍缩放下按设备像素吸附，1px 的 CSS 偏移被放大成 1.5~2 个设备像素，
+   把整条色带推到裁剪区外 —— 这就是「设置窗有斜边、算力窗没有」在 125% / 150% 缩放屏上的真因。
+   颜色只能自己再来一份：--ef-edge 由 @property 注册成 inherits:false，子元素拿不到父级的
+   插值，所以呼吸动画也在这里再挂一次（同一支关键帧、同样参数 → 与四边同步呼吸）。
+   带厚收在 .45px（不是母版那条 +1px）：头栏比面板窄 1px/矮 1px，色带整体落在裁剪区内侧，
+   吃不到 clip-path 那半刀，用母版的 +1px 会画成一条 3.4 物理像素的粗线（真机 150% 实测），
+   比四边粗一倍多；收到 .45px 后真机 150% 下每行墨量 2.0（设置窗 1.51、四边 1.0），
+   离屏 dpr 1 / 1.5 均为 1.34 —— 再往下收（.2px）渲染结果完全一样（色标边界按设备像素吸附）。 */
+body.ef-skin .compute-modal-hd,
+body.ef-skin .compute-picker-hd,
+body.ef-skin .cmp-sub-hd {
+  background: linear-gradient(90deg, rgba(var(--ef-signal-rgb, 56, 214, 255), .07), transparent 58%);
+  border-bottom: 1px solid var(--ef-line, var(--bd));
+}
+
+body.ef-skin .compute-modal-ft,
+body.ef-skin .compute-picker-ft,
+body.ef-skin .cmp-sub-ft {
+  border-top: 1px solid var(--ef-line, var(--bd));
+  background: var(--panel);
+}
+
+/* 零圆角 + 切角主按钮与状态徽标 */
+body.ef-skin .compute-tabs,
+body.ef-skin .compute-tab-btn,
+body.ef-skin .compute-tab-badge,
+body.ef-skin .compute-wallet-chip,
+body.ef-skin .compute-icon-btn,
+body.ef-skin .compute-live-pill,
+body.ef-skin .cmp-btn,
+body.ef-skin .cmp-btn.sm,
+body.ef-skin .cmp-input,
+body.ef-skin .cmp-select,
+body.ef-skin .cmp-pill,
+body.ef-skin .cmp-qpill,
+body.ef-skin .cmp-fpill,
+body.ef-skin .cmp-wl-chip,
+body.ef-skin .cmp-uid-chip,
+body.ef-skin .cmp-star-btn,
+body.ef-skin .cmp-card,
+body.ef-skin .cmp-card-soft,
+body.ef-skin .cmp-svc-card,
+body.ef-skin .cmp-svc-badge,
+body.ef-skin .cmp-price-field,
+body.ef-skin .cmp-addon-row,
+body.ef-skin .cmp-rule-item,
+body.ef-skin .cmp-rule-del,
+body.ef-skin .cmp-mode-card,
+body.ef-skin .cmp-budget-card,
+body.ef-skin .cmp-provider-card,
+body.ef-skin .cmp-prov-hw,
+body.ef-skin .cmp-prov-svc-row,
+body.ef-skin .cmp-avatar,
+body.ef-skin .cmp-privacy-banner,
+body.ef-skin .cmp-empty,
+body.ef-skin .cmp-pick-item,
+body.ef-skin .cmp-breakdown-box,
+body.ef-skin .cmp-user-dropdown,
+body.ef-skin .cmp-user-opt,
+body.ef-skin .cmp-hist-table-wrap,
+body.ef-skin .cmp-vram-bar,
+body.ef-skin .cmp-vram-fill,
+body.ef-skin .compute-hud-bar,
+body.ef-skin .compute-hud-fill,
+body.ef-skin .compute-hud-act-btn,
+body.ef-skin .cdock-cloud-badge,
+body.ef-skin .cmp-switch-track,
+body.ef-skin .cmp-switch-track::after,
+body.ef-skin .cmp-mode-radio,
+body.ef-skin .cmp-mode-radio::after {
+  border-radius: 0 !important;
+}
+
+body.ef-skin .compute-brand-icon {
+  border-radius: 0;
+  clip-path: polygon(0 0, calc(100% - 7px) 0, 100% 7px, 100% 100%, 0 100%);
+  border-color: var(--ef-signal, var(--cyan));
+}
+
+body.ef-skin .cmp-btn.primary {
+  background: var(--ef-signal, var(--cyan));
+  border-color: var(--ef-signal, var(--cyan));
+  color: #0b0b0b;
+  font-weight: 700;
+  clip-path: polygon(0 0, calc(100% - 8px) 0, 100% 8px, 100% 100%, 0 100%);
+}
+body.ef-skin .cmp-btn.primary:hover:not(:disabled) {
+  background: var(--ef-signal-2, var(--cyan2));
+  filter: none;
+  box-shadow: 0 0 12px rgba(var(--ef-signal-rgb, 56, 214, 255), .35);
+}
+
+body.ef-skin .compute-tab-btn.active {
+  border-color: var(--ef-signal, var(--cyan));
+  color: var(--ef-signal, var(--cyan));
+  background: rgba(var(--ef-signal-rgb, 56, 214, 255), .1);
+  box-shadow: inset 0 -2px 0 var(--ef-signal, var(--cyan));
+}
+
+body.ef-skin .cmp-rule-item.active,
+body.ef-skin .cmp-mode-card.active,
+body.ef-skin .cmp-pick-item.selected {
+  border-color: var(--ef-signal, var(--cyan));
+  box-shadow: inset 3px 0 0 var(--ef-signal, var(--cyan));
+}
+
+/* 方形呼吸灯（在线 / 运行 HUD / 活跃节点） */
+body.ef-skin .compute-live-pill .dot,
+body.ef-skin .compute-hud-pulse {
+  border-radius: 0 !important;
+  width: 7px;
+  height: 7px;
+}
+body.ef-skin .compute-live-pill.online .dot {
+  background: var(--ef-ok, var(--green));
+  box-shadow: 0 0 8px var(--ef-ok, var(--green));
+  animation: cmpLedBreath 2.2s ease-in-out infinite;
+}
+body.ef-skin .compute-live-pill.busy .dot,
+body.ef-skin .compute-hud-pulse {
+  background: var(--ef-signal, var(--cyan));
+  animation: cmpLedBreath 1.6s ease-in-out infinite;
+}
+
+body.ef-skin .compute-host-hud {
+  border-radius: 0;
+  --ef-edge: var(--ef-frame-hi, var(--cyan));
+  border: 1px solid var(--ef-edge);
+  background:
+    linear-gradient(to top right,
+      transparent calc(50% - var(--ef-cut-w, 1px)),
+      var(--ef-edge) calc(50% - var(--ef-cut-w, 1px)),
+      var(--ef-edge) calc(50% + 1px),
+      transparent calc(50% + 1px)) no-repeat right top / 12px 12px border-box,
+    color-mix(in srgb, var(--panel) 95%, transparent);
+  clip-path: polygon(0 0, calc(100% - 12px) 0, 100% 12px, 100% 100%, 0 100%);
+  box-shadow: none;
+  animation: cmpPanelEdgeBreath 3.6s ease-in-out infinite;
+}
+
+body.ef-skin .cmp-price-field input,
+body.ef-skin .cmp-hist-kpi-val,
+body.ef-skin .compute-wallet-chip,
+body.ef-skin .cmp-vram-meta,
+body.ef-skin .cmp-pick-total {
+  font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  body.ef-skin .compute-modal,
+  body.ef-skin .compute-picker-modal,
+  body.ef-skin .cmp-sub-dialog,
+  /* 头部那条斜边色带自己挂了一支呼吸（见上），减动效时得跟着一起停，否则四边不呼吸、
+     斜边还在闪。 */
+  body.ef-skin .compute-modal-hd,
+  body.ef-skin .compute-picker-hd,
+  body.ef-skin .cmp-sub-hd,
+  body.ef-skin .compute-host-hud,
+  body.ef-skin .compute-live-pill .dot,
+  body.ef-skin .compute-hud-pulse {
+    animation: none !important;
+  }
+}

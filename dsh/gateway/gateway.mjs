@@ -2490,7 +2490,7 @@ function onBridgeFrame(key, m, socket) {
     out({ event: { reqId: claim ? claim.reqId : '', type: 'ix-drop', data: { id: m.id, reason: 'dropped' } } })
     return
   }
-  if (m.t !== 'question' && m.t !== 'approval' && m.t !== 'canvas' && m.t !== 'db' && m.t !== 'facts' && m.t !== 'recall' && m.t !== 'shot' && m.t !== 'tool' && m.t !== 'lt' && m.t !== 'asset' && m.t !== 'manifest' && m.t !== 'browser' && m.t !== 'gui' && m.t !== 'dev' && m.t !== 'web-tool') return
+  if (m.t !== 'question' && m.t !== 'approval' && m.t !== 'canvas' && m.t !== 'db' && m.t !== 'facts' && m.t !== 'recall' && m.t !== 'shot' && m.t !== 'tool' && m.t !== 'asset' && m.t !== 'manifest' && m.t !== 'browser' && m.t !== 'gui' && m.t !== 'dev' && m.t !== 'web-tool') return
   const claim = claimOf(key)
   /* 归属校验:交互帧一律自带发起轮的 session id(question/approval 来自 bridge-plugin,
      canvas/db 来自 canvas-plugin/db-plugin、facts 来自 ai-facts-plugin(MTNode AI 事实库)、
@@ -3133,7 +3133,7 @@ async function handleRun(params) {
     reqId, workspace, input, model, maxTokens,
     apiKey, baseUrl, systemPrompt, preset, effort, provider, mtnodeProviders, dshHome,
     permissionPreset, webSearchApiKey, hostPersona, cancelTag, pure, tools,
-    lean, noCanvas, hideTools, noBrowser, appDebug, devDebug,
+    lean, noCanvas, hideTools, noBrowser, appDebug, devDebug, chatBare,
     resumeSession, hostSessionId, officialModels: officialModelsRaw,
     /* 联网搜索（DeepSeek 服务端工具）：{enabled} 总开关（宿主那枚设置项，默认开）；
        webToolReplay = 上一轮的工具账本原文（含 deepseek_read_url 的 signature，原样回传用）。
@@ -3227,6 +3227,7 @@ async function handleRun(params) {
        直达模型,不拼【系统设定】前缀。引擎人设 / 运行时上下文由 pure-prompt 插件按
        MTNODE_PURE 标记整段清除(两侧缺一都会让提示词漏进纯净会话)。 */
     const pureFlag = !!pure
+    const chatBareFlag = !!chatBare
     /* 按运行裁剪工具负载（与 getRuntime 的 lean: / nc: 同源，同一轮同一台运行时）：
        lean = 设置里的「精简工具负载」；noCanvas = 用户声明「与画布无关」的运行，
        由渲染层按节点类型 / 会话开关决议后随 run 参数下发（见 renderer/app-db.js 的 dshRunOnce）。
@@ -3373,7 +3374,7 @@ async function handleRun(params) {
         纯净轮整份不给 —— 工具节点是画布上的 MTNode 注入，纯净模式只留引擎自带的能力
         （以前靠 allow 白名单顺带挡掉，现在白名单改成 deny 名单就得在这里显式清空）。 */
     const runTools = pureFlag ? [] : normRunTools(tools)
-    const toolsJson = runTools.length ? JSON.stringify(runTools) : ''
+    const toolsJson = !chatBareFlag && runTools.length ? JSON.stringify(runTools) : ''
     /* 联网搜索（DeepSeek 服务端工具）：上一轮的工具账本（原样，含 deepseek_read_url 的
        signature）落到本轮专属的一份文件里，再把「声明了哪两条 + 账本目录」交给运行时
        （spawn env MTNODE_WEB_TOOLS）。没开 / 没账本时 stage 传空数组 —— 顺手删掉本会话
@@ -3413,8 +3414,10 @@ async function handleRun(params) {
        bongochat-prompt 把人设段与运行时上下文整份清空，该轮就真的不带任何提示词
        （人设是可选的道具，不再当成隔离开关）。同一份 envPatch 既进 spawn env 又进
        runtime key，切档自动冷起新运行时。 */
-    if (presetId === 'bongochat') settings.envPatch.MTNODE_CHAT_ISOLATE = '1'
+    if (presetId === 'bongochat' || chatBareFlag) settings.envPatch.MTNODE_CHAT_ISOLATE = '1'
     else delete settings.envPatch.MTNODE_CHAT_ISOLATE
+    if (chatBareFlag) settings.envPatch.MTNODE_CHAT_NO_TOOLS = '1'
+    else delete settings.envPatch.MTNODE_CHAT_NO_TOOLS
     const rt = await getRuntime(
       workspace, model, maxTokens, route, apiKey, baseUrl, dshHome, settings.envPatch, runEffort,
       webSearchApiKey, hostPersonaText, cancelTag, reqId, pureFlag, runSession, hostSessionId, toolsJson,
@@ -4172,6 +4175,49 @@ function catalogIdOf(p) {
   return best
 }
 
+/* 通用路由(baseURL + 模型集不完全是某家目录,见 catalogIdOf)在运行时只拿到
+   defaultInput(text):目录里明确声明可识图的模型(opencode 的 deepseek-v4.1-flash)
+   于是被 pi-ai 按纯文本对待,节点下发的图片整块被拒。这里按「同一端点 + 模型重合
+   最多」找到它的目录来源,把每只模型**目录里本来就有**的输入模态带过去 ——
+   目录没声明可识图的模型(deepseek-v4-pro)保持默认 text,绝不替它猜。
+   渲染层 app.js 的 catalogSourceOf / modelReadsImages 是同一套「同端点 + 重合最多」
+   判据,两边据此永远同一口径。 */
+function catalogInputsOf(p) {
+  const out = new Map()
+  const base = String((p && p.baseUrl) || '').trim().toLowerCase().replace(/\/+$/, '')
+  const ids = new Set((Array.isArray(p && p.models) ? p.models : []).map((m) => String(m)))
+  if (!base || !ids.size) return out
+  let best = ''
+  let bestCount = 0
+  try {
+    for (const prov of getBuiltinProviders()) {
+      if (prov === 'deepseek') continue
+      let hit = false
+      let count = 0
+      for (const m of getBuiltinModels(prov)) {
+        if ((m.api || 'openai-completions') !== 'openai-completions') continue
+        const mb = String(m.baseUrl || '').trim().toLowerCase().replace(/\/+$/, '')
+        if (mb && mb === base) hit = true
+        if (ids.has(m.id)) count++
+      }
+      if (!hit || count === 0) continue
+      if (count > bestCount) {
+        best = prov
+        bestCount = count
+      }
+    }
+    if (best) {
+      for (const m of getBuiltinModels(best)) {
+        if (!m || !m.id || !Array.isArray(m.input) || !m.input.length) continue
+        out.set(String(m.id), m.input.slice())
+      }
+    }
+  } catch {
+    /* 目录不可用时不声明,退回 defaultInput(text) */
+  }
+  return out
+}
+
 /* OpenCode(含 Go 套餐)的推理端点:客户端不带会话 id 时直接回
    400 MissingSessionID("Request is missing x-opencode-session ...")。实测同一端点
    无头 400、带头 401 —— 这个头是准入条件,不是可选提示。
@@ -4467,7 +4513,7 @@ function applySettings(dshHome, effort, mtnodeProviders, permissionPreset, hostP
   /* 指纹末尾的 `rp1` 是「托管补丁内容版本号」：重试策略这类常量段不进上面任何一项，
      没有它就会出现「代码改了、盘上补丁文件还是旧的、热重载也不触发」。改这份托管
      配置的常量段时手动进一版（rp2 / rp3 …）。 */
-  const hash = eff + '|' + perm + '|' + JSON.stringify(list) + '|hp:' + persona + '|om:' + JSON.stringify(om) + '|rp6'
+  const hash = eff + '|' + perm + '|' + JSON.stringify(list) + '|hp:' + persona + '|om:' + JSON.stringify(om) + '|rp8'
   if (hash === lastSettingsHash && home === lastSettingsHome) return { envPatch, changed: false }
   try {
     const providers = {}
@@ -4502,10 +4548,22 @@ function applySettings(dshHome, effort, mtnodeProviders, permissionPreset, hostP
          ?? 目录元数据 ?? 插件默认）；provider 级 defaultContextWindow 一起写，只为兜住
          「模型不在 models 清单里、走目录元数据」那条路径。 */
       entry.defaultContextWindow = ROUTE_CONTEXT_WINDOW
-      entry.models = (p.models || []).map((m) => ({
-        id: String(typeof m === 'string' ? m : (m && m.id) || ''),
-        contextWindow: ROUTE_CONTEXT_WINDOW,
-      }))
+      /* 输入模态：目录同源路由不写 input —— 适配器按 entry.input ?? base.input 落到
+         目录声明（opencode-go 的 deepseek-v4.1-flash 是 text+image，deepseek-v4-pro
+         只有 text）。**退回通用路由**的卡（模型集混了目录外的 id，见 catalogIdOf）
+         拿不到 base.input，运行时只落 defaultInput(text)，可识图的模型也会被当成
+         纯文本、把节点下发的图片整块拒掉 —— 这类卡按「同端点 + 重合最多」的目录源
+         逐模型带上目录声明；目录没说可识图的模型保持 text，绝不替它猜（把图片发给
+         不吃图的 v4-pro 只会换来上游 400）。渲染层 app.js 的 catalogSourceOf /
+         modelReadsImages 是同一套判据，两边永远同一口径。 */
+      const catInputs = cat ? null : catalogInputsOf(p)
+      entry.models = (p.models || []).map((m) => {
+        const id = String(typeof m === 'string' ? m : (m && m.id) || '')
+        const row = { id, contextWindow: ROUTE_CONTEXT_WINDOW }
+        const input = catInputs ? catInputs.get(id) : null
+        if (input && input.length) row.input = input
+        return row
+      })
       providers[route] = entry
     })
     const deepseek = {
@@ -4556,7 +4614,9 @@ function applySettings(dshHome, effort, mtnodeProviders, permissionPreset, hostP
 }
 
 /* pi-ai 目录(dsh 同源):走 pi-ai 自带的注册表 API(providers/all),
-   而非裸读 data/*.json(那是以 api 种类为顶层键的模型表,不是服务商表)。 */
+   而非裸读 data/*.json(那是以 api 种类为顶层键的模型表,不是服务商表)。
+   输入模态原样透传目录声明（不补 image，理由见 applySettings 里那段）；
+   渲染层按这份目录判「该模型能不能识图」，与运行时那份 entry.input 同源。 */
 function piAiCatalog() {
   const out = []
   try {
@@ -4571,7 +4631,7 @@ function piAiCatalog() {
           maxTokens: Number(m.maxTokens) || 0,
           api: m.api || '',
           baseUrl: m.baseUrl || '',
-          input: Array.isArray(m.input) ? m.input : [],
+          input: Array.isArray(m.input) ? m.input.slice() : [],
         }))
         if (models.length) out.push({ id, models })
       } catch { /* 动态/未知服务商跳过 */ }
@@ -5577,23 +5637,9 @@ rl.on('line', (line) => {
                 ...(err ? { error: err } : {}),
               }) + '\n')
             } catch {}
-          } else if (p.kind === 'lt') {
-            /* 长周期任务状态工具（lt_state）：run 与图状态的存放真源都在宿主。
-               与 canvas / db 同一形状；非长任务轮由宿主回错误文本，会话不中断。
-               （原 lt_memory 已下线，长期记忆沉淀改走 facts＝mtnode_facts。） */
-            const err = p.error != null ? String(p.error) : ''
-            try {
-              pending.socket.write(JSON.stringify({
-                t: 'lt-result',
-                id: p.id,
-                ok: !err,
-                result: p.result == null ? null : p.result,
-                ...(err ? { error: err } : {}),
-              }) + '\n')
-            } catch {}
           } else if (p.kind === 'asset') {
             /* 素材库 / 截图工具（mtnode_assets）：宿主读完素材库条目、或拍完窗口静帧后
-               把绝对路径回传。与 canvas / db / lt 同一形状：宿主失败＝ok:false + error 文本，
+               把绝对路径回传。与 canvas / db 同一形状：宿主失败＝ok:false + error 文本，
                运行时工具以失败收场，会话不中断（例如窗口最小化时拍不到画面）。 */
             const err = p.error != null ? String(p.error) : ''
             try {

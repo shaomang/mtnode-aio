@@ -722,7 +722,7 @@
           "id": "media-gen-nodes",
           "name": "mtnode-media-gen-nodes",
           "title": "音乐/语音/视频生成节点",
-          "description": "music_gen / yue_gen / breeze_gen / video_gen：输出路径、抽卡、单任务互斥与媒体端子。",
+          "description": "yue_gen / breeze_gen / video_gen：输出路径、抽卡、单任务互斥与媒体端子。",
           "path": "mtnode/media-gen-nodes/SKILL.md",
           "version": ""
         },

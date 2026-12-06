@@ -1288,20 +1288,7 @@
   background: linear-gradient(180deg, #14201a, #101713)
 }
 
-/* 交付节点（长周期任务的人工交付落点，kind "deliver"）：暖琥珀 = 「这里在等人」。
-   与 .in（青＝给料）/.sv（绿＝出料）区分开，一眼看得出这一环卡在人工手上。 */
-.wf-node.dlv {
-  border-color: #f0a63a66;
-  background: linear-gradient(180deg, #221a0f, #17120d)
-}
 
-.wf-node.task {
-  border-color: #3ecfcf66;
-  background: linear-gradient(180deg, #122022, #0e1618);
-  /* 选中环颜色（亮色主题换主题蓝，见 theme-daylight.css）；状态灯色由下面各状态
-     规则的 --task-glow-rgb 提供，两者一起决定「选中后状态灯仍在、并且更亮」 */
-  --task-sel-rgb: 124, 232, 255;
-}
 
 .wf-node.super {
   border-color: #9bb0c866;
@@ -1715,39 +1702,7 @@
   display: none;
 }
 
-/* ===== 长周期任务壳（super + ltShellTask）：父壳 / 环节子壳 =====
-   专属色 = 粉紫 #e879b9（与工具紫 / 插件绿 / 工坊橙 / 素材库青 / 讨论蓝一眼区分开），
-   工具库改版后任选一支未占用的色相即可；这里只用一条私有变量，不新增色卡。 */
-.wf-node.super.lt-shell {
-  border-color: rgba(232, 121, 185, .6);
-}
 
-.wf-node.super.lt-shell>.n-head {
-  box-shadow: inset 0 -1px 0 rgba(232, 121, 185, .3);
-}
-
-.wf-node.super.lt-shell.sel {
-  border-color: #e879b9;
-}
-
-.n-chip.n-chip-lt {
-  color: #e879b9;
-  border-color: rgba(232, 121, 185, .45);
-}
-
-.n-chip.n-chip-lt.root {
-  color: #f4a3d0;
-  border-color: rgba(232, 121, 185, .6);
-}
-
-body.ef-skin.theme-light .wf-node.super.lt-shell {
-  border-color: rgba(198, 74, 148, .62);
-}
-
-body.ef-skin.theme-light .n-chip.n-chip-lt {
-  color: #b03a7f;
-  border-color: rgba(198, 74, 148, .45);
-}
 
 /* ===== 数据库节点层 / 数据库副本 ===== */
 .n-chip.n-chip-db {
@@ -3379,89 +3334,9 @@ body.ef-skin.theme-light .n-chip.n-chip-lt {
   text-overflow: ellipsis;
 }
 
-.wf-node.task.st-done {
-  --task-glow-rgb: 95, 214, 138;
-  border-color: #5fd68a;
-  box-shadow: var(--nfloat), 0 0 10px rgba(95, 214, 138, .35)
-}
-
-.wf-node.task.st-running,
-.wf-node.task.st-run {
-  --task-glow-rgb: 255, 143, 46;
-  border-color: #ff8f2e;
-  box-shadow: var(--nfloat), 0 0 10px rgba(255, 143, 46, .4)
-}
-
-.wf-node.task.st-failed {
-  --task-glow-rgb: 255, 107, 107;
-  border-color: #ff6b6b;
-  box-shadow: var(--nfloat), 0 0 10px rgba(255, 107, 107, .4)
-}
-
-.wf-node.task.st-blocked,
-.wf-node.task.st-block {
-  --task-glow-rgb: 255, 224, 138;
-  border-color: #ffe08a;
-  animation: task-block-blink 1s ease-in-out infinite;
-}
-
-@keyframes task-block-blink {
-
-  0%,
-  100% {
-    box-shadow: var(--nfloat), 0 0 4px rgba(255, 224, 138, .25);
-    border-color: #c9a84a
-  }
-
-  50% {
-    box-shadow: var(--nfloat), 0 0 14px rgba(255, 224, 138, .85);
-    border-color: #ffe08a
-  }
-}
-
-/* 阻塞中的任务被选中：闪烁照旧进行，只是换一套更亮的动画（与开发节点的
-   devRunBreatheSel 同一手法——改 animation-name 让动画立即重建，不依赖运行时
-   改自定义属性后 keyframes 里的 var() 会不会重新求值）。波谷从「几乎看不见」抬到
-   .55、波峰拉满并加一圈青色选择光晕，选中环本身走 outline（动画看不见它）。 */
-@keyframes task-block-blink-sel {
-
-  0%,
-  100% {
-    border-color: rgba(var(--task-glow-rgb, 255, 224, 138), .78);
-    box-shadow:
-      0 0 0 1.5px rgba(var(--task-glow-rgb, 255, 224, 138), .55),
-      0 0 8px rgba(var(--task-glow-rgb, 255, 224, 138), .5),
-      0 0 10px rgba(var(--task-sel-rgb, 124, 232, 255), .4),
-      var(--nfloat);
-  }
-
-  50% {
-    border-color: rgb(var(--task-glow-rgb, 255, 224, 138));
-    box-shadow:
-      0 0 0 1.5px rgba(var(--task-glow-rgb, 255, 224, 138), .95),
-      0 0 22px rgba(var(--task-glow-rgb, 255, 224, 138), .9),
-      0 0 16px rgba(var(--task-sel-rgb, 124, 232, 255), .9),
-      var(--nfloat);
-  }
-}
-
 .wf-node.ctrl {
   border-color: #f0c14d66;
   background: linear-gradient(180deg, #221e12, #17150f)
-}
-
-.wf-node.ctrl-start {
-  border-color: #f0c14d
-}
-
-.wf-node.ctrl-ok {
-  border-color: #5fd68a;
-  background: linear-gradient(180deg, #14201a, #101713)
-}
-
-.wf-node.ctrl-fail {
-  border-color: #ff6b6b;
-  background: linear-gradient(180deg, #221414, #171010)
 }
 
 .wf-node.judge {
@@ -3471,14 +3346,6 @@ body.ef-skin.theme-light .n-chip.n-chip-lt {
 
 .wf-node.judge.sel {
   border-color: #ddc2ff
-}
-
-.wf-node.ctrl-ok.sel {
-  border-color: #8dffb5
-}
-
-.wf-node.ctrl-fail.sel {
-  border-color: #ff9a9a
 }
 
 .wf-node.wait {
@@ -3593,21 +3460,7 @@ body.ef-skin.theme-light .n-chip.n-chip-lt {
   box-shadow: var(--nfloat), 0 0 0 2px #ffe08a, 0 0 12px rgba(240, 193, 77, .5);
 }
 
-.wf-node.ctrl-ok.is-ctrl {
-  box-shadow: var(--nfloat), 0 0 0 2px rgba(240, 193, 77, .92), 0 0 8px rgba(95, 214, 138, .25)
-}
 
-.wf-node.ctrl-fail.is-ctrl {
-  box-shadow: var(--nfloat), 0 0 0 2px rgba(240, 193, 77, .92), 0 0 8px rgba(255, 107, 107, .25)
-}
-
-.wf-node.ctrl-ok.is-ctrl.sel {
-  box-shadow: var(--nfloat), 0 0 0 2px #ffe08a, 0 0 12px rgba(95, 214, 138, .45)
-}
-
-.wf-node.ctrl-fail.is-ctrl.sel {
-  box-shadow: var(--nfloat), 0 0 0 2px #ffe08a, 0 0 12px rgba(255, 107, 107, .45)
-}
 
 .dur-row {
   display: flex;
@@ -3960,45 +3813,6 @@ body.ef-skin.theme-light .n-chip.n-chip-lt {
   animation: wf-global-spin 5s linear infinite;
 }
 
-.wf-node.task.sel {
-  border-color: #7ee8e0;
-  box-shadow: 0 0 10px rgba(62, 207, 207, .45), 8px 12px 24px rgba(0, 0, 0, .45)
-}
-
-/* ---- 任务节点：状态灯 + 选中 ----
-   上面那条 .wf-node.task.sel 会把任何状态（进行中 / 已完成 / 失败）的边框与光晕
-   整个换成青色 —— 一点选就看不出它还在跑，和开发节点呼吸灯「选中即熄灭」是同一类
-   毛病。这里为每个状态补一条「状态 + .sel」组合规则（权重 4 > 3，天然压得住）：
-   状态色一律保留（取该状态的 --task-glow-rgb 满值），光晕加宽一层、再叠一圈青色
-   选择光晕 + outline 选择环，即「呼吸/状态灯仍在，并且更加高亮」。
-   阻塞中的任务是动画在驱动边框与光晕，普通规则盖不住它，所以换成
-   task-block-blink-sel 一套更亮的动画（规则写在下方 st-block 组合里）。 */
-.wf-node.task.st-done.sel,
-.wf-node.task.st-running.sel,
-.wf-node.task.st-run.sel,
-.wf-node.task.st-failed.sel,
-.wf-node.task.st-blocked.sel,
-.wf-node.task.st-block.sel {
-  border-color: rgb(var(--task-glow-rgb, 126, 142, 160));
-  box-shadow:
-    0 0 0 1.5px rgba(var(--task-glow-rgb, 126, 142, 160), .65),
-    0 0 18px rgba(var(--task-glow-rgb, 126, 142, 160), .55),
-    0 0 12px rgba(var(--task-sel-rgb, 124, 232, 255), .5),
-    var(--nfloat);
-  outline: 2px solid rgba(var(--task-sel-rgb, 124, 232, 255), .95);
-  outline-offset: 2px;
-}
-
-/* 阻塞中：只切换动画名 → 闪烁继续进行（见 @keyframes task-block-blink-sel） */
-.wf-node.task.st-blocked.sel,
-.wf-node.task.st-block.sel {
-  animation-name: task-block-blink-sel;
-}
-
-.task .n-title {
-  color: #7ee8e0
-}
-
 .ctrl .n-title {
   color: #f0c14d
 }
@@ -4191,62 +4005,6 @@ body.ef-skin.theme-light .n-chip.n-chip-lt {
   pointer-events: auto
 }
 
-.task-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(86px, 1fr));
-  gap: 6px;
-  min-height: 52px;
-  max-height: 140px;
-  overflow: auto;
-  padding: 4px;
-  border: 1px dashed var(--bd2);
-  border-radius: 3px;
-  background: rgba(0, 0, 0, .22);
-}
-
-.task-cell {
-  border: 1.5px solid #3ecfcf66;
-  border-radius: 4px;
-  padding: 8px 6px;
-  font-size: 11px;
-  color: #d8ffff;
-  background: rgba(20, 40, 42, .6);
-  cursor: pointer;
-  text-align: center;
-  min-height: 48px;
-  line-height: 1.3;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.task-cell:hover {
-  background: rgba(62, 207, 207, .16);
-  color: #fff
-}
-
-.task-cell.st-done {
-  border-color: #5fd68a;
-  color: #8dffb5
-}
-
-.task-cell.st-running,
-.task-cell.st-run {
-  border-color: #ff8f2e;
-  color: #ffc48a
-}
-
-.task-cell.st-failed {
-  border-color: #ff6b6b;
-  color: #ffb0b0
-}
-
-.task-cell.st-blocked,
-.task-cell.st-block {
-  border-color: #ffe08a;
-  color: #ffe08a;
-  animation: task-block-blink 1s ease-in-out infinite
-}
-
 .port.out.yes {
   --rim: #3ec07a
 }
@@ -4272,14 +4030,6 @@ body.ef-skin.theme-light .n-chip.n-chip-lt {
 .wf-node.judge .n-drag-handle {
   color: #ddc2ff;
   border-color: rgba(201, 160, 255, .4)
-}
-
-.wf-node.ctrl-ok .n-drag-handle {
-  color: #8dffb5
-}
-
-.wf-node.ctrl-fail .n-drag-handle {
-  color: #ffb0b0
 }
 
 .fn-ctx button.ctx-kind,
@@ -4320,16 +4070,11 @@ body.ef-skin.theme-light .n-chip.n-chip-lt {
   color: #5fd68a
 }
 
-.ctx-kind-icon.kind-task {
-  color: #3ecfcf
-}
-
 .ctx-kind-icon.kind-agent {
   color: #4d8cff
 }
 
-.ctx-kind-icon.kind-ctrl,
-.ctx-kind-icon.kind-ctrl-start {
+.ctx-kind-icon.kind-ctrl {
   color: #f0c14d
 }
 
@@ -4371,14 +4116,6 @@ body.ef-skin.theme-light .n-chip.n-chip-lt {
 
 .ctx-kind-icon.kind-global {
   color: #c9a0ff
-}
-
-.ctx-kind-icon.kind-ctrl-ok {
-  color: #5fd68a
-}
-
-.ctx-kind-icon.kind-ctrl-fail {
-  color: #ff6b6b
 }
 
 .ctx-kind-icon.kind-draw {
@@ -5089,6 +4826,33 @@ body.ef-skin.theme-light .n-chip.n-chip-lt {
 .n-play.error {
   border-color: var(--red);
   color: var(--red)
+}
+
+/* 重型模型节点运行计时器（mm:ss）：开始执行时起计，结束 / 停止后定格并停表 */
+.n-media-timer {
+  flex: none;
+  height: 20px;
+  padding: 0 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--bd2);
+  border-radius: 3px;
+  font-family: var(--mono);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  color: var(--muted);
+  background: rgba(15, 21, 30, .55);
+  letter-spacing: 0.02em;
+  user-select: none;
+  pointer-events: none;
+}
+
+.n-media-timer.running {
+  color: var(--orange2);
+  border-color: var(--orange);
+  background: rgba(255, 143, 46, .12);
 }
 
 /* 节点层「运行本层」（renderer/app-super-run.js）：▶ 与右侧 ■ 同一排；
@@ -6421,6 +6185,22 @@ body.ef-skin.theme-light .n-chip.n-chip-lt {
   margin-top: 6px;
   opacity: .8;
   font-size: 10.5px
+}
+
+.mgwf-exp {
+  flex: none;
+  font-family: var(--mono);
+  font-size: 10px;
+}
+
+.mgwf-exp.port {
+  color: var(--cyan2);
+  border-color: var(--cyan);
+}
+
+.mgwf-exp.panel {
+  color: var(--muted);
+  opacity: .85;
 }
 
 
@@ -8187,8 +7967,6 @@ body.ef-skin.theme-light .n-chip.n-chip-lt {
 #canvas.lod-mini .wf-node.db-tbl,
 #canvas.lod-mini .wf-node.db { --lod-bg: #102420; --lod-line: #56d6b8; --lod-fg: #9ff0dd }
 #canvas.lod-mini .wf-node.sv { --lod-bg: #11261b; --lod-line: #5fd68a; --lod-fg: #a3ecbb }
-#canvas.lod-mini .wf-node.dlv { --lod-bg: #2a2010; --lod-line: #f0a63a; --lod-fg: #ffd69a }
-#canvas.lod-mini .wf-node.task { --lod-bg: #10262a; --lod-line: #3ecfcf; --lod-fg: #96eaea }
 #canvas.lod-mini .wf-node.super,
 #canvas.lod-mini .wf-node.super-io,
 #canvas.lod-mini .wf-node.tool-node { --lod-bg: #1a1f27; --lod-line: #9bb0c8; --lod-fg: #d3dde8 }
@@ -8202,13 +7980,9 @@ body.ef-skin.theme-light .n-chip.n-chip-lt {
 #canvas.lod-mini .wf-node.dev-el-enum { --lod-bg: #2a161c; --lod-line: #ff8fa3; --lod-fg: #ffbcc7 }
 #canvas.lod-mini .wf-node.dev-el.dev-custom-color { --lod-bg: #1a1f27; --lod-line: var(--dev-color); --lod-fg: #eaf1f8 }
 #canvas.lod-mini .wf-node.global { --lod-bg: #1c1730; --lod-line: #b18cff; --lod-fg: #e6d8ff }
-#canvas.lod-mini .wf-node.ltout { --lod-bg: #1b1832; --lod-line: #8b7cf0; --lod-fg: #cfc6ff }
-#canvas.lod-mini .wf-node.ltart { --lod-bg: #13222f; --lod-line: #5aa9e6; --lod-fg: #a9d6f8 }
-/* 控制流一族：控制节点一律金系（与 .is-ctrl 的金圈同语义），成败另给绿 / 红 */
+/* 控制流一族：控制节点一律金系（与 .is-ctrl 的金圈同语义） */
 #canvas.lod-mini .wf-node.ctrl,
 #canvas.lod-mini .wf-node.is-ctrl { --lod-bg: #2a2410; --lod-line: #f0c14d; --lod-fg: #ffd98a }
-#canvas.lod-mini .wf-node.ctrl-ok { --lod-bg: #11261b; --lod-line: #5fd68a; --lod-fg: #a3ecbb }
-#canvas.lod-mini .wf-node.ctrl-fail { --lod-bg: #2a1414; --lod-line: #ff6b6b; --lod-fg: #ffb3b3 }
 #canvas.lod-mini .wf-node.judge,
 #canvas.lod-mini .wf-node.sequencer { --lod-bg: #221830; --lod-line: #c9a0ff; --lod-fg: #e0c8ff }
 #canvas.lod-mini .wf-node.wait { --lod-bg: #10231e; --lod-line: #5ec8b0; --lod-fg: #a3e6d6 }

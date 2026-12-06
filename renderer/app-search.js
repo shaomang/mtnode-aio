@@ -1155,24 +1155,20 @@ function gsDocSections(cat) {
 
 const GS_GUIDES = [
   "input_text", "input_image", "input_audio", "input_video", "input_any", "input_form", "input_file",
-  "asset", "deliver", "ltout", "ltart", "db_table", "db_replica",
+  "asset", "db_table", "db_replica",
   "proc_text", "proc_image", "agent_task", "appnode", "browser", "remotion",
-  "music_gen", "yue_gen", "breeze_gen", "moss_music", "audio_spectrum",
+  "yue_gen", "breeze_gen", "moss_music", "audio_spectrum",
   "deepseek_tts", "deepseek_asr", "video_gen", "video_upscale", "video_interp",
   "infinitetalk_gen", "soulxflashhead_gen", "flux3_klein_gen", "qwen_image_gen",
-  "save", "save_text", "save_image", "save_pdf", "control", "judge", "task",
+  "save", "save_text", "save_image", "save_pdf", "control", "judge",
   /* 质检节点（五种各有自己的节点指南） */
   "qa_text", "qa_image", "qa_video", "qa_audio", "qa_file",
   "wait_file", "timer", "delayer", "sequencer", "gate", "splitter", "counter",
   "mutex", "popup", "split", "merge", "super", "global", "execute",
   "tool", "function", "net_recv", "net_send",
-  "ctrl-start", "ctrl-end-ok", "ctrl-end-fail",
 ];
 
 function gsGuideNode(id) {
-  if (id === "ctrl-start") return { kind: "control", ctrlRole: "start" };
-  if (id === "ctrl-end-ok") return { kind: "control", ctrlRole: "endSuccess" };
-  if (id === "ctrl-end-fail") return { kind: "control", ctrlRole: "endFail" };
   return { kind: id };
 }
 

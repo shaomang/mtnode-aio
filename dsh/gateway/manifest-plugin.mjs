@@ -26,6 +26,7 @@
 import { createConnection } from 'node:net'
 import { randomUUID } from 'node:crypto'
 import { defineTool } from '@deepseek-ai/dsh-tools'
+import { isToolHidden } from './tool-visibility.mjs'
 
 export const name = 'mtnode-manifest'
 export const inject = ['tools']
@@ -54,6 +55,7 @@ Discipline (enforced by the host):
 - Stale spreads to DIRECT downstream shots only (not transitively).`
 
 export function apply(ctx) {
+  if (isToolHidden('mtnode_manifest')) return
   const port = Number(process.env.MTNODE_BRIDGE_PORT || 0)
   let socket = null
   let buf = ''

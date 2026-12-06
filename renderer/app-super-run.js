@@ -6,13 +6,13 @@
  * 共识口径（与用户逐条确认过，改口径前先问）：
  *   · 执行范围 = 工具节点内部图那一套（app-nodes.js 的 runToolNode）：
  *       proc_text / proc_image、agent_task、媒体生成（含 video 后处理、remotion、
- *       breeze）、函数 / 工具、保存、task、net_send / net_recv；
+ *       breeze）、函数 / 工具、保存、net_send / net_recv；
  *       输入 / 素材 / 拆分 / 合并只穿过，wait_file 与纯控制类、执行节点（启动外部
  *       exe）不跑。
  *   · 顺序 = 严格串行：一个跑完再下一个；顺序取连线的拓扑序，同层并列按画布
  *      自上而下（y，其次 x）。
  *   · 层内套层 = 递归摊平到底层；但**工具节点整体当一颗跑**（它自己是执行引擎，
- *       摊开会废掉参数契约与输出写回），**长任务壳整棵跳过**（由状态机驱动）。
+ *       摊开会废掉参数契约与输出写回）。
  *       跨壳时以父层顺序为准：子壳内的节点作为连续一段跑完，再跑下一个父层节点。
  *   · 开跑前必问一次「怎么跑」（superRunAskMode）：仅补充 / 全部执行 / 取消。
  *       仅补充 = 只跑还没有输出的节点（已有输出原样保留）；全部执行 = 全跑一遍
@@ -98,15 +98,12 @@ function superRunIsRunningShell(nodeId) {
   return !!nodeId && SUPER_RUN_STATE.has(String(nodeId));
 }
 
-/* 长任务壳（super + ltShellTask）：由长周期任务状态机驱动，一键跑会跟引擎抢同一批节点 */
-function superRunIsLtShell(n) {
-  return !!(n && n.kind === "super" && String(n.ltShellTask || "").trim());
-}
-
-/* 可执行叶子：口径同 runToolNode 的内部可运行子图（见文件头） */
+/* 可直接跑的叶子：处理 / 媒体生成 / 函数与工具 / 保存 / 网络收发。
+   wait_file 属于等待类节点，整层一键跑不该卡在等文件上。 */
 function superRunIsLeafRunnable(n) {
   if (!n || isSuperIoNode(n)) return false;
-  if (n.kind === "wait_file" || n.kind === "execute") return false;
+  if (n.kind === "super") return isToolNode(n);
+  if (n.kind === "wait_file") return false;
   return !!(
     isAutoProcKind(n) ||
     isMediaGenNode(n) ||
@@ -122,7 +119,6 @@ function superRunIsLeafRunnable(n) {
 function superRunIsContainer(n) {
   if (!n || n.kind !== "super" || isSuperIoNode(n)) return false;
   if (isToolNode(n)) return false;
-  if (superRunIsLtShell(n)) return false;
   return true;
 }
 
@@ -183,7 +179,7 @@ function superRunCollect(host) {
   if (!host || !host.id || !S || !S.wf) return out;
   const walk = (shell) => {
     const sibs = (superChildrenOf(shell.id) || []).filter(
-      (c) => c && !isSuperIoNode(c) && !superRunIsLtShell(c),
+      (c) => c && !isSuperIoNode(c),
     );
     const units = sibs.filter(
       (c) => superRunIsLeafRunnable(c) || superRunIsContainer(c),
@@ -240,11 +236,6 @@ function superRunFailureOf(node) {
     if (node.savedPath || (Array.isArray(node.savedPaths) && node.savedPaths.length))
       return null;
     return { kind: "empty", reason: I18n.t("没有落盘"), retryable: true };
-  }
-  if (node.kind === "task") {
-    if (node.taskStatus === "failed")
-      return { kind: "error", reason: I18n.t("任务失败"), retryable: true };
-    return null;
   }
   if (node.kind === "net_recv" || node.kind === "net_send") return null;
   if (isMediaGenNode(node)) {
@@ -697,10 +688,6 @@ function superRunAskMode(shell, list, occupied) {
 /* 入口：跑一整层 */
 async function runSuperLayer(shell) {
   if (!shell || shell.kind !== "super") return;
-  if (superRunIsLtShell(shell)) {
-    toast(I18n.t("长任务壳由状态机驱动，不能整层一键运行"), "warn");
-    return;
-  }
   if (superRunStateOf(shell)) {
     toast(I18n.t("本层正在运行中：等它跑完，或点 ■ 停止"), "warn");
     return;

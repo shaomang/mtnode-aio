@@ -309,7 +309,6 @@
     "llama-local": "llamaInstall",
     "breeze-tts-local": "breezeInstall",
     "minimax-h3": "h3Install",
-    "minimax-music3": "music3Install",
     "yue2-local": "yue2Install",
     remotion: "remotionInstall",
     /* Paseo 手机接管：安装是**纯 JS** 驱动（npm + 官方 CLI，无 PowerShell 脚本），

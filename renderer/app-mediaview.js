@@ -23,7 +23,9 @@
      · mediaViewCreate(video, { id, cls, path }) → 池化的 <video>（同槽位复用时带进度与播放态）
      · mediaViewAttach(el, container, [path])   → 把播放器放进容器（重绘后重新挂载）
      · mediaViewClear(el)                       → 清掉音源与池绑定（预览路径被清空时调）
-     · mediaViewPoster(host, { id, cls, path }) → 视频预览槽位：先挂首帧静图，点一下原地换播放器
+     · mediaViewPoster(host, { id, cls, path }) → 视频预览槽位：先挂首帧静图，点一下打开视频大屏
+     · openVideoScreen(path, title)             → 视频大屏预览窗（独立视窗，可拖动 / 可调大小）
+     · closeVideoScreen()                       → 关掉视频大屏（释放音源与解码器）
      · mediaViewPosterSet(slot, path, [bust])   → 换静图（正在播的那只还播着就不打断）
      · mediaViewPosterClear(slot)               → 清空槽位（放掉播放器 + 摘掉静图）
      · mediaViewFullscreenFix()                 → 全屏托底（脚本加载即自动装一次）
@@ -541,7 +543,8 @@ function mediaPosterPlay(slot) {
   return v;
 }
 
-/** 造一个视频预览槽位并挂进 host：初始只有首帧静图，点一下才换播放器。
+/** 造一个视频预览槽位并挂进 host：初始只有首帧静图，点一下**打开视频大屏**播放
+ *  （大屏是独立预览窗，可拖动 / 可调大小，见 openVideoScreen）。
  *  opts: { id, cls, path, bust, edge, onMount(video), onError(el) }
  *  onMount 在播放器挂上后调（各处补自己的类名 / 错误提示）；onError 挂给播放器的 error。 */
 function mediaViewPoster(host, opts) {
@@ -576,11 +579,13 @@ function mediaViewPoster(host, opts) {
       : null;
   mediaPosterPaint(slot, String(o.path || ""), o.bust);
   slot.addEventListener("click", (ev) => {
-    /* 点槽位 = 开始播放；已经在放就把事件让给原生控件（否则暂停 / 拖进度都会被吃掉） */
+    /* 点槽位 = 打开视频大屏（独立预览窗，可拖动 / 可调大小）。槽位里不就地起播：
+       节点这一格只当首帧封面，播放交给大屏（关闭后槽位仍是首帧，画布上不留解码器）。 */
     if (ev && ev.stopPropagation) ev.stopPropagation();
     if (ev && ev.preventDefault) ev.preventDefault();
-    if (mediaPosterVideoOf(slot)) return;
-    mediaPosterPlay(slot);
+    const p = String((slot.dataset && slot.dataset.path) || "");
+    if (!p) return;
+    openVideoScreen(p, (slot.dataset && slot.dataset.mvTitle) || "");
   });
   if (host && host.appendChild) host.appendChild(slot);
   /* 离屏释放不在这里做：槽位里的首帧 <img> 与点出来的 <video> 都落在 #stage 里，
@@ -812,3 +817,251 @@ function mediaInsideStage(el) {
 try {
   mediaViewFullscreenFix();
 } catch (_) {}
+
+/* ── 视频大屏（点视频槽位 = 打开一只独立预览窗）──────────────────────────────
+   口径：视频节点上的视频不再挤在节点那一格里就地播放，点一下弹出**大屏预览窗**：
+     · 独立视窗：浮在画布之上，标题栏拖着走，不挡画布操作（点窗外不关）；
+     · 可调整大小：右下角手柄拉宽拉高（最小 320×200），尺寸与位置记进 localStorage，
+       下次打开沿用；⛶ 一键铺满 / 还原；
+     · 关闭：✕ 或 Esc —— 关闭即 pause + 解绑音源 + load()，解码器与帧纹理立刻退出；
+   槽位里始终只留首帧静图（一屏十几颗视频节点不开 demuxer，理由见文件头）。 */
+const VIDEO_SCREEN_BOX_KEY = "mtnode.media.videoScreenBox";
+const VIDEO_SCREEN_MIN_W = 320;
+const VIDEO_SCREEN_MIN_H = 200;
+
+/** 大屏上的文案走 i18n（表里没有就原样回中文） */
+function videoScreenTxt(s) {
+  try {
+    return typeof I18n !== "undefined" && I18n && typeof I18n.t === "function" ? I18n.t(s) : String(s);
+  } catch (_) {
+    return String(s);
+  }
+}
+
+/** 大屏那套样式（只注一次：样式跟着本模块走，不额外加一只 CSS 文件） */
+function videoScreenCss() {
+  if (document.getElementById("mtVideoScreenCss")) return;
+  const st = document.createElement("style");
+  st.id = "mtVideoScreenCss";
+  st.textContent =
+    ".mvs-win{position:fixed;z-index:1500;display:none;flex-direction:column;min-width:320px;min-height:200px;" +
+    "background:linear-gradient(180deg,var(--panel2),var(--panel));border:1px solid var(--bd2);border-radius:6px;" +
+    "box-shadow:0 18px 60px rgba(0,0,0,.6);overflow:hidden}" +
+    ".mvs-win.on{display:flex}" +
+    ".mvs-win.is-max{left:8px!important;top:8px!important;width:calc(100vw - 16px)!important;height:calc(100vh - 16px)!important}" +
+    ".mvs-bar{display:flex;align-items:center;gap:8px;padding:6px 8px;flex:none;background:var(--panel2);" +
+    "border-bottom:1px solid var(--bd);cursor:move;user-select:none;touch-action:none}" +
+    ".mvs-title{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" +
+    "color:var(--orange2);font-size:12px;font-weight:600}" +
+    ".mvs-body{flex:1;min-height:0;display:flex;background:#000}" +
+    ".mvs-body>video{width:100%;height:100%;object-fit:contain;background:#000;outline:none}" +
+    ".mvs-grip{position:absolute;right:0;bottom:0;width:20px;height:20px;cursor:nwse-resize;touch-action:none;" +
+    "background:linear-gradient(135deg,transparent 52%,var(--bd2) 52%)}";
+  document.head.appendChild(st);
+}
+
+/** 上次那只大屏的框（{x,y,w,h}；没有 / 坏值回 null） */
+function videoScreenBoxLoad() {
+  try {
+    const b = JSON.parse(localStorage.getItem(VIDEO_SCREEN_BOX_KEY) || "null");
+    if (!b || !(b.w > 0) || !(b.h > 0)) return null;
+    return b;
+  } catch (_) {
+    return null;
+  }
+}
+
+/** 记住这只大屏的框（铺满态不记：那是临时档，还原后仍是用户拉过的尺寸） */
+function videoScreenBoxSave(el) {
+  try {
+    if (!el || el.classList.contains("is-max")) return;
+    localStorage.setItem(
+      VIDEO_SCREEN_BOX_KEY,
+      JSON.stringify({
+        x: Math.round(el.offsetLeft),
+        y: Math.round(el.offsetTop),
+        w: Math.round(el.offsetWidth),
+        h: Math.round(el.offsetHeight),
+      }),
+    );
+  } catch (_) {}
+}
+
+/** 造出（或取回）大屏窗口：标题栏 + 视频 + 右下角拉伸手柄，事件只绑一次 */
+function videoScreenHost() {
+  let el = document.getElementById("mtVideoScreen");
+  if (el) return el;
+  videoScreenCss();
+  el = document.createElement("div");
+  el.id = "mtVideoScreen";
+  el.className = "mvs-win";
+  el.setAttribute("role", "dialog");
+  el.setAttribute("aria-label", videoScreenTxt("视频预览"));
+  const bar = document.createElement("div");
+  bar.className = "mvs-bar";
+  const title = document.createElement("b");
+  title.className = "mvs-title";
+  bar.appendChild(title);
+  const mkBtn = (txt, hint, fn) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "mini";
+    b.textContent = txt;
+    b.title = hint;
+    b.addEventListener("click", fn);
+    bar.appendChild(b);
+    return b;
+  };
+  mkBtn("⛶", videoScreenTxt("铺满 / 还原"), () => {
+    const max = el.classList.toggle("is-max");
+    if (!max) videoScreenBoxSave(el);
+  });
+  mkBtn("✕", videoScreenTxt("关闭（Esc）"), () => closeVideoScreen());
+  const body = document.createElement("div");
+  body.className = "mvs-body";
+  const video = document.createElement("video");
+  video.controls = true;
+  video.preload = "metadata";
+  video.setAttribute("playsinline", "");
+  video.setAttribute("webkit-playsinline", "");
+  video.setAttribute("allowfullscreen", "");
+  body.appendChild(video);
+  const grip = document.createElement("div");
+  grip.className = "mvs-grip";
+  grip.title = videoScreenTxt("拖右下角调整大小");
+  el.appendChild(bar);
+  el.appendChild(body);
+  el.appendChild(grip);
+  el.__mtVs = { bar, title, video, grip };
+  document.body.appendChild(el);
+  videoScreenDragBind(el);
+  document.addEventListener("keydown", (ev) => {
+    if (ev.key !== "Escape") return;
+    if (el.classList.contains("on")) closeVideoScreen();
+  });
+  return el;
+}
+
+/** 拖动标题栏移动 / 拖右下角改大小（pointer 事件；松手才落 localStorage） */
+function videoScreenDragBind(el) {
+  const parts = el.__mtVs || {};
+  const bar = parts.bar;
+  const grip = parts.grip;
+  if (!bar || !grip) return;
+  let st = null;
+  const onMove = (ev) => {
+    if (!st || ev.pointerId !== st.id) return;
+    const dx = ev.clientX - st.x;
+    const dy = ev.clientY - st.y;
+    if (!st.moved && Math.abs(dx) + Math.abs(dy) < 3) return; /* 点一下不是拖动 */
+    st.moved = true;
+    if (st.mode === "move") {
+      /* 留 80×40 在视口里：拖出去也能抓回来 */
+      const x = Math.max(-el.offsetWidth + 80, Math.min(st.left + dx, window.innerWidth - 80));
+      const y = Math.max(0, Math.min(st.top + dy, window.innerHeight - 40));
+      el.style.left = x + "px";
+      el.style.top = y + "px";
+    } else {
+      const w = Math.max(VIDEO_SCREEN_MIN_W, Math.min(st.w + dx, window.innerWidth - 8));
+      const h = Math.max(VIDEO_SCREEN_MIN_H, Math.min(st.h + dy, window.innerHeight - 8));
+      el.style.width = w + "px";
+      el.style.height = h + "px";
+    }
+  };
+  const onUp = (ev) => {
+    if (!st || (ev && ev.pointerId != null && ev.pointerId !== st.id)) return;
+    const moved = st.moved;
+    st = null;
+    if (moved) videoScreenBoxSave(el);
+  };
+  const start = (mode) => (ev) => {
+    if (ev.button != null && ev.button !== 0) return;
+    if (mode === "move" && ev.target && ev.target.closest && ev.target.closest("button")) return;
+    /* 铺满态下拖一把 = 先还原成用户那只框，再接着拖（否则 left/top 被 !important 钉住） */
+    if (el.classList.contains("is-max")) el.classList.remove("is-max");
+    st = {
+      mode,
+      id: ev.pointerId,
+      x: ev.clientX,
+      y: ev.clientY,
+      left: el.offsetLeft,
+      top: el.offsetTop,
+      w: el.offsetWidth,
+      h: el.offsetHeight,
+      moved: false,
+    };
+    try {
+      (ev.currentTarget || el).setPointerCapture(ev.pointerId);
+    } catch (_) {}
+    if (ev.preventDefault) ev.preventDefault();
+  };
+  bar.addEventListener("pointerdown", start("move"));
+  grip.addEventListener("pointerdown", start("resize"));
+  window.addEventListener("pointermove", onMove);
+  window.addEventListener("pointerup", onUp);
+  window.addEventListener("pointercancel", onUp);
+}
+
+/** 打开视频大屏：path = 本机绝对路径（同文件已在放就不重载），title = 标题栏文字 */
+function openVideoScreen(path, title) {
+  const p = String(path || "").trim();
+  if (!p) return null;
+  const el = videoScreenHost();
+  const parts = el.__mtVs || {};
+  const v = parts.video;
+  const titleEl = parts.title;
+  if (!v || !titleEl) return null;
+  const name = String(title || (typeof fileName === "function" ? fileName(p) : "") || p);
+  titleEl.textContent = name;
+  titleEl.title = p;
+  /* 定位：第一次 / 没有记录 → 居中 72% 视口；有记录 → 沿用上次的框（夹回视口内） */
+  if (!el.classList.contains("on")) {
+    const box = videoScreenBoxLoad();
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const w = box ? Math.max(VIDEO_SCREEN_MIN_W, Math.min(box.w, vw - 16)) : Math.min(1100, Math.round(vw * 0.72));
+    const h = box ? Math.max(VIDEO_SCREEN_MIN_H, Math.min(box.h, vh - 16)) : Math.min(680, Math.round(vh * 0.72));
+    const x = box ? Math.max(0, Math.min(box.x, vw - w)) : Math.round((vw - w) / 2);
+    const y = box ? Math.max(0, Math.min(box.y, vh - h)) : Math.round((vh - h) / 2);
+    el.style.width = w + "px";
+    el.style.height = h + "px";
+    el.style.left = x + "px";
+    el.style.top = y + "px";
+  }
+  el.classList.add("on");
+  let url = p;
+  try {
+    if (window.api && typeof window.api.toFileUrl === "function") url = window.api.toFileUrl(p);
+  } catch (_) {}
+  if (v.dataset.src !== url) {
+    v.dataset.src = url;
+    v.src = url;
+  }
+  /* 循环沿用全局偏好（与画布里的预览播放器同一份设置，默认开） */
+  try {
+    if (typeof mediaViewLoopApply === "function") mediaViewLoopApply(v);
+  } catch (_) {}
+  try {
+    const r = v.play();
+    if (r && r.catch) r.catch(() => {});
+  } catch (_) {}
+  return el;
+}
+
+/** 关掉视频大屏：停播 + 解绑音源（解码器立刻退出，节点里仍留首帧静图） */
+function closeVideoScreen() {
+  const el = document.getElementById("mtVideoScreen");
+  if (!el || !el.classList.contains("on")) return;
+  el.classList.remove("on");
+  videoScreenBoxSave(el);
+  const v = el.__mtVs && el.__mtVs.video;
+  if (!v) return;
+  try {
+    v.pause();
+  } catch (_) {}
+  try {
+    v.removeAttribute("src");
+    delete v.dataset.src;
+    if (typeof v.load === "function") v.load();
+  } catch (_) {}
+}

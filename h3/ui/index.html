@@ -41,8 +41,9 @@
     /* 面板按钮上的未读计数：有未读才有内容，颜色取 kit 的 --orange 语义令牌 */
     .cbadge {
       display: inline-block; min-width: 15px; padding: 0 4px; margin-left: 5px;
-      border-radius: 999px; background: var(--orange); color: var(--bg);
+      border-radius: var(--r-sm); background: var(--orange); color: var(--bg);
       font-size: 10px; line-height: 15px; text-align: center;
+      font-variant-numeric: tabular-nums;
     }
     .cbadge[hidden] { display: none !important; }
     .sub { margin-top: 2px; }
@@ -195,9 +196,13 @@
     <div class="card pk-card" id="launchOptsCard">
       <div class="meta pk-sub">16G / 24G 显存与启动优化（下次启动后端生效）</div>
 
-      <label class="meta pk-sub pk-check" title="关闭 ComfyUI 0.34+ comfy-aimdo 动态 VBAR 分配，改用确定性分块加载 + 双异步卸载流。根治空闲显存不足 20G 时在 Model Initializing 无限卡死且不报 OOM 的问题，同时确保阶段间自动卸载前序模型。"><input type="checkbox" id="optDisableDynamic" checked /> --disable-dynamic-vram（防 &lt;20G 显存卡死，推荐开启）</label>
-      <label class="meta pk-sub pk-check" title="关闭 ComfyUI aimdo 内存图编译与 CUDA Graph 录制，避免初始化死锁与 Windows 栈溢出崩溃。"><input type="checkbox" id="optDisableCompiler" checked /> --disable-comfy-compiler（防初始化死锁）</label>
-      <label class="meta pk-sub pk-check" title="为系统桌面与其它程序预留的显存安全垫（GB）。旧版写死 4G 会在显存已有占用时过度压榨可用预算，默认改为 1.5G；0 = 使用 ComfyUI 默认。">
+      <label class="meta pk-sub pk-check" title="开启后关闭 ComfyUI 0.34+ comfy-aimdo 动态显存；默认不勾选（保持 DynamicVRAM 开启），由 NVML 实时感知全卡显存（含其它程序占用），配合 --vram-headroom 与 --disable-comfy-compiler 可在 15G 空闲显存下稳跑而不卡死在节点 15。若手动勾选，启动时会自动叠加当前外部显存占用进 --reserve-vram。"><input type="checkbox" id="optDisableDynamic" /> --disable-dynamic-vram（关闭动态显存；默认不勾选以启用 NVML 显存感知）</label>
+      <label class="meta pk-sub pk-check" title="关闭 ComfyUI aimdo 内存图编译与 CUDA Graph 录制，避免初始化死锁与 Windows 栈溢出崩溃（强烈建议保持开启）。"><input type="checkbox" id="optDisableCompiler" checked /> --disable-comfy-compiler（防初始化死锁，推荐开启）</label>
+      <label class="meta pk-sub pk-check" title="DynamicVRAM 模式下始终保留的真实空闲显存余量（GB，计入其它程序占用的显存），防止 Windows WDDM 溢出到共享内存导致节点 15 卡死。默认 2G，0 = 不传该参数。">
+        --vram-headroom
+        <input class="pk-input" type="number" id="optVramHeadroomGb" min="0" max="16" step="0.5" value="2" style="width:64px" /> GB（默认 2：全卡空闲安全余量，防 WDDM 共享内存溢出）
+      </label>
+      <label class="meta pk-sub pk-check" title="为系统桌面与其它程序预留的显存安全垫（GB）。默认 1.5G；0 = 使用 ComfyUI 默认。">
         --reserve-vram
         <input class="pk-input" type="number" id="optReserveVramGb" min="0" max="16" step="0.5" value="1.5" style="width:64px" /> GB（默认 1.5：安全垫，0=ComfyUI 默认）
       </label>

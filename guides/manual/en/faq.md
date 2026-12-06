@@ -9,7 +9,9 @@ Hit a snag? Check this quick reference first — most everyday issues take under
 | **Clicking ▶ does nothing** | Missing API key, empty upstream input, or blocked by a Wait-for-file node | Check **Settings → Model services** for an active key; confirm upstream nodes have output |
 | **Result wasn't saved to disk** | Normal text/image node has no Save node connected | Attach a **Save** node after normal processing nodes (Agent nodes write files themselves) |
 | **Upstream edit didn't reach downstream** | Prompt has pasted static text instead of `@NodeTitle` | Replace static text by typing `@` and picking the upstream node |
-| **Audio/video node waits in queue** | Local media backends share the GPU one job at a time | Wait for the active job (check **AI working** on the bottom bar), or lower resolution / toggle **Lean** |
+| **Audio/video node waits in queue** | Local media backends share the GPU one job at a time | Wait for the active job (check **AI working** on the bottom bar), or toggle **☁ Cloud** on node headers to run unlimited parallel jobs via [Compute sharing (Compute Center)](#compute-sharing) |
+| **Not enough local VRAM for H3 / avatars / 2K** | Heavy local models require larger GPUs locally | Toggle **☁ Cloud** in the node header to delegate encrypted jobs via [Compute sharing (Compute Center)](#compute-sharing) to your own desktop or online hosts |
+| **Remote compute NAT relay or >15 min timeout** | Strict NATs fall back to encrypted relay, or jobs run past 15 minutes | Relays charge `0.5` W coins per `10 MB` round-trip traffic (configurable under Rent settings); cancelling a job running over **15 minutes** refunds **100%**, while cancelling under 15 minutes is non-refundable |
 | **Batch run cost more than expected** | Whole batch fed into every call | Use **Batch mode** to process items one by one; use **Aggregate mode** only when AI must read everything at once |
 | **Imported node shows "No model"** | Original workflow used a provider you haven't set up | Open the node's **⚙ Settings** and pick one of your configured models |
 | **Confusing error message** | Network hiccup or parameter mismatch | Paste the error to the Global assistant (**✦**) or ask **Docs Q&A** in this manual |
@@ -48,7 +50,8 @@ Two built-in cleanup tools clear temporary files without touching your work:
 - **Thinking effort**: Controls how deeply a model reasons (`Off` to `Max`). Deeper thinking can improve complex answers but takes more time and tokens.
 - **Preset**: Sets the agent's working style (default `Minimal` for crisp direct results) without altering thinking effort.
 - **Batch vs. Aggregate**: Given multiple inputs, **Batch** runs once per item; **Aggregate** combines everything into one run.
-- **W coins**: MTNode account credits used for MTNode Relay models and tipping creators in Workshop/Apps.
+- **W coins**: MTNode account credits used for MTNode Relay models, renting shared GPUs, and tipping creators in Workshop/Apps — can also be earned by sharing idle GPU compute, **closed-loop only (non-withdrawable)**.
+- **Compute sharing**: End-to-end encrypted GPU sharing for all 8 local media and image models (including H3 `1080p` and per-workflow permissions) across your own devices, whitelisted friends, or the open market. See [Compute sharing (Compute Center)](#compute-sharing).
 
 ## Still need help?
 

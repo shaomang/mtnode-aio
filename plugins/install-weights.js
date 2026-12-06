@@ -10,10 +10,10 @@
  *   · 目标目录撞上同名文件 → **用源文件覆盖**（以用户手动下载的那份为准）。
  *
  * 就位判定交给各插件自己的安装脚本：它们本来就会跳过已存在的权重、只补缺的
- * （h3 有显式文件清单，yue / music3 / breeze 看 .ok 或文件是否齐），
+ * （h3 有显式文件清单，yue / breeze 看 .ok 或文件是否齐），
  * 所以这里只保证「把文件搬到脚本期望的位置」，搬完由用户点安装窗里的「重试」继续。
  *
- * 目标目录表为什么在这里：8 个宿主各自 hardcode 了路径（ComfyUI\models、models\MiniMax-Music3 …），
+ * 目标目录表为什么在这里：8 个宿主各自 hardcode 了路径（ComfyUI\models、models\m-a-p__YuE2-3B …），
  * 这张表是**安装窗侧的唯一映射**，只读不改各宿主；新增插件时在 WEIGHTS_SPECS 补一条即可。
  *
  * 目录名 / 文件名匹配口径（认不出的**留在原地**并如实列出，绝不猜着搬）：
@@ -49,22 +49,6 @@ const WEIGHTS_SPECS = {
         rel: ["ComfyUI", "models", "vae"],
         accepts: ["vae"],
         fileRe: [/^minimax_h3_.*vae.*\.safetensors$/i],
-      },
-    ],
-  },
-  "minimax-music3": {
-    label: "MiniMax Music3 官方 Diffusers 权重",
-    slots: [
-      {
-        id: "app",
-        label: "官方权重",
-        rel: ["models", "MiniMax-Music3"],
-        accepts: ["MiniMax-Music3", "MiniMaxAI__MiniMax-Music3", "MiniMax-Music3*"],
-        fileRe: [
-          /^model_index\.json$/i,
-          /^config\.json$/i,
-          /^.*\.safetensors$/i,
-        ],
       },
     ],
   },

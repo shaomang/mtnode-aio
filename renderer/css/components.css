@@ -1635,7 +1635,7 @@ button.pk-badge.pk-btn:hover {
   color: #45cfe6
 }
 
-/* 后端媒体生成（music_gen / video_gen 在途 · 排队）：橙（功能色卡 build #ff9d5c） */
+/* 后端媒体生成（yue_gen / video_gen 在途 · 排队）：橙（功能色卡 build #ff9d5c） */
 .rq-item.kind-media .rq-title {
   color: #ff9d5c
 }
@@ -3531,10 +3531,6 @@ body.ef-skin.theme-light .think-doc.md-viewer-doc {
 
 .wf-node.sv .n-drag-handle {
   color: #8dffb5
-}
-
-.wf-node.task .n-drag-handle {
-  color: #7ee8e0
 }
 
 .wf-node.ctrl .n-drag-handle {

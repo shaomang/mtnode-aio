@@ -26,7 +26,8 @@ const http = require("http");
 /* 与 llama/main-llama.js 的常量同源（那边从这里取，避免两处各写一份） */
 const PROVIDER_ID = "llama-local";
 const PROVIDER_SOURCE = "llama-plugin";
-const PROVIDER_NAME = "llama.cpp 本地";
+const PROVIDER_NAME = "本地大模型";
+const LEGACY_PROVIDER_NAMES = ["llama.cpp 本地", "llama.cpp Local"];
 /* 上一轮托管清单记在服务商条目的这个字段里（mergeManagedProvider 的 managedField） */
 const MANAGED_FIELD = "llamaManagedModels";
 /* 「托盘进程改过配置」的信号文件名（放在 MTNode 数据目录根下） */
@@ -44,7 +45,7 @@ function servedNameOf(modelId) {
   const s = String(modelId || "").trim();
   if (!s) return "";
   const last = s.split("/").filter(Boolean).pop() || s;
-  return last.replace(/\./g, "-");
+  return last.replace(/[.:]/g, "-");
 }
 
 /** 目录比较用的归一化（Windows 大小写不敏感、去掉尾部分隔符） */
@@ -278,6 +279,7 @@ function buildProviderItem(opts) {
   const item = {
     id: PROVIDER_ID,
     name: PROVIDER_NAME,
+    legacyNames: LEGACY_PROVIDER_NAMES.slice(),
     type: "text_openai",
     baseUrl: "http://127.0.0.1:" + (Number(o.port) || 0) + "/v1",
     vision: false,

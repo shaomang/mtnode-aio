@@ -1,6 +1,6 @@
 "use strict";
 /* ============ 插件报错 → 看得见的一条会话在修（自动修复） ============
- * 插件（本地后端宿主 music3 / h3 / llama / asr / remotion 与窗口插件）运行期报错时，
+ * 插件（本地后端宿主 h3 / llama / asr / remotion 与窗口插件）运行期报错时，
  * 不再只在插件窗里藏一个看不见的 dsh 任务：主进程把错误推给渲染层，这里弹一只**错误报告窗**
  * （错误码 / 错误正文 / 可折叠日志尾部 / 出问题的节点与画布），用户点「🤖 自动修复」→
  * 在左侧栏新建一条**看得见的会话**（标题「自动修复 · <插件名>」，工作区 = 该插件 INSTALL_DIR，
@@ -31,7 +31,7 @@
  * 修完之后的收尾（本文件后半段 pluginRepairJudge / pluginRepairRestartService）：等那次会话本轮
  * 结束 → 读末条 assistant 正文按 repair_ok=1 / ok=true 判定，正文没给结论再兜底读 INSTALL_DIR 下的
  * 结果文件（兼容各宿主自己约定的 .h3-agent-result 式命名）。判成成功就按 pluginId 调该服务自己的
- * 重启入口（h3Start / music3Start / llamaStart / breezeStart / asrStart；remotion 无常驻服务 → 改成
+ * 重启入口（h3Start / llamaStart / breezeStart / asrStart；remotion 无常驻服务 → 改成
  * 重跑报错那个节点，拿不到节点就只提示可直接重新生成），toast「<插件> 服务已重启」并刷新插件卡片
  * 与该节点状态；判成失败 / 被终止就**再弹一次**报告窗（附修复结论与 reason）。
  * 两条收敛线缺一不可：同一 repairToken 只允许领到一次自动修复额度、也只允许弹一次二次报告窗，
@@ -49,9 +49,6 @@
    remotion 本轮补进表里：它的 failures 多是「脚本/包缺失、node/npm 不在 PATH」这类现场问题，
    配套的 remotion-local-install 写明了怎么读现场与按层排除（安装窗的「交给 mtnode 会话修复」同理）。 */
 const PLUGIN_REPAIR_SKILLS = {
-  music3: "minimax-music3-install",
-  "minimax-music-3": "minimax-music3-install",
-  "music3-local": "minimax-music3-install",
   remotion: "remotion-local-install",
   "remotion-local": "remotion-local-install",
   yue2: "yue2-local-install",
@@ -87,9 +84,6 @@ const PLUGIN_REPAIR_SKILLS = {
 
 /* 插件 id / kind → 打开它自己控制台窗的 preload 桥方法名（「打开控制台看日志」用） */
 const PLUGIN_REPAIR_CONSOLE = {
-  music3: "music3Open",
-  "minimax-music-3": "music3Open",
-  "music3-local": "music3Open",
   yue2: "yue2Open",
   yue: "yue2Open",
   "yue2-local": "yue2Open",
@@ -138,16 +132,6 @@ const PLUGIN_REPAIR_SERVICE_BASE = {
     card: "refreshH3PluginCard",
     cards: ["minimax-h3"],
     results: [".h3-agent-result"],
-  },
-  music3: {
-    label: "MiniMax Music 3",
-    resident: true,
-    start: "music3Start",
-    stop: "music3Stop",
-    status: "music3Status",
-    card: "refreshMusic3PluginCard",
-    cards: ["minimax-music3"],
-    results: [".music3-agent-result"],
   },
   yue2: {
     label: "YuE2 本地音乐",
@@ -284,7 +268,6 @@ const PLUGIN_REPAIR_SERVICE_BASE = {
 const PLUGIN_REPAIR_SERVICE = (function expandPluginRepairService() {
   const alias = {
     h3: ["h3", "minimax-h3", "h3-local", "video_gen"],
-    music3: ["music3", "minimax-music3", "minimax-music-3", "music3-local", "music_gen"],
     yue2: ["yue2", "yue", "yue2-local", "yue_gen"],
     breeze: ["breeze", "breeze-tts", "breeze-tts-local", "breeze_gen"],
     infinitetalk: ["infinitetalk", "infinitetalk-local", "infinitetalk_gen"],

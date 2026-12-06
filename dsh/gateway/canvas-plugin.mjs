@@ -30,7 +30,7 @@ export const name = 'mtnode-canvas'
 export const inject = ['tools']
 
 const KINDS = [
-  'input_text', 'input_image', 'input_audio', 'input_video', 'input_file', 'db_table', 'proc_text', 'proc_image', 'music_gen', 'yue_gen', 'breeze_gen', 'video_gen', 'video_upscale', 'video_interp', 'remotion',
+  'input_text', 'input_image', 'input_audio', 'input_video', 'input_file', 'db_table', 'proc_text', 'proc_image', 'yue_gen', 'breeze_gen', 'video_gen', 'video_upscale', 'video_interp', 'remotion',
   /* 表单输入节点（kind input_form · renderer/app-input-form.js）：结构化 JSON 表单，1 个数据出 + 1 颗「引用」入；
      字段结构由用户在板身 / 大面板里设计，agent 建节点并连线即可（不登记 ⚙ 设置窗）。 */
   'input_form',
@@ -46,7 +46,7 @@ const KINDS = [
   'delayer', 'sequencer', 'gate', 'splitter', 'counter', 'mutex',
   /* 弹窗节点：控制流触发时弹出浮层，正文可填写（建议只由用户在画布上建，agent 少用） */
   'popup',
-  'agent_task', 'task', 'super', 'db_replica',
+  'agent_task', 'super', 'db_replica',
   'control', 'judge', 'net_recv', 'net_send', 'execute',
   /* 工具节点（＝super + tool:true 变体）/ 函数节点：右键「工具」菜单的两种计算节点 */
   'tool', 'function',
@@ -144,16 +144,16 @@ const noCanvasToolsOn = () => envFlagOn(NO_CANVAS_ENV)
    开发节点「功能色卡」也不在描述里硬拷一份：它是 detail:"standard" 返回的 devFuncColors
    列表（真源 renderer/app-devnode.js 的 DEV_FUNC_COLORS），要建开发块时按需取。 */
 const GET_DESC =
-  'Read the canvas this run belongs to: workflow identity + the nodes in the current task / super scope, plus marks / wires / groups / trees / app references when asked. Always read before editing.\n' +
+  'Read the canvas this run belongs to: workflow identity + the nodes in the current super scope, plus marks / wires / groups / trees / app references when asked. Always read before editing.\n' +
   'DEFAULTS TO THE CHEAPEST FORM — detail "minimal": one index line per node (only title / note / kind 标题 / 描述 / 类别) + workflow identity and scopeInfo; no config fields, no bodies, no wire / mark / group / tree block. Ask for more only when needed:\n' +
-  '- "standard": + all per-kind config fields (provider / model / size / savePath / waitPath / timer / net / control / dev*, db_table rows, input_file files, task steps, 素材节点的绑定与条目清单), body *lengths* (no body text) and the build references (markColors, devFuncColors 功能色卡, cam / view) — 不含 kinds / imageSizes / defaultImageSize；要这三张静态表显式传 sections:["refs"]。\n' +
-  '- "full": everything incl. body text (text, prompt, task, goal, jscode, 素材条目正文), rows, files, steps — ask explicitly, best with ids:[...] so only those nodes come back heavy.\n' +
+  '- "standard": + all per-kind config fields (provider / model / size / savePath / waitPath / timer / net / control / dev*, db_table rows, input_file files, 素材节点的绑定与条目清单), body *lengths* (no body text) and the build references (markColors, devFuncColors 功能色卡, cam / view) — 不含 kinds / imageSizes / defaultImageSize；要这三张静态表显式传 sections:["refs"]。\n' +
+  '- "full": everything incl. body text (text, prompt, task, jscode, 素材条目正文), rows, files — ask explicitly, best with ids:[...] so only those nodes come back heavy.\n' +
   '- Narrow with ids / scope + scopeDepth / bodies / bodyLimit, or sections = whitelist of heavy blocks (nodes, marks, wires, groups, and the trees / tagCatalog / workflows / selection). 只查连线用 sections:["nodes","wires"]（minimal 档也认）。素材节点（kind asset）也回读：assetItems = 绑定与条目清单 items:[{index, id, title, type}]（条目即端子：第 i 入 ↔ 第 i 出，端子名 = 条目标题）；text/body 档每条再带 text（文本正文）或 path / url（本机文件）。\n' +
   '- ports (standard / full): fixed-port nodes (proc_image / video_gen / remotion / judge / tool·function / super / asset) carry ports:[{dir,index,name,kind,connectedTo}] — read before connecting, not after a connect error.\n' +
   '- portRule (standard / full): nodes whose input ports GROW WITH WIRES (proc_text / proc_image / remotion / input_* …) carry portRule {note,input,output,now,hint} instead: ports only lists the slots that exist right now (an unconnected node shows one data port + one control port), and further slots appear as you connect — remotion is the one node whose data AND control lines share the same ports (never assume port 0 = control for remotion), and its description (功能说明) lives in the node text (not in a port) — the build brief is remotionBuildNote, only used when the user clicks 构建. For these dynamic-port nodes (except remotion) the control input is always the LAST, dedicated control port — it sits after the data slots, data wires never take it, and several control wires may share it (any one arrival triggers a single run). Never infer "this node has only one port" from a short ports list, and never test-wire just to read the warnings.\n' +
   '- 参数（standard / full）: 有配置的节点（有 ⚙ 设置窗）末位有「参数」端子，端子号恒 9001；快照带 paramKeys（可覆写的键）。函数 / 工具节点同样有 9001，但语义不同：函数节点那份 JSON 进 input.params（不改节点字段），工具节点那份是内部图的共享参数、内部函数节点自动继承。参数只能由一根文本节点的 JSON 经这颗端子传入（toIndex 9001），没有「直接改节点参数」的写法。\n' +
   'scopeInfo is always returned（这次读的是整图还是某一颗壳内部）; every result carries a sizeHint with its cost.\n\n' +
-  'When the run is locked to its own canvas（会话所属画布）, workflows lists ONLY that canvas. 建图 / 连线 / 排版的完整硬规则（task 端点、super 边界端子、tool/function 参数即端子、@引用三条件、save 与 wait_file、批次与文生图）只写在技能 mtnode-canvas-edit-rules（按需加载），此处不重复。'
+  'When the run is locked to its own canvas（会话所属画布）, workflows lists ONLY that canvas. 建图 / 连线 / 排版的完整硬规则（super 边界端子、tool/function 参数即端子、@引用三条件、save 与 wait_file、批次与文生图）只写在技能 mtnode-canvas-edit-rules（按需加载），此处不重复。'
 
 /* mtnode_app 的描述只写「参数怎么给 + 哪些动作只能按用户明确要求做」。
    本轮（隔离审计 #10/#11/#15）刻意**不**把插件装卸 / 删画布写成一对普通能力：
@@ -163,14 +163,11 @@ const GET_DESC =
    所以描述里改成明确的调用纪律（只按用户点名做、不许拿它当「准备运行时」的手段、
    不许自作主张给本地路径），并如实写出「调用成功 ≠ 用户同意」。工具本身不增删动作，
    动作门仍走既有的确认链（renderer/app-nodes.js 的 canvasOpNeedsConfirm）。 */
-const APP_DESC = `Control the MTNode desktop app beyond node graph edits (workflow status, rename, select nodes, undo/redo, long-running-task graphs, canvas PNG, DSH plugin listing).
+const APP_DESC = `Control the MTNode desktop app beyond node graph edits (workflow status, rename, select nodes, undo/redo, canvas PNG, DSH plugin listing).
 
 Available actions:
 - status / list_workflows: inspect app + workflow catalog. When the run is locked to its own canvas（会话所属画布：agent_task nodes, agent session, assistant "current" scope）, the catalog contains ONLY that canvas — other workflows are omitted.
 - rename_workflow: rename the canvas this run belongs to (or a specified workflow) — other canvases are rejected when locked
-- create_longtask: store a long-running-task state-machine graph (DAG) into the canvas this run belongs to; the graph and its landing points (node-layer shells / generation workflows / deliverable nodes) are placed on the canvas at creation time — nothing runs — and the task stays disabled (the user enables it from the strip to start it). When to use: once a requirements-grilling session has reached consensus — load the mtnode-grill-me skill and follow its graph contract for what goes into graph (the contract is the single source of truth; do not invent fields); pass name = task name, graph = the graph. Rejected with the validation errors if the graph does not pass, so fix and call again.
-- get_longtask: read one existing long-running task in full — its identity (uid / name / ver / enabled), the whole graph definition, and the LIVE run state (run status, per-node status by path, who is blocked, who is being waited on). Pass uid (omit = the canvas's active task). Always call this before update_longtask: the state graph the user wants changed is only knowable from here.
-- update_longtask: replace the graph definition of an EXISTING long-running task in place (same task, same uid; ver +1). When to use: the user asks to change / fix a task chain that already exists — pass uid plus the complete revised graph (not a diff; the graph replaces the old one). The task keeps its name / enabled / run; if a run is in progress it keeps running on the old snapshot (the receipt says so) and the user must re-enable to apply the new graph. Rejected with the validation errors if the graph does not pass, so fix and call again. Creating a brand-new task is create_longtask instead.
 - select_nodes: select nodes by id/title (optional; empty clears selection). Selection highlight only — it acts on the canvas on screen, so it is rejected when this run's own canvas is in the background.
 - undo / redo: undo or redo the last canvas edit — same foreground-only rule (the undo stack belongs to the canvas you see).
 - export_canvas_png: take a high-resolution PNG "photo" of the whole canvas this run belongs to — every node, wire and mark, tiled and stitched exactly like the app's footer camera button (生成高清总览图). Read-only: nothing on the canvas changes. Like select_nodes it acts on the canvas on screen, so it is rejected when this run's own canvas is in the background (switch to it first); the host briefly reveals the canvas and restores the view afterwards, so the user sees a short pan. Pass path to choose an absolute .png destination; omit it and the PNG is written into that canvas's asset folder. The receipt returns the file path — hand it to mtnode_vision when you actually need to READ the picture (OCR / layout / verifying what was built), or give it to the user as a deliverable.
@@ -183,13 +180,13 @@ Irreversible / admin actions — only when the user's own request names the acti
 For creating/editing/wiring/removing NODES or canvas drawings (marks) on the canvas this run belongs to（会话所属画布，不是用户此刻看到的这张）, use mtnode_canvas_edit instead (confirmed when called from the global assistant or the agent-session view; rejection stops the agent session).`
 
 /* 工具描述只留「卡口」：kind 枚举、端子语义一句话、6 条不变量 + 一句指向技能。
-   完整硬规则（task 三端、super 边界、tool/function 参数即端子、@引用三条件、
+   完整硬规则（super 边界、tool/function 参数即端子、@引用三条件、
    save 与 wait_file、批次与文生图、数据库 / 开发节点 / 排版 / scope 细则）已迁到
    按需技能 mtnode-agent-skills/mtnode/canvas-edit-rules/SKILL.md —— 工具描述每轮都随
    历史重发，长规则只有「建图 / 连线 / 批量 / 媒体」时才需要，命中再加载即可。 */
 const EDIT_DESC = `在当前画布上创建 / 修改 / 连线 / 删除 / 分组 / 自动排版节点，并用 createMarks / updateMarks / removeMarks 画装饰（text / box / arrow）。先 mtnode_canvas_get 读图，再在一次调用里建完整子图；alias 只在本调用内有效（connect / update / refs 用它）。回执自足（坐标 / 端口占用 + warnings），不必回读；要复核别的节点或取正文再用 mtnode_canvas_get（ids:[...]）。
 
-create.kind 枚举见 schema（生成族含 music_gen / yue_gen / breeze_gen / video_gen / remotion）。端子语义：tool / function 的参数表就是端子表（输入端子 0 = 控制入、1..N 各入参；输出 0..M-1 各出参、末位控制出）；judge 只有两个输出：fromIndex 0 = YES、1 = NO；super 对外只暴露边界端子，跨壳 / 跨层级用 superConnect。
+create.kind 枚举见 schema（生成族含 yue_gen / breeze_gen / video_gen / remotion）。端子语义：tool / function 的参数表就是端子表（输入端子 0 = 控制入、1..N 各入参；输出 0..M-1 各出参、末位控制出）；judge 只有两个输出：fromIndex 0 = YES、1 = NO；super 对外只暴露边界端子，跨壳 / 跨层级用 superConnect。
 
 参数：节点参数**只能通过「参数」端子**给 —— 建一颗 input_text 写参数 JSON，再 connect（来源 → 目标节点，toIndex 9001）；键 = canvas_get 的 paramKeys。create / update 里带 params 会被整笔拒绝。paramStrict:true = 参数端子上的 JSON 有键不合法就整份拒绝、该节点不运行。breeze_gen 的角色 / 组走名称参数 breezePreset（角色名称，或角色 id）+ breezeGroup（组名 / 「第 N 组」/ 组 id；不给 = 该角色第一组）：运行期临时翻译，跑完恢复、不写回节点；对不上就报错并停止这次合成（绝不默默换声）。
 
@@ -201,7 +198,7 @@ create.kind 枚举见 schema（生成族含 music_gen / yue_gen / breeze_gen / v
 - 跨节点层只能经边界端子中转：connect 遇跨层自动改写成逐层链，superConnect 同一口径；任何入口都不许留下「层内节点直连层外」的线。
 - 改结构的编辑默认自动排版；绝不删除或与正在运行本任务的节点重叠；改完告诉用户可编辑输入并用 control ▶ 重跑。
 
-字段只给一句：每个字段的完整语义、save 与 wait_file、task 三端、@引用、批次与文生图、数据库 / 开发节点 / 排版 / scope 细则只在技能 mtnode-canvas-edit-rules（开发节点另见 mtnode-dev-architect；建图 / 连线 / 批量 / 媒体前先加载它们）。` + USER_NODE_HINT
+字段只给一句：每个字段的完整语义、save 与 wait_file、@引用、批次与文生图、数据库 / 开发节点 / 排版 / scope 细则只在技能 mtnode-canvas-edit-rules（开发节点另见 mtnode-dev-architect；建图 / 连线 / 批量 / 媒体前先加载它们）。` + USER_NODE_HINT
 
 /* 绘制（mark）字段表：createMarks 用这份表；updateMarks 与旧别名 marks 只指回它，不重复序列化。
    各字段细则见技能 mtnode-canvas-edit-rules「字段速查」。 */
@@ -275,9 +272,6 @@ const NODE_PROPS = {
   text: { type: 'string', description: 'input_text 正文；remotion 功能说明也在这。' },
   prompt: { type: 'string', description: '提示词（judge 判据）；可写 @。' },
   task: { type: 'string', description: 'agent_task 任务描述；可写 @。' },
-  goal: { type: 'string' },
-  steps: { type: 'array', items: { type: 'string' } },
-  parentTaskId: { type: 'string' },
   parentSuperId: { type: 'string' },
   scope: { type: 'string', description: '局部画布：本次只在这一颗壳内（id 或唯一标题；"global" = 整图）。' },
   scopeDepth: { type: 'string', enum: ['direct', 'all'], description: 'direct（默认）/ all。' },
@@ -362,10 +356,17 @@ const NODE_PROPS = {
   breezeCfgScale: { type: 'number' },
   breezeSeed: { type: 'number' },
   breezeFormat: { type: 'string', enum: ['wav', 'flac', 'mp3'] },
-  cot: { type: 'string', enum: ['full', 'melody', 'off'] },
-  style: { type: 'string' },
-  lyrics: { type: 'string' },
-  abc: { type: 'string' },
+  cot: { type: 'string', enum: ['full', 'melody', 'off'], description: 'yue_gen 思维链档位（full/melody/off）。' },
+  style: { type: 'string', description: 'yue_gen 风格提示词。' },
+  lyrics: { type: 'string', description: 'yue_gen 歌词（留空按纯器乐）。' },
+  abc: { type: 'string', description: 'yue_gen 外接 ABC 乐谱（仅 cot=full/melody 有效）。' },
+  audioDuration: { type: 'number', description: 'yue_gen 最大时长秒数（0=自动按歌词最长360s；10-360=按25tokens/s限长）。' },
+  cfgScale: { type: 'number', description: 'yue_gen 文本引导强度（0=默认；0.1-20）。' },
+  odeSteps: { type: 'number', description: 'yue_gen Flow-Matching 合成步数（0=默认32；4-64）。' },
+  temperature: { type: 'number', description: 'yue_gen 采样温度（0=默认1.0；0.1-2.0）。' },
+  topP: { type: 'number', description: 'yue_gen 核采样 top_p（0=默认0.95；0.1-1.0）。' },
+  topK: { type: 'number', description: 'yue_gen top_k（0=默认100；1-500）。' },
+  repetitionPenalty: { type: 'number', description: 'yue_gen 重复惩罚（0=默认1.2；1.0-2.0）。' },
   videoMode: { type: 'string', enum: ['r2v', 'fl2va'], description: '首末帧 / 多参考；端口见技能。' },
   duration: { type: 'number', description: '秒：video_gen 4–15 / remotion 1–60。' },
   outputRes: { type: 'string', enum: ['auto', '480p', '720p', '1080p'] },
@@ -373,7 +374,6 @@ const NODE_PROPS = {
   postInterp: { type: 'boolean' },
   workflowId: { type: 'string', description: 'ComfyUI 工作流库 id（勿编造）。' },
   ctrlAction: { type: 'string', enum: ['run', 'clear'], description: '只建 run，不要 clear。' },
-  ctrlRole: { type: 'string', enum: ['start', 'endSuccess', 'endFail'], description: 'task 自带三端勿删。' },
   refs: { type: 'array', items: { type: 'string' }, description: '要补进 prompt/task 的 @。' },
   delaySec: { type: 'number' },
   seqOutputs: { type: 'number' },
@@ -391,9 +391,12 @@ const NODE_PROPS = {
   netAutoListen: { type: 'boolean' },
   dbNodeId: { type: 'string', description: '镜像的数据库 super id。' },
   dbName: { type: 'string' },
-  ctrlPinned: { type: 'boolean' },
   ctrlFillOnly: { type: 'boolean', description: '只填数据不触发运行。' },
   paramStrict: { type: 'boolean', description: '不合法整份拒绝。' },
+  useCloudCompute: {
+    type: 'boolean',
+    description: '点亮或关闭节点「云」按钮（true=执行时租用云端算力，false=本机运行）；适用于 video_gen / qwenimage_gen / breeze_gen / yue_gen。',
+  },
   x: { type: 'number' },
   y: { type: 'number' },
 }
@@ -663,7 +666,7 @@ export function apply(ctx) {
         type: 'string',
         enum: ['minimal', 'standard', 'full'],
         description:
-          'Node field granularity. DEFAULT (when omitted) = "minimal": per node only title / note / kind (标题 / 描述 / 类别) — no id, no position, no status, no config fields, no bodies, and no heavy block (marks / wires / groups / trees) either. standard = minimal + all per-kind config fields (provider/model/size/paths/timer/net/control/…, db_table rows, input_file files, task steps) + body *lengths* only, no body text, and the build references (markColors, devFuncColors, cam/view) — WITHOUT kinds / imageSizes / defaultImageSize; get those three static tables explicitly with sections:["refs"]. full = everything incl. full text bodies (input_text.text, prompt, task, goal, jscode), rows, files, steps — you must ask for it explicitly, ideally with ids:[...] so only the nodes you need come back heavy.',
+          'Node field granularity. DEFAULT (when omitted) = "minimal": per node only title / note / kind (标题 / 描述 / 类别) — no id, no position, no status, no config fields, no bodies, and no heavy block (marks / wires / groups / trees) either. standard = minimal + all per-kind config fields (provider/model/size/paths/timer/net/control/…, db_table rows, input_file files) + body *lengths* only, no body text, and the build references (markColors, devFuncColors, cam/view) — WITHOUT kinds / imageSizes / defaultImageSize; get those three static tables explicitly with sections:["refs"]. full = everything incl. full text bodies (input_text.text, prompt, task, jscode), rows, files — you must ask for it explicitly, ideally with ids:[...] so only the nodes you need come back heavy.',
       },
       ids: {
         type: 'array',
@@ -685,7 +688,7 @@ export function apply(ctx) {
       bodies: {
         type: 'boolean',
         description:
-          'Include full body text (text/prompt/task/goal, and 素材节点各条目的正文 / 媒体路径). Default: true when detail="full", false otherwise. When false, *Len counts are still returned.',
+          'Include full body text (text/prompt/task, and 素材节点各条目的正文 / 媒体路径). Default: true when detail="full", false otherwise. When false, *Len counts are still returned.',
       },
       bodyLimit: {
         type: 'number',
@@ -696,7 +699,7 @@ export function apply(ctx) {
         type: 'array',
         items: { type: 'string' },
         description:
-          'Whitelist of the heavy top-level blocks: nodes, marks, wires, groups, taskTree, superTree, tagCatalog, workflows, selection, plus refs = 三张静态建图表 kinds / imageSizes / defaultImageSize. At detail "minimal" ONLY nodes is returned unless you name others here（只查连线就用 ["nodes","wires"]）; at "standard" / "full" the default is all of them and this list narrows it — EXCEPT refs: 它在任何档位都默认缺席，只有显式点名才回。The small envelope (workflow, scopeInfo, assistScope / scopeNote) is always included.',
+          'Whitelist of the heavy top-level blocks: nodes, marks, wires, groups, superTree, tagCatalog, workflows, selection, plus refs = 三张静态建图表 kinds / imageSizes / defaultImageSize. At detail "minimal" ONLY nodes is returned unless you name others here（只查连线就用 ["nodes","wires"]）; at "standard" / "full" the default is all of them and this list narrows it — EXCEPT refs: 它在任何档位都默认缺席，只有显式点名才回。The small envelope (workflow, scopeInfo, assistScope / scopeNote) is always included.',
       },
     },
     timeoutMs: 15000,
@@ -739,9 +742,6 @@ export function apply(ctx) {
           'status',
           'list_workflows',
           'rename_workflow',
-          'create_longtask',
-          'get_longtask',
-          'update_longtask',
           'delete_workflow',
           'select_nodes',
           'undo',
@@ -771,18 +771,7 @@ export function apply(ctx) {
       name: {
         type: 'string',
         description:
-          'For rename_workflow / create_longtask: display name (for create_longtask it is optional; defaults to a numbered long-running task name). For update_longtask: optional new name for that task.',
-      },
-      uid: {
-        type: 'string',
-        description:
-          'For get_longtask / update_longtask: target long-running task uid. Omit = the canvas\'s active task.',
-      },
-      graph: {
-        type: 'object',
-        additionalProperties: true,
-        description:
-          'For create_longtask / update_longtask: the long-running-task state-machine graph. For update_longtask pass the COMPLETE revised graph — it replaces the stored definition (not a diff, not just the changed nodes). The graph contract (nodes / edges and their per-kind cfg) is the single source of truth in the mtnode-grill-me skill — do not invent fields.',
+          'For rename_workflow: display name.',
       },
       pkg: {
         type: 'string',
@@ -889,6 +878,10 @@ export function apply(ctx) {
       setWorkflowName: {
         type: 'string',
         description: '改当前画布标签名（可选）。',
+      },
+      setCloudComputeAll: {
+        type: 'boolean',
+        description: '一键点亮（true）或关闭（false）画布中所有支持云端算力的节点（video_gen / qwenimage_gen / breeze_gen / yue_gen）的「云」按钮。',
       },
       detail: {
         type: 'string',

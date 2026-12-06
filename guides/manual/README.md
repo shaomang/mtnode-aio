@@ -4,7 +4,7 @@
 
 ## 目录结构
 
-- `index.json`：目录清单（7 章 26 页，默认首页 `overview`），由 `_write.mjs` 生成。
+- `index.json`：目录清单（7 章 27 页，默认首页 `overview`），由 `_write.mjs` 生成。
 - `<id>.md` 与 `en/<id>.md`：中英双语正文，以磁盘文件为准，重跑 `_write.mjs` 不会覆盖已有正文。
 - `img/*.svg`：14 张高对比度静态图示，由 `_write.mjs` 生成；正文中（含 `en/` 下页面）一律使用相对根路径 `img/<文件名>.svg`，主进程 `loadMarkdownPack` 读取时自动内联为 data URI，渲染层 `MTRender.toHtml(..., { assets })` 还原显示。
 

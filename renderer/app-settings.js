@@ -5156,13 +5156,13 @@ function provCard(prov, i, onChange) {
     if (sync && sync.online === false) {
       hints.push(
         I18n.t(
-          "llama.cpp 后端未启动：上面列的是本机已下载的模型（都标「未部署」）；选中其中任何一个，运行前会自动拉起后端并加载它。",
+          "本地大模型后端未启动：上面列的是本机已下载的模型（都标「未部署」）；选中其中任何一个，运行前会自动拉起后端并加载它。",
         ),
       );
     }
     if (sync && sync.conflict === true) {
       hints.push(
-        I18n.t("安装目录冲突未决：端口上跑的是另一份 llama.cpp，本机模型暂不登记 —— 请到顶栏「插件」的 llama.cpp 卡片上选一次。"),
+        I18n.t("安装目录冲突未决：端口上跑的是另一份本地大模型服务，本机模型暂不登记 —— 请到顶栏「插件」的「本地大模型」卡片上选一次。"),
       );
     }
     for (const h of hints) {
@@ -5484,6 +5484,28 @@ function openAuthorPopup() {
     window.api.openExternal(home.href);
   };
   pop.appendChild(home);
+  /* 官方 QQ 群（用户需求：版本号弹窗里给出群号，方便加群）：QQ 群没有稳定的加群
+     URL，唯一可靠的一步就是「复制群号 → 去 QQ 里搜索」，所以点它只做复制。
+     成功回执走 copy 档（右下角金色提示），复制被拒时把群号写在提示里让人手抄。 */
+  const QQ_GROUP = "971061784";
+  const qq = document.createElement("button");
+  qq.type = "button";
+  qq.className = "author-qq";
+  qq.textContent = I18n.t("官方 QQ 群 ") + QQ_GROUP;
+  qq.title = I18n.t("点击复制群号：971061784");
+  qq.onclick = async () => {
+    try {
+      const r = await settingsClipboardWrite(QQ_GROUP);
+      if (r && r.ok) {
+        toast(I18n.t("已复制群号 971061784，在 QQ 里搜索即可加群"), "copy");
+      } else {
+        toast(I18n.t("群号：971061784（没能写入剪贴板，请手动抄一下）"), "warn");
+      }
+    } catch (e) {
+      toast(I18n.t("群号：971061784（没能写入剪贴板，请手动抄一下）"), "warn");
+    }
+  };
+  pop.appendChild(qq);
   const ver = document.createElement("div");
   ver.className = "author-ver";
   ver.textContent = "v" + S.appVersion;

@@ -10,10 +10,10 @@
 // 不手抄第二份 schema。本文件只被那个脚本 import（真跑 register 抓规格），运行时无人加载。
 
 const GENERATE_DESC =
-  'Generate media with MTNode itself (image / music / speech / video) — the same backends the canvas nodes use, with the same global audio-video mutex.\n' +
+  'Generate media with MTNode itself (image / speech / video) — the same backends the canvas nodes use, with the same global audio-video mutex.\n' +
   '- 结果异步：run 立刻回 jobId（wait:true 则等到完成再回）。产物是**本机绝对路径**，并已进 MTNode 素材库。\n' +
   '- 只有显式给 canvas + baseHash 才会额外在画布上建一个节点（createNode 默认 false）。\n' +
-  '- action:"status" 查作业（jobId）；action:"list" 列本次运行的全部作业；action:"cancel" 取消（音乐 / 视频有真取消口，图像 / 语音只能等它跑完）。\n' +
+  '- action:"status" 查作业（jobId）；action:"list" 列本次运行的全部作业；action:"cancel" 取消（视频有真取消口，图像 / 语音只能等它跑完）。\n' +
   '- 作业只活在这次进程里：MTNode 重启后未完成的作业回「作业已丢失」。'
 
 const RUN_DESC =
@@ -21,7 +21,7 @@ const RUN_DESC =
   '- action:"node"：跑**一个**节点（媒体节点 / 智能任务 / 处理节点），必须给 canvas + baseHash（写前版本校验，与 canvas_edit 同一口径）。\n' +
   '- action:"graph"：从控制节点起跑一整张图（等价于点那颗控制节点的 ▶），**不要** baseHash。\n' +
   '- 立刻回 jobId；action:"status" 查进度与结果（节点输出 / 错误 / 产物绝对路径）。\n' +
-  '- 长任务（视频 / 音乐）会排队等全局音视频锁；作业只活在这次进程里。'
+  '- 长任务（视频）会排队等全局音视频锁；作业只活在这次进程里。'
 
 const TOOLS_DESC =
   'Use the tools the user built in MTNode (tool nodes on the canvas + tool-library entries marked always-on).\n' +
@@ -149,11 +149,10 @@ export function apply(ctx) {
         },
         kind: {
           type: 'string',
-          enum: ['image', 'music', 'speech', 'video'],
-          description: 'run：生成哪一类。image = 文生图 / 图生图；speech = 语音（Breeze）；music = 音乐（MiniMax Music 3）；video = 视频（H3）。',
+          enum: ['image', 'speech', 'video'],
+          description: 'run：生成哪一类。image = 文生图 / 图生图；speech = 语音（Breeze）；video = 视频（H3）。',
         },
-        prompt: { type: 'string', description: 'image / music / video 的提示词（music 用它写曲风与演唱）。' },
-        lyrics: { type: 'string', description: 'music：歌词正文（带结构标签，如 [Verse] / [Chorus]）。' },
+        prompt: { type: 'string', description: 'image / video 的提示词。' },
         text: { type: 'string', description: 'speech：要念的台词正文（可用 [笑] 这类发声事件）。' },
         voice: { type: 'string', description: 'speech：音色（音色库 id 或名称；留空 = 用预设 / 参考音频）。' },
         presetId: { type: 'string', description: 'speech：预设音色 id。' },
@@ -163,9 +162,9 @@ export function apply(ctx) {
         model: { type: 'string', description: 'image：图像模型 id（留空 = 用本机已配的默认图像后端）。' },
         size: { type: 'string', description: 'image：尺寸，如 "1024x1024"（留空 = 后端默认）。' },
         refImage: { type: 'string', description: 'image：参考图的本机绝对路径（图生图）。' },
-        duration: { type: 'number', description: 'video：时长秒（4-15）；music：目标时长秒。' },
+        duration: { type: 'number', description: 'video：时长秒（4-15）。' },
         outputRes: { type: 'string', enum: ['auto', '480p', '720p', '1080p'], description: 'video：输出分辨率档位。' },
-        seed: { type: 'number', description: '可复现随机种子（image / music / video）。' },
+        seed: { type: 'number', description: '可复现随机种子（image / video）。' },
         outputPath: { type: 'string', description: '自定义产物路径（本机绝对路径）；留空 = 落 MTNode 托管目录。' },
         canvas: { type: 'string', description: '画布 id 或名称：给了才可能建节点，并决定产物落哪张画布的资产目录。' },
         baseHash: { type: 'string', description: 'createNode:true 时必填：先 canvas_get 拿到的 contentHash（版本校验）。' },

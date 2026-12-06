@@ -236,7 +236,13 @@
     table.textContent = "";
     const thead = el("thead");
     const htr = el("tr");
-    for (const c of columns) htr.appendChild(el("th", c.cls || "", c.title));
+    for (const c of columns) {
+      if (c.renderHead) {
+        const th = el("th", c.cls || "");
+        c.renderHead(th);
+        htr.appendChild(th);
+      } else htr.appendChild(el("th", c.cls || "", c.title));
+    }
     thead.appendChild(htr);
     table.appendChild(thead);
     const tbody = el("tbody");
@@ -1329,14 +1335,64 @@
   let usersPage = 1;
   const USERS_PAGE_SIZE = 50;
 
+  /* 批量调账的勾选：按账号 id 存（跨页 / 跨查询都保留），顺带记住昵称与余额便于弹窗核对。 */
+  const userSel = new Map();
+  function paintBatchBtn() {
+    const b = $("btnUserBatchAdjust");
+    if (b) b.textContent = "批量调账（" + userSel.size + "）";
+  }
+  function toggleUserSel(u, on) {
+    if (on) userSel.set(u.id, { id: u.id, nickname: u.nickname || "", username: u.username || "", balanceYuan: u.balanceYuan });
+    else userSel.delete(u.id);
+    paintBatchBtn();
+  }
+  /** 本页勾选态 → 表头那个「全选本页」的勾选 / 半选状态（不重新拉数据）。 */
+  let usersRows = [];
+  function syncUserHeadBox() {
+    const head = $("tblUsers").querySelector("thead input[type=checkbox]");
+    if (!head) return;
+    head.checked = usersRows.length > 0 && usersRows.every((u) => userSel.has(u.id));
+    head.indeterminate = !head.checked && usersRows.some((u) => userSel.has(u.id));
+  }
+
   async function loadUsers(page) {
     usersPage = Math.max(1, page || 1);
     const q = encodeURIComponent($("fUserQuery").value.trim());
     try {
       const r = await api("GET", "/api/admin/users?page=" + usersPage + "&pageSize=" + USERS_PAGE_SIZE + "&q=" + q);
+      usersRows = r.items || [];
       renderTable(
         $("tblUsers"),
         [
+          {
+            title: "选",
+            cls: "sel-cell",
+            renderHead: (th) => {
+              const all = el("input");
+              all.type = "checkbox";
+              all.title = "全选本页";
+              th.appendChild(all);
+              all.addEventListener("change", () => {
+                for (const u of usersRows) toggleUserSel(u, all.checked);
+                const boxes = $("tblUsers").querySelectorAll("tbody input[type=checkbox]");
+                for (const cb of boxes) cb.checked = all.checked;
+                syncUserHeadBox();
+              });
+              // 表格重画后由 syncUserHeadBox() 回填勾选 / 半选状态
+              queueMicrotask(syncUserHeadBox);
+            },
+            render: (td, u) => {
+              const cb = el("input");
+              cb.type = "checkbox";
+              cb.checked = userSel.has(u.id);
+              cb.title = "勾选后点「批量调账」一起处理";
+              cb.addEventListener("change", () => {
+                toggleUserSel(u, cb.checked);
+                syncUserHeadBox();
+              });
+              td.appendChild(cb);
+            },
+          },
           { title: "账号ID", cls: "mono", get: (u) => u.id },
           { title: "昵称", get: (u) => u.nickname || "—" },
           { title: "手机号", cls: "mono", get: (u) => u.phone || "—" },
@@ -1433,6 +1489,63 @@
       "确认调账",
     );
   }
+
+  /* 批量调账：把勾选的账号各调一笔（金额与备注共用一份，逐账号独立记账、互不影响）。 */
+  function batchAdjustDialog() {
+    const picked = Array.from(userSel.values());
+    if (!picked.length) {
+      toast("先勾选要调账的账号（表格最左边的勾选框，可跨页勾选）", "warn");
+      return;
+    }
+    const names = picked.slice(0, 8).map((x) => whoLabel(x.nickname, x.id) || x.id).join("、");
+    openDialog(
+      "批量调账 · 已选 " + picked.length + " 个账号",
+      [
+        {
+          kind: "note",
+          text:
+            "将对以下 " + picked.length + " 个账号各调一笔：" + names + (picked.length > 8 ? " 等" : "") +
+            "。正数 = 赠送 / 补账，负数 = 扣减；每个账号单独记一笔流水并留下操作人，扣减后余额会为负的账号会被跳过。",
+        },
+        { name: "yuan", label: "每个账号调账金额（元，可带负号）", type: "number", value: "0.0000", required: true },
+        { name: "note", label: "备注（必填，逐账号写入流水）", type: "textarea", placeholder: "例如：活动赠送 / 线下已收款补账", required: true },
+      ],
+      async (v) => {
+        const yuanAmt = Number(v.yuan);
+        if (!Number.isFinite(yuanAmt) || yuanAmt === 0) {
+          toast("金额无效（不得为 0）", "err");
+          return true;
+        }
+        if (!v.note) {
+          toast("必须填写备注", "err");
+          return true;
+        }
+        try {
+          const r = await api("POST", "/api/admin/users/adjust-batch", { ids: picked.map((x) => x.id), deltaYuan: yuanAmt, note: v.note });
+          const bad = (r.items || []).filter((x) => !x.ok);
+          if (bad.length) {
+            toast(
+              "批量调账：成功 " + r.applied + " 个，失败 " + r.failed + " 个（" +
+                bad.slice(0, 3).map((x) => x.name + "：" + x.error).join("；") + (bad.length > 3 ? " 等" : "") + "）",
+              "warn",
+            );
+          } else {
+            toast("批量调账成功：" + r.applied + " 个账号各 " + money(yuanAmt), "ok");
+          }
+          userSel.clear();
+          paintBatchBtn();
+          loadUsers(usersPage);
+          return false;
+        } catch (e) {
+          toast("批量调账失败：" + ((e && e.message) || e), "err");
+          return true;
+        }
+      },
+      "确认调账",
+    );
+  }
+
+  $("btnUserBatchAdjust").addEventListener("click", batchAdjustDialog);
 
   /* ==========================================================================
    * 用户 · 应用存储上限（逐账号配额）与图片库清理

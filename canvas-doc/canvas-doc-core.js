@@ -85,9 +85,9 @@
      ids      = 只返回这些节点（按 id 或唯一标题匹配），wires 随之收窄
      scope    = 只读某一颗节点层 / 开发节点内部（id / 唯一标题；"global" = 整图；缺省 = 跟着用户当前所在的壳）
      scopeDepth = direct（只给直接子节点 · 默认）| all（给整棵子树）
-     bodies   = 是否返回正文全文（text/prompt/task/goal）；缺省：full 时为 true，其余为 false
+     bodies   = 是否返回正文全文（text/prompt/task）；缺省：full 时为 true，其余为 false
      bodyLimit= 正文按 N 字符截断（0=不限）；*Len 始终为真实长度
-     sections = 重型块白名单（nodes/marks/wires/groups/taskTree/superTree/tagCatalog/workflows/selection）
+     sections = 重型块白名单（nodes/marks/wires/groups/superTree/tagCatalog/workflows/selection）
                 ＋一个静态参考表令牌 "refs"（别名 "staticRefs"）。minimal 档缺省只留 nodes，点名
                 哪块才带哪块；standard / full 档缺省全给、这份名单做收窄。静态参考表
                 （imageSizes / defaultImageSize / kinds）任何档位缺省都不带，只有点名 "refs" 才补回。
@@ -97,15 +97,15 @@
      要看结构（位置 / 连线 / 层级）显式用 standard / full。 */
   const NODE_MINIMAL_KEYS = ["title", "note", "kind"];
   /* jscode（函数节点函数体）与 prompt / task 同属正文：bodies:false 时只留 *Len，bodyLimit 生效 */
-  const NODE_BODY_KEYS = ["text", "prompt", "task", "goal", "jscode"];
+  const NODE_BODY_KEYS = ["text", "prompt", "task", "jscode"];
   const SNAPSHOT_HEAVY_SECTIONS = [
-    "nodes", "marks", "wires", "groups", "taskTree", "superTree",
+    "nodes", "marks", "wires", "groups", "superTree",
     "tagCatalog", "workflows", "selection",
   ];
   /* ── minimal 档 = 纯粹的「节点索引」───────────────────────────────────────────
      模型缺省读图（网关 DEFAULT_GET_DETAIL="minimal"）只该拿到「这张图上有哪些节点」，
      而不是一份整图配置。所以除了每节点裁到 标题/描述/类别，重型块也只留 nodes ——
-     marks / wires / groups / taskTree / superTree / tagCatalog / workflows / selection
+     marks / wires / groups / superTree / tagCatalog / workflows / selection
      一律不带（要哪块就 sections 显式点名，例如只查连线 sections:["nodes","wires"]）。 */
   const MINIMAL_SNAPSHOT_SECTIONS = ["nodes"];
   /* 这些「恒带小上下文」在 minimal 档同样要摘：视角信息（cam / view / 焦点）与色卡
@@ -115,7 +115,7 @@
      见 attachSnapshotStaticRefs：只有 sections 点名 "refs" 才补回。 */
   const MINIMAL_SNAPSHOT_DROP = [
     "view", "cam",
-    "taskFocus", "superFocus", "markColors", "devFuncColors",
+    "superFocus", "markColors", "devFuncColors",
   ];
 
   function clipStr(s, n) {
@@ -432,7 +432,7 @@
   }
 
   /* 处理类节点（proc_text / proc_image / agent_task / moss_music）的「末位控制出」：
-     数据口 0..N-1 的编号一个都不动，控制出恒挂在数据口之后那一位 —— 与 music_gen / video_gen
+     数据口 0..N-1 的编号一个都不动，控制出恒挂在数据口之后那一位 —— 与 video_gen
      端口 1 同一语义（处理完毕 = 该口激活，驱动下游控制目标；控制线永不参与数据取值）。
      值 = 控制出的端子号（= 数据口数），只读投影自 app.js procNodeDataOutCount /
      procNodeControlOutPort（改那边要同步这张表）。
@@ -708,7 +708,7 @@
     const S = H.state;
     const I18n = H.i18n;
     const {
-      nodeById, currentTaskFocus, currentSuperFocus, nodeInCurrentScope, markInCurrentScope,
+      nodeById, currentSuperFocus, nodeInCurrentScope, markInCurrentScope,
       isSuperIoNode, nodeParentSuperId, wfTagCatalog, isFunctionNode, canUseGlobalRefs,
       normalizeNodeTags, isToolNode, ensureFnToolNodeState, fnToolParamList, execIconKeyOf,
       execColorOf, isNetNode, isCustomVideoGen, h3WfPortOf, mediaGenOutputRaw, yueGenCotOf,
@@ -745,16 +745,13 @@
     const selNodeIds = o.onlyIds ? new Set(scopeNodes.map((n) => n.id)) : null;
     const ancestorsOfScope = sc.host ? superAncestorIdsOf(H, sc.host.id) : [];
     /* ── childCount 预聚合 ──────────────────────────────────────────────────
-       原先是每颗 task / super 各自 allNodes.filter(...) 一遍（O(n²)：整图几百个节点时
-       一次快照几十万次比较）。这里先**一次线性扫**出两张计数表，取值口径与逐节点
-       filter 完全一致：taskTree 认 parentTaskId，superTree 认 parentSuperId 且排除
-       super_io 端子节点；空串不算任何人的孩子（节点 id 恒非空）。 */
-    const taskChildCount = new Map();
+       原先是每颗 super 各自 allNodes.filter(...) 一遍（O(n²)：整图几百个节点时
+       一次快照几十万次比较）。这里先**一次线性扫**出计数表，取值口径与逐节点
+       filter 完全一致：superTree 认 parentSuperId 且排除 super_io 端子节点；
+       空串不算任何人的孩子（节点 id 恒非空）。 */
     const superChildCount = new Map();
     for (const x of allNodes) {
       if (!x) continue;
-      const pt = x.parentTaskId;
-      if (pt) taskChildCount.set(pt, (taskChildCount.get(pt) || 0) + 1);
       if (isSuperIoNode(x)) continue;
       const ps = nodeParentSuperId(x);
       if (ps) superChildCount.set(ps, (superChildCount.get(ps) || 0) + 1);
@@ -772,19 +769,7 @@
         : null,
       /* 静态参考表（imageSizes / defaultImageSize / kinds）不在这里：任何档位缺省都不带，
          只有 sections 点名 "refs" 时由 attachSnapshotStaticRefs 补回（见该函数）。 */
-      taskFocus: currentTaskFocus() || undefined,
       superFocus: currentSuperFocus() || undefined,
-      taskTree: allNodes
-        .filter((n) => n.kind === "task" && viewHit(n) && scopeHit(n))
-        .map((n) => ({
-          id: n.id,
-          title: n.title,
-          parentTaskId: n.parentTaskId || "",
-          goal: clipStr(n.goal, 160),
-          status: n.taskStatus || "pending",
-          steps: (n.steps || []).map((s) => (s && s.title) || ""),
-          childCount: taskChildCount.get(n.id) || 0,
-        })),
       superTree: allNodes
         .filter((n) => n.kind === "super")
         .filter(
@@ -798,7 +783,6 @@
           id: n.id,
           title: n.title,
           parentSuperId: n.parentSuperId || "",
-          parentTaskId: n.parentTaskId || "",
           subFolder: n.subFolder || "",
           superOpen: !!n.superOpen,
           db: !!n.db,
@@ -831,8 +815,6 @@
           n.prompt != null ? snapTextField(n.prompt) : null;
         const taskSnap =
           n.task != null ? snapTextField(n.task) : null;
-        const goalSnap =
-          n.kind === "task" ? snapTextField(n.goal) : null;
         /* 函数节点的 JS 函数体（node.jscode）与 prompt / task 同属正文口径 */
         const jscodeSnap = isFunctionNode(n) ? snapTextField(n.jscode) : null;
         const node = {
@@ -950,10 +932,7 @@
             : undefined,
         ctrlAction: n.kind === "control" ? n.ctrlAction || "run" : undefined,
         ctrlFillOnly: n.kind === "control" ? !!n.ctrlFillOnly : undefined,
-        ctrlRole: n.kind === "control" ? n.ctrlRole || undefined : undefined,
-        ctrlPinned: n.kind === "control" && n.ctrlPinned ? true : undefined,
         judgeResult: n.kind === "judge" ? n.judgeResult || undefined : undefined,
-        parentTaskId: n.parentTaskId || undefined,
         parentSuperId: n.parentSuperId || undefined,
         /* 局部视图（scope）里嵌套更深的子块：它的直接宿主可能被 ids 等再收窄掉，
            这里补一句「谁真正围住它」，避免模型按缺省值误判层级 */
@@ -1060,6 +1039,7 @@
            参数端子的端子号是哨兵值 PARAM_IN_INDEX（不进 0..N-1 的顺序端口）。 */
         paramKeys: snapshotParamKeysOf(H, n, o.detail),
         paramStrict: n._npStrict ? true : undefined,
+        useCloudCompute: n.useCloudCompute ? true : undefined,
         execPath:
           n.kind === "execute" ? String(n.execPath || "") || undefined : undefined,      execIcon:
           n.kind === "execute" ? execIconKeyOf(n) || undefined : undefined,
@@ -1090,26 +1070,69 @@
         counterCount: n.kind === "counter" ? n.counterCount || 0 : undefined,
         mutexInputs: n.kind === "mutex" ? n.mutexInputs || 2 : undefined,
         mutexMode: n.kind === "mutex" ? n.mutexMode || "first" : undefined,
-        /* video_gen / music_gen 配置（agent 可读可改） */
+        /* video_gen 配置（agent 可读可改） */
         videoMode: n.kind === "video_gen" ? n.videoMode || "fl2va" : undefined,
-        /* 自建 ComfyUI 工作流：非空 = 该节点走工作流库分支（内置参数失效） */
+        /* 自建 ComfyUI 工作流（覆盖 video_gen / flux3klein_gen / qwenimage_gen / infinitetalk_gen）：
+           非空 = 该节点走自定义工作流（注意仅 workflowId 非空时才输出字段，空时保持 undefined 零改动） */
         workflowId:
           n.kind === "video_gen" && String(n.workflowId || "").trim()
             ? String(n.workflowId).trim()
-            : undefined,
+            : (n.kind === "flux3klein_gen" ||
+                  n.kind === "qwenimage_gen" ||
+                  n.kind === "infinitetalk_gen") &&
+                String(n.workflowId || "").trim()
+              ? String(n.workflowId).trim()
+              : undefined,
         wfTitle:
-          n.kind === "video_gen" && isCustomVideoGen(n)
+          (n.kind === "video_gen" ||
+            n.kind === "flux3klein_gen" ||
+            n.kind === "qwenimage_gen" ||
+            n.kind === "infinitetalk_gen") &&
+          String(n.workflowId || "").trim()
             ? String((n.wfMeta && n.wfMeta.title) || "")
             : undefined,
         wfParams:
-          n.kind === "video_gen" && isCustomVideoGen(n)
-            ? (Array.isArray(n.wfParams) ? n.wfParams : []).map((p) => ({
-                key: p.key,
-                type: p.type,
-                label: p.label,
-                port: h3WfPortOf(n, p.key),
-                source: p.source,
-              }))
+          (n.kind === "video_gen" ||
+            n.kind === "flux3klein_gen" ||
+            n.kind === "qwenimage_gen" ||
+            n.kind === "infinitetalk_gen") &&
+          String(n.workflowId || "").trim()
+            ? (Array.isArray(n.wfParams) ? n.wfParams : []).map((p) => {
+                const portIdx =
+                  n.kind === "video_gen"
+                    ? h3WfPortOf(n, p.key)
+                    : p.exposure === "panel"
+                      ? null
+                      : (Array.isArray(n.wfParams) ? n.wfParams : [])
+                          .filter((x) => x && x.exposure !== "panel")
+                          .findIndex((x) => x.key === p.key) + 1 || null;
+                return {
+                  key: p.key,
+                  type: p.type,
+                  label: p.label,
+                  exposure: p.exposure || undefined,
+                  port: portIdx,
+                  source: p.source,
+                };
+              })
+            : undefined,
+        wfOutputs:
+          (n.kind === "video_gen" ||
+            n.kind === "flux3klein_gen" ||
+            n.kind === "qwenimage_gen" ||
+            n.kind === "infinitetalk_gen") &&
+          String(n.workflowId || "").trim() &&
+          Array.isArray(n.wfOutputs) &&
+          n.wfOutputs.length
+            ? n.wfOutputs
+                .filter((o) => o && o.enabled !== false)
+                .map((o, i) => ({
+                  index: i,
+                  key: o.key || "out_" + i,
+                  nodeId: String(o.nodeId || ""),
+                  kind: o.kind || "image",
+                  label: String(o.label || ""),
+                }))
             : undefined,
         duration:
           n.kind === "video_gen" || n.kind === "remotion"
@@ -1125,7 +1148,6 @@
           n.kind === "video_gen" ? n.postInterp !== false : undefined,
         attempts:
           n.kind === "video_gen" ||
-          n.kind === "music_gen" ||
           n.kind === "yue_gen" ||
           n.kind === "breeze_gen" ||
           n.kind === "remotion"
@@ -1133,7 +1155,6 @@
             : undefined,
         outputPath:
           n.kind === "video_gen" ||
-          n.kind === "music_gen" ||
           n.kind === "yue_gen" ||
           n.kind === "breeze_gen" ||
           n.kind === "remotion"
@@ -1148,6 +1169,11 @@
             ? String(n.lyrics || "").slice(0, 6000)
             : undefined,
         abc: n.kind === "yue_gen" ? String(n.abc || "").slice(0, 6000) : undefined,
+        /* 引导强度：0 / 缺省 = 用后端默认（YuE2 的 cfgScale） */
+        cfgScale:
+          n.kind === "yue_gen" && Number(n.cfgScale) > 0
+            ? Math.min(10, Math.max(0.1, Number(n.cfgScale)))
+            : undefined,
         yueStatus:
           n.kind === "yue_gen"
             ? String(n.yueStatus || "").slice(0, 200) || undefined
@@ -1211,16 +1237,9 @@
           n.kind === "remotion" ? remotionContractOf(n) : undefined,
         remotionBuiltAt:
           n.kind === "remotion" ? Number(n.remotionBuiltAt) || undefined : undefined,
-        goal: goalSnap ? goalSnap.text : undefined,
-        goalLen: goalSnap ? goalSnap.textLen : undefined,
-        steps:
-          n.kind === "task"
-            ? (n.steps || []).map((s) => (s && s.title) || "")
-            : undefined,
         /* 素材节点（kind "asset"）：绑定 + 内容条目清单一起回读 —— 条目即端子，
            第 i 入 ↔ 第 i 出。缺了这一段，Agent 读到的素材节点配置是空的。 */
         assetItems: snapshotAssetNodeOf(H, n),
-        taskStatus: n.kind === "task" ? n.taskStatus || "pending" : undefined,
         };
         /* 带端口表的节点（proc_image / video_gen / remotion / judge / 工具 · 函数 /
            super 边界 / 素材节点 / 有末位控制出的处理类节点）：standard 与 full 档直接带
@@ -1344,7 +1363,7 @@
   }
 
   /* 画布真源的规范化文本：键按字典序排（对象字面量顺序无关），
-     节点正文只取长度（textLen / promptLen / taskLen / goalLen / jscodeLen）。 */
+     节点正文只取长度（textLen / promptLen / taskLen / jscodeLen）。 */
   function snapshotHashSource(H, snapOrWf) {
     const S = H.state;
     const wf = snapOrWf && (snapOrWf.nodes || snapOrWf.wires) ? snapOrWf : S.wf || {};

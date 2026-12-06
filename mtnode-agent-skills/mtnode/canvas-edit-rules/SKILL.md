@@ -17,7 +17,7 @@ description: 建图 / 连线 / 批量的完整硬规则（kind、super 端子、
 
 ## create.kind 速查
 
-create.kind 速查：输入 input_text / input_image / input_audio / input_video / input_file（媒体输入由用户自己选文件，数据端子值 = file:/// URL，可直接连给需要媒体参考的端子）· 处理 proc_text / proc_image / agent_task（智能节点）/ db_table · 质检 qa_text / qa_image / qa_video / qa_audio / qa_file（按 JSON 评分标准打分 + 通过 / 未过门禁，见下）· 生成 music_gen / tts_gen / video_gen / remotion / flux3klein_gen（本机 FLUX 3 Image Klein 图像生成 / 编辑）· 保存 save（旧别名 save_text / save_image）/ save_pdf（文本 → PDF，见下「保存类节点」）· 批次 split / merge · 控制 control / judge / task · 节拍等待 wait_file / timer / delayer / sequencer / gate / splitter / counter / mutex · 容器与广播 super / db_replica / global / execute（执行节点绑 execPath，无数据端子）· 计算 tool / function（参数即端子）。
+create.kind 速查：输入 input_text / input_image / input_audio / input_video / input_file（媒体输入由用户自己选文件，数据端子值 = file:/// URL，可直接连给需要媒体参考的端子）· 处理 proc_text / proc_image / agent_task（智能节点）/ db_table · 质检 qa_text / qa_image / qa_video / qa_audio / qa_file（按 JSON 评分标准打分 + 通过 / 未过门禁，见下）· 生成 yue_gen / video_gen / remotion / flux3klein_gen（本机 FLUX 3 Image Klein 图像生成 / 编辑）· 保存 save（旧别名 save_text / save_image）/ save_pdf（文本 → PDF，见下「保存类节点」）· 批次 split / merge · 控制 control / judge · 节拍等待 wait_file / timer / delayer / sequencer / gate / splitter / counter / mutex · 容器与广播 super / db_replica / global / execute（执行节点绑 execPath，无数据端子）· 计算 tool / function（参数即端子）。
 
 MT 音频频谱分析 `audio_spectrum`（本机 numpy 后端 · 无权重 / 纯 CPU）：**1 进 3 出** —— 入 0 = 音频或视频（**只有这一颗数据端子**，视频只取音轨；值是本机路径 / `file:///` URL），没有控制输入；出 0 = 分析结果 JSON（文本，自带 `fieldGuide` 字段字典：`beatGrid.beatsSec` / `downbeatsSec` / `sections[]` / `onsets.events[]` / `edit.cutPoints` / `warnings`，逐拍与逐事件明细在 `fullJsonPath`）、出 1 = 频谱图 PNG（图像值，接 `save_image` 即落盘）、出 2 = 控制输出（分析完成后触发下游）。要点：卡点只读 `beatsSec`，别用 `bpm` 乘时间轴；先看 `beatGrid.gridConfidence`（<0.8 或出现 `NO_GRID` / `TEMPO_HALF_DOUBLE` 就按段落剪）；参数（detail / onsetsLimit / 段落算法 / 可视化 / 缓存）只能由用户在 ⚙ 里改，agent 改不了也别硬塞 options 端子（它没有）。首次 ▶ 会先准备 numpy 后端（几十秒，状态行会写），失败看节点头部 **▤** 打开的 `console.log`。
 
@@ -29,7 +29,7 @@ MT 音频频谱分析 `audio_spectrum`（本机 numpy 后端 · 无权重 / 纯 
 
 ## 硬规则（误接线主要来源）
 
-- task 自带固定 start / endSuccess / endFail（勿删）：活儿非平凡先建 task 当计划，实现用 parentTaskId 放进去，控制线必须从 start 走到成功或失败终点；judge 只有两个输出：fromIndex 0 = YES、1 = NO。
+- judge 只有两个输出：fromIndex 0 = YES、1 = NO。
 - super 用 parentSuperId 打包（需 canvas_super）：对外只暴露边界输入/输出端子。
 - **跨节点层是硬规则（不是建议）**：一条数据线只允许落在「同一层」（两端 parentSuperId 相同）或「节点层 ↔ 它的直属子节点」这条边界上。跨层一律走逐层链：`层内节点 → 直属壳的输出端子 → … → 最外壳 → 最外壳 → … → 目标壳的输入端子 → 层内节点`，每一段只连直接父子，绝不越级；同壳两颗兄弟节点直接连，不碰边界端子。connect / superConnect 遇到跨层会自动改写成这条链（静默，不必手拼桥接线；同一对重复调用不新建线）；方案落不下来（端子满 / 回路 / 嵌套错）就整对拒绝并给 warning，绝不留半截线。**任何入口都不许留下「层内节点直连层外」的线**：落线总闸会拦，读档与每次编辑后也会静默清掉。
 - tool / function 节点：参数表就是端子表——输入端子 0 = 控制入、1..N = 按顺序的各入参；输出端子 0..M-1 = 各出参、末位 = 控制出。fromIndex / toIndex 按这份表数（目标的 toIndex 0 = 控制入）；数组端子看参数的 list 说明；传 inputs / outputs = 整体替换该表，删参数会让已连的端子改指别的参数，改完提醒用户复核连线。
@@ -37,7 +37,7 @@ MT 音频频谱分析 `audio_spectrum`（本机 numpy 后端 · 无权重 / 纯 
 - @引用：连线源在 prompt/task 里写 @标题；引用全局广播须同时 (1) 源接进 kind "global"、(2) 消费节点 globalRefs:true、(3) prompt/task 里 @源标题——只有被明文 @ 命中的才注入；@标签名 注入带该标签的全部节点内容。为节点写 prompt/task 而要用别的节点的内容时，一律写 @标题（连线源），不要粘贴正文——粘贴的不随上游重跑更新。素材节点本身不是 @ 候选：写它的内容条目标题（＝端子名）只引那一条，且只有已连线接进本节点的端子条目可引。
 - **图像同样要走 @**：一张图（input_image、上游生成的图、素材里的图像条目）要参与本节点这次运行，prompt/task 里必须写 @图像节点标题（素材写 @条目标题）。只把线接到图像端口、prompt 里不 @，模型拿不到「这张图是谁、用在哪」的指代，等于没引用（节点看不到那张图）。建完工作流逐条回读 prompt，确认每张图都有对应 @；要按顺序指代就在 @ 之后写「第 N 张」（N 以运行时下发顺序为准，@ 引用图排在连线图之前）。
 - 智能节点（agent_task、开了 agent 的 proc_text）自己会写文件：其后绝不接 save（会把会话噪声落盘），也别当数据输入连给别人——让它写文档，再用 wait_file 以控制线挡住下游（它不收数据输入、不输出值，只有末位那颗专用控制端子能接控制线），后续节点自己读约定路径。
-- save 只接在普通（非智能）proc_text / proc_image / flux3klein_gen 之后（flux3klein_gen 的图像从输出端口 0 出，可直连 save 落 .png）；music_gen / yue_gen / breeze_gen / video_gen 由节点自己的 outputPath 直接写出音 / 视频，不配 save；remotion 例外：无 outputPath，mp4 由下游 save 落盘（.mp4 结尾）。**保存类节点（save / save_pdf）本身有 1 个数据输出端子＝本次保存的那份内容**（与落盘内容一致），可继续往下游接、也能被 @ 引用；详见下面「保存类节点」。
+- save 只接在普通（非智能）proc_text / proc_image / flux3klein_gen 之后（flux3klein_gen 的图像从输出端口 0 出，可直连 save 落 .png）；yue_gen / breeze_gen / video_gen 由节点自己的 outputPath 直接写出音 / 视频，不配 save；remotion 例外：无 outputPath，mp4 由下游 save 落盘（.mp4 结尾）。**保存类节点（save / save_pdf）本身有 1 个数据输出端子＝本次保存的那份内容**（与落盘内容一致），可继续往下游接、也能被 @ 引用；详见下面「保存类节点」。
 - 图像生成节点（proc_image / flux3klein_gen）每次运行只出 1 张图：要多图就一条批量项出一张、或用多个节点、或 attempts N。
 - proc_image（图像处理/生成）节点可开透明背景：用户要透明底成品（贴纸 / 图标 / 精灵 / 立绘 / 抠好的主体）时，把该 proc_image 节点的 bgRmOn 置 true 即可——正常写主体提示词，内部先出纯黑基准、再严格复刻纯白并差分出 Alpha（带透明 PNG）；约 2 倍 Token，且只有能把基准图当参考图下发的服务商（OpenAI 兼容 / Stability 生图）才会抠图，其余自动跳过。不需要透明底或换回单张就置 false。
 - batchMode "batch" = 每条一次运行、每次只看该条：严禁把整批 N 条又全部塞进每次运行（≈N² 次调用）；只处理其中一项先接 split，要一次看全部才用 "agg"。逐条批量优先普通 proc_text / proc_image（智能节点只用于 agg）。细则见技能 mtnode-canvas-batch-safety。
@@ -58,11 +58,11 @@ MT 音频频谱分析 `audio_spectrum`（本机 numpy 后端 · 无权重 / 纯 
 - **节点层（super）的「组」输出端子（端子号 9003）**：节点层右侧输出端子排最末多出这一颗（形态同普通输出端子），拖到上面那颗组输入端子即可。它同样是一条**组线**（线记成 `from: <层id> · fromIndex: 9003 · sup: <层id>`），只吃组输入端子、不占 0..M-1 顺序输出、不参与取值与补跑、不会触发层内节点运行。注入的清单是**层内部所有节点 + 层级结构**（层自己一行，内部节点缩进，子层再缩进一级；每行 标题 · 类型 · 描述 · id），只给清单不给正文。层被删或层里节点被搬空，这条线自动断开。用 `connectLayerGroup(<层id>, <目标节点id>)` 接线。
 - `ports` / `portRule.now` 只列**当下真实存在**的端子：没连线的节点是「端口 0（数据槽）+ 末位控制端子」两颗，据此断定「没有图像参考端子」是错的。
 - **不要用「先试连一条线、再看回执 warnings」反推接法**：一次读图就读全了，试连既多一轮往返又可能真接错。
-- 控制类 / 固定端口类（control / wait_file / timer / gate / judge / task / video_gen / remotion / breeze_gen / super / tool / function / 素材）端子由结构或参数钉死，按 `ports` 读即可。
+- 控制类 / 固定端口类（control / wait_file / timer / gate / judge / video_gen / remotion / breeze_gen / super / tool / function / 素材）端子由结构或参数钉死，按 `ports` 读即可。
 
 ## 参数端子（一份 JSON 覆写节点配置）
 
-所有**插件节点**与**存在配置的节点**（= 已登记 ⚙ 设置窗，减去排除表：control / judge / gate / splitter / counter / mutex / sequencer / delayer / timer / wait_file / net_recv / net_send / input_* / asset / super / deliver / ltout / ltart / db_*）在输入端**最末位**都有一颗独立的「参数」端子；`tool` / `function` 也有（口径不同，见本节末段）。它不占 0..N-1 的顺序端口，端子号恒为 **9001**（哨兵值）——所以既有连线号码一颗都不会被它挤动，老画布零迁移。
+所有**插件节点**与**存在配置的节点**（= 已登记 ⚙ 设置窗，减去排除表：control / judge / gate / splitter / counter / mutex / sequencer / delayer / timer / wait_file / net_recv / net_send / input_* / asset / super / db_*）在输入端**最末位**都有一颗独立的「参数」端子；`tool` / `function` 也有（口径不同，见本节末段）。它不占 0..N-1 的顺序端口，端子号恒为 **9001**（哨兵值）——所以既有连线号码一颗都不会被它挤动，老画布零迁移。
 
 - **它收什么**：只接文本来源（input_text / proc_text / 变量等），正文是一份 JSON **对象**。多份参数线按接线顺序**深合并**、同键后者胜；嵌套对象逐层合；数组整体替换；`null` = 该键恢复节点默认值；不支持删键。
 - **键名**：只能是该节点的配置字段正式名（camelCase：`savePath` / `outputPath` / `size` / `imgQuality` / `duration` / `temperature`…），**区分大小写，不接受 snake_case / kebab-case 变体**（写错 = 未知键）。`canvas_get`（standard / full）对该节点回 `paramKeys` —— 想知道能写哪些键就读它，不要猜；每个键的含义见节点 ⚙「参数覆写」右上的文档按钮（用户界面里的同一份说明）。
@@ -116,9 +116,9 @@ FLUX 3 Image Klein（5.6B 蒸馏）跑在用户本机的独立 ComfyUI 后端（
 ### 节点属性（create / update 共用同一份表；kind 建好即不可改，update 省略的键保持原样、数组整体替换）
 
 - 定位与引用：`title` 唯一标题（就是 @标题 引用的名字）· `tags` 供 @标签名 引用 · `alias` 只在本调用内有效 · `x` / `y` 只当起始锚点（改结构会自动排版）。
-- 文本与提示：`text`（input_text 正文；remotion 的「功能说明」也在这里，构建 Agent 与运行期都不读它）· `prompt`（proc_text / proc_image 提示词，也是 judge 判据）· `task` / `goal` / `steps`（agent_task 与 task 的任务描述 / 本步目标 / 有序子步骤标题）。
+- 文本与提示：`text`（input_text 正文；remotion 的「功能说明」也在这里，构建 Agent 与运行期都不读它）· `prompt`（proc_text / proc_image 提示词，也是 judge 判据）· `task`（agent_task 的任务描述）。
 - @引用：`refs` 把 @标题 / @标签名 补进本节点 prompt/task；`globalRefs:true` 才收全局广播（还须接 kind "global" 且明文 @）。
-- 层级与 scope：`parentTaskId` 放进某 task 内部（父 task 先建）· `parentSuperId` 放进某 super 内部（需 canvas_super）· `scope` 只改某颗壳内部（id / 唯一标题，"global" = 整图）+ `scopeDepth`（direct = 壳 + 直接子节点，默认；all = 整棵子树）。
+- 层级与 scope：`parentSuperId` 放进某 super 内部（需 canvas_super）· `scope` 只改某颗壳内部（id / 唯一标题，"global" = 整图）+ `scopeDepth`（direct = 壳 + 直接子节点，默认；all = 整棵子树）。
 - super：`note` 卡片说明（开发节点必须【功能】+【实现】两段、≤200 字）· `expandW` / `expandH` 展开态尺寸 · `subFolder` 内部节点落点的相对子目录 · `superOpen` 展开态 · `db` 标数据库节点（编译后出 db_replica）+ `dbMode`（super = 画布式 / db = 控制台）。
 - dev（super + dev:true，完整规范见技能 mtnode-dev-architect）：`devPath` 项目根绝对路径（子块就近继承）· `devStatus` pending / wip / done · `devKind` module → file → class / interface / enum · `devColor` 外框色 #rrggbb（勿自创色值）· `devModel` / `devProvider` / `devPreset` / `devEffort`（low / medium / high / xhigh / max / ""；devProvider 是 devModel 的路由、可省，模型 / 预设 / 思考强度三项各自就近向上继承、互不牵连）· `devFiles` 核心文件（≤10 条 · 相对 devPath）。
 - execute / function：`execPath` 本机可执行文件绝对路径（.exe / .bat / .cmd / .lnk，无数据端子）· `execIcon` auto / rocket / gear / terminal / play / bolt / wrench / folder / file / power · `execColor` · `fnName` 函数名 · `description` 用途说明 · `jscode` 函数体（`input = { 参数名: 值 }`，图像是 `{kind:"image", path}`，`return { 输出参数名: 值 }`）· `inputs` / `outputs` 传完整数组即整体替换端子表（删参数会让已连的端子改指别的参数，改完提醒用户复核连线）。
@@ -130,13 +130,13 @@ FLUX 3 Image Klein（5.6B 蒸馏）跑在用户本机的独立 ComfyUI 后端（
 - timer：`timerMode` once / interval / cron · `timerAt` once 的本地时间 "YYYY-MM-DDTHH:mm" · `timerEverySec` interval 间隔 1–604800 · `timerCron` 5 段 "min hour dom mon dow" · `timerArmed` 是否上膛。
 - 节拍 / 分流：`delaySec` 延时秒 · `seqOutputs` 顺序输出数 2–8 · `seqGapSec` 输出间隔秒 · `gateInputs` AND 输入数 2–8 · `splitOutputs` 并行输出数 2–8 · `counterEvery` 每 N 次放行 2–99 · `counterCount` · `mutexInputs` 输入数 2–8 · `mutexMode` first / priority / random（哪个输入胜出）。
 - 网络：`netChannel` 通道号 0–65535 · `netProto` tcp / udp · `netHost` 地址 · `netPort` 端口（0 = 全局设置）· `netAutoListen` 启动即监听。
-- control / db_replica：`ctrlAction` 只建 run、不要建 clear · `ctrlRole` start / endSuccess / endFail（task 自带三端勿删）· `ctrlPinned` · `ctrlFillOnly` 只填数据不触发运行 · `dbNodeId` 镜像的数据库 super id · `dbName` 源数据库显示名。
+- control / db_replica：`ctrlAction` 只建 run、不要建 clear · `ctrlFillOnly` 只填数据不触发运行 · `dbNodeId` 镜像的数据库 super id · `dbName` 源数据库显示名。
 - 生成类通用：`attempts` 抽卡次数 1–10（每次执行 seed+1）· `outputPath` 输出路径（.mp4 / .wav / .flac / .mp3，扩展名按媒体类型强制）· `duration` video_gen 4–15 / remotion 1–60 · `outputRes` auto / 480p / 720p / 1080p · `postEnabled` 超分补帧 · `postInterp` RIFE 补帧 · `workflowId` 自建 ComfyUI 工作流库 id（勿编造）。
 - breeze_gen：`voice` 音色 id（留空 = 用端子参考音频）· `breezeVoice` 同义（两个都收）· `breezeMode` auto / clone / design / direction · `breezeInstruction` 性格与语气 · `breezeCfgScale` 指令跟随强度 0.1–10（默认 4）· `breezeSeed` 随机种子（默认 42）· `breezeFormat` wav / flac / mp3（默认 wav）· 角色 / 组走**名称参数** `breezePreset`（角色名称或 id）+ `breezeGroup`（组名 / 「第 N 组」/ 组 id；不给 = 该角色第一组）：运行期临时翻译成 presetId / presetGroupId，跑完恢复、不写回节点；对不上就报错并停止这次合成（绝不默默换声）。
 - yue_gen：`style` 风格提示词（端口 0）· `lyrics` 歌词正文（端口 1）· `abc` ABC 谱面（端口 2，可选）· `cot` full（默认）/ melody / off。
 - video_gen 端子（`videoMode`）：控制输入恒为端口 0 = 第一个端子，数据端口从 1 起且与「端子号 / 数据槽号」同号 —— `fl2va` = 控制(0) · 提示词(1) · 首帧(2) · 末帧(3)；`r2v` = 控制(0) · 提示词(1) · 参考图 I1–I9(2–10) · 参考视频 V1–V3(11–13) · 参考音频 A1–A3(14–16)；自建工作流（workflowId 非空）= 控制(0) · 文本(1) · 素材(2+)，端子按该工作流参数重排。connect 的 `toIndex` / `fromIndex` 是 0 起始下标，就等于括号里的号。
 - proc_image 的图像参数：`maskOn` = 蒙版局部重绘（透明区才重绘，只认第 1 张 image）；maskPath 必须由用户在节点头部蒙版编辑器里涂，Agent 不能代画；需图像输入 + OpenAI 兼容图像服务商，与 `ratioLockOn` 同时开时以蒙版为准，且请求 size 被钉成首张参考图的像素尺寸。`bgRmOn` = 差分抠图出带 Alpha 的 PNG（先出纯黑基准、再复刻纯白逐像素差分，约 2 倍 Token；只有接受「基准图当参考图」的服务商才抠得动）。`imgQuality` 直传 quality（low / medium / high / xhigh / max；空 = 服务商按 auto；旧版 DALL·E 的 standard / hd 不要传）。`imgBackground: "transparent"` 直出 Alpha PNG（自动补「背景透明」提示词并禁用 bgRmOn）。`size` 合法值用 canvas_get `sections:["refs"]` 取，缺省 2048x1360。
-- 输出路径：`outputPath` 扩展名按媒体类型强制（.mp4 / .wav / .flac / .mp3）；flux3klein_gen / proc_image 没有这个字段（结果落资产目录、从输出端口 0 交出）。music_gen / yue_gen / breeze_gen / video_gen 由节点自己的 outputPath 直接写出，不配 save；remotion 例外：无 outputPath，mp4 由下游 save 落盘。
+- 输出路径：`outputPath` 扩展名按媒体类型强制（.mp4 / .wav / .flac / .mp3）；flux3klein_gen / proc_image 没有这个字段（结果落资产目录、从输出端口 0 交出）。yue_gen / breeze_gen / video_gen 由节点自己的 outputPath 直接写出，不配 save；remotion 例外：无 outputPath，mp4 由下游 save 落盘。
 - remotion：`remotionSize` 分辨率（宽x高）· `fps` 帧率 1–60 · `duration` 1–60 · `text` 功能说明（构建 Agent 与运行期都不读）· `remotionBuildNote` 构建需求（唯一进构建 Agent 的输入；空 = 还没写过）· `tsx` Composition.tsx 全文（必须导出 Main；给了就按它渲染、不调模型，传空串回到固化工程 / 内置版面）· `remotionFiles` 源码树 `{ 相对 src/ 的路径: 源码 }`（入口必须是 Composition.tsx，不许 ../ 越界；写入时跑与源码编辑器「保存并校验」同一条静态校验，通过就重算端子契约并把同 key 接线搬过去，未通过则源码照样保存、端子留上一版、原因写进 warnings；与 tsx 同时给时以它为准）· `remotionInputs` 端子契约 `[{key,kind,label,list,required,default}]`（kind = image / audio / video / text / number / boolean / json；通常由源码 `export const inputs` 派生，显式给出即以它为准重建端子，同 key 的接线跟着 key 搬迁，消失的 key 断线）· `backgroundColor` 内置台词卡版面左侧底色（#rrggbb）。
 - 绘制（createMarks / marks / updateMarks）：`kind` text / box / arrow · `alias` 本调用内局部名（updateMarks / removeMarks / group 引用它）· `label` box 标题（title 同义）· `text` text 正文 · `around` box 框住哪些节点（id / alias / 标题；排版后贴合它们再加 pad）+ `pad` 留白（默认 36）· `x` / `y` / `w` / `h` · `x2` / `y2` arrow 终点 · `color` #rrggbb（取 canvas_get 的 markColors）· `fontSize` 字号 10–48 · `stroke` 线宽 1–8。updateMarks 按 id / alias / 精确正文（title）定位，其余字段沿用 createMarks[] 那份表。
 
@@ -148,4 +148,4 @@ FLUX 3 Image Klein（5.6B 蒸馏）跑在用户本机的独立 ComfyUI 后端（
 - 媒体槽位：breeze_gen 0 = 待合成文本 · 1 = 参考音频 · 2 = 参考文稿 · 3 = 指令 · 4 = 控制输入；video_gen 见上（fl2va / r2v 表）；remotion 端子无差别（连一条多一个，数据线与控制线共用、先占先得；功能说明在节点 `text`、构建需求在 `remotionBuildNote`，都不占端子；视频 / 图片 → 主素材、音频 → 语音、文本 → 台词）；save 0 / 1 按入线类型。
 - 接进已占用的普通端子 = 顶掉旧线（同类换同类，旧线进撤销栈，回执里该对线带 `replaced`）；参数端子 / 数组端子 / 动态专用控制端子可多线、不替换；类型不符仍是错（旧线不动）；省略 toIndex 走自动落点。
 
-生成类节点的共同口径（music_gen / yue_gen / breeze_gen / video_gen 的 outputPath、抽卡 + seed、全局锁、媒体输入走 file:///）另见技能 mtnode-media-gen-nodes。
+生成类节点的共同口径（yue_gen / breeze_gen / video_gen 的 outputPath、抽卡 + seed、全局锁、媒体输入走 file:///）另见技能 mtnode-media-gen-nodes。

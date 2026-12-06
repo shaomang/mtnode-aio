@@ -23,12 +23,6 @@
  * 坏档：JSON 解析失败绝不静默丢掉 —— 原样备份成 ai-facts.json.bak 再当空库；文件本身保持不动，
  * 等下一次写入才重写（与渲染层同口径）。
  *
- * 迁移（一次性、幂等）：首次载入本库时，若旧「长期记忆」SQLite（<数据目录>/longtask/memory.db
- * 的 mem 表）还有数据，就按「标题 + 来源（src）」去重后全量导入本文件 —— 保留原 created /
- * updated，命中计数 hits / lastHit 初始化为 0（新库还没被查过）；导入成功后**删表**
- * （longtask-store 的 dropMemTable）并保留 memory.db 文件作备份（不删）。表删掉之后第二次载入
- * 自然什么都发现不了 —— 幂等靠「表已不在」+「标题 + 来源去重」两层，不靠计数标记。
- *
  * 渲染层没有 fs：一切经 IPC（preload 白名单桥 api.aiFactsPathOf / aiFactsLoad / aiFactsSave）。
  * ─────────────────────────────────────────────────────────────────────────── */
 
@@ -36,7 +30,6 @@ const fs = require("fs");
 const path = require("path");
 const { app, ipcMain } = require("electron");
 const { writeJson } = require("./config-providers.js");
-const longtask = require("./longtask-store.js");
 
 let t = (s) => String(s == null ? "" : s);
 
@@ -48,7 +41,6 @@ const VERSION = 1;
 const CAP_DEFAULT = 100;
 const CAP_MIN = 1;
 const CAP_MAX = 1000; /* 与渲染层同一硬闸：手打一个 1e9 会让淘汰把库清空 */
-const MERGE_SEP = "\u0000"; /* 去重键的分隔符：标题与来源都可能是任意文本 */
 
 function bad(msg, reason) {
   return { ok: false, reason: reason || "", error: String(msg || "") };
@@ -185,96 +177,6 @@ function readFixed(file) {
   return { exists: true, data: normData(parsed), backup: "", error: "" };
 }
 
-/* ── 迁移：旧 SQLite 长期记忆 → 本文件 ─────────────────────────────────── */
-
-/* mem 行 → AI 事实库条目（字段映射唯一真源）：
-   title → title、body → text、src → src（去重键的一半）、pinned → pinned、
-   created / updated 原样保留、hits / lastHit 初始化为 0。 */
-function memToEntry(row) {
-  const r = row && typeof row === "object" ? row : {};
-  const title = str(r.title).trim();
-  const text = str(r.body);
-  if (!title && !text.trim()) return null; /* 标题与正文都空的脏行丢掉 */
-  return {
-    id: str(r.id).trim(),
-    title: title,
-    text: text,
-    src: str(r.src),
-    hits: 0,
-    lastHit: 0,
-    pinned: !!r.pinned,
-    createdAt: Math.max(0, Number(r.created) || 0),
-    updatedAt: Math.max(0, Number(r.updated) || 0),
-  };
-}
-/* 去重键：归一化标题 + 来源；两者都空 → 空串（不参与去重，避免把一堆无标题条目并成一条）。 */
-function mergeKey(e) {
-  const k = normTitle(e && e.title);
-  const s = str(e && e.src).trim();
-  if (!k && !s) return "";
-  return k + MERGE_SEP + s;
-}
-/* 幂等合并：已有的（标题 + 来源）与新导入的这一批内部都去重；id 撞车就换一个新 id。 */
-function mergeMemEntries(data, rows) {
-  const seen = Object.create(null);
-  const ids = Object.create(null);
-  for (const e of data.entries) {
-    ids[str(e.id)] = 1;
-    const k = mergeKey(e);
-    if (k) seen[k] = 1;
-  }
-  let imported = 0;
-  let skipped = 0;
-  for (const row of Array.isArray(rows) ? rows : []) {
-    const e = normEntry(memToEntry(row));
-    if (!e) {
-      skipped++;
-      continue;
-    }
-    const k = mergeKey(e);
-    if (k && seen[k]) {
-      skipped++;
-      continue;
-    }
-    if (ids[str(e.id)]) e.id = genId();
-    ids[str(e.id)] = 1;
-    if (k) seen[k] = 1;
-    data.entries.push(e);
-    imported++;
-  }
-  return { imported: imported, skipped: skipped };
-}
-/* 一次性迁移：有旧数据才写盘；写盘成功才删表。失败**绝不**删表（下次载入按标题 + 来源
-   去重重跑，不会留下半份数据）。返回 { ok, imported, skipped, dropped, source, error }。 */
-function migrateMemOnce(file, data) {
-  let ex = null;
-  try {
-    ex = longtask.exportMemAll();
-  } catch (err) {
-    return { ok: false, imported: 0, skipped: 0, dropped: false, source: "sqlite", error: String((err && err.message) || err) };
-  }
-  if (!ex || ex.ok === false)
-    return { ok: false, imported: 0, skipped: 0, dropped: false, source: "sqlite", error: str(ex && ex.error) };
-  if (!ex.exists || !ex.items.length)
-    return { ok: true, imported: 0, skipped: 0, dropped: false, source: "none", error: "" };
-  const m = mergeMemEntries(data, ex.items);
-  try {
-    writeData(file, data);
-  } catch (err) {
-    return { ok: false, imported: m.imported, skipped: m.skipped, dropped: false, source: "sqlite", error: String((err && err.message) || err) };
-  }
-  const dr = longtask.dropMemTable();
-  const dropped = !!(dr && dr.ok !== false);
-  return {
-    ok: dropped,
-    imported: m.imported,
-    skipped: m.skipped,
-    dropped: dropped,
-    source: "sqlite",
-    error: dropped ? "" : str((dr && dr.error) || t("旧记忆库删表失败")),
-  };
-}
-
 /* ── 对外动作（IPC 与测试共用同一份实现）────────────────────────────────── */
 function argDir(arg) {
   if (typeof arg === "string") return arg;
@@ -285,9 +187,8 @@ function pathOf(canvasDir) {
   if (!fixed.ok) return { ok: false, reason: fixed.reason, error: fixed.error, dir: "", file: "" };
   return { ok: true, reason: "", error: "", dir: fixed.dir, file: fixed.file };
 }
-/* 载入：路径守卫 → 读固定文件（坏档先备份）→ 首次载入时把旧 SQLite 记忆全量导入。
-   migrate:false 只读不迁移（左栏条数之类的只读探测不该触发迁移 —— 迁移只认真正的「载入」）。 */
-function load(canvasDir, opts) {
+/* 载入：路径守卫 → 读固定文件（坏档先备份）。 */
+function load(canvasDir, _opts) {
   const fixed = fixedFileOf(canvasDir);
   if (!fixed.ok)
     return {
@@ -302,9 +203,8 @@ function load(canvasDir, opts) {
       migration: null,
     };
   const r = readFixed(fixed.file);
-  const o = opts && typeof opts === "object" ? opts : {};
-  const migration = o.migrate === false ? null : migrateMemOnce(fixed.file, r.data);
-  const exists = r.exists || !!(migration && migration.ok !== false && migration.imported > 0);
+  const migration = null;
+  const exists = r.exists;
   return {
     ok: true,
     reason: "",

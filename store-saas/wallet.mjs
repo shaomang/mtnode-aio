@@ -93,6 +93,12 @@ export const LEDGER_TYPES = Object.freeze([
   "tip_in",
   "tip_revoke_out",
   "tip_revoke_in",
+  "compute_freeze",
+  "compute_settle_out",
+  "compute_settle_in",
+  "compute_fee",
+  "compute_refund",
+  "compute_relay_fee",
 ]);
 
 /**
@@ -217,6 +223,68 @@ export function createWallet(deps) {
           throw new Error("applyUserPatch 未注入");
         };
 
+  /* 算力共享按用户互斥锁（sorted 顺序加锁，防并发扣款/冻结/结算双花或丢账，且永不死锁） */
+  const userLocks = new Map();
+  async function withUserLocks(userIds, fn) {
+    const ids = Array.from(
+      new Set((Array.isArray(userIds) ? userIds : [userIds]).map((x) => String(x || "")).filter(Boolean)),
+    ).sort();
+    if (!ids.length) return await fn();
+    const releases = [];
+    for (const id of ids) {
+      const prev = userLocks.get(id) || Promise.resolve();
+      let release;
+      const gate = new Promise((r) => {
+        release = r;
+      });
+      const tail = prev.then(() => gate, () => gate);
+      userLocks.set(id, tail);
+      await prev.catch(() => {});
+      releases.push({ id, tail, release });
+    }
+    try {
+      return await fn();
+    } finally {
+      for (const item of releases) {
+        if (userLocks.get(item.id) === item.tail) userLocks.delete(item.id);
+        item.release();
+      }
+    }
+  }
+
+  /* 算力流水 O(1) 幂等索引：避免随流水条数增长对全量 rechargeLedger 做 O(N) .find() */
+  let computeLedgerIndex = null;
+  function ensureComputeLedgerIndex() {
+    if (computeLedgerIndex) return computeLedgerIndex;
+    computeLedgerIndex = new Map();
+    for (const e of ledger()) {
+      indexComputeEntry(e);
+    }
+    return computeLedgerIndex;
+  }
+  function computeIndexKeys(e) {
+    if (!e || !e.orderId) return [];
+    if (e.type === "compute_freeze" || e.type === "compute_refund" || e.type === "compute_relay_fee") {
+      return [`${e.type}:${e.orderId}:${e.userId || ""}`];
+    }
+    if (e.type === "compute_settle_in") {
+      return [`compute_settle_in:${e.orderId}`];
+    }
+    return [];
+  }
+  function indexComputeEntry(e) {
+    if (!computeLedgerIndex) return;
+    for (const k of computeIndexKeys(e)) {
+      if (!computeLedgerIndex.has(k)) computeLedgerIndex.set(k, e);
+    }
+  }
+  function unindexComputeEntry(e) {
+    if (!computeLedgerIndex) return;
+    for (const k of computeIndexKeys(e)) {
+      if (computeLedgerIndex.get(k) === e) computeLedgerIndex.delete(k);
+    }
+  }
+
   function orders() {
     if (!Array.isArray(db.rechargeOrders)) db.rechargeOrders = [];
     return db.rechargeOrders;
@@ -271,6 +339,7 @@ export function createWallet(deps) {
       entry || {},
     );
     ledger().push(e);
+    indexComputeEntry(e);
     /* 钱相关：这一条**当场落盘 + fsync**（不再等整笔结束时的 saveDb 全量重写 db.json） */
     e.__flushed = hotAppendRows("rechargeLedger", [e]) || null;
     hotMarkDirty("rechargeLedger");
@@ -291,6 +360,7 @@ export function createWallet(deps) {
     /* 回滚一条流水 = 追加文件里那一行要作废：内存里删掉，并标脏让 saveDb 把库写实
        （追加文件本身只增不减，回滚靠重写一次 rotate 路径收敛，见 hot-store 的 rotate）。 */
     hotMarkDirty("rechargeLedger");
+    unindexComputeEntry(entry);
     const arr = ledger();
     const i = arr.findIndex((x) => x.id === entry.id);
     if (i >= 0) arr.splice(i, 1);
@@ -707,6 +777,305 @@ export function createWallet(deps) {
     };
   }
 
+  /* ---------- 算力共享托管结算（闭环鲸圆币：冻结 → 原子结算 / 退款，先流水后余额） ---------- */
+
+  function frozenOf(user) {
+    const n = Number(user && user.computeFrozenCents);
+    return Number.isFinite(n) && n > 0 ? round8(n) : 0;
+  }
+
+  /** 算力下单预冻结：从可用余额（balanceCents + relaySubCents）划转至 computeFrozenCents。 */
+  async function freezeCompute({ user, amountCents, jobId, note, meta }) {
+    if (!user || !user.id) return { ok: false, code: "USER_NOT_FOUND", error: "账号不存在" };
+    const amt = round8(amountCents);
+    if (!Number.isFinite(amt) || amt <= 0) return { ok: false, code: "INVALID_AMOUNT", error: "冻结金额必须 > 0" };
+    const jid = String(jobId || "").trim();
+    if (!jid) return { ok: false, code: "MISSING_JOB_ID", error: "缺少算力订单号" };
+
+    return await withUserLocks([user.id], async () => {
+      /* 幂等：O(1) 索引查询同 jobId 是否已冻结 */
+      const dup = ensureComputeLedgerIndex().get(`compute_freeze:${jid}:${user.id}`);
+      if (dup) {
+        return { ok: true, idempotent: true, ledger: dup, frozenCents: frozenOf(user), balanceAfterCents: totalCentsOf(user) };
+      }
+
+      const avail = totalCentsOf(user);
+      if (avail + 1e-9 < amt) {
+        return {
+          ok: false,
+          code: "BALANCE_INSUFFICIENT",
+          error: "鲸圆币余额不足",
+          balanceYuan: yuanOfCents(avail),
+          needYuan: yuanOfCents(amt),
+        };
+      }
+
+      const rest = round8(Math.max(0, avail - amt));
+      const nextBalance = Math.floor(rest + 1e-9);
+      const nextSub = clampSub(round8(rest - nextBalance));
+      const nextFrozen = round8(frozenOf(user) + amt);
+      const afterTotal = round8(nextBalance + nextSub);
+
+      const entry = pushLedger(
+        Object.assign(
+          {
+            userId: user.id,
+            type: "compute_freeze",
+            deltaCents: -amt,
+            balanceAfterCents: afterTotal,
+            orderId: jid,
+            note: String(note || "算力任务托管冻结").slice(0, 200),
+            source: "compute_market",
+          },
+          meta && typeof meta === "object" ? meta : {},
+        ),
+      );
+
+      try {
+        const updated = await applyUserPatch(user.id, {
+          balanceCents: nextBalance,
+          relaySubCents: nextSub,
+          computeFrozenCents: nextFrozen,
+        });
+        if (!updated) throw new Error("compute_freeze_write_failed");
+      } catch (e) {
+        popLedger(entry);
+        throw e;
+      }
+
+      user.balanceCents = nextBalance;
+      user.relaySubCents = nextSub;
+      user.computeFrozenCents = nextFrozen;
+      await flushLedgerEntry(entry);
+      return { ok: true, ledger: entry, frozenCents: nextFrozen, balanceAfterCents: afterTotal };
+    });
+  }
+
+  /** 算力交付验收原子结算：核销需求方冻结池，净收入（闭环鲸圆币）入提供方可用余额。 */
+  async function settleCompute({ payer, provider, amountCents, feeCents = 0, jobId, note, meta }) {
+    if (!payer || !payer.id || !provider || !provider.id) {
+      return { ok: false, code: "USER_NOT_FOUND", error: "交易双方账号不完整" };
+    }
+    const amt = round8(amountCents);
+    const fee = Math.max(0, Math.min(amt, round8(feeCents || 0)));
+    const net = round8(amt - fee);
+    const jid = String(jobId || "").trim();
+    if (!jid || !Number.isFinite(amt) || amt <= 0) {
+      return { ok: false, code: "INVALID_AMOUNT", error: "结算参数无效" };
+    }
+
+    return await withUserLocks([payer.id, provider.id], async () => {
+      const dup = ensureComputeLedgerIndex().get(`compute_settle_in:${jid}`);
+      if (dup) return { ok: true, idempotent: true, ledgerIn: dup };
+
+      /* 1. 核销需求方冻结金额 */
+      const nextPayerFrozen = round8(Math.max(0, frozenOf(payer) - amt));
+      const entryOut = pushLedger(
+        Object.assign(
+          {
+            userId: payer.id,
+            type: "compute_settle_out",
+            deltaCents: 0,
+            balanceAfterCents: totalCentsOf(payer),
+            orderId: jid,
+            counterUserId: provider.id,
+            note: String(note || "算力任务交付核销").slice(0, 200),
+            source: "compute_market",
+          },
+          meta && typeof meta === "object" ? meta : {},
+        ),
+      );
+      try {
+        await applyUserPatch(payer.id, { computeFrozenCents: nextPayerFrozen });
+        payer.computeFrozenCents = nextPayerFrozen;
+      } catch (e) {
+        popLedger(entryOut);
+        throw e;
+      }
+
+      /* 2. 净收益入提供方可用余额（闭环可抵扣中转与算力） */
+      const provTotalNext = round8(totalCentsOf(provider) + net);
+      const nextProvBal = Math.floor(provTotalNext + 1e-9);
+      const nextProvSub = clampSub(round8(provTotalNext - nextProvBal));
+      const entryIn = pushLedger(
+        Object.assign(
+          {
+            userId: provider.id,
+            type: "compute_settle_in",
+            deltaCents: net,
+            balanceAfterCents: provTotalNext,
+            orderId: jid,
+            counterUserId: payer.id,
+            note: String(note || "提供算力收入（鲸圆币闭环）").slice(0, 200),
+            source: "compute_market",
+          },
+          meta && typeof meta === "object" ? meta : {},
+        ),
+      );
+      try {
+        const updated = await applyUserPatch(provider.id, {
+          balanceCents: nextProvBal,
+          relaySubCents: nextProvSub,
+        });
+        if (!updated) throw new Error("compute_settle_provider_write_failed");
+        provider.balanceCents = nextProvBal;
+        provider.relaySubCents = nextProvSub;
+      } catch (e) {
+        popLedger(entryIn);
+        /* 回滚需求方冻结核销 */
+        try {
+          await applyUserPatch(payer.id, { computeFrozenCents: round8(nextPayerFrozen + amt) });
+          payer.computeFrozenCents = round8(nextPayerFrozen + amt);
+        } catch {}
+        popLedger(entryOut);
+        throw e;
+      }
+
+      let entryFee = null;
+      if (fee > 0) {
+        entryFee = pushLedger({
+          userId: "platform",
+          type: "compute_fee",
+          deltaCents: fee,
+          balanceAfterCents: 0,
+          orderId: jid,
+          counterUserId: payer.id,
+          note: "算力市场平台手续费",
+          source: "compute_market",
+        });
+      }
+
+      await flushLedgerEntry(entryOut);
+      await flushLedgerEntry(entryIn);
+      if (entryFee) await flushLedgerEntry(entryFee);
+      return {
+        ok: true,
+        ledgerOut: entryOut,
+        ledgerIn: entryIn,
+        settledCents: amt,
+        providerNetCents: net,
+        feeCents: fee,
+      };
+    });
+  }
+
+  /** 算力任务拒单/取消/超时/争议退款：从冻结池全额退回需求方可用余额。 */
+  async function refundCompute({ user, amountCents, jobId, note, meta }) {
+    if (!user || !user.id) return { ok: false, code: "USER_NOT_FOUND", error: "账号不存在" };
+    const amt = round8(amountCents);
+    const jid = String(jobId || "").trim();
+    if (!jid || !Number.isFinite(amt) || amt <= 0) return { ok: false, code: "INVALID_AMOUNT", error: "退款参数无效" };
+
+    return await withUserLocks([user.id], async () => {
+      const idx = ensureComputeLedgerIndex();
+      const dup = idx.get(`compute_refund:${jid}:${user.id}`);
+      if (dup) return { ok: true, idempotent: true, ledger: dup };
+      const settled = idx.get(`compute_settle_in:${jid}`);
+      if (settled) return { ok: false, code: "ALREADY_SETTLED", error: "该笔算力订单已结算，无法退回冻结" };
+
+      const nextFrozen = round8(Math.max(0, frozenOf(user) - amt));
+      const nextTotal = round8(totalCentsOf(user) + amt);
+      const nextBalance = Math.floor(nextTotal + 1e-9);
+      const nextSub = clampSub(round8(nextTotal - nextBalance));
+
+      const entry = pushLedger(
+        Object.assign(
+          {
+            userId: user.id,
+            type: "compute_refund",
+            deltaCents: amt,
+            balanceAfterCents: nextTotal,
+            orderId: jid,
+            note: String(note || "算力托管解冻退回").slice(0, 200),
+            source: "compute_market",
+          },
+          meta && typeof meta === "object" ? meta : {},
+        ),
+      );
+
+      try {
+        const updated = await applyUserPatch(user.id, {
+          balanceCents: nextBalance,
+          relaySubCents: nextSub,
+          computeFrozenCents: nextFrozen,
+        });
+        if (!updated) throw new Error("compute_refund_write_failed");
+      } catch (e) {
+        popLedger(entry);
+        throw e;
+      }
+
+      user.balanceCents = nextBalance;
+      user.relaySubCents = nextSub;
+      user.computeFrozenCents = nextFrozen;
+      await flushLedgerEntry(entry);
+      return { ok: true, ledger: entry, frozenCents: nextFrozen, balanceAfterCents: nextTotal };
+    });
+  }
+
+  /** 算力共享云端中转流量费（P2P 打洞失败降级走服务器中转时，按往来总流量每 10 MB 扣费，幂等）。 */
+  async function chargeComputeRelay({ user, amountCents, jobId, note, meta, allowPartial = false }) {
+    if (!user || !user.id) return { ok: false, code: "USER_NOT_FOUND", error: "账号不存在" };
+    const amt = round8(amountCents);
+    const jid = String(jobId || "").trim();
+    if (!jid || !Number.isFinite(amt) || amt <= 0) return { ok: false, code: "INVALID_AMOUNT", error: "扣费参数无效" };
+
+    return await withUserLocks([user.id], async () => {
+      const dup = ensureComputeLedgerIndex().get(`compute_relay_fee:${jid}:${user.id}`);
+      if (dup) return { ok: true, idempotent: true, chargedCents: Math.abs(Number(dup.deltaCents) || 0), ledger: dup };
+
+      const beforeTotal = totalCentsOf(user);
+      let chargeAmt = amt;
+      if (beforeTotal + 1e-9 < amt) {
+        if (!allowPartial || beforeTotal <= 0) {
+          return {
+            ok: false,
+            code: "RELAY_BALANCE_INSUFFICIENT",
+            error: "鲸圆币余额不足，无法支付云端中转流量费",
+            balanceYuan: yuanOfCents(beforeTotal),
+            needYuan: yuanOfCents(amt),
+          };
+        }
+        chargeAmt = round8(beforeTotal);
+      }
+
+      const afterTotal = round8(Math.max(0, beforeTotal - chargeAmt));
+      const nextBalance = Math.floor(afterTotal + 1e-9);
+      const nextSub = clampSub(round8(afterTotal - nextBalance));
+
+      const entry = pushLedger(
+        Object.assign(
+          {
+            userId: user.id,
+            type: "compute_relay_fee",
+            deltaCents: -chargeAmt,
+            balanceAfterCents: afterTotal,
+            orderId: jid,
+            note: String(note || "算力中转流量费").slice(0, 200),
+            source: "compute_relay",
+          },
+          meta && typeof meta === "object" ? meta : {},
+        ),
+      );
+
+      try {
+        const updated = await applyUserPatch(user.id, {
+          balanceCents: nextBalance,
+          relaySubCents: nextSub,
+        });
+        if (!updated) throw new Error("compute_relay_fee_write_failed");
+      } catch (e) {
+        popLedger(entry);
+        throw e;
+      }
+
+      user.balanceCents = nextBalance;
+      user.relaySubCents = nextSub;
+      await flushLedgerEntry(entry);
+      return { ok: true, chargedCents: chargeAmt, ledger: entry, balanceAfterCents: afterTotal };
+    });
+  }
+
   /* ---------- 查询 ---------- */
 
   function listOrders({ userId, status, page, pageSize, q } = {}) {
@@ -731,11 +1100,16 @@ export function createWallet(deps) {
     return { total, page: pageN, pageSize: pageSizeN, items: arr.slice(start, start + pageSizeN) };
   }
 
-  function listLedger({ userId, type, limit, since, orderId } = {}) {
+  function listLedger({ userId, type, limit, since, orderId, excludeNoop } = {}) {
     const n = Math.min(500, Math.max(1, intCents(limit) || RECENT_LIMIT));
     let arr = ledger().slice();
     if (userId) arr = arr.filter((e) => e.userId === String(userId));
     if (type) arr = arr.filter((e) => e.type === String(type));
+    /* 用户余额页隐藏零变动内部记账项（如 compute_settle_out：租用方实际扣款已在 compute_freeze 发生，
+       结算打给提供方时的 0 变动回执只留作内部幂等/管理审计，不占用用户最近流水条数） */
+    if (excludeNoop && !type) {
+      arr = arr.filter((e) => !(e.type === "compute_settle_out" && (Number(e.deltaCents) || 0) === 0));
+    }
     /* 按订单号取关联流水（管理台订单详情用）：必须在截断之前筛 —— 每笔中转扣费都会写一条流水，
        取「最近 N 条再筛订单号」会把老订单的充值 / 退款流水挤出窗口，看起来像「没有关联流水」。 */
     if (orderId) arr = arr.filter((e) => String(e.orderId || "") === String(orderId));
@@ -754,7 +1128,7 @@ export function createWallet(deps) {
       .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
       .slice(0, n)
       .map(publicOrder);
-    const entries = listLedger({ userId: user.id, limit: n }).map(publicLedger);
+    const entries = listLedger({ userId: user.id, limit: n, excludeNoop: true }).map(publicLedger);
     // 对外一律「元」（中转计费精度 8 位小数；整数分链路的金额在同一精度下仍是精确值）：档位 / 余额 / 订单金额都不再出现「分」
     // 余额 = **可用总额**（整数分账户行 + 中转扣费留下的亚分零头）：与客户端账号快照同一口径，别只算整数分
     return {
@@ -923,6 +1297,11 @@ export function createWallet(deps) {
     refundOrder,
     adjustBalance,
     chargeRelayUsage,
+    freezeCompute,
+    settleCompute,
+    refundCompute,
+    chargeComputeRelay,
+    frozenOf,
   flushLedgerEntry,
     writeRelaySub,
     listOrders,

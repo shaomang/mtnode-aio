@@ -60,7 +60,7 @@ const SOURCES = [
   "dsh-tokens.css", "assist.css", "inline-img.css", "review.css", "textedit.css",
   "mask.css", "fileview.css", "auth.css", "team.css", "sidebar-files.css",
   "asr.css", "recaudio.css", "search.css", "find.css", "pdf-view.css", "repair.css",
-  "toolbuild.css", "longtask.css", "apps.css", "wallet.css", "whalecoin.css",
+  "toolbuild.css", "apps.css", "wallet.css", "whalecoin.css",
   "tips.css", "comments.css", "browser.css", "voice.css", "perf.css",
   "node-params.css", "ws-temp.css", "input-form.css", "canvas-dock.css",
   "theme-endfield.css", "mini-chat.css", "tts.css", "deepseek.css", "take-ui.css",

@@ -3,15 +3,15 @@
  *
  * 干什么：把 mtnode_generate 一次调用翻成 MTNode 自己那条生成链的一次真实调用 ——
  *   图像 = 与应用 / 函数节点同一个内核（main.js 的 fnImageCall → apps-store 的 hostImageGenerate）；
- *   语音 = breeze 宿主（generateBreezeFile）；音乐 = music3 宿主（generateMusic）；
+ *   语音 = breeze 宿主（generateBreezeFile）；
  *   视频 = h3 宿主（generateVideo）。
  *
- * 为什么放在主进程：这四个后端都是主进程模块，而且**全局只有一把音视频互斥锁**
+ * 为什么放在主进程：这三个后端都是主进程模块，而且**全局只有一把音视频互斥锁**
  *   （media-gen-global-lock.js：画布节点、手机接管、这次回环排的是同一队）。
  *   绕开主进程另起一条执行路就会多出一个不受这把锁约束的入口。
  *
- * 依赖注入（main.js 的 mcp() 工厂）：本模块不 require 任何后端模块，四个生成函数与两个
- *   取消函数由调用方传进来 —— 依赖方向单向，也便于冒烟测试塞假实现。
+ * 依赖注入（main.js 的 mcp() 工厂）：本模块不 require 任何后端模块，三个生成函数与各取消函数
+ *   由调用方传进来 —— 依赖方向单向，也便于冒烟测试塞假实现。
  *
  * 回执口径：{ ok, kind, path, bytes, mime?, model?, warnings? } 或 { ok:false, error, message?, code? }。
  *   path 一定是**本机绝对路径**且文件真的在盘上（这里再 stat 一次，不让上层拿到幻影路径）。
@@ -21,7 +21,7 @@
 const fs = require("fs");
 const path = require("path");
 
-const KINDS = ["image", "music", "speech", "video"];
+const KINDS = ["image", "speech", "video"];
 
 function bad(message, error) {
   return { ok: false, error: String(error || "failed"), message: String(message || "") };
@@ -139,33 +139,6 @@ function createMediaAgent(o) {
     return finish("speech", r, "");
   }
 
-  async function runMusic(p, ctx) {
-    if (typeof deps.music !== "function") return bad("音乐生成内核不可用", "no_kernel");
-    const prompt = String(p.prompt || "").trim();
-    const lyrics = String(p.lyrics || "").trim();
-    if (!prompt && !lyrics) return bad("music 需要 prompt 或 lyrics", "no_prompt");
-    const extra = {};
-    const dest = String(p.outputPath || "").trim();
-    if (dest) {
-      extra.outputDir = path.dirname(path.resolve(dest));
-      extra.filename = path.basename(path.resolve(dest));
-    }
-    const r = await deps.music(
-      Object.assign(
-        {
-          nodeId: ctx.nodeId,
-          workflowId: String(p.wfId || ""),
-          prompt,
-          lyrics,
-          audioDuration: num(p.duration),
-          seed: p.seed,
-        },
-        extra,
-      ),
-    );
-    return finish("music", r, "");
-  }
-
   async function runVideo(p, ctx) {
     if (typeof deps.video !== "function") return bad("视频生成内核不可用", "no_kernel");
     const prompt = String(p.prompt || "").trim();
@@ -207,7 +180,6 @@ function createMediaAgent(o) {
     try {
       if (k === "image") out = await runImage(p, c);
       else if (k === "speech") out = await runSpeech(p, c);
-      else if (k === "music") out = await runMusic(p, c);
       else out = await runVideo(p, c);
     } catch (e) {
       out = {
@@ -241,17 +213,13 @@ function createMediaAgent(o) {
     return out;
   }
 
-  /** 尽力取消：music / video 有真取消口；image / speech 没有（图像是「一次请求等结果」，
+  /** 尽力取消：video 有真取消口；image / speech 没有（图像是「一次请求等结果」，
       语音也没有中断口）→ 如实回 cancel_unsupported，让调用方等它跑完。 */
   function cancel(jobId) {
     const rec = active.get(String(jobId || ""));
     if (!rec) return { ok: false, error: "job_not_running", message: "该作业不在运行中（可能已完成）" };
     const nid = rec.nodeId;
     try {
-      if (rec.kind === "music" && typeof deps.cancelMusic === "function") {
-        deps.cancelMusic(nid);
-        return { ok: true, kind: rec.kind, cancelled: true };
-      }
       if (rec.kind === "video" && typeof deps.cancelVideo === "function") {
         deps.cancelVideo(nid);
         return { ok: true, kind: rec.kind, cancelled: true };

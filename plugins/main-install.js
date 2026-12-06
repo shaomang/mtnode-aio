@@ -619,8 +619,6 @@ function requestOpenConsole(id) {
  *  转发时把「调用方」换成主窗口（e.sender = mainWin.webContents）——否则 appPlugins:close
  *  这类按 sender 认窗的 handler 会把安装窗当成它要操作的那只窗。 */
 const INSTALL_API_CHANNELS = {
-  music3Install: "music3:install",
-  music3PickInstallDir: "music3:pickInstallDir",
   yue2Install: "yue:install",
   yue2PickInstallDir: "yue:pickInstallDir",
   h3Install: "h3:install",
@@ -1017,7 +1015,7 @@ async function cancelInstall(id) {
  *   label    → 预览标题里的中文名（认不出时用登记的 name / id）
  *   stop     → 卸载前先停后端（本地后端各自那条 `<kind>:stop`；没有常驻后端的插件不写）
  *   custom   → 该插件自己的卸载口（{ preview, run } 两条 IPC 通道名）：
- *              有了就交给它（它更懂自己的产物，如 Music3 / H3 的 output 保留口径、桌宠的自启登记）；
+ *              有了就交给它（它更懂自己的产物，如 H3 的 output 保留口径、桌宠的自启登记）；
  *              没有就走通用口径 —— 删它自己的安装目录。
  *   keepHint → 明确不会删的东西（写进预览，别让用户以为「卸载 = 全清」）。
  */
@@ -1053,7 +1051,6 @@ const UNINSTALL_SPECS = {
     stop: "qwenimage:stop",
     keepHint: "生成结果与安装日志（画布资产目录、<数据目录>/qwen-image-local）保留，不删。",
   },
-  "minimax-music3": { label: "MiniMax Music 3", stop: "music3:stop", custom: { preview: "music3:uninstallPreview", run: "music3:uninstall" }, keepHint: "output/ 里的音频输出保留。" },
   "minimax-h3": { label: "MiniMax H3 视频生成", stop: "h3:stop", custom: { preview: "h3:uninstallPreview", run: "h3:uninstall" }, keepHint: "output/ 里的渲染产物保留。" },
   remotion: { label: "Remotion 动效视频" },
   /* Blender 本地插件：按共识「卸载 = 连 Blender 安装目录一起删」，还要撤 MCP 行、删 addon、
@@ -1083,7 +1080,6 @@ const WINDOW_PLUGIN_UNINSTALL = {
 };
 /** 后端短名（卡片 kind）→ 安装窗用的插件 id（与 renderer/app-plugins.js 的 BACKEND_INSTALL_IDS 同源）。 */
 const BACKEND_ID_ALIASES = {
-  music3: "minimax-music3",
   yue: "yue2-local",
   yue2: "yue2-local",
   h3: "minimax-h3",

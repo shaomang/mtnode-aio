@@ -1,7 +1,7 @@
-"use strict";
+﻿"use strict";
 /**
  * 控制台窗（yue/ui）的 contextBridge 白名单桥。
- * 逐项对应主进程 yue:* 通道，与 music3/preload-music3.js 同口径。
+ * 逐项对应主进程 yue:* 通道，与其它插件 preload 同口径。
  */
 const { contextBridge, ipcRenderer } = require("electron");
 

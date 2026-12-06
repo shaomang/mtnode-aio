@@ -3834,23 +3834,28 @@
     "未设置路径": "path not set",
     "文件不存在（生成后将显示于此）": "File not found (will appear here after generate)",
     "目标文件已存在，改为保存为：": "File exists — saving as: ",
-    "托管目录 · 由保存节点落盘": "Managed folder · written by the downstream Save node",
+    "覆盖缓存内容": "Overwrite Cached Output",
+    "覆盖并运行": "Overwrite & Run",
+    "当前节点已存在缓存产物，重新运行将替换该缓存内容。如果需要保存，请使用保存节点。\n确定继续运行并覆盖吗？":
+      "This node already has cached output. Running again will replace the cached content. To keep it, please use a Save node first.\nContinue and overwrite?",
+    "托管目录 · 画布资产缓存": "Managed folder · cached in the canvas asset folder",
     /* 保存节点接媒体来源（生成节点的数据输出 / 音频输入 / 视频输入节点）时的空输入提示 */
     "保存节点需要一个音频输入": "The Save node needs an audio input",
     "保存节点需要一个视频输入": "The Save node needs a video input",
     "输出路径（必填）": "Output path (required)",
     "未设置输出路径时无法启动生成": "Generation cannot start until an output path is set",
     /* 托管口径下的「输出路径」字段文案（app-nodes.js 的 nsMediaGenPathField / mediaGenPathActionButtons）：
-       数据输出接入保存节点后路径可留空，产物先落托管目录再由该保存节点落盘 */
-    "留空 = 交给下游保存节点落盘（":
-      "Leave empty = the downstream Save node writes it (",
-    "留空 = 交给下游保存节点落盘…": "Leave empty = the downstream Save node writes it…",
-    "输出路径可留空：数据输出已接入保存节点，留空时产物先落应用托管目录，再由该保存节点按自己的保存路径落盘。也可以自己填一个固定路径（填了就以这里为准）。":
-      "The output path may be left empty: this node's data output is wired to a Save node, so an empty path sends the artifact to the app managed folder and that Save node writes it to its own save path. You can also set a fixed path here — when set, it wins.",
-    "由保存节点落盘，本节点没有可打开的文件":
-      "Written by the Save node — this node has no file to open",
-    "产物由下游保存节点落盘：路径填在该保存节点自己的保存路径上":
-      "The downstream Save node writes the artifact: its location is that Save node's own save path",
+       媒体生成类一律可以留空，产物先缓存进画布资产目录；接了保存节点再由它按自己的保存路径落盘 */
+    "留空 = 缓存到画布资产目录（":
+      "Leave empty = cached in the canvas asset folder (",
+    "留空 = 缓存到画布资产目录，接入保存节点后由它按自己的保存路径落盘…":
+      "Leave empty = cached in the canvas asset folder; once a Save node is wired, the Save node writes it to its own save path…",
+    "输出路径可留空：留空时产物缓存到画布资产目录（与图像节点同一条缓存口径）；数据输出接了保存节点时，再由该保存节点按自己的保存路径落盘。也可以自己填一个固定路径（填了就以这里为准）。":
+      "The output path may be left empty: the artifact is then cached in the canvas asset folder (the same caching rule as the image nodes). If the data output is wired to a Save node, that Save node writes it to its own save path afterwards. You can also set a fixed path here — when set, it wins.",
+    "缓存到画布资产目录，暂无固定文件":
+      "Cached in the canvas asset folder — no fixed file yet",
+    "输出路径留空：产物缓存到画布资产目录；接上保存节点后由它按自己的保存路径落盘":
+      "Empty output path: the artifact is cached in the canvas asset folder; once a Save node is wired, that node writes it to its own save path",
     "请先在节点设置中指定输出路径（可用「浏览」选择）":
       "Set an output path in node settings first (use \"Browse\" to choose)",
     "输出路径（必须设置，": "Output path (required, ",
@@ -4210,7 +4215,7 @@
        浏览器 / 识图子代理…），引擎自带的读写 / 命令 / 联网 / read_image 识图照常可用
        （工具面由 dsh/gateway/tool-visibility.mjs 的 PURE_DROP_TOOLS 收口，见
        plugins/tool-restrict-plugin.mjs 的 restrict({ deny })）。会话栏与助手栏同一套词条。 */
-    "纯净模式：移除全部 system prompt 与运行时上下文，只摘掉 MTNode 自己注入的工具（画布 / 数据库 / 浏览器 / 识图子代理等）；模型自带的读写 / 命令 / 联网 / 识图照常可用": "Pure mode: drops every system prompt section and the runtime context, and unregisters only MTNode-injected tools (canvas / database / browser / vision sub-agent …); the model's own read / write / shell / web / image-reading tools all stay available",
+    "纯净模式：移除全部 system prompt、技能清单与运行时上下文，摘掉 MTNode 与重型编排工具，仅保留核心基础能力（读写 / 命令 / 联网 / 识图）": "Pure mode: removes all system prompts, skill catalog, and runtime context, and drops MTNode and heavy orchestration tools, keeping only core basic capabilities (read / write / shell / web / image reading)",
     "纯净模式：开启中，点击关闭（MTNode 工具已摘，模型自带能力保留）": "Pure mode: ON — click to turn off (MTNode tools removed, the model's own tools kept)",
     "纯净模式：开启中，点击关闭": "Pure mode: ON — click to turn off",
     "与画布无关": "Canvas-free",
@@ -5636,6 +5641,11 @@
     "原始大小": "Actual size (1:1)",
     "滚轮缩放 · 点击放大 · 放大后可拖动平移":
       "Wheel to zoom · click to zoom in (Shift+click out) · drag to pan once zoomed",
+    /* 视频大屏（renderer/app-mediaview.js 的 openVideoScreen）：独立预览窗，可拖动 / 可调大小 */
+    "视频预览": "Video preview",
+    "铺满 / 还原": "Fill the window / restore",
+    "拖右下角调整大小": "Drag the bottom-right corner to resize",
+    "关闭（Esc）": "Close (Esc)",
     "加载中…": "Loading…",
     "加载模板中…": "Loading template…",
     "已从本地缓存导入": "Imported from local cache",
@@ -5839,6 +5849,14 @@
     "不可直接执行": "Not directly runnable",
     " · 不可直接执行": " · not directly runnable",
     "不可直接执行：": "Not directly runnable: ",
+    " · 可在 ComfyUI 中打开查看或调整": " · open it in ComfyUI to inspect or adjust",
+    "（可以「打开」进编辑器查看）": " (open it in the editor to view)",
+    "库里的工作流都不能直接执行 · 请先在 H3 管理窗口导入可用的 API 图":
+      "None of the library workflows can be run directly — import a runnable API graph in the H3 manager first",
+    "来自 ComfyUI 的 user/default/workflows（只读）：选中即按这条跑":
+      "From ComfyUI's user/default/workflows (read-only): runs this graph directly when selected",
+    "内置社区工作流（只读）：选中即直接运行":
+      "Built-in community workflow (read-only): runs directly when selected",
     " · 可以「打开」进编辑器查看，或先在管理窗另存 / 导入副本再改":
       " · open it in the editor to look, or save / import a copy in the manager and edit that",
     "这条工作流不能直接执行：": "This workflow cannot be run directly: ",
@@ -5878,18 +5896,28 @@
     "该工作流没有 Save* 输出节点，生成可能拿不到产物":
       "This workflow has no Save* output node — the run may return no artifact",
     "输出节点": "Output node",
-    "提升为节点参数": "Promoted to node inputs",
-    "每项在节点上占一个端子（端口 1 = 文本 · 端口 2+ = 素材）；未提升的字段沿用工作流里的默认值。":
-      "Each entry takes one input port (port 1 = text · port 2+ = media); fields you do not promote keep the values baked into the workflow.",
-    "当前没有提升任何参数：全部沿用工作流默认值（可只跑固定图）。":
-      "Nothing promoted yet: every field keeps the workflow default (fine for a fixed graph).",
-    "（选择要提升的参数…）": "(pick a parameter to promote…)",
-    "提升": "Promote",
+    "节点参数映射": "Node parameter mapping",
+    "已添加的文本与素材参数会映射为节点连线端子，数值/选项参数在下方直接调节；未添加的字段沿用工作流默认值。":
+      "Added text and media parameters become wire ports on the node; numbers and options are edited directly below; other fields keep their workflow defaults.",
+    "当前未添加任何参数：全部沿用工作流默认值（可直接按固定图运行）。":
+      "No parameters added yet: every field keeps the workflow default (runs the fixed graph as-is).",
+    "（选择要添加的工作流参数…）": "(Select workflow parameter to add…)",
+    "添加参数": "Add parameter",
     "恢复建议映射": "Restore suggested mapping",
     "丢掉本节点上的改动，按工作流扫描结果重建参数表": "Discard local edits and rebuild the table from the workflow scan",
     "读取工作流失败：": "Failed to read the workflow: ",
     "读取工作流失败": "Failed to read the workflow",
     "刷新工作流失败：": "Failed to refresh the workflow: ",
+    " 个自动参数": " automatic parameter(s)",
+    "工作流专属参数": "Workflow-specific parameters",
+    "可直接在此调节，也可通过 9001 参数端子接入 JSON 按参数键名覆写。":
+      "Adjust here directly, or connect a JSON object to the 9001 params port to override by key.",
+    "参数键：": "Param key: ",
+    "自定义 / 社区 ComfyUI 工作流：点 ⚙ 在设置窗口里切换工作流与调节参数":
+      "Custom / community ComfyUI workflow: click ⚙ to switch workflows and adjust parameters",
+    "默认 +0%（与 480p 基础档同价）": "Default +0% (same rate as 480p base tier)",
+    "基础价对应 480p · 720p 标准 / 1080p 高清按百分比加价":
+      "Base rate = 480p · 720p standard / 1080p HD add a % surcharge",
     " 个参数落点已失效（图里改了）": " parameter target(s) vanished (the graph changed)",
     "已同步：新增 ": "Synced: added ",
     " 个建议参数": " suggested parameter(s)",
@@ -5904,7 +5932,7 @@
       "Beyond the port budget (image / video / audio caps are 9 / 3 / 3): use the manual value below",
     "上移（调整端子顺序）": "Move up (reorder ports)",
     "下移（调整端子顺序）": "Move down (reorder ports)",
-    "取消提升此参数": "Un-promote this parameter",
+    "移除此参数": "Remove this parameter",
     "节点 ": "node ",
     "落点已失效": "target vanished",
     "当前工作流图里已找不到这个落点（图被改过）：点 ↻ 刷新或移除该参数":
@@ -5912,6 +5940,15 @@
     "注入位置：该节点的该字段": "Injected into this field of that node",
     "种子由上方「种子 / 摇数」统一下发": "the seed is driven by the Seed / Reroll control above",
     "留空 = 用工作流默认值 ": "Blank = workflow default ",
+    "工作流参数": "Workflow parameters",
+    "已映射的 ComfyUI 工作流参数：可在此直接调节，也可在 9001「参数」端子接入 JSON 对象按参数键名覆写。":
+      "Mapped ComfyUI workflow parameters: adjust here directly, or wire a JSON object to the 9001 params port to override by parameter key.",
+    "快捷分辨率：": "Quick resolution:",
+    "JSON 键：": "JSON key: ",
+    "（左侧连线优先于直填；9001 参数端子也可覆写）":
+      " (left port wire takes priority; also overridable via 9001 params port)",
+    "（可在 9001 参数端子按此键名覆写）": " (overridable via 9001 params port using this key)",
+    " 张（连线优先）": " image(s) (wired port takes priority)",
     "留空 = 用工作流默认值": "Blank = workflow default",
     "端口没接数据时用这里的值": "Used when no wire feeds this port",
     "选择素材文件": "Choose media file",
@@ -7032,9 +7069,11 @@
     "替换为": "Replace with",
     "替换": "Replace",
     "全部替换": "Replace all",
+    "替换当前命中": "Replace this match",
     "替换当前命中（Enter）": "Replace this match (Enter)",
     "替换本框里的全部命中": "Replace every match in this field",
     "已全部替换 {n} 处": "Replaced {n} matches",
+    "查找与替换": "Find & replace",
     "查找与替换（Ctrl+F）": "Find & replace (Ctrl+F)",
     "画布（跨画布）": "Canvases (all canvases)",
     "会话记录": "Sessions",
@@ -7673,11 +7712,7 @@
     "音频生成": "Audio generation",
     /* 一级子菜单「视频生成 / 音频生成」成员名与新建节点默认标题（后端名） */
     "Minimax H3": "Minimax H3",
-    "Minimax Music 3": "Minimax Music 3",
     "Minimax H3 节点": "Minimax H3 Node",
-    "Minimax Music 3 节点": "Minimax Music 3 Node",
-    "Minimax Music 3（音乐生成 · 提示词 + 歌词）":
-      "Minimax Music 3 (music · prompt + lyrics)",
     /* 一级子菜单「音频生成」成员：Breeze 语音生成（Breeze TTS 2 本机后端） */
     "语音": "Voice",
     "语音生成节点需要文本来源（待合成文本）":
@@ -7690,7 +7725,6 @@
       "the port has a wire but no value was resolved (asset library not ready / item file missing) — check it before running again",
     "参考图": "reference image",
     "参考视频": "reference video",
-    "打开 Music 3 控制台日志": "Open Music 3 console log",
     "音色": "Voice",
     "音色名（后端未就绪时可手填）":
       "Voice id (type it manually when the backend is down)",
@@ -8080,14 +8114,10 @@
     "歌词（可选：不接则按纯器乐 [instrumental] 生成）":
       "Lyrics (optional: leave unwired for pure instrumental [instrumental])",
     "请连接提示词输入（端子 P）": "Connect a prompt input (port P)",
+    "上游「{name}」还没有输出：先运行它（或整层运行）再生成":
+      "Upstream “{name}” has no output yet — run it (or run the whole layer) first, then generate",
     "P/L 可能接反：P 像歌词而 L 像提示词，请检查端子":
       "P/L may be swapped: P looks like lyrics and L like a caption — check ports",
-    "请先在「插件 · Minimax Music 3」中启用后端服务":
-      "Start the backend in Plugins · Minimax Music 3 first",
-    "已有音乐生成任务进行中，已中断本节点（禁止并行）":
-      "Another music job is running; this node was aborted (no parallel runs)",
-    "已有音乐生成任务进行中（禁止并行）：":
-      "Another music job is running (no parallel runs): ",
     "已有音视频生成任务进行中（全局仅 1 个，禁止并行）：":
       "Another audio/video job is running (global limit: 1): ",
     "已有音视频生成任务进行中，已中断本节点（全局仅 1 个，禁止并行）":
@@ -8109,12 +8139,6 @@
       "Prompt · Lyrics · edit duration/seed/output on the node",
     "P=提示词 · L=歌词 · 点击「设置」改时长/种子/输出路径":
       "Prompt · Lyrics · edit duration/seed/output on the node",
-    "MiniMax Music 3 · 端子：提示词 / 歌词 · 执行时自动启停后端":
-      "MiniMax Music 3 · ports: prompt / lyrics · backend auto start/stop",
-    "MiniMax Music 3 · 端子 P=提示词 · L=歌词 · 执行时自动启停后端":
-      "MiniMax Music 3 · ports: prompt / lyrics · backend auto start/stop",
-    "需启用 Minimax Music 3 后端 · 全局单例互斥":
-      "Requires Minimax Music 3 backend · global singleton lock",
     "音乐已生成：": "Music saved: ",
     "已取消音乐生成": "Music generation cancelled",
     /* ── YuE2 音乐生成（yue_gen · 本机 YuE2 后端 · 插件 yue2-local） ── */
@@ -8147,6 +8171,10 @@
     "YuE2 的思维链（CoT）档位：full 质量最好、melody 更快、off 仅按提示词":
       "YuE2's chain-of-thought (CoT) tier: full has the best quality, melody is faster, off follows the prompt only",
     "思维链 ": "CoT ",
+    "引导强度 cfgScale": "Guidance strength (cfgScale)",
+    "引导强度 ": "Guidance ",
+    "文本引导强度：0 = 用后端默认（官方建议试 1.2）；调高更贴提示词、可能更死板":
+      "Text guidance strength: 0 = backend default (the official guide suggests trying 1.2); higher sticks closer to the prompt and can feel stiffer",
     /* yue_gen 节点体 / 执行链状态与报错（未装 / 未就绪 / 缺输入 / 生成中 / 取消 / 失败） */
     "调用 YuE2 本地后端生成音乐": "Generate music with the local YuE2 backend",
     "打开 YuE2 控制台日志": "Open the YuE2 console log",
@@ -11424,8 +11452,6 @@
     "（空）点击节点即可编辑任务": "(empty) Click the node to edit the task",
     "预览形态：任务文本只读；点选本节点即可编辑并发送":
       "Preview: the task text is read-only — select this node to edit and send",
-    "时长 / 抽卡 / 种子 / 输出路径 / offload":
-      "Duration / rolls / seed / output path / offload",
     "模式 / 尺寸 / 采样步数 / 显存优化": "Mode / size / sampling steps / VRAM options",
     "函数名 / 描述 / 增删输入输出参数（参数即端子）":
       "Function name / description / add & remove input and output params (a param is a port)",
@@ -11438,7 +11464,7 @@
     "输入路数 / 选择模式": "Input count / pick mode",
     "监听端口 / 通道 / 协议": "Listen port / channel / protocol",
     "目标地址 / 端口 / 通道 / 协议": "Target address / port / channel / protocol",
-    "动作 / 补缺 / 固定": "Action / fill gaps / pinned",
+    "动作 / 补缺": "Action / fill gaps",
 
     /* MOSS-Music 音乐理解（moss_music）：预设 / 量化档 / 长音频（模型只剩 Instruct，不再有模型档选择） */
     "任务预设 / 量化档 / 长音频": "Task preset / quantization / long audio",
@@ -11494,7 +11520,7 @@
     "R2V 多参考": "R2V · multiple references",
     "FL2VA 首末帧": "FL2VA · first / last frame",
     "480p（0.4MP 抽卡）": "480p (0.4MP — gacha rolls)",
-    "1080p（~2MP，24G 慎用）": "1080p (~2MP — heavy on 24G)",
+    "1080p（1920×1088 · 2MP）": "1080p (1920×1088 · 2MP)",
     "帧率 fps（1–60）": "Frame rate fps (1–60)",
     "帧率 fps": "Frame rate fps",
     "match（缩放匹配分辨率）": "match (scale to the output resolution)",
@@ -11695,7 +11721,6 @@
     "补缺：只执行尚无输出的节点": "Fill gaps: only run nodes that have no output yet",
     "开启后点 ▶ 只跑还没有结果的已连接节点，避免重复跑已有输出":
       "When on, ▶ runs only the connected nodes that still have no result, so existing output isn't repeated",
-    "固定节点（不可删除）": "Pinned node (cannot be deleted)",
     " 个节点：": " node(s): ",
     "尚未连接任何目标节点：从右侧端子拉线到要一键运行的节点。":
       "No target node wired yet: drag from the right-hand port to the node ▶ should run.",
@@ -11742,10 +11767,11 @@
     "输出路径": "Output path",
     "输出文件路径；相对路径需先设顶栏工作目录。后缀由输出类型固定（语音跟随所选输出格式）。":
       "Output file path; a relative path needs a workspace folder in the top bar first. The extension is fixed by the output type (audio follows the chosen format).",
-    /* ── 保存节点托管口径（媒体生成节点的数据输出接到「保存」节点后，输出路径可以留空）──
-       实现：app.js 的 nodeFeedsSaveNode / resolveMediaGenExport(managed) + app-nodes.js 的
-       mediaGenManagedTag；产物先落应用托管目录，命名与落盘归保存节点与宿主。
-       这一套的界面文案（状态行的「托管目录 · 由保存节点落盘」、路径栏 placeholder / 说明、
+    /* ── 保存节点托管口径（媒体生成类一律可以留空输出路径：产物缓存进画布资产目录，
+       接了保存节点再由它按自己的保存路径落盘）──
+       实现：app.js 的 resolveMediaGenExport(managed) + app-nodes.js 的 mediaGenManagedTag；
+       产物先落应用托管目录，命名与落盘归宿主与保存节点。
+       这一套的界面文案（状态行的「托管目录 · 画布资产缓存」、路径栏 placeholder / 说明、
        动作按钮 tooltip 等）随各自实现就近登记：状态行那条见上面「未设置路径 / 托管目录」
        那一段（输出路径一族），改文案时两边一起改。 */
     /* H3 分段衔接（长视频）：video_gen 设置窗「生成」段（app-canvas.js 的 section / nsCheck / nsNumber） */
@@ -12009,11 +12035,19 @@
       "；点「启用」启动这一份": "; press Enable to start this copy",
       "已改为继续使用端口上那份 llama.cpp":
         "Now using the llama.cpp already running on that port",
+      "已改为继续使用端口上那份本地大模型服务":
+        "Now using the Local LLM service already running on that port",
+      "本地大模型工作台：模型探索与量化选择、显存适配评估、国内高速下载、自动接入会话与 OpenAI 兼容 API。":
+        "Local LLM workstation: model discovery & quantization picker, VRAM fit estimation, CN-first downloads, chat integration & OpenAI-compatible API.",
       /* 设置 · 服务商卡上的两句状态提示（后端离线 / 安装目录冲突未决） */
       "llama.cpp 后端未启动：上面列的是本机已下载的模型（都标「未部署」）；选中其中任何一个，运行前会自动拉起后端并加载它。":
         "The llama.cpp backend is not running: the list above shows the models already downloaded on this machine (all tagged \u201cNot loaded\u201d). Picking one starts the backend and loads it before the run.",
+      "本地大模型后端未启动：上面列的是本机已下载的模型（都标「未部署」）；选中其中任何一个，运行前会自动拉起后端并加载它。":
+        "The Local LLM backend is not running: the list above shows the models already downloaded on this machine (all tagged \u201cNot loaded\u201d). Picking one starts the backend and loads it before the run.",
       "安装目录冲突未决：端口上跑的是另一份 llama.cpp，本机模型暂不登记 —— 请到顶栏「插件」的 llama.cpp 卡片上选一次。":
         "Unresolved install-folder conflict: the port is serving a different llama.cpp, so local models are not registered yet \u2014 choose once on the llama.cpp card under Plugins in the top bar.",
+      "安装目录冲突未决：端口上跑的是另一份本地大模型服务，本机模型暂不登记 —— 请到顶栏「插件」的「本地大模型」卡片上选一次。":
+        "Unresolved install-folder conflict: the port is serving a different Local LLM service, so local models are not registered yet \u2014 choose once on the Local LLM card under Plugins in the top bar.",
     };
     var add = {};
     for (var ak in llamaNewLabels)
@@ -12719,6 +12753,13 @@
     /* 中转扣费（本次需求）：每一笔扣费都会写一条流水，相邻连续的会折成一条折叠行 */
     "中转扣费": "Relay charge",
     "中转扣费 {n} 笔": "Relay charges × {n}",
+    "打赏支出": "Tip sent",
+    "打赏收入": "Tip received",
+    "算力租用": "Compute rental",
+    "算力收益": "Compute earnings",
+    "算力退回": "Compute refund",
+    "算力服务费": "Compute service fee",
+    "算力中转流量费": "Compute relay traffic",
     "点一下展开 / 收起逐笔明细": "Click to expand / collapse the itemised list",
     "充值到账后可在余额中查看；如长时间未到账，请用「我已完成支付」核对或联系管理员。":
       "Top-ups show up in your balance once credited; if it takes too long, use “I have paid” to re-check or contact the administrator.",
@@ -13002,6 +13043,8 @@
       "Decide: pick the “yes” or the “no” branch by a condition.",
     "全局节点：把内容广播给所有需要它的节点，用 @ 标题 引用。":
       "Global node: broadcast its content to every node that needs it — reference it with @Title.",
+    "控制按钮：点一下执行或清空对应分支的节点。":
+      "Control button: click to run or clear the connected branch of nodes.",
     "控制按钮：点一下就跑这一串流程（分起点、成功、失败三种）。":
       "Control button: one click runs this flow (start, success and failure roles).",
     "数据库副本：里面是这台机器上存好的真实资料，智能体能查它。":
@@ -16572,6 +16615,60 @@
     "应用 AI 任务": "App AI task",
     "点一下看这条 AI 任务的每一步": "Click to see every step of this AI task",
     "等你确认：{x}": "Waiting for your approval: {x}",
+  });
+
+  Object.assign(EN, {
+    "自定义 ComfyUI 工作流": "Custom ComfyUI Workflow",
+    "内置 MiniMax-H3 模式": "Built-in MiniMax-H3 Mode",
+    "内置 FLUX 3 Klein 模式": "Built-in FLUX 3 Klein Mode",
+    "内置 Qwen Image 2.1 模式": "Built-in Qwen Image 2.1 Mode",
+    "内置 InfiniteTalk 模式": "Built-in InfiniteTalk Mode",
+    "在 ComfyUI 中编辑": "Edit in ComfyUI",
+    "在统一控制台内嵌 ComfyUI 中打开并双向同步": "Open in embedded ComfyUI editor with two-way sync",
+    "打开插件控制台": "Open Plugin Console",
+    "控制台": "Console",
+    "同步工作流参数与输出": "Sync workflow params and outputs",
+    "输出端子映射（勾选即可在节点右侧多路输出）": "Output Port Mapping (check to expose multiple outputs on the right side)",
+    "输入参数映射（可切换「端口连线」或「面板直填」）": "Input Parameter Mapping (toggle Port wire vs Panel input)",
+    "添加为端口": "Expose as Port",
+    "添加为面板": "Add to Panel",
+    "（选择工作流节点字段…）": "(Select workflow node field…)",
+    "工作流库里的条目均不可直接执行 · 请在控制台新建或导入副本": "No executable workflow found · Create or duplicate one in Console",
+    "工作流库为空 · 请先在插件控制台导入 ComfyUI 工作流": "Workflow library is empty · Import a ComfyUI workflow in Console",
+    "工作流库接口未就绪，请更新或启用对应 ComfyUI 插件": "Workflow library API unavailable · Check plugin status",
+    "至少保留 1 个输出端子": "Keep at least 1 output port",
+    "额外依赖模型已就绪：": "Extra dependency models ready: ",
+    "缺少额外依赖模型（首次运行时自动拉取）：": "Missing extra dependency models (auto-downloaded on first run): ",
+    "立即拉取模型": "Download Models",
+    "拉取中…": "Downloading…",
+    "正在从稳定镜像拉取社区依赖模型…": "Downloading community dependency models from verified mirrors…",
+    "模型拉取失败：": "Model download failed: ",
+    "社区依赖模型已就绪": "Community dependency models ready",
+    "面板": "Panel",
+    "在节点面板中直接调节，不占用左侧连线端子": "Edited directly in the node panel (does not take a left wire port)",
+    "可选：接左侧端子或选择本地文件": "Optional: wire left port or browse local file",
+    "输出端子名称": "Output port label",
+    "端口 ": "Port ",
+    "面板": "Panel",
+    "点击切换：端口（可从画布连线） / 面板（仅在设置面板填写，保持画布简洁）": "Toggle Port (wireable on canvas) vs Panel (form input only)",
+    "多图列表：可直接向该端口连多条图像线（或点浏览多选，当前 ": "Image list: wire multiple images or browse (",
+    "多图列表：已直填 ": "Image list: configured ",
+    " 张）": " images)",
+    " 张（连线优先）": " images (wires take priority)",
+    "添加图片": "Add Image",
+    "选择参考图像": "Select Reference Image",
+    "（多图列表 · 可接多条图像线）": "(Image list · multiple wires accepted)",
+    "自建 · ": "Custom · ",
+    "自定义 ComfyUI 工作流：点 ⚙ 修改参数与输出映射": "Custom ComfyUI Workflow: click ⚙ to configure params and outputs",
+    "启动后端并执行自定义工作流…": "Starting backend & running custom workflow…",
+    "执行自定义工作流…": "Running custom workflow…",
+    "正在连接云端算力执行工作流…": "Connecting cloud compute for custom workflow…",
+    "工作流已生成：": "Workflow output ready: ",
+    "打开编辑器失败：": "Failed to open editor: ",
+    "自定义 ComfyUI 工作流安全策略": "Custom ComfyUI Workflow Security Policy",
+    "允许 L1 安全算子图（免审核静态白名单校验，默认开）": "Allow L1 Safe-Op Graphs (no review · static allowlist · default ON)",
+    "允许 L2 官方签名工作流（Ed25519 验签，默认开）": "Allow L2 Signed Workflows (Ed25519 verification · default ON)",
+    "仅私密算力桥允许 L3 任意自定义节点（默认关）": "Allow L3 Arbitrary Nodes on Private Bridge Only (default OFF)",
   });
 
   function listJoin(arr) {

@@ -1249,11 +1249,6 @@ button.mini.btn-sq.tpl-ico {
   background: linear-gradient(180deg, #14201a, #101713)
 }
 
-.tpl-wf-node.task {
-  border-color: #3ecfcf88;
-  background: linear-gradient(180deg, #122022, #0e1618)
-}
-
 .tpl-wf-node.ctrl {
   border-color: #f0c14d88;
   background: linear-gradient(180deg, #221e12, #17150f)
@@ -2803,22 +2798,6 @@ button.mini.btn-sq.tpl-ico {
   display: none
 }
 
-/* 长任务归属徽标（app-assist.js 的会话行）：这条会话由长周期任务的环节驱动。
-   与「▣ 所属画布」同档小字，但用可辨认的浅蓝底 + 边框；悬停时不移除 ——
-   它是会话身份，不是可以让位给操作按钮的元信息。 */
-.side-sess-lt {
-  flex: none;
-  font-size: 10px;
-  line-height: 1;
-  padding: 2px 5px;
-  border-radius: 4px;
-  color: rgb(86, 134, 254);
-  background: rgba(86, 134, 254, .12);
-  border: 1px solid rgba(86, 134, 254, .3);
-  white-space: nowrap;
-  letter-spacing: .2px
-}
-
 /* 浏览器被动标记（app-assist.js 的会话行 + app-browser.js 的 BA.noteBrowserSession）：
    这条会话正动浏览器时挂一枚**不抢焦点**的小标 —— 用户口径是「焦点不在该会话时静默处理」：
    不弹右栏、不切界面、不弹提示，只在左栏留一个能扫到的记号。
@@ -2832,6 +2811,19 @@ button.mini.btn-sq.tpl-ico {
   color: rgb(96, 214, 232);
   background: rgba(96, 214, 232, .1);
   border: 1px solid rgba(96, 214, 232, .28);
+  white-space: nowrap;
+  letter-spacing: .2px
+}
+
+.side-sess-as {
+  flex: none;
+  font-size: 10px;
+  line-height: 1;
+  padding: 2px 5px;
+  border-radius: 4px;
+  color: #b58df5;
+  background: rgba(168, 128, 240, .12);
+  border: 1px solid rgba(168, 128, 240, .32);
   white-space: nowrap;
   letter-spacing: .2px
 }
@@ -3579,20 +3571,6 @@ button.mini.btn-sq.tpl-ico {
   max-width: 820px;
   margin: 0 auto;
   padding: 0 18px 18px
-}
-
-/* 由长任务驱动的绑定会话：输入区头部说明（app-assist.js renderAgentSession）。
-   逐条渲染时按 st.ltBound 增删，不进 index.html 的静态结构。 */
-.agent-lt-note {
-  margin: 0 4px 8px;
-  padding: 5px 10px;
-  border: 1px solid rgba(86, 134, 254, .26);
-  border-radius: 8px;
-  background: rgba(86, 134, 254, .1);
-  color: rgb(86, 134, 254);
-  font-size: 11px;
-  line-height: 1.5;
-  letter-spacing: .2px
 }
 
 /* 输入区上方那排 chips：**恒定一行、且总宽必须落在容器 100% 以内**（本轮需求）。

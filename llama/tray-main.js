@@ -43,7 +43,6 @@ function uiEntry() {
 function trayIcon() {
   const candidates = [
     join(__dirname, "..", "plugins", "icons", "llama-local.png"),
-    join(__dirname, "..", "plugins", "icons", "minimax-music3.png"),
   ];
   for (const p of candidates) {
     if (fs.existsSync(p)) {
@@ -169,14 +168,18 @@ function openTrayConsoleWindow() {
   const entry = uiEntry();
   if (!fs.existsSync(entry)) return;
   const wa = screen.getPrimaryDisplay().workArea;
+  const winW = Math.min(1120, Math.max(880, wa.width - 80));
+  const winH = Math.min(760, Math.max(600, wa.height - 80));
   consoleWin = new BrowserWindow({
-    width: 480,
-    height: 720,
-    x: Math.min(wa.x + wa.width - 500, wa.x + 40),
-    y: wa.y + 40,
+    width: winW,
+    height: winH,
+    minWidth: 880,
+    minHeight: 600,
+    x: Math.round(wa.x + Math.max(20, (wa.width - winW) / 2)),
+    y: Math.round(wa.y + Math.max(20, (wa.height - winH) / 2)),
     frame: true,
     show: true,
-    title: "llama.cpp 本地模型",
+    title: "本地大模型",
     webPreferences: {
       contextIsolation: true,
       nodeIntegration: false,
@@ -269,7 +272,7 @@ function buildMenu() {
 function ensureTray() {
   if (tray) return;
   tray = new Tray(trayIcon());
-  tray.setToolTip("llama.cpp 本地模型");
+  tray.setToolTip("本地大模型");
   tray.setContextMenu(buildMenu());
   tray.on("click", () => openConsole());
   tray.on("double-click", () => openConsole());

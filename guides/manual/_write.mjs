@@ -414,24 +414,6 @@ diagrams["mtnode-canvas-02-ui"] = {
   ],
 };
 
-/* 11. 长周期任务（longtask） */
-diagrams["mtnode-longtask-flow"] = {
-  w: 680,
-  h: 218,
-  title: "长周期任务：AI 自动推进 + 关键节点人工把关",
-  subtitle: "把复杂的多阶段项目画成流程图，该自动的自动跑，该你拍板的地方会停下来等你",
-  caption: "所有阶段产出都会摆在画布上，你可以直接改内容，后面的步骤会接着用你的修改版",
-  items: [
-    card(18, 68, 142, 108, "1. 顶部任务条", "看全流程阶段图\n谁在跑、谁在等你", CYAN, FILL_D),
-    ar(160, 122, 188, 122, CYAN),
-    card(188, 68, 146, 108, "2. 自动执行环节", "AI 跑完把结果\n写进「产出节点」", PUR, FILL_U),
-    ar(334, 122, 362, 122, PUR),
-    card(362, 68, 148, 108, "3. 人工把关环节", "审批通过 / 写驳回理由\n或在交付节点传素材", ORNG, FILL_P),
-    ar(510, 122, 538, 122, ORNG),
-    card(538, 68, 124, 108, "4. 汇总与复用", "关键成品收进\n「产物节点」留档", GRN, FILL_G),
-  ],
-};
-
 /* 12. 研究视图（research） */
 diagrams["mtnode-research-flow"] = {
   w: 680,
@@ -534,7 +516,6 @@ const catalog = {
       title: { zh: "工作流与素材", en: "Workflows & assets" },
       pages: [
         { id: "workflows", title: { zh: "工作流管理与一句话搭流程", en: "Workflows & one-sentence builder" } },
-        { id: "longtask", title: { zh: "长周期任务（多步骤与把关）", en: "Long-running tasks" } },
         { id: "tools-functions", title: { zh: "工具节点与函数节点", en: "Tool & function nodes" } },
         { id: "asset-library", title: { zh: "素材库与素材节点", en: "Asset library" } },
       ],

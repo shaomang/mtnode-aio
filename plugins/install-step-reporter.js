@@ -31,7 +31,7 @@ function attach(opts) {
   const pluginId = String(o.pluginId || "");
   const child = o.child || null;
   const onEvent = typeof o.onEvent === "function" ? o.onEvent : () => {};
-  /** 宿主显式指认的步骤（脚本没打步骤行时，日志归到它名下；如 h3/music3 的 Agent 安装） */
+  /** 宿主显式指认的步骤（脚本没打步骤行时，日志归到它名下；如 h3 的 Agent 安装） */
   let forcedStep = String(o.stepId || "");
   let closed = false;
 

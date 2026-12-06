@@ -1,6 +1,6 @@
 "use strict";
 /**
- * 插件脚手架云端包下载（Music3 / H3 等）：manifest + zip → 解压到 destDir。
+ * 插件脚手架云端包下载（H3 等）：manifest + zip → 解压到 destDir。
  */
 const path = require("path");
 const fs = require("fs");

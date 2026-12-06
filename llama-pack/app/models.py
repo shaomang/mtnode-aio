@@ -10,19 +10,21 @@ import sys
 import threading
 import time
 import urllib.request
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
 from huggingface_hub import hf_hub_download, list_repo_files
 
 from app.console_log import log_line
-from app.gpu import estimate_vram_gb, query_gpu
+from app.gpu import estimate_fit, estimate_vram_gb, query_gpu, query_system_hardware
 
 ROOT = Path(__file__).resolve().parent.parent
 MODELS_DIR = ROOT / "models"
 REGISTRY_PATH = ROOT / ".registry.json"
 DEPLOYED_PATH = ROOT / ".deployed.json"
 WANT_DEPLOYED_PATH = ROOT / ".want-deployed.json"
+MODEL_CONFIGS_PATH = ROOT / ".model-configs.json"
 BIN_DIR = ROOT / "bin"
 MANIFEST_PATH = ROOT / "manifest.json"
 TEMPLATES_DIR = ROOT / "templates"
@@ -109,6 +111,14 @@ def _clear_download(model_id: str) -> None:
 
 
 def list_downloads() -> list[dict[str, Any]]:
+    try:
+        from app.downloader import manager
+
+        tasks = manager.list_tasks()
+        if tasks:
+            return tasks
+    except Exception:
+        pass
     with _downloads_lock:
         return [dict(v) for v in _downloads.values()]
 
@@ -458,7 +468,80 @@ def _inference_server_args(model_id: str) -> list[str]:
     ]
 
 
+def served_name_of(model_id: str) -> str:
+    s = str(model_id or "").strip()
+    if not s:
+        return ""
+    last = [x for x in s.split("/") if x][-1]
+    return last.replace(".", "-").replace(":", "-")
+
+
+def default_model_config(model_id: str = "") -> dict[str, Any]:
+    is_g4 = _is_gemma4_model(model_id)
+    return {
+        "ctxSize": 32768,
+        "gpuLayers": 999,
+        "flashAttn": "on",
+        "kvCacheType": "",
+        "reasoning": "off" if is_g4 else "auto",
+        "idleUnloadMinutes": 0,
+        "extraArgs": "",
+    }
+
+
+def load_all_model_configs() -> dict[str, dict[str, Any]]:
+    with _json_lock:
+        data = _read_json(MODEL_CONFIGS_PATH, {})
+    return data if isinstance(data, dict) else {}
+
+
+def get_model_config(model_id: str) -> dict[str, Any]:
+    base = default_model_config(model_id)
+    saved = load_all_model_configs().get(model_id)
+    if isinstance(saved, dict):
+        base.update({k: v for k, v in saved.items() if v is not None})
+    # Strict GPU-only policy: never allow 0 or partial GPU layer offload.
+    base["gpuLayers"] = 999
+    return base
+
+
+def save_model_config(model_id: str, patch: dict[str, Any]) -> dict[str, Any]:
+    with _json_lock:
+        all_cfg = _read_json(MODEL_CONFIGS_PATH, {})
+        if not isinstance(all_cfg, dict):
+            all_cfg = {}
+        cur = default_model_config(model_id)
+        if isinstance(all_cfg.get(model_id), dict):
+            cur.update(all_cfg[model_id])
+        for k in ("ctxSize", "gpuLayers", "flashAttn", "kvCacheType", "reasoning", "idleUnloadMinutes", "extraArgs"):
+            if k in (patch or {}):
+                cur[k] = patch[k]
+        # Coerce GPU offload to full GPU ("all") so CPU fallback can never persist.
+        cur["gpuLayers"] = 999
+        all_cfg[model_id] = cur
+        _write_json(MODEL_CONFIGS_PATH, all_cfg)
+    return cur
+
+
+def touch_instance_used(model_id: str) -> None:
+    with _json_lock:
+        d = _read_json(DEPLOYED_PATH, {"instances": []})
+        changed = False
+        now = time.time()
+        for inst in d.get("instances", []):
+            if inst.get("modelId") == model_id:
+                inst["lastUsedAt"] = now
+                changed = True
+        if changed:
+            _write_json(DEPLOYED_PATH, d)
+
+
 def gguf_path_for(entry: dict[str, Any]) -> Path:
+    ext = str(entry.get("externalPath") or "").strip()
+    if ext:
+        ep = Path(ext)
+        if ep.is_file():
+            return ep
     fname = entry.get("ggufFile") or entry.get("fileName") or ""
     return model_dir(entry["id"]) / fname
 
@@ -637,18 +720,158 @@ def check_local_arch(gpath: Path) -> tuple[bool, str, str]:
 
 
 def llama_server_bin() -> Path:
-    for name in ("llama-server.exe", "llama-server"):
-        p = BIN_DIR / name
-        if p.is_file():
-            return p
+    for d in _engine_bin_dirs():
+        for name in ("llama-server.exe", "llama-server"):
+            p = d / name
+            if p.is_file():
+                return p
     raise FileNotFoundError("llama-server not found; run install first")
+
+
+_CUDA_DLL_CACHE: tuple[float, list[str]] | None = None
+_GPU_DEVICES_CACHE: tuple[float, list[dict[str, Any]]] | None = None
+_DEVICE_RE = re.compile(
+    r"^\s*((?:CUDA|Vulkan|ROCm|Metal|SYCL)\d+)\s*:\s*([^(\r\n]+?)(?:\s*\(\s*(\d+)\s*MiB(?:\s*,\s*(\d+)\s*MiB\s*free)?\s*\))?\s*$",
+    re.IGNORECASE,
+)
+
+
+def _dir_has_cuda_runtime(d: Path) -> bool:
+    if not d.is_dir():
+        return False
+    has_rt = any(d.glob("cudart64_*.dll"))
+    has_blas = any(d.glob("cublas64_*.dll"))
+    return has_rt and has_blas
+
+
+def _find_cuda_runtime_dirs() -> list[str]:
+    """Locate CUDA runtime DLL dirs (cudart64 + cublas64) if bin/ lacks companion DLLs."""
+    global _CUDA_DLL_CACHE
+    now = time.time()
+    if _CUDA_DLL_CACHE and (now - _CUDA_DLL_CACHE[0]) < 120.0:
+        return list(_CUDA_DLL_CACHE[1])
+
+    out: list[str] = []
+    for d in _engine_bin_dirs():
+        if d.is_dir():
+            out.append(str(d))
+    if sys.platform == "win32" and not _dir_has_cuda_runtime(BIN_DIR):
+        candidates: list[Path] = []
+        cuda_path = str(os.environ.get("CUDA_PATH") or "").strip()
+        if cuda_path:
+            candidates.append(Path(cuda_path) / "bin")
+        toolkit = Path(r"C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA")
+        if toolkit.is_dir():
+            for sub in sorted(toolkit.iterdir(), reverse=True):
+                if sub.is_dir():
+                    candidates.append(sub / "bin")
+        plugins_parent = ROOT.parent
+        if plugins_parent.is_dir():
+            for plugin_dir in plugins_parent.iterdir():
+                if not plugin_dir.is_dir() or plugin_dir == ROOT:
+                    continue
+                sp = plugin_dir / ".venv" / "Lib" / "site-packages"
+                candidates.append(sp / "torch" / "lib")
+                candidates.append(sp / "nvidia" / "cuda_runtime" / "bin")
+                candidates.append(sp / "nvidia" / "cublas" / "bin")
+        seen = {s.lower() for s in out}
+        for c in candidates:
+            if _dir_has_cuda_runtime(c):
+                s = str(c)
+                if s.lower() not in seen:
+                    seen.add(s.lower())
+                    out.append(s)
+
+    _CUDA_DLL_CACHE = (now, list(out))
+    return out
+
+
+def _cuda_runtime_env() -> dict[str, str]:
+    env = dict(os.environ)
+    extra = _find_cuda_runtime_dirs()
+    if extra:
+        cur = env.get("PATH") or env.get("Path") or ""
+        env["PATH"] = os.pathsep.join(extra + ([cur] if cur else []))
+    return env
+
+
+def probe_engine_gpu_devices(force: bool = False) -> list[dict[str, Any]]:
+    """Query actual GPU devices visible to llama-server (--list-devices)."""
+    global _GPU_DEVICES_CACHE
+    now = time.time()
+    if not force and _GPU_DEVICES_CACHE and (now - _GPU_DEVICES_CACHE[0]) < 60.0:
+        return list(_GPU_DEVICES_CACHE[1])
+
+    devices: list[dict[str, Any]] = []
+    try:
+        server = llama_server_bin()
+        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform == "win32" else 0
+        out = subprocess.check_output(
+            [str(server), "--list-devices"],
+            env=_cuda_runtime_env(),
+            stderr=subprocess.STDOUT,
+            text=True,
+            timeout=12,
+            creationflags=flags,
+        )
+        for line in (out or "").splitlines():
+            m = _DEVICE_RE.match(line)
+            if not m:
+                continue
+            devices.append(
+                {
+                    "id": m.group(1),
+                    "name": m.group(2).strip(),
+                    "totalMb": int(m.group(3)) if m.group(3) else 0,
+                    "freeMb": int(m.group(4)) if m.group(4) else 0,
+                }
+            )
+    except Exception:
+        devices = []
+
+    _GPU_DEVICES_CACHE = (now, list(devices))
+    return devices
+
+
+def _fmt_ts_date(ts: Any) -> str:
+    try:
+        val = float(ts or 0)
+        if val <= 0:
+            return ""
+        if val > 1e12:
+            val /= 1000.0
+        return datetime.fromtimestamp(val, tz=timezone.utc).strftime("%Y-%m-%d")
+    except Exception:
+        return ""
+
+
+def _find_mmproj_path(gpath: Path) -> Path | None:
+    try:
+        if not gpath.parent.is_dir():
+            return None
+        cands = [p for p in gpath.parent.glob("*mmproj*.gguf") if p.is_file()]
+        if not cands:
+            cands = [p for p in gpath.parent.glob("*MMPROJ*.gguf") if p.is_file()]
+        if not cands:
+            return None
+        return max(cands, key=lambda p: p.stat().st_size)
+    except Exception:
+        return None
 
 
 def local_model_info(entry: dict[str, Any]) -> dict[str, Any]:
     mid = entry["id"]
-    mdir = model_dir(mid)
     gpath = gguf_path_for(entry)
-    size = gpath.stat().st_size if gpath.is_file() else 0
+    size = gpath.stat().st_size if gpath.is_file() else int(entry.get("sizeBytes") or 0)
+    if entry.get("files") and len(entry["files"]) > 1:
+        mdir = model_dir(mid)
+        total_shards = 0
+        for fn in entry["files"]:
+            fp = mdir / str(fn)
+            if fp.is_file():
+                total_shards += fp.stat().st_size
+        if total_shards > size:
+            size = total_shards
     deployed = next(
         (i for i in load_deployed().get("instances", []) if i.get("modelId") == mid),
         None,
@@ -663,19 +886,30 @@ def local_model_info(entry: dict[str, Any]) -> dict[str, Any]:
         arch_status = "confirmed" if engine_supports_arch(arch) else "unsupported"
     else:
         arch_status = "unconfirmed"
+    cfg = get_model_config(mid)
+    fit = (
+        estimate_fit(size, ctx_tokens=int(cfg.get("ctxSize") or 32768))
+        if size
+        else {"state": "unknown", "label": "大小未知", "estMemGb": 0.0}
+    )
+    mmproj = _find_mmproj_path(gpath)
     return {
         **entry,
         "path": str(gpath),
         "sizeBytes": size,
         "sizeGb": round(size / (1024**3), 2) if size else 0,
         "vramGb": vram,
+        "fit": fit,
+        "config": cfg,
         "deployed": bool(deployed),
         "port": deployed.get("port") if deployed else None,
         "status": deployed.get("status") if deployed else "idle",
-        "servedName": deployed.get("servedName") if deployed else None,
+        "servedName": (deployed.get("servedName") if deployed else None) or served_name_of(mid),
         "error": deployed.get("error") if deployed else None,
         "arch": arch,
         "archStatus": arch_status,
+        "downloadedDate": _fmt_ts_date(entry.get("downloadedAt")),
+        "hasMmproj": bool(mmproj),
     }
 
 
@@ -706,139 +940,56 @@ def download_model(
     gguf_file: str = "",
     quant: str = "",
 ) -> dict[str, Any]:
-    MODELS_DIR.mkdir(parents=True, exist_ok=True)
-    with _downloads_lock:
-        if model_id in _downloads:
-            return {"ok": False, "error": "already_downloading", "modelId": model_id}
+    """Legacy synchronous download entrypoint: delegates to the China-first DownloadManager."""
+    from app.downloader import manager
+
     src = GGUF_SOURCES.get(model_id)
-    dest_dir = model_dir(model_id)
-    dest_dir.mkdir(parents=True, exist_ok=True)
-    os.environ.setdefault("HF_ENDPOINT", "https://hf-mirror.com")
-    os.environ["HF_HUB_DISABLE_XET"] = "1"
-    candidates: list[dict[str, str]] = []
-    if src:
-        # Whitelisted models keep their primary + fallback chain.
-        if src.get("repo") and src.get("file"):
-            candidates.append(
-                {
-                    "repo": src["repo"],
-                    "file": src["file"],
-                    "quant": str(src.get("quant") or ""),
-                }
-            )
-        for fb in src.get("fallbacks") or []:
-            if fb.get("repo") and fb.get("file"):
-                candidates.append(
-                    {
-                        "repo": fb["repo"],
-                        "file": fb["file"],
-                        "quant": str(fb.get("quant") or src.get("quant") or ""),
-                    }
-                )
-    elif gguf_repo:
-        # Explicit GGUF repo passed from the catalog (e.g. bartowski/Qwen2.5-7B-Instruct-GGUF).
-        if gguf_file:
-            candidates.append(
-                {
-                    "repo": gguf_repo,
-                    "file": gguf_file,
-                    "quant": quant or _quant_of(gguf_file),
-                }
-            )
-        else:
-            picked = _pick_gguf_file(gguf_repo)
-            if picked:
-                candidates.append(picked)
-    else:
-        # Generic: treat the model id itself as a GGUF repo (catalog search result,
-        # e.g. unsloth/Qwen3.8-27B-GGUF) and pick the best single-file quant.
-        picked = _pick_gguf_file(model_id)
-        if picked:
-            candidates.append(picked)
-    if not candidates:
-        return {"ok": False, "error": "no_gguf_source", "modelId": model_id}
-    last_err = ""
-    path = ""
-    matched: dict[str, str] = {}
-    watcher_state: dict[str, Any] = {"fname": "", "total": 0}
-    watcher_stop: threading.Event | None = None
-    _set_download(model_id, "start", "准备下载…", 0)
-    try:
-        for cand in candidates:
-            repo = cand["repo"]
-            fname = cand["file"]
-            total = _remote_file_size(repo, fname)
-            # 换候选仓库（fallback）时同步刷新文件名与总量：watcher 读的就是这份 state，
-            # 不刷的话它会拿上一个候选的名字算字节数 → 恒 0（旧实现的坑）。
-            watcher_state["fname"] = fname
-            watcher_state["total"] = total
-            # 先播报这次要下哪一份（用户一眼知道下的是哪个文件）…
-            _set_download(
-                model_id,
-                "download",
-                f"下载 {repo}/{fname}" + (f"（{_fmt_bytes(total)}）" if total > 0 else ""),
-                0,
-                0,
-                total,
-            )
-            # …再起 watcher —— 它的**首帧立刻**发一次真实进度，所以上面那条占位不会停在 0%
-            #（顺序反过来的话，首帧快照会被这条占位盖掉，重试续传时已下载的字节数就白算了）。
-            if watcher_stop is None:
-                watcher_stop = _spawn_download_watcher(model_id, dest_dir, watcher_state)
-            else:
-                _publish_download_progress(model_id, dest_dir, watcher_state)
-            log(f"downloading {repo}/{fname} -> {dest_dir}")
-            try:
-                path = hf_hub_download(
-                    repo_id=repo,
-                    filename=fname,
-                    local_dir=str(dest_dir),
-                )
-                matched = cand
-                break
-            except Exception as e:
-                last_err = str(e)
-                log(f"download failed {repo}/{fname}: {last_err[:200]}")
-    finally:
-        if watcher_stop is not None:
-            watcher_stop.set()
-    if not path:
-        _clear_download(model_id)
-        return {"ok": False, "error": last_err or "download_failed", "modelId": model_id}
-    repo = matched["repo"]
-    fname = matched["file"]
-    quant = matched.get("quant") or (src or {}).get("quant") or ""
-    _set_download(model_id, "template", "整理对话模板…", 100)
-    tpl_path = _ensure_chat_template(model_id, src)
-    entry = _upsert_registry(
-        model_id,
+    repo = gguf_repo or (src.get("repo") if src else "") or model_id
+    fname = gguf_file or (src.get("file") if src else "") or ""
+    q = quant or (src.get("quant") if src else "") or ""
+    res = manager.start(
+        model_id=model_id,
+        ms_repo=repo,
+        hf_repo=repo,
+        gguf_file=fname,
+        quant=q,
         kind=kind,
-        pipelineTag=pipeline_tag,
-        ggufRepo=repo,
-        ggufFile=fname,
-        chatTemplate="",
-        chatTemplateFile=str(tpl_path) if tpl_path else "",
-        quant=quant,
-        status="downloaded",
+        pipeline_tag=pipeline_tag,
+        wait=True,
     )
-    log(f"download complete {model_id} -> {path}")
-    _clear_download(model_id)
-    return local_model_info(entry)
+    if not res.get("ok"):
+        return res
+    task = manager.get_task(res["task"]["id"]) or res["task"]
+    if task.get("status") == "completed" and task.get("entry"):
+        return task["entry"]
+    return {"ok": False, "error": task.get("error") or task.get("status") or "download_failed", "modelId": model_id}
 
 
-def import_local_gguf(model_id: str, gguf_file: Path) -> dict[str, Any]:
-    dest_dir = model_dir(model_id)
-    dest_dir.mkdir(parents=True, exist_ok=True)
-    target = dest_dir / gguf_file.name
-    if gguf_file.resolve() != target.resolve():
-        import shutil
+def import_local_gguf(model_id: str, gguf_file: Path, copy_file: bool = True) -> dict[str, Any]:
+    gpath = Path(gguf_file)
+    if not gpath.is_file():
+        return {"ok": False, "error": "file_not_found"}
+    quant = _quant_of(gpath.name) or "local"
+    if copy_file:
+        dest_dir = model_dir(model_id)
+        dest_dir.mkdir(parents=True, exist_ok=True)
+        target = dest_dir / gpath.name
+        if gpath.resolve() != target.resolve():
+            import shutil
 
-        shutil.copy2(gguf_file, target)
+            shutil.copy2(gpath, target)
+        ext_path = ""
+    else:
+        ext_path = str(gpath.resolve())
     entry = _upsert_registry(
         model_id,
-        ggufFile=gguf_file.name,
+        ggufFile=gpath.name,
+        externalPath=ext_path,
+        sizeBytes=gpath.stat().st_size,
+        sizeGb=round(gpath.stat().st_size / (1024**3), 2),
         chatTemplate="gemma" if "gemma" in model_id.lower() else "chatml",
-        quant="local",
+        quant=quant,
+        source="local-import",
         status="downloaded",
     )
     return local_model_info(entry)
@@ -985,15 +1136,53 @@ def _kill_pid(pid: int) -> None:
             pass
 
 
-def can_deploy(vram_gb: float) -> tuple[bool, str, dict[str, Any] | None]:
-    gpu = query_gpu()
-    if not gpu:
-        return False, "no_gpu", gpu
+def can_deploy(
+    vram_gb: float,
+    gpu_layers: int | str = 999,
+    size_bytes: int = 0,
+    ctx_tokens: int = 32768,
+) -> tuple[bool, str, dict[str, Any] | None]:
+    gpu_devices = probe_engine_gpu_devices(force=False)
+    if not gpu_devices:
+        gpu_devices = probe_engine_gpu_devices(force=True)
+    gpu_info = query_gpu()
+    if not gpu_devices:
+        return (
+            False,
+            "gpu_backend_unavailable: 未检测到可用的 GPU 推理设备（llama-server --list-devices 为空，可能缺少 CUDA 运行时 DLL 或显卡驱动不兼容）。请在插件卡片点击「重装」修复 CUDA 运行时。",
+            gpu_info,
+        )
+    if not gpu_info and gpu_devices[0].get("totalMb"):
+        first = gpu_devices[0]
+        gpu_info = {
+            "name": first.get("name") or first.get("id") or "GPU",
+            "memTotalMb": float(first.get("totalMb") or 0),
+            "memFreeMb": float(first.get("freeMb") or first.get("totalMb") or 0),
+        }
+    if not gpu_info or float(gpu_info.get("memTotalMb") or 0) <= 0:
+        return (
+            False,
+            "gpu_backend_unavailable: 未检测到可用显存。",
+            gpu_info,
+        )
+
+    if size_bytes > 0:
+        fit = estimate_fit(size_bytes, {"gpu": gpu_info}, ctx_tokens=ctx_tokens)
+        if fit.get("state") != "full_gpu":
+            return False, f"insufficient_vram: {fit.get('detail') or fit.get('label')}", gpu_info
+        need_gb = float(fit.get("estMemGb") or vram_gb)
+    else:
+        need_gb = float(vram_gb or 0)
+
     allocated = _allocated_vram_gb()
-    free = (gpu["memFreeMb"] / 1024.0) - allocated
-    if vram_gb > free + 0.3:
-        return False, f"insufficient_vram: need {vram_gb:.1f}GB, free ~{free:.1f}GB", gpu
-    return True, "ok", gpu
+    free = (float(gpu_info.get("memFreeMb") or gpu_info.get("memTotalMb") or 0) / 1024.0) - allocated
+    if need_gb > free + 0.5:
+        return (
+            False,
+            f"insufficient_vram: 当前空闲显存不足（需要约 {need_gb:.1f} GB，当前可用 ~{max(0.0, free):.1f} GB）",
+            gpu_info,
+        )
+    return True, "ok", gpu_info
 
 
 def _tail_log_error(log_file: Path, max_lines: int = 12) -> str:
@@ -1031,7 +1220,9 @@ def _reuse_instance(model_id: str) -> dict[str, Any] | None:
     return None
 
 
-def deploy_model(model_id: str, api_key: str = "") -> dict[str, Any]:
+def deploy_model(model_id: str, api_key: str = "", config_override: dict[str, Any] | None = None) -> dict[str, Any]:
+    import shlex
+
     entry = next((m for m in load_registry() if m["id"] == model_id), None)
     if not entry:
         return {"ok": False, "error": "not_found"}
@@ -1045,32 +1236,110 @@ def deploy_model(model_id: str, api_key: str = "") -> dict[str, Any]:
     if not arch_ok:
         log(f"deploy refused {model_id}: unsupported architecture {arch}")
         return {"ok": False, "error": arch_err, "arch": arch, "modelId": model_id}
+    if config_override:
+        cfg = save_model_config(model_id, config_override)
+    else:
+        cfg = get_model_config(model_id)
     reused = _reuse_instance(model_id)
-    if reused:
+    if reused and not config_override:
         return reused
-    ok, reason, gpu = can_deploy(float(info["vramGb"]))
+    if reused and config_override:
+        stop_model(model_id, forget=False)
+    ctx_size = int(cfg.get("ctxSize") or 0)
+    size_bytes = int(info.get("sizeBytes") or 0)
+    ok, reason, gpu_info = can_deploy(
+        float(info["vramGb"]),
+        gpu_layers="all",
+        size_bytes=size_bytes,
+        ctx_tokens=ctx_size or 32768,
+    )
     if not ok:
-        return {"ok": False, "error": reason, "gpu": gpu}
+        return {"ok": False, "error": reason, "gpu": gpu_info}
+    gpu_devices = probe_engine_gpu_devices()
+    if not gpu_devices:
+        return {
+            "ok": False,
+            "error": "gpu_backend_unavailable: 未检测到可用的 GPU 推理设备。",
+            "gpu": gpu_info,
+        }
     port = _next_port()
-    served_name = model_id.split("/")[-1].replace(".", "-")
+    served_name = served_name_of(model_id)
     try:
         server = llama_server_bin()
     except FileNotFoundError as e:
         return {"ok": False, "error": str(e)}
+    flash_attn = str(cfg.get("flashAttn") or "on").strip().lower()
+    kv_type = str(cfg.get("kvCacheType") or "").strip().lower()
+    reasoning = str(cfg.get("reasoning") or "auto").strip().lower()
+    dev_csv = ",".join(d["id"] for d in gpu_devices)
     args = [
         str(server),
         "-m",
         str(gpath),
+        "--alias",
+        served_name,
         "--host",
         "127.0.0.1",
         "--port",
         str(port),
+        "-dev",
+        dev_csv,
         "-ngl",
-        "99",
+        "all",
+        "--fit",
+        "off",
+        "-fa",
+        flash_attn if flash_attn in ("on", "off", "auto") else "on",
     ]
-    args.extend(_chat_template_args(model_id, entry))
-    args.extend(_inference_server_args(model_id))
-    log(f"deploy {model_id} port={port} vram~{info['vramGb']}GB")
+    if ctx_size > 0:
+        args.extend(["-c", str(ctx_size)])
+    if kv_type in ("q8_0", "q4_0", "f16"):
+        args.extend(["-ctk", kv_type, "-ctv", kv_type])
+
+    tpl_args = _chat_template_args(model_id, entry)
+    if tpl_args:
+        args.extend(tpl_args)
+    else:
+        args.append("--jinja")
+
+    inf_args = _inference_server_args(model_id)
+    args.extend(inf_args)
+    if reasoning in ("on", "off", "auto") and "--reasoning" not in args:
+        args.extend(["--reasoning", reasoning])
+
+    extra = str(cfg.get("extraArgs") or "").strip()
+    raw_extra: list[str] = []
+    if extra:
+        try:
+            raw_extra = shlex.split(extra)
+        except Exception:
+            raw_extra = []
+    # Strip any flags that would re-enable CPU fallback (--fit, -fit, -ngl, --gpu-layers, -dev, --device)
+    extra_tokens: list[str] = []
+    skip_next = False
+    _FORBIDDEN_WITH_VAL = {"-ngl", "--gpu-layers", "--n-gpu-layers", "-fit", "--fit", "-dev", "--device"}
+    for tok in raw_extra:
+        if skip_next:
+            skip_next = False
+            continue
+        low_tok = tok.lower()
+        if low_tok in _FORBIDDEN_WITH_VAL:
+            skip_next = True
+            continue
+        if any(low_tok.startswith(f + "=") for f in _FORBIDDEN_WITH_VAL):
+            continue
+        extra_tokens.append(tok)
+
+    mmproj_path = _find_mmproj_path(gpath)
+    if mmproj_path and "--mmproj" not in extra_tokens and "-mm" not in extra_tokens:
+        args.extend(["--mmproj", str(mmproj_path), "--mmproj-offload"])
+
+    if not any(t in ("-np", "--parallel") or t.startswith("--parallel=") for t in extra_tokens):
+        args.extend(["-np", "1"])
+    if extra_tokens:
+        args.extend(extra_tokens)
+
+    log(f"deploy {model_id} port={port} ctx={ctx_size or 'auto'} dev={dev_csv} ngl=all fit=off vram~{info['vramGb']}GB")
     log_dir = ROOT / "logs"
     log_dir.mkdir(parents=True, exist_ok=True)
     log_file = log_dir / f"llama-{port}.log"
@@ -1087,6 +1356,7 @@ def deploy_model(model_id: str, api_key: str = "") -> dict[str, Any]:
         proc = subprocess.Popen(
             args,
             cwd=str(ROOT),
+            env=_cuda_runtime_env(),
             stdout=log_fp,
             stderr=subprocess.STDOUT,
             creationflags=flags,
@@ -1097,8 +1367,13 @@ def deploy_model(model_id: str, api_key: str = "") -> dict[str, Any]:
             "port": port,
             "pid": proc.pid,
             "vramGb": info["vramGb"],
+            "ctxSize": ctx_size,
+            "gpuLayers": "all",
+            "gpuDevices": [d["id"] for d in gpu_devices],
+            "gpuMode": "gpu_only",
             "status": "starting",
             "startedAt": time.time(),
+            "lastUsedAt": time.time(),
             "kind": entry.get("kind") or "llm",
         }
         deployed = load_deployed()

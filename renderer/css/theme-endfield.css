@@ -676,17 +676,6 @@ body.ef-skin .wf-node.sv {
   border-color: #55682c;
 }
 
-body.ef-skin .wf-node.dlv {
-  --n-accent: #f0a63a;
-  border-color: #6a5228;
-}
-
-body.ef-skin .wf-node.task {
-  --n-accent: #7fd9d9;
-  border-color: #3c5f5f;
-  --task-sel-rgb: var(--ef-signal-rgb);
-}
-
 body.ef-skin .wf-node.super {
   --n-accent: #c3c3bb;
   border-color: #4e4e4a;
@@ -1607,18 +1596,6 @@ body.ef-skin .wf-node.dev-el {
       color-mix(in srgb, var(--n-accent) 8%, #242424),
       #1a1a1a 58%, #141414);
   border-color: color-mix(in srgb, var(--n-accent) 42%, #4a4a4a);
-}
-
-body.ef-skin .wf-node.ctrl-start {
-  --n-accent: #7fe0c8
-}
-
-body.ef-skin .wf-node.ctrl-ok {
-  --n-accent: var(--ef-green)
-}
-
-body.ef-skin .wf-node.ctrl-fail {
-  --n-accent: var(--ef-red)
 }
 
 body.ef-skin .wf-node.judge,

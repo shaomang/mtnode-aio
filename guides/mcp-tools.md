@@ -39,7 +39,6 @@ node scripts/build-mcp-contract.mjs --check  # 只比对，不一致退码 1（�
 | `dsh/gateway/db-plugin.mjs`（`mtnode_db`） | 同上 |
 | `dsh/gateway/manifest-plugin.mjs`（`mtnode_manifest`） | 同上 |
 | `dsh/gateway/ai-facts-plugin.mjs`（`mtnode_facts`） | 同上 |
-| `dsh/gateway/longtask-plugin.mjs`（`lt_state`） | 同上 |
 | `dsh/gateway/assets-plugin.mjs`（`mtnode_assets`） | 同上 |
 | `dsh/gateway/gui-plugin.mjs`（`mtnode_gui`，主进程执行） | 同上 |
 | `dsh/gateway/dev-plugin.mjs`（`mtnode_dev`，主进程执行：起隔离调试实例 + CDP） | 同上 |
@@ -50,7 +49,7 @@ node scripts/build-mcp-contract.mjs --check  # 只比对，不一致退码 1（�
 **不在导出范围**的插件（有意的边界，见 `guides/mcp-server.md` §5）：
 `browser-plugin.mjs`（会话自己的浏览器，13 个工具）、`tools-plugin.mjs`（用户工具节点参数由画布决定，
 改由 `mtnode_tools` 在运行时列/调）、
-`bridge-plugin.mjs` / `speech-plugin.mjs` / `longtask` 的记忆类动作等（宿主内部通道）。
+`bridge-plugin.mjs` / `speech-plugin.mjs`（宿主内部通道）。
 
 ## 契约里的字段
 

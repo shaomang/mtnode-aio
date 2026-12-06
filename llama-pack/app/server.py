@@ -17,13 +17,13 @@ import httpx
 import uvicorn
 from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel
 
-from app import catalog, models
+from app import catalog, downloader, explore, models
 from app.console_banner import show_service_banner
 from app.console_log import log_line
-from app.gpu import query_gpu
+from app.gpu import query_gpu, query_system_hardware
 
 ROOT = Path(__file__).resolve().parent.parent
 API_KEY_PATH = ROOT / ".api-key"
@@ -79,6 +79,31 @@ async def _autosync_loop() -> None:
             _log("catalog autosync error: " + str(e))
 
 
+async def _idle_unload_loop() -> None:
+    while True:
+        await asyncio.sleep(30.0)
+        try:
+            now = time.time()
+            for inst in list(models.load_deployed().get("instances", [])):
+                if inst.get("status") != "running":
+                    continue
+                mid = str(inst.get("modelId") or "").strip()
+                if not mid:
+                    continue
+                cfg = models.get_model_config(mid)
+                mins = int(cfg.get("idleUnloadMinutes") or 0)
+                if mins <= 0:
+                    continue
+                last_used = float(inst.get("lastUsedAt") or inst.get("startedAt") or now)
+                if now - last_used >= mins * 60:
+                    _log(f"idle auto-unload {mid} after {mins}m")
+                    await asyncio.to_thread(models.stop_model, mid, False)
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            _log("idle unload check error: " + str(e))
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     # Default idle: scan local registry only, do not auto-deploy.
@@ -91,11 +116,13 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         task = asyncio.create_task(_autosync_loop(), name="catalog-autosync")
     else:
         _log("catalog autosync disabled (LLAMA_CATALOG_AUTOSYNC=0)")
+    idle_task = asyncio.create_task(_idle_unload_loop(), name="idle-unload")
     try:
         yield
     finally:
         if task is not None:
             task.cancel()
+        idle_task.cancel()
 
 
 app = FastAPI(title="llama.cpp Local Manager", version="2.0.0", lifespan=lifespan)
@@ -154,8 +181,33 @@ class DownloadBody(BaseModel):
     quant: str = ""
 
 
+class DownloadStartBody(BaseModel):
+    modelId: str
+    msRepo: str = ""
+    hfRepo: str = ""
+    files: list[str] = []
+    ggufFile: str = ""
+    quant: str = ""
+    totalBytes: int = 0
+    preferredSource: str = "auto"
+    kind: str = "llm"
+    pipelineTag: str = ""
+
+
 class DeployBody(BaseModel):
     modelId: str
+    config: dict[str, Any] | None = None
+
+
+class ImportLocalBody(BaseModel):
+    filePath: str
+    modelId: str = ""
+    copyFile: bool = False
+
+
+class TestModelBody(BaseModel):
+    modelId: str
+    prompt: str = "请回复：已就绪"
 
 
 @app.get("/api/health")
@@ -167,6 +219,7 @@ async def health():
 async def status():
     key = get_api_key()
     deployed = models.refresh_deployed_status()
+    eng_devs = models.probe_engine_gpu_devices()
     return {
         "ok": True,
         "apiBase": f"http://127.0.0.1:{DEFAULT_PORT}/v1",
@@ -180,6 +233,9 @@ async def status():
         "deployedModels": models.deployed_model_names(),
         "downloads": models.list_downloads(),
         "gpu": query_gpu(),
+        "engineDevices": eng_devs,
+        "gpuReady": bool(eng_devs),
+        "hardware": query_system_hardware(models.MODELS_DIR),
         "allocatedVramGb": models._allocated_vram_gb(),
         "engine": "llama.cpp",
     }
@@ -187,7 +243,53 @@ async def status():
 
 @app.get("/api/gpu")
 async def gpu_info():
-    return {"ok": True, "gpu": query_gpu(), "allocatedVramGb": models._allocated_vram_gb()}
+    eng_devs = models.probe_engine_gpu_devices()
+    return {"ok": True, "gpu": query_gpu(), "engineDevices": eng_devs, "gpuReady": bool(eng_devs), "allocatedVramGb": models._allocated_vram_gb()}
+
+
+@app.get("/api/hardware")
+async def hardware_info():
+    hw = query_system_hardware(models.MODELS_DIR)
+    eng_devs = models.probe_engine_gpu_devices()
+    hw["engineDevices"] = eng_devs
+    hw["gpuReady"] = bool(eng_devs)
+    return {"ok": True, "hardware": hw}
+
+
+@app.get("/api/explore")
+async def api_explore(
+    q: str = "",
+    source: str = "auto",
+    tab: str = "staff",
+    sizeBand: str = "",
+    fitOnly: bool = False,
+    limit: int = 36,
+):
+    return await explore.explore_models(
+        q=q,
+        source=source,
+        tab=tab,
+        size_band=sizeBand,
+        fit_only=fitOnly,
+        limit=limit,
+    )
+
+
+@app.get("/api/explore/options")
+async def api_explore_options(
+    modelId: str = "",
+    msRepo: str = "",
+    hfRepo: str = "",
+    source: str = "auto",
+):
+    if not modelId.strip():
+        raise HTTPException(status_code=400, detail="modelId_required")
+    return await explore.get_model_options(
+        model_id=modelId.strip(),
+        ms_repo=msRepo.strip(),
+        hf_repo=hfRepo.strip(),
+        source=source.strip() or "auto",
+    )
 
 
 def _frozen_catalog(
@@ -318,7 +420,64 @@ async def local_models():
 
 @app.get("/api/downloads")
 async def downloads():
-    return {"ok": True, "items": models.list_downloads()}
+    return {"ok": True, "items": downloader.manager.list_tasks()}
+
+
+@app.post("/api/downloads/start")
+async def downloads_start(body: DownloadStartBody, authorization: str | None = Header(None)):
+    require_key(authorization)
+    res = downloader.manager.start(
+        model_id=body.modelId,
+        ms_repo=body.msRepo,
+        hf_repo=body.hfRepo,
+        files=body.files,
+        gguf_file=body.ggufFile,
+        quant=body.quant,
+        total_bytes=body.totalBytes,
+        preferred_source=body.preferredSource,
+        kind=body.kind,
+        pipeline_tag=body.pipelineTag,
+        wait=False,
+    )
+    if not res.get("ok"):
+        raise HTTPException(status_code=400, detail=str(res.get("error") or "start_failed"))
+    return res
+
+
+@app.post("/api/downloads/{task_id}/pause")
+async def downloads_pause(task_id: str, authorization: str | None = Header(None)):
+    require_key(authorization)
+    res = downloader.manager.pause(task_id)
+    if not res.get("ok"):
+        raise HTTPException(status_code=400, detail=str(res.get("error") or "pause_failed"))
+    return res
+
+
+@app.post("/api/downloads/{task_id}/resume")
+async def downloads_resume(task_id: str, authorization: str | None = Header(None)):
+    require_key(authorization)
+    res = downloader.manager.resume(task_id)
+    if not res.get("ok"):
+        raise HTTPException(status_code=400, detail=str(res.get("error") or "resume_failed"))
+    return res
+
+
+@app.post("/api/downloads/{task_id}/cancel")
+async def downloads_cancel(task_id: str, authorization: str | None = Header(None)):
+    require_key(authorization)
+    res = downloader.manager.cancel(task_id)
+    if not res.get("ok"):
+        raise HTTPException(status_code=400, detail=str(res.get("error") or "cancel_failed"))
+    return res
+
+
+@app.delete("/api/downloads/{task_id}")
+async def downloads_dismiss(task_id: str, authorization: str | None = Header(None)):
+    require_key(authorization)
+    res = downloader.manager.dismiss(task_id)
+    if not res.get("ok"):
+        raise HTTPException(status_code=400, detail=str(res.get("error") or "dismiss_failed"))
+    return res
 
 
 @app.post("/api/models/download")
@@ -353,10 +512,78 @@ async def download(body: DownloadBody, authorization: str | None = Header(None))
 async def deploy(body: DeployBody, authorization: str | None = Header(None)):
     require_key(authorization)
     # deploy_model 会同步扫架构 / 起子进程 / 落盘（秒级），同样别占着事件循环。
-    result = await asyncio.to_thread(models.deploy_model, body.modelId, get_api_key())
+    result = await asyncio.to_thread(models.deploy_model, body.modelId, get_api_key(), body.config)
     if not result.get("ok"):
         raise HTTPException(status_code=400, detail=result.get("error", "deploy_failed"))
     return result
+
+
+@app.get("/api/models/{model_id:path}/config")
+async def get_model_cfg(model_id: str, authorization: str | None = Header(None)):
+    require_key(authorization)
+    return {"ok": True, "modelId": model_id, "config": models.get_model_config(model_id)}
+
+
+@app.put("/api/models/{model_id:path}/config")
+async def put_model_cfg(model_id: str, request: Request, authorization: str | None = Header(None)):
+    require_key(authorization)
+    body = await request.json()
+    saved = models.save_model_config(model_id, body if isinstance(body, dict) else {})
+    return {"ok": True, "modelId": model_id, "config": saved}
+
+
+@app.post("/api/models/import")
+async def import_local_model(body: ImportLocalBody, authorization: str | None = Header(None)):
+    require_key(authorization)
+    p = Path(body.filePath)
+    if not p.is_file() or p.suffix.lower() != ".gguf":
+        raise HTTPException(status_code=400, detail="invalid_gguf_file")
+    mid = body.modelId.strip() or f"local/{p.stem}"
+    info = await asyncio.to_thread(models.import_local_gguf, mid, p, body.copyFile)
+    if info.get("ok") is False:
+        raise HTTPException(status_code=400, detail=str(info.get("error") or "import_failed"))
+    downloader._mark_provider_dirty(mid)
+    return {"ok": True, "model": info}
+
+
+@app.post("/api/models/test")
+async def test_running_model(body: TestModelBody, authorization: str | None = Header(None)):
+    require_key(authorization)
+    inst = _instance_for_model(body.modelId)
+    if not inst or inst.get("status") != "running":
+        raise HTTPException(status_code=400, detail="model_not_running")
+    port = int(inst.get("port") or 0)
+    served = str(inst.get("servedName") or body.modelId)
+    t0 = time.time()
+    payload = {
+        "model": served,
+        "messages": [{"role": "user", "content": body.prompt}],
+        "max_tokens": 64,
+        "temperature": 0.2,
+    }
+    async with httpx.AsyncClient(timeout=60.0) as client:
+        r = await client.post(f"http://127.0.0.1:{port}/v1/chat/completions", json=payload)
+        r.raise_for_status()
+        data = r.json()
+    elapsed = max(0.01, time.time() - t0)
+    models.touch_instance_used(inst["modelId"])
+    usage = data.get("usage") or {}
+    comp_tokens = int(usage.get("completion_tokens") or 0)
+    tps = round(comp_tokens / elapsed, 1) if comp_tokens > 0 else None
+    reply = ""
+    choices = data.get("choices") or []
+    if choices and isinstance(choices[0], dict):
+        msg = choices[0].get("message") or {}
+        reply = str(msg.get("content") or msg.get("reasoning_content") or "").strip()
+    return {
+        "ok": True,
+        "modelId": inst["modelId"],
+        "servedName": served,
+        "latencyMs": int(elapsed * 1000),
+        "completionTokens": comp_tokens,
+        "tokPerSec": tps,
+        "reply": reply[:240],
+    }
 
 
 @app.post("/api/models/restore")
@@ -424,25 +651,42 @@ async def proxy_v1(path: str, request: Request, authorization: str | None = Head
     port = int(inst.get("port") or 0)
     if not port:
         raise HTTPException(status_code=503, detail="engine_not_ready")
+    models.touch_instance_used(str(inst.get("modelId") or ""))
     url = f"http://127.0.0.1:{port}/v1/{path}"
     headers = {k: v for k, v in request.headers.items() if k.lower() not in ("host", "content-length")}
+    client = httpx.AsyncClient(timeout=httpx.Timeout(600.0, connect=10.0))
     try:
-        async with httpx.AsyncClient(timeout=600.0) as client:
-            resp = await client.request(
-                request.method,
-                url,
-                content=body,
-                headers=headers,
-            )
+        req = client.build_request(request.method, url, content=body, headers=headers)
+        resp = await client.send(req, stream=True)
     except httpx.ConnectError as e:
+        await client.aclose()
         raise HTTPException(status_code=502, detail="engine_unreachable") from e
-    if "text/event-stream" in resp.headers.get("content-type", ""):
+    except Exception:
+        await client.aclose()
+        raise
+
+    ctype = resp.headers.get("content-type", "")
+    if "text/event-stream" in ctype:
         async def stream():
-            async for chunk in resp.aiter_bytes():
-                yield chunk
+            try:
+                async for chunk in resp.aiter_bytes():
+                    yield chunk
+            finally:
+                await resp.aclose()
+                await client.aclose()
 
         return StreamingResponse(stream(), media_type="text/event-stream")
-    return JSONResponse(content=resp.json() if resp.content else {}, status_code=resp.status_code)
+
+    try:
+        raw_bytes = await resp.aread()
+        return Response(
+            content=raw_bytes or b"{}",
+            status_code=resp.status_code,
+            media_type=ctype.split(";")[0] or "application/json",
+        )
+    finally:
+        await resp.aclose()
+        await client.aclose()
 
 
 def main() -> None:

@@ -823,7 +823,7 @@ function queryGpu() {
         const g = cards[0];
         resolve({
           name: cards.length > 1 && g.name ? g.name + " · GPU" + g.index : g.name,
-          /* 单帧形（memUsed / memTotal / util）：与 h3 / music3 同一口径，画布节点面板直读。
+          /* 单帧形（memUsed / memTotal / util）：与 h3 同一口径，画布节点面板直读。
              过去这里只有 utilPct，节点面板读 util 读不到 → 「GPU 占用」一直显示 0%。 */
           memUsed: g.memUsed,
           memTotal: g.memTotal,
@@ -3671,6 +3671,8 @@ module.exports = {
   /* MCP 自用回环（mtnode_generate kind:speech）复用画布节点那条出口，不另造一套合成实现：
      同一个后端地址、同一份预设解析、同一套托管目录规则（见根目录 mcp-media-agent.js）。 */
   generateBreezeFile,
+  statusForUi,
+  cancelBreezeRuns,
   shutdownBreezeUiOnly,
   onBreezeDshEvent,
   PLUGIN_ID,

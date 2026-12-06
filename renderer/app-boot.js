@@ -1390,17 +1390,6 @@ async function init() {
     sess.assist = !!sess.assist;
     /* 用户已主动结束这条助手会话（清空 / 新建一条）：重启后不得再被自动绑回 */
     sess.assistEnded = !!sess.assistEnded;
-    /* 长任务环节归属标记（app-longtask.js 的 ltBindAgentSession 写 {wfId,runId,path}）：
-       它同样进 planFlowExemptSession 的豁免判据（app-plan.js），丢了这一位 → 重启后该
-       环节会话又变回普通会话计划线。这里按落盘白名单同口径归一（缺省 null = 普通会话）。 */
-    sess.ltBound =
-      sess.ltBound && typeof sess.ltBound === "object"
-        ? {
-            wfId: String(sess.ltBound.wfId || ""),
-            runId: String(sess.ltBound.runId || ""),
-            path: String(sess.ltBound.path || ""),
-          }
-        : null;
     /* 手动压缩的记录与折组展开态（本次开发需求 · 拷问共识）：与落盘白名单
        （app-assist.js 的 agentSessionMetaForDisk）同口径归一 —— 老存档没这两位 →
        空表 / 空表；坏档里的非数组、非对象值一律吃掉，别让渲染层拿着它崩。

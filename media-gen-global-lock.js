@@ -177,7 +177,7 @@ function busyMessage(lock) {
   const label =
     kind === "video_gen"
       ? "视频"
-      : kind === "music_gen" || kind === "yue_gen"
+      : kind === "yue_gen"
         ? "音乐"
         : kind === "breeze_gen"
           ? "语音"

@@ -7,7 +7,6 @@
  *   op=db                  → handleDbToolEvent（找本轮画布上挂着的数据库副本节点）
  *   op=facts               → handleAiFactsToolEvent（本画布 ai-facts.json）
  *   op=asset               → handleAssetToolEvent（素材库 / 窗口截图）
- *   op=lt                  → 长任务状态（只在长任务 Agent 环节内有意义，见下方注释）
  *   op=canvasList/skillList/skillBody → 只读资源
  * 回执经 window.api.mcpInteract 回主进程。
  *
@@ -44,13 +43,6 @@
     sessionModels: true,
     sessionState: true,
   };
-
-  /** lt_state 的能力边界（如实告知，不假装能推进长任务）： */
-  const LT_NOTE =
-    "lt_state 只在**长任务的 Agent 环节内部**可用（那里的伪节点声明了本轮可写的输出键）。" +
-    "MCP 连接不在任何长任务环节里，因此这里没有可读写的本轮状态。" +
-    "要查看 / 修改长任务图与运行状态，用 mtnode_app 的 get_longtask / update_longtask / create_longtask；" +
-    "「启用运行 / 推进 / 审批交付」由应用侧的人在界面上操作，MCP 不做。";
 
   let seq = 0;
 
@@ -289,26 +281,6 @@
     return window.MTNodeShot.handleToolEvent({ id: frame.id, params: frame.params || {} }, replyToMcp);
   }
 
-  async function mcpHandleLt(frame) {
-    /* 只读：把长任务的定义与运行态（若在跑）交给客户端 —— 走既有的 LT 只读入口，
-       不做任何状态写入（写入只在长任务 Agent 环节里有归属，见 LT_NOTE）。 */
-    const p = Object.assign({}, frame.params || {});
-    const ref = String(p.canvas || "").trim();
-    delete p.canvas;
-    const target = ref ? await resolveWf(ref) : null;
-    const wf = target || (typeof currentVisibleWf === "function" ? currentVisibleWf() : S.wf);
-    if (!wf || !window.LT || typeof window.LT.stateRead !== "function") {
-      reply(frame.id, { ok: false, error: LT_NOTE }, "lt_state 不可用");
-      return;
-    }
-    try {
-      const out = window.LT.stateRead();
-      reply(frame.id, { ok: true, note: LT_NOTE, state: out == null ? null : out });
-    } catch (e) {
-      reply(frame.id, { ok: false, error: LT_NOTE }, (e && e.message) || String(e));
-    }
-  }
-
   async function mcpCanvasList(frame) {
     let list = [];
     try {
@@ -432,8 +404,6 @@
             return mcpHandleAsset(frame);
           case "shot":
             return mcpHandleShot(frame);
-          case "lt":
-            return mcpHandleLt(frame);
           case "gui":
             /* gui 族由**主进程**执行（只有它拿得到 BrowserWindow / webContents，见
                mcp-server.js 的 TOOL_OPS.local 与根目录 mcp-gui-agent.js），正常不会走到这里。
@@ -526,7 +496,6 @@
   window.MTNodeMcp = {
     handleFrame: handleMcpFrame,
     resolveWf: resolveWf,
-    note: LT_NOTE,
   };
 
   /* 帧入口：主进程 mcp-server.js 每收到一次客户端调用就推一帧过来。

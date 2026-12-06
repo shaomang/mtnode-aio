@@ -273,7 +273,7 @@ async function main() {
   const withSchema = tools.filter((t) => t.inputSchema && t.inputSchema.type === "object");
   step("每个工具都带 object 型 inputSchema", withSchema.length === tools.length, withSchema.length + "/" + tools.length);
   const named = tools.map((t) => t.name);
-  const expected = ["mtnode_canvas_get", "mtnode_canvas_edit", "mtnode_app", "mtnode_vision", "mtnode_db", "mtnode_facts", "lt_state", "mtnode_assets"];
+  const expected = ["mtnode_canvas_get", "mtnode_canvas_edit", "mtnode_app", "mtnode_vision", "mtnode_db", "mtnode_facts", "mtnode_assets"];
   step("工具名与契约一致", expected.every((n) => named.includes(n)), expected.filter((n) => !named.includes(n)).join(",") || "全部命中");
 
   const rl = await bridge.call("resources/list", {});

@@ -198,7 +198,7 @@ function fromRemotion(dir) {
 function backendDirs() {
   const root = dataRoot()
   const out = []
-  for (const id of ['remotion', 'breeze', 'h3', 'music3', 'yue', 'llama']) {
+  for (const id of ['remotion', 'breeze', 'h3', 'yue', 'llama']) {
     const cfg = readJson(path.join(root, id, 'config.json'))
     const dir = cfg && typeof cfg.installDir === 'string' ? cfg.installDir.trim() : ''
     if (dir && isDir(dir)) out.push({ id, dir })

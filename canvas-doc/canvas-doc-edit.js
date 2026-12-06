@@ -37,8 +37,8 @@
  *   · 建 / 改节点：NODE_DEFAULTS makeNode applyNodePatch uniqueNodeTitle devAutoColorNode
  *     importImagePathsForNode imagePathsFromPatch ensureDefaultSavePath sizeNodeForContent
  *   · 引用解析 / 归属：resolveCanvasRef canMoveNodeIntoSuper rewriteNodePathsForSuperContext
- *     applyNewNodePlacement ensurePromptRefs ensureTaskScaffold nodeById nodeParentTaskId
- *     nodeParentSuperId isSuperIoNode isPinnedCtrl taskDescendantIds
+ *     applyNewNodePlacement ensurePromptRefs nodeById
+ *     nodeParentSuperId isSuperIoNode
  *   · 连线：relConnectError addRelWire dataInPortIndexForWire connectError wireKeepsLayerRule
  *     bridgeNodesBetween connectPortAdvice dropWiresForReplace isControlKind addWire
  *     applySuperConnect clearDownstream pruneInvalidSuperBoundaryWires
@@ -47,7 +47,7 @@
  *   · scope 闸：resolveScopeHost scopedNodeIdSet pointInScopeHost
  *   · 排版：layoutFlowEx layoutOrigin snap fitAllOpenSuperShells canvasEditWantsLayout
  *   · 回执字段：editNodePortSummary nodeHasImage canUseGlobalRefs
- *     IMAGE_SIZES DEFAULT_IMAGE_SIZE lockedKinds（= window.LT.LOCKED，交付节点禁建表）
+ *     IMAGE_SIZES DEFAULT_IMAGE_SIZE
  *   · 现场出口（渲染层独有，引擎只调不实现）：pushHistory trackWorkflow
  *     closeNodeSettingsDialogIfStale collectEditStaticWarnings
  *   · 许可闸：ensureCanvasEditTools NParam（参数端子拒绝闸）
@@ -80,6 +80,19 @@
    *  为什么单独导出：写路径搬到主进程之后（canvases.docService=write），渲染层要在**发请求之前**
    *  判同一件事（空笔不该去跑工具许可闸、也不该走一次 IPC），判据照着抄一份必然漂移，所以由
    *  引擎对外给出；引擎自己下面的早退也用同一个函数。 */
+  const CLOUD_COMPUTE_KINDS = new Set([
+    "video_gen",
+    "video_upscale",
+    "video_interp",
+    "qwenimage_gen",
+    "flux3klein_gen",
+    "breeze_gen",
+    "yue_gen",
+    "infinitetalk_gen",
+    "soulxflashhead_gen",
+    "moss_music",
+  ]);
+
   function editSkipsWrites(params) {
     params = params || {};
     const n = (v) => (Array.isArray(v) ? v.length : 0);
@@ -100,7 +113,8 @@
       n(params.superConnect) ||
       params.group ||
       params.setWorkflowName ||
-      params.layout === true
+      params.layout === true ||
+      typeof params.setCloudComputeAll === "boolean"
     )
       return false;
     return true;
@@ -114,8 +128,8 @@
       NODE_DEFAULTS, makeNode, applyNodePatch, uniqueNodeTitle, devAutoColorNode,
       importImagePathsForNode, imagePathsFromPatch, ensureDefaultSavePath, sizeNodeForContent,
       resolveCanvasRef, canMoveNodeIntoSuper, rewriteNodePathsForSuperContext,
-      applyNewNodePlacement, ensurePromptRefs, ensureTaskScaffold, nodeById,
-      nodeParentTaskId, nodeParentSuperId, isSuperIoNode, isPinnedCtrl, taskDescendantIds,
+      applyNewNodePlacement, ensurePromptRefs, nodeById,
+      nodeParentSuperId, isSuperIoNode,
       relConnectError, addRelWire, dataInPortIndexForWire, connectError, wireKeepsLayerRule,
       bridgeNodesBetween, connectPortAdvice, dropWiresForReplace, isControlKind, addWire,
       applySuperConnect, clearDownstream, pruneInvalidSuperBoundaryWires,
@@ -124,7 +138,7 @@
       resolveScopeHost, scopedNodeIdSet, pointInScopeHost,
       layoutFlowEx, layoutOrigin, snap, fitAllOpenSuperShells, canvasEditWantsLayout,
       editNodePortSummary, nodeHasImage, canUseGlobalRefs,
-      IMAGE_SIZES, DEFAULT_IMAGE_SIZE, lockedKinds,
+      IMAGE_SIZES, DEFAULT_IMAGE_SIZE,
       pushHistory, trackWorkflow, closeNodeSettingsDialogIfStale, collectEditStaticWarnings,
       ensureCanvasEditTools, NParam,
     } = ctx.host;
@@ -272,11 +286,6 @@
         warnings.push(I18n.t("未知节点类型：") + (spec && spec.kind));
         continue;
       }
-      /* 系统专属 kind（交付节点）：智能体建图也不给建（需求 2「不能手动新建」含代理入口） */
-      if (lockedKinds && lockedKinds.indexOf(kind) >= 0) {
-        warnings.push(I18n.t("交付节点由长周期任务自动创建，不能用 canvas_edit 新建，已跳过：") + (spec && spec.alias));
-        continue;
-      }
       const alias = String((spec && spec.alias) || "").trim();
       if (!alias) {
         warnings.push(I18n.t("create 项缺少 alias，已跳过"));
@@ -318,7 +327,7 @@
       node.title = uniqueNodeTitle(node.title || wantTitle, node.id);
       ensureDefaultSavePath(node);
       /* 新建节点仍给「美观尺寸」（下方 sizeNodeForContent）—— 只对**已存在**节点不改尺寸。
-         没给坐标的新节点先落在 origin 附近，等父壳 / 父任务解析完（下面那次统一摆位）
+         没给坐标的新节点先落在 origin 附近，等父壳解析完（下面那次统一摆位）
          再就近找空位：那时才拿得到真实的层级，局部坐标才对得上。 */
       sizeNodeForContent(node);
       doc.nodes.push(node);
@@ -332,22 +341,7 @@
       /* media gens: path is set in-node; no bound save */
     }
 
-    for (const spec of creates) {
-      const alias = String((spec && spec.alias) || "").trim();
-      const node = aliasMap.get(alias);
-      if (!node || !spec || spec.parentTaskId == null) continue;
-      const raw = String(spec.parentTaskId).trim();
-      if (!raw) {
-        node.parentTaskId = "";
-        continue;
-      }
-      const p = resolveCanvasRef(raw, aliasMap, warnings);
-      if (p && p.kind === "task" && p.id !== node.id) node.parentTaskId = p.id;
-      else if (raw && warnings)
-        warnings.push(I18n.t("无效的父任务：") + raw);
-    }
-
-    /* 收纳进节点层：与 parentTaskId 一样，须在整批 create 入 aliasMap 后再解析 alias/title */
+    /* 收纳进节点层：须在整批 create 入 aliasMap 后再解析 alias/title */
     const applyParentSuper = (node, raw, warningsArr) => {
       if (!node) return;
       /* 局部画布（scope）：界外节点不收纳 —— 收纳会把界外节点拖进这颗壳，等于改到界外 */
@@ -360,7 +354,6 @@
         /* scope 生效且没点名父壳 → 默认落进 scope 这颗壳（用户语义就是"在这颗壳里编辑"） */
         if (editScope && node.id !== editScope.host.id) {
           node.parentSuperId = editScope.host.id;
-          node.parentTaskId = editScope.host.parentTaskId || node.parentTaskId || "";
           rewriteNodePathsForSuperContext(node);
           return;
         }
@@ -374,7 +367,6 @@
           return;
         }
         node.parentSuperId = p.id;
-        node.parentTaskId = p.parentTaskId || node.parentTaskId || "";
         rewriteNodePathsForSuperContext(node);
       } else if (token && warningsArr) {
         warningsArr.push(I18n.t("无效的节点层：") + token);
@@ -391,7 +383,7 @@
     }
 
     /* ── 新节点就近摆位（2026-02 需求：编辑不再自动排版）──────────────
-       父壳 / 父任务已定，这里的层级与坐标系才是最终口径 —— 见 applyNewNodePlacement。 */
+       父壳已定，这里的层级与坐标系才是最终口径 —— 见 applyNewNodePlacement。 */
     applyNewNodePlacement(created, {
       origin: originHint,
       pinned: newXY,
@@ -450,7 +442,43 @@
               ? node.size
               : DEFAULT_IMAGE_SIZE
             : undefined,
+        useCloudCompute: CLOUD_COMPUTE_KINDS.has(node.kind)
+          ? !!node.useCloudCompute
+          : undefined,
       });
+    }
+
+    /* 一键点亮 / 关闭画布中所有支持云端算力节点的「云」按钮 */
+    let cloudToggledCount = 0;
+    if (typeof params.setCloudComputeAll === "boolean") {
+      const targetVal = params.setCloudComputeAll;
+      const updatedIds = new Set(updated.map((u) => u && u.id).filter(Boolean));
+      for (const n of doc.nodes || []) {
+        if (!n || !CLOUD_COMPUTE_KINDS.has(n.kind)) continue;
+        if (outOfEditScope(n)) {
+          scopeSkip(n.title || n.id);
+          continue;
+        }
+        n.useCloudCompute = targetVal;
+        cloudToggledCount++;
+        if (!updatedIds.has(n.id)) {
+          updatedIds.add(n.id);
+          updated.push({
+            id: n.id,
+            title: n.title,
+            kind: n.kind,
+            x: Math.round(Number(n.x) || 0),
+            y: Math.round(Number(n.y) || 0),
+            w: Math.round(Number(n.w) || 0),
+            h: Math.round(Number(n.h) || 0),
+            ports: editNodePortSummary(n),
+            useCloudCompute: !!n.useCloudCompute,
+          });
+        } else {
+          const rec = updated.find((u) => u && u.id === n.id);
+          if (rec) rec.useCloudCompute = !!n.useCloudCompute;
+        }
+      }
     }
 
     /* update 里的 parentSuperId 可能是 alias/title：在 patch 后再用 aliasMap 解析一次 */
@@ -469,10 +497,6 @@
       const alias = String((spec && spec.alias) || "").trim();
       const node = aliasMap.get(alias);
       if (node && spec && spec.refs) ensurePromptRefs(node, spec.refs, aliasMap);
-    }
-
-    for (const node of created) {
-      if (node && node.kind === "task") ensureTaskScaffold(node);
     }
 
     for (const pair of disconnects) {
@@ -600,24 +624,6 @@
         continue;
       }
       removed.push(node.id);
-      if (node.kind === "task") {
-        for (const id of taskDescendantIds(node.id)) removed.push(id);
-      }
-    }
-    if (removed.length) {
-      const expanded = new Set(removed);
-      const finalIds = [];
-      for (const id of expanded) {
-        const n = nodeById(id);
-        if (!n) continue;
-        if (isPinnedCtrl(n) && !(n.parentTaskId && expanded.has(n.parentTaskId))) {
-          warnings.push(I18n.t("起点 / 终点为固定节点，无法删除") + "：" + n.title);
-          continue;
-        }
-        finalIds.push(id);
-      }
-      removed.length = 0;
-      removed.push(...finalIds);
     }
     if (removed.length) {
       const set = new Set(removed);
@@ -655,10 +661,9 @@
          与顶层画布坐标不是同一个空间，混在一起排会排飞（开发节点架构图就踩过） */
       const groups = new Map();
       for (const n of targets) {
-        const tid = nodeParentTaskId(n) || "";
         const sid = nodeParentSuperId(n) || "";
-        const key = tid + "|" + sid;
-        if (!groups.has(key)) groups.set(key, { tid, sid, key, list: [] });
+        const key = sid;
+        if (!groups.has(key)) groups.set(key, { sid, key, list: [] });
         groups.get(key).list.push(n);
       }
       layoutGroups = groups;
@@ -667,9 +672,7 @@
         const set = new Set(list.map((n) => n.id));
         const obstacles = (doc.nodes || []).filter((n) => {
           if (set.has(n.id) || running.has(n.id) || isSuperIoNode(n)) return false;
-          return g.sid
-            ? nodeParentSuperId(n) === g.sid
-            : !nodeParentSuperId(n) && nodeParentTaskId(n) === g.tid;
+          return g.sid ? nodeParentSuperId(n) === g.sid : !nodeParentSuperId(n);
         });
         const origin = g.sid
           ? { x: snap(16), y: snap(16) }
@@ -687,7 +690,7 @@
           anchored ? { preferAnchor: true } : {},
         );
         g.report = report;
-        const host = g.sid && !g.tid ? nodeById(g.sid) : null;
+        const host = g.sid ? nodeById(g.sid) : null;
         g.label = host ? host.title || host.id : I18n.t("顶层画布");
         /* 宽高比不再是硬约束：只在「排出来细长到不好读」时给一句提示（不缩节点、不放宽缝宽） */
         const ratio = report && report.h > 0 ? report.w / report.h : 1;
@@ -761,7 +764,6 @@
           return;
         }
         m.parentSuperId = p.id;
-        m.parentTaskId = p.parentTaskId || m.parentTaskId || "";
       } else if (token && warningsArr) {
         warningsArr.push(I18n.t("无效的节点层：") + token);
       }
@@ -996,8 +998,15 @@
           ctrlAction: n.kind === "control" ? n.ctrlAction || "run" : undefined,
           ctrlFillOnly: n.kind === "control" ? !!n.ctrlFillOnly : undefined,
           globalRefs: canUseGlobalRefs(n) ? !!n.globalRefs : undefined,
+          useCloudCompute: CLOUD_COMPUTE_KINDS.has(n.kind)
+            ? !!n.useCloudCompute
+            : undefined,
         })),
         updated,
+        cloudToggledCount:
+          typeof params.setCloudComputeAll === "boolean"
+            ? cloudToggledCount
+            : undefined,
         createdMarks,
         updatedMarks,
         removedMarks,

@@ -384,7 +384,7 @@ function createCanvasDocHost(opts) {
       ctx.__wf = wf;
       vm.runInContext(
         "S.wf = __wf; S.view = 'workflow'; S.cam = { x: 0, y: 0, z: 1 };" +
-          " S.superFocus = ''; S.taskFocus = ''; S.assistScope = 'global';" +
+          " S.superFocus = ''; S.assistScope = 'global';" +
           " if (!S.config) S.config = { dsh: {} };",
         ctx,
         { filename: "host#setWf" },

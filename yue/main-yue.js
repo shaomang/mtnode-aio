@@ -1,8 +1,8 @@
-"use strict";
+﻿"use strict";
 /**
  * Yue（YuE 歌词 → 完整歌曲，本地 24G 方案）插件主进程宿主。
  *
- * 逐段对照 music3/main-music3.js 实现，口径保持一致：
+ * 本地后端宿主口径（与其它本地生成宿主保持一致）：
  * - 安装目录 / 脚手架 / 随包与云端清单校验（manifest）
  * - dsh 安装编排（复用 resolveDshRunAuth 与 plugin-error-repair 报错总线）
  * - Gradio 后端单例（detached；MTNode 完全退出时由主进程统一结束，见 main.js 的 before-quit）
@@ -10,11 +10,11 @@
  * - 抽卡种子通用逻辑（seed ≤ 0 → 随机；返回本次种子与下一次建议种子）
  * - 控制台窗 / GPU 监视 / console 日志
  *
- * 与 music3 的差异：
+ * 实现要点：
  * 1. 后端写出的产物通常是一段 audio.flac（YuE 会落在 output 下的时间戳子目录里），
  *    节点期望的是可直接保存的音频文件 —— 这里优先用后端 venv 里的 soundfile / librosa
  *    直写成 .wav（**不依赖 ffmpeg**），直写失败才保留原 .flac 兜底。
- * 2. 默认端口 7861（避开 Music3 的 7860），并通过 GRADIO_SERVER_PORT / YUE_PORT
+ * 2. 默认端口 7861，并通过 GRADIO_SERVER_PORT / YUE_PORT
  *    下发给后端，保证「插件探哪个端口、后端就听哪个端口」。
  * 3. 控制台窗不开单独的 console 事件通道：日志尾巴随 yue:getStatus 一起返回，窗内轮询即可。
  *
@@ -81,7 +81,7 @@ const PLUGIN_ID = "yue2-local";
    它指的是**包**的身份，校验随包 manifest 时用这个口径；两者同值不等于可互相替代。 */
 const PACK_ID = "yue2-local";
 const YUE_FEED = process.env.MTNODE_YUE_URL || "http://mt-agent.com/mtnode/yue";
-/** 避开 Music3 的 7860：两个宿主共存时端口不撞车 */
+/** 默认端口 7861：与其它本地后端共存时端口不撞车 */
 const DEFAULT_PORT = 7861;
 /** 单次生成默认最长等待（会被时长再拉高） */
 const GENERATE_BASE_MS = 15 * 60 * 1000;
@@ -306,7 +306,7 @@ function backendPort() {
   const n = Number(cfg.port) || manifestNum("port", DEFAULT_PORT);
   return n > 0 && n < 65536 ? n : DEFAULT_PORT;
 }
-/** Gradio 函数名：manifest.gradioFn > "run_generate"（与 music3 契约对齐） */
+/** Gradio 函数名：manifest.gradioFn > "run_generate"（Gradio 契约） */
 function gradioFn() {
   return manifestStr("gradioFn", "run_generate");
 }
@@ -1645,10 +1645,37 @@ async function probeGradio(port) {
   }
 }
 
+/**
+ * 读 Gradio 端点参数名（`GET /gradio_api/info` 的 named_endpoints）。
+ * 后端 app/ui.py 的槽位会随版本增长（8 槽 → 11 槽：cot / abc / cfgScale），而安装目录里
+ * 可能是还没来得及 sync 的老 ui.py：多发两个位置参数会直接 422。所以先问一次参数名，
+ * 探测失败（老 Gradio / 端点不可用）按 8 槽保守下发 —— 只会少功能，不会崩。
+ */
+async function gradioParamNames(base, fn) {
+  const names = new Set();
+  const cleanFn = String(fn || "").replace(/^\/+/, "");
+  /* Gradio 5：/gradio_api/info；Gradio 4：/info（named_endpoints 的键通常带前导 "/"，如 "/run_generate"） */
+  for (const path of ["/gradio_api/info", "/info"]) {
+    try {
+      const r = await httpGetJson(String(base || "") + path, 4000, { track: false });
+      const eps = (r && r.json && r.json.named_endpoints) || {};
+      const ep = eps["/" + cleanFn] || eps[cleanFn] || eps[fn];
+      for (const p of (ep && ep.parameters) || []) {
+        const rawName = String((p && (p.parameter_name || p.label)) || "").trim();
+        if (!rawName) continue;
+        names.add(rawName.toLowerCase());
+        const head = rawName.split(/[（(\s]/)[0].replace(/[_-]+/g, "").toLowerCase();
+        if (head) names.add(head);
+      }
+      if (names.size) return names;
+    } catch {}
+  }
+  return names;
+}
+
 function loadPidMeta() {
   return readJson(pidPath(), null);
-}
-function savePidMeta(meta) {
+}function savePidMeta(meta) {
   writeJson(pidPath(), meta);
 }
 function clearPidMeta() {
@@ -2853,11 +2880,11 @@ function finalizeYueOutputFile(srcPath, userDir, preferredName) {
 /* ═══════════ 抽卡种子通用逻辑 ═══════════ */
 
 /**
- * 抽卡种子（与 music_gen / video_gen 同口径）：
+ * 抽卡种子（与 video_gen 同口径）：
  * - seed > 0 → 用户 / 上游指定，原样下发；
  * - seed ≤ 0 / 缺失 → 随机一颗（1 … 2147483646），并把实际使用的种子回传，便于复现；
  * - nextSeed = 本次 +1（溢出回 0）：渲染层「摇数」模式下每次抽卡 +1，这里也给出下一次建议值。
- * 抽卡次数（attempts）由画布节点循环驱动，宿主每次只生成 1 条 —— 与 music3 一致，不做 N² 重复。
+ * 抽卡次数（attempts）由画布节点循环驱动，宿主每次只生成 1 条，不做 N² 重复。
  */
 function resolveGachaSeed(raw) {
   const n = Math.floor(Number(raw));
@@ -2875,22 +2902,24 @@ function resolveGachaSeed(raw) {
 /* ═══════════ 生成 ═══════════ */
 
 function generateDeadlineMs(audioDurationSec) {
-  const dur = Math.max(10, Math.min(150, Number(audioDurationSec) || 60));
+  const raw = Number(audioDurationSec);
+  /* 0 表示不限制（最长 360s），按 180s 预留超时预算；显式秒数按 10–360s 范围预算 */
+  const dur = Number.isFinite(raw) && raw > 0 ? Math.max(10, Math.min(360, raw)) : 180;
   return Math.min(GENERATE_MAX_MS, Math.max(GENERATE_BASE_MS, Math.round(dur * 25 * 1000)));
 }
 
-/** 全局锁被别的节点占着时的文案：yue_gen 复用 music_gen 标签，busy 文案走「音乐」。 */
+/** 全局锁被别的节点占着时的文案：yue_gen 自身就是「音乐」标签。 */
 function lockBusyMessage(lock) {
   try {
     const l = lock || {};
-    return busyMessage(Object.assign({}, l, { kind: l.kind === LOCK_KIND ? "music_gen" : l.kind }));
+    return busyMessage(l);
   } catch {
     return "已有音乐生成任务进行中（全局仅允许 1 个），请等待完成后再试（禁止并行）";
   }
 }
 
 /**
- * 与 music3 对齐的 Gradio 契约（函数名可用 manifest.gradioFn 覆盖）：
+ * Gradio 契约（函数名可用 manifest.gradioFn 覆盖）：
  *   data = [ 提示词, 歌词, 时长秒, 种子, 输出目录, 输出文件名, 模型路径, 显存 offload ]
  * 后端只需保证该函数按上述顺序收参，并把音频写到「输出目录/输出文件名」或 output 下的子目录。
  */
@@ -2923,25 +2952,57 @@ async function callGradioGenerate(params, runStartedAt) {
 
   const promptStr = String(params.prompt || "");
   const lyricsStr = String(params.lyrics || "");
+  /* 思维链档位 / ABC 谱 / 引导强度 / 时长与采样参数：完整透传给后端 ui.py → engine.py */
+  const cotStr = /^(full|melody|off)$/.test(String(params.cot || "").trim().toLowerCase())
+    ? String(params.cot).trim().toLowerCase()
+    : "full";
+  const abcStr = cotStr === "off" ? "" : String(params.abc || "");
+  const durRaw = Number(params.audioDuration != null ? params.audioDuration : params.duration);
+  const durSec = Number.isFinite(durRaw) && durRaw > 0 ? Math.max(10, Math.min(360, Math.round(durRaw))) : 0;
+  const cfgRaw = Number(params.cfgScale);
+  const cfgScale = Number.isFinite(cfgRaw) && cfgRaw > 0 ? Math.min(20, Math.max(0.1, cfgRaw)) : 0;
+
+  const extraObj = {};
+  const odeRaw = Math.round(Number(params.odeSteps));
+  if (Number.isFinite(odeRaw) && odeRaw > 0) extraObj.odeSteps = Math.max(4, Math.min(64, odeRaw));
+  const tempRaw = Number(params.temperature);
+  if (Number.isFinite(tempRaw) && tempRaw > 0) extraObj.temperature = Math.min(2, Math.max(0.1, tempRaw));
+  const topPRaw = Number(params.topP);
+  if (Number.isFinite(topPRaw) && topPRaw > 0) extraObj.topP = Math.min(1, Math.max(0.1, topPRaw));
+  const topKRaw = Math.round(Number(params.topK));
+  if (Number.isFinite(topKRaw) && topKRaw > 0) extraObj.topK = Math.max(1, Math.min(500, topKRaw));
+  const repRaw = Number(params.repetitionPenalty);
+  if (Number.isFinite(repRaw) && repRaw >= 1) extraObj.repetitionPenalty = Math.min(2, Math.max(1, repRaw));
+
+  const fn = gradioFn();
+  const paramNames = await gradioParamNames(base, fn);
   const data = [
     promptStr,
     lyricsStr,
-    Number(params.audioDuration) || 60,
+    durSec,
     Number(params.seed) || 0,
     stagingDir,
     stagingName,
     modelPath,
     params.offload !== false,
   ];
+  if (paramNames.has("cot") && paramNames.has("abc")) {
+    data.push(cotStr, abcStr);
+    if (paramNames.has("cfgscale")) {
+      data.push(cfgScale);
+      if (paramNames.has("extrajson")) {
+        data.push(Object.keys(extraObj).length ? JSON.stringify(extraObj) : "");
+      }
+    }
+  }
 
-  const deadlineAt = Date.now() + generateDeadlineMs(data[2]);
+  const deadlineAt = Date.now() + generateDeadlineMs(durSec);
   const nodeId = String(params.nodeId || (activeGenerate && activeGenerate.nodeId) || "");
-  const fn = gradioFn();
   let lastErr = null;
   try {
     const callUrl = `${base}/gradio_api/call/${fn}`;
     appendConsole(
-      `gradio call ${fn} prompt=${promptStr.length}c lyrics=${lyricsStr.length}c dur=${data[2]} seed=${data[3]} file=${stagingName}`,
+      `gradio call ${fn} slots=${data.length} prompt=${promptStr.length}c lyrics=${lyricsStr.length}c dur=${durSec || "auto"} seed=${data[3]} cot=${cotStr} abc=${abcStr.length}c cfg=${cfgScale || "-"} ode=${extraObj.odeSteps || "-"} file=${stagingName}`,
     );
     appendConsole("deadline≈" + Math.round((deadlineAt - Date.now()) / 60000) + "min (SSE 长连接)");
     appendConsole("prompt_head=" + clipConsoleText(promptStr, 180));
@@ -3000,6 +3061,15 @@ async function callGradioGenerate(params, runStartedAt) {
       }
     }
     const finalPath = finalizeYueOutputFile(materialized, userOutputDir, managedName || stagingName);
+    if (params.sandboxMode === true) {
+      /* 算力共享沙箱零残留：清理安装目录 output 下的暂存音频文件 */
+      for (const tmp of [staged, materialized]) {
+        if (!tmp || path.resolve(tmp) === path.resolve(finalPath)) continue;
+        try {
+          if (fs.existsSync(tmp)) fs.unlinkSync(tmp);
+        } catch {}
+      }
+    }
     return {
       path: finalPath,
       message: msg.replace(staged, finalPath),
@@ -3514,7 +3584,7 @@ function registerYueIpc(opts) {
   ipcMain.handle("yue:getLock", async () => ({ ok: true, lock: refreshStaleLock() }));
   ipcMain.handle("yue:open", async () => openConsoleWindow());
   ipcMain.handle("yue:close", async () => closeConsoleWindow());
-  /* 插件界面内嵌 console 用（与 music3 / h3 / llama / tts / breeze / remotion 同名同义）：
+  /* 插件界面内嵌 console 用（与 h3 / llama / tts / breeze / remotion 同名同义）：
      只读日志尾部；此前只有 getStatus 里带 consoleTail，插件卡每 2s 轮询会连带 probe + nvidia-smi。 */
   ipcMain.handle("yue:consoleTail", async (e, n) => consoleTail(n));
   /* 真清空日志文件（不只是清显示）：truncate 到 0 字节 + 广播 yue:consoleCleared */
@@ -3544,7 +3614,11 @@ function vramHooks() {
     port: DEFAULT_PORT,
     isRunning: () => backendRunning(),
     isLoaded: () => backendRunning(),
-    isBusy: () => !!activeGenerate || !!refreshStaleLock(),
+    isBusy: () => {
+      if (activeGenerate) return true;
+      const l = refreshStaleLock();
+      return !!(l && l.host === "yue");
+    },
     soft: async (reason) => {
       appendConsole("[vram] 停 YuE2 后端释放显存（" + String(reason || "release") + "）—— 下次生成会自动重新拉起");
       const r = await stopBackend();
@@ -3579,6 +3653,8 @@ module.exports = {
   vramHooks,
   onYueDshEvent,
   statusForUi,
+  generateYue,
+  cancelGenerate,
   updatePluginRuntime,
   agentRecoverInstall,
   selfRepairFromConsole,

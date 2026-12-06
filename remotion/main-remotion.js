@@ -9,7 +9,7 @@
  *   并解析其 JSON Lines 进度 → remotion:progress 事件 → 完成返回 { ok, outputPath }
  * - cancel：kill 渲染子进程
  * - removePluginMeta：仅移除数据目录入口（ui 等），保留安装目录
- * - 渲染前取 media-gen-global-lock 全局互斥（与 H3 / Music3 全局唯一音视频任务）
+ * - 渲染前取 media-gen-global-lock 全局互斥（与 H3 全局唯一音视频任务）
  * 全部参照 h3 模式：ensureUiRuntime 把 ui/ 复制到数据目录，控制台窗用独立 preload。
  */
 const {
@@ -3399,7 +3399,7 @@ function killPidTree(pid) {
 }
 
 /**
- * 渲染任务：渲染前取 media-gen-global-lock 全局互斥（与 H3 / Music3 全局唯一音视频任务）。
+ * 渲染任务：渲染前取 media-gen-global-lock 全局互斥（与 H3 全局唯一音视频任务）。
  * 完成返回 { ok, path, bytes, message }。
  */
 async function renderVideo(params) {
@@ -3964,7 +3964,7 @@ function cancelRender(nodeId) {
  *     都是「根本装不上」的根因；这些不过就别再往下走，安装窗一眼看得见修法；
  *   · 运行时（node_modules/remotion）不就位时**绝不渲染**：现在渲染只会回 not_ready，
  *     那属于「还没装好 = 没得测」（内核的 skipped 语义），不是「这个插件坏了」（fail）；
- *   · 全局媒体锁：Remotion 出片与 H3 / Music3 抢同一个 media-gen-global-lock，不等锁直接渲染会被
+ *   · 全局媒体锁：Remotion 出片与 H3 抢同一个 media-gen-global-lock，不等锁直接渲染会被
  *     判 busy_other_node —— 那是机器正忙，不是插件有问题，所以交给内核排队等锁（上限 30 分钟）；
  *   · 真渲染 + 产物校验：自检的意义是「真出一次内容」，产物必须落在内核给的 ctx.artifactDir 且非空
  *     （数据纪律：绝不落应用目录，也不往安装目录里塞用户数据）。
@@ -4074,7 +4074,7 @@ async function selfcheckMotion(ctx) {
 
   /* ---- ③ 等全局媒体锁空闲（超时 / 取消都算跳过，不打勾） ---- */
   if (aborted()) return { ok: false, skipped: true, reason: "已取消", steps };
-  step("lock", "等全局生成锁", "run", "与 H3 / Music3 同一个全局互斥锁，占用时自动排队（上限 30 分钟）…");
+  step("lock", "等全局生成锁", "run", "与 H3 同一个全局互斥锁，占用时自动排队（上限 30 分钟）…");
   let lk = null;
   try {
     lk = await c.waitMediaLock();

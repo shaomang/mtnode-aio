@@ -9,13 +9,15 @@
    令牌与 .pk-* 类。kit 里的元素级规则都包在 :where() 里（特异度 0），本地规则
    总能覆盖它 —— 迁移可以一窗一窗来，不会打架。
 
-   令牌来源：renderer/css/base.css 的暗色口径（dsh 设计令牌）。改这里之前先看那边，
-   两边不许各写一套色。用户自建窗口插件（zig / window 自带 HTML）不加载本文件。
-
-   当前控制台窗恒暗色；html[data-theme=light] 一组只留口，不启用。
+   令牌来源：renderer/css/base.css 的暗色口径（dsh 设计令牌）、theme-endfield.css 与
+   theme-daylight.css。改这里之前先看那边，两边不许各写一套色。
+   支持 4 档主题（html[data-theme="industrial" | "dsh" | "endfield" | "light"]），
+   默认与主界面一致走 industrial（或由宿主下发主题）。
    ────────────────────────────────────────────────────────────────────────── */
 
-:root {
+:root,
+html[data-theme="dsh"] {
+  color-scheme: dark;
   /* 底色与面板：三层（窗底 / 面板 / 浮起） */
   --bg: #151517;
   --bg2: #1b1b1c;
@@ -38,12 +40,29 @@
   --blue: #4d9bff;
   /* 代码 / 日志底 */
   --code: #111113;
-  /* 字族与圆角 */
+  /* 输入件 / 浮层令牌（暗色回落值） */
+  --field-bg: var(--code);
+  --field-ink: var(--ink);
+  --field-line: var(--bd2);
+  --field-ph: var(--muted);
+  --pop-bg: var(--panel);
+  --pop-head: var(--panel2);
+  --pop-scrim: rgba(0, 0, 0, .55);
+  --line-hair: var(--bd);
+  --line: var(--bd);
+  --line-strong: var(--bd2);
+  --hover-bg: color-mix(in srgb, var(--panel2) 70%, var(--ink) 8%);
+  --sel-bg: color-mix(in srgb, var(--orange) 16%, transparent);
+  --glass-base: transparent;
+  /* 字族与锐角几何（终末地 HUD 统一零圆角，仅 light 主题保留柔和圆角） */
   --mono: 'Cascadia Code', 'Consolas', 'JetBrains Mono', monospace;
   --sans: 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif;
-  --r-sm: 6px;
-  --r-md: 8px;
-  --r-lg: 10px;
+  --r-sm: 0px;
+  --r-md: 0px;
+  --r-lg: 0px;
+  --pk-frame: #2f4fa8;
+  --pk-frame-hi: #5686fe;
+  --pk-edge: var(--bd2);
   /* 焦点 / 浮层 / 节奏 */
   --focus-ring: color-mix(in srgb, var(--cyan) 70%, var(--ink));
   --focus-halo: color-mix(in srgb, var(--cyan) 22%, transparent);
@@ -58,30 +77,127 @@
   --tint-yellow: color-mix(in srgb, var(--yellow) 14%, transparent);
 }
 
-/* 亮色令牌组：留口不启用（控制台窗当前恒暗）。要用时在 <html data-theme="light">
-   上开，并把 color-scheme 一起切过去。 */
+/* MTNode 工业暗色（Industrial） */
+html[data-theme="industrial"] {
+  color-scheme: dark;
+  --bg: #0d1016;
+  --bg2: #12161f;
+  --panel: #161b25;
+  --panel2: #1b2230;
+  --bd: #2a3342;
+  --bd2: #39465c;
+  --ink: #d8dee8;
+  --muted: #7f8a9c;
+  --orange: #ff8f2e;
+  --orange2: #ffb066;
+  --cyan: #38d6ff;
+  --cyan2: #7ce8ff;
+  --blue: #4d9bff;
+  --green: #5fd68a;
+  --red: #ff5f56;
+  --yellow: #ffd166;
+  --code: #0c0f15;
+  --field-bg: var(--code);
+  --field-ink: var(--ink);
+  --field-line: var(--bd2);
+  --field-ph: var(--muted);
+  --pop-bg: var(--panel);
+  --pop-head: var(--panel2);
+  --pop-scrim: rgba(0, 0, 0, .58);
+  --line-hair: var(--bd);
+  --line: var(--bd);
+  --line-strong: var(--bd2);
+  --hover-bg: color-mix(in srgb, var(--panel2) 70%, var(--ink) 8%);
+  --sel-bg: color-mix(in srgb, var(--cyan) 14%, transparent);
+  --glass-base: transparent;
+  --pk-frame: #1a7f96;
+  --pk-frame-hi: #38d6ff;
+}
+
+/* 终末地（Endfield）暗色 */
+html[data-theme="endfield"] {
+  color-scheme: dark;
+  --bg: #101010;
+  --bg2: #161616;
+  --panel: #1b1b1b;
+  --panel2: #232323;
+  --bd: #3f3f3f;
+  --bd2: #525252;
+  --ink: #f4f4f4;
+  --muted: #a8a8a8;
+  --orange: #fffa00;
+  --orange2: #f2f27a;
+  --cyan: #e2dfd2;
+  --cyan2: #f6f4ea;
+  --blue: #9fb6cc;
+  --green: #b6d94a;
+  --red: #ff4a3d;
+  --yellow: #fffa00;
+  --code: #0d0d0d;
+  --field-bg: #171717;
+  --field-ink: var(--ink);
+  --field-line: var(--bd2);
+  --field-ph: var(--muted);
+  --pop-bg: #1b1b1b;
+  --pop-head: #232323;
+  --pop-scrim: rgba(0, 0, 0, .62);
+  --line-hair: #3b3b3b;
+  --line: #3b3b3b;
+  --line-strong: #565656;
+  --focus-ring: color-mix(in srgb, var(--orange) 82%, #ffffff);
+  --focus-halo: color-mix(in srgb, var(--orange) 20%, transparent);
+  --shadow-pop: 0 2px 4px rgba(0, 0, 0, .5), 0 14px 34px -6px rgba(0, 0, 0, .62);
+  --hover-bg: color-mix(in srgb, var(--panel2) 74%, var(--orange) 8%);
+  --sel-bg: color-mix(in srgb, var(--orange) 16%, transparent);
+  --glass-base: transparent;
+  --pk-frame: #b6b300;
+  --pk-frame-hi: #fffa00;
+}
+
+/* 亮色（Daylight）核心口径 —— 严格对齐 renderer/css/theme-daylight.css v5 */
 html[data-theme="light"] {
   color-scheme: light;
-  --bg: #f6f6f7;
-  --bg2: #ffffff;
-  --panel: #ffffff;
-  --panel2: #f0f0f2;
-  --bd: #e1e1e5;
-  --bd2: #cfcfd6;
-  --ink: #1d1d20;
-  --muted: #6b6f7a;
-  --orange: #e2761a;
-  --orange2: #b85c0c;
-  --cyan: #0d93bd;
-  --cyan2: #067495;
-  --green: #1f9d5b;
-  --red: #d13b33;
-  --yellow: #a8760a;
-  --blue: #2b6ed6;
-  --code: #f2f2f4;
-  --focus-ring: color-mix(in srgb, var(--cyan) 70%, var(--ink));
-  --focus-halo: color-mix(in srgb, var(--cyan) 18%, transparent);
-  --shadow-pop: 0 2px 6px rgba(0, 0, 0, .08), 0 12px 32px -6px rgba(0, 0, 0, .18);
+  --bg: #e8ecf3;
+  --bg2: #e1e6ef;
+  --panel: #f7f9fb;
+  --panel2: #f0f4f9;
+  --line-hair: #dde3ec;
+  --line: #c6ccd6;
+  --line-strong: #79838f;
+  --bd: var(--line);
+  --bd2: var(--line-strong);
+  --ink: #101828;
+  --muted: #475467;
+  --orange: #10457f;
+  --orange2: #0b3563;
+  --cyan: #155fb0;
+  --cyan2: #10457f;
+  --blue: #155fb0;
+  --green: #0e5b33;
+  --red: #96201a;
+  --yellow: #6a4d00;
+  --code: #e8ecf3;
+  --field-bg: #f4f7fb;
+  --field-ink: #101828;
+  --field-line: var(--line-strong);
+  --field-ph: #667085;
+  --pop-bg: #f8fafc;
+  --pop-head: #eef2f8;
+  --pop-scrim: rgba(16, 24, 40, .34);
+  --r-sm: 6px;
+  --r-md: 8px;
+  --r-lg: 10px;
+  --hover-bg: rgba(21, 95, 176, .10);
+  --sel-bg: rgba(21, 95, 176, .14);
+  --glass-base: #e6ebf3;
+  --focus-ring: var(--cyan);
+  --focus-halo: rgba(21, 95, 176, .18);
+  --shadow-pop: 0 1px 2px rgba(16, 24, 40, .05), 0 12px 28px -8px rgba(16, 24, 40, .13);
+  --tint-orange: color-mix(in srgb, var(--orange) 14%, var(--glass-base));
+  --tint-cyan: color-mix(in srgb, var(--cyan) 14%, var(--glass-base));
+  --tint-green: color-mix(in srgb, var(--green) 14%, var(--glass-base));
+  --tint-red: color-mix(in srgb, var(--red) 14%, var(--glass-base));
+  --tint-yellow: color-mix(in srgb, var(--yellow) 14%, var(--glass-base));
 }
 
 /* ── 页面底座（只管观感，不管布局）───────────────────────────────────────── */
@@ -93,7 +209,11 @@ html[data-theme="light"] {
   box-sizing: border-box;
 }
 
-:where(*, *::before, *::after) { box-sizing: inherit; }
+/* 盒模型统一 border-box。这条只能落在 body 的后代上：
+   写成 `*` 会把 html 自己也算进来，与上面那条同特异度（:where = 0）且排在后面，
+   等于把 html 的 border-box 覆盖成 inherit → 全站退回 content-box，
+   于是所有「width:100% + padding」的控件都比容器宽出一圈 —— 控制台里就是框体出界。 */
+:where(body *, body *::before, body *::after) { box-sizing: inherit; }
 
 :where(body) {
   background: var(--bg);
@@ -186,16 +306,20 @@ html[data-theme="light"] {
 }
 
 :where(.pk-btn-primary) {
-  border-color: color-mix(in srgb, var(--orange) 55%, var(--bd2));
+  border-color: color-mix(in srgb, var(--orange) 68%, var(--bd2));
   background: color-mix(in srgb, var(--orange) 18%, var(--panel2));
   color: var(--orange2);
   font-weight: 600;
 }
 
+/* 主按钮不再切右上角：缺角只在暗色主题出现过，与其它按钮的圆角不齐，
+   用户口径「这种按钮不要缺角」——统一回 --r-sm 圆角。 */
+
 :where(.pk-btn-primary:hover) {
   border-color: var(--orange);
   background: color-mix(in srgb, var(--orange) 26%, var(--panel2));
   color: var(--orange2);
+  box-shadow: 0 0 10px color-mix(in srgb, var(--orange) 26%, transparent);
 }
 
 :where(.pk-btn-ghost) {
@@ -220,6 +344,32 @@ html[data-theme="light"] {
   border-color: var(--red);
   background: var(--tint-red);
   color: color-mix(in srgb, var(--red) 88%, var(--ink));
+}
+
+/* 亮色模式下主按钮用白字（--orange 在亮色下是深蓝 #10457f，半透明底配浅字会反差不足，改为实底白字） */
+html[data-theme="light"] :where(.pk-btn-primary) {
+  border-color: var(--orange);
+  background: var(--orange);
+  color: #ffffff;
+}
+html[data-theme="light"] :where(.pk-btn-primary:hover) {
+  border-color: var(--orange2);
+  background: var(--orange2);
+  color: #ffffff;
+}
+html[data-theme="light"] :where(.pk-btn-danger) {
+  border-color: color-mix(in srgb, var(--red) 60%, var(--line-strong));
+  color: var(--red);
+}
+html[data-theme="light"] :where(.pk-pill.is-fail),
+html[data-theme="light"] :where(.pk-log-line.is-fail) {
+  color: var(--red);
+}
+html[data-theme="light"] :where(.pk-pill.is-warn) {
+  color: var(--yellow);
+}
+html[data-theme="light"] :where(.pk-pill.is-info) {
+  color: var(--cyan2);
 }
 
 /* 危险动作的二次确认块（卸载清单 / 删除范围）：红边 + 比面板稍暗的底 */
@@ -260,19 +410,19 @@ html[data-theme="light"] {
   width: 100%;
   min-width: 0;
   padding: 5px 8px;
-  border: 1px solid var(--bd2);
+  border: 1px solid var(--field-line, var(--bd2));
   border-radius: var(--r-sm);
-  background: var(--code);
-  color: var(--ink);
+  background: var(--field-bg, var(--code));
+  color: var(--field-ink, var(--ink));
   font: 12px/1.5 var(--sans);
   transition: border-color var(--dur-fast), box-shadow var(--dur-fast);
 }
 
 :where(.pk-textarea) { min-height: 64px; resize: vertical; font-family: var(--mono); }
 
-:where(.pk-input::placeholder, .pk-textarea::placeholder) { color: var(--muted); }
+:where(.pk-input::placeholder, .pk-textarea::placeholder) { color: var(--field-ph, var(--muted)); }
 
-:where(.pk-input:hover, .pk-select:hover, .pk-textarea:hover) { border-color: var(--bd2); }
+:where(.pk-input:hover, .pk-select:hover, .pk-textarea:hover) { border-color: var(--field-line, var(--bd2)); }
 
 :where(.pk-input:focus, .pk-select:focus, .pk-textarea:focus) {
   outline: none;
@@ -333,6 +483,23 @@ html[data-theme="light"] {
   background: var(--panel);
 }
 
+@keyframes pkCardBreath {
+  0%, 100% { border-color: var(--bd2); }
+  50% { border-color: var(--pk-frame-hi, var(--cyan)); }
+}
+
+html:not([data-theme="light"]) :where(.pk-card) {
+  background:
+    linear-gradient(to top right,
+      transparent calc(50% - 1px),
+      var(--bd2) calc(50% - 1px),
+      var(--bd2) calc(50% + 1px),
+      transparent calc(50% + 1px)) no-repeat right top / 10px 10px border-box,
+    var(--panel);
+  clip-path: polygon(0 0, calc(100% - 10px) 0, 100% 10px, 100% 100%, 0 100%);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--ink) 4%, transparent);
+}
+
 :where(.pk-card-head) {
   display: flex;
   align-items: center;
@@ -365,13 +532,15 @@ html[data-theme="light"] {
   height: 20px;
   padding: 0 8px;
   border: 1px solid var(--bd2);
-  border-radius: 999px;
+  border-radius: var(--r-sm);
   background: var(--panel2);
   color: var(--muted);
   font-size: 11px;
+  font-variant-numeric: tabular-nums;
   line-height: 1;
   white-space: nowrap;
 }
+html[data-theme="light"] :where(.pk-pill) { border-radius: 999px; }
 
 :where(.pk-pill.is-ok) { border-color: color-mix(in srgb, var(--green) 40%, var(--bd)); background: var(--tint-green); color: var(--green); }
 :where(.pk-pill.is-run) { border-color: color-mix(in srgb, var(--yellow) 40%, var(--bd)); background: var(--tint-yellow); color: var(--yellow); }
@@ -380,20 +549,22 @@ html[data-theme="light"] {
 :where(.pk-pill.is-info) { border-color: color-mix(in srgb, var(--cyan) 40%, var(--bd)); background: var(--tint-cyan); color: var(--cyan2); }
 :where(.pk-pill.is-muted) { opacity: .8; }
 
-/* 胶囊里的状态点（不加也用，加了更醒目） */
+/* 状态指示灯（终末地风格默认方形微光；运行中平滑呼吸脉冲） */
 :where(.pk-dot) {
   width: 6px;
   height: 6px;
-  border-radius: 50%;
+  border-radius: 0;
   background: currentColor;
   flex: none;
 }
+html[data-theme="light"] :where(.pk-dot) { border-radius: 50%; }
 
-:where(.pk-pill.is-run) .pk-dot { animation: pkPulse 1.4s ease-in-out infinite; }
+:where(.pk-pill.is-ok) .pk-dot { box-shadow: 0 0 6px currentColor; }
+:where(.pk-pill.is-run) .pk-dot { animation: pkPulse 1.5s ease-in-out infinite; box-shadow: 0 0 8px currentColor; }
 
 @keyframes pkPulse {
-  0%, 100% { opacity: 1; }
-  50% { opacity: .28; }
+  0%, 100% { opacity: 1; box-shadow: 0 0 8px currentColor; }
+  50% { opacity: .32; box-shadow: 0 0 2px currentColor; }
 }
 
 /* ── 进度条 ───────────────────────────────────────────────────────────────
@@ -402,7 +573,7 @@ html[data-theme="light"] {
 :where(.pk-progress) {
   position: relative;
   height: 3px;
-  border-radius: 999px;
+  border-radius: var(--r-sm);
   background: var(--panel2);
   overflow: hidden;
 }

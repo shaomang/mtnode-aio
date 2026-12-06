@@ -827,25 +827,6 @@ contextBridge.exposeInMainWorld('api', {
     return () => ipcRenderer.removeListener('pet:progress', handler);
   },
 
-  music3Status: () => ipcRenderer.invoke('music3:getStatus'),
-  music3UpdateRuntime: () => ipcRenderer.invoke('music3:updateRuntime'),
-  music3Open: () => ipcRenderer.invoke('music3:open'),
-  music3Close: () => ipcRenderer.invoke('music3:close'),
-  music3Install: (opts) => ipcRenderer.invoke('music3:install', opts || {}),
-  music3CancelInstall: () => ipcRenderer.invoke('music3:cancelInstall'),
-  music3Start: () => ipcRenderer.invoke('music3:start'),
-  music3Stop: () => ipcRenderer.invoke('music3:stop'),
-  music3UninstallPreview: () => ipcRenderer.invoke('music3:uninstallPreview'),
-  music3Uninstall: (opts) => ipcRenderer.invoke('music3:uninstall', opts || {}),
-  music3PickInstallDir: () => ipcRenderer.invoke('music3:pickInstallDir'),
-  music3Generate: (params) => ipcRenderer.invoke('music3:generate', params || {}),
-  music3CancelGenerate: (nodeId) => ipcRenderer.invoke('music3:cancelGenerate', nodeId),
-  music3ForceKillBackend: () => ipcRenderer.invoke('music3:forceKillBackend'),
-  music3GetLock: () => ipcRenderer.invoke('music3:getLock'),
-  /* 插件界面内嵌 console 用：读本插件后端日志尾部（宿主 consoleTail 按字节读文件尾部） */
-  music3ConsoleTail: (n) => ipcRenderer.invoke('music3:consoleTail', n),
-  /* 清空日志：真删内容（宿主 truncate 日志文件），不是只清界面显示 */
-  music3ConsoleClear: () => ipcRenderer.invoke('music3:consoleClear'),
   mediaGenGetLock: () => ipcRenderer.invoke('mediaGen:getLock'),
   /* ── 本地模型显存释放（主进程 local-model-vram.js）：顶栏按钮 / 画布节点运行前后钩子 ──
      vramSnapshot  = 现况（各后端在跑没 / 忙没 + nvidia-smi 读数 + 最近释放日志）
@@ -870,29 +851,6 @@ contextBridge.exposeInMainWorld('api', {
   perfSample: () => ipcRenderer.invoke('perf:sample'),
   perfSystem: (payload) => ipcRenderer.invoke('perf:system', payload || {}),
   perfPorts: (payload) => ipcRenderer.invoke('perf:ports', payload || {}),
-  music3RemovePluginMeta: () => ipcRenderer.invoke('music3:removePluginMeta'),
-  onMusic3Progress: (cb) => {
-    const handler = (_e, data) => {
-      try { cb(data); } catch (_) {}
-    };
-    ipcRenderer.on('music3:progress', handler);
-    return () => ipcRenderer.removeListener('music3:progress', handler);
-  },
-  onMusic3ConsoleChanged: (cb) => {
-    const handler = (_e, data) => {
-      try { cb(data); } catch (_) {}
-    };
-    ipcRenderer.on('music3:consoleChanged', handler);
-    return () => ipcRenderer.removeListener('music3:consoleChanged', handler);
-  },
-  onMusic3Gpu: (cb) => {
-    const handler = (_e, data) => {
-      try { cb(data); } catch (_) {}
-    };
-    ipcRenderer.on('music3:gpu', handler);
-    return () => ipcRenderer.removeListener('music3:gpu', handler);
-  },
-
   /* ── 本地音乐生成（YuE2）：方法名与 yue/main-yue.js 的 yue: IPC 通道一一对应 ── */
   yue2Status: () => ipcRenderer.invoke('yue:getStatus'),
   yue2Open: () => ipcRenderer.invoke('yue:open'),
@@ -952,10 +910,33 @@ contextBridge.exposeInMainWorld('api', {
   h3WorkflowList: (opts) => ipcRenderer.invoke('h3:wfList', opts || {}),
   h3WorkflowGet: (id) => ipcRenderer.invoke('h3:wfGet', id),
   h3WorkflowValidate: (id) => ipcRenderer.invoke('h3:wfValidate', id),
+  h3WorkflowEnsureModels: (id) => ipcRenderer.invoke('h3:wfEnsureModels', id),
   h3WorkflowSyncParams: (opts) => ipcRenderer.invoke('h3:wfSyncParams', opts || {}),
   /* 只读条目（内置模板 / ComfyUI 目录）另存一份到「我的工作流」 */
   h3WorkflowClone: (opts) => ipcRenderer.invoke('h3:wfClone', opts || {}),
   h3WorkflowTemplateExport: (mode) => ipcRenderer.invoke('h3:wfTemplateExport', mode),
+  /* 通用 ComfyUI 工作流库（4 款 ComfyUI 节点共享：minimax-h3 / flux3-klein-local / qwen-image-local / infinitetalk-local） */
+  comfyWfList: (pluginId, opts) => ipcRenderer.invoke('comfy:wfList', { pluginId, force: !!(opts && opts.force) }),
+  comfyWfGet: (pluginId, id) => ipcRenderer.invoke('comfy:wfGet', { pluginId, id }),
+  comfyWfValidate: (pluginId, id) => ipcRenderer.invoke('comfy:wfValidate', { pluginId, id }),
+  comfyWfEnsureModels: (pluginId, id) => ipcRenderer.invoke('comfy:wfEnsureModels', { pluginId, id }),
+  comfyWfSyncParams: (pluginId, opts) => ipcRenderer.invoke('comfy:wfSyncParams', { pluginId, ...(opts || {}) }),
+  comfyWfObjectInfo: (pluginId) => ipcRenderer.invoke('comfy:wfObjectInfo', pluginId),
+  comfyWfOpenInEditor: (pluginId, id) => ipcRenderer.invoke('comfy:wfOpenInEditor', { pluginId, id }),
+  comfyOpenConsole: (pluginId) => {
+    if (pluginId === 'minimax-h3') return ipcRenderer.invoke('h3:open');
+    if (pluginId === 'flux3-klein-local') return ipcRenderer.invoke('flux3klein:open');
+    if (pluginId === 'qwen-image-local') return ipcRenderer.invoke('qwenimage:open');
+    if (pluginId === 'infinitetalk-local') return ipcRenderer.invoke('infinitetalk:open');
+    return Promise.resolve({ ok: false });
+  },
+  onComfyWorkflowUpdated: (cb) => {
+    const handler = (_e, data) => {
+      try { if (typeof cb === 'function') cb(data); } catch (_) {}
+    };
+    ipcRenderer.on('comfy:workflowUpdated', handler);
+    return () => ipcRenderer.removeListener('comfy:workflowUpdated', handler);
+  },
   h3ForceKillBackend: () => ipcRenderer.invoke('h3:forceKillBackend'),
   h3GetLock: () => ipcRenderer.invoke('h3:getLock'),
   /* 插件界面内嵌 console 用：读本插件后端日志尾部 */
@@ -1159,6 +1140,49 @@ contextBridge.exposeInMainWorld('api', {
   qwenimagePickInstallDir: () => ipcRenderer.invoke('qwenimage:pickInstallDir'),
   qwenimageSetInstallDir: (dir) => ipcRenderer.invoke('qwenimage:setInstallDir', dir),
   qwenimageSetConfig: (patch) => ipcRenderer.invoke('qwenimage:setConfig', patch || {}),
+  /* 本地模型算力共享（Phase 0 私密算力桥） */
+  computeGetConfig: () => ipcRenderer.invoke('compute:getConfig'),
+  computeGetGpuProcesses: () => ipcRenderer.invoke('compute:getGpuProcesses'),
+  computeSetConfig: (patch) => ipcRenderer.invoke('compute:setConfig', patch || {}),
+  computeProviderStart: () => ipcRenderer.invoke('compute:providerStart'),
+  computeProviderStop: (opts) => ipcRenderer.invoke('compute:providerStop', opts || {}),
+  computeProviderCancelJob: (reason) => ipcRenderer.invoke('compute:providerCancelJob', reason || 'provider_cancelled'),
+  computeListNodes: () => ipcRenderer.invoke('compute:listNodes'),
+  computeGetMarket: (filters) => ipcRenderer.invoke('compute:getMarket', filters || {}),
+  computeQuoteJob: (req) => ipcRenderer.invoke('compute:quoteJob', req || {}),
+  computeToggleFavorite: (targetUserId) => ipcRenderer.invoke('compute:toggleFavorite', targetUserId || ''),
+  computeSearchUsers: (q) => ipcRenderer.invoke('compute:searchUsers', q || ''),
+  computeCreateGroup: (name) => ipcRenderer.invoke('compute:createGroup', name || ''),
+  computeJoinGroup: (inviteCode) => ipcRenderer.invoke('compute:joinGroup', inviteCode || ''),
+  computeRunJob: (req) => ipcRenderer.invoke('compute:runJob', req || {}),
+  computeCancelJob: (jobId, opts) => ipcRenderer.invoke('compute:cancelJob', jobId || '', opts || {}),
+  computeGetHistory: () => ipcRenderer.invoke('compute:getHistory'),
+  computeClearHistory: (role) => ipcRenderer.invoke('compute:clearHistory', role || 'all'),
+  computeOnProviderStatus: (fn) => {
+    if (typeof fn !== 'function') return () => {};
+    const h = (_e, ev) => { try { fn(ev); } catch {} };
+    ipcRenderer.on('compute:providerStatus', h);
+    return () => ipcRenderer.removeListener('compute:providerStatus', h);
+  },
+  computeOnJobProgress: (fn) => {
+    if (typeof fn !== 'function') return () => {};
+    const h = (_e, ev) => { try { fn(ev); } catch {} };
+    ipcRenderer.on('compute:jobProgress', h);
+    return () => ipcRenderer.removeListener('compute:jobProgress', h);
+  },
+  computeOnHistoryUpdated: (fn) => {
+    if (typeof fn !== 'function') return () => {};
+    const h = (_e, ev) => { try { fn(ev); } catch {} };
+    ipcRenderer.on('compute:historyUpdated', h);
+    return () => ipcRenderer.removeListener('compute:historyUpdated', h);
+  },
+  computeOnRelayConfirmPrompt: (fn) => {
+    if (typeof fn !== 'function') return () => {};
+    const h = (_e, ev) => { try { fn(ev); } catch {} };
+    ipcRenderer.on('compute:relayConfirmPrompt', h);
+    return () => ipcRenderer.removeListener('compute:relayConfirmPrompt', h);
+  },
+  computeReplyRelayConfirm: (payload) => ipcRenderer.invoke('compute:replyRelayConfirm', payload || {}),
   qwenimageGpuProbe: () => ipcRenderer.invoke('qwenimage:gpuProbe'),
   qwenimageConsoleTail: (n) => ipcRenderer.invoke('qwenimage:consoleTail', n),
   qwenimageConsoleClear: () => ipcRenderer.invoke('qwenimage:consoleClear'),
@@ -1693,24 +1717,8 @@ contextBridge.exposeInMainWorld('api', {
   workflowsArtifactsMaterialize: (arg) => ipcRenderer.invoke('workflows:artifactsMaterialize', arg),
   workflowsArtifactWrite: (arg) => ipcRenderer.invoke('workflows:artifactWrite', arg),
 
-  /* ── 长周期任务系统（longtask-store.js）：run checkpoint / 长期记忆 / 交付目录 ──
-     图定义不进这里（随工作流 JSON 自动保存）；这里只存「跑起来才会变的东西」。 */
-  ltRunSave: (wfId, run) => ipcRenderer.invoke('lt:runSave', { wfId, run }),
-  ltRunGet: (wfId, runId) => ipcRenderer.invoke('lt:runGet', { wfId, runId }),
-  ltRunList: (wfId) => ipcRenderer.invoke('lt:runList', { wfId }),
-  ltRunDelete: (wfId, runId) => ipcRenderer.invoke('lt:runDelete', { wfId, runId }),
-  ltMemAdd: (items) => ipcRenderer.invoke('lt:memAdd', { items: items || [] }),
-  ltMemRecall: (opts) => ipcRenderer.invoke('lt:memRecall', opts || {}),
-  ltMemList: (opts) => ipcRenderer.invoke('lt:memList', opts || {}),
-  ltMemGet: (id) => ipcRenderer.invoke('lt:memGet', { id }),
-  ltMemDelete: (ids) => ipcRenderer.invoke('lt:memDelete', { ids: ids || [] }),
-  ltMemStats: () => ipcRenderer.invoke('lt:memStats'),
-  ltDeliverEnsure: (opts) => ipcRenderer.invoke('lt:deliverEnsure', opts || {}),
-  ltDeliverList: (opts) => ipcRenderer.invoke('lt:deliverList', opts || {}),
-  ltDeliverOrphans: (opts) => ipcRenderer.invoke('lt:deliverOrphans', opts || {}),
-
   /* ── AI 事实库（ai-facts-store.js）：固定文件 <画布文件夹>/团队事实库/AI/ai-facts.json
-     的主进程读写 + 落盘守卫（不得落在应用目录内），首次载入时承接旧长期记忆的一次性迁移。
+     的主进程读写 + 落盘守卫（不得落在应用目录内）。
      canvasDir = 渲染层解析出的画布文件夹绝对路径（落点由主进程拼固定三段，调用方给不出第二个）。 */
   aiFactsPathOf: (canvasDir) => ipcRenderer.invoke('aifact:pathOf', { canvasDir }),
   aiFactsLoad: (canvasDir, opts) => ipcRenderer.invoke('aifact:load', Object.assign({ canvasDir }, opts || {})),
@@ -1968,6 +1976,16 @@ contextBridge.exposeInMainWorld('api', {
      **画布与会话归属**不在主进程：调用方拿到 ok 后自己走 app-app-flow.js 的 appIdChangeFollow。 */
   appsAppIdChange: (from, to, opts) =>
     ipcRenderer.invoke('apps:appIdChange', Object.assign({}, opts || {}, { id: from, to: to })),
+  /* Standalone 独立可执行入口（.exe 启动器与桌面快捷方式） */
+  appsStandaloneInfo: (id, kind) =>
+    ipcRenderer.invoke('apps:standaloneInfo', { id: id || '', kind: kind || '' }),
+  appsStandaloneBuild: (opts) =>
+    ipcRenderer.invoke('apps:standaloneBuild', opts || {}),
+  appsStandaloneShortcut: (id, kind) =>
+    ipcRenderer.invoke('apps:standaloneShortcut', { id: id || '', kind: kind || '' }),
+  /* 应用设置：选择/更换应用图标（写入 app.json.icon 并同步更新 .exe 图标） */
+  appsIconPick: (id, kind) =>
+    ipcRenderer.invoke('apps:iconPick', { id: id || '', kind: kind || '' }),
   /* 安装进度：{ id, phase:'start'|'download'|'extract'|'conflict'|'done'|'error', percent, got?, total?, version?, error? } */
   onAppsProgress: (cb) => {
     const handler = (_e, data) => {

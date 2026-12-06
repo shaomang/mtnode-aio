@@ -77,7 +77,7 @@
     "soulxflashhead_gen",
     "infinitetalk_gen",
   ];
-  const AUDIO_KINDS = ["input_audio", "music_gen", "yue_gen", "breeze_gen"];
+  const AUDIO_KINDS = ["input_audio", "yue_gen", "breeze_gen"];
   const IMAGE_KINDS = ["input_image", "proc_image", "save_image"];
 
   const isObj = (v) => !!v && typeof v === "object" && !Array.isArray(v);

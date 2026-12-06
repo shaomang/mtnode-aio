@@ -25,10 +25,14 @@ const PLUGIN_FEED =
 /* 认得出的插件 kind 白名单：认不出的一律归一成 "unknown"（卡片显「请先升级主程序」、不可装）。
    已移除的 tts（GPT-SoVITS）故意不在表里 —— 云端旧目录里若还有 kind="tts" 的条目，
    它会走 unknown 那一档（看得见但装不了），而不是被当成一个已注册的后端。 */
-const KNOWN_KINDS = new Set(["builtin", "pet", "window", "music3", "yue2", "h3", "mossmusic", "llama", "breeze", "remotion", "asr", "paseo", "blender", "infinitetalk", "soulxflashhead", "flux3klein", "qwenimage"]);
+const KNOWN_KINDS = new Set(["builtin", "pet", "window", "yue2", "h3", "mossmusic", "llama", "breeze", "remotion", "asr", "paseo", "blender", "infinitetalk", "soulxflashhead", "flux3klein", "qwenimage"]);
 /* Blender 插件先只对作者账号开放（本轮需求：暂时收起来内测）。
    白名单只认账号名 / 昵称，其它登录用户连条目都拿不到 —— 卡片、画布节点菜单与
    未装警示条都吃同一份过滤后的列表，所以在这里一处过滤就够。 */
+/* 已从产品里删掉的插件：云端旧目录 / 本机缓存里若还留着条目，一律在这儿滤掉。
+   minimax-music3（MiniMax Music 3）整块移除 —— 插件目录、后端、画布节点都没了，
+   卡片留着只会让人装一个装不了的东西。 */
+const REMOVED_PLUGIN_IDS = new Set(["minimax-music3"]);
 const BLENDER_PLUGIN_IDS = new Set(["blender-local"]);
 const BLENDER_OWNER_NAMES = ["ms2308"];
 const ID_OK = /^[A-Za-z0-9][A-Za-z0-9._-]{1,63}$/;
@@ -73,7 +77,7 @@ function pluginDir(id) {
    渲染层（renderer/app-plugins.js）与安装窗（plugins/main-install.js）都从这里取口径，
    谁也不许再抄一份子目录名表或自行拼路径。 */
 const { createPluginRoot, normDir, subDirNameOf } = require("./plugin-root.js");
-/* 插件显存门槛（minimax-music3 / yue2-local / minimax-h3）：读不到显存一律照常显示，
+/* 插件显存门槛（yue2-local / minimax-h3 等）：读不到显存一律照常显示，
    已装的照常显示 —— 口径与名单的唯一真源在 plugins/vram-gate.js 的文件头。 */
 const vramGateMod = require("./vram-gate.js");
 const perfProbe = require("../perf-probe.js");
@@ -520,7 +524,6 @@ function normalizePlugin(raw) {
   if (raw.enabled === false || raw.hidden === true) return null;
   let kind = String(raw.kind || "").trim().toLowerCase();
   if (!kind && raw.handler === "pet") kind = "pet";
-  if (!kind && raw.handler === "music3") kind = "music3";
   if (!kind && raw.handler === "yue2") kind = "yue2";
   if (!kind && raw.handler === "h3") kind = "h3";
   if (!kind && raw.handler === "mossmusic") kind = "mossmusic";
@@ -546,7 +549,7 @@ function normalizePlugin(raw) {
   return {
     id,
     kind: known ? kind : "unknown",
-    handler: String(raw.handler || (kind === "pet" ? "pet" : kind === "music3" ? "music3" : kind === "yue2" ? "yue2" : kind === "h3" ? "h3" : kind === "mossmusic" ? "mossmusic" : kind === "llama" ? "llama" : kind === "breeze" ? "breeze" : kind === "remotion" ? "remotion" : kind === "asr" ? "asr" : kind === "paseo" ? "paseo" : kind === "infinitetalk" ? "infinitetalk" : kind === "soulxflashhead" ? "soulxflashhead" : kind === "flux3klein" ? "flux3klein" : kind === "qwenimage" ? "qwenimage" : kind === "builtin" ? id : "")).trim(),
+    handler: String(raw.handler || (kind === "pet" ? "pet" : kind === "yue2" ? "yue2" : kind === "h3" ? "h3" : kind === "mossmusic" ? "mossmusic" : kind === "llama" ? "llama" : kind === "breeze" ? "breeze" : kind === "remotion" ? "remotion" : kind === "asr" ? "asr" : kind === "paseo" ? "paseo" : kind === "infinitetalk" ? "infinitetalk" : kind === "soulxflashhead" ? "soulxflashhead" : kind === "flux3klein" ? "flux3klein" : kind === "qwenimage" ? "qwenimage" : kind === "builtin" ? id : "")).trim(),
     order: Number(raw.order) || 100,
     title: locObj(raw.title || raw.name || id),
     subtitle: locObj(raw.subtitle || raw.description || ""),
@@ -574,7 +577,7 @@ function parseCatalogDoc(doc) {
   const list = doc && Array.isArray(doc.plugins) ? doc.plugins : [];
   for (const raw of list) {
     const p = normalizePlugin(raw);
-    if (p) plugins.push(p);
+    if (p && !REMOVED_PLUGIN_IDS.has(p.id)) plugins.push(p);
   }
   plugins.sort((a, b) => (a.order - b.order) || a.id.localeCompare(b.id));
   return {
@@ -627,7 +630,7 @@ function attachInstalled(plugins) {
         installedVersion: st.version,
         updateAvailable: !!(st.installed && p.version && verGt(p.version, st.version)),
       }));
-    } else if (p.kind === "music3" || p.handler === "music3" || p.kind === "yue2" || p.handler === "yue2" || p.kind === "h3" || p.handler === "h3" || p.kind === "mossmusic" || p.handler === "mossmusic" || p.kind === "llama" || p.handler === "llama" || p.kind === "breeze" || p.handler === "breeze" || p.kind === "remotion" || p.handler === "remotion" || p.kind === "asr" || p.handler === "asr" || p.kind === "infinitetalk" || p.handler === "infinitetalk" || p.kind === "soulxflashhead" || p.handler === "soulxflashhead" || p.kind === "flux3klein" || p.handler === "flux3klein" || p.kind === "qwenimage" || p.handler === "qwenimage") {
+    } else if (p.kind === "yue2" || p.handler === "yue2" || p.kind === "h3" || p.handler === "h3" || p.kind === "mossmusic" || p.handler === "mossmusic" || p.kind === "llama" || p.handler === "llama" || p.kind === "breeze" || p.handler === "breeze" || p.kind === "remotion" || p.handler === "remotion" || p.kind === "asr" || p.handler === "asr" || p.kind === "infinitetalk" || p.handler === "infinitetalk" || p.kind === "soulxflashhead" || p.handler === "soulxflashhead" || p.kind === "flux3klein" || p.handler === "flux3klein" || p.kind === "qwenimage" || p.handler === "qwenimage") {
       /* 本地后端插件：**装没装以磁盘上的安装目录为准**（目录里有 .install-ok / .venv /
          模型目录或目录非空 = 装过）—— 卡片动作（安装 / 启用 / 卸载）与插件显存门槛的
          「已装就保留」判据都吃这一个字段。版本 / 可更新状态仍由各宿主 status 异步判定。 */
@@ -671,7 +674,6 @@ function attachInstalled(plugins) {
 /* 本地后端型插件的 kind（视频 / 音乐 / 语音 / 渲染 / 数字人 / 出图 …）：
    它们由插件宿主管进程，注册中心只读镜像它们的安装状态与目录。 */
 const PLUGIN_BACKEND_KINDS = new Set([
-  "music3",
   "yue2",
   "h3",
   "llama",
@@ -870,7 +872,7 @@ async function fetchRemoteCatalog() {
  */
 async function loadCatalogSource() {
   const fallback = loadDefaultCatalog();
-  /** 内置目录里有、源列表里没有的已知 kind 条目补进来（老口径：pet / music3 不许因云端漏列而消失） */
+  /** 内置目录里有、源列表里没有的已知 kind 条目补进来（老口径：pet 不许因云端漏列而消失） */
   function mergeLocalOnly(plugins) {
     const list = Array.isArray(plugins) ? plugins.slice() : [];
     const have = new Set(list.map((p) => p && p.id).filter(Boolean));

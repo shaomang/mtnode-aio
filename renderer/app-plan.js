@@ -18,19 +18,16 @@ const PLAN_MAX_TASKS = 8;
 /* 注入到任务首条消息的「任务流程」指令（模型面向，与规划模式同口径保持中文） */
 function planFlowDirective() {
   return (
-    "【任务流程】先判断本任务是否已非常明确（已有具体可执行步骤 / Skill 已给出结构化流程 / 用户明确要求直接执行或「不用计划」/ 这是流水线或节点自动执行）——是，则直接执行，不要输出计划。\n" +
-    "否则判断复杂度：\n" +
-    "· 简单任务（改动小、目标单一明确）→ 直接执行，开头一句话说明结论即可。\n" +
-    "· 复杂任务 → 本轮【禁止】任何文件 / 画布 / 命令改动，只输出一份计划：把 JSON 对象放在消息末尾，前后分别用 " +
+    "【任务流程】已有明确步骤 / Skill 流程 / 用户要求直接执行 / 节点自动执行 / 简单单一任务 → 直接执行，不输出计划。\n" +
+    "仅复杂多步任务 → 本轮禁止任何改动，只在末尾用 " +
     PLAN_MARK_START +
     " 与 " +
     PLAN_MARK_END +
-    " 包裹，格式：\n" +
-    '{"goal":"一句话目标","excludes":["明确不做（如：不自行测试、不改对外 API…）"],"tasks":[{"title":"任务标题","detail":"做什么 / 涉及文件 / 要点与边界（写清为什么）","model":"建议模型 id（可空=跟随默认）","parallel":"并行组名（可空；相同组名=彼此独立可并行）"}]}\n' +
-    "tasks 至少 1 项、最多 " +
+    " 包裹 JSON（1–" +
     PLAN_MAX_TASKS +
-    " 项；按依赖顺序排列；可并行的任务给同一个 parallel 组名。\n" +
-    "输出计划后立即结束本轮：不要开始实施，不要用 todo_write 登记执行清单（计划清单由应用弹窗统一管理），也不要追问「是否可以执行」——应用会弹窗请用户确认 / 编辑清单，确认后再逐项执行。"
+    " 项，同组可并行写相同 parallel）：\n" +
+    '{"goal":"...","excludes":[],"tasks":[{"title":"...","detail":"...","model":"","parallel":""}]}\n' +
+    "输出计划后立即结束本轮，不用 todo_write，等应用弹窗确认。"
   );
 }
 
@@ -193,17 +190,9 @@ function planDefaultProvider() {
   } catch (_) {}
   return "deepseek-official";
 }
-/* 这一条会话是不是「长任务世界」的会话（不适用普通会话的计划 / 任务清单那条线）：
-     · noPlanFlow —— 长周期任务新建窗的引导建图会话（app-longtask-guide.js 置位，见下）；
-     · ltBound    —— 长任务环节的运行档案会话（app-longtask.js 的 ltBindAgentSession 置位）；
-     · ltGuide    —— 引导会话的运行时别名（同 noPlanFlow，旧会话接回时补的那一份）。
-   为什么必须整档豁免：这两个入口的产物只能是**长周期任务状态机图**
-   （mtnode_app 的 create_longtask，或回复里那份图 JSON —— 见技能 mtnode-grill-me 的产出契约）。
-   少这道闸，宿主会把「任务流程」指令（复杂任务 → 本轮只输出 <!--MTNODE-PLAN--> 计划块）
-   塞给引导会话，模型于是交一份普通会话计划 + Todo 清单；用户看到的就是
-   「从长任务创建入口建出来的不是状态机图，而是一份会话计划与任务」。 */
+/* 这一条会话是否豁免普通会话的计划 / 任务清单流程（如侧边助手与 IM 代理会话）。 */
 function planFlowExemptSession(st) {
-  return !!(st && (st.noPlanFlow || st.imAgent || st.ltGuide || st.ltBound));
+  return !!(st && (st.noPlanFlow || st.imAgent));
 }
 /* ---------- 「快速热修」轮：不走「复杂任务 → 交计划块 → 弹窗确认」 ----------
  * 用户实报（本次热修）：会话开着「快速热修」，仍然经常弹「计划确认」窗。
@@ -242,10 +231,10 @@ function planHotfixDirective() {
     "收尾用一两句话说明改了什么、验证到哪一步即可。"
   );
 }
-/* 热修轮要注入的流程文本（其余被跳过的轮次一律空串：计划执行轮 / 长任务会话 /
+/* 热修轮要注入的流程文本（其余被跳过的轮次一律空串：纯净模式 / 计划执行轮 / 长任务会话 /
    计划正在跑 / 确认窗挂起 / 调用方显式关闭流程注入） */
 function planHotfixFlowText(st, opts, planExecMsg) {
-  if (!st || planExecMsg) return "";
+  if (!st || st.pure || planExecMsg) return "";
   if (opts && opts.planFlow === false) return "";
   if (planFlowExemptSession(st)) return "";
   if (st._planExec || st._planDlgPending) return "";
@@ -253,22 +242,37 @@ function planHotfixFlowText(st, opts, planExecMsg) {
   return typeof planHotfixDirective === "function" ? planHotfixDirective() : "";
 }
 
-/* 是否给该轮注入「任务流程」类指令（计划执行器消息 / Skill / 计划进行中 / 弹窗挂起时跳过）。
+/* 只有需要复杂规划的轮次才注入「任务流程」JSON 契约，避免简单问答（如 1+1=?）或纯净模式被诱导输出计划。 */
+function planTurnNeedsFlowDirective(st, userText, opts) {
+  if (!st || st.pure) return false;
+  if (st.planNext || st._devContract || planCarryOpen(st) || (opts && opts.forcePlanFlow))
+    return true;
+  if (userText === undefined) return true;
+  const s = String(userText == null ? "" : userText).trim();
+  if (!s) return false;
+  if (s.length >= 60) return true;
+  return /(实现|开发|重构|搭建|设计|新建|创建|修改|改造|优化|迁移|集成|规划|计划|方案|排查|修复|调试|编写|制作|生成|画布|节点|工作流|流程图|连线|脚本|模块|功能|接口|架构|项目|部署|安装|批量|拆解|implement|build|create|refactor|design|migrate|plan|architect|fix|debug|feature|workflow|pipeline|canvas|node)/i.test(
+    s,
+  );
+}
+
+/* 是否给该轮注入「任务流程」类指令（纯净模式 / 计划执行器消息 / Skill / 计划进行中 / 弹窗挂起 / 简单问答时跳过）。
    具体注入哪一段（重新规划 / 沿用现有计划）由 planFlowInjectText 决定。 */
-function planFlowInjectNeeded(st, opts, planExecMsg) {
-  if (!st || planExecMsg) return false;
+function planFlowInjectNeeded(st, opts, planExecMsg, userText) {
+  if (!st || st.pure || planExecMsg) return false;
   if (opts && opts.planFlow === false) return false;
   /* 快速热修轮：绝不注入「交计划块」的指令（那正是计划窗的触发源，见 planHotfixRound） */
   if (planHotfixRound(st, opts)) return false;
   /* 长任务世界的会话自带产出契约（状态机图），绝不注入「交计划块」的指令 */
   if (planFlowExemptSession(st)) return false;
   if (st._planExec || st._planDlgPending) return false;
+  if (!planTurnNeedsFlowDirective(st, userText, opts)) return false;
   return typeof planFlowDirective === "function";
 }
 /* 本轮注入的指令全文：会话里已有「确认过但还没跑完」的计划 → 注入沿用 / 续跑指令，
    而不是再逼模型规划一份新的（否则新旧计划互相覆盖、已执行项被重跑）；"" = 不注入 */
-function planFlowInjectText(st, opts, planExecMsg) {
-  if (planFlowInjectNeeded(st, opts, planExecMsg)) {
+function planFlowInjectText(st, opts, planExecMsg, userText) {
+  if (planFlowInjectNeeded(st, opts, planExecMsg, userText)) {
     try {
       if (planCarryOpen(st)) return planFlowCarryDirective(st);
     } catch (_) {}
@@ -2408,10 +2412,6 @@ async function planOfferDrain() {
      否则第一个弹窗 resolve 后会提前放行「任务流程」注入） */
 function planMaybeOffer(st, plan) {
   if (!st || !plan) return;
-  /* 长任务世界的会话（引导建图 / 环节运行档案）即使正文里带了计划块也一律不弹：
-     那一段多半是模型没走 create_longtask 的跑偏产物，把它变成普通会话计划
-     正是「长任务创建入口建出来的变普通会话计划」这一 bug。图由
-     app-longtask-guide.js 的兜底落库 / 自动纠偏接手（见 ltgSettle）。 */
   if (planFlowExemptSession(st)) return;
   /* 快速热修会话：**绝不弹计划确认窗**（用户口径：热修都是小问题，无需确认）。
      模型这一轮真交了计划块（说明它把活拆了却没动手）→ 挂一份待启动标记，

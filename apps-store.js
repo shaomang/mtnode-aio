@@ -89,7 +89,10 @@ const crypto = require("crypto");
 const zlib = require("zlib");
 const http = require("http");
 const https = require("https");
-const { app, BrowserWindow, ipcMain, dialog, shell, screen, protocol, session } = require("electron");
+const { spawn } = require("child_process");
+const { app, BrowserWindow, ipcMain, dialog, shell, screen, protocol, session, nativeImage } = require("electron");
+const standaloneLauncher = require("./app-standalone-launcher.js");
+const standaloneBridge = require("./app-standalone-bridge.js");
 /* 真 ipcMain 的模块级别名：registerAppsIpc 里会用**同名局部代理**包住它 —— 该函数 67 处
    ipcMain.handle 注册调用点（通道名一律 apps: 开头）一个字不改（多处冒烟按那个字面量静态
    扫通道名），但任何一条注册抛错只记日志、后面的照常注册。2026-10-10 的事故：注入段一处
@@ -525,6 +528,7 @@ const PREVIEW_BRIDGE = [
   "  dataDirGet:function(){ return call('dataDirGet'); },",
   "  dataDirPick:function(){ return call('dataDirPick',{q:true}); },",
   "  dataDirOpen:function(){ return call('dataDirOpen'); },",
+  "  appDirOpen:function(){ return call('appDirOpen'); },",
   "  dataDirReset:function(){ return call('dataDirReset'); },",
   "  dataRead:function(opts){ return call('dataRead',opts||{}); },",
   "  dataWrite:function(data,opts){ var o={}; for(var k in (opts||{})) o[k]=opts[k]; o.data=data; return call('dataWrite',o); },",
@@ -5229,6 +5233,9 @@ const APP_PACK_EXCLUDE = {
     "*-notes.md",
     "*-out.txt",
     "longtask-*.json",
+    /* 独立应用可执行入口与快捷方式（本机按需生成，绝不随上架 zip / 导出包分发） */
+    "*.exe",
+    "*.lnk",
   ],
   /* 仅在 storage/ 之下：通配（Windows 下 storage 名大小写不敏感，命中判断先小写化） */
   storageGlobs: ["probe-*.txt"],
@@ -5408,7 +5415,42 @@ async function shotAppWindow(id) {
   const sid = safeAppId(id);
   if (!sid) return bad(t("应用 id 不合法"), "bad_id");
   const w = appWins.get(sid);
-  if (!w || w.isDestroyed()) return bad(t("这个应用的窗口还没打开：先点「启动」，再回来拍图"), "not_open");
+  if (!w || w.isDestroyed()) {
+    /* 若该应用正以独立进程（standalone）运行，经本地控制口请求截图（与内嵌窗口同口径） */
+    const rec = standaloneBridge.readAppControlRecord(String(getDataDir() || ""), sid);
+    if (rec) {
+      try {
+        const sr = await standaloneBridge.sendAppControl(rec, "/ctl/shot", {}, 15000);
+        if (!sr || sr.ok !== true || !sr.base64) {
+          return bad(
+            (sr && sr.error) || t("拍应用窗口失败：独立应用未返回截图"),
+            (sr && sr.code) || "shot_failed",
+          );
+        }
+        const buf = Buffer.from(String(sr.base64), "base64");
+        const ext = String(sr.ext || "png") === "jpg" ? "jpg" : "png";
+        const out = path.join(
+          mk(path.join(String(getDataDir() || ""), "captures")),
+          "app-" + sid + "-" + Date.now().toString(36) + "." + ext,
+        );
+        fs.writeFileSync(out, buf);
+        return {
+          ok: true,
+          id: sid,
+          path: out,
+          file: path.basename(out),
+          bytes: buf.length,
+          ext: ext,
+          width: Number(sr.width) || 0,
+          height: Number(sr.height) || 0,
+          scaled: false,
+        };
+      } catch (err) {
+        return bad(t("拍应用窗口失败：") + ((err && err.message) || err), "shot_failed");
+      }
+    }
+    return bad(t("这个应用的窗口还没打开：先点「启动」，再回来拍图"), "not_open");
+  }
   if (w.isMinimized()) return bad(t("应用窗口已最小化：先还原窗口，再回来拍图"), "minimized");
   try {
     const img = await w.webContents.capturePage();
@@ -5676,12 +5718,22 @@ const appCloseWait = new Map();
 /* 关窗 = 「先请应用收尾、再关」（window.__appHost_ackClose() 回包 / 上限 WILL_CLOSE_MS）。
  * 忘了回包（老脚手架 / 页面卡住）绝不把窗口钉死：到点照样关。
  * 一个窗口只允许一条关闭链路在跑；重复调用直接忽略，不再重置计时器。 */
+function closeStandaloneAppWindow(sid) {
+  const rec = standaloneBridge.readAppControlRecord(String(getDataDir() || ""), sid);
+  if (!rec) return false;
+  standaloneBridge
+    .sendAppControl(rec, "/ctl/close", {}, 4000)
+    .then(() => notifyWindowChanged(sid, false))
+    .catch(() => {});
+  return true;
+}
+
 function closeAppWindow(id) {
   const sid = String(id || "");
   const w = appWins.get(sid);
   if (!w || w.isDestroyed()) {
     appWins.delete(sid);
-    return false;
+    return closeStandaloneAppWindow(sid);
   }
   if (appCloseWait.has(sid)) return true;
   /* 关窗前先把「合并窗里还没落盘的那一发」落到盘上：数据落盘是异步合并的，
@@ -5739,8 +5791,10 @@ function ackAppClose(e) {
   return { ok: true, id: id || "" };
 }
 function isAppWindowOpen(id) {
-  const w = appWins.get(String(id || ""));
-  return !!(w && !w.isDestroyed());
+  const sid = String(id || "");
+  const w = appWins.get(sid);
+  if (w && !w.isDestroyed()) return true;
+  return standaloneBridge.isStandaloneAppAliveSync(String(getDataDir() || ""), sid);
 }
 /* 等应用窗口真退干净（完全替换要删它整个应用目录，文件被占就删不掉）：
    关闭链路本身有上限（WILL_CLOSE_MS，应用回过包 / 超时都会走 close()），这里再等一小段。
@@ -6006,6 +6060,320 @@ function openAppDirKindOf(id, kind, dir) {
   return best || APP_KIND_DOWN;
 }
 
+/* ── Standalone 独立运行配置（main.js 注入；单元测试未注入时保留原有进程内 BrowserWindow 路径）── */
+let standaloneCfg = null;
+
+function standaloneRuntimeOf() {
+  if (standaloneCfg && typeof standaloneCfg.runtimeInfo === "function") {
+    try {
+      const rt = standaloneCfg.runtimeInfo();
+      if (rt && rt.execPath) return rt;
+    } catch {}
+  }
+  return {
+    execPath: process.execPath,
+    appPath: app && typeof app.getAppPath === "function" ? app.getAppPath() : __dirname,
+    isPackaged: !!(app && app.isPackaged),
+    dataDir: String(getDataDir() || ""),
+  };
+}
+
+function resolveAppForStandalone(id, kind) {
+  const sid = safeAppId(id);
+  if (!sid) return { ok: false, code: "bad_id", error: t("应用 id 不合法") };
+  const dir = dirOfApp(sid, kind ? kindOfRoot(kind) : "");
+  if (!dir || !fs.existsSync(dir)) {
+    return Object.assign(bad(t("该应用不在本机"), "missing"), { missing: true, id: sid });
+  }
+  const dirKind = openAppDirKindOf(sid, kind, dir);
+  const man = manifestOf(dir, sid);
+  const appName = String(man.title || man.name || sid);
+  return { ok: true, id: sid, dir, dirKind, man, appName };
+}
+
+function standaloneInfoOf(id, kind) {
+  const r = resolveAppForStandalone(id, kind);
+  if (!r.ok) return r;
+  const dataDir = String(getDataDir() || "");
+  const info = standaloneLauncher.standaloneEntryInfo({
+    appId: r.id,
+    appName: r.appName,
+    appDir: r.dir,
+    dataDir,
+  });
+  return Object.assign({}, info, {
+    kind: r.dirKind,
+    version: String(r.man.version || ""),
+    running: isAppWindowOpen(r.id),
+  });
+}
+
+async function standaloneBuildFor(arg) {
+  const a = isObj(arg) ? arg : { id: arg };
+  const r = resolveAppForStandalone(a.id, a.kind);
+  if (!r.ok) return r;
+  const dataDir = String(getDataDir() || "");
+  let targetExePath = "";
+  if (a.pickDir === true) {
+    const parent = getMainWin && getMainWin();
+    const picked = await dialog.showOpenDialog(parent || undefined, {
+      title: t("选择独立可执行文件的保存目录"),
+      defaultPath: r.dir,
+      properties: ["openDirectory", "createDirectory"],
+    });
+    if (!picked || picked.canceled || !picked.filePaths || !picked.filePaths[0]) {
+      return bad(t("已取消"), "cancelled");
+    }
+    targetExePath = standaloneLauncher.defaultExePathOf(picked.filePaths[0], r.appName, r.id);
+  } else if (a.targetDir) {
+    targetExePath = standaloneLauncher.defaultExePathOf(String(a.targetDir), r.appName, r.id);
+  }
+  const built = standaloneLauncher.buildLauncherExe({
+    appId: r.id,
+    appName: r.appName,
+    appKind: r.dirKind,
+    appDir: r.dir,
+    dataDir,
+    manifest: r.man,
+    targetExePath,
+    runtime: standaloneRuntimeOf(),
+    nativeImage,
+    force: a.force === true,
+  });
+  if (!built || !built.ok) return built || bad(t("生成独立可执行入口失败"), "build_failed");
+  let shortcut = null;
+  if (a.createDesktopShortcut === true) {
+    shortcut = standaloneLauncher.createDesktopShortcut({
+      exePath: built.exePath,
+      appId: r.id,
+      appName: r.appName,
+      workDir: r.dir,
+      description: String(r.man.description || r.appName),
+    });
+  }
+  return Object.assign({}, built, {
+    id: r.id,
+    kind: r.dirKind,
+    shortcutPath: shortcut && shortcut.ok ? shortcut.shortcutPath : "",
+    shortcutError: shortcut && !shortcut.ok ? shortcut.error : "",
+  });
+}
+
+async function standaloneShortcutFor(arg) {
+  const a = isObj(arg) ? arg : { id: arg };
+  const r = resolveAppForStandalone(a.id, a.kind);
+  if (!r.ok) return r;
+  const built = await standaloneBuildFor({ id: r.id, kind: r.dirKind, force: false });
+  if (!built || !built.ok) return built;
+  const sc = standaloneLauncher.createDesktopShortcut({
+    exePath: built.exePath,
+    appId: r.id,
+    appName: r.appName,
+    workDir: r.dir,
+    description: String(r.man.description || r.appName),
+  });
+  if (!sc || !sc.ok) return sc || bad(t("创建桌面快捷方式失败"), "shortcut_failed");
+  return Object.assign({}, sc, { id: r.id, kind: r.dirKind, exePath: built.exePath });
+}
+
+/** 为应用设置图标（应用开发设置「应用图标 · 选择图标」）：
+ *  选图 → 复制/归一到 <appDir>/assets/icon.<ext> → 写入 app.json.icon → 若已有 .exe 则同步重编图标。 */
+async function pickAppIcon(arg) {
+  const a = isObj(arg) ? arg : { id: arg };
+  const r = resolveAppForStandalone(a.id, a.kind);
+  if (!r.ok) return r;
+  let srcPath = String(a.srcPath || "").trim();
+  if (!srcPath) {
+    const parent = getMainWin && getMainWin();
+    const picked = await dialog.showOpenDialog(parent || undefined, {
+      title: t("选择应用图标（建议正方形 PNG / ICO）"),
+      properties: ["openFile"],
+      filters: [
+        { name: t("图标图片"), extensions: ["png", "ico", "jpg", "jpeg", "webp"] },
+      ],
+    });
+    if (!picked || picked.canceled || !picked.filePaths || !picked.filePaths[0]) {
+      return bad(t("已取消"), "cancelled");
+    }
+    srcPath = picked.filePaths[0];
+  }
+  if (!fs.existsSync(srcPath)) return bad(t("选中的图片文件不存在"), "no_file");
+  const extRaw = path.extname(srcPath).toLowerCase();
+  if (![".png", ".ico", ".jpg", ".jpeg", ".webp"].includes(extRaw)) {
+    return bad(t("仅支持 PNG / ICO / JPG / WEBP 图片作为应用图标"), "bad_ext");
+  }
+  const raw = fs.readFileSync(srcPath);
+  if (!raw || !raw.length) return bad(t("图片文件为空"), "empty_file");
+
+  const assetsDir = path.join(r.dir, SUB.assets);
+  mk(assetsDir);
+  let outExt = extRaw === ".ico" ? ".ico" : ".png";
+  let outBuf = raw;
+  if (extRaw !== ".ico") {
+    try {
+      if (nativeImage && typeof nativeImage.createFromBuffer === "function") {
+        const img = nativeImage.createFromBuffer(raw);
+        if (img && !img.isEmpty()) {
+          const sz = img.getSize();
+          if (sz.width > 256 || sz.height > 256 || extRaw !== ".png") {
+            const scale = Math.min(256 / Math.max(1, sz.width), 256 / Math.max(1, sz.height));
+            const w = Math.max(1, Math.min(256, Math.round(sz.width * scale)));
+            const h = Math.max(1, Math.min(256, Math.round(sz.height * scale)));
+            outBuf = img.resize({ width: w, height: h, quality: "best" }).toPNG();
+          }
+        }
+      }
+    } catch {}
+  }
+  const rel = SUB.assets + "/icon" + outExt;
+  const destAbs = path.join(r.dir, rel);
+  fs.writeFileSync(destAbs, outBuf);
+
+  /* 写入 app.json 的 icon 字段（保留其余全部字段） */
+  const manPath = path.join(r.dir, SUB.manifest);
+  const curMan = readJson(manPath, {}) || {};
+  curMan.icon = rel;
+  curMan.updatedAt = Date.now();
+  writeJson(manPath, curMan);
+
+  /* 若该应用已有独立 .exe，顺手重建一次使其图标立刻同步（若正被占用不阻断保存） */
+  let exeUpdated = false;
+  try {
+    const info = standaloneInfoOf(r.id, r.dirKind);
+    if (info && info.exists) {
+      const rebuilt = await standaloneBuildFor({ id: r.id, kind: r.dirKind, force: true });
+      exeUpdated = !!(rebuilt && rebuilt.ok);
+    }
+  } catch {}
+
+  const mime = outExt === ".ico" ? "image/x-icon" : "image/png";
+  return {
+    ok: true,
+    id: r.id,
+    kind: r.dirKind,
+    icon: rel,
+    path: destAbs,
+    dataUrl: "data:" + mime + ";base64," + outBuf.toString("base64"),
+    exeUpdated,
+  };
+}
+
+/** 以彻底独立（Standalone）Electron 进程启动应用：
+ *  · 已在独立进程里运行 → 激活并重载跳过缓存（不关闭其它独立应用，彻底支持多开）；
+ *  · 未运行 → 静默确保 .exe 可执行入口存在 + detached 拉起独立 Electron 进程（MTNode 退出不关闭它）。 */
+function launchStandaloneApp(sid, kind, hostCanvasId) {
+  const r = resolveAppForStandalone(sid, kind);
+  if (!r.ok) return r;
+  const entry = safeEntry(r.man.entry) || SUB.index;
+  const html = resolveInside(r.dir, entry);
+  if (!html || !fs.existsSync(html)) return bad(t("应用入口页不存在"), "missing_entry");
+
+  const dataDir = String(getDataDir() || "");
+  const winTitle =
+    r.appName +
+    (r.dirKind === APP_KIND_DEV ? " (开发目录 v" + String(r.man.version || "0.0.0") + ")" : "");
+
+  /* ① 已在运行：通过控制口激活并重载 */
+  const existingRec = standaloneBridge.readAppControlRecord(dataDir, sid);
+  if (existingRec) {
+    standaloneBridge
+      .sendAppControl(existingRec, "/ctl/focus", { reload: true, canvasId: hostCanvasId }, 4000)
+      .catch(() => {});
+    noteAppRun(sid, r.dirKind);
+    notifyWindowChanged(sid, true);
+    const info = standaloneLauncher.standaloneEntryInfo({
+      appId: sid,
+      appName: r.appName,
+      appDir: r.dir,
+      dataDir,
+    });
+    return {
+      ok: true,
+      id: sid,
+      open: true,
+      reused: true,
+      reloaded: true,
+      standalone: true,
+      pid: existingRec.pid,
+      exePath: info.exists ? info.exePath : "",
+      title: winTitle,
+      dir: r.dir,
+      kind: r.dirKind,
+      version: r.man.version,
+      closedOthers: [],
+    };
+  }
+
+  /* ② 自动确保该应用目录已生成 .exe 入口（已有且指纹一致时 <1ms 复用；失败不阻断启动） */
+  const rt = standaloneRuntimeOf();
+  let exePath = "";
+  try {
+    const built = standaloneLauncher.buildLauncherExe({
+      appId: sid,
+      appName: r.appName,
+      appKind: r.dirKind,
+      appDir: r.dir,
+      dataDir,
+      manifest: r.man,
+      runtime: rt,
+      nativeImage,
+      force: false,
+    });
+    if (built && built.ok) exePath = built.exePath;
+  } catch (err) {
+    console.warn("[apps] 自动生成 .exe 入口失败（继续直接拉起独立进程）：" + ((err && err.message) || err));
+  }
+
+  /* ③ 拉起完全脱离 MTNode 进程树的独立 Electron 进程 */
+  const args = [];
+  if (!rt.isPackaged && rt.appPath) args.push(rt.appPath);
+  args.push("--mtnode-app-standalone");
+  args.push("--app-id=" + sid);
+  args.push("--app-kind=" + r.dirKind);
+  args.push("--app-dir=" + r.dir);
+  if (dataDir) args.push("--data-dir=" + dataDir);
+  if (hostCanvasId) args.push("--canvas-id=" + hostCanvasId);
+  if (exePath) args.push("--entry-exe=" + exePath);
+
+  try {
+    const child = spawn(rt.execPath, args, {
+      detached: true,
+      stdio: "ignore",
+      windowsHide: false,
+      cwd: r.dir,
+    });
+    child.unref();
+    noteAppRun(sid, r.dirKind);
+    notifyWindowChanged(sid, true);
+    console.log(
+      "[apps] 独立进程启动 " +
+        sid +
+        " (pid=" +
+        (child.pid || 0) +
+        ") ← " +
+        html +
+        (exePath ? " · 入口 " + exePath : ""),
+    );
+    return {
+      ok: true,
+      id: sid,
+      open: true,
+      reused: false,
+      reloaded: false,
+      standalone: true,
+      pid: child.pid || 0,
+      exePath: exePath,
+      title: winTitle,
+      dir: r.dir,
+      kind: r.dirKind,
+      version: r.man.version,
+      closedOthers: [],
+    };
+  } catch (err) {
+    return bad(t("启动独立应用进程失败：") + ((err && err.message) || err), "spawn_failed");
+  }
+}
+
 /* 应用窗口：preload-app.js（window.appHost）· loadFile 应用 index.html ·
    will-navigate 一律 preventDefault（外链交 shell.openExternal）· 新窗口一律 deny。
    kind（"dev" / "down"，可选）＝**开哪一套根下的那一份**：同 id 两边各有一份时，
@@ -6014,9 +6382,10 @@ function openAppDirKindOf(id, kind, dir) {
    开窗这一刻就写进宿主桥的画布绑定（app-host-bridge 的 bindCanvas），应用随后调 agent /
    fs / audio / net 时直接用这张画布 —— 不再弹「选择这个应用对应的画布」。
    应用中心（没有画布语境）那条路径不传，口径不变。 */
-function openAppWindow(id, kind, canvasId) {
+function openAppWindow(id, kind, canvasId, opts) {
   const sid = safeAppId(id);
   if (!sid) return bad(t("应用 id 不合法"), "bad_id");
+  const openOpts = isObj(opts) ? opts : {};
   /* 先钉画布再开窗：窗口一加载就可能调 agent，绑定必须早于它。
      复用已开窗口这条也要钉（同一个应用可能从另一张画布的节点再点一次）。 */
   const hostCanvasId = String(canvasId || "").trim();
@@ -6026,6 +6395,10 @@ function openAppWindow(id, kind, canvasId) {
     } catch (err) {
       console.warn("[apps] 记住画布绑定失败：" + ((err && err.message) || err));
     }
+  }
+  /* 彻底 Standalone 模式：在 MTNode 主进程内开启时，统一拉起独立进程（脱离 MTNode 生命周期，支持多开） */
+  if (standaloneCfg && standaloneCfg.enabled === true && openOpts.inProcess !== true) {
+    return launchStandaloneApp(sid, kind, hostCanvasId);
   }
   const existing = appWins.get(sid);
   if (existing && !existing.isDestroyed()) {
@@ -6082,7 +6455,10 @@ function openAppWindow(id, kind, canvasId) {
     };
   }
   /* 应用可能在哪一边（下载根 / 项目根）：点名了类型就取那一边，否则按本机实际所在的那一类取 */
-  const dir = dirOfApp(sid, kind ? kindOfRoot(kind) : "");
+  const dir =
+    openOpts.dirOverride && fs.existsSync(String(openOpts.dirOverride))
+      ? path.resolve(String(openOpts.dirOverride))
+      : dirOfApp(sid, kind ? kindOfRoot(kind) : "");
   if (!dir || !fs.existsSync(dir)) return Object.assign(bad(t("该应用不在本机"), "missing"), { missing: true, id: sid });
   /* 实际加载的是哪一套根（标题留痕 / 启动日志 / 回执都用它，按**解析出来的目录**判，不靠猜） */
   const dirKind = openAppDirKindOf(sid, kind, dir);
@@ -6106,7 +6482,18 @@ function openAppWindow(id, kind, canvasId) {
   const winTitle =
     String(man.title || man.name || sid) +
     (dirKind === APP_KIND_DEV ? " (开发目录 v" + String(man.version || "0.0.0") + ")" : "");
-  const defaultIcon = path.join(__dirname, "build", "icon.png");
+  const resolvedIconPath = standaloneLauncher.findAppIconPath(dir, man);
+  let winIcon = undefined;
+  if (resolvedIconPath && fs.existsSync(resolvedIconPath)) {
+    try {
+      const ni = nativeImage && typeof nativeImage.createFromPath === "function"
+        ? nativeImage.createFromPath(resolvedIconPath)
+        : null;
+      winIcon = ni && !ni.isEmpty() ? ni : resolvedIconPath;
+    } catch {
+      winIcon = resolvedIconPath;
+    }
+  }
   /* 窗口外观认目录条目 window 里的 frame / transparent / alwaysOnTop / skipTaskbar（与插件目录词条
      同口径）；没写就是普通可缩放窗口。位置固定在主显示器工作区居中，应用不能指定坐标。 */
   const frame = winSpec.frame === true;
@@ -6125,7 +6512,7 @@ function openAppWindow(id, kind, canvasId) {
     skipTaskbar: winSpec.skipTaskbar === true,
     show: false,
     title: winTitle,
-    icon: fs.existsSync(defaultIcon) ? defaultIcon : undefined,
+    icon: winIcon,
     backgroundColor: transparent ? "#00000000" : "#0d1016",
     webPreferences: {
       preload: path.join(__dirname, "preload-app.js"),
@@ -8447,6 +8834,21 @@ async function hostDataDirOpen(e, arg) {
   if (!own) return bad(t("不是应用窗口"), "not_app");
   return openAppDataDir(own.id);
 }
+/* 打开当前应用自己的安装/开发文件夹（仅限发送方应用自己的 dir，绝不接受任意路径）：
+   供应用窗口 footer 处一键打开应用目录（方便用户拖出独立 .exe 或查看文件）。 */
+async function hostAppDirOpen(e, arg) {
+  const own = senderAppDir(e, arg);
+  if (!own) return bad(t("不是应用窗口"), "not_app");
+  const dir = String(own.dir || "").trim();
+  if (!dir || !fs.existsSync(dir)) return bad(t("应用文件夹不存在"), "missing");
+  try {
+    const err = await shell.openPath(dir);
+    if (err) return bad(String(err), "open_failed");
+    return { ok: true, dir: dir };
+  } catch (err) {
+    return fail(err);
+  }
+}
 /* 回到默认数据文件夹：只删「用户选过」的指针，原目录里的数据原样留着 */
 function hostDataDirReset(e, arg) {
   const own = senderAppDir(e, arg);
@@ -8611,6 +9013,8 @@ function registerAppsIpc(opts) {
     /* 全局音视频互斥锁快照（media-gen-global-lock.js 的 refreshStaleLock） */
     if (typeof opts.readMediaLock === "function") readMediaLock = opts.readMediaLock;
     if (typeof opts.locale === "function") hostLocale = opts.locale;
+    /* Standalone 彻底独立运行配置（main.js 注入；单元测试未传则走原有进程内 BrowserWindow 路径） */
+    if (isObj(opts.standalone)) standaloneCfg = opts.standalone;
   } catch (err) {
     console.warn("[apps] IPC 参数注入失败（按安全缺省继续注册，界面功能可能降级）：" + ((err && err.message) || err));
   }
@@ -9098,6 +9502,13 @@ function registerAppsIpc(opts) {
       return fail(err);
     }
   });
+  ipcMain.handle("apps:hostAppDirOpen", async (e) => {
+    try {
+      return await hostAppDirOpen(e);
+    } catch (err) {
+      return fail(err);
+    }
+  });
   ipcMain.handle("apps:hostDataRead", guard((e, arg) => hostDataRead(e, arg)));
   ipcMain.handle("apps:hostDataWrite", guard((e, arg) => hostDataWrite(e, arg)));
   ipcMain.handle("apps:hostDataDirReset", guard((e) => hostDataDirReset(e)));
@@ -9254,6 +9665,8 @@ function registerAppsIpc(opts) {
           return await hostDataDirPick(e, pvArg);
         case "dataDirOpen":
           return await hostDataDirOpen(e, pvArg);
+        case "appDirOpen":
+          return await hostAppDirOpen(e, pvArg);
         case "dataDirReset":
           return hostDataDirReset(e, pvArg);
         case "dataRead":
@@ -9345,6 +9758,35 @@ function registerAppsIpc(opts) {
       return fail(err);
     }
   });
+  /* ── Standalone 独立可执行入口（.exe 启动器与桌面快捷方式）────────────────────── */
+  ipcMain.handle(
+    "apps:standaloneInfo",
+    guard((e, arg) => {
+      const o = isObj(arg) ? arg : { id: arg };
+      return standaloneInfoOf(o.id, o.kind);
+    }),
+  );
+  ipcMain.handle("apps:standaloneBuild", async (e, arg) => {
+    try {
+      return await standaloneBuildFor(arg);
+    } catch (err) {
+      return fail(err);
+    }
+  });
+  ipcMain.handle("apps:standaloneShortcut", async (e, arg) => {
+    try {
+      return await standaloneShortcutFor(arg);
+    } catch (err) {
+      return fail(err);
+    }
+  });
+  ipcMain.handle("apps:iconPick", async (e, arg) => {
+    try {
+      return await pickAppIcon(arg);
+    } catch (err) {
+      return fail(err);
+    }
+  });
 }
 
 module.exports = {
@@ -9432,6 +9874,10 @@ module.exports = {
   closeAppWindow,
   ackAppClose,
   isAppWindowOpen,
+  notifyWindowChanged,
+  standaloneInfoOf,
+  standaloneBuildFor,
+  standaloneShortcutFor,
   isInsideAppDir,
   safeAppId,
   appDirOf,

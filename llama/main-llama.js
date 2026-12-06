@@ -12,6 +12,8 @@ const {
   dialog,
   screen,
   app,
+  shell,
+  clipboard,
 } = require("electron");
 const path = require("path");
 const fs = require("fs");
@@ -636,13 +638,22 @@ function stopGpuPolling() {
   }
 }
 
-/* 登记刷新：后端在线时 8 秒一轮（部署成功 / 进程自己死掉都能被认出来）；
-   托盘进程改过配置时由 .provider-dirty.json 信号立刻催一轮，不等这 8 秒。 */
+function readMtnodeTheme() {
+  try {
+    const cfg = readJson(join(getDataDir(), "config.json"), {});
+    const t = String((cfg && cfg.theme) || "").trim();
+    if (t === "industrial" || t === "dsh" || t === "endfield" || t === "light") return t;
+  } catch {}
+  return "endfield";
+}
+
+/* 登记刷新：后端在线时 5 秒一轮（部署成功 / 下载完成 / 进程自己死掉都能被认出来）；
+   托盘进程改过配置或下载器落盘 .provider-dirty.json 时立刻催一轮，不等这 5 秒。 */
 function startProviderSync() {
   if (providerSyncTimer) return;
   providerSyncTimer = setInterval(() => {
     syncProviderToMtnode().catch(() => {});
-  }, 8000);
+  }, 5000);
   if (providerSyncTimer.unref) providerSyncTimer.unref();
   syncProviderToMtnode().catch(() => {});
 }
@@ -734,12 +745,13 @@ async function llamaRootState() {
   };
 }
 
-/** 这条服务商是不是本插件托管的 llama 本地（主进程运行前闸门的判据，只有这里一份） */
+/** 这条服务商是不是本插件托管的本地大模型（主进程运行前闸门的判据，只有这里一份） */
 function isLlamaProvider(provider) {
   const p = provider || {};
   return (
     String(p.source || "") === syncSignal.PROVIDER_SOURCE ||
-    String(p.id || "") === LLAMA_PROVIDER_ID
+    String(p.id || "") === LLAMA_PROVIDER_ID ||
+    String(p.route || "") === LLAMA_PROVIDER_ID
   );
 }
 
@@ -763,9 +775,10 @@ async function llamaProviderSnapshot() {
   if (useLive) apiModels = await syncSignal.liveModels(port, apiKey);
   const rows = syncSignal.modelRows({
     /* 「以哪一份为准」也决定**离线回退读谁的注册表**：接着用端口上那份时（mode=external），
-       清单要来自它自己的 root，而不是插件配置的 installDir —— 否则会把两份目录的模型混在一起 */
+       清单要来自它自己的 root，而不是插件配置的 installDir —— 否则会把两份目录的模型混在一起；
+       后端不在线（!useLive）时传空数组，绝不拿盘上残留的 .deployed.json 当成仍在运行 */
     installDir: useLive && rs.liveRoot ? rs.liveRoot : cfg.installDir,
-    deployed: useLive && rs.live && Array.isArray(rs.live.deployed) ? rs.live.deployed : undefined,
+    deployed: useLive && rs.live && Array.isArray(rs.live.deployed) ? rs.live.deployed : [],
     apiModels,
   });
   const item = syncSignal.buildProviderItem({
@@ -826,37 +839,38 @@ async function ensureModel(modelId, opts) {
     const msg =
       "端口 " +
       port +
-      " 上跑的是另一份安装目录的 llama.cpp（" +
+      " 上跑的是另一份安装目录的本地大模型（" +
       rs.liveRoot +
       "），当前插件配置的是 " +
       rs.cfgRoot +
-      " —— 请先在顶栏「插件」的 llama.cpp 卡片上选一次「换端口起自己的」或「继续用这份」。";
+      " —— 请先在顶栏「插件」的本地大模型卡片上选一次「换端口起自己的」或「继续用这份」。";
     emitModelLoading({ phase: "failed", modelId, text: msg });
     return { ok: false, error: "root_conflict", message: msg };
   }
   const live = rs.live;
   const apiKey = (live && live.apiKey ? String(live.apiKey).trim() : "") || syncSignal.readInstallApiKey(cfg.installDir);
   const rows = syncSignal.modelRows({
-    /* 与登记同源：后端在线时以它自己的 root 为准（用户选过「继续用这份」时两者本就不同） */
+    /* 与登记同源：后端在线时以它自己的 root 为准（用户选过「继续用这份」时两者本就不同）；
+       后端离线（!live）时传空数组，绝不拿盘上残留的 .deployed.json 当成仍在运行 */
     installDir: live && rs.liveRoot ? rs.liveRoot : cfg.installDir,
-    deployed: live && Array.isArray(live.deployed) ? live.deployed : undefined,
+    deployed: live && Array.isArray(live.deployed) ? live.deployed : [],
     apiModels: live ? await syncSignal.liveModels(port, apiKey) : null,
   });
   const row = syncSignal.findRow(rows, modelId);
   if (!row) {
-    const msg = "本机 llama.cpp 里没有这个模型（id=" + String(modelId || "") + "）—— 请到插件控制台里下载后再用。";
+    const msg = "本机本地大模型里没有这个模型（id=" + String(modelId || "") + "）—— 请到插件控制台里下载后再用。";
     emitModelLoading({ phase: "failed", modelId, text: msg });
     return { ok: false, error: "unknown_model", message: msg };
   }
-  if (row.status === syncSignal.ST_RUNNING) {
+  if (live && row.status === syncSignal.ST_RUNNING) {
     return { ok: true, reused: true, modelId: row.modelId, servedName: row.id };
   }
   /* ① 后端没起就先起（q10：选中未部署的模型时先自动拉起后端再部署） */
   if (!(await probeApi(port))) {
-    emitModelLoading({ phase: "starting", modelId: row.modelId, text: "正在启动 llama.cpp 后端…" });
+    emitModelLoading({ phase: "starting", modelId: row.modelId, text: "正在启动本地大模型后端…" });
     const started = await startBackend();
     if (!started || !started.ok) {
-      const msg = "llama.cpp 后端启动失败（" + ((started && started.error) || "unknown") + "）—— 请到插件卡片查看状态与日志。";
+      const msg = "本地大模型后端启动失败（" + ((started && started.error) || "unknown") + "）—— 请到插件卡片查看状态与日志。";
       emitModelLoading({ phase: "failed", modelId: row.modelId, text: msg });
       return { ok: false, error: (started && started.error) || "start_failed", message: msg };
     }
@@ -1117,6 +1131,7 @@ async function startBackend() {
         PYTHONUNBUFFERED: "1",
         PYTHONIOENCODING: "utf-8",
         LLAMA_API_PORT: String(port),
+        MTNODE_LLAMA_DATA: llamaRoot(),
       }),
     ),
   });
@@ -1583,7 +1598,7 @@ async function agentRecoverInstall(opts) {
 }
 
 /**
- * 自我修复：本宿主没有 h3/music3 那种现成的 selfRepairFromConsole，
+ * 自我修复：本宿主没有 h3 那种现成的 selfRepairFromConsole，
  * 等价实现 = 把 console 尾部当失败现场交给 Agent 保底修复（同一套 agentRecoverInstall）。
  */
 async function selfRepairFromConsole(opts) {
@@ -1808,6 +1823,7 @@ async function statusForUi() {
     notice: pendingNotice ? pendingNotice.text : "",
     noticeAt: pendingNotice ? pendingNotice.at : 0,
     consolePath: consoleLogPath(),
+    theme: readMtnodeTheme(),
     localModelIds: readLocalModelIds(),
     localModels: readLocalModelsFromRegistry(),
     /* 登记链那份逐条状态（未部署 / 加载中 / 运行中 / 加载失败）：与控制台「已安装」页同源 */
@@ -1831,7 +1847,7 @@ async function collectModelRowsSafe() {
 function pickInstallDir() {
   const cfg = loadConfig();
   const r = dialog.showOpenDialogSync({
-    title: "选择 llama.cpp 项目安装目录",
+    title: "选择本地大模型安装目录",
     properties: ["openDirectory", "createDirectory"],
     defaultPath: cfg.installDir || undefined,
   });
@@ -1910,7 +1926,7 @@ function openLogPanel() {
     show: false,
     skipTaskbar: true,
     autoHideMenuBar: true,
-    title: "llama.cpp Console",
+    title: "本地大模型 · Console",
     webPreferences: {
       contextIsolation: true,
       nodeIntegration: false,
@@ -2004,14 +2020,18 @@ function openConsoleWindow() {
   if (!fs.existsSync(entry)) return { ok: false, error: "ui_missing" };
 
   const wa = screen.getPrimaryDisplay().workArea;
+  const winW = Math.min(1120, Math.max(880, wa.width - 80));
+  const winH = Math.min(760, Math.max(600, wa.height - 80));
   consoleWin = new BrowserWindow({
-    width: 480,
-    height: 720,
-    x: Math.min(wa.x + wa.width - 500, wa.x + wa.width - 100),
-    y: wa.y + 40,
+    width: winW,
+    height: winH,
+    minWidth: 880,
+    minHeight: 600,
+    x: Math.round(wa.x + Math.max(20, (wa.width - winW) / 2)),
+    y: Math.round(wa.y + Math.max(20, (wa.height - winH) / 2)),
     frame: true,
     show: true,
-    title: "llama.cpp 本地模型",
+    title: "本地大模型",
     webPreferences: {
       contextIsolation: true,
       nodeIntegration: false,
@@ -2114,7 +2134,7 @@ function registerLlamaIpc(opts) {
      本宿主的自我修复是 selfRepairFromConsole 的等价实现（console 尾部 → agentRecoverInstall）。 */
   pluginErrors.registerPluginHost({
     id: PLUGIN_ID,
-    name: "llama.cpp 本地模型",
+    name: "本地大模型",
     skillName: "llama-local-install",
     getInstallDir: () => loadConfig().installDir || "",
     tailConsole: (n) => consoleTail(n),
@@ -2130,7 +2150,7 @@ function registerLlamaIpc(opts) {
   installHost.registerInstallTarget({
     id: PLUGIN_ID,
     key: "llama",
-    name: "llama.cpp 本地模型",
+    name: "本地大模型",
     skill: "llama-local-install",
     kindLabel: "本地后端",
     packRoots: [bundledPackRoot()],
@@ -2150,7 +2170,7 @@ function registerLlamaIpc(opts) {
     selfcheck.registerPluginSelfcheck({
       id: PLUGIN_ID,
       key: "llama",
-      label: "llama.cpp 本地模型",
+      label: "本地大模型",
       kind: "install",
       check: (ctx) => selfcheckLlama(ctx),
     });
@@ -2250,6 +2270,45 @@ function registerLlamaIpc(opts) {
     });
   });
   ipcMain.handle("llama:syncProvider", async () => syncProviderToMtnode());
+  ipcMain.handle("llama:openModelsDir", async () => {
+    const cfg = loadConfig();
+    const safe = isSafeInstallDir(cfg.installDir);
+    if (!safe.ok) return { ok: false, error: safe.error || "no_install_dir" };
+    const dir = mk(join(safe.path, "models"));
+    const err = await shell.openPath(dir);
+    return err ? { ok: false, error: err } : { ok: true, path: dir };
+  });
+  ipcMain.handle("llama:revealFile", async (e, filePath) => {
+    const p = String(filePath || "").trim();
+    if (!p || !fs.existsSync(p)) return { ok: false, error: "file_not_found" };
+    shell.showItemInFolder(p);
+    return { ok: true };
+  });
+  ipcMain.handle("llama:pickGgufFile", async () => {
+    const cfg = loadConfig();
+    const defDir = cfg.installDir && fs.existsSync(join(cfg.installDir, "models"))
+      ? join(cfg.installDir, "models")
+      : cfg.installDir || undefined;
+    const r = dialog.showOpenDialogSync(consoleWin || undefined, {
+      title: "选择本地 GGUF 模型文件",
+      defaultPath: defDir,
+      properties: ["openFile"],
+      filters: [
+        { name: "GGUF Models", extensions: ["gguf"] },
+        { name: "All Files", extensions: ["*"] },
+      ],
+    });
+    if (!r || !r[0]) return { ok: false, cancelled: true };
+    return { ok: true, path: r[0] };
+  });
+  ipcMain.handle("llama:copyText", async (e, text) => {
+    try {
+      clipboard.writeText(String(text || ""));
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: String((err && err.message) || err) };
+    }
+  });
 }
 
 module.exports = {

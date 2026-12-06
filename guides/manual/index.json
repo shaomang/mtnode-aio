@@ -79,6 +79,13 @@
             "zh": "音乐、语音、视频与本地插件",
             "en": "Music, speech, video & local plugins"
           }
+        },
+        {
+          "id": "compute-sharing",
+          "title": {
+            "zh": "算力共享（算力中心）",
+            "en": "Compute sharing (Compute Center)"
+          }
         }
       ]
     },
@@ -131,13 +138,6 @@
           "title": {
             "zh": "工作流管理与一句话搭流程",
             "en": "Workflows & one-sentence builder"
-          }
-        },
-        {
-          "id": "longtask",
-          "title": {
-            "zh": "长周期任务（多步骤与把关）",
-            "en": "Long-running tasks"
           }
         },
         {

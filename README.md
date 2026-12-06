@@ -74,6 +74,7 @@ npm test
 
 - **可控的 Agent 会话体验**：开跑前用一排开关对齐工作区、模型/思考强度、技能与工具权限；复杂任务先出计划再动手；执行中随时插话纠偏，并可在「原始 / 简报」视图间切换阅读进度。
 - **多模态创作流水线**：在同一张画布里串联文生文、文生图、局部重绘、语音合成/识别、音乐生成、视频制作与批量处理，跑通后导出 `.mtnodes` 文件即可无损分享或上架创意工坊。
+- **去中心化算力共享（算力中心）**：支持 MiniMax H3、Qwen Image 2.1、FLUX 3 Klein、Breeze TTS 2、YuE2、InfiniteTalk、SoulX 与 MOSS-Music 全量 **8 款**本地模型端到端加密共享与远程执行。低显存电脑一键点亮节点「☁ 云」开关即可无限并发委托给自有台式机或社区闲置显卡；提供方支持多规则白名单定价、H3 `1080p` 与工作流逐项授权及只读显存进程监测，NAT 打洞失败自动降级中转按往来流量计费（`0.5` 鲸圆币 / `10 MB`），详见 [`guides/manual/compute-sharing.md`](guides/manual/compute-sharing.md) 与 [`docs/compute-sharing/`](docs/compute-sharing/README.md)。
 - **对外开放 MCP 服务端**：支持 HTTP / stdio 接入，对外暴露 **19 个 MCP 工具**（涵盖画布读写、节点执行、多模态生成、应用控制、会话驱动、素材与事实库操作等），可让 Claude Code、Cursor 或自研 Agent 直接操控本机 MTNode。详见 [`guides/manual/mcp-server.md`](guides/manual/mcp-server.md) 与 [`guides/mcp-tools.md`](guides/mcp-tools.md)。
 - **手机端远程接管（Paseo）**：配对后可在手机端查看并接管本机 Agent 会话，出门在外也能插话、审批与继续推进长任务。详见 [`guides/manual/paseo-bridge.md`](guides/manual/paseo-bridge.md)。
 
@@ -85,12 +86,13 @@ npm test
 
 | 我想…… | 文档入口 |
 | --- | --- |
+| 借用或分享闲置显卡算力（算力中心） | [`guides/manual/compute-sharing.md`](guides/manual/compute-sharing.md) · [`docs/compute-sharing/`](docs/compute-sharing/README.md) |
 | 配置服务商与 API Key | [`guides/manual/providers.md`](guides/manual/providers.md) |
 | 搭建「输入 → 处理 → 保存」流水线 | [`guides/manual/io-proc.md`](guides/manual/io-proc.md) |
 | 生成音乐 / 语音 / 视频 | [`guides/manual/media-gen.md`](guides/manual/media-gen.md) · [`moss-music.md`](guides/manual/moss-music.md) |
 | 图像编辑、局部重绘与 AI 文本审阅 | [`guides/manual/image-edit.md`](guides/manual/image-edit.md) · [`ai-review.md`](guides/manual/ai-review.md) |
 | 节点连线、`@` 引用、分组排版与回滚 | [`guides/manual/nodes-wires.md`](guides/manual/nodes-wires.md) · [`marks-groups.md`](guides/manual/marks-groups.md) · [`rollback.md`](guides/manual/rollback.md) |
-| 一句话让助手搭工作流 / 长周期任务 | [`guides/manual/quick-build.md`](guides/manual/quick-build.md) · [`longtask.md`](guides/manual/longtask.md) |
+| 一句话让助手搭工作流 | [`guides/manual/quick-build.md`](guides/manual/quick-build.md) |
 | 智能会话、浏览器能力、权限审批与输入补全 | [`guides/manual/dsh.md`](guides/manual/dsh.md) · [`agent-browser.md`](guides/manual/agent-browser.md) · [`approvals.md`](guides/manual/approvals.md) · [`fim.md`](guides/manual/fim.md) |
 | 开发专属应用并上架 | [`guides/manual/app-dev.md`](guides/manual/app-dev.md) · [`app-publish.md`](guides/manual/app-publish.md) · [`dev-nodes.md`](guides/manual/dev-nodes.md) |
 | 封装工具 / 函数节点与素材库管理 | [`guides/manual/tools-functions.md`](guides/manual/tools-functions.md) · [`asset-library.md`](guides/manual/asset-library.md) |

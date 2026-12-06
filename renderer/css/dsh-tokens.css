@@ -137,7 +137,7 @@ body {
      #ff6a00 比主橙更饱和更红一档，与同屏的「交互与计划」橙（--orange2 #ffb066 偏浅）和
      「联网」黄（--yellow #ffd166）都拉得开；亮色主题下它的对比度也比 #ff8f2e 高。
      族与色的唯一真源仍在 renderer/app-trajectory.js 的 TOOL_FAMILIES，这里只定色值。 */
-  --dsh-fam-write: #ff6a00;
+  --dsh-fam-write: color-mix(in srgb, var(--orange) 70%, var(--red));
   --dsh-fam-run: var(--green);
   --dsh-fam-web: var(--yellow);
   --dsh-fam-sub: #c792ea;

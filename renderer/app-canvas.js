@@ -72,12 +72,10 @@ function addMark(kind, x, y) {
   let mx = snap(x),
     my = snap(y);
   let parentSuperId = "";
-  let parentTaskId = currentTaskFocus();
   const sf = currentSuperFocus();
   const sfHost = sf ? nodeById(sf) : null;
   if (sf && sfHost && sfHost.kind === "super") {
     parentSuperId = sf;
-    parentTaskId = sfHost.parentTaskId || "";
   } else {
     /* superFocus 失效（指向已不存在的节点层）时不挂幽灵父级，退回按坐标找宿主 */
     const host =
@@ -87,7 +85,6 @@ function addMark(kind, x, y) {
       const pan = superInnerPan(host);
       const anchor = superInnerAnchor(host);
       parentSuperId = host.id;
-      parentTaskId = host.parentTaskId || "";
       mx = snap(Math.max(8, x - anchor.x - o.ox - pan.x));
       my = snap(Math.max(8, y - anchor.y - o.oy - pan.y));
     }
@@ -98,7 +95,6 @@ function addMark(kind, x, y) {
     x: mx,
     y: my,
     color: d.color,
-    parentTaskId,
     parentSuperId,
   };
   if (kind === "text") {
@@ -183,10 +179,6 @@ function makeMarkFromSpec(spec, warnings) {
     x: snap(Number(spec.x) || 0),
     y: snap(Number(spec.y) || 0),
     color: normalizeMarkColor(spec.color, d.color),
-    parentTaskId:
-      spec.parentTaskId != null
-        ? String(spec.parentTaskId)
-        : currentTaskFocus(),
   };
   m.w = Math.max(40, snapDim(Number(spec.w) || d.w, 40));
   m.h = Math.max(24, snapDim(Number(spec.h) || d.h, 24));
@@ -200,8 +192,6 @@ function makeMarkFromSpec(spec, warnings) {
   const sf = currentSuperFocus();
   if (sf) {
     m.parentSuperId = sf;
-    const host = nodeById(sf);
-    m.parentTaskId = host ? host.parentTaskId || "" : m.parentTaskId || "";
   } else {
     const wx = Number(spec.x) || 0;
     const wy = Number(spec.y) || 0;
@@ -212,7 +202,6 @@ function makeMarkFromSpec(spec, warnings) {
       const pan = superInnerPan(host);
       const anchor = superInnerAnchor(host);
       m.parentSuperId = host.id;
-      m.parentTaskId = host.parentTaskId || "";
       const lx = snap(Math.max(8, wx - anchor.x - o.ox - pan.x));
       const ly = snap(Math.max(8, wy - anchor.y - o.oy - pan.y));
       m.x = lx;
@@ -1192,6 +1181,8 @@ function canvasNodeSig(n) {
     Math.round(Number(sz && sz.w) || 0),
     Math.round(Number(sz && sz.h) || 0),
     n.running ? 1 : 0,
+    typeof isNodePending === "function" && isNodePending(n) ? 1 : 0,
+    n.useCloudCompute ? 1 : 0,
     n.error ? 1 : 0,
     n.expanded ? 1 : 0,
     open ? 1 : 0,
@@ -1247,7 +1238,6 @@ function nodeFileSig(n) {
     case "input_any":
       return String(n.anyFile || "");
     case "input_file":
-    case "deliver":
       return join(n.files, (f) => f.path || f.name);
     case "execute":
       return String(n.execPath || "");
@@ -2019,19 +2009,6 @@ function statusOf(node) {
   }
   if (node.kind === "agent_task")
     return { cls: "", txt: I18n.t("○ 未处理 · 点击 ▶ 描述任务并运行") };
-  if (node.kind === "task") {
-    const st = node.taskStatus || "pending";
-    const lab = I18n.t(TASK_STATUS_LABEL[st] || "待办");
-    const nChild = taskChildTasksOf(node.id).length;
-    const extra = nChild
-      ? I18n.t(" · ") + nChild + I18n.t(" 个任务")
-      : "";
-    if (st === "done")
-      return { cls: "done", txt: "✓ " + lab + extra };
-    if (st === "running" || node.running)
-      return { cls: "run", txt: I18n.t("◉ 进行中") + extra };
-    return { cls: "", txt: I18n.t("○ ") + lab + extra + I18n.t(" · 点击 ▶ 按序执行") };
-  }
   return { cls: "", txt: I18n.t("○ 未处理 · 点击 ▶ 基于提示词+输入处理") };
 }
 
@@ -3081,7 +3058,7 @@ registerNodeSettingsForm("__empty__", {
 });
 
 /* ═══════════════ 已迁移的表单 · API / 生成类节点（proc_text / proc_image / agent_task /
-   music_gen / video_gen / remotion）═══════════════
+   video_gen / remotion）═══════════════
    这些 kind 原来是节点里的 .n-api-panel（点「API / 设置」就地展开），字段一律原样
    搬进跳窗：真源还是 node 上的同一批字段，只是换了个够宽的地方摆。
    共用控件小工具（外观全部复用 .n-field / .n-api-adv-grid，不再自拼样式）。 */
@@ -4247,30 +4224,6 @@ registerNodeSettingsForm("remotion", {
   },
 });
 
-registerNodeSettingsForm("music_gen", {
-  gearTitle: () => I18n.t("时长 / 抽卡 / 种子 / 输出路径 / offload"),
-  summary: (node) =>
-    mediaGenParamSummaryText(node) +
-    " · " +
-    (node.offload === false
-      ? I18n.t("offload：关")
-      : I18n.t("offload：开")),
-  build: (ctx) => {
-    const node = ctx.node;
-    nsMediaGenParamFields(ctx, node);
-    nsMediaGenPathField(ctx, node, "audio");
-    ctx.section(I18n.t("显存"));
-    nsCheck(
-      ctx,
-      I18n.t("auto CPU offload（24G 推荐）"),
-      node.offload !== false,
-      (v) => {
-        node.offload = v;
-      },
-    );
-  },
-});
-
 registerNodeSettingsForm("yue_gen", {
   gearTitle: () => I18n.t("思维链 / 抽卡 / 种子 / 输出路径 / offload"),
   summary: (node) =>
@@ -4373,11 +4326,11 @@ registerNodeSettingsForm("video_gen", {
   gearTitle: () => I18n.t("模式 / 尺寸 / 采样步数 / 显存优化"),
   summary: (node) =>
     isCustomVideoGen(node)
-      ? I18n.t("自建工作流") +
+      ? ((node.wfMeta && node.wfMeta.title) || node.workflowId || I18n.t("自建工作流")) +
         " · " +
-        ((node.wfMeta && node.wfMeta.title) ||
-          node.workflowId ||
-          I18n.t("（未选择）"))
+        (node.ratio || "16:9") +
+        " · " +
+        (node.outputRes || "auto")
       : String(node.videoMode || "fl2va").toUpperCase() +
         " · " +
         (node.ratio || "16:9") +
@@ -4386,13 +4339,36 @@ registerNodeSettingsForm("video_gen", {
         (typeof videoGenChainTag === "function" && videoGenChainTag(node)
           ? " · " + videoGenChainTag(node)
           : ""),
-  /* 换工作流来源 = 整张表单换骨（wfMeta 是异步读回来的），靠签名跟着重建 */
-  signature: (node) =>
-    isCustomVideoGen(node) ? "custom:" + String(node.workflowId || "") : "builtin",
+  /* 换工作流来源或参数结构变化（增删/重排/改类型/wfMeta 加载/模型拉取完成）= 重建表单；
+     不纳入直填文本框值与标签文字，避免用户输入时被重绘打断焦点。 */
+  signature: (node) => {
+    if (!isCustomVideoGen(node)) {
+      return "builtin:" + String((node && node.videoMode) || "fl2va") + ":" + (node && node.chainEnabled ? "1" : "0");
+    }
+    const meta = node.wfMeta || null;
+    const list = typeof h3WfParamList === "function" ? h3WfParamList(node) : Array.isArray(node.wfParams) ? node.wfParams : [];
+    const paramSig = list
+      .map((p) => (p ? [p.key || "", p.type || "", p.exposure || "", p.stale ? "1" : "0"].join(":") : ""))
+      .join(",");
+    const metaSig = meta
+      ? [
+          meta.executable !== false ? "1" : "0",
+          Array.isArray(meta.candidates) ? meta.candidates.length : -1,
+          meta.modelsReady !== false ? "1" : "0",
+          (meta.validation && meta.validation.status) || "",
+          Array.isArray(meta.outputs) ? meta.outputs.length : 0,
+        ].join(":")
+      : "nometa";
+    return "custom:" + String(node.workflowId || "") + "|" + metaSig + "|" + paramSig;
+  },
   build: (ctx) => {
     const node = ctx.node;
-    /* 自建 ComfyUI 工作流区：这段控件本来就长在 app-nodes.js，按（宿主, 节点, addField）
-       三元组直接挂进跳窗；自成一块，避免它的提示行被网格拆成两栏。 */
+    const custom = isCustomVideoGen(node);
+    const hasField = (name) =>
+      !custom || (typeof h3WfHasAlignedField === "function" && h3WfHasAlignedField(node, name));
+    const clearAligned = (names) => {
+      if (custom && typeof clearH3WfAlignedOverride === "function") clearH3WfAlignedOverride(node, names);
+    };
     const wfHost = document.createElement("div");
     ctx.append(wfHost);
     const addField = (label, el) => {
@@ -4403,136 +4379,152 @@ registerNodeSettingsForm("video_gen", {
       wfHost.appendChild(f);
     };
     appendVideoGenWorkflowControls(wfHost, node, addField);
-    /* 抽卡次数 / 种子 / 输出路径：自建与内置都要（时长只有内置自己定） */
+    /* 抽卡次数 / 时长 / 种子 / 输出路径：自定义与内置使用同一套对齐样式 */
     ctx.section(I18n.t("生成参数"));
     nsMediaGenParamFields(ctx, node);
     nsMediaGenPathField(ctx, node, "video");
-    /* 资产锚定：内置与自建工作流都要（自建图里也可能要角色参考图） */
     ctx.section(I18n.t("资产锚定"));
     nsAssetGateFields(ctx, node);
-    /* 自建工作流：时长 / 比例 / 采样 / 后处理全由工作流图自身决定 → 内置参数整块不出现
-       （与 buildVideoGenRunParams 的下发口径一一对应） */
-    if (isCustomVideoGen(node)) return;
-    ctx.section(I18n.t("生成"));
-    nsSelect(
-      ctx,
-      I18n.t("模式"),
-      [["r2v", "R2V 多参考"], ["fl2va", "FL2VA 首末帧"]],
-      node.videoMode || "fl2va",
-      (v) => {
-        node.videoMode = v;
-      },
-      { commit: { rerender: true } },
-    );
+    if (custom && typeof appendComfyMappedParamSettings === "function") {
+      appendComfyMappedParamSettings(ctx, node, { onlyExtra: true });
+    }
     const mgMeta = () =>
       syncNodeSettingsValue(
         node,
         "mgmeta",
-        (node.videoMode || "fl2va").toUpperCase() +
-          " · " +
-          (node.ratio || "16:9") +
-          (typeof videoGenChainTag === "function" && videoGenChainTag(node)
-            ? " · " + videoGenChainTag(node)
-            : ""),
+        custom
+          ? ((node.wfMeta && node.wfMeta.title) || String(node.workflowId || "").slice(0, 12)) +
+              " · " +
+              (node.ratio || "16:9") +
+              (node.outputRes && node.outputRes !== "auto" ? " · " + node.outputRes : "")
+          : (node.videoMode || "fl2va").toUpperCase() +
+              " · " +
+              (node.ratio || "16:9") +
+              (node.outputRes && node.outputRes !== "auto" ? " · " + node.outputRes : "") +
+              (typeof videoGenChainTag === "function" && videoGenChainTag(node)
+                ? " · " + videoGenChainTag(node)
+                : ""),
       );
-    nsSelect(
-      ctx,
-      I18n.t("尺寸比例"),
-      ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"],
-      node.ratio || "16:9",
-      (v) => {
-        node.ratio = v;
-        mgMeta();
-      },
-    );
-    nsSelect(
-      ctx,
-      I18n.t("输出分辨率"),
-      [
-        ["auto", "自动（按比例默认）"],
-        ["480p", "480p（0.4MP 抽卡）"],
-        ["720p", "720p（~0.9MP）"],
-        ["1080p", "1080p（~2MP，24G 慎用）"],
-      ],
-      node.outputRes || "auto",
-      (v) => {
-        node.outputRes = v;
-      },
-      { commit: { rerender: true } },
-    );
-    /* 分段衔接（长视频无缝衔接）：两种内置模式都支持，勾选后节点多出「↩ 上一段视频」端子
-       （端子数由 videoGenMaxChains 决定 → 必须 rerender 让画布重画端子）。
-       · FL2VA：宿主取上一段末帧充当 first_frame 锚定构图。
-       · R2V ：参考视频节点没有 first_frame，衔接末 N 帧直接占一路 <Video N>（官方语义 = 续写起点），
-               参考视频上限 3 路不变，连满时宿主顶掉最后一路 V3 并在控制台说明。
-       引导帧数 / 重绘幅度两个参数两种模式共用。 */
-    ctx.section(I18n.t("分段衔接（长视频无缝衔接）"));
-    nsCheck(
-      ctx,
-      I18n.t("衔接上一段视频"),
-      node.chainEnabled === true,
-      (v) => {
-        node.chainEnabled = !!v;
-      },
-      {
-        commit: { rerender: true },
-        title: I18n.t(
-          "开启后节点多一个「↩ 上一段视频」输入端子：接上一段的成片，逐段生成即可拼成长视频。内置 FL2VA / R2V 都生效。",
-        ),
-      },
-    );
-    if (node.chainEnabled === true) {
-      nsNumber(
-        ctx,
-        I18n.t("引导帧数"),
-        node.chainFrames != null ? node.chainFrames : 22,
-        { min: 1, max: 60, step: 1, fallback: 22 },
-        (v) => {
-          node.chainFrames = v;
-        },
-      );
-      nsNumber(
-        ctx,
-        I18n.t("重绘幅度"),
-        node.chainDenoise != null ? node.chainDenoise : 1,
-        {
-          min: 0,
-          max: 1,
-          step: 0.01,
-          fallback: 1,
-          tip: I18n.t(
-            "重绘幅度 0.3–0.6 = 引导加重绘（推荐）：锚定构图并对引导区域重绘，重置画面状态、降低长视频劣化；填 0 = 纯引导。",
-          ),
-        },
-        (v) => {
-          node.chainDenoise = v;
-        },
-      );
-      if ((node.videoMode || "fl2va") === "r2v") {
+    const hasSize = hasField("width") || hasField("height");
+    const hasSteps = hasField("steps");
+    if (!custom || hasSize || hasSteps) {
+      ctx.section(I18n.t("生成"));
+      if (!custom) {
+        nsSelect(
+          ctx,
+          I18n.t("模式"),
+          [["r2v", "R2V 多参考"], ["fl2va", "FL2VA 首末帧"]],
+          node.videoMode || "fl2va",
+          (v) => {
+            node.videoMode = v;
+          },
+          { commit: { rerender: true } },
+        );
+      }
+      if (hasSize) {
+        nsSelect(
+          ctx,
+          I18n.t("尺寸比例"),
+          ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"],
+          node.ratio || "16:9",
+          (v) => {
+            node.ratio = v;
+            clearAligned(["width", "height"]);
+            mgMeta();
+          },
+        );
+        nsSelect(
+          ctx,
+          I18n.t("输出分辨率"),
+          [
+            ["auto", "自动（按比例默认）"],
+            ["480p", "480p（0.4MP 抽卡）"],
+            ["720p", "720p（~0.9MP）"],
+            ["1080p", "1080p（1920×1088 · 2MP）"],
+          ],
+          node.outputRes || "auto",
+          (v) => {
+            node.outputRes = v;
+            clearAligned(["width", "height"]);
+            mgMeta();
+          },
+          { commit: { rerender: true } },
+        );
+      }
+      if (!custom) {
+        /* 分段衔接（长视频无缝衔接）：内置 FL2VA / R2V 支持 */
+        ctx.section(I18n.t("分段衔接（长视频无缝衔接）"));
         nsCheck(
           ctx,
-          I18n.t("自动补写续写声明"),
-          node.chainMention !== false,
+          I18n.t("衔接上一段视频"),
+          node.chainEnabled === true,
           (v) => {
-            node.chainMention = !!v;
+            node.chainEnabled = !!v;
           },
           {
+            commit: { rerender: true },
             title: I18n.t(
-              "运行时在提示词末尾自动补一句官方口径的续写声明（Continue seamlessly from <Video N> …），告诉模型这一路参考视频就是上一段的续写起点。自己已经写过类似要求时可以关掉。\n\nR2V（多参考）：衔接会占用一路参考视频（上限 3 路，连满时顶掉最后一路 V3），提示词按 <Video N> 引用这一路。",
+              "开启后节点多一个「↩ 上一段视频」输入端子：接上一段的成片，逐段生成即可拼成长视频。内置 FL2VA / R2V 都生效。",
             ),
+          },
+        );
+        if (node.chainEnabled === true) {
+          nsNumber(
+            ctx,
+            I18n.t("引导帧数"),
+            node.chainFrames != null ? node.chainFrames : 22,
+            { min: 1, max: 60, step: 1, fallback: 22 },
+            (v) => {
+              node.chainFrames = v;
+            },
+          );
+          nsNumber(
+            ctx,
+            I18n.t("重绘幅度"),
+            node.chainDenoise != null ? node.chainDenoise : 1,
+            {
+              min: 0,
+              max: 1,
+              step: 0.01,
+              fallback: 1,
+              tip: I18n.t(
+                "重绘幅度 0.3–0.6 = 引导加重绘（推荐）：锚定构图并对引导区域重绘，重置画面状态、降低长视频劣化；填 0 = 纯引导。",
+              ),
+            },
+            (v) => {
+              node.chainDenoise = v;
+            },
+          );
+          if ((node.videoMode || "fl2va") === "r2v") {
+            nsCheck(
+              ctx,
+              I18n.t("自动补写续写声明"),
+              node.chainMention !== false,
+              (v) => {
+                node.chainMention = !!v;
+              },
+              {
+                title: I18n.t(
+                  "运行时在提示词末尾自动补一句官方口径的续写声明（Continue seamlessly from <Video N> …），告诉模型这一路参考视频就是上一段的续写起点。自己已经写过类似要求时可以关掉。\n\nR2V（多参考）：衔接会占用一路参考视频（上限 3 路，连满时顶掉最后一路 V3），提示词按 <Video N> 引用这一路。",
+                ),
+              },
+            );
+          }
+        }
+      }
+      if (hasSteps) {
+        nsNumber(
+          ctx,
+          I18n.t("采样步数"),
+          node.steps || 20,
+          { min: 1, max: 60, step: 1, fallback: 20 },
+          (v) => {
+            node.steps = v;
+            clearAligned(["steps"]);
           },
         );
       }
     }
-    nsNumber(
-      ctx,
-      I18n.t("采样步数"),
-      node.steps || 20,
-      { min: 1, max: 60, step: 1, fallback: 20 },
-      (v) => {
-        node.steps = v;
-      },
-    );
     const addOpt = (key, label, title) =>
       nsCheck(
         ctx,
@@ -4540,131 +4532,204 @@ registerNodeSettingsForm("video_gen", {
         node[key] !== false,
         (v) => {
           node[key] = v;
-          if (key === "optSageAttn") node.sageMode = v ? "auto" : "disabled";
+          if (key === "optSageAttn") {
+            node.sageMode = v ? "auto" : "disabled";
+            clearAligned(["sageAttention"]);
+          }
         },
         { title },
       );
-    ctx.section(I18n.t("24G 优化（默认开，可关）"));
-    addOpt("optEasyCache", I18n.t("EasyCache"), I18n.t("原生步跳过缓存 · 约 1.4–2×"));
-    addOpt("optSageAttn", I18n.t("Sage Attention"), I18n.t("Sage 必须项：需 triton-windows + sageattention 成对安装；未就绪则拒绝启动后端与出片（关闭 = 本节点豁免）"));
-    addOpt("optLowVramAttn", I18n.t("Low VRAM Attention"), I18n.t("按 head 分块降峰值显存"));
-    addOpt("optChunkFfn", I18n.t("Chunk FeedForward"), I18n.t("FFN 分块降峰值显存"));
-    addOpt("optVramBarrier", I18n.t("VAE 前卸模型"), I18n.t("采样后 unload，避免双 VAE 解码 OOM"));
-    /* 超分 / 补帧已拆成独立节点（video_upscale / video_interp），生成链不再串跑后处理 */
-    ctx.section(I18n.t("采样 / 质量 / 输出"));
-    nsSelect(
-      ctx,
-      I18n.t("采样器"),
-      ["res_multistep", "euler", "euler_ancestral", "dpmpp_2m", "dpmpp_2m_sde", "dpmpp_3m_sde", "dpmpp_sde"],
-      node.sampler || "res_multistep",
-      (v) => {
-        node.sampler = v;
-      },
-    );
-    nsSelect(
-      ctx,
-      I18n.t("调度器"),
-      ["simple", "normal", "karras", "exp"],
-      node.scheduler || "simple",
-      (v) => {
-        node.scheduler = v;
-      },
-    );
-    nsNumber(
-      ctx,
-      I18n.t("去噪 denoise"),
-      node.denoise != null ? node.denoise : 1,
-      { min: 0, max: 1, step: 0.01, fallback: 1 },
-      (v) => {
-        node.denoise = v;
-      },
-    );
-    nsNumber(
-      ctx,
-      I18n.t("视频位移 shift"),
-      node.shiftVideo != null ? node.shiftVideo : 12,
-      { min: 0.01, max: 100, step: 0.1, fallback: 12 },
-      (v) => {
-        node.shiftVideo = v;
-      },
-    );
-    nsNumber(
-      ctx,
-      I18n.t("音频位移 shift"),
-      node.shiftAudio != null ? node.shiftAudio : 3,
-      { min: 0.01, max: 100, step: 0.1, fallback: 3 },
-      (v) => {
-        node.shiftAudio = v;
-      },
-    );
-    nsSelect(
-      ctx,
-      I18n.t("参考图尺寸"),
-      [["match", "match（缩放匹配分辨率）"], ["max", "max（2048 短边 · 还原度更高更慢）"]],
-      node.refImageSize || "match",
-      (v) => {
-        node.refImageSize = v;
-      },
-    );
-    nsNumber(
-      ctx,
-      I18n.t("帧率 fps"),
-      node.fps != null ? node.fps : 24,
-      { min: 1, max: 60, step: 1, fallback: 24 },
-      (v) => {
-        node.fps = v;
-      },
-    );
-    nsSelect(
-      ctx,
-      I18n.t("位深"),
-      [["8", "8bit"], ["16", "16bit"]],
-      String(node.bitDepth != null ? node.bitDepth : 8),
-      (v) => {
-        node.bitDepth = Number(v);
-      },
-    );
-    nsSelect(
-      ctx,
-      I18n.t("封装格式"),
-      [["auto", "auto"], ["mp4", "mp4"], ["webm", "webm"]],
-      node.videoFormat || "auto",
-      (v) => {
-        node.videoFormat = v;
-      },
-    );
-    nsSelect(
-      ctx,
-      I18n.t("编解码"),
-      [["auto", "auto"], ["h264", "h264"], ["vp9", "vp9"]],
-      node.videoCodec || "auto",
-      (v) => {
-        node.videoCodec = v;
-      },
-    );
-    /* 高级参数：折叠起来，默认不看（原来就是 details） */
-    const adv = document.createElement("details");
-    adv.className = "n-field";
-    const advSum = document.createElement("summary");
-    advSum.textContent = I18n.t("高级参数");
-    adv.appendChild(advSum);
-    const advBox = document.createElement("div");
-    advBox.className = "n-api-adv-grid";
-    const a = ctx.sub(advBox);
-    a.hint(I18n.t("EasyCache 缓存区间"));
-    /* EasyCache 复用阈值＝画质开关：ComfyUI 原生默认 0.2/0.15/0.95 是按几十步的图像
-     * 模型调的，H3 只有 20 步——起点 0.15 让缓存第 3 步就生效、额度 0.2 又够大，
-     * 结果大段步骤直接复用上一版输出，画面跳变/漂移（实测逐帧差异 max 0.13）。
-     * 这里给质量安全档并限制可填范围（与 h3/main-h3.js EASY_SAFE 同源）。 */
-    nsNumber(a, I18n.t("easyReuse"), node.easyReuse != null ? node.easyReuse : 0.08, { min: 0.01, max: 0.2, fallback: 0.08, step: 0.01 }, (v) => { node.easyReuse = v; });
-    nsNumber(a, I18n.t("easyStart%"), node.easyStart != null ? node.easyStart : 0.30, { min: 0.15, max: 0.6, fallback: 0.30, step: 0.01 }, (v) => { node.easyStart = v; });
-    nsNumber(a, I18n.t("easyEnd%"), node.easyEnd != null ? node.easyEnd : 0.90, { min: 0.6, max: 1, fallback: 0.90, step: 0.01 }, (v) => { node.easyEnd = v; });
-    nsNumber(a, I18n.t("LowVRAM head_chunks"), node.lowVramHeadChunks != null ? node.lowVramHeadChunks : 4, { min: 1, fallback: 4, step: 1 }, (v) => { node.lowVramHeadChunks = v; });
-    nsNumber(a, I18n.t("ChunkFFN chunks"), node.chunkFfnChunks != null ? node.chunkFfnChunks : 2, { min: 1, fallback: 2, step: 1 }, (v) => { node.chunkFfnChunks = v; });
-    nsNumber(a, I18n.t("ChunkFFN seq_threshold"), node.chunkFfnSeqThreshold != null ? node.chunkFfnSeqThreshold : 4096, { min: 256, fallback: 4096, step: 1 }, (v) => { node.chunkFfnSeqThreshold = v; });
-    nsCheck(a, I18n.t("Sage 编译（需 Sage 且更慢更占显存）"), !!node.sageCompile, (v) => { node.sageCompile = v; });
-    adv.appendChild(advBox);
-    ctx.append(adv);
+    if (!custom || hasField("sageAttention")) {
+      ctx.section(I18n.t("24G 优化（默认开，可关）"));
+      if (!custom) addOpt("optEasyCache", I18n.t("EasyCache"), I18n.t("原生步跳过缓存 · 约 1.4–2×"));
+      if (!custom || hasField("sageAttention")) {
+        addOpt("optSageAttn", I18n.t("Sage Attention"), I18n.t("Sage 必须项：需 triton-windows + sageattention 成对安装；未就绪则拒绝启动后端与出片（关闭 = 本节点豁免）"));
+      }
+      if (!custom) {
+        addOpt("optLowVramAttn", I18n.t("Low VRAM Attention"), I18n.t("按 head 分块降峰值显存"));
+        addOpt("optChunkFfn", I18n.t("Chunk FeedForward"), I18n.t("FFN 分块降峰值显存"));
+        addOpt("optVramBarrier", I18n.t("VAE 前卸模型"), I18n.t("采样后 unload，避免双 VAE 解码 OOM"));
+      }
+    }
+    const anyQuality =
+      hasField("sampler") ||
+      hasField("scheduler") ||
+      hasField("denoise") ||
+      hasField("shiftVideo") ||
+      hasField("shiftAudio") ||
+      hasField("refImageSize") ||
+      hasField("fps") ||
+      hasField("bitDepth") ||
+      hasField("videoFormat") ||
+      hasField("videoCodec");
+    if (anyQuality) {
+      ctx.section(I18n.t("采样 / 质量 / 输出"));
+      if (hasField("sampler")) {
+        nsSelect(
+          ctx,
+          I18n.t("采样器"),
+          ["res_multistep", "euler", "euler_ancestral", "dpmpp_2m", "dpmpp_2m_sde", "dpmpp_3m_sde", "dpmpp_sde"],
+          node.sampler || "res_multistep",
+          (v) => {
+            node.sampler = v;
+            clearAligned(["sampler"]);
+          },
+        );
+      }
+      if (hasField("scheduler")) {
+        nsSelect(
+          ctx,
+          I18n.t("调度器"),
+          ["simple", "normal", "karras", "exp"],
+          node.scheduler || "simple",
+          (v) => {
+            node.scheduler = v;
+            clearAligned(["scheduler"]);
+          },
+        );
+      }
+      if (hasField("denoise")) {
+        nsNumber(
+          ctx,
+          I18n.t("去噪 denoise"),
+          node.denoise != null ? node.denoise : 1,
+          { min: 0, max: 1, step: 0.01, fallback: 1 },
+          (v) => {
+            node.denoise = v;
+            clearAligned(["denoise"]);
+          },
+        );
+      }
+      if (hasField("shiftVideo")) {
+        nsNumber(
+          ctx,
+          I18n.t("视频位移 shift"),
+          node.shiftVideo != null ? node.shiftVideo : 12,
+          { min: 0.01, max: 100, step: 0.1, fallback: 12 },
+          (v) => {
+            node.shiftVideo = v;
+            clearAligned(["shiftVideo"]);
+          },
+        );
+      }
+      if (hasField("shiftAudio")) {
+        nsNumber(
+          ctx,
+          I18n.t("音频位移 shift"),
+          node.shiftAudio != null ? node.shiftAudio : 3,
+          { min: 0.01, max: 100, step: 0.1, fallback: 3 },
+          (v) => {
+            node.shiftAudio = v;
+            clearAligned(["shiftAudio"]);
+          },
+        );
+      }
+      if (hasField("refImageSize")) {
+        nsSelect(
+          ctx,
+          I18n.t("参考图尺寸"),
+          [["match", "match（缩放匹配分辨率）"], ["max", "max（2048 短边 · 还原度更高更慢）"]],
+          node.refImageSize || "match",
+          (v) => {
+            node.refImageSize = v;
+            clearAligned(["refImageSize"]);
+          },
+        );
+      }
+      if (hasField("fps")) {
+        nsNumber(
+          ctx,
+          I18n.t("帧率 fps"),
+          node.fps != null ? node.fps : 24,
+          { min: 1, max: 60, step: 1, fallback: 24 },
+          (v) => {
+            node.fps = v;
+            clearAligned(["fps", "length"]);
+          },
+        );
+      }
+      if (hasField("bitDepth")) {
+        nsSelect(
+          ctx,
+          I18n.t("位深"),
+          [["8", "8bit"], ["16", "16bit"]],
+          String(node.bitDepth != null ? node.bitDepth : 8),
+          (v) => {
+            node.bitDepth = Number(v);
+            clearAligned(["bitDepth"]);
+          },
+        );
+      }
+      if (hasField("videoFormat")) {
+        nsSelect(
+          ctx,
+          I18n.t("封装格式"),
+          [["auto", "auto"], ["mp4", "mp4"], ["webm", "webm"]],
+          node.videoFormat || "auto",
+          (v) => {
+            node.videoFormat = v;
+            clearAligned(["videoFormat"]);
+          },
+        );
+      }
+      if (hasField("videoCodec")) {
+        nsSelect(
+          ctx,
+          I18n.t("编解码"),
+          [["auto", "auto"], ["h264", "h264"], ["vp9", "vp9"]],
+          node.videoCodec || "auto",
+          (v) => {
+            node.videoCodec = v;
+            clearAligned(["videoCodec"]);
+          },
+        );
+      }
+    }
+    const anyAdv =
+      !custom ||
+      hasField("easyReuse") ||
+      hasField("easyStart") ||
+      hasField("easyEnd") ||
+      hasField("lowVramHeadChunks") ||
+      hasField("chunkFfnChunks") ||
+      hasField("chunkFfnSeqThreshold") ||
+      hasField("sageCompile");
+    if (anyAdv) {
+      const adv = document.createElement("details");
+      adv.className = "n-field";
+      const advSum = document.createElement("summary");
+      advSum.textContent = I18n.t("高级参数");
+      adv.appendChild(advSum);
+      const advBox = document.createElement("div");
+      advBox.className = "n-api-adv-grid";
+      const a = ctx.sub(advBox);
+      if (!custom || hasField("easyReuse") || hasField("easyStart") || hasField("easyEnd")) {
+        a.hint(I18n.t("EasyCache 缓存区间"));
+      }
+      if (hasField("easyReuse")) {
+        nsNumber(a, I18n.t("easyReuse"), node.easyReuse != null ? node.easyReuse : 0.08, { min: 0.01, max: 0.2, fallback: 0.08, step: 0.01 }, (v) => { node.easyReuse = v; clearAligned(["easyReuse"]); });
+      }
+      if (hasField("easyStart")) {
+        nsNumber(a, I18n.t("easyStart%"), node.easyStart != null ? node.easyStart : 0.30, { min: 0.15, max: 0.6, fallback: 0.30, step: 0.01 }, (v) => { node.easyStart = v; clearAligned(["easyStart"]); });
+      }
+      if (hasField("easyEnd")) {
+        nsNumber(a, I18n.t("easyEnd%"), node.easyEnd != null ? node.easyEnd : 0.90, { min: 0.6, max: 1, fallback: 0.90, step: 0.01 }, (v) => { node.easyEnd = v; clearAligned(["easyEnd"]); });
+      }
+      if (hasField("lowVramHeadChunks")) {
+        nsNumber(a, I18n.t("LowVRAM head_chunks"), node.lowVramHeadChunks != null ? node.lowVramHeadChunks : 4, { min: 1, fallback: 4, step: 1 }, (v) => { node.lowVramHeadChunks = v; clearAligned(["lowVramHeadChunks"]); });
+      }
+      if (hasField("chunkFfnChunks")) {
+        nsNumber(a, I18n.t("ChunkFFN chunks"), node.chunkFfnChunks != null ? node.chunkFfnChunks : 2, { min: 1, fallback: 2, step: 1 }, (v) => { node.chunkFfnChunks = v; clearAligned(["chunkFfnChunks"]); });
+      }
+      if (hasField("chunkFfnSeqThreshold")) {
+        nsNumber(a, I18n.t("ChunkFFN seq_threshold"), node.chunkFfnSeqThreshold != null ? node.chunkFfnSeqThreshold : 4096, { min: 256, fallback: 4096, step: 1 }, (v) => { node.chunkFfnSeqThreshold = v; clearAligned(["chunkFfnSeqThreshold"]); });
+      }
+      if (hasField("sageCompile")) {
+        nsCheck(a, I18n.t("Sage 编译（需 Sage 且更慢更占显存）"), !!node.sageCompile, (v) => { node.sageCompile = v; clearAligned(["sageCompile"]); });
+      }
+      adv.appendChild(advBox);
+      ctx.append(adv);
+    }
   },
 });
 
@@ -5999,10 +6064,9 @@ registerNodeSettingsForm("net_send", {
   build: (ctx) => nsNetFields(ctx, ctx.node, true),
 });
 
-/* ── control：动作 / 补缺（任务自带的固定起点与终点没有可设项 → 不出现 ⚙）── */
+/* ── control：动作 / 补缺 ── */
 registerNodeSettingsForm("control", {
-  gearTitle: () => I18n.t("动作 / 补缺 / 固定"),
-  show: (node) => !ctrlRoleOf(node),
+  gearTitle: () => I18n.t("动作 / 补缺"),
   summary: (node) => {
     const n = controlTargets(node).length;
     return (
@@ -6040,15 +6104,6 @@ registerNodeSettingsForm("control", {
         title: I18n.t("开启后点 ▶ 只跑还没有结果的已连接节点，避免重复跑已有输出"),
         commit: { history: true, rerender: true },
       },
-    );
-    nsCheck(
-      ctx,
-      I18n.t("固定节点（不可删除）"),
-      !!node.ctrlPinned,
-      (v) => {
-        node.ctrlPinned = v;
-      },
-      { commit: { history: true, rerender: true } },
     );
     const tg = controlTargets(node);
     ctx.hint(
@@ -6585,15 +6640,18 @@ function openBreezePresetDialog(node, onDone) {
     if (wrap.isConnected) paint();
   };
 
-  /* 引擎没起时给一行原因 + 一个「去启用」：生成按钮同时置灰，纯文字编辑不受限 */
+  /* 本地后端只管「合成音频」这一步，而且合成时主进程会自己拉起（ensureBackendForJob）：
+     创建音色 / 写提示词 / 出台词走的是云端模型，后端没跑一律放行 —— 绝不拿后端状态当门禁
+     （其它插件同口径：只走云端的步骤不因为本地后端没启用而置灰）。
+     这里只在第二步（真要合成音频）留一行说明，并给「去启用」当预热入口。 */
   const readyHint = (container) => {
     if (!sys.checked || sys.apiUp) return false;
     const r = el("div", "bpf-err");
     r.textContent = sys.installing
-      ? T("插件正在安装 / 后端正在启动，这一步先等一下。")
+      ? T("插件正在安装 / 后端正在启动：第一次合成会比平时慢一点。")
       : sys.installed
-        ? T("本地后端未运行：先「启用」它，才能合成候选音频。文字与提示词仍可继续编辑。")
-        : T("还没安装 Breeze 本地后端：装好并启用后才能合成音频。");
+        ? T("本地后端目前没在跑：合成音频时会自动启用（首次要加载约 7.7GB 权重，会慢一些）。")
+        : T("还没安装 Breeze 本地后端：角色、声线设定与台词照常能建，只是合成不了候选音频。");
     const start = btn(T("去启用"), "mini primary");
     start.onclick = async (ev) => {
       ev.stopPropagation();
@@ -7449,7 +7507,8 @@ function openBreezePresetDialog(node, onDone) {
     });
     if (lr && lr.ok && lr.lines && lr.lines.length) {
       c.line = String(lr.lines[0] || "");
-      if (c.id && sys.apiUp) {
+      /* 已经有音频的候选要重抽：主进程会自己把后端拉起来，不再看这里的运行态 */
+      if (c.id) {
         await synthOne(c);
       } else {
         c.status = "idle";
@@ -7814,14 +7873,10 @@ function openBreezePresetDialog(node, onDone) {
         insRow.appendChild(insTa);
         form.appendChild(insRow);
 
-        readyHint(form);
-
         const ops = el("div", "bpf-ops");
         const go = btn(T("生成 {n} 条台词 →", { n: w.count }), "mini primary");
-        go.disabled = !!(sys.checked && !sys.apiUp);
-        go.title = go.disabled
-          ? T("本地后端没运行：先启用再生成")
-          : T("第一拍只出台词（可逐条改）；合成音频到第二步点「全部开始生成」");
+        go.disabled = !!w.busy;
+        go.title = T("第一拍只出台词（可逐条改）；合成音频到第二步点「全部开始生成」");
         go.onclick = async (ev) => {
           ev.stopPropagation();
           await genLines();
@@ -8002,6 +8057,8 @@ function openBreezePresetDialog(node, onDone) {
         headRow.appendChild(stop);
       }
       form.appendChild(headRow);
+      /* 只有这一步真要碰本地后端（合成音频）：提示放在这里，并且不置灰任何按钮 —— 起合成会自己拉起后端 */
+      readyHint(form);
 
       w.candidates.forEach((c, i) => {
         const card = el("div", "breeze-cand-card");
@@ -8913,10 +8970,6 @@ function portBadgeText(node, dir, idx, opt) {
     typeof o.asset === "boolean"
       ? o.asset
       : typeof isAssetNode === "function" && isAssetNode(node);
-  const deliver =
-    typeof o.deliver === "boolean"
-      ? o.deliver
-      : node.kind === "deliver" && !!(window.LT && window.LT.deliverPortItem);
   /* 节点层：用户在「外观」面板里起的端子名优先于一切默认名（含控制口 —— 控制口没起名时
      照旧写「控制」）。工具节点层的端子名来自参数表，不走这里（见 superPortNamingAllowed）。 */
   if (node.kind === "super" && !fnTool && !asset) {
@@ -8944,19 +8997,6 @@ function portBadgeText(node, dir, idx, opt) {
       return {
         badge: t,
         title: I18n.t("内容端子「") + t + I18n.t("」· 与同名输出端子一一对应"),
-        zh: true,
-      };
-    }
-    if (deliver && window.LT) {
-      const it = window.LT.deliverPortItem(node, i) || {};
-      const nm =
-        String(
-          (window.LT.deliverNameOf ? window.LT.deliverNameOf(it) : it.title) ||
-            "",
-        ).trim() || I18n.t("文件名待补");
-      return {
-        badge: nm,
-        title: I18n.t("待交付端子「") + nm + I18n.t("」（连入即视为已交）"),
         zh: true,
       };
     }
@@ -8991,14 +9031,6 @@ function portBadgeText(node, dir, idx, opt) {
         return { badge: I18n.t("输入") + (i + 1), title: I18n.t("（需全部到达）"), zh: true };
       case "mutex":
         return { badge: I18n.t("输入") + (i + 1), title: I18n.t("（互斥）"), zh: true };
-      case "task":
-        return { badge: I18n.t("控制"), title: I18n.t("（激活内部起点）"), zh: true };
-      case "music_gen":
-        return {
-          badge: i === 0 ? I18n.t("提示词") : i === 1 ? I18n.t("歌词") : I18n.t("控制"),
-          title: "",
-          zh: true,
-        };
       case "yue_gen":
         return {
           badge:
@@ -9027,6 +9059,18 @@ function portBadgeText(node, dir, idx, opt) {
         };
       case "flux3klein_gen":
       case "qwenimage_gen":
+        if (
+          typeof isCustomComfyNode === "function" &&
+          isCustomComfyNode(node) &&
+          typeof comfyCustomInputMeta === "function"
+        ) {
+          const cm = comfyCustomInputMeta(node, i);
+          return {
+            badge: cm ? (cm.kind === "control" ? I18n.t("控制") : I18n.t(cm.label || "输入" + i)) : I18n.t("输入") + (i + 1),
+            title: cm && cm.multiWire ? I18n.t("（多图列表 · 可接多条图像线）") : "",
+            zh: true,
+          };
+        }
         /* 固定 3 颗：0=提示词 · 1=参考图（可多接）· 2=控制输入 */
         return {
           badge:
@@ -9090,6 +9134,18 @@ function portBadgeText(node, dir, idx, opt) {
       /* InfiniteTalk 数字人（端口口径 = app.js 的 IN_PORT_DATA_KINDS.infinitetalk_gen）：
          0 人物图 · 1 语音 · 2 源视频 · 3 提示词 · 4 控制输入 */
       case "infinitetalk_gen":
+        if (
+          typeof isCustomComfyNode === "function" &&
+          isCustomComfyNode(node) &&
+          typeof comfyCustomInputMeta === "function"
+        ) {
+          const cm = comfyCustomInputMeta(node, i);
+          return {
+            badge: cm ? (cm.kind === "control" ? I18n.t("控制") : I18n.t(cm.label || "输入" + i)) : I18n.t("输入") + (i + 1),
+            title: cm && cm.multiWire ? I18n.t("（多图列表 · 可接多条图像线）") : "",
+            zh: true,
+          };
+        }
         return {
           badge:
             i === 0
@@ -9110,6 +9166,13 @@ function portBadgeText(node, dir, idx, opt) {
         const meta =
           typeof videoGenPortMeta === "function" ? videoGenPortMeta(node, i) : null;
         if (!meta) return { badge: I18n.t("输入") + (i + 1), title: "", zh: true };
+        if (typeof isCustomVideoGen === "function" && isCustomVideoGen(node)) {
+          const full = String((meta.param && meta.param.label) || meta.label || "");
+          if (meta.kind === "text") {
+            return { badge: meta.label || I18n.t("提示词"), title: full, zh: true };
+          }
+          return { badge: meta.label || full, title: full, zh: true };
+        }
         if (meta.kind === "text") return { badge: I18n.t("提示词"), title: "", zh: true };
         if (meta.kind === "image")
           return {
@@ -9216,8 +9279,6 @@ function portBadgeText(node, dir, idx, opt) {
   switch (node.kind) {
     case "judge":
       return { badge: i === 0 ? I18n.t("是") : I18n.t("否"), title: "", zh: true };
-    case "task":
-      return { badge: i === 0 ? I18n.t("成功") : I18n.t("失败"), title: "", zh: true };
     case "sequencer":
       return { badge: I18n.t("序列") + (i + 1), title: "", zh: true };
     case "splitter":
@@ -9240,6 +9301,18 @@ function portBadgeText(node, dir, idx, opt) {
       };
     case "flux3klein_gen":
     case "qwenimage_gen":
+      if (
+        typeof isCustomComfyNode === "function" &&
+        isCustomComfyNode(node) &&
+        typeof comfyCustomOutputMeta === "function"
+      ) {
+        const cm = comfyCustomOutputMeta(node, i);
+        return {
+          badge: cm ? (cm.kind === "control" ? I18n.t("控制") : String(cm.label || I18n.t("输出"))) : I18n.t("输出"),
+          title: "",
+          zh: true,
+        };
+      }
       return { badge: i === 0 ? I18n.t("图像") : I18n.t("控制"), title: "", zh: true };
     /* 质检节点：0=报告 JSON · 1=控制·通过 · 2=控制·未过（判定口已撤掉：与两条控制出重复） */
     case "qa_text":
@@ -9264,8 +9337,35 @@ function portBadgeText(node, dir, idx, opt) {
       /* 0 号出的是生成的数字人视频 mp4（含原音轨）· 1 号是控制出 */
       return { badge: i === 0 ? I18n.t("视频") : I18n.t("控制"), title: "", zh: true };
     case "infinitetalk_gen":
+      if (
+        typeof isCustomComfyNode === "function" &&
+        isCustomComfyNode(node) &&
+        typeof comfyCustomOutputMeta === "function"
+      ) {
+        const cm = comfyCustomOutputMeta(node, i);
+        return {
+          badge: cm ? (cm.kind === "control" ? I18n.t("控制") : String(cm.label || I18n.t("输出"))) : I18n.t("输出"),
+          title: "",
+          zh: true,
+        };
+      }
       /* 0 号出的是生成的数字人视频 mp4 · 1 号是控制出 */
       return { badge: i === 0 ? I18n.t("视频") : I18n.t("控制"), title: "", zh: true };
+    case "video_gen":
+      if (
+        typeof isCustomComfyNode === "function" &&
+        isCustomComfyNode(node) &&
+        typeof comfyCustomOutputMeta === "function" &&
+        comfyCustomOutputSpecs(node).length > 1
+      ) {
+        const cm = comfyCustomOutputMeta(node, i);
+        return {
+          badge: cm ? (cm.kind === "control" ? I18n.t("控制") : String(cm.label || I18n.t("输出"))) : I18n.t("输出"),
+          title: "",
+          zh: true,
+        };
+      }
+      return { badge: i === 0 ? I18n.t("内容") : I18n.t("控制"), title: "", zh: true };
     /* MT 音频频谱分析：0=分析结果（JSON）· 1=频谱图（PNG 图像值）· 2=控制输出 */
     case "audio_spectrum":
       return {
@@ -9280,7 +9380,6 @@ function portBadgeText(node, dir, idx, opt) {
   /* 其余控制类节点（控制 / 起点终点 / 闸门 / 互斥 / 计数 / 延时 …）与壳层外侧控制端子 */
   if (ctrlOut) return { badge: I18n.t("控制"), title: "", zh: true };
   if (
-    node.kind === "music_gen" ||
     node.kind === "yue_gen" ||
     node.kind === "video_gen" ||
     node.kind === "infinitetalk_gen" ||
@@ -9325,7 +9424,7 @@ function portBadgeIsControlOut(node, idx) {
   /* 质检节点：输出 1 / 2 是控制出（通过 / 未过），与 app.js 的 nodeEmitsControlOnPort 同口径 */
   if (typeof isQaKindNode === "function" && isQaKindNode(node)) return i >= 1;
   /* 处理类节点（proc_text / proc_image / agent_task / moss_music）：末位那颗是控制出，
-     数据口 0..N-1 仍是内容（与 music_gen 端口 1 同一语义，真源 = app.js 的
+     数据口 0..N-1 仍是内容（与 yue_gen 端口 1 同一语义，真源 = app.js 的
      procNodeControlOutPort）。配色走 nodeEmitsControlOnPort，这里只喂「控制」标签。 */
   if (typeof procNodeControlOutPort === "function")
     return i === procNodeControlOutPort(node);
@@ -9368,7 +9467,6 @@ function portBadgeInIsCtrlPort(node, idx) {
     case "gate":
     case "mutex":
     case "judge":
-    case "task":
       return true; /* 这些节点的入线口本身就是控制流（与 inPortKindOf → control 一致） */
     /* 质检节点：控制输入在端口 2（0 被检内容 · 1 质检要求 · 2 控制） */
     case "qa_text":
@@ -9376,8 +9474,6 @@ function portBadgeInIsCtrlPort(node, idx) {
     case "qa_video":
     case "qa_audio":
     case "qa_file":
-      return i === 2;
-    case "music_gen":
       return i === 2;
     case "yue_gen":
       return i === 3;
@@ -9455,10 +9551,6 @@ function nodeElement(node) {
   /* 素材节点：输入族（.in）底色之外再打 .asset-node，
      供「条目标题行 / 内容视图 / 同步按钮」这套排版取用（见 canvas.css） */
   if (node.kind === "asset") el.classList.add("asset-node");
-  /* 长任务壳（super + ltShellTask）：父壳 / 环节子壳共用一套外观标记 ——
-     头部一枚「长任务」徽标 + 专属色外框（见 canvas.css 的 .lt-shell 一族）。
-     只加类，不改任何字段；壳的归属真源仍是 ltShellTask / ltShellPath。 */
-  if (node.kind === "super" && String(node.ltShellTask || "").trim()) el.classList.add("lt-shell");
   /* 浏览态标记（未选中的文本 / 图像类节点）：形态同时记在 dataset 上，
      供 applyNodeForm 判断「选中 → 编辑态」时就地重建 body（见 buildBody 入口分流） */
   const _browse = nodeBrowseMode(node);
@@ -9508,11 +9600,6 @@ function nodeElement(node) {
   )
     el.classList.add("super-run-live");
   if (isAgentSuperPerm(node)) el.classList.add("agent-super");
-  if (node.kind === "task") {
-    const st = node.taskStatus || "pending";
-    el.classList.add("st-" + st);
-    if (st === "blocked") el.classList.add("st-block");
-  }
   el.dataset.nid = node.id;
   el.style.left = node.x + "px";
   el.style.top = node.y + "px";
@@ -9790,26 +9877,6 @@ function nodeElement(node) {
     };
     head.appendChild(modeBtn);
   }
-  /* 产出节点（kind "ltout"）：正文在板身上直接改（body 的 textarea · 即改即存），头部再给
-     一枚复用既有能力的入口 —— ✎ 内置 Markdown 编辑器（保存写回 node.text）。
-     这里只留这一枚：原先并排的 👁 只读预览与它功能重复，已按需求移除。 */
-  if (node.kind === "ltout") {
-    head.appendChild(ltoutMdEditButtonEl(node));
-  }
-  /* 产物节点（kind "ltart"）：预览在板身上（图片缩略图 / 音视频可直接播 / 文本给摘要），
-     头部给「用系统程序打开」（想用本机别的软件接着处理时不用去找路径）与「📁 打开所在文件夹」
-     （拿产物目录里的其它文件，不用先打开文件再退一级）；文本类产物再多一枚 ✎ 编辑保存
-     （复用应用内可编辑阅读器，保存直接写回磁盘上的产物文件），与 ⇢/📁 同排。
-     原先文本类还有一枚 👁 只读预览，与 ✎ 完全重复，已按需求移除。 */
-  if (node.kind === "ltart") {
-    head.appendChild(ltartOpenButtonEl(node));
-    if (String(node.ltFile || "").trim()) head.appendChild(ltartFolderButtonEl(node));
-    if (ltartTypeOfNode(node) === "text") {
-      /* ✎ 编辑保存：长任务产出的文本件常常只差几笔，直接在本机编辑器里改并写回原文件；
-         没有文件路径（旧版节点）时不摆空按钮，点了只会弹「没有文件路径」。 */
-      if (String(node.ltFile || "").trim()) head.appendChild(ltartEditButtonEl(node));
-    }
-  }
   if (
     node.kind === "proc_text" ||
     node.kind === "proc_image" ||
@@ -9951,31 +10018,6 @@ function nodeElement(node) {
         { stopTitle: "停止运行（立即中止模型请求）" },
       );
   }
-  if (node.kind === "task") {
-    const chip = document.createElement("span");
-    chip.className =
-      "n-chip" +
-      (node.taskStatus === "done"
-        ? " on"
-        : node.taskStatus === "running" || node.running
-          ? " on"
-          : "");
-    chip.textContent = I18n.t(TASK_STATUS_LABEL[node.taskStatus] || "待办");
-    chip.title = I18n.t("任务状态");
-    head.appendChild(chip);
-    const enter = document.createElement("button");
-    enter.className = "n-play";
-    enter.textContent = "↪";
-    enter.title = I18n.t("进入任务：在内部画布分段编排实现");
-    enter.onclick = (ev) => {
-      ev.stopPropagation();
-      enterTask(node);
-    };
-    head.appendChild(enter);
-    appendNodePlayBtns(head, node, "按序执行：从起点沿控制流跑到成功/失败终点", {
-      stopTitle: "停止运行",
-    });
-  }
   if (node.kind === "super") {
     const nChild = superChildrenOf(node.id).filter(
       (c) => !isSuperIoNode(c),
@@ -10052,11 +10094,8 @@ function nodeElement(node) {
        所有节点层形态都可设（普通 / 开发 / 数据库 / 工具），折叠态不透明、展开态半透明。 */
     if (typeof coverHeadButton === "function") head.appendChild(coverHeadButton(node));
     /* 「▶ 运行本层」：把层内可执行节点按上游→下游依次跑一遍
-       （renderer/app-super-run.js）。长任务壳不给这颗键 —— 它由状态机驱动。 */
-    if (
-      typeof superRunHeadButton === "function" &&
-      !String(node.ltShellTask || "").trim()
-    )
+       （renderer/app-super-run.js）。 */
+    if (typeof superRunHeadButton === "function")
       head.appendChild(superRunHeadButton(node));
     const enter = document.createElement("button");
     enter.className = "n-play";
@@ -10086,17 +10125,6 @@ function nodeElement(node) {
       toggleSuperOpen(node, !openShell);
     };
     head.appendChild(tog);
-    /* 长任务壳（父壳 / 环节子壳）：头部一枚只读徽标 —— 一眼看清「这是长任务自动建的壳」。
-       徽标只显示不操作（用户要进壳直接双击卡片 / 按 ↪），所以不做按钮。 */
-    if (String(node.ltShellTask || "").trim()) {
-      const ltChip = document.createElement("span");
-      ltChip.className = "n-chip n-chip-lt" + (String(node.ltShellPath || "").trim() ? "" : " root");
-      ltChip.textContent = String(node.ltShellPath || "").trim() ? I18n.t("环节壳") : I18n.t("长任务");
-      ltChip.title = String(node.ltShellTask || "").trim()
-        ? I18n.t("长周期任务的产出壳：") + String(node.ltShellTask || "")
-        : I18n.t("长周期任务的产出壳");
-      head.appendChild(ltChip);
-    }
     /* 数据库节点层：形态切换 + 编译按钮 + 记录数徽标 */
     if (node.db) {
       const idx = node.dbIndex;
@@ -10428,19 +10456,60 @@ function nodeElement(node) {
     };
     head.appendChild(b);
   }
-  if (node.kind === "music_gen") {
-    const chip = document.createElement("span");
-    chip.className = "n-chip" + (node.running ? " on" : "");
-    chip.textContent = I18n.t("音乐");
-    chip.title = I18n.t("MiniMax Music 3 · 端子 P=提示词 · L=歌词 · 执行时自动启停后端");
-    head.appendChild(chip);
-    appendBackendProbeBtn(head, node);
-    appendMediaConsoleBtn(head, node);
-    /* 原「设置」就地展开按钮已由统一 ⚙（跳窗）取代 —— 见 NODE_SETTINGS_FORMS */
-    /* ▶ + ■ 那一对键的唯一实现（见 app-nodes.js 的 appendMediaPlayBtns）：
-       排队中同样给 ■ —— 否则排队的节点既起不了跑也停不掉 */
-    appendMediaPlayBtns(head, node, "调用 Minimax Music 3 后端生成");
-  }
+  /* 节点头「云」算力开关按钮：支持全量 9 款本地 GPU 节点。
+     状态存在画布节点自身（node.useCloudCompute），点亮后执行时走云端算力共享，不占本机显存；
+     当本机显存不足（nodeKindCloudOnlyByVram）时强制常亮并标注仅支持云端算力借用。 */
+  const appendCloudComputeBtn = (h, nd) => {
+    const cloudOnly =
+      typeof nodeKindCloudOnlyByVram === "function" && nodeKindCloudOnlyByVram(nd.kind);
+    if (cloudOnly && !nd.useCloudCompute) nd.useCloudCompute = true;
+    const btn = document.createElement("button");
+    const syncBtn = () => {
+      const on = cloudOnly || !!nd.useCloudCompute;
+      btn.className = "n-play n-cloud" + (on ? " on" : "") + (cloudOnly ? " cloud-only" : "");
+      btn.setAttribute("aria-pressed", on ? "true" : "false");
+      const modeTip =
+        window.MTNodeCompute && window.MTNodeCompute.getRentModeLabel
+          ? window.MTNodeCompute.getRentModeLabel()
+          : "";
+      btn.title = cloudOnly
+        ? I18n.t("本机显存不足 · 仅支持通过云端算力借用其他设备运行") + (modeTip ? " · " + modeTip : "")
+        : on
+          ? I18n.t("云端算力已开启（点击切回本机运行）") + (modeTip ? " · " + modeTip : "")
+          : I18n.t("点击开启「云」算力租用（使用其他用户或自己高显存设备推理）");
+    };
+    btn.innerHTML =
+      '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+      '<path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/>' +
+      "</svg>";
+    syncBtn();
+    btn.onclick = (ev) => {
+      ev.stopPropagation();
+      if (cloudOnly) {
+        nd.useCloudCompute = true;
+        syncBtn();
+        if (typeof toast === "function") {
+          toast(I18n.t("本机显存不足，该节点仅支持通过「云」借用其他设备算力运行"), "warn");
+        }
+        return;
+      }
+      nd.useCloudCompute = !nd.useCloudCompute;
+      syncBtn();
+      if (typeof pushHistory === "function") pushHistory();
+      if (typeof scheduleSave === "function") scheduleSave();
+      if (typeof renderCanvas === "function") renderCanvas();
+      if (typeof toast === "function") {
+        toast(
+          nd.useCloudCompute
+            ? I18n.t("已点亮「云」算力：该节点执行时将租用云端算力")
+            : I18n.t("已关闭「云」算力：该节点恢复本机运行"),
+          "ok",
+        );
+      }
+    };
+    h.appendChild(btn);
+  };
+
   if (node.kind === "yue_gen") {
     const chip = document.createElement("span");
     chip.className = "n-chip" + (node.running ? " on" : "");
@@ -10451,6 +10520,7 @@ function nodeElement(node) {
     head.appendChild(chip);
     appendBackendProbeBtn(head, node);
     appendMediaConsoleBtn(head, node);
+    appendCloudComputeBtn(head, node);
     /* 原「设置」就地展开按钮已由统一 ⚙（跳窗）取代 —— 见 NODE_SETTINGS_FORMS */
     appendMediaPlayBtns(head, node, "调用 YuE2 本地后端生成音乐");
   }
@@ -10465,9 +10535,10 @@ function nodeElement(node) {
     head.appendChild(chip);
     appendBackendProbeBtn(head, node);
     appendMediaConsoleBtn(head, node);
+    appendCloudComputeBtn(head, node);
     appendMediaPlayBtns(head, node, "调用 MOSS-Music 本地后端分析音频 / 视频");
   }
-  /* FLUX 3 Image Klein：本地图像节点（状态 chip + ◎ 探活 + ▤ 控制台 + ▶/✕） */
+  /* FLUX 3 Image Klein：本地图像节点（状态 chip + ◎ 探活 + ▤ 控制台 + 云 + ▶/✕） */
   if (node.kind === "flux3klein_gen") {
     const chip = document.createElement("span");
     chip.className = "n-chip" + (node.running ? " on" : "");
@@ -10478,9 +10549,10 @@ function nodeElement(node) {
     head.appendChild(chip);
     appendBackendProbeBtn(head, node);
     appendMediaConsoleBtn(head, node);
+    appendCloudComputeBtn(head, node);
     appendMediaPlayBtns(head, node, "调用 FLUX 3 Image Klein 本地后端生成图像");
   }
-  /* Qwen Image 2.1：本地图像节点（状态 chip + ◎ 探活 + ▤ 控制台 + ▶/✕） */
+  /* Qwen Image 2.1：本地图像节点（状态 chip + ◎ 探活 + ▤ 控制台 + 云 + ▶/✕） */
   if (node.kind === "qwenimage_gen") {
     const chip = document.createElement("span");
     chip.className = "n-chip" + (node.running ? " on" : "");
@@ -10491,6 +10563,7 @@ function nodeElement(node) {
     head.appendChild(chip);
     appendBackendProbeBtn(head, node);
     appendMediaConsoleBtn(head, node);
+    appendCloudComputeBtn(head, node);
     appendMediaPlayBtns(head, node, "调用 Qwen Image 2.1 本地后端生成图像");
   }
   if (node.kind === "video_gen" || node.kind === "infinitetalk_gen" || node.kind === "soulxflashhead_gen") {
@@ -10509,6 +10582,7 @@ function nodeElement(node) {
     head.appendChild(chip);
     appendBackendProbeBtn(head, node);
     appendMediaConsoleBtn(head, node);
+    appendCloudComputeBtn(head, node);
     /* 原「设置」就地展开按钮已由统一 ⚙（跳窗）取代 —— 见 NODE_SETTINGS_FORMS */
     appendMediaPlayBtns(
       head,
@@ -10531,6 +10605,7 @@ function nodeElement(node) {
     head.appendChild(chip);
     appendBackendProbeBtn(head, node);
     appendMediaConsoleBtn(head, node);
+    appendCloudComputeBtn(head, node);
     appendMediaPlayBtns(head, node, isUpscale ? "运行视频超分后处理" : "运行视频补帧后处理", {
       stopTitle: "取消后处理请求",
     });
@@ -10557,9 +10632,12 @@ function nodeElement(node) {
     b.title = I18n.t(
       isTts ? "调用 DeepSeek 官方 TTS 合成语音" : "调用 DeepSeek 官方 ASR 转写音频",
     );
-    b.onclick = (ev) => {
+    b.onclick = async (ev) => {
       ev.stopPropagation();
       if (node.running) return;
+      if (typeof confirmOverwriteNodeCacheIfNeeded === "function" && !(await confirmOverwriteNodeCacheIfNeeded(node))) {
+        return;
+      }
       if (isTts) {
         if (typeof playDsTtsNode === "function") playDsTtsNode(node, false);
       } else if (typeof playDsAsrNode === "function") playDsAsrNode(node, false);
@@ -10583,9 +10661,12 @@ function nodeElement(node) {
     b.className = "n-play" + (node.running ? " running" : node.error ? " error" : "");
     b.textContent = node.running ? "…" : "▶";
     b.title = I18n.t("分析这段音频（拍点 / BPM / 段落 / 频谱）");
-    b.onclick = (ev) => {
+    b.onclick = async (ev) => {
       ev.stopPropagation();
       if (node.running) return;
+      if (typeof confirmOverwriteNodeCacheIfNeeded === "function" && !(await confirmOverwriteNodeCacheIfNeeded(node))) {
+        return;
+      }
       if (typeof playAudioAnalysisNode === "function") playAudioAnalysisNode(node, false);
     };
     b.disabled = !!node.running;
@@ -10634,6 +10715,7 @@ function nodeElement(node) {
        按钮栏不再塞角色选择 —— 语音 chip / ◎ 探测 / 控制台 / ▶ 已经在抢地方了。 */
     appendBackendProbeBtn(head, node);
     appendMediaConsoleBtn(head, node);
+    appendCloudComputeBtn(head, node);
     appendMediaPlayBtns(head, node, "调用 Breeze TTS 2 后端合成语音");
   }
   if (node.kind === "remotion") {
@@ -10717,27 +10799,6 @@ function nodeElement(node) {
     );
   }
   if (node.kind === "control") {
-    const role = ctrlRoleOf(node);
-    if (role === "start" || role === "endSuccess" || role === "endFail") {
-      const chip = document.createElement("span");
-      chip.className =
-        "n-chip on " +
-        (role === "endSuccess"
-          ? "ok"
-          : role === "endFail"
-            ? "fail"
-            : "");
-      chip.textContent =
-        role === "start"
-          ? I18n.t("起点")
-          : role === "endSuccess"
-            ? I18n.t("成功")
-            : I18n.t("失败");
-      chip.title = node.ctrlPinned
-        ? I18n.t("固定节点，无法删除")
-        : I18n.t("终点：控制流到达此处决定任务状态");
-      head.appendChild(chip);
-    } else {
     const mkAct = (action, label, title) => {
       const b = document.createElement("button");
       b.className =
@@ -10799,7 +10860,6 @@ function nodeElement(node) {
         stopFn: () => stopControlNode(node),
       },
     );
-    }
   }
   if (node.kind === "judge") {
     const chip = document.createElement("span");
@@ -10907,7 +10967,6 @@ function nodeElement(node) {
       );
     }
   }
-  if (!isPinnedCtrl(node)) {
   if (node.kind === "global") {
     const tagBtn = document.createElement("button");
     tagBtn.type = "button";
@@ -10942,6 +11001,10 @@ function nodeElement(node) {
     }
     for (const b of ifBtns) if (b) head.appendChild(b);
   }
+  /* 重型模型节点运行计时器（mm:ss）：紧贴 ▶/■ 右侧，开始执行起计、结束/停止后停表 */
+  if (typeof appendMediaRunTimerBadge === "function") {
+    appendMediaRunTimerBadge(head, node);
+  }
   /* 节点「?」说明按钮（自包含模块 renderer/app-nodehelp.js）：
      每个节点头部固定一颗，点击弹出最简语言的说明小窗；设置里可隐藏（默认打开）。
      放在 ✕ 删除键左边：位置全节点一致、最好找，也不会误点删除。 */
@@ -10958,7 +11021,6 @@ function nodeElement(node) {
     deleteNode(node.id);
   };
   head.appendChild(del);
-  }
   /* 「参数」端子已接线：卡片上打一枚标识（只有接了参数线才出现；
      判定与键摘要都在 app-node-params.js 的 NParam.cardChip）。 */
   if (typeof NParam === "object" && NParam && typeof NParam.cardChip === "function") {
@@ -10994,9 +11056,6 @@ function nodeElement(node) {
      端子标题与类型一律从 assetItems(node) 取，与引擎取数同一份口径。 */
   const isANode = isAssetNode(node);
   const aItems = isANode ? assetItems(node) : null;
-  /* 交付节点（kind deliver）：端子 = 还没交的文件项，端子标签就是文件名 ——
-     一眼看得出「这条线喂的是哪个待交付文件」（真源见 app-longtask.js 的 ltDeliverPortItem）。 */
-  const isDNode = node.kind === "deliver" && !!(window.LT && window.LT.deliverPortItem);
   for (let i = 0; i < ic; i++) {
     const p = document.createElement("div");
     /* 空闲（变暗）与否一律问 inPortIsSpare：**所有节点**都逐号看这条端子上挂没挂线。
@@ -11015,9 +11074,7 @@ function nodeElement(node) {
       ? fnToolPortKind(node, "in", i)
       : isANode
         ? aItems[i].type
-        : isDNode
-          ? (window.LT.deliverPortItem(node, i) || {}).kind
-          : null;
+        : null;
     /* 工具 / 函数节点的控制入固定在 0 号端子（fnToolPortKind 对控制口返回 null） */
     const fnOnlyCtrl = isFnTNode && i === 0;
     p.className =
@@ -11089,19 +11146,6 @@ function nodeElement(node) {
         "」（" +
         assetItemTypeLabel(it.type) +
         I18n.t("）· 与同名输出端子一一对应 · 连入即同步到该条目");
-    } else if (isDNode) {
-      /* 交付节点：端子标题 = 待交付文件名 + 该文件的内容说明 / 交付要求。
-         名字一律走 window.LT.deliverNameOf（唯一取名口径）：条目没有带后缀的文件名时
-         显式标「文件名待补」，不拿一句话描述冒充文件名。 */
-      const it = window.LT.deliverPortItem(node, i) || {};
-      inTitle =
-        I18n.t("待交付端子「") +
-        String((window.LT.deliverNameOf ? window.LT.deliverNameOf(it) : it.title) || i + 1) +
-        "」" +
-        (it.desc ? I18n.t(" · 内容：") + String(it.desc) : "") +
-        (it.accept ? I18n.t(" · 要求：") + String(it.accept) : "") +
-        (it.required === false ? I18n.t(" · 选填") : "") +
-        I18n.t("（连入即视为已交 · 上传后该端子消失）");
     } else if (node.kind === "input_form")
       inTitle = I18n.t(
         "引用输入（连入即复制一份进本表单并断开连线 · 上游后续变化不再影响本表单）",
@@ -11112,8 +11156,6 @@ function nodeElement(node) {
       inTitle = I18n.t("互斥输入 ") + (i + 1);
     else if (node.kind === "task")
       inTitle = I18n.t("控制输入（激活内部起点）");
-    else if (node.kind === "music_gen")
-      inTitle = i === 0 ? I18n.t("提示词（Structured Caption）") : i === 1 ? I18n.t("歌词（可选：不接则按纯器乐 [instrumental] 生成）") : I18n.t("控制输入（触发生成）");
     else if (node.kind === "yue_gen")
       inTitle =
         i === 0
@@ -11141,24 +11183,27 @@ function nodeElement(node) {
          只有 0 号一颗数据端子，音频与视频都接这里，视频只取音轨。
          端子名按用户口径就叫「音频」（细节在节点指南与 ⚙ 里，不塞进端子标题）。 */
       inTitle = I18n.t("音频");
-    else if (node.kind === "flux3klein_gen")
-      /* FLUX 3 Image Klein（端口口径 = app.js 的 IN_PORT_DATA_KINDS.flux3klein_gen）：
-         0 提示词 · 1 参考图（可多接，最多 10 张）· 2 控制输入 */
-      inTitle =
-        i === 0
-          ? I18n.t("提示词（要画成什么 · 可接文本节点）")
-          : i === 1
-            ? I18n.t("参考图（编辑用 · 可接多张图像，最多 10 张）")
-            : I18n.t("控制输入（触发生成）");
-    else if (node.kind === "qwenimage_gen")
-      /* Qwen Image 2.1（端口口径 = app.js 的 IN_PORT_DATA_KINDS.qwenimage_gen）：
-         0 提示词 · 1 参考图（可多接，最多 10 张）· 2 控制输入 */
-      inTitle =
-        i === 0
-          ? I18n.t("提示词（要画成什么 · 可接文本节点）")
-          : i === 1
-            ? I18n.t("参考图（编辑用 · 可接多张图像，最多 10 张）")
-            : I18n.t("控制输入（触发生成）");
+    else if (node.kind === "flux3klein_gen" || node.kind === "qwenimage_gen") {
+      if (
+        typeof isCustomComfyNode === "function" &&
+        isCustomComfyNode(node) &&
+        typeof comfyCustomInputMeta === "function"
+      ) {
+        const cm = comfyCustomInputMeta(node, i);
+        inTitle = !cm
+          ? I18n.t("输入端子 ") + (i + 1)
+          : cm.kind === "control"
+            ? I18n.t("控制输入（触发生成）")
+            : String(cm.label || cm.key) + (cm.multiWire ? I18n.t("（可接多张图像）") : "");
+      } else {
+        inTitle =
+          i === 0
+            ? I18n.t("提示词（要画成什么 · 可接文本节点）")
+            : i === 1
+              ? I18n.t("参考图（编辑用 · 可接多张图像，最多 10 张）")
+              : I18n.t("控制输入（触发生成）");
+      }
+    }
     else if (node.kind === "soulxflashhead_gen")
       /* SoulX-FlashHead Lite（端口口径 = app.js 的 IN_PORT_DATA_KINDS.soulxflashhead_gen）：
          0 人物图 · 1 语音 · 2 控制输入 */
@@ -11168,19 +11213,31 @@ function nodeElement(node) {
           : i === 1
             ? I18n.t("语音（要驱动的说话内容 · 任意音频，自动转 16k 单声道）")
             : I18n.t("控制输入（触发生成）");
-    else if (node.kind === "infinitetalk_gen")
-      /* InfiniteTalk 数字人（端口口径 = app.js 的 IN_PORT_DATA_KINDS.infinitetalk_gen）：
-         0 人物图 · 1 语音 · 2 源视频 · 3 提示词 · 4 控制输入 */
-      inTitle =
-        i === 0
-          ? I18n.t("人物图（I2V 参考形象 · 可接图像节点）")
-          : i === 1
-            ? I18n.t("语音（要驱动的说话内容 · 任意音频，自动转 16k 单声道）")
-            : i === 2
-              ? I18n.t("源视频（接了就走 V2V：构图跟源视频，按所选画幅缩放）")
-              : i === 3
-                ? I18n.t("提示词（可空 · 空则用设置里的提示词）")
-                : I18n.t("控制输入（触发生成）");
+    else if (node.kind === "infinitetalk_gen") {
+      if (
+        typeof isCustomComfyNode === "function" &&
+        isCustomComfyNode(node) &&
+        typeof comfyCustomInputMeta === "function"
+      ) {
+        const cm = comfyCustomInputMeta(node, i);
+        inTitle = !cm
+          ? I18n.t("输入端子 ") + (i + 1)
+          : cm.kind === "control"
+            ? I18n.t("控制输入（触发生成）")
+            : String(cm.label || cm.key) + (cm.multiWire ? I18n.t("（可接多张图像）") : "");
+      } else {
+        inTitle =
+          i === 0
+            ? I18n.t("人物图（I2V 参考形象 · 可接图像节点）")
+            : i === 1
+              ? I18n.t("语音（要驱动的说话内容 · 任意音频，自动转 16k 单声道）")
+              : i === 2
+                ? I18n.t("源视频（接了就走 V2V：构图跟源视频，按所选画幅缩放）")
+                : i === 3
+                  ? I18n.t("提示词（可空 · 空则用设置里的提示词）")
+                  : I18n.t("控制输入（触发生成）");
+      }
+    }
     else if (node.kind === "net_send")
       inTitle = i === 0 ? I18n.t("信息输入（要发送的文本）") : I18n.t("控制输入（触发发送）");
     else if (node.kind === "video_gen") {
@@ -11189,7 +11246,9 @@ function nodeElement(node) {
       } else {
         const meta = videoGenPortMeta(node, i);
         if (!meta) inTitle = I18n.t("输入端子 ") + (i + 1);
-        else if (meta.kind === "text")
+        else if (typeof isCustomVideoGen === "function" && isCustomVideoGen(node)) {
+          inTitle = String((meta.param && meta.param.label) || meta.label || "");
+        } else if (meta.kind === "text")
           inTitle =
             meta.param && meta.param.label
               ? String(meta.param.label)
@@ -11231,12 +11290,11 @@ function nodeElement(node) {
       const pb = portBadgeText(node, "in", i, {
         fnTool: isFnTNode,
         asset: isANode,
-        deliver: isDNode,
         /* 控制端口按**端子号**判：inPortKindOf 对控制类节点会把每一颗端子都说成 control，
            拿它当名字判据会把闸门 / 互斥 / 判断的入线口一律写成「控制」。 */
         ctrlIsPort: fnOnlyCtrl
           ? i === 0
-          : !isANode && !isDNode && inPortKindOf(node, i) === "control",
+          : !isANode && inPortKindOf(node, i) === "control",
       });
       const badge = document.createElement("span");
       badge.className = "port-badge" + (pb.zh ? " zh-label" : "");
@@ -11446,10 +11504,17 @@ function nodeElement(node) {
       else if (outKind === "video") outCls += " vid";
     } else if (node.kind === "judge" || node.kind === "task")
       outCls += oi === 0 ? " yes" : " no";
-    else if ((node.kind === "flux3klein_gen" || node.kind === "qwenimage_gen") && oi === 0)
-      /* 本地图像节点（FLUX 3 Klein / Qwen Image 2.1）的 0 号输出就是图像端子（与
-         inferMediaFromSource 判出的连线配色同源）：涂上 .img，用户一眼看得懂
-         「这根线喂给 save_image / 预览」。端口 1 仍走下面的控制色。 */
+    else if (
+      typeof isCustomComfyNode === "function" &&
+      isCustomComfyNode(node) &&
+      typeof comfyCustomOutputMeta === "function"
+    ) {
+      const cm = comfyCustomOutputMeta(node, oi);
+      if (!cm || cm.kind === "control") outCls += " ctrl";
+      else if (cm.kind === "image") outCls += " img";
+      else if (cm.kind === "audio") outCls += " aud";
+      else if (cm.kind === "video") outCls += " vid";
+    } else if ((node.kind === "flux3klein_gen" || node.kind === "qwenimage_gen") && oi === 0)
       outCls += " img";
     else if (outIsCtrl) outCls += " ctrl";
     p.className = outCls;
@@ -11494,7 +11559,16 @@ function nodeElement(node) {
         oi === procNodeControlOutPort(node)
           ? I18n.t("控制输出（处理完成后触发下游控制目标）")
           : I18n.t("输出端子（输出本节点内容）");
-    else if (node.kind === "music_gen" || node.kind === "yue_gen" || node.kind === "flux3klein_gen" || node.kind === "qwenimage_gen" || node.kind === "video_gen" || node.kind === "infinitetalk_gen" || node.kind === "soulxflashhead_gen" || isVideoPostKind(node) || node.kind === "remotion")
+    else if (
+      typeof isCustomComfyNode === "function" &&
+      isCustomComfyNode(node) &&
+      typeof comfyCustomOutputMeta === "function"
+    ) {
+      const cm = comfyCustomOutputMeta(node, oi);
+      outTitle = !cm || cm.kind === "control"
+        ? I18n.t("控制输出（生成完成后触发下游控制目标）")
+        : I18n.t("输出端子：") + String(cm.label || oi);
+    } else if (node.kind === "yue_gen" || node.kind === "flux3klein_gen" || node.kind === "qwenimage_gen" || node.kind === "video_gen" || node.kind === "infinitetalk_gen" || node.kind === "soulxflashhead_gen" || isVideoPostKind(node) || node.kind === "remotion")
       outTitle =
         oi === 0
           ? node.kind === "flux3klein_gen" || node.kind === "qwenimage_gen"
@@ -11559,8 +11633,7 @@ function nodeElement(node) {
       const pb = portBadgeText(node, "out", oi, {
         fnTool: isFnTNode,
         asset: isANode,
-        deliver: isDNode,
-        /* 只有「端子本体就是控制口」才写「控制」：判断 / 任务 / 序列 / 分发的出端子各有名字 */
+        /* 只有「端子本体就是控制口」才写「控制」：判断 / 序列 / 分发的出端子各有名字 */
         ctrlIsPort: portBadgeOutIsCtrlPort(node, oi),
       });
       const badge = document.createElement("span");
@@ -11790,14 +11863,12 @@ function nodeElement(node) {
         iconCls: "copy",
       }),
     );
-    if (!isPinnedCtrl(node)) {
-      items.push(
-        ctxAction(I18n.t("删除"), () => deleteNodes([node.id]), "menu_delete", {
-          iconCls: "danger",
-          cls: "ctx-danger",
-        }),
-      );
-    }
+    items.push(
+      ctxAction(I18n.t("删除"), () => deleteNodes([node.id]), "menu_delete", {
+        iconCls: "danger",
+        cls: "ctx-danger",
+      }),
+    );
     /* 函数 / 工具节点：设置（名称 / 描述 / 参数编辑 · 参数即端子）→ 跳窗 */
     if (isFnToolNode(node)) {
       items.unshift(
@@ -11878,8 +11949,7 @@ function nodeElement(node) {
     }
     if (node.kind === "super") {
       items.unshift(
-        ...(String(node.ltShellTask || "").trim() ||
-        typeof runSuperLayer !== "function"
+        ...(typeof runSuperLayer !== "function"
           ? []
           : [
               ctxAction(
@@ -16612,389 +16682,6 @@ function buildInputAnyBody(node, body) {
   body.appendChild(note);
 }
 
-/* 产出节点（kind "ltout"）头部的「✎ 编辑正文」入口：复用 app.js 的内置 Markdown 编辑器
-   （openMdViewer 的虚拟文档形态：content 进、onSave 交回正文），不新造编辑器。
-   保存 / 关窗都把当前正文写回 node.text —— 用户改过之后，后续环节以画布现内容为准。 */
-function ltoutMdEditButtonEl(node) {
-  const b = document.createElement("button");
-  b.type = "button";
-  b.className = "n-play n-ltout-md";
-  b.textContent = "✎";
-  b.title = I18n.t(
-    "用内置 Markdown 编辑器打开产出正文：保存即写回本节点，后续环节以你改后的内容为准",
-  );
-  b.setAttribute("aria-label", I18n.t("编辑产出正文（内置 Markdown 编辑器）"));
-  b.onclick = (ev) => {
-    ev.preventDefault();
-    ev.stopPropagation();
-    if (typeof openMdViewer !== "function") {
-      toast(I18n.t("内置 Markdown 编辑器不可用"), "warn");
-      return;
-    }
-    openMdViewer("", {
-      content: String(node.text == null ? "" : node.text),
-      title: node.title || I18n.t("产出"),
-      subtitle: I18n.t("产出节点正文 · 保存即写回节点"),
-      edit: true,
-      onSave: (text) => {
-        node.text = String(text == null ? "" : text);
-        if (typeof scheduleSave === "function") scheduleSave(true);
-        if (typeof renderCanvas === "function") renderCanvas();
-      },
-    });
-  };
-  return b;
-}
-
-/* 产出节点正文（kind "ltout"）：可编辑 textarea（与文本节点同一套 node.text 交互）
-   + 只读的文件引用清单（引擎写进 node.ltRefs，用户不在此编辑，也不参与连线）。
-   节点头部另有一枚复用既有能力的入口（✎ ltoutMdEditButtonEl）。 */
-function buildLtoutBody(node, body) {
-  const ta = document.createElement("textarea");
-  ta.className = "n-text";
-  ta.spellcheck = false;
-  ta.placeholder = I18n.t("长周期任务执行中生成的产出会写在这里 · 可直接编辑");
-  ta.value = node.text || "";
-  ta.addEventListener("input", () => {
-    node.text = ta.value;
-  });
-  body.appendChild(ta);
-  const refs = Array.isArray(node.ltRefs) ? node.ltRefs : [];
-  if (!refs.length) return;
-  const list = document.createElement("div");
-  list.className = "n-ltout-refs";
-  const cap = document.createElement("div");
-  cap.className = "n-ltout-refs-cap";
-  cap.textContent = I18n.t("产出文件（只读）");
-  list.appendChild(cap);
-  for (const f of refs) {
-    const p = String((f && f.path) || "");
-    if (!p) continue;
-    const row = document.createElement("div");
-    row.className = "n-ltout-ref";
-    row.title = p;
-    const name = document.createElement("span");
-    name.className = "n-ltout-ref-name";
-    name.textContent = p.split(/[\\/]/).pop() || p;
-    const meta = document.createElement("span");
-    meta.className = "n-ltout-ref-meta";
-    const size = f && f.size != null ? Number(f.size) : null;
-    meta.textContent =
-      size == null ? "" : size < 1024 ? size + " B" : size < 1048576 ? (size / 1024).toFixed(1) + " KB" : (size / 1048576).toFixed(1) + " MB";
-    row.appendChild(name);
-    row.appendChild(meta);
-    list.appendChild(row);
-  }
-  body.appendChild(list);
-}
-
-/* 产物节点（kind "ltart"）：长周期任务每个环节完成时，清点出来的产物逐件摆上画布
-   （建法与排版权在 renderer/app-longtask-artifacts.js）。板身按产物类型给预览：
-   图片 = 缩略图（可点开灯箱 / 另存为）、视频与音频 = 可直接播、文本 = 读一段摘要，
-   其余文件只给路径与「用系统程序打开」。节点无端子，不参与连线。 */
-function ltartTypeOfNode(node) {
-  const raw = String((node && node.ltType) || "");
-  if (raw) return raw;
-  if (window.LTART && typeof window.LTART.typeOf === "function")
-    return String(window.LTART.typeOf((node && node.ltFile) || "") || "file");
-  const ext = (String((node && node.ltFile) || "").match(/\.([A-Za-z0-9]{1,8})$/) || [])[1] || "";
-  const e = ext.toLowerCase();
-  if (["png", "jpg", "jpeg", "webp", "gif", "bmp", "avif", "svg"].indexOf(e) >= 0) return "image";
-  if (["mp4", "mov", "webm", "mkv", "avi", "m4v"].indexOf(e) >= 0) return "video";
-  if (["wav", "mp3", "flac", "m4a", "aac", "ogg", "opus"].indexOf(e) >= 0) return "audio";
-  /* 没有后缀的文件按文本件预览（Markdown 渲染），与 isMdFilePath / fileviewLangOf 同口径 */
-  if (!e) return "text";
-  if (["md", "markdown", "txt", "log", "json", "csv", "tsv", "yaml", "yml", "html", "htm", "xml", "srt", "vtt"].indexOf(e) >= 0)
-    return "text";
-  return "file";
-}
-function ltartTypeLabel(type) {
-  if (type === "image") return I18n.t("图像");
-  if (type === "video") return I18n.t("视频");
-  if (type === "audio") return I18n.t("音频");
-  if (type === "text") return I18n.t("文本");
-  return I18n.t("文件");
-}
-function ltartSizeLabel(size) {
-  const n = Number(size);
-  if (!isFinite(n) || n <= 0) return "";
-  /* 复用画布既有的字节格式化（图像元信息那一套），不再抄一份 */
-  return typeof formatBytes === "function" ? formatBytes(n) : "";
-}
-/* 头部「用系统程序打开」：产物是长任务跑出来的文件，用户常要拿本机软件接着处理。
-   PDF 例外：先给**应用内预览**（renderer/app-pdfview.js 的翻页浮层，页面图走 pdf:render）——
-   跑完一份 PDF 报告的第一反应是看一眼，而不是先拉起外部阅读器；预览窗里仍可切到系统阅读器。
-   预览模块缺席（老窗口）时照旧系统打开，功能不回退。 */
-function ltartOpenButtonEl(node) {
-  const b = document.createElement("button");
-  b.type = "button";
-  b.className = "n-play n-ltart-open";
-  b.textContent = "⇢";
-  const p = String(node.ltFile || "");
-  const canPreview =
-    !!p &&
-    typeof pdfIsPdfPath === "function" &&
-    pdfIsPdfPath(p) &&
-    typeof openPdfPreview === "function";
-  b.title = canPreview
-    ? I18n.t("预览这件 PDF：应用内翻页查看（窗里可切到系统阅读器）")
-    : I18n.t("用系统默认程序打开这件产物（路径见节点底部）");
-  b.setAttribute(
-    "aria-label",
-    canPreview ? I18n.t("预览 PDF") : I18n.t("用系统默认程序打开产物"),
-  );
-  b.onclick = (ev) => {
-    ev.preventDefault();
-    ev.stopPropagation();
-    if (!p) return;
-    if (canPreview) {
-      openPdfPreview(p, { title: fileName(p) });
-      return;
-    }
-    if (!window.api || !window.api.shellOpenPath) {
-      toast(I18n.t("无法打开文件（当前环境不支持）"), "warn");
-      return;
-    }
-    window.api.shellOpenPath(p).catch(() => toast(I18n.t("打开失败：") + p, "err"));
-  };
-  return b;
-}
-/* 产物所在文件夹（纯字符串切分，不改 node 任何字段）：B 端产物常扎堆在一个输出目录里，
-   拿文件夹路径只要把最后一段文件名去掉；两种分隔符都认，根目录（"E:\a" / "/a"）与
-   相对路径都返回盘符 / 根 / 上级，切不出来（无分隔符）返回空串。
-   Windows 与 POSIX 都按「最后一个分隔符」切，不做盘符特判。 */
-function ltartDirOf(p) {
-  const s = String(p == null ? "" : p).trim();
-  if (!s) return "";
-  const i = Math.max(s.lastIndexOf("\\"), s.lastIndexOf("/"));
-  if (i < 0) return "";
-  const dir = s.slice(0, i);
-  if (!dir) return "/";
-  return /^[A-Za-z]:$/.test(dir) ? dir + "\\" : dir;
-}
-/* 头部「📁 打开所在文件夹」（产物节点 ltart）：一件产物跑完，用户的下一个动作常是
-   去产物目录里接着翻别的文件 —— 不用先 ⇢ 打开文件再在文件管理器里退一级。
-   走 shellShowItem（主进程 shell.showItemInFolder）：Windows 资源管理器中定位并选中该文件，
-   与画布别处「在文件夹中显示」同一条通道；没有路径 / 环境不支持 / 打开失败都显式提示，不静默。 */
-function ltartFolderButtonEl(node) {
-  const b = document.createElement("button");
-  b.type = "button";
-  b.className = "n-play n-ltart-folder";
-  b.textContent = "📁";
-  b.title = I18n.t("打开这件产物所在的文件夹（在文件管理器中显示）");
-  b.setAttribute("aria-label", I18n.t("打开产物所在文件夹"));
-  b.onclick = (ev) => {
-    ev.preventDefault();
-    ev.stopPropagation();
-    const p = String(node.ltFile || "");
-    const dir = ltartDirOf(p);
-    if (!dir) {
-      toast(I18n.t("这件产物没有文件路径"), "warn");
-      return;
-    }
-    if (window.api && typeof window.api.shellShowItem === "function") {
-      Promise.resolve()
-        .then(() => window.api.shellShowItem(p))
-        .catch(() => toast(I18n.t("打开失败：") + dir, "err"));
-      return;
-    }
-    if (window.api && window.api.shellOpenPath) {
-      window.api.shellOpenPath(dir).catch(() => toast(I18n.t("打开失败：") + dir, "err"));
-      return;
-    }
-    toast(I18n.t("无法打开文件（当前环境不支持）"), "warn");
-  };
-  return b;
-}
-/* 头部「✎ 编辑保存」（文本类产物 ltart）：长周期任务产出的文本件常常只差几笔，用户不必
-   ⇢ 交给系统程序、也不必先去找文件路径。复用应用内既有可编辑阅读器（app.js 的
-   openTextViewer：.md 走 Markdown 阅读器、其它文本走行视图，两者都自带「编辑 / 保存」
-   并写回原文件），不另造第二套编辑器。写盘成功后由 saveMdViewer / saveYamlViewer 广播
-   mtnode:file-saved，下面那份监听就地刷新本节点（见 ltartRefreshSavedFile）。
-   这是文本类产物头部唯一的文本入口 —— 原先并排的 👁 只读预览与它完全重复，已移除。 */
-function ltartEditButtonEl(node) {
-  const b = document.createElement("button");
-  b.type = "button";
-  b.className = "n-play n-ltart-edit";
-  b.textContent = "✎";
-  b.title = I18n.t("编辑这件文本产物并保存回文件（Markdown 阅读器 / 行视图，保存写回原文件）");
-  b.setAttribute("aria-label", I18n.t("编辑并保存文本产物"));
-  b.onclick = (ev) => {
-    ev.preventDefault();
-    ev.stopPropagation();
-    if (typeof openTextViewer !== "function") {
-      toast(I18n.t("文本阅读器不可用（当前环境未就绪）"), "warn");
-      return;
-    }
-    const p = String(node.ltFile || "");
-    if (!p) {
-      toast(I18n.t("这件产物没有文件路径"), "warn");
-      return;
-    }
-    if (!window.api || typeof window.api.fileReadText !== "function") {
-      toast(I18n.t("无法编辑这件产物（当前环境不支持读写本地文件）"), "warn");
-      return;
-    }
-    Promise.resolve()
-      .then(() => openTextViewer(p))
-      .catch(() => toast(I18n.t("打开失败：") + p, "err"));
-  };
-  return b;
-}
-/* 保存即刷新产物节点：阅读器每次写盘成功都广播 mtnode:file-saved（detail = { path, source }），
-   这里只更新 ltFile 对得上的产物节点 —— 重读文件指纹写回 ltSize / ltMtime（板身体积文案与
-   文本摘要的 cache bust 都用 ltMtime，不刷新会一直显示旧内容），再整面重渲染一次并落盘。
-   返回更新到的节点数（Promise），便于测试断言。 */
-function ltartRefreshSavedFile(path) {
-  const want = String(path == null ? "" : path).trim();
-  if (!want) return Promise.resolve(0);
-  const nodes =
-    (typeof S !== "undefined" && S && S.wf && Array.isArray(S.wf.nodes) && S.wf.nodes) || [];
-  const hit = nodes.filter(
-    (n) => n && n.kind === "ltart" && String(n.ltFile || "").trim() === want,
-  );
-  if (!hit.length) return Promise.resolve(0);
-  return Promise.resolve()
-    .then(() => {
-      if (!window.api || typeof window.api.fileStat !== "function") return null;
-      return window.api.fileStat(want);
-    })
-    .catch(() => null)
-    .then((st) => {
-      if (st && st.ok !== false) {
-        for (const n of hit) {
-          n.ltSize = Number(st.size) || 0;
-          n.ltMtime = Number(st.mtime) || 0;
-        }
-        if (typeof scheduleSave === "function") scheduleSave(true);
-      }
-      if (typeof renderCanvas === "function") renderCanvas();
-      return hit.length;
-    });
-}
-
-/* 挂一次监听：任何经阅读器写盘的产物都能自动刷新（与 app-teamview.js 的 factlib:saved 同风格）。 */
-if (typeof document !== "undefined" && document.addEventListener)
-  document.addEventListener("mtnode:file-saved", function (ev) {
-    const d = ev && ev.detail;
-    ltartRefreshSavedFile(d && d.path);
-  });
-function buildLtartBody(node, body) {
-  const p = String(node.ltFile || "");
-  const type = ltartTypeOfNode(node);
-  const fp = document.createElement("div");
-  fp.className = "n-ltart-ghost";
-  if (!p) {
-    fp.textContent = I18n.t("这件产物没有文件路径（节点可能来自旧版）");
-    body.appendChild(fp);
-    return;
-  }
-  const cap = document.createElement("div");
-  cap.className = "n-ltart-cap";
-  const name = document.createElement("span");
-  name.className = "n-ltart-name";
-  name.textContent = String(node.ltName || "") || p.split(/[\\/]/).pop() || p;
-  name.title = p;
-  const meta = document.createElement("span");
-  meta.className = "n-ltart-meta";
-  const sizeText = ltartSizeLabel(node.ltSize);
-  meta.textContent = ltartTypeLabel(type) + (sizeText ? " · " + sizeText : "");
-  cap.appendChild(name);
-  cap.appendChild(meta);
-  body.appendChild(cap);
-  const stage = document.createElement("div");
-  stage.className = "n-ltart-stage n-ltart-" + type;
-  /* 防缓存串只跟产物时间走（不再兜 Date.now()：那样每次重绘都换串 = 每次都重新解码） */
-  const bust = node.ltMtime || node.ltAt || thumbBustOf(p);
-  const url = typeof fileUrlWithBust === "function" ? fileUrlWithBust(p, bust) : window.api.toFileUrl(p);
-  if (type === "image") {
-    const img = document.createElement("img");
-    /* 长周期产物是整幅预览位，给大一点的边长（1280），仍远小于原图 */
-    img.src = typeof thumbUrlWithBust === "function" ? thumbUrlWithBust(p, bust, 1280) : url;
-    img.alt = name.textContent;
-    img.onerror = () => {
-      stage.innerHTML = "";
-      const g = document.createElement("div");
-      g.className = "n-ltart-ghost";
-      g.textContent = I18n.t("文件不存在或无法预览");
-      stage.appendChild(g);
-    };
-    if (typeof bindImagePreview === "function") bindImagePreview(img, p, name.textContent);
-    if (typeof bindImgSaveAs === "function") bindImgSaveAs(img);
-    stage.appendChild(img);
-  } else if (type === "video") {
-    /* 首帧静图 → 点一下原地换池化播放器（重绘不断播、原生全屏键可用，
-       见 renderer/app-mediaview.js 的 mediaViewPoster） */
-    mediaViewPoster(stage, {
-      id: "ltartvid-" + node.id + "-" + type,
-      cls: "n-ltart-media",
-      path: p,
-      bust: bust,
-    });
-  } else if (type === "audio") {
-    /* 原生 <audio controls> 已全应用下线：音频统一走方角波形预览器
-       （全局播放引擎，重绘 / 失焦不断播，见 renderer/app-audioview.js）。 */
-    const a = wavePreviewCreate("");
-    a.classList.add("n-ltart-media");
-    wavePreviewSetSource(a, p, bust);
-    stage.appendChild(a);
-  } else if (type === "text") {
-    const pre = document.createElement("pre");
-    pre.className = "n-ltart-text";
-    pre.textContent = I18n.t("读取中…");
-    stage.appendChild(pre);
-    /* 摘要只读一段（护栏）：节点上不塞整篇，要改 / 要读完走头部 ✎（⇢ 仍可交系统程序）。
-       .md / .markdown 走画布 / 审阅同一套只读 Markdown 渲染器（app-nodeview.js 的
-       nodeTextViewEl，与 browseTextEl 同口径），其它文本仍是裸 pre；超长一律截断
-       并提示「点上方 ✎ 可编辑看全文」。全程只读，不写节点任何字段。 */
-    const want = p;
-    Promise.resolve()
-      .then(() => window.api.fileReadText(want))
-      .then((r) => {
-        if (!pre.isConnected) return;
-        const content =
-          r && r.ok !== false && r.exists !== false
-            ? String(r.content == null ? "" : r.content)
-            : "";
-        if (!content.trim()) {
-          pre.textContent = I18n.t("（空文件或读不出来，用系统程序打开看）");
-          return;
-        }
-        const keepLen = 4000;
-        const clipped = content.length > keepLen;
-        const shown = clipped ? content.slice(0, keepLen) : content;
-        const view =
-          (typeof isMdFilePath === "function"
-            ? isMdFilePath(want)
-            : /\.(md|markdown)$/i.test(want)) && typeof nodeTextViewEl === "function"
-            ? nodeTextViewEl(shown, { node: node, lang: "md", class: "md n-ltart-md" })
-            : null;
-        if (view) pre.replaceWith(view);
-        else pre.textContent = shown + (clipped ? "\n…" : "");
-        if (clipped) {
-          const more = document.createElement("div");
-          more.className = "n-ltart-ghost n-ltart-more";
-          more.textContent = I18n.t("已截断显示 · 点上方 ✎ 编辑看全文");
-          body.insertBefore(more, pathEl);
-        }
-      })
-      .catch(() => {
-        if (pre.isConnected) pre.textContent = I18n.t("（读不出来，用系统程序打开看）");
-      });
-  } else {
-    const g = document.createElement("div");
-    g.className = "n-ltart-ghost";
-    g.textContent = I18n.t("这类文件不在节点里预览 · 点上方 ⇢ 用系统程序打开");
-    stage.appendChild(g);
-  }
-  body.appendChild(stage);
-  const pathEl = document.createElement("div");
-  pathEl.className = "n-ltart-path";
-  pathEl.textContent = p;
-  pathEl.title = p;
-  body.appendChild(pathEl);
-}
-
 /* 已下线插件的旧节点（目前只有 longcat_avatar_gen）：插件不再随包提供，节点本身
    也不在任何注册表里，节点体只剩「只读占位 + 删除」—— 不做迁移，不冒充还能跑。
    ⚙ / ▶ 等入口由 registry 判定自动消失（kind 查不到），这里只补节点体文案。 */
@@ -17052,32 +16739,6 @@ function buildBody(node, body) {
      改的就是库里那份 —— 删掉画布，内容照样留在素材夹里。 */
   if (node.kind === "asset") {
     buildAssetBody(node, body);
-    return;
-  }
-  /* 产出节点（kind "ltout"）：长周期任务执行中生成的信息 / 文件内容同步落到画布上的
-     可编辑落点。正文 = 节点正文（复用文本节点的 textarea 交互与节点头部的标题编辑入口），
-     下方按只读列出引擎回写的文件引用。用户在这里改过的正文，后续环节以画布现内容为准。 */
-  if (node.kind === "ltout") {
-    buildLtoutBody(node, body);
-    return;
-  }
-  /* 产物节点（kind "ltart"）：长任务每个环节完成时逐件摆上画布的产物 —— 图片缩略图、
-     音视频直接播、文本给摘要，路径与「打开」入口见板身（头部 ⇢）。 */
-  if (node.kind === "ltart") {
-    buildLtartBody(node, body);
-    return;
-  }
-  /* 交付节点（kind "deliver"）：长周期任务在主画布上的人工落点。它像文件节点，但目录由
-     系统按 uid 固定生成，文件既可靠端子连进来、也可直接上传；节点本身只显进度，真正的
-     操作面是顶部条带上的人工任务卡（单一操作面，两处不双写）。渲染由 app-longtask-ui.js 承载。 */
-  if (node.kind === "deliver") {
-    if (window.LT && window.LT.ui && window.LT.ui.deliverBody) window.LT.ui.deliverBody(node, body);
-    else {
-      const orph = document.createElement("div");
-      orph.className = "n-status";
-      orph.textContent = I18n.t("交付节点：长周期任务未就绪");
-      body.appendChild(orph);
-    }
     return;
   }
   /* 泛用文件节点（kind input_any）：body 只有「上传文件」一颗按钮 —— 类型由文件本身决定，
@@ -18036,82 +17697,6 @@ function buildBody(node, body) {
       openGlobalRefsDialog(node);
     });
     body.appendChild(wrap);
-  } else if (node.kind === "task") {
-    const st = document.createElement("div");
-    const status = node.taskStatus || "pending";
-    st.className =
-      "n-status" +
-      (status === "done"
-        ? " done"
-        : status === "failed"
-          ? " err"
-          : status === "blocked"
-            ? " block"
-            : node.running || status === "running"
-              ? " run"
-              : "");
-    const nChild = taskChildTasksOf(node.id).length;
-    st.textContent =
-      I18n.t(TASK_STATUS_LABEL[status] || "待办") +
-      (nChild ? I18n.t(" · ") + nChild + I18n.t(" 个任务") : "");
-    body.appendChild(st);
-    const goal = document.createElement("textarea");
-    goal.className = "n-text";
-    goal.spellcheck = false;
-    goal.placeholder = I18n.t("任务目标 / 本任务要解决什么");
-    goal.value = node.goal || "";
-    goal.addEventListener("input", () => {
-      node.goal = goal.value;
-    });
-    body.appendChild(goal);
-    const kids = taskChildTasksOf(node.id);
-    if (kids.length) {
-      const grid = document.createElement("div");
-      grid.className = "task-grid";
-      for (const child of kids) {
-        const cell = document.createElement("button");
-        cell.type = "button";
-        const cst = child.taskStatus || "pending";
-        cell.className = "task-cell st-" + cst;
-        cell.textContent = child.title || I18n.t("任务");
-        cell.title = I18n.t("进入任务：") + (child.title || "");
-        cell.onclick = (ev) => {
-          ev.stopPropagation();
-          enterTask(child);
-        };
-        grid.appendChild(cell);
-      }
-      body.appendChild(grid);
-    }
-    const ops = document.createElement("div");
-    ops.className = "bentry-ops";
-    const add = document.createElement("button");
-    add.className = "mini";
-    add.textContent = I18n.t("＋ 任务");
-    add.title = I18n.t("在内部新增一个子任务（含起点与终点）");
-    add.onclick = (ev) => {
-      ev.stopPropagation();
-      addInnerTask(node);
-    };
-    const dec = document.createElement("button");
-    dec.className = "mini";
-    dec.textContent = I18n.t("助手拆解");
-    dec.title = I18n.t("让画布助手根据目标自动拆成内部任务图");
-    dec.onclick = () => askAssistDecomposeTask(node);
-    ops.appendChild(add);
-    ops.appendChild(dec);
-    body.appendChild(ops);
-    if (node.error) {
-      const err = document.createElement("div");
-      err.className = "n-status err";
-      err.textContent = "✕ " + node.error;
-      body.appendChild(err);
-    } else if (node.output && node.output.kind === "text" && node.ranAt) {
-      const meta = document.createElement("div");
-      meta.className = "n-status done";
-      meta.textContent = "✓ " + I18n.t("已处理 ") + fmtTime(node.ranAt);
-      body.appendChild(meta);
-    }
   } else if (node.kind === "db_replica") {
     const db = nodeById(node.dbNodeId);
     const idx = db && db.dbIndex;
@@ -18802,47 +18387,14 @@ function buildBody(node, body) {
     /* MOSS-Music：预设 / 自由提问 / 长音频 / 模型档位 + 后端面板 + 结果预览 + 状态行。
        具体布局写在 app-nodes.js（运行期 / 状态都在那边，避免两处各写一套口径）。 */
     if (typeof mossMusicAppendNodeBody === "function") mossMusicAppendNodeBody(node, body);
-  } else if (node.kind === "music_gen") {
-    appendMediaGenSummaryBody(node, body, "audio");
-    appendMediaBackendPanel(body, node);
-    const prev = document.createElement("div");
-    prev.className = "sv-prev mg-prev";
-    const aud = wavePreviewCreate("mgaud-" + node.id);
-    prev.appendChild(aud);
-    const empty = document.createElement("div");
-    empty.className = "sv-empty";
-    empty.id = "mgempty-" + node.id;
-    empty.textContent = I18n.t("文件不存在（生成后将显示于此）");
-    prev.appendChild(empty);
-    const nameEl = document.createElement("div");
-    nameEl.className = "n-text";
-    nameEl.id = "mgname-" + node.id;
-    nameEl.style.maxHeight = "36px";
-    nameEl.style.overflow = "hidden";
-    nameEl.style.cursor = "pointer";
-    nameEl.title = I18n.t("在文件夹中显示");
-    {
-      const hint =
-        (node.output && (node.output.path || node.output.text)) ||
-        mediaGenOutputRaw(node) ||
-        "";
-      if (hint) nameEl.textContent = fileName(hint);
-    }
-    prev.appendChild(nameEl);
-    body.appendChild(prev);
-    if (node.error) {
-      const st = document.createElement("div");
-      st.className = "n-status err";
-      st.textContent = node.error;
-      body.appendChild(st);
-    }
   } else if (node.kind === "yue_gen") {
     /* YuE2 音乐节点：未安装警示条（插件 id = yue2-local）+ 显存门槛挡掉的说明
        （低显存机器上插件目录不列它，节点入口也不会出现；老画布上留着的老节点看这一条） */
     if (
-      typeof appPluginMissing === "function"
+      !node.useCloudCompute &&
+      (typeof appPluginMissing === "function"
         ? appPluginMissing("yue2-local")
-        : !appPluginInstalled("yue2-local")
+        : !appPluginInstalled("yue2-local"))
     ) {
       const warn = document.createElement("div");
       warn.className = "n-empty n-plugin-warn";
@@ -18894,9 +18446,10 @@ function buildBody(node, body) {
     const pluginId = isQwen ? "qwen-image-local" : "flux3-klein-local";
     const pluginName = isQwen ? "Qwen Image 2.1" : "FLUX 3 Image Klein";
     if (
-      typeof appPluginMissing === "function"
+      !(isQwen && node.useCloudCompute) &&
+      (typeof appPluginMissing === "function"
         ? appPluginMissing(pluginId)
-        : !appPluginInstalled(pluginId)
+        : !appPluginInstalled(pluginId))
     ) {
       const warn = document.createElement("div");
       warn.className = "n-empty n-plugin-warn";
@@ -18912,40 +18465,49 @@ function buildBody(node, body) {
       );
       body.appendChild(warn);
     }
-    /* 提示词：端子 0 有文字线时以线为准（见 playFlux3KleinNode / playQwenImageNode） */
-    const f3 = document.createElement("div");
-    f3.className = "n-field n-prompt";
-    const hdr = document.createElement("div");
-    hdr.className = "n-prompt-hdr";
-    const lab = document.createElement("span");
-    lab.className = "n-prompt-lab";
-    lab.textContent = I18n.t("提示词 Prompt（@ 引用输入节点 · 不接线时用它出图）");
-    hdr.appendChild(lab);
-    f3.appendChild(hdr);
-    const ta = document.createElement("textarea");
-    ta.className = "n-text";
-    ta.spellcheck = false;
-    ta.placeholder = I18n.t(
-      isQwen
-        ? "例如：一位穿红色风衣的女人站在雨夜街头… （Qwen Image 2.1 要成句的画面描述）"
-        : "例如：把这张图的天空换成黄昏，其余保持不变… 输入 @ 引用已连接节点",
-    );
-    ta.value = String(node.prompt || "");
-    ta.addEventListener("keydown", (ev) => {
-      if (refKey(ta, ev, node)) return;
-    });
-    ta.addEventListener("click", () => {
-      if (S.refMenu) refTick(ta, node);
-    });
-    ta.addEventListener("blur", () =>
-      setTimeout(() => {
-        closeRefMenu();
-      }, 150),
-    );
-    mountPromptTextarea(f3, ta, node, (v) => {
-      node.prompt = v;
-    });
-    body.appendChild(f3);
+    if (typeof isCustomComfyNode === "function" && isCustomComfyNode(node)) {
+      const wfMetaBar = document.createElement("div");
+      wfMetaBar.className = "n-empty";
+      wfMetaBar.textContent =
+        I18n.t("自建") + " · " + ((node.wfMeta && node.wfMeta.title) || String(node.workflowId || "").slice(0, 12));
+      wfMetaBar.title = I18n.t("自定义 ComfyUI 工作流：点 ⚙ 修改参数与输出映射");
+      body.appendChild(wfMetaBar);
+    } else {
+      /* 提示词：端子 0 有文字线时以线为准（见 playFlux3KleinNode / playQwenImageNode） */
+      const f3 = document.createElement("div");
+      f3.className = "n-field n-prompt";
+      const hdr = document.createElement("div");
+      hdr.className = "n-prompt-hdr";
+      const lab = document.createElement("span");
+      lab.className = "n-prompt-lab";
+      lab.textContent = I18n.t("提示词 Prompt（@ 引用输入节点 · 不接线时用它出图）");
+      hdr.appendChild(lab);
+      f3.appendChild(hdr);
+      const ta = document.createElement("textarea");
+      ta.className = "n-text";
+      ta.spellcheck = false;
+      ta.placeholder = I18n.t(
+        isQwen
+          ? "例如：一位穿红色风衣的女人站在雨夜街头… （Qwen Image 2.1 要成句的画面描述）"
+          : "例如：把这张图的天空换成黄昏，其余保持不变… 输入 @ 引用已连接节点",
+      );
+      ta.value = String(node.prompt || "");
+      ta.addEventListener("keydown", (ev) => {
+        if (refKey(ta, ev, node)) return;
+      });
+      ta.addEventListener("click", () => {
+        if (S.refMenu) refTick(ta, node);
+      });
+      ta.addEventListener("blur", () =>
+        setTimeout(() => {
+          closeRefMenu();
+        }, 150),
+      );
+      mountPromptTextarea(f3, ta, node, (v) => {
+        node.prompt = v;
+      });
+      body.appendChild(f3);
+    }
     if (isQwen) {
       if (typeof appendQwenImageSummaryBody === "function") appendQwenImageSummaryBody(node, body);
     } else appendFlux3KleinSummaryBody(node, body);
@@ -19011,9 +18573,10 @@ function buildBody(node, body) {
     }
     /* 未安装警示条（Breeze TTS 2 插件 id = breeze-tts-local；安装后 S.plugins 缓存刷新自动消失） */
     if (
-      typeof appPluginMissing === "function"
+      !node.useCloudCompute &&
+      (typeof appPluginMissing === "function"
         ? appPluginMissing("breeze-tts-local")
-        : !appPluginInstalled("breeze-tts-local")
+        : !appPluginInstalled("breeze-tts-local"))
     ) {
       const warn = document.createElement("div");
       warn.className = "n-empty n-plugin-warn";
@@ -19071,23 +18634,29 @@ function buildBody(node, body) {
     meta.textContent = sx
       ? "512×512 · 25fps · " + String(Number(node.steps) || 4) + I18n.t(" 步") + " · " + I18n.t("整段流式")
       : lc
-      ? String(node.resolution || "480p") +
-        " · " +
-        String(Number(node.steps) || 4) +
-        I18n.t(" 步") +
-        " · " +
-        I18n.t("端口 2 接源视频 = V2V")
+      ? typeof isCustomComfyNode === "function" && isCustomComfyNode(node)
+        ? I18n.t("自建") + " · " + ((node.wfMeta && node.wfMeta.title) || String(node.workflowId || "").slice(0, 10))
+        : String(node.resolution || "480p") +
+          " · " +
+          String(Number(node.steps) || 4) +
+          I18n.t(" 步") +
+          " · " +
+          I18n.t("端口 2 接源视频 = V2V")
       : isCustomVideoGen(node)
-        ? I18n.t("自建") + " · " + ((node.wfMeta && node.wfMeta.title) || String(node.workflowId).slice(0, 10))
+        ? ((node.wfMeta && node.wfMeta.title) || String(node.workflowId).slice(0, 12)) +
+          " · " +
+          (node.ratio || "16:9") +
+          (node.outputRes && node.outputRes !== "auto" ? " · " + node.outputRes : "")
         : (node.videoMode || "fl2va").toUpperCase() +
           " · " +
           (node.ratio || "16:9") +
+          (node.outputRes && node.outputRes !== "auto" ? " · " + node.outputRes : "") +
           (typeof videoGenChainTag === "function" && videoGenChainTag(node)
             ? " · " + videoGenChainTag(node)
             : "");
     if (sx) meta.title = I18n.t("人物图（端口 0）+ 语音（端口 1）→ 512×512@25fps 口型同步 mp4；整段音频一次流式跑完");
     else if (lc) meta.title = I18n.t("人物图（端口 0）+ 语音（端口 1）→ 口型同步 mp4；长音频由宿主自动分段续写");
-    else if (isCustomVideoGen(node)) meta.title = I18n.t("自建 ComfyUI 工作流：点 ⚙ 在设置窗口里换工作流 / 改参数映射");
+    else if (isCustomVideoGen(node)) meta.title = I18n.t("自定义 / 社区 ComfyUI 工作流：点 ⚙ 在设置窗口里切换工作流与调节参数");
     body.appendChild(meta);
     appendMediaGenSummaryBody(node, body, "video");
     appendMediaBackendPanel(body, node);
@@ -19332,26 +18901,6 @@ function buildBody(node, body) {
   } else if (node.kind === "net_send") {
     buildNetSendBody(body, node);
   } else if (node.kind === "control") {
-    const role = ctrlRoleOf(node);
-    if (role === "start" || role === "endSuccess" || role === "endFail") {
-      const st = document.createElement("div");
-      st.className =
-        "n-status" +
-        (role === "endSuccess" ? " done" : role === "endFail" ? " err" : "");
-      st.textContent =
-        role === "start"
-          ? I18n.t("任务 ▶ 时从此点燃，控制沿连线向后传递")
-          : role === "endSuccess"
-            ? I18n.t("控制流到达此处 → 任务成功")
-            : I18n.t("控制流到达此处 → 任务失败");
-      body.appendChild(st);
-      const hint = document.createElement("div");
-      hint.className = "n-empty";
-      hint.textContent = node.ctrlPinned
-        ? I18n.t("固定节点，无法删除")
-        : I18n.t("额外终点，可删除");
-      body.appendChild(hint);
-    } else {
     const targets = controlTargets(node);
     const st = document.createElement("div");
     const act = node.ctrlAction === "clear" ? "clear" : "run";
@@ -19383,7 +18932,6 @@ function buildBody(node, body) {
         list.appendChild(row);
       }
       body.appendChild(list);
-    }
     }
   } else if (isSaveNode(node)) {
     const media = savePreviewMedia(node);

@@ -40,6 +40,7 @@
   var HIDDEN_ATTR = "data-mtnode-hidden";
 
   var root = null; /* 那枚按钮 */
+  var dirTools = null; /* 作者按钮旁的两枚纯图标按钮（打开应用文件夹 / 打开数据文件夹） */
   var panel = null; /* 详情面板 */
   var info = null; /* 宿主给的清单摘要 {name, version, id, title, description, tags, icon, dataDir} */
   var host = null;
@@ -140,6 +141,15 @@
       ".mtn-author:focus{outline:none}" +
       ".mtn-author::before{content:'';width:6px;height:6px;border-radius:50%;" +
       "background:" + ACCENT + ";opacity:.85;flex:0 0 auto}" +
+      /* 作者标签旁的两枚快捷目录图标按钮（纯图标、无文字，点开对应目录） */
+      ".mtn-author-dirs{display:inline-flex;align-items:center;gap:4px;margin-left:5px;flex:0 0 auto;vertical-align:middle}" +
+      ".mtn-author-dirbtn{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;padding:0;" +
+      "border:1px solid " + LINE + ";border-radius:6px;background:transparent;color:" + FG + ";cursor:pointer;" +
+      "opacity:.72;transition:opacity .14s ease,border-color .14s ease,color .14s ease,background .14s ease}" +
+      ".mtn-author-dirbtn:hover,.mtn-author-dirbtn:focus-visible{opacity:1;border-color:" + ACCENT + ";color:" + ACCENT + "}" +
+      ".mtn-author-dirbtn:focus{outline:none}" +
+      ".mtn-author-dirbtn svg{width:13px;height:13px;display:block;pointer-events:none}" +
+      "#mtnode-author-dirs[data-mtnode-hidden='1']{display:none !important}" +
       /* 详情面板：只读清单；浮层不做「点外部即关」（本仓纪律），出口只有 ✕ 与 Esc。
          left / bottom 由 placePanel() 按按钮的实际位置写内联（贴着 footer 往上弹）。 */
       ".mtn-author-panel{position:fixed;left:" + PAD_X + "px;bottom:" + (PAD_Y + 30) + "px;z-index:12570;" +
@@ -285,6 +295,68 @@
     var d = cssOf(hostEl, "display");
     root.style.marginLeft = /flex|grid/.test(d) ? "auto" : "8px";
   }
+  function syncDirToolsHost(hostEl) {
+    if (!dirTools || !hostEl || !root || root.parentElement !== hostEl) return;
+    try {
+      if (dirTools.parentElement !== hostEl || dirTools.previousSibling !== root) {
+        hostEl.insertBefore(dirTools, root.nextSibling);
+      }
+    } catch (_) {}
+  }
+  function makeDirTools() {
+    if (dirTools) return dirTools;
+    var wrap = document.createElement("span");
+    wrap.className = "mtn-author-dirs";
+    wrap.id = "mtnode-author-dirs";
+
+    /* 应用目录图标（带应用窗口小方块的文件夹，纯图标无文字） */
+    var appBtn = document.createElement("button");
+    appBtn.type = "button";
+    appBtn.id = "mtnode-author-appdir";
+    appBtn.className = "mtn-author-dirbtn";
+    appBtn.setAttribute("title", t("打开应用文件夹（含独立可执行文件 .exe）", "Open app folder"));
+    appBtn.setAttribute("aria-label", t("打开应用文件夹", "Open app folder"));
+    appBtn.innerHTML =
+      '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+      '<path d="M1.8 4.2a1.2 1.2 0 0 1 1.2-1.2h3.1l1.4 1.5h5.5a1.2 1.2 0 0 1 1.2 1.2v6.1a1.2 1.2 0 0 1-1.2 1.2H3a1.2 1.2 0 0 1-1.2-1.2V4.2z"/>' +
+      '<rect x="5.4" y="7.2" width="5.2" height="3.6" rx=".7"/>' +
+      "</svg>";
+    appBtn.addEventListener("click", function (ev) {
+      if (ev && ev.preventDefault) ev.preventDefault();
+      if (ev && ev.stopPropagation) ev.stopPropagation();
+      var h = host || (typeof window !== "undefined" ? window.appHost : null);
+      if (h && typeof h.appDirOpen === "function") {
+        try { Promise.resolve(h.appDirOpen()).catch(function () {}); } catch (_) {}
+      }
+    });
+
+    /* 数据目录图标（带存储圆柱线的文件夹，纯图标无文字） */
+    var dataBtn = document.createElement("button");
+    dataBtn.type = "button";
+    dataBtn.id = "mtnode-author-datadir";
+    dataBtn.className = "mtn-author-dirbtn";
+    dataBtn.setAttribute("title", t("打开数据文件夹", "Open data folder"));
+    dataBtn.setAttribute("aria-label", t("打开数据文件夹", "Open data folder"));
+    dataBtn.innerHTML =
+      '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+      '<ellipse cx="8" cy="4.1" rx="4.8" ry="1.8"/>' +
+      '<path d="M3.2 4.1v7.8c0 1 2.15 1.8 4.8 1.8s4.8-.8 4.8-1.8V4.1"/>' +
+      '<path d="M3.2 8c0 1 2.15 1.8 4.8 1.8s4.8-.8 4.8-1.8"/>' +
+      "</svg>";
+    dataBtn.addEventListener("click", function (ev) {
+      if (ev && ev.preventDefault) ev.preventDefault();
+      if (ev && ev.stopPropagation) ev.stopPropagation();
+      var h = host || (typeof window !== "undefined" ? window.appHost : null);
+      if (h && typeof h.dataDirOpen === "function") {
+        try { Promise.resolve(h.dataDirOpen()).catch(function () {}); } catch (_) {}
+      }
+    });
+
+    wrap.appendChild(appBtn);
+    wrap.appendChild(dataBtn);
+    dirTools = wrap;
+    return wrap;
+  }
   function mountInto(hostEl, after) {
     if (!hostEl) return false;
     var ok = false;
@@ -306,7 +378,10 @@
         ok = false;
       }
     }
-    if (ok) fitChip(hostEl);
+    if (ok) {
+      fitChip(hostEl);
+      syncDirToolsHost(hostEl);
+    }
     return ok;
   }
   /** 落位（幂等，可反复调）。
@@ -611,6 +686,8 @@
     });
     /* 先挂进 body，再交给 place() 落到 footer（找不到落点时它就是底栏里的一行） */
     (document.body || document.documentElement).appendChild(root);
+    makeDirTools();
+    if (dirTools) (document.body || document.documentElement).appendChild(dirTools);
     /* 挂上了就认账：autoMount 的重试据此收手（显式调用 apAuthorMount 也算已挂） */
     try {
       window.apAuthorMounted = true;
@@ -636,6 +713,7 @@
       }
     }
     markShown(root);
+    if (dirTools) markShown(dirTools);
     place({ allowReturn: true });
     return true;
   }
@@ -643,6 +721,7 @@
     if (!root) return false;
     hidePanel();
     markHidden(root);
+    if (dirTools) markHidden(dirTools);
     dropEmptyBar();
     return true;
   }

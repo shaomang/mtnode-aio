@@ -49,7 +49,40 @@ RELAY_TARGETS = [
     ("client_max_body_size", "105m"),
 ]
 # 这些指令允许在缺失时自动插入（插在块首行之后，缩进沿用块内已有指令）
-INSERT_AFTER_OPEN = {"client_body_timeout", "proxy_request_buffering", "proxy_send_timeout"}
+INSERT_AFTER_OPEN = {"client_body_timeout", "proxy_request_buffering", "proxy_send_timeout", "proxy_http_version"}
+
+# WebSocket 升级转发（供 /mtnode/store-api/api/compute/ws 使用，幂等检查）
+WS_EXTRA_LINES = [
+    ("proxy_http_version", "proxy_http_version 1.1;"),
+    ("proxy_set_header Upgrade", "proxy_set_header Upgrade $http_upgrade;"),
+    ("proxy_set_header Connection", "proxy_set_header Connection $http_connection;"),
+]
+
+
+def ensure_ws_directives(lines, head):
+    """幂等补齐 location 块内的 WebSocket Upgrade 转发指令（已存在则不重复插入）。"""
+    start, indent, end = find_scope(lines, head)
+    if start < 0:
+        return (lines, [])
+    out = list(lines)
+    changes = []
+    inner_indent = indent + "    "
+    for j in range(start + 1, end):
+        if directive_line(out[j]):
+            inner_indent = out[j][: len(out[j]) - len(out[j].lstrip())]
+            break
+    for prefix, full_line in WS_EXTRA_LINES:
+        present = any(out[j].strip().startswith(prefix) for j in range(start + 1, end))
+        if present:
+            continue
+        at = start + 1
+        for j in range(start + 1, end):
+            if directive_line(out[j]):
+                at = j + 1
+        out.insert(at, inner_indent + full_line)
+        end += 1
+        changes.append("[ws] " + prefix + ": (缺) → " + full_line)
+    return (out, changes)
 
 
 def read_conf(path: Path) -> str:
@@ -147,6 +180,8 @@ def main():
         raise SystemExit("找不到 nginx 配置：" + str(path))
     lines = read_conf(path).split("\n")
     new_lines, changes = patch_scope(lines, SCOPE_HEAD, TARGETS)
+    new_lines, ws_changes = ensure_ws_directives(new_lines, SCOPE_HEAD)
+    changes = changes + ws_changes
     # 中转站那段（relay/）单独对齐：文件上传的上限跟着 relay.mjs 走（见 RELAY_TARGETS 的注释）。
     new_lines, relay_changes = patch_scope(new_lines, RELAY_SCOPE_HEAD, RELAY_TARGETS)
     changes = changes + ["[relay] " + c for c in relay_changes]

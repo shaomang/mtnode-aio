@@ -225,7 +225,7 @@
       if (!title && !body) return;
       const lines = [
         T("【MTNode 任务完成】"),
-        T("项目文件夹：") + (folder || T("未设置目录")),
+        ...(folder ? [T("项目文件夹：") + folder] : []),
         T("会话标题：") + (title || T("未命名会话")),
         T("简报内容：") + (body || T("这一轮没有文字摘要")),
       ];
@@ -421,6 +421,14 @@
         </div>
       </div>
 
+      <!-- 画布播报（默认开）：画布上的模型节点（视频 / 图片 / 语音 / 音乐…）跑完也推一条。
+           关掉 = 只播报会话完成，画布出片不再打扰手机。 -->
+      <label class="im-switch" style="margin-top:8px" title="${esc(
+        T("关掉后：画布上的模型节点跑完不再往手机推（会话完成照旧播报）"),
+      )}"><input type="checkbox" id="imCanvasOn" ${st.canvasBroadcast !== false ? "checked" : ""}><i aria-hidden="true"></i><span>${esc(
+        T("画布播报"),
+      )}</span></label>
+
       <!-- 两颗通道无关的动作：测试播报走所有已启用通道，重连重建全部长连接 -->
       <div class="im-actions" style="margin-top:8px">
         <button type="button" id="imTest" style="padding:3px 10px">${esc(T("发一条测试播报"))}</button>
@@ -467,8 +475,10 @@
         wechat: { userId: p.querySelector("#imWxUser").value.trim() },
       });
     });
-    p.querySelector("#imTest").addEventListener("click", () => {
-      pushIm({ title: T("MTNode 测试播报"), body: T("能看到这条，说明通道已经通了。") });
+    /* 画布播报开关：宿主侧字段（只落配置、不重连），关掉后 app-notify 不再推画布模型节点的完成 */
+    const canvasOn = p.querySelector("#imCanvasOn");
+    if (canvasOn) canvasOn.addEventListener("change", (e) => save({ canvasBroadcast: !!e.target.checked }));
+    p.querySelector("#imTest").addEventListener("click", () => {      pushIm({ title: T("MTNode 测试播报"), body: T("能看到这条，说明通道已经通了。") });
       toast(T("已提交一条测试播报（没收到就看下面的记录）"));
     });
     p.querySelector("#imReconnect").addEventListener("click", async () => {
@@ -1845,6 +1855,11 @@
 
   window.MTNodeIm = {
     push: pushIm,
+    /* 画布播报开关（配置里的 canvasBroadcast，默认开）：app-notify 推「画布模型节点完成」前先问它 */
+    canvasBroadcastOn() {
+      const st = status || {};
+      return st.canvasBroadcast !== false;
+    },
     open: show,
     close: hide,
     refresh,

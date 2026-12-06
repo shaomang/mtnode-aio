@@ -9,8 +9,8 @@ A text model decides whether the goal is met: yes leaves by the top port, no by 
 - **Out**: top = **yes**, bottom = **no**
 
 ## Usage
-- The **Criteria** text box on the node may stay empty; then the owning task's goal is used
+- Enter the evaluation criteria in the **Criteria** text box on the node
 - Text wired into the node is handed to the model as existing results
 
 ## Notes
-- With no text provider that has an API key, the judge does not run and the task goes to “Needs attention”.
+- With no text provider that has an API key, the judge fails to start and reports an error.

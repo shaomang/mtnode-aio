@@ -38,6 +38,7 @@ const {
   registerHostProbe,
 } = require("../media-gen-global-lock.js");
 const h3wf = require("./h3-workflows.js");
+const h3Community = require("./h3-community-presets.js");
 /* 插件报错总线：失败出口统一上报主窗口（跨窗可见 + 一键自我修复），见 plugin-error-repair.js */
 const pluginErrors = require("../plugin-error-repair.js");
 /* 安装窗编排（主进程单例，见 plugins/main-install.js）：安装脚本的步骤行上报给它，
@@ -56,6 +57,9 @@ const { ensureKitForUiDir } = require("../plugins/plugin-kit-sync.js");
 const { quietPython, pythonHealth, silentEnv, syncShims } = require("../backend-python.js");
 /* 国内镜像源单一真源（pip / torch / 权重 / npm / git 代理）：见根目录 cn-mirrors.js */
 const mirrors = require("../cn-mirrors.js");
+const comfyConsole = require("../comfy/main-comfy-console.js");
+const comfyRuntime = require("../comfy/comfy-runtime.js");
+const h3GraphCache = comfyRuntime.createGraphCacheTracker();
 
 const PLUGIN_ID = "minimax-h3";
 const H3_FEED = process.env.MTNODE_H3_URL || "http://mt-agent.com/mtnode/h3";
@@ -127,7 +131,8 @@ const MODELS_LOW_VRAM = {
 };
 
 const DEFAULT_RESERVE_VRAM_GB = 1.5;
-const OPT_VRAM_PROFILE_VER = 2;
+const DEFAULT_VRAM_HEADROOM_GB = 2;
+const OPT_VRAM_PROFILE_VER = 3;
 
 const RATIOS = {
   "16:9": [1280, 704], /* 24G 安全上限（4090 实测：1344×768 必卡死，1280×704 安全） */
@@ -141,6 +146,64 @@ const RATIOS = {
 /* 24G 显存安全上限（长边像素）；超限自动钳制到安全档，避免卡死 */
 const VRAM_SAFE_MAX_DIM = 1280;
 const VRAM_SAFE_MAX_MP = 0.98; /* ≈1280×768 */
+
+/* 1080p 原生直出档（需配合 LowVRAM Head/FFN 分块；32 像素对齐） */
+const RES_1080P_RATIOS = {
+  "16:9": [1920, 1088],
+  "9:16": [1088, 1920],
+  "1:1": [1088, 1088],
+  "4:3": [1440, 1088],
+  "3:4": [1088, 1440],
+  "21:9": [1920, 832],
+};
+const VRAM_1080P_MAX_DIM = 1920;
+const VRAM_1080P_MAX_MP = 2.15; /* ≈1920×1088 = 2.09MP */
+
+function resolveH3Resolution(ratio, outputRes) {
+  const clamp32 = (v) => {
+    let x = Math.max(32, Math.round(v / 32) * 32);
+    if (x % 2) x += 1;
+    return x;
+  };
+  const outRes = String(outputRes || "auto").trim().toLowerCase();
+  const base = RATIOS[ratio] || RATIOS["16:9"];
+  if (outRes === "1080p") {
+    let [rw, rh] = (RES_1080P_RATIOS[ratio] || RES_1080P_RATIOS["16:9"]).slice();
+    let clamped = false;
+    if (Math.max(rw, rh) > VRAM_1080P_MAX_DIM || (rw * rh) / 1e6 > VRAM_1080P_MAX_MP) {
+      const scale = Math.min(
+        VRAM_1080P_MAX_DIM / Math.max(rw, rh),
+        Math.sqrt((VRAM_1080P_MAX_MP * 1e6) / (rw * rh)),
+      );
+      rw = clamp32(rw * scale);
+      rh = clamp32(rh * scale);
+      clamped = true;
+    }
+    return { wh: [rw, rh], outRes, clamped, tier: "1080p", base };
+  }
+  let wh = base.slice();
+  if (outRes !== "auto" && outRes !== "") {
+    const targetShort = outRes === "480p" ? 480 : outRes === "720p" ? 720 : 0;
+    if (targetShort > 0) {
+      const [bw, bh] = base;
+      const short = Math.min(bw, bh);
+      const scale = targetShort / short;
+      wh = [clamp32(bw * scale), clamp32(bh * scale)];
+    }
+  }
+  let [rw, rh] = wh;
+  let clamped = false;
+  if (Math.max(rw, rh) > VRAM_SAFE_MAX_DIM || (rw * rh) / 1e6 > VRAM_SAFE_MAX_MP) {
+    const scale = Math.min(
+      VRAM_SAFE_MAX_DIM / Math.max(rw, rh),
+      Math.sqrt((VRAM_SAFE_MAX_MP * 1e6) / (rw * rh)),
+    );
+    rw = clamp32(rw * scale);
+    rh = clamp32(rh * scale);
+    clamped = true;
+  }
+  return { wh: [rw, rh], outRes, clamped, tier: outRes || "auto", base };
+}
 
 /* 独立后处理（超分 / 补帧）模型：两者已从 MiniMax H3 生成链拆出，各自单独成图。
  *  Real-ESRGAN（x4plus 通用 / x2plus 原生 x2）走 ComfyUI 原生 UpscaleModelLoader +
@@ -1591,6 +1654,12 @@ function normalizeReserveVramGb(v) {
   return Math.min(16, Math.round(n * 10) / 10);
 }
 
+function normalizeVramHeadroomGb(v) {
+  const n = Number(v);
+  if (v == null || v === "" || !Number.isFinite(n) || n < 0) return DEFAULT_VRAM_HEADROOM_GB;
+  return Math.min(16, Math.round(n * 10) / 10);
+}
+
 function normalizeModelTier(v) {
   const s = String(v || "").trim().toLowerCase();
   if (s === "w6a8" || s === "int8" || s === "auto") return s;
@@ -1604,22 +1673,26 @@ function defaultConfig() {
     cudaPython: "",
     wantRunning: false,
     optVramProfileVer: OPT_VRAM_PROFILE_VER,
-    /* 16G / 24G 防卡死与启动优化：默认开启，可在插件控制台调整
-     *  · optDisableDynamicVram：关闭 ComfyUI 0.34+ comfy-aimdo 动态 VBAR 分配，改用确定性
-     *    ModelPatcher 分块加载 + 双异步卸载流。根治「空闲显存 <20G 时在 Model Initializing
-     *    无限卡死且不报 OOM」以及「0 models unloaded（TE/VAE 未卸载即载 DiT）」问题。
-     *  · optDisableComfyCompiler：关闭 aimdo 内存图编译与 CUDA Graph 录制（即使手动重新开启
-     *    DynamicVRAM，也避免 malloc_graph 死锁 / Windows 栈溢出）。
-     *  · optReserveVramGb：预留给系统/桌面/其它程序的显存安全垫，默认 1.5G（旧版硬编码 4G
-     *    在显存已有占用时会把可用预算进一步砍掉 4G，加剧抖动与卡死）。
-     *  · optExpandableSegments：仅配合 --disable-cuda-malloc（PyTorch 原生分配器）有效；
-     *    cu130 默认走 cudaMallocAsync 会忽略它并报警，故默认关闭。 */
-    optDisableDynamicVram: true,
+    /* 16G / 24G 防卡死与启动优化（RTX 4090 15.1G 实测校验）：
+     *  · optDisableDynamicVram：默认 false（保持 ComfyUI 0.34+ comfy-aimdo 动态显存开启）。
+     *    Windows WDDM 下 torch.cuda.mem_get_info() 看不到其它进程占用的显存，关掉 DynamicVRAM
+     *    会导致旧 ModelPatcher 误以为全卡空闲而把 DiT 硬塞进 WDDM 共享内存，卡死在节点 15
+     *    （SamplerCustomAdvanced 0/20，GPU 功耗跌至 ~120W）。开启 DynamicVRAM 后 comfy-aimdo
+     *    通过 NVML 实时感知全卡显存压力 + 配合采样前 VRAM_Debug 卸模型，15G 空闲即可 3.5s/it 稳跑。
+     *  · optVramHeadroomGb：配合 DynamicVRAM 传 --vram-headroom（默认 2G），让 comfy-aimdo
+     *    计入其它程序占用的显存并始终保留至少 2G 真实空闲显存，彻底杜绝 WDDM 共享内存溢出。
+     *  · optDisableComfyCompiler：关闭 aimdo 内存图编译与 CUDA Graph 录制（默认开），避免
+     *    malloc_graph 死锁 / 图打断与 Windows 栈溢出。
+     *  · optReserveVramGb：预留安全垫，默认 1.5G；若用户手动勾选 --disable-dynamic-vram，
+     *    启动时会自动叠加当前其它进程已占用的显存，防止旧分配器溢出 WDDM。
+     *  · optExpandableSegments：仅配合 --disable-cuda-malloc 有效，cu130 默认关闭。 */
+    optDisableDynamicVram: false,
     optDisableComfyCompiler: true,
     optDisablePinnedMemory: true,
     optFp16Intermediates: true,
     optExpandableSegments: false,
     optReserveVramGb: DEFAULT_RESERVE_VRAM_GB,
+    optVramHeadroomGb: DEFAULT_VRAM_HEADROOM_GB,
     optModelTier: "auto",
     /* 后端 BLAS / OpenMP 线程上限：0 = 不改环境变量（留给想自己调的机器）。
      * 默认 8：线程池每个线程都有自己的 malloc arena 与缓冲，超分链的大块张量被摊在
@@ -1638,15 +1711,25 @@ function defaultConfig() {
 function loadConfig() {
   const raw = readJson(configPath(), {}) || {};
   const cfg = Object.assign(defaultConfig(), raw);
-  /* 一次性迁移旧版配置（v1 时 optReserveVramGb 未暴露到 UI，硬编码 4G；optExpandableSegments
-     与 cu130 默认 cudaMallocAsync 冲突）：仅在未迁移的旧配置上把旧默认值升到 v2，后续用户
-     自己在 UI 里改过的任意数值（含重新改回 4 或开启 expandable_segments）一律原样保留。 */
-  if (Number(raw.optVramProfileVer || 0) < OPT_VRAM_PROFILE_VER) {
-    if (raw.optReserveVramGb === 4) cfg.optReserveVramGb = DEFAULT_RESERVE_VRAM_GB;
-    if (raw.optExpandableSegments === true) cfg.optExpandableSegments = false;
+  /* 一次性迁移旧版配置：
+   *  · v1→v2：把旧硬编码 4G reserve 与 cu130 冲突的 expandable_segments 迁到新默认；
+   *  · v2→v3：v2 曾默认开启 --disable-dynamic-vram，导致 Windows WDDM 下其它进程占显存时
+   *    卡死在节点 15（SamplerCustomAdvanced）；升级后恢复 DynamicVRAM + --vram-headroom 2，
+   *    后续用户在 UI 手动改过的选项一律保留。 */
+  const prevVer = Number(raw.optVramProfileVer || 0);
+  if (prevVer < OPT_VRAM_PROFILE_VER) {
+    if (prevVer < 2) {
+      if (raw.optReserveVramGb === 4) cfg.optReserveVramGb = DEFAULT_RESERVE_VRAM_GB;
+      if (raw.optExpandableSegments === true) cfg.optExpandableSegments = false;
+    }
+    if (prevVer < 3) {
+      if (raw.optDisableDynamicVram === true) cfg.optDisableDynamicVram = false;
+      if (raw.optVramHeadroomGb == null) cfg.optVramHeadroomGb = DEFAULT_VRAM_HEADROOM_GB;
+    }
     cfg.optVramProfileVer = OPT_VRAM_PROFILE_VER;
   }
   cfg.optReserveVramGb = normalizeReserveVramGb(cfg.optReserveVramGb);
+  cfg.optVramHeadroomGb = normalizeVramHeadroomGb(cfg.optVramHeadroomGb);
   cfg.optModelTier = normalizeModelTier(cfg.optModelTier);
   /* 安装目录空着就按盘上事实认回来（见 recoverInstallDir）：画布 video_gen 只读这里，
    * 配置被清过之后用户补插件根目录 / 在安装窗选目录都不影响它，一路报 empty_dir。 */
@@ -1815,6 +1898,7 @@ function appendConsole(line) {
     }
   } catch {}
   broadcast("h3:console", { line: String(line) });
+  if (_comfyReg) _comfyReg.broadcastEvent("comfy:console", { pluginId: PLUGIN_ID, line: String(line) });
 }
 
 function broadcast(channel, payload) {
@@ -1825,8 +1909,14 @@ function broadcast(channel, payload) {
   }
 }
 
+let sandboxProgressHook = null;
 function emitProgress(ev) {
-  broadcast("h3:progress", Object.assign({ id: PLUGIN_ID, ts: Date.now() }, ev || {}));
+  const payload = Object.assign({ id: PLUGIN_ID, ts: Date.now() }, ev || {});
+  if (typeof sandboxProgressHook === "function") {
+    try { sandboxProgressHook(payload); } catch {}
+  }
+  broadcast("h3:progress", payload);
+  if (_comfyReg) _comfyReg.broadcastEvent("comfy:progress", { pluginId: PLUGIN_ID, ...payload });
 }
 
 /**
@@ -2234,9 +2324,30 @@ function sleepAbortable(ms) {
   });
 }
 
+/** 根据 ComfyUI API 图里的 class_type 给 WS executing 事件可读阶段名，避免长时间只显示「执行节点 15」。 */
+function friendlyComfyNodeLabel(promptGraph, nodeKey) {
+  const id = String(nodeKey || "");
+  if (!id) return "排队中…";
+  const spec = promptGraph && typeof promptGraph === "object" ? promptGraph[id] : null;
+  const ct = spec && spec.class_type ? String(spec.class_type) : "";
+  if (ct === "SamplerCustomAdvanced" || ct === "KSampler" || ct === "KSamplerAdvanced") {
+    return "采样初始化（等待首步 · 节点 " + id + "）";
+  }
+  if (ct === "VRAM_Debug") return "释放前序显存（节点 " + id + "）";
+  if (ct === "CLIPLoader" || ct === "MiniMaxH3ImageToVideo" || ct === "MiniMaxH3ReferenceToVideo") {
+    return "编码条件（节点 " + id + "）";
+  }
+  if (ct === "UNETLoader" || ct === "BasicGuider") return "加载主模型（节点 " + id + "）";
+  if (ct === "VAEDecode" || ct === "VAEDecodeAudio") return "解码视频/音频（节点 " + id + "）";
+  if (ct === "CreateVideo" || ct === "SaveVideo" || ct === "VHS_VideoCombine") {
+    return "封装输出视频（节点 " + id + "）";
+  }
+  return "执行节点 " + id;
+}
+
 /** ComfyUI WS 真实进度（采样步 / 当前节点）；不可用则返回 null。
  *  onTick：每来一条消息就回调一次（看门狗用它记「最近一次真进度」的时间）。 */
-function openComfyProgressWs(port, clientId, nodeId, onTick) {
+function openComfyProgressWs(port, clientId, nodeId, onTick, promptGraph, onCachedNodes) {
   const WS = typeof WebSocket !== "undefined" ? WebSocket : null;
   if (!WS) {
     appendConsole("[progress] WebSocket unavailable — history poll only");
@@ -2277,12 +2388,38 @@ function openComfyProgressWs(port, clientId, nodeId, onTick) {
         pct: lastPct,
         progress: { value: v, max },
       });
+    } else if (msg.type === "progress_state" && msg.data && msg.data.nodes) {
+      /* ComfyUI 0.34+ 也会发 progress_state：找到当前 running 且有 max>0 的节点补同步步数 */
+      const nodesMap = msg.data.nodes;
+      for (const k of Object.keys(nodesMap)) {
+        const st = nodesMap[k];
+        if (!st || st.state !== "running") continue;
+        const max = Number(st.max) || 0;
+        const v = Number(st.value) || 0;
+        if (max > 1 && v > 0) {
+          lastPct = Math.min(92, 15 + Math.floor((v / max) * 75));
+          emitProgress({
+            phase: "generate",
+            nodeId,
+            message: "采样 " + v + "/" + max,
+            pct: lastPct,
+            progress: { value: v, max },
+          });
+          break;
+        }
+      }
+    } else if (msg.type === "execution_cached" && msg.data && Array.isArray(msg.data.nodes)) {
+      if (typeof onCachedNodes === "function") {
+        try {
+          onCachedNodes(msg.data.nodes);
+        } catch {}
+      }
     } else if (msg.type === "executing") {
       const n = msg.data && msg.data.node;
       emitProgress({
         phase: "generate",
         nodeId,
-        message: n ? "执行节点 " + n : "排队中…",
+        message: n ? friendlyComfyNodeLabel(promptGraph, n) : "排队中…",
         pct: lastPct,
       });
     }
@@ -2308,7 +2445,14 @@ function attachAbortableReq(req) {
 }
 
 function destroyActiveGenerateReq() {
-  if (!activeGenerate || !activeGenerate.req) return;
+  if (!activeGenerate) return;
+  if (activeGenerate.abortController) {
+    try {
+      activeGenerate.abortController.abort();
+    } catch {}
+    activeGenerate.abortController = null;
+  }
+  if (!activeGenerate.req) return;
   try {
     activeGenerate.req.destroy(new Error("cancelled"));
   } catch {}
@@ -2545,12 +2689,13 @@ async function statusForUi() {
     lock,
     gpu,
     wantRunning: !!cfg.wantRunning,
-    optDisableDynamicVram: cfg.optDisableDynamicVram !== false,
+    optDisableDynamicVram: cfg.optDisableDynamicVram === true,
     optDisableComfyCompiler: cfg.optDisableComfyCompiler !== false,
     optDisablePinnedMemory: cfg.optDisablePinnedMemory !== false,
     optFp16Intermediates: cfg.optFp16Intermediates !== false,
     optExpandableSegments: cfg.optExpandableSegments === true,
     optReserveVramGb: normalizeReserveVramGb(cfg.optReserveVramGb),
+    optVramHeadroomGb: normalizeVramHeadroomGb(cfg.optVramHeadroomGb),
     optModelTier: normalizeModelTier(cfg.optModelTier),
     modelInventory: sig.modelInventory || null,
     optCacheRamGb: Number(cfg.optCacheRamGb) > 0 ? Math.round(Number(cfg.optCacheRamGb)) : 0,
@@ -3091,7 +3236,12 @@ function runVenvPy(py, code) {
       appendConsole("[probe] " + bad.message);
       return resolve({ code: 1, out: "stale_python: " + (bad.base || py) });
     }
-    const child = spawn(py, ["-c", code], { windowsHide: true });
+    let child;
+    try {
+      child = spawn(py, ["-c", code], { windowsHide: true });
+    } catch (e) {
+      return resolve({ code: 1, out: String((e && e.message) || e) });
+    }
     let out = "";
     child.stdout.on("data", (d) => {
       out += d.toString();
@@ -3251,10 +3401,31 @@ function killPidTree(pid) {
   });
 }
 
+function findListeningPid(listenPort) {
+  return new Promise((resolve) => {
+    const p = Number(listenPort);
+    if (!p || process.platform !== "win32") return resolve(0);
+    execFile("netstat.exe", ["-ano", "-p", "TCP"], { windowsHide: true, timeout: 4000 }, (err, stdout) => {
+      if (err) return resolve(0);
+      const re = new RegExp(`:${p}\\s+\\S+\\s+LISTENING\\s+(\\d+)`, "i");
+      for (const line of String(stdout || "").split(/\r?\n/)) {
+        const m = line.match(re);
+        if (m) {
+          const n = parseInt(m[1], 10);
+          if (Number.isFinite(n) && n > 0) return resolve(n);
+        }
+      }
+      resolve(0);
+    });
+  });
+}
+
 async function stopBackend() {
+  const cfg = loadConfig();
+  const port = Number(cfg.port) || DEFAULT_PORT;
   const meta = loadPidMeta();
   const pid = (meta && meta.pid) || (backendProc && backendProc.pid);
-  appendConsole("stopping backend pid=" + pid);
+  appendConsole("stopping backend pid=" + pid + " port=" + port);
   if (backendProc) {
     try {
       backendProc.kill();
@@ -3262,11 +3433,19 @@ async function stopBackend() {
     backendProc = null;
   }
   await killPidTree(pid);
+  /* venv trampoline（如 standalone python）可能使监听进程脱离 pidMeta 进程树：按端口兜底清干净 */
+  const listenPid = await findListeningPid(port);
+  if (listenPid && listenPid !== Number(pid)) {
+    appendConsole("killing orphan port :" + port + " listener pid=" + listenPid);
+    await killPidTree(listenPid);
+  }
   clearPidMeta();
   saveConfig({ wantRunning: false });
   clearLock();
   activeGenerate = null;
   clearWarmSlot("后端已停止");
+  h3GraphCache.clear();
+  comfyRuntime.clearPortCacheTracker(port);
   return { ok: true };
 }
 
@@ -3500,17 +3679,45 @@ async function startBackend() {
   appendConsole("starting ComfyUI…");
   const outFd = fs.openSync(consoleLogPath(), "a");
   const args = ["main.py", "--listen", "127.0.0.1", "--port", String(port)];
-  /* 根治空闲显存 <20G 在 Model Initializing 无限卡死的核心开关：
-   *  ① --disable-dynamic-vram：跳过 comfy-aimdo 动态 VBAR 分配，回退确定性 ModelPatcher
-   *     部分加载 + 双异步卸载流；实测解决 Windows WDDM + 显存被其它任务占用时的死锁与
-   *     「0 models unloaded（TE/VAE 不释放就硬顶 DiT）」问题。
-   *  ② --disable-comfy-compiler：关闭 aimdo 内存图编译 / CUDA Graph 录制（即使手动重开
-   *     DynamicVRAM，也能避免 malloc_graph 死锁与 Windows 栈溢出崩溃）。 */
-  if (cfg.optDisableDynamicVram !== false) args.push("--disable-dynamic-vram");
+  /* 根治空闲显存 <20G 卡死在节点 15（SamplerCustomAdvanced）的核心组合：
+   *  ① 默认保持 DynamicVRAM 开启（comfy-aimdo 通过 NVML + WDDM 匹配实时感知其它进程显存占用），
+   *     同时传 --vram-headroom（默认 2G）保证全卡至少留出 2G 真实空闲显存，避免 WDDM 共享内存溢出；
+   *  ② 默认开启 --disable-comfy-compiler：彻底消除 malloc_graph 死锁 / 图打断与 Windows 栈溢出；
+   *  ③ 若用户显式勾选 --disable-dynamic-vram，因为 Windows WDDM 下 torch.cuda.mem_get_info()
+   *     看不到其它进程已占用的显存，这里自动用 nvidia-smi 测出当前外部显存占用并叠加进 --reserve-vram，
+   *     避免旧 ModelPatcher 把 DiT 硬顶进共享内存导致卡死。 */
+  const disableDynamic = cfg.optDisableDynamicVram === true;
+  if (disableDynamic) args.push("--disable-dynamic-vram");
   if (cfg.optDisableComfyCompiler !== false) args.push("--disable-comfy-compiler");
   if (cfg.optDisablePinnedMemory !== false) args.push("--disable-pinned-memory");
   if (cfg.optFp16Intermediates !== false) args.push("--fp16-intermediates");
-  const reserveGb = normalizeReserveVramGb(cfg.optReserveVramGb);
+  let reserveGb = normalizeReserveVramGb(cfg.optReserveVramGb);
+  if (disableDynamic) {
+    try {
+      const reading = await vramPre.readVram();
+      const cards = reading && Array.isArray(reading.cards) ? reading.cards : [];
+      const best = cards.slice().sort((a, b) => Number(b.freeMb || 0) - Number(a.freeMb || 0))[0];
+      if (best && Number(best.usedMb) > 512) {
+        const extGb = Math.round((Number(best.usedMb) / 1024) * 10) / 10;
+        const compensated = Math.min(16, Math.round((extGb + reserveGb) * 10) / 10);
+        if (compensated > reserveGb) {
+          appendConsole(
+            "[launch] 检测到外部已占显存 " +
+              extGb +
+              "G，为 --disable-dynamic-vram 自动补齐 --reserve-vram=" +
+              compensated +
+              "G（防 Windows WDDM 共享内存卡死）",
+          );
+          reserveGb = compensated;
+        }
+      }
+    } catch {}
+  } else {
+    const headroomGb = normalizeVramHeadroomGb(cfg.optVramHeadroomGb);
+    if (headroomGb > 0) {
+      args.push("--vram-headroom", String(headroomGb));
+    }
+  }
   if (reserveGb > 0) {
     args.push("--reserve-vram", String(reserveGb));
   }
@@ -3721,18 +3928,24 @@ function buildH3Workflow(params, uploaded, notes) {
   if (mode === "fl2va") {
     if (uploaded.first) {
       const nid = String(id++);
-      nodes[nid] = w("LoadImage", { image: uploaded.first });
+      const n = w("LoadImage", { image: uploaded.first });
+      if (params.optionalFrames) n._meta = { title: "首帧图像（可选）" };
+      nodes[nid] = n;
       imageNodes.push({ role: "first", nid });
     }
     if (uploaded.last) {
       const nid = String(id++);
-      nodes[nid] = w("LoadImage", { image: uploaded.last });
+      const n = w("LoadImage", { image: uploaded.last });
+      if (params.optionalFrames) n._meta = { title: "末帧图像（可选）" };
+      nodes[nid] = n;
       imageNodes.push({ role: "last", nid });
     }
   } else {
-    (uploaded.refs || []).forEach((name) => {
+    (uploaded.refs || []).forEach((name, idx) => {
       const nid = String(id++);
-      nodes[nid] = w("LoadImage", { image: name });
+      const n = w("LoadImage", { image: name });
+      if (params.optionalFrames) n._meta = { title: "参考图 " + (idx + 1) + "（可选）" };
+      nodes[nid] = n;
       imageNodes.push({ role: "ref", nid });
     });
   }
@@ -3740,9 +3953,11 @@ function buildH3Workflow(params, uploaded, notes) {
   const videoLinks = [];
   const videoAudioLinks = [];
   const videoNodePairs = [];
-  (uploaded.videos || []).forEach((file) => {
+  (uploaded.videos || []).forEach((file, idx) => {
     const vn = String(id++);
-    nodes[vn] = w("LoadVideo", { file });
+    const vNode = w("LoadVideo", { file });
+    if (params.optionalFrames) vNode._meta = { title: "参考视频 " + (idx + 1) + "（可选）" };
+    nodes[vn] = vNode;
     const gn = String(id++);
     nodes[gn] = w("GetVideoComponents", { video: link(vn, 0) });
     videoLinks.push(link(gn, 0));
@@ -3752,9 +3967,11 @@ function buildH3Workflow(params, uploaded, notes) {
   });
 
   const audioLinks = [];
-  (uploaded.audios || []).forEach((file) => {
+  (uploaded.audios || []).forEach((file, idx) => {
     const an = String(id++);
-    nodes[an] = w("LoadAudio", { audio: file });
+    const aNode = w("LoadAudio", { audio: file });
+    if (params.optionalFrames) aNode._meta = { title: "参考音频 " + (idx + 1) + "（可选）" };
+    nodes[an] = aNode;
     audioLinks.push(link(an, 0));
   });
 
@@ -3830,6 +4047,22 @@ function buildH3Workflow(params, uploaded, notes) {
   nodes[vaeAudioNode] = w("VAELoader", { vae_name: MODELS.vaeAudio });
   nodes[unetNode] = w("UNETLoader", { unet_name: dit, weight_dtype: "default" });
   nodes[clipNode] = w("CLIPLoader", { clip_name: MODELS.clip, type: "minimax", device: "default" });
+
+  /* 可选 LoRA 串联（仅挂接 MODEL 链路，不接 CLIP，避免损坏 Qwen3-VL 条件结构） */
+  if (Array.isArray(params.loras)) {
+    for (const lr of params.loras) {
+      const loraName = String((lr && lr.name) || "").trim();
+      if (!loraName) continue;
+      const loraNode = String(id++);
+      const str = Number.isFinite(Number(lr.strength)) ? Number(lr.strength) : 1.0;
+      nodes[loraNode] = w("LoraLoaderModelOnly", {
+        model: link(modelOut, 0),
+        lora_name: loraName,
+        strength_model: str,
+      });
+      modelOut = loraNode;
+    }
+  }
 
   if (mode === "r2v") {
     const h3Inputs = {
@@ -4917,6 +5150,7 @@ async function postProcessVideo(params) {
             phase: "post",
             /* 产物节点 = 图里的 SaveVideo：history 里优先认它（见 pickJobVideoMeta） */
             preferredNodeId: findVideoOutputNodeId(graph),
+            forceFresh: req.forceFresh === true,
           });
           lastErr = null;
           break;
@@ -6292,22 +6526,16 @@ async function submitAndWaitComfy(port, clientId, promptGraph, nodeId, stage, op
   const label = stage === "post" ? "后处理" : stage === "custom" ? "自建工作流" : "生成";
   /* 进度相位：独立后处理任务走 phase='post'（节点自己的进度条），其余一律 'generate' */
   const progPhase = options.phase === "post" ? "post" : "generate";
-  emitProgress({ phase: progPhase, nodeId, message: "提交 " + label + "…", pct: 12 });
-  appendConsole("comfy prompt submit (" + stage + ")");
-  const posted = await httpJson(
-    "POST",
-    `http://127.0.0.1:${port}/prompt`,
-    { prompt: promptGraph, client_id: clientId },
-    60000,
-  );
-  if (!posted.json || posted.json.error) {
-    const err = new Error("comfy_prompt_rejected");
-    err.detail = formatPromptRejection(posted.json, options.workflowTitle);
-    throw err;
+  const fp = comfyRuntime.graphExecutionFingerprint(promptGraph);
+  if (options.forceFresh === true || h3GraphCache.has(fp)) {
+    appendConsole(
+      options.forceFresh === true
+        ? "[cache] 强制全新运行（forceFresh）→ 先清理 ComfyUI 执行缓存（保留常驻权重）"
+        : "[cache] 检测到与当前 ComfyUI 会话已缓存图一致 → 清理执行缓存后重新执行",
+    );
+    await comfyRuntime.clearComfyExecutionCache(port, { unloadModels: false });
+    h3GraphCache.clear();
   }
-  const promptId = posted.json.prompt_id;
-  activeGenerate.promptId = promptId;
-  appendConsole("prompt_id=" + promptId);
 
   const collect = !!options.collect;
   const preferredNodeId = String(options.preferredNodeId || "");
@@ -6316,113 +6544,164 @@ async function submitAndWaitComfy(port, clientId, promptGraph, nodeId, stage, op
   const isPost = stage === "post";
   const maxMs = isPost ? POST_MAX_MS : GENERATE_MAX_MS;
   const stallMs = isPost ? POST_STALL_MS : GENERATE_STALL_MS;
-  const lastEv = { at: Date.now(), what: "submit" };
-  const noteProgress = (what) => {
-    lastEv.at = Date.now();
-    lastEv.what = String(what || "event");
-  };
-  const wsWatch = openComfyProgressWs(port, clientId, nodeId, noteProgress);
-  /* WS 不可用时没有任何「真进度」信号（ComfyUI 的 /history/<id> 在完成前是空的）——
-     这时关掉无进度看门狗，只保留总上限，绝不把健康的长任务误杀。 */
-  const stallEnabled = !!wsWatch;
-  if (!stallEnabled) {
-    appendConsole("[watchdog] 进度 WS 不可用 → 本次只按总上限 " + Math.round(maxMs / 60000) + " 分钟收口，不判「无进度」");
-  }
-  const deadline = Date.now() + maxMs;
   let videoMeta = null;
   let collected = null;
-  try {
-    while (Date.now() < deadline) {
-      if (stallEnabled && Date.now() - lastEv.at > stallMs) {
-        let card = null;
-        try {
-          const j = vramPre.judge((await vramPre.readVram()).cards, isPost ? vramPre.POST_MIN_FREE_GB : vramPre.GEN_MIN_FREE_GB);
-          card = j && !j.skipped ? j : null;
-        } catch {}
-        const err = new Error("no_progress_timeout");
-        err.stall = true;
-        err.detail =
-          (label + "已经 " + Math.round(stallMs / 60000) + " 分钟没有任何进度（最后一个事件：" + lastEv.what + "），已中止。") +
-          "最常见的原因是显存不够：ComfyUI 不会报错，只会一直不出进度。" +
-          (card ? "\n当前显存：" + card.card + " 已用 " + card.usedGb + "G / 共 " + card.totalGb + "G，只剩 " + card.freeGb + "G 空闲。" : "") +
-          "\n请关掉其它占显存的程序后重跑（本次没有改动你的任何设置参数）。" +
-          "\n若后端其实在排队等别的任务，控制台里能看到最近日志。";
-        throw err;
-      }
-      if (activeGenerate && activeGenerate.abort) {
-        try {
-          await interruptComfy(port, promptId);
-        } catch {}
-        throw new Error("cancelled");
-      }
-      let hist;
-      try {
-        hist = await httpJson(
-          "GET",
-          `http://127.0.0.1:${port}/history/${encodeURIComponent(promptId)}`,
-          null,
-          20000,
-        );
-      } catch (e) {
-        const msg = String((e && e.message) || e);
-        if (msg === "cancelled" || (activeGenerate && activeGenerate.abort))
-          throw new Error("cancelled");
-        throw e;
-      }
-      const item = hist.json && hist.json[promptId];
-      if (item) {
-        const st = item.status || {};
-        if (
-          st.status_str === "error" ||
-          (st.messages || []).some((m) => m && m[0] === "execution_error")
-        ) {
-          const err = new Error(stage === "post" ? "post_execution_error" : "comfy_execution_error");
-          /* 节点上直接显示真实原因：节点/类型/异常/消息（traceback 末行兜底），不再只给裸状态码 */
-          const reasons = parseExecutionErrorMessages(st);
-          const head = "ComfyUI 执行出错" + (options.workflowTitle ? "（" + options.workflowTitle + "）" : "") + "：";
-          err.detail = reasons.length ? head + "\n" + reasons.join("\n") : head + "后端未给出具体原因";
+
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const runGraph = comfyRuntime.stampOutputNodePrefixes(promptGraph);
+    const reqClientId = attempt === 0 ? clientId : crypto.randomUUID();
+    const wsCachedNodes = new Set();
+    emitProgress({ phase: progPhase, nodeId, message: "提交 " + label + "…", pct: 12 });
+    appendConsole("comfy prompt submit (" + stage + (attempt > 0 ? ", cache-retry" : "") + ")");
+    const posted = await httpJson(
+      "POST",
+      `http://127.0.0.1:${port}/prompt`,
+      { prompt: runGraph, client_id: reqClientId },
+      60000,
+    );
+    if (!posted.json || posted.json.error) {
+      const err = new Error("comfy_prompt_rejected");
+      err.detail = formatPromptRejection(posted.json, options.workflowTitle);
+      throw err;
+    }
+    const promptId = posted.json.prompt_id;
+    activeGenerate.promptId = promptId;
+    appendConsole("prompt_id=" + promptId);
+
+    const lastEv = { at: Date.now(), what: "submit" };
+    const noteProgress = (what) => {
+      lastEv.at = Date.now();
+      lastEv.what = String(what || "event");
+    };
+    const wsWatch = openComfyProgressWs(port, reqClientId, nodeId, noteProgress, runGraph, (nodes) => {
+      for (const id of nodes || []) wsCachedNodes.add(String(id));
+    });
+    /* WS 不可用时没有任何「真进度」信号（ComfyUI 的 /history/<id> 在完成前是空的）——
+       这时关掉无进度看门狗，只保留总上限，绝不把健康的长任务误杀。 */
+    const stallEnabled = !!wsWatch;
+    if (!stallEnabled) {
+      appendConsole("[watchdog] 进度 WS 不可用 → 本次只按总上限 " + Math.round(maxMs / 60000) + " 分钟收口，不判「无进度」");
+    }
+    const deadline = Date.now() + maxMs;
+    videoMeta = null;
+    collected = null;
+    let retryCached = false;
+    try {
+      while (Date.now() < deadline) {
+        if (stallEnabled && Date.now() - lastEv.at > stallMs) {
+          let card = null;
+          try {
+            const j = vramPre.judge((await vramPre.readVram()).cards, isPost ? vramPre.POST_MIN_FREE_GB : vramPre.GEN_MIN_FREE_GB);
+            card = j && !j.skipped ? j : null;
+          } catch {}
+          const err = new Error("no_progress_timeout");
+          err.stall = true;
+          err.detail =
+            (label + "已经 " + Math.round(stallMs / 60000) + " 分钟没有任何进度（最后一个事件：" + lastEv.what + "），已中止。") +
+            "最常见的原因是显存不够：ComfyUI 不会报错，只会一直不出进度。" +
+            (card ? "\n当前显存：" + card.card + " 已用 " + card.usedGb + "G / 共 " + card.totalGb + "G，只剩 " + card.freeGb + "G 空闲。" : "") +
+            "\n请关掉其它占显存的程序后重跑（本次没有改动你的任何设置参数）。" +
+            "\n若后端其实在排队等别的任务，控制台里能看到最近日志。";
           throw err;
         }
-        if (st.completed || item.outputs) {
-          const outputs = item.outputs || {};
-          if (collect) {
-            const r = collectJobOutputs(outputs, preferredNodeId);
-            if (r.meta) {
-              videoMeta = r.meta;
-              collected = r.collected;
+        if (activeGenerate && activeGenerate.abort) {
+          try {
+            await interruptComfy(port, promptId);
+          } catch {}
+          throw new Error("cancelled");
+        }
+        let hist;
+        try {
+          hist = await httpJson(
+            "GET",
+            `http://127.0.0.1:${port}/history/${encodeURIComponent(promptId)}`,
+            null,
+            20000,
+          );
+        } catch (e) {
+          const msg = String((e && e.message) || e);
+          if (msg === "cancelled" || (activeGenerate && activeGenerate.abort))
+            throw new Error("cancelled");
+          /* 轮询 /history 的超时与连接抖动**不是**任务失败：ComfyUI 在采样前的模型初始化
+             （装载 15G TE / 20G DiT）会把 CPU 占满，aiohttp 的响应可能超过这次 20s 超时。
+             旧写法把它当任务错误 → 节点在「刚提交、还在 Model Initializing」时就报一句裸
+             "timeout" 收场，收尾再把后端停掉：用户看到的正是「点 ▶ 立刻自动结束、H3 根本没跑」。
+             这里只记一行继续轮询；真卡死仍由无进度看门狗（stallMs）与总上限（maxMs）兜住。 */
+          if (/timeout|ETIMEDOUT|ECONNRESET|ECONNREFUSED|socket hang up/i.test(msg)) {
+            appendConsole("[watchdog] 轮询 " + label + " 暂时无响应（" + msg + "），继续等后端");
+            await sleepAbortable(2500);
+            continue;
+          }
+          throw e;
+        }
+        const item = hist.json && hist.json[promptId];
+        if (item) {
+          const st = item.status || {};
+          if (
+            st.status_str === "error" ||
+            (st.messages || []).some((m) => m && m[0] === "execution_error")
+          ) {
+            const err = new Error(stage === "post" ? "post_execution_error" : "comfy_execution_error");
+            /* 节点上直接显示真实原因：节点/类型/异常/消息（traceback 末行兜底），不再只给裸状态码 */
+            const reasons = parseExecutionErrorMessages(st);
+            const head = "ComfyUI 执行出错" + (options.workflowTitle ? "（" + options.workflowTitle + "）" : "") + "：";
+            err.detail = reasons.length ? head + "\n" + reasons.join("\n") : head + "后端未给出具体原因";
+            throw err;
+          }
+          if (st.completed || item.outputs) {
+            if (
+              attempt === 0 &&
+              comfyRuntime.isFullyCachedExecution(runGraph, st.messages, wsCachedNodes)
+            ) {
+              appendConsole("[cache] ComfyUI 命中预存执行缓存（跳过采样/编码）→ 清理执行缓存并重试一次");
+              retryCached = true;
               break;
             }
-            if (st.completed) throw new Error("no_workflow_output");
-          } else {
-            /* 产物判定见 pickJobVideoMeta：「取第一个 mp4」会抓成 LoadVideo 的输入预览 */
-            videoMeta = pickJobVideoMeta(outputs, preferredNodeId);
-            if (videoMeta) break;
-            if (st.completed) throw new Error(stage === "post" ? "no_post_output" : "no_video_output");
+            const outputs = item.outputs || {};
+            if (collect) {
+              const r = collectJobOutputs(outputs, preferredNodeId);
+              if (r.meta) {
+                videoMeta = r.meta;
+                collected = r.collected;
+                break;
+              }
+              if (st.completed) throw new Error("no_workflow_output");
+            } else {
+              /* 产物判定见 pickJobVideoMeta：「取第一个 mp4」会抓成 LoadVideo 的输入预览 */
+              videoMeta = pickJobVideoMeta(outputs, preferredNodeId);
+              if (videoMeta) break;
+              if (st.completed) throw new Error(stage === "post" ? "no_post_output" : "no_video_output");
+            }
+          }
+          /* history 中的真实 progress（若有） */
+          const msgs = st.messages || [];
+          for (let i = msgs.length - 1; i >= 0; i--) {
+            const m = msgs[i];
+            if (m && m[0] === "progress" && m[1]) {
+              const v = Number(m[1].value) || 0;
+              const max = Math.max(1, Number(m[1].max) || 1);
+              noteProgress("history progress " + v + "/" + max);
+              const pct = Math.min(92, 15 + Math.floor((v / max) * 75));
+              emitProgress({
+                phase: progPhase,
+                nodeId,
+                message: (stage === "post" ? "后处理 " : stage === "custom" ? "执行 " : "采样 ") + v + "/" + max,
+                pct,
+              });
+              break;
+            }
           }
         }
-        /* history 中的真实 progress（若有） */
-        const msgs = st.messages || [];
-        for (let i = msgs.length - 1; i >= 0; i--) {
-          const m = msgs[i];
-          if (m && m[0] === "progress" && m[1]) {
-            const v = Number(m[1].value) || 0;
-            const max = Math.max(1, Number(m[1].max) || 1);
-            noteProgress("history progress " + v + "/" + max);
-            const pct = Math.min(92, 15 + Math.floor((v / max) * 75));
-            emitProgress({
-              phase: progPhase,
-              nodeId,
-              message: (stage === "post" ? "后处理 " : stage === "custom" ? "执行 " : "采样 ") + v + "/" + max,
-              pct,
-            });
-            break;
-          }
-        }
+        await sleepAbortable(2500);
       }
-      await sleepAbortable(2500);
+    } finally {
+      if (wsWatch) wsWatch.close();
     }
-  } finally {
-    if (wsWatch) wsWatch.close();
+    if (retryCached) {
+      await comfyFreeModels(port);
+      continue;
+    }
+    break;
   }
   if (!videoMeta) {
     const err = new Error("generate_timeout");
@@ -6430,6 +6709,7 @@ async function submitAndWaitComfy(port, clientId, promptGraph, nodeId, stage, op
       label + "超过总上限 " + Math.round(maxMs / 60000) + " 分钟仍未出结果，已中止。请检查显存 / 后端控制台日志后重跑。";
     throw err;
   }
+  h3GraphCache.mark(fp);
   return collect ? { videoMeta, collected } : videoMeta;
 }
 
@@ -6444,6 +6724,8 @@ async function comfyFreeModels(port) {
   }
   /* 卸载过就不再是「本轮常驻的那套权重」：下一次 prepareModelSlot 会重新释放并重新记签名 */
   clearWarmSlot("模型已释放");
+  h3GraphCache.clear();
+  comfyRuntime.clearPortCacheTracker(port);
   await sleep(1500);
 }
 
@@ -6471,6 +6753,7 @@ let warmSlot = { sig: "", at: 0, jobs: 0, baseUsedMb: null, seq: 0 };
 function clearWarmSlot(why) {
   const had = !!warmSlot.sig;
   warmSlot = { sig: "", at: 0, jobs: 0, baseUsedMb: null, seq: warmSlot.seq };
+  h3GraphCache.clear();
   if (had && why) appendConsole("[vram] 已加载权重作废（" + why + "）");
 }
 
@@ -6612,26 +6895,32 @@ async function generateVideo(params) {
 
   /* 自建库 id 与画布 id 各走各的键（见 resolveCustomWorkflowId 注释） */
   const customWfId = resolveCustomWorkflowId(params);
+  const directGraph =
+    params.customWorkflowGraph && typeof params.customWorkflowGraph === "object"
+      ? params.customWorkflowGraph
+      : null;
 
   /* 自建 id 在库里已经不存在 → 就地拒绝：不白等 ComfyUI 启动（分钟级），也不白占全局媒体锁 */
   if (customWfId) {
-    let known = true;
-    try {
-      known = !!workflowLibrary().get(customWfId);
-    } catch {
-      known = true; /* 库读取出错交给执行分支报真实原因，别在这里误判 */
-    }
-    if (!known) {
-      const msg = customWorkflowMissingMessage(customWfId);
-      appendConsole("[job] reject: " + msg);
-      emitProgress({ phase: "generate", nodeId, message: msg, error: true, pct: 0 });
-      reportErr("custom_workflow_missing", msg, {
-        phase: "generate",
-        nodeId,
-        workflowId: String(params.canvasWorkflowId || ""),
-        nodeKind: "video_gen",
-      });
-      return { ok: false, error: "custom_workflow_missing", message: msg };
+    if (!directGraph) {
+      let known = true;
+      try {
+        known = !!workflowLibrary().get(customWfId);
+      } catch {
+        known = true; /* 库读取出错交给执行分支报真实原因，别在这里误判 */
+      }
+      if (!known) {
+        const msg = customWorkflowMissingMessage(customWfId);
+        appendConsole("[job] reject: " + msg);
+        emitProgress({ phase: "generate", nodeId, message: msg, error: true, pct: 0 });
+        reportErr("custom_workflow_missing", msg, {
+          phase: "generate",
+          nodeId,
+          workflowId: String(params.canvasWorkflowId || ""),
+          nodeKind: "video_gen",
+        });
+        return { ok: false, error: "custom_workflow_missing", message: msg };
+      }
     }
   }
 
@@ -6659,6 +6948,12 @@ async function generateVideo(params) {
   const warmSeq0 = warmSlot.seq;
   /* 这一单成没成：成功才保持常驻（连续处理不重载），失败 / 取消一律释放残留 */
   let jobOk = false;
+  const isSandbox = params.sandboxMode === true;
+  const silentUi = params.silentUi === true;
+  if (typeof params.onProgress === "function") sandboxProgressHook = params.onProgress;
+  let sandboxComfyDir = "";
+  let sandboxUploaded = null;
+  let sandboxRawOutputPath = "";
 
   try {
     appendConsole("[job] start → generate → verify → stop");
@@ -6755,7 +7050,30 @@ async function generateVideo(params) {
     /* 自建工作流：customWorkflowId（H3 库 id）非空 → 走独立执行分支 runCustomWorkflow。
      * 内置 FL2VA / R2V 生成链一字不动（超分 / 补帧已拆到 h3:postProcess，两分支都不再串跑）。 */
     if (customWfId) {
-      return await runCustomWorkflow({ params, port, installDir, comfy, wfId: customWfId });
+      return await runCustomWorkflow({
+        params,
+        port,
+        installDir,
+        comfy,
+        wfId: customWfId,
+        directGraph,
+        onSuccess: () => {
+          jobOk = true;
+        },
+      });
+    }
+    if (directGraph) {
+      return await runCustomWorkflow({
+        params,
+        port,
+        installDir,
+        comfy,
+        wfId: customWfId,
+        directGraph,
+        onSuccess: () => {
+          jobOk = true;
+        },
+      });
     }
 
     /* Sage 必须项：生成前过闸。画布显式关闭 = 已豁免（仍留 warning）；import 未就绪 / kernel
@@ -6781,47 +7099,37 @@ async function generateVideo(params) {
     const sageMode = sageGate.mode;
 
     const ratio = params.ratio || "16:9";
-    let wh = RATIOS[ratio] || RATIOS["16:9"];
-    /* 输出分辨率档位：480p / 720p / 1080p（按比例缩放，短边对齐目标） */
-    const outRes = String(params.outputRes || "auto").trim().toLowerCase();
+    /* 输出分辨率档位：480p / 720p / 1080p（1080p 走 RES_1080P_RATIOS + 2.15MP 上限，不被 1280×704 钳掉） */
+    const resPick = resolveH3Resolution(ratio, params.outputRes);
+    const outRes = resPick.outRes;
+    const wh = resPick.wh;
     if (outRes !== "auto" && outRes !== "") {
-      const targetShort = outRes === "480p" ? 480 : outRes === "720p" ? 720 : outRes === "1080p" ? 1080 : 0;
-      if (targetShort > 0) {
-        const [bw, bh] = wh;
-        const short = Math.min(bw, bh);
-        const scale = targetShort / short;
-        let tw = Math.round((bw * scale) / 32) * 32;
-        let th = Math.round((bh * scale) / 32) * 32;
-        if (tw % 2) tw += 1;
-        if (th % 2) th += 1;
-        appendConsole(
-          "[generate] outputRes=" + outRes + " → " + tw + "x" + th + "（原 " + bw + "x" + bh + "）",
-        );
-        wh = [tw, th];
-      }
-    }
-    /* 24G 红线保护：长边或面积超限时钳制到安全档（避免 1344×768 类卡死）。
-     * 先限长边，再等比缩到面积 ≤ 安全值，保证任何比例都不超显存。 */
-    let [rw, rh] = wh;
-    const clamp32 = (v) => {
-      let x = Math.round(v / 32) * 32;
-      if (x % 2) x += 1;
-      return x;
-    };
-    if (Math.max(rw, rh) > VRAM_SAFE_MAX_DIM || (rw * rh) / 1e6 > VRAM_SAFE_MAX_MP) {
-      const scale = Math.min(VRAM_SAFE_MAX_DIM / Math.max(rw, rh), Math.sqrt(VRAM_SAFE_MAX_MP * 1e6 / (rw * rh)));
-      rw = clamp32(rw * scale);
-      rh = clamp32(rh * scale);
       appendConsole(
-        "[generate] 分辨率超 24G 安全上限，钳制为 " + rw + "x" + rh,
+        "[generate] outputRes=" +
+          outRes +
+          " → " +
+          wh[0] +
+          "x" +
+          wh[1] +
+          "（原 " +
+          resPick.base[0] +
+          "x" +
+          resPick.base[1] +
+          "）",
       );
-      wh = [rw, rh];
+    }
+    if (resPick.clamped) {
+      appendConsole(
+        "[generate] 分辨率超档位上限，钳制为 " + wh[0] + "x" + wh[1],
+      );
     }
     const duration = Math.max(4, Math.min(15, Number(params.duration) || 5));
     const length = calcLength(duration);
     const mode = params.mode === "fl2va" ? "fl2va" : "r2v";
 
     const uploaded = { refs: [], videos: [], audios: [] };
+    sandboxComfyDir = comfy;
+    sandboxUploaded = uploaded;
     if (mode === "fl2va") {
       if (params.firstImage && fs.existsSync(params.firstImage)) {
         uploaded.first = await uploadFileToComfy(port, params.firstImage, "image");
@@ -6863,6 +7171,7 @@ async function generateVideo(params) {
     const chosenDitTier =
       mode === "r2v" && sig.hasRef2va ? resolvedModels.ref2vaTier : resolvedModels.fl2vaTier;
     const tightVram = Number.isFinite(measuredFreeGb) && measuredFreeGb > 0 && measuredFreeGb < 20;
+    const highResOrTight = tightVram || outRes === "1080p" || (wh[0] * wh[1]) / 1e6 > 1.2;
 
     const wfParams = {
       mode,
@@ -6884,12 +7193,19 @@ async function generateVideo(params) {
       easyStart: clampNum(params.easyStart, EASY_SAFE.start.min, EASY_SAFE.start.max, EASY_SAFE.start.value),
       easyEnd: clampNum(params.easyEnd, EASY_SAFE.end.min, EASY_SAFE.end.max, EASY_SAFE.end.value),
       optLowVramAttn: params.optLowVramAttn !== false,
-      /* 显存紧张（<20G 空闲）时默认将注意力的头分块与 SwiGLU FFN 分块翻倍（4→8、2→4），
-         数学输出与原分块完全一致（无任何画质损失、无额外 LoRA），显著压低激活峰值显存。 */
-      lowVramHeadChunks:
-        params.lowVramHeadChunks != null ? Number(params.lowVramHeadChunks) : tightVram ? 8 : 4,
+      /* 显存紧张（<20G 空闲）时至少将注意力的头分块与 SwiGLU FFN 分块抬到 8 / 4（即使节点侧传了
+         默认值 4 / 2），数学输出与原分块完全一致（无任何画质损失、无额外 LoRA），显著压低激活峰值显存。 */
+      lowVramHeadChunks: highResOrTight
+        ? Math.max(8, Number(params.lowVramHeadChunks) || 4)
+        : params.lowVramHeadChunks != null
+          ? Number(params.lowVramHeadChunks)
+          : 4,
       optChunkFfn: params.optChunkFfn !== false,
-      chunkFfnChunks: params.chunkFfnChunks != null ? Number(params.chunkFfnChunks) : tightVram ? 4 : 2,
+      chunkFfnChunks: highResOrTight
+        ? Math.max(4, Number(params.chunkFfnChunks) || 2)
+        : params.chunkFfnChunks != null
+          ? Number(params.chunkFfnChunks)
+          : 2,
       chunkFfnSeqThreshold:
         params.chunkFfnSeqThreshold != null ? Number(params.chunkFfnSeqThreshold) : 4096,
       optVramBarrier: params.optVramBarrier !== false,
@@ -6932,9 +7248,11 @@ async function generateVideo(params) {
     const finalVideoMeta = await submitAndWaitComfy(port, clientId, promptGraph, nodeId, "gen", {
       /* r2v 的参考视频同样走 LoadVideo → 优先认图里的 Save* 节点，别抓成输入预览 */
       preferredNodeId: findVideoOutputNodeId(promptGraph),
+      forceFresh: params.forceFresh === true,
     });
 
     let outPath = comfyOutputPath(comfy, finalVideoMeta.filename, finalVideoMeta.subfolder || "");
+    sandboxRawOutputPath = outPath;
     /* 调用方没给 outputDir → 兜底复进应用托管目录（画布资产目录 assetDirFor(canvasWorkflowId)，
        拿不到就落数据目录的 asset-tmp）；一律不写应用文件夹。显式传了 outputDir 的调用方一行不动。 */
     let managedWarn = "";
@@ -6988,14 +7306,40 @@ async function generateVideo(params) {
     clearLock();
     activeGenerate = null;
     emitProgress({ phase: "generate", nodeId, message: err, error: true, pct: 0 });
-    reportErr(err, err, {
-      phase: "generate",
-      nodeId,
-      workflowId: String(params.canvasWorkflowId || ""),
-      nodeKind: "video_gen",
-    });
+    if (!silentUi) {
+      reportErr(err, err, {
+        phase: "generate",
+        nodeId,
+        workflowId: String(params.canvasWorkflowId || ""),
+        nodeKind: "video_gen",
+      });
+    }
     return { ok: false, error: err, message: err };
   } finally {
+    sandboxProgressHook = null;
+    if (activeGenerate && activeGenerate.nodeId === nodeId) { activeGenerate = null; clearLock(); }
+    /* 沙箱模式阅后即焚：删掉 ComfyUI input/ 与 output/ 下本次生成的临时副本 */
+    if (isSandbox && sandboxComfyDir) {
+      try {
+        if (sandboxRawOutputPath && fs.existsSync(sandboxRawOutputPath)) fs.unlinkSync(sandboxRawOutputPath);
+      } catch {}
+      if (sandboxUploaded) {
+        const names = []
+          .concat(sandboxUploaded.first ? [sandboxUploaded.first] : [])
+          .concat(sandboxUploaded.last ? [sandboxUploaded.last] : [])
+          .concat(sandboxUploaded.chain ? [sandboxUploaded.chain] : [])
+          .concat(sandboxUploaded.refs || [])
+          .concat(sandboxUploaded.videos || [])
+          .concat(sandboxUploaded.audios || []);
+        const inDir = path.join(sandboxComfyDir, "input");
+        for (const nm of names) {
+          try {
+            const fp = path.join(inDir, String(nm || ""));
+            if (nm && fs.existsSync(fp)) fs.unlinkSync(fp);
+          } catch {}
+        }
+      }
+    }
     /* 服务常驻：同一套生成权重连跑就保持常驻（不卸载 / 不重载），
      * 换模型或本单失败才释放 —— 口径见 prepareModelSlot / finishModelUse 头部。 */
     try {
@@ -7214,9 +7558,139 @@ function workflowStore() {
   return h3wf.sharedStore(getDataDir());
 }
 
+function getComfyModelsDir(installDirOverride) {
+  const dir = comfyDir(installDirOverride || loadConfig().installDir);
+  return dir ? path.join(dir, "models") : "";
+}
+
+/** 根据工作流 id / API 图附着额外依赖模型的本地安装状态 */
+function enrichWorkflowModelStatus(item, graph, installDirOverride) {
+  const o = item && typeof item === "object" ? { ...item } : {};
+  const preset = h3Community.getCommunityPreset(o.id);
+  const explicit =
+    Array.isArray(o.requiredModels) && o.requiredModels.length
+      ? o.requiredModels
+      : preset
+        ? preset.requiredModels
+        : [];
+  const specs = h3Community.resolveRequiredModelsForGraph(graph || o.graph || null, explicit);
+  if (!specs.length) {
+    o.modelsReady = true;
+    return o;
+  }
+  const modelsDir = getComfyModelsDir(installDirOverride);
+  const chk = h3Community.inspectRequiredModels(
+    modelsDir,
+    specs.map((s) => s.key),
+  );
+  o.requiredModels = chk.items.map((it) => ({
+    key: it.key,
+    filename: it.filename,
+    subdir: it.subdir,
+    repo: it.repo,
+    sizeBytes: it.sizeBytes,
+    sizeLabel: it.sizeLabel,
+    description: it.description,
+    installed: it.installed,
+  }));
+  o.modelsReady = chk.ready;
+  if (preset && !o.presetMeta) {
+    o.presetMeta = {
+      category: preset.category,
+      categoryLabel: preset.categoryLabel,
+      triggerWords: preset.triggerWords.slice(),
+    };
+  }
+  return o;
+}
+
+/** 按需检查并自动拉取社区工作流或副本所需的额外模型（LoRA 等） */
+async function ensureWorkflowModelsForIdOrGraph({ id, graph, nodeId, signal, installDir } = {}) {
+  const lib = workflowLibrary();
+  const key = String(id || "").trim();
+  const rec = key ? lib.get(key) : null;
+  const targetGraph = graph || (rec && rec.graph) || null;
+  const preset = h3Community.getCommunityPreset(key);
+  const explicit =
+    (rec && Array.isArray(rec.requiredModels) && rec.requiredModels) ||
+    (preset && preset.requiredModels) ||
+    [];
+  const specs = h3Community.resolveRequiredModelsForGraph(targetGraph, explicit);
+  if (!specs.length) {
+    return { ok: true, modelsReady: true, downloaded: [], skipped: [], items: [] };
+  }
+
+  const modelsDir = getComfyModelsDir(installDir);
+  if (!modelsDir) {
+    return {
+      ok: false,
+      error: "comfy_models_dir_missing",
+      message: "请先在 H3 安装窗口完成插件安装并配置 ComfyUI 目录，再拉取社区额外模型。",
+    };
+  }
+
+  const pre = h3Community.inspectRequiredModels(
+    modelsDir,
+    specs.map((s) => s.key),
+  );
+  if (pre.ready) {
+    return {
+      ok: true,
+      modelsReady: true,
+      downloaded: [],
+      skipped: pre.items.map((i) => i.filename),
+      items: pre.items,
+    };
+  }
+
+  const missingNames = pre.items.filter((i) => !i.installed).map((i) => i.filename).join("、");
+  appendConsole(`[wf-models] 检测到缺失额外模型：${missingNames}，开始自动拉取…`);
+  if (nodeId) {
+    emitProgress({
+      phase: "generate",
+      nodeId,
+      message: `正在拉取社区依赖模型：${missingNames}…`,
+      pct: 7,
+    });
+  }
+
+  const dl = await h3Community.ensureModelsDownloaded({
+    comfyModelsDir: modelsDir,
+    models: specs.map((s) => s.key),
+    signal,
+    onLog: (line) => appendConsole(line),
+    onProgress: (ev) => {
+      if (nodeId) {
+        const mbDone = (ev.receivedBytes / 1024 / 1024).toFixed(1);
+        const mbAll = ev.totalBytes > 0 ? (ev.totalBytes / 1024 / 1024).toFixed(1) : "?";
+        emitProgress({
+          phase: "generate",
+          nodeId,
+          message: `拉取额外模型 ${ev.filename}（${ev.provider} · ${mbDone}/${mbAll} MB · ${ev.pct}%）`,
+          pct: Math.min(20, 7 + Math.round((ev.pct / 100) * 12)),
+        });
+      }
+      try {
+        comfyConsole.broadcastEvent(PLUGIN_ID, "modelsProgress", {
+          workflowId: key,
+          ...ev,
+        });
+      } catch {}
+    },
+  });
+
+  if (dl.downloaded && dl.downloaded.length) {
+    _objectInfoCache = { port: 0, data: null, at: 0 };
+  }
+  return {
+    ...dl,
+    modelsReady: !!dl.ok,
+  };
+}
+
 /** 内置模板清单：由随包代码现算（不读库里可能过期的副本），只读 */
 function builtinTemplateList() {
-  return [
+  const baseList = [
     {
       id: "builtin:fl2va",
       mode: "fl2va",
@@ -7232,6 +7706,28 @@ function builtinTemplateList() {
       graph: builtinTemplateGraph("r2v"),
     },
   ];
+  /* 社区精选预设：传默认 832x480 24G 安全分辨率与可选首尾帧占位（运行时未传图会自动裁剪） */
+  const communityList = h3Community.buildCommunityBuiltinTemplates((presetParams, presetUploaded) =>
+    buildH3Workflow(
+      Object.assign(
+        {
+          prompt: "",
+          width: 832,
+          height: 480,
+          length: calcLength(5),
+          seed: 0,
+          steps: 20,
+          sampler: "res_multistep",
+          scheduler: "simple",
+          denoise: 1,
+          optionalFrames: true,
+        },
+        presetParams || {},
+      ),
+      presetUploaded || {},
+    ),
+  );
+  return baseList.concat(communityList);
 }
 
 /** 三区目录（内置只读 / ComfyUI 只读镜像 / 我的）：库列表与 video_gen 节点共用这一份 */
@@ -7397,34 +7893,89 @@ async function runCustomWorkflow(ctx) {
   const nodeId = String(params.nodeId || "");
   const lib = workflowLibrary();
   const wfId = String(ctx.wfId || resolveCustomWorkflowId(params) || "").trim();
-  const rec = lib.get(wfId);
-  if (!rec) throw new Error(customWorkflowMissingMessage(wfId));
-  if (!rec.graph) {
-    throw new Error(
-      "这条工作流不能直接执行：" + (rec.executableReason || "转不成可执行图") + "请在节点里换一条，或先在库管理窗口「导入副本」后编辑。",
-    );
+  const directGraph =
+    ctx.directGraph ||
+    (params.customWorkflowGraph && typeof params.customWorkflowGraph === "object"
+      ? params.customWorkflowGraph
+      : null);
+  let rec = null;
+  if (!directGraph) {
+    rec = lib.get(wfId);
+    if (!rec) throw new Error(customWorkflowMissingMessage(wfId));
+    if (!rec.graph) {
+      throw new Error(
+        "这条工作流不能直接执行：" + (rec.executableReason || "转不成可执行图") + "请在节点里换一条，或先在库管理窗口「导入副本」后编辑。",
+      );
+    }
   }
-  const graph = rec.graph || {};
+  const graph = directGraph || rec.graph || {};
   const scan = h3wf.scanGraph(graph);
-  const wfTitle = rec.title || wfId;
+  const wfTitle = (rec && rec.title) || wfId || "compute_custom";
 
   emitProgress({ phase: "generate", nodeId, message: "加载自建工作流「" + wfTitle + "」…", pct: 6 });
+
+  /* 社区精选工作流或副本若含额外 LoRA 依赖，运行前自动检查并从稳定镜像源按需拉取 */
+  const modelAbort = new AbortController();
+  if (activeGenerate) activeGenerate.abortController = modelAbort;
+  const ensureRes = await ensureWorkflowModelsForIdOrGraph({
+    id: wfId,
+    graph,
+    nodeId,
+    installDir,
+    signal: modelAbort.signal,
+  });
+  if (activeGenerate && activeGenerate.abortController === modelAbort) {
+    activeGenerate.abortController = null;
+  }
+  if (!ensureRes || !ensureRes.ok) {
+    throw new Error((ensureRes && ensureRes.message) || "社区依赖模型拉取失败");
+  }
+  if (activeGenerate && activeGenerate.abort) throw new Error("cancelled");
 
   /* 输出节点：默认取最后一个视频产物；用户可在映射里指定 customOutputNodeId */
   const outPick = h3wf.pickOutputNode(scan, String(params.customOutputNodeId || ""));
 
-  /* 参数映射：节点面板存的自定义表优先；为空时回落智能建议映射 */
+  /* 参数映射：节点面板存的自定义表优先；为空时优先用预设 defaultParams，否则回落智能建议映射 */
   let list = [];
   if (Array.isArray(params.wfParams) && params.wfParams.length) {
     const n = h3wf.normalizeParams(params.wfParams, graph);
     if (n.errors.length) throw new Error("工作流参数表无效：" + n.errors[0]);
     list = n.params;
+  } else if (rec && Array.isArray(rec.defaultParams) && rec.defaultParams.length) {
+    const n = h3wf.normalizeParams(rec.defaultParams, graph);
+    list = n.ok ? n.params : scan.suggested;
   } else {
     list = scan.suggested;
   }
 
-  /* 运行时值：面板填写 / 端口注入的 wfParamValues（text/number 直接下发，素材为绝对路径） */
-  const values = h3wf.isPlainObject(params.wfParamValues) ? params.wfParamValues : {};
+  /* 运行时值：面板填写 / 端口注入的 wfParamValues（兼容算力共享传的 wfValues） */
+  const values = Object.assign(
+    {},
+    h3wf.isPlainObject(params.wfParamValues)
+      ? params.wfParamValues
+      : h3wf.isPlainObject(params.wfValues)
+        ? params.wfValues
+        : {},
+  );
+  /* 提示词兜底：自建工作流里那颗文本 / 提示词参数没被映射（节点 wfParams 为空、或映射表里
+     没有它）时，端口上接的提示词会被**静默丢掉** —— 现场：内置 FL2VA 模板跑出一条
+     prompt="" 的片子，只有翻 /history 才看得出来（用户侧看起来「生成成功」）。
+     只在「参数表里确实有文本参数、而它还没有值」时补调用方的提示词，不做别的注入。 */
+  {
+    const promptText = String(params.prompt == null ? "" : params.prompt).trim();
+    if (promptText) {
+      const textParam = list.find(
+        (p) => p && (String(p.role || "") === "prompt" || String(p.type || "") === "text"),
+      );
+      const cur = textParam ? String(values[textParam.key] == null ? "" : values[textParam.key]).trim() : "";
+      if (textParam && !cur) {
+        values[textParam.key] = promptText;
+        appendConsole(
+          "[wf] 提示词兜底：参数「" + (textParam.label || textParam.key) + "」没有取值，用节点提示词填上",
+        );
+      }
+    }
+  }
   const seed =
     params.seed != null && Number.isFinite(Number(params.seed)) ? Number(params.seed) : null;
 
@@ -7466,6 +8017,34 @@ async function runCustomWorkflow(ctx) {
           .join("；"),
     );
   }
+  /* 自建/社区工作流跑 1080p（>1MP）时自动强化 24G 分块护栏，避免 LowVRAM / FFN 峰值显存溢出 */
+  {
+    const hasHighResH3 = Object.values(applied.graph || {}).some((n) => {
+      if (!n || !h3wf.isPlainObject(n.inputs)) return false;
+      if (!/MiniMaxH3(ImageToVideo|ReferenceToVideo)/i.test(String(n.class_type || ""))) return false;
+      const w = Number(n.inputs.width) || 0;
+      const h = Number(n.inputs.height) || 0;
+      return w * h > 1e6;
+    });
+    if (hasHighResH3) {
+      for (const n of Object.values(applied.graph || {})) {
+        if (!n || !h3wf.isPlainObject(n.inputs)) continue;
+        if (n.class_type === "MiniMaxLowVRAMAttention") {
+          n.inputs.head_chunks = Math.max(8, Number(n.inputs.head_chunks) || 4);
+        } else if (n.class_type === "MiniMaxChunkFeedForward") {
+          n.inputs.chunks = Math.max(4, Number(n.inputs.chunks) || 2);
+        }
+      }
+    }
+  }
+  if (params.forceOutputPrefix) {
+    const safePrefix = String(params.forceOutputPrefix).replace(/[^A-Za-z0-9_\-\/]/g, "_");
+    for (const [nid, node] of Object.entries(applied.graph)) {
+      if (node && h3wf.isOutputClass && h3wf.isOutputClass(node.class_type) && node.inputs && typeof node.inputs === "object") {
+        node.inputs.filename_prefix = `${safePrefix}_${nid}`;
+      }
+    }
+  }
 
   /* 必填下拉空值自愈：旧库记录里残留的空串 combo 会被 ComfyUI 以「Value not in list」拒单，
      随包 JSON 的修不回滚已入列记录，只能在这里按真实 /object_info 补一次。
@@ -7486,6 +8065,7 @@ async function runCustomWorkflow(ctx) {
     collect: true,
     preferredNodeId: outPick.nodeId || "",
     workflowTitle: wfTitle,
+    forceFresh: params.forceFresh === true,
   });
   const meta = res && res.videoMeta;
   if (!meta) {
@@ -7517,9 +8097,30 @@ async function runCustomWorkflow(ctx) {
   } catch {}
   if (sz < 64) throw new Error("output_file_empty_or_too_small: " + outPath);
 
+  const outputsMeta = [];
+  for (const f of (res && res.collected) || []) {
+    const fSrc = comfyOutputPath(comfy, f.filename, f.subfolder || "");
+    if (fSrc && fs.existsSync(fSrc)) {
+      const fDest = exportDir ? await copyOutputToDir(comfy, f.filename, f.subfolder || "", exportDir, f.filename) : fSrc;
+      outputsMeta.push({
+        key: "out_" + (f.nodeId || outputsMeta.length),
+        label: f.nodeTitle || f.classType || "输出",
+        kind: f.kind === "video" || /\.(mp4|webm|mov|gif)$/i.test(f.filename || "") ? "video" : f.kind === "audio" ? "audio" : "image",
+        nodeId: String(f.nodeId || ""),
+        path: fDest,
+      });
+    }
+  }
+  if (!outputsMeta.length) {
+    outputsMeta.push({ key: "out_0", label: "输出", kind: "video", nodeId: String(outPick.nodeId || ""), path: outPath });
+  }
+
+  activeGenerate = null;
+  clearLock();
+  if (typeof ctx.onSuccess === "function") ctx.onSuccess();
   emitProgress({ phase: "generate", nodeId, message: "完成", pct: 100, done: true });
   appendConsole("[job] custom ok path=" + outPath + " bytes=" + sz);
-  return { ok: true, path: outPath, message: "Saved: " + outPath, bytes: sz };
+  return { ok: true, path: outPath, outputs: outputsMeta, message: "Saved: " + outPath, bytes: sz };
 }
 
 /** 「内置图另存为自定义工作流」：用 buildH3Workflow 生成内置 fl2va / r2v 的 API 图，入库存为模板。 */
@@ -7586,7 +8187,11 @@ function vramHooks() {
     keepWarmMs: H3_WARM_IDLE_MS,
     isRunning: () => backendRunning() || comfyHostAlive(),
     isLoaded: () => backendRunning() || comfyHostAlive(),
-    isBusy: () => !!activeGenerate || !!refreshStaleLock(),
+    isBusy: () => {
+      if (activeGenerate) return true;
+      const l = refreshStaleLock();
+      return !!(l && l.host === "h3");
+    },
     soft: async (reason) => {
       const port = curPort();
       appendConsole("[vram] 释放 ComfyUI 显存（" + String(reason || "release") + "）：中断残留 + 卸载全部模型，服务保留");
@@ -8269,7 +8874,34 @@ function ensureComfyFrameSession() {
   return true;
 }
 
+let _comfyEditorCtrl = null;
+function comfyEditorCtrl() {
+  if (!_comfyEditorCtrl) {
+    _comfyEditorCtrl = comfyRuntime.createComfyEditorController({
+      pluginId: PLUGIN_ID,
+      getLibrary: () => workflowLibrary(),
+      getComfyDir: () => comfyDir(loadConfig().installDir),
+      getPort: () => Number(loadConfig().port) || DEFAULT_PORT,
+      ensureRunning: async () => {
+        const cfg = loadConfig();
+        const port = Number(cfg.port) || DEFAULT_PORT;
+        if (await probeComfy(port)) return { ok: true, port };
+        return await startBackend();
+      },
+      onWorkflowSynced: (info) => {
+        if (_comfyReg) _comfyReg.notifyWorkflowSynced(info);
+      },
+      broadcast: (ch, payload) => {
+        if (_comfyReg) _comfyReg.broadcastEvent(ch, payload);
+      },
+    });
+  }
+  return _comfyEditorCtrl;
+}
+
+let _comfyReg = null;
 function openConsoleWindow() {
+  if (_comfyReg) return _comfyReg.openConsoleWindow();
   const ui = ensureUiRuntime();
   const stamp = uiRuntimeStamp(join(h3Root(), "ui"));
   if (consoleWin && !consoleWin.isDestroyed()) {
@@ -8339,6 +8971,9 @@ function openConsoleWindow() {
 }
 
 function closeConsoleWindow() {
+  if (_comfyReg) {
+    try { _comfyReg.closeConsoleWindow(); } catch {}
+  }
   try {
     if (consoleWin && !consoleWin.isDestroyed()) consoleWin.close();
   } catch {}
@@ -8413,6 +9048,9 @@ function clearConsoleLog() {
 }
 
 function removePluginMetaOnly() {
+  if (_comfyReg) {
+    try { _comfyReg.closeConsoleWindow(); } catch {}
+  }
   try {
     if (consoleWin && !consoleWin.isDestroyed()) consoleWin.close();
   } catch {}
@@ -8467,6 +9105,135 @@ function registerH3Ipc(opts) {
   ensureUiRuntime();
   refreshStaleLock();
   startGpuPolling();
+
+  _comfyReg = comfyConsole.registerComfyPlugin({
+    pluginId: PLUGIN_ID,
+    title: "Minimax H3",
+    subtitle: "本地 16G / 24G 视频方案（ComfyUI 后端 · 支持首尾帧 / 多参考 / 自建工作流）",
+    defaultPort: DEFAULT_PORT,
+    nodeKind: "video_gen",
+    defaultOutputKind: "video",
+    getPort: () => Number(loadConfig().port) || DEFAULT_PORT,
+    getComfyDir: () => comfyDir(loadConfig().installDir),
+    getLibrary: () => workflowLibrary(),
+    enrichWorkflowItem: (item, rec) => enrichWorkflowModelStatus(item, rec && rec.graph),
+    ensureWorkflowModels: (id) => ensureWorkflowModelsForIdOrGraph({ id }),
+    getEditor: () => comfyEditorCtrl(),
+    getStatus: async () => {
+      const st = await statusForUi();
+      const alertBanner = st.sageRequired
+        ? {
+            show: true,
+            warn: !!(st.sageExempt && st.sageExempt.exempt),
+            title: st.sageExempt && st.sageExempt.exempt ? "Sage 加速已豁免" : "Sage 加速未就绪（必须项）",
+            message:
+              (st.sage && (st.sage.detail || st.sage.reason)) ||
+              "未检测到 SageAttention（triton-windows + sageattention），请点击一键补装。",
+            actionId: "installSage",
+            actionLabel: "立即补装 Sage",
+          }
+        : null;
+      return {
+        ...st,
+        config: {
+          optDisableDynamicVram: st.optDisableDynamicVram,
+          optDisableComfyCompiler: st.optDisableComfyCompiler,
+          optVramHeadroomGb: st.optVramHeadroomGb,
+          optReserveVramGb: st.optReserveVramGb,
+          optDisablePinnedMemory: st.optDisablePinnedMemory,
+          optFp16Intermediates: st.optFp16Intermediates,
+          optExpandableSegments: st.optExpandableSegments,
+          optModelTier: st.optModelTier,
+          optCacheRamGb: st.optCacheRamGb,
+          optRebuildOnRamHigh: st.optRebuildOnRamHigh,
+          optArenaThreads: st.optArenaThreads,
+        },
+        alertBanner,
+      };
+    },
+    start: () => startBackend(),
+    stop: () => stopBackend(),
+    forceKill: () => forceKillBackend("manual"),
+    gpuProbe: () => queryGpu(),
+    consoleTail: (n) => consoleTail(n),
+    consoleClear: () => clearConsoleLog(),
+    openComfyUI: (o) => openComfyUiInBrowser(o || {}),
+    setRuntimeConfig: async (patch) => {
+      const p = patch || {};
+      const next = { optVramProfileVer: OPT_VRAM_PROFILE_VER };
+      if (p.optDisableDynamicVram != null) next.optDisableDynamicVram = !!p.optDisableDynamicVram;
+      if (p.optDisableComfyCompiler != null) next.optDisableComfyCompiler = !!p.optDisableComfyCompiler;
+      if (p.optDisablePinnedMemory != null) next.optDisablePinnedMemory = !!p.optDisablePinnedMemory;
+      if (p.optFp16Intermediates != null) next.optFp16Intermediates = !!p.optFp16Intermediates;
+      if (p.optExpandableSegments != null) next.optExpandableSegments = !!p.optExpandableSegments;
+      if (p.optReserveVramGb != null) next.optReserveVramGb = normalizeReserveVramGb(p.optReserveVramGb);
+      if (p.optVramHeadroomGb != null) next.optVramHeadroomGb = normalizeVramHeadroomGb(p.optVramHeadroomGb);
+      if (p.optModelTier != null) next.optModelTier = normalizeModelTier(p.optModelTier);
+      if (p.optCacheRamGb != null) next.optCacheRamGb = Math.max(0, Math.round(Number(p.optCacheRamGb) || 0));
+      if (p.optRebuildOnRamHigh != null) next.optRebuildOnRamHigh = !!p.optRebuildOnRamHigh;
+      if (p.optArenaThreads != null) next.optArenaThreads = Math.max(0, Math.min(64, Math.round(Number(p.optArenaThreads) || 0)));
+      saveConfig(next);
+      return { ok: true };
+    },
+    runSpecialAction: async (actionId) => {
+      if (actionId === "installSage") return installSageAttention({});
+      if (actionId === "downloadW6a8") {
+        const cfg = loadConfig();
+        const safe = isSafeInstallDir(cfg.installDir);
+        if (!safe.ok) return { ok: false, error: "empty_dir", message: "尚未配置 H3 安装目录" };
+        syncScaffoldToInstall(safe.path);
+        const dlScript = join(safe.path, "scripts", "download_models.ps1");
+        if (!fs.existsSync(dlScript)) return { ok: false, error: "no_script" };
+        return runPs(dlScript, ["-ModelTier", "w6a8"], { cwd: safe.path });
+      }
+      return { ok: false, error: "unknown_action" };
+    },
+    runPlayground: async (pl) => {
+      const cfg = loadConfig();
+      const port = Number(cfg.port) || DEFAULT_PORT;
+      const ready = (await probeComfy(port)) ? { ok: true, port } : await startBackend();
+      if (!ready || !ready.ok) return ready || { ok: false, error: "backend_not_ready" };
+      const outDir = join(h3TempOutDir(), "playground");
+      return comfyRuntime.runCustomWorkflow({
+        port: ready.port || port,
+        library: workflowLibrary(),
+        workflowId: pl.workflowId,
+        wfParams: pl.wfParams,
+        wfParamValues: pl.wfParamValues,
+        wfOutputs: pl.wfOutputs,
+        seed: Math.floor(Math.random() * 1e9),
+        outDir,
+        preferredOutputKind: "video",
+        onProgress: (ev) => {
+          if (_comfyReg) _comfyReg.broadcastEvent("comfy:progress", { pluginId: PLUGIN_ID, ...ev });
+        },
+      });
+    },
+    cancelGenerate: () => cancelGenerate(""),
+    runtimeFields: [
+      {
+        key: "optModelTier",
+        label: "权重档位",
+        type: "select",
+        options: [
+          { value: "auto", label: "自动（<20G 优先 W6A8）" },
+          { value: "w6a8", label: "16G 省显存（W6A8 14.9G）" },
+          { value: "int8", label: "24G 标准（INT8 19.5G）" },
+        ],
+      },
+      { key: "optVramHeadroomGb", label: "--vram-headroom (GB)", type: "number", min: 0, max: 16, step: 0.5 },
+      { key: "optReserveVramGb", label: "--reserve-vram (GB)", type: "number", min: 0, max: 16, step: 0.5 },
+      { key: "optCacheRamGb", label: "系统内存缓存下限 (GB)", type: "number", min: 0, max: 128, step: 1 },
+      { key: "optArenaThreads", label: "BLAS/OpenMP 线程上限", type: "number", min: 0, max: 64, step: 1 },
+      { key: "optDisableComfyCompiler", label: "关闭内存图编译 (--disable-comfy-compiler)", type: "boolean" },
+      { key: "optDisableDynamicVram", label: "关闭动态显存 (--disable-dynamic-vram)", type: "boolean" },
+      { key: "optDisablePinnedMemory", label: "禁用锁页内存 (--disable-pinned-memory)", type: "boolean" },
+      { key: "optFp16Intermediates", label: "FP16 中间张量 (--fp16-intermediates)", type: "boolean" },
+      { key: "optRebuildOnRamHigh", label: "任务间内存不回收时重启后端", type: "boolean" },
+      { key: "_actSage", label: "注意力加速", type: "action", actionId: "installSage", buttonLabel: "检测 / 补装 Sage" },
+      { key: "_actW6a8", label: "轻量化权重", type: "action", actionId: "downloadW6a8", buttonLabel: "下载 16G W6A8 权重" },
+    ],
+  });
 
   (async () => {
     const cfg = loadConfig();
@@ -8529,7 +9296,11 @@ function registerH3Ipc(opts) {
       const o = h3wf.isPlainObject(opts) ? opts : {};
       const lib = workflowLibrary();
       const r = lib.list({ force: !!o.force });
-      return { ok: true, items: r.items, groups: r.groups, warnings: r.warnings, stats: r.stats };
+      const items = (r.items || []).map((it) => {
+        const rec = lib.get(it.id);
+        return enrichWorkflowModelStatus(it, rec && rec.graph);
+      });
+      return { ok: true, items, groups: r.groups, warnings: r.warnings, stats: r.stats };
     } catch (e) {
       return { ok: false, error: String((e && e.message) || e) };
     }
@@ -8586,6 +9357,7 @@ function registerH3Ipc(opts) {
       if (!rec) return { ok: false, error: "工作流不存在：" + String(id || "") };
       const s = lib.scan(rec.id);
       const executable = !!(rec.executable !== false && rec.graph);
+      const enriched = enrichWorkflowModelStatus(rec, rec.graph);
       return {
         ok: true,
         record: {
@@ -8599,6 +9371,9 @@ function registerH3Ipc(opts) {
           validation: rec.validation || { status: "unchecked", checkedAt: "" },
           notes: rec.notes || "",
           source: rec.source || {},
+          requiredModels: enriched.requiredModels || [],
+          modelsReady: enriched.modelsReady !== false,
+          presetMeta: enriched.presetMeta || null,
         },
         scan: executable && s ? s.scan : null,
         suggestedParams: executable && s ? s.suggestedParams : [],
@@ -8627,17 +9402,47 @@ function registerH3Ipc(opts) {
       }
       const graph = rec.graph || {};
       const scan = h3wf.scanGraph(graph);
+      const existingParams = Array.isArray(o.params) ? o.params : [];
+      const defaultNorm =
+        Array.isArray(rec.defaultParams) && rec.defaultParams.length
+          ? h3wf.normalizeParams(rec.defaultParams, graph).params
+          : [];
+      let baseParams = existingParams;
+      if (existingParams.length && defaultNorm.length) {
+        const seenSrc = new Set(
+          existingParams
+            .filter((p) => p && p.source && p.source.nodeId && p.source.field)
+            .map((p) => String(p.source.nodeId) + "|" + String(p.source.field)),
+        );
+        const seenKey = new Set(existingParams.filter((p) => p && p.key).map((p) => String(p.key)));
+        const extras = defaultNorm.filter((dp) => {
+          if (!dp || !dp.source || !dp.source.nodeId || !dp.source.field) return false;
+          const sk = String(dp.source.nodeId) + "|" + String(dp.source.field);
+          if (seenSrc.has(sk) || seenKey.has(String(dp.key))) return false;
+          seenSrc.add(sk);
+          seenKey.add(String(dp.key));
+          return true;
+        });
+        if (extras.length) baseParams = existingParams.concat(extras);
+      } else if (!existingParams.length) {
+        baseParams = defaultNorm;
+      }
       const merged = h3wf.syncParamsWithScan(
-        Array.isArray(o.params) ? o.params : [],
+        baseParams,
         graph,
         scan,
       );
+      const enriched = enrichWorkflowModelStatus(rec, graph);
       return {
         ok: true,
         title: rec.title || String(o.id || ""),
         group: rec.group,
         readOnly: !!rec.readOnly,
         executable: true,
+        notes: rec.notes || "",
+        requiredModels: enriched.requiredModels || [],
+        modelsReady: enriched.modelsReady !== false,
+        presetMeta: enriched.presetMeta || null,
         params: merged.params,
         added: merged.added,
         stale: merged.stale,
@@ -8648,6 +9453,13 @@ function registerH3Ipc(opts) {
       };
     } catch (e) {
       return { ok: false, error: String((e && e.message) || e) };
+    }
+  });
+  ipcMain.handle("h3:wfEnsureModels", async (e, id) => {
+    try {
+      return await ensureWorkflowModelsForIdOrGraph({ id: String(id || "") });
+    } catch (err) {
+      return { ok: false, error: "model_download_failed", message: String((err && err.message) || err) };
     }
   });
   ipcMain.handle("h3:wfTemplateExport", async (e, mode) => {
@@ -8703,6 +9515,10 @@ function registerH3Ipc(opts) {
       const n = Number(opts.optReserveVramGb);
       if (Number.isFinite(n) && n >= 0) patch.optReserveVramGb = normalizeReserveVramGb(n);
     }
+    if (opts.optVramHeadroomGb != null) {
+      const n = Number(opts.optVramHeadroomGb);
+      if (Number.isFinite(n) && n >= 0) patch.optVramHeadroomGb = normalizeVramHeadroomGb(n);
+    }
     if (opts.optModelTier != null) {
       patch.optModelTier = normalizeModelTier(opts.optModelTier);
     }
@@ -8724,12 +9540,13 @@ function registerH3Ipc(opts) {
     const cfg = loadConfig();
     return {
       ok: true,
-      optDisableDynamicVram: cfg.optDisableDynamicVram !== false,
+      optDisableDynamicVram: cfg.optDisableDynamicVram === true,
       optDisableComfyCompiler: cfg.optDisableComfyCompiler !== false,
       optDisablePinnedMemory: cfg.optDisablePinnedMemory !== false,
       optFp16Intermediates: cfg.optFp16Intermediates !== false,
       optExpandableSegments: cfg.optExpandableSegments === true,
       optReserveVramGb: normalizeReserveVramGb(cfg.optReserveVramGb),
+      optVramHeadroomGb: normalizeVramHeadroomGb(cfg.optVramHeadroomGb),
       optModelTier: normalizeModelTier(cfg.optModelTier),
       optCacheRamGb: Number(cfg.optCacheRamGb) > 0 ? Math.round(Number(cfg.optCacheRamGb)) : 0,
       optRebuildOnRamHigh: cfg.optRebuildOnRamHigh !== false,
@@ -8782,6 +9599,9 @@ function registerH3Ipc(opts) {
 
 /** 退出时只关控制台窗；后端进程由主进程退出收尾统一结束（main.js 的 before-quit → vramShutdownAll）。 */
 function shutdownH3UiOnly() {
+  if (_comfyReg) {
+    try { _comfyReg.closeConsoleWindow(); } catch {}
+  }
   try {
     if (consoleWin && !consoleWin.isDestroyed()) consoleWin.close();
   } catch {}
@@ -8789,13 +9609,26 @@ function shutdownH3UiOnly() {
   stopGpuPolling();
 }
 
+function getInstalledWeights() {
+  try {
+    const cfg = loadConfig();
+    const cDir = comfyDir(cfg.installDir);
+    return comfyRuntime.listInstalledWeights(cDir).flat || [];
+  } catch {
+    return [];
+  }
+}
+
 module.exports = {
   registerH3Ipc,
   /* MCP 自用回环（mtnode_generate kind:video）：与画布节点同一条生成链、同一把全局音视频锁 */
   generateVideo,
+  postProcessVideo,
   cancelGenerate,
   shutdownH3UiOnly,
   statusForUi,
+  workflowLibrary,
+  getInstalledWeights,
   /* 显存释放钩子：主进程 local-model-vram.js 收进统一编排表（画布节点运行前后 + 顶栏按钮） */
   vramHooks,
   PLUGIN_ID,

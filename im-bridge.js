@@ -210,6 +210,9 @@ function createImBridge(opts) {
       /* muted：播报静音（手机指令照样能进来，只是任务完成不再往手机推）。
          与通道开关分开 —— 「不想被播报吵」不等于「关掉这条通道」。 */
       muted: false,
+      /* canvasBroadcast：画布播报（默认开）—— 画布上的模型节点（视频 / 图片 / 语音…）跑完也往
+         手机推一条。关掉 = 只播报会话完成，画布出片不再打扰。 */
+      canvasBroadcast: true,
       /* agent.sessionId：渲染层那条固定 IM 会话的 id（手机发来的话由它派活）。
          由渲染层建会话后经 setConfig 写进来，重启后据此复用同一条，不另建。
          agent.route：手机消息派给哪条会话 —— "" = 跟随最近一条播报所属的会话（默认，
@@ -249,6 +252,8 @@ function createImBridge(opts) {
           ? "agent"
           : "chat";
       cfg.muted = !!raw.muted;
+      /* 老档缺这个键 = 默认开启（用户口径：画布播报默认开） */
+      cfg.canvasBroadcast = raw.canvasBroadcast !== false;
       /* 运行态不入盘：每次启动从 off 起，由真正连上改写成 online */
       cfg.qq.status = "off";
       cfg.wechat.status = "off";
@@ -932,6 +937,21 @@ function createImBridge(opts) {
     if (!title && !body) return { ok: false, skipped: "empty" };
     const text = normBody(title ? (body ? title + "\n" + body : title) : body);
     const out = [];
+    /* 通道「开着」但没 online（刚启用还在握手 / 掉线重连中 / 报错）过去是静默跳过：
+       手机上没消息、面板审计里也没有任何痕迹，用户只能得出「播报坏了」。现在每条都留一行
+       ok:false 的审计把原因写清楚，面板上看得见「为什么没发出去」。 */
+    const offline = [];
+    if (cfg.qq.enabled && cfg.qq.status !== "online") offline.push("qq");
+    if (cfg.wechat.enabled && cfg.wechat.status !== "online") offline.push("wechat");
+    for (const ch of offline) {
+      audit_("out", ch, text, {
+        ok: false,
+        kind: "push",
+        skipped: "offline",
+        error: "通道未连上（" + (cfg[ch].status || "off") + "），这条播报没有发出去",
+        sessionId,
+      });
+    }
     if (cfg.qq.enabled && cfg.qq.status === "online") {
       const parts = chunkBody(text, SEND_LIMIT.qq);
       let sent = 0;
@@ -981,7 +1001,10 @@ function createImBridge(opts) {
       }
     }
     save();
-    return { ok: out.some((x) => x.ok), channels: out };
+    /* out 为空但存在「开着却没连上」的通道：明确回报 skipped=offline（审计里已有一条 ok:false） */
+    const ret = { ok: out.some((x) => x.ok), channels: out };
+    if (!out.length && offline.length) ret.skipped = "offline";
+    return ret;
   }
 
   /* ══ 对外：状态 / 配置 ══════════════════════════════════════════════════ */
@@ -994,6 +1017,8 @@ function createImBridge(opts) {
       /* 播报静音 + 手机指令落到哪条会话（渲染层建好后写进来，重启后沿用）。
          route 原样回给面板："" = 跟随最近播报、self = IM 会话自己、其它 = 固定会话 id。 */
       muted: !!cfg.muted,
+      /* 画布播报：默认开，关掉后画布模型节点完成不再往手机推 */
+      canvasBroadcast: cfg.canvasBroadcast !== false,
       agent: {
         sessionId: cfg.agent.sessionId || "",
         route: cfg.agent.route || "",
@@ -1063,9 +1088,12 @@ function createImBridge(opts) {
       cfg.agent.mode = p.agent.mode.trim().toLowerCase() === "agent" ? "agent" : "chat";
     }
     if (typeof p.muted === "boolean") cfg.muted = p.muted;
-    /* agent / muted 是「宿主侧」字段：改它们不用重连长连接（重连会白白掐断正在用的通道）。 */
+    if (typeof p.canvasBroadcast === "boolean") cfg.canvasBroadcast = p.canvasBroadcast;
+    /* agent / muted / canvasBroadcast 是「宿主侧」字段：改它们不用重连长连接
+       （重连会白白掐断正在用的通道）。 */
     const hostOnly =
-      Object.keys(p).length > 0 && Object.keys(p).every((k) => k === "agent" || k === "muted");
+      Object.keys(p).length > 0 &&
+      Object.keys(p).every((k) => k === "agent" || k === "muted" || k === "canvasBroadcast");
     if (typeof p.enabled === "boolean") cfg.enabled = p.enabled;
     if (typeof p.prefix === "string") cfg.prefix = p.prefix.slice(0, 8) || "/";
     if (p.qq && typeof p.qq === "object") {

@@ -240,13 +240,11 @@ function fdPaintLabels() {
   if (ui.rep) ui.rep.placeholder = I18n.t("替换为");
   if (ui.repOne) {
     ui.repOne.textContent = I18n.t("替换");
-    ui.repOne.title = I18n.t("替换当前命中（Enter）");
-    ui.repOne.setAttribute("aria-label", I18n.t("替换当前命中（Enter）"));
+    ui.repOne.title = I18n.t("替换当前命中");
   }
   if (ui.repAll) {
     ui.repAll.textContent = I18n.t("全部替换");
     ui.repAll.title = I18n.t("替换本框里的全部命中");
-    ui.repAll.setAttribute("aria-label", I18n.t("替换本框里的全部命中"));
   }
 }
 

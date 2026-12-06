@@ -7,8 +7,8 @@
 ## 1. 这是什么
 
 MTNode 原本只做 MCP **客户端**（`dsh/gateway/mcp-resources.mjs` 连别人的服务器，给自家 Agent 加工具）。
-本模块补上另一半：MTNode 自己作为 MCP **服务端**，对外暴露 17 个工具 ——
-画布 / 应用 / 数据库 / 事实库 / 长任务 / 素材 / 识图 / 窗口操作（`mtnode_gui`）/ 开发调试（`mtnode_dev`），
+本模块补上另一半：MTNode 自己作为 MCP **服务端**，对外暴露工具 ——
+画布 / 应用 / 数据库 / 事实库 / 素材 / 识图 / 窗口操作（`mtnode_gui`）/ 开发调试（`mtnode_dev`），
 以及**媒体生成**（图像 / 音乐 / 语音 / 视频）、**跑节点与整图**、**用户工具节点**、**会话**、
 **只读媒体通道**（`mtnode_media`：元信息 / 音频转写 / 视频抽帧）。
 
@@ -27,7 +27,7 @@ MTNode 原本只做 MCP **客户端**（`dsh/gateway/mcp-resources.mjs` 连别�
 渲染层 renderer/mcp-bridge.js（执行桥）
   │ 复用既有宿主处理函数
   ▼
-handleCanvasEvent / handleDbToolEvent / handleAiFactsToolEvent / handleAssetToolEvent / LT
+handleCanvasEvent / handleDbToolEvent / handleAiFactsToolEvent / handleAssetToolEvent
   / window.MTNodeMcpExtra（跑节点 / 用户工具 / 会话 / 建媒体节点）
   │ window.api.mcpInteract
   ▲ 原路回执
@@ -95,7 +95,7 @@ curl -s http://127.0.0.1:<port>/mcp \
 - 能力位：`tools`（默认 **2 个**：交接 + 展开；共 19 个，`listChanged:true`）、`resources`（3 个静态 + 3 个模板）、`prompts`（3 份）、`logging`。
 - 工具调用失败按 MCP 口径回报：**JSON-RPC 成功 + `result.isError: true`**，错误文本原样给模型；
   协议级 `error` 只用于「方法不存在 / 请求非法」这类真的协议错误。
-- 工具名一律 `mtnode_*` / `lt_*` 前缀，`initialize` 的 `instructions` 里也声明了这条约定 ——
+- 工具名一律 `mtnode_*` 前缀，`initialize` 的 `instructions` 里也声明了这条约定 ——
   与其它 MCP 服务端同时挂载时按前缀区分。
 
 ### 3.0 交接优先：默认只有两个工具
@@ -137,12 +137,11 @@ curl -s http://127.0.0.1:<port>/mcp \
 | `mtnode_catalog` | catalog / **主进程执行** | 否 | **展开**：回完整工具面 + 规范，并给本连接推 `tools/list_changed` |
 | `mtnode_canvas_get` | canvas / `get` | 否 | 节点索引 → 配置 → 正文，`contentHash` 也在这里 |
 | `mtnode_canvas_edit` | canvas / `edit` | 是 | 建 / 连 / 改 / 删 / 分组 / 绘制（`create.kind` 覆盖界面可建的全部节点类型，含 `yue_gen` / `breeze_gen` 这类媒体节点；kind 建好即不可改） |
-| `mtnode_app` | canvas / `app` | 部分 | 应用级动作（含长任务图存取、插件管理） |
+| `mtnode_app` | canvas / `app` | 部分 | 应用级动作（插件管理） |
 | `mtnode_vision` | canvas / `vision` | 否 | 识图子代理 |
 | `mtnode_db` | db / `db` | 部分 | 数据库副本 |
 | `mtnode_manifest` | manifest / `manifest` | 是 | 项目 manifest（`<工程根>/manifest.json`）：资产登记 / `asset_id@rev` / 依赖图 / `stale_plan` 增量重建计划 / 引用校验 |
 | `mtnode_facts` | facts / `facts` | 部分 | 本画布 AI 事实库 |
-| `lt_state` | lt / `lt` | 是 | 长任务本轮状态（只在环节内有归属） |
 | `mtnode_assets` | asset / `asset` | 部分 | 素材库：`list` / `read` / `screenshot` 只读；`create` / `addItem` / `importFile` / `importFiles` / `updateText` / `updateMeta` / `removeItem` / `deleteAsset` 是写（另需「写素材库」许可；删除进回收站、改文本留历史版本） |
 | `mtnode_screenshot` | shot / `shot` | 是 | 截屏标注：先在主窗上问一句，用户点头才冻结鼠标那块屏 → 框选 → 裁剪图上标注（矩形 / 箭头 / 画笔 / 文字 / 编号，每条带备注）→ 回 `{ok, path, markdown, width, height, notes[]}`；`canceled:true` = 用户拒绝（正常收场，不是失败） |
 | `mtnode_generate` | gen / **主进程执行** | 是 | 媒体生成：`kind` = `image` / `music` / `speech` / `video`；回本机绝对路径，默认顺手进素材库 |
@@ -160,7 +159,7 @@ curl -s http://127.0.0.1:<port>/mcp \
 
 | 参数 | 适用 | 语义 |
 | --- | --- | --- |
-| `canvas` | 画布 / 数据库 / 事实库 / 长任务族 | 目标画布：id、精确名称，或 `current`（默认）。省略 = 当前打开的画布 |
+| `canvas` | 画布 / 数据库 / 事实库 | 目标画布：id、精确名称，或 `current`（默认）。省略 = 当前打开的画布 |
 | `baseHash` | `mtnode_canvas_edit`、`mtnode_app` 的写动作 | 上一次 `mtnode_canvas_get` 回执里的 `contentHash`；不一致 → 本次修改被拒 |
 
 这两个参数在服务端被摘出来（不下发给渲染层的插件处理函数）。
@@ -294,7 +293,6 @@ curl -s http://127.0.0.1:<port>/mcp \
 | --- | --- |
 | 不导出 dsh 引擎自带工具（文件 / 命令 / 联网） | 那些能力客户端自己就有；开了等于把主进程的 shell 与文件系统也交出去 |
 | 不导出 `browser_*`（13 个会话浏览器工具） | 那是用户自己的浏览器会话，不交给外部客户端 |
-| 不推进长任务、不替人审批 / 交付 | 长任务的人工环节必须有人的位置；MCP 只读写状态与图定义 |
 | 不替人挑模型与账号 | `mtnode_generate` 用应用里**已配好**的模型 / 本机后端；没配就回明确原因，不猜测、不静默降级 |
 | 不代填凭据、不碰原生对话框 | `mtnode_gui` 只操作页面 DOM：密码输入的凭据只由人给；系统文件选择框、原生菜单、托盘菜单够不着（会明确报错） |
 | 不做局域网 / 公网绑定 | 共识口径是只绑回环；需要远程接入请自行加隧道，并自行承担令牌保管 |

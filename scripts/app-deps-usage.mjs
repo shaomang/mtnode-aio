@@ -269,7 +269,7 @@ const TREES = {
   app: {
     label: '项目根（app.asar 只装 production 闭包）',
     nmDir: 'node_modules',
-    sourceDirs: ['.', 'renderer', 'plugins', 'pet', 'music3', 'h3', 'tts', 'llama', 'remotion',
+    sourceDirs: ['.', 'renderer', 'plugins', 'pet', 'h3', 'tts', 'llama', 'remotion',
       'scripts', 'tools', 'store-saas', 'ext-repo', 'forum', 'test', 'mtnode-agent-skills',
       'guides', 'dsh'],
     sourceSkipPaths: ['dsh/gateway', 'dist', 'dist_check', '.tmp_asar_x', '.dsh-probe', '.git', 'build',

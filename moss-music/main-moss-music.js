@@ -1032,6 +1032,25 @@ async function stopBackend() {
     await killPidTree(pid);
     appendConsole("[stop] backend pid " + pid + " ended");
   }
+  if (!external && process.platform === "win32" && (await probeHealth(port, 800))) {
+    try {
+      const lpid = await new Promise((resolve) => {
+        execFile("netstat.exe", ["-ano", "-p", "TCP"], { windowsHide: true, timeout: 4000 }, (err, stdout) => {
+          if (err) return resolve(0);
+          const re = new RegExp(`:${port}\\s+\\S+\\s+LISTENING\\s+(\\d+)`, "i");
+          for (const line of String(stdout || "").split(/\r?\n/)) {
+            const m = line.match(re);
+            if (m) return resolve(parseInt(m[1], 10) || 0);
+          }
+          resolve(0);
+        });
+      });
+      if (lpid) {
+        appendConsole("[stop] killing orphan port :" + port + " listener pid=" + lpid);
+        await killPidTree(lpid);
+      }
+    } catch {}
+  }
   backendProc = null;
   clearPidMeta();
   saveConfig({ wantRunning: false });
@@ -1232,7 +1251,7 @@ async function generateMossMusic(params) {
     nodeId,
     host: "mossmusic",
     workflowId: params.workflowId || "",
-    kind: "music_gen",
+    kind: "moss_music",
   });
   if (!acq.ok) {
     if (acq.error === "missing_node_id") {
@@ -1707,11 +1726,31 @@ function shutdownMossMusicUiOnly() {
   stopConsoleWatch();
 }
 
+function vramHooks() {
+  return {
+    host: "mossmusic",
+    port: DEFAULT_PORT,
+    isRunning: async () => !!(await probeHealth(Number(loadConfig().port) || DEFAULT_PORT, 1500)),
+    isBusy: () => !!activeJob,
+    soft: async () => {
+      const port = Number(loadConfig().port) || DEFAULT_PORT;
+      try {
+        await postJson(port, "/unload", {}, 20000);
+        return { ok: true, mode: "unload" };
+      } catch (e) {
+        return { ok: false, error: String((e && e.message) || e) };
+      }
+    },
+    hard: async () => stopBackend(),
+  };
+}
+
 module.exports = {
   registerMossMusicIpc,
   generateMossMusic,
   cancelGenerate,
   statusForUi,
+  vramHooks,
   shutdownMossMusicUiOnly,
   PLUGIN_ID,
   DISK_HINT_GB,

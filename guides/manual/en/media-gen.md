@@ -6,8 +6,7 @@ Beyond text and images, MTNode can compose songs, synthesize voiceovers, animate
 
 ## Music & audio
 
-- **MiniMax Music 3**: Combine a style prompt (genre, mood, instruments) with structured lyrics (`[Verse]`, `[Chorus]`) to generate a full track — or leave lyrics blank for instrumental BGM. Roll 1–10 takes and pick the best.
-- **YuE2 Local Music**: Turns lyrics into full vocal + instrumental songs, with optional score planning and zero-shot covers.
+- **YuE2 Local Music**: Turns lyrics into full vocal + instrumental songs, with optional score planning and pure instrumental generation. Supports exact target duration limits (`10–360 s`, leave empty/0 for natural lyric length) plus fine sampling controls (`CFG Scale`, `ODE steps`, `temperature`, `top-p`, `top-k`, `repetition penalty`).
 - **MOSS-Music**: Understands existing songs or videos — extracts timestamped lyrics, mood, structure, and chords, or answers questions about the track.
 - **Audio Spectrum Analysis**: Lightweight, no GPU needed. Detects beats, BPM, bars, and onset curves with a heatmap spectrogram so you can sync edits and Remotion clips cleanly to the beat.
 
@@ -20,10 +19,12 @@ Choose between free local processing or zero-install cloud nodes:
 
 ## Video, talking avatars & local image models
 
-- **MiniMax H3 Video**: Generate clips from first/last frames or multiple character references, or load your own **Custom ComfyUI workflow** under node **⚙ Settings → Workflow source**.
+- **MiniMax H3 Video**: Generate clips from first/last frames (`FL2VA`) or multiple character/audio/video references (`R2V`) across `480p`, `720p`, and `1080p`, or pick built-in / community / custom ComfyUI workflows straight from the dropdown under node **⚙ Settings**.
 - **Video Upscale & Video Interpolate**: Standalone post-processing nodes to upscale clips toward 4K or smooth frame rates (2x / 4x).
 - **InfiniteTalk & SoulX Avatars**: Turn a portrait (or source video) plus a voice track into a lip-synced talking video.
 - **FLUX 3 Image Klein & Qwen Image 2.1**: High-quality local image generation with multi-reference editing, mask inpainting, and transparent backgrounds.
+
+> **Low VRAM or want parallel batches?** All 8 local media and image nodes include a **☁ Cloud** toggle in the node header connected to [Compute sharing (Compute Center)](#compute-sharing) — run heavy models without upgrading your laptop GPU or waiting in your local single-GPU queue.
 
 ## Remotion motion video
 
@@ -37,7 +38,7 @@ Open **Plugins** from the top bar. Every local plugin card works the same way:
 
 1. **Install / Reinstall**: Click **Install** to open the guided install window, pick a folder, and let MTNode handle the steps (closing the window keeps installation running in the background). Already downloaded big model weights? Use **Locate weights…** inside the install window to move them in without re-downloading.
 2. **Enable / Disable**: Click **Enable** to start the backend quietly in the background with no pop-up terminal windows; click **Disable** when you want your GPU memory back.
-3. **Console**: Open the plugin's console window for test generation, voice libraries, or custom ComfyUI workflows. Closing the console does not stop the background service.
+3. **Console**: Open the plugin's console window for test generation, voice libraries, or custom ComfyUI workflows (aligned with MTNode's sharp HUD console style). Closing the console does not stop the background service.
 4. **Logs & one-click cache cleanup**: Click the **ⓘ** badge at the top-right of any plugin card to view live status, GPU usage, logs, and **Output cache** — clean up old temporary renders (choose **Keep last 7 days** or **Clean all**) without touching model weights or environments.
 5. **Uninstall**: Open the install window and click **Uninstall** at the bottom. You'll see exactly what is removed and what is kept before confirming.
 

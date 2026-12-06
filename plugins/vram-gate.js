@@ -4,7 +4,7 @@
  * 避免新装的人装完才发现跑不起来）。
  *
  * 口径（用户共识，改动前先回读这一节）：
- *   · 名单与门槛只在这里一份：minimax-music3 24G · moss-music 12G（8B 音乐理解 Instruct 模型，
+ *   · 名单与门槛只在这里一份：moss-music 12G（8B 音乐理解 Instruct 模型，
  *     Thinking 档与全精度档都已移除，只剩 int8 16G / int4 12G，见 moss-music/main-moss-music.js 的模型 / 量化档口径）·
  *     yue2-local 16G · minimax-h3 16G（H3 由用户后续追加，门槛 16G）。
  *   · 比较的是**读数**：读得到显卡显存（nvidia-smi，多卡取最大那张）且最大显存 < 门槛 → 不达标。
@@ -26,14 +26,31 @@ const path = require("path");
 
 /** 插件 id（目录 id，不是 kind）→ 最低显存（GB）。单一真源，别在别处再抄一份。 */
 const PLUGIN_VRAM_GB = {
-  "minimax-music3": 24,
   /* 8B 音乐理解 Instruct 模型：Thinking 档与全精度档都已移除，最低档 int4 需 12GB（int8 需 16GB） */
   "moss-music": 12,
   "yue2-local": 16,
   "minimax-h3": 16,
 };
 
-/** 默认读数缓存 TTL（毫秒）。 */
+/** 已接入算力共享适配器的本地插件 id（可由远端节点代跑，无需本机达标显存）。 */
+const REMOTE_COMPUTE_MODELS = new Set([
+  "minimax-h3",
+  "video-upscale-local",
+  "video-interp-local",
+  "qwen-image-local",
+  "flux3-klein-local",
+  "breeze-tts-local",
+  "yue2-local",
+  "infinitetalk-local",
+  "soulxflashhead-local",
+  "moss-music",
+]);
+
+function isRemoteSupported(id) {
+  return REMOTE_COMPUTE_MODELS.has(String(id || ""));
+}
+
+/** 读数缓存 TTL（毫秒）。 */
 const VRAM_TTL_MS = 20000;
 
 /** 已装判据的文件：安装目录里有它就当「这台机器上装过」 */
@@ -110,6 +127,7 @@ function createVramGate(opts) {
   const o = opts && typeof opts === "object" ? opts : {};
   const readGpu = typeof o.readGpu === "function" ? o.readGpu : async () => ({ available: false, cards: [] });
   const isInstalled = typeof o.isInstalled === "function" ? o.isInstalled : () => false;
+  const hasRemoteCompute = typeof o.hasRemoteCompute === "function" ? o.hasRemoteCompute : () => false;
   const ttlMs = asNum(o.ttlMs) == null ? VRAM_TTL_MS : Number(o.ttlMs);
   const now = typeof o.now === "function" ? o.now : Date.now;
   let cache = null; /* { at, state } */
@@ -146,11 +164,19 @@ function createVramGate(opts) {
     const required = minVramGb > 0;
     const vram = await vramState(false);
     const installed = required ? !!isInstalled(raw) : false;
+    const remoteSupported = isRemoteSupported(id);
+    const remoteReady = remoteSupported && !!hasRemoteCompute(id);
     let enough = true;
     let reason = "";
     if (required && vram.state === "ok" && asNum(vram.vramGb) != null && vram.vramGb < minVramGb) {
       enough = false;
       reason = "vram_low";
+    }
+    const hide = required && !enough && !installed && !remoteReady;
+    let notice = "";
+    if (required && !enough) {
+      if (remoteReady && !installed) notice = "本机显存不足 · 已接入远程共享算力";
+      else if (installed) notice = "本机显存可能不足";
     }
     return {
       id,
@@ -158,9 +184,11 @@ function createVramGate(opts) {
       required,
       vram,
       installed,
+      remoteSupported,
+      remoteReady,
       vramOk: enough,
-      hide: required && !enough && !installed,
-      notice: required && !enough && installed ? "本机显存可能不足" : "",
+      hide,
+      notice,
     };
   }
 
@@ -177,10 +205,12 @@ function createVramGate(opts) {
 
 module.exports = {
   PLUGIN_VRAM_GB,
+  REMOTE_COMPUTE_MODELS,
   VRAM_TTL_MS,
   READY_MARKERS,
   minVramGbOf,
   hasRequirement,
+  isRemoteSupported,
   gpuStateOf,
   dirLooksInstalled,
   createVramGate,

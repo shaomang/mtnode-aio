@@ -44,6 +44,10 @@ install -m 644 "$SRC/relay.mjs" /opt/mtnode-store/relay.mjs
 install -m 644 "$SRC/relay-key.mjs" /opt/mtnode-store/relay-key.mjs
 # 应用封面缩略图内核（被 server.mjs import，漏传即 Cannot find module './thumb.mjs'）
 install -m 644 "$SRC/thumb.mjs" /opt/mtnode-store/thumb.mjs
+# 算力共享（Phase 0/1：信令 WS / 多规则定价 / 市场 / 鲸圆币托管 / 临时加密兜底槽）
+install -m 644 "$SRC/compute-bridge.mjs" /opt/mtnode-store/compute-bridge.mjs
+install -m 644 "$SRC/compute-oss.mjs" /opt/mtnode-store/compute-oss.mjs
+install -m 644 "$SRC/compute-pricing.mjs" /opt/mtnode-store/compute-pricing.mjs
 # 管理台（独立界面，站点不设入口，仅微信扫码 + 白名单账号可登录）：
 #   · /opt/mtnode-store/admin  → 服务自身 GET /admin/ 用（本机 curl 自检与兜底）
 #   · /var/www/mtnode/admin    → nginx 静态目录，对外走 https://mt-agent.com/mtnode/admin/

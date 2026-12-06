@@ -152,7 +152,9 @@ function mergeManagedProvider(configPath, item, opts) {
     if (item.apiKey) next.apiKey = item.apiKey;
     if (item.type && !next.type) next.type = item.type;
     if (item.source && !next.source) next.source = item.source;
-    if (item.name && !String(next.name || "").trim()) next.name = item.name;
+    if (item.name && (!String(next.name || "").trim() || (Array.isArray(item.legacyNames) && item.legacyNames.includes(String(next.name || "").trim())))) {
+      next.name = item.name;
+    }
     if (typeof item.vision === "boolean" && next.vision == null) next.vision = item.vision;
     if (managedModels) {
       const field = String(item.managedField || o.managedField || "llamaManagedModels");

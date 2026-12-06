@@ -36,8 +36,6 @@ const PLUGIN_CFG = {
   /* 已移除、但老机器上还留着安装目录的插件：**必须有这一行**，否则认不出它有「自己的目录」，
      安装 / 修复链会把它当成窗口插件（dir 空串）→ 宿主报 empty_dir。见 PLUGIN_SUBDIR 的说明。 */
   asr: "asr/config.json",
-  "minimax-music3": "music3/config.json",
-  music3: "music3/config.json",
   "yue2-local": "yue/config.json",
   yue2: "yue/config.json",
   yue: "yue/config.json",
@@ -77,7 +75,7 @@ const PLUGIN_CFG = {
 
 /** 插件 id / 别名 → **默认子目录名**。有名字 = 「安装时要目录的插件」，
  *  默认安装目录 = 插件根目录 + 这个名字（本轮共识：沿用用户现有目录名）。
- *  7 个本地后端插件正好对应 main.js 注册的那 7 套宿主（music3/yue/h3/llama/
+ *  本地后端插件正好对应 main.js 注册的各套宿主（yue/h3/llama/
  *  breeze/remotion）—— 加新后端时在这里补一行即可，别在别处再写一份。
  *  asr 也在这里：它随 1.5.x 从插件目录移除了，但**老机器上还留着 asr/config.json + 安装目录**，
  *  而它有自己的目录与修复链（别处只把空目录当「没装」处理）；不列在这里的话
@@ -86,8 +84,6 @@ const PLUGIN_CFG = {
  *  它已装的那份靠 PLUGIN_CFG + 用户配置里设过的 installDir 认路（卸载用）。 */
 const PLUGIN_SUBDIR = {
   asr: "asr",
-  "minimax-music3": "music",
-  music3: "music",
   "yue2-local": "yue2",
   yue2: "yue2",
   /* yue 这一行**只为旧现场兼容**：历史上 yue/main-yue.js 的 PLUGIN_ID 写过短名 "yue"，
@@ -274,7 +270,7 @@ function createPluginRoot(opts) {
   }
 
   /** 有目录的插件清单：哪些已设、目录还在不在（推断与界面展示共用一份现场）。
-   *  按**配置文件**去重：一个插件有多个别名（music3 / minimax-music3 同一份配置），
+   *  按**配置文件**去重：一个插件有多个别名（yue2 / yue 同一份配置），
    *  只算一次，否则推断的「几个插件同属一个父目录」会被别名灌水。 */
   function entries() {
     const dd = dataDir();

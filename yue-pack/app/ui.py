@@ -1,10 +1,12 @@
 """YuE2 的 Gradio 入口（宿主唯一认的 `python -m app.ui`）。
 
 与 music3-pack/app/ui.py 同一套契约：模块级唯一的引擎实例 + 单函数 `run_generate`，
-参数顺序与宿主下发的 8 槽 data 严格一致：
+参数顺序与宿主下发的 8–11 槽 data 严格一致（后三项是可选的 9–11 槽，宿主按
+`/gradio_api/info` 探测到才有；老宿主只发前 8 槽，缺省值等价于 full / 空谱 / 默认引导）：
 
-    data = [ 提示词(style), 歌词(lyrics), 时长秒(durationSec), 种子(seed),
-             输出目录(outputDir), 输出文件名(filename), 模型路径(modelDir), 显存 offload ]
+    data = [ 提示词(style), 歌词(lyrics), 时长秒(durationSec，仅记录), 种子(seed),
+             输出目录(outputDir), 输出文件名(filename), 模型路径(modelDir), 显存 offload,
+             思维链档位(cot), ABC 乐谱(abc), 引导强度(cfgScale) ]
 
 推理与进度全部复用 `app/engine.py`：模块级 `YuE2Engine` 懒加载并常驻，进度走引擎自己的
 `Progress` 总线（与 HTTP 服务的 `/progress` 同一份口径），产物落调用方给的 `outputDir`。
@@ -139,6 +141,17 @@ def _clip(s: str, n: int = 160) -> str:
     return t if len(t) <= n else t[: n - 1] + "…"
 
 
+def _norm_cfg_scale(raw) -> float | None:
+    """引导强度槽：0 / 空 / 非数 = 不传（交给 yue2 自己的默认），其余夹到 (0.1, 20]。"""
+    try:
+        v = float(raw)
+    except (TypeError, ValueError):
+        return None
+    if not (v > 0):
+        return None
+    return max(0.1, min(20.0, v))
+
+
 def _attention_hint(exc: BaseException) -> str:
     """生成失败的中文文案：注意力档位问题就补一句档位 + 排查口径（别的失败不打扰）。"""
     text = str(exc)
@@ -163,13 +176,25 @@ def _log_generate_inputs(
     seed: int,
     output_dir: str,
     filename: str,
+    cot: str = "full",
+    abc: str = "",
+    cfg_scale: float | None = None,
+    extra: dict | None = None,
 ) -> None:
     """打印 + 落 sidecar，方便 MTNode 控制台 / 安装目录核对实际入参。"""
     s = str(style or "")
     l = str(lyrics or "")
+    dur_num = float(duration_sec or 0) if str(duration_sec or "").strip() else 0.0
+    dur_txt = (
+        f"{int(round(dur_num))}s(max_tokens={int(round(max(10.0, min(360.0, dur_num)) * 25))})"
+        if dur_num > 0
+        else "auto(max 360s)"
+    )
+    extra_keys = ",".join(sorted(str(k) for k in (extra or {}).keys())) or "-"
     line = (
         f"[run_generate] style={len(s)}c lyrics={len(l)}c "
-        f"dur={duration_sec} seed={seed} file={filename or '-'}"
+        f"dur={dur_txt} seed={seed} cot={cot} abc={len(str(abc or ''))}c "
+        f"cfg={'-' if cfg_scale is None else cfg_scale} extra={extra_keys} file={filename or '-'}"
     )
     print(line, flush=True)
     print(f"[run_generate] style_head={_clip(s)}", flush=True)
@@ -255,10 +280,26 @@ def run_generate(
     filename: str,
     modelDir: str,
     offload: bool,
+    cot: str = "full",
+    abc: str = "",
+    cfgScale: float = 0,
+    extraJson: str = "",
     progress: gr.Progress = gr.Progress(),
 ) -> tuple[str | None, str]:
     try:
-        _log_generate_inputs(style, lyrics, durationSec, seed, outputDir, filename or "")
+        extra_parsed: dict = {}
+        if isinstance(extraJson, str) and extraJson.strip():
+            try:
+                loaded = json.loads(extraJson)
+                if isinstance(loaded, dict):
+                    extra_parsed = loaded
+            except Exception as exc:  # noqa: BLE001 - 非法 JSON 不阻断主流程
+                print(f"[run_generate] warn: extraJson 解析失败，已忽略：{str(exc)[:120]}", flush=True)
+
+        _log_generate_inputs(
+            style, lyrics, durationSec, seed, outputDir, filename or "",
+            cot=cot, abc=abc, cfg_scale=_norm_cfg_scale(cfgScale), extra=extra_parsed,
+        )
         _apply_model_dir(modelDir)
         out_dir = Path(str(outputDir or DEFAULT_OUTPUT_DIR)).expanduser()
         print(
@@ -267,12 +308,26 @@ def run_generate(
             flush=True,
         )
 
-        req = {
+        req: dict = {
             "style": style,
             "lyrics": lyrics,
+            "cot": cot,
+            "abc": abc,
             "seed": int(seed),
             "outputDir": str(out_dir),
         }
+        try:
+            dur_val = float(durationSec)
+        except (TypeError, ValueError):
+            dur_val = 0.0
+        if dur_val > 0:
+            req["durationSec"] = dur_val
+        cfg = _norm_cfg_scale(cfgScale)
+        if cfg is not None:
+            req["cfgScale"] = cfg
+        for k in ("odeSteps", "temperature", "topP", "topK", "repetitionPenalty"):
+            if k in extra_parsed and extra_parsed[k] is not None:
+                req[k] = extra_parsed[k]
 
         # 引擎在后台线程跑，处理器线程轮询引擎自己的进度总线（/progress 同一份数据）
         box: dict = {}
@@ -343,7 +398,7 @@ def build_ui() -> gr.Blocks:
                 placeholder="[verse] …\n[chorus] …",
             )
         with gr.Row():
-            duration_sec = gr.Slider(10, 150, value=60, step=1, label="durationSec (sec，仅记录)")
+            duration_sec = gr.Slider(0, 360, value=0, step=1, label="durationSec (最大时长秒，0=自动/最长360s)")
             seed = gr.Number(value=7, precision=0, label="seed")
         with gr.Row():
             output_dir = gr.Textbox(label="output_dir", value=str(DEFAULT_OUTPUT_DIR))
@@ -355,6 +410,28 @@ def build_ui() -> gr.Blocks:
                 info="本地 models/m-a-p__YuE2-3B；留空 = 交给 yue2 按 repo id 解析缓存",
             )
             offload = gr.Checkbox(value=True, label="offload（YuE2 无此开关，仅记录）")
+        with gr.Row():
+            cot = gr.Radio(
+                choices=["full", "melody", "off"],
+                value="full",
+                label="cot（思维链档位：full 质量最好 / melody 更快 / off 仅按提示词）",
+            )
+            cfg_scale = gr.Number(
+                value=0,
+                precision=2,
+                label="cfgScale（引导强度 0.1-20，0 = 用后端默认；官方建议试 1.2）",
+            )
+        extra_json = gr.Textbox(
+            value="",
+            label="extraJson（可选 JSON：odeSteps / temperature / topP / topK / repetitionPenalty）",
+            placeholder='{"odeSteps": 32, "temperature": 1.0}',
+        )
+        abc = gr.Textbox(
+            label="abc (可选，自带 ABC 乐谱：cot=melody 做翻唱，cot=full 连和声一起给)",
+            lines=5,
+            value="",
+            placeholder="X:1\nT:…\nM:4/4\nL:1/8\nK:C\n…",
+        )
         btn = gr.Button("Generate", variant="primary")
         audio_out = gr.Audio(label="preview", type="filepath")
         log = gr.Textbox(label="status", lines=7)
@@ -369,6 +446,10 @@ def build_ui() -> gr.Blocks:
                 filename,
                 model_dir,
                 offload,
+                cot,
+                abc,
+                cfg_scale,
+                extra_json,
             ],
             outputs=[audio_out, log],
             concurrency_limit=1,

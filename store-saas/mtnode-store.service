@@ -39,6 +39,7 @@ Environment=MTNODE_APPS_WEB_DIR=/var/www/mtnode/apps
 # 前缀 "-" = 文件不存在时也允许启动，避免首次部署失败。
 EnvironmentFile=-/etc/mtnode-store.env
 ExecStart=/usr/bin/node /opt/mtnode-store/server.mjs
+LimitNOFILE=65536
 Restart=always
 RestartSec=2
 User=root

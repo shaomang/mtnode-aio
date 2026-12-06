@@ -1020,7 +1020,6 @@ function plugRootWarn(msg) {
    桥的名字一一对应 preload.js：<api>Status / Start / Stop / Install / CancelInstall /
    PickInstallDir / Open / Close / ConsoleTail / UpdateRuntime。 */
 const BACKEND_PLUGIN_SPECS = {
-  music3: { key: "music3", api: "music3", hasService: true, update: true },
   yue2: { key: "yue2", api: "yue2", hasService: true, update: true },
   h3: { key: "h3", api: "h3", hasService: true, update: true },
   llama: { key: "llama", api: "llama", hasService: true },
@@ -1079,10 +1078,9 @@ function backendSpecById(id) {
 }
 /* 安装窗的插件 id：与主进程 installHost 的 registry key 同源。
    后端插件：spec.key 加 -local（llama-local / breeze-tts-local /
-   minimax-h3 / minimax-music3 / yue2-local / remotion）—— 由 installTargetIdOf 统一给出；
+   minimax-h3 / yue2-local / remotion）—— 由 installTargetIdOf 统一给出；
    窗口插件与桌宠：直接用它们自己的 id。 */
 const BACKEND_INSTALL_IDS = {
-  music3: "minimax-music3",
   yue2: "yue2-local",
   h3: "minimax-h3",
   llama: "llama-local",
@@ -1283,7 +1281,7 @@ async function refreshBackendPluginCard(root, spec, opts) {
       } else if (mode === "own") {
         toast(I18n.t("已换到端口 ") + String(r.port || "") + I18n.t("；点「启用」启动这一份"), "ok");
       } else {
-        toast(I18n.t("已改为继续使用端口上那份 llama.cpp"), "ok");
+        toast(I18n.t("已改为继续使用端口上那份本地大模型服务"), "ok");
       }
       repaint();
     };
@@ -1319,10 +1317,7 @@ async function refreshBackendPluginCard(root, spec, opts) {
      状态行（显存门槛 / 启动失败原因 / 后端提示）与角标整块下线，元素与样式都已删除。
      卡片上只允许「图标封面 · 已装勾角标(无字) · 标题 · 版本号 · 动作按钮」这五样。 */
 }
-async function refreshMusic3PluginCard(root) {
-  return refreshBackendPluginCard(root, BACKEND_PLUGIN_SPECS.music3);
-}
-/* ── YuE2 本地音乐（应用插件 kind yue2）：与 Music3 同族，卡片 = 安装 / 启用 / 控制台 ── */
+/* ── YuE2 本地音乐（应用插件 kind yue2）：卡片 = 安装 / 启用 / 控制台 ── */
 async function refreshYuePluginCard(root) {
   return refreshBackendPluginCard(root, BACKEND_PLUGIN_SPECS.yue2);
 }
@@ -1403,7 +1398,7 @@ async function refreshQwenImagePluginCard(root) {
 /* ---- MOSS-Music 本地音乐理解（kind mossmusic，id moss-music；宿主
    moss-music/main-moss-music.js）：卡片三颗按钮 = 安装 / 重装 · 启用 / 停用 · 控制台。
    安装开的是通用安装窗（步骤表真源 moss-music-pack/steps.json）；「启用」静默起它自己那份
-   后端（8790，与 H3 / Music3 / YuE2 互斥由全局生成锁保证）。后端**有意常驻**：
+   后端（8790，与 H3 / YuE2 互斥由全局生成锁保证）。后端**有意常驻**：
    关 MTNode 不停它，下次启动直接复用。 */
 async function refreshMossMusicPluginCard(root) {
   return refreshBackendPluginCard(root, BACKEND_PLUGIN_SPECS.mossmusic, {
@@ -1483,15 +1478,14 @@ function pluginCatalogHint(cat) {
 }
 
 /* ============ 插件显存门槛（本轮需求：显存不够的本地后端插件直接隐藏） ============
-   名单与门槛的唯一真源在主进程 plugins/vram-gate.js：minimax-music3 24G ·
-   yue2-local 16G · minimax-h3 16G。分工：
+   名单与门槛的唯一真源在主进程 plugins/vram-gate.js：minimax-h3 16G ·
+   yue2-local 16G。分工：
      · 主进程目录（appPluginsCatalog）已经把「显存不足且没装过」的插件滤掉了 —— 卡片、画布
        节点菜单、S.plugins 快照（节点未装警示条）都因此自动同步，渲染层不必各处再判一次；
      · 这一份不滤的现状（appPluginsVramState）只给两件事用：卡片上「本机显存可能不足」的标注，
        和对话框底部那个**低频找回入口**（「显示不支持的插件」，默认关，状态只在本次运行内存里）。
    ​口径三句话：读不到显存 → 照常显示；已装的 → 照常显示 + 标注；其余 → 藏。 */
 const PLUGIN_VRAM_KNOWN_KINDS = {
-  music3: "minimax-music3",
   yue2: "yue2-local",
   /* H3（本地视频生成）：门槛 16G（真源 plugins/vram-gate.js） */
   h3: "minimax-h3",
@@ -1510,7 +1504,7 @@ function pluginVramIdOf(item) {
   if (id && id.indexOf("user-plugin:") === 0) return "";
   const kind = String(p.kind || p.handler || "");
   if (PLUGIN_VRAM_KNOWN_KINDS[kind]) {
-    /* 目录里两种 id 都可能出现（minimax-music3 / music3）——门槛表只认目录 id */
+    /* 目录里两种 id 都可能出现（yue2-local / yue2）——门槛表只认目录 id */
     return PLUGIN_VRAM_KNOWN_KINDS[kind];
   }
   return id;
@@ -1579,7 +1573,6 @@ function pluginVramHiddenItem(id, name) {
 function pluginVramHiddenItems() {
   if (_showUnsupportedPlugins !== true) return [];
   const known = [
-    ["minimax-music3", "Minimax Music 3"],
     ["yue2-local", "YuE2 本地音乐"],
     ["minimax-h3", "Minimax H3"],
   ];
@@ -2021,7 +2014,6 @@ function repaintPluginCard(card, item) {
   const k = (item && (item.kind || item.handler)) || "";
   const map = {
     pet: refreshPetPluginCard,
-    music3: refreshMusic3PluginCard,
     yue2: refreshYuePluginCard,
     h3: refreshH3PluginCard,
     remotion: refreshRemotionPluginCard,
@@ -2271,10 +2263,10 @@ async function openAppPluginsDialog() {
             handler: "llama",
             icon: "llama-local.png",
             version: "1.0.0",
-            title: { zh: "llama.cpp 本地模型", en: "llama.cpp Local Models" },
+            title: { zh: "本地大模型", en: "Local LLM" },
             subtitle: {
-              zh: I18n.t("基于 llama.cpp 的本地 GGUF 模型管理：指定目录安装、国内镜像、多模型显存管理、OpenAI 兼容 API。"),
-              en: "llama.cpp local GGUF model manager with CN mirrors and VRAM management.",
+              zh: I18n.t("本地大模型工作台：模型探索与量化选择、显存适配评估、国内高速下载、自动接入会话与 OpenAI 兼容 API。"),
+              en: "Local LLM workstation: model discovery & quantization picker, VRAM fit estimation, CN-first downloads, chat integration & OpenAI-compatible API.",
             },
                         compatible: true,
             installed: true,
@@ -2367,11 +2359,6 @@ async function openAppPluginsDialog() {
     card._repaint = () => repaintPluginCard(card, card._pluginItem || item);
     if (item.kind === "pet" || item.handler === "pet") {
       refreshPetPluginCard(card);
-    } else if (item.kind === "music3" || item.handler === "music3") {
-      if (window.api && window.api.onMusic3ConsoleChanged) {
-        offs.push(window.api.onMusic3ConsoleChanged(() => refreshMusic3PluginCard(card)));
-      }
-      refreshMusic3PluginCard(card);
     } else if (item.kind === "yue2" || item.handler === "yue2") {
       if (window.api && window.api.onYueConsoleChanged) {
         offs.push(window.api.onYueConsoleChanged(() => refreshYuePluginCard(card)));

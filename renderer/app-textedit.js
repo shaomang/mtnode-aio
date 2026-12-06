@@ -846,7 +846,7 @@ function teRenderToolbar() {
   find.className = "rv-tool";
   find.id = "textEditFindBtn";
   find.textContent = "⌕";
-  find.title = I18n.t("查找与替换（Ctrl+F）");
+  find.title = I18n.t("查找与替换");
   find.addEventListener("mousedown", (ev) => ev.preventDefault());
   find.onclick = (ev) => {
     ev.preventDefault();

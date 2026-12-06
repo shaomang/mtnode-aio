@@ -67,8 +67,6 @@ export const PURE_DROP_TOOLS = Object.freeze([
   'audio_transcribe',
   'audio_subtitle',
   'ffmpeg',
-  /* 长周期任务状态（longtask-plugin.mjs）：只有状态机环节接得住 */
-  'lt_state',
   /* 会话自己的浏览器（browser-plugin.mjs）：MTNode 自带的那台 Edge/Chrome，整族摘掉 */
   'browser_launch',
   'browser_snapshot',
@@ -83,6 +81,26 @@ export const PURE_DROP_TOOLS = Object.freeze([
   'browser_network',
   'browser_help',
   'browser_release',
+  /* 纯净模式只留 9 只核心基础能力（read/write/edit/glob/grep/pwsh/bash/web_search/web_fetch/read_image），
+     引擎自带的重型编排 / 冗余编辑器 / 技能目录与非基础工具一并摘除 */
+  'workflow',
+  'str_replace_editor',
+  'skill',
+  'subagent',
+  'subagent_fork',
+  'list_agents',
+  'send_message',
+  'interrupt_agent',
+  'create_goal',
+  'get_goal',
+  'update_goal',
+  'todo_write',
+  'ask_user_question',
+  'job_list',
+  'job_output',
+  'job_kill',
+  'working_directory',
+  'exit_plan_mode',
 ])
 
 /** 本台运行时是否跑纯净模式的裁工具档。 */
@@ -103,19 +121,24 @@ export const HIDEABLE_TOOLS = Object.freeze([
   'mtnode_canvas_edit',
   'mtnode_canvas_get',
   'mtnode_db',
+  'mtnode_manifest',
+  'mtnode_screenshot',
   'mtnode_vision',
+  /* 引擎自带（按轮 / chatSlim 可裁，不含 mtnode_recall） */
+  'skill',
+  'str_replace_editor',
+  'workflow',
+  'exit_plan_mode',
+  'working_directory',
   /* 本地媒体（media-plugin.mjs）：转写靠宿主语音服务、ffmpeg 会起子进程，
      两项各自对应一个许可位（media_asr / media_ffmpeg），被拒就整只不注册。
      audio_subtitle（字幕：cues + SRT/VTT）与 audio_transcribe 同属 media_asr。 */
   'audio_transcribe',
   'audio_subtitle',
   'ffmpeg',
-  /* 长周期任务状态工具（app-longtask.js 造的伪节点之外一律不注册）；
-     lt_memory 已下线 —— 长期记忆的沉淀改走 mtnode_facts（AI 事实库）。 */
-  'lt_state',
   /* 会话自己的浏览器（browser-plugin.mjs 的注册口）：整族一起裁才有意义 ——
      某个入口被拒时剩下的也就干不成活，所以一族一个判据（整族不注册）。
-     画布节点 / 长任务未授权环节走 MTNODE_NO_BROWSER（纯净轮不在这条闸上：它的
+     画布节点走 MTNODE_NO_BROWSER（纯净轮不在这条闸上：它的
      PURE_DROP_TOOLS 里本就有 browser_* 整族，注册照挂、可见集里没有），
      整档闸在插件里先判；这里留着是为了让「工具许可被拒」也能落到同一份白名单上。 */
   'browser_launch',

@@ -76,7 +76,6 @@ const QA_GEN_KINDS = [
   "infinitetalk_gen",
   "soulxflashhead_gen",
   "remotion",
-  "music_gen",
   "yue_gen",
   "breeze_gen",
 ];
