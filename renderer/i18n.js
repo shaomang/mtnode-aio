@@ -17044,6 +17044,23 @@
     "暂存并关闭检阅弹窗（Esc），已修改内容保留": "Keep changes & close review modal (Esc)",
     "暂无待检阅的修订建议": "No pending revision suggestions",
     "上方勾选通用 Skill（支持全选/全取消）与分割线下方特定模型单选后，点击「⚡ 按勾选Skill分析」。分析将在后台运行（左下角队列可看进度，可随时关闭窗口），完成后按钮右侧会亮起绿色呼吸灯「开始修订」。": "Select skills and click '⚡ 按勾选Skill分析'. Runs in background (see bottom-left queue); when done, pulsing green 'Start Revision' appears beside it.",
+    "对比 v1 原文 → v": "Diff v1 Original -> v",
+    " · 鼠标悬停任意修改文本块，右侧显示对应审批原因与理由（点击可钉选）": " · Hover any changed block to see its approval reason on the right (click to pin)",
+    "悬停在右侧查看该段修改原因 · 点击钉选/取消钉选": "Hover to view reason on the right · Click to pin/unpin",
+    "修改原因与审批理由": "Change Reasons & Approvals",
+    "取消钉选": "Unpin",
+    "本处改动说明：": "Edit rationale: ",
+    "诊断理由：": "Diagnosis reason: ",
+    "审批补充要求：": "User instruction: ",
+    "已钉选改动块": "Pinned Diff Block",
+    "当前悬停改动块": "Hovered Diff Block",
+    "未定位到唯一审批条目，以下为本版关联的全部已审批修改项：": "No single unique item matched; showing all approved items for this version:",
+    "改写说明": "Rewrite Note",
+    "来自用户批注": "From User Annotation",
+    "该版本未记录结构化审批详情（可能为历史旧版本或手动编辑改动）。": "No structured approval details recorded for this edit.",
+    "将鼠标移到左侧红色/绿色修改文本块上，即可只看该块对应的审批理由；点击文本块可钉选。": "Hover any red/green diff block on the left to inspect its approval reason; click to pin.",
+    "当前版本暂无记录的逐条审批理由（可能为手动编辑或旧版本）。": "No recorded per-item approval reasons on this version (manual edit or legacy version).",
+    "用户批注": "User Annotation",
   });
 
   function listJoin(arr) {

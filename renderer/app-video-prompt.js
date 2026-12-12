@@ -59,7 +59,15 @@ const VPE_STAGE2_DEFAULT =
   "{\n" +
   "  \"revisedPrompt\": \"改写后的完整可直接生成视频的提示词正文\",\n" +
   "  \"negativePrompt\": \"若需更新反向提示词则填写，否则保留原值或空串\",\n" +
-  "  \"summary\": \"一句话概括本版主要改动\"\n" +
+  "  \"summary\": \"一句话概括本版主要改动\",\n" +
+  "  \"changes\": [\n" +
+  "    {\n" +
+  "      \"itemId\": \"对应已确认修改项的 id（如来自用户批注可填 note）\",\n" +
+  "      \"before\": \"被改写或替换的原文片段（新增内容可空串）\",\n" +
+  "      \"after\": \"改写或新增后的文本片段\",\n" +
+  "      \"reason\": \"该处具体修改原因与执行的审批要求\"\n" +
+  "    }\n" +
+  "  ]\n" +
   "}";
 
 function vpeInterpolate(tpl, vars) {
@@ -138,6 +146,8 @@ let _vpe = {
   verIdx: 0,
   editing: true,
   showDiff: false,
+  diffHoverIdx: -1,
+  diffPinIdx: -1,
   tab: "enhance", // "enhance" | "skills"
   enhanceCollapsed: false,
   refBarExpanded: false,
@@ -183,7 +193,7 @@ function vpeIsBusy(node) {
   return !!vpeRunOf(node);
 }
 
-function vpeNotifyQueueAndCanvas() {
+function vpeNotifyQueueAndCanvas(nodeId) {
   if (typeof updateRunQueuePanel === "function") {
     try {
       updateRunQueuePanel();
@@ -192,6 +202,11 @@ function vpeNotifyQueueAndCanvas() {
   if (typeof renderCanvas === "function") {
     try {
       renderCanvas();
+    } catch (_) {}
+  }
+  if (nodeId && typeof refreshNodeEl === "function") {
+    try {
+      refreshNodeEl(nodeId);
     } catch (_) {}
   }
 }
@@ -209,6 +224,11 @@ function vpeSetPendingStage1(node, s1) {
   doc.pendingStage1 = s1 || null;
   if (typeof scheduleSave === "function") scheduleSave();
   if (typeof renderCanvas === "function") renderCanvas();
+  if (node.id && typeof refreshNodeEl === "function") {
+    try {
+      refreshNodeEl(node.id);
+    } catch (_) {}
+  }
 }
 
 function vpeStage1Counts(s1) {
@@ -262,13 +282,13 @@ function vpeStartRun(node, phase) {
     stop: () => {
       row.aborted = true;
       if (_vpeRuns.get(node.id) === row) _vpeRuns.delete(node.id);
-      vpeNotifyQueueAndCanvas();
+      vpeNotifyQueueAndCanvas(node.id);
       if (_vpe.open && _vpe.nodeId === node.id) vpeRender();
       if (_vpe.reviewOpen && _vpe.nodeId === node.id) vpeRenderReviewModal();
     },
   };
   _vpeRuns.set(node.id, row);
-  vpeNotifyQueueAndCanvas();
+  vpeNotifyQueueAndCanvas(node.id);
   return row;
 }
 
@@ -276,7 +296,7 @@ function vpeFinishRun(nodeId, row) {
   if (nodeId && _vpeRuns.get(nodeId) === row) {
     _vpeRuns.delete(nodeId);
   }
-  vpeNotifyQueueAndCanvas();
+  vpeNotifyQueueAndCanvas(nodeId);
   if (_vpe.open && _vpe.nodeId === nodeId) vpeRender();
   if (_vpe.reviewOpen && _vpe.nodeId === nodeId) vpeRenderReviewModal();
 }
@@ -1670,10 +1690,22 @@ function vpeParseStage2Response(rawText) {
             : parsed.negative_prompt != null
               ? String(parsed.negative_prompt).trim()
               : null;
+        const changes = Array.isArray(parsed.changes)
+          ? parsed.changes
+              .filter((c) => c && typeof c === "object")
+              .map((c) => ({
+                itemId: String(c.itemId || c.id || ""),
+                before: String(c.before || ""),
+                after: String(c.after || ""),
+                reason: String(c.reason || ""),
+              }))
+              .filter((c) => c.after || c.before || c.reason)
+          : [];
         return {
           revisedPrompt: rp.trim(),
           negativePrompt: np,
           summary: String(parsed.summary || ""),
+          changes,
         };
       }
     }
@@ -1683,10 +1715,11 @@ function vpeParseStage2Response(rawText) {
     revisedPrompt: stripped,
     negativePrompt: null,
     summary: "",
+    changes: [],
   };
 }
 
-/* ── 行级 Diff 计算（保留原文对比）── */
+/* ── 行/句级 Diff 分块 + 修改原因匹配 ── */
 function vpeComputeDiff(baseText, newText) {
   const a = String(baseText || "").replace(/\r\n/g, "\n").split("\n");
   const b = String(newText || "").replace(/\r\n/g, "\n").split("\n");
@@ -1718,6 +1751,225 @@ function vpeComputeDiff(baseText, newText) {
   return out;
 }
 
+function vpeSplitDiffUnits(text) {
+  const lines = String(text || "").replace(/\r\n/g, "\n").split("\n");
+  const units = [];
+  for (let li = 0; li < lines.length; li++) {
+    const ln = lines[li];
+    if (!ln.trim()) {
+      if (li < lines.length - 1) units.push("");
+      continue;
+    }
+    const parts = ln.split(/(?<=[。！？；.!?;])\s*/);
+    for (const p of parts) {
+      const s = String(p || "").trim();
+      if (s) units.push(s);
+    }
+  }
+  return units;
+}
+
+function vpeBuildDiffBlocks(baseText, newText) {
+  const a = vpeSplitDiffUnits(baseText);
+  const b = vpeSplitDiffUnits(newText);
+  const m = a.length;
+  const n = b.length;
+  const dp = Array.from({ length: m + 1 }, () => new Array(n + 1).fill(0));
+  for (let i = m - 1; i >= 0; i--) {
+    for (let j = n - 1; j >= 0; j--) {
+      dp[i][j] =
+        a[i] === b[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
+    }
+  }
+  const ops = [];
+  let i = 0;
+  let j = 0;
+  while (i < m && j < n) {
+    if (a[i] === b[j]) {
+      ops.push({ type: "eq", text: a[i] });
+      i++;
+      j++;
+    } else if (dp[i + 1][j] >= dp[i][j + 1]) {
+      ops.push({ type: "del", text: a[i++] });
+    } else {
+      ops.push({ type: "add", text: b[j++] });
+    }
+  }
+  while (i < m) ops.push({ type: "del", text: a[i++] });
+  while (j < n) ops.push({ type: "add", text: b[j++] });
+
+  const blocks = [];
+  let k = 0;
+  while (k < ops.length) {
+    if (ops[k].type === "eq") {
+      const eqParts = [];
+      while (k < ops.length && ops[k].type === "eq") {
+        eqParts.push(ops[k].text);
+        k++;
+      }
+      blocks.push({
+        idx: blocks.length,
+        type: "eq",
+        text: eqParts.join("\n"),
+        delText: "",
+        addText: "",
+      });
+    } else {
+      const delParts = [];
+      const addParts = [];
+      while (k < ops.length && ops[k].type !== "eq") {
+        if (ops[k].type === "del" && ops[k].text) delParts.push(ops[k].text);
+        else if (ops[k].type === "add" && ops[k].text) addParts.push(ops[k].text);
+        k++;
+      }
+      blocks.push({
+        idx: blocks.length,
+        type: "mod",
+        text: addParts.join("\n") || delParts.join("\n"),
+        delText: delParts.join("\n"),
+        addText: addParts.join("\n"),
+      });
+    }
+  }
+  return blocks;
+}
+
+function vpeExtractMatchTokens(str) {
+  const s = String(str || "").toLowerCase().trim();
+  if (!s) return [];
+  const tokens = new Set();
+  const words = s.match(/[a-z0-9_@.-]{2,}/g) || [];
+  for (const w of words) tokens.add(w);
+  const cjkRuns = s.match(/[\u4e00-\u9fff]+/g) || [];
+  for (const run of cjkRuns) {
+    if (run.length === 1) {
+      tokens.add(run);
+    } else {
+      for (let i = 0; i < run.length - 1; i++) {
+        tokens.add(run.slice(i, i + 2));
+      }
+    }
+  }
+  return Array.from(tokens);
+}
+
+function vpeMatchScoreText(a, b) {
+  const s1 = String(a || "").trim().toLowerCase();
+  const s2 = String(b || "").trim().toLowerCase();
+  if (!s1 || !s2) return 0;
+  let score = 0;
+  if (s1.length >= 4 && s2.includes(s1)) score += 10 + Math.min(8, s1.length * 0.25);
+  else if (s2.length >= 4 && s1.includes(s2)) score += 10 + Math.min(8, s2.length * 0.25);
+  const t1 = vpeExtractMatchTokens(s1);
+  if (!t1.length) return score;
+  const t2Set = new Set(vpeExtractMatchTokens(s2));
+  let hits = 0;
+  for (const tk of t1) {
+    if (t2Set.has(tk)) hits++;
+  }
+  if (hits >= 2 || (t1.length <= 2 && hits >= 1)) {
+    score += hits * 1.4 + (hits / t1.length) * 4;
+  }
+  return score;
+}
+
+function vpeCollectVersionApprovals(doc, verIdx) {
+  const vs = doc && Array.isArray(doc.versions) ? doc.versions : [];
+  const end = Math.max(0, Math.min(vs.length - 1, Number(verIdx) || 0));
+  const items = [];
+  const notes = [];
+  const changes = [];
+  const summaries = [];
+  for (let i = 1; i <= end; i++) {
+    const v = vs[i];
+    if (!v) continue;
+    const vTag = "v" + (i + 1);
+    if (v.summary) summaries.push({ ver: vTag, src: v.src || "", text: String(v.summary) });
+    for (const it of v.appliedItems || []) {
+      if (!it) continue;
+      items.push(Object.assign({ versionTag: vTag, verIdx: i }, it));
+    }
+    for (const nt of v.appliedNotes || []) {
+      if (!nt) continue;
+      notes.push(Object.assign({ versionTag: vTag, verIdx: i }, nt));
+    }
+    for (const ch of v.diffChanges || []) {
+      if (!ch) continue;
+      changes.push(Object.assign({ versionTag: vTag, verIdx: i }, ch));
+    }
+  }
+  return { items, notes, changes, summaries };
+}
+
+function vpeMatchDiffBlockReasons(block, ctx) {
+  const c = ctx || { items: [], notes: [], changes: [], summaries: [] };
+  if (!block || block.type !== "mod") {
+    return { matchedItems: [], matchedNotes: [], extraChanges: [], summaries: c.summaries || [], fallback: false };
+  }
+  const delT = String(block.delText || "");
+  const addT = String(block.addText || "");
+  const bothT = (delT + "\n" + addT).trim();
+
+  const changeByItemId = new Map();
+  const extraChanges = [];
+  for (const ch of c.changes || []) {
+    const sAfter = ch.after ? vpeMatchScoreText(ch.after, addT) : 0;
+    const sBefore = ch.before ? vpeMatchScoreText(ch.before, delT) : 0;
+    const total = sAfter + sBefore;
+    if (total < 3) continue;
+    if (ch.itemId && ch.itemId !== "note") {
+      const prev = changeByItemId.get(ch.itemId);
+      if (!prev || total > prev.score) {
+        changeByItemId.set(ch.itemId, { score: total, reason: ch.reason || "" });
+      }
+    } else if (ch.reason) {
+      extraChanges.push({ score: total, ch });
+    }
+  }
+  extraChanges.sort((a, b) => b.score - a.score);
+
+  const scoredItems = [];
+  for (const it of c.items || []) {
+    let score = 0;
+    const chHit = it.id ? changeByItemId.get(it.id) : null;
+    if (chHit) score += chHit.score + 6;
+    if (it.targetQuote && delT) score += vpeMatchScoreText(it.targetQuote, delT) * 1.3;
+    if (it.proposedChange && bothT) score += vpeMatchScoreText(it.proposedChange, bothT);
+    if (it.extraNote && bothT) score += vpeMatchScoreText(it.extraNote, bothT) * 1.15;
+    if (it.title && bothT) score += vpeMatchScoreText(it.title, bothT) * 0.7;
+    if (it.reason && bothT) score += vpeMatchScoreText(it.reason, bothT) * 0.5;
+    if (score >= 2.2) {
+      scoredItems.push({
+        score,
+        item: Object.assign({}, it, {
+          changeReason: chHit && chHit.reason ? chHit.reason : "",
+        }),
+      });
+    }
+  }
+  scoredItems.sort((a, b) => b.score - a.score);
+
+  const scoredNotes = [];
+  for (const nt of c.notes || []) {
+    let score = 0;
+    if (nt.snippet && delT) score += vpeMatchScoreText(nt.snippet, delT) * 1.2;
+    if (nt.body && bothT) score += vpeMatchScoreText(nt.body, bothT);
+    if (score >= 2.0) scoredNotes.push({ score, note: nt });
+  }
+  scoredNotes.sort((a, b) => b.score - a.score);
+
+  const matchedItems = scoredItems.map((x) => x.item);
+  const matchedNotes = scoredNotes.map((x) => x.note);
+  const hasExplicit = matchedItems.length > 0 || matchedNotes.length > 0 || extraChanges.length > 0;
+  return {
+    matchedItems: hasExplicit ? matchedItems : (c.items || []).slice(),
+    matchedNotes: hasExplicit ? matchedNotes : (c.notes || []).slice(),
+    extraChanges: extraChanges.map((x) => x.ch),
+    summaries: c.summaries || [],
+    fallback: !hasExplicit && ((c.items && c.items.length > 0) || (c.notes && c.notes.length > 0)),
+  };
+}
+
 /* ── 自动保存 & 回写节点 ── */
 function vpeFlushSave(opts) {
   const o = opts || {};
@@ -1743,6 +1995,11 @@ function vpeFlushSave(opts) {
   }
   if (typeof scheduleSave === "function") scheduleSave();
   if (typeof renderCanvas === "function") renderCanvas();
+  if (typeof refreshNodeEl === "function") {
+    try {
+      refreshNodeEl(node.id);
+    } catch (_) {}
+  }
   vpeRenderFoot();
 }
 
@@ -1936,11 +2193,26 @@ async function vpeRunStage2(targetNode) {
       notes: [],
       ts: Date.now(),
       src: vpeT("Agent 增强 #") + nextIdx,
+      summary: String(out.summary || ""),
       usedSkills: s1.usedSkills || [],
+      diffChanges: Array.isArray(out.changes) ? out.changes : [],
+      appliedNotes: notesSnap.map((nt) => ({
+        id: nt.id || "",
+        kind: nt.kind || "global",
+        snippet: nt.snippet || "",
+        body: nt.body || "",
+      })),
       appliedItems: accepted.map((it) => ({
         id: it.id,
-        priority: it.priority,
-        title: it.title,
+        priority: it.priority || "P1",
+        severity: it.severity || "",
+        category: it.category || "",
+        skillId: it.skillId || "",
+        skillTitle: it.skillTitle || it.skillId || "",
+        title: it.title || "",
+        targetQuote: it.targetQuote || "",
+        reason: it.reason || "",
+        proposedChange: it.proposedChange || "",
         extraNote: it.extraNote || "",
       })),
     });
@@ -2223,6 +2495,11 @@ function vpeRender() {
         upSrc.text = String((vpeCurrentVersion() && vpeCurrentVersion().text) || "");
         if (typeof scheduleSave === "function") scheduleSave();
         if (typeof renderCanvas === "function") renderCanvas();
+        if (typeof refreshNodeEl === "function") {
+          try {
+            refreshNodeEl(upSrc.id);
+          } catch (_) {}
+        }
         vpeToast(vpeT("已同步写回上游文本节点"), "ok");
       };
       hLeft.appendChild(syncUpBtn);
@@ -2291,6 +2568,8 @@ function vpeRender() {
     chip.onclick = () => {
       _vpe.verIdx = i;
       _vpe.showDiff = false;
+      _vpe.diffHoverIdx = -1;
+      _vpe.diffPinIdx = -1;
       vpeResetUndoForVersion(v.text || "");
       vpeRender();
     };
@@ -2331,6 +2610,8 @@ function vpeRender() {
     );
     diffBtn.onclick = () => {
       _vpe.showDiff = !_vpe.showDiff;
+      _vpe.diffHoverIdx = -1;
+      _vpe.diffPinIdx = -1;
       vpeRender();
     };
     verBar.appendChild(diffBtn);
@@ -2465,14 +2746,67 @@ function vpeRender() {
 
   /* 4) Textarea（原生 mountPromptTextarea @高亮+补全+悬停预览 + 撤销绑定）or Diff view */
   const edWrap = vpeEl("div", "vpe-editor-wrap");
-  if (_vpe.showDiff && _vpe.verIdx > 0) {
+  const isDiffMode = !!(_vpe.showDiff && _vpe.verIdx > 0);
+  let diffBlocks = [];
+  let diffCtx = null;
+  if (isDiffMode) {
+    diffBlocks = vpeBuildDiffBlocks(vs[0].text || "", visible.text || "");
+    diffCtx = vpeCollectVersionApprovals(doc, _vpe.verIdx);
+    const tipBar = vpeEl(
+      "div",
+      "vpe-diff-tipbar",
+      vpeT("对比 v1 原文 → v") +
+        (_vpe.verIdx + 1) +
+        vpeT(" · 鼠标悬停任意修改文本块，右侧显示对应审批原因与理由（点击可钉选）"),
+    );
+    edWrap.appendChild(tipBar);
+
     const diffBox = vpeEl("div", "vpe-diff-box");
-    const lines = vpeComputeDiff(vs[0].text || "", visible.text || "");
-    for (const ln of lines) {
-      const prefix = ln.type === "del" ? "- " : ln.type === "add" ? "+ " : "  ";
-      const lineEl = vpeEl("div", "vpe-diff-line " + ln.type);
-      lineEl.innerHTML = vpeEscapeHtml(prefix) + vpeRenderAtHtml(ln.text, node);
-      diffBox.appendChild(lineEl);
+    diffBox.id = "vpeDiffBox";
+    const activeIdx = _vpe.diffPinIdx >= 0 ? _vpe.diffPinIdx : _vpe.diffHoverIdx;
+    for (const blk of diffBlocks) {
+      if (blk.type === "eq") {
+        const eqEl = vpeEl("div", "vpe-diff-block is-eq");
+        eqEl.dataset.blockIdx = String(blk.idx);
+        eqEl.innerHTML = vpeRenderAtHtml(blk.text, node);
+        diffBox.appendChild(eqEl);
+        continue;
+      }
+      const modEl = vpeEl(
+        "div",
+        "vpe-diff-block is-mod" +
+          (activeIdx === blk.idx ? " is-active" : "") +
+          (_vpe.diffPinIdx === blk.idx ? " is-pinned" : ""),
+      );
+      modEl.dataset.blockIdx = String(blk.idx);
+      modEl.title = vpeT("悬停在右侧查看该段修改原因 · 点击钉选/取消钉选");
+      if (blk.delText) {
+        const delDiv = vpeEl("div", "vpe-diff-del");
+        delDiv.innerHTML =
+          '<span class="vpe-diff-sign">-</span>' + vpeRenderAtHtml(blk.delText, node);
+        modEl.appendChild(delDiv);
+      }
+      if (blk.addText) {
+        const addDiv = vpeEl("div", "vpe-diff-add");
+        addDiv.innerHTML =
+          '<span class="vpe-diff-sign">+</span>' + vpeRenderAtHtml(blk.addText, node);
+        modEl.appendChild(addDiv);
+      }
+      modEl.addEventListener("mouseenter", () => {
+        _vpe.diffHoverIdx = blk.idx;
+        vpeSyncDiffHoverUi(node, diffBlocks, diffCtx);
+      });
+      modEl.addEventListener("mouseleave", () => {
+        if (_vpe.diffHoverIdx === blk.idx) {
+          _vpe.diffHoverIdx = -1;
+          vpeSyncDiffHoverUi(node, diffBlocks, diffCtx);
+        }
+      });
+      modEl.addEventListener("click", () => {
+        _vpe.diffPinIdx = _vpe.diffPinIdx === blk.idx ? -1 : blk.idx;
+        vpeSyncDiffHoverUi(node, diffBlocks, diffCtx);
+      });
+      diffBox.appendChild(modEl);
     }
     edWrap.appendChild(diffBox);
   } else {
@@ -2547,7 +2881,10 @@ function vpeRender() {
     left.appendChild(negBox);
   }
 
-  /* ── 中右栏：独立批注列（支持虚线框 + 虚线连接 + 内部 @引用） ── */
+  /* ── 中右栏：Diff 模式展示「修改原因与审批理由」，编辑模式展示独立批注列 ── */
+  if (isDiffMode) {
+    vpeMountDiffReasonColumn(notesCol, node, diffBlocks, diffCtx);
+  } else {
   const nHead = vpeEl("div", "vpe-notes-col-head");
   nHead.appendChild(
     vpeEl("span", "", "💬 " + vpeT("批注（") + notesCount + "）"),
@@ -2629,6 +2966,7 @@ function vpeRender() {
     }
   }
   notesCol.appendChild(notesScroll);
+  }
 
   /* ── 右栏：可收纳的两段式提示词增强与 Skill 库 ── */
   if (_vpe.enhanceCollapsed) {
@@ -3454,12 +3792,222 @@ function closeVpeReviewModal() {
   return true;
 }
 
+/* ── Diff 模式右侧「修改原因与审批理由」面板 ── */
+function vpeMountDiffReasonColumn(notesCol, node, diffBlocks, diffCtx) {
+  const nHead = vpeEl("div", "vpe-notes-col-head");
+  nHead.appendChild(vpeEl("span", "", "🔍 " + vpeT("修改原因与审批理由")));
+  const unpinBtn = vpeEl("button", "vpe-btn sm", vpeT("取消钉选"));
+  unpinBtn.id = "vpeDiffUnpinBtn";
+  unpinBtn.style.display = _vpe.diffPinIdx >= 0 ? "" : "none";
+  unpinBtn.onclick = () => {
+    _vpe.diffPinIdx = -1;
+    vpeSyncDiffHoverUi(node, diffBlocks, diffCtx);
+  };
+  nHead.appendChild(unpinBtn);
+  notesCol.appendChild(nHead);
+
+  const pane = vpeEl("div", "vpe-notes-scroll vpe-diff-reason-pane");
+  pane.id = "vpeDiffReasonPane";
+  notesCol.appendChild(pane);
+  vpePaintDiffReasonContent(pane, node, diffBlocks, diffCtx);
+}
+
+function vpeSyncDiffHoverUi(node, diffBlocks, diffCtx) {
+  if (typeof document === "undefined") return;
+  const activeIdx = _vpe.diffPinIdx >= 0 ? _vpe.diffPinIdx : _vpe.diffHoverIdx;
+  const diffBox = document.getElementById("vpeDiffBox");
+  if (diffBox && typeof diffBox.querySelectorAll === "function") {
+    for (const el of diffBox.querySelectorAll(".vpe-diff-block.is-mod")) {
+      const bi = Number(el.dataset.blockIdx);
+      el.classList.toggle("is-active", bi === activeIdx);
+      el.classList.toggle("is-pinned", bi === _vpe.diffPinIdx);
+    }
+  }
+  const unpinBtn = document.getElementById("vpeDiffUnpinBtn");
+  if (unpinBtn) unpinBtn.style.display = _vpe.diffPinIdx >= 0 ? "" : "none";
+  const pane = document.getElementById("vpeDiffReasonPane");
+  if (pane) vpePaintDiffReasonContent(pane, node, diffBlocks, diffCtx);
+}
+
+function vpeRenderDiffApprovalCard(it, node) {
+  const prio = String((it && it.priority) || "P1");
+  const card = vpeEl("div", "vpe-diff-reason-card prio-" + prio.toLowerCase());
+  const top = vpeEl("div", "vpe-prop-top");
+  top.appendChild(vpeEl("span", "vpe-prio-pill " + prio.toLowerCase(), prio));
+  if (it.versionTag) top.appendChild(vpeEl("span", "vpe-cat-pill", it.versionTag));
+  if (it.skillTitle || it.skillId) {
+    top.appendChild(vpeEl("span", "vpe-skill-tag", it.skillTitle || it.skillId));
+  }
+  card.appendChild(top);
+  if (it.title) card.appendChild(vpeEl("div", "vpe-prop-title", it.title));
+  if (it.changeReason) {
+    const cr = vpeEl("div", "vpe-diff-reason-box");
+    cr.innerHTML =
+      "<strong>" + vpeEscapeHtml(vpeT("本处改动说明：")) + "</strong>" + vpeRenderAtHtml(it.changeReason, node);
+    card.appendChild(cr);
+  }
+  if (it.reason) {
+    const rEl = vpeEl("div", "vpe-prop-reason");
+    rEl.textContent = vpeT("诊断理由：") + it.reason;
+    card.appendChild(rEl);
+  }
+  if (it.targetQuote) {
+    const qEl = vpeEl("div", "vpe-prop-quote");
+    qEl.innerHTML = vpeRenderAtHtml(it.targetQuote, node);
+    card.appendChild(qEl);
+  }
+  if (it.proposedChange) {
+    const chEl = vpeEl("div", "vpe-prop-change");
+    chEl.innerHTML = vpeRenderAtHtml(it.proposedChange, node);
+    card.appendChild(chEl);
+  }
+  if (it.extraNote && String(it.extraNote).trim()) {
+    const exEl = vpeEl("div", "vpe-diff-extra-box");
+    exEl.innerHTML =
+      "<strong>" +
+      vpeEscapeHtml(vpeT("审批补充要求：")) +
+      "</strong>" +
+      vpeRenderAtHtml(it.extraNote, node);
+    card.appendChild(exEl);
+  }
+  return card;
+}
+
+function vpePaintDiffReasonContent(pane, node, diffBlocks, diffCtx) {
+  if (!pane) return;
+  pane.innerHTML = "";
+  const ctx = diffCtx || { items: [], notes: [], changes: [], summaries: [] };
+  const activeIdx = _vpe.diffPinIdx >= 0 ? _vpe.diffPinIdx : _vpe.diffHoverIdx;
+  const blk =
+    activeIdx >= 0 && Array.isArray(diffBlocks)
+      ? diffBlocks.find((b) => b && b.idx === activeIdx && b.type === "mod")
+      : null;
+
+  if (blk) {
+    const res = vpeMatchDiffBlockReasons(blk, ctx);
+    const hd = vpeEl("div", "vpe-diff-block-hdr");
+    hd.appendChild(
+      vpeEl(
+        "div",
+        "vpe-diff-block-hdr-title",
+        (_vpe.diffPinIdx === blk.idx ? "📌 " + vpeT("已钉选改动块") : "🔍 " + vpeT("当前悬停改动块")),
+      ),
+    );
+    if (blk.delText) {
+      const d = vpeEl("div", "vpe-diff-mini-del");
+      d.textContent = "- " + blk.delText;
+      hd.appendChild(d);
+    }
+    if (blk.addText) {
+      const a = vpeEl("div", "vpe-diff-mini-add");
+      a.textContent = "+ " + blk.addText;
+      hd.appendChild(a);
+    }
+    pane.appendChild(hd);
+
+    if (res.fallback) {
+      pane.appendChild(
+        vpeEl(
+          "div",
+          "vpe-skill-group-title",
+          vpeT("未定位到唯一审批条目，以下为本版关联的全部已审批修改项："),
+        ),
+      );
+    }
+    for (const ch of res.extraChanges || []) {
+      const chCard = vpeEl("div", "vpe-diff-reason-card");
+      chCard.appendChild(vpeEl("div", "vpe-prop-title", vpeT("改写说明")));
+      chCard.appendChild(vpeEl("div", "vpe-prop-reason", ch.reason));
+      pane.appendChild(chCard);
+    }
+    for (const it of res.matchedItems || []) {
+      pane.appendChild(vpeRenderDiffApprovalCard(it, node));
+    }
+    for (const nt of res.matchedNotes || []) {
+      const nCard = vpeEl("div", "vpe-diff-reason-card");
+      nCard.appendChild(
+        vpeEl("div", "vpe-prop-title", "💬 " + vpeT("来自用户批注") + (nt.versionTag ? " · " + nt.versionTag : "")),
+      );
+      if (nt.snippet) {
+        const sn = vpeEl("div", "vpe-prop-quote");
+        sn.innerHTML = vpeRenderAtHtml(nt.snippet, node);
+        nCard.appendChild(sn);
+      }
+      if (nt.body) {
+        const bd = vpeEl("div", "vpe-prop-change");
+        bd.innerHTML = vpeRenderAtHtml(nt.body, node);
+        nCard.appendChild(bd);
+      }
+      pane.appendChild(nCard);
+    }
+    if (
+      !(res.extraChanges && res.extraChanges.length) &&
+      !(res.matchedItems && res.matchedItems.length) &&
+      !(res.matchedNotes && res.matchedNotes.length)
+    ) {
+      pane.appendChild(
+        vpeEl(
+          "div",
+          "vpe-empty-state",
+          vpeT("该版本未记录结构化审批详情（可能为历史旧版本或手动编辑改动）。"),
+        ),
+      );
+    }
+    return;
+  }
+
+  /* 未悬停/钉选任何块：展示总览与可悬停提示 */
+  pane.appendChild(
+    vpeEl(
+      "div",
+      "vpe-skill-group-title",
+      vpeT("将鼠标移到左侧红色/绿色修改文本块上，即可只看该块对应的审批理由；点击文本块可钉选。"),
+    ),
+  );
+  for (const sm of ctx.summaries || []) {
+    const smBox = vpeEl("div", "vpe-review-meta-card");
+    smBox.appendChild(vpeEl("div", "vpe-notes-head", sm.ver + (sm.src ? " · " + sm.src : "")));
+    smBox.appendChild(vpeEl("div", "vpe-prop-reason", sm.text));
+    pane.appendChild(smBox);
+  }
+  if (!ctx.items.length && !ctx.notes.length) {
+    pane.appendChild(
+      vpeEl(
+        "div",
+        "vpe-empty-state",
+        vpeT("当前版本暂无记录的逐条审批理由（可能为手动编辑或旧版本）。"),
+      ),
+    );
+    return;
+  }
+  for (const it of ctx.items) {
+    pane.appendChild(vpeRenderDiffApprovalCard(it, node));
+  }
+  for (const nt of ctx.notes) {
+    const nCard = vpeEl("div", "vpe-diff-reason-card");
+    nCard.appendChild(vpeEl("div", "vpe-prop-title", "💬 " + vpeT("用户批注")));
+    if (nt.snippet) {
+      const sn = vpeEl("div", "vpe-prop-quote");
+      sn.innerHTML = vpeRenderAtHtml(nt.snippet, node);
+      nCard.appendChild(sn);
+    }
+    if (nt.body) {
+      const bd = vpeEl("div", "vpe-prop-change");
+      bd.innerHTML = vpeRenderAtHtml(nt.body, node);
+      nCard.appendChild(bd);
+    }
+    pane.appendChild(nCard);
+  }
+}
+
 async function openVideoPromptEditor(node) {
   if (!vpeIsVideoNode(node)) return;
   vpeBindKeysAndResize();
   _vpe.open = true;
   _vpe.nodeId = node.id;
   _vpe.showDiff = false;
+  _vpe.diffHoverIdx = -1;
+  _vpe.diffPinIdx = -1;
   _vpe.reviewOpen = false;
   vpeHideReviewModalDom();
   _vpe.editingSkill = null;
@@ -3485,6 +4033,10 @@ function closeVideoPromptEditor() {
   const stillBusy = vpeIsBusy(curNode);
   if (_vpe.saveState === "pending" && curNode) {
     vpeFlushSave({ clearDown: true, node: curNode });
+  } else if (curNode && typeof refreshNodeEl === "function") {
+    try {
+      refreshNodeEl(curNode.id);
+    } catch (_) {}
   }
   closeVpeReviewModal();
   _vpe.open = false;
@@ -3519,6 +4071,9 @@ const MTVideoPromptEditor = {
   parseStage1Response: vpeParseStage1Response,
   parseStage2Response: vpeParseStage2Response,
   computeDiff: vpeComputeDiff,
+  buildDiffBlocks: vpeBuildDiffBlocks,
+  collectVersionApprovals: vpeCollectVersionApprovals,
+  matchDiffBlockReasons: vpeMatchDiffBlockReasons,
   isModelSkill: vpeIsModelSkill,
   defaultModelSkillId: vpeDefaultModelSkillId,
   groupGeneralSkills: vpeGroupGeneralSkills,
