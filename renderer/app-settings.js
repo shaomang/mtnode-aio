@@ -730,17 +730,127 @@ function openSettingsBody() {
     paintRelay();
     provSec.appendChild(relaySlot);
 
-    const grid = document.createElement("div");
-    grid.className = "prov-tiles";
+    const groupsWrap = document.createElement("div");
+    groupsWrap.className = "prov-groups";
+    const provCategories = [
+      {
+        kind: "text",
+        title: I18n.t("大语言模型"),
+        empty: I18n.t("暂无大语言模型服务商，点右上「＋ 添加」新建"),
+      },
+      {
+        kind: "image",
+        title: I18n.t("图像模型"),
+        empty: I18n.t("暂无图像模型服务商，点右上「＋ 添加」新建"),
+      },
+      {
+        kind: "video",
+        title: I18n.t("视频模型"),
+        empty: I18n.t("暂无视频模型服务商，可点击上方内置预设或「＋ 添加」新建"),
+        presets: BUILTIN_VIDEO_PRESETS,
+      },
+    ];
+    const kindOfProvForGroup = (p) => {
+      if (typeof primaryKindOfProvider === "function") return primaryKindOfProvider(S.config, p);
+      const t = String((p && p.type) || "").toLowerCase();
+      if (t.startsWith("video_")) return "video";
+      if (t.startsWith("image_")) return "image";
+      return "text";
+    };
+    const quickAddVideoPreset = (preset) => {
+      const idx = (S.config.providers || []).findIndex(
+        (x) =>
+          x &&
+          (x.source === preset.id ||
+            (x.type === preset.type && String(x.baseUrl || "") === String(preset.baseUrl || ""))),
+      );
+      if (idx >= 0) {
+        openProviderConfigDialog(S.config.providers[idx]);
+        return;
+      }
+      const created = materializeBuiltinVideoPreset(preset);
+      S.config.providers.push(created);
+      settingsSaved(0);
+      paintTiles();
+      openProviderConfigDialog(created);
+      toast(I18n.t("已加入视频预设：") + created.name + I18n.t("（请填入 API Key）"), "ok");
+    };
     const paintTiles = () => {
-      grid.innerHTML = "";
-      S.config.providers.forEach((p, i) => grid.appendChild(provTile(p, i)));
-      if (!S.config.providers.length) {
-        const empty = document.createElement("div");
-        empty.className = "settings-hint";
-        empty.style.margin = "0";
-        empty.textContent = I18n.t("暂无服务商，点右上「＋ 添加服务商」新建");
-        grid.appendChild(empty);
+      groupsWrap.innerHTML = "";
+      const all = Array.isArray(S.config.providers) ? S.config.providers : [];
+      for (const cat of provCategories) {
+        const sec = document.createElement("div");
+        sec.className = "prov-group";
+        sec.dataset.kind = cat.kind;
+
+        const gHead = document.createElement("div");
+        gHead.className = "prov-group-head";
+        const gTitle = document.createElement("span");
+        gTitle.className = "prov-group-title";
+        gTitle.textContent = cat.title;
+        gHead.appendChild(gTitle);
+        const items = all
+          .map((p, idx) => ({ p, idx }))
+          .filter(({ p }) => kindOfProvForGroup(p) === cat.kind);
+        const gCount = document.createElement("span");
+        gCount.className = "prov-group-count";
+        gCount.textContent = items.length + I18n.t(" 家");
+        gHead.appendChild(gCount);
+        const gAdd = document.createElement("button");
+        gAdd.type = "button";
+        gAdd.className = "mini";
+        gAdd.textContent = I18n.t("＋ 添加");
+        gAdd.title = I18n.t("添加") + " " + cat.title;
+        gAdd.onclick = () =>
+          addProviderDialog(
+            cat.kind === "video"
+              ? { mode: "manual", defaultType: "video_custom" }
+              : cat.kind === "image"
+                ? { mode: "manual", defaultType: "image_openai" }
+                : { mode: "catalog" },
+          );
+        gHead.appendChild(gAdd);
+        sec.appendChild(gHead);
+
+        if (cat.presets && cat.presets.length) {
+          const pbar = document.createElement("div");
+          pbar.className = "prov-preset-bar";
+          const plbl = document.createElement("span");
+          plbl.className = "prov-preset-lbl";
+          plbl.textContent = I18n.t("内置预设：");
+          pbar.appendChild(plbl);
+          for (const pr of cat.presets) {
+            const pb = document.createElement("button");
+            pb.type = "button";
+            pb.className = "mini prov-preset-btn";
+            pb.textContent = "＋ " + I18n.t(pr.shortName || pr.name);
+            pb.title = I18n.t("快速加入或配置 ") + I18n.t(pr.name);
+            pb.onclick = () => quickAddVideoPreset(pr);
+            pbar.appendChild(pb);
+          }
+          const cBtn = document.createElement("button");
+          cBtn.type = "button";
+          cBtn.className = "mini prov-preset-btn";
+          cBtn.textContent = "＋ " + I18n.t("自定义视频 API");
+          cBtn.title = I18n.t("手动添加自定义视频生成接口");
+          cBtn.onclick = () =>
+            addProviderDialog({ mode: "manual", defaultType: "video_custom" });
+          pbar.appendChild(cBtn);
+          sec.appendChild(pbar);
+        }
+
+        const grid = document.createElement("div");
+        grid.className = "prov-tiles";
+        items.forEach(({ p, idx }) => grid.appendChild(provTile(p, idx)));
+        if (!items.length) {
+          const empty = document.createElement("div");
+          empty.className = "settings-hint";
+          empty.style.margin = "0";
+          empty.textContent = cat.empty;
+          grid.appendChild(empty);
+        }
+        sec.appendChild(grid);
+        groupsWrap.appendChild(sec);
       }
     };
     /* 配置对话框关窗后回刷网格（改过名称 / 删过服务商都在这里体现）；
@@ -749,7 +859,7 @@ function openSettingsBody() {
     settingsProvTilesRepaint = paintTiles;
     settingsTopupRepaint = paintTopup;
     paintTiles();
-    provSec.appendChild(grid);
+    provSec.appendChild(groupsWrap);
     body.appendChild(provSec);
   }
 
@@ -928,11 +1038,11 @@ function openSettingsBody() {
     }
   }
   themeSel.value =
-    S.config && THEMES[S.config.theme] ? S.config.theme : "industrial";
+    S.config && THEMES[S.config.theme] ? S.config.theme : "skeuo-dark";
   const themeSwatches = document.createElement("span");
   themeSwatches.className = "settings-theme-swatches";
   const paintThemeSwatches = (key) => {
-    const t = THEMES[key] || THEMES.industrial || themeEntries[0]?.[1];
+    const t = THEMES[key] || THEMES["skeuo-dark"] || themeEntries[0]?.[1];
     themeSwatches.innerHTML = "";
     if (!t) return;
     for (const hex of [t.windowBg, t.cyan, t.orange].filter(Boolean)) {
@@ -2360,6 +2470,70 @@ function openSettingsBody() {
     }
   }
 
+  /* ── H3 视频参考端子默认数量（作用于内置 R2V 与自建 R2V 工作流） ── */
+  {
+    const sec = document.createElement("div");
+    sec.className = "settings-sec";
+    const secTitle = document.createElement("div");
+    secTitle.className = "settings-sec-title";
+    secTitle.textContent = I18n.t("H3 视频参考端子默认数量");
+    settingsTipBeside(
+      secTitle,
+      I18n.t("调整画布上「视频生成（H3）」R2V 多参考与兼容自建工作流默认展示的参考图 / 视频 / 音频输入端子数（如需要一次接入 10 张参考图可调高此处；未单独覆盖的节点会实时跟随生效）。"),
+      "H3 参考端子设置",
+    );
+    sec.appendChild(secTitle);
+
+    const clampNum = (raw, hi, def) => {
+      const n = Number(raw);
+      return raw !== "" && raw != null && Number.isFinite(n) ? Math.max(0, Math.min(hi, Math.round(n))) : def;
+    };
+    const mkSlotRow = (label, cfgKey, hi, def) => {
+      const row = document.createElement("div");
+      row.className = "n-field";
+      row.style.flexDirection = "row";
+      row.style.alignItems = "center";
+      row.style.gap = "8px";
+      row.appendChild(document.createTextNode(I18n.t(label)));
+      const inp = document.createElement("input");
+      inp.type = "number";
+      inp.min = "0";
+      inp.max = String(hi);
+      inp.step = "1";
+      inp.style.width = "96px";
+      inp.value = String(clampNum(S.config && S.config[cfgKey], hi, def));
+      const commit = (repaint) => {
+        if (!S.config) S.config = {};
+        S.config[cfgKey] = clampNum(inp.value, hi, def);
+        if (repaint) inp.value = String(S.config[cfgKey]);
+        if (S.wf && Array.isArray(S.wf.nodes)) {
+          let dirtyCanvas = false;
+          for (const n of S.wf.nodes) {
+            if (!n || n.kind !== "video_gen") continue;
+            if (typeof isCustomVideoGen === "function" && isCustomVideoGen(n)) {
+              if (typeof syncVideoGenCustomRefSlots === "function" && syncVideoGenCustomRefSlots(n)) dirtyCanvas = true;
+            } else {
+              if (typeof pruneVideoGenBuiltinWires === "function") pruneVideoGenBuiltinWires(n);
+              if (typeof ensureVideoGenHeightFitsPorts === "function") ensureVideoGenHeightFitsPorts(n);
+              dirtyCanvas = true;
+            }
+          }
+          if (dirtyCanvas && typeof scheduleSave === "function") scheduleSave();
+        }
+        settingsSaved(repaint ? 0 : 400);
+        if (repaint && typeof renderCanvas === "function") renderCanvas();
+      };
+      inp.oninput = () => commit(false);
+      inp.onchange = () => commit(true);
+      row.appendChild(inp);
+      sec.appendChild(row);
+    };
+    mkSlotRow("默认参考图端子数（0–20）：", "h3RefImgSlots", 20, 9);
+    mkSlotRow("默认参考视频端子数（0–6）：", "h3RefVidSlots", 6, 3);
+    mkSlotRow("默认参考音频端子数（0–6）：", "h3RefAudSlots", 6, 3);
+    body.appendChild(sec);
+  }
+
   /* 很少用的小节沉底：配置数据目录 → 画布备份 → 网络 → 错误与崩溃日志 */
   for (const k of tailOrder) {
     if (tailSecs[k]) body.appendChild(tailSecs[k]);
@@ -2532,7 +2706,7 @@ function openSettingsBody() {
     transcriptView: dshEls.transcriptView
       ? dshTranscriptViewNorm(dshEls.transcriptView.value) || DSH_TRANSCRIPT_DEFAULT
       : dshTranscriptViewGlobal(),
-    theme: themeSelEl ? themeSelEl.value : (S.config.dsh && S.config.dsh.theme) || "industrial",
+    theme: themeSelEl ? themeSelEl.value : (S.config.dsh && S.config.dsh.theme) || "skeuo-dark",
   });
 
   /* 提供商配置（模型服务）已挪到函数开头（设置项最前面），这里不再重复渲染 */
@@ -2576,7 +2750,7 @@ function openSettingsBody() {
         askSound: true,
         developerTools: true,
         transcriptView: "standard",
-        theme: "industrial",
+        theme: "skeuo-dark",
       },
       S.config.dsh || {},
       dshEls.collect(),
@@ -2652,7 +2826,55 @@ function openSettingsBody() {
   }
 }
 
-/* 目录中可添加的服务商(与 dsh 一致的全部内置服务商):
+/* 内置视频服务商预设（千问 HappyWan · MAGI-2 国内）：
+   同时供「设置 · 视频模型」预设条与「添加服务商 · 服务商目录」使用（离线可用）。
+   HappyWan 走 DashScope 公共接口地址，不再要求用户填地域与业务空间。 */
+const HAPPYWAN_DEFAULT_BASE_URL = "https://dashscope.aliyuncs.com/api/v1";
+const BUILTIN_VIDEO_PRESETS = [
+  {
+    id: "preset-happywan",
+    name: "千问 HappyWan（阿里云百炼）",
+    shortName: "千问 HappyWan",
+    type: "video_happywan",
+    api: "dashscope-video",
+    baseUrl: HAPPYWAN_DEFAULT_BASE_URL,
+    models: [
+      { id: "happywan", api: "dashscope-video" },
+      { id: "happywan-prime", api: "dashscope-video" },
+    ],
+  },
+  {
+    id: "preset-magi2-cn",
+    name: "MAGI-2（Sand.ai 国内）",
+    shortName: "MAGI-2（国内）",
+    type: "video_magi2",
+    api: "sandai-v2",
+    videoEndpointMode: "auto",
+    baseUrl: "https://api.sandai.cn",
+    models: [{ id: "magi-2", api: "sandai-v2" }],
+  },
+];
+
+function materializeBuiltinVideoPreset(preset, opts) {
+  const o = opts || {};
+  const name = String(o.name || I18n.t(preset.name)).trim() || preset.name;
+  const prov = {
+    id: typeof uid === "function" ? uid("p") : "p_" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+    name,
+    type: preset.type,
+    baseUrl: String(o.baseUrl || preset.baseUrl || ""),
+    api: preset.api,
+    source: preset.id,
+    apiKey: String(o.apiKey || "").trim(),
+    models: (preset.models || []).map((m) => (typeof m === "string" ? m : m.id)),
+  };
+  if (preset.type === "video_magi2") {
+    prov.videoEndpointMode = String(o.videoEndpointMode || preset.videoEndpointMode || "auto");
+  }
+  return prov;
+}
+
+/* 目录中可添加的服务商(与 dsh 一致的全部内置服务商 + 内置视频预设):
    每个服务商取其首选 api(优先 openai-completions,否则首个 api),
    baseUrl 取自同 api 的首个模型,模型列表 = 该 api 的模型。 */
 function catalogAddableProviders() {
@@ -2687,6 +2909,9 @@ function catalogAddableProviders() {
       baseUrl: (first && first.baseUrl) || "",
       models: same,
     });
+  }
+  for (const vp of BUILTIN_VIDEO_PRESETS) {
+    out.push(Object.assign({}, vp, { name: I18n.t(vp.name), builtinVideo: true }));
   }
   return out;
 }
@@ -2839,6 +3064,11 @@ function parseProviderText(text) {
 function normalizeProviderType(t) {
   const v = String(t || "").trim().toLowerCase();
   if (!v) return "text_openai";
+  if (v === "video_happywan" || v.includes("happywan")) return "video_happywan";
+  if (v === "video_magi2" || v.includes("magi-2") || v.includes("magi2") || v.includes("sandai"))
+    return "video_magi2";
+  if (v === "video_custom" || v.includes("视频") || v.includes("video"))
+    return "video_custom";
   if (v.includes("stability") || v === "image_stability") return "image_stability";
   if (v.includes("midjourney") || v === "image_mj" || v === "mj") return "image_mj";
   if (v.includes("图像") || v.includes("image") || v.includes("images/generations"))
@@ -2847,7 +3077,8 @@ function normalizeProviderType(t) {
 }
 
 /* 添加服务商:从目录选择(选服务商 → 输 Key → 自动载入模型列表)、粘贴导入或手动配置 */
-function addProviderDialog() {
+function addProviderDialog(opts) {
+  const dlgOpts = opts || {};
   openOverlay(I18n.t("添加服务商"));
   overlayPersistent = true;
   const body = $("#ovBody");
@@ -2925,7 +3156,7 @@ function addProviderDialog() {
     const p = catalogAddableProviders().find((x) => x.id === provSel.value);
     await validateProviderApiKey(
       {
-        type: "text_openai",
+        type: (p && p.type) || "text_openai",
         baseUrl: (p && p.baseUrl) || "",
         apiKey: keyInp.value,
       },
@@ -3004,6 +3235,43 @@ function addProviderDialog() {
   mModelsInp.type = "text";
   mModels.appendChild(mModelsInp);
   manBox.appendChild(mModels);
+
+  const mCustomVidBox = document.createElement("div");
+  mCustomVidBox.style.display = "none";
+  const mCvCreateRow = document.createElement("label");
+  mCvCreateRow.className = "n-field";
+  mCvCreateRow.appendChild(document.createTextNode(I18n.t("创建任务路径")));
+  const mCvCreateInp = document.createElement("input");
+  mCvCreateInp.type = "text";
+  mCvCreateInp.value = "/v1/videos/generations";
+  mCvCreateRow.appendChild(mCvCreateInp);
+  mCustomVidBox.appendChild(mCvCreateRow);
+  const mCvPollRow = document.createElement("label");
+  mCvPollRow.className = "n-field";
+  mCvPollRow.appendChild(document.createTextNode(I18n.t("轮询路径模板（同步留空）")));
+  const mCvPollInp = document.createElement("input");
+  mCvPollInp.type = "text";
+  mCvPollInp.value = "/v1/videos/{task_id}";
+  mCvPollRow.appendChild(mCvPollInp);
+  mCustomVidBox.appendChild(mCvPollRow);
+  manBox.appendChild(mCustomVidBox);
+
+  const syncManualTypeFields = () => {
+    const t = mTypeSel.value;
+    mCustomVidBox.style.display = t === "video_custom" ? "" : "none";
+    if (t === "video_happywan" && !mUrlInp.value.trim()) {
+      mUrlInp.value = HAPPYWAN_DEFAULT_BASE_URL;
+      if (!mModelsInp.value.trim()) mModelsInp.value = "happywan, happywan-prime";
+    } else if (t === "video_magi2" && !mUrlInp.value.trim()) {
+      mUrlInp.value = "https://api.sandai.cn";
+      if (!mModelsInp.value.trim()) mModelsInp.value = "magi-2";
+    }
+  };
+  mTypeSel.addEventListener("change", syncManualTypeFields);
+  if (dlgOpts.defaultType && PROVIDER_TYPE_LABELS.some(([v]) => v === dlgOpts.defaultType)) {
+    mTypeSel.value = dlgOpts.defaultType;
+    syncManualTypeFields();
+  }
   body.appendChild(manBox);
 
   /* 粘贴导入容器 */
@@ -3097,6 +3365,10 @@ function addProviderDialog() {
     manBox.style.display = srcSel.value === "manual" ? "" : "none";
     pasteBox.style.display = srcSel.value === "paste" ? "" : "none";
   });
+  if (dlgOpts.mode === "manual" || dlgOpts.mode === "paste") {
+    srcSel.value = dlgOpts.mode;
+    srcSel.dispatchEvent(new Event("change"));
+  }
 
   const renderCatalog = () => {
     const provs = catalogAddableProviders();
@@ -3112,6 +3384,8 @@ function addProviderDialog() {
     provSel.disabled = false;
     const og1 = document.createElement("optgroup");
     og1.label = I18n.t("DeepSeek 官方");
+    const ogVid = document.createElement("optgroup");
+    ogVid.label = I18n.t("视频模型 · 内置预设");
     const og2 = document.createElement("optgroup");
     og2.label = I18n.t("pi-ai 目录");
     for (const p of provs) {
@@ -3124,11 +3398,20 @@ function addProviderDialog() {
         "（" +
         p.models.length +
         I18n.t(" 个模型）");
-      (p.id === "deepseek-official" ? og1 : og2).appendChild(o);
+      if (p.id === "deepseek-official") og1.appendChild(o);
+      else if (p.builtinVideo) ogVid.appendChild(o);
+      else og2.appendChild(o);
     }
-    provSel.appendChild(og1);
-    provSel.appendChild(og2);
-    provSel.value = "deepseek-official";
+    if (og1.children.length) provSel.appendChild(og1);
+    provSel.appendChild(ogVid);
+    if (og2.children.length) provSel.appendChild(og2);
+    if (dlgOpts.presetId && provs.some((x) => x.id === dlgOpts.presetId)) {
+      provSel.value = dlgOpts.presetId;
+    } else if (provs.some((x) => x.id === "deepseek-official")) {
+      provSel.value = "deepseek-official";
+    } else {
+      provSel.value = provs[0].id;
+    }
     updateInfo();
   };
   const updateInfo = () => {
@@ -3138,17 +3421,24 @@ function addProviderDialog() {
       infoRow.textContent = "";
       return;
     }
-    /* 目录里同一服务商可能同时有文本模型与图像模型（如 openai 兼容网关）：
-       保存时会按模型形态拆成「文本服务商 + 图像服务商」两条，各自类型正确，
-       文本 / 图像节点才都选得到。 */
-    const kinds = (p.models || []).map((m) => inferModelKind(m.id));
+    /* 目录里同一服务商可能同时有文本 / 图像 / 视频模型（如 openai 兼容网关）：
+       保存时会按模型形态拆成对应服务商条目，各自类型正确，
+       文本 / 图像 / 视频节点才都选得到。 */
+    const kinds = (p.models || []).map((m) =>
+      p.type === "video_happywan" || p.type === "video_magi2"
+        ? "video"
+        : inferModelKind(typeof m === "string" ? m : m.id),
+    );
     const nImg = kinds.filter((k) => k === "image").length;
+    const nVid = kinds.filter((k) => k === "video").length;
     const kindTxt =
-      nImg && nImg < kinds.length
-        ? I18n.t("（文本 + 图像混挂，保存时自动拆成两条服务商）")
-        : nImg
-          ? I18n.t("（图像模型）")
-          : I18n.t("（文本模型）");
+      nVid === kinds.length
+        ? I18n.t("（视频模型）")
+        : nImg && nImg < kinds.length
+          ? I18n.t("（文本 + 图像混挂，保存时自动拆成两条服务商）")
+          : nImg
+            ? I18n.t("（图像模型）")
+            : I18n.t("（文本模型）");
     infoRow.textContent =
       I18n.t("已载入 ") +
       p.models.length +
@@ -3192,12 +3482,25 @@ function addProviderDialog() {
         toast("请填写 API Key", "warn");
         return;
       }
-      /* 按模型形态拆分：目录里若混挂文本与图像模型，落成两条服务商
-         （同名加「· 图像」后缀），各自的 type 与节点侧选择保持一致。 */
+      if (p.builtinVideo) {
+        const created = materializeBuiltinVideoPreset(p, {
+          name: (nameInp.value || p.name).trim(),
+          apiKey: keyInp.value.trim(),
+        });
+        S.config.providers.push(created);
+        settingsSaved(0);
+        closeOverlay();
+        openSettings();
+        toast(I18n.t("服务商已添加：") + created.name, "ok");
+        return;
+      }
+      /* 按模型形态拆分：目录里若混挂文本 / 图像 / 视频模型，分别落成对应服务商，
+         各自的 type 与节点侧选择保持一致。 */
       const baseName = (nameInp.value || p.name).trim() || p.id;
-      const all = p.models.map((m) => m.id);
-      const textModels = all.filter((m) => inferModelKind(m) !== "image");
+      const all = p.models.map((m) => (typeof m === "string" ? m : m.id));
+      const textModels = all.filter((m) => inferModelKind(m) === "text");
       const imageModels = all.filter((m) => inferModelKind(m) === "image");
+      const videoModels = all.filter((m) => inferModelKind(m) === "video");
       const mk = (models, type, name, source) => ({
         id: uid("p"),
         name,
@@ -3207,7 +3510,6 @@ function addProviderDialog() {
         source,
         apiKey: keyInp.value.trim(),
         models,
-        vision: false,
       });
       const added = [];
       if (textModels.length)
@@ -3220,6 +3522,15 @@ function addProviderDialog() {
             textModels.length ? baseName + " · " + I18n.t("图像") : baseName,
             /* 拆出第二条时 source 带后缀，避免下次导入被当成同一条合并 */
             textModels.length ? p.id + ":image" : p.id,
+          ),
+        );
+      if (videoModels.length)
+        added.push(
+          mk(
+            videoModels,
+            providerTypeForKind("text_openai", "video"),
+            textModels.length || imageModels.length ? baseName + " · " + I18n.t("视频") : baseName,
+            textModels.length || imageModels.length ? p.id + ":video" : p.id,
           ),
         );
       if (!added.length) added.push(mk(all, "text_openai", baseName, p.id));
@@ -3248,17 +3559,25 @@ function addProviderDialog() {
         baseUrl: mUrlInp.value.trim(),
         apiKey: mKeyInp.value.trim(),
         models: mModelsInp.value.split(",").map((m) => m.trim()).filter(Boolean),
-        vision: false,
       };
+      if (prov.type === "video_happywan") {
+        if (!prov.models.length) prov.models = ["happywan", "happywan-prime"];
+      } else if (prov.type === "video_magi2") {
+        prov.videoEndpointMode = "auto";
+        if (!prov.models.length) prov.models = ["magi-2"];
+      } else if (prov.type === "video_custom") {
+        prov.videoCreatePath = mCvCreateInp.value.trim();
+        prov.videoPollPath = mCvPollInp.value.trim();
+      }
       /* 手动配置时用户可能把类型选错（最典型：OpenAI 兼容端点配了文本类型，
-         模型却是 gpt-image-*）。类型与模型形态不符就按模型纠正，并说明原因。 */
+         模型却是 gpt-image-* 或 happywan）。类型与模型形态不符就按模型纠正，并说明原因。 */
       const k = defaultKindOfProvider(S.config, prov);
       const want = providerTypeForKind(prov.type, k);
       if (want !== prov.type) {
         prov.type = want;
         toast(
           I18n.t("按模型自动识别为") +
-            I18n.t(k === "image" ? "图像服务商" : "文本服务商") +
+            I18n.t(k === "video" ? "视频服务商" : k === "image" ? "图像服务商" : "文本服务商") +
             I18n.t("，类型已相应设置（可在列表里逐模型调整）"),
           "warn",
         );
@@ -3842,7 +4161,10 @@ async function fetchModelsToProvider(prov, btn) {
   if (!prov) return;
   const apiKey = String(prov.apiKey || "").trim();
   const baseUrl = String(prov.baseUrl || "").trim();
-  if (!baseUrl) {
+  const hasHappywanWs =
+    String(prov.type || "") === "video_happywan" &&
+    !!String(prov.workspaceId || "").trim();
+  if (!baseUrl && !hasHappywanWs) {
     toast(I18n.t("未配置接口地址（设置 · API/配置）"), "warn");
     return;
   }
@@ -3861,6 +4183,8 @@ async function fetchModelsToProvider(prov, btn) {
     r = await window.api.apiListModels({
       type: prov.type || "text_openai",
       baseUrl,
+      workspaceId: prov.workspaceId || "",
+      videoRegion: prov.videoRegion || "",
       apiKey,
     });
   } catch (e) {
@@ -3920,9 +4244,9 @@ async function fetchModelsToProvider(prov, btn) {
     const kind = modelKindOf(S.config, prov.id, id);
     const tag = document.createElement("span");
     tag.className =
-      "pk-badge pk-" + (kind === "image" ? "image" : "text");
+      "pk-badge pk-" + (kind === "video" ? "video" : kind === "image" ? "image" : "text");
     tag.textContent =
-      kind === "image" ? I18n.t("图像") : I18n.t("文本");
+      kind === "video" ? I18n.t("视频") : kind === "image" ? I18n.t("图像") : I18n.t("文本");
     row.appendChild(tag);
     if (mt && mt.input) {
       const vis = document.createElement("span");
@@ -3993,11 +4317,14 @@ async function fetchModelsToProvider(prov, btn) {
 async function validateProviderApiKey(prov, btn) {
   const apiKey = String((prov && prov.apiKey) || "").trim();
   const baseUrl = String((prov && prov.baseUrl) || "").trim();
+  const hasHappywanWs =
+    String((prov && prov.type) || "") === "video_happywan" &&
+    !!String((prov && prov.workspaceId) || "").trim();
   if (!apiKey) {
     toast(I18n.t("请填写 API Key"), "warn");
     return false;
   }
-  if (!baseUrl) {
+  if (!baseUrl && !hasHappywanWs) {
     toast(I18n.t("未配置接口地址（设置 · API/配置）"), "warn");
     return false;
   }
@@ -4010,6 +4337,9 @@ async function validateProviderApiKey(prov, btn) {
     const r = await window.api.apiValidateKey({
       type: (prov && prov.type) || "text_openai",
       baseUrl,
+      workspaceId: (prov && prov.workspaceId) || "",
+      videoRegion: (prov && prov.videoRegion) || "",
+      videoCreatePath: (prov && prov.videoCreatePath) || "",
       apiKey,
     });
     if (r && r.ok) {
@@ -4761,17 +5091,18 @@ function provCard(prov, i, onChange) {
   };
   mkField(I18n.t("类型"), typeSel);
 
-  /* 形态（文本 / 图像）：在类型旁把「这个服务商算哪一类」说清楚 ——
+  /* 形态（文本 / 图像 / 视频）：在类型旁把「这个服务商算哪一类」说清楚 ——
      过去只有类型名（text_openai / image_openai …），同一个 OpenAI 兼容端点既挂
-     文本模型又挂图像模型时分不清，图像节点还会因此选不到这家。形态由模型列表
-     逐个识别（见 renderer/app-model-kind.js），配错的一键纠回。 */
+     多类模型时分不清，节点还会因此选不到这家。形态由模型列表逐个识别
+     （见 renderer/app-model-kind.js），配错的一键纠回。 */
   const kinds = providerKinds(S.config, prov);
+  const kindLabelOf = (k) =>
+    k === "video" ? I18n.t("视频生成") : k === "image" ? I18n.t("图像生成") : I18n.t("文本");
   const kindHint =
     kinds.length > 1
-      ? I18n.t("文本 + 图像（同一端点混合，按模型区分）")
-      : kinds[0] === "image"
-        ? I18n.t("图像生成")
-        : I18n.t("文本");
+      ? kinds.map((k) => (k === "video" ? I18n.t("视频") : k === "image" ? I18n.t("图像") : I18n.t("文本"))).join(" + ") +
+        I18n.t("（同一端点混合，按模型区分）")
+      : kindLabelOf(kinds[0]);
   const kindWrap = document.createElement("div");
   kindWrap.className = "pf-kind";
   const kindTag = document.createElement("span");
@@ -4785,7 +5116,7 @@ function provCard(prov, i, onChange) {
     fix.className = "mini";
     fix.textContent = I18n.t("按模型纠正类型");
     fix.title = I18n.t(
-      "服务商类型与模型形态不符：按模型列表把类型改为对应的文本 / 图像类型，改完图像或文本节点即可选到这些模型",
+      "服务商类型与模型形态不符：按模型列表把类型改为对应的文本 / 图像 / 视频类型，改完节点即可选到这些模型",
     );
     fix.onclick = (ev) => {
       ev.preventDefault();
@@ -4817,6 +5148,118 @@ function provCard(prov, i, onChange) {
     settingsSaved(600);
   };
   mkField(I18n.t("接口地址 Base URL"), urlInp, true);
+
+  /* ── 视频服务商专属配置（千问 HappyWan / MAGI-2 / 自定义视频 API）──
+     HappyWan 不再要求地域与业务空间：Base URL 默认走 DashScope 公共地址，可自行改。 */
+  if (prov.type === "video_happywan") {
+    const rawBase = String(prov.baseUrl || "").trim();
+    const legacyWs = String(prov.workspaceId || "").trim();
+    if (!rawBase || /\{workspaceid\}/i.test(rawBase)) {
+      /* 老配置里填过业务空间就还原成它自己的专属域名（不要求新用户填），否则用公共地址 */
+      prov.baseUrl = /\{workspaceid\}/i.test(rawBase) && legacyWs
+        ? rawBase.replace(/\{workspaceid\}/gi, legacyWs)
+        : HAPPYWAN_DEFAULT_BASE_URL;
+      urlInp.value = prov.baseUrl;
+    }
+  } else if (prov.type === "video_magi2") {
+    const epRegSel = document.createElement("select");
+    for (const [u, l] of [
+      ["https://api.sandai.cn", "国内平台（api.sandai.cn）"],
+      ["custom", "自定义地址"],
+    ]) {
+      const o = document.createElement("option");
+      o.value = u;
+      o.textContent = I18n.t(l);
+      epRegSel.appendChild(o);
+    }
+    const curBase = String(prov.baseUrl || "").trim().replace(/\/+$/, "");
+    epRegSel.value = curBase === "https://api.sandai.cn" ? curBase : "custom";
+    epRegSel.onchange = () => {
+      if (epRegSel.value !== "custom") {
+        prov.baseUrl = epRegSel.value;
+        urlInp.value = epRegSel.value;
+        settingsSaved(0);
+      }
+    };
+    mkField(I18n.t("平台节点"), epRegSel);
+
+    const modeSel = document.createElement("select");
+    for (const [mv, ml] of [
+      ["auto", "自动（无首尾帧走原生 /v2/generations · 首尾帧走 Ark 兼容）"],
+      ["native", "强制原生（/v2/generations · 多模态 parts）"],
+      ["ark", "强制 Ark 兼容（/compatible/ark/api/v3 · 首尾帧/多模态）"],
+    ]) {
+      const mo = document.createElement("option");
+      mo.value = mv;
+      mo.textContent = I18n.t(ml);
+      modeSel.appendChild(mo);
+    }
+    modeSel.value = prov.videoEndpointMode || "auto";
+    modeSel.onchange = () => {
+      prov.videoEndpointMode = modeSel.value;
+      settingsSaved(0);
+    };
+    mkField(I18n.t("接口协议模式"), modeSel, true);
+  } else if (prov.type === "video_custom") {
+    const createInp = document.createElement("input");
+    createInp.type = "text";
+    createInp.value =
+      prov.videoCreatePath != null ? String(prov.videoCreatePath) : "/v1/videos/generations";
+    createInp.placeholder = "/v1/videos/generations";
+    createInp.oninput = () => {
+      prov.videoCreatePath = createInp.value;
+      settingsSaved(600);
+    };
+    mkField(I18n.t("创建任务路径"), createInp);
+
+    const pollInp = document.createElement("input");
+    pollInp.type = "text";
+    pollInp.value =
+      prov.videoPollPath != null ? String(prov.videoPollPath) : "/v1/videos/{task_id}";
+    pollInp.placeholder = I18n.t("/v1/videos/{task_id}（同步接口留空）");
+    pollInp.oninput = () => {
+      prov.videoPollPath = pollInp.value;
+      settingsSaved(600);
+    };
+    mkField(I18n.t("轮询路径模板"), pollInp);
+
+    const intervalInp = document.createElement("input");
+    intervalInp.type = "number";
+    intervalInp.min = "1";
+    intervalInp.step = "1";
+    intervalInp.placeholder = "5";
+    intervalInp.value = prov.videoPollIntervalSec ? String(prov.videoPollIntervalSec) : "";
+    intervalInp.oninput = () => {
+      const n = Number(intervalInp.value);
+      if (intervalInp.value.trim() && Number.isFinite(n) && n > 0)
+        prov.videoPollIntervalSec = Math.round(n);
+      else delete prov.videoPollIntervalSec;
+      settingsSaved(600);
+    };
+    mkField(I18n.t("轮询间隔（秒）"), intervalInp);
+
+    const hdrTa = document.createElement("textarea");
+    hdrTa.rows = 2;
+    hdrTa.style.fontFamily = "monospace";
+    hdrTa.placeholder = '{"X-Custom-Header": "value"}';
+    hdrTa.value = String(prov.videoHeadersJson || "");
+    hdrTa.oninput = () => {
+      prov.videoHeadersJson = hdrTa.value;
+      settingsSaved(600);
+    };
+    mkField(I18n.t("自定义请求头 JSON（可选）"), hdrTa, true);
+
+    const extraTa = document.createElement("textarea");
+    extraTa.rows = 2;
+    extraTa.style.fontFamily = "monospace";
+    extraTa.placeholder = '{"fps": 24}';
+    extraTa.value = String(prov.videoExtraBodyJson || "");
+    extraTa.oninput = () => {
+      prov.videoExtraBodyJson = extraTa.value;
+      settingsSaved(600);
+    };
+    mkField(I18n.t("额外请求体 JSON（可选）"), extraTa, true);
+  }
 
   /* DeepSeek 官方服务商卡：没填 Key 时在 API Key 上方给一行官方充值通道，
      地址就贴在手边（与设置页顶部那条横幅同源，都用 DEEPSEEK_TOPUP_URL） */
@@ -4957,29 +5400,35 @@ function provCard(prov, i, onChange) {
         mi === 0
           ? I18n.t("当前优先使用") + " · " + mid
           : I18n.t("拖动或点击箭头调整优先级");
-      /* 形态徽标：点一下在「文本 / 图像」间切换（写进 config.modelKinds 覆盖自动识别）。
+      /* 形态徽标：点一下在「文本 → 图像 → 视频」间循环切换（写进 config.modelKinds 覆盖自动识别）。
          徽标文字 = 当前形态；手工指定的与自动识别的差别写在 tooltip 里。 */
+      const curKind = modelKindOf(S.config, prov.id, mid);
       const kindBtn = document.createElement("button");
       kindBtn.type = "button";
-      kindBtn.className = "pk-badge pk-btn pk-" + modelKindOf(S.config, prov.id, mid);
+      kindBtn.className = "pk-badge pk-btn pk-" + curKind;
       const isOverride = !!modelKindOverride(S.config, prov.id, mid);
-      kindBtn.textContent =
-        modelKindOf(S.config, prov.id, mid) === "image"
-          ? I18n.t("图像")
-          : I18n.t("文本");
+      const kindTextOf = (k) =>
+        k === "video" ? I18n.t("视频") : k === "image" ? I18n.t("图像") : I18n.t("文本");
+      const kindFullTextOf = (k) =>
+        k === "video"
+          ? I18n.t("视频模型")
+          : k === "image"
+            ? I18n.t("图像模型")
+            : I18n.t("文本模型");
+      kindBtn.textContent = kindTextOf(curKind);
       kindBtn.title = isOverride
         ? I18n.t("已手工指定为") +
-          I18n.t(modelKindOf(S.config, prov.id, mid) === "image" ? "图像" : "文本") +
+          kindTextOf(curKind) +
           " · " +
-          I18n.t("点击切回自动识别")
+          I18n.t("点击切换或回到自动识别")
         : I18n.t("自动识别为") +
-          I18n.t(modelKindOf(S.config, prov.id, mid) === "image" ? "图像模型" : "文本模型") +
+          kindFullTextOf(curKind) +
           " · " +
-          I18n.t("点击改为另一种（并记住）");
+          I18n.t("点击切换类型（并记住）");
       kindBtn.onclick = (ev) => {
         ev.preventDefault();
         const cur = modelKindOf(S.config, prov.id, mid);
-        const next = cur === "image" ? "text" : "image";
+        const next = cur === "text" ? "image" : cur === "image" ? "video" : "text";
         if (isOverride && next === inferModelKind(mid)) {
           /* 切回自动识别：删掉这条覆盖 */
           const per = (S.config.modelKinds || {})[prov.id] || {};
@@ -5256,18 +5705,20 @@ function provCard(prov, i, onChange) {
   );
   detectBtn.onclick = (ev) => {
     ev.preventDefault();
-    const nImg = (prov.models || []).filter(
-      (m) => inferModelKind(m) === "image",
-    ).length;
+    const list = prov.models || [];
+    const nImg = list.filter((m) => inferModelKind(m) === "image").length;
+    const nVid = list.filter((m) => inferModelKind(m) === "video").length;
     if (S.config.modelKinds) delete S.config.modelKinds[prov.id];
     paintModels();
     toast(
       I18n.t("已识别 ") +
-        (prov.models || []).length +
+        list.length +
         I18n.t(" 个模型 · 图像 ") +
         nImg +
+        I18n.t(" · 视频 ") +
+        nVid +
         I18n.t(" · 文本 ") +
-        ((prov.models || []).length - nImg),
+        (list.length - nImg - nVid),
       "ok",
     );
   };
@@ -5363,36 +5814,6 @@ function provCard(prov, i, onChange) {
       all;
   }
   paintPolicyNote();
-
-  /* ── 请求超时（三档，毫秒）──
-     连接 = 建立 TCP 连接；首字节 = 发出请求后等第一个响应字节；分块 = 响应数据块之间的空闲。
-     任一档到点都会中断这次请求，并报明是哪一档超时。留空 / 非正数 = 用缺省 300000
-     （老配置不填这几个字段 ⇒ 与现状完全一致）。 */
-  const mkTimeoutField = (label, key, tipText, tipLabel) => {
-    const inp = document.createElement("input");
-    inp.type = "number";
-    inp.min = "0";
-    inp.step = "1000";
-    inp.placeholder = "300000";
-    const n = Number(prov[key]);
-    inp.value = Number.isFinite(n) && n > 0 ? String(Math.round(n)) : "";
-    inp.oninput = () => {
-      const v = Number(inp.value);
-      if (inp.value.trim() !== "" && Number.isFinite(v) && v > 0) prov[key] = Math.round(v);
-      /* 清空 = 回到缺省：把这个键删掉，读的时候一律按 300000 */
-      else delete prov[key];
-      settingsSaved(600);
-    };
-    mkField(I18n.t(label), inp, false, tipText, tipLabel);
-  };
-  mkTimeoutField(
-    "连接超时（毫秒）",
-    "timeoutConnect",
-    "三档都是毫秒，缺省 300000；留空即用缺省。哪一档等超了就在报错里写明哪一档",
-    "超时说明",
-  );
-  mkTimeoutField("首字节超时（毫秒）", "timeoutHeader");
-  mkTimeoutField("分块超时（毫秒）", "timeoutChunk");
 
   /* ── 停用该服务商 ──
      停用只影响**可见性**：它不再出现在任何模型选择器里（节点 / 会话 / 助手 / 开发节点，

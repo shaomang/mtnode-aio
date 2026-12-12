@@ -72,6 +72,8 @@ const QA_GEN_KINDS = [
   "proc_image",
   "flux3klein_gen",
   "qwenimage_gen",
+  "krea2_gen",
+  "mossimage_gen",
   "video_gen",
   "infinitetalk_gen",
   "soulxflashhead_gen",

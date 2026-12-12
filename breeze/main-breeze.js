@@ -604,17 +604,27 @@ const GEN_NO_REPORT = new Set([
   "ref_text_required",
   "mode_conflict",
   "instruction_required",
+  "cancelled",
+  "canceled",
+  "stopped",
+  "user_cancel",
+  "compute_cancel",
 ]);
 
-function reportGenerateFail(r) {
+function reportGenerateFail(r, opts) {
   const f = backendFailure(r);
-  if (!GEN_NO_REPORT.has(f.code)) {
+  const silentUi = !!(opts && opts.silentUi);
+  if (!silentUi && !GEN_NO_REPORT.has(f.code)) {
     reportErr(engineBusCode(f.code), "Breeze TTS 2 合成失败：" + f.message, {
       phase: "generate",
       console: String(((consoleTail(16 * 1024) || {}).text) || "").slice(-4000),
     });
   }
-  return Object.assign({ ok: false }, r || {});
+  return Object.assign({}, r || {}, {
+    ok: false,
+    error: f.code || (r && r.error) || "breeze_failed",
+    message: f.message || f.code || (r && r.message) || "Breeze 语音合成失败",
+  });
 }
 
 function isAlivePid(pid) {
@@ -897,9 +907,9 @@ async function stopTrayProcess() {
  * 以前会把 breeze:start 的 promise 直接打 reject（渲染层抛 unhandledRejection，用户只看到「点了没反应」，
  * 报错总线一条事件都收不到）。现在统一转成一次 reportErr —— 主窗报错弹窗 → 一键 AI 修复。
  */
-async function startBackend() {
+async function startBackend(opts) {
   try {
-    return await startBackendInner();
+    return await startBackendInner(opts);
   } catch (e) {
     emitProgress({ phase: "start", step: "error", message: String((e && e.message) || e), pct: 0, error: true });
     return { ok: false, error: hostError("start", e) };
@@ -911,7 +921,8 @@ async function startBackend() {
  * 探测复用 → 代码指纹不一致且空闲则重启换新代码 → 否则 spawn 并轮询 /api/health。
  * 引擎（约 7.7GB 权重）不在这里起：由管理服务按需拉起，避免宿主为加载干等。
  */
-async function startBackendInner() {
+async function startBackendInner(opts) {
+  const silentUi = !!(opts && opts.silentUi);
   const cfg = loadConfig();
   const safe = isSafeInstallDir(cfg.installDir);
   if (!safe.ok) return { ok: false, error: safe.error || "bad_dir" };
@@ -919,7 +930,7 @@ async function startBackendInner() {
   const sig = projectSignals(installDir);
   if (!sig.ready) {
     const code = sig.venv ? "not_installed" : "not_installed";
-    reportErr(code, "Breeze TTS 2 后端尚未安装完成（缺 venv / 引擎源码 / 权重或安装标记）", { phase: "start" });
+    if (!silentUi) reportErr(code, "Breeze TTS 2 后端尚未安装完成（缺 venv / 引擎源码 / 权重或安装标记）", { phase: "start" });
     return { ok: false, error: "not_installed", project: sig };
   }
 
@@ -946,7 +957,7 @@ async function startBackendInner() {
       if (livePid) savePidMeta({ pid: livePid, port, startedAt: Date.now(), installDir, reused: true });
       if (codeSynced && packFp) saveDeployedCode(packFp);
       appendConsole("manager already up on :" + port + (livePid ? " pid=" + livePid : ""));
-      spawnTrayProcess();
+      if (!silentUi) spawnTrayProcess();
       saveConfig({ wantRunning: true });
       return { ok: true, reused: true, port, pid: livePid || undefined };
     }
@@ -957,7 +968,7 @@ async function startBackendInner() {
     const deadline = Date.now() + 120000;
     while (Date.now() < deadline) {
       if (await probeApi(port)) {
-        spawnTrayProcess();
+        if (!silentUi) spawnTrayProcess();
         saveConfig({ wantRunning: true });
         return { ok: true, reused: true, port, pid: meta.pid };
       }
@@ -970,7 +981,7 @@ async function startBackendInner() {
 
   const pyExe = join(installDir, ".venv", "Scripts", "python.exe");
   if (!fs.existsSync(pyExe)) {
-    reportErr("no_venv", "Breeze TTS 2 后端缺少 Python 环境（" + pyExe + "）", { phase: "start" });
+    if (!silentUi) reportErr("no_venv", "Breeze TTS 2 后端缺少 Python 环境（" + pyExe + "）", { phase: "start" });
     return { ok: false, error: "no_venv" };
   }
   /* pythonw：GUI 子系统不分配控制台（Store 版 venv 的 python.exe shim 会再拉真解释器并弹终端窗） */
@@ -980,7 +991,7 @@ async function startBackendInner() {
      坏了就报错、绝不 spawn。 */
   const pyBad = pythonHealth(py);
   if (!pyBad.ok) {
-    reportErr("stale_python", pyBad.message, { phase: "start" });
+    if (!silentUi) reportErr("stale_python", pyBad.message, { phase: "start" });
     appendConsole("[start] " + pyBad.message);
     return { ok: false, error: "stale_python", detail: pyBad.base || py };
   }
@@ -1024,21 +1035,23 @@ async function startBackendInner() {
     if (await probeApi(port)) {
       appendConsole("manager ready :" + port);
       saveDeployedCode(packFp);
-      spawnTrayProcess();
+      if (!silentUi) spawnTrayProcess();
       return { ok: true, pid: child.pid, port };
     }
     await new Promise((r) => setTimeout(r, 1500));
     if (!isAlivePid(child.pid)) {
       clearPidMeta();
       const tail = consoleTail(24 * 1024);
-      reportErr("backend_exited", "Breeze TTS 2 后端进程启动后退出", {
-        phase: "start",
-        console: String((tail && tail.text) || "").slice(-4000),
-      });
+      if (!silentUi) {
+        reportErr("backend_exited", "Breeze TTS 2 后端进程启动后退出", {
+          phase: "start",
+          console: String((tail && tail.text) || "").slice(-4000),
+        });
+      }
       return { ok: false, error: "backend_exited" };
     }
   }
-  reportErr("backend_start_timeout", "等待 Breeze TTS 2 后端就绪超时", { phase: "start" });
+  if (!silentUi) reportErr("backend_start_timeout", "等待 Breeze TTS 2 后端就绪超时", { phase: "start" });
   return { ok: false, error: "backend_start_timeout", pid: child.pid, port };
 }
 
@@ -1067,13 +1080,13 @@ function backendStartErrorText(code) {
  * 探活 → 拉起（单飞，并发请求共享同一次启动）→ 仍不行给中文原因。
  */
 let backendEnsureInFlight = null;
-function ensureBackendForJob() {
+function ensureBackendForJob(opts) {
   if (backendEnsureInFlight) return backendEnsureInFlight;
   backendEnsureInFlight = (async () => {
     const port = Number(loadConfig().port) || DEFAULT_PORT;
     if (await probeApi(port)) return { ok: true, port, reused: true };
     appendConsole("[job] 后端没在跑（:" + port + " 无响应）→ 自动拉起");
-    const r = await startBackend();
+    const r = await startBackend(opts);
     if (!r || !r.ok) {
       const code = String((r && r.error) || "backend_start_failed");
       return { ok: false, error: code, message: backendStartErrorText(code) };
@@ -1360,9 +1373,8 @@ async function agentInstallByAgentInner(opts) {
       } catch {}
       dshEventHook = null;
       installing = false;
-      emitProgress({ phase: "install", step: "error", message: "cancelled", pct: 0, error: true });
-      reportErr("cancelled", "安装已取消", { phase: "install" });
-      return { ok: false, error: "cancelled" };
+      emitProgress({ phase: "install", step: "error", message: "cancelled", pct: 0, cancelled: true });
+      return { ok: false, error: "cancelled", cancelled: true };
     }
     const sig = projectSignals(installDir);
     let marked = false;
@@ -2069,18 +2081,34 @@ async function cancelBreezeRuns(reason) {
 
 async function synthesizeBreezeFile(params) {
   params = params || {};
+  const silentUi = !!(params.sandboxMode || params.silentUi);
   const text = String(params.text || "").trim();
   const fmt = String(params.response_format || params.format || "wav").toLowerCase();
-  if (!text) return Promise.resolve({ ok: false, error: "text_required" });
+  if (!text) return Promise.resolve({ ok: false, error: "text_required", message: "待合成文本为空" });
   /* 角色预设：节点 / 助手只送 presetId + presetGroupId，参考音频路径、样本文字、指令
      全部由宿主补全（管理台改了预设，已连好的节点立刻跟着变）。
      显式传进来的 refAudio / refText / instruction 仍然优先 —— 那就是「指令覆写」的口径。 */
   const presetRef = presetResolveForRun(params);
-  if (presetRef && presetRef.error) return Promise.resolve({ ok: false, error: presetRef.error });
-  const refAudio = String(params.refAudio || params.ref_audio_path || (presetRef && presetRef.audioPath) || "");
+  if (presetRef && presetRef.error) return Promise.resolve({ ok: false, error: presetRef.error, message: presetRef.error });
+  const refAudio = String(params.refAudio || params.ref_audio_path || (presetRef && presetRef.audioPath) || "").trim();
   const refText = String(params.refText || params.ref_text || (presetRef && presetRef.refText) || "");
   const instruction = String(params.instruction || (presetRef && presetRef.instruction) || "");
   const voice = String(params.voice || "");
+  if (refAudio && !fs.existsSync(refAudio)) {
+    return reportGenerateFail({ error: "ref_audio_missing", message: "参考音频文件不存在：" + refAudio }, { silentUi });
+  }
+  /* 读取参考音频字节（multipart 直传给 Python 后端，避免跨进程或沙箱目录清扫造成路径失效） */
+  let refAudioBytes = null;
+  if (refAudio) {
+    try {
+      refAudioBytes = fs.readFileSync(refAudio);
+    } catch (e) {
+      return reportGenerateFail(
+        { error: "ref_audio_read_failed", message: "无法读取参考音频：" + String((e && e.message) || e) },
+        { silentUi },
+      );
+    }
+  }
   /* 调用方（画布节点 / 助手 / 外部脚本）没给输出路径 → 宿主兜底落应用托管目录：
      有 workflowId 落画布资产目录 assetDirFor(wfId)，否则落数据目录的 asset-tmp；
      一律不写应用文件夹。显式传了 outputPath 的调用方走原路，一行不动。 */
@@ -2093,30 +2121,69 @@ async function synthesizeBreezeFile(params) {
   }
   /* 管理服务没在跑（宿主重启后没启用 / 显存释放硬杀过）→ 这里自己拉起来再合成：
      以前直接发请求，节点状态行只拿到裸的 connect ECONNREFUSED 127.0.0.1:8772。 */
-  const ready = await ensureBackendForJob();
+  const ready = await ensureBackendForJob({ silentUi });
   if (!ready.ok) return { ok: false, error: ready.error, message: ready.message };
   return apiKeyOr().then((key) => {
-    if (!key) return reportGenerateFail({ error: "no_api_key" });
+    if (!key) return reportGenerateFail({ error: "no_api_key" }, { silentUi });
     const cfg = loadConfig();
     const port = Number(cfg.port) || DEFAULT_PORT;
-    const body = JSON.stringify({
-      model: String(params.model || "breeze-tts-2"),
-      input: text,
-      voice,
-      ref_text: refText,
-      ref_audio_path: refAudio,
-      instruction,
-      /* 选了角色预设：有 instruction 走「音色导演」，留空 instruction 则走纯「音色克隆」 */
-      mode: (() => {
-        let m = String(params.mode || (presetRef ? (instruction ? "direction" : "clone") : "auto"));
-        if (m === "direction" && !instruction && refAudio) m = "clone";
-        return m;
-      })(),
-      cfg_scale: params.cfgScale != null ? Number(params.cfgScale) : undefined,
-      seed: params.seed != null ? Number(params.seed) : undefined,
-      speed: params.speed != null ? Number(params.speed) : 1,
-      response_format: fmt,
-    });
+    const modeResolved = (() => {
+      let m = String(params.mode || (presetRef ? (instruction ? "direction" : "clone") : "auto"));
+      if (m === "direction" && !instruction && refAudio) m = "clone";
+      return m;
+    })();
+    let contentType = "application/json";
+    let payloadBuf;
+    if (refAudioBytes && refAudioBytes.length > 0) {
+      const boundary = "----MTNodeBreeze" + crypto.randomBytes(12).toString("hex");
+      const parts = [];
+      const addField = (k, v) => {
+        if (v == null || v === "") return;
+        parts.push(
+          Buffer.from(
+            `--${boundary}\r\nContent-Disposition: form-data; name="${k}"\r\n\r\n${String(v)}\r\n`,
+            "utf8",
+          ),
+        );
+      };
+      addField("model", String(params.model || "breeze-tts-2"));
+      addField("input", text);
+      addField("voice", voice);
+      addField("ref_text", refText);
+      addField("instruction", instruction);
+      addField("mode", modeResolved);
+      if (params.cfgScale != null) addField("cfg_scale", Number(params.cfgScale));
+      if (params.seed != null) addField("seed", Number(params.seed));
+      addField("speed", params.speed != null ? Number(params.speed) : 1);
+      addField("response_format", fmt);
+      const safeName = (path.basename(refAudio) || "ref.wav").replace(/[^\x20-\x7e]/g, "_").replace(/[\\/:*?"<>|]/g, "_") || "ref.wav";
+      parts.push(
+        Buffer.from(
+          `--${boundary}\r\nContent-Disposition: form-data; name="ref_audio"; filename="${safeName}"\r\nContent-Type: application/octet-stream\r\n\r\n`,
+          "utf8",
+        ),
+        refAudioBytes,
+        Buffer.from("\r\n", "utf8"),
+      );
+      parts.push(Buffer.from(`--${boundary}--\r\n`, "ascii"));
+      payloadBuf = Buffer.concat(parts);
+      contentType = `multipart/form-data; boundary=${boundary}`;
+    } else {
+      const bodyStr = JSON.stringify({
+        model: String(params.model || "breeze-tts-2"),
+        input: text,
+        voice,
+        ref_text: refText,
+        ref_audio_path: refAudio,
+        instruction,
+        mode: modeResolved,
+        cfg_scale: params.cfgScale != null ? Number(params.cfgScale) : undefined,
+        seed: params.seed != null ? Number(params.seed) : undefined,
+        speed: params.speed != null ? Number(params.speed) : 1,
+        response_format: fmt,
+      });
+      payloadBuf = Buffer.from(bodyStr, "utf8");
+    }
     return new Promise((resolve) => {
       const req = http.request(
         {
@@ -2125,9 +2192,9 @@ async function synthesizeBreezeFile(params) {
           path: "/v1/audio/speech",
           method: "POST",
           headers: {
-            "Content-Type": "application/json",
+            "Content-Type": contentType,
             Authorization: "Bearer " + key,
-            "Content-Length": Buffer.byteLength(body),
+            "Content-Length": payloadBuf.length,
           },
           timeout: 1800000,
         },
@@ -2139,15 +2206,18 @@ async function synthesizeBreezeFile(params) {
             const buf = Buffer.concat(chunks);
             if (res.statusCode < 200 || res.statusCode >= 300) {
               resolve(
-                reportGenerateFail({
-                  status: res.statusCode,
-                  error: buf.toString("utf8").slice(0, 500) || "http_" + res.statusCode,
-                }),
+                reportGenerateFail(
+                  {
+                    status: res.statusCode,
+                    error: buf.toString("utf8").slice(0, 500) || "http_" + res.statusCode,
+                  },
+                  { silentUi },
+                ),
               );
               return;
             }
             if (!buf.length) {
-              resolve(reportGenerateFail({ error: "empty_audio" }));
+              resolve(reportGenerateFail({ error: "empty_audio" }, { silentUi }));
               return;
             }
             try {
@@ -2164,7 +2234,7 @@ async function synthesizeBreezeFile(params) {
                 warnings: managedWarn ? [managedWarn] : [],
               });
             } catch (e) {
-              resolve(reportGenerateFail({ error: "write_failed:" + String((e && e.message) || e) }));
+              resolve(reportGenerateFail({ error: "write_failed:" + String((e && e.message) || e) }, { silentUi }));
             }
           });
         },
@@ -2174,9 +2244,9 @@ async function synthesizeBreezeFile(params) {
       req.on("close", () => inflightSpeech.delete(req));
       req.on("error", (err) => {
         inflightSpeech.delete(req);
-        resolve(reportGenerateFail({ error: String(err.message || err) }));
+        resolve(reportGenerateFail({ error: String(err.message || err) }, { silentUi }));
       });
-      req.write(body);
+      req.write(payloadBuf);
       req.end();
     });
   });
@@ -3731,8 +3801,8 @@ function vramHooks() {
     port: Number(loadConfig().port) || DEFAULT_PORT,
     /* 连续合成不来回卸载 / 重载引擎：收尾释放改成延迟释放窗口（见本文件顶部 BREEZE_KEEP_WARM_MS） */
     keepWarmMs: BREEZE_KEEP_WARM_MS,
-    isRunning: () => backendRunning() || apiAliveSync(),
-    isLoaded: () => backendRunning() || apiAliveSync(),
+    isRunning: async () => backendRunning() || (await probeApi(Number(loadConfig().port) || DEFAULT_PORT)),
+    isLoaded: async () => backendRunning() || (await probeApi(Number(loadConfig().port) || DEFAULT_PORT)),
     isBusy: () => activeSynthesis > 0,
     soft: async (reason) => {
       appendConsole("[vram] 卸载 Breeze 引擎释放显存（" + String(reason || "release") + "）—— 管理服务保留，下次合成会自动重新加载引擎");

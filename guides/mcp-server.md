@@ -92,21 +92,27 @@ curl -s http://127.0.0.1:<port>/mcp \
 - 协议版本：`2025-06-18`（也接受 `2025-03-26` / `2024-11-05` 的握手，回以自己支持的那一版）。
 - 传输：Streamable HTTP 的 JSON 响应形态（`POST /mcp`，`initialize` 回 `Mcp-Session-Id` 头）；
   通知（`notifications/*`）回 `202`、无体。stdio 侧是换行分隔 JSON-RPC。
-- 能力位：`tools`（默认 **2 个**：交接 + 展开；共 19 个，`listChanged:true`）、`resources`（3 个静态 + 3 个模板）、`prompts`（3 份）、`logging`。
+- 能力位：`tools`（默认精简档 **5 个核心工具**：`mtnode_canvas_list` / `mtnode_canvas_get` / `mtnode_canvas_edit` / `mtnode_agent` / `mtnode_catalog`；共 19 个，`listChanged:true`）、`resources`（3 个静态 + 3 个模板）、`prompts`（3 份）、`logging`。
 - 工具调用失败按 MCP 口径回报：**JSON-RPC 成功 + `result.isError: true`**，错误文本原样给模型；
   协议级 `error` 只用于「方法不存在 / 请求非法」这类真的协议错误。
 - 工具名一律 `mtnode_*` 前缀，`initialize` 的 `instructions` 里也声明了这条约定 ——
   与其它 MCP 服务端同时挂载时按前缀区分。
 
-### 3.0 交接优先：默认只有两个工具
+### 3.0 精简工具面与高速画布直读直写
 
-**为什么**：外部 agent 想在这台机器上干一件 MTNode 的活（建流程、出图、跑节点、写文件），自己拼 19 个底层工具 + 读技能的成本很高；而 MTNode 自己的智能体本来就带着全部技能、画布工具与本地后端。所以默认把**整件活交给它**。
+**为什么**：第三方 Agent 经常需要在 MTNode 画布上直接读写与陈列图文（所见即所得），同时不能每次 `tools/list` 或 `canvas_get` 都灌入几十 KB 的 schema 和节点正文。所以默认工具面收紧为 **5 个精简契约工具**（总 schema < 7.5 KB），其余 14 个能力通过 `mtnode_catalog` 按需查询或整连接展开。
 
 | 档位 | `tools/list` 回什么 | 什么时候用 |
 | --- | --- | --- |
-| 精简（默认） | `mtnode_agent`（**排第一**）+ `mtnode_catalog` | 正常接入：把活交给 MTNode 的 agent |
-| 展开（按连接） | 调一次 `mtnode_catalog` 之后，**同一条连接**后续 `tools/list` 回全量 19 个 | 需要自己直接操作画布 / 数据库 / 素材 / 媒体 |
-| 完整（设置） | 设置 → 扩展能力 → 服务端 → 「工具面：切到完整」= 一开始就全量平铺 | 老客户端 / 现有集成，不想改脚本 |
+| 精简（默认） | `mtnode_canvas_list` / `mtnode_canvas_get` / `mtnode_canvas_edit` / `mtnode_agent` / `mtnode_catalog` | 正常接入：直接快速读写画布，或把复杂流程交给 `mtnode_agent` |
+| 展开（按连接） | 调 `mtnode_catalog({ detail:"full" })` 之后，**同一条连接**后续 `tools/list` 回全量 19 个精简 schema | 需要把 `mtnode_generate` / `mtnode_assets` / `mtnode_vision` 等挂进工作集 |
+| 完整（设置） | 设置 → 扩展能力 → 服务端 → 「工具面：切到完整」= 一开始就全量 19 个工具 | 老客户端 / 现有集成 |
+
+核心画布读写特性：
+
+- **`mtnode_canvas_list`**：`list`（列画布 + `query` 过滤）、`create`（新建并切前台）、`open`（切前台并居中）、`fit`（适应视口）、`rename`、`setWorkspace`、`undo`、`redo`、`select`、`enterSuper`。
+- **`mtnode_canvas_get`**：默认 `view:"index"` 只返回节点轻量索引（含 `audio`/`video`/`file`/`formName`/`assetName` 摘要）与 `contentHash`；支持 `view:"layout"|"config"|"full"`、`ids`、`kinds`、`query` + `snippetLen`、`group`、`scope`、`sections`（含 `media`/`outputs`/`wires`/`groups`/`marks`/`ports`/`superTree`/`refs`/`workflows`）、`offset` + `limit` 分页，以及会话级无变化哈希缓存（结构未改只回 `unchanged:true`）。
+- **`mtnode_canvas_edit`**：完整覆盖音视频（`input_audio` `audioPath`/`mediaPath`、`input_video` `videoPath`/`mediaPath`）、泛用/批量/表单/素材/弹窗（`input_any`/`input_file`/`input_form`/`asset`/`popup`）、生成后端（`deepseek_tts`/`deepseek_asr`/`moss_music`/`audio_spectrum`/`breeze_gen`/`infinitetalk_gen`/`flux3klein_gen`/`qwenimage_gen`/`krea2_gen`/`mossimage_gen`/`save_pdf`）、自动 `alias`、`upsert`、`appendText`/`replaceText`、组操作（`updateGroups`/`ungroup`/`deleteGroups`/`fromGroup` 组线）、连线（`updateWires` 改关系标注与 `pinned`、按 `id`/端口断开）、`duplicate`/`duplicateMarks`、`convertNodes`、`clearOutputs`、`explodeBatch`、`arrange`（`grid`/`row`/`column`）与 `focus`/`focusNodes`/`focusSuper`。回执只返回紧凑 diff 与最新 `contentHash`。
 
 `mtnode_agent` 的 `run`：`task` + `projectFolder`（**必填，本机绝对路径**）→ MTNode 自己解析或新建该文件夹对应的画布、在该文件夹下建（或复用）一条「外部交接 · 项目名」会话、用**设置里的默认模型提供商**跑完这一轮：
 
@@ -135,8 +141,9 @@ curl -s http://127.0.0.1:<port>/mcp \
 | --- | --- | --- | --- |
 | `mtnode_agent` | agent / **主进程编排**（`handoffPrepare` / `handoffSend` 推渲染层） | 是 | **交接**：把整件活交给 MTNode 的 agent（见 §3.0）；异步作业，`status` / `read` / `steer` / `stop` / `answer` / `list` |
 | `mtnode_catalog` | catalog / **主进程执行** | 否 | **展开**：回完整工具面 + 规范，并给本连接推 `tools/list_changed` |
-| `mtnode_canvas_get` | canvas / `get` | 否 | 节点索引 → 配置 → 正文，`contentHash` 也在这里 |
-| `mtnode_canvas_edit` | canvas / `edit` | 是 | 建 / 连 / 改 / 删 / 分组 / 绘制（`create.kind` 覆盖界面可建的全部节点类型，含 `yue_gen` / `breeze_gen` 这类媒体节点；kind 建好即不可改） |
+| `mtnode_canvas_list` | canvas / `canvasManage`（`renderer/mcp-extra.js`） | 部分 | `list` / `create` / `open` / `fit` / `rename` 画布管理 |
+| `mtnode_canvas_get` | canvas / `canvasRead` | 否 | 默认 `view:"index"` 轻量索引，支持 `layout` / `config` / `full`、过滤分页与无变化缓存 |
+| `mtnode_canvas_edit` | canvas / `edit` | 是 | 建 / `upsert` / 改（含 `appendText`/`replaceText`）/ 连 / 删 / 分组 / `arrange` / `focus`，回执含新 `contentHash` |
 | `mtnode_app` | canvas / `app` | 部分 | 应用级动作（插件管理） |
 | `mtnode_vision` | canvas / `vision` | 否 | 识图子代理 |
 | `mtnode_db` | db / `db` | 部分 | 数据库副本 |

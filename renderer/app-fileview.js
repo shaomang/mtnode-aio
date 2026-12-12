@@ -1122,6 +1122,7 @@ function ensureFilePeek() {
   host.querySelector("#fpCloseBtn").onclick = () => closeFilePeek();
   host.addEventListener("keydown", (ev) => {
     if (ev.key === "Escape") {
+      if (document.fullscreenElement || document.webkitFullscreenElement) return;
       ev.stopPropagation();
       closeFilePeek();
     }

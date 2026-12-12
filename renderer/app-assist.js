@@ -19662,7 +19662,7 @@ async function agentSessionSend(text, opts) {
         "改画布：动手前先 mtnode_canvas_get 看清现状；节点字段、端子与 alias 的口径以 mtnode_canvas_edit / canvas_get 的工具说明为唯一真源，跨节点层接线用 superConnect；DSH 插件经 mtnode_app 的 list_dsh_plugins / install_dsh_plugin 等管理。\n" +
         "要某个节点的内容时在 prompt/task 里写 @标题，不要把正文复制粘贴（三条件与语法见技能 mtnode-canvas-edit-rules）。\n" +
         "应用派单里给的参考图 / 上游内容，只要画布上已经有那颗节点（派单给了节点 id 或标题，或按路径能对上已有节点），就连那颗节点、prompt 里 @标题 引用它，不按路径另建「图源 + 参考图」——同一张图重复建节点就是这么来的。\n" +
-        "建开发节点、批次 / 文生图、连线建图、排版、数据库副本、事实库之前，先用 skill 工具加载对应技能（mtnode-canvas-edit-rules / mtnode-dev-architect / mtnode-canvas-batch-safety / mtnode-canvas-layout-ux / mtnode-media-gen-nodes / mtnode-db-facts / mtnode-ai-facts）。\n" +
+        "搭常规/批量工作流只加载 mtnode-workflow-design 即可一次建图；开发块、数据库、高级媒体或细则按需加载（mtnode-canvas-edit-rules / mtnode-dev-architect / mtnode-media-gen-nodes / mtnode-db-facts / mtnode-ai-facts）。\n" +
         "工具回执里没有的结果不要声称已完成；回答简洁（交流语言见文末「语言口味」），不要编造不存在的节点或画布。";
     }
     /* 三档人设各自可被「设置 → 内置能力」覆盖（id 见 agent-prompts/index.json）：

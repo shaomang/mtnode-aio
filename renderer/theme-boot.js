@@ -11,11 +11,11 @@
  *   ① window.__MTNODE_BOOT_THEME__：主进程建窗时用 additionalArguments 传的
  *      --mtnode-theme=<config.json 里的 theme>，preload 转成这个全局 —— 与磁盘配置同源；
  *   ② localStorage 的 mtnode.theme 镜像（下面 apply() 每次都写）：兜前者的窗口级页面；
- *   ③ industrial（默认 MTNode）。
+ *   ③ skeuo-dark（新拟真 · 暗色，默认）。
  *
  * 纪律：浏览器分支不许碰 S / window.api / 任何启动期状态，也不许做异步的事 ——
  * 它是首帧之前跑的，任何依赖都还不存在。 */
-const DEFAULT_THEME = "industrial";
+const DEFAULT_THEME = "skeuo-dark";
 const THEMES = {
   dsh: {
     name: "DSH",

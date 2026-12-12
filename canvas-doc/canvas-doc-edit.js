@@ -85,6 +85,8 @@
     "video_upscale",
     "video_interp",
     "qwenimage_gen",
+    "krea2_gen",
+    "mossimage_gen",
     "flux3klein_gen",
     "breeze_gen",
     "yue_gen",
@@ -112,6 +114,7 @@
       n(params.removeMarks) ||
       n(params.superConnect) ||
       params.group ||
+      n(params.groups) ||
       params.setWorkflowName ||
       params.layout === true ||
       typeof params.setCloudComputeAll === "boolean"
@@ -281,6 +284,11 @@
       let kind = spec && spec.kind;
       if (kind === "image" || kind === "img") kind = "input_image";
       if (kind === "text") kind = "input_text";
+      if (kind === "audio") kind = "input_audio";
+      if (kind === "video") kind = "input_video";
+      if (kind === "file") kind = "input_any";
+      if (kind === "form") kind = "input_form";
+      if (kind === "batch") kind = "input_batch";
       if (kind === "save_text" || kind === "save_image") kind = "save";
       if (!NODE_DEFAULTS[kind]) {
         warnings.push(I18n.t("未知节点类型：") + (spec && spec.kind));
@@ -442,6 +450,14 @@
               ? node.size
               : DEFAULT_IMAGE_SIZE
             : undefined,
+        videoMediaMode:
+          node.kind === "proc_video" ? String(node.videoMediaMode || "auto") : undefined,
+        videoDuration:
+          node.kind === "proc_video" ? node.videoDuration : undefined,
+        videoResolution:
+          node.kind === "proc_video" ? String(node.videoResolution || "720P") : undefined,
+        videoRatio:
+          node.kind === "proc_video" ? String(node.videoRatio || "16:9") : undefined,
         useCloudCompute: CLOUD_COMPUTE_KINDS.has(node.kind)
           ? !!node.useCloudCompute
           : undefined,
@@ -875,10 +891,15 @@
       }
     }
 
-    /* 组：在节点排版与绘制创建之后，可同时纳入节点与绘制 */
+    /* 组：在节点排版与绘制创建之后，可同时纳入节点与绘制（支持单个 group 或多个 groups[]） */
     let grouped = null;
-    if (params.group && typeof params.group === "object") {
-      const gspec = params.group;
+    const createdGroups = [];
+    const groupSpecs = [];
+    if (params.group && typeof params.group === "object") groupSpecs.push(params.group);
+    if (Array.isArray(params.groups)) {
+      for (const g of params.groups) if (g && typeof g === "object") groupSpecs.push(g);
+    }
+    for (const gspec of groupSpecs) {
       let nodeIds = [];
       let markIds = [];
       if (Array.isArray(gspec.nodes) && gspec.nodes.length) {
@@ -922,13 +943,15 @@
         });
       }
       if (nodeIds.length || markIds.length) {
-        grouped = {
+        const gObj = {
           id: uid("g"),
           title: String(gspec.title || I18n.t("组")).trim() || I18n.t("组"),
           nodeIds,
           markIds,
         };
-        doc.groups.push(grouped);
+        doc.groups.push(gObj);
+        grouped = gObj;
+        createdGroups.push(gObj);
       }
     }
 
@@ -968,7 +991,7 @@
       if (c && c.from) touchedIds.add(c.from);
       if (c && c.to) touchedIds.add(c.to);
     }
-    if (grouped) for (const id of grouped.nodeIds || []) touchedIds.add(id);
+    for (const g of createdGroups) for (const id of g.nodeIds || []) touchedIds.add(id);
     collectEditStaticWarnings(touchedIds, warnings);
     /* 跨节点层硬规则的收口：改 parentSuperId / 删节点都可能留下层外的野线，
        每次编辑结束静默剪掉（与装箱 / 拆箱同一口径，不提示）。 */
@@ -1020,6 +1043,15 @@
               markIds: grouped.markIds || [],
             }
           : undefined,
+        groupedList:
+          createdGroups.length > 1
+            ? createdGroups.map((g) => ({
+                id: g.id,
+                title: g.title,
+                nodeIds: g.nodeIds,
+                markIds: g.markIds || [],
+              }))
+            : undefined,
         warnings,
       },
       scopeExtra,

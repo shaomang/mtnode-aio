@@ -52,6 +52,7 @@ export const MCP_PLUGIN_FILES = [
  *  family "gui" = 例外：由**主进程**执行（只有它拿得到 BrowserWindow 与 webContents），
  *  不推给渲染层 —— 见 mcp-server.js 的 TOOL_OPS.local 与 mcp-gui-agent.js。 */
 export const TOOL_FAMILY = {
+  mtnode_canvas_list: 'canvas',
   mtnode_canvas_get: 'canvas',
   mtnode_canvas_edit: 'canvas',
   mtnode_app: 'canvas',

@@ -79,6 +79,7 @@
     input_any: "in",
     proc_text: "proc",
     proc_image: "proc-img",
+    proc_video: "video",
     agent_task: "agent",
     save: "sv",
     save_text: "sv",
@@ -118,6 +119,8 @@
     soulxflashhead_gen: "video",
     flux3klein_gen: "proc-img",
     qwenimage_gen: "proc-img",
+    krea2_gen: "proc-img",
+    mossimage_gen: "proc-img",
     /* 节点层（super）：录制回放里最常见的一类 —— 一张板子 + 标题 + 外露端子。
        它是「容器」，端子数由线决定（见 countsOf 的 super 分支），body 不猜内容。 */
     super: "super",
@@ -140,6 +143,7 @@
   const DYN_KINDS = [
     "proc_text",
     "proc_image",
+    "proc_video",
     "agent_task",
     "input_text",
     "input_image",
@@ -155,6 +159,7 @@
   const PROC_CONTROL_OUT = {
     proc_text: 1,
     proc_image: 1,
+    proc_video: 2,
     agent_task: 1,
     moss_music: 3,
   };
@@ -164,7 +169,7 @@
     return typeof v === "number" ? v : -1;
   }
   /* 未选中 = 浏览态（app-canvas.js 的 NODE_BROWSE_KINDS；save 的两种别名归一成 save） */
-  const BROWSE_KINDS = ["input_text", "input_image", "proc_text", "proc_image", "agent_task", "save"];
+  const BROWSE_KINDS = ["input_text", "input_image", "proc_text", "proc_image", "proc_video", "agent_task", "save"];
 
   /* 正文摘要取哪个字段（演示态口径：有什么给什么，不拼业务文案） */
   const SUMMARY_FIELDS = {
@@ -175,6 +180,7 @@
     input_video: "text",
     proc_text: "prompt",
     proc_image: "prompt",
+    proc_video: "prompt",
     agent_task: "task",
     save: "savePath",
     save_text: "savePath",
@@ -328,6 +334,8 @@
       (from.kind === "yue_gen" ||
         from.kind === "flux3klein_gen" ||
         from.kind === "qwenimage_gen" ||
+        from.kind === "krea2_gen" ||
+        from.kind === "mossimage_gen" ||
         from.kind === "infinitetalk_gen" ||
         from.kind === "soulxflashhead_gen") &&
       num(w.fromIndex, 0) >= 1
@@ -353,7 +361,7 @@
     if (n.kind === "deepseek_tts" || n.kind === "deepseek_asr") return i === 1;
     if (n.kind === "infinitetalk_gen") return i === 4;
     if (n.kind === "soulxflashhead_gen") return i === 2;
-    if (n.kind === "flux3klein_gen" || n.kind === "qwenimage_gen") return i === 2;
+    if (n.kind === "flux3klein_gen" || n.kind === "qwenimage_gen" || n.kind === "krea2_gen" || n.kind === "mossimage_gen") return i === 2;
     if (isQaKind(n)) return i === 2;
     /* 动态端子节点：末位那颗专用控制端子（app.js dynCtrlInPortIndex） */
     if (isDynCtrl(n)) return i === dynCtrlIndex(D, n);
@@ -373,6 +381,8 @@
       n.kind === "yue_gen" ||
       n.kind === "flux3klein_gen" ||
       n.kind === "qwenimage_gen" ||
+      n.kind === "krea2_gen" ||
+      n.kind === "mossimage_gen" ||
       n.kind === "infinitetalk_gen" ||
       n.kind === "soulxflashhead_gen"
     )
@@ -433,7 +443,7 @@
     else if (kind === "audio_spectrum") ic = 1;
     else if (kind === "infinitetalk_gen") ic = 5;
     else if (kind === "soulxflashhead_gen") ic = 3;
-    else if (kind === "flux3klein_gen" || kind === "qwenimage_gen") ic = 3;
+    else if (kind === "flux3klein_gen" || kind === "qwenimage_gen" || kind === "krea2_gen" || kind === "mossimage_gen") ic = 3;
     else if (kind === "net_recv") ic = 0;
     else if (kind === "net_send") ic = 2;
     else ic = Math.max(1, to.length + 1);
@@ -455,6 +465,8 @@
       kind === "soulxflashhead_gen" ||
       kind === "flux3klein_gen" ||
       kind === "qwenimage_gen" ||
+      kind === "krea2_gen" ||
+      kind === "mossimage_gen" ||
       kind === "deepseek_tts" ||
       kind === "deepseek_asr"
     )
@@ -634,7 +646,7 @@
       const ctrl = outPortIsControl(n, i);
       const cls = ["port", "out"];
       if (n.kind === "judge") cls.push(i === 0 ? "yes" : "no");
-      else if ((n.kind === "flux3klein_gen" || n.kind === "qwenimage_gen") && i === 0) cls.push("img");
+      else if ((n.kind === "flux3klein_gen" || n.kind === "qwenimage_gen" || n.kind === "krea2_gen" || n.kind === "mossimage_gen") && i === 0) cls.push("img");
       else if (ctrl) cls.push("ctrl");
       if (linked) cls.push("linked");
       const y = outPortY(n, i, oc);

@@ -1148,13 +1148,21 @@ function paintBootFrame() {
 
 async function init() {
   S.config = await window.api.configLoad();
-  /* 默认主题回到 industrial（显示名 MTNode）。上一版默认把 dsh 写进了存档，
-     这里做一次性迁移：没有主题 / 仍是旧默认 dsh / 已隐藏的 light 都切回 industrial，
+  /* 默认主题 = 新拟真 · 暗色（skeuo-dark）。上一版默认把 dsh 写进了存档，
+     这里做一次性迁移：没有主题 / 仍是旧默认 dsh / 已隐藏的 light 都切到当前默认，
      迁移标记写盘后不再干预用户手选的主题。 */
   if (S.config && !S.config.themeDefaultMt) {
     const cur = S.config.theme;
-    if (!cur || cur === "dsh" || cur === "light") S.config.theme = "industrial";
+    if (!cur || cur === "dsh" || cur === "light") S.config.theme = "skeuo-dark";
     S.config.themeDefaultMt = true;
+    window.api.configSave(S.config).catch(() => {});
+  }
+  /* 默认主题再升一档：仍是旧默认（没选 / industrial）的存档一次性跟到「新拟真 · 暗色」，
+     手选过其它主题（含亮色）的不动；标记写盘后不再干预。 */
+  if (S.config && !S.config.themeDefaultSkeuo) {
+    const cur = S.config.theme;
+    if (!cur || cur === "industrial") S.config.theme = "skeuo-dark";
+    S.config.themeDefaultSkeuo = true;
     window.api.configSave(S.config).catch(() => {});
   }
   /* 旧版把商店 / 论坛会话存在 S.config.storeAuth 里，现已统一到主进程 auth-store
@@ -1302,7 +1310,7 @@ async function init() {
       /* 内置完成音（内置「叮咚」）的音量百分比，0 = 静音；只影响内置音，
          自定义音频文件按文件自身响度播（见 app-db.js 的 doneSoundVolumePct） */
       doneSoundVolume: 35,
-      theme: "industrial",
+      theme: "skeuo-dark",
     },
     S.config.dsh || {},
   );
@@ -2329,7 +2337,7 @@ async function init() {
   if (bootToAgentOrTeam && S._bootSeen) setView(bootView);
   else if (!bootToAgentOrTeam && typeof applySidebarVisibility === "function")
     applySidebarVisibility();
-  applyTheme((S.config && S.config.theme) || "industrial");
+  applyTheme((S.config && S.config.theme) || "skeuo-dark");
   /* 首绘落点：到此为止「画布 / 视图与主题 / 服务商目录」都齐了 —— 一帧画一次，
      中间那些被记下的整屏重绘请求（bootPaintDeferred）在这里一并结清，不再画第二遍。
      闸门随后永久打开（S._bootSeen）：此后 renderAll 一律照常真画。 */

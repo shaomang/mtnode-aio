@@ -38,6 +38,8 @@ const REMOTE_COMPUTE_MODELS = new Set([
   "video-upscale-local",
   "video-interp-local",
   "qwen-image-local",
+  "krea2-local",
+  "moss-image-local",
   "flux3-klein-local",
   "breeze-tts-local",
   "yue2-local",

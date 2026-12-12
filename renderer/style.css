@@ -25,6 +25,7 @@
    与「✎ AI 审阅」共用 review.css 的 .rv-* 组件，这里只给近全屏容器与入口按钮。
    排在 review.css 之后：同优先级时以本文件为准（盒子尺寸要覆盖审阅窗的 92vw/1200px）。 */
 @import url("./css/textedit.css");
+@import url("./css/video-prompt.css");
 /* 图像生成 · 蒙版局部重绘编辑器（renderer/app-mask.js） */
 @import url("./css/mask.css");
 /* 文件查看面板（会话工具条上的文件名 → 右侧只读预览）；

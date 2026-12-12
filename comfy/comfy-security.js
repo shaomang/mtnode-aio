@@ -121,7 +121,20 @@ const SAFE_COMFY_CLASSES = new Set([
   "VHS_LoadAudioUpload",
   "Reroute",
   "PrimitiveNode",
+  "PrimitiveInt",
+  "PrimitiveFloat",
+  "PrimitiveString",
+  "PrimitiveStringMultiline",
+  "PrimitiveBoolean",
   "Note",
+  // ComfyUI Core Advanced / Math / Attention / Custom Sampling Nodes
+  "BlockSparseAttention",
+  "ModelAttentionBackend",
+  "ManualSigmas",
+  "ResolutionSelector",
+  "ComfyMathExpression",
+  // Bundled KJNodes Preview Override
+  "ModelPreviewOverrideKJ",
   // MiniMax-H3 / Flux3 Klein / Qwen Image 2.1 / InfiniteTalk Native Nodes
   "MiniMaxH3ModelLoader",
   "MiniMaxH3Sampler",
@@ -143,6 +156,13 @@ const SAFE_COMFY_CLASSES = new Set([
   "H3Sampler",
   "ReferenceMultiLatent",
   "TextEncodeQwenImage21",
+  "TextEncodeQwenImageEditPlus",
+  "FluxKontextMultiReferenceLatentMethod",
+  "TextGenerateV2",
+  "StringConcatenate",
+  "ComfySwitchNode",
+  "PreviewAny",
+  "GetImageSize",
   "QwenImage21Loader",
   "Flux3KleinLoader",
   "Flux3KleinSampler",
@@ -161,6 +181,16 @@ const SAFE_COMFY_CLASSES = new Set([
   "MultiTalkWav2VecEmbeds",
   "WanVideoTorchCompileSettings",
   "WanVideoBlockSwap",
+  // MOSS Image / FLUX2 Native Nodes
+  "EmptyFlux2LatentImage",
+  "SkipLayerGuidanceDiT",
+  "SkipLayerGuidanceDiTSimple",
+  "TemporalScoreRescaling",
+  "SamplerER_SDE",
+  "TextEncodeMOSSImageEdit",
+  "MOSSImageControl",
+  "MOSSImageLayoutPrompt",
+  "CreateBoundingBoxes",
 ]);
 
 const DANGEROUS_CLASS_RE =
@@ -362,6 +392,7 @@ function estimateGraphBudget(graph, limits) {
   let hasInfiniteTalkNode = mid === "infinitetalk-local";
   let hasQwen21Node = mid === "qwen-image-local";
   let hasFlux3Node = mid === "flux3-klein-local";
+  let hasMossImageNode = mid === "moss-image-local";
 
   for (const nid of Object.keys(graph)) {
     const node = graph[nid];
@@ -370,7 +401,13 @@ function estimateGraphBudget(graph, limits) {
     if (/(MiniMaxH3|H3Loader|H3Sampler|EmptyMiniMaxH3)/i.test(ct)) hasH3Node = true;
     if (/(InfiniteTalk|WanInfiniteTalkToVideo|WanVideoModelLoader)/i.test(ct)) hasInfiniteTalkNode = true;
     if (/(QwenImage21|TextEncodeQwenImage21)/i.test(ct)) hasQwen21Node = true;
-    if (/(Flux3Klein|EmptyFlux2LatentImage)/i.test(ct)) hasFlux3Node = true;
+    if (/MOSSImage|TextEncodeMOSSImageEdit/i.test(ct)) hasMossImageNode = true;
+    if (
+      (/(Flux3Klein)/i.test(ct) ||
+        (/EmptyFlux2LatentImage/i.test(ct) && mid !== "krea2-local" && mid !== "moss-image-local" && !hasMossImageNode))
+    ) {
+      hasFlux3Node = true;
+    }
     const inputs = isPlainObject(node.inputs) ? node.inputs : {};
 
     if (/(sampler|ksampler)/i.test(ct)) {
@@ -385,6 +422,62 @@ function estimateGraphBudget(graph, limits) {
           };
         }
         totalSteps += steps;
+      }
+    }
+
+    if (/^ManualSigmas$/i.test(ct) && typeof inputs.sigmas === "string") {
+      const parts = inputs.sigmas
+        .split(",")
+        .map((s) => s.trim())
+        .filter((s) => s.length > 0 && Number.isFinite(Number(s)));
+      if (parts.length > 1) {
+        const sigSteps = parts.length - 1;
+        if (sigSteps > lim.maxSteps) {
+          return {
+            ok: false,
+            error: "BUDGET_EXCEEDED",
+            message: `节点 #${nid} ManualSigmas steps=${sigSteps} 超出安全上限（1–${lim.maxSteps}）`,
+          };
+        }
+        totalSteps += sigSteps;
+      }
+    }
+
+    if (/^ResolutionSelector$/i.test(ct)) {
+      const arStr = String(inputs.aspect_ratio || "1:1");
+      const mAr = /(\d+(?:\.\d+)?)\s*:\s*(\d+(?:\.\d+)?)/.exec(arStr);
+      const rw = mAr && Number(mAr[1]) > 0 ? Number(mAr[1]) : 1;
+      const rh = mAr && Number(mAr[2]) > 0 ? Number(mAr[2]) : 1;
+      const rawMp = inputs.megapixels != null ? Number(inputs.megapixels) : 1.0;
+      const mp = Number.isFinite(rawMp) && rawMp > 0 ? Math.min(rawMp, 64) : 1.0;
+      const rawMult = inputs.multiple != null ? Number(inputs.multiple) : 32;
+      const mult = Math.max(8, Number.isFinite(rawMult) ? Math.round(rawMult) : 32);
+      const rsW = Math.max(mult, Math.round(Math.sqrt((mp * 1e6 * rw) / rh) / mult) * mult);
+      const rsH = Math.max(mult, Math.round(Math.sqrt((mp * 1e6 * rh) / rw) / mult) * mult);
+      if (rsW > lim.maxWidth || rsH > lim.maxHeight) {
+        return {
+          ok: false,
+          error: "BUDGET_EXCEEDED",
+          message: `节点 #${nid} ResolutionSelector 分辨率（${rsW}×${rsH}）超出安全上限（${lim.maxWidth}×${lim.maxHeight}）`,
+        };
+      }
+      if (rsW > maxWidth) maxWidth = rsW;
+      if (rsH > maxHeight) maxHeight = rsH;
+    }
+
+    if (/^ComfyMathExpression$/i.test(ct)) {
+      const aVal = Number(inputs["values.a"]);
+      const expr = String(inputs.expression || "");
+      if (Number.isFinite(aVal) && aVal > 0 && /\ba\s*\*\s*24\b|\b24\s*\*\s*a\b/i.test(expr)) {
+        const estFrames = Math.round(aVal * 24) + 1;
+        if (estFrames > lim.maxFrames) {
+          return {
+            ok: false,
+            error: "BUDGET_EXCEEDED",
+            message: `节点 #${nid} 估算帧数=${estFrames} 超出安全上限（${lim.maxFrames}）`,
+          };
+        }
+        if (estFrames > maxFrames) maxFrames = estFrames;
       }
     }
 
@@ -496,6 +589,13 @@ function estimateGraphBudget(graph, limits) {
       ok: false,
       error: "VRAM_UNSAFE_COMBINATION",
       message: `FLUX 3 Klein 自定义工作流超出 24G 安全像素上限（${maxWidth}×${maxHeight} > 2.2 MP）`,
+    };
+  }
+  if (hasMossImageNode && maxWidth > 0 && maxHeight > 0 && maxWidth * maxHeight > 3.7e6) {
+    return {
+      ok: false,
+      error: "VRAM_UNSAFE_COMBINATION",
+      message: `MOSS Image 自定义工作流超出 24G 安全像素上限（${maxWidth}×${maxHeight} > 3.7 MP）`,
     };
   }
 

@@ -607,6 +607,57 @@
   grid-column: 1 / -1;
 }
 
+/* ── 提供商分类分组（大语言模型 / 图像模型 / 视频模型） ── */
+.prov-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 10px;
+}
+
+.prov-group {
+  border: 1px solid var(--bd, rgba(255, 255, 255, .08));
+  border-radius: 6px;
+  padding: 10px 12px;
+  background: rgba(255, 255, 255, .015);
+}
+
+.prov-group-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.prov-group-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.prov-group-count {
+  font-size: 11px;
+  color: var(--muted);
+  margin-right: auto;
+}
+
+.prov-preset-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.prov-preset-lbl {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.prov-preset-btn {
+  font-size: 11px;
+  padding: 2px 8px;
+}
+
 /* ── MTNode 中转服务（账号托管 · renderer/app-relay.js）────────────────────
    只有充值过的账号才有这张卡：接入信息与模型清单全部由云端下发，卡上只有只读展示 +
    启用开关 / 本机优先级。角标两种状态分开着色：已停用（用户自己关的，灰）与
@@ -989,6 +1040,11 @@
 .pk-badge.pk-image {
   color: #c792ea;
   border-color: #c792ea
+}
+
+.pk-badge.pk-video {
+  color: #6fd08c;
+  border-color: #6fd08c
 }
 
 .pk-badge.pk-mix {

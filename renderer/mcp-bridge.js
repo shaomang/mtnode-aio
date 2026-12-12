@@ -183,23 +183,44 @@
     delete p.baseHash;
     const op = String(frame.op || "get");
     const target = ref ? await resolveWf(ref) : null;
+    const activeWf = target || (typeof currentVisibleWf === "function" ? currentVisibleWf() : S.wf);
     const runKeyOfFrame = runKey;
+
+    const ex = window.MTNodeMcpExtra;
+    const prep =
+      op === "edit" && ex && typeof ex.prepareCanvasEdit === "function"
+        ? ex.prepareCanvasEdit(activeWf, p)
+        : null;
+    const editParams = prep ? prep.editParams : p;
+
     const run = () =>
       handleCanvasEvent(
-        { id: frame.id, sessionId: frame.sessionId, op: op, params: p, database: p.database },
+        { id: frame.id, sessionId: frame.sessionId, op: op, params: editParams, database: editParams.database },
         {
           runKey: runKeyOfFrame,
           sessionId: frame.sessionId,
-          wf: target || (typeof currentVisibleWf === "function" ? currentVisibleWf() : S.wf),
+          wf: activeWf,
           canvasTarget: target,
-          mcpFrameSettle: (result, error) => reply(frame.id, result, error),
+          mcpFrameSettle: (result, error) => {
+            if (!error && op === "edit" && ex && typeof ex.postCanvasEdit === "function") {
+              Promise.resolve(
+                typeof runAgainstWf === "function"
+                  ? runAgainstWf(activeWf, () => ex.postCanvasEdit(activeWf, prep, result))
+                  : ex.postCanvasEdit(activeWf, prep, result),
+              )
+                .then((finalRes) => reply(frame.id, finalRes, undefined))
+                .catch(() => reply(frame.id, result, undefined));
+              return;
+            }
+            reply(frame.id, result, error);
+          },
           /* 无本轮 planMode / nodeLock：MCP 连接不是画布智能节点，也不是规划模式 */
         },
       );
     if (!baseHash || (op !== "edit" && op !== "app")) return run();
     /* 写操作 + 客户端声明了 baseHash：先比一次内容哈希（过期即拒，不做半截修改） */
     return (async () => {
-      const cur = await contentHashOf(target || (typeof currentVisibleWf === "function" ? currentVisibleWf() : S.wf));
+      const cur = await contentHashOf(activeWf);
       if (cur && cur !== baseHash) {
         reply(
           frame.id,
@@ -389,6 +410,28 @@
       S._mcpAuthorized = true;
       try {
         switch (String(frame.op || "")) {
+          case "canvasRead": {
+            const ex = window.MTNodeMcpExtra;
+            if (ex && typeof ex.canvasRead === "function") {
+              const out = await ex.canvasRead(Object.assign({}, frame.params || {}));
+              if (out && out.ok === false) reply(frame.id, out, out.message || out.error);
+              else reply(frame.id, out);
+              return;
+            }
+            return await mcpHandleCanvas(Object.assign({}, frame, { op: "get" }), runKey);
+          }
+          case "canvasManage": {
+            const ex = window.MTNodeMcpExtra;
+            if (!ex || typeof ex.canvasManage !== "function") {
+              const err = "画布管理渲染层未加载（renderer/mcp-extra.js）";
+              reply(frame.id, { ok: false, error: err }, err);
+              return;
+            }
+            const out = await ex.canvasManage(Object.assign({}, frame.params || {}));
+            if (out && out.ok === false) reply(frame.id, out, out.message || out.error);
+            else reply(frame.id, out);
+            return;
+          }
           case "get":
           case "edit":
           case "app":

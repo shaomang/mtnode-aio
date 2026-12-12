@@ -29,6 +29,7 @@ const http = require("http");
 const crypto = require("crypto");
 
 const SCHEMAS = require("./mcp-tool-schemas.js").MCP_TOOL_SCHEMAS;
+const codec = require("./mcp-canvas-codec.js");
 const { SESSION_TOOLS, SESSION_TOOL_BY_NAME } = require("./session-tools.js");
 const CONTRACT = JSON.parse(
   fs.readFileSync(path.join(__dirname, "mcp-tools.json"), "utf8"),
@@ -61,7 +62,8 @@ const EXCLUDED_TOOLS = Object.freeze([
  *  gen —— 媒体生成内核全在主进程，且共用画布那把全局音视频互斥锁。
  *  执行器由 main.js 注入（gui → mcp-gui-agent.js，gen → mcp-media-agent.js）。 */
 const TOOL_OPS = {
-  mtnode_canvas_get: { op: "get", family: "canvas", write: false },
+  mtnode_canvas_list: { op: "canvasManage", family: "canvas", write: false },
+  mtnode_canvas_get: { op: "canvasRead", family: "canvas", write: false },
   mtnode_canvas_edit: { op: "edit", family: "canvas", write: true },
   mtnode_app: { op: "app", family: "canvas", write: true },
   mtnode_vision: { op: "vision", family: "canvas", write: false },
@@ -112,8 +114,8 @@ const HANDOFF_WAIT_MS = 30 * 60 * 1000;
  *  full = 老口径，19 个工具平铺。展开（mtnode_catalog）是**按连接**生效的运行时行为。 */
 const TOOL_SURFACE_SLIM = "slim";
 const TOOL_SURFACE_FULL = "full";
-/** 精简档下始终可见的两件（顺序即 tools/list 里的顺序：交接永远第一） */
-const HANDOFF_TOOLS = Object.freeze(["mtnode_agent", "mtnode_catalog"]);
+/** 精简档下始终可见的 5 个核心工具（顺序即 tools/list 里的顺序） */
+const HANDOFF_TOOLS = codec.SLIM_TOOLS;
 /** 作业自己的硬上限：跑整图 / 长视频可以超过 15 分钟，回执通道按这个等（6 小时）。 */
 const JOB_HARD_MS = 6 * 60 * 60 * 1000;
 /** 内存里最多留多少个作业（再多就把最老的挤掉）。 */
@@ -269,6 +271,8 @@ function createMcpHost(o) {
   const pending = new Map();
   /** 每张画布上一次被读到的内容哈希（MCP 侧的乐观并发：写前比对） */
   const canvasHashes = new Map();
+  /** 按会话记录的画布读缓存：sessionKey → Map(cacheKey → contentHash)，写画布即失效 */
+  const sessionGetCache = new Map();
   const sessions = new Map();
   /** 会话实时流（SSE）的在途连接：streamId → { sessionId, res, timer } */
   const sseClients = new Map();
@@ -484,7 +488,7 @@ function createMcpHost(o) {
 
   function toolList(ctx) {
     const all = (CONTRACT.tools || []).slice();
-    /* 交接面置顶：模型的注意力先落在「把活交出去」，而不是某个底层工具上。 */
+    /* 核心画布读写 + 交接面置顶。 */
     const rank = (t) => {
       const i = HANDOFF_TOOLS.indexOf(t.name);
       return i >= 0 ? i : HANDOFF_TOOLS.length;
@@ -492,17 +496,16 @@ function createMcpHost(o) {
     all.sort((a, b) => rank(a) - rank(b));
     const slim = surfaceWanted() === TOOL_SURFACE_SLIM && !isExpanded(ctx);
     const items = slim ? all.filter((t) => HANDOFF_TOOLS.indexOf(t.name) >= 0) : all;
-    return items.map((t) => ({
-      name: t.name,
-      title: t.name,
-      description: t.description,
-      inputSchema: t.inputSchema || { type: "object", properties: {} },
-      annotations: {
-        readOnlyHint: !(TOOL_OPS[t.name] && TOOL_OPS[t.name].write),
-        destructiveHint: t.name === "mtnode_canvas_edit" || t.name === "mtnode_app",
-        openWorldHint: false,
-      },
-    }));
+    return items.map((t) => {
+      const compact = codec.compactToolDef(t);
+      return Object.assign(compact, {
+        annotations: {
+          readOnlyHint: !(TOOL_OPS[t.name] && TOOL_OPS[t.name].write),
+          destructiveHint: t.name === "mtnode_canvas_edit" || t.name === "mtnode_app",
+          openWorldHint: false,
+        },
+      });
+    });
   }
 
   function resourceList() {
@@ -871,31 +874,62 @@ function createMcpHost(o) {
     return sent;
   }
 
-  /** 第二层入口：回完整工具面 + 规范，并让本连接后续 tools/list 变成全量。 */
+  /** 第二层入口：按需查单个/一族工具，或展开完整工具面并推 tools/list_changed。 */
   function catalogCall(params, ctx) {
     const p = params || {};
-    const brief = String(p.detail || "full") === "brief";
-    markExpanded(ctx);
-    const pushed = notifyToolsChanged(ctx);
     const head = HANDOFF_TOOLS.map((n) => (CONTRACT.tools || []).find((t) => t.name === n)).filter(Boolean);
     const rest = (CONTRACT.tools || []).filter((t) => HANDOFF_TOOLS.indexOf(t.name) < 0);
     const all = head.concat(rest);
-    const tools = all.map((t) =>
-      brief
-        ? { name: t.name, family: t.family, summary: oneLine(t.description, 160) }
-        : { name: t.name, family: t.family, description: t.description, inputSchema: t.inputSchema || {} },
-    );
+    const useRaw = p.raw === true;
+    const formatTool = (t, raw) =>
+      raw
+        ? { name: t.name, family: t.family, description: t.description, inputSchema: t.inputSchema || {} }
+        : Object.assign({ family: t.family }, codec.compactToolDef(t));
+
+    const wantTool = String(p.tool || "").trim();
+    const wantTools = Array.isArray(p.tools) ? p.tools.map((x) => String(x || "").trim()).filter(Boolean) : [];
+    const wantFamily = String(p.family || "").trim();
+    if (wantTool || wantTools.length || wantFamily) {
+      const wantSet = new Set(wantTool ? [wantTool].concat(wantTools) : wantTools);
+      const matched = all.filter(
+        (t) => (wantSet.size && wantSet.has(t.name)) || (wantFamily && t.family === wantFamily),
+      );
+      const rawLookup = useRaw || wantSet.size > 0;
+      return {
+        ok: true,
+        count: matched.length,
+        tools: matched.map((t) => formatTool(t, rawLookup)),
+      };
+    }
+
+    const brief = String(p.detail || "brief") === "brief";
+    if (brief) {
+      return {
+        ok: true,
+        surface: surfaceWanted(),
+        expanded: isExpanded(ctx),
+        count: all.length,
+        tools: all.map((t) => ({
+          name: t.name,
+          family: t.family,
+          summary: oneLine(codec.compactToolDef(t).description, 120),
+        })),
+        hint: '传 tool:"<name>" 或 family:"..." 查单个工具完整参数；传 detail:"full" 展开全部工具面。',
+      };
+    }
+
+    markExpanded(ctx);
+    const pushed = notifyToolsChanged(ctx);
+    const tools = all.map((t) => formatTool(t, useRaw));
+    const r = resourceList();
     return {
       ok: true,
       surface: TOOL_SURFACE_FULL,
       expanded: true,
       count: tools.length,
       tools: tools,
-      resources: (function () {
-        const r = resourceList();
-        return r.resources;
-      })(),
-      resourceTemplates: resourceList().resourceTemplates,
+      resources: r.resources,
+      resourceTemplates: r.resourceTemplates,
       prompts: promptList(),
       guide: ["# MTNode 完整工具面", "", FULL_GUIDE].join("\n"),
       notifications: pushed,
@@ -1251,7 +1285,8 @@ function createMcpHost(o) {
       audit(Object.assign({}, auditBase, { ok: false, ms: Date.now() - t0, error: msg }));
       throw mcpFail(-32603, msg);
     }
-    const [ok, why] = checkArgs(spec.inputSchema, args);
+    const schemaForCheck = sesSpec ? spec.inputSchema : codec.mcpSchemaOf(spec);
+    const [ok, why] = checkArgs(schemaForCheck, args);
     if (!ok) {
       audit(Object.assign({}, auditBase, { ok: false, ms: Date.now() - t0, error: why }));
       throw mcpFail(-32602, why);
@@ -1262,6 +1297,11 @@ function createMcpHost(o) {
     const meta = { sessionId: ctx.sessionId, clientId: ctx.clientId, write: op.write };
     auditBase.canvas = target;
     auditBase.args = safeJson(rest, 200);
+
+    const sessionKey = ctx.sessionId || "default";
+    const clearGetCache = () => {
+      sessionGetCache.clear();
+    };
 
     const run = async () => {
       let params = Object.assign({}, rest);
@@ -1277,6 +1317,7 @@ function createMcpHost(o) {
       /* 作业类（生成 / 跑图）：直接起作业，不进写队列 —— 一次生成要几分钟，
          占着写队列等于让别的客户端这几分钟里一笔画布写都做不了。 */
       if (op.job) {
+        if (op.family === "run") clearGetCache();
         if (target) params.canvas = target;
         if (baseHash) params.baseHash = baseHash;
         return jobCall(op, name, params, meta);
@@ -1328,33 +1369,99 @@ function createMcpHost(o) {
         log("[mcp] " + (isDev ? "dev " : isMedia ? "media " : "gui ") + action + " " + (Date.now() - started) + "ms");
         return result;
       }
+
+      if (name === "mtnode_canvas_list") {
+        const act = String(params.action || "list");
+        const listWrite = act === "create" || act === "rename";
+        if (listWrite) clearGetCache();
+        const result = await callRenderer(
+          "canvasManage",
+          params,
+          Object.assign({}, meta, { write: listWrite }),
+        );
+        if (result && result.contentHash && result.canvas && result.canvas.id) {
+          canvasHashes.set(String(result.canvas.id), result.contentHash);
+        }
+        return result;
+      }
+
+      if (name === "mtnode_canvas_get") {
+        const norm = codec.normalizeGetArgs(rest);
+        const cacheKey = codec.getCacheKey(target, norm);
+        let sesMap = sessionGetCache.get(sessionKey);
+        if (!sesMap) {
+          sesMap = new Map();
+          sessionGetCache.set(sessionKey, sesMap);
+        }
+        const cachedHash = !norm.force ? sesMap.get(cacheKey) || "" : "";
+        const readParams = Object.assign({}, norm, {
+          canvas: target || undefined,
+          cachedHash: cachedHash || undefined,
+        });
+        const raw = await callRenderer("canvasRead", readParams, meta);
+        const result = codec.compactGetResult(raw, norm);
+        const cid = canvasRef(result) || target;
+        if (result && result.contentHash) {
+          const key = String((result.workflow && result.workflow.id) || cid || "");
+          if (key) canvasHashes.set(key, result.contentHash);
+          if (cid) canvasHashes.set(cid, result.contentHash);
+          if (sesMap.size > 200) sesMap.clear();
+          sesMap.set(cacheKey, result.contentHash);
+        }
+        return result;
+      }
+
+      if (name === "mtnode_canvas_edit") {
+        clearGetCache();
+        const raw = await callRenderer(op.op, params, meta);
+        const receipt = codec.compactEditReceipt(raw, rest);
+        const cid = canvasRef(receipt) || target;
+        if (receipt && receipt.contentHash) {
+          const key = String((receipt.workflow && receipt.workflow.id) || cid || "");
+          if (key) canvasHashes.set(key, receipt.contentHash);
+          if (cid) canvasHashes.set(cid, receipt.contentHash);
+        }
+        return receipt;
+      }
+
+      if (name === "mtnode_app") {
+        const act = String(rest.action || "");
+        if (act !== "list_workflows" && act !== "status" && act !== "list_dsh_plugins" && act !== "export_canvas_png") {
+          clearGetCache();
+        }
+        const raw = await callRenderer(op.op, params, meta);
+        return codec.compactAppResult(act, raw);
+      }
+
       const result = await callRenderer(op.op, params, meta);
       const cid = canvasRef(result) || target;
       if (cid) canvasHashes.set(cid, (result && result.contentHash) || canvasHashes.get(cid) || "");
-      if (name === "mtnode_canvas_get" && result && result.contentHash) {
-        const key = String((result.workflow && result.workflow.id) || cid || "");
-        if (key) canvasHashes.set(key, result.contentHash);
-      }
       return result;
     };
 
     calls++;
     try {
       let result;
-      /* 写操作串行化：画布真源在渲染层，一次只放一笔写进去（读并发，不排队）。
-         作业类（job）例外：它只是「起一个作业」，本身毫秒级返回。 */
-      if (op.write && !op.job) {
-        const key = ctx.sessionId || "default";
-        const prev = writeQueues.get(key) || Promise.resolve();
+      const canvasManageWrite =
+        name === "mtnode_canvas_list" && (rest.action === "create" || rest.action === "rename");
+      const enqueueWrite = () => {
+        const prev = writeQueues.get(sessionKey) || Promise.resolve();
         const next = prev.then(run, run);
         writeQueues.set(
-          key,
+          sessionKey,
           next.then(
             () => {},
             () => {},
           ),
         );
-        result = await next;
+        return next;
+      };
+      /* 写操作串行化：画布真源在渲染层，一次只放一笔写进去（读并发，不排队）。
+         作业类（job）例外：它只是「起一个作业」，本身毫秒级返回。 */
+      if (op.write && !op.job) {
+        result = await enqueueWrite();
+      } else if (canvasManageWrite) {
+        result = await enqueueWrite();
       } else {
         result = await run();
       }
@@ -1576,21 +1683,23 @@ function createMcpHost(o) {
     }
     let m = /^mtnode:\/\/canvas\/([^/]+)\/snapshot$/.exec(u);
     if (m) {
-      const snap = await callRenderer("get", { canvas: decodeURIComponent(m[1]) }, meta);
-      return { uri: u, mimeType: "application/json", text: local(snap) };
+      const norm = codec.normalizeGetArgs({ view: "index" });
+      const snap = await callRenderer(
+        "canvasRead",
+        Object.assign({ canvas: decodeURIComponent(m[1]) }, norm),
+        meta,
+      );
+      return { uri: u, mimeType: "application/json", text: local(codec.compactGetResult(snap, norm)) };
     }
     m = /^mtnode:\/\/canvas\/([^/]+)\/node\/([^/]+)$/.exec(u);
     if (m) {
+      const norm = codec.normalizeGetArgs({ ids: [decodeURIComponent(m[2])], view: "full" });
       const snap = await callRenderer(
-        "get",
-        {
-          canvas: decodeURIComponent(m[1]),
-          ids: [decodeURIComponent(m[2])],
-          detail: "full",
-        },
+        "canvasRead",
+        Object.assign({ canvas: decodeURIComponent(m[1]) }, norm),
         meta,
       );
-      return { uri: u, mimeType: "application/json", text: local(snap) };
+      return { uri: u, mimeType: "application/json", text: local(codec.compactGetResult(snap, norm)) };
     }
     if (u === "mtnode://guide/agent-handoff") {
       return {
@@ -1621,23 +1730,18 @@ function createMcpHost(o) {
   /* 第二层：完整规范（mtnode_catalog 与资源 mtnode://guide/agent-handoff 回的那一份）。
      第一层 instructions 只留「优先交接 + 怎么展开」，老的 19 工具长文全部搬到这里。 */
   const FULL_GUIDE = [
-    "MTNode 桌面端（本机）的 MCP 服务端。工具名一律以 mtnode_ 开头，与别的 MCP 服务端不会撞名。",
-    "画布类工具默认操作「当前打开的画布」；要操作别的画布时传 canvas 参数（画布 id 或精确名称，见资源 mtnode://canvases）。",
-    "写画布前必须先 mtnode_canvas_get 读一遍，并把回执里的 contentHash 原样作为调用参数 baseHash 传回来；哈希对不上说明期间有人改过这张图，调用会被拒绝（重新读一次再改）。",
-    "完整操作规范（建图 / 连线 / 批次的硬规则）在资源 mtnode://skill/mtnode-canvas-edit-rules；按需读，不要凭记忆建图。",
-    "要它自己去干活：mtnode_generate（图像 / 音乐 / 语音 / 视频）、mtnode_run（跑单个节点或整张图）、mtnode_tools（列 / 调当前画布的用户工具节点）、mtnode_session（新开一条会话跑任务）。前两个是异步作业：调用立刻回 jobId，结果用 {action:\"status\",jobId} 取（或 wait:true 就地等，上限 15 分钟）；作业只在内存里，应用重启后旧 id 一律 JOB_GONE。",
-    "媒体内容怎么读：canvas_get 的回执里有 media.files（每个媒体槽的 kind / 标题 / 绝对路径 / 存在性 / 字节数 / 时长或像素尺寸）。看图像帧用 mtnode_vision（给路径 + question）；音频转写用 mtnode_media（action:\"audio\"）；视频要画面用 mtnode_media（action:\"frames\"）拿到本机 PNG 路径，再逐帧交 mtnode_vision。",
-    "调用全部写进本机审计日志（数据目录 mcp-audit/），应用「扩展能力管理 → MCP 服务端」里可查看与吊销令牌。",
+    "MTNode 桌面端（本机）的 MCP 服务端。工具名一律以 mtnode_ 开头。",
+    "快速读写画布：先用 mtnode_canvas_list 找/建/切换画布；用 mtnode_canvas_get（默认 view:\"index\" 纯节点索引 + contentHash）按 ids/kinds/query/scope/offset+limit 精准取数；用 mtnode_canvas_edit（带 baseHash）批量 create/upsert/update(支持 appendText/replaceText)/connect/arrange/focus，回执含新 contentHash，可直接链式编辑。",
+    "工作流硬规则（仅搭复杂自动化流时需要）见资源 mtnode://skill/mtnode-canvas-edit-rules。",
+    "按需能力：mtnode_generate（出图/音视频）、mtnode_run（跑节点/整图）、mtnode_vision（识图）、mtnode_assets（素材库/截图）、mtnode_db/mtnode_facts/mtnode_manifest、mtnode_media（探针/转写/抽帧）。",
   ].join("\n");
 
-  /** 第一层 instructions（initialize 回给客户端的那一段）：只讲能力边界与交互守则，
-   *  并要求「先把活交给 mtnode_agent」；细节一律走第二层（mtnode_catalog / 资源）。 */
+  /** 第一层 instructions（initialize 回给客户端的那一段） */
   const INSTRUCTIONS = [
-    "MTNode 桌面端（本机）的 MCP 服务端。默认只有两个工具：mtnode_agent（交接）与 mtnode_catalog（展开底层工具面）。",
-    "① 要在这台机器上干活（建 / 改画布、跑节点、出图出音视频、读写项目文件、查数据库），优先用 mtnode_agent 把整件活交给 MTNode 自己的 agent：它带着全部 MTNode 技能、画布工具与本地后端，比你逐个调底层工具便宜得多。参数 = task（目标 + 验收标准）+ projectFolder（本机绝对路径，必填）；画布与会话由 MTNode 自己解析或新建。",
-    "② mtnode_agent 是异步作业：run 立刻回 jobId，status 取结果（wait:true 最长 30 分钟）。中途可 steer（插话）/ stop（终止）/ read（读会话历史）；模型有澄清提问时 status 会回 needs_answer，用 answer 作答后这一轮继续。",
-    "③ 需要直接操作画布 / 数据库 / 素材 / 媒体时才展开第二层：调一次 mtnode_catalog，它回完整工具清单（含参数表）与操作规范，并推 tools/list_changed（同一连接内后续 tools/list 就是全量）。",
-    "④ 展开后照老口径办事：写画布前先读（contentHash → baseHash）；完整建图硬规则在资源 mtnode://skill/mtnode-canvas-edit-rules；调用全部记进数据目录 mcp-audit/。",
+    "MTNode 桌面端本机 MCP 服务端。默认暴露 5 个高频工具：",
+    "① 画布直读直写（低消耗、所见即所得）：mtnode_canvas_list（列/建/开/居中画布）、mtnode_canvas_get（默认 view:\"index\" 轻量索引 + contentHash；支持 ids/kinds/query/group/scope/offset+limit 与 view:\"layout\"|\"config\"|\"full\"）、mtnode_canvas_edit（带 baseHash，支持 create/upsert/update(appendText/replaceText)/connect/arrange/focus，回执只回紧凑 diff + 新 contentHash）。",
+    "② 复杂整包任务交接：mtnode_agent（需 task + projectFolder，由 MTNode 内置 Agent 调全部本地技能与后端完成）。",
+    "③ 其余能力按需发现：mtnode_catalog（默认 brief 列全部 19 工具；传 tool:\"...\" 查单个工具参数，或 detail:\"full\" 展开）。",
   ].join("\n");
 
   async function dispatch(method, params, ctx) {
@@ -1717,11 +1821,9 @@ function createMcpHost(o) {
            错误文本原样回给模型，它据此改参数重试。 */
         try {
           const result = await toolCall(name, (params && params.arguments) || {}, ctx);
-          /* 展开面的回执本来就是「全量工具表」，默认 40k 会截成半截 JSON → 这一族单独放宽 */
-          const textLimit = name === "mtnode_catalog" ? 400000 : 40000;
+          const textLimit = name === "mtnode_catalog" ? 300000 : 120000;
           return {
-            content: [{ type: "text", text: safeJson(result, textLimit) }],
-            structuredContent: result && typeof result === "object" ? result : { value: result },
+            content: [{ type: "text", text: codec.safeJsonPayload(result, textLimit) }],
             isError: false,
           };
         } catch (e) {

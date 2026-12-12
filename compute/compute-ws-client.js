@@ -112,6 +112,8 @@ class ComputeWsClient extends EventEmitter {
     this.reconnectTimer = null;
     this.pingTimer = null;
     this.backoffMs = 1000;
+    this.lastActivityAt = 0;
+    this.pongTimeoutMs = Number(opts && opts.pongTimeoutMs) || 55000;
   }
 
   connect() {
@@ -162,6 +164,7 @@ class ComputeWsClient extends EventEmitter {
       this.socket = socket;
       this.connected = true;
       this.backoffMs = 1000;
+      this.lastActivityAt = Date.now();
 
       const parse = createWsFrameParser((opcode, payload) => {
         if (opcode === 0x1) {
@@ -181,6 +184,7 @@ class ComputeWsClient extends EventEmitter {
       });
 
       socket.on("data", (chunk) => {
+        this.lastActivityAt = Date.now();
         try { parse(chunk); } catch (e) {
           this.emit("error", e);
           try { socket.destroy(); } catch {}
@@ -198,6 +202,10 @@ class ComputeWsClient extends EventEmitter {
 
       this.pingTimer = setInterval(() => {
         if (this.connected && this.socket && !this.socket.destroyed) {
+          if (this.pongTimeoutMs > 0 && this.lastActivityAt > 0 && Date.now() - this.lastActivityAt > this.pongTimeoutMs) {
+            try { this.socket.destroy(new Error("ws_pong_timeout")); } catch {}
+            return;
+          }
           try { this.socket.write(encodeClientFrame(0x9, Buffer.alloc(0))); } catch {}
           this.sendJson({ type: "PING", ts: Date.now() });
         }

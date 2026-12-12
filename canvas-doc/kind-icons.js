@@ -61,6 +61,9 @@
   /* 处理 · 图像生成：画框 + 闪光笔触 */
   proc_image:
     '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2.2" y="3.2" width="9.2" height="7.6" rx="1.1" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M3.4 9.4l2.4-2.5 1.6 1.5 1.3-1.2 1.5 2.2" fill="none" stroke="currentColor" stroke-width="1.15" stroke-linecap="round" stroke-linejoin="round"/><path d="M11.2 10.2c.7-.15 1.35-.55 1.85-1.15.35.7.4 1.5.15 2.25-.55-.1-1.15 0-1.65.35-.15-.55-.2-1.05-.35-1.45z" fill="currentColor"/><path d="M13.6 6.2l.35.85.9.2-.75.55.2.9-.7-.55-.7.55.2-.9-.75-.55.9-.2z" fill="currentColor"/></svg>',
+  /* 处理 · 视频生成：电影场记板 / 播放框 */
+  proc_video:
+    '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="1.8" y="3.2" width="12.4" height="9.6" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M1.8 6h12.4" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M4.6 3.2l-1.4 2.8M8.2 3.2L6.8 6M11.8 3.2L10.4 6" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/><polygon points="6.6,7.6 6.6,11.2 10,9.4" fill="currentColor"/></svg>',
   /* 保存 · 按输入自判文本/图像/音频/视频 */
   save:
     '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.5v7.2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/><path d="M5.2 7.2L8 10l2.8-2.8" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/><path d="M3.5 12.5h9" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>',
@@ -226,6 +229,8 @@ SVG.infinitetalk_gen = SVG.video_gen;
 SVG.soulxflashhead_gen = SVG.video_gen;
 SVG.flux3klein_gen = SVG.proc_image;
 SVG.qwenimage_gen = SVG.proc_image;
+SVG.krea2_gen = SVG.proc_image;
+SVG.mossimage_gen = SVG.proc_image;
 /* DeepSeek 云端语音合成：麦克风 + 云端小云朵（与本地 Breeze 语音区分「云端」） */
 SVG.deepseek_tts =
   '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="4.2" y="1.7" width="3.4" height="7" rx="1.7" fill="none" stroke="currentColor" stroke-width="1.25"/><path d="M2 6.8v.6a4 4 0 0 0 8 0v-.6" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"/><path d="M6 10.4v1.5M4.2 11.9h3.6" fill="none" stroke="currentColor" stroke-width="1.15" stroke-linecap="round"/><path d="M10.2 12.6a2.1 2.1 0 0 1 .4-4.15 2.7 2.7 0 0 1 5.1.75 1.85 1.85 0 0 1-.5 3.4z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/></svg>';
@@ -235,6 +240,12 @@ SVG.deepseek_asr =
 /* MT 音频频谱分析：频谱柱（高低不一的竖条）+ 底部时间轴，一眼看出是「看声音」而不是「出声」 */
 SVG.audio_spectrum =
   '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 10.4V6.2M4.4 12.4V3.2M6.8 9.2V5.6M9.2 13V2.6M11.6 10V4.4M14 8.2V6.6" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/><path d="M1.4 14.6h13.2" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" opacity=".65"/></svg>';
+/* 批量清单：项目符号 + 多行条目 */
+SVG.input_batch =
+  '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="3.2" cy="4.4" r="1" fill="currentColor"/><circle cx="3.2" cy="8" r="1" fill="currentColor"/><circle cx="3.2" cy="11.6" r="1" fill="currentColor"/><path d="M5.6 4.4h7.8M5.6 8h7.8M5.6 11.6h5.8" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>';
+/* 批量容器：循环箭头框 */
+SVG.batch_loop =
+  '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.2 6.8A4.8 4.8 0 0 1 11.8 4.4M12.8 9.2A4.8 4.8 0 0 1 4.2 11.6" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><path d="M12.2 2.4v2.6H9.6M3.8 13.6V11h2.6" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 
   /** 按图标键取 SVG；查不到就落到「文本处理」那枚（与 app.js fillNodeKindIcon 的兜底同口径） */
   function get(key) {

@@ -262,12 +262,18 @@ const NODE_KIND_PLUGIN = {
   flux3klein_gen: "flux3-klein-local",
   /* Qwen Image 2.1：独立 ComfyUI（8196）上的本机出图，见 qwenimage/main-qwenimage.js */
   qwenimage_gen: "qwen-image-local",
+  /* Krea 2：独立 ComfyUI（8195）上的本机出图（多 LoRA / Hires / Style Ref），见 krea2/main-krea2.js */
+  krea2_gen: "krea2-local",
+  /* MOSS Image：独立 ComfyUI（8194）上的本机出图（SFT / Hires+TSR / Pro-TSR / 多图 Edit），见 mossimage/main-mossimage.js */
+  mossimage_gen: "moss-image-local",
   yue_gen: "yue2-local",
   breeze_gen: "breeze-tts-local",
   /* InfiniteTalk 数字人：不设显存门槛（装得下就试，跑不动由控制台日志说话） */
   remotion: "remotion",
   /* H3（本地视频生成）也是本地后端：门槛 16G（真源在 plugins/vram-gate.js） */
   video_gen: "minimax-h3",
+  video_upscale: "minimax-h3",
+  video_interp: "minimax-h3",
   /* MOSS-Music 本地音乐理解（门槛 24G，真源 plugins/vram-gate.js） */
   moss_music: "moss-music",
 };
@@ -280,6 +286,8 @@ const CLOUD_COMPUTE_NODE_KINDS = new Set([
   "video_upscale",
   "video_interp",
   "qwenimage_gen",
+  "krea2_gen",
+  "mossimage_gen",
   "flux3klein_gen",
   "breeze_gen",
   "yue_gen",
@@ -417,6 +425,8 @@ const KIND_CLS = {
   input_file: "in",
   /* 表单输入：与文本 / 图像同族（in 青色描边），本体是一份结构化 JSON（见 app-input-form.js） */
   input_form: "in",
+  /* 批量清单：显式批次构造节点，与输入族同色 */
+  input_batch: "in",
   /* 音频 / 视频输入：与图像输入同族（in 青色描边），nodeElement 再补 .in-media */
   input_audio: "in",
   input_video: "in",
@@ -425,6 +435,7 @@ const KIND_CLS = {
   db_table: "db-tbl",
   proc_text: "proc",
   proc_image: "proc-img",
+  proc_video: "video",
   save: "sv",
   save_text: "sv",
   save_image: "sv",
@@ -458,8 +469,10 @@ const KIND_CLS = {
   /* MT 音频频谱分析（audio_spectrum）：产物是结构化分析 JSON + 频谱图，复用音乐族配色 */
   audio_spectrum: "music",
   flux3klein_gen: "proc-img",
-  /* Qwen Image 2.1 本机出图：与 FLUX 3 Klein 同族配色（图像类） */
+  /* Qwen Image 2.1 / Krea 2 / MOSS Image 本机出图：与 FLUX 3 Klein 同族配色（图像类） */
   qwenimage_gen: "proc-img",
+  krea2_gen: "proc-img",
+  mossimage_gen: "proc-img",
   /* Breeze 语音生成：文本 → 语音的**唯一**本机后端，复用 .wf-node.tts 样式族（紫调） */
   breeze_gen: "tts",
   /* DeepSeek 云端语音（官方 API）：合成与识别同属语音族配色，一眼能看出是「声音」节点 */
@@ -495,6 +508,8 @@ function nodeKindIconKey(node) {
   if (node.kind === "proc_text" && node.agent) return "agent_task";
   /* 工具节点变体（super + tool:true）：扳手图标 */
   if (node.kind === "super" && node.tool) return "tool";
+  /* 批量容器变体（super + batchLoop:true）：循环图标 */
+  if (typeof isBatchContainerNode === "function" && isBatchContainerNode(node)) return "batch_loop";
   return node.kind || "proc_text";
 }
 
@@ -784,6 +799,15 @@ const NODE_DEFAULTS = {
     formMtime: 0,
     formStamp: 0,
   },
+  /* 显式批量清单节点（kind input_batch · renderer/app-batch.js） */
+  input_batch: {
+    w: 300,
+    h: 240,
+    title: "批量清单",
+    batchInputMode: "list",
+    columns: [{ id: "c1", name: "内容", kind: "text" }],
+    items: [],
+  },
   /* 素材节点（素材库 · 纯内容类节点）：把一堆文本 / 图像 / 音频 / 视频打包成一个可复用
      的内容源。节点本体只是「绑定」——assetId + 相对素材库根目录的 assetRel（不存绝对路径，
      换盘后按 id→相对路径重定位），内容实体永远在素材夹里，删画布也不丢。
@@ -886,6 +910,39 @@ const NODE_DEFAULTS = {
        直出 → 直接拒跑。默认关，老画布行为不变。 */
     requireAsset: false,
     assetRefs: [],
+    output: null,
+    batchOutputs: null,
+    error: null,
+    ranAt: 0,
+    running: false,
+  },
+  proc_video: {
+    w: 360,
+    h: 320,
+    title: "视频生成",
+    providerId: "",
+    model: "",
+    prompt: "",
+    negativePrompt: "",
+    batchMode: "batch",
+    attempts: 1,
+    attemptIdx: 0,
+    globalRefs: false,
+    requireAsset: false,
+    assetRefs: [],
+    videoMediaMode: "auto",
+    videoDuration: 5,
+    videoResolution: "720P",
+    videoRatio: "16:9",
+    videoAudio: true,
+    videoOutputFormat: "mp4",
+    videoWatermark: false,
+    videoReturnLastFrame: false,
+    videoTaskType: "auto",
+    videoShotType: "",
+    videoEnhancePrompt: false,
+    videoSeed: -1,
+    videoExtraParams: "",
     output: null,
     batchOutputs: null,
     error: null,
@@ -1423,6 +1480,70 @@ const NODE_DEFAULTS = {
     bgRmOn: false,
     bgRmPairs: [],
   },
+  /* Krea 2（本机 ComfyUI 出图 · 多 LoRA / 四档原生工作流 · Turbo / Hires / RAW / Style Ref）：
+     端口 0 = 提示词入口 · 端口 1 = 参考图（≤3 张，接了自动引导）· 端口 2 = 控制输入；
+     输出 端口0=图像 · 端口1=控制输出（node.output = {kind:"image", path}）。 */
+  krea2_gen: {
+    w: 360,
+    h: 320,
+    title: "Krea 2",
+    prompt: "",
+    negative: "",
+    workflowMode: "turbo",
+    precision: "turbo_int8",
+    resTier: "1mp",
+    ratioBucket: "1:1",
+    width: 1024,
+    height: 1024,
+    steps: 8,
+    cfg: 1,
+    hiresScale: 1.5,
+    hiresDenoise: 0.42,
+    hiresSteps: 6,
+    styleRefStrength: 1.0,
+    promptEnhance: false,
+    stylePreset: "",
+    loras: [],
+    seed: 42,
+    rerollSeed: true,
+    rolls: 1,
+    maskOn: false,
+    maskPath: "",
+    bgRmOn: false,
+    bgRmPairs: [],
+  },
+  /* MOSS Image（本机 ComfyUI 出图 · SFT / Hires+TSR / Pro-TSR / 多图指令编辑 / 多 LoRA）：
+     端口 0 = 提示词入口 · 端口 1 = 参考图（≤3 张，接了自动走 Edit）· 端口 2 = 控制输入；
+     输出 端口0=图像 · 端口1=控制输出（node.output = {kind:"image", path}）。 */
+  mossimage_gen: {
+    w: 360,
+    h: 320,
+    title: "MOSS Image",
+    prompt: "",
+    negative: "",
+    workflowMode: "sft",
+    precision: "sft_int8",
+    resTier: "1mp",
+    ratioBucket: "1:1",
+    width: 1024,
+    height: 1024,
+    steps: 25,
+    cfg: 2.5,
+    hiresScale: 1.5,
+    hiresDenoise: 0.38,
+    hiresSteps: 12,
+    editLoraStrength: 1.0,
+    promptEnhance: false,
+    stylePreset: "",
+    loras: [],
+    seed: 42,
+    rerollSeed: true,
+    rolls: 1,
+    maskOn: false,
+    maskPath: "",
+    bgRmOn: false,
+    bgRmPairs: [],
+  },
   /* Breeze 语音生成（Breeze TTS 2 本机后端 · 文本转语音 · 音色克隆 / 设计 / 导演）：
      端子 —— 输入 端口0=待合成文本 · 端口1=参考音频 · 端口2=参考文稿 · 端口3=指令 instruction
      · 端口4=控制输入；输出 端口0=音频内容 · 端口1=控制输出。尺寸参照 video_gen。
@@ -1528,9 +1649,9 @@ const NODE_DEFAULTS = {
     easyReuse: 0.08,
     easyStart: 0.30,
     easyEnd: 0.90,
-    lowVramHeadChunks: 4,
+    lowVramHeadChunks: 2,
     chunkFfnChunks: 2,
-    chunkFfnSeqThreshold: 4096,
+    chunkFfnSeqThreshold: 16384,
     sageMode: "auto",
     sageCompile: false,
     fps: 24,
@@ -1577,12 +1698,12 @@ const NODE_DEFAULTS = {
     w: 400,
     h: 320,
     title: "视频超分节点",
-    model: "RealESRGAN_x4plus.pth", /* 超分模型：upscale_models 目录下的文件名（含 .pth）；model_name 是 combo，缺扩展名会被 ComfyUI 判 value_not_in_list */
-    scale: 4, /* 超分倍率 2 / 4：2 = 输出只放大 2 倍（本机有 x2 权重就顺手用；流式档下内存与倍率、时长都无关） */
+    model: "RealESRGAN_x2plus.pth", /* 超分模型：默认原生 x2（4× 算力减半、更快更省显存）；x4plus 亦可选 */
+    scale: 2, /* 超分倍率 2 / 4：默认 2x（更快更省显存）；4 = x4 原生放大 */
     targetLongSide: 3840, /* 输出长边上限（4K）：流式档下不再受内存限制；x2 倍率时还会被「源长边 × 2」封顶 */
-    perBatch: 1, /* 逐帧批量（低显存安全档默认 1；流式档逐帧处理，此项只影响图兜底链） */
-    tile: 512, /* 流式超分的分块大小（像素）：显存只跟它有关，512 适合 16G 机器；0 = 后端默认值 512 */
-    lowVram: true, /* 低显存安全档：流式档走分块 fp16 省显存，16G 机器也能跑 15 秒片 */
+    perBatch: 1, /* 逐帧批量（低显存安全档默认 1；流式档按空闲显存自动整帧/批处理） */
+    tile: 0, /* 0 = 按空闲显存自动整帧/批处理（推荐，20G 显存下自动免分块）；>0 = 显式分块边长（像素） */
+    lowVram: true, /* 安全档：流式档强制 fp16，16G–24G 机器均可快速跑完 15 秒片 */
     attempts: 1,
     outputPath: "",
     filename: "",
@@ -1887,9 +2008,11 @@ function superChildrenOf(id) {
 function isSuperNode(n) {
   return !!(n && n.kind === "super");
 }
-/* 类节点层 = 节点层及其工具节点变体（super + tool:true）：数据 I/O 走同一条
-   「外侧输入 / 内侧汇流」通道。数据解析器里凡按 kind==="super" 区分内外通道的位置，
-   一律用本判定（运行时执行引擎 app-nodes.js 的 runToolNode）。 */
+/* 类节点层 = 节点层及其工具节点 / 批量容器变体：数据 I/O 走同一条
+   「外侧输入 / 内侧汇流」通道。 */
+function isBatchContainerNode(n) {
+  return !!(n && n.kind === "super" && !!n.batchLoop && !n.db && !n.tool);
+}
 function isSuperLikeNode(n) {
   return !!(n && (n.kind === "super" || isToolNode(n)));
 }
@@ -2063,6 +2186,8 @@ function procNodeDataOutCount(node) {
   if (!node) return 0;
   /* MOSS-Music：0=结果文本 · 1=JSON 文本 · 2=md 产物路径（三颗数据口原样保留） */
   if (node.kind === "moss_music") return 3;
+  /* 视频生成（云端服务商）：0=视频 · 1=尾帧图（可选）· 2=控制出 */
+  if (node.kind === "proc_video") return 2;
   /* 处理文本 / 处理图像 / 智能任务：0 = 内容 */
   if (
     node.kind === "proc_text" ||
@@ -2102,6 +2227,8 @@ function nodeEmitsControlOnPort(node, portIndex, wf, seen) {
     node.kind === "yue_gen" ||
     node.kind === "flux3klein_gen" ||
     node.kind === "qwenimage_gen" ||
+    node.kind === "krea2_gen" ||
+    node.kind === "mossimage_gen" ||
     node.kind === "video_gen" ||
     node.kind === "infinitetalk_gen" ||
     isVideoPostKind(node) ||
@@ -2128,6 +2255,12 @@ function superInPortIsControl(superNode, portIndex, wf) {
   const ti = Number(portIndex || 0);
   /* 工具节点（super + tool:true）：输入 0 = 控制入，固定不随连线漂移 */
   if (isToolNode(superNode)) return fnToolInPortIsControl(superNode, ti);
+  /* 批量容器（super + batchLoop:true）：输入 0 = 控制入，1..K = 迭代/共享数据入 */
+  if (typeof isBatchContainerNode === "function" && isBatchContainerNode(superNode)) {
+    return typeof window !== "undefined" && window.MTBatch
+      ? window.MTBatch.inPortIsControl(superNode, ti)
+      : ti === 0;
+  }
   let hasCtrl = false;
   let hasData = false;
   for (const x of superExternalInWiresAll(superNode, wf)) {
@@ -2149,6 +2282,12 @@ function superOutPortIsControl(superNode, portIndex, wf, seen) {
   const fi = Number(portIndex || 0);
   /* 工具节点：输出末位 = 控制出（参数即端子），不看内部汇流是什么类型 */
   if (isToolNode(superNode)) return fnToolOutPortIsControl(superNode, fi);
+  /* 批量容器：输出末位 = 控制出，0..M-1 = 汇流输出 */
+  if (typeof isBatchContainerNode === "function" && isBatchContainerNode(superNode)) {
+    return typeof window !== "undefined" && window.MTBatch
+      ? window.MTBatch.outPortIsControl(superNode, fi)
+      : fi >= 1;
+  }
   seen = seen || new Set();
   const key = superNode.id + ":" + fi;
   if (seen.has(key)) return false;
@@ -2331,6 +2470,7 @@ function syncRingFromCore(core) {
   else if (cls.includes(" aud")) rcls += " aud";
   else if (cls.includes(" vid")) rcls += " vid";
   if (cls.includes(" temp")) rcls += " temp";
+  if (cls.includes(" batch-wire")) rcls += " batch-wire";
   r.setAttribute("class", rcls);
   r.setAttribute("d", core.getAttribute("d") || "");
   r.style.display = core.style.display || "";
@@ -2345,6 +2485,9 @@ function applyWirePathClass(p, w, from) {
   else if (isImageWireFrom(from, w.fromIndex)) wcls += " img";
   else if (isAudioWireFrom(from, w.fromIndex)) wcls += " aud";
   else if (isVideoWireFrom(from, w.fromIndex)) wcls += " vid";
+  if (typeof window !== "undefined" && window.MTBatch && window.MTBatch.isBatchOutputWire(from, w.fromIndex || 0)) {
+    wcls += " batch-wire";
+  }
   if (isPinnedWire(w)) wcls += " pinned";
   p.setAttribute("class", wcls);
   /* 外圈跟随线芯状态（sel/linked/类型/temp） */
@@ -4466,9 +4609,13 @@ function inferMediaFromSource(from, fromIndex, consumer) {
     from.kind === "remotion"
   )
     return "video";
+  if (from.kind === "proc_video")
+    return Number(fromIndex || 0) === 1 ? "image" : "video";
   if (from.kind === "input_image" || from.kind === "proc_image") return "image";
   if (from.kind === "flux3klein_gen") return "image";
   if (from.kind === "qwenimage_gen") return "image";
+  if (from.kind === "krea2_gen") return "image";
+  if (from.kind === "mossimage_gen") return "image";
   /* 音视频输入节点：输出端子固定两个 —— 端口 0 = 音频输出 / 视频输出（输出的就是这个本机
      文件，值见 mediaInputValueOf），按文件类型判定；端口 1 = 转写输出（见 renderer/app-asr.js
      的 asrTranscriptOutValue）→ 按文本判定。 */
@@ -4559,6 +4706,8 @@ function saveMediaKind(node) {
     if (g && g.kind === "yue_gen") return "audio";
     if (g && g.kind === "flux3klein_gen") return "image";
     if (g && g.kind === "qwenimage_gen") return "image";
+    if (g && g.kind === "krea2_gen") return "image";
+    if (g && g.kind === "mossimage_gen") return "image";
     if (
       g &&
       (g.kind === "video_gen" ||
@@ -4716,6 +4865,8 @@ function mediaGenExt(node) {
   }
   if (node && node.kind === "flux3klein_gen") return ".png";
   if (node && node.kind === "qwenimage_gen") return ".png";
+  if (node && node.kind === "krea2_gen") return ".png";
+  if (node && node.kind === "mossimage_gen") return ".png";
   /* InfiniteTalk 数字人：产物固定 mp4（后端把音轨直接封进视频） */
   if (node && node.kind === "infinitetalk_gen") return ".mp4";
   /* SoulX-FlashHead Lite：产物同为 mp4（后端把原音轨封进视频） */
@@ -4772,6 +4923,8 @@ function requireMediaGenExport(node, quiet) {
     if (node.kind === "yue_gen") node.yueStatus = msg;
   if (node.kind === "flux3klein_gen") node.flux3kleinStatus = msg;
     if (node.kind === "qwenimage_gen") node.qwenimageStatus = msg;
+    if (node.kind === "krea2_gen") node.krea2Status = msg;
+    if (node.kind === "mossimage_gen") node.mossimageStatus = msg;
     if (node.kind === "breeze_gen") node.breezeStatus = msg;
     if (node.kind === "video_gen") node.videoStatus = msg;
     if (node.kind === "infinitetalk_gen") node.infinitetalkStatus = msg;
@@ -5066,6 +5219,8 @@ function outputCount(n) {
     return String(n.anyFile || "").trim() ? 1 : 0;
   /* 表单输入：固定 1 个数据输出端子 = 整份 JSON 文本（无控制出） */
   if (n.kind === "input_form") return 1;
+  /* 批量清单：固定 1 个数据输出端子 = BatchList */
+  if (n.kind === "input_batch") return 1;
   if (n.kind === "global") return 0;
   /* 保存节点：唯一输出端子 = 本次保存的那份内容（保存什么就给下游什么，
      取值见 saveNodeOutputValue）—— 数据端子，不占控制语义。 */
@@ -5081,6 +5236,11 @@ function outputCount(n) {
   if (n.kind === "input_audio" || n.kind === "input_video") return 2;
   /* 函数 / 工具节点：输出 0..n-1 = 各输出参数（数据），末位 = 控制输出（固定 1 控制出） */
   if (isFnToolNode(n)) return fnToolParamList(n, "out").length + 1;
+  if (typeof isBatchContainerNode === "function" && isBatchContainerNode(n)) {
+    return typeof window !== "undefined" && window.MTBatch
+      ? window.MTBatch.outCount(n)
+      : 2;
+  }
   if (n.kind === "super") {
     /* 与 inputCount 同一份口径（展开壳 / 全屏进入态都恒留一颗空槽） */
     const open = superPortsExposed(n);
@@ -5122,6 +5282,8 @@ function outputCount(n) {
     n.kind === "soulxflashhead_gen" ||
     n.kind === "flux3klein_gen" ||
     n.kind === "qwenimage_gen" ||
+    n.kind === "krea2_gen" ||
+    n.kind === "mossimage_gen" ||
     n.kind === "video_gen" ||
     isVideoPostKind(n) ||
     n.kind === "remotion"
@@ -5234,8 +5396,11 @@ function leaveSuper() {
 function ensureSuperIoPorts(_superNode, _wf) {
   /* no-op: super_io proxy nodes removed; edge ports only */
 }
-function externalValueIntoSuper(superNode, index, seen) {
+function externalValueIntoSuper(superNode, index, seen, consumer) {
   if (!superNode) return null;
+  if (typeof isBatchContainerNode === "function" && isBatchContainerNode(superNode) && typeof window !== "undefined" && window.MTBatch) {
+    return window.MTBatch.resolveBatchBridgeValue(superNode, index, consumer);
+  }
   const i = Number(index) || 0;
   /* 工具节点被 Agent 工具调用（func call）时：模型入参按端子序号优先注入。
      node._agentCallArgs = 长度 (入参数+1) 的值数组，索引 0 = 控制入（置 null），
@@ -5271,6 +5436,9 @@ function externalValueIntoSuper(superNode, index, seen) {
 }
 function valueForSuperOutput(superNode, index, seen) {
   if (!superNode) return null;
+  if (typeof isBatchContainerNode === "function" && isBatchContainerNode(superNode) && typeof window !== "undefined" && window.MTBatch) {
+    return window.MTBatch.valueForBatchContainerOutput(superNode, index);
+  }
   const w = superInternalOutFeeds(superNode).find(
     (x) => Number(x.toIndex) === Number(index),
   );
@@ -5289,7 +5457,9 @@ function valueForSuperOutput(superNode, index, seen) {
  *  并以 consumer 区分内外通道；其余节点仍按批量条目下标（行为逐字不变） */
 function valueFromWire(w, consumer, batchIdx, seen) {
   if (!w) return null;
-  const src = nodeById(w.from);
+  const src =
+    (consumer && consumer._batchRuntimeMap && consumer._batchRuntimeMap.get(w.from)) ||
+    nodeById(w.from);
   if (!src) return null;
   /* 工具 / 函数节点：输出「参数即端子」，线上 fromIndex 才是要取的那颗端子
      （与 app.js wireSourceMediaType 的 perPort 同口径）。缺这一支时不管线接在
@@ -5703,6 +5873,17 @@ function renderTaskCrumb() {
     leaveSuper();
   };
   el.appendChild(back);
+  const focusHost = nodeById(sf);
+  if (
+    focusHost &&
+    typeof isBatchContainerNode === "function" &&
+    isBatchContainerNode(focusHost) &&
+    typeof window !== "undefined" &&
+    window.MTBatchUI &&
+    typeof window.MTBatchUI.appendCrumbInspectBar === "function"
+  ) {
+    window.MTBatchUI.appendCrumbInspectBar(el, focusHost);
+  }
 }
 function groupVisibleInScope(g) {
   if (!g) return false;
@@ -5757,6 +5938,9 @@ const PROVIDER_TYPE_LABELS = [
   ["image_openai", "图像 · OpenAI 兼容（images/generations / edits）"],
   ["image_stability", "图像 · Stability AI（v2beta core）"],
   ["image_mj", "图像 · Midjourney（自定义接口）"],
+  ["video_happywan", "视频 · 千问 HappyWan（阿里云百炼 DashScope）"],
+  ["video_magi2", "视频 · MAGI-2（Sand.ai 音视频生成）"],
+  ["video_custom", "视频 · 自定义视频 API（异步 / 同步 JSON）"],
 ];
 
 /* ============ dsh agent 能力（契约见 dsh/DESIGN.md）============
@@ -6346,7 +6530,9 @@ function collectTaskImagePaths(node, spec, idx) {
   const i = idx == null ? 0 : idx;
   const perItem = !!(node && isBatch(node) && node.batchMode !== "agg");
   for (const w of wiresTo(node.id)) {
-    const src = nodeById(w.from);
+    const src =
+      (node && node._batchRuntimeMap && node._batchRuntimeMap.get(w.from)) ||
+      nodeById(w.from);
     if (!src) continue;
     if (isSuperLikeNode(src)) {
       const portIdx = Number(w.fromIndex || 0);
@@ -6524,13 +6710,25 @@ function relPath(from, to) {
 function resolveSavePath(p, node) {
   const raw = String(p || "").trim();
   if (!raw) return { ok: false, code: "empty" };
-  if (isAbsPath(raw)) return { ok: true, path: raw };
+  const applyBatchPath = (abs) => {
+    if (
+      node &&
+      typeof window !== "undefined" &&
+      window.MTBatch &&
+      typeof window.MTBatch.activeBatchCtxFor === "function"
+    ) {
+      const bctx = window.MTBatch.activeBatchCtxFor(node);
+      if (bctx) return window.MTBatch.resolveBatchOutputPath(abs, bctx);
+    }
+    return abs;
+  };
+  if (isAbsPath(raw)) return { ok: true, path: applyBatchPath(raw) };
   const rel = node
     ? applySuperRelToPath(node, raw)
     : raw.replace(/\\/g, "/");
   const base = String(wfWorkspace() || "").trim();
   if (!base) return { ok: false, code: "no_ws", path: rel };
-  return { ok: true, path: joinPath(base, rel) };
+  return { ok: true, path: applyBatchPath(joinPath(base, rel)) };
 }
 /* 若绝对路径落在工作目录内，存成相对路径（正斜杠），便于换工作目录时统一切换 */
 function preferRelativeSavePath(p) {
@@ -7337,6 +7535,7 @@ function isDynCtrlNode(node) {
     [
       "proc_text",
       "proc_image",
+      "proc_video",
       "agent_task",
       "input_text",
       "input_image",
@@ -7412,9 +7611,9 @@ function inPortIsControl(node, idx) {
   if (node.kind === "breeze_gen") return i === 4; /* 端口4=控制输入 */
   /* DeepSeek 云端语音：0=内容输入（文本 / 音频）· 1=控制输入 */
   if (node.kind === "deepseek_tts" || node.kind === "deepseek_asr") return i === 1;
-  /* InfiniteTalk / FLUX 3 / Qwen Image：自定义工作流模式固定 0 号为控制输入，否则保持各自内置端口 */
+  /* InfiniteTalk / FLUX 3 / Qwen Image / Krea 2 / MOSS Image：自定义工作流模式固定 0 号为控制输入，否则保持各自内置端口 */
   if (
-    (node.kind === "infinitetalk_gen" || node.kind === "flux3klein_gen" || node.kind === "qwenimage_gen") &&
+    (node.kind === "infinitetalk_gen" || node.kind === "flux3klein_gen" || node.kind === "qwenimage_gen" || node.kind === "krea2_gen" || node.kind === "mossimage_gen") &&
     typeof isCustomComfyNode === "function" &&
     isCustomComfyNode(node)
   )
@@ -7427,6 +7626,10 @@ function inPortIsControl(node, idx) {
   if (node.kind === "flux3klein_gen") return i === 2;
   /* Qwen Image 2.1：0=提示词 · 1=参考图（可多接）· 2=控制输入（固定 3 颗端子） */
   if (node.kind === "qwenimage_gen") return i === 2;
+  /* Krea 2：0=提示词 · 1=参考图（可多接）· 2=控制输入（固定 3 颗端子） */
+  if (node.kind === "krea2_gen") return i === 2;
+  /* MOSS Image：0=提示词 · 1=参考图（可多接）· 2=控制输入（固定 3 颗端子） */
+  if (node.kind === "mossimage_gen") return i === 2;
   /* 质检节点：0=被检内容 · 1=质检要求（可多线：文字口径 + 参考样例）· 2=控制输入 */
   if (typeof isQaKindNode === "function" && isQaKindNode(node)) return i === 2;
   if (node.kind === "video_gen") return i === videoGenControlPort(node);
@@ -7480,6 +7683,10 @@ const IN_PORT_DATA_KINDS = {
   flux3klein_gen: ["text", "image", "control"],
   /* Qwen Image 2.1：0=提示词 · 1=参考图（图像路径，可多接）· 2=控制输入 */
   qwenimage_gen: ["text", "image", "control"],
+  /* Krea 2：0=提示词 · 1=参考图（图像路径，最多 3 张）· 2=控制输入 */
+  krea2_gen: ["text", "image", "control"],
+  /* MOSS Image：0=提示词 · 1=参考图（指令编辑用，最多 3 张）· 2=控制输入 */
+  mossimage_gen: ["text", "image", "control"],
   /* 质检节点（五种同构）：0=被检内容（按类型声明，文件质检不限）· 1=质检要求（文本 + 参考样例，
      一条端子可多线）· 2=控制输入。控制分流走输出 1（通过）/ 2（未过），0 号输出是报告 JSON（文本）。 */
   qa_text: ["text", "text", "control"],
@@ -7522,7 +7729,7 @@ function inPortKindOf(node, idx) {
   if (typeof isDynCtrlNode === "function" && isDynCtrlNode(node))
     return typeof dynCtrlInPortIndex === "function" && i === dynCtrlInPortIndex(node) ? "control" : null;
   if (
-    (node.kind === "infinitetalk_gen" || node.kind === "flux3klein_gen" || node.kind === "qwenimage_gen") &&
+    (node.kind === "infinitetalk_gen" || node.kind === "flux3klein_gen" || node.kind === "qwenimage_gen" || node.kind === "krea2_gen" || node.kind === "mossimage_gen") &&
     typeof isCustomComfyNode === "function" &&
     isCustomComfyNode(node) &&
     typeof comfyCustomInputMeta === "function"
@@ -7555,6 +7762,8 @@ function inPortMultiWireIndexes(node) {
   }
   if (node.kind === "flux3klein_gen") return [1];
   if (node.kind === "qwenimage_gen") return [1];
+  if (node.kind === "krea2_gen") return [1];
+  if (node.kind === "mossimage_gen") return [1];
   /* 质检节点：1 号端子收「质检要求」数组（文字口径 + 角色 / 场景设定图、样片，可以接好几条） */
   if (typeof isQaKindNode === "function" && isQaKindNode(node)) return [1];
   return [];
@@ -7582,6 +7791,8 @@ function hasFixedInPorts(n) {
       n.kind === "soulxflashhead_gen" ||
       n.kind === "flux3klein_gen" ||
       n.kind === "qwenimage_gen" ||
+      n.kind === "krea2_gen" ||
+      n.kind === "mossimage_gen" ||
       (typeof isQaKindNode === "function" && isQaKindNode(n)) ||
       n.kind === "video_gen" ||
       isVideoPostKind(n) ||
@@ -7682,6 +7893,8 @@ function wireFromIsControl(w, wf) {
     (from.kind === "yue_gen" ||
       from.kind === "flux3klein_gen" ||
       from.kind === "qwenimage_gen" ||
+      from.kind === "krea2_gen" ||
+      from.kind === "mossimage_gen" ||
       from.kind === "video_gen" ||
       from.kind === "infinitetalk_gen" ||
       isVideoPostKind(from) ||
@@ -7765,6 +7978,7 @@ function isTextSource(n) {
     /* 表单输入：对外就是一份 JSON 文本（整份结构 + 值 + 素材描述），可进文本端子 /
        可被 @引用 / 可接下游节点的「参数」端子（9001） */
     n.kind === "input_form" ||
+    n.kind === "input_batch" ||
     /* 泛用文件节点「仅保留路径」形态：对外给的就是那段本机文件路径（与音视频输入把本机
        文件当文本地址对外同口径），可进文本端子、可被 @ 引用 —— 下游据此触发工具。
        还没保留任何路径（只是空壳）时不算文本来源。 */
@@ -7781,6 +7995,7 @@ function isTextSource(n) {
     n.kind === "moss_music" ||
     n.kind === "breeze_gen" ||
     n.kind === "video_gen" ||
+    n.kind === "proc_video" ||
     isVideoPostKind(n) ||
     n.kind === "remotion" ||
     n.kind === "super" ||
@@ -7804,11 +8019,14 @@ function isImageSource(n) {
   return (
     n.kind === "input_image" ||
     n.kind === "proc_image" ||
+    n.kind === "proc_video" ||
     /* 本机出图（FLUX 3 Image Klein / Qwen Image 2.1）与文生图节点同一口径：
        产物就是 {kind:"image", path}。漏了这两支，它们的图像输出接不进保存节点 /
        图像端子（connectError 判「图像保存需要图像来源」）。 */
     n.kind === "flux3klein_gen" ||
     n.kind === "qwenimage_gen" ||
+    n.kind === "krea2_gen" ||
+    n.kind === "mossimage_gen" ||
     n.kind === "merge" ||
     n.kind === "split"
   );
@@ -7835,11 +8053,14 @@ function isImageWireFrom(n, fromIndex) {
     (typeof isSaveNode === "function" && isSaveNode(n))
   )
     return wireSourceMediaType(n, fromIndex) === "image";
+  if (n.kind === "proc_video") return Number(fromIndex || 0) === 1;
   return (
     n.kind === "input_image" ||
     n.kind === "proc_image" ||
     n.kind === "flux3klein_gen" ||
-    n.kind === "qwenimage_gen"
+    n.kind === "qwenimage_gen" ||
+    n.kind === "krea2_gen" ||
+    n.kind === "mossimage_gen"
   );
 }
 function isAudioWireFrom(n, fromIndex) {
@@ -7885,6 +8106,7 @@ function isVideoWireFrom(n, fromIndex) {
     (typeof isSaveNode === "function" && isSaveNode(n))
   )
     return wireSourceMediaType(n, fromIndex) === "video";
+  if (n.kind === "proc_video") return Number(fromIndex || 0) === 0;
   return (
     n.kind === "video_gen" ||
     n.kind === "infinitetalk_gen" ||
@@ -7976,6 +8198,23 @@ function fnToolFreePortIndex(host, dir, wantCtrl) {
  *  dir = "in"（外侧输入 → 内侧桥接）/ "out"（内侧汇流 → 外侧输出）。 */
 function superInnerPortInfo(host, dir, i) {
   const idx = Number(i || 0);
+  if (
+    typeof isBatchContainerNode === "function" &&
+    isBatchContainerNode(host) &&
+    typeof window !== "undefined" &&
+    window.MTBatch
+  ) {
+    const ctrl =
+      dir === "in"
+        ? window.MTBatch.inPortIsControl(host, idx)
+        : window.MTBatch.outPortIsControl(host, idx);
+    return {
+      ctrl,
+      img: false,
+      badge: window.MTBatch.portBadge(host, dir, idx),
+      title: window.MTBatch.portLabel(host, dir, idx),
+    };
+  }
   const n = idx + 1;
   const fixed = isFnToolNode(host);
   const pl = fixed ? fnToolParamList(host, dir) : [];
@@ -8432,9 +8671,12 @@ function canUseGlobalRefs(node) {
     node &&
     (node.kind === "proc_text" ||
       node.kind === "proc_image" ||
+      node.kind === "proc_video" || node.kind === "video_gen" || node.kind === "infinitetalk_gen" ||
       /* FLUX 3 Image Klein 同样有可编辑提示词，@全局广播 与 proc_image 同一口径 */
       node.kind === "flux3klein_gen" ||
       node.kind === "qwenimage_gen" ||
+      node.kind === "krea2_gen" ||
+      node.kind === "mossimage_gen" ||
       node.kind === "agent_task" ||
       node.kind === "judge")
   );
@@ -8862,11 +9104,22 @@ function inputCount(node) {
      并立刻断开连线（一次性 @引用，见 renderer/app-input-form.js 的 absorbWire）。
      输出仍固定 1 颗（整份 JSON 文本），出入端子号互不干扰。 */
   if (node.kind === "input_form") return 1;
+  if (node.kind === "input_batch") {
+    const ws = allWiresTo(node.id);
+    let maxIdx = -1;
+    for (const w of ws) maxIdx = Math.max(maxIdx, Number(w.toIndex) || 0);
+    return Math.max(1, ws.length + 1, maxIdx + 2);
+  }
   /* 素材节点：输入端子 = 内容条目（第 i 入 ↔ 第 i 出 · 一个条目最多挂一条数据线），
      没有控制端子 → 与 input_* 同族：只当内容源，不参与控制流。 */
   if (node.kind === "asset") return assetItems(node).length;
   /* 函数 / 工具节点：输入 0 = 控制入（固定）+ 各输入参数（参数增删即端子增删） */
   if (isFnToolNode(node)) return fnToolParamList(node, "in").length + 1;
+  if (typeof isBatchContainerNode === "function" && isBatchContainerNode(node)) {
+    return typeof window !== "undefined" && window.MTBatch
+      ? window.MTBatch.inCount(node)
+      : 2;
+  }
   if (node.kind === "super") {
     /* 展开壳与全屏进入态同口径（见 superPortsExposed）：端子露在外面 → 恒留一颗空槽，
        连上第 N 颗后立刻长出下一颗 */
@@ -8902,7 +9155,7 @@ function inputCount(node) {
   if (node.kind === "deepseek_tts" || node.kind === "deepseek_asr") return 2;
   /* InfiniteTalk / FLUX 3 / Qwen Image：自定义工作流模式按参数表动态生端口，内置模式保持固定 */
   if (
-    (node.kind === "infinitetalk_gen" || node.kind === "flux3klein_gen" || node.kind === "qwenimage_gen") &&
+    (node.kind === "infinitetalk_gen" || node.kind === "flux3klein_gen" || node.kind === "qwenimage_gen" || node.kind === "krea2_gen" || node.kind === "mossimage_gen") &&
     typeof isCustomComfyNode === "function" &&
     isCustomComfyNode(node) &&
     typeof comfyCustomInputCount === "function"
@@ -8916,6 +9169,10 @@ function inputCount(node) {
   if (node.kind === "flux3klein_gen") return 3;
   /* Qwen Image 2.1：0=提示词 · 1=参考图 · 2=控制输入（固定 3 颗，不随连线增量） */
   if (node.kind === "qwenimage_gen") return 3;
+  /* Krea 2：0=提示词 · 1=参考图 · 2=控制输入（固定 3 颗，不随连线增量） */
+  if (node.kind === "krea2_gen") return 3;
+  /* MOSS Image：0=提示词 · 1=参考图 · 2=控制输入（固定 3 颗，不随连线增量） */
+  if (node.kind === "mossimage_gen") return 3;
   if (node.kind === "video_gen") return videoGenInputCount(node); /* 端口0=控制输入（固定）· 端口1+=数据槽 */
   if (isVideoPostKind(node)) return videoPostInputCount(node); /* 端口0=控制 · 端口1=源视频 · 端口2+=可选素材 */
   /* Remotion 视频：**无差别动态端子**（与 proc_text 同一套增量口径）——
@@ -8949,13 +9206,37 @@ function videoGenMode(node) {
   return node && node.videoMode === "r2v" ? "r2v" : "fl2va";
 }
 function videoGenMaxImages(node) {
-  return videoGenMode(node) === "fl2va" ? 2 : 9;
+  if (videoGenMode(node) === "fl2va") return 2;
+  const raw =
+    node && node.refImgSlots != null
+      ? node.refImgSlots
+      : typeof S !== "undefined" && S && S.config && S.config.h3RefImgSlots != null
+        ? S.config.h3RefImgSlots
+        : 9;
+  const n = Number(raw);
+  return Number.isFinite(n) ? Math.max(0, Math.min(20, Math.round(n))) : 9;
 }
 function videoGenMaxVideos(node) {
-  return videoGenMode(node) === "r2v" ? 3 : 0;
+  if (videoGenMode(node) !== "r2v") return 0;
+  const raw =
+    node && node.refVidSlots != null
+      ? node.refVidSlots
+      : typeof S !== "undefined" && S && S.config && S.config.h3RefVidSlots != null
+        ? S.config.h3RefVidSlots
+        : 3;
+  const n = Number(raw);
+  return Number.isFinite(n) ? Math.max(0, Math.min(6, Math.round(n))) : 3;
 }
 function videoGenMaxAudios(node) {
-  return videoGenMode(node) === "r2v" ? 3 : 0;
+  if (videoGenMode(node) !== "r2v") return 0;
+  const raw =
+    node && node.refAudSlots != null
+      ? node.refAudSlots
+      : typeof S !== "undefined" && S && S.config && S.config.h3RefAudSlots != null
+        ? S.config.h3RefAudSlots
+        : 3;
+  const n = Number(raw);
+  return Number.isFinite(n) ? Math.max(0, Math.min(6, Math.round(n))) : 3;
 }
 /* 分段衔接（长视频无缝衔接）：内置两种模式各多一个数据槽 ——
    接「上一段视频」，由后端取末帧/末段做引导 + 按重绘幅度重置画质（详见 guides/nodes/）。
@@ -8998,9 +9279,18 @@ function videoGenWfTextParam(node) {
 }
 function customWfInputCount(node) {
   const files = videoGenWfFileParams(node);
-  const nImg = Math.min(9, files.filter((p) => p.type === "image").length);
-  const nVid = Math.min(3, files.filter((p) => p.type === "video").length);
-  const nAud = Math.min(3, files.filter((p) => p.type === "audio").length);
+  const clampCap = (nodeVal, cfgVal, hi, def) => {
+    const raw = nodeVal != null ? nodeVal : cfgVal;
+    const n = Number(raw);
+    return raw != null && Number.isFinite(n) ? Math.max(0, Math.min(hi, Math.round(n))) : def;
+  };
+  const cfg = typeof S !== "undefined" && S && S.config ? S.config : null;
+  const capImg = clampCap(node && node.refImgSlots, cfg && cfg.h3RefImgSlots, 20, 9);
+  const capVid = clampCap(node && node.refVidSlots, cfg && cfg.h3RefVidSlots, 6, 3);
+  const capAud = clampCap(node && node.refAudSlots, cfg && cfg.h3RefAudSlots, 6, 3);
+  const nImg = Math.min(capImg, files.filter((p) => p.type === "image").length);
+  const nVid = Math.min(capVid, files.filter((p) => p.type === "video").length);
+  const nAud = Math.min(capAud, files.filter((p) => p.type === "audio").length);
   return 1 + nImg + nVid + nAud; /* 数据槽总数：槽1=文本 · 槽2+=文件槽（控制输入不在数据槽里） */
 }
 /* H3（video_gen）端子布局 v5：**控制输入固定在最前 = 端口 0**，数据端口 1..N 往后连成一片。
@@ -9153,7 +9443,7 @@ function isVideoPostKind(n) {
 /* 超分模型名：ComfyUI 的 UpscaleModelLoader.model_name 是 combo，候选值 = 本机
    upscale_models 目录下的「文件名（含扩展名）」。老节点存的是不带扩展名的
    "RealESRGAN_x4plus"，下发前一律补齐（宿主 h3/main-h3.js 同一口径再兜一层）。 */
-const VIDEO_UPSCALE_MODEL_DEFAULT = "RealESRGAN_x4plus.pth";
+const VIDEO_UPSCALE_MODEL_DEFAULT = "RealESRGAN_x2plus.pth";
 function videoUpscaleModelValue(v) {
   const s = String(v == null ? "" : v).trim();
   if (!s) return VIDEO_UPSCALE_MODEL_DEFAULT;
@@ -9194,6 +9484,7 @@ function minWFor(n) {
       return 260;
     case "proc_text":
     case "proc_image":
+    case "proc_video":
       return 360;
     case "agent_task":
       return 380;
@@ -9207,6 +9498,12 @@ function minWFor(n) {
       return 340;
     /* Qwen Image 2.1 图像生成：与 FLUX 3 Klein 同尺寸族 */
     case "qwenimage_gen":
+      return 340;
+    /* Krea 2 图像生成 */
+    case "krea2_gen":
+      return 340;
+    /* MOSS Image 图像生成 */
+    case "mossimage_gen":
       return 340;
     /* Breeze 语音：警示条 + 两行端子提示 + 摘要 + 后端面板 + 预览 + 状态行，要得比音乐节点高 */
     case "breeze_gen":
@@ -9272,6 +9569,12 @@ function minHFor(n) {
     /* Qwen Image 2.1 图像生成：参数摘要 + 后端面板 + 图像预览 */
     case "qwenimage_gen":
       return 240;
+    /* Krea 2 图像生成 */
+    case "krea2_gen":
+      return 260;
+    /* MOSS Image 图像生成 */
+    case "mossimage_gen":
+      return 260;
     case "breeze_gen":
       return 250;
     case "deepseek_tts":
@@ -9297,6 +9600,8 @@ function minHFor(n) {
     case "proc_text":
     case "proc_image":
       return 140;
+    case "proc_video":
+      return 260;
     case "save":
     case "save_text":
     case "save_image":
@@ -9453,10 +9758,12 @@ function nodeKindLabel(node) {
   if (node.kind === "super" && node.dev && !node.db) return I18n.t("开发");
   /* 工具 / 函数节点：标签说清自己，不落到 map.super「节点层」上 */
   if (isToolNode(node)) return I18n.t("工具");
+  if (typeof isBatchContainerNode === "function" && isBatchContainerNode(node)) return I18n.t("批量容器");
   if (isFunctionNode(node)) return I18n.t("函数");
   const map = {
     proc_text: "文本处理",
     proc_image: "图像生成",
+    proc_video: "视频生成",
     agent_task: "智能任务",
     appnode: "应用",
     save: "保存",
@@ -9486,6 +9793,7 @@ function nodeKindLabel(node) {
     /* 泛用文件节点（上传入口）与数据库文件节点要在列表里区分开，故类型名不同 */
     input_any: "上传文件",
     input_form: "表单",
+    input_batch: "批量清单",
     input_file: "文件",
     db_table: "表",
     global: "全局",
@@ -9493,6 +9801,8 @@ function nodeKindLabel(node) {
     moss_music: "MOSS-Music 音乐理解",
     flux3klein_gen: "FLUX 3 Klein",
     qwenimage_gen: "Qwen Image 2.1",
+    krea2_gen: "Krea 2",
+    mossimage_gen: "MOSS Image",
     /* InfiniteTalk 数字人（本地视频生成 · Wan2.1 I2V 14B） */
     infinitetalk_gen: "InfiniteTalk 数字人",
     /* SoulX-FlashHead Lite 实时数字人（本机 1.3B 流式） */
@@ -9533,6 +9843,7 @@ function nodeKindPurposeKey(node) {
     return "智能任务（读文件 / 联网 / 执行命令）";
   }
   if (isToolNode(node)) return "工具节点（参数即端子 · 可展开子画布 · Agent 可调用）";
+  if (typeof isBatchContainerNode === "function" && isBatchContainerNode(node)) return "批量容器（显式迭代循环 · 内部按单条搭图 · 支持单条调试）";
   if (node.kind === "control") return "";
   const map = {
     input_text: "输入节点（仅输出）",
@@ -9544,12 +9855,14 @@ function nodeKindPurposeKey(node) {
     input_any: "文件节点（上传任意文件 · 自动转为对应节点）",
     input_form:
       "表单节点（结构化 JSON · 字段可自定义 · 拖入图像 / 视频并写描述与注释 · 识图自动补充 · @引用 时 Agent 可见）",
+    input_batch: "批量清单（多线聚合 / 多文件 / 多行 / 表格 · 显式批次源）",
     input_file: "文件节点（批量导入任意文件）",
     db_table: "表（读取文件 · agent 建表）",
     proc_text: "文本处理（LLM）",
     /* 节点类型名 = 图像生成（缺省标题见 NODE_DEFAULTS.proc_image）；
        括号里只留稳定的区分字段「云端服务商」，与本地图像节点区分 */
     proc_image: "图像生成（云端服务商）",
+    proc_video: "视频生成（云端服务商 · HappyWan / MAGI-2 / 自定义）",
     yue_gen: "YuE2（音乐生成 · 风格提示词 + 歌词 → 整曲 · 可编辑 ABC 谱面）",
     moss_music:
       "MOSS-Music 音乐理解（本地音乐理解 · 音频 / 视频 → 时间戳歌词 / 曲式与和弦 / 情绪标签 / 自由提问）",
@@ -9557,6 +9870,10 @@ function nodeKindPurposeKey(node) {
       "FLUX 3 Image Klein（本地图像生成 · 5.6B 蒸馏 · INT8 / BF16 · 提示词 / 多参考图编辑 / 蒙版重绘 / 透明背景）",
     qwenimage_gen:
       "Qwen Image 2.1（本地图像生成 · 7B DiT · INT8 / Turbo INT8 双量化 · 提示词 / 多参考图编辑 / 蒙版重绘 / 原生透明背景）",
+    krea2_gen:
+      "Krea 2（本地图像生成 · 多 LoRA 堆叠 / 预设 · Turbo / Hires 二阶段精修 / RAW 40 步 / Style Ref 参考引导）",
+    mossimage_gen:
+      "MOSS Image（本地图像生成 · SFT / Hires+TSR 二阶段 / Pro-TSR 排版光影 / 多图指令编辑 / 多 LoRA 预设）",
     video_gen: "Minimax H3（视频生成 · 文本 / 图像 / 音频 / 视频）",
     infinitetalk_gen:
       "InfiniteTalk 数字人（本地数字人视频 · 人物图或源视频 + 语音 → 口型同步 mp4 · 长音频自动分块续写）",
@@ -10014,6 +10331,38 @@ function collectRunQueueAll() {
         visionKey: row.key,
         abKey: row.abKey || "",
         runKey: row.runKey || n.id,
+      });
+    }
+  } catch (_) {}
+  /* ②b2 视频提示词编辑器（app-video-prompt.js 的 window.MTNodeVpeRuns）：
+     第一段 Skill 分析或第二段修订允许在后台跑，左下角队列可见可跳回可点 ■ 中止 */
+  try {
+    const vp = typeof window !== "undefined" ? window.MTNodeVpeRuns : null;
+    const rows = vp && vp.rows ? Array.from(vp.rows.values()) : [];
+    for (const row of rows) {
+      if (!row || !row.nodeId) continue;
+      const n = runQueueLookupNode(row.nodeId);
+      const w = n ? runQueueOwnerOf(n) : null;
+      const wfName = (w && (w.name || w.id)) || row.wfName || "";
+      const secs = Math.max(0, Math.round((Date.now() - Number(row.startedAt || 0)) / 1000));
+      addItem({
+        key: "vpe:" + row.key,
+        type: "node",
+        id: row.nodeId,
+        title: (n && n.title) || row.title || I18n.t("（未命名）"),
+        kindCls: n ? nodeKindCls(n) : "video",
+        kindLabel: I18n.t("提示词 Agent"),
+        stateText: (row.stateText || I18n.t("提示词 Skill 分析")) + " · " + secs + "s",
+        sub: wfName,
+        state: "run",
+        wfId: (w && w.id) || row.wfId || "",
+        wfName,
+        crossWf: !!(w && S.wf && w.id !== S.wf.id),
+        node: n,
+        sess: null,
+        vpeRun: true,
+        vpeKey: row.key,
+        abKey: row.abKey || "",
       });
     }
   } catch (_) {}
@@ -10885,6 +11234,11 @@ async function jumpRunQueueItem(it) {
       return;
     }
     focusNode(n.id);
+    if (it.vpeRun && typeof openVideoPromptEditor === "function") {
+      try {
+        void openVideoPromptEditor(n);
+      } catch (_) {}
+    }
     /* 开发块的「建议 / 问询」只读调研在跑：点行 = 打开对应的进度窗口
        （devSuggestShowJob / devAskShowJob），而不是只定位节点 */
     if (it.type === "dev") {
@@ -11039,6 +11393,17 @@ async function stopRunQueueItem(it) {
     updateRunQueuePanel();
     return;
   }
+  if (it.vpeRun) {
+    try {
+      const vp = typeof window !== "undefined" ? window.MTNodeVpeRuns : null;
+      const row = vp && vp.rows ? vp.rows.get(it.vpeKey || it.id) : null;
+      if (row && typeof row.stop === "function") row.stop();
+      if (it.abKey && typeof window.api !== "undefined" && window.api.apiAbort)
+        window.api.apiAbort(String(it.abKey));
+    } catch (_) {}
+    updateRunQueuePanel();
+    return;
+  }
   /* 识图行（type node + visionRun）：只取消这一轮模型调用，不碰 stopNode
      （节点本来就没在「运行」，走 stopNode 会把画布节点的停止标记打上去）。 */
   if (it.visionRun) {
@@ -11113,6 +11478,13 @@ async function stopAllRuns() {
   } catch (_) {
     deriveRows = [];
   }
+  let vpeRows = [];
+  try {
+    const vp = typeof window !== "undefined" ? window.MTNodeVpeRuns : null;
+    vpeRows = vp && vp.rows ? Array.from(vp.rows.values()) : [];
+  } catch (_) {
+    vpeRows = [];
+  }
   if (
     !running.length &&
     !waiting.length &&
@@ -11121,6 +11493,7 @@ async function stopAllRuns() {
     !subsToStop.length &&
     !visionRows.length &&
     !deriveRows.length &&
+    !vpeRows.length &&
     !hasAnyMediaGenActivity() &&
     !hasAnyComputeExecActivity() &&
     !(typeof superRunHasActiveLayer === "function" && superRunHasActiveLayer())
@@ -11135,6 +11508,7 @@ async function stopAllRuns() {
     sessRunning.length +
     subsToStop.length +
     visionRows.length +
+    vpeRows.length +
     (assistOn ? 1 : 0);
   const brief = [];
   if (nRun) brief.push(nRun + I18n.t(" 个运行中"));
@@ -11209,6 +11583,18 @@ async function stopAllRuns() {
       const vr = typeof window !== "undefined" ? window.MTNodeVisionRuns : null;
       if (vr && vr.rows) vr.rows.clear();
     } catch (_) {}
+  }
+  /* ③a1 视频提示词编辑器（Skill 分析/修订）在途：同款终止 */
+  if (vpeRows.length) {
+    for (const row of vpeRows) {
+      try {
+        if (row && typeof row.stop === "function") row.stop();
+      } catch (_) {}
+      try {
+        if (row && row.abKey && typeof window.api !== "undefined" && window.api.apiAbort)
+          window.api.apiAbort(String(row.abKey));
+      } catch (_) {}
+    }
   }
   /* ③b 开发块的「建议 / 问询」只读调研：它们不是 dsh 任务节点，③ 的
      dshCancelActive() 不会主动命中各自的 runKey——不显式取消的话，「全部终止」
@@ -15065,6 +15451,240 @@ function scheduleHidePortTip() {
   if (_portTipHideTimer) clearTimeout(_portTipHideTimer);
   _portTipHideTimer = setTimeout(hidePortTip, 280);
 }
+/* ── 端子内容预览（悬停提示里的预览块）──────────────────────────────────────
+   需求：鼠标停在输入 / 输出端子上时，如果这颗端子确实挂着内容（文字 / 图像 /
+   视频），就在提示卡里给一眼能看的预览 —— 文字只截前面一段（可截断），图像出
+   缩略图，视频只出静态首帧（不建播放器、不读整段视频）。
+   取值不另写一套，与引擎同源，但两端看的「主人」不同：
+   · 输入端子 = 这条线上游投递进来的那份（valueFromWire）—— 悬停输入口想看的是
+     「我收到的是什么」；
+   · 输出端子 = **这条线连到的下游（目标）自己产出的内容**（按目标取 valueForInput /
+     valueForSuperOutput，0 号数据出）—— 悬停输出口想看的是「它喂给了谁、那边是什么」，
+     不是这颗端子自己发出去的那一份；目标还没有产物（没跑过 / 纯控制节点）时才回落到
+     本端子发出的值，且表头写明「本端子发出」；
+   · 节点层内侧的桥端子 / 汇端子分别走 externalValueIntoSuper / valueForSuperOutput。
+   预览里看到的永远是被取数那一头的真实内容，绝不另算一份。 */
+const PORT_PV_TEXT_MAX = 240;
+/* 悬停预览的递归深度闸：目标自己又是穿透型节点（继承输入 / 保存 / 节点层）时，
+   往上追几层就够，绝不让一张坏图把画布卡住。 */
+let _portPvDepth = 0;
+
+function portPvKindLabel(kind) {
+  const k = String(kind || "");
+  if (k === "image") return I18n.t("图像");
+  if (k === "video") return I18n.t("视频");
+  if (k === "audio") return I18n.t("音频");
+  if (k === "batch") return I18n.t("批量");
+  return I18n.t("文本");
+}
+
+/** 这颗输出端子上接住的数据线连到的下游节点（按连线顺序去重；关系线 / 组线 / 控制线不算） */
+function portPvDownstreamTargets(node, idx) {
+  const out = [];
+  for (const w of (S.wf && S.wf.wires) || []) {
+    if (!w || w.rel) continue;
+    if (typeof isGroupWire === "function" && isGroupWire(w)) continue;
+    if (typeof wireFromIsControl === "function" && wireFromIsControl(w)) continue;
+    if (w.from !== node.id) continue;
+    if (Number(w.fromIndex || 0) !== Number(idx || 0)) continue;
+    const t = nodeById(w.to);
+    if (t && out.indexOf(t) < 0) out.push(t);
+  }
+  return out;
+}
+
+/** 下游（目标）节点自己产出的内容：与引擎取数同一份口径（0 号数据出）。
+ *  纯控制类节点 / 还没跑过的节点 → null（调用方跳过或回落到本端子发出的值）。 */
+function portPvTargetOwn(t, seen) {
+  if (!t) return null;
+  try {
+    if (typeof isControlKind === "function" && isControlKind(t)) return null;
+    if (isSuperLikeNode(t))
+      return typeof valueForSuperOutput === "function"
+        ? valueForSuperOutput(t, 0, seen)
+        : null;
+    return typeof valueForInput === "function" ? valueForInput(t, 0, null, seen) : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+/** 目标节点的短标签（类型 + 标题），给预览表头写清「这是谁的产物」 */
+function portPvTargetLabel(t) {
+  if (!t) return "";
+  const kind = typeof nodeKindLabel === "function" ? nodeKindLabel(t) : "";
+  const name = t.title || I18n.t("（未命名）");
+  return (kind ? kind + " " : "") + name;
+}
+
+/** 这一头挂着什么：{ value, target, own }
+ *  · target = 内容的主人（输出端子 = 下游目标节点；输入端子 / 节点层内侧端子 = null）
+ *  · own = 目标还没有内容，退回「本端子发出」的那一份 */
+function portPvResolve(node, dir, idx, portKind) {
+  if (!node || !S.wf) return null;
+  if (_portPvDepth > 8) return null;
+  _portPvDepth++;
+  const wrap = (value, target, own) => (value ? { value, target: target || null, own: !!own } : null);
+  try {
+    /* 节点层内侧端子：桥端子 = 层的外侧输入口，汇端子 = 层的外侧输出口 */
+    if (portKind === "inner-bridge")
+      return wrap(
+        typeof externalValueIntoSuper === "function" ? externalValueIntoSuper(node, idx) : null,
+      );
+    if (portKind === "inner-sink")
+      return wrap(
+        typeof valueForSuperOutput === "function" ? valueForSuperOutput(node, idx) : null,
+      );
+    /* 输出端子：控制口没有内容（视频生成的 1 号口、函数末位控制出…），不预览 */
+    if (
+      dir !== "in" &&
+      typeof nodeEmitsControlOnPort === "function" &&
+      nodeEmitsControlOnPort(node, idx)
+    )
+      return null;
+    if (dir === "in") {
+      if (isSuperLikeNode(node))
+        return wrap(
+          typeof externalValueIntoSuper === "function" ? externalValueIntoSuper(node, idx) : null,
+        );
+      /* 输入：这条线上游给的值（控制线 / 关系线 / 组线不算内容） */
+      for (const w of (S.wf && S.wf.wires) || []) {
+        if (!w || w.rel) continue;
+        if (typeof isGroupWire === "function" && isGroupWire(w)) continue;
+        if (w.to !== node.id || Number(w.toIndex) !== Number(idx)) continue;
+        if (typeof wireFromIsControl === "function" && wireFromIsControl(w)) continue;
+        const v = typeof valueFromWire === "function" ? valueFromWire(w, node) : null;
+        if (v) return wrap(v);
+      }
+      return null;
+    }
+    /* 输出：先看「这条线连到的下游（目标）自己产出的内容」 —— 悬停输出端子要的是
+       它喂给了谁、那边是什么，不是这颗端子自己发出去的那份。 */
+    const targets = portPvDownstreamTargets(node, idx);
+    const seen = new Set(["portpv:" + node.id + ":" + Number(idx || 0)]);
+    for (const t of targets) {
+      const v = portPvTargetOwn(t, seen);
+      if (v) return wrap(v, t);
+    }
+    /* 目标还没有产物（没跑过 / 纯控制节点 / 线还没落到内容上）→ 回落到本端子发出的值，
+       并在表头写明「本端子发出」，绝不冒充目标的内容。 */
+    const own = isSuperLikeNode(node)
+      ? typeof valueForSuperOutput === "function"
+        ? valueForSuperOutput(node, Number(idx) || 0)
+        : null
+      : typeof valueForInput === "function"
+        ? valueForInput(node, Number(idx) || 0, targets[0] || null)
+        : null;
+    return wrap(own, targets[0] || null, true);
+  } catch (_) {
+    return null;
+  } finally {
+    _portPvDepth--;
+  }
+}
+
+/** 这颗端子上挂着的值（取不到 = null：没接线 / 还没运行 / 控制口 / 空口） */
+function portPvValue(node, dir, idx, portKind) {
+  const r = portPvResolve(node, dir, idx, portKind);
+  return r ? r.value : null;
+}
+
+/** 缩略图地址：图像走 mtnode-thumb://img，视频走 mtnode-thumb://video（首帧） */
+function portPvThumbSrc(v) {
+  const p = String((v && v.path) || "").trim();
+  if (!p) return "";
+  if (String(v.kind || "") === "video")
+    return typeof mediaPosterUrl === "function" ? mediaPosterUrl(p, "", 320) : "";
+  if (typeof thumbUrlWithBust === "function") return thumbUrlWithBust(p, null, 320);
+  return typeof mediaFileUrlOf === "function" ? mediaFileUrlOf(p) : "";
+}
+
+/** 预览正文截断：只给前面一段，末尾补省略号 */
+function portPvClipText(s) {
+  const t = String(s == null ? "" : s).replace(/\r\n?/g, "\n").trim();
+  if (!t) return "";
+  if (t.length <= PORT_PV_TEXT_MAX) return t;
+  return t.slice(0, PORT_PV_TEXT_MAX).replace(/\s+$/, "") + "…";
+}
+
+/** 预览块（取不到值 / 控制口 → null，调用方就不占位） */
+function portPreviewOf(node, dir, idx, portKind) {
+  const r = portPvResolve(node, dir, idx, portKind);
+  const v = r && r.value;
+  if (!v) return null;
+  const kind = String(v.kind || "");
+  const path = String(v.path || "").trim();
+  const wrap = document.createElement("div");
+  wrap.className = "port-tip-pv";
+  const head = document.createElement("div");
+  head.className = "port-tip-pv-head";
+  head.textContent =
+    (r.own ? I18n.t("本端子发出") : r.target ? I18n.t("目标预览") : I18n.t("内容预览")) +
+    " · " +
+    portPvKindLabel(kind);
+  wrap.appendChild(head);
+  /* 输出端子取的是下游节点的产物 → 写清是哪一颗（多个下游时只预览真有内容的那颗；
+     退回本端子值时也写明「目标暂无内容」，不留悬念）。 */
+  if (r.target) {
+    const who = document.createElement("div");
+    who.className = "port-tip-pv-who";
+    who.textContent =
+      I18n.t("目标节点") +
+      " · " +
+      portPvTargetLabel(r.target) +
+      (r.own ? " · " + I18n.t("目标暂无内容") : "");
+    wrap.appendChild(who);
+  }
+  if (kind === "image" || kind === "video") {
+    const src = portPvThumbSrc(v);
+    if (src) {
+      const box = document.createElement("div");
+      box.className = "port-tip-pv-thumb-box";
+      const img = document.createElement("img");
+      img.className = "port-tip-pv-thumb";
+      img.alt = "";
+      img.draggable = false;
+      /* 取不到缩略图（文件没了 / 没 ffmpeg）→ 收起破图，说明行还在 */
+      img.addEventListener("error", () => {
+        try {
+          img.removeAttribute("src");
+        } catch (_) {}
+        box.classList.add("failed");
+      });
+      img.src = src;
+      box.appendChild(img);
+      wrap.appendChild(box);
+    }
+    const cap = document.createElement("div");
+    cap.className = "port-tip-pv-cap";
+    cap.textContent =
+      (kind === "video" ? I18n.t("首帧") + " · " : "") +
+      fileName(path || String(v.text || ""));
+    wrap.appendChild(cap);
+    return wrap;
+  }
+  if (kind === "audio") {
+    const line = document.createElement("div");
+    line.className = "port-tip-pv-line";
+    line.textContent = "♪ " + fileName(path || String(v.text || ""));
+    wrap.appendChild(line);
+    return wrap;
+  }
+  if (kind === "batch") {
+    const line = document.createElement("div");
+    line.className = "port-tip-pv-line";
+    line.textContent =
+      I18n.t("批量清单") + " · " + (Array.isArray(v.items) ? v.items.length : 0);
+    wrap.appendChild(line);
+    return wrap;
+  }
+  const body = document.createElement("pre");
+  body.className = "port-tip-pv-text";
+  body.textContent = portPvClipText(v.text) || I18n.t("（空）");
+  wrap.appendChild(body);
+  return wrap;
+}
+
 function showPortTip(portEl, node, dir, idx, portKind) {
   if (_portTipHideTimer) {
     clearTimeout(_portTipHideTimer);
@@ -15078,6 +15698,10 @@ function showPortTip(portEl, node, dir, idx, portKind) {
   }
   tip.innerHTML = "";
   tip.hidden = false;
+  /* 先给内容预览：悬停端子想知道的第一件事是「这一头挂着的是哪份内容」，
+     其次才是「线连到了哪些节点」（下面那串可点击定位的条目）。 */
+  const pv = portPreviewOf(node, dir, idx, portKind);
+  if (pv) tip.appendChild(pv);
   const head = document.createElement("div");
   head.className = "port-tip-head";
   head.textContent =
@@ -15838,7 +16462,9 @@ function freezeInputNode(node) {
 function mergeItems(node) {
   const out = [];
   for (const w of wiresTo(node.id)) {
-    const src = nodeById(w.from);
+    const src =
+      (node && node._batchRuntimeMap && node._batchRuntimeMap.get(w.from)) ||
+      nodeById(w.from);
     if (!src) continue;
     const portIdx = superPortIdxFromWire(src, w);
     for (const it of allTextItems(src, node, portIdx))
@@ -15912,6 +16538,15 @@ function batchMemo(id, seen) {
   seen[id] = true;
   const n = nodeById(id);
   if (!n) return false;
+  if (typeof isBatchContainerNode === "function" && isBatchContainerNode(n)) return false;
+  if (
+    typeof window !== "undefined" &&
+    window.MTBatch &&
+    typeof window.MTBatch.parentBatchContainerOf === "function" &&
+    window.MTBatch.parentBatchContainerOf(n)
+  ) {
+    return false;
+  }
   if (isSuperLikeNode(n)) {
     /* 仅沿外侧输入传播；内侧汇入可能继承本节点层，会与 isBatchInput 互相递归 */
     for (const w of superExternalInWires(n)) {
@@ -15934,6 +16569,7 @@ function batchMemo(id, seen) {
     if (
       (src.kind === "proc_text" ||
         src.kind === "proc_image" ||
+        src.kind === "proc_video" ||
         src.kind === "agent_task") &&
       src.batchMode === "agg"
     )
@@ -15961,7 +16597,9 @@ function originBatchInput(node, seen) {
   seen[node.id] = 1;
   if (node.kind === "merge") return node;
   for (const w of wiresTo(node.id)) {
-    const src = nodeById(w.from);
+    const src =
+      (node && node._batchRuntimeMap && node._batchRuntimeMap.get(w.from)) ||
+      nodeById(w.from);
     if (!src) continue;
     if (src.kind === "input_text" || src.kind === "input_image") {
       if (src.batch && (src.entries || []).length) return src; // 自有批量
@@ -16035,7 +16673,12 @@ function clearDownstream(startId) {
   const seen = new Set([startId]);
   const q = [startId];
   const invalidate = (n) => {
-    if (n.kind === "proc_text" || n.kind === "proc_image" || n.kind === "agent_task") {
+    if (
+      n.kind === "proc_text" ||
+      n.kind === "proc_image" ||
+      n.kind === "proc_video" ||
+      n.kind === "agent_task"
+    ) {
       n.output = null;
       n.batchOutputs = null;
       n.error = null;
@@ -16092,6 +16735,7 @@ function isAggFanInNode(n) {
   if (
     n.kind !== "proc_text" &&
     n.kind !== "proc_image" &&
+    n.kind !== "proc_video" &&
     n.kind !== "agent_task" &&
     !isSaveNode(n)
   )
@@ -16222,6 +16866,8 @@ function clearNodeRunState(cp) {
   }
   if (cp.kind === "flux3klein_gen") cp.flux3kleinStatus = "";
   if (cp.kind === "qwenimage_gen") cp.qwenimageStatus = "";
+  if (cp.kind === "krea2_gen") cp.krea2Status = "";
+  if (cp.kind === "mossimage_gen") cp.mossimageStatus = "";
 }
 
 function materializeSingleFromBatchEntry(root, entry, x, y) {
@@ -16479,6 +17125,7 @@ function refSourcesForWire(w, consumer) {
     seen.add(n.id);
     out.push(n);
     if (n.kind !== "super") return;
+    if (typeof isBatchContainerNode === "function" && isBatchContainerNode(n)) return;
     const port = portHint == null ? null : Number(portHint);
     if (cons && nodeParentSuperId(cons) === n.id) {
       for (const ext of superExternalInWires(n)) {
@@ -16492,7 +17139,9 @@ function refSourcesForWire(w, consumer) {
       }
     }
   };
-  const src = nodeById(w.from);
+  const src =
+    (consumer && consumer._batchRuntimeMap && consumer._batchRuntimeMap.get(w.from)) ||
+    nodeById(w.from);
   if (!src) return out;
   pushRefSource(src, consumer || null, w.fromIndex);
   return out;
@@ -16519,6 +17168,8 @@ function isRefTextSourceKind(src) {
       src.kind === "agent_task" ||
       src.kind === "merge" ||
       src.kind === "split" ||
+      src.kind === "input_batch" ||
+      (typeof isBatchContainerNode === "function" && isBatchContainerNode(src)) ||
       /* 保存节点：文本类保存（含 PDF：内容是落盘地址）接进下游时，把「本次保存的内容」
          当背景块注入 —— 与 isTextSource 同一份判定，图像 / 音视频类保存不进文本流
          （typeof 守卫：本函数会被冒烟脚本按函数体抠进沙箱） */
@@ -16532,8 +17183,11 @@ function isRefTextSourceKind(src) {
 function refTextFromValue(v) {
   if (!v) return null;
   if (v.kind === "text") return v.text == null ? "" : String(v.text);
+  if (v.kind === "record" && v.text != null) return String(v.text);
   if ((v.kind === "audio" || v.kind === "video") && v.text != null)
     return String(v.text);
+  if (v.kind === "batch" && typeof window !== "undefined" && window.MTBatch)
+    return window.MTBatch.formatBatchAsReduceText(v);
   return null;
 }
 
@@ -16719,7 +17373,7 @@ function valueForInput(src, idx, consumer, seen) {
     const next = new Set(seen || []);
     next.add(key);
     if (cons && nodeParentSuperId(cons) === src.id)
-      return externalValueIntoSuper(src, idx, next);
+      return externalValueIntoSuper(src, idx, next, cons);
     return valueForSuperOutput(src, idx, next);
   }
   if (src.kind === "split") {
@@ -16768,6 +17422,11 @@ function valueForInput(src, idx, consumer, seen) {
       kind: "text",
       text: JSON.stringify({ fields: src.fields || [], values: src.values || {} }, null, 2),
     };
+  }
+  if (src.kind === "input_batch") {
+    if (typeof window !== "undefined" && window.MTBatch)
+      return window.MTBatch.batchListFromInputNode(src, seen);
+    return { kind: "batch", itemKind: "text", items: [], sourceNodeId: src.id };
   }
   if (src.kind === "input_image") {
     if (inputInherited(src)) {
@@ -16899,7 +17558,7 @@ function valueForInput(src, idx, consumer, seen) {
     const oi = Math.max(0, Number(idx) || 0);
     const outItem = src.wfOutputResults[oi] || (oi === 0 ? src.wfOutputResults[0] : null);
     if (outItem && outItem.path) {
-      const k = outItem.kind || (src.kind === "flux3klein_gen" || src.kind === "qwenimage_gen" ? "image" : "video");
+      const k = outItem.kind || (src.kind === "flux3klein_gen" || src.kind === "qwenimage_gen" || src.kind === "krea2_gen" || src.kind === "mossimage_gen" ? "image" : "video");
       return {
         kind: k,
         path: String(outItem.path),
@@ -16907,6 +17566,41 @@ function valueForInput(src, idx, consumer, seen) {
         text: String(outItem.path),
       };
     }
+  }
+  if (src.kind === "proc_video") {
+    const r = selResult(src);
+    const link = consumer
+      ? ((S.wf && S.wf.wires) || []).find(
+          (x) => !x.rel && !x.ctrl && x.from === src.id && x.to === consumer.id,
+        )
+      : null;
+    const outPort = link
+      ? Number(link.fromIndex || 0)
+      : Number(idx) === 1 && !(r && r.batchOutputs && r.batchOutputs.length)
+        ? 1
+        : 0;
+    let o = null;
+    if (src.batchMode === "agg") {
+      o = r && r.output ? r.output : null;
+    } else if (r && r.batchOutputs && r.batchOutputs.length) {
+      const x = r.batchOutputs[idx] || r.batchOutputs[r.batchOutputs.length - 1];
+      o = x && x.ok && x.output ? x.output : null;
+    } else {
+      o = r && r.output ? r.output : null;
+    }
+    if (!o) return null;
+    if (outPort === 1) {
+      const lf = String(o.lastFramePath || "").trim();
+      return lf ? { kind: "image", path: lf } : null;
+    }
+    const p = String(o.path || o.text || "").trim();
+    if (!p) return null;
+    return {
+      kind: "video",
+      path: p,
+      url: mediaFileUrlOf(p),
+      text: p,
+    };
   }
   if (
     src.kind === "video_gen" ||
@@ -16928,7 +17622,7 @@ function valueForInput(src, idx, consumer, seen) {
       text: String(p),
     };
   }
-  if (src.kind === "proc_image" || src.kind === "flux3klein_gen" || src.kind === "qwenimage_gen") {
+  if (src.kind === "proc_image" || src.kind === "flux3klein_gen" || src.kind === "qwenimage_gen" || src.kind === "krea2_gen" || src.kind === "mossimage_gen") {
     /* 图像节点的产物端子与 proc_image 同一条口径：{kind:"image", path}，
        下游 save_image / 图像预览 / @ 引用不用任何特判。
        （本函数只处理 proc_image / FLUX 3 Klein 这两类出图节点。） */
@@ -17061,6 +17755,8 @@ function wireSourceIndex(w, fallbackIdx) {
   /* 质检节点：0 报告 · 1 通过 · 2 未过 —— 继承链穿过它时也按线的 fromIndex 取 */
   if (src && typeof isQaKindNode === "function" && isQaKindNode(src))
     return Number(w.fromIndex || 0);
+  if (src && src.kind === "proc_video" && Number(w.fromIndex || 0) === 1)
+    return 1;
   return fallbackIdx == null ? 0 : fallbackIdx;
 }
 function inheritedValue(n, idx) {
@@ -17131,6 +17827,17 @@ function allTextItems(src, consumer, portIdx) {
       );
       if (link && link.from === src.id) slot = Number(link.fromIndex || 0);
       else if (link && link.to === src.id) slot = Number(link.toIndex || 0);
+    }
+    if (typeof isBatchContainerNode === "function" && isBatchContainerNode(src) && typeof window !== "undefined" && window.MTBatch) {
+      if (consumer && nodeParentSuperId(consumer) === src.id) {
+        const v = externalValueIntoSuper(src, slot, null, consumer);
+        if (!v || v.kind === "image") return [];
+        const t = refTextFromValue(v);
+        return t != null && t !== "" ? [{ title: src.title || I18n.t("输入"), text: t }] : [];
+      }
+      const bl = valueForSuperOutput(src, slot, null);
+      const txt = window.MTBatch.formatBatchAsReduceText(bl);
+      return txt ? [{ title: src.title, text: txt }] : [];
     }
     if (consumer && nodeParentSuperId(consumer) === src.id) {
       const ext = superExternalInWires(src).find(
@@ -17211,6 +17918,14 @@ function allTextItems(src, consumer, portIdx) {
       }));
     return [{ title: src.title, text: src.text || "" }];
   }
+  if (src.kind === "input_batch") {
+    if (typeof window !== "undefined" && window.MTBatch) {
+      const bl = window.MTBatch.batchListFromInputNode(src);
+      const txt = window.MTBatch.formatBatchAsReduceText(bl);
+      return txt ? [{ title: src.title, text: txt }] : [];
+    }
+    return [];
+  }
   /* 表单输入：@引用 / 聚合拿到的是一份**紧凑摘要**（字段: 值，素材给路径 + 描述 + 标签 +
      注释，并附落盘 .json 的绝对路径），不是整份 JSON —— 长表单不该把上下文撑爆；
      要全文的 Agent 直接读那个 .json（同一次编辑就写盘了）。 */
@@ -17281,6 +17996,17 @@ function allImageItems(src, consumer, portIdx) {
       if (link && link.from === src.id) slot = Number(link.fromIndex || 0);
       else if (link && link.to === src.id) slot = Number(link.toIndex || 0);
     }
+    if (typeof isBatchContainerNode === "function" && isBatchContainerNode(src) && typeof window !== "undefined" && window.MTBatch) {
+      if (consumer && nodeParentSuperId(consumer) === src.id) {
+        const v = externalValueIntoSuper(src, slot, null, consumer);
+        return v && v.kind === "image" && v.path ? [{ title: src.title, path: String(v.path) }] : [];
+      }
+      const bl = valueForSuperOutput(src, slot, null);
+      return window.MTBatch.extractBatchImages(bl).map((img, i) => ({
+        title: img.name || src.title + "#" + (i + 1),
+        path: String(img.path),
+      }));
+    }
     if (consumer && nodeParentSuperId(consumer) === src.id) {
       const ext = superExternalInWires(src).find(
         (x) => Number(x.toIndex) === slot,
@@ -17291,6 +18017,16 @@ function allImageItems(src, consumer, portIdx) {
       (x) => Number(x.toIndex) === slot,
     );
     return feed ? allImageItems(nodeById(feed.from), src) : [];
+  }
+  if (src.kind === "input_batch") {
+    if (typeof window !== "undefined" && window.MTBatch) {
+      const bl = window.MTBatch.batchListFromInputNode(src);
+      return window.MTBatch.extractBatchImages(bl).map((img, i) => ({
+        title: img.name || src.title + "#" + (i + 1),
+        path: String(img.path),
+      }));
+    }
+    return [];
   }
   /* 保存节点：图像类保存的输出端子 = 最后落盘的那张图（saveNodeOutputValue 的 image
      分支），与 allTextItems 同一份取数口径 —— 下游图像收集（proc_image / 图像输入节点
@@ -17353,7 +18089,20 @@ function allImageItems(src, consumer, portIdx) {
     }
     return [];
   }
-  if (src.kind === "proc_image" || src.kind === "flux3klein_gen" || src.kind === "qwenimage_gen") {
+  if (src.kind === "proc_video") {
+    const r = selResult(src);
+    if (src.batchMode === "agg") {
+      const lf = r && r.output && r.output.lastFramePath;
+      return lf ? [{ title: src.title, path: lf }] : [];
+    }
+    if (r && r.batchOutputs && r.batchOutputs.length)
+      return r.batchOutputs
+        .filter((x) => x.ok && x.output && x.output.lastFramePath)
+        .map((x) => ({ title: x.title, path: x.output.lastFramePath }));
+    const lf = r && r.output && r.output.lastFramePath;
+    return lf ? [{ title: src.title, path: lf }] : [];
+  }
+  if (src.kind === "proc_image" || src.kind === "flux3klein_gen" || src.kind === "qwenimage_gen" || src.kind === "krea2_gen" || src.kind === "mossimage_gen") {
     const r = selResult(src);
     if (src.batchMode === "agg") {
       if (r && r.output && r.output.kind === "image")
@@ -17494,7 +18243,7 @@ function itemTitleOf(src, idx, consumer) {
     }
     return fallback;
   }
-  if (src.kind === "proc_image") {
+  if (src.kind === "proc_image" || src.kind === "proc_video") {
     const r = selResult(src);
     if (src.batchMode !== "agg" && r && r.batchOutputs && r.batchOutputs.length) {
       const x = r.batchOutputs[Math.min(at, r.batchOutputs.length - 1)];
@@ -17639,7 +18388,22 @@ function displayValueOf(src, consumer) {
       return { text: r.output.text };
     return null;
   }
-  if (src.kind === "proc_image" || src.kind === "flux3klein_gen" || src.kind === "qwenimage_gen") {
+  if (src.kind === "proc_video") {
+    const r = selResult(src);
+    const link = consumer
+      ? ((S.wf && S.wf.wires) || []).find(
+          (x) => !x.rel && !x.ctrl && x.from === src.id && x.to === consumer.id,
+        )
+      : null;
+    const outPort = link ? Number(link.fromIndex || 0) : 0;
+    const o = r && r.output;
+    if (o) {
+      if (outPort === 1 && o.lastFramePath) return { image: o.lastFramePath };
+      if (o.path || o.text) return { text: String(o.path || o.text) };
+    }
+    return null;
+  }
+  if (src.kind === "proc_image" || src.kind === "flux3klein_gen" || src.kind === "qwenimage_gen" || src.kind === "krea2_gen" || src.kind === "mossimage_gen") {
     const r = selResult(src);
     if (src.batchMode === "agg") {
       if (r && r.output && r.output.kind === "image")
@@ -17775,7 +18539,9 @@ function fnSourceEmptyHintOf(node) {
 
 function inputValuesFor(node, idx) {
   return wiresTo(node.id).map((w) => {
-    const src = nodeById(w.from);
+    const src =
+      (node && node._batchRuntimeMap && node._batchRuntimeMap.get(w.from)) ||
+      nodeById(w.from);
     /* 节点层与素材节点：该线接住的端子号 = 条目号（拿批量下标去取会串到别的条目） */
     const fromIdx =
       src && (isSuperLikeNode(src) || isItemPortSource(src))
@@ -17829,6 +18595,7 @@ function refMenuEntries(node) {
     node &&
     (node.kind === "proc_text" ||
       node.kind === "proc_image" ||
+      node.kind === "proc_video" ||
       node.kind === "agent_task") &&
     node.batchMode === "agg" &&
     batchTitles(node);
@@ -18876,7 +19643,7 @@ function resolveRefs(prompt, node, idx, opts) {
     const useIdx = refInputIdxFor(node, c, idx);
     const v = valueForInput(c, useIdx, node);
     if (refTextFromValue(v) != null) {
-      if (c.kind === "super") {
+      if (c.kind === "super" && !(typeof isBatchContainerNode === "function" && isBatchContainerNode(c))) {
         for (const w of wiresTo(node.id)) {
           if (nodeById(w.from)?.id !== c.id) continue;
           for (const leaf of refLeafSourcesForWire(w, node)) {
@@ -19293,7 +20060,7 @@ function selectRefEntry(entry, i) {
   ta.value = prefix + token + suffix;
   const np = prefix.length + token.length;
   ta.setSelectionRange(np, np);
-  setProcPrompt(rm.node, ta.value);
+  if (typeof ta.__mtPromptPersist === "function") ta.__mtPromptPersist(ta.value); else setProcPrompt(rm.node, ta.value);
   syncPromptRefBackdrop(ta, rm.node);
   ta.focus();
   closeRefMenu();
@@ -19307,6 +20074,7 @@ function refTick(ta, node) {
   const isAgg =
     (node.kind === "proc_text" ||
       node.kind === "proc_image" ||
+      node.kind === "proc_video" ||
       node.kind === "agent_task") &&
     node.batchMode === "agg" &&
     batchTitles(node);
@@ -22499,9 +23267,9 @@ function sideCatMatches(n, kinds) {
   return kinds.includes(n.kind);
 }
 const SIDE_CATS = [
-  ["输入节点", ["input_text", "input_image", "input_audio", "input_video", "input_any", "input_form", "input_file", "db_table"]],
+  ["输入节点", ["input_text", "input_image", "input_audio", "input_video", "input_any", "input_form", "input_batch", "input_file", "db_table"]],
   ["全局节点", ["global"]],
-  ["处理节点", ["proc_text", "proc_image", "flux3klein_gen", "qwenimage_gen", "yue_gen", "moss_music", "audio_spectrum", "breeze_gen", "deepseek_tts", "deepseek_asr", "video_gen", "infinitetalk_gen", "soulxflashhead_gen", "video_upscale", "video_interp", "remotion"]],
+  ["处理节点", ["proc_text", "proc_image", "proc_video", "flux3klein_gen", "qwenimage_gen", "krea2_gen", "mossimage_gen", "yue_gen", "moss_music", "audio_spectrum", "breeze_gen", "deepseek_tts", "deepseek_asr", "video_gen", "infinitetalk_gen", "soulxflashhead_gen", "video_upscale", "video_interp", "remotion"]],
   ["质检节点", ["qa_text", "qa_image", "qa_video", "qa_audio", "qa_file"]],
   ["保存节点", ["save", "save_pdf"]],
   ["工具节点", ["split", "merge", "function", "tool"]],
@@ -22525,12 +23293,16 @@ const KIND_TAGS = {
   asset: "素材",
   input_any: "上传",
   input_form: "表单",
+  input_batch: "批量清单",
   input_file: "文件",
   db_table: "表",
   proc_text: "LLM",
   proc_image: "图像生成",
+  proc_video: "视频生成",
   flux3klein_gen: "图像生成",
   qwenimage_gen: "图像生成",
+  krea2_gen: "图像生成",
+  mossimage_gen: "图像生成",
   yue_gen: "音乐",
   moss_music: "音乐理解",
   /* MT 音频频谱分析：侧栏 / 节点徽标上的短名 */
@@ -23152,6 +23924,11 @@ function canvasCreateMenuGroups(pt) {
           I18n.t("表单节点（结构化 JSON · 拖入素材 · 图像/视频描述与注释）"),
           () => addNode("input_form", pt.x, pt.y),
         ),
+        ctxKindItem(
+          "input_batch",
+          I18n.t("批量清单（多线聚合 / 多文件 / 多行 / 表格）"),
+          () => addNode("input_batch", pt.x, pt.y),
+        ),
       ],
     ],
     [
@@ -23209,10 +23986,28 @@ function canvasCreateMenuGroups(pt) {
             I18n.t("Qwen Image 2.1（本地图像生成 · INT8 / Turbo INT8）"),
             () => addNode("qwenimage_gen", pt.x, pt.y),
           ),
+          /* Krea 2：多 LoRA 堆叠 + 四档工作流，12G 显存起（显存不足但算力共享仍留入口） */
+          ctxKindItem(
+            "krea2_gen",
+            I18n.t("Krea 2（本地图像生成 · 多 LoRA / Hires / 参考引导）"),
+            () => addNode("krea2_gen", pt.x, pt.y),
+          ),
+          /* MOSS Image：SFT / Hires+TSR / Pro-TSR / 多图 Edit + 多 LoRA，12G 显存起（算力共享仍留入口） */
+          ctxKindItem(
+            "mossimage_gen",
+            I18n.t("MOSS Image（本地图像生成 · SFT / TSR 精修 / 多图编辑）"),
+            () => addNode("mossimage_gen", pt.x, pt.y),
+          ),
         ])),
         /* 音频 / 视频生成：各自收进一个一级子菜单，成员按后端命名
            （菜单只显示括号前的短名，括号内为说明） */
         ctxSubmenu(I18n.t("视频生成"), "video_gen", "video", ctxDropVramHidden([
+          /* 云端视频生成（HappyWan / MAGI-2 / 自定义 API）：无本机显存门槛 */
+          ctxKindItem(
+            "proc_video",
+            I18n.t("视频生成（云端服务商 · HappyWan / MAGI-2）"),
+            () => addNode("proc_video", pt.x, pt.y),
+          ),
           /* Minimax H3 本地视频生成：显存档不够（未装 + <16G）时由 ctxDropVramHidden 收掉；
              超分 / 补帧 / Remotion 不参与显存门槛，过滤器原样放行。 */
           ctxKindItem(
@@ -23383,6 +24178,18 @@ function canvasCreateMenuGroups(pt) {
         ctxKindItem("super", I18n.t("节点层（收纳 · 展开子画布）"), () =>
           addNode("super", pt.x, pt.y),
         ),
+        ctxKindItem(
+          "super",
+          I18n.t("批量容器（循环处理子图 · 支持单条检视与试跑）"),
+          () =>
+            addNode("super", pt.x, pt.y, {
+              batchLoop: true,
+              title: I18n.t("批量容器"),
+              expandW: 780,
+              expandH: 480,
+            }),
+          { iconKey: "batch_loop", iconCls: "in" },
+        ),
         {
           label: I18n.t("开发节点（项目架构 · 功能块）"),
           iconKey: "dev",
@@ -23496,7 +24303,7 @@ function canvasCreateMenuGroups(pt) {
           ],
         },
         {
-          label: I18n.t("其他节点（网络 · 批次拆分 / 合并）"),
+          label: I18n.t("其他节点（工具 · 函数 · 网络）"),
           iconKey: "other",
           iconCls: "other",
           submenu: [
@@ -23529,12 +24336,6 @@ function canvasCreateMenuGroups(pt) {
                   netChannel: nextNetChannel(),
                   netProto: "tcp",
                 }),
-            ),
-            ctxKindItem("split", I18n.t("拆分（批次 → 单项只读节点）"), () =>
-              addNode("split", pt.x, pt.y),
-            ),
-            ctxKindItem("merge", I18n.t("合并（多节点 → 批次）"), () =>
-              addNode("merge", pt.x, pt.y),
             ),
           ],
         },
@@ -24674,6 +25475,18 @@ function bindCanvas() {
         return;
       }
       if (fromInput) {
+        if (
+          !movedDrag &&
+          Number(fromIndex) ===
+            (typeof PARAM_IN_INDEX === "number" ? PARAM_IN_INDEX : 9001) &&
+          typeof NParam === "object" &&
+          NParam &&
+          typeof NParam.onParamPortClick === "function"
+        ) {
+          /* 单击参数端子（9001）就地高亮；再次点击在左侧生成同步表单节点（优先于附近输出端子吸附） */
+          NParam.onParamPortClick(fromId);
+          return;
+        }
         /* 反向拖线：起点是某节点的输入端子，终点落在输出端子上 → 存为 输出端 → 输入端 */
         let port = el && el.closest ? el.closest(".port.out") : null;
         if (!port) port = portHitAt(ev.clientX, ev.clientY, ".port.out");
@@ -24719,6 +25532,14 @@ function bindCanvas() {
             I18n.t("线头没落在端子上：请拖到目标节点的输出端子上再松开"),
             "warn",
           );
+        }
+        if (
+          movedDrag &&
+          typeof NParam === "object" &&
+          NParam &&
+          typeof NParam.disarmPort === "function"
+        ) {
+          NParam.disarmPort();
         }
       } else {
         let port = el && el.closest ? el.closest(".port.in") : null;
@@ -25184,9 +26005,29 @@ function bindCanvas() {
       return;
     }
     if (!target) {
-      /* 落点没有可接收文件的节点：不再弹「请拖到图像节点」警告，
-         而是按扩展名逐文件自动建节点（图像 / 文本 / 音频 / 视频 / PDF 文件节点 /
-         其他→执行节点） */
+      /* 拖入多个文件到空白处：询问「合并为 1 颗批量清单」还是「创建 N 颗独立节点」 */
+      if (
+        files.length >= 2 &&
+        typeof window !== "undefined" &&
+        window.MTBatchUI &&
+        typeof window.MTBatchUI.appendFilesToBatchInput === "function" &&
+        typeof confirmDialog === "function"
+      ) {
+        const dropPaths = files
+          .map((f) => (f && f.path) || (window.api.getPathForFile ? window.api.getPathForFile(f) : ""))
+          .filter(Boolean);
+        if (dropPaths.length >= 2) {
+          const asBatch = await confirmDialog(
+            I18n.t("拖入了 {n} 个文件：是否合并为 1 颗「批量清单」节点？（选“取消”则逐个建为 {n} 颗独立节点）", { n: dropPaths.length }),
+            { title: I18n.t("批量导入方式") },
+          );
+          if (asBatch) {
+            const ib = addNode("input_batch", pt.x, pt.y);
+            if (ib) await window.MTBatchUI.appendFilesToBatchInput(ib, dropPaths);
+            return;
+          }
+        }
+      }
       await createNodesFromDroppedFiles(files, pt);
       return;
     }
@@ -25715,6 +26556,8 @@ const WIRE_DROP_TARGETS = [
      这里**不**顺手加 plugin 未装即不列：那会改掉「未装也列、建出来给警示条」的既有口径。 */
   { kind: "flux3klein_gen", g: "处理节点" },
   { kind: "qwenimage_gen", g: "处理节点" },
+  { kind: "krea2_gen", g: "处理节点" },
+  { kind: "mossimage_gen", g: "处理节点" },
   /* 质检节点：从生成节点的输出端拉线落到空白处就能直接建出来接上（被检内容口） */
   { kind: "qa_video", g: "质检节点" },
   { kind: "qa_image", g: "质检节点" },
@@ -25729,6 +26572,7 @@ const WIRE_DROP_TARGETS = [
   /* DeepSeek 云端语音：官方提供商固化，不挂 vramKind（云端不吃显存门槛） */
   { kind: "deepseek_tts", g: "处理节点" },
   { kind: "deepseek_asr", g: "处理节点" },
+  { kind: "proc_video", g: "处理节点" },
   { kind: "video_gen", g: "处理节点", vramKind: "video_gen" },
   { kind: "infinitetalk_gen", g: "处理节点" },
   { kind: "soulxflashhead_gen", g: "处理节点" },
@@ -26523,6 +27367,12 @@ function assignDefaultProvider(node) {
       node.providerId = prov.id;
       node.model = modelsOfKind(S.config, prov, "image")[0] || "";
     }
+  } else if (node.kind === "proc_video") {
+    const prov = apiProvidersForKind("proc_video")[0];
+    if (prov) {
+      node.providerId = prov.id;
+      node.model = modelsOfKind(S.config, prov, "video")[0] || "";
+    }
   }
 }
 
@@ -26550,6 +27400,9 @@ function makeNode(kind, x, y) {
   }
   assignDefaultProvider(node);
   if (node.kind === "agent_task") syncAgentProviderRoute(node);
+  if (node.kind === "input_batch" && typeof window !== "undefined" && window.MTBatch) {
+    window.MTBatch.ensureBatchInputState(node);
+  }
   /* 工具 / 函数节点：「AI 调用」设定按当前默认路由 / 默认预设补种（见 app-aicall.js）；
      开发节点不补种（空 = 跟随默认，与既有语义一致）。 */
   if (typeof aiCallSeedDefaults === "function") aiCallSeedDefaults(node);
@@ -26597,6 +27450,9 @@ function addNode(kind, x, y, extra) {
       if (k === "title") continue;
       node[k] = v;
     }
+  }
+  if (typeof isBatchContainerNode === "function" && isBatchContainerNode(node) && typeof window !== "undefined" && window.MTBatch) {
+    window.MTBatch.ensureBatchContainerState(node);
   }
   /* 本机显存不足但支持算力共享的节点：创建后默认点亮「云」算力开关，开箱即可借用其他设备算力 */
   if (nodeKindCloudOnlyByVram(kind) && node.useCloudCompute === undefined) {
@@ -27111,6 +27967,8 @@ async function stopNode(node) {
     node.kind === "moss_music" ||
     node.kind === "flux3klein_gen" ||
     node.kind === "qwenimage_gen" ||
+    node.kind === "krea2_gen" ||
+    node.kind === "mossimage_gen" ||
     node.kind === "breeze_gen" ||
     node.kind === "video_gen" ||
     node.kind === "infinitetalk_gen" ||
@@ -27160,6 +28018,8 @@ async function stopNode(node) {
     if (node.kind === "yue_gen") node.yueStatus = I18n.t("已取消");
     else if (node.kind === "moss_music")
       node.mossStatus = I18n.t("已终止（显存已释放）");
+    else if (node.kind === "mossimage_gen") node.mossimageStatus = I18n.t("已取消");
+    else if (node.kind === "krea2_gen") node.krea2Status = I18n.t("已取消");
     else if (node.kind === "breeze_gen") node.breezeStatus = I18n.t("已取消");
     else if (node.kind === "infinitetalk_gen") node.infinitetalkStatus = I18n.t("已取消");
     else if (node.kind === "soulxflashhead_gen") node.soulxflashheadStatus = I18n.t("已取消");
@@ -27178,6 +28038,10 @@ async function stopNode(node) {
                 ? "已取消图像生成"
                 : node.kind === "qwenimage_gen"
                   ? "已取消图像生成"
+                  : node.kind === "krea2_gen"
+                    ? "已取消图像生成"
+                  : node.kind === "mossimage_gen"
+                    ? "已取消图像生成"
                   : node.kind === "breeze_gen"
                     ? "已取消语音合成"
                     : node.kind === "infinitetalk_gen" || node.kind === "soulxflashhead_gen"
@@ -29446,7 +30310,7 @@ function maskBaseImagePath(node, idx) {
   try {
     /* FLUX 3 Image Klein：参考图在端口 1（端口 0 是提示词），默认取它的第 1 张 */
     const port =
-      typeof idx === "number" ? idx : node && (node.kind === "flux3klein_gen" || node.kind === "qwenimage_gen") ? 1 : 0;
+      typeof idx === "number" ? idx : node && (node.kind === "flux3klein_gen" || node.kind === "qwenimage_gen" || node.kind === "krea2_gen" || node.kind === "mossimage_gen") ? 1 : 0;
     return runImagePaths(node, port)[0] || "";
   } catch (e) {
     return "";
@@ -35008,14 +35872,28 @@ function migrateWf(wf) {
     if (
       n.kind === "proc_text" ||
       n.kind === "proc_image" ||
+      n.kind === "proc_video" ||
       isSaveNode(n)
     ) {
       if (n.batchMode !== "agg") n.batchMode = "batch";
     }
-    if (n.kind === "proc_text" || n.kind === "proc_image") {
-      if (!n.size) n.size = DEFAULT_IMAGE_SIZE;
+    if (n.kind === "proc_text" || n.kind === "proc_image" || n.kind === "proc_video") {
+      if (n.kind !== "proc_video" && !n.size) n.size = DEFAULT_IMAGE_SIZE;
       n.batchOutputs = n.batchOutputs || null;
       n.running = false;
+    }
+    if (n.kind === "proc_video") {
+      if (!n.videoMediaMode) n.videoMediaMode = "auto";
+      if (n.videoDuration == null) n.videoDuration = 5;
+      if (!n.videoResolution) n.videoResolution = "720P";
+      if (!n.videoRatio) n.videoRatio = "16:9";
+      if (n.videoAudio == null) n.videoAudio = true;
+      if (!n.videoOutputFormat) n.videoOutputFormat = "mp4";
+      if (!n.videoTaskType) n.videoTaskType = "auto";
+      if (n.videoShotType == null) n.videoShotType = "";
+      if (n.videoSeed == null) n.videoSeed = -1;
+      if (n.negativePrompt == null) n.negativePrompt = "";
+      if (n.videoExtraParams == null) n.videoExtraParams = "";
     }
     if (n.kind === "proc_image") {
       normalizeBgRm(n);
@@ -35058,7 +35936,7 @@ function migrateWf(wf) {
       delete n.output;
       delete n.batchOutputs;
     }
-    if (n.kind === "proc_text" || n.kind === "proc_image") {
+    if (n.kind === "proc_text" || n.kind === "proc_image" || n.kind === "proc_video") {
       if (n.attempts == null) n.attempts = 1;
       if (n.attemptIdx == null) n.attemptIdx = 0;
     }
@@ -35066,6 +35944,8 @@ function migrateWf(wf) {
       n.kind === "yue_gen" ||
       n.kind === "flux3klein_gen" ||
       n.kind === "qwenimage_gen" ||
+      n.kind === "krea2_gen" ||
+      n.kind === "mossimage_gen" ||
       n.kind === "breeze_gen" ||
       n.kind === "video_gen" ||
       isVideoPostKind(n) ||
@@ -35101,6 +35981,10 @@ function migrateWf(wf) {
       flux3kleinNormalize(n);
     if (n.kind === "qwenimage_gen" && typeof qwenimageNormalize === "function")
       qwenimageNormalize(n);
+    if (n.kind === "krea2_gen" && typeof krea2Normalize === "function")
+      krea2Normalize(n);
+    if (n.kind === "mossimage_gen" && typeof mossimageNormalize === "function")
+      mossimageNormalize(n);
     if (n.kind === "super") {
       if (typeof n.note !== "string") n.note = "";
       if (!n.expandW) n.expandW = 720;
@@ -35272,7 +36156,7 @@ function migrateWf(wf) {
     n.boundSaveId = "";
     /* 图像节点没有「节点内输出路径」（落盘由主进程托管目录决定、经输出端子交付）：
        旧画布残留的 outputPath / filename 在加载时静默丢弃，别让设置窗再冒出一个死字段 */
-    if (n.kind === "flux3klein_gen" || n.kind === "qwenimage_gen") {
+    if (n.kind === "flux3klein_gen" || n.kind === "qwenimage_gen" || n.kind === "krea2_gen" || n.kind === "mossimage_gen") {
       delete n.outputPath;
       delete n.filename;
     }
@@ -36022,6 +36906,12 @@ function openWfWorkspaceDialog() {
   save.onclick = async () => {
     if (busy) return;
     if (draft === String(wfWorkspace() || "").trim()) {
+      /* 一个字都没变：多半是没点「选择文件夹…」就按了保存（以前这里静默关窗，
+         用户看到的就是「设了也没用」）。空着就明说一句，别装作保存成功。 */
+      if (!draft) {
+        toast(I18n.t("还没选文件夹：点「选择文件夹…」选一个目录再保存"), "warn");
+        return;
+      }
       closeOverlay();
       return;
     }
@@ -38180,7 +39070,12 @@ function chooseWorkspaceFolderDialog(opts) {
    （remotion 与 proc_text 一样要文本模型） */
 function apiProvidersForKind(kind) {
   const list = (S.config && S.config.providers) || [];
-  const want = kind === "proc_image" || kind === "image" ? "image" : "text";
+  const want =
+    kind === "proc_video" || kind === "video"
+      ? "video"
+      : kind === "proc_image" || kind === "image"
+        ? "image"
+        : "text";
   /* 停用的服务商不进模型选择器（设置里仍可见、可编辑、可恢复） */
   return list.filter(
     (p) =>
@@ -38204,7 +39099,12 @@ function agentProviderRouteValid(route) {
 function apiProviderValid(providerId, kind) {
   const p = (S.config.providers || []).find((x) => x.id === providerId);
   if (!p) return false;
-  const want = kind === "proc_image" ? "image" : "text";
+  const want =
+    kind === "proc_video" || kind === "video"
+      ? "video"
+      : kind === "proc_image"
+        ? "image"
+        : "text";
   return providerHasKind(S.config, p, want);
 }
 
@@ -38248,10 +39148,11 @@ function nodeModelGate(node) {
     }
     return { ok: true, model: model || models[0] };
   }
-  /* 要云端模型的节点：文本 / 图像 / remotion（remotion 与文本节点一样要文本模型） */
+  /* 要云端模型的节点：文本 / 图像 / 视频 / remotion（remotion 与文本节点一样要文本模型） */
   if (
     node.kind !== "proc_text" &&
     node.kind !== "proc_image" &&
+    node.kind !== "proc_video" &&
     node.kind !== "remotion"
   )
     return { ok: true };
@@ -38269,7 +39170,12 @@ function nodeModelGate(node) {
       ),
     };
   }
-  const want = node.kind === "proc_image" ? "image" : "text";
+  const want =
+    node.kind === "proc_video"
+      ? "video"
+      : node.kind === "proc_image"
+        ? "image"
+        : "text";
   /* 形态判定（apiProviderValid）与模型表都走 app-model-kind.js：服务商级的 type 不算数，
      「这家有没有文本 / 图像模型」按它的模型清单算。 */
   const noKindReason = () =>
@@ -38318,7 +39224,12 @@ function nodeModelStaleLabel(node) {
   if (provBad) parts.push((p && p.name) || pid);
   if (model) {
     /* 服务商没问题时，剩下的唯一可能就是「这只模型不在本机清单里」 */
-    const want = node.kind === "proc_image" ? "image" : "text";
+    const want =
+      node.kind === "proc_video"
+        ? "video"
+        : node.kind === "proc_image"
+          ? "image"
+          : "text";
     const models =
       p && !provBad ? modelsOfKind(S.config, p, want).map(String) : [];
     if (provBad || !models.includes(model)) parts.push(model);

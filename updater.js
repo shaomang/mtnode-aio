@@ -46,6 +46,11 @@
  *     自动重开新版本。MTNODE_UPDATE_SILENT_INSTALL=0 才退回可见向导（只给排障用）。
  *   · 退出瞬间交换器（update-swap.js）以 windowsHide、**不带 detached** 拉起 —— 那条 spawn
  *     早期带过 detached，Windows 会给 cmd / powershell 各发一只可见的终端窗口，已修（见该文件）。
+ *   · 但「应用已经关掉、安装还在跑」的那 20 秒以上**不能全静默**：用户看不到任何东西就会
+ *     去手动再点图标，正好撞上正在被覆盖的安装目录。所以 quitAndInstall 与 restartToApply
+ *     在退出前都会先拉起一只**不需要用户操作**的进度框（showInstallProgress →
+ *     update-progress.ps1，独立 powershell+WPF 窗口、装在安装目录之外，装完自己消失）。
+ *     它是进度提示，不是安装入口；MTNODE_UPDATE_PROGRESS=0 可整条关掉。
  *   · 唯一允许调 quitAndInstall 的两处都是用户动作：IPC update:install，以及
  *     update:restartToApply 里「这台机器做不了交换」的那条回落分支（同一次用户点击，
  *     不是第二个安装入口；见 quitAndInstall 的批准闸）。
@@ -2158,6 +2163,9 @@ async function restartToApply() {
       swap: r || null,
     };
   }
+  /* 交换器已经在飞：从这里到新版本起来同样是「应用没了」的静默段（两次 rename + 重启），
+     先把进度框留在屏幕上，新版本一起来它自己收（见 showInstallProgress / update-progress.ps1） */
+  showInstallProgress({ version: ver });
   try {
     app.quit();
   } catch (_) {}
@@ -2620,6 +2628,132 @@ async function downloadUpdate() {
   }
 }
 
+/* ── 更新安装期的进度框（应用已经退出时屏幕上唯一还剩的东西） ────────────────
+   现场：就地静默安装（NSIS /S）与退出瞬间交换这两条路都会先把应用关掉，再从「应用没了」
+   到「新版本起来」之间有 20 秒甚至更久的完全静默 —— 用户看到的就是「点了一下，应用就没了」，
+   于是去手动再点图标，正好撞上正在被覆盖的安装目录（文件损坏的真实现场）。
+   所以退出的那一刻先在屏幕上留一只**不需要用户操作**的进度框：
+   · 执行者必须是**安装目录之外的另一个进程**：Electron 再起一只自己的进程会锁住
+     MTNodeAIO.exe，NSIS 覆盖它就失败了（这是「文件损坏」的另一半来源）。所以这里用的是
+     系统自带的 powershell.exe + WPF 窗口（update-progress.ps1 复制到
+     %LOCALAPPDATA%\MTNodeAIO-update\ 再跑，与退出瞬间交换器同一处，见 update-swap.js）。
+   · 进度口径诚实：静默 NSIS 不吐百分比，窗口走不确定态进度条 + 阶段文案 + 已用秒数，
+     绝不假装一个精确百分比。
+   · 这条链任何一步失败都**只静默跳过**（目录不可写 / 脚本读不到 / 命令拉不起来），
+     绝不挡安装本身：更新比进度框重要。MTNODE_UPDATE_PROGRESS=0 可把整条关掉。
+   · 窗口怎么自己消失（三档都在 update-progress.ps1 里）：见到新版本进程就收；安装器
+     没起来时主进程落 abort 标记让它立刻收（dismissInstallProgress）；超时切成失败态，
+     给一颗「重新打开 MTNode」按钮。 */
+const UPDATE_PROGRESS_SCRIPT = "update-progress.ps1";
+const UPDATE_PROGRESS_LOG = "update-progress.log";
+const UPDATE_PROGRESS_ABORT = "update-progress.abort";
+/** 本进程刚拉起的进度框的取消标记（空串 = 没拉起过） */
+let progressAbortFile = "";
+
+function updateProgressEnabled() {
+  if (process.platform !== "win32") return false;
+  const v = String(
+    process.env.MTNODE_UPDATE_PROGRESS == null ? "" : process.env.MTNODE_UPDATE_PROGRESS,
+  ).trim().toLowerCase();
+  if (v === "0" || v === "false" || v === "off") return false;
+  /* 开发态不弹：npm start 与冒烟测试里没有真安装，多一只窗只会碍事。
+     MTNODE_FORCE_UPDATE=1（专门测更新链的那一档）照弹，便于真机自验。 */
+  return !!app.isPackaged || process.env.MTNODE_FORCE_UPDATE === "1";
+}
+
+/** 与 update-swap.js 同一套引号口径：windowsVerbatimArguments 下 Node 不替我们转义 */
+function quoteForCmd(v) {
+  return '"' + String(v == null ? "" : v) + '"';
+}
+
+/**
+ * 退出前把进度框拉起来（**同步**：紧接着就是 quitAndInstall / app.quit，异步写会被截断）。
+ * 只回「起没起来」，绝不抛错、绝不阻塞安装。
+ * 命令行口径照抄 update-swap.js 的实测结论：cmd /c "…" 外层套引号、windowsHide、
+ * **不带 detached**（detached 会给 cmd / powershell 各发一只可见黑终端）。
+ */
+function showInstallProgress(opts) {
+  const o = opts || {};
+  try {
+    if (!updateProgressEnabled()) return { ok: false, skipped: true, reason: "disabled" };
+    const dir = updateSwap.helperDir();
+    if (!dir || !path.isAbsolute(dir)) return { ok: false, error: "helper_dir_unavailable" };
+    const installDir = String(o.installDir || installDirOfApp() || "");
+    const script = path.join(dir, UPDATE_PROGRESS_SCRIPT);
+    const logFile = path.join(dir, UPDATE_PROGRESS_LOG);
+    const abortFile = path.join(dir, UPDATE_PROGRESS_ABORT);
+    if (updateSwap.unsafeForCmd(script) || (installDir && updateSwap.unsafeForCmd(installDir))) {
+      return { ok: false, error: "unsafe_path" };
+    }
+    let body = fs.readFileSync(path.join(__dirname, UPDATE_PROGRESS_SCRIPT), "utf8");
+    body = body.replace(/^\uFEFF/, "");
+    fs.mkdirSync(dir, { recursive: true });
+    /* UTF-8 BOM：PowerShell 5.1 读「无 BOM 的 UTF-8」按 ANSI 解释，窗口里的中文会花 */
+    fs.writeFileSync(script, "\uFEFF" + body, "utf8");
+    try {
+      fs.rmSync(abortFile, { force: true });
+    } catch (_) {}
+    const command = [
+      quoteForCmd(powershellExe()),
+      "-NoProfile",
+      "-NonInteractive",
+      "-STA",
+      "-ExecutionPolicy",
+      "Bypass",
+      "-WindowStyle",
+      "Hidden",
+      "-File",
+      quoteForCmd(script),
+      "-AppPid",
+      String(process.pid),
+      "-InstallDir",
+      quoteForCmd(installDir),
+      "-ExeName",
+      quoteForCmd(String(o.exeName || runningExeName())),
+      "-NewVersion",
+      quoteForCmd(String(o.version || (latestInfo && latestInfo.version) || "")),
+      "-LogFile",
+      quoteForCmd(logFile),
+      "-AbortFile",
+      quoteForCmd(abortFile),
+      "-MaxWaitMs",
+      String(Math.max(30000, Number(o.maxWaitMs) || 180000)),
+    ].join(" ");
+    const child = spawn("cmd.exe", ["/c", '"' + command + '"'], {
+      cwd: dir,
+      windowsHide: true,
+      /* 命令行由我们自己拼：Node 默认的加引号 / 转义规则是给 CreateProcess 的，cmd 不认 */
+      windowsVerbatimArguments: true,
+      stdio: "ignore",
+    });
+    try {
+      child.unref();
+    } catch (_) {}
+    child.on("error", () => {});
+    progressAbortFile = abortFile;
+    return {
+      ok: true,
+      pid: child.pid || 0,
+      script,
+      logFile,
+      abortFile,
+      cmdLine: 'cmd.exe /c "' + command + '"',
+    };
+  } catch (e) {
+    return { ok: false, error: errMsg(e) || "progress_failed" };
+  }
+}
+
+/** 收掉进度框（安装器没起来 / 安装被拒）：落一个取消标记，窗口自己关、进程自己退 */
+function dismissInstallProgress() {
+  const f = progressAbortFile;
+  progressAbortFile = "";
+  if (!f) return;
+  try {
+    fs.writeFileSync(f, String(Date.now()));
+  } catch (_) {}
+}
+
 /**
  * 就地覆盖安装（**默认静默，不弹任何窗口**）。触发者只有两处，都带 approved:true：
  *   · IPC update:install（用户点「安装更新 / 重启并更新」，预装不成时落到这里）
@@ -2657,8 +2791,20 @@ function quitAndInstall(opts) {
     installing = true;
     send("update:status", statusPayload());
     const silent = installSilentMode();
-    autoUpdater.quitAndInstall(silent, true);
-    return { ok: true };
+    /* 进度框必须先起来（同步、安装目录之外的独立进程）：应用一退，屏幕上就只剩它了。
+       起不来只静默跳过 —— 更新本身照旧。排障用的可见向导（MTNODE_UPDATE_SILENT_INSTALL=0）
+       自带安装界面，再加一只进度框是重复的，所以只在静默档弹。 */
+    const progress = silent
+      ? showInstallProgress({ version: (latestInfo && latestInfo.version) || "" })
+      : { ok: false, skipped: true, reason: "wizard" };
+    try {
+      autoUpdater.quitAndInstall(silent, true);
+    } catch (e) {
+      /* 安装器没起来：别把用户晾在一只空进度框前面 */
+      dismissInstallProgress();
+      throw e;
+    }
+    return { ok: true, progress: !!(progress && progress.ok) };
   } catch (e) {
     installing = false;
     lastError = String((e && e.message) || e);
@@ -2834,6 +2980,8 @@ function __testResetState() {
     stageTimer = null;
   }
   stageChild = null;
+  /* 进度框的取消标记同样复位（同进程换场景时别去点上一轮那只窗口） */
+  progressAbortFile = "";
   /* 交换器的拉起状态同样要复位：同进程里换场景时不能让上一次的「已拉起」结论挡住这一次 */
   swapLaunchInFlight = null;
   swapLaunchedResult = null;

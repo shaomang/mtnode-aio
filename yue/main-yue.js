@@ -2426,9 +2426,8 @@ async function agentInstallByAgent(opts) {
       } catch {}
       dshEventHook = null;
       installing = false;
-      emitProgress({ phase: "install", step: "error", message: "cancelled", pct: 0, error: true });
-      reportErr("cancelled", "安装已取消", { phase: "install" });
-      return { ok: false, error: "cancelled" };
+      emitProgress({ phase: "install", step: "error", message: "cancelled", pct: 0, cancelled: true });
+      return { ok: false, error: "cancelled", cancelled: true };
     }
     const sig = projectSignals(installDir);
     let marked = false;
@@ -3109,6 +3108,7 @@ async function generateYue(params) {
     return { ok: false, error: "busy_other_node", lock, message: msg };
   }
 
+  const silentUi = !!(params.silentUi || params.sandboxMode);
   const runStartedAt = Date.now();
   try {
     appendConsole("[job] start → generate → verify → keep backend");
@@ -3117,14 +3117,21 @@ async function generateYue(params) {
     if (!ready.ok) {
       const err = ready.error || "backend_start_failed";
       clearLock();
+      if (ready.cancelled || err === "cancelled" || err === "stopped") {
+        appendConsole("[job] cancelled before start: " + err);
+        emitProgress({ phase: "generate", nodeId, message: "已取消", cancelled: true, pct: 0 });
+        return { ok: false, error: "cancelled", cancelled: true, message: "已取消" };
+      }
       appendConsole("[job] backend start failed: " + err);
       emitProgress({ phase: "generate", nodeId, message: err, error: true, pct: 0 });
-      reportErr(err, "启动后端失败：" + err, {
-        phase: "generate",
-        nodeId,
-        workflowId: String(params.workflowId || ""),
-        nodeKind: LOCK_KIND,
-      });
+      if (!silentUi) {
+        reportErr(err, "启动后端失败：" + err, {
+          phase: "generate",
+          nodeId,
+          workflowId: String(params.workflowId || ""),
+          nodeKind: LOCK_KIND,
+        });
+      }
       return { ok: false, error: err, message: "启动后端失败：" + err };
     }
 
@@ -3159,9 +3166,15 @@ async function generateYue(params) {
     };
   } catch (e) {
     const err = String((e && e.message) || e);
-    appendConsole("[job] error: " + err);
+    const wasCancelled = !!(activeGenerate && activeGenerate.abort) || err === "cancelled" || err === "stopped";
     clearLock();
     activeGenerate = null;
+    if (wasCancelled) {
+      appendConsole("[job] cancelled: " + err);
+      emitProgress({ phase: "generate", nodeId, message: "已取消", cancelled: true, pct: 0 });
+      return { ok: false, error: "cancelled", cancelled: true, message: "已取消" };
+    }
+    appendConsole("[job] error: " + err);
     emitProgress({ phase: "generate", nodeId, message: err, error: true, pct: 0 });
     /* 报错指纹：flash 内核缺失（Planning score 阶段硬失败）→ 定向修复码，而不是裸英文断言。
        只认**本次任务自己的报错**：旧实现还扫最近 96KB 控制台日志，上一次失败留下的那条
@@ -3169,19 +3182,24 @@ async function generateYue(params) {
     const attFp = parseAttentionHint(err);
     if (attFp) {
       appendConsole("[job] attention fingerprint → " + attFp.hit);
-      const fix = reportAttentionPatchMissing(attFp, {
+      if (!silentUi) {
+        const fix = reportAttentionPatchMissing(attFp, {
+          nodeId,
+          workflowId: String(params.workflowId || ""),
+          nodeKind: LOCK_KIND,
+        });
+        return { ok: false, error: fix.error, message: fix.message, attentionBackend: fix.attentionBackend };
+      }
+      return { ok: false, error: "attention_backend_unsupported", message: err };
+    }
+    if (!silentUi) {
+      reportErr(err, err, {
+        phase: "generate",
         nodeId,
         workflowId: String(params.workflowId || ""),
         nodeKind: LOCK_KIND,
       });
-      return { ok: false, error: fix.error, message: fix.message, attentionBackend: fix.attentionBackend };
     }
-    reportErr(err, err, {
-      phase: "generate",
-      nodeId,
-      workflowId: String(params.workflowId || ""),
-      nodeKind: LOCK_KIND,
-    });
     return { ok: false, error: err, message: err };
   } finally {
     /* 服务常驻：不重启后端（后端内部自行释放显存） */
@@ -3210,10 +3228,8 @@ function cancelGenerate(nodeId) {
     phase: "generate",
     nodeId: nid,
     message: "已取消（正在结束后端）",
-    error: true,
     cancelled: true,
   });
-  reportErr("cancelled", "音乐生成已取消（用户主动停止）", { phase: "generate", nodeId: nid });
   appendConsole("[cancel] generate cancelled node=" + (nid || "?") + " → stop backend");
   return { ok: true, forceKillScheduled: true };
 }

@@ -1,0 +1,35 @@
+{
+  "id": "krea2-local",
+  "name": "Krea 2",
+  "version": "1.0.0",
+  "minAppVersion": "1.6.2",
+  "title": {
+    "zh": "Krea 2",
+    "en": "Krea 2"
+  },
+  "subtitle": {
+    "zh": "Local Krea 2 (12.9B DiT, Turbo INT8 / FP8 / RAW / Style Reference / Multi-LoRA) on an isolated ComfyUI: text-to-image, two-pass hires, style reference, mask inpaint, transparent background. Needs an NVIDIA GPU (12GB+ VRAM recommended).",
+    "en": "Local Krea 2 (12.9B DiT, Turbo INT8 / FP8 / RAW / Style Reference / Multi-LoRA) on an isolated ComfyUI: text-to-image, two-pass hires, style reference, mask inpaint, transparent background. Needs an NVIDIA GPU (12GB+ VRAM recommended)."
+  },
+  "model": "Comfy-Org/Krea-2",
+  "modelMirror": "Comfy-Org/Krea-2",
+  "entry": "ComfyUI",
+  "apiPort": 8195,
+  "diskHintGb": 45,
+  "minVramGb": 12,
+  "models": {
+    "diffusionTurboInt8": "krea2_turbo_int8_convrot.safetensors",
+    "diffusionTurboFp8": "krea2_turbo_fp8_scaled.safetensors",
+    "diffusionRawInt8": "krea2_raw_int8_convrot.safetensors",
+    "diffusionTurboBf16": "krea2_turbo_bf16.safetensors",
+    "textEncoder": "qwen3vl_4b_fp8_scaled.safetensors",
+    "textEncoderBf16": "qwen3vl_4b_bf16.safetensors",
+    "vae": "qwen_image_vae.safetensors",
+    "styleReferenceLora": "krea2_style_reference.safetensors"
+  },
+  "license": "Krea 2 Community License",
+  "notes": {
+    "zh": "MTNode runs an isolated ComfyUI (127.0.0.1:8195) with native Krea 2 nodes (UNETLoader / CLIPLoader type=krea2 / LoraLoaderModelOnly / TextEncodeQwenImageEditPlus / SamplerCustomAdvanced). Licensed under Krea 2 Community License.",
+    "en": "MTNode runs an isolated ComfyUI (127.0.0.1:8195) with native Krea 2 nodes (UNETLoader / CLIPLoader type=krea2 / LoraLoaderModelOnly / TextEncodeQwenImageEditPlus / SamplerCustomAdvanced). Licensed under Krea 2 Community License."
+  }
+}

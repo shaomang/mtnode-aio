@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 540 190" width="540" height="190">
+  <rect width="540" height="190" fill="#0d1016"/>
+  <defs>
+    <marker id="arr" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+      <path d="M0,0 L8,4 L0,8 z" fill="#f0c14d"/>
+    </marker>
+  </defs>
+  <rect x="20" y="34" width="110" height="118" rx="6" fill="#101820" stroke="#38d6ff" stroke-width="1.6"/>
+  <text x="75" y="64" text-anchor="middle" fill="#e8eef6" font-size="12" font-family="Segoe UI,sans-serif">文本 / 提示词</text>
+  <text x="75" y="92" text-anchor="middle" fill="#a8d8ff" font-size="11" font-family="Segoe UI,sans-serif">图像 · 首帧 / 尾帧</text>
+  <text x="75" y="120" text-anchor="middle" fill="#a8d8ff" font-size="11" font-family="Segoe UI,sans-serif">参考视频 / 音频</text>
+  <line x1="130" y1="92" x2="184" y2="92" stroke="#38d6ff" stroke-width="1.8" marker-end="url(#arr)"/>
+  <rect x="186" y="42" width="150" height="100" rx="8" fill="#171224" stroke="#a688ff" stroke-width="1.8"/>
+  <text x="261" y="78" text-anchor="middle" fill="#f3efff" font-size="13" font-weight="600" font-family="Segoe UI,sans-serif">视频生成</text>
+  <text x="261" y="102" text-anchor="middle" fill="#c7b8ff" font-size="11" font-family="Segoe UI,sans-serif">HappyWan · MAGI-2</text>
+  <text x="261" y="122" text-anchor="middle" fill="#c7b8ff" font-size="11" font-family="Segoe UI,sans-serif">自定义视频 API</text>
+  <line x1="336" y1="72" x2="394" y2="62" stroke="#a688ff" stroke-width="1.8" marker-end="url(#arr)"/>
+  <line x1="336" y1="112" x2="394" y2="122" stroke="#5fd68a" stroke-width="1.8" marker-end="url(#arr)"/>
+  <rect x="396" y="36" width="124" height="50" rx="6" fill="#121814" stroke="#a688ff" stroke-width="1.6"/>
+  <text x="458" y="65" text-anchor="middle" fill="#e8eef6" font-size="12" font-family="Segoe UI,sans-serif">端口 0 · 视频产物</text>
+  <rect x="396" y="100" width="124" height="50" rx="6" fill="#101814" stroke="#5fd68a" stroke-width="1.6"/>
+  <text x="458" y="129" text-anchor="middle" fill="#e8eef6" font-size="12" font-family="Segoe UI,sans-serif">端口 1 · 尾帧图</text>
+  <text x="270" y="176" text-anchor="middle" fill="#9aa5b4" font-size="10" font-family="Segoe UI,sans-serif">proc_video · 云端视频生成（支持 HappyWan / MAGI-2 / 自定义视频端点）</text>
+</svg>

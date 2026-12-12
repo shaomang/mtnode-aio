@@ -66,6 +66,10 @@ const CACHE_PLUGINS = {
   flux3klein: "FLUX 3 Image Klein",
   "qwen-image-local": "Qwen Image 2.1",
   qwenimage: "Qwen Image 2.1",
+  "krea2-local": "Krea 2",
+  krea2: "Krea 2",
+  "moss-image-local": "MOSS Image",
+  mossimage: "MOSS Image",
 };
 
 /** 候选缓存子目录（相对插件安装目录，斜杠分隔）—— **全仓唯一一份**。

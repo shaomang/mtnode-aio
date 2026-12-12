@@ -40,13 +40,24 @@
     lastOutPath: "",
     renameTargetId: "",
     editorWfId: "",
+    loraData: { items: [], presets: [], lorasDir: "" },
+    loraCat: "all",
+    loraMetaTarget: "",
   };
 
   /* ── 标签切换 ── */
   function switchTab(tab) {
-    for (const key of ["overview", "workflows", "playground"]) {
+    for (const key of ["overview", "workflows", "loras", "playground"]) {
       const btn = document.querySelector(`.cc-tab[data-tab="${key}"]`);
-      const panel = $(key === "overview" ? "panelOverview" : key === "workflows" ? "panelWorkflows" : "panelPlayground");
+      const panel = $(
+        key === "overview"
+          ? "panelOverview"
+          : key === "workflows"
+            ? "panelWorkflows"
+            : key === "loras"
+              ? "panelLoras"
+              : "panelPlayground",
+      );
       const active = key === tab;
       if (btn) {
         btn.classList.toggle("is-active", active);
@@ -55,6 +66,7 @@
       if (panel) panel.hidden = !active;
     }
     if (tab === "workflows") refreshWorkflows(true);
+    if (tab === "loras") refreshLoras();
     if (tab === "playground") refreshPlaygroundWorkflowList();
   }
   document.querySelectorAll(".cc-tab").forEach((b) => {
@@ -436,6 +448,22 @@
           bad.title = it.executableReason || "";
           top.appendChild(bad);
         }
+        const valInfo = it.validation && typeof it.validation === "object" ? it.validation : null;
+        const valMissNodes = valInfo && Array.isArray(valInfo.missing) ? valInfo.missing : [];
+        const valMissWeights = valInfo && Array.isArray(valInfo.missingWeights) ? valInfo.missingWeights : [];
+        if (valInfo && (valMissNodes.length || valMissWeights.length || valInfo.status === "missing_nodes" || valInfo.status === "missing_weights")) {
+          const dp = document.createElement("span");
+          dp.className = "pk-pill is-warn";
+          const parts = [];
+          if (valMissNodes.length) parts.push(`缺 ${valMissNodes.length} 节点`);
+          if (valMissWeights.length) parts.push(`缺 ${valMissWeights.length} 权重`);
+          dp.textContent = parts.length ? parts.join(" · ") : "存在缺失依赖";
+          dp.title = [
+            ...valMissNodes.map((n) => `节点: ${n.classType || n.class_type || ""}`),
+            ...valMissWeights.map((w) => `权重: ${w.file} → models/${w.targetSubdir}`),
+          ].join("\n");
+          top.appendChild(dp);
+        }
         const reqModels = Array.isArray(it.requiredModels) ? it.requiredModels : [];
         if (reqModels.length) {
           const mp = document.createElement("span");
@@ -496,7 +524,27 @@
           });
         }
         if (it.executable !== false) {
+          if (valInfo && (valMissNodes.length || valMissWeights.length || valInfo.status === "missing_nodes" || valInfo.status === "missing_weights")) {
+            mkOp("补齐依赖", "pk-btn-primary", async () => {
+              const r = await api.wfCheckDeps(pluginId, it.id);
+              if (!r || !r.ok || !r.deps) return alert((r && r.error) || "依赖检查失败");
+              openDepsModal({ id: it.id, title: r.title || it.title, deps: r.deps });
+            });
+          }
           mkOp("在 ComfyUI 中编辑", "pk-btn-primary", () => openWorkflowInEditor(it.id));
+          if (typeof api.wfRepair === "function") {
+            mkOp("修复适配", "", async () => {
+              const rr = await api.wfRepair(pluginId, { id: it.id });
+              if (!rr || !rr.ok) return alert("修复失败：" + ((rr && rr.error) || "未知错误"));
+              await refreshWorkflows(true);
+              openDepsModal({
+                id: rr.id || it.id,
+                title: rr.title || it.title,
+                deps: rr.deps || { hasMissing: false, missingNodes: [], missingWeights: [], summaryText: "依赖检查完成" },
+                repair: { changed: !!rr.changed, repairs: rr.repairs || [], mappedPorts: rr.mappedPorts || null },
+              });
+            });
+          }
           mkOp("在试跑中打开", "", () => {
             state.pgWorkflowId = it.id;
             switchTab("playground");
@@ -528,6 +576,9 @@
     if (!r || !r.ok) alert("导入失败：" + ((r && r.error) || "未知错误"));
     else if (r.notice) alert(r.notice);
     await refreshWorkflows(true);
+    if (r && r.ok && r.record && ((r.deps && r.deps.hasMissing) || (r.repair && r.repair.changed))) {
+      openDepsModal({ id: r.record.id, title: r.record.title, deps: r.deps, repair: r.repair });
+    }
   });
 
   /* ── Persistent Modals（只能通过按钮 / ✕ / Esc 关闭） ── */
@@ -543,6 +594,201 @@
     el.hidden = true;
     el.style.display = "none";
   }
+
+  let depsModalState = { id: "", title: "", deps: null, repair: null };
+  function renderDepsModal() {
+    const d = depsModalState.deps;
+    const rep = depsModalState.repair;
+    if (!d && !rep) return;
+    const missNodes = d && Array.isArray(d.missingNodes) ? d.missingNodes : [];
+    const missWeights = d && Array.isArray(d.missingWeights) ? d.missingWeights : [];
+    const repairs = rep && Array.isArray(rep.repairs) ? rep.repairs : [];
+    const mapped = rep && rep.mappedPorts ? rep.mappedPorts : null;
+    $("depsModalTitle").textContent = depsModalState.title
+      ? `适配与依赖检查 · ${depsModalState.title}`
+      : "工作流适配与依赖检查";
+    const badge = $("depsSummaryBadge");
+    if (d && d.hasMissing) {
+      badge.className = "pk-pill is-warn";
+      badge.textContent = d.summaryText || "存在缺失依赖";
+    } else if (rep && rep.changed) {
+      badge.className = "pk-pill is-ok";
+      badge.textContent = `已自动修复 ${repairs.length} 项`;
+    } else {
+      badge.className = "pk-pill is-ok";
+      badge.textContent = "全部就绪";
+    }
+    const modeLabel = !d
+      ? "已完成结构兼容适配"
+      : d.nodeCheckMode === "live"
+        ? "节点校验：实时 ComfyUI (/object_info)"
+        : d.nodeCheckMode === "offline_disk"
+          ? "节点校验：离线目录扫描（custom_nodes + 内核）"
+          : "插件 ComfyUI 目录尚未就绪，仅完成权重清单提取";
+    $("depsModalMeta").textContent = modeLabel;
+
+    const repSec = $("depsRepairsSection");
+    const repList = $("depsRepairsList");
+    if (repSec && repList) {
+      repList.innerHTML = "";
+      repSec.hidden = repairs.length === 0;
+      for (const item of repairs) {
+        const row = document.createElement("div");
+        row.className = "cc-deps-row";
+        const tx = document.createElement("div");
+        tx.className = "cc-deps-row-meta";
+        tx.textContent = "• " + String((item && item.text) || item || "");
+        row.appendChild(tx);
+        repList.appendChild(row);
+      }
+    }
+
+    const portsSec = $("depsPortsSection");
+    const portsList = $("depsPortsList");
+    if (portsSec && portsList) {
+      portsList.innerHTML = "";
+      const media = mapped && Array.isArray(mapped.mediaInputs) ? mapped.mediaInputs : [];
+      const vars = mapped && Array.isArray(mapped.params) ? mapped.params : [];
+      const outs = mapped && Array.isArray(mapped.outputs) ? mapped.outputs : [];
+      const chips = [];
+      for (const m of media) chips.push(`输入端子：${m.label || m.key}${m.optional ? "（可选）" : ""}`);
+      for (const p of vars) {
+        const vStr = p.defaultValue !== "" && p.defaultValue != null ? `=${p.defaultValue}` : "";
+        chips.push(`变量：${p.label || p.key}${vStr}`);
+      }
+      for (const o of outs) chips.push(`输出：${o.classType || o.outputKind}`);
+      portsSec.hidden = chips.length === 0;
+      for (const c of chips) {
+        const el = document.createElement("span");
+        el.className = "cc-port-chip";
+        el.textContent = c;
+        portsList.appendChild(el);
+      }
+    }
+
+    const nodesSec = $("depsNodesSection");
+    const nodesList = $("depsNodesList");
+    nodesList.innerHTML = "";
+    nodesSec.hidden = missNodes.length === 0;
+    for (const n of missNodes) {
+      const row = document.createElement("div");
+      row.className = "cc-deps-row";
+      const main = document.createElement("div");
+      main.className = "cc-deps-row-main";
+      const nm = document.createElement("div");
+      nm.className = "cc-deps-row-name pk-mono";
+      nm.textContent = n.classType || String(n);
+      const mt = document.createElement("div");
+      mt.className = "cc-deps-row-meta";
+      const metaParts = [];
+      if (Array.isArray(n.nodeIds) && n.nodeIds.length) metaParts.push("工作流节点 #" + n.nodeIds.join(", #"));
+      if (n.packHint) metaParts.push("推荐节点包：" + n.packHint);
+      mt.textContent = metaParts.join(" · ") || "第三方自定义节点";
+      main.appendChild(nm);
+      main.appendChild(mt);
+      row.appendChild(main);
+      nodesList.appendChild(row);
+    }
+
+    const weightsSec = $("depsWeightsSection");
+    const weightsList = $("depsWeightsList");
+    weightsList.innerHTML = "";
+    weightsSec.hidden = missWeights.length === 0;
+    for (const w of missWeights) {
+      const row = document.createElement("div");
+      row.className = "cc-deps-row";
+      const main = document.createElement("div");
+      main.className = "cc-deps-row-main";
+      const nm = document.createElement("div");
+      nm.className = "cc-deps-row-name pk-mono";
+      nm.textContent = w.file || "";
+      const mt = document.createElement("div");
+      mt.className = "cc-deps-row-meta";
+      mt.textContent = `${w.classType}.${w.field} → models/${w.targetSubdir || "checkpoints"}/`;
+      main.appendChild(nm);
+      main.appendChild(mt);
+      row.appendChild(main);
+      const supBtn = document.createElement("button");
+      supBtn.type = "button";
+      supBtn.className = "pk-btn pk-btn-sm";
+      supBtn.textContent = "选择本地文件补充";
+      supBtn.onclick = async () => {
+        supBtn.disabled = true;
+        try {
+          const sr = await api.wfSupplyWeight(pluginId, {
+            targetSubdir: w.targetSubdir || "checkpoints",
+            expectedName: w.file || "",
+          });
+          if (sr && sr.ok) await recheckDepsModal();
+          else if (sr && !sr.canceled && sr.error) alert(sr.message || sr.error);
+        } finally {
+          supBtn.disabled = false;
+        }
+      };
+      row.appendChild(supBtn);
+      weightsList.appendChild(row);
+    }
+
+    $("depsReadyBox").hidden = !!(d && d.hasMissing);
+    $("btnDepsAskAgent").hidden = !(d && d.hasMissing);
+  }
+
+  function openDepsModal({ id, title, deps, repair }) {
+    depsModalState = { id: String(id || ""), title: String(title || ""), deps: deps || null, repair: repair || null };
+    $("depsAgentStatus").hidden = true;
+    $("depsAgentStatus").textContent = "";
+    renderDepsModal();
+    openModal("depsModal");
+  }
+
+  async function recheckDepsModal() {
+    if (!depsModalState.id) return;
+    $("btnDepsRecheck").disabled = true;
+    try {
+      const r = await api.wfCheckDeps(pluginId, depsModalState.id);
+      if (r && r.ok && r.deps) {
+        depsModalState.deps = r.deps;
+        renderDepsModal();
+        await refreshWorkflows(false);
+      }
+    } finally {
+      $("btnDepsRecheck").disabled = false;
+    }
+  }
+
+  $("btnDepsCloseX").addEventListener("click", () => closeModal("depsModal"));
+  $("btnDepsClose").addEventListener("click", () => closeModal("depsModal"));
+  $("btnDepsRecheck").addEventListener("click", () => recheckDepsModal());
+  $("btnDepsOpenNodesDir").addEventListener("click", () => {
+    const p = depsModalState.deps && (depsModalState.deps.customNodesDir || depsModalState.deps.comfyDir);
+    if (p) api.openPath(p);
+  });
+  $("btnDepsOpenModelsDir").addEventListener("click", () => {
+    const p = depsModalState.deps && (depsModalState.deps.modelsDir || depsModalState.deps.comfyDir);
+    if (p) api.openPath(p);
+  });
+  $("btnDepsAskAgent").addEventListener("click", async () => {
+    const d = depsModalState.deps;
+    if (!d) return;
+    $("btnDepsAskAgent").disabled = true;
+    try {
+      const r = await api.wfAskAgentDeps(pluginId, {
+        workflowId: depsModalState.id,
+        workflowTitle: depsModalState.title,
+        missingNodes: d.missingNodes || [],
+        missingWeights: d.missingWeights || [],
+      });
+      const stEl = $("depsAgentStatus");
+      if (r && r.ok) {
+        stEl.hidden = false;
+        stEl.textContent = "已将缺失节点与权重清单交给主窗口 Agent 会话寻找并下载，完成后可点「重新检查」验证。";
+      } else {
+        alert("交办 Agent 失败：" + ((r && (r.message || r.error)) || "主窗口未就绪"));
+      }
+    } finally {
+      $("btnDepsAskAgent").disabled = false;
+    }
+  });
 
   $("btnWfPaste").addEventListener("click", () => {
     $("pasteTitleInput").value = "";
@@ -560,6 +806,9 @@
     if (r.notice) alert(r.notice);
     closeModal("pasteModal");
     await refreshWorkflows(true);
+    if (r.record && ((r.deps && r.deps.hasMissing) || (r.repair && r.repair.changed))) {
+      openDepsModal({ id: r.record.id, title: r.record.title, deps: r.deps, repair: r.repair });
+    }
   });
 
   function openRenameModal(it) {
@@ -641,13 +890,224 @@
 
   window.addEventListener("keydown", (ev) => {
     if (ev.key !== "Escape") return;
-    if (!$("pasteModal").hidden) closeModal("pasteModal");
+    if (!$("depsModal").hidden) closeModal("depsModal");
+    else if (!$("loraUrlModal").hidden) closeModal("loraUrlModal");
+    else if (!$("loraMetaModal").hidden) closeModal("loraMetaModal");
+    else if (!$("pasteModal").hidden) closeModal("pasteModal");
     else if (!$("renameModal").hidden) closeModal("renameModal");
     else if (!$("editorOverlay").hidden) {
       api.wfEditorClose(pluginId);
       applyEditorView({ open: false });
     }
   });
+
+  /* ── LoRA 库（仅 hasLoraManager === true 的插件启用） ── */
+  async function refreshLoras() {
+    if (!state.spec || !state.spec.hasLoraManager || !api.loraList) return;
+    const r = await api.loraList(pluginId).catch(() => null);
+    if (r && r.ok) {
+      state.loraData = {
+        items: Array.isArray(r.items) ? r.items : [],
+        presets: Array.isArray(r.presets) ? r.presets : [],
+        lorasDir: String(r.lorasDir || ""),
+      };
+      renderLoras();
+    }
+  }
+
+  function renderLoras() {
+    const host = $("loraListHost");
+    if (!host) return;
+    const q = String(($("loraSearch") && $("loraSearch").value) || "").trim().toLowerCase();
+    const cat = state.loraCat || "all";
+    const items = (state.loraData.items || []).filter((it) => {
+      if (cat === "installed" && !it.installed) return false;
+      if (cat === "anime" && it.category !== "anime") return false;
+      if (cat === "realism" && it.category !== "realism") return false;
+      if (cat === "official" && it.category !== "official") return false;
+      if (cat === "functional" && it.category !== "functional" && it.category !== "edit") return false;
+      if (!q) return true;
+      const hay = [it.name, it.filename, it.triggerWords, it.description, ...(it.tags || [])].join(" ").toLowerCase();
+      return hay.includes(q);
+    });
+    host.innerHTML = "";
+    if (!items.length) {
+      const empty = document.createElement("div");
+      empty.className = "pk-sub";
+      empty.textContent = "没有匹配的 LoRA。可切换分类或点击右上角「导入本地 .safetensors / 从链接下载」。";
+      host.appendChild(empty);
+      return;
+    }
+    for (const it of items) {
+      const card = document.createElement("div");
+      card.className = "cc-lora-card";
+
+      const head = document.createElement("div");
+      head.className = "cc-lora-card-head";
+      const titleCol = document.createElement("div");
+      titleCol.className = "cc-stack";
+      titleCol.style.gap = "2px";
+      titleCol.style.flex = "1";
+      const t = document.createElement("div");
+      t.className = "cc-lora-title";
+      t.textContent = it.name || it.filename;
+      const f = document.createElement("div");
+      f.className = "cc-lora-file pk-mono";
+      f.textContent = `${it.filename}${it.sizeMb ? ` · ${it.sizeMb} MB` : ""}`;
+      titleCol.appendChild(t);
+      titleCol.appendChild(f);
+      const badge = document.createElement("span");
+      badge.className = "pk-pill " + (it.installed ? "is-ok" : it.downloading ? "is-info" : "is-muted");
+      badge.textContent = it.installed ? "已安装" : it.downloading ? `下载 ${it.downloadPct || 0}%` : "未下载";
+      head.appendChild(titleCol);
+      head.appendChild(badge);
+      card.appendChild(head);
+
+      if (it.description) {
+        const desc = document.createElement("div");
+        desc.className = "cc-lora-desc";
+        desc.textContent = it.description;
+        card.appendChild(desc);
+      }
+
+      const tagsRow = document.createElement("div");
+      tagsRow.className = "cc-lora-tags";
+      const strTag = document.createElement("span");
+      strTag.className = "cc-lora-tag pk-mono";
+      strTag.textContent = `推荐权重 ${Number(it.defaultStrength != null ? it.defaultStrength : 0.85).toFixed(2)}`;
+      tagsRow.appendChild(strTag);
+      if (it.triggerWords) {
+        const tw = document.createElement("span");
+        tw.className = "cc-lora-tag pk-mono";
+        tw.textContent = `触发词: ${it.triggerWords}`;
+        tagsRow.appendChild(tw);
+      }
+      card.appendChild(tagsRow);
+
+      if (it.downloading) {
+        const prog = document.createElement("div");
+        prog.className = "pk-progress";
+        const bar = document.createElement("i");
+        bar.style.width = `${Math.max(4, Math.min(100, Number(it.downloadPct) || 0))}%`;
+        prog.appendChild(bar);
+        card.appendChild(prog);
+      }
+
+      const acts = document.createElement("div");
+      acts.className = "cc-lora-actions";
+      if (!it.installed) {
+        const dlBtn = document.createElement("button");
+        dlBtn.type = "button";
+        dlBtn.className = "pk-btn pk-btn-primary pk-btn-sm";
+        dlBtn.disabled = !!it.downloading;
+        dlBtn.textContent = it.downloading ? `下载中 ${it.downloadPct || 0}%` : "一键下载";
+        dlBtn.onclick = async () => {
+          dlBtn.disabled = true;
+          dlBtn.textContent = "下载中…";
+          const res = await api.loraDownload(pluginId, { id: it.id, filename: it.filename });
+          if (!res || !res.ok) alert("下载失败：" + ((res && (res.message || res.error)) || "未知错误"));
+          await refreshLoras();
+        };
+        acts.appendChild(dlBtn);
+      }
+      const editBtn = document.createElement("button");
+      editBtn.type = "button";
+      editBtn.className = "pk-btn pk-btn-sm";
+      editBtn.textContent = "编辑触发词";
+      editBtn.onclick = () => {
+        state.loraMetaTarget = it.filename;
+        $("loraMetaFilename").textContent = it.filename;
+        $("loraMetaName").value = it.name || "";
+        $("loraMetaTriggers").value = it.triggerWords || "";
+        $("loraMetaStrength").value = String(it.defaultStrength != null ? it.defaultStrength : 0.85);
+        openModal("loraMetaModal");
+      };
+      acts.appendChild(editBtn);
+
+      if (it.installed) {
+        const delBtn = document.createElement("button");
+        delBtn.type = "button";
+        delBtn.className = "pk-btn pk-btn-danger pk-btn-sm";
+        delBtn.textContent = "删除";
+        delBtn.onclick = async () => {
+          if (!confirm(`确定删除本地 LoRA 文件 ${it.filename}？`)) return;
+          const res = await api.loraDelete(pluginId, it.filename);
+          if (!res || !res.ok) alert("删除失败：" + ((res && res.message) || "未知错误"));
+          await refreshLoras();
+        };
+        acts.appendChild(delBtn);
+      }
+      card.appendChild(acts);
+      host.appendChild(card);
+    }
+  }
+
+  if ($("loraSearch")) $("loraSearch").addEventListener("input", renderLoras);
+  if ($("loraCatTabs")) {
+    $("loraCatTabs").addEventListener("click", (ev) => {
+      const btn = ev.target && ev.target.closest("button[data-cat]");
+      if (!btn) return;
+      state.loraCat = btn.dataset.cat || "all";
+      $("loraCatTabs").querySelectorAll("button[data-cat]").forEach((b) => b.classList.toggle("is-active", b === btn));
+      renderLoras();
+    });
+  }
+  if ($("btnLoraRefresh")) $("btnLoraRefresh").addEventListener("click", refreshLoras);
+  if ($("btnLoraOpenDir")) {
+    $("btnLoraOpenDir").addEventListener("click", () => {
+      if (state.loraData.lorasDir) api.openPath(state.loraData.lorasDir);
+    });
+  }
+  if ($("btnLoraPickFile")) {
+    $("btnLoraPickFile").addEventListener("click", async () => {
+      const r = await api.loraPickFile(pluginId);
+      if (r && !r.canceled && !r.ok) alert("导入失败：" + (r.message || r.error || "未知错误"));
+      await refreshLoras();
+    });
+  }
+  if ($("btnLoraAddUrl")) {
+    $("btnLoraAddUrl").addEventListener("click", () => {
+      $("loraUrlInput").value = "";
+      $("loraUrlFilename").value = "";
+      $("loraUrlName").value = "";
+      $("loraUrlTriggers").value = "";
+      openModal("loraUrlModal");
+      $("loraUrlInput").focus();
+    });
+  }
+  if ($("btnLoraUrlCloseX")) $("btnLoraUrlCloseX").addEventListener("click", () => closeModal("loraUrlModal"));
+  if ($("btnLoraUrlCancel")) $("btnLoraUrlCancel").addEventListener("click", () => closeModal("loraUrlModal"));
+  if ($("btnLoraUrlOk")) {
+    $("btnLoraUrlOk").addEventListener("click", async () => {
+      const url = String($("loraUrlInput").value || "").trim();
+      if (!url) return alert("请输入下载链接");
+      closeModal("loraUrlModal");
+      const res = await api.loraDownload(pluginId, {
+        url,
+        filename: String($("loraUrlFilename").value || "").trim(),
+        name: String($("loraUrlName").value || "").trim(),
+        triggerWords: String($("loraUrlTriggers").value || "").trim(),
+      });
+      if (!res || !res.ok) alert("下载失败：" + ((res && (res.message || res.error)) || "未知错误"));
+      await refreshLoras();
+    });
+  }
+  if ($("btnLoraMetaCloseX")) $("btnLoraMetaCloseX").addEventListener("click", () => closeModal("loraMetaModal"));
+  if ($("btnLoraMetaCancel")) $("btnLoraMetaCancel").addEventListener("click", () => closeModal("loraMetaModal"));
+  if ($("btnLoraMetaOk")) {
+    $("btnLoraMetaOk").addEventListener("click", async () => {
+      const fn = state.loraMetaTarget;
+      if (!fn) return closeModal("loraMetaModal");
+      const res = await api.loraUpdateMeta(pluginId, fn, {
+        name: $("loraMetaName").value,
+        triggerWords: $("loraMetaTriggers").value,
+        defaultStrength: Number($("loraMetaStrength").value),
+      });
+      if (!res || !res.ok) return alert("保存失败：" + ((res && (res.message || res.error)) || "未知错误"));
+      closeModal("loraMetaModal");
+      await refreshLoras();
+    });
+  }
 
   /* ── 快速试跑（基于工作流 Schema 自动生成表单） ── */
   async function refreshPlaygroundWorkflowList() {
@@ -773,7 +1233,11 @@
         ? [{ path: result.path, kind: (state.spec && state.spec.defaultOutputKind) || "image", label: "输出" }]
         : [];
     if (!outs.length) {
-      host.innerHTML = `<div class="pk-sub">生成失败：${(result && (result.message || result.error)) || "无产物"}</div>`;
+      const errBox = document.createElement("div");
+      errBox.className = "cc-preview-error";
+      const errMsg = (result && (result.message || result.error)) || "无产物";
+      errBox.textContent = result && result.error === "cancelled" ? "任务已取消" : ("生成失败：" + errMsg);
+      host.appendChild(errBox);
       $("btnPgOpenOutDir").hidden = true;
       return;
     }
@@ -810,6 +1274,8 @@
     state.pgRunning = true;
     $("btnPgRun").disabled = true;
     $("btnPgCancel").disabled = false;
+    $("pgProgressBar").classList.remove("is-fail");
+    $("pgStatusTxt").classList.remove("cc-status-fail");
     $("pgStatusTxt").textContent = "正在提交任务…";
     $("pgProgressBar").firstElementChild.style.width = "6%";
     try {
@@ -820,9 +1286,27 @@
         wfParamValues: state.pgValues,
         wfOutputs: Array.isArray(schema.defaultOutputs) ? schema.defaultOutputs : [],
       });
-      $("pgProgressBar").firstElementChild.style.width = r && r.ok ? "100%" : "0%";
-      $("pgStatusTxt").textContent = r && r.ok ? "完成" : ((r && (r.message || r.error)) || "失败");
+      if (r && r.ok) {
+        $("pgProgressBar").classList.remove("is-fail");
+        $("pgProgressBar").firstElementChild.style.width = "100%";
+        $("pgStatusTxt").classList.remove("cc-status-fail");
+        $("pgStatusTxt").textContent = "完成";
+      } else {
+        const isCancel = r && r.error === "cancelled";
+        const msg = (r && (r.message || r.error)) || "执行失败";
+        $("pgProgressBar").classList.toggle("is-fail", !isCancel);
+        $("pgProgressBar").firstElementChild.style.width = "0%";
+        $("pgStatusTxt").classList.toggle("cc-status-fail", !isCancel);
+        $("pgStatusTxt").textContent = isCancel ? "已取消" : ("执行失败：" + msg);
+      }
       renderPreview(r);
+    } catch (e) {
+      const msg = String((e && e.message) || e || "请求异常");
+      $("pgProgressBar").classList.add("is-fail");
+      $("pgProgressBar").firstElementChild.style.width = "0%";
+      $("pgStatusTxt").classList.add("cc-status-fail");
+      $("pgStatusTxt").textContent = "执行出错：" + msg;
+      renderPreview({ ok: false, message: msg });
     } finally {
       state.pgRunning = false;
       $("btnPgRun").disabled = false;
@@ -850,7 +1334,17 @@
   });
   api.onProgress((d) => {
     if (!d || (d.pluginId && d.pluginId !== pluginId)) return;
-    if (d.pct != null) $("pgProgressBar").firstElementChild.style.width = Math.max(0, Math.min(100, Number(d.pct) || 0)) + "%";
+    const isErr = !!(d.error || d.stage === "failed");
+    const isCancel = d.stage === "cancelled";
+    if (isErr || isCancel) {
+      $("pgProgressBar").classList.toggle("is-fail", isErr);
+      $("pgProgressBar").firstElementChild.style.width = "0%";
+      $("pgStatusTxt").classList.toggle("cc-status-fail", isErr);
+    } else {
+      $("pgProgressBar").classList.remove("is-fail");
+      $("pgStatusTxt").classList.remove("cc-status-fail");
+      if (d.pct != null) $("pgProgressBar").firstElementChild.style.width = Math.max(0, Math.min(100, Number(d.pct) || 0)) + "%";
+    }
     if (d.message) $("pgStatusTxt").textContent = d.message;
   });
   api.onStatusChanged((d) => {
@@ -861,6 +1355,30 @@
     if (!d || (d.pluginId && d.pluginId !== pluginId)) return;
     applyEditorView(d.view);
   });
+  if (api.onLoraProgress) {
+    api.onLoraProgress((d) => {
+      if (!d || (d.pluginId && d.pluginId !== pluginId)) return;
+      const hit = (state.loraData.items || []).find((x) => x.filename === d.filename);
+      if (hit) {
+        hit.downloading = !!d.active;
+        hit.downloadPct = Number(d.pct) || 0;
+        if (d.done) hit.installed = true;
+        renderLoras();
+      }
+    });
+  }
+  if (api.onLorasChanged) {
+    api.onLorasChanged((d) => {
+      if (!d || (d.pluginId && d.pluginId !== pluginId)) return;
+      refreshLoras();
+    });
+  }
+  if (api.onSwitchTab) {
+    api.onSwitchTab((d) => {
+      if (!d || (d.pluginId && d.pluginId !== pluginId)) return;
+      if (d.tab) switchTab(d.tab);
+    });
+  }
 
   /* ── 初始化 ── */
   (async function boot() {
@@ -868,6 +1386,7 @@
     if (sp && sp.ok) {
       state.spec = sp.spec;
       if (sp.theme) applyTheme(sp.theme);
+      if ($("tabLoras")) $("tabLoras").hidden = !(sp.spec && sp.spec.hasLoraManager);
     }
     await refreshStatus();
     const g = await api.gpuProbe(pluginId).catch(() => null);
@@ -877,6 +1396,11 @@
       state.logLines = String(tail.text).split(/\r?\n/).filter((x) => x !== "");
     }
     await refreshWorkflows(false);
+    if (state.spec && state.spec.hasLoraManager) await refreshLoras();
+    const initTab = qs.get("tab");
+    if (initTab && (initTab !== "loras" || (state.spec && state.spec.hasLoraManager))) {
+      switchTab(initTab);
+    }
     setInterval(() => {
       api.gpuProbe(pluginId).then(renderGpu).catch(() => {});
     }, 5000);

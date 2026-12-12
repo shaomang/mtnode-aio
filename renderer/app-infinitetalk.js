@@ -272,6 +272,11 @@ async function playInfinitetalkNode(node, quiet) {
   renderCanvas();
 
   const t0 = Date.now();
+  const rawItPrompt = String(node.prompt || "").trim() || String(infinitetalkPortValue(node, 3) || "").trim();
+  const resolvedItPrompt =
+    typeof vpeExpandLocalPromptRefs === "function"
+      ? vpeExpandLocalPromptRefs(rawItPrompt, node, 3)
+      : rawItPrompt;
   try {
     const params = {
       nodeId: node.id,
@@ -281,7 +286,7 @@ async function playInfinitetalkNode(node, quiet) {
       imagePath: imagePath,
       videoPath: videoPath,
       audioPath: audioPath,
-      prompt: String(infinitetalkPortValue(node, 3) || node.prompt || "").trim(),
+      prompt: resolvedItPrompt,
       negative: String(node.negative || ""),
       resolution: node.resolution || "480p",
       steps: Number(node.steps) || 4,
@@ -473,7 +478,7 @@ if (typeof registerNodeSettingsForm === "function") {
           node.prompt = ta.value;
           ctx.commit();
         });
-        ctx.field(I18n.t("提示词（端口 3 为空时才用）"), ta);
+        ctx.field(I18n.t("提示词（与画布输入框同步 · 为空时读端口 3）"), ta);
       }
       nsText(
         ctx,

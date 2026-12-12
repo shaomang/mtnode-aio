@@ -57,6 +57,9 @@
     "preload-assist.js",
     "preload-app.js",
     "config-providers.js",
+    /* 云端视频生成 API 引擎（HappyWan / MAGI-2 / 自定义视频 API）：main.js 顶层 require 它，
+       漏进白名单 = 打包后 Cannot find module './video-api.js'。 */
+    "video-api.js",
     /* 会话转写（agentSessions）从 config.json 拆出后的独立存储：main.js 会 require 它，
        漏进白名单就是打包后 Cannot find module './agent-sessions-store.js'。 */
     "agent-sessions-store.js",
@@ -162,12 +165,16 @@
        main.js 顶层 require 它，漏进白名单 = 打包后 Cannot find module
        './agent-prompts-lib.js'（设置里「内置能力」整页打不开）。 */
     "agent-prompts-lib.js",
+    /* 视频提示词增强 Skill 持久化存储（内置 10 项 + mtnode 内置 + 用户自定义）：
+       main.js 直接 require 它；漏进白名单 = 打包后打开视频提示词增强报缺模块。 */
+    "video-prompt-skills-store.js",
     /* 作者「覆盖到源码」写回的那一层默认正文（agent-prompts/<id>.md + index.json 清单）。
        运行期由 agent-prompts-lib 读，渲染层靠 IPC 拿；漏进白名单 = 打包后内置能力清单是空的。 */
     "agent-prompts/**",
     /* MCP 服务端（第三方客户端接进来操作 MTNode）：主进程服务端 + 生成的契约与校验表 +
        stdio 桥脚本。mcp-tools.json 是运行时真源（tools/list 的描述正文），必须随包。 */
     "mcp-server.js",
+    "mcp-canvas-codec.js",
     /* 会话桥（Paseo 远程接管 MTNode 会话）：主进程走文件层读会话 + 按会话分发实时事件，
        工具族的参数表手写（不在 mcp-tools.json 那份生成契约里），渲染层那一半在
        renderer/app-session-bridge.js（走 renderer/** 通配，无需单列）。
@@ -252,6 +259,8 @@
     "soulxflashhead/**",
     "flux3klein/**",
     "qwenimage/**",
+    "krea2/**",
+    "mossimage/**",
     "remotion/**",
     "plugins/**",
     "comfy/**",
@@ -300,6 +309,10 @@
        helper_source_missing，更新只能退回就地覆盖安装（不再有「重启才生效」那一档）。 */
     "update-swap.js",
     "update-swap-helper.ps1",
+    /* 更新安装期的进度框正文（updater.js 的 showInstallProgress 读它并复制到
+       %LOCALAPPDATA%\MTNodeAIO-update\）：漏进白名单 = 应用退出后依然全静默 20 秒以上，
+       用户以为更新失败去手动点图标（撞上正在被覆盖的安装目录）。 */
+    "update-progress.ps1",
     "crash-report.js",
     "!pet-pack/**",
     "!smoke.js",
@@ -581,6 +594,34 @@
       /* Qwen Image 2.1（独立 ComfyUI，8196）：安装窗步骤表 + 安装 / 冒烟脚本 + 启动器。 */
       "from": "qwenimage-pack",
       "to": "qwenimage-pack",
+      "filter": [
+        "scripts/**",
+        "README.md",
+        "start_backend.cmd",
+        "steps.json",
+        "manifest.json",
+        "requirements.txt",
+        ".gitignore"
+      ]
+    },
+    {
+      /* Krea 2（独立 ComfyUI，8195）：安装窗步骤表 + 安装 / 冒烟脚本 + 启动器。 */
+      "from": "krea2-pack",
+      "to": "krea2-pack",
+      "filter": [
+        "scripts/**",
+        "README.md",
+        "start_backend.cmd",
+        "steps.json",
+        "manifest.json",
+        "requirements.txt",
+        ".gitignore"
+      ]
+    },
+    {
+      /* MOSS Image（独立 ComfyUI，8194）：安装窗步骤表 + 安装 / 冒烟脚本 + 启动器。 */
+      "from": "mossimage-pack",
+      "to": "mossimage-pack",
       "filter": [
         "scripts/**",
         "README.md",

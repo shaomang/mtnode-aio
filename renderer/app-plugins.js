@@ -1036,6 +1036,10 @@ const BACKEND_PLUGIN_SPECS = {
   /* Qwen Image 2.1（kind qwenimage，id qwen-image-local）：权重只发一版，不做
      「检查更新」—— 卡片 = 安装 / 重装 + 启用 / 停用 + 控制台（独立 ComfyUI，8196）。 */
   qwenimage: { key: "qwenimage", api: "qwenimage", hasService: true, update: false },
+  /* Krea 2（kind krea2，id krea2-local）：多 LoRA + 四档工作流，独立 ComfyUI（8195）。 */
+  krea2: { key: "krea2", api: "krea2", hasService: true, update: false },
+  /* MOSS Image（kind mossimage，id moss-image-local）：多 LoRA + 四档工作流，独立 ComfyUI（8194）。 */
+  mossimage: { key: "mossimage", api: "mossimage", hasService: true, update: false },
   /* MOSS-Music 本地音乐理解（kind mossmusic，id moss-music）：权重只发一版，不做
      「检查更新」—— 卡片 = 安装 / 重装 + 启用 / 停用 + 控制台（后端 8790）。 */
   mossmusic: { key: "mossmusic", api: "mossmusic", hasService: true, update: false },
@@ -1093,6 +1097,10 @@ const BACKEND_INSTALL_IDS = {
   flux3klein: "flux3-klein-local",
   /* Qwen Image 2.1：目录 id 与卡片 kind 不同名 */
   qwenimage: "qwen-image-local",
+  /* Krea 2：目录 id 与卡片 kind 不同名 */
+  krea2: "krea2-local",
+  /* MOSS Image：目录 id 与卡片 kind 不同名 */
+  mossimage: "moss-image-local",
   /* MOSS-Music：安装窗里的插件 id 就是它的目录 id */
   mossmusic: "moss-music",
   remotion: "remotion",
@@ -1392,6 +1400,18 @@ async function refreshFlux3KleinPluginCard(root) {
 async function refreshQwenImagePluginCard(root) {
   return refreshBackendPluginCard(root, BACKEND_PLUGIN_SPECS.qwenimage, {
     installLabel: (st) => (st.installed ? I18n.t("补装要件") : I18n.t("安装（国内镜像）")),
+  });
+}
+
+async function refreshKrea2PluginCard(root) {
+  return refreshBackendPluginCard(root, BACKEND_PLUGIN_SPECS.krea2, {
+    installLabel: (st) => (st.installed ? I18n.t("补装要件 / LoRA") : I18n.t("安装（国内镜像）")),
+  });
+}
+
+async function refreshMossImagePluginCard(root) {
+  return refreshBackendPluginCard(root, BACKEND_PLUGIN_SPECS.mossimage, {
+    installLabel: (st) => (st.installed ? I18n.t("补装要件 / LoRA") : I18n.t("安装（国内镜像）")),
   });
 }
 
@@ -2023,6 +2043,8 @@ function repaintPluginCard(card, item) {
     soulxflashhead: refreshSoulxflashheadPluginCard,
     flux3klein: refreshFlux3KleinPluginCard,
     qwenimage: refreshQwenImagePluginCard,
+    krea2: refreshKrea2PluginCard,
+    mossimage: refreshMossImagePluginCard,
     mossmusic: refreshMossMusicPluginCard,
     paseo: refreshPaseoPluginCard,
     blender: refreshBlenderPluginCard,
@@ -2421,6 +2443,18 @@ async function openAppPluginsDialog() {
         offs.push(window.api.onQwenImageConsoleChanged(() => refreshQwenImagePluginCard(card)));
       }
       refreshQwenImagePluginCard(card);
+    } else if (item.kind === "krea2" || item.handler === "krea2") {
+      /* Krea 2：控制台开 / 关、启停后端、LoRA 增删都会广播 consoleChanged，卡片据它重画 */
+      if (window.api && window.api.onKrea2ConsoleChanged) {
+        offs.push(window.api.onKrea2ConsoleChanged(() => refreshKrea2PluginCard(card)));
+      }
+      refreshKrea2PluginCard(card);
+    } else if (item.kind === "mossimage" || item.handler === "mossimage") {
+      /* MOSS Image：控制台开 / 关、启停后端、LoRA 增删都会广播 consoleChanged，卡片据它重画 */
+      if (window.api && window.api.onMossImageConsoleChanged) {
+        offs.push(window.api.onMossImageConsoleChanged(() => refreshMossImagePluginCard(card)));
+      }
+      refreshMossImagePluginCard(card);
     } else if (item.kind === "mossmusic" || item.handler === "mossmusic") {
       /* MOSS-Music：控制台开 / 关、启停后端都会广播 consoleChanged，卡片据它重画 */
       offs.push(...bindMossMusicProgress(card));
@@ -4270,7 +4304,7 @@ function paintMcpServerPanel(info) {
     I18n.t("工具面"),
     (s.toolSurface === "full"
       ? I18n.t("完整 · 全部工具平铺（老口径）")
-      : I18n.t("精简 · 只回 mtnode_agent（交接）+ mtnode_catalog（展开）")) +
+      : I18n.t("精简 · 画布读写（3）+ 交接 + 展开")) +
       (s.toolSurfaceExpanded
         ? I18n.t(" · 已有 ") + s.toolSurfaceExpanded + I18n.t(" 条连接展开过")
         : "") +
@@ -4359,7 +4393,7 @@ function paintMcpServerPanel(info) {
           toast(
             r && r.toolSurface === "full"
               ? I18n.t("工具面已切到完整：全部工具平铺")
-              : I18n.t("工具面已切到精简：只回交接与展开两件"),
+              : I18n.t("工具面已切到精简：画布读写 + 交接 + 展开"),
             "ok",
           );
         } catch (e) {

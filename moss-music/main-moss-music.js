@@ -667,10 +667,12 @@ async function installProject(opts) {
     const msg = String((e && e.message) || e);
     const cancelled = msg === "cancelled" || installCancel;
     appendConsole("install failed: " + msg);
-    reportErr(cancelled ? "cancelled" : msg, cancelled ? "安装已取消" : "安装失败：" + msg, {
-      phase: "install",
-      installDir,
-    });
+    if (!cancelled) {
+      reportErr(msg, "安装失败：" + msg, {
+        phase: "install",
+        installDir,
+      });
+    }
     installHost.finishPluginInstall({
       id: PLUGIN_ID,
       ok: false,
@@ -1393,8 +1395,14 @@ async function generateMossMusic(params) {
     };
   } catch (e) {
     const msg = String((e && e.message) || e);
+    if (msg === "cancelled" || (activeJob && activeJob.cancel)) {
+      appendConsole("[job] cancelled by user (" + msg + ")");
+      return { ok: false, error: "cancelled", cancelled: true, message: "已终止" };
+    }
     appendConsole("[job] error: " + msg);
-    reportErr("generate_failed", msg, { phase: "generate", nodeId });
+    if (!(params && (params.silentUi || params.sandboxMode))) {
+      reportErr("generate_failed", msg, { phase: "generate", nodeId });
+    }
     return { ok: false, error: "generate_failed", message: msg };
   } finally {
     activeJob = null;

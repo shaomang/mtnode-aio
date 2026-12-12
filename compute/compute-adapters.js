@@ -18,6 +18,10 @@ const { pathToFileURL, fileURLToPath } = require("url");
 const { execFile } = require("child_process");
 const bp = require("../backend-python.js");
 const comfySecurity = require("../comfy/comfy-security.js");
+const krea2Loras = require("../krea2/krea2-loras.js");
+const krea2Workflows = require("../krea2/krea2-workflows.js");
+const mossimageLoras = require("../mossimage/mossimage-loras.js");
+const mossimageWorkflows = require("../mossimage/mossimage-workflows.js");
 
 function normalizeLocalFilePath(raw) {
   let s = String(raw || "").trim();
@@ -224,13 +228,24 @@ function sanitizeComfyCustomParams(rawParams, fileMap, securityCtx, opts) {
       customWorkflowHash: ver.graphHash,
       customWorkflowSignature: p.customWorkflowSignature ? String(p.customWorkflowSignature) : undefined,
       customWorkflowGraph: ver.sanitizedGraph,
-      wfParams: wfParams.slice(0, 48).map((prm) => ({
-        key: String(prm.key || ""),
-        type: String(prm.type || "text"),
-        label: String(prm.label || "").slice(0, 60),
-        role: String(prm.role || ""),
-        source: prm.source ? { nodeId: String(prm.source.nodeId || ""), field: String(prm.source.field || "") } : undefined,
-      })),
+      wfParams: wfParams.slice(0, 64).map((prm) => {
+        const outP = {
+          key: String(prm.key || ""),
+          type: String(prm.type || "text"),
+          label: String(prm.label || "").slice(0, 60),
+          role: String(prm.role || ""),
+          source: prm.source
+            ? {
+                nodeId: String(prm.source.nodeId || ""),
+                field: String(prm.source.field || ""),
+                ...(prm.source.dynamicH3Ref ? { dynamicH3Ref: String(prm.source.dynamicH3Ref) } : {}),
+                ...(prm.source.dynamicPrefix ? { dynamicPrefix: String(prm.source.dynamicPrefix), dynamicZeroBased: !!prm.source.dynamicZeroBased } : {}),
+              }
+            : undefined,
+        };
+        if (prm.optional) outP.optional = true;
+        return outP;
+      }),
       wfValues: cleanValues,
       wfParamValues: cleanValues,
       fileKeyBinding,
@@ -297,6 +312,10 @@ const QWEN21_1MP_MIN_VRAM_GB = 12;
 const QWEN21_2K_MIN_VRAM_GB = 16;
 const FLUX3KLEIN_INT8_MIN_VRAM_GB = 14;
 const FLUX3KLEIN_BF16_MIN_VRAM_GB = 18;
+const KREA2_TURBO_MIN_VRAM_GB = 14;
+const KREA2_HIRES_RAW_MIN_VRAM_GB = 18;
+const MOSSIMAGE_SFT_MIN_VRAM_GB = 12;
+const MOSSIMAGE_HIRES_PRO_MIN_VRAM_GB = 16;
 const BREEZE_MIN_FREE_VRAM_GB = 12;
 const YUE2_MIN_FREE_VRAM_GB = 12;
 const INFINITETALK_480P_MIN_VRAM_GB = 18;
@@ -308,6 +327,8 @@ const VIDEO_POST_MIN_FREE_VRAM_GB = 12;
 const H3_MAX_INPUT_BYTES = 120 * 1024 * 1024;
 const QWEN21_MAX_INPUT_BYTES = 50 * 1024 * 1024;
 const FLUX3KLEIN_MAX_INPUT_BYTES = 50 * 1024 * 1024;
+const KREA2_MAX_INPUT_BYTES = 40 * 1024 * 1024;
+const MOSSIMAGE_MAX_INPUT_BYTES = 40 * 1024 * 1024;
 const BREEZE_MAX_INPUT_BYTES = 20 * 1024 * 1024;
 const YUE2_MAX_INPUT_BYTES = 20 * 1024 * 1024;
 const INFINITETALK_MAX_INPUT_BYTES = 120 * 1024 * 1024;
@@ -1300,7 +1321,7 @@ const breezeAdapter = {
       /* 仅当推理引擎 (:8773) 实际驻留显存时才算 warm；仅跑管理服务 (:8772) 占 0G 显存，不算 warm */
       const warm = !!(
         st &&
-        (st.engineRunning || (st.apiStatus && st.apiStatus.engine && st.apiStatus.engine.running))
+        (st.engineRunning || (st.apiStatus && st.apiStatus.engine && (st.apiStatus.engine.up || st.apiStatus.engine.running)))
       );
       return { installed, warm, supportedSkus: installed ? ["breeze:tts"] : [] };
     } catch {
@@ -1331,7 +1352,16 @@ const breezeAdapter = {
         }),
       );
       if (!r || !r.ok || !r.path || !fs.existsSync(r.path)) {
-        return { ok: false, error: (r && r.error) || "breeze_failed", message: (r && r.message) || "Breeze 语音合成失败" };
+        let msg = String((r && (r.message || r.error)) || "").trim();
+        if (msg.startsWith("{")) {
+          try {
+            const j = JSON.parse(msg);
+            const d = j && (j.detail || j.error || j.message);
+            if (d && typeof d === "object") msg = String(d.message || d.code || msg);
+            else if (typeof d === "string" && d) msg = d;
+          } catch {}
+        }
+        return { ok: false, error: (r && r.error) || "breeze_failed", message: msg || "Breeze 语音合成失败" };
       }
       return {
         ok: true,
@@ -2139,6 +2169,8 @@ function buildVideoPostAdapter({ modelId, nodeKind, kind }) {
   return {
     modelId,
     nodeKind,
+    label,
+    maxInputBytes: VIDEO_POST_MAX_INPUT_BYTES,
     minFreeVramGb() {
       return VIDEO_POST_MIN_FREE_VRAM_GB;
     },
@@ -2160,7 +2192,7 @@ function buildVideoPostAdapter({ modelId, nodeKind, kind }) {
         return { skuId: mult > 2 ? "interp:4x" : "interp:2x", units, unitLabel: "秒", activeAddons };
       }
       const up = (p.upscale && typeof p.upscale === "object" && p.upscale) || {};
-      const scale = Number(up.scale) === 2 ? 2 : 4;
+      const scale = Number(up.scale) === 4 ? 4 : 2;
       const targetLong = clampInt(up.targetLongSide, 720, 3840, 3840);
       if (scale === 4 || targetLong > 1920) activeAddons.push("scale4x");
       if (Math.max(srcW, srcH) > 1280) activeAddons.push("highResInput");
@@ -2181,9 +2213,7 @@ function buildVideoPostAdapter({ modelId, nodeKind, kind }) {
     },
     sanitizeParams(rawParams, fileMap) {
       const p = rawParams || {};
-      if (looksLikePathTraversal(p.outputDir) || looksLikePathTraversal(p.filename)) {
-        return { ok: false, error: "PATH_TRAVERSAL_FORBIDDEN", message: `${label}参数含非法路径字符` };
-      }
+      /* 客户端本地的 outputDir / filename 仅用于本机最终落盘，从不转发给提供方，也不放进 cleanParams */
       const durationSec = clampNum(p.durationSec ?? p.duration, 1, VIDEO_POST_MAX_DURATION_SEC, 5);
       const srcW = clampInt(p.sourceWidth, 0, 4096, 0);
       const srcH = clampInt(p.sourceHeight, 0, 4096, 0);
@@ -2212,16 +2242,19 @@ function buildVideoPostAdapter({ modelId, nodeKind, kind }) {
       } else {
         const rawUp = (p.upscale && typeof p.upscale === "object" && p.upscale) || {};
         const prec = rawUp.precision === "fp16" || rawUp.precision === "fp32" ? rawUp.precision : "";
-        const modelRaw = String(rawUp.model || "RealESRGAN_x4plus.pth").trim().slice(0, 120);
+        const scale = Number(rawUp.scale) === 4 ? 4 : 2;
+        const defaultModel = scale === 4 ? "RealESRGAN_x4plus.pth" : "RealESRGAN_x2plus.pth";
+        const modelRaw = String(rawUp.model || defaultModel).trim().slice(0, 120);
         if (looksLikePathTraversal(modelRaw) || /[\\/]/.test(modelRaw)) {
           return { ok: false, error: "INVALID_MODEL_NAME", message: "超分模型名非法" };
         }
         clean.upscale = {
-          model: modelRaw || "RealESRGAN_x4plus.pth",
-          scale: Number(rawUp.scale) === 2 ? 2 : 4,
+          model: modelRaw || defaultModel,
+          scale,
           targetLongSide: clampInt(rawUp.targetLongSide, 720, 3840, 3840),
           perBatch: clampInt(rawUp.perBatch, 1, 2, 1),
-          tile: clampInt(rawUp.tile, 0, 1024, 0),
+          batchSize: clampInt(rawUp.batchSize, 0, 16, 0),
+          tile: clampInt(rawUp.tile, 0, 2048, 0),
           engine: rawUp.engine === "graph" ? "graph" : "stream",
           precision: prec,
           lowVram: rawUp.lowVram !== false,
@@ -2263,6 +2296,17 @@ function buildVideoPostAdapter({ modelId, nodeKind, kind }) {
         kind,
         outputDir: outDir,
         filename,
+        sandboxMode: true,
+        silentUi: true,
+        onProgress: (ev) => {
+          if (typeof ctx.onProgress === "function") {
+            ctx.onProgress({
+              stage: (ev && ev.stage) || "sampling",
+              pct: clampInt(ev && ev.pct, 0, 100, 15),
+              message: (ev && ev.message) || "",
+            });
+          }
+        },
       });
       const onAbort = () => {
         try {
@@ -2320,12 +2364,756 @@ const videoInterpAdapter = buildVideoPostAdapter({
   kind: "interp",
 });
 
+/* ───────────────────────── 适配器 #11：Krea 2 图像生成 ───────────────────────── */
+
+const KREA2_TIERS = {
+  "1mp": {
+    "1:1": [1024, 1024],
+    "16:9": [1344, 768],
+    "3:2": [1248, 832],
+    "4:3": [1152, 896],
+    "2:3": [832, 1248],
+    "3:4": [896, 1152],
+    "9:16": [768, 1344],
+  },
+  "1.5k": {
+    "1:1": [1536, 1536],
+    "16:9": [1920, 1088],
+    "3:2": [1728, 1152],
+    "4:3": [1600, 1200],
+    "2:3": [1152, 1728],
+    "3:4": [1200, 1600],
+    "9:16": [1088, 1920],
+  },
+};
+
+const krea2Adapter = {
+  modelId: "krea2-local",
+  nodeKind: "krea2_gen",
+  label: "Krea 2 图像生成",
+  maxInputBytes: KREA2_MAX_INPUT_BYTES,
+
+  minFreeVramGb(skuId) {
+    const s = String(skuId || "");
+    return /:raw(?::|$)|:hires(?::|$)/.test(s) ? KREA2_HIRES_RAW_MIN_VRAM_GB : KREA2_TURBO_MIN_VRAM_GB;
+  },
+
+  maxRuntimeMs(skuId) {
+    const s = String(skuId || "");
+    if (/:raw(?::|$)/.test(s)) return 12 * 60 * 1000;
+    if (/:hires(?::|$)/.test(s)) return 8 * 60 * 1000;
+    return 5 * 60 * 1000;
+  },
+
+  resolveBilling(rawParams, inputFiles) {
+    const p = rawParams || {};
+    if (isComfyCustomWorkflowReq(p)) {
+      const b = p.budget || (p.customWorkflowGraph ? comfySecurity.estimateGraphBudget(p.customWorkflowGraph) : null);
+      const units = Math.max(1, Math.min(20, Number(b && b.units) || 1));
+      return {
+        skuId: "krea2:1mp:custom",
+        units,
+        unitLabel: "张",
+        activeAddons: ["customWorkflow"],
+        requiredLoras: [],
+      };
+    }
+    const validModes = ["turbo", "hires", "raw", "style_ref"];
+    const wfMode = validModes.includes(String(p.workflowMode || "").trim())
+      ? String(p.workflowMode).trim()
+      : "turbo";
+    const w = Number(p.width) || 0;
+    const h = Number(p.height) || 0;
+    const tier = KREA2_TIERS[String(p.resTier || "").trim().toLowerCase()]
+      ? String(p.resTier).trim().toLowerCase()
+      : Math.max(w, h) > 1400 || w * h > 1.6e6
+        ? "1.5k"
+        : "1mp";
+    const batchCount = clampInt(p.batchCount, 1, 10, 1);
+    const keys = new Set((Array.isArray(inputFiles) ? inputFiles : []).map((f) => String(f && f.key)));
+    const hasRefs = (Array.isArray(p.refs) && p.refs.length > 0) || Array.from(keys).some((k) => k.startsWith("ref_"));
+    const cleanLoras = Array.isArray(p.loras)
+      ? p.loras
+          .filter((l) => l && l.enabled !== false && krea2Loras.isSafeLoraFilename(l.name))
+          .slice(0, krea2Loras.MAX_LORAS)
+      : [];
+    const reqSet = new Set(cleanLoras.map((l) => String(l.name).trim()));
+    if (wfMode === "style_ref" || hasRefs) {
+      reqSet.add(krea2Workflows.STYLE_REF_LORA);
+    }
+
+    const activeAddons = [];
+    if (wfMode === "hires") activeAddons.push("hires");
+    if (wfMode === "raw") activeAddons.push("raw");
+    if (wfMode === "style_ref" || hasRefs) activeAddons.push("styleRef");
+    if (cleanLoras.length > 0) activeAddons.push("loras");
+    if (p.maskPath || keys.has("mask")) activeAddons.push("maskInpaint");
+
+    return {
+      skuId: `krea2:${tier}:${wfMode}`,
+      units: batchCount,
+      unitLabel: "张",
+      activeAddons,
+      requiredLoras: Array.from(reqSet),
+    };
+  },
+
+  collectInputFiles(rawParams) {
+    const p = rawParams || {};
+    if (isComfyCustomWorkflowReq(p) || hasBareCustomWorkflowId(p)) {
+      return collectComfyCustomInputFiles(p, KREA2_MAX_INPUT_BYTES);
+    }
+    const files = [];
+    const refs = Array.isArray(p.refs) ? p.refs.slice(0, 3) : [];
+    refs.forEach((fp, i) => {
+      const s = String(fp || "").trim();
+      if (s && fs.existsSync(s)) files.push({ key: "ref_" + i, path: s, maxBytes: 10 * 1024 * 1024 });
+    });
+    const mp = String(p.maskPath || "").trim();
+    if (mp && fs.existsSync(mp)) files.push({ key: "mask", path: mp, maxBytes: 10 * 1024 * 1024 });
+    return { ok: true, files };
+  },
+
+  sanitizeParams(rawParams, fileMap, securityCtx) {
+    const p = rawParams || {};
+    if (hasBareCustomWorkflowId(p)) {
+      return { ok: false, error: "REMOTE_CUSTOM_WORKFLOW_FORBIDDEN", message: "算力共享安全策略禁止直接透传未校验的自定义工作流 ID" };
+    }
+    if (isComfyCustomWorkflowReq(p)) {
+      return sanitizeComfyCustomParams(p, fileMap, securityCtx, { defaultOutputKind: "image", modelId: "krea2-local" });
+    }
+    const prompt = String(p.prompt || "").trim();
+    if (!prompt) return { ok: false, error: "MISSING_PROMPT", message: "提示词不能为空" };
+    if (prompt.length > 4000) return { ok: false, error: "PROMPT_TOO_LONG", message: "提示词超过 4000 字符上限" };
+    const negative = String(p.negative || "").trim().slice(0, 2000);
+
+    const validModes = ["turbo", "hires", "raw", "style_ref"];
+    const workflowMode = validModes.includes(String(p.workflowMode || "").trim())
+      ? String(p.workflowMode).trim()
+      : "turbo";
+    const validPrecs = ["turbo_int8", "turbo_fp8", "raw_int8", "turbo_bf16"];
+    const precision = validPrecs.includes(String(p.precision || "").trim())
+      ? String(p.precision).trim()
+      : workflowMode === "raw"
+        ? "raw_int8"
+        : "turbo_int8";
+
+    const tier = KREA2_TIERS[String(p.resTier || "").toLowerCase()]
+      ? String(p.resTier).toLowerCase()
+      : Math.max(Number(p.width) || 0, Number(p.height) || 0) > 1400
+        ? "1.5k"
+        : "1mp";
+    const ratioBucket = KREA2_TIERS[tier][String(p.ratioBucket || "")] ? String(p.ratioBucket) : "1:1";
+    const defaultWh = KREA2_TIERS[tier][ratioBucket];
+
+    const width = align16(p.width, 256, 2048, defaultWh[0]);
+    const height = align16(p.height, 256, 2048, defaultWh[1]);
+    const hiresScale = workflowMode === "hires" ? clampNum(p.hiresScale, 1.2, 2.0, 1.5) : 1.0;
+    const hiresDenoise = clampNum(p.hiresDenoise, 0.2, 0.75, 0.42);
+    const hiresSteps = clampInt(p.hiresSteps, 2, 30, 6);
+    if (width * height > 3.7e6) {
+      return {
+        ok: false,
+        error: "VRAM_UNSAFE_COMBINATION",
+        message: `Krea 2 算力共享安全上限为最终像素 ≤3.7 MP（如 1920×1088 或 1536×1536），当前 ${width}×${height} 易爆显存`,
+      };
+    }
+
+    const rawLoras = Array.isArray(p.loras) ? p.loras.slice(0, krea2Loras.MAX_LORAS) : [];
+    const cleanLoras = [];
+    for (const item of rawLoras) {
+      if (!item || typeof item !== "object") continue;
+      const nm = String(item.name || "").trim();
+      if (!nm) continue;
+      if (!krea2Loras.isSafeLoraFilename(nm)) {
+        return {
+          ok: false,
+          error: "INVALID_LORA_NAME",
+          message: "非法 LoRA 文件名（仅允许根目录安全的 .safetensors 文件名）：" + nm,
+        };
+      }
+      cleanLoras.push({
+        name: nm,
+        strength: clampNum(item.strength, -2, 2, 0.85),
+        enabled: item.enabled !== false,
+        autoTrigger: item.autoTrigger !== false,
+        triggerWords: String(item.triggerWords || "").trim().slice(0, 300),
+      });
+    }
+
+    if (securityCtx && Array.isArray(securityCtx.installedLoras)) {
+      const avail = new Set(securityCtx.installedLoras.map((x) => String(x || "").trim().toLowerCase()));
+      for (const l of cleanLoras) {
+        if (l.enabled !== false && !avail.has(l.name.toLowerCase())) {
+          return {
+            ok: false,
+            error: "MISSING_LORA_ON_PROVIDER",
+            message: `算力提供方未安装所需 LoRA：${l.name}`,
+          };
+        }
+      }
+      const hasRefs =
+        (fileMap && [0, 1, 2].some((i) => !!fileMap["ref_" + i])) ||
+        (Array.isArray(p.refs) && p.refs.length > 0);
+      if ((workflowMode === "style_ref" || hasRefs) && !avail.has(krea2Workflows.STYLE_REF_LORA.toLowerCase())) {
+        return {
+          ok: false,
+          error: "MISSING_LORA_ON_PROVIDER",
+          message: `算力提供方未安装风格参考适配器：${krea2Workflows.STYLE_REF_LORA}`,
+        };
+      }
+    }
+
+    const reqRefsCount = fileMap
+      ? [0, 1, 2].filter((i) => !!fileMap["ref_" + i]).length
+      : Array.isArray(p.refs) ? p.refs.length : 0;
+    if (reqRefsCount > 3) {
+      return {
+        ok: false,
+        error: "VRAM_UNSAFE_COMBINATION",
+        message: "Krea 2 算力共享参考图上限为 3 张",
+      };
+    }
+
+    const defaultSteps = workflowMode === "raw" || precision === "raw_int8" ? 40 : 8;
+    const defaultCfg = workflowMode === "raw" || precision === "raw_int8" ? 3.8 : 1.0;
+
+    const clean = {
+      prompt,
+      negative,
+      workflowMode,
+      precision,
+      variant: precision,
+      resTier: tier,
+      ratioBucket,
+      width,
+      height,
+      steps: clampInt(p.steps, 1, 60, defaultSteps),
+      cfg: clampNum(p.cfg, 0, 12, defaultCfg),
+      hiresScale,
+      hiresDenoise,
+      hiresSteps,
+      styleRefStrength: clampNum(p.styleRefStrength, 0, 2, 1.0),
+      promptEnhance: !!p.promptEnhance,
+      loras: cleanLoras,
+      seed: clampInt(p.seed, 0, Number.MAX_SAFE_INTEGER, 0),
+      batchCount: 1,
+    };
+
+    if (fileMap && typeof fileMap === "object") {
+      const refs = [];
+      for (let i = 0; i < 3; i++) if (fileMap["ref_" + i]) refs.push(fileMap["ref_" + i]);
+      clean.refs = refs;
+      if (fileMap.mask) clean.maskPath = fileMap.mask;
+    }
+
+    return { ok: true, cleanParams: clean };
+  },
+
+  async probeCapability(deps) {
+    try {
+      const host = (deps && deps.krea2Host) || require("../krea2/main-krea2.js");
+      const st = typeof host.statusForUi === "function" ? await host.statusForUi() : {};
+      const installed = !!(st && (st.installed || st.ready));
+      const warm = !!(st && st.running);
+      const weightsInfo = typeof host.installedWeightsList === "function" ? host.installedWeightsList() : null;
+      const installedWeights =
+        typeof host.getInstalledWeights === "function"
+          ? host.getInstalledWeights()
+          : (weightsInfo && Array.isArray(weightsInfo.flat) ? weightsInfo.flat : []);
+      const installedLoras =
+        Array.isArray(st && st.installedLoras)
+          ? st.installedLoras
+          : (weightsInfo && Array.isArray(weightsInfo.loras) ? weightsInfo.loras : []);
+
+      const loraSet = new Set(installedLoras.map((x) => String(x || "").toLowerCase()));
+      const weightSet = new Set(installedWeights.map((x) => path.basename(String(x || "")).toLowerCase()));
+      const hasRaw = !!(st && st.installedRawInt8) || weightSet.has("krea2_raw_int8_convrot.safetensors");
+      const hasStyleRef =
+        !!(st && st.installedStyleRef) ||
+        loraSet.has(krea2Workflows.STYLE_REF_LORA.toLowerCase()) ||
+        weightSet.has(krea2Workflows.STYLE_REF_LORA.toLowerCase());
+
+      const skus = [];
+      if (installed) {
+        skus.push("krea2:1mp:turbo", "krea2:1.5k:turbo", "krea2:1mp:hires", "krea2:1.5k:hires");
+        if (hasStyleRef) skus.push("krea2:1mp:style_ref", "krea2:1.5k:style_ref");
+        if (hasRaw) skus.push("krea2:1mp:raw", "krea2:1.5k:raw");
+      }
+      return {
+        installed,
+        warm,
+        supportsCustomWorkflows: true,
+        installedWeights,
+        installedLoras,
+        supportedSkus: skus,
+      };
+    } catch {
+      return { installed: false, warm: false, supportedSkus: [], installedWeights: [], installedLoras: [] };
+    }
+  },
+
+  async runInSandbox(ctx, deps) {
+    const host = (deps && deps.krea2Host) || require("../krea2/main-krea2.js");
+    const outDir = path.join(ctx.sandboxDir, "out");
+    fs.mkdirSync(outDir, { recursive: true });
+
+    const runParams = Object.assign({}, ctx.cleanParams, {
+      nodeId: "compute_" + ctx.jobId,
+      outputDir: outDir,
+      forceOutputPrefix: ctx.cleanParams.isCustomWorkflow ? `compute_${ctx.jobId}_out` : "",
+      sandboxMode: true,
+      silentUi: true,
+      onProgress: (ev) => {
+        if (typeof ctx.onProgress === "function") {
+          ctx.onProgress({
+            stage: (ev && ev.step) || "sampling",
+            pct: clampInt(ev && ev.pct, 0, 100, 15),
+            step: ev && ev.stepNum,
+            totalSteps: ev && ev.totalSteps,
+            message: (ev && ev.message) || "",
+          });
+        }
+      },
+    });
+
+    const onAbort = () => {
+      try {
+        if (typeof host.cancelGenerate === "function") host.cancelGenerate();
+      } catch {}
+    };
+    if (ctx.signal) ctx.signal.addEventListener("abort", onAbort, { once: true });
+
+    try {
+      const r = await host.generate(runParams);
+      if (!r || !r.ok || !r.path || !fs.existsSync(r.path)) {
+        return {
+          ok: false,
+          error: (r && r.error) || "krea2_generate_failed",
+          message: (r && r.message) || "Krea 2 生成失败",
+        };
+      }
+      if (ctx.cleanParams.isCustomWorkflow && Array.isArray(r.outputs) && r.outputs.length) {
+        return {
+          ok: true,
+          outputFiles: r.outputs.filter((o) => o && o.path && fs.existsSync(o.path)).map((o, idx) => ({
+            key: String(o.key || "out_" + idx),
+            path: o.path,
+          })),
+          outputMeta: { kind: "comfy_custom", outputs: r.outputs },
+        };
+      }
+      const hdr = inspectPngHeader(r.path);
+      return {
+        ok: true,
+        outputFiles: [{ key: "image", path: r.path }],
+        outputMeta: {
+          kind: "image",
+          width: hdr.ok ? hdr.width : ctx.cleanParams.width,
+          height: hdr.ok ? hdr.height : ctx.cleanParams.height,
+        },
+      };
+    } finally {
+      if (ctx.signal) ctx.signal.removeEventListener("abort", onAbort);
+    }
+  },
+
+  async verifyOutput(outputFiles, expectedSpec) {
+    if (expectedSpec && expectedSpec.isCustomWorkflow) {
+      return verifyComfyCustomOutputs(outputFiles);
+    }
+    const first = Array.isArray(outputFiles) && outputFiles[0];
+    const fp = first && (typeof first === "string" ? first : first.path);
+    if (!fp || !fs.existsSync(fp)) return { ok: false, reason: "missing_output_image" };
+    const hdr = inspectPngHeader(fp);
+    if (!hdr.ok) return hdr;
+    return { ok: true, metrics: hdr };
+  },
+};
+
+/* ───────────────────────── MOSS Image（moss-image-local） ───────────────────────── */
+
+const MOSSIMAGE_TIERS = {
+  "1mp": {
+    "1:1": [1024, 1024],
+    "16:9": [1344, 768],
+    "3:2": [1248, 832],
+    "4:3": [1152, 896],
+    "2:3": [832, 1248],
+    "3:4": [896, 1152],
+    "9:16": [768, 1344],
+  },
+  "1.5k": {
+    "1:1": [1536, 1536],
+    "16:9": [1920, 1088],
+    "3:2": [1728, 1152],
+    "4:3": [1600, 1200],
+    "2:3": [1152, 1728],
+    "3:4": [1200, 1600],
+    "9:16": [1088, 1920],
+  },
+};
+
+const mossimageAdapter = {
+  modelId: "moss-image-local",
+  nodeKind: "mossimage_gen",
+  label: "MOSS Image 图像生成",
+  maxInputBytes: MOSSIMAGE_MAX_INPUT_BYTES,
+
+  minFreeVramGb(skuId) {
+    const s = String(skuId || "");
+    return /:hires(?::|$)|:pro_tsr(?::|$)|:1\.5k(?::|$)/.test(s)
+      ? MOSSIMAGE_HIRES_PRO_MIN_VRAM_GB
+      : MOSSIMAGE_SFT_MIN_VRAM_GB;
+  },
+
+  maxRuntimeMs(skuId) {
+    const s = String(skuId || "");
+    if (/:hires(?::|$)|:pro_tsr(?::|$)/.test(s)) return 10 * 60 * 1000;
+    return 6 * 60 * 1000;
+  },
+
+  resolveBilling(rawParams, inputFiles) {
+    const p = rawParams || {};
+    if (isComfyCustomWorkflowReq(p)) {
+      const b = p.budget || (p.customWorkflowGraph ? comfySecurity.estimateGraphBudget(p.customWorkflowGraph) : null);
+      const units = Math.max(1, Math.min(20, Number(b && b.units) || 1));
+      return {
+        skuId: "mossimage:1mp:custom",
+        units,
+        unitLabel: "张",
+        activeAddons: ["customWorkflow"],
+        requiredLoras: [],
+      };
+    }
+    const validModes = ["sft", "hires", "pro_tsr", "edit"];
+    const keys = new Set((Array.isArray(inputFiles) ? inputFiles : []).map((f) => String(f && f.key)));
+    const hasRefs = (Array.isArray(p.refs) && p.refs.length > 0) || Array.from(keys).some((k) => k.startsWith("ref_"));
+    const wfMode = validModes.includes(String(p.workflowMode || "").trim())
+      ? String(p.workflowMode).trim()
+      : hasRefs
+        ? "edit"
+        : "sft";
+    const w = Number(p.width) || 0;
+    const h = Number(p.height) || 0;
+    const tier = MOSSIMAGE_TIERS[String(p.resTier || "").trim().toLowerCase()]
+      ? String(p.resTier).trim().toLowerCase()
+      : Math.max(w, h) > 1400 || w * h > 1.6e6
+        ? "1.5k"
+        : "1mp";
+    const batchCount = clampInt(p.batchCount, 1, 10, 1);
+    const cleanLoras = Array.isArray(p.loras)
+      ? p.loras
+          .filter((l) => l && l.enabled !== false && mossimageLoras.isSafeLoraFilename(l.name))
+          .slice(0, mossimageLoras.MAX_LORAS)
+      : [];
+    const reqSet = new Set(cleanLoras.map((l) => String(l.name).trim()));
+    if (wfMode === "edit" || hasRefs) {
+      reqSet.add(mossimageWorkflows.EDIT_LORA);
+    }
+
+    const activeAddons = [];
+    if (wfMode === "hires") activeAddons.push("hires");
+    if (wfMode === "pro_tsr") activeAddons.push("proTsr");
+    if (wfMode === "edit" || hasRefs) activeAddons.push("edit");
+    if (cleanLoras.length > 0) activeAddons.push("loras");
+    if (p.maskPath || keys.has("mask")) activeAddons.push("maskInpaint");
+
+    return {
+      skuId: `mossimage:${tier}:${wfMode}`,
+      units: batchCount,
+      unitLabel: "张",
+      activeAddons,
+      requiredLoras: Array.from(reqSet),
+    };
+  },
+
+  collectInputFiles(rawParams) {
+    const p = rawParams || {};
+    if (isComfyCustomWorkflowReq(p) || hasBareCustomWorkflowId(p)) {
+      return collectComfyCustomInputFiles(p, MOSSIMAGE_MAX_INPUT_BYTES);
+    }
+    const files = [];
+    const refs = Array.isArray(p.refs) ? p.refs.slice(0, 3) : [];
+    refs.forEach((fp, i) => {
+      const s = String(fp || "").trim();
+      if (s && fs.existsSync(s)) files.push({ key: "ref_" + i, path: s, maxBytes: 10 * 1024 * 1024 });
+    });
+    const mp = String(p.maskPath || "").trim();
+    if (mp && fs.existsSync(mp)) files.push({ key: "mask", path: mp, maxBytes: 10 * 1024 * 1024 });
+    return { ok: true, files };
+  },
+
+  sanitizeParams(rawParams, fileMap, securityCtx) {
+    const p = rawParams || {};
+    if (hasBareCustomWorkflowId(p)) {
+      return { ok: false, error: "REMOTE_CUSTOM_WORKFLOW_FORBIDDEN", message: "算力共享安全策略禁止直接透传未校验的自定义工作流 ID" };
+    }
+    if (isComfyCustomWorkflowReq(p)) {
+      return sanitizeComfyCustomParams(p, fileMap, securityCtx, { defaultOutputKind: "image", modelId: "moss-image-local" });
+    }
+    const prompt = String(p.prompt || "").trim();
+    if (!prompt) return { ok: false, error: "MISSING_PROMPT", message: "提示词不能为空" };
+    if (prompt.length > 6000) return { ok: false, error: "PROMPT_TOO_LONG", message: "提示词超过 6000 字符上限" };
+    const negative = String(p.negative || "").trim().slice(0, 2000);
+
+    const hasRefs =
+      (fileMap && [0, 1, 2].some((i) => !!fileMap["ref_" + i])) ||
+      (Array.isArray(p.refs) && p.refs.length > 0);
+    const validModes = ["sft", "hires", "pro_tsr", "edit"];
+    const workflowMode = validModes.includes(String(p.workflowMode || "").trim())
+      ? String(p.workflowMode).trim()
+      : hasRefs
+        ? "edit"
+        : "sft";
+    const validPrecs = ["sft_int8", "sft_bf16", "base_int8", "base_bf16"];
+    const precision = validPrecs.includes(String(p.precision || "").trim())
+      ? String(p.precision).trim()
+      : "sft_int8";
+
+    const tier = MOSSIMAGE_TIERS[String(p.resTier || "").toLowerCase()]
+      ? String(p.resTier).toLowerCase()
+      : Math.max(Number(p.width) || 0, Number(p.height) || 0) > 1400
+        ? "1.5k"
+        : "1mp";
+    const ratioBucket = MOSSIMAGE_TIERS[tier][String(p.ratioBucket || "")] ? String(p.ratioBucket) : "1:1";
+    const defaultWh = MOSSIMAGE_TIERS[tier][ratioBucket];
+
+    const width = align16(p.width, 256, 2048, defaultWh[0]);
+    const height = align16(p.height, 256, 2048, defaultWh[1]);
+    const hiresScale = workflowMode === "hires" ? clampNum(p.hiresScale, 1.2, 2.0, 1.5) : 1.0;
+    const hiresDenoise = clampNum(p.hiresDenoise, 0.2, 0.75, 0.38);
+    const hiresSteps = clampInt(p.hiresSteps, 4, 30, 12);
+    if (width * height > 3.7e6) {
+      return {
+        ok: false,
+        error: "VRAM_UNSAFE_COMBINATION",
+        message: `MOSS Image 算力共享安全上限为最终像素 ≤3.7 MP（如 1920×1088 或 1536×1536），当前 ${width}×${height} 易爆显存`,
+      };
+    }
+
+    const rawLoras = Array.isArray(p.loras) ? p.loras.slice(0, mossimageLoras.MAX_LORAS) : [];
+    const cleanLoras = [];
+    for (const item of rawLoras) {
+      if (!item || typeof item !== "object") continue;
+      const nm = String(item.name || "").trim();
+      if (!nm) continue;
+      if (!mossimageLoras.isSafeLoraFilename(nm)) {
+        return {
+          ok: false,
+          error: "INVALID_LORA_NAME",
+          message: "非法 LoRA 文件名（仅允许根目录安全的 .safetensors 文件名）：" + nm,
+        };
+      }
+      cleanLoras.push({
+        name: nm,
+        strength: clampNum(item.strength, -2, 2, 0.85),
+        enabled: item.enabled !== false,
+        autoTrigger: item.autoTrigger !== false,
+        triggerWords: String(item.triggerWords || "").trim().slice(0, 300),
+      });
+    }
+
+    if (securityCtx && Array.isArray(securityCtx.installedLoras)) {
+      const avail = new Set(securityCtx.installedLoras.map((x) => String(x || "").trim().toLowerCase()));
+      for (const l of cleanLoras) {
+        if (l.enabled !== false && !avail.has(l.name.toLowerCase())) {
+          return {
+            ok: false,
+            error: "MISSING_LORA_ON_PROVIDER",
+            message: `算力提供方未安装所需 LoRA：${l.name}`,
+          };
+        }
+      }
+      if ((workflowMode === "edit" || hasRefs) && !avail.has(mossimageWorkflows.EDIT_LORA.toLowerCase())) {
+        return {
+          ok: false,
+          error: "MISSING_LORA_ON_PROVIDER",
+          message: `算力提供方未安装指令修图适配器：${mossimageWorkflows.EDIT_LORA}`,
+        };
+      }
+    }
+
+    const reqRefsCount = fileMap
+      ? [0, 1, 2].filter((i) => !!fileMap["ref_" + i]).length
+      : Array.isArray(p.refs) ? p.refs.length : 0;
+    if (reqRefsCount > 3) {
+      return {
+        ok: false,
+        error: "VRAM_UNSAFE_COMBINATION",
+        message: "MOSS Image 算力共享参考图上限为 3 张",
+      };
+    }
+
+    const defaultSteps = workflowMode === "pro_tsr" || workflowMode === "edit" ? 30 : 25;
+    const defaultCfg = workflowMode === "edit" ? 4.0 : workflowMode === "pro_tsr" ? 3.0 : 2.5;
+
+    const clean = {
+      prompt,
+      negative,
+      workflowMode,
+      precision,
+      variant: precision,
+      resTier: tier,
+      ratioBucket,
+      width,
+      height,
+      steps: clampInt(p.steps, 1, 80, defaultSteps),
+      cfg: clampNum(p.cfg, 0.5, 20, defaultCfg),
+      hiresScale,
+      hiresDenoise,
+      hiresSteps,
+      editLoraStrength: clampNum(p.editLoraStrength, 0, 2, 1.0),
+      promptEnhance: !!p.promptEnhance,
+      loras: cleanLoras,
+      seed: clampInt(p.seed, 0, Number.MAX_SAFE_INTEGER, 0),
+      batchCount: 1,
+    };
+
+    if (fileMap && typeof fileMap === "object") {
+      const refs = [];
+      for (let i = 0; i < 3; i++) if (fileMap["ref_" + i]) refs.push(fileMap["ref_" + i]);
+      clean.refs = refs;
+      if (fileMap.mask) clean.maskPath = fileMap.mask;
+    }
+
+    return { ok: true, cleanParams: clean };
+  },
+
+  async probeCapability(deps) {
+    try {
+      const host = (deps && deps.mossimageHost) || require("../mossimage/main-mossimage.js");
+      const st = typeof host.statusForUi === "function" ? await host.statusForUi() : {};
+      const installed = !!(st && (st.installed || st.ready));
+      const warm = !!(st && st.running);
+      const weightsInfo = typeof host.installedWeightsList === "function" ? host.installedWeightsList() : null;
+      const installedWeights =
+        typeof host.getInstalledWeights === "function"
+          ? host.getInstalledWeights()
+          : (weightsInfo && Array.isArray(weightsInfo.flat) ? weightsInfo.flat : []);
+      const installedLoras =
+        Array.isArray(st && st.installedLoras)
+          ? st.installedLoras
+          : (weightsInfo && Array.isArray(weightsInfo.loras) ? weightsInfo.loras : []);
+
+      const loraSet = new Set(installedLoras.map((x) => String(x || "").toLowerCase()));
+      const weightSet = new Set(installedWeights.map((x) => path.basename(String(x || "")).toLowerCase()));
+      const hasEdit =
+        !!(st && st.installedEditLora) ||
+        loraSet.has(mossimageWorkflows.EDIT_LORA.toLowerCase()) ||
+        weightSet.has(mossimageWorkflows.EDIT_LORA.toLowerCase());
+
+      const skus = [];
+      if (installed) {
+        skus.push(
+          "mossimage:1mp:sft",
+          "mossimage:1.5k:sft",
+          "mossimage:1mp:hires",
+          "mossimage:1.5k:hires",
+          "mossimage:1mp:pro_tsr",
+          "mossimage:1.5k:pro_tsr",
+        );
+        if (hasEdit) skus.push("mossimage:1mp:edit", "mossimage:1.5k:edit");
+      }
+      return {
+        installed,
+        warm,
+        supportsCustomWorkflows: true,
+        installedWeights,
+        installedLoras,
+        supportedSkus: skus,
+      };
+    } catch {
+      return { installed: false, warm: false, supportedSkus: [], installedWeights: [], installedLoras: [] };
+    }
+  },
+
+  async runInSandbox(ctx, deps) {
+    const host = (deps && deps.mossimageHost) || require("../mossimage/main-mossimage.js");
+    const outDir = path.join(ctx.sandboxDir, "out");
+    fs.mkdirSync(outDir, { recursive: true });
+
+    const runParams = Object.assign({}, ctx.cleanParams, {
+      nodeId: "compute_" + ctx.jobId,
+      outputDir: outDir,
+      forceOutputPrefix: ctx.cleanParams.isCustomWorkflow ? `compute_${ctx.jobId}_out` : "",
+      sandboxMode: true,
+      silentUi: true,
+      onProgress: (ev) => {
+        if (typeof ctx.onProgress === "function") {
+          ctx.onProgress({
+            stage: (ev && ev.step) || "sampling",
+            pct: clampInt(ev && ev.pct, 0, 100, 15),
+            step: ev && ev.stepNum,
+            totalSteps: ev && ev.totalSteps,
+            message: (ev && ev.message) || "",
+          });
+        }
+      },
+    });
+
+    const onAbort = () => {
+      try {
+        if (typeof host.cancelGenerate === "function") host.cancelGenerate();
+      } catch {}
+    };
+    if (ctx.signal) ctx.signal.addEventListener("abort", onAbort, { once: true });
+
+    try {
+      const r = await host.generate(runParams);
+      if (!r || !r.ok || !r.path || !fs.existsSync(r.path)) {
+        return {
+          ok: false,
+          error: (r && r.error) || "mossimage_generate_failed",
+          message: (r && r.message) || "MOSS Image 生成失败",
+        };
+      }
+      if (ctx.cleanParams.isCustomWorkflow && Array.isArray(r.outputs) && r.outputs.length) {
+        return {
+          ok: true,
+          outputFiles: r.outputs.filter((o) => o && o.path && fs.existsSync(o.path)).map((o, idx) => ({
+            key: String(o.key || "out_" + idx),
+            path: o.path,
+          })),
+          outputMeta: { kind: "comfy_custom", outputs: r.outputs },
+        };
+      }
+      const hdr = inspectPngHeader(r.path);
+      return {
+        ok: true,
+        outputFiles: [{ key: "image", path: r.path }],
+        outputMeta: {
+          kind: "image",
+          width: hdr.ok ? hdr.width : ctx.cleanParams.width,
+          height: hdr.ok ? hdr.height : ctx.cleanParams.height,
+        },
+      };
+    } finally {
+      if (ctx.signal) ctx.signal.removeEventListener("abort", onAbort);
+    }
+  },
+
+  async verifyOutput(outputFiles, expectedSpec) {
+    if (expectedSpec && expectedSpec.isCustomWorkflow) {
+      return verifyComfyCustomOutputs(outputFiles);
+    }
+    const first = Array.isArray(outputFiles) && outputFiles[0];
+    const fp = first && (typeof first === "string" ? first : first.path);
+    if (!fp || !fs.existsSync(fp)) return { ok: false, reason: "missing_output_image" };
+    const hdr = inspectPngHeader(fp);
+    if (!hdr.ok) return hdr;
+    return { ok: true, metrics: hdr };
+  },
+};
+
 /* ───────────────────────── 注册表 ───────────────────────── */
 
 const ADAPTERS = new Map([
   [h3Adapter.modelId, h3Adapter],
   [qwen21Adapter.modelId, qwen21Adapter],
   [flux3kleinAdapter.modelId, flux3kleinAdapter],
+  [krea2Adapter.modelId, krea2Adapter],
+  [mossimageAdapter.modelId, mossimageAdapter],
   [breezeAdapter.modelId, breezeAdapter],
   [yue2Adapter.modelId, yue2Adapter],
   [infinitetalkAdapter.modelId, infinitetalkAdapter],
@@ -2389,6 +3177,18 @@ function summarizeParamsForHistory(modelId, cleanParams, billing) {
       hasMask: !!p.maskImage,
     };
   }
+  if (m === "krea2-local" || m === "moss-image-local") {
+    return {
+      width: Number(p.width) || 0,
+      height: Number(p.height) || 0,
+      steps: Number(p.steps) || 0,
+      workflowMode: String(p.workflowMode || (m === "moss-image-local" ? "sft" : "turbo")),
+      precision: String(p.precision || (m === "moss-image-local" ? "sft_int8" : "turbo_int8")),
+      loraCount: Array.isArray(p.loras) ? p.loras.filter((l) => l && l.enabled !== false).length : 0,
+      refImageCount: Array.isArray(p.refs) ? p.refs.length : 0,
+      hasMask: !!p.maskPath,
+    };
+  }
   if (m === "yue2-local") {
     return {
       durationSec: Number(b.durationSec || p.audioDuration || p.duration) || 0,
@@ -2418,13 +3218,13 @@ function summarizeParamsForHistory(modelId, cleanParams, billing) {
   }
   if (m === "video-upscale-local") {
     return {
-      scale: Number(p.scale || p.upscaleFactor) || 2,
+      scale: Number((p.upscale && p.upscale.scale) || p.scale || p.upscaleFactor) || 2,
       durationSec: Number(b.durationSec || b.units) || 0,
     };
   }
   if (m === "video-interp-local") {
     return {
-      multiplier: Number(p.multiplier || p.factor) || 2,
+      multiplier: Number((p.interp && p.interp.multiplier) || p.multiplier || p.factor) || 2,
       durationSec: Number(b.durationSec || b.units) || 0,
     };
   }
@@ -2437,6 +3237,10 @@ module.exports = {
   QWEN21_2K_MIN_VRAM_GB,
   FLUX3KLEIN_INT8_MIN_VRAM_GB,
   FLUX3KLEIN_BF16_MIN_VRAM_GB,
+  KREA2_TURBO_MIN_VRAM_GB,
+  KREA2_HIRES_RAW_MIN_VRAM_GB,
+  MOSSIMAGE_SFT_MIN_VRAM_GB,
+  MOSSIMAGE_HIRES_PRO_MIN_VRAM_GB,
   BREEZE_MIN_FREE_VRAM_GB,
   YUE2_MIN_FREE_VRAM_GB,
   INFINITETALK_480P_MIN_VRAM_GB,
@@ -2457,6 +3261,8 @@ module.exports = {
   h3Adapter,
   qwen21Adapter,
   flux3kleinAdapter,
+  krea2Adapter,
+  mossimageAdapter,
   breezeAdapter,
   yue2Adapter,
   infinitetalkAdapter,

@@ -91,7 +91,7 @@ const NP_DENY_KEYS = {
   /* 运行期状态 / 端子迁移标记 / 绑定关系：不是「配置」，覆写它们只会让节点行为错乱
      （这些值由节点自己维护：进度、参考源回显、旧档迁移标记、绑定的保存节点）。 */
   messages: 1, convH: 1, inputH: 1, agentSessionId: 1, artifacts: 1, refSource: 1,
-  remotionPct: 1, tsx: 1, tsxTsx: 1, boundSaveId: 1,
+  remotionPct: 1, tsx: 1, tsxTsx: 1, boundSaveId: 1, promptReview: 1,
   videoPortV2: 1, videoPortV3: 1, videoPortV4: 1, videoPortV5: 1, remotionPortsV2: 1,
   wfMeta: 1, wfParamValues: 1, wfPortMap: 1, bgRmPairs: 1,
   /* 「文本处理节点转智能节点」已移除：这条不再是可覆写配置 */
@@ -284,7 +284,7 @@ function npAllowedMap(node) {
 const NP_EXTRA_KEYS = {
   save_pdf: ["pageSize", "margin", "fontScale"],
   remotion: ["backgroundColor"],
-  video_gen: ["outputPath", "duration", "attempts", "outputRes", "postEnabled", "postInterp"],
+  video_gen: ["prompt", "outputPath", "duration", "attempts", "outputRes", "postEnabled", "postInterp"],
   /* 角色 / 组名（值是名称，运行期翻译成 presetId / presetGroupId —— 见 npRunWithParams） */
   breeze_gen: ["breezePreset", "breezeGroup"],
 };
@@ -420,6 +420,20 @@ const NP_KEY_DOC = {
   workflowId: "自建 ComfyUI 工作流 id；空 = 用内置工作流",
   wfParams: "自建工作流的参数映射表",
   customOutputNodeId: "自建工作流的输出节点 id",
+  /* ── 云端视频生成（proc_video） ── */
+  videoMediaMode: "素材作用模式：auto | reference | first_last",
+  videoDuration: "视频时长（秒）；HappyWan 为 -1 自动或 2–45，MAGI-2 为 4–30",
+  videoResolution: "输出分辨率：480P | 720P | 1080P",
+  videoRatio: "画幅比例：adaptive | 16:9 | 9:16 | 1:1 | 4:3 | 3:4 | 21:9",
+  videoAudio: "是否生成有声视频（true / false）",
+  videoOutputFormat: "输出封装格式：mp4 | mov",
+  videoWatermark: "是否添加 AI 水印（true / false）",
+  videoReturnLastFrame: "是否返回尾帧图并从端口 1 输出（true / false）",
+  videoTaskType: "参考任务类型：auto | reference | edit | extend",
+  videoShotType: "镜头类型：'' | single | multi",
+  videoEnhancePrompt: "提示词增强（true / false，原生 V2 模式生效）",
+  videoSeed: "随机种子（-1 为随机）",
+  videoExtraParams: "附加 JSON 参数（合并入自定义视频请求体）",
   /* ── 视频后处理 ── */
   scale: "超分倍率：2 / 4",
   targetLongSide: "目标长边像素 1280–7680",
@@ -522,10 +536,85 @@ function npDeepMerge(base, patch) {
   return out;
 }
 
+/** 若上游是 input_form 导出的 { form, fields, values } 载荷，解包成扁平 { key: value } 参数表；否则原样返回 */
+function npExtractFormObject(parsed, allowed) {
+  if (
+    !npIsPlainObject(parsed) ||
+    !Array.isArray(parsed.fields) ||
+    !npIsPlainObject(parsed.values)
+  ) {
+    return parsed;
+  }
+  if (
+    typeof parsed.form !== "string" &&
+    allowed &&
+    (allowed.fields || allowed.values)
+  ) {
+    return parsed;
+  }
+  const out = {};
+  const fMap = new Map();
+  for (const f of parsed.fields) {
+    if (f && typeof f.id === "string" && f.id) fMap.set(f.id, f);
+  }
+  for (const k of Object.keys(parsed.values)) {
+    let v = parsed.values[k];
+    const f = fMap.get(k);
+    const schemaEntry = allowed && allowed[k];
+    const targetType = schemaEntry ? schemaEntry.type : "";
+    if (f) {
+      if (f.type === "switch" || targetType === "boolean") {
+        v = typeof v === "boolean" ? v : v === "true" || v === 1;
+      } else if (f.type === "number" || targetType === "number") {
+        if (v === "" || v == null) continue;
+        if (typeof v !== "number") {
+          const n = Number(v);
+          if (Number.isFinite(n)) v = n;
+        }
+      } else if (
+        npIsPlainObject(v) &&
+        typeof v.path === "string" &&
+        (!targetType || targetType === "string")
+      ) {
+        v = v.path;
+      } else if (
+        (targetType === "object" || targetType === "array") &&
+        typeof v === "string"
+      ) {
+        const s = v.trim();
+        if (s) {
+          try {
+            const p = JSON.parse(s);
+            if (
+              (targetType === "object" && npIsPlainObject(p)) ||
+              (targetType === "array" && Array.isArray(p))
+            ) {
+              v = p;
+            }
+          } catch (_) {
+            /* 保留原字符串以便校验提示具体 JSON 错误 */
+          }
+        } else {
+          v = targetType === "array" ? [] : {};
+        }
+      }
+    } else if (
+      npIsPlainObject(v) &&
+      typeof v.path === "string" &&
+      (!targetType || targetType === "string")
+    ) {
+      v = v.path;
+    }
+    out[k] = v;
+  }
+  return out;
+}
+
 /** 读这个节点当前**全部**参数线 → { values, warnings, errors, sources, strict } */
 function npRead(node) {
   const res = { values: {}, warnings: [], errors: [], sources: [], strict: !!(node && node._npStrict) };
   if (!node) return res;
+  const allowed = npAllowedMap(node);
   /* 只认参数线（端子 9001）。旧版 canvas_edit 的 params 写进 node.npParams 的那条路
      已经取消 —— 它就是「用户改了 ⚙ 却压不住」的根因，这里不再读它。 */
   const wires = npParamWires(node);
@@ -545,11 +634,11 @@ function npRead(node) {
       res.errors.push(I18n.t("参数线「") + label + I18n.t("」必须是 JSON 对象（{…}），数组不是一份参数表"));
       continue;
     }
+    parsed = npExtractFormObject(parsed, allowed);
     res.values = npDeepMerge(res.values, parsed);
     res.sources.push({ id: src && src.id, title: label });
   }
   /* 键名校验：未知键 / 结构字段 → 警告；类型不符 → 警告（宽松）或错误（严格） */
-  const allowed = npAllowedMap(node);
   const clean = {};
   for (const rawKey of Object.keys(res.values)) {
     const key = Object.prototype.hasOwnProperty.call(allowed, rawKey) ? rawKey : "";
@@ -639,6 +728,15 @@ function npFnOwnParams(node) {
       I18n.t("默认参数 JSON 不是合法对象（已按空对象跑）：") + def.error,
     );
   else res.values = npDeepMerge(res.values, def.value);
+  const defHint = {};
+  if (def && !def.error && npIsPlainObject(def.value)) {
+    for (const k of Object.keys(def.value)) {
+      const dv = def.value[k];
+      defHint[k] = {
+        type: Array.isArray(dv) ? "array" : npIsPlainObject(dv) ? "object" : typeof dv,
+      };
+    }
+  }
   for (const w of npParamWires(node)) {
     const src = typeof nodeById === "function" ? nodeById(w.from) : null;
     const label = (src && src.title) || (src && src.id) || I18n.t("上游");
@@ -649,7 +747,7 @@ function npFnOwnParams(node) {
       res.errors.push(I18n.t("参数线「") + label + I18n.t("」不是合法参数对象：") + r.error);
       continue;
     }
-    res.values = npDeepMerge(res.values, r.value);
+    res.values = npDeepMerge(res.values, npExtractFormObject(r.value, defHint));
     res.sources.push({ id: src && src.id, title: label });
   }
   return res;
@@ -1872,6 +1970,442 @@ function npPurgeLegacyParams(wf) {
 
 /* ───────────── 对外出口 ───────────── */
 
+/* ════════════════════════════════════════════════════════════════════════
+   单击参数端子高亮 + 再次点击在左侧生成同步表单节点
+   ════════════════════════════════════════════════════════════════════════ */
+
+let _npArmedNodeId = null;
+let _npListenersBound = false;
+
+function npParamPortTitle(nodeId, armed) {
+  if (armed) {
+    return I18n.t("参数端子已高亮：再次点击在左侧生成参数表单节点（按 Esc 或点空白处取消）");
+  }
+  const node = typeof nodeById === "function" ? nodeById(nodeId) : null;
+  const wires = node ? npParamWires(node) : [];
+  return (
+    I18n.t("参数端子：接 JSON 覆写本节点配置（运行期生效，不改画布值；路径支持相对路径）") +
+    (wires.length ? I18n.t(" · 已接 ") + wires.length : "")
+  );
+}
+
+function npSyncArmedPortDom() {
+  if (typeof document === "undefined" || !document.querySelectorAll) return;
+  const ports = document.querySelectorAll(".wf-node > .port.in.np-port");
+  for (const p of ports) {
+    const nid = p.dataset && p.dataset.node;
+    const armed = !!(_npArmedNodeId && nid === _npArmedNodeId);
+    if (p.classList) p.classList.toggle("np-armed", armed);
+    if (nid) p.title = npParamPortTitle(nid, armed);
+  }
+}
+
+function npBindDisarmListeners() {
+  if (_npListenersBound) return;
+  _npListenersBound = true;
+  if (typeof document !== "undefined" && document.addEventListener) {
+    document.addEventListener(
+      "mousedown",
+      (ev) => {
+        if (!_npArmedNodeId) return;
+        const t = ev && ev.target;
+        if (t && typeof t.closest === "function" && t.closest(".port.in.np-port")) return;
+        npDisarmPort();
+      },
+      true,
+    );
+  }
+  if (typeof window !== "undefined" && window.addEventListener) {
+    window.addEventListener(
+      "keydown",
+      (ev) => {
+        if (!_npArmedNodeId) return;
+        if (ev && ev.key === "Escape") npDisarmPort();
+      },
+      true,
+    );
+  }
+}
+
+function npIsPortArmed(nodeId) {
+  return !!(_npArmedNodeId && nodeId && _npArmedNodeId === nodeId);
+}
+
+function npDisarmPort() {
+  if (!_npArmedNodeId) return;
+  _npArmedNodeId = null;
+  npSyncArmedPortDom();
+}
+
+function npArmPort(nodeId) {
+  if (!nodeId) return false;
+  npBindDisarmListeners();
+  _npArmedNodeId = String(nodeId);
+  npSyncArmedPortDom();
+  return true;
+}
+
+const NP_FIELD_LABEL_OVERRIDES = {
+  providerId: "API 提供商",
+  model: "模型",
+  prompt: "提示词",
+  system: "系统提示词",
+  negativePrompt: "反向提示词",
+  temperature: "采样温度",
+  maxTokens: "最大生成长度",
+  batchMode: "批量模式",
+  attempts: "生成次数",
+  globalRefs: "全局参考",
+  requireAsset: "要求资产参考",
+  size: "图像尺寸",
+  aspectRatio: "画幅比例",
+  videoMediaMode: "素材作用模式",
+  videoDuration: "视频时长（秒）",
+  videoResolution: "视频分辨率",
+  videoRatio: "视频画幅比例",
+  videoAudio: "生成音频",
+  videoOutputFormat: "输出封装格式",
+  videoWatermark: "AI 水印",
+  videoReturnLastFrame: "返回尾帧图",
+  videoTaskType: "参考任务类型",
+  videoShotType: "镜头类型",
+  videoEnhancePrompt: "提示词增强",
+  videoSeed: "随机种子",
+  videoExtraParams: "附加 JSON 参数",
+};
+
+function npFieldLabelFor(key, wfParam) {
+  if (wfParam && wfParam.label) {
+    const lb = String(wfParam.label).trim();
+    return lb && lb !== key ? lb + " (" + key + ")" : key;
+  }
+  if (NP_FIELD_LABEL_OVERRIDES[key]) {
+    return I18n.t(NP_FIELD_LABEL_OVERRIDES[key]) + " (" + key + ")";
+  }
+  const doc = npKeyDoc(key);
+  if (doc) {
+    const short = String(doc).split(/[：；(|]/)[0].trim();
+    if (short && short.length <= 24) return short + " (" + key + ")";
+  }
+  return key;
+}
+
+function npFieldOptionsFor(node, key, curVal, schemaType) {
+  if (schemaType === "boolean") return { type: "switch", options: [], hint: "" };
+  if (schemaType === "number") return { type: "number", options: [], hint: "" };
+
+  const curStr = curVal == null ? "" : String(curVal);
+  const ensureCurrent = (arr) => {
+    const list = arr.filter((x, i, a) => a.indexOf(x) === i);
+    if (curStr && !list.includes(curStr)) list.unshift(curStr);
+    return list;
+  };
+
+  if (key === "providerId") {
+    const mk = typeof modelKindForNode === "function" ? modelKindForNode(node) : "";
+    const provs =
+      mk && typeof apiProvidersForKind === "function" ? apiProvidersForKind(mk) || [] : [];
+    const ids = provs.map((p) => String((p && p.id) || "")).filter(Boolean);
+    if (ids.length) {
+      const hint = provs
+        .map((p) => String(p.id) + "=" + String((p && p.name) || p.id))
+        .join(" · ");
+      return { type: "select", options: ensureCurrent(ids), hint };
+    }
+    return { type: "text", options: [], hint: "" };
+  }
+
+  if (key === "model") {
+    const mk = typeof modelKindForNode === "function" ? modelKindForNode(node) : "";
+    const rawModels = mk && typeof modelsOfKind === "function" ? modelsOfKind(mk) || [] : [];
+    const ids = rawModels
+      .map((m) => (typeof m === "string" ? m : m && (m.id || m.name || m.value)))
+      .map((x) => (x == null ? "" : String(x).trim()))
+      .filter(Boolean);
+    if (ids.length) {
+      return { type: "select", options: ensureCurrent(ids), hint: "" };
+    }
+    return { type: "text", options: [], hint: "" };
+  }
+
+  if (key === "batchMode") {
+    return { type: "select", options: ensureCurrent(["batch", "agg"]), hint: "" };
+  }
+  if (key === "size") {
+    const sizes =
+      typeof IMAGE_SIZES !== "undefined" && Array.isArray(IMAGE_SIZES)
+        ? IMAGE_SIZES.map((s) => String(s && s.id != null ? s.id : s)).filter(Boolean)
+        : [];
+    if (sizes.length) return { type: "select", options: ensureCurrent(sizes), hint: "" };
+  }
+  if (key === "videoMediaMode") {
+    return { type: "select", options: ensureCurrent(["auto", "reference", "first_last"]), hint: "" };
+  }
+  if (key === "videoResolution") {
+    return { type: "select", options: ensureCurrent(["480P", "720P", "1080P"]), hint: "" };
+  }
+  if (key === "videoRatio") {
+    return {
+      type: "select",
+      options: ensureCurrent(["adaptive", "16:9", "9:16", "1:1", "4:3", "3:4", "21:9"]),
+      hint: "",
+    };
+  }
+  if (key === "videoOutputFormat") {
+    return { type: "select", options: ensureCurrent(["mp4", "mov"]), hint: "" };
+  }
+  if (key === "videoTaskType") {
+    return {
+      type: "select",
+      options: ensureCurrent(["auto", "reference", "edit", "extend"]),
+      hint: "",
+    };
+  }
+  if (key === "videoShotType") {
+    return { type: "select", options: ensureCurrent(["single", "multi"]), hint: "" };
+  }
+
+  if (
+    schemaType === "object" ||
+    schemaType === "array" ||
+    key === "prompt" ||
+    key === "system" ||
+    key === "negativePrompt" ||
+    key === "videoExtraParams" ||
+    (typeof curVal === "string" && (curVal.includes("\n") || curVal.length > 72))
+  ) {
+    return { type: "textarea", options: [], hint: "" };
+  }
+  return { type: "text", options: [], hint: "" };
+}
+
+const NP_PRIMARY_PARAM_ORDER = [
+  "prompt",
+  "system",
+  "negativePrompt",
+  "providerId",
+  "model",
+  "size",
+  "aspectRatio",
+  "videoMediaMode",
+  "videoDuration",
+  "videoResolution",
+  "videoRatio",
+  "videoAudio",
+  "videoOutputFormat",
+  "videoTaskType",
+  "videoShotType",
+  "temperature",
+  "maxTokens",
+  "batchMode",
+  "attempts",
+];
+
+/** 按目标节点当前设置生成 input_form 所需的 { formName, fields, values } */
+function npBuildFormSpecForNode(node) {
+  if (!node) return null;
+  const fields = [];
+  const values = {};
+
+  if (typeof isFnToolNode === "function" && isFnToolNode(node)) {
+    const def = npParseParamObject(node.paramsJson);
+    const obj = !def.error && npIsPlainObject(def.value) ? def.value : {};
+    for (const k of Object.keys(obj)) {
+      const v = obj[k];
+      const st = Array.isArray(v) ? "array" : npIsPlainObject(v) ? "object" : typeof v;
+      const spec = npFieldOptionsFor(node, k, v, st);
+      fields.push({
+        id: k,
+        label: k,
+        type: spec.type,
+        required: false,
+        hint: spec.hint || "",
+        options: spec.options || [],
+        default: "",
+        calc: "",
+        showWhen: null,
+        children: [],
+      });
+      if (spec.type === "switch") {
+        values[k] = !!v;
+      } else if (spec.type === "number") {
+        values[k] = v == null ? "" : Number.isFinite(Number(v)) ? Number(v) : "";
+      } else if (st === "object" || st === "array") {
+        values[k] = JSON.stringify(v, null, 2);
+      } else {
+        values[k] = v == null ? "" : String(v);
+      }
+    }
+  } else {
+    const rawSchema = npSchemaOf(node);
+    const hasWfParam = rawSchema.some((x) => x._wfParam);
+    const filtered = rawSchema.filter((item) => {
+      if (item.key === "wfParamValues" && hasWfParam) return false;
+      if (item.key === "attemptIdx") return false;
+      return true;
+    });
+    filtered.sort((a, b) => {
+      const ia = NP_PRIMARY_PARAM_ORDER.indexOf(a.key);
+      const ib = NP_PRIMARY_PARAM_ORDER.indexOf(b.key);
+      if (ia >= 0 && ib >= 0) return ia - ib;
+      if (ia >= 0) return -1;
+      if (ib >= 0) return 1;
+      return 0;
+    });
+    for (const item of filtered) {
+      const k = item.key;
+      const val = item.now !== undefined ? item.now : item.def;
+      const spec = npFieldOptionsFor(node, k, val, item.type);
+      fields.push({
+        id: k,
+        label: npFieldLabelFor(k, item._wfParam),
+        type: spec.type,
+        required: false,
+        hint: spec.hint || npKeyDoc(k) || "",
+        options: spec.options || [],
+        default: "",
+        calc: "",
+        showWhen: null,
+        children: [],
+      });
+      if (spec.type === "switch") {
+        values[k] = !!val;
+      } else if (spec.type === "number") {
+        values[k] = val === "" || val == null ? "" : Number.isFinite(Number(val)) ? Number(val) : "";
+      } else if (item.type === "object" || item.type === "array") {
+        try {
+          values[k] =
+            val == null
+              ? item.type === "array"
+                ? "[]"
+                : "{}"
+              : JSON.stringify(val, null, 2);
+        } catch (_) {
+          values[k] = item.type === "array" ? "[]" : "{}";
+        }
+      } else {
+        values[k] = val == null ? "" : String(val);
+      }
+    }
+  }
+
+  const baseTitle = String(node.title || node.kind || I18n.t("节点")).trim();
+  const formName = baseTitle + I18n.t(" 参数");
+  return { formName, fields, values };
+}
+
+/** 在目标节点左侧创建一个与其当前参数设置完全一致的 input_form 节点，并连入 9001 参数端子 */
+function npCreateParamFormForNode(node) {
+  if (!node || !npEligible(node)) return null;
+  if (typeof makeNode !== "function" || typeof S === "undefined" || !S) return null;
+
+  const spec = npBuildFormSpecForNode(node);
+  if (!spec || !spec.fields.length) {
+    if (typeof toast === "function") {
+      toast(I18n.t("该节点当前没有可导出到表单的参数"), "warn");
+    }
+    npDisarmPort();
+    return null;
+  }
+
+  const snapFn = typeof snap === "function" ? snap : (v) => Math.round(v);
+  const formW =
+    typeof NODE_DEFAULTS === "object" &&
+    NODE_DEFAULTS &&
+    NODE_DEFAULTS.input_form &&
+    NODE_DEFAULTS.input_form.w
+      ? NODE_DEFAULTS.input_form.w
+      : 300;
+  const gap = 72;
+  let fx = snapFn((Number(node.x) || 0) - formW - gap);
+  let fy = snapFn(Number(node.y) || 0);
+
+  const nodesArr =
+    S.wf && Array.isArray(S.wf.nodes)
+      ? S.wf.nodes
+      : Array.isArray(S.nodes)
+        ? S.nodes
+        : (S.nodes = []);
+  const siblings = nodesArr.filter(
+    (n) =>
+      n &&
+      n.id !== node.id &&
+      (n.parentSuperId || "") === (node.parentSuperId || ""),
+  );
+  for (let tries = 0; tries < 24; tries++) {
+    const overlap = siblings.some(
+      (n) => Math.abs((n.x || 0) - fx) < formW - 20 && Math.abs((n.y || 0) - fy) < 120,
+    );
+    if (!overlap) break;
+    fy = snapFn(fy + 260);
+  }
+
+  if (typeof pushHistory === "function") {
+    pushHistory(I18n.t("从参数端子生成表单"));
+  }
+
+  const formNode = makeNode("input_form", fx, fy);
+  if (node.parentSuperId) formNode.parentSuperId = node.parentSuperId;
+  formNode.templateId = "";
+  formNode.formName = spec.formName;
+  formNode.title =
+    typeof uniqueNodeTitle === "function"
+      ? uniqueNodeTitle(spec.formName, formNode.id)
+      : spec.formName;
+  formNode.fields = spec.fields;
+  formNode.values = spec.values;
+  formNode.uiCollapsed = [];
+  if (typeof window !== "undefined" && window.IF && typeof window.IF.normalize === "function") {
+    window.IF.normalize(formNode);
+  }
+
+  nodesArr.push(formNode);
+
+  if (typeof connect === "function") {
+    connect(formNode.id, node.id, NP_PORT, 0);
+  } else {
+    const wiresArr =
+      S.wf && Array.isArray(S.wf.wires)
+        ? S.wf.wires
+        : Array.isArray(S.wires)
+          ? S.wires
+          : (S.wires = []);
+    wiresArr.push({
+      id: typeof uid === "function" ? uid("w") : "w_" + Math.random().toString(36).slice(2, 9),
+      from: formNode.id,
+      fromIndex: 0,
+      to: node.id,
+      toIndex: NP_PORT,
+    });
+  }
+
+  S.sel = formNode.id;
+  if ("selWire" in S) S.selWire = null;
+  npDisarmPort();
+  if (typeof scheduleSave === "function") scheduleSave();
+  if (typeof renderCanvas === "function") renderCanvas();
+  if (typeof renderStatus === "function") renderStatus();
+  if (typeof toast === "function") {
+    toast(I18n.t("已生成参数表单：") + formNode.formName, "ok");
+  }
+  return formNode;
+}
+
+/** 参数端子（9001）就地单击处理：首次高亮，再次点击左侧生成同步表单 */
+function npOnParamPortClick(nodeId) {
+  const node = typeof nodeById === "function" ? nodeById(nodeId) : null;
+  if (!node || !npEligible(node)) {
+    npDisarmPort();
+    return { action: "none", formNode: null };
+  }
+  if (npIsPortArmed(node.id)) {
+    const formNode = npCreateParamFormForNode(node);
+    return { action: "created", formNode };
+  }
+  npArmPort(node.id);
+  return { action: "armed", formNode: null };
+}
+
 const NParam = {
   PORT: NP_PORT,
   EXCLUDE_KINDS: NP_EXCLUDE_KINDS,
@@ -1906,6 +2440,14 @@ const NParam = {
   fnRunWithParams: npFnRunWithParams,
   fnParseParamObject: npParseParamObject,
   fnParamsActive: (id) => NP_FN_PARAMS.get(id) || null,
+  /* 参数端子就地点击：首次高亮 · 再次点击在左侧生成同步表单 */
+  armPort: npArmPort,
+  disarmPort: npDisarmPort,
+  isPortArmed: npIsPortArmed,
+  onParamPortClick: npOnParamPortClick,
+  buildFormSpecForNode: npBuildFormSpecForNode,
+  createParamFormForNode: npCreateParamFormForNode,
+  extractFormObject: npExtractFormObject,
 };
 try {
   window.NParam = NParam;

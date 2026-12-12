@@ -44,9 +44,26 @@ const EXECUTION_TIMEOUT_LOSSLESS_MS = Math.max(
 );
 /* 试运行期平台抽成默认 0%（0 bps），后续可通过 MTNODE_COMPUTE_FEE_BPS 配置（如 500 = 5%） */
 const FEE_BPS = Math.max(0, Math.min(3000, Number(process.env.MTNODE_COMPUTE_FEE_BPS) || 0));
-const DEFAULT_ICE_SERVERS = [
-  { urls: ["stun:stun.l.google.com:19302", "stun:stun.miwifi.com:3478"] },
-];
+const DEFAULT_ICE_SERVERS = (() => {
+  const raw = String(process.env.MTNODE_COMPUTE_ICE_SERVERS_JSON || "").trim();
+  if (raw) {
+    try {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed) && parsed.length) return parsed;
+    } catch {}
+  }
+  return [
+    {
+      urls: [
+        "stun:stun.miwifi.com:3478",
+        "stun:stun.qq.com:3478",
+        "stun:stun.chat.bilibili.com:3478",
+        "stun:stun.cloudflare.com:3478",
+        "stun:stun.l.google.com:19302",
+      ],
+    },
+  ];
+})();
 
 const round8 = (n) => Math.round(Number(n) * 1e8) / 1e8;
 
@@ -183,6 +200,7 @@ export function createComputeBridge({
   jobRetentionMs,
   offerAckTimeoutMs,
   stateSaveDebounceMs,
+  providerReconnectGraceMs: providerReconnectGraceOpt,
 }) {
   const logger = typeof log === "function" ? log : () => {};
   const timeoutLosslessMs =
@@ -197,6 +215,7 @@ export function createComputeBridge({
     Number.isFinite(Number(offerAckTimeoutMs)) && Number(offerAckTimeoutMs) >= 200
       ? Number(offerAckTimeoutMs)
       : OFFER_ACK_TIMEOUT_MS;
+  const providerReconnectGraceMs = Math.max(0, Number(providerReconnectGraceOpt ?? 60000));
   const saveDebounceMs =
     Number.isFinite(Number(stateSaveDebounceMs)) && Number(stateSaveDebounceMs) >= 0
       ? Number(stateSaveDebounceMs)
@@ -322,6 +341,37 @@ export function createComputeBridge({
     }
     statsByProviderUid[k] = s;
     saveState();
+  }
+
+  function applyOutputCommit(job, payload) {
+    if (!job || ["settled", "cancelled", "failed", "disputed"].includes(job.status)) return false;
+    const p = payload && typeof payload === "object" ? payload : {};
+    job.status = "delivering";
+    job.updatedAt = Date.now();
+    job.commit = {
+      transport: String(p.transport || "relay"),
+      getUrl: String(p.getUrl || ""),
+      needAuth: !!p.needAuth,
+      cipherSize: Number(p.cipherSize) || 0,
+      hashCipher: String(p.hashCipher || ""),
+      hashPlain: String(p.hashPlain || ""),
+      kOutBase64: String(p.kOutBase64 || ""),
+      outputMeta: p.outputMeta || {},
+    };
+    if (job.reqConn) {
+      wsSend(job.reqConn, {
+        type: "OUTPUT_COMMIT",
+        jobId: job.jobId,
+        transport: job.commit.transport,
+        getUrl: job.commit.getUrl,
+        needAuth: job.commit.needAuth,
+        cipherSize: job.commit.cipherSize,
+        hashCipher: job.commit.hashCipher,
+        hashPlain: job.commit.hashPlain,
+        outputMeta: job.commit.outputMeta,
+      });
+    }
+    return true;
   }
 
   function wsSend(conn, obj) {
@@ -486,6 +536,9 @@ export function createComputeBridge({
     if (!force && now - lastPruneAt < 3000) return;
     lastPruneAt = now;
     for (const [k, p] of providers) {
+      if (!p.conn && p.disconnectTimer && now - (p.disconnectedAt || 0) <= providerReconnectGraceMs) {
+        continue;
+      }
       if (!p.conn || p.conn.socket.destroyed || now - p.lastSeenAt > PROVIDER_STALE_MS) {
         if (p.activeJobId) {
           const active = jobs.get(p.activeJobId);
@@ -564,6 +617,13 @@ export function createComputeBridge({
       installedModelIds: installedModelsOf(prov),
       requesterUid: reqUserId,
       groupMatched: gm,
+    }).map((svc) => {
+      const cap = (prov.capabilities || []).find((c) => c && c.modelId === svc.modelId);
+      if (!cap) return svc;
+      return Object.assign({}, svc, {
+        installedWeights: Array.isArray(cap.installedWeights) ? cap.installedWeights : undefined,
+        installedLoras: Array.isArray(cap.installedLoras) ? cap.installedLoras : undefined,
+      });
     });
     const qLen = cleanProviderQueue(prov).length;
     const maxQ = maxQueueOf(prov);
@@ -806,6 +866,56 @@ export function createComputeBridge({
       if (modelId === "minimax-h3" && reqWfId && cap.allowedWorkflows && cap.allowedWorkflows[reqWfId] === false) {
         continue;
       }
+      if (modelId === "krea2-local") {
+        if (/:raw(?::|$)/.test(reqSkuId)) {
+          const hasRawSku = Array.isArray(cap.skus) && cap.skus.some((s) => s && /:raw(?::|$)/.test(String(s.skuId || "")));
+          const hasRawW =
+            Array.isArray(cap.installedWeights) &&
+            cap.installedWeights.some((w) => String(w || "").toLowerCase().includes("krea2_raw_int8_convrot.safetensors"));
+          if (!hasRawSku && !hasRawW) continue;
+        }
+        if (Array.isArray(bd.requiredLoras) && bd.requiredLoras.length) {
+          const availLoras = new Set(
+            []
+              .concat(Array.isArray(cap.installedLoras) ? cap.installedLoras : [])
+              .concat(Array.isArray(cap.installedWeights) ? cap.installedWeights : [])
+              .map((x) => String(x || "").trim().toLowerCase())
+              .filter(Boolean)
+              .map((x) => path.basename(x)),
+          );
+          const missingReq = bd.requiredLoras.some((rl) => {
+            const k = path.basename(String(rl || "").trim().toLowerCase());
+            return k && !availLoras.has(k);
+          });
+          if (missingReq) continue;
+        }
+      }
+      if (modelId === "moss-image-local") {
+        if (/:edit(?::|$)/.test(reqSkuId)) {
+          const hasEditSku = Array.isArray(cap.skus) && cap.skus.some((s) => s && /:edit(?::|$)/.test(String(s.skuId || "")));
+          const hasEditW =
+            []
+              .concat(Array.isArray(cap.installedLoras) ? cap.installedLoras : [])
+              .concat(Array.isArray(cap.installedWeights) ? cap.installedWeights : [])
+              .some((w) => String(w || "").toLowerCase().includes("moss_image_edit_lora_rank_64_bf16.safetensors"));
+          if (!hasEditSku && !hasEditW) continue;
+        }
+        if (Array.isArray(bd.requiredLoras) && bd.requiredLoras.length) {
+          const availLoras = new Set(
+            []
+              .concat(Array.isArray(cap.installedLoras) ? cap.installedLoras : [])
+              .concat(Array.isArray(cap.installedWeights) ? cap.installedWeights : [])
+              .map((x) => String(x || "").trim().toLowerCase())
+              .filter(Boolean)
+              .map((x) => path.basename(x)),
+          );
+          const missingReq = bd.requiredLoras.some((rl) => {
+            const k = path.basename(String(rl || "").trim().toLowerCase());
+            return k && !availLoras.has(k);
+          });
+          if (missingReq) continue;
+        }
+      }
       const gm = isGroupMatched(reqUserId, prov);
       const pricing = resolveEffectivePrice({
         providerUserId: prov.userId,
@@ -937,6 +1047,7 @@ export function createComputeBridge({
       nickname: user.nickname || user.username || user.id,
       socket,
       providerKey: "",
+      cleanClose: false,
       subscribedJobIds: new Set(),
     };
     wsConnections++;
@@ -947,6 +1058,7 @@ export function createComputeBridge({
         return;
       }
       if (opcode === 0x8) {
+        conn.cleanClose = true;
         try { socket.end(); } catch {}
         return;
       }
@@ -968,8 +1080,35 @@ export function createComputeBridge({
       if (conn.providerKey) {
         const cur = providers.get(conn.providerKey);
         if (cur && cur.conn === conn) {
-          if (cur.activeJobId) {
-            const active = jobs.get(cur.activeJobId);
+          const active = cur.activeJobId ? jobs.get(cur.activeJobId) : null;
+          const canGrace =
+            !conn.cleanClose &&
+            providerReconnectGraceMs > 0 &&
+            active &&
+            ["matched", "running", "delivering"].includes(active.status);
+          if (canGrace) {
+            cur.conn = null;
+            cur.disconnectedAt = Date.now();
+            if (cur.disconnectTimer) clearTimeout(cur.disconnectTimer);
+            cur.disconnectTimer = setTimeout(() => {
+              cur.disconnectTimer = null;
+              if (cur.conn) return;
+              const stillActive = cur.activeJobId ? jobs.get(cur.activeJobId) : null;
+              if (stillActive && ["matched", "running", "delivering"].includes(stillActive.status)) {
+                failActiveJobByProvider(
+                  stillActive,
+                  "provider_offline",
+                  "算力提供方已关闭服务或断开连接，本次任务已终止，托管鲸圆币已全额退回",
+                  { promoteNext: false },
+                ).catch(() => {});
+              }
+              evictAllQueuedForProvider(cur, "provider_offline");
+              if (providers.get(conn.providerKey) === cur) {
+                providers.delete(conn.providerKey);
+              }
+            }, providerReconnectGraceMs);
+            if (cur.disconnectTimer.unref) cur.disconnectTimer.unref();
+          } else {
             if (active) {
               failActiveJobByProvider(
                 active,
@@ -978,9 +1117,9 @@ export function createComputeBridge({
                 { promoteNext: false },
               ).catch(() => {});
             }
+            evictAllQueuedForProvider(cur, "provider_offline");
+            providers.delete(conn.providerKey);
           }
-          evictAllQueuedForProvider(cur, "provider_offline");
-          providers.delete(conn.providerKey);
         }
       }
       for (const jid of conn.subscribedJobIds) {
@@ -1028,6 +1167,22 @@ export function createComputeBridge({
       const pricingConfig = normalizePricingConfig(msg.pricingConfig || { defaultPublic: msg.mode === "public" || msg.mode === "hybrid" });
 
       const prev = providers.get(pKey);
+      if (prev && prev.disconnectTimer) {
+        clearTimeout(prev.disconnectTimer);
+        prev.disconnectTimer = null;
+      }
+      const resumedJobId = String((prev && prev.activeJobId) || msg.activeJobId || "").trim();
+      const resumedJob = resumedJobId ? jobs.get(resumedJobId) : null;
+      const hasLiveJob = !!(
+        resumedJob &&
+        resumedJob.provUserId === conn.userId &&
+        !["settled", "cancelled", "failed", "disputed"].includes(resumedJob.status)
+      );
+      if (hasLiveJob) {
+        resumedJob.provConn = conn;
+        resumedJob.provKey = pKey;
+      }
+      const nextState = msg.state === "draining" ? "draining" : hasLiveJob ? "busy" : "idle";
       providers.set(pKey, {
         key: pKey,
         userId: conn.userId,
@@ -1041,13 +1196,20 @@ export function createComputeBridge({
         gpu: msg.gpu || null,
         natType: String(msg.natType || "unknown"),
         capabilities: Array.isArray(msg.capabilities) ? msg.capabilities : [],
-        state: "idle",
-        activeJobId: (prev && prev.activeJobId) || "",
+        state: nextState,
+        activeJobId: hasLiveJob ? resumedJob.jobId : "",
         queue: (prev && Array.isArray(prev.queue) ? prev.queue : []),
         lastSeenAt: Date.now(),
+        disconnectTimer: null,
+        disconnectedAt: 0,
         conn,
       });
-      wsSend(conn, { type: "PROVIDER_ACK", ok: true, providerKey: pKey });
+      wsSend(conn, {
+        type: "PROVIDER_ACK",
+        ok: true,
+        providerKey: pKey,
+        resumedJobId: hasLiveJob ? resumedJob.jobId : "",
+      });
       return;
     }
 
@@ -1147,6 +1309,8 @@ export function createComputeBridge({
 
     const job = msg.jobId ? jobs.get(String(msg.jobId)) : null;
     if (!job) return;
+    const isJobProv = (c, j) =>
+      c === j.provConn || (!!c.providerKey && c.providerKey === j.provKey && c.userId === j.provUserId);
 
     if (msg.type === "JOB_ACCEPT" && conn === job.provConn) {
       if (job.offerTimer) { clearTimeout(job.offerTimer); job.offerTimer = null; }
@@ -1186,7 +1350,8 @@ export function createComputeBridge({
     }
 
     if (msg.type === "RTC_SIGNAL") {
-      const target = conn === job.reqConn ? job.provConn : conn === job.provConn ? job.reqConn : null;
+      if (isJobProv(conn, job) && conn !== job.provConn) job.provConn = conn;
+      const target = conn === job.reqConn ? job.provConn : isJobProv(conn, job) ? job.reqConn : null;
       if (target) {
         wsSend(target, { type: "RTC_SIGNAL", jobId: job.jobId, channel: msg.channel, signalKind: msg.signalKind, payload: msg.payload });
       }
@@ -1207,7 +1372,8 @@ export function createComputeBridge({
       return;
     }
 
-    if (msg.type === "JOB_PROGRESS" && conn === job.provConn) {
+    if (msg.type === "JOB_PROGRESS" && isJobProv(conn, job)) {
+      if (conn !== job.provConn) job.provConn = conn;
       job.stage = String(msg.stage || "sampling");
       job.pct = Number(msg.pct) || 0;
       job.updatedAt = Date.now();
@@ -1225,35 +1391,14 @@ export function createComputeBridge({
       return;
     }
 
-    if (msg.type === "OUTPUT_COMMIT" && conn === job.provConn) {
-      job.status = "delivering";
-      job.commit = {
-        transport: String(msg.transport || "relay"),
-        getUrl: String(msg.getUrl || ""),
-        needAuth: !!msg.needAuth,
-        cipherSize: Number(msg.cipherSize) || 0,
-        hashCipher: String(msg.hashCipher || ""),
-        hashPlain: String(msg.hashPlain || ""),
-        kOutBase64: String(msg.kOutBase64 || ""),
-        outputMeta: msg.outputMeta || {},
-      };
-      if (job.reqConn) {
-        wsSend(job.reqConn, {
-          type: "OUTPUT_COMMIT",
-          jobId: job.jobId,
-          transport: job.commit.transport,
-          getUrl: job.commit.getUrl,
-          needAuth: job.commit.needAuth,
-          cipherSize: job.commit.cipherSize,
-          hashCipher: job.commit.hashCipher,
-          hashPlain: job.commit.hashPlain,
-          outputMeta: job.commit.outputMeta,
-        });
-      }
+    if (msg.type === "OUTPUT_COMMIT" && isJobProv(conn, job)) {
+      if (conn !== job.provConn) job.provConn = conn;
+      applyOutputCommit(job, msg);
       return;
     }
 
-    if (msg.type === "JOB_PROVIDER_CANCEL" && conn === job.provConn) {
+    if (msg.type === "JOB_PROVIDER_CANCEL" && isJobProv(conn, job)) {
+      if (conn !== job.provConn) job.provConn = conn;
       const reason = msg.reason === "provider_stopped" ? "provider_stopped" : "provider_cancelled";
       const detail =
         String(msg.detail || "").trim() ||
@@ -1268,7 +1413,8 @@ export function createComputeBridge({
       return;
     }
 
-    if (msg.type === "JOB_FAILED" && conn === job.provConn) {
+    if (msg.type === "JOB_FAILED" && isJobProv(conn, job)) {
+      if (conn !== job.provConn) job.provConn = conn;
       if (["settled", "cancelled", "failed", "disputed"].includes(job.status)) return;
       job.status = "failed";
       job.error = String(msg.error || "provider_failed");
@@ -1762,6 +1908,23 @@ export function createComputeBridge({
             status: job.status,
             stage: job.stage,
             pct: job.pct,
+            provPubKey: job.provPubKey || "",
+            acceptedAt: job.acceptedAt || 0,
+            error: job.error || "",
+            errorDetail: job.errorDetail || "",
+            providerCancelled: !!job.providerCancelled,
+            refunded: !!job.escrowRefunded,
+            commit: job.commit
+              ? {
+                  transport: job.commit.transport,
+                  getUrl: job.commit.getUrl,
+                  needAuth: !!job.commit.needAuth,
+                  cipherSize: job.commit.cipherSize,
+                  hashCipher: job.commit.hashCipher,
+                  hashPlain: job.commit.hashPlain,
+                  outputMeta: job.commit.outputMeta || {},
+                }
+              : null,
             pricing: job.pricing,
             relayBilling: job.relayBilling || null,
             createdAt: job.createdAt,
@@ -1940,6 +2103,16 @@ export function createComputeBridge({
         if (dir === "in") job.relayInBytes = Math.max(job.relayInBytes || 0, cipherSize);
         else job.relayOutBytes = Math.max(job.relayOutBytes || 0, cipherSize);
         return sendJson(res, 200, Object.assign({ ok: true, relayPricing: RELAY_PRICING_PUBLIC, estimatedRelayFee: estFee }, slot));
+      }
+
+      if (method === "POST" && action === "commit") {
+        if (user.id !== job.provUserId) return sendJson(res, 403, { ok: false, error: "FORBIDDEN" });
+        if (["settled", "cancelled", "failed", "disputed"].includes(job.status)) {
+          return sendJson(res, 409, { ok: false, error: "JOB_ALREADY_TERMINAL", status: job.status });
+        }
+        const body = await readJsonBody(req);
+        applyOutputCommit(job, body);
+        return sendJson(res, 200, { ok: true, status: "delivering" });
       }
 
       if (method === "POST" && action === "ready") {

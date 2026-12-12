@@ -901,6 +901,8 @@ function videoScreenHost() {
   bar.className = "mvs-bar";
   const title = document.createElement("b");
   title.className = "mvs-title";
+  /* 标题栏那颗文件名可点：在文件夹中显示当前这段视频（与画布节点里的文件名同一口子） */
+  title.style.cursor = "pointer";
   bar.appendChild(title);
   const mkBtn = (txt, hint, fn) => {
     const b = document.createElement("button");
@@ -932,11 +934,21 @@ function videoScreenHost() {
   el.appendChild(bar);
   el.appendChild(body);
   el.appendChild(grip);
-  el.__mtVs = { bar, title, video, grip };
+  el.__mtVs = { bar, title, video, grip, path: "" };
   document.body.appendChild(el);
+  /* 标题栏点一下 = 在文件夹中显示（刚拖动过窗口就不算点击，见 videoScreenDragBind） */
+  bar.addEventListener("click", (ev) => {
+    if (ev.target && ev.target.closest && ev.target.closest("button")) return;
+    if (el.__mtVs && el.__mtVs.suppressClick) {
+      el.__mtVs.suppressClick = false;
+      return;
+    }
+    videoScreenReveal(el);
+  });
   videoScreenDragBind(el);
   document.addEventListener("keydown", (ev) => {
     if (ev.key !== "Escape") return;
+    if (document.fullscreenElement || document.webkitFullscreenElement) return;
     if (el.classList.contains("on")) closeVideoScreen();
   });
   return el;
@@ -972,6 +984,8 @@ function videoScreenDragBind(el) {
     if (!st || (ev && ev.pointerId != null && ev.pointerId !== st.id)) return;
     const moved = st.moved;
     st = null;
+    /* 拖动过窗口 = 不是点击标题栏：别顺手把资源管理器弹出来 */
+    if (el.__mtVs) el.__mtVs.suppressClick = !!moved;
     if (moved) videoScreenBoxSave(el);
   };
   const start = (mode) => (ev) => {
@@ -1002,6 +1016,19 @@ function videoScreenDragBind(el) {
   window.addEventListener("pointercancel", onUp);
 }
 
+/** 大屏标题栏那颗文件名的动作：「在文件夹中显示」—— 主进程会先选中文件，
+    目标不在了就退到父目录；这里只转发，不自己判断存在性。 */
+function videoScreenReveal(el) {
+  const p = String((el && el.__mtVs && el.__mtVs.path) || "").trim();
+  if (!p) return;
+  const api = window.api || {};
+  if (typeof api.shellShowItem === "function") {
+    try {
+      Promise.resolve(api.shellShowItem(p)).catch(() => {});
+    } catch (_) {}
+  }
+}
+
 /** 打开视频大屏：path = 本机绝对路径（同文件已在放就不重载），title = 标题栏文字 */
 function openVideoScreen(path, title) {
   const p = String(path || "").trim();
@@ -1013,7 +1040,9 @@ function openVideoScreen(path, title) {
   if (!v || !titleEl) return null;
   const name = String(title || (typeof fileName === "function" ? fileName(p) : "") || p);
   titleEl.textContent = name;
-  titleEl.title = p;
+  titleEl.title = p + "\n" + videoScreenTxt("点击在文件夹中显示");
+  /* 标题栏点一下要定位的就是这段视频（每次换片都更新） */
+  el.__mtVs.path = p;
   /* 定位：第一次 / 没有记录 → 居中 72% 视口；有记录 → 沿用上次的框（夹回视口内） */
   if (!el.classList.contains("on")) {
     const box = videoScreenBoxLoad();

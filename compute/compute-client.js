@@ -21,10 +21,37 @@ const pricing = require("./compute-pricing.js");
 const { ComputeWsClient, httpJson } = require("./compute-ws-client.js");
 const { httpStreamPut, httpStreamGet } = require("./compute-p2p.js");
 
+function retryDelay(ms) {
+  return new Promise((r) => setTimeout(r, ms));
+}
+
+async function retryTransient(fn, opts) {
+  const o = opts || {};
+  const attempts = Math.max(1, Number(o.attempts) || 3);
+  const baseDelayMs = Math.max(100, Number(o.baseDelayMs) || 1000);
+  const isAborted = typeof o.isAborted === "function" ? o.isAborted : () => false;
+  let lastErr = null;
+  for (let i = 0; i < attempts; i++) {
+    if (isAborted()) throw new Error("cancelled");
+    try {
+      return await fn(i);
+    } catch (e) {
+      lastErr = e;
+      const msg = String((e && e.message) || e);
+      if (msg === "cancelled" || /_http_4\d\d/.test(msg)) throw e;
+    }
+    if (i < attempts - 1) {
+      await retryDelay(baseDelayMs * Math.pow(2, i));
+    }
+  }
+  throw lastErr || new Error("retry_exhausted");
+}
+
 function createComputeClient(opts) {
   const o = opts || {};
   const sandbox = o.sandbox;
   const p2p = o.p2p;
+  const pollIntervalMs = Math.max(50, Number(o.pollIntervalMs) || 8000);
   const getAuth = typeof o.getAuth === "function" ? o.getAuth : () => ({ serverUrl: "", token: "" });
   const getDefaultOutDir =
     typeof o.getDefaultOutDir === "function"
@@ -213,6 +240,8 @@ function createComputeClient(opts) {
     "minimax-h3": "../h3/main-h3.js",
     "flux3-klein-local": "../flux3klein/main-flux3klein.js",
     "qwen-image-local": "../qwenimage/main-qwenimage.js",
+    "krea2-local": "../krea2/main-krea2.js",
+    "moss-image-local": "../mossimage/main-mossimage.js",
     "infinitetalk-local": "../infinitetalk/main-infinitetalk.js",
   };
 
@@ -295,6 +324,7 @@ function createComputeClient(opts) {
           activeAddons: billing.activeAddons || [],
           skuId: billing.skuId || "",
           workflowId: billing.workflowId || "",
+          requiredLoras: Array.isArray(billing.requiredLoras) ? billing.requiredLoras : [],
         },
         maxUnitCoins: req.maxUnitCoins,
         preferFavorites: req.preferFavorites !== false,
@@ -398,6 +428,73 @@ function createComputeClient(opts) {
         });
       });
 
+    let lastPolledPct = 0;
+    const waitOutputCommitOrFail = async (timeoutMs, waitOpts) => {
+      const requireRelay = !!(waitOpts && waitOpts.requireRelay);
+      let settled = false;
+      let pollInFlight = false;
+      const pollOnce = async () => {
+        if (settled || aborted || pollInFlight || !jobId) return;
+        pollInFlight = true;
+        try {
+          const r = await httpJson(`${auth.serverBase}/api/compute/jobs/${encodeURIComponent(jobId)}`, {
+            method: "GET",
+            token: auth.token,
+            timeoutMs: 10000,
+          });
+          if (settled || aborted || !r || !r.ok || !r.json || !r.json.job) return;
+          const j = r.json.job;
+          if (j.status === "delivering" && j.commit) {
+            if (requireRelay && (j.commit.transport !== "relay" || !j.commit.getUrl)) return;
+            settled = true;
+            handleJobWsMsg(Object.assign({ type: "OUTPUT_COMMIT", jobId }, j.commit));
+            return;
+          }
+          if (j.status === "failed" || j.status === "cancelled") {
+            settled = true;
+            handleJobWsMsg({
+              type: "JOB_FAILED",
+              jobId,
+              error: j.error || j.status,
+              detail: j.errorDetail || "",
+              providerCancelled: !!j.providerCancelled,
+              refunded: j.refunded !== false,
+            });
+            return;
+          }
+          const pct = Number(j.pct) || 0;
+          if ((j.status === "running" || j.status === "delivering") && pct > lastPolledPct) {
+            lastPolledPct = pct;
+            handleJobWsMsg({
+              type: "JOB_PROGRESS",
+              jobId,
+              stage: j.stage || "sampling",
+              pct,
+            });
+          }
+        } catch {
+        } finally {
+          pollInFlight = false;
+        }
+      };
+
+      const pollTimer = setInterval(() => {
+        pollOnce();
+      }, pollIntervalMs);
+      if (pollTimer.unref) pollTimer.unref();
+      const onWsOpen = () => {
+        pollOnce();
+      };
+      if (ws && typeof ws.on === "function") ws.on("open", onWsOpen);
+      try {
+        return await waitMsg(["OUTPUT_COMMIT", "JOB_FAILED"], timeoutMs);
+      } finally {
+        settled = true;
+        clearInterval(pollTimer);
+        if (ws && typeof ws.removeListener === "function") ws.removeListener("open", onWsOpen);
+      }
+    };
+
     const handleJobWsMsg = (m) => {
       if (!m || !m.type) return;
       if (jobId && m.jobId && m.jobId !== jobId) return;
@@ -450,6 +547,10 @@ function createComputeClient(opts) {
 
     let recordRent = () => {};
     try {
+      const forceRelay = !!(o.forceRelay || req.forceRelay);
+      if (p2p && typeof p2p.warmUp === "function" && !forceRelay) {
+        p2p.warmUp().catch(() => {});
+      }
       ws = await acquireSharedWs({ wsUrl: auth.wsUrl, token: auth.token });
 
       const createRes = await httpJson(`${auth.serverBase}/api/compute/jobs`, {
@@ -465,6 +566,7 @@ function createComputeClient(opts) {
             activeAddons: billing.activeAddons || [],
             skuId: billing.skuId || "",
             workflowId: billing.workflowId || "",
+            requiredLoras: Array.isArray(billing.requiredLoras) ? billing.requiredLoras : [],
           },
           targetDeviceId: String(target.deviceId || ""),
           preferredDeviceId: String(target.preferredDeviceId || ""),
@@ -585,6 +687,9 @@ function createComputeClient(opts) {
       const matched = await waitMsg(["JOB_MATCHED", "JOB_FAILED"], matchWaitMs);
       if (matched.type === "JOB_FAILED") {
         const failErr = matched.detail || matched.error || "远程节点拒单";
+        const friendlyMsg = matched.providerCancelled
+          ? failErr
+          : `算力供应方（${peerNickname || "远程节点"}）出现问题：${failErr}${matched.refunded !== false ? "（托管鲸圆币已全额退回）" : ""}`;
         recordRent(matched.error === "cancelled" ? "cancelled" : "failed", failErr, {
           providerCancelled: !!matched.providerCancelled,
           refunded: matched.refunded !== false,
@@ -592,7 +697,8 @@ function createComputeClient(opts) {
         return {
           ok: false,
           error: matched.error || "match_failed",
-          message: failErr,
+          message: friendlyMsg,
+          providerFailed: true,
           providerCancelled: !!matched.providerCancelled,
           refunded: matched.refunded !== false,
         };
@@ -622,7 +728,34 @@ function createComputeClient(opts) {
 
       const sessionKeys = computeCrypto.deriveSessionKeys(kp.privateKey, matched.provPubKey, jobId);
 
-      /* 4. 打包 InputBundle 并流式加密 */
+      /* 4. 启动 P2P 握手并与打包加密并行，避免大文件打包/加密白白吃掉 STUN 打洞时间 */
+      const relayPolicy = String(req.relayPolicy || o.relayPolicy || "auto"); // "confirm" | "auto" | "deny"
+      const onRelayConfirm = typeof req.onRelayConfirm === "function" ? req.onRelayConfirm : typeof o.onRelayConfirm === "function" ? o.onRelayConfirm : null;
+      let p2pStartPromise = null;
+      if (p2p && typeof p2p.openSession === "function" && !forceRelay) {
+        p2pStartPromise = (async () => {
+          const s = await p2p.openSession({
+            sessionId: "in_cli_" + jobId,
+            role: "offerer",
+            iceServers: matched.iceServers,
+            sendSignal: (signalKind, payload) => {
+              ws.sendJson({ type: "RTC_SIGNAL", jobId, channel: "in", signalKind, payload });
+            },
+            timeoutMs: 12000,
+          });
+          if (aborted) {
+            try { s.close(); } catch {}
+            throw new Error("cancelled");
+          }
+          p2pSess = s;
+          p2pChannel = "in";
+          for (const sig of pendingRtcSignals.in.splice(0)) s.handleRemoteSignal(sig.signalKind, sig.payload);
+          await s.waitOpen();
+          return s;
+        })();
+        p2pStartPromise.catch(() => {});
+      }
+
       sb = sandbox.createJobDir("req_" + jobId);
       onProgress({ stage: "transferring", pct: 6, message: "正在加密并传输任务数据…" });
 
@@ -631,6 +764,7 @@ function createComputeClient(opts) {
         params: preSan.cleanParams,
         files: collected.files,
         outPath: inBundlePath,
+        maxSingleFileBytes: Math.max(computeBundle.DEFAULT_MAX_SINGLE_FILE_BYTES, Number(adapter.maxInputBytes) || 0),
         maxTotalBytes: adapter.maxInputBytes,
       });
 
@@ -643,29 +777,16 @@ function createComputeClient(opts) {
       );
 
       /* 5. 发送 InputCipher（优先 WebRTC P2P，打洞失败按 relayPolicy 提示确认并降级云端加密中转） */
-      const forceRelay = !!(o.forceRelay || req.forceRelay);
-      const relayPolicy = String(req.relayPolicy || o.relayPolicy || "auto"); // "confirm" | "auto" | "deny"
-      const onRelayConfirm = typeof req.onRelayConfirm === "function" ? req.onRelayConfirm : typeof o.onRelayConfirm === "function" ? o.onRelayConfirm : null;
       let sentViaP2p = false;
       let p2pFailReason = forceRelay ? "strict_nat_simulated" : "";
       let relayInBytes = 0;
       let relayOutBytes = 0;
-      if (p2p && typeof p2p.openSession === "function" && !forceRelay) {
+      if (p2pStartPromise) {
         try {
-          p2pSess = await p2p.openSession({
-            sessionId: "in_cli_" + jobId,
-            role: "offerer",
-            iceServers: matched.iceServers,
-            sendSignal: (signalKind, payload) => {
-              ws.sendJson({ type: "RTC_SIGNAL", jobId, channel: "in", signalKind, payload });
-            },
-            timeoutMs: 6000,
-          });
-          p2pChannel = "in";
-          for (const sig of pendingRtcSignals.in.splice(0)) p2pSess.handleRemoteSignal(sig.signalKind, sig.payload);
-          await p2pSess.waitOpen();
-          await p2pSess.sendFile(inCipherPath, encIn.hashCipher);
-          p2pSess.close();
+          const s = await p2pStartPromise;
+          p2pSess = s;
+          await s.sendFile(inCipherPath, encIn.hashCipher);
+          s.close();
           p2pSess = null;
           p2pChannel = "";
           sentViaP2p = true;
@@ -724,7 +845,10 @@ function createComputeClient(opts) {
         }
         const putUrl = slotRes.json.putUrl.startsWith("http") ? slotRes.json.putUrl : auth.serverBase + slotRes.json.putUrl;
         const headers = slotRes.json.needAuth ? { Authorization: "Bearer " + auth.token } : {};
-        await httpStreamPut(putUrl, inCipherPath, headers);
+        await retryTransient(
+          () => httpStreamPut(putUrl, inCipherPath, headers),
+          { attempts: 3, baseDelayMs: 1000, isAborted: () => aborted },
+        );
         relayInBytes = encIn.cipherSize;
         ws.sendJson({
           type: "INPUT_READY_RELAY",
@@ -735,10 +859,13 @@ function createComputeClient(opts) {
         });
       }
 
-      /* 6. 等待提供方完成推理并提交 OUTPUT_COMMIT（若 WebRTC 通道失败，自动接收后续 relay 降级 OUTPUT_COMMIT） */
-      let commit = await waitMsg(["OUTPUT_COMMIT", "JOB_FAILED"], adapter.maxRuntimeMs(billing.skuId));
+      /* 6. 等待提供方完成推理并提交 OUTPUT_COMMIT（WS 主通路 + 断线重连后 HTTP 轮询兜底） */
+      let commit = await waitOutputCommitOrFail(adapter.maxRuntimeMs(billing.skuId));
       if (commit.type === "JOB_FAILED") {
         const failErr = commit.detail || commit.error || "远程执行失败";
+        const friendlyMsg = commit.providerCancelled
+          ? failErr
+          : `算力供应方（${peerNickname || "远程节点"}）出现问题：${failErr}${commit.refunded !== false ? "（托管鲸圆币已全额退回）" : ""}`;
         recordRent(commit.error === "cancelled" ? "cancelled" : "failed", failErr, {
           providerCancelled: !!commit.providerCancelled,
           refunded: commit.refunded !== false,
@@ -746,7 +873,8 @@ function createComputeClient(opts) {
         return {
           ok: false,
           error: commit.error || "remote_failed",
-          message: failErr,
+          message: friendlyMsg,
+          providerFailed: true,
           providerCancelled: !!commit.providerCancelled,
           refunded: commit.refunded !== false,
         };
@@ -766,7 +894,7 @@ function createComputeClient(opts) {
               sendSignal: (signalKind, payload) => {
                 ws.sendJson({ type: "RTC_SIGNAL", jobId, channel: "out", signalKind, payload });
               },
-              timeoutMs: 8000,
+              timeoutMs: 14000,
             });
             p2pChannel = "out";
             for (const sig of pendingRtcSignals.out.splice(0)) p2pSess.handleRemoteSignal(sig.signalKind, sig.payload);
@@ -791,10 +919,13 @@ function createComputeClient(opts) {
             direction: "out",
             message: `输出通道 P2P 打洞失败，切换云端加密中转接收产物（${pricing.RELAY_COINS_PER_10MB} 鲸圆币 / ${pricing.RELAY_UNIT_MB} MB）…`,
           });
-          /* 本端无 P2P 或直连失败：等待提供方自动降级上传密文槽后发来的 relay 版 OUTPUT_COMMIT（大文件如 48kHz WAV / 720p 视频留足 5 分钟） */
-          commit = await waitMsg(["OUTPUT_COMMIT", "JOB_FAILED"], 300000);
+          /* 本端无 P2P 或直连失败：等待提供方自动降级上传密文槽后发来的 relay 版 OUTPUT_COMMIT（WS + HTTP 轮询兜底） */
+          commit = await waitOutputCommitOrFail(300000, { requireRelay: true });
           if (commit.type === "JOB_FAILED") {
             const failErr = commit.detail || commit.error || "远程执行失败";
+            const friendlyMsg = commit.providerCancelled
+              ? failErr
+              : `算力供应方（${peerNickname || "远程节点"}）出现问题：${failErr}${commit.refunded !== false ? "（托管鲸圆币已全额退回）" : ""}`;
             recordRent(commit.error === "cancelled" ? "cancelled" : "failed", failErr, {
               providerCancelled: !!commit.providerCancelled,
               refunded: commit.refunded !== false,
@@ -802,7 +933,8 @@ function createComputeClient(opts) {
             return {
               ok: false,
               error: commit.error || "remote_failed",
-              message: failErr,
+              message: friendlyMsg,
+              providerFailed: true,
               providerCancelled: !!commit.providerCancelled,
               refunded: commit.refunded !== false,
             };
@@ -813,7 +945,10 @@ function createComputeClient(opts) {
         if (!commit.getUrl) throw new Error("missing_relay_get_url");
         const getUrl = commit.getUrl.startsWith("http") ? commit.getUrl : auth.serverBase + commit.getUrl;
         const headers = commit.needAuth ? { Authorization: "Bearer " + auth.token } : {};
-        await httpStreamGet(getUrl, outCipherPath, headers);
+        await retryTransient(
+          () => httpStreamGet(getUrl, outCipherPath, headers),
+          { attempts: 3, baseDelayMs: 1000, isAborted: () => aborted },
+        );
         try { relayOutBytes = fs.statSync(outCipherPath).size; } catch { relayOutBytes = Number(commit.cipherSize) || 0; }
       }
 
@@ -844,6 +979,8 @@ function createComputeClient(opts) {
       const unpackedOut = computeBundle.unpackBundle({
         bundlePath: outBundlePath,
         destDir: sb.outDir,
+        maxSingleFileBytes: 250 * 1024 * 1024,
+        maxTotalBytes: 350 * 1024 * 1024,
       });
 
       const verify = await adapter.verifyOutput(unpackedOut.files, preSan.cleanParams);

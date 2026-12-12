@@ -14,6 +14,11 @@ if (process.argv.includes("--mtnode-llama-tray")) {
   require("./llama/tray-main.js");
   return;
 }
+/* Breeze TTS 2 托盘独立进程：避免拉起完整主窗口实例并在启动时清扫算力沙箱 */
+if (process.argv.includes("--mtnode-breeze-tray")) {
+  require("./breeze/tray-main.js");
+  return;
+}
 
 const {
   app,
@@ -38,6 +43,7 @@ const fs = require("fs");
    而且这串替换字符会随流式正文一路写进笔记 / 文档。见 streamTextChat。 */
 const { StringDecoder } = require("string_decoder");
 const { launchDetached } = require("./main-exec-launch.js");
+const videoApi = require("./video-api.js");
 /* 常驻托盘 + 关闭收托盘 + 任务完成系统通知（本次需求）：主进程侧状态都在这个小模块里，
    见 main-tray-notify.js 文件头。这里只做接线：close / window-all-closed / before-quit
    与托盘、通知 IPC 的挂点；渲染层只负责判定「什么时候该提醒」。 */
@@ -225,6 +231,16 @@ const {
   registerQwenImageIpc,
   shutdownQwenImageUiOnly,
 } = require("./qwenimage/main-qwenimage.js");
+/* Krea 2（12.9B DiT · Turbo INT8 / Hires / RAW / Style Reference / 多 LoRA）：独立 ComfyUI 后端（8195）。 */
+const {
+  registerKrea2Ipc,
+  shutdownKrea2UiOnly,
+} = require("./krea2/main-krea2.js");
+/* MOSS Image（5B DiT + Qwen3.5-9B · SFT / Hires+TSR / Pro-TSR / Edit r64 / 多 LoRA）：独立 ComfyUI 后端（8194）。 */
+const {
+  registerMossImageIpc,
+  shutdownMossImageUiOnly,
+} = require("./mossimage/main-mossimage.js");
 const { patchProviders } = require("./config-providers.js");
 /* 文本 → PDF 落盘内核（隐藏窗口 + printToPDF，公式排版与画布预览同源，见 pdf-write.js） */
 const pdfWrite = require("./pdf-write.js");
@@ -7830,6 +7846,9 @@ ipcMain.handle("api:abort", (e, key) => {
   if (key) {
     const s = activeRequests.get(key);
     if (s) for (const req of [...s]) req.destroy(new Error(I18n.t("请求已中止")));
+    try {
+      videoApi.abortVideoTask(key);
+    } catch {}
   }
   return { ok: true };
 });
@@ -8443,6 +8462,10 @@ function apiMaskSizeFor(p) {
    字段名而失败。渲染层已按所选模型纠偏（providerForRequest），这里是最后一道兜底。 */
 function effectiveProviderType(provider, kind) {
   const t = String((provider && provider.type) || "");
+  if (kind === "video") {
+    if (t.startsWith("video_")) return t;
+    return "video_custom";
+  }
   if (kind !== "image") return t;
   if (t === "image_stability" || t === "image_mj") return t;
   return "image_openai";
@@ -8853,7 +8876,10 @@ function notifyDsKeyNeeded(reason) {
 
 function checkProvider(provider) {
   if (!provider) throw new Error(I18n.t("未配置服务商"));
-  if (!String(provider.baseUrl || "").trim())
+  const hasHappywanWs =
+    String(provider.type || "") === "video_happywan" &&
+    !!String(provider.workspaceId || "").trim();
+  if (!String(provider.baseUrl || "").trim() && !hasHappywanWs)
     throw new Error(I18n.t("未配置接口地址（设置 · API/配置）"));
   /* 中转服务（账号托管）：配置里只有占位串，真凭据是账号登录 token。
      余额耗尽（relay.blocked）在这里就给出可执行的错，别等上游回 402。 */
@@ -8915,6 +8941,12 @@ async function apiCall({
   texts,
   images,
   refImage,
+  videos,
+  audios,
+  videoOpts,
+  wfId,
+  outName,
+  nodeId,
   temperature,
   size,
   chatMessages,
@@ -8941,6 +8973,34 @@ async function apiCall({
   checkProvider(provider);
   /* 图像请求多一道余额闸（余额 > 0 但不够一张图）：只拦图像，文本照旧 */
   checkRelayImageQuota(provider, kind);
+  if (kind === "video") {
+    return await videoApi.callVideoApi(
+      {
+        provider,
+        kind,
+        model,
+        prompt,
+        images,
+        videos,
+        audios,
+        videoOpts,
+        wfId,
+        outName,
+        nodeId,
+        abKey,
+      },
+      {
+        assetsDirForWf: (id) => assetDir(id || "default"),
+        apiKeyOf: providerAuthKey,
+        emitProgress: (d) => {
+          try {
+            if (mainWin && !mainWin.isDestroyed())
+              mainWin.webContents.send("video:progress", d);
+          } catch {}
+        },
+      },
+    );
+  }
   /* 本次请求要走的接口族（与 buildRequestSpec 同一判据，见 effectiveProviderType）：
      图像请求不被服务商级 type 拦住 —— text_openai 的混合端点照旧按 OpenAI 兼容图像端点发。 */
   const reqType = effectiveProviderType(provider, kind);
@@ -9134,6 +9194,9 @@ async function apiCall({
    Stability 走账户信息；均不触发计费推理/生图。 */
 async function validateApiKey(provider) {
   checkProvider(provider);
+  if (videoApi.VIDEO_PROVIDER_TYPES.has(String(provider.type || ""))) {
+    return await videoApi.validateVideoProviderKey(provider, providerAuthKey(provider));
+  }
   const base = String(provider.baseUrl).trim().replace(/\/+$/, "");
   const headers = {
     /* 走 providerAuthKey：中转卡的凭据在卡上（老配置里还是占位串时由它兜底），
@@ -9224,6 +9287,10 @@ function modelMetaRows(pool) {
         image:
           /image[_ -]?generation|generation image|text-to-image|txt2img|images\/generations/.test(caps) ||
           /gpt-image|dall-e|dalle|stable-diffusion|flux|seedream|qwen-image/i.test(id),
+        /* 视频生成 = 声明了视频能力或属于已知视频模型家族 */
+        video:
+          /video[_ -]?generation|text-to-video|video-synthesis/.test(caps) ||
+          /happywan|magi-?2|sora|veo|kling|seedance|vidu|hailuo/i.test(id),
       };
     })
     .filter(Boolean);
@@ -9234,6 +9301,11 @@ function modelMetaRows(pool) {
    engines（两档都拿不到时再退回本地已配模型）。全程只读、不发起推理。 */
 async function listProviderModels(provider) {
   const p = provider || {};
+  if (p.type === "video_happywan" || p.type === "video_magi2") {
+    const k = String(providerAuthKey(p) || "").trim();
+    const res = await videoApi.listVideoProviderModels(p, k);
+    if (res) return res;
+  }
   const base = String(p.baseUrl || "").trim().replace(/\/+$/, "");
   /* 凭据一律经 providerAuthKey：中转卡的 Key 是账号登录态（配置里只有占位串）。 */
   const apiKey = String(providerAuthKey(p) || "").trim();
@@ -9378,7 +9450,18 @@ ipcMain.handle("api:call", async (e, spec) => {
     if (gate && gate.ok === false) return { ok: false, error: gate.message };
     return await apiCall(s);
   } catch (err) {
-    return { ok: false, error: err.message || String(err), relayAuth: !!err.relayAuth };
+    /* 出片失败也要把 task_id 交回渲染层：上游已经计费，这个 id 就是「按 id 把成片拉回来」
+       的唯一钥匙（video_url 有效 24 小时）。提交阶段断线的 submitUncertain 也一样带回去，
+       提示用户先认领再决定要不要重跑。 */
+    return {
+      ok: false,
+      error: err.message || String(err),
+      relayAuth: !!err.relayAuth,
+      taskId: (err && err.taskId) || "",
+      taskUrl: (err && err.taskUrl) || "",
+      hint: (err && err.hint) || "",
+      submitUncertain: !!(err && err.submitUncertain),
+    };
   }
 });
 
@@ -9680,6 +9763,9 @@ ipcMain.handle("api:callStream", async (e, spec) => {
 ipcMain.handle("api:preview", async (e, spec) => {
   try {
     checkProvider(spec.provider);
+    if (spec && spec.kind === "video") {
+      return videoApi.buildVideoPreview(spec, { apiKeyOf: providerAuthKey });
+    }
     /* 图像预览同样受「余额够不够一张图」约束（文本预览照旧） */
     checkRelayImageQuota(spec.provider, spec.kind);
     const req = buildRequestSpec(
@@ -10730,6 +10816,31 @@ ipcMain.handle("builtinSkill:writeSource", (event, p) =>
   agentPromptsLib.skillWriteSource(builtinCapsOpts(), p && p.name, p && p.text),
 );
 
+/* ── 视频生成提示词增强 Skill 库（持久化在 %APPDATA%/pipeline-console/video-prompt-skills/）── */
+const videoPromptSkillsStore = require("./video-prompt-skills-store.js");
+
+ipcMain.handle("videoPromptSkills:list", () =>
+  videoPromptSkillsStore.listSkills({ appRoot: app.getAppPath(), dataDir: DATA() }),
+);
+ipcMain.handle("videoPromptSkills:save", (event, p) =>
+  videoPromptSkillsStore.saveUserSkill(DATA(), p || {}),
+);
+ipcMain.handle("videoPromptSkills:delete", (event, p) =>
+  videoPromptSkillsStore.deleteUserSkill(DATA(), p && p.id),
+);
+ipcMain.handle("videoPromptSkills:toggle", (event, p) =>
+  videoPromptSkillsStore.toggleSkill(DATA(), p && p.id, p && p.enabled),
+);
+ipcMain.handle("videoPromptSkills:import", (event, p) =>
+  videoPromptSkillsStore.importUserSkills(DATA(), p && p.skills),
+);
+ipcMain.handle("videoPromptSkills:resetPrefs", () =>
+  videoPromptSkillsStore.resetPrefs(DATA()),
+);
+ipcMain.handle("videoPrompt:discoverGlobalDocs", (event, p) =>
+  videoPromptSkillsStore.discoverGlobalDocs({ workspaceDir: p && p.workspaceDir }),
+);
+
 /* ---------------- MTNode 讨论区（UI 为可下载窗口插件，宿主 IPC 仍在此） ---------------- */
 const FORUM_IMG_MAX = 1080;
 const FORUM_IMG_BYTES = 3 * 1024 * 1024;
@@ -11142,7 +11253,7 @@ app.whenReady().then(() => {
       const c = loadConfigText(join(DATA(), "config.json"));
       return comfyTheme.normalizeTheme(c && c.obj && c.obj.theme);
     } catch (_) {
-      return "industrial";
+      return "skeuo-dark";
     }
   })();
   comfyTheme.initThemeBus({
@@ -11180,24 +11291,30 @@ app.whenReady().then(() => {
     },
   });
   mainWin.loadFile(join(__dirname, "renderer", "index.html"));
-  /* 放行两类权限，都只认本机页面（file: / 自定义协议）：
+  /* 放行三类权限，都只认本机页面（file: / 自定义协议）：
        ① **媒体权限**（media / audioCapture / videoCapture）：Electron 默认拒绝一切权限请求，
           语音输入（对话输入框的录音按钮，走 dsh 官方本地 SenseVoice）会直接拿不到 getUserMedia；
        ② **剪贴板写入**（clipboard-sanitized-write）：渲染层自己的复制按钮走异步剪贴板 API 时
           Chromium 要复查这条权限，此前它不是「被拒就是成功」，而是**一律拒** —— 用户看到的就是
           「点复制按钮报错 / 复制失败」（设置页 API Key、画布节点 OUTPUT 面板都撞过）。
           只放「写」，**不放 clipboard-read**（读剪贴板是另一件事，别顺手放开）。
-     其余权限（通知 / 定位 / 摄像头以外的…）仍走 Electron 默认拒绝 —— 要新增就显式加进下面两个
+       ③ **全屏**（fullscreen）：Electron 39 里点击 `<video controls>` 原生全屏键或调
+          `requestFullscreen()` 会先向 session 申请 `fullscreen` 权限，未放行时点按钮静默无反应
+          （外部 `http(s):` 页面仍由 `isLocalPage(url)` 拒绝）。
+     其余权限（通知 / 定位 / 摄像头以外的…）仍走 Electron 默认拒绝 —— 要新增就显式加进下面三个
      集合之一，不要整放开。两个 handler 都装：request 管「请求时批准」，check 管「已授权状态下
-     复查」。装在 loadFile 之后、用户点录音之前，时序上稳（handler 生效与页面加载无关）。
+     复查」。装在 loadFile 之后、用户点录音或全屏之前，时序上稳（handler 生效与页面加载无关）。
      注：剪贴板这条路渲染层仍保留 preload 桥兜底（renderer/app-clipboard.js 的三级链路），
      放行只是让最标准的 ① 也能直接用。 */
   {
     const MEDIA_PERMISSIONS = new Set(["media", "audioCapture", "videoCapture"]);
     const CLIPBOARD_PERMISSIONS = new Set(["clipboard-sanitized-write"]);
+    const FULLSCREEN_PERMISSIONS = new Set(["fullscreen"]);
     const isLocalPage = (url) => !/^https?:/i.test(String(url || ""));
     const permissionAllowed = (permission) =>
-      MEDIA_PERMISSIONS.has(permission) || CLIPBOARD_PERMISSIONS.has(permission);
+      MEDIA_PERMISSIONS.has(permission) ||
+      CLIPBOARD_PERMISSIONS.has(permission) ||
+      FULLSCREEN_PERMISSIONS.has(permission);
     const ses = mainWin.webContents.session;
     ses.setPermissionRequestHandler((wc, permission, callback, details) => {
       const url = (details && details.requestingUrl) || (wc && wc.getURL && wc.getURL()) || "";
@@ -11883,6 +12000,20 @@ app.whenReady().then(() => {
     appRoot: __dirname,
     assetDirFor: (wfId) => assetDir(wfId),
   });
+  /* Krea 2（12.9B DiT · Turbo INT8 / Hires / RAW / 多 LoRA）：独立 ComfyUI（默认 8195）/ 安装 / 出图。 */
+  registerKrea2Ipc({
+    getDataDir: DATA,
+    getMainWin: () => mainWin,
+    appRoot: __dirname,
+    assetDirFor: (wfId) => assetDir(wfId),
+  });
+  /* MOSS Image（5B DiT + Qwen3.5-9B · SFT / Hires+TSR / Pro-TSR / Edit r64）：独立 ComfyUI（默认 8194）/ 安装 / 出图。 */
+  registerMossImageIpc({
+    getDataDir: DATA,
+    getMainWin: () => mainWin,
+    appRoot: __dirname,
+    assetDirFor: (wfId) => assetDir(wfId),
+  });
   /* 本地模型算力共享（Phase 0 私密算力桥：复用 authStore、全局媒体锁、显存编排器与 gpu-poll） */
   require("./compute/main-compute.js").registerComputeIpc({
     getDataDir: DATA,
@@ -11921,6 +12052,8 @@ app.whenReady().then(() => {
     Object.assign({ id: "soulxflashhead", label: "SoulX-FlashHead Lite（实时数字人）", host: "soulxflashhead", subdir: "soulxflashhead-local" }, vramHooksOf("soulxflashhead")),
     Object.assign({ id: "flux3klein", label: "FLUX 3 Image Klein（本机出图）", host: "flux3klein", subdir: "flux3-klein-local" }, vramHooksOf("flux3klein")),
     Object.assign({ id: "qwenimage", label: "Qwen Image 2.1（本机出图）", host: "qwenimage", subdir: "qwen-image-local" }, vramHooksOf("qwenimage")),
+    Object.assign({ id: "krea2", label: "Krea 2（本机出图）", host: "krea2", subdir: "krea2-local" }, vramHooksOf("krea2")),
+    Object.assign({ id: "mossimage", label: "MOSS Image（本机出图）", host: "mossimage", subdir: "moss-image-local" }, vramHooksOf("mossimage")),
     Object.assign({ id: "mossmusic", label: "MOSS-Music 8B（音乐理解）", host: "mossmusic", subdir: "moss-music" }, vramHooksOf("moss-music")),
   ]) {
     if (typeof def.isRunning !== "function") continue; /* 宿主没接这一钩子 = 不参与释放，不影响其余后端 */
@@ -12149,6 +12282,8 @@ app.on("before-quit", (ev) => {
   try { shutdownFlux3KleinUiOnly(); } catch {}
   /* Qwen Image 2.1：控制台窗先关；后台 ComfyUI 进程由下面的 vramShutdownAll 走宿主 hard() 结束。 */
   try { shutdownQwenImageUiOnly(); } catch {}
+  try { shutdownKrea2UiOnly(); } catch {}
+  try { shutdownMossImageUiOnly(); } catch {}
   try { comfyConsoleHost.shutdownAllConsoles(); } catch {}
   try { require("./compute/main-compute.js").shutdownCompute(); } catch {}
   /* 会话追加段（delta）：退出前整份压回基线（<id>.jsonl → <id>.json 并删追加段）。

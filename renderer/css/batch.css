@@ -1,0 +1,886 @@
+/* ============ 显式批量容器与批量清单样式 (renderer/css/batch.css) ============
+ * 严格使用 base.css / 主题皮肤声明的语义 CSS 变量，不在组件内硬编码黑/白字色或背景，
+ * 确保全部 6 档主题（dsh / industrial / endfield / light / skeuo-dark / skeuo-light）一致。 */
+
+.wf-node.batch-loop-node {
+  border-color: color-mix(in srgb, var(--cyan) 42%, var(--bd2));
+}
+.wf-node.batch-loop-node.sel {
+  border-color: var(--cyan);
+}
+.wf-node.batch-loop-node > .n-head {
+  background: color-mix(in srgb, var(--cyan) 9%, var(--panel2));
+}
+
+.bc-head-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--cyan) 36%, var(--bd));
+  background: color-mix(in srgb, var(--cyan) 12%, var(--panel));
+  color: var(--cyan);
+  white-space: nowrap;
+  flex: none;
+}
+
+.bc-head-count {
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  padding: 1px 5px;
+  border-radius: 999px;
+  border: 1px solid var(--bd);
+  background: var(--panel);
+  color: var(--muted);
+  white-space: nowrap;
+  flex: none;
+}
+.bc-head-count.ok {
+  color: var(--green);
+  border-color: color-mix(in srgb, var(--green) 42%, var(--bd));
+}
+
+/* 检视条目切换器（展开壳顶栏 & 全屏进入面包屑共用） */
+.bc-inspect-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 4px;
+  border-radius: 6px;
+  border: 1px solid var(--bd2);
+  background: var(--panel);
+  pointer-events: auto;
+  flex: 0 1 auto;
+  min-width: 0;
+}
+.bc-inspect-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 20px;
+  min-width: 20px;
+  padding: 0 5px;
+  border: 1px solid var(--bd);
+  border-radius: 4px;
+  background: var(--panel2);
+  color: var(--ink);
+  font-size: 10.5px;
+  cursor: pointer;
+  flex: none;
+}
+.bc-inspect-btn:hover:not(:disabled) {
+  border-color: var(--cyan);
+  color: var(--cyan);
+}
+.bc-inspect-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.bc-inspect-sel {
+  height: 20px;
+  max-width: 170px;
+  min-width: 82px;
+  font-size: 11px;
+  padding: 0 4px;
+  border: 1px solid var(--bd);
+  border-radius: 4px;
+  background: var(--bg2);
+  color: var(--ink);
+  outline: none;
+}
+.bc-inspect-sel:focus {
+  border-color: var(--cyan);
+}
+.bc-inspect-run {
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 4px;
+  border: 1px solid color-mix(in srgb, var(--cyan) 48%, var(--bd));
+  background: color-mix(in srgb, var(--cyan) 14%, var(--panel2));
+  color: var(--ink);
+  font-size: 10.5px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  flex: none;
+}
+.bc-inspect-run:hover:not(:disabled) {
+  border-color: var(--cyan);
+  background: color-mix(in srgb, var(--cyan) 24%, var(--panel2));
+}
+
+/* 收起态卡片 body */
+.bc-collapsed {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px 8px;
+  height: 100%;
+  box-sizing: border-box;
+  overflow: hidden;
+  cursor: default;
+}
+.bc-io-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  align-items: center;
+}
+.bc-io-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 10.5px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  border: 1px solid var(--bd);
+  background: var(--panel2);
+  color: var(--ink);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bc-io-pill.iter {
+  border-color: color-mix(in srgb, var(--cyan) 36%, var(--bd));
+}
+.bc-warn-pill {
+  font-size: 10.5px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  border: 1px solid color-mix(in srgb, var(--yellow) 45%, var(--bd));
+  background: color-mix(in srgb, var(--yellow) 12%, var(--panel));
+  color: var(--ink);
+}
+.bc-prog-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.bc-prog-bar {
+  height: 5px;
+  border-radius: 999px;
+  background: var(--bg2);
+  border: 1px solid var(--bd);
+  overflow: hidden;
+}
+.bc-prog-fill {
+  height: 100%;
+  background: var(--green);
+  transition: width 0.2s var(--ease-out);
+}
+.bc-prog-fill.has-err {
+  background: linear-gradient(90deg, var(--green), var(--orange));
+}
+.bc-prog-meta {
+  display: flex;
+  justify-content: space-between;
+  font-size: 10.5px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.bc-thumbs {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  flex-wrap: nowrap;
+  overflow: hidden;
+  margin-top: auto;
+}
+.bc-thumb-chip {
+  flex: 1 1 0;
+  min-width: 0;
+  max-width: 56px;
+  height: 36px;
+  border-radius: 4px;
+  border: 1px solid var(--bd);
+  background: var(--panel2);
+  color: var(--ink);
+  font-size: 9.5px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  position: relative;
+  cursor: pointer;
+  padding: 2px;
+  text-align: center;
+}
+.bc-thumb-chip:hover {
+  border-color: var(--cyan);
+}
+.bc-thumb-chip.err {
+  border-color: var(--red);
+  color: var(--red);
+}
+.bc-thumb-chip.done {
+  border-color: color-mix(in srgb, var(--green) 50%, var(--bd));
+}
+.bc-thumb-chip img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 2px;
+}
+.bc-thumb-more {
+  font-size: 10px;
+  color: var(--muted);
+  white-space: nowrap;
+  padding: 0 3px;
+}
+
+/* 展开舞台底部的上下文变量提示条 */
+.bc-vars-bar {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: 6px;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--bd);
+  background: color-mix(in srgb, var(--panel) 90%, transparent);
+  color: var(--muted);
+  font-size: 10.5px;
+  pointer-events: auto;
+}
+.bc-var-chip {
+  padding: 1px 5px;
+  border-radius: 4px;
+  border: 1px solid var(--bd2);
+  background: var(--panel2);
+  color: var(--ink);
+  font-family: var(--mono);
+  font-size: 10px;
+  cursor: pointer;
+}
+.bc-var-chip:hover {
+  border-color: var(--cyan);
+  color: var(--cyan);
+}
+
+/* 批量清单节点 (input_batch) */
+.input-batch-body {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  height: 100%;
+  padding: 6px;
+  box-sizing: border-box;
+  overflow: hidden;
+}
+.ib-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  flex: none;
+}
+.ib-mode-tabs {
+  display: inline-flex;
+  border: 1px solid var(--bd);
+  border-radius: 5px;
+  overflow: hidden;
+  background: var(--bg2);
+}
+.ib-mode-tab {
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  font-size: 10.5px;
+  padding: 2px 8px;
+  cursor: pointer;
+}
+.ib-mode-tab.on {
+  background: var(--panel2);
+  color: var(--ink);
+  font-weight: 600;
+}
+.ib-count {
+  font-size: 10.5px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.ib-wired-sec {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 4px 6px;
+  border-radius: 5px;
+  border: 1px solid color-mix(in srgb, var(--cyan) 40%, var(--bd));
+  background: color-mix(in srgb, var(--cyan) 8%, var(--bg2));
+  flex: none;
+}
+.ib-wired-head {
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--cyan);
+}
+.ib-wired-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+}
+.ib-wired-tag {
+  font-size: 10px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  border: 1px solid var(--bd);
+  background: var(--panel);
+  color: var(--muted);
+  max-width: 140px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ib-wired-tag.ready {
+  color: var(--ink);
+  border-color: color-mix(in srgb, var(--cyan) 45%, var(--bd));
+}
+.ib-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-right: 2px;
+}
+.ib-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 5px;
+  border-radius: 5px;
+  border: 1px solid var(--bd);
+  background: var(--panel2);
+  color: var(--ink);
+}
+.ib-row.off {
+  opacity: 0.5;
+}
+.ib-row input[type="checkbox"] {
+  flex: none;
+  margin: 0;
+}
+.ib-title-inp {
+  width: 68px;
+  flex: 0 0 68px;
+  min-width: 0;
+  font-size: 11px;
+  padding: 2px 4px;
+  border: 1px solid var(--bd);
+  border-radius: 4px;
+  background: var(--bg2);
+  color: var(--ink);
+}
+.ib-val-inp {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 11px;
+  padding: 2px 5px;
+  border: 1px solid var(--bd);
+  border-radius: 4px;
+  background: var(--bg2);
+  color: var(--ink);
+}
+.ib-thumb {
+  width: 22px;
+  height: 22px;
+  object-fit: cover;
+  border-radius: 3px;
+  border: 1px solid var(--bd);
+  cursor: pointer;
+  flex: none;
+}
+.ib-file-chip {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 10.5px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ib-row-btn {
+  border: 1px solid var(--bd);
+  background: var(--panel);
+  color: var(--muted);
+  border-radius: 4px;
+  font-size: 10px;
+  padding: 1px 4px;
+  cursor: pointer;
+  flex: none;
+}
+.ib-row-btn:hover {
+  border-color: var(--cyan);
+  color: var(--ink);
+}
+.ib-ops {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  flex: none;
+}
+.ib-table-preview {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  border: 1px solid var(--bd);
+  border-radius: 5px;
+  background: var(--bg2);
+  padding: 4px;
+  font-size: 11px;
+}
+.ib-table-preview table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.ib-table-preview th,
+.ib-table-preview td {
+  border-bottom: 1px solid var(--bd);
+  padding: 3px 5px;
+  text-align: left;
+  max-width: 110px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ib-table-preview th {
+  color: var(--muted);
+  font-weight: 600;
+}
+
+/* 常驻「批量清单大表」编辑浮层（遵循 persistent 规范） */
+.bc-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 910;
+  background: color-mix(in srgb, var(--bg) 62%, transparent);
+  backdrop-filter: blur(2px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 18px;
+}
+.bc-overlay[hidden] {
+  display: none !important;
+}
+.bc-modal {
+  width: min(1080px, 94vw);
+  height: min(82vh, 820px);
+  display: flex;
+  flex-direction: column;
+  background: var(--panel);
+  color: var(--ink);
+  border: 1px solid var(--bd2);
+  border-radius: 12px;
+  box-shadow: var(--shadow-pop);
+  overflow: hidden;
+}
+.bc-modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--bd);
+  background: var(--panel2);
+}
+.bc-modal-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.bc-modal-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.bc-modal-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.bc-modal-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+.bc-modal-table th,
+.bc-modal-table td {
+  border: 1px solid var(--bd);
+  padding: 5px 6px;
+  vertical-align: middle;
+}
+.bc-modal-table th {
+  background: var(--panel2);
+  color: var(--muted);
+  font-weight: 600;
+  text-align: left;
+}
+.bc-modal-table input[type="text"],
+.bc-modal-table textarea {
+  width: 100%;
+  box-sizing: border-box;
+  border: 1px solid var(--bd);
+  border-radius: 4px;
+  background: var(--bg2);
+  color: var(--ink);
+  padding: 4px 6px;
+  font-size: 12px;
+}
+
+/* 设置窗内部端口编辑表 */
+.bc-set-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+}
+.bc-set-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border: 1px solid var(--bd);
+  border-radius: 6px;
+  background: var(--panel2);
+}
+.bc-set-row input[type="text"],
+.bc-set-row select {
+  padding: 3px 6px;
+  font-size: 12px;
+  border: 1px solid var(--bd);
+  border-radius: 4px;
+  background: var(--bg2);
+  color: var(--ink);
+}
+
+/* 双轨批量连线与中点数量胶囊 */
+path.fn-edge-ring.batch-wire {
+  stroke: var(--cyan);
+  stroke-width: 6px;
+  opacity: 0.82;
+}
+path.fn-edge.batch-wire {
+  stroke: var(--bg);
+  stroke-width: 2px;
+  opacity: 0.96;
+}
+path.fn-edge.batch-wire:hover {
+  stroke: var(--cyan2);
+}
+path.fn-edge.batch-wire.sel {
+  stroke: var(--orange);
+  stroke-width: 2.4px;
+}
+path.fn-edge-ring.batch-wire.sel {
+  stroke: color-mix(in srgb, var(--orange) 65%, transparent);
+  stroke-width: 7px;
+  opacity: 0.9;
+}
+.batch-wire-badge {
+  pointer-events: none;
+}
+.batch-wire-badge-bg {
+  fill: var(--panel);
+  stroke: var(--cyan);
+  stroke-width: 1.2px;
+}
+.batch-wire-badge.done .batch-wire-badge-bg {
+  stroke: var(--green);
+}
+.batch-wire-badge.partial .batch-wire-badge-bg {
+  stroke: var(--amber);
+}
+.batch-wire-badge.empty .batch-wire-badge-bg {
+  stroke: var(--bd2);
+}
+.batch-wire-badge-txt {
+  fill: var(--ink);
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 700;
+  text-anchor: middle;
+  dominant-baseline: central;
+}
+.batch-wire-badge.done .batch-wire-badge-txt {
+  fill: var(--green);
+}
+.batch-wire-badge.partial .batch-wire-badge-txt {
+  fill: var(--amber);
+}
+
+/* 并发胶囊与过期 (stale) 状态 */
+.bc-conc-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--bd2);
+  background: var(--bg2);
+  color: var(--muted);
+  font-size: 10px;
+  font-family: var(--mono);
+  white-space: nowrap;
+  flex: none;
+}
+.bc-thumb-chip.stale {
+  border-color: var(--amber);
+  color: var(--amber);
+  background: color-mix(in srgb, var(--amber) 12%, var(--bg2));
+}
+
+/* ── 常驻批量结果工作台 (Phase 3) ─────────────────────────────────────── */
+.bc-wb-btn {
+  flex: none;
+}
+.bc-wb-overlay {
+  z-index: 9520;
+}
+.bc-wb-modal {
+  width: min(1140px, 95vw);
+  height: min(84vh, 820px);
+}
+.bc-wb-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--bd);
+  background: var(--bg2);
+  flex: none;
+}
+.bc-wb-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+}
+.bc-wb-filter {
+  border: 1px solid var(--bd);
+  background: var(--panel2);
+  color: var(--muted);
+  border-radius: 999px;
+  padding: 3px 9px;
+  font-size: 11px;
+  cursor: pointer;
+}
+.bc-wb-filter.on {
+  border-color: var(--cyan);
+  color: var(--ink);
+  background: color-mix(in srgb, var(--cyan) 16%, var(--panel));
+  font-weight: 600;
+}
+.bc-wb-views {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.bc-wb-grid {
+  display: grid;
+  gap: 10px;
+  align-items: start;
+}
+.bc-wb-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border-radius: 8px;
+  border: 1px solid var(--bd);
+  background: var(--panel2);
+  color: var(--ink);
+}
+.bc-wb-card.rejected {
+  opacity: 0.62;
+  border-style: dashed;
+}
+.bc-wb-card.err {
+  border-color: color-mix(in srgb, var(--red) 60%, var(--bd));
+}
+.bc-wb-card.stale {
+  border-color: color-mix(in srgb, var(--amber) 65%, var(--bd));
+}
+.bc-wb-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.bc-wb-card-left {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.bc-wb-card-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bc-wb-accept {
+  border: 1px solid var(--bd2);
+  background: var(--bg2);
+  color: var(--muted);
+  border-radius: 5px;
+  padding: 2px 7px;
+  font-size: 11px;
+  cursor: pointer;
+  flex: none;
+}
+.bc-wb-accept.on {
+  border-color: var(--green);
+  color: var(--green);
+  background: color-mix(in srgb, var(--green) 14%, var(--panel));
+  font-weight: 600;
+}
+.bc-override-pill {
+  font-size: 10px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  border: 1px solid color-mix(in srgb, var(--cyan) 50%, var(--bd));
+  color: var(--cyan);
+  background: color-mix(in srgb, var(--cyan) 12%, var(--panel));
+  flex: none;
+}
+.bc-wb-preview {
+  min-height: 78px;
+  max-height: 180px;
+  overflow: auto;
+  border: 1px solid var(--bd);
+  border-radius: 6px;
+  background: var(--bg2);
+  padding: 6px 8px;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--ink);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.bc-wb-preview img {
+  display: block;
+  max-width: 100%;
+  max-height: 164px;
+  margin: 0 auto;
+  border-radius: 4px;
+  object-fit: contain;
+}
+.bc-wb-errbox {
+  color: var(--red);
+  font-size: 11.5px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.bc-wb-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+.bc-wb-tune-box {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 7px;
+  border-radius: 6px;
+  border: 1px solid color-mix(in srgb, var(--cyan) 45%, var(--bd));
+  background: var(--bg2);
+}
+.bc-wb-tune-box label {
+  font-size: 10.5px;
+  color: var(--muted);
+}
+.bc-wb-tune-box textarea,
+.bc-wb-tune-box input {
+  width: 100%;
+  box-sizing: border-box;
+  border: 1px solid var(--bd);
+  border-radius: 4px;
+  background: var(--panel);
+  color: var(--ink);
+  padding: 4px 6px;
+  font-size: 11.5px;
+}
+.bc-wb-compare {
+  display: grid;
+  gap: 10px;
+  align-items: stretch;
+}
+.bc-wb-compare .bc-wb-preview {
+  max-height: 360px;
+}
+.bc-wb-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+.bc-wb-table th,
+.bc-wb-table td {
+  border: 1px solid var(--bd);
+  padding: 6px 8px;
+  vertical-align: top;
+}
+.bc-wb-table th {
+  background: var(--panel2);
+  color: var(--muted);
+  font-weight: 600;
+  text-align: left;
+}
+.bc-wb-cell-text {
+  max-height: 110px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: var(--ink);
+}
+
+/* 旧版批量节点兼容迁移提示条 */
+.bc-legacy-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 4px 8px;
+  margin-bottom: 6px;
+  border-radius: 6px;
+  border: 1px solid color-mix(in srgb, var(--amber) 55%, var(--bd));
+  background: color-mix(in srgb, var(--amber) 14%, var(--panel));
+  color: var(--ink);
+  font-size: 11px;
+  flex: none;
+}
+.bc-legacy-bar .bc-legacy-btn {
+  border: 1px solid var(--amber);
+  background: var(--bg2);
+  color: var(--amber);
+  border-radius: 4px;
+  padding: 2px 7px;
+  font-size: 10.5px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.bc-legacy-bar .bc-legacy-btn:hover {
+  background: color-mix(in srgb, var(--amber) 20%, var(--panel));
+}

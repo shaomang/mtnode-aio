@@ -544,7 +544,9 @@ async function installProject(opts) {
     appendInstallLog("[host] failed: " + msg);
     appendConsole("[install] log: " + installLogPath());
     emitProgress({ phase: "install", step: "error", message: msg.slice(0, 300), error: true });
-    reportErr(msg.split(":")[0].slice(0, 60), "安装失败：" + msg.slice(0, 500), { phase: "install", installDir });
+    if (msg !== "cancelled") {
+      reportErr(msg.split(":")[0].slice(0, 60), "安装失败：" + msg.slice(0, 500), { phase: "install", installDir });
+    }
     installHost.finishPluginInstall({
       id: PLUGIN_ID,
       ok: false,

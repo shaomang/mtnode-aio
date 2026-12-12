@@ -131,9 +131,9 @@ const MODELS_LOW_VRAM = {
   vaeVideo: "minimax_h3_video_vae_int8_convrot.safetensors",
 };
 
-const DEFAULT_RESERVE_VRAM_GB = 1.5;
-const DEFAULT_VRAM_HEADROOM_GB = 2;
-const OPT_VRAM_PROFILE_VER = 3;
+const DEFAULT_RESERVE_VRAM_GB = 1;
+const DEFAULT_VRAM_HEADROOM_GB = 1.5;
+const OPT_VRAM_PROFILE_VER = 4;
 
 const RATIOS = {
   "16:9": [1280, 704], /* 24G 安全上限（4090 实测：1344×768 必卡死，1280×704 安全） */
@@ -224,7 +224,7 @@ const POST_UPSCALE_SCALES = [2, 4];
  * UpscaleModelLoader / ImageUpscaleWithModelBatched 没有这两个输入），
  * 只在这里换算成 per_batch：lowVram 强制 1。 */
 const POST_SAFE_DEFAULTS = {
-  upscale: { model: POST_MODELS.upscale, scale: 4, targetLongSide: 3840, perBatch: 1, tile: 0, lowVram: true },
+  upscale: { model: POST_MODELS.upscaleX2, scale: 2, targetLongSide: 3840, perBatch: 1, tile: 0, lowVram: true },
   interp: { multiplier: 2, clearCacheEvery: 2, batchSize: 1, scaleFactor: 1.0 },
 };
 const POST_TARGET_LONG_SIDE_MIN = 1280;
@@ -291,8 +291,8 @@ const POST_RIFE_WEIGHT_PREFERENCE = ["rife49.pth", "rife47.pth", "rife417.pth", 
 const POST_STREAM_DEFAULT_TILE = 512;
 const POST_STREAM_DEFAULT_OVERLAP = 16;
 const POST_STREAM_DEFAULT_CRF = 17;
-const POST_STREAM_DEFAULT_PRESET = "medium";
-/** fp16 前向的显存下限（GB）：小于它落 fp32（宿主量不到显存时按 lowVram 档算，见 resolvePostOptions） */
+const POST_STREAM_DEFAULT_PRESET = "fast";
+/** fp16 前向的显存下限（GB）：仅作小显存分块判定参考（CUDA 一律默认 fp16 更省显存且更快） */
 const POST_STREAM_MIN_FP16_VRAM_GB = 6;
 
 /** 源分辨率 → 目标长边像素（按比例，取偶） */
@@ -1041,6 +1041,9 @@ function runStreamUpscaleJob(job) {
   const j = job || {};
   const nodeId = String(j.nodeId || "");
   return new Promise((resolve, reject) => {
+    const tileNum = Number(j.tile);
+    const tileArg = Number.isFinite(tileNum) && tileNum > 0 ? Math.max(64, Math.round(tileNum)) : 0;
+    const batchArg = Math.max(0, Math.min(16, Math.round(Number(j.batchSize) || 0)));
     const args = [
       String(j.script),
       "--input",
@@ -1050,15 +1053,19 @@ function runStreamUpscaleJob(job) {
       "--model",
       String(j.modelPath || ""),
       "--scale",
-      String(Math.round(Number(j.scale) || 4)),
+      String(Math.round(Number(j.scale) || 2)),
       "--target-long-side",
       String(Math.max(0, Math.round(Number(j.targetLongSide) || 0))),
       "--tile",
-      String(Math.max(64, Math.round(Number(j.tile) || POST_STREAM_DEFAULT_TILE))),
+      String(tileArg),
       "--overlap",
       String(Math.max(0, Math.round(Number(j.overlap) || 0))),
+      "--batch-size",
+      String(batchArg),
       "--precision",
       String(j.precision || "fp16"),
+      "--codec",
+      String(j.codec || "auto"),
       "--crf",
       String(Math.max(0, Math.round(Number(j.crf) || POST_STREAM_DEFAULT_CRF))),
       "--preset",
@@ -1127,6 +1134,9 @@ function runStreamUpscaleJob(job) {
       }
       if (!ev || typeof ev !== "object") return;
       if (ev.type === "meta") {
+        const tileText = Number(ev.tile) > 0 ? "tile " + ev.tile : "整帧";
+        const batchText = Number(ev.batchSize) > 1 ? " · batch " + ev.batchSize : "";
+        const codecText = ev.codec ? " · " + ev.codec : "";
         appendConsole(
           "[post] 流式超分启动：" +
             ev.sourceWidth +
@@ -1140,8 +1150,10 @@ function runStreamUpscaleJob(job) {
             String(ev.device || "") +
             " / " +
             String(ev.precision || "") +
-            " · tile " +
-            ev.tile +
+            " · " +
+            tileText +
+            batchText +
+            codecText +
             " · 音轨 " +
             (ev.audio ? "直拷" : "无"),
         );
@@ -1159,8 +1171,8 @@ function runStreamUpscaleJob(job) {
             ev.outHeight +
             " · " +
             String(ev.device || "") +
-            " · tile " +
-            ev.tile,
+            " · " +
+            tileText,
           pct: 2,
         });
       } else if (ev.type === "progress") {
@@ -1514,6 +1526,8 @@ let installCancel = false;
 let gpuTimer = null;
 /** @type {import('child_process').ChildProcess|null} */
 let backendProc = null;
+let backendStopSeq = 0;
+let ramRecycleTimer = null;
 /** @type {{ nodeId: string, abort?: boolean, promptId?: string, req?: import('http').ClientRequest|null }|null} */
 let activeGenerate = null;
 
@@ -1674,22 +1688,24 @@ function defaultConfig() {
     cudaPython: "",
     wantRunning: false,
     optVramProfileVer: OPT_VRAM_PROFILE_VER,
-    /* 16G / 24G 防卡死与启动优化（RTX 4090 15.1G 实测校验）：
+    /* 16G / 24G 防卡死与启动优化（24G 目标 18–20G Resident + 高速 DMA）：
      *  · optDisableDynamicVram：默认 false（保持 ComfyUI 0.34+ comfy-aimdo 动态显存开启）。
      *    Windows WDDM 下 torch.cuda.mem_get_info() 看不到其它进程占用的显存，关掉 DynamicVRAM
      *    会导致旧 ModelPatcher 误以为全卡空闲而把 DiT 硬塞进 WDDM 共享内存，卡死在节点 15
      *    （SamplerCustomAdvanced 0/20，GPU 功耗跌至 ~120W）。开启 DynamicVRAM 后 comfy-aimdo
-     *    通过 NVML 实时感知全卡显存压力 + 配合采样前 VRAM_Debug 卸模型，15G 空闲即可 3.5s/it 稳跑。
-     *  · optVramHeadroomGb：配合 DynamicVRAM 传 --vram-headroom（默认 2G），让 comfy-aimdo
-     *    计入其它程序占用的显存并始终保留至少 2G 真实空闲显存，彻底杜绝 WDDM 共享内存溢出。
+     *    通过 NVML 实时感知全卡显存压力 + 配合采样前 VRAM_Debug 卸模型，稳定吃满目标显存预算。
+     *  · optVramHeadroomGb：配合 DynamicVRAM 传 --vram-headroom（默认 1.5G），让 comfy-aimdo
+     *    计入其它程序占用的显存并保留足够安全余量，避免 WDDM 共享内存溢出同时保持高权重驻留。
      *  · optDisableComfyCompiler：关闭 aimdo 内存图编译与 CUDA Graph 录制（默认开），避免
      *    malloc_graph 死锁 / 图打断与 Windows 栈溢出。
-     *  · optReserveVramGb：预留安全垫，默认 1.5G；若用户手动勾选 --disable-dynamic-vram，
+     *  · optDisablePinnedMemory：默认 false（启用 comfy-aimdo Pinned DMA，Windows 下由 ComfyUI
+     *    自动封顶至物理内存 40%）；显著加快 DynamicVRAM 权重交换与多 LoRA 流式传输。
+     *  · optReserveVramGb：预留安全垫，默认 1G；若用户手动勾选 --disable-dynamic-vram，
      *    启动时会自动叠加当前其它进程已占用的显存，防止旧分配器溢出 WDDM。
      *  · optExpandableSegments：仅配合 --disable-cuda-malloc 有效，cu130 默认关闭。 */
     optDisableDynamicVram: false,
     optDisableComfyCompiler: true,
-    optDisablePinnedMemory: true,
+    optDisablePinnedMemory: false,
     optFp16Intermediates: true,
     optExpandableSegments: false,
     optReserveVramGb: DEFAULT_RESERVE_VRAM_GB,
@@ -1726,6 +1742,13 @@ function loadConfig() {
     if (prevVer < 3) {
       if (raw.optDisableDynamicVram === true) cfg.optDisableDynamicVram = false;
       if (raw.optVramHeadroomGb == null) cfg.optVramHeadroomGb = DEFAULT_VRAM_HEADROOM_GB;
+    }
+    if (prevVer < 4) {
+      if (raw.optDisablePinnedMemory === true && os.totalmem() >= 24 * 1024 * 1024 * 1024) {
+        cfg.optDisablePinnedMemory = false;
+      }
+      if (raw.optVramHeadroomGb === 2) cfg.optVramHeadroomGb = DEFAULT_VRAM_HEADROOM_GB;
+      if (raw.optReserveVramGb === 1.5) cfg.optReserveVramGb = DEFAULT_RESERVE_VRAM_GB;
     }
     cfg.optVramProfileVer = OPT_VRAM_PROFILE_VER;
   }
@@ -1925,6 +1948,12 @@ function emitProgress(ev) {
  * 这里把同一次失败送到报错总线，让主窗口出一份带日志尾部的报告（总线内部吞异常）。
  * extra 里可带 phase / nodeId / workflowId（= 画布 id），报告靠它归因到出问题的节点。
  */
+function isCancelLikeErr(err) {
+  const s = String(err || "").trim();
+  return /^(cancelled|canceled|stopped|user_cancel|user_stopped|aborted)$/i.test(s) ||
+    /已取消|用户主动停止|后端已被主动停止|execution interrupted/i.test(s);
+}
+
 function reportErr(code, message, extra) {
   try {
     pluginErrors.reportPluginError(
@@ -3058,9 +3087,8 @@ async function agentInstallByAgent(opts) {
         dsh.cancel({ reqId });
       } catch {}
       installing = false;
-      emitProgress({ phase: "install", step: "error", message: "cancelled", pct: 0, error: true });
-      reportErr("cancelled", "安装已取消", { phase: "install" });
-      return { ok: false, error: "cancelled" };
+      emitProgress({ phase: "install", step: "error", message: "cancelled", pct: 0, cancelled: true });
+      return { ok: false, error: "cancelled", cancelled: true };
     }
     const sig = projectSignals(installDir);
     let marked = false;
@@ -3422,6 +3450,11 @@ function findListeningPid(listenPort) {
 }
 
 async function stopBackend() {
+  backendStopSeq++;
+  if (ramRecycleTimer) {
+    clearTimeout(ramRecycleTimer);
+    ramRecycleTimer = null;
+  }
   const cfg = loadConfig();
   const port = Number(cfg.port) || DEFAULT_PORT;
   const meta = loadPidMeta();
@@ -3470,11 +3503,19 @@ async function recycleBackendForRam(reason) {
   if (refreshStaleLock() || activeGenerate) return false; /* 二次确认：刚又有任务进来了 */
   appendConsole("[mem] 内存护栏：回收后端进程" + (reason ? " —— " + reason : ""));
   await stopBackend();
+  const stopSeqAfter = backendStopSeq;
   saveConfig({ wantRunning: !!cfg.wantRunning, lastRecycleAt: Date.now() });
   if (!cfg.wantRunning) return true;
-  setTimeout(() => {
+  if (ramRecycleTimer) {
+    clearTimeout(ramRecycleTimer);
+    ramRecycleTimer = null;
+  }
+  ramRecycleTimer = setTimeout(() => {
+    ramRecycleTimer = null;
+    if (backendStopSeq !== stopSeqAfter) return;
     startBackend()
       .then((r) => {
+        if (r && r.cancelled) return;
         appendConsole(
           r && r.ok
             ? "[mem] 后端已重启待命 :" + (Number(r.port) || port) + "（内存已回收，下次任务直接复用）"
@@ -3524,8 +3565,12 @@ async function ensureBackendReadyForJob() {  /* ① 先用后端自己报的内�
       }
     }
   }
+  const stopSeq0 = backendStopSeq;
   const started = await startBackend();
   if (!started || !started.ok) {
+    if ((started && started.cancelled) || backendStopSeq !== stopSeq0) {
+      return { ok: false, error: "stopped", cancelled: true, message: "后端已被主动停止" };
+    }
     const err = (started && started.error) || "backend_start_failed";
     const detail = String((started && started.message) || "");
     reportErr(err, detail || err, { phase: "job" });
@@ -3540,11 +3585,17 @@ async function ensureBackendReadyForJob() {  /* ① 先用后端自己报的内�
   const deadline = Date.now() + 300000;
   appendConsole("[job] waiting for comfy on :" + port);
   while (Date.now() < deadline) {
+    if (backendStopSeq !== stopSeq0) {
+      return { ok: false, error: "stopped", cancelled: true, message: "后端已被主动停止" };
+    }
     if (await probeComfy(port)) {
       appendConsole("[job] comfy ready :" + port);
       return { ok: true, port };
     }
     await sleep(2000);
+    if (backendStopSeq !== stopSeq0) {
+      return { ok: false, error: "stopped", cancelled: true, message: "后端已被主动停止" };
+    }
     const meta = loadPidMeta();
     if (meta && meta.pid && !isAlivePid(meta.pid) && !meta.external) {
       const snip = lastConsoleErrorSnippet(1800);
@@ -3572,6 +3623,7 @@ async function ensureBackendReadyForJob() {  /* ① 先用后端自己报的内�
 }
 
 async function startBackend() {
+  const stopSeq0 = backendStopSeq;
   const cfg = loadConfig();
   const safe = isSafeInstallDir(cfg.installDir);
   if (!safe.ok) {
@@ -3638,16 +3690,25 @@ async function startBackend() {
     const waitUntil = Date.now() + 300000;
     appendConsole("backend pid alive, waiting for comfy :" + port);
     while (Date.now() < waitUntil) {
+      if (backendStopSeq !== stopSeq0) {
+        return { ok: false, error: "stopped", cancelled: true, message: "后端已被主动停止" };
+      }
       if (await probeComfy(port)) {
         appendConsole("comfy ready (reused pid) :" + port);
         return { ok: true, reused: true, port, pid: meta.pid };
       }
       await sleep(2000);
+      if (backendStopSeq !== stopSeq0) {
+        return { ok: false, error: "stopped", cancelled: true, message: "后端已被主动停止" };
+      }
       if (!isAlivePid(meta.pid)) {
         appendConsole("backend pid died while waiting for comfy");
         clearPidMeta();
         break;
       }
+    }
+    if (backendStopSeq !== stopSeq0) {
+      return { ok: false, error: "stopped", cancelled: true, message: "后端已被主动停止" };
     }
     if (await probeComfy(port)) {
       return { ok: true, reused: true, port, pid: meta.pid };
@@ -3690,7 +3751,7 @@ async function startBackend() {
   const disableDynamic = cfg.optDisableDynamicVram === true;
   if (disableDynamic) args.push("--disable-dynamic-vram");
   if (cfg.optDisableComfyCompiler !== false) args.push("--disable-comfy-compiler");
-  if (cfg.optDisablePinnedMemory !== false) args.push("--disable-pinned-memory");
+  if (cfg.optDisablePinnedMemory === true) args.push("--disable-pinned-memory");
   if (cfg.optFp16Intermediates !== false) args.push("--fp16-intermediates");
   let reserveGb = normalizeReserveVramGb(cfg.optReserveVramGb);
   if (disableDynamic) {
@@ -3777,11 +3838,19 @@ async function startBackend() {
 
   const deadline = Date.now() + 300000;
   while (Date.now() < deadline) {
+    if (backendStopSeq !== stopSeq0) {
+      appendConsole("[start] backend stopped intentionally during startup");
+      return { ok: false, error: "stopped", cancelled: true, message: "后端已被主动停止" };
+    }
     if (await probeComfy(port)) {
       appendConsole("comfy ready :" + port);
       return { ok: true, pid: child.pid, port };
     }
     await sleep(2000);
+    if (backendStopSeq !== stopSeq0) {
+      appendConsole("[start] backend stopped intentionally during startup");
+      return { ok: false, error: "stopped", cancelled: true, message: "后端已被主动停止" };
+    }
     if (!isAlivePid(child.pid)) {
       clearPidMeta();
       const snip = lastConsoleErrorSnippet(1800);
@@ -4120,7 +4189,10 @@ function buildH3Workflow(params, uploaded, notes) {
     nodes[h3Node] = w("MiniMaxH3ImageToVideo", h3Inputs);
   }
 
-  /* 24G 优化链（均可关，默认开）：Easy → Shift → LowVRAM → ChunkFFN → Sage
+  /* 24G 优化链（均可关，默认开）：Easy → Shift → (LowVRAM 或 Sol-Attn) → ChunkFFN → Sage
+   * 注意：ComfyUI 原生 BlockSparseAttention 通过 double_block 传 attention= 参数，与 KJNodes 的
+   * MiniMaxLowVRAMAttention（minimax_block_lowmem_forward 不接收 attention= 且自带 4K qkv chunk）冲突，
+   * 开启 Sol-Attn 稀疏注意力时必须跳过 MiniMaxLowVRAMAttention，两者不可并存。
    * TeaCache 已移除（仅保留 EasyCache 步缓存） */
   if (params.optEasyCache !== false) {
     const easyNode = String(id++);
@@ -4142,11 +4214,12 @@ function buildH3Workflow(params, uploaded, notes) {
   });
   modelOut = shiftNode;
 
-  if (params.optLowVramAttn !== false) {
+  const useSparseAttn = params.optSparseAttn === true;
+  if (!useSparseAttn && params.optLowVramAttn !== false) {
     const lowNode = String(id++);
     nodes[lowNode] = w("MiniMaxLowVRAMAttention", {
       model: link(modelOut, 0),
-      head_chunks: Math.max(1, Number(params.lowVramHeadChunks) || 4),
+      head_chunks: Math.max(1, Number(params.lowVramHeadChunks) || 2),
     });
     modelOut = lowNode;
   }
@@ -4156,7 +4229,10 @@ function buildH3Workflow(params, uploaded, notes) {
     nodes[chunkNode] = w("MiniMaxChunkFeedForward", {
       model: link(modelOut, 0),
       chunks: Math.max(1, Number(params.chunkFfnChunks) || 2),
-      seq_threshold: Math.max(256, Number(params.chunkFfnSeqThreshold) || 4096),
+      seq_threshold: Math.max(
+        256,
+        Number(params.chunkFfnSeqThreshold) || (useSparseAttn ? 24576 : 16384),
+      ),
     });
     modelOut = chunkNode;
   }
@@ -4173,6 +4249,28 @@ function buildH3Workflow(params, uploaded, notes) {
       allow_compile: !!params.sageCompile,
     });
     modelForGuider = sageNode;
+  }
+  if (useSparseAttn) {
+    const sparseNode = String(id++);
+    nodes[sparseNode] = w("BlockSparseAttention", {
+      model: link(modelForGuider, 0),
+      selection: "Sol-Attn (adaptive tau)",
+      "selection.tau": clampNum(params.sparseAttnTau, 0.5, 3.0, 1.3),
+      start_percent: clampNum(params.sparseAttnStart, 0, 1, 0.2),
+      end_percent: clampNum(params.sparseAttnEnd, 0, 1, 1.0),
+      dense_blocks: String(params.sparseAttnDenseBlocks || ""),
+      min_tokens: Math.max(
+        0,
+        Math.round(params.sparseAttnMinTokens != null ? Number(params.sparseAttnMinTokens) : 12288),
+      ),
+      extra_tokens: Math.max(
+        0,
+        Math.min(256, Math.round(params.sparseAttnExtraTokens != null ? Number(params.sparseAttnExtraTokens) : 256)),
+      ),
+      sink_conditioning: String(params.sparseAttnSink || "exact_kv_and_rows"),
+      verbose: false,
+    });
+    modelForGuider = sparseNode;
   }
 
   const noiseNode = String(id++);
@@ -4308,20 +4406,14 @@ function resolveUpscaleModelForComfy(comfy, raw) {
   return { model: wanted, available: files };
 }
 
-/** 归一化后处理参数：24G 安全档默认（超分逐帧、RIFE 低显存）。 */
+/** 归一化后处理参数：CUDA 一律默认 fp16（半精度：显存减半、RTX Tensor Core 提速 3–4×）。 */
 function resolvePostOptions(kind, raw) {
   const o = raw && typeof raw === "object" ? raw : {};
   if (kind === "interp") {
     const d = POST_SAFE_DEFAULTS.interp;
-    /* 流式补帧档参数（图档不使用 engine / precision / maxLongSide，写进去也不影响旧链）：
-     * precision：默认 fp16；lowVram 档或宿主报来显存偏小（< POST_STREAM_MIN_FP16_VRAM_GB）时落 fp32。
-     * maxLongSide：沿用节点已有值，0 = 不预缩放（补帧不改分辨率；显式给出时才先缩，省显存）。 */
     const lowVram = o.lowVram !== false; /* 默认开 */
-    const vramGb = Number(o.vramGb) > 0 ? Number(o.vramGb) : null;
-    const smallVram = vramGb != null && vramGb < POST_STREAM_MIN_FP16_VRAM_GB;
     const precReq = String(o.precision || "").toLowerCase();
-    const precision =
-      precReq === "fp16" || precReq === "fp32" ? precReq : lowVram || smallVram ? "fp32" : "fp16";
+    const precision = precReq === "fp32" ? "fp32" : "fp16";
     return {
       multiplier: Math.max(1, Math.min(4, Math.round(Number(o.multiplier) || d.multiplier))),
       clearCacheEvery: Math.max(
@@ -4341,30 +4433,28 @@ function resolvePostOptions(kind, raw) {
   const d = POST_SAFE_DEFAULTS.upscale;
   const lowVram = o.lowVram !== false; /* 默认开 */
   const perBatchReq = Math.max(1, Math.round(Number(o.perBatch) || d.perBatch));
-  /* ── 流式档参数（图档不使用 tile / overlap / precision，写进去也不影响旧链） ──
-   * tile：沿用节点已有 node.tile；未指定（0）时用默认 512 —— 新链的内存只跟 tile 有关。
-   * precision：默认 fp16；lowVram 档或宿主报来显存偏小（< POST_STREAM_MIN_FP16_VRAM_GB）时
-   *   落 fp32，并把「未显式指定」的 tile 减半 —— 显存紧的机器优先跑得起来，而不是跑得快。 */
+  const scale = normalizeUpscaleScale(o.scale != null ? o.scale : d.scale);
+  /* tile：0 = 按空闲显存自动决定整帧直通（20G 显存下自动整帧 + 多帧批处理）；
+   * <10G 小显存未指定 tile 时才默认回落 512 分块；用户显式指定 tile>0 时原样保留。 */
   const tileReq = Math.max(0, Math.round(Number(o.tile) || 0));
   const vramGb = Number(o.vramGb) > 0 ? Number(o.vramGb) : null;
-  const smallVram = vramGb != null && vramGb < POST_STREAM_MIN_FP16_VRAM_GB;
-  const wantFp32 = lowVram || smallVram;
+  const smallVram = vramGb != null && vramGb < 10;
   const precReq = String(o.precision || "").toLowerCase();
-  const precision =
-    precReq === "fp16" || precReq === "fp32" ? precReq : wantFp32 ? "fp32" : "fp16";
-  const streamTile = tileReq > 0 ? tileReq : POST_STREAM_DEFAULT_TILE;
-  const tile =
-    tileReq > 0 ? tileReq : wantFp32 ? Math.max(64, Math.round(streamTile / 2)) : streamTile;
+  const precision = precReq === "fp32" ? "fp32" : "fp16";
+  const tile = tileReq > 0 ? tileReq : smallVram ? POST_STREAM_DEFAULT_TILE : 0;
+  const batchSize = Math.max(0, Math.min(16, Math.round(Number(o.batchSize) || 0)));
+  const defaultModel = scale === 4 ? POST_MODELS.upscale : d.model;
   return {
-    model: normalizeUpscaleModelName(o.model || d.model),
-    /* 倍率：2 = 输出只放大 2 倍（更省内存；有原生 x2 权重就顺手用），4 = x4 原生 */
-    scale: normalizeUpscaleScale(o.scale != null ? o.scale : d.scale),
+    model: normalizeUpscaleModelName(o.model || defaultModel),
+    /* 倍率：2 = 输出只放大 2 倍（默认推荐，更快更省显存），4 = x4 原生 */
+    scale,
     targetLongSide: Math.max(
       POST_TARGET_LONG_SIDE_MIN,
       Math.round(Number(o.targetLongSide) || d.targetLongSide),
     ),
     perBatch: lowVram ? 1 : perBatchReq,
     tile: tile,
+    batchSize: batchSize,
     overlap: Math.max(0, Math.round(Number(o.overlap) || POST_STREAM_DEFAULT_OVERLAP)),
     precision: precision,
     /* 引擎意向：'stream'（默认，内存与时长无关）/ 'graph'（显式要旧链）。
@@ -4374,19 +4464,16 @@ function resolvePostOptions(kind, raw) {
   };
 }
 
-/** OOM 自动降一档：流式 = tile 减半 + 精度 fp32（超分）/ 精度 fp32（补帧，倍率不动）；图 = 压低目标长边并强制逐帧；补帧退回 2x + 最小缓存。 */
+/** OOM 自动降一档：流式超分 = 保持 fp16 + batch 降为 1 + 缩小分块（绝不切 fp32，因为 fp32 显存翻倍！）。 */
 function downgradePostOptions(kind, opts) {
   if (kind === "interp") {
-    /* 流式补帧档：常驻内存只与相邻两帧 + 模型有关，与时长无关 —— 降档只落 fp32
-     * （精度减半 = 激活/权重占用减半），显式给过 maxLongSide 再顺手降一档，
-     * multiplier 不动（用户要的倍率不该被内存策略白降）。图档保持原口径一字未改。 */
     if (String(opts.engine || "") === "stream") {
       const cur = Math.max(0, Math.round(Number(opts.maxLongSide) || 0));
       const nextLong =
         cur > 0 ? Math.max(640, Math.round((cur * 0.75) / 2) * 2) : 0;
       return Object.assign({}, opts, {
         engine: "stream",
-        precision: "fp32",
+        precision: "fp16",
         maxLongSide: nextLong,
       });
     }
@@ -4397,13 +4484,13 @@ function downgradePostOptions(kind, opts) {
       scaleFactor: opts.scaleFactor,
     };
   }
-  /* 流式档：内存 / 显存都只跟 tile 与精度有关，与目标长边无关（时长也不影响），
-   * 所以降档只做「tile 减半 + fp32」，不再动 targetLongSide / scale —— 画质不被白降。 */
   if (String(opts.engine || "") === "stream") {
+    const curTile = Number(opts.tile) || 0;
     return Object.assign({}, opts, {
       engine: "stream",
-      tile: Math.max(64, Math.round((Number(opts.tile) || POST_STREAM_DEFAULT_TILE) / 2)),
-      precision: "fp32",
+      tile: curTile > 0 ? Math.max(64, Math.round(curTile / 2)) : POST_STREAM_DEFAULT_TILE,
+      batchSize: 1,
+      precision: "fp16",
     });
   }
   return {
@@ -4491,8 +4578,12 @@ function buildPostWorkflow(params) {
       framesLink = link(preNode, 0);
     }
     const upModelNode = String(id++);
+    const upScale = normalizeUpscaleScale(
+      up.scale != null ? up.scale : POST_SAFE_DEFAULTS.upscale.scale,
+    );
+    const defaultUpModel = upScale === 4 ? POST_MODELS.upscale : POST_MODELS.upscaleX2;
     nodes[upModelNode] = w("UpscaleModelLoader", {
-      model_name: normalizeUpscaleModelName(up.model || POST_MODELS.upscale),
+      model_name: normalizeUpscaleModelName(up.model || defaultUpModel),
     });
     const upNode = String(id++);
     nodes[upNode] = w("ImageUpscaleWithModelBatched", {
@@ -4595,6 +4686,10 @@ async function postProcessVideo(params) {
   const warmSeq0 = warmSlot.seq;
   /* 这一单成没成：成功才保持常驻（连续处理不重载），失败 / 取消一律释放残留 */
   let jobOk = false;
+  const isSandbox = req.sandboxMode === true;
+  const silentUi = req.silentUi === true || isSandbox;
+  const hasSandboxProgress = typeof req.onProgress === "function";
+  if (hasSandboxProgress) sandboxProgressHook = req.onProgress;
   try {
     appendConsole("[post] start kind=" + kind + " source=" + sourcePath);
     emitProgress({ phase: "post", nodeId, message: "正在启动后端…", pct: 2 });
@@ -4604,6 +4699,11 @@ async function postProcessVideo(params) {
       const err = ready.error || "backend_start_failed";
       const detail = String(ready.message || "").trim();
       clearLock();
+      if (ready.cancelled || isCancelLikeErr(err)) {
+        appendConsole("[post] cancelled before start: " + err);
+        emitProgress({ phase: "post", nodeId, message: "已取消", cancelled: true, pct: 0 });
+        return { ok: false, error: "cancelled", cancelled: true, message: "已取消" };
+      }
       appendConsole("[post] backend start failed: " + err);
       if (detail) appendConsole(detail.slice(0, 2000));
       emitProgress({
@@ -4613,12 +4713,14 @@ async function postProcessVideo(params) {
         error: true,
         pct: 0,
       });
-      reportErr(err, detail || err, {
-        phase: "post",
-        nodeId,
-        workflowId: String(req.canvasWorkflowId || ""),
-        nodeKind: "video_upscale/video_interp",
-      });
+      if (!silentUi) {
+        reportErr(err, detail || err, {
+          phase: "post",
+          nodeId,
+          workflowId: String(req.canvasWorkflowId || ""),
+          nodeKind: "video_upscale/video_interp",
+        });
+      }
       return {
         ok: false,
         error: err,
@@ -4640,6 +4742,7 @@ async function postProcessVideo(params) {
 
     /* 显存预检（后处理门槛 12G，见 vram-preflight.js 头部口径）：显存不够时 ComfyUI 不报错、
        只会一直没进度。forceVram = 用户已明确点过「仍然执行」（只对本次这一跑生效）。 */
+    let postFreeVramGb = 0;
     if (slot.reused) {
       appendConsole("[vram] 同一套权重已在显存里 → 跳过本次显存预检（上一个同款任务已证明这张卡放得下）");
     } else {
@@ -4648,13 +4751,18 @@ async function postProcessVideo(params) {
         clearLock();
         appendConsole("[post] reject: 显存不足 —— " + postVram.message);
         emitProgress({ phase: "post", nodeId, message: postVram.message, error: true, pct: 0 });
-        reportErr("vram_insufficient", postVram.message, {
-          phase: "post",
-          nodeId,
-          workflowId: String(req.canvasWorkflowId || ""),
-          nodeKind: "video_upscale/video_interp",
-        });
+        if (!silentUi) {
+          reportErr("vram_insufficient", postVram.message, {
+            phase: "post",
+            nodeId,
+            workflowId: String(req.canvasWorkflowId || ""),
+            nodeKind: "video_upscale/video_interp",
+          });
+        }
         return { ok: false, error: "vram_insufficient", message: postVram.message, gpu: postVram.judge };
+      }
+      if (postVram.judge && Number.isFinite(Number(postVram.judge.freeGb))) {
+        postFreeVramGb = Number(postVram.judge.freeGb);
       }
       appendConsole("[post] vram ok " + vramSummaryText(postVram));
     }
@@ -4680,7 +4788,12 @@ async function postProcessVideo(params) {
     const sourceWidth = Number(req.sourceWidth) || Number(req.width) || 0;
     const sourceHeight = Number(req.sourceHeight) || Number(req.height) || 0;
     let ramFrames = 0; /* 容器里读到的真实帧数（读取失败保持 0） */
-    let opts = resolvePostOptions(kind, kind === "interp" ? req.interp : req.upscale);
+    const rawPostOpts = Object.assign(
+      {},
+      kind === "interp" ? req.interp : req.upscale,
+      postFreeVramGb > 0 ? { vramGb: postFreeVramGb } : {},
+    );
+    let opts = resolvePostOptions(kind, rawPostOpts);
     if (kind === "upscale") {
       /* 引擎选路：默认逐帧流式（内存与时长无关，16G 也能跑 15 秒片）；缺脚本 / 缺 venv /
        * 显式要旧链时回退 ComfyUI 图（见 resolvePostEngine）。流式路径 PyAV 直接读源文件，
@@ -4745,6 +4858,12 @@ async function postProcessVideo(params) {
               "想更省内存可把该权重放进 models/upscale_models 目录",
           );
           if (m.model !== opts.model) opts = Object.assign({}, opts, { model: m.model });
+        }
+      } else if (opts.scale === 4 && !gone && upscaleFactorOfModel(m.model) === 2) {
+        const fbX4 = resolveUpscaleModelForComfy(comfy, POST_MODELS.upscale);
+        if (avail && avail.includes(fbX4.model)) {
+          appendConsole("[post] 倍率 x4：当前所选为原生 x2 权重，自动切换为 x4 权重 " + fbX4.model);
+          opts = Object.assign({}, opts, { model: fbX4.model });
         }
       } else if (gone) {
         const list = avail.slice(0, 12).join("、") + (avail.length > 12 ? " …" : "");
@@ -4956,6 +5075,7 @@ async function postProcessVideo(params) {
           scale: opts.scale,
           targetLongSide: opts.targetLongSide,
           tile: opts.tile,
+          batchSize: opts.batchSize,
           overlap: opts.overlap,
           precision: opts.precision,
           crf: POST_STREAM_DEFAULT_CRF,
@@ -4993,9 +5113,9 @@ async function postProcessVideo(params) {
           }
           lastErr = e;
           if (attempt === 0 && e && e.oom) {
-            /* OOM 降档：流式档 = tile 减半 + 精度 fp32（不动目标长边 / 倍率），重试一次 */
+            /* OOM 降档：保持 fp16，降为单帧并缩小分块，重试一次 */
             appendConsole(
-              "[post] 流式超分 OOM → 降一档重试（tile 减半 + fp32）：" +
+              "[post] 流式超分 OOM → 降一档重试（降为单帧 + 缩小分块，保持 fp16）：" +
                 String(e.detail || e.message).slice(0, 300),
             );
             opts = downgradePostOptions(kind, opts);
@@ -5098,9 +5218,9 @@ async function postProcessVideo(params) {
           }
           lastErr = e;
           if (attempt === 0 && e && e.oom) {
-            /* OOM 降档：流式补帧档 = 精度落 fp32（显式给过 maxLongSide 再降一档），倍率不动，重试一次 */
+            /* OOM 降档：流式补帧档保持 fp16，显式给过 maxLongSide 时缩小一档，倍率不动，重试一次 */
             appendConsole(
-              "[post] 流式补帧 OOM → 降一档重试（精度 fp32）：" +
+              "[post] 流式补帧 OOM → 降一档重试（保持 fp16 并缩小预缩放长边）：" +
                 String(e.detail || e.message).slice(0, 300),
             );
             opts = downgradePostOptions(kind, opts);
@@ -5255,16 +5375,26 @@ async function postProcessVideo(params) {
     };
   } catch (e) {
     const err = String((e && (e.detail || e.message)) || e);
-    appendConsole("[post] error: " + err);
+    const wasCancelled = !!(activeGenerate && activeGenerate.abort) || isCancelLikeErr(err);
     clearLock();
     activeGenerate = null;
+    if (wasCancelled) {
+      appendConsole("[post] cancelled: " + err);
+      emitProgress({ phase: "post", nodeId, message: "已取消", cancelled: true, pct: 0 });
+      appendPostRamReport(memWatch, false);
+      memWatch = null;
+      return { ok: false, error: "cancelled", cancelled: true, message: "已取消" };
+    }
+    appendConsole("[post] error: " + err);
     emitProgress({ phase: "post", nodeId, message: err, error: true, pct: 0 });
-    reportErr(err, err, {
-      phase: "post",
-      nodeId,
-      workflowId: String(req.canvasWorkflowId || ""),
-      nodeKind: "video_upscale/video_interp",
-    });
+    if (!silentUi) {
+      reportErr(err, err, {
+        phase: "post",
+        nodeId,
+        workflowId: String(req.canvasWorkflowId || ""),
+        nodeKind: "video_upscale/video_interp",
+      });
+    }
     appendPostRamReport(memWatch, false);
     memWatch = null;
     return { ok: false, error: err, message: err };
@@ -5281,32 +5411,35 @@ async function postProcessVideo(params) {
        * 这里量一次「任务之后还剩多少」，与任务开始时那次比较：
        * 服务守住超过一半内存 / 本机已低于硬闸 → 把后端回收掉（后台等空闲再重启，不阻塞本次回执）。
        * 判据只认后端自己报的 fact（同口径），量不到就一条都不动。 */
-      ramAfterFreeGb = (await probeComfyRamStats(freePort, { reuse: false })).free;
-      if (cfg.optRebuildOnRamHigh !== false && ramAfterFreeGb != null && ramBeforeFreeGb != null) {
-        const v = ramRailVerdict(ramBeforeFreeGb, ramAfterFreeGb, ramTotalGb);
-        appendConsole(
-          "[mem] 这一单结束后：可用 " +
-            (v.afterGb == null ? "?" : v.afterGb + "G") +
-            " / 共 " +
-            (v.totalGb == null ? "?" : v.totalGb + "G") +
-            " · 服务这一单守住约 " +
-            (v.keptGb == null ? "?" : v.keptGb + "G") +
-            (v.keptPct == null ? "" : "（" + v.keptPct + "% 内存）") +
-            (v.recycle ? " → 触发回收" : " → 未触发回收"),
-        );
-        if (v.recycle) {
-          await recycleBackendForRam(
-            "超分 / 补帧后服务守住 " +
-              (v.keptGb == null ? "?" : v.keptGb + "G") +
-              "（可用只剩 " +
+      if (!isSandbox && cfg.optRebuildOnRamHigh !== false && ramBeforeFreeGb != null) {
+        ramAfterFreeGb = (await probeComfyRamStats(freePort, { reuse: false })).free;
+        if (ramAfterFreeGb != null) {
+          const v = ramRailVerdict(ramBeforeFreeGb, ramAfterFreeGb, ramTotalGb);
+          appendConsole(
+            "[mem] 这一单结束后：可用 " +
               (v.afterGb == null ? "?" : v.afterGb + "G") +
-              "），重启后端把内存还给系统",
+              " / 共 " +
+              (v.totalGb == null ? "?" : v.totalGb + "G") +
+              " · 服务这一单守住约 " +
+              (v.keptGb == null ? "?" : v.keptGb + "G") +
+              (v.keptPct == null ? "" : "（" + v.keptPct + "% 内存）") +
+              (v.recycle ? " → 触发回收" : " → 未触发回收"),
           );
+          if (v.recycle) {
+            await recycleBackendForRam(
+              "超分 / 补帧后服务守住 " +
+                (v.keptGb == null ? "?" : v.keptGb + "G") +
+                "（可用只剩 " +
+                (v.afterGb == null ? "?" : v.afterGb + "G") +
+                "），重启后端把内存还给系统",
+            );
+          }
         }
       }
     } catch (e) {
       appendConsole("[post] free warn: " + String((e && e.message) || e));
     }
+    if (hasSandboxProgress) sandboxProgressHook = null;
   }
 }
 
@@ -6138,10 +6271,26 @@ async function installSageAttention(opts) {
     };
   } catch (e) {
     const msg = String((e && e.message) || e);
-    appendConsole("[sage] install failed: " + msg);
-    emitProgress({ phase: "install", step: "error", stepLabel: "补装 Sage 加速", message: msg, pct: 0, error: true });
-    reportErr("sage_install_failed", "补装 Sage 加速失败：" + msg, { phase: "install" });
-    return { ok: false, error: msg === "cancelled" ? "cancelled" : "sage_install_failed", message: msg };
+    const cancelled = msg === "cancelled" || installCancel;
+    appendConsole("[sage] install " + (cancelled ? "cancelled: " : "failed: ") + msg);
+    emitProgress({
+      phase: "install",
+      step: "error",
+      stepLabel: "补装 Sage 加速",
+      message: cancelled ? "已取消" : msg,
+      pct: 0,
+      error: !cancelled,
+      cancelled,
+    });
+    if (!cancelled) {
+      reportErr("sage_install_failed", "补装 Sage 加速失败：" + msg, { phase: "install" });
+    }
+    return {
+      ok: false,
+      error: cancelled ? "cancelled" : "sage_install_failed",
+      cancelled,
+      message: cancelled ? "已取消" : msg,
+    };
   } finally {
     installing = false;
     invalidateSageProbe();
@@ -6914,12 +7063,14 @@ async function generateVideo(params) {
         const msg = customWorkflowMissingMessage(customWfId);
         appendConsole("[job] reject: " + msg);
         emitProgress({ phase: "generate", nodeId, message: msg, error: true, pct: 0 });
-        reportErr("custom_workflow_missing", msg, {
-          phase: "generate",
-          nodeId,
-          workflowId: String(params.canvasWorkflowId || ""),
-          nodeKind: "video_gen",
-        });
+        if (!(params.silentUi === true || params.sandboxMode === true)) {
+          reportErr("custom_workflow_missing", msg, {
+            phase: "generate",
+            nodeId,
+            workflowId: String(params.canvasWorkflowId || ""),
+            nodeKind: "video_gen",
+          });
+        }
         return { ok: false, error: "custom_workflow_missing", message: msg };
       }
     }
@@ -6950,7 +7101,7 @@ async function generateVideo(params) {
   /* 这一单成没成：成功才保持常驻（连续处理不重载），失败 / 取消一律释放残留 */
   let jobOk = false;
   const isSandbox = params.sandboxMode === true;
-  const silentUi = params.silentUi === true;
+  const silentUi = params.silentUi === true || isSandbox;
   if (typeof params.onProgress === "function") sandboxProgressHook = params.onProgress;
   let sandboxComfyDir = "";
   let sandboxUploaded = null;
@@ -6969,6 +7120,11 @@ async function generateVideo(params) {
       const err = ready.error || "backend_start_failed";
       const detail = String(ready.message || "").trim();
       clearLock();
+      if (ready.cancelled || isCancelLikeErr(err)) {
+        appendConsole("[job] cancelled before start: " + err);
+        emitProgress({ phase: "generate", nodeId, message: "已取消", cancelled: true, pct: 0 });
+        return { ok: false, error: "cancelled", cancelled: true, message: "已取消" };
+      }
       appendConsole("[job] backend start failed: " + err);
       if (detail) appendConsole(detail.slice(0, 2000));
       emitProgress({
@@ -6978,12 +7134,14 @@ async function generateVideo(params) {
         error: true,
         pct: 0,
       });
-      reportErr(err, detail || err, {
-        phase: "generate",
-        nodeId,
-        workflowId: String(params.canvasWorkflowId || ""),
-        nodeKind: "video_gen",
-      });
+      if (!silentUi) {
+        reportErr(err, detail || err, {
+          phase: "generate",
+          nodeId,
+          workflowId: String(params.canvasWorkflowId || ""),
+          nodeKind: "video_gen",
+        });
+      }
       return {
         ok: false,
         error: err,
@@ -7031,12 +7189,14 @@ async function generateVideo(params) {
         clearLock();
         appendConsole("[job] reject: 显存不足 —— " + genVram.message);
         emitProgress({ phase: "generate", nodeId, message: genVram.message, error: true, pct: 0 });
-        reportErr("vram_insufficient", genVram.message, {
-          phase: "generate",
-          nodeId,
-          workflowId: String(params.canvasWorkflowId || ""),
-          nodeKind: "video_gen",
-        });
+        if (!silentUi) {
+          reportErr("vram_insufficient", genVram.message, {
+            phase: "generate",
+            nodeId,
+            workflowId: String(params.canvasWorkflowId || ""),
+            nodeKind: "video_gen",
+          });
+        }
         return { ok: false, error: "vram_insufficient", message: genVram.message, gpu: genVram.judge };
       }
       if (genVram.judge && Number.isFinite(Number(genVram.judge.freeGb))) {
@@ -7058,6 +7218,7 @@ async function generateVideo(params) {
         comfy,
         wfId: customWfId,
         directGraph,
+        freeVramGb: measuredFreeGb,
         onSuccess: () => {
           jobOk = true;
         },
@@ -7071,6 +7232,7 @@ async function generateVideo(params) {
         comfy,
         wfId: customWfId,
         directGraph,
+        freeVramGb: measuredFreeGb,
         onSuccess: () => {
           jobOk = true;
         },
@@ -7085,12 +7247,14 @@ async function generateVideo(params) {
       clearLock();
       appendConsole("[job] reject: " + sageGate.message);
       emitProgress({ phase: "generate", nodeId, message: sageGate.message, error: true, pct: 0 });
-      reportErr(sageGate.code || "sage_required", sageGate.message, {
-        phase: "generate",
-        nodeId,
-        workflowId: String(params.canvasWorkflowId || ""),
-        nodeKind: "video_gen",
-      });
+      if (!silentUi) {
+        reportErr(sageGate.code || "sage_required", sageGate.message, {
+          phase: "generate",
+          nodeId,
+          workflowId: String(params.canvasWorkflowId || ""),
+          nodeKind: "video_gen",
+        });
+      }
       return { ok: false, error: sageGate.code || "sage_required", message: sageGate.message };
     }
     if (sageGate.warn) {
@@ -7171,8 +7335,8 @@ async function generateVideo(params) {
     const chosenDit = mode === "r2v" && sig.hasRef2va ? resolvedModels.ref2va : resolvedModels.fl2va;
     const chosenDitTier =
       mode === "r2v" && sig.hasRef2va ? resolvedModels.ref2vaTier : resolvedModels.fl2vaTier;
-    const tightVram = Number.isFinite(measuredFreeGb) && measuredFreeGb > 0 && measuredFreeGb < 20;
-    const highResOrTight = tightVram || outRes === "1080p" || (wh[0] * wh[1]) / 1e6 > 1.2;
+    const tightVram = Number.isFinite(measuredFreeGb) && measuredFreeGb > 0 && measuredFreeGb < 17;
+    const highRes = outRes === "1080p" || (wh[0] * wh[1]) / 1e6 > 1.2;
 
     const wfParams = {
       mode,
@@ -7194,21 +7358,22 @@ async function generateVideo(params) {
       easyStart: clampNum(params.easyStart, EASY_SAFE.start.min, EASY_SAFE.start.max, EASY_SAFE.start.value),
       easyEnd: clampNum(params.easyEnd, EASY_SAFE.end.min, EASY_SAFE.end.max, EASY_SAFE.end.value),
       optLowVramAttn: params.optLowVramAttn !== false,
-      /* 显存紧张（<20G 空闲）时至少将注意力的头分块与 SwiGLU FFN 分块抬到 8 / 4（即使节点侧传了
-         默认值 4 / 2），数学输出与原分块完全一致（无任何画质损失、无额外 LoRA），显著压低激活峰值显存。 */
-      lowVramHeadChunks: highResOrTight
-        ? Math.max(8, Number(params.lowVramHeadChunks) || 4)
-        : params.lowVramHeadChunks != null
-          ? Number(params.lowVramHeadChunks)
-          : 4,
+      /* 显存紧张（<17G 空闲）抬高分块；24G 标配空闲用 head_chunks=2 / seq_threshold=16384 平衡速度与 18-20G 驻留。 */
+      lowVramHeadChunks: tightVram
+        ? Math.max(6, Number(params.lowVramHeadChunks) || 2)
+        : highRes
+          ? Math.max(4, Number(params.lowVramHeadChunks) || 2)
+          : params.lowVramHeadChunks != null
+            ? Number(params.lowVramHeadChunks)
+            : 2,
       optChunkFfn: params.optChunkFfn !== false,
-      chunkFfnChunks: highResOrTight
-        ? Math.max(4, Number(params.chunkFfnChunks) || 2)
+      chunkFfnChunks: tightVram
+        ? Math.max(3, Number(params.chunkFfnChunks) || 2)
         : params.chunkFfnChunks != null
           ? Number(params.chunkFfnChunks)
           : 2,
       chunkFfnSeqThreshold:
-        params.chunkFfnSeqThreshold != null ? Number(params.chunkFfnSeqThreshold) : 4096,
+        params.chunkFfnSeqThreshold != null ? Number(params.chunkFfnSeqThreshold) : 16384,
       optVramBarrier: params.optVramBarrier !== false,
       optSageAttn,
       sageMode,
@@ -7303,9 +7468,15 @@ async function generateVideo(params) {
     };
   } catch (e) {
     const err = String((e && (e.detail || e.message)) || e);
-    appendConsole("[job] error: " + err);
+    const wasCancelled = !!(activeGenerate && activeGenerate.abort) || isCancelLikeErr(err);
     clearLock();
     activeGenerate = null;
+    if (wasCancelled) {
+      appendConsole("[job] cancelled: " + err);
+      emitProgress({ phase: "generate", nodeId, message: "已取消", cancelled: true, pct: 0 });
+      return { ok: false, error: "cancelled", cancelled: true, message: "已取消" };
+    }
+    appendConsole("[job] error: " + err);
     emitProgress({ phase: "generate", nodeId, message: err, error: true, pct: 0 });
     if (!silentUi) {
       reportErr(err, err, {
@@ -7707,7 +7878,7 @@ function builtinTemplateList() {
       graph: builtinTemplateGraph("r2v"),
     },
   ];
-  /* 社区精选预设：传默认 832x480 24G 安全分辨率与可选首尾帧占位（运行时未传图会自动裁剪） */
+  /* 社区精选预设：默认开启 SageAttention + Sol-Attn 稀疏加速（长序列/720p+ 显著提速）与均衡分块 */
   const communityList = h3Community.buildCommunityBuiltinTemplates((presetParams, presetUploaded) =>
     buildH3Workflow(
       Object.assign(
@@ -7721,6 +7892,11 @@ function builtinTemplateList() {
           sampler: "res_multistep",
           scheduler: "simple",
           denoise: 1,
+          optSageAttn: true,
+          sageMode: "auto",
+          optSparseAttn: true,
+          chunkFfnChunks: 2,
+          chunkFfnSeqThreshold: 24576,
           optionalFrames: true,
         },
         presetParams || {},
@@ -7814,13 +7990,50 @@ function healEmptyComboInputs(graph, objectInfo) {
     const info = cls && h3wf.isPlainObject(objectInfo[cls]) ? objectInfo[cls] : null;
     const infoInput = info && h3wf.isPlainObject(info.input) ? info.input : null;
     if (!inputs || !infoInput) continue;
+    const reqSchema = h3wf.isPlainObject(infoInput.required) ? infoInput.required : {};
+    const optSchema = h3wf.isPlainObject(infoInput.optional) ? infoInput.optional : {};
     const schema = {
-      ...(h3wf.isPlainObject(infoInput.required) ? infoInput.required : {}),
-      ...(h3wf.isPlainObject(infoInput.optional) ? infoInput.optional : {}),
+      ...reqSchema,
+      ...optSchema,
     };
+    for (const [reqField, spec] of Object.entries(reqSchema)) {
+      if (reqField in inputs) continue;
+      if (Array.isArray(spec) && String(spec[0] || "").toUpperCase() === "STRING") {
+        const meta = h3wf.isPlainObject(spec[1]) ? spec[1] : null;
+        if (meta && typeof meta.default === "string") {
+          inputs[reqField] = meta.default;
+          fixed.push({ nodeId: String(nid), classType: cls, field: reqField, to: meta.default });
+          appendConsole("[wf] 必填字符串缺省自愈：" + nid + "." + reqField + " → " + JSON.stringify(meta.default));
+        }
+      }
+    }
     for (const [field, raw] of Object.entries(inputs)) {
+      const spec = schema[field];
+      if (
+        typeof raw === "string" &&
+        Array.isArray(spec) &&
+        String(spec[0] || "").toUpperCase() === "COMFY_DYNAMICCOMBO_V3" &&
+        h3wf.isPlainObject(spec[1]) &&
+        Array.isArray(spec[1].options)
+      ) {
+        const keys = spec[1].options
+          .map((o) => (typeof o === "string" ? o : o && (o.key || o.name || o.value)))
+          .map((s) => String(s || "").trim())
+          .filter(Boolean);
+        const curTrim = raw.trim();
+        if (keys.length && !keys.includes(curTrim)) {
+          const curLow = curTrim.toLowerCase();
+          const matches = curLow ? keys.filter((k) => k.toLowerCase().startsWith(curLow)) : [];
+          if (matches.length === 1) {
+            inputs[field] = matches[0];
+            fixed.push({ nodeId: String(nid), classType: cls, field, to: matches[0] });
+            appendConsole("[wf] 动态下拉版本兼容自愈：" + nid + "." + field + " " + curTrim + " → " + matches[0]);
+            continue;
+          }
+        }
+      }
       if (raw !== "") continue;
-      const combo = comboOptionsOf(schema[field]);
+      const combo = comboOptionsOf(spec);
       if (!combo) continue;
       /* 空串本身就是合法选项（可选下拉）时不动它 */
       if (combo.options.some((o) => String(o).trim() === "")) continue;
@@ -8018,7 +8231,7 @@ async function runCustomWorkflow(ctx) {
           .join("；"),
     );
   }
-  /* 自建/社区工作流跑 1080p（>1MP）时自动强化 24G 分块护栏，避免 LowVRAM / FFN 峰值显存溢出 */
+  /* 自建/社区工作流跑 1080p（>1MP）时自动调节 24G 分块护栏，避免 LowVRAM / FFN 峰值显存溢出 */
   {
     const hasHighResH3 = Object.values(applied.graph || {}).some((n) => {
       if (!n || !h3wf.isPlainObject(n.inputs)) return false;
@@ -8031,10 +8244,55 @@ async function runCustomWorkflow(ctx) {
       for (const n of Object.values(applied.graph || {})) {
         if (!n || !h3wf.isPlainObject(n.inputs)) continue;
         if (n.class_type === "MiniMaxLowVRAMAttention") {
-          n.inputs.head_chunks = Math.max(8, Number(n.inputs.head_chunks) || 4);
+          n.inputs.head_chunks = Math.max(4, Number(n.inputs.head_chunks) || 2);
         } else if (n.class_type === "MiniMaxChunkFeedForward") {
-          n.inputs.chunks = Math.max(4, Number(n.inputs.chunks) || 2);
+          n.inputs.chunks = Math.max(2, Number(n.inputs.chunks) || 2);
         }
+      }
+    }
+  }
+  const bypassSingleModelNode = (graphObj, targetId) => {
+    const node = graphObj && graphObj[targetId];
+    const upstream = node && h3wf.isPlainObject(node.inputs) ? node.inputs.model : null;
+    if (!h3wf.isLink(upstream)) return false;
+    for (const [nid, n] of Object.entries(graphObj)) {
+      if (nid === targetId || !n || !h3wf.isPlainObject(n.inputs)) continue;
+      for (const [k, v] of Object.entries(n.inputs)) {
+        if (h3wf.isLink(v) && String(v[0]) === String(targetId) && Number(v[1]) === 0) {
+          n.inputs[k] = upstream.slice();
+        }
+      }
+    }
+    delete graphObj[targetId];
+    return true;
+  };
+  {
+    const sparseIds = [];
+    const lowVramIds = [];
+    for (const [nid, n] of Object.entries(applied.graph || {})) {
+      if (!n) continue;
+      if (n.class_type === "BlockSparseAttention") sparseIds.push(nid);
+      else if (n.class_type === "MiniMaxLowVRAMAttention") lowVramIds.push(nid);
+    }
+    if (sparseIds.length && lowVramIds.length) {
+      let skipped = 0;
+      for (const lid of lowVramIds) {
+        if (bypassSingleModelNode(applied.graph, lid)) skipped++;
+      }
+      if (skipped > 0) {
+        appendConsole("[wf] 检测到 BlockSparseAttention 与 MiniMaxLowVRAMAttention 共存，已自动跳过 LowVRAM 以避免 double_block 冲突");
+      }
+    }
+  }
+  {
+    const zeroEasyIds = [];
+    for (const [nid, n] of Object.entries(applied.graph || {})) {
+      if (!n || n.class_type !== "EasyCache" || !h3wf.isPlainObject(n.inputs)) continue;
+      if (Number(n.inputs.reuse_threshold) <= 0) zeroEasyIds.push(nid);
+    }
+    for (const eid of zeroEasyIds) {
+      if (bypassSingleModelNode(applied.graph, eid)) {
+        appendConsole("[wf] EasyCache 阈值为 0，已跳过步缓存节点");
       }
     }
   }
@@ -8052,6 +8310,169 @@ async function runCustomWorkflow(ctx) {
      后端未起时 fetchObjectInfo 返回 null → 跳过，保持原有报错路径。 */
   const objectInfo = await fetchObjectInfo(port);
   if (objectInfo) {
+    /* 1. ModelPreviewOverrideKJ 可选轻量预览权重兜底：未装 taeh3.safetensors 时自动回退为 none */
+    const previewInfo = objectInfo.ModelPreviewOverrideKJ && objectInfo.ModelPreviewOverrideKJ.input;
+    const previewTinySpec =
+      previewInfo &&
+      ((previewInfo.required && previewInfo.required.tiny_vae) ||
+        (previewInfo.optional && previewInfo.optional.tiny_vae));
+    const previewTinyCombo = comboOptionsOf(previewTinySpec);
+    if (previewTinyCombo && previewTinyCombo.options.length) {
+      for (const n of Object.values(applied.graph || {})) {
+        if (!n || n.class_type !== "ModelPreviewOverrideKJ" || !h3wf.isPlainObject(n.inputs)) continue;
+        const tv = String(n.inputs.tiny_vae || "").trim();
+        if (tv && tv.toLowerCase() !== "none" && !previewTinyCombo.options.includes(tv)) {
+          n.inputs.tiny_vae = "none";
+          appendConsole("[wf] 未安装轻量预览权重 " + tv + "，已自动回退为 none");
+        }
+      }
+    }
+    /* 2. 内置社区模板专有 UNET / CLIP 缺失回退 + 低空闲显存自动切换 16G W6A8 轻量模型（仅对 builtin:* 生效） */
+    if (String(wfId || "").startsWith("builtin:")) {
+      const hasR2v = Object.values(applied.graph || {}).some(
+        (n) => n && /MiniMaxH3ReferenceToVideo/i.test(String(n.class_type || "")),
+      );
+      const cfgTier = normalizeModelTier(loadConfig().optModelTier);
+      const freeGb = Number(ctx.freeVramGb);
+      const resolved = resolveInstalledModels(comfy, { modelTier: cfgTier, freeVramGb: freeGb });
+      const preferLowVram =
+        cfgTier === "w6a8" || (cfgTier === "auto" && Number.isFinite(freeGb) && freeGb > 0 && freeGb < 20);
+      const unetSpec =
+        objectInfo.UNETLoader &&
+        objectInfo.UNETLoader.input &&
+        ((objectInfo.UNETLoader.input.required && objectInfo.UNETLoader.input.required.unet_name) ||
+          (objectInfo.UNETLoader.input.optional && objectInfo.UNETLoader.input.optional.unet_name));
+      const unetCombo = comboOptionsOf(unetSpec);
+      if (unetCombo && unetCombo.options.length) {
+        const prefList = [
+          hasR2v ? resolved.ref2va : resolved.fl2va,
+          hasR2v ? resolved.fl2va : resolved.ref2va,
+          MODELS.ref2va,
+          MODELS.fl2va,
+        ].filter(Boolean);
+        let warnedLowFree = false;
+        for (const n of Object.values(applied.graph || {})) {
+          if (!n || n.class_type !== "UNETLoader" || !h3wf.isPlainObject(n.inputs)) continue;
+          const curUnet = String(n.inputs.unet_name || "").trim();
+          const w6Candidate = hasR2v ? MODELS_LOW_VRAM.ref2va : MODELS_LOW_VRAM.fl2va;
+          if (preferLowVram && w6Candidate && unetCombo.options.includes(w6Candidate)) {
+            if (curUnet !== w6Candidate) {
+              n.inputs.unet_name = w6Candidate;
+              appendConsole(
+                "[wf] 省显存档位/空闲显存不足 20G（" +
+                  (Number.isFinite(freeGb) ? freeGb.toFixed(1) + "G" : cfgTier) +
+                  "），已自动切换 16G 轻量 DiT：" +
+                  w6Candidate +
+                  "（14.9G，防 PCIe 权重换页）",
+              );
+            }
+            continue;
+          }
+          if (
+            curUnet &&
+            unetCombo.options.includes(curUnet) &&
+            Number.isFinite(freeGb) &&
+            freeGb > 0 &&
+            freeGb < 20 &&
+            !/w6a8/i.test(curUnet) &&
+            !warnedLowFree
+          ) {
+            warnedLowFree = true;
+            appendConsole(
+              "[wf] 提示：当前空闲显存 " +
+                freeGb.toFixed(1) +
+                "G < 20G，运行 20G DiT 可能触发每步 PCIe 权重换页变慢；建议关闭占卡程序或在 H3 设置下载 16G 轻量权重（pruned_w6a8）",
+            );
+          }
+          if (curUnet && !unetCombo.options.includes(curUnet)) {
+            const fbUnet =
+              prefList.find((c) => unetCombo.options.includes(c)) ||
+              unetCombo.options.find((c) => /minimax[_-]?h3/i.test(c) && (hasR2v ? /ref2va|hybrid/i.test(c) : true)) ||
+              unetCombo.options.find((c) => /minimax[_-]?h3/i.test(c));
+            if (fbUnet) {
+              n.inputs.unet_name = fbUnet;
+              appendConsole("[wf] 社区模板权重 " + curUnet + " 未安装，已自动切换为本机已装权重 " + fbUnet);
+            }
+          }
+        }
+      }
+      const vaeSpec =
+        objectInfo.VAELoader &&
+        objectInfo.VAELoader.input &&
+        ((objectInfo.VAELoader.input.required && objectInfo.VAELoader.input.required.vae_name) ||
+          (objectInfo.VAELoader.input.optional && objectInfo.VAELoader.input.optional.vae_name));
+      const vaeCombo = comboOptionsOf(vaeSpec);
+      if (resolved.vaeVideoTier === "int8" && vaeCombo && vaeCombo.options.includes(MODELS_LOW_VRAM.vaeVideo)) {
+        for (const n of Object.values(applied.graph || {})) {
+          if (!n || n.class_type !== "VAELoader" || !h3wf.isPlainObject(n.inputs)) continue;
+          if (String(n.inputs.vae_name || "").trim() === MODELS.vaeVideo) {
+            n.inputs.vae_name = MODELS_LOW_VRAM.vaeVideo;
+            appendConsole("[wf] 已自动使用轻量高速视频 VAE：" + MODELS_LOW_VRAM.vaeVideo);
+          }
+        }
+      }
+      const clipSpec =
+        objectInfo.CLIPLoader &&
+        objectInfo.CLIPLoader.input &&
+        ((objectInfo.CLIPLoader.input.required && objectInfo.CLIPLoader.input.required.clip_name) ||
+          (objectInfo.CLIPLoader.input.optional && objectInfo.CLIPLoader.input.optional.clip_name));
+      const clipCombo = comboOptionsOf(clipSpec);
+      if (clipCombo && clipCombo.options.length) {
+        for (const n of Object.values(applied.graph || {})) {
+          if (!n || n.class_type !== "CLIPLoader" || !h3wf.isPlainObject(n.inputs)) continue;
+          const curClip = String(n.inputs.clip_name || "").trim();
+          if (curClip && !clipCombo.options.includes(curClip)) {
+            const fbClip =
+              (clipCombo.options.includes(MODELS.clip) ? MODELS.clip : "") ||
+              clipCombo.options.find((c) => /qwen3vl.*h3/i.test(c)) ||
+              clipCombo.options.find((c) => /qwen3vl/i.test(c));
+            if (fbClip) {
+              n.inputs.clip_name = fbClip;
+              appendConsole("[wf] 社区模板编码器 " + curClip + " 未安装，已自动切换为本机已装编码器 " + fbClip);
+            }
+          }
+        }
+      }
+    }
+    for (const [nid, n] of Object.entries(applied.graph || {})) {
+      if (!n || n.class_type !== "BlockSparseAttention") continue;
+      if (!objectInfo.BlockSparseAttention) {
+        if (bypassSingleModelNode(applied.graph, nid)) {
+          appendConsole("[wf] 当前后端不含 BlockSparseAttention，已自动回退稠密注意力");
+        }
+        continue;
+      }
+      const bsaSpec =
+        objectInfo.BlockSparseAttention.input &&
+        ((objectInfo.BlockSparseAttention.input.required && objectInfo.BlockSparseAttention.input.required.selection) ||
+          (objectInfo.BlockSparseAttention.input.optional && objectInfo.BlockSparseAttention.input.optional.selection));
+      if (
+        Array.isArray(bsaSpec) &&
+        h3wf.isPlainObject(bsaSpec[1]) &&
+        Array.isArray(bsaSpec[1].options) &&
+        h3wf.isPlainObject(n.inputs) &&
+        typeof n.inputs.selection === "string"
+      ) {
+        const keys = bsaSpec[1].options
+          .map((o) => (typeof o === "string" ? o : o && (o.key || o.name || o.value)))
+          .map((s) => String(s || "").trim())
+          .filter(Boolean);
+        const cur = n.inputs.selection.trim();
+        if (keys.length && !keys.includes(cur)) {
+          const norm = (s) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
+          const curNorm = norm(cur);
+          const curHead = cur.toLowerCase().split(/\s|\(/)[0];
+          const hit = keys.find((k) => {
+            const kLow = k.toLowerCase();
+            return norm(k) === curNorm || (curHead && kLow.startsWith(curHead)) || kLow.includes("sol");
+          });
+          if (hit) {
+            n.inputs.selection = hit;
+            appendConsole("[wf] BlockSparseAttention.selection 已按后端 schema 对齐为 " + hit);
+          }
+        }
+      }
+    }
     const healed = healEmptyComboInputs(applied.graph, objectInfo);
     if (healed.fixed.length) {
       appendConsole("[wf] 空值下拉已按后端 schema 自愈 " + healed.fixed.length + " 处");
@@ -8138,6 +8559,11 @@ function builtinTemplateGraph(mode) {
     sampler: "res_multistep",
     scheduler: "simple",
     denoise: 1,
+    optSageAttn: true,
+    sageMode: "auto",
+    lowVramHeadChunks: 2,
+    chunkFfnChunks: 2,
+    chunkFfnSeqThreshold: 16384,
   };
   return buildH3Workflow(params, {});
 }
@@ -8248,10 +8674,8 @@ function cancelGenerate(nodeId) {
     phase: "generate",
     nodeId: nid,
     message: "已取消（正在结束后端）",
-    error: true,
     cancelled: true,
   });
-  reportErr("cancelled", "生成已取消（用户主动停止）", { phase: "generate", nodeId: nid });
   appendConsole("[cancel] generate cancelled node=" + (nid || "?") + " → stop backend");
   return { ok: true, forceKillScheduled: true };
 }
@@ -8957,6 +9381,10 @@ function openConsoleWindow() {
   consoleWin.loadFile(entry);
   /* 页面（含界面更新导致的 reload）一装载完就把编辑器视图状态补推一次：
      浮层的真源在宿主，页面重建后必须能原地恢复成「编辑器还开着」。 */
+  /* ComfyUI iframe 可能触发 beforeunload，必须放行 will-prevent-unload 才能点右上角 × 关闭窗口 */
+  consoleWin.webContents.on("will-prevent-unload", (ev) => {
+    try { ev.preventDefault(); } catch {}
+  });
   consoleWin.webContents.on("did-finish-load", () => pushWfEditorView());
   consoleWin.on("closed", () => {
     consoleWin = null;
@@ -9310,7 +9738,191 @@ function registerH3Ipc(opts) {
   });
   ipcMain.handle("h3:wfImport", async (e, input) => {
     try {
-      return workflowLibrary().importWorkflow(input || {});
+      const lib = workflowLibrary();
+      const res = lib.importWorkflow(input || {});
+      if (res && res.ok && res.record && res.record.graph) {
+        const cfg = loadConfig();
+        const cDir = comfyDir(cfg.installDir);
+        const port = Number(cfg.port) || DEFAULT_PORT;
+        let targetRec = res.record;
+        let repair = null;
+        try {
+          const env = await comfyRuntime.collectRepairEnv(targetRec.graph, {
+            comfyDir: cDir,
+            port,
+            nodeHints: res.nodeHints || {},
+          });
+          repair = lib.repairWorkflow(targetRec.id, { ...env, allowCopy: true });
+          if (repair && repair.ok && repair.record) targetRec = repair.record;
+        } catch {}
+        try {
+          const deps = await comfyRuntime.inspectWorkflowDeps(targetRec.graph, {
+            comfyDir: cDir,
+            port,
+            nodeHints: res.nodeHints || {},
+          });
+          lib.setValidation(targetRec.id, {
+            status: deps.hasMissing ? (deps.missingNodes.length ? "missing_nodes" : "missing_weights") : "ok",
+            checkedAt: new Date().toISOString(),
+            missing: deps.missingNodes,
+            missingWeights: deps.missingWeights,
+            nodeCheckMode: deps.nodeCheckMode,
+          });
+          return {
+            ...res,
+            record: targetRec,
+            scan: (repair && repair.scan) || res.scan,
+            suggestedParams: (repair && repair.suggestedParams) || res.suggestedParams,
+            repair: repair
+              ? { changed: !!repair.changed, repairs: repair.repairs || [], mappedPorts: repair.mappedPorts || null }
+              : null,
+            deps,
+          };
+        } catch {}
+        if (repair) {
+          return {
+            ...res,
+            record: targetRec,
+            scan: repair.scan || res.scan,
+            suggestedParams: repair.suggestedParams || res.suggestedParams,
+            repair: { changed: !!repair.changed, repairs: repair.repairs || [], mappedPorts: repair.mappedPorts || null },
+          };
+        }
+      }
+      return res;
+    } catch (e) {
+      return { ok: false, error: String((e && e.message) || e) };
+    }
+  });
+  ipcMain.handle("h3:wfRepair", async (_e, opts) => {
+    try {
+      const o = typeof opts === "string" ? { id: opts } : (opts || {});
+      const lib = workflowLibrary();
+      const rec = lib.get(String(o.id || ""));
+      if (!rec || !rec.graph) return { ok: false, error: "工作流不存在：" + String(o.id || "") };
+      const cfg = loadConfig();
+      const cDir = comfyDir(cfg.installDir);
+      const port = Number(cfg.port) || DEFAULT_PORT;
+      const env = await comfyRuntime.collectRepairEnv(rec.graph, { comfyDir: cDir, port });
+      const repair = lib.repairWorkflow(rec.id, {
+        ...env,
+        allowCopy: true,
+        ...(o.asNewTitle ? { asNewTitle: o.asNewTitle } : {}),
+      });
+      if (!repair || !repair.ok) return repair || { ok: false, error: "工作流修复失败" };
+      const targetRec = repair.record || lib.get(repair.id) || rec;
+      const deps = await comfyRuntime.inspectWorkflowDeps(targetRec.graph, { comfyDir: cDir, port }).catch(() => null);
+      if (deps) {
+        lib.setValidation(targetRec.id, {
+          status: deps.hasMissing ? (deps.missingNodes.length ? "missing_nodes" : "missing_weights") : "ok",
+          checkedAt: new Date().toISOString(),
+          missing: deps.missingNodes,
+          missingWeights: deps.missingWeights,
+          nodeCheckMode: deps.nodeCheckMode,
+        });
+      }
+      return {
+        ok: true,
+        id: repair.id || targetRec.id,
+        title: repair.title || targetRec.title,
+        changed: !!repair.changed,
+        createdNew: !!repair.createdNew,
+        repairs: repair.repairs || [],
+        mappedPorts: repair.mappedPorts || null,
+        scan: repair.scan || null,
+        suggestedParams: repair.suggestedParams || [],
+        deps,
+      };
+    } catch (e) {
+      return { ok: false, error: String((e && e.message) || e) };
+    }
+  });
+  ipcMain.handle("h3:wfCheckDeps", async (e, id) => {
+    try {
+      const lib = workflowLibrary();
+      const rec = lib.get(String(id || ""));
+      if (!rec || !rec.graph) return { ok: false, error: "工作流不存在：" + String(id || "") };
+      const cfg = loadConfig();
+      const cDir = comfyDir(cfg.installDir);
+      const port = Number(cfg.port) || DEFAULT_PORT;
+      const deps = await comfyRuntime.inspectWorkflowDeps(rec.graph, { comfyDir: cDir, port });
+      lib.setValidation(rec.id, {
+        status: deps.hasMissing ? (deps.missingNodes.length ? "missing_nodes" : "missing_weights") : "ok",
+        checkedAt: new Date().toISOString(),
+        missing: deps.missingNodes,
+        missingWeights: deps.missingWeights,
+        nodeCheckMode: deps.nodeCheckMode,
+      });
+      return { ok: true, id: rec.id, title: rec.title, deps };
+    } catch (e) {
+      return { ok: false, error: String((e && e.message) || e) };
+    }
+  });
+  ipcMain.handle("h3:wfSupplyWeight", async (e, opts) => {
+    try {
+      const o = opts || {};
+      const cfg = loadConfig();
+      const cDir = comfyDir(cfg.installDir);
+      if (!cDir || !fs.existsSync(cDir)) {
+        return { ok: false, error: "plugin_not_installed", message: "尚未安装 H3 ComfyUI 目录" };
+      }
+      const allowed = new Set(Array.isArray(comfyRuntime.MODEL_SUBDIRS) ? comfyRuntime.MODEL_SUBDIRS : ["checkpoints"]);
+      const rawSub = String(o.targetSubdir || "").trim();
+      const safeSubdir = allowed.has(rawSub) ? rawSub : "checkpoints";
+      const destDir = join(cDir, "models", safeSubdir);
+      mk(destDir);
+      const win = BrowserWindow.fromWebContents(e.sender);
+      const picked = await dialog.showOpenDialog(win || undefined, {
+        title: o.expectedName ? `选择并补充模型：${o.expectedName}` : `选择模型权重文件（放入 models/${safeSubdir}）`,
+        filters: [{ name: "Model Weights", extensions: ["safetensors", "ckpt", "pt", "pth", "bin", "gguf", "onnx", "sft"] }],
+        properties: ["openFile"],
+      });
+      if (picked.canceled || !picked.filePaths || !picked.filePaths.length) return { ok: false, canceled: true };
+      const srcPath = picked.filePaths[0];
+      const srcBase = path.basename(srcPath);
+      const cleanExpected = o.expectedName ? path.basename(String(o.expectedName).trim()) : "";
+      let destName = srcBase;
+      if (
+        cleanExpected &&
+        !/[\\/:*?"<>|]/.test(cleanExpected) &&
+        path.extname(cleanExpected).toLowerCase() === path.extname(srcBase).toLowerCase()
+      ) {
+        destName = cleanExpected;
+      }
+      const destPath = join(destDir, destName);
+      if (path.resolve(srcPath).toLowerCase() !== path.resolve(destPath).toLowerCase()) {
+        fs.copyFileSync(srcPath, destPath);
+      }
+      return { ok: true, destPath, fileName: destName, targetSubdir: safeSubdir };
+    } catch (e) {
+      return { ok: false, error: String((e && e.message) || e) };
+    }
+  });
+  ipcMain.handle("h3:wfAskAgentDeps", async (e, payload) => {
+    try {
+      const p = payload && typeof payload === "object" ? payload : {};
+      const cfg = loadConfig();
+      const cDir = comfyDir(cfg.installDir);
+      const installDir = String(cfg.installDir || (cDir ? path.dirname(cDir) : "")).trim();
+      const mw = getMainWin && getMainWin();
+      if (!mw || mw.isDestroyed()) return { ok: false, error: "main_window_unavailable", message: "主窗口不可用" };
+      try {
+        if (mw.isMinimized()) mw.restore();
+        mw.show();
+        mw.focus();
+      } catch {}
+      mw.webContents.send("comfy:workflowDepsAgent", {
+        pluginId: PLUGIN_ID,
+        pluginName: "Minimax H3",
+        installDir,
+        comfyDir: cDir,
+        workflowId: String(p.workflowId || ""),
+        workflowTitle: String(p.workflowTitle || ""),
+        missingNodes: Array.isArray(p.missingNodes) ? p.missingNodes : [],
+        missingWeights: Array.isArray(p.missingWeights) ? p.missingWeights : [],
+        at: Date.now(),
+      });
+      return { ok: true };
     } catch (e) {
       return { ok: false, error: String((e && e.message) || e) };
     }
@@ -9379,6 +9991,8 @@ function registerH3Ipc(opts) {
           presetMeta: enriched.presetMeta || null,
         },
         scan: executable && s ? s.scan : null,
+        h3Kind: executable && s && s.scan ? s.scan.h3Kind || "" : "",
+        h3NodeId: executable && s && s.scan ? s.scan.h3NodeId || "" : "",
         suggestedParams: executable && s ? s.suggestedParams : [],
       };
     } catch (e) {
@@ -9450,6 +10064,8 @@ function registerH3Ipc(opts) {
         added: merged.added,
         stale: merged.stale,
         outputs: scan.outputs,
+        h3Kind: scan.h3Kind || "",
+        h3NodeId: scan.h3NodeId || "",
         seedFields: scan.seedFields,
         candidates: scan.candidates,
         validation: rec.validation || { status: "unchecked", checkedAt: "" },

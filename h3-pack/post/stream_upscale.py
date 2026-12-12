@@ -41,6 +41,7 @@ import argparse
 import gc
 import json
 import os
+import queue
 import signal
 import sys
 import tempfile
@@ -58,12 +59,14 @@ EXIT_OOM = 3
 EXIT_CANCEL = 4
 
 # ── 默认档位 ─────────────────────────────────────────────────────────────────
-DEFAULT_TILE = 512
+DEFAULT_TILE = 0
 DEFAULT_OVERLAP = 16
-DEFAULT_SCALE = 4
+DEFAULT_SCALE = 2
 DEFAULT_TARGET_LONG_SIDE = 3840
 DEFAULT_CRF = 17
-DEFAULT_PRESET = "medium"
+DEFAULT_PRESET = "fast"
+DEFAULT_BATCH_SIZE = 0
+DEFAULT_CODEC = "auto"
 
 
 # ════════════════════════════════════════════════════════════════════════════
@@ -398,6 +401,188 @@ def upscale_frame(net: RRDBNet, frame_rgb: np.ndarray, device: torch.device,
     return canvas.clamp_(0.0, 1.0)
 
 
+def _est_frame_activation_bytes(th: int, tw: int, net: RRDBNet, dtype: torch.dtype) -> int:
+    """保守估算单帧（或单块）在前向过程中的显存峰值（激活 + 拼接 + 输出，含安全裕量）。"""
+    dtype_bytes = 2 if dtype == torch.float16 else 4
+    bh = max(1, (int(th) + net.unshuffle - 1) // net.unshuffle)
+    bw = max(1, (int(tw) + net.unshuffle - 1) // net.unshuffle)
+    oh = int(th) * net.scale
+    ow = int(tw) * net.scale
+    return int((bh * bw * 384 + oh * ow * 192) * dtype_bytes)
+
+
+def plan_gpu_tile_and_batch(
+    h: int,
+    w: int,
+    net: RRDBNet,
+    device: torch.device,
+    dtype: torch.dtype,
+    req_tile: int,
+    req_batch: int,
+) -> tuple[int, int, int]:
+    """根据真实空闲显存自动规划 `(eff_tile, eff_batch, tile_batch)`。
+    · eff_tile == 0 表示整帧直通（免切块、免 overlap 羽化）；
+    · 整帧模式下 eff_batch 可批处理多帧以打满 4090 Tensor Core；
+    · 分块模式下按 tile_batch 合并同尺寸分块做一次 GPU 前向。"""
+    req_t = max(0, int(req_tile or 0))
+    req_b = max(0, int(req_batch or 0))
+    if device.type != "cuda":
+        return (req_t if req_t > 0 else 512), max(1, req_b or 1), 1
+
+    try:
+        free_bytes, _total_bytes = torch.cuda.mem_get_info(device)
+    except Exception:
+        free_bytes = 16 * (1024 ** 3)
+    budget = max(512 * 1024 * 1024, int(free_bytes * 0.55))
+    full_bytes = max(1, _est_frame_activation_bytes(h, w, net, dtype))
+
+    if req_t == 0 or req_t >= max(h, w):
+        if req_t > 0 or full_bytes <= budget:
+            eff_batch = req_b if req_b > 0 else max(1, min(4, int(budget // full_bytes)))
+            return 0, eff_batch, 1
+        eff_tile = 256
+        for cand in (1024, 768, 512, 384, 256):
+            if _est_frame_activation_bytes(min(cand, h), min(cand, w), net, dtype) <= budget:
+                eff_tile = cand
+                break
+        tile_bytes = max(1, _est_frame_activation_bytes(min(eff_tile, h), min(eff_tile, w), net, dtype))
+        tile_batch = max(1, min(6, int(budget // tile_bytes)))
+        return eff_tile, 1, tile_batch
+
+    tile_bytes = max(1, _est_frame_activation_bytes(min(req_t, h), min(req_t, w), net, dtype))
+    tile_batch = max(1, min(6, int(budget // tile_bytes)))
+    return req_t, 1, tile_batch
+
+
+def upscale_batch_to_uint8(
+    net: RRDBNet,
+    frames_rgb: list[np.ndarray],
+    device: torch.device,
+    dtype: torch.dtype,
+    channels_last: bool,
+    eff_tile: int,
+    overlap: int,
+    tile_batch: int,
+    out_w: int,
+    out_h: int,
+    win_cache: dict,
+    cancel: dict | None = None,
+) -> list[np.ndarray]:
+    """GPU 原生批处理超分 + GPU 羽化拼帧 + GPU 面积缩放 + GPU uint8 转换。"""
+    if not frames_rgb:
+        return []
+    h, w = int(frames_rgb[0].shape[0]), int(frames_rgb[0].shape[1])
+    scale = net.scale
+
+    if eff_tile == 0 or eff_tile >= max(h, w):
+        stacked = np.ascontiguousarray(np.stack(frames_rgb, axis=0))
+        src = torch.from_numpy(stacked).permute(0, 3, 1, 2).to(device=device, dtype=dtype, non_blocking=True)
+        src.div_(255.0)
+        if channels_last:
+            src = src.to(memory_format=torch.channels_last)
+        with torch.inference_mode():
+            out = net(src)
+        if out.shape[-1] != out_w or out.shape[-2] != out_h:
+            out = F.interpolate(out.float(), size=(out_h, out_w), mode="area")
+        out_u8 = (
+            out.clamp_(0.0, 1.0)
+            .mul_(255.0)
+            .add_(0.5)
+            .to(torch.uint8)
+            .permute(0, 2, 3, 1)
+            .contiguous()
+            .cpu()
+            .numpy()
+        )
+        del src, out
+        return [out_u8[i] for i in range(out_u8.shape[0])]
+
+    results: list[np.ndarray] = []
+    ys = tile_starts(h, eff_tile, overlap)
+    xs = tile_starts(w, eff_tile, overlap)
+    tile_descs = []
+    for yi, y0 in enumerate(ys):
+        y1 = min(y0 + eff_tile, h)
+        for xi, x0 in enumerate(xs):
+            x1 = min(x0 + eff_tile, w)
+            tile_descs.append((yi, xi, y0, y1, x0, x1))
+
+    # 把相同尺寸的相邻分块分成 mini-batch，合并一次 GPU 前向
+    groups: list[list[tuple[int, int, int, int, int, int]]] = []
+    cur_group: list[tuple[int, int, int, int, int, int]] = []
+    cur_shape: tuple[int, int] | None = None
+    for td in tile_descs:
+        shp = (td[3] - td[2], td[5] - td[4])
+        if cur_shape is not None and (shp != cur_shape or len(cur_group) >= max(1, tile_batch)):
+            groups.append(cur_group)
+            cur_group = []
+        cur_group.append(td)
+        cur_shape = shp
+    if cur_group:
+        groups.append(cur_group)
+
+    for frame_rgb in frames_rgb:
+        if cancel and cancel.get("cancel"):
+            return results
+        src = (
+            torch.from_numpy(np.ascontiguousarray(frame_rgb))
+            .permute(2, 0, 1)
+            .unsqueeze(0)
+            .to(device=device, dtype=dtype, non_blocking=True)
+        )
+        src.div_(255.0)
+        canvas = torch.zeros((1, 3, h * scale, w * scale), device=device, dtype=torch.float32)
+        wsum = torch.zeros((1, 1, h * scale, w * scale), device=device, dtype=torch.float32)
+
+        for grp in groups:
+            if cancel and cancel.get("cancel"):
+                del src, canvas, wsum
+                return results
+            if len(grp) == 1:
+                yi, xi, y0, y1, x0, x1 = grp[0]
+                batch_in = src[:, :, y0:y1, x0:x1]
+            else:
+                batch_in = torch.cat([src[:, :, td[2]:td[3], td[4]:td[5]] for td in grp], dim=0)
+            if channels_last:
+                batch_in = batch_in.to(memory_format=torch.channels_last)
+            with torch.inference_mode():
+                batch_out = net(batch_in).float()
+            for bi, (yi, xi, y0, y1, x0, x1) in enumerate(grp):
+                tile_out = batch_out[bi:bi + 1]
+                th_o, tw_o = int(tile_out.shape[-2]), int(tile_out.shape[-1])
+                wkey = (
+                    th_o, tw_o, overlap * scale,
+                    yi == 0, xi == 0, yi == len(ys) - 1, xi == len(xs) - 1,
+                )
+                win = win_cache.get(wkey)
+                if win is None:
+                    win = make_window(*wkey).to(device=device, dtype=torch.float32)
+                    win_cache[wkey] = win
+                oy, ox = y0 * scale, x0 * scale
+                canvas[:, :, oy:oy + th_o, ox:ox + tw_o].add_(tile_out * win)
+                wsum[:, :, oy:oy + th_o, ox:ox + tw_o].add_(win)
+            del batch_in, batch_out
+
+        canvas.div_(wsum.clamp_min(1e-6))
+        if canvas.shape[-1] != out_w or canvas.shape[-2] != out_h:
+            canvas = F.interpolate(canvas, size=(out_h, out_w), mode="area")
+        out_u8 = (
+            canvas[0]
+            .clamp_(0.0, 1.0)
+            .mul_(255.0)
+            .add_(0.5)
+            .to(torch.uint8)
+            .permute(1, 2, 0)
+            .contiguous()
+            .cpu()
+            .numpy()
+        )
+        results.append(out_u8)
+        del src, canvas, wsum
+
+    return results
+
+
 # ════════════════════════════════════════════════════════════════════════════
 # 尺寸换算（与 h3/main-h3.js 的 postDimsForLongSide 同口径：取偶） 
 # ════════════════════════════════════════════════════════════════════════════
@@ -529,6 +714,29 @@ def copy_audio(src_path: str, out_container, out_stream) -> int:
 # ════════════════════════════════════════════════════════════════════════════
 # 主链路
 # ════════════════════════════════════════════════════════════════════════════
+def probe_h264_nvenc(out_w: int, out_h: int, crf: int, device: torch.device, codec_pref: str) -> str:
+    """CUDA 下优先探测 h264_nvenc 硬编（<=4096 尺寸），失败时自动回退 libx264。"""
+    import av  # noqa: PLC0415
+
+    pref = str(codec_pref or "auto").lower()
+    if pref == "x264" or device.type != "cuda" or out_w > 4096 or out_h > 4096:
+        return "libx264"
+    try:
+        if "h264_nvenc" not in getattr(av, "codecs_available", ()):
+            return "libx264"
+        ctx = av.CodecContext.create("h264_nvenc", "w")
+        ctx.width = int(out_w)
+        ctx.height = int(out_h)
+        ctx.pix_fmt = "yuv420p"
+        ctx.time_base = Fraction(1, 24)
+        ctx.options = {"rc": "vbr", "cq": str(int(crf)), "preset": "p4", "bf": "2"}
+        ctx.open()
+        del ctx
+        return "h264_nvenc"
+    except Exception:
+        return "libx264"
+
+
 def run_stream(args: argparse.Namespace) -> dict:
     import av  # noqa: PLC0415
 
@@ -545,7 +753,15 @@ def run_stream(args: argparse.Namespace) -> dict:
 
     device = resolve_device(args.device)
     dtype = resolve_dtype(args.precision, device)
+    if device.type == "cuda":
+        torch.backends.cudnn.benchmark = True
+        torch.backends.cuda.matmul.allow_tf32 = True
+        torch.backends.cudnn.allow_tf32 = True
+
+    channels_last = (device.type == "cuda" and dtype == torch.float16)
     net, model_scale = build_model(args.model, device, dtype, allow_random=args.allow_random_weights)
+    if channels_last:
+        net = net.to(memory_format=torch.channels_last)
     mem.sample()
 
     vin = av.open(src)
@@ -557,26 +773,88 @@ def run_stream(args: argparse.Namespace) -> dict:
         if frames_total <= 0 and vstream.duration and vstream.time_base:
             frames_total = int(round(float(vstream.duration * vstream.time_base) * float(fps)))
 
-        out = av.open(dst, "w", format="mp4")
-        try:
-            ostream = out.add_stream("libx264", rate=fps)
-            ostream.pix_fmt = "yuv420p"
-            ostream.options = {"crf": str(int(args.crf)), "preset": str(args.preset)}
-            aout = None
-            try:
-                if len(vin.streams.audio):
-                    aout = out.add_stream_from_template(vin.streams.audio[0])
-            except Exception as exc:  # 音轨模板不兼容就放弃音轨，不拖垮视频
-                sys.stderr.write("[stream-upscale] 音轨模板不可用，输出无音轨：" + str(exc) + "\n")
-                aout = None
+        out = None
+        enc_thread = None
+        enc_q: queue.Queue | None = None
+        enc_err: list[BaseException] = []
+        done_lock = threading.Lock()
+        done_count = [0]
+        peak_ram = mem.sample()
+        peak_vram = 0.0
+        eff_tile = max(0, int(args.tile))
+        eff_batch = max(1, int(getattr(args, "batch_size", 0) or 1))
+        tile_batch = 1
+        used_codec = "libx264"
+        sh = sw = 0
+        out_w = out_h = out_long = 0
 
+        try:
+            aout = None
+            ostream = None
             first = None
-            out_w = out_h = 0
-            out_long = 0
-            done = 0
-            peak_ram = mem.sample()
-            peak_vram = 0.0
             cancelled = False
+            frame_idx = 0
+            pending_frames: list[np.ndarray] = []
+            win_cache: dict = {}
+
+            def _encoder_worker() -> None:
+                try:
+                    while True:
+                        item = enc_q.get()
+                        if item is None:
+                            break
+                        pts_i, rgb_u8, p_ram, p_vram = item
+                        vframe = av.VideoFrame.from_ndarray(np.ascontiguousarray(rgb_u8), format="rgb24")
+                        vframe = vframe.reformat(format="yuv420p")
+                        vframe.pts = pts_i
+                        for packet in ostream.encode(vframe):
+                            out.mux(packet)
+                        del vframe, rgb_u8
+                        with done_lock:
+                            done_count[0] += 1
+                            cur_done = done_count[0]
+                        if not args.quiet and cur_done % max(1, int(args.progress_every)) == 0:
+                            _emit({
+                                "type": "progress",
+                                "pct": round(cur_done * 100.0 / frames_total, 2) if frames_total else 0,
+                                "frame": cur_done,
+                                "frames": frames_total,
+                                "peakRamMb": round(p_ram, 1),
+                                "peakVramMb": round(p_vram, 1),
+                            })
+                except BaseException as exc:  # noqa: BLE001
+                    enc_err.append(exc)
+
+            def _flush_pending() -> None:
+                nonlocal frame_idx, peak_ram, peak_vram, cancelled
+                if not pending_frames:
+                    return
+                if enc_err:
+                    raise enc_err[0]
+                batch_u8 = upscale_batch_to_uint8(
+                    net, pending_frames, device, dtype, channels_last,
+                    eff_tile, int(args.overlap), tile_batch, out_w, out_h, win_cache, cancel.state,
+                )
+                pending_frames.clear()
+                if cancel.cancelled:
+                    cancelled = True
+                    return
+                peak_ram = mem.sample()
+                peak_vram = max(peak_vram, _vram_peak_mb(device))
+                for rgb_u8 in batch_u8:
+                    while True:
+                        if enc_err:
+                            raise enc_err[0]
+                        if cancel.cancelled:
+                            cancelled = True
+                            return
+                        try:
+                            enc_q.put((frame_idx, rgb_u8, peak_ram, peak_vram), timeout=0.2)
+                            frame_idx += 1
+                            break
+                        except queue.Full:
+                            continue
+
             for frame in vin.decode(vstream):
                 if cancel.cancelled:
                     cancelled = True
@@ -588,7 +866,34 @@ def run_stream(args: argparse.Namespace) -> dict:
                     # 模型原生倍数也是上限（x2 权重配 --scale 4 时最多到源 ×2）
                     out_long = min(out_long, max(sh, sw) * net.scale)
                     out_w, out_h = out_dims_for_long_side(sw, sh, out_long)
+
+                    eff_tile, eff_batch, tile_batch = plan_gpu_tile_and_batch(
+                        sh, sw, net, device, dtype, int(args.tile), int(getattr(args, "batch_size", 0) or 0),
+                    )
+                    used_codec = probe_h264_nvenc(
+                        out_w, out_h, int(args.crf), device, str(getattr(args, "codec", DEFAULT_CODEC) or "auto"),
+                    )
+
+                    out = av.open(dst, "w", format="mp4")
+                    ostream = out.add_stream(used_codec, rate=fps)
                     ostream.width, ostream.height = int(out_w), int(out_h)
+                    ostream.pix_fmt = "yuv420p"
+                    if used_codec == "h264_nvenc":
+                        ostream.options = {"rc": "vbr", "cq": str(int(args.crf)), "preset": "p4", "bf": "2"}
+                    else:
+                        ostream.options = {"crf": str(int(args.crf)), "preset": str(args.preset)}
+
+                    try:
+                        if len(vin.streams.audio):
+                            aout = out.add_stream_from_template(vin.streams.audio[0])
+                    except Exception as exc:  # 音轨模板不兼容就放弃音轨，不拖垮视频
+                        sys.stderr.write("[stream-upscale] 音轨模板不可用，输出无音轨：" + str(exc) + "\n")
+                        aout = None
+
+                    enc_q = queue.Queue(maxsize=max(2, eff_batch * 2))
+                    enc_thread = threading.Thread(target=_encoder_worker, daemon=True, name="stream-encoder")
+                    enc_thread.start()
+
                     first = True
                     _emit({
                         "type": "meta",
@@ -602,50 +907,36 @@ def run_stream(args: argparse.Namespace) -> dict:
                         "fps": float(fps),
                         "modelScale": model_scale,
                         "requestScale": int(args.scale),
-                        "tile": int(args.tile),
+                        "tile": int(eff_tile),
+                        "batchSize": int(eff_batch),
                         "overlap": int(args.overlap),
                         "precision": "fp16" if dtype == torch.float16 else "fp32",
+                        "codec": used_codec,
                         "device": str(device),
                         "audio": bool(aout is not None),
                     })
 
-                hr = upscale_frame(net, arr, device, dtype, int(args.tile), int(args.overlap), cancel.state)
-                if cancel.cancelled:
-                    cancelled = True
-                    del hr
-                    break
-                # 模型原生倍数可能高于请求倍率（x2 用 x4 权重）：按 min(目标长边, 源长边×倍率) 缩回
-                if net.scale > 1 and max(hr.shape[1], hr.shape[2]) > out_long:
-                    px = resize_to_long_side(hr, out_long)
-                else:
-                    px = (hr.permute(1, 2, 0).numpy() * 255.0 + 0.5).astype(np.uint8)
-                    if px.shape[1] != out_w or px.shape[0] != out_h:
-                        px = resize_to_long_side(hr, out_long if out_long else max(out_w, out_h))
-                del hr
+                pending_frames.append(arr)
+                if len(pending_frames) >= eff_batch:
+                    _flush_pending()
+                    if cancelled:
+                        break
 
-                vframe = av.VideoFrame.from_ndarray(np.ascontiguousarray(px), format="rgb24")
-                vframe = vframe.reformat(format="yuv420p")
-                vframe.pts = done
-                for packet in ostream.encode(vframe):
-                    out.mux(packet)
-                del vframe, px
-                done += 1
+            if not cancelled and pending_frames:
+                _flush_pending()
 
-                peak_ram = mem.sample()
-                peak_vram = max(peak_vram, _vram_peak_mb(device))
-                if not args.quiet and done % max(1, int(args.progress_every)) == 0:
-                    _emit({
-                        "type": "progress",
-                        "pct": round(done * 100.0 / frames_total, 2) if frames_total else 0,
-                        "frame": done,
-                        "frames": frames_total,
-                        "peakRamMb": round(peak_ram, 1),
-                        "peakVramMb": round(peak_vram, 1),
-                    })
-                if done % 24 == 0:
-                    gc.collect()
-
-            if cancelled:
+            if enc_q is not None and enc_thread is not None:
+                while True:
+                    try:
+                        enc_q.put(None, timeout=0.2)
+                        break
+                    except queue.Full:
+                        if enc_err or cancel.cancelled:
+                            break
+                enc_thread.join(timeout=30.0)
+            if enc_err:
+                raise enc_err[0]
+            if cancelled or cancel.cancelled:
                 raise _Cancelled()
 
             if first is None:
@@ -657,10 +948,17 @@ def run_stream(args: argparse.Namespace) -> dict:
             if aout is not None:
                 audio_packets = copy_audio(src, out, aout)
         finally:
-            try:
-                out.close()
-            except Exception:
-                pass
+            if enc_q is not None and enc_thread is not None and enc_thread.is_alive():
+                try:
+                    enc_q.put_nowait(None)
+                except Exception:
+                    pass
+                enc_thread.join(timeout=2.0)
+            if out is not None:
+                try:
+                    out.close()
+                except Exception:
+                    pass
     finally:
         try:
             vin.close()
@@ -668,7 +966,8 @@ def run_stream(args: argparse.Namespace) -> dict:
             pass
 
     peak_ram = mem.sample()
-    peak_vram = max(_vram_peak_mb(device), 0.0)
+    peak_vram = max(_vram_peak_mb(device), peak_vram, 0.0)
+    done = done_count[0]
     return {
         "type": "done",
         "ok": True,
@@ -683,9 +982,11 @@ def run_stream(args: argparse.Namespace) -> dict:
         "sourceHeight": sw,
         "modelScale": model_scale,
         "requestScale": int(args.scale),
-        "tile": int(args.tile),
+        "tile": int(eff_tile),
+        "batchSize": int(eff_batch),
         "overlap": int(args.overlap),
         "precision": "fp16" if dtype == torch.float16 else "fp32",
+        "codec": used_codec,
         "device": str(device),
         "crf": int(args.crf),
         "audioPackets": audio_packets,
@@ -784,6 +1085,8 @@ def run_self_test(args: argparse.Namespace) -> dict:
     sub.precision = "fp32"
     sub.tile = 64
     sub.overlap = 8
+    sub.batch_size = 1
+    sub.codec = "x264"
     sub.scale = 4
     sub.target_long_side = 0  # 自检不缩放：直出模型原生尺寸，方便断言
     sub.progress_every = 1
@@ -837,11 +1140,13 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--scale", type=int, default=DEFAULT_SCALE, choices=[2, 4], help="输出倍率（上限）")
     p.add_argument("--target-long-side", type=int, default=DEFAULT_TARGET_LONG_SIDE,
                    help="输出长边上限；0 = 只按倍率")
-    p.add_argument("--tile", type=int, default=DEFAULT_TILE, help="分块边长（源像素，越小越省内存）")
+    p.add_argument("--tile", type=int, default=DEFAULT_TILE, help="分块边长（0=按空闲显存自动整帧/批处理）")
     p.add_argument("--overlap", type=int, default=DEFAULT_OVERLAP, help="分块重叠（源像素，羽化拼接）")
+    p.add_argument("--batch-size", type=int, default=DEFAULT_BATCH_SIZE, help="整帧批大小（0=按空闲显存自动）")
     p.add_argument("--precision", default="auto", choices=["auto", "fp16", "fp32"])
+    p.add_argument("--codec", default=DEFAULT_CODEC, choices=["auto", "nvenc", "x264"], help="视频编码器")
     p.add_argument("--device", default="auto", choices=["auto", "cuda", "cpu"])
-    p.add_argument("--crf", type=int, default=DEFAULT_CRF, help="libx264 CRF（越小越清晰）")
+    p.add_argument("--crf", type=int, default=DEFAULT_CRF, help="视频质量 CRF/CQ（越小越清晰）")
     p.add_argument("--preset", default=DEFAULT_PRESET, help="libx264 preset")
     p.add_argument("--fps", type=float, default=0.0, help="输出帧率；省略 = 跟随源")
     p.add_argument("--progress-every", type=int, default=1, help="每 N 帧打一行进度 JSON")

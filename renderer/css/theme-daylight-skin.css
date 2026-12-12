@@ -2105,6 +2105,14 @@ body.ef-skin.theme-light .pk-badge.pk-image, html[data-theme-mode="light"] :wher
   color: #9734d8;
   border-color: #b065e1;
 }
+body.ef-skin.theme-light .pk-badge.pk-video, html[data-theme-mode="light"] :where(body:not(.ef-skin)) .pk-badge.pk-video {
+  color: #27773f;
+  border-color: #329850;
+}
+body.ef-skin.theme-light .prov-group, html[data-theme-mode="light"] :where(body:not(.ef-skin)) .prov-group {
+  background: rgba(29, 42, 68, 0.02);
+  border-color: var(--line);
+}
 body.ef-skin.theme-light .pk-badge.pk-mix, html[data-theme-mode="light"] :where(body:not(.ef-skin)) .pk-badge.pk-mix {
   color: #985918;
   border-color: #c3731f;

@@ -13,6 +13,7 @@
     "db_replica",
     "proc_text",
     "proc_image",
+    "proc_video",
     "qa_text",
     "qa_image",
     "qa_video",

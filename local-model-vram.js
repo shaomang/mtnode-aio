@@ -331,7 +331,7 @@ async function releaseOne(id, opts) {
     step.freedMb = null; /* 量不到读数：保守执行 + 如实写「量不到」 */
   }
   try {
-    step.running = !!def.isRunning();
+    step.running = !!(await Promise.resolve(def.isRunning()));
   } catch {}
   step.ms = Date.now() - t0;
   if (step.action === "none") step.reason = step.reason || "not_running";
@@ -490,6 +490,85 @@ async function shutdownAll(opts) {
   }
   /* 有的宿主是 spawn 出去让 taskkill 收尸（不 await），给它们一小段时间真正落地，
      免得主进程先退、taskkill 还没跑完；这点延迟只在确实动过手时才有。 */
+  if (out.some((s) => s.action === "hard")) await sleep(600);
+  return out;
+}
+
+/**
+ * 算力供给专用硬清场：关闭 MTNode 内所有空闲插件 Host 与模型进程树（可排除 except），并作废常驻定时器，
+ * 确保开始供算力 / 单任务结束后 0 显存与 0 Host 进程滞留。
+ */
+async function vramShutdownIdleAll(opts) {
+  const o = opts || {};
+  const except = String(o.except || "");
+  const reason = String(o.reason || "compute_clear");
+  const force = !!o.force;
+  const waitBusyMs = Number(o.waitBusyMs) > 0 ? Number(o.waitBusyMs) : 0;
+  const totalMs = Number(o.totalMs) > 0 ? Number(o.totalMs) : RELEASE_TOTAL_MS;
+  const perMs = Number(o.perBackendMs) > 0 ? Number(o.perBackendMs) : 12000;
+  const targetIds = Array.isArray(o.ids) && o.ids.length ? new Set(o.ids.map(String)) : null;
+  const jobLock = typeof o.readJobLock === "function" ? safeCall(o.readJobLock) : null;
+  const lockOwner = String((jobLock && jobLock.nodeId) || o.lockNodeId || "");
+  const deadline = Date.now() + totalMs;
+  const out = [];
+
+  for (const def of registry.values()) {
+    if (except && def.id === except) continue;
+    if (targetIds && !targetIds.has(def.id)) continue;
+    cancelKeepWarm(def.id, reason);
+
+    let running = false;
+    try { running = !!(await Promise.resolve(def.isRunning())); } catch {}
+    if (!running) {
+      out.push({ id: def.id, label: String(def.label || def.id), running: false, busy: false, action: "none", ok: true, ms: 0, reason: "not_running" });
+      continue;
+    }
+
+    if (!force) {
+      let busy = false;
+      try { busy = !!(await Promise.resolve(def.isBusy())); } catch {}
+      const lockBusy = !!lockOwner && lockOwner !== String(o.jobNodeId || "__none__");
+      if (lockBusy) busy = true;
+      if (busy) {
+        const idle = waitBusyMs > 0 ? await waitIdle(def, Math.min(waitBusyMs, Math.max(0, deadline - Date.now()))) : false;
+        if (!idle) {
+          vramLog("跳过关闭 " + def.label + "：仍在运行本地任务", def);
+          out.push({ id: def.id, label: String(def.label || def.id), running: true, busy: true, action: "busy", ok: false, ms: 0, reason: "busy" });
+          continue;
+        }
+      }
+    }
+
+    if (Date.now() >= deadline) {
+      out.push({ id: def.id, label: String(def.label || def.id), running: true, busy: false, action: "none", ok: false, ms: 0, reason: "total_timeout" });
+      continue;
+    }
+
+    const fn = typeof def.hard === "function" ? def.hard : typeof def.soft === "function" ? def.soft : null;
+    const act = typeof def.hard === "function" ? "hard" : typeof def.soft === "function" ? "soft" : "none";
+    if (!fn) {
+      out.push({ id: def.id, label: String(def.label || def.id), running: true, busy: false, action: "none", ok: false, ms: 0, reason: "no_hook" });
+      continue;
+    }
+    const t0 = Date.now();
+    const budget = Math.max(500, Math.min(perMs, deadline - Date.now()));
+    vramLog("关闭插件宿主并释放显存：" + def.label + "（reason=" + reason + ", action=" + act + "）", def);
+    const r = await withTimeout(
+      (async () => fn.call(def, reason))(),
+      budget,
+      () => vramLog("关闭 " + def.label + " 超时（" + budget + "ms）", def),
+    );
+    out.push({
+      id: def.id,
+      label: String(def.label || def.id),
+      running: false,
+      busy: false,
+      action: act,
+      ok: !!(r && r.ok),
+      ms: Date.now() - t0,
+      reason: r && !r.ok ? String(r.error || "error") : "",
+    });
+  }
   if (out.some((s) => s.action === "hard")) await sleep(600);
   return out;
 }
@@ -731,6 +810,7 @@ module.exports = {
   vramReleaseAfterUse: releaseAfterUse,
   /* 应用完全退出：所有已登记后端的后台进程树一律结束（见 shutdownAll） */
   vramShutdownAll: shutdownAll,
+  vramShutdownIdleAll,
   vramKeepWarm: isKeepWarm,
   vramCancelKeepWarm: cancelKeepWarm,
   vramRead,

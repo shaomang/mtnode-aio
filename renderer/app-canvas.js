@@ -33,6 +33,7 @@ const NODE_BROWSE_KINDS = new Set([
   "input_image",
   "proc_text",
   "proc_image",
+  "proc_video",
   "agent_task",
   "save",
   /* 函数节点：未选中只读显示代码正文，点选即出可编辑代码块（工具节点是 super 变体，不参与） */
@@ -254,6 +255,7 @@ function warnBatchCartesianRisk(warnings) {
   for (const n of S.wf.nodes || []) {
     if (
       n.kind !== "proc_image" &&
+      n.kind !== "proc_video" &&
       n.kind !== "proc_text" &&
       n.kind !== "agent_task"
     )
@@ -1209,12 +1211,27 @@ function canvasNodeSig(n) {
        而它们不在标题 / 描述里 —— 不收进签名就会出现「编辑器里已启用，外面按钮还是灰的」。 */
     n.kind === "proc_image"
       ? (n.maskPath ? 1 : 0) + ":" + (n.maskOn === false ? 0 : 1)
-      : "",
+      : n.kind === "proc_video"
+        ? [
+            n.videoMediaMode || "",
+            n.videoDuration ?? "",
+            n.videoResolution || "",
+            n.videoRatio || "",
+            n.videoAudio === false ? 0 : 1,
+            n._videoStatusText || "",
+          ].join("|")
+        : "",
     /* 文件类节点「身上挂的是哪份文件」：body 里的文件名 / 路径 / 波形 / 首帧 / 缩略图
        全部由这几个字段派生，而换文件只换文字与媒体源、形状与标题都不变 ——
        不收进签名就会命中复用快速通道，换完文件节点上还挂着旧文件名
        （本次 bug：换音频后节点显示的文件名仍是旧的）。 */
     nodeFileSig(n),
+    (n.kind === "input_batch" || (typeof isBatchContainerNode === "function" && isBatchContainerNode(n))) &&
+    typeof window !== "undefined" &&
+    window.MTBatch &&
+    typeof window.MTBatch.batchNodeSig === "function"
+      ? window.MTBatch.batchNodeSig(n)
+      : "",
   ].join(":");
 }
 /** 文件类节点的「文件身份」签名（只给 canvasNodeSig 用）：换文件 / 换绑定路径即变。 */
@@ -1666,6 +1683,7 @@ function renderCanvas() {
       if (
         n.kind === "proc_text" ||
         n.kind === "proc_image" ||
+        n.kind === "proc_video" ||
         n.kind === "agent_task"
       ) {
         const rr = selResult(n);
@@ -1802,6 +1820,8 @@ function updateWires(touchIds) {
       if (stale) stale.remove();
       const staleRing = document.getElementById("wire-" + w.id + "-r");
       if (staleRing) staleRing.remove();
+      const staleBadge = document.getElementById("wire-" + w.id + "-badge");
+      if (staleBadge) staleBadge.remove();
       continue;
     }
     /* 质检节点端口从 4 颗收到 3 颗（参考基准并入质检要求）：老图上 toIndex>=3 的线不再有对应端子。
@@ -1815,6 +1835,8 @@ function updateWires(touchIds) {
       if (dead) dead.remove();
       const deadRing = document.getElementById("wire-" + w.id + "-r");
       if (deadRing) deadRing.remove();
+      const deadBadge = document.getElementById("wire-" + w.id + "-badge");
+      if (deadBadge) deadBadge.remove();
       continue;
     }
     const id = "wire-" + w.id;
@@ -1828,8 +1850,51 @@ function updateWires(touchIds) {
     } else {
       ensureWireRing(svg, p, id + "-r");
     }
-    p.setAttribute("d", wirePath(from, to, w.toIndex, w.fromIndex || 0, w));
+    const dStr = wirePath(from, to, w.toIndex, w.fromIndex || 0, w);
+    p.setAttribute("d", dStr);
     applyWirePathClass(p, w, from);
+    const badgeId = id + "-badge";
+    const badgeInfo =
+      typeof window !== "undefined" &&
+      window.MTBatch &&
+      typeof window.MTBatch.batchWireBadgeInfo === "function"
+        ? window.MTBatch.batchWireBadgeInfo(from, w.fromIndex || 0)
+        : null;
+    let badgeEl = document.getElementById(badgeId);
+    if (badgeInfo && !w.rel) {
+      const qm = /^M\s+([-\d.]+)\s+([-\d.]+)\s+Q\s+([-\d.]+)\s+([-\d.]+)\s+([-\d.]+)\s+([-\d.]+)/.exec(dStr);
+      if (qm) {
+        const ax = Number(qm[1]), ay = Number(qm[2]), qx = Number(qm[3]), qy = Number(qm[4]), bx = Number(qm[5]), by = Number(qm[6]);
+        const midX = 0.25 * ax + 0.5 * qx + 0.25 * bx;
+        const midY = 0.25 * ay + 0.5 * qy + 0.25 * by;
+        if (!badgeEl) {
+          badgeEl = document.createElementNS(svgNS, "g");
+          badgeEl.id = badgeId;
+          const rect = document.createElementNS(svgNS, "rect");
+          rect.setAttribute("class", "batch-wire-badge-bg");
+          rect.setAttribute("rx", "7");
+          rect.setAttribute("ry", "7");
+          rect.setAttribute("height", "16");
+          const txt = document.createElementNS(svgNS, "text");
+          txt.setAttribute("class", "batch-wire-badge-txt");
+          badgeEl.appendChild(rect);
+          badgeEl.appendChild(txt);
+          svg.appendChild(badgeEl);
+        }
+        badgeEl.setAttribute("class", "batch-wire-badge " + (badgeInfo.cls || ""));
+        const rect = badgeEl.firstChild;
+        const txt = badgeEl.lastChild;
+        const bw = Math.max(24, String(badgeInfo.text || "").length * 7 + 10);
+        rect.setAttribute("x", String(midX - bw / 2));
+        rect.setAttribute("y", String(midY - 8));
+        rect.setAttribute("width", String(bw));
+        txt.setAttribute("x", String(midX));
+        txt.setAttribute("y", String(midY));
+        txt.textContent = badgeInfo.text;
+      }
+    } else if (badgeEl) {
+      badgeEl.remove();
+    }
   }
   /* ── 回收「数据里已经没有这条线」的旧 path ─────────────────────────────────
      断线 / 连线被删 / 撤销换对象时节点形状没变 → renderCanvas 走复用快速通道（不拆 DOM），
@@ -1843,6 +1908,11 @@ function updateWires(touchIds) {
     const id = String(el.id || "");
     let wid = id.slice(5);
     if (wid.slice(-2) === "-r") wid = wid.slice(0, -2);
+    if (!liveWids.has(wid)) el.remove();
+  }
+  for (const el of svg.querySelectorAll('g[id^="wire-"][id$="-badge"]')) {
+    const id = String(el.id || "");
+    const wid = id.slice(5, -6);
     if (!liveWids.has(wid)) el.remove();
   }
   let t = svg.querySelector("#wireTemp");
@@ -2601,6 +2671,7 @@ function registerNodeSettingsForm(key, def) {
    （devPath / devModel / Tag / 子文件夹本来就是跳窗，别再叠一个入口）。 */
 function nodeSettingsFormKey(node) {
   if (!node || !node.kind) return "";
+  if (typeof isBatchContainerNode === "function" && isBatchContainerNode(node)) return "batch_loop";
   if (isFnToolNode(node)) return isToolNode(node) ? "tool" : "function";
   /* PDF 生成虽属保存族（配色与执行口径同 save），但设置项是「版面 + 路径」，
      与 save 的「按输入自定后缀」不是一套表单，故单独登记 */
@@ -2810,7 +2881,7 @@ function renderNodeSettingsForm() {
     const media = isSaveNode(d.node)
       ? saveMediaKind(d.node)
       : /* FLUX 3 Image Klein 图像节点的产物是 PNG，不是音频：绝不能给它挂波形预览器 */
-        d.node.kind === "flux3klein_gen" || d.node.kind === "qwenimage_gen"
+        d.node.kind === "flux3klein_gen" || d.node.kind === "qwenimage_gen" || d.node.kind === "krea2_gen" || d.node.kind === "mossimage_gen"
         ? "image"
         : "audio";
     if (isSaveNode(d.node) || isMediaGenNode(d.node)) ensureNodeSettingsWave(d.node, d.root, media);
@@ -3357,7 +3428,14 @@ function nsProviderModelFields(ctx, node) {
         (st
           ? " · " + st
           : providerKinds(S.config, p).length > 1
-            ? " · " + I18n.t(kind === "image" ? "图像模型" : "文本模型")
+            ? " · " +
+              I18n.t(
+                kind === "video"
+                  ? "视频模型"
+                  : kind === "image"
+                    ? "图像模型"
+                    : "文本模型",
+              )
             : "");
       if (p.id === node.providerId) o.selected = true;
       provSel.appendChild(o);
@@ -3391,7 +3469,13 @@ function nsProviderModelFields(ctx, node) {
        会以为画布被改坏了。这里说明「它没有该形态的模型」并指向设置页。 */
     ctx.hint(
       I18n.t("原服务商没有") +
-        I18n.t(kind === "image" ? "图像生成模型" : "文本模型") +
+        I18n.t(
+          kind === "video"
+            ? "视频模型"
+            : kind === "image"
+              ? "图像生成模型"
+              : "文本模型",
+        ) +
         I18n.t("，已切到可选的服务商；可在设置 · 模型服务里为它补模型或改模型类型。"),
     );
   }
@@ -3432,7 +3516,13 @@ function nsProviderModelFields(ctx, node) {
     ctx.commit({ history: true });
   });
   ctx.field(
-    I18n.t(kind === "image" ? "模型（图像生成）" : "模型（文本）"),
+    I18n.t(
+      kind === "video"
+        ? "模型（视频生成）"
+        : kind === "image"
+          ? "模型（图像生成）"
+          : "模型（文本）",
+    ),
     mod,
   );
 }
@@ -3483,6 +3573,12 @@ function nsApiSummary(node) {
           : node.imgBackground,
       );
     if (node.maskOn) parts.push(I18n.t("蒙版重绘"));
+  } else if (node.kind === "proc_video") {
+    const dur = Number(node.videoDuration);
+    parts.push(dur === -1 ? I18n.t("自动时长") : (dur || 5) + "s");
+    if (node.videoResolution) parts.push(String(node.videoResolution));
+    if (node.videoRatio) parts.push(String(node.videoRatio));
+    parts.push(node.videoAudio === false ? I18n.t("无声") : I18n.t("有声"));
   }
   if (node.temperature != null) parts.push("T=" + node.temperature);
   return parts.join(" · ");
@@ -3789,6 +3885,279 @@ registerNodeSettingsForm("proc_image", {
         "节点头部的蒙版小按钮，单击开 / 关（首次开启会打开蒙版编辑器），右键随时重新编辑。编辑器里用透明绿涂抹要重绘的区域，程序把它转成「透明=可编辑」的 Alpha 蒙版，与原图、提示词一起发给 gpt-image-2。",
       ),
     });
+    ctx.section(I18n.t("资产锚定"));
+    nsAssetGateFields(ctx, node);
+  },
+});
+
+registerNodeSettingsForm("proc_video", {
+  gearTitle: () => I18n.t("服务商 / 模型 / 时长 / 分辨率 / 比例 / 音频"),
+  summary: nsApiSummary,
+  build: (ctx) => {
+    const node = ctx.node;
+    nsProviderModelFields(ctx, node);
+    const prov = ((S.config && S.config.providers) || []).find(
+      (p) => p.id === node.providerId,
+    );
+    const pType = String((prov && prov.type) || "").trim();
+    const isHappyWan = pType === "video_happywan";
+    const isMagi2 = pType === "video_magi2";
+
+    /* 素材角色模式 */
+    const selMode = document.createElement("select");
+    for (const [v, label] of [
+      ["auto", I18n.t("自动判断（按连线数量与类型）")],
+      ["reference", I18n.t("多参考素材（图像 / 视频 / 音频联合参考）")],
+      ["first_last", I18n.t("首尾帧控制（第 1 张图=首帧，第 2 张图=尾帧）")],
+    ]) {
+      const o = document.createElement("option");
+      o.value = v;
+      o.textContent = label;
+      selMode.appendChild(o);
+    }
+    selMode.value = node.videoMediaMode || "auto";
+    selMode.addEventListener("change", () => {
+      node.videoMediaMode = selMode.value;
+      ctx.commit();
+    });
+    ctx.field(I18n.t("素材作用模式（不可混用首尾帧与多参考）"), selMode, {
+      span: true,
+    });
+
+    /* 时长 duration */
+    const durInp = document.createElement("input");
+    durInp.type = "number";
+    durInp.min = isMagi2 ? "4" : "-1";
+    durInp.max = isMagi2 ? "30" : "45";
+    durInp.step = "1";
+    durInp.value = String(node.videoDuration == null ? 5 : node.videoDuration);
+    durInp.addEventListener("change", () => {
+      const v = Number(durInp.value);
+      node.videoDuration = isFinite(v) ? Math.round(v) : 5;
+      durInp.value = String(node.videoDuration);
+      ctx.commit();
+    });
+    ctx.field(
+      I18n.t(
+        isMagi2
+          ? "视频时长（秒 · MAGI-2 为 4–30）"
+          : isHappyWan
+            ? "视频时长（秒 · HappyWan 为 -1 自动或 2–45）"
+            : "视频时长（秒 · -1 为自动）",
+      ),
+      durInp,
+    );
+
+    /* 分辨率 resolution */
+    const selRes = document.createElement("select");
+    for (const [v, label] of [
+      ["480P", "480P"],
+      ["720P", "720P"],
+      ["1080P", "1080P"],
+    ]) {
+      const o = document.createElement("option");
+      o.value = v;
+      o.textContent = label;
+      selRes.appendChild(o);
+    }
+    selRes.value = node.videoResolution || "720P";
+    selRes.addEventListener("change", () => {
+      node.videoResolution = selRes.value;
+      ctx.commit();
+    });
+    ctx.field(
+      I18n.t(isMagi2 ? "分辨率（MAGI-2 固定输出 1080p）" : "分辨率 Resolution"),
+      selRes,
+    );
+    if (isMagi2) selRes.disabled = true;
+
+    /* 宽高比 ratio */
+    const selRatio = document.createElement("select");
+    const ratios = isMagi2
+      ? [
+          ["16:9", "16:9"],
+          ["9:16", "9:16"],
+          ["1:1", "1:1"],
+          ["4:3", "4:3"],
+          ["3:4", "3:4"],
+          ["21:9", "21:9"],
+        ]
+      : [
+          ["adaptive", I18n.t("adaptive（跟随首帧/参考自适应）")],
+          ["16:9", "16:9"],
+          ["9:16", "9:16"],
+          ["1:1", "1:1"],
+          ["4:3", "4:3"],
+          ["3:4", "3:4"],
+          ["21:9", "21:9"],
+        ];
+    for (const [v, label] of ratios) {
+      const o = document.createElement("option");
+      o.value = v;
+      o.textContent = label;
+      selRatio.appendChild(o);
+    }
+    selRatio.value =
+      isMagi2 && node.videoRatio === "adaptive"
+        ? "16:9"
+        : node.videoRatio || "16:9";
+    selRatio.addEventListener("change", () => {
+      node.videoRatio = selRatio.value;
+      ctx.commit();
+    });
+    ctx.field(I18n.t("画幅比例 Ratio"), selRatio);
+
+    /* 有声视频 */
+    nsCheck(
+      ctx,
+      I18n.t("生成音频（有声视频 · 默认开启）"),
+      node.videoAudio !== false,
+      (v) => {
+        node.videoAudio = !!v;
+      },
+      { span: true },
+    );
+
+    if (isHappyWan) {
+      ctx.section(I18n.t("HappyWan 参数"));
+      nsText(
+        ctx,
+        I18n.t("反向提示词 Negative Prompt"),
+        node.negativePrompt || "",
+        { span: true, placeholder: I18n.t("不希望出现在画面中的元素（可选）") },
+        (v) => {
+          node.negativePrompt = v;
+        },
+      );
+      const selTask = document.createElement("select");
+      for (const [v, label] of [
+        ["auto", I18n.t("auto（自动识别）")],
+        ["reference", I18n.t("reference（多参考生成）")],
+        ["edit", I18n.t("edit（视频/图像编辑）")],
+        ["extend", I18n.t("extend（视频续写）")],
+      ]) {
+        const o = document.createElement("option");
+        o.value = v;
+        o.textContent = label;
+        selTask.appendChild(o);
+      }
+      selTask.value = node.videoTaskType || "auto";
+      selTask.addEventListener("change", () => {
+        node.videoTaskType = selTask.value;
+        ctx.commit();
+      });
+      ctx.field(I18n.t("参考任务类型 reference_task_type"), selTask);
+
+      const selShot = document.createElement("select");
+      for (const [v, label] of [
+        ["", I18n.t("默认（不传）")],
+        ["single", I18n.t("single（单镜头）")],
+        ["multi", I18n.t("multi（多镜头分镜）")],
+      ]) {
+        const o = document.createElement("option");
+        o.value = v;
+        o.textContent = label;
+        selShot.appendChild(o);
+      }
+      selShot.value = node.videoShotType || "";
+      selShot.addEventListener("change", () => {
+        node.videoShotType = selShot.value;
+        ctx.commit();
+      });
+      ctx.field(I18n.t("镜头类型 shot_type"), selShot);
+
+      const selFmt = document.createElement("select");
+      for (const v of ["mp4", "mov"]) {
+        const o = document.createElement("option");
+        o.value = v;
+        o.textContent = v;
+        selFmt.appendChild(o);
+      }
+      selFmt.value = node.videoOutputFormat || "mp4";
+      selFmt.addEventListener("change", () => {
+        node.videoOutputFormat = selFmt.value;
+        ctx.commit();
+      });
+      ctx.field(I18n.t("输出封装格式 output_format"), selFmt);
+
+      nsCheck(
+        ctx,
+        I18n.t("返回尾帧图 return_last_frame（自动下载并从端口 1 输出）"),
+        !!node.videoReturnLastFrame,
+        (v) => {
+          node.videoReturnLastFrame = !!v;
+        },
+        { span: true },
+      );
+      nsCheck(
+        ctx,
+        I18n.t("添加 AI 水印 watermark"),
+        !!node.videoWatermark,
+        (v) => {
+          node.videoWatermark = !!v;
+        },
+        { span: true },
+      );
+    } else if (isMagi2) {
+      ctx.section(I18n.t("MAGI-2 参数"));
+      nsCheck(
+        ctx,
+        I18n.t("提示词增强 enhancePrompt（原生 V2 模式生效）"),
+        !!node.videoEnhancePrompt,
+        (v) => {
+          node.videoEnhancePrompt = !!v;
+        },
+        { span: true },
+      );
+      const seedInp = document.createElement("input");
+      seedInp.type = "number";
+      seedInp.min = "-1";
+      seedInp.max = "4294967295";
+      seedInp.step = "1";
+      seedInp.value = String(node.videoSeed == null ? -1 : node.videoSeed);
+      seedInp.addEventListener("change", () => {
+        const v = Number(seedInp.value);
+        node.videoSeed = isFinite(v) ? Math.round(v) : -1;
+        seedInp.value = String(node.videoSeed);
+        ctx.commit();
+      });
+      ctx.field(I18n.t("随机种子 Seed（-1 为随机）"), seedInp);
+      ctx.hint(I18n.t("MAGI-2 首尾帧自动路由 Ark，本地素材自动上传。"));
+    } else {
+      ctx.section(I18n.t("通用 / 自定义视频参数"));
+      nsText(
+        ctx,
+        I18n.t("反向提示词 Negative Prompt"),
+        node.negativePrompt || "",
+        { span: true, placeholder: I18n.t("不希望出现在画面中的元素（可选）") },
+        (v) => {
+          node.negativePrompt = v;
+        },
+      );
+      const seedInp = document.createElement("input");
+      seedInp.type = "number";
+      seedInp.min = "-1";
+      seedInp.max = "4294967295";
+      seedInp.step = "1";
+      seedInp.value = String(node.videoSeed == null ? -1 : node.videoSeed);
+      seedInp.addEventListener("change", () => {
+        const v = Number(seedInp.value);
+        node.videoSeed = isFinite(v) ? Math.round(v) : -1;
+        seedInp.value = String(node.videoSeed);
+        ctx.commit();
+      });
+      ctx.field(I18n.t("随机种子 Seed（-1 为随机）"), seedInp);
+      nsText(
+        ctx,
+        I18n.t("附加 JSON 参数（并入自定义视频请求体）"),
+        node.videoExtraParams || "",
+        { span: true, placeholder: '{"fps": 24, "motion": "medium"}' },
+        (v) => {
+          node.videoExtraParams = v;
+        },
+      );
+    }
+
     ctx.section(I18n.t("资产锚定"));
     nsAssetGateFields(ctx, node);
   },
@@ -4342,8 +4711,9 @@ registerNodeSettingsForm("video_gen", {
   /* 换工作流来源或参数结构变化（增删/重排/改类型/wfMeta 加载/模型拉取完成）= 重建表单；
      不纳入直填文本框值与标签文字，避免用户输入时被重绘打断焦点。 */
   signature: (node) => {
+    const slotSig = `${node && node.refImgSlots != null ? node.refImgSlots : ""}:${node && node.refVidSlots != null ? node.refVidSlots : ""}:${node && node.refAudSlots != null ? node.refAudSlots : ""}`;
     if (!isCustomVideoGen(node)) {
-      return "builtin:" + String((node && node.videoMode) || "fl2va") + ":" + (node && node.chainEnabled ? "1" : "0");
+      return "builtin:" + String((node && node.videoMode) || "fl2va") + ":" + (node && node.chainEnabled ? "1" : "0") + ":" + slotSig;
     }
     const meta = node.wfMeta || null;
     const list = typeof h3WfParamList === "function" ? h3WfParamList(node) : Array.isArray(node.wfParams) ? node.wfParams : [];
@@ -4357,9 +4727,10 @@ registerNodeSettingsForm("video_gen", {
           meta.modelsReady !== false ? "1" : "0",
           (meta.validation && meta.validation.status) || "",
           Array.isArray(meta.outputs) ? meta.outputs.length : 0,
+          meta.h3Kind || "",
         ].join(":")
       : "nometa";
-    return "custom:" + String(node.workflowId || "") + "|" + metaSig + "|" + paramSig;
+    return "custom:" + String(node.workflowId || "") + "|" + metaSig + "|" + slotSig + "|" + paramSig;
   },
   build: (ctx) => {
     const node = ctx.node;
@@ -4417,8 +4788,54 @@ registerNodeSettingsForm("video_gen", {
           node.videoMode || "fl2va",
           (v) => {
             node.videoMode = v;
+            if (typeof ensureVideoGenHeightFitsPorts === "function") ensureVideoGenHeightFitsPorts(node);
           },
           { commit: { rerender: true } },
+        );
+      }
+      const showRefSlots =
+        (!custom && (node.videoMode || "fl2va") === "r2v") ||
+        (custom && typeof isVideoGenR2vWorkflow === "function" && !!isVideoGenR2vWorkflow(node));
+      if (showRefSlots) {
+        const defs = typeof h3GlobalRefSlotDefaults === "function" ? h3GlobalRefSlotDefaults() : { img: 9, vid: 3, aud: 3 };
+        const onSlotChanged = () => {
+          if (custom && typeof syncVideoGenCustomRefSlots === "function") syncVideoGenCustomRefSlots(node);
+          else {
+            if (typeof pruneVideoGenBuiltinWires === "function") pruneVideoGenBuiltinWires(node);
+            if (typeof ensureVideoGenHeightFitsPorts === "function") ensureVideoGenHeightFitsPorts(node);
+          }
+          mgMeta();
+        };
+        ctx.section(I18n.t("参考端子数量"));
+        nsNumber(
+          ctx,
+          I18n.t("参考图端子数"),
+          node.refImgSlots != null ? node.refImgSlots : defs.img,
+          { min: 0, max: 20, step: 1, fallback: defs.img, commit: { rerender: true } },
+          (v) => {
+            node.refImgSlots = v;
+            onSlotChanged();
+          },
+        );
+        nsNumber(
+          ctx,
+          I18n.t("参考视频端子数"),
+          node.refVidSlots != null ? node.refVidSlots : defs.vid,
+          { min: 0, max: 6, step: 1, fallback: defs.vid, commit: { rerender: true } },
+          (v) => {
+            node.refVidSlots = v;
+            onSlotChanged();
+          },
+        );
+        nsNumber(
+          ctx,
+          I18n.t("参考音频端子数"),
+          node.refAudSlots != null ? node.refAudSlots : defs.aud,
+          { min: 0, max: 6, step: 1, fallback: defs.aud, commit: { rerender: true } },
+          (v) => {
+            node.refAudSlots = v;
+            onSlotChanged();
+          },
         );
       }
       if (hasSize) {
@@ -4568,7 +4985,7 @@ registerNodeSettingsForm("video_gen", {
         nsSelect(
           ctx,
           I18n.t("采样器"),
-          ["res_multistep", "euler", "euler_ancestral", "dpmpp_2m", "dpmpp_2m_sde", "dpmpp_3m_sde", "dpmpp_sde"],
+          ["res_multistep", "er_sde", "euler", "euler_ancestral", "dpmpp_2m", "dpmpp_2m_sde", "dpmpp_3m_sde", "dpmpp_sde"],
           node.sampler || "res_multistep",
           (v) => {
             node.sampler = v;
@@ -4716,13 +5133,13 @@ registerNodeSettingsForm("video_gen", {
         nsNumber(a, I18n.t("easyEnd%"), node.easyEnd != null ? node.easyEnd : 0.90, { min: 0.6, max: 1, fallback: 0.90, step: 0.01 }, (v) => { node.easyEnd = v; clearAligned(["easyEnd"]); });
       }
       if (hasField("lowVramHeadChunks")) {
-        nsNumber(a, I18n.t("LowVRAM head_chunks"), node.lowVramHeadChunks != null ? node.lowVramHeadChunks : 4, { min: 1, fallback: 4, step: 1 }, (v) => { node.lowVramHeadChunks = v; clearAligned(["lowVramHeadChunks"]); });
+        nsNumber(a, I18n.t("LowVRAM head_chunks"), node.lowVramHeadChunks != null ? node.lowVramHeadChunks : 2, { min: 1, fallback: 2, step: 1 }, (v) => { node.lowVramHeadChunks = v; clearAligned(["lowVramHeadChunks"]); });
       }
       if (hasField("chunkFfnChunks")) {
         nsNumber(a, I18n.t("ChunkFFN chunks"), node.chunkFfnChunks != null ? node.chunkFfnChunks : 2, { min: 1, fallback: 2, step: 1 }, (v) => { node.chunkFfnChunks = v; clearAligned(["chunkFfnChunks"]); });
       }
       if (hasField("chunkFfnSeqThreshold")) {
-        nsNumber(a, I18n.t("ChunkFFN seq_threshold"), node.chunkFfnSeqThreshold != null ? node.chunkFfnSeqThreshold : 4096, { min: 256, fallback: 4096, step: 1 }, (v) => { node.chunkFfnSeqThreshold = v; clearAligned(["chunkFfnSeqThreshold"]); });
+        nsNumber(a, I18n.t("ChunkFFN seq_threshold"), node.chunkFfnSeqThreshold != null ? node.chunkFfnSeqThreshold : 16384, { min: 256, fallback: 16384, step: 1 }, (v) => { node.chunkFfnSeqThreshold = v; clearAligned(["chunkFfnSeqThreshold"]); });
       }
       if (hasField("sageCompile")) {
         nsCheck(a, I18n.t("Sage 编译（需 Sage 且更慢更占显存）"), !!node.sageCompile, (v) => { node.sageCompile = v; clearAligned(["sageCompile"]); });
@@ -4742,7 +5159,7 @@ registerNodeSettingsForm("video_upscale", {
   summary: (node) =>
     I18n.t("超分") +
     " · x" +
-    String(node.scale === 2 ? 2 : 4) +
+    String(Number(node.scale) === 4 ? 4 : 2) +
     " · " +
     videoUpscaleModelLabel(node.model) +
     " · " +
@@ -4755,14 +5172,20 @@ registerNodeSettingsForm("video_upscale", {
     nsSelect(
       ctx,
       "超分倍率",
-      /* 倍率决定输出多大：流式链的内存只跟分块有关，倍率不影响能不能跑，只影响输出尺寸与耗时 */
+      /* 倍率决定输出多大：默认 x2（原生 x2 权重算力仅 x4 的 1/4），20G 显存下整帧批处理极快 */
       [
-        [4, "x4 倍率（Real-ESRGAN x4plus · 画质最好）"],
         [2, "x2 倍率（输出只放大 2 倍 · 更快更省显存）"],
+        [4, "x4 倍率（Real-ESRGAN x4plus · 画质最好）"],
       ],
-      node.scale === 2 ? 2 : 4,
+      Number(node.scale) === 4 ? 4 : 2,
       (v) => {
-        node.scale = Number(v) === 2 ? 2 : 4;
+        const nextScale = Number(v) === 4 ? 4 : 2;
+        node.scale = nextScale;
+        if (nextScale === 2 && videoUpscaleModelValue(node.model) === "RealESRGAN_x4plus.pth") {
+          node.model = "RealESRGAN_x2plus.pth";
+        } else if (nextScale === 4 && videoUpscaleModelValue(node.model) === "RealESRGAN_x2plus.pth") {
+          node.model = "RealESRGAN_x4plus.pth";
+        }
       },
       {
         title: I18n.t(
@@ -4775,8 +5198,8 @@ registerNodeSettingsForm("video_upscale", {
       I18n.t("超分模型"),
       /* 选项值 = 文件名（含 .pth）：ComfyUI 的 model_name 候选是 upscale_models 里的真实文件名 */
       [
-        [VIDEO_UPSCALE_MODEL_DEFAULT, "Real-ESRGAN x4plus（通用 x4）"],
-        ["RealESRGAN_x2plus.pth", "Real-ESRGAN x2plus（原生 x2 · 更省内存）"],
+        [VIDEO_UPSCALE_MODEL_DEFAULT, "Real-ESRGAN x2plus（原生 x2 · 默认推荐）"],
+        ["RealESRGAN_x4plus.pth", "Real-ESRGAN x4plus（通用 x4）"],
       ],
       videoUpscaleModelValue(node.model),
       (v) => {
@@ -4816,8 +5239,8 @@ registerNodeSettingsForm("video_upscale", {
     nsNumber(
       ctx,
       I18n.t("分块 tile（像素）"),
-      node.tile != null ? node.tile : 512,
-      { min: 0, max: 1024, step: 64, fallback: 512, tip: I18n.t("流式超分的分块大小（像素）；显存只跟它有关，512 适合 16G 机器，0 = 后端默认 512。\n\n逐帧分块流式超分：常驻内存只与一个分块有关，与视频时长无关，16G 机器也能跑 15 秒级视频；4K（长边 3840）输出不再受内存限制。") },
+      node.tile != null ? node.tile : 0,
+      { min: 0, max: 2048, step: 64, fallback: 0, tip: I18n.t("0 = 按显存自动整帧/批处理（推荐，20G 显存下自动免分块提速）；显式填 256/512 则固定分块。\n\n逐帧分块流式超分：常驻内存与视频时长无关，16G 机器也能跑 15 秒级视频。") },
       (v) => {
         node.tile = v;
       },
@@ -8975,9 +9398,8 @@ const SUPER_PORT_NAME_MAX = 12;
 
 function superPortNamingAllowed(node) {
   if (!node || node.kind !== "super") return false;
-  /* 工具节点层：参数即端子（toolConfig 的 inputs / outputs 名字就是端子名），
-     在这里再叠一层覆盖会出现两套名字；数据库副本节点：端口固定，没有命名需求。 */
-  if (node.tool || node.db) return false;
+  /* 工具节点层 / 批量容器 / 数据库副本：端子名由各自配置或契约决定 */
+  if (node.tool || node.db || node.batchLoop) return false;
   return true;
 }
 
@@ -9078,6 +9500,23 @@ function portBadgeText(node, dir, idx, opt) {
     typeof o.asset === "boolean"
       ? o.asset
       : typeof isAssetNode === "function" && isAssetNode(node);
+  if (node.kind === "input_batch") {
+    return isIn
+      ? { badge: I18n.t("聚合 ") + (i + 1), title: I18n.t("接入上游节点以聚合进批量清单"), zh: true }
+      : { badge: I18n.t("批次出"), title: I18n.t("输出合并后的 BatchList 集合"), zh: true };
+  }
+  if (
+    typeof isBatchContainerNode === "function" &&
+    isBatchContainerNode(node) &&
+    typeof window !== "undefined" &&
+    window.MTBatch
+  ) {
+    return {
+      badge: window.MTBatch.portBadge(node, dir, i),
+      title: window.MTBatch.portLabel(node, dir, i),
+      zh: true,
+    };
+  }
   /* 节点层：用户在「外观」面板里起的端子名优先于一切默认名（含控制口 —— 控制口没起名时
      照旧写「控制」）。工具节点层的端子名来自参数表，不走这里（见 superPortNamingAllowed）。 */
   if (node.kind === "super" && !fnTool && !asset) {
@@ -9167,6 +9606,8 @@ function portBadgeText(node, dir, idx, opt) {
         };
       case "flux3klein_gen":
       case "qwenimage_gen":
+      case "krea2_gen":
+      case "mossimage_gen":
         if (
           typeof isCustomComfyNode === "function" &&
           isCustomComfyNode(node) &&
@@ -9187,7 +9628,13 @@ function portBadgeText(node, dir, idx, opt) {
             i === 0
               ? ""
               : i === 1
-                ? I18n.t("（可接多张图像 · 最多 10 张）")
+                ? I18n.t(
+                    node.kind === "krea2_gen"
+                      ? "（Style Reference · 可接 1~3 张参考图）"
+                      : node.kind === "mossimage_gen"
+                        ? "（指令编辑参考 · 可接 1~3 张参考图）"
+                        : "（可接多张图像 · 最多 10 张）",
+                  )
                 : I18n.t("（触发生成）"),
           zh: true,
         };
@@ -9409,6 +9856,8 @@ function portBadgeText(node, dir, idx, opt) {
       };
     case "flux3klein_gen":
     case "qwenimage_gen":
+    case "krea2_gen":
+    case "mossimage_gen":
       if (
         typeof isCustomComfyNode === "function" &&
         isCustomComfyNode(node) &&
@@ -9487,6 +9936,17 @@ function portBadgeText(node, dir, idx, opt) {
   }
   /* 其余控制类节点（控制 / 起点终点 / 闸门 / 互斥 / 计数 / 延时 …）与壳层外侧控制端子 */
   if (ctrlOut) return { badge: I18n.t("控制"), title: "", zh: true };
+  if (node.kind === "proc_video")
+    return {
+      badge:
+        i === 0
+          ? I18n.t("视频")
+          : i === 1
+            ? I18n.t("尾帧图")
+            : I18n.t("控制"),
+      title: "",
+      zh: true,
+    };
   if (
     node.kind === "yue_gen" ||
     node.kind === "video_gen" ||
@@ -9634,6 +10094,45 @@ function superChildAtPoint(host, stage, x, y) {
   return hit;
 }
 
+function makeVideoPromptEditorBtn(node) {
+  const vpeRun =
+    typeof window !== "undefined" &&
+    window.MTNodeVpeRuns &&
+    window.MTNodeVpeRuns.rows &&
+    window.MTNodeVpeRuns.rows.get(node.id);
+  const pendingCount =
+    node &&
+    node.promptReview &&
+    node.promptReview.pendingStage1 &&
+    Array.isArray(node.promptReview.pendingStage1.items)
+      ? node.promptReview.pendingStage1.items.length
+      : 0;
+  const vpeBtn = document.createElement("button");
+  vpeBtn.className =
+    "n-play n-vpe-btn" +
+    (pendingCount ? " has-pending" : "") +
+    (vpeRun ? " is-running" : "");
+  vpeBtn.textContent = "✎";
+  vpeBtn.title = vpeRun
+    ? I18n.t("视频提示词 Agent 正在后台分析/修订（点击打开编辑器查看）")
+    : pendingCount
+      ? I18n.t("有待检阅的提示词修订建议（共 {n} 项 · 点击打开编辑器「开始修订」）", {
+          n: pendingCount,
+        })
+      : I18n.t("打开视频提示词编辑器：支持原文保留、批注修订、两段式 AI 增强与 Skill 库管理");
+  vpeBtn.setAttribute("aria-label", I18n.t("编辑视频提示词"));
+  vpeBtn.onclick = (ev) => {
+    ev.preventDefault();
+    ev.stopPropagation();
+    if (typeof openVideoPromptEditor !== "function") {
+      toast(I18n.t("视频提示词编辑器未就绪（app-video-prompt.js）"), "warn");
+      return;
+    }
+    openVideoPromptEditor(node);
+  };
+  return vpeBtn;
+}
+
 function nodeElement(node) {
   clampNodeToMinSize(node);
   /* 函数 / 工具节点：结构归一（幂等）——toolConfig / inputs / outputs 缺省即补 */
@@ -9652,6 +10151,9 @@ function nodeElement(node) {
   /* 工具节点（super + tool:true 变体）：外壳样式类保留（拖放高亮 / 展开壳 / 选中环
      都挂在 .super 上），另打 .tool-node 标记 —— 收起态用叶子卡片外观（见 canvas.css）。 */
   if (isToolNode(node)) el.classList.add("tool-node");
+  if (typeof isBatchContainerNode === "function" && isBatchContainerNode(node))
+    el.classList.add("batch-loop-node");
+  if (node.kind === "input_batch") el.classList.add("input-batch-node");
   /* 音频 / 视频输入节点：在输入族（.in）之外追加 .in-media，
      供「预览框 / 文件名 / 说明」三行排版与「输出 URL」徽标配色取用 */
   if (node.kind === "input_audio" || node.kind === "input_video")
@@ -9850,74 +10352,10 @@ function nodeElement(node) {
       chip.className = "n-chip on";
       chip.textContent = I18n.t("只读");
       chip.title =
-        I18n.t("该节点已连接输入：内容只读，自动继承输入内容（符合 YAML 则转为批量）") +
+        I18n.t("该节点已连接输入：内容只读，自动继承输入内容") +
         I18n.t("；本节点自己写的正文不参与取值");
       head.appendChild(chip);
       head.appendChild(freezeInputButton(node));
-      /* 符合 YAML：闪烁「YAML」按钮，点击可关闭解析（仅显示原始文本）
-         判定走 app.js 的 yamlBatchEntries（保守打分），不是「有冒号就算 YAML」——
-         否则散文 / Markdown 列表也会亮起这颗芯片。 */
-      if (node.kind === "input_text") {
-        const disp = displayValueOf(firstSource(node), node);
-        const dtext = disp && disp.text != null ? String(disp.text) : "";
-        const es =
-          dtext && !jsonContainerOf(dtext)
-            ? typeof yamlBatchEntries === "function"
-              ? yamlBatchEntries(dtext)
-              : parseSimpleYaml(dtext)
-            : [];
-        if (es.length) {
-          const yb = document.createElement("button");
-          yb.type = "button";
-          yb.className = "yaml-chip" + (node.yamlOff ? " off" : "");
-          yb.textContent = "YAML";
-          yb.title = node.yamlOff
-            ? I18n.t("YAML 解析已关闭：仅显示原始内容 · 点击恢复为批量条目")
-            : I18n.t("内容符合 YAML，已解析为 ") +
-              es.length +
-              I18n.t(" 条批量 · 点击关闭，仅显示原始内容");
-          yb.onclick = (ev) => {
-            ev.stopPropagation();
-            pushHistory();
-            node.yamlOff = !node.yamlOff;
-            clearDownstream(node.id);
-            scheduleSave();
-            renderCanvas();
-          };
-          head.appendChild(yb);
-        }
-      }
-    } else {
-      /* 文本节点不再给「批量」开关（按需求移除）：批量文本一律由 YAML / JSON 继承自动形成，
-         老画布上已经是 batch 的文本节点仍保留下面的「拆」入口，可以拆回单条。 */
-      if (node.kind !== "input_text") {
-        const tb = document.createElement("button");
-        tb.className = "n-play n-batch-toggle" + (node.batch ? " on" : "");
-        tb.textContent =
-          I18n.t("批量") +
-          (node.batch && node.entries && node.entries.length
-            ? "·" + node.entries.length
-            : "");
-        tb.title = node.batch
-          ? I18n.t("批量模式已开启（") + (node.entries || []).length + I18n.t(" 条）· 点击关闭")
-          : I18n.t("开启批量模式：以多个「标题+内容」条目运行，下游自动批量处理");
-        tb.onclick = (ev) => {
-          ev.stopPropagation();
-          toggleBatch(node);
-        };
-        head.appendChild(tb);
-      }
-      if (canExplodeBatch(node)) {
-        const xb = document.createElement("button");
-        xb.className = "n-play n-batch-explode";
-        xb.textContent = I18n.t("拆");
-        xb.title = I18n.t("将批次拆成单一节点，并级联拆分下游（聚合节点改为接入全部）");
-        xb.onclick = (ev) => {
-          ev.stopPropagation();
-          explodeBatchNode(node);
-        };
-        head.appendChild(xb);
-      }
     }
   }
   /* 纯 JSON：给一颗「JSON」切换（表单 ⇄ 源码），与 YAML 那颗批量芯片同一套长相。
@@ -9954,47 +10392,26 @@ function nodeElement(node) {
     head.appendChild(textNodeFontButton(node));
   }
   if (
-    (node.kind === "proc_text" ||
-      node.kind === "proc_image" ||
-      node.kind === "agent_task") &&
-    isBatch(node)
-  ) {
-    const agg = node.batchMode === "agg";
-    const chip = document.createElement("span");
-    chip.className = "n-chip on";
-    chip.textContent = agg ? I18n.t("聚合") : "BATCH";
-    chip.title = agg
-      ? I18n.t("聚合模式：所有条目作为独立输入一次运行，输出单个结果")
-      : I18n.t("批量模式：各条目并行运行，输出批量结果");
-    head.appendChild(chip);
-    const modeBtn = document.createElement("button");
-    modeBtn.className = "n-play n-mode-toggle" + (agg ? " on" : "");
-    modeBtn.textContent = agg ? I18n.t("批量") : I18n.t("聚合");
-    modeBtn.title =
-      I18n.t("批量输入的处理方式切换：") +
-      (agg
-        ? I18n.t("当前聚合 → 点击改为批量（各条目并行）")
-        : I18n.t("当前批量 → 点击改为聚合（所有条目作为独立输入一次运行）"));
-    modeBtn.onclick = (ev) => {
-      ev.stopPropagation();
-      node.batchMode = agg ? "batch" : "agg";
-      pushHistory();
-      clearDownstream(node.id);
-      scheduleSave();
-      renderCanvas();
-    };
-    head.appendChild(modeBtn);
-  }
-  if (
     node.kind === "proc_text" ||
     node.kind === "proc_image" ||
+    node.kind === "proc_video" ||
     node.kind === "agent_task" ||
     node.kind === "flux3klein_gen" ||
-    node.kind === "qwenimage_gen"
+    node.kind === "qwenimage_gen" ||
+    node.kind === "krea2_gen" ||
+    node.kind === "mossimage_gen"
   ) {
-    /* FLUX 3 Image Klein / Qwen Image 2.1 是本机后端节点，请求体由插件控制台负责，不给 ◈ 预览 */
-    if (node.kind !== "flux3klein_gen" && node.kind !== "qwenimage_gen")
+    /* FLUX 3 Image Klein / Qwen Image 2.1 / Krea 2 / MOSS Image 是本机后端节点，请求体由插件控制台负责，不给 ◈ 预览 */
+    if (
+      node.kind !== "flux3klein_gen" &&
+      node.kind !== "qwenimage_gen" &&
+      node.kind !== "krea2_gen" &&
+      node.kind !== "mossimage_gen"
+    )
       head.append(...apiPreviewButtons(node));
+    if (node.kind === "proc_video") {
+      head.appendChild(makeVideoPromptEditorBtn(node));
+    }
     if (node.kind === "proc_image") {
       head.appendChild(bgRmButtonEl(node));
       /* 画幅锁定：菜单栏小按钮，与首参考图保持一致长宽比（补边生图 → 出图裁回） */
@@ -10015,6 +10432,10 @@ function nodeElement(node) {
         head.appendChild(qwenimageMatteButtonEl(node));
       if (typeof window.maskButtonEl === "function")
         head.appendChild(window.maskButtonEl(node));
+    }
+    /* Krea 2 / MOSS Image：蒙版重绘按钮（底图取端口 1 的第 1 张参考图） */
+    if ((node.kind === "krea2_gen" || node.kind === "mossimage_gen") && typeof window.maskButtonEl === "function") {
+      head.appendChild(window.maskButtonEl(node));
     }
     /* 「文本处理节点转智能节点」已移除：这里不再摆 🐋 智能模式开关。
        旧画布上已经是智能模式的文本节点仍按原样运行（node.agent 保留，见 app-nodes.js），
@@ -10048,7 +10469,11 @@ function nodeElement(node) {
     if (node.kind === "proc_text") {
       head.appendChild(effortButtonEl(node));
     }
-    if (node.kind === "proc_text" || node.kind === "proc_image") {
+    if (
+      node.kind === "proc_text" ||
+      node.kind === "proc_image" ||
+      node.kind === "proc_video"
+    ) {
       const ab = document.createElement("button");
       ab.className = "n-play n-att-btn" + (attemptCount(node) > 1 ? " on" : "");
       ab.textContent = "×" + attemptCount(node);
@@ -10109,10 +10534,15 @@ function nodeElement(node) {
       }
     }
     /* ▶ + ■ 那一对键：与生成族同一只实现（排队中同样给 ■）。
-       FLUX 3 Image Klein / Qwen Image 2.1 是本地图像后端节点，头部那一对键由它们
+       FLUX 3 Image Klein / Qwen Image 2.1 / Krea 2 / MOSS Image 是本地图像后端节点，头部那一对键由它们
        各自分支里的 appendMediaPlayBtns 给（见下），这里不能再给一次 —— 否则头上会
        并排出现两颗 ▶（本轮 bug：qwen 图像节点的运行按钮出现两遍）。 */
-    if (node.kind !== "flux3klein_gen" && node.kind !== "qwenimage_gen")
+    if (
+      node.kind !== "flux3klein_gen" &&
+      node.kind !== "qwenimage_gen" &&
+      node.kind !== "krea2_gen" &&
+      node.kind !== "mossimage_gen"
+    )
       appendNodePlayBtns(
         head,
         node,
@@ -10127,6 +10557,15 @@ function nodeElement(node) {
       );
   }
   if (node.kind === "super") {
+    if (
+      typeof isBatchContainerNode === "function" &&
+      isBatchContainerNode(node) &&
+      typeof window !== "undefined" &&
+      window.MTBatchUI &&
+      typeof window.MTBatchUI.appendBatchContainerHeader === "function"
+    ) {
+      window.MTBatchUI.appendBatchContainerHeader(node, head);
+    } else {
     const nChild = superChildrenOf(node.id).filter(
       (c) => !isSuperIoNode(c),
     ).length;
@@ -10310,32 +10749,9 @@ function nodeElement(node) {
         head.appendChild(runChip);
       }
     }
+    }
   }
   if (isSaveNode(node)) {
-    if (isBatch(node)) {
-      const agg = node.batchMode === "agg";
-      const chip = document.createElement("span");
-      chip.className = "n-chip on";
-      chip.textContent = agg ? I18n.t("聚合") : "BATCH";
-      chip.title = agg
-        ? I18n.t("聚合输出：全部条目合并为一个文件")
-        : I18n.t("批量输出：按 {文件名}_{输入节点标题} 命名");
-      head.appendChild(chip);
-      const modeBtn = document.createElement("button");
-      modeBtn.className = "n-play n-mode-toggle" + (agg ? " on" : "");
-      modeBtn.textContent = agg ? I18n.t("批量") : I18n.t("聚合");
-      modeBtn.title = agg
-        ? I18n.t("当前聚合（合并为一个文件）→ 点击改为批量（逐项保存）")
-        : I18n.t("当前批量（逐项保存）→ 点击改为聚合（合并为一个文件）");
-      modeBtn.onclick = (ev) => {
-        ev.stopPropagation();
-        node.batchMode = agg ? "batch" : "agg";
-        pushHistory();
-        scheduleSave();
-        renderCanvas();
-      };
-      head.appendChild(modeBtn);
-    }
     const b = document.createElement("button");
     const pending = isNodePending(node);
     b.className = "n-play" + (pending ? " pending" : "");
@@ -10674,6 +11090,34 @@ function nodeElement(node) {
     appendCloudComputeBtn(head, node);
     appendMediaPlayBtns(head, node, "调用 Qwen Image 2.1 本地后端生成图像");
   }
+  /* Krea 2：本地图像节点（状态 chip + ◎ 探活 + ▤ 控制台/LoRA库 + 云 + ▶/✕） */
+  if (node.kind === "krea2_gen") {
+    const chip = document.createElement("span");
+    chip.className = "n-chip" + (node.running ? " on" : "");
+    chip.textContent = I18n.t("图像");
+    chip.title = I18n.t(
+      "Krea 2（本机出图 · 多 LoRA / Hires / RAW / 参考引导）· 端子 0=提示词 · 1=参考图（≤3）· 执行时自动启停独立 ComfyUI（8195）",
+    );
+    head.appendChild(chip);
+    appendBackendProbeBtn(head, node);
+    appendMediaConsoleBtn(head, node);
+    appendCloudComputeBtn(head, node);
+    appendMediaPlayBtns(head, node, "调用 Krea 2 本地后端生成图像");
+  }
+  /* MOSS Image：本地图像节点（状态 chip + ◎ 探活 + ▤ 控制台/LoRA库 + 云 + ▶/✕） */
+  if (node.kind === "mossimage_gen") {
+    const chip = document.createElement("span");
+    chip.className = "n-chip" + (node.running ? " on" : "");
+    chip.textContent = I18n.t("图像");
+    chip.title = I18n.t(
+      "MOSS Image（本机出图 · SFT / Hires / Pro TSR / 多图编辑 · 多 LoRA）· 端子 0=提示词 · 1=参考图（≤3）· 执行时自动启停独立 ComfyUI（8194）",
+    );
+    head.appendChild(chip);
+    appendBackendProbeBtn(head, node);
+    appendMediaConsoleBtn(head, node);
+    appendCloudComputeBtn(head, node);
+    appendMediaPlayBtns(head, node, "调用 MOSS Image 本地后端生成图像");
+  }
   if (node.kind === "video_gen" || node.kind === "infinitetalk_gen" || node.kind === "soulxflashhead_gen") {
     const lc = node.kind === "infinitetalk_gen";
     const sx = node.kind === "soulxflashhead_gen";
@@ -10691,6 +11135,9 @@ function nodeElement(node) {
     appendBackendProbeBtn(head, node);
     appendMediaConsoleBtn(head, node);
     appendCloudComputeBtn(head, node);
+    if (node.kind === "video_gen" || node.kind === "infinitetalk_gen") {
+      head.appendChild(makeVideoPromptEditorBtn(node));
+    }
     /* 原「设置」就地展开按钮已由统一 ⚙（跳窗）取代 —— 见 NODE_SETTINGS_FORMS */
     appendMediaPlayBtns(
       head,
@@ -11140,9 +11587,17 @@ function nodeElement(node) {
   const body = document.createElement("div");
   body.className = "n-body";
   buildBody(node, body);
-  /* 工具构建入口（body）：处理节点有吃不下的入线文件 / 已有构建记录时，在正文末尾补
-     一块入口卡（🔧 按钮 + 状态徽标 + 摘要）；普通节点零影响。 */
   appendToolBuildBody(node, body);
+  if (
+    typeof window !== "undefined" &&
+    window.MTBatch &&
+    typeof window.MTBatch.isLegacyBatchNode === "function" &&
+    window.MTBatch.isLegacyBatchNode(node) &&
+    window.MTBatchUI &&
+    typeof window.MTBatchUI.appendLegacyBatchBanner === "function"
+  ) {
+    window.MTBatchUI.appendLegacyBatchBanner(node, body);
+  }
   /* buildBody 可能因 OUTPUT 加宽 node.w，同步到 DOM（节点层展开态用 expandW/H） */
   {
     const sz =
@@ -11291,7 +11746,12 @@ function nodeElement(node) {
          只有 0 号一颗数据端子，音频与视频都接这里，视频只取音轨。
          端子名按用户口径就叫「音频」（细节在节点指南与 ⚙ 里，不塞进端子标题）。 */
       inTitle = I18n.t("音频");
-    else if (node.kind === "flux3klein_gen" || node.kind === "qwenimage_gen") {
+    else if (
+      node.kind === "flux3klein_gen" ||
+      node.kind === "qwenimage_gen" ||
+      node.kind === "krea2_gen" ||
+      node.kind === "mossimage_gen"
+    ) {
       if (
         typeof isCustomComfyNode === "function" &&
         isCustomComfyNode(node) &&
@@ -11308,7 +11768,13 @@ function nodeElement(node) {
           i === 0
             ? I18n.t("提示词（要画成什么 · 可接文本节点）")
             : i === 1
-              ? I18n.t("参考图（编辑用 · 可接多张图像，最多 10 张）")
+              ? I18n.t(
+                  node.kind === "krea2_gen"
+                    ? "参考图（Style Reference · 可接 1~3 张图像）"
+                    : node.kind === "mossimage_gen"
+                      ? "参考图（指令编辑用 · 可接 1~3 张图像）"
+                      : "参考图（编辑用 · 可接多张图像，最多 10 张）",
+                )
               : I18n.t("控制输入（触发生成）");
       }
     }
@@ -11501,14 +11967,18 @@ function nodeElement(node) {
      工具与函数…）不长这颗端子。 */
   if (typeof NParam === "object" && NParam && typeof NParam.eligible === "function" && NParam.eligible(node)) {
     const npWires = NParam.paramWires(node);
+    const isArmed = typeof NParam.isPortArmed === "function" && NParam.isPortArmed(node.id);
     const pp = document.createElement("div");
     pp.className =
-      "port in np-port" + (npWires.length ? " linked" : " spare");
+      "port in np-port" +
+      (npWires.length ? " linked" : " spare") +
+      (isArmed ? " np-armed" : "");
     pp.dataset.node = node.id;
     pp.dataset.idx = String(PARAM_IN_INDEX);
-    pp.title =
-      I18n.t("参数端子：接 JSON 覆写本节点配置（运行期生效，不改画布值；路径支持相对路径）") +
-      (npWires.length ? I18n.t(" · 已接 ") + npWires.length : "");
+    pp.title = isArmed
+      ? I18n.t("参数端子已高亮：再次点击在左侧生成参数表单节点（按 Esc 或点空白处取消）")
+      : I18n.t("参数端子：接 JSON 覆写本节点配置（运行期生效，不改画布值；路径支持相对路径）") +
+        (npWires.length ? I18n.t(" · 已接 ") + npWires.length : "");
     pp.style.top =
       (typeof NParam.portY === "function" ? NParam.portY(node) : inPortY(node, ic, ic)) - PORT_R + "px";
     pp.style.left = (PORT_OFF - PORT_R) + "px";
@@ -11622,7 +12092,13 @@ function nodeElement(node) {
       else if (cm.kind === "image") outCls += " img";
       else if (cm.kind === "audio") outCls += " aud";
       else if (cm.kind === "video") outCls += " vid";
-    } else if ((node.kind === "flux3klein_gen" || node.kind === "qwenimage_gen") && oi === 0)
+    } else if (
+      (node.kind === "flux3klein_gen" ||
+        node.kind === "qwenimage_gen" ||
+        node.kind === "krea2_gen" ||
+        node.kind === "mossimage_gen") &&
+      oi === 0
+    )
       outCls += " img";
     else if (outIsCtrl) outCls += " ctrl";
     p.className = outCls;
@@ -11655,6 +12131,13 @@ function nodeElement(node) {
       outTitle = I18n.t("分发输出 ") + (oi + 1);
     else if (node.kind === "net_recv")
       outTitle = oi === 0 ? I18n.t("信息输出（收到的文本）") : I18n.t("控制输出（收到消息时触发）");
+    else if (node.kind === "proc_video")
+      outTitle =
+        oi === 0
+          ? I18n.t("视频输出（生成完成的视频路径）")
+          : oi === 1
+            ? I18n.t("尾帧图输出（return_last_frame 开启时输出末帧 PNG）")
+            : I18n.t("控制输出（处理完成后触发下游控制目标）");
     else if (
       node.kind === "proc_text" ||
       node.kind === "proc_image" ||
@@ -11676,10 +12159,10 @@ function nodeElement(node) {
       outTitle = !cm || cm.kind === "control"
         ? I18n.t("控制输出（生成完成后触发下游控制目标）")
         : I18n.t("输出端子：") + String(cm.label || oi);
-    } else if (node.kind === "yue_gen" || node.kind === "flux3klein_gen" || node.kind === "qwenimage_gen" || node.kind === "video_gen" || node.kind === "infinitetalk_gen" || node.kind === "soulxflashhead_gen" || isVideoPostKind(node) || node.kind === "remotion")
+    } else if (node.kind === "yue_gen" || node.kind === "flux3klein_gen" || node.kind === "qwenimage_gen" || node.kind === "krea2_gen" || node.kind === "mossimage_gen" || node.kind === "video_gen" || node.kind === "infinitetalk_gen" || node.kind === "soulxflashhead_gen" || isVideoPostKind(node) || node.kind === "remotion")
       outTitle =
         oi === 0
-          ? node.kind === "flux3klein_gen" || node.kind === "qwenimage_gen"
+          ? node.kind === "flux3klein_gen" || node.kind === "qwenimage_gen" || node.kind === "krea2_gen" || node.kind === "mossimage_gen"
             ? I18n.t("输出端子（本节点生成的图像 · 可直接连图像保存 / 预览）")
             : node.kind === "infinitetalk_gen"
               ? I18n.t("输出端子（生成的数字人视频 mp4 · 可直接连保存 / 预览）")
@@ -12714,6 +13197,16 @@ function rebuildNodeBody(node, bodyEl) {
   try {
     while (bodyEl.firstChild) bodyEl.removeChild(bodyEl.firstChild);
     buildBody(node, bodyEl);
+    if (
+      typeof window !== "undefined" &&
+      window.MTBatch &&
+      typeof window.MTBatch.isLegacyBatchNode === "function" &&
+      window.MTBatch.isLegacyBatchNode(node) &&
+      window.MTBatchUI &&
+      typeof window.MTBatchUI.appendLegacyBatchBanner === "function"
+    ) {
+      window.MTBatchUI.appendLegacyBatchBanner(node, bodyEl);
+    }
     /* body 单独重建时预览元素是全新的一批：这里补一次回填（与整幅重绘收尾同一个入口），
        否则「图像节点」的输出预览建出来没有 src —— 空框，点一下才能看到图（本 bug）。 */
     if (typeof fillPreviews === "function") fillPreviews();
@@ -13196,6 +13689,37 @@ function procOutPanelEl(node, r, liveDsh, opts) {
           (x.output.text.length > 80 ? "…" : "");
         s.title = x.output.text;
         rr.appendChild(s);
+      } else if (x.ok && x.output && x.output.kind === "video") {
+        const vWrap = document.createElement("div");
+        vWrap.style.display = "flex";
+        vWrap.style.flexDirection = "column";
+        vWrap.style.gap = "4px";
+        vWrap.style.width = "100%";
+        if (typeof mediaViewPoster === "function") {
+          mediaViewPoster(vWrap, { id: "outvid-" + node.id + "-" + idx });
+          const pvEl = vWrap.querySelector("#outvid-" + node.id + "-" + idx);
+          if (pvEl && x.output.path && typeof mediaViewPosterSet === "function") {
+            mediaViewPosterSet(
+              pvEl,
+              x.output.path,
+              ((r && r.ranAt) || node.ranAt || 0) + ":" + idx + ":" + x.output.path,
+            );
+          }
+        }
+        if (x.output.path) {
+          const fn = document.createElement("div");
+          fn.className = "n-bout-snip";
+          fn.style.cursor = "pointer";
+          fn.textContent = typeof fileName === "function" ? fileName(x.output.path) : x.output.path;
+          fn.title = x.output.path + " · " + I18n.t("点击在文件夹中显示");
+          fn.onclick = (ev) => {
+            ev.stopPropagation();
+            if (window.api && window.api.shellShowItem)
+              window.api.shellShowItem(x.output.path);
+          };
+          vWrap.appendChild(fn);
+        }
+        rr.appendChild(vWrap);
       } else if (x.ok && x.output) {
         const img = document.createElement("img");
         img.id = "outimg-" + node.id + "-" + idx;
@@ -13254,6 +13778,61 @@ function procOutPanelEl(node, r, liveDsh, opts) {
     bindImgSaveAs(img);
     bindImagePreview(img, img.dataset.path, node.title || I18n.t("输出图像"));
     out.appendChild(img);
+  } else if (r && r.output && r.output.kind === "video") {
+    const vp = document.createElement("div");
+    vp.className = "sv-prev mg-prev";
+    vp.style.padding = "4px";
+    if (typeof mediaViewPoster === "function") {
+      mediaViewPoster(vp, { id: "out-vid-" + node.id });
+      const pvEl = vp.querySelector("#out-vid-" + node.id);
+      if (pvEl && r.output.path && typeof mediaViewPosterSet === "function") {
+        mediaViewPosterSet(
+          pvEl,
+          r.output.path,
+          ((r && r.ranAt) || node.ranAt || 0) + ":" + r.output.path,
+        );
+      }
+    }
+    const vpath = r.output.path || r.output.url || "";
+    if (vpath) {
+      const nameEl = document.createElement("div");
+      nameEl.className = "n-text";
+      nameEl.style.maxHeight = "28px";
+      nameEl.style.overflow = "hidden";
+      nameEl.style.cursor = "pointer";
+      nameEl.style.marginTop = "4px";
+      nameEl.textContent = typeof fileName === "function" ? fileName(vpath) : vpath;
+      nameEl.title = vpath + " · " + I18n.t("在文件夹中显示");
+      nameEl.onclick = (ev) => {
+        ev.stopPropagation();
+        if (window.api && window.api.shellShowItem)
+          window.api.shellShowItem(vpath);
+      };
+      vp.appendChild(nameEl);
+    }
+    if (r.output.lastFramePath) {
+      const lfWrap = document.createElement("div");
+      lfWrap.style.marginTop = "6px";
+      const lfLab = document.createElement("div");
+      lfLab.className = "n-empty";
+      lfLab.textContent = I18n.t("尾帧图（端口 1 输出）");
+      lfWrap.appendChild(lfLab);
+      const lfImg = document.createElement("img");
+      lfImg.id = "out-lastframe-" + node.id;
+      lfImg.alt = I18n.t("尾帧图");
+      lfImg.dataset.path = r.output.lastFramePath;
+      lfImg.style.maxHeight = "80px";
+      setThumbPreviewSrc(
+        lfImg,
+        r.output.lastFramePath,
+        ((r && r.ranAt) || node.ranAt || 0) + ":lf:" + r.output.lastFramePath,
+      );
+      bindImgSaveAs(lfImg);
+      bindImagePreview(lfImg, r.output.lastFramePath, I18n.t("尾帧图"));
+      lfWrap.appendChild(lfImg);
+      vp.appendChild(lfWrap);
+    }
+    out.appendChild(vp);
   } else {
     const e = document.createElement("div");
     e.className = "n-empty";
@@ -13835,6 +14414,7 @@ function browseProcBody(node, body) {
 }
 NODE_BROWSE_BODY.proc_text = browseProcBody;
 NODE_BROWSE_BODY.proc_image = browseProcBody;
+NODE_BROWSE_BODY.proc_video = browseProcBody;
 
 /* 智能任务节点：会话框（上框）在列里的那只**弹性项** —— app-assist.js 的轮次轨壳
    （.hist-scroll-wrap，由 ensureHistRail 在渲染后一帧套上）会套在 .agent-conv 外面；
@@ -16873,6 +17453,17 @@ function buildBody(node, body) {
     }
     return;
   }
+  if (node.kind === "input_batch") {
+    if (typeof window !== "undefined" && window.MTBatchUI && typeof window.MTBatchUI.renderBatchInputBody === "function") {
+      window.MTBatchUI.renderBatchInputBody(node, body);
+    } else {
+      const hint = document.createElement("div");
+      hint.className = "n-empty";
+      hint.textContent = I18n.t("批量模块未加载（renderer/app-batch-ui.js）");
+      body.appendChild(hint);
+    }
+    return;
+  }
   if (node.kind === "input_text") {
     /* 纯 JSON：正文换成「JSON 表单」视图（可编辑节点可改、只读 / 继承形态只读展示）。
        识别与表单实现都在 renderer/app-node-params.js；这里只是一处挂载点，
@@ -16895,7 +17486,7 @@ function buildBody(node, body) {
       applyTextNodeFontSize(node, ta);
       body.appendChild(ta);
     } else if (inputInherited(node)) {
-      /* 只读：继承输入内容；符合 YAML → 批量条目展示（yamlOff 时仅显示原始内容） */
+      /* 只读：继承输入内容 */
       const disp = displayValueOf(firstSource(node), node);
       if (disp && disp.items && disp.items.length) {
         const list = document.createElement("div");
@@ -16903,28 +17494,13 @@ function buildBody(node, body) {
         readonlyBatchRows(disp.items, list, false);
         body.appendChild(list);
       } else if (disp && disp.text != null) {
-        const es =
-          !node.yamlOff && !jsonContainerOf(disp.text)
-            ? yamlBatchEntries(disp.text)
-            : [];
-        if (es.length) {
-          const list = document.createElement("div");
-          list.className = "n-bentries";
-          readonlyBatchRows(
-            es.map((e) => ({ title: e.title, content: e.content })),
-            list,
-            false,
-          );
-          body.appendChild(list);
-        } else {
-          const ta = document.createElement("textarea");
-          ta.className = "n-text";
-          ta.readOnly = true;
-          ta.spellcheck = false;
-          ta.value = disp.text;
-          applyTextNodeFontSize(node, ta);
-          body.appendChild(ta);
-        }
+        const ta = document.createElement("textarea");
+        ta.className = "n-text";
+        ta.readOnly = true;
+        ta.spellcheck = false;
+        ta.value = disp.text;
+        applyTextNodeFontSize(node, ta);
+        body.appendChild(ta);
       } else if (disp && disp.image) {
         const wrap = document.createElement("div");
         wrap.className = "n-img";
@@ -17466,6 +18042,7 @@ function buildBody(node, body) {
   } else if (
     node.kind === "proc_text" ||
     node.kind === "proc_image" ||
+    node.kind === "proc_video" ||
     node.kind === "agent_task"
   ) {
     const row = document.createElement("div");
@@ -17501,7 +18078,11 @@ function buildBody(node, body) {
             ? I18n.t(
                 "例如：将输入内容总结为三句话… 输入 @ 引用已连接节点 · 输入 / 或 、 呼出技能",
               )
-            : I18n.t("例如：赛博朋克城市夜景… 输入 @ 引用已连接节点/参考图");
+            : node.kind === "proc_video"
+              ? I18n.t(
+                  "描述视频画面、运镜、动作与音效… 输入 @ 引用图像/视频/音频/文本",
+                )
+              : I18n.t("例如：赛博朋克城市夜景… 输入 @ 引用已连接节点/参考图");
     ta.value = procPromptOf(node);
     const persistPrompt = (v) => setProcPrompt(node, v);
     ta.addEventListener("compositionend", () => {
@@ -17565,6 +18146,14 @@ function buildBody(node, body) {
     st.textContent = statusOf(node).txt;
     st.title = st.textContent;
     left.appendChild(st);
+    if (node.kind === "proc_video") {
+      const vst = document.createElement("div");
+      vst.className = "n-status video-status-line" + (node.running ? " run" : "");
+      vst.id = "vstat-" + node.id;
+      vst.textContent = node._videoStatusText || "";
+      if (!vst.textContent) vst.style.display = "none";
+      left.appendChild(vst);
+    }
 
     /* 智能任务节点：跑完一轮后在状态行下方挂一枚小按钮（token 统计 + 费用预估），
        点开是报告弹窗（与会话 / 助手同一份台账口径）。节点绑了会话就记在会话账上，
@@ -17871,6 +18460,15 @@ function buildBody(node, body) {
     if (node.db && node.dbMode === "db") {
       /* 数据库形态：查询 / 调试控制台 */
       renderDbConsoleBody(node, body);
+    } else if (
+      typeof isBatchContainerNode === "function" &&
+      isBatchContainerNode(node) &&
+      !superIsOpenShell(node) &&
+      typeof window !== "undefined" &&
+      window.MTBatchUI &&
+      typeof window.MTBatchUI.renderBatchContainerCollapsedBody === "function"
+    ) {
+      window.MTBatchUI.renderBatchContainerCollapsedBody(node, body);
     } else {
     const open = superIsOpenShell(node);
     if (!open) {
@@ -18125,12 +18723,24 @@ function buildBody(node, body) {
         const empty = document.createElement("div");
         empty.className = "super-stage-empty";
         /* 工具壳层：空画布时点明「端子在左右两侧」，与收起态的参数契约对上 */
-        empty.textContent = isToolNode(node)
-          ? I18n.t("拖入节点，或在此右键新建（左＝参数入 · 右＝参数出）")
-          : I18n.t("将节点拖入此处");
+        empty.textContent =
+          typeof isBatchContainerNode === "function" && isBatchContainerNode(node)
+            ? I18n.t("拖入或右键新建节点，按单条逻辑搭图（左＝迭代/共享入 · 右＝结果出）")
+            : isToolNode(node)
+              ? I18n.t("拖入节点，或在此右键新建（左＝参数入 · 右＝参数出）")
+              : I18n.t("将节点拖入此处");
         viewport.appendChild(empty);
       }
       stage.appendChild(viewport);
+      if (
+        typeof isBatchContainerNode === "function" &&
+        isBatchContainerNode(node) &&
+        typeof window !== "undefined" &&
+        window.MTBatchUI &&
+        typeof window.MTBatchUI.appendBatchStageHelper === "function"
+      ) {
+        window.MTBatchUI.appendBatchStageHelper(node, stage);
+      }
       const ic = inputCount(node);
       for (let pi = 0; pi < ic; pi++) {
         const p = document.createElement("div");
@@ -18547,14 +19157,33 @@ function buildBody(node, body) {
       node.yueStatus ||
       I18n.t("待生成（端子 P=风格提示词 · L=歌词 · ABC=谱面可选）");
     body.appendChild(st);
-  } else if (node.kind === "flux3klein_gen" || node.kind === "qwenimage_gen") {
-    /* 本地图像节点（FLUX 3 Image Klein / Qwen Image 2.1）：未装警示 + 可编辑提示词 +
+  } else if (
+    node.kind === "flux3klein_gen" ||
+    node.kind === "qwenimage_gen" ||
+    node.kind === "krea2_gen" ||
+    node.kind === "mossimage_gen"
+  ) {
+    /* 本地图像节点（FLUX 3 Image Klein / Qwen Image 2.1 / Krea 2 / MOSS Image）：未装警示 + 可编辑提示词 +
        ⚙ 摘要 + 后端面板 + 图像预览 + 状态行），产物仍落应用托管目录。 */
     const isQwen = node.kind === "qwenimage_gen";
-    const pluginId = isQwen ? "qwen-image-local" : "flux3-klein-local";
-    const pluginName = isQwen ? "Qwen Image 2.1" : "FLUX 3 Image Klein";
+    const isKrea2 = node.kind === "krea2_gen";
+    const isMossImage = node.kind === "mossimage_gen";
+    const pluginId = isMossImage
+      ? "moss-image-local"
+      : isKrea2
+        ? "krea2-local"
+        : isQwen
+          ? "qwen-image-local"
+          : "flux3-klein-local";
+    const pluginName = isMossImage
+      ? "MOSS Image"
+      : isKrea2
+        ? "Krea 2"
+        : isQwen
+          ? "Qwen Image 2.1"
+          : "FLUX 3 Image Klein";
     if (
-      !(isQwen && node.useCloudCompute) &&
+      !((isQwen || isKrea2 || isMossImage) && node.useCloudCompute) &&
       (typeof appPluginMissing === "function"
         ? appPluginMissing(pluginId)
         : !appPluginInstalled(pluginId))
@@ -18562,14 +19191,22 @@ function buildBody(node, body) {
       const warn = document.createElement("div");
       warn.className = "n-empty n-plugin-warn";
       warn.textContent = I18n.t(
-        isQwen
-          ? "⚠ Qwen Image 2.1 插件未安装：请在「插件 · Qwen Image 2.1」中安装后使用本节点"
-          : "⚠ FLUX 3 Image Klein 插件未安装：请在「插件 · FLUX 3 Image Klein」中安装后使用本节点",
+        isMossImage
+          ? "⚠ MOSS Image 插件未安装：请在「插件 · MOSS Image」中安装后使用本节点（或点右上「云」借用算力）"
+          : isKrea2
+            ? "⚠ Krea 2 插件未安装：请在「插件 · Krea 2」中安装后使用本节点（或点右上「云」借用算力）"
+            : isQwen
+              ? "⚠ Qwen Image 2.1 插件未安装：请在「插件 · Qwen Image 2.1」中安装后使用本节点"
+              : "⚠ FLUX 3 Image Klein 插件未安装：请在「插件 · FLUX 3 Image Klein」中安装后使用本节点",
       );
       warn.title = I18n.t(
-        isQwen
-          ? "插件 · Qwen Image 2.1：设置安装目录 → 安装（权重约 23GB / INT8 约 6.8GB · Turbo INT8 约 6.8GB）"
-          : "插件 · FLUX 3 Image Klein：设置安装目录 → 安装（权重约 11GB / INT8 约 5.8GB）",
+        isMossImage
+          ? "插件 · MOSS Image：设置安装目录 → 安装（默认 SFT INT8 底座 + Qwen3.5 9B W4A8 + VAE + Edit r64 LoRA 约 13GB，磁盘建议 ≥35GB）"
+          : isKrea2
+            ? "插件 · Krea 2：设置安装目录 → 安装（默认 Turbo INT8 底座 + 文本编码器 + VAE + StyleRef 约 20GB，磁盘建议 ≥45GB）"
+            : isQwen
+              ? "插件 · Qwen Image 2.1：设置安装目录 → 安装（权重约 23GB / INT8 约 6.8GB · Turbo INT8 约 6.8GB）"
+              : "插件 · FLUX 3 Image Klein：设置安装目录 → 安装（权重约 11GB / INT8 约 5.8GB）",
       );
       body.appendChild(warn);
     }
@@ -18581,7 +19218,7 @@ function buildBody(node, body) {
       wfMetaBar.title = I18n.t("自定义 ComfyUI 工作流：点 ⚙ 修改参数与输出映射");
       body.appendChild(wfMetaBar);
     } else {
-      /* 提示词：端子 0 有文字线时以线为准（见 playFlux3KleinNode / playQwenImageNode） */
+      /* 提示词：端子 0 有文字线时以线为准（见 playFlux3KleinNode / playQwenImageNode / playKrea2Node） */
       const f3 = document.createElement("div");
       f3.className = "n-field n-prompt";
       const hdr = document.createElement("div");
@@ -18595,9 +19232,13 @@ function buildBody(node, body) {
       ta.className = "n-text";
       ta.spellcheck = false;
       ta.placeholder = I18n.t(
-        isQwen
-          ? "例如：一位穿红色风衣的女人站在雨夜街头… （Qwen Image 2.1 要成句的画面描述）"
-          : "例如：把这张图的天空换成黄昏，其余保持不变… 输入 @ 引用已连接节点",
+        isMossImage
+          ? "例如：cinematic editorial portrait, silver-haired girl leaning against rain-slicked street car, warm amber rim lighting, f/1.4（支持多图编辑指令与 LoRA 自动触发词）"
+          : isKrea2
+            ? "例如：cinematic anime CG, silver-haired girl leaning against rusty car, dramatic golden sunset rim light…（支持 LoRA 自动注入触发词）"
+            : isQwen
+              ? "例如：一位穿红色风衣的女人站在雨夜街头… （Qwen Image 2.1 要成句的画面描述）"
+              : "例如：把这张图的天空换成黄昏，其余保持不变… 输入 @ 引用已连接节点",
       );
       ta.value = String(node.prompt || "");
       ta.addEventListener("keydown", (ev) => {
@@ -18616,7 +19257,11 @@ function buildBody(node, body) {
       });
       body.appendChild(f3);
     }
-    if (isQwen) {
+    if (isMossImage) {
+      if (typeof appendMossImageSummaryBody === "function") appendMossImageSummaryBody(node, body);
+    } else if (isKrea2) {
+      if (typeof appendKrea2SummaryBody === "function") appendKrea2SummaryBody(node, body);
+    } else if (isQwen) {
       if (typeof appendQwenImageSummaryBody === "function") appendQwenImageSummaryBody(node, body);
     } else appendFlux3KleinSummaryBody(node, body);
     appendMediaBackendPanel(body, node);
@@ -18645,12 +19290,20 @@ function buildBody(node, body) {
     }
     prev.appendChild(nameEl);
     body.appendChild(prev);
-    if (node.flux3kleinStatus || node.qwenimageStatus || node.error) {
+    if (node.flux3kleinStatus || node.qwenimageStatus || node.krea2Status || node.mossimageStatus || node.error) {
       const stt = document.createElement("div");
       stt.className =
         "n-status" +
         (node.running ? " run" : node.error ? " err" : node.ranAt ? " done" : "");
-      stt.textContent = node.error || (isQwen ? node.qwenimageStatus : node.flux3kleinStatus);
+      stt.textContent =
+        node.error ||
+        (isMossImage
+          ? node.mossimageStatus
+          : isKrea2
+            ? node.krea2Status
+            : isQwen
+              ? node.qwenimageStatus
+              : node.flux3kleinStatus);
       body.appendChild(stt);
     }
   } else if (node.kind === "deepseek_tts" || node.kind === "deepseek_asr") {
@@ -18767,6 +19420,48 @@ function buildBody(node, body) {
     else if (isCustomVideoGen(node)) meta.title = I18n.t("自定义 / 社区 ComfyUI 工作流：点 ⚙ 在设置窗口里切换工作流与调节参数");
     body.appendChild(meta);
     appendMediaGenSummaryBody(node, body, "video");
+    if (
+      (node.kind === "video_gen" && !isCustomVideoGen(node)) ||
+      (lc && !(typeof isCustomComfyNode === "function" && isCustomComfyNode(node)))
+    ) {
+      const f3 = document.createElement("div");
+      f3.className = "n-field n-prompt";
+      const hdr = document.createElement("div");
+      hdr.className = "n-prompt-hdr";
+      const lab = document.createElement("span");
+      lab.className = "n-prompt-lab";
+      lab.textContent = I18n.t(
+        lc
+          ? "提示词 Prompt（@ 引用输入节点 · 优先于端口 3）"
+          : "提示词 Prompt（@ 引用输入节点 · 不接端口 P 时直用）",
+      );
+      hdr.appendChild(lab);
+      f3.appendChild(hdr);
+      const ta = document.createElement("textarea");
+      ta.className = "n-text";
+      ta.spellcheck = false;
+      ta.placeholder = I18n.t(
+        lc
+          ? "描述人物表情、神态、动作与镜头氛围… 输入 @ 引用输入节点"
+          : "描述视频画面、运镜、动作与音效… 输入 @ 引用图像/视频/音频/文本",
+      );
+      ta.value = String(node.prompt || "");
+      ta.addEventListener("keydown", (ev) => {
+        if (refKey(ta, ev, node)) return;
+      });
+      ta.addEventListener("click", () => {
+        if (S.refMenu) refTick(ta, node);
+      });
+      ta.addEventListener("blur", () =>
+        setTimeout(() => {
+          closeRefMenu();
+        }, 150),
+      );
+      mountPromptTextarea(f3, ta, node, (v) => {
+        node.prompt = v;
+      });
+      body.appendChild(f3);
+    }
     appendMediaBackendPanel(body, node);
     const prev = document.createElement("div");
     prev.className = "sv-prev mg-prev";
@@ -19838,6 +20533,55 @@ async function fillPreviews() {
           );
         }
       }
+    } else if (n.kind === "proc_video") {
+      const vst = document.querySelector("#vstat-" + n.id);
+      if (vst) {
+        vst.textContent = n._videoStatusText || "";
+        vst.style.display = vst.textContent ? "" : "none";
+      }
+      if (r && r.batchOutputs && r.batchOutputs.length) {
+        r.batchOutputs.forEach((x, idx) => {
+          const el = document.querySelector("#outvid-" + n.id + "-" + idx);
+          if (el && x.ok && x.output && x.output.path) {
+            if (typeof mediaViewPosterSet === "function")
+              mediaViewPosterSet(
+                el,
+                x.output.path,
+                (r.ranAt || n.ranAt || 0) + ":" + idx + ":" + x.output.path,
+              );
+            else if (el.tagName === "VIDEO")
+              el.src =
+                typeof mediaFileUrlOf === "function"
+                  ? mediaFileUrlOf(x.output.path)
+                  : x.output.path;
+          }
+        });
+      } else if (r && r.output && r.output.kind === "video") {
+        const el = document.querySelector("#out-vid-" + n.id);
+        if (el && r.output.path) {
+          if (typeof mediaViewPosterSet === "function")
+            mediaViewPosterSet(
+              el,
+              r.output.path,
+              (r.ranAt || n.ranAt || 0) + ":" + r.output.path,
+            );
+          else if (el.tagName === "VIDEO")
+            el.src =
+              typeof mediaFileUrlOf === "function"
+                ? mediaFileUrlOf(r.output.path)
+                : r.output.path;
+        }
+        const lfImg = document.querySelector("#out-lastframe-" + n.id);
+        if (lfImg && r.output.lastFramePath) {
+          setThumbPreviewSrc(
+            lfImg,
+            r.output.lastFramePath,
+            (r.ranAt || n.ranAt || 0) + ":lf:" + r.output.lastFramePath,
+          );
+          lfImg.dataset.path = r.output.lastFramePath;
+          bindImagePreview(lfImg, r.output.lastFramePath, I18n.t("尾帧图"));
+        }
+      }
     }
     if (isSaveNode(n) && savePreviewMedia(n) === "text") {
       const pre = document.querySelector("#svpre-" + n.id);
@@ -19979,7 +20723,11 @@ async function fillPreviews() {
         n.kind === "soulxflashhead_gen" ||
         n.kind === "remotion" ||
         (typeof isVideoPostKind === "function" && isVideoPostKind(n));
-      const isSnImg = n.kind === "flux3klein_gen" || n.kind === "qwenimage_gen";
+      const isSnImg =
+        n.kind === "flux3klein_gen" ||
+        n.kind === "qwenimage_gen" ||
+        n.kind === "krea2_gen" ||
+        n.kind === "mossimage_gen";
       const el = document.querySelector(
         (isSnImg ? "#snimg-" : isVid ? "#mgvid-" : "#mgaud-") + n.id,
       );

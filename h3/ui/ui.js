@@ -100,7 +100,8 @@
     /* 编辑器视图不参与 Esc：里面是用户正在 ComfyUI 里编辑的现场，手一抖就整窗关掉太伤，
        关闭只走浮层上那个 ✕。 */
     if (wfEditorEl && !wfEditorEl.hidden) return;
-    if (modalIsOpen(wfModal)) closeModal(wfModal);
+    if (modalIsOpen($("wfDepsModal"))) closeModal($("wfDepsModal"));
+    else if (modalIsOpen(wfModal)) closeModal(wfModal);
     else if (modalIsOpen(modal)) closeModal(modal);
   });
   for (const el of [modal, wfModal]) {
@@ -271,7 +272,7 @@
     const map = [
       ["optDisableDynamic", st.optDisableDynamicVram === true],
       ["optDisableCompiler", st.optDisableComfyCompiler !== false],
-      ["optPinned", st.optDisablePinnedMemory !== false],
+      ["optPinned", st.optDisablePinnedMemory === true],
       ["optFp16", st.optFp16Intermediates !== false],
       ["optExpand", st.optExpandableSegments === true],
       ["optCacheRam", cacheGb > 0],
@@ -292,7 +293,7 @@
     }
     if (hrEl) {
       const hv = Number(st.optVramHeadroomGb);
-      hrEl.value = String(Number.isFinite(hv) && hv >= 0 ? hv : 2);
+      hrEl.value = String(Number.isFinite(hv) && hv >= 0 ? hv : 1.5);
       hrEl.disabled = st.optDisableDynamicVram === true;
     }
     const resEl = $("optReserveVramGb");
@@ -302,7 +303,7 @@
     }
     if (resEl) {
       const rv = Number(st.optReserveVramGb);
-      resEl.value = String(Number.isFinite(rv) && rv >= 0 ? rv : 1.5);
+      resEl.value = String(Number.isFinite(rv) && rv >= 0 ? rv : 1);
     }
     const tierEl = $("optModelTier");
     if (tierEl && !tierEl._bound) {
@@ -887,6 +888,13 @@
         logLine(r && r.message ? "[校验] " + r.message : "[校验] 失败: " + ((r && r.error) || ""));
       });
     }
+    if (it.executable !== false && typeof api.wfRepair === "function") {
+      mkBtn("修复适配", async () => {
+        const rr = await api.wfRepair({ id: it.id });
+        if (!rr || !rr.ok) return alert("修复失败：" + ((rr && rr.error) || "未知错误"));
+        openH3DepsModal(rr.id || it.id, rr.title || it.title, rr.deps || { hasMissing: false, missingNodes: [], missingWeights: [], summaryText: "依赖检查完成" }, { changed: !!rr.changed, repairs: rr.repairs || [], mappedPorts: rr.mappedPorts || null });
+      });
+    }
     mkBtn("导出 JSON", () => wfExport(it.id));
     mkBtn("复制 JSON", async () => {
       const r = await api.wfExport(it.id);
@@ -1005,6 +1013,155 @@
     }
   }
 
+  let h3DepsState = { id: "", title: "", deps: null, repair: null };
+  function renderH3DepsModal() {
+    const d = h3DepsState.deps;
+    const rep = h3DepsState.repair;
+    if (!d && !rep) return;
+    const missNodes = d && Array.isArray(d.missingNodes) ? d.missingNodes : [];
+    const missWeights = d && Array.isArray(d.missingWeights) ? d.missingWeights : [];
+    const repairs = rep && Array.isArray(rep.repairs) ? rep.repairs : [];
+    const mapped = rep && rep.mappedPorts ? rep.mappedPorts : null;
+    $("wfDepsTitle").textContent = h3DepsState.title ? "适配与依赖检查 · " + h3DepsState.title : "工作流适配与依赖检查";
+    $("wfDepsSummary").textContent = d
+      ? (d.summaryText || "") + "（" + (d.nodeCheckMode === "live" ? "实时校验" : "离线目录扫描") + "）"
+      : `已完成 ${repairs.length} 项适配修复`;
+    const repBox = $("wfDepsRepairsBox");
+    const portBox = $("wfDepsPortsBox");
+    if (repBox) {
+      repBox.innerHTML = "";
+      if (repairs.length) {
+        const h = document.createElement("div");
+        h.style.fontWeight = "600";
+        h.textContent = "已自动修复与兼容适配（" + repairs.length + "）";
+        repBox.appendChild(h);
+        for (const item of repairs) {
+          const line = document.createElement("div");
+          line.className = "meta pk-sub";
+          line.textContent = "• " + String((item && item.text) || item || "");
+          repBox.appendChild(line);
+        }
+      }
+    }
+    if (portBox) {
+      portBox.innerHTML = "";
+      const chips = [];
+      if (mapped && Array.isArray(mapped.mediaInputs)) {
+        for (const m of mapped.mediaInputs) chips.push("输入端子：" + (m.label || m.key) + (m.optional ? "（可选）" : ""));
+      }
+      if (mapped && Array.isArray(mapped.params)) {
+        for (const p of mapped.params) chips.push("变量：" + (p.label || p.key) + (p.defaultValue !== "" && p.defaultValue != null ? "=" + p.defaultValue : ""));
+      }
+      if (mapped && Array.isArray(mapped.outputs)) {
+        for (const o of mapped.outputs) chips.push("输出：" + (o.classType || o.outputKind));
+      }
+      if (chips.length) {
+        const h = document.createElement("div");
+        h.style.fontWeight = "600";
+        h.textContent = "已映射画布端子与变量参数";
+        portBox.appendChild(h);
+        const line = document.createElement("div");
+        line.className = "meta pk-sub";
+        line.textContent = chips.join(" · ");
+        portBox.appendChild(line);
+      }
+    }
+    const nBox = $("wfDepsNodesBox");
+    const wBox = $("wfDepsWeightsBox");
+    nBox.innerHTML = "";
+    wBox.innerHTML = "";
+    if (missNodes.length) {
+      const h = document.createElement("div");
+      h.style.fontWeight = "600";
+      h.textContent = "缺失自定义节点（" + missNodes.length + "）";
+      nBox.appendChild(h);
+      for (const n of missNodes) {
+        const line = document.createElement("div");
+        line.className = "meta pk-sub";
+        line.textContent = "• " + (n.classType || "") + (n.packHint ? " — 推荐：" + n.packHint : "");
+        nBox.appendChild(line);
+      }
+    }
+    if (missWeights.length) {
+      const h = document.createElement("div");
+      h.style.fontWeight = "600";
+      h.textContent = "缺失模型权重（" + missWeights.length + "）";
+      wBox.appendChild(h);
+      for (const w of missWeights) {
+        const row = document.createElement("div");
+        row.className = "row";
+        row.style.justifyContent = "space-between";
+        row.style.marginTop = "4px";
+        const lbl = document.createElement("span");
+        lbl.className = "meta pk-sub";
+        lbl.textContent = (w.file || "") + " → models/" + (w.targetSubdir || "checkpoints") + "/";
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "pk-btn pk-btn-sm";
+        btn.textContent = "选择本地文件补充";
+        btn.onclick = async () => {
+          btn.disabled = true;
+          try {
+            const sr = await api.wfSupplyWeight({ targetSubdir: w.targetSubdir || "checkpoints", expectedName: w.file || "" });
+            if (sr && sr.ok) {
+              const cr = await api.wfCheckDeps(h3DepsState.id);
+              if (cr && cr.ok && cr.deps) {
+                h3DepsState.deps = cr.deps;
+                renderH3DepsModal();
+                refreshWf();
+              }
+            }
+          } finally {
+            btn.disabled = false;
+          }
+        };
+        row.appendChild(lbl);
+        row.appendChild(btn);
+        wBox.appendChild(row);
+      }
+    }
+    $("btnWfDepsAgent").hidden = !(d && d.hasMissing);
+  }
+
+  function openH3DepsModal(id, title, deps, repair) {
+    h3DepsState = { id: String(id || ""), title: String(title || ""), deps: deps || null, repair: repair || null };
+    $("wfDepsAgentNote").hidden = true;
+    renderH3DepsModal();
+    openModal($("wfDepsModal"));
+  }
+
+  if ($("btnWfDepsCloseX")) $("btnWfDepsCloseX").onclick = () => closeModal($("wfDepsModal"));
+  if ($("btnWfDepsClose")) $("btnWfDepsClose").onclick = () => closeModal($("wfDepsModal"));
+  if ($("btnWfDepsRecheck")) {
+    $("btnWfDepsRecheck").onclick = async () => {
+      if (!h3DepsState.id || !api.wfCheckDeps) return;
+      const cr = await api.wfCheckDeps(h3DepsState.id);
+      if (cr && cr.ok && cr.deps) {
+        h3DepsState.deps = cr.deps;
+        renderH3DepsModal();
+        refreshWf();
+      }
+    };
+  }
+  if ($("btnWfDepsAgent")) {
+    $("btnWfDepsAgent").onclick = async () => {
+      const d = h3DepsState.deps;
+      if (!d || !api.wfAskAgentDeps) return;
+      const r = await api.wfAskAgentDeps({
+        workflowId: h3DepsState.id,
+        workflowTitle: h3DepsState.title,
+        missingNodes: d.missingNodes || [],
+        missingWeights: d.missingWeights || [],
+      });
+      if (r && r.ok) {
+        $("wfDepsAgentNote").hidden = false;
+        $("wfDepsAgentNote").textContent = "已交给主窗口 Agent 会话寻找并下载，完成后可点「重新检查」。";
+      } else {
+        alert("交办 Agent 失败：" + ((r && (r.message || r.error)) || "主窗口未就绪"));
+      }
+    };
+  }
+
   async function wfImportPayload(payload) {
     logLine("导入工作流…");
     const r = await api.wfImport(payload);
@@ -1015,6 +1172,11 @@
           ((r.warnings && r.warnings.length) ? " · 提示：" + r.warnings.join("；") : ""),
       );
       if (r.notice) logLine(r.notice);
+      if (r.record && ((r.deps && r.deps.hasMissing) || (r.repair && r.repair.changed))) {
+        if (r.deps && r.deps.hasMissing) logLine("[依赖警告] " + r.deps.summaryText);
+        if (r.repair && r.repair.changed) logLine("[工作流适配] 已自动修复 " + (r.repair.repairs || []).length + " 项");
+        openH3DepsModal(r.record.id, r.record.title, r.deps, r.repair);
+      }
     } else {
       alert("导入失败：" + ((r && r.error) || "未知错误"));
     }

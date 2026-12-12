@@ -537,7 +537,9 @@ function imageInputsOf(node, idx) {
       src.kind !== "input_image" &&
       src.kind !== "proc_image" &&
       src.kind !== "flux3klein_gen" &&
-      src.kind !== "qwenimage_gen"
+      src.kind !== "qwenimage_gen" &&
+      src.kind !== "krea2_gen" &&
+      src.kind !== "mossimage_gen"
     )
       return;
     seen.add(src.id);
@@ -742,13 +744,25 @@ function relPath(from, to) {
 function resolveSavePath(p, node) {
   const raw = String(p || "").trim();
   if (!raw) return { ok: false, code: "empty" };
-  if (isAbsPath(raw)) return { ok: true, path: raw };
+  const applyBatchPath = (abs) => {
+    if (
+      node &&
+      typeof window !== "undefined" &&
+      window.MTBatch &&
+      typeof window.MTBatch.activeBatchCtxFor === "function"
+    ) {
+      const bctx = window.MTBatch.activeBatchCtxFor(node);
+      if (bctx) return window.MTBatch.resolveBatchOutputPath(abs, bctx);
+    }
+    return abs;
+  };
+  if (isAbsPath(raw)) return { ok: true, path: applyBatchPath(raw) };
   const rel = node
     ? applySuperRelToPath(node, raw)
     : raw.replace(/\\/g, "/");
   const base = String(wfWorkspace() || "").trim();
   if (!base) return { ok: false, code: "no_ws", path: rel };
-  return { ok: true, path: joinPath(base, rel) };
+  return { ok: true, path: applyBatchPath(joinPath(base, rel)) };
 }
 /* 若绝对路径落在工作目录内，存成相对路径（正斜杠），便于换工作目录时统一切换 */
 function preferRelativeSavePath(p) {

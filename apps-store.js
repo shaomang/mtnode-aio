@@ -6565,13 +6565,19 @@ function openAppWindow(id, kind, canvasId, opts) {
     w.__mtnodeAppKind = dirKind;
     w.__mtnodeAppFrame = frame;
   } catch (_) {}
-  /* 麦克风权限（需求：应用里也能用内置 ASR 听写）：Electron 默认拒绝一切权限请求，
-     而主窗口那条 handler 只挂在**主窗口自己的会话**上，应用窗口拿不到 —— 这里按窗口补一份。
-     口径与主窗口一致且更窄：只放行 media 一类，只认本机页（file: / mtnode-preview:），
-     通知 / 定位 / 剪贴板读等仍走 Electron 默认拒绝。 */
+  /* 权限闸（与 main.js 的 defaultSession 口径保持一致）：应用窗口与主窗口共享 defaultSession，
+     若这里只放行 media，一旦打开独立应用窗口就会覆盖主窗口之前装的 handler，把
+     clipboard-sanitized-write 与 fullscreen 一起顶掉；因此这里同步放行本机页的
+     media / clipboard-sanitized-write / fullscreen（外部 http(s): 仍拒，clipboard-read 仍拒）。 */
   {
     const MEDIA_PERMISSIONS = new Set(["media", "audioCapture", "videoCapture"]);
+    const CLIPBOARD_PERMISSIONS = new Set(["clipboard-sanitized-write"]);
+    const FULLSCREEN_PERMISSIONS = new Set(["fullscreen"]);
     const isLocalPage = (url) => !/^https?:/i.test(String(url || ""));
+    const permissionAllowed = (permission) =>
+      MEDIA_PERMISSIONS.has(permission) ||
+      CLIPBOARD_PERMISSIONS.has(permission) ||
+      FULLSCREEN_PERMISSIONS.has(permission);
     /* 会话取法容错：真 Electron 里 webContents.session 恒在；冒烟里的替身窗口可能没有 session，
        那种情况下退回默认会话（拿不到会话就当权限这条不生效，绝不因此抛异常把窗口开不出来）。 */
     let ses = null;
@@ -6586,11 +6592,11 @@ function openAppWindow(id, kind, canvasId, opts) {
     if (ses && typeof ses.setPermissionRequestHandler === "function") {
       ses.setPermissionRequestHandler((wc, permission, callback, details) => {
         const url = (details && details.requestingUrl) || (wc && wc.getURL && wc.getURL()) || "";
-        callback(MEDIA_PERMISSIONS.has(permission) && isLocalPage(url));
+        callback(permissionAllowed(permission) && isLocalPage(url));
       });
       ses.setPermissionCheckHandler((wc, permission, requestingOrigin, details) => {
         const url = (details && details.requestingUrl) || requestingOrigin || "";
-        return MEDIA_PERMISSIONS.has(permission) && isLocalPage(url);
+        return permissionAllowed(permission) && isLocalPage(url);
       });
     }
   }

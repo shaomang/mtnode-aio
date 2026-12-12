@@ -11,19 +11,18 @@
 "use strict";
 
 const COMMON = [
-  "你是通过 MCP 连到本机 MTNode 桌面端的客户端。可用工具（名字与参数以 tools/list 为准）：",
-  "- mtnode_canvas_get / mtnode_canvas_edit：读 / 改画布（节点、连线、绘制、分组、节点层）",
-  "- mtnode_app：应用级动作（状态、画布列表、改名、选中、撤销重做、导出 PNG、插件管理）",
-  "- mtnode_db / mtnode_facts：数据库副本查询 / 每画布一份的 AI 事实库",
-  "- mtnode_assets：素材库（清单 / 读条目 / 窗口静帧截图）",
-  "- mtnode_vision：识图子代理（读本机图片的像素，用于核对生成结果）",
+  "你是通过 MCP 连到本机 MTNode 桌面端的客户端。核心工具（参数以 tools/list 为准）：",
+  "- mtnode_canvas_list：列 / 新建 / 打开并居中画布",
+  "- mtnode_canvas_get：读画布（默认 view:\"index\" 纯索引；支持 view:\"layout\"|\"config\"|\"full\"、ids/kinds/query/group/scope 与分页）",
+  "- mtnode_canvas_edit：改画布（create / upsert / update(含 appendText/replaceText) / connect / arrange / focus）",
+  "- mtnode_agent / mtnode_catalog：复杂任务交接给内置 Agent / 按需查其余工具（generate/run/vision/assets/db/facts/media 等）",
   "",
   "两条硬纪律：",
-  "1) 改画布前必须先 mtnode_canvas_get 读一遍，并把回执里的 contentHash 作为 baseHash 原样传回；对不上就重新读。",
-  "2) 读图默认 detail:\"minimal\"（纯节点索引），要配置用 \"standard\"，要正文用 ids:[...] + \"full\"，只查连线用 sections:[\"nodes\",\"wires\"]。",
-  "建图 / 连线 / 批次的完整硬规则在资源 mtnode://skill/mtnode-canvas-edit-rules —— 动手前读它，不要凭记忆建图。",
+  "1) 改画布前先用 mtnode_canvas_get 拿 contentHash 并作为 baseHash 传回；edit 回执已带新 contentHash，可直接链式编辑。",
+  "2) 读图默认 view:\"index\"，要排版用 \"layout\"，要配置用 \"config\"，要正文用 ids:[...] + view:\"full\"。",
+  "建图 / 连线 / 批次的完整硬规则在资源 mtnode://skill/mtnode-canvas-edit-rules —— 搭自动化流程前读它，图文陈列可直接用 create/upsert + arrange + focus。",
   "",
-  "画布参数：省略 canvas = 当前打开的画布；也可以用画布 id 或精确名称操作其它画布（清单见资源 mtnode://canvases）。",
+  "画布参数：省略 canvas = 当前打开的画布；也可传画布 id 或精确名称（清单见 mtnode_canvas_list）。",
 ].join("\n");
 
 function takeoverCanvas(args) {
@@ -34,11 +33,11 @@ function takeoverCanvas(args) {
     COMMON,
     "",
     "## 这次要做的",
-    "1. 用 mtnode_canvas_get 读" + (canvas ? "画布「" + canvas + "」" : "当前画布") + "（先 detail:\"minimal\" 拿节点索引）。",
-    "2. 用一句话向用户复述你看到的现状：几张画布、这张图上有哪些节点、有没有明显断链（节点没有上游 / 没有下游 / 没接保存）。",
-    "3. 问用户要改什么（或按用户已经说的那句需求直接做）。要改的节点比较多时，先按 detail:\"standard\" 读一次它们的配置与端子（ports / portRule）再动手。",
-    "4. 一次 mtnode_canvas_edit 把这一批改动做完（create / update / connect 可以同批），带上 baseHash；回执是自足的，不要为核对再整图重读。",
-    "5. 收尾只说「改了什么、哪些没做成」——回执里已经有 x/y/w/h 与 warnings，不要复述整张图。",
+    "1. 用 mtnode_canvas_get 读" + (canvas ? "画布「" + canvas + "」" : "当前画布") + "（默认 view:\"index\" 拿节点索引与 contentHash）。",
+    "2. 用一句话向用户复述现状：有哪些节点、有没有明显断链或布局杂乱。",
+    "3. 要改的节点较多时，先按 view:\"config\" 或 ids:[...] + view:\"full\" 精准取配置与正文。",
+    "4. 一次 mtnode_canvas_edit 完成改动（create / upsert / update / connect / arrange / focus），带上 baseHash；回执含新 contentHash，无需整图重读。",
+    "5. 收尾只说「改了什么、哪些没做成」。",
   ].join("\n");
 }
 
@@ -54,12 +53,12 @@ function buildWorkflow(args) {
     goal,
     "",
     "## 这次要做的",
-    "1. 先 mtnode_canvas_get 读" + (canvas ? "画布「" + canvas + "」" : "当前画布") + "，看清已有节点与布局（别把新图叠在旧图上）。",
+    "1. 先 mtnode_canvas_get 读" + (canvas ? "画布「" + canvas + "」" : "当前画布") + "，看清已有节点与位置。",
     "2. 读资源 mtnode://skill/mtnode-canvas-edit-rules，按它给的 kind 与端子口径设计：输入（input_text / input_image / input_file）→ 处理（proc_text / proc_image / …）→ 保存（save / save_text / save_image / save_pdf）。",
-    "3. 一次 mtnode_canvas_edit 建完整子图（节点 + 连线 + 分区框 createMarks box），并给入口留一个 control 节点（带 ctrlAction:\"run\"），让用户在界面上点一下就能重跑。",
-    "4. 保存类节点的 savePath / outputPath 只能落在用户的数据目录或用户指定的项目目录 —— 绝不写进应用安装目录。",
-    "5. 回执里逐条核 warnings：端子连错、缺必填参数、保存后缀不符都会写在那里；有问题就在同一轮修完再回复。",
-    "6. 收尾告诉用户：建了哪些节点、从哪个 control 节点起跑、跑完结果落在哪个路径。",
+    "3. 一次 mtnode_canvas_edit 建完整子图（节点 + 连线 + 分区 groups / 文本标注 createMarks），需要陈列图文时用 arrange，需立刻展示给用户可传 focus:true，自动化流可留一个 control 节点（ctrlAction:\"run\"）。",
+    "4. 保存类节点的 savePath / outputPath 只能落在用户的数据目录或项目目录 —— 绝不写进应用安装目录。",
+    "5. 回执里核 warnings（如有），用回执里的新 contentHash 直接修完再回复。",
+    "6. 收尾告诉用户：建了哪些节点、从哪个 control 节点起跑、结果落在哪个路径。",
   ].join("\n");
 }
 
@@ -71,15 +70,15 @@ function reviewCanvas(args) {
     COMMON,
     "",
     "## 这次要做的（**不要改图**）",
-    "1. mtnode_canvas_get 读" + (canvas ? "画布「" + canvas + "」" : "当前画布") + "：先 detail:\"minimal\"，再对可疑节点用 detail:\"standard\" + sections:[\"nodes\",\"wires\"] 看端子与连线。",
-    "2. 逐条检查这些硬问题（每条都要指出具体节点名）：",
+    "1. mtnode_canvas_get 读" + (canvas ? "画布「" + canvas + "」" : "当前画布") + "：先 view:\"index\"，再按 view:\"config\" + sections:[\"wires\"] 看端子与连线。",
+    "2. 逐条检查这些硬问题（每条指出具体节点名）：",
     "   - 断链：有输入端子的节点没有上游、处理节点没有下游、末端没有保存节点；",
-    "   - 参数缺口：proc_text 没写 prompt、proc_image 没写 prompt / size、save 没写路径、timer / net / judge 的关键参数空着；",
+    "   - 参数缺口：proc_text 没写 prompt、proc_image 没写 prompt / size、save 没写路径、timer / net / judge 关键参数空着；",
     "   - 批量与文生图：batchMode=\"batch\" 的输入却把整批内容灌进单次运行、proc_image 一次想出多张；",
     "   - 端子错接：参考图接在端口 0（prompt 位）、固定端子节点接线顺序与 ports 不符；",
-    "   - 保存落点：路径落在应用安装目录（会被升级带走）、后缀与数据类型不符。",
-    "3. 输出一份逐条清单：问题 → 影响 → 建议改法（写清用哪个工具、改哪些字段）。等用户确认后再改。",
-    "4. 全程只读：不要调用 mtnode_canvas_edit / mtnode_app 的写动作。",
+    "   - 保存落点：路径落在应用安装目录、后缀与数据类型不符。",
+    "3. 输出逐条清单：问题 → 影响 → 建议改法。等用户确认后再改。",
+    "4. 全程只读：不要调用 mtnode_canvas_edit / mtnode_app 写动作。",
   ].join("\n");
 }
 

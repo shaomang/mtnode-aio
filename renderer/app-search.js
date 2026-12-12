@@ -1156,7 +1156,7 @@ function gsDocSections(cat) {
 const GS_GUIDES = [
   "input_text", "input_image", "input_audio", "input_video", "input_any", "input_form", "input_file",
   "asset", "db_table", "db_replica",
-  "proc_text", "proc_image", "agent_task", "appnode", "browser", "remotion",
+  "proc_text", "proc_image", "proc_video", "agent_task", "appnode", "browser", "remotion",
   "yue_gen", "breeze_gen", "moss_music", "audio_spectrum",
   "deepseek_tts", "deepseek_asr", "video_gen", "video_upscale", "video_interp",
   "infinitetalk_gen", "soulxflashhead_gen", "flux3_klein_gen", "qwen_image_gen",

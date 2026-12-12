@@ -4935,11 +4935,15 @@ function assetPvOpen(row) {
      滚动 / 缩放让行离开原位则直接收掉（重新悬停即再开）。 */
   const keyFn = (ev) => {
     if (ev.key !== "Escape") return;
+    if (document.fullscreenElement || document.webkitFullscreenElement) return;
     ev.preventDefault();
     ev.stopPropagation();
     assetPvClose();
   };
-  const moveFn = () => assetPvClose();
+  const moveFn = () => {
+    if (document.fullscreenElement || document.webkitFullscreenElement) return;
+    assetPvClose();
+  };
   _assetPvKeyFn = keyFn;
   _assetPvMoveFn = moveFn;
   document.addEventListener("keydown", keyFn, true);
@@ -4952,6 +4956,7 @@ function assetPvCancelAndClose() {
   if (_assetPv.timer) clearTimeout(_assetPv.timer);
   _assetPv.timer = setTimeout(() => {
     _assetPv.timer = 0;
+    if (document.fullscreenElement || document.webkitFullscreenElement) return;
     if (_assetPv.el && _assetPv.el.matches(":hover")) return;
     assetPvClose();
   }, 120);
@@ -5488,6 +5493,7 @@ function assetShowPreviewBox(title, imgPath, text, kind) {
   const foot = assetEl("div", "mt-dialog-foot asset-form-foot");
   const onKey = (ev) => {
     if (ev.key !== "Escape") return;
+    if (document.fullscreenElement || document.webkitFullscreenElement) return;
     ev.preventDefault();
     ev.stopPropagation();
     close();

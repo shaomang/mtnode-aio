@@ -1,0 +1,88 @@
+{
+  "version": 1,
+  "plugin": "krea2-local",
+  "title": {
+    "zh": "Krea 2 本地出图",
+    "en": "Krea 2 Local Image"
+  },
+  "steps": [
+    {
+      "id": "disk",
+      "title": "检查磁盘空间",
+      "hint": "建议预留 ≥45GB（ComfyUI + CUDA torch + Turbo INT8 权重 + 编码器 + Style Reference LoRA）。空间不够会停在这一步。",
+      "messages": {
+        "krea2.disk.low_space": {
+          "zh": "磁盘剩余约 {free}GB，低于建议的 {want}GB（ComfyUI + torch + Krea 2 基础权重）。清理磁盘或换一个剩余空间足够的安装目录后重跑。",
+          "en": "the disk has about {free}GB free, below the suggested {want}GB (ComfyUI + torch + Krea 2 base weights). Free some space or pick another install directory and re-run."
+        }
+      }
+    },
+    {
+      "id": "comfy",
+      "title": "准备 ComfyUI 源码",
+      "hint": "下载官方 ComfyUI（走国内镜像），解包到安装目录。",
+      "messages": {
+        "krea2.comfy.download_failed": {
+          "zh": "ComfyUI 源码下载失败。确认能访问 {urls} 之一，或手动把 ComfyUI 解包到「安装目录\\ComfyUI」后重跑本脚本（已存在会跳过这一步）。",
+          "en": "could not download the ComfyUI source. Make sure one of {urls} is reachable, or unpack ComfyUI into <install dir>\\ComfyUI by hand and re-run (an existing checkout is reused)."
+        }
+      }
+    },
+    {
+      "id": "venv",
+      "title": "建立隔离 venv 与 CUDA torch",
+      "hint": "在 ComfyUI 目录里建 venv，装 CUDA 版 torch（cu128）与 ComfyUI 依赖。",
+      "messages": {
+        "krea2.venv.no_python": {
+          "zh": "没找到可用的 Python 3.11 / 3.12。装一个并把 python 放进 PATH（或装 py 启动器）后重跑。",
+          "en": "no usable Python 3.11 / 3.12 was found. Install one and put python on PATH (or install the py launcher), then re-run."
+        },
+        "krea2.venv.create_failed": {
+          "zh": "创建 venv 失败（{venv}）。多为 Python 安装不完整或磁盘权限问题，换一个 Python 后重跑。",
+          "en": "creating the venv failed ({venv}). Usually an incomplete Python install or a permission issue; try another Python and re-run."
+        },
+        "krea2.venv.torch_failed": {
+          "zh": "CUDA 版 torch 没装成。检查网络与驱动（需要 NVIDIA 驱动支持 cu128），或手动装好 torch 后重跑。",
+          "en": "CUDA torch could not be installed. Check the network and driver (cu128 needs a recent NVIDIA driver), or install torch by hand and re-run."
+        },
+        "krea2.venv.pip_failed": {
+          "zh": "ComfyUI 依赖安装失败（venv：{venv}）。看上面 pip 的报错尾部，修好后重跑即可（已装的包会跳过）。",
+          "en": "installing ComfyUI requirements failed (venv: {venv}). Check the pip error tail above, fix it and re-run (installed packages are reused)."
+        }
+      }
+    },
+    {
+      "id": "weights",
+      "title": "下载 Krea 2 权重与 Style Reference LoRA",
+      "hint": "Turbo INT8（13.5GB）+ qwen3vl_4b_fp8_scaled（5.2GB）+ qwen_image_vae（254MB）+ krea2_style_reference（457MB）。ModelScope 优先，回退 hf-mirror。",
+      "messages": {
+        "krea2.weights.download_failed": {
+          "zh": "权重下载失败：{tail}。脚本会依次试 ModelScope 与 hf-mirror 上的 Comfy-Org/Krea-2。都不行时，把已下好的文件放进安装目录对应子目录（或安装窗里选「已下载的权重目录」）后重跑。",
+          "en": "weight download failed: {tail}. The script tries ModelScope, then hf-mirror, both from Comfy-Org/Krea-2. If neither works, place the files into the matching subfolders (or pick \"already downloaded weights\" in the install window) and re-run."
+        }
+      }
+    },
+    {
+      "id": "files",
+      "title": "校验权重与运行环境",
+      "hint": "逐个检查 ComfyUI、venv、Krea 2 权重、文本编码器、VAE 与基础 LoRA 是否就位。",
+      "messages": {
+        "krea2.files.missing": {
+          "zh": "收尾校验不通过，缺：{err}。补齐后重跑安装。",
+          "en": "final check failed, missing: {err}. Add them and re-run the installer."
+        }
+      }
+    },
+    {
+      "id": "smoke",
+      "title": "启动一次后端并校验 Krea 2 原生节点",
+      "hint": "临时起 ComfyUI（8195），确认 /object_info/CLIPLoader 包含 krea2 类型后关闭。",
+      "messages": {
+        "krea2.smoke.backend_failed": {
+          "zh": "ComfyUI 起来了但 CLIPLoader 未暴露 krea2 类型（{err}）。请更新 ComfyUI 源码到支持 Krea 2 的最新版本后重跑；日志尾部：{tail}",
+          "en": "ComfyUI started but CLIPLoader did not expose krea2 ({err}). Update the ComfyUI checkout to a recent build that supports Krea 2 and re-run. Log tail: {tail}"
+        }
+      }
+    }
+  ]
+}

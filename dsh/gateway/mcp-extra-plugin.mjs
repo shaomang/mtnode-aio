@@ -52,15 +52,54 @@ const AGENT_DESC =
   '- 需要底层工具（画布读写 / 数据库 / 素材 / 识别 / 跑节点）时，先调 mtnode_catalog 展开。'
 
 const CATALOG_DESC =
-  'Expand the full MTNode tool surface (the second layer).\n' +
-  '- 默认工具表只有 mtnode_agent 与它自己：需要直接操作画布 / 数据库 / 素材 / 媒体 / 跑节点时先调它一次。\n' +
-  '- 回：完整的底层工具清单（名称 / 说明 / 参数表）+ 操作规范 + 资源与提示词清单；同时推一条 tools/list_changed（支持的客户端会重拉工具表）。\n' +
-  '- 展开只对**本次连接**有效，不改变别的客户端看到的工具面。'
+  'Discover or expand MTNode\'s full tool surface (default slim surface already exposes canvas_list / canvas_get / canvas_edit / agent / catalog).\n' +
+  '- 默认 detail:"brief" 回紧凑清单（名称 / 家族 / 一句话用途）；指定 tool / tools / family 时只回匹配工具的完整参数表；detail:"full" 才整连接展开全部工具并推 tools/list_changed；raw:true 可取未裁剪原始参数表。'
+
+const CANVAS_LIST_DESC =
+  'List, create, open/switch, fit viewport, rename, setWorkspace, undo/redo, select, or enterSuper on MTNode canvases.\n' +
+  '- action:"list"（默认）：返回精简画布清单 [{id, name, nodes, workspace, active}]（支持 query 过滤）。\n' +
+  '- action:"create"：新建画布并默认切到前台（name、可选 workspace，省略则沿用当前画布工作目录）。\n' +
+  '- action:"open"：切到指定画布并默认适应屏幕居中（fit:true），适合让用户所见即所得。\n' +
+  '- action:"fit"：将指定或当前画布内容适应屏幕居中。\n' +
+  '- action:"rename"：重命名指定画布。\n' +
+  '- action:"setWorkspace"：设置画布工作目录 workspace。\n' +
+  '- action:"undo" / "redo"：撤销或重做画布上一步编辑。\n' +
+  '- action:"select"：按 ids 选中画布节点。\n' +
+  '- action:"enterSuper"：进入指定节点层（scope 为空时退回顶层画布）。'
 
 export const name = 'mtnode-mcp-extra'
 export const inject = ['tools']
 
 export function apply(ctx) {
+  ctx.tools.register(
+    defineTool({
+      name: 'mtnode_canvas_list',
+      description: CANVAS_LIST_DESC,
+      parameters: {
+        action: {
+          type: 'string',
+          enum: ['list', 'create', 'open', 'fit', 'rename', 'setWorkspace', 'undo', 'redo', 'select', 'enterSuper'],
+          description: 'list | create | open | fit | rename | setWorkspace | undo | redo | select | enterSuper。',
+        },
+        canvas: { type: 'string', description: 'open / fit / rename：目标画布 id、精确名称、唯一前缀或 current。' },
+        name: { type: 'string', description: 'create / rename：画布名称。' },
+        workspace: { type: 'string', description: 'create / setWorkspace：工作目录绝对路径（须已存在）。' },
+        open: { type: 'boolean', description: 'create：建完是否立刻切到前台（默认 true）。' },
+        fit: { type: 'boolean', description: 'open：切过去后是否适应视口居中（默认 true）。' },
+        query: { type: 'string', description: 'list：按名称 / 目录关键字过滤。' },
+        ids: { type: 'array', items: { type: 'string' }, description: 'select：要选中的节点 id / 标题。' },
+        scope: { type: 'string', description: 'enterSuper：目标 super id / 标题（空串退回顶层）。' },
+      },
+      timeoutMs: 30000,
+      output: {
+        schema: { type: 'object', additionalProperties: true },
+        render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
+      },
+      async execute() {
+        throw new Error('mtnode_canvas_list 由 MTNode 渲染层执行（renderer/mcp-extra.js），不在网关里跑')
+      },
+    }),
+  )
   ctx.tools.register(
     defineTool({
       name: 'mtnode_agent',
@@ -123,7 +162,24 @@ export function apply(ctx) {
         detail: {
           type: 'string',
           enum: ['brief', 'full'],
-          description: 'full（默认）= 工具清单 + 参数表 + 规范全文；brief = 只回名称与一句话用途。',
+          description: 'brief（默认）= 全部工具名称与一句话用途；full = 展开全部工具参数表并推送 tools/list_changed。',
+        },
+        tool: {
+          type: 'string',
+          description: '只查这一个工具的完整参数表与用法（如 "mtnode_generate" / "mtnode_canvas_edit"）。',
+        },
+        tools: {
+          type: 'array',
+          items: { type: 'string' },
+          description: '只查指定若干工具的参数表与用法。',
+        },
+        family: {
+          type: 'string',
+          description: '只查某一族工具（如 canvas / media / gen / run / asset / db / facts / manifest / gui / dev）。',
+        },
+        raw: {
+          type: 'boolean',
+          description: 'true = 返回未经精简的原始插件 schema（含全部高阶节点字段）。',
         },
       },
       timeoutMs: 60000,

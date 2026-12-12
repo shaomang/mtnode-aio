@@ -54,6 +54,12 @@ const PLUGIN_CFG = {
   /* Qwen Image 2.1（kind qwenimage）：配置落 <数据目录>/qwen-image-local/config.json */
   "qwen-image-local": "qwen-image-local/config.json",
   qwenimage: "qwen-image-local/config.json",
+  /* Krea 2（kind krea2）：配置落 <数据目录>/krea2-local/config.json */
+  "krea2-local": "krea2-local/config.json",
+  krea2: "krea2-local/config.json",
+  /* MOSS Image（kind mossimage）：配置落 <数据目录>/moss-image-local/config.json */
+  "moss-image-local": "moss-image-local/config.json",
+  mossimage: "moss-image-local/config.json",
   "minimax-h3": "h3/config.json",
   h3: "h3/config.json",
   "llama-local": "llama/config.json",
@@ -107,6 +113,12 @@ const PLUGIN_SUBDIR = {
   /* Qwen Image 2.1：默认装到 <插件根目录>/qwen-image-local（内含 ComfyUI / venv / 权重） */
   "qwen-image-local": "qwen-image-local",
   qwenimage: "qwen-image-local",
+  /* Krea 2：默认装到 <插件根目录>/krea2-local（内含 ComfyUI / venv / 权重 / LoRA） */
+  "krea2-local": "krea2-local",
+  krea2: "krea2-local",
+  /* MOSS Image：默认装到 <插件根目录>/moss-image-local（内含 ComfyUI / venv / 权重 / LoRA） */
+  "moss-image-local": "moss-image-local",
+  mossimage: "moss-image-local",
   "minimax-h3": "video",
   h3: "video",
   "llama-local": "vLLM",

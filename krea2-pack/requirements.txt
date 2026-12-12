@@ -1,0 +1,5 @@
+# Krea 2 backend requirements.
+# torch / torchvision are installed by scripts/install.ps1 from the CUDA wheel index,
+# everything else comes from ComfyUI's own requirements.txt.
+torch
+torchvision

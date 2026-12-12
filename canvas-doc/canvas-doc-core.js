@@ -441,6 +441,7 @@
   const PROC_CONTROL_OUT_PORT = {
     proc_text: 1,
     proc_image: 1,
+    proc_video: 2,
     agent_task: 1,
     moss_music: 3,
   };
@@ -500,14 +501,14 @@
      「几号端子、什么类型、被谁占了」，不必等 connect 报错再改 —— 运行期才发现端子冲突
      是实测里最贵的一类往返。minimal 档不带（app_state 每轮重发，必须最轻）。 */
   const SNAPSHOT_PORT_KINDS = [
-    "proc_image", "video_gen", "video_upscale", "video_interp", "remotion", "judge", "super",
+    "proc_image", "proc_video", "video_gen", "video_upscale", "video_interp", "remotion", "judge", "super",
     /* 质检节点（五种同构）：3 进 4 出全由结构钉死，且入 1「质检要求」同时收文字口径与参考样例、
        出 2/3 是门禁分流 —— 接线前必须一次读全。 */
     "qa_text", "qa_image", "qa_video", "qa_audio", "qa_file",
     /* 音频 / 视频输入：两个固定数据出端子（0=音频 / 视频输出＝文件 file:/// URL ·
        1=转写输出＝该文件的文字），接线前就该看得见「哪个是文件、哪个是文字」，
        所以也进定端口名单。 */
-    "input_audio", "input_video",
+    "input_audio", "input_video", "input_batch",
   ];
   function snapshotHasFixedPorts(H, node) {
     const { isAssetNode, isFnToolNode } = H;
@@ -529,8 +530,8 @@
        remotion），所以不能拿「在不在固定名单里」当判据；名单照固定端子节点那一族的写法
        列成常量（真源仍是 app.js inputCount，改那边要顺手核对这里）。 */
   const INCREMENTAL_PORT_KINDS = [
-    "proc_text", "proc_image", "agent_task",
-    "input_text", "input_image", "input_audio", "input_video", "input_file", "input_any",
+    "proc_text", "proc_image", "proc_video", "agent_task",
+    "input_text", "input_image", "input_audio", "input_video", "input_file", "input_any", "input_batch",
   ];
   /* 是不是「随连线增量」的那一类：名单内 + 端子数确实等于「已连数据线 + 1」（再核一道，
      名单漂了也不会误报）。工具 / 函数 / 素材 / super / 控制类节点各有自己的端子口径，排除。 */
@@ -872,6 +873,7 @@
         providerId:
           n.kind === "proc_text" ||
           n.kind === "proc_image" ||
+          n.kind === "proc_video" ||
           n.kind === "judge"
             ? n.providerId || undefined
             : undefined,
@@ -882,6 +884,7 @@
         model:
           n.kind === "proc_text" ||
           n.kind === "proc_image" ||
+          n.kind === "proc_video" ||
           n.kind === "agent_task" ||
           n.kind === "judge"
             ? n.model || undefined
@@ -899,6 +902,34 @@
         imgBackground:
           n.kind === "proc_image" ? String(n.imgBackground || "") : undefined,
         maskOn: n.kind === "proc_image" ? !!n.maskOn : undefined,
+        negativePrompt:
+          n.kind === "proc_video" ? String(n.negativePrompt || "") : undefined,
+        videoMediaMode:
+          n.kind === "proc_video" ? String(n.videoMediaMode || "auto") : undefined,
+        videoDuration:
+          n.kind === "proc_video" ? n.videoDuration : undefined,
+        videoResolution:
+          n.kind === "proc_video" ? String(n.videoResolution || "720P") : undefined,
+        videoRatio:
+          n.kind === "proc_video" ? String(n.videoRatio || "16:9") : undefined,
+        videoAudio:
+          n.kind === "proc_video" ? n.videoAudio !== false : undefined,
+        videoOutputFormat:
+          n.kind === "proc_video" ? String(n.videoOutputFormat || "mp4") : undefined,
+        videoWatermark:
+          n.kind === "proc_video" ? !!n.videoWatermark : undefined,
+        videoReturnLastFrame:
+          n.kind === "proc_video" ? !!n.videoReturnLastFrame : undefined,
+        videoTaskType:
+          n.kind === "proc_video" ? String(n.videoTaskType || "auto") : undefined,
+        videoShotType:
+          n.kind === "proc_video" ? String(n.videoShotType || "") : undefined,
+        videoEnhancePrompt:
+          n.kind === "proc_video" ? !!n.videoEnhancePrompt : undefined,
+        videoSeed:
+          n.kind === "proc_video" ? n.videoSeed : undefined,
+        videoExtraParams:
+          n.kind === "proc_video" ? String(n.videoExtraParams || "") : undefined,
         hasImage:
           n.kind === "input_image"
             ? !!(
@@ -933,6 +964,64 @@
         ctrlAction: n.kind === "control" ? n.ctrlAction || "run" : undefined,
         ctrlFillOnly: n.kind === "control" ? !!n.ctrlFillOnly : undefined,
         judgeResult: n.kind === "judge" ? n.judgeResult || undefined : undefined,
+        batchInputMode: n.kind === "input_batch" ? n.batchInputMode || "list" : undefined,
+        columns:
+          n.kind === "input_batch" && o.wantBodies && Array.isArray(n.columns)
+            ? n.columns.map((c) => ({ id: c.id, name: c.name, kind: c.kind || "text" }))
+            : undefined,
+        items:
+          n.kind === "input_batch" && o.wantBodies && Array.isArray(n.items)
+            ? n.items.map((it) => ({
+                id: it && it.id,
+                title: (it && it.title) || "",
+                enabled: it ? it.enabled !== false : true,
+                value: it && it.value,
+              }))
+            : undefined,
+        itemCount:
+          n.kind === "input_batch"
+            ? (Array.isArray(n.items) ? n.items.filter((x) => x && x.enabled !== false).length : 0)
+            : undefined,
+        batchLoop: n.kind === "super" && n.batchLoop ? true : undefined,
+        batchInputs:
+          n.kind === "super" && n.batchLoop && n.batchConfig && Array.isArray(n.batchConfig.inputs)
+            ? n.batchConfig.inputs.map((p, idx) => ({
+                port: idx + 1,
+                name: p.name,
+                mode: p.mode || "iter",
+                kind: p.kind || "auto",
+                splitMode: p.splitMode || "auto",
+              }))
+            : undefined,
+        batchOutputs:
+          n.kind === "super" && n.batchLoop && n.batchConfig && Array.isArray(n.batchConfig.outputs)
+            ? n.batchConfig.outputs.map((p, idx) => ({
+                port: idx,
+                name: p.name,
+                kind: p.kind || "auto",
+              }))
+            : undefined,
+        pairMode:
+          n.kind === "super" && n.batchLoop && n.batchConfig
+            ? n.batchConfig.pairMode || "zip"
+            : undefined,
+        concurrencyMode:
+          n.kind === "super" && n.batchLoop && n.batchConfig
+            ? n.batchConfig.concurrencyMode || "auto"
+            : undefined,
+        concurrency:
+          n.kind === "super" && n.batchLoop && n.batchConfig
+            ? Number(n.batchConfig.concurrency || 3)
+            : undefined,
+        batchStats:
+          n.kind === "super" && n.batchLoop && n.batchState && Array.isArray(n.batchState.items)
+            ? {
+                total: n.batchState.items.length,
+                done: n.batchState.items.filter((x) => x && x.status === "done").length,
+                stale: n.batchState.items.filter((x) => x && x.status === "stale").length,
+                error: n.batchState.items.filter((x) => x && x.status === "error").length,
+              }
+            : undefined,
         parentSuperId: n.parentSuperId || undefined,
         /* 局部视图（scope）里嵌套更深的子块：它的直接宿主可能被 ids 等再收窄掉，
            这里补一句「谁真正围住它」，避免模型按缺省值误判层级 */
@@ -1072,13 +1161,15 @@
         mutexMode: n.kind === "mutex" ? n.mutexMode || "first" : undefined,
         /* video_gen 配置（agent 可读可改） */
         videoMode: n.kind === "video_gen" ? n.videoMode || "fl2va" : undefined,
-        /* 自建 ComfyUI 工作流（覆盖 video_gen / flux3klein_gen / qwenimage_gen / infinitetalk_gen）：
+        /* 自建 ComfyUI 工作流（覆盖 video_gen / flux3klein_gen / qwenimage_gen / krea2_gen / mossimage_gen / infinitetalk_gen）：
            非空 = 该节点走自定义工作流（注意仅 workflowId 非空时才输出字段，空时保持 undefined 零改动） */
         workflowId:
           n.kind === "video_gen" && String(n.workflowId || "").trim()
             ? String(n.workflowId).trim()
             : (n.kind === "flux3klein_gen" ||
                   n.kind === "qwenimage_gen" ||
+                  n.kind === "krea2_gen" ||
+                  n.kind === "mossimage_gen" ||
                   n.kind === "infinitetalk_gen") &&
                 String(n.workflowId || "").trim()
               ? String(n.workflowId).trim()
@@ -1087,6 +1178,8 @@
           (n.kind === "video_gen" ||
             n.kind === "flux3klein_gen" ||
             n.kind === "qwenimage_gen" ||
+            n.kind === "krea2_gen" ||
+            n.kind === "mossimage_gen" ||
             n.kind === "infinitetalk_gen") &&
           String(n.workflowId || "").trim()
             ? String((n.wfMeta && n.wfMeta.title) || "")
@@ -1095,6 +1188,8 @@
           (n.kind === "video_gen" ||
             n.kind === "flux3klein_gen" ||
             n.kind === "qwenimage_gen" ||
+            n.kind === "krea2_gen" ||
+            n.kind === "mossimage_gen" ||
             n.kind === "infinitetalk_gen") &&
           String(n.workflowId || "").trim()
             ? (Array.isArray(n.wfParams) ? n.wfParams : []).map((p) => {
@@ -1120,6 +1215,8 @@
           (n.kind === "video_gen" ||
             n.kind === "flux3klein_gen" ||
             n.kind === "qwenimage_gen" ||
+            n.kind === "krea2_gen" ||
+            n.kind === "mossimage_gen" ||
             n.kind === "infinitetalk_gen") &&
           String(n.workflowId || "").trim() &&
           Array.isArray(n.wfOutputs) &&

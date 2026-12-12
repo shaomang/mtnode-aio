@@ -1,0 +1,8 @@
+ComfyUI/
+venv/
+.venv/
+__pycache__/
+pip.ini
+install-smoke.log
+install-smoke.log.err
+.install-ok

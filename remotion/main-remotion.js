@@ -1980,7 +1980,7 @@ async function installProject(opts) {
       error: msg === "cancelled" ? "安装已取消" : msg,
       hint: msg === "cancelled" ? "" : hFail.hint || stepReporter.hintFor(msg),
     });
-    reportErr(msg, msg, installReportCtx(opts));
+    if (msg !== "cancelled") reportErr(msg, msg, installReportCtx(opts));
     return { ok: false, error: msg };
   } finally {
     installing = false;
@@ -3458,13 +3458,20 @@ async function renderVideo(params) {
     return { ok: true, path: outPath, outputPath: outPath, bytes: sz, message: "Saved: " + outPath };
   } catch (e) {
     const raw = String((e && e.message) || e);
+    const wasCancelled = !!(renderProc && renderProc.abort) || raw === "cancelled";
     /* 渲染子进程的原始错误（如 interpolate inputRange 校验失败）翻译成可定位的中文指引 */
-    const err = friendlyRenderError(raw, !!(written && written.custom));
-    appendConsole("[job] error: " + err);
+    const err = wasCancelled ? "cancelled" : friendlyRenderError(raw, !!(written && written.custom));
+    appendConsole("[job] " + (wasCancelled ? "cancelled" : "error: " + err));
     clearLock();
     activeRenderNode = "";
+    if (wasCancelled || err === "cancelled") {
+      emitProgress({ phase: "render", nodeId, message: "已取消渲染", cancelled: true, pct: 0 });
+      return { ok: false, error: "cancelled", cancelled: true, message: "已取消" };
+    }
     emitProgress({ phase: "render", nodeId, message: err, error: true, pct: 0 });
-    reportErr(err, err, renderReportCtx(params, nodeId));
+    if (!(params && (params.silentUi || params.sandboxMode))) {
+      reportErr(err, err, renderReportCtx(params, nodeId));
+    }
     return { ok: false, error: err, message: err };
   }
 }
@@ -3944,10 +3951,8 @@ function cancelRender(nodeId) {
     phase: "render",
     nodeId: nid || hitNodeId,
     message: "已取消渲染",
-    error: true,
     cancelled: true,
   });
-  reportErr("cancelled", "渲染已取消（用户主动停止）", { phase: "render", nodeId: nid || hitNodeId });
   return { ok: true };
 }
 

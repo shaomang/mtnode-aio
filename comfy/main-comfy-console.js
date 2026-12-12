@@ -10,6 +10,7 @@
  *   4. 接入 comfy-theme.js，随主界面实时切换 4 档主题
  *   5. 编辑器同步后向主窗口广播 comfy:workflowUpdated，驱动画布节点自动同步参数映射
  */
+const fs = require("fs");
 const path = require("path");
 const { BrowserWindow, ipcMain, dialog, shell, session } = require("electron");
 const comfyTheme = require("./comfy-theme.js");
@@ -284,7 +285,7 @@ function registerComfyPlugin(spec) {
         createdNew: !!(info && info.createdNew),
       });
     },
-    openConsoleWindow: () => openConsoleWindow(spec.pluginId),
+    openConsoleWindow: (opts) => openConsoleWindow(spec.pluginId, opts),
     closeConsoleWindow: () => closeConsoleWindow(spec.pluginId),
   };
 }
@@ -301,13 +302,15 @@ function getSpecPublic(spec) {
     runtimeFields: Array.isArray(spec.runtimeFields) ? spec.runtimeFields : [],
     specialActions: Array.isArray(spec.specialActions) ? spec.specialActions : [],
     playgroundHint: spec.playgroundHint || "",
+    hasLoraManager: !!(spec.hasLoraManager || spec.loraApi),
   };
 }
 
-function openConsoleWindow(pluginId) {
+function openConsoleWindow(pluginId, opts) {
   const id = String(pluginId || "");
   const spec = registry.get(id);
   if (!spec) return { ok: false, error: "unknown_comfy_plugin: " + id };
+  const initialTab = opts && opts.tab ? String(opts.tab) : "";
 
   const prev = windows.get(id);
   if (prev && !prev.isDestroyed()) {
@@ -315,6 +318,7 @@ function openConsoleWindow(pluginId) {
       if (prev.isMinimized()) prev.restore();
       prev.show();
       prev.focus();
+      if (initialTab) broadcastToPluginWin(id, "comfy:switchTab", { pluginId: id, tab: initialTab });
     } catch {}
     return { ok: true, reused: true };
   }
@@ -342,6 +346,19 @@ function openConsoleWindow(pluginId) {
   windows.set(id, win);
   comfyTheme.registerThemeWindow(win);
 
+  /* ComfyUI 编辑器 iframe 会注册 beforeunload；放行 will-prevent-unload 避免点右上角 × 关不掉窗口 */
+  win.webContents.on("will-prevent-unload", (ev) => {
+    try { ev.preventDefault(); } catch {}
+  });
+
+  win.on("close", () => {
+    try {
+      const ed = spec.getEditor && spec.getEditor();
+      const v = ed && typeof ed.getView === "function" ? ed.getView() : null;
+      if (v && v.open && typeof ed.closeEditor === "function") ed.closeEditor();
+    } catch {}
+  });
+
   win.webContents.once("did-finish-load", () => {
     try {
       const ed = spec.getEditor && spec.getEditor();
@@ -355,7 +372,9 @@ function openConsoleWindow(pluginId) {
   });
 
   const htmlPath = path.join(__dirname, "ui-shell", "console.html");
-  win.loadFile(htmlPath, { query: { plugin: id, theme } });
+  const query = { plugin: id, theme };
+  if (initialTab) query.tab = initialTab;
+  win.loadFile(htmlPath, { query });
   return { ok: true };
 }
 
@@ -511,11 +530,187 @@ function registerIpcOnce() {
     return await s.ensureWorkflowModels(String(id || ""));
   });
 
+  async function runWorkflowDepsCheck(s, rec, nodeHints) {
+    if (!rec || !rec.graph) return null;
+    const lib = s.getLibrary && s.getLibrary();
+    const comfyDir = typeof s.getComfyDir === "function" ? s.getComfyDir() : "";
+    const port = typeof s.getPort === "function" ? s.getPort() : s.defaultPort || 8188;
+    const deps = await comfyRuntime.inspectWorkflowDeps(rec.graph, {
+      comfyDir,
+      port,
+      nodeHints: nodeHints && typeof nodeHints === "object" ? nodeHints : {},
+    });
+    if (lib && rec.id && typeof lib.setValidation === "function") {
+      const status = deps.hasMissing ? (deps.missingNodes.length ? "missing_nodes" : "missing_weights") : "ok";
+      try {
+        lib.setValidation(rec.id, {
+          status,
+          checkedAt: new Date().toISOString(),
+          missing: deps.missingNodes,
+          missingWeights: deps.missingWeights,
+          nodeCheckMode: deps.nodeCheckMode,
+          nodeCount: Object.keys(rec.graph).length,
+        });
+      } catch {}
+    }
+    return deps;
+  }
+
+  async function applyAutoRepairForPlugin(s, rec, nodeHints, extraOpts) {
+    const lib = s.getLibrary && s.getLibrary();
+    if (!lib || !rec || !rec.graph) return null;
+    const comfyDir = typeof s.getComfyDir === "function" ? s.getComfyDir() : "";
+    const port = typeof s.getPort === "function" ? s.getPort() : s.defaultPort || 8188;
+    const env = await comfyRuntime.collectRepairEnv(rec.graph, {
+      comfyDir,
+      port,
+      nodeHints: nodeHints && typeof nodeHints === "object" ? nodeHints : {},
+    });
+    return lib.repairWorkflow(rec.id, {
+      ...env,
+      allowCopy: true,
+      ...(extraOpts || {}),
+    });
+  }
+
   ipcMain.handle("comfy:wfImport", async (_e, { pluginId, input } = {}) => {
     const s = requireSpec(pluginId);
     const lib = s.getLibrary && s.getLibrary();
     if (!lib) return { ok: false, error: "workflow_library_unavailable" };
-    return lib.importWorkflow(input || {});
+    const res = lib.importWorkflow(input || {});
+    if (res && res.ok && res.record && res.record.graph) {
+      let targetRec = res.record;
+      let repair = null;
+      try {
+        repair = await applyAutoRepairForPlugin(s, targetRec, res.nodeHints);
+        if (repair && repair.ok && repair.record) targetRec = repair.record;
+      } catch {}
+      try {
+        const deps = await runWorkflowDepsCheck(s, targetRec, res.nodeHints);
+        return {
+          ...res,
+          record: targetRec,
+          summary: targetRec && res.summary ? { ...res.summary, nodeCount: Object.keys(targetRec.graph || {}).length } : res.summary,
+          scan: (repair && repair.scan) || res.scan,
+          suggestedParams: (repair && repair.suggestedParams) || res.suggestedParams,
+          repair: repair
+            ? { changed: !!repair.changed, repairs: repair.repairs || [], mappedPorts: repair.mappedPorts || null }
+            : null,
+          ...(deps ? { deps } : {}),
+        };
+      } catch {}
+      if (repair) {
+        return {
+          ...res,
+          record: targetRec,
+          scan: repair.scan || res.scan,
+          suggestedParams: repair.suggestedParams || res.suggestedParams,
+          repair: { changed: !!repair.changed, repairs: repair.repairs || [], mappedPorts: repair.mappedPorts || null },
+        };
+      }
+    }
+    return res;
+  });
+
+  ipcMain.handle("comfy:wfRepair", async (_e, { pluginId, id, asNewTitle } = {}) => {
+    const s = requireSpec(pluginId);
+    const lib = s.getLibrary && s.getLibrary();
+    if (!lib) return { ok: false, error: "workflow_library_unavailable" };
+    const rec = lib.get(String(id || ""));
+    if (!rec || !rec.graph) return { ok: false, error: "工作流不存在或没有可执行图" };
+    const repair = await applyAutoRepairForPlugin(s, rec, {}, asNewTitle ? { asNewTitle } : {});
+    if (!repair || !repair.ok) return repair || { ok: false, error: "工作流修复失败" };
+    const targetRec = repair.record || lib.get(repair.id) || rec;
+    const deps = await runWorkflowDepsCheck(s, targetRec).catch(() => null);
+    return {
+      ok: true,
+      id: repair.id || targetRec.id,
+      title: repair.title || targetRec.title,
+      changed: !!repair.changed,
+      createdNew: !!repair.createdNew,
+      repairs: repair.repairs || [],
+      mappedPorts: repair.mappedPorts || null,
+      scan: repair.scan || null,
+      suggestedParams: repair.suggestedParams || [],
+      deps,
+    };
+  });
+
+  ipcMain.handle("comfy:wfCheckDeps", async (_e, { pluginId, id } = {}) => {
+    const s = requireSpec(pluginId);
+    const lib = s.getLibrary && s.getLibrary();
+    if (!lib) return { ok: false, error: "workflow_library_unavailable" };
+    const rec = lib.get(String(id || ""));
+    if (!rec || !rec.graph) return { ok: false, error: "工作流不存在或没有可执行图" };
+    const deps = await runWorkflowDepsCheck(s, rec);
+    return { ok: true, id: rec.id, title: rec.title, deps };
+  });
+
+  ipcMain.handle("comfy:wfSupplyWeight", async (e, { pluginId, targetSubdir, expectedName } = {}) => {
+    const s = requireSpec(pluginId);
+    const comfyDir = typeof s.getComfyDir === "function" ? String(s.getComfyDir() || "").trim() : "";
+    if (!comfyDir || !fs.existsSync(comfyDir)) {
+      return { ok: false, error: "plugin_not_installed", message: "插件尚未安装 ComfyUI 目录" };
+    }
+    const allowed = new Set(Array.isArray(comfyRuntime.MODEL_SUBDIRS) ? comfyRuntime.MODEL_SUBDIRS : ["checkpoints"]);
+    const rawSub = String(targetSubdir || "").trim();
+    const safeSubdir = allowed.has(rawSub) ? rawSub : "checkpoints";
+    const destDir = path.join(comfyDir, "models", safeSubdir);
+    fs.mkdirSync(destDir, { recursive: true });
+    const win = BrowserWindow.fromWebContents(e.sender);
+    const picked = await dialog.showOpenDialog(win || undefined, {
+      title: expectedName ? `选择并补充模型：${expectedName}` : `选择模型权重文件（将放入 models/${safeSubdir}）`,
+      filters: [{ name: "Model Weights", extensions: ["safetensors", "ckpt", "pt", "pth", "bin", "gguf", "onnx", "sft"] }],
+      properties: ["openFile"],
+    });
+    if (picked.canceled || !picked.filePaths || !picked.filePaths.length) {
+      return { ok: false, canceled: true };
+    }
+    const srcPath = picked.filePaths[0];
+    const srcBase = path.basename(srcPath);
+    const cleanExpected = expectedName ? path.basename(String(expectedName).trim()) : "";
+    let destName = srcBase;
+    if (
+      cleanExpected &&
+      !/[\\/:*?"<>|]/.test(cleanExpected) &&
+      path.extname(cleanExpected).toLowerCase() === path.extname(srcBase).toLowerCase()
+    ) {
+      destName = cleanExpected;
+    }
+    const destPath = path.join(destDir, destName);
+    if (path.resolve(srcPath).toLowerCase() !== path.resolve(destPath).toLowerCase()) {
+      fs.copyFileSync(srcPath, destPath);
+    }
+    return { ok: true, destPath, fileName: destName, targetSubdir: safeSubdir };
+  });
+
+  ipcMain.handle("comfy:wfAskAgentDeps", async (_e, payload = {}) => {
+    const p = payload && typeof payload === "object" ? payload : {};
+    const s = requireSpec(p.pluginId);
+    const comfyDir = typeof s.getComfyDir === "function" ? String(s.getComfyDir() || "").trim() : "";
+    const st = typeof s.getStatus === "function" ? await s.getStatus().catch(() => ({})) : {};
+    const installDir = String((st && st.installDir) || (comfyDir ? path.dirname(comfyDir) : "")).trim();
+    const mw = ctx.getMainWin && ctx.getMainWin();
+    if (!mw || mw.isDestroyed()) {
+      return { ok: false, error: "main_window_unavailable", message: "主窗口不可用，无法创建 Agent 会话" };
+    }
+    try {
+      if (mw.isMinimized()) mw.restore();
+      mw.show();
+      mw.focus();
+    } catch {}
+    broadcastToMain("comfy:workflowDepsAgent", {
+      pluginId: s.pluginId,
+      pluginName: s.title || s.pluginId,
+      installDir,
+      comfyDir,
+      workflowId: String(p.workflowId || ""),
+      workflowTitle: String(p.workflowTitle || ""),
+      missingNodes: Array.isArray(p.missingNodes) ? p.missingNodes : [],
+      missingWeights: Array.isArray(p.missingWeights) ? p.missingWeights : [],
+      at: Date.now(),
+    });
+    return { ok: true };
   });
 
   ipcMain.handle("comfy:wfPickJson", async (e) => {
@@ -671,7 +866,29 @@ function registerIpcOnce() {
   ipcMain.handle("comfy:wfRunTest", async (_e, { pluginId, payload } = {}) => {
     const s = requireSpec(pluginId);
     if (typeof s.runPlayground !== "function") return { ok: false, error: "playground_unsupported" };
-    return s.runPlayground(payload || {});
+    try {
+      const r = await s.runPlayground(payload || {});
+      if (r && !r.ok) {
+        broadcastToPluginWin(pluginId, "comfy:progress", {
+          pluginId,
+          stage: r.error === "cancelled" ? "cancelled" : "failed",
+          pct: 0,
+          error: r.error !== "cancelled",
+          message: r.error === "cancelled" ? "已取消" : ("执行失败：" + (r.message || r.error || "未知错误")),
+        });
+      }
+      return r;
+    } catch (e) {
+      const msg = String((e && e.message) || e || "执行失败");
+      broadcastToPluginWin(pluginId, "comfy:progress", {
+        pluginId,
+        stage: "failed",
+        pct: 0,
+        error: true,
+        message: "执行失败：" + msg,
+      });
+      return { ok: false, error: "comfy_run_failed", message: msg };
+    }
   });
 
   ipcMain.handle("comfy:cancelGenerate", async (_e, pluginId) => {
@@ -683,6 +900,48 @@ function registerIpcOnce() {
     const s = requireSpec(pluginId);
     if (typeof s.runSpecialAction !== "function") return { ok: false, error: "unsupported" };
     return s.runSpecialAction(actionId, args || {});
+  });
+
+  ipcMain.handle("comfy:loraList", async (_e, pluginId) => {
+    const s = requireSpec(pluginId);
+    if (!s.loraApi || typeof s.loraApi.listLoras !== "function") return { ok: false, error: "unsupported" };
+    return s.loraApi.listLoras();
+  });
+
+  ipcMain.handle("comfy:loraDownload", async (_e, { pluginId, req } = {}) => {
+    const s = requireSpec(pluginId);
+    if (!s.loraApi || typeof s.loraApi.downloadLora !== "function") return { ok: false, error: "unsupported" };
+    return s.loraApi.downloadLora(req || {});
+  });
+
+  ipcMain.handle("comfy:loraImport", async (_e, { pluginId, opts } = {}) => {
+    const s = requireSpec(pluginId);
+    if (!s.loraApi || typeof s.loraApi.importLoraFile !== "function") return { ok: false, error: "unsupported" };
+    return s.loraApi.importLoraFile(opts || {});
+  });
+
+  ipcMain.handle("comfy:loraPickFile", async (_e, pluginId) => {
+    const s = requireSpec(pluginId);
+    if (!s.loraApi || typeof s.loraApi.pickLoraFile !== "function") return { ok: false, error: "unsupported" };
+    return s.loraApi.pickLoraFile();
+  });
+
+  ipcMain.handle("comfy:loraUpdateMeta", async (_e, { pluginId, filename, patch } = {}) => {
+    const s = requireSpec(pluginId);
+    if (!s.loraApi || typeof s.loraApi.updateLoraMeta !== "function") return { ok: false, error: "unsupported" };
+    return s.loraApi.updateLoraMeta(filename, patch || {});
+  });
+
+  ipcMain.handle("comfy:loraDelete", async (_e, { pluginId, filename } = {}) => {
+    const s = requireSpec(pluginId);
+    if (!s.loraApi || typeof s.loraApi.deleteLora !== "function") return { ok: false, error: "unsupported" };
+    return s.loraApi.deleteLora(filename);
+  });
+
+  ipcMain.handle("comfy:downloadWeight", async (_e, { pluginId, variant } = {}) => {
+    const s = requireSpec(pluginId);
+    if (!s.loraApi || typeof s.loraApi.downloadOptionalWeight !== "function") return { ok: false, error: "unsupported" };
+    return s.loraApi.downloadOptionalWeight(variant);
   });
 }
 

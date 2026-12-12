@@ -647,6 +647,12 @@ const INSTALL_API_CHANNELS = {
      qwenimage-pack/steps.json，宿主 qwenimage/main-qwenimage.js。 */
   qwenimageInstall: "qwenimage:install",
   qwenimagePickInstallDir: "qwenimage:pickInstallDir",
+  /* Krea 2（kind krea2，目录 id krea2-local）：步骤表真源 krea2-pack/steps.json，宿主 krea2/main-krea2.js */
+  krea2Install: "krea2:install",
+  krea2PickInstallDir: "krea2:pickInstallDir",
+  /* MOSS Image（kind mossimage，目录 id moss-image-local）：步骤表真源 mossimage-pack/steps.json，宿主 mossimage/main-mossimage.js */
+  mossimageInstall: "mossimage:install",
+  mossimagePickInstallDir: "mossimage:pickInstallDir",
   /* MOSS-Music 本地音乐理解（kind mossmusic，目录 id moss-music）：步骤表真源
      moss-music-pack/steps.json，宿主 moss-music/main-moss-music.js。少了这两条，
      安装窗点「开始安装」会被这张白名单挡成 api_not_allowed。 */
@@ -1061,6 +1067,18 @@ const UNINSTALL_SPECS = {
     stop: "qwenimage:stop",
     keepHint: "生成结果与安装日志（画布资产目录、<数据目录>/qwen-image-local）保留，不删。",
   },
+  /* Krea 2：安装目录里有 ComfyUI / venv / 权重 / LoRA；卸载先停后端再删目录 */
+  "krea2-local": {
+    label: "Krea 2",
+    stop: "krea2:stop",
+    keepHint: "生成结果与安装日志（画布资产目录、<数据目录>/krea2-local）保留，不删。",
+  },
+  /* MOSS Image：安装目录里有 ComfyUI / venv / 权重 / LoRA；卸载先停后端再删目录 */
+  "moss-image-local": {
+    label: "MOSS Image",
+    stop: "mossimage:stop",
+    keepHint: "生成结果与安装日志（画布资产目录、<数据目录>/moss-image-local）保留，不删。",
+  },
   "minimax-h3": { label: "MiniMax H3 视频生成", stop: "h3:stop", custom: { preview: "h3:uninstallPreview", run: "h3:uninstall" }, keepHint: "output/ 里的渲染产物保留。" },
   remotion: { label: "Remotion 动效视频" },
   /* Blender 本地插件：按共识「卸载 = 连 Blender 安装目录一起删」，还要撤 MCP 行、删 addon、
@@ -1108,6 +1126,10 @@ const BACKEND_ID_ALIASES = {
   flux3klein: "flux3-klein-local",
   /* Qwen Image 2.1：卡片 kind（qwenimage）→ 目录 id（qwen-image-local） */
   qwenimage: "qwen-image-local",
+  /* Krea 2：卡片 kind（krea2）→ 目录 id（krea2-local） */
+  krea2: "krea2-local",
+  /* MOSS Image：卡片 kind（mossimage）→ 目录 id（moss-image-local） */
+  mossimage: "moss-image-local",
 };
 
 /** 认得出是不是「需目录的本地后端插件」（认不出 = 窗口插件 / 未知 id）。 */

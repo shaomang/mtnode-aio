@@ -48,6 +48,8 @@ const CLIENT = String(process.env.MTNODE_MCP_CLIENT || "stdio").slice(0, 64);
 const REQUEST_TIMEOUT_MS = 20 * 60 * 1000;
 /** MCP 会话 id（initialize 时由服务端下发）：一次桥进程内沿用同一个，保证同一客户端会话一致。 */
 let SESSION_ID = "";
+/** 缓存的已探活服务端信息：正常请求直接复用，仅在断连或 401 时重新发现（省去每次读盘 + ping）。 */
+let CACHED_INFO = null;
 
 function log(...a) {
   try {
@@ -235,6 +237,11 @@ async function postRpc(info, body, sessionId) {
     });
     const sid = res.headers.get("mcp-session-id");
     if (sid) SESSION_ID = sid;
+    if (res.status === 401) {
+      const ae = new Error("鉴权失效（401）");
+      ae.code = "AUTH_FAILED";
+      throw ae;
+    }
     if (res.status === 202) return null;
     const text = await res.text();
     if (!text) return null;
@@ -305,6 +312,7 @@ async function main() {
   let info;
   try {
     info = await readServerInfo();
+    CACHED_INFO = info;
   } catch (e) {
     if (argv.includes("--check")) {
       process.stdout.write(JSON.stringify({ ok: false, error: (e && e.message) || String(e) }) + "\n");
@@ -380,25 +388,43 @@ async function handleLine(line) {
   }
   const id = msg && msg.id;
   const isNotification = id === undefined || id === null;
-  let info;
-  try {
-    info = await readServerInfo();
-  } catch (e) {
-    if (!isNotification) write(rpcError(id, -32000, (e && e.message) || String(e)));
-    return;
+  if (!CACHED_INFO) {
+    try {
+      CACHED_INFO = await readServerInfo();
+    } catch (e) {
+      if (!isNotification) write(rpcError(id, -32000, (e && e.message) || String(e)));
+      return;
+    }
   }
   try {
-    const out = await postRpc(info, msg, SESSION_ID);
+    const out = await postRpc(CACHED_INFO, msg, SESSION_ID);
     if (out && !isNotification) write(out);
   } catch (e) {
+    const raw = (e && e.message) || String(e);
+    const retryable =
+      (e && e.code === "AUTH_FAILED") ||
+      /fetch failed|ECONNREFUSED|socket hang up|ECONNRESET|AbortError/i.test(raw);
+    if (retryable) {
+      CACHED_INFO = null;
+      SESSION_ID = "";
+      try {
+        CACHED_INFO = await readServerInfo();
+        const out = await postRpc(CACHED_INFO, msg, SESSION_ID);
+        if (out && !isNotification) write(out);
+        return;
+      } catch (e2) {
+        if (!isNotification) {
+          const r2 = (e2 && e2.message) || String(e2);
+          const hint = /fetch failed|ECONNREFUSED|socket hang up/i.test(r2)
+            ? "连不上 MTNode MCP 服务端：MTNode 可能已退出，或刚重启换了端口。请打开 MTNode 后重试。"
+            : r2;
+          write(rpcError(id, -32001, "转发到 MTNode 失败：" + hint));
+        }
+        return;
+      }
+    }
     if (!isNotification) {
-      const raw = (e && e.message) || String(e);
-      /* 最常见的两种失败给一句能照做的解释：服务端没在跑（fetch failed / ECONNREFUSED），
-         或地址变了（MTNode 重启后端口会变，数据目录里的 mcp-server.json 会跟着更新）。 */
-      const hint = /fetch failed|ECONNREFUSED|socket hang up/i.test(raw)
-        ? "连不上 MTNode MCP 服务端（" + info.url + "）：MTNode 可能已退出，或刚重启换了端口。请打开 MTNode 后重试。"
-        : raw;
-      write(rpcError(id, -32001, "转发到 MTNode 失败：" + hint));
+      write(rpcError(id, -32001, "转发到 MTNode 失败：" + raw));
     }
   }
 }

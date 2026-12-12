@@ -1,78 +1,115 @@
 ---
 name: mtnode-workflow-design
-title: 工作流设计
-description: 把一段流程搭成画布节点层（super）：外侧端子自洽、入口 → 处理 → 保存可一键重跑。
+title: 工作流与批量一站式搭建
+description: 低成本 One-Shot 搭建可运行画布工作流、显式批量容器与可复用节点层（含端口速查、标准 JSON 模板与验收协议）。
 ---
 
-# 工作流设计（节点层即工作流）
+# MTNode 工作流搭建指南（低成本 One-Shot 协议）
 
-## 一、触发与产出
+## 一、三步低成本建图协议（严守可省 >90% Token 与时间）
 
-- 触发：用户要「做一个工作流」「把这段流程封装成节点层」「设计一个可复用的工作流」，或让你把画布上散着的一串节点收进一颗壳。
-- 产出物 = 画布上**一颗** `super`（节点层），壳内部就是能一键重跑的数据流：**输入 → 处理 → 保存**。
-- 节点层**就是**工作流本身：不新增节点类型、不写新插件、不改宿主代码；用现成 kind 搭。
-- 建壳用 `mtnode_canvas_edit` 的 `parentSuperId`（需 `canvas_super`），先 `mtnode_canvas_get` 读图，再一次调用建完整子图。
-- 顺序：先想清「外部要什么、外部给什么」，再搭内部；不要先铺节点再补端子。
+1. **只读 1 次极简现状**：调用 `mtnode_canvas_get`（**保持默认 `detail:"minimal"`**，空白画布绝不追读 `standard`/`full`/`refs`）。
+   - **单技能自足**：搭建常规工作流（文本 / 图像 / 显式批量 / JS 函数 / 保存 / 控制 / 简单节点层）**只用本技能即可**——**不要再叠加加载 `mtnode-canvas-edit-rules`、`mtnode-canvas-batch-safety`、`mtnode-canvas-layout-ux`**，更**禁止 grep / read / pwsh 探索源码文件**！
+   - 仅当工作流涉及 `qa_*`、`remotion`、`video_gen`、`breeze_gen`、`yue_gen`、`flux3klein_gen`、`dev`/`db` 时，才按需查阅 `mtnode-canvas-edit-rules` 的对应 `references/*.md`。
+2. **仅 1 次原子 `mtnode_canvas_edit` 建完完整工作流**：
+   - 务必传 **`layout: true`**（自动排版）与 **`detail: "diff"`**（极简回执）。
+   - 在同一次调用里一次性给出全部 `create`（含 `super` 与写明 `parentSuperId: "<容器alias>"` 的内部节点）、全部 `connect`（外侧线 + 容器桥接线 + 容器汇流线 + 下游汇总 + `control` 控制线）与 **`groups` 分区组**（划分输入区 / 批量区 / 输出区，必要时辅以 `createMarks` `kind: "text"` 标题标注；**严禁传 `kind: "box"`**，运行时不支持 `box`）。
+3. **回执即验收，立刻收尾**：
+   - 检查 `mtnode_canvas_edit` 返回的 `warnings`：若为 `[]` 或仅含非阻断的排版形状提示（如「排成了长条」），**直接向用户汇报并结束**；**不要**再次调 `mtnode_canvas_get` 回读、**不要**调 `mtnode_app`、**禁止**再去 `grep` 或 `read` 源码，常规搭建也**无需**写 `mtnode_facts`。
+   - 仅当 `warnings` 出现实质连线/端口/字段报错时再发 1 次增量修复。大型复杂多层工作流如需离线终检，可跑 `node <dshLib>/mtnode/workflow-design/scripts/wf-lint.mjs <workflow.json>`（单次无错误则跳过）。
 
-## 二、无状态依赖（硬规则，违反即不合规）
+---
 
-- **外部输入只走节点层的外侧输入端子**：内部不许靠「画布上别的节点随手连进来」取数；从外面看，这颗壳必须自洽——搬走它、单独看它，也知道数据从哪来、到哪去。
-- **不许依赖画布级能力**：不写画布级 `@引用`、不依赖全局广播；不依赖「当前画布名 / 当前工作区 / 上一次运行的残留 / 某个节点恰好已经跑过」。
-- **不许写死本机绝对路径**：输入 / 输出 / 模型 / 后端地址一律不钉死。输出用相对路径或用户可改的路径字段；密钥、本机后端地址**绝不**写进节点。
-- 内部节点之间可以任意连线；跨壳取数只走端子，不用 `@` 抄正文。
+## 二、常用节点端口速查表（0 起始，直接按表填 `fromIndex` / `toIndex`）
 
-## 三、外侧端子契约
+| 节点 `kind` | 输入端口 (`toIndex`) | 输出端口 (`fromIndex`) | 关键必填字段 / 纪律 |
+|---|---|---|---|
+| `input_text` / `input_image` | 无（或继承） | `0` 数据 | `title`（唯一）, `text` / `imagePath` |
+| `input_batch` | **`0+` 动态聚合入口**（连多路上游自动汇总，禁接控制线） | `0` 批次 `BatchList` | `items`: `["条目A", ...]` 或 `[{title,text,path,enabled}]`；`batchInputMode`: `"list"\|"table"` |
+| `super` (`batchLoop:true`) | **`0` 控制入**；**`1..K` 数据入**（对应 `batchConfig.inputs[0..K-1]`） | **`0..M-1` 结果集**；**`M` 控制出** | **必须内部有子节点**：桥接 `from:容器, fromIndex:1..K -> 内部` + 汇流 `内部末节点:0 -> to:容器, toIndex:0` |
+| `proc_text` / `proc_image` | `0` 提示词；`1+` 增量数据槽；**末位 专用控制入** | `0` 内容；`1` 控制出 | 有连线源时 `prompt` 中**必写 `@上游标题`**（图片不 `@` 模型看不到）；`proc_image` 每次只出 1 张 |
+| `function` | **`0` 控制入**；**`1..N` 入参**（对应 `inputs[0..N-1]`） | **`0..M-1` 出参**；**`M` 控制出** | `inputs:[{name,kind,list?}]`, `outputs:[{name,kind}]`, `jscode`: 读 `input["名"]`，容器下游接可拿到 JS 数组，`return {"出参名":值}` |
+| `save` / `save_pdf` | `0` 内容；末位 控制入（接 `control`） | `0` 本次保存内容/路径 | `savePath` 用相对路径如 `out/结果.md`；禁接在 `agent_task` 后；`save_pdf` 须 `control` 直连 |
+| `control` | 无 | `0` 控制信号 | `ctrlAction: "run"`（勿建 `clear`）；须**直连**到每个需一键重跑的节点或容器端口 `0` |
+| `judge` / `super`(普通) | `super`: 边界 `0..N` | `judge`: `0`=YES, `1`=NO | 同层兄弟直连；跨层经边界端子或 `superConnect`；`9001` 为参数 JSON 端子 |
 
-- 至少 **1 个外侧输入 + 1 个外侧输出**；端子数按真实需要，不凑数。
-- 每个端子都要**有含义**：内部用第一颗接收节点承接输入，最后一颗输出节点回连到壳的输出端子。
-- 控制流要连通：从控制入（壳的输入端子 / `control` 起点）一路走到控制出。
-- 端子序号与内部桥接**一一对应**：序号、含义、类型按顺序对齐，别只在壳上挂个名字不接线。
-- 桥接怎么写（从壳里拉出 / 连成边界端子、跨层级用 `superConnect`）见技能 `mtnode-canvas-edit-rules` 的 super 边界端子与 scope 部分——按那一条来，不要在这里另立一套。
+---
 
-## 四、结构规范
+## 三、显式批量工作流标准写法（直接套用）
 
-- 骨架：入口（`control` 起点）→ 处理（`proc_text` / `proc_image` / 生成类 / `agent_task` 等）→ 保存（`save` / `save_text` / `save_image` / `save_pdf`，或媒体节点自己的 `outputPath`）。
-- 规模：一颗壳内部不要超过必要体量；**超过约 12 颗内部节点就拆成多层嵌套节点层**，每层一个职责（如「取数层 / 处理层 / 落盘层」）。拆法：把「处理」收成一颗内层 `super`（外侧端子 = 外层需要的输入 / 输出），外层只留「取数 → 调内层 → 落盘」三颗。
-- 命名：壳标题 = 工作流名（用户一眼知道这壳干嘛）；内部节点标题写清职责（「切分台词」「润色」「存终稿」），不用「节点 1 / 文本节点 2」。
-- 排版与可操作区：可编辑 / 控制节点靠上（小 y），处理与保存往下或往右；分区用 `createMarks`。见技能 `mtnode-canvas-layout-ux`。
-- 一键重跑：`control` 直接连到每个该重跑的节点（控制流不走数据线）；不要建 `clear`。
+- **禁止**在新建批量流中使用旧版 `split` / `merge` / `batchMode:"batch"`，统一采用 **`input_batch`（多线聚合 + 手动条目）→ `super(batchLoop:true)`（单条流水线）→ 下游总结/数组/落盘**。
+- **容器内引用边界输入**：内部 `proc_text` 既要从容器边界桥接连线（`from:"bc", fromIndex:1` 与 `fromIndex:2`），`prompt` 中也要写 `@<容器标题>`（或分别通过 `fromIndex:1` / `fromIndex:2` 传入内部 `function` 端口 `1` / `2`）。若容器内既有迭代输入又有共享输入，把「扩写卡片 + 共享约束」用 `proc_text` 时写 `@<容器标题>` 即可同时拿到本条迭代值与共享约束；若需分开两字段给 `function`，则从容器 `fromIndex:1` 接第 1 入参、`fromIndex:2` 接第 2 入参。
 
-## 五、可运行性自检清单（交付前逐条过）
+```json
+{
+  "layout": true,
+  "detail": "diff",
+  "create": [
+    { "alias": "src_a", "kind": "input_text", "title": "主线场景 A", "text": "雨夜赛博街区..." },
+    { "alias": "src_b", "kind": "input_text", "title": "支线场景 B", "text": "晨雾竹林古刹..." },
+    { "alias": "style", "kind": "input_text", "title": "公共美术风格", "text": "电影宽画幅 16:9，高对比光影" },
+    {
+      "alias": "ib", "kind": "input_batch", "title": "分镜场景聚合清单", "batchInputMode": "list",
+      "items": [
+        { "title": "手动场景 1", "text": "深海发光珊瑚遗迹..." },
+        { "title": "手动场景 2", "text": "云端浮空星象图书馆..." }
+      ]
+    },
+    {
+      "alias": "bc", "kind": "super", "title": "分镜批量容器", "superOpen": true, "batchLoop": true,
+      "batchConfig": {
+        "inputs": [
+          { "name": "场景列表", "mode": "iter", "kind": "text", "splitMode": "auto" },
+          { "name": "风格规范", "mode": "shared", "kind": "text" }
+        ],
+        "outputs": [{ "name": "分镜卡片", "kind": "text" }],
+        "pairMode": "zip", "concurrencyMode": "auto", "concurrency": 3
+      }
+    },
+    {
+      "alias": "in_proc", "kind": "proc_text", "parentSuperId": "bc", "title": "扩写单条分镜",
+      "prompt": "请严格结合 @分镜批量容器 中的当前场景与风格约束，扩写单条分镜脚本（镜头/光影/动作）："
+    },
+    {
+      "alias": "in_fn", "kind": "function", "parentSuperId": "bc", "title": "格式化分镜卡",
+      "fnName": "formatCard", "inputs": [{ "name": "扩写文本", "kind": "text" }], "outputs": [{ "name": "卡片", "kind": "text" }],
+      "jscode": "return { \"卡片\": \"【分镜卡】\\n\" + String(input[\"扩写文本\"] || \"\").trim() };"
+    },
+    {
+      "alias": "out_fn", "kind": "function", "title": "全批统计汇总",
+      "fnName": "summarizeCards", "inputs": [{ "name": "卡片列表", "kind": "text" }], "outputs": [{ "name": "统计", "kind": "text" }],
+      "jscode": "const arr = Array.isArray(input[\"卡片列表\"]) ? input[\"卡片列表\"] : []; return { \"统计\": \"共处理 \" + arr.length + \" 条\" };"
+    },
+    { "alias": "out_proc", "kind": "proc_text", "title": "整批视觉总评", "prompt": "请根据 @分镜批量容器 的全部输出撰写整体视觉总评。" },
+    { "alias": "sv", "kind": "save", "title": "保存总评", "savePath": "out/分镜总评.md", "auto": true },
+    { "alias": "ctrl", "kind": "control", "title": "一键运行", "ctrlAction": "run" }
+  ],
+  "connect": [
+    { "from": "src_a", "to": "ib", "fromIndex": 0, "toIndex": 0 },
+    { "from": "src_b", "to": "ib", "fromIndex": 0, "toIndex": 1 },
+    { "from": "ib", "to": "bc", "fromIndex": 0, "toIndex": 1 },
+    { "from": "style", "to": "bc", "fromIndex": 0, "toIndex": 2 },
+    { "from": "bc", "to": "in_proc", "fromIndex": 1, "toIndex": 0 },
+    { "from": "bc", "to": "in_proc", "fromIndex": 2, "toIndex": 1 },
+    { "from": "in_proc", "to": "in_fn", "fromIndex": 0, "toIndex": 1 },
+    { "from": "in_fn", "to": "bc", "fromIndex": 0, "toIndex": 0 },
+    { "from": "bc", "to": "out_fn", "fromIndex": 0, "toIndex": 1 },
+    { "from": "bc", "to": "out_proc", "fromIndex": 0, "toIndex": 0 },
+    { "from": "out_proc", "to": "sv", "fromIndex": 0, "toIndex": 0 },
+    { "from": "ctrl", "to": "bc", "fromIndex": 0, "toIndex": 0 }
+  ],
+  "groups": [
+    { "title": "① 输入与聚合区", "nodes": ["src_a", "src_b", "style", "ib", "ctrl"] },
+    { "title": "② 显式批量容器区", "nodes": ["bc"] },
+    { "title": "③ 汇总与保存区", "nodes": ["out_fn", "out_proc", "sv"] }
+  ]
+}
+```
 
-- [ ] **无悬空必需端子**：该接的都接了，没有只挂名不接线的端子。
-- [ ] **无重复标题**：全画布标题唯一（含壳内部）。
-- [ ] **保存节点有输出路径**：`save` 族 / 媒体节点 `outputPath` 已给（相对路径或用户可改字段），不是本机绝对路径。
-- [ ] **批次 `batchMode` 正确**：`batch` 时每次只看当前这一条，禁止把整批 N 条再灌进每次运行；要一次看全部用 `agg`。见技能 `mtnode-canvas-batch-safety`。
-- [ ] **`proc_image` 一次只出 1 张**：要多图就一条批量项出一张，或用多个节点 / `attempts`。
-- [ ] **控制线闭环**：控制入 → … → 控制出连通，`control` 能一键重跑整条链。
-- [ ] **零状态依赖**：外侧端子够用、无画布级 `@` / 全局广播、无写死绝对路径与密钥。
-- [ ] 拿不准的规则回查技能 `mtnode-canvas-edit-rules`（唯一真源），不要凭记忆接线。
+---
 
-## 六、交付口径
+## 四、封装可复用节点层（`super`）与交付规范
 
-- **不自动存进工作流库**，不替用户上传工坊，不声称已经保存 / 已分享。
-- 搭完只报告四件事：
-  1. **节点层标题**；
-  2. **外侧端子清单**：序号 + 含义（输入、输出分开列）；
-  3. **内部节点清单**：标题 + 一句话职责；
-  4. **跑一次需要用户填什么**：输入文件 / 文本、输出路径、模型或服务商等。
-- 收尾提示：用户可右键节点层「保存到工作流库」或「分享到工坊」——由用户确认后自己点，你不要代点。
-
-## 七、最小示例骨架（只给结构与端子，不写 API 细节）
-
-**示例 A：文本批处理 → 保存**
-
-- 壳「文本批处理」
-  - 外侧输入：`0` 待处理文本（text）
-  - 外侧输出：`0` 处理结果（text）
-- 内部：`control` 起点 → `input_text`（承接端子 0）→ 批量 `split` → `proc_text`（`batchMode: "batch"`，每条只处理自己）→ `merge` → `save`（输出路径用相对路径）→ 回连壳输出端子 0。
-- 用户要填：输入文本、输出目录。
-
-**示例 B：图片 → 提示词 → 生成 → 保存**
-
-- 壳「图生图流水线」
-  - 外侧输入：`0` 参考图（image）
-  - 外侧输出：`0` 生成图（image）
-- 内部：`control` 起点 → `input_image`（承接端子 0）→ `proc_text`（看图写提示词）→ `proc_image`（参考图接数据槽端口 1+，一次 1 张）→ `save`（`.png`）→ 回连壳输出端子 0。
-- 用户要填：参考图、输出目录、图像服务商。
-
+1. **无状态自洽**：外部输入只走节点层外侧输入端子；**禁止**在层内引用画布级 `@` / 全局广播，**禁止**写死本机绝对路径或密钥（保存路径用相对路径）。控制流从控制入一路贯通至控制出。超过约 12 颗内部节点时按职责拆成多层嵌套 `super`。
+2. **绝不代存 / 代传**：不自动存进工作流库或上传工坊，可提示用户右键节点层手动保存/分享。
+3. **简洁交付 4 要素**：① 工作流/节点层标题；② 外侧或关键输入/输出端子；③ 核心节点一句职责；④ 用户运行前需填写项（输入、路径、模型/服务商）。

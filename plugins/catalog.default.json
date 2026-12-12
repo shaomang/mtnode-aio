@@ -221,6 +221,40 @@
         "zh": "本地 Qwen Image 2.1 出图（7B DiT · INT8 默认 / Turbo INT8 双量化）：独立 ComfyUI（默认 8196）跑官方原生节点，与「图像生成」节点同口径 —— 提示词、多参考图编辑（≤10 张）、比例桶、抽卡 1–10 次 + 种子摇数、蒙版局部重绘、原生透明背景（单遍 RGBA 直出）。两个量化档共用同一份文本编码器与 VAE，切换只换扩散模型。权重走 ModelScope → hf-mirror，也可指定已下载的权重目录。需 NVIDIA 显卡（INT8 8G 起，建议 16G+），预留 ≥40GB 磁盘。许可为 Qwen Research License。移除插件不删已装项目与产物。",
         "en": "Local Qwen Image 2.1 (7B DiT · INT8 default / Turbo INT8) on an isolated ComfyUI (port 8196) using the official native nodes, aligned with the image-generation node: prompt, multi-reference editing (≤10), ratio buckets, 1–10 rolls with seed shake, mask inpaint, and native transparent background (single-pass RGBA). Both quantized variants share one text encoder and one VAE — switching only swaps the diffusion model. Weights come from ModelScope then hf-mirror, or point it at an already downloaded folder. Needs an NVIDIA GPU (8GB for INT8, 16GB+ recommended) and ≥40GB free disk. Licensed under the Qwen Research License. Removing the plugin keeps your install and outputs."
       }
+    },
+    {
+      "id": "krea2-local",
+      "kind": "krea2",
+      "handler": "krea2",
+      "order": 46,
+      "version": "1.0.0",
+      "minAppVersion": "1.6.2",
+      "icon": "krea2-local.png",
+      "title": {
+        "zh": "Krea 2",
+        "en": "Krea 2"
+      },
+      "subtitle": {
+        "zh": "本地 Krea 2 高审美出图（12.9B DiT · Turbo 8步 / Hires 二阶段精修 / RAW 40步 / 风格参考引导）：独立 ComfyUI（默认 8195）跑原生节点，内置「LoRA 库」与多 LoRA 堆叠（≤5 个）+ 风格预设 + 自动触发词注入，支持一键下载官方及社区二次元/写实 LoRA 或导入本地 .safetensors，同时全面接入算力共享平台。权重走 ModelScope → hf-mirror，也可指定已下载的权重目录。需 NVIDIA 显卡（建议 ≥12G 显存），预留 ≥45GB 磁盘。移除插件不删已装项目与产物。",
+        "en": "Local Krea 2 aesthetic image generation (12.9B DiT · Turbo 8-step / Two-pass Hires / RAW 40-step / Style Reference) on an isolated ComfyUI (port 8195): built-in LoRA Library & multi-LoRA stacking (≤5) with style presets and auto trigger words, one-click downloads or local .safetensors import, and Compute Sharing support. Weights pull from ModelScope then hf-mirror. Needs an NVIDIA GPU (≥12GB VRAM recommended) and ≥45GB free disk. Removing the plugin keeps your install and outputs."
+      }
+    },
+    {
+      "id": "moss-image-local",
+      "kind": "mossimage",
+      "handler": "mossimage",
+      "order": 47,
+      "version": "1.0.0",
+      "minAppVersion": "1.6.2",
+      "icon": "moss-image-local.png",
+      "title": {
+        "zh": "MOSS Image",
+        "en": "MOSS Image"
+      },
+      "subtitle": {
+        "zh": "本地 MOSS Image 出图（OpenMOSS 5B 单流 DiT + Qwen3.5-9B · SFT INT8 默认 / Hires+TSR 二阶段精修 / Pro-TSR 电影排版 / Edit r64 修图）：独立 ComfyUI（默认 8194）跑原生节点（CLIPLoader type=moss_image / SkipLayerGuidanceDiTSimple / TemporalScoreRescaling / SamplerER_SDE / TextEncodeMOSSImageEdit），内置「LoRA 库」与多 LoRA 堆叠（≤5 个）+ 7 套高审美预设 + 中英文字直出，同时全面接入算力共享平台。权重走 ModelScope → hf-mirror。需 NVIDIA 显卡（建议 ≥12G 显存），预留 ≥35GB 磁盘。移除插件不删已装项目与产物。",
+        "en": "Local MOSS Image generation (OpenMOSS 5B DiT + Qwen3.5-9B · SFT INT8 default / Two-pass Hires + TSR / Pro-TSR cinematic layout / Edit r64) on an isolated ComfyUI (port 8194) using native nodes, built-in LoRA Library & multi-LoRA stacking (≤5), 7 curated presets, bilingual typography rendering, and Compute Sharing support. Weights pull from ModelScope then hf-mirror. Needs an NVIDIA GPU (≥12GB VRAM recommended) and ≥35GB free disk. Removing the plugin keeps your install and outputs."
+      }
     }
   ]
 }

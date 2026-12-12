@@ -34,6 +34,36 @@
   font-weight: 600;
   letter-spacing: 0.02em;
 }
+.wf-node > .port.in.np-port.np-armed {
+  background: #ffd166 !important;
+  border-color: #fff6dc !important;
+  transform: scale(1.22);
+  box-shadow:
+    0 0 0 4px rgba(246, 200, 95, 0.38),
+    0 0 14px rgba(246, 200, 95, 0.72) !important;
+  animation: npArmedPulse 1.5s ease-in-out infinite;
+  z-index: 6;
+}
+.wf-node > .port.in.np-port.np-armed::before {
+  border-color: rgba(255, 224, 138, 0.92) !important;
+}
+.wf-node > .port.in.np-port.np-armed .np-port-badge {
+  color: #ffe39b !important;
+  text-shadow: 0 0 8px rgba(246, 200, 95, 0.45);
+}
+@keyframes npArmedPulse {
+  0%,
+  100% {
+    box-shadow:
+      0 0 0 3px rgba(246, 200, 95, 0.34),
+      0 0 10px rgba(246, 200, 95, 0.62);
+  }
+  50% {
+    box-shadow:
+      0 0 0 6px rgba(246, 200, 95, 0.14),
+      0 0 18px rgba(246, 200, 95, 0.9);
+  }
+}
 
 /* ── 卡片标识：参数端子已接线 ── */
 .wf-node .n-chip.np-chip {
@@ -262,6 +292,19 @@ body.ef-skin.theme-light .np-q-tip {
 /* 亮色主题：端子与表单的对比度按亮底重算 */
 body.ef-skin.theme-light .wf-node > .port.in.np-port {
   background: #b07b12;
+}
+body.ef-skin .wf-node > .port.in.np-port.np-armed,
+body.ef-skin.theme-light .wf-node > .port.in.np-port.np-armed,
+html[data-theme-mode="light"] :where(body:not(.ef-skin)) .wf-node > .port.in.np-port.np-armed {
+  background: #f59e0b !important;
+  border-color: #fef3c7 !important;
+  box-shadow:
+    0 0 0 4px rgba(217, 119, 6, 0.32),
+    0 0 14px rgba(245, 158, 11, 0.65) !important;
+}
+body.ef-skin.theme-light .wf-node > .port.in.np-port.np-armed .np-port-badge,
+html[data-theme-mode="light"] :where(body:not(.ef-skin)) .wf-node > .port.in.np-port.np-armed .np-port-badge {
+  color: #92400e !important;
 }
 body.ef-skin.theme-light .wf-node .n-chip.np-chip {
   color: #8a5c00;

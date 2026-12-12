@@ -48,6 +48,38 @@ function parseGpuCsv(stdout) {
   return cards;
 }
 
+function retryDelay(ms) {
+  return new Promise((r) => setTimeout(r, ms));
+}
+
+async function retryTransient(fn, opts) {
+  const o = opts || {};
+  const attempts = Math.max(1, Number(o.attempts) || 3);
+  const baseDelayMs = Math.max(100, Number(o.baseDelayMs) || 1000);
+  const signal = o.signal || null;
+  let lastErr = null;
+  for (let i = 0; i < attempts; i++) {
+    if (signal && signal.aborted) throw new Error("cancelled");
+    try {
+      const res = await fn(i);
+      if (res && typeof res === "object" && "ok" in res && typeof res.status === "number") {
+        if (res.ok || (res.status >= 400 && res.status < 500)) return res;
+        lastErr = new Error(`http_${res.status}: ${String(res.text || "").slice(0, 160)}`);
+      } else {
+        return res;
+      }
+    } catch (e) {
+      lastErr = e;
+      const msg = String((e && e.message) || e);
+      if (msg === "cancelled" || /_http_4\d\d/.test(msg)) throw e;
+    }
+    if (i < attempts - 1) {
+      await retryDelay(baseDelayMs * Math.pow(2, i));
+    }
+  }
+  throw lastErr || new Error("retry_exhausted");
+}
+
 function createComputeProvider(opts) {
   const o = opts || {};
   const sandbox = o.sandbox;
@@ -79,6 +111,8 @@ function createComputeProvider(opts) {
     "video-interp-local": "h3",
     "qwen-image-local": "qwenimage",
     "flux3-klein-local": "flux3klein",
+    "krea2-local": "krea2",
+    "moss-image-local": "mossimage",
     "breeze-tts-local": "breeze",
     "yue2-local": "yue",
     "infinitetalk-local": "infinitetalk",
@@ -90,11 +124,26 @@ function createComputeProvider(opts) {
     return MODEL_TO_VRAM_ID[String(modelId || "")] || String(modelId || "");
   }
 
-  /** 统一释放其他空闲本地模型后端的显存（兼容正式 local-model-vram.js 与单测 mock）。 */
+  /** 统一释放其他空闲本地模型后端与插件宿主进程（兼容正式 local-model-vram.js 与单测 mock）。 */
   async function releaseOtherBackends(modelId, jobId) {
     if (!vramOrchestrator) return;
     const vid = vramIdOf(modelId);
     const jobNodeId = "compute_" + jobId;
+    if (typeof vramOrchestrator.vramShutdownIdleAll === "function") {
+      try {
+        await vramOrchestrator.vramShutdownIdleAll({
+          except: vid,
+          jobNodeId,
+          reason: "compute_pre_run",
+          readJobLock: () => (mediaLock && typeof mediaLock.refreshStaleLock === "function" ? mediaLock.refreshStaleLock() : null),
+          waitBusyMs: 3000,
+          totalMs: 25000,
+        });
+      } catch (e) {
+        log(`[provider] vramShutdownIdleAll(${vid}) err: ${String((e && e.message) || e)}`);
+      }
+      return;
+    }
     if (typeof vramOrchestrator.vramReleaseOthers === "function") {
       try {
         await vramOrchestrator.vramReleaseOthers({
@@ -117,9 +166,45 @@ function createComputeProvider(opts) {
     }
   }
 
-  /** 单次任务结束后按策略释放/延后释放该模型显存。 */
+  /** 开始算力供给 / 单次任务结束后：立即关闭所有空闲插件 Host 与模型以归还显存，防止下一单显存不足。 */
+  async function releaseAllHostsHard(reason, jobId) {
+    if (!vramOrchestrator) return;
+    const jobNodeId = jobId ? "compute_" + jobId : "";
+    if (typeof vramOrchestrator.vramShutdownIdleAll === "function") {
+      try {
+        await vramOrchestrator.vramShutdownIdleAll({
+          jobNodeId,
+          reason: reason || "compute_release_all",
+          readJobLock: () => (mediaLock && typeof mediaLock.refreshStaleLock === "function" ? mediaLock.refreshStaleLock() : null),
+          waitBusyMs: jobId ? 1500 : 0,
+          totalMs: 25000,
+        });
+      } catch (e) {
+        log(`[provider] vramShutdownIdleAll(${reason}) err: ${String((e && e.message) || e)}`);
+      }
+      return;
+    }
+    if (typeof vramOrchestrator.vramReleaseOthers === "function") {
+      try {
+        await vramOrchestrator.vramReleaseOthers({
+          except: "",
+          jobNodeId,
+          reason: reason || "compute_release_all",
+          readJobLock: () => (mediaLock && typeof mediaLock.refreshStaleLock === "function" ? mediaLock.refreshStaleLock() : null),
+          waitBusyMs: 0,
+          totalMs: 25000,
+        });
+      } catch {}
+    }
+  }
+
+  /** 单次任务结束后立即关闭本次使用的模型宿主及所有空闲模型进程树，彻底归还显存。 */
   async function releaseAfterJob(modelId, jobId) {
     if (!vramOrchestrator) return;
+    if (typeof vramOrchestrator.vramShutdownIdleAll === "function") {
+      await releaseAllHostsHard("compute_post_run", jobId);
+      return;
+    }
     const vid = vramIdOf(modelId);
     if (typeof vramOrchestrator.vramReleaseAfterUse === "function") {
       try {
@@ -193,6 +278,7 @@ function createComputeProvider(opts) {
               allow1080pWorkflows: cap.allow1080pWorkflows || null,
               supportsCustomWorkflows: !!cap.supportsCustomWorkflows,
               installedWeights: Array.isArray(cap.installedWeights) ? cap.installedWeights : [],
+              installedLoras: Array.isArray(cap.installedLoras) ? cap.installedLoras : [],
               minFreeVramGb: adp.minFreeVramGb(),
               skus: cap.supportedSkus.map((skuId) => ({ skuId, floorYuanPerUnit: 0 })),
             };
@@ -259,6 +345,8 @@ function createComputeProvider(opts) {
       customWorkflowPolicy: cfg.customWorkflowPolicy || { allowL1SafeOp: true, allowL2Signed: true, allowL3Private: false },
       gpu,
       natType: "unknown",
+      state: draining ? "draining" : activeJob ? "busy" : "idle",
+      activeJobId: activeJob ? activeJob.jobId : "",
       capabilities: caps,
     });
     notifyUi();
@@ -306,6 +394,20 @@ function createComputeProvider(opts) {
     if (!cap || !cap.installed) return decline("model_not_installed");
     if (modelId === "minimax-h3" && skuId.startsWith("h3:1080p:") && !cap.allow1080p) {
       return decline("h3_1080p_not_enabled");
+    }
+    if (
+      modelId === "krea2-local" &&
+      /:raw(?::|$)/.test(skuId) &&
+      !(Array.isArray(cap.supportedSkus) && cap.supportedSkus.some((s) => /:raw(?::|$)/.test(String(s || ""))))
+    ) {
+      return decline("krea2_raw_not_installed");
+    }
+    if (
+      modelId === "moss-image-local" &&
+      /:edit(?::|$)/.test(skuId) &&
+      !(Array.isArray(cap.supportedSkus) && cap.supportedSkus.some((s) => /:edit(?::|$)/.test(String(s || ""))))
+    ) {
+      return decline("mossimage_edit_lora_not_installed");
     }
 
     /* 1. 抢占全局媒体锁（绝不打断本机正在跑的任务） */
@@ -453,7 +555,7 @@ function createComputeProvider(opts) {
               ws.sendJson({ type: "RTC_SIGNAL", jobId, channel: "in", signalKind, payload });
             }
           },
-          timeoutMs: 8000,
+          timeoutMs: 18000,
         });
         if (abortController.signal.aborted) {
           try { p2pSess.close(); } catch {}
@@ -503,6 +605,7 @@ function createComputeProvider(opts) {
       const unpacked = computeBundle.unpackBundle({
         bundlePath: inputBundlePath,
         destDir: sb.inDir,
+        maxSingleFileBytes: Math.max(computeBundle.DEFAULT_MAX_SINGLE_FILE_BYTES, Number(adapter.maxInputBytes) || 0),
         maxTotalBytes: adapter.maxInputBytes,
       });
 
@@ -522,6 +625,7 @@ function createComputeProvider(opts) {
         policy: provCfg.customWorkflowPolicy || { allowL1SafeOp: true, allowL2Signed: true, allowL3Private: false },
         h3Capabilities: provCfg.h3Capabilities || null,
         installedWeights: capPre && Array.isArray(capPre.installedWeights) ? capPre.installedWeights : undefined,
+        installedLoras: capPre && Array.isArray(capPre.installedLoras) ? capPre.installedLoras : undefined,
       });
       if (!san.ok) throw new Error(san.error + ": " + (san.message || ""));
       try {
@@ -595,6 +699,8 @@ function createComputeProvider(opts) {
         params: { outputMeta: runRes.outputMeta || {} },
         files: runRes.outputFiles,
         outPath: outBundlePath,
+        maxSingleFileBytes: 250 * 1024 * 1024,
+        maxTotalBytes: 350 * 1024 * 1024,
       });
 
       const { keyBuf: kOutBuf, keyBase64: kOutBase64 } = computeCrypto.generateOutputKey();
@@ -610,26 +716,13 @@ function createComputeProvider(opts) {
       let deliveredTransport = "relay";
       let relaySlot = null;
 
-      /* 优先尝试 WebRTC 直传输出密文；5s 不通则自动申请加密 OSS / 密文兜底槽 */
+      /* 优先尝试 WebRTC 直传输出密文；12s 不通则自动申请加密 OSS / 密文兜底槽 */
       let p2pOutOk = false;
       if (p2p && typeof p2p.openSession === "function" && !o.forceRelay) {
         try {
-          const outSess = await p2p.openSession({
-            sessionId: "out_prov_" + jobId,
-            role: "offerer",
-            iceServers: offerMsg.iceServers,
-            sendSignal: (signalKind, payload) => {
-              if (ws && ws.connected) {
-                ws.sendJson({ type: "RTC_SIGNAL", jobId, channel: "out", signalKind, payload });
-              }
-            },
-            timeoutMs: 5000,
-          });
-          job.p2pSession = outSess;
-          job.p2pChannel = "out";
-          const queuedOut = job.pendingSignals && job.pendingSignals.out ? job.pendingSignals.out.splice(0) : [];
-          for (const sig of queuedOut) outSess.handleRemoteSignal(sig.signalKind, sig.payload);
-          ws.sendJson({
+          const bridgeOk = typeof p2p.warmUp === "function" ? await p2p.warmUp() : true;
+          if (!bridgeOk) throw new Error("webrtc_unavailable");
+          const webrtcCommitSent = ws && ws.sendJson({
             type: "OUTPUT_COMMIT",
             jobId,
             transport: "webrtc",
@@ -639,6 +732,24 @@ function createComputeProvider(opts) {
             kOutBase64,
             outputMeta: runRes.outputMeta || {},
           });
+          if (!webrtcCommitSent) {
+            throw new Error("ws_disconnected_before_webrtc_commit");
+          }
+          const outSess = await p2p.openSession({
+            sessionId: "out_prov_" + jobId,
+            role: "offerer",
+            iceServers: offerMsg.iceServers,
+            sendSignal: (signalKind, payload) => {
+              if (ws && ws.connected) {
+                ws.sendJson({ type: "RTC_SIGNAL", jobId, channel: "out", signalKind, payload });
+              }
+            },
+            timeoutMs: 12000,
+          });
+          job.p2pSession = outSess;
+          job.p2pChannel = "out";
+          const queuedOut = job.pendingSignals && job.pendingSignals.out ? job.pendingSignals.out.splice(0) : [];
+          for (const sig of queuedOut) outSess.handleRemoteSignal(sig.signalKind, sig.payload);
           await outSess.waitOpen();
           await outSess.sendFile(outCipherPath, encInfo.hashCipher);
           outSess.close();
@@ -666,11 +777,12 @@ function createComputeProvider(opts) {
         relaySlot = slotRes.json;
         const putUrl = relaySlot.putUrl.startsWith("http") ? relaySlot.putUrl : serverBase + relaySlot.putUrl;
         const headers = relaySlot.needAuth ? { Authorization: "Bearer " + token } : {};
-        await httpStreamPut(putUrl, outCipherPath, headers);
+        await retryTransient(
+          () => httpStreamPut(putUrl, outCipherPath, headers),
+          { attempts: 3, baseDelayMs: 1000, signal: abortController.signal },
+        );
 
-        ws.sendJson({
-          type: "OUTPUT_COMMIT",
-          jobId,
+        const commitPayload = {
           transport: "relay",
           getUrl: relaySlot.getUrl,
           needAuth: !!relaySlot.needAuth,
@@ -679,7 +791,27 @@ function createComputeProvider(opts) {
           hashPlain: encInfo.hashPlain,
           kOutBase64,
           outputMeta: runRes.outputMeta || {},
-        });
+        };
+        const commitRes = await retryTransient(
+          () =>
+            httpJson(`${serverBase}/api/compute/jobs/${encodeURIComponent(jobId)}/commit`, {
+              method: "POST",
+              token,
+              body: commitPayload,
+              timeoutMs: 15000,
+            }),
+          { attempts: 3, baseDelayMs: 1000, signal: abortController.signal },
+        );
+        if (!commitRes || !commitRes.ok) {
+          if (commitRes && commitRes.status === 404) {
+            /* 兼容未部署 /commit 接口的旧版服务端 */
+            if (!ws || !ws.sendJson(Object.assign({ type: "OUTPUT_COMMIT", jobId }, commitPayload))) {
+              throw new Error("ws_commit_failed");
+            }
+          } else {
+            throw new Error("commit_output_failed: " + ((commitRes && (commitRes.text || commitRes.status)) || "unknown"));
+          }
+        }
       }
 
       pushProgress("done", 100, { transport: deliveredTransport });
@@ -780,7 +912,7 @@ function createComputeProvider(opts) {
         stats.failed += 1;
         log(`[provider] job ${jobId} failed: ${msg}`);
         if (ws && ws.connected) {
-          ws.sendJson({ type: "JOB_FAILED", jobId, error: msg.slice(0, 300) });
+          ws.sendJson({ type: "JOB_FAILED", jobId, error: msg.slice(0, 300), detail: msg.slice(0, 300) });
         }
         try {
           onJobRecord({
@@ -893,9 +1025,15 @@ function createComputeProvider(opts) {
         isBusy: () => (activeJob ? "compute_" + activeJob.jobId : ""),
       });
     }
+    if (p2p && typeof p2p.warmUp === "function" && !o.forceRelay) {
+      p2p.warmUp().catch(() => {});
+    }
 
     ws = new ComputeWsClient({ url, token: auth.token, autoReconnect: true });
-    ws.on("open", () => {
+    ws.on("open", async () => {
+      if (!activeJob) {
+        await releaseAllHostsHard("compute_provider_start").catch(() => {});
+      }
       sendHello();
     });
     ws.on("message", handleWsMessage);

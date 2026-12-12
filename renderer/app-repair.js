@@ -201,6 +201,26 @@ const PLUGIN_REPAIR_SERVICE_BASE = {
     cards: ["qwen-image-local"],
     results: [".qwenimage-agent-result"],
   },
+  krea2: {
+    label: "Krea 2",
+    resident: true,
+    start: "krea2Start",
+    stop: "krea2Stop",
+    status: "krea2Status",
+    card: "refreshKrea2PluginCard",
+    cards: ["krea2-local"],
+    results: [".krea2-agent-result"],
+  },
+  mossimage: {
+    label: "MOSS Image",
+    resident: true,
+    start: "mossimageStart",
+    stop: "mossimageStop",
+    status: "mossimageStatus",
+    card: "refreshMossImagePluginCard",
+    cards: ["moss-image-local"],
+    results: [".mossimage-agent-result"],
+  },
   llama: {
     label: "llama.cpp",
     resident: true,
@@ -274,6 +294,8 @@ const PLUGIN_REPAIR_SERVICE = (function expandPluginRepairService() {
     soulxflashhead: ["soulxflashhead", "soulxflashhead-local", "soulxflashhead_gen", "soulx-flashhead"],
     flux3klein: ["flux3klein", "flux3-klein-local", "flux3-klein", "flux3klein_gen"],
     qwenimage: ["qwenimage", "qwen-image-local", "qwen-image", "qwenimage_gen"],
+    krea2: ["krea2", "krea2-local", "krea2_gen"],
+    mossimage: ["mossimage", "moss-image-local", "mossimage_gen"],
     llama: ["llama", "llama-local", "llama-cpp"],
     remotion: ["remotion", "remotion-video", "remotion-render"],
     paseo: ["paseo", "paseo-remote", "paseo-bridge"],
@@ -1598,12 +1620,37 @@ async function pluginRepairRun(info) {
   }
 }
 
+const PLUGIN_REPAIR_SILENT_CODES = new Set([
+  "cancelled",
+  "canceled",
+  "user_stopped",
+  "force_killed",
+  "install_cancelled",
+  "agent_cancelled",
+  "render_cancelled",
+  "generate_cancelled",
+  "user_cancel",
+  "cancel",
+  "cancelled_by_user",
+  "stopped",
+  "aborted",
+  "compute_cancel",
+  "requester_cancelled",
+  "provider_cancelled",
+  "interrupted",
+]);
+
 /* ── 入口：主进程推来的插件错误 ── */
 function pluginRepairHandleError(raw) {
   let info;
   try {
     info = pluginRepairNormalize(raw);
   } catch (_) {
+    return;
+  }
+  if (raw && raw.silent) return;
+  if (PLUGIN_REPAIR_SILENT_CODES.has(String(info.code || "").trim().toLowerCase())) return;
+  if (/^(cancelled|canceled|stopped|aborted|已取消|已手动停止|安装已取消|生成已取消|渲染已取消)$/i.test(String(info.message || "").trim())) {
     return;
   }
   if (!info.pluginId && !info.pluginName && !info.message && !info.log && !info.code) return;
@@ -1744,11 +1791,114 @@ async function pluginInstallOpenConsole(pluginId) {
   return { ok: false, error: "no_console" };
 }
 
+/** ComfyUI 工作流缺失节点与模型权重：提示词文本（交给 Agent 寻找并下载）。 */
+function comfyWorkflowDepsPromptText(info) {
+  const L = [];
+  const pName = String(info.pluginName || info.pluginId || "ComfyUI 插件");
+  const wfTitle = String(info.workflowTitle || info.workflowId || "导入的工作流");
+  const installDir = String(info.installDir || "").trim();
+  const comfyDir = String(info.comfyDir || installDir).trim();
+  const customDir = comfyDir ? pluginRepairJoinPath(comfyDir, "custom_nodes") : "";
+  const modelsDir = comfyDir ? pluginRepairJoinPath(comfyDir, "models") : "";
+  L.push(I18n.t("用户刚在「") + pName + I18n.t("」导入工作流「") + wfTitle + I18n.t("」，系统自动体检发现缺少以下自定义节点或模型权重。"));
+  L.push(I18n.t("请你负责联网搜索、核实可用源，并将缺失项完整安装 / 下载到本插件目录中："));
+  if (installDir) L.push(I18n.t("工作区 / 插件安装目录（INSTALL_DIR）= ") + installDir);
+  if (comfyDir) L.push(I18n.t("ComfyUI 根目录 = ") + comfyDir);
+  if (customDir) L.push(I18n.t("自定义节点目录 = ") + customDir);
+  if (modelsDir) L.push(I18n.t("模型权重根目录 = ") + modelsDir);
+
+  const missingNodes = Array.isArray(info.missingNodes) ? info.missingNodes : [];
+  if (missingNodes.length) {
+    L.push("\n" + I18n.t("=== 缺失的自定义节点（") + missingNodes.length + I18n.t(" 项）==="));
+    missingNodes.forEach((n, idx) => {
+      const ct = String((n && n.classType) || n || "");
+      const hint = n && n.packHint ? "，所属节点包参考：" + String(n.packHint) : "";
+      const ids = n && Array.isArray(n.nodeIds) && n.nodeIds.length ? "（工作流节点 #" + n.nodeIds.join(", #") + "）" : "";
+      L.push(`${idx + 1}. ${ct}${ids}${hint}`);
+    });
+    L.push(
+      I18n.t(
+        "节点补齐要求：检索 GitHub / ComfyUI Registry（必要时使用国内镜像），将对应节点包安装进「自定义节点目录」，使用插件自带 Python venv 安装其 requirements.txt（严禁升级或破坏现有 torch/cuda 版本），并验证模块可正常 import。",
+      ),
+    );
+  }
+
+  const missingWeights = Array.isArray(info.missingWeights) ? info.missingWeights : [];
+  if (missingWeights.length) {
+    L.push("\n" + I18n.t("=== 缺失的模型权重（") + missingWeights.length + I18n.t(" 项）==="));
+    missingWeights.forEach((w, idx) => {
+      const file = String((w && w.file) || "");
+      const sub = String((w && w.targetSubdir) || "checkpoints");
+      const targetDir = String((w && w.targetDir) || (modelsDir ? pluginRepairJoinPath(modelsDir, sub) : ""));
+      const targetPath = targetDir ? pluginRepairJoinPath(targetDir, file) : sub + "/" + file;
+      const where = w && w.classType ? `${w.classType}.${w.field || ""}` : "";
+      L.push(`${idx + 1}. ${file}${where ? "（来自 " + where + "）" : ""} → 落盘路径：${targetPath}`);
+    });
+    L.push(
+      I18n.t(
+        "权重下载要求：优先在 HuggingFace / HF-Mirror（https://hf-mirror.com）/ ModelScope 魔搭 / Civitai 检索对应文件名与 SHA/体积，使用支持断点续传的方式下载并核对文件完整非空（严格落入上述目标目录、保留精确文件名）。若某权重确属私有模型、已下架或需登录鉴权，请如实说明搜索结果与可替代权重，切勿编造或下载错误模型冒充。",
+      ),
+    );
+  }
+
+  L.push(
+    "\n" +
+      I18n.t(
+        "纪律（务必遵守）：只允许读写当前插件 INSTALL_DIR / ComfyUI 目录内文件；不要删除用户现有模型与 output 产物；不要后台常驻拉起 ComfyUI 服务占用端口；全部处理完毕后，请按节点包/权重逐条汇报「已安装落盘路径 / 未找到原因」。",
+      ),
+  );
+  return L.join("\n");
+}
+
+/** 从 ComfyUI 控制台「交给 Agent 寻找并下载」新建一条可见会话。 */
+async function comfyWorkflowDepsAgentSession(info) {
+  if (typeof newAgentSession !== "function" || typeof agentSessionSend !== "function") {
+    toast(I18n.t("会话能力尚未就绪，请稍后再试"), "err");
+    return { ok: false, error: "no_session_capability" };
+  }
+  const p = info && typeof info === "object" ? info : {};
+  const wsDir = String(p.installDir || p.comfyDir || "").trim();
+  if (!wsDir) {
+    toast(I18n.t("该插件尚未指定安装目录，无法为 Agent 设置工作区"), "err");
+    return { ok: false, error: "no_install_dir" };
+  }
+  const st = newAgentSession();
+  const wfTitle = String(p.workflowTitle || "").trim();
+  st.title =
+    I18n.t("补齐工作流依赖") +
+    " · " +
+    String(p.pluginName || p.pluginId || "ComfyUI") +
+    (wfTitle ? " · " + wfTitle : "");
+  st.titleLocked = true;
+  st.titleAuto = false;
+  st.aiSource = "repair";
+  await agentSetSessionWorkspace(st, wsDir);
+  st.canvasFree = true;
+  try {
+    if (typeof persistAgentSession === "function") await persistAgentSession();
+  } catch (_) {}
+  try {
+    if (typeof renderAgentSessionSidebar === "function") renderAgentSessionSidebar();
+    if (typeof setView === "function") setView("agent");
+  } catch (_) {}
+  const prompt = comfyWorkflowDepsPromptText(p);
+  agentSessionSend(prompt, { sessionId: st.id }).catch((e) => {
+    toast(I18n.t("创建依赖补齐会话失败：") + ((e && e.message) || String(e)), "err");
+  });
+  return { ok: true, sessionId: st.id };
+}
+
 (function pluginInstallBridgeInit() {
   if (typeof window === "undefined") return;
   try {
     window.pluginInstallFixSession = pluginInstallFixSession;
     window.pluginInstallOpenConsole = pluginInstallOpenConsole;
+    window.comfyWorkflowDepsAgentSession = comfyWorkflowDepsAgentSession;
+    if (window.api && typeof window.api.onComfyWorkflowDepsAgent === "function") {
+      window.api.onComfyWorkflowDepsAgent((payload) => {
+        comfyWorkflowDepsAgentSession(payload);
+      });
+    }
     if (window.api && typeof window.api.onMtnodeInstallSession === "function") {
       window.api.onMtnodeInstallSession((payload) => {
         const p = payload && typeof payload === "object" ? payload : {};

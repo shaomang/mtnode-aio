@@ -329,6 +329,7 @@ function registerComputeIpc(opts) {
     }
     const pricingConfig = pricing.normalizePricingConfig(raw.pricingConfig || pricing.defaultPricingConfig());
     const rentConfig = pricing.normalizeRentConfig(raw.rentConfig || pricing.defaultRentConfig());
+    const ackVer = Math.max(Number(raw.privacyAckVer) || 0, Number(raw.privacyAckVersion) || 0);
     const cfg = {
       deviceId: String(raw.deviceId),
       deviceName: String(raw.deviceName),
@@ -338,7 +339,8 @@ function registerComputeIpc(opts) {
         : pricingConfig.defaultPublic
           ? "public"
           : "private_only",
-      privacyAckVer: Number(raw.privacyAckVer) || 0,
+      privacyAckVer: ackVer,
+      privacyAckVersion: ackVer,
       groupIds: Array.isArray(raw.groupIds) ? raw.groupIds.map(String) : [],
       allowedModels: Object.assign(
         {
@@ -347,6 +349,8 @@ function registerComputeIpc(opts) {
           "video-interp-local": true,
           "qwen-image-local": true,
           "flux3-klein-local": true,
+          "krea2-local": true,
+          "moss-image-local": true,
           "breeze-tts-local": true,
           "yue2-local": true,
           "infinitetalk-local": true,
@@ -381,6 +385,16 @@ function registerComputeIpc(opts) {
     } else {
       next.customWorkflowPolicy = normalizeCustomWorkflowPolicy(cur.customWorkflowPolicy);
     }
+    if (patch && (patch.privacyAckVer != null || patch.privacyAckVersion != null)) {
+      const ackVer = Math.max(
+        Number(patch.privacyAckVer) || 0,
+        Number(patch.privacyAckVersion) || 0,
+        Number(cur.privacyAckVer) || 0,
+        Number(cur.privacyAckVersion) || 0,
+      );
+      next.privacyAckVer = ackVer;
+      next.privacyAckVersion = ackVer;
+    }
     if (patch && patch.h3Capabilities) {
       next.h3Capabilities = normalizeH3Capabilities(patch.h3Capabilities);
     } else {
@@ -398,7 +412,8 @@ function registerComputeIpc(opts) {
   }
 
   const sandbox = createSandboxManager({ getDataDir, appRoot });
-  const swept = sandbox.sweepAll(0);
+  /* 只清理超过 15 分钟的崩溃残留，绝不误删并发启动或另一在途算力沙箱目录 */
+  const swept = sandbox.sweepAll(15 * 60 * 1000);
   if (swept.removed > 0) log(`[compute] startup swept ${swept.removed} stale sandbox dir(s)`);
 
   const p2p = createP2pManager({});
@@ -579,6 +594,12 @@ function registerComputeIpc(opts) {
   });
 
   function askRendererRelayConfirm(info) {
+    try {
+      const latest = loadConfig();
+      if (latest && latest.rentConfig && latest.rentConfig.relayPolicy === "auto") {
+        return Promise.resolve({ allow: true, rememberAuto: false });
+      }
+    } catch {}
     return new Promise((resolve) => {
       const win = getMainWin();
       if (!win || win.isDestroyed()) return resolve({ allow: true });

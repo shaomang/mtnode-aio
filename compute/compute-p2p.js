@@ -15,7 +15,7 @@ const https = require("https");
 const crypto = require("crypto");
 
 const CHUNK_BYTES = 64 * 1024; // 64 KiB
-const DEFAULT_P2P_CONNECT_TIMEOUT_MS = 5000;
+const DEFAULT_P2P_CONNECT_TIMEOUT_MS = 12000;
 
 /** 轻量流式 HTTP PUT/GET（支持 HTTPS/HTTP，零外部依赖，用于预签名 OSS/兜底密文槽）。 */
 function httpStreamPut(urlStr, filePath, headers, onProgress) {
@@ -270,6 +270,11 @@ function createP2pManager(opts) {
       if (sess.closed) return;
       sess.closed = true;
       if (openTimer) { clearTimeout(openTimer); openTimer = null; }
+      if (drainResolve) {
+        const r = drainResolve;
+        drainResolve = null;
+        r();
+      }
       sessions.delete(sessionId);
       toBridge({ op: "closePeer", sessionId });
       if (!sess.opened && typeof rejectOpen === "function") {
@@ -363,7 +368,7 @@ function createP2pManager(opts) {
           await Promise.race([
             ackPromise,
             new Promise((_, reject) => {
-              ackTimer = setTimeout(() => reject(new Error("p2p_file_ack_timeout")), 20000);
+              ackTimer = setTimeout(() => reject(new Error("p2p_file_ack_timeout")), 45000);
             }),
           ]);
           return { ok: true, size: stat.size };
@@ -442,6 +447,7 @@ function createP2pManager(opts) {
   }
 
   return {
+    warmUp: () => ensureBridge().catch(() => false),
     openSession,
     httpStreamPut,
     httpStreamGet,

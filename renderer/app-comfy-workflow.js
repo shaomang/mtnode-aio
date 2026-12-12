@@ -2,10 +2,12 @@
 /* ═══════════════════════════════════════════════════════════════════════════
  * MTNode · 通用 ComfyUI 自定义工作流画布集成核心（renderer/app-comfy-workflow.js）
  *
- * 覆盖全部 4 款 ComfyUI 节点：
+ * 覆盖全部 6 款 ComfyUI 节点：
  *   · video_gen        → minimax-h3（默认输出 video）
  *   · flux3klein_gen   → flux3-klein-local（默认输出 image）
  *   · qwenimage_gen    → qwen-image-local（默认输出 image）
+ *   · krea2_gen        → krea2-local（默认输出 image）
+ *   · mossimage_gen    → moss-image-local（默认输出 image）
  *   · infinitetalk_gen → infinitetalk-local（默认输出 video）
  *
  * 纪律：
@@ -37,6 +39,18 @@ const COMFY_NODE_REGISTRY = {
     pluginId: "qwen-image-local",
     defaultOutputKind: "image",
     builtinLabel: "内置 Qwen Image 2.1 模式",
+    outputPlaceholder: "输出图像",
+  },
+  krea2_gen: {
+    pluginId: "krea2-local",
+    defaultOutputKind: "image",
+    builtinLabel: "内置 Krea 2 模式（多 LoRA / Hires）",
+    outputPlaceholder: "输出图像",
+  },
+  mossimage_gen: {
+    pluginId: "moss-image-local",
+    defaultOutputKind: "image",
+    builtinLabel: "内置 MOSS Image 模式（双语 / Hires+TSR）",
     outputPlaceholder: "输出图像",
   },
   infinitetalk_gen: {

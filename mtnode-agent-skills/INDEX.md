@@ -114,11 +114,11 @@
 
 - **mtnode-ai-facts** — AI 事实库：画布 AI 事实库（mtnode_facts）：建架构 / 工作流前先查，定下约定与路径后写回关键结论。
   - 文件：`mtnode/ai-facts/SKILL.md`
-- **mtnode-canvas-batch-safety** — 画布批量与文生图防 N²：画布 batchMode=batch 每次只处理单条、proc_image 每次只出 1 张（防 N² 调用）。
+- **mtnode-canvas-batch-safety** — 画布批量与文生图防 N²：显式批量容器（input_batch + super batchLoop）防 N² 规范，以及 proc_image 每次 1 张出图口径。
   - 文件：`mtnode/canvas-batch-safety/SKILL.md`
 - **mtnode-canvas-edit-rules** — 画布编辑硬规则：建图 / 连线 / 批量的完整硬规则（kind、super 端子、@引用、save 与 wait_file、排版）；工具描述只留卡口。
   - 文件：`mtnode/canvas-edit-rules/SKILL.md`
-- **mtnode-canvas-layout-ux** — 画布排版与可操作区：画布排版：控制与可编辑节点靠上、处理与保存靠下，createMarks 分区，禁止调 layout。
+- **mtnode-canvas-layout-ux** — 画布排版与可操作区：画布排版：控制与可编辑节点靠上、处理与保存靠下，groups 分区与 text 标注，新建工作流传 layout:true。
   - 文件：`mtnode/canvas-layout-ux/SKILL.md`
 - **mtnode-db-facts** — 数据库事实查询纪律：接入数据库副本（db_replica）时的事实纪律：一切事实走 mtnode_db、断言带记录引用、查不到就说没有。
   - 文件：`mtnode/db-facts/SKILL.md`
@@ -128,7 +128,7 @@
   - 文件：`mtnode/grill-me/SKILL.md`
 - **mtnode-local-media** — 本地语音与视频分析：听音频 / 做字幕 / 看视频用本机 audio_subtitle、audio_transcribe、ffmpeg，别另装 ASR。
   - 文件：`mtnode/local-media/SKILL.md`
-- **mtnode-mcp-server** — MTNode MCP 服务端（第三方接进来操作）：从 MTNode 外面经 MCP 操作本机 MTNode：17 个工具、先读图拿 contentHash、权限与审计。
+- **mtnode-mcp-server** — MTNode MCP 服务端（第三方接进来操作）：从 MTNode 外面经 MCP 操作本机 MTNode：18 个工具、先读图拿 contentHash、权限与审计。
   - 文件：`mtnode/mcp-server/SKILL.md`
 - **mtnode-media-gen-nodes** — 音乐/语音/视频生成节点：yue_gen / breeze_gen / video_gen：输出路径、抽卡、单任务互斥与媒体端子。
   - 文件：`mtnode/media-gen-nodes/SKILL.md`
@@ -138,7 +138,7 @@
   - 文件：`mtnode/self-check/SKILL.md`
 - **mtnode-verify-in-app** — 真机自验（改 MTNode 时怎么验）：改 MTNode 自身功能时起独立数据目录的开发态实例、用 MCP 驱动真实窗口截图自验。Use when developing MTNode itself (plugin / app window / renderer UI) and you must prove it really works. 做不到就如实写「未验证 + 原因」。
   - 文件：`mtnode/verify-in-app/SKILL.md`
-- **mtnode-workflow-design** — 工作流设计：把一段流程搭成画布节点层（super）：外侧端子自洽、入口 → 处理 → 保存可一键重跑。
+- **mtnode-workflow-design** — 工作流与批量一站式搭建：低成本 One-Shot 搭建可运行画布工作流、显式批量容器与可复用节点层（含端口速查、标准 JSON 模板与验收协议）。
   - 文件：`mtnode/workflow-design/SKILL.md`
 
 ## 音乐生成（MiniMax Music）

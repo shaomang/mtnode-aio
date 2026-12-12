@@ -646,6 +646,13 @@ contextBridge.exposeInMainWorld('api', {
     ipcRenderer.on('mtnodeInstall:openConsole', handler);
     return () => ipcRenderer.removeListener('mtnodeInstall:openConsole', handler);
   },
+  onComfyWorkflowDepsAgent: (cb) => {
+    const handler = (_e, payload) => {
+      try { cb(payload); } catch (_) {}
+    };
+    ipcRenderer.on('comfy:workflowDepsAgent', handler);
+    return () => ipcRenderer.removeListener('comfy:workflowDepsAgent', handler);
+  },
   /* 安装后自检（本轮需求）：卡片封面左上角的勾角标 = 该插件最近一次自检通过。
      一份快照回全部生成类插件的结论（{ checks: { id: { passed, result, running } } }），
      卡片重画时一次问齐，不必一卡一次。结果落 <数据目录>/plugin-selfcheck/。 */
@@ -927,6 +934,8 @@ contextBridge.exposeInMainWorld('api', {
     if (pluginId === 'minimax-h3') return ipcRenderer.invoke('h3:open');
     if (pluginId === 'flux3-klein-local') return ipcRenderer.invoke('flux3klein:open');
     if (pluginId === 'qwen-image-local') return ipcRenderer.invoke('qwenimage:open');
+    if (pluginId === 'krea2-local') return ipcRenderer.invoke('krea2:open');
+    if (pluginId === 'moss-image-local') return ipcRenderer.invoke('mossimage:open');
     if (pluginId === 'infinitetalk-local') return ipcRenderer.invoke('infinitetalk:open');
     return Promise.resolve({ ok: false });
   },
@@ -1212,6 +1221,112 @@ contextBridge.exposeInMainWorld('api', {
     return () => ipcRenderer.removeListener('qwenimage:gpu', handler);
   },
 
+  /* ── Krea 2（本机 ComfyUI + LoRA 库）：安装 / 启停 / 出图 / LoRA 管理，见 krea2/main-krea2.js ── */
+  krea2Status: () => ipcRenderer.invoke('krea2:getStatus'),
+  krea2Open: (opts) => ipcRenderer.invoke('krea2:open', opts || {}),
+  krea2Close: () => ipcRenderer.invoke('krea2:close'),
+  krea2Install: (opts) => ipcRenderer.invoke('krea2:install', opts || {}),
+  krea2CancelInstall: () => ipcRenderer.invoke('krea2:cancelInstall'),
+  krea2Start: () => ipcRenderer.invoke('krea2:start'),
+  krea2Stop: () => ipcRenderer.invoke('krea2:stop'),
+  krea2EnsureReady: () => ipcRenderer.invoke('krea2:ensureReady'),
+  krea2Generate: (params) => ipcRenderer.invoke('krea2:generate', params || {}),
+  krea2CancelGenerate: () => ipcRenderer.invoke('krea2:cancelGenerate'),
+  krea2GetLock: () => ipcRenderer.invoke('krea2:getLock'),
+  krea2PickInstallDir: () => ipcRenderer.invoke('krea2:pickInstallDir'),
+  krea2SetInstallDir: (dir) => ipcRenderer.invoke('krea2:setInstallDir', dir),
+  krea2SetConfig: (patch) => ipcRenderer.invoke('krea2:setConfig', patch || {}),
+  krea2GpuProbe: () => ipcRenderer.invoke('krea2:gpuProbe'),
+  krea2ConsoleTail: (n) => ipcRenderer.invoke('krea2:consoleTail', n),
+  krea2ConsoleClear: () => ipcRenderer.invoke('krea2:consoleClear'),
+  krea2RemovePluginMeta: () => ipcRenderer.invoke('krea2:removePluginMeta'),
+  krea2OpenPath: (p) => ipcRenderer.invoke('krea2:openPath', p),
+  krea2ListLoras: () => ipcRenderer.invoke('krea2:listLoras'),
+  krea2DownloadLora: (req) => ipcRenderer.invoke('krea2:downloadLora', req || {}),
+  krea2ImportLoraFile: (opts) => ipcRenderer.invoke('krea2:importLoraFile', opts || {}),
+  krea2PickLoraFile: () => ipcRenderer.invoke('krea2:pickLoraFile'),
+  krea2UpdateLoraMeta: (filename, patch) => ipcRenderer.invoke('krea2:updateLoraMeta', { filename, patch }),
+  krea2DeleteLora: (filename) => ipcRenderer.invoke('krea2:deleteLora', filename),
+  krea2DownloadWeight: (variant) => ipcRenderer.invoke('krea2:downloadWeight', variant),
+  onKrea2Progress: (cb) => {
+    const handler = (_e, data) => { try { cb(data); } catch (_) {} };
+    ipcRenderer.on('krea2:progress', handler);
+    return () => ipcRenderer.removeListener('krea2:progress', handler);
+  },
+  onKrea2LoraProgress: (cb) => {
+    const handler = (_e, data) => { try { cb(data); } catch (_) {} };
+    ipcRenderer.on('krea2:loraProgress', handler);
+    return () => ipcRenderer.removeListener('krea2:loraProgress', handler);
+  },
+  onKrea2ConsoleChanged: (cb) => {
+    const handler = (_e, data) => { try { cb(data); } catch (_) {} };
+    ipcRenderer.on('krea2:consoleChanged', handler);
+    return () => ipcRenderer.removeListener('krea2:consoleChanged', handler);
+  },
+  onKrea2LorasChanged: (cb) => {
+    const handler = (_e, data) => { try { cb(data); } catch (_) {} };
+    ipcRenderer.on('krea2:lorasChanged', handler);
+    return () => ipcRenderer.removeListener('krea2:lorasChanged', handler);
+  },
+  onKrea2Gpu: (cb) => {
+    const handler = (_e, data) => { try { cb(data); } catch (_) {} };
+    ipcRenderer.on('krea2:gpu', handler);
+    return () => ipcRenderer.removeListener('krea2:gpu', handler);
+  },
+
+  /* ── MOSS Image（本机 ComfyUI + LoRA 库）：安装 / 启停 / 出图 / LoRA 管理，见 mossimage/main-mossimage.js ── */
+  mossimageStatus: () => ipcRenderer.invoke('mossimage:getStatus'),
+  mossimageOpen: (opts) => ipcRenderer.invoke('mossimage:open', opts || {}),
+  mossimageClose: () => ipcRenderer.invoke('mossimage:close'),
+  mossimageInstall: (opts) => ipcRenderer.invoke('mossimage:install', opts || {}),
+  mossimageCancelInstall: () => ipcRenderer.invoke('mossimage:cancelInstall'),
+  mossimageStart: () => ipcRenderer.invoke('mossimage:start'),
+  mossimageStop: () => ipcRenderer.invoke('mossimage:stop'),
+  mossimageEnsureReady: () => ipcRenderer.invoke('mossimage:ensureReady'),
+  mossimageGenerate: (params) => ipcRenderer.invoke('mossimage:generate', params || {}),
+  mossimageCancelGenerate: () => ipcRenderer.invoke('mossimage:cancelGenerate'),
+  mossimageGetLock: () => ipcRenderer.invoke('mossimage:getLock'),
+  mossimagePickInstallDir: () => ipcRenderer.invoke('mossimage:pickInstallDir'),
+  mossimageSetInstallDir: (dir) => ipcRenderer.invoke('mossimage:setInstallDir', dir),
+  mossimageSetConfig: (patch) => ipcRenderer.invoke('mossimage:setConfig', patch || {}),
+  mossimageGpuProbe: () => ipcRenderer.invoke('mossimage:gpuProbe'),
+  mossimageConsoleTail: (n) => ipcRenderer.invoke('mossimage:consoleTail', n),
+  mossimageConsoleClear: () => ipcRenderer.invoke('mossimage:consoleClear'),
+  mossimageRemovePluginMeta: () => ipcRenderer.invoke('mossimage:removePluginMeta'),
+  mossimageOpenPath: (p) => ipcRenderer.invoke('mossimage:openPath', p),
+  mossimageListLoras: () => ipcRenderer.invoke('mossimage:listLoras'),
+  mossimageDownloadLora: (req) => ipcRenderer.invoke('mossimage:downloadLora', req || {}),
+  mossimageImportLoraFile: (opts) => ipcRenderer.invoke('mossimage:importLoraFile', opts || {}),
+  mossimagePickLoraFile: () => ipcRenderer.invoke('mossimage:pickLoraFile'),
+  mossimageUpdateLoraMeta: (filename, patch) => ipcRenderer.invoke('mossimage:updateLoraMeta', { filename, patch }),
+  mossimageDeleteLora: (filename) => ipcRenderer.invoke('mossimage:deleteLora', filename),
+  mossimageDownloadWeight: (variant) => ipcRenderer.invoke('mossimage:downloadWeight', variant),
+  onMossImageProgress: (cb) => {
+    const handler = (_e, data) => { try { cb(data); } catch (_) {} };
+    ipcRenderer.on('mossimage:progress', handler);
+    return () => ipcRenderer.removeListener('mossimage:progress', handler);
+  },
+  onMossImageLoraProgress: (cb) => {
+    const handler = (_e, data) => { try { cb(data); } catch (_) {} };
+    ipcRenderer.on('mossimage:loraProgress', handler);
+    return () => ipcRenderer.removeListener('mossimage:loraProgress', handler);
+  },
+  onMossImageConsoleChanged: (cb) => {
+    const handler = (_e, data) => { try { cb(data); } catch (_) {} };
+    ipcRenderer.on('mossimage:consoleChanged', handler);
+    return () => ipcRenderer.removeListener('mossimage:consoleChanged', handler);
+  },
+  onMossImageLorasChanged: (cb) => {
+    const handler = (_e, data) => { try { cb(data); } catch (_) {} };
+    ipcRenderer.on('mossimage:lorasChanged', handler);
+    return () => ipcRenderer.removeListener('mossimage:lorasChanged', handler);
+  },
+  onMossImageGpu: (cb) => {
+    const handler = (_e, data) => { try { cb(data); } catch (_) {} };
+    ipcRenderer.on('mossimage:gpu', handler);
+    return () => ipcRenderer.removeListener('mossimage:gpu', handler);
+  },
+
   /* ── MOSS-Music 本地音乐理解：安装 / 启停 / 分析，见 moss-music/main-moss-music.js ── */
   mossmusicStatus: () => ipcRenderer.invoke('mossmusic:getStatus'),
   mossmusicOpen: () => ipcRenderer.invoke('mossmusic:open'),
@@ -1378,6 +1493,12 @@ contextBridge.exposeInMainWorld('api', {
   /* 实时取服务商模型列表（GET <base>/v1/models 等，只读、零 Token 消耗） */
   apiListModels: (provider) => ipcRenderer.invoke('api:listModels', provider),
   apiDeepseekBalance: (provider) => ipcRenderer.invoke('api:deepseekBalance', provider),
+  onVideoProgress: (cb) => {
+    if (typeof cb !== 'function') return () => {};
+    const fn = (_e, d) => { try { cb(d || {}); } catch {} };
+    ipcRenderer.on('video:progress', fn);
+    return () => ipcRenderer.removeListener('video:progress', fn);
+  },
 
   /* 流式调用：回调接收 {type:'reasoning'|'delta'|'done'|'error', text?, error?}；
      done/error 后自动移除监听。返回 invoke 的 Promise（{ok}）。 */
@@ -1594,6 +1715,14 @@ contextBridge.exposeInMainWorld('api', {
   builtinSkillReset: (p) => ipcRenderer.invoke('builtinSkill:reset', p || {}),
   builtinSkillSource: (p) => ipcRenderer.invoke('builtinSkill:source', p || {}),
   builtinSkillWriteSource: (p) => ipcRenderer.invoke('builtinSkill:writeSource', p || {}),
+  /* ── 视频提示词增强 Skill 库（持久化在 %APPDATA%/pipeline-console/video-prompt-skills/）── */
+  videoPromptSkillsList: () => ipcRenderer.invoke('videoPromptSkills:list'),
+  videoPromptSkillsSave: (p) => ipcRenderer.invoke('videoPromptSkills:save', p || {}),
+  videoPromptSkillsDelete: (p) => ipcRenderer.invoke('videoPromptSkills:delete', p || {}),
+  videoPromptSkillsToggle: (p) => ipcRenderer.invoke('videoPromptSkills:toggle', p || {}),
+  videoPromptSkillsImport: (p) => ipcRenderer.invoke('videoPromptSkills:import', p || {}),
+  videoPromptSkillsResetPrefs: () => ipcRenderer.invoke('videoPromptSkills:resetPrefs'),
+  videoPromptDiscoverGlobalDocs: (p) => ipcRenderer.invoke('videoPrompt:discoverGlobalDocs', p || {}),
   /* ── MCP 服务端（第三方客户端接进来操作 MTNode，见 mcp-server.js / docs/mcp-server.md）──
      主进程是服务端与执行调度的唯一入口；渲染层只出「执行桥」：
        mcpStatus / mcpSetEnabled / mcpResetToken / mcpSetClientId：面板读写（开关、令牌、客户端标识）

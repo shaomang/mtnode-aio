@@ -198,15 +198,15 @@
 
       <label class="meta pk-sub pk-check" title="开启后关闭 ComfyUI 0.34+ comfy-aimdo 动态显存；默认不勾选（保持 DynamicVRAM 开启），由 NVML 实时感知全卡显存（含其它程序占用），配合 --vram-headroom 与 --disable-comfy-compiler 可在 15G 空闲显存下稳跑而不卡死在节点 15。若手动勾选，启动时会自动叠加当前外部显存占用进 --reserve-vram。"><input type="checkbox" id="optDisableDynamic" /> --disable-dynamic-vram（关闭动态显存；默认不勾选以启用 NVML 显存感知）</label>
       <label class="meta pk-sub pk-check" title="关闭 ComfyUI aimdo 内存图编译与 CUDA Graph 录制，避免初始化死锁与 Windows 栈溢出崩溃（强烈建议保持开启）。"><input type="checkbox" id="optDisableCompiler" checked /> --disable-comfy-compiler（防初始化死锁，推荐开启）</label>
-      <label class="meta pk-sub pk-check" title="DynamicVRAM 模式下始终保留的真实空闲显存余量（GB，计入其它程序占用的显存），防止 Windows WDDM 溢出到共享内存导致节点 15 卡死。默认 2G，0 = 不传该参数。">
+      <label class="meta pk-sub pk-check" title="DynamicVRAM 模式下始终保留的真实空闲显存余量（GB，计入其它程序占用的显存），防止 Windows WDDM 溢出到共享内存导致节点 15 卡死。默认 1.5G（24G 卡可保持 18–20G 高驻留），0 = 不传该参数。">
         --vram-headroom
-        <input class="pk-input" type="number" id="optVramHeadroomGb" min="0" max="16" step="0.5" value="2" style="width:64px" /> GB（默认 2：全卡空闲安全余量，防 WDDM 共享内存溢出）
+        <input class="pk-input" type="number" id="optVramHeadroomGb" min="0" max="16" step="0.5" value="1.5" style="width:64px" /> GB（默认 1.5：全卡空闲安全余量，兼顾驻留与防 WDDM 溢出）
       </label>
-      <label class="meta pk-sub pk-check" title="为系统桌面与其它程序预留的显存安全垫（GB）。默认 1.5G；0 = 使用 ComfyUI 默认。">
+      <label class="meta pk-sub pk-check" title="为系统桌面与其它程序预留的显存安全垫（GB）。默认 1.0G；0 = 使用 ComfyUI 默认。">
         --reserve-vram
-        <input class="pk-input" type="number" id="optReserveVramGb" min="0" max="16" step="0.5" value="1.5" style="width:64px" /> GB（默认 1.5：安全垫，0=ComfyUI 默认）
+        <input class="pk-input" type="number" id="optReserveVramGb" min="0" max="16" step="0.5" value="1" style="width:64px" /> GB（默认 1.0：安全垫，0=ComfyUI 默认）
       </label>
-      <label class="meta pk-sub pk-check"><input type="checkbox" id="optPinned" checked /> --disable-pinned-memory（减少主机内存锁定）</label>
+      <label class="meta pk-sub pk-check" title="默认关闭以启用 comfy-aimdo Pinned DMA（加速 DynamicVRAM 权重交换与 LoRA 流式传输；Windows 下 ComfyUI 会自动封顶在物理内存 40%）。仅 <24G 物理内存整机紧绷时勾选禁用。"><input type="checkbox" id="optPinned" /> --disable-pinned-memory（减少主机内存锁定；默认关以加速权重 DMA）</label>
       <label class="meta pk-sub pk-check"><input type="checkbox" id="optFp16" checked /> --fp16-intermediates</label>
       <label class="meta pk-sub pk-check" title="仅在使用 PyTorch 原生分配器（附带 --disable-cuda-malloc）时生效；cu130 默认走 cudaMallocAsync 会忽略它，默认关闭。"><input type="checkbox" id="optExpand" /> expandable_segments（附带 --disable-cuda-malloc）</label>
       <div class="row">
@@ -258,6 +258,26 @@
       <div class="row">
         <button class="pk-btn" id="btnWfPasteCancel">取消</button>
         <button class="pk-btn pk-btn-primary" id="btnWfPasteOk">导入</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal-bg" id="wfDepsModal" hidden>
+    <div class="modal pk-card" style="width:min(600px,92vw);max-height:86vh;overflow-y:auto;">
+      <div class="row" style="justify-content:space-between;align-items:center;">
+        <h1 class="pk-h1" id="wfDepsTitle" style="margin:0;">工作流依赖检查</h1>
+        <button class="pk-btn pk-btn-sm" id="btnWfDepsCloseX" type="button">✕</button>
+      </div>
+      <div class="meta pk-sub" id="wfDepsSummary"></div>
+      <div id="wfDepsRepairsBox" style="margin-top:8px;"></div>
+      <div id="wfDepsPortsBox" style="margin-top:8px;"></div>
+      <div id="wfDepsNodesBox" style="margin-top:8px;"></div>
+      <div id="wfDepsWeightsBox" style="margin-top:8px;"></div>
+      <div class="meta pk-sub" id="wfDepsAgentNote" style="color:var(--cyan2);margin-top:6px;" hidden></div>
+      <div class="row" style="margin-top:12px;">
+        <button class="pk-btn pk-btn-primary" id="btnWfDepsAgent" type="button">🤖 交给 Agent 寻找并下载</button>
+        <button class="pk-btn" id="btnWfDepsRecheck" type="button">重新检查</button>
+        <button class="pk-btn" id="btnWfDepsClose" type="button">稍后处理</button>
       </div>
     </div>
   </div>

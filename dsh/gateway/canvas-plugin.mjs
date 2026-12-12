@@ -30,10 +30,9 @@ export const name = 'mtnode-canvas'
 export const inject = ['tools']
 
 const KINDS = [
-  'input_text', 'input_image', 'input_audio', 'input_video', 'input_file', 'db_table', 'proc_text', 'proc_image', 'yue_gen', 'breeze_gen', 'video_gen', 'video_upscale', 'video_interp', 'remotion',
-  /* 表单输入节点（kind input_form · renderer/app-input-form.js）：结构化 JSON 表单，1 个数据出 + 1 颗「引用」入；
-     字段结构由用户在板身 / 大面板里设计，agent 建节点并连线即可（不登记 ⚙ 设置窗）。 */
-  'input_form',
+  'input_any', 'input_text', 'input_image', 'input_audio', 'input_video', 'input_file', 'db_table', 'proc_text', 'proc_image', 'proc_video', 'flux3klein_gen', 'qwenimage_gen', 'krea2_gen', 'mossimage_gen', 'yue_gen', 'breeze_gen', 'deepseek_tts', 'deepseek_asr', 'moss_music', 'infinitetalk_gen', 'video_gen', 'video_upscale', 'video_interp', 'remotion',
+  /* 表单输入 / 批量清单 / 素材绑定 / 应用节点 */
+  'input_form', 'input_batch', 'asset', 'appnode',
   /* 数字人节点（插件后端，右侧菜单「处理节点 → 视频生成」的成员）：端口见 mtnode-canvas-edit-rules */
   'soulxflashhead_gen',
   /* 质检节点（五类同构 · 按 JSON 评分标准打分 · 通过 / 未过两个控制出口）：
@@ -184,7 +183,7 @@ For creating/editing/wiring/removing NODES or canvas drawings (marks) on the can
    save 与 wait_file、批次与文生图、数据库 / 开发节点 / 排版 / scope 细则）已迁到
    按需技能 mtnode-agent-skills/mtnode/canvas-edit-rules/SKILL.md —— 工具描述每轮都随
    历史重发，长规则只有「建图 / 连线 / 批量 / 媒体」时才需要，命中再加载即可。 */
-const EDIT_DESC = `在当前画布上创建 / 修改 / 连线 / 删除 / 分组 / 自动排版节点，并用 createMarks / updateMarks / removeMarks 画装饰（text / box / arrow）。先 mtnode_canvas_get 读图，再在一次调用里建完整子图；alias 只在本调用内有效（connect / update / refs 用它）。回执自足（坐标 / 端口占用 + warnings），不必回读；要复核别的节点或取正文再用 mtnode_canvas_get（ids:[...]）。
+const EDIT_DESC = `在当前画布上创建 / 修改 / 连线 / 删除 / 分组 / 自动排版节点，并用 createMarks 画文本标注（text）、groups 划分分区。先 mtnode_canvas_get 读图，再在一次调用里建完整子图；alias 只在本调用内有效（connect / update / refs 用它）。回执自足（坐标 / 端口占用 + warnings），不必回读；要复核别的节点或取正文再用 mtnode_canvas_get（ids:[...]）。
 
 create.kind 枚举见 schema（生成族含 yue_gen / breeze_gen / video_gen / remotion）。端子语义：tool / function 的参数表就是端子表（输入端子 0 = 控制入、1..N 各入参；输出 0..M-1 各出参、末位控制出）；judge 只有两个输出：fromIndex 0 = YES、1 = NO；super 对外只暴露边界端子，跨壳 / 跨层级用 superConnect。
 
@@ -194,29 +193,23 @@ create.kind 枚举见 schema（生成族含 yue_gen / breeze_gen / video_gen / r
 - 标题必须唯一。端子先看 canvas_get 的 ports / portRule 再接线，别试连反推；动态端子的专用控制入恒为末位那颗，数据线不占它。
 - @引用（图像同理）：连线源在 prompt/task 里写 @标题（@标签名 注入带该标签的全部节点）；图像节点（input_image / 生成出的图）也必须 @ 它的标题，只把线接到端口、prompt 里不 @，节点这轮看不到那张图；全局广播须同时接 kind "global" + globalRefs:true + 明文 @。
 - 智能节点（agent_task、agent:true 的 proc_text）自己会写文件：其后不接 save、也不当数据输入；用 wait_file 控制线挡下游。
-- 图像生成节点（proc_image）每次运行只出 1 张图；batchMode "batch" 每条一次运行、每次只看该条（严禁把整批 N 条再灌进每次运行），一次看全部用 "agg"。
+- 图像生成节点（proc_image）每次运行只出 1 张图；显式批量优先使用「批量清单（input_batch）→ 批量容器（super + batchLoop:true）」按单条子图搭图（迭代入 1..N + 共享入），普通处理节点直连批量容器输出即自动汇总（Map-Reduce）。
 - 跨节点层只能经边界端子中转：connect 遇跨层自动改写成逐层链，superConnect 同一口径；任何入口都不许留下「层内节点直连层外」的线。
-- 改结构的编辑默认自动排版；绝不删除或与正在运行本任务的节点重叠；改完告诉用户可编辑输入并用 control ▶ 重跑。
+- 新建完整工作流时显式传 layout:true 自动排版（局部微调省略或传 false）；绝不删除或与正在运行本任务的节点重叠；改完告诉用户可编辑输入并用 control ▶ 重跑。
 
-字段只给一句：每个字段的完整语义、save 与 wait_file、@引用、批次与文生图、数据库 / 开发节点 / 排版 / scope 细则只在技能 mtnode-canvas-edit-rules（开发节点另见 mtnode-dev-architect；建图 / 连线 / 批量 / 媒体前先加载它们）。` + USER_NODE_HINT
+字段只给一句：每个字段的完整语义、save 与 wait_file、@引用、批次与文生图、数据库 / 开发节点 / 排版 / scope 细则只在技能 mtnode-canvas-edit-rules（搭完整工作流用 mtnode-workflow-design，开发节点用 mtnode-dev-architect）。` + USER_NODE_HINT
 
 /* 绘制（mark）字段表：createMarks 用这份表；updateMarks 与旧别名 marks 只指回它，不重复序列化。
    各字段细则见技能 mtnode-canvas-edit-rules「字段速查」。 */
 const MARK_PROPS = {
-  kind: { type: 'string', enum: ['text', 'box', 'arrow'], description: 'text 文字 · box 分区框 · arrow 箭头。' },
-  label: { type: 'string' },
+  kind: { type: 'string', enum: ['text'], description: '仅支持 text 文本标注（分区请用 groups，不支持 box/arrow）。' },
   text: { type: 'string' },
-  around: { type: 'array', items: { type: 'string' }, description: 'box 框住哪些节点（id / alias / 标题）。' },
-  pad: { type: 'number' },
   x: { type: 'number' },
   y: { type: 'number' },
   w: { type: 'number' },
   h: { type: 'number' },
-  x2: { type: 'number' },
-  y2: { type: 'number' },
   color: { type: 'string' },
   fontSize: { type: 'number' },
-  stroke: { type: 'number' },
 }
 
 const MARK_SPEC = {
@@ -305,6 +298,17 @@ const NODE_PROPS = {
   timerArmed: { type: 'boolean' },
   imagePath: { type: 'string', description: 'input_image：本机图片路径。' },
   imagePaths: { type: 'array', items: { type: 'string' }, description: '多张图片（批量项）。' },
+  audioPath: { type: 'string', description: 'input_audio：本机音频文件路径（mp3/wav/ogg/flac/m4a 等）。' },
+  videoPath: { type: 'string', description: 'input_video：本机视频文件路径（mp4/mov/webm/mkv 等）。' },
+  mediaPath: { type: 'string', description: 'input_audio/input_video：本机媒体路径（alias of audioPath/videoPath）。' },
+  filePath: { type: 'string', description: 'input_any/input_file：本机文件路径。' },
+  filePaths: { type: 'array', items: { type: 'string' }, description: 'input_file：多个本机文件路径。' },
+  assetId: { type: 'string', description: 'asset：绑定的素材库素材 id。' },
+  formName: { type: 'string', description: 'input_form：表单名。' },
+  fields: { type: 'array', items: { type: 'object', additionalProperties: true }, description: 'input_form：字段定义表。' },
+  values: { type: 'object', additionalProperties: true, description: 'input_form：字段值键值对象。' },
+  popupTitle: { type: 'string', description: 'popup：弹窗标题。' },
+  popupText: { type: 'string', description: 'popup：弹窗正文。' },
   toolConfig: TOOL_CONFIG_SPEC,
   fnName: { type: 'string' },
   description: { type: 'string' },
@@ -317,7 +321,16 @@ const NODE_PROPS = {
   globalRefs: { type: 'boolean' },
   auto: { type: 'boolean', description: 'save：上游运行即自动保存。' },
   batch: { type: 'boolean' },
-  batchMode: { type: 'string', enum: ['batch', 'agg'], description: 'batch 每条一次 / agg 一次看全部。' },
+  batchMode: { type: 'string', enum: ['batch', 'agg'], description: '旧版兼容：batch 每条一次 / agg 一次看全部；新建批量统一用 input_batch + super(batchLoop:true)。' },
+  batchLoop: { type: 'boolean', description: 'super 设 true 即显式批量容器（入 0=控制、1..K=迭代/共享；出 0..M-1=结果集、末位=控制）。' },
+  batchConfig: {
+    type: 'object',
+    additionalProperties: true,
+    description: '批量容器配置：{inputs:[{name,mode:"iter"|"shared",kind?,splitMode?}],outputs:[{name,kind?}],pairMode?:"zip"|"cartesian",zipMismatch?:"truncate"|"cycle",concurrencyMode?:"auto"|"manual",concurrency?,onError?:"continue"|"stop",namingTemplate?}。',
+  },
+  batchInputMode: { type: 'string', enum: ['list', 'table'], description: 'input_batch 模式：list 列表 / table 表格。' },
+  columns: { type: 'array', items: { type: 'object', additionalProperties: true }, description: 'input_batch 表格列 [{id?,name,kind?}]。' },
+  items: { type: 'array', items: { type: 'json' }, description: 'input_batch 手动条目（字符串数组或 {title?,text?,path?,enabled?,value?} 对象数组）。' },
   providerId: { type: 'string' },
   provider: { type: 'string' },
   model: { type: 'string' },
@@ -325,6 +338,20 @@ const NODE_PROPS = {
   imgQuality: { type: 'string', enum: ['', 'auto', 'low', 'medium', 'high', 'xhigh', 'max'], description: 'quality；空 = 不传。' },
   imgBackground: { type: 'string', enum: ['', 'auto', 'opaque', 'transparent'] },
   maskOn: { type: 'boolean', description: '蒙版重绘（透明区 = 重绘）。' },
+  negativePrompt: { type: 'string', description: 'proc_video 反向提示词（HappyWan / 自定义视频 API 生效）。' },
+  videoMediaMode: { type: 'string', enum: ['auto', 'reference', 'first_last'], description: 'proc_video 输入素材角色模式：auto（自动） / reference（多参考素材） / first_last（首尾帧，不可与多参考混用）。' },
+  videoDuration: { type: 'number', description: 'proc_video 时长（秒）：HappyWan 支持 -1（自动）或 2–45；MAGI-2 支持 4–30。' },
+  videoResolution: { type: 'string', enum: ['480P', '720P', '1080P'], description: 'proc_video 输出分辨率（HappyWan 480P/720P/1080P；MAGI-2 固定 1080p）。' },
+  videoRatio: { type: 'string', enum: ['adaptive', '21:9', '16:9', '4:3', '1:1', '3:4', '9:16'], description: 'proc_video 画幅比例（adaptive 仅 HappyWan 可用）。' },
+  videoAudio: { type: 'boolean', description: 'proc_video 是否生成有声视频（默认 true）。' },
+  videoOutputFormat: { type: 'string', enum: ['mp4', 'mov'], description: 'proc_video 输出格式（HappyWan 支持 mp4/mov）。' },
+  videoWatermark: { type: 'boolean', description: 'proc_video 是否添加 AI 水印（仅 HappyWan 支持，MAGI-2 禁止下发）。' },
+  videoReturnLastFrame: { type: 'boolean', description: 'proc_video 是否返回尾帧图并从端口 1 输出（HappyWan 支持）。' },
+  videoTaskType: { type: 'string', enum: ['auto', 'reference', 'edit', 'extend'], description: 'proc_video 参考任务类型（HappyWan reference_task_type）。' },
+  videoShotType: { type: 'string', enum: ['', 'single', 'multi'], description: 'proc_video 镜头分镜类型（HappyWan shot_type）。' },
+  videoEnhancePrompt: { type: 'boolean', description: 'proc_video 提示词增强开关（MAGI-2 原生 V2）。' },
+  videoSeed: { type: 'number', description: 'proc_video 随机种子（-1 随机或 0..4294967295；MAGI-2/自定义支持，HappyWan 不发送）。' },
+  videoExtraParams: { type: 'string', description: 'proc_video 附加 JSON 参数（仅自定义视频 API 合并到请求体）。' },
   remotionSize: { type: 'string' },
   remotionBuildNote: { type: 'string', description: '构建需求（只有它进构建 Agent）。' },
   tsx: { type: 'string', description: 'Composition.tsx 全文（导出 Main）。' },
@@ -373,6 +400,34 @@ const NODE_PROPS = {
   postEnabled: { type: 'boolean' },
   postInterp: { type: 'boolean' },
   workflowId: { type: 'string', description: 'ComfyUI 工作流库 id（勿编造）。' },
+  workflowMode: {
+    type: 'string',
+    enum: ['turbo', 'hires', 'raw', 'style_ref', 'sft', 'pro_tsr', 'edit'],
+    description: 'krea2_gen（turbo / hires / raw / style_ref）或 mossimage_gen（sft / hires / pro_tsr / edit）出图工作流档。',
+  },
+  precision: {
+    type: 'string',
+    description: 'krea2_gen/mossimage_gen/qwenimage_gen/flux3klein_gen 底模精度档（krea2_gen 为 turbo_int8 / turbo_fp8 / raw_int8 / turbo_bf16；mossimage_gen 为 sft_int8 / sft_bf16 / base_int8 / base_bf16）。',
+  },
+  resTier: {
+    type: 'string',
+    description: 'krea2_gen/mossimage_gen/qwenimage_gen/flux3klein_gen 画幅档（krea2_gen / mossimage_gen 为 1mp / 1.5k）。',
+  },
+  stylePreset: {
+    type: 'string',
+    description: 'krea2_gen / mossimage_gen 一键风格预设 id（如 anime_cinematic_cg / epic_dark_fantasy / cinematic_poster_tsr）。',
+  },
+  loras: {
+    type: 'array',
+    description: 'krea2_gen / mossimage_gen 多 LoRA 堆叠（≤5 项）：[{name, strength?, enabled?, autoTrigger?, triggerWords?}]。',
+    items: { type: 'object', additionalProperties: true },
+  },
+  hiresScale: { type: 'number', description: 'krea2_gen / mossimage_gen Hires 二阶段放大倍率（1.2–2.0，默认 1.5）。' },
+  hiresDenoise: { type: 'number', description: 'krea2_gen / mossimage_gen 二阶段重绘幅度（0.2–0.75）。' },
+  hiresSteps: { type: 'number', description: 'krea2_gen / mossimage_gen 二阶段精修步数（krea2 默认 6；mossimage 默认 12）。' },
+  styleRefStrength: { type: 'number', description: 'krea2_gen Style Reference 参考引导强度（0–2，默认 1.0）。' },
+  editLoraStrength: { type: 'number', description: 'mossimage_gen Edit Rank-64 指令修图适配器强度（0–2，默认 1.0）。' },
+  promptEnhance: { type: 'boolean', description: 'krea2_gen / mossimage_gen 内置提示词扩写开关（TextGenerateV2）。' },
   ctrlAction: { type: 'string', enum: ['run', 'clear'], description: '只建 run，不要 clear。' },
   refs: { type: 'array', items: { type: 'string' }, description: '要补进 prompt/task 的 @。' },
   delaySec: { type: 'number' },
@@ -395,7 +450,7 @@ const NODE_PROPS = {
   paramStrict: { type: 'boolean', description: '不合法整份拒绝。' },
   useCloudCompute: {
     type: 'boolean',
-    description: '点亮或关闭节点「云」按钮（true=执行时租用云端算力，false=本机运行）；适用于 video_gen / qwenimage_gen / breeze_gen / yue_gen。',
+    description: '点亮或关闭节点「云」按钮（true=执行时租用云端算力，false=本机运行）；适用于 video_gen / qwenimage_gen / flux3klein_gen / krea2_gen / mossimage_gen / breeze_gen / yue_gen。',
   },
   x: { type: 'number' },
   y: { type: 'number' },
@@ -439,6 +494,17 @@ const PAIR_SPEC = {
     rel: { type: 'boolean', description: '关系线：UML 直线，不传数据也不参与执行（忽略 fromIndex）。' },
     relLabel: { type: 'string', description: '关系线文字（如 调用 / 依赖）。' },
     relArrow: { type: 'string', enum: ['forward', 'backward', 'both', 'none'] },
+  },
+}
+
+const GROUP_SPEC = {
+  type: 'object',
+  additionalProperties: false,
+  description: '把节点与 text 标注打包成分区组（整组移动 / 缩放；划分输入区 / 批量区 / 输出区）。',
+  properties: {
+    title: { type: 'string', description: '组名，如 ① 输入区。' },
+    nodes: { type: 'array', items: { type: 'string' }, description: '要包含的节点 id、alias 或标题；省略 = 本次 create[] 的全部节点。' },
+    marks: { type: 'array', items: { type: 'string' }, description: '要包含的 text 标注 id / alias / 精确正文。' },
   },
 }
 
@@ -531,7 +597,7 @@ function editSummary(value, detail) {
       marksCreated: createdMarks.length,
       marksUpdated: updatedMarks.length,
       marksRemoved: removedMarks.length,
-      grouped: value.grouped ? 1 : 0,
+      grouped: Array.isArray(value.groupedList) ? value.groupedList.length : (value.grouped ? 1 : 0),
     },
     /* alias 只在本调用内有效，下一轮定位靠标题 / id，故两个都给出 */
     created: createdReceipt,
@@ -841,19 +907,15 @@ export function apply(ctx) {
         items: { type: 'string' },
         description: '要删除的节点 id / alias / 唯一标题；正在运行本任务的节点删不掉。',
       },
-      group: {
-        type: 'object',
-        additionalProperties: false,
-        description: '把节点与绘制打包成组（整组一起移动 / 缩放）；分区框建议一并放进来。',
-        properties: {
-          title: { type: 'string', description: '组名，如 处理区。' },
-          nodes: { type: 'array', items: { type: 'string' }, description: '要包含的节点 / 绘制 id、alias 或标题；省略 = 本次 create[] 的全部节点。' },
-          marks: { type: 'array', items: { type: 'string' }, description: '要包含的绘制 id / alias / 精确正文。' },
-        },
+      group: GROUP_SPEC,
+      groups: {
+        type: 'array',
+        items: GROUP_SPEC,
+        description: '一次创建多个分区组（划分输入区 / 批量区 / 输出区，替代不支持的 box 标注）。',
       },
       createMarks: {
         type: 'array',
-        description: '画布绘制（text / box / arrow）；优先 box + around:[alias] + label 划分区，在节点自动排版之后贴合生成。',
+        description: '画布文本标注（仅支持 kind:"text"，分区域框请用 groups）。',
         items: MARK_SPEC,
       },
       marks: {
@@ -873,7 +935,7 @@ export function apply(ctx) {
       },
       layout: {
         type: 'boolean',
-        description: '自动排版：改结构的编辑默认自动执行，传 false 跳过。',
+        description: '自动排版：默认不重排已有节点，新建完整工作流或大幅改结构时显式传 true 自动排版。',
       },
       setWorkflowName: {
         type: 'string',
@@ -881,7 +943,7 @@ export function apply(ctx) {
       },
       setCloudComputeAll: {
         type: 'boolean',
-        description: '一键点亮（true）或关闭（false）画布中所有支持云端算力的节点（video_gen / qwenimage_gen / breeze_gen / yue_gen）的「云」按钮。',
+        description: '一键点亮（true）或关闭（false）画布中所有支持云端算力的节点（video_gen / qwenimage_gen / flux3klein_gen / krea2_gen / mossimage_gen / breeze_gen / yue_gen）的「云」按钮。',
       },
       detail: {
         type: 'string',

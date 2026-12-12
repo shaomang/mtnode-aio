@@ -7387,7 +7387,7 @@ function renderIxPanel() {
 function applyTheme(name) {
   /* theme-boot.js 是 <body> 第一个子元素，正常一定已装载；万一没装载（单独引用本文件的页面）
      就退回一个能用的名字，别让换肤把后续写盘 / 联动全带崩。 */
-  const theme = window.MTTheme ? window.MTTheme.apply(name) : (THEMES[name] ? name : "industrial");
+  const theme = window.MTTheme ? window.MTTheme.apply(name) : (THEMES[name] ? name : "skeuo-dark");
   const isLight = window.MTTheme && window.MTTheme.isLight ? window.MTTheme.isLight(theme) : theme === "light";
   const skin = window.MTTheme && window.MTTheme.getSkin ? window.MTTheme.getSkin(theme) : "ef";
   S.config.theme = theme;
@@ -7753,11 +7753,29 @@ function procPromptOf(n) {
 }
 /* 本次运行用的任务文本：发送后 task 已空，取 agentTaskSent */
 function procPromptForRun(n) {
+  let raw = "";
   if (n && n.kind === "agent_task") {
     const sent = S.agentTaskSent && S.agentTaskSent[n.id];
-    if (sent) return sent;
+    if (sent) raw = sent;
   }
-  return procPromptOf(n);
+  if (!raw) raw = procPromptOf(n);
+  if (
+    raw &&
+    n &&
+    typeof window !== "undefined" &&
+    window.MTBatch &&
+    typeof window.MTBatch.activeBatchCtxFor === "function"
+  ) {
+    const bctx = window.MTBatch.activeBatchCtxFor(n);
+    if (bctx) {
+      let out = window.MTBatch.renderBatchTemplates(raw, bctx);
+      if (bctx.override && bctx.override.extraPrompt && String(bctx.override.extraPrompt).trim()) {
+        out = (out ? out + "\n\n" : "") + String(bctx.override.extraPrompt).trim();
+      }
+      return out;
+    }
+  }
+  return raw;
 }
 function setProcPrompt(n, v) {
   if (n && n.kind === "agent_task") n.task = v;

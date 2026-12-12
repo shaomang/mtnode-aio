@@ -49,9 +49,33 @@ const UI_ONLY_WIDGETS = new Set([
   "callback",
   "sound",
   "toggle",
+  "videopreview",
+  "audiopreview",
+  "guhai_ig",
+  "preview",
 ]);
 
-const UI_ONLY_CLASSES = new Set(["note", "markdownnote", "group", "comfy.group"]);
+const UI_ONLY_WIDGET_TYPES = new Set([
+  "RESOLUTION_PREVIEW",
+  "AUDIO_UI",
+  "IMAGEUPLOAD",
+  "AUDIOUPLOAD",
+  "VIDEO_PREVIEW",
+]);
+
+const UI_ONLY_CLASSES = new Set([
+  "note",
+  "markdownnote",
+  "group",
+  "comfy.group",
+  "setnode",
+  "getnode",
+  "忽略多组孤海",
+  "fast groups bypasser (rgthree)",
+  "fast groups muter (rgthree)",
+  "bookmark (rgthree)",
+  "label (rgthree)",
+]);
 const PASSTHROUGH_CLASSES = new Set(["reroute"]);
 const CONSTANT_CLASSES = /^(primitive(node|int|float|number|string|stringmultiline|boolean)|constant)$/i;
 
@@ -453,6 +477,25 @@ function isUiOnlyClass(cls) {
   return UI_ONLY_CLASSES.has(String(cls || "").toLowerCase());
 }
 
+function isSetNodeClass(cls) {
+  return /^SetNode$/i.test(String(cls || "").trim());
+}
+
+function isGetNodeClass(cls) {
+  return /^GetNode$/i.test(String(cls || "").trim());
+}
+
+function virtualVarNameOf(node) {
+  if (!isPlainObject(node)) return "";
+  if (isPlainObject(node.widgets_values_named) && node.widgets_values_named.Constant != null) {
+    return String(node.widgets_values_named.Constant).trim();
+  }
+  if (Array.isArray(node.widgets_values) && node.widgets_values.length) {
+    return String(node.widgets_values[0] == null ? "" : node.widgets_values[0]).trim();
+  }
+  return "";
+}
+
 function isPassthroughClass(cls) {
   return PASSTHROUGH_CLASSES.has(String(cls || "").toLowerCase());
 }
@@ -460,6 +503,9 @@ function isPassthroughClass(cls) {
 function constantValueOf(node) {
   const cls = String((node && (node.type || node.class_type)) || "");
   if (!CONSTANT_CLASSES.test(cls)) return { hit: false };
+  if (isPlainObject(node.widgets_values_named) && "value" in node.widgets_values_named) {
+    return { hit: true, value: node.widgets_values_named.value };
+  }
   const wv = Array.isArray(node.widgets_values) ? node.widgets_values : [];
   if (wv.length) return { hit: true, value: wv[0] };
   if (isPlainObject(node.inputs) && "value" in node.inputs) return { hit: true, value: node.inputs.value };
@@ -518,6 +564,28 @@ function uiToApiGraph(doc) {
     }
   }
 
+  /* KJNodes SetNode / GetNode 虚拟无线映射：只收录未静音/未绕过的 SetNode */
+  const setNodeMap = new Map();
+  for (const n of rawNodes) {
+    const cls = String(n.type || n.class_type || "").trim();
+    if (!isSetNodeClass(cls)) continue;
+    if (Number(n.mode) === 2 || Number(n.mode) === 4) continue;
+    const varName = virtualVarNameOf(n);
+    if (!varName) continue;
+    const firstIn = Array.isArray(n.inputs) ? n.inputs.find((inp) => inp && inp.link != null) : null;
+    if (!firstIn || firstIn.link == null) continue;
+    const lk = linkMap.get(String(firstIn.link));
+    if (!lk) continue;
+    setNodeMap.set(varName, { originId: lk.originId, originSlot: lk.originSlot });
+  }
+
+  const hasOutputOrFlow = rawNodes.some((x) => {
+    if (!isPlainObject(x) || Number(x.mode) === 2 || Number(x.mode) === 4) return false;
+    const xCls = String(x.type || x.class_type || "").trim();
+    if (isOutputClass(xCls)) return true;
+    return Array.isArray(x.outputs) && x.outputs.some((o) => Array.isArray(o && o.links) && o.links.length > 0);
+  });
+
   function resolveSource(nodeId, slot, seen) {
     const visited = seen || new Set();
     const id = String(nodeId);
@@ -527,6 +595,19 @@ function uiToApiGraph(doc) {
     if (!n) return { kind: "drop" };
     const cls = String(n.type || n.class_type || "");
     if (Number(n.mode) === 2 || Number(n.mode) === 4) return { kind: "drop" };
+    if (isGetNodeClass(cls)) {
+      const varName = virtualVarNameOf(n);
+      const target = varName ? setNodeMap.get(varName) : null;
+      if (!target) return { kind: "drop" };
+      return resolveSource(target.originId, target.originSlot, visited);
+    }
+    if (isSetNodeClass(cls)) {
+      const firstIn = Array.isArray(n.inputs) ? n.inputs.find((inp) => inp && inp.link != null) : null;
+      if (!firstIn || firstIn.link == null) return { kind: "drop" };
+      const up = linkMap.get(String(firstIn.link));
+      if (!up) return { kind: "drop" };
+      return resolveSource(up.originId, up.originSlot, visited);
+    }
     if (isPassthroughClass(cls)) {
       const firstIn = Array.isArray(n.inputs) && n.inputs[0];
       if (!firstIn || firstIn.link == null) return { kind: "drop" };
@@ -541,6 +622,7 @@ function uiToApiGraph(doc) {
   }
 
   const graph = {};
+  const nodeHints = {};
   for (const n of rawNodes) {
     const id = String(n.id);
     const cls = String(n.type || n.class_type || "").trim();
@@ -549,16 +631,34 @@ function uiToApiGraph(doc) {
       warnings.push("已跳过被静音/绕过的节点 #" + id + "（" + cls + "）。");
       continue;
     }
-    if (isUiOnlyClass(cls) || isPassthroughClass(cls) || constantValueOf(n).hit) continue;
+    if (
+      isSetNodeClass(cls) ||
+      isGetNodeClass(cls) ||
+      isUiOnlyClass(cls) ||
+      isPassthroughClass(cls) ||
+      constantValueOf(n).hit
+    ) {
+      continue;
+    }
+
+    const nodeInputs = Array.isArray(n.inputs) ? n.inputs : [];
+    const nodeOutputs = Array.isArray(n.outputs) ? n.outputs : [];
+    const hasLinkedInput = nodeInputs.some((inp) => isPlainObject(inp) && inp.link != null);
+    const hasOutgoingLink = nodeOutputs.some((outp) => Array.isArray(outp && outp.links) && outp.links.length > 0);
+    if (hasOutputOrFlow && !isOutputClass(cls) && !hasLinkedInput && !hasOutgoingLink) {
+      continue;
+    }
 
     const inputs = {};
-    const nodeInputs = Array.isArray(n.inputs) ? n.inputs : [];
     const widgetInputs = [];
     const linkedFields = new Set();
 
     for (const inp of nodeInputs) {
       if (!isPlainObject(inp) || !inp.name) continue;
-      if (inp.widget && inp.widget.name) widgetInputs.push(inp.widget.name);
+      const inpTypeUpper = String(inp.type || "").toUpperCase();
+      if (inp.widget && inp.widget.name && !UI_ONLY_WIDGET_TYPES.has(inpTypeUpper)) {
+        widgetInputs.push(inp.widget.name);
+      }
       if (inp.link != null) {
         const lk = linkMap.get(String(inp.link));
         if (lk) {
@@ -568,13 +668,20 @@ function uiToApiGraph(doc) {
             linkedFields.add(inp.name);
           } else if (res.kind === "const") {
             inputs[inp.name] = res.value;
+            linkedFields.add(inp.name);
           }
         }
       }
     }
 
     const wv = Array.isArray(n.widgets_values) ? n.widgets_values : [];
-    if (wv.length) {
+    if (isPlainObject(n.widgets_values_named) && Object.keys(n.widgets_values_named).length > 0) {
+      for (const [k, v] of Object.entries(n.widgets_values_named)) {
+        if (UI_ONLY_WIDGETS.has(String(k).toLowerCase()) || linkedFields.has(k)) continue;
+        if (v === "" || isPlainObject(v)) continue;
+        if (!(k in inputs)) inputs[k] = v;
+      }
+    } else if (wv.length) {
       let names = widgetInputs.length ? widgetInputs.slice() : null;
       if (!names && LEGACY_WIDGET_ORDER[cls]) names = LEGACY_WIDGET_ORDER[cls].slice();
       if (names) {
@@ -582,9 +689,9 @@ function uiToApiGraph(doc) {
         for (const fname of names) {
           if (vi >= wv.length) break;
           const val = wv[vi++];
-          if (UI_ONLY_WIDGETS.has(String(fname))) continue;
+          if (UI_ONLY_WIDGETS.has(String(fname).toLowerCase())) continue;
           if (linkedFields.has(fname)) continue;
-          if (val === "") continue;
+          if (val === "" || isPlainObject(val)) continue;
           if (!(fname in inputs)) inputs[fname] = val;
         }
         if (vi < wv.length) {
@@ -603,7 +710,8 @@ function uiToApiGraph(doc) {
       }
     } else if (isPlainObject(n.widgets_values)) {
       for (const [k, v] of Object.entries(n.widgets_values)) {
-        if (UI_ONLY_WIDGETS.has(k) || linkedFields.has(k)) continue;
+        if (UI_ONLY_WIDGETS.has(String(k).toLowerCase()) || linkedFields.has(k)) continue;
+        if (v === "" || isPlainObject(v)) continue;
         if (!(k in inputs)) inputs[k] = v;
       }
     }
@@ -612,12 +720,20 @@ function uiToApiGraph(doc) {
     const title = normalizeTitle(n.title || (n._meta && n._meta.title));
     if (title) out._meta = { title };
     graph[id] = out;
+    if (isPlainObject(n.properties)) {
+      const auxId = String(n.properties.aux_id || "").trim();
+      const rawCnr = String(n.properties.cnr_id || "").trim();
+      const cnrId = rawCnr && rawCnr.toLowerCase() !== "comfy-core" ? rawCnr : "";
+      if ((auxId || cnrId) && !nodeHints[cls]) {
+        nodeHints[cls] = { auxId, cnrId };
+      }
+    }
   }
 
   if (!Object.keys(graph).length) {
     throw new Error("转换后工作流为空：图里没有可执行节点。");
   }
-  return { graph, warnings };
+  return { graph, warnings, nodeHints };
 }
 
 function apiTopoLayers(graph) {
@@ -894,11 +1010,11 @@ function normalizeGraph(parsed) {
   if (det.format === "api") {
     const shape = validateApiGraphShape(det.graph);
     if (!shape.ok) throw new Error("API 工作流校验未通过：" + shape.errors.slice(0, 3).join("；"));
-    return { graph: det.graph, format: "api", warnings: [] };
+    return { graph: det.graph, format: "api", warnings: [], nodeHints: {} };
   }
   if (det.format === "ui") {
     const conv = uiToApiGraph(det.graph);
-    return { graph: conv.graph, format: "ui", warnings: conv.warnings };
+    return { graph: conv.graph, format: "ui", warnings: conv.warnings, nodeHints: conv.nodeHints || {} };
   }
   throw new Error(det.reason);
 }
@@ -1005,10 +1121,24 @@ function detectImageListCandidate(id, cls, title, inputs) {
   return null;
 }
 
-/** 根据下游 H3 节点连线推导 LoadImage / LoadVideo / LoadAudio 的语义化端口标签（如「参考图 1 / 首帧图像 / 末帧图像」） */
-function inferH3MediaSlotLabels(graph) {
+function detectH3GraphKind(graph) {
+  const g = isPlainObject(graph) ? graph : {};
+  const ids = Object.keys(g).sort((a, b) => (Number(a) - Number(b)) || String(a).localeCompare(String(b)));
+  for (const id of ids) {
+    const cls = String((g[id] && g[id].class_type) || "");
+    if (/MiniMaxH3ReferenceToVideo/i.test(cls)) return { h3Kind: "r2v", h3NodeId: id };
+  }
+  for (const id of ids) {
+    const cls = String((g[id] && g[id].class_type) || "");
+    if (/MiniMaxH3ImageToVideo/i.test(cls)) return { h3Kind: "fl2va", h3NodeId: id };
+  }
+  return { h3Kind: "", h3NodeId: "" };
+}
+
+function resolveH3MediaSourceInfo(graph, h3NodeId) {
   const g = isPlainObject(graph) ? graph : {};
   const labels = new Map();
+  const ranks = new Map();
   const resolveSourceNodeId = (srcId, visited) => {
     const id = String(srcId || "");
     const seen = visited || new Set();
@@ -1017,7 +1147,7 @@ function inferH3MediaSlotLabels(graph) {
     const n = g[id];
     if (!n || typeof n !== "object") return "";
     const cls = String(n.class_type || "");
-    if (/^(LoadImage|LoadImageMask|LoadVideo|VHS_LoadVideo|LoadAudio|VHS_LoadAudio)/i.test(cls)) {
+    if (/^(LoadImage|LoadImageMask|LoadVideo|VHS_LoadVideo|LoadAudio|VHS_LoadAudio|RH_LoadImage|RH_LoadVideo|RH_LoadAudio)/i.test(cls)) {
       return id;
     }
     const ins = isPlainObject(n.inputs) ? n.inputs : {};
@@ -1031,38 +1161,55 @@ function inferH3MediaSlotLabels(graph) {
     }
     return "";
   };
-  for (const node of Object.values(g)) {
+  for (const [nid, node] of Object.entries(g)) {
     if (!node || !isPlainObject(node.inputs)) continue;
     const cls = String(node.class_type || "");
     if (!/MiniMaxH3(ImageToVideo|ReferenceToVideo)/i.test(cls)) continue;
+    if (h3NodeId && String(nid) !== String(h3NodeId)) continue;
     for (const [field, val] of Object.entries(node.inputs)) {
       if (!isLink(val)) continue;
       const srcId = resolveSourceNodeId(val[0]);
       if (!srcId) continue;
       if (/MiniMaxH3ReferenceToVideo/i.test(cls)) {
-        const mImg = /^ref_image_(\d+)$/i.exec(field);
+        const mImg = /^(?:ref_images\.)?ref_image_(\d+)$/i.exec(field);
         if (mImg) {
-          labels.set(srcId, "参考图 " + (Number(mImg[1]) + 1));
+          const idx = Number(mImg[1]);
+          labels.set(srcId, "参考图 " + (idx + 1));
+          ranks.set(srcId, idx);
           continue;
         }
-        const mVid = /^ref_video_(\d+)$/i.exec(field);
+        const mVid = /^(?:ref_videos\.)?ref_video_(\d+)$/i.exec(field);
         if (mVid) {
-          labels.set(srcId, "参考视频 " + (Number(mVid[1]) + 1));
+          const idx = Number(mVid[1]);
+          labels.set(srcId, "参考视频 " + (idx + 1));
+          ranks.set(srcId, 1000 + idx);
           continue;
         }
-        const mAud = /^ref_audio_(\d+)$/i.exec(field);
+        const mAud = /^(?:ref_audios\.)?ref_audio_(\d+)$/i.exec(field);
         if (mAud) {
-          labels.set(srcId, "参考音频 " + (Number(mAud[1]) + 1));
+          const idx = Number(mAud[1]);
+          labels.set(srcId, "参考音频 " + (idx + 1));
+          ranks.set(srcId, 2000 + idx);
           continue;
         }
       }
       if (/MiniMaxH3ImageToVideo/i.test(cls)) {
-        if (field === "first_frame") labels.set(srcId, "首帧图像");
-        else if (field === "last_frame") labels.set(srcId, "末帧图像");
+        if (field === "first_frame") {
+          labels.set(srcId, "首帧图像");
+          ranks.set(srcId, 0);
+        } else if (field === "last_frame") {
+          labels.set(srcId, "末帧图像");
+          ranks.set(srcId, 1);
+        }
       }
     }
   }
-  return labels;
+  return { labels, ranks };
+}
+
+/** 根据下游 H3 节点连线推导 LoadImage / LoadVideo / LoadAudio 的语义化端口标签（如「参考图 1 / 首帧图像 / 末帧图像」） */
+function inferH3MediaSlotLabels(graph) {
+  return resolveH3MediaSourceInfo(graph).labels;
 }
 
 function scanGraph(graph, opts) {
@@ -1070,7 +1217,8 @@ function scanGraph(graph, opts) {
   const rules = Array.isArray(opts && opts.extraScanRules) && opts.extraScanRules.length
     ? opts.extraScanRules.concat(SCAN_RULES)
     : SCAN_RULES;
-  const semanticMediaLabels = inferH3MediaSlotLabels(g);
+  const h3Info = detectH3GraphKind(g);
+  const { labels: semanticMediaLabels, ranks: h3MediaRanks } = resolveH3MediaSourceInfo(g, h3Info.h3NodeId);
   const ids = Object.keys(g).sort((a, b) => (Number(a) - Number(b)) || String(a).localeCompare(String(b)));
   const candidates = [];
   const outputs = [];
@@ -1132,10 +1280,40 @@ function scanGraph(graph, opts) {
     }
   }
 
+  if (h3Info.h3Kind) {
+    const typeGroup = { image: 0, mask: 1, video: 2, audio: 3 };
+    const mediaCands = [];
+    const nonMediaPositions = [];
+    candidates.forEach((c, idx) => {
+      if (c && c.type in typeGroup) mediaCands.push(c);
+      else nonMediaPositions.push({ idx, c });
+    });
+    mediaCands.sort((a, b) => {
+      const ra = h3MediaRanks.has(a.nodeId) ? h3MediaRanks.get(a.nodeId) : 5000 + typeGroup[a.type] * 100;
+      const rb = h3MediaRanks.has(b.nodeId) ? h3MediaRanks.get(b.nodeId) : 5000 + typeGroup[b.type] * 100;
+      if (ra !== rb) return ra - rb;
+      return (Number(a.nodeId) - Number(b.nodeId)) || String(a.nodeId).localeCompare(String(b.nodeId));
+    });
+    const reordered = [];
+    let mi = 0;
+    let ni = 0;
+    for (let i = 0; i < candidates.length; i++) {
+      if (nonMediaPositions[ni] && nonMediaPositions[ni].idx === i) {
+        reordered.push(nonMediaPositions[ni++].c);
+      } else {
+        reordered.push(mediaCands[mi++]);
+      }
+    }
+    candidates.length = 0;
+    candidates.push(...reordered);
+  }
+
   const suggested = buildSuggestedParams(candidates);
   return {
     nodeCount: ids.length,
     classTypes: [...classTypeSet].sort(),
+    h3Kind: h3Info.h3Kind,
+    h3NodeId: h3Info.h3NodeId,
     candidates,
     suggested,
     seedFields,
@@ -1206,6 +1384,7 @@ function buildSuggestedParams(candidates) {
     let key = paramKeyFor(c);
     if (used.has(key)) key = key + "_" + stableHash(c.field, 4);
     used.add(key);
+    const isOpt = isOptionalPlaceholder(c.currentValue);
     const p = {
       key,
       label: paramLabelFor(c, candidates),
@@ -1213,8 +1392,9 @@ function buildSuggestedParams(candidates) {
       role: c.role,
       exposure: defaultExposureForType(c.type),
       source: { nodeId: String(c.nodeId), field: c.field },
-      defaultValue: c.currentValue == null ? "" : c.currentValue,
+      defaultValue: c.currentValue == null || isOpt ? "" : c.currentValue,
     };
+    if (isOpt) p.optional = true;
     if (c.dynamicPrefix) {
       p.source.dynamicPrefix = c.dynamicPrefix;
       p.source.dynamicZeroBased = !!c.dynamicZeroBased;
@@ -1308,19 +1488,20 @@ function normalizeParams(list, graph) {
     const nodeId = String(src.nodeId || "").trim();
     const field = String(src.field || "").trim();
     const isDynList = type === "image_list" || !!src.dynamicPrefix;
+    const isDynH3 = !!src.dynamicH3Ref;
     if (!nodeId || !field) {
       errors.push(at + "：source 需要 {nodeId, field}。");
     } else if (graph) {
       const node = graph[nodeId];
       if (!node) errors.push(at + "：图里不存在节点 " + nodeId + "。");
-      else if (!isDynList && (!isPlainObject(node.inputs) || !(field in node.inputs))) {
+      else if (!isDynList && !isDynH3 && (!isPlainObject(node.inputs) || !(field in node.inputs))) {
         errors.push(at + "：节点 " + nodeId + " 没有字段 " + field + "。");
       }
     }
 
     const label = normalizeTitle(raw.label) || (nodeId && field ? nodeId + "." + field : key);
     let defaultValue = raw.defaultValue;
-    if (graph && nodeId && field && !isDynList && graph[nodeId] && isPlainObject(graph[nodeId].inputs) && field in graph[nodeId].inputs) {
+    if (graph && nodeId && field && !isDynList && !isDynH3 && graph[nodeId] && isPlainObject(graph[nodeId].inputs) && field in graph[nodeId].inputs) {
       const cur = graph[nodeId].inputs[field];
       if (!isLink(cur)) defaultValue = cur;
     }
@@ -1331,6 +1512,7 @@ function normalizeParams(list, graph) {
     }
     const role = String(raw.role || "").trim();
     const exposure = raw.exposure === "panel" || raw.exposure === "port" ? raw.exposure : defaultExposureForType(type || "text");
+    const isOptDefault = isOptionalPlaceholder(defaultValue);
     const outParam = {
       key: key || "p_" + i,
       label,
@@ -1338,18 +1520,22 @@ function normalizeParams(list, graph) {
       role,
       exposure,
       source: { nodeId, field },
-      defaultValue: defaultValue == null ? (type === "image_list" ? [] : "") : defaultValue,
+      defaultValue: defaultValue == null || isOptDefault ? (type === "image_list" ? [] : "") : defaultValue,
     };
     if (src.dynamicPrefix) {
       outParam.source.dynamicPrefix = String(src.dynamicPrefix);
       outParam.source.dynamicZeroBased = !!src.dynamicZeroBased;
+    }
+    if (src.dynamicH3Ref) {
+      outParam.source.dynamicH3Ref = String(src.dynamicH3Ref);
+      outParam.optional = true;
     }
     if (Array.isArray(raw.options) && raw.options.length) outParam.options = raw.options.map(String);
     if (Number.isFinite(Number(raw.min))) outParam.min = Number(raw.min);
     if (Number.isFinite(Number(raw.max))) outParam.max = Number(raw.max);
     if (Number.isFinite(Number(raw.step))) outParam.step = Number(raw.step);
     if (raw.group) outParam.group = String(raw.group);
-    if (raw.optional) outParam.optional = true;
+    if (raw.optional || isOptDefault) outParam.optional = true;
     params.push(outParam);
   }
   return { ok: !errors.length, params, errors };
@@ -1414,7 +1600,7 @@ function paramSourceExists(graph, param) {
   const src = (param && param.source) || {};
   const node = graph && graph[String(src.nodeId || "")];
   if (!node || !isPlainObject(node.inputs)) return false;
-  if (param.type === "image_list" || src.dynamicPrefix) return true;
+  if (param.type === "image_list" || src.dynamicPrefix || src.dynamicH3Ref) return true;
   return String(src.field || "") in node.inputs;
 }
 
@@ -1433,9 +1619,16 @@ function syncParamsWithScan(params, graph, scan) {
   for (const p of normalizeParams(Array.isArray(params) ? params : [], null).params) {
     const q = { ...p };
     if (!paramSourceExists(graph, q)) q.stale = true;
-    else if (q.type !== "image_list" && !(q.source && q.source.dynamicPrefix)) {
+    else if (q.type !== "image_list" && !(q.source && (q.source.dynamicPrefix || q.source.dynamicH3Ref))) {
       const cur = graph[String(q.source.nodeId)].inputs[q.source.field];
-      if (!isLink(cur)) q.defaultValue = cur;
+      if (!isLink(cur)) {
+        if (isOptionalPlaceholder(cur)) {
+          q.defaultValue = "";
+          q.optional = true;
+        } else {
+          q.defaultValue = cur;
+        }
+      }
     }
     const candMatch = (s.candidates || []).find((c) => String(c.nodeId) === String(q.source.nodeId) && String(c.field) === String(q.source.field));
     if (candMatch) {
@@ -1455,6 +1648,7 @@ function syncParamsWithScan(params, graph, scan) {
     seenSource.add(src);
     let key = paramKeyFor(cand);
     if (kept.some((k) => k.key === key)) key = key + "_" + stableHash(cand.field, 4);
+    const isOpt = isOptionalPlaceholder(cand.currentValue);
     const p = {
       key,
       label: paramLabelFor(cand, s.candidates),
@@ -1462,8 +1656,9 @@ function syncParamsWithScan(params, graph, scan) {
       role: cand.role,
       exposure: defaultExposureForType(cand.type),
       source: { nodeId: String(cand.nodeId), field: cand.field },
-      defaultValue: cand.currentValue,
+      defaultValue: isOpt ? "" : cand.currentValue,
     };
+    if (isOpt) p.optional = true;
     if (cand.dynamicPrefix) {
       p.source.dynamicPrefix = cand.dynamicPrefix;
       p.source.dynamicZeroBased = !!cand.dynamicZeroBased;
@@ -1476,6 +1671,803 @@ function syncParamsWithScan(params, graph, scan) {
     added++;
   }
   return { params: kept, added, stale: kept.filter((k) => k.stale).length };
+}
+
+/* ───────────── ④.5 工作流自动修复与 MTNode 变量适配 ───────────── */
+
+/**
+ * 纯函数递归下降数学表达式求值器（无 eval / new Function）。
+ * 支持加减乘除、Python 语义取模（正余数）、幂(** / ^)、一元正负号，以及常用数学函数。
+ */
+function evalSafeMathExpr(expr, vars) {
+  const src = String(expr || "").trim();
+  if (!src || src.length > 512) return null;
+  const env = isPlainObject(vars) ? vars : {};
+  const tokens = [];
+  let i = 0;
+  while (i < src.length) {
+    const ch = src[i];
+    if (/\s/.test(ch)) {
+      i++;
+      continue;
+    }
+    if (/[0-9.]/.test(ch)) {
+      let end = i;
+      let sawDot = false;
+      while (end < src.length && (/[0-9]/.test(src[end]) || (src[end] === "." && !sawDot))) {
+        if (src[end] === ".") sawDot = true;
+        end++;
+      }
+      if (end < src.length && (src[end] === "e" || src[end] === "E")) {
+        let expEnd = end + 1;
+        if (src[expEnd] === "+" || src[expEnd] === "-") expEnd++;
+        if (/[0-9]/.test(src[expEnd] || "")) {
+          while (expEnd < src.length && /[0-9]/.test(src[expEnd])) expEnd++;
+          end = expEnd;
+        }
+      }
+      const num = Number(src.slice(i, end));
+      if (!Number.isFinite(num)) return null;
+      tokens.push({ t: "num", v: num });
+      i = end;
+      continue;
+    }
+    if (/[A-Za-z_]/.test(ch)) {
+      let end = i + 1;
+      while (end < src.length && /[A-Za-z0-9_]/.test(src[end])) end++;
+      tokens.push({ t: "id", v: src.slice(i, end) });
+      i = end;
+      continue;
+    }
+    if (ch === "*" && src[i + 1] === "*") {
+      tokens.push({ t: "op", v: "**" });
+      i += 2;
+      continue;
+    }
+    if ("+-*/%^(),".includes(ch)) {
+      tokens.push({ t: ch === "(" || ch === ")" || ch === "," ? ch : "op", v: ch });
+      i++;
+      continue;
+    }
+    return null;
+  }
+
+  let pos = 0;
+  const peek = () => tokens[pos] || null;
+  const next = () => tokens[pos++] || null;
+
+  function parseExpr() {
+    let left = parseTerm();
+    if (left == null) return null;
+    while (peek() && peek().t === "op" && (peek().v === "+" || peek().v === "-")) {
+      const op = next().v;
+      const right = parseTerm();
+      if (right == null) return null;
+      left = op === "+" ? left + right : left - right;
+    }
+    return Number.isFinite(left) ? left : null;
+  }
+
+  function parseTerm() {
+    let left = parsePower();
+    if (left == null) return null;
+    while (peek() && peek().t === "op" && (peek().v === "*" || peek().v === "/" || peek().v === "%")) {
+      const op = next().v;
+      const right = parsePower();
+      if (right == null) return null;
+      if (op === "*") left = left * right;
+      else if (op === "/") {
+        if (right === 0) return null;
+        left = left / right;
+      } else {
+        if (right === 0) return null;
+        left = ((left % right) + right) % right;
+      }
+    }
+    return Number.isFinite(left) ? left : null;
+  }
+
+  function parsePower() {
+    const base = parseUnary();
+    if (base == null) return null;
+    if (peek() && peek().t === "op" && (peek().v === "**" || peek().v === "^")) {
+      next();
+      const exp = parsePower();
+      if (exp == null) return null;
+      const res = Math.pow(base, exp);
+      return Number.isFinite(res) ? res : null;
+    }
+    return base;
+  }
+
+  function parseUnary() {
+    if (peek() && peek().t === "op" && (peek().v === "+" || peek().v === "-")) {
+      const op = next().v;
+      const v = parseUnary();
+      if (v == null) return null;
+      return op === "-" ? -v : v;
+    }
+    return parsePrimary();
+  }
+
+  function callMathFn(name, args) {
+    if (!args.length) return null;
+    const key = String(name || "").toLowerCase();
+    switch (key) {
+      case "max": return Math.max(...args);
+      case "min": return Math.min(...args);
+      case "round": return args.length === 1 ? Math.round(args[0]) : Number(args[0].toFixed(Math.max(0, Math.min(10, Math.round(args[1])))));
+      case "floor": return Math.floor(args[0]);
+      case "ceil": return Math.ceil(args[0]);
+      case "abs": return Math.abs(args[0]);
+      case "int": return Math.trunc(args[0]);
+      case "float": return args[0];
+      case "sqrt": return args[0] < 0 ? null : Math.sqrt(args[0]);
+      case "pow": return args.length >= 2 ? Math.pow(args[0], args[1]) : null;
+      case "clamp": return args.length >= 3 ? Math.max(args[1], Math.min(args[2], args[0])) : null;
+      default: return null;
+    }
+  }
+
+  function parsePrimary() {
+    const tk = peek();
+    if (!tk) return null;
+    if (tk.t === "num") {
+      next();
+      return tk.v;
+    }
+    if (tk.t === "(") {
+      next();
+      const v = parseExpr();
+      if (v == null || !peek() || peek().t !== ")") return null;
+      next();
+      return v;
+    }
+    if (tk.t === "id") {
+      next();
+      if (peek() && peek().t === "(") {
+        next();
+        const args = [];
+        if (peek() && peek().t !== ")") {
+          while (true) {
+            const av = parseExpr();
+            if (av == null) return null;
+            args.push(av);
+            if (peek() && peek().t === ",") {
+              next();
+              continue;
+            }
+            break;
+          }
+        }
+        if (!peek() || peek().t !== ")") return null;
+        next();
+        const res = callMathFn(tk.v, args);
+        return res != null && Number.isFinite(res) ? res : null;
+      }
+      if (Object.prototype.hasOwnProperty.call(env, tk.v)) {
+        const n = Number(env[tk.v]);
+        return Number.isFinite(n) ? n : null;
+      }
+      if (tk.v === "pi" || tk.v === "PI") return Math.PI;
+      if (tk.v === "e" || tk.v === "E") return Math.E;
+      return null;
+    }
+    return null;
+  }
+
+  const result = parseExpr();
+  if (result == null || pos !== tokens.length || !Number.isFinite(result)) return null;
+  return result;
+}
+
+function collectGraphLinkCounts(graph) {
+  const counts = new Map();
+  for (const node of Object.values(graph)) {
+    if (!node || !isPlainObject(node.inputs)) continue;
+    for (const val of Object.values(node.inputs)) {
+      if (!isLink(val)) continue;
+      const src = String(val[0]);
+      counts.set(src, (counts.get(src) || 0) + 1);
+    }
+  }
+  return counts;
+}
+
+function pickInputVal(inputs, keys, fallback) {
+  if (!isPlainObject(inputs)) return fallback;
+  for (const k of keys) {
+    if (Object.prototype.hasOwnProperty.call(inputs, k) && inputs[k] != null && !isLink(inputs[k])) {
+      return inputs[k];
+    }
+  }
+  return fallback;
+}
+
+function isDeadMediaRef(rawVal, installedInputs) {
+  if (rawVal == null) return true;
+  if (isLink(rawVal)) return false;
+  if (isOptionalPlaceholder(rawVal)) return false;
+  const s = String(rawVal).trim();
+  if (!s) return true;
+  if (/[\\/]/.test(s) || /^[A-Za-z]:/.test(s) || /^https?:\/\//i.test(s)) return true;
+  if (/^[0-9a-f]{24,}\.[a-z0-9]{2,6}$/i.test(s)) return true;
+  if (/(runninghub|clipspace|comfyui_temp)/i.test(s) || /^example\.(png|jpg|jpeg|webp)$/i.test(s)) return true;
+  if (installedInputs instanceof Set && installedInputs.size >= 0 && !installedInputs.has(path.basename(s))) return true;
+  return false;
+}
+
+function computeResolutionSelectorDims(inputs) {
+  const ins = isPlainObject(inputs) ? inputs : {};
+  const multiple = Math.max(1, Number(ins.multiple) || 16);
+  const wDirect = Number(ins.width);
+  const hDirect = Number(ins.height);
+  const ratioStr = String(ins.aspect_ratio || ins.ratio || "");
+  const mRatio = /(\d+(?:\.\d+)?)\s*[:x×]\s*(\d+(?:\.\d+)?)/i.exec(ratioStr);
+  const mp = Number(ins.megapixels);
+  if (mRatio && Number.isFinite(mp) && mp > 0) {
+    const rw = Number(mRatio[1]);
+    const rh = Number(mRatio[2]);
+    if (rw > 0 && rh > 0) {
+      const total = mp * 1_000_000;
+      const hIdeal = Math.sqrt((total * rh) / rw);
+      const wIdeal = (hIdeal * rw) / rh;
+      const w = Math.max(multiple, Math.round(wIdeal / multiple) * multiple);
+      const h = Math.max(multiple, Math.round(hIdeal / multiple) * multiple);
+      return [w, h];
+    }
+  }
+  if (Number.isFinite(wDirect) && wDirect > 0 && Number.isFinite(hDirect) && hDirect > 0) {
+    return [Math.round(wDirect), Math.round(hDirect)];
+  }
+  return null;
+}
+
+/**
+ * 将外部 / RunningHub / 含常量与预览噪声的工作流自动修复为 MTNode 兼容格式：
+ *  1. 转换第三方/RunningHub 加载器为标准 LoadImage / LoadImageMask / LoadAudio / LoadVideo（必要时自动补 GetVideoComponents 桥接）
+ *  2. 将固定路径、外网 URL、哈希临时文件名或本地不存在的素材替换为可选端口占位，使画布端子可干净覆盖或留空裁剪
+ *  3. 内联纯文本包装节点，并把 ResolutionSelector、静态 ComfyMathExpression 及数值常量包装节点解包为目标节点标量变量，让画布能调节分辨率/时长/帧率/步数/种子等参数
+ *  4. 升级缺失或非标准输出节点（如 VHS_VideoCombine -> CreateVideo + SaveVideo；孤立 PreviewImage -> SaveImage；移除多余 Preview）
+ *  5. 修复常见兼容默认值（如本地无 taeh3.safetensors 时将 ModelPreviewOverrideKJ.tiny_vae 重置为 none）
+ *
+ * @param {object} graph API 格式工作流图
+ * @param {object} [opts]
+ * @returns {{ graph: object, changed: boolean, repairs: Array<{kind: string, nodeId: string, text: string}>, scan: object, mappedPorts: object }}
+ */
+function repairWorkflowForMTNode(graph, opts) {
+  const o = isPlainObject(opts) ? opts : {};
+  const g = cloneGraph(isPlainObject(graph) ? graph : {});
+  const repairs = [];
+  const addRepair = (kind, nodeId, text) => repairs.push({ kind, nodeId: String(nodeId || ""), text });
+
+  const missingSet = new Set(
+    Array.isArray(o.missingNodes)
+      ? o.missingNodes.map((x) => String((x && x.classType) || x || "").trim()).filter(Boolean)
+      : [],
+  );
+  const missingWeightSet = new Set(
+    Array.isArray(o.missingWeights)
+      ? o.missingWeights.map((x) => String((x && (x.value || x.expectedName)) || x || "").trim().toLowerCase()).filter(Boolean)
+      : [],
+  );
+  const installedInputs = o.installedInputs instanceof Set
+    ? o.installedInputs
+    : Array.isArray(o.installedInputs)
+      ? new Set(o.installedInputs.map((x) => String(x || "")))
+      : null;
+  let installedWeightNames = null;
+  if (o.installedWeights instanceof Set) {
+    installedWeightNames = new Set(Array.from(o.installedWeights).map((s) => String(s || "").toLowerCase()));
+  } else if (isPlainObject(o.installedWeights)) {
+    installedWeightNames = new Set();
+    for (const arr of Object.values(o.installedWeights)) {
+      if (!Array.isArray(arr)) continue;
+      for (const item of arr) {
+        const nm = typeof item === "string" ? item : item && (item.name || item.file);
+        if (nm) installedWeightNames.add(path.basename(String(nm)).toLowerCase());
+      }
+    }
+  }
+
+  /* ── 1. 第三方 / RunningHub 输入加载器标准化 ── */
+  const EXT_IMAGE_RE = /^(RH_LoadImage|LoadImageFromURL|LoadImageBase64|LoadImageOutput|LoadImageKJ|VHS_LoadImagePath|ImageLoad|EasyLoadImage|LoadImageResize)$/i;
+  const EXT_MASK_RE = /^(RH_LoadImageMask|LoadMask)$/i;
+  const EXT_AUDIO_RE = /^(RH_LoadAudio|VHS_LoadAudio|VHS_LoadAudioUpload|LoadAudioPath|AudioLoad)$/i;
+  const EXT_VIDEO_RE = /^(RH_LoadVideo|VHS_LoadVideo|VHS_LoadVideoPath|VHS_LoadVideoFFmpeg|LoadVideoPath)$/i;
+
+  for (const [id, node] of Object.entries(g)) {
+    if (!node || !isPlainObject(node.inputs)) continue;
+    const cls = String(node.class_type || "");
+    const ins = node.inputs;
+    if (EXT_IMAGE_RE.test(cls)) {
+      const imgVal = pickInputVal(ins, ["image", "img", "url", "image_url", "input_image", "image_path", "file", "filename"], "");
+      node.class_type = "LoadImage";
+      node.inputs = { image: imgVal, upload: "image" };
+      addRepair("loader", id, `节点 #${id}（${cls}）已转换为标准 LoadImage 输入端`);
+    } else if (EXT_MASK_RE.test(cls)) {
+      const maskVal = pickInputVal(ins, ["image", "mask", "file", "filename"], "");
+      node.class_type = "LoadImageMask";
+      node.inputs = { image: maskVal, channel: String(ins.channel || "alpha") };
+      addRepair("loader", id, `节点 #${id}（${cls}）已转换为标准 LoadImageMask 输入端`);
+    } else if (EXT_AUDIO_RE.test(cls)) {
+      const audVal = pickInputVal(ins, ["audio", "audio_file", "file", "filename", "audio_path", "input_audio"], "");
+      node.class_type = "LoadAudio";
+      node.inputs = { audio: audVal };
+      addRepair("loader", id, `节点 #${id}（${cls}）已转换为标准 LoadAudio 输入端`);
+    } else if (EXT_VIDEO_RE.test(cls)) {
+      let feedsRawVideo = false;
+      let feedsImagesOrAudio = false;
+      for (const target of Object.values(g)) {
+        if (!target || !isPlainObject(target.inputs)) continue;
+        for (const [f, v] of Object.entries(target.inputs)) {
+          if (!isLink(v) || String(v[0]) !== id) continue;
+          if (/ref_video_|^video$/i.test(f) || /GetVideoComponents/i.test(String(target.class_type || ""))) {
+            feedsRawVideo = true;
+          } else {
+            feedsImagesOrAudio = true;
+          }
+        }
+      }
+      if (/^RH_LoadVideo|LoadVideoPath/i.test(cls) || missingSet.has(cls) || feedsRawVideo || (!o.keepInstalledVhs && /VHS_LoadVideo/i.test(cls))) {
+        const vidVal = pickInputVal(ins, ["video", "file", "video_path", "input_video", "filename"], "");
+        node.class_type = "LoadVideo";
+        node.inputs = { file: vidVal };
+        if (feedsImagesOrAudio && /VHS_LoadVideo/i.test(cls)) {
+          const gvcId = nextFreeNumericNodeId(g);
+          g[gvcId] = {
+            class_type: "GetVideoComponents",
+            inputs: { video: [id, 0] },
+            _meta: { title: "视频拆分" },
+          };
+          for (const target of Object.values(g)) {
+            if (!target || !isPlainObject(target.inputs) || target === g[gvcId]) continue;
+            for (const [f, v] of Object.entries(target.inputs)) {
+              if (!isLink(v) || String(v[0]) !== id) continue;
+              if (/ref_video_|^video$/i.test(f) || /GetVideoComponents/i.test(String(target.class_type || ""))) continue;
+              const slot = Number(v[1]) || 0;
+              if (slot === 0) target.inputs[f] = [gvcId, 0];
+              else if (slot === 2) target.inputs[f] = [gvcId, 1];
+            }
+          }
+        }
+        addRepair("loader", id, `节点 #${id}（${cls}）已转换为标准 LoadVideo 输入端`);
+      }
+    }
+  }
+
+  /* ── 2. 清理固定/外部/不存在的素材文件名，使端口可在画布作为变量输入 ── */
+  let imgIdx = 0;
+  let maskIdx = 0;
+  let audIdx = 0;
+  let vidIdx = 0;
+  for (const id of Object.keys(g).sort((a, b) => (Number(a) - Number(b)) || a.localeCompare(b))) {
+    const node = g[id];
+    if (!node || !isPlainObject(node.inputs)) continue;
+    const cls = String(node.class_type || "");
+    if (/^LoadImage$/i.test(cls) && !isLink(node.inputs.image)) {
+      if (isDeadMediaRef(node.inputs.image, installedInputs)) {
+        const oldVal = String(node.inputs.image || "").trim();
+        node.inputs.image = `__optional_img_${imgIdx++}__`;
+        addRepair("media_port", id, `图像输入 #${id}${oldVal ? `（原固定文件 ${path.basename(oldVal).slice(0, 24)}）` : ""} 已转为画布可变端口`);
+      }
+    } else if (/^LoadImageMask$/i.test(cls) && !isLink(node.inputs.image)) {
+      if (isDeadMediaRef(node.inputs.image, installedInputs)) {
+        node.inputs.image = `__optional_mask_${maskIdx++}__`;
+        addRepair("media_port", id, `蒙版输入 #${id} 已转为画布可变端口`);
+      }
+    } else if (/^LoadAudio$/i.test(cls) && !isLink(node.inputs.audio)) {
+      if (isDeadMediaRef(node.inputs.audio, installedInputs)) {
+        node.inputs.audio = `__optional_aud_${audIdx++}__`;
+        addRepair("media_port", id, `音频输入 #${id} 已转为画布可变端口`);
+      }
+    } else if (/^LoadVideo$/i.test(cls) && !isLink(node.inputs.file)) {
+      if (isDeadMediaRef(node.inputs.file, installedInputs)) {
+        node.inputs.file = `__optional_vid_${vidIdx++}__`;
+        addRepair("media_port", id, `视频输入 #${id} 已转为画布可变端口`);
+      }
+    }
+  }
+
+  /* ── 3. 内联文本包装 + 解包常量/分辨率/数学计算节点，暴露标量参数为画布变量 ── */
+  const TEXT_WRAPPER_RE = /^(PrimitiveString|PrimitiveStringMultiline|CR Prompt Text|Text Multiline|String Literal|StringLiteral|easy string|JWString)$/i;
+  const SCALAR_WRAPPER_RE = /^(PrimitiveInt|PrimitiveFloat|INTConstant|FloatConstant|Seed \(rgthree\)|CR Seed|ImpactInt|easy int|easy float|easy seed|Number|Int|Float)$/i;
+  const INT_TARGET_FIELD_RE = /^(length|frames|num_frames|video_length|frame_count|width|height|steps|fps|frame_rate|seed|noise_seed|batch_size|bit_depth)$/i;
+
+  const unwrappedHelperIds = new Set();
+  for (let pass = 0; pass < 4; pass++) {
+    let passChanged = false;
+    for (const [id, node] of Object.entries(g)) {
+      if (!node || !isPlainObject(node.inputs)) continue;
+      const cls = String(node.class_type || "");
+      const ins = node.inputs;
+
+      if (/ResolutionSelector/i.test(cls)) {
+        if (Object.values(ins).some(isLink)) continue;
+        const dims = computeResolutionSelectorDims(ins);
+        if (!dims) continue;
+        let touched = 0;
+        for (const target of Object.values(g)) {
+          if (!target || !isPlainObject(target.inputs)) continue;
+          for (const [f, v] of Object.entries(target.inputs)) {
+            if (!isLink(v) || String(v[0]) !== id) continue;
+            const slot = Number(v[1]) || 0;
+            if (slot === 0 || slot === 1) {
+              target.inputs[f] = slot === 0 ? dims[0] : dims[1];
+              touched++;
+            }
+          }
+        }
+        if (touched) {
+          unwrappedHelperIds.add(id);
+          passChanged = true;
+          addRepair("unwrap_param", id, `分辨率选择器 #${id} 已解包为标量宽高（${dims[0]}×${dims[1]}），可在 H3 节点中直接调节`);
+        }
+        continue;
+      }
+
+      if (/ComfyMathExpression|MathExpression/i.test(cls)) {
+        if (Object.values(ins).some(isLink)) continue;
+        const expr = typeof ins.expression === "string" ? ins.expression : "";
+        if (!expr.trim()) continue;
+        const vars = {};
+        for (const [k, v] of Object.entries(ins)) {
+          if (k === "expression") continue;
+          if (k === "values" && isPlainObject(v)) {
+            for (const [vk, vv] of Object.entries(v)) {
+              const nv = Number(vv);
+              if (Number.isFinite(nv)) vars[vk] = nv;
+            }
+          } else if (k.startsWith("values.")) {
+            const nv = Number(v);
+            if (Number.isFinite(nv)) vars[k.slice(7)] = nv;
+          } else {
+            const nv = Number(v);
+            if (Number.isFinite(nv)) vars[k] = nv;
+          }
+        }
+        const computed = evalSafeMathExpr(expr, vars);
+        if (computed == null) continue;
+        let touched = 0;
+        const intVal = Math.round(computed);
+        for (const target of Object.values(g)) {
+          if (!target || !isPlainObject(target.inputs)) continue;
+          for (const [f, v] of Object.entries(target.inputs)) {
+            if (!isLink(v) || String(v[0]) !== id) continue;
+            const slot = Number(v[1]) || 0;
+            target.inputs[f] = (slot === 0 || INT_TARGET_FIELD_RE.test(f)) ? intVal : computed;
+            touched++;
+          }
+        }
+        if (touched) {
+          unwrappedHelperIds.add(id);
+          passChanged = true;
+          addRepair("unwrap_param", id, `数学表达式 #${id} 已静态求值解包（${intVal}），时长/数值参数已转为可直接调节的变量`);
+        }
+        continue;
+      }
+
+      if (SCALAR_WRAPPER_RE.test(cls)) {
+        if (Object.values(ins).some(isLink)) continue;
+        const rawNum = pickInputVal(ins, ["value", "int", "float", "number", "seed", "Number", "a"], undefined);
+        const num = Number(rawNum);
+        if (rawNum == null || rawNum === "" || !Number.isFinite(num)) continue;
+        let touched = 0;
+        for (const target of Object.values(g)) {
+          if (!target || !isPlainObject(target.inputs)) continue;
+          for (const [f, v] of Object.entries(target.inputs)) {
+            if (!isLink(v) || String(v[0]) !== id) continue;
+            target.inputs[f] = INT_TARGET_FIELD_RE.test(f) ? Math.round(num) : num;
+            touched++;
+          }
+        }
+        if (touched) {
+          unwrappedHelperIds.add(id);
+          passChanged = true;
+          addRepair("unwrap_param", id, `数值常量节点 #${id}（${cls}=${num}）已内联为可调变量参数`);
+        }
+        continue;
+      }
+
+      if (TEXT_WRAPPER_RE.test(cls)) {
+        if (Object.values(ins).some(isLink)) continue;
+        const rawTxt = pickInputVal(ins, ["text", "string", "value", "prompt"], undefined);
+        if (typeof rawTxt !== "string") continue;
+        let touched = 0;
+        let blocked = false;
+        for (const target of Object.values(g)) {
+          if (!target || !isPlainObject(target.inputs)) continue;
+          for (const [f, v] of Object.entries(target.inputs)) {
+            if (!isLink(v) || String(v[0]) !== id) continue;
+            if (/^(prompt|text|positive|negative|caption|string|description)$/i.test(f)) {
+              target.inputs[f] = rawTxt;
+              touched++;
+            } else {
+              blocked = true;
+            }
+          }
+        }
+        if (touched && !blocked) {
+          unwrappedHelperIds.add(id);
+          passChanged = true;
+          addRepair("unwrap_text", id, `文本包装节点 #${id}（${cls}）已内联到下游提示词参数`);
+        }
+      }
+    }
+    const counts = collectGraphLinkCounts(g);
+    for (const hid of unwrappedHelperIds) {
+      if (g[hid] && !counts.get(hid)) {
+        delete g[hid];
+        passChanged = true;
+      }
+    }
+    if (!passChanged) break;
+  }
+
+  /* ── 4. 清理仅展示类孤立辅助节点与多余预览，并升级输出节点 ── */
+  const DISPLAY_SINK_RE = /^(PreviewAny|ShowText|ShowText\|pysssss|Display Int|Display Text|DisplayAny|Note)$/i;
+  const countsAfterUnwrap = collectGraphLinkCounts(g);
+  for (const [id, node] of Object.entries(g)) {
+    if (!node) continue;
+    const cls = String(node.class_type || "");
+    if (DISPLAY_SINK_RE.test(cls) && !countsAfterUnwrap.get(id)) {
+      delete g[id];
+      addRepair("strip_noise", id, `已清理无下游依赖的展示节点 #${id}（${cls}）`);
+    }
+  }
+
+  const REAL_SAVE_RE = /(SaveVideo|SaveAnimated|SaveImage|SaveAudio|SaveWebM|SaveGIF|Save3D|VideoCombine|SaveTensor|StoreVideo)/i;
+  for (const [id, node] of Object.entries(g)) {
+    if (!node || !isPlainObject(node.inputs)) continue;
+    const cls = String(node.class_type || "");
+    const ins = node.inputs;
+    if (/^VHS_VideoCombine$/i.test(cls) && (missingSet.has(cls) || o.upgradeVhs !== false)) {
+      const cvId = nextFreeNumericNodeId(g);
+      const fpsVal = Number(pickInputVal(ins, ["frame_rate", "fps"], 24));
+      const cvInputs = {
+        images: ins.images,
+        fps: Number.isFinite(fpsVal) && fpsVal > 0 ? fpsVal : 24,
+        bit_depth: Number.isFinite(Number(ins.bit_depth)) ? Number(ins.bit_depth) : 8,
+      };
+      if (isLink(ins.audio)) cvInputs.audio = ins.audio;
+      g[cvId] = {
+        class_type: "CreateVideo",
+        inputs: cvInputs,
+        _meta: { title: "合成视频" },
+      };
+      node.class_type = "SaveVideo";
+      node.inputs = {
+        video: [cvId, 0],
+        filename_prefix: String(pickInputVal(ins, ["filename_prefix"], "mtnode_out") || "mtnode_out"),
+        format: "auto",
+        codec: "auto",
+      };
+      addRepair("output", id, `输出节点 #${id}（VHS_VideoCombine）已升级为内置 CreateVideo + SaveVideo，帧率 (${cvInputs.fps}) 与编码已对齐变量`);
+    } else if (/^RH_SaveVideo$/i.test(cls)) {
+      node.class_type = "SaveVideo";
+      node.inputs = {
+        video: ins.video || ins.images,
+        filename_prefix: String(pickInputVal(ins, ["filename_prefix"], "mtnode_out") || "mtnode_out"),
+        format: String(ins.format || "auto"),
+        codec: String(ins.codec || "auto"),
+      };
+      addRepair("output", id, `输出节点 #${id}（${cls}）已升级为标准 SaveVideo`);
+    } else if (/^RH_SaveImage$/i.test(cls)) {
+      node.class_type = "SaveImage";
+      node.inputs = {
+        images: ins.images || ins.image,
+        filename_prefix: String(pickInputVal(ins, ["filename_prefix"], "mtnode_out") || "mtnode_out"),
+      };
+      addRepair("output", id, `输出节点 #${id}（${cls}）已升级为标准 SaveImage`);
+    } else if (/^RH_SaveAudio$/i.test(cls)) {
+      node.class_type = "SaveAudio";
+      node.inputs = {
+        audio: ins.audio,
+        filename_prefix: String(pickInputVal(ins, ["filename_prefix"], "mtnode_out") || "mtnode_out"),
+      };
+      addRepair("output", id, `输出节点 #${id}（${cls}）已升级为标准 SaveAudio`);
+    }
+  }
+
+  const hasRealSaveOutput = Object.values(g).some(
+    (n) => n && REAL_SAVE_RE.test(String(n.class_type || "")) && !/^Preview/i.test(String(n.class_type || "")),
+  );
+  for (const [id, node] of Object.entries(g)) {
+    if (!node) continue;
+    const cls = String(node.class_type || "");
+    if (/^(PreviewImage|SaveImageWebsocket)$/i.test(cls)) {
+      const usedCount = collectGraphLinkCounts(g).get(id) || 0;
+      if (hasRealSaveOutput && !usedCount) {
+        delete g[id];
+        addRepair("strip_noise", id, `已清理仅预览节点 #${id}（${cls}）`);
+      } else if (!hasRealSaveOutput && /^PreviewImage$/i.test(cls) && node.inputs && isLink(node.inputs.images)) {
+        node.class_type = "SaveImage";
+        node.inputs = { images: node.inputs.images, filename_prefix: "mtnode_out" };
+        addRepair("output", id, `唯一预览节点 #${id}（PreviewImage）已升级为 SaveImage 产物输出`);
+      }
+    }
+  }
+
+  /* ── 5. 常见组件默认值兼容性修复 ── */
+  for (const [id, node] of Object.entries(g)) {
+    if (!node || !isPlainObject(node.inputs)) continue;
+    const cls = String(node.class_type || "");
+    const ins = node.inputs;
+    if (/^ModelPreviewOverrideKJ$/i.test(cls)) {
+      const tv = String(ins.tiny_vae || "").trim();
+      if (tv && tv.toLowerCase() !== "none") {
+        const tvBase = path.basename(tv).toLowerCase();
+        const missingHere = missingWeightSet.has(tvBase) || (installedWeightNames && !installedWeightNames.has(tvBase));
+        if (missingHere) {
+          ins.tiny_vae = "none";
+          addRepair("compat", id, `预览覆盖节点 #${id} 的缺失轻量 VAE（${tv}）已重置为 none`);
+        }
+      }
+    } else if (/^BlockSparseAttention$/i.test(cls)) {
+      const obj = isPlainObject(o.objectInfo) ? o.objectInfo[cls] : null;
+      const allowed = obj && obj.input && obj.input.required && Array.isArray(obj.input.required.dense_blocks) && Array.isArray(obj.input.required.dense_blocks[0])
+        ? obj.input.required.dense_blocks[0]
+        : null;
+      if (allowed && allowed.length && ins.dense_blocks != null && !allowed.includes(ins.dense_blocks)) {
+        const oldVal = ins.dense_blocks;
+        ins.dense_blocks = allowed.includes("Sol-Attn (adaptive tau)") ? "Sol-Attn (adaptive tau)" : allowed[0];
+        addRepair("compat", id, `注意力节点 #${id} 的不兼容选项 ${oldVal} 已调整为 ${ins.dense_blocks}`);
+      }
+    }
+  }
+
+  /* ── 6. H3 节点输入端对齐内置 R2V（图/视/音参考）与 FL2VA（首末帧） ── */
+  if (o.alignH3Refs !== false) {
+    const clampInt = (val, lo, hi, fallback) => {
+      const n = Number(val);
+      return Number.isFinite(n) ? Math.max(lo, Math.min(hi, Math.round(n))) : fallback;
+    };
+    const targetImgCount = clampInt(o.r2vRefImages, 0, 20, 9);
+    const targetVidCount = clampInt(o.r2vRefVideos, 0, 6, 3);
+    const targetAudCount = clampInt(o.r2vRefAudios, 0, 6, 3);
+
+    for (const [h3Id, h3Node] of Object.entries(g)) {
+      if (!h3Node || !isPlainObject(h3Node.inputs)) continue;
+      const h3Cls = String(h3Node.class_type || "");
+      const ins = h3Node.inputs;
+
+      if (/MiniMaxH3ReferenceToVideo/i.test(h3Cls)) {
+        /* 6a. 扁平化 V3 嵌套键（ref_images.ref_image_k → ref_image_k 等），兼容 10+ 路而不触发 Autogrow 上限 */
+        let flattened = 0;
+        for (const [dottedPrefix, flatPrefix] of [
+          ["ref_images.", "ref_image_"],
+          ["ref_videos.", "ref_video_"],
+          ["ref_video_audios.", "ref_video_audio_"],
+          ["ref_audios.", "ref_audio_"],
+        ]) {
+          for (const k of Object.keys(ins)) {
+            if (!k.startsWith(dottedPrefix)) continue;
+            const flatKey = k.slice(dottedPrefix.length);
+            if (!flatKey.startsWith(flatPrefix)) continue;
+            if (!(flatKey in ins)) ins[flatKey] = ins[k];
+            delete ins[k];
+            flattened++;
+          }
+        }
+        const added = { img: 0, vid: 0, aud: 0 };
+        for (let k = 0; k < targetImgCount; k++) {
+          const fk = "ref_image_" + k;
+          if (isLink(ins[fk])) continue;
+          const lid = nextFreeNumericNodeId(g);
+          g[lid] = {
+            class_type: "LoadImage",
+            inputs: { image: `__optional_r2v_img_${k}__`, upload: "image" },
+            _meta: { title: "参考图 " + (k + 1) },
+          };
+          ins[fk] = [lid, 0];
+          added.img++;
+        }
+        for (let k = 0; k < targetVidCount; k++) {
+          const fk = "ref_video_" + k;
+          if (isLink(ins[fk])) continue;
+          const vn = nextFreeNumericNodeId(g);
+          g[vn] = {
+            class_type: "LoadVideo",
+            inputs: { file: `__optional_r2v_vid_${k}__` },
+            _meta: { title: "参考视频 " + (k + 1) },
+          };
+          const gn = nextFreeNumericNodeId(g);
+          g[gn] = {
+            class_type: "GetVideoComponents",
+            inputs: { video: [vn, 0] },
+            _meta: { title: "参考视频拆分 " + (k + 1) },
+          };
+          ins[fk] = [gn, 0];
+          ins["ref_video_audio_" + k] = [gn, 1];
+          added.vid++;
+        }
+        for (let k = 0; k < targetAudCount; k++) {
+          const fk = "ref_audio_" + k;
+          if (isLink(ins[fk])) continue;
+          const an = nextFreeNumericNodeId(g);
+          g[an] = {
+            class_type: "LoadAudio",
+            inputs: { audio: `__optional_r2v_aud_${k}__` },
+            _meta: { title: "参考音频 " + (k + 1) },
+          };
+          ins[fk] = [an, 0];
+          added.aud++;
+        }
+        if (flattened || added.img || added.vid || added.aud) {
+          addRepair(
+            "h3_r2v_align",
+            h3Id,
+            `已按内置 R2V 对齐工作流 #${h3Id} 参考端子（补充参考图 ${added.img} 路 · 参考视频 ${added.vid} 路 · 参考音频 ${added.aud} 路` +
+              (flattened ? ` · 扁平化 ${flattened} 组 V3 槽位` : "") +
+              "）",
+          );
+        }
+      } else if (/MiniMaxH3ImageToVideo/i.test(h3Cls)) {
+        const addedFrames = [];
+        if (!isLink(ins.first_frame)) {
+          const fn = nextFreeNumericNodeId(g);
+          g[fn] = {
+            class_type: "LoadImage",
+            inputs: { image: "__optional_first_frame__", upload: "image" },
+            _meta: { title: "首帧图像" },
+          };
+          const sn = nextFreeNumericNodeId(g);
+          g[sn] = {
+            class_type: "ImageScale",
+            inputs: {
+              image: [fn, 0],
+              upscale_method: "lanczos",
+              width: Number(ins.width) || 1280,
+              height: Number(ins.height) || 704,
+              crop: "center",
+            },
+            _meta: { title: "首帧等比裁切" },
+          };
+          ins.first_frame = [sn, 0];
+          addedFrames.push("首帧图像");
+        }
+        if (!isLink(ins.last_frame)) {
+          const ln = nextFreeNumericNodeId(g);
+          g[ln] = {
+            class_type: "LoadImage",
+            inputs: { image: "__optional_last_frame__", upload: "image" },
+            _meta: { title: "末帧图像" },
+            };
+          ins.last_frame = [ln, 0];
+          addedFrames.push("末帧图像");
+        }
+        if (addedFrames.length) {
+          addRepair("h3_fl2va_align", h3Id, `已按内置首尾帧模式补全 #${h3Id} 端口：${addedFrames.join(" + ")}`);
+        }
+      }
+    }
+  }
+
+  const changed = repairs.length > 0 || JSON.stringify(g) !== JSON.stringify(graph);
+  const scan = scanGraph(g, { extraScanRules: o.extraScanRules });
+  const suggestedParams = normalizeParams(scan.suggested || [], g).params;
+  const mappedPorts = {
+    mediaInputs: suggestedParams
+      .filter((p) => p.exposure === "port" || p.type === "image" || p.type === "mask" || p.type === "video" || p.type === "audio" || p.type === "image_list")
+      .map((p) => ({ key: p.key, label: p.label, type: p.type, optional: !!p.optional, nodeId: p.source && p.source.nodeId })),
+    params: suggestedParams
+      .filter((p) => p.exposure !== "port" && p.type !== "image" && p.type !== "mask" && p.type !== "video" && p.type !== "audio" && p.type !== "image_list")
+      .map((p) => ({ key: p.key, label: p.label, type: p.type, role: p.role || "", defaultValue: p.defaultValue, nodeId: p.source && p.source.nodeId })),
+    outputs: (scan.outputs || []).map((out) => ({
+      nodeId: out.nodeId,
+      classType: out.classType,
+      outputKind: out.outputKind,
+    })),
+  };
+
+  return {
+    graph: g,
+    changed,
+    repairs,
+    scan,
+    suggestedParams,
+    mappedPorts,
+  };
 }
 
 /* ───────────── ⑤ 注入映射 applyMapping ───────────── */
@@ -1519,15 +2511,22 @@ function pruneUnusedMediaNode(graph, mediaNodeId) {
   }
 }
 
-/** 紧缩 R2V 多参考槽号：裁剪掉未接的 ref_image_k / ref_audio_k / ref_video_k 后重排为连续 0..N，避免跳号 */
+/** 紧缩 R2V 多参考槽号：支持扁平 (ref_image_k) 与 V3 嵌套 (ref_images.ref_image_k) 重排为连续 0..N，避免跳号 */
 function compactH3RefInputs(graph) {
   for (const node of Object.values(isPlainObject(graph) ? graph : {})) {
     if (!node || !isPlainObject(node.inputs)) continue;
     if (!/MiniMaxH3ReferenceToVideo/i.test(String(node.class_type || ""))) continue;
-    for (const prefix of ["ref_image_", "ref_audio_"]) {
+    for (const [subPrefix, prefix] of [
+      ["", "ref_image_"],
+      ["ref_images.", "ref_image_"],
+      ["", "ref_audio_"],
+      ["ref_audios.", "ref_audio_"],
+    ]) {
       const pairs = [];
       for (const k of Object.keys(node.inputs)) {
-        const m = new RegExp("^" + prefix + "(\\d+)$", "i").exec(k);
+        if (subPrefix ? !k.startsWith(subPrefix) : k.includes(".")) continue;
+        const tail = subPrefix ? k.slice(subPrefix.length) : k;
+        const m = new RegExp("^" + prefix + "(\\d+)$", "i").exec(tail);
         if (!m) continue;
         pairs.push({ idx: Number(m[1]), key: k, val: node.inputs[k] });
       }
@@ -1535,31 +2534,40 @@ function compactH3RefInputs(graph) {
       pairs.sort((a, b) => a.idx - b.idx);
       for (const p of pairs) delete node.inputs[p.key];
       pairs.forEach((p, newIdx) => {
-        node.inputs[prefix + newIdx] = p.val;
+        node.inputs[subPrefix + prefix + newIdx] = p.val;
       });
     }
-    const vidPairs = [];
-    for (const k of Object.keys(node.inputs)) {
-      const m = /^ref_video_(\d+)$/i.exec(k);
-      if (!m) continue;
-      const oldIdx = Number(m[1]);
-      vidPairs.push({
-        idx: oldIdx,
-        key: k,
-        val: node.inputs[k],
-        audKey: "ref_video_audio_" + oldIdx,
-        audVal: node.inputs["ref_video_audio_" + oldIdx],
-      });
-    }
-    if (vidPairs.length) {
-      vidPairs.sort((a, b) => a.idx - b.idx);
+    for (const [vidSub, audSub] of [
+      ["", ""],
+      ["ref_videos.", "ref_video_audios."],
+    ]) {
+      const vidPairs = [];
       for (const k of Object.keys(node.inputs)) {
-        if (/^ref_video_(?:audio_)?\d+$/i.test(k)) delete node.inputs[k];
+        if (vidSub ? !k.startsWith(vidSub) : k.includes(".")) continue;
+        const tail = vidSub ? k.slice(vidSub.length) : k;
+        const m = /^ref_video_(\d+)$/i.exec(tail);
+        if (!m) continue;
+        const oldIdx = Number(m[1]);
+        const audKey = audSub + "ref_video_audio_" + oldIdx;
+        vidPairs.push({
+          idx: oldIdx,
+          key: k,
+          val: node.inputs[k],
+          audVal: node.inputs[audKey],
+        });
       }
-      vidPairs.forEach((p, newIdx) => {
-        node.inputs["ref_video_" + newIdx] = p.val;
-        if (p.audVal != null) node.inputs["ref_video_audio_" + newIdx] = p.audVal;
-      });
+      if (vidPairs.length) {
+        vidPairs.sort((a, b) => a.idx - b.idx);
+        for (const k of Object.keys(node.inputs)) {
+          if (vidSub && k.startsWith(vidSub) && /^ref_video_\d+$/i.test(k.slice(vidSub.length))) delete node.inputs[k];
+          else if (audSub && k.startsWith(audSub) && /^ref_video_audio_\d+$/i.test(k.slice(audSub.length))) delete node.inputs[k];
+          else if (!vidSub && !k.includes(".") && /^ref_video_(?:audio_)?\d+$/i.test(k)) delete node.inputs[k];
+        }
+        vidPairs.forEach((p, newIdx) => {
+          node.inputs[vidSub + "ref_video_" + newIdx] = p.val;
+          if (p.audVal != null) node.inputs[audSub + "ref_video_audio_" + newIdx] = p.audVal;
+        });
+      }
     }
   }
 }
@@ -1689,6 +2697,39 @@ function applyMapping(graph, values, params, seed, opts) {
       const rList = applyImageListMapping(out, p, co.value, options.uploaded);
       if (!rList.ok) errors.push({ key: p.key, nodeId, field, error: rList.error });
       else applied.push({ key: p.key, nodeId, field, type: p.type, value: co.value });
+      continue;
+    }
+    if (p.source && p.source.dynamicH3Ref) {
+      const refKind = String(p.source.dynamicH3Ref);
+      const refEmpty = raw == null || raw === "" || isOptionalPlaceholder(raw);
+      if (refEmpty) {
+        skipped.push({ key: p.key, nodeId, field, reason: "optional_pruned" });
+        continue;
+      }
+      const rFile = resolveFileNameValue(p, raw, options.uploaded);
+      if (!rFile.ok) {
+        errors.push({ key: p.key, nodeId, field, error: rFile.error });
+        continue;
+      }
+      if (!isPlainObject(out[nodeId].inputs)) out[nodeId].inputs = {};
+      if (refKind === "video") {
+        const vn = nextFreeNumericNodeId(out);
+        out[vn] = { class_type: "LoadVideo", inputs: { file: rFile.value } };
+        const gn = nextFreeNumericNodeId(out);
+        out[gn] = { class_type: "GetVideoComponents", inputs: { video: [vn, 0] } };
+        out[nodeId].inputs[field] = [gn, 0];
+        const audField = field.replace(/^(?:ref_videos\.)?ref_video_(\d+)$/i, "ref_video_audio_$1");
+        if (audField !== field) out[nodeId].inputs[audField] = [gn, 1];
+      } else if (refKind === "audio") {
+        const an = nextFreeNumericNodeId(out);
+        out[an] = { class_type: "LoadAudio", inputs: { audio: rFile.value } };
+        out[nodeId].inputs[field] = [an, 0];
+      } else {
+        const ln = nextFreeNumericNodeId(out);
+        out[ln] = { class_type: "LoadImage", inputs: { image: rFile.value, upload: "image" } };
+        out[nodeId].inputs[field] = [ln, 0];
+      }
+      applied.push({ key: p.key, nodeId, field, type: p.type, value: rFile.value });
       continue;
     }
 
@@ -2052,7 +3093,7 @@ class ComfyWorkflowStore {
         overwrite: o.overwrite !== false,
         source: o.source || (o.filePath ? "file" : "paste"),
       });
-      return { ...written, warnings: norm.warnings || [] };
+      return { ...written, warnings: norm.warnings || [], nodeHints: norm.nodeHints || {} };
     } catch (e) {
       return { ok: false, error: readableError(e) };
     }
@@ -2681,6 +3722,84 @@ class ComfyWorkflowLibrary {
     return r;
   }
 
+  /** 对库中的工作流执行 MTNode 自动修复适配；mine 原地更新，只读条目按需另存为 mine 副本 */
+  repairWorkflow(id, opts) {
+    const o = isPlainObject(opts) ? opts : {};
+    const key = String(id || "").trim();
+    const rec = key ? this.get(key) : null;
+    if (!rec || !isPlainObject(rec.graph)) {
+      return { ok: false, error: "工作流不存在或没有可执行图：" + key };
+    }
+    const rep = repairWorkflowForMTNode(rec.graph, {
+      ...o,
+      extraScanRules: o.extraScanRules || this.extraScanRules,
+    });
+    const isMine = workflowGroupOf(key) === WF_GROUP_MINE && !o.asNewTitle;
+    if (!rep.changed) {
+      return {
+        ok: true,
+        id: rec.id,
+        title: rec.title,
+        changed: false,
+        repairs: [],
+        scan: rep.scan,
+        suggestedParams: rep.suggestedParams,
+        mappedPorts: rep.mappedPorts,
+        record: rec,
+        createdNew: false,
+      };
+    }
+    if (!isMine && o.allowCopy === false) {
+      return { ok: false, readOnly: true, error: READONLY_REFUSAL };
+    }
+    if (isMine) {
+      const written = this.store._writeRecord({
+        id: rec.id,
+        title: rec.title,
+        graph: rep.graph,
+        format: rec.format || "api",
+        sourceName: (rec.source && rec.source.name) || rec.title,
+        source: (rec.source && rec.source.kind) || "repair",
+        overwrite: true,
+        notes: rec.notes || "",
+      });
+      return {
+        ...written,
+        id: rec.id,
+        title: rec.title,
+        changed: true,
+        repairs: rep.repairs,
+        scan: rep.scan,
+        suggestedParams: rep.suggestedParams,
+        mappedPorts: rep.mappedPorts,
+        createdNew: false,
+      };
+    }
+    const baseTitle = normalizeTitle(o.asNewTitle) || (rec.title + "（已适配）");
+    const reserved = this._readOnlyTitles();
+    const taken = [...this.store.list().map((it) => it.title), ...reserved];
+    const finalTitle = uniqueTitle(baseTitle, taken.map((t) => ({ title: t })));
+    const written = this.store.createFromGraph({
+      title: finalTitle,
+      graph: rep.graph,
+      format: "api",
+      sourceName: rec.title,
+      source: "repair",
+      overwrite: false,
+    });
+    return {
+      ...written,
+      id: written && written.record ? written.record.id : finalTitle,
+      title: written && written.record ? written.record.title : finalTitle,
+      changed: true,
+      repairs: rep.repairs,
+      scan: rep.scan,
+      suggestedParams: rep.suggestedParams,
+      mappedPorts: rep.mappedPorts,
+      createdNew: true,
+    };
+  }
+
   /**
    * 编辑器「保存并同步回画布」：
    *  · 若目标 id 属于 mine 且未指定 asNewTitle，则原地更新该记录（保持 id 不变，画布连线无缝同步）
@@ -2816,6 +3935,7 @@ module.exports = {
   normalizeGraph,
   validateApiGraphShape,
   parseImportText,
+  detectH3GraphKind,
   scanGraph,
   enrichScanWithObjectInfo,
   buildSuggestedParams,
@@ -2834,6 +3954,9 @@ module.exports = {
   isAudioOutputClass,
   outputKindOfClass,
   applyMapping,
+  isOptionalPlaceholder,
+  repairWorkflowForMTNode,
+  evalSafeMathExpr,
   pickOutputNode,
   pickOutputNodes,
   SCAN_RULES,

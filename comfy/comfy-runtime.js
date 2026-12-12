@@ -15,7 +15,7 @@ const http = require("http");
 const crypto = require("crypto");
 const comfyWf = require("./comfy-workflows.js");
 
-const WEIGHT_EXT_RE = /\.(safetensors|ckpt|pt|pth|bin|gguf|onnx)$/i;
+const WEIGHT_EXT_RE = /\.(safetensors|ckpt|pt|pth|bin|gguf|sft|onnx)$/i;
 const MODEL_SUBDIRS = [
   "diffusion_models",
   "unet",
@@ -23,12 +23,78 @@ const MODEL_SUBDIRS = [
   "text_encoders",
   "clip",
   "vae",
+  "vae_approx",
   "loras",
+  "controlnet",
+  "embeddings",
   "model_patches",
   "audio_encoders",
   "clip_vision",
   "upscale_models",
+  "latent_upscale_models",
 ];
+
+const DEPS_WEIGHT_FIELDS = new Set([
+  "ckpt_name",
+  "unet_name",
+  "clip_name",
+  "clip_name1",
+  "clip_name2",
+  "clip_name3",
+  "clip_name4",
+  "vae_name",
+  "lora_name",
+  "control_net_name",
+  "model_name",
+  "model",
+  "upscale_model",
+  "tiny_vae",
+  "diffusion_model",
+]);
+
+const DEPS_NON_WEIGHT_FIELDS = new Set([
+  "prompt",
+  "negative_prompt",
+  "text",
+  "text_g",
+  "text_l",
+  "string",
+  "caption",
+  "expression",
+  "filename_prefix",
+  "sigmas",
+  "image",
+  "audio",
+  "video",
+  "file",
+]);
+
+const KNOWN_PACK_HINTS = [
+  [/^VHS_/i, "Kosinkadink/ComfyUI-VideoHelperSuite"],
+  [/KJ$/i, "kijai/ComfyUI-KJNodes"],
+  [/^RIFE\s*VFI$/i, "Fannovel16/ComfyUI-Frame-Interpolation"],
+  [/^Impact/i, "ltdrdata/ComfyUI-Impact-Pack"],
+  [/^ReActor/i, "Gourieff/comfyui-reactor-node"],
+];
+
+const OFFLINE_SCAN_SKIP = new Set([
+  "__pycache__",
+  ".git",
+  "node_modules",
+  "tests",
+  "tests-unit",
+  "web",
+  "js",
+  "docs",
+  "examples",
+  "models",
+  "output",
+  "input",
+  "venv",
+  ".venv",
+]);
+
+const _offlineNodeScanCache = new Map();
 
 function comfyBaseUrl(port) {
   return `http://127.0.0.1:${Number(port) || 8188}`;
@@ -560,28 +626,54 @@ async function runCustomWorkflow(opts) {
 
   let promptId = "";
   let results = [];
-  for (let attempt = 0; attempt < 2; attempt++) {
-    if (o.signal && o.signal.aborted) return { ok: false, error: "cancelled", message: "已取消" };
+  try {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      if (o.signal && o.signal.aborted) return { ok: false, error: "cancelled", message: "已取消" };
+      if (typeof o.onProgress === "function") {
+        o.onProgress({ stage: "submit", pct: 12, message: "正在提交工作流到 ComfyUI…" });
+      }
+      const clientId = "mtnode_" + crypto.randomBytes(6).toString("hex");
+      const stampedGraph = stampOutputNodePrefixes(finalGraph);
+      const sub = await submitPrompt(port, stampedGraph, clientId);
+      promptId = sub.promptId;
+      const waited = await waitPromptOutputs(port, promptId, outputSpecs, outDir, o.onProgress, o.signal, {
+        graph: stampedGraph,
+        detectCached: attempt === 0,
+      });
+      if (waited && !Array.isArray(waited) && waited.__fullyCached) {
+        await clearComfyExecutionCache(port, { unloadModels: true, waitMs: 1000 });
+        continue;
+      }
+      results = Array.isArray(waited) ? waited : [];
+      break;
+    }
+  } catch (e) {
+    const msg = String((e && e.message) || e || "工作流执行失败");
+    const isCancel = (o.signal && o.signal.aborted) || /已取消|abort/i.test(msg);
     if (typeof o.onProgress === "function") {
-      o.onProgress({ stage: "submit", pct: 12, message: "正在提交工作流到 ComfyUI…" });
+      try {
+        o.onProgress({
+          stage: isCancel ? "cancelled" : "failed",
+          pct: 0,
+          error: !isCancel,
+          message: isCancel ? "已取消" : "执行失败：" + msg,
+        });
+      } catch {}
     }
-    const clientId = "mtnode_" + crypto.randomBytes(6).toString("hex");
-    const stampedGraph = stampOutputNodePrefixes(finalGraph);
-    const sub = await submitPrompt(port, stampedGraph, clientId);
-    promptId = sub.promptId;
-    const waited = await waitPromptOutputs(port, promptId, outputSpecs, outDir, o.onProgress, o.signal, {
-      graph: stampedGraph,
-      detectCached: attempt === 0,
-    });
-    if (waited && !Array.isArray(waited) && waited.__fullyCached) {
-      await clearComfyExecutionCache(port, { unloadModels: true, waitMs: 1000 });
-      continue;
-    }
-    results = Array.isArray(waited) ? waited : [];
-    break;
+    return {
+      ok: false,
+      error: isCancel ? "cancelled" : "comfy_run_failed",
+      message: isCancel ? "已取消" : msg,
+      promptId,
+    };
   }
 
   if (!results.length) {
+    if (typeof o.onProgress === "function") {
+      try {
+        o.onProgress({ stage: "failed", pct: 0, error: true, message: "工作流已完成但未生成任何输出文件" });
+      } catch {}
+    }
     return { ok: false, error: "empty_outputs", message: "工作流已完成但未生成任何输出文件" };
   }
   tracker.mark(fp);
@@ -782,7 +874,284 @@ function createComfyEditorController(opts) {
   };
 }
 
+function inferWeightSubdir(classType, field) {
+  const ct = String(classType || "");
+  const f = String(field || "").toLowerCase();
+  if (f === "tiny_vae") return "vae_approx";
+  if (f === "unet_name" || f === "diffusion_model" || /^(UNETLoader|UnetLoaderGGUF|DiffusionModelLoader)$/i.test(ct)) {
+    return "diffusion_models";
+  }
+  if (/^clip_name\d*$/.test(f) || /^(CLIPLoader|DualCLIPLoader|TripleCLIPLoader|QuadrupleCLIPLoader)$/i.test(ct)) {
+    return "text_encoders";
+  }
+  if (f === "vae_name" || /^VAELoader$/i.test(ct)) return "vae";
+  if (f === "lora_name" || /^LoraLoader/i.test(ct)) return "loras";
+  if (f === "ckpt_name" || /^CheckpointLoader/i.test(ct)) return "checkpoints";
+  if (f === "control_net_name" || /^ControlNetLoader/i.test(ct)) return "controlnet";
+  if (f === "upscale_model" || /^UpscaleModelLoader$/i.test(ct)) return "upscale_models";
+  if (f === "model_name" && /upscale|rife|realesrgan/i.test(ct)) return "upscale_models";
+  return "checkpoints";
+}
+
+function packHintForClass(cls, nodeHints) {
+  const h = nodeHints && nodeHints[cls];
+  if (h && typeof h === "object") {
+    const picked = String(h.auxId || h.cnrId || "").trim();
+    if (picked) return picked;
+  }
+  for (const [re, pack] of KNOWN_PACK_HINTS) {
+    if (re.test(cls)) return pack;
+  }
+  return "";
+}
+
+function customNodesDirSignature(customNodesDir) {
+  if (!customNodesDir || !fs.existsSync(customNodesDir)) return "none";
+  try {
+    const ents = fs.readdirSync(customNodesDir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
+    return ents
+      .map((e) => {
+        if (OFFLINE_SCAN_SKIP.has(e.name) || e.name.startsWith(".")) return "";
+        try {
+          const st = fs.statSync(path.join(customNodesDir, e.name));
+          return `${e.name}:${Math.floor(st.mtimeMs)}`;
+        } catch {
+          return e.name;
+        }
+      })
+      .filter(Boolean)
+      .join("|");
+  } catch {
+    return "err";
+  }
+}
+
+function scanOfflineMissingClasses(comfyDir, uniqueClasses) {
+  const classes = Array.from(uniqueClasses);
+  if (!classes.length) return [];
+  const customDir = path.join(comfyDir, "custom_nodes");
+  const sig = `${comfyDir}::${customNodesDirSignature(customDir)}`;
+  let entry = _offlineNodeScanCache.get(comfyDir);
+  if (!entry || entry.sig !== sig) {
+    entry = { sig, found: new Set(), missing: new Set() };
+    _offlineNodeScanCache.set(comfyDir, entry);
+  }
+  const remaining = new Set();
+  for (const cls of classes) {
+    if (entry.found.has(cls) || entry.missing.has(cls)) continue;
+    remaining.add(cls);
+  }
+  if (remaining.size) {
+    const scanRoots = [
+      path.join(comfyDir, "nodes.py"),
+      path.join(comfyDir, "comfy_extras"),
+      path.join(comfyDir, "comfy_api_nodes"),
+      customDir,
+    ];
+    const walk = (p, depth) => {
+      if (!remaining.size || depth > 4) return;
+      let st;
+      try {
+        st = fs.statSync(p);
+      } catch {
+        return;
+      }
+      if (st.isFile()) {
+        if (!p.endsWith(".py")) return;
+        let txt;
+        try {
+          txt = fs.readFileSync(p, "utf8");
+        } catch {
+          return;
+        }
+        for (const cls of [...remaining]) {
+          if (txt.includes('"' + cls + '"') || txt.includes("'" + cls + "'") || txt.includes("class " + cls)) {
+            entry.found.add(cls);
+            remaining.delete(cls);
+          }
+        }
+        return;
+      }
+      if (!st.isDirectory()) return;
+      let ents;
+      try {
+        ents = fs.readdirSync(p, { withFileTypes: true });
+      } catch {
+        return;
+      }
+      for (const e of ents) {
+        if (OFFLINE_SCAN_SKIP.has(e.name) || e.name.startsWith(".")) continue;
+        walk(path.join(p, e.name), depth + 1);
+        if (!remaining.size) return;
+      }
+    };
+    for (const r of scanRoots) walk(r, 0);
+    for (const cls of remaining) entry.missing.add(cls);
+  }
+  return classes.filter((cls) => entry.missing.has(cls));
+}
+
+/** 工作流依赖统一体检：节点类缺失（/object_info 优先，否则离线 .py 目录扫描）+ 权重文件缺失 */
+async function inspectWorkflowDeps(graph, opts) {
+  const o = opts || {};
+  const g = comfyWf.isPlainObject(graph) ? graph : {};
+  const comfyDir = String(o.comfyDir || "").trim();
+  const modelsDir = comfyDir ? path.join(comfyDir, "models") : "";
+  const customNodesDir = comfyDir ? path.join(comfyDir, "custom_nodes") : "";
+  const nodeHints = o.nodeHints && typeof o.nodeHints === "object" ? o.nodeHints : {};
+
+  /* 1. 扫描权重引用与本机已装权重对照 */
+  const installedInfo = comfyDir ? listInstalledWeights(comfyDir) : { ok: false, flat: [] };
+  const installedSet = new Set();
+  for (const rel of installedInfo.flat || []) {
+    const lowRel = String(rel || "").trim().toLowerCase().replace(/\\/g, "/");
+    if (!lowRel) continue;
+    installedSet.add(lowRel);
+    installedSet.add(path.posix.basename(lowRel));
+  }
+
+  const seenWeights = new Map();
+  const classNodesMap = new Map();
+  for (const [nid, node] of Object.entries(g)) {
+    if (!comfyWf.isPlainObject(node)) continue;
+    const ct = String(node.class_type || "").trim();
+    if (!ct) continue;
+    if (!classNodesMap.has(ct)) classNodesMap.set(ct, []);
+    classNodesMap.get(ct).push(String(nid));
+
+    const ins = comfyWf.isPlainObject(node.inputs) ? node.inputs : {};
+    for (const [field, val] of Object.entries(ins)) {
+      if (typeof val !== "string" || Array.isArray(val)) continue;
+      const trimmed = val.trim();
+      if (!trimmed || /^none$/i.test(trimmed)) continue;
+      const fLow = field.toLowerCase();
+      if (DEPS_NON_WEIGHT_FIELDS.has(fLow)) continue;
+      const isWeightField = DEPS_WEIGHT_FIELDS.has(fLow);
+      const hasWeightExt = WEIGHT_EXT_RE.test(trimmed);
+      if (!hasWeightExt && !(isWeightField && !/^(Load|Save|Preview|MiniMaxH3)/i.test(ct) && fLow !== "model")) continue;
+      if (!hasWeightExt && fLow === "tiny_vae") continue;
+
+      const fileBase = path.basename(trimmed.replace(/\\/g, "/"));
+      const dedupeKey = fileBase.toLowerCase();
+      if (!dedupeKey || seenWeights.has(dedupeKey)) continue;
+      const targetSubdir = inferWeightSubdir(ct, field);
+      const normRaw = trimmed.replace(/\\/g, "/").toLowerCase();
+      const installed = installedSet.has(normRaw) || installedSet.has(dedupeKey);
+      seenWeights.set(dedupeKey, {
+        file: fileBase,
+        raw: trimmed,
+        nodeId: String(nid),
+        classType: ct,
+        field,
+        targetSubdir,
+        targetDir: modelsDir ? path.join(modelsDir, targetSubdir) : "",
+        installed,
+      });
+    }
+  }
+
+  const requiredWeights = [...seenWeights.values()];
+  const missingWeights = requiredWeights.filter((w) => !w.installed);
+
+  /* 2. 扫描节点类缺失 */
+  let objInfo = o.objectInfo && typeof o.objectInfo === "object" ? o.objectInfo : null;
+  if (!objInfo && o.port) {
+    objInfo = await fetchObjectInfo(o.port, 2500).catch(() => null);
+  }
+  const uniqueClasses = [...classNodesMap.keys()];
+  let nodeCheckMode = "not_installed";
+  let missingClassNames = [];
+  if (objInfo) {
+    nodeCheckMode = "live";
+    missingClassNames = uniqueClasses.filter((cls) => !(cls in objInfo));
+  } else if (comfyDir && fs.existsSync(comfyDir)) {
+    nodeCheckMode = "offline_disk";
+    missingClassNames = scanOfflineMissingClasses(comfyDir, uniqueClasses);
+  }
+
+  const missingNodes = missingClassNames.map((cls) => ({
+    classType: cls,
+    nodeIds: classNodesMap.get(cls) || [],
+    packHint: packHintForClass(cls, nodeHints),
+  }));
+
+  const hasMissing = missingNodes.length > 0 || missingWeights.length > 0;
+  const parts = [];
+  if (missingNodes.length) parts.push(`缺 ${missingNodes.length} 个 ComfyUI 节点`);
+  if (missingWeights.length) parts.push(`缺 ${missingWeights.length} 个模型权重`);
+  const summaryText = parts.length ? parts.join(" · ") : "节点与模型权重均已就绪";
+
+  return {
+    ok: true,
+    hasMissing,
+    nodeCheckMode,
+    comfyDir,
+    modelsDir,
+    customNodesDir,
+    missingNodes,
+    missingWeights,
+    requiredWeights,
+    installedWeightCount: installedInfo.flat ? installedInfo.flat.length : 0,
+    summaryText,
+  };
+}
+
+function listInstalledInputs(comfyDir) {
+  const dir = String(comfyDir || "").trim();
+  if (!dir) return null;
+  const inputDir = path.join(dir, "input");
+  if (!fs.existsSync(inputDir)) return null;
+  const set = new Set();
+  try {
+    const entries = fs.readdirSync(inputDir, { withFileTypes: true });
+    for (const ent of entries) {
+      if (ent.isFile()) set.add(ent.name);
+      else if (ent.isDirectory()) {
+        try {
+          for (const sub of fs.readdirSync(path.join(inputDir, ent.name), { withFileTypes: true })) {
+            if (sub.isFile()) {
+              set.add(sub.name);
+              set.add(ent.name + "/" + sub.name);
+            }
+          }
+        } catch {}
+      }
+    }
+  } catch {
+    return null;
+  }
+  return set;
+}
+
+/** 为 repairWorkflowForMTNode 收集本地已装权重、input 文件与节点环境信息 */
+async function collectRepairEnv(graph, opts) {
+  const o = opts || {};
+  const comfyDir = String(o.comfyDir || "").trim();
+  const port = o.port || 0;
+  let objInfo = o.objectInfo && typeof o.objectInfo === "object" ? o.objectInfo : null;
+  if (!objInfo && port) {
+    objInfo = await fetchObjectInfo(port, 2000).catch(() => null);
+  }
+  const deps = await inspectWorkflowDeps(graph, {
+    comfyDir,
+    port,
+    nodeHints: o.nodeHints || {},
+    objectInfo: objInfo,
+  }).catch(() => null);
+  const installedInfo = comfyDir && fs.existsSync(comfyDir) ? listInstalledWeights(comfyDir) : null;
+  const installedInputs = listInstalledInputs(comfyDir);
+  return {
+    missingNodes: deps ? deps.missingNodes : [],
+    missingWeights: deps ? deps.missingWeights : [],
+    installedWeights: installedInfo && installedInfo.ok ? new Set(installedInfo.flat.map((x) => path.basename(String(x || "")).toLowerCase())) : null,
+    installedInputs,
+    objectInfo: objInfo,
+  };
+}
+
 module.exports = {
+  MODEL_SUBDIRS,
+  WEIGHT_EXT_RE,
   comfyBaseUrl,
   fetchJson,
   fetchObjectInfo,
@@ -791,6 +1160,9 @@ module.exports = {
   submitPrompt,
   waitPromptOutputs,
   listInstalledWeights,
+  listInstalledInputs,
+  collectRepairEnv,
+  inspectWorkflowDeps,
   runCustomWorkflow,
   createComfyEditorController,
   makeComfyRunTag,

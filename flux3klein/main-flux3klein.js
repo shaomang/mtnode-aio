@@ -537,7 +537,9 @@ async function installProject(opts) {
     appendInstallLog("[host] failed: " + msg);
     appendConsole("[install] log: " + installLogPath());
     emitProgress({ phase: "install", step: "error", message: msg.slice(0, 300), error: true });
-    reportErr(msg.split(":")[0].slice(0, 60), "安装失败：" + msg.slice(0, 500), { phase: "install", installDir });
+    if (msg !== "cancelled") {
+      reportErr(msg.split(":")[0].slice(0, 60), "安装失败：" + msg.slice(0, 500), { phase: "install", installDir });
+    }
     installHost.finishPluginInstall({
       id: PLUGIN_ID,
       ok: false,
@@ -863,6 +865,7 @@ function firstImageOf(entry) {
  */
 async function generate(params) {
   const p = params || {};
+  const silentUi = !!(p.silentUi || p.sandboxMode);
   if (activeJob) return { ok: false, error: "busy", message: "已有一个生成任务在跑（本机同时只出一个）" };
   const cfg = loadConfig();
   if (!projectSignals(cfg.installDir).ready)
@@ -985,9 +988,9 @@ async function generate(params) {
   } catch (e) {
     const msg = String((e && e.message) || e);
     appendConsole("[gen] failed: " + msg);
-    if (msg !== "cancelled") reportErr("generate_failed", "出图失败：" + msg.slice(0, 500), { phase: "generate" });
-    emitProgress({ phase: "generate", step: "error", message: msg.slice(0, 300), error: true });
-    return { ok: false, error: msg === "cancelled" ? "cancelled" : "generate_failed", message: msg };
+    if (msg !== "cancelled" && !silentUi) reportErr("generate_failed", "出图失败：" + msg.slice(0, 500), { phase: "generate" });
+    emitProgress({ phase: "generate", step: "error", message: msg === "cancelled" ? "已取消" : msg.slice(0, 300), error: msg !== "cancelled", cancelled: msg === "cancelled" });
+    return { ok: false, error: msg === "cancelled" ? "cancelled" : "generate_failed", cancelled: msg === "cancelled", message: msg };
   } finally {
     activeJob = null;
   }

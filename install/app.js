@@ -356,6 +356,14 @@
        qwenimage/main-qwenimage.js，步骤表真源 qwenimage-pack/steps.json。 */
     "qwen-image-local": "qwenimageInstall",
     qwenimage: "qwenimageInstall",
+    /* Krea 2（kind krea2，目录 id krea2-local）：宿主
+       krea2/main-krea2.js，步骤表真源 krea2-pack/steps.json。 */
+    "krea2-local": "krea2Install",
+    krea2: "krea2Install",
+    /* MOSS Image（kind mossimage，目录 id moss-image-local）：宿主
+       mossimage/main-mossimage.js，步骤表真源 mossimage-pack/steps.json。 */
+    "moss-image-local": "mossimageInstall",
+    mossimage: "mossimageInstall",
     /* MOSS-Music 本地音乐理解（kind mossmusic，目录 id moss-music）：宿主
        moss-music/main-moss-music.js，步骤表真源 moss-music-pack/steps.json。
        漏了这两条会掉进窗口插件那条 appPluginsInstall，点「开始安装」直接回

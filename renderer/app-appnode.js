@@ -676,7 +676,8 @@ async function appNodeOpen(node) {
        主窗口那条权限闸（main.js 的 setPermissionRequestHandler）已放行 media，但 Chromium 的
        Permissions-Policy 会**先**按 iframe 的 allow 属性判一次 —— iframe 的 origin 是
        mtnode-preview://<appId>，与顶层页不同源，不给这一项就直接拒（条子出现却录不了音）。 */
-    f.setAttribute("allow", "clipboard-read; clipboard-write; microphone");
+    f.setAttribute("allow", "clipboard-read; clipboard-write; microphone; fullscreen");
+    f.setAttribute("allowfullscreen", "");
     f.setAttribute("spellcheck", "false");
     f.onload = () => {
       appNodePostReady();
@@ -1272,8 +1273,15 @@ async function appNodeToolCall(id, args) {
      没有工作目录的节点（用户还没给画布选文件夹）不塞这个键，后端照旧落自己的工具目录。 */
   const toolWorkdir = appNodeWorkdir();
   if (toolWorkdir && a.workdir == null) a.workdir = toolWorkdir;
-  if (tool === "qwen-image-local" || tool === "flux3-klein-local") {
-    const fn = tool === "qwen-image-local" ? api.qwenimageGenerate : api.flux3kleinGenerate;
+  if (tool === "qwen-image-local" || tool === "flux3-klein-local" || tool === "krea2-local" || tool === "moss-image-local") {
+    const fn =
+      tool === "qwen-image-local"
+        ? api.qwenimageGenerate
+        : tool === "krea2-local"
+          ? api.krea2Generate
+          : tool === "moss-image-local"
+            ? api.mossimageGenerate
+            : api.flux3kleinGenerate;
     if (typeof fn !== "function")
       return { ok: false, code: "no_host", error: appNodeT("这个本机出图后端不在这一版里") };
     let r = null;

@@ -1490,9 +1490,8 @@ async function agentInstallByAgent(opts) {
       } catch {}
       dshEventHook = null;
       installing = false;
-      emitProgress({ phase: "install", step: "error", message: "cancelled", pct: 0, error: true });
-      reportErr("cancelled", "安装已取消", { phase: "install" });
-      return { ok: false, error: "cancelled" };
+      emitProgress({ phase: "install", step: "error", message: "cancelled", pct: 0, cancelled: true });
+      return { ok: false, error: "cancelled", cancelled: true };
     }
     const sig = projectSignals(installDir);
     let marked = false;

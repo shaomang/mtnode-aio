@@ -83,6 +83,28 @@ const COMMUNITY_MODELS = Object.freeze({
 /** 精选社区预设（builtin 只读模板，所有社区工作流均支持 R2V 多参考与 FL2VA 首末帧，且优先列出 R2V 多参考） */
 const COMMUNITY_PRESETS = Object.freeze([
   Object.freeze({
+    id: "builtin:community_czx_single_pass_r2v",
+    mode: "r2v",
+    category: "cinematic",
+    categoryLabel: "本地单采",
+    title: "社区 · 吃猪侠本地单采流",
+    graphKind: "czx_single_pass",
+    notes:
+      "吃猪侠本地单采流（R2V 多参考 · ER-SDE + 15 步高密度渐进式 ManualSigmas{CZX} + Comfy Kitchen 注意力 + Sol-Attn 稀疏加速（start=0.1, tau=1.45, extra_tokens=128）+ 保守档 EasyCache（0.08/0.35/0.90，面板设 0 即关））：" +
+      "移除 48 帧 TAEH3 预览开销，默认 ref_image_size=\"match\"（面板可切回 \"max\"）；空闲显存 < 20G 或 optModelTier=w6a8 且已装 W6A8 时自动切换 14.9G 轻量 DiT；" +
+      "默认接入 1–3 张参考图（<Picture 1..3>）、1–3 段参考视频（<Video 1..3>）及 1–3 段参考音频（<Audio 1..3>），支持节点设置扩充至 10+ 路参考图；内置前/后双 VRAM_Debug 卸模型防爆显存。",
+    triggerWords: Object.freeze([]),
+    requiredModels: Object.freeze([]),
+    params: Object.freeze({
+      mode: "r2v",
+      sampler: "er_sde",
+      refImageSize: "match",
+      width: 1280,
+      height: 704,
+      length: 124,
+    }),
+  }),
+  Object.freeze({
     id: "builtin:community_combat_action_r2v",
     mode: "r2v",
     category: "action",
@@ -90,17 +112,25 @@ const COMMUNITY_PRESETS = Object.freeze([
     title: "社区 · 武打与动作连续性（R2V 多参考 · Combat V3）",
     notes:
       "R2V 多主体武打/格斗与连续动作增强（JOKER141 Combat V3，147.9 MB）：支持接入 1–3 张参考图（<Picture 1..3>）、1–3 段参考视频（<Video 1..3>）及 1–3 段参考音频（<Audio 1..3>），" +
-      "强化招式连贯、受击反馈与肢体表演。默认无需触发词；强攻击性可加 prfight2，重击/击飞加 prfight2, prfin1；建议「动作 → 对白」结构。",
+      "强化招式连贯、受击反馈与肢体表演（默认强度 0.65、24 步、关闭 EasyCache + 更保守 Sol-Attn 稀疏阈值以防高速招式虚影）。默认无需触发词；强攻击性可加 prfight2，重击/击飞加 prfight2, prfin1；建议「动作 → 对白」结构。",
     triggerWords: Object.freeze(["prfight2", "prfin1"]),
     requiredModels: Object.freeze(["H3_COMBAT_V3.safetensors"]),
     params: Object.freeze({
       mode: "r2v",
-      steps: 20,
+      steps: 24,
       sampler: "res_multistep",
       scheduler: "simple",
       denoise: 1,
-      optEasyCache: true,
-      loras: Object.freeze([{ name: "H3_COMBAT_V3.safetensors", strength: 0.9 }]),
+      optEasyCache: false,
+      optSageAttn: true,
+      sageMode: "auto",
+      optSparseAttn: true,
+      sparseAttnTau: 1.1,
+      sparseAttnStart: 0.35,
+      sparseAttnMinTokens: 12288,
+      chunkFfnChunks: 2,
+      chunkFfnSeqThreshold: 24576,
+      loras: Object.freeze([{ name: "H3_COMBAT_V3.safetensors", strength: 0.65 }]),
     }),
   }),
   Object.freeze({
@@ -111,7 +141,7 @@ const COMMUNITY_PRESETS = Object.freeze([
     title: "社区 · 电影级写实人像（R2V 多参考 · fal Realism）",
     notes:
       "R2V 多主体一致写实预设（fal Realism People，125.2 MB）：支持接入 1–3 张参考图（<Picture 1..3>）、参考视频（<Video 1..3>）及参考音频（<Audio 1..3>），" +
-      "兼具主体面部特征保持与电影感肌肤布光，建议提示词开头加触发词 r34l1sm，默认强度 0.85。",
+      "兼具主体面部特征保持与电影感肌肤布光，已启用 SageAttention + Sol-Attn 稀疏加速（720p+/长视频提速）；建议提示词开头加触发词 r34l1sm，默认强度 0.85。",
     triggerWords: Object.freeze(["r34l1sm"]),
     requiredModels: Object.freeze(["h3-realism-people-t2v-i2v-r2v.safetensors"]),
     params: Object.freeze({
@@ -121,6 +151,14 @@ const COMMUNITY_PRESETS = Object.freeze([
       scheduler: "simple",
       denoise: 1,
       optEasyCache: true,
+      optSageAttn: true,
+      sageMode: "auto",
+      optSparseAttn: true,
+      sparseAttnTau: 1.3,
+      sparseAttnStart: 0.2,
+      sparseAttnMinTokens: 12288,
+      chunkFfnChunks: 2,
+      chunkFfnSeqThreshold: 24576,
       loras: Object.freeze([{ name: "h3-realism-people-t2v-i2v-r2v.safetensors", strength: 0.85 }]),
     }),
   }),
@@ -131,7 +169,7 @@ const COMMUNITY_PRESETS = Object.freeze([
     categoryLabel: "极速加速",
     title: "社区 · LightX2V 8 步极速生成（R2V 多参考 · Turbo v1.1）",
     notes:
-      "R2V 多参考 8 步蒸馏极速生成（LightX2V Ref2V Turbo v1.1，1.82 GB）：支持 1–3 张参考图（<Picture 1..3>）、参考视频（<Video 1..3>）及参考音频（<Audio 1..3>）且 8 步出片，已关闭 EasyCache。",
+      "R2V 多参考 8 步蒸馏极速生成（LightX2V Ref2V Turbo v1.1，1.82 GB）：支持 1–3 张参考图（<Picture 1..3>）、参考视频（<Video 1..3>）及参考音频（<Audio 1..3>）且 8 步出片，已启用 SageAttention + Sol-Attn 稀疏加速并关闭 EasyCache。",
     triggerWords: Object.freeze([]),
     requiredModels: Object.freeze(["minimax_h3_ref2v_turbo_8step_v1.1_768p_comfyui_bf16.safetensors"]),
     params: Object.freeze({
@@ -141,6 +179,14 @@ const COMMUNITY_PRESETS = Object.freeze([
       scheduler: "simple",
       denoise: 1,
       optEasyCache: false,
+      optSageAttn: true,
+      sageMode: "auto",
+      optSparseAttn: true,
+      sparseAttnTau: 1.3,
+      sparseAttnStart: 0.2,
+      sparseAttnMinTokens: 12288,
+      chunkFfnChunks: 2,
+      chunkFfnSeqThreshold: 24576,
       loras: Object.freeze([
         { name: "minimax_h3_ref2v_turbo_8step_v1.1_768p_comfyui_bf16.safetensors", strength: 1.0 },
       ]),
@@ -153,18 +199,26 @@ const COMMUNITY_PRESETS = Object.freeze([
     categoryLabel: "动作武打",
     title: "社区 · 武打与动作连续性（首末帧 · Combat V3）",
     notes:
-      "武打/格斗与连续动作增强（JOKER141 Combat V3，147.9 MB）：强化招式连贯、受击反馈与肢体表演。" +
+      "武打/格斗与连续动作增强（JOKER141 Combat V3，147.9 MB）：强化招式连贯、受击反馈与肢体表演（默认强度 0.65、24 步、关闭 EasyCache + 更保守 Sol-Attn 稀疏阈值以防高速招式虚影）。" +
       "默认无需触发词；强攻击性可加 prfight2，重击/击飞加 prfight2, prfin1；建议「动作 → 对白」结构。",
     triggerWords: Object.freeze(["prfight2", "prfin1"]),
     requiredModels: Object.freeze(["H3_COMBAT_V3.safetensors"]),
     params: Object.freeze({
       mode: "fl2va",
-      steps: 20,
+      steps: 24,
       sampler: "res_multistep",
       scheduler: "simple",
       denoise: 1,
-      optEasyCache: true,
-      loras: Object.freeze([{ name: "H3_COMBAT_V3.safetensors", strength: 0.9 }]),
+      optEasyCache: false,
+      optSageAttn: true,
+      sageMode: "auto",
+      optSparseAttn: true,
+      sparseAttnTau: 1.1,
+      sparseAttnStart: 0.35,
+      sparseAttnMinTokens: 12288,
+      chunkFfnChunks: 2,
+      chunkFfnSeqThreshold: 24576,
+      loras: Object.freeze([{ name: "H3_COMBAT_V3.safetensors", strength: 0.65 }]),
     }),
   }),
   Object.freeze({
@@ -174,7 +228,7 @@ const COMMUNITY_PRESETS = Object.freeze([
     categoryLabel: "电影质感",
     title: "社区 · 电影级写实与人像质感（fal Realism · 首末帧）",
     notes:
-      "电影写实与人像肌理增强（fal Realism People，125.2 MB）：自然皮肤纹理、微表情连贯与棚拍布光，保留原生同步音轨。" +
+      "电影写实与人像肌理增强（fal Realism People，125.2 MB）：自然皮肤纹理、微表情连贯与棚拍布光，保留原生同步音轨；已启用 SageAttention + Sol-Attn 稀疏加速（720p+/长视频提速）。" +
       "建议在提示词开头加触发词 r34l1sm，默认强度 0.85（轻度质感可调 0.6–0.8）。",
     triggerWords: Object.freeze(["r34l1sm"]),
     requiredModels: Object.freeze(["h3-realism-people-t2v-i2v-r2v.safetensors"]),
@@ -185,6 +239,14 @@ const COMMUNITY_PRESETS = Object.freeze([
       scheduler: "simple",
       denoise: 1,
       optEasyCache: true,
+      optSageAttn: true,
+      sageMode: "auto",
+      optSparseAttn: true,
+      sparseAttnTau: 1.3,
+      sparseAttnStart: 0.2,
+      sparseAttnMinTokens: 12288,
+      chunkFfnChunks: 2,
+      chunkFfnSeqThreshold: 24576,
       loras: Object.freeze([{ name: "h3-realism-people-t2v-i2v-r2v.safetensors", strength: 0.85 }]),
     }),
   }),
@@ -195,7 +257,7 @@ const COMMUNITY_PRESETS = Object.freeze([
     categoryLabel: "极速加速",
     title: "社区 · LightX2V 8 步极速生成（首末帧 · Turbo v1.2）",
     notes:
-      "8 步蒸馏极速生成（LightX2V Turbo v1.2，2.0 GB）：将标准 20 步采样压至 8 步，速度提升约 2.5–3 倍且保留原生音画同步。" +
+      "8 步蒸馏极速生成（LightX2V Turbo v1.2，2.0 GB）：将标准 20 步采样压至 8 步，已启用 SageAttention + Sol-Attn 稀疏加速并保留原生音画同步。" +
       "已自动关闭 EasyCache 以防少步数跳步伪影，无需触发词。",
     triggerWords: Object.freeze([]),
     requiredModels: Object.freeze(["minimax_h3_fl2v_turbo_8step_v1.2_768p_comfyui_bf16.safetensors"]),
@@ -206,6 +268,14 @@ const COMMUNITY_PRESETS = Object.freeze([
       scheduler: "simple",
       denoise: 1,
       optEasyCache: false,
+      optSageAttn: true,
+      sageMode: "auto",
+      optSparseAttn: true,
+      sparseAttnTau: 1.3,
+      sparseAttnStart: 0.2,
+      sparseAttnMinTokens: 12288,
+      chunkFfnChunks: 2,
+      chunkFfnSeqThreshold: 24576,
       loras: Object.freeze([
         { name: "minimax_h3_fl2v_turbo_8step_v1.2_768p_comfyui_bf16.safetensors", strength: 1.0 },
       ]),
@@ -307,6 +377,8 @@ function buildPresetDefaultParams(graph, preset) {
   const lowVramId = findId((n) => n.class_type === "MiniMaxLowVRAMAttention");
   const chunkFfnId = findId((n) => n.class_type === "MiniMaxChunkFeedForward");
   const sageId = findId((n) => n.class_type === "PathchSageAttentionKJ");
+  const attnBackendId = findId((n) => n.class_type === "ModelAttentionBackend");
+  const sparseId = findId((n) => n.class_type === "BlockSparseAttention");
 
   const list = [];
   if (h3Id) {
@@ -411,6 +483,11 @@ function buildPresetDefaultParams(graph, preset) {
     });
   }
   if (h3Id) {
+    const h3In = (graph[h3Id] && graph[h3Id].inputs) || {};
+    const defW = Number.isFinite(Number(h3In.width)) ? Number(h3In.width) : 832;
+    const defH = Number.isFinite(Number(h3In.height)) ? Number(h3In.height) : 480;
+    const defLen = Number.isFinite(Number(h3In.length)) ? Number(h3In.length) : 124;
+    const defRefSz = String(h3In.ref_image_size || "match").trim() || "match";
     list.push(
       {
         key: "width",
@@ -422,7 +499,7 @@ function buildPresetDefaultParams(graph, preset) {
         max: 2560,
         step: 32,
         source: { nodeId: h3Id, field: "width" },
-        defaultValue: 832,
+        defaultValue: defW,
       },
       {
         key: "height",
@@ -434,7 +511,7 @@ function buildPresetDefaultParams(graph, preset) {
         max: 2560,
         step: 32,
         source: { nodeId: h3Id, field: "height" },
-        defaultValue: 480,
+        defaultValue: defH,
       },
       {
         key: "length",
@@ -446,7 +523,7 @@ function buildPresetDefaultParams(graph, preset) {
         max: 362,
         step: 17,
         source: { nodeId: h3Id, field: "length" },
-        defaultValue: 124,
+        defaultValue: defLen,
       },
     );
     if (isR2v) {
@@ -458,7 +535,7 @@ function buildPresetDefaultParams(graph, preset) {
         exposure: "panel",
         options: ["match", "max"],
         source: { nodeId: h3Id, field: "ref_image_size" },
-        defaultValue: "match",
+        defaultValue: defRefSz,
       });
     }
   }
@@ -504,14 +581,17 @@ function buildPresetDefaultParams(graph, preset) {
     );
   }
   if (samplerId) {
-    const defSampler = (preset && preset.params && preset.params.sampler) || "res_multistep";
+    const sampIn = (graph[samplerId] && graph[samplerId].inputs) || {};
+    const defSampler = String(
+      (preset && preset.params && preset.params.sampler) || sampIn.sampler_name || "res_multistep",
+    ).trim() || "res_multistep";
     list.push({
       key: "sampler",
       label: "采样器",
       type: "enum",
       role: "sampler",
       exposure: "panel",
-      options: ["res_multistep", "euler", "euler_ancestral", "dpmpp_2m", "dpmpp_2m_sde", "dpmpp_3m_sde", "dpmpp_sde"],
+      options: ["res_multistep", "er_sde", "euler", "euler_ancestral", "dpmpp_2m", "dpmpp_2m_sde", "dpmpp_3m_sde", "dpmpp_sde"],
       source: { nodeId: samplerId, field: "sampler_name" },
       defaultValue: defSampler,
     });
@@ -597,18 +677,22 @@ function buildPresetDefaultParams(graph, preset) {
     );
   }
   if (easyId) {
+    const easyIn = (graph[easyId] && graph[easyId].inputs) || {};
+    const defReuse = Number.isFinite(Number(easyIn.reuse_threshold)) ? Number(easyIn.reuse_threshold) : 0.08;
+    const defEasyStart = Number.isFinite(Number(easyIn.start_percent)) ? Number(easyIn.start_percent) : 0.3;
+    const defEasyEnd = Number.isFinite(Number(easyIn.end_percent)) ? Number(easyIn.end_percent) : 0.9;
     list.push(
       {
         key: "easy_reuse",
-        label: "easyReuse",
+        label: "easyReuse (0=关)",
         type: "number",
         role: "easy_reuse",
         exposure: "panel",
-        min: 0.01,
+        min: 0,
         max: 0.2,
         step: 0.01,
         source: { nodeId: easyId, field: "reuse_threshold" },
-        defaultValue: 0.08,
+        defaultValue: defReuse,
       },
       {
         key: "easy_start",
@@ -620,7 +704,7 @@ function buildPresetDefaultParams(graph, preset) {
         max: 0.6,
         step: 0.01,
         source: { nodeId: easyId, field: "start_percent" },
-        defaultValue: 0.3,
+        defaultValue: defEasyStart,
       },
       {
         key: "easy_end",
@@ -632,11 +716,13 @@ function buildPresetDefaultParams(graph, preset) {
         max: 1,
         step: 0.01,
         source: { nodeId: easyId, field: "end_percent" },
-        defaultValue: 0.9,
+        defaultValue: defEasyEnd,
       },
     );
   }
   if (lowVramId) {
+    const lowIn = (graph[lowVramId] && graph[lowVramId].inputs) || {};
+    const defHeads = Number.isFinite(Number(lowIn.head_chunks)) ? Number(lowIn.head_chunks) : 2;
     list.push({
       key: "low_vram_head_chunks",
       label: "LowVRAM head_chunks",
@@ -647,10 +733,13 @@ function buildPresetDefaultParams(graph, preset) {
       max: 64,
       step: 1,
       source: { nodeId: lowVramId, field: "head_chunks" },
-      defaultValue: 4,
+      defaultValue: defHeads,
     });
   }
   if (chunkFfnId) {
+    const ffnIn = (graph[chunkFfnId] && graph[chunkFfnId].inputs) || {};
+    const defChunks = Number.isFinite(Number(ffnIn.chunks)) ? Number(ffnIn.chunks) : 2;
+    const defSeq = Number.isFinite(Number(ffnIn.seq_threshold)) ? Number(ffnIn.seq_threshold) : 24576;
     list.push(
       {
         key: "chunk_ffn_chunks",
@@ -662,7 +751,7 @@ function buildPresetDefaultParams(graph, preset) {
         max: 32,
         step: 1,
         source: { nodeId: chunkFfnId, field: "chunks" },
-        defaultValue: 2,
+        defaultValue: defChunks,
       },
       {
         key: "chunk_ffn_seq_threshold",
@@ -674,7 +763,7 @@ function buildPresetDefaultParams(graph, preset) {
         max: 65536,
         step: 1,
         source: { nodeId: chunkFfnId, field: "seq_threshold" },
-        defaultValue: 4096,
+        defaultValue: defSeq,
       },
     );
   }
@@ -701,6 +790,77 @@ function buildPresetDefaultParams(graph, preset) {
       },
     );
   }
+  if (attnBackendId) {
+    const abIn = (graph[attnBackendId] && graph[attnBackendId].inputs) || {};
+    const defAttnBackend = String(abIn.attention || "comfy kitchen attention").trim() || "comfy kitchen attention";
+    list.push({
+      key: "attention_backend",
+      label: "注意力后端",
+      type: "enum",
+      role: "attention_backend",
+      exposure: "panel",
+      options: ["comfy kitchen attention", "pytorch attention"],
+      source: { nodeId: attnBackendId, field: "attention" },
+      defaultValue: defAttnBackend,
+    });
+  }
+  if (sparseId) {
+    const spIn = (graph[sparseId] && graph[sparseId].inputs) || {};
+    const defTau = Number.isFinite(Number(spIn["selection.tau"])) ? Number(spIn["selection.tau"]) : 1.3;
+    const defMinTok = Number.isFinite(Number(spIn.min_tokens)) ? Number(spIn.min_tokens) : 12288;
+    const defStart = Number.isFinite(Number(spIn.start_percent)) ? Number(spIn.start_percent) : 0.2;
+    const defExtra = Number.isFinite(Number(spIn.extra_tokens)) ? Number(spIn.extra_tokens) : 256;
+    list.push(
+      {
+        key: "sparse_attn_tau",
+        label: "Sol-Attn 稀疏阈值 tau",
+        type: "number",
+        role: "sparse_attn_tau",
+        exposure: "panel",
+        min: 0.5,
+        max: 3,
+        step: 0.05,
+        source: { nodeId: sparseId, field: "selection.tau" },
+        defaultValue: defTau,
+      },
+      {
+        key: "sparse_attn_start",
+        label: "Sol-Attn 起始步比",
+        type: "number",
+        role: "sparse_attn_start",
+        exposure: "panel",
+        min: 0,
+        max: 1,
+        step: 0.01,
+        source: { nodeId: sparseId, field: "start_percent" },
+        defaultValue: defStart,
+      },
+      {
+        key: "sparse_attn_extra_tokens",
+        label: "Sol-Attn 额外稠密 tokens",
+        type: "number",
+        role: "sparse_attn_extra_tokens",
+        exposure: "panel",
+        min: 0,
+        max: 256,
+        step: 16,
+        source: { nodeId: sparseId, field: "extra_tokens" },
+        defaultValue: defExtra,
+      },
+      {
+        key: "sparse_attn_min_tokens",
+        label: "稀疏注意力启用阈值 tokens",
+        type: "number",
+        role: "sparse_attn_min_tokens",
+        exposure: "panel",
+        min: 0,
+        max: 262144,
+        step: 512,
+        source: { nodeId: sparseId, field: "min_tokens" },
+        defaultValue: defMinTok,
+      },
+    );
+  }
   if (noiseId) {
     list.push({
       key: "seed",
@@ -713,6 +873,235 @@ function buildPresetDefaultParams(graph, preset) {
     });
   }
   return list;
+}
+
+/** 构造「吃猪侠本地单采流」API 图（源自 H3_TestWorkflow：15 步高密度渐进 ManualSigmas + ER-SDE + 保守档 EasyCache + Comfy Kitchen + Sol-Attn + 双 VRAM_Debug 卸模型栅栏 + 全 R2V 可选槽） */
+function buildCzxSinglePassGraph(uploadedStub, params) {
+  const stub = uploadedStub && typeof uploadedStub === "object" ? uploadedStub : {};
+  const p = params && typeof params === "object" ? params : {};
+  const refs = Array.isArray(stub.refs) ? stub.refs : [];
+  const videos = Array.isArray(stub.videos) ? stub.videos : [];
+  const audios = Array.isArray(stub.audios) ? stub.audios : [];
+
+  const nodes = {
+    "127": {
+      class_type: "UNETLoader",
+      inputs: {
+        weight_dtype: "default",
+        unet_name: "Cobijada_H3_Hybrid_Uncensored_pruned_hybrid_int8_convrot_pruned.safetensors",
+      },
+    },
+    "232": {
+      class_type: "CLIPLoader",
+      inputs: {
+        clip_name: "qwen3vl_32b_minimax_h3_ultra_uncensored_heretic_int8_convrot.safetensors",
+        type: "minimax",
+        device: "default",
+      },
+    },
+    "234": {
+      class_type: "VAELoader",
+      inputs: {
+        vae_name: "minimax_h3_video_vae_fp16.safetensors",
+      },
+    },
+    "235": {
+      class_type: "VAELoader",
+      inputs: {
+        vae_name: "minimax_h3_audio_vae_fp32.safetensors",
+      },
+    },
+    "166": {
+      class_type: "EasyCache",
+      inputs: {
+        model: ["127", 0],
+        reuse_threshold: 0.08,
+        start_percent: 0.35,
+        end_percent: 0.9,
+        verbose: false,
+      },
+    },
+    "155": {
+      class_type: "MiniMaxChunkFeedForward",
+      inputs: {
+        model: ["166", 0],
+        chunks: 2,
+        seq_threshold: 24576,
+      },
+    },
+    "156": {
+      class_type: "ModelAttentionBackend",
+      inputs: {
+        model: ["155", 0],
+        attention: "comfy kitchen attention",
+      },
+    },
+    "165": {
+      class_type: "BlockSparseAttention",
+      inputs: {
+        model: ["156", 0],
+        selection: "Sol-Attn (adaptive tau)",
+        "selection.tau": 1.45,
+        start_percent: 0.1,
+        end_percent: 1,
+        dense_blocks: "",
+        min_tokens: 12288,
+        extra_tokens: 128,
+        sink_conditioning: "exact_kv_and_rows",
+        verbose: false,
+      },
+    },
+  };
+
+  const h3Inputs = {
+    clip: ["232", 0],
+    vae: ["234", 0],
+    audio_vae: ["235", 0],
+    prompt: "",
+    width: Number.isFinite(Number(p.width)) ? Number(p.width) : 1280,
+    height: Number.isFinite(Number(p.height)) ? Number(p.height) : 704,
+    length: Number.isFinite(Number(p.length)) ? Number(p.length) : 124,
+    ref_image_size: String(p.refImageSize || "match"),
+  };
+
+  refs.slice(0, 3).forEach((tok, idx) => {
+    const imgId = String(199 + idx);
+    nodes[imgId] = {
+      class_type: "LoadImage",
+      inputs: {
+        image: String(tok || `__optional_ref_image_${idx}__`),
+      },
+    };
+    h3Inputs[`ref_image_${idx}`] = [imgId, 0];
+  });
+
+  videos.slice(0, 3).forEach((tok, idx) => {
+    const vidId = String(202 + idx * 2);
+    const compId = String(203 + idx * 2);
+    nodes[vidId] = {
+      class_type: "LoadVideo",
+      inputs: {
+        file: String(tok || `__optional_ref_video_${idx}__`),
+      },
+    };
+    nodes[compId] = {
+      class_type: "GetVideoComponents",
+      inputs: {
+        video: [vidId, 0],
+      },
+    };
+    h3Inputs[`ref_video_${idx}`] = [compId, 0];
+    h3Inputs[`ref_video_audio_${idx}`] = [compId, 1];
+  });
+
+  audios.slice(0, 3).forEach((tok, idx) => {
+    const audId = String(208 + idx);
+    nodes[audId] = {
+      class_type: "LoadAudio",
+      inputs: {
+        audio: String(tok || `__optional_ref_audio_${idx}__`),
+      },
+    };
+    h3Inputs[`ref_audio_${idx}`] = [audId, 0];
+  });
+
+  nodes["136"] = {
+    class_type: "MiniMaxH3ReferenceToVideo",
+    inputs: h3Inputs,
+  };
+  nodes["250"] = {
+    class_type: "VRAM_Debug",
+    inputs: {
+      empty_cache: true,
+      gc_collect: true,
+      unload_all_models: true,
+      any_input: ["136", 0],
+    },
+  };
+  nodes["126"] = {
+    class_type: "BasicGuider",
+    inputs: {
+      model: ["165", 0],
+      conditioning: ["250", 0],
+    },
+  };
+  nodes["123"] = {
+    class_type: "KSamplerSelect",
+    inputs: {
+      sampler_name: String(p.sampler || "er_sde"),
+    },
+  };
+  nodes["129"] = {
+    class_type: "RandomNoise",
+    inputs: {
+      noise_seed: 0,
+    },
+  };
+  nodes["255"] = {
+    class_type: "ManualSigmas",
+    inputs: {
+      sigmas: "1, 0.99, 0.975, 0.95, 0.915, 0.87, 0.81, 0.735, 0.645, 0.545, 0.435, 0.325, 0.22, 0.13, 0.055, 0",
+    },
+    _meta: {
+      title: "高密度渐进式 Sigma 采样{CZX}",
+    },
+  };
+  nodes["125"] = {
+    class_type: "SamplerCustomAdvanced",
+    inputs: {
+      noise: ["129", 0],
+      guider: ["126", 0],
+      sampler: ["123", 0],
+      sigmas: ["255", 0],
+      latent_image: ["136", 1],
+    },
+  };
+  nodes["251"] = {
+    class_type: "VRAM_Debug",
+    inputs: {
+      empty_cache: true,
+      gc_collect: true,
+      unload_all_models: true,
+      any_input: ["125", 0],
+    },
+  };
+  nodes["122"] = {
+    class_type: "VAEDecode",
+    inputs: {
+      samples: ["251", 0],
+      vae: ["234", 0],
+    },
+  };
+  nodes["121"] = {
+    class_type: "VAEDecodeAudio",
+    inputs: {
+      samples: ["251", 0],
+      vae: ["235", 0],
+    },
+  };
+  nodes["256"] = {
+    class_type: "CreateVideo",
+    inputs: {
+      images: ["122", 0],
+      fps: 24,
+      bit_depth: 8,
+      audio: ["121", 0],
+    },
+    _meta: {
+      title: "合成视频",
+    },
+  };
+  nodes["148"] = {
+    class_type: "SaveVideo",
+    inputs: {
+      video: ["256", 0],
+      filename_prefix: "video/MiniMax_H3_CZX",
+      format: "auto",
+      codec: "auto",
+    },
+  };
+
+  return nodes;
 }
 
 /** 构造可注册到 H3WorkflowLibrary.builtins 的社区模板列表 */
@@ -744,10 +1133,13 @@ function buildCommunityBuiltinTemplates(graphFactory) {
             first: "__optional_first_frame__",
             last: "__optional_last_frame__",
           };
-    const graph = graphFactory(
-      JSON.parse(JSON.stringify(Object.assign({ optionalFrames: true }, p.params))),
-      uploadedStub,
-    );
+    const graph =
+      p.graphKind === "czx_single_pass"
+        ? buildCzxSinglePassGraph(uploadedStub, p.params)
+        : graphFactory(
+            JSON.parse(JSON.stringify(Object.assign({ optionalFrames: true }, p.params))),
+            uploadedStub,
+          );
     return {
       id: p.id,
       mode: p.mode,

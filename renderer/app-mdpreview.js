@@ -38,6 +38,11 @@
  *   · 文本处理节点提示词框 —— renderer/app.js 的 mountPromptTextarea 末尾
  *   · 文本节点板身正文框 —— **已移除**（见上面那颗按钮的说明；app-canvas.js 的
  *     buildBody 不再 attach，也不再有 .n-md-wrap 定位宿主）
+ *
+ * 附带能力：**画布上 @引用的 hover 预览**（见文件内「@引用 hover 预览（整张画布）」）。
+ *   鼠标在节点里被 @ 的青字上停留 300ms 才浮出被引用内容（有图出图，无图出文字摘要），
+ *   快速路过不闪。它不属于「预览档」，只是搭在这份文件里（同一处 @ span 的渲染上下文），
+ *   自己挂 document 级监听、不要求任何调用方接入。
  */
 
 (function () {
@@ -336,6 +341,250 @@
     /* 编辑态里正文变了（打字 / 上游改写 / 程序写入）→ 预览层若正开着就跟着重画一次 */
     ta.addEventListener("input", () => refresh(ta));
     return rec;
+  }
+
+  /* ===== @引用 hover 预览（整张画布）=========================================
+   * 需求：画布节点里被 @ 到的引用（青字，如视频节点提示词里的 @某张参考图）
+   *   鼠标**停留 300ms** 才浮出被引用内容的预览（快速路过不闪）。
+   * 取值与画布节点 body 同源：普通节点走 displayValueOf，素材条目走 assetDisplayValueOfPort；
+   * 拿到图就出图（缩略图协议，长边 640），只有文字就出一段摘要；都没有就不弹。
+   * 命中方式与高亮同源：span 里的原文就是 @标题，去掉 @ 后交给 findCandidateByTitle。
+   * 三种落脚面（配色同源、取值同源，只是「怎么知道鼠标在这个 span 上」不同）：
+   *   ① 只读正文里的 span —— 浏览态 .n-md-browse / 只读正文 .n-view（nodeTextViewEl 着色，
+   *      视频 / 图片节点的浏览态提示词就是这一种）：span 自己收 mouseover，直接命中；
+   *   ② 提示词编辑层 .n-prompt-hl —— 它在 textarea **底下**且 pointer-events:none，
+   *      事件永远落在 textarea 上、span 收不到任何指针事件 → 由 textarea 的 mousemove
+   *      按 span 的 client rects 做几何命中（见 peekSpanUnderPointer）；
+   *   ③ 预览档 .n-md-prev —— 同 ①。
+   * 弹层 pointer-events:none —— 它绝不能抢鼠标，否则一浮出就自己把自己关掉。 */
+  const PEEK_MS = 300;
+  const PEEK_MAX_TXT = 600;
+  /* 能承载 @ span 的只读 / 编辑宿主；.n-prompt-hl 那条走几何命中，但列进来是为了让
+     命中函数一套口径（将来若把 @ span 放行成可点击，事件路径不用再改） */
+  const PEEK_HOST_SEL = ".n-md-prev, .n-md-browse, .n-view, .n-prompt-hl";
+  let peekTimer = 0;
+  let peekEl = null;
+  let peekSpan = null;
+  /* 提示词编辑层的几何缓存：一次连续悬停里 span 与它们的矩形都不变，
+     缓存住就不必每个 mousemove 都查一遍 DOM（长提示词 + 高频指针事件会明显发烫）。 */
+  let peekHit = null;
+  let peekMoveAt = 0;
+  /* 最后一次指针位置（节流不更新状态时也照记）：定时器到点要按它复核命中 */
+  const peekPos = { x: 0, y: 0 };
+
+  function peekHide() {
+    if (peekTimer) {
+      clearTimeout(peekTimer);
+      peekTimer = 0;
+    }
+    peekSpan = null;
+    peekHit = null;
+    if (peekEl) {
+      peekEl.remove();
+      peekEl = null;
+    }
+  }
+
+  /* span 所在的节点（消费方）：@ 的候选表由它算，与编辑态高亮严格同一份 */
+  function peekHostNode(span) {
+    const el = span && span.closest ? span.closest(".wf-node") : null;
+    const id = el && el.dataset ? String(el.dataset.nid || "") : "";
+    return id && typeof nodeById === "function" ? nodeById(id) : null;
+  }
+
+  function peekValueOf(cand, consumer) {
+    try {
+      if (!cand) return null;
+      if (cand.__assetItem) {
+        return typeof assetDisplayValueOfPort === "function"
+          ? assetDisplayValueOfPort(cand.parent, cand.itemIdx)
+          : null;
+      }
+      return typeof displayValueOf === "function" ? displayValueOf(cand, consumer) : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function peekImgSrc(p) {
+    if (!p) return "";
+    if (typeof thumbUrlWithBust === "function") return thumbUrlWithBust(p, undefined, 640);
+    return typeof mediaFileUrlOf === "function" ? mediaFileUrlOf(p) : "";
+  }
+
+  function peekShow(span) {
+    const key = String(span.textContent || "").trim().replace(/^@/, "");
+    const host = peekHostNode(span);
+    const cands = host && typeof refCandidates === "function" ? refCandidates(host) || [] : [];
+    const cand =
+      key && cands.length && typeof findCandidateByTitle === "function"
+        ? findCandidateByTitle(cands, key)
+        : null;
+    const v = peekValueOf(cand, host);
+    if (!v) return;
+    const imgs = [];
+    if (v.image) imgs.push(v.image);
+    if (Array.isArray(v.images))
+      for (const it of v.images) if (it && it.path) imgs.push(it.path);
+    let text = "";
+    if (v.text != null) text = String(v.text);
+    else if (Array.isArray(v.items) && v.items.length)
+      text = v.items.map((it) => String((it && it.content) || "")).join("\n\n");
+    if (!imgs.length && !text) return;
+
+    const box = document.createElement("div");
+    box.className = "at-ref-peek";
+    const hd = document.createElement("div");
+    hd.className = "at-ref-peek-hd";
+    hd.textContent =
+      "@" + ((cand && cand.title) || key) + (imgs.length > 1 ? " · " + imgs.length + " 张" : "");
+    box.appendChild(hd);
+    if (imgs.length) {
+      const img = document.createElement("img");
+      img.className = "at-ref-peek-img";
+      img.alt = "";
+      img.src = peekImgSrc(imgs[0]);
+      box.appendChild(img);
+    } else {
+      const pre = document.createElement("pre");
+      pre.className = "at-ref-peek-txt";
+      pre.textContent = text.length > PEEK_MAX_TXT ? text.slice(0, PEEK_MAX_TXT) + " …" : text;
+      box.appendChild(pre);
+    }
+    document.body.appendChild(box);
+    /* 贴光标右下；越界就翻到另一侧（先插入再量，尺寸才是真的） */
+    const r = box.getBoundingClientRect();
+    let x = Number(span.__peekX || 0) + 14;
+    let y = Number(span.__peekY || 0) + 16;
+    if (x + r.width > window.innerWidth - 8) x = Math.max(8, window.innerWidth - r.width - 8);
+    if (y + r.height > window.innerHeight - 8) y = Math.max(8, y - r.height - 28);
+    box.style.left = x + "px";
+    box.style.top = y + "px";
+    peekEl = box;
+  }
+
+  function peekSpanOf(t) {
+    const span = t && t.closest ? t.closest(".at-ref-node") : null;
+    if (!span || !span.closest) return null;
+    return span.closest(PEEK_HOST_SEL) ? span : null;
+  }
+
+  /* 悬停命中一台状态机（两路事件共用）：换 span 才重置 300ms 计时，同一 span 上
+     移动只更新落点，绝不反复重启计时（否则手一直在动就永远不弹）。 */
+  function peekHover(span, x, y) {
+    if (!span) return;
+    if (span === peekSpan) {
+      span.__peekX = x;
+      span.__peekY = y;
+      return;
+    }
+    peekHide();
+    peekSpan = span;
+    span.__peekX = x;
+    span.__peekY = y;
+    peekTimer = setTimeout(() => {
+      peekTimer = 0;
+      if (peekSpan !== span || !span.isConnected) return;
+      /* 提示词编辑层这一路：到点按**最后一次指针位置**复核一次 —— 几何命中被节流到
+         30ms，快速划过时空档里那几次移动不会更新状态，不复核就会在指针早已离开的地方
+         弹出浮层（表现成「手已经移开了却还是闪了一下」）。 */
+      if (span.__peekTa && !peekSpanUnderPointer(span.__peekTa, peekPos.x, peekPos.y))
+        return;
+      peekShow(span);
+    }, PEEK_MS);
+  }
+
+  /* 提示词编辑层的候选矩形（含缓存）：.n-prompt-hl 里的 @ span 是真实排版出来的，
+     getClientRects 给的就是它们在屏幕上的准确位置 —— 换成 textarea 侧问「光标在第几个
+     字符」反而要另做一份度量，且必然与镜像层错位。缓存键带上滚动位置：框一滚，
+     矩形就全部作废。 */
+  function peekHitItems(hl, ta) {
+    /* 时间桶（500ms）兜住「缓存期间有人改了正文」：悬停时正文几乎不变，
+       但上游改写 / 本人一边悬停一边打字都可能让矩形作废 —— 最坏只差半秒。 */
+    const sig =
+      Math.floor(Date.now() / 500) +
+      "|" +
+      (hl.textContent ? hl.textContent.length : 0) +
+      "|" +
+      (hl.scrollTop || 0) +
+      "|" +
+      (hl.scrollLeft || 0) +
+      "|" +
+      (ta && ta.scrollTop ? ta.scrollTop : 0);
+    if (peekHit && peekHit.hl === hl && peekHit.sig === sig) return peekHit.items;
+    const items = [];
+    const spans = hl.querySelectorAll ? hl.querySelectorAll(".at-ref-node") : [];
+    for (let i = 0; i < spans.length; i++) {
+      const rects = spans[i].getClientRects ? spans[i].getClientRects() : null;
+      if (rects && rects.length) items.push({ span: spans[i], rects: rects });
+    }
+    peekHit = { hl: hl, sig: sig, items: items };
+    return items;
+  }
+
+  function peekSpanUnderPointer(ta, x, y) {
+    if (!ta || !ta.closest) return null;
+    const wrap = ta.closest(".n-prompt-wrap");
+    const hl = wrap && wrap.querySelector ? wrap.querySelector(".n-prompt-hl") : null;
+    if (!hl) return null;
+    /* 提示词里没有 @ 时完全没有命中可能：先挡掉，免得每次 mousemove 都白查一遍 DOM */
+    if (String(ta.value == null ? "" : ta.value).indexOf("@") < 0) return null;
+    const items = peekHitItems(hl, ta);
+    /* 一个 span 折行后有多段矩形：逐段试，命中判定用 union 会把行尾右侧的空白也算进去 */
+    for (let i = 0; i < items.length; i++) {
+      const rects = items[i].rects;
+      for (let j = 0; j < rects.length; j++) {
+        const r = rects[j];
+        if (x >= r.left - 1 && x <= r.right + 1 && y >= r.top - 1 && y <= r.bottom + 1)
+          return items[i].span;
+      }
+    }
+    return null;
+  }
+
+  /* 冒烟环境（vm 里的假 document）没有 addEventListener：挂不上就不挂，渲染面照旧 */
+  if (typeof document.addEventListener === "function") {
+    document.addEventListener("mouseover", (ev) => {
+      const span = peekSpanOf(ev.target);
+      if (!span) return;
+      /* 这一路是「span 自己收事件」的只读面：清掉几何命中留下的标记，
+         免得定时器到点又按 textarea 的指针位置去复核一个不归它管的面 */
+      if (span.__peekTa) span.__peekTa = null;
+      peekHover(span, ev.clientX, ev.clientY);
+    });
+    /* 提示词编辑层：@ span 压在 textarea 底下、收不到指针事件，只能自己按几何命中。
+       节流 30ms（≈30 次/秒）—— 人手移动远用不到更高频，DOM 与矩形遍历也就不白烧。
+       节流会跳过中间那几次移动，所以指针位置每次都要记下来（peekPos）：到点复核用得到。 */
+    document.addEventListener("mousemove", (ev) => {
+      const t = ev.target;
+      if (!t || t.tagName !== "TEXTAREA" || !t.closest || !t.closest(".n-prompt-wrap"))
+        return;
+      peekPos.x = ev.clientX;
+      peekPos.y = ev.clientY;
+      const now = Date.now();
+      if (now - peekMoveAt < 30) return;
+      peekMoveAt = now;
+      const span = peekSpanUnderPointer(t, ev.clientX, ev.clientY);
+      if (!span) {
+        if (peekSpan) peekHide();
+        return;
+      }
+      span.__peekTa = t;
+      peekHover(span, ev.clientX, ev.clientY);
+    });
+    document.addEventListener("mouseout", (ev) => {
+      const t = ev.target;
+      /* 指针离开提示词框（textarea 自己不产生 span 级 mouseout）→ 立刻收 */
+      if (t && t.tagName === "TEXTAREA") {
+        if (peekSpan) peekHide();
+        return;
+      }
+      if (peekSpanOf(t) === peekSpan) peekHide();
+    });
+    window.addEventListener("scroll", peekHide, true);
+    /* 画布平移 / 缩放、框内滚动都会让浮层与原文脱位（它们不产生 scroll 事件） */
+    window.addEventListener("wheel", peekHide, true);
+    document.addEventListener("mousedown", peekHide, true);
   }
 
   window.MTMdPreview = {

@@ -43,14 +43,121 @@ function requestProviderWithVision(prov, modelId) {
   return Object.assign({}, p, { vision: true });
 }
 
+if (
+  typeof window !== "undefined" &&
+  window.api &&
+  typeof window.api.onVideoProgress === "function" &&
+  !window.__mtVideoProgressBound
+) {
+  window.__mtVideoProgressBound = true;
+  window.api.onVideoProgress((info) => {
+    if (!info || !info.nodeId || !S.wf || !Array.isArray(S.wf.nodes)) return;
+    const nd = S.wf.nodes.find((x) => x && x.id === info.nodeId);
+    if (!nd) return;
+    const parts = [];
+    if (info.message) parts.push(String(info.message));
+    else if (info.stage) parts.push(String(info.stage));
+    if (info.progress != null && isFinite(Number(info.progress)))
+      parts.push(Math.round(Number(info.progress)) + "%");
+    nd._videoStatusText = parts.join(" · ");
+    /* task_id 从提交那一刻就随进度回来了：断线时它是唯一还能把成片救回来的东西，
+       先钉在节点上（会随画布一起存盘），别让它只活在主进程的局部变量里。 */
+    if (info.taskId) nd.lastVideoTaskId = String(info.taskId);
+    const el =
+      typeof document !== "undefined"
+        ? document.querySelector("#vstat-" + nd.id)
+        : null;
+    if (el) {
+      el.textContent = nd._videoStatusText;
+      el.style.display = nd._videoStatusText ? "" : "none";
+    }
+  });
+}
+
+function dedupeMediaPaths(list) {
+  const out = [];
+  const seen = new Set();
+  for (const x of list || []) {
+    const s = String(x || "").trim();
+    if (!s || seen.has(s)) continue;
+    seen.add(s);
+    out.push(s);
+  }
+  return out;
+}
+
+function videoSpecOptsOf(node) {
+  return {
+    mediaMode: node.videoMediaMode || "auto",
+    duration: node.videoDuration,
+    resolution: node.videoResolution || "720P",
+    ratio: node.videoRatio || "16:9",
+    audio: node.videoAudio !== false,
+    outputFormat: node.videoOutputFormat || "mp4",
+    watermark: !!node.videoWatermark,
+    returnLastFrame: !!node.videoReturnLastFrame,
+    taskType: node.videoTaskType || "auto",
+    shotType: node.videoShotType || "",
+    negativePrompt: node.negativePrompt || "",
+    enhancePrompt: !!node.videoEnhancePrompt,
+    seed: node.videoSeed,
+    extraParams: node.videoExtraParams || "",
+  };
+}
+
+async function runVideoProcOnce(node, spec) {
+  const vidAct = aiNodeBegin(node, "model-once");
+  aiNodeStep(vidAct, "media", I18n.t("提交视频任务"));
+  node._videoStatusText = I18n.t("提交视频任务…");
+  try {
+    const rr = await window.api.apiCall(spec);
+    if (!rr || !rr.ok) {
+      const e = new Error((rr && rr.error) || I18n.t("视频生成失败"));
+      /* 把上游的 task_id 一路挂到错误上：上层会写进节点的 error / lastVideoTaskId，
+         用户看到的不再是干巴巴一句 fetch failed，而是「哪个任务、去哪拉」。 */
+      if (rr && rr.taskId) e.taskId = String(rr.taskId);
+      if (rr && rr.submitUncertain) e.submitUncertain = true;
+      throw e;
+    }
+    aiNodeStep(vidAct, "media", I18n.t("视频生成完成"));
+    return {
+      kind: "video",
+      path: rr.path || "",
+      url: rr.url || "",
+      text: rr.path || rr.url || "",
+      lastFramePath: rr.lastFramePath || "",
+      taskId: rr.taskId || "",
+      duration: rr.duration,
+      resolution: rr.resolution,
+    };
+  } finally {
+    node._videoStatusText = "";
+    const vst =
+      typeof document !== "undefined"
+        ? document.querySelector("#vstat-" + node.id)
+        : null;
+    if (vst) {
+      vst.textContent = "";
+      vst.style.display = "none";
+    }
+  }
+}
+
 function buildSpec(node, prov, idx, skillWrap) {
   /* 图像参数（quality / background / 蒙版）先归一，旧画布缺字段也拿得到确定值 */
   if (node.kind === "proc_image" && typeof normalizeImgParams === "function")
     normalizeImgParams(node);
   const images = [];
+  const videos = [];
+  const audios = [];
   for (const it of inputValuesFor(node, idx)) {
     const v = it && it.value;
-    if (v && v.kind === "image" && v.path) images.push(v.path);
+    if (!v) continue;
+    if (v.kind === "image" && v.path) images.push(v.path);
+    else if (v.kind === "video" && (v.path || v.url))
+      videos.push(v.path || v.url);
+    else if (v.kind === "audio" && (v.path || v.url))
+      audios.push(v.path || v.url);
   }
   const runPrompt = procPromptForRun(node);
   const refs = resolveRefs(runPrompt, node, idx);
@@ -69,6 +176,10 @@ function buildSpec(node, prov, idx, skillWrap) {
     const v = valueForInput(src, idx);
     if (v && v.kind === "image" && v.path) {
       images.push(v.path);
+    } else if (v && v.kind === "video" && (v.path || v.url)) {
+      videos.push(v.path || v.url);
+    } else if (v && v.kind === "audio" && (v.path || v.url)) {
+      audios.push(v.path || v.url);
     }
   }
   /* 图生图：连线图已可能被 @ 引用进 refImages，再 concat 会翻倍；文生图背景仍可带标题说明。
@@ -79,7 +190,8 @@ function buildSpec(node, prov, idx, skillWrap) {
      收到那段文本。v1.4.5 起这里误写成 proc_image 整段不注入（连 @ 到的 refs.textSources 一起
      丢），@ 只剩被替换掉的节点标题、正文一个字都到不了模型；聚合路径 buildSpecAgg 一直只滤
      图像说明块，两条路径必须同一个口径（回归见 test/smoke-img-text-ref.js）。 */
-  const bodyBlocks = refs.bodyImageBlocks || [];
+  const rawBodyBlocks = refs.bodyImageBlocks || [];
+  const bodyBlocks = node.kind === "proc_video" ? [] : rawBodyBlocks;
   const sources = (refs.textSources || []).concat(
     node.kind === "proc_image" ? [] : bodyBlocks,
   );
@@ -89,13 +201,18 @@ function buildSpec(node, prov, idx, skillWrap) {
     node,
     idx,
     refs,
-    imagesNotInBody(images, bodyBlocks),
+    imagesNotInBody(images, rawBodyBlocks),
   );
   const modelOf = requestModelOf(node, prov);
-  return {
+  const specKind =
+    node.kind === "proc_text" || node.kind === "agent_task"
+      ? "text"
+      : node.kind === "proc_video"
+        ? "video"
+        : "image";
+  const out = {
     provider: requestProviderWithVision(prov, modelOf),
-    kind:
-      node.kind === "proc_text" || node.kind === "agent_task" ? "text" : "image",
+    kind: specKind,
     model: modelOf,
     temperature:
       node.temperature == null
@@ -124,6 +241,15 @@ function buildSpec(node, prov, idx, skillWrap) {
     images: mergedImages,
     refImage: mergedImages[0] || "",
   };
+  if (node.kind === "proc_video") {
+    out.wfId = (S.wf && S.wf.id) || "";
+    out.nodeId = node.id;
+    out.outName = assetName(node, "", 0, "vid");
+    out.videos = dedupeMediaPaths(videos);
+    out.audios = dedupeMediaPaths(audios);
+    out.videoOpts = videoSpecOptsOf(node);
+  }
+  return out;
 }
 
 /* 流式文本调用：resolve {text, reasoning}；reasoning 增量回调（思考内容，按尝试槽存储）；
@@ -600,6 +726,7 @@ async function runOnce(node, prov, idx, itemTitle, attemptT) {
     if (!r.text) throw new Error(I18n.t("响应无文本内容"));
     return { kind: "text", text: r.text };
   }
+  if (node.kind === "proc_video") return await runVideoProcOnce(node, spec);
   /* 出图也是「模型能力」：官方 DeepSeek 没 Key 时同样先弹引导窗（同一张闸） */
   if (typeof dsEnsureModelReady === "function" && !dsEnsureModelReady(spec.provider || prov))
     throw typeof dsMissingKeyError === "function"
@@ -723,6 +850,8 @@ function buildSpecAgg(node, prov, skillWrap) {
   if (node.kind === "proc_image" && typeof normalizeImgParams === "function")
     normalizeImgParams(node);
   const images = [];
+  const videos = [];
+  const audios = [];
   const textBlocks = [];
   for (const w of wiresTo(node.id)) {
     const src = nodeById(w.from);
@@ -741,6 +870,11 @@ function buildSpecAgg(node, prov, skillWrap) {
         oncePrompt: true,
       });
     }
+    const mv = valueForInput(src, portIdx, node);
+    if (mv && mv.kind === "video" && (mv.path || mv.url))
+      videos.push(mv.path || mv.url);
+    else if (mv && mv.kind === "audio" && (mv.path || mv.url))
+      audios.push(mv.path || mv.url);
   }
   const runPrompt = procPromptForRun(node);
   const wiredAgg = new Set(wiresTo(node.id).map((w) => w.from));
@@ -760,6 +894,11 @@ function buildSpecAgg(node, prov, skillWrap) {
         oncePrompt: true,
       });
     }
+    const mv = valueForInput(src, 0, node);
+    if (mv && mv.kind === "video" && (mv.path || mv.url))
+      videos.push(mv.path || mv.url);
+    else if (mv && mv.kind === "audio" && (mv.path || mv.url))
+      audios.push(mv.path || mv.url);
   }
   const refs = resolveRefsAgg(runPrompt, node);
   /* 行首 /技能名 [说明]：同 buildSpec —— 在 @ 引用解析之后就地替换为技能说明书 */
@@ -774,7 +913,7 @@ function buildSpecAgg(node, prov, skillWrap) {
      不必在【背景信息】里再来一遍（图像本身仍走 refImages → spec.images）。
      过滤只认「带 oncePrompt 标记的图像块」，不按文本前缀猜。 */
   const capBlocks = refs.bodyImageBlocks || [];
-  const isImgGen = node.kind === "proc_image";
+  const isImgGen = node.kind === "proc_image" || node.kind === "proc_video";
   const promptBlocks = textBlocks
     .filter((b) => !(isImgGen && b.oncePrompt))
     .concat(isImgGen ? [] : capBlocks);
@@ -796,10 +935,15 @@ function buildSpecAgg(node, prov, skillWrap) {
     true,
   );
   const modelOf = requestModelOf(node, prov);
-  return {
+  const specKind =
+    node.kind === "proc_text" || node.kind === "agent_task"
+      ? "text"
+      : node.kind === "proc_video"
+        ? "video"
+        : "image";
+  const out = {
     provider: requestProviderWithVision(prov, modelOf),
-    kind:
-      node.kind === "proc_text" || node.kind === "agent_task" ? "text" : "image",
+    kind: specKind,
     model: modelOf,
     temperature:
       node.temperature == null
@@ -828,6 +972,15 @@ function buildSpecAgg(node, prov, skillWrap) {
     images: mergedImages,
     refImage: mergedImages[0] || "",
   };
+  if (node.kind === "proc_video") {
+    out.wfId = (S.wf && S.wf.id) || "";
+    out.nodeId = node.id;
+    out.outName = assetName(node, "", 0, "agg_vid");
+    out.videos = dedupeMediaPaths(videos);
+    out.audios = dedupeMediaPaths(audios);
+    out.videoOpts = videoSpecOptsOf(node);
+  }
+  return out;
 }
 
 async function runOnceAgg(node, prov, attemptT) {
@@ -916,6 +1069,7 @@ async function runOnceAgg(node, prov, attemptT) {
     if (!r.text) throw new Error(I18n.t("响应无文本内容"));
     return { kind: "text", text: r.text };
   }
+  if (node.kind === "proc_video") return await runVideoProcOnce(node, spec);
   /* 聚合出图同一条首次使用闸（见 apiCallTextStream 与 runOnce） */
   if (typeof dsEnsureModelReady === "function" && !dsEnsureModelReady(spec.provider || prov))
     throw typeof dsMissingKeyError === "function"
@@ -1162,6 +1316,7 @@ function isAutoProcKind(n) {
     !!n &&
     (n.kind === "proc_text" ||
       n.kind === "proc_image" ||
+      n.kind === "proc_video" ||
       n.kind === "agent_task" ||
       n.kind === "yue_gen" ||
       /* MOSS-Music 音乐理解：跑完自动级联下游（结果文本 / JSON / 产物路径） */
@@ -1170,6 +1325,9 @@ function isAutoProcKind(n) {
       n.kind === "flux3klein_gen" ||
       /* Qwen Image 2.1：本机 ComfyUI 出图，跑完同样自动级联下游 */
       n.kind === "qwenimage_gen" ||
+      /* Krea 2 / MOSS Image：本机 ComfyUI 出图，跑完同样自动级联下游 */
+      n.kind === "krea2_gen" ||
+      n.kind === "mossimage_gen" ||
       n.kind === "video_gen" ||
       /* 质检节点：跑完（通过 / 未过）同样要自动级联下游门禁分支 */
       (typeof isQaKindNode === "function" && isQaKindNode(n)) ||
@@ -1670,6 +1828,7 @@ function isProcessPlayKind(n) {
     !!n &&
     (n.kind === "proc_text" ||
       n.kind === "proc_image" ||
+      n.kind === "proc_video" ||
       (typeof isQaKindNode === "function" && isQaKindNode(n)) ||
       n.kind === "agent_task")
   );
@@ -1926,6 +2085,11 @@ async function resolveWorkspaceIssue(issue, node) {
     S.wf.workspace = v;
     scheduleSave();
     renderCanvas();
+    /* 顶栏那颗 📂/⚙ 回显的就是这一格：只重绘画布不刷顶栏，用户看到的就是
+       「目录明明选了、回到画布还是『未设置工作目录』」。与 app.js 的 setWfWorkspace
+       同一套收尾（画布 / 顶栏 / 助手工作区一起刷）。 */
+    if (typeof renderWfWorkspace === "function") renderWfWorkspace();
+    if (typeof syncAssistWorkspaceChrome === "function") syncAssistWorkspaceChrome();
   }
   return v;
 }
@@ -2034,7 +2198,8 @@ async function playUserNode(node, opts) {
 
 async function playNode(node, quiet, opts) {
   if (!S.playLocks) S.playLocks = new Map();
-  const hit = S.playLocks.get(node.id);
+  const lockKey = (opts && opts.lockKey) || node.id;
+  const hit = S.playLocks.get(lockKey);
   if (hit) {
     /* 唯一允许「击穿旧 playLock」的情形（本轮 bug）：上一次发起是媒体族排队，
        那次排队已被取消，这一节点现在只想重新进队列 —— 见 mediaRequeueStaleLock。
@@ -2050,7 +2215,7 @@ async function playNode(node, quiet, opts) {
   const lock = new Promise((r) => {
     unlock = r;
   });
-  S.playLocks.set(node.id, lock);
+  S.playLocks.set(lockKey, lock);
   /* 新批次发车：清掉上一次的停止标记（一次「终止」只作废当时那一批） */
   beginNodeRun(node);
   /* 用户直接点 ▶ 属于「重新开始」，解除「全部终止」的短窗口拦截；
@@ -2076,10 +2241,20 @@ async function playNode(node, quiet, opts) {
     /* 「参数」端子：运行时临时覆写本节点的配置（跑完恢复，不改画布）。
        没有参数线时 NParam.runWithParams 就是一次直通调用 —— 零开销、零行为变化。 */
     const body = () => playNodeBody(node, quiet, opts || {});
-    const cascadeAfter =
+    const bcHost =
+      typeof window !== "undefined" &&
+      window.MTBatch &&
+      typeof window.MTBatch.parentBatchContainerOf === "function"
+        ? window.MTBatch.parentBatchContainerOf(node)
+        : null;
+    const runWithParams = () =>
       typeof NParam === "object" && NParam && typeof NParam.runWithParams === "function"
-        ? await NParam.runWithParams(node, body)
-        : await body();
+        ? NParam.runWithParams(node, body)
+        : body();
+    const cascadeAfter =
+      bcHost && !bcHost._activeBatchCtx && !node._batchCtx
+        ? await window.MTBatch.withSingleInspectContext(bcHost, node, runWithParams)
+        : await runWithParams();
     /* 本节点刚产出的值若有一条线直接喂进素材节点的端子：这一刻才做同步检查
        （库里那条空着 → 自动写进去；已有内容且不同 → 只点亮 ⟳ 等用户点）。
        不放 playNodeBody 里 —— 要等本节点真的有了新输出，检查才有意义。 */
@@ -2106,7 +2281,10 @@ async function playNode(node, quiet, opts) {
        这里在 playNode 的收尾路径上，一轮运行只走到一次 → 同一节点一次运行只触发一次。
        媒体族（moss_music 等）在自己的生成器 finally 里点火，不在这里。 */
     const procCtrlOut =
-      node.kind === "proc_text" || node.kind === "proc_image" || node.kind === "agent_task"
+      node.kind === "proc_text" ||
+      node.kind === "proc_image" ||
+      node.kind === "proc_video" ||
+      node.kind === "agent_task"
         ? typeof procNodeControlOutPort === "function"
           ? procNodeControlOutPort(node)
           : 1
@@ -2120,7 +2298,7 @@ async function playNode(node, quiet, opts) {
       }
     }
   } finally {
-    if (S.playLocks.get(node.id) === lock) S.playLocks.delete(node.id);
+    if (S.playLocks.get(lockKey) === lock) S.playLocks.delete(lockKey);
     unlock();
   }
 }
@@ -2297,6 +2475,9 @@ function isMediaGenNode(node) {
       node.kind === "flux3klein_gen" ||
       /* Qwen Image 2.1（qwenimage_gen）：本机 ComfyUI 出图，探活 / 排队 / 终止同待遇 */
       node.kind === "qwenimage_gen" ||
+      /* Krea 2（krea2_gen）/ MOSS Image（mossimage_gen）：本机 ComfyUI 出图，探活 / 排队 / 终止同待遇 */
+      node.kind === "krea2_gen" ||
+      node.kind === "mossimage_gen" ||
       /* Breeze 语音（Breeze TTS 2）：本机唯一的语音后端（文本转语音），探活 / 排队 / 终止同待遇 */
       node.kind === "breeze_gen" ||
       /* InfiniteTalk 数字人（infinitetalk_gen）：本机 ComfyUI 出片，探活 / 排队 / 终止按媒体族同待遇 */
@@ -2858,6 +3039,8 @@ function mediaStatusTextSet(node, msg) {
   else if (node.kind === "breeze_gen") node.breezeStatus = t;
   else if (node.kind === "flux3klein_gen") node.flux3kleinStatus = t;
   else if (node.kind === "qwenimage_gen") node.qwenimageStatus = t;
+  else if (node.kind === "krea2_gen") node.krea2Status = t;
+  else if (node.kind === "mossimage_gen") node.mossimageStatus = t;
   else if (node.kind === "remotion") node.remotionStatus = t;
   else node.videoStatus = t;
 }
@@ -3114,6 +3297,10 @@ async function fetchMediaBackendStatus(node) {
     return window.api.flux3kleinStatus ? await window.api.flux3kleinStatus() : null;
   if (node.kind === "qwenimage_gen")
     return window.api.qwenimageStatus ? await window.api.qwenimageStatus() : null;
+  if (node.kind === "krea2_gen")
+    return window.api.krea2Status ? await window.api.krea2Status() : null;
+  if (node.kind === "mossimage_gen")
+    return window.api.mossimageStatus ? await window.api.mossimageStatus() : null;
   if (node.kind === "breeze_gen")
     return window.api.breezeStatus ? await window.api.breezeStatus() : null;
   if (node.kind === "infinitetalk_gen")
@@ -3349,6 +3536,82 @@ function bindMediaBackendListeners() {
       }
     });
   }
+  if (window.api.onKrea2Progress) {
+    window.api.onKrea2Progress((data) => {
+      if (!data || data.phase !== "generate" || !data.nodeId) return;
+      const n = nodeById(data.nodeId);
+      if (!n || n.kind !== "krea2_gen") return;
+      const ui = ensureBackendUiState(n);
+      if (data.cancelled || n._aborted || String(data.message || "") === "已取消") {
+        n.running = false;
+        n._aborted = false;
+        n.krea2Status = I18n.t("已取消");
+        ui.genMsg = n.krea2Status;
+        stopMediaBackendRunWatcher(n.id);
+        refreshMediaNodeUi(n, { soft: true });
+        return;
+      }
+      const pct = Number(data.pct);
+      if (Number.isFinite(pct)) ui.genPct = Math.max(2, Math.min(99, pct));
+      if (data.message) {
+        ui.genMsg = mediaGenRollProgressTag(n) + String(data.message);
+        n.krea2Status = ui.genMsg;
+      }
+      if (data.error && looksLikeBackendConnError(data.message)) markMediaBackendDown(n);
+      refreshMediaNodeUi(n, { soft: true });
+    });
+  }
+  if (window.api.onKrea2Gpu) {
+    window.api.onKrea2Gpu((gpu) => {
+      if (!gpu || !S.wf) return;
+      for (const n of S.wf.nodes || []) {
+        if (n.kind !== "krea2_gen") continue;
+        const ui = ensureBackendUiState(n);
+        if (ui.ok !== true && !n.running) continue;
+        ui.info = ui.info || {};
+        ui.info.gpu = gpu;
+        if (n.running || S.sel === n.id) refreshMediaNodeUi(n, { soft: true });
+      }
+    });
+  }
+  if (window.api.onMossImageProgress) {
+    window.api.onMossImageProgress((data) => {
+      if (!data || data.phase !== "generate" || !data.nodeId) return;
+      const n = nodeById(data.nodeId);
+      if (!n || n.kind !== "mossimage_gen") return;
+      const ui = ensureBackendUiState(n);
+      if (data.cancelled || n._aborted || String(data.message || "") === "已取消") {
+        n.running = false;
+        n._aborted = false;
+        n.mossimageStatus = I18n.t("已取消");
+        ui.genMsg = n.mossimageStatus;
+        stopMediaBackendRunWatcher(n.id);
+        refreshMediaNodeUi(n, { soft: true });
+        return;
+      }
+      const pct = Number(data.pct);
+      if (Number.isFinite(pct)) ui.genPct = Math.max(2, Math.min(99, pct));
+      if (data.message) {
+        ui.genMsg = mediaGenRollProgressTag(n) + String(data.message);
+        n.mossimageStatus = ui.genMsg;
+      }
+      if (data.error && looksLikeBackendConnError(data.message)) markMediaBackendDown(n);
+      refreshMediaNodeUi(n, { soft: true });
+    });
+  }
+  if (window.api.onMossImageGpu) {
+    window.api.onMossImageGpu((gpu) => {
+      if (!gpu || !S.wf) return;
+      for (const n of S.wf.nodes || []) {
+        if (n.kind !== "mossimage_gen") continue;
+        const ui = ensureBackendUiState(n);
+        if (ui.ok !== true && !n.running) continue;
+        ui.info = ui.info || {};
+        ui.info.gpu = gpu;
+        if (n.running || S.sel === n.id) refreshMediaNodeUi(n, { soft: true });
+      }
+    });
+  }
   if (window.api.onH3Gpu) {
     window.api.onH3Gpu((gpu) => {
       if (!gpu || !S.wf) return;
@@ -3451,6 +3714,10 @@ function appendMediaConsoleBtn(head, node) {
             ? I18n.t("打开 FLUX 3 Image Klein 控制台")
           : node.kind === "qwenimage_gen"
             ? I18n.t("打开 Qwen Image 2.1 控制台")
+          : node.kind === "krea2_gen"
+            ? I18n.t("打开 Krea 2 控制台（含 LoRA 管理库）")
+          : node.kind === "mossimage_gen"
+            ? I18n.t("打开 MOSS Image 控制台（含 LoRA 管理库）")
           : node.kind === "moss_music"
             ? I18n.t("打开 MOSS-Music 控制台")
           : node.kind === "breeze_gen"
@@ -3484,6 +3751,14 @@ function appendMediaConsoleBtn(head, node) {
                 : node.kind === "qwenimage_gen"
                   ? window.api.qwenimageOpen
                     ? await window.api.qwenimageOpen()
+                    : null
+                : node.kind === "krea2_gen"
+                  ? window.api.krea2Open
+                    ? await window.api.krea2Open()
+                    : null
+                : node.kind === "mossimage_gen"
+                  ? window.api.mossimageOpen
+                    ? await window.api.mossimageOpen()
                     : null
                 : node.kind === "moss_music"
                   ? window.api.mossmusicOpen
@@ -4745,9 +5020,9 @@ function syncVideoGenFieldsFromWfDefaults(node, wfParams, opts) {
   setNum("easyReuse", "easyReuse", 0.08);
   setNum("easyStart", "easyStart", 0.30);
   setNum("easyEnd", "easyEnd", 0.90);
-  setNum("lowVramHeadChunks", "lowVramHeadChunks", 4);
+  setNum("lowVramHeadChunks", "lowVramHeadChunks", 2);
   setNum("chunkFfnChunks", "chunkFfnChunks", 2);
-  setNum("chunkFfnSeqThreshold", "chunkFfnSeqThreshold", 4096);
+  setNum("chunkFfnSeqThreshold", "chunkFfnSeqThreshold", 16384);
   if (byAligned.has("sageCompile") && (!onlyMissing || !node.sageCompile)) {
     node.sageCompile = !!byAligned.get("sageCompile");
   }
@@ -4839,6 +5114,18 @@ async function loadVideoGenWfMeta(node, id, opts) {
   const rec = r.record || {};
   const scan = r.scan || {};
   const executable = rec.executable !== false;
+  const candidates = Array.isArray(scan.candidates) ? scan.candidates : [];
+  const inferH3 = () => {
+    const k = String(r.h3Kind || scan.h3Kind || "");
+    const nid = String(r.h3NodeId || scan.h3NodeId || "");
+    if (k && nid) return { h3Kind: k, h3NodeId: nid };
+    const r2vHit = candidates.find((c) => c && /MiniMaxH3ReferenceToVideo/i.test(String(c.classType || "")));
+    if (r2vHit) return { h3Kind: "r2v", h3NodeId: String(r2vHit.nodeId || "") };
+    const flHit = candidates.find((c) => c && /MiniMaxH3ImageToVideo/i.test(String(c.classType || "")));
+    if (flHit) return { h3Kind: "fl2va", h3NodeId: String(flHit.nodeId || "") };
+    return { h3Kind: k, h3NodeId: nid };
+  };
+  const h3Info = inferH3();
   node.wfMeta = {
     id: String(rec.id || id),
     title: String(rec.title || id),
@@ -4852,8 +5139,10 @@ async function loadVideoGenWfMeta(node, id, opts) {
     requiredModels: Array.isArray(rec.requiredModels) ? rec.requiredModels : [],
     modelsReady: rec.modelsReady !== false,
     presetMeta: rec.presetMeta || null,
+    h3Kind: h3Info.h3Kind,
+    h3NodeId: h3Info.h3NodeId,
     nodeCount: Number(scan.nodeCount) || 0,
-    candidates: Array.isArray(scan.candidates) ? scan.candidates : [],
+    candidates,
     outputs: Array.isArray(scan.outputs) ? scan.outputs : [],
     seedFields: Array.isArray(scan.seedFields) ? scan.seedFields : [],
   };
@@ -4871,6 +5160,7 @@ async function loadVideoGenWfMeta(node, id, opts) {
   if (o.syncDefaults || o.onlyMissing) {
     syncVideoGenFieldsFromWfDefaults(node, node.wfParams, { onlyMissing: !!o.onlyMissing });
   }
+  syncVideoGenCustomRefSlots(node);
   return node.wfMeta;
 }
 /** ↻ 刷新：让主进程把「节点已存参数表」与该图最新扫描合并（补齐音频/视频参考及全部内置对齐参数） */
@@ -4898,27 +5188,36 @@ async function refreshVideoGenWorkflow(node, opts) {
       toast(I18n.t("刷新工作流失败：") + String((r && r.error) || ""), "err");
       return;
     }
-    node.wfMeta = Object.assign({}, node.wfMeta || {}, {
+    const refreshCands = Array.isArray(r.candidates) ? r.candidates : [];
+    const r2vCand = refreshCands.find((c) => c && /MiniMaxH3ReferenceToVideo/i.test(String(c.classType || "")));
+    const flCand = refreshCands.find((c) => c && /MiniMaxH3ImageToVideo/i.test(String(c.classType || "")));
+    const prevMeta = node.wfMeta || {};
+    const nextH3Kind = String(r.h3Kind || prevMeta.h3Kind || (r2vCand ? "r2v" : flCand ? "fl2va" : ""));
+    const nextH3NodeId = String(r.h3NodeId || prevMeta.h3NodeId || (r2vCand && r2vCand.nodeId) || (flCand && flCand.nodeId) || "");
+    node.wfMeta = Object.assign({}, prevMeta, {
       id,
-      title: String(r.title || (node.wfMeta && node.wfMeta.title) || id),
-      group: String(r.group || (node.wfMeta && node.wfMeta.group) || ""),
-      readOnly: r.readOnly != null ? !!r.readOnly : !!(node.wfMeta && node.wfMeta.readOnly),
+      title: String(r.title || prevMeta.title || id),
+      group: String(r.group || prevMeta.group || ""),
+      readOnly: r.readOnly != null ? !!r.readOnly : !!prevMeta.readOnly,
       executable: true,
       executableReason: "",
-      candidates: Array.isArray(r.candidates) ? r.candidates : [],
+      candidates: refreshCands,
       outputs: Array.isArray(r.outputs) ? r.outputs : [],
       seedFields: Array.isArray(r.seedFields) ? r.seedFields : [],
-      validation: r.validation || (node.wfMeta && node.wfMeta.validation) || { status: "unchecked" },
-      notes: r.notes != null ? String(r.notes) : String((node.wfMeta && node.wfMeta.notes) || ""),
+      validation: r.validation || prevMeta.validation || { status: "unchecked" },
+      notes: r.notes != null ? String(r.notes) : String(prevMeta.notes || ""),
       requiredModels: Array.isArray(r.requiredModels)
         ? r.requiredModels
-        : Array.isArray(node.wfMeta && node.wfMeta.requiredModels)
-          ? node.wfMeta.requiredModels
+        : Array.isArray(prevMeta.requiredModels)
+          ? prevMeta.requiredModels
           : [],
-      modelsReady: r.modelsReady != null ? !!r.modelsReady : (node.wfMeta && node.wfMeta.modelsReady !== false),
-      presetMeta: r.presetMeta || (node.wfMeta && node.wfMeta.presetMeta) || null,
+      modelsReady: r.modelsReady != null ? !!r.modelsReady : (prevMeta.modelsReady !== false),
+      presetMeta: r.presetMeta || prevMeta.presetMeta || null,
+      h3Kind: nextH3Kind,
+      h3NodeId: nextH3NodeId,
     });
     node.wfParams = Array.isArray(r.params) ? r.params : [];
+    syncVideoGenCustomRefSlots(node);
     if (!o.quiet) {
       if (r.stale) toast(I18n.t("有 ") + r.stale + I18n.t(" 个参数落点已失效（图里改了）"), "warn");
       else if (r.added) toast(I18n.t("已同步：新增 ") + r.added + I18n.t(" 个自动参数"), "ok");
@@ -4930,6 +5229,130 @@ async function refreshVideoGenWorkflow(node, opts) {
   } finally {
     _h3WfMetaLoading.delete(node.id);
   }
+}
+
+function h3GlobalRefSlotDefaults() {
+  const cfg = typeof S !== "undefined" && S && S.config ? S.config : {};
+  const clamp = (v, hi, def) => {
+    const n = Number(v);
+    return v != null && Number.isFinite(n) ? Math.max(0, Math.min(hi, Math.round(n))) : def;
+  };
+  return {
+    img: clamp(cfg.h3RefImgSlots, 20, 9),
+    vid: clamp(cfg.h3RefVidSlots, 6, 3),
+    aud: clamp(cfg.h3RefAudSlots, 6, 3),
+  };
+}
+
+function getVideoGenRefSlotTargets(node) {
+  const defs = h3GlobalRefSlotDefaults();
+  const clamp = (v, hi, def) => {
+    const n = Number(v);
+    return v != null && Number.isFinite(n) ? Math.max(0, Math.min(hi, Math.round(n))) : def;
+  };
+  return {
+    img: clamp(node && node.refImgSlots, 20, defs.img),
+    vid: clamp(node && node.refVidSlots, 6, defs.vid),
+    aud: clamp(node && node.refAudSlots, 6, defs.aud),
+  };
+}
+
+function isVideoGenR2vWorkflow(node) {
+  if (!node || !isCustomVideoGen(node)) return null;
+  const meta = node.wfMeta || {};
+  if (meta.h3Kind === "r2v" && meta.h3NodeId) return { h3NodeId: String(meta.h3NodeId) };
+  const cands = Array.isArray(meta.candidates) ? meta.candidates : [];
+  const hit = cands.find((c) => c && /MiniMaxH3ReferenceToVideo/i.test(String(c.classType || "")));
+  if (hit && hit.nodeId) return { h3NodeId: String(hit.nodeId) };
+  const list = Array.isArray(node.wfParams) ? node.wfParams : [];
+  const dyn = list.find((p) => p && p.source && (p.source.dynamicH3Ref || /^ref_(?:image|video|audio)_/i.test(String(p.source.field || ""))));
+  if (dyn && dyn.source && dyn.source.nodeId) return { h3NodeId: String(dyn.source.nodeId) };
+  return null;
+}
+
+function ensureVideoGenHeightFitsPorts(node) {
+  if (!node || node.kind !== "video_gen" || typeof videoGenInputCount !== "function") return;
+  const step = typeof PORT_STEP === "number" && PORT_STEP > 0 ? PORT_STEP : 18;
+  const need = 45 + Math.max(1, videoGenInputCount(node)) * step + 20;
+  if ((Number(node.h) || 0) < need) node.h = need;
+}
+
+function pruneVideoGenBuiltinWires(node) {
+  if (!node || isCustomVideoGen(node) || !S || !S.wf) return false;
+  const wires = Array.isArray(S.wf.wires) ? S.wf.wires : [];
+  const kept = wires.filter((w) => {
+    if (w.to !== node.id) return true;
+    if (typeof wireFromIsControl === "function" && wireFromIsControl(w)) return true;
+    const idx = Number(w.toIndex);
+    return !isFinite(idx) || (typeof videoGenIsDataPort === "function" ? videoGenIsDataPort(node, idx) : true);
+  });
+  const changed = kept.length !== wires.length;
+  if (changed) S.wf.wires = kept;
+  return changed;
+}
+
+/** 自定义 R2V 工作流按用户设置的参考图 / 视频 / 音频端子数动态扩缩画布端口（支持例如 10 张参考图） */
+function syncVideoGenCustomRefSlots(node) {
+  const r2vInfo = isVideoGenR2vWorkflow(node);
+  if (!r2vInfo || !r2vInfo.h3NodeId) return false;
+  const targets = getVideoGenRefSlotTargets(node);
+  const list = Array.isArray(node.wfParams) ? node.wfParams : [];
+  const nonFile = [];
+  const byKind = { image: [], video: [], audio: [] };
+  const usedKeys = new Set();
+  for (const p of list) {
+    if (!p || !p.key) continue;
+    usedKeys.add(String(p.key));
+    if (p.type === "image" || p.type === "video" || p.type === "audio") byKind[p.type].push(p);
+    else nonFile.push(p);
+  }
+  const uniqueKey = (base) => {
+    let k = base;
+    let i = 2;
+    while (usedKeys.has(k)) k = base + "_" + i++;
+    usedKeys.add(k);
+    return k;
+  };
+  const adjust = (arr, kind, target, fieldPrefix, labelPrefix) => {
+    const next = arr.slice();
+    if (next.length > target) {
+      for (let i = next.length - 1; i >= 0 && next.length > target; i--) {
+        const src = next[i] && next[i].source;
+        if (src && src.dynamicH3Ref) next.splice(i, 1);
+      }
+      while (next.length > target) next.pop();
+    }
+    const usedFields = new Set(next.map((p) => String((p.source && p.source.field) || "")));
+    let k = 0;
+    while (next.length < target) {
+      while (usedFields.has(fieldPrefix + k)) k++;
+      const field = fieldPrefix + k;
+      usedFields.add(field);
+      next.push({
+        key: uniqueKey(`dyn_ref_${kind}_${k}`),
+        label: `${labelPrefix} ${next.length + 1}`,
+        type: kind,
+        role: kind,
+        exposure: "port",
+        optional: true,
+        defaultValue: "",
+        source: {
+          nodeId: r2vInfo.h3NodeId,
+          field,
+          dynamicH3Ref: kind,
+        },
+      });
+      k++;
+    }
+    return next;
+  };
+  const nextImg = adjust(byKind.image, "image", targets.img, "ref_image_", "参考图");
+  const nextVid = adjust(byKind.video, "video", targets.vid, "ref_video_", "参考视频");
+  const nextAud = adjust(byKind.audio, "audio", targets.aud, "ref_audio_", "参考音频");
+  node.wfParams = nonFile.concat(nextImg, nextVid, nextAud);
+  pruneVideoGenWfWires(node);
+  ensureVideoGenHeightFitsPorts(node);
+  return true;
 }
 /** 参数表缩小时：把指向已消失数据端子的连线清掉（控制线不动） */
 function pruneVideoGenWfWires(node) {
@@ -5615,9 +6038,7 @@ async function playMossMusicNode(node, quiet) {
           refreshMediaNodeUi(node, { soft: true });
         })
       : await window.api.mossmusicGenerate(mossParams);
-    if (node._aborted || (r && (r.error === "cancelled" || r.cancelled))) {
-      node.error = null;
-      node.mossStatus = I18n.t("已终止（显存已释放）");
+    if (node._aborted || (r && (r.error === "cancelled" || r.error === "stopped" || r.cancelled))) {
       const ui = ensureBackendUiState(node);
       ui.genMsg = node.mossStatus;
       ui.genPct = 0;
@@ -5921,7 +6342,7 @@ async function playYueGenNode(node, quiet) {
             refreshMediaNodeUi(node, { soft: true });
           })
         : await window.api.yue2Generate(yueParams);
-      if (node._aborted || (r && (r.error === "cancelled" || r.cancelled))) {
+      if (node._aborted || (r && (r.error === "cancelled" || r.error === "stopped" || r.cancelled))) {
         node.error = null;
         node.yueStatus = I18n.t("已取消");
         const ui = ensureBackendUiState(node);
@@ -5934,7 +6355,7 @@ async function playYueGenNode(node, quiet) {
         if (err === "busy_other_node" || (r && r.error === "busy_other_node")) {
           node.error = I18n.t("已有音视频生成任务进行中，已中断本节点（全局仅 1 个，禁止并行）");
           node._busyErrAt = Date.now();
-        } else if (String(err) === "cancelled") {
+        } else if (String(err) === "cancelled" || String(err) === "stopped") {
           node.error = null;
           node.yueStatus = I18n.t("已取消");
           return;
@@ -7002,7 +7423,7 @@ async function playBreezeGenNode(node, quiet) {
             refreshMediaNodeUi(node, { soft: true });
           })
         : await window.api.breezeGenerate(breezeParams);
-      if (node._aborted) {
+      if (node._aborted || (r && (r.error === "cancelled" || r.error === "stopped" || r.cancelled))) {
         node.error = null;
         node.breezeStatus = I18n.t("已取消");
         const ui = ensureBackendUiState(node);
@@ -7011,11 +7432,16 @@ async function playBreezeGenNode(node, quiet) {
         return;
       }
       if (!r || !r.ok) {
-        const err = (r && (r.error || r.message)) || "breeze_failed";
-        node.error = breezeErrorText(err);
-        node.breezeStatus = node.error;
-        if (!r || looksLikeBackendConnError(err)) markMediaBackendDown(node);
-        if (!quiet) toast(node.error, "err");
+        if (r && (r.providerFailed || r.providerCancelled) && r.message) {
+          node.error = String(r.message);
+          node.breezeStatus = node.error;
+        } else {
+          const err = (r && (r.error || r.message)) || "breeze_failed";
+          node.error = breezeErrorText(err);
+          node.breezeStatus = node.error;
+          if (!useCloud && (!r || looksLikeBackendConnError(err))) markMediaBackendDown(node);
+        }
+        if (!quiet && !(useCloud && r && (r.providerFailed || r.providerCancelled))) toast(node.error, "err");
         return;
       }
       okCount++;
@@ -7246,6 +7672,10 @@ function mediaGenCancelRemote(node) {
       window.api.flux3kleinCancelGenerate(node.id);
     else if (node.kind === "qwenimage_gen" && window.api.qwenimageCancelGenerate)
       window.api.qwenimageCancelGenerate(node.id);
+    else if (node.kind === "krea2_gen" && window.api.krea2CancelGenerate)
+      window.api.krea2CancelGenerate(node.id);
+    else if (node.kind === "mossimage_gen" && window.api.mossimageCancelGenerate)
+      window.api.mossimageCancelGenerate(node.id);
     else if (node.kind === "breeze_gen" && window.api.breezeCancelGenerate)
       window.api.breezeCancelGenerate(node.id);
     else if (
@@ -7288,6 +7718,8 @@ function mediaGenMarkDropped(node, wasRunning) {
   else if (node.kind === "breeze_gen") node.breezeStatus = msg;
   else if (node.kind === "flux3klein_gen") node.flux3kleinStatus = msg;
   else if (node.kind === "qwenimage_gen") node.qwenimageStatus = msg;
+  else if (node.kind === "krea2_gen") node.krea2Status = msg;
+  else if (node.kind === "mossimage_gen") node.mossimageStatus = msg;
   else if (
     node.kind === "video_gen" ||
     (typeof isVideoPostKind === "function" && isVideoPostKind(node))
@@ -7325,6 +7757,8 @@ async function restoreMediaGenLocks() {
     if (n.kind === "yue_gen") n.yueStatus = msg;
     else if (n.kind === "flux3klein_gen") n.flux3kleinStatus = msg;
     else if (n.kind === "qwenimage_gen") n.qwenimageStatus = msg;
+    else if (n.kind === "krea2_gen") n.krea2Status = msg;
+    else if (n.kind === "mossimage_gen") n.mossimageStatus = msg;
     else n.videoStatus = msg;
     renderCanvas();
     stopMediaGenRestoreWatch(n.id);
@@ -7351,6 +7785,8 @@ async function restoreMediaGenLocks() {
           if (n.kind === "yue_gen") n.yueStatus = done;
           else if (n.kind === "flux3klein_gen") n.flux3kleinStatus = done;
           else if (n.kind === "qwenimage_gen") n.qwenimageStatus = done;
+          else if (n.kind === "krea2_gen") n.krea2Status = done;
+          else if (n.kind === "mossimage_gen") n.mossimageStatus = done;
           else n.videoStatus = done;
           renderCanvas();
           updateRunQueuePanel();
@@ -7535,6 +7971,7 @@ function buildVideoGenRunParams(node, ctx) {
     refImages: ctx.refImages || [],
     refVideos: ctx.refVideos || [],
     refAudios: ctx.refAudios || [],
+    maxRefVideos: typeof videoGenMaxVideos === "function" ? videoGenMaxVideos(node) : 3,
     duration: Number(node.duration) || 5,
     ratio: node.ratio || "16:9",
     seed: ctx.seed,
@@ -7550,11 +7987,11 @@ function buildVideoGenRunParams(node, ctx) {
     easyEnd: node.easyEnd != null ? Number(node.easyEnd) : 0.90,
     optSageAttn: node.optSageAttn !== false,
     optLowVramAttn: node.optLowVramAttn !== false,
-    lowVramHeadChunks: node.lowVramHeadChunks != null ? Number(node.lowVramHeadChunks) : 4,
+    lowVramHeadChunks: node.lowVramHeadChunks != null ? Number(node.lowVramHeadChunks) : 2,
     optChunkFfn: node.optChunkFfn !== false,
     chunkFfnChunks: node.chunkFfnChunks != null ? Number(node.chunkFfnChunks) : 2,
     chunkFfnSeqThreshold:
-      node.chunkFfnSeqThreshold != null ? Number(node.chunkFfnSeqThreshold) : 4096,
+      node.chunkFfnSeqThreshold != null ? Number(node.chunkFfnSeqThreshold) : 16384,
     optVramBarrier: node.optVramBarrier !== false,
     sageMode:
       node.optSageAttn === false
@@ -7961,7 +8398,8 @@ async function playVideoGenNode(node, quiet, opts) {
      在出队后才调它），在槽位里再去驱动另一个媒体节点会互相等死锁。
      补跑统一在 playNode 分派处「进串行链之前」做，见 playVideoGenNode 上方 ensureVideoGenUpstream。 */
   const promptVal = videoGenSlotValue(node, 1);
-  const prompt = (promptVal && promptVal.text ? promptVal.text : "").trim();
+  const rawPrompt = String(node.prompt || "").trim() || (promptVal && promptVal.text ? promptVal.text : "").trim();
+  const prompt = typeof vpeExpandLocalPromptRefs === "function" ? vpeExpandLocalPromptRefs(rawPrompt, node, videoGenPortOfSlot(1)) : rawPrompt;
   const forceFresh = !!node._forceFreshRun;
   node._forceFreshRun = false;
   /* 自建工作流：文本参数可能不在端口1（或根本没有文本参数），不强制要求提示词 */
@@ -7973,7 +8411,7 @@ async function playVideoGenNode(node, quiet, opts) {
       ? I18n.t("上游「{name}」还没有输出：先运行它（或整层运行）再生成", {
           name: srcP.title || srcP.kind || "",
         })
-      : I18n.t("请连接提示词输入（端子 P）");
+      : I18n.t("请输入提示词，或连接提示词输入（端子 P）");
     node.videoStatus = node.error;
     toast(node.error, "warn");
     renderCanvas();
@@ -8145,7 +8583,7 @@ async function playVideoGenNode(node, quiet, opts) {
         }
         return window.api.h3Generate(params);
       });
-      if (node._aborted || (r && (r.error === "cancelled" || r.cancelled))) {
+      if (node._aborted || (r && (r.error === "cancelled" || r.error === "stopped" || r.cancelled))) {
         node.error = null;
         node.videoStatus = I18n.t("已取消");
         const ui = ensureBackendUiState(node);
@@ -8158,7 +8596,7 @@ async function playVideoGenNode(node, quiet, opts) {
         if (err === "busy_other_node" || (r && r.error === "busy_other_node")) {
           node.error = I18n.t("已有音视频生成任务进行中，已中断本节点（全局仅 1 个，禁止并行）");
           node._busyErrAt = Date.now();
-        } else if (String(err) === "cancelled") {
+        } else if (String(err) === "cancelled" || String(err) === "stopped") {
           node.error = null;
           node.videoStatus = I18n.t("已取消");
           return;
@@ -8166,7 +8604,7 @@ async function playVideoGenNode(node, quiet, opts) {
           node.error = String(err);
         }
         node.videoStatus = node.error;
-        if (looksLikeBackendConnError(err)) markMediaBackendDown(node);
+        if (!useCloud && looksLikeBackendConnError(err)) markMediaBackendDown(node);
         videoErrorToast(node, node.error);
         return;
       }
@@ -8466,8 +8904,8 @@ function buildVideoPostRunParams(node, ctx) {
     ...outParams,
     upscale: {
       model: videoUpscaleModelValue(node.model),
-      /* 倍率 2 / 4：2 = 输出只放大 2 倍（宿主会顺手用本机的 x2 权重，没有就 x4 + 输出端缩回来） */
-      scale: Number(node.scale) === 2 ? 2 : 4,
+      /* 倍率 2 / 4：默认 2 = 输出只放大 2 倍（原生 x2 权重算力更低、速度更快） */
+      scale: Number(node.scale) === 4 ? 4 : 2,
       targetLongSide: Number(node.targetLongSide) || 3840,
       perBatch: Number(node.perBatch) || 1,
       tile: Number(node.tile) || 0,
@@ -8605,8 +9043,8 @@ async function playVideoPostNode(node, quiet) {
   beginNodeRun(node);
   node.genRollDone = 0;
   node.genPaths = [];
-  node.videoStatus = I18n.t("启动后端并处理…");
-  startMediaBackendRunWatcher(node);
+  node.videoStatus = useCloud ? I18n.t("正在匹配云端算力…") : I18n.t("启动后端并处理…");
+  if (!useCloud) startMediaBackendRunWatcher(node);
   renderCanvas();
 
   const t0 = Date.now();
@@ -8636,7 +9074,11 @@ async function playVideoPostNode(node, quiet) {
         ui.genPct = Math.max(2, ui.genPct || 2);
         ui.genMsg =
           mediaGenRollProgressTag(node) +
-          (nRolls > 1 ? I18n.t("处理中…") : I18n.t("启动后端并处理…"));
+          (nRolls > 1
+            ? I18n.t("处理中…")
+            : useCloud
+              ? I18n.t("正在匹配云端算力…")
+              : I18n.t("启动后端并处理…"));
         node.videoStatus = ui.genMsg;
       }
       node.genRollDone = roll - 1;
@@ -8665,7 +9107,7 @@ async function playVideoPostNode(node, quiet) {
         }
         return window.api.h3PostProcess(params);
       });
-      if (node._aborted || (r && (r.error === "cancelled" || r.cancelled))) {
+      if (node._aborted || (r && (r.error === "cancelled" || r.error === "stopped" || r.cancelled))) {
         node.error = null;
         node.videoStatus = I18n.t("已取消");
         const ui = ensureBackendUiState(node);
@@ -8678,7 +9120,7 @@ async function playVideoPostNode(node, quiet) {
         if (err === "busy_other_node" || (r && r.error === "busy_other_node")) {
           node.error = I18n.t("已有音视频生成任务进行中，已中断本节点（全局仅 1 个，禁止并行）");
           node._busyErrAt = Date.now();
-        } else if (String(err) === "cancelled") {
+        } else if (String(err) === "cancelled" || String(err) === "stopped") {
           node.error = null;
           node.videoStatus = I18n.t("已取消");
           return;
@@ -8686,7 +9128,7 @@ async function playVideoPostNode(node, quiet) {
           node.error = String(err);
         }
         node.videoStatus = node.error;
-        if (looksLikeBackendConnError(err)) markMediaBackendDown(node);
+        if (!useCloud && looksLikeBackendConnError(err)) markMediaBackendDown(node);
         videoErrorToast(node, node.error);
         return;
       }
@@ -10069,7 +10511,7 @@ async function playRemotionNode(node, quiet) {
       height,
       seed,
     });
-    if (node._aborted || (r && (r.error === "cancelled" || r.cancelled))) {
+    if (node._aborted || (r && (r.error === "cancelled" || r.error === "stopped" || r.cancelled))) {
       node.error = null;
       node.remotionStatus = I18n.t("已取消");
       node.remotionPct = 0;
@@ -10081,7 +10523,7 @@ async function playRemotionNode(node, quiet) {
       if (String(err) === "busy_other_node" || (r && r.error === "busy_other_node")) {
         node.error = I18n.t("已有音视频生成任务进行中，已中断本节点（全局仅 1 个，禁止并行）");
         node._busyErrAt = Date.now();
-      } else if (String(err) === "cancelled") {
+      } else if (String(err) === "cancelled" || String(err) === "stopped") {
         node.error = null;
         node.remotionStatus = I18n.t("已取消");
         syncRemotionToSession(node, { desc: runNote, cancelled: true });
@@ -10390,6 +10832,10 @@ async function mediaPostRunNote(node) {
           node.flux3kleinStatus = String(node.flux3kleinStatus || "") + note;
         else if (node.kind === "qwenimage_gen")
           node.qwenimageStatus = String(node.qwenimageStatus || "") + note;
+        else if (node.kind === "krea2_gen")
+          node.krea2Status = String(node.krea2Status || "") + note;
+        else if (node.kind === "mossimage_gen")
+          node.mossimageStatus = String(node.mossimageStatus || "") + note;
         else if (node.kind === "breeze_gen")
           node.breezeStatus = String(node.breezeStatus || "") + note;
         else node.videoStatus = String(node.videoStatus || "") + note;
@@ -10594,6 +11040,14 @@ async function playNodeBody(node, quiet, opts) {
   if (node.kind === "qwenimage_gen") {
     return runMediaGenSerial(node, () => playQwenImageNode(node, quiet));
   }
+  /* Krea 2：同一条串行链 + 同一把全局音视频锁 */
+  if (node.kind === "krea2_gen") {
+    return runMediaGenSerial(node, () => playKrea2Node(node, quiet));
+  }
+  /* MOSS Image：同一条串行链 + 同一把全局音视频锁 */
+  if (node.kind === "mossimage_gen") {
+    return runMediaGenSerial(node, () => playMossImageNode(node, quiet));
+  }
   /* Breeze 语音（Breeze TTS 2）：进同一条媒体串行链 + 全局音视频互斥锁（引擎 eager 约 7.7GB 显存） */
   if (node.kind === "breeze_gen") {
     return runMediaGenSerial(node, () => playBreezeGenNode(node, quiet));
@@ -10691,6 +11145,15 @@ async function playNodeBody(node, quiet, opts) {
   }
   if (isToolNode(node)) {
     return runToolNode(node, quiet, opts);
+  }
+  if (
+    typeof isBatchContainerNode === "function" &&
+    isBatchContainerNode(node) &&
+    typeof window !== "undefined" &&
+    window.MTBatch &&
+    typeof window.MTBatch.runBatchContainer === "function"
+  ) {
+    return window.MTBatch.runBatchContainer(node, Object.assign({ quiet: !!quiet }, opts || {}));
   }
   /* 用户自建插件节点（声明式定义，见 renderer/app-nodeplugins.js）：模型类 / 本机 HTTP 类
      两条通路都在那个模块里，这里只分派 —— 插件节点不进下面那条通用文本执行链
@@ -10883,6 +11346,7 @@ async function playNodeBody(node, quiet, opts) {
     typeof nodeContentSig === "function" &&
     (node.kind === "proc_text" ||
       node.kind === "proc_image" ||
+      node.kind === "proc_video" ||
       (typeof isQaKindNode === "function" && isQaKindNode(node)))
   )
     node._contentSig = nodeContentSig(node);
@@ -10984,6 +11448,8 @@ async function playNodeBody(node, quiet, opts) {
       }
     } catch (e) {
       /* 已被「假处理中」自愈作废的那一批：用户口径什么都不留（不写错误、不弹 toast） */
+      /* 失败也要把 task_id 钉在节点上：上游已计费，这个 id 就是「按 id 拉回成片」的钥匙 */
+      if (e && e.taskId) node.lastVideoTaskId = String(e.taskId);
       node.error = node._ghostCleared ? null : e.message || String(e);
       if (!quiet && !node._ghostCleared)
         toast(I18n.t("处理失败：") + node.error, "err");
@@ -11016,21 +11482,24 @@ async function playNodeBody(node, quiet, opts) {
           }, 0);
         }
       }
-      const owner = ownerWfOfNode(node);
-      if (owner) persistWf(owner);
-      refreshNodeUi(node);
-      if (S.wf && owner && S.wf.id === owner.id) {
-        scheduleSave(true);
-        autoSaveSaves(true, cascadePlan.skipSaveIds);
+      if (!node._batchCtx) {
+        const owner = ownerWfOfNode(node);
+        if (owner) persistWf(owner);
+        refreshNodeUi(node);
+        if (S.wf && owner && S.wf.id === owner.id) {
+          scheduleSave(true);
+          autoSaveSaves(true, cascadePlan.skipSaveIds);
+        }
+        if (S.nodeWfId) delete S.nodeWfId[node.id];
       }
-      if (S.nodeWfId) delete S.nodeWfId[node.id];
     }
   })();
-  S.runPromises.set(node.id, runP);
+  const runPromiseKey = computeExecSlotKey(node) || node.id;
+  S.runPromises.set(runPromiseKey, runP);
   try {
     await runP;
   } finally {
-    S.runPromises.delete(node.id);
+    if (S.runPromises.get(runPromiseKey) === runP) S.runPromises.delete(runPromiseKey);
   }
   return cascadePlan.nodes;
 }
@@ -11177,7 +11646,9 @@ function fnInputBlankReason(node, port, pname, src, v) {
 
 /* 沿入线取某个端子的值（类节点层端口按 fromIndex 对齐） */
 function computePortValue(w, consumer) {
-  const src = nodeById(w.from);
+  const src =
+    (consumer && consumer._batchRuntimeMap && consumer._batchRuntimeMap.get(w.from)) ||
+    nodeById(w.from);
   if (!src || isControlKind(src)) return null;
   const idx = superPortIdxFromWire(src, w);
   return valueForInput(src, idx == null ? 0 : idx, consumer || null);
@@ -11259,19 +11730,32 @@ function functionInputObject(node) {
     let noteSrc = null;
     for (const w of ws) {
       if ((Number(w.toIndex) || 0) !== port) continue;
-      const src = nodeById(w.from);
+      const src =
+        (node && node._batchRuntimeMap && node._batchRuntimeMap.get(w.from)) ||
+        nodeById(w.from);
       if (!src || isControlKind(src)) continue;
       /* 注意：这里**不跳过**「来源是父壳自己」的那种线 —— 内侧子节点从父壳外侧端子取数
          是工具节点的标准接线，值确实是这么一路传进来的（缺口径少一层值就没了）。
          空值归因已经沿壳上溯（fnInputProviderNode），提示点名的是壳外面那个真节点；
          壳外侧压根没接线时文案回落到点名壳本身，也仍然是「这个参数没配」的现场。 */
       if (!noteSrc) noteSrc = src;
+      /* 批量集合 (BatchList) 透传：直接转成标准 JS 数组入参 */
+      const rawPortVal = computePortValue(w, node);
+      if (rawPortVal && rawPortVal.kind === "batch" && typeof window !== "undefined" && window.MTBatch) {
+        const jsArr = window.MTBatch.batchListToJsArray(rawPortVal);
+        if (isArr) {
+          for (const elem of jsArr) list.push(elem);
+        } else if (!list.length) {
+          list.push(jsArr);
+        }
+        continue;
+      }
       /* 可能 null：上游暂无输出 */
       const value = normFnToolPortValue(
         node,
         "in",
         port,
-        computePortValue(w, node),
+        rawPortVal,
       ).value;
       if (isArr) list.push(value);
       else if (!list.length) list.push(value); /* 普通端子一号一值 */
@@ -11434,8 +11918,17 @@ function computeExecDrain() {
 }
 
 /* 交出槽位（幂等：没持槽就是空操作，嵌套豁免的调用方也可以放心调） */
-function computeExecRelease(node) {
+function computeExecSlotKey(node) {
   const id = node && node.id;
+  if (!id) return "";
+  if (node._batchCtx && node._batchCtx.itemIndex != null) {
+    return id + "::" + node._batchCtx.itemIndex;
+  }
+  return id;
+}
+
+function computeExecRelease(node) {
+  const id = computeExecSlotKey(node);
   if (!id || !computeExecSlots.has(id)) return;
   computeExecSlots.delete(id);
   computeExecDrain();
@@ -11469,7 +11962,7 @@ function hasAnyComputeExecActivity() {
    { mode:"held" }  已占槽，跑完必须 release
    { mode:"dropped" } 排队期间被终止（或节点没了）→ 本次运行作废，不要起线程 */
 async function computeExecAcquire(node) {
-  const id = node && node.id;
+  const id = computeExecSlotKey(node);
   if (!id) return { mode: "free" };
   if (computeExecSlots.has(id) || computeExecAncestorHoldsSlot(node))
     return { mode: "free" };
@@ -11633,21 +12126,24 @@ async function runComputeExecNodeGated(node, quiet, opts, body) {
         renderCanvas();
         updateRunQueuePanel();
       }
-      const owner = ownerWfOfNode(node);
-      if (owner) persistWf(owner);
-      refreshNodeUi(node);
-      if (S.wf && owner && S.wf.id === owner.id) {
-        scheduleSave(true);
-        autoSaveSaves(true, cascadePlan.skipSaveIds);
+      if (!node._batchCtx) {
+        const owner = ownerWfOfNode(node);
+        if (owner) persistWf(owner);
+        refreshNodeUi(node);
+        if (S.wf && owner && S.wf.id === owner.id) {
+          scheduleSave(true);
+          autoSaveSaves(true, cascadePlan.skipSaveIds);
+        }
+        if (S.nodeWfId) delete S.nodeWfId[node.id];
       }
-      if (S.nodeWfId) delete S.nodeWfId[node.id];
     }
   })();
-  S.runPromises.set(node.id, runP);
+  const runPromiseKey = computeExecSlotKey(node) || node.id;
+  S.runPromises.set(runPromiseKey, runP);
   try {
     await runP;
   } finally {
-    S.runPromises.delete(node.id);
+    if (S.runPromises.get(runPromiseKey) === runP) S.runPromises.delete(runPromiseKey);
   }
   return cascadePlan.nodes;
 }
@@ -12166,12 +12662,14 @@ async function saveTextOnce(node, quiet) {
     for (let idx = 0; idx < titles.length; idx++) {
       const entries = [];
       for (const w of wiresTo(node.id)) {
-        const src = nodeById(w.from);
+        const src =
+          (node && node._batchRuntimeMap && node._batchRuntimeMap.get(w.from)) ||
+          nodeById(w.from);
         if (!src || isControlKind(src)) continue;
         const fromIdx =
           src.kind === "super" ? Number(w.fromIndex || 0) : idx;
         const v = valueForInput(src, fromIdx, node);
-        if (v && v.kind === "text")
+        if (v && (v.kind === "text" || (v.kind === "record" && v.text != null)))
           entries.push({
             key: yamlSaveKey(itemTitleOf(src, fromIdx, node), src.title),
             text: v.text,
@@ -12207,16 +12705,73 @@ async function saveTextOnce(node, quiet) {
       );
     return true;
   }
+  /* 批量集合 (BatchList) 自动逐条落盘（外侧 save 接批量容器或批量输入节点） */
+  if (typeof window !== "undefined" && window.MTBatch) {
+    let batchVal = null;
+    let batchSrc = null;
+    for (const w of wiresTo(node.id)) {
+      const src =
+        (node && node._batchRuntimeMap && node._batchRuntimeMap.get(w.from)) ||
+        nodeById(w.from);
+      if (!src || isControlKind(src)) continue;
+      const fromIdx = src.kind === "super" ? Number(w.fromIndex || 0) : 0;
+      const v = valueForInput(src, fromIdx, node);
+      if (v && v.kind === "batch" && Array.isArray(v.items)) {
+        batchVal = v;
+        batchSrc = src;
+        break;
+      }
+    }
+    if (batchVal) {
+      const enabledItems = batchVal.items.filter((it) => it && it.enabled !== false);
+      const ext = saveExtForMedia("text");
+      const paths = [];
+      let lastBody = "";
+      for (let idx = 0; idx < enabledItems.length; idx++) {
+        const it = enabledItems[idx];
+        const t = typeof refTextFromValue === "function" ? refTextFromValue(it.value) : (it.value && it.value.text);
+        if (t == null || t === "") continue;
+        const ctx = {
+          index: String(idx + 1),
+          index0: window.MTBatch.padIndex(idx, enabledItems.length),
+          title: it.title || "item_" + (idx + 1),
+          total: String(enabledItems.length),
+        };
+        const p = window.MTBatch.resolveBatchOutputPath(destBase0, ctx, ext);
+        const body = yamlSaveBody([{ key: yamlSaveKey(it.title || (batchSrc && batchSrc.title), batchSrc && batchSrc.title), text: String(t) }]);
+        const r = await window.api.fileWriteText(p, body);
+        if (r && r.ok) {
+          paths.push(p);
+          lastBody = body;
+        } else if (!quiet) {
+          toast(I18n.t("保存失败：") + p, "err");
+        }
+      }
+      if (!paths.length) {
+        if (!quiet) toast(I18n.t("没有可保存的文本输入"), "warn");
+        return false;
+      }
+      node.savedPaths = paths;
+      node.savedPath = destBase0;
+      node.savedBody = lastBody;
+      node.savedAt = Date.now();
+      if (!quiet)
+        toast(I18n.t("已保存 ") + paths.length + I18n.t(" 个文件 → ") + fileName(paths[0]) + " …", "ok");
+      return true;
+    }
+  }
   /* 保存路径默认不带后缀 → 落盘这一刻才按已确定的输入类型补后缀（纯文本 = .md） */
   const destBase = forcePathExt(destBase0, saveExtForMedia("text"));
   const entries = [];
   let missing = false;
   for (const w of wiresTo(node.id)) {
-    const src = nodeById(w.from);
+    const src =
+      (node && node._batchRuntimeMap && node._batchRuntimeMap.get(w.from)) ||
+      nodeById(w.from);
     if (!src || isControlKind(src)) continue;
     const fromIdx = src.kind === "super" ? Number(w.fromIndex || 0) : 0;
     const v = valueForInput(src, fromIdx, node);
-    if (!v || v.kind !== "text") {
+    if (!v || (v.kind !== "text" && !(v.kind === "record" && v.text != null))) {
       missing = true;
       continue;
     }
@@ -12497,11 +13052,39 @@ async function saveImageOnce(node, quiet) {
     return true;
   }
   const ins = inputValuesFor(node, 0);
-  if (!ins.length || !ins[0].value || ins[0].value.kind !== "image") {
+  const firstVal = ins.length ? ins[0].value : null;
+  if (firstVal && firstVal.kind === "batch" && Array.isArray(firstVal.items) && typeof window !== "undefined" && window.MTBatch) {
+    const enabledItems = firstVal.items.filter((it) => it && it.enabled !== false && it.value && it.value.kind === "image" && it.value.path);
+    const paths = [];
+    for (let idx = 0; idx < enabledItems.length; idx++) {
+      const it = enabledItems[idx];
+      const ctx = {
+        index: String(idx + 1),
+        index0: window.MTBatch.padIndex(idx, enabledItems.length),
+        title: it.title || "item_" + (idx + 1),
+        total: String(enabledItems.length),
+      };
+      const outDest = window.MTBatch.resolveBatchOutputPath(destBase0, ctx, ".png");
+      const saved = await saveImageToDest(node, it.value.path, outDest);
+      if (saved && saved.ok) paths.push(saved.path);
+      else if (!quiet) toast(I18n.t("保存失败：") + outDest, "err");
+    }
+    if (!paths.length) {
+      if (!quiet) toast(I18n.t("图像保存节点需要一个图像输入"), "warn");
+      return false;
+    }
+    node.savedPaths = paths;
+    node.savedPath = destBase0;
+    node.savedAt = Date.now();
+    if (!quiet)
+      toast(I18n.t("已保存 ") + paths.length + I18n.t(" 个图像文件 → ") + fileName(paths[0]) + " …", "ok");
+    return true;
+  }
+  if (!ins.length || !firstVal || firstVal.kind !== "image") {
     if (!quiet) toast(I18n.t("图像保存节点需要一个图像输入"), "warn");
     return false;
   }
-  const saved = await saveImageToDest(node, ins[0].value.path, destBase0);
+  const saved = await saveImageToDest(node, firstVal.path, destBase0);
   const destBase = saved.path;
   if (!saved.ok) {
     if (!quiet) toast(I18n.t("保存失败"), "err");
@@ -12522,6 +13105,40 @@ async function saveMediaFileOnce(node, quiet, media) {
   const ext = saveExtForMedia(media);
   const ins = inputValuesFor(node, 0);
   const v = ins[0] && ins[0].value;
+  if (v && v.kind === "batch" && Array.isArray(v.items) && typeof window !== "undefined" && window.MTBatch) {
+    const enabledItems = v.items.filter((it) => it && it.enabled !== false && pathFromMediaValue(it.value));
+    const paths = [];
+    for (let idx = 0; idx < enabledItems.length; idx++) {
+      const it = enabledItems[idx];
+      const sp = pathFromMediaValue(it.value);
+      const ctx = {
+        index: String(idx + 1),
+        index0: window.MTBatch.padIndex(idx, enabledItems.length),
+        title: it.title || "item_" + (idx + 1),
+        total: String(enabledItems.length),
+      };
+      const outDest = window.MTBatch.resolveBatchOutputPath(destBase0, ctx, ext);
+      const r = await window.api.fileCopyAssetTo(sp, outDest);
+      if (r && r.ok) paths.push(outDest);
+      else if (!quiet) toast(I18n.t("保存失败：") + outDest, "err");
+    }
+    if (!paths.length) {
+      if (!quiet)
+        toast(
+          media === "audio"
+            ? I18n.t("保存节点需要一个音频输入")
+            : I18n.t("保存节点需要一个视频输入"),
+          "warn",
+        );
+      return false;
+    }
+    node.savedPaths = paths;
+    node.savedPath = destBase0;
+    node.savedAt = Date.now();
+    if (!quiet)
+      toast(I18n.t("已保存 ") + paths.length + I18n.t(" 个文件 → ") + fileName(paths[0]) + " …", "ok");
+    return true;
+  }
   /* 端子值给的是本机路径，也可能是上游 @引用 / 手填的 file:/// URL → 一律先归一回路径再复制 */
   const srcPath = pathFromMediaValue(v);
   if (!srcPath) {
@@ -12643,6 +13260,7 @@ function invalidateChangedProcSources(node) {
     if (
       src.kind !== "proc_text" &&
       src.kind !== "proc_image" &&
+      src.kind !== "proc_video" &&
       !(typeof isQaKindNode === "function" && isQaKindNode(src))
     )
       continue;
@@ -12659,6 +13277,19 @@ function invalidateChangedProcSources(node) {
 
 async function saveNodeAction(node, opts) {
   opts = opts || {};
+  if (!opts._bcWrapped) {
+    const bcHost =
+      typeof window !== "undefined" &&
+      window.MTBatch &&
+      typeof window.MTBatch.parentBatchContainerOf === "function"
+        ? window.MTBatch.parentBatchContainerOf(node)
+        : null;
+    if (bcHost && !bcHost._activeBatchCtx) {
+      return window.MTBatch.withSingleInspectContext(bcHost, node, () =>
+        saveNodeAction(node, Object.assign({}, opts, { _bcWrapped: true })),
+      );
+    }
+  }
   /* 保存节点不走 playNode（▶ / 控制流 / 级联都直接落到这里），所以「参数」端子的
      运行期覆写要在这条入口再包一次 —— 否则保存路径这类最常用的覆写会失效。
      没有参数线时 runWithParams 就是一次直通；_npWrapped 防重入。 */
@@ -12716,6 +13347,7 @@ async function saveNodeAction(node, opts) {
       !src ||
       (src.kind !== "proc_text" &&
         src.kind !== "proc_image" &&
+        src.kind !== "proc_video" &&
         src.kind !== "agent_task" &&
         src.kind !== "yue_gen" &&
         src.kind !== "breeze_gen" &&
@@ -12760,6 +13392,7 @@ async function autoSaveSaves(forceWired, skipIds) {
     /* PDF 生成不入自动保存闸：它只在用户按 ▶（或控制节点指挥）时生成，
        接线 / 上游更新都不自动落盘（需求：连上必须点运行才生成）。 */
     if (n.kind === "save_pdf") continue;
+    if (typeof window !== "undefined" && window.MTBatch && typeof window.MTBatch.parentBatchContainerOf === "function" && window.MTBatch.parentBatchContainerOf(n)) continue;
     if (skip && skip.has(n.id)) continue;
     if (!n.savePath) continue;
     const srcs = wiresTo(n.id)
@@ -12860,6 +13493,7 @@ function canControlRun(n) {
     !!n &&
     (n.kind === "proc_text" ||
       n.kind === "proc_image" ||
+      n.kind === "proc_video" ||
       n.kind === "agent_task" ||
       isFunctionNode(n) ||
       isToolNode(n) ||
@@ -12893,6 +13527,7 @@ function invalidateControlRunTargets(nodes) {
     if (
       n.kind === "proc_text" ||
       n.kind === "proc_image" ||
+      n.kind === "proc_video" ||
       n.kind === "agent_task" ||
       n.kind === "wait_file" ||
       n.kind === "task"
@@ -13203,6 +13838,7 @@ async function runControlledNode(n, seen, viaIndexes, sourceId) {
   if (
     n.kind === "proc_text" ||
     n.kind === "proc_image" ||
+    n.kind === "proc_video" ||
     n.kind === "agent_task" ||
     isFunctionNode(n) ||
     isToolNode(n) ||
@@ -13210,6 +13846,8 @@ async function runControlledNode(n, seen, viaIndexes, sourceId) {
     n.kind === "moss_music" ||
     n.kind === "flux3klein_gen" ||
     n.kind === "qwenimage_gen" ||
+    n.kind === "krea2_gen" ||
+    n.kind === "mossimage_gen" ||
     n.kind === "breeze_gen" ||
     n.kind === "video_gen" ||
     n.kind === "infinitetalk_gen" ||
@@ -14281,7 +14919,17 @@ function dataInPortIndexForWire(to, from, fromIndex, toIndex) {
     return toIndex;
   const want = Number(toIndex);
   if (!isFinite(want) || want < 0) return toIndex;
-  if (hasFixedInPorts(to) || isAssetNode(to) || isFnToolNode(to)) return want;
+  if (
+    hasFixedInPorts(to) ||
+    isAssetNode(to) ||
+    isFnToolNode(to) ||
+    (typeof isBatchContainerNode === "function" && isBatchContainerNode(to)) ||
+    (to.kind === "super" &&
+      from &&
+      typeof nodeParentSuperId === "function" &&
+      nodeParentSuperId(from) === to.id)
+  )
+    return want;
   const wires = (S.wf && S.wf.wires) || [];
   let maxData = -1;
   for (const w of wires) {
@@ -14520,6 +15168,8 @@ function connectError(fromId, toId, toIndex, fromIndex) {
     (typeof wireSourceIsControl === "function" && wireSourceIsControl(from, fi));
   if (to.kind === "global" && (fromCtrl || !isRefableSource(from)))
     return I18n.t("全局节点仅接受文本或图像来源");
+  if (to.kind === "input_batch" && fromCtrl)
+    return I18n.t("批量清单的输入端子只接数据线，不接控制线");
   if (fromId === toId || wouldCycle(fromId, toId, toIndex, fromIndex))
     return I18n.t("不能连接成回路");
   /* 重复连线：同一来源的**同一颗输出端子** → **同一颗输入端子** 才算重复。
@@ -14889,9 +15539,25 @@ function connectError(fromId, toId, toIndex, fromIndex) {
   /* 节点层：外侧输入与内侧汇流共用 to=host，占用检测只看外侧输入（含控制线） */
   if (to.kind === "super") {
     const toolFixed = isToolNode(to);
+    const batchFixed =
+      typeof isBatchContainerNode === "function" && isBatchContainerNode(to);
     let ti = toIndex == null ? 0 : Number(toIndex);
     if (ti < 0 || ti >= Math.max(1, inputCount(to)))
       return I18n.t("无效的输入端子");
+    if (batchFixed && toIndex == null && typeof window !== "undefined" && window.MTBatch) {
+      const free = window.MTBatch.freeBatchPortIndex(to, "in", fromCtrl, from);
+      if (free == null)
+        return fromCtrl
+          ? I18n.t("控制输入端子已被占用")
+          : I18n.t("没有空闲的输入端子");
+      ti = free;
+    }
+    if (batchFixed) {
+      if (fromCtrl && ti !== 0)
+        return I18n.t("控制信号只能连到控制输入端子（端口 0）");
+      if (!fromCtrl && ti === 0)
+        return I18n.t("端口 0 是控制输入端子（不接受数据连线）");
+    }
     /* 工具节点（super + tool:true）：端子以参数为准 → 端口 0 只收控制线，
        1..N 是参数端子、只收数据线（控制信号不占参数端子，否则取数通道被堵死）。
        未指定端子（拖线自动落点 / 跨级连接 / agent connect）→ 先按参数挑一个空闲端子：
@@ -15300,6 +15966,24 @@ function addWire(fromId, toId, toIndex, opts) {
       : fnToolInPortIndex(toN, fromN, fromIdx, null, wantCtrl);
     if (free != null) idx = free;
   }
+  if (
+    toIndex == null &&
+    toN &&
+    typeof isBatchContainerNode === "function" &&
+    isBatchContainerNode(toN) &&
+    typeof window !== "undefined" &&
+    window.MTBatch
+  ) {
+    const innerSide = !!(fromN && nodeParentSuperId(fromN) === toN.id);
+    const wantCtrl = isCtrlFrom(fromN, fromIdx);
+    const free = window.MTBatch.freeBatchPortIndex(
+      toN,
+      innerSide ? "out" : "in",
+      wantCtrl,
+      fromN,
+    );
+    if (free != null) idx = free;
+  }
   /* 素材节点：端子号 = 内容条目序号（第 i 入 ↔ 第 i 出），同样不能「按已挂线条数」顺延
      —— 那会把图像线落到文本条目上、并把整排端子号错位。未指定端子时走
      assetFreeInPortIndex：与 connectError 校验的必须是同一个端子。 */
@@ -15330,7 +16014,9 @@ function addWire(fromId, toId, toIndex, opts) {
     to.kind === "proc_text" &&
     !to.agent &&
     from &&
-    (from.kind === "input_image" || from.kind === "proc_image")
+    (from.kind === "input_image" ||
+      from.kind === "proc_image" ||
+      (from.kind === "proc_video" && Number(fromIdx || 0) === 1))
   ) {
     ensureProcTextVision(to, opts || { notify: false, save: false });
   }
@@ -15778,6 +16464,16 @@ function layerPathBetween(fromNode, toNode) {
 /** 壳的「外侧输出端子」：内部子节点汇入的那一侧（工具节点的端子 = 参数表）。 */
 function superFreeOutPort(sup) {
   if (!sup) return null;
+  if (typeof isBatchContainerNode === "function" && isBatchContainerNode(sup)) {
+    if (typeof window !== "undefined" && window.MTBatch && typeof window.MTBatch.freeBatchPortIndex === "function") {
+      return window.MTBatch.freeBatchPortIndex(sup, "out", false);
+    }
+    const outs = (sup.batchConfig && sup.batchConfig.outputs) || [{ id: "out_1" }];
+    const feeds = typeof superInternalOutFeedsAll === "function" ? superInternalOutFeedsAll(sup) : [];
+    const used = new Set(feeds.map((w) => Number(w.toIndex || 0)));
+    for (let i = 0; i < outs.length; i++) if (!used.has(i)) return i;
+    return outs.length > 0 ? 0 : null;
+  }
   if (isToolNode(sup)) {
     if (typeof fnToolFreePortIndex !== "function") return null;
     return fnToolFreePortIndex(sup, "out", false);
@@ -15796,6 +16492,16 @@ function superFreeOutPort(sup) {
 /** 壳的「外侧输入端子」：外部喂进来的那一侧（内部汇入线不算）。 */
 function superFreeInPort(sup) {
   if (!sup) return null;
+  if (typeof isBatchContainerNode === "function" && isBatchContainerNode(sup)) {
+    if (typeof window !== "undefined" && window.MTBatch && typeof window.MTBatch.freeBatchPortIndex === "function") {
+      return window.MTBatch.freeBatchPortIndex(sup, "in", false);
+    }
+    const ins = (sup.batchConfig && sup.batchConfig.inputs) || [{ id: "in_1" }];
+    const exts = typeof superExternalInWiresAll === "function" ? superExternalInWiresAll(sup) : [];
+    const used = new Set(exts.map((w) => Number(w.toIndex || 0)));
+    for (let i = 1; i <= ins.length; i++) if (!used.has(i)) return i;
+    return null;
+  }
   if (isToolNode(sup)) {
     if (typeof fnToolFreePortIndex !== "function") return null;
     return fnToolFreePortIndex(sup, "in", false);
@@ -19631,6 +20337,7 @@ function layoutNodePriority(n) {
   if (
     n.kind === "proc_text" ||
     n.kind === "proc_image" ||
+    n.kind === "proc_video" ||
     n.kind === "agent_task"
   )
     return 5;
@@ -21300,6 +22007,198 @@ function savePathExtWarning(node, rawPath) {
   );
 }
 
+function applyMediaPatchHelpers() {
+  const baseOf = (p) => String(p || "").split(/[\\/]/).filter(Boolean).pop() || "";
+  const stemOf = (p) => {
+    const b = baseOf(p);
+    const dot = b.lastIndexOf(".");
+    return (dot > 0 ? b.slice(0, dot) : b) || b;
+  };
+  const fileTypeOf = (p) => {
+    const ext = (baseOf(p).split(".").pop() || "").toLowerCase();
+    if (["png", "jpg", "jpeg", "webp", "gif", "bmp", "svg", "avif"].includes(ext)) return "image";
+    if (["mp3", "wav", "ogg", "m4a", "flac", "aac", "wma", "opus"].includes(ext)) return "audio";
+    if (["mp4", "mov", "webm", "mkv", "avi", "m4v"].includes(ext)) return "video";
+    if (["txt", "md", "json", "csv", "yaml", "yml", "xml", "html", "pdf", "doc", "docx"].includes(ext)) return "text";
+    return "other";
+  };
+  const normFormField = (f, idx) => {
+    if (typeof MTInputForm === "object" && MTInputForm && typeof MTInputForm.normField === "function") {
+      return MTInputForm.normField(Object.assign({}, f));
+    }
+    const obj = f && typeof f === "object" ? Object.assign({}, f) : {};
+    const type = String(obj.type || "text");
+    return {
+      id: String(obj.id || ("fd_" + (idx + 1))),
+      label: String(obj.label || "字段"),
+      type,
+      required: !!obj.required,
+      hint: String(obj.hint || ""),
+      options: Array.isArray(obj.options) ? obj.options.map(String) : [],
+      default: obj.default == null ? "" : obj.default,
+      calc: String(obj.calc || ""),
+      showWhen: obj.showWhen && typeof obj.showWhen === "object" ? Object.assign({}, obj.showWhen) : null,
+      children: Array.isArray(obj.children) ? obj.children.map((c, j) => normFormField(c, j)) : [],
+    };
+  };
+  return { baseOf, stemOf, fileTypeOf, normFormField };
+}
+
+function applyFieldSpecs(node, patch, specs) {
+  for (const [key, kind, min, max] of specs) {
+    const val = patch[key];
+    if (val === undefined) continue;
+    if (kind === "str") {
+      if (val != null) node[key] = String(val);
+    } else if (kind === "trim") {
+      if (val != null) node[key] = String(val).trim();
+    } else if (kind === "bool") {
+      if (typeof val === "boolean") node[key] = val;
+    } else if (kind === "num") {
+      const n = Number(val);
+      if (Number.isFinite(n)) {
+        let v = n;
+        if (min != null) v = Math.max(min, v);
+        if (max != null) v = Math.min(max, v);
+        node[key] = v;
+      }
+    } else if (kind === "int") {
+      const n = Math.round(Number(val));
+      if (Number.isFinite(n)) {
+        let v = n;
+        if (min != null) v = Math.max(min, v);
+        if (max != null) v = Math.min(max, v);
+        node[key] = v;
+      }
+    } else if (kind === "arr") {
+      if (Array.isArray(val)) node[key] = val.slice();
+    } else if (kind === "obj") {
+      if (val && typeof val === "object" && !Array.isArray(val)) node[key] = Object.assign({}, val);
+    }
+  }
+}
+
+const KIND_PATCH_SPECS = {
+  save_pdf: [
+    ["pdfPageSize", "trim"],
+    ["pdfLandscape", "bool"],
+    ["pdfMargin", "num", 0, 100],
+    ["pdfFontScale", "num", 0.5, 2],
+    ["pdfPageNumbers", "bool"],
+    ["pdfTitle", "str"],
+  ],
+  popup: [
+    ["popupTitle", "str"],
+    ["popupText", "str"],
+  ],
+  appnode: [
+    ["appId", "trim"],
+    ["appTitle", "str"],
+  ],
+  deepseek_tts: [
+    ["text", "str"],
+    ["voiceId", "trim"],
+    ["ttsFormat", "trim"],
+    ["filterMarkdown", "bool"],
+    ["streamMode", "bool"],
+    ["outputPath", "trim"],
+    ["timeoutSec", "int", 5, 3600],
+  ],
+  deepseek_asr: [
+    ["pauseMs", "int", 0, 10000],
+    ["outTxtPath", "trim"],
+    ["timeoutSec", "int", 5, 3600],
+  ],
+  moss_music: [
+    ["preset", "trim"],
+    ["question", "str"],
+    ["longAudio", "bool"],
+    ["model", "trim"],
+    ["quant", "trim"],
+    ["maxNewTokens", "int", 64, 16384],
+  ],
+  audio_spectrum: [
+    ["aaDetail", "trim"],
+    ["aaOnsetsLimit", "int", 0, 5000],
+    ["aaVizKinds", "arr"],
+    ["aaLoudness", "bool"],
+    ["aaCache", "bool"],
+    ["aaGuide", "bool"],
+  ],
+  infinitetalk_gen: [
+    ["resolution", "trim"],
+    ["steps", "int", 1, 100],
+    ["seed", "int"],
+    ["rerollSeed", "bool"],
+    ["prompt", "str"],
+    ["negative", "str"],
+    ["outputPath", "trim"],
+    ["attempts", "int", 1, 10],
+  ],
+  soulxflashhead_gen: [
+    ["steps", "int", 1, 100],
+    ["seed", "int"],
+    ["rerollSeed", "bool"],
+    ["outputPath", "trim"],
+  ],
+  video_upscale: [
+    ["model", "trim"],
+    ["scale", "int", 2, 4],
+    ["targetLongSide", "int", 256, 7680],
+    ["perBatch", "int", 1, 64],
+    ["tile", "int", 0, 4096],
+    ["lowVram", "bool"],
+    ["outputPath", "trim"],
+  ],
+  video_interp: [
+    ["multiplier", "int", 1, 4],
+    ["clearCacheEvery", "int", 1, 64],
+    ["batchSize", "int", 1, 32],
+    ["scaleFactor", "num", 0.25, 4],
+    ["precision", "trim"],
+    ["lowVram", "bool"],
+    ["outputPath", "trim"],
+  ],
+  db_table: [
+    ["tableDef", "obj"],
+    ["rows", "arr"],
+  ],
+};
+
+const IMG_GEN_PATCH_SPECS = [
+  ["prompt", "str"],
+  ["negative", "str"],
+  ["workflowMode", "trim"],
+  ["precision", "trim"],
+  ["resTier", "trim"],
+  ["ratioBucket", "trim"],
+  ["width", "int", 64, 8192],
+  ["height", "int", 64, 8192],
+  ["steps", "int", 1, 150],
+  ["cfg", "num", 0, 30],
+  ["hiresScale", "num", 1, 4],
+  ["hiresDenoise", "num", 0, 1],
+  ["hiresSteps", "int", 1, 100],
+  ["styleRefStrength", "num", 0, 3],
+  ["editLoraStrength", "num", 0, 3],
+  ["promptEnhance", "bool"],
+  ["stylePreset", "trim"],
+  ["loras", "arr"],
+  ["seed", "int"],
+  ["rerollSeed", "bool"],
+  ["rolls", "int", 1, 16],
+  ["maskOn", "bool"],
+  ["maskPath", "trim"],
+  ["bgRmOn", "bool"],
+];
+
+const QA_PATCH_SPECS = [
+  ["qaTemplate", "trim"],
+  ["qaTemplateJson", "str"],
+  ["qaFrames", "int", 1, 60],
+  ["prompt", "str"],
+];
+
 function applyNodePatch(node, patch, warnings) {
   if (!patch || !node) return;
   if (patch.setTitle)
@@ -21309,7 +22208,8 @@ function applyNodePatch(node, patch, warnings) {
   if (
     patch.prompt != null &&
     (node.kind === "proc_text" ||
-      node.kind === "proc_image")
+      node.kind === "proc_image" ||
+      node.kind === "proc_video" || node.kind === "video_gen" || node.kind === "infinitetalk_gen")
   ) {
     node.prompt = String(patch.prompt);
     if (node.kind === "proc_image") warnIfProcImageMultiPrompt(node, warnings);
@@ -21463,6 +22363,121 @@ function applyNodePatch(node, patch, warnings) {
             }) + who,
           );
       }
+    }
+    /* 显式批量容器（super + batchLoop:true）：配置与端口表白名单 */
+    if (patch.batchLoop === false) {
+      node.batchLoop = false;
+    } else if (
+      patch.batchLoop === true ||
+      (patch.batchConfig && typeof patch.batchConfig === "object")
+    ) {
+      node.batchLoop = true;
+      node.db = false;
+      node.dev = false;
+      node.tool = false;
+      if (patch.batchConfig && typeof patch.batchConfig === "object") {
+        const bc = patch.batchConfig;
+        const cur =
+          node.batchConfig && typeof node.batchConfig === "object"
+            ? node.batchConfig
+            : {};
+        if (Array.isArray(bc.inputs) && bc.inputs.length) {
+          cur.inputs = bc.inputs.map((p, idx) => ({
+            id: (p && p.id) || "in_" + (idx + 1),
+            name: String((p && p.name) || (idx === 0 ? "输入列表" : "输入 " + (idx + 1))),
+            mode: p && p.mode === "shared" ? "shared" : "iter",
+            kind: String((p && p.kind) || "auto"),
+            splitMode: String((p && p.splitMode) || "auto"),
+            splitDelimiter: p && p.splitDelimiter != null ? String(p.splitDelimiter) : "---",
+            formField: p && p.formField != null ? String(p.formField) : "",
+          }));
+        }
+        if (Array.isArray(bc.outputs) && bc.outputs.length) {
+          cur.outputs = bc.outputs.map((p, idx) => ({
+            id: (p && p.id) || "out_" + (idx + 1),
+            name: String((p && p.name) || (idx === 0 ? "输出结果" : "输出 " + (idx + 1))),
+            kind: String((p && p.kind) || "auto"),
+          }));
+        }
+        if (bc.pairMode === "cartesian" || bc.pairMode === "zip") cur.pairMode = bc.pairMode;
+        if (bc.zipMismatch === "cycle" || bc.zipMismatch === "truncate") cur.zipMismatch = bc.zipMismatch;
+        if (bc.concurrencyMode === "manual" || bc.concurrencyMode === "auto") cur.concurrencyMode = bc.concurrencyMode;
+        if (bc.concurrency != null && isFinite(Number(bc.concurrency))) {
+          cur.concurrency = Math.max(1, Math.min(10, Math.round(Number(bc.concurrency))));
+        }
+        if (bc.onError === "stop" || bc.onError === "continue") cur.onError = bc.onError;
+        if (bc.namingTemplate != null) cur.namingTemplate = String(bc.namingTemplate);
+        node.batchConfig = cur;
+      }
+      if (
+        typeof window !== "undefined" &&
+        window.MTBatch &&
+        typeof window.MTBatch.ensureBatchContainerState === "function"
+      ) {
+        window.MTBatch.ensureBatchContainerState(node);
+      }
+    }
+  }
+  if (node.kind === "input_batch") {
+    if (patch.batchInputMode === "table" || patch.batchInputMode === "list") {
+      node.batchInputMode = patch.batchInputMode;
+    }
+    if (Array.isArray(patch.columns)) {
+      node.columns = patch.columns.map((c, idx) => ({
+        id: (c && c.id) || "c" + (idx + 1),
+        name: String((c && c.name) || "列" + (idx + 1)),
+        kind: String((c && c.kind) || "text"),
+      }));
+    }
+    if (Array.isArray(patch.items)) {
+      node.items = patch.items
+        .map((it, idx) => {
+          const itemId =
+            (it && typeof it === "object" && it.id) ||
+            (typeof uid === "function" ? uid("bi") : "bi_" + (idx + 1));
+          if (typeof it === "string" || typeof it === "number") {
+            return {
+              id: itemId,
+              title: "",
+              enabled: true,
+              value: { kind: "text", text: String(it) },
+              meta: {},
+            };
+          }
+          if (!it || typeof it !== "object") return null;
+          let val = it.value && typeof it.value === "object" ? Object.assign({}, it.value) : null;
+          if (!val) {
+            if (it.fields && typeof it.fields === "object") {
+              val = { kind: "record", fields: it.fields, text: JSON.stringify(it.fields) };
+            } else if (it.path != null) {
+              val = {
+                kind: String(it.kind || "image"),
+                path: String(it.path),
+                text: String(it.text || ""),
+              };
+            } else {
+              val = {
+                kind: "text",
+                text: String(it.text != null ? it.text : it.value != null ? it.value : it.title || ""),
+              };
+            }
+          }
+          return {
+            id: itemId,
+            title: String(it.title || ""),
+            enabled: typeof it.enabled === "boolean" ? it.enabled : true,
+            value: val,
+            meta: it.meta && typeof it.meta === "object" ? Object.assign({}, it.meta) : {},
+          };
+        })
+        .filter(Boolean);
+    }
+    if (
+      typeof window !== "undefined" &&
+      window.MTBatch &&
+      typeof window.MTBatch.ensureBatchInputState === "function"
+    ) {
+      window.MTBatch.ensureBatchInputState(node);
     }
   }
   if (node.kind === "execute") {
@@ -21670,6 +22685,49 @@ function applyNodePatch(node, patch, warnings) {
       warnings.push(
         I18n.t("蒙版尚未创建：请先在节点头部打开蒙版编辑器涂抹要重绘的区域"),
       );
+  }
+  if (node.kind === "proc_video") {
+    if (patch.negativePrompt != null)
+      node.negativePrompt = String(patch.negativePrompt);
+    if (
+      patch.videoMediaMode === "auto" ||
+      patch.videoMediaMode === "reference" ||
+      patch.videoMediaMode === "first_last"
+    )
+      node.videoMediaMode = patch.videoMediaMode;
+    if (typeof patch.videoDuration === "number" && isFinite(patch.videoDuration))
+      node.videoDuration = Math.round(patch.videoDuration);
+    if (patch.videoResolution != null)
+      node.videoResolution = String(patch.videoResolution).toUpperCase();
+    if (patch.videoRatio != null)
+      node.videoRatio = String(patch.videoRatio).trim();
+    if (typeof patch.videoAudio === "boolean")
+      node.videoAudio = patch.videoAudio;
+    if (patch.videoOutputFormat === "mp4" || patch.videoOutputFormat === "mov")
+      node.videoOutputFormat = patch.videoOutputFormat;
+    if (typeof patch.videoWatermark === "boolean")
+      node.videoWatermark = patch.videoWatermark;
+    if (typeof patch.videoReturnLastFrame === "boolean")
+      node.videoReturnLastFrame = patch.videoReturnLastFrame;
+    if (
+      patch.videoTaskType === "auto" ||
+      patch.videoTaskType === "reference" ||
+      patch.videoTaskType === "edit" ||
+      patch.videoTaskType === "extend"
+    )
+      node.videoTaskType = patch.videoTaskType;
+    if (
+      patch.videoShotType === "" ||
+      patch.videoShotType === "single" ||
+      patch.videoShotType === "multi"
+    )
+      node.videoShotType = patch.videoShotType;
+    if (typeof patch.videoEnhancePrompt === "boolean")
+      node.videoEnhancePrompt = patch.videoEnhancePrompt;
+    if (typeof patch.videoSeed === "number" && isFinite(patch.videoSeed))
+      node.videoSeed = Math.round(patch.videoSeed);
+    if (patch.videoExtraParams != null)
+      node.videoExtraParams = String(patch.videoExtraParams);
   }
   if (typeof patch.x === "number" && isFinite(patch.x)) node.x = snap(patch.x);
   if (typeof patch.y === "number" && isFinite(patch.y)) node.y = snap(patch.y);
@@ -21939,6 +22997,155 @@ function applyNodePatch(node, patch, warnings) {
           "）",
       );
   }
+  /* ── 音视频 / 文件 / 表单 / 素材 / 弹窗 / 图像视频后端 / 质检 / PDF 参数补丁 ── */
+  {
+    const { baseOf, stemOf, fileTypeOf, normFormField } = applyMediaPatchHelpers();
+    if (patch.audioPath !== undefined && node.kind !== "input_audio" && node.kind !== "input_any" && node.kind !== "input_file") {
+      if (warnings) warnings.push(I18n.t("audioPath 仅适用于 input_audio / input_any / input_file 节点") + "（" + (node.title || node.id) + "）");
+    }
+    if (patch.videoPath !== undefined && node.kind !== "input_video" && node.kind !== "input_any" && node.kind !== "input_file") {
+      if (warnings) warnings.push(I18n.t("videoPath 仅适用于 input_video / input_any / input_file 节点") + "（" + (node.title || node.id) + "）");
+    }
+    if (node.kind === "input_audio" || node.kind === "input_video") {
+      const rawMedia =
+        node.kind === "input_audio"
+          ? (patch.audioPath !== undefined ? patch.audioPath : patch.mediaPath !== undefined ? patch.mediaPath : patch.mediaAsset !== undefined ? patch.mediaAsset : patch.filePath)
+          : (patch.videoPath !== undefined ? patch.videoPath : patch.mediaPath !== undefined ? patch.mediaPath : patch.mediaAsset !== undefined ? patch.mediaAsset : patch.filePath);
+      if (rawMedia !== undefined) {
+        const p = String(rawMedia == null ? "" : rawMedia).trim();
+        if (p) {
+          node.mediaAsset = p;
+          node.sourceName = patch.sourceName != null && String(patch.sourceName).trim()
+            ? String(patch.sourceName).trim()
+            : stemOf(p) || baseOf(p);
+        } else {
+          node.mediaAsset = "";
+          node.sourceName = "";
+        }
+        if (typeof clearDownstream === "function") clearDownstream(node.id);
+      } else if (patch.sourceName != null) {
+        node.sourceName = String(patch.sourceName).trim();
+      }
+    }
+    if (node.kind === "input_any") {
+      const rawAny =
+        patch.anyFile !== undefined ? patch.anyFile
+          : patch.filePath !== undefined ? patch.filePath
+            : patch.mediaPath !== undefined ? patch.mediaPath
+              : patch.audioPath !== undefined ? patch.audioPath
+                : patch.videoPath !== undefined ? patch.videoPath
+                  : patch.path;
+      if (rawAny !== undefined) {
+        node.anyFile = String(rawAny == null ? "" : rawAny).trim();
+        if (typeof clearDownstream === "function") clearDownstream(node.id);
+      }
+    }
+    if (node.kind === "input_file") {
+      const rawList = [];
+      if (Array.isArray(patch.files)) rawList.push(...patch.files);
+      if (Array.isArray(patch.filePaths)) rawList.push(...patch.filePaths);
+      if (patch.filePath !== undefined && patch.filePath !== null && String(patch.filePath).trim()) rawList.push(String(patch.filePath).trim());
+      if (patch.mediaPath !== undefined && patch.mediaPath !== null && String(patch.mediaPath).trim()) rawList.push(String(patch.mediaPath).trim());
+      if (rawList.length || Array.isArray(patch.files) || Array.isArray(patch.filePaths)) {
+        const mapped = [];
+        for (let i = 0; i < rawList.length; i++) {
+          const entry = rawList[i];
+          if (typeof entry === "string") {
+            const p = entry.trim();
+            if (!p) continue;
+            const b = baseOf(p);
+            mapped.push({
+              id: typeof uid === "function" ? uid("f") : ("f_" + Date.now().toString(36) + "_" + i),
+              name: b,
+              path: p,
+              rel: b,
+              size: 0,
+              mtime: 0,
+              type: typeof dbFileType === "function" ? dbFileType(p) : fileTypeOf(p),
+            });
+          } else if (entry && typeof entry === "object") {
+            const p = String(entry.path || entry.file || "").trim();
+            const b = String(entry.name || (p ? baseOf(p) : "") || ("file_" + (i + 1)));
+            mapped.push({
+              id: String(entry.id || (typeof uid === "function" ? uid("f") : ("f_" + Date.now().toString(36) + "_" + i))),
+              name: b,
+              path: p,
+              rel: String(entry.rel || b),
+              size: Number(entry.size) || 0,
+              mtime: Number(entry.mtime) || 0,
+              type: String(entry.type || (p ? (typeof dbFileType === "function" ? dbFileType(p) : fileTypeOf(p)) : "other")),
+            });
+          }
+        }
+        node.files = patch.appendFiles === true ? (Array.isArray(node.files) ? node.files : []).concat(mapped) : mapped;
+        if (typeof clearDownstream === "function") clearDownstream(node.id);
+      }
+    }
+    if (node.kind === "input_form") {
+      if (patch.formName != null) node.formName = String(patch.formName);
+      if (Array.isArray(patch.fields)) {
+        node.fields = patch.fields.map((f, idx) => normFormField(f, idx));
+      }
+      if (patch.values && typeof patch.values === "object" && !Array.isArray(patch.values)) {
+        node.values = patch.replaceValues === true
+          ? Object.assign({}, patch.values)
+          : Object.assign({}, node.values || {}, patch.values);
+        node.formStamp = Date.now();
+      }
+      if (typeof patch.uiCollapsed === "boolean") node.uiCollapsed = patch.uiCollapsed;
+      if (patch.formFile != null) node.formFile = String(patch.formFile);
+    }
+    if (node.kind === "asset") {
+      if (patch.assetId != null) node.assetId = String(patch.assetId).trim();
+      if (patch.assetRel != null) node.assetRel = String(patch.assetRel).trim();
+      if (patch.assetName != null) node.assetName = String(patch.assetName);
+      if (patch.assetDesc != null) node.assetDesc = String(patch.assetDesc);
+      if (Array.isArray(patch.items)) {
+        node.items = patch.items
+          .filter((it) => it && typeof it === "object")
+          .map((it, idx) => ({
+            id: String(it.id || ("it_" + (idx + 1))),
+            title: String(it.title || ("内容 " + (idx + 1))),
+            type: ["text", "image", "audio", "video"].includes(it.type) ? it.type : "text",
+          }));
+      }
+    }
+    if (node.kind === "save") {
+      applyFieldSpecs(node, patch, [
+        ["oopMode", "trim"],
+        ["oopCrop", "bool"],
+        ["oopFormat", "trim"],
+        ["oopScale", "num", 0.1, 8],
+        ["oopWidth", "int", 1, 16384],
+        ["oopHeight", "int", 1, 16384],
+        ["oopCropX", "int"],
+        ["oopCropY", "int"],
+        ["oopCropW", "int"],
+        ["oopCropH", "int"],
+        ["oopQuality", "int", 1, 100],
+      ]);
+    }
+    if (KIND_PATCH_SPECS[node.kind]) {
+      applyFieldSpecs(node, patch, KIND_PATCH_SPECS[node.kind]);
+    }
+    if (
+      node.kind === "flux3klein_gen" ||
+      node.kind === "qwenimage_gen" ||
+      node.kind === "krea2_gen" ||
+      node.kind === "mossimage_gen"
+    ) {
+      applyFieldSpecs(node, patch, IMG_GEN_PATCH_SPECS);
+    }
+    if (
+      node.kind === "qa_text" ||
+      node.kind === "qa_image" ||
+      node.kind === "qa_video" ||
+      node.kind === "qa_audio" ||
+      node.kind === "qa_file"
+    ) {
+      applyFieldSpecs(node, patch, QA_PATCH_SPECS);
+    }
+  }
   applyNodeModelPatch(node, patch, warnings);
 }
 
@@ -21953,6 +23160,8 @@ function resolveApiProviderRef(token, kind, warnings) {
       : (S.config.providers || []).filter((p) => {
           if (kind === "proc_image")
             return String(p.type || "").startsWith("image_");
+          if (kind === "proc_video")
+            return String(p.type || "").startsWith("video_");
           return p.type === "text_openai";
         });
   const byId = list.find((p) => p.id === s);
@@ -21998,6 +23207,7 @@ const PROVIDER_REF_KEYS = ["providerId", "provider", "devProvider"];
 function providerRefMode(node) {
   if (!node) return "proc_text";
   if (node.kind === "agent_task" || node.agent) return "agent";
+  if (node.kind === "proc_video") return "proc_video";
   return node.kind === "proc_image" ? "proc_image" : "proc_text";
 }
 
@@ -22184,7 +23394,8 @@ function applyNodeModelPatch(node, patch, warnings) {
   if (!hasProv) return;
   const apiKinds =
     node.kind === "proc_text" ||
-    node.kind === "proc_image";
+    node.kind === "proc_image" ||
+    node.kind === "proc_video";
   const agentKind =
     node.kind === "agent_task" || (node.kind === "proc_text" && node.agent);
 
@@ -22362,7 +23573,9 @@ function ensurePromptRefs(node, refs, aliasMap) {
   const field =
     node.kind === "agent_task"
       ? "task"
-      : node.kind === "proc_text" || node.kind === "proc_image"
+      : node.kind === "proc_text" ||
+          node.kind === "proc_image" ||
+          node.kind === "proc_video"
         ? "prompt"
         : "";
   if (!field) return;
@@ -22430,6 +23643,23 @@ function editPortNameOf(node, dir, i, isFnT) {
   }
   /* 节点层：用户在「外观」面板里给外侧端子起的名字（唯一真源 = app-canvas.js 的
      superPortNameOf，与画布徽标同一份口径）。没起名照旧往下走各自的默认名。 */
+  if (k === "super" && typeof isBatchContainerNode === "function" && isBatchContainerNode(node)) {
+    if (typeof window !== "undefined" && window.MTBatch && typeof window.MTBatch.portBadge === "function") {
+      return window.MTBatch.portBadge(node, dir, i);
+    }
+    const cfg = node.batchConfig || {};
+    if (dir === "in") {
+      if (i === 0) return I18n.t("控制");
+      const def = (cfg.inputs || [])[i - 1];
+      return def ? (def.mode === "iter" ? "🔁 " : "📌 ") + (def.name || I18n.t("入") + i) : I18n.t("入") + i;
+    }
+    const outs = cfg.outputs || [{ id: "out_1", name: "输出结果" }];
+    if (i >= outs.length) return I18n.t("控制");
+    return (outs[i] && outs[i].name) || I18n.t("出") + (i + 1);
+  }
+  if (k === "input_batch") {
+    return dir === "in" ? I18n.t("聚合 ") + (Number(i || 0) + 1) : I18n.t("批次出");
+  }
   if (k === "super" && typeof superPortNameOf === "function") {
     const nm = superPortNameOf(node, dir, i);
     if (nm) return nm;
@@ -22471,9 +23701,8 @@ function editPortNameOf(node, dir, i, isFnT) {
         [I18n.t("被检内容"), I18n.t("质检要求"), I18n.t("控制")][i] ||
         I18n.t("输入端子 ") + (i + 1)
       );
-    /* FLUX 3 / Qwen Image / InfiniteTalk：自定义工作流模式动态返回端口名 */
     if (
-      (k === "flux3klein_gen" || k === "qwenimage_gen" || k === "infinitetalk_gen") &&
+      (k === "flux3klein_gen" || k === "qwenimage_gen" || k === "krea2_gen" || k === "mossimage_gen" || k === "infinitetalk_gen") &&
       typeof isCustomComfyNode === "function" &&
       isCustomComfyNode(node) &&
       typeof comfyCustomInputMeta === "function"
@@ -22494,6 +23723,20 @@ function editPortNameOf(node, dir, i, isFnT) {
         ? I18n.t("提示词")
         : i === 1
           ? I18n.t("参考图（可多接，最多 10 张）")
+          : I18n.t("控制");
+    /* Krea 2：0=提示词 · 1=参考图（最多 3 张）· 2=控制输入 */
+    if (k === "krea2_gen")
+      return i === 0
+        ? I18n.t("提示词")
+        : i === 1
+          ? I18n.t("参考图（Style Reference，最多 3 张）")
+          : I18n.t("控制");
+    /* MOSS Image：0=提示词 · 1=参考图（指令编辑用，最多 3 张）· 2=控制输入 */
+    if (k === "mossimage_gen")
+      return i === 0
+        ? I18n.t("提示词")
+        : i === 1
+          ? I18n.t("参考图（编辑用，最多 3 张）")
           : I18n.t("控制");
     /* InfiniteTalk 数字人：端口0=人物图 · 1=语音 · 2=源视频(V2V) · 3=提示词 · 4=控制输入 */
     if (k === "infinitetalk_gen")
@@ -22529,7 +23772,7 @@ function editPortNameOf(node, dir, i, isFnT) {
   }
   if (k === "task") return i === 0 ? I18n.t("成功") : I18n.t("失败");
   if (
-    (k === "flux3klein_gen" || k === "qwenimage_gen" || k === "infinitetalk_gen") &&
+    (k === "flux3klein_gen" || k === "qwenimage_gen" || k === "krea2_gen" || k === "mossimage_gen" || k === "infinitetalk_gen") &&
     typeof isCustomComfyNode === "function" &&
     isCustomComfyNode(node) &&
     typeof comfyCustomOutputMeta === "function"
@@ -22555,6 +23798,12 @@ function editPortNameOf(node, dir, i, isFnT) {
       [I18n.t("结果文本"), I18n.t("JSON"), I18n.t("产物路径"), I18n.t("控制")][i] ||
       I18n.t("输出端子 ") + (i + 1)
     );
+  if (k === "proc_video")
+    return i === 0
+      ? I18n.t("视频")
+      : i === 1
+        ? I18n.t("尾帧图")
+        : I18n.t("控制");
   /* 处理类节点（proc_text / proc_image / agent_task）：0=内容 · 末位=控制出（数据口编号不变） */
   if (k === "proc_text" || k === "proc_image" || k === "agent_task")
     return i ===
@@ -22592,15 +23841,29 @@ function editPortKindOf(node, dir, i, isFnT) {
   /* 素材节点：端子类型 = 该内容条目的类型（text / image / audio / video），
      入出同一数法 —— 与 assetPortKind 同源，连线准入判定也认它。 */
   if (isAssetNode(node)) return assetPortKind(node, dir, i) || "control";
+  if (k === "super" && typeof isBatchContainerNode === "function" && isBatchContainerNode(node)) {
+    const cfg = node.batchConfig || {};
+    if (dir === "in") {
+      if (i === 0) return "control";
+      const def = (cfg.inputs || [])[i - 1];
+      const dk = def && def.kind ? String(def.kind) : "any";
+      return dk === "auto" ? "any" : dk;
+    }
+    const outs = cfg.outputs || [{ id: "out_1" }];
+    if (i >= outs.length) return "control";
+    const ok = outs[i] && outs[i].kind ? String(outs[i].kind) : "any";
+    return ok === "auto" ? "any" : ok;
+  }
+  if (k === "input_batch") return "any";
   if (dir === "in") {
     if (k === "net_send") return i === 1 ? "control" : "text";
     if (k === "yue_gen") return i === 3 ? "control" : "text";
     /* Breeze 语音：端口1=参考音频（audio 文件 URL）· 端口4=控制；其余数据口是文本 */
     if (k === "breeze_gen")
       return i === 4 ? "control" : i === 1 ? "audio" : "text";
-    /* FLUX 3 / Qwen Image / InfiniteTalk：自定义工作流模式按 wfParams 返回端口类型 */
+    /* FLUX 3 / Qwen Image / Krea 2 / MOSS Image / InfiniteTalk：自定义工作流模式按 wfParams 返回端口类型 */
     if (
-      (k === "flux3klein_gen" || k === "qwenimage_gen" || k === "infinitetalk_gen") &&
+      (k === "flux3klein_gen" || k === "qwenimage_gen" || k === "krea2_gen" || k === "mossimage_gen" || k === "infinitetalk_gen") &&
       typeof isCustomComfyNode === "function" &&
       isCustomComfyNode(node) &&
       typeof comfyCustomInputMeta === "function"
@@ -22614,6 +23877,12 @@ function editPortKindOf(node, dir, i, isFnT) {
       return i === 2 ? "control" : i === 1 ? "image" : "text";
     /* Qwen Image 2.1：0=提示词（text）· 1=参考图（image）· 2=控制输入 */
     if (k === "qwenimage_gen")
+      return i === 2 ? "control" : i === 1 ? "image" : "text";
+    /* Krea 2：0=提示词（text）· 1=参考图（image）· 2=控制输入 */
+    if (k === "krea2_gen")
+      return i === 2 ? "control" : i === 1 ? "image" : "text";
+    /* MOSS Image：0=提示词（text）· 1=参考图（image）· 2=控制输入 */
+    if (k === "mossimage_gen")
       return i === 2 ? "control" : i === 1 ? "image" : "text";
     /* SoulX-FlashHead Lite：0=人物图（image）· 1=语音（audio）· 2=控制输入 */
     if (k === "soulxflashhead_gen")
@@ -22681,6 +23950,8 @@ function editPortKindOf(node, dir, i, isFnT) {
   /* 质检节点：0 报告（JSON 文本）· 1 / 2 控制（通过 / 未过）—— 判定口已撤掉 */
   if (typeof isQaKindNode === "function" && isQaKindNode(node)) return i >= 1 ? "control" : "text";
   if (k === "net_recv") return i === 0 ? "text" : "control";
+  if (k === "proc_video")
+    return i === 0 ? "video" : i === 1 ? "image" : "control";
   /* 处理类节点：数据口 0..N-1 仍是内容（编号不变）· 末位 = 控制出
      （真源 = app.js 的 procNodeControlOutPort） */
   if (k === "proc_text" || k === "proc_image" || k === "agent_task") {
@@ -22694,6 +23965,8 @@ function editPortKindOf(node, dir, i, isFnT) {
     return i === 0 ? "audio" : "control";
   if (k === "flux3klein_gen") return i === 0 ? "image" : "control";
   if (k === "qwenimage_gen") return i === 0 ? "image" : "control";
+  if (k === "krea2_gen") return i === 0 ? "image" : "control";
+  if (k === "mossimage_gen") return i === 0 ? "image" : "control";
   if (k === "video_gen" || isVideoPostKind(node) || k === "remotion" || k === "infinitetalk_gen" || k === "soulxflashhead_gen")
     return i === 0 ? "video" : "control";
   if (isControlKind(node)) return "control";
@@ -22781,6 +24054,29 @@ function collectEditStaticWarnings(touchedIds, warnings) {
     if (!touched.has(n.id)) continue;
     /* ③ proc_image 被要求多图（既有真源） */
     warnIfProcImageMultiPrompt(n, { push });
+    /* ⑥ 显式批量容器（batchLoop:true）：必须有内部子节点、边界进线桥接、与输出汇流回连 */
+    if (typeof isBatchContainerNode === "function" && isBatchContainerNode(n)) {
+      const inner = (S.wf.nodes || []).filter((c) => c && c.parentSuperId === n.id);
+      if (inner.length) {
+        const innerIds = new Set(inner.map((c) => c.id));
+        const hasBridgeIn = (S.wf.wires || []).some((w) => !w.rel && w.from === n.id && innerIds.has(w.to));
+        const hasSinkOut = (S.wf.wires || []).some((w) => !w.rel && w.to === n.id && innerIds.has(w.from));
+        if (!hasBridgeIn) {
+          push(
+            I18n.t("批量容器内未连接输入桥接线（须从容器端口 1..K 连向内部子节点）") +
+              "：" +
+              label(n),
+          );
+        }
+        if (!hasSinkOut) {
+          push(
+            I18n.t("批量容器内未连接输出汇流线（须将内部最后节点的输出连回容器输出端口 0）") +
+              "：" +
+              label(n),
+          );
+        }
+      }
+    }
     if (!isSaveNode(n)) continue;
     /* ④ save 误接智能节点：agent_task / 开了 agent 的 proc_text 自己会写文件，
           其后接 save 会把会话噪声落盘 */

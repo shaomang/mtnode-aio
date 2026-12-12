@@ -136,17 +136,64 @@ const TEXT_MODEL_MARKERS = [
 
 const KIND_TEXT = "text";
 const KIND_IMAGE = "image";
+const KIND_VIDEO = "video";
+
+/* ── 视频模型家族特征词（小写子串匹配） ──
+   优先于 IMAGE_MODEL_MARKERS / TEXT_MODEL_MARKERS 检查：
+   像 happywan / magi-2 / wan2.6-t2v / sora / veo 等明确属于视频生成的模型，
+   在这里命中即判 "video"（不影响 wanx-v1 / wan2-image 之类老图像模型）。 */
+const VIDEO_MODEL_MARKERS = [
+  "happywan",
+  "magi-2",
+  "magi2",
+  "magi-",
+  "sora",
+  "veo-2",
+  "veo-3",
+  "veo2",
+  "veo3",
+  "kling",
+  "vidu",
+  "seedance",
+  "hailuo",
+  "minimax-video",
+  "video-01",
+  "cogvideo",
+  "hunyuan-video",
+  "luma-ray",
+  "runway",
+  "gen-3",
+  "gen-4",
+  "pika",
+  "pixverse",
+  "text-to-video",
+  "image-to-video",
+  "t2v",
+  "i2v",
+  "v2v",
+  "r2v",
+  "video-gen",
+  "video-synthesis",
+  "wan2.6",
+  "wan2.5",
+  "wan2.2",
+  "wan2.1",
+  "wanx2.1",
+  "wan-video",
+  "wanx-video",
+];
 
 function lower(v) {
   return String(v == null ? "" : v).trim().toLowerCase();
 }
 
-/* 识别单个模型 id 的形态：命中图像特征词 ⇒ "image"，否则 "text"。
+/* 识别单个模型 id 的形态：优先匹配视频特征词 ⇒ "video"，其次图像特征词 ⇒ "image"，否则 "text"。
    识别不出的一律当文本（文本是绝大多数、且回退更安全：文本服务商路径
    /chat/completions 对未知 id 至少能报出服务端的明确错误）。 */
 function inferModelKind(modelId) {
   const id = lower(modelId);
   if (!id) return KIND_TEXT;
+  if (VIDEO_MODEL_MARKERS.some((m) => id.includes(m))) return KIND_VIDEO;
   if (!IMAGE_MODEL_MARKERS.some((m) => id.includes(m))) return KIND_TEXT;
   /* 同时含明确文本家族词（如 deepseek 渠道里的 gpt-image 别名夹带文本词）——
      图像词更具体，仍然判图像；只有「图像词是泛词、文本词是明确家族」时才回文本。
@@ -166,14 +213,14 @@ function inferModelKind(modelId) {
   return TEXT_MODEL_MARKERS.some((m) => id.includes(m)) ? KIND_TEXT : KIND_IMAGE;
 }
 
-/* 手工覆盖表读取：S.config.modelKinds = { [providerId]: { [modelId]: "text"|"image" } } */
+/* 手工覆盖表读取：S.config.modelKinds = { [providerId]: { [modelId]: "text"|"image"|"video" } } */
 function modelKindOverride(cfg, providerId, modelId) {
   const all = (cfg && cfg.modelKinds) || null;
   if (!all) return "";
   const per = all[String(providerId || "")];
   if (!per) return "";
   const v = lower(per[String(modelId || "")]);
-  return v === KIND_TEXT || v === KIND_IMAGE ? v : "";
+  return v === KIND_TEXT || v === KIND_IMAGE || v === KIND_VIDEO ? v : "";
 }
 
 /* 单个模型形态的唯一入口：手工覆盖 > 自动识别 */
@@ -181,22 +228,26 @@ function modelKindOf(cfg, providerId, modelId) {
   return modelKindOverride(cfg, providerId, modelId) || inferModelKind(modelId);
 }
 
-/* 服务商「形态」：显式 image_* 类型 ⇒ image；显式 text_openai ⇒ text；
-   其余（本地 TTS / 未设 type 的自定义服务商）按模型识别结果判定。 */
+/* 服务商「形态」：显式 video_* 类型 ⇒ video；显式 image_* 类型 ⇒ image；显式 text_openai ⇒ text
+   （若混挂图像或视频模型则一并包含）；其余未设 type 的自定义服务商按模型识别结果判定。 */
 function providerKinds(cfg, prov) {
   const p = prov || {};
   const t = lower(p.type);
+  if (t.startsWith("video_")) return [KIND_VIDEO];
   if (t.startsWith("image_")) return [KIND_IMAGE];
   const models = Array.isArray(p.models) ? p.models : [];
   const kinds = new Set();
   for (const m of models) kinds.add(modelKindOf(cfg, p.id, m));
   if (t === "text_openai") {
-    /* 配成文本、但里面有图像模型（用户最常见的错配）⇒ 两种形态都算，
-       这样图像节点的服务商下拉能列出它、模型下拉再按形态过滤。 */
-    return kinds.has(KIND_IMAGE) ? [KIND_TEXT, KIND_IMAGE] : [KIND_TEXT];
+    /* 配成文本、但里面混挂图像或视频模型 ⇒ 多种形态都算，
+       这样图像 / 视频节点的服务商下拉能列出它、模型下拉再按形态过滤。 */
+    const out = [KIND_TEXT];
+    if (kinds.has(KIND_IMAGE)) out.push(KIND_IMAGE);
+    if (kinds.has(KIND_VIDEO)) out.push(KIND_VIDEO);
+    return out;
   }
   if (!kinds.size) return [KIND_TEXT];
-  return [KIND_TEXT, KIND_IMAGE].filter((k) => kinds.has(k));
+  return [KIND_TEXT, KIND_IMAGE, KIND_VIDEO].filter((k) => kinds.has(k));
 }
 
 /* 服务商是否含指定形态的模型 */
@@ -222,6 +273,18 @@ function defaultKindOfProvider(cfg, prov) {
   if (kinds.length === 1) return kinds[0];
   const models = (prov && Array.isArray(prov.models) ? prov.models : []) || [];
   return models.length ? modelKindOf(cfg, prov.id, models[0]) : KIND_TEXT;
+}
+
+/* 服务商主分类（设置页分组归类：大语言模型 / 图像模型 / 视频模型）：
+   显式 video_* → video；显式 image_* → image；显式 text_openai → text
+   （混合端点优先归在「大语言模型」，同时其图像 / 视频模型仍可在节点中被选到）；
+   其余按默认形态。 */
+function primaryKindOfProvider(cfg, prov) {
+  const t = lower(prov && prov.type);
+  if (t.startsWith("video_")) return KIND_VIDEO;
+  if (t.startsWith("image_")) return KIND_IMAGE;
+  if (t === "text_openai") return KIND_TEXT;
+  return defaultKindOfProvider(cfg, prov);
 }
 
 /* 目录提示（可选）：S.providerCatalog 里同一模型标注 input 是否含 image
@@ -430,24 +493,30 @@ function deepseekRouteSelectable(cfg) {
 
 /* ── 与执行路径对接的小工具 ── */
 
-/* 节点 kind → 需要的模型形态（proc_text / remotion 要文本；proc_image 要图像）。
-     本地图像节点（flux3klein_gen / qwenimage_gen）不需要云端模型：出图由本机后端完成，参数里没有
-   服务商 / 模型 —— 绝不能算成 KIND_IMAGE，那会把它路由进图像服务商选择器并在缺服务商时报错。 */
+/* 节点 kind → 需要的模型形态（proc_text / remotion 要文本；proc_image 要图像；proc_video 要视频）。
+   本地图像 / 视频节点（flux3klein_gen / qwenimage_gen / video_gen 等）不需要云端模型：
+   出图 / 出片由本机后端完成，参数里没有服务商 / 模型 —— 绝不能算成 KIND_IMAGE / KIND_VIDEO。 */
 function modelKindForNode(node) {
   if (!node) return KIND_TEXT;
-  return node.kind === "proc_image" ? KIND_IMAGE : KIND_TEXT;
+  if (node.kind === "proc_image") return KIND_IMAGE;
+  if (node.kind === "proc_video") return KIND_VIDEO;
+  return KIND_TEXT;
 }
 
 /* 主进程 buildRequestSpec 的服务商类型名：形态 + 原类型族。
    OpenAI 兼容的图像请求（/images/generations · /images/edits）由 image_openai 承担，
-   Stability / Midjourney 那些专用端点保持各自类型不动。 */
+   Stability / Midjourney / 视频服务商保持各自类型不动。 */
 function providerTypeForKind(prevType, kind) {
   const t = lower(prevType);
+  if (kind === KIND_VIDEO) {
+    if (t.startsWith("video_")) return prevType;
+    return "video_custom";
+  }
   if (kind === KIND_IMAGE) {
     if (t.startsWith("image_")) return prevType;
     return "image_openai";
   }
-  if (t.startsWith("image_")) return "text_openai";
+  if (t.startsWith("image_") || t.startsWith("video_")) return "text_openai";
   return prevType || "text_openai";
 }
 
@@ -480,8 +549,10 @@ if (typeof module !== "undefined" && module.exports) {
   module.exports = {
     KIND_TEXT,
     KIND_IMAGE,
+    KIND_VIDEO,
     IMAGE_MODEL_MARKERS,
     TEXT_MODEL_MARKERS,
+    VIDEO_MODEL_MARKERS,
     TIMEOUT_DEFAULT_MS,
     inferModelKind,
     modelKindOverride,
@@ -490,6 +561,7 @@ if (typeof module !== "undefined" && module.exports) {
     providerHasKind,
     modelsOfKind,
     defaultKindOfProvider,
+    primaryKindOfProvider,
     catalogModelAcceptsImage,
     modelKindForNode,
     providerTypeForKind,

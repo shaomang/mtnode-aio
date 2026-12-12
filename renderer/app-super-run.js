@@ -102,7 +102,8 @@ function superRunIsRunningShell(nodeId) {
    wait_file 属于等待类节点，整层一键跑不该卡在等文件上。 */
 function superRunIsLeafRunnable(n) {
   if (!n || isSuperIoNode(n)) return false;
-  if (n.kind === "super") return isToolNode(n);
+  if (n.kind === "super")
+    return isToolNode(n) || (typeof isBatchContainerNode === "function" && isBatchContainerNode(n));
   if (n.kind === "wait_file") return false;
   return !!(
     isAutoProcKind(n) ||
@@ -118,7 +119,8 @@ function superRunIsLeafRunnable(n) {
    工具节点（super + tool:true）不摊开 —— 它自己是执行引擎，整体当一颗跑。 */
 function superRunIsContainer(n) {
   if (!n || n.kind !== "super" || isSuperIoNode(n)) return false;
-  if (isToolNode(n)) return false;
+  if (isToolNode(n) || (typeof isBatchContainerNode === "function" && isBatchContainerNode(n)))
+    return false;
   return true;
 }
 

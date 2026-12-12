@@ -1,6 +1,6 @@
 {
   "format": "mtnode-agent-skills-index-v2",
-  "updatedAt": "2026-11-24T10:49:15.425Z",
+  "updatedAt": "2026-12-08T11:48:12.448Z",
   "libraryRoot": "mtnode-agent-skills",
   "usage": "MTNode 内置 Agent 技能库。默认只注入本索引；任务匹配时再读取完整 SKILL.md（skill 工具或 read）。",
   "categories": [
@@ -656,7 +656,7 @@
           "id": "canvas-batch-safety",
           "name": "mtnode-canvas-batch-safety",
           "title": "画布批量与文生图防 N²",
-          "description": "画布 batchMode=batch 每次只处理单条、proc_image 每次只出 1 张（防 N² 调用）。",
+          "description": "显式批量容器（input_batch + super batchLoop）防 N² 规范，以及 proc_image 每次 1 张出图口径。",
           "path": "mtnode/canvas-batch-safety/SKILL.md",
           "version": ""
         },
@@ -672,7 +672,7 @@
           "id": "canvas-layout-ux",
           "name": "mtnode-canvas-layout-ux",
           "title": "画布排版与可操作区",
-          "description": "画布排版：控制与可编辑节点靠上、处理与保存靠下，createMarks 分区，禁止调 layout。",
+          "description": "画布排版：控制与可编辑节点靠上、处理与保存靠下，groups 分区与 text 标注，新建工作流传 layout:true。",
           "path": "mtnode/canvas-layout-ux/SKILL.md",
           "version": ""
         },
@@ -713,7 +713,7 @@
           "id": "mcp-server",
           "name": "mtnode-mcp-server",
           "title": "MTNode MCP 服务端（第三方接进来操作）",
-          "description": "从 MTNode 外面经 MCP 操作本机 MTNode：17 个工具、先读图拿 contentHash、权限与审计。",
+          "description": "从 MTNode 外面经 MCP 操作本机 MTNode：18 个工具、先读图拿 contentHash、权限与审计。",
           "path": "mtnode/mcp-server/SKILL.md",
           "version": "",
           "devOnly": true
@@ -754,8 +754,8 @@
         {
           "id": "workflow-design",
           "name": "mtnode-workflow-design",
-          "title": "工作流设计",
-          "description": "把一段流程搭成画布节点层（super）：外侧端子自洽、入口 → 处理 → 保存可一键重跑。",
+          "title": "工作流与批量一站式搭建",
+          "description": "低成本 One-Shot 搭建可运行画布工作流、显式批量容器与可复用节点层（含端口速查、标准 JSON 模板与验收协议）。",
           "path": "mtnode/workflow-design/SKILL.md",
           "version": ""
         }

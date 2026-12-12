@@ -91,6 +91,7 @@
      放在这一组最后，才压得过各输入框自己写死的 max-height / resize。 -->
 <link rel="stylesheet" href="css/grow-input.css">
 <link rel="stylesheet" href="css/compute.css">
+<link rel="stylesheet" href="css/batch.css">
 </head>
 <body>
 
@@ -1203,6 +1204,10 @@
      执行体由 app-nodes.js 的 playNodeBody 在调用期取 playQwenImageNode；
      设置表单在 app-qwenimage.js 末尾注册（registerNodeSettingsForm 已在 app.js 定义）。 -->
 <script src="app-qwenimage.js"></script>
+<!-- Krea 2 本地出图节点（krea2_gen）：执行体 + LoRA 搭配器 + ⚙ 设置表单。 -->
+<script src="app-krea2.js"></script>
+<!-- MOSS Image 本地出图节点（mossimage_gen）：执行体 + LoRA 搭配器 + ⚙ 设置表单。 -->
+<script src="app-mossimage.js"></script>
 <!-- DeepSeek 云端语音（官方 API）：两颗节点（deepseek_tts 合成 / deepseek_asr 识别）+ 状态栏
      两颗按钮的云端档都在这一个文件里（renderer/app-ds-speech.js）。
      服务商恒为官方 DeepSeek（从 S.config.providers 取 id=deepseek 那条，没有「换一家」入口）；
@@ -1274,6 +1279,10 @@
      只走 ✕ / Esc 关闭）。样式在 css/input-form.css。排在 app-node-params.js 之后：
      运行期取 S.config / toast / copyImageFromPath / dshRunTask 等既有全局。 -->
 <script src="app-input-form.js"></script>
+<!-- 显式批量容器与批量清单（renderer/app-batch.js + app-batch-ui.js）：样式在 css/batch.css。
+     排在 app.js / app-canvas.js / app-nodes.js 之后，按 window.MTBatch / window.MTBatchUI 在运行期接入。 -->
+<script src="app-batch.js"></script>
+<script src="app-batch-ui.js"></script>
 <script src="app-store.js"></script>
 <!-- 工作流库（renderer/app-workflows.js · 顶栏「工作流库」+ 节点层右键「保存到工作流库 /
      分享到工坊」）：工作流 = 一颗节点层连同它的整棵子树，没有新节点类型，也没有新执行语义。
@@ -1507,6 +1516,8 @@
      排在 app-review.js 之后：正文 ⇄ Markdown 转换（mdToRichHtml / richToMarkdown /
      buildRevisionPrompt）与互斥判据都在调用期取它；插图走 app-inline-img.js（更早加载）。 -->
 <script src="app-textedit.js"></script>
+<!-- 视频生成节点（proc_video / video_gen MiniMax H3）专用提示词编辑器与两段式 Skill 增强工作台 -->
+<script src="app-video-prompt.js"></script>
 <!-- 研究画布（第 4 个顶层视图，对所有用户开放）：
      三个文件按依赖顺序 ——
        ① research-core.js  = 纯内核（UMD）：frontmatter / callout / wikilink / [@citekey] 解析，

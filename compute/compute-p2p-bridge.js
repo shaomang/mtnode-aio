@@ -11,10 +11,21 @@
   const bridge = window.computeP2pBridge;
   if (!bridge) return;
 
-  const peers = new Map(); // sessionId -> { pc, dc, role }
+  const peers = new Map(); // sessionId -> { pc, dc, role, remoteSet, pendingIce }
   const cmdQueues = new Map(); // sessionId -> Promise chain（串行执行同会话命令，防 setRemote 抢在 createPeer 之前）
   const HIGH_WATER = 4 * 1024 * 1024;
   const LOW_WATER = 512 * 1024;
+  const DEFAULT_ICE = [
+    {
+      urls: [
+        "stun:stun.miwifi.com:3478",
+        "stun:stun.qq.com:3478",
+        "stun:stun.chat.bilibili.com:3478",
+        "stun:stun.cloudflare.com:3478",
+        "stun:stun.l.google.com:19302",
+      ],
+    },
+  ];
 
   function emit(event, payload) {
     bridge.send(event, payload);
@@ -51,11 +62,10 @@
     closePeer(sessionId);
 
     const pc = new RTCPeerConnection({
-      iceServers: Array.isArray(iceServers) && iceServers.length
-        ? iceServers
-        : [{ urls: ["stun:stun.l.google.com:19302", "stun:stun.miwifi.com:3478"] }],
+      iceServers: Array.isArray(iceServers) && iceServers.length ? iceServers : DEFAULT_ICE,
+      iceCandidatePoolSize: 4,
     });
-    const entry = { pc, dc: null, role };
+    const entry = { pc, dc: null, role, remoteSet: false, pendingIce: [] };
     peers.set(sessionId, entry);
 
     pc.onicecandidate = (ev) => {
@@ -92,6 +102,13 @@
     if (sdp.type === "answer" && entry.pc.signalingState !== "have-local-offer") return;
     if (sdp.type === "offer" && entry.pc.signalingState !== "stable") return;
     await entry.pc.setRemoteDescription(new RTCSessionDescription(sdp));
+    entry.remoteSet = true;
+    const queued = entry.pendingIce.splice(0);
+    for (const c of queued) {
+      try {
+        await entry.pc.addIceCandidate(new RTCIceCandidate(c));
+      } catch {}
+    }
     if (sdp.type === "offer") {
       const answer = await entry.pc.createAnswer();
       await entry.pc.setLocalDescription(answer);
@@ -103,6 +120,11 @@
     const { sessionId, candidate } = cmd;
     const entry = peers.get(sessionId);
     if (!entry || !entry.pc || !candidate) return;
+    /* 对端 SDP 尚未 setRemoteDescription 前先缓存在队列，避免 addIceCandidate 抛出 InvalidStateError 被吞掉丢公网候选 */
+    if (!entry.remoteSet || !entry.pc.remoteDescription) {
+      if (entry.pendingIce.length < 128) entry.pendingIce.push(candidate);
+      return;
+    }
     try {
       await entry.pc.addIceCandidate(new RTCIceCandidate(candidate));
     } catch {}

@@ -163,6 +163,74 @@ const WEIGHTS_SPECS = {
       },
     ],
   },
+  /* Krea 2：ComfyUI\models 下四个子目录的官方文件名 */
+  "krea2-local": {
+    label: "Krea 2（ComfyUI）权重与 LoRA",
+    slots: [
+      {
+        id: "diffusion_models",
+        label: "扩散模型（Turbo INT8 / FP8 / BF16 / RAW）",
+        rel: ["ComfyUI", "models", "diffusion_models"],
+        accepts: ["diffusion_models"],
+        fileRe: [/^krea2_.*\.safetensors$/i],
+      },
+      {
+        id: "text_encoders",
+        label: "文本编码器（qwen3vl_4b）",
+        rel: ["ComfyUI", "models", "text_encoders"],
+        accepts: ["text_encoders"],
+        fileRe: [/^qwen3vl_4b_.*\.safetensors$/i],
+      },
+      {
+        id: "vae",
+        label: "VAE（qwen_image_vae）",
+        rel: ["ComfyUI", "models", "vae"],
+        accepts: ["vae"],
+        fileRe: [/^qwen_image_vae.*\.safetensors$/i],
+      },
+      {
+        id: "loras",
+        label: "LoRA（krea2_style_reference 等）",
+        rel: ["ComfyUI", "models", "loras"],
+        accepts: ["loras"],
+        fileRe: [/^.*\.safetensors$/i],
+      },
+    ],
+  },
+  /* MOSS Image：ComfyUI\models 下四个子目录的官方文件名 */
+  "moss-image-local": {
+    label: "MOSS Image（ComfyUI）权重与 LoRA",
+    slots: [
+      {
+        id: "diffusion_models",
+        label: "扩散模型（SFT INT8 / BF16 / Base）",
+        rel: ["ComfyUI", "models", "diffusion_models"],
+        accepts: ["diffusion_models"],
+        fileRe: [/^moss_image_.*\.safetensors$/i],
+      },
+      {
+        id: "text_encoders",
+        label: "文本编码器（qwen3.5_9b）",
+        rel: ["ComfyUI", "models", "text_encoders"],
+        accepts: ["text_encoders"],
+        fileRe: [/^qwen3\.5_9b_.*\.safetensors$/i],
+      },
+      {
+        id: "vae",
+        label: "VAE（flux2-vae）",
+        rel: ["ComfyUI", "models", "vae"],
+        accepts: ["vae"],
+        fileRe: [/^flux2-vae.*\.safetensors$/i],
+      },
+      {
+        id: "loras",
+        label: "LoRA（moss_image_edit_lora_rank_64_bf16 等）",
+        rel: ["ComfyUI", "models", "loras"],
+        accepts: ["loras"],
+        fileRe: [/^.*\.safetensors$/i],
+      },
+    ],
+  },
   "breeze-tts-local": {
     label: "Breeze TTS 2 权重",
     slots: [

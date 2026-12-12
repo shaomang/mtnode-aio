@@ -15,6 +15,8 @@
     "video_upscale",
     "video_interp",
     "qwenimage_gen",
+    "krea2_gen",
+    "mossimage_gen",
     "flux3klein_gen",
     "breeze_gen",
     "yue_gen",
@@ -28,6 +30,8 @@
     "video-interp-local": { icon: "🎞️", tone: "video", nodeKind: "video_interp", shortName: "视频补帧" },
     "qwen-image-local": { icon: "🖼️", tone: "image", nodeKind: "qwenimage_gen", shortName: "Qwen 2.1" },
     "flux3-klein-local": { icon: "✨", tone: "image", nodeKind: "flux3klein_gen", shortName: "FLUX 3 Klein" },
+    "krea2-local": { icon: "🎨", tone: "image", nodeKind: "krea2_gen", shortName: "Krea 2" },
+    "moss-image-local": { icon: "🖼️", tone: "image", nodeKind: "mossimage_gen", shortName: "MOSS Image" },
     "breeze-tts-local": { icon: "🎙️", tone: "voice", nodeKind: "breeze_gen", shortName: "Breeze TTS 2" },
     "yue2-local": { icon: "🎵", tone: "music", nodeKind: "yue_gen", shortName: "YuE2" },
     "infinitetalk-local": { icon: "🗣️", tone: "video", nodeKind: "infinitetalk_gen", shortName: "InfiniteTalk" },
@@ -166,6 +170,38 @@
       { key: "highResInput", label: "高清源视频（>720p）", mode: "pct_base", unitText: "%", defaultCoins: 80 },
     ],
   },
+    {
+      modelId: "krea2-local",
+      nodeKind: "krea2_gen",
+      label: "Krea 2 图像生成",
+      shortLabel: "Krea 2",
+      unitLabel: "张",
+      minFreeVramGb: 14,
+      defaultBaseCoins: 1.65,
+      addons: [
+        { key: "hires", label: "二阶段 Hires 高清精修", mode: "per_unit", unitText: "币/张", defaultCoins: 1.45 },
+        { key: "raw", label: "RAW 40步无蒸馏精绘", mode: "per_unit", unitText: "币/张", defaultCoins: 2.35 },
+        { key: "styleRef", label: "风格 / 角色参考引导", mode: "per_job", unitText: "币/次", defaultCoins: 0.65 },
+        { key: "loras", label: "多 LoRA 组合堆叠", mode: "per_job", unitText: "币/次", defaultCoins: 0.35 },
+        { key: "maskInpaint", label: "蒙版局部重绘", mode: "per_job", unitText: "币/次", defaultCoins: 0.06 },
+      ],
+    },
+    {
+      modelId: "moss-image-local",
+      nodeKind: "mossimage_gen",
+      label: "MOSS Image 图像生成",
+      shortLabel: "MOSS Image",
+      unitLabel: "张",
+      minFreeVramGb: 12,
+      defaultBaseCoins: 1.55,
+      addons: [
+        { key: "hires", label: "二阶段 Hires+TSR 高清精修", mode: "per_unit", unitText: "币/张", defaultCoins: 1.35 },
+        { key: "proTsr", label: "Pro-TSR 电影光影排版", mode: "per_unit", unitText: "币/张", defaultCoins: 0.95 },
+        { key: "edit", label: "多图指令编辑（Edit r64）", mode: "per_job", unitText: "币/次", defaultCoins: 0.55 },
+        { key: "loras", label: "多 LoRA 组合堆叠", mode: "per_job", unitText: "币/次", defaultCoins: 0.35 },
+        { key: "maskInpaint", label: "蒙版局部重绘", mode: "per_job", unitText: "币/次", defaultCoins: 0.06 },
+      ],
+    },
 ];
 
   const state = {
@@ -2559,10 +2595,25 @@
     );
   }
 
-  function openAutoConfirmModal({ modelId, candidate, billingDetail, overCap, marketMinCoins, candidatesCount }) {
+  function getPrivacyAckVer() {
+    if (!state.config) return 0;
+    return Math.max(Number(state.config.privacyAckVersion) || 0, Number(state.config.privacyAckVer) || 0);
+  }
+
+  function markPrivacyAckLocal() {
+    if (!state.config) state.config = {};
+    state.config.privacyAckVer = PRIVACY_ACK_VERSION;
+    state.config.privacyAckVersion = PRIVACY_ACK_VERSION;
+  }
+
+  function openAutoConfirmModal({ modelId, candidate, billingDetail, overCap, marketMinCoins, candidatesCount, onlyPrivacyAck }) {
     return enqueuePicker(
       () =>
         new Promise((resolve) => {
+          if (!overCap && onlyPrivacyAck && getPrivacyAckVer() >= PRIVACY_ACK_VERSION) {
+            resolve({ action: "confirm" });
+            return;
+          }
           if (!overCap && Date.now() < batchAutoApproveUntil) {
             const cTotal = candidate && candidate.pricing ? Number(candidate.pricing.totalCoins) || 0 : 0;
             if (cTotal <= batchAutoApproveMaxCoins) {
@@ -2642,11 +2693,15 @@
         wrap.querySelector("#cmpConfX").onclick = () => closePicker({ action: "cancel" });
         wrap.querySelector("#cmpConfCancel").onclick = () => closePicker({ action: "cancel" });
         wrap.querySelector("#cmpConfManual").onclick = () => closePicker({ action: "manual" });
-        wrap.querySelector("#cmpConfOk").onclick = () => closePicker({ action: "confirm" });
+        wrap.querySelector("#cmpConfOk").onclick = () => {
+          if (!overCap && candidate && !candidate.isOwnDevice) markPrivacyAckLocal();
+          closePicker({ action: "confirm" });
+        };
         wrap.querySelector("#cmpConfBatch").onclick = () => {
           const totalC = Number(p.totalCoins) || 0;
           batchAutoApproveUntil = Date.now() + 30000;
           batchAutoApproveMaxCoins = Math.max(totalC * 1.5, totalC + 10);
+          if (!overCap && candidate && !candidate.isOwnDevice) markPrivacyAckLocal();
           closePicker({ action: "confirm" });
         };
       }
@@ -2762,8 +2817,7 @@
         /* 命中自动推荐节点：检查是否触发首次隐私声明或防误触二次确认门槛 */
         const totalCoins = chosen.pricing ? Number(chosen.pricing.totalCoins) || 0 : 0;
         const thresh = numVal(rc.confirmThresholdCoins, 20);
-        const needPrivacyAck =
-          !chosen.isOwnDevice && Number((state.config && state.config.privacyAckVersion) || 0) < PRIVACY_ACK_VERSION;
+        const needPrivacyAck = !chosen.isOwnDevice && getPrivacyAckVer() < PRIVACY_ACK_VERSION;
         const needPriceConfirm =
           totalCoins > 0 && (thresh === 0 || (thresh > 0 && totalCoins >= thresh));
 
@@ -2773,6 +2827,7 @@
             candidate: chosen,
             billingDetail: quote.billingDetail,
             overCap: false,
+            onlyPrivacyAck: needPrivacyAck && !needPriceConfirm,
           });
           if (!act || act.action === "cancel") {
             return { ok: false, error: "cancelled", cancelled: true, message: T("已取消云端委托") };
@@ -2790,9 +2845,13 @@
       return { ok: false, error: "cancelled", cancelled: true, message: T("未选择算力节点") };
     }
 
-    /* 记录已阅隐私提示 */
-    if (!chosen.isOwnDevice && Number((state.config && state.config.privacyAckVersion) || 0) < PRIVACY_ACK_VERSION) {
-      await saveConfigNow({ privacyAckVersion: PRIVACY_ACK_VERSION }).catch(() => {});
+    /* 记录已阅隐私提示（同时落盘 privacyAckVer 与 privacyAckVersion） */
+    if (!chosen.isOwnDevice) {
+      const persistedAck = Number((state.config && state.config.privacyAckVer) || 0);
+      if (persistedAck < PRIVACY_ACK_VERSION || getPrivacyAckVer() < PRIVACY_ACK_VERSION) {
+        markPrivacyAckLocal();
+        await saveConfigNow({ privacyAckVer: PRIVACY_ACK_VERSION, privacyAckVersion: PRIVACY_ACK_VERSION }).catch(() => {});
+      }
     }
 
     const nodeId = String((node && node.id) || (params && params.nodeId) || "");
@@ -2848,8 +2907,24 @@
       });
       refreshConfig().catch(() => {});
       refreshHistory().catch(() => {});
-      if (res && !res.ok && res.providerCancelled && typeof toast === "function") {
-        toast(res.message || T("算力提供方已主动取消或关闭任务，托管鲸圆币已全额退回"), "err");
+      if (res && !res.ok && !res.cancelled && res.error !== "cancelled" && res.error !== "stopped") {
+        let failMsg = String(res.message || res.error || T("云端算力执行失败")).trim();
+        const isProvErr = !!(
+          res.providerFailed ||
+          res.providerCancelled ||
+          ["remote_failed", "match_failed", "remote_job_failed", "output_verify_failed"].includes(res.error)
+        );
+        if (res.providerCancelled) {
+          failMsg = failMsg || T("算力供应方已主动取消或关闭任务，托管鲸圆币已全额退回");
+        } else if (isProvErr && !/供应方|提供方/.test(failMsg)) {
+          failMsg = `${T("算力供应方出现问题")}：${failMsg}${res.refunded ? `（${T("托管鲸圆币已全额退回")}）` : ""}`;
+        }
+        if (typeof onProgress === "function") {
+          onProgress({ stage: "failed", pct: 0, message: failMsg });
+        }
+        if (typeof toast === "function") {
+          toast(failMsg, "err");
+        }
       }
       if (res && res.ok && res.relayBilling && res.relayBilling.usedRelay && Number(res.relayBilling.coins) > 0) {
         if (typeof toast === "function") {
@@ -3375,6 +3450,20 @@
       if (ps.width && ps.height) chips.push(`${ps.width}×${ps.height}`);
       if (ps.steps) chips.push(`${ps.steps} ${T("步")}`);
       if (ps.precision) chips.push(String(ps.precision).toUpperCase());
+      if (ps.refImageCount > 0) chips.push(`${T("参考图")} ×${ps.refImageCount}`);
+      if (ps.hasMask) chips.push(T("蒙版重绘"));
+    } else if (mid === "krea2-local") {
+      if (ps.width && ps.height) chips.push(`${ps.width}×${ps.height}`);
+      if (ps.workflowMode) chips.push(String(ps.workflowMode).toUpperCase());
+      if (ps.steps) chips.push(`${ps.steps} ${T("步")}`);
+      if (ps.loraCount > 0) chips.push(`LoRA ×${ps.loraCount}`);
+      if (ps.refImageCount > 0) chips.push(`${T("参考图")} ×${ps.refImageCount}`);
+      if (ps.hasMask) chips.push(T("蒙版重绘"));
+    } else if (mid === "moss-image-local") {
+      if (ps.width && ps.height) chips.push(`${ps.width}×${ps.height}`);
+      if (ps.workflowMode) chips.push(String(ps.workflowMode).toUpperCase());
+      if (ps.steps) chips.push(`${ps.steps} ${T("步")}`);
+      if (ps.loraCount > 0) chips.push(`LoRA ×${ps.loraCount}`);
       if (ps.refImageCount > 0) chips.push(`${T("参考图")} ×${ps.refImageCount}`);
       if (ps.hasMask) chips.push(T("蒙版重绘"));
     } else if (mid === "yue2-local") {
@@ -4116,7 +4205,12 @@
     if (window.api && typeof window.api.computeOnRelayConfirmPrompt === "function") {
       window.api.computeOnRelayConfirmPrompt(async (info) => {
         if (!info || !info.reqId) return;
-        const ans = await openRelayConfirmModal(info);
+        const ans = await enqueuePicker(async () => {
+          const curPol = state.config && state.config.rentConfig && state.config.rentConfig.relayPolicy;
+          if (curPol === "auto") return { allow: true, rememberAuto: false };
+          if (curPol === "deny") return { allow: false, rememberAuto: false };
+          return await openRelayConfirmModal(info);
+        });
         if (ans && ans.rememberAuto && state.config && state.config.rentConfig) {
           state.config.rentConfig.relayPolicy = "auto";
         }

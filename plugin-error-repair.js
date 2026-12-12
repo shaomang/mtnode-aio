@@ -55,6 +55,8 @@ const LOG_TAIL_BYTES = 64 * 1024;
  * 不弹「自动修复」的错误码 → 指路文案（中文，直接进报告正文）。
  * 判定只问一句：**让 Agent 自我修复跑一遍，情况会变好吗？** 不会就只报告。
  */
+const SILENT_NO_POPUP_CODES = new Set(["cancelled", "user_stopped", "force_killed"]);
+
 const NOT_REPAIRABLE = {
   cancelled: "安装 / 生成是你主动取消的，不是故障。要再来一次，直接点节点或控制台上的「安装 / 启用」。",
   user_stopped: "后端是你手动停掉的，不是故障。到插件控制台点「启用」即可。",
@@ -100,6 +102,11 @@ const CODE_ALIASES = {
   user_cancel: "cancelled",
   cancel: "cancelled",
   cancelled_by_user: "cancelled",
+  aborted: "cancelled",
+  compute_cancel: "cancelled",
+  requester_cancelled: "cancelled",
+  provider_cancelled: "cancelled",
+  interrupted: "cancelled",
   stopped: "user_stopped",
   backend_busy: "busy",
   other_node_busy: "busy_other_node",
@@ -108,7 +115,8 @@ const CODE_ALIASES = {
 
 /** 宿主只丢回一长串文本时，从正文兜底识别错误码。 */
 const CODE_HINTS = [
-  [/\bcancelled\b|\bcanceled\b|已取消|用户取消/i, "cancelled"],
+  [/\bcancelled\b|\bcanceled\b|已取消|用户取消|用户主动停止|execution interrupted/i, "cancelled"],
+  [/后端已被主动停止|已手动停止/i, "user_stopped"],
   /* yue 注意力档位：**实测跑不起来**是硬件 / 驱动层面的事（Agent 再跑一遍也不会变好）；
      补丁没生效那条（"没生效（生成中途仍报 flash kernel 缺失）"）不在此列 —— 那种可以补文件。 */
   [/注意力档位\s*\S*\s*在本机实测跑不起来|cudnn.{0,12}(不可用|跑不起来)/i, "attention_backend_no_cudnn"],
@@ -353,7 +361,7 @@ function sendToMainWindow(event) {
     /* 一次事件推两条：先推弹窗那条（app-repair.js 吃扁平字段），再推原始事件。
        合并计数（suppressed）与修复回执（kind=repairResult）都不是「新报错」，只走原始通道 ——
        否则同一 token 在渲染层那 45s 去重窗外会被重复弹一次报告窗。 */
-    if (event && event.eventId && !event.suppressed) {
+    if (event && event.eventId && !event.suppressed && !event.silent) {
       try {
         w.webContents.send("pluginRepair:error", repairDialogPayload(event));
       } catch {}
@@ -441,14 +449,16 @@ function reportPluginError(pluginId, payload) {
     /* 先定安装目录再判可修：会话修复的「可写工作区」就是它，宿主没注册 getInstallDir
        但上报里带了目录的（如插件安装链）也算有现场。 */
     const installDir = String(p.installDir || safeInstallDir(host) || "");
+    const silent = SILENT_NO_POPUP_CODES.has(code);
     const judged = judgeRepairability(host, code, message, { installDir });
-    const repairToken = judged.repairable ? newToken(id, code, message) : "";
+    const repairToken = !silent && judged.repairable ? newToken(id, code, message) : "";
     const event = {
       eventId: "evt_" + now().toString(36) + "_" + cryptoRandom(),
       ts: now(),
       plugin: { id, name: (host && host.name) || id, skillName: (host && host.skillName) || "" },
       code,
       message,
+      silent,
       phase: String(p.phase || "").trim(),
       /* 出问题的节点：宿主只知道 id 时，标题由主窗口按 id 在画布里现查。 */
       node: {
@@ -471,11 +481,11 @@ function reportPluginError(pluginId, payload) {
     st.event = event;
     st.eventId = event.eventId;
     busLog(
-      `[plugin-error] ${id} code=${code} repairable=${event.autoFix.repairable}` +
+      `[plugin-error]${silent ? " (silent)" : ""} ${id} code=${code} repairable=${event.autoFix.repairable}` +
         (event.autoFix.repairable ? "" : ` why=${event.autoFix.why}`),
     );
     sendToMainWindow(event);
-    return { ok: true, merged: false, count: 1, eventId: event.eventId };
+    return { ok: true, merged: false, count: 1, eventId: event.eventId, silent };
   } catch (e) {
     return { ok: false, error: String((e && e.message) || e) };
   }

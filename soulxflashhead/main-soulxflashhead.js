@@ -456,7 +456,9 @@ async function installProject(opts) {
   } catch (e) {
     const msg = String((e && e.message) || e);
     emitProgress({ phase: "install", step: "error", message: msg.slice(0, 300), error: true });
-    reportErr(msg.split(":")[0].slice(0, 60), "安装失败：" + msg.slice(0, 500), { phase: "install", installDir });
+    if (msg !== "cancelled") {
+      reportErr(msg.split(":")[0].slice(0, 60), "安装失败：" + msg.slice(0, 500), { phase: "install", installDir });
+    }
     installHost.finishPluginInstall({
       id: PLUGIN_ID,
       ok: false,
@@ -677,13 +679,16 @@ async function generate(params) {
     return { ok: false, error: "audio_missing", message: "音频不存在：" + audioPath };
 
   const cfg = loadConfig();
+  const silentUi = !!(p.silentUi || p.sandboxMode);
   const ready = await ensureReady();
   if (!ready.ok) {
-    reportErr(ready.error || "backend_not_ready", "后端未就绪：" + String(ready.message || "").slice(0, 500), {
-      phase: "generate",
-      nodeId,
-    });
-    return { ok: false, error: ready.error || "backend", message: ready.message || "后端未就绪" };
+    if (!silentUi && ready.error !== "cancelled") {
+      reportErr(ready.error || "backend_not_ready", "后端未就绪：" + String(ready.message || "").slice(0, 500), {
+        phase: "generate",
+        nodeId,
+      });
+    }
+    return { ok: false, error: ready.error || "backend", cancelled: ready.error === "cancelled", message: ready.message || "后端未就绪" };
   }
 
   const acq = lock.tryAcquireLock({
@@ -781,10 +786,10 @@ async function generate(params) {
     return result;
   } catch (e) {
     const msg = String((e && e.message) || e);
-    if (msg !== "cancelled")
+    if (msg !== "cancelled" && !silentUi)
       reportErr("generate_failed", "生成失败：" + msg.slice(0, 500), { nodeId, error: msg });
-    emitProgress({ nodeId, phase: "error", message: msg.slice(0, 300), error: true });
-    return { ok: false, error: msg, message: msg };
+    emitProgress({ nodeId, phase: "error", message: msg === "cancelled" ? "已取消" : msg.slice(0, 300), error: msg !== "cancelled", cancelled: msg === "cancelled" });
+    return { ok: false, error: msg, cancelled: msg === "cancelled", message: msg };
   } finally {
     lock.releaseLock(nodeId);
     activeJob = null;
