@@ -440,7 +440,7 @@ function vpeExpandLocalPromptRefs(rawPrompt, node, portIdx) {
   return blocks.length ? core + "\n\n" + blocks.join("\n\n") : core;
 }
 
-/* 只有 Agent 修改才新增版本；打开窗口仅就地同步最新一版的正文 */
+/* 仅确保 promptReview 结构与 v1 原文存在，禁止在保存/修订链中反向覆写 latest.text */
 function vpeEnsureReviewDoc(node) {
   if (!node) return null;
   if (!node.promptReview || typeof node.promptReview !== "object") {
@@ -463,15 +463,32 @@ function vpeEnsureReviewDoc(node) {
       appliedItems: [],
     });
   }
-  const latest = node.promptReview.versions[node.promptReview.versions.length - 1];
+  return node.promptReview;
+}
+
+/* 仅在打开编辑器时：若用户在画布卡片直接改过 node.prompt（且非后台运行中），同步到最新编辑版 */
+function vpeSyncFromNodeOnOpen(node) {
+  const doc = vpeEnsureReviewDoc(node);
+  if (!doc || !doc.versions.length || vpeIsBusy(node)) return doc;
+  const latest = doc.versions[doc.versions.length - 1];
   const nodePrompt = String(node.prompt || "");
   if (nodePrompt.trim() && nodePrompt !== String(latest.text || "")) {
     latest.text = nodePrompt;
-    if (vpeSupportsNegativePrompt(node)) {
-      latest.negativePrompt = vpeGetNegativePrompt(node);
+  } else if (
+    !nodePrompt.trim() &&
+    (node.kind === "video_gen" || node.kind === "infinitetalk_gen") &&
+    !String(latest.text || "").trim()
+  ) {
+    const fallback = vpeInitialPromptOf(node);
+    if (fallback.trim()) latest.text = fallback;
+  }
+  if (vpeSupportsNegativePrompt(node)) {
+    const neg = vpeGetNegativePrompt(node);
+    if (neg !== String(latest.negativePrompt || "")) {
+      latest.negativePrompt = neg;
     }
   }
-  return node.promptReview;
+  return doc;
 }
 
 function vpeVersions(node) {
@@ -1637,13 +1654,28 @@ function vpeParseStage2Response(rawText) {
   const jsonText = vpeExtractJsonObjectText(trimmed);
   try {
     const parsed = JSON.parse(jsonText);
-    if (parsed && typeof parsed === "object" && typeof parsed.revisedPrompt === "string") {
-      return {
-        revisedPrompt: parsed.revisedPrompt.trim(),
-        negativePrompt:
-          parsed.negativePrompt != null ? String(parsed.negativePrompt).trim() : null,
-        summary: String(parsed.summary || ""),
-      };
+    if (parsed && typeof parsed === "object") {
+      const rp =
+        typeof parsed.revisedPrompt === "string"
+          ? parsed.revisedPrompt
+          : typeof parsed.revised_prompt === "string"
+            ? parsed.revised_prompt
+            : typeof parsed.prompt === "string"
+              ? parsed.prompt
+              : null;
+      if (rp != null) {
+        const np =
+          parsed.negativePrompt != null
+            ? String(parsed.negativePrompt).trim()
+            : parsed.negative_prompt != null
+              ? String(parsed.negative_prompt).trim()
+              : null;
+        return {
+          revisedPrompt: rp.trim(),
+          negativePrompt: np,
+          summary: String(parsed.summary || ""),
+        };
+      }
     }
   } catch (_) {}
   const stripped = trimmed.replace(/^```[\w-]*\s*\n?/, "").replace(/\n?```\s*$/, "").trim();
@@ -1893,11 +1925,14 @@ async function vpeRunStage2(targetNode) {
       });
     }
     const nextIdx = doc.versions.length;
+    const nextNeg =
+      out.negativePrompt != null && out.negativePrompt !== ""
+        ? out.negativePrompt
+        : String(cur.negativePrompt || "");
     /* 只有 Agent 运行并修改后才新增一个版本 */
     doc.versions.push({
       text: out.revisedPrompt,
-      negativePrompt:
-        out.negativePrompt != null ? out.negativePrompt : String(cur.negativePrompt || ""),
+      negativePrompt: nextNeg,
       notes: [],
       ts: Date.now(),
       src: vpeT("Agent 增强 #") + nextIdx,
@@ -1910,6 +1945,8 @@ async function vpeRunStage2(targetNode) {
       })),
     });
     doc.pendingStage1 = null;
+    node.prompt = out.revisedPrompt;
+    if (vpeSupportsNegativePrompt(node)) vpeSetNegativePrompt(node, nextNeg);
     if (_vpe.nodeId === node.id) {
       _vpe.verIdx = doc.versions.length - 1;
       vpeResetUndoForVersion(out.revisedPrompt);
@@ -3429,7 +3466,7 @@ async function openVideoPromptEditor(node) {
   _vpe.selSnippet = "";
   _vpe.activeNoteId = "";
   _vpe.refBarExpanded = false;
-  const doc = vpeEnsureReviewDoc(node);
+  const doc = vpeSyncFromNodeOnOpen(node);
   _vpe.verIdx = Math.max(0, doc.versions.length - 1);
   const vis = vpeVisibleVersion();
   vpeResetUndoForVersion(vis ? vis.text : "");
