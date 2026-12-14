@@ -4098,6 +4098,31 @@ registerNodeSettingsForm("proc_video", {
         },
         { span: true },
       );
+
+      /* 断点续联：应用意外退出后云端任务还在跑 —— 列任务、挑一条接着轮询并取回成片 */
+      ctx.section(I18n.t("断点续联"), {
+        tip: I18n.t(
+          "应用意外退出后，云端任务仍在跑（task_id 可查 24 小时）：列出该账号最近的任务，选一条接着轮询并取回成片，不重新提交、不重复计费",
+        ),
+      });
+      const resumeRow = document.createElement("div");
+      resumeRow.style.cssText = "display:flex;gap:8px;flex-wrap:wrap;align-items:center";
+      const resumeBtn = document.createElement("button");
+      resumeBtn.type = "button";
+      resumeBtn.className = "btn";
+      resumeBtn.textContent = I18n.t("断点续联…");
+      resumeBtn.title = I18n.t("按账号列出最近 24 小时的 HappyWan 任务，挑一条接着轮询");
+      resumeBtn.addEventListener("click", () => {
+        if (typeof videoResumeDialog === "function") videoResumeDialog(node);
+        else toast(I18n.t("视频执行模块未加载（renderer/app-nodes.js）"), "err");
+      });
+      resumeRow.appendChild(resumeBtn);
+      ctx.append(resumeRow);
+      ctx.hint(
+        node.lastVideoTaskId
+          ? I18n.t("上次记录的任务：") + String(node.lastVideoTaskId)
+          : I18n.t("还没有记录过任务号（提交成功后会随进度记在这里）"),
+      );
     } else if (isMagi2) {
       ctx.section(I18n.t("MAGI-2 参数"));
       nsCheck(
@@ -5165,7 +5190,7 @@ registerNodeSettingsForm("video_upscale", {
     " · " +
     I18n.t("长边") +
     " " +
-    String(node.targetLongSide != null ? node.targetLongSide : 3840),
+    String(node.targetLongSide != null ? node.targetLongSide : 1920),
   build: (ctx) => {
     const node = ctx.node;
     ctx.section(I18n.t("超分参数"));
@@ -5209,8 +5234,8 @@ registerNodeSettingsForm("video_upscale", {
     nsNumber(
       ctx,
       I18n.t("目标长边（像素）"),
-      node.targetLongSide != null ? node.targetLongSide : 3840,
-      { min: 1280, max: 7680, step: 16, fallback: 3840, title: I18n.t("输出长边像素上限（1280–7680）；逐帧分块流式下不再受内存限制；x2 倍率时还会被「源长边 × 2」封顶，源分辨率未知时不缩放") },
+      node.targetLongSide != null ? node.targetLongSide : 1920,
+      { min: 1280, max: 7680, step: 16, fallback: 1920, title: I18n.t("输出长边像素上限（1280–7680，默认 1920）；逐帧分块流式下不再受内存限制；x2 倍率时还会被「源长边 × 2」封顶，源分辨率未知时不缩放") },
       (v) => {
         node.targetLongSide = v;
       },
@@ -5228,13 +5253,13 @@ registerNodeSettingsForm("video_upscale", {
     nsCheck(
       ctx,
       I18n.t("低显存安全档（强制逐帧）"),
-      node.lowVram !== false,
+      node.lowVram === true,
       (v) => {
         node.lowVram = v;
         /* 开安全档即回到逐帧；关掉后按上面的 per_batch 批处理 */
         if (v) node.perBatch = 1;
       },
-      { title: I18n.t("分块 fp16 省显存，16G 机器也能跑 15 秒片；关闭后按 per_batch 批量，更快但更吃显存") },
+      { title: I18n.t("默认关闭：按 per_batch 批量跑，更快；显存吃紧时打开 = 分块 fp16 强制逐帧，16G 机器也能跑 15 秒片") },
     );
     nsNumber(
       ctx,
@@ -12739,6 +12764,21 @@ function nodeElement(node) {
           ),
         );
       }
+    }
+    /* 展示区发布（画布 → 展示区闭环）：仅媒体生成与处理类节点露出 */
+    if (
+      typeof window !== "undefined" &&
+      window.MTShowcase &&
+      typeof window.MTShowcase.canPublishNodeKind === "function" &&
+      window.MTShowcase.canPublishNodeKind(node.kind)
+    ) {
+      items.unshift(
+        ctxAction(
+          I18n.t("发布到展示区…"),
+          () => window.MTShowcase.openPublishFromNode(node),
+          "image",
+        ),
+      );
     }
     /* 关系线（UML 风格 · 仅表示关系） */
     items.unshift(

@@ -27,6 +27,8 @@ import {
 import { qrDataUrl } from "./qr-encode.mjs";
 import { createRelay } from "./relay.mjs";
 import { createComputeBridge } from "./compute-bridge.mjs";
+import { createShowcase } from "./showcase.mjs";
+import { createShowcaseP2p } from "./showcase-p2p.mjs";
 import { makeAppThumb, makeAppShot, decodeImage, THUMB_W, THUMB_H } from "./thumb.mjs";
 import { createTips, TIP_TARGET_KINDS } from "./tips.mjs";
 import { createComments } from "./comments.mjs";
@@ -1207,6 +1209,7 @@ const plans = createTips({
     groupIdOf: (id, ownerId) => appFamilyGroupId(id, ownerId),
     entriesOf: (id, ownerId) => appFamilyEntries(id, ownerId),
   },
+  getShowcaseById: (id) => (showcase ? showcase.getById(id) : null),
 });
 
 const comments = createComments({
@@ -1217,6 +1220,7 @@ const comments = createComments({
   now,
   notifications: alerts,
   tips: plans,
+  getShowcaseById: (id) => (showcase ? showcase.getById(id) : null),
   /* 应用分支口径（本轮需求 4：**应用的评论跟着作者走**）：
      ownerOf      = 把 ?owner=<uid|账号名> 解析成**那一条分支**的作者 uid
                     （那条分支必须真存在，认不出回 "" —— server 侧不静默落到主干）；
@@ -1231,6 +1235,27 @@ const comments = createComments({
       return hit ? String(hit.userId || "") : "";
     },
     trunkOwnerOf: (id) => String(appFamilyRootOwnerId(String(id || ""), "") || ""),
+  },
+});
+
+const showcaseP2p = createShowcaseP2p({
+  isAdmin,
+  getItemsList: () => (showcase ? showcase.getAllItems() : []),
+});
+
+const showcase = createShowcase({
+  dataDir: DATA_DIR,
+  isAdmin,
+  getSeederStats: (hashes) => showcaseP2p.getSeederStats(hashes),
+  getRatingSummary: (k, id) => comments.ratingOf(k, id),
+  getCommentCount: (k, id) => comments.countOf(k, id),
+  getTipsTotalYuan: (k, id) => {
+    try {
+      const s = plans.summaryOf(k, id);
+      return Number(s && s.totalYuan) || 0;
+    } catch {
+      return 0;
+    }
   },
 });
 /* ========================================================================== *
@@ -6018,6 +6043,28 @@ async function handle(req, res) {
     return computeBridge.handleHttp({ req, res, p, method, user, url });
   }
 
+  // 展示区（元信息 + 低清封面 + P2P 追踪器低种子查询）
+  if (p === "/api/showcase/p2p" || p.startsWith("/api/showcase/p2p/")) {
+    const handled = showcaseP2p.handleHttp({ req, res, p, method, user, url });
+    if (handled) return;
+  }
+  if (p === "/api/showcase" || p.startsWith("/api/showcase/")) {
+    const handled = await showcase.handleHttp({
+      req,
+      res,
+      p,
+      method,
+      user,
+      url,
+      readJsonBody: async () => {
+        const raw = await readBody(req, 4 * 1024 * 1024);
+        if (!raw.length) return {};
+        return JSON.parse(raw.toString("utf8"));
+      },
+    });
+    if (handled) return;
+  }
+
   const jsonBody = async () => {
     /* 上架链路的写接口放宽到 MAX_BODY_APP_UPLOAD（见 appUploadRoute 的注释），
        其它接口一字不动地守 MAX_BODY。 */
@@ -10590,8 +10637,10 @@ const server = http.createServer((req, res) => {
 });
 
 server.on("upgrade", (req, socket, head) => {
-  computeBridge.handleUpgrade(req, socket, head, (r, isRelay) => authUser(r, isRelay)).then((handled) => {
-    if (!handled) {
+  computeBridge.handleUpgrade(req, socket, head, (r, isRelay) => authUser(r, isRelay)).then(async (handled) => {
+    if (handled) return;
+    const scHandled = await showcaseP2p.handleUpgrade(req, socket, head, (r) => authUser(r, false).catch(() => null));
+    if (!scHandled) {
       socket.write("HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n");
       socket.destroy();
     }

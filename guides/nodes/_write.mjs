@@ -367,12 +367,12 @@ const guides = {
 ## 参数
 点节点头部 **⚙ 设置** 打开设置窗口来改；改完即时生效，节点卡片上只显示一行当前摘要。
 
-- **超分倍率**：**x4**（默认，画质最好）或 **x2**（输出只放大 2 倍，更快）。倍率是输出上限：**输出 = min(目标长边, 源长边 × 倍率)** —— x2 时 720p 源出 2560、1080p 源出 3840，不会被目标长边拉成 4 倍。
+- **超分倍率**：**x2**（默认 · 更快更省显存）或 **x4**（画质最好）。倍率是输出上限：**输出 = min(目标长边, 源长边 × 倍率)** —— x2 时 720p 源出 2560、1080p 源出 3840，不会被目标长边拉成 4 倍。
 - **超分模型**：\`RealESRGAN_x4plus.pth\`（通用 x4）或 \`RealESRGAN_x2plus.pth\`（原生 x2，可选权重）——下发给超分的值必须是**文件名（含扩展名）**，缺扩展名会被判 \`value_not_in_list\` 拒图（应用已自动补齐）。选 **x2 倍率**时若本机有 x2 权重会**自动优先用它**（显存与耗时都低一档）；没有也能跑：用 x4 权重超分后缩到 2 倍。
-- **目标长边（像素）**：1280–7680（默认 3840 = 4K），是**输出长边的上限**；逐帧分块流式下**不再受内存限制**，只是输出尺寸与耗时的选择。x2 倍率时还会被「源长边 × 2」封顶，源分辨率未知时不追加缩放（保留权重原生尺寸）
+- **目标长边（像素）**：1280–7680（默认 1920），是**输出长边的上限**；逐帧分块流式下**不再受内存限制**，只是输出尺寸与耗时的选择。x2 倍率时还会被「源长边 × 2」封顶，源分辨率未知时不追加缩放（保留权重原生尺寸）
 - **逐帧批量 per_batch**：每次交给超分模型的帧数（默认 1）；**低显存安全档保持 1**（流式链本来就是逐帧，此项只影响回退到 ComfyUI 图链时的批大小）
-- **分块 tile（像素）**：0–1024（默认 512）。流式超分的**分块大小**：显存只跟它有关，**512 适合 16G 机器**；0 = 后端默认 512
-- **低显存安全档（强制逐帧）**：默认开；开 = **分块 fp16 省显存，16G 机器也能跑 15 秒片**，关 = 按上面的 \`per_batch\` 批量 / 更大分块（更快但更吃显存）
+- **分块 tile（像素）**：0–2048（默认 0）。流式超分的**分块大小**：0 = 按空闲显存自动整帧/批处理（推荐），显式填 256/512 则固定分块（16G 机器建议 512）
+- **低显存安全档（强制逐帧）**：默认关；开 = **分块 fp16 强制逐帧，16G 机器也能跑 15 秒片**，关 = 按上面的 \`per_batch\` 批量跑（更快但更吃显存）
 - **抽卡次数**：多次处理（1–10），多次时输出命名为 \`#1\`、\`#2\` …
 - **输出路径**：\`.mp4\` 保存位置（相对工作目录 / 节点层子文件夹）；**接了保存节点就可以留空** —— 那时路径归那个保存节点管，产物先落应用托管目录、再由它落盘（见「保存」节点指南）。没接保存节点时必填，留空点 ▶ 会提示「未设置输出路径时无法启动生成」。
 
@@ -750,12 +750,12 @@ The source video can come from a **Minimax H3** output, a **video input** node, 
 ## Options
 Click **⚙ Settings** in the node header to open the settings window; changes apply immediately and the card itself keeps showing just a one-line summary.
 
-- **Upscale ratio**: **x4** (default, best quality) or **x2** (output magnified 2× only, faster). The ratio caps the output: **output = min(target long side, source long side × ratio)** — with x2 a 720p source yields 2560 and a 1080p source yields 3840, never 4× just because the target says so.
+- **Upscale ratio**: **x2** (default, faster and lighter) or **x4** (best quality). The ratio caps the output: **output = min(target long side, source long side × ratio)** — with x2 a 720p source yields 2560 and a 1080p source yields 3840, never 4× just because the target says so.
 - **Upscale model**: \`RealESRGAN_x4plus.pth\` (general x4) or \`RealESRGAN_x2plus.pth\` (native x2, optional weight) — the value sent to the upscaler must be the **file name including its extension**; a bare \`RealESRGAN_x4plus\` is rejected with \`value_not_in_list\` (the app appends the extension automatically). With the **x2 ratio** the app **automatically prefers a native x2 weight when one is installed** (one tier lighter on both VRAM and time); without one it still works — the x4 weight upscales and the tail is scaled back down to 2×.
-- **Target long side (px)**: 1280–7680 (default 3840 = 4K) — a **cap** on the output long side; with per-frame tiled streaming it is **no longer limited by system RAM**, it only trades output size against time. With the x2 ratio it is additionally capped at source long side × 2, and no scaling is added when the source size is unknown (the weight's native size is kept)
+- **Target long side (px)**: 1280–7680 (default 1920) — a **cap** on the output long side; with per-frame tiled streaming it is **no longer limited by system RAM**, it only trades output size against time. With the x2 ratio it is additionally capped at source long side × 2, and no scaling is added when the source size is unknown (the weight's native size is kept)
 - **Per-frame batch (per_batch)**: frames handed to the upscale model at a time (default 1); the **low-VRAM safe tier keeps it at 1** (the stream path is per-frame anyway; this only sets the batch size when falling back to the ComfyUI graph)
-- **Tile (px)**: 0–1024 (default 512). The **tile size** of streaming upscale: VRAM depends only on it, and **512 suits a 16 GB machine**; 0 = backend default 512
-- **Low-VRAM safe tier (force per-frame)**: on by default; on = **tiled fp16 keeps VRAM low — a 16 GB machine can handle a 15-second clip**, off = batch by \`per_batch\` / larger tiles (faster, hungrier)
+- **Tile (px)**: 0–2048 (default 0). The **tile size** of streaming upscale: 0 = auto full-frame / batching by free VRAM (recommended); set 256/512 to force tiling (512 suits a 16 GB machine)
+- **Low-VRAM safe tier (force per-frame)**: off by default; on = **tiled fp16 forced per-frame — a 16 GB machine can handle a 15-second clip**, off = batch by \`per_batch\` (faster, hungrier)
 - **Attempts**: repeated runs (1–10); multiple outputs are named \`#1\`, \`#2\` …
 - **Output path**: \`.mp4\` destination (relative to workspace / super subfolder). **Empty is fine once a Save node is wired** — the path then belongs to that Save node: the file lands in the app-managed folder first and the Save node writes it (see the Save node guide). Without a Save node it is required, and ▶ warns “Generation cannot start until an output path is set”.
 

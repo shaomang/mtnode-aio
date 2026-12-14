@@ -20,9 +20,13 @@ First add **HappyWan**, **MAGI-2 (CN / Intl)**, or **Custom Video API** under **
 - **Aspect Ratio (`videoRatio`)**: `16:9`, `9:16`, `1:1`, `4:3`, `3:4`, `21:9` (`adaptive` is available for HappyWan).
 - **Generate Audio (`videoAudio`)**: enabled by default for synchronized audio.
 
-### HappyWan Parameters (DashScope)
-- Configure **Workspace ID** and **Region** in Provider Settings. Local videos/audios are uploaded automatically via OSS `getPolicy` with `X-DashScope-OssResourceResolve: enable`.
+### HappyWan Parameters (native DashScope API)
+- **Endpoint (service channel)**: nothing to type. In Provider Settings pick one of the built-in channels — **Pay-as-you-go** (`maas.qianwenaiapi.com`) or **Token Plan** (`token-plan.maas.qianwenaiapi.com`); both are the same native video API under two billing channels. **Alibaba DashScope · Public** stays for accounts using an official Alibaba Cloud key, and **Custom** is for your own proxy / gateway.
+  - Do **not** use the OpenAI-compatible entry `/compatible-mode/v1`: that prefix only proxies model endpoints, not `services/aigc/*`, so task creation returns an **empty-bodied 404** (not an auth, quota or model-name problem). The app normalizes a pasted value automatically, but picking a channel is better.
+  - Region (default `cn-beijing`) and Workspace ID are only needed for the workspace-specific host; leaving both empty works fine.
+- Local videos/audios are uploaded automatically via OSS `getPolicy` with `X-DashScope-OssResourceResolve: enable`.
 - Supports `negativePrompt`, `videoTaskType` (`auto` / `reference` / `edit` / `extend`), `videoShotType` (`single` / `multi`), `videoOutputFormat` (`mp4` / `mov`), `videoReturnLastFrame`, and `videoWatermark` (`seed` and `prompt_extend` are never sent).
+- **Resume after a crash**: the node's ⚙ window has a "Resume…" button that lists this account's cloud tasks from the last 24 hours (`GET /api/v1/tasks/` — the path **requires the trailing slash**, otherwise you get `400 InvalidParameter url error`). Pick one to keep polling and fetch the finished video: no re-submit, no re-upload, no double billing. You can also paste a `task_id`, or reuse the "last recorded task" pinned on the node.
 
 ### MAGI-2 Parameters (Sand.ai)
 - Automatically routes `first_last` requests to `/compatible/ark/api/v3/contents/generations/tasks` (`asset://` URLs) and multimodal/text requests to `/v2/generations`.

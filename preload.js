@@ -1194,6 +1194,38 @@ contextBridge.exposeInMainWorld('api', {
     return () => ipcRenderer.removeListener('compute:relayConfirmPrompt', h);
   },
   computeReplyRelayConfirm: (payload) => ipcRenderer.invoke('compute:replyRelayConfirm', payload || {}),
+  /* 社区展示区（P2P 静默缓存 + 云端元数据） */
+  showcaseCatalog: () => ipcRenderer.invoke('showcase:catalog'),
+  showcaseList: (q) => ipcRenderer.invoke('showcase:list', q || {}),
+  showcaseFacets: () => ipcRenderer.invoke('showcase:facets'),
+  showcaseQuota: () => ipcRenderer.invoke('showcase:quota'),
+  showcaseGet: (id) => ipcRenderer.invoke('showcase:get', id || ''),
+  showcaseLike: (id) => ipcRenderer.invoke('showcase:like', id || ''),
+  showcaseFavorite: (id) => ipcRenderer.invoke('showcase:favorite', id || ''),
+  showcaseDelete: (id) => ipcRenderer.invoke('showcase:delete', id || ''),
+  showcaseCreate: (payload) => ipcRenderer.invoke('showcase:create', payload || {}),
+  showcaseUpdate: (id, patch) => ipcRenderer.invoke('showcase:update', { id: id || '', patch: patch || {} }),
+  showcaseThumbUrl: (id, thumbUpdatedAt) => ipcRenderer.invoke('showcase:thumbUrl', { id: id || '', thumbUpdatedAt: thumbUpdatedAt || 0 }),
+  showcaseFetchFile: (meta) => ipcRenderer.invoke('showcase:fetchFile', meta || {}),
+  showcaseStageFiles: (entries) => ipcRenderer.invoke('showcase:stageFiles', entries || []),
+  showcasePickFile: (opts) => ipcRenderer.invoke('showcase:pickFile', opts || {}),
+  showcaseCacheStats: () => ipcRenderer.invoke('showcase:cacheStats'),
+  showcaseCacheSetConfig: (patch) => ipcRenderer.invoke('showcase:cacheSetConfig', patch || {}),
+  showcaseCacheClear: (opts) => ipcRenderer.invoke('showcase:cacheClear', opts || {}),
+  showcaseP2pStatus: () => ipcRenderer.invoke('showcase:p2pStatus'),
+  showcaseP2pConnect: () => ipcRenderer.invoke('showcase:p2pConnect'),
+  showcaseOnTransferProgress: (fn) => {
+    if (typeof fn !== 'function') return () => {};
+    const h = (_e, ev) => { try { fn(ev); } catch {} };
+    ipcRenderer.on('showcase:transferProgress', h);
+    return () => ipcRenderer.removeListener('showcase:transferProgress', h);
+  },
+  showcaseOnP2pStatus: (fn) => {
+    if (typeof fn !== 'function') return () => {};
+    const h = (_e, ev) => { try { fn(ev); } catch {} };
+    ipcRenderer.on('showcase:p2pStatus', h);
+    return () => ipcRenderer.removeListener('showcase:p2pStatus', h);
+  },
   qwenimageGpuProbe: () => ipcRenderer.invoke('qwenimage:gpuProbe'),
   qwenimageConsoleTail: (n) => ipcRenderer.invoke('qwenimage:consoleTail', n),
   qwenimageConsoleClear: () => ipcRenderer.invoke('qwenimage:consoleClear'),
@@ -1499,6 +1531,8 @@ contextBridge.exposeInMainWorld('api', {
     ipcRenderer.on('video:progress', fn);
     return () => ipcRenderer.removeListener('video:progress', fn);
   },
+  /* 断点续联：列出该账号最近的云端视频任务（目前只有 HappyWan），由用户挑一条接着轮询 */
+  videoListTasks: (p) => ipcRenderer.invoke('video:tasks', p || {}),
 
   /* 流式调用：回调接收 {type:'reasoning'|'delta'|'done'|'error', text?, error?}；
      done/error 后自动移除监听。返回 invoke 的 Promise（{ok}）。 */

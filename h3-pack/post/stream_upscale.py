@@ -686,6 +686,9 @@ class Canceller:
     def cancelled(self) -> bool:
         return bool(self.state["cancel"])
 
+    def stop(self) -> None:
+        self._stop.set()
+
 
 def _emit(obj: dict) -> None:
     sys.stdout.write(json.dumps(obj, ensure_ascii=False) + "\n")
@@ -725,13 +728,19 @@ def probe_h264_nvenc(out_w: int, out_h: int, crf: int, device: torch.device, cod
         if "h264_nvenc" not in getattr(av, "codecs_available", ()):
             return "libx264"
         ctx = av.CodecContext.create("h264_nvenc", "w")
-        ctx.width = int(out_w)
-        ctx.height = int(out_h)
-        ctx.pix_fmt = "yuv420p"
-        ctx.time_base = Fraction(1, 24)
-        ctx.options = {"rc": "vbr", "cq": str(int(crf)), "preset": "p4", "bf": "2"}
-        ctx.open()
-        del ctx
+        try:
+            ctx.width = int(out_w)
+            ctx.height = int(out_h)
+            ctx.pix_fmt = "yuv420p"
+            ctx.time_base = Fraction(1, 24)
+            ctx.options = {"rc": "vbr", "cq": str(int(crf)), "preset": "p4", "bf": "2"}
+            ctx.open()
+        finally:
+            try:
+                ctx.close()
+            except Exception:
+                pass
+            del ctx
         return "h264_nvenc"
     except Exception:
         return "libx264"
@@ -960,6 +969,7 @@ def run_stream(args: argparse.Namespace) -> dict:
                 except Exception:
                     pass
     finally:
+        cancel.stop()
         try:
             vin.close()
         except Exception:
@@ -1238,4 +1248,10 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    _code = main()
+    try:
+        sys.stdout.flush()
+        sys.stderr.flush()
+    except Exception:
+        pass
+    os._exit(int(_code))

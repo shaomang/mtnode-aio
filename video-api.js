@@ -208,23 +208,98 @@ function resolveUrl(baseUrl, relOrFull) {
 }
 
 /* HappyWan 的接口地址：老配置里的 {WorkspaceId} 占位符照样替换；
-   没填接口地址时直接走 DashScope 公共地址 —— 不再强制用户填地域与业务空间。 */
-const HAPPYWAN_DEFAULT_BASE_URL = "https://dashscope.aliyuncs.com/api/v1";
+   没填接口地址时直接走内置通道 —— 不再强制用户填地域、业务空间与接口地址。
+
+   千问官方只有两种计费通道（外加阿里云百炼公网），三者协议完全一样，
+   差别只在主机名，都是 DashScope 原生 /api/v1 异步链路：
+
+     metered    按量付费  maas.qianwenaiapi.com
+     token-plan Token Plan（预付费包）  token-plan.maas.qianwenaiapi.com
+     dashscope  阿里云百炼公网（老默认值，直接用阿里云官方 Key 的账号走这条）
+
+   **绝不能填** OpenAI 兼容入口 `/compatible-mode/v1`：那条前缀只代理模型类接口，
+   不代理 `services/aigc/*`，建单会回一个**空响应体的 404**（不是鉴权、不是额度、
+   也不是模型名的问题）。粘错的地址由 normalizeHappywanBaseUrl 当场剥掉兼容尾巴。 */
+const HAPPYWAN_CHANNELS = [
+  {
+    id: "metered",
+    name: "千问 · 按量付费",
+    host: "maas.qianwenaiapi.com",
+    baseUrl: "https://maas.qianwenaiapi.com/api/v1",
+  },
+  {
+    id: "token-plan",
+    name: "千问 · Token Plan",
+    host: "token-plan.maas.qianwenaiapi.com",
+    baseUrl: "https://token-plan.maas.qianwenaiapi.com/api/v1",
+  },
+  {
+    id: "dashscope",
+    name: "阿里云百炼 · 公网",
+    host: "dashscope.aliyuncs.com",
+    baseUrl: "https://dashscope.aliyuncs.com/api/v1",
+  },
+];
+const HAPPYWAN_CHANNEL_CUSTOM = "custom";
+const HAPPYWAN_DEFAULT_CHANNEL = "metered";
+const HAPPYWAN_DEFAULT_BASE_URL = HAPPYWAN_CHANNELS[0].baseUrl;
+
+function happywanChannelById(id) {
+  const v = String(id || "").trim().toLowerCase();
+  return HAPPYWAN_CHANNELS.find((c) => c.id === v) || null;
+}
+
+/* 把历史 / 误填的地址收敛成「能真正建单」的形态（纯字符串处理，不联网）：
+     1) 去掉误粘进来的 API Key（"URL+Key" 拼接事故，见 config-backups 历史）；
+     2) 剥掉 OpenAI 兼容尾巴 /compatible-mode/v1 —— 该前缀不代理 services/aigc/*，
+        建单必 404（响应体为空，最容易被误判成鉴权或额度问题）；
+     3) 补 /api/v1（只填了裸域名 / origin 时）。
+   认不出来（整串不是 URL）就返回空串，交给调用方兜底，绝不拼出半截地址。 */
+function normalizeHappywanBaseUrl(raw) {
+  let base = String(raw == null ? "" : raw).trim().replace(/\s+/g, "");
+  if (!base) return "";
+  /* "https://host/api/v1sk-ws-xxx" 这种把 Key 粘在 URL 尾巴上的写法 */
+  const glued = base.match(/^(https?:\/\/[^\s]*?)(sk-[A-Za-z0-9._-]{8,}.*)$/i);
+  if (glued) base = glued[1];
+  if (!/^https?:\/\/[^\s/]+/i.test(base)) return "";
+  base = base.replace(/\/+$/, "");
+  base = base.replace(/\/compatible-mode(\/v\d+)?$/i, "");
+  base = base.replace(/\/+$/, "");
+  if (!/^https?:\/\/[^\s/]+/i.test(base)) return "";
+  if (/\/services\/aigc\/video-generation\/video-synthesis$/i.test(base)) return base;
+  if (/\/api\/v\d+$/i.test(base) || /\/v\d+$/i.test(base)) return base;
+  return base + "/api/v1";
+}
+
+/* 当前配置落在哪条通道上：内置通道 id / "custom"（自建或代理地址）/ ""（没配） */
+function happywanChannelOf(provider) {
+  const p = provider || {};
+  const picked = happywanChannelById(p.videoChannel);
+  if (picked) return picked.id;
+  const base = normalizeHappywanBaseUrl(p.baseUrl);
+  if (!base) return "";
+  for (const c of HAPPYWAN_CHANNELS) {
+    if (base === normalizeHappywanBaseUrl(c.baseUrl)) return c.id;
+  }
+  return HAPPYWAN_CHANNEL_CUSTOM;
+}
 
 function resolveHappywanBaseUrl(provider) {
   const p = provider || {};
   const region = String(p.videoRegion || "cn-beijing").trim() || "cn-beijing";
   const ws = String(p.workspaceId || "").trim();
-  let base = String(p.baseUrl || "").trim().replace(/\/+$/, "");
-  if (base && /\{workspaceid\}/i.test(base)) {
-    base = ws
-      ? base.replace(/\{workspaceid\}/gi, ws)
-      : HAPPYWAN_DEFAULT_BASE_URL;
+  /* 选了内置通道就以通道为准：地址由内置表提供，用户不必也不该再手填 */
+  const picked = happywanChannelById(p.videoChannel);
+  let raw = picked ? picked.baseUrl : String(p.baseUrl || "").trim();
+  if (raw && /\{workspaceid\}/i.test(raw)) raw = ws ? raw.replace(/\{workspaceid\}/gi, ws) : "";
+  const base = normalizeHappywanBaseUrl(raw);
+  if (base) return base;
+  /* 只剩业务空间的老配置：还原成它自己的专属域名（不要求新用户填）。
+     workspaceId 被误填成 URL 时这条不成立 —— 那种脏值一律丢掉，别拼出双协议地址。 */
+  if (ws && /^[a-z0-9-]+$/i.test(ws)) {
+    return `https://${ws}.${region}.maas.aliyuncs.com/api/v1`;
   }
-  if (!base) {
-    base = ws ? `https://${ws}.${region}.maas.aliyuncs.com` : HAPPYWAN_DEFAULT_BASE_URL;
-  }
-  return base;
+  return HAPPYWAN_DEFAULT_BASE_URL;
 }
 
 function happywanEndpoints(provider) {
@@ -1107,101 +1182,139 @@ async function callVideoApi(spec, deps) {
   try {
     let req;
     let pollIntervalMs = 5000;
+    let finalJson = {};
+    let extracted = {};
+    let taskId = "";
+    /* 断点续联：应用意外退出后本地轮询状态没了，但云端任务还在跑（task_id 24 小时内可查）。
+       带上 resumeTaskId 时**不重新提交、不重传素材、不重复计费**，直接接着轮询同一条任务
+       并下载成片 —— 走的就是下面那段一模一样的轮询 / 下载 / 落盘。 */
+    const resumeTaskId = String((spec && spec.resumeTaskId) || "").trim();
 
-    if (strategy === "happywan") {
-      validateHappywanMedia(media);
-      const endpoints = happywanEndpoints(provider);
-      const resolved = await resolveHappywanMedia(
-        media,
-        spec && spec.model,
-        endpoints,
-        apiKey,
-        abKey,
-        emitProgress,
-        nodeId,
-      );
-      req = buildHappywanRequest(spec, resolved, endpoints, apiKey);
-      pollIntervalMs = Math.max(50, Number(provider.videoPollIntervalMs) || 8000);
-    } else if (strategy === "magi2") {
-      validateMagi2MediaAndPrompt(media, spec && spec.prompt);
-      const epMode = String(provider.videoEndpointMode || "auto").trim().toLowerCase();
-      const useArk =
-        epMode === "ark" || (epMode === "auto" && !!(media.firstFrame || media.lastFrame));
-      const endpoints = magi2Endpoints(provider, useArk);
-      const resolved = await resolveMagi2Media(
-        media,
-        endpoints,
-        apiKey,
-        abKey,
-        emitProgress,
-        nodeId,
-      );
-      req = buildMagi2Request(spec, resolved, endpoints, apiKey);
-      pollIntervalMs = Math.max(50, Number(provider.videoPollIntervalMs) || 8000);
-    } else {
-      const endpoints = customVideoEndpoints(provider);
-      if (!endpoints.createUrl) {
-        throw new Error("未配置自定义视频 API 接口地址（设置 · 提供商）");
+    if (resumeTaskId) {
+      if (strategy !== "happywan") {
+        throw new Error("断点续联目前只支持 HappyWan（当前服务商策略：" + strategy + "）");
       }
-      const resolved = resolveCustomMedia(media);
-      req = buildCustomVideoRequest(spec, resolved, endpoints, apiKey, provider);
-      const sec = Number(provider.videoPollIntervalSec);
-      pollIntervalMs = Number.isFinite(sec) && sec > 0 ? sec * 1000 : Number(provider.videoPollIntervalMs) || 5000;
-    }
-
-    if (emitProgress) {
-      emitProgress({ nodeId, stage: "submit", message: "提交视频生成任务…" });
-    }
-    /* 提交前先记一笔：万一这一 POST 断在半路，服务端可能已经下单而客户端没有 id，
-       这条记录至少留下「哪一段、什么时候提交的」，便于事后按账号认领（见 _tools/happywan_recover.js） */
-    recordVideoTask(deps, spec && spec.wfId, {
-      phase: "submitting",
-      nodeId,
-      model: String((spec && spec.model) || ""),
-      providerId: String((spec && spec.providerId) || ""),
-      promptHead: String((spec && spec.prompt) || "").slice(0, 120),
-    });
-    let created;
-    try {
-      created = await httpJson(
-        req.url,
-        {
-          method: req.method,
-          headers: req.headers,
-          body: JSON.stringify(req.body),
-        },
-        abKey,
-        120000,
-      );
-    } catch (e) {
-      const err = e instanceof Error ? e : new Error(String(e));
-      err.submitUncertain = true;
-      err.hint =
-        "提交请求断在半路，服务端可能已经下单计费。稍后可用 _tools/happywan_recover.js 按账号认领这条成片，不要急着重跑。";
-      throw err;
-    }
-    if (created.status >= 400) {
-      throw new Error(formatApiError(created.status, created.j, created.text));
-    }
-
-    let finalJson = created.j || {};
-    let extracted = extractVideoResultFields(finalJson);
-    let taskId = extractTaskId(finalJson);
-
-    /* 拿到 id 立刻落盘 + 报给渲染层：从这一刻起，无论轮询怎么抖、下载怎么断、
-       应用怎么被关，这条任务都还找得回来（task_id 能查 24 小时）。 */
-    if (taskId) {
+      const endpoints = happywanEndpoints(provider);
+      req = {
+        url: "",
+        method: "GET",
+        pollTemplate: endpoints.pollTemplate,
+        headers: { Authorization: "Bearer " + apiKey, Accept: "application/json" },
+      };
+      pollIntervalMs = Math.max(50, Number(provider.videoPollIntervalMs) || 8000);
+      taskId = resumeTaskId;
       recordVideoTask(deps, spec && spec.wfId, {
-        phase: "submitted",
+        phase: "resumed",
         taskId,
         nodeId,
         model: String((spec && spec.model) || ""),
         providerId: String((spec && spec.providerId) || ""),
       });
       if (emitProgress) {
-        emitProgress({ nodeId, stage: "submitted", taskId, message: "任务已提交 · " + taskId });
+        emitProgress({
+          nodeId,
+          stage: "resume",
+          taskId,
+          message: "断点续联 · 接着轮询 " + taskId,
+        });
       }
-    }
+    } else {
+
+      if (strategy === "happywan") {
+        validateHappywanMedia(media);
+        const endpoints = happywanEndpoints(provider);
+        const resolved = await resolveHappywanMedia(
+          media,
+          spec && spec.model,
+          endpoints,
+          apiKey,
+          abKey,
+          emitProgress,
+          nodeId,
+        );
+        req = buildHappywanRequest(spec, resolved, endpoints, apiKey);
+        pollIntervalMs = Math.max(50, Number(provider.videoPollIntervalMs) || 8000);
+      } else if (strategy === "magi2") {
+        validateMagi2MediaAndPrompt(media, spec && spec.prompt);
+        const epMode = String(provider.videoEndpointMode || "auto").trim().toLowerCase();
+        const useArk =
+          epMode === "ark" || (epMode === "auto" && !!(media.firstFrame || media.lastFrame));
+        const endpoints = magi2Endpoints(provider, useArk);
+        const resolved = await resolveMagi2Media(
+          media,
+          endpoints,
+          apiKey,
+          abKey,
+          emitProgress,
+          nodeId,
+        );
+        req = buildMagi2Request(spec, resolved, endpoints, apiKey);
+        pollIntervalMs = Math.max(50, Number(provider.videoPollIntervalMs) || 8000);
+      } else {
+        const endpoints = customVideoEndpoints(provider);
+        if (!endpoints.createUrl) {
+          throw new Error("未配置自定义视频 API 接口地址（设置 · 提供商）");
+        }
+        const resolved = resolveCustomMedia(media);
+        req = buildCustomVideoRequest(spec, resolved, endpoints, apiKey, provider);
+        const sec = Number(provider.videoPollIntervalSec);
+        pollIntervalMs = Number.isFinite(sec) && sec > 0 ? sec * 1000 : Number(provider.videoPollIntervalMs) || 5000;
+      }
+
+      if (emitProgress) {
+        emitProgress({ nodeId, stage: "submit", message: "提交视频生成任务…" });
+      }
+      /* 提交前先记一笔：万一这一 POST 断在半路，服务端可能已经下单而客户端没有 id，
+         这条记录至少留下「哪一段、什么时候提交的」，便于事后按账号认领（见 _tools/happywan_recover.js） */
+      recordVideoTask(deps, spec && spec.wfId, {
+        phase: "submitting",
+        nodeId,
+        model: String((spec && spec.model) || ""),
+        providerId: String((spec && spec.providerId) || ""),
+        promptHead: String((spec && spec.prompt) || "").slice(0, 120),
+      });
+      let created;
+      try {
+        created = await httpJson(
+          req.url,
+          {
+            method: req.method,
+            headers: req.headers,
+            body: JSON.stringify(req.body),
+          },
+          abKey,
+          120000,
+        );
+      } catch (e) {
+        const err = e instanceof Error ? e : new Error(String(e));
+        err.submitUncertain = true;
+        err.hint =
+          "提交请求断在半路，服务端可能已经下单计费。稍后可用 _tools/happywan_recover.js 按账号认领这条成片，不要急着重跑。";
+        throw err;
+      }
+      if (created.status >= 400) {
+        throw new Error(formatApiError(created.status, created.j, created.text));
+      }
+
+      finalJson = created.j || {};
+      extracted = extractVideoResultFields(finalJson);
+      taskId = extractTaskId(finalJson);
+
+      /* 拿到 id 立刻落盘 + 报给渲染层：从这一刻起，无论轮询怎么抖、下载怎么断、
+         应用怎么被关，这条任务都还找得回来（task_id 能查 24 小时）。 */
+      if (taskId) {
+        recordVideoTask(deps, spec && spec.wfId, {
+          phase: "submitted",
+          taskId,
+          nodeId,
+          model: String((spec && spec.model) || ""),
+          providerId: String((spec && spec.providerId) || ""),
+        });
+        if (emitProgress) {
+          emitProgress({ nodeId, stage: "submitted", taskId, message: "任务已提交 · " + taskId });
+        }
+      }
+    } /* end: 新提交（非断点续联） */
 
     /* 若创建接口直接回出成品（同步自定义 API），无需轮询 */
     if (!extracted.videoUrl && !extracted.videoBase64) {
@@ -1514,9 +1627,101 @@ async function listVideoProviderModels(provider, apiKey) {
   return null;
 }
 
+/* 任务列表的路径尾巴：DashScope 只认**带尾斜杠**的 /tasks/ ——
+   写成 /tasks 会回 400 InvalidParameter「url error, please check url！」（真实 Key 在两处网关实测：
+   /tasks 恒 400、/tasks/ 恒 200，且 /tasks/?page_no=1&page_size=5 确实只回 5 条）。
+   为了兼容将来可能改回无斜杠的部署，两种写法都试；谁成功就把尾巴记在这个 apiRoot 上，
+   同一个 base 不再重复试错（失败一次也只是一次多余的请求，不影响正确性）。 */
+const happywanTaskListTail = new Map();
+
+function happywanTaskListUrls(apiRoot, qs) {
+  const known = happywanTaskListTail.get(apiRoot);
+  const tails = known ? [known] : ["/tasks/", "/tasks"];
+  return tails.map((tail) => apiRoot + tail + "?" + qs);
+}
+
+/* 断点续联用的任务列表（DashScope 异步任务管理 API）：
+   GET {apiRoot}/tasks/?page_no=&page_size=&start_time=&end_time=&status=&model_name=
+   时间窗最长 24 小时（都不传 = 最近 24 小时），返回 { total, total_page, data:[{task_id, status,
+   model_name, gmt_create, start_time, end_time, user_api_unique_key, ...}] }。
+   用途：应用意外退出后，用户按账号看到自己最近提交过哪些任务，挑一条接着轮询 / 取回成片。 */
+async function listHappywanTasks(provider, apiKey, opts) {
+  const key = String(apiKey || "").trim();
+  if (!key) throw new Error("未配置 API Key（请在「设置 · 提供商」中填写）");
+  if (String((provider && provider.type) || "") !== "video_happywan") {
+    throw new Error("断点续联目前只支持 HappyWan 服务商");
+  }
+  const o = opts || {};
+  const ep = happywanEndpoints(provider);
+  const pageNo = Math.max(1, Math.round(Number(o.pageNo) || 1));
+  const pageSize = Math.min(50, Math.max(1, Math.round(Number(o.pageSize) || 20)));
+  const qs = new URLSearchParams({ page_no: String(pageNo), page_size: String(pageSize) });
+  /* 时间窗按文档是 YYYYMMDDhhmmss（本地时间），最长 24 小时；都不传即最近 24 小时 */
+  if (o.startTime) qs.set("start_time", String(o.startTime));
+  if (o.endTime) qs.set("end_time", String(o.endTime));
+  if (o.status) qs.set("status", String(o.status));
+  if (o.modelName) qs.set("model_name", String(o.modelName));
+  const query = qs.toString();
+  const headers = { Authorization: "Bearer " + key, Accept: "application/json" };
+  let got = null;
+  let workingTail = "";
+  for (const url of happywanTaskListUrls(ep.apiRoot, query)) {
+    const r = await httpJson(url, { method: "GET", headers }, "", 30000);
+    got = r;
+    if (r.status < 400) {
+      workingTail = url.slice(ep.apiRoot.length).split("?")[0];
+      happywanTaskListTail.set(ep.apiRoot, workingTail);
+      break;
+    }
+    /* 只有「这条路径不被认」才换下一种写法；鉴权 / 限流 / 服务端错误换写法也没用，直接判死 */
+    const code = (r.j && (r.j.code || (r.j.error && r.j.error.code))) || "";
+    const looksLikeUrlError = r.status === 404 || (r.status === 400 && /url|InvalidParameter/i.test(String(code) + " " + String(r.text || "")));
+    if (!looksLikeUrlError) break;
+  }
+  if (!got || got.status >= 400) {
+    const r = got || { status: 0, j: null, text: "" };
+    throw new Error(
+      "获取任务列表失败：" +
+        formatApiError(r.status, r.j, r.text) +
+        "（接口 " + ep.apiRoot + "/tasks/）",
+    );
+  }
+  const j = got.j || {};
+  const rows = Array.isArray(j.data) ? j.data : [];
+  const tasks = rows
+    .map((r) => ({
+      taskId: String((r && (r.task_id || r.taskId)) || ""),
+      status: String((r && r.status) || ""),
+      model: String((r && r.model_name) || ""),
+      createdAt: Number((r && r.gmt_create) || 0),
+      startedAt: Number((r && r.start_time) || 0),
+      endedAt: Number((r && r.end_time) || 0),
+      key: String((r && r.user_api_unique_key) || ""),
+    }))
+    .filter((t) => t.taskId)
+    /* 列表本身就是按时间倒序，这里再兜一层：弹窗里第一条永远是最近的任务 */
+    .sort((a, b) => b.createdAt - a.createdAt);
+  return {
+    ok: true,
+    tasks,
+    total: Number(j.total) || tasks.length,
+    pageNo: Number(j.page_no) || pageNo,
+    pageSize: Number(j.page_size) || pageSize,
+    totalPage: Number(j.total_page) || 1,
+    endpoint: ep.apiRoot + (workingTail || "/tasks/"),
+  };
+}
+
 module.exports = {
   VIDEO_PROVIDER_TYPES,
   HAPPYWAN_REGIONS,
+  HAPPYWAN_CHANNELS,
+  HAPPYWAN_CHANNEL_CUSTOM,
+  HAPPYWAN_DEFAULT_CHANNEL,
+  HAPPYWAN_DEFAULT_BASE_URL,
+  happywanChannelById,
+  happywanChannelOf,
+  normalizeHappywanBaseUrl,
   resolveHappywanBaseUrl,
   happywanEndpoints,
   resolveMagi2BaseUrl,
@@ -1533,4 +1738,5 @@ module.exports = {
   abortVideoTask,
   validateVideoProviderKey,
   listVideoProviderModels,
+  listHappywanTasks,
 };

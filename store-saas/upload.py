@@ -53,6 +53,9 @@ UPLOAD_FILES = (
     "compute-bridge.mjs",
     "compute-oss.mjs",
     "compute-pricing.mjs",
+    # 展示区（元信息 + 低清封面 + P2P Tracker 信令）：被 server.mjs import
+    "showcase.mjs",
+    "showcase-p2p.mjs",
 )
 # 管理台静态页（独立界面，站点不设入口）：整目录上传，deploy.sh 同时装进
 # /opt/mtnode-store/admin（服务自身 /admin/ 路由）与 /var/www/mtnode/admin（nginx 静态）。

@@ -67,13 +67,14 @@ export const TIP_SPLIT_MAX_AUTHORS = 20;
 export const TIP_SPLIT_INVALID = "TIP_SPLIT_INVALID";
 
 /** 可打赏的对象类型（对外 targetKind 枚举唯一出口）。 */
-export const TIP_TARGET_KINDS = Object.freeze(["template", "workflow", "skill", "app", "forum_topic", "forum_reply"]);
+export const TIP_TARGET_KINDS = Object.freeze(["template", "workflow", "skill", "app", "showcase", "forum_topic", "forum_reply"]);
 /** 对象类型中文名（管理台 / 客户端提示共用；服务端只在这里定义一次）。 */
 export const TIP_TARGET_LABELS = Object.freeze({
   template: "模板",
   workflow: "工作流",
   skill: "技能",
   app: "应用",
+  showcase: "展示区作品",
   forum_topic: "论坛话题",
   forum_reply: "论坛回复",
 });
@@ -164,6 +165,7 @@ export function createTips(deps) {
     d.family && typeof d.family.groupIdOf === "function" && typeof d.family.entriesOf === "function"
       ? d.family
       : null;
+  const getShowcaseById = typeof d.getShowcaseById === "function" ? d.getShowcaseById : null;
 
   function tips() {
     if (!Array.isArray(db.tips)) db.tips = [];
@@ -205,7 +207,10 @@ export function createTips(deps) {
     else if (kind === "workflow") rec = (db.workflows || []).find((x) => x && x.id === id) || null;
     else if (kind === "skill") rec = (db.skills || []).find((x) => x && x.id === id) || null;
     else if (kind === "app") rec = (db.apps || []).find((x) => x && x.id === id) || null;
-    else if (kind === "forum_topic") rec = (db.forumTopics || []).find((x) => x && x.id === id) || null;
+    else if (kind === "showcase") {
+      const sc = getShowcaseById ? getShowcaseById(id) : null;
+      rec = sc ? { id: sc.id, title: sc.title, userId: sc.authorId || sc.userId || "" } : null;
+    } else if (kind === "forum_topic") rec = (db.forumTopics || []).find((x) => x && x.id === id) || null;
     else if (kind === "forum_reply") rec = (db.forumReplies || []).find((x) => x && x.id === id) || null;
     if (!rec) return { ok: false, code: "TIP_TARGET_NOT_FOUND", error: "打赏对象不存在" };
     /* 应用族的归组 id（本轮需求：打赏全局统一）：新落库的记录一律记在它名下；

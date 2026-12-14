@@ -147,6 +147,8 @@
     /* 本地模型算力共享（Phase 0 私密算力桥：E2EE / 打包 / H3 与 Qwen 2.1 适配器 / WebRTC P2P 桥 / 提供方与客户端）：
        main.js 顶层 require ./compute/main-compute.js，漏进白名单 = 打包后 Cannot find module。 */
     "compute/**",
+    /* 社区展示区（P2P 静默缓存 + 分类真源 + IPC 宿主）：main.js 顶层 require ./showcase/main-showcase.js */
+    "showcase/**",
     /* 本地后端解释器口径（pythonw 不弹控制台）：llama / breeze / yue / h3 四个插件宿主
        都 require 它，漏进白名单就是打包后 Cannot find module '../backend-python.js'。 */
     "backend-python.js",

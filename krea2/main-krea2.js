@@ -572,19 +572,38 @@ function isValidSafetensorsFile(filePath) {
   }
 }
 
+function encodeRelPath(p) {
+  return String(p || "")
+    .split("/")
+    .map((seg) => encodeURIComponent(seg))
+    .join("/");
+}
+
 function buildDownloadUrlChain(opts) {
   const urls = [];
   const push = (u) => {
     const s = String(u || "").trim();
     if (s && !urls.includes(s)) urls.push(s);
   };
-  if (opts.msRepo && opts.relPath) {
-    push("https://www.modelscope.cn/models/" + opts.msRepo + "/resolve/master/" + opts.relPath);
-    push("https://www.modelscope.cn/api/v1/models/" + opts.msRepo + "/repo?Revision=master&FilePath=" + opts.relPath);
+  const addRepo = (src) => {
+    if (!src || !src.relPath) return;
+    const rel = encodeRelPath(src.relPath);
+    if (src.msRepo) {
+      push("https://www.modelscope.cn/models/" + src.msRepo + "/resolve/master/" + rel);
+      push("https://www.modelscope.cn/api/v1/models/" + src.msRepo + "/repo?Revision=master&FilePath=" + rel);
+    }
+    if (src.repo) {
+      push(mirrors.HF_ENDPOINT + "/" + src.repo + "/resolve/main/" + rel);
+      push(mirrors.HF_OFFICIAL + "/" + src.repo + "/resolve/main/" + rel);
+    }
+  };
+  addRepo(opts);
+  if (Array.isArray(opts.fallbackRepos)) {
+    for (const fb of opts.fallbackRepos) addRepo(fb);
   }
-  if (opts.repo && opts.relPath) {
-    push(mirrors.HF_ENDPOINT + "/" + opts.repo + "/resolve/main/" + opts.relPath);
-    push(mirrors.HF_OFFICIAL + "/" + opts.repo + "/resolve/main/" + opts.relPath);
+  if (opts.directUrl) push(opts.directUrl);
+  if (Array.isArray(opts.directUrls)) {
+    for (const du of opts.directUrls) push(du);
   }
   if (opts.customUrl) {
     const raw = String(opts.customUrl || "").trim();
@@ -608,6 +627,8 @@ function downloadWithCurlChain(urls, destPath, label, onPct) {
           "curl.exe",
           [
             "-L",
+            "-A",
+            "Mozilla/5.0",
             "--fail",
             "--retry",
             "3",
@@ -1525,6 +1546,32 @@ function builtinTemplates() {
         cfg: 1,
         seed: 42,
         refs: ["example_ref.png"],
+      }),
+    },
+    {
+      id: "builtin:aurora_dream_cinema",
+      mode: "turbo",
+      title: "库B · 极光梦幻电影感",
+      notes:
+        "6 组多 LoRA 极光梦幻电影感工作流（总权重 2.80）：krea2_auroraNostalgia-AURORAL-1.1 (0.45) + Krea_2_zidiusArt_Melancholy (0.40) + cinematic_movie_still_krea2 (0.50) + krea2-Cc-MJ-影视柔光 (0.45) + krea2_Afterlight(0.2-1.2)_v1 (0.40) + TJFilmStyleKrea2_V2 (0.60)。",
+      graph: fw.buildGraph({
+        variant: "turbo_int8",
+        workflowMode: "turbo",
+        prompt:
+          "cinematic movie still, a young woman standing by a tranquil twilight lake under shimmering emerald and violet aurora borealis, warm golden lantern light on her face, translucent skin, delicate backlit hair strands, dreamy soft cinematic haze, shallow depth of field, subtle 35mm analog film grain",
+        width: 1248,
+        height: 832,
+        steps: 8,
+        cfg: 1,
+        seed: 42,
+        loras: [
+          { name: "krea2_auroraNostalgia-AURORAL-1.1.safetensors", strength: 0.45, enabled: true },
+          { name: "Krea_2_zidiusArt_Melancholy.safetensors", strength: 0.4, enabled: true },
+          { name: "cinematic_movie_still_krea2.safetensors", strength: 0.5, enabled: true },
+          { name: "krea2-Cc-MJ-影视柔光.safetensors", strength: 0.45, enabled: true },
+          { name: "krea2_Afterlight(0.2-1.2)_v1.safetensors", strength: 0.4, enabled: true },
+          { name: "TJFilmStyleKrea2_V2.safetensors", strength: 0.6, enabled: true },
+        ],
       }),
     },
   ];

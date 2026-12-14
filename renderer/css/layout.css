@@ -845,6 +845,26 @@ button:disabled:active {
   color: var(--orange2)
 }
 
+/* 顶栏按钮用户自定义隐藏（与系统/白名单 [hidden] 解耦，互不覆盖） */
+.topbar [data-tb-user-hidden="1"] {
+  display: none !important;
+}
+
+/* 顶栏「展示区」＝社区节点参数、提示词与成果画廊（全屏浮层）：暖紫高亮，与右侧「应用」蓝区分 */
+.topbar .btn-showcase {
+  color: #c792ea
+}
+
+.topbar .btn-showcase:hover,
+.topbar .btn-showcase.on {
+  border-color: #c792ea;
+  color: #dfb7ff
+}
+
+.topbar .btn-showcase[hidden] {
+  display: none !important;
+}
+
 /* 顶栏「应用」＝应用中心（renderer/app-apps.js 的 openAppsHub · 整屏浮层页）：专属蓝，
    与文档 / 讨论 / 审批（中性）、插件（绿）、工具库（紫）、素材库（青）、工坊（橙）一眼分家。
    入口只对白名单账号露出（app-apps.js 的 APPS_USER_WHITELIST），默认 hidden。 */
@@ -994,6 +1014,14 @@ button:disabled:active {
   padding: 2px 4px 1px;
 }
 
+/* 三字标签「展示区」留足最小宽度，避免窄按钮裁切字符 */
+.topbar .btn-showcase {
+  width: auto;
+  min-width: 44px;
+  padding: 2px 5px 1px;
+}
+
+.topbar .btn-showcase .btn-stack-ico,
 .topbar .btn-docs .btn-stack-ico,
 .topbar .btn-forum .btn-stack-ico,
 .topbar .btn-approvals .btn-stack-ico,

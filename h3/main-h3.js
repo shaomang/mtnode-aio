@@ -1026,6 +1026,21 @@ function ensureVideoExt(name) {
   return n + (path.extname(n) || ".mp4");
 }
 
+const POST_STREAM_DONE_EXIT_MS = 5000;
+const POST_STREAM_EXIT_CLOSE_MS = 1500;
+const POST_STREAM_KILL_SETTLE_MS = 3500;
+const activeStreamKills = new Set();
+
+function killActiveStreamJobs(why, targetNodeId) {
+  const nid = targetNodeId ? String(targetNodeId) : "";
+  for (const fn of [...activeStreamKills]) {
+    if (nid && fn && fn.nodeId && fn.nodeId !== nid) continue;
+    try {
+      fn(why || "cancel");
+    } catch {}
+  }
+}
+
 /**
  * 逐帧分块流式超分：spawn ComfyUI venv python 跑 h3-pack/post/stream_upscale.py。
  * 内存与视频时长无关（见脚本头注释），所以 16G 机器也能跑 15 秒级 x2/x4 超分。
@@ -1106,20 +1121,121 @@ function runStreamUpscaleJob(job) {
     let stderrTail = "";
     let last = null; /* 最后一条 done / error 回执 */
     let killed = false;
+    let settled = false;
+    let exitCode = null;
+    let doneTimer = null;
+    let exitTimer = null;
+    let killTimer = null;
+    const ownActiveGen = activeGenerate;
+    let poll = null;
+    const cleanup = () => {
+      if (poll) {
+        clearInterval(poll);
+        poll = null;
+      }
+      if (doneTimer) {
+        clearTimeout(doneTimer);
+        doneTimer = null;
+      }
+      if (exitTimer) {
+        clearTimeout(exitTimer);
+        exitTimer = null;
+      }
+      if (killTimer) {
+        clearTimeout(killTimer);
+        killTimer = null;
+      }
+      activeStreamKills.delete(killChild);
+      if (activeGenerate && activeGenerate.streamKill === killChild) activeGenerate.streamKill = null;
+      if (ownActiveGen && ownActiveGen.streamKill === killChild) ownActiveGen.streamKill = null;
+    };
+    const finish = (code, forcedAfterDone) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      if (stdoutBuf.trim()) {
+        const tail = stdoutBuf;
+        stdoutBuf = "";
+        onLine(tail);
+      }
+      const streamCancelled =
+        !forcedAfterDone &&
+        (killed ||
+          code === 4 ||
+          (last && last.error === "cancelled") ||
+          (activeGenerate && activeGenerate.abort) ||
+          (ownActiveGen && ownActiveGen.abort));
+      if (streamCancelled) {
+        const err = new Error("cancelled");
+        err.streamCancelled = true;
+        reject(err);
+        return;
+      }
+      const outPath = String((last && last.output) || j.outPath || "");
+      const okDone = (code === 0 || forcedAfterDone) && last && last.type === "done" && last.ok && outPath && fs.existsSync(outPath);
+      if (okDone) {
+        let bytes = 0;
+        try {
+          bytes = fs.statSync(outPath).size || 0;
+        } catch {}
+        resolve({
+          path: outPath,
+          bytes,
+          frames: Number(last.frames) || 0,
+          seconds: Number(last.seconds) || 0,
+          peakRamMb: Number(last.peakRamMb) || 0,
+          peakVramMb: Number(last.peakVramMb) || 0,
+        });
+        return;
+      }
+      /* 没出成片：不留半成品（取消 / OOM / 失败都清掉；脚本自身也会尽力删一遍），
+       * 交回上层决定是降档重试还是回退图路径。 */
+      if (outPath) {
+        try {
+          if (fs.existsSync(outPath)) fs.rmSync(outPath, { force: true });
+        } catch {}
+      }
+      const msg =
+        (last && last.message) || stderrTail.trim() || "stream_upscale.py 退出码 " + code;
+      const err = new Error("stream_upscale_failed: " + String(msg).slice(0, 800));
+      err.code = code;
+      err.detail = String(msg).slice(0, 800);
+      err.oom = code === 3 || !!(last && last.error === "oom") || isPostOomError(msg);
+      reject(err);
+    };
     const killChild = (why) => {
-      if (killed) return;
+      if (killed || settled) return;
       killed = true;
+      if (doneTimer) {
+        clearTimeout(doneTimer);
+        doneTimer = null;
+      }
       appendConsole("[post] 流式超分收到停止信号（" + String(why || "cancel") + "）→ 终止子进程");
       try {
         child.stdin.write("cancel\n");
       } catch {}
       try {
+        if (child.stdin && !child.stdin.destroyed) child.stdin.end();
+      } catch {}
+      try {
         child.kill();
       } catch {}
+      if (child && child.pid) {
+        const t = setTimeout(() => {
+          if (!settled && exitCode == null) killPidTree(child.pid).catch(() => {});
+        }, 800);
+        if (t.unref) t.unref();
+      }
+      killTimer = setTimeout(() => finish(4, false), POST_STREAM_KILL_SETTLE_MS);
+      if (killTimer.unref) killTimer.unref();
     };
+    killChild.nodeId = nodeId;
+    activeStreamKills.add(killChild);
     if (activeGenerate && activeGenerate.nodeId === nodeId) activeGenerate.streamKill = killChild;
-    const poll = setInterval(() => {
-      if (activeGenerate && activeGenerate.abort) killChild("activeGenerate.abort");
+    poll = setInterval(() => {
+      if ((activeGenerate && activeGenerate.abort) || (ownActiveGen && ownActiveGen.abort)) {
+        killChild("activeGenerate.abort");
+      }
     }, 300);
 
     const onLine = (line) => {
@@ -1196,6 +1312,26 @@ function runStreamUpscaleJob(job) {
         });
       } else if (ev.type === "done" || ev.type === "error") {
         last = ev;
+        try {
+          if (child.stdin && !child.stdin.destroyed) child.stdin.end();
+        } catch {}
+        if (!settled && !doneTimer) {
+          doneTimer = setTimeout(() => {
+            doneTimer = null;
+            if (settled || killed || (activeGenerate && activeGenerate.abort) || (ownActiveGen && ownActiveGen.abort)) {
+              return;
+            }
+            appendConsole(
+              "[post] 流式超分已输出 " + ev.type + " 但子进程未退出 → 强制回收子进程并继续收尾",
+            );
+            try {
+              child.kill();
+            } catch {}
+            if (child && child.pid) killPidTree(child.pid).catch(() => {});
+            finish(ev.type === "done" && ev.ok ? 0 : 1, ev.type === "done" && !!ev.ok);
+          }, POST_STREAM_DONE_EXIT_MS);
+          if (doneTimer.unref) doneTimer.unref();
+        }
       } else {
         appendConsole("[post][stream] " + t);
       }
@@ -1219,56 +1355,19 @@ function runStreamUpscaleJob(job) {
       }
     });
     child.on("error", (e) => {
-      clearInterval(poll);
-      if (activeGenerate && activeGenerate.nodeId === nodeId) activeGenerate.streamKill = null;
+      if (settled) return;
+      settled = true;
+      cleanup();
       reject(e);
     });
-    child.on("close", (code) => {
-      clearInterval(poll);
-      if (activeGenerate && activeGenerate.nodeId === nodeId) activeGenerate.streamKill = null;
-      if (stdoutBuf.trim()) onLine(stdoutBuf);
-      const streamCancelled =
-        killed ||
-        code === 4 ||
-        (last && last.error === "cancelled") ||
-        (activeGenerate && activeGenerate.abort);
-      if (streamCancelled) {
-        const err = new Error("cancelled");
-        err.streamCancelled = true;
-        reject(err);
-        return;
+    child.on("exit", (code) => {
+      exitCode = code;
+      if (!settled && !exitTimer) {
+        exitTimer = setTimeout(() => finish(code, false), POST_STREAM_EXIT_CLOSE_MS);
+        if (exitTimer.unref) exitTimer.unref();
       }
-      const outPath = String((last && last.output) || j.outPath || "");
-      if (code === 0 && last && last.type === "done" && last.ok && outPath && fs.existsSync(outPath)) {
-        let bytes = 0;
-        try {
-          bytes = fs.statSync(outPath).size || 0;
-        } catch {}
-        resolve({
-          path: outPath,
-          bytes,
-          frames: Number(last.frames) || 0,
-          seconds: Number(last.seconds) || 0,
-          peakRamMb: Number(last.peakRamMb) || 0,
-          peakVramMb: Number(last.peakVramMb) || 0,
-        });
-        return;
-      }
-      /* 没出成片：不留半成品（取消 / OOM / 失败都清掉；脚本自身也会尽力删一遍），
-       * 交回上层决定是降档重试还是回退图路径。 */
-      if (outPath) {
-        try {
-          if (fs.existsSync(outPath)) fs.rmSync(outPath, { force: true });
-        } catch {}
-      }
-      const msg =
-        (last && last.message) || stderrTail.trim() || "stream_upscale.py 退出码 " + code;
-      const err = new Error("stream_upscale_failed: " + String(msg).slice(0, 800));
-      err.code = code;
-      err.detail = String(msg).slice(0, 800);
-      err.oom = code === 3 || !!(last && last.error === "oom") || isPostOomError(msg);
-      reject(err);
     });
+    child.on("close", (code) => finish(code, false));
   });
 }
 
@@ -1348,20 +1447,121 @@ function runStreamInterpJob(job) {
     let stderrTail = "";
     let last = null; /* 最后一条 done / error 回执 */
     let killed = false;
+    let settled = false;
+    let exitCode = null;
+    let doneTimer = null;
+    let exitTimer = null;
+    let killTimer = null;
+    const ownActiveGen = activeGenerate;
+    let poll = null;
+    const cleanup = () => {
+      if (poll) {
+        clearInterval(poll);
+        poll = null;
+      }
+      if (doneTimer) {
+        clearTimeout(doneTimer);
+        doneTimer = null;
+      }
+      if (exitTimer) {
+        clearTimeout(exitTimer);
+        exitTimer = null;
+      }
+      if (killTimer) {
+        clearTimeout(killTimer);
+        killTimer = null;
+      }
+      activeStreamKills.delete(killChild);
+      if (activeGenerate && activeGenerate.streamKill === killChild) activeGenerate.streamKill = null;
+      if (ownActiveGen && ownActiveGen.streamKill === killChild) ownActiveGen.streamKill = null;
+    };
+    const finish = (code, forcedAfterDone) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      if (stdoutBuf.trim()) {
+        const tail = stdoutBuf;
+        stdoutBuf = "";
+        onLine(tail);
+      }
+      const streamCancelled =
+        !forcedAfterDone &&
+        (killed ||
+          code === 4 ||
+          (last && last.error === "cancelled") ||
+          (activeGenerate && activeGenerate.abort) ||
+          (ownActiveGen && ownActiveGen.abort));
+      if (streamCancelled) {
+        const err = new Error("cancelled");
+        err.streamCancelled = true;
+        reject(err);
+        return;
+      }
+      const outPath = String((last && last.output) || j.outPath || "");
+      const okDone = (code === 0 || forcedAfterDone) && last && last.type === "done" && last.ok && outPath && fs.existsSync(outPath);
+      if (okDone) {
+        let bytes = 0;
+        try {
+          bytes = fs.statSync(outPath).size || 0;
+        } catch {}
+        resolve({
+          path: outPath,
+          bytes,
+          frames: Number(last.frames) || 0,
+          seconds: Number(last.seconds) || 0,
+          peakRamMb: Number(last.peakRamMb) || 0,
+          peakVramMb: Number(last.peakVramMb) || 0,
+        });
+        return;
+      }
+      /* 没出成片：不留半成品（取消 / OOM / 失败都清掉；脚本自身也会尽力删一遍），
+       * 交回上层决定是降档重试还是回退图路径。 */
+      if (outPath) {
+        try {
+          if (fs.existsSync(outPath)) fs.rmSync(outPath, { force: true });
+        } catch {}
+      }
+      const msg =
+        (last && last.message) || stderrTail.trim() || "stream_interp.py 退出码 " + code;
+      const err = new Error("stream_interp_failed: " + String(msg).slice(0, 800));
+      err.code = code;
+      err.detail = String(msg).slice(0, 800);
+      err.oom = code === 3 || !!(last && last.error === "oom") || isPostOomError(msg);
+      reject(err);
+    };
     const killChild = (why) => {
-      if (killed) return;
+      if (killed || settled) return;
       killed = true;
+      if (doneTimer) {
+        clearTimeout(doneTimer);
+        doneTimer = null;
+      }
       appendConsole("[post] 流式补帧收到停止信号（" + String(why || "cancel") + "）→ 终止子进程");
       try {
         child.stdin.write("cancel\n");
       } catch {}
       try {
+        if (child.stdin && !child.stdin.destroyed) child.stdin.end();
+      } catch {}
+      try {
         child.kill();
       } catch {}
+      if (child && child.pid) {
+        const t = setTimeout(() => {
+          if (!settled && exitCode == null) killPidTree(child.pid).catch(() => {});
+        }, 800);
+        if (t.unref) t.unref();
+      }
+      killTimer = setTimeout(() => finish(4, false), POST_STREAM_KILL_SETTLE_MS);
+      if (killTimer.unref) killTimer.unref();
     };
+    killChild.nodeId = nodeId;
+    activeStreamKills.add(killChild);
     if (activeGenerate && activeGenerate.nodeId === nodeId) activeGenerate.streamKill = killChild;
-    const poll = setInterval(() => {
-      if (activeGenerate && activeGenerate.abort) killChild("activeGenerate.abort");
+    poll = setInterval(() => {
+      if ((activeGenerate && activeGenerate.abort) || (ownActiveGen && ownActiveGen.abort)) {
+        killChild("activeGenerate.abort");
+      }
     }, 300);
 
     const onLine = (line) => {
@@ -1431,6 +1631,26 @@ function runStreamInterpJob(job) {
         });
       } else if (ev.type === "done" || ev.type === "error") {
         last = ev;
+        try {
+          if (child.stdin && !child.stdin.destroyed) child.stdin.end();
+        } catch {}
+        if (!settled && !doneTimer) {
+          doneTimer = setTimeout(() => {
+            doneTimer = null;
+            if (settled || killed || (activeGenerate && activeGenerate.abort) || (ownActiveGen && ownActiveGen.abort)) {
+              return;
+            }
+            appendConsole(
+              "[post] 流式补帧已输出 " + ev.type + " 但子进程未退出 → 强制回收子进程并继续收尾",
+            );
+            try {
+              child.kill();
+            } catch {}
+            if (child && child.pid) killPidTree(child.pid).catch(() => {});
+            finish(ev.type === "done" && ev.ok ? 0 : 1, ev.type === "done" && !!ev.ok);
+          }, POST_STREAM_DONE_EXIT_MS);
+          if (doneTimer.unref) doneTimer.unref();
+        }
       } else {
         appendConsole("[post][stream] " + t);
       }
@@ -1454,56 +1674,19 @@ function runStreamInterpJob(job) {
       }
     });
     child.on("error", (e) => {
-      clearInterval(poll);
-      if (activeGenerate && activeGenerate.nodeId === nodeId) activeGenerate.streamKill = null;
+      if (settled) return;
+      settled = true;
+      cleanup();
       reject(e);
     });
-    child.on("close", (code) => {
-      clearInterval(poll);
-      if (activeGenerate && activeGenerate.nodeId === nodeId) activeGenerate.streamKill = null;
-      if (stdoutBuf.trim()) onLine(stdoutBuf);
-      const streamCancelled =
-        killed ||
-        code === 4 ||
-        (last && last.error === "cancelled") ||
-        (activeGenerate && activeGenerate.abort);
-      if (streamCancelled) {
-        const err = new Error("cancelled");
-        err.streamCancelled = true;
-        reject(err);
-        return;
+    child.on("exit", (code) => {
+      exitCode = code;
+      if (!settled && !exitTimer) {
+        exitTimer = setTimeout(() => finish(code, false), POST_STREAM_EXIT_CLOSE_MS);
+        if (exitTimer.unref) exitTimer.unref();
       }
-      const outPath = String((last && last.output) || j.outPath || "");
-      if (code === 0 && last && last.type === "done" && last.ok && outPath && fs.existsSync(outPath)) {
-        let bytes = 0;
-        try {
-          bytes = fs.statSync(outPath).size || 0;
-        } catch {}
-        resolve({
-          path: outPath,
-          bytes,
-          frames: Number(last.frames) || 0,
-          seconds: Number(last.seconds) || 0,
-          peakRamMb: Number(last.peakRamMb) || 0,
-          peakVramMb: Number(last.peakVramMb) || 0,
-        });
-        return;
-      }
-      /* 没出成片：不留半成品（取消 / OOM / 失败都清掉；脚本自身也会尽力删一遍），
-       * 交回上层决定是降档重试还是回退图路径。 */
-      if (outPath) {
-        try {
-          if (fs.existsSync(outPath)) fs.rmSync(outPath, { force: true });
-        } catch {}
-      }
-      const msg =
-        (last && last.message) || stderrTail.trim() || "stream_interp.py 退出码 " + code;
-      const err = new Error("stream_interp_failed: " + String(msg).slice(0, 800));
-      err.code = code;
-      err.detail = String(msg).slice(0, 800);
-      err.oom = code === 3 || !!(last && last.error === "oom") || isPostOomError(msg);
-      reject(err);
     });
+    child.on("close", (code) => finish(code, false));
   });
 }
 
@@ -4632,6 +4815,43 @@ function buildPostWorkflow(params) {
   return nodes;
 }
 
+/* 后处理收尾段（释放权重 / 量显存 / 回收后端）的封顶时间。
+ * 产物落盘、全局锁与 activeGenerate 都已经放掉，这段只是「打扫战场」。
+ * 旧写法把它整段 await 在 IPC 回执之前：一旦其中任何一步卡住（4K 超分后
+ * nvidia-smi 无响应、/free 不答、taskkill 拖死），h3:postProcess 就永远不返回 →
+ * 画布上那颗超分 / 补帧节点一直停在「运行中」，而渲染层的媒体串行链正等着这个回执，
+ * 于是后面所有媒体节点全被它堵死，连点 ✕ 停止也放不出来（用户报的现场：
+ * 超分出了片、节点不结束、手动关闭照样堵）。现在给它封顶：超时只记一条日志，
+ * 回执先发，打扫继续在后台跑。 */
+const POST_TAIL_TIMEOUT_MS = 30000;
+
+/** Promise 软超时：超时不抛错、不取消，只让调用方不再等它（后续仍在后台继续）。 */
+function raceSoftTimeout(p, ms, what) {
+  const limit = Math.max(1000, Number(ms) || POST_TAIL_TIMEOUT_MS);
+  let timer = null;
+  const wait = new Promise((res) => {
+    timer = setTimeout(() => {
+      timer = null;
+      appendConsole(
+        "[post] 收尾超时（" + Math.round(limit / 1000) + "s）：" + String(what || "") +
+          " → 回执先发，收尾继续在后台跑（不影响已经落盘的产物）",
+      );
+      res(null);
+    }, limit);
+  });
+  /* 不用 unref：封顶必须真的会到点（收尾正常落地时下面会 clearTimeout） */
+  const job = Promise.resolve(p)
+    .catch(() => null)
+    .then((v) => {
+      if (timer) {
+        clearTimeout(timer);
+        timer = null;
+      }
+      return v;
+    });
+  return Promise.race([job, wait]);
+}
+
 /**
  * h3:postProcess —— 超分 / 补帧独立后处理任务。
  * 入参：{ nodeId, kind:'upscale'|'interp', sourcePath, fps, bitDepth, videoFormat,
@@ -5400,45 +5620,50 @@ async function postProcessVideo(params) {
     return { ok: false, error: err, message: err };
   } finally {
     if (memWatch) appendPostRamReport(memWatch, false);
-    /* 服务常驻：同一套后处理权重连跑就保持常驻（不卸载 / 不重载），换权重 / 失败才释放
-       —— 口径见 prepareModelSlot / finishModelUse 头部。 */
-    try {
-      const cfg = loadConfig();
-      const freePort = Number(cfg.port) || DEFAULT_PORT;
-      if (warmSlot.seq !== warmSeq0) await finishModelUse(freePort, jobOk, label);
-      appendConsole("[post] 显存处理完毕");
-      /* 内存护栏：/free 只卸模型、不清 glibc arena —— 刚这一单积下的帧张量缓存未必还回系统。
-       * 这里量一次「任务之后还剩多少」，与任务开始时那次比较：
-       * 服务守住超过一半内存 / 本机已低于硬闸 → 把后端回收掉（后台等空闲再重启，不阻塞本次回执）。
-       * 判据只认后端自己报的 fact（同口径），量不到就一条都不动。 */
-      if (!isSandbox && cfg.optRebuildOnRamHigh !== false && ramBeforeFreeGb != null) {
-        ramAfterFreeGb = (await probeComfyRamStats(freePort, { reuse: false })).free;
-        if (ramAfterFreeGb != null) {
-          const v = ramRailVerdict(ramBeforeFreeGb, ramAfterFreeGb, ramTotalGb);
-          appendConsole(
-            "[mem] 这一单结束后：可用 " +
-              (v.afterGb == null ? "?" : v.afterGb + "G") +
-              " / 共 " +
-              (v.totalGb == null ? "?" : v.totalGb + "G") +
-              " · 服务这一单守住约 " +
-              (v.keptGb == null ? "?" : v.keptGb + "G") +
-              (v.keptPct == null ? "" : "（" + v.keptPct + "% 内存）") +
-              (v.recycle ? " → 触发回收" : " → 未触发回收"),
-          );
-          if (v.recycle) {
-            await recycleBackendForRam(
-              "超分 / 补帧后服务守住 " +
-                (v.keptGb == null ? "?" : v.keptGb + "G") +
-                "（可用只剩 " +
+    /* 收尾段整段封顶（见 POST_TAIL_TIMEOUT_MS 头部）：产物已落盘、锁已放掉，
+       这里只是打扫 —— 绝不让它把回执（进而把画布节点与整条媒体串行链）拖死。 */
+    const tail = (async () => {
+      /* 服务常驻：同一套后处理权重连跑就保持常驻（不卸载 / 不重载），换权重 / 失败才释放
+         —— 口径见 prepareModelSlot / finishModelUse 头部。 */
+      try {
+        const cfg = loadConfig();
+        const freePort = Number(cfg.port) || DEFAULT_PORT;
+        if (warmSlot.seq !== warmSeq0) await finishModelUse(freePort, jobOk, label);
+        appendConsole("[post] 显存处理完毕");
+        /* 内存护栏：/free 只卸模型、不清 glibc arena —— 刚这一单积下的帧张量缓存未必还回系统。
+         * 这里量一次「任务之后还剩多少」，与任务开始时那次比较：
+         * 服务守住超过一半内存 / 本机已低于硬闸 → 把后端回收掉（后台等空闲再重启，不阻塞本次回执）。
+         * 判据只认后端自己报的 fact（同口径），量不到就一条都不动。 */
+        if (!isSandbox && cfg.optRebuildOnRamHigh !== false && ramBeforeFreeGb != null) {
+          ramAfterFreeGb = (await probeComfyRamStats(freePort, { reuse: false })).free;
+          if (ramAfterFreeGb != null) {
+            const v = ramRailVerdict(ramBeforeFreeGb, ramAfterFreeGb, ramTotalGb);
+            appendConsole(
+              "[mem] 这一单结束后：可用 " +
                 (v.afterGb == null ? "?" : v.afterGb + "G") +
-                "），重启后端把内存还给系统",
+                " / 共 " +
+                (v.totalGb == null ? "?" : v.totalGb + "G") +
+                " · 服务这一单守住约 " +
+                (v.keptGb == null ? "?" : v.keptGb + "G") +
+                (v.keptPct == null ? "" : "（" + v.keptPct + "% 内存）") +
+                (v.recycle ? " → 触发回收" : " → 未触发回收"),
             );
+            if (v.recycle) {
+              await recycleBackendForRam(
+                "超分 / 补帧后服务守住 " +
+                  (v.keptGb == null ? "?" : v.keptGb + "G") +
+                  "（可用只剩 " +
+                  (v.afterGb == null ? "?" : v.afterGb + "G") +
+                  "），重启后端把内存还给系统",
+              );
+            }
           }
         }
+      } catch (e) {
+        appendConsole("[post] free warn: " + String((e && e.message) || e));
       }
-    } catch (e) {
-      appendConsole("[post] free warn: " + String((e && e.message) || e));
-    }
+    })();
+    await raceSoftTimeout(tail, POST_TAIL_TIMEOUT_MS, kind + " 收尾（释放权重 / 量显存 / 回收后端）");
     if (hasSandboxProgress) sandboxProgressHook = null;
   }
 }
@@ -8579,6 +8804,7 @@ async function forceKillBackend(reason) {
   const why = String(reason || "release_gpu");
   appendConsole("[force-kill] " + why + " — 结束后端进程以释放显存");
   if (activeGenerate) activeGenerate.abort = true;
+  killActiveStreamJobs("force_kill:" + why);
   destroyActiveGenerateReq();
   clearLock();
   activeGenerate = null;
@@ -8623,6 +8849,7 @@ function vramHooks() {
       const port = curPort();
       appendConsole("[vram] 释放 ComfyUI 显存（" + String(reason || "release") + "）：中断残留 + 卸载全部模型，服务保留");
       if (activeGenerate) activeGenerate.abort = true;
+      killActiveStreamJobs("vram_soft");
       destroyActiveGenerateReq();
       await interruptComfy(port, "");
       await comfyFreeModels(port);
@@ -8661,11 +8888,17 @@ function cancelGenerate(nodeId) {
     activeGenerate.abort = true;
     promptId = activeGenerate.promptId || "";
     nid = nid || activeGenerate.nodeId || "";
+    if (typeof activeGenerate.streamKill === "function") {
+      try {
+        activeGenerate.streamKill("user_cancel");
+      } catch {}
+    }
     interruptComfy(port, promptId).catch(() => {});
     destroyActiveGenerateReq();
   } else {
     interruptComfy(port, "").catch(() => {});
   }
+  killActiveStreamJobs("user_cancel", nodeId || "");
   releaseLock(nodeId);
   setTimeout(() => {
     forceKillBackend("user_cancel").catch(() => {});

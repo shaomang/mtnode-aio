@@ -23,14 +23,15 @@
 import crypto from "node:crypto";
 
 /** 可评论的对象类型（对外 targetKind 枚举唯一出口）。 */
-export const COMMENT_TARGET_KINDS = Object.freeze(["template", "workflow", "skill", "app", "forum_topic", "forum_reply"]);
-/** 只有这三类**条目评论**能打分（论坛话题 / 回复不参与评分）。 */
-export const RATING_TARGET_KINDS = Object.freeze(["template", "workflow", "skill", "app"]);
+export const COMMENT_TARGET_KINDS = Object.freeze(["template", "workflow", "skill", "app", "showcase", "forum_topic", "forum_reply"]);
+/** 只有这四类**条目评论**能打分（论坛话题 / 回复不参与评分）。 */
+export const RATING_TARGET_KINDS = Object.freeze(["template", "workflow", "skill", "app", "showcase"]);
 export const COMMENT_TARGET_LABELS = Object.freeze({
   template: "模板",
   workflow: "工作流",
   skill: "技能",
   app: "应用",
+  showcase: "展示区作品",
   forum_topic: "论坛话题",
   forum_reply: "论坛回复",
 });
@@ -95,6 +96,7 @@ export function createComments(deps) {
    *  缺省（老宿主 / 纯函数冒烟）时退回本轮之前的口径：整族共用一池评论与评分（行为逐字不变）。 */
   const branch = d.branch && typeof d.branch.trunkOwnerOf === "function" ? d.branch : null;
   const branchOwnerOf = branch && typeof branch.ownerOf === "function" ? branch.ownerOf : null;
+  const getShowcaseById = typeof d.getShowcaseById === "function" ? d.getShowcaseById : null;
 
   function comments() {
     if (!Array.isArray(db.comments)) db.comments = [];
@@ -213,6 +215,9 @@ export function createComments(deps) {
       const hint = String(ownerHint == null ? "" : ownerHint).trim();
       const uid = hint && branchOwnerOf ? String(branchOwnerOf(id, hint) || "").trim() : "";
       rec = (uid && list.find((x) => String(x.userId) === uid)) || list[0] || null;
+    } else if (kind === "showcase") {
+      const sc = getShowcaseById ? getShowcaseById(id) : null;
+      rec = sc ? { id: sc.id, title: sc.title, userId: sc.authorId || sc.userId || "" } : null;
     } else if (kind === "forum_topic") rec = (db.forumTopics || []).find((x) => x && x.id === id) || null;
     else if (kind === "forum_reply") rec = (db.forumReplies || []).find((x) => x && x.id === id) || null;
     if (!rec) return err("COMMENT_TARGET_NOT_FOUND", "评论对象不存在");

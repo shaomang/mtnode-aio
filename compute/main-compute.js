@@ -676,7 +676,12 @@ function shutdownCompute() {
   }
 }
 
+function getP2pManager() {
+  return inst ? inst.p2p : null;
+}
+
 module.exports = {
   registerComputeIpc,
   shutdownCompute,
+  getP2pManager,
 };

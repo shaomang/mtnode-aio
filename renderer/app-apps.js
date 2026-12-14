@@ -3830,6 +3830,9 @@ function openAppsHub(nav) {
     return null;
   }
   if (nav && APPS_NAV.some((n) => n[0] === nav)) APPS_ST.nav = nav;
+  if (window.MTShowcase && typeof window.MTShowcase.close === "function") {
+    try { window.MTShowcase.close(); } catch (_) {}
+  }
   const host = appsHubEnsure();
   appsHubPreOpenCleanup();
   APPS_HUB_OPEN = true;

@@ -11593,8 +11593,8 @@
       "x2 ratio (output magnified 2× only · faster, lighter on VRAM)",
     "输出相对源视频放大的倍数：x2 = 长宽各翻一倍（更快更省显存）；x4 = Real-ESRGAN 原生倍率；逐帧分块流式下倍率不再受内存限制":
       "How much the source is magnified: x2 doubles width and height (faster, lighter on VRAM); x4 is the Real-ESRGAN native ratio; with per-frame tiled streaming the ratio is no longer limited by system RAM",
-    "输出长边像素上限（1280–7680）；逐帧分块流式下不再受内存限制；x2 倍率时还会被「源长边 × 2」封顶，源分辨率未知时不缩放":
-      "Output long-side cap in pixels (1280–7680); per-frame tiled streaming no longer limits it by system RAM; with the x2 ratio it is additionally capped at source long side × 2, and no scaling is added when the source size is unknown",
+    "输出长边像素上限（1280–7680，默认 1920）；逐帧分块流式下不再受内存限制；x2 倍率时还会被「源长边 × 2」封顶，源分辨率未知时不缩放":
+      "Output long-side cap in pixels (1280–7680, default 1920); per-frame tiled streaming no longer limits it by system RAM; with the x2 ratio it is additionally capped at source long side × 2, and no scaling is added when the source size is unknown",
     "补帧倍率 / 精度 / 逐帧流式":
       "Interpolation multiplier / precision / per-frame streaming",
     "超分": "Upscale",
@@ -11609,8 +11609,8 @@
       "Frames handed to the upscale model per call; keep 1 on the low-VRAM safe profile (the stream path is per-frame anyway; this only affects the graph fallback)",
     "24G 安全档": "24G safe profile",
     "低显存安全档（强制逐帧）": "Low-VRAM safe profile (force one frame at a time)",
-    "分块 fp16 省显存，16G 机器也能跑 15 秒片；关闭后按 per_batch 批量，更快但更吃显存":
-      "Tiled fp16 keeps VRAM low — a 16 GB machine can handle a 15-second clip; turning it off batches by per_batch (faster, hungrier)",
+    "默认关闭：按 per_batch 批量跑，更快；显存吃紧时打开 = 分块 fp16 强制逐帧，16G 机器也能跑 15 秒片":
+      "Off by default: batches by per_batch (faster); turn it on when VRAM is tight — tiled fp16, forced per-frame, so a 16 GB machine can handle a 15-second clip",
     "分块 tile（像素）": "Tile (px)",
     "Real-ESRGAN x2plus（原生 x2 · 默认推荐）": "Real-ESRGAN x2plus (native x2 · recommended)",
     "Real-ESRGAN x4plus（通用 x4）": "Real-ESRGAN x4plus (general x4)",
@@ -16845,10 +16845,22 @@
     "视频生成（云端服务商 · HappyWan / MAGI-2）": "Video Generate (Cloud · HappyWan / MAGI-2)",
     "视频生成（云端服务商 · HappyWan / MAGI-2 / 自定义）": "Video Generate (Cloud · HappyWan / MAGI-2 / Custom)",
     "千问 HappyWan（视频生成 · 阿里云百炼）": "Qwen HappyWan (Video · Alibaba DashScope)",
+    "视频 · 千问 HappyWan（DashScope 原生接口）": "Video · Qwen HappyWan (native DashScope API)",
     "Sand.ai MAGI-2（视频生成 · 原生 V2 + 首尾帧 Ark）": "Sand.ai MAGI-2 (Video · Native V2 + Ark)",
     "自定义视频 API（异步 / 同步端点）": "Custom Video API (Async / Sync Endpoint)",
     "视频模型 · 内置预设": "Video Models · Built-in Presets",
     "内置预设：": "Built-in Presets:",
+    "服务通道": "Service Channel",
+    "千问 · 按量付费": "Qwen · Pay-as-you-go",
+    "千问 · Token Plan": "Qwen · Token Plan",
+    "阿里云百炼 · 公网": "Alibaba DashScope · Public",
+    "自定义地址（自行填写 Base URL）": "Custom endpoint (enter Base URL yourself)",
+    "这条通道的地址由内置配置提供，无需手填": "This channel's endpoint is built in — no need to fill it in",
+    "千问只提供一种原生视频接口，按量付费与 Token Plan 只是计费通道不同、协议完全一样：二选一即可，地址自动配好，不用手填。自定义留给自己搭的代理或网关。":
+      "Qwen exposes one native video API: Pay-as-you-go and Token Plan are just two billing channels over the identical protocol — pick either one, the endpoint is filled in for you. Use Custom only for your own proxy or gateway.",
+    "千问的按量付费与 Token Plan 是同一个原生视频接口的两种计费通道，二选一即可；地址自动配好，不用手填。只有在用自建代理 / 网关时才选「自定义地址」。":
+      "Pay-as-you-go and Token Plan are two billing channels of the same native video API — pick either one; the endpoint is auto-filled. Choose Custom only for a self-hosted proxy / gateway.",
+    "服务通道说明": "Service channel",
     "HappyWan（千问视频）": "HappyWan (Qwen Video)",
     "MAGI-2（国内站）": "MAGI-2 (CN)",
     "MAGI-2（国际站）": "MAGI-2 (Global)",

@@ -925,6 +925,9 @@ class Canceller:
     def cancelled(self) -> bool:
         return bool(self.state["cancel"])
 
+    def stop(self) -> None:
+        self._stop.set()
+
 
 def _emit(obj: dict) -> None:
     sys.stdout.write(json.dumps(obj, ensure_ascii=False) + "\n")
@@ -1142,6 +1145,7 @@ def run_stream(args: argparse.Namespace) -> dict:
             except Exception:
                 pass
     finally:
+        cancel.stop()
         try:
             vin.close()
         except Exception:
@@ -1478,4 +1482,10 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    _code = main()
+    try:
+        sys.stdout.flush()
+        sys.stderr.flush()
+    except Exception:
+        pass
+    os._exit(int(_code))

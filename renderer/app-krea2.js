@@ -10,7 +10,7 @@
  *
  * 特色能力：
  *   · 四档内置原生工作流：Turbo 快出 / Hires 二阶段高清精修 / RAW 40步精绘 / Style Reference 参考引导
- *   · 多 LoRA 堆叠（≤5 个）+ 一键风格预设 + 自动触发词注入 + 缺 LoRA 窗内一键下载
+ *   · 多 LoRA 堆叠（≤8 个）+ 一键风格预设 + 自动触发词注入 + 缺 LoRA 窗内一键下载
  *   · 算力共享直连（点亮「云」按钮时自动携带 loras 清单匹配云端有对应 LoRA 的节点）
  */
 
@@ -36,7 +36,7 @@ const KREA2_TIERS = {
 };
 const KREA2_DEFAULT_TIER = "1mp";
 const KREA2_MAX_REFS = 3;
-const KREA2_MAX_LORAS = 5;
+const KREA2_MAX_LORAS = 8;
 
 const KREA2_MATTE_HEAD = "\n\n[[MTNODE-MATTE-PASS]]";
 const KREA2_MATTE_TAIL = "[[/MTNODE-MATTE-PASS]]";
@@ -173,6 +173,27 @@ const KREA2_FALLBACK_PRESETS = [
     promptEnhance: false,
     loras: [
       { name: "luminous-anime-film-comfy.safetensors", strength: 0.8, autoTrigger: true },
+    ],
+  },
+  {
+    id: "aurora_dream_cinema",
+    label: "库B · 极光梦幻电影感",
+    desc: "6 组多 LoRA 电影感极光梦幻预设（总权重 2.80）：AURORAL-1.1 (0.45) + zidiusArt Melancholy (0.40) + Cinematic Movie Still (0.50) + Cc-MJ 影视柔光 (0.45) + Afterlight (0.40) + TJFilm V2 (0.60)",
+    workflowMode: "turbo",
+    precision: "turbo_int8",
+    hiresScale: 1.5,
+    hiresDenoise: 0.42,
+    hiresSteps: 6,
+    steps: 8,
+    cfg: 1.0,
+    promptEnhance: false,
+    loras: [
+      { name: "krea2_auroraNostalgia-AURORAL-1.1.safetensors", strength: 0.45, autoTrigger: false },
+      { name: "Krea_2_zidiusArt_Melancholy.safetensors", strength: 0.4, autoTrigger: false },
+      { name: "cinematic_movie_still_krea2.safetensors", strength: 0.5, autoTrigger: false },
+      { name: "krea2-Cc-MJ-影视柔光.safetensors", strength: 0.45, autoTrigger: false },
+      { name: "krea2_Afterlight(0.2-1.2)_v1.safetensors", strength: 0.4, autoTrigger: false },
+      { name: "TJFilmStyleKrea2_V2.safetensors", strength: 0.6, autoTrigger: false },
     ],
   },
 ];
@@ -1053,7 +1074,7 @@ function appendKrea2LoraAndPresetBuilder(ctx, node) {
   ctx.append(presetBox);
 
   /* ── 多 LoRA 堆叠器 ── */
-  ctx.section(I18n.t("LoRA 组合堆叠（最多 5 个 · 自动注入触发词）"));
+  ctx.section(I18n.t("LoRA 组合堆叠（最多 8 个 · 自动注入触发词）"));
   const loraHost = document.createElement("div");
   loraHost.style.cssText = "display:flex;flex-direction:column;gap:8px;";
   const loraBar = document.createElement("div");

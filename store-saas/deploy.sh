@@ -6,6 +6,8 @@ mkdir -p /opt/mtnode-store/data/files /opt/mtnode-store/data/skills /opt/mtnode-
 mkdir -p /opt/mtnode-store/data/apps /opt/mtnode-store/data/app-icons
 # 应用封面缩略图缓存（卡片 16:9 背景图）：首次请求时由 thumb.mjs 现生成落这里
 mkdir -p /opt/mtnode-store/data/app-thumbs
+# 展示区（元信息 + 低清缩略图，绝不存大文件）
+mkdir -p /opt/mtnode-store/data/showcase/thumbs
 mkdir -p /var/www/mtnode/plugins
 mkdir -p /var/www/mtnode/apps/icons
 install -m 644 "$SRC/server.mjs" /opt/mtnode-store/server.mjs
@@ -48,6 +50,9 @@ install -m 644 "$SRC/thumb.mjs" /opt/mtnode-store/thumb.mjs
 install -m 644 "$SRC/compute-bridge.mjs" /opt/mtnode-store/compute-bridge.mjs
 install -m 644 "$SRC/compute-oss.mjs" /opt/mtnode-store/compute-oss.mjs
 install -m 644 "$SRC/compute-pricing.mjs" /opt/mtnode-store/compute-pricing.mjs
+# 展示区（元信息 + 低清缩略图 + P2P Tracker 信令）：被 server.mjs import
+install -m 644 "$SRC/showcase.mjs" /opt/mtnode-store/showcase.mjs
+install -m 644 "$SRC/showcase-p2p.mjs" /opt/mtnode-store/showcase-p2p.mjs
 # 管理台（独立界面，站点不设入口，仅微信扫码 + 白名单账号可登录）：
 #   · /opt/mtnode-store/admin  → 服务自身 GET /admin/ 用（本机 curl 自检与兜底）
 #   · /var/www/mtnode/admin    → nginx 静态目录，对外走 https://mt-agent.com/mtnode/admin/
@@ -137,9 +142,8 @@ systemctl daemon-reload
 systemctl enable mtnode-store
 systemctl restart mtnode-store
 systemctl reload nginx
-# 重启后端口不是立刻就绪（实测要 ~13s：Tablestore 拉全量 users/sessions/identities），
-# 只 sleep 0.8 会让 curl 报 (7)、自检行整条变空/假失败 —— 这里静默轮询等它监听，最多 30s。
-for _i in $(seq 1 60); do
+# 重启后端口不是立刻就绪（实测 Tablestore 冷启拉取约 30-35s），这里静默轮询等它监听，最多 75s。
+for _i in $(seq 1 150); do
   if curl -s -o /dev/null http://127.0.0.1:8787/api/health 2>/dev/null; then break; fi
   sleep 0.5
 done
@@ -349,3 +353,8 @@ _env_has() {
   if [ -f /etc/mtnode-store.env ] && grep -q "^$1=" /etc/mtnode-store.env; then printf '✓'; else printf '✗'; fi
 }
 echo "relay-env: DEEPSEEK_KEY=$(_env_has MTNODE_RELAY_DEEPSEEK_KEY) IMAGE_KEY=$(_env_has MTNODE_RELAY_IMAGE_KEY)（✗ 时对应通道回 503 relay_not_configured：补 /etc/mtnode-store.env 后重启本服务）"
+# 展示区自检：facets / items / p2p stats 必须 200，quota 未登录必须 401
+echo "showcase-facets: $(code $BASE/mtnode/store-api/api/showcase/facets)"
+echo "showcase-items: $(code $BASE/mtnode/store-api/api/showcase/items)"
+echo "showcase-p2p-stats: $(code $BASE/mtnode/store-api/api/showcase/p2p/stats)"
+echo "showcase-quota-anon: $(code $BASE/mtnode/store-api/api/showcase/quota)"

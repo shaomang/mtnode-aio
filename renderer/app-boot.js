@@ -1168,6 +1168,11 @@ async function init() {
   /* 旧版把商店 / 论坛会话存在 S.config.storeAuth 里，现已统一到主进程 auth-store
      （启动时一次性迁移，见 main.js migrateLegacyStoreAuth）；这里只清掉内存残留。 */
   if (S.config) S.config.storeAuth = null;
+  try {
+    if (window.MTTopbarConfig && typeof window.MTTopbarConfig.apply === "function") {
+      window.MTTopbarConfig.apply();
+    }
+  } catch (_) {}
   if (window.api && window.api.onLlamaProviderSynced) {
     window.api.onLlamaProviderSynced(async () => {
       if (!S.config) return;
@@ -1618,6 +1623,13 @@ async function init() {
   $("#btnRenameWf").onclick = renameWorkflowDialog;
   $("#btnExport").onclick = exportWorkflowDialog;
   if ($("#btnStore")) $("#btnStore").onclick = openTemplateStore;
+  if ($("#btnShowcase")) {
+    $("#btnShowcase").onclick = () => {
+      if (window.MTShowcase && typeof window.MTShowcase.toggle === "function") {
+        window.MTShowcase.toggle();
+      }
+    };
+  }
   if ($("#btnForum") && window.api && window.api.forumOpen) {
     $("#btnForum").onclick = async () => {
       const r = await window.api.forumOpen();
@@ -2408,6 +2420,16 @@ async function init() {
       console.warn("[canvas-dock] mount failed", e);
     }
   }
+  try {
+    if (window.MTTopbarConfig && typeof window.MTTopbarConfig.apply === "function") {
+      window.MTTopbarConfig.apply();
+    }
+  } catch (_) {}
+  try {
+    if (window.MTShowcase && typeof window.MTShowcase.restoreOnBoot === "function") {
+      window.MTShowcase.restoreOnBoot();
+    }
+  } catch (_) {}
 }
 
 init();

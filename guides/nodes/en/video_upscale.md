@@ -10,11 +10,11 @@ Right-click the canvas → **Process Node › Video generation › Video upscale
 
 ## Settings
 - Change them in the **⚙ Settings** window opened from the node header.
-- **Upscale ratio**: x4 (default) / x2 (faster); the ratio caps the output: output = min(target long side, source long side × ratio)
-- **Upscale model**: `RealESRGAN_x4plus.pth` (default) / `RealESRGAN_x2plus.pth`; with the x2 ratio a native x2 weight is preferred when installed
-- **Target long side (px)**: 1280–7680 (default 3840 = 4K), a cap on the output long side
-- **Tile (px)**: 0–1024 (default 512), 0 = backend default 512; VRAM depends only on it, and 512 suits a 16 GB machine
-- **Frame batch per_batch**: default 1 · **Low-VRAM safe profile (force one frame at a time)**: on by default (tiled fp16)
+- **Upscale ratio**: x2 (default, faster and lighter) / x4 (best quality); the ratio caps the output: output = min(target long side, source long side × ratio)
+- **Upscale model**: `RealESRGAN_x2plus.pth` (default, native x2) / `RealESRGAN_x4plus.pth` (general x4); with the x2 ratio a native x2 weight is preferred when installed
+- **Target long side (px)**: 1280–7680 (default 1920), a cap on the output long side
+- **Tile (px)**: 0–2048 (default 0), 0 = auto full-frame / batching by free VRAM; set 256/512 to force tiling
+- **Frame batch per_batch**: default 1 · **Low-VRAM safe profile (force one frame at a time)**: off by default (turn it on when VRAM is tight: tiled fp16, forced per-frame)
 - **Roll count**: 1–10; multiple runs save as `#1`, `#2` … · **Output path**: may stay empty once a Save node is wired
 
 ## Notes

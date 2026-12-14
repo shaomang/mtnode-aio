@@ -8876,10 +8876,11 @@ function notifyDsKeyNeeded(reason) {
 
 function checkProvider(provider) {
   if (!provider) throw new Error(I18n.t("未配置服务商"));
-  const hasHappywanWs =
-    String(provider.type || "") === "video_happywan" &&
-    !!String(provider.workspaceId || "").trim();
-  if (!String(provider.baseUrl || "").trim() && !hasHappywanWs)
+  /* HappyWan 的接口地址有内置通道兜底（按量付费 / Token Plan / 百炼公网，见 video-api.js
+     的 HAPPYWAN_CHANNELS）：用户不需要手填，所以这里不再拿「没填 Base URL」挡人；
+     真连不上时由上游给出 401/404 这类可读的错，比一句「未配置接口地址」有用得多。 */
+  const isHappywan = String(provider.type || "") === "video_happywan";
+  if (!isHappywan && !String(provider.baseUrl || "").trim())
     throw new Error(I18n.t("未配置接口地址（设置 · API/配置）"));
   /* 中转服务（账号托管）：配置里只有占位串，真凭据是账号登录 token。
      余额耗尽（relay.blocked）在这里就给出可执行的错，别等上游回 402。 */
@@ -8959,6 +8960,8 @@ async function apiCall({
   timeoutConnect,
   timeoutHeader,
   timeoutChunk,
+  /* 断点续联：已存在的云端视频任务号（目前只有 HappyWan），带上即跳过提交、只接着轮询 */
+  resumeTaskId,
   /* purpose：调用方给这次请求打的用途标记（只认 "fim" = 输入补全 —— 主进程据此
      给「费用报告」记账，见 fimUsageTrack 的文件头；其余值一概不记账）。 */
   purpose,
@@ -8988,6 +8991,7 @@ async function apiCall({
         outName,
         nodeId,
         abKey,
+        resumeTaskId,
       },
       {
         assetsDirForWf: (id) => assetDir(id || "default"),
@@ -9462,6 +9466,23 @@ ipcMain.handle("api:call", async (e, spec) => {
       hint: (err && err.hint) || "",
       submitUncertain: !!(err && err.submitUncertain),
     };
+  }
+});
+
+/* ---------------- 云端视频任务列表（断点续联） ----------------
+   应用意外退出后本地轮询状态没了，但云端任务还在跑（task_id 24 小时内可查）。
+   这里按账号列出最近的任务，渲染层弹窗让用户挑一条，再带着 task_id 走同一个 api:call
+   接着轮询（见 video-api.js 的 resumeTaskId 分支）。目前只支持 HappyWan。 */
+ipcMain.handle("video:tasks", async (e, p) => {
+  try {
+    const prov = (p && p.provider) || {};
+    if (String(prov.type || "") !== "video_happywan") {
+      return { ok: false, error: "断点续联目前只支持 HappyWan 服务商" };
+    }
+    checkProvider(prov);
+    return await videoApi.listHappywanTasks(prov, providerAuthKey(prov), p || {});
+  } catch (err) {
+    return { ok: false, error: (err && err.message) || String(err) };
   }
 });
 
@@ -12033,6 +12054,22 @@ app.whenReady().then(() => {
     gpuExecFile: require("./gpu-poll.js").gpuExecFile,
     log: (line) => errLog(String(line || "")),
   });
+  /* 社区作品与参数展示区（全屏持久化 + 混合分级 P2P 静默分享）：复用 authStore、storeRequest 与共享 WebRTC 桥 */
+  require("./showcase/main-showcase.js").registerShowcaseIpc({
+    getDataDir: DATA,
+    getMainWin: () => mainWin,
+    getAuth: () => {
+      try {
+        const cur = authStore.load();
+        return { serverUrl: STORE_BASE, token: (cur && cur.token) || "" };
+      } catch {
+        return { serverUrl: STORE_BASE, token: "" };
+      }
+    },
+    storeRequest,
+    getP2pManager: () => require("./compute/main-compute.js").getP2pManager(),
+    log: (line) => errLog(String(line || "")),
+  });
   /* ── 本地模型显存释放（local-model-vram.js）─────────────────────────────
      把各后端宿主登记的释放回调收进**一张表**：画布本地模型节点 / 应用出图入口走
      「运行前先释放别人的、收尾再释放自己的」，顶栏那枚按钮也走同一张表。
@@ -12286,6 +12323,7 @@ app.on("before-quit", (ev) => {
   try { shutdownMossImageUiOnly(); } catch {}
   try { comfyConsoleHost.shutdownAllConsoles(); } catch {}
   try { require("./compute/main-compute.js").shutdownCompute(); } catch {}
+  try { require("./showcase/main-showcase.js").shutdownShowcase(); } catch {}
   /* 会话追加段（delta）：退出前整份压回基线（<id>.jsonl → <id>.json 并删追加段）。
      幂等：没有追加段的会话一个字节都不动；压缩本身是「先原子写基线、再删追加段」，
      崩在中间也不会重复贴（基线的 _deltaVer 兜底）。 */

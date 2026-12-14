@@ -143,6 +143,197 @@ async function runVideoProcOnce(node, spec) {
   }
 }
 
+/* ═══════════ 断点续联（云端视频 · 目前只有 HappyWan）═══════════════════════
+   应用意外退出后，本地轮询状态没了，但云端任务还在跑（task_id 24 小时内可查）。
+   这里用 tasks API 列出该账号最近的任务，由用户挑一条，然后带着 task_id 接着轮询并
+   取回成片 —— 不重新提交、不重传素材、不重复计费（主进程见 video-api.js 的
+   resumeTaskId 分支）。走的是同一个 playNode，所以状态行 / 输出 / 下游级联全同口径。 */
+function videoResumeProviderOf(node) {
+  const id = String((node && node.providerId) || "");
+  const list = (S.config && S.config.providers) || [];
+  return list.find((p) => p && p.id === id) || null;
+}
+
+function videoResumeSupported(node) {
+  const p = videoResumeProviderOf(node);
+  return !!p && String(p.type || "") === "video_happywan";
+}
+
+async function videoResumeRun(node, taskId) {
+  const id = String(taskId || "").trim();
+  if (!node || !id) return;
+  node._resumeTaskId = id;
+  node.error = "";
+  node._videoStatusText = I18n.t("断点续联：接着轮询 ") + id;
+  try {
+    /* quiet：不弹「已自动执行上游节点」之类的提示，也不为了续联去重跑上游（会白花钱） */
+    await playNode(node, true);
+  } catch (e) {
+    node.error = String((e && e.message) || e);
+  } finally {
+    delete node._resumeTaskId;
+    if (typeof renderCanvas === "function") renderCanvas();
+    if (typeof scheduleSave === "function") scheduleSave();
+  }
+  if (node.error) toast(I18n.t("断点续联失败：") + node.error, "err");
+  else toast(I18n.t("已接回任务 ") + id, "ok");
+}
+
+/* 断点续联窗：列出账号最近 24 小时的云端任务（task_id / 状态 / 模型 / 提交时间），
+   挑一条接着轮询；也允许直接粘贴 task_id（节点上记过的那一条会单独提一行）。 */
+async function videoResumeDialog(node) {
+  if (!node) return;
+  if (!videoResumeSupported(node)) {
+    toast(I18n.t("断点续联目前只支持 HappyWan 服务商"), "warn");
+    return;
+  }
+  if (typeof openOverlay !== "function") return;
+  openOverlay(I18n.t("断点续联 · 选择要接回的视频任务"), { persistent: true });
+  const body = document.getElementById("ovBody");
+  const foot = document.getElementById("ovFoot");
+  if (!body || !foot) return;
+  body.innerHTML = "";
+  foot.innerHTML = "";
+
+  const wrap = document.createElement("div");
+  wrap.style.cssText = "display:flex;flex-direction:column;gap:10px;font-size:13px";
+  body.appendChild(wrap);
+  const hint = document.createElement("div");
+  hint.style.cssText = "opacity:.85;line-height:1.6";
+  hint.textContent = I18n.t(
+    "应用意外退出后云端任务仍在跑（task_id 可查 24 小时）。选一条接着轮询并取回成片 —— 不会重新提交、不会重复计费。",
+  );
+  wrap.appendChild(hint);
+
+  /* 上次记录过的任务号：崩溃前随进度钉在节点上的那一颗，一键接回 */
+  if (node.lastVideoTaskId) {
+    const last = document.createElement("div");
+    last.style.cssText =
+      "display:flex;align-items:center;gap:8px;padding:6px 8px;border:1px dashed #8886;border-radius:6px";
+    const lab = document.createElement("div");
+    lab.style.cssText = "flex:1;min-width:0;font-size:12px";
+    lab.textContent = I18n.t("上次记录的任务：") + String(node.lastVideoTaskId);
+    last.appendChild(lab);
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "mini";
+    b.textContent = I18n.t("接回这条");
+    b.onclick = () => {
+      if (typeof closeOverlay === "function") closeOverlay();
+      videoResumeRun(node, node.lastVideoTaskId);
+    };
+    last.appendChild(b);
+    wrap.appendChild(last);
+  }
+
+  const list = document.createElement("div");
+  list.style.cssText =
+    "display:flex;flex-direction:column;gap:6px;max-height:46vh;overflow:auto";
+  wrap.appendChild(list);
+
+  /* 手动粘 task_id（列表里没有 / 想接更早的一条时用） */
+  const manual = document.createElement("div");
+  manual.style.cssText = "display:flex;gap:8px;align-items:center";
+  const inp = document.createElement("input");
+  inp.type = "text";
+  inp.placeholder = I18n.t("或直接粘贴 task_id…");
+  inp.style.cssText =
+    "flex:1;min-width:0;padding:4px 6px;border-radius:4px;border:1px solid #8886;background:transparent;color:inherit";
+  inp.spellcheck = false;
+  const goBtn = document.createElement("button");
+  goBtn.type = "button";
+  goBtn.className = "mini primary";
+  goBtn.textContent = I18n.t("接回");
+  goBtn.onclick = () => {
+    const id = String(inp.value || "").trim();
+    if (!id) {
+      inp.focus();
+      return;
+    }
+    if (typeof closeOverlay === "function") closeOverlay();
+    videoResumeRun(node, id);
+  };
+  manual.appendChild(inp);
+  manual.appendChild(goBtn);
+  wrap.appendChild(manual);
+
+  const paint = async () => {
+    list.textContent = I18n.t("正在读取任务列表…");
+    let r = null;
+    try {
+      r = await window.api.videoListTasks({
+        provider: videoResumeProviderOf(node),
+        pageNo: 1,
+        pageSize: 20,
+      });
+    } catch (e) {
+      r = { ok: false, error: String((e && e.message) || e) };
+    }
+    if (!r || !r.ok) {
+      list.textContent =
+        I18n.t("读取任务列表失败：") + ((r && r.error) || I18n.t("未知错误"));
+      return;
+    }
+    const tasks = Array.isArray(r.tasks) ? r.tasks : [];
+    if (!tasks.length) {
+      list.textContent = I18n.t("最近 24 小时没有可接回的任务");
+      return;
+    }
+    list.innerHTML = "";
+    for (const t of tasks) {
+      const row = document.createElement("div");
+      row.style.cssText =
+        "display:flex;align-items:center;gap:8px;padding:6px 8px;border:1px solid #8884;border-radius:6px";
+      const info = document.createElement("div");
+      info.style.cssText = "flex:1;min-width:0";
+      const l1 = document.createElement("div");
+      l1.style.cssText =
+        "font-family:ui-monospace,monospace;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis";
+      l1.textContent = t.taskId;
+      l1.title = t.taskId;
+      const l2 = document.createElement("div");
+      l2.style.cssText = "font-size:11px;opacity:.7";
+      l2.textContent = [
+        t.status,
+        t.model,
+        t.createdAt ? new Date(t.createdAt).toLocaleString() : "",
+      ]
+        .filter(Boolean)
+        .join(" · ");
+      info.appendChild(l1);
+      info.appendChild(l2);
+      row.appendChild(info);
+      const pick = document.createElement("button");
+      pick.type = "button";
+      pick.className = "mini primary";
+      pick.textContent =
+        t.status === "SUCCEEDED" ? I18n.t("取回成片") : I18n.t("接着轮询");
+      pick.onclick = () => {
+        if (typeof closeOverlay === "function") closeOverlay();
+        videoResumeRun(node, t.taskId);
+      };
+      row.appendChild(pick);
+      list.appendChild(row);
+    }
+  };
+
+  const mkFoot = (label, fn) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "mini";
+    b.textContent = label;
+    b.onclick = fn;
+    foot.appendChild(b);
+    return b;
+  };
+  mkFoot(I18n.t("刷新列表"), () => void paint());
+  mkFoot(I18n.t("关闭"), () => {
+    if (typeof closeOverlay === "function") closeOverlay();
+  });
+
+  await paint();
+}
+
 function buildSpec(node, prov, idx, skillWrap) {
   /* 图像参数（quality / background / 蒙版）先归一，旧画布缺字段也拿得到确定值 */
   if (node.kind === "proc_image" && typeof normalizeImgParams === "function")
@@ -248,6 +439,8 @@ function buildSpec(node, prov, idx, skillWrap) {
     out.videos = dedupeMediaPaths(videos);
     out.audios = dedupeMediaPaths(audios);
     out.videoOpts = videoSpecOptsOf(node);
+    /* 断点续联（见 videoResumeRun）：临时挂在运行态上，跑完就摘，不落画布 */
+    if (node._resumeTaskId) out.resumeTaskId = String(node._resumeTaskId);
   }
   return out;
 }
@@ -979,6 +1172,7 @@ function buildSpecAgg(node, prov, skillWrap) {
     out.videos = dedupeMediaPaths(videos);
     out.audios = dedupeMediaPaths(audios);
     out.videoOpts = videoSpecOptsOf(node);
+    if (node._resumeTaskId) out.resumeTaskId = String(node._resumeTaskId);
   }
   return out;
 }
@@ -2666,12 +2860,22 @@ async function pumpNetRecvMessage(m) {
   for (const node of hits) await fireNetRecvControl(node);
 }
 
+/* 媒体串行槽位内推迟控制出边：槽位尚未释放时若 await fireControlOutgoing，
+   下游也是媒体节点的话就会进同一条 _mediaGenChain 等上游放槽 → 死锁。
+   由 runMediaGenSerial 在槽位彻底放行之后再统一触发，云端并发不进此表。 */
+const mediaSerialDeferredCtrl = new Map(); /* nodeId -> Array<{ outIdx, seen }> */
+
 /* 从某节点的指定输出端子触发下游可控制运行节点（控制线语义；seen 防环） */
 async function fireControlOutgoing(node, outIdx, seen) {
   if (!node) return;
   /* 已被「停止 / 全部终止」的节点不再驱动下游控制线
      （终止后队列自己长出任务，就是这么来的） */
   if (runBatchStopped(node)) return;
+  const deferQ = node && node.id ? mediaSerialDeferredCtrl.get(String(node.id)) : null;
+  if (deferQ) {
+    deferQ.push({ outIdx, seen: new Set(seen || []) });
+    return;
+  }
   const s2 = new Set(seen || []);
   s2.add(node.id);
   const wires = execOutWires(node, outIdx);
@@ -3056,6 +3260,10 @@ function settleStuckMediaRun(node, reason, ranAt0) {
   clearGhostRunningNode(node, reason || "后端已收尾但回执未到");
   stopMediaBackendRunWatcher(node.id);
   stopMediaBackendProbe(node.id);
+  /* 后端已经收尾、回执还可能永远不来：把串行链的槽位一并放掉，
+     否则它占着槽位，后面的媒体节点会一直「排队等待中」（见 mediaSlotGates）。 */
+  if (typeof releaseMediaChainSlot === "function")
+    releaseMediaChainSlot(node.id, reason || "后端已收尾但回执未到");
   mediaStatusTextSet(
     node,
     fresh
@@ -8906,14 +9114,15 @@ function buildVideoPostRunParams(node, ctx) {
       model: videoUpscaleModelValue(node.model),
       /* 倍率 2 / 4：默认 2 = 输出只放大 2 倍（原生 x2 权重算力更低、速度更快） */
       scale: Number(node.scale) === 4 ? 4 : 2,
-      targetLongSide: Number(node.targetLongSide) || 3840,
+      targetLongSide: Number(node.targetLongSide) || 1920,
       perBatch: Number(node.perBatch) || 1,
       tile: Number(node.tile) || 0,
       /* 流式 / 图选路：默认逐帧分块流式；显式 graph 才走旧 ComfyUI 图链 */
       engine: node.engine === "graph" ? "graph" : "stream",
       /* 只透传节点显式存过的精度，空串表示「交给宿主按 lowVram / 显存决定」 */
       precision: node.precision === "fp16" || node.precision === "fp32" ? node.precision : "",
-      lowVram: node.lowVram !== false,
+      /* 低显存安全档默认关：节点没存过就当关（只有显式 true 才开） */
+      lowVram: node.lowVram === true,
     },
     interp: {
       multiplier: Number(node.multiplier) || 2,
@@ -8939,8 +9148,13 @@ async function playVideoPostNode(node, quiet) {
     toast(I18n.t("视频生成插件未就绪"), "err");
     return;
   }
-  /* 串行链出队后由 mediaRunPrestart 先点亮了运行态（显存预释放那段也算本次运行）：放行这一次交接 */
-  if (node.running && !node._prestart) return;
+  /* 串行链出队后由 mediaRunPrestart 先点亮了运行态（显存预释放那段也算本次运行）：放行这一次交接。
+     其余「running 且不是预点亮」的说明是上一次留下的残状态（没有运行体）：就地清残照常起跑，
+     真在跑（有运行体证据）才等待。 */
+  if (node.running && !node._prestart) {
+    if (nodeRunAliveEvidence(node)) return;
+    clearGhostRunningNode(node, "视频后处理起跑入口：running 残状态（无运行体）");
+  }
   /* 同 video_gen：被终止过的节点不得再起跑 */
   if (mediaRunStopped(node)) {
     mediaGenMarkDropped(node, false);
@@ -9196,9 +9410,18 @@ async function playVideoPostNode(node, quiet) {
     /* 与 video_gen 同口径：终止后不再驱动下游控制线，成功才触发控制输出端子（端口 1） */
     const wasStopped = mediaRunStopped(node);
     node.running = false;
+    node._prestart = false;
     node._aborted = false;
     stopMediaBackendRunWatcher(node.id);
+    clearPendingRun([node.id]);
+    sweepOrphanPendingRuns();
+    try {
+      if (typeof refreshNodeEl === "function") refreshNodeEl(node.id);
+    } catch (_) {}
     renderCanvas();
+    try {
+      updateRunQueuePanel();
+    } catch (_) {}
     scheduleSave();
     if (!wasStopped && okCount > 0 && !node.error && nodeHasOutputContent(node))
       await fireControlOutgoing(node, 1, new Set([node.id]));
@@ -10696,7 +10919,7 @@ function isCloudComputeNodeRun(node) {
     window.MTNodeCompute.resolveTargetFor(node)
   );
 }
-function runMediaGenSerial(node, fn) {
+async function runMediaGenSerial(node, fn) {
   /* AI 活动登记（docs/ai-activity.md §5.2 媒体族）：整段（排队 → 在途生成 → 收尾）一条活动，
      键与运行队列同一把 node:<id>。阶段文案就用既有 stateText 那句「在途生成」。
      出队 / 被终止都不例外地收尾 —— 活动表只认一次 end，重复调用无害。 */
@@ -10724,7 +10947,7 @@ function runMediaGenSerial(node, fn) {
   /* 云端算力运行：不进本地媒体串行链（不入 mediaGenWaiters / _mediaGenChain），不吃本机显存锁与显存预释放，
      允许画布同时并发任意多个云端节点（仍保留 trackNodeRunPromise 给假处理中巡检作证）。 */
   if (isCloudRun) {
-    return settle(
+    return await settle(
       trackNodeRunPromise(node, async () => {
         mediaRunPrestart(node);
         try {
@@ -10757,31 +10980,29 @@ function runMediaGenSerial(node, fn) {
       }),
     );
   }
+  const slotId = node && node.id ? String(node.id) : "";
+  const deferredCtrl = [];
+  let bodyFinished = false;
   const hooked =
     typeof vramPreRunNode === "function" &&
     typeof vramPostRunNode === "function" &&
     !!vramBackendOfNode(node);
-  if (!hooked) {
-    const runBody = () => mediaGenQueueRun(node, actBody);
-    return settle(
-      typeof trackNodeRunPromise === "function" ? trackNodeRunPromise(node, runBody) : runBody(),
-    );
-  }
-  /* 整段（出队 → 显存预释放 → 运行体 → 收尾释放）都登记成这个节点的运行体：
-     后端在途 watcher 要等 play 里 ensureBackend 之后才起（冷启动时是好几秒），
-     这之前节点一条「它还活着」的证据都没有，「假处理中」巡检（sweepGhostRunningNodes）
-     就会把真在跑的媒体任务摘成「已完成 / 从未运行」—— 用户看到的正是
-     「有历史输出时点 ▶ 立刻结束，且没有产出任何新内容」。见 trackNodeRunPromise。 */
-  return settle(
-    trackNodeRunPromise(node, () =>
-    /* 排队期间不动手：出队那一刻（真的轮到它跑）才释放，避免给别人白放一遍 */
-    mediaGenQueueRun(node, async () => {
+  const runInSlot = async () => {
+    if (slotId) mediaSerialDeferredCtrl.set(slotId, deferredCtrl);
+    try {
+      if (!hooked) {
+        const res = await actBody();
+        bodyFinished = true;
+        return res;
+      }
       mediaRunPrestart(node);
       try {
         if (!vramHookSkipped(node)) await vramPreRunNode(node);
       } catch {}
       try {
-        return await actBody();
+        const res = await actBody();
+        bodyFinished = true;
+        return res;
       } catch (e) {
         /* 运行体在它自己的 try / finally **之外**抛错（起跑前的取素材 / 预检这类 await
            最容易出）：错误必须落在节点上，不能让这一抛把收尾整段跳过。 */
@@ -10815,9 +11036,32 @@ function runMediaGenSerial(node, fn) {
         }
         await mediaPostRunNote(node);
       }
-    }),
-    ),
+      bodyFinished = true;
+    } finally {
+      if (slotId && mediaSerialDeferredCtrl.get(slotId) === deferredCtrl) {
+        mediaSerialDeferredCtrl.delete(slotId);
+      }
+    }
+  };
+  /* 整段（出队 → 显存预释放 → 运行体 → 收尾释放）都登记成这个节点的运行体：
+     后端在途 watcher 要等 play 里 ensureBackend 之后才起（冷启动时是好几秒），
+     这之前节点一条「它还活着」的证据都没有，「假处理中」巡检（sweepGhostRunningNodes）
+     就会把真在跑的媒体任务摘成「已完成 / 从未运行」—— 用户看到的正是
+     「有历史输出时点 ▶ 立刻结束，且没有产出任何新内容」。见 trackNodeRunPromise。 */
+  const runBody = () => mediaGenQueueRun(node, runInSlot);
+  const slotResult = await settle(
+    typeof trackNodeRunPromise === "function" ? trackNodeRunPromise(node, runBody) : runBody(),
   );
+  if (bodyFinished && deferredCtrl.length && !runBatchStopped(node)) {
+    for (const item of deferredCtrl) {
+      try {
+        await fireControlOutgoing(node, item.outIdx, item.seen);
+      } catch (e) {
+        console.warn("[control-out] 媒体节点收尾触发下游失败：", (e && e.message) || e);
+      }
+    }
+  }
+  return slotResult;
 }
 /* 收尾：把本次运行释放了多少显存写回状态行后缀（只写事实，不覆盖完成 / 报错文案） */
 async function mediaPostRunNote(node) {
@@ -10844,6 +11088,42 @@ async function mediaPostRunNote(node) {
     }
   } catch {}
 }
+/* ── 串行链槽位闸：运行体「落地」才把链交给下一单，但允许强制放行 ───────────────
+   旧写法 `_mediaGenChain = run.then(...)`：链的下一单完全取决于运行体那个 promise 落地。
+   而运行体有可能永远不落地（宿主 IPC 卡在收尾段 / 子进程赖着不退 / 回执丢了）——
+   于是整条媒体串行链跟着它永久卡死：节点看着还在跑、产物其实早就有了，后面所有媒体节点
+   一直「排队等待中」，连点 ✕ 也放不出来（用户报：超分出了片、节点不结束、手动关闭照样堵）。
+   这里给每个在跑的槽位配一张「强制放行」闸：看门狗判定后端已收尾 / 用户显式停止后
+   releaseMediaChainSlot 一下，链照常往下走；运行体自己的状态仍由它（或看门狗）收。 */
+const mediaSlotGates = new Map(); /* nodeId -> { release(why) } */
+
+/** 强制放行该节点占着的串行链槽位（不动运行体本身，只把链交给下一单）。 */
+function releaseMediaChainSlot(nodeId, why) {
+  const id = nodeId == null ? "" : String(nodeId);
+  mediaSerialDeferredCtrl.delete(id);
+  const g = id ? mediaSlotGates.get(id) : null;
+  if (!g) return false;
+  g.forced = true;
+  mediaSlotGates.delete(id);
+  try {
+    g.release(why || "forced");
+  } catch (_) {}
+  try {
+    updateRunQueuePanel();
+  } catch (_) {}
+  return true;
+}
+
+/** 延迟强放：用户点了停止，先给正常取消留出时间；到点还没落地才强放（避免抢跑下一单）。 */
+function releaseMediaChainSlotSoon(nodeId, why) {
+  const id = nodeId == null ? "" : String(nodeId);
+  if (!id || !mediaSlotGates.has(id)) return false;
+  setTimeout(() => {
+    releaseMediaChainSlot(id, why || I18n.t("已停止但运行体迟迟未落地"));
+  }, 3000);
+  return true;
+}
+
 function mediaGenQueueRun(node, fn) {
   const entry = {
     token: {},
@@ -10881,7 +11161,21 @@ function mediaGenQueueRun(node, fn) {
       }
       return null;
     }
-    return fn();
+    const bodyP = Promise.resolve().then(() => fn());
+    const id = node && node.id ? String(node.id) : "";
+    if (!id) return bodyP;
+    let release = null;
+    const gate = new Promise((res) => {
+      release = res;
+    });
+    const rec = { release };
+    mediaSlotGates.set(id, rec);
+    const drop = () => {
+      if (mediaSlotGates.get(id) === rec) mediaSlotGates.delete(id);
+    };
+    bodyP.then(drop, drop);
+    /* 交给串行链的是「运行体落地 或 被强制放行」；调用方拿到的仍是运行体本身的结果 */
+    return Promise.race([bodyP, gate]);
   });
   _mediaGenChain = run.then(
     () => {},
@@ -10919,6 +11213,7 @@ function stopAllMediaGen() {
     ...mediaGenWaiters.keys(),
     ...mediaBackendRunWatchers.keys(),
     ...mediaGenRestoreTimers.keys(),
+    ...mediaSlotGates.keys(),
   ]);
   try {
     for (const wid of [S.wf, ...Object.values(S.wfBag || {})])
@@ -10931,8 +11226,12 @@ function stopAllMediaGen() {
   let cancelled = 0;
   for (const id of ids) {
     const n = findMediaGenNodeById(id);
-    if (!n) continue;
-    const hadJob = !!n.running;
+    if (!n) {
+      releaseMediaChainSlot(id, "全部终止");
+      continue;
+    }
+    const holdsSlot = mediaSlotGates.has(id);
+    const hadJob = !!n.running || holdsSlot;
     const cloudJob =
       window.MTNodeCompute &&
       typeof window.MTNodeCompute.getActiveCloudJob === "function"
@@ -10948,6 +11247,10 @@ function stopAllMediaGen() {
       mediaGenCancelRemote(n);
       cancelled++;
     }
+    releaseMediaChainSlot(id, "全部终止");
+  }
+  for (const id of [...mediaSlotGates.keys()]) {
+    releaseMediaChainSlot(id, "全部终止");
   }
   return cancelled;
 }

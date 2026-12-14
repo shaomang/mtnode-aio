@@ -36,13 +36,14 @@ Krea 2 是一款以**高审美表现力与极强风格可控性**见长的 12.9B
 
 ### 1. 节点内置「一站式选配区」（⚙ 设置窗顶部）
 
-1. **8 套官方/社区高质量风格预设**：一键同步设置出图模式、二阶段 Hires 参数、底模精度与配套 LoRA 堆叠：
+1. **9 套官方/社区高质量风格预设**：一键同步设置出图模式、二阶段 Hires 参数、底模精度与配套 LoRA 堆叠：
    - **二次元电影光影精绘（推荐 · 对标近景特写 CG）**：二阶段 Hires + `luminous-anime-film-comfy` (0.85) + `krea2_realism_lora` (0.35)
    - **暗黑史诗幻想 CG**：二阶段 Hires + `misty-anime-cinematic-comfy` + `Krea2_AnimeColor_NeonCrystalArt`
    - **赛博霓虹二次元**：`neon-retro-anime-comfy` + `krea2_realism_lora`
    - **角色/画风一致性参考**：Style Reference + `krea2_identity_edit_v2_r64`
    - **电影写实摄影** / **官方暗黑水墨** / **官方紫调复古动漫** / **RAW 无蒸馏精绘**
-2. **多 LoRA 组合堆叠（最多 5 个）**：
+   - **库B · 极光梦幻电影感**（同步收录为内置工作流 `builtin:aurora_dream_cinema`）：6 组多 LoRA 叠加（总权重 2.80）：`krea2_auroraNostalgia-AURORAL-1.1` (0.45) + `Krea_2_zidiusArt_Melancholy` (0.40) + `cinematic_movie_still_krea2` (0.50) + `krea2-Cc-MJ-影视柔光` (0.45) + `krea2_Afterlight(0.2-1.2)_v1` (0.40) + `TJFilmStyleKrea2_V2` (0.60)
+2. **多 LoRA 组合堆叠（最多 8 个）**：
    - 每个槽位可独立开关、滑杆调强度（`-2.0` ～ `2.0`）、选择是否**自动注入触发词**（自动去重拼入最终提示词）；
    - 选到尚未下载的目录 LoRA 时，行内直接提供「**下载**」按钮或「**下载预设缺失 LoRA**」。
 
@@ -50,7 +51,7 @@ Krea 2 是一款以**高审美表现力与极强风格可控性**见长的 12.9B
 
 点击节点头 `▤` 按钮或插件卡「控制台」进入统一 ComfyUI 控制台「**LoRA 库**」页：
 
-- 查看预置 **19 款已验证 LoRA**（11 款 `Comfy-Org/Krea-2` 官方模型 + 8 款社区高审美 CG/质感/一致性 LoRA）；
+- 查看预置 **25 款已验证 LoRA**（11 款 `Comfy-Org/Krea-2` 官方模型 + 14 款社区高审美 CG/质感/电影光影/一致性 LoRA）；
 - 分类筛选、搜索、实时查看下载进度（优先国内镜像链 ModelScope → `hf-mirror.com`）；
 - 支持**从本地导入 `.safetensors`**、**自定义 URL 下载**，以及编辑任意 LoRA 的显示名称、默认强度、触发词与说明。
 

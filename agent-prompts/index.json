@@ -61,6 +61,11 @@
       "id": "video_prompt",
       "title": "视频提示词增强",
       "desc": "视频生成节点（含 MiniMax H3）两段式提示词诊断（第一段建议勾选单）与改写执行"
+    },
+    {
+      "id": "showcase",
+      "title": "展示区",
+      "desc": "社区展示区作品智能填充与打标签"
     }
   ],
   "items": [
@@ -482,6 +487,13 @@
       "group": "video_prompt",
       "where": "renderer/app-video-prompt.js · vpeBuildStage2Prompt（用户确认第一段勾选清单后执行改写）",
       "desc": "依据用户在第一段确认高亮的条目（含每条补充文本）、批注与画布/父目录全局设定集，在保留原有核心创意和有效约束的基础上输出新版视频提示词 JSON（revisedPrompt / negativePrompt / summary）。占位符 {{nodeInfo}} {{globalDocsSection}} {{skillsSection}} {{notesSection}} {{acceptedSection}} {{originalPrompt}} {{currentPrompt}} {{negativeSection}} 要留着。"
+    },
+    {
+      "id": "showcase.autofill",
+      "title": "展示区 · 智能填充作品与标签",
+      "group": "showcase",
+      "where": "renderer/app-showcase.js · SHOWCASE_AUTOFILL_PROMPT_DEFAULT",
+      "desc": "展示区发布/编辑弹窗右上角点击「AI 填充」时发送的系统提示词：要求模型结合图像与已有上下文，在无思考模式下快速输出严格 JSON（title / prompt / guideMd / tags），优先复用热门标签，且对已有字段只做补充不重复。"
     }
   ]
 }

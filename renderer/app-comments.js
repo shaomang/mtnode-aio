@@ -76,7 +76,7 @@
   }
 
   /* 能打分的对象类型（条目评论）；论坛话题 / 回复的评论不评分 */
-  var RATED_KINDS = { template: true, skill: true, app: true };
+  var RATED_KINDS = { template: true, skill: true, app: true, showcase: true };
   function rated(kind) {
     return !!RATED_KINDS[kind];
   }

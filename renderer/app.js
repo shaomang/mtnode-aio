@@ -1700,10 +1700,10 @@ const NODE_DEFAULTS = {
     title: "视频超分节点",
     model: "RealESRGAN_x2plus.pth", /* 超分模型：默认原生 x2（4× 算力减半、更快更省显存）；x4plus 亦可选 */
     scale: 2, /* 超分倍率 2 / 4：默认 2x（更快更省显存）；4 = x4 原生放大 */
-    targetLongSide: 3840, /* 输出长边上限（4K）：流式档下不再受内存限制；x2 倍率时还会被「源长边 × 2」封顶 */
+    targetLongSide: 1920, /* 输出长边上限（默认 1080p 档，1920）：需要 4K 时再手工调到 3840；x2 倍率时还会被「源长边 × 2」封顶 */
     perBatch: 1, /* 逐帧批量（低显存安全档默认 1；流式档按空闲显存自动整帧/批处理） */
     tile: 0, /* 0 = 按空闲显存自动整帧/批处理（推荐，20G 显存下自动免分块）；>0 = 显式分块边长（像素） */
-    lowVram: true, /* 安全档：流式档强制 fp16，16G–24G 机器均可快速跑完 15 秒片 */
+    lowVram: false, /* 低显存安全档：默认关闭（不强制逐帧 / fp16），显存吃紧时再手工打开 */
     attempts: 1,
     outputPath: "",
     filename: "",
@@ -5938,7 +5938,7 @@ const PROVIDER_TYPE_LABELS = [
   ["image_openai", "图像 · OpenAI 兼容（images/generations / edits）"],
   ["image_stability", "图像 · Stability AI（v2beta core）"],
   ["image_mj", "图像 · Midjourney（自定义接口）"],
-  ["video_happywan", "视频 · 千问 HappyWan（阿里云百炼 DashScope）"],
+  ["video_happywan", "视频 · 千问 HappyWan（DashScope 原生接口）"],
   ["video_magi2", "视频 · MAGI-2（Sand.ai 音视频生成）"],
   ["video_custom", "视频 · 自定义视频 API（异步 / 同步 JSON）"],
 ];
@@ -21879,6 +21879,22 @@ async function deleteNodes(ids, quiet) {
       bumpNodeStop(n);
       delStopped.push(n);
     }
+    if (typeof isMediaGenNode === "function" && isMediaGenNode(n)) {
+      const hasWait = typeof mediaGenWaiters !== "undefined" && mediaGenWaiters.has(n.id);
+      const hasSlot = typeof mediaSlotGates !== "undefined" && mediaSlotGates.has(n.id);
+      const hasPending = !!(S.pendingRun && S.pendingRun.has(n.id));
+      if (n.running || hasWait || hasSlot || hasPending) {
+        bumpNodeStop(n);
+        if (typeof mediaGenWaiters !== "undefined") mediaGenWaiters.delete(n.id);
+        if (typeof clearPendingRun === "function") clearPendingRun([n.id], { force: true });
+        if (typeof stopMediaBackendRunWatcher === "function") stopMediaBackendRunWatcher(n.id);
+        if (typeof stopMediaGenRestoreWatch === "function") stopMediaGenRestoreWatch(n.id);
+        const hadActive = !!(n.running || hasSlot);
+        n.running = false;
+        if (hadActive && typeof mediaGenCancelRemote === "function") mediaGenCancelRemote(n);
+        if (typeof releaseMediaChainSlot === "function") releaseMediaChainSlot(n.id, I18n.t("节点已删除"));
+      }
+    }
   }
   if (delStopped.length) {
     let procs = 0;
@@ -27983,7 +27999,8 @@ async function stopNode(node) {
        「停不掉 / 关不掉」；现在 mediaGenCancelRemote 会走 breeze:cancelGenerate
        （断连接 + 停引擎，见 breeze/main-breeze.js 的 cancelBreezeRuns）。 */
     const queuedOnly = mediaGenWaiters.has(node.id);
-    if (!node.running && !queuedOnly) {
+    const holdsSlot = typeof mediaSlotGates !== "undefined" && mediaSlotGates.has(node.id);
+    if (!node.running && !queuedOnly && !holdsSlot) {
       /* 既没在跑、也不在串行链上排队 —— 但它还挂着「等待中」（幽灵 pending：
          一次被作废的排队 / 早先留下的残标记）时，点 ■ 必须能把它摘掉：
          旧写法在这里直接 return，于是节点头部那对键（▶ 显示「排队等待中…」且点不动、
@@ -28014,7 +28031,19 @@ async function stopNode(node) {
     stopMediaGenRestoreWatch(node.id);
     const wasRunning = !!node.running;
     node.running = false;
-    if (wasRunning && !handledCloudCancel) mediaGenCancelRemote(node);
+    /* 停止必须真的把「别的节点还在等它」这件事解开：运行体若迟迟不落地
+       （宿主回执卡住 / 子进程不退），到点强放串行链槽位，后面的媒体节点照常跑；
+       running 已落回 false 却仍卡着槽位（例如收尾段卡死）时立即放行。 */
+    if (wasRunning && typeof releaseMediaChainSlotSoon === "function") {
+      try {
+        releaseMediaChainSlotSoon(node.id, I18n.t("已取消，但运行体迟迟未落地"));
+      } catch (_) {}
+    } else if (holdsSlot && typeof releaseMediaChainSlot === "function") {
+      try {
+        releaseMediaChainSlot(node.id, I18n.t("已手动停止"));
+      } catch (_) {}
+    }
+    if ((wasRunning || holdsSlot) && !handledCloudCancel) mediaGenCancelRemote(node);
     if (node.kind === "yue_gen") node.yueStatus = I18n.t("已取消");
     else if (node.kind === "moss_music")
       node.mossStatus = I18n.t("已终止（显存已释放）");

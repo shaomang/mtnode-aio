@@ -92,6 +92,7 @@
 <link rel="stylesheet" href="css/grow-input.css">
 <link rel="stylesheet" href="css/compute.css">
 <link rel="stylesheet" href="css/batch.css">
+<link rel="stylesheet" href="css/showcase.css">
 </head>
 <body>
 
@@ -120,6 +121,10 @@
       <span class="logo-warn-txt" id="logoWarnTxt"></span>
     </button>
     <div class="tb-end">
+      <button type="button" id="btnShowcase" class="corner mini btn-stack btn-showcase" data-i18n-title="展示区：浏览社区节点参数、提示词与作品成果（P2P 分享）" title="展示区：浏览社区节点参数、提示词与作品成果（P2P 分享）" aria-label="展示区">
+        <svg class="btn-stack-ico" viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2.4" width="5.2" height="4.8" rx="1" fill="none" stroke="currentColor" stroke-width="1.25"/><rect x="8.8" y="2.4" width="5.2" height="6.8" rx="1" fill="none" stroke="currentColor" stroke-width="1.25"/><rect x="2" y="8.8" width="5.2" height="4.8" rx="1" fill="none" stroke="currentColor" stroke-width="1.25"/><rect x="8.8" y="10.8" width="5.2" height="2.8" rx=".9" fill="none" stroke="currentColor" stroke-width="1.25"/></svg>
+        <span class="btn-stack-txt" data-i18n="展示区">展示区</span>
+      </button>
       <!-- 「应用」= 应用中心（renderer/app-apps.js 的 openAppsHub）：主窗口内整屏浮层页，
            左导航「应用 / 库 / 开发」，云端目录下载 zip（sha256 校验）解包到应用根目录，
            已下载的应用开独立窗口运行。**只对白名单账号露出**（app-apps.js 的
@@ -1720,5 +1725,9 @@
 <script src="app-status-keys.js"></script>
 <!-- 本地模型算力共享（Phase 0 私密算力桥控制窗 + H3 / Qwen 2.1 远程执行路由） -->
 <script src="app-compute.js"></script>
+<!-- 顶栏按钮显示配置（设置中勾选显示/隐藏哪些菜单按钮；工具库默认隐藏） -->
+<script src="app-topbar-config.js"></script>
+<!-- 社区作品与参数展示区（全屏持久化 + 混合分级 P2P 静默分享 + 画布双向闭环） -->
+<script src="app-showcase.js"></script>
 </body>
 </html>

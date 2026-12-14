@@ -758,12 +758,16 @@ function openSettingsBody() {
       return "text";
     };
     const quickAddVideoPreset = (preset) => {
-      const idx = (S.config.providers || []).findIndex(
-        (x) =>
-          x &&
-          (x.source === preset.id ||
-            (x.type === preset.type && String(x.baseUrl || "") === String(preset.baseUrl || ""))),
-      );
+      const idx = (S.config.providers || []).findIndex((x) => {
+        if (!x) return false;
+        if (x.source === preset.id) return true;
+        if (x.type !== preset.type) return false;
+        /* 千问 HappyWan 一台机器只留一条：地址由「服务通道」决定，历史配置里可能
+           还是旧地址（如 /compatible-mode/v1），按地址比对会漏判成「没建过」并加出
+           第二条重复服务商。类型对上就直接打开已有那条。 */
+        if (preset.type === "video_happywan") return true;
+        return String(x.baseUrl || "") === String(preset.baseUrl || "");
+      });
       if (idx >= 0) {
         openProviderConfigDialog(S.config.providers[idx]);
         return;
@@ -1064,6 +1068,36 @@ function openSettingsBody() {
   themeRow.appendChild(themeSwatches);
   body.appendChild(themeRow);
   const themeSelEl = themeSel;
+
+  /* ── 顶栏按钮自定义（工具库默认隐藏；可勾选显示/隐藏除「设置」外所有按钮） ── */
+  if (typeof window !== "undefined" && window.MTTopbarConfig) {
+    const tbRow = document.createElement("div");
+    tbRow.className = "n-field settings-topbar-row";
+    tbRow.style.flexDirection = "row";
+    tbRow.style.alignItems = "center";
+    tbRow.style.gap = "8px";
+    const tbLbl = document.createElement("span");
+    tbLbl.textContent = I18n.t("顶栏按钮：");
+    const tbBtn = document.createElement("button");
+    tbBtn.type = "button";
+    tbBtn.className = "mini";
+    tbBtn.textContent = I18n.t("自定义显示按钮…");
+    const tbHint = document.createElement("span");
+    tbHint.className = "muted";
+    tbHint.style.fontSize = "11px";
+    const syncTbHint = () => {
+      const n = window.MTTopbarConfig.hiddenCount();
+      tbHint.textContent = n > 0 ? I18n.t("已隐藏 {n} 项", { n }) : I18n.t("全部显示");
+    };
+    syncTbHint();
+    tbBtn.addEventListener("click", () => {
+      window.MTTopbarConfig.openDialog(syncTbHint);
+    });
+    tbRow.appendChild(tbLbl);
+    tbRow.appendChild(tbBtn);
+    tbRow.appendChild(tbHint);
+    body.appendChild(tbRow);
+  }
 
   /* ── 网络（Network）：所有网络节点共用的固定端口 ── */
   let netPortInp = null;
@@ -2828,8 +2862,81 @@ function openSettingsBody() {
 
 /* 内置视频服务商预设（千问 HappyWan · MAGI-2 国内）：
    同时供「设置 · 视频模型」预设条与「添加服务商 · 服务商目录」使用（离线可用）。
-   HappyWan 走 DashScope 公共接口地址，不再要求用户填地域与业务空间。 */
-const HAPPYWAN_DEFAULT_BASE_URL = "https://dashscope.aliyuncs.com/api/v1";
+   HappyWan 的接口地址由内置通道给出（按量付费 / Token Plan / 百炼公网），不再要求用户手填。 */
+
+/* 千问 HappyWan 的官方通道（与 video-api.js 的 HAPPYWAN_CHANNELS 同一份口径，
+   test/smoke-video-api.js 会比对两份，改一处必须改另一处）：
+   两种计费通道二选一即可，协议完全一样，只有主机名不同；「自定义」留给代理 / 自建网关。
+   /compatible-mode/v1 是 OpenAI 兼容入口，**不代理** services/aigc/*，填它建单必 404。 */
+const HAPPYWAN_CHANNELS = [
+  {
+    id: "metered",
+    name: "千问 · 按量付费",
+    host: "maas.qianwenaiapi.com",
+    baseUrl: "https://maas.qianwenaiapi.com/api/v1",
+  },
+  {
+    id: "token-plan",
+    name: "千问 · Token Plan",
+    host: "token-plan.maas.qianwenaiapi.com",
+    baseUrl: "https://token-plan.maas.qianwenaiapi.com/api/v1",
+  },
+  {
+    id: "dashscope",
+    name: "阿里云百炼 · 公网",
+    host: "dashscope.aliyuncs.com",
+    baseUrl: "https://dashscope.aliyuncs.com/api/v1",
+  },
+];
+const HAPPYWAN_CHANNEL_CUSTOM = "custom";
+const HAPPYWAN_DEFAULT_CHANNEL = "metered";
+const HAPPYWAN_DEFAULT_BASE_URL = HAPPYWAN_CHANNELS[0].baseUrl;
+
+function happywanChannelById(id) {
+  const v = String(id || "").trim().toLowerCase();
+  return HAPPYWAN_CHANNELS.find((c) => c.id === v) || null;
+}
+
+/* 通道显示名：逐条写成字面量再交给 I18n.t —— 别用 I18n.t(c.name) 这种变量键，
+   否则词条扫描（死词条检测）看不到引用，英文界面会掉回中文。 */
+function happywanChannelLabel(c) {
+  const id = String((c && c.id) || "");
+  if (id === "metered") return I18n.t("千问 · 按量付费");
+  if (id === "token-plan") return I18n.t("千问 · Token Plan");
+  if (id === "dashscope") return I18n.t("阿里云百炼 · 公网");
+  return String((c && c.name) || "");
+}
+
+/* 与主进程 normalizeHappywanBaseUrl 同一套规则：剥掉误粘的 Key 与
+   /compatible-mode/v1 兼容尾巴，补 /api/v1。渲染层只用它做「值相等」比较与显示。 */
+function normalizeHappywanBaseUrl(raw) {
+  let base = String(raw == null ? "" : raw).trim().replace(/\s+/g, "");
+  if (!base) return "";
+  const glued = base.match(/^(https?:\/\/[^\s]*?)(sk-[A-Za-z0-9._-]{8,}.*)$/i);
+  if (glued) base = glued[1];
+  if (!/^https?:\/\/[^\s/]+/i.test(base)) return "";
+  base = base.replace(/\/+$/, "");
+  base = base.replace(/\/compatible-mode(\/v\d+)?$/i, "");
+  base = base.replace(/\/+$/, "");
+  if (!/^https?:\/\/[^\s/]+/i.test(base)) return "";
+  if (/\/services\/aigc\/video-generation\/video-synthesis$/i.test(base)) return base;
+  if (/\/api\/v\d+$/i.test(base) || /\/v\d+$/i.test(base)) return base;
+  return base + "/api/v1";
+}
+
+/* 这条服务商现在落在哪条通道上：内置通道 id / "custom" / ""（完全没配） */
+function happywanChannelOf(prov) {
+  const p = prov || {};
+  const picked = happywanChannelById(p.videoChannel);
+  if (picked) return picked.id;
+  const base = normalizeHappywanBaseUrl(p.baseUrl);
+  if (!base) return "";
+  for (const c of HAPPYWAN_CHANNELS) {
+    if (base === normalizeHappywanBaseUrl(c.baseUrl)) return c.id;
+  }
+  return HAPPYWAN_CHANNEL_CUSTOM;
+}
+
 const BUILTIN_VIDEO_PRESETS = [
   {
     id: "preset-happywan",
@@ -2838,6 +2945,7 @@ const BUILTIN_VIDEO_PRESETS = [
     type: "video_happywan",
     api: "dashscope-video",
     baseUrl: HAPPYWAN_DEFAULT_BASE_URL,
+    videoChannel: HAPPYWAN_DEFAULT_CHANNEL,
     models: [
       { id: "happywan", api: "dashscope-video" },
       { id: "happywan-prime", api: "dashscope-video" },
@@ -2868,6 +2976,15 @@ function materializeBuiltinVideoPreset(preset, opts) {
     apiKey: String(o.apiKey || "").trim(),
     models: (preset.models || []).map((m) => (typeof m === "string" ? m : m.id)),
   };
+  if (preset.type === "video_happywan") {
+    /* 内置通道一起带进配置：地址由通道决定，用户不用手填；老配置里被误填的
+       workspaceId（曾经被粘成一条 URL）一律不带进来。 */
+    const chId = happywanChannelById(o.videoChannel || preset.videoChannel) 
+      ? String(o.videoChannel || preset.videoChannel)
+      : HAPPYWAN_DEFAULT_CHANNEL;
+    prov.videoChannel = chId;
+    prov.baseUrl = happywanChannelById(chId).baseUrl;
+  }
   if (preset.type === "video_magi2") {
     prov.videoEndpointMode = String(o.videoEndpointMode || preset.videoEndpointMode || "auto");
   }
@@ -3198,7 +3315,47 @@ function addProviderDialog(opts) {
   const mUrlInp = document.createElement("input");
   mUrlInp.type = "text";
   mUrl.appendChild(mUrlInp);
+
+  /* 千问 HappyWan 的服务通道（新建时也不用手填地址）：按量付费 / Token Plan 二选一，
+     另留百炼公网；「自定义」才打开上面的地址输入。别的类型不显示这一行。 */
+  const mHwChannelRow = document.createElement("label");
+  mHwChannelRow.className = "n-field";
+  mHwChannelRow.style.display = "none";
+  mHwChannelRow.appendChild(document.createTextNode(I18n.t("服务通道")));
+  const mHwChannelSel = document.createElement("select");
+  for (const c of HAPPYWAN_CHANNELS) {
+    const o = document.createElement("option");
+    o.value = c.id;
+    o.textContent = happywanChannelLabel(c) + "（" + c.host + "）";
+    mHwChannelSel.appendChild(o);
+  }
+  {
+    const o = document.createElement("option");
+    o.value = HAPPYWAN_CHANNEL_CUSTOM;
+    o.textContent = I18n.t("自定义地址（自行填写 Base URL）");
+    mHwChannelSel.appendChild(o);
+  }
+  mHwChannelSel.value = HAPPYWAN_DEFAULT_CHANNEL;
+  mHwChannelRow.appendChild(mHwChannelSel);
+  /* 通道排在地址前面（先选通道、地址只回显）；非 HappyWan 类型时这一行整行隐藏 */
+  manBox.appendChild(mHwChannelRow);
   manBox.appendChild(mUrl);
+  settingsTipBeside(
+    mHwChannelRow,
+    "千问的按量付费与 Token Plan 是同一个原生视频接口的两种计费通道，二选一即可；地址自动配好，不用手填。只有在用自建代理 / 网关时才选「自定义地址」。",
+    "服务通道说明",
+  );
+  const syncHwChannel = () => {
+    const custom = mHwChannelSel.value === HAPPYWAN_CHANNEL_CUSTOM;
+    mUrlInp.readOnly = !custom && mTypeSel.value === "video_happywan";
+    mUrlInp.style.opacity = mUrlInp.readOnly ? "0.7" : "";
+    if (!custom && mTypeSel.value === "video_happywan") {
+      const c = happywanChannelById(mHwChannelSel.value);
+      if (c) mUrlInp.value = c.baseUrl;
+    }
+  };
+  mHwChannelSel.addEventListener("change", syncHwChannel);
+  syncHwChannel();
   const mKey = document.createElement("label");
   mKey.className = "n-field";
   mKey.appendChild(document.createTextNode(I18n.t("API Key（隐藏显示）")));
@@ -3259,12 +3416,17 @@ function addProviderDialog(opts) {
   const syncManualTypeFields = () => {
     const t = mTypeSel.value;
     mCustomVidBox.style.display = t === "video_custom" ? "" : "none";
-    if (t === "video_happywan" && !mUrlInp.value.trim()) {
-      mUrlInp.value = HAPPYWAN_DEFAULT_BASE_URL;
+    mHwChannelRow.style.display = t === "video_happywan" ? "" : "none";
+    if (t === "video_happywan") {
       if (!mModelsInp.value.trim()) mModelsInp.value = "happywan, happywan-prime";
-    } else if (t === "video_magi2" && !mUrlInp.value.trim()) {
-      mUrlInp.value = "https://api.sandai.cn";
-      if (!mModelsInp.value.trim()) mModelsInp.value = "magi-2";
+      syncHwChannel();
+    } else {
+      mUrlInp.readOnly = false;
+      mUrlInp.style.opacity = "";
+      if (t === "video_magi2" && !mUrlInp.value.trim()) {
+        mUrlInp.value = "https://api.sandai.cn";
+        if (!mModelsInp.value.trim()) mModelsInp.value = "magi-2";
+      }
     }
   };
   mTypeSel.addEventListener("change", syncManualTypeFields);
@@ -3346,6 +3508,13 @@ function addProviderDialog(opts) {
     if (Array.isArray(d.models) && d.models.length) mModelsInp.value = d.models.join(", ");
     const t = normalizeProviderType(d.type);
     if (PROVIDER_TYPE_LABELS.some(([v]) => v === t)) mTypeSel.value = t;
+    /* 粘进来的若是千问 HappyWan 的地址，按地址认出通道（兼容模式尾巴 / 误粘的 Key
+       在这里就被收敛掉）；认不出来才算自定义。 */
+    if (mTypeSel.value === "video_happywan") {
+      const ch = happywanChannelOf({ baseUrl: mUrlInp.value });
+      mHwChannelSel.value = ch || HAPPYWAN_DEFAULT_CHANNEL;
+    }
+    syncManualTypeFields();
     srcSel.value = "manual";
     catBox.style.display = "none";
     manBox.style.display = "";
@@ -3547,8 +3716,9 @@ function addProviderDialog(opts) {
         toast(I18n.t("请填写服务商名称"), "warn");
         return;
       }
-      /* 自定义服务商没有目录兜底：接口地址必填，否则保存下来也建不出任何请求 */
-      if (!mUrlInp.value.trim()) {
+      /* 自定义服务商没有目录兜底：接口地址必填，否则保存下来也建不出任何请求。
+         例外是千问 HappyWan —— 内置通道自带地址，选了通道就不需要用户填。 */
+      if (!mUrlInp.value.trim() && mTypeSel.value !== "video_happywan") {
         toast(I18n.t("请填写接口地址 Base URL"), "warn");
         return;
       }
@@ -3561,6 +3731,12 @@ function addProviderDialog(opts) {
         models: mModelsInp.value.split(",").map((m) => m.trim()).filter(Boolean),
       };
       if (prov.type === "video_happywan") {
+        const chId = happywanChannelById(mHwChannelSel.value)
+          ? mHwChannelSel.value
+          : HAPPYWAN_CHANNEL_CUSTOM;
+        prov.videoChannel = chId;
+        if (chId !== HAPPYWAN_CHANNEL_CUSTOM) prov.baseUrl = happywanChannelById(chId).baseUrl;
+        if (!prov.baseUrl) prov.baseUrl = HAPPYWAN_DEFAULT_BASE_URL;
         if (!prov.models.length) prov.models = ["happywan", "happywan-prime"];
       } else if (prov.type === "video_magi2") {
         prov.videoEndpointMode = "auto";
@@ -4161,10 +4337,9 @@ async function fetchModelsToProvider(prov, btn) {
   if (!prov) return;
   const apiKey = String(prov.apiKey || "").trim();
   const baseUrl = String(prov.baseUrl || "").trim();
-  const hasHappywanWs =
-    String(prov.type || "") === "video_happywan" &&
-    !!String(prov.workspaceId || "").trim();
-  if (!baseUrl && !hasHappywanWs) {
+  /* HappyWan 的地址有内置通道兜底，地址空着也能读（按通道解析），不在这里挡人 */
+  const isHappywan = String(prov.type || "") === "video_happywan";
+  if (!baseUrl && !isHappywan) {
     toast(I18n.t("未配置接口地址（设置 · API/配置）"), "warn");
     return;
   }
@@ -4185,6 +4360,7 @@ async function fetchModelsToProvider(prov, btn) {
       baseUrl,
       workspaceId: prov.workspaceId || "",
       videoRegion: prov.videoRegion || "",
+      videoChannel: prov.videoChannel || "",
       apiKey,
     });
   } catch (e) {
@@ -4317,14 +4493,13 @@ async function fetchModelsToProvider(prov, btn) {
 async function validateProviderApiKey(prov, btn) {
   const apiKey = String((prov && prov.apiKey) || "").trim();
   const baseUrl = String((prov && prov.baseUrl) || "").trim();
-  const hasHappywanWs =
-    String((prov && prov.type) || "") === "video_happywan" &&
-    !!String((prov && prov.workspaceId) || "").trim();
+  /* HappyWan 走内置通道，地址空着也能验证（通道决定地址），不拿「未配置接口地址」挡人 */
+  const isHappywan = String((prov && prov.type) || "") === "video_happywan";
   if (!apiKey) {
     toast(I18n.t("请填写 API Key"), "warn");
     return false;
   }
-  if (!baseUrl && !hasHappywanWs) {
+  if (!baseUrl && !isHappywan) {
     toast(I18n.t("未配置接口地址（设置 · API/配置）"), "warn");
     return false;
   }
@@ -4340,6 +4515,7 @@ async function validateProviderApiKey(prov, btn) {
       workspaceId: (prov && prov.workspaceId) || "",
       videoRegion: (prov && prov.videoRegion) || "",
       videoCreatePath: (prov && prov.videoCreatePath) || "",
+      videoChannel: (prov && prov.videoChannel) || "",
       apiKey,
     });
     if (r && r.ok) {
@@ -5145,22 +5321,93 @@ function provCard(prov, i, onChange) {
   urlInp.placeholder = "https://api.example.com/v1";
   urlInp.oninput = () => {
     prov.baseUrl = urlInp.value;
+    /* HappyWan 手改地址 = 走自定义通道：否则内置通道会在下次解析时把地址改回去 */
+    if (prov.type === "video_happywan" && happywanChannelOf(prov) === HAPPYWAN_CHANNEL_CUSTOM)
+      prov.videoChannel = HAPPYWAN_CHANNEL_CUSTOM;
     settingsSaved(600);
   };
-  mkField(I18n.t("接口地址 Base URL"), urlInp, true);
+  const urlField = mkField(I18n.t("接口地址 Base URL"), urlInp, true);
 
   /* ── 视频服务商专属配置（千问 HappyWan / MAGI-2 / 自定义视频 API）──
-     HappyWan 不再要求地域与业务空间：Base URL 默认走 DashScope 公共地址，可自行改。 */
+     HappyWan 的地址由「服务通道」给出（按量付费 / Token Plan 二选一，另留百炼公网与自定义），
+     用户不需要手填；历史配置里的兼容模式尾巴与误填的业务空间在这里当场收敛。 */
   if (prov.type === "video_happywan") {
     const rawBase = String(prov.baseUrl || "").trim();
     const legacyWs = String(prov.workspaceId || "").trim();
-    if (!rawBase || /\{workspaceid\}/i.test(rawBase)) {
-      /* 老配置里填过业务空间就还原成它自己的专属域名（不要求新用户填），否则用公共地址 */
-      prov.baseUrl = /\{workspaceid\}/i.test(rawBase) && legacyWs
-        ? rawBase.replace(/\{workspaceid\}/gi, legacyWs)
-        : HAPPYWAN_DEFAULT_BASE_URL;
-      urlInp.value = prov.baseUrl;
+    let curChannel = happywanChannelOf(prov);
+    if (!curChannel) curChannel = HAPPYWAN_DEFAULT_CHANNEL;
+    let migrated = false;
+    /* 老配置的 {WorkspaceId} 占位符先替换（有业务空间才替换），再统一归一 */
+    const expanded = /\{workspaceid\}/i.test(rawBase) && legacyWs
+      ? rawBase.replace(/\{workspaceid\}/gi, legacyWs)
+      : rawBase;
+    const fixedBase = normalizeHappywanBaseUrl(expanded);
+    if (curChannel !== HAPPYWAN_CHANNEL_CUSTOM) {
+      const target = happywanChannelById(curChannel).baseUrl;
+      if (String(prov.videoChannel || "") !== curChannel) {
+        prov.videoChannel = curChannel;
+        migrated = true;
+      }
+      if (rawBase !== target) {
+        prov.baseUrl = target;
+        urlInp.value = target;
+        migrated = true;
+      }
+    } else if (fixedBase && fixedBase !== rawBase) {
+      /* 自定义地址里混进了 /compatible-mode/v1 或 Key：剥干净，别让它继续 404 */
+      prov.baseUrl = fixedBase;
+      urlInp.value = fixedBase;
+      migrated = true;
     }
+    /* 业务空间被误填成一条 URL（历史粘贴事故）：清掉，别再拼出双协议地址 */
+    if (legacyWs && /^https?:\/\//i.test(legacyWs)) {
+      delete prov.workspaceId;
+      migrated = true;
+    }
+    /* 归一就是修复：当场写盘，用户不必做任何操作，下次出片直接走对的那条路 */
+    if (migrated) settingsSaved(0);
+
+    const chSel = document.createElement("select");
+    for (const c of HAPPYWAN_CHANNELS) {
+      const o = document.createElement("option");
+      o.value = c.id;
+      o.textContent = happywanChannelLabel(c) + "（" + c.host + "）";
+      chSel.appendChild(o);
+    }
+    {
+      const o = document.createElement("option");
+      o.value = HAPPYWAN_CHANNEL_CUSTOM;
+      o.textContent = I18n.t("自定义地址（自行填写 Base URL）");
+      chSel.appendChild(o);
+    }
+    chSel.value = curChannel;
+    const syncUrlBox = () => {
+      const custom = chSel.value === HAPPYWAN_CHANNEL_CUSTOM;
+      urlInp.readOnly = !custom;
+      urlInp.style.opacity = custom ? "" : "0.7";
+      urlInp.title = custom ? "" : I18n.t("这条通道的地址由内置配置提供，无需手填");
+    };
+    chSel.onchange = () => {
+      const id = chSel.value;
+      if (id === HAPPYWAN_CHANNEL_CUSTOM) {
+        prov.videoChannel = HAPPYWAN_CHANNEL_CUSTOM;
+        urlInp.value = String(prov.baseUrl || "");
+      } else {
+        const c = happywanChannelById(id);
+        prov.videoChannel = c.id;
+        prov.baseUrl = c.baseUrl;
+        urlInp.value = c.baseUrl;
+      }
+      syncUrlBox();
+      settingsSaved(0);
+    };
+    const chField = mkField(I18n.t("服务通道"), chSel, true);
+    settingsTipBeside(
+      chField,
+      "千问只提供一种原生视频接口，按量付费与 Token Plan 只是计费通道不同、协议完全一样：二选一即可，地址自动配好，不用手填。自定义留给自己搭的代理或网关。",
+      "服务通道说明",
+    );
+    syncUrlBox();
   } else if (prov.type === "video_magi2") {
     const epRegSel = document.createElement("select");
     for (const [u, l] of [

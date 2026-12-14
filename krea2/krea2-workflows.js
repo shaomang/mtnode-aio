@@ -205,6 +205,7 @@ function buildGraph(o) {
         lora_name: l.name,
         strength_model: l.strength,
       },
+      _meta: { title: "LoRA · " + l.name.replace(/\.safetensors$/i, "") },
     };
     modelRef = [nid, 0];
   }

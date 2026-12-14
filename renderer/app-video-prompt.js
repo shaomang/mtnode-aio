@@ -3418,22 +3418,254 @@ function vpeRender() {
 }
 
 /* ── 独立「开始修订」检阅大弹窗（strictly persistent：暂存保留，需按钮 / ✕ / Esc 关闭）── */
+function vpeStripQuoteWrappers(q) {
+  let s = String(q || "").trim();
+  let prev = "";
+  while (s && s !== prev) {
+    prev = s;
+    s = s
+      .replace(/^["""''“”‘’「」『』`]+/, "")
+      .replace(/["""''“”‘’「」『』`]+$/, "")
+      .replace(/^(?:…+|\.{3,}|···+|\[…+\]|\[\.{3,}\])\s*/, "")
+      .replace(/\s*(?:…+|\.{3,}|···+|\[…+\]|\[\.{3,}\])$/, "")
+      .trim();
+  }
+  return s;
+}
+
+function vpeNormalizeWithMap(str) {
+  const s = String(str || "");
+  let norm = "";
+  const map = [];
+  const skipRe = /[\s.,!?;:'"“”‘’「」『』()（）【】\[\]<>《》\-—_~·…、，。！？；：@#\/\\|`]/;
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
+    if (skipRe.test(ch)) continue;
+    norm += ch.toLowerCase();
+    map.push(i);
+  }
+  return { norm, map };
+}
+
+function vpeFindNormRange(normObj, subStr, minNormLen, normFrom) {
+  const { norm, map } = normObj;
+  const subNorm = vpeNormalizeWithMap(subStr).norm;
+  if (subNorm.length < (minNormLen || 2)) return null;
+  const pos = norm.indexOf(subNorm, Math.max(0, Number(normFrom) || 0));
+  if (pos < 0) return null;
+  const rawStart = map[pos];
+  const rawEnd = map[pos + subNorm.length - 1] + 1;
+  return {
+    start: rawStart,
+    end: rawEnd,
+    normEnd: pos + subNorm.length,
+    normLen: subNorm.length,
+  };
+}
+
+function vpeMergeQuoteRanges(ranges, srcLen, maxGap) {
+  const gapLim = Number(maxGap) >= 0 ? Number(maxGap) : 2;
+  const sorted = (ranges || [])
+    .filter((r) => r && r.end > r.start)
+    .map((r) => ({
+      start: Math.max(0, Math.min(srcLen, r.start)),
+      end: Math.max(0, Math.min(srcLen, r.end)),
+    }))
+    .sort((a, b) => a.start - b.start || a.end - b.end);
+  const out = [];
+  for (const r of sorted) {
+    const last = out[out.length - 1];
+    if (last && r.start <= last.end + gapLim) {
+      last.end = Math.max(last.end, r.end);
+    } else {
+      out.push({ start: r.start, end: r.end });
+    }
+  }
+  return out;
+}
+
+function vpeSplitSentenceSpans(src) {
+  const spans = [];
+  const lines = String(src || "").split("\n");
+  let offset = 0;
+  for (let li = 0; li < lines.length; li++) {
+    const ln = lines[li];
+    const segRe = /[^。！？；.!?;]+[。！？；.!?;]?/g;
+    let m = null;
+    while ((m = segRe.exec(ln))) {
+      const rawSeg = m[0];
+      const leadWs = rawSeg.search(/\S/);
+      if (leadWs >= 0) {
+        const trimEnd = rawSeg.replace(/\s+$/, "").length;
+        spans.push({
+          start: offset + m.index + leadWs,
+          end: offset + m.index + trimEnd,
+          text: rawSeg.slice(leadWs, trimEnd),
+        });
+      }
+    }
+    offset += ln.length + 1;
+  }
+  return spans;
+}
+
+function vpeSnapQuoteAtBoundary(src, ranges) {
+  return (ranges || []).map((r) => {
+    let st = r.start;
+    let en = r.end;
+    if (st > 0 && src[st - 1] === "@") st -= 1;
+    return { start: st, end: en };
+  });
+}
+
+function vpeFindQuoteRanges(srcText, rawQuote) {
+  const src = String(srcText || "");
+  const qRaw = String(rawQuote || "").trim();
+  if (!src || !qRaw) return [];
+
+  /* Tier 1: 原文精确匹配（优先完整匹配，再去外层引号与首尾省略号） */
+  const rawIdx = src.indexOf(qRaw);
+  if (rawIdx >= 0) {
+    return vpeSnapQuoteAtBoundary(src, [{ start: rawIdx, end: rawIdx + qRaw.length }]);
+  }
+  const cleanQ = vpeStripQuoteWrappers(qRaw);
+  if (!cleanQ) return [];
+  const exactIdx = src.indexOf(cleanQ);
+  if (exactIdx >= 0) {
+    return vpeSnapQuoteAtBoundary(src, [{ start: exactIdx, end: exactIdx + cleanQ.length }]);
+  }
+
+  const normSrc = vpeNormalizeWithMap(src);
+  if (!normSrc.norm.length) return [];
+
+  /* Tier 2: 中间省略号 / （略）跨段匹配（例如 "@女主 …… 瞬移进屋"） */
+  const gapSplitRe = /(?:…+|\.{3,}|···+|\[…+\]|\[\.{3,}\]|（略）|\(略\)|\[略\])/;
+  if (gapSplitRe.test(cleanQ)) {
+    const segs = cleanQ
+      .split(gapSplitRe)
+      .map((s) => vpeStripQuoteWrappers(s))
+      .filter((s) => vpeNormalizeWithMap(s).norm.length >= 2);
+    if (segs.length >= 2) {
+      const hits = [];
+      let rawCursor = 0;
+      let normCursor = 0;
+      for (const seg of segs) {
+        let hit = null;
+        const ri = src.indexOf(seg, rawCursor);
+        if (ri >= 0) {
+          hit = { start: ri, end: ri + seg.length };
+          rawCursor = hit.end;
+          const afterSub = vpeFindNormRange(normSrc, seg, 2, normCursor);
+          if (afterSub) normCursor = afterSub.normEnd;
+        } else {
+          const nh = vpeFindNormRange(normSrc, seg, 2, normCursor);
+          if (nh) {
+            hit = { start: nh.start, end: nh.end };
+            normCursor = nh.normEnd;
+            rawCursor = nh.end;
+          }
+        }
+        if (hit) hits.push(hit);
+      }
+      if (hits.length >= 2) {
+        const spanLen = hits[hits.length - 1].end - hits[0].start;
+        if (spanLen > 0 && spanLen <= Math.max(500, cleanQ.length * 5)) {
+          return vpeSnapQuoteAtBoundary(src, [{ start: hits[0].start, end: hits[hits.length - 1].end }]);
+        }
+        return vpeSnapQuoteAtBoundary(src, vpeMergeQuoteRanges(hits, src.length, 4));
+      }
+    }
+  }
+
+  /* Tier 3: 忽略空白、标点、@符号与大小写的归一化匹配 */
+  const normHit = vpeFindNormRange(normSrc, cleanQ, 2, 0);
+  if (normHit) {
+    return vpeSnapQuoteAtBoundary(src, [{ start: normHit.start, end: normHit.end }]);
+  }
+
+  /* Tier 4: 子句 / 长句前后缀截断匹配 */
+  const candidatePieces = new Set();
+  for (const seg of cleanQ.split(/[，,。\.！!？\?；;：\n…]+/)) {
+    const s = vpeStripQuoteWrappers(seg);
+    if (vpeNormalizeWithMap(s).norm.length >= 3) candidatePieces.add(s);
+  }
+  const cleanChars = Array.from(cleanQ);
+  if (cleanChars.length >= 8) {
+    for (const frac of [0.75, 0.55, 0.4]) {
+      const k = Math.max(4, Math.floor(cleanChars.length * frac));
+      candidatePieces.add(cleanChars.slice(0, k).join(""));
+      candidatePieces.add(cleanChars.slice(cleanChars.length - k).join(""));
+    }
+  }
+  const sortedPieces = Array.from(candidatePieces).sort(
+    (a, b) => vpeNormalizeWithMap(b).norm.length - vpeNormalizeWithMap(a).norm.length,
+  );
+  const clauseHits = [];
+  for (const piece of sortedPieces) {
+    const h = vpeFindNormRange(normSrc, piece, 3, 0);
+    if (h) clauseHits.push(h);
+  }
+  if (clauseHits.length) {
+    return vpeSnapQuoteAtBoundary(src, vpeMergeQuoteRanges(clauseHits, src.length, 40));
+  }
+
+  /* Tier 5: 句级模糊词元与汉字字符重合兜底（允许轻量改写/摘要引述） */
+  const cjkCharsOf = (str) => {
+    const stop = new Set(["的", "了", "是", "在", "和", "与", "及", "地", "得", "把", "被", "将", "这", "那"]);
+    const out = new Set();
+    for (const ch of String(str || "")) {
+      if (/[\u4e00-\u9fff]/.test(ch) && !stop.has(ch)) out.add(ch);
+    }
+    return out;
+  };
+  const qTokens = new Set(vpeExtractMatchTokens(cleanQ));
+  const qCjk = cjkCharsOf(cleanQ);
+  const sentSpans = vpeSplitSentenceSpans(src);
+  let bestScore = 0;
+  let bestSent = null;
+  for (const sp of sentSpans) {
+    const sTokens = vpeExtractMatchTokens(sp.text);
+    let shared = 0;
+    for (const tk of sTokens) {
+      if (qTokens.has(tk)) shared++;
+    }
+    const sCjk = cjkCharsOf(sp.text);
+    let cjkHits = 0;
+    for (const ch of qCjk) {
+      if (sCjk.has(ch)) cjkHits++;
+    }
+    const cjkDenom = Math.max(1, Math.min(qCjk.size || 1, sCjk.size || 1));
+    const cjkRatio = qCjk.size && sCjk.size ? cjkHits / cjkDenom : 0;
+    const score = vpeMatchScoreText(cleanQ, sp.text) + cjkHits * 0.45 + cjkRatio * 2.5;
+    if ((shared >= 2 || (cjkHits >= 3 && cjkRatio >= 0.25)) && score >= 2.8 && score > bestScore) {
+      bestScore = score;
+      bestSent = sp;
+    }
+  }
+  if (bestSent) {
+    return vpeSnapQuoteAtBoundary(src, [{ start: bestSent.start, end: bestSent.end }]);
+  }
+  return [];
+}
+
 function vpeRenderQuoteAndAtHtml(text, node, quote) {
   const src = String(text || "");
   const q = String(quote || "").trim();
   if (!q) return vpeRenderAtHtml(src, node);
-  const idx = src.indexOf(q);
-  if (idx < 0) return vpeRenderAtHtml(src, node);
-  const before = src.slice(0, idx);
-  const mid = src.slice(idx, idx + q.length);
-  const after = src.slice(idx + q.length);
-  return (
-    vpeRenderAtHtml(before, node) +
-    '<mark class="vpe-quote-hl">' +
-    vpeRenderAtHtml(mid, node) +
-    "</mark>" +
-    vpeRenderAtHtml(after, node)
-  );
+  const ranges = vpeFindQuoteRanges(src, q);
+  if (!ranges.length) return vpeRenderAtHtml(src, node);
+  let html = "";
+  let pos = 0;
+  for (const r of ranges) {
+    if (r.start > pos) html += vpeRenderAtHtml(src.slice(pos, r.start), node);
+    html +=
+      '<mark class="vpe-quote-hl">' +
+      vpeRenderAtHtml(src.slice(r.start, r.end), node) +
+      "</mark>";
+    pos = r.end;
+  }
+  if (pos < src.length) html += vpeRenderAtHtml(src.slice(pos), node);
+  return html;
 }
 
 function vpeHighlightReviewQuote(quote) {
@@ -3449,7 +3681,7 @@ function vpeHighlightReviewQuote(quote) {
   const mark = typeof pre.querySelector === "function" ? pre.querySelector("mark.vpe-quote-hl") : null;
   if (mark && typeof mark.scrollIntoView === "function") {
     try {
-      mark.scrollIntoView({ block: "nearest", behavior: "smooth" });
+      mark.scrollIntoView({ block: "center", behavior: "smooth" });
     } catch (_) {}
   }
 }
@@ -4074,6 +4306,7 @@ const MTVideoPromptEditor = {
   buildDiffBlocks: vpeBuildDiffBlocks,
   collectVersionApprovals: vpeCollectVersionApprovals,
   matchDiffBlockReasons: vpeMatchDiffBlockReasons,
+  findQuoteRanges: vpeFindQuoteRanges,
   isModelSkill: vpeIsModelSkill,
   defaultModelSkillId: vpeDefaultModelSkillId,
   groupGeneralSkills: vpeGroupGeneralSkills,
