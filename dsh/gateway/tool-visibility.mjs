@@ -99,6 +99,11 @@ export const PURE_DROP_TOOLS = Object.freeze([
   'job_list',
   'job_output',
   'job_kill',
+  'present',
+  'team_task_create',
+  'team_task_list',
+  'team_task_get',
+  'team_task_update',
   'working_directory',
   'exit_plan_mode',
 ])
@@ -169,6 +174,11 @@ export const HIDEABLE_TOOLS = Object.freeze([
   'send_message',
   'subagent',
   'subagent_fork',
+  'present',
+  'team_task_create',
+  'team_task_get',
+  'team_task_list',
+  'team_task_update',
   'todo_write',
   'update_goal',
 ])

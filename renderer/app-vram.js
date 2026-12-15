@@ -30,6 +30,7 @@ const VRAM_NODE_BACKEND = {
   qwenimage_gen: "qwenimage",
   krea2_gen: "krea2",
   mossimage_gen: "mossimage",
+  image_upscale: "imageupscale",
   moss_music: "mossmusic",
 };
 /* llama（本地大模型）没有画布生成节点：它由会话 / 插件卡片自己用，只在顶栏按钮里释放 */

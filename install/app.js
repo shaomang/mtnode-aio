@@ -364,6 +364,10 @@
        mossimage/main-mossimage.js，步骤表真源 mossimage-pack/steps.json。 */
     "moss-image-local": "mossimageInstall",
     mossimage: "mossimageInstall",
+    /* SeedVR2 图像超分辨率（kind imageupscale，目录 id image-upscale-local）：宿主
+       imageupscale/main-imageupscale.js，步骤表真源 imageupscale-pack/steps.json。 */
+    "image-upscale-local": "imageupscaleInstall",
+    imageupscale: "imageupscaleInstall",
     /* MOSS-Music 本地音乐理解（kind mossmusic，目录 id moss-music）：宿主
        moss-music/main-moss-music.js，步骤表真源 moss-music-pack/steps.json。
        漏了这两条会掉进窗口插件那条 appPluginsInstall，点「开始安装」直接回

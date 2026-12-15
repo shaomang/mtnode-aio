@@ -1,0 +1,88 @@
+{
+  "version": 1,
+  "plugin": "image-upscale-local",
+  "title": {
+    "zh": "SeedVR2 图像超分辨率（4K）",
+    "en": "SeedVR2 Image Super-Resolution (4K)"
+  },
+  "steps": [
+    {
+      "id": "disk",
+      "title": "检查磁盘空间",
+      "hint": "建议预留 ≥18GB（ComfyUI + CUDA torch + SeedVR2 3B INT8 权重 3.3GB + EMA VAE 478MB）。",
+      "messages": {
+        "imageupscale.disk.low_space": {
+          "zh": "磁盘剩余约 {free}GB，低于建议的 {want}GB（ComfyUI + torch + SeedVR2 基础权重）。清理磁盘或换一个剩余空间足够的安装目录后重跑。",
+          "en": "the disk has about {free}GB free, below the suggested {want}GB (ComfyUI + torch + SeedVR2 base weights). Free some space or pick another install directory and re-run."
+        }
+      }
+    },
+    {
+      "id": "comfy",
+      "title": "准备 ComfyUI 源码",
+      "hint": "下载官方 ComfyUI（走国内镜像），解包到安装目录。",
+      "messages": {
+        "imageupscale.comfy.download_failed": {
+          "zh": "ComfyUI 源码下载失败。确认能访问 {urls} 之一，或手动把 ComfyUI 解包到「安装目录\\ComfyUI」后重跑本脚本（已存在会跳过这一步）。",
+          "en": "could not download the ComfyUI source. Make sure one of {urls} is reachable, or unpack ComfyUI into <install dir>\\ComfyUI by hand and re-run (an existing checkout is reused)."
+        }
+      }
+    },
+    {
+      "id": "venv",
+      "title": "建立隔离 venv 与 CUDA torch",
+      "hint": "在 ComfyUI 目录里建 venv，装 CUDA 版 torch（cu128）与 ComfyUI 依赖（含 comfy-kitchen 量化算子）。",
+      "messages": {
+        "imageupscale.venv.no_python": {
+          "zh": "没找到可用的 Python 3.11 / 3.12。装一个并把 python 放进 PATH（或装 py 启动器）后重跑。",
+          "en": "no usable Python 3.11 / 3.12 was found. Install one and put python on PATH (or install the py launcher), then re-run."
+        },
+        "imageupscale.venv.create_failed": {
+          "zh": "创建 venv 失败（{venv}）。多为 Python 安装不完整或磁盘权限问题，换一个 Python 后重跑。",
+          "en": "creating the venv failed ({venv}). Usually an incomplete Python install or a permission issue; try another Python and re-run."
+        },
+        "imageupscale.venv.torch_failed": {
+          "zh": "CUDA 版 torch 没装成。检查网络与驱动（需要 NVIDIA 驱动支持 cu128），或手动装好 torch 后重跑。",
+          "en": "CUDA torch could not be installed. Check the network and driver (cu128 needs a recent NVIDIA driver), or install torch by hand and re-run."
+        },
+        "imageupscale.venv.pip_failed": {
+          "zh": "ComfyUI 依赖安装失败（venv：{venv}）。看上面 pip 的报错尾部，修好后重跑即可（已装的包会跳过）。",
+          "en": "installing ComfyUI requirements failed (venv: {venv}). Check the pip error tail above, fix it and re-run (installed packages are reused)."
+        }
+      }
+    },
+    {
+      "id": "weights",
+      "title": "下载 SeedVR2 权重与 VAE",
+      "hint": "SeedVR2 3B INT8（3.3GB）+ EMA VAE（478MB）。ModelScope 优先，回退 hf-mirror，均支持断点续传。",
+      "messages": {
+        "imageupscale.weights.download_failed": {
+          "zh": "权重下载失败：{tail}。脚本会依次试 ModelScope 与 hf-mirror 上的 Comfy-Org/SeedVR2。都不行时，把已下好的文件放进安装目录对应子目录后重跑。",
+          "en": "weight download failed: {tail}. The script tries ModelScope, then hf-mirror, both from Comfy-Org/SeedVR2. If neither works, place the files into the matching subfolders and re-run."
+        }
+      }
+    },
+    {
+      "id": "files",
+      "title": "校验权重与运行环境",
+      "hint": "逐个检查 ComfyUI、venv、SeedVR2 3B INT8 扩散模型与 EMA VAE 是否就位。",
+      "messages": {
+        "imageupscale.files.missing": {
+          "zh": "收尾校验不通过，缺：{err}。补齐后重跑安装。",
+          "en": "final check failed, missing: {err}. Add them and re-run the installer."
+        }
+      }
+    },
+    {
+      "id": "smoke",
+      "title": "启动一次后端并校验 SeedVR2 原生节点",
+      "hint": "临时起 ComfyUI（8193），确认 /object_info/SeedVR2Conditioning 就绪后关闭。",
+      "messages": {
+        "imageupscale.smoke.backend_failed": {
+          "zh": "ComfyUI 起来了但未暴露 SeedVR2Conditioning 节点（{err}）。请更新 ComfyUI 源码到支持 SeedVR2 的最新版本后重跑；日志尾部：{tail}",
+          "en": "ComfyUI started but SeedVR2Conditioning was not exposed ({err}). Update the ComfyUI checkout to a recent build that supports SeedVR2 and re-run. Log tail: {tail}"
+        }
+      }
+    }
+  ]
+}

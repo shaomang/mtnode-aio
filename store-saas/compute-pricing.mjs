@@ -261,6 +261,22 @@ export const SERVICE_CATALOG = Object.freeze([
       { key: "maskInpaint", label: "蒙版局部重绘", mode: "per_job", unitText: "币/次", defaultCoins: 0.06 },
     ],
   },
+  {
+    modelId: "image-upscale-local",
+    nodeKind: "image_upscale",
+    category: "image",
+    label: "SeedVR2 图像超分辨率（4K）",
+    shortLabel: "图像超分",
+    unitLabel: "张",
+    unitPriceLabel: "币/张",
+    minFreeVramGb: 10,
+    defaultBaseCoins: 0.85,
+    defaultMaxRentCoins: 6.0,
+    addons: [
+      { key: "tier4k", label: "4K 高分档（2049px–4096px）", mode: "per_unit", unitText: "币/张", defaultCoins: 0.95 },
+      { key: "model7b", label: "7B Sharp 精锐模型", mode: "per_unit", unitText: "币/张", defaultCoins: 1.25 },
+    ],
+  },
 ]);
 
 const CATALOG_BY_MODEL = new Map(SERVICE_CATALOG.map((s) => [s.modelId, s]));

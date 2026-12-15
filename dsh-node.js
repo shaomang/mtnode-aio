@@ -27,10 +27,10 @@ const https = require('https')
 const path = require('path')
 const zlib = require('zlib')
 
-/** dsh 0.2 的运行时的最低 Node（见 dsh/DESIGN.md「版本锁定原则」） */
-const NODE_MIN_VERSION = '22.19.0'
-/** 托管安装的 Node 版本：与 Electron 39 内置的那个一致，行为可预期 */
-const MANAGED_NODE_VERSION = '22.22.1'
+/** dsh 0.3 运行时的最低 Node（对齐 @deepseek-ai/dsh engines.node: ^24.22.3 || >=26.13.1） */
+const NODE_MIN_VERSION = '24.22.3'
+/** 托管安装的 Node 版本：Node 24 LTS（Krypton） */
+const MANAGED_NODE_VERSION = '24.24.0'
 /** 托管目录名（在数据目录下，绝不进应用目录） */
 const MANAGED_DIR = 'node-runtime'
 /** 官方 zip 约 30MB，留足余量后仍小于此值才落盘 */
@@ -204,7 +204,7 @@ function resolveDshNode(opts) {
     rejected,
   }
   log('dsh node: 本机未找到可用的真 Node（≥' + NODE_MIN_VERSION + '），暂回退 Electron 自带 Node'
-    + '(dsh 0.2 会拒绝它，见 dsh/DESIGN.md「Node 运行时」)')
+    + '(dsh 0.3 会拒绝它，见 dsh/DESIGN.md「Node 运行时」)')
   resolvedByDir.set(key, fallback)
   return fallback
 }
@@ -643,9 +643,9 @@ function translateRuntimeReject(message, state) {
     tail = '本机 Node 已就绪（' + (s.version || '') + '），重试本轮即可。'
   } else {
     tail = '自动安装未成功' + (s.error ? '（' + String(s.error).slice(0, 120) + '）' : '')
-      + '；可设置环境变量 MTNODE_NODE_BIN 指向本机 Node 22+ 后重启 MTNode。'
+      + '；可设置环境变量 MTNODE_NODE_BIN 指向本机 Node 24+ 后重启 MTNode。'
   }
-  return 'dsh 运行时需要本机 Node ≥' + NODE_MIN_VERSION + '（dsh 0.2 的内核不接受 Electron 自带的 Node）：' + tail
+  return 'dsh 运行时需要本机 Node ≥' + NODE_MIN_VERSION + '（dsh 0.3 的内核不接受 Electron 自带的 Node）：' + tail
 }
 
 module.exports = {

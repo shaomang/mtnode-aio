@@ -351,6 +351,7 @@ function registerComputeIpc(opts) {
           "flux3-klein-local": true,
           "krea2-local": true,
           "moss-image-local": true,
+          "image-upscale-local": true,
           "breeze-tts-local": true,
           "yue2-local": true,
           "infinitetalk-local": true,

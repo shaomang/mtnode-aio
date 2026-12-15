@@ -976,10 +976,6 @@ function appendKrea2LoraAndPresetBuilder(ctx, node) {
   const presetHint = document.createElement("div");
   presetHint.className = "n-hint";
   presetHint.style.cssText = "font-size:11px;opacity:.85;";
-  const btnApplyPreset = document.createElement("button");
-  btnApplyPreset.type = "button";
-  btnApplyPreset.className = "btn";
-  btnApplyPreset.textContent = I18n.t("套用预设");
   const btnDlMissingPreset = document.createElement("button");
   btnDlMissingPreset.type = "button";
   btnDlMissingPreset.className = "btn";
@@ -1011,7 +1007,7 @@ function appendKrea2LoraAndPresetBuilder(ctx, node) {
   function updatePresetHint() {
     const p = presets.find((x) => x.id === presetSel.value);
     if (!p) {
-      presetHint.textContent = I18n.t("套用预设会自动设置工作流模式、二阶段 Hires 与配套 LoRA 堆叠。");
+      presetHint.textContent = I18n.t("切换预设会自动设置工作流模式、二阶段 Hires 与配套 LoRA 堆叠。");
       btnDlMissingPreset.hidden = true;
       return;
     }
@@ -1020,10 +1016,14 @@ function appendKrea2LoraAndPresetBuilder(ctx, node) {
     btnDlMissingPreset.hidden = !missing.length || !!node.useCloudCompute;
   }
 
-  presetSel.addEventListener("change", updatePresetHint);
-  btnApplyPreset.addEventListener("click", () => {
+  presetSel.addEventListener("change", () => {
+    updatePresetHint();
     const p = presets.find((x) => x.id === presetSel.value);
-    if (!p) return;
+    if (!p) {
+      node.stylePreset = "";
+      ctx.commit();
+      return;
+    }
     node.stylePreset = p.id;
     node.workflowMode = p.workflowMode || "hires";
     node.precision = p.precision || "turbo_int8";
@@ -1067,7 +1067,6 @@ function appendKrea2LoraAndPresetBuilder(ctx, node) {
   });
 
   presetRow.appendChild(presetSel);
-  presetRow.appendChild(btnApplyPreset);
   presetRow.appendChild(btnDlMissingPreset);
   presetBox.appendChild(presetRow);
   presetBox.appendChild(presetHint);
@@ -1104,7 +1103,7 @@ function appendKrea2LoraAndPresetBuilder(ctx, node) {
     if (!list.length) {
       const empty = document.createElement("div");
       empty.className = "n-hint";
-      empty.textContent = I18n.t("未挂载 LoRA。点击「+ 添加 LoRA」或上方「套用预设」搭配风格与光影。");
+      empty.textContent = I18n.t("未挂载 LoRA。点击「+ 添加 LoRA」或上方选择风格预设搭配风格与光影。");
       loraHost.appendChild(empty);
     }
 

@@ -17,6 +17,7 @@
     "qwenimage_gen",
     "krea2_gen",
     "mossimage_gen",
+    "image_upscale",
     "flux3klein_gen",
     "breeze_gen",
     "yue_gen",
@@ -32,6 +33,7 @@
     "flux3-klein-local": { icon: "✨", tone: "image", nodeKind: "flux3klein_gen", shortName: "FLUX 3 Klein" },
     "krea2-local": { icon: "🎨", tone: "image", nodeKind: "krea2_gen", shortName: "Krea 2" },
     "moss-image-local": { icon: "🖼️", tone: "image", nodeKind: "mossimage_gen", shortName: "MOSS Image" },
+    "image-upscale-local": { icon: "🔎", tone: "image", nodeKind: "image_upscale", shortName: "图像超分" },
     "breeze-tts-local": { icon: "🎙️", tone: "voice", nodeKind: "breeze_gen", shortName: "Breeze TTS 2" },
     "yue2-local": { icon: "🎵", tone: "music", nodeKind: "yue_gen", shortName: "YuE2" },
     "infinitetalk-local": { icon: "🗣️", tone: "video", nodeKind: "infinitetalk_gen", shortName: "InfiniteTalk" },
@@ -200,6 +202,19 @@
         { key: "edit", label: "多图指令编辑（Edit r64）", mode: "per_job", unitText: "币/次", defaultCoins: 0.55 },
         { key: "loras", label: "多 LoRA 组合堆叠", mode: "per_job", unitText: "币/次", defaultCoins: 0.35 },
         { key: "maskInpaint", label: "蒙版局部重绘", mode: "per_job", unitText: "币/次", defaultCoins: 0.06 },
+      ],
+    },
+    {
+      modelId: "image-upscale-local",
+      nodeKind: "image_upscale",
+      label: "图像超分辨率（SeedVR2 4K）",
+      shortLabel: "图像超分",
+      unitLabel: "张",
+      minFreeVramGb: 10,
+      defaultBaseCoins: 0.85,
+      addons: [
+        { key: "tier4k", label: "4K 超高分辨率输出（>2048px）", mode: "per_unit", unitText: "币/张", defaultCoins: 0.95 },
+        { key: "model7b", label: "SeedVR2 7B Sharp 高精模型", mode: "per_unit", unitText: "币/张", defaultCoins: 1.25 },
       ],
     },
 ];
@@ -3466,6 +3481,10 @@
       if (ps.loraCount > 0) chips.push(`LoRA ×${ps.loraCount}`);
       if (ps.refImageCount > 0) chips.push(`${T("参考图")} ×${ps.refImageCount}`);
       if (ps.hasMask) chips.push(T("蒙版重绘"));
+    } else if (mid === "image-upscale-local") {
+      if (ps.scaleMode) chips.push(String(ps.scaleMode).toUpperCase());
+      if (ps.modelVariant) chips.push(String(ps.modelVariant).replace(/_/g, " "));
+      if (ps.maxLongSide) chips.push(`≤${ps.maxLongSide}px`);
     } else if (mid === "yue2-local") {
       if (ps.durationSec) chips.push(`${ps.durationSec}s`);
       if (ps.cot) chips.push(`CoT: ${ps.cot}`);
@@ -4045,14 +4064,11 @@
       };
     }
     body.querySelectorAll("[data-ledger-copy]").forEach((btn) => {
-      btn.onclick = async () => {
+      btn.onclick = () => {
         const uid = btn.getAttribute("data-ledger-copy") || "";
-        try {
-          if (navigator.clipboard && navigator.clipboard.writeText) {
-            await navigator.clipboard.writeText(uid);
-          }
-          if (typeof toast === "function") toast(T("已复制 UID") + ": " + uid, "ok");
-        } catch {}
+        if (typeof appClipboardCopy === "function") {
+          appClipboardCopy(uid, T("已复制 UID") + ": " + uid);
+        }
       };
     });
     body.querySelectorAll("[data-ledger-fav]").forEach((btn) => {

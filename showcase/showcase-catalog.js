@@ -81,6 +81,22 @@ const NODES = Object.freeze([
       { key: "builtin:edit_r64", label: "Edit r64 多图编辑", builtin: true },
     ],
   },
+  {
+    kind: "image_upscale",
+    category: "image",
+    cloud: false,
+    canvasPublishable: true,
+    label: "超分辨率节点（SeedVR2）",
+    shortLabel: "图像超分",
+    outputKind: "image",
+    comfyPluginId: "image-upscale-local",
+    workflows: [
+      { key: "builtin:4k", label: "4K 超高分辨率", builtin: true },
+      { key: "builtin:2k", label: "2K 高清", builtin: true },
+      { key: "builtin:2x", label: "2× 超分", builtin: true },
+      { key: "builtin:4x", label: "4× 超分", builtin: true },
+    ],
+  },
   /* ── 图像（云模型：仅可通过展示区页面添加） ── */
   {
     kind: "cloud:gpt-image",
@@ -523,6 +539,13 @@ function extractWorkflowFromNode(node) {
     return Number(node.scale) === 4
       ? { workflowKey: "builtin:4x", workflowLabel: "4× 超分" }
       : { workflowKey: "builtin:2x", workflowLabel: "2× 超分" };
+  }
+  if (kind === "image_upscale") {
+    const sm = String(node.scaleMode || "4k").trim().toLowerCase();
+    const spec = NODE_MAP.get(kind);
+    const hit = spec && spec.workflows.find((w) => w.key === "builtin:" + sm);
+    if (hit) return { workflowKey: hit.key, workflowLabel: hit.label };
+    return { workflowKey: "builtin:4k", workflowLabel: "4K 超高分辨率" };
   }
   if (kind === "video_interp") {
     return Number(node.multiplier) === 4

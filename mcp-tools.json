@@ -144,7 +144,7 @@
             "description": "要新增的节点；alias 必填，本次调用内的 connect / update / refs 用它引用这个新节点。",
             "items": {
               "type": "object",
-              "additionalProperties": false,
+              "additionalProperties": true,
               "properties": {
                 "alias": {
                   "type": "string",
@@ -168,6 +168,7 @@
                     "qwenimage_gen",
                     "krea2_gen",
                     "mossimage_gen",
+                    "image_upscale",
                     "yue_gen",
                     "breeze_gen",
                     "deepseek_tts",
@@ -930,6 +931,59 @@
                   "type": "string",
                   "description": "ComfyUI 工作流库 id（勿编造）。"
                 },
+                "wfParamValues": {
+                  "type": "object",
+                  "description": "ComfyUI 工作流映射参数键值对。",
+                  "additionalProperties": true
+                },
+                "wfPortMap": {
+                  "type": "object",
+                  "additionalProperties": true
+                },
+                "wfOutputs": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": true
+                  }
+                },
+                "customOutputNodeId": {
+                  "type": "string"
+                },
+                "pluginParams": {
+                  "type": "object",
+                  "description": "用户自建插件（up_*）节点参数键值对。",
+                  "additionalProperties": true
+                },
+                "negative": {
+                  "type": "string",
+                  "description": "负向提示词（flux3klein_gen / qwenimage_gen / krea2_gen / mossimage_gen / infinitetalk_gen）。"
+                },
+                "ratioBucket": {
+                  "type": "string",
+                  "description": "生图画幅比例档位（如 1:1 / 16:9 / 9:16 / 4:3 / 3:4）。"
+                },
+                "width": {
+                  "type": "number"
+                },
+                "height": {
+                  "type": "number"
+                },
+                "steps": {
+                  "type": "number"
+                },
+                "cfg": {
+                  "type": "number"
+                },
+                "seed": {
+                  "type": "number"
+                },
+                "rerollSeed": {
+                  "type": "boolean"
+                },
+                "rolls": {
+                  "type": "number"
+                },
                 "workflowMode": {
                   "type": "string",
                   "description": "krea2_gen（turbo / hires / raw / style_ref）或 mossimage_gen（sft / hires / pro_tsr / edit）出图工作流档。",
@@ -986,6 +1040,38 @@
                 "promptEnhance": {
                   "type": "boolean",
                   "description": "krea2_gen / mossimage_gen 内置提示词扩写开关（TextGenerateV2）。"
+                },
+                "scaleMode": {
+                  "type": "string",
+                  "description": "image_upscale 超分辨率节点目标档位：4k（默认长边 3840）/ 2k（2048）/ 2x / 4x。",
+                  "enum": [
+                    "4k",
+                    "2k",
+                    "2x",
+                    "4x"
+                  ]
+                },
+                "maxLongSide": {
+                  "type": "number",
+                  "description": "image_upscale 输出最大长边像素上限（512–4096，默认 4096）。"
+                },
+                "modelVariant": {
+                  "type": "string",
+                  "description": "image_upscale 推理模型档位：3b_int8（默认）/ 7b_sharp_int8。",
+                  "enum": [
+                    "3b_int8",
+                    "7b_sharp_int8"
+                  ]
+                },
+                "colorFix": {
+                  "type": "string",
+                  "description": "image_upscale 色彩一致性校正模式（默认 lab）。",
+                  "enum": [
+                    "lab",
+                    "wavelet",
+                    "adain",
+                    "none"
+                  ]
                 },
                 "ctrlAction": {
                   "type": "string",
@@ -1071,7 +1157,7 @@
                 },
                 "useCloudCompute": {
                   "type": "boolean",
-                  "description": "点亮或关闭节点「云」按钮（true=执行时租用云端算力，false=本机运行）；适用于 video_gen / qwenimage_gen / flux3klein_gen / krea2_gen / mossimage_gen / breeze_gen / yue_gen。"
+                  "description": "点亮或关闭节点「云」按钮（true=执行时租用云端算力，false=本机运行）；适用于 video_gen / qwenimage_gen / flux3klein_gen / krea2_gen / mossimage_gen / image_upscale / breeze_gen / yue_gen。"
                 },
                 "x": {
                   "type": "number"
@@ -1331,7 +1417,7 @@
           },
           "setCloudComputeAll": {
             "type": "boolean",
-            "description": "一键点亮（true）或关闭（false）画布中所有支持云端算力的节点（video_gen / qwenimage_gen / flux3klein_gen / krea2_gen / mossimage_gen / breeze_gen / yue_gen）的「云」按钮。"
+            "description": "一键点亮（true）或关闭（false）画布中所有支持云端算力的节点（video_gen / qwenimage_gen / flux3klein_gen / krea2_gen / mossimage_gen / image_upscale / breeze_gen / yue_gen）的「云」按钮。"
           },
           "detail": {
             "type": "string",

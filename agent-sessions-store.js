@@ -143,6 +143,7 @@ const META_KEYS = [
   "planDrops",
   "tokenReport",
   "devContract",
+  "interruptedRun",
 ];
 
 /* 字段级补丁（patchSessionMeta）**唯一**允许改的键。故意收得很窄：

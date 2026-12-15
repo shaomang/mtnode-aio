@@ -33,6 +33,8 @@
     nodeKind: "",
     workflowKey: "",
     tag: "",
+    authorId: "",
+    authorName: "",
     search: "",
     sort: "latest",
     page: 1,
@@ -40,10 +42,12 @@
     detailId: "",
   };
 
+  const SHOWCASE_REMOVE_CACHE_MIN_BYTES = 2 * 1024 * 1024; // 2 MB
+
   let hubEl = null;
   let modalEl = null;
   let catalogData = null;
-  let facetsData = { total: 0, categories: {}, nodes: {}, workflows: [], tags: [] };
+  let facetsData = { total: 0, categories: {}, nodes: {}, workflows: [], tags: [], authors: [] };
   let quotaData = null;
   let listData = { items: [], total: 0, page: 1, pageSize: 24 };
   let detailItem = null;
@@ -107,6 +111,29 @@
     } catch {
       return false;
     }
+  }
+
+  function currentUserId() {
+    try {
+      const st = window.MTNodeAuth && typeof window.MTNodeAuth.state === "function" ? window.MTNodeAuth.state() : null;
+      return (st && st.signedIn && st.user && st.user.id) ? String(st.user.id) : "";
+    } catch {
+      return "";
+    }
+  }
+
+  function isOwnShowcaseItem(item, viewerUserId) {
+    const uid = viewerUserId !== undefined ? String(viewerUserId || "") : currentUserId();
+    return !!(uid && item && item.authorId && String(item.authorId) === uid);
+  }
+
+  function canRemoveCachedFile(item, fileMeta, cached, viewerUserId) {
+    if (!item || !fileMeta || !fileMeta.sha256) return false;
+    if (isOwnShowcaseItem(item, viewerUserId)) return false;
+    if (!cached || !cached.ok || !cached.path) return false;
+    if (cached.origin === "upload") return false;
+    const effSize = Math.max(Number(cached.size) || 0, Number(fileMeta.size) || 0);
+    return effSize >= SHOWCASE_REMOVE_CACHE_MIN_BYTES;
   }
 
   function getState() {
@@ -198,7 +225,7 @@
         if (!map.has(wf.key)) map.set(wf.key, { key: wf.key, label: wf.label, count: 0 });
       }
     }
-    const facetWfs = facetsData && Array.isArray(facetsData.workflows) ? facetsData.workflows : [];
+    const facetWfs = Array.isArray(facetsBody().workflows) ? facetsBody().workflows : [];
     for (const fw of facetWfs) {
       if (fw.nodeKind !== kind) continue;
       const cur = map.get(fw.workflowKey);
@@ -229,12 +256,55 @@
     return out;
   }
 
+  /* facets 接口回的是 {ok,status,data}（见 showcase/main-showcase.js 的 apiReq）：
+     计数 / 标签 / 工作流统计都在 data 里，直接读 facetsData.categories 会一直是 undefined
+     （症状：侧栏四大类全是 0、标签栏「暂无标签」）。 */
+  function facetsBody() {
+    if (!facetsData) return {};
+    return facetsData.data && typeof facetsData.data === "object" ? facetsData.data : facetsData;
+  }
+
   function sortedCommunityTags() {
-    const raw = facetsData && Array.isArray(facetsData.tags) ? facetsData.tags : [];
+    const raw = Array.isArray(facetsBody().tags) ? facetsBody().tags : [];
     return raw
       .filter((x) => x && String(x.tag || "").trim())
       .map((x) => ({ tag: String(x.tag).trim(), count: Math.max(0, Number(x.count) || 0) }))
       .sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag, "zh-Hans-CN"));
+  }
+
+  function calcAuthorScore(stat) {
+    const s = stat && typeof stat === "object" ? stat : {};
+    const count = Math.max(0, Number(s.count) || 0);
+    const likes = Math.max(0, Number(s.likes) || 0);
+    const views = Math.max(0, Number(s.views) || 0);
+    return Math.round((count * 10 + likes * 5 + views * 0.2) * 10) / 10;
+  }
+
+  function sortedCommunityAuthors() {
+    const raw = Array.isArray(facetsBody().authors) ? facetsBody().authors : [];
+    return raw
+      .filter((x) => x && String(x.authorId || "").trim())
+      .map((x) => {
+        const count = Math.max(0, Number(x.count) || 0);
+        const likes = Math.max(0, Number(x.likes) || 0);
+        const views = Math.max(0, Number(x.views) || 0);
+        const score = Number.isFinite(Number(x.score)) ? Number(x.score) : calcAuthorScore({ count, likes, views });
+        return {
+          authorId: String(x.authorId).trim(),
+          authorName: String(x.authorName || "").trim() || "匿名",
+          count,
+          likes,
+          views,
+          score,
+        };
+      })
+      .sort((a, b) =>
+        b.score - a.score ||
+        b.likes - a.likes ||
+        b.count - a.count ||
+        b.views - a.views ||
+        a.authorName.localeCompare(b.authorName, "zh-Hans-CN"),
+      );
   }
 
   function parseAutofillJson(rawText) {
@@ -424,6 +494,7 @@
           nodeKind: st.nodeKind || "",
           workflowKey: st.workflowKey || "",
           tag: st.tag || "",
+          authorId: st.authorId || "",
           q: st.search || "",
           mine: st.tab === "mine" ? "1" : "",
           fav: st.tab === "fav" ? "1" : "",
@@ -688,7 +759,12 @@
             return;
           }
           detailItem = null;
-          saveState({ tab: k, detailId: "", page: 1, scrollTop: 0 });
+          const tabPatch = { tab: k, detailId: "", page: 1, scrollTop: 0 };
+          if (k === "mine") {
+            tabPatch.authorId = "";
+            tabPatch.authorName = "";
+          }
+          saveState(tabPatch);
           loadList();
         };
         scopeEl.appendChild(b);
@@ -704,7 +780,7 @@
         b.type = "button";
         const top = el("div", "sc-cat-top");
         top.appendChild(el("span", "", `${cat.icon || ""} ${T(cat.label)}`.trim()));
-        const cnt = (facetsData && facetsData.categories && facetsData.categories[cat.id]) || 0;
+        const cnt = (facetsBody().categories && facetsBody().categories[cat.id]) || 0;
         top.appendChild(el("span", "sc-cat-cnt", String(cnt)));
         b.appendChild(top);
         b.appendChild(el("div", "sc-cat-sub", T(cat.desc || "")));
@@ -740,7 +816,7 @@
             leftBox.appendChild(el("span", "sc-node-name", T(nd.label)));
             if (nd.cloud) leftBox.appendChild(el("span", "sc-cloud-tag", T("☁ 云")));
             nb.appendChild(leftBox);
-            const cnt = (facetsData && facetsData.nodes && facetsData.nodes[nd.kind]) || 0;
+            const cnt = (facetsBody().nodes && facetsBody().nodes[nd.kind]) || 0;
             nb.appendChild(el("span", "sc-cat-cnt", String(cnt)));
             nb.onclick = () => {
               const nextNode = active ? "" : nd.kind;
@@ -790,15 +866,15 @@
     };
 
     const hasDetail = !!st.detailId;
-    addSeg(T("展示区"), !st.category && !hasDetail, () => {
+    addSeg(T("展示区"), !st.category && !st.authorId && !hasDetail, () => {
       detailItem = null;
-      saveState({ category: "", nodeKind: "", workflowKey: "", detailId: "", page: 1, scrollTop: 0 });
+      saveState({ category: "", nodeKind: "", workflowKey: "", authorId: "", authorName: "", detailId: "", page: 1, scrollTop: 0 });
       loadList();
     });
 
     if (st.category) {
       const cSpec = catList().find((c) => c.id === st.category);
-      addSeg(T((cSpec && cSpec.label) || st.category), !st.nodeKind && !hasDetail, () => {
+      addSeg(T((cSpec && cSpec.label) || st.category), !st.nodeKind && !st.authorId && !hasDetail, () => {
         detailItem = null;
         saveState({ nodeKind: "", workflowKey: "", detailId: "", page: 1, scrollTop: 0 });
         loadList();
@@ -806,9 +882,18 @@
     }
     if (st.nodeKind) {
       const nSpec = findNodeSpec(st.nodeKind);
-      addSeg(T((nSpec && nSpec.label) || st.nodeKind), !hasDetail, () => {
+      addSeg(T((nSpec && nSpec.label) || st.nodeKind), !st.authorId && !hasDetail, () => {
         detailItem = null;
         saveState({ workflowKey: "", detailId: "", page: 1, scrollTop: 0 });
+        loadList();
+      });
+    }
+    if (st.authorId) {
+      const aHit = sortedCommunityAuthors().find((a) => a.authorId === st.authorId);
+      const aName = (aHit && aHit.authorName) || st.authorName || st.authorId;
+      addSeg("@" + aName, !hasDetail, () => {
+        detailItem = null;
+        saveState({ detailId: "", page: 1, scrollTop: 0 });
         loadList();
       });
     }
@@ -914,7 +999,7 @@
         const clearOpt = el("button", "sc-tag-picker-opt" + (!curTagLower ? " on" : ""));
         clearOpt.type = "button";
         clearOpt.appendChild(el("span", "", T("全部标签")));
-        clearOpt.appendChild(el("span", "muted", String(facetsData.total || "")));
+        clearOpt.appendChild(el("span", "muted", String(facetsBody().total || "")));
         clearOpt.onclick = () => {
           pickPop.hidden = true;
           saveState({ tag: "", page: 1, scrollTop: 0 });
@@ -992,6 +1077,188 @@
       body.appendChild(tagsBar);
     }
 
+    // 单行作者筛选栏 + 综合权重排行作者名单下拉（作品数×10 + 点赞×5 + 阅读×0.2）
+    {
+      const authorsBar = el("div", "sc-authors-bar");
+      const aLbl = el("span", "sc-tags-lbl", T("作者："));
+      aLbl.title = T("综合权重排序：作品数×10 + 点赞×5 + 阅读×0.2");
+      authorsBar.appendChild(aLbl);
+
+      const track = el("div", "sc-authors-track");
+      const curAuthorId = String(st.authorId || "").trim();
+      const applyAuthorFilter = (aid, aname) => {
+        detailItem = null;
+        saveState({
+          tab: aid && st.tab === "mine" ? "all" : st.tab,
+          authorId: aid || "",
+          authorName: aname || "",
+          detailId: "",
+          page: 1,
+          scrollTop: 0,
+        });
+        loadList();
+      };
+
+      const allAuthChip = el("button", "sc-author-chip" + (!curAuthorId ? " on" : ""), T("全部作者"));
+      allAuthChip.type = "button";
+      allAuthChip.onclick = () => applyAuthorFilter("", "");
+      track.appendChild(allAuthChip);
+
+      const allAuthors = sortedCommunityAuthors();
+      const rankMap = new Map(allAuthors.map((a, i) => [a.authorId, i + 1]));
+      const ordered = allAuthors.slice();
+      if (curAuthorId) {
+        const idx = ordered.findIndex((a) => a.authorId === curAuthorId);
+        if (idx > 0) {
+          const [picked] = ordered.splice(idx, 1);
+          ordered.unshift(picked);
+        } else if (idx < 0) {
+          ordered.unshift({
+            authorId: curAuthorId,
+            authorName: st.authorName || curAuthorId,
+            count: 0,
+            likes: 0,
+            views: 0,
+            score: 0,
+          });
+        }
+      }
+
+      if (!ordered.length) {
+        track.appendChild(el("span", "muted", T("暂无作者记录")));
+      } else {
+        for (const au of ordered.slice(0, 18)) {
+          const isOn = curAuthorId && au.authorId === curAuthorId;
+          const rk = rankMap.get(au.authorId);
+          const rkBadge = rk === 1 ? "🥇" : rk === 2 ? "🥈" : rk === 3 ? "🥉" : rk ? `#${rk}` : "";
+          const chip = el("button", "sc-author-chip" + (isOn ? " on" : ""));
+          chip.type = "button";
+          chip.title = T("@{name} · 作品 {c} · 点赞 {l} · 阅读 {v} · 综合分 {s}", {
+            name: au.authorName,
+            c: au.count,
+            l: au.likes,
+            v: au.views,
+            s: au.score,
+          });
+          if (rkBadge) chip.appendChild(el("span", "sc-author-rank", rkBadge));
+          chip.appendChild(el("span", "", `@${au.authorName}`));
+          if (au.count > 0) chip.appendChild(el("span", "sc-author-meta", `${au.count}`));
+          chip.onclick = () => {
+            if (isOn) applyAuthorFilter("", "");
+            else applyAuthorFilter(au.authorId, au.authorName);
+          };
+          track.appendChild(chip);
+        }
+      }
+      authorsBar.appendChild(track);
+
+      // 作者排行榜完整名单搜索选择下拉（默认 hidden，仅点击展开）
+      const curAuthorHit = allAuthors.find((a) => a.authorId === curAuthorId);
+      const curAuthorLabel = curAuthorId
+        ? `@${(curAuthorHit && curAuthorHit.authorName) || st.authorName || curAuthorId} ▾`
+        : T("👥 作者名单 ▾");
+      const aPickerWrap = el("div", "sc-author-picker-wrap");
+      const aPickBtn = el("button", "mini sc-author-picker-btn" + (curAuthorId ? " on" : ""), curAuthorLabel);
+      aPickBtn.type = "button";
+      const aPickPop = el("div", "sc-author-picker-pop");
+      aPickPop.hidden = true;
+
+      const aNote = el("div", "sc-author-picker-note", T("综合排序：作品×10 + 点赞×5 + 阅读×0.2（共 {n} 位作者）", { n: allAuthors.length }));
+      const aPickInp = document.createElement("input");
+      aPickInp.type = "text";
+      aPickInp.className = "sc-tag-picker-inp";
+      aPickInp.placeholder = T("搜索作者名…");
+      const aPickList = el("div", "sc-tag-picker-list");
+
+      const fillAuthorList = (kw) => {
+        aPickList.innerHTML = "";
+        const q = String(kw || "").trim().toLowerCase();
+        const clearOpt = el("button", "sc-author-row" + (!curAuthorId ? " on" : ""));
+        clearOpt.type = "button";
+        const clMain = el("div", "sc-author-row-main");
+        clMain.appendChild(el("span", "sc-author-row-name", T("全部作者")));
+        clearOpt.appendChild(clMain);
+        clearOpt.appendChild(el("span", "muted", T("{n} 条", { n: facetsBody().total || 0 })));
+        clearOpt.onclick = () => {
+          aPickPop.hidden = true;
+          applyAuthorFilter("", "");
+        };
+        aPickList.appendChild(clearOpt);
+
+        const hits = allAuthors.filter((a) => !q || a.authorName.toLowerCase().includes(q));
+        if (!hits.length) {
+          aPickList.appendChild(el("div", "muted", T("无匹配作者")));
+          return;
+        }
+        for (const au of hits) {
+          const isOn = curAuthorId && au.authorId === curAuthorId;
+          const rk = rankMap.get(au.authorId) || 0;
+          const rkPrefix = rk === 1 ? "🥇 " : rk === 2 ? "🥈 " : rk === 3 ? "🥉 " : `#${rk} `;
+          const row = el("button", "sc-author-row" + (isOn ? " on" : ""));
+          row.type = "button";
+          const mainCol = el("div", "sc-author-row-main");
+          mainCol.appendChild(el("span", "sc-author-row-name", `${rkPrefix}@${au.authorName}`));
+          mainCol.appendChild(el("span", "sc-author-row-stats", T("作品 {c} · 👍 {l} · 👁 {v}", { c: au.count, l: au.likes, v: au.views })));
+          row.appendChild(mainCol);
+          row.appendChild(el("span", "sc-author-score", String(au.score)));
+          row.onclick = () => {
+            aPickPop.hidden = true;
+            if (isOn) applyAuthorFilter("", "");
+            else applyAuthorFilter(au.authorId, au.authorName);
+          };
+          aPickList.appendChild(row);
+        }
+      };
+
+      const outsideAuthorClose = (ev) => {
+        if (!aPickerWrap.isConnected) {
+          document.removeEventListener("mousedown", outsideAuthorClose);
+          return;
+        }
+        if (!aPickerWrap.contains(ev.target)) {
+          aPickPop.hidden = true;
+          document.removeEventListener("mousedown", outsideAuthorClose);
+        }
+      };
+
+      aPickBtn.onclick = () => {
+        const willOpen = aPickPop.hidden;
+        aPickPop.hidden = !willOpen;
+        if (willOpen) {
+          aPickInp.value = "";
+          fillAuthorList("");
+          document.addEventListener("mousedown", outsideAuthorClose);
+          requestAnimationFrame(() => aPickInp.focus());
+        } else {
+          document.removeEventListener("mousedown", outsideAuthorClose);
+        }
+      };
+      aPickInp.addEventListener("input", () => fillAuthorList(aPickInp.value));
+      aPickInp.addEventListener("keydown", (ev) => {
+        if (ev.key === "Escape") {
+          ev.stopPropagation();
+          aPickPop.hidden = true;
+          document.removeEventListener("mousedown", outsideAuthorClose);
+        } else if (ev.key === "Enter") {
+          const q = aPickInp.value.trim().toLowerCase();
+          const hit = allAuthors.find((a) => !q || a.authorName.toLowerCase().includes(q));
+          if (hit) {
+            aPickPop.hidden = true;
+            document.removeEventListener("mousedown", outsideAuthorClose);
+            applyAuthorFilter(hit.authorId, hit.authorName);
+          }
+        }
+      });
+
+      aPickPop.appendChild(aNote);
+      aPickPop.appendChild(aPickInp);
+      aPickPop.appendChild(aPickList);
+      aPickerWrap.appendChild(aPickBtn);
+      aPickerWrap.appendChild(aPickPop);
+      authorsBar.appendChild(aPickerWrap);
+      body.appendChild(authorsBar);
+    }
+
     // 选中具体模型时，在右侧内容顶部展示工作流筛选芯片（工作流体现在具体内容中）
     if (st.nodeKind) {
       const wfs = workflowsForNode(st.nodeKind);
@@ -1020,6 +1287,22 @@
     }
 
     const items = Array.isArray(listData.items) ? listData.items : [];
+    const totalCount = Math.max(0, Number(listData.total) || 0);
+    const pageSizeNow = Number(listData.pageSize) || 24;
+    const totalPagesNow = Math.max(1, Math.ceil(totalCount / pageSizeNow));
+
+    /* 页码越界：筛选 / 排序 / 删除之后总数变少，旧状态还停在第 N 页 ——
+       服务端照旧回空列表，不修正就会显示「当前分类下还没有作品」，可实际有内容。 */
+    if (!items.length && totalCount > 0 && (Number(st.page) || 1) > 1) {
+      saveState({ page: 1, scrollTop: 0 });
+      setTimeout(() => loadList(), 0);
+      return;
+    }
+
+    /* 内容数量恒定显示：以前「共 N 条」只做在分页器里，单页（totalPages === 1）
+       时整条数量就消失了 —— 用户看到的就是「展示区未正确显示内容数量」。 */
+    body.appendChild(el("div", "sc-count-line", T("共 {n} 条", { n: totalCount })));
+
     if (!items.length) {
       const empty = el("div", "sc-empty");
       empty.innerHTML = "";
@@ -1064,14 +1347,37 @@
 
       const cBody = el("div", "sc-card-body");
       cBody.appendChild(el("div", "sc-card-title", it.title));
-      cBody.appendChild(el("div", "sc-card-sub", `${it.workflowLabel || T("默认模式")} · @${it.authorName || "匿名"}`));
+      const subRow = el("div", "sc-card-sub");
+      subRow.appendChild(el("span", "", `${it.workflowLabel || T("默认模式")} · `));
+      const aLink = el("button", "sc-author-link", `@${it.authorName || "匿名"}`);
+      aLink.type = "button";
+      aLink.title = T("查看该作者全部作品");
+      aLink.onclick = (ev) => {
+        ev.stopPropagation();
+        if (!it.authorId) return;
+        detailItem = null;
+        saveState({
+          tab: st.tab === "mine" ? "all" : st.tab,
+          authorId: it.authorId,
+          authorName: it.authorName || "匿名",
+          detailId: "",
+          page: 1,
+          scrollTop: 0,
+        });
+        loadList();
+      };
+      subRow.appendChild(aLink);
+      cBody.appendChild(subRow);
       cBody.appendChild(el("div", "sc-card-prompt", it.promptPreview || T("（无提示词，查看参数与指南）")));
 
       const foot = el("div", "sc-card-foot");
       const leftStats = el("span", "", `👍 ${it.likesCount || 0} · 👁 ${it.views || 0}`);
       foot.appendChild(leftStats);
       if (window.MtComments && typeof window.MtComments.cardEl === "function") {
-        foot.appendChild(window.MtComments.cardEl(it, { kind: "showcase", id: it.id }, { empty: T("暂无评价") }));
+        /* cardEl 在「无评分且无评论」时返回 null（见 app-comments.js 的注释）：
+           直接 appendChild(null) 会抛 TypeError，整张列表渲染中断、画廊一片空白。 */
+        const ratingEl = window.MtComments.cardEl(it, { kind: "showcase", id: it.id }, { empty: T("暂无评价") });
+        if (ratingEl) foot.appendChild(ratingEl);
       }
       cBody.appendChild(foot);
 
@@ -1080,11 +1386,8 @@
     }
     body.appendChild(grid);
 
-    // 分页
-    const total = Number(listData.total) || 0;
-    const pageSize = Number(listData.pageSize) || 24;
-    const totalPages = Math.max(1, Math.ceil(total / pageSize));
-    if (totalPages > 1) {
+    // 分页（只有多于一页才出现翻页按钮；总条数已在列表上方恒显）
+    if (totalPagesNow > 1) {
       const pager = el("div", "sc-pager");
       const prev = el("button", "mini", T("上一页"));
       prev.disabled = st.page <= 1;
@@ -1093,13 +1396,13 @@
         loadList();
       };
       const next = el("button", "mini", T("下一页"));
-      next.disabled = st.page >= totalPages;
+      next.disabled = st.page >= totalPagesNow;
       next.onclick = () => {
-        saveState({ page: Math.min(totalPages, (st.page || 1) + 1), scrollTop: 0 });
+        saveState({ page: Math.min(totalPagesNow, (st.page || 1) + 1), scrollTop: 0 });
         loadList();
       };
       pager.appendChild(prev);
-      pager.appendChild(el("span", "", `${st.page} / ${totalPages}（${T("共 {n} 条", { n: total })}）`));
+      pager.appendChild(el("span", "", T("第 {a} / {b} 页", { a: st.page, b: totalPagesNow })));
       pager.appendChild(next);
       body.appendChild(pager);
     }
@@ -1109,6 +1412,52 @@
         if (body.isConnected) body.scrollTop = st.scrollTop;
       });
     }
+  }
+
+  function releaseStageMediaHandles() {
+    try {
+      const stage = document.getElementById("scDetailMediaStage");
+      if (!stage) return;
+      for (const m of stage.querySelectorAll("video, audio")) {
+        try { m.pause(); } catch {}
+        try { m.removeAttribute("src"); } catch {}
+        try { m.src = ""; } catch {}
+        try { m.load(); } catch {}
+      }
+    } catch {}
+  }
+
+  async function confirmAndRemoveCachedFile(item, fileMeta, cached, opts) {
+    if (!fileMeta || !fileMeta.sha256 || !window.api || !window.api.showcaseCacheRemove) return false;
+    const o = opts || {};
+    const effSize = Math.max(Number(cached && cached.size) || 0, Number(fileMeta.size) || 0);
+    const msg = T(
+      "确定移除「{name}」（{size}）？\n\n将直接删除本机缓存文件，且不再继续通过 P2P 分享给他人。之后如需查看可再次拉取。",
+      { name: fileMeta.name || T("该内容"), size: fmtBytesLocal(effSize) },
+    );
+    const ok = typeof confirmDialog === "function"
+      ? await confirmDialog(msg, { defaultCancel: true })
+      : true;
+    if (!ok) return false;
+
+    if (o.isPrimary) {
+      releaseStageMediaHandles();
+      await new Promise((r) => setTimeout(r, 80));
+    }
+
+    const r = await window.api.showcaseCacheRemove([fileMeta.sha256]);
+    if (r && r.ok) {
+      p2pStatus = r;
+      renderP2pPill();
+      fetchedLocalPaths.delete(fileMeta.sha256);
+      activeFileProgress.delete(fileMeta.sha256);
+      renderMediaStageOnly();
+      if (typeof o.onRemoved === "function") o.onRemoved();
+      toastSafe(T("已删除本地缓存并停止分享给他人"), "ok");
+      return true;
+    }
+    toastSafe((r && r.error) || T("移除缓存失败"), "err");
+    return false;
   }
 
   function renderMediaStageOnly() {
@@ -1164,6 +1513,13 @@
         if (window.api && window.api.shellShowItem) window.api.shellShowItem(cached.path);
       };
       bar.appendChild(openBtn);
+      if (canRemoveCachedFile(item, primary, cached)) {
+        const rmBtn = el("button", "mini danger", T("移除缓存"));
+        rmBtn.type = "button";
+        rmBtn.title = T("直接删除本机缓存并不再通过 P2P 分享给他人");
+        rmBtn.onclick = () => confirmAndRemoveCachedFile(item, primary, cached, { isPrimary: true });
+        bar.appendChild(rmBtn);
+      }
       return;
     }
 
@@ -1214,22 +1570,44 @@
       const refList = el("div", "sc-ref-list");
       for (const rf of refs) {
         const row = el("div", "sc-ref-item");
-        row.appendChild(el("span", "", `${rf.kind === "audio" ? "🔊" : rf.kind === "video" ? "🎞" : "🖼"} ${rf.name} (${fmtBytesLocal(rf.size)})`));
-        const btn = el("button", "mini", T("拉取并查看"));
-        btn.onclick = async () => {
-          btn.disabled = true;
-          btn.textContent = T("拉取中…");
-          const r = await fetchFileViaP2p(rf, item.id);
-          btn.disabled = false;
-          if (r && r.ok && r.path) {
-            btn.textContent = T("打开位置");
-            if (window.api && window.api.shellShowItem) window.api.shellShowItem(r.path);
-          } else {
-            btn.textContent = T("重试");
-            toastSafe((r && r.error) || T("暂无在线种子"), "warn");
+        const refreshRefRow = () => {
+          row.innerHTML = "";
+          row.appendChild(el("span", "", `${rf.kind === "audio" ? "🔊" : rf.kind === "video" ? "🎞" : "🖼"} ${rf.name} (${fmtBytesLocal(rf.size)})`));
+          const curCached = fetchedLocalPaths.get(rf.sha256);
+          if (curCached && curCached.ok && curCached.path) {
+            const openBtn = el("button", "mini", T("打开位置"));
+            openBtn.type = "button";
+            openBtn.onclick = () => {
+              if (window.api && window.api.shellShowItem) window.api.shellShowItem(curCached.path);
+            };
+            row.appendChild(openBtn);
+            if (canRemoveCachedFile(item, rf, curCached)) {
+              const rmBtn = el("button", "mini danger", T("移除缓存"));
+              rmBtn.type = "button";
+              rmBtn.title = T("直接删除本机缓存并不再通过 P2P 分享给他人");
+              rmBtn.onclick = () => confirmAndRemoveCachedFile(item, rf, curCached, { isPrimary: false, onRemoved: refreshRefRow });
+              row.appendChild(rmBtn);
+            }
+            return;
           }
+          const btn = el("button", "mini", T("拉取并查看"));
+          btn.type = "button";
+          btn.onclick = async () => {
+            btn.disabled = true;
+            btn.textContent = T("拉取中…");
+            const r = await fetchFileViaP2p(rf, item.id);
+            btn.disabled = false;
+            if (r && r.ok && r.path) {
+              refreshRefRow();
+              if (window.api && window.api.shellShowItem) window.api.shellShowItem(r.path);
+            } else {
+              btn.textContent = T("重试");
+              toastSafe((r && r.error) || T("暂无在线种子"), "warn");
+            }
+          };
+          row.appendChild(btn);
         };
-        row.appendChild(btn);
+        refreshRefRow();
         refList.appendChild(row);
       }
       left.appendChild(refList);
@@ -1240,7 +1618,24 @@
     const head = el("div", "sc-detail-head");
     head.appendChild(el("div", "sc-detail-title", item.title));
     const meta = el("div", "sc-detail-meta");
-    meta.appendChild(el("span", "", `@${item.authorName || "匿名"}`));
+    const dAuthorBtn = el("button", "sc-author-link", `@${item.authorName || "匿名"}`);
+    dAuthorBtn.type = "button";
+    dAuthorBtn.title = T("按作者「{name}」筛选", { name: item.authorName || "匿名" });
+    dAuthorBtn.onclick = () => {
+      if (!item.authorId) return;
+      const curSt = getState();
+      detailItem = null;
+      saveState({
+        tab: curSt.tab === "mine" ? "all" : curSt.tab,
+        authorId: item.authorId,
+        authorName: item.authorName || "匿名",
+        detailId: "",
+        page: 1,
+        scrollTop: 0,
+      });
+      loadList();
+    };
+    meta.appendChild(dAuthorBtn);
     meta.appendChild(el("span", "", `· ${item.nodeLabel || item.nodeKind}`));
     if (item.workflowLabel) meta.appendChild(el("span", "", `· ${item.workflowLabel}`));
     meta.appendChild(el("span", "", `· ${fmtTimeLocal(item.createdAt)}`));
@@ -2484,7 +2879,7 @@
   /* 云模型（cloud:*）与通用云端节点不可从画布右键发布，仅可在展示区页面添加 */
   function canPublishNodeKind(kind) {
     const known = new Set([
-      "qwenimage_gen", "flux3klein_gen", "krea2_gen", "mossimage_gen",
+      "qwenimage_gen", "flux3klein_gen", "krea2_gen", "mossimage_gen", "image_upscale",
       "video_gen", "infinitetalk_gen", "soulxflashhead_gen", "video_upscale", "video_interp", "remotion",
       "breeze_gen", "deepseek_tts", "yue_gen",
     ]);
@@ -2527,6 +2922,9 @@
       normalizeTagList,
       parseAutofillJson,
       mergeAutofillFields,
+      canRemoveCachedFile,
+      calcAuthorScore,
+      SHOWCASE_REMOVE_CACHE_MIN_BYTES,
       SHOWCASE_AUTOFILL_PROMPT_DEFAULT,
     },
   };

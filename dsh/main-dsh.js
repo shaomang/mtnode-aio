@@ -401,7 +401,7 @@ function createDshAdapter(opts) {
     booting = booting || Promise.resolve().then(() => startGateway())
     return booting.then(() => {
       if (!child) {
-        return Promise.reject(new Error('dsh 网关未运行（本机需要 Node ≥22.19，正在自动准备），稍后重试'))
+        return Promise.reject(new Error('dsh 网关未运行（本机需要 Node ≥' + dshNode.NODE_MIN_VERSION + '，正在自动准备），稍后重试'))
       }
       const id = nextId++
       return new Promise((resolve, reject) => {

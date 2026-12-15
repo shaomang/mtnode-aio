@@ -677,6 +677,21 @@ body.skeuo-skin #sideFilter:focus {
     0 0 0 3px var(--focus-halo);
 }
 
+/* 演示窗口 / 初始化台是浅纸底面（与 theme-endfield.css 同源），压过 body.skeuo-skin input[type="text"]（0,2,2） */
+body.skeuo-skin .rs-deck-win input.rs-deck-input,
+body.skeuo-skin .rs-deck-win textarea.rs-deck-input,
+body.skeuo-skin .rs-deck-init-win input.rs-deck-init-input,
+body.skeuo-skin .rs-deck-init-win input.rs-deck-init-num,
+body.skeuo-skin .rs-deck-init-win textarea.rs-deck-init-extra,
+body.skeuo-skin .rs-deck-win input.rs-deck-input:focus,
+body.skeuo-skin .rs-deck-win textarea.rs-deck-input:focus,
+body.skeuo-skin .rs-deck-init-win input.rs-deck-init-input:focus,
+body.skeuo-skin .rs-deck-init-win input.rs-deck-init-num:focus,
+body.skeuo-skin .rs-deck-init-win textarea.rs-deck-init-extra:focus {
+  background: var(--rs-slide-paper, var(--panel));
+  color: var(--rs-slide-ink, var(--ink));
+}
+
 body.skeuo-skin select {
   background: var(--sk-key-grad) !important;
   color: var(--field-ink) !important;

@@ -70,6 +70,8 @@ const CACHE_PLUGINS = {
   krea2: "Krea 2",
   "moss-image-local": "MOSS Image",
   mossimage: "MOSS Image",
+  "image-upscale-local": "SeedVR2 图像超分辨率",
+  imageupscale: "SeedVR2 图像超分辨率",
 };
 
 /** 候选缓存子目录（相对插件安装目录，斜杠分隔）—— **全仓唯一一份**。

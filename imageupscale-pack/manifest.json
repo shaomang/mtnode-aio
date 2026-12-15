@@ -1,0 +1,30 @@
+{
+  "id": "image-upscale-local",
+  "name": "SeedVR2 Image Super-Resolution",
+  "version": "1.0.0",
+  "minAppVersion": "1.8.0",
+  "title": {
+    "zh": "SeedVR2 Image Super-Resolution",
+    "en": "SeedVR2 Image Super-Resolution"
+  },
+  "subtitle": {
+    "zh": "Local ByteDance SeedVR2 SOTA single-image super-resolution (3B INT8 default / 7B Sharp INT8 optional) up to 4K (3840/4096px) on an isolated ComfyUI (port 8193) using native SeedVR2 nodes. ModelScope primary with hf-mirror fallback. Needs an NVIDIA GPU (8GB+ VRAM recommended).",
+    "en": "Local ByteDance SeedVR2 SOTA single-image super-resolution (3B INT8 default / 7B Sharp INT8 optional) up to 4K (3840/4096px) on an isolated ComfyUI (port 8193) using native SeedVR2 nodes. ModelScope primary with hf-mirror fallback. Needs an NVIDIA GPU (8GB+ VRAM recommended)."
+  },
+  "model": "Comfy-Org/SeedVR2",
+  "modelMirror": "Comfy-Org/SeedVR2",
+  "entry": "ComfyUI",
+  "apiPort": 8193,
+  "diskHintGb": 18,
+  "minVramGb": 8,
+  "models": {
+    "diffusion3bInt8": "seedvr2_3b_int8_convrot.safetensors",
+    "diffusion7bSharpInt8": "seedvr2_7b_sharp_int8_convrot.safetensors",
+    "vae": "seedvr2_ema_vae_fp16.safetensors"
+  },
+  "license": "Apache-2.0",
+  "notes": {
+    "zh": "MTNode runs an isolated ComfyUI (127.0.0.1:8193) with native SeedVR2 nodes (UNETLoader / VAELoader / SeedVR2Preprocess / SeedVR2Conditioning / SeedVR2PostProcessing). Licensed under Apache-2.0.",
+    "en": "MTNode runs an isolated ComfyUI (127.0.0.1:8193) with native SeedVR2 nodes (UNETLoader / VAELoader / SeedVR2Preprocess / SeedVR2Conditioning / SeedVR2PostProcessing). Licensed under Apache-2.0."
+  }
+}

@@ -100,9 +100,11 @@ function probeConfiguration() {
 }
 
 /* 把点名会话恢复成这台 runtime 的 live 会话并登记进 server 会话表。
-   只有「真恢复失败」才抛错（网关据此 RESUME_UNAVAILABLE 收场）；已在 live 与无日志
-   两种不归这里管（前者零开销返回，后者根本不会被调用 —— 网关先判过盘上文件）。 */
-async function resumePersistedSession(params) {  const rawSid = params && params.sessionId != null ? String(params.sessionId).trim() : ''
+   同进程已 live 时零开销返回 {resumed:false}；跨进程则委托给 0.3 原生 session/resume
+   （自动带 Interrupted-turn 修复、scheduledSessions 与 reasoningEffort 透传），并在返回后
+   执行 MTNode 的 cwd 对齐守卫；真恢复失败按 (id collision) 抛错给网关转译 RESUME_UNAVAILABLE。 */
+async function resumePersistedSession(params, original) {
+  const rawSid = params && params.sessionId != null ? String(params.sessionId).trim() : ''
   if (!rawSid) throw new Error('session/resume: missing sessionId')
   /* 已在 live：同进程续跑（失败轮那台 runtime 还活着）→ prompt 直接追加，无事可做 */
   if (this.sessions.has(rawSid)) return { sessionId: rawSid, resumed: false }
@@ -111,38 +113,25 @@ async function resumePersistedSession(params) {  const rawSid = params && params
     try { await pending } catch { /* 落回下方重新判定 */ }
     if (this.sessions.has(rawSid)) return { sessionId: rawSid, resumed: false }
   }
-  const agents = this.ctx && this.ctx.agents
-  if (!agents || typeof agents.resume !== 'function') {
-    throw new Error('session/resume: agent resume is unavailable in this runtime')
-  }
-  /* 会话 live 在本进程但不在 server 表里（别的入口已恢复）→ 拒绝，防 agents 重复注册 */
-  if (agents.get(rawSid)) {
-    throw new Error(`session "${rawSid}" is already live in this runtime but not tracked by the SDK server (id collision)`)
-  }
-  const handle = await agents.resume({
-    resumeSessionId: rawSid,
-    agentOptions: {
-      provider: this.provider,
-      model: this.model,
-      ...(this.maxTokens === undefined ? {} : { maxTokens: this.maxTokens }),
-    },
-  })
-  /* cwd 对齐守卫：恢复出来的会话属于别的 workspace → 拒绝（网关转 RESUME_UNAVAILABLE，
+  await original.call(this, RESUME_METHOD, { sessionId: rawSid })
+  /* cwd 对齐守卫：恢复出来的会话属于别的 workspace → 释放并拒绝（网关转 RESUME_UNAVAILABLE，
      宿主退回当前 workspace 整轮重发）。旧日志头里没记 cwd 的一律放行。 */
+  const rec = this.sessions.get(rawSid)
+  const handle = rec && rec.handle
   const agent = handle && handle.agent
   const cwd = agent && agent.session && agent.session.header && agent.session.header.cwd
   const here = process.cwd()
   if (cwd && here && String(cwd).toLowerCase() !== String(here).toLowerCase()) {
+    this.sessions.delete(rawSid)
     try { if (handle && typeof handle.dispose === 'function') await handle.dispose() } catch { /* 收尾尽力而为 */ }
     throw new Error(
       `session "${rawSid}" is persisted at a different cwd (persisted: ${cwd}, live: ${here}) (id collision)`,
     )
   }
-  this.sessions.set(rawSid, { handle })
   return { sessionId: rawSid, resumed: true }
 }
 
-/* 原型级补丁：只加一枚方法，其余 handleRequest 原样委托。幂等安装（HMR / 重复挂载安全）。 */
+/* 原型级补丁：为 session/resume 保留同进程幂等与 cwd 守卫，并叠加 config/probe 与 session/settings。幂等安装。 */
 function installPatch() {
   if (installed) return
   installed = true
@@ -150,7 +139,7 @@ function installPatch() {
   if (!proto || typeof proto.handleRequest !== 'function') return
   const original = proto.handleRequest
   proto.handleRequest = async function handleRequest(method, params) {
-    if (method === RESUME_METHOD) return resumePersistedSession.call(this, params || {})
+    if (method === RESUME_METHOD) return resumePersistedSession.call(this, params || {}, original)
     if (method === PROBE_METHOD) return probeConfiguration.call(this)
     if (method === SET_METHOD) return applyRuntimeSetting.call(this, params || {})
     return original.call(this, method, params)

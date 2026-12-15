@@ -32,14 +32,13 @@
 /* dsh 组合里参与「子代理」的行。tool/spawn/fork 三个开关决定它们怎么被关掉：
    - tool: 真正的委派工具行（带 maxDepth / enableRunInBackground 配置）
    - spawn/fork: 两种提供方行 + 它们的工具行，fork=false 时一起关
-   - 其余（服务行 / 控制工具 / 列子代理）只跟随「总开关」
-   dsh 0.2 起 tool-subagent-report 整包下线（npm 不再发布该包），故不再列入。 */
+   - 其余（服务行 / 控制工具）只跟随「总开关」
+   dsh 0.2 起 tool-subagent-report 整包下线、dsh 0.3 起 tool-subagent-list-agents 下线，故均不再列入。 */
 const SUBAGENT_ROWS = {
   subagent: { tool: false, fork: false },
   "subagent-spawn-in-process": { tool: false, fork: false },
   "subagent-fork-in-process": { tool: false, fork: true },
   "tool-subagent-control": { tool: false, fork: false },
-  "tool-subagent-list-agents": { tool: false, fork: false },
   "tool-subagent": { tool: true, spawn: true, fork: false },
   "tool-subagent-fork": { tool: true, spawn: false, fork: true },
 };

@@ -377,10 +377,48 @@
   cursor: grabbing !important
 }
 
-/* 平移中：跳过节点命中测试，减轻大量节点时的合成/命中开销 */
+/* 平移 / 缩放中：跳过节点命中测试与过渡动画、暂停无关关键帧，减轻大量节点时的合成/命中开销 */
 .fn-canvas.is-panning .wf-node,
 .fn-canvas.is-panning .wf-group,
-.fn-canvas.is-panning .fn-edge {
+.fn-canvas.is-panning .fn-edge,
+.fn-canvas.is-zooming .wf-node,
+.fn-canvas.is-zooming .wf-group,
+.fn-canvas.is-zooming .fn-edge {
+  pointer-events: none !important
+}
+
+.fn-canvas.is-panning .fn-stage,
+.fn-canvas.is-zooming .fn-stage {
+  backface-visibility: hidden
+}
+
+.fn-canvas.is-panning .wf-node,
+.fn-canvas.is-zooming .wf-node {
+  transition: none !important
+}
+
+.fn-canvas.is-panning .fn-stage *,
+.fn-canvas.is-zooming .fn-stage * {
+  animation-play-state: paused !important
+}
+
+/* 缩放中：临时撤掉高开销模糊阴影 / 滤镜离屏纹理，松轮 160ms 后自动恢复 */
+.fn-canvas.is-zooming .fn-edge,
+.fn-canvas.is-zooming .fn-edge-ring {
+  filter: none !important
+}
+
+.fn-canvas.is-zooming .wf-node:not(.sel) {
+  box-shadow:
+    0 0 0 1px rgba(0, 0, 0, .35),
+    4px 5px 0 1px rgba(0, 0, 0, .45),
+    0 -6px 0 inset rgba(0, 0, 0, .2),
+    inset 0 3px 0 rgba(255, 255, 255, .07)
+}
+
+/* 离屏节点可视区剔除：仅在相机外且超出缓冲区时隐藏绘制，保持布局与尺寸不变 */
+.wf-node.vp-culled {
+  visibility: hidden !important;
   pointer-events: none !important
 }
 
@@ -455,11 +493,13 @@
 
 /* 横轴贴画布下缘（需求：横向坐标在下方，不再占顶部）；数字以刻度为中心 */
 .canvas-axis .ca-x > .ca-tick {
+  left: 0;
   bottom: 2px;
   transform: translateX(-50%)
 }
 
 .canvas-axis .ca-y > .ca-tick {
+  top: 0;
   left: 2px;
   transform: translateY(-50%)
 }
@@ -1138,6 +1178,7 @@
      ——除端子徽标外，节点内没有任何元素会超出外框（接线排 ::before/::after 内嵌在左右内缘，缩放把手也是内嵌的）。 */
   overflow: clip;
   overflow-clip-margin: 44px;
+  contain: layout style;
   z-index: 2;
   /* 浮空+厚度（范例式）：近距接触影 0 2px 4px → 中距软投影 0 7px 13px -3px → 内凹厚度 0 -3px 0 inset；
      三层层叠出“卡片悬空 + 顶部内凹边缘厚度”的效果；顶部 1px 受光内高光保留 */
@@ -4585,6 +4626,7 @@
   gap: 6px;
   padding: 8px 22px;
   overflow: hidden;
+  contain: layout style;
   position: relative;
   z-index: 1;
   /* 底部两角必须跟着外框收圆：外框 .wf-node 是 5px 圆角，而它的 overflow-clip-margin:44px

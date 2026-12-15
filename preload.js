@@ -936,6 +936,7 @@ contextBridge.exposeInMainWorld('api', {
     if (pluginId === 'qwen-image-local') return ipcRenderer.invoke('qwenimage:open');
     if (pluginId === 'krea2-local') return ipcRenderer.invoke('krea2:open');
     if (pluginId === 'moss-image-local') return ipcRenderer.invoke('mossimage:open');
+    if (pluginId === 'image-upscale-local') return ipcRenderer.invoke('imageupscale:open');
     if (pluginId === 'infinitetalk-local') return ipcRenderer.invoke('infinitetalk:open');
     return Promise.resolve({ ok: false });
   },
@@ -1212,6 +1213,7 @@ contextBridge.exposeInMainWorld('api', {
   showcaseCacheStats: () => ipcRenderer.invoke('showcase:cacheStats'),
   showcaseCacheSetConfig: (patch) => ipcRenderer.invoke('showcase:cacheSetConfig', patch || {}),
   showcaseCacheClear: (opts) => ipcRenderer.invoke('showcase:cacheClear', opts || {}),
+  showcaseCacheRemove: (hashes) => ipcRenderer.invoke('showcase:cacheRemove', { hashes: Array.isArray(hashes) ? hashes : [hashes].filter(Boolean) }),
   showcaseP2pStatus: () => ipcRenderer.invoke('showcase:p2pStatus'),
   showcaseP2pConnect: () => ipcRenderer.invoke('showcase:p2pConnect'),
   showcaseOnTransferProgress: (fn) => {
@@ -1357,6 +1359,43 @@ contextBridge.exposeInMainWorld('api', {
     const handler = (_e, data) => { try { cb(data); } catch (_) {} };
     ipcRenderer.on('mossimage:gpu', handler);
     return () => ipcRenderer.removeListener('mossimage:gpu', handler);
+  },
+
+  /* ── SeedVR2 图像超分辨率（本机 ComfyUI 8193）：单图超分至 4K，见 imageupscale/main-imageupscale.js ── */
+  imageupscaleStatus: () => ipcRenderer.invoke('imageupscale:getStatus'),
+  imageupscaleOpen: (opts) => ipcRenderer.invoke('imageupscale:open', opts || {}),
+  imageupscaleClose: () => ipcRenderer.invoke('imageupscale:close'),
+  imageupscaleInstall: (opts) => ipcRenderer.invoke('imageupscale:install', opts || {}),
+  imageupscaleCancelInstall: () => ipcRenderer.invoke('imageupscale:cancelInstall'),
+  imageupscaleStart: () => ipcRenderer.invoke('imageupscale:start'),
+  imageupscaleStop: () => ipcRenderer.invoke('imageupscale:stop'),
+  imageupscaleEnsureReady: () => ipcRenderer.invoke('imageupscale:ensureReady'),
+  imageupscaleUpscale: (params) => ipcRenderer.invoke('imageupscale:upscale', params || {}),
+  imageupscaleCancelUpscale: () => ipcRenderer.invoke('imageupscale:cancelUpscale'),
+  imageupscaleDownload7B: () => ipcRenderer.invoke('imageupscale:download7B'),
+  imageupscaleGetLock: () => ipcRenderer.invoke('imageupscale:getLock'),
+  imageupscalePickInstallDir: () => ipcRenderer.invoke('imageupscale:pickInstallDir'),
+  imageupscaleSetInstallDir: (dir) => ipcRenderer.invoke('imageupscale:setInstallDir', dir),
+  imageupscaleSetConfig: (patch) => ipcRenderer.invoke('imageupscale:setConfig', patch || {}),
+  imageupscaleGpuProbe: () => ipcRenderer.invoke('imageupscale:gpuProbe'),
+  imageupscaleConsoleTail: (n) => ipcRenderer.invoke('imageupscale:consoleTail', n),
+  imageupscaleConsoleClear: () => ipcRenderer.invoke('imageupscale:consoleClear'),
+  imageupscaleRemovePluginMeta: () => ipcRenderer.invoke('imageupscale:removePluginMeta'),
+  imageupscaleOpenPath: (p) => ipcRenderer.invoke('imageupscale:openPath', p),
+  onImageUpscaleProgress: (cb) => {
+    const handler = (_e, data) => { try { cb(data); } catch (_) {} };
+    ipcRenderer.on('imageupscale:progress', handler);
+    return () => ipcRenderer.removeListener('imageupscale:progress', handler);
+  },
+  onImageUpscaleConsoleChanged: (cb) => {
+    const handler = (_e, data) => { try { cb(data); } catch (_) {} };
+    ipcRenderer.on('imageupscale:consoleChanged', handler);
+    return () => ipcRenderer.removeListener('imageupscale:consoleChanged', handler);
+  },
+  onImageUpscaleGpu: (cb) => {
+    const handler = (_e, data) => { try { cb(data); } catch (_) {} };
+    ipcRenderer.on('imageupscale:gpu', handler);
+    return () => ipcRenderer.removeListener('imageupscale:gpu', handler);
   },
 
   /* ── MOSS-Music 本地音乐理解：安装 / 启停 / 分析，见 moss-music/main-moss-music.js ── */

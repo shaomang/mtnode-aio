@@ -137,7 +137,7 @@ function registerShowcaseIpc(deps = {}) {
     const committedHashes = [];
     for (const lf of localPaths) {
       if (!lf || !lf.path || !fs.existsSync(lf.path)) continue;
-      const res = await cache.commitLocalFileToCache(lf.path, { pinned: true });
+      const res = await cache.commitLocalFileToCache(lf.path, { pinned: true, origin: "upload" });
       committedHashes.push(res.sha256);
       if (!bundleFiles.some((x) => x.sha256 === res.sha256 && x.role === (lf.role || "output"))) {
         bundleFiles.push({
@@ -265,6 +265,17 @@ function registerShowcaseIpc(deps = {}) {
     const res = cache.clearCache(optsClear);
     if (res.removed && res.removed.length) p2pClient.announceRemove(res.removed);
     return Object.assign({ ok: true }, p2pClient.statusSnapshot(), res.stats);
+  });
+
+  ipcMain.handle("showcase:cacheRemove", async (_e, { hashes } = {}) => {
+    const arr = Array.isArray(hashes) ? hashes : (hashes ? [hashes] : []);
+    const res = cache.removeBlobs(arr, { skipOwnUpload: true });
+    if (res.removed && res.removed.length) {
+      p2pClient.abortUploadsForHashes(res.removed);
+      p2pClient.announceRemove(res.removed);
+    }
+    p2pClient.sendHelloRefresh();
+    return Object.assign({ ok: true, removed: res.removed || [] }, p2pClient.statusSnapshot(), res.stats);
   });
 
   ipcMain.handle("showcase:p2pStatus", async () => {

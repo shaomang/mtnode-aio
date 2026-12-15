@@ -121,6 +121,7 @@
     qwenimage_gen: "proc-img",
     krea2_gen: "proc-img",
     mossimage_gen: "proc-img",
+    image_upscale: "proc-img",
     /* 节点层（super）：录制回放里最常见的一类 —— 一张板子 + 标题 + 外露端子。
        它是「容器」，端子数由线决定（见 countsOf 的 super 分支），body 不猜内容。 */
     super: "super",
@@ -336,6 +337,7 @@
         from.kind === "qwenimage_gen" ||
         from.kind === "krea2_gen" ||
         from.kind === "mossimage_gen" ||
+        from.kind === "image_upscale" ||
         from.kind === "infinitetalk_gen" ||
         from.kind === "soulxflashhead_gen") &&
       num(w.fromIndex, 0) >= 1
@@ -362,6 +364,7 @@
     if (n.kind === "infinitetalk_gen") return i === 4;
     if (n.kind === "soulxflashhead_gen") return i === 2;
     if (n.kind === "flux3klein_gen" || n.kind === "qwenimage_gen" || n.kind === "krea2_gen" || n.kind === "mossimage_gen") return i === 2;
+    if (n.kind === "image_upscale") return i === 1;
     if (isQaKind(n)) return i === 2;
     /* 动态端子节点：末位那颗专用控制端子（app.js dynCtrlInPortIndex） */
     if (isDynCtrl(n)) return i === dynCtrlIndex(D, n);
@@ -383,6 +386,7 @@
       n.kind === "qwenimage_gen" ||
       n.kind === "krea2_gen" ||
       n.kind === "mossimage_gen" ||
+      n.kind === "image_upscale" ||
       n.kind === "infinitetalk_gen" ||
       n.kind === "soulxflashhead_gen"
     )
@@ -444,6 +448,7 @@
     else if (kind === "infinitetalk_gen") ic = 5;
     else if (kind === "soulxflashhead_gen") ic = 3;
     else if (kind === "flux3klein_gen" || kind === "qwenimage_gen" || kind === "krea2_gen" || kind === "mossimage_gen") ic = 3;
+    else if (kind === "image_upscale") ic = 2;
     else if (kind === "net_recv") ic = 0;
     else if (kind === "net_send") ic = 2;
     else ic = Math.max(1, to.length + 1);
@@ -467,6 +472,7 @@
       kind === "qwenimage_gen" ||
       kind === "krea2_gen" ||
       kind === "mossimage_gen" ||
+      kind === "image_upscale" ||
       kind === "deepseek_tts" ||
       kind === "deepseek_asr"
     )
@@ -646,7 +652,7 @@
       const ctrl = outPortIsControl(n, i);
       const cls = ["port", "out"];
       if (n.kind === "judge") cls.push(i === 0 ? "yes" : "no");
-      else if ((n.kind === "flux3klein_gen" || n.kind === "qwenimage_gen" || n.kind === "krea2_gen" || n.kind === "mossimage_gen") && i === 0) cls.push("img");
+      else if ((n.kind === "flux3klein_gen" || n.kind === "qwenimage_gen" || n.kind === "krea2_gen" || n.kind === "mossimage_gen" || n.kind === "image_upscale") && i === 0) cls.push("img");
       else if (ctrl) cls.push("ctrl");
       if (linked) cls.push("linked");
       const y = outPortY(n, i, oc);

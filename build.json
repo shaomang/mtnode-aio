@@ -263,6 +263,7 @@
     "qwenimage/**",
     "krea2/**",
     "mossimage/**",
+    "imageupscale/**",
     "remotion/**",
     "plugins/**",
     "comfy/**",
@@ -624,6 +625,20 @@
       /* MOSS Image（独立 ComfyUI，8194）：安装窗步骤表 + 安装 / 冒烟脚本 + 启动器。 */
       "from": "mossimage-pack",
       "to": "mossimage-pack",
+      "filter": [
+        "scripts/**",
+        "README.md",
+        "start_backend.cmd",
+        "steps.json",
+        "manifest.json",
+        "requirements.txt",
+        ".gitignore"
+      ]
+    },
+    {
+      /* SeedVR2 图像超分辨率（独立 ComfyUI，8193）：安装窗步骤表 + 安装 / 冒烟脚本 + 启动器。 */
+      "from": "imageupscale-pack",
+      "to": "imageupscale-pack",
       "filter": [
         "scripts/**",
         "README.md",

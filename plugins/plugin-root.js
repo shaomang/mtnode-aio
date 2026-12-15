@@ -60,6 +60,9 @@ const PLUGIN_CFG = {
   /* MOSS Image（kind mossimage）：配置落 <数据目录>/moss-image-local/config.json */
   "moss-image-local": "moss-image-local/config.json",
   mossimage: "moss-image-local/config.json",
+  /* SeedVR2 图像超分辨率（kind imageupscale）：配置落 <数据目录>/image-upscale-local/config.json */
+  "image-upscale-local": "image-upscale-local/config.json",
+  imageupscale: "image-upscale-local/config.json",
   "minimax-h3": "h3/config.json",
   h3: "h3/config.json",
   "llama-local": "llama/config.json",
@@ -119,6 +122,9 @@ const PLUGIN_SUBDIR = {
   /* MOSS Image：默认装到 <插件根目录>/moss-image-local（内含 ComfyUI / venv / 权重 / LoRA） */
   "moss-image-local": "moss-image-local",
   mossimage: "moss-image-local",
+  /* SeedVR2 图像超分辨率：默认装到 <插件根目录>/image-upscale-local（内含 ComfyUI / venv / SeedVR2 权重） */
+  "image-upscale-local": "image-upscale-local",
+  imageupscale: "image-upscale-local",
   "minimax-h3": "video",
   h3: "video",
   "llama-local": "vLLM",

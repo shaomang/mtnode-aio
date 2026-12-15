@@ -38,6 +38,10 @@ let previewLazyIoMargin = ""; // 建它时用的 rootMargin：视口尺寸变了
 let previewLazyMo = null; // #stage 上的 MutationObserver（打点）
 let previewLazyRoot = null; // #stage
 let previewLazyResizeRaf = 0;
+let previewLazyInteracting = false;
+const previewLazyPending = new Map(); // el -> { show: boolean, rect: DOMRectReadOnly|null }
+let previewLazyFlushRaf = 0;
+let previewLazyTrickleTimer = 0;
 /* 简略模式（顶栏「简略」，renderer/app-canvas.js 的 toggleLeanCanvas）：
    一开就把舞台里所有预览的 src 摘掉、之后一只都不再取字节 —— 图像纹理全部还给显存。
    这一档不是「懒」而是「不取」，所以视口 / 元素是否露出来一概不看。 */
@@ -82,13 +86,15 @@ function previewLazyNear(el) {
 }
 
 /** 元素是否真的压在视口里（不放大；视频「别在正在显示的宿主上清 src」用这一档） */
-function previewLazyOnScreen(el) {
+function previewLazyOnScreen(el, preRect) {
   if (!el || !el.isConnected) return false;
-  let r = null;
-  try {
-    r = el.getBoundingClientRect();
-  } catch (_) {
-    return false;
+  let r = preRect || null;
+  if (!r) {
+    try {
+      r = el.getBoundingClientRect();
+    } catch (_) {
+      return false;
+    }
   }
   if (!r) return false;
   const ih = Number(window.innerHeight) || 0;
@@ -146,7 +152,7 @@ function previewLazyShow(el, rec) {
 }
 
 /** 离开可视范围（一屏之外）：摘掉 src，把地址记回元素 */
-function previewLazyHide(el, rec) {
+function previewLazyHide(el, rec, preRect) {
   if (!el || !rec) return;
   /* 简略模式里被应用侧「钉住」的预览（画布选中节点的聚焦复原，见 app-canvas.js 的
      leanCanvasSyncFocus）：这一档默认全摘，但选中的那几颗要留着 —— 不认这条记号，
@@ -158,7 +164,7 @@ function previewLazyHide(el, rec) {
      （简略模式例外：视口里也照摘 —— 这一档的目的就是一只都不留） */
   if (el.__mvHold) return;
   if (typeof document !== "undefined" && document.fullscreenElement === el) return;
-  if (!previewLazyLean && previewLazyOnScreen(el)) return;
+  if (!previewLazyLean && previewLazyOnScreen(el, preRect)) return;
   const cur = previewLazySrc(el);
   if (!cur) {
     if (rec.url) previewLazyRemember(el, rec.url);
@@ -196,6 +202,88 @@ function previewLazyHide(el, rec) {
 
 /* ── 观察器与打点 ─────────────────────────────────────────────────────── */
 
+function previewLazyScheduleTrickle() {
+  if (!previewLazyInteracting || previewLazyTrickleTimer || !previewLazyPending.size) return;
+  previewLazyTrickleTimer = setTimeout(() => {
+    previewLazyTrickleTimer = 0;
+    if (!previewLazyInteracting) return;
+    let done = 0;
+    for (const [el, item] of previewLazyPending) {
+      if (!item || !item.show) continue;
+      previewLazyPending.delete(el);
+      const rec = previewLazyLive.get(el);
+      if (!rec || !el.isConnected) {
+        if (!el.isConnected) previewLazyUnwatch(el);
+        continue;
+      }
+      previewLazyShow(el, rec);
+      done++;
+      if (done >= 2) break;
+    }
+    if (previewLazyPending.size) previewLazyScheduleTrickle();
+  }, 85);
+}
+
+function previewLazyFlushPending(batchSize) {
+  if (!previewLazyPending.size) return;
+  const limit = Number(batchSize) > 0 ? Number(batchSize) : 6;
+  const shows = [];
+  const hides = [];
+  for (const [el, item] of previewLazyPending) {
+    if (item && item.show) shows.push(el);
+    else hides.push(el);
+  }
+  const ordered = shows.concat(hides);
+  let done = 0;
+  for (const el of ordered) {
+    const item = previewLazyPending.get(el);
+    previewLazyPending.delete(el);
+    const rec = previewLazyLive.get(el);
+    if (!rec) continue;
+    if (!el.isConnected) {
+      previewLazyUnwatch(el);
+      continue;
+    }
+    if (item && item.show) previewLazyShow(el, rec);
+    else previewLazyHide(el, rec, item && item.rect);
+    done++;
+    if (done >= limit) break;
+  }
+  if (previewLazyPending.size && !previewLazyInteracting) {
+    const raf =
+      typeof requestAnimationFrame === "function"
+        ? requestAnimationFrame
+        : (fn) => setTimeout(fn, 16);
+    if (!previewLazyFlushRaf) {
+      previewLazyFlushRaf = raf(() => {
+        previewLazyFlushRaf = 0;
+        previewLazyFlushPending(limit);
+      });
+    }
+  }
+}
+
+function previewLazySetInteracting(on) {
+  const next = !!on;
+  if (next === previewLazyInteracting) return previewLazyInteracting;
+  previewLazyInteracting = next;
+  if (next) {
+    if (previewLazyFlushRaf && typeof cancelAnimationFrame === "function") {
+      try {
+        cancelAnimationFrame(previewLazyFlushRaf);
+      } catch (_) {}
+      previewLazyFlushRaf = 0;
+    }
+    return previewLazyInteracting;
+  }
+  if (previewLazyTrickleTimer) {
+    clearTimeout(previewLazyTrickleTimer);
+    previewLazyTrickleTimer = 0;
+  }
+  previewLazyFlushPending(6);
+  return previewLazyInteracting;
+}
+
 function previewLazyOnIntersect(entries) {
   for (const e of entries) {
     const el = e.target;
@@ -203,11 +291,20 @@ function previewLazyOnIntersect(entries) {
     if (!rec) continue;
     /* 元素已经不在了（重绘换掉 / 媒体池回收）：当场解除观察，不留悬挂记录 */
     if (!el.isConnected) {
+      previewLazyPending.delete(el);
       previewLazyUnwatch(el);
       continue;
     }
+    if (previewLazyInteracting) {
+      previewLazyPending.set(el, {
+        show: !!e.isIntersecting,
+        rect: e.boundingClientRect || null,
+      });
+      if (e.isIntersecting) previewLazyScheduleTrickle();
+      continue;
+    }
     if (e.isIntersecting) previewLazyShow(el, rec);
-    else previewLazyHide(el, rec);
+    else previewLazyHide(el, rec, e.boundingClientRect || null);
   }
 }
 
@@ -244,6 +341,11 @@ function previewLazyWatch(el) {
   const src = previewLazySrc(el);
   const seen = previewLazyRemember(el, src);
   const rec = { kind: previewLazyKind(el), url: src || seen.url, at: 0, playing: false };
+  if (rec.kind === "img") {
+    try {
+      el.decoding = "async";
+    } catch (_) {}
+  }
   previewLazyLive.set(el, rec);
   try {
     io.observe(el);
@@ -256,6 +358,7 @@ function previewLazyWatch(el) {
 /** 解除观察（记录与池一起清；地址留着给元素自己） */
 function previewLazyUnwatch(el) {
   if (!el) return;
+  previewLazyPending.delete(el);
   const rec = previewLazyLive.get(el);
   if (rec && rec.url) previewLazyRemember(el, rec.url);
   previewLazyLive.delete(el);
@@ -485,6 +588,7 @@ try {
     sweep: previewLazySweep,
     setLean: previewLazySetLean,
     leanSweep: previewLazyLeanSweep,
+    setInteracting: previewLazySetInteracting,
     stats: previewLazyStats,
   };
 } catch (_) {}

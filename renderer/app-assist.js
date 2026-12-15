@@ -2537,10 +2537,17 @@ async function assistSend(text, opts) {
   S.assistPending = "";
   S.assistLiveTools = [];
   /* 会话侧的流式字段一起清（会话视图读的是这两个 + 会话自己的 live 盒） */
+  const prevInterrupted =
+    aidSt && aidSt.interruptedRun && typeof aidSt.interruptedRun === "object"
+      ? aidSt.interruptedRun
+      : null;
   if (aidSt) {
     aidSt._pending = "";
     aidSt._liveTools = [];
     aidSt._liveBox = null;
+    aidSt.interruptedRun = null;
+    aidSt._liveSid = "";
+    aidSt._liveSig = "";
   }
   S.assistRunActive = true;
   /* 运行态也写在会话上（本轮需求 · 单一根源）：st.running 是「这条会话在跑」的唯一真源，
@@ -2605,9 +2612,13 @@ async function assistSend(text, opts) {
      **前面所有轮都进上下文**（本次修复）：原先这里另截到最近 16 条 —— 多轮之后更早
      的轮次整段消失，对前几轮的回复加批注时模型找不到那段原文。预算与会话侧同一份
      （app-db.js 的 AGENT_HIST_MAX_CHARS），真被砍时段首写明省略了几条。 */
+  const assistHistTextOf = (m) =>
+    typeof agentMsgInterruptedDigest === "function"
+      ? agentMsgInterruptedDigest(m)
+      : String((m && m.content) || "");
   const assistHistTrim = agentHistTrimTail(
     assistHist.filter((m) => !m._src).slice(0, -1),
-    { textOf: (m) => (m && m.content) || "" },
+    { textOf: assistHistTextOf },
   );
   const hist =
     (assistHistTrim.dropped
@@ -2616,7 +2627,11 @@ async function assistSend(text, opts) {
         }) + "\n\n"
       : "") +
     assistHistTrim.rows
-      .map((m) => (m.role === "user" ? "用户：" : "助手：") + m.content)
+      .map((m) => {
+        const body = assistHistTextOf(m);
+        return body ? (m.role === "user" ? "用户：" : "助手：") + body : "";
+      })
+      .filter(Boolean)
       .join("\n\n");
   const scopeCurrent = assistScopeIsCurrent();
   /* 这一轮真正工作的那张图 = 本会话所属画布（不是用户此刻看着的那张，bug 修复）：
@@ -2832,6 +2847,15 @@ async function assistSend(text, opts) {
   const roundImages =
     resumeRound || typeof dshRunImages !== "function" ? [] : dshRunImages(t);
   let assistHitMaxTokens = false;
+  const assistAutoResumeSid =
+    !resumeRound && prevInterrupted && prevInterrupted.sid && !skillWrap
+      ? String(prevInterrupted.sid)
+      : "";
+  const assistResumeSig = assistAutoResumeSid
+    ? String(prevInterrupted.sig || "")
+    : opts && opts.resumeSessionSig
+      ? String(opts.resumeSessionSig)
+      : undefined;
   /* AI 活动登记：助手栏这一轮也是**会话轮**（runKey = agent:<会话id>，与运行队列同一个
      键 / 同一张面板），登记与收尾都走 session 族那一套函数。 */
   agentAiSessionBegin(aidSt, { model: assistOpt("model"), provider: assistOpt("provider") });
@@ -2847,6 +2871,17 @@ async function assistSend(text, opts) {
       userText: latest,
       images: roundImages.length ? roundImages : undefined,
       resumeSession: resumeRound ? String(opts.resumeSession) : undefined,
+      autoResumeSession: assistAutoResumeSid || undefined,
+      resumeSessionSig: assistResumeSig,
+      resumeInput: assistAutoResumeSid ? latest : undefined,
+      fallbackInput: resumeRound ? input : undefined,
+      fallbackSystemPrompt: resumeRound ? systemPrompt : undefined,
+      onSession: (info) => {
+        if (aidSt && info && info.sid) {
+          aidSt._liveSid = String(info.sid);
+          aidSt._liveSig = String(info.sig || "");
+        }
+      },
       planMode,
       workspace: S.assistRunWorkspace || S.dshWorkspaceFallback || "",
       preset: assistOpt("preset"),
@@ -2904,6 +2939,10 @@ async function assistSend(text, opts) {
           const th = document.getElementById("assist-think");
           if (th) th.textContent = "";
           renderAssistPanel();
+          return;
+        }
+        if (type === "session" && data && data.sessionId) {
+          if (aidSt) aidSt._liveSid = String(data.sessionId);
           return;
         }
         if (type === "reasoning" && data && data.text) {
@@ -2995,24 +3034,39 @@ async function assistSend(text, opts) {
     });
     if (S.assistStopRequested) {
       /* 用户主动关闭（本次需求）：这一轮助手同样只落一条中性状态行「用户主动关闭会话」，
-         已写出的正文照旧保留，不再写（已终止）、也不弹红 toast。看门狗自动终止仍按旧口径。 */
-      const stopped = stripStreamErrors(S.assistPending);
+         已写出的思考 / 工具 / 正文通过 assistFinalizeMsg 完整归档。看门狗自动终止仍按旧口径。 */
+      aiOutcome = "cancelled";
+      const stopped = agentCleanCancelBody(rk, S.assistPending);
       const autoStop =
         typeof dshRunAutoStoppedSinceStart === "function" &&
         dshRunAutoStoppedSinceStart(rk);
       if (autoStop) {
-        msgs.push({
-          role: "assistant",
-          content: stopped || I18n.t("（已终止）"),
-          at: Date.now(),
-        });
+        msgs.push(
+          assistFinalizeMsg(
+            aidSt,
+            {
+              role: "assistant",
+              content: stopped || I18n.t("（已终止）"),
+              at: Date.now(),
+              _interrupted: "auto-stop",
+            },
+            rk,
+          ),
+        );
       } else {
-        if (String(stopped || "").trim())
-          msgs.push({
-            role: "assistant",
-            content: stopped,
-            at: Date.now(),
-          });
+        if (String(stopped || "").trim() || agentHasRoundOutput(aidSt, rk, S.assistLiveTools))
+          msgs.push(
+            assistFinalizeMsg(
+              aidSt,
+              {
+                role: "assistant",
+                content: stopped,
+                at: Date.now(),
+                _interrupted: "cancelled",
+              },
+              rk,
+            ),
+          );
         msgs.push({
           role: "user",
           content: "",
@@ -3093,10 +3147,16 @@ async function assistSend(text, opts) {
     /* AI 活动：与上面两个分支的结局同一判据（用户关闭 / 按停都算 cancelled） */
     aiOutcome = userClosed || cancelled ? "cancelled" : "error";
     if (userClosed) {
-      /* 用户主动关闭（本次需求）：助手这一轮同样只落中性状态行，不弹红 toast */
-      const body = stripStreamErrors(S.assistPending);
-      if (body.trim())
-        msgs.push({ role: "assistant", content: body, at: Date.now() });
+      /* 用户主动关闭（本次需求）：助手这一轮同样只落中性状态行，不弹红 toast；思考/工具/部分正文一并保留 */
+      const body = agentCleanCancelBody(rk, S.assistPending);
+      if (body.trim() || agentHasRoundOutput(aidSt, rk, S.assistLiveTools))
+        msgs.push(
+          assistFinalizeMsg(
+            aidSt,
+            { role: "assistant", content: body, at: Date.now(), _interrupted: "cancelled" },
+            rk,
+          ),
+        );
       msgs.push({
         role: "user",
         content: "",
@@ -3105,21 +3165,34 @@ async function assistSend(text, opts) {
         _detail: String((e && e.detail) || msg).slice(0, 4000),
       });
     } else if (cancelled) {
-      const body = stripStreamErrors(S.assistPending);
+      const body = agentCleanCancelBody(rk, S.assistPending);
       /* 用户按停同样收成一条中性状态行「用户主动关闭会话」（本次需求）：
-         取代原来的（已终止），已写出的正文照旧保留。看门狗自动终止不算用户操作。 */
+         取代原来的（已终止），已写出的思考 / 工具 / 正文完整保留。看门狗自动终止不算用户操作。 */
       const autoStop =
         typeof dshRunAutoStoppedSinceStart === "function" &&
         dshRunAutoStoppedSinceStart(rk);
       if (autoStop) {
-        msgs.push({
-          role: "assistant",
-          content: body || I18n.t("（已终止）"),
-          at: Date.now(),
-        });
+        msgs.push(
+          assistFinalizeMsg(
+            aidSt,
+            {
+              role: "assistant",
+              content: body || I18n.t("（已终止）"),
+              at: Date.now(),
+              _interrupted: "auto-stop",
+            },
+            rk,
+          ),
+        );
       } else {
-        if (body.trim())
-          msgs.push({ role: "assistant", content: body, at: Date.now() });
+        if (body.trim() || agentHasRoundOutput(aidSt, rk, S.assistLiveTools))
+          msgs.push(
+            assistFinalizeMsg(
+              aidSt,
+              { role: "assistant", content: body, at: Date.now(), _interrupted: "cancelled" },
+              rk,
+            ),
+          );
         msgs.push({
           role: "user",
           content: "",
@@ -3129,14 +3202,38 @@ async function assistSend(text, opts) {
         });
       }
     } else {
-      msgs.push({
-        role: "assistant",
-        content: I18n.t("助手失败：") + msg,
-        at: Date.now(),
-      });
+      const errBody = agentErrorRoundBody(rk, S.assistPending, msg);
+      msgs.push(
+        assistFinalizeMsg(
+          aidSt,
+          {
+            role: "assistant",
+            content: errBody,
+            at: Date.now(),
+            _interrupted: "error",
+            _interruptErr: msg.slice(0, 500),
+          },
+          rk,
+        ),
+      );
       toast(I18n.t("画布助手失败：") + msg, "err");
     }
   } finally {
+    if (aidSt) {
+      if ((aiOutcome === "error" || aiOutcome === "cancelled") && !aidSt.paused) {
+        if (aidSt._liveSid || agentHasRoundOutput(aidSt, rk, S.assistLiveTools) || aiOutcome === "error") {
+          aidSt.interruptedRun = {
+            sid: String(aidSt._liveSid || ""),
+            sig: String(aidSt._liveSig || ""),
+            outcome: aiOutcome,
+            err: "",
+            at: Date.now(),
+          };
+        }
+      } else if (aiOutcome === "ok" && !aidSt.paused) {
+        aidSt.interruptedRun = null;
+      }
+    }
     /* AI 活动收尾：与上面 try / catch 的结局同源（ok / cancelled / error） */
     agentAiSessionEnd(aidSt, aiOutcome);
     S.assistStopRequested = false;
@@ -4819,6 +4916,20 @@ function agentSessionMetaForDisk(s) {
         : {},
     /* 开发 / 细化绑定会话的任务书契约：随会话持久化，重启后仍按契约运行 */
     devContract: s._devContract || "",
+    /* 429 / 主动终止等中断轮的续跑凭据（sid + 配置指纹 + 原因），重启后仍可一键续跑 */
+    interruptedRun:
+      s.interruptedRun &&
+      typeof s.interruptedRun === "object" &&
+      (s.interruptedRun.sid || s.interruptedRun.outcome)
+        ? {
+            sid: String(s.interruptedRun.sid || "").slice(0, 128),
+            sig: String(s.interruptedRun.sig || "").slice(0, 64),
+            outcome:
+              s.interruptedRun.outcome === "cancelled" ? "cancelled" : "error",
+            err: String(s.interruptedRun.err || "").slice(0, 300),
+            at: Number(s.interruptedRun.at) || 0,
+          }
+        : null,
   };
   /* 简报按轮存档（任务 4/8）：主通道是 session:patch（一轮定稿版落地时写一次），
      这里带上它是为了**整份正文落盘时不把它丢掉** —— 整份写的语义是「盘上那份 = 这一份」，
@@ -9564,7 +9675,7 @@ function dshMsgSegsViewable(m) {
         return false;
       }
     };
-    return isPh("（无输出）") || isPh("（已完成，无文本输出）");
+    return isPh("（无输出）") || isPh("（已完成，无文本输出）") || isPh("（已终止）");
   }
   const body = says.join("\n\n");
   const eTxt = errs.map((s) => "⚠ " + s).join("\n\n");
@@ -10155,6 +10266,62 @@ function agentRoundMsgTail(st, msg, runKey) {
     if (steps) msg.usageSteps = dshUsageStepsStampRound(steps, usageSegs);
   } catch (_) {}
   return msg;
+}
+
+/* 本轮在中断前是否已经产生过任何过程（思考 / 工具调用 / 分段轨迹 / 扩展块），
+   用于确保即使正文为空，终止/出错时也必须把思考与工具时间线归档进消息。 */
+function agentHasRoundOutput(st, runKey, extraTools) {
+  const thinkLegacy =
+    (S.thinking && S.thinking[runKey] && String(S.thinking[runKey][0] || "").trim()) || "";
+  if (thinkLegacy) return true;
+  if (typeof traceThinkDisplay === "function" && String(traceThinkDisplay(runKey, "") || "").trim())
+    return true;
+  if (typeof traceText === "function") {
+    if (String(traceText(runKey, "say") || "").trim()) return true;
+    if (String(traceText(runKey, "think") || "").trim()) return true;
+  }
+  if (typeof traceSegmentsOf === "function" && traceSegmentsOf(runKey).length > 0)
+    return true;
+  if (st && Array.isArray(st._liveTools) && st._liveTools.length > 0) return true;
+  if (Array.isArray(extraTools) && extraTools.length > 0) return true;
+  if (st && Array.isArray(st._webTools) && st._webTools.length > 0) return true;
+  return false;
+}
+
+/* 取消收尾时的正文：优先取轨迹 say 段（\n\n 连接，与 dshMsgSegsViewable 逐字对齐），
+   无段时回退去掉流内 ⚠ 行后的 pending 文本。 */
+function agentCleanCancelBody(runKey, pending) {
+  const traced = typeof traceText === "function" ? String(traceText(runKey, "say") || "") : "";
+  if (traced.trim()) return traced;
+  return typeof stripStreamErrors === "function" ? stripStreamErrors(pending) : String(pending || "").trim();
+}
+
+/* 429 / 模型异常收尾时的正文：保留中断前已经输出的所有正文段，并以「⚠ errMsg」段附尾
+   （与 traceSayDisplay / dshMsgSegsViewable 逐字对齐，分段渲染不塌陷）。 */
+function agentErrorRoundBody(runKey, pending, errMsg) {
+  const cleanErr = String(errMsg || "").trim();
+  if (cleanErr && typeof traceText === "function" && typeof tracePush === "function") {
+    const existingErr = String(traceText(runKey, "err") || "");
+    if (existingErr.indexOf(cleanErr) < 0) {
+      try {
+        tracePush(runKey, "err", cleanErr, {});
+      } catch (_) {}
+    }
+  }
+  const traced = typeof traceSayDisplay === "function" ? String(traceSayDisplay(runKey, "") || "") : "";
+  if (traced.trim()) return traced;
+  const body = typeof stripStreamErrors === "function" ? stripStreamErrors(pending) : String(pending || "").trim();
+  if (body) return cleanErr ? body + "\n\n⚠ " + cleanErr : body;
+  return I18n.t("（错误：") + cleanErr + "）";
+}
+
+/* 助手栏收尾消息归档：补齐 S.assistLiveTools 后走同一份 agentRoundMsgTail 公共尾巴。 */
+function assistFinalizeMsg(aidSt, msg, rk) {
+  if (aidSt && Array.isArray(S.assistLiveTools) && S.assistLiveTools.length) {
+    if (!Array.isArray(aidSt._liveTools) || !aidSt._liveTools.length)
+      aidSt._liveTools = S.assistLiveTools.slice();
+  }
+  return agentRoundMsgTail(aidSt, msg, rk);
 }
 
 /* ==================== 「思考」翻译（右侧小按钮） ====================
@@ -17055,6 +17222,7 @@ function agentCompactApply(st, info) {
   ]);
   st.foldOpen = Object.assign({}, st.foldOpen);
   delete st.foldOpen[gid];
+  st.interruptedRun = null;
   return count;
 }
 /* 最近一次压缩的记录（任务 4/8）：手动（kind:'manual' 或老记录没写 kind）与自动
@@ -18230,6 +18398,30 @@ async function agentResumePaused(st) {
   });
 }
 
+/* 429 / 主动终止等中断后点击「继续」：复用断点续跑通道，带上中断前 dsh sessionId 与配置指纹，
+   若会话不可恢复或配置已变化，自动退回带完整过程摘要的兜底上下文继续。 */
+async function agentResumeInterrupted(st) {
+  if (!st || !st.id) return;
+  if (typeof sessionIsRunning === "function" && sessionIsRunning(st)) return;
+  const info = st.interruptedRun && typeof st.interruptedRun === "object" ? st.interruptedRun : null;
+  const sid = String((info && info.sid) || agentLiveRunSid(st) || "").trim();
+  const sig = String((info && info.sig) || "").trim();
+  st.interruptedRun = null;
+  await agentTouchSession(st);
+  if (agentViewIs(st)) renderAgentPausedBar(st);
+  await agentSessionSend(
+    typeof dshInterruptedResumeDirective === "function"
+      ? dshInterruptedResumeDirective(info)
+      : I18n.t("【继续】请从刚才中断的地方继续把任务做完。"),
+    {
+      sessionId: st.id,
+      resumeSession: sid || undefined,
+      resumeSessionSig: sig || undefined,
+      _interruptedResume: true,
+    },
+  );
+}
+
 /* 用户用行动撤销暂停（本次需求 · 暂停后直接发新话、暂停提示不消失）：
    暂停只是停在这里等我，用户在输入区按下发送就是他的回答 —— 不管那一轮还在收尾
    （这句话先进发送队列）还是已经停稳（直接开新一轮），暂停态都必须当场作废：
@@ -18268,7 +18460,15 @@ function renderAgentPausedBar(st, root) {
   /* 原生这一块重绘 = 数据变了，顺手把助手栏那份摘要行也刷掉（同一份数据） */
   if (!root) assistAfterSessionRender(st);
   const on = !!(st && st.paused);
-  if (!on) {
+  const intr =
+    !on &&
+    st &&
+    !(typeof sessionIsRunning === "function" && sessionIsRunning(st)) &&
+    st.interruptedRun &&
+    typeof st.interruptedRun === "object"
+      ? st.interruptedRun
+      : null;
+  if (!on && !intr) {
     el.hidden = true;
     el.innerHTML = "";
     return;
@@ -18279,24 +18479,53 @@ function renderAgentPausedBar(st, root) {
   head.className = "apz-head";
   const label = document.createElement("span");
   label.className = "apz-label";
-  const n = st._pausePending
-    ? I18n.t("正在暂停 · 本轮会停在当前这一步")
-    : I18n.t("已暂停 · 上下文与已写出的内容都保留");
-  const more = Array.isArray(st.outbox) && st.outbox.length
-    ? I18n.t(" · 发送队列还有 ") + st.outbox.length + I18n.t(" 条（暂停期间不自动发送）")
-    : "";
-  label.textContent = n + more;
-  head.appendChild(label);
-  const go = document.createElement("button");
-  go.type = "button";
-  go.className = "apz-go mini";
-  go.textContent = "▶ " + I18n.t("继续");
-  go.title = I18n.t("从中断处接着跑（沿用这条会话的上下文，不重发任务）");
-  go.onclick = () => {
-    go.disabled = true;
-    agentResumePaused(st);
-  };
-  head.appendChild(go);
+  if (on) {
+    const n = st._pausePending
+      ? I18n.t("正在暂停 · 本轮会停在当前这一步")
+      : I18n.t("已暂停 · 上下文与已写出的内容都保留");
+    const more = Array.isArray(st.outbox) && st.outbox.length
+      ? I18n.t(" · 发送队列还有 ") + st.outbox.length + I18n.t(" 条（暂停期间不自动发送）")
+      : "";
+    label.textContent = n + more;
+    head.appendChild(label);
+    const go = document.createElement("button");
+    go.type = "button";
+    go.className = "apz-go mini";
+    go.textContent = "▶ " + I18n.t("继续");
+    go.title = I18n.t("从中断处接着跑（沿用这条会话的上下文，不重发任务）");
+    go.onclick = () => {
+      go.disabled = true;
+      agentResumePaused(st);
+    };
+    head.appendChild(go);
+  } else {
+    label.textContent =
+      intr.outcome === "error"
+        ? I18n.t("上一轮因异常中断 · 已保留思考与上下文")
+        : I18n.t("上一轮已中断 · 已保留思考与上下文");
+    head.appendChild(label);
+    const go = document.createElement("button");
+    go.type = "button";
+    go.className = "apz-go mini";
+    go.textContent = "▶ " + I18n.t("继续");
+    go.title = I18n.t("从中断处接着跑（沿用这条会话的上下文，不重发任务）");
+    go.onclick = () => {
+      go.disabled = true;
+      agentResumeInterrupted(st);
+    };
+    head.appendChild(go);
+    const dismiss = document.createElement("button");
+    dismiss.type = "button";
+    dismiss.className = "apz-dismiss mini";
+    dismiss.textContent = "✕";
+    dismiss.title = I18n.t("忽略");
+    dismiss.onclick = () => {
+      st.interruptedRun = null;
+      if (typeof agentFlushSessionSaveQuiet === "function") agentFlushSessionSaveQuiet();
+      renderAgentPausedBar(st, root);
+    };
+    head.appendChild(dismiss);
+  }
   el.appendChild(head);
 }
 
@@ -19411,11 +19640,15 @@ async function agentSessionSend(text, opts) {
   agentLiveWatchBegin(st);
   /* 新一轮开跑 = 上一轮的暂停态作废（不管是点「继续」起的这一轮，还是用户直接发新话）。
      _liveSid 每轮重新捕获：插话 / 暂停都按它点名网关在途表里的那一轮。 */
+  const prevInterrupted =
+    st.interruptedRun && typeof st.interruptedRun === "object" ? st.interruptedRun : null;
+  st.interruptedRun = null;
   st.paused = false;
   st._pausePending = false;
   st._pauseVacated = false;
   st._roundPaused = false;
   st._liveSid = "";
+  st._liveSig = "";
   st._pending = "";
   st._liveTools = [];
   /* 联网搜索的服务端工具扩展块（本轮）：与 _liveTools 同一节奏开轮清空，收尾时整份进
@@ -19549,13 +19782,14 @@ async function agentSessionSend(text, opts) {
     !flowInjected &&
     !planMode &&
     !overclockOn;
-  let input = resumeRound || rawTurnOk
-    ? latest
-    : typeof agentUserTurnInput === "function"
+  const fullTurnInputBase =
+    typeof agentUserTurnInput === "function"
       ? agentUserTurnInput(hist, flowInjected, latest)
       : hist
         ? hist + "\n\n用户(最新)：" + latest
         : "用户(最新)：" + latest;
+  let input = resumeRound || rawTurnOk ? latest : fullTurnInputBase;
+  let fallbackInput = resumeRound ? fullTurnInputBase : undefined;
   /* 续跑轮（暂停后点「继续」/ 出错自动重发点名那条 dsh 会话）：正常能续上时上下文
      就在那份 session 里，一个字都不必重发。但「拿不到那条会话 / 宿主登记里没有它」
      时续跑会在运行时撞 RESUME_UNAVAILABLE，宿主随即退化成「用原始 input 整轮重发」——
@@ -19568,19 +19802,29 @@ async function agentSessionSend(text, opts) {
     (typeof dshResumableSession === "function" ? !!dshResumableSession("agent:" + st.id) : false);
   if (resumeRound && !sidKnown) {
     const known = agentConfirmedHistoryEntries(st);
-    if (known.length)
-      input +=
+    if (known.length) {
+      const knownNote =
         "\n\n" +
         I18n.t("【用户已确认的部分（续跑兜底 · 这些答案已生效，不要重复提问）】") +
         "\n" +
         known.map((r) => "· " + r.text).join("\n");
+      input += knownNote;
+      if (fallbackInput != null) fallbackInput += knownNote;
+    }
   }
   /* 规划模式：本轮只出计划，不做任何改动（系统提示 + 用户指令双重约束，
      画布 / 应用改动另由宿主在 handleCanvasEvent 中硬性拒绝） */
-  if (planMode)
-    input = PS("flow.plan_mode_directive", PLAN_MODE_USER_DIRECTIVE) + input;
+  if (planMode) {
+    const pmDir = PS("flow.plan_mode_directive", PLAN_MODE_USER_DIRECTIVE);
+    input = pmDir + input;
+    if (fallbackInput != null) fallbackInput = pmDir + fallbackInput;
+  }
   /* 超频模式（会话级开关 st.overclock）：思考档强制 Max，并注入极限测试提示词 */
-  if (overclockOn) input = PS("flow.overclock_directive", OVERCLOCK_DIRECTIVE) + input;
+  if (overclockOn) {
+    const ocDir = PS("flow.overclock_directive", OVERCLOCK_DIRECTIVE);
+    input = ocDir + input;
+    if (fallbackInput != null) fallbackInput = ocDir + fallbackInput;
+  }
   /* 提示词档位（用户口径 · 三档互斥，判据只在这里定一次）：
      · "none" 纯 净 模 式（st.pure）= **真正的无 prompt**：整段 systemPrompt 置空 —— 人设 /
        自检 / 反查 / 真机调试 / 开发任务书 / 拷问与热修契约一个都不拼；网关侧按 pure 标记
@@ -19771,6 +20015,26 @@ async function agentSessionSend(text, opts) {
      登记表从这一刻起看得见它，收轮在下面的 finally 里一次定稿。自动修复会话走同一条
      登记（source 由 aiSessIsRepair 标 repair，标题「自动修复 · <插件名>」就是会话
      自己的标题）。 */
+  const autoResumeSid =
+    !resumeRound &&
+    prevInterrupted &&
+    prevInterrupted.sid &&
+    !planMode &&
+    !skillWrap &&
+    !devContractMsg &&
+    !opts._planExec &&
+    !opts._planFix &&
+    !todoSyncMsg
+      ? String(prevInterrupted.sid)
+      : "";
+  const effectiveResumeSid = resumeRound
+    ? String(opts.resumeSession)
+    : autoResumeSid || undefined;
+  const effectiveResumeSig = autoResumeSid
+    ? String(prevInterrupted.sig || "")
+    : opts.resumeSessionSig
+      ? String(opts.resumeSessionSig)
+      : undefined;
   agentAiSessionBegin(st, { model: opts.model || st.model, provider: opts.provider || st.provider });
   try {
     /* roundImages 已在上方分流判据处算出，此处直接透传给网关。 */
@@ -19789,9 +20053,19 @@ async function agentSessionSend(text, opts) {
       userText: latest,
       images: roundImages.length ? roundImages : undefined,
       files: roundFiles.length ? roundFiles : undefined,
-      /* 暂停后「继续」：点名被暂停那条 dsh 会话走断点续跑通道（网关 session/resume）。
-         拿不到 sid 时这里就是 undefined —— 与旧版一样整轮重发，行为不劣化。 */
-      resumeSession: String(opts.resumeSession || "") || undefined,
+      /* 暂停/中断后「继续」或自动接续上一中断会话：点名被中断那条 dsh 会话走断点续跑通道；
+         配置指纹一致时复原原上下文，指纹变化或不可用时退回带完整过程摘要的兜底上下文。 */
+      resumeSession: effectiveResumeSid,
+      resumeSessionSig: effectiveResumeSig,
+      resumeInput: autoResumeSid ? latest : undefined,
+      fallbackInput: fallbackInput,
+      fallbackSystemPrompt: resumeRound ? systemPrompt : undefined,
+      onSession: (info) => {
+        if (info && info.sid) {
+          st._liveSid = String(info.sid);
+          st._liveSig = String(info.sig || "");
+        }
+      },
       /* Token 台账逐轮明细的标题：调用方（如计划执行器）给的计划任务标题优先，
          缺省由 dshRunTask 用输入文本前 24 字回落 */
       tokTitle: opts.tokTitle || undefined,
@@ -19864,6 +20138,10 @@ async function agentSessionSend(text, opts) {
               renderAgentSession();
             } catch (_) {}
           }
+          return;
+        }
+        if (type === "session" && data && data.sessionId) {
+          st._liveSid = String(data.sessionId);
           return;
         }
         /* 引擎的会话短标题（网关 mtnode-session-title）：本轮第一次执行任务
@@ -20081,12 +20359,10 @@ async function agentSessionSend(text, opts) {
     });
     if (st._cancelled) {
       st._roundOutcome = "cancelled";
-      const body = stripStreamErrors(st._pending);
       const rk = "agent:" + st.id;
-      /* 用户按停（本次需求）：已经流式写出来的正文照旧归档（思考 / 段快照 / 工具清单
-         走同一个 agentRoundMsgTail），后面只接一条中性状态行「用户主动关闭会话」，
-         不再写（已终止）—— 两种说法并存会让用户看到两套同义词。
-         看门狗自动终止（长时间无响应 / 交互等待超时）不是用户操作，仍按旧口径记（已终止）。 */
+      const body = agentCleanCancelBody(rk, st._pending);
+      /* 用户按停（本次需求）：已经流式写出来的思考 / 工具 / 正文照旧完整归档，
+         后面接中性状态行「用户主动关闭会话」；看门狗自动终止仍按旧口径记（已终止）。 */
       const autoStop =
         typeof dshRunAutoStoppedSinceStart === "function" &&
         dshRunAutoStoppedSinceStart(rk);
@@ -20098,16 +20374,17 @@ async function agentSessionSend(text, opts) {
               role: "assistant",
               content: body || I18n.t("（已终止）"),
               at: Date.now(),
+              _interrupted: "auto-stop",
             },
             rk,
           ),
         );
       } else {
-        if (body.trim())
+        if (body.trim() || agentHasRoundOutput(st, rk))
           st.messages.push(
             agentRoundMsgTail(
               st,
-              { role: "assistant", content: body, at: Date.now() },
+              { role: "assistant", content: body, at: Date.now(), _interrupted: "cancelled" },
               rk,
             ),
           );
@@ -20195,28 +20472,16 @@ async function agentSessionSend(text, opts) {
     }
   } catch (e) {
     const errMsg = (e && e.message) || String(e);
-    /* AI 活动收尾要的失败原文（finally 里 errMsg 已出作用域）：只在这里记一笔，
-       收尾时一并交给 agentAiSessionEnd。 */
     st._aiRoundErr = errMsg;
     if (typeof dshIsUserClosedError === "function" && dshIsUserClosedError(e)) {
-      /* 用户主动关闭（本次需求）：运行时是**干净退出**（exit code: 0），报文里那屏
-         stderr 不是故障。已写出的正文照旧归档（用户看着的内容不会因关闭而消失），
-         后面只接一条中性状态行；原始报文折叠进它的「详情」里。 */
       st._roundOutcome = "cancelled";
-      const body = stripStreamErrors(st._pending);
       const rk = "agent:" + st.id;
-      const thinkTxt =
-        (S.thinking && S.thinking[rk] && String(S.thinking[rk][0] || "").trim()) || "";
-      const hasTail = !!thinkTxt || ((st._liveTools || []).length > 0);
-      if (body.trim() || hasTail) {
+      const body = agentCleanCancelBody(rk, st._pending);
+      if (body.trim() || agentHasRoundOutput(st, rk)) {
         st.messages.push(
           agentRoundMsgTail(
             st,
-            {
-              role: "assistant",
-              content: body,
-              at: Date.now(),
-            },
+            { role: "assistant", content: body, at: Date.now(), _interrupted: "cancelled" },
             rk,
           ),
         );
@@ -20226,11 +20491,8 @@ async function agentSessionSend(text, opts) {
       } catch (_) {}
     } else if (st._cancelled || isCancelishError(errMsg)) {
       st._roundOutcome = "cancelled";
-      const body = stripStreamErrors(st._pending);
       const rk = "agent:" + st.id;
-      /* 取消类错误收尾与「被终止」同口径：思考 / 段快照 / 工具清单照旧归档
-         （见 agentRoundMsgTail —— 只写一行正文 = 把这一轮的思考内容丢掉）。
-         用户按停同样收成一条中性状态行（本次需求），只有看门狗自动终止保留（已终止）。 */
+      const body = agentCleanCancelBody(rk, st._pending);
       const autoStop =
         typeof dshRunAutoStoppedSinceStart === "function" &&
         dshRunAutoStoppedSinceStart(rk);
@@ -20242,16 +20504,17 @@ async function agentSessionSend(text, opts) {
               role: "assistant",
               content: body || I18n.t("（已终止）"),
               at: Date.now(),
+              _interrupted: "auto-stop",
             },
             rk,
           ),
         );
       } else {
-        if (body.trim())
+        if (body.trim() || agentHasRoundOutput(st, rk))
           st.messages.push(
             agentRoundMsgTail(
               st,
-              { role: "assistant", content: body, at: Date.now() },
+              { role: "assistant", content: body, at: Date.now(), _interrupted: "cancelled" },
               rk,
             ),
           );
@@ -20261,17 +20524,20 @@ async function agentSessionSend(text, opts) {
       }
     } else {
       st._roundOutcome = "error";
-      /* 出错收尾同样带上思考尾巴：这一轮的思考不因收尾方式（正常 / 终止 / 出错）
-         而消失（见 agentRoundMsgTail）。 */
+      const rk = "agent:" + st.id;
+      const errBody = agentErrorRoundBody(rk, st._pending, errMsg);
+      /* 出错收尾保留全部思考、工具、部分正文与分段，并标记 _interrupted 供下一轮恢复上下文 */
       st.messages.push(
         agentRoundMsgTail(
           st,
           {
             role: "assistant",
-            content: I18n.t("（错误：") + errMsg + "）",
+            content: errBody,
             at: Date.now(),
+            _interrupted: "error",
+            _interruptErr: errMsg.slice(0, 500),
           },
-          "agent:" + st.id,
+          rk,
         ),
       );
       toast(I18n.t("智能会话失败：") + errMsg, "err");
@@ -20288,6 +20554,24 @@ async function agentSessionSend(text, opts) {
     st._roundPaused = false;
     st._pausePending = false;
     st._pauseVacated = false;
+    const roundOutcome = st._roundOutcome || "ok";
+    if ((roundOutcome === "error" || roundOutcome === "cancelled") && !st.paused) {
+      if (
+        st._liveSid ||
+        agentHasRoundOutput(st, "agent:" + st.id) ||
+        roundOutcome === "error"
+      ) {
+        st.interruptedRun = {
+          sid: String(st._liveSid || ""),
+          sig: String(st._liveSig || ""),
+          outcome: roundOutcome,
+          err: String(st._aiRoundErr || "").slice(0, 300),
+          at: Date.now(),
+        };
+      }
+    } else if (roundOutcome === "ok" && !st.paused) {
+      st.interruptedRun = null;
+    }
     st.running = false;
     /* 插话的轮末结算（见 agentSteerSettleRound）：本轮既然收尾，「待本轮下一步生效」
        就不可能再成立 —— 必须在下面那次重绘之前收口，队列条与气泡才会一起改口。

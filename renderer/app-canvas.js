@@ -1480,6 +1480,11 @@ function afterCanvasRender() {
   try {
     leanCanvasSyncFocus();
   } catch (_) {}
+  if (typeof syncCanvasViewportCull === "function") {
+    try {
+      syncCanvasViewportCull(true);
+    } catch (_) {}
+  }
 }
 
 /* 全屏进入态的「画布外框」两件东西：钉在画布左右边缘的端子层（app.js 的
@@ -2880,8 +2885,8 @@ function renderNodeSettingsForm() {
   try {
     const media = isSaveNode(d.node)
       ? saveMediaKind(d.node)
-      : /* FLUX 3 Image Klein 图像节点的产物是 PNG，不是音频：绝不能给它挂波形预览器 */
-        d.node.kind === "flux3klein_gen" || d.node.kind === "qwenimage_gen" || d.node.kind === "krea2_gen" || d.node.kind === "mossimage_gen"
+      : /* FLUX 3 Image Klein / 图像超分辨率节点的产物是 PNG，不是音频：绝不能给它挂波形预览器 */
+        d.node.kind === "flux3klein_gen" || d.node.kind === "qwenimage_gen" || d.node.kind === "krea2_gen" || d.node.kind === "mossimage_gen" || d.node.kind === "image_upscale"
         ? "image"
         : "audio";
     if (isSaveNode(d.node) || isMediaGenNode(d.node)) ensureNodeSettingsWave(d.node, d.root, media);
@@ -9663,8 +9668,13 @@ function portBadgeText(node, dir, idx, opt) {
                 : I18n.t("（触发生成）"),
           zh: true,
         };
-      /* 质检节点（五种同构 · 端口口径 = app.js 的 IN_PORT_DATA_KINDS.qa_*）：
-         0 被检内容 · 1 质检要求（文字口径 + 参考样例，可多接）· 2 控制输入 */
+      case "image_upscale":
+        return {
+          badge: i === 0 ? I18n.t("源图") : I18n.t("控制"),
+          title: i === 0 ? I18n.t("（输入单图 · 支持 PNG / JPG / WebP）") : I18n.t("（触发超分）"),
+          zh: true,
+        };
+      /* 0 被检内容 · 1 质检要求（文字口径 + 参考样例，可多接）· 2 控制输入 */
       case "qa_text":
       case "qa_image":
       case "qa_video":
@@ -9895,6 +9905,8 @@ function portBadgeText(node, dir, idx, opt) {
           zh: true,
         };
       }
+      return { badge: i === 0 ? I18n.t("图像") : I18n.t("控制"), title: "", zh: true };
+    case "image_upscale":
       return { badge: i === 0 ? I18n.t("图像") : I18n.t("控制"), title: "", zh: true };
     /* 质检节点：0=报告 JSON · 1=控制·通过 · 2=控制·未过（判定口已撤掉：与两条控制出重复） */
     case "qa_text":
@@ -11143,6 +11155,20 @@ function nodeElement(node) {
     appendCloudComputeBtn(head, node);
     appendMediaPlayBtns(head, node, "调用 MOSS Image 本地后端生成图像");
   }
+  /* 超分辨率节点：SeedVR2 单图超分（状态 chip + ◎ 探活 + ▤ 控制台 + 云 + ▶/✕） */
+  if (node.kind === "image_upscale") {
+    const chip = document.createElement("span");
+    chip.className = "n-chip" + (node.running ? " on" : "");
+    chip.textContent = I18n.t("图像超分");
+    chip.title = I18n.t(
+      "SeedVR2 单图超分辨率 · 端子 0=源图像 · 支持 2×/4×/2K/4K（3840px）· 执行时自动启停独立 ComfyUI（8193）",
+    );
+    head.appendChild(chip);
+    appendBackendProbeBtn(head, node);
+    appendMediaConsoleBtn(head, node);
+    appendCloudComputeBtn(head, node);
+    appendMediaPlayBtns(head, node, "调用 SeedVR2 超分辨率节点放大图像至 4K");
+  }
   if (node.kind === "video_gen" || node.kind === "infinitetalk_gen" || node.kind === "soulxflashhead_gen") {
     const lc = node.kind === "infinitetalk_gen";
     const sx = node.kind === "soulxflashhead_gen";
@@ -11803,6 +11829,11 @@ function nodeElement(node) {
               : I18n.t("控制输入（触发生成）");
       }
     }
+    else if (node.kind === "image_upscale")
+      inTitle =
+        i === 0
+          ? I18n.t("源图像（输入单张需要超分的图片）")
+          : I18n.t("控制输入（触发超分）");
     else if (node.kind === "soulxflashhead_gen")
       /* SoulX-FlashHead Lite（端口口径 = app.js 的 IN_PORT_DATA_KINDS.soulxflashhead_gen）：
          0 人物图 · 1 语音 · 2 控制输入 */
@@ -12121,7 +12152,8 @@ function nodeElement(node) {
       (node.kind === "flux3klein_gen" ||
         node.kind === "qwenimage_gen" ||
         node.kind === "krea2_gen" ||
-        node.kind === "mossimage_gen") &&
+        node.kind === "mossimage_gen" ||
+        node.kind === "image_upscale") &&
       oi === 0
     )
       outCls += " img";
@@ -12184,10 +12216,10 @@ function nodeElement(node) {
       outTitle = !cm || cm.kind === "control"
         ? I18n.t("控制输出（生成完成后触发下游控制目标）")
         : I18n.t("输出端子：") + String(cm.label || oi);
-    } else if (node.kind === "yue_gen" || node.kind === "flux3klein_gen" || node.kind === "qwenimage_gen" || node.kind === "krea2_gen" || node.kind === "mossimage_gen" || node.kind === "video_gen" || node.kind === "infinitetalk_gen" || node.kind === "soulxflashhead_gen" || isVideoPostKind(node) || node.kind === "remotion")
+    } else if (node.kind === "yue_gen" || node.kind === "flux3klein_gen" || node.kind === "qwenimage_gen" || node.kind === "krea2_gen" || node.kind === "mossimage_gen" || node.kind === "image_upscale" || node.kind === "video_gen" || node.kind === "infinitetalk_gen" || node.kind === "soulxflashhead_gen" || isVideoPostKind(node) || node.kind === "remotion")
       outTitle =
         oi === 0
-          ? node.kind === "flux3klein_gen" || node.kind === "qwenimage_gen" || node.kind === "krea2_gen" || node.kind === "mossimage_gen"
+          ? node.kind === "flux3klein_gen" || node.kind === "qwenimage_gen" || node.kind === "krea2_gen" || node.kind === "mossimage_gen" || node.kind === "image_upscale"
             ? I18n.t("输出端子（本节点生成的图像 · 可直接连图像保存 / 预览）")
             : node.kind === "infinitetalk_gen"
               ? I18n.t("输出端子（生成的数字人视频 mp4 · 可直接连保存 / 预览）")
@@ -19346,6 +19378,55 @@ function buildBody(node, body) {
               : node.flux3kleinStatus);
       body.appendChild(stt);
     }
+  } else if (node.kind === "image_upscale") {
+    if (
+      !node.useCloudCompute &&
+      (typeof appPluginMissing === "function"
+        ? appPluginMissing("image-upscale-local")
+        : !appPluginInstalled("image-upscale-local"))
+    ) {
+      const warn = document.createElement("div");
+      warn.className = "n-empty n-plugin-warn";
+      warn.textContent = I18n.t("⚠ SeedVR2 图像超分辨率插件未安装：请在「插件 · SeedVR2 图像超分辨率」中安装后使用（或点右上「云」借用算力）");
+      warn.title = I18n.t("插件 · SeedVR2 图像超分辨率：设置安装目录 → 安装（3B INT8 + VAE 约 3.8GB，磁盘建议 ≥18GB）");
+      body.appendChild(warn);
+    }
+    if (typeof appendImageUpscaleSummaryBody === "function") appendImageUpscaleSummaryBody(node, body);
+    appendMediaBackendPanel(body, node);
+    const prev = document.createElement("div");
+    prev.className = "sv-prev mg-prev";
+    const img = document.createElement("img");
+    img.id = "snimg-" + node.id;
+    img.alt = "";
+    img.style.display = "none";
+    prev.appendChild(img);
+    const empty = document.createElement("div");
+    empty.className = "sv-empty";
+    empty.id = "snempty-" + node.id;
+    empty.textContent = I18n.t("图像不存在（超分后将显示于此）");
+    prev.appendChild(empty);
+    const nameEl = document.createElement("div");
+    nameEl.className = "n-text";
+    nameEl.id = "snname-" + node.id;
+    nameEl.style.maxHeight = "36px";
+    nameEl.style.overflow = "hidden";
+    nameEl.style.cursor = "pointer";
+    nameEl.title = I18n.t("在文件夹中显示");
+    {
+      const hint = (node.output && node.output.path) || "";
+      if (hint) nameEl.textContent = fileName(hint);
+    }
+    prev.appendChild(nameEl);
+    body.appendChild(prev);
+    const stt = document.createElement("div");
+    stt.className =
+      "n-status" +
+      (node.running ? " run" : node.error ? " err" : node.ranAt ? " done" : "");
+    stt.textContent =
+      node.error ||
+      node.imageupscaleStatus ||
+      I18n.t("输入单图（端口 0）→ SeedVR2 超分至 4K → 输出超分单图");
+    body.appendChild(stt);
   } else if (node.kind === "deepseek_tts" || node.kind === "deepseek_asr") {
     /* DeepSeek 云端语音（renderer/app-ds-speech.js）：body = 正文框 / 转写预览 + 摘要行（⚙）
        + 状态行；参数全在 ⚙ 设置窗（音色 / 格式 / 通道 / 去 Markdown / 路径 / 超时）。
@@ -20293,6 +20374,9 @@ function setThumbPreviewSrc(img, path, bust, edge) {
       img.src = fileUrlWithBust(path, t);
     } catch (_) {}
   };
+  try {
+    img.decoding = "async";
+  } catch (_) {}
   img.src = url;
   return img;
 }
@@ -20767,7 +20851,8 @@ async function fillPreviews() {
         n.kind === "flux3klein_gen" ||
         n.kind === "qwenimage_gen" ||
         n.kind === "krea2_gen" ||
-        n.kind === "mossimage_gen";
+        n.kind === "mossimage_gen" ||
+        n.kind === "image_upscale";
       const el = document.querySelector(
         (isSnImg ? "#snimg-" : isVid ? "#mgvid-" : "#mgaud-") + n.id,
       );

@@ -295,6 +295,9 @@ const LAZY_ALLOWED_FILES = new Set([
      若将来接 Bedrock，回滚该能力组即可（删 docs/app-deps-capability.json 里那个组）。 */
   'node_modules/openai/providers/bedrock/aws.js',
   'node_modules/openai/providers/bedrock/aws.mjs',
+  /* (c) js-yaml@4.3.2 的 bin/js-yaml.js 仅用于独立 CLI 命令（库入口 ./index.js 与 ./dist/js-yaml.mjs
+     不引用 argparse）；MTNode 运行时不调 js-yaml CLI，argparse 已入零引用剪枝清单。 */
+  'node_modules/js-yaml/bin/js-yaml.js',
 ])
 const LAZY_ALLOWED_DIRS = [
   // 未挂载的 OTLP 遥测能力组：本包整体（含它对 @opentelemetry/* 的引用）属于可选能力，

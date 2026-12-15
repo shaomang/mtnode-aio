@@ -30,20 +30,25 @@ function envEffort() {
 export function apply(ctx) {
   const want = envEffort()
   if (!want) return
-  /* agent/request 是普通（非 scope-filtered）waterfall:注册在插件 ctx(无 scope 标记)
-     的监听器会被 scope carrier 的 filter 放行,因此能收到每个 agent 的每一步请求。
-     语义同 dsh 的 installModelSelection:await next() 拿当前提案,返回改过的提案。 */
-  ctx.on('agent/request', async (_payload, next) => {
-    const resolved = await next()
-    if (!resolved || typeof resolved !== 'object') return resolved
-    const { provider, model } = resolved
-    if (typeof provider !== 'string' || !provider || typeof model !== 'string' || !model) {
-      return resolved
+  /* dsh 0.3 起 agent/request 不再允许改写 reasoningEffort（step 准备之后变更会直接抛错），
+     改为在 agent/created（串行 await，create 与 resume 两条路径都会经 announce 触发且
+     位于 setup 之后、首个 step 之前）调用 agent.model.select() 写入持久化模型选择。
+     仅修改 effort 时 0.3 不注入 model-switch 提示。 */
+  ctx.on('agent/created', async ({ agent }) => {
+    try {
+      if (!agent || !agent.model || typeof agent.model.select !== 'function') return
+      const cur = (typeof agent.model.current === 'function' ? agent.model.current() : null) || agent.options
+      if (!cur || typeof cur !== 'object') return
+      const { provider, model } = cur
+      if (typeof provider !== 'string' || !provider || typeof model !== 'string' || !model) {
+        return
+      }
+      const effort = await supportedEffortFor(ctx, provider, model, want)
+      if (!effort || cur.reasoningEffort === effort) return
+      agent.model.select({ provider, model, reasoningEffort: effort })
+    } catch {
+      /* 思考档下发失败（目录不可用 / 会话已关闭等）绝不阻断 agent 创建与后续运行 */
     }
-    const effort = await supportedEffortFor(ctx, provider, model, want)
-    if (!effort) return resolved
-    if (resolved.reasoningEffort === effort) return resolved
-    return { ...resolved, reasoningEffort: effort }
   })
 }
 

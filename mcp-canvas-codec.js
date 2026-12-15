@@ -96,7 +96,7 @@ function compactGetSchema() {
       group: { type: "string" },
       scope: { type: "string", description: "super壳(id/标题/global)" },
       scopeDepth: { type: "string", enum: ["direct", "all"] },
-      sections: { type: "array", items: { type: "string" }, description: "wires,groups,marks,media,outputs,ports,superTree,refs,workflows" },
+      sections: { type: "array", items: { type: "string" }, description: "wires,groups,marks,media,outputs,ports,paramSchema,backends,superTree,refs,workflows" },
       snippetLen: { type: "number" },
       bodyLimit: { type: "number" },
       bodies: { type: "boolean" },
@@ -425,57 +425,19 @@ function compactNodeFromLegacy(n, norm, superChildren) {
   }
 
   if (view === "config" || view === "full") {
-    for (const k of [
-      "providerId",
-      "provider",
-      "model",
-      "size",
-      "savePath",
-      "waitPath",
-      "ctrlAction",
-      "batchLoop",
-      "batchConfig",
-      "batchInputMode",
-      "itemCount",
-      "tool",
-      "toolConfig",
-      "fnName",
-      "inputs",
-      "outputs",
-      "assetItems",
-      "paramKeys",
-      "paramStrict",
-      "useCloudCompute",
-      "globalRefs",
-      "workflowId",
-      "videoMode",
-      "duration",
-      "outputRes",
-      "outputPath",
-      "execPath",
-      "dbNodeId",
-      "dbName",
-      "mediaAsset",
-      "sourceName",
-      "anyFile",
-      "files",
-      "formName",
-      "fields",
-      "assetId",
-      "assetRel",
-      "assetName",
-      "assetDesc",
-      "popupTitle",
-      "appId",
-      "appTitle",
-      "subFolder",
-      "superOpen",
-      "voice",
-      "voiceId",
-      "ttsFormat",
-      "qaTemplate",
-    ]) {
-      if (n[k] !== undefined && n[k] !== "" && n[k] !== false) out[k] = n[k];
+    const LEGACY_SKIP = new Set([
+      "id", "kind", "title", "x", "y", "w", "h", "parentSuperId", "ro",
+      "superIo", "superIoIndex", "note", "tags", "dev", "devKind", "devStatus", "devColor",
+      "text", "prompt", "task", "jscode", "items", "columns", "rows", "remotionFiles",
+      "values", "popupText", "entries", "files", "ports",
+      "textLen", "promptLen", "taskLen", "jscodeLen", "imageName", "imageCount",
+      "output", "batchOutputs", "error", "ranAt", "running", "savedPath", "savedPaths", "savedAt",
+    ]);
+    for (const k of Object.keys(n)) {
+      if (LEGACY_SKIP.has(k) || /^_|^np|Status$/.test(k)) continue;
+      const v = n[k];
+      if (v === undefined) continue;
+      if (view === "full" || (v !== "" && v !== false)) out[k] = v;
     }
     if (n.kind === "input_audio" && n.mediaAsset) out.audioPath = n.mediaAsset;
     if (n.kind === "input_video" && n.mediaAsset) out.videoPath = n.mediaAsset;

@@ -2697,11 +2697,14 @@ function vpeRender() {
   btnRevNotes.onclick = () => vpeRunStage1(node);
 
   const btnCopy = vpeEl("button", "vpe-btn sm", vpeT("复制正文"));
-  btnCopy.onclick = () => {
-    try {
-      if (navigator && navigator.clipboard) navigator.clipboard.writeText(String(visible.text || ""));
-      vpeToast(vpeT("已复制提示词正文"), "ok");
-    } catch (_) {}
+  btnCopy.onclick = async () => {
+    const text = String(visible.text || "");
+    if (typeof appClipboardWrite === "function") {
+      const r = await appClipboardWrite(text);
+      if (r && r.ok) vpeToast(vpeT("已复制提示词正文"), "ok");
+      else if (typeof appClipboardFailureText === "function") vpeToast(appClipboardFailureText(r), "err");
+      else vpeToast(vpeT("复制失败"), "err");
+    }
   };
   const charMeta = vpeEl(
     "span",

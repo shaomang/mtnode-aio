@@ -653,6 +653,9 @@ const INSTALL_API_CHANNELS = {
   /* MOSS Image（kind mossimage，目录 id moss-image-local）：步骤表真源 mossimage-pack/steps.json，宿主 mossimage/main-mossimage.js */
   mossimageInstall: "mossimage:install",
   mossimagePickInstallDir: "mossimage:pickInstallDir",
+  /* SeedVR2 图像超分辨率（kind imageupscale，目录 id image-upscale-local）：步骤表真源 imageupscale-pack/steps.json，宿主 imageupscale/main-imageupscale.js */
+  imageupscaleInstall: "imageupscale:install",
+  imageupscalePickInstallDir: "imageupscale:pickInstallDir",
   /* MOSS-Music 本地音乐理解（kind mossmusic，目录 id moss-music）：步骤表真源
      moss-music-pack/steps.json，宿主 moss-music/main-moss-music.js。少了这两条，
      安装窗点「开始安装」会被这张白名单挡成 api_not_allowed。 */
@@ -1079,6 +1082,12 @@ const UNINSTALL_SPECS = {
     stop: "mossimage:stop",
     keepHint: "生成结果与安装日志（画布资产目录、<数据目录>/moss-image-local）保留，不删。",
   },
+  /* SeedVR2 图像超分辨率：安装目录里有 ComfyUI / venv / SeedVR2 权重；卸载先停后端再删目录 */
+  "image-upscale-local": {
+    label: "SeedVR2 图像超分辨率",
+    stop: "imageupscale:stop",
+    keepHint: "超分结果与安装日志（画布资产目录、<数据目录>/image-upscale-local）保留，不删。",
+  },
   "minimax-h3": { label: "MiniMax H3 视频生成", stop: "h3:stop", custom: { preview: "h3:uninstallPreview", run: "h3:uninstall" }, keepHint: "output/ 里的渲染产物保留。" },
   remotion: { label: "Remotion 动效视频" },
   /* Blender 本地插件：按共识「卸载 = 连 Blender 安装目录一起删」，还要撤 MCP 行、删 addon、
@@ -1130,6 +1139,8 @@ const BACKEND_ID_ALIASES = {
   krea2: "krea2-local",
   /* MOSS Image：卡片 kind（mossimage）→ 目录 id（moss-image-local） */
   mossimage: "moss-image-local",
+  /* SeedVR2 图像超分辨率：卡片 kind（imageupscale）→ 目录 id（image-upscale-local） */
+  imageupscale: "image-upscale-local",
 };
 
 /** 认得出是不是「需目录的本地后端插件」（认不出 = 窗口插件 / 未知 id）。 */

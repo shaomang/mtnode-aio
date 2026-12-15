@@ -2196,6 +2196,17 @@
       "Pick up where it stopped (reuses this session's context; the task is not resent)",
     "继续该会话（从中断处接着跑）":
       "Continue this session (pick up where it stopped)",
+    "上一轮因异常中断 · 已保留思考与上下文":
+      "Last turn interrupted by an error · thinking and context kept",
+    "上一轮已中断 · 已保留思考与上下文":
+      "Last turn interrupted · thinking and context kept",
+    "【继续】上一轮回答在中途被手动终止，现在恢复继续。":
+      "[Resume] The previous turn was stopped manually partway through; resuming now.",
+    "【继续】上一轮回答在中途因异常中断":
+      "[Resume] The previous turn was interrupted partway through due to an error",
+    "，现在恢复继续。": "; resuming now.",
+    "【继续】请从刚才中断的地方继续把任务做完。":
+      "[Resume] Please continue finishing the task from where it stopped.",
     /* ── 忙时发送的裁决卡 + 运行中发送行为设置（本次需求）──
        会话还在跑的时候按发送：先问一句「排队 or 即时插话」，勾上「记住我的选择」后
        写 config.dsh.busySend —— 与 设置 里「运行中发送行为」那个下拉同一枚键，三档
@@ -5092,6 +5103,7 @@
     "没有匹配的记录": "No matching entries",
     /* 「上一页 / 下一页 / 压缩」文件前段已有同值词条，这里不重复定义 */
     "第 {a} / {b} 页": "Page {a} / {b}",
+    "共 {n} 条": "{n} entries",
     "共 {n} 条 · 每页 {p} 条": "{n} entries · {p} per page",
     "上下文：约 {n} tok": "Context: ~{n} tok",
     " / 压缩线 {n}": " / compact at {n}",
@@ -11614,13 +11626,8 @@
     "分块 tile（像素）": "Tile (px)",
     "Real-ESRGAN x2plus（原生 x2 · 默认推荐）": "Real-ESRGAN x2plus (native x2 · recommended)",
     "Real-ESRGAN x4plus（通用 x4）": "Real-ESRGAN x4plus (general x4)",
-    "Real-ESRGAN x2plus（原生 x2 · 更省内存）": "Real-ESRGAN x2plus (native x2 · lower RAM)",
     "0 = 按显存自动整帧/批处理（推荐，20G 显存下自动免分块提速）；显式填 256/512 则固定分块。\n\n逐帧分块流式超分：常驻内存与视频时长无关，16G 机器也能跑 15 秒级视频。":
       "0 = auto full-frame & batching based on free VRAM (recommended for ~20 GB VRAM); set 256/512 to force tiling.\n\nStreaming upscale keeps resident memory constant regardless of clip duration, so even 16 GB machines can upscale 15s clips.",
-    "流式超分的分块大小（像素）；显存只跟它有关，512 适合 16G 机器，0 = 后端默认 512":
-      "Tile size for streaming upscale in pixels; VRAM depends only on it. 512 suits a 16 GB machine, 0 = backend default 512",
-    "逐帧分块流式超分：常驻内存只与一个分块有关，与视频时长无关，16G 机器也能跑 15 秒级视频；4K（长边 3840）输出不再受内存限制。":
-      "Per-frame tiled streaming upscale: resident memory depends only on one tile, not on clip length, so a 16 GB machine can handle a 15-second video; 4K (long side 3840) output is no longer limited by RAM.",
     "连续处理次数（1–10）；多次时输出命名为 #1、#2 …":
       "Number of passes (1–10); multiple passes are named #1, #2 …",
     "补帧倍率": "Interpolation multiplier",
@@ -11821,6 +11828,23 @@
     "信息": "Info",
     "预设 / 供应商 / 模型 / 思考强度 / 工作目录 / 中间产物":
       "Preset / provider / model / thinking effort / working folder / intermediates",
+    "断点续联": "Resume task",
+    "应用意外退出后，云端任务仍在跑（task_id 可查 24 小时）：列出该账号最近的任务，选一条接着轮询并取回成片，不重新提交、不重复计费":
+      "If the app exited unexpectedly, cloud tasks keep running (task_id is queryable for 24h): list recent tasks on this account and pick one to resume polling and download without resubmitting or double billing",
+    "断点续联…": "Resume task…",
+    "按账号列出最近 24 小时的 HappyWan 任务，挑一条接着轮询":
+      "List HappyWan tasks from the last 24 hours on this account and pick one to resume polling",
+    "视频执行模块未加载（renderer/app-nodes.js）":
+      "Video execution module not loaded (renderer/app-nodes.js)",
+    "上次记录的任务：": "Last recorded task: ",
+    "还没有记录过任务号（提交成功后会随进度记在这里）":
+      "No task ID recorded yet (recorded automatically once submitted)",
+    "参考端子数量": "Reference port counts",
+    "参考图端子数": "Reference image ports",
+    "参考视频端子数": "Reference video ports",
+    "参考音频端子数": "Reference audio ports",
+    "视频提示词编辑器未就绪（app-video-prompt.js）":
+      "Video prompt editor not ready (app-video-prompt.js)",
   });
 
   /* ── 本地语音后端后台安装（弹窗最小化到状态栏的 ovMin* 一套连同词条已随本轮需求移除） ── */
@@ -12057,6 +12081,8 @@
         "Now using the Local LLM service already running on that port",
       "本地大模型工作台：模型探索与量化选择、显存适配评估、国内高速下载、自动接入会话与 OpenAI 兼容 API。":
         "Local LLM workstation: model discovery & quantization picker, VRAM fit estimation, CN-first downloads, chat integration & OpenAI-compatible API.",
+      "本地大模型工作台（llama.cpp / Strata）：模型探索与量化选择、显存/内存适配评估、国内高速下载、自动接入会话与 OpenAI 兼容 API。":
+        "Local LLM workstation (llama.cpp / Strata): model discovery & quantization picker, VRAM/RAM fit estimation, CN-first downloads, chat integration & OpenAI-compatible API.",
       /* 设置 · 服务商卡上的两句状态提示（后端离线 / 安装目录冲突未决） */
       "llama.cpp 后端未启动：上面列的是本机已下载的模型（都标「未部署」）；选中其中任何一个，运行前会自动拉起后端并加载它。":
         "The llama.cpp backend is not running: the list above shows the models already downloaded on this machine (all tagged \u201cNot loaded\u201d). Picking one starts the backend and loads it before the run.",
@@ -13395,6 +13421,28 @@
       " write ok=false with reason=<which deliverable is missing + the exact error>, and spell out what the user still has to do.",
     "纪律（一律遵守）：只允许修改 INSTALL_DIR 内的文件（工作区之外一律不碰）；不要启动后端服务 / ComfyUI / 模型进程；不要删除用户产物目录（output/ 等）；模型与权重已就绪则勿重复下载，只补缺项；skill 里的「已知故障」章节仅当日志证据确实匹配时才参考。优先修依赖 / 脚本 / 配置，再考虑重装。":
       "Discipline (always obey): only modify files inside INSTALL_DIR (never touch anything outside it); do not start the backend / ComfyUI / model processes; do not delete user output directories (output/ etc.); if models and weights are already in place do not re-download them, only fill the gaps; consult the skill's known-failures section only when the log evidence actually matches. Fix dependencies / scripts / config first, reinstall last.",
+    "用户刚在「": "In \"",
+    "」导入工作流「": "\" the user imported workflow \"",
+    "」，系统自动体检发现缺少以下自定义节点或模型权重。": "\", auto-inspection found missing custom nodes or model weights.",
+    "请你负责联网搜索、核实可用源，并将缺失项完整安装 / 下载到本插件目录中：":
+      "Please search online, verify reliable sources, and install/download all missing items into this plugin directory:",
+    "工作区 / 插件安装目录（INSTALL_DIR）= ": "Workspace / plugin install dir (INSTALL_DIR) = ",
+    "ComfyUI 根目录 = ": "ComfyUI root dir = ",
+    "自定义节点目录 = ": "Custom nodes dir = ",
+    "模型权重根目录 = ": "Model weights root dir = ",
+    "=== 缺失的自定义节点（": "=== Missing custom nodes (",
+    " 项）===": " items) ===",
+    "节点补齐要求：检索 GitHub / ComfyUI Registry（必要时使用国内镜像），将对应节点包安装进「自定义节点目录」，使用插件自带 Python venv 安装其 requirements.txt（严禁升级或破坏现有 torch/cuda 版本），并验证模块可正常 import。":
+      "Custom node requirements: search GitHub / ComfyUI Registry (use CN mirrors if needed), install the node packs into the custom_nodes directory, install their requirements.txt using the plugin's bundled Python venv (never upgrade or break existing torch/cuda), and verify the modules import cleanly.",
+    "=== 缺失的模型权重（": "=== Missing model weights (",
+    "权重下载要求：优先在 HuggingFace / HF-Mirror（https://hf-mirror.com）/ ModelScope 魔搭 / Civitai 检索对应文件名与 SHA/体积，使用支持断点续传的方式下载并核对文件完整非空（严格落入上述目标目录、保留精确文件名）。若某权重确属私有模型、已下架或需登录鉴权，请如实说明搜索结果与可替代权重，切勿编造或下载错误模型冒充。":
+      "Weight download requirements: search HuggingFace / HF-Mirror (https://hf-mirror.com) / ModelScope / Civitai for the exact filename and SHA/size, download with resume support, and verify non-empty integrity (into the exact target dir with exact filename). If a weight is private, removed, or gated, report the search findings and alternatives honestly—never fabricate or substitute a wrong file.",
+    "纪律（务必遵守）：只允许读写当前插件 INSTALL_DIR / ComfyUI 目录内文件；不要删除用户现有模型与 output 产物；不要后台常驻拉起 ComfyUI 服务占用端口；全部处理完毕后，请按节点包/权重逐条汇报「已安装落盘路径 / 未找到原因」。":
+      "Discipline (must follow): only read/write files inside this plugin's INSTALL_DIR / ComfyUI directory; never delete existing user models or output artifacts; do not leave a background ComfyUI process occupying the port; once finished, report each node pack / weight with its installed path or why it was not found.",
+    "该插件尚未指定安装目录，无法为 Agent 设置工作区":
+      "This plugin has no install directory set yet, so no workspace can be assigned to the Agent",
+    "补齐工作流依赖": "Install workflow dependencies",
+    "创建依赖补齐会话失败：": "Failed to create dependency install session: ",
   });
 
   /* 「自动修复」置灰时窗内显示的指路文案（payload.why）：中文原文的真源是主进程
@@ -16814,7 +16862,7 @@
     "其他节点（工具 · 函数 · 网络）": "Other Nodes (Tools · Functions · Network)",
     "旧版批量节点": "Legacy Batch Node",
     "一键升级为批量容器": "Upgrade to Batch Container",
-    "将此旧版批量链路迁移为显式「批量清单 + 批量容器」（支持 Ctrl+Z 撤销）": "Migrate legacy batch chain to explicit Batch List + Batch Container (Ctrl+Z undoable)",
+    "将此旧版批量链路迁移为显式「批量清单 + 批量容器」（可撤销）": "Migrate legacy batch chain to explicit Batch List + Batch Container (undoable)",
     "已升级为显式批量容器（Ctrl+Z 可撤销）": "Upgraded to explicit Batch Container (Ctrl+Z to undo)",
     "未找到可迁移的旧版批量源节点": "No legacy batch source node found to migrate",
     "无效的画布状态": "Invalid canvas state",

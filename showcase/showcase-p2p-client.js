@@ -262,7 +262,7 @@ function createShowcaseP2pClient(opts = {}) {
           });
         },
       });
-      activeSessions.set(transferId, { sess, role: "answerer", peerId: fromPeerId });
+      activeSessions.set(transferId, { sess, role: "answerer", peerId: fromPeerId, sha256 });
       /* 先就绪 answerer 会话并写入 activeSessions，再发 pull_accept 通知请求方发起 offer，彻底消除信令竞态 */
       sendWs({
         type: "signal",
@@ -375,6 +375,8 @@ function createShowcaseP2pClient(opts = {}) {
         path: committed.path,
         size: recvRes.size,
         sha256: committed.sha256,
+        origin: "download",
+        pinned: !!meta.pinned,
         source: "p2p",
         peerId: candidate.peerId,
       };
@@ -394,7 +396,16 @@ function createShowcaseP2pClient(opts = {}) {
     }
     const localHit = cache.getBlobPath(sha256);
     if (localHit) {
-      return Promise.resolve({ ok: true, path: localHit, sha256, source: "cache" });
+      const info = cache.getBlobInfo ? cache.getBlobInfo(sha256) : null;
+      return Promise.resolve({
+        ok: true,
+        path: localHit,
+        size: (info && info.size) || Number(optsFetch.size) || 0,
+        origin: (info && info.origin) || "",
+        pinned: !!(info && info.pinned),
+        sha256,
+        source: "cache",
+      });
     }
     if (inFlightFetches.has(sha256)) {
       return inFlightFetches.get(sha256);
@@ -466,6 +477,7 @@ function createShowcaseP2pClient(opts = {}) {
       for (const task of tasks) {
         if (stopped || !cache.getStats().superSeeder) break;
         if (cache.hasBlob(task.sha256)) continue;
+        if (cache.isDismissed && cache.isDismissed(task.sha256)) continue;
         await fetchBlob({
           sha256: task.sha256,
           size: task.size,
@@ -530,12 +542,28 @@ function createShowcaseP2pClient(opts = {}) {
     connected = false;
   }
 
+  function abortUploadsForHashes(hashes) {
+    const set = new Set(
+      (Array.isArray(hashes) ? hashes : [hashes])
+        .map((h) => String(h || "").trim().toLowerCase())
+        .filter(Boolean),
+    );
+    if (!set.size) return;
+    for (const [tid, entry] of activeSessions) {
+      if (entry && entry.role === "answerer" && entry.sha256 && set.has(entry.sha256)) {
+        try { entry.sess.close(); } catch {}
+        activeSessions.delete(tid);
+      }
+    }
+  }
+
   return {
     ensureConnected,
     startIfNeeded,
     sendHelloRefresh,
     announceAdd,
     announceRemove,
+    abortUploadsForHashes,
     fetchBlob,
     statusSnapshot,
     shutdown,

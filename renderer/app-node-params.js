@@ -131,6 +131,20 @@ function npIsDeniedKey(k, node) {
   if (!s) return true;
   const ex = node && node.kind ? NP_DENY_EXEMPT[node.kind] : null;
   if (ex && Object.prototype.hasOwnProperty.call(ex, s)) return false;
+  /* 一劳永逸：任意带数值 steps 字段的生成类节点（krea2_gen / mossimage_gen / flux3klein_gen /
+     qwenimage_gen / infinitetalk_gen / soulxflashhead_gen 及未来新节点）均放行 steps；
+     agent_task 没有 NODE_DEFAULTS.steps 属性（其 steps 为任务内容），不会被误放行。 */
+  if (
+    s === "steps" &&
+    node &&
+    node.kind &&
+    typeof NODE_DEFAULTS === "object" &&
+    NODE_DEFAULTS &&
+    NODE_DEFAULTS[node.kind] &&
+    typeof NODE_DEFAULTS[node.kind].steps === "number"
+  ) {
+    return false;
+  }
   const wfParams = npComfyCustomParams(node);
   if (wfParams.length) {
     if (s === "wfParamValues") return false;

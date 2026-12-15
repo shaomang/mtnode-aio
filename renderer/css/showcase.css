@@ -666,6 +666,188 @@
   margin-top: 4px;
 }
 
+/* 1行作者筛选栏 + 综合权重排行作者名单下拉 */
+.sc-authors-bar {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 6px;
+  margin-bottom: 10px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: var(--panel);
+  border: 1px solid var(--bd);
+  min-width: 0;
+}
+
+.sc-authors-track {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 5px;
+  overflow: hidden;
+}
+
+.sc-author-chip {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 9px;
+  font-size: 11.5px;
+  border-radius: 999px;
+  border: 1px solid var(--bd2);
+  background: var(--panel2);
+  color: var(--muted);
+  white-space: nowrap;
+  max-width: 200px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.sc-author-chip:hover {
+  border-color: var(--orange);
+  color: var(--ink);
+}
+
+.sc-author-chip.on {
+  border-color: var(--orange);
+  color: var(--orange2, var(--ink));
+  background: color-mix(in srgb, var(--orange) 14%, var(--panel));
+  font-weight: 600;
+}
+
+.sc-author-rank {
+  font-size: 10.5px;
+  font-weight: 700;
+  opacity: 0.85;
+}
+
+.sc-author-meta {
+  font-size: 10.5px;
+  opacity: 0.72;
+}
+
+.sc-author-picker-wrap {
+  flex: none;
+  position: relative;
+}
+
+.sc-author-picker-btn.on {
+  border-color: var(--orange);
+  color: var(--orange2, var(--ink));
+  background: color-mix(in srgb, var(--orange) 14%, var(--panel));
+}
+
+.sc-author-picker-pop {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 5px);
+  width: min(360px, 88vw);
+  max-height: 360px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border-radius: 8px;
+  background: var(--panel);
+  border: 1.5px solid var(--bd2);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, .45);
+  z-index: 42;
+}
+
+.sc-author-picker-pop[hidden] {
+  display: none;
+}
+
+.sc-author-picker-note {
+  font-size: 10.5px;
+  color: var(--muted);
+  line-height: 1.35;
+  padding: 2px 4px;
+  border-bottom: 1px solid var(--bd);
+}
+
+.sc-author-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  box-sizing: border-box;
+  text-align: left;
+  padding: 6px 8px;
+  font-size: 12px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.sc-author-row:hover {
+  background: var(--panel2);
+  border-color: var(--bd);
+}
+
+.sc-author-row.on {
+  background: color-mix(in srgb, var(--orange) 14%, var(--panel2));
+  border-color: var(--orange);
+}
+
+.sc-author-row-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+
+.sc-author-row-name {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sc-author-row-stats {
+  font-size: 10.5px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sc-author-score {
+  flex: none;
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--orange) 14%, var(--panel2));
+  border: 1px solid color-mix(in srgb, var(--orange) 40%, var(--bd));
+  color: var(--orange2, var(--ink));
+}
+
+.sc-author-link {
+  display: inline;
+  border: none;
+  background: transparent;
+  padding: 0 2px;
+  margin: 0;
+  font: inherit;
+  color: var(--cyan2, var(--cyan));
+  cursor: pointer;
+}
+
+.sc-author-link:hover {
+  text-decoration: underline;
+}
+
 /* 内容区内的工作流筛选条（工作流体现在具体内容中） */
 .sc-wf-filter-bar {
   display: flex;
@@ -1087,6 +1269,16 @@
   border: 1px dashed var(--bd2);
   border-radius: 10px;
   background: var(--panel);
+}
+
+/* 内容数量恒显（单页也要看得到「共 N 条」；以前只做在 .sc-pager 里，单页就消失了） */
+.sc-count-line {
+  flex: none;
+  padding: 2px 2px 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+  letter-spacing: .2px;
 }
 
 .sc-pager {

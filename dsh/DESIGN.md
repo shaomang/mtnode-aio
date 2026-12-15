@@ -1582,6 +1582,20 @@ Edge 风格的画布 Tab 条:切换过的工作流显示为标签页(最多 12 �
 移除工具展示 `both` 模式、azure 提供方改名):全仓对这四项**零引用**(`dsh/` 下 grep
 `invariant|presentation` 无命中),本轮无需适配。
 
+## 2026-12-15 · `dsh 0.2.1-rc.2 → 0.3.0-rc.2` 升级与整合核验
+
+1. **版本与依赖布局**：`dsh/gateway/package.json` 的全部 `@deepseek-ai/dsh*` 包统一升级至 `0.3.0-rc.2`（`pnpm-workspace.yaml` 保持 `nodeLinker: hoisted`，安装 `cordis 4.2.0`、`cosmokit 1.10.0`、`schemastery 3.20.0` 等升级基座；移除已在 `0.3.0-rc.2` 下线的 5 个实验包，合入新增运行时包）；升级前已完整备份原 `dsh/gateway` 至 `%APPDATA%\pipeline-console\dsh-upgrade-backup\20261215-015223\gateway`。
+2. **Node 运行时基线对齐 Node 24**：`dsh@0.3.0-rc.2` 声明 `engines.node: "^24.22.3 || >=26.13.1"`，同步将 [dsh-node.js](file:///e:/dev/tools/pipeline-console/dsh-node.js) 的 `NODE_MIN_VERSION` 升至 `'24.22.3'`、`MANAGED_NODE_VERSION` 升至 `'24.24.0'`（[dsh/main-dsh.js](file:///e:/dev/tools/pipeline-console/dsh/main-dsh.js) 动态读取 `dshNode.NODE_MIN_VERSION`）。
+3. **破坏性变更与兼容修复**：
+   - **思考强度插件**（`dsh/gateway/plugins/effort-plugin.mjs`）：0.3 禁止在 `agent/request` 修改 `reasoningEffort`（会抛错），改为在 `agent/created` 调用 `agent.model.select({ provider, model, reasoningEffort: effort })`；实测实时 `request/header.header.config.reasoningEffort === 'high'`。
+   - **跨进程断点续跑桥**（`dsh/gateway/plugins/session-resume-server.mjs`）：保留同进程幂等命中（`this.sessions.has` / `sessionCreations` 返回 `resumed: false`）与 `cwd` 不一致守卫（释放失配 handle 并按 `(id collision)` 拒绝），跨进程恢复改为委派 0.3 原生 `session/resume`（`original.call(this, RESUME_METHOD, { sessionId: rawSid })`）。
+   - **v4 会话落盘格式**（`0.3` 起 `SESSION_FORMAT_VERSION = 4`，落盘为 `session.v4.jsonl[.zstd]`）：更新 `gateway.mjs` 的 `SESSION_LOG_FILES` 同时识别 `session.v4.jsonl.zstd`、`session.v4.jsonl` 与历史 v0 `session.jsonl[.zstd]`，并修正 `scripts/audit-token-usage.mjs` 对明文 `session.v4.jsonl` 的解压分支判断；已用双网关进程 + 本地模拟 SSE 端到端实测跨进程 `resumed: true` 与跨 workspace `id collision` 转译 `RESUME_UNAVAILABLE`。
+   - **组合补丁与网关事件**：`cordis.yml` 移除已废弃的 `tool-subagent-list-agents` 与 `agent-loop`（`dsh-agent-policy.js` 同步将参与总开关的 `subagent*` 行从 7 行收拢为 6 行），并将 `tool-ask-user` 从 `- insert:` 移至顶层配置行，清理末尾残留的用户 MCP 快照；`gateway.mjs` 修正 `MCP_PKG` 声明前的 TDZ 问题（`initUserPlugins`），更新 `OPTIONAL_RUNTIME_IDS`，并显式处理 0.3 新增事件 `session.query.completed`（`/compact` 等原生 `session/query`）与 `user-question.cancelled`。
+4. **0.3 新特性整合与裁剪边界**：
+   - **整合启用**：`agent-team` + `tool-agent-team`（在扩展能力管理可切换；`tool-visibility.mjs` 与 `renderer/app-nodes.js` 在纯净模式或 `subagent` 权限被禁时同步屏蔽 `team_task_*`）；轻量上下文与交付件能力 `working-directory-context`、`time-context`、`present`、`deliverable-file-references`（仅当 `MTNODE_CHAT_ISOLATE === '1' || MTNODE_PURE === '1'` 时显式禁用；`present` 同步纳入 `PURE_DROP_TOOLS` / `HIDEABLE_TOOLS`）。
+   - **显式禁用 11 项默认行**：`action-cards`、`creation-recommendations`、`plugin-recommendations`、`cordis-host-runner`、`tool-cordis`、`schedule`、`tool-schedule`、`office-kit`、`tool-document`、`skill-office`、`mcp-manager`；保留 `dsh/gateway/plugins/bridge-plugin.mjs` 作为唯一 `ask_user_question` / `approval/request` 应答者。
+5. **打包与依赖六道守卫**：重新生成 `docs/app-deps-prune.json` 与 `docs/app-deps-capability.json`，在 `scripts/app-deps-check.mjs` 的 `LAZY_ALLOWED_FILES` 放行纯 CLI 文件 `node_modules/js-yaml/bin/js-yaml.js`；通过 `npm run deps:check` 与全量冒烟测试后入库。
+
 ## 已知风险
 
 - rc 版本全栈同升、tag 滞后:npm 安装必须带精确版本。

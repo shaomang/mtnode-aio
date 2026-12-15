@@ -30,7 +30,7 @@ export const name = 'mtnode-canvas'
 export const inject = ['tools']
 
 const KINDS = [
-  'input_any', 'input_text', 'input_image', 'input_audio', 'input_video', 'input_file', 'db_table', 'proc_text', 'proc_image', 'proc_video', 'flux3klein_gen', 'qwenimage_gen', 'krea2_gen', 'mossimage_gen', 'yue_gen', 'breeze_gen', 'deepseek_tts', 'deepseek_asr', 'moss_music', 'infinitetalk_gen', 'video_gen', 'video_upscale', 'video_interp', 'remotion',
+  'input_any', 'input_text', 'input_image', 'input_audio', 'input_video', 'input_file', 'db_table', 'proc_text', 'proc_image', 'proc_video', 'flux3klein_gen', 'qwenimage_gen', 'krea2_gen', 'mossimage_gen', 'image_upscale', 'yue_gen', 'breeze_gen', 'deepseek_tts', 'deepseek_asr', 'moss_music', 'infinitetalk_gen', 'video_gen', 'video_upscale', 'video_interp', 'remotion',
   /* 表单输入 / 批量清单 / 素材绑定 / 应用节点 */
   'input_form', 'input_batch', 'asset', 'appnode',
   /* 数字人节点（插件后端，右侧菜单「处理节点 → 视频生成」的成员）：端口见 mtnode-canvas-edit-rules */
@@ -400,6 +400,20 @@ const NODE_PROPS = {
   postEnabled: { type: 'boolean' },
   postInterp: { type: 'boolean' },
   workflowId: { type: 'string', description: 'ComfyUI 工作流库 id（勿编造）。' },
+  wfParamValues: { type: 'object', additionalProperties: true, description: 'ComfyUI 工作流映射参数键值对。' },
+  wfPortMap: { type: 'object', additionalProperties: true },
+  wfOutputs: { type: 'array', items: { type: 'object', additionalProperties: true } },
+  customOutputNodeId: { type: 'string' },
+  pluginParams: { type: 'object', additionalProperties: true, description: '用户自建插件（up_*）节点参数键值对。' },
+  negative: { type: 'string', description: '负向提示词（flux3klein_gen / qwenimage_gen / krea2_gen / mossimage_gen / infinitetalk_gen）。' },
+  ratioBucket: { type: 'string', description: '生图画幅比例档位（如 1:1 / 16:9 / 9:16 / 4:3 / 3:4）。' },
+  width: { type: 'number' },
+  height: { type: 'number' },
+  steps: { type: 'number' },
+  cfg: { type: 'number' },
+  seed: { type: 'number' },
+  rerollSeed: { type: 'boolean' },
+  rolls: { type: 'number' },
   workflowMode: {
     type: 'string',
     enum: ['turbo', 'hires', 'raw', 'style_ref', 'sft', 'pro_tsr', 'edit'],
@@ -428,6 +442,10 @@ const NODE_PROPS = {
   styleRefStrength: { type: 'number', description: 'krea2_gen Style Reference 参考引导强度（0–2，默认 1.0）。' },
   editLoraStrength: { type: 'number', description: 'mossimage_gen Edit Rank-64 指令修图适配器强度（0–2，默认 1.0）。' },
   promptEnhance: { type: 'boolean', description: 'krea2_gen / mossimage_gen 内置提示词扩写开关（TextGenerateV2）。' },
+  scaleMode: { type: 'string', enum: ['4k', '2k', '2x', '4x'], description: 'image_upscale 超分辨率节点目标档位：4k（默认长边 3840）/ 2k（2048）/ 2x / 4x。' },
+  maxLongSide: { type: 'number', description: 'image_upscale 输出最大长边像素上限（512–4096，默认 4096）。' },
+  modelVariant: { type: 'string', enum: ['3b_int8', '7b_sharp_int8'], description: 'image_upscale 推理模型档位：3b_int8（默认）/ 7b_sharp_int8。' },
+  colorFix: { type: 'string', enum: ['lab', 'wavelet', 'adain', 'none'], description: 'image_upscale 色彩一致性校正模式（默认 lab）。' },
   ctrlAction: { type: 'string', enum: ['run', 'clear'], description: '只建 run，不要 clear。' },
   refs: { type: 'array', items: { type: 'string' }, description: '要补进 prompt/task 的 @。' },
   delaySec: { type: 'number' },
@@ -450,7 +468,7 @@ const NODE_PROPS = {
   paramStrict: { type: 'boolean', description: '不合法整份拒绝。' },
   useCloudCompute: {
     type: 'boolean',
-    description: '点亮或关闭节点「云」按钮（true=执行时租用云端算力，false=本机运行）；适用于 video_gen / qwenimage_gen / flux3klein_gen / krea2_gen / mossimage_gen / breeze_gen / yue_gen。',
+    description: '点亮或关闭节点「云」按钮（true=执行时租用云端算力，false=本机运行）；适用于 video_gen / qwenimage_gen / flux3klein_gen / krea2_gen / mossimage_gen / image_upscale / breeze_gen / yue_gen。',
   },
   x: { type: 'number' },
   y: { type: 'number' },
@@ -458,7 +476,7 @@ const NODE_PROPS = {
 
 const NODE_SPEC = {
   type: 'object',
-  additionalProperties: false,
+  additionalProperties: true,
   properties: {
     alias: { type: 'string', required: true, description: '本调用内局部名（必填）。' },
     kind: { type: 'string', required: true, enum: KINDS, description: '节点类型（必填）；图像参考节点用 input_image。' },
@@ -943,7 +961,7 @@ export function apply(ctx) {
       },
       setCloudComputeAll: {
         type: 'boolean',
-        description: '一键点亮（true）或关闭（false）画布中所有支持云端算力的节点（video_gen / qwenimage_gen / flux3klein_gen / krea2_gen / mossimage_gen / breeze_gen / yue_gen）的「云」按钮。',
+        description: '一键点亮（true）或关闭（false）画布中所有支持云端算力的节点（video_gen / qwenimage_gen / flux3klein_gen / krea2_gen / mossimage_gen / image_upscale / breeze_gen / yue_gen）的「云」按钮。',
       },
       detail: {
         type: 'string',

@@ -1563,6 +1563,7 @@
     "qwenimage_gen",
     "krea2_gen",
     "mossimage_gen",
+    "image_upscale",
     "video_gen",
     "audio_gen",
     "yue_gen",

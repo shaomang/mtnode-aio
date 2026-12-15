@@ -2639,10 +2639,10 @@ function openSettingsBody() {
           ver +
           (wizardOn
             ? I18n.t(
-                "）。下载完成后会弹出安装向导（窗口里显示进度），装完自动重新打开应用；期间请先保存当前工作。",
+                "）。下载完成后点击「重启并更新」即可直接启动安装程序（自动跳页仅显示进度，装完自动重新打开）；期间请先保存当前工作。",
               )
             : I18n.t(
-                "）。下载完成后会在后台静默安装并自动重新打开应用；期间请先保存当前工作。",
+                "）。下载完成后点击「重启并更新」将直接安装并自动重新打开应用；期间请先保存当前工作。",
               )),
         { title: I18n.t("手动更新"), okText: I18n.t("开始更新") },
       );
@@ -6061,6 +6061,28 @@ function provCard(prov, i, onChange) {
       all;
   }
   paintPolicyNote();
+
+  const tmoTip = "三档都是毫秒，缺省 300000；留空即用缺省。哪一档等超了就在报错里写明哪一档";
+  for (const [key, label] of [
+    ["timeoutConnect", "连接超时（毫秒）"],
+    ["timeoutHeader", "首字节超时（毫秒）"],
+    ["timeoutChunk", "分块超时（毫秒）"],
+  ]) {
+    const inp = document.createElement("input");
+    inp.type = "number";
+    inp.min = "1";
+    inp.step = "1000";
+    inp.placeholder = "300000";
+    inp.value = prov[key] != null && Number(prov[key]) > 0 ? String(Math.round(Number(prov[key]))) : "";
+    inp.oninput = () => {
+      const raw = inp.value.trim();
+      const v = Number(raw);
+      if (raw && Number.isFinite(v) && v > 0) prov[key] = Math.round(v);
+      else delete prov[key];
+      settingsSaved(600);
+    };
+    mkField(I18n.t(label), inp, false, tmoTip, "超时说明");
+  }
 
   /* ── 停用该服务商 ──
      停用只影响**可见性**：它不再出现在任何模型选择器里（节点 / 会话 / 助手 / 开发节点，

@@ -188,8 +188,7 @@ function installSilentMode() {
   const v = String(process.env.MTNODE_UPDATE_SILENT_INSTALL == null
     ? ""
     : process.env.MTNODE_UPDATE_SILENT_INSTALL).trim().toLowerCase();
-  if (v === "0" || v === "false" || v === "off") return false;
-  return true;
+  return v === "1" || v === "true" || v === "on" || v === "yes";
 }
 
 /** 本次安装是否走可见向导（渲染层据此选文案：installWizard；默认 false = 静默） */
@@ -471,10 +470,9 @@ function autoUpdateEnabled() {
  */
 function notifyRestartReady(version) {
   const ver = String(version || (stageInfo && stageInfo.version) || "");
-  const isStaged = !!staged;
   send("update:readyToRestart", {
     version: ver,
-    staged: isStaged,
+    staged: false,
     auto: true,
   });
   send("update:status", statusPayload());
@@ -487,14 +485,11 @@ function notifyRestartReady(version) {
       return { ok: false, error: "unsupported" };
     }
     const n = new Notification({
-      /* 文案与渲染层同一口径：装好了 → 点重启才生效 → 不会自己重启。
-         正文按「整句 + 版本号」拼，静态片段都走 I18nSafe（词条缺了会原样回中文，不会拼出乱句）。 */
-      title: I18nSafe(isStaged ? "MTNode 更新已就绪" : "MTNode 更新已下载"),
-      body: isStaged
-        ? I18nSafe("已在后台装好") + (ver ? " v" + ver : "") +
-          I18nSafe("：点顶栏「重启并更新」即刻生效（不会自己重启）")
-        : I18nSafe("已下载") + (ver ? " v" + ver : "") +
-          I18nSafe("：这台机器装不了后台预装，点「重启并更新」会静默安装并重启"),
+      title: I18nSafe("MTNode 更新已下载"),
+      body:
+        I18nSafe("已下载") +
+        (ver ? " v" + ver : "") +
+        I18nSafe("：点顶栏「重启并更新」即可直接安装更新（不会自动打断工作）"),
       silent: true,
     });
     n.on("click", () => {
@@ -514,49 +509,37 @@ function notifyRestartReady(version) {
   }
 }
 
-/* 同一条链只跑一次：下载完的「接着预装」在几条路径上都会触发（自动定时 / 用户点下载 /
-   同版本重装），并发两次预装会撞 NSIS 的 APP_GUID 互斥量 */
 let afterDownloadInstallInFlight = null;
+let afterDownloadDoneVer = "";
+let afterDownloadDoneResult = null;
 
 /**
- * 下载完接着做的事：**静默预装到旁路目录**（就是「后台静默安装」那一步）。
- * 幂等：已经在预装 / 已经预装好 / 没下载完都直接回当前状态（stageUpdate 自己判）。
- * 结果就两种收场：
- *   · { ok:true, staged:true }  → 已铺好旁路，提醒用户「点重启生效」（notifyRestartReady）；
- *   · { ok:true, staged:false } → 这台机器做不了旁路预装（机器级安装 / 跨卷 / 低盘 / 前置闸不过）：
- *     包留在「已下载」，用户点「重启并更新」时走**就地静默安装**（§quitAndInstall），
- *     这里既不弹窗也不装、更不退出应用。
+ * 下载完不再做任何后台静默预装或旁路目录替换：
+ * 直接停留在 downloaded 状态并提醒用户，用户点击「重启并更新」后直接就地覆盖安装并重开。
  */
 async function autoInstallInBackground(trigger) {
+  const ver = (latestInfo && latestInfo.version) || "";
+  if (downloaded && afterDownloadDoneResult && afterDownloadDoneVer === ver) {
+    return afterDownloadDoneResult;
+  }
   if (afterDownloadInstallInFlight) return afterDownloadInstallInFlight;
   const run = (async () => {
     if (!downloaded) return { ok: false, error: "update not downloaded" };
-    const ver = (latestInfo && latestInfo.version) || "";
-    let stg = null;
-    try {
-      stg = await stageUpdate({ reason: "auto" });
-    } catch (e) {
-      stageError = String((e && e.message) || e || "stage_failed");
-      stg = { ok: false, error: stageError, fallback: "quitAndInstall" };
-    }
-    if (stg && stg.ok && stg.phase === "staged") {
-      const n = notifyRestartReady(ver || stg.version);
-      return { ok: true, staged: true, version: ver || stg.version, notify: n, trigger: trigger || "auto" };
-    }
-    /* 预装不可用：包留着，等用户点「重启并更新」（那一下会走就地静默安装）。
-       不在这里就地安装 —— 那要退出应用，等于替用户决定「现在就打断你」。
-       提醒照发（正文换成「点重启会静默安装并重启」），用户不会以为更新卡住了。 */
-    const n = notifyRestartReady(ver || stg && stg.version);
-    return {
+    stageFallback = { ok: false, reason: "stage_removed" };
+    const n = notifyRestartReady(ver);
+    const res = {
       ok: true,
       staged: false,
       downloaded: true,
       version: ver,
       notify: n,
-      stageError: (stg && stg.error) || stageError || "",
+      stageError: "",
       fallback: "quitAndInstall",
       trigger: trigger || "auto",
     };
+    afterDownloadDoneVer = ver;
+    afterDownloadDoneResult = res;
+    return res;
   })();
   afterDownloadInstallInFlight = run;
   try {
@@ -726,24 +709,14 @@ function statusPayload() {
     releaseNotes: (latestInfo && latestInfo.releaseNotes) || "",
     downloading,
     downloaded,
-    /** true = 用户刚点了安装、就地安装正在起（**不再表示「等自动安装」**：没有这样的排队） */
     installing,
-    /** 旁路预装：true = 正在把新版本装到旁路目录（应用可继续用，不退出、不弹窗） */
-    staging,
-    /** 旁路已预装好（= 后台静默安装完成），等用户点「重启并更新」交换；退出应用不会换 */
-    staged,
-    /** 旁路里装的版本（空 = 没预装过） */
-    stageVersion: (stageInfo && stageInfo.version) || "",
-    /** 旁路目录（正式目录的同卷兄弟目录） */
-    stageDir: (stageInfo && stageInfo.stageDir) || "",
-    /** 这一次预装花了多久（毫秒；实测 11–17 秒量级） */
-    stageElapsedMs: (stageInfo && stageInfo.elapsedMs) || 0,
-    /** 预装失败原因（空串 = 没失败过；失败时走的是旧路径） */
+    staging: false,
+    staged: false,
+    stageVersion: "",
+    stageDir: "",
+    stageElapsedMs: 0,
     stageError: stageError || "",
-    /** 这次为什么没走旁路预装（前置闸 reason：disabled / store_package / machine_level_install / low_disk …） */
-    stageFallback: (stageFallback && stageFallback.reason) || "",
-    /** true = 这次安装走可见向导（**只有排障时** MTNODE_UPDATE_SILENT_INSTALL=0 才会为 true）；
-     *  false = 静默（默认档，渲染层据此选文案），整条链上看不到安装窗口 */
+    stageFallback: (stageFallback && stageFallback.reason) || "stage_removed",
     installWizard: installWizardMode(),
     readyToRestart: !!(downloaded && latestInfo),
     error: lastError || "",
@@ -1451,72 +1424,7 @@ async function powershellSafe() {
  * 任一不通过都只是「这次走旧路径」，并把 reason 记进 stageFallback（update:stageStatus 能解释）。
  */
 async function stagePreflight() {
-  const flag = String(process.env[STAGE_ENV] == null ? "" : process.env[STAGE_ENV]).trim();
-  if (flag === "0") return { ok: false, reason: "disabled" };
-  if (process.platform !== "win32") return { ok: false, reason: "platform" };
-  if (isStorePackage()) return { ok: false, reason: "store_package" };
-  if (!app.isPackaged) return { ok: false, reason: "not_packaged" };
-  let installDir = "";
-  try {
-    installDir = path.dirname(String(app.getPath("exe") || ""));
-  } catch (_) {}
-  if (!installDir || !path.isAbsolute(installDir)) {
-    return { ok: false, reason: "no_install_dir" };
-  }
-  const stageDir = installDir + STAGE_DIR_SUFFIX;
-  /* 同卷：交换是两次 rename，跨卷会退化成复制 + 删除（这条构造上就成立，留作防御） */
-  if (path.parse(stageDir).root.toLowerCase() !== path.parse(installDir).root.toLowerCase()) {
-    return { ok: false, reason: "cross_volume" };
-  }
-  /* /D 不吃引号：路径里带引号 / 换行会直接拆坏命令行；非 ASCII 也不碰（§8.7 落点 1） */
-  if (!/^[\x20-\x7e]+$/.test(stageDir)) {
-    return { ok: false, reason: "stage_dir_not_ascii", stageDir };
-  }
-  /* 机器级安装（HKLM 有 InstallLocation）→ 静默预装一定弹 UAC（installer.nsi:96-121）→ 一律回落。
-     HKLM 读不出来（受管机器上偶尔会拒绝访问）也当「判不出」回落 —— 宁可走旧路径，不赌 */
-  const hk = await regQueryValue("HKLM\\" + REG_INSTALL_KEY, "InstallLocation");
-  if (hk.value) {
-    return { ok: false, reason: "machine_level_install", registeredInstallDir: hk.value };
-  }
-  if (hk.code !== 0 && /access is denied|拒绝访问/i.test(hk.err)) {
-    return { ok: false, reason: "hklm_unreadable" };
-  }
-  /* 只处理「当前用户级安装」，且注册表登记的就是正在跑的这一份 */
-  const registered = await regRead("HKCU\\" + REG_INSTALL_KEY, "InstallLocation");
-  if (!registered) return { ok: false, reason: "no_per_user_install" };
-  if (path.resolve(registered).toLowerCase() !== path.resolve(installDir).toLowerCase()) {
-    return {
-      ok: false,
-      reason: "install_dir_mismatch",
-      registeredInstallDir: registered,
-      installDir,
-    };
-  }
-  /* 没有 UninstallString 就没有「摘掉它 → 让老卸载器提前返回」这一手，也就没法安全预装 */
-  const uninstallString = await regRead("HKCU\\" + REG_UNINSTALL_KEY, "UninstallString");
-  if (!uninstallString) return { ok: false, reason: "no_uninstall_entry" };
-  const installerPath = downloadedInstallerPath();
-  if (!installerPath) return { ok: false, reason: "no_installer" };
-  /* 磁盘：预装多占一份安装，交换窗口里还会短暂多一份 .old */
-  const free = freeBytesOf(installDir);
-  if (free != null && free < STAGE_MIN_FREE_BYTES) {
-    return { ok: false, reason: "low_disk", freeBytes: free };
-  }
-  /* 旁路目录要建在正式目录旁边：父目录不可写就别开始（可写在真实预装时还会再撞一次） */
-  if (!writableDir(path.dirname(installDir))) {
-    return { ok: false, reason: "stage_dir_unwritable", stageDir };
-  }
-  if (!(await powershellSafe())) {
-    return { ok: false, reason: "powershell_unavailable" };
-  }
-  return {
-    ok: true,
-    installDir,
-    stageDir,
-    installerPath,
-    uninstallString,
-    freeBytes: free,
-  };
+  return { ok: false, reason: "stage_removed" };
 }
 
 /* ── 副作用快照与回写（§8.3 的 #1–#6） ─────────────────────────────────────── */
@@ -1875,23 +1783,13 @@ function stageStatusPayload() {
  * （= 这台机器只能就地覆盖安装，由调用方在合适的那一次里回落 —— 自动链不回落，只留着包等用户点）。
  */
 async function stageUpdate(opts) {
-  const o = opts || {};
   if (isStorePackage()) return storeBlocked();
   setupAutoUpdater();
   if (!autoUpdater) return { ok: false, error: lastError || "updater unavailable" };
-  if (staging) return Object.assign({ ok: true }, stageStatusPayload());
-  if (staged) return Object.assign({ ok: true }, stageStatusPayload());
   if (!downloaded) return { ok: false, error: "update not downloaded" };
-  /* 同一把闸：下载 / 安装 / 预装三者互斥（NSIS 安装器自带 APP_GUID 互斥量） */
-  if (downloading) return { ok: false, error: "busy", busy: "downloading" };
-  if (installing) return { ok: false, error: "busy", busy: "installing" };
-  const pre = o.preflight && o.preflight.ok ? o.preflight : await stagePreflight();
-  if (!pre.ok) {
-    stageFallback = pre;
-    send("update:status", statusPayload());
-    return { ok: false, error: pre.reason, fallback: "quitAndInstall", preflight: pre };
-  }
-  return runStage(pre, o.reason || "");
+  stageFallback = { ok: false, reason: "stage_removed" };
+  send("update:status", statusPayload());
+  return { ok: false, error: "stage_removed", fallback: "quitAndInstall", preflight: stageFallback };
 }
 
 /**
@@ -2121,147 +2019,12 @@ async function launchSwapOnce(version, pending) {
  */
 async function restartToApply() {
   if (isStorePackage()) return storeBlocked();
-  if (staging) return { ok: false, error: "staging" };
-  if (!staged) return { ok: false, error: "not_staged" };
-  const ver = (stageInfo && stageInfo.version) || (latestInfo && latestInfo.version) || "";
-  const pending = (await readPendingSwap()) || pendingSwapOf("staged", stageInfo);
-  /* 这里就是**用户点过「重启并更新」**那一下：批准交换。只有这条路径（以及它回落的
-     quitAndInstall({approved:true})）会置位，退出应用永远不会 —— 见 swapOnQuit 的批准闸。 */
-  approveSwap("restartToApply");
-  await writePendingSwap(
-    Object.assign({}, pending, {
-      phase: "swap-requested",
-      swapRequestedAt: new Date().toISOString(),
-    }),
-  );
-  /* 拉起交给幂等入口：退出钩子若已经拉过，这里直接复用那份结论，不起第二个 helper */
-  const r = await launchSwapOnce(ver, pending);
-  if (r && r.unsupported) {
-    /* 这台机器上做不了「退出瞬间交换」（机器级安装 / 旁路与安装目录不同卷 / 路径过不了
-       cmd /c / 前置校验不过）：回落既有就地安装（可见向导）。
-       预装的那一份必须作废 —— 就地安装会把正式目录整份覆盖，留着旁路只会在下次启动被
-       recoverStageState 捡成「已预装」，把一个已经装好的版本再交换一次（还会覆盖掉刚装的）。 */
-    const reason = r.reason || "unsupported";
-    await dropStagedState("swap_unsupported:" + reason);
-    /* 这一次就地安装是**用户点的**「立即重启」批准的：批准闸显式传进去（见 quitAndInstall） */
-    const q = quitAndInstall({ approved: true });
-    return Object.assign(
-      { unsupported: true, reason, fallback: "quitAndInstall", version: ver },
-      q || {},
-    );
-  }
-  if (!r || !r.ok) {
-    /* helper 没起来（执行策略 / cmd 起不来）：**不退出应用**，把原因如实交回去，
-       用户可以重试「立即重启」。直接退出应用**不会**补救 —— 退出钩子有批准闸，
-       这一份预装会原样留到下次启动（recoverStageState 恢复成「已预装，重启生效」） */
-    return {
-      ok: false,
-      error: (r && r.error) || "swap_failed",
-      /* 交换器没注册（打包漏文件 / 被 setSwapRunner(null) 摘掉）：沿用旧回执的 requested 标记 */
-      requested: (r && r.error) === "swap_unavailable",
-      version: ver,
-      swap: r || null,
-    };
-  }
-  /* 交换器已经在飞：从这里到新版本起来同样是「应用没了」的静默段（两次 rename + 重启），
-     先把进度框留在屏幕上，新版本一起来它自己收（见 showInstallProgress / update-progress.ps1） */
-  showInstallProgress({ version: ver });
-  try {
-    app.quit();
-  } catch (_) {}
-  return { ok: true, quitting: true, version: ver, swap: r };
+  if (!downloaded) return { ok: false, error: "update not downloaded" };
+  return quitAndInstall({ approved: true });
 }
 
-/**
- * **退出钩子**（main.js 的 before-quit 里唯一那一处）调用的入口：只在用户批准过交换时，
- * 才把这次退出变成「退出瞬间交换」。
- *
- * 第一道闸是**批准闸**（swapApproved，进程内）：退出应用不是用户的安装批准 ——
- * 没点过「重启并更新」就一个进程都不起，回 { ok:false, skipped:true, reason:"not_approved" }。
- * 托盘「退出 MTNode」/ 关窗退出 / window-all-closed / 更新完先不重启直接退出，全都在这里被拦下。
- * 被拦下时 pending-swap.json 与旁路目录**原样保留**：下次启动由 recoverStageState 收拾 ——
- * 要么用户点「重启并更新」再换（restartToApply 先置批准、再拉起交换器），
- * 要么版本变化时 dropStagedState 把这份预装作废。
- *
- * 批准之后剩下的判据全在磁盘上（不依赖启动自检有没有跑完）：**有 pending-swap.json、相位是
- * staged / swap-requested、旁路目录里真有 exe** 才拉交换器；其余情况一个进程都不起。
- * 返回：
- *   · { ok:true, launched:true, … }        helper 已经起来 → 本进程可以退出，剩下的它做
- *   · { ok:false, skipped:true, reason }   没批准 / 没有可交换的东西（正在预装 / 旁路没了）
- *   · { ok:false, unsupported:true, … }    这台机器做不了交换：**不在退出途中跑 NSIS**
- *       （那时起安装向导只会两头打架），也不动机器状态 —— 下次启动仍是「已预装，重启生效」，
- *       用户点「立即重启」时走 restartToApply 的回落分支（就地面安装，可见向导）
- *   · { ok:false, error }                  交换器没起来：退出照旧；下次启动仍是「已预装，
- *       重启生效」（recoverStageState 恢复），等用户点「立即重启」重试 —— 退出不会自己重试
- *
- * opts.skip 由调用方给一个理由（例如「这一轮是 app.relaunch」）：给了就一个进程都不起 ——
- * relaunch 会在本进程退出前就把新实例拉起来，和交换要 rename 的是同一个安装目录。
- */
-async function swapOnQuit(opts) {
-  const o = opts || {};
-  if (o.skip) return { ok: false, skipped: true, reason: String(o.skip) };
-  /* 批准闸（最硬的一条）：没被用户点过，退出就只是退出 —— 不 rename、不起 helper、不碰机器状态。
-     relaunch 那一档（上面）本来也不起进程，两档判据互不替代。 */
-  if (!swapApproved) {
-    return {
-      ok: false,
-      skipped: true,
-      reason: "not_approved",
-      approved: false,
-    };
-  }
-  if (isStorePackage()) return { ok: false, skipped: true, reason: "store_package" };
-  /* 非打包态（开发目录直接跑）绝不动目录：预装本身要求打包态，这里再兜一层 ——
-     否则一份旧的 pending-swap.json 会让开发态的退出去 rename 正在跑的那个目录 */
-  if (!app.isPackaged && process.env.MTNODE_FORCE_UPDATE !== "1") {
-    return { ok: false, skipped: true, reason: "not_packaged" };
-  }
-  /* 预装还在跑（安装器正往旁路里写）：这一轮不交换，也不打断它 —— 下次启动自检会按
-     pending-swap.json 的 staging 相位收尾（回写注册表 + 删半成品旁路） */
-  if (staging) return { ok: false, skipped: true, reason: "staging" };
-  const j = await readPendingSwap();
-  if (!j) return { ok: false, skipped: true, reason: "no_pending_swap" };
-  const phase = String(j.phase || "");
-  if (phase !== "staged" && phase !== "swap-requested") {
-    return { ok: false, skipped: true, reason: "phase:" + (phase || "none") };
-  }
-  const stageDir = String((stageInfo && stageInfo.stageDir) || j.stageDir || "");
-  const exeName = runningExeName();
-  if (!stageDir || !(await pathExists(path.join(stageDir, exeName)))) {
-    /* 旁路里没有可执行文件 = 没有可换的东西（下次启动自检按 stage_dir_missing 清掉标记） */
-    return { ok: false, skipped: true, reason: "stage_dir_missing", stageDir };
-  }
-  const ver = String((stageInfo && stageInfo.version) || j.version || "");
-  /* 留痕：相位写成 swap-requested + swapVia:quit，下次启动一眼看得出「这次退出是想交换的」。
-     已经拉起过（用户点「立即重启」把交换器起好、随后才走到这里）就只复用那份结论，
-     不把发起方错记成 quit。 */
-  if (!swapLaunchedResult) {
-    await writePendingSwap(
-      Object.assign({}, j, {
-        phase: "swap-requested",
-        swapRequestedAt: new Date().toISOString(),
-        swapVia: "quit",
-      }),
-    );
-  }
-  const r = await launchSwapOnce(ver, j);
-  if (r && r.ok) {
-    /* approvedVia 让日志 / 回执说得清「这次退出为什么允许换」：一定是用户点过的那条路 */
-    return Object.assign(
-      { reason: "swapping_on_quit", version: ver, approvedVia: swapApprovedVia || "user" },
-      r,
-    );
-  }
-  if (r && r.unsupported) {
-    return {
-      ok: false,
-      unsupported: true,
-      reason: r.reason || "unsupported",
-      version: ver,
-      swap: r || null,
-    };
-  }
-  return { ok: false, error: (r && r.error) || "swap_failed", version: ver, swap: r || null };
+async function swapOnQuit() {
+  return { ok: false, skipped: true, reason: "swap_removed" };
 }
 
 /**
@@ -2297,90 +2060,26 @@ async function installerStillRunning(installerPath) {
 async function recoverStageState() {
   const j = await readPendingSwap();
   if (!j || !j.phase) return null;
-  const curVersion = String(app.getVersion() || "");
-  if (j.phase === "staged" || j.phase === "swap-requested") {
-    const exeName = runningExeName();
-    const stageAlive = !!j.stageDir && (await pathExists(path.join(j.stageDir, exeName)));
-    if (stageAlive) {
-      /* ① 版本比对优先：旁路里那一版正好是**现在跑的这一版** → 上次退出其实已经换成功了，
-         旁路目录只是一份没删掉的副本（helper 删到一半被打断 / 被进程占着）。
-         这时不能再「恢复已预装」—— 那会让用户下次重启去交换一个跟自己同版本的目录。 */
-      if (j.version && String(j.version) === curVersion) {
-        await cleanStageDir(j.stageDir).catch(() => {});
-        await clearPendingSwap();
-        staged = false;
-        stageInfo = null;
-        syncQuitInstallPolicy();
-        send("update:status", statusPayload());
-        return {
-          phase: j.phase,
-          restored: false,
-          reason: "already_swapped",
-          version: curVersion,
-        };
-      }
-      /* ② 旁路还在、跑的还是旧版本 = 上次交换没成（崩溃 / 被杀 / 交换器没起来 / 用户根本没点）
-         → 保留「已预装」，重试只能由用户点「重启并更新」发起（退出应用有批准闸，不算重试）。
-         相位写回 staged：swap-requested 是「上次那个请求」的标记，重试要重新起算；
-         顺手把上次交换器的结论记进来当证据，下次启动 / 界面解释「为什么还在等重启」时说得清。 */
-      staged = true;
-      stageError = "";
-      stageInfo = {
-        version: j.version || "",
-        appVersion: j.appVersion || app.getVersion(),
-        installDir: j.installDir || "",
-        stageDir: j.stageDir,
-        installerPath: j.installerPath || "",
-        elapsedMs: j.elapsedMs || 0,
-        fileCount: j.fileCount || 0,
-        sizeBytes: j.sizeBytes || 0,
-        startedAt: j.startedAt || "",
-        stagedAt: j.stagedAt || "",
-      };
-      syncQuitInstallPolicy();
-      const last = await updateSwap.readSwapResult().catch(() => null);
-      const lastPhase = (last && last.phase) || "";
-      if (j.phase !== "staged" || lastPhase) {
-        await writePendingSwap(
-          Object.assign({}, j, {
-            phase: "staged",
-            swapRetriedAt: new Date().toISOString(),
-            swapLastPhase: lastPhase,
-            swapLastError: (last && (last.reason || last.error || "")) || "",
-          }),
-        );
-      }
-      send("update:status", statusPayload());
-      /* retryOnUserApproval：重试只能由用户点「重启并更新」发起（退出应用有批准闸，不算重试；
-         字段名沿用旧值会骗人，这里改口径） */
-      return { phase: j.phase, restored: true, retryOnUserApproval: true };
-    }
-    /* ③ 旁路没了：交换过了（版本已是新版）或被手动删了 —— 两种都当作没预装，
-       标记清掉，别留一个骗人的状态。版本一致时把「视为成功」如实回报。 */
-    await clearPendingSwap();
-    staged = false;
-    stageInfo = null;
-    syncQuitInstallPolicy();
-    send("update:status", statusPayload());
-    return {
-      phase: j.phase,
-      restored: false,
-      reason: "stage_dir_missing",
-      versionMatched: !!j.version && String(j.version) === curVersion,
-    };
-  }
   if (j.phase === "staging") {
-    /* 预装可能还在跑（装到一半就把应用关了又立刻打开）：安装器进程还在就别碰它的目录与注册表，
-       pending-swap.json 也原样留着，等这一轮装完 / 下次启动再收尾 */
     if (await installerStillRunning(j.installerPath)) {
       return { phase: "staging", restored: false, reason: "installer_running" };
     }
     if (j.backupDir) await restoreStageEffects(j.backupDir).catch(() => null);
     await cleanStageDir(j.stageDir).catch(() => {});
     await clearPendingSwap();
-    return { phase: "staging", restored: true };
+    staged = false;
+    stageInfo = null;
+    syncQuitInstallPolicy();
+    send("update:status", statusPayload());
+    return { phase: "staging", restored: true, cleaned: true };
   }
-  return null;
+  await cleanStageDir(j.stageDir).catch(() => {});
+  await clearPendingSwap();
+  staged = false;
+  stageInfo = null;
+  syncQuitInstallPolicy();
+  send("update:status", statusPayload());
+  return { phase: j.phase, restored: false, cleaned: true, reason: "stage_removed" };
 }
 
 function setupAutoUpdater() {
@@ -2804,7 +2503,7 @@ function quitAndInstall(opts) {
       dismissInstallProgress();
       throw e;
     }
-    return { ok: true, progress: !!(progress && progress.ok) };
+    return { ok: true, progress: !!(progress && progress.ok), installWizard: !silent };
   } catch (e) {
     installing = false;
     lastError = String((e && e.message) || e);
@@ -2863,15 +2562,7 @@ function registerUpdateIpc(getWin) {
     if (!downloaded) {
       return { ok: false, error: "update not downloaded" };
     }
-    if (staging) return { ok: false, error: "staging" };
     try {
-      if (staged) return restartToApply();
-      const stg = await stageUpdate({ reason: "user" });
-      if (stg && stg.ok && stg.phase === "staged") {
-        /* 旁路已铺好：安装本身完成了，换上去要用户点「重启并更新」（update:restartToApply） */
-        return Object.assign({ installed: false, staged: true }, stg);
-      }
-      /* 预装不可用 / 失败：就地覆盖安装（**静默，不弹窗口**）—— 用户这一次点击批准的仍是「装」 */
       return quitAndInstall({ approved: true });
     } catch (e) {
       const msg = String((e && e.message) || e || "install failed");
@@ -2879,38 +2570,24 @@ function registerUpdateIpc(getWin) {
       return { ok: false, error: msg };
     }
   });
-  /* 用户点顶栏按钮 = 「检查 + 下载」（自动链平时已经在做，这一下等于手动催一次）：
-     installing 恒为 false —— 绝不在这里安装。下载完主进程自己接着后台静默预装
-     （autoInstallInBackground），装好后提醒用户「点重启」；重启只能由用户点。 */
   ipcMain.handle("update:confirmAndStart", async () => {
     mainWinRef = typeof getWin === "function" ? getWin() : getWin;
     /* Store（MSIX）版：不弹任何对话框、不下发任何检查/下载，直接回执让渲染层提示走商店 */
     if (isStorePackage()) return storeBlocked();
     const st = statusPayload();
 
-    /* 已预装到旁路：不再走「6 秒后就地安装」，只提示「重启生效」。
-       用户要现在就换，走 update:restartToApply（交换器那一步） */
-    if (staged) {
+    if (downloaded) {
+      const ver = (latestInfo && latestInfo.version) || st.version || "";
       return {
         ok: true,
         downloaded: true,
         readyToRestart: true,
-        staged: true,
         installing: false,
-        version: (stageInfo && stageInfo.version) || st.stageVersion || "",
+        installWizard: installWizardMode(),
+        version: ver,
       };
     }
 
-    /* 已下载但还没预上（预装不可用 / 刚好下完）：不重复下载，直接回「已就绪」；
-       主进程已经在后台试过预装，装不上就等用户点「重启并更新」走就地静默安装 */
-    if (downloaded) {
-      const ver = (latestInfo && latestInfo.version) || st.version || "";
-      if (staging) return { ok: true, downloaded: true, readyToRestart: true, staging: true, installing: false, version: ver };
-      return { ok: true, downloaded: true, readyToRestart: true, installing: false, version: ver };
-    }
-
-    /* 只读探测点亮过按钮（latestInfo 还空着）时，这一次点击才真的去检查一次 ——
-       用户点了 = 批准检查，这是「检查」可能发生的两处之一（另一处是 update:check） */
     if (!latestInfo) {
       await checkForUpdates(true);
       if (!latestInfo) {
@@ -2918,7 +2595,6 @@ function registerUpdateIpc(getWin) {
       }
     }
     const ver = (latestInfo && latestInfo.version) || st.version || "";
-    /* 用户点了 = 批准下载：这里只下载，下载完就停住（见 update-downloaded 事件） */
     const dl = await downloadUpdate();
     if (!dl.ok) return dl;
     return {
@@ -2927,6 +2603,7 @@ function registerUpdateIpc(getWin) {
       downloaded: !!downloaded,
       readyToRestart: !!downloaded,
       installing: false,
+      installWizard: installWizardMode(),
       version: ver,
     };
   });
@@ -3006,6 +2683,8 @@ function __testResetState() {
   autoChainLastError = "";
   autoNotifiedVersion = "";
   afterDownloadInstallInFlight = null;
+  afterDownloadDoneVer = "";
+  afterDownloadDoneResult = null;
   /* 回退生效后源变成 http：复位时一并切回默认 https 源 */
   feedFallbackActive = false;
   applyFeedUrl();

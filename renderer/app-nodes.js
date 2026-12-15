@@ -692,7 +692,80 @@ async function runDshOnce(node, spec, attemptT, images) {
     onEvent: (type, data) => onDshNodeEvent(node, attemptT, type, data),
     onDone: (d) => recordDshMetrics(node, d.metrics),
   };
-  const text = await dshRunTask(input, runOpts);
+  let text = "";
+  try {
+    text = await dshRunTask(input, runOpts);
+  } catch (e) {
+    /* 中途 429 / 主动终止时保留已产生的思考、工具记录、部分正文与分段轨迹到 node.messages 与绑定会话 */
+    if (node.kind === "agent_task") {
+      try {
+        const errMsg = String((e && e.message) || e || "").trim();
+        const isCancelled =
+          !!node._aborted ||
+          (typeof dshIsUserClosedError === "function" && dshIsUserClosedError(e)) ||
+          (typeof isCancelishError === "function" && isCancelishError(errMsg));
+        let partialBody = "";
+        if (isCancelled) {
+          partialBody =
+            typeof traceText === "function" ? String(traceText(node.id, "say") || "") : "";
+          if (!partialBody.trim()) {
+            partialBody =
+              typeof stripStreamErrors === "function"
+                ? stripStreamErrors(node._pendingAnswer)
+                : String(node._pendingAnswer || "").trim();
+          }
+        } else {
+          if (errMsg && typeof traceText === "function" && typeof tracePush === "function") {
+            if (String(traceText(node.id, "err") || "").indexOf(errMsg) < 0) {
+              try {
+                tracePush(node.id, "err", errMsg, {});
+              } catch (_) {}
+            }
+          }
+          partialBody =
+            typeof traceSayDisplay === "function"
+              ? String(traceSayDisplay(node.id, "") || "")
+              : "";
+          if (!partialBody.trim()) {
+            const cleanPending =
+              typeof stripStreamErrors === "function"
+                ? stripStreamErrors(node._pendingAnswer)
+                : String(node._pendingAnswer || "").trim();
+            partialBody = cleanPending
+              ? cleanPending + (errMsg ? "\n\n⚠ " + errMsg : "")
+              : errMsg
+                ? I18n.t("（错误：") + errMsg + "）"
+                : "";
+          }
+        }
+        const hasThink =
+          typeof traceThinkDisplay === "function" &&
+          !!String(traceThinkDisplay(node.id, "") || "").trim();
+        const hasTools = !!(
+          S.nodeTools &&
+          Array.isArray(S.nodeTools[node.id]) &&
+          S.nodeTools[node.id].length
+        );
+        const hasSegs =
+          typeof traceSegmentsOf === "function" && traceSegmentsOf(node.id).length > 0;
+        if (partialBody.trim() || hasThink || hasTools || hasSegs) {
+          const msg = assistantMsgFromNode(node, partialBody);
+          msg._interrupted = isCancelled ? "cancelled" : "error";
+          if (!isCancelled && errMsg) msg._interruptErr = errMsg.slice(0, 500);
+          node.messages = Array.isArray(node.messages) ? node.messages : [];
+          node.messages.push(msg);
+          if (typeof syncAgentTaskToSession === "function") {
+            syncAgentTaskToSession(
+              node,
+              spec.prompt,
+              partialBody || (isCancelled ? I18n.t("（已终止）") : ""),
+            );
+          }
+        }
+      } catch (_) {}
+    }
+    throw e;
+  }
   /* out = 本轮完整正文（下游数据口径不变）；分段只影响界面显示与助手消息存档 */
   let out = String(text || node._pendingAnswer || "");
   /* 复杂任务计划：agent 输出计划标记 → 弹窗确认 → 节点模式逐项执行（节点保持运行中） */
@@ -1522,6 +1595,8 @@ function isAutoProcKind(n) {
       /* Krea 2 / MOSS Image：本机 ComfyUI 出图，跑完同样自动级联下游 */
       n.kind === "krea2_gen" ||
       n.kind === "mossimage_gen" ||
+      /* 超分辨率节点：单图超分，跑完自动级联下游 */
+      n.kind === "image_upscale" ||
       n.kind === "video_gen" ||
       /* 质检节点：跑完（通过 / 未过）同样要自动级联下游门禁分支 */
       (typeof isQaKindNode === "function" && isQaKindNode(n)) ||
@@ -2672,6 +2747,8 @@ function isMediaGenNode(node) {
       /* Krea 2（krea2_gen）/ MOSS Image（mossimage_gen）：本机 ComfyUI 出图，探活 / 排队 / 终止同待遇 */
       node.kind === "krea2_gen" ||
       node.kind === "mossimage_gen" ||
+      /* 超分辨率节点（image_upscale）：本机 ComfyUI 8193 单图 4K 超分 */
+      node.kind === "image_upscale" ||
       /* Breeze 语音（Breeze TTS 2）：本机唯一的语音后端（文本转语音），探活 / 排队 / 终止同待遇 */
       node.kind === "breeze_gen" ||
       /* InfiniteTalk 数字人（infinitetalk_gen）：本机 ComfyUI 出片，探活 / 排队 / 终止按媒体族同待遇 */
@@ -3245,6 +3322,7 @@ function mediaStatusTextSet(node, msg) {
   else if (node.kind === "qwenimage_gen") node.qwenimageStatus = t;
   else if (node.kind === "krea2_gen") node.krea2Status = t;
   else if (node.kind === "mossimage_gen") node.mossimageStatus = t;
+  else if (node.kind === "image_upscale") node.imageupscaleStatus = t;
   else if (node.kind === "remotion") node.remotionStatus = t;
   else node.videoStatus = t;
 }
@@ -3509,6 +3587,8 @@ async function fetchMediaBackendStatus(node) {
     return window.api.krea2Status ? await window.api.krea2Status() : null;
   if (node.kind === "mossimage_gen")
     return window.api.mossimageStatus ? await window.api.mossimageStatus() : null;
+  if (node.kind === "image_upscale")
+    return window.api.imageupscaleStatus ? await window.api.imageupscaleStatus() : null;
   if (node.kind === "breeze_gen")
     return window.api.breezeStatus ? await window.api.breezeStatus() : null;
   if (node.kind === "infinitetalk_gen")
@@ -3820,6 +3900,44 @@ function bindMediaBackendListeners() {
       }
     });
   }
+  if (window.api.onImageUpscaleProgress) {
+    window.api.onImageUpscaleProgress((data) => {
+      if (!data || data.phase !== "upscale" || !data.nodeId) return;
+      const n = nodeById(data.nodeId);
+      if (!n || n.kind !== "image_upscale") return;
+      const ui = ensureBackendUiState(n);
+      if (data.cancelled || n._aborted || String(data.message || "") === "已取消") {
+        n.running = false;
+        n._aborted = false;
+        n.imageupscaleStatus = I18n.t("已取消");
+        ui.genMsg = n.imageupscaleStatus;
+        stopMediaBackendRunWatcher(n.id);
+        refreshMediaNodeUi(n, { soft: true });
+        return;
+      }
+      const pct = Number(data.pct);
+      if (Number.isFinite(pct)) ui.genPct = Math.max(2, Math.min(99, pct));
+      if (data.message) {
+        ui.genMsg = mediaGenRollProgressTag(n) + String(data.message);
+        n.imageupscaleStatus = ui.genMsg;
+      }
+      if (data.error && looksLikeBackendConnError(data.message)) markMediaBackendDown(n);
+      refreshMediaNodeUi(n, { soft: true });
+    });
+  }
+  if (window.api.onImageUpscaleGpu) {
+    window.api.onImageUpscaleGpu((gpu) => {
+      if (!gpu || !S.wf) return;
+      for (const n of S.wf.nodes || []) {
+        if (n.kind !== "image_upscale") continue;
+        const ui = ensureBackendUiState(n);
+        if (ui.ok !== true && !n.running) continue;
+        ui.info = ui.info || {};
+        ui.info.gpu = gpu;
+        if (n.running || S.sel === n.id) refreshMediaNodeUi(n, { soft: true });
+      }
+    });
+  }
   if (window.api.onH3Gpu) {
     window.api.onH3Gpu((gpu) => {
       if (!gpu || !S.wf) return;
@@ -3926,6 +4044,8 @@ function appendMediaConsoleBtn(head, node) {
             ? I18n.t("打开 Krea 2 控制台（含 LoRA 管理库）")
           : node.kind === "mossimage_gen"
             ? I18n.t("打开 MOSS Image 控制台（含 LoRA 管理库）")
+          : node.kind === "image_upscale"
+            ? I18n.t("打开 SeedVR2 图像超分辨率控制台")
           : node.kind === "moss_music"
             ? I18n.t("打开 MOSS-Music 控制台")
           : node.kind === "breeze_gen"
@@ -3967,6 +4087,10 @@ function appendMediaConsoleBtn(head, node) {
                 : node.kind === "mossimage_gen"
                   ? window.api.mossimageOpen
                     ? await window.api.mossimageOpen()
+                    : null
+                : node.kind === "image_upscale"
+                  ? window.api.imageupscaleOpen
+                    ? await window.api.imageupscaleOpen()
                     : null
                 : node.kind === "moss_music"
                   ? window.api.mossmusicOpen
@@ -7884,6 +8008,8 @@ function mediaGenCancelRemote(node) {
       window.api.krea2CancelGenerate(node.id);
     else if (node.kind === "mossimage_gen" && window.api.mossimageCancelGenerate)
       window.api.mossimageCancelGenerate(node.id);
+    else if (node.kind === "image_upscale" && window.api.imageupscaleCancelUpscale)
+      window.api.imageupscaleCancelUpscale(node.id);
     else if (node.kind === "breeze_gen" && window.api.breezeCancelGenerate)
       window.api.breezeCancelGenerate(node.id);
     else if (
@@ -7928,6 +8054,7 @@ function mediaGenMarkDropped(node, wasRunning) {
   else if (node.kind === "qwenimage_gen") node.qwenimageStatus = msg;
   else if (node.kind === "krea2_gen") node.krea2Status = msg;
   else if (node.kind === "mossimage_gen") node.mossimageStatus = msg;
+  else if (node.kind === "image_upscale") node.imageupscaleStatus = msg;
   else if (
     node.kind === "video_gen" ||
     (typeof isVideoPostKind === "function" && isVideoPostKind(node))
@@ -7967,6 +8094,7 @@ async function restoreMediaGenLocks() {
     else if (n.kind === "qwenimage_gen") n.qwenimageStatus = msg;
     else if (n.kind === "krea2_gen") n.krea2Status = msg;
     else if (n.kind === "mossimage_gen") n.mossimageStatus = msg;
+    else if (n.kind === "image_upscale") n.imageupscaleStatus = msg;
     else n.videoStatus = msg;
     renderCanvas();
     stopMediaGenRestoreWatch(n.id);
@@ -7995,6 +8123,7 @@ async function restoreMediaGenLocks() {
           else if (n.kind === "qwenimage_gen") n.qwenimageStatus = done;
           else if (n.kind === "krea2_gen") n.krea2Status = done;
           else if (n.kind === "mossimage_gen") n.mossimageStatus = done;
+          else if (n.kind === "image_upscale") n.imageupscaleStatus = done;
           else n.videoStatus = done;
           renderCanvas();
           updateRunQueuePanel();
@@ -11351,6 +11480,10 @@ async function playNodeBody(node, quiet, opts) {
   if (node.kind === "mossimage_gen") {
     return runMediaGenSerial(node, () => playMossImageNode(node, quiet));
   }
+  /* 超分辨率节点（SeedVR2 单图超分）：同一条串行链 + 同一把全局媒体锁 */
+  if (node.kind === "image_upscale") {
+    return runMediaGenSerial(node, () => playImageUpscaleNode(node, quiet));
+  }
   /* Breeze 语音（Breeze TTS 2）：进同一条媒体串行链 + 全局音视频互斥锁（引擎 eager 约 7.7GB 显存） */
   if (node.kind === "breeze_gen") {
     return runMediaGenSerial(node, () => playBreezeGenNode(node, quiet));
@@ -14151,6 +14284,7 @@ async function runControlledNode(n, seen, viaIndexes, sourceId) {
     n.kind === "qwenimage_gen" ||
     n.kind === "krea2_gen" ||
     n.kind === "mossimage_gen" ||
+    n.kind === "image_upscale" ||
     n.kind === "breeze_gen" ||
     n.kind === "video_gen" ||
     n.kind === "infinitetalk_gen" ||
@@ -18758,9 +18892,19 @@ function agentDeniedToolNames(runKey) {
   if (has("media_asr")) out.push("audio_transcribe", "audio_subtitle");
   if (has("media_ffmpeg")) out.push("ffmpeg");
   if (has("ask_user")) out.push("ask_user_question");
-  /* 子代理一旦关掉，派生与收口的整族工具都没有意义 */
+  /* 子代理一旦关掉，派生、收口与 Agent Team 任务板工具都没有意义 */
   if (has("subagent"))
-    out.push("subagent", "subagent_fork", "list_agents", "send_message", "interrupt_agent");
+    out.push(
+      "subagent",
+      "subagent_fork",
+      "list_agents",
+      "send_message",
+      "interrupt_agent",
+      "team_task_create",
+      "team_task_list",
+      "team_task_get",
+      "team_task_update",
+    );
   if (has("goal")) out.push("create_goal", "get_goal", "update_goal", "todo_write");
   if (has("jobs")) out.push("job_list", "job_output", "job_kill");
   /* 一类只有一个入口工具的，要求「全拒」才摘（拒一项还能用别项，工具就得留着） */
@@ -22453,6 +22597,14 @@ const KIND_PATCH_SPECS = {
     ["lowVram", "bool"],
     ["outputPath", "trim"],
   ],
+  image_upscale: [
+    ["scaleMode", "trim"],
+    ["maxLongSide", "int", 512, 4096],
+    ["modelVariant", "trim"],
+    ["colorFix", "trim"],
+    ["seed", "int"],
+    ["attempts", "int", 1, 10],
+  ],
   video_interp: [
     ["multiplier", "int", 1, 4],
     ["clearCacheEvery", "int", 1, 64],
@@ -22486,13 +22638,17 @@ const IMG_GEN_PATCH_SPECS = [
   ["editLoraStrength", "num", 0, 3],
   ["promptEnhance", "bool"],
   ["stylePreset", "trim"],
-  ["loras", "arr"],
   ["seed", "int"],
   ["rerollSeed", "bool"],
   ["rolls", "int", 1, 16],
   ["maskOn", "bool"],
   ["maskPath", "trim"],
+  ["maskBrush", "int", 1, 500],
+  ["maskFeather", "int", 0, 200],
   ["bgRmOn", "bool"],
+  ["bgRmTol", "int", 0, 128],
+  ["bgRmSoft", "int", 0, 128],
+  ["bgRmAlign", "bool"],
 ];
 
 const QA_PATCH_SPECS = [
@@ -22501,6 +22657,110 @@ const QA_PATCH_SPECS = [
   ["qaFrames", "int", 1, 60],
   ["prompt", "str"],
 ];
+
+function normalizeLorasList(raw) {
+  if (!Array.isArray(raw)) return null;
+  const out = [];
+  for (const item of raw) {
+    if (out.length >= 5) break;
+    if (typeof item === "string") {
+      const nm = item.trim();
+      if (!nm) continue;
+      out.push({
+        name: nm,
+        strength: 0.85,
+        enabled: true,
+        autoTrigger: true,
+        triggerWords: "",
+      });
+    } else if (item && typeof item === "object") {
+      const nm = String(item.name || item.filename || "").trim();
+      if (!nm) continue;
+      const numStr = Number(item.strength);
+      out.push({
+        name: nm,
+        strength: Number.isFinite(numStr) ? Math.max(-2, Math.min(2, Math.round(numStr * 100) / 100)) : 0.85,
+        enabled: item.enabled !== false,
+        autoTrigger: item.autoTrigger !== false,
+        triggerWords: String(item.triggerWords || "").trim(),
+      });
+    }
+  }
+  return out;
+}
+
+const NODE_PATCH_DENY_KEYS = new Set([
+  "id", "kind", "alias", "title", "setTitle", "x", "y", "w", "h",
+  "parentSuperId", "packIntoSuper", "ro", "superIo", "superIoIndex",
+  "selected", "collapsed", "expanded", "convH", "inputH", "params",
+  "text", "prompt", "task", "size", "imgQuality", "imgBackground", "maskOn",
+  "savePath", "waitPath", "tags", "agent", "batch", "batchMode", "ctrlAction",
+  "providerId", "provider", "model", "refs", "appendText", "replaceText",
+  "imagePath", "imagePaths", "audioPath", "videoPath", "mediaPath",
+  "filePath", "filePaths", "anyFile", "files", "loras",
+  "workflowId", "wfParams", "wfParamValues", "wfPortMap", "wfOutputs", "customOutputNodeId",
+  "pluginParams", "toolConfig", "fnName", "jscode", "inputs", "outputs",
+  "devStatus", "devKind", "devColor", "devModel", "devProvider", "devPreset", "devEffort", "devFiles",
+  "subFolder", "superOpen", "db", "dbMode", "dev", "batchLoop", "batchConfig",
+  "paramStrict", "autoConvert", "appendFiles", "replaceValues",
+  "output", "batchOutputs", "attemptOutputs", "attemptsDone", "attemptIdx",
+  "error", "lastError", "ranAt", "running", "status", "progress",
+  "savedPath", "savedPaths", "savedAt", "savedDir", "autoSavePath", "saveAt",
+  "boundFromId", "boundSaveId", "portOutputs", "outputPaths", "outputText",
+  "messages", "artifacts", "agentSessionId", "refSource", "remotionPct", "promptReview",
+  "wfMeta", "bgRmPairs", "qa", "qaVerdict", "building", "builtAt", "asrText",
+  "aaSummary", "aaDurationSec", "aaSpectrogram", "aaOverlay", "aaJsonPath",
+  "judgeResult", "waitReady", "timerNextAt", "formMtime", "formStamp",
+  "appMissing", "appSessionId",
+  "videoPortV2", "videoPortV3", "videoPortV4", "videoPortV5", "remotionPortsV2", "qaOutV3",
+]);
+
+function coerceDefaultValue(rawVal, defVal) {
+  if (typeof defVal === "boolean") {
+    return typeof rawVal === "boolean" ? rawVal : Boolean(rawVal);
+  }
+  if (typeof defVal === "number") {
+    const n = Number(rawVal);
+    return Number.isFinite(n) ? n : undefined;
+  }
+  if (typeof defVal === "string") {
+    return rawVal == null ? "" : String(rawVal);
+  }
+  if (Array.isArray(defVal)) {
+    return Array.isArray(rawVal) ? JSON.parse(JSON.stringify(rawVal)) : undefined;
+  }
+  if (defVal && typeof defVal === "object") {
+    return rawVal && typeof rawVal === "object" && !Array.isArray(rawVal)
+      ? JSON.parse(JSON.stringify(rawVal))
+      : undefined;
+  }
+  return rawVal === undefined ? undefined : JSON.parse(JSON.stringify(rawVal));
+}
+
+function applyGenericDefaultsPatch(node, patch) {
+  if (!node || !patch || typeof patch !== "object") return;
+  const defaults =
+    typeof NODE_DEFAULTS === "object" && NODE_DEFAULTS && NODE_DEFAULTS[node.kind]
+      ? NODE_DEFAULTS[node.kind]
+      : null;
+  const schemaMap = new Map();
+  if (typeof NParam === "object" && NParam && typeof NParam.schemaOf === "function" && NParam.eligible(node)) {
+    for (const s of NParam.schemaOf(node)) {
+      if (s && s.key) schemaMap.set(s.key, s);
+    }
+  }
+  for (const k of Object.keys(patch)) {
+    const rawVal = patch[k];
+    if (rawVal === undefined) continue;
+    if (NODE_PATCH_DENY_KEYS.has(k) || /^_|^np|Status$/.test(k)) continue;
+    const hasDef = !!(defaults && Object.prototype.hasOwnProperty.call(defaults, k));
+    const schemaEntry = schemaMap.get(k);
+    if (!hasDef && !schemaEntry) continue;
+    const sample = hasDef ? defaults[k] : schemaEntry.def !== undefined ? schemaEntry.def : schemaEntry.now;
+    const coerced = coerceDefaultValue(rawVal, sample);
+    if (coerced !== undefined) node[k] = coerced;
+  }
+}
 
 function applyNodePatch(node, patch, warnings) {
   if (!patch || !node) return;
@@ -23448,6 +23708,112 @@ function applyNodePatch(node, patch, warnings) {
     ) {
       applyFieldSpecs(node, patch, QA_PATCH_SPECS);
     }
+    /* LoRA 列表（krea2_gen / mossimage_gen 及任何 NODE_DEFAULTS 带 loras 的节点） */
+    if (
+      patch.loras !== undefined &&
+      (node.kind === "krea2_gen" ||
+        node.kind === "mossimage_gen" ||
+        (typeof NODE_DEFAULTS === "object" &&
+          NODE_DEFAULTS &&
+          NODE_DEFAULTS[node.kind] &&
+          Object.prototype.hasOwnProperty.call(NODE_DEFAULTS[node.kind], "loras")))
+    ) {
+      const norm = normalizeLorasList(patch.loras);
+      if (norm) node.loras = norm;
+      else if (warnings) warnings.push(I18n.t("loras 须为数组") + "（" + (node.title || node.id) + "）");
+    }
+    /* 通用 ComfyUI 工作流参数（video_gen / krea2_gen / mossimage_gen / flux3klein_gen / qwenimage_gen / infinitetalk_gen） */
+    const isComfyCapable =
+      node.kind !== "video_gen" &&
+      (node.kind === "flux3klein_gen" ||
+        node.kind === "qwenimage_gen" ||
+        node.kind === "krea2_gen" ||
+        node.kind === "mossimage_gen" ||
+        node.kind === "infinitetalk_gen" ||
+        (typeof isComfyWorkflowNode === "function" && isComfyWorkflowNode(node)) ||
+        !!String(node.workflowId || "").trim() ||
+        patch.workflowId != null);
+    if (isComfyCapable) {
+      if (patch.workflowId != null) {
+        const id = String(patch.workflowId).trim();
+        if (id !== String(node.workflowId || "").trim()) {
+          node.workflowId = id;
+          node.wfMeta = null;
+          node.wfParams = [];
+          node.wfParamValues = {};
+          node.wfPortMap = {};
+          node.wfOutputs = [];
+          node.customOutputNodeId = "";
+        }
+      }
+      if (patch.customOutputNodeId != null) node.customOutputNodeId = String(patch.customOutputNodeId).trim();
+      if (Array.isArray(patch.wfParams)) node.wfParams = JSON.parse(JSON.stringify(patch.wfParams));
+      if (Array.isArray(patch.wfOutputs)) node.wfOutputs = JSON.parse(JSON.stringify(patch.wfOutputs));
+      if (patch.wfPortMap && typeof patch.wfPortMap === "object" && !Array.isArray(patch.wfPortMap)) {
+        node.wfPortMap = Object.assign({}, node.wfPortMap || {}, patch.wfPortMap);
+      }
+      if (patch.wfParamValues && typeof patch.wfParamValues === "object" && !Array.isArray(patch.wfParamValues)) {
+        if (!node.wfParamValues || typeof node.wfParamValues !== "object") node.wfParamValues = {};
+        for (const [wk, wv] of Object.entries(patch.wfParamValues)) {
+          if (wv === null || wv === undefined) delete node.wfParamValues[wk];
+          else node.wfParamValues[wk] = wv;
+        }
+      }
+    }
+    if (node.kind === "video_gen") {
+      if (Array.isArray(patch.wfParams)) node.wfParams = JSON.parse(JSON.stringify(patch.wfParams));
+      if (Array.isArray(patch.wfOutputs)) node.wfOutputs = JSON.parse(JSON.stringify(patch.wfOutputs));
+      if (patch.wfPortMap && typeof patch.wfPortMap === "object" && !Array.isArray(patch.wfPortMap)) {
+        node.wfPortMap = Object.assign({}, node.wfPortMap || {}, patch.wfPortMap);
+      }
+      if (patch.wfParamValues && typeof patch.wfParamValues === "object" && !Array.isArray(patch.wfParamValues)) {
+        if (!node.wfParamValues || typeof node.wfParamValues !== "object") node.wfParamValues = {};
+        for (const [wk, wv] of Object.entries(patch.wfParamValues)) {
+          if (wv === null || wv === undefined) delete node.wfParamValues[wk];
+          else node.wfParamValues[wk] = wv;
+        }
+      }
+    }
+    if (Array.isArray(node.wfParams) && node.wfParams.length) {
+      if (!node.wfParamValues || typeof node.wfParamValues !== "object") node.wfParamValues = {};
+      for (const wp of node.wfParams) {
+        if (!wp || !wp.key || NODE_PATCH_DENY_KEYS.has(wp.key)) continue;
+        if (Object.prototype.hasOwnProperty.call(patch, wp.key) && patch[wp.key] !== undefined) {
+          if (patch[wp.key] === null) delete node.wfParamValues[wp.key];
+          else node.wfParamValues[wp.key] = patch[wp.key];
+        }
+      }
+    }
+    /* 用户自建插件节点（up_*）：支持 pluginParams 对象 + 参数 id 顶层简写 */
+    const pDef = typeof pluginNodeDef === "function" ? pluginNodeDef(node) : null;
+    if ((typeof isPluginKind === "function" && isPluginKind(node)) || node._pluginNode || (node.pluginParams && typeof node.pluginParams === "object") || patch.pluginParams != null) {
+      if (!node.pluginParams || typeof node.pluginParams !== "object") node.pluginParams = {};
+      const pSpecs = (pDef && Array.isArray(pDef.params) ? pDef.params : []);
+      const pById = new Map(pSpecs.map((pd) => [pd.id, pd]));
+      const coercePlug = (id, v) => {
+        const pd = pById.get(id);
+        if (!pd) return v;
+        if (pd.type === "number") {
+          const n = Number(v);
+          return Number.isFinite(n) ? n : pd.def;
+        }
+        if (pd.type === "checkbox") return Boolean(v);
+        return v == null ? "" : String(v);
+      };
+      if (patch.pluginParams && typeof patch.pluginParams === "object" && !Array.isArray(patch.pluginParams)) {
+        for (const [pk, pv] of Object.entries(patch.pluginParams)) {
+          if (pv !== undefined) node.pluginParams[pk] = coercePlug(pk, pv);
+        }
+      }
+      for (const pd of pSpecs) {
+        if (!pd || !pd.id || NODE_PATCH_DENY_KEYS.has(pd.id)) continue;
+        if (Object.prototype.hasOwnProperty.call(patch, pd.id) && patch[pd.id] !== undefined) {
+          node.pluginParams[pd.id] = coercePlug(pd.id, patch[pd.id]);
+        }
+      }
+    }
+    /* 通用声明式兜底：覆盖 NODE_DEFAULTS[kind] / NParam.schemaOf(node) 中全部剩余可配置字段 */
+    applyGenericDefaultsPatch(node, patch);
   }
   applyNodeModelPatch(node, patch, warnings);
 }
@@ -24187,6 +24553,9 @@ function editPortKindOf(node, dir, i, isFnT) {
     /* MOSS Image：0=提示词（text）· 1=参考图（image）· 2=控制输入 */
     if (k === "mossimage_gen")
       return i === 2 ? "control" : i === 1 ? "image" : "text";
+    /* 超分辨率节点：0=源图像（image）· 1=控制输入 */
+    if (k === "image_upscale")
+      return i === 1 ? "control" : "image";
     /* SoulX-FlashHead Lite：0=人物图（image）· 1=语音（audio）· 2=控制输入 */
     if (k === "soulxflashhead_gen")
       return i === 2 ? "control" : i === 0 ? "image" : "audio";
@@ -24270,6 +24639,7 @@ function editPortKindOf(node, dir, i, isFnT) {
   if (k === "qwenimage_gen") return i === 0 ? "image" : "control";
   if (k === "krea2_gen") return i === 0 ? "image" : "control";
   if (k === "mossimage_gen") return i === 0 ? "image" : "control";
+  if (k === "image_upscale") return i === 0 ? "image" : "control";
   if (k === "video_gen" || isVideoPostKind(node) || k === "remotion" || k === "infinitetalk_gen" || k === "soulxflashhead_gen")
     return i === 0 ? "video" : "control";
   if (isControlKind(node)) return "control";

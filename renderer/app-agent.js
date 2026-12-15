@@ -539,7 +539,8 @@ function imageInputsOf(node, idx) {
       src.kind !== "flux3klein_gen" &&
       src.kind !== "qwenimage_gen" &&
       src.kind !== "krea2_gen" &&
-      src.kind !== "mossimage_gen"
+      src.kind !== "mossimage_gen" &&
+      src.kind !== "image_upscale"
     )
       return;
     seen.add(src.id);

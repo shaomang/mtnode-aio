@@ -785,6 +785,253 @@
     return String(n.prompt || n.text || n.task || "");
   }
 
+  const READ_SKIP_KEYS = new Set([
+    "id", "kind", "title", "x", "y", "w", "h", "parentSuperId", "ro",
+    "superIo", "superIoIndex", "selected", "collapsed", "expanded", "convH", "inputH",
+    "note", "tags", "dev", "devKind", "devStatus", "devColor",
+    "output", "batchOutputs", "attemptOutputs", "attemptsDone", "attemptIdx",
+    "error", "lastError", "ranAt", "running", "status", "progress",
+    "savedPath", "savedPaths", "savedAt", "savedDir", "autoSavePath", "saveAt",
+    "boundFromId", "boundSaveId", "portOutputs", "outputPaths", "outputText",
+    "messages", "artifacts", "agentSessionId", "refSource", "remotionPct", "promptReview",
+    "wfMeta", "wfParams", "bgRmPairs", "qa", "qaVerdict", "building", "builtAt",
+    "asrText", "aaSummary", "aaDurationSec", "aaSpectrogram", "aaOverlay", "aaJsonPath",
+    "judgeResult", "waitReady", "timerNextAt", "formMtime", "formStamp", "appMissing", "appSessionId",
+    "videoPortV2", "videoPortV3", "videoPortV4", "videoPortV5", "remotionPortsV2", "qaOutV3",
+    "text", "prompt", "task", "jscode", "tsx", "tsxTsx", "remotionFiles",
+    "rows", "values", "popupText", "entries", "items", "files", "lyrics", "abc", "srcText", "refText",
+    "imageAsset", "mediaAsset", "anyFile", "ports", "paramKeys", "assetItems",
+  ]);
+
+  function isPlainConfigObj(v) {
+    return !!v && typeof v === "object" && !Array.isArray(v);
+  }
+
+  function sameConfigValue(a, b) {
+    if (a === b) return true;
+    if (a == null || b == null) return false;
+    if (typeof a !== "object" || typeof b !== "object") return false;
+    try {
+      return JSON.stringify(a) === JSON.stringify(b);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function isEmptyConfigValue(v) {
+    if (v === undefined || v === "" || v === false) return true;
+    if (Array.isArray(v) && v.length === 0) return true;
+    if (isPlainConfigObj(v) && Object.keys(v).length === 0) return true;
+    return false;
+  }
+
+  function cloneJsonSafe(v) {
+    if (v == null || typeof v !== "object") return v;
+    try {
+      return JSON.parse(JSON.stringify(v));
+    } catch (_) {
+      return v;
+    }
+  }
+
+  function collectNodeConfigFields(n, view, item) {
+    const defaults =
+      typeof NODE_DEFAULTS === "object" && NODE_DEFAULTS && NODE_DEFAULTS[n.kind]
+        ? NODE_DEFAULTS[n.kind]
+        : null;
+    const keys = new Set([
+      "providerId", "provider", "model", "size", "savePath", "waitPath",
+      "ctrlAction", "batchLoop", "batchConfig", "batchInputMode",
+      "tool", "toolConfig", "fnName", "inputs", "outputs",
+      "useCloudCompute", "globalRefs", "workflowId", "customOutputNodeId",
+      "wfParamValues", "wfPortMap", "wfOutputs", "pluginParams",
+      "videoMode", "duration", "outputRes", "outputPath", "execPath",
+      "dbNodeId", "dbName", "subFolder", "devPath", "sourceName", "formName",
+      "assetId", "assetRel", "assetName", "assetDesc", "popupTitle", "appId", "appTitle",
+      "bgRmTol", "bgRmSoft", "bgRmAlign", "postEnabled", "postInterp",
+    ]);
+    if (defaults) {
+      for (const k of Object.keys(defaults)) keys.add(k);
+    }
+    if (typeof NParam === "object" && NParam && typeof NParam.eligible === "function" && NParam.eligible(n)) {
+      for (const s of NParam.schemaOf(n)) {
+        if (s && s.key) keys.add(s.key);
+      }
+    }
+    for (const k of Object.keys(n)) keys.add(k);
+
+    for (const k of keys) {
+      if (READ_SKIP_KEYS.has(k) || /^_|^np|Status$/.test(k)) continue;
+      if (!Object.prototype.hasOwnProperty.call(n, k)) continue;
+      const val = n[k];
+      if (val === undefined) continue;
+      if (view === "full") {
+        item[k] = cloneJsonSafe(val);
+      } else {
+        const hasDef = !!(defaults && Object.prototype.hasOwnProperty.call(defaults, k));
+        if ((hasDef && !sameConfigValue(val, defaults[k])) || !isEmptyConfigValue(val)) {
+          item[k] = cloneJsonSafe(val);
+        }
+      }
+    }
+
+    if (Array.isArray(n.wfParams) && n.wfParams.length) {
+      item.wfParams = n.wfParams
+        .filter((p) => p && p.key)
+        .map((p) => ({
+          key: p.key,
+          label: p.label || p.key,
+          type: p.type || "text",
+          exposure: p.exposure || "port",
+          ...(p.defaultValue !== undefined ? { defaultValue: p.defaultValue } : {}),
+          ...(Array.isArray(p.options) && p.options.length ? { options: p.options } : {}),
+        }));
+    }
+  }
+
+  function buildNodeParamSchema(n) {
+    const out = [];
+    const seen = new Set();
+    const defaults =
+      typeof NODE_DEFAULTS === "object" && NODE_DEFAULTS && NODE_DEFAULTS[n.kind]
+        ? NODE_DEFAULTS[n.kind]
+        : null;
+    if (typeof NParam === "object" && NParam && typeof NParam.eligible === "function" && NParam.eligible(n)) {
+      for (const s of NParam.schemaOf(n)) {
+        if (!s || !s.key || seen.has(s.key)) continue;
+        seen.add(s.key);
+        const rec = { key: s.key, type: s.type || typeof n[s.key] };
+        if (s.def !== undefined) rec.def = cloneJsonSafe(s.def);
+        if (s.now !== undefined) rec.now = cloneJsonSafe(s.now);
+        if (s._wfParam && s._wfParam.label) rec.label = s._wfParam.label;
+        if (s._wfParam && Array.isArray(s._wfParam.options) && s._wfParam.options.length) {
+          rec.options = s._wfParam.options;
+        }
+        out.push(rec);
+      }
+    }
+    if (defaults) {
+      for (const k of Object.keys(defaults)) {
+        if (seen.has(k) || READ_SKIP_KEYS.has(k) || /^_|^np|Status$/.test(k)) continue;
+        seen.add(k);
+        const dv = defaults[k];
+        const t = Array.isArray(dv) ? "array" : dv && typeof dv === "object" ? "object" : typeof dv;
+        out.push({ key: k, type: t, def: cloneJsonSafe(dv), now: cloneJsonSafe(n[k]) });
+      }
+    }
+    const pDef = typeof pluginNodeDef === "function" ? pluginNodeDef(n) : null;
+    if (pDef && Array.isArray(pDef.params)) {
+      for (const pd of pDef.params) {
+        if (!pd || !pd.id || seen.has(pd.id)) continue;
+        seen.add(pd.id);
+        const rec = {
+          key: pd.id,
+          type: pd.type === "number" ? "number" : pd.type === "checkbox" ? "boolean" : "string",
+          label: typeof pd.label === "object" ? String(pd.label.zh || pd.label.en || pd.id) : String(pd.label || pd.id),
+          def: pd.def,
+          now: n.pluginParams && n.pluginParams[pd.id] !== undefined ? n.pluginParams[pd.id] : pd.def,
+        };
+        if (Array.isArray(pd.options) && pd.options.length) rec.options = pd.options;
+        out.push(rec);
+      }
+    }
+    if (Array.isArray(n.wfParams)) {
+      for (const wp of n.wfParams) {
+        if (!wp || !wp.key || seen.has(wp.key)) continue;
+        seen.add(wp.key);
+        const rec = {
+          key: wp.key,
+          type: wp.type || "text",
+          label: wp.label || wp.key,
+          def: wp.defaultValue,
+          now: n.wfParamValues && Object.prototype.hasOwnProperty.call(n.wfParamValues, wp.key)
+            ? n.wfParamValues[wp.key]
+            : wp.defaultValue,
+        };
+        if (Array.isArray(wp.options) && wp.options.length) rec.options = wp.options;
+        out.push(rec);
+      }
+    }
+    return out;
+  }
+
+  function compactLoraItem(l) {
+    return {
+      filename: String((l && (l.filename || l.name)) || ""),
+      name: String((l && (l.name || l.filename)) || ""),
+      installed: !(l && l.installed === false),
+      triggerWords: String((l && l.triggerWords) || ""),
+      defaultStrength: l && l.defaultStrength != null ? Number(l.defaultStrength) : 0.85,
+    };
+  }
+
+  async function collectBackendCatalogs(wf, api) {
+    const out = {};
+    if (api && typeof api.krea2ListLoras === "function") {
+      try {
+        const res = await api.krea2ListLoras();
+        const items = Array.isArray(res) ? res : (res && (res.loras || res.items)) || [];
+        out.krea2Loras = items.map(compactLoraItem);
+      } catch (_) {}
+    }
+    if (api && typeof api.mossimageListLoras === "function") {
+      try {
+        const res = await api.mossimageListLoras();
+        const items = Array.isArray(res) ? res : (res && (res.loras || res.items)) || [];
+        out.mossimageLoras = items.map(compactLoraItem);
+      } catch (_) {}
+    }
+    if (api && typeof api.comfyWfList === "function") {
+      const reg =
+        typeof COMFY_NODE_REGISTRY === "object" && COMFY_NODE_REGISTRY
+          ? COMFY_NODE_REGISTRY
+          : {
+              video_gen: { pluginId: "minimax-h3" },
+              flux3klein_gen: { pluginId: "flux3-klein-local" },
+              qwenimage_gen: { pluginId: "qwen-image-local" },
+              krea2_gen: { pluginId: "krea2-local" },
+              mossimage_gen: { pluginId: "moss-image-local" },
+              infinitetalk_gen: { pluginId: "infinitetalk-local" },
+            };
+      const wfs = {};
+      for (const [kind, info] of Object.entries(reg)) {
+        if (!info || !info.pluginId) continue;
+        try {
+          const r = await api.comfyWfList(info.pluginId);
+          const list = Array.isArray(r) ? r : (r && (r.items || r.workflows)) || [];
+          if (list.length) {
+            wfs[kind] = list.map((w) => ({
+              id: String(w.id || ""),
+              title: String(w.title || w.name || w.id || ""),
+              group: String(w.group || ""),
+              executable: w.executable !== false,
+            }));
+          }
+        } catch (_) {}
+      }
+      if (Object.keys(wfs).length) out.comfyWorkflows = wfs;
+    }
+    if (typeof pluginNodeDefs === "function") {
+      const defs = pluginNodeDefs() || [];
+      if (defs.length) {
+        out.userPluginKinds = defs.map((d) => ({
+          kind: d.kind,
+          title: typeof d.title === "object" ? String(d.title.zh || d.title.en || d.id) : String(d.title || d.id || ""),
+          pluginId: d.pluginId || "",
+          inputs: (d.inputs || []).map((p) => ({ id: p.id, kind: p.kind, label: p.label })),
+          outputs: (d.outputs || []).map((p) => ({ id: p.id, kind: p.kind, label: p.label })),
+          params: (d.params || []).map((p) => ({ id: p.id, type: p.type, def: p.def })),
+        }));
+      }
+    } else if (api && typeof api.userPluginsNodes === "function") {
+      try {
+        const list = await api.userPluginsNodes();
+        if (Array.isArray(list) && list.length) out.userPluginKinds = list;
+      } catch (_) {}
+    }
+    return out;
+  }
+
   function mediaPathsForNode(n) {
     const out = [];
     const push = (slot, role, p) => {
@@ -1017,6 +1264,8 @@
       }
       if (n.kind === "popup" && n.popupTitle) item.popupTitle = n.popupTitle;
       if (n.kind === "appnode" && n.appId) item.appId = n.appId;
+      if (Array.isArray(n.loras) && n.loras.length) item.loraCount = n.loras.length;
+      if (n.workflowId) item.workflowId = n.workflowId;
       if (n.kind === "super") {
         if (superChildren.has(n.id)) item.children = superChildren.get(n.id);
         if (n.superOpen) item.superOpen = true;
@@ -1037,67 +1286,7 @@
       }
 
       if (view === "config" || view === "full") {
-        for (const k of [
-          "providerId",
-          "provider",
-          "model",
-          "size",
-          "savePath",
-          "waitPath",
-          "ctrlAction",
-          "batchLoop",
-          "batchConfig",
-          "batchInputMode",
-          "tool",
-          "toolConfig",
-          "fnName",
-          "inputs",
-          "outputs",
-          "useCloudCompute",
-          "globalRefs",
-          "workflowId",
-          "videoMode",
-          "duration",
-          "outputRes",
-          "outputPath",
-          "execPath",
-          "dbNodeId",
-          "dbName",
-          "subFolder",
-          "devPath",
-          "sourceName",
-          "formName",
-          "assetId",
-          "assetRel",
-          "assetName",
-          "assetDesc",
-          "popupTitle",
-          "appId",
-          "appTitle",
-          "voice",
-          "voiceId",
-          "voiceMode",
-          "ttsFormat",
-          "preset",
-          "question",
-          "negative",
-          "ratioBucket",
-          "width",
-          "height",
-          "steps",
-          "cfg",
-          "seed",
-          "resolution",
-          "scale",
-          "multiplier",
-          "pdfPageSize",
-          "pdfTitle",
-          "aaDetail",
-          "qaTemplate",
-          "qaFrames",
-        ]) {
-          if (n[k] !== undefined && n[k] !== "" && n[k] !== false) item[k] = n[k];
-        }
+        collectNodeConfigFields(n, view, item);
         if (n.kind === "super") {
           if (n.superOpen) item.superOpen = true;
           if (n.expandW) item.expandW = n.expandW;
@@ -1153,6 +1342,11 @@
         }
       }
 
+      if (secSet.has("paramSchema")) {
+        const ps = buildNodeParamSchema(n);
+        if (ps.length) item.paramSchema = ps;
+      }
+
       if (wantBodies) {
         if (n.kind === "input_text" || n.kind === "remotion" || n.kind === "deepseek_tts") {
           if (n.text) item.text = bodyLimit > 0 ? String(n.text).slice(0, bodyLimit) : String(n.text);
@@ -1161,6 +1355,10 @@
           if (n.srcText) item.srcText = bodyLimit > 0 ? String(n.srcText).slice(0, bodyLimit) : String(n.srcText);
           if (n.refText) item.refText = bodyLimit > 0 ? String(n.refText).slice(0, bodyLimit) : String(n.refText);
           if (n.instruction) item.instruction = bodyLimit > 0 ? String(n.instruction).slice(0, bodyLimit) : String(n.instruction);
+        }
+        if (n.kind === "yue_gen") {
+          if (n.lyrics) item.lyrics = bodyLimit > 0 ? String(n.lyrics).slice(0, bodyLimit) : String(n.lyrics);
+          if (n.abc) item.abc = bodyLimit > 0 ? String(n.abc).slice(0, bodyLimit) : String(n.abc);
         }
         if (n.kind === "input_form" && n.values) item.values = n.values;
         if (n.kind === "popup" && n.popupText) {
@@ -1333,6 +1531,10 @@
       out.imageSizes = MTCanvasDoc.IMAGE_SIZES;
       out.defaultImageSize = MTCanvasDoc.DEFAULT_IMAGE_SIZE;
       if (typeof NODE_DEFAULTS === "object") out.kinds = MTCanvasDoc.kindsOf(NODE_DEFAULTS);
+    }
+
+    if (secSet.has("backends")) {
+      out.backends = await collectBackendCatalogs(wf, window && window.api);
     }
 
     if (view === "index") {
@@ -1782,11 +1984,18 @@
 
     /* 收集媒体/文件/素材校验列表（异步 existence / assetsScan / copy 在 postCanvasEdit 执行） */
     const mediaChecks = [];
+    const loraChecks = [];
     for (const c of creates) {
-      if (c && typeof c === "object") mediaChecks.push(...extractMediaChecks(c, c.alias, true));
+      if (c && typeof c === "object") {
+        mediaChecks.push(...extractMediaChecks(c, c.alias, true));
+        if (c.loras !== undefined) loraChecks.push({ token: c.alias, kind: normEditKind(c.kind) });
+      }
     }
     for (const u of updates) {
-      if (u && typeof u === "object") mediaChecks.push(...extractMediaChecks(u, u.id || u.alias || u.title, false));
+      if (u && typeof u === "object") {
+        mediaChecks.push(...extractMediaChecks(u, u.id || u.alias || u.title, false));
+        if (u.loras !== undefined) loraChecks.push({ token: u.id || u.alias || u.title, kind: normEditKind(u.kind || "") });
+      }
     }
 
     /* 拆分增强连接/断开（组线、wireId、强删固定线） */
@@ -1887,6 +2096,7 @@
       explodeBatch: rewriteArrTokens(p.explodeBatch),
       focusNodes: rewriteArrTokens(p.focusNodes),
       focusSuper: p.focusSuper !== undefined ? rewriteRefToken(String(p.focusSuper || ""), aliasToId) : undefined,
+      loraChecks,
     };
 
     if (creates.length) p.create = creates;
@@ -2188,6 +2398,116 @@
     };
 
     const postOps = (prep && prep.postOps) || {};
+
+    /* 0) Krea2 / MOSS Image LoRA 目录规范化校验 + 触发词补全 */
+    if (targetWf && Array.isArray(postOps.loraChecks) && postOps.loraChecks.length) {
+      let krea2Cat = null;
+      let mossCat = null;
+      for (const lc of postOps.loraChecks) {
+        const n = resolveNode(lc.token);
+        if (!n || !Array.isArray(n.loras) || !n.loras.length) continue;
+        let items = null;
+        if (n.kind === "krea2_gen" && window.api && typeof window.api.krea2ListLoras === "function") {
+          if (krea2Cat === null) {
+            try {
+              const r = await window.api.krea2ListLoras();
+              krea2Cat = Array.isArray(r) ? r : (r && (r.loras || r.items)) || [];
+            } catch (_) {
+              krea2Cat = [];
+            }
+          }
+          items = krea2Cat;
+        } else if (n.kind === "mossimage_gen" && window.api && typeof window.api.mossimageListLoras === "function") {
+          if (mossCat === null) {
+            try {
+              const r = await window.api.mossimageListLoras();
+              mossCat = Array.isArray(r) ? r : (r && (r.loras || r.items)) || [];
+            } catch (_) {
+              mossCat = [];
+            }
+          }
+          items = mossCat;
+        }
+        if (!items || !items.length) continue;
+        for (const l of n.loras) {
+          if (!l || !l.name) continue;
+          const q = String(l.name).trim().toLowerCase();
+          const hit = items.find(
+            (x) =>
+              x &&
+              (String(x.filename || "").toLowerCase() === q ||
+                String(x.name || "").toLowerCase() === q ||
+                String(x.id || "").toLowerCase() === q),
+          );
+          if (hit) {
+            if (hit.filename && l.name !== hit.filename) {
+              l.name = String(hit.filename);
+              mutated = true;
+            }
+            if (!l.triggerWords && hit.triggerWords) {
+              l.triggerWords = String(hit.triggerWords).trim();
+              mutated = true;
+            }
+            if (hit.installed === false) {
+              warnings.push("LoRA 未安装或未找到：" + l.name + '（可用 sections:["backends"] 查询已安装 LoRA）');
+            }
+          } else {
+            warnings.push("LoRA 未安装或未找到：" + l.name + '（可用 sections:["backends"] 查询已安装 LoRA）');
+          }
+        }
+      }
+    }
+
+    /* 0.5) ComfyUI 工作流节点若刚设置 workflowId 且尚未拉取 wfParams，则自动拉取 */
+    if (targetWf && Array.isArray(targetWf.nodes)) {
+      const comfyPluginByKind = {
+        video_gen: "minimax-h3",
+        flux3klein_gen: "flux3-klein-local",
+        qwenimage_gen: "qwen-image-local",
+        krea2_gen: "krea2-local",
+        mossimage_gen: "moss-image-local",
+        infinitetalk_gen: "infinitetalk-local",
+      };
+      for (const n of targetWf.nodes) {
+        if (!n || !String(n.workflowId || "").trim()) continue;
+        if (Array.isArray(n.wfParams) && n.wfParams.length) continue;
+        if (n.kind === "video_gen" && typeof loadVideoGenWfMeta === "function") {
+          try { await loadVideoGenWfMeta(n, n.workflowId, { onlyMissing: true }); } catch (_) {}
+        } else if (typeof loadComfyNodeWfMeta === "function" && typeof isComfyWorkflowNode === "function" && isComfyWorkflowNode(n)) {
+          try { await loadComfyNodeWfMeta(n, n.workflowId); } catch (_) {}
+        } else if (comfyPluginByKind[n.kind] && window.api && typeof window.api.comfyWfGet === "function") {
+          try {
+            const r = await window.api.comfyWfGet(comfyPluginByKind[n.kind], String(n.workflowId).trim());
+            if (r && r.ok) {
+              const rec = r.record || {};
+              const scan = r.scan || {};
+              n.wfMeta = {
+                id: String(rec.id || n.workflowId),
+                title: String(rec.title || n.workflowId),
+                format: String(rec.format || "api"),
+                group: String(rec.group || ""),
+                executable: rec.executable !== false,
+                candidates: Array.isArray(scan.candidates) ? scan.candidates : [],
+                outputs: Array.isArray(scan.outputs) ? scan.outputs : [],
+              };
+              n.wfParams = (Array.isArray(r.suggestedParams) ? r.suggestedParams : []).map((p) =>
+                Object.assign({ exposure: "port" }, p),
+              );
+              if (Array.isArray(scan.outputs) && scan.outputs.length) {
+                n.wfOutputs = scan.outputs.map((o, idx) => ({
+                  key: "out_" + idx,
+                  nodeId: String(o.nodeId || ""),
+                  kind: o.kind || (n.kind === "video_gen" || n.kind === "infinitetalk_gen" ? "video" : "image"),
+                  label: String(o.title || o.label || "输出 " + (idx + 1)),
+                  enabled: true,
+                }));
+              }
+              mutated = true;
+            }
+          } catch (_) {}
+        }
+      }
+    }
 
     /* 1) 媒体/文件存在性校验 + input_file 元数据/入库复制 + asset 绑定 + input_any autoConvert */
     if (targetWf && Array.isArray(postOps.mediaChecks) && postOps.mediaChecks.length) {

@@ -364,24 +364,22 @@ let _updateState = {
    false = 默认档：**静默安装**（不弹安装向导，也看不到任何窗口），装完自动重新打开 → 文案说「静默安装」；
    true  = 只有排障时（MTNODE_UPDATE_SILENT_INSTALL=0）才会出现的可见向导档 → 文案说「看安装窗口」。
    主进程不会自己重启：装完的提醒只说「点「重启并更新」」，一个字都不承诺自动重启。 */
-let _installWizard = false;
+let _installWizard = true;
 function noteInstallWizard(src) {
   if (src && typeof src.installWizard === "boolean") _installWizard = src.installWizard;
   return _installWizard;
 }
+function ubReadySub() {
+  return I18n.t("更新已下载完毕，点「重启并更新」即可直接安装并重开（不会自动打断工作）");
+}
 /** install 相位的副行文案：向导档 / 静默档各一句 */
 function ubInstallSub() {
   return _installWizard
-    ? I18n.t("正在安装：安装窗口里能看到进度，装完应用会自动重新打开")
+    ? I18n.t("正在启动安装程序：安装窗口里显示进度，装完应用会自动重新打开")
     : I18n.t("更新包已就绪，正在静默安装；应用会自动重新打开");
 }
-/* 已就绪那一档的副行文案（相位 staging / staged）：主进程下载完就**自动**接着后台静默安装，
-   所以 staged 现在表示「已经装进旁路目录、只等重启」，文案说「点重启即刻生效」，
-   同时明说「不会自己重启」；staging 表示后台正在静默装，可以继续用。 */
-function ubStageSub(phase) {
-  return phase === "staged"
-    ? I18n.t("更新已装好，点「重启并更新」即刻生效（不会自己重启）")
-    : I18n.t("后台静默安装中（可以继续用）");
+function ubStageSub() {
+  return ubReadySub();
 }
 /* 设置页（app-settings.js 的手动更新）与这里共用同一份判断，文案口径不许分叉 */
 window.isUpdateInstallWizard = () => _installWizard;
@@ -403,13 +401,11 @@ function paintAuthorUpdate() {
   const ver = s.latestVersion || s.version || "";
   /* 悬停文案也跟相位走（右下角版本号几种蓝法：下载中 / 后台静默安装 / 装好待重启） */
   const tip =
-    s.staged || s.readyToRestart
-      ? I18n.t("更新已装好，点「重启并更新」即刻生效（不会自己重启）") + " · " + base
-      : s.staging
-        ? I18n.t("后台静默安装中（可以继续用）") + " · " + base
-        : s.downloading
-          ? I18n.t("正在下载更新…") + " · " + base
-          : (ver ? I18n.t("发现新版本 v") + ver : I18n.t("发现新版本")) + " · " + base;
+    s.readyToRestart
+      ? I18n.t("更新已下载完毕，点「重启并更新」直接安装") + " · " + base
+      : s.downloading
+        ? I18n.t("正在下载更新…") + " · " + base
+        : (ver ? I18n.t("发现新版本 v") + ver : I18n.t("发现新版本")) + " · " + base;
   el.setAttribute("title", tip);
   el.setAttribute("aria-label", tip);
 }
@@ -468,32 +464,17 @@ function paintUpdateBtn(st) {
     /* 四档：已装好待重启（等用户点「重启并更新」）→ 后台静默安装中 → 下载中 → 只有新版可下。
        顶点是「下一步要你点」：只差重启时说「点「重启并更新」即刻生效，不会自己重启」；
        后台装 / 下载这两档说清「装好会提示你重启，现在不用退出」。 */
-    if (staged) {
-      btn.title = I18n.t(
-        "已装好，点「重启并更新」即刻生效；点「暂不安装」也不影响，下次点按钮继续",
-      );
-      if (txt) txt.textContent = I18n.t("重启并更新");
-      btn.classList.remove("busy");
-      btn.classList.add("ready");
-    } else if (staging) {
-      btn.title = I18n.t(
-        "正在后台静默安装（可以继续用）：装好会提示你重启，现在不用退出",
-      );
-      if (txt) txt.textContent = I18n.t("后台安装");
-      btn.classList.add("busy");
-      btn.classList.remove("ready");
-    } else if (ready && !busy) {
-      /* 已下载但没预上（这台机器做不了旁路预装）：点下去才装 —— 这一点必须写在悬停说明里 */
+    if (ready && !busy) {
       btn.title = _installWizard
-        ? I18n.t("已下载，点「重启并更新」才会安装（装的时候弹出安装向导，窗口里显示进度，装完自动重新打开）")
-        : I18n.t("已下载，点「重启并更新」才会静默安装（不弹窗口，装完自动重新打开）");
+        ? I18n.t("已下载，点「重启并更新」直接启动安装程序（自动跳页仅显示进度，装完自动重新打开）")
+        : I18n.t("已下载，点「重启并更新」安装并重开");
       if (txt) txt.textContent = I18n.t("重启并更新");
       btn.classList.remove("busy");
       btn.classList.add("ready");
     } else {
       btn.title = busy
         ? I18n.t("正在下载更新…")
-        : I18n.t("发现新版本 v") + ver + I18n.t("：会自动在后台下载并静默安装，装好提示你重启");
+        : I18n.t("发现新版本 v") + ver + I18n.t("：点击下载更新包，下载完成后点「重启并更新」直接安装");
       if (txt)
         txt.textContent = busy
           ? I18n.t("下载中")
@@ -559,12 +540,11 @@ function paintUpdateBanner(opt) {
   const phase = o.phase || _ubPhase || "download";
   _ubPhase = phase;
   if (o.pct != null) _ubPct = Math.max(0, Math.min(100, Number(o.pct) || 0));
-  const stagedHere = phase === "staged";
+  const readyHere = phase === "ready" || phase === "staged";
   box.hidden = false;
-  /* installing = 脉动（装 / 正在准备，没有可读百分比）；staged = 已就绪（静态满格 + 动作按钮） */
-  box.classList.toggle("installing", phase === "install" || phase === "staging");
+  box.classList.toggle("installing", phase === "install");
   box.classList.toggle("error", phase === "error");
-  box.classList.toggle("staged", stagedHere);
+  box.classList.toggle("staged", readyHere);
   const titleEl = $("#ubTitle");
   const pctEl = $("#ubPct");
   const fillEl = $("#ubFill");
@@ -572,17 +552,15 @@ function paintUpdateBanner(opt) {
   const actsEl = $("#ubActs");
   const ver = o.version || (_updateInfo && _updateInfo.version) || "";
   if (titleEl) {
-    /* 已就绪那一档标题不再说「正在更新」（它已经在等了），其余照旧 */
     titleEl.textContent =
-      (stagedHere ? I18n.t("更新已就绪") : I18n.t("正在更新 MTNode")) +
+      (readyHere ? I18n.t("更新已下载") : I18n.t("正在更新 MTNode")) +
       (ver ? " v" + ver : "");
   }
   if (fillEl) {
     fillEl.style.width =
       phase === "install" ||
       phase === "error" ||
-      phase === "staging" ||
-      stagedHere
+      readyHere
         ? "100%"
         : _ubPct + "%";
   }
@@ -592,33 +570,26 @@ function paintUpdateBanner(opt) {
         ? I18n.t("安装中")
         : phase === "error"
           ? I18n.t("失败")
-          : stagedHere
-            ? I18n.t("已就绪")
-            : phase === "staging"
-              ? I18n.t("后台安装")
-              : Math.round(_ubPct) + "%";
+          : readyHere
+            ? I18n.t("待安装")
+            : Math.round(_ubPct) + "%";
   }
   if (subEl) {
     subEl.textContent =
-      o.sub || (stagedHere || phase === "staging" ? ubStageSub(phase) : "");
+      o.sub || (readyHere ? ubReadySub() : "");
   }
-  /* 「重启并更新」只在已就绪那一档出现（其余相位不给人点空按钮的机会） */
-  if (actsEl) actsEl.hidden = !stagedHere;
+  if (actsEl) actsEl.hidden = !readyHere;
   const applyBtn = $("#ubApply");
-  if (applyBtn && stagedHere) {
+  if (applyBtn && readyHere) {
     const applyTip = I18n.t(
-      "已装好，点「重启并更新」即刻生效；点「暂不安装」也不影响，下次点按钮继续",
+      "直接启动安装程序覆盖安装，装完自动重新打开；点「暂不安装」会保留更新包，下次点按钮继续",
     );
     applyBtn.title = applyTip;
     applyBtn.setAttribute("aria-label", I18n.t("重启并更新"));
   }
-  /* ✕（暂不安装）的悬停说明也跟相位走：只说包留着、下次再点，不提退出应用时怎样 */
   const closeBtn = $("#ubClose");
   if (closeBtn) {
-    const laterTip =
-      stagedHere || phase === "staging"
-        ? I18n.t("暂不安装：已下载的包会保留，下次点按钮继续")
-        : I18n.t("暂不安装（已下载的包会保留，下次点按钮继续）");
+    const laterTip = I18n.t("暂不安装（已下载的包会保留，下次点按钮继续）");
     closeBtn.title = laterTip;
     closeBtn.setAttribute("aria-label", laterTip);
   }
@@ -705,29 +676,15 @@ async function ubApplyNow() {
     }
     if (!r || r.ok === false) {
       const err = (r && r.error) || "";
-      const why =
-        err === "staging"
-          ? I18n.t("还在后台准备更新，稍等片刻再试")
-          : err || I18n.t("未知错误");
-      toast(I18n.t("还没能重启更新：") + why + I18n.t("；可以再点一次"), "err");
+      toast(I18n.t("还没能启动更新安装：") + (err || I18n.t("未知错误")) + I18n.t("；可以再点一次"), "err");
       return;
     }
     const ver = (r && r.version) || (_updateInfo && _updateInfo.version) || "";
-    if (r.staged) {
-      /* 旁路已铺好：用户点的是「重启并更新」，接着走交换那一步 */
-      await ubRestartNow();
-      return;
-    }
-    if (r.quitting) {
-      /* 这一档 update:install 直接把它交回交换器了（旁路已就绪）：应用马上退出 */
-      if (apply) apply.textContent = I18n.t("正在重启…");
-      return;
-    }
-    /* 其余收场都是「用户这一次点击批准的就地覆盖安装」（默认静默，不弹窗口），进度条留在安装相位 */
+    if (typeof r.installWizard === "boolean") _installWizard = r.installWizard;
     paintUpdateBanner({ phase: "install", version: ver, sub: ubInstallSub() });
   } catch (e) {
     toast(
-      I18n.t("还没能重启更新：") +
+      I18n.t("还没能启动更新安装：") +
         ((e && e.message) || String(e)) +
         I18n.t("；可以再点一次"),
       "err",
@@ -803,17 +760,8 @@ async function runUpdateAction() {
     );
     return;
   }
-  /* 已预装就绪：这一档只差「换上去」，走 update:restartToApply（交换器在退出瞬间换）
-     —— 不必再打一次 install；已下载（还没预装）才交 ubApplyNow 去装 */
-  if (_updateState.staged || _updateState.readyToRestart) {
-    /* 用户又点了一次按钮：上一轮「暂不安装」不再挡进度条 */
-    _ubDismissed = false;
-  }
-  if (_updateState.staged) {
-    await ubRestartNow();
-    return;
-  }
   if (_updateState.readyToRestart) {
+    _ubDismissed = false;
     await ubApplyNow();
     return;
   }
@@ -847,32 +795,19 @@ async function runUpdateAction() {
       _updateState.available = true;
       paintAuthorUpdate();
       toast(I18n.t("开始下载更新（差分包）…"), "ok");
-    } else if (r && (r.staged || r.staging)) {
-      /* 旁路预装两档回执（staged = 已就绪待重启 / staging = 后台准备中）：
-         不自动安装、不自动退出，把对应相位摆出来；这两档一个字都不提安装向导 */
+    } else if (r && r.readyToRestart) {
       _ubDismissed = false;
       const v = (r && r.version) || (_updateInfo && _updateInfo.version) || "";
       paintUpdateBtn({
         available: true,
         readyToRestart: true,
-        staged: !!r.staged,
-        staging: !r.staged,
         version: v,
         downloading: false,
       });
-      paintUpdateBanner({ phase: r.staged ? "staged" : "staging", version: v });
-    } else if (r && r.readyToRestart) {
-      /* 已经下好了：停住。进度条给「重启并更新」那一颗，说清「点它才会安装」 */
-      _ubDismissed = false;
-      paintUpdateBtn({
-        available: true,
-        readyToRestart: true,
-        version: (r && r.version) || (_updateInfo && _updateInfo.version) || "",
-        downloading: false,
-      });
       paintUpdateBanner({
-        phase: "staged",
-        version: (r && r.version) || (_updateInfo && _updateInfo.version) || "",
+        phase: "ready",
+        version: v,
+        sub: ubReadySub(),
       });
     }
   } catch (e) {
@@ -924,12 +859,10 @@ function bindUpdateEvents(btn) {
             pct,
             sub:
               parts.join(" · ") ||
-              I18n.t("正在下载更新包…（下载完会自动后台静默安装，装好提示你重启）"),
+              I18n.t("正在下载更新包…（下载完后可随时点「重启并更新」直接安装）"),
           });
         }
       } else if (channel === "update:installing") {
-        /* 用户点过「重启并更新」、主进程正在装：进度条走满并脉动，
-           按 installWizard 说清「看安装窗口」还是「静默装」 */
         if (!_ubDismissed) {
           paintUpdateBanner({
             phase: "install",
@@ -938,10 +871,8 @@ function bindUpdateEvents(btn) {
           });
         }
       } else if (channel === "update:downloaded") {
-        /* 下载完**不停**：主进程立刻接着后台静默安装（装到旁路目录，应用照常用）。
-           这里只把进度条切到「后台安装」那一档，并说清「装好会提示你重启、不会自己重启」 */
         toast(
-          I18n.t("更新已下载完毕：正在后台静默安装，装好后提示你重启（不会自己重启）"),
+          I18n.t("更新已下载完毕：点「重启并更新」直接安装（不会自动打断工作）"),
           "ok",
         );
         const ver = (data && data.version) || (_updateInfo && _updateInfo.version);
@@ -952,37 +883,25 @@ function bindUpdateEvents(btn) {
           downloading: false,
         });
         if (!_ubDismissed) {
-          paintUpdateBanner({ phase: "staging", version: ver });
+          paintUpdateBanner({ phase: "ready", version: ver, sub: ubReadySub() });
         }
       } else if (channel === "update:readyToRestart") {
-        /* 主进程两条路都发这一条：auto:true = 后台静默安装完成、**整条链上唯一的提醒**
-           （系统通知同时由主进程发，窗口在托盘里也看得见）；否则是「暂不安装」的回执。
-           两种情况都只同步状态 + 说「点重启即刻生效」，绝不承诺自动重启。 */
         paintUpdateBtn({
           available: true,
           readyToRestart: true,
-          staged: !!(data && data.staged),
-          staging: !!(data && data.staging && !(data && data.staged)),
           version: (data && data.version) || (_updateInfo && _updateInfo.version),
           downloading: false,
         });
         if (data && data.auto) {
           const av = (data && data.version) || (_updateInfo && _updateInfo.version) || "";
-          if (data.staged) {
-            _ubDismissed = false;
-            toast(
-              I18n.t("更新已装好") +
-                (av ? " v" + av : "") +
-                I18n.t("：点「重启并更新」即刻生效（不会自己重启）"),
-              "ok",
-            );
-            paintUpdateBanner({ phase: "staged", version: av });
-          } else {
-            toast(
-              I18n.t("更新已下载：这台机器装不了后台预装，点「重启并更新」会静默安装并重启"),
-              "ok",
-            );
-          }
+          _ubDismissed = false;
+          toast(
+            I18n.t("更新已下载完毕") +
+              (av ? " v" + av : "") +
+              I18n.t("：点「重启并更新」直接安装"),
+            "ok",
+          );
+          paintUpdateBanner({ phase: "ready", version: av, sub: ubReadySub() });
         }
       } else if (channel === "update:error") {
         btn.classList.remove("busy");
@@ -998,36 +917,26 @@ function bindUpdateEvents(btn) {
         _ubHideTimer = setTimeout(() => paintUpdateBanner({ hide: true }), 6000);
       } else if (channel === "update:status") {
         paintUpdateBtn(data);
-        /* 进度条按状态跟着相位走（窗口重载 / 迟到订阅 / 旁路预装的两档靠这里摆位）：
-           已预装 > 后台准备 > 用户批准后的安装中 > 已下载待你点 > （还没有相位时）下载中。
-           用户点过「暂不安装」就不再把进度条摆回来，顶栏那颗按钮仍留在对应档位上。 */
         if (_ubDismissed || !data) return;
-        const ver = data.stageVersion || data.version || "";
-        if (data.staged) {
-          paintUpdateBanner({ phase: "staged", version: ver });
-        } else if (data.staging) {
-          paintUpdateBanner({ phase: "staging", version: ver });
-        } else if (data.installing) {
-          /* 用户点过「重启并更新」、就地安装在跑：留在安装相位（装完应用自动重开） */
+        const ver = data.version || "";
+        if (data.installing) {
           paintUpdateBanner({
             phase: "install",
             version: data.version,
             sub: ubInstallSub(),
           });
         } else if (data.readyToRestart || data.downloaded) {
-          /* 已下载 / 已装好就停在「已就绪」档：等用户点「重启并更新」。
-             副行按主进程状态分两句（装好了 / 只是下好了），别把「还没装」说成「装好了」 */
           paintUpdateBanner({
-            phase: "staged",
+            phase: "ready",
             version: ver,
-            sub: I18n.t("已下载，点「重启并更新」会静默安装并重启（不弹窗口）"),
+            sub: ubReadySub(),
           });
         } else if (!_ubPhase && data.downloading) {
           paintUpdateBanner({
             phase: "download",
             pct: 0,
             version: data.version,
-            sub: I18n.t("正在下载更新包…（下载完会自动后台静默安装，装好提示你重启）"),
+            sub: I18n.t("正在下载更新包…（下载完后可随时点「重启并更新」直接安装）"),
           });
         }
       }
@@ -1038,35 +947,25 @@ function bindUpdateEvents(btn) {
     .then((st) => {
       paintUpdateBtn(st);
       if (!st) return;
-      /* 窗口重载时更新可能已在下载 / 已下载 / 已预装好：按状态把进度条摆回正确档位 */
-      const ver = st.stageVersion || st.version || "";
-      if (st.staged) {
-        paintUpdateBanner({ phase: "staged", version: ver });
-      } else if (st.staging) {
-        paintUpdateBanner({ phase: "staging", version: ver });
-      } else if (st.installing) {
+      const ver = st.version || "";
+      if (st.installing) {
         paintUpdateBanner({
           phase: "install",
           version: st.version,
           sub: ubInstallSub(),
         });
       } else if (st.readyToRestart || st.downloaded) {
-        /* 已下载 / 已装好：停在「已就绪」档，等用户点「重启并更新」。
-           副行按主进程的真实状态分两句：装好了说「点重启即刻生效」；只是下好了（这台机器做不了
-           后台预装）就明说「点重启会静默安装并重启」—— 不许把「还没装」说成「装好了」。 */
         paintUpdateBanner({
-          phase: "staged",
+          phase: "ready",
           version: ver,
-          sub: st.staged
-            ? ubStageSub("staged")
-            : I18n.t("已下载，点「重启并更新」会静默安装并重启（不弹窗口）"),
+          sub: ubReadySub(),
         });
       } else if (st.downloading) {
         paintUpdateBanner({
           phase: "download",
           pct: 0,
           version: st.version,
-          sub: I18n.t("正在下载更新包…（下载完会自动后台静默安装，装好提示你重启）"),
+          sub: I18n.t("正在下载更新包…（下载完后可随时点「重启并更新」直接安装）"),
         });
       }
     })

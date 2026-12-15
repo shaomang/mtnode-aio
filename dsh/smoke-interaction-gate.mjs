@@ -201,7 +201,7 @@ function fakeRuntime(command, args, options) {
       if (!m || typeof m.method !== 'string') continue
       if (m.method === 'initialize') {
         reply(m.id, { serverInfo: { name: 'smoke-fake-runtime', version: '0.0.0' } })
-      } else if (m.method === 'session/prompt') {
+      } else if (m.method === 'session/prompt' || m.method === 'session/query') {
         const first = (m.params.contentBlocks || [])[0] || {}
         const p = {
           sessionId: String(m.params.sessionId || ''),
@@ -209,7 +209,7 @@ function fakeRuntime(command, args, options) {
           text: String(first.text || ''),
         }
         prompts.push(p)
-        reply(m.id, { messageId: p.messageId })
+        reply(m.id, m.method === 'session/query' ? { kind: 'prompt', messageId: p.messageId } : { messageId: p.messageId })
         /* 预热轮立刻收束(否则要白等网关 15s 预热超时);真实轮挂在途,把窗口留给断言 */
         if (p.text === WARM_TEXT) goIdle(p)
       } else if (m.method === 'shutdown') {

@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updatedAt": "2026-09-10T03:15:24.690Z",
+  "updatedAt": "2026-12-15T16:02:53.072Z",
   "plugins": [
     {
       "id": "bongochat",
@@ -254,6 +254,23 @@
       "subtitle": {
         "zh": "本地 MOSS Image 出图（OpenMOSS 5B 单流 DiT + Qwen3.5-9B · SFT INT8 默认 / Hires+TSR 二阶段精修 / Pro-TSR 电影排版 / Edit r64 修图）：独立 ComfyUI（默认 8194）跑原生节点（CLIPLoader type=moss_image / SkipLayerGuidanceDiTSimple / TemporalScoreRescaling / SamplerER_SDE / TextEncodeMOSSImageEdit），内置「LoRA 库」与多 LoRA 堆叠（≤5 个）+ 7 套高审美预设 + 中英文字直出，同时全面接入算力共享平台。权重走 ModelScope → hf-mirror。需 NVIDIA 显卡（建议 ≥12G 显存），预留 ≥35GB 磁盘。移除插件不删已装项目与产物。",
         "en": "Local MOSS Image generation (OpenMOSS 5B DiT + Qwen3.5-9B · SFT INT8 default / Two-pass Hires + TSR / Pro-TSR cinematic layout / Edit r64) on an isolated ComfyUI (port 8194) using native nodes, built-in LoRA Library & multi-LoRA stacking (≤5), 7 curated presets, bilingual typography rendering, and Compute Sharing support. Weights pull from ModelScope then hf-mirror. Needs an NVIDIA GPU (≥12GB VRAM recommended) and ≥35GB free disk. Removing the plugin keeps your install and outputs."
+      }
+    },
+    {
+      "id": "image-upscale-local",
+      "kind": "imageupscale",
+      "handler": "imageupscale",
+      "order": 48,
+      "version": "1.0.0",
+      "minAppVersion": "1.8.0",
+      "icon": "image-upscale-local.png",
+      "title": {
+        "zh": "SeedVR2 图像超分辨率",
+        "en": "SeedVR2 Image Super-Resolution"
+      },
+      "subtitle": {
+        "zh": "本地 ByteDance SeedVR2 SOTA 单图超分辨率插件（3B INT8 默认 3.3GB / 可选 7B Sharp INT8 · 单步扩散直出最高 4K 3840×2160 / 4096px）：独立 ComfyUI（默认 8193）跑官方原生 SeedVR2 节点，权重优先从 ModelScope 国内直连下载并回退 hf-mirror。画布提供「超分辨率节点」，默认接入算力共享平台。需 NVIDIA 显卡（建议 ≥8G 显存），预留 ≥18GB 磁盘。移除插件不删已装项目与产物。",
+        "en": "Local ByteDance SeedVR2 SOTA single-image super-resolution (3B INT8 3.3GB default / optional 7B Sharp INT8 · one-step diffusion up to 4K 3840×2160 / 4096px) on an isolated ComfyUI (port 8193) using native SeedVR2 nodes, pulling weights from ModelScope with hf-mirror fallback. Adds the canvas Super-Resolution node with Compute Sharing enabled by default. Needs an NVIDIA GPU (≥8GB VRAM recommended) and ≥18GB free disk. Removing the plugin keeps your install and outputs."
       }
     }
   ]

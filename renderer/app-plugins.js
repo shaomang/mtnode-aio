@@ -1040,6 +1040,8 @@ const BACKEND_PLUGIN_SPECS = {
   krea2: { key: "krea2", api: "krea2", hasService: true, update: false },
   /* MOSS Image（kind mossimage，id moss-image-local）：多 LoRA + 四档工作流，独立 ComfyUI（8194）。 */
   mossimage: { key: "mossimage", api: "mossimage", hasService: true, update: false },
+  /* SeedVR2 图像超分辨率（kind imageupscale，id image-upscale-local）：单图超分至 4K，独立 ComfyUI（8193）。 */
+  imageupscale: { key: "imageupscale", api: "imageupscale", hasService: true, update: false },
   /* MOSS-Music 本地音乐理解（kind mossmusic，id moss-music）：权重只发一版，不做
      「检查更新」—— 卡片 = 安装 / 重装 + 启用 / 停用 + 控制台（后端 8790）。 */
   mossmusic: { key: "mossmusic", api: "mossmusic", hasService: true, update: false },
@@ -1101,6 +1103,8 @@ const BACKEND_INSTALL_IDS = {
   krea2: "krea2-local",
   /* MOSS Image：目录 id 与卡片 kind 不同名 */
   mossimage: "moss-image-local",
+  /* SeedVR2 图像超分辨率：目录 id 与卡片 kind 不同名 */
+  imageupscale: "image-upscale-local",
   /* MOSS-Music：安装窗里的插件 id 就是它的目录 id */
   mossmusic: "moss-music",
   remotion: "remotion",
@@ -1412,6 +1416,12 @@ async function refreshKrea2PluginCard(root) {
 async function refreshMossImagePluginCard(root) {
   return refreshBackendPluginCard(root, BACKEND_PLUGIN_SPECS.mossimage, {
     installLabel: (st) => (st.installed ? I18n.t("补装要件 / LoRA") : I18n.t("安装（国内镜像）")),
+  });
+}
+
+async function refreshImageUpscalePluginCard(root) {
+  return refreshBackendPluginCard(root, BACKEND_PLUGIN_SPECS.imageupscale, {
+    installLabel: (st) => (st.installed ? I18n.t("补装要件") : I18n.t("安装（国内镜像）")),
   });
 }
 
@@ -2045,6 +2055,7 @@ function repaintPluginCard(card, item) {
     qwenimage: refreshQwenImagePluginCard,
     krea2: refreshKrea2PluginCard,
     mossimage: refreshMossImagePluginCard,
+    imageupscale: refreshImageUpscalePluginCard,
     mossmusic: refreshMossMusicPluginCard,
     paseo: refreshPaseoPluginCard,
     blender: refreshBlenderPluginCard,
@@ -2455,6 +2466,12 @@ async function openAppPluginsDialog() {
         offs.push(window.api.onMossImageConsoleChanged(() => refreshMossImagePluginCard(card)));
       }
       refreshMossImagePluginCard(card);
+    } else if (item.kind === "imageupscale" || item.handler === "imageupscale") {
+      /* SeedVR2 图像超分辨率：控制台开 / 关、启停后端都会广播 consoleChanged，卡片据它重画 */
+      if (window.api && window.api.onImageUpscaleConsoleChanged) {
+        offs.push(window.api.onImageUpscaleConsoleChanged(() => refreshImageUpscalePluginCard(card)));
+      }
+      refreshImageUpscalePluginCard(card);
     } else if (item.kind === "mossmusic" || item.handler === "mossmusic") {
       /* MOSS-Music：控制台开 / 关、启停后端都会广播 consoleChanged，卡片据它重画 */
       offs.push(...bindMossMusicProgress(card));

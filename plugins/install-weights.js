@@ -231,6 +231,26 @@ const WEIGHTS_SPECS = {
       },
     ],
   },
+  /* SeedVR2 图像超分辨率：ComfyUI\models 下 diffusion_models 与 vae 两个子目录 */
+  "image-upscale-local": {
+    label: "SeedVR2 图像超分辨率（ComfyUI）权重",
+    slots: [
+      {
+        id: "diffusion_models",
+        label: "扩散模型（seedvr2_3b_int8_convrot / 7b_sharp_int8）",
+        rel: ["ComfyUI", "models", "diffusion_models"],
+        accepts: ["diffusion_models"],
+        fileRe: [/^seedvr2_.*\.safetensors$/i],
+      },
+      {
+        id: "vae",
+        label: "EMA VAE（seedvr2_ema_vae_fp16.safetensors）",
+        rel: ["ComfyUI", "models", "vae"],
+        accepts: ["vae"],
+        fileRe: [/^(seedvr2_)?ema_vae_fp16\.safetensors$/i],
+      },
+    ],
+  },
   "breeze-tts-local": {
     label: "Breeze TTS 2 权重",
     slots: [

@@ -117,6 +117,9 @@ function createShowcaseCache(opts = {}) {
       maxUploadKBps: Math.max(0, Number(parsed && parsed.maxUploadKBps) || 0),
       superSeeder: !!(parsed && parsed.superSeeder),
       autoSeed: parsed && parsed.autoSeed !== undefined ? !!parsed.autoSeed : true,
+      dismissedHashes: Array.isArray(parsed && parsed.dismissedHashes)
+        ? parsed.dismissedHashes.filter((h) => isValidSha256(h)).slice(-500)
+        : [],
       blobs: (parsed && parsed.blobs && typeof parsed.blobs === "object") ? parsed.blobs : {},
     };
     return index;
@@ -253,11 +256,15 @@ function createShowcaseCache(opts = {}) {
       name: String(meta.name || (prev && prev.name) || expected),
       mime,
       ext,
+      origin: (prev && prev.origin === "upload") ? "upload" : "download",
       pinned: !!(meta.pinned || (prev && prev.pinned)),
       itemId: String(meta.itemId || (prev && prev.itemId) || ""),
       createdAt: (prev && prev.createdAt) || now,
       lastAccessAt: now,
     };
+    if (Array.isArray(idx.dismissedHashes) && idx.dismissedHashes.includes(expected)) {
+      idx.dismissedHashes = idx.dismissedHashes.filter((x) => x !== expected);
+    }
     saveIndex();
     const evicted = evictIfNeeded();
     return { sha256, size, path: finalPath, evicted };
@@ -282,6 +289,7 @@ function createShowcaseCache(opts = {}) {
       name,
       mime,
       ext,
+      origin: meta.origin || (meta.pinned === false ? "download" : "upload"),
       pinned: meta.pinned !== undefined ? !!meta.pinned : (prev ? !!prev.pinned : true),
       itemId: String(meta.itemId || (prev && prev.itemId) || ""),
       createdAt: (prev && prev.createdAt) || now,
@@ -443,6 +451,68 @@ function createShowcaseCache(opts = {}) {
     return { removed, stats: getStats() };
   }
 
+  function getBlobInfo(sha256) {
+    const h = String(sha256 || "").trim().toLowerCase();
+    if (!isValidSha256(h)) return null;
+    const idx = loadIndex();
+    const bp = blobPathFor(h);
+    const exists = !!(bp && fs.existsSync(bp));
+    if (!exists) return null;
+    const info = idx.blobs[h] || null;
+    let size = Number(info && info.size) || 0;
+    if (!size) {
+      try { size = fs.statSync(bp).size || 0; } catch {}
+    }
+    const pinned = !!(info && info.pinned);
+    const origin = (info && info.origin) ? info.origin : (pinned ? "upload" : "download");
+    return { exists: true, path: bp, size, pinned, origin };
+  }
+
+  function isDismissed(sha256) {
+    const h = String(sha256 || "").trim().toLowerCase();
+    if (!isValidSha256(h)) return false;
+    const idx = loadIndex();
+    return Array.isArray(idx.dismissedHashes) && idx.dismissedHashes.includes(h);
+  }
+
+  function removeBlobs(hashes, optsRemove = {}) {
+    const skipOwnUpload = optsRemove.skipOwnUpload !== false;
+    const idx = loadIndex();
+    if (!Array.isArray(idx.dismissedHashes)) idx.dismissedHashes = [];
+    const list = Array.isArray(hashes) ? hashes : [hashes];
+    const removed = [];
+    let changed = false;
+    for (const rawH of list) {
+      const h = String(rawH || "").trim().toLowerCase();
+      if (!isValidSha256(h)) continue;
+      const info = idx.blobs[h];
+      const inferredOrigin = (info && info.origin) ? info.origin : (info && info.pinned ? "upload" : "download");
+      if (skipOwnUpload && info && inferredOrigin === "upload") continue;
+      const bp = blobPathFor(h);
+      if (bp && fs.existsSync(bp)) {
+        try {
+          fs.rmSync(bp, { force: true, maxRetries: 3, retryDelay: 40 });
+        } catch {
+          try { fs.unlinkSync(bp); } catch {}
+        }
+      }
+      if (idx.blobs[h]) {
+        delete idx.blobs[h];
+        changed = true;
+      }
+      if (!idx.dismissedHashes.includes(h)) {
+        idx.dismissedHashes.push(h);
+        if (idx.dismissedHashes.length > 500) {
+          idx.dismissedHashes = idx.dismissedHashes.slice(-500);
+        }
+        changed = true;
+      }
+      removed.push(h);
+    }
+    if (changed) saveIndex();
+    return { removed, stats: getStats() };
+  }
+
   function sweepTmp() {
     try {
       if (!fs.existsSync(tmpDir())) return;
@@ -456,8 +526,11 @@ function createShowcaseCache(opts = {}) {
     getStats,
     setConfig,
     clearCache,
+    removeBlobs,
     hasBlob,
     getBlobPath,
+    getBlobInfo,
+    isDismissed,
     blobPathFor,
     listHashes,
     commitTempBlob,

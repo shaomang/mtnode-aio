@@ -33,6 +33,14 @@ const MIME_BY_EXT = {
   webp: "image/webp",
 };
 
+export function calcAuthorScore(stat) {
+  const s = stat && typeof stat === "object" ? stat : {};
+  const count = Math.max(0, Number(s.count) || 0);
+  const likes = Math.max(0, Number(s.likes) || 0);
+  const views = Math.max(0, Number(s.views) || 0);
+  return Math.round((count * 10 + likes * 5 + views * 0.2) * 10) / 10;
+}
+
 function sendJson(res, status, obj) {
   const body = JSON.stringify(obj);
   res.writeHead(status, {
@@ -323,6 +331,7 @@ export function createShowcase(opts = {}) {
       const nodes = {};
       const workflows = {}; // `${nodeKind}::${workflowKey}` -> { nodeKind, workflowKey, workflowLabel, count }
       const tagMap = new Map(); // lower -> { count, variants: Map<string, number> }
+      const authorMap = new Map(); // authorId -> { authorId, authorName, count, likes, views, latestAt }
       for (const it of items) {
         if (!it) continue;
         if (CATEGORY_SET.has(it.category)) categories[it.category]++;
@@ -355,6 +364,22 @@ export function createShowcase(opts = {}) {
             entry.variants.set(label, (entry.variants.get(label) || 0) + 1);
           }
         }
+        const aid = String(it.authorId || "").trim();
+        if (aid) {
+          const aname = String(it.authorName || "").trim() || "匿名";
+          const ts = Number(it.updatedAt) || Number(it.createdAt) || 0;
+          let ae = authorMap.get(aid);
+          if (!ae) {
+            ae = { authorId: aid, authorName: aname, count: 0, likes: 0, views: 0, latestAt: ts };
+            authorMap.set(aid, ae);
+          } else if (ts >= ae.latestAt && aname) {
+            ae.authorName = aname;
+            ae.latestAt = ts;
+          }
+          ae.count++;
+          ae.likes += Array.isArray(it.likes) ? it.likes.length : 0;
+          ae.views += Math.max(0, Number(it.views) || 0);
+        }
       }
       const tags = [];
       for (const entry of tagMap.values()) {
@@ -369,6 +394,26 @@ export function createShowcase(opts = {}) {
         if (bestTag) tags.push({ tag: bestTag, count: entry.count });
       }
       tags.sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag, "zh-Hans-CN"));
+
+      const authors = [];
+      for (const ae of authorMap.values()) {
+        authors.push({
+          authorId: ae.authorId,
+          authorName: ae.authorName,
+          count: ae.count,
+          likes: ae.likes,
+          views: ae.views,
+          score: calcAuthorScore(ae),
+        });
+      }
+      authors.sort((a, b) =>
+        b.score - a.score ||
+        b.likes - a.likes ||
+        b.count - a.count ||
+        b.views - a.views ||
+        a.authorName.localeCompare(b.authorName, "zh-Hans-CN"),
+      );
+
       sendJson(res, 200, {
         ok: true,
         total: items.length,
@@ -376,6 +421,7 @@ export function createShowcase(opts = {}) {
         nodes,
         workflows: Object.values(workflows),
         tags,
+        authors,
       });
       return true;
     }

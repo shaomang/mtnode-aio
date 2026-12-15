@@ -2493,6 +2493,21 @@ function dshPausedResumeDirective() {
   );
 }
 
+/* 429 / 主动终止等中断后点「继续」的指令：与暂停续跑同一口径（沿用那条 dsh 会话、绝不复述任务），
+   告知模型上一轮中途中断，从中断处接着往下做。 */
+function dshInterruptedResumeDirective(info) {
+  const outcome = info && info.outcome ? String(info.outcome) : "";
+  const err = info && info.err ? String(info.err).replace(/\s+/g, " ").trim() : "";
+  const brief = err.length > 160 ? err.slice(0, 160) + "…" : err;
+  const head =
+    outcome === "cancelled"
+      ? I18n.t("【继续】上一轮回答在中途被手动终止，现在恢复继续。")
+      : I18n.t("【继续】上一轮回答在中途因异常中断") +
+        (brief ? "（" + brief + "）" : "") +
+        I18n.t("，现在恢复继续。");
+  return head + "\n" + dshResumeInstruction();
+}
+
 /* 网关说「这个会话在本机不可续跑」？（会话文件被清理 / id 不属于这台机器） */
 function dshResumeUnavailable(msg) {
   return DSH_RESUME_UNAVAILABLE.test(String(msg || ""));
@@ -3167,6 +3182,10 @@ function dshRunTask(input, opts) {
     ixDropEndedCards(runKey);
   } catch (_) {}
   let tries = 0;
+  /* 调用方（中断续跑 / 暂停继续）显式带来的 resumeSession / autoResumeSession：若首次就撞
+     RESUME_UNAVAILABLE 或 id collision，立即切回完整 fallbackInput + fallbackSystemPrompt 整轮重发（不占 5 次预算）。 */
+  const callerSid = String(opts.resumeSession || opts.autoResumeSession || "").trim();
+  let callerResumeDropped = false;
   /* 已累计正文：包一层 onEvent 把各轮的 text 增量攒下来 —— 续跑那一轮拿它当
      seedText，所以 dshRunOnce 返回的仍是「前半 + 续写后半」的整轮完整正文 */
   let carried = "";
@@ -3254,6 +3273,33 @@ function dshRunTask(input, opts) {
         throw isCancelishError(msg) || /终止|中止/.test(msg)
           ? err
           : new Error(I18n.t("已手动终止"));
+      }
+      if (
+        callerSid &&
+        !sid &&
+        !callerResumeDropped &&
+        (dshResumeUnavailable(msg) || dshResumeCollision(msg))
+      ) {
+        callerResumeDropped = true;
+        if (opts.fallbackInput != null) input = opts.fallbackInput;
+        if (opts.fallbackSystemPrompt != null)
+          baseOpts.systemPrompt = opts.fallbackSystemPrompt;
+        delete baseOpts.resumeSession;
+        delete baseOpts.autoResumeSession;
+        delete baseOpts.resumeSessionSig;
+        delete baseOpts.resumeInput;
+        if (S._runSession) delete S._runSession[runKey];
+        notifyRetry(baseOpts, msg, 0, 0, null);
+        try {
+          toast(
+            I18n.t("该会话已不可续跑，立即用原任务整轮重发（不计入重发次数）"),
+            "warn",
+          );
+        } catch (_) {}
+        carried = "";
+        const go = await dshRetryWait(runKey, 0);
+        if (!go) throw new Error(I18n.t("已手动终止"));
+        return attempt(null);
       }
       /* 续跑点名的会话在本机不可续跑：立刻用原始 input 整轮重发，不消耗 5 次
          重发预算 —— 它只是续不上，不是又失败了一次（见上方续跑闸注释）。
@@ -4001,10 +4047,37 @@ function dshRunOnce(input, opts) {
     webTools: runWebSearch ? 1 : 0,
     chatBare: !!opts.chatBare,
   });
+  /* 调用方携带了中断/暂停续跑会话且同时给出预期配置指纹 resumeSessionSig：
+     先核对本轮 runSig —— 若配置（模型/服务商/档位/工具集等）已变化，自动退回完整
+     fallbackInput / fallbackSystemPrompt 走新会话，绝不拿旧配置硬续；
+     若一致且附带了 resumeInput（如新发消息只传 latest），才精简下发。 */
+  const rawResumeSid = String(opts.resumeSession || opts.autoResumeSession || "").trim();
+  const wantResumeSig = String(opts.resumeSessionSig || "").trim();
+  const resumeSigOk = !wantResumeSig || wantResumeSig === runSig;
+  if (rawResumeSid && !resumeSigOk) {
+    if (opts.fallbackInput != null) input = opts.fallbackInput;
+    const nextSys =
+      opts.fallbackSystemPrompt != null
+        ? opts.fallbackSystemPrompt
+        : opts.systemPrompt;
+    opts = Object.assign({}, opts, {
+      resumeSession: "",
+      autoResumeSession: "",
+      resumeSessionSig: "",
+      resumeInput: undefined,
+      systemPrompt: nextSys,
+    });
+  } else if (rawResumeSid && resumeSigOk && !String(opts.resumeSession || "").trim()) {
+    opts = Object.assign({}, opts, { resumeSession: rawResumeSid });
+  }
   /* 命中不到完整一节的情况（续跑轮的宿主人设已经落在被 resumed 的 session 里，见 dshRunTask
      的 systemPrompt:""；纯净轮一节都不发、基线条只发命中的那几节）一律作废快照并走全量旁路
      —— 绝不允许「上一轮发过」被当成本轮可以省的依据。 */
   const resumeRound = !!String(opts.resumeSession || "").trim();
+  if (resumeRound && opts.resumeInput != null) {
+    input = opts.resumeInput;
+    opts = Object.assign({}, opts, { systemPrompt: "" });
+  }
   if (pureOn || trimOn || resumeRound) invalidatePromptSections(runKey);
   /* 基线条的命中表（真源 = app-prompt-sections.js 的 promptTrimSections，会话侧
      agentSessionSend 用的是同一个函数）：输入 = **这一轮用户自己说的那句话**
@@ -4185,6 +4258,11 @@ function dshRunOnce(input, opts) {
     const sid = String(id || "").trim();
     if (!sid) return;
     S._runSession[runKey] = { sid: sid, sig: runSig, at: Date.now() };
+    if (typeof opts.onSession === "function") {
+      try {
+        opts.onSession({ sid: sid, sig: runSig, runKey: runKey });
+      } catch (_) {}
+    }
   };
   /* 本次 run 的工具定位表：tool-run 帧按描述子 key 回来时在这里找执行目标 */
   S._runToolDescs = S._runToolDescs || {};
@@ -4724,6 +4802,18 @@ function dshRunOnce(input, opts) {
                     detail: userClosedRaw,
                   }),
               );
+            } else if (data.cancelled) {
+              if (dshRunAutoStoppedSinceStart(runKey)) {
+                finish(false, new Error(I18n.t("已手动终止")));
+              } else {
+                finish(
+                  false,
+                  Object.assign(new Error(dshUserClosedText()), {
+                    userClosed: true,
+                    detail: "",
+                  }),
+                );
+              }
             } else if (seenError) {
               finish(false, new Error(String(seenError)));
             } else {
@@ -6218,11 +6308,90 @@ function agentHistoryEntries(st, opts) {
       if (k) lastQidAt[k] = i;
     }
   }
+  /* 中途中断（429 / 主动终止 / 超时）轮次的过程摘要：仅当消息带 _interrupted 标记，
+     或正文中没有任何正文却保留了思考/工具/分段时构造，正常已完成消息原样透传不变。
+     注意：本函数会被 smoke 测试单独抠进 vm 沙箱，不依赖外部新 helper。 */
+  const interruptedTextOf = (m, curTxt) => {
+    if (!m || m.role !== "assistant") return curTxt;
+    const rsnRaw = String(m.reasoning || "").trim();
+    const segs = Array.isArray(m.segments) ? m.segments : [];
+    const tools = Array.isArray(m.tools) ? m.tools : [];
+    const hasProc = !!(rsnRaw || tools.length || segs.length);
+    if (!m._interrupted && (curTxt || !hasProc)) return curTxt;
+    const isBarePlaceholder =
+      !curTxt ||
+      /^(?:（错误：[\s\S]*）|助手失败：[\s\S]*|（已终止）)$/.test(curTxt);
+    let body = isBarePlaceholder ? "" : curTxt;
+    if (!body && segs.length) {
+      body = segs
+        .filter((s) => s && s.k === "say" && String(s.text || "").trim())
+        .map((s) => String(s.text || ""))
+        .join("\n\n")
+        .trim();
+    }
+    const parts = [];
+    if (body) parts.push(body);
+    const procLines = [];
+    if (tools.length) {
+      const toolRows = tools.slice(-20).map((t) => {
+        if (!t) return "";
+        const nm = String(t.name || "tool");
+        const argStr =
+          typeof t.args === "string"
+            ? t.args
+            : t.args != null
+              ? JSON.stringify(t.args)
+              : "";
+        const argClip = argStr.replace(/\s+/g, " ").trim().slice(0, 120);
+        let resStr = "";
+        if (t.error) resStr = "失败: " + String(t.error).replace(/\s+/g, " ").trim().slice(0, 120);
+        else if (Array.isArray(t.result) && t.result.length) {
+          resStr = t.result
+            .map((b) => (b && typeof b.text === "string" ? b.text : ""))
+            .filter(Boolean)
+            .join(" ")
+            .replace(/\s+/g, " ")
+            .trim()
+            .slice(0, 160);
+        }
+        return "· " + nm + (argClip ? "(" + argClip + ")" : "") + (resStr ? " → " + resStr : "");
+      }).filter(Boolean);
+      if (toolRows.length) procLines.push("工具调用：\n" + toolRows.join("\n"));
+    }
+    let thinkTxt = rsnRaw;
+    if (!thinkTxt && segs.length) {
+      thinkTxt = segs
+        .filter((s) => s && s.k === "think" && String(s.text || "").trim())
+        .map((s) => String(s.text || ""))
+        .join("\n\n")
+        .trim();
+    }
+    if (thinkTxt) {
+      const THINK_TAIL_MAX = 2400;
+      const tail =
+        thinkTxt.length > THINK_TAIL_MAX
+          ? "…" + thinkTxt.slice(thinkTxt.length - THINK_TAIL_MAX)
+          : thinkTxt;
+      procLines.push("思考过程（尾部摘要）：\n" + tail);
+    }
+    if (m._interruptErr) {
+      procLines.push("中断原因：" + String(m._interruptErr).slice(0, 200));
+    } else if (m._interrupted === "cancelled") {
+      procLines.push("中断原因：用户主动中断");
+    } else if (m._interrupted === "auto-stop") {
+      procLines.push("中断原因：超时自动终止");
+    }
+    if (procLines.length) {
+      parts.push("【上一轮中途中断前的执行过程】\n" + procLines.join("\n"));
+    }
+    return parts.join("\n\n").trim();
+  };
   const rows = [];
   for (let i = 0; i < src.length; i++) {
     const m = src[i];
     if (!m || !m.role || typeof m.content !== "string") continue;
-    const txt = m.content.trim();
+    const rawTxt = m.content.trim();
+    const txt = interruptedTextOf(m, rawTxt);
     if (!txt) continue;
     /* 任务书 kick 不进历史段：那份契约（含本次开发需求）每轮随系统提示注入，
        抄进用户输入只会白烧 token 并盖掉真正要保留的问答记录。 */
@@ -6274,6 +6443,85 @@ function agentHistoryEntries(st, opts) {
     opts.stats.total = trimmed.total;
   }
   return trimmed.rows;
+}
+
+/* 助手栏历史构建共用的中断过程摘要（与 agentHistoryEntries 内的 interruptedTextOf 同口径） */
+function agentMsgInterruptedDigest(m) {
+  if (!m || typeof m.content !== "string") return "";
+  const curTxt = m.content.trim();
+  if (m.role !== "assistant") return curTxt;
+  const rsnRaw = String(m.reasoning || "").trim();
+  const segs = Array.isArray(m.segments) ? m.segments : [];
+  const tools = Array.isArray(m.tools) ? m.tools : [];
+  const hasProc = !!(rsnRaw || tools.length || segs.length);
+  if (!m._interrupted && (curTxt || !hasProc)) return curTxt;
+  const isBarePlaceholder =
+    !curTxt ||
+    /^(?:（错误：[\s\S]*）|助手失败：[\s\S]*|（已终止）)$/.test(curTxt);
+  let body = isBarePlaceholder ? "" : curTxt;
+  if (!body && segs.length) {
+    body = segs
+      .filter((s) => s && s.k === "say" && String(s.text || "").trim())
+      .map((s) => String(s.text || ""))
+      .join("\n\n")
+      .trim();
+  }
+  const parts = [];
+  if (body) parts.push(body);
+  const procLines = [];
+  if (tools.length) {
+    const toolRows = tools.slice(-20).map((t) => {
+      if (!t) return "";
+      const nm = String(t.name || "tool");
+      const argStr =
+        typeof t.args === "string"
+          ? t.args
+          : t.args != null
+            ? JSON.stringify(t.args)
+            : "";
+      const argClip = argStr.replace(/\s+/g, " ").trim().slice(0, 120);
+      let resStr = "";
+      if (t.error) resStr = "失败: " + String(t.error).replace(/\s+/g, " ").trim().slice(0, 120);
+      else if (Array.isArray(t.result) && t.result.length) {
+        resStr = t.result
+          .map((b) => (b && typeof b.text === "string" ? b.text : ""))
+          .filter(Boolean)
+          .join(" ")
+          .replace(/\s+/g, " ")
+          .trim()
+          .slice(0, 160);
+      }
+      return "· " + nm + (argClip ? "(" + argClip + ")" : "") + (resStr ? " → " + resStr : "");
+    }).filter(Boolean);
+    if (toolRows.length) procLines.push("工具调用：\n" + toolRows.join("\n"));
+  }
+  let thinkTxt = rsnRaw;
+  if (!thinkTxt && segs.length) {
+    thinkTxt = segs
+      .filter((s) => s && s.k === "think" && String(s.text || "").trim())
+      .map((s) => String(s.text || ""))
+      .join("\n\n")
+      .trim();
+  }
+  if (thinkTxt) {
+    const THINK_TAIL_MAX = 2400;
+    const tail =
+      thinkTxt.length > THINK_TAIL_MAX
+        ? "…" + thinkTxt.slice(thinkTxt.length - THINK_TAIL_MAX)
+        : thinkTxt;
+    procLines.push("思考过程（尾部摘要）：\n" + tail);
+  }
+  if (m._interruptErr) {
+    procLines.push("中断原因：" + String(m._interruptErr).slice(0, 200));
+  } else if (m._interrupted === "cancelled") {
+    procLines.push("中断原因：用户主动中断");
+  } else if (m._interrupted === "auto-stop") {
+    procLines.push("中断原因：超时自动终止");
+  }
+  if (procLines.length) {
+    parts.push("【上一轮中途中断前的执行过程】\n" + procLines.join("\n"));
+  }
+  return parts.join("\n\n").trim();
 }
 /* 「用户已确认过的东西」= 询问窗回答气泡 + 用户自己发的消息（不含 AI 回复）。
    续跑兜底专用（见 app-assist.js agentSessionSend 的续跑轮补段）：只带用户侧确认过的

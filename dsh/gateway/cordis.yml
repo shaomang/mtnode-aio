@@ -136,7 +136,7 @@
       mtnode-unattended:
         sandbox: workspace-write
         approval: ask
-    defaultPreset: danger-full-access
+    defaultPreset: mtnode-unattended
 
 - id: tool-bash
   disabled: !!js process.platform === 'win32' || process.env.MTNODE_CHAT_ISOLATE === '1'
@@ -194,9 +194,6 @@
     providerName: fork
 
 - id: tool-subagent-control
-  disabled: !!js process.env.MTNODE_CHAT_ISOLATE === '1'
-
-- id: tool-subagent-list-agents
   disabled: !!js process.env.MTNODE_CHAT_ISOLATE === '1'
 
 - id: tool-subagent
@@ -403,10 +400,6 @@
       does not contain must be answered as "数据库中没有该信息" — never guess,
       never answer from memory.
 
-- id: agent-loop
-  config:
-    agents: []
-
 # Key and base URL come from the hosting app's own provider settings, injected
 # as environment; the managed credential file is never used here.
 # 0.2 把「按 apiKey 环境变量的 DeepSeek 适配器」拆成独立包 dsh-llm-deepseek-api-key
@@ -436,6 +429,72 @@
 - id: plugin-package-inventory-deepseek
   disabled: true
 
+# ── dsh 0.3 SDK profile 默认新增行的 MTNode 裁剪与适配 ─────────────────────────
+# 1) 询问工具由 0.3 dsh-sdk-app 原生插入，此处按 id 覆盖（不再在下方 - insert 重复插入）。
+- id: tool-ask-user
+  disabled: !!js process.env.MTNODE_CHAT_ISOLATE === '1' || process.env.MTNODE_PURE === '1'
+
+# 2) 不适用或与 MTNode 冲突的 0.3 新增行显式关闭：
+#   - action-cards / *-recommendations：会向回复注入 MTNode 不识别的 action-card 块，且后者等待已禁用的 pluginManager；
+#   - cordis-host-runner / tool-cordis：不向模型暴露内部 Cordis 自省；
+#   - schedule / tool-schedule：网关按 LRU 回收空闲 runtime，进程内定时任务会静默丢失；
+#   - office-kit / tool-document / skill-office：未附带 LibreOffice Kit sidecar，关闭以避免空挂提示；
+#   - mcp-manager：MTNode 由渲染层通过 cordis-user.yml 管理 dsh-mcp-client，关闭可免去额外 5s 握手等待。
+- id: action-cards
+  disabled: true
+
+- id: creation-recommendations
+  disabled: true
+
+- id: plugin-recommendations
+  disabled: true
+
+- id: cordis-host-runner
+  disabled: true
+
+- id: tool-cordis
+  disabled: true
+
+- id: schedule
+  disabled: true
+
+- id: tool-schedule
+  disabled: true
+
+- id: office-kit
+  disabled: true
+
+- id: tool-document
+  disabled: true
+
+- id: skill-office
+  disabled: true
+
+- id: mcp-manager
+  disabled: true
+
+# 3) 0.3 轻量上下文与交付物引导：正常会话启用，纯净模式与 BongoChat 隔离态下彻底关闭。
+- id: working-directory-context
+  disabled: !!js process.env.MTNODE_CHAT_ISOLATE === '1' || process.env.MTNODE_PURE === '1'
+
+- id: time-context
+  disabled: !!js process.env.MTNODE_CHAT_ISOLATE === '1' || process.env.MTNODE_PURE === '1'
+
+- id: present
+  disabled: !!js process.env.MTNODE_CHAT_ISOLATE === '1' || process.env.MTNODE_PURE === '1'
+
+- id: deliverable-file-references
+  disabled: !!js process.env.MTNODE_CHAT_ISOLATE === '1' || process.env.MTNODE_PURE === '1'
+
+# 4) Agent Team 正式版（0.3 从实验包转正，开放于「扩展能力管理」按需启停；纯净模式/桌宠工具裁剪另行收口）。
+- id: agent-team
+  name: '@deepseek-ai/dsh-agent-team'
+  config:
+    maxTasks: 256
+
+- id: tool-agent-team
+  name: '@deepseek-ai/dsh-tool-agent-team'
+
 # ── 插入 MTNode 自有行 ────────────────────────────────────────────────────────
 
 # 模型提问工具:模型可在任务中途调用 ask_user_question,经 mtnode-bridge
@@ -454,10 +513,6 @@
         maxInputBytes: 16384
         maxOutputTokens: 64
         timeoutMs: 60000
-
-    - id: tool-ask-user
-      name: '@deepseek-ai/dsh-tool-ask-user'
-      disabled: !!js process.env.MTNODE_CHAT_ISOLATE === '1' || process.env.MTNODE_PURE === '1'
 
     # 精确字符串替换编辑工具（宿主工作区内的文件改写走它，沙箱收紧到 workspace-write）。
     - id: tool-str-replace-editor
@@ -718,10 +773,3 @@
 
 
 # ── user plugins (managed from MTNode settings) ──
-
-- id: user-mcp-mxgbrtam
-  name: '@deepseek-ai/dsh-mcp-client'
-  config:
-    serverName: 'mtnode-self'
-    transport: 'streamable-http'
-    url: 'http://127.0.0.1:60418/mcp?token=0c0ca6e3070270d64c049024d88c34dee365de5d985cd872&surface=full'

@@ -82,6 +82,7 @@ const WARMUP_TIMEOUT_MS = 15000
    默认 zstd 还要解压），给足预算；超时按「回退旧 create 语义」处理，不阻断同进程续跑 */
 const RESUME_HANDSHAKE_TIMEOUT_MS = 30000
 const USER_PLUGIN_MARKER = '# ── user plugins (managed from MTNode settings) ──'
+const MCP_PKG = '@deepseek-ai/dsh-mcp-client'
 
 /* 两处来源同时挂载：
    - 内置：应用包 gateway/cordis.yml（运行时可选行 + ./plugins 套装）
@@ -633,7 +634,7 @@ function shortKey(key) {
    与 keyToReqId 占用表的关系:候选标记只作用于「无在途轮」的空闲 runtime(有 claim
    的本就被 keyToReqId 保护,LRU 从不碰);标记不进占用表、不改变复用判据 ——
    重发轮照旧经 pickRuntimeKey 拿到同一台 baseKey 进程。 */
-const RESUME_CANDIDATE_TTL_MS = 60000
+const RESUME_CANDIDATE_TTL_MS = 120000
 /** @type {Map<string, {reqId: string, until: number}>} runtime key -> 续跑候选 */
 const resumeCandidates = new Map()
 
@@ -882,6 +883,9 @@ const INFLIGHT_REQUEST_TIMEOUT_MS = 10000
    收成 done{paused:true},绝不 emit('error') —— 宿主的失败重发闸只看 error 事件,
    一次「暂停」会被它当成 429 类失败连着连重发 5 次。 */
 const pausedRuns = new Map()
+/* 网关侧「本轮已被要求取消」标记:reqId。cancelRuntime 走 session/cancel 优雅中断时
+   先盖戳,让随后收到的 aborted / error 不当作故障落盘或触发重发,以 done{cancelled:true} 收尾。 */
+const cancelledRuns = new Set()
 
 function noteInFlightRun(reqId, info) {
   const id = String(reqId == null ? '' : reqId).trim()
@@ -912,6 +916,7 @@ function clearInFlightRun(reqId) {
   if (!id) return
   inFlightRuns.delete(id)
   pausedRuns.delete(id)
+  if (typeof cancelledRuns !== 'undefined') cancelledRuns.delete(id)
 }
 
 /* 宿主怎么点名这一轮:reqId 最准(它自己编的);只给 cancelTag 时,同一个标签
@@ -1823,9 +1828,12 @@ function normSessionId(sessionId) {
 }
 
 /* 续跑可用性判据 —— **第一道闸(必要不充分)**:<DSH_HOME>/sessions 下是否真的存着这个
-   会话的日志。运行时侧 dsh-session-persistence-jsonl 的落盘布局是
-     <root>/<projectKey(cwd)>/<sid>/session.jsonl        (compression: none)
-     <root>/<projectKey(cwd)>/<sid>/session.jsonl.zstd   (默认 zstd)
+   会话的日志。运行时侧 dsh-session-persistence-jsonl 的落盘布局是:
+     - 0.3 起(SESSION_FORMAT_VERSION = 4):
+         <root>/<projectKey(cwd)>/<sid>/session.v4.jsonl.zstd (默认 zstd)
+         <root>/<projectKey(cwd)>/<sid>/session.v4.jsonl      (compression: none)
+     - 历史 v0(0.2 及更早):
+         <root>/<projectKey(cwd)>/<sid>/session.jsonl[.zstd]
    project 目录名由 workspace 推导、宿主未必拿得准,所以按 sid 扫 sessions 下的一层
    project 目录,任一命中即「本机存过这个会话」(session id 全局唯一,不会串到别的 workspace)。
    文件在盘 ≠ 续得上:真续与否还看这台 runtime 有没有该会话的 live 句柄(状态 A 同进程
@@ -1836,7 +1844,7 @@ function normSessionId(sessionId) {
    夹具直接跑,不需要真实 LLM。
    注:运行时给 sid 做路径编码时只放行 [A-Za-z0-9._-],其余转成 `~XXXX`;网关自铸与
    宿主回传的 id 都是 `session-<hex>` 形态,净化即恒等,因此这里直接按净化后的 sid 找目录。 */
-const SESSION_LOG_FILES = ['session.jsonl', 'session.jsonl.zstd']
+const SESSION_LOG_FILES = ['session.v4.jsonl.zstd', 'session.v4.jsonl', 'session.jsonl', 'session.jsonl.zstd']
 
 function resumeSessionExists(dshHome, sessionId) {
   const home = String(dshHome || process.env.DSH_HOME || '').trim()
@@ -2752,6 +2760,13 @@ function synthesizeChunksFromStream(p, emit, seen) {
   blocks.forEach((b, i) => {
     if (b && b.type === 'text') textIdx.add(b.index != null ? Number(b.index) : i)
   })
+  /* assistant/attempt 没有 message.content,但 stream 里会有 text-chunks 带着 index:
+     把它补进 textIdx,块收尾的 block-end 仍能正常发出 say-end。 */
+  if (!textIdx.size) {
+    for (const s of arr) {
+      if (s && s.type === 'text-chunks' && s.index != null) textIdx.add(Number(s.index))
+    }
+  }
   /* stream 条目 → 与 assistant/chunk 同形的帧序列 */
   const frames = []
   for (const s of arr) {
@@ -2885,6 +2900,17 @@ function mapNotification(n, emit, resumeCtx) {
           if (!chunkSeen.has(chunkSeenKey(ev.data))) synthesizeChunksFromStream(ev.data, emit, chunkSeen)
         } catch (e) {
           diag(`assistant/message 合成增量失败（这一轮照常收尾）：${String((e && e.message) || e)}`)
+        }
+        break
+      }
+      case 'assistant/attempt': {
+        /* 流式中断 / 429 报错 / 主动取消时,dsh 0.2 的循环来不及成 message,而是把已吐出的
+           思考 / 正文 / 工具参数增量落在 assistant/attempt.stream 上。同样还原成增量帧,
+           避免中断瞬间丢失尚未成块的思考与正文（注意用 break 透传原始事件）。 */
+        try {
+          if (!chunkSeen.has(chunkSeenKey(ev.data))) synthesizeChunksFromStream(ev.data, emit, chunkSeen)
+        } catch (e) {
+          diag(`assistant/attempt 合成增量失败（这一轮照常收尾）：${String((e && e.message) || e)}`)
         }
         break
       }
@@ -3099,6 +3125,10 @@ function mapNotification(n, emit, resumeCtx) {
   }
   if (n.method === 'session.status') {
     emit('status', { state: n.params.status ?? '' })
+    return
+  }
+  if (n.method === 'session.query.completed' || n.method === 'user-question.cancelled') {
+    return
   }
 }
 
@@ -3145,6 +3175,7 @@ async function handleRun(params) {
      runPaused() = 宿主是否已对本轮下达 pause —— 暂停后的 aborted 收流不是失败。 */
   const runIdKey = String(reqId == null ? '' : reqId).trim()
   const runPaused = () => !!runIdKey && pausedRuns.has(runIdKey)
+  const runCancelled = () => !!runIdKey && cancelledRuns.has(runIdKey)
   /* 失败报文收集:通知流里报过的 error(message,如 turn/end reason error 的 429/5xx)
      与 catch 的 rawMessage 都收进来,finally 收尾时据此给失败轮 runtime 打
      「续跑候选」保活标记(见 markResumeCandidate)。只有 error 事件会写它,
@@ -3164,6 +3195,10 @@ async function handleRun(params) {
     if (type === 'error' && data && typeof data.message === 'string' && data.message) {
       if (runPaused()) {
         diag(`pause-swallow-error reqId=${runIdKey} msg=${data.message.slice(0, 120)}`)
+        return undefined
+      }
+      if (runCancelled()) {
+        diag(`cancel-swallow-error reqId=${runIdKey} msg=${data.message.slice(0, 120)}`)
         return undefined
       }
       runErrorMsg = data.message
@@ -3211,7 +3246,7 @@ async function handleRun(params) {
        「继续」会彻底跑偏,而宿主以为续上了。 */
     if (resumeWanted && !canResume) {
       emit('error', {
-        message: `RESUME_UNAVAILABLE: 会话 ${resumeWanted} 在本机不可续跑（未找到 <dshHome>/sessions/*/${resumeWanted}/session.jsonl[.zstd]），请改为整轮重发`,
+        message: `RESUME_UNAVAILABLE: 会话 ${resumeWanted} 在本机不可续跑（未找到 <dshHome>/sessions/*/${resumeWanted}/session[.v4].jsonl[.zstd]），请改为整轮重发`,
       })
       emit('done', { finalResponse: '', resumeUnavailable: true })
       return
@@ -3733,6 +3768,7 @@ async function handleRun(params) {
        (只是再等不到新的 assistant 增量)。宿主据此把界面从「跑着」切回「已暂停」,
        并且因为**没有 error 事件**,重发闸不会触发。 */
     const pausedFinish = runPaused()
+    const cancelledFinish = !pausedFinish && runCancelled()
     emit('done', {
       finalResponse: result.finalResponse,
       metrics: buildMetrics(),
@@ -3740,11 +3776,13 @@ async function handleRun(params) {
       sessionId: sessionOut,
       resumed,
       ...(pausedFinish ? { paused: true } : {}),
+      ...(cancelledFinish ? { cancelled: true } : {}),
     })
     /* harness.run 正常收流但通知里报过错(如 turn/end reason error 的 429/5xx):
        宿主同样判本轮失败,并会在重发窗口点名续跑 —— 留同样的保活标记。
-       (暂停之后报的错已在 emit 里吞掉,runErrorMsg 只剩暂停前就报过的,照旧保活) */
-    if (runErrorMsg) failForResume = runErrorMsg
+       (暂停之后报的错已在 emit 里吞掉,runErrorMsg 只剩暂停前就报过的,照旧保活;
+        主动取消的轮次不做续跑候选) */
+    if (runErrorMsg && !cancelledFinish) failForResume = runErrorMsg
   } catch (err) {
     const rawMessage = String((err && err.message) || err)
     const message = rawMessage.slice(0, 800)
@@ -3780,6 +3818,17 @@ async function handleRun(params) {
         sessionId: sessionOut,
         resumed,
         paused: true,
+      })
+      return
+    }
+    if (runCancelled()) {
+      diag(`cancel-finish reqId=${runIdKey || '(无)'} via=catch msg=${message.slice(0, 120)}`)
+      emit('done', {
+        finalResponse: '',
+        metrics: buildMetrics ? buildMetrics() : undefined,
+        sessionId: sessionOut,
+        resumed,
+        cancelled: true,
       })
       return
     }
@@ -4185,25 +4234,32 @@ function catalogIdOf(p) {
 function catalogInputsOf(p) {
   const out = new Map()
   const base = String((p && p.baseUrl) || '').trim().toLowerCase().replace(/\/+$/, '')
+  const src = String((p && p.source) || '').trim()
   const ids = new Set((Array.isArray(p && p.models) ? p.models : []).map((m) => String(m)))
-  if (!base || !ids.size) return out
+  if (!ids.size || (!base && !src)) return out
   let best = ''
   let bestCount = 0
   try {
-    for (const prov of getBuiltinProviders()) {
-      if (prov === 'deepseek') continue
-      let hit = false
-      let count = 0
-      for (const m of getBuiltinModels(prov)) {
-        if ((m.api || 'openai-completions') !== 'openai-completions') continue
-        const mb = String(m.baseUrl || '').trim().toLowerCase().replace(/\/+$/, '')
-        if (mb && mb === base) hit = true
-        if (ids.has(m.id)) count++
-      }
-      if (!hit || count === 0) continue
-      if (count > bestCount) {
-        best = prov
-        bestCount = count
+    if (src && src !== 'deepseek') {
+      const list = getBuiltinModels(src)
+      if (Array.isArray(list) && list.length) best = src
+    }
+    if (!best && base) {
+      for (const prov of getBuiltinProviders()) {
+        if (prov === 'deepseek') continue
+        let hit = false
+        let count = 0
+        for (const m of getBuiltinModels(prov)) {
+          if ((m.api || 'openai-completions') !== 'openai-completions') continue
+          const mb = String(m.baseUrl || '').trim().toLowerCase().replace(/\/+$/, '')
+          if (mb && mb === base) hit = true
+          if (ids.has(m.id)) count++
+        }
+        if (!hit || count === 0) continue
+        if (count > bestCount) {
+          best = prov
+          bestCount = count
+        }
       }
     }
     if (best) {
@@ -4702,6 +4758,53 @@ function applySandboxWorkaround() {
   }
 }
 
+/* 优雅取消一次在途运行：在强关 runtime 进程前，先走 session/cancel（agent.cancel({kind:'user'},{keepInbox:false})）
+   让正在流式的思考（assistant/attempt / interrupted assistant/message）与会话日志来得及吐出并落盘；
+   若老运行时无此方法或超时，立刻撤标并回落直接关进程。 */
+async function gracefulCancelRuntimeKey(k) {
+  const rt = runtimes.get(k)
+  if (!rt || !rt.harness) return false
+  const entries = []
+  for (const e of inFlightRuns.values()) {
+    if (e && e.runKey === k && e.sessionId) entries.push(e)
+  }
+  if (!entries.length) return false
+  for (const e of entries) cancelledRuns.add(e.reqId)
+  let h = null
+  try {
+    h = await Promise.race([
+      rt.harness,
+      new Promise((resolve) => setTimeout(() => resolve(null), 500)),
+    ])
+  } catch {
+    h = null
+  }
+  if (!h || !h.client || typeof h.client.request !== 'function') {
+    for (const e of entries) cancelledRuns.delete(e.reqId)
+    return false
+  }
+  let anyAccepted = false
+  await Promise.all(
+    entries.map(async (e) => {
+      try {
+        const res = await h.client.request('session/cancel', { sessionId: e.sessionId }, 1500)
+        if (res && res.ok) anyAccepted = true
+        else cancelledRuns.delete(e.reqId)
+      } catch {
+        cancelledRuns.delete(e.reqId)
+      }
+    }),
+  )
+  if (!anyAccepted) return false
+  const deadline = Date.now() + 1200
+  while (Date.now() < deadline) {
+    const stillRunning = entries.some((e) => inFlightRuns.has(e.reqId))
+    if (!stillRunning) break
+    await new Promise((r) => setTimeout(r, 40))
+  }
+  return true
+}
+
 /* 中断一次运行。
    - 带 cancelTag（会话 agent:<id> / 节点 id / assist）：只关这一次运行占用的那台运行时；
      查不到就什么都不关。绝不能按 workspace 扫，否则同工作目录的其它会话会被一起打断
@@ -4720,6 +4823,8 @@ async function cancelRuntime(workspace, cancelTag) {
     tagToKey.delete(tag)
     let closed = false
     for (const k of Array.from(set)) {
+      /* 先优雅取消在途会话，让流式思考/日志落盘，再摘候选并关进程 */
+      await gracefulCancelRuntimeKey(k)
       /* 用户取消优先于保活窗口:这一轮不要了,续跑候选标记一并摘掉,
          closeRuntimeByKey 的候选豁免就不会挡住这次关闭 */
       clearResumeCandidate(k)
@@ -4756,7 +4861,8 @@ const OPTIONAL_RUNTIME_IDS = new Set([
   'llm-pi-ai',
   'web', 'web-search-deepseek', 'tool-web',
   'subagent', 'subagent-spawn-in-process', 'subagent-fork-in-process',
-  'tool-subagent-control', 'tool-subagent-list-agents',
+  'tool-subagent-control',
+  'agent-team', 'tool-agent-team',
   'tool-subagent', 'tool-subagent-fork', 'tool-subagent-report',
   'tool-todo', 'tool-goal',
   'token-meter', 'compaction-basic', 'command-compact', 'tool-result-pruner',
@@ -5220,8 +5326,6 @@ async function handlePluginRemove(pkg) {
 }
 
 // ── MCP servers (one @deepseek-ai/dsh-mcp-client row per server) ───────────────
-
-const MCP_PKG = '@deepseek-ai/dsh-mcp-client'
 
 function yamlStr(s) {
   return "'" + String(s).replace(/'/g, "''") + "'"

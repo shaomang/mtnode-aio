@@ -241,6 +241,11 @@ const {
   registerMossImageIpc,
   shutdownMossImageUiOnly,
 } = require("./mossimage/main-mossimage.js");
+/* SeedVR2 图像超分辨率（单图 4K 超分 · 3B INT8 默认 / 7B Sharp INT8 可选）：独立 ComfyUI 后端（8193）。 */
+const {
+  registerImageUpscaleIpc,
+  shutdownImageUpscaleUiOnly,
+} = require("./imageupscale/main-imageupscale.js");
 const { patchProviders } = require("./config-providers.js");
 /* 文本 → PDF 落盘内核（隐藏窗口 + printToPDF，公式排版与画布预览同源，见 pdf-write.js） */
 const pdfWrite = require("./pdf-write.js");
@@ -12035,6 +12040,13 @@ app.whenReady().then(() => {
     appRoot: __dirname,
     assetDirFor: (wfId) => assetDir(wfId),
   });
+  /* SeedVR2 图像超分辨率（单图 4K 超分 · 3B INT8 默认 / 7B Sharp INT8 可选）：独立 ComfyUI（默认 8193）。 */
+  registerImageUpscaleIpc({
+    getDataDir: DATA,
+    getMainWin: () => mainWin,
+    appRoot: __dirname,
+    assetDirFor: (wfId) => assetDir(wfId),
+  });
   /* 本地模型算力共享（Phase 0 私密算力桥：复用 authStore、全局媒体锁、显存编排器与 gpu-poll） */
   require("./compute/main-compute.js").registerComputeIpc({
     getDataDir: DATA,
@@ -12091,6 +12103,7 @@ app.whenReady().then(() => {
     Object.assign({ id: "qwenimage", label: "Qwen Image 2.1（本机出图）", host: "qwenimage", subdir: "qwen-image-local" }, vramHooksOf("qwenimage")),
     Object.assign({ id: "krea2", label: "Krea 2（本机出图）", host: "krea2", subdir: "krea2-local" }, vramHooksOf("krea2")),
     Object.assign({ id: "mossimage", label: "MOSS Image（本机出图）", host: "mossimage", subdir: "moss-image-local" }, vramHooksOf("mossimage")),
+    Object.assign({ id: "imageupscale", label: "SeedVR2 图像超分辨率（4K）", host: "imageupscale", subdir: "image-upscale-local" }, vramHooksOf("imageupscale")),
     Object.assign({ id: "mossmusic", label: "MOSS-Music 8B（音乐理解）", host: "mossmusic", subdir: "moss-music" }, vramHooksOf("moss-music")),
   ]) {
     if (typeof def.isRunning !== "function") continue; /* 宿主没接这一钩子 = 不参与释放，不影响其余后端 */
@@ -12321,6 +12334,7 @@ app.on("before-quit", (ev) => {
   try { shutdownQwenImageUiOnly(); } catch {}
   try { shutdownKrea2UiOnly(); } catch {}
   try { shutdownMossImageUiOnly(); } catch {}
+  try { shutdownImageUpscaleUiOnly(); } catch {}
   try { comfyConsoleHost.shutdownAllConsoles(); } catch {}
   try { require("./compute/main-compute.js").shutdownCompute(); } catch {}
   try { require("./showcase/main-showcase.js").shutdownShowcase(); } catch {}
@@ -12397,7 +12411,7 @@ app.on("before-quit", (ev) => {
       } else if (sw.skipped) {
         /* 「没有待交换的旁路」与「用户没批准过交换」（not_approved）都是常态 —— 绝大多数退出
            都属于这两档，不写日志免得刷屏 */
-        if (sw.reason && sw.reason !== "no_pending_swap" && sw.reason !== "not_approved") errLog("[quit] 这次退出不交换：" + sw.reason);
+        if (sw.reason && sw.reason !== "no_pending_swap" && sw.reason !== "not_approved" && sw.reason !== "swap_removed") errLog("[quit] 这次退出不交换：" + sw.reason);
       } else if (sw.unsupported) {
         errLog("[quit] 这台机器做不了退出瞬间交换（" + (sw.reason || "unsupported") + "）：安装目录未动，下次启动仍是「已预装，重启生效」，点「立即重启」走就地安装");
       } else {

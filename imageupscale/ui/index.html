@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' file:; img-src 'self' data: file:" />
+    <title>SeedVR2 图像超分辨率 控制台</title>
+    <link rel="stylesheet" href="../../plugins/plugin-kit.css" />
+    <link rel="stylesheet" href="ui.css" />
+  </head>
+  <body>
+    <header class="bar">
+      <div class="id">
+        <b class="pk-h1">SeedVR2 图像超分辨率</b>
+        <span class="pk-pill">
+          <span class="dot" id="dot"></span>
+          <span id="phase">读取状态…</span>
+        </span>
+      </div>
+      <div class="acts">
+        <button id="btnInstall" class="pk-btn pk-btn-primary">安装 / 重装</button>
+        <button id="btnStart" class="pk-btn">启动后端</button>
+        <button id="btnStop" class="pk-btn pk-btn-danger">停止</button>
+        <button id="btnOpenDir" class="pk-btn pk-btn-ghost">打开安装目录</button>
+      </div>
+    </header>
+
+    <section class="grid">
+      <div class="pk-card">
+        <div class="pk-card-head"><span class="pk-h2">运行环境</span></div>
+        <div class="pk-card-body body">
+          <dl>
+            <dt>安装目录</dt><dd class="pk-path" id="installDir">—</dd>
+            <dt>后端端口</dt><dd id="port">—</dd>
+            <dt>默认模型</dt><dd id="modelVariant">—</dd>
+            <dt>显存策略</dt><dd id="vram">—</dd>
+            <dt>已装权重</dt><dd id="weights">—</dd>
+            <dt>显存</dt><dd id="gpu">—</dd>
+            <dt>当前任务</dt><dd id="busy">—</dd>
+          </dl>
+          <div class="row">
+            <button id="btnPickDir" class="pk-btn pk-btn-sm">选择安装目录…</button>
+            <button id="btnDl7b" class="pk-btn pk-btn-sm">下载 7B Sharp INT8（7.9GB）</button>
+          </div>
+          <div class="row">
+            <label>模型档位
+              <select id="selVariant" class="pk-select">
+                <option value="3b_int8">SeedVR2 3B INT8（3.3GB · 默认快速）</option>
+                <option value="7b_sharp_int8">SeedVR2 7B Sharp INT8（7.9GB · 需 16G+）</option>
+              </select>
+            </label>
+            <label>显存
+              <select id="selVram" class="pk-select">
+                <option value="auto">自动（默认）</option>
+                <option value="normal">常规</option>
+                <option value="low">低显存（lowvram）</option>
+              </select>
+            </label>
+          </div>
+        </div>
+      </div>
+
+      <div class="pk-card">
+        <div class="pk-card-head"><span class="pk-h2">单图超分试跑</span></div>
+        <div class="pk-card-body body">
+          <div class="row">
+            <button id="btnPickImg" class="pk-btn pk-btn-sm">选择测试图像…</button>
+            <span class="hint" id="testImgPath">未选择图像</span>
+          </div>
+          <div class="row">
+            <label>目标档位
+              <select id="testScaleMode" class="pk-select">
+                <option value="4k" selected>4K 超高分辨率（长边 3840px）</option>
+                <option value="2k">2K 高清（长边 2048px）</option>
+                <option value="2x">2× 倍率（封顶 4K）</option>
+                <option value="4x">4× 倍率（封顶 4K）</option>
+              </select>
+            </label>
+            <label>校色
+              <select id="testColorFix" class="pk-select">
+                <option value="lab" selected>CIELAB 保色</option>
+                <option value="wavelet">Wavelet 小波</option>
+                <option value="adain">AdaIN</option>
+                <option value="none">关闭</option>
+              </select>
+            </label>
+          </div>
+          <div class="row">
+            <button id="btnTest" class="pk-btn pk-btn-primary">开始超分</button>
+            <button id="btnCancel" class="pk-btn">取消</button>
+          </div>
+          <div class="hint" id="testResult"></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="logwrap">
+      <div class="pk-card-head logbar">
+        <span class="pk-h2">控制台日志</span>
+        <span class="spacer"></span>
+        <button id="btnClear" class="pk-btn pk-btn-sm pk-btn-ghost">清空</button>
+      </div>
+      <pre class="pk-log" id="log"></pre>
+    </section>
+
+    <script src="ui.js"></script>
+  </body>
+</html>

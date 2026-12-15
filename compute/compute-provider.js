@@ -113,6 +113,7 @@ function createComputeProvider(opts) {
     "flux3-klein-local": "flux3klein",
     "krea2-local": "krea2",
     "moss-image-local": "mossimage",
+    "image-upscale-local": "imageupscale",
     "breeze-tts-local": "breeze",
     "yue2-local": "yue",
     "infinitetalk-local": "infinitetalk",
@@ -408,6 +409,13 @@ function createComputeProvider(opts) {
       !(Array.isArray(cap.supportedSkus) && cap.supportedSkus.some((s) => /:edit(?::|$)/.test(String(s || ""))))
     ) {
       return decline("mossimage_edit_lora_not_installed");
+    }
+    if (
+      modelId === "image-upscale-local" &&
+      /:7b(?::|$)/.test(skuId) &&
+      !(Array.isArray(cap.supportedSkus) && cap.supportedSkus.some((s) => /:7b(?::|$)/.test(String(s || ""))))
+    ) {
+      return decline("imageupscale_7b_not_installed");
     }
 
     /* 1. 抢占全局媒体锁（绝不打断本机正在跑的任务） */

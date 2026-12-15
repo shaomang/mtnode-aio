@@ -33,6 +33,7 @@ export const name = 'mtnode-session-steer'
 
 const STEER_METHOD = 'session/steer'
 const PAUSE_METHOD = 'session/pause'
+const CANCEL_METHOD = 'session/cancel'
 
 let installed = false
 
@@ -79,6 +80,22 @@ function pauseSession(params) {
   return { ok: true }
 }
 
+/* 优雅取消本轮：走 agent.cancel({kind:'user'}, {keepInbox:false}) 让正在流式的思考/正文落盘并收流，
+   再由网关收尾关闭运行时进程；绝不抛错。 */
+function cancelSession(params) {
+  const sid = params && params.sessionId != null ? String(params.sessionId).trim() : ''
+  if (!sid) return { ok: false, reason: 'invalid_params' }
+  const agent = liveAgent.call(this, sid)
+  if (!agent) return { ok: false, reason: 'no_live_agent' }
+  if (typeof agent.cancel !== 'function') return { ok: false, reason: 'no_live_agent' }
+  try {
+    agent.cancel({ kind: 'user' }, { keepInbox: false })
+  } catch {
+    return { ok: false, reason: 'no_live_agent' }
+  }
+  return { ok: true }
+}
+
 /* 原型级补丁：只加两枚方法，其余 handleRequest 原样委托。幂等安装（HMR / 重复挂载安全）。 */
 function installPatch() {
   if (installed) return
@@ -90,6 +107,7 @@ function installPatch() {
     const p = params || {}
     if (method === STEER_METHOD) return steerSession.call(this, p)
     if (method === PAUSE_METHOD) return pauseSession.call(this, p)
+    if (method === CANCEL_METHOD) return cancelSession.call(this, p)
     return original.call(this, method, params)
   }
 }

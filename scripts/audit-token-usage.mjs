@@ -147,7 +147,7 @@ function decodeFrame(bytes) {
 /** 一个会话文件 → 逐行 JSON 记录（解析失败的行静默跳过）。 */
 function readSessionRecords(file) {
   const buf = readFileSync(file)
-  const plain = path.basename(file) === 'session.jsonl'
+  const plain = !file.endsWith('.zstd')
   const chunks = []
   let torn = 0
   if (plain) chunks.push(buf.toString('utf8'))

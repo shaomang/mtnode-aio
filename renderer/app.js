@@ -266,6 +266,8 @@ const NODE_KIND_PLUGIN = {
   krea2_gen: "krea2-local",
   /* MOSS Image：独立 ComfyUI（8194）上的本机出图（SFT / Hires+TSR / Pro-TSR / 多图 Edit），见 mossimage/main-mossimage.js */
   mossimage_gen: "moss-image-local",
+  /* SeedVR2 图像超分辨率（超分辨率节点）：独立 ComfyUI（8193）上的单图 4K 超分，见 imageupscale/main-imageupscale.js */
+  image_upscale: "image-upscale-local",
   yue_gen: "yue2-local",
   breeze_gen: "breeze-tts-local",
   /* InfiniteTalk 数字人：不设显存门槛（装得下就试，跑不动由控制台日志说话） */
@@ -288,6 +290,7 @@ const CLOUD_COMPUTE_NODE_KINDS = new Set([
   "qwenimage_gen",
   "krea2_gen",
   "mossimage_gen",
+  "image_upscale",
   "flux3klein_gen",
   "breeze_gen",
   "yue_gen",
@@ -473,6 +476,7 @@ const KIND_CLS = {
   qwenimage_gen: "proc-img",
   krea2_gen: "proc-img",
   mossimage_gen: "proc-img",
+  image_upscale: "proc-img",
   /* Breeze 语音生成：文本 → 语音的**唯一**本机后端，复用 .wf-node.tts 样式族（紫调） */
   breeze_gen: "tts",
   /* DeepSeek 云端语音（官方 API）：合成与识别同属语音族配色，一眼能看出是「声音」节点 */
@@ -1455,6 +1459,21 @@ const NODE_DEFAULTS = {
     bgRmOn: false,
     bgRmPairs: [],
   },
+  /* SeedVR2 图像超分辨率（超分辨率节点）：
+     端口 0 = 源图像（单图输入）· 端口 1 = 控制输入；
+     输出 端口 0 = 超分图像（{kind:"image", path}）· 端口 1 = 控制输出。 */
+  image_upscale: {
+    w: 340,
+    h: 320,
+    title: "超分辨率节点",
+    scaleMode: "4k",
+    maxLongSide: 4096,
+    modelVariant: "3b_int8",
+    colorFix: "lab",
+    seed: -1,
+    attempts: 1,
+    imageupscaleStatus: "",
+  },
   /* Qwen Image 2.1（本机 ComfyUI 出图 · INT8 / Turbo INT8 双量化）：端子与 FLUX 3 Klein
      同口径 —— 端口 0 = 提示词 / 文本入口，端口 1 = 参考图（可多接），端口 2 = 控制输入；
      输出 端口0=图像 · 端口1=控制输出（node.output = {kind:"image", path}）。 */
@@ -1479,6 +1498,21 @@ const NODE_DEFAULTS = {
     maskPath: "",
     bgRmOn: false,
     bgRmPairs: [],
+  },
+  /* SeedVR2 图像超分辨率（超分辨率节点）：
+     端口 0 = 源图像（单图输入）· 端口 1 = 控制输入；
+     输出 端口 0 = 超分图像（{kind:"image", path}）· 端口 1 = 控制输出。 */
+  image_upscale: {
+    w: 340,
+    h: 320,
+    title: "超分辨率节点",
+    scaleMode: "4k",
+    maxLongSide: 4096,
+    modelVariant: "3b_int8",
+    colorFix: "lab",
+    seed: -1,
+    attempts: 1,
+    imageupscaleStatus: "",
   },
   /* Krea 2（本机 ComfyUI 出图 · 多 LoRA / 四档原生工作流 · Turbo / Hires / RAW / Style Ref）：
      端口 0 = 提示词入口 · 端口 1 = 参考图（≤3 张，接了自动引导）· 端口 2 = 控制输入；
@@ -1512,6 +1546,21 @@ const NODE_DEFAULTS = {
     bgRmOn: false,
     bgRmPairs: [],
   },
+  /* SeedVR2 图像超分辨率（超分辨率节点）：
+     端口 0 = 源图像（单图输入）· 端口 1 = 控制输入；
+     输出 端口 0 = 超分图像（{kind:"image", path}）· 端口 1 = 控制输出。 */
+  image_upscale: {
+    w: 340,
+    h: 320,
+    title: "超分辨率节点",
+    scaleMode: "4k",
+    maxLongSide: 4096,
+    modelVariant: "3b_int8",
+    colorFix: "lab",
+    seed: -1,
+    attempts: 1,
+    imageupscaleStatus: "",
+  },
   /* MOSS Image（本机 ComfyUI 出图 · SFT / Hires+TSR / Pro-TSR / 多图指令编辑 / 多 LoRA）：
      端口 0 = 提示词入口 · 端口 1 = 参考图（≤3 张，接了自动走 Edit）· 端口 2 = 控制输入；
      输出 端口0=图像 · 端口1=控制输出（node.output = {kind:"image", path}）。 */
@@ -1543,6 +1592,21 @@ const NODE_DEFAULTS = {
     maskPath: "",
     bgRmOn: false,
     bgRmPairs: [],
+  },
+  /* SeedVR2 图像超分辨率（超分辨率节点）：
+     端口 0 = 源图像（单图输入）· 端口 1 = 控制输入；
+     输出 端口 0 = 超分图像（{kind:"image", path}）· 端口 1 = 控制输出。 */
+  image_upscale: {
+    w: 340,
+    h: 320,
+    title: "超分辨率节点",
+    scaleMode: "4k",
+    maxLongSide: 4096,
+    modelVariant: "3b_int8",
+    colorFix: "lab",
+    seed: -1,
+    attempts: 1,
+    imageupscaleStatus: "",
   },
   /* Breeze 语音生成（Breeze TTS 2 本机后端 · 文本转语音 · 音色克隆 / 设计 / 导演）：
      端子 —— 输入 端口0=待合成文本 · 端口1=参考音频 · 端口2=参考文稿 · 端口3=指令 instruction
@@ -2229,6 +2293,7 @@ function nodeEmitsControlOnPort(node, portIndex, wf, seen) {
     node.kind === "qwenimage_gen" ||
     node.kind === "krea2_gen" ||
     node.kind === "mossimage_gen" ||
+    node.kind === "image_upscale" ||
     node.kind === "video_gen" ||
     node.kind === "infinitetalk_gen" ||
     isVideoPostKind(node) ||
@@ -3873,6 +3938,7 @@ function finalizeNodeDragNest(ids, curWorld, cursorPt) {
   let host = pickHit ? nodeById(pickHit) : null;
   if (host && !canMoveNodeIntoSuper(host, pick)) host = null;
   let changed = false;
+  const prevParentById = new Map(list.map((n) => [n.id, nodeParentSuperId(n) || ""]));
   for (const n of list) {
     const wx = worldOf(n).x;
     const wy = worldOf(n).y;
@@ -3921,6 +3987,10 @@ function finalizeNodeDragNest(ids, curWorld, cursorPt) {
     }
   }
   if (changed) {
+    const reparented = list.filter(
+      (n) => (prevParentById.get(n.id) || "") !== (nodeParentSuperId(n) || ""),
+    );
+    if (reparented.length) relaySuperWiresForParentChanges(reparented, prevParentById);
     pruneInvalidSuperBoundaryWires();
     /* 整组一起进壳后，靠外的那几个可能超出壳的可见范围：按内容把壳撑开，
        否则「都进去了」却有一半被壳裁掉、看不见（只放大不缩小，缩壳仍由用户手动 resize） */
@@ -4616,6 +4686,7 @@ function inferMediaFromSource(from, fromIndex, consumer) {
   if (from.kind === "qwenimage_gen") return "image";
   if (from.kind === "krea2_gen") return "image";
   if (from.kind === "mossimage_gen") return "image";
+  if (from.kind === "image_upscale") return "image";
   /* 音视频输入节点：输出端子固定两个 —— 端口 0 = 音频输出 / 视频输出（输出的就是这个本机
      文件，值见 mediaInputValueOf），按文件类型判定；端口 1 = 转写输出（见 renderer/app-asr.js
      的 asrTranscriptOutValue）→ 按文本判定。 */
@@ -4708,6 +4779,7 @@ function saveMediaKind(node) {
     if (g && g.kind === "qwenimage_gen") return "image";
     if (g && g.kind === "krea2_gen") return "image";
     if (g && g.kind === "mossimage_gen") return "image";
+    if (g && g.kind === "image_upscale") return "image";
     if (
       g &&
       (g.kind === "video_gen" ||
@@ -4867,6 +4939,7 @@ function mediaGenExt(node) {
   if (node && node.kind === "qwenimage_gen") return ".png";
   if (node && node.kind === "krea2_gen") return ".png";
   if (node && node.kind === "mossimage_gen") return ".png";
+  if (node && node.kind === "image_upscale") return ".png";
   /* InfiniteTalk 数字人：产物固定 mp4（后端把音轨直接封进视频） */
   if (node && node.kind === "infinitetalk_gen") return ".mp4";
   /* SoulX-FlashHead Lite：产物同为 mp4（后端把原音轨封进视频） */
@@ -4925,6 +4998,7 @@ function requireMediaGenExport(node, quiet) {
     if (node.kind === "qwenimage_gen") node.qwenimageStatus = msg;
     if (node.kind === "krea2_gen") node.krea2Status = msg;
     if (node.kind === "mossimage_gen") node.mossimageStatus = msg;
+    if (node.kind === "image_upscale") node.imageupscaleStatus = msg;
     if (node.kind === "breeze_gen") node.breezeStatus = msg;
     if (node.kind === "video_gen") node.videoStatus = msg;
     if (node.kind === "infinitetalk_gen") node.infinitetalkStatus = msg;
@@ -5284,6 +5358,7 @@ function outputCount(n) {
     n.kind === "qwenimage_gen" ||
     n.kind === "krea2_gen" ||
     n.kind === "mossimage_gen" ||
+    n.kind === "image_upscale" ||
     n.kind === "video_gen" ||
     isVideoPostKind(n) ||
     n.kind === "remotion"
@@ -5512,11 +5587,614 @@ function removeSuperInnerPortWires(superNode, dir, index) {
   }
   return before - (S.wf.wires || []).length;
 }
+function relayWireId() {
+  return typeof uid === "function"
+    ? uid("w")
+    : "w_" + Math.random().toString(36).slice(2, 10);
+}
+function relayIsControlSource(node, fromIndex) {
+  return !!(
+    node &&
+    (isControlKind(node) ||
+      (typeof nodeEmitsControlOnPort === "function" &&
+        nodeEmitsControlOnPort(node, fromIndex)))
+  );
+}
+function relayAllocSuperPort(superNode, dir, usedPorts, wantCtrl) {
+  if (!superNode) return null;
+  if (typeof isBatchContainerNode === "function" && isBatchContainerNode(superNode)) {
+    if (dir === "in") {
+      if (wantCtrl) return usedPorts.has(0) ? null : 0;
+      const ins = (superNode.batchConfig && superNode.batchConfig.inputs) || [{ id: "in_1" }];
+      for (let i = 1; i <= ins.length; i++) {
+        if (!usedPorts.has(i)) return i;
+      }
+      return null;
+    }
+    const outs = (superNode.batchConfig && superNode.batchConfig.outputs) || [{ id: "out_1" }];
+    if (wantCtrl) return usedPorts.has(outs.length) ? null : outs.length;
+    for (let i = 0; i < outs.length; i++) {
+      if (!usedPorts.has(i)) return i;
+    }
+    return null;
+  }
+  if (typeof isToolNode === "function" && isToolNode(superNode)) {
+    if (typeof fnToolFreePortIndex === "function") {
+      const p = fnToolFreePortIndex(superNode, dir, !!wantCtrl);
+      if (p != null && !usedPorts.has(Number(p) || 0)) return Number(p) || 0;
+    }
+    return null;
+  }
+  let p = 0;
+  while (usedPorts.has(p)) p++;
+  return p;
+}
+function relayWireKey(from, fromIndex, to, toIndex) {
+  return (
+    String(from || "") +
+    ":" +
+    (Number(fromIndex) || 0) +
+    "->" +
+    String(to || "") +
+    ":" +
+    (Number(toIndex) || 0)
+  );
+}
+function relayPushWireUnique(wires, existingKeys, from, fromIndex, to, toIndex, pinned) {
+  if (!from || !to || from === to) return false;
+  const fi = Number(fromIndex) || 0;
+  const ti = Number(toIndex) || 0;
+  const k = relayWireKey(from, fi, to, ti);
+  if (existingKeys.has(k)) return false;
+  existingKeys.add(k);
+  wires.push({
+    id: relayWireId(),
+    from,
+    to,
+    fromIndex: fi,
+    toIndex: ti,
+    pinned: !!pinned,
+  });
+  return true;
+}
+function relaySortWiresTopDown(list) {
+  return list.slice().sort((a, b) => {
+    const af = nodeById(a.from);
+    const bf = nodeById(b.from);
+    const ap = af ? nodeWorldPos(af) : { x: 0, y: 0 };
+    const bp = bf ? nodeWorldPos(bf) : { x: 0, y: 0 };
+    if (ap.y !== bp.y) return ap.y - bp.y;
+    if (ap.x !== bp.x) return ap.x - bp.x;
+    const afi = Number(a.fromIndex) || 0;
+    const bfi = Number(b.fromIndex) || 0;
+    if (afi !== bfi) return afi - bfi;
+    const at = nodeById(a.to);
+    const bt = nodeById(b.to);
+    const atp = at ? nodeWorldPos(at) : { x: 0, y: 0 };
+    const btp = bt ? nodeWorldPos(bt) : { x: 0, y: 0 };
+    if (atp.y !== btp.y) return atp.y - btp.y;
+    return (Number(a.toIndex) || 0) - (Number(b.toIndex) || 0);
+  });
+}
+function relaySyncDynTargets(wiresAdded) {
+  if (typeof syncDynCtrlWires !== "function" || !wiresAdded || !wiresAdded.length) return;
+  const seen = new Set();
+  for (const w of wiresAdded) {
+    if (!w || !w.to || seen.has(w.to)) continue;
+    seen.add(w.to);
+    const toN = nodeById(w.to);
+    if (toN) {
+      try {
+        syncDynCtrlWires(toN);
+      } catch (_) {}
+    }
+  }
+}
+function relayWiresIntoSuper(superNode, movedIdSet, prevParentById) {
+  if (!S.wf || !Array.isArray(S.wf.wires) || !superNode || !movedIdSet || !movedIdSet.size) return 0;
+  const origWires = S.wf.wires;
+  const removeSet = new Set();
+  const toAdd = [];
+  const isIgnored = (w) => !w || w.rel || (typeof isGroupWire === "function" && isGroupWire(w));
+  const prevParentOf = (id) =>
+    prevParentById && prevParentById.has(id)
+      ? prevParentById.get(id) || ""
+      : nodeParentSuperId(nodeById(id)) || "";
+
+  /* Phase 1: 原本接在宿主外侧边界上的邻节点也一起进壳了 -> 直接在壳内恢复直连，清掉死掉的边界线 */
+  const collapsedInPorts = new Set();
+  const collapsedOutPorts = new Set();
+  for (const w of origWires) {
+    if (isIgnored(w)) continue;
+    if (movedIdSet.has(w.from) && prevParentOf(w.from) !== superNode.id && w.to === superNode.id) {
+      const p = Number(w.toIndex) || 0;
+      for (const bw of origWires) {
+        if (isIgnored(bw) || bw.from !== superNode.id) continue;
+        if ((Number(bw.fromIndex) || 0) !== p) continue;
+        const bt = nodeById(bw.to);
+        if (!bt || nodeParentSuperId(bt) !== superNode.id) continue;
+        toAdd.push({
+          from: w.from,
+          fromIndex: Number(w.fromIndex) || 0,
+          to: bw.to,
+          toIndex: Number(bw.toIndex) || 0,
+          pinned: !!(w.pinned || bw.pinned),
+        });
+      }
+      removeSet.add(w);
+      collapsedInPorts.add(p);
+    } else if (w.from === superNode.id && movedIdSet.has(w.to) && prevParentOf(w.to) !== superNode.id) {
+      const q = Number(w.fromIndex) || 0;
+      for (const fw of origWires) {
+        if (isIgnored(fw) || fw.to !== superNode.id) continue;
+        if ((Number(fw.toIndex) || 0) !== q) continue;
+        if (movedIdSet.has(fw.from)) continue;
+        const ff = nodeById(fw.from);
+        if (!ff) continue;
+        if (nodeParentSuperId(ff) !== superNode.id && prevParentOf(fw.from) !== superNode.id) continue;
+        toAdd.push({
+          from: fw.from,
+          fromIndex: Number(fw.fromIndex) || 0,
+          to: w.to,
+          toIndex: Number(w.toIndex) || 0,
+          pinned: !!(fw.pinned || w.pinned),
+        });
+      }
+      removeSet.add(w);
+      collapsedOutPorts.add(q);
+    }
+  }
+  for (const p of collapsedInPorts) {
+    const stillFedFromOutside = origWires.some((w) => {
+      if (isIgnored(w) || removeSet.has(w) || w.to !== superNode.id) return false;
+      if ((Number(w.toIndex) || 0) !== p) return false;
+      const fn = nodeById(w.from);
+      return !!(fn && nodeParentSuperId(fn) !== superNode.id);
+    });
+    if (!stillFedFromOutside) {
+      for (const bw of origWires) {
+        if (isIgnored(bw) || bw.from !== superNode.id || (Number(bw.fromIndex) || 0) !== p) continue;
+        const bt = nodeById(bw.to);
+        if (bt && nodeParentSuperId(bt) === superNode.id) removeSet.add(bw);
+      }
+    }
+  }
+  for (const q of collapsedOutPorts) {
+    const stillUsedOutside = origWires.some((w) => {
+      if (isIgnored(w) || removeSet.has(w) || w.from !== superNode.id) return false;
+      if ((Number(w.fromIndex) || 0) !== q) return false;
+      const tn = nodeById(w.to);
+      return !!(tn && nodeParentSuperId(tn) !== superNode.id);
+    });
+    if (!stillUsedOutside) {
+      for (const fw of origWires) {
+        if (isIgnored(fw) || fw.to !== superNode.id || (Number(fw.toIndex) || 0) !== q) continue;
+        const ff = nodeById(fw.from);
+        if (ff && nodeParentSuperId(ff) === superNode.id) removeSet.add(fw);
+      }
+    }
+  }
+
+  /* Phase 2: 收集宿主尚未释放的占用端子，再将跨边界入/出线经宿主边界端子中继 */
+  const usedInPorts = new Set();
+  const usedOutPorts = new Set();
+  const inPortBySource = new Map();
+  const outPortBySource = new Map();
+  for (const w of origWires) {
+    if (isIgnored(w) || removeSet.has(w)) continue;
+    if (w.to === superNode.id) {
+      const fn = nodeById(w.from);
+      if (fn && nodeParentSuperId(fn) === superNode.id) {
+        const p = Number(w.toIndex) || 0;
+        usedOutPorts.add(p);
+        const k = w.from + ":" + (Number(w.fromIndex) || 0);
+        if (!outPortBySource.has(k)) outPortBySource.set(k, p);
+      } else if (fn) {
+        const p = Number(w.toIndex) || 0;
+        usedInPorts.add(p);
+        const k = w.from + ":" + (Number(w.fromIndex) || 0);
+        if (!inPortBySource.has(k)) inPortBySource.set(k, p);
+      }
+    } else if (w.from === superNode.id) {
+      const tn = nodeById(w.to);
+      if (tn && nodeParentSuperId(tn) === superNode.id) {
+        usedInPorts.add(Number(w.fromIndex) || 0);
+      } else if (tn) {
+        usedOutPorts.add(Number(w.fromIndex) || 0);
+      }
+    }
+  }
+
+  const enteringAll = [];
+  const exitingAll = [];
+  for (const w of origWires) {
+    if (isIgnored(w) || removeSet.has(w)) continue;
+    if (movedIdSet.has(w.to) && !movedIdSet.has(w.from) && w.from !== superNode.id) {
+      const fn = nodeById(w.from);
+      if (fn && nodeParentSuperId(fn) !== superNode.id) enteringAll.push(w);
+    } else if (movedIdSet.has(w.from) && !movedIdSet.has(w.to) && w.to !== superNode.id) {
+      const tn = nodeById(w.to);
+      if (tn && nodeParentSuperId(tn) !== superNode.id) exitingAll.push(w);
+    }
+  }
+
+  const allPinnedByInSrc = new Map();
+  for (const w of enteringAll) {
+    const k = w.from + ":" + (Number(w.fromIndex) || 0);
+    allPinnedByInSrc.set(k, (allPinnedByInSrc.has(k) ? allPinnedByInSrc.get(k) : true) && !!w.pinned);
+  }
+  const allPinnedByOutSrc = new Map();
+  for (const w of exitingAll) {
+    const k = w.from + ":" + (Number(w.fromIndex) || 0);
+    allPinnedByOutSrc.set(k, (allPinnedByOutSrc.has(k) ? allPinnedByOutSrc.get(k) : true) && !!w.pinned);
+  }
+
+  for (const w of relaySortWiresTopDown(enteringAll)) {
+    const fn = nodeById(w.from);
+    const fi = Number(w.fromIndex) || 0;
+    const ti = Number(w.toIndex) || 0;
+    const srcKey = w.from + ":" + fi;
+    let inPort = inPortBySource.has(srcKey)
+      ? inPortBySource.get(srcKey)
+      : relayAllocSuperPort(superNode, "in", usedInPorts, relayIsControlSource(fn, fi));
+    if (inPort == null) continue;
+    if (!inPortBySource.has(srcKey)) {
+      usedInPorts.add(inPort);
+      inPortBySource.set(srcKey, inPort);
+      toAdd.push({
+        from: w.from,
+        fromIndex: fi,
+        to: superNode.id,
+        toIndex: inPort,
+        pinned: !!allPinnedByInSrc.get(srcKey),
+      });
+    }
+    toAdd.push({
+      from: superNode.id,
+      fromIndex: inPort,
+      to: w.to,
+      toIndex: ti,
+      pinned: !!w.pinned,
+    });
+    removeSet.add(w);
+  }
+
+  for (const w of relaySortWiresTopDown(exitingAll)) {
+    const fn = nodeById(w.from);
+    const fi = Number(w.fromIndex) || 0;
+    const ti = Number(w.toIndex) || 0;
+    const srcKey = w.from + ":" + fi;
+    let outPort = outPortBySource.has(srcKey)
+      ? outPortBySource.get(srcKey)
+      : relayAllocSuperPort(superNode, "out", usedOutPorts, relayIsControlSource(fn, fi));
+    if (outPort == null) continue;
+    if (!outPortBySource.has(srcKey)) {
+      usedOutPorts.add(outPort);
+      outPortBySource.set(srcKey, outPort);
+      toAdd.push({
+        from: w.from,
+        fromIndex: fi,
+        to: superNode.id,
+        toIndex: outPort,
+        pinned: !!allPinnedByOutSrc.get(srcKey),
+      });
+    }
+    toAdd.push({
+      from: superNode.id,
+      fromIndex: outPort,
+      to: w.to,
+      toIndex: ti,
+      pinned: !!w.pinned,
+    });
+    removeSet.add(w);
+  }
+
+  if (!removeSet.size && !toAdd.length) return 0;
+  const kept = origWires.filter((w) => !removeSet.has(w));
+  const keptKeys = new Set();
+  for (const w of kept) {
+    if (isIgnored(w)) continue;
+    keptKeys.add(relayWireKey(w.from, w.fromIndex, w.to, w.toIndex));
+  }
+  const inserted = [];
+  for (const spec of toAdd) {
+    if (
+      relayPushWireUnique(
+        kept,
+        keptKeys,
+        spec.from,
+        spec.fromIndex,
+        spec.to,
+        spec.toIndex,
+        spec.pinned,
+      )
+    ) {
+      inserted.push(kept[kept.length - 1]);
+    }
+  }
+  S.wf.wires = kept;
+  relaySyncDynTargets(inserted);
+  return inserted.length;
+}
+function relayWiresOutOfSuper(superNode, releasedIdSet, opts) {
+  if (!S.wf || !Array.isArray(S.wf.wires) || !superNode || !releasedIdSet || !releasedIdSet.size) return 0;
+  const unwrapping = !!(opts && opts.unwrapping);
+  const origWires = S.wf.wires;
+  const removeSet = new Set();
+  const toAdd = [];
+  const isIgnored = (w) => !w || w.rel || (typeof isGroupWire === "function" && isGroupWire(w));
+  const isStayingChild = (id) => {
+    if (!id || releasedIdSet.has(id)) return false;
+    const n = nodeById(id);
+    return !!(n && nodeParentSuperId(n) === superNode.id);
+  };
+  const wasInside = (id) => releasedIdSet.has(id) || isStayingChild(id);
+
+  const extInByPort = new Map();
+  const extOutByPort = new Map();
+  const releasedBridges = [];
+  const stayingBridgePorts = new Set();
+  const releasedFeeds = [];
+  const stayingFeedPorts = new Set();
+  const relToStay = [];
+  const stayToRel = [];
+
+  for (const w of origWires) {
+    if (isIgnored(w)) continue;
+    if (w.to === superNode.id) {
+      if (releasedIdSet.has(w.from)) {
+        releasedFeeds.push(w);
+      } else if (isStayingChild(w.from)) {
+        stayingFeedPorts.add(Number(w.toIndex) || 0);
+      } else {
+        const p = Number(w.toIndex) || 0;
+        if (!extInByPort.has(p)) extInByPort.set(p, []);
+        extInByPort.get(p).push(w);
+      }
+      continue;
+    }
+    if (w.from === superNode.id) {
+      if (releasedIdSet.has(w.to)) {
+        releasedBridges.push(w);
+      } else if (isStayingChild(w.to)) {
+        stayingBridgePorts.add(Number(w.fromIndex) || 0);
+      } else {
+        const q = Number(w.fromIndex) || 0;
+        if (!extOutByPort.has(q)) extOutByPort.set(q, []);
+        extOutByPort.get(q).push(w);
+      }
+      continue;
+    }
+    if (!unwrapping) {
+      if (releasedIdSet.has(w.from) && isStayingChild(w.to)) relToStay.push(w);
+      else if (isStayingChild(w.from) && releasedIdSet.has(w.to)) stayToRel.push(w);
+    }
+  }
+
+  /* 1. 逆中继入口：ext -> super(p) -> released 还原为 ext -> released */
+  const touchedInPorts = new Set();
+  for (const bw of releasedBridges) {
+    const p = Number(bw.fromIndex) || 0;
+    touchedInPorts.add(p);
+    for (const ew of extInByPort.get(p) || []) {
+      toAdd.push({
+        from: ew.from,
+        fromIndex: Number(ew.fromIndex) || 0,
+        to: bw.to,
+        toIndex: Number(bw.toIndex) || 0,
+        pinned: !!(ew.pinned || bw.pinned),
+      });
+    }
+    removeSet.add(bw);
+  }
+  for (const p of touchedInPorts) {
+    if (unwrapping || !stayingBridgePorts.has(p)) {
+      for (const ew of extInByPort.get(p) || []) removeSet.add(ew);
+    }
+  }
+
+  /* 2. 逆中继出口：released -> super(q) -> ext 还原为 released -> ext */
+  const touchedOutPorts = new Set();
+  for (const fw of releasedFeeds) {
+    const q = Number(fw.toIndex) || 0;
+    touchedOutPorts.add(q);
+    for (const ow of extOutByPort.get(q) || []) {
+      toAdd.push({
+        from: fw.from,
+        fromIndex: Number(fw.fromIndex) || 0,
+        to: ow.to,
+        toIndex: Number(ow.toIndex) || 0,
+        pinned: !!(fw.pinned || ow.pinned),
+      });
+    }
+    removeSet.add(fw);
+  }
+  for (const q of touchedOutPorts) {
+    if (unwrapping || !stayingFeedPorts.has(q)) {
+      for (const ow of extOutByPort.get(q) || []) removeSet.add(ow);
+    }
+  }
+
+  /* 3. 部分移出：留在壳内与已移出节点之间的直连改为经过边界中继 */
+  if (!unwrapping && (relToStay.length || stayToRel.length)) {
+    const usedInPorts = new Set();
+    const usedOutPorts = new Set();
+    const inPortBySource = new Map();
+    const outPortBySource = new Map();
+    for (const w of origWires) {
+      if (isIgnored(w) || removeSet.has(w)) continue;
+      if (w.to === superNode.id) {
+        if (wasInside(w.from) && !releasedIdSet.has(w.from)) {
+          const q = Number(w.toIndex) || 0;
+          usedOutPorts.add(q);
+          const k = w.from + ":" + (Number(w.fromIndex) || 0);
+          if (!outPortBySource.has(k)) outPortBySource.set(k, q);
+        } else if (!wasInside(w.from)) {
+          const p = Number(w.toIndex) || 0;
+          usedInPorts.add(p);
+          const k = w.from + ":" + (Number(w.fromIndex) || 0);
+          if (!inPortBySource.has(k)) inPortBySource.set(k, p);
+        }
+      } else if (w.from === superNode.id) {
+        if (isStayingChild(w.to)) usedInPorts.add(Number(w.fromIndex) || 0);
+        else usedOutPorts.add(Number(w.fromIndex) || 0);
+      }
+    }
+    for (const w of relaySortWiresTopDown(relToStay)) {
+      const fn = nodeById(w.from);
+      const fi = Number(w.fromIndex) || 0;
+      const ti = Number(w.toIndex) || 0;
+      const srcKey = w.from + ":" + fi;
+      let inPort = inPortBySource.has(srcKey)
+        ? inPortBySource.get(srcKey)
+        : relayAllocSuperPort(superNode, "in", usedInPorts, relayIsControlSource(fn, fi));
+      if (inPort == null) continue;
+      if (!inPortBySource.has(srcKey)) {
+        usedInPorts.add(inPort);
+        inPortBySource.set(srcKey, inPort);
+        toAdd.push({
+          from: w.from,
+          fromIndex: fi,
+          to: superNode.id,
+          toIndex: inPort,
+          pinned: !!w.pinned,
+        });
+      }
+      toAdd.push({
+        from: superNode.id,
+        fromIndex: inPort,
+        to: w.to,
+        toIndex: ti,
+        pinned: !!w.pinned,
+      });
+      removeSet.add(w);
+    }
+    for (const w of relaySortWiresTopDown(stayToRel)) {
+      const fn = nodeById(w.from);
+      const fi = Number(w.fromIndex) || 0;
+      const ti = Number(w.toIndex) || 0;
+      const srcKey = w.from + ":" + fi;
+      let outPort = outPortBySource.has(srcKey)
+        ? outPortBySource.get(srcKey)
+        : relayAllocSuperPort(superNode, "out", usedOutPorts, relayIsControlSource(fn, fi));
+      if (outPort == null) continue;
+      if (!outPortBySource.has(srcKey)) {
+        usedOutPorts.add(outPort);
+        outPortBySource.set(srcKey, outPort);
+        toAdd.push({
+          from: w.from,
+          fromIndex: fi,
+          to: superNode.id,
+          toIndex: outPort,
+          pinned: !!w.pinned,
+        });
+      }
+      toAdd.push({
+        from: superNode.id,
+        fromIndex: outPort,
+        to: w.to,
+        toIndex: ti,
+        pinned: !!w.pinned,
+      });
+      removeSet.add(w);
+    }
+  }
+
+  if (!removeSet.size && !toAdd.length) return 0;
+  const kept = origWires.filter((w) => !removeSet.has(w));
+  const keptKeys = new Set();
+  for (const w of kept) {
+    if (isIgnored(w)) continue;
+    keptKeys.add(relayWireKey(w.from, w.fromIndex, w.to, w.toIndex));
+  }
+  const inserted = [];
+  for (const spec of toAdd) {
+    if (
+      relayPushWireUnique(
+        kept,
+        keptKeys,
+        spec.from,
+        spec.fromIndex,
+        spec.to,
+        spec.toIndex,
+        spec.pinned,
+      )
+    ) {
+      inserted.push(kept[kept.length - 1]);
+    }
+  }
+  S.wf.wires = kept;
+  relaySyncDynTargets(inserted);
+  return inserted.length;
+}
+function relayChainOutermostFirst(superId) {
+  const out = [];
+  let cur = superId ? nodeById(superId) : null;
+  const seen = new Set();
+  while (cur && cur.kind === "super" && !seen.has(cur.id)) {
+    seen.add(cur.id);
+    out.unshift(cur.id);
+    cur = cur.parentSuperId ? nodeById(cur.parentSuperId) : null;
+  }
+  return out;
+}
+function relaySuperWiresForParentChanges(movedNodes, prevParentById) {
+  if (!S.wf || !Array.isArray(S.wf.wires) || !movedNodes || !movedNodes.length) return;
+  const groups = new Map();
+  const finalParentById = new Map();
+  for (const n of movedNodes) {
+    if (!n) continue;
+    const prev = (prevParentById && prevParentById.get(n.id)) || "";
+    const next = nodeParentSuperId(n) || "";
+    finalParentById.set(n.id, next);
+    if (prev === next) continue;
+    const gk = prev + "=>" + next;
+    if (!groups.has(gk)) groups.set(gk, { prev, next, nodes: [] });
+    groups.get(gk).nodes.push(n);
+  }
+  if (!groups.size) return;
+  for (const g of groups.values()) {
+    const idSet = new Set(g.nodes.map((n) => n.id));
+    const cPrev = relayChainOutermostFirst(g.prev);
+    const cNext = relayChainOutermostFirst(g.next);
+    let lca = 0;
+    while (lca < cPrev.length && lca < cNext.length && cPrev[lca] === cNext[lca]) lca++;
+    const up = cPrev.slice(lca).reverse(); /* inner -> outer */
+    const down = cNext.slice(lca); /* outer -> inner */
+    /* 单步跨层快速路径（99% 场景）：节点已在终态 parentSuperId，只需过一步 */
+    if (up.length === 1 && down.length === 0) {
+      const sup = nodeById(up[0]);
+      if (sup) relayWiresOutOfSuper(sup, idSet, { unwrapping: false });
+      continue;
+    }
+    if (up.length === 0 && down.length === 1) {
+      const sup = nodeById(down[0]);
+      if (sup) relayWiresIntoSuper(sup, idSet, prevParentById);
+      continue;
+    }
+    /* 多级迁移：临时把 parentSuperId 恢复到起点，逐层退至 LCA，再逐层进入目标层 */
+    for (const n of g.nodes) n.parentSuperId = g.prev;
+    for (const sid of up) {
+      const sup = nodeById(sid);
+      const nextSid = sup ? nodeParentSuperId(sup) || "" : "";
+      for (const n of g.nodes) n.parentSuperId = nextSid;
+      if (sup) relayWiresOutOfSuper(sup, idSet, { unwrapping: false });
+    }
+    for (const sid of down) {
+      const sup = nodeById(sid);
+      const stepPrev = new Map(g.nodes.map((n) => [n.id, nodeParentSuperId(n) || ""]));
+      for (const n of g.nodes) n.parentSuperId = sid;
+      if (sup) relayWiresIntoSuper(sup, idSet, stepPrev);
+    }
+    for (const n of g.nodes) n.parentSuperId = finalParentById.get(n.id) || "";
+  }
+}
 function moveNodesIntoSuper(superNode, nodes) {
   if (!superNode || superNode.kind !== "super") return 0;
   const list = (nodes || []).filter((n) => canMoveNodeIntoSuper(superNode, n));
   if (!list.length) return 0;
   pushHistory();
+  const prevParentById = new Map(list.map((n) => [n.id, nodeParentSuperId(n) || ""]));
   const open = superIsOpenShell(superNode);
   const o = superInnerOrigin(superNode);
   let minX = Infinity,
@@ -5540,6 +6218,7 @@ function moveNodesIntoSuper(superNode, nodes) {
     }
     rewriteNodePathsForSuperContext(n);
   }
+  relaySuperWiresForParentChanges(list, prevParentById);
   pruneInvalidSuperBoundaryWires();
   scheduleSave(true);
   return list.length;
@@ -5548,12 +6227,14 @@ function moveNodesOutOfSuper(nodes) {
   const list = (nodes || []).filter((n) => n && nodeParentSuperId(n) && !isSuperIoNode(n));
   if (!list.length) return 0;
   pushHistory();
+  const prevParentById = new Map(list.map((n) => [n.id, nodeParentSuperId(n) || ""]));
   for (const n of list) {
     const wp = nodeWorldPos(n);
     n.parentSuperId = "";
     n.x = snap(wp.x);
     n.y = snap(wp.y);
   }
+  relaySuperWiresForParentChanges(list, prevParentById);
   pruneInvalidSuperBoundaryWires();
   scheduleSave(true);
   return list.length;
@@ -5635,6 +6316,9 @@ async function unwrapSuperToOuter(host) {
     n.parentSuperId = hostParentSuper;
     n.x = Math.round(p.x + dx);
     n.y = Math.round(p.y + dy);
+  }
+  if (typeof relayWiresOutOfSuper === "function") {
+    relayWiresOutOfSuper(host, kidIds, { unwrapping: true });
   }
   for (const m of innerMarks) {
     if (markDel.has(m.id)) continue;
@@ -5789,6 +6473,8 @@ function wrapSelectionAsSuper() {
 
   const ox = 0;
   const oy = HEAD;
+  const prevParentById = new Map(list.map((n) => [n.id, commonParent]));
+  const movedIds = new Set(list.map((n) => n.id));
   for (const n of list) {
     const wp = nodeWorldPos(n);
     n.parentSuperId = host.id;
@@ -5796,6 +6482,7 @@ function wrapSelectionAsSuper() {
     n.y = snap(wp.y - worldY - oy);
     rewriteNodePathsForSuperContext(n);
   }
+  relayWiresIntoSuper(host, movedIds, prevParentById);
   pruneInvalidSuperBoundaryWires();
   S.sel = host.id;
   S.selSet = new Set([host.id]);
@@ -7399,8 +8086,8 @@ function paintCanvasAxis(host, items, axis) {
     if (el._t !== items[i].t) { el._t = items[i].t; el.textContent = items[i].t; }
     if (el._p !== items[i].p) {
       el._p = items[i].p;
-      if (axis === "x") el.style.left = items[i].p + "px";
-      else el.style.top = items[i].p + "px";
+      if (axis === "x") el.style.transform = "translate3d(" + items[i].p + "px,0,0) translateX(-50%)";
+      else el.style.transform = "translate3d(0," + items[i].p + "px,0) translateY(-50%)";
     }
   }
   for (let i = items.length; i < kids.length; i++) {
@@ -7444,6 +8131,7 @@ function bindCanvasAxis() {
   if (canvas) {
     canvas._cw = canvas.clientWidth;
     canvas._ch = canvas.clientHeight;
+    canvas._rect = null;
   }
   syncCanvasAxis();
   if (!canvas || typeof ResizeObserver !== "function") return;
@@ -7452,9 +8140,13 @@ function bindCanvasAxis() {
     canvas._canvasAxisRo = new ResizeObserver(() => {
       canvas._cw = canvas.clientWidth;
       canvas._ch = canvas.clientHeight;
+      canvas._rect = null;
       syncCanvasAxis();
     });
     canvas._canvasAxisRo.observe(canvas);
+    window.addEventListener("resize", () => {
+      canvas._rect = null;
+    }, { passive: true });
   } catch (_) {}
 }
 function fmtTime(d) {
@@ -7630,6 +8322,8 @@ function inPortIsControl(node, idx) {
   if (node.kind === "krea2_gen") return i === 2;
   /* MOSS Image：0=提示词 · 1=参考图（可多接）· 2=控制输入（固定 3 颗端子） */
   if (node.kind === "mossimage_gen") return i === 2;
+  /* 超分辨率节点：0=源图像 · 1=控制输入（固定 2 颗端子） */
+  if (node.kind === "image_upscale") return i === 1;
   /* 质检节点：0=被检内容 · 1=质检要求（可多线：文字口径 + 参考样例）· 2=控制输入 */
   if (typeof isQaKindNode === "function" && isQaKindNode(node)) return i === 2;
   if (node.kind === "video_gen") return i === videoGenControlPort(node);
@@ -7687,6 +8381,8 @@ const IN_PORT_DATA_KINDS = {
   krea2_gen: ["text", "image", "control"],
   /* MOSS Image：0=提示词 · 1=参考图（指令编辑用，最多 3 张）· 2=控制输入 */
   mossimage_gen: ["text", "image", "control"],
+  /* 超分辨率节点：0=源图像（单图输入）· 1=控制输入 */
+  image_upscale: ["image", "control"],
   /* 质检节点（五种同构）：0=被检内容（按类型声明，文件质检不限）· 1=质检要求（文本 + 参考样例，
      一条端子可多线）· 2=控制输入。控制分流走输出 1（通过）/ 2（未过），0 号输出是报告 JSON（文本）。 */
   qa_text: ["text", "text", "control"],
@@ -7793,6 +8489,7 @@ function hasFixedInPorts(n) {
       n.kind === "qwenimage_gen" ||
       n.kind === "krea2_gen" ||
       n.kind === "mossimage_gen" ||
+      n.kind === "image_upscale" ||
       (typeof isQaKindNode === "function" && isQaKindNode(n)) ||
       n.kind === "video_gen" ||
       isVideoPostKind(n) ||
@@ -7895,6 +8592,7 @@ function wireFromIsControl(w, wf) {
       from.kind === "qwenimage_gen" ||
       from.kind === "krea2_gen" ||
       from.kind === "mossimage_gen" ||
+      from.kind === "image_upscale" ||
       from.kind === "video_gen" ||
       from.kind === "infinitetalk_gen" ||
       isVideoPostKind(from) ||
@@ -8027,6 +8725,7 @@ function isImageSource(n) {
     n.kind === "qwenimage_gen" ||
     n.kind === "krea2_gen" ||
     n.kind === "mossimage_gen" ||
+    n.kind === "image_upscale" ||
     n.kind === "merge" ||
     n.kind === "split"
   );
@@ -8060,7 +8759,8 @@ function isImageWireFrom(n, fromIndex) {
     n.kind === "flux3klein_gen" ||
     n.kind === "qwenimage_gen" ||
     n.kind === "krea2_gen" ||
-    n.kind === "mossimage_gen"
+    n.kind === "mossimage_gen" ||
+    n.kind === "image_upscale"
   );
 }
 function isAudioWireFrom(n, fromIndex) {
@@ -9173,6 +9873,8 @@ function inputCount(node) {
   if (node.kind === "krea2_gen") return 3;
   /* MOSS Image：0=提示词 · 1=参考图 · 2=控制输入（固定 3 颗，不随连线增量） */
   if (node.kind === "mossimage_gen") return 3;
+  /* 超分辨率节点：0=源图像 · 1=控制输入（固定 2 颗） */
+  if (node.kind === "image_upscale") return 2;
   if (node.kind === "video_gen") return videoGenInputCount(node); /* 端口0=控制输入（固定）· 端口1+=数据槽 */
   if (isVideoPostKind(node)) return videoPostInputCount(node); /* 端口0=控制 · 端口1=源视频 · 端口2+=可选素材 */
   /* Remotion 视频：**无差别动态端子**（与 proc_text 同一套增量口径）——
@@ -9505,6 +10207,9 @@ function minWFor(n) {
     /* MOSS Image 图像生成 */
     case "mossimage_gen":
       return 340;
+    /* 超分辨率节点（SeedVR2 单图超分） */
+    case "image_upscale":
+      return 320;
     /* Breeze 语音：警示条 + 两行端子提示 + 摘要 + 后端面板 + 预览 + 状态行，要得比音乐节点高 */
     case "breeze_gen":
       return 340;
@@ -9575,6 +10280,9 @@ function minHFor(n) {
     /* MOSS Image 图像生成 */
     case "mossimage_gen":
       return 260;
+    /* 超分辨率节点（SeedVR2 单图超分） */
+    case "image_upscale":
+      return 240;
     case "breeze_gen":
       return 250;
     case "deepseek_tts":
@@ -9803,6 +10511,7 @@ function nodeKindLabel(node) {
     qwenimage_gen: "Qwen Image 2.1",
     krea2_gen: "Krea 2",
     mossimage_gen: "MOSS Image",
+    image_upscale: "超分辨率节点",
     /* InfiniteTalk 数字人（本地视频生成 · Wan2.1 I2V 14B） */
     infinitetalk_gen: "InfiniteTalk 数字人",
     /* SoulX-FlashHead Lite 实时数字人（本机 1.3B 流式） */
@@ -9874,6 +10583,8 @@ function nodeKindPurposeKey(node) {
       "Krea 2（本地图像生成 · 多 LoRA 堆叠 / 预设 · Turbo / Hires 二阶段精修 / RAW 40 步 / Style Ref 参考引导）",
     mossimage_gen:
       "MOSS Image（本地图像生成 · SFT / Hires+TSR 二阶段 / Pro-TSR 排版光影 / 多图指令编辑 / 多 LoRA 预设）",
+    image_upscale:
+      "超分辨率节点（SeedVR2 单图超分 · 支持 2× / 4× / 2K / 4K 3840×2160 原生输出）",
     video_gen: "Minimax H3（视频生成 · 文本 / 图像 / 音频 / 视频）",
     infinitetalk_gen:
       "InfiniteTalk 数字人（本地数字人视频 · 人物图或源视频 + 语音 → 口型同步 mp4 · 长音频自动分块续写）",
@@ -15824,6 +16535,99 @@ function syncNodeLod() {
   st.style.setProperty("--lod-title-size", (LOD_TITLE_PX / zz).toFixed(2) + "px");
 }
 
+const PAN_LIVE_MAX = 24;
+const VP_CULL_MIN_NODES = 24;
+function clearCanvasViewportCull() {
+  if (S._vpCulledEls && S._vpCulledEls.size) {
+    for (const el of S._vpCulledEls) {
+      try {
+        if (el && el.classList) el.classList.remove("vp-culled");
+      } catch (_) {}
+    }
+    S._vpCulledEls.clear();
+  }
+  S._vpCullCam = null;
+}
+function syncCanvasViewportCull(force) {
+  const st = typeof document !== "undefined" ? $("#stage") : null;
+  const canvas = typeof document !== "undefined" ? $("#canvas") : null;
+  if (!st || !canvas || !S.cam || !S.wf) return;
+  if (S._capturingCanvas) {
+    clearCanvasViewportCull();
+    return;
+  }
+  const vis = typeof visibleWfNodes === "function" ? visibleWfNodes() : S.wf.nodes || [];
+  if (!vis || vis.length < VP_CULL_MIN_NODES) {
+    clearCanvasViewportCull();
+    return;
+  }
+  const vw = canvas._cw || canvas.clientWidth || 1200;
+  const vh = canvas._ch || canvas.clientHeight || 800;
+  const z = S.cam.z > 0 && isFinite(S.cam.z) ? S.cam.z : 1;
+  if (!force && S._vpCullCam) {
+    const prev = S._vpCullCam;
+    if (
+      Math.abs(S.cam.x - prev.x) < vw * 0.22 &&
+      Math.abs(S.cam.y - prev.y) < vh * 0.22 &&
+      Math.abs(z / prev.z - 1) < 0.14
+    ) {
+      return;
+    }
+  }
+  S._vpCullCam = { x: S.cam.x, y: S.cam.y, z };
+  const mx = Math.max(600, vw * 0.75);
+  const my = Math.max(600, vh * 0.75);
+  if (!S._vpCulledEls) S._vpCulledEls = new Set();
+  const children = st.children || [];
+  for (let i = 0; i < children.length; i++) {
+    const el = children[i];
+    if (!el || !el.classList || !el.classList.contains("wf-node")) continue;
+    const nid = el.dataset && el.dataset.nid;
+    const n = nid ? nodeById(nid) : null;
+    if (!n) continue;
+    const keepVisible =
+      (S.selSet && S.selSet.has(n.id)) ||
+      S.sel === n.id ||
+      el.classList.contains("node-dragging") ||
+      el.classList.contains("running") ||
+      superIsOpenShell(n);
+    let off = false;
+    if (!keepVisible) {
+      const wp = nodeWorldPos(n);
+      const sz = nodeDrawSize(n);
+      const sx = wp.x * z + S.cam.x;
+      const sy = wp.y * z + S.cam.y;
+      const sw = sz.w * z;
+      const sh = sz.h * z;
+      off = sx + sw < -mx || sx > vw + mx || sy + sh < -my || sy > vh + my;
+    }
+    if (off) {
+      if (!el.classList.contains("vp-culled")) {
+        el.classList.add("vp-culled");
+      }
+      S._vpCulledEls.add(el);
+    } else if (S._vpCulledEls.has(el) || el.classList.contains("vp-culled")) {
+      el.classList.remove("vp-culled");
+      S._vpCulledEls.delete(el);
+    }
+  }
+}
+function syncCanvasInteracting() {
+  const canvas = typeof document !== "undefined" ? $("#canvas") : null;
+  const on = !!(
+    canvas &&
+    (canvas.classList.contains("is-panning") || canvas.classList.contains("is-zooming"))
+  );
+  if (S._canvasInteracting === on) return;
+  S._canvasInteracting = on;
+  if (
+    typeof window !== "undefined" &&
+    window.MTPreviewLazy &&
+    typeof window.MTPreviewLazy.setInteracting === "function"
+  ) {
+    window.MTPreviewLazy.setInteracting(on);
+  }
+}
 function applyTransform() {
   const st = $("#stage");
   if (!st) return;
@@ -15836,6 +16640,7 @@ function applyTransform() {
   syncNodeLod();
   syncCanvasGrid();
   syncCanvasAxis();
+  syncCanvasViewportCull(false);
   /* 节点上的 persistent 参数面板不会点外部收起，画布一动就得自己跟回它的按钮 */
   repositionNodePops();
   /* 全局语音输入（renderer/app-voice.js）：浮窗跟着光标，切画布（S.wf 换对象）时清掉
@@ -15864,7 +16669,12 @@ function applyTransformSoon() {
     }
     if (S._zoomStatusPending) {
       S._zoomStatusPending = false;
-      renderStatus();
+      const pct = Math.round(((S.cam && S.cam.z) || 1) * 100);
+      if (pct !== S._lastZoomPct) {
+        S._lastZoomPct = pct;
+        const sz = $("#statZoom");
+        if (sz) sz.textContent = pct + "%";
+      }
     }
   });
 }
@@ -15883,12 +16693,48 @@ function setCanvasPanning(on) {
       S._panBounds = null;
     }
   }
-  /* 节点本身也要提层：媒体元素在缩放的父层里每帧重采样一次，是最显眼的「闪」 */
+  /* 节点提层：只把当前屏幕视口内的节点（上限 PAN_LIVE_MAX，优先媒体预览节点）提到
+     自己的合成层（挂 .pan-live，抬手即撤），避免画布上上百颗离屏节点炸光显存图层。 */
   try {
-    document
-      .querySelectorAll(".fn-canvas .wf-node")
-      .forEach((el) => el.classList.toggle("pan-live", !!on));
+    if (S._panLiveEls && S._panLiveEls.length) {
+      for (const el of S._panLiveEls) {
+        if (el && el.classList) el.classList.remove("pan-live");
+      }
+    }
+    S._panLiveEls = [];
+    if (on && st) {
+      const vw = (canvas && (canvas._cw || canvas.clientWidth)) || 1400;
+      const vh = (canvas && (canvas._ch || canvas.clientHeight)) || 900;
+      const z = S.cam && S.cam.z > 0 && isFinite(S.cam.z) ? S.cam.z : 1;
+      const pad = 160;
+      const mediaCands = [];
+      const plainCands = [];
+      for (const el of st.querySelectorAll(".wf-node")) {
+        if (el.classList.contains("vp-culled")) continue;
+        const nid = el.dataset && el.dataset.nid;
+        const n = nid ? nodeById(nid) : null;
+        if (n) {
+          const wp = nodeWorldPos(n);
+          const sz = nodeDrawSize(n);
+          const sx = wp.x * z + (S.cam ? S.cam.x : 0);
+          const sy = wp.y * z + (S.cam ? S.cam.y : 0);
+          if (sx + sz.w * z < -pad || sx > vw + pad || sy + sz.h * z < -pad || sy > vh + pad) {
+            continue;
+          }
+        }
+        const isMedia =
+          !!el.querySelector("img, video") ||
+          (n && /image|video|media|asset|krea|flux|qwen|mossimage/i.test(String(n.kind || "")));
+        if (isMedia) mediaCands.push(el);
+        else plainCands.push(el);
+      }
+      const picked = mediaCands.concat(plainCands).slice(0, PAN_LIVE_MAX);
+      for (const el of picked) el.classList.add("pan-live");
+      S._panLiveEls = picked;
+    }
   } catch (_) {}
+  syncCanvasInteracting();
+  if (!on) syncCanvasViewportCull(true);
 }
 
 let _zoomInteractTimer = 0;
@@ -15901,16 +16747,23 @@ function bumpZoomInteraction() {
   if (st && st.style.willChange !== "transform") {
     st.style.willChange = "transform";
   }
+  syncCanvasInteracting();
   if (_zoomInteractTimer) clearTimeout(_zoomInteractTimer);
   _zoomInteractTimer = setTimeout(() => {
     _zoomInteractTimer = 0;
     const c = $("#canvas");
-    if (c) c.classList.remove("is-zooming");
+    if (c) {
+      c.classList.remove("is-zooming");
+      c._rect = null;
+    }
     const s = $("#stage");
     if (s && (!c || !c.classList.contains("is-panning"))) {
       s.style.willChange = "";
       S._panBounds = null;
     }
+    syncCanvasInteracting();
+    syncCanvasViewportCull(true);
+    try { renderStatus(); } catch (_) {}
     try { rememberLevelView(S.wf); } catch (_) {}
   }, 160);
 }
@@ -16150,6 +17003,7 @@ async function exportCanvasOverviewPng(opts) {
   const stEl = $("#saveState");
   let veil = null;
   S._capturingCanvas = true;
+  if (typeof syncCanvasViewportCull === "function") syncCanvasViewportCull(true);
   try {
     if (rq) rq.hidden = true;
     if (canvasEl) canvasEl.classList.add("is-snapshot");
@@ -16868,6 +17722,7 @@ function clearNodeRunState(cp) {
   if (cp.kind === "qwenimage_gen") cp.qwenimageStatus = "";
   if (cp.kind === "krea2_gen") cp.krea2Status = "";
   if (cp.kind === "mossimage_gen") cp.mossimageStatus = "";
+  if (cp.kind === "image_upscale") cp.imageupscaleStatus = "";
 }
 
 function materializeSingleFromBatchEntry(root, entry, x, y) {
@@ -17622,7 +18477,7 @@ function valueForInput(src, idx, consumer, seen) {
       text: String(p),
     };
   }
-  if (src.kind === "proc_image" || src.kind === "flux3klein_gen" || src.kind === "qwenimage_gen" || src.kind === "krea2_gen" || src.kind === "mossimage_gen") {
+  if (src.kind === "proc_image" || src.kind === "flux3klein_gen" || src.kind === "qwenimage_gen" || src.kind === "krea2_gen" || src.kind === "mossimage_gen" || src.kind === "image_upscale") {
     /* 图像节点的产物端子与 proc_image 同一条口径：{kind:"image", path}，
        下游 save_image / 图像预览 / @ 引用不用任何特判。
        （本函数只处理 proc_image / FLUX 3 Klein 这两类出图节点。） */
@@ -18102,7 +18957,7 @@ function allImageItems(src, consumer, portIdx) {
     const lf = r && r.output && r.output.lastFramePath;
     return lf ? [{ title: src.title, path: lf }] : [];
   }
-  if (src.kind === "proc_image" || src.kind === "flux3klein_gen" || src.kind === "qwenimage_gen" || src.kind === "krea2_gen" || src.kind === "mossimage_gen") {
+  if (src.kind === "proc_image" || src.kind === "flux3klein_gen" || src.kind === "qwenimage_gen" || src.kind === "krea2_gen" || src.kind === "mossimage_gen" || src.kind === "image_upscale") {
     const r = selResult(src);
     if (src.batchMode === "agg") {
       if (r && r.output && r.output.kind === "image")
@@ -18403,7 +19258,7 @@ function displayValueOf(src, consumer) {
     }
     return null;
   }
-  if (src.kind === "proc_image" || src.kind === "flux3klein_gen" || src.kind === "qwenimage_gen" || src.kind === "krea2_gen" || src.kind === "mossimage_gen") {
+  if (src.kind === "proc_image" || src.kind === "flux3klein_gen" || src.kind === "qwenimage_gen" || src.kind === "krea2_gen" || src.kind === "mossimage_gen" || src.kind === "image_upscale") {
     const r = selResult(src);
     if (src.batchMode === "agg") {
       if (r && r.output && r.output.kind === "image")
@@ -23285,7 +24140,7 @@ function sideCatMatches(n, kinds) {
 const SIDE_CATS = [
   ["输入节点", ["input_text", "input_image", "input_audio", "input_video", "input_any", "input_form", "input_batch", "input_file", "db_table"]],
   ["全局节点", ["global"]],
-  ["处理节点", ["proc_text", "proc_image", "proc_video", "flux3klein_gen", "qwenimage_gen", "krea2_gen", "mossimage_gen", "yue_gen", "moss_music", "audio_spectrum", "breeze_gen", "deepseek_tts", "deepseek_asr", "video_gen", "infinitetalk_gen", "soulxflashhead_gen", "video_upscale", "video_interp", "remotion"]],
+  ["处理节点", ["proc_text", "proc_image", "proc_video", "flux3klein_gen", "qwenimage_gen", "krea2_gen", "mossimage_gen", "image_upscale", "yue_gen", "moss_music", "audio_spectrum", "breeze_gen", "deepseek_tts", "deepseek_asr", "video_gen", "infinitetalk_gen", "soulxflashhead_gen", "video_upscale", "video_interp", "remotion"]],
   ["质检节点", ["qa_text", "qa_image", "qa_video", "qa_audio", "qa_file"]],
   ["保存节点", ["save", "save_pdf"]],
   ["工具节点", ["split", "merge", "function", "tool"]],
@@ -23319,6 +24174,7 @@ const KIND_TAGS = {
   qwenimage_gen: "图像生成",
   krea2_gen: "图像生成",
   mossimage_gen: "图像生成",
+  image_upscale: "图像超分",
   yue_gen: "音乐",
   moss_music: "音乐理解",
   /* MT 音频频谱分析：侧栏 / 节点徽标上的短名 */
@@ -24013,6 +24869,12 @@ function canvasCreateMenuGroups(pt) {
             "mossimage_gen",
             I18n.t("MOSS Image（本地图像生成 · SFT / TSR 精修 / 多图编辑）"),
             () => addNode("mossimage_gen", pt.x, pt.y),
+          ),
+          /* SeedVR2 超分辨率节点：单图超分至 4K（3B INT8 默认 / 7B Sharp INT8 可选，支持算力共享） */
+          ctxKindItem(
+            "image_upscale",
+            I18n.t("超分辨率节点（SeedVR2 单图超分 · 支持至 4K）"),
+            () => addNode("image_upscale", pt.x, pt.y),
           ),
         ])),
         /* 音频 / 视频生成：各自收进一个一级子菜单，成员按后端命名
@@ -25122,7 +25984,10 @@ function bindCanvas() {
         return;
       ev.preventDefault();
       /* 以鼠标位置为中心缩放：缩放前后鼠标下的舞台坐标保持不变 */
-      const rect = canvas.getBoundingClientRect();
+      const rect =
+        canvas._rect && canvas.classList.contains("is-zooming")
+          ? canvas._rect
+          : (canvas._rect = canvas.getBoundingClientRect());
       const mx = ev.clientX - rect.left,
         my = ev.clientY - rect.top;
       const nz = Math.min(
@@ -26574,6 +27439,7 @@ const WIRE_DROP_TARGETS = [
   { kind: "qwenimage_gen", g: "处理节点" },
   { kind: "krea2_gen", g: "处理节点" },
   { kind: "mossimage_gen", g: "处理节点" },
+  { kind: "image_upscale", g: "处理节点" },
   /* 质检节点：从生成节点的输出端拉线落到空白处就能直接建出来接上（被检内容口） */
   { kind: "qa_video", g: "质检节点" },
   { kind: "qa_image", g: "质检节点" },
@@ -35975,6 +36841,7 @@ function migrateWf(wf) {
       n.kind === "qwenimage_gen" ||
       n.kind === "krea2_gen" ||
       n.kind === "mossimage_gen" ||
+      n.kind === "image_upscale" ||
       n.kind === "breeze_gen" ||
       n.kind === "video_gen" ||
       isVideoPostKind(n) ||
@@ -36014,6 +36881,8 @@ function migrateWf(wf) {
       krea2Normalize(n);
     if (n.kind === "mossimage_gen" && typeof mossimageNormalize === "function")
       mossimageNormalize(n);
+    if (n.kind === "image_upscale" && typeof imageUpscaleNormalize === "function")
+      imageUpscaleNormalize(n);
     if (n.kind === "super") {
       if (typeof n.note !== "string") n.note = "";
       if (!n.expandW) n.expandW = 720;
@@ -36185,7 +37054,7 @@ function migrateWf(wf) {
     n.boundSaveId = "";
     /* 图像节点没有「节点内输出路径」（落盘由主进程托管目录决定、经输出端子交付）：
        旧画布残留的 outputPath / filename 在加载时静默丢弃，别让设置窗再冒出一个死字段 */
-    if (n.kind === "flux3klein_gen" || n.kind === "qwenimage_gen" || n.kind === "krea2_gen" || n.kind === "mossimage_gen") {
+    if (n.kind === "flux3klein_gen" || n.kind === "qwenimage_gen" || n.kind === "krea2_gen" || n.kind === "mossimage_gen" || n.kind === "image_upscale") {
       delete n.outputPath;
       delete n.filename;
     }

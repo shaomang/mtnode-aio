@@ -87,6 +87,7 @@
     "qwenimage_gen",
     "krea2_gen",
     "mossimage_gen",
+    "image_upscale",
     "flux3klein_gen",
     "breeze_gen",
     "yue_gen",

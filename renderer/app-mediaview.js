@@ -559,6 +559,9 @@ function mediaViewPoster(host, opts) {
   }
   const img = document.createElement("img");
   img.className = "mv-poster";
+  try {
+    img.decoding = "async";
+  } catch (_) {}
   img.alt = "";
   img.draggable = false;
   /* 取不到首帧（没 ffmpeg / 文件没了 / 没有视频轨）→ 收起破图图标，槽位只剩 ▶：

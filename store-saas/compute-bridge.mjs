@@ -916,6 +916,13 @@ export function createComputeBridge({
           if (missingReq) continue;
         }
       }
+      if (modelId === "image-upscale-local" && /:7b(?::|$)/.test(reqSkuId)) {
+        const has7bSku = Array.isArray(cap.skus) && cap.skus.some((s) => s && /:7b(?::|$)/.test(String(s.skuId || "")));
+        const has7bW = (Array.isArray(cap.installedWeights) ? cap.installedWeights : []).some((w) =>
+          String(w || "").toLowerCase().includes("seedvr2_7b_sharp_int8_convrot.safetensors"),
+        );
+        if (!has7bSku && !has7bW) continue;
+      }
       const gm = isGroupMatched(reqUserId, prov);
       const pricing = resolveEffectivePrice({
         providerUserId: prov.userId,

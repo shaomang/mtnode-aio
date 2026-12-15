@@ -501,7 +501,7 @@
      「几号端子、什么类型、被谁占了」，不必等 connect 报错再改 —— 运行期才发现端子冲突
      是实测里最贵的一类往返。minimal 档不带（app_state 每轮重发，必须最轻）。 */
   const SNAPSHOT_PORT_KINDS = [
-    "proc_image", "proc_video", "video_gen", "video_upscale", "video_interp", "remotion", "judge", "super",
+    "proc_image", "proc_video", "image_upscale", "video_gen", "video_upscale", "video_interp", "remotion", "judge", "super",
     /* 质检节点（五种同构）：3 进 4 出全由结构钉死，且入 1「质检要求」同时收文字口径与参考样例、
        出 2/3 是门禁分流 —— 接线前必须一次读全。 */
     "qa_text", "qa_image", "qa_video", "qa_audio", "qa_file",

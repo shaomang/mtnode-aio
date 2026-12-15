@@ -1766,7 +1766,7 @@
     bar.appendChild(el("span", "", "⚠ " + T("旧版批量节点")));
     const btn = el("button", "bc-legacy-btn", T("一键升级为批量容器"));
     btn.type = "button";
-    btn.title = T("将此旧版批量链路迁移为显式「批量清单 + 批量容器」（支持 Ctrl+Z 撤销）");
+    btn.title = T("将此旧版批量链路迁移为显式「批量清单 + 批量容器」（可撤销）");
     btn.onclick = (ev) => {
       ev.stopPropagation();
       const res = B.migrateLegacyBatchSubgraph(node);

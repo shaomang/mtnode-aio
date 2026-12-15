@@ -22,6 +22,7 @@ const krea2Loras = require("../krea2/krea2-loras.js");
 const krea2Workflows = require("../krea2/krea2-workflows.js");
 const mossimageLoras = require("../mossimage/mossimage-loras.js");
 const mossimageWorkflows = require("../mossimage/mossimage-workflows.js");
+const imageupscaleWorkflows = require("../imageupscale/imageupscale-workflows.js");
 
 function normalizeLocalFilePath(raw) {
   let s = String(raw || "").trim();
@@ -323,12 +324,15 @@ const SOULX_MIN_FREE_VRAM_GB = 10;
 const MOSS_INT4_MIN_VRAM_GB = 12;
 const MOSS_INT8_MIN_VRAM_GB = 16;
 const VIDEO_POST_MIN_FREE_VRAM_GB = 12;
+const IMAGE_UPSCALE_3B_MIN_VRAM_GB = 10;
+const IMAGE_UPSCALE_7B_MIN_VRAM_GB = 16;
 
 const H3_MAX_INPUT_BYTES = 120 * 1024 * 1024;
 const QWEN21_MAX_INPUT_BYTES = 50 * 1024 * 1024;
 const FLUX3KLEIN_MAX_INPUT_BYTES = 50 * 1024 * 1024;
 const KREA2_MAX_INPUT_BYTES = 40 * 1024 * 1024;
 const MOSSIMAGE_MAX_INPUT_BYTES = 40 * 1024 * 1024;
+const IMAGE_UPSCALE_MAX_INPUT_BYTES = 25 * 1024 * 1024;
 const BREEZE_MAX_INPUT_BYTES = 20 * 1024 * 1024;
 const YUE2_MAX_INPUT_BYTES = 20 * 1024 * 1024;
 const INFINITETALK_MAX_INPUT_BYTES = 120 * 1024 * 1024;
@@ -3106,6 +3110,212 @@ const mossimageAdapter = {
   },
 };
 
+/* ───────────────────────── 适配器 #13：SeedVR2 图像超分辨率（4K） ───────────────────────── */
+
+const imageUpscaleAdapter = {
+  modelId: "image-upscale-local",
+  nodeKind: "image_upscale",
+  label: "SeedVR2 图像超分辨率（4K）",
+  maxInputBytes: IMAGE_UPSCALE_MAX_INPUT_BYTES,
+
+  minFreeVramGb(skuId) {
+    return /:7b(?::|$)/.test(String(skuId || "")) ? IMAGE_UPSCALE_7B_MIN_VRAM_GB : IMAGE_UPSCALE_3B_MIN_VRAM_GB;
+  },
+
+  maxRuntimeMs(skuId) {
+    return /:4k(?::|$)/.test(String(skuId || "")) ? 6 * 60 * 1000 : 3 * 60 * 1000;
+  },
+
+  resolveBilling(rawParams) {
+    const p = rawParams || {};
+    const scaleMode = imageupscaleWorkflows.scaleModeOf(p.scaleMode);
+    const variant = imageupscaleWorkflows.variantOf(p.modelVariant || p.variant);
+    const maxLongSide = imageupscaleWorkflows.clampInt(
+      p.maxLongSide,
+      imageupscaleWorkflows.MIN_LONG_SIDE,
+      imageupscaleWorkflows.MAX_LONG_SIDE,
+      imageupscaleWorkflows.DEFAULT_LONG_SIDE,
+    );
+    const srcPath = normalizeLocalFilePath(p.imagePath || p.inputPath || "");
+    const hdr = srcPath && fs.existsSync(srcPath) ? imageupscaleWorkflows.probeImageHeader(srcPath) : null;
+    const w0 = hdr ? hdr.width : Number(p.origWidth) || 0;
+    const h0 = hdr ? hdr.height : Number(p.origHeight) || 0;
+    const dims =
+      w0 > 0 && h0 > 0
+        ? imageupscaleWorkflows.computeTargetDimensions(w0, h0, { scaleMode, maxLongSide })
+        : null;
+    const outLong = Math.max(
+      dims ? Math.max(dims.targetWidth || 0, dims.targetHeight || 0) : 0,
+      scaleMode === "4k" ? Math.min(3840, maxLongSide) : 0,
+    );
+    const tier = outLong > 2048 || (scaleMode === "4x" && maxLongSide > 2048) ? "4k" : "2k";
+    const varSku = variant === "7b_sharp_int8" ? "7b" : "3b";
+    const activeAddons = [];
+    if (tier === "4k") activeAddons.push("tier4k");
+    if (varSku === "7b") activeAddons.push("model7b");
+    return {
+      skuId: `imageupscale:${tier}:${varSku}`,
+      units: 1,
+      unitLabel: "张",
+      activeAddons,
+      scaleMode,
+      maxLongSide,
+      modelVariant: variant,
+    };
+  },
+
+  collectInputFiles(rawParams) {
+    const p = rawParams || {};
+    const src = normalizeLocalFilePath(p.imagePath || p.inputPath || "");
+    if (!src || !fs.existsSync(src)) {
+      return { ok: false, error: "MISSING_INPUT_IMAGE", message: "图像超分缺少有效源图像文件" };
+    }
+    return { ok: true, files: [{ key: "image", path: src, maxBytes: IMAGE_UPSCALE_MAX_INPUT_BYTES }] };
+  },
+
+  sanitizeParams(rawParams, fileMap, securityCtx) {
+    const p = rawParams || {};
+    const srcFile = normalizeLocalFilePath((fileMap && fileMap.image) || "");
+    if (!srcFile || !fs.existsSync(srcFile)) {
+      return { ok: false, error: "MISSING_INPUT_IMAGE", message: "缺少已解密的输入图像文件" };
+    }
+    const scaleMode = imageupscaleWorkflows.scaleModeOf(p.scaleMode);
+    const variant = imageupscaleWorkflows.variantOf(p.modelVariant || p.variant);
+    const colorFix = imageupscaleWorkflows.colorFixOf(p.colorFix);
+    const maxLongSide = imageupscaleWorkflows.clampInt(
+      p.maxLongSide,
+      imageupscaleWorkflows.MIN_LONG_SIDE,
+      imageupscaleWorkflows.MAX_LONG_SIDE,
+      imageupscaleWorkflows.DEFAULT_LONG_SIDE,
+    );
+    const seed = imageupscaleWorkflows.cleanSeed(p.seed);
+    if (variant === "7b_sharp_int8" && securityCtx && Array.isArray(securityCtx.installedWeights)) {
+      const targetW = imageupscaleWorkflows.unetName("7b_sharp_int8").toLowerCase();
+      const has7b = securityCtx.installedWeights.some((w) => String(w || "").toLowerCase().includes(targetW));
+      if (!has7b) {
+        return {
+          ok: false,
+          error: "MISSING_7B_WEIGHT",
+          message: "算力提供方未安装 SeedVR2 7B Sharp INT8 权重",
+        };
+      }
+    }
+    const hdr = imageupscaleWorkflows.probeImageHeader(srcFile);
+    return {
+      ok: true,
+      params: {
+        imagePath: srcFile,
+        scaleMode,
+        maxLongSide,
+        modelVariant: variant,
+        colorFix,
+        seed,
+        origWidth: hdr ? hdr.width : 0,
+        origHeight: hdr ? hdr.height : 0,
+        hasAlpha: !!(hdr && hdr.hasAlpha),
+      },
+    };
+  },
+
+  async probeCapability(deps) {
+    try {
+      const host = (deps && deps.imageupscaleHost) || require("../imageupscale/main-imageupscale.js");
+      const st = typeof host.statusForUi === "function" ? await host.statusForUi() : {};
+      const installedWeights = typeof host.getInstalledWeights === "function" ? host.getInstalledWeights() : [];
+      const warm =
+        host && typeof host.vramHooks === "function"
+          ? await host.vramHooks().isRunning().catch(() => false)
+          : false;
+      const ready = !!st.ready;
+      const weightsObj = st.weights || {};
+      const has7b =
+        !!weightsObj.model7b ||
+        installedWeights.some((w) =>
+          String(w || "").toLowerCase().includes(imageupscaleWorkflows.unetName("7b_sharp_int8").toLowerCase()),
+        );
+      const skus = [];
+      if (ready) {
+        skus.push("imageupscale:2k:3b", "imageupscale:4k:3b");
+        if (has7b) {
+          skus.push("imageupscale:2k:7b", "imageupscale:4k:7b");
+        }
+      }
+      return {
+        installed: ready,
+        warm,
+        supportsCustomWorkflows: false,
+        installedWeights,
+        supportedSkus: skus,
+      };
+    } catch {
+      return { installed: false, warm: false, supportedSkus: [], installedWeights: [] };
+    }
+  },
+
+  async runInSandbox(ctx, deps) {
+    const host = (deps && deps.imageupscaleHost) || require("../imageupscale/main-imageupscale.js");
+    const outDir = path.join(ctx.sandboxDir, "out");
+    fs.mkdirSync(outDir, { recursive: true });
+
+    const runParams = Object.assign({}, ctx.cleanParams, {
+      nodeId: "compute_" + ctx.jobId,
+      outputDir: outDir,
+      sandboxMode: true,
+      silentUi: true,
+    });
+
+    const onProgress = (ev) => {
+      if (typeof ctx.onProgress === "function") {
+        ctx.onProgress({
+          stage: (ev && ev.step) || "running",
+          pct: clampInt(ev && ev.pct, 0, 100, 20),
+          message: (ev && ev.message) || "",
+        });
+      }
+    };
+
+    const onAbort = () => {
+      try {
+        if (typeof host.cancelUpscale === "function") host.cancelUpscale();
+      } catch {}
+    };
+    if (ctx.signal) ctx.signal.addEventListener("abort", onAbort, { once: true });
+
+    try {
+      const fn = typeof host.upscaleImageForCompute === "function" ? host.upscaleImageForCompute : host.upscaleImage;
+      const r = await fn(runParams, onProgress);
+      if (!r || !r.ok || !r.path || !fs.existsSync(r.path)) {
+        return {
+          ok: false,
+          error: (r && r.error) || "imageupscale_failed",
+          message: (r && r.message) || "SeedVR2 图像超分辨率执行失败",
+        };
+      }
+      const hdr = inspectPngHeader(r.path);
+      return {
+        ok: true,
+        outputFiles: [{ key: "image", path: r.path }],
+        outputMeta: {
+          kind: "image",
+          width: hdr.ok ? hdr.width : Number(r.width) || 0,
+          height: hdr.ok ? hdr.height : Number(r.height) || 0,
+        },
+      };
+    } finally {
+      if (ctx.signal) ctx.signal.removeEventListener("abort", onAbort);
+    }
+  },
+
+  async verifyOutput(outputFiles) {
+    const first = Array.isArray(outputFiles) && outputFiles[0];
+    const fp = first && (typeof first === "string" ? first : first.path);
+    if (!fp || !fs.existsSync(fp)) return { ok: false, reason: "missing_output_image" };
+    const hdr = inspectPngHeader(fp);
+    if (!hdr.ok) return hdr;
+    return { ok: true, metrics: hdr };
+  },
+};
+
 /* ───────────────────────── 注册表 ───────────────────────── */
 
 const ADAPTERS = new Map([
@@ -3114,6 +3324,7 @@ const ADAPTERS = new Map([
   [flux3kleinAdapter.modelId, flux3kleinAdapter],
   [krea2Adapter.modelId, krea2Adapter],
   [mossimageAdapter.modelId, mossimageAdapter],
+  [imageUpscaleAdapter.modelId, imageUpscaleAdapter],
   [breezeAdapter.modelId, breezeAdapter],
   [yue2Adapter.modelId, yue2Adapter],
   [infinitetalkAdapter.modelId, infinitetalkAdapter],
@@ -3177,7 +3388,7 @@ function summarizeParamsForHistory(modelId, cleanParams, billing) {
       hasMask: !!p.maskImage,
     };
   }
-  if (m === "krea2-local" || m === "moss-image-local") {
+  if (m === "moss-image-local" || m === "krea2-local") {
     return {
       width: Number(p.width) || 0,
       height: Number(p.height) || 0,
@@ -3187,6 +3398,14 @@ function summarizeParamsForHistory(modelId, cleanParams, billing) {
       loraCount: Array.isArray(p.loras) ? p.loras.filter((l) => l && l.enabled !== false).length : 0,
       refImageCount: Array.isArray(p.refs) ? p.refs.length : 0,
       hasMask: !!p.maskPath,
+    };
+  }
+  if (m === "image-upscale-local") {
+    return {
+      scaleMode: String(p.scaleMode || "4k"),
+      maxLongSide: Number(p.maxLongSide) || 4096,
+      modelVariant: String(p.modelVariant || "3b_int8"),
+      colorFix: String(p.colorFix || "lab"),
     };
   }
   if (m === "yue2-local") {
@@ -3248,6 +3467,8 @@ module.exports = {
   MOSS_INT4_MIN_VRAM_GB,
   MOSS_INT8_MIN_VRAM_GB,
   VIDEO_POST_MIN_FREE_VRAM_GB,
+  IMAGE_UPSCALE_3B_MIN_VRAM_GB,
+  IMAGE_UPSCALE_7B_MIN_VRAM_GB,
   QWEN21_TIERS,
   estimateAudioDurationSec,
   getAdapter,
@@ -3263,6 +3484,7 @@ module.exports = {
   flux3kleinAdapter,
   krea2Adapter,
   mossimageAdapter,
+  imageUpscaleAdapter,
   breezeAdapter,
   yue2Adapter,
   infinitetalkAdapter,
