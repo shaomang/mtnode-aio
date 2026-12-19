@@ -38,4 +38,5 @@
 8. **扩展能力统一入口**：DSH 插件、技能与 MCP（含内置 MCP 服务端）统一在 `app-plugins.js` 的「扩展能力管理」维护，`app-settings.js` 只放入口。
 9. **进程隔离开关**：`canvases.docService`（`off|read|write`）与 `assist.isolation`（`off|on|window`）默认皆为 `off`，关闭即完整回退内嵌路径；改动前先读 `docs/canvas-doc-migration.md` 与 `docs/assist-isolation.md`。
 10. **GUI 驱动分工**：`mtnode\_gui`（`mcp-gui-agent.js`）操作用户当前窗口；`mtnode\_dev`（`dev-agent.js`）仅操作隔离调试实例（严禁指向默认数据目录 `%APPDATA%\\pipeline-console`）。
+11. **ComfyUI 工作流迁移参数真源对齐**：迁移内置或社区 ComfyUI 工作流（尤其 H3 多段续写/循环流）时，必须将顶层 `video\_gen` 参数（统一总时长 `duration`/`length`、三档分辨率 `width`/`height`、`fps`、`steps`、`seed`）通过 `h3WfAlignedFieldOf` 绑定到标准角色，严禁在「工作流专属参数」中暴露重复或口径冲突的参数（如 `default\_duration\_sec`、`megapixels`）覆盖顶层设置；多段循环流必须由统一总时长自动拆分计算每段时长（单段超 15 秒时自动续段），并对每段按精确目标帧数裁掉 H3 DiT 所需的 `5 mod 17` 对齐填充帧及同步音轨尾长（`match\_tail`），确保输出视频总时长严格等于用户设置的总时长。
 

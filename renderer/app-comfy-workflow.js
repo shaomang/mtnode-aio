@@ -1246,7 +1246,7 @@ function appendComfyMappedParamSettings(ctx, node, opts) {
     if (p.type === "seed") return false;
     if (node.kind === "video_gen" || o.onlyExtra) {
       if (["text", "image", "video", "audio", "mask", "image_list"].includes(String(p.type || ""))) return false;
-      if (typeof h3WfAlignedFieldOf === "function" && h3WfAlignedFieldOf(p)) return false;
+      if (typeof h3WfAlignedFieldOf === "function" && h3WfAlignedFieldOf(p, list)) return false;
     }
     return true;
   });

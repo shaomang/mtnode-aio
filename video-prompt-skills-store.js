@@ -187,6 +187,24 @@ const BUILTIN_VIDEO_PROMPT_SKILLS = [
     source: "builtin",
   },
   {
+    id: "vp-model-kling",
+    name: "vp-model-kling",
+    title: "可灵 AI（Kling 4.5 / 4.0）专属适配",
+    category: "model",
+    targetModels: ["kling", "kling-video", "proc_video"],
+    priorityHint: "P0",
+    description:
+      "按可灵 Kling 4.5 / 4.0 口径强化主运镜控制、首尾帧平滑衔接、多模态参考一致性与原生音画提示词。",
+    content: [
+      "目标：适配可灵 AI（Kling 4.5 Preview / Kling 4.0 / Kling 4.0 Flash）与云端 proc_video 节点。",
+      "1. 单一清晰主运镜与时序：5 秒短镜聚焦一个主要镜头运动（推/拉/摇/移/环绕），10–30 秒长镜按 `0–3s / 3–8s / …` 分拍组织，保证动作完整落幅。",
+      "2. 图生视频与首尾帧：已接首帧/尾帧图时，不要重复描写首帧已有静态外观，重点描写从首帧到尾帧之间的物理运动轨迹、微表情、衣料/光影动态。",
+      "3. 多模态全能参考（omni_ref_video）：清晰指代主体与参考角色，保持各参考图/视频间色调、透视与运动节奏一致。",
+      "4. 音画协同：需要原生声效或对白时，直接在提示词中用精确声音/语气描写驱动（避免同时要求相互矛盾的保留原声与全新配音）。",
+    ].join("\n"),
+    source: "builtin",
+  },
+  {
     id: "vp-model-magi2-seedance",
     name: "vp-model-magi2-seedance",
     title: "MAGI-2 / Seedance 电影分镜适配",

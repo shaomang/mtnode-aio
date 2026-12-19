@@ -303,7 +303,7 @@ const SCAN_RULES = Object.freeze([
   },
   {
     id: "lora_strength",
-    classRe: /LoraLoader/i,
+    classRe: /LoraLoader|MiniMaxH3LoRACompatibilityLoader/i,
     fieldRe: /^strength_model$/i,
     type: "number",
     label: "LoRA 强度",
@@ -1252,6 +1252,11 @@ function scanGraph(graph, opts) {
       }
       if (!rule) continue;
       const isMediaRule = rule.role === "image" || rule.role === "video" || rule.role === "audio";
+      let candLabel = (isMediaRule && semantic && !title) ? semantic : (rule.label || field);
+      if (rule.role === "lora_strength" && !title && typeof inputs.lora_name === "string" && inputs.lora_name.trim()) {
+        const stem = inputs.lora_name.trim().replace(/^.*[\\/]/, "").replace(/\.[^.]+$/, "");
+        if (stem) candLabel = "LoRA 强度 · " + stem;
+      }
       candidates.push({
         nodeId: id,
         field,
@@ -1259,7 +1264,7 @@ function scanGraph(graph, opts) {
         nodeTitle: isMediaRule ? effectiveTitle : title,
         type: rule.type,
         role: rule.role || "",
-        label: (isMediaRule && semantic && !title) ? semantic : (rule.label || field),
+        label: candLabel,
         ruleId: rule.id,
         suggested: !!rule.suggested,
         currentValue: value,

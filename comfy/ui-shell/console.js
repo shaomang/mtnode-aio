@@ -43,6 +43,7 @@
     loraData: { items: [], presets: [], lorasDir: "" },
     loraCat: "all",
     loraMetaTarget: "",
+    activeDownloads: new Map(),
   };
 
   /* ── 标签切换 ── */
@@ -501,27 +502,48 @@
           ops.appendChild(b);
           return b;
         };
-        if (reqModels.length && !(it.modelsReady !== false && reqModels.every((m) => m.installed)) && typeof api.wfEnsureModels === "function") {
-          const pullBtn = mkOp("拉取依赖模型", "pk-btn-primary", async () => {
+        const reqNodes = Array.isArray(it.requiredNodes) ? it.requiredNodes : [];
+        const nodesMissing = it.nodesReady === false || reqNodes.some((n) => n && !n.installed);
+        const modelsMissing = reqModels.length > 0 && !(it.modelsReady !== false && reqModels.every((m) => m.installed));
+        const wfTaskKey = `${pluginId}::wf::${it.id}`;
+        const curTask = state.activeDownloads.get(wfTaskKey);
+        if ((modelsMissing || nodesMissing || (curTask && curTask.status !== "done")) && typeof api.wfEnsureModels === "function") {
+          const isRunning = !!(curTask && curTask.status === "running");
+          const isPaused = !!(curTask && (curTask.status === "paused" || curTask.status === "error"));
+          const labelBase = isRunning
+            ? `后台拉取 ${curTask.pct || 0}%`
+            : isPaused
+              ? "继续断点续传"
+              : (modelsMissing && nodesMissing) || nodesMissing
+                ? "拉取节点与模型"
+                : "拉取依赖模型";
+          const pullBtn = mkOp(labelBase, "pk-btn-primary", async () => {
             pullBtn.disabled = true;
-            pullBtn.textContent = "正在拉取模型…";
-            const onP = api.onModelsProgress
-              ? api.onModelsProgress((ev) => {
-                  if (!ev || ev.workflowId !== it.id) return;
-                  pullBtn.textContent = `拉取 ${ev.pct || 0}% (${ev.provider || ""})`;
-                })
-              : null;
-            try {
-              const dr = await api.wfEnsureModels(pluginId, it.id);
-              if (!dr || !dr.ok) {
-                alert((dr && (dr.message || dr.error)) || "额外模型拉取失败");
-              }
-            } finally {
-              if (typeof onP === "function") onP();
-              pullBtn.disabled = false;
-              await refreshWorkflows(false);
+            pullBtn.textContent = "后台拉取中…";
+            const dr = await api.wfEnsureModels(pluginId, it.id);
+            if (dr && !dr.ok && !dr.paused && dr.error !== "cancelled") {
+              alert((dr && (dr.message || dr.error)) || "依赖拉取失败（断点已保留）");
             }
+            await refreshWorkflows(false);
           });
+          pullBtn.disabled = isRunning;
+          pullBtn.dataset.wfTaskBtn = wfTaskKey;
+          if (isRunning && typeof api.modelsCancel === "function") {
+            const pBtn = mkOp("暂停", "", () => api.modelsCancel(wfTaskKey));
+            pBtn.dataset.wfPauseBtn = wfTaskKey;
+          }
+          if (curTask && curTask.status !== "done") {
+            const progInfo = document.createElement("div");
+            progInfo.className = "pk-sub pk-mono";
+            progInfo.dataset.wfTaskSub = wfTaskKey;
+            const mbDone = ((Number(curTask.receivedBytes) || 0) / 1024 / 1024).toFixed(1);
+            const mbAll = curTask.totalBytes > 0 ? (curTask.totalBytes / 1024 / 1024).toFixed(1) : "?";
+            const sp = curTask.speedBps >= 1024 * 1024 ? ` · ${(curTask.speedBps / 1024 / 1024).toFixed(1)} MB/s` : "";
+            progInfo.textContent = curTask.status === "running"
+              ? `${curTask.filename || ""} (${curTask.pct || 0}% · ${mbDone}/${mbAll} MB${sp}${curTask.provider ? " · " + curTask.provider : ""})`
+              : (curTask.message || "已暂停（保留断点）");
+            card.appendChild(progInfo);
+          }
         }
         if (it.executable !== false) {
           if (valInfo && (valMissNodes.length || valMissWeights.length || valInfo.status === "missing_nodes" || valInfo.status === "missing_weights")) {
@@ -668,8 +690,27 @@
 
     const nodesSec = $("depsNodesSection");
     const nodesList = $("depsNodesList");
+    const pullAllNodesBtn = $("btnDepsPullAllNodes");
     nodesList.innerHTML = "";
     nodesSec.hidden = missNodes.length === 0;
+    const knownMissingPacks = Array.from(new Set(missNodes.map((n) => n && n.packHint).filter(Boolean)));
+    if (pullAllNodesBtn) {
+      pullAllNodesBtn.hidden = knownMissingPacks.length === 0 || typeof api.wfEnsureNodes !== "function";
+      pullAllNodesBtn.onclick = async () => {
+        pullAllNodesBtn.disabled = true;
+        pullAllNodesBtn.textContent = "后台拉取中…";
+        try {
+          const r = await api.wfEnsureNodes(pluginId, { workflowId: depsModalState.id, packs: knownMissingPacks });
+          if (r && !r.ok && !r.paused && r.error !== "cancelled") {
+            alert((r && (r.message || r.error)) || "节点拉取失败（断点已保留）");
+          }
+          await recheckDepsModal();
+        } finally {
+          pullAllNodesBtn.disabled = false;
+          pullAllNodesBtn.textContent = "一键拉取全部已知节点";
+        }
+      };
+    }
     for (const n of missNodes) {
       const row = document.createElement("div");
       row.className = "cc-deps-row";
@@ -687,6 +728,27 @@
       main.appendChild(nm);
       main.appendChild(mt);
       row.appendChild(main);
+      if (n.packHint && typeof api.wfEnsureNodes === "function") {
+        const pullOneBtn = document.createElement("button");
+        pullOneBtn.type = "button";
+        pullOneBtn.className = "pk-btn pk-btn-primary pk-btn-sm";
+        pullOneBtn.textContent = "一键拉取节点";
+        pullOneBtn.onclick = async () => {
+          pullOneBtn.disabled = true;
+          pullOneBtn.textContent = "拉取中…";
+          try {
+            const r = await api.wfEnsureNodes(pluginId, { workflowId: depsModalState.id, packs: [n.packHint] });
+            if (r && !r.ok && !r.paused && r.error !== "cancelled") {
+              alert((r && (r.message || r.error)) || "节点拉取失败");
+            }
+            await recheckDepsModal();
+          } finally {
+            pullOneBtn.disabled = false;
+            pullOneBtn.textContent = "一键拉取节点";
+          }
+        };
+        row.appendChild(pullOneBtn);
+      }
       nodesList.appendChild(row);
     }
 
@@ -1000,15 +1062,26 @@
         dlBtn.type = "button";
         dlBtn.className = "pk-btn pk-btn-primary pk-btn-sm";
         dlBtn.disabled = !!it.downloading;
-        dlBtn.textContent = it.downloading ? `下载中 ${it.downloadPct || 0}%` : "一键下载";
+        const spTxt = Number(it.speedBps) >= 1024 * 1024 ? ` ${(it.speedBps / 1024 / 1024).toFixed(1)} MB/s` : "";
+        dlBtn.textContent = it.downloading ? `下载中 ${it.downloadPct || 0}%${spTxt}` : "一键下载";
         dlBtn.onclick = async () => {
           dlBtn.disabled = true;
           dlBtn.textContent = "下载中…";
           const res = await api.loraDownload(pluginId, { id: it.id, filename: it.filename });
-          if (!res || !res.ok) alert("下载失败：" + ((res && (res.message || res.error)) || "未知错误"));
+          if (res && !res.ok && !res.paused && res.error !== "cancelled") {
+            alert("下载失败（断点已保留）：" + ((res && (res.message || res.error)) || "未知错误"));
+          }
           await refreshLoras();
         };
         acts.appendChild(dlBtn);
+        if (it.downloading && typeof api.modelsCancel === "function") {
+          const pauseBtn = document.createElement("button");
+          pauseBtn.type = "button";
+          pauseBtn.className = "pk-btn pk-btn-sm";
+          pauseBtn.textContent = "暂停";
+          pauseBtn.onclick = () => api.modelsCancel(it.downloadTaskKey || `${pluginId}::lora::${it.filename}`);
+          acts.appendChild(pauseBtn);
+        }
       }
       const editBtn = document.createElement("button");
       editBtn.type = "button";
@@ -1355,6 +1428,31 @@
     if (!d || (d.pluginId && d.pluginId !== pluginId)) return;
     applyEditorView(d.view);
   });
+  if (api.onModelsProgress) {
+    api.onModelsProgress((ev) => {
+      if (!ev || (ev.pluginId && ev.pluginId !== pluginId) || !ev.taskKey) return;
+      state.activeDownloads.set(ev.taskKey, ev);
+      const btn = document.querySelector(`[data-wf-task-btn="${CSS.escape(ev.taskKey)}"]`);
+      const sub = document.querySelector(`[data-wf-task-sub="${CSS.escape(ev.taskKey)}"]`);
+      if (ev.status === "running") {
+        if (btn) {
+          btn.disabled = true;
+          btn.textContent = `后台拉取 ${ev.pct || 0}%`;
+        }
+        if (sub) {
+          const mbDone = ((Number(ev.receivedBytes) || 0) / 1024 / 1024).toFixed(1);
+          const mbAll = ev.totalBytes > 0 ? (ev.totalBytes / 1024 / 1024).toFixed(1) : "?";
+          const sp = ev.speedBps >= 1024 * 1024 ? ` · ${(ev.speedBps / 1024 / 1024).toFixed(1)} MB/s` : "";
+          sub.textContent = `${ev.filename || ""} (${ev.pct || 0}% · ${mbDone}/${mbAll} MB${sp}${ev.provider ? " · " + ev.provider : ""})`;
+        } else {
+          renderWorkflows();
+        }
+      } else {
+        if (ev.status === "done") state.activeDownloads.delete(ev.taskKey);
+        refreshWorkflows(false);
+      }
+    });
+  }
   if (api.onLoraProgress) {
     api.onLoraProgress((d) => {
       if (!d || (d.pluginId && d.pluginId !== pluginId)) return;
@@ -1362,6 +1460,8 @@
       if (hit) {
         hit.downloading = !!d.active;
         hit.downloadPct = Number(d.pct) || 0;
+        hit.speedBps = Number(d.speedBps) || 0;
+        if (d.taskKey) hit.downloadTaskKey = d.taskKey;
         if (d.done) hit.installed = true;
         renderLoras();
       }
@@ -1387,6 +1487,14 @@
       state.spec = sp.spec;
       if (sp.theme) applyTheme(sp.theme);
       if ($("tabLoras")) $("tabLoras").hidden = !(sp.spec && sp.spec.hasLoraManager);
+    }
+    if (typeof api.modelsDownloadState === "function") {
+      const ds = await api.modelsDownloadState(pluginId).catch(() => null);
+      if (ds && ds.ok && Array.isArray(ds.tasks)) {
+        for (const t of ds.tasks) {
+          if (t && t.taskKey && t.status !== "done") state.activeDownloads.set(t.taskKey, t);
+        }
+      }
     }
     await refreshStatus();
     const g = await api.gpuProbe(pluginId).catch(() => null);

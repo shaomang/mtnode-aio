@@ -1066,8 +1066,8 @@
               `  <td style="white-space:nowrap">${coinCell}</td>` +
               `  <td class="cmp-hist-mono">${escHtml(fmtHistDuration(it.durationMs))}</td>` +
               `  <td>` +
-              `    <span class="cmp-pill ${stCls}" title="${escHtml(it.error || "")}">${escHtml(stLabel)}</span>` +
-              (it.error ? `<div class="cmp-hist-err" title="${escHtml(it.error)}">${escHtml(it.error)}</div>` : "") +
+              `    <span class="cmp-pill ${stCls}${it.error ? " cmp-hist-copy" : ""}"${it.error ? ` data-err="${escHtml(it.error)}" title="${escHtml(T("点击复制完整报错") + "：" + it.error)}"` : ""}>${escHtml(stLabel)}</span>` +
+              (it.error ? `<div class="cmp-hist-err cmp-hist-copy" data-err="${escHtml(it.error)}" title="${escHtml(T("点击复制完整报错") + "：" + it.error)}">${escHtml(it.error)}</div>` : "") +
               `  </td>` +
               `</tr>`
             );
@@ -1142,6 +1142,24 @@
       refBtn.onclick = async () => {
         await refreshHistory();
         renderBody();
+      };
+    }
+    for (const copyEl of body.querySelectorAll(".cmp-hist-copy[data-err]")) {
+      copyEl.onclick = async () => {
+        const text = copyEl.getAttribute("data-err") || "";
+        if (!text) return;
+        const okMsg = T("已复制完整报错日志");
+        if (typeof appClipboardCopy === "function") {
+          await appClipboardCopy(text, okMsg);
+        } else if (typeof appClipboardWrite === "function") {
+          const r = await appClipboardWrite(text);
+          if (r && r.ok && typeof toast === "function") toast(okMsg, "ok");
+        } else if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+          try {
+            await navigator.clipboard.writeText(text);
+            if (typeof toast === "function") toast(okMsg, "ok");
+          } catch {}
+        }
       };
     }
     const clrBtn = body.querySelector("#cmpHistClear");
@@ -1309,9 +1327,17 @@
                 .map((w) => {
                   const wfOn = isWfEnabled(w.id);
                   const w1080 = isWf1080Enabled(w);
+                  const missTip =
+                    Array.isArray(w.missingModels) && w.missingModels.length
+                      ? `${T("缺少权重")}：${w.missingModels.join("、")}`
+                      : T("缺权重");
+                  const canPull = !!(window.api && typeof window.api.h3WorkflowEnsureModels === "function");
                   const readyTag =
                     w.weightsReady === false
-                      ? `<span class="cmp-pill warn">${escHtml(T("缺权重"))}</span>`
+                      ? `<span class="cmp-pill warn" title="${escHtml(missTip)}">${escHtml(T("缺权重"))}</span>` +
+                        (canPull
+                          ? `<button type="button" class="cmp-btn-ghost" data-h3-wf-pull="${escHtml(w.id)}" title="${escHtml(missTip)}" style="padding:1px 7px;font-size:11px;margin-left:4px">${escHtml(T("补齐权重"))}</button>`
+                          : "")
                       : `<span class="cmp-pill ok">${escHtml(T("可用"))}</span>`;
                   return (
                     `<div class="cmp-h3-wf-item${wfOn ? "" : " is-disabled"}">` +
@@ -1951,6 +1977,38 @@
         const hc = ensureH3Capabilities();
         hc.allow1080pWorkflows[wfid] = !!chk.checked;
         scheduleSaveConfig({ h3Capabilities: hc });
+      };
+    });
+    body.querySelectorAll("[data-h3-wf-pull]").forEach((btn) => {
+      btn.onclick = async () => {
+        const wfid = btn.getAttribute("data-h3-wf-pull");
+        if (!wfid || !window.api || typeof window.api.h3WorkflowEnsureModels !== "function") return;
+        btn.disabled = true;
+        const origText = btn.textContent;
+        btn.textContent = T("拉取中…");
+        if (typeof toast === "function") {
+          toast(T("已在后台开启断点续传拉取…"), "info");
+        }
+        try {
+          const dr = await window.api.h3WorkflowEnsureModels(wfid);
+          if (dr && dr.ok) {
+            if (typeof toast === "function") toast(T("工作流权重已补齐"), "ok");
+            await refreshConfig();
+          } else {
+            const msg =
+              dr && (dr.paused || dr.error === "cancelled")
+                ? T("已暂停拉取，断点进度已保留")
+                : T("补齐权重失败：") + String((dr && (dr.message || dr.error)) || "");
+            if (typeof toast === "function") toast(msg, dr && dr.paused ? "info" : "err");
+          }
+        } catch (e) {
+          if (typeof toast === "function") {
+            toast(T("补齐权重失败：") + String((e && e.message) || e), "err");
+          }
+        } finally {
+          btn.disabled = false;
+          btn.textContent = origText;
+        }
       };
     });
   }

@@ -970,6 +970,210 @@ function bindUpdateEvents(btn) {
       }
     })
     .catch(() => {});
+
+  /* ── 后台模型 / LoRA / 自定义节点拉取浮窗（#assetDlBanner / #assetDlPill） ─────────────── */
+  (function initAssetDownloadHud() {
+    const store = (window.__mtnodeAssetDownloads = window.__mtnodeAssetDownloads || new Map());
+    let collapsed = false;
+    const dismissed = new Set();
+
+    function fmtMb(bytes) {
+      const n = Number(bytes) || 0;
+      return n > 0 ? (n / 1024 / 1024).toFixed(1) : "0.0";
+    }
+    function fmtSpeed(bps) {
+      const n = Number(bps) || 0;
+      if (n <= 0) return "";
+      if (n >= 1024 * 1024) return (n / 1024 / 1024).toFixed(1) + " MB/s";
+      return Math.round(n / 1024) + " KB/s";
+    }
+
+    function resumeTask(ev) {
+      if (!window.api || !ev) return;
+      const key = String(ev.taskKey || "");
+      if (key.includes("::nodes::") && typeof api.comfyWfEnsureNodes === "function") {
+        api.comfyWfEnsureNodes(ev.pluginId, { workflowId: ev.workflowId || "" });
+      } else if (ev.pluginId === "minimax-h3" && key.includes("::wf::") && typeof api.h3WorkflowEnsureModels === "function") {
+        api.h3WorkflowEnsureModels(ev.workflowId || "");
+      } else if (key.includes("::lora::") && typeof api.loraDownload === "function") {
+        api.comfyWfEnsureModels(ev.pluginId, ev.workflowId || "");
+      } else if (typeof api.comfyWfEnsureModels === "function") {
+        api.comfyWfEnsureModels(ev.pluginId, ev.workflowId || "");
+      }
+    }
+
+    function renderAssetDlHud() {
+      const banner = $("#assetDlBanner");
+      const listEl = $("#adbList");
+      const titleEl = $("#adbTitle");
+      const countEl = $("#adbCount");
+      const pill = $("#assetDlPill");
+      const pillTxt = $("#assetDlPillText");
+      if (!banner || !listEl) return;
+
+      const items = [];
+      const now = Date.now();
+      for (const ev of store.values()) {
+        if (!ev || dismissed.has(ev.taskKey)) continue;
+        if (ev.status === "done" && now - (Number(ev.updatedAt) || now) > 8000) continue;
+        items.push(ev);
+      }
+      if (!items.length) {
+        banner.hidden = true;
+        if (pill) pill.hidden = true;
+        return;
+      }
+
+      const running = items.filter((x) => x.status === "running");
+      if (collapsed) {
+        banner.hidden = true;
+        if (pill) {
+          pill.hidden = false;
+          const head = running[0] || items[0];
+          const pct = Math.max(0, Math.min(100, Number(head.pct) || 0));
+          if (pillTxt) {
+            pillTxt.textContent = running.length
+              ? `后台拉取 (${running.length}) ${pct}%`
+              : items.some((x) => x.status === "paused")
+                ? `已暂停 (${items.length} 断点)`
+                : "依赖已就绪";
+          }
+        }
+        return;
+      }
+
+      if (pill) pill.hidden = true;
+      banner.hidden = false;
+      if (titleEl) {
+        titleEl.textContent = running.length
+          ? "正在后台拉取节点 / 模型"
+          : items.some((x) => x.status === "paused")
+            ? "后台拉取已暂停（已保留断点）"
+            : "节点 / 模型拉取状态";
+      }
+      if (countEl) countEl.textContent = `${items.length} 项`;
+      listEl.innerHTML = "";
+
+      for (const ev of items) {
+        const card = document.createElement("div");
+        card.className = "adb-item" + (ev.status === "paused" ? " is-paused" : ev.status === "error" ? " is-error" : "");
+        const top = document.createElement("div");
+        top.className = "adb-item-top";
+        const nm = document.createElement("span");
+        nm.className = "adb-item-name";
+        const kindTag = ev.kind === "node" ? "[节点]" : "[模型]";
+        const idxInfo = Number(ev.total) > 1 ? `(${ev.index || 1}/${ev.total}) ` : "";
+        nm.textContent = `${kindTag} ${idxInfo}${ev.filename || ev.label || ev.workflowId || "依赖"}`;
+        const pctEl = document.createElement("span");
+        pctEl.className = "adb-item-pct";
+        pctEl.textContent = ev.status === "done" ? "100%" : `${Math.max(0, Math.min(100, Number(ev.pct) || 0))}%`;
+        top.appendChild(nm);
+        top.appendChild(pctEl);
+        card.appendChild(top);
+
+        const trk = document.createElement("div");
+        trk.className = "adb-track";
+        const fill = document.createElement("i");
+        fill.className = "adb-fill";
+        fill.style.width = (ev.status === "done" ? 100 : Math.max(2, Math.min(100, Number(ev.pct) || 0))) + "%";
+        trk.appendChild(fill);
+        card.appendChild(trk);
+
+        const sub = document.createElement("div");
+        sub.className = "adb-item-sub";
+        const infoTxt = document.createElement("span");
+        const parts = [];
+        if (ev.status === "running") {
+          const allMb = ev.totalBytes > 0 ? fmtMb(ev.totalBytes) : "?";
+          parts.push(`${fmtMb(ev.receivedBytes)}/${allMb} MB`);
+          const sp = fmtSpeed(ev.speedBps);
+          if (sp) parts.push(sp);
+          if (ev.provider) parts.push(ev.provider);
+          if (Number(ev.resumedFromBytes) > 0) parts.push("断点续传");
+        } else {
+          parts.push(ev.message || (ev.status === "paused" ? "已暂停（保留断点）" : ev.status === "done" ? "已就绪" : "失败"));
+        }
+        infoTxt.textContent = parts.join(" · ");
+        sub.appendChild(infoTxt);
+
+        const actWrap = document.createElement("span");
+        if (ev.status === "running" && window.api && typeof api.comfyModelsCancel === "function") {
+          const pauseBtn = document.createElement("button");
+          pauseBtn.type = "button";
+          pauseBtn.className = "adb-act";
+          pauseBtn.textContent = "暂停";
+          pauseBtn.onclick = () => api.comfyModelsCancel(ev.taskKey);
+          actWrap.appendChild(pauseBtn);
+        } else if ((ev.status === "paused" || ev.status === "error") && ev.workflowId) {
+          const resBtn = document.createElement("button");
+          resBtn.type = "button";
+          resBtn.className = "adb-act";
+          resBtn.textContent = "继续";
+          resBtn.onclick = () => resumeTask(ev);
+          actWrap.appendChild(resBtn);
+        }
+        if (ev.status !== "running") {
+          const dropBtn = document.createElement("button");
+          dropBtn.type = "button";
+          dropBtn.className = "adb-act";
+          dropBtn.style.marginLeft = "4px";
+          dropBtn.textContent = "收起";
+          dropBtn.onclick = () => {
+            dismissed.add(ev.taskKey);
+            renderAssetDlHud();
+          };
+          actWrap.appendChild(dropBtn);
+        }
+        sub.appendChild(actWrap);
+        card.appendChild(sub);
+        listEl.appendChild(card);
+      }
+    }
+
+    const minBtn = $("#adbMinBtn");
+    const closeBtn = $("#adbCloseBtn");
+    const pill = $("#assetDlPill");
+    if (minBtn) minBtn.addEventListener("click", () => { collapsed = true; renderAssetDlHud(); });
+    if (pill) pill.addEventListener("click", () => { collapsed = false; renderAssetDlHud(); });
+    if (closeBtn) {
+      closeBtn.addEventListener("click", () => {
+        const hasRunning = Array.from(store.values()).some((x) => x && x.status === "running");
+        if (hasRunning) {
+          collapsed = true;
+        } else {
+          for (const k of store.keys()) dismissed.add(k);
+        }
+        renderAssetDlHud();
+      });
+    }
+
+    const onUpdate = (ev) => {
+      if (!ev || !ev.taskKey) return;
+      dismissed.delete(ev.taskKey);
+      store.set(ev.taskKey, ev);
+      if (ev.status === "running") {
+        // Don't force-expand if user deliberately minimized to pill
+      }
+      renderAssetDlHud();
+      try {
+        window.dispatchEvent(new CustomEvent("mtnode:assetDownloadUpdate", { detail: ev }));
+      } catch {}
+      if (ev.status === "done") {
+        setTimeout(renderAssetDlHud, 8500);
+      }
+    };
+
+    if (window.api && typeof api.onComfyModelsProgress === "function") {
+      api.onComfyModelsProgress(onUpdate);
+    }
+    if (window.api && typeof api.comfyModelsDownloadState === "function") {
+      api.comfyModelsDownloadState().then((r) => {
+        if (r && r.ok && Array.isArray(r.tasks)) {
+          for (const t of r.tasks) onUpdate(t);
+        }
+      }).catch(() => {});
+    }
+  })();
 }
 
 function applyLocale(locale, persist) {

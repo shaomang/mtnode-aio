@@ -436,7 +436,7 @@ const NP_KEY_DOC = {
   customOutputNodeId: "自建工作流的输出节点 id",
   /* ── 云端视频生成（proc_video） ── */
   videoMediaMode: "素材作用模式：auto | reference | first_last",
-  videoDuration: "视频时长（秒）；HappyWan 为 -1 自动或 2–45，MAGI-2 为 4–30",
+  videoDuration: "视频时长（秒）；HappyWan 为 -1 自动或 2–45，可灵 MCP 为 -1 默认或 3–45，MAGI-2 为 4–30",
   videoResolution: "输出分辨率：480P | 720P | 1080P",
   videoRatio: "画幅比例：adaptive | 16:9 | 9:16 | 1:1 | 4:3 | 3:4 | 21:9",
   videoAudio: "是否生成有声视频（true / false）",
@@ -445,6 +445,9 @@ const NP_KEY_DOC = {
   videoReturnLastFrame: "是否返回尾帧图并从端口 1 输出（true / false）",
   videoTaskType: "参考任务类型：auto | reference | edit | extend",
   videoShotType: "镜头类型：'' | single | multi",
+  videoKlingTool: "可灵 MCP 生成工具路由：auto | text_to_video | image_to_video | omni_ref_video | motion_control",
+  videoKeepOriginalSound: "是否保留参考视频原声（可灵 MCP）",
+  videoHdr: "动态范围输出（'' 默认 SDR | hdr 高动态范围，可灵 MCP）",
   videoEnhancePrompt: "提示词增强（true / false，原生 V2 模式生效）",
   videoSeed: "随机种子（-1 为随机）",
   videoExtraParams: "附加 JSON 参数（合并入自定义视频请求体）",
@@ -2083,6 +2086,9 @@ const NP_FIELD_LABEL_OVERRIDES = {
   videoReturnLastFrame: "返回尾帧图",
   videoTaskType: "参考任务类型",
   videoShotType: "镜头类型",
+  videoKlingTool: "可灵工具路由",
+  videoKeepOriginalSound: "保留参考视频原声",
+  videoHdr: "HDR 动态范围",
   videoEnhancePrompt: "提示词增强",
   videoSeed: "随机种子",
   videoExtraParams: "附加 JSON 参数",
@@ -2178,6 +2184,16 @@ function npFieldOptionsFor(node, key, curVal, schemaType) {
   if (key === "videoShotType") {
     return { type: "select", options: ensureCurrent(["single", "multi"]), hint: "" };
   }
+  if (key === "videoKlingTool") {
+    return {
+      type: "select",
+      options: ensureCurrent(["auto", "text_to_video", "image_to_video", "omni_ref_video", "motion_control"]),
+      hint: "",
+    };
+  }
+  if (key === "videoHdr") {
+    return { type: "select", options: ensureCurrent(["", "hdr"]), hint: "" };
+  }
 
   if (
     schemaType === "object" ||
@@ -2209,6 +2225,9 @@ const NP_PRIMARY_PARAM_ORDER = [
   "videoOutputFormat",
   "videoTaskType",
   "videoShotType",
+  "videoKlingTool",
+  "videoHdr",
+  "videoKeepOriginalSound",
   "temperature",
   "maxTokens",
   "batchMode",

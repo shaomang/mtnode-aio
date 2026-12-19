@@ -1568,6 +1568,12 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.cmp-hist-copy {
+  cursor: pointer;
+}
+.cmp-hist-err.cmp-hist-copy:hover {
+  text-decoration: underline;
+}
 .cmp-hist-empty {
   text-align: center;
   padding: 36px 16px !important;

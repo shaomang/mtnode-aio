@@ -757,6 +757,10 @@ function vpeDefaultModelSkillId(node, skillsList) {
     const hw = pool.find((s) => s.id === "vp-model-happywan");
     if (hw) return hw.id;
   }
+  if (m.includes("kling")) {
+    const kl = pool.find((s) => s.id === "vp-model-kling");
+    if (kl) return kl.id;
+  }
   if (m.includes("magi") || m.includes("seedance")) {
     const m2 = pool.find((s) => s.id === "vp-model-magi2-seedance");
     if (m2) return m2.id;
@@ -1553,40 +1557,51 @@ function vpeBuildStage1Prompt(opts) {
 function vpeBuildStage2Prompt(opts) {
   const o = opts || {};
   const node = o.node || vpeNode();
-  const accepted = (Array.isArray(o.items) ? o.items : []).filter((it) => it && it.selected);
+  const notesOnly = o.notesOnly === true;
+  const accepted = notesOnly
+    ? []
+    : (Array.isArray(o.items) ? o.items : []).filter((it) => it && it.selected);
   const usedIds = new Set(accepted.map((x) => x.skillId).filter(Boolean));
-  const skillPool = (Array.isArray(o.skills) ? o.skills : _vpe.skills).filter(
-    (s) => s && (usedIds.has(s.id) || (o.usedSkills || []).includes(s.id)),
-  );
-  const acceptedSection = accepted.length
-    ? accepted
-        .map((it, idx) => {
-          const extra = String(it.extraNote || "").trim();
-          return (
-            "[" +
-            (idx + 1) +
-            "] [" +
-            (it.priority || "P1") +
-            "] " +
-            String(it.title || "") +
-            (it.targetQuote ? "\n原句锚点：" + it.targetQuote : "") +
-            "\n诊断理由：" +
-            String(it.reason || "") +
-            "\n建议修改：" +
-            String(it.proposedChange || "") +
-            (extra ? "\n[用户补充要求（追加指令，务必落实）]：" + extra : "")
-          );
-        })
-        .join("\n\n")
-    : "（用户未勾选条目，请仅根据批注微调并保持原意）";
+  const skillPool = notesOnly
+    ? []
+    : (Array.isArray(o.skills) ? o.skills : _vpe.skills).filter(
+        (s) => s && (usedIds.has(s.id) || (o.usedSkills || []).includes(s.id)),
+      );
+  const acceptedSection = notesOnly
+    ? "（纯批注修订模式：严格仅按上方「用户批注」逐条落实修改，未批注部分尽量保持原表达与结构，不要执行右侧 Skill 自检规范扩展或重构）"
+    : accepted.length
+      ? accepted
+          .map((it, idx) => {
+            const extra = String(it.extraNote || "").trim();
+            return (
+              "[" +
+              (idx + 1) +
+              "] [" +
+              (it.priority || "P1") +
+              "] " +
+              String(it.title || "") +
+              (it.targetQuote ? "\n原句锚点：" + it.targetQuote : "") +
+              "\n诊断理由：" +
+              String(it.reason || "") +
+              "\n建议修改：" +
+              String(it.proposedChange || "") +
+              (extra ? "\n[用户补充要求（追加指令，务必落实）]：" + extra : "")
+            );
+          })
+          .join("\n\n")
+      : "（用户未勾选条目，请仅根据批注微调并保持原意）";
 
   const vars = {
     nodeInfo: vpeNodePromptContext(node),
-    globalDocsSection: vpeFormatGlobalDocsBlock(
-      o.globalDocs || _vpe.globalDocs,
-      o.disabledGlobalDocIds || _vpe.disabledGlobalDocIds,
-    ),
-    skillsSection: vpeFormatSkillsBlock(skillPool, true),
+    globalDocsSection: notesOnly
+      ? "（纯批注修订：不使用右侧全局自检规范，仅按用户批注修订）"
+      : vpeFormatGlobalDocsBlock(
+          o.globalDocs || _vpe.globalDocs,
+          o.disabledGlobalDocIds || _vpe.disabledGlobalDocIds,
+        ),
+    skillsSection: notesOnly
+      ? "（纯批注修订：不执行任何提示词检查 Skill）"
+      : vpeFormatSkillsBlock(skillPool, true),
     notesSection: vpeFormatNotesBlock(o.notes),
     acceptedSection,
     originalPrompt: String(o.originalPrompt || ""),
@@ -2044,7 +2059,9 @@ async function vpeCallAgent(promptText, node, abKey, specOverride) {
   return text;
 }
 
-async function vpeRunStage1(targetNode) {
+async function vpeRunStage1(targetNode, opts) {
+  const o = opts || {};
+  const skillsOnly = o.skillsOnly === true;
   const node = targetNode || vpeNode();
   if (!node || vpeIsBusy(node)) return;
   const doc = vpeEnsureReviewDoc(node);
@@ -2067,8 +2084,11 @@ async function vpeRunStage1(targetNode) {
     _vpe.selectedSkillIds,
     _vpe.selectedModelSkillId,
   );
-  if (!selectedSkills.length && !(ver.notes || []).length) {
-    vpeToast(vpeT("请至少勾选一项 Skill 或添加一条批注再开始分析"), "warn");
+  if (skillsOnly ? !selectedSkills.length : !selectedSkills.length && !(ver.notes || []).length) {
+    vpeToast(
+      vpeT(skillsOnly ? "请至少勾选一项 Skill 再开始分析" : "请至少勾选一项 Skill 或添加一条批注再开始分析"),
+      "warn",
+    );
     return;
   }
   if (isViewingTarget) {
@@ -2079,7 +2099,7 @@ async function vpeRunStage1(targetNode) {
   const skillsSnap = _vpe.skills.slice();
   const globalDocsSnap = _vpe.globalDocs.slice();
   const disabledDocsSnap = new Set(_vpe.disabledGlobalDocIds);
-  const notesSnap = (ver.notes || []).map((x) => Object.assign({}, x));
+  const notesSnap = skillsOnly ? [] : (ver.notes || []).map((x) => Object.assign({}, x));
   const focusSnap = _vpe.focusText;
   const negSnap =
     ver.negativePrompt != null ? String(ver.negativePrompt) : vpeGetNegativePrompt(node);
@@ -2130,6 +2150,72 @@ async function vpeRunStage1(targetNode) {
   }
 }
 
+function vpeCommitRevisedPrompt(node, doc, cur, out, meta) {
+  const m = meta || {};
+  const notesSnap = Array.isArray(m.notesSnap) ? m.notesSnap : [];
+  const accepted = Array.isArray(m.accepted) ? m.accepted : [];
+  if (typeof pushHistory === "function") pushHistory(m.historyLabel || vpeT("视频提示词 AI 增强"));
+  for (const nt of cur.notes || []) {
+    doc.notesLog.push({
+      round: doc.notesLog.length + 1,
+      kind: nt.kind,
+      snippet: nt.snippet || "",
+      body: nt.body,
+    });
+  }
+  const nextIdx = doc.versions.length;
+  const nextNeg =
+    out.negativePrompt != null && out.negativePrompt !== ""
+      ? out.negativePrompt
+      : String(cur.negativePrompt || "");
+  /* 只有 Agent 运行并修改后才新增一个版本 */
+  doc.versions.push({
+    text: out.revisedPrompt,
+    negativePrompt: nextNeg,
+    notes: [],
+    ts: Date.now(),
+    src: (m.srcPrefix || vpeT("Agent 增强 #")) + nextIdx,
+    summary: String(out.summary || ""),
+    usedSkills: Array.isArray(m.usedSkills) ? m.usedSkills : [],
+    diffChanges: Array.isArray(out.changes) ? out.changes : [],
+    appliedNotes: notesSnap.map((nt) => ({
+      id: nt.id || "",
+      kind: nt.kind || "global",
+      snippet: nt.snippet || "",
+      body: nt.body || "",
+    })),
+    appliedItems: accepted.map((it) => ({
+      id: it.id,
+      priority: it.priority || "P1",
+      severity: it.severity || "",
+      category: it.category || "",
+      skillId: it.skillId || "",
+      skillTitle: it.skillTitle || it.skillId || "",
+      title: it.title || "",
+      targetQuote: it.targetQuote || "",
+      reason: it.reason || "",
+      proposedChange: it.proposedChange || "",
+      extraNote: it.extraNote || "",
+    })),
+  });
+  if (m.clearPendingStage1) doc.pendingStage1 = null;
+  node.prompt = out.revisedPrompt;
+  if (vpeSupportsNegativePrompt(node)) vpeSetNegativePrompt(node, nextNeg);
+  if (_vpe.nodeId === node.id) {
+    _vpe.verIdx = doc.versions.length - 1;
+    vpeResetUndoForVersion(out.revisedPrompt);
+  }
+  vpeFlushSave({ clearDown: true, node });
+  vpeToast(
+    "「" +
+      (node.title || node.kind) +
+      "」" +
+      (out.summary ? out.summary : vpeT("已生成新版提示词")) +
+      vpeT("（v1 原文已保留）"),
+    "ok",
+  );
+}
+
 async function vpeRunStage2(targetNode) {
   const node = targetNode || vpeNode();
   if (!node || vpeIsBusy(node)) return;
@@ -2172,69 +2258,81 @@ async function vpeRunStage2(targetNode) {
     if (runRow.aborted) return;
     const out = vpeParseStage2Response(raw);
     if (!out.revisedPrompt) throw new Error(vpeT("模型未返回改写后的提示词正文"));
-    if (typeof pushHistory === "function") pushHistory(vpeT("视频提示词 AI 增强"));
-    for (const nt of cur.notes || []) {
-      doc.notesLog.push({
-        round: doc.notesLog.length + 1,
-        kind: nt.kind,
-        snippet: nt.snippet || "",
-        body: nt.body,
-      });
-    }
-    const nextIdx = doc.versions.length;
-    const nextNeg =
-      out.negativePrompt != null && out.negativePrompt !== ""
-        ? out.negativePrompt
-        : String(cur.negativePrompt || "");
-    /* 只有 Agent 运行并修改后才新增一个版本 */
-    doc.versions.push({
-      text: out.revisedPrompt,
-      negativePrompt: nextNeg,
-      notes: [],
-      ts: Date.now(),
-      src: vpeT("Agent 增强 #") + nextIdx,
-      summary: String(out.summary || ""),
+    vpeCommitRevisedPrompt(node, doc, cur, out, {
+      historyLabel: vpeT("视频提示词 AI 增强"),
+      srcPrefix: vpeT("Agent 增强 #"),
       usedSkills: s1.usedSkills || [],
-      diffChanges: Array.isArray(out.changes) ? out.changes : [],
-      appliedNotes: notesSnap.map((nt) => ({
-        id: nt.id || "",
-        kind: nt.kind || "global",
-        snippet: nt.snippet || "",
-        body: nt.body || "",
-      })),
-      appliedItems: accepted.map((it) => ({
-        id: it.id,
-        priority: it.priority || "P1",
-        severity: it.severity || "",
-        category: it.category || "",
-        skillId: it.skillId || "",
-        skillTitle: it.skillTitle || it.skillId || "",
-        title: it.title || "",
-        targetQuote: it.targetQuote || "",
-        reason: it.reason || "",
-        proposedChange: it.proposedChange || "",
-        extraNote: it.extraNote || "",
-      })),
+      notesSnap,
+      accepted,
+      clearPendingStage1: true,
     });
-    doc.pendingStage1 = null;
-    node.prompt = out.revisedPrompt;
-    if (vpeSupportsNegativePrompt(node)) vpeSetNegativePrompt(node, nextNeg);
-    if (_vpe.nodeId === node.id) {
-      _vpe.verIdx = doc.versions.length - 1;
-      vpeResetUndoForVersion(out.revisedPrompt);
-    }
-    vpeFlushSave({ clearDown: true, node });
-    vpeToast(
-      "「" +
-        (node.title || node.kind) +
-        "」" +
-        (out.summary ? out.summary : vpeT("已生成新版提示词")) +
-        vpeT("（v1 原文已保留）"),
-      "ok",
-    );
   } catch (e) {
     if (runRow.aborted) return;
     vpeToast(vpeT("第二段改写失败：") + ((e && e.message) || e), "err");
+  } finally {
+    vpeFinishRun(node.id, runRow);
+  }
+}
+
+/** 仅按用户批注修订提示词，完全独立于右侧 Skill 自检分析 */
+async function vpeRunNotesOnly(targetNode) {
+  const node = targetNode || vpeNode();
+  if (!node || vpeIsBusy(node)) return;
+  const doc = vpeEnsureReviewDoc(node);
+  const isViewingTarget = _vpe.nodeId === node.id;
+  const cur = isViewingTarget
+    ? vpeVisibleVersion()
+    : doc && doc.versions.length
+      ? doc.versions[doc.versions.length - 1]
+      : null;
+  if (!doc || !cur) return;
+  const curPromptSnap = String(cur.text || "");
+  if (!curPromptSnap.trim()) {
+    vpeToast(vpeT("请先输入视频提示词正文，再按批注修订"), "warn");
+    return;
+  }
+  const notesSnap = (cur.notes || []).map((x) => Object.assign({}, x));
+  if (!notesSnap.length) {
+    vpeToast(vpeT("请先添加至少一条批注再按批注修订"), "warn");
+    return;
+  }
+  const specSnap = vpeResolveAgentSpec();
+  const originalPrompt = String((doc.versions[0] && doc.versions[0].text) || curPromptSnap);
+  const negSnap =
+    cur.negativePrompt != null ? String(cur.negativePrompt) : vpeGetNegativePrompt(node);
+
+  const runRow = vpeStartRun(node, "stage2");
+  if (!runRow) return;
+  if (_vpe.open && _vpe.nodeId === node.id) vpeRender();
+  try {
+    const prompt = vpeBuildStage2Prompt({
+      node,
+      notesOnly: true,
+      skills: [],
+      usedSkills: [],
+      globalDocs: [],
+      disabledGlobalDocIds: new Set(),
+      notes: notesSnap,
+      items: [],
+      originalPrompt,
+      currentPrompt: curPromptSnap,
+      negativePrompt: negSnap,
+    });
+    const raw = await vpeCallAgent(prompt, node, runRow.abKey, specSnap);
+    if (runRow.aborted) return;
+    const out = vpeParseStage2Response(raw);
+    if (!out.revisedPrompt) throw new Error(vpeT("模型未返回改写后的提示词正文"));
+    vpeCommitRevisedPrompt(node, doc, cur, out, {
+      historyLabel: vpeT("视频提示词按批注修订"),
+      srcPrefix: vpeT("批注修订 #"),
+      usedSkills: [],
+      notesSnap,
+      accepted: [],
+      clearPendingStage1: false,
+    });
+  } catch (e) {
+    if (runRow.aborted) return;
+    vpeToast(vpeT("按批注修订失败：") + ((e && e.message) || e), "err");
   } finally {
     vpeFinishRun(node.id, runRow);
   }
@@ -2690,11 +2788,11 @@ function vpeRender() {
   const btnRevNotes = vpeEl(
     "button",
     "vpe-btn sm primary",
-    "✨ " + vpeT("按批注分析") + (notesCount ? " (" + notesCount + ")" : ""),
+    "✨ " + vpeT("按批注修订") + (notesCount ? " (" + notesCount + ")" : ""),
   );
-  btnRevNotes.title = vpeT("将批注与已选 Skill 一起送入两段式第一段，先生成确认清单");
+  btnRevNotes.title = vpeT("仅按本版本上的用户批注直接修订提示词，不触发右侧提示词 Skill 检查");
   btnRevNotes.disabled = !isLatest || nodeBusy || !notesCount;
-  btnRevNotes.onclick = () => vpeRunStage1(node);
+  btnRevNotes.onclick = () => vpeRunNotesOnly(node);
 
   const btnCopy = vpeEl("button", "vpe-btn sm", vpeT("复制正文"));
   btnCopy.onclick = async () => {
@@ -3023,7 +3121,7 @@ function vpeRender() {
         analyzeBtn.textContent =
           "⏳ " + (nodeRun.phase === "stage2" ? vpeT("后台修订中…") : vpeT("后台分析中…"));
       }
-      analyzeBtn.onclick = () => vpeRunStage1(node);
+      analyzeBtn.onclick = () => vpeRunStage1(node, { skillsOnly: true });
       ctaPrimary.appendChild(analyzeBtn);
 
       if (nodeRun) {
@@ -4303,6 +4401,9 @@ const MTVideoPromptEditor = {
   resolveAgentSpec: vpeResolveAgentSpec,
   buildStage1Prompt: vpeBuildStage1Prompt,
   buildStage2Prompt: vpeBuildStage2Prompt,
+  runStage1: vpeRunStage1,
+  runStage2: vpeRunStage2,
+  runNotesOnly: vpeRunNotesOnly,
   parseStage1Response: vpeParseStage1Response,
   parseStage2Response: vpeParseStage2Response,
   computeDiff: vpeComputeDiff,

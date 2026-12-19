@@ -15,6 +15,7 @@ const path = require("path");
 const { BrowserWindow, ipcMain, dialog, shell, session } = require("electron");
 const comfyTheme = require("./comfy-theme.js");
 const comfyRuntime = require("./comfy-runtime.js");
+const assetDl = require("./comfy-asset-downloader.js");
 
 const COMFY_CONSOLE_PARTITION = "persist:comfy-console";
 let _comfySessionReady = false;
@@ -270,6 +271,14 @@ function broadcastToPluginWin(pluginId, channel, payload) {
     } catch {}
   }
 }
+
+const downloadMgr = assetDl.createDownloadTaskManager({
+  onEvent(ev) {
+    if (!ev) return;
+    if (ev.pluginId) broadcastToPluginWin(ev.pluginId, "comfy:modelsProgress", ev);
+    broadcastToMain("comfy:modelsProgress", ev);
+  },
+});
 
 function registerComfyPlugin(spec) {
   if (!spec || !spec.pluginId) throw new Error("registerComfyPlugin requires pluginId");
@@ -528,6 +537,52 @@ function registerIpcOnce() {
       return { ok: true, modelsReady: true, downloaded: [], skipped: [], items: [] };
     }
     return await s.ensureWorkflowModels(String(id || ""));
+  });
+
+  ipcMain.handle("comfy:modelsDownloadState", async (_e, { pluginId } = {}) => {
+    return { ok: true, tasks: downloadMgr.listTasks(pluginId ? String(pluginId) : "") };
+  });
+
+  ipcMain.handle("comfy:modelsCancel", async (_e, { taskKey } = {}) => {
+    return downloadMgr.cancelTask(String(taskKey || ""));
+  });
+
+  ipcMain.handle("comfy:wfEnsureNodes", async (_e, { pluginId, workflowId, packs } = {}) => {
+    const s = requireSpec(pluginId);
+    const comfyDir = typeof s.getComfyDir === "function" ? s.getComfyDir() : "";
+    if (!comfyDir) {
+      return { ok: false, error: "comfy_dir_missing", message: "尚未安装 ComfyUI 目录" };
+    }
+    const lib = s.getLibrary && s.getLibrary();
+    const wid = String(workflowId || "");
+    const rec = wid && lib ? lib.get(wid) : null;
+    const targetPacks = Array.isArray(packs) && packs.length ? packs : rec && rec.graph ? rec.graph : [];
+    const taskKey = `${String(pluginId)}::nodes::${wid || (Array.isArray(targetPacks) ? targetPacks.map((x) => (typeof x === "string" ? x : x && x.name)).join(",") : "custom")}`;
+    return await downloadMgr.runTask({
+      taskKey,
+      pluginId: String(pluginId),
+      workflowId: wid,
+      kind: "node",
+      label: (rec && rec.title ? `${rec.title} 缺失节点` : "ComfyUI 自定义节点"),
+      executor: async ({ signal, reportProgress }) => {
+        const res = await assetDl.ensureCustomNodesDownloaded({
+          comfyDir,
+          packs: targetPacks,
+          signal,
+          onProgress: (ev) => reportProgress({ ...ev, kind: "node" }),
+        });
+        comfyRuntime.invalidateOfflineNodeScanCache(comfyDir);
+        if (rec) await runWorkflowDepsCheck(s, rec, {});
+        if (res && res.ok) {
+          broadcastToMain("comfy:workflowUpdated", {
+            pluginId: String(pluginId),
+            workflowId: wid,
+            title: rec && rec.title,
+          });
+        }
+        return res;
+      },
+    });
   });
 
   async function runWorkflowDepsCheck(s, rec, nodeHints) {
@@ -963,4 +1018,5 @@ module.exports = {
   shutdownAllConsoles,
   broadcastToPluginWin,
   broadcastToMain,
+  downloadMgr,
 };

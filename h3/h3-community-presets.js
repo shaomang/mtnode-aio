@@ -17,6 +17,8 @@
 const fs = require("fs");
 const path = require("path");
 const mirrors = require("../cn-mirrors.js");
+const wuxianV2 = require("./h3-wuxian-v2.js");
+const assetDl = require("../comfy/comfy-asset-downloader.js");
 
 const MODELSCOPE_BASE = String(mirrors.MODELSCOPE || "https://www.modelscope.cn").replace(/\/+$/, "");
 const HF_OFFICIAL_BASE = String(mirrors.HF_OFFICIAL || "https://huggingface.co").replace(/\/+$/, "");
@@ -78,6 +80,203 @@ const COMMUNITY_MODELS = Object.freeze({
     hfPath: "minimax_h3_ref2v_turbo_8step_v1.1_768p_comfyui_bf16.safetensors",
     description: "LightX2V 8 步极速蒸馏 LoRA v1.1（R2V 多参考 768p ComfyUI bf16）",
   }),
+  "minimax_h3_fl2v_turbo_8step_v1.1_768p_comfyui_bf16.safetensors": Object.freeze({
+    key: "minimax_h3_fl2v_turbo_8step_v1.1_768p_comfyui_bf16.safetensors",
+    filename: "minimax_h3_fl2v_turbo_8step_v1.1_768p_comfyui_bf16.safetensors",
+    subdir: "loras",
+    repo: "lightx2v/Minimax-h3-Turbo",
+    sizeBytes: 1956193000,
+    sizeLabel: "1.82 GB",
+    minBytes: 1200 * 1024 * 1024,
+    modelscopeRepo: "lightx2v/Minimax-h3-Turbo",
+    modelscopePath: "minimax_h3_fl2v_turbo_8step_v1.1_768p_comfyui_bf16.safetensors",
+    hfRepo: "lightx2v/Minimax-h3-Turbo",
+    hfPath: "minimax_h3_fl2v_turbo_8step_v1.1_768p_comfyui_bf16.safetensors",
+    description: "LightX2V 8 步极速蒸馏 LoRA v1.1（FL2V 768p ComfyUI bf16）",
+  }),
+  "minimax_h3_fl2v_turbo_4step_v1.2_768p_comfyui_bf16.safetensors": Object.freeze({
+    key: "minimax_h3_fl2v_turbo_4step_v1.2_768p_comfyui_bf16.safetensors",
+    filename: "minimax_h3_fl2v_turbo_4step_v1.2_768p_comfyui_bf16.safetensors",
+    subdir: "loras",
+    repo: "lightx2v/Minimax-h3-Turbo",
+    sizeBytes: 1956193000,
+    sizeLabel: "1.82 GB",
+    minBytes: 1200 * 1024 * 1024,
+    modelscopeRepo: "lightx2v/Minimax-h3-Turbo",
+    modelscopePath: "minimax_h3_fl2v_turbo_4step_v1.2_768p_comfyui_bf16.safetensors",
+    hfRepo: "lightx2v/Minimax-h3-Turbo",
+    hfPath: "minimax_h3_fl2v_turbo_4step_v1.2_768p_comfyui_bf16.safetensors",
+    description: "LightX2V 4 步极速蒸馏 LoRA v1.2（FL2V 二采全量 ComfyUI bf16）",
+  }),
+  "H3_Combat_V2.safetensors": Object.freeze({
+    key: "H3_Combat_V2.safetensors",
+    filename: "H3_Combat_V2.safetensors",
+    subdir: "loras",
+    repo: "JOKER141/MiniMax-H3-Combat-Base-V2",
+    sizeBytes: 155110280,
+    sizeLabel: "147.9 MB",
+    minBytes: 100 * 1024 * 1024,
+    modelscopeRepo: "",
+    hfRepo: "JOKER141/MiniMax-H3-Combat-Base-V2",
+    hfPath: "H3_Combat_V2.safetensors",
+    description: "武打与动作基座强化 LoRA（JOKER141 Combat Base V2）",
+  }),
+  "Motion_Repair_V2.safetensors": Object.freeze({
+    key: "Motion_Repair_V2.safetensors",
+    filename: "Motion_Repair_V2.safetensors",
+    subdir: "loras",
+    repo: "JOKER141/MiniMax-H3-General-Motion-Continuity-Repair",
+    sizeBytes: 155110272,
+    sizeLabel: "147.9 MB",
+    minBytes: 100 * 1024 * 1024,
+    modelscopeRepo: "",
+    hfRepo: "JOKER141/MiniMax-H3-General-Motion-Continuity-Repair",
+    hfPath: "Motion_Repair_V2.safetensors",
+    description: "大动作抗崩坏与连续性修复 LoRA（JOKER141 Motion Repair V2）",
+  }),
+  "H3-Licon-VBVR-I2V-V2.safetensors": Object.freeze({
+    key: "H3-Licon-VBVR-I2V-V2.safetensors",
+    filename: "H3-Licon-VBVR-I2V-V2.safetensors",
+    subdir: "loras",
+    repo: "LiconStudio/Minimax-H3-VBVR",
+    sizeBytes: 149233992,
+    sizeLabel: "142.3 MB",
+    minBytes: 100 * 1024 * 1024,
+    modelscopeRepo: "",
+    hfRepo: "LiconStudio/Minimax-H3-VBVR",
+    hfPath: "H3-Licon-VBVR-I2V-V2.safetensors",
+    description: "Licon Studio VBVR V2 运镜与物理动态增强 LoRA",
+  }),
+  "dmad_minimax_h3_8step_full_critic_comfyui.safetensors": Object.freeze({
+    key: "dmad_minimax_h3_8step_full_critic_comfyui.safetensors",
+    filename: "dmad_minimax_h3_8step_full_critic_comfyui.safetensors",
+    subdir: "loras",
+    repo: "ZhengmingYu/DMAD",
+    sizeBytes: 1956196016,
+    sizeLabel: "1.82 GB",
+    minBytes: 1200 * 1024 * 1024,
+    modelscopeRepo: "",
+    hfRepo: "ZhengmingYu/DMAD",
+    hfPath: "minimax_h3/dmad_minimax_h3_8step_full_critic_comfyui.safetensors",
+    description: "DMAD 8 步一采对齐加速与画质收敛 LoRA（ComfyUI bf16）",
+  }),
+  "dmad_minimax_h3_4step_full_critic_comfyui.safetensors": Object.freeze({
+    key: "dmad_minimax_h3_4step_full_critic_comfyui.safetensors",
+    filename: "dmad_minimax_h3_4step_full_critic_comfyui.safetensors",
+    subdir: "loras",
+    repo: "ZhengmingYu/DMAD",
+    sizeBytes: 1956195976,
+    sizeLabel: "1.82 GB",
+    minBytes: 1200 * 1024 * 1024,
+    modelscopeRepo: "",
+    hfRepo: "ZhengmingYu/DMAD",
+    hfPath: "minimax_h3/dmad_minimax_h3_4step_full_critic_comfyui.safetensors",
+    description: "DMAD 4 步二采精修加速 LoRA（ComfyUI bf16）",
+  }),
+  "minimax_h3_hybrid_fl2va_ref2va_b25-49-int8.safetensors": Object.freeze({
+    key: "minimax_h3_hybrid_fl2va_ref2va_b25-49-int8.safetensors",
+    filename: "minimax_h3_hybrid_fl2va_ref2va_b25-49-int8.safetensors",
+    subdir: "diffusion_models",
+    repo: "smhfacct/Minimax-H3-fl2va-ref2va-hybrid-models",
+    sizeBytes: 20970379632,
+    sizeLabel: "19.53 GB",
+    minBytes: 18 * 1024 * 1024 * 1024,
+    modelscopeRepo: "",
+    hfRepo: "smhfacct/Minimax-H3-fl2va-ref2va-hybrid-models",
+    hfPath: "minimax_h3_hybrid_fl2va_ref2va_b25-49-int8.safetensors",
+    description: "MiniMax H3 Hybrid DiT（FL2VA+Ref2VA b25-49 INT8，无限流 V2 专用底座）",
+  }),
+  "minimax_h3_hybrid_fl2va_ref2va_b15-49-int8.safetensors": Object.freeze({
+    key: "minimax_h3_hybrid_fl2va_ref2va_b15-49-int8.safetensors",
+    filename: "minimax_h3_hybrid_fl2va_ref2va_b15-49-int8.safetensors",
+    subdir: "diffusion_models",
+    repo: "smhfacct/Minimax-H3-fl2va-ref2va-hybrid-models",
+    sizeBytes: 20970379632,
+    sizeLabel: "19.53 GB",
+    minBytes: 18 * 1024 * 1024 * 1024,
+    modelscopeRepo: "",
+    hfRepo: "smhfacct/Minimax-H3-fl2va-ref2va-hybrid-models",
+    hfPath: "minimax_h3_hybrid_fl2va_ref2va_b15-49-int8.safetensors",
+    description: "MiniMax H3 Hybrid DiT（FL2VA+Ref2VA b15-49 INT8 变体）",
+  }),
+  "minimax_h3_hybrid_fl2va_ref2va_b20-49-int8.safetensors": Object.freeze({
+    key: "minimax_h3_hybrid_fl2va_ref2va_b20-49-int8.safetensors",
+    filename: "minimax_h3_hybrid_fl2va_ref2va_b20-49-int8.safetensors",
+    subdir: "diffusion_models",
+    repo: "smhfacct/Minimax-H3-fl2va-ref2va-hybrid-models",
+    sizeBytes: 20970379632,
+    sizeLabel: "19.53 GB",
+    minBytes: 18 * 1024 * 1024 * 1024,
+    modelscopeRepo: "",
+    hfRepo: "smhfacct/Minimax-H3-fl2va-ref2va-hybrid-models",
+    hfPath: "minimax_h3_hybrid_fl2va_ref2va_b20-49-int8.safetensors",
+    description: "MiniMax H3 Hybrid DiT（FL2VA+Ref2VA b20-49 INT8 变体）",
+  }),
+  "minimax_h3_hybrid_fl2va_ref2va_b30-49-int8.safetensors": Object.freeze({
+    key: "minimax_h3_hybrid_fl2va_ref2va_b30-49-int8.safetensors",
+    filename: "minimax_h3_hybrid_fl2va_ref2va_b30-49-int8.safetensors",
+    subdir: "diffusion_models",
+    repo: "smhfacct/Minimax-H3-fl2va-ref2va-hybrid-models",
+    sizeBytes: 20970379632,
+    sizeLabel: "19.53 GB",
+    minBytes: 18 * 1024 * 1024 * 1024,
+    modelscopeRepo: "",
+    hfRepo: "smhfacct/Minimax-H3-fl2va-ref2va-hybrid-models",
+    hfPath: "minimax_h3_hybrid_fl2va_ref2va_b30-49-int8.safetensors",
+    description: "MiniMax H3 Hybrid DiT（FL2VA+Ref2VA b30-49 INT8 变体）",
+  }),
+  "Cobijada_H3_Hybrid_Uncensored_pruned_hybrid_int8_convrot_pruned.safetensors": Object.freeze({
+    key: "Cobijada_H3_Hybrid_Uncensored_pruned_hybrid_int8_convrot_pruned.safetensors",
+    filename: "Cobijada_H3_Hybrid_Uncensored_pruned_hybrid_int8_convrot_pruned.safetensors",
+    subdir: "diffusion_models",
+    repo: "Winnougan/Cobijada_Minimax-H3_Hybrid_Pruned_ComfyUI",
+    sizeBytes: 20970382008,
+    sizeLabel: "19.53 GB",
+    minBytes: 18 * 1024 * 1024 * 1024,
+    modelscopeRepo: "",
+    hfRepo: "Winnougan/Cobijada_Minimax-H3_Hybrid_Pruned_ComfyUI",
+    hfPath: "Cobijada_H3_Hybrid_Uncensored_pruned_hybrid_int8_convrot_pruned.safetensors",
+    description: "MiniMax H3 Cobijada Hybrid DiT（INT8 ConvRot 剪枝版，吃猪侠单采流底座）",
+  }),
+  "Cobijada_H3_Hybrid_Uncensored_pruned_hybrid_w4a8_convrot_pruned.safetensors": Object.freeze({
+    key: "Cobijada_H3_Hybrid_Uncensored_pruned_hybrid_w4a8_convrot_pruned.safetensors",
+    filename: "Cobijada_H3_Hybrid_Uncensored_pruned_hybrid_w4a8_convrot_pruned.safetensors",
+    subdir: "diffusion_models",
+    repo: "Winnougan/Cobijada_Minimax-H3_Hybrid_Pruned_ComfyUI",
+    sizeBytes: 12540882744,
+    sizeLabel: "11.68 GB",
+    minBytes: 10 * 1024 * 1024 * 1024,
+    modelscopeRepo: "",
+    hfRepo: "Winnougan/Cobijada_Minimax-H3_Hybrid_Pruned_ComfyUI",
+    hfPath: "Cobijada_H3_Hybrid_Uncensored_pruned_hybrid_w4a8_convrot_pruned.safetensors",
+    description: "MiniMax H3 Cobijada Hybrid DiT（W4A8 ConvRot 轻量剪枝版）",
+  }),
+  "qwen3vl_32b_minimax_h3_ultra_uncensored_heretic_int8_convrot.safetensors": Object.freeze({
+    key: "qwen3vl_32b_minimax_h3_ultra_uncensored_heretic_int8_convrot.safetensors",
+    filename: "qwen3vl_32b_minimax_h3_ultra_uncensored_heretic_int8_convrot.safetensors",
+    subdir: "text_encoders",
+    repo: "ethanfel/Qwen3-VL-32B-Ultra-Heretic-H3-ComfyUI-INT8-ConvRot",
+    sizeBytes: 26363476151,
+    sizeLabel: "24.55 GB",
+    minBytes: 22 * 1024 * 1024 * 1024,
+    modelscopeRepo: "",
+    hfRepo: "ethanfel/Qwen3-VL-32B-Ultra-Heretic-H3-ComfyUI-INT8-ConvRot",
+    hfPath: "qwen3vl_32b_h3_ultra_uncensored_heretic_int8_convrot.safetensors",
+    description: "Qwen3-VL 32B Ultra Heretic 文本/视觉编码器（H3 INT8 ConvRot）",
+  }),
+  "qwen3vl_32b_h3_ultra_uncensored_heretic_int8_convrot.safetensors": Object.freeze({
+    key: "qwen3vl_32b_h3_ultra_uncensored_heretic_int8_convrot.safetensors",
+    filename: "qwen3vl_32b_h3_ultra_uncensored_heretic_int8_convrot.safetensors",
+    subdir: "text_encoders",
+    repo: "ethanfel/Qwen3-VL-32B-Ultra-Heretic-H3-ComfyUI-INT8-ConvRot",
+    sizeBytes: 26363476151,
+    sizeLabel: "24.55 GB",
+    minBytes: 22 * 1024 * 1024 * 1024,
+    modelscopeRepo: "",
+    hfRepo: "ethanfel/Qwen3-VL-32B-Ultra-Heretic-H3-ComfyUI-INT8-ConvRot",
+    hfPath: "qwen3vl_32b_h3_ultra_uncensored_heretic_int8_convrot.safetensors",
+    description: "Qwen3-VL 32B Ultra Heretic 文本/视觉编码器（H3 INT8 ConvRot 原名文件）",
+  }),
 });
 
 /** 精选社区预设（builtin 只读模板，所有社区工作流均支持 R2V 多参考与 FL2VA 首末帧，且优先列出 R2V 多参考） */
@@ -94,7 +293,10 @@ const COMMUNITY_PRESETS = Object.freeze([
       "移除 48 帧 TAEH3 预览开销，默认 ref_image_size=\"match\"（面板可切回 \"max\"）；空闲显存 < 20G 或 optModelTier=w6a8 且已装 W6A8 时自动切换 14.9G 轻量 DiT；" +
       "默认接入 1–3 张参考图（<Picture 1..3>）、1–3 段参考视频（<Video 1..3>）及 1–3 段参考音频（<Audio 1..3>），支持节点设置扩充至 10+ 路参考图；内置前/后双 VRAM_Debug 卸模型防爆显存。",
     triggerWords: Object.freeze([]),
-    requiredModels: Object.freeze([]),
+    requiredModels: Object.freeze([
+      "Cobijada_H3_Hybrid_Uncensored_pruned_hybrid_int8_convrot_pruned.safetensors",
+      "qwen3vl_32b_minimax_h3_ultra_uncensored_heretic_int8_convrot.safetensors",
+    ]),
     params: Object.freeze({
       mode: "r2v",
       sampler: "er_sde",
@@ -190,6 +392,120 @@ const COMMUNITY_PRESETS = Object.freeze([
       loras: Object.freeze([
         { name: "minimax_h3_ref2v_turbo_8step_v1.1_768p_comfyui_bf16.safetensors", strength: 1.0 },
       ]),
+    }),
+  }),
+  Object.freeze({
+    id: "builtin:community_wuxian_drama_r2v",
+    mode: "r2v",
+    category: "cinematic",
+    categoryLabel: "无限流V2",
+    title: "社区 · 无限流V2 · 文戏流（12步 8+4 双采循环）",
+    graphKind: "wuxian_v2",
+    wuxianVariant: "drama",
+    notes:
+      "Acheng 无限流 V2 文戏精修管线（ER-SDE 8 步一采 + LCM 4 步二采接力 + DMAD + Combat V2 + VBVR V2 + 22 帧尾帧渐变续写与三阶 ColorTransfer 色彩对齐）：" +
+      "提示词支持「===」分多段并在每段开头写「& 10 &」指定单段秒数；可自由接入 1–3 张参考图 / 视频 / 音频（支持节点设置扩至 10+ 路）；可选局部 LoRA 与 T8 语义桥接有即生效、缺即自动跳过；可开启远端算力共享。",
+    triggerWords: Object.freeze(["BUNNY", "bunny_crisp_motion"]),
+    requiredModels: Object.freeze([
+      "minimax_h3_hybrid_fl2va_ref2va_b25-49-int8.safetensors",
+      "qwen3vl_32b_minimax_h3_ultra_uncensored_heretic_int8_convrot.safetensors",
+      "dmad_minimax_h3_8step_full_critic_comfyui.safetensors",
+      "dmad_minimax_h3_4step_full_critic_comfyui.safetensors",
+      "H3_Combat_V2.safetensors",
+      "H3-Licon-VBVR-I2V-V2.safetensors",
+    ]),
+    params: Object.freeze({
+      mode: "r2v",
+      width: 864,
+      height: 480,
+      durationSec: 10,
+      refImageSize: "match",
+    }),
+  }),
+  Object.freeze({
+    id: "builtin:community_wuxian_drama_fast_r2v",
+    mode: "r2v",
+    category: "speedup",
+    categoryLabel: "无限流V2",
+    title: "社区 · 无限流V2 · 文戏极速流（10步 4+6 双采循环）",
+    graphKind: "wuxian_v2",
+    wuxianVariant: "drama_fast",
+    notes:
+      "Acheng 无限流 V2 文戏极速档（ER-SDE 4 步一采 + LCM 6 步二采接力 + DMAD + Combat V2 + VBVR V2 + 22 帧渐变平滑多段循环）：" +
+      "一采压至 4 步，适合文戏快出分镜或连续长对话多段试样；提示词同样支持「===」多段分隔与「& 秒数 &」单段控制，可稳定跑算力共享。",
+    triggerWords: Object.freeze(["BUNNY", "bunny_crisp_motion"]),
+    requiredModels: Object.freeze([
+      "minimax_h3_hybrid_fl2va_ref2va_b25-49-int8.safetensors",
+      "qwen3vl_32b_minimax_h3_ultra_uncensored_heretic_int8_convrot.safetensors",
+      "dmad_minimax_h3_8step_full_critic_comfyui.safetensors",
+      "dmad_minimax_h3_4step_full_critic_comfyui.safetensors",
+      "H3_Combat_V2.safetensors",
+      "H3-Licon-VBVR-I2V-V2.safetensors",
+    ]),
+    params: Object.freeze({
+      mode: "r2v",
+      width: 864,
+      height: 480,
+      durationSec: 10,
+      refImageSize: "match",
+    }),
+  }),
+  Object.freeze({
+    id: "builtin:community_wuxian_action_r2v",
+    mode: "r2v",
+    category: "action",
+    categoryLabel: "无限流V2",
+    title: "社区 · 无限流V2 · 武戏流（15步 12+3 双采循环）",
+    graphKind: "wuxian_v2",
+    wuxianVariant: "action",
+    notes:
+      "Acheng 无限流 V2 武打动作专用管线（ER-SDE 12 步一采 + Euler 3 步二采 + Turbo R2V/FL2V + Combat V2/V3 + Motion Repair V2 + 22 帧渐变与色彩对齐）：" +
+      "大幅抑制高难度武打招式撕裂与虚影；提示词支持「===」分多段及「& 秒数 &」单段控制；若本地装有可选受击反应 LoRA / T8 语义桥接将自动启用，未装则无感跳过。",
+    triggerWords: Object.freeze(["BUNNY", "bunny_crisp_motion"]),
+    requiredModels: Object.freeze([
+      "minimax_h3_hybrid_fl2va_ref2va_b25-49-int8.safetensors",
+      "qwen3vl_32b_minimax_h3_ultra_uncensored_heretic_int8_convrot.safetensors",
+      "minimax_h3_ref2v_turbo_8step_v1.1_768p_comfyui_bf16.safetensors",
+      "minimax_h3_fl2v_turbo_4step_v1.2_768p_comfyui_bf16.safetensors",
+      "H3_Combat_V2.safetensors",
+      "H3_COMBAT_V3.safetensors",
+      "Motion_Repair_V2.safetensors",
+    ]),
+    params: Object.freeze({
+      mode: "r2v",
+      width: 864,
+      height: 480,
+      durationSec: 10,
+      refImageSize: "match",
+    }),
+  }),
+  Object.freeze({
+    id: "builtin:community_wuxian_dance_mv_r2v",
+    mode: "r2v",
+    category: "music",
+    categoryLabel: "无限流V2",
+    title: "社区 · 无限流V2 · 舞蹈/MV流（14步 10+4 双采循环）",
+    graphKind: "wuxian_v2",
+    wuxianVariant: "dance_mv",
+    notes:
+      "Acheng 无限流 V2 舞蹈与 MV 对轨专用管线（ER-SDE 10+4 步双采 + Turbo R2V/FL2V 8+4 + Motion Repair V2 + PainterAudioCut 完整母带按帧切片对齐）：" +
+      "接入「完整音乐母带」端口（或面板开启 mv_audio_mode）后每段自动按实际帧区间精确切歌；未接母带时自动退化为原生标准多段视频生成；提示词支持「===」分多段与「& 秒数 &」。",
+    triggerWords: Object.freeze(["BUNNY", "bunny_crisp_motion"]),
+    requiredModels: Object.freeze([
+      "minimax_h3_hybrid_fl2va_ref2va_b25-49-int8.safetensors",
+      "qwen3vl_32b_minimax_h3_ultra_uncensored_heretic_int8_convrot.safetensors",
+      "minimax_h3_ref2v_turbo_8step_v1.1_768p_comfyui_bf16.safetensors",
+      "minimax_h3_fl2v_turbo_8step_v1.1_768p_comfyui_bf16.safetensors",
+      "minimax_h3_fl2v_turbo_4step_v1.2_768p_comfyui_bf16.safetensors",
+      "Motion_Repair_V2.safetensors",
+    ]),
+    params: Object.freeze({
+      mode: "r2v",
+      width: 864,
+      height: 480,
+      durationSec: 10,
+      refImageSize: "match",
+      mvAudioMode: false,
     }),
   }),
   Object.freeze({
@@ -298,7 +614,6 @@ const MODEL_FIELD_NAMES = new Set([
 ]);
 
 const DEFAULT_MAX_SAFE_HEADER_BYTES = 100 * 1024 * 1024;
-const inFlightDownloads = new Map();
 
 function sanitizeSingleFileName(name) {
   const s = String(name == null ? "" : name).trim();
@@ -1128,25 +1443,31 @@ function buildCommunityBuiltinTemplates(graphFactory) {
               "__optional_ref_audio_1__",
               "__optional_ref_audio_2__",
             ],
+            masterAudio: "__optional_master_audio__",
           }
         : {
             first: "__optional_first_frame__",
             last: "__optional_last_frame__",
           };
     const graph =
-      p.graphKind === "czx_single_pass"
-        ? buildCzxSinglePassGraph(uploadedStub, p.params)
-        : graphFactory(
-            JSON.parse(JSON.stringify(Object.assign({ optionalFrames: true }, p.params))),
-            uploadedStub,
-          );
+      p.graphKind === "wuxian_v2"
+        ? wuxianV2.buildWuxianV2Graph(p.wuxianVariant, uploadedStub, p.params)
+        : p.graphKind === "czx_single_pass"
+          ? buildCzxSinglePassGraph(uploadedStub, p.params)
+          : graphFactory(
+              JSON.parse(JSON.stringify(Object.assign({ optionalFrames: true }, p.params))),
+              uploadedStub,
+            );
     return {
       id: p.id,
       mode: p.mode,
       title: p.title,
       notes: p.notes,
       requiredModels: p.requiredModels.slice(),
-      defaultParams: buildPresetDefaultParams(graph, p),
+      defaultParams:
+        p.graphKind === "wuxian_v2"
+          ? wuxianV2.buildWuxianDefaultParams(graph, p)
+          : buildPresetDefaultParams(graph, p),
       presetMeta: {
         category: p.category,
         categoryLabel: p.categoryLabel,
@@ -1180,6 +1501,12 @@ function resolveRequiredModelsForGraph(graph, explicitList) {
   if (graph && typeof graph === "object" && !Array.isArray(graph)) {
     for (const node of Object.values(graph)) {
       if (!node || typeof node !== "object" || !node.inputs || typeof node.inputs !== "object") continue;
+      const meta = node._meta && typeof node._meta === "object" ? node._meta : null;
+      if (meta && meta.mtnode_optional_t8 === true) continue;
+      if (meta && meta.mtnode_optional_lora === true) {
+        if (meta.mtnode_fallback_lora) addKey(meta.mtnode_fallback_lora);
+        continue;
+      }
       for (const field of Object.keys(node.inputs)) {
         if (!MODEL_FIELD_NAMES.has(field)) continue;
         const val = node.inputs[field];
@@ -1213,6 +1540,36 @@ function isValidSafetensorsFile(filePath, minBytes) {
   }
 }
 
+/** 在 models/<subdir> 下定位已安装的合法模型文件（优先直连路径，再递归扫描子目录如 text_encoders/MiniMax-H3） */
+function findInstalledModelFile(modelsRoot, subdir, filename, minBytes) {
+  if (!modelsRoot || !subdir || !filename) return "";
+  const direct = path.join(modelsRoot, subdir, filename);
+  if (isValidSafetensorsFile(direct, minBytes)) return direct;
+  const subRoot = path.join(modelsRoot, subdir);
+  const targetLow = String(filename).toLowerCase();
+  const walk = (dir, depth) => {
+    if (depth > 4) return "";
+    let ents;
+    try {
+      ents = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return "";
+    }
+    for (const ent of ents) {
+      if (!ent || !ent.name || ent.name.startsWith(".") || ent.name === "_ms_cache") continue;
+      const full = path.join(dir, ent.name);
+      if (ent.isDirectory()) {
+        const hit = walk(full, depth + 1);
+        if (hit) return hit;
+      } else if (ent.isFile() && ent.name.toLowerCase() === targetLow) {
+        if (isValidSafetensorsFile(full, minBytes)) return full;
+      }
+    }
+    return "";
+  };
+  return walk(subRoot, 0);
+}
+
 /** 检查指定工作流 / 图中所依赖的社区模型在本地 ComfyUI/models 的安装情况 */
 function inspectRequiredModels(comfyModelsDir, modelKeysOrGraph, explicitList) {
   const modelsRoot = comfyModelsDir ? path.resolve(String(comfyModelsDir)) : "";
@@ -1231,8 +1588,10 @@ function inspectRequiredModels(comfyModelsDir, modelKeysOrGraph, explicitList) {
   let totalBytes = 0;
   let missingBytes = 0;
   const items = specs.map((spec) => {
-    const destPath = modelsRoot ? path.join(modelsRoot, spec.subdir, spec.filename) : "";
-    const installed = !!(destPath && isValidSafetensorsFile(destPath, spec.minBytes));
+    const foundPath = modelsRoot ? findInstalledModelFile(modelsRoot, spec.subdir, spec.filename, spec.minBytes) : "";
+    const destPath = foundPath || (modelsRoot ? path.join(modelsRoot, spec.subdir, spec.filename) : "");
+    const installed = !!foundPath;
+    const partialBytes = !installed && destPath ? assetDl.safeStatSize(destPath + ".part") : 0;
     totalBytes += Number(spec.sizeBytes) || 0;
     if (!installed) missingBytes += Number(spec.sizeBytes) || 0;
     return {
@@ -1245,6 +1604,7 @@ function inspectRequiredModels(comfyModelsDir, modelKeysOrGraph, explicitList) {
       description: spec.description,
       destPath,
       installed,
+      partialBytes,
       sources: resolveModelSources(spec),
     };
   });
@@ -1270,187 +1630,41 @@ async function downloadSingleModel(spec, comfyModelsDir, opts) {
   if (!safeSubdir || !safeFilename) {
     throw new Error(`非法模型路径参数：${spec.subdir}/${spec.filename}`);
   }
+  const existingPath = findInstalledModelFile(comfyModelsDir, safeSubdir, safeFilename, spec.minBytes);
+  if (existingPath) {
+    const sz = assetDl.safeStatSize(existingPath);
+    return { skipped: true, destPath: existingPath, provider: "local", receivedBytes: sz, totalBytes: sz, resumedFromBytes: 0 };
+  }
   const targetDir = path.join(comfyModelsDir, safeSubdir);
   const destPath = path.join(targetDir, safeFilename);
-  const partPath = destPath + ".part";
-  const fetchFn = typeof opts.fetchImpl === "function" ? opts.fetchImpl : globalThis.fetch;
-  if (typeof fetchFn !== "function") {
-    throw new Error("当前运行环境不支持 fetch");
-  }
-
-  if (isValidSafetensorsFile(destPath, spec.minBytes)) {
-    return { skipped: true, destPath, provider: "local" };
-  }
-
-  fs.mkdirSync(targetDir, { recursive: true });
   const sources = resolveModelSources(spec);
   if (!sources.length) {
     throw new Error(`模型 ${safeFilename} 没有可用的镜像源配置`);
   }
-
-  const errors = [];
-  for (const src of sources) {
-    if (opts.signal && opts.signal.aborted) throw makeAbortError();
-    let existingOffset = 0;
-    try {
-      if (fs.existsSync(partPath)) {
-        existingOffset = fs.statSync(partPath).size || 0;
-      }
-    } catch {
-      existingOffset = 0;
-    }
-    const headers = {
-      "User-Agent": "MTNode-ComfyUI-ModelFetcher/1.0",
-    };
-    if (existingOffset > 0) {
-      headers.Range = `bytes=${existingOffset}-`;
-    }
-
-    if (typeof opts.onLog === "function") {
-      opts.onLog(
-        `[h3-model] 下载 ${safeFilename}（${src.provider}${existingOffset > 0 ? `，续传 @ ${(existingOffset / 1024 / 1024).toFixed(1)} MB` : ""}）：${src.url}`,
-      );
-    }
-
-    let ws = null;
-    try {
-      const res = await fetchFn(src.url, {
-        method: "GET",
-        headers,
-        redirect: "follow",
-        signal: opts.signal,
-      });
-
-      if (!res || (!res.ok && res.status !== 206)) {
-        const status = res ? res.status : "NO_RESPONSE";
-        // If 416 Range Not Satisfiable, clear stale .part and treat as error to trigger clean retry
-        if (res && res.status === 416) {
-          try { fs.rmSync(partPath, { force: true }); } catch {}
-        }
-        throw new Error(`HTTP ${status}`);
-      }
-
-      const contentType = res.headers && typeof res.headers.get === "function"
-        ? String(res.headers.get("content-type") || "").toLowerCase()
-        : "";
-      if (/text\/html|application\/json/i.test(contentType)) {
-        throw new Error(`镜像返回非二进制响应（${contentType}）`);
-      }
-
-      const appendMode = res.status === 206 && existingOffset > 0;
-      let received = appendMode ? existingOffset : 0;
-      const contentLenHeader = res.headers && typeof res.headers.get === "function"
-        ? Number(res.headers.get("content-length") || 0)
-        : 0;
-      const totalBytes =
-        (appendMode && contentLenHeader > 0 ? existingOffset + contentLenHeader : contentLenHeader) ||
-        Number(spec.sizeBytes) ||
-        0;
-
-      ws = fs.createWriteStream(partPath, { flags: appendMode ? "a" : "w" });
-      let lastEmitAt = 0;
-      const emit = (force) => {
-        const now = Date.now();
-        if (!force && now - lastEmitAt < 250) return;
-        lastEmitAt = now;
-        if (typeof opts.onProgress === "function") {
-          const pct = totalBytes > 0 ? Math.min(99, Math.round((received / totalBytes) * 100)) : 0;
-          opts.onProgress({
-            filename: safeFilename,
-            provider: src.provider,
-            receivedBytes: received,
-            totalBytes,
-            pct,
-            index: opts.index,
-            total: opts.total,
-          });
-        }
-      };
-
-      emit(true);
-      if (res.body && typeof res.body.getReader === "function") {
-        const reader = res.body.getReader();
-        while (true) {
-          if (opts.signal && opts.signal.aborted) {
-            try { await reader.cancel(); } catch {}
-            throw makeAbortError();
-          }
-          const { done, value } = await reader.read();
-          if (done) break;
-          if (value && value.byteLength) {
-            received += value.byteLength;
-            const buf = Buffer.from(value.buffer, value.byteOffset, value.byteLength);
-            if (!ws.write(buf)) {
-              await new Promise((resolve, reject) => {
-                ws.once("drain", resolve);
-                ws.once("error", reject);
-              });
-            }
-            emit(false);
-          }
-        }
-      } else {
-        const arrBuf = await res.arrayBuffer();
-        const buf = Buffer.from(arrBuf);
-        received += buf.byteLength;
-        ws.write(buf);
-      }
-
-      await new Promise((resolve, reject) => {
-        ws.on("error", reject);
-        ws.end(resolve);
-      });
-      ws = null;
-
-      if (!isValidSafetensorsFile(partPath, spec.minBytes)) {
-        try { fs.rmSync(partPath, { force: true }); } catch {}
-        throw new Error("下载文件完整性校验未通过（非完整 safetensors 权重文件）");
-      }
-
-      if (fs.existsSync(destPath)) {
-        try { fs.rmSync(destPath, { force: true }); } catch {}
-      }
-      fs.renameSync(partPath, destPath);
-
-      if (typeof opts.onProgress === "function") {
-        opts.onProgress({
-          filename: safeFilename,
-          provider: src.provider,
-          receivedBytes: received,
-          totalBytes: totalBytes || received,
-          pct: 100,
-          index: opts.index,
-          total: opts.total,
-        });
-      }
-      if (typeof opts.onLog === "function") {
-        opts.onLog(`[h3-model] 就绪 ${safeFilename}（来源 ${src.provider}）`);
-      }
-      return { skipped: false, destPath, provider: src.provider };
-    } catch (err) {
-      if (ws) {
-        try { ws.destroy(); } catch {}
-        ws = null;
-      }
-      if (opts.signal && opts.signal.aborted) throw err;
-      const msg = String((err && err.message) || err);
-      errors.push(`${src.provider}: ${msg}`);
-      if (typeof opts.onLog === "function") {
-        opts.onLog(`[h3-model] ${src.provider} 源失败（${msg}），尝试下一个稳定源…`);
-      }
-    }
-  }
-
-  throw new Error(
-    `额外模型 ${safeFilename} 自动拉取失败（${errors.join("；")}）。` +
-      `请检查网络后重试，或手动下载放入 ${targetDir}`,
-  );
+  return assetDl.downloadResumableFile({
+    sources,
+    destPath,
+    partPath: destPath + ".part",
+    minBytes: spec.minBytes,
+    expectedBytes: spec.sizeBytes,
+    validateFile: (fp) => isValidSafetensorsFile(fp, spec.minBytes),
+    signal: opts && opts.signal,
+    fetchImpl: opts && opts.fetchImpl,
+    stallTimeoutMs: (opts && opts.stallTimeoutMs) || 30000,
+    onProgress: opts && opts.onProgress,
+    onLog: opts && opts.onLog,
+    meta: {
+      kind: "model",
+      index: (opts && opts.index) || 1,
+      total: (opts && opts.total) || 1,
+    },
+  });
 }
 
 /**
- * 批量检查并下载缺失的社区额外模型（支持去重并发 + 断点续传 + 多镜像自动回退）
+ * 批量检查并下载缺失的社区额外模型（支持去重并发 + 多监听进度订阅 + 断点续传 + 多镜像自动回退）
  */
-async function ensureModelsDownloaded({ comfyModelsDir, models, onProgress, onLog, signal, fetchImpl } = {}) {
+async function ensureModelsDownloaded({ comfyModelsDir, models, onProgress, onLog, signal, fetchImpl, stallTimeoutMs } = {}) {
   const root = String(comfyModelsDir || "").trim();
   if (!root) {
     return {
@@ -1471,23 +1685,16 @@ async function ensureModelsDownloaded({ comfyModelsDir, models, onProgress, onLo
   for (const item of missing) {
     idx++;
     const spec = COMMUNITY_MODELS[item.key] || item;
-    const dedupeKey = path.resolve(item.destPath);
-    let task = inFlightDownloads.get(dedupeKey);
-    if (!task) {
-      task = downloadSingleModel(spec, root, {
+    try {
+      const r = await downloadSingleModel(spec, root, {
         onProgress,
         onLog,
         signal,
         fetchImpl,
+        stallTimeoutMs,
         index: idx,
         total: missing.length,
-      }).finally(() => {
-        inFlightDownloads.delete(dedupeKey);
       });
-      inFlightDownloads.set(dedupeKey, task);
-    }
-    try {
-      const r = await task;
       if (r && r.skipped) {
         if (!skipped.includes(item.filename)) skipped.push(item.filename);
       } else if (r) {
@@ -1495,10 +1702,13 @@ async function ensureModelsDownloaded({ comfyModelsDir, models, onProgress, onLo
       }
     } catch (err) {
       const msg = String((err && err.message) || err);
+      const aborted = (signal && signal.aborted) || assetDl.isAbortError(err);
       return {
         ok: false,
-        error: signal && signal.aborted ? "cancelled" : "model_download_failed",
-        message: msg,
+        error: aborted ? "cancelled" : "model_download_failed",
+        paused: aborted,
+        resumable: true,
+        message: aborted ? "已暂停模型下载，断点进度已保留" : msg,
         downloaded,
         skipped,
         items: inspectRequiredModels(root, models).items,

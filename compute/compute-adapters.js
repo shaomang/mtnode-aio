@@ -23,6 +23,7 @@ const krea2Workflows = require("../krea2/krea2-workflows.js");
 const mossimageLoras = require("../mossimage/mossimage-loras.js");
 const mossimageWorkflows = require("../mossimage/mossimage-workflows.js");
 const imageupscaleWorkflows = require("../imageupscale/imageupscale-workflows.js");
+const h3Community = require("../h3/h3-community-presets.js");
 
 function normalizeLocalFilePath(raw) {
   let s = String(raw || "").trim();
@@ -119,6 +120,36 @@ function collectComfyCustomInputFiles(rawParams, maxTotalBytes) {
   return { ok: true, files, fileKeyBinding };
 }
 
+function buildEffectiveBudgetGraph(graph, wfParams, wfValues) {
+  if (!graph || typeof graph !== "object") return graph;
+  const list = Array.isArray(wfParams) ? wfParams : [];
+  const vals = wfValues && typeof wfValues === "object" ? wfValues : {};
+  let cloned = null;
+  const cloneNode = (nid) => {
+    if (!cloned) cloned = Object.assign({}, graph);
+    if (cloned[nid] === graph[nid]) {
+      const orig = graph[nid];
+      cloned[nid] = Object.assign({}, orig, {
+        inputs: Object.assign({}, orig && orig.inputs ? orig.inputs : {}),
+      });
+    }
+    return cloned[nid];
+  };
+  for (const prm of list) {
+    if (!prm || !prm.key || !prm.source || !prm.source.nodeId || !prm.source.field) continue;
+    const t = String(prm.type || "text").toLowerCase();
+    if (COMFY_CUSTOM_MEDIA_TYPES.has(t)) continue;
+    if (!Object.prototype.hasOwnProperty.call(vals, prm.key)) continue;
+    const raw = vals[prm.key];
+    if (raw == null || raw === "") continue;
+    const nid = String(prm.source.nodeId);
+    if (!graph[nid]) continue;
+    const node = cloneNode(nid);
+    node.inputs[prm.source.field] = t === "number" || t === "seed" ? Number(raw) : raw;
+  }
+  return cloned || graph;
+}
+
 function sanitizeComfyCustomParams(rawParams, fileMap, securityCtx, opts) {
   const p = rawParams || {};
   if (hasBareCustomWorkflowId(p)) {
@@ -132,6 +163,12 @@ function sanitizeComfyCustomParams(rawParams, fileMap, securityCtx, opts) {
   if (!graph || typeof graph !== "object") {
     return { ok: false, error: "MISSING_CUSTOM_WORKFLOW_GRAPH", message: "缺少可执行的工作流图" };
   }
+  const wfParams = Array.isArray(p.wfParams) ? p.wfParams : [];
+  const rawVals =
+    (p.wfValues && typeof p.wfValues === "object" && p.wfValues) ||
+    (p.wfParamValues && typeof p.wfParamValues === "object" && p.wfParamValues) ||
+    {};
+  const effectiveGraph = buildEffectiveBudgetGraph(graph, wfParams, rawVals);
   const sCtx = securityCtx || {};
   const ver = comfySecurity.verifyCustomGraphSecurity(graph, {
     jobId: sCtx.jobId || "job",
@@ -143,15 +180,9 @@ function sanitizeComfyCustomParams(rawParams, fileMap, securityCtx, opts) {
     installedClasses: sCtx.installedClasses,
     signature: p.customWorkflowSignature,
     signedPublicKeys: sCtx.signedPublicKeys,
-    budgetLimits: opts && opts.budgetLimits,
+    budgetLimits: Object.assign({ effectiveGraph }, (opts && opts.budgetLimits) || {}),
   });
   if (!ver.ok) return ver;
-
-  const wfParams = Array.isArray(p.wfParams) ? p.wfParams : [];
-  const rawVals =
-    (p.wfValues && typeof p.wfValues === "object" && p.wfValues) ||
-    (p.wfParamValues && typeof p.wfParamValues === "object" && p.wfParamValues) ||
-    {};
 
   // 建立 fileKeyBinding（若上游已算好则复用，否则按非空媒体字段顺序计算）
   const fileKeyBinding = p.fileKeyBinding && typeof p.fileKeyBinding === "object" ? Object.assign({}, p.fileKeyBinding) : {};
@@ -203,7 +234,8 @@ function sanitizeComfyCustomParams(rawParams, fileMap, securityCtx, opts) {
     } else if (t === "boolean") {
       cleanValues[key] = v === true || /^(true|1|yes|on)$/i.test(String(v));
     } else {
-      const s = String(v).slice(0, 4000);
+      const maxLen = t === "text" ? 32000 : 4000;
+      const s = String(v).slice(0, maxLen);
       if (comfySecurity.checkDagAndSize && /(?:^|[\\/])\.\.(?:[\\/]|$)/.test(s) && t !== "text") {
         return { ok: false, error: "PATH_TRAVERSAL_FORBIDDEN", message: `参数 ${key} 含非法路径片段` };
       }
@@ -493,11 +525,18 @@ function probeVideoWithFfprobe(filePath, timeoutMs = 6000) {
 
 function extractCustomH3Dims(p) {
   const g = p && p.customWorkflowGraph;
-  const base = g ? comfySecurity.estimateGraphBudget(g, { modelId: "minimax-h3", allowH3_1080p: true }) : null;
-  let w = Number(base && base.maxWidth) || 0;
-  let h = Number(base && base.maxHeight) || 0;
   const vals = (p && (p.wfValues || p.wfParamValues)) || {};
   const list = Array.isArray(p && p.wfParams) ? p.wfParams : [];
+  const eff = g ? buildEffectiveBudgetGraph(g, list, vals) : null;
+  const base = g
+    ? comfySecurity.estimateGraphBudget(g, {
+        modelId: "minimax-h3",
+        allowH3_1080p: true,
+        effectiveGraph: eff || undefined,
+      })
+    : null;
+  let w = Number(base && base.maxWidth) || 0;
+  let h = Number(base && base.maxHeight) || 0;
   for (const prm of list) {
     if (!prm || !prm.key) continue;
     const role = String(prm.role || prm.key || "").toLowerCase();
@@ -509,7 +548,14 @@ function extractCustomH3Dims(p) {
   if (Number(vals.width) > 0) w = Math.max(w, Number(vals.width));
   if (Number(vals.height) > 0) h = Math.max(h, Number(vals.height));
   const basePx = base && base.ok && Number(base.maxPixels) > 0 ? Number(base.maxPixels) : 0;
-  return { maxWidth: w, maxHeight: h, maxPixels: Math.max(w * h, basePx), units: base && base.units ? base.units : 5 };
+  const durationSec = base && base.ok && Number(base.durationSec) > 0 ? Number(base.durationSec) : 0;
+  return {
+    maxWidth: w,
+    maxHeight: h,
+    maxPixels: Math.max(w * h, basePx),
+    units: base && base.units ? base.units : 5,
+    durationSec,
+  };
 }
 
 const H3_RATIOS = new Set(["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"]);
@@ -542,7 +588,11 @@ const h3Adapter = {
       const dims = extractCustomH3Dims(p);
       const is1080 = dims.maxPixels > 1280 * 768 || Math.max(dims.maxWidth, dims.maxHeight) > 1280;
       const is720 = !is1080 && (dims.maxPixels > 960 * 544 || Math.max(dims.maxWidth, dims.maxHeight) > 960);
-      const units = Math.max(1, Math.min(30, Number(p.budget && p.budget.units) || dims.units || 5));
+      const durSec = Number(p.budget && p.budget.durationSec) || dims.durationSec || 0;
+      const hasDur = durSec > 0;
+      const units = hasDur
+        ? Math.max(4, Math.min(60, Math.round(durSec)))
+        : Math.max(1, Math.min(30, Number(p.budget && p.budget.units) || dims.units || 5));
       const activeAddons = ["customWorkflow"];
       if (is1080) activeAddons.push("res1080p");
       else if (is720) activeAddons.push("res720p");
@@ -550,7 +600,7 @@ const h3Adapter = {
         skuId: is1080 ? "h3:1080p:std" : is720 ? "h3:720p:std" : "h3:480p:std",
         workflowId: wfId,
         units,
-        unitLabel: "单位",
+        unitLabel: hasDur ? "秒" : "单位",
         activeAddons,
       };
     }
@@ -802,14 +852,33 @@ const h3Adapter = {
       const allow1080p = h3Caps.allow1080p === true;
       const skus = installed ? ["h3:480p:std", "h3:720p:std", "h3:720p:hq"] : [];
       if (installed && allow1080p) skus.push("h3:1080p:std", "h3:1080p:hq");
+      const installedWeights = typeof host.getInstalledWeights === "function" ? host.getInstalledWeights() : [];
+      const rawAllowed =
+        h3Caps.allowedWorkflows && typeof h3Caps.allowedWorkflows === "object" ? h3Caps.allowedWorkflows : {};
+      const effectiveAllowed = Object.assign({}, rawAllowed);
+      if (Array.isArray(installedWeights) && installedWeights.length > 0) {
+        const haveSet = new Set(
+          installedWeights
+            .map((w) => path.basename(String(w || "").replace(/\\/g, "/")).trim().toLowerCase())
+            .filter(Boolean),
+        );
+        for (const p of h3Community.COMMUNITY_PRESETS || []) {
+          const reqs = Array.isArray(p.requiredModels) ? p.requiredModels : [];
+          if (!reqs.length) continue;
+          const miss = reqs.some(
+            (m) => !haveSet.has(path.basename(String(m || "").replace(/\\/g, "/")).trim().toLowerCase()),
+          );
+          if (miss) effectiveAllowed[p.id] = false;
+        }
+      }
       return {
         installed,
         warm,
         allow1080p,
-        allowedWorkflows: h3Caps.allowedWorkflows && typeof h3Caps.allowedWorkflows === "object" ? h3Caps.allowedWorkflows : {},
+        allowedWorkflows: effectiveAllowed,
         allow1080pWorkflows: h3Caps.allow1080pWorkflows && typeof h3Caps.allow1080pWorkflows === "object" ? h3Caps.allow1080pWorkflows : {},
         supportsCustomWorkflows: true,
-        installedWeights: typeof host.getInstalledWeights === "function" ? host.getInstalledWeights() : [],
+        installedWeights,
         supportedSkus: skus,
       };
     } catch {
@@ -3126,7 +3195,7 @@ const imageUpscaleAdapter = {
     return /:4k(?::|$)/.test(String(skuId || "")) ? 6 * 60 * 1000 : 3 * 60 * 1000;
   },
 
-  resolveBilling(rawParams) {
+  resolveBilling(rawParams, inputFiles) {
     const p = rawParams || {};
     const scaleMode = imageupscaleWorkflows.scaleModeOf(p.scaleMode);
     const variant = imageupscaleWorkflows.variantOf(p.modelVariant || p.variant);
@@ -3136,7 +3205,8 @@ const imageUpscaleAdapter = {
       imageupscaleWorkflows.MAX_LONG_SIDE,
       imageupscaleWorkflows.DEFAULT_LONG_SIDE,
     );
-    const srcPath = normalizeLocalFilePath(p.imagePath || p.inputPath || "");
+    const inFileImg = Array.isArray(inputFiles) ? inputFiles.find((f) => f && f.key === "image" && f.path) : null;
+    const srcPath = normalizeLocalFilePath(p.imagePath || p.inputPath || (inFileImg && inFileImg.path) || "");
     const hdr = srcPath && fs.existsSync(srcPath) ? imageupscaleWorkflows.probeImageHeader(srcPath) : null;
     const w0 = hdr ? hdr.width : Number(p.origWidth) || 0;
     const h0 = hdr ? hdr.height : Number(p.origHeight) || 0;
@@ -3175,10 +3245,6 @@ const imageUpscaleAdapter = {
 
   sanitizeParams(rawParams, fileMap, securityCtx) {
     const p = rawParams || {};
-    const srcFile = normalizeLocalFilePath((fileMap && fileMap.image) || "");
-    if (!srcFile || !fs.existsSync(srcFile)) {
-      return { ok: false, error: "MISSING_INPUT_IMAGE", message: "缺少已解密的输入图像文件" };
-    }
     const scaleMode = imageupscaleWorkflows.scaleModeOf(p.scaleMode);
     const variant = imageupscaleWorkflows.variantOf(p.modelVariant || p.variant);
     const colorFix = imageupscaleWorkflows.colorFixOf(p.colorFix);
@@ -3200,21 +3266,39 @@ const imageUpscaleAdapter = {
         };
       }
     }
-    const hdr = imageupscaleWorkflows.probeImageHeader(srcFile);
-    return {
-      ok: true,
-      params: {
-        imagePath: srcFile,
-        scaleMode,
-        maxLongSide,
-        modelVariant: variant,
-        colorFix,
-        seed,
-        origWidth: hdr ? hdr.width : 0,
-        origHeight: hdr ? hdr.height : 0,
-        hasAlpha: !!(hdr && hdr.hasAlpha),
-      },
+
+    const clean = {
+      scaleMode,
+      maxLongSide,
+      modelVariant: variant,
+      colorFix,
+      seed,
+      origWidth: Number(p.origWidth) || 0,
+      origHeight: Number(p.origHeight) || 0,
+      hasAlpha: !!p.hasAlpha,
     };
+
+    if (fileMap && typeof fileMap === "object") {
+      const srcFile = normalizeLocalFilePath(fileMap.image || "");
+      if (!srcFile || !fs.existsSync(srcFile)) {
+        return { ok: false, error: "MISSING_INPUT_IMAGE", message: "缺少已解密的输入图像文件" };
+      }
+      const hdr = imageupscaleWorkflows.probeImageHeader(srcFile);
+      clean.imagePath = srcFile;
+      clean.origWidth = hdr ? hdr.width : clean.origWidth;
+      clean.origHeight = hdr ? hdr.height : clean.origHeight;
+      clean.hasAlpha = hdr ? !!hdr.hasAlpha : clean.hasAlpha;
+    } else {
+      const localSrc = normalizeLocalFilePath(p.imagePath || p.inputPath || "");
+      const hdr = localSrc && fs.existsSync(localSrc) ? imageupscaleWorkflows.probeImageHeader(localSrc) : null;
+      if (hdr) {
+        clean.origWidth = hdr.width || clean.origWidth;
+        clean.origHeight = hdr.height || clean.origHeight;
+        clean.hasAlpha = !!hdr.hasAlpha;
+      }
+    }
+
+    return { ok: true, cleanParams: clean };
   },
 
   async probeCapability(deps) {
@@ -3450,6 +3534,19 @@ function summarizeParamsForHistory(modelId, cleanParams, billing) {
   return { skuId: String(b.skuId || "") };
 }
 
+/**
+ * 校验适配器 sanitizeParams 返回体契约：ok:true 时必须附带纯对象 cleanParams。
+ */
+function assertSanitizeContract(modelId, san) {
+  if (!san || typeof san !== "object") {
+    return { ok: false, error: "ADAPTER_CONTRACT_VIOLATION", message: `适配器 ${modelId} 的 sanitizeParams 未返回有效对象` };
+  }
+  if (san.ok && (!san.cleanParams || typeof san.cleanParams !== "object" || Array.isArray(san.cleanParams))) {
+    return { ok: false, error: "ADAPTER_CONTRACT_VIOLATION", message: `适配器 ${modelId} 的 sanitizeParams 未返回 cleanParams 对象` };
+  }
+  return san;
+}
+
 module.exports = {
   H3_MIN_FREE_VRAM_GB,
   QWEN21_1MP_MIN_VRAM_GB,
@@ -3474,6 +3571,7 @@ module.exports = {
   getAdapter,
   listAdapters,
   isRemoteSupportedModel,
+  assertSanitizeContract,
   normalizeLocalFilePath,
   summarizeParamsForHistory,
   inspectPngHeader,

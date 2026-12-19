@@ -766,6 +766,7 @@ function openSettingsBody() {
            还是旧地址（如 /compatible-mode/v1），按地址比对会漏判成「没建过」并加出
            第二条重复服务商。类型对上就直接打开已有那条。 */
         if (preset.type === "video_happywan") return true;
+        if (preset.type === "video_kling_mcp") return true;
         return String(x.baseUrl || "") === String(preset.baseUrl || "");
       });
       if (idx >= 0) {
@@ -777,7 +778,16 @@ function openSettingsBody() {
       settingsSaved(0);
       paintTiles();
       openProviderConfigDialog(created);
-      toast(I18n.t("已加入视频预设：") + created.name + I18n.t("（请填入 API Key）"), "ok");
+      toast(
+        I18n.t("已加入视频预设：") +
+          created.name +
+          I18n.t(
+            created.type === "video_kling_mcp"
+              ? "（请点击登录可灵账号完成授权）"
+              : "（请填入 API Key）",
+          ),
+        "ok",
+      );
     };
     const paintTiles = () => {
       groupsWrap.innerHTML = "";
@@ -808,10 +818,10 @@ function openSettingsBody() {
         gAdd.onclick = () =>
           addProviderDialog(
             cat.kind === "video"
-              ? { mode: "manual", defaultType: "video_custom" }
+              ? { kind: "video", mode: "manual", defaultType: "video_custom" }
               : cat.kind === "image"
-                ? { mode: "manual", defaultType: "image_openai" }
-                : { mode: "catalog" },
+                ? { kind: "image", mode: "manual", defaultType: "image_openai" }
+                : { kind: "text", mode: "catalog", defaultType: "text_openai" },
           );
         gHead.appendChild(gAdd);
         sec.appendChild(gHead);
@@ -838,7 +848,7 @@ function openSettingsBody() {
           cBtn.textContent = "＋ " + I18n.t("自定义视频 API");
           cBtn.title = I18n.t("手动添加自定义视频生成接口");
           cBtn.onclick = () =>
-            addProviderDialog({ mode: "manual", defaultType: "video_custom" });
+            addProviderDialog({ kind: "video", mode: "manual", defaultType: "video_custom" });
           pbar.appendChild(cBtn);
           sec.appendChild(pbar);
         }
@@ -2937,6 +2947,72 @@ function happywanChannelOf(prov) {
   return HAPPYWAN_CHANNEL_CUSTOM;
 }
 
+/* 可灵 AI 官方远程 MCP 通道（与 kling-mcp.js 的 KLING_MCP_CHANNELS 同一份口径） */
+const KLING_MCP_CHANNELS = [
+  {
+    id: "cn",
+    name: "可灵 AI · 国内版",
+    host: "klingai.com",
+    baseUrl: "https://klingai.com/mcp/plugin",
+  },
+  {
+    id: "global",
+    name: "Kling AI · 国际版",
+    host: "kling.ai",
+    baseUrl: "https://kling.ai/mcp/plugin",
+  },
+];
+const KLING_MCP_CHANNEL_CUSTOM = "custom";
+const KLING_MCP_DEFAULT_CHANNEL = "cn";
+const KLING_MCP_DEFAULT_BASE_URL = KLING_MCP_CHANNELS[0].baseUrl;
+
+function klingMcpChannelById(id) {
+  const v = String(id || "").trim().toLowerCase();
+  return KLING_MCP_CHANNELS.find((c) => c.id === v) || null;
+}
+
+function klingMcpChannelLabel(c) {
+  const id = String((c && c.id) || "");
+  if (id === "cn") return I18n.t("可灵 AI · 国内版");
+  if (id === "global") return I18n.t("Kling AI · 国际版");
+  return String((c && c.name) || "");
+}
+
+function normalizeKlingMcpBaseUrl(raw) {
+  let base = String(raw == null ? "" : raw).trim().replace(/\s+/g, "");
+  if (!base) return "";
+  if (!/^https?:\/\/[^\s/]+/i.test(base)) return "";
+  base = base.replace(/\/+$/, "");
+  let parsed = null;
+  try {
+    parsed = new URL(base);
+  } catch {
+    return "";
+  }
+  if (!parsed.pathname || parsed.pathname === "/") {
+    return parsed.origin + "/mcp/plugin";
+  }
+  return parsed.origin + parsed.pathname.replace(/\/+$/, "");
+}
+
+function klingMcpChannelOf(prov) {
+  const p = prov || {};
+  const picked = klingMcpChannelById(p.videoChannel);
+  if (picked) return picked.id;
+  const base = normalizeKlingMcpBaseUrl(p.baseUrl);
+  if (!base) return "";
+  for (const c of KLING_MCP_CHANNELS) {
+    if (base === normalizeKlingMcpBaseUrl(c.baseUrl)) return c.id;
+    try {
+      const u = new URL(base);
+      if (u.hostname.toLowerCase() === c.host && /^\/mcp(\/plugin)?$/i.test(u.pathname)) {
+        return c.id;
+      }
+    } catch {}
+  }
+  return KLING_MCP_CHANNEL_CUSTOM;
+}
+
 const BUILTIN_VIDEO_PRESETS = [
   {
     id: "preset-happywan",
@@ -2949,6 +3025,20 @@ const BUILTIN_VIDEO_PRESETS = [
     models: [
       { id: "happywan", api: "dashscope-video" },
       { id: "happywan-prime", api: "dashscope-video" },
+    ],
+  },
+  {
+    id: "preset-kling-mcp",
+    name: "可灵 AI（MCP）",
+    shortName: "可灵 AI（MCP）",
+    type: "video_kling_mcp",
+    api: "kling-mcp",
+    baseUrl: KLING_MCP_DEFAULT_BASE_URL,
+    videoChannel: KLING_MCP_DEFAULT_CHANNEL,
+    models: [
+      { id: "kling-video-v4_5_preview", api: "kling-mcp" },
+      { id: "kling-video-v4_0", api: "kling-mcp" },
+      { id: "kling-video-v4_0_flash", api: "kling-mcp" },
     ],
   },
   {
@@ -2984,6 +3074,14 @@ function materializeBuiltinVideoPreset(preset, opts) {
       : HAPPYWAN_DEFAULT_CHANNEL;
     prov.videoChannel = chId;
     prov.baseUrl = happywanChannelById(chId).baseUrl;
+  }
+  if (preset.type === "video_kling_mcp") {
+    const chId = klingMcpChannelById(o.videoChannel || preset.videoChannel)
+      ? String(o.videoChannel || preset.videoChannel)
+      : KLING_MCP_DEFAULT_CHANNEL;
+    prov.videoChannel = chId;
+    prov.baseUrl = klingMcpChannelById(chId).baseUrl;
+    prov.apiKey = "";
   }
   if (preset.type === "video_magi2") {
     prov.videoEndpointMode = String(o.videoEndpointMode || preset.videoEndpointMode || "auto");
@@ -3182,6 +3280,7 @@ function normalizeProviderType(t) {
   const v = String(t || "").trim().toLowerCase();
   if (!v) return "text_openai";
   if (v === "video_happywan" || v.includes("happywan")) return "video_happywan";
+  if (v === "video_kling_mcp" || v.includes("kling")) return "video_kling_mcp";
   if (v === "video_magi2" || v.includes("magi-2") || v.includes("magi2") || v.includes("sandai"))
     return "video_magi2";
   if (v === "video_custom" || v.includes("视频") || v.includes("video"))
@@ -3193,10 +3292,48 @@ function normalizeProviderType(t) {
   return "text_openai";
 }
 
+function providerTypeMatchesKind(type, kind) {
+  if (!kind) return true;
+  const t = String(type || "").toLowerCase();
+  if (kind === "video") return t.startsWith("video_");
+  if (kind === "image") return t.startsWith("image_");
+  if (kind === "text") return t.startsWith("text_");
+  return true;
+}
+
+function catalogProviderMatchesKind(p, kind) {
+  if (!kind) return true;
+  if (!p) return false;
+  const t = String(p.type || "").toLowerCase();
+  if (kind === "video") return !!(p.builtinVideo || t.startsWith("video_"));
+  if (kind === "image") {
+    return !!(
+      t.startsWith("image_") ||
+      (!p.builtinVideo &&
+        Array.isArray(p.models) &&
+        p.models.some((m) => inferModelKind(typeof m === "string" ? m : m.id) === "image"))
+    );
+  }
+  if (kind === "text") return !p.builtinVideo && !t.startsWith("video_") && !t.startsWith("image_");
+  return true;
+}
+
 /* 添加服务商:从目录选择(选服务商 → 输 Key → 自动载入模型列表)、粘贴导入或手动配置 */
 function addProviderDialog(opts) {
   const dlgOpts = opts || {};
-  openOverlay(I18n.t("添加服务商"));
+  const filterKind =
+    dlgOpts.kind === "video" || dlgOpts.kind === "image" || dlgOpts.kind === "text"
+      ? dlgOpts.kind
+      : "";
+  openOverlay(
+    filterKind === "video"
+      ? I18n.t("添加服务商 · 视频模型")
+      : filterKind === "image"
+        ? I18n.t("添加服务商 · 图像模型")
+        : filterKind === "text"
+          ? I18n.t("添加服务商 · 大语言模型")
+          : I18n.t("添加服务商"),
+  );
   overlayPersistent = true;
   const body = $("#ovBody");
   const srcRow = document.createElement("label");
@@ -3302,6 +3439,7 @@ function addProviderDialog(opts) {
   mType.appendChild(document.createTextNode(I18n.t("类型")));
   const mTypeSel = document.createElement("select");
   for (const [v, l] of PROVIDER_TYPE_LABELS) {
+    if (!providerTypeMatchesKind(v, filterKind)) continue;
     const o = document.createElement("option");
     o.value = v;
     o.textContent = I18n.t(l);
@@ -3337,7 +3475,39 @@ function addProviderDialog(opts) {
   }
   mHwChannelSel.value = HAPPYWAN_DEFAULT_CHANNEL;
   mHwChannelRow.appendChild(mHwChannelSel);
-  /* 通道排在地址前面（先选通道、地址只回显）；非 HappyWan 类型时这一行整行隐藏 */
+  /* 可灵 AI MCP 区域通道（国内版 / 国际版 / 自定义） */
+  const mKlingChannelRow = document.createElement("label");
+  mKlingChannelRow.className = "n-field";
+  mKlingChannelRow.style.display = "none";
+  mKlingChannelRow.appendChild(document.createTextNode(I18n.t("可灵区域")));
+  const mKlingChannelSel = document.createElement("select");
+  for (const c of KLING_MCP_CHANNELS) {
+    const o = document.createElement("option");
+    o.value = c.id;
+    o.textContent = klingMcpChannelLabel(c) + "（" + c.host + "）";
+    mKlingChannelSel.appendChild(o);
+  }
+  {
+    const o = document.createElement("option");
+    o.value = KLING_MCP_CHANNEL_CUSTOM;
+    o.textContent = I18n.t("自定义 MCP 地址");
+    mKlingChannelSel.appendChild(o);
+  }
+  mKlingChannelSel.value = KLING_MCP_DEFAULT_CHANNEL;
+  mKlingChannelRow.appendChild(mKlingChannelSel);
+  manBox.appendChild(mKlingChannelRow);
+  const syncKlingChannel = () => {
+    const custom = mKlingChannelSel.value === KLING_MCP_CHANNEL_CUSTOM;
+    mUrlInp.readOnly = !custom && mTypeSel.value === "video_kling_mcp";
+    mUrlInp.style.opacity = mUrlInp.readOnly ? "0.7" : "";
+    if (!custom && mTypeSel.value === "video_kling_mcp") {
+      const c = klingMcpChannelById(mKlingChannelSel.value);
+      if (c) mUrlInp.value = c.baseUrl;
+    }
+  };
+  mKlingChannelSel.addEventListener("change", syncKlingChannel);
+
+  /* 通道排在地址前面（先选通道、地址只回显）；非对应类型时整行隐藏 */
   manBox.appendChild(mHwChannelRow);
   manBox.appendChild(mUrl);
   settingsTipBeside(
@@ -3417,9 +3587,14 @@ function addProviderDialog(opts) {
     const t = mTypeSel.value;
     mCustomVidBox.style.display = t === "video_custom" ? "" : "none";
     mHwChannelRow.style.display = t === "video_happywan" ? "" : "none";
+    mKlingChannelRow.style.display = t === "video_kling_mcp" ? "" : "none";
+    mKey.style.display = t === "video_kling_mcp" ? "none" : "";
     if (t === "video_happywan") {
       if (!mModelsInp.value.trim()) mModelsInp.value = "happywan, happywan-prime";
       syncHwChannel();
+    } else if (t === "video_kling_mcp") {
+      if (!mModelsInp.value.trim()) mModelsInp.value = "kling-video-v4_5_preview, kling-video-v4_0, kling-video-v4_0_flash";
+      syncKlingChannel();
     } else {
       mUrlInp.readOnly = false;
       mUrlInp.style.opacity = "";
@@ -3507,7 +3682,13 @@ function addProviderDialog(opts) {
     if (d.apiKey) mKeyInp.value = d.apiKey;
     if (Array.isArray(d.models) && d.models.length) mModelsInp.value = d.models.join(", ");
     const t = normalizeProviderType(d.type);
-    if (PROVIDER_TYPE_LABELS.some(([v]) => v === t)) mTypeSel.value = t;
+    if (
+      providerTypeMatchesKind(t, filterKind) &&
+      PROVIDER_TYPE_LABELS.some(([v]) => v === t) &&
+      Array.from(mTypeSel.options || []).some((o) => o.value === t)
+    ) {
+      mTypeSel.value = t;
+    }
     /* 粘进来的若是千问 HappyWan 的地址，按地址认出通道（兼容模式尾巴 / 误粘的 Key
        在这里就被收敛掉）；认不出来才算自定义。 */
     if (mTypeSel.value === "video_happywan") {
@@ -3540,14 +3721,19 @@ function addProviderDialog(opts) {
   }
 
   const renderCatalog = () => {
-    const provs = catalogAddableProviders();
+    const provs = catalogAddableProviders().filter((p) =>
+      catalogProviderMatchesKind(p, filterKind),
+    );
     provSel.innerHTML = "";
     if (!provs.length) {
       const o = document.createElement("option");
       o.value = "";
-      o.textContent = I18n.t("目录暂不可用（引擎未连接）");
+      o.textContent = I18n.t(
+        filterKind ? "当前类型暂无内置目录（请切换「手动配置」）" : "目录暂不可用（引擎未连接）",
+      );
       provSel.appendChild(o);
       provSel.disabled = true;
+      updateInfo();
       return;
     }
     provSel.disabled = false;
@@ -3572,7 +3758,7 @@ function addProviderDialog(opts) {
       else og2.appendChild(o);
     }
     if (og1.children.length) provSel.appendChild(og1);
-    provSel.appendChild(ogVid);
+    if (ogVid.children.length) provSel.appendChild(ogVid);
     if (og2.children.length) provSel.appendChild(og2);
     if (dlgOpts.presetId && provs.some((x) => x.id === dlgOpts.presetId)) {
       provSel.value = dlgOpts.presetId;
@@ -3586,6 +3772,7 @@ function addProviderDialog(opts) {
   const updateInfo = () => {
     const p = catalogAddableProviders().find((x) => x.id === provSel.value);
     nameInp.value = p ? p.name : "";
+    keyRow.style.display = p && p.type === "video_kling_mcp" ? "none" : "";
     if (!p) {
       infoRow.textContent = "";
       return;
@@ -3594,7 +3781,7 @@ function addProviderDialog(opts) {
        保存时会按模型形态拆成对应服务商条目，各自类型正确，
        文本 / 图像 / 视频节点才都选得到。 */
     const kinds = (p.models || []).map((m) =>
-      p.type === "video_happywan" || p.type === "video_magi2"
+      p.type === "video_happywan" || p.type === "video_magi2" || p.type === "video_kling_mcp"
         ? "video"
         : inferModelKind(typeof m === "string" ? m : m.id),
     );
@@ -3647,20 +3834,25 @@ function addProviderDialog(opts) {
         toast("请先选择服务商", "warn");
         return;
       }
-      if (!keyInp.value.trim()) {
+      if (!keyInp.value.trim() && p.type !== "video_kling_mcp") {
         toast("请填写 API Key", "warn");
         return;
       }
       if (p.builtinVideo) {
         const created = materializeBuiltinVideoPreset(p, {
           name: (nameInp.value || p.name).trim(),
-          apiKey: keyInp.value.trim(),
+          apiKey: p.type === "video_kling_mcp" ? "" : keyInp.value.trim(),
         });
         S.config.providers.push(created);
         settingsSaved(0);
         closeOverlay();
         openSettings();
-        toast(I18n.t("服务商已添加：") + created.name, "ok");
+        if (created.type === "video_kling_mcp") {
+          openProviderConfigDialog(created);
+          toast(I18n.t("已加入视频预设：") + created.name + I18n.t("（请点击登录可灵账号完成授权）"), "ok");
+        } else {
+          toast(I18n.t("服务商已添加：") + created.name, "ok");
+        }
         return;
       }
       /* 按模型形态拆分：目录里若混挂文本 / 图像 / 视频模型，分别落成对应服务商，
@@ -3718,7 +3910,7 @@ function addProviderDialog(opts) {
       }
       /* 自定义服务商没有目录兜底：接口地址必填，否则保存下来也建不出任何请求。
          例外是千问 HappyWan —— 内置通道自带地址，选了通道就不需要用户填。 */
-      if (!mUrlInp.value.trim() && mTypeSel.value !== "video_happywan") {
+      if (!mUrlInp.value.trim() && mTypeSel.value !== "video_happywan" && mTypeSel.value !== "video_kling_mcp") {
         toast(I18n.t("请填写接口地址 Base URL"), "warn");
         return;
       }
@@ -3727,7 +3919,7 @@ function addProviderDialog(opts) {
         name: mNameInp.value.trim(),
         type: mTypeSel.value,
         baseUrl: mUrlInp.value.trim(),
-        apiKey: mKeyInp.value.trim(),
+        apiKey: mTypeSel.value === "video_kling_mcp" ? "" : mKeyInp.value.trim(),
         models: mModelsInp.value.split(",").map((m) => m.trim()).filter(Boolean),
       };
       if (prov.type === "video_happywan") {
@@ -3738,6 +3930,14 @@ function addProviderDialog(opts) {
         if (chId !== HAPPYWAN_CHANNEL_CUSTOM) prov.baseUrl = happywanChannelById(chId).baseUrl;
         if (!prov.baseUrl) prov.baseUrl = HAPPYWAN_DEFAULT_BASE_URL;
         if (!prov.models.length) prov.models = ["happywan", "happywan-prime"];
+      } else if (prov.type === "video_kling_mcp") {
+        const chId = klingMcpChannelById(mKlingChannelSel.value)
+          ? mKlingChannelSel.value
+          : KLING_MCP_CHANNEL_CUSTOM;
+        prov.videoChannel = chId;
+        if (chId !== KLING_MCP_CHANNEL_CUSTOM) prov.baseUrl = klingMcpChannelById(chId).baseUrl;
+        if (!prov.baseUrl) prov.baseUrl = KLING_MCP_DEFAULT_BASE_URL;
+        if (!prov.models.length) prov.models = ["kling-video-v4_5_preview", "kling-video-v4_0", "kling-video-v4_0_flash"];
       } else if (prov.type === "video_magi2") {
         prov.videoEndpointMode = "auto";
         if (!prov.models.length) prov.models = ["magi-2"];
@@ -4337,13 +4537,14 @@ async function fetchModelsToProvider(prov, btn) {
   if (!prov) return;
   const apiKey = String(prov.apiKey || "").trim();
   const baseUrl = String(prov.baseUrl || "").trim();
-  /* HappyWan 的地址有内置通道兜底，地址空着也能读（按通道解析），不在这里挡人 */
+  /* HappyWan / 可灵 MCP 的地址有内置通道兜底，地址空着也能读 */
   const isHappywan = String(prov.type || "") === "video_happywan";
-  if (!baseUrl && !isHappywan) {
+  const isKlingMcp = String(prov.type || "") === "video_kling_mcp";
+  if (!baseUrl && !isHappywan && !isKlingMcp) {
     toast(I18n.t("未配置接口地址（设置 · API/配置）"), "warn");
     return;
   }
-  if (!apiKey) {
+  if (!apiKey && !isKlingMcp) {
     toast(I18n.t("请填写 API Key"), "warn");
     return;
   }
@@ -4356,6 +4557,7 @@ async function fetchModelsToProvider(prov, btn) {
   try {
     if (!window.api || !window.api.apiListModels) throw new Error(I18n.t("当前版本不支持读取模型列表"));
     r = await window.api.apiListModels({
+      id: prov.id || "",
       type: prov.type || "text_openai",
       baseUrl,
       workspaceId: prov.workspaceId || "",
@@ -4495,11 +4697,12 @@ async function validateProviderApiKey(prov, btn) {
   const baseUrl = String((prov && prov.baseUrl) || "").trim();
   /* HappyWan 走内置通道，地址空着也能验证（通道决定地址），不拿「未配置接口地址」挡人 */
   const isHappywan = String((prov && prov.type) || "") === "video_happywan";
-  if (!apiKey) {
+  const isKlingMcp = String((prov && prov.type) || "") === "video_kling_mcp";
+  if (!apiKey && !isKlingMcp) {
     toast(I18n.t("请填写 API Key"), "warn");
     return false;
   }
-  if (!baseUrl && !isHappywan) {
+  if (!baseUrl && !isHappywan && !isKlingMcp) {
     toast(I18n.t("未配置接口地址（设置 · API/配置）"), "warn");
     return false;
   }
@@ -4510,6 +4713,7 @@ async function validateProviderApiKey(prov, btn) {
   }
   try {
     const r = await window.api.apiValidateKey({
+      id: (prov && prov.id) || "",
       type: (prov && prov.type) || "text_openai",
       baseUrl,
       workspaceId: (prov && prov.workspaceId) || "",
@@ -5321,9 +5525,11 @@ function provCard(prov, i, onChange) {
   urlInp.placeholder = "https://api.example.com/v1";
   urlInp.oninput = () => {
     prov.baseUrl = urlInp.value;
-    /* HappyWan 手改地址 = 走自定义通道：否则内置通道会在下次解析时把地址改回去 */
+    /* HappyWan / 可灵 MCP 手改地址 = 走自定义通道：否则内置通道会在下次解析时把地址改回去 */
     if (prov.type === "video_happywan" && happywanChannelOf(prov) === HAPPYWAN_CHANNEL_CUSTOM)
       prov.videoChannel = HAPPYWAN_CHANNEL_CUSTOM;
+    if (prov.type === "video_kling_mcp" && klingMcpChannelOf(prov) === KLING_MCP_CHANNEL_CUSTOM)
+      prov.videoChannel = KLING_MCP_CHANNEL_CUSTOM;
     settingsSaved(600);
   };
   const urlField = mkField(I18n.t("接口地址 Base URL"), urlInp, true);
@@ -5408,6 +5614,277 @@ function provCard(prov, i, onChange) {
       "服务通道说明",
     );
     syncUrlBox();
+  } else if (prov.type === "video_kling_mcp") {
+    let curCh = klingMcpChannelOf(prov);
+    if (!curCh) curCh = KLING_MCP_DEFAULT_CHANNEL;
+    let migrated = false;
+    if (curCh !== KLING_MCP_CHANNEL_CUSTOM) {
+      const target = klingMcpChannelById(curCh).baseUrl;
+      if (String(prov.videoChannel || "") !== curCh) {
+        prov.videoChannel = curCh;
+        migrated = true;
+      }
+      if (String(prov.baseUrl || "").trim() !== target) {
+        prov.baseUrl = target;
+        urlInp.value = target;
+        migrated = true;
+      }
+    }
+    if (migrated) settingsSaved(0);
+
+    const chSel = document.createElement("select");
+    for (const c of KLING_MCP_CHANNELS) {
+      const o = document.createElement("option");
+      o.value = c.id;
+      o.textContent = klingMcpChannelLabel(c) + "（" + c.host + "）";
+      chSel.appendChild(o);
+    }
+    {
+      const o = document.createElement("option");
+      o.value = KLING_MCP_CHANNEL_CUSTOM;
+      o.textContent = I18n.t("自定义 MCP 地址（自行填写 Base URL）");
+      chSel.appendChild(o);
+    }
+    chSel.value = curCh;
+    const syncKlingUrlBox = () => {
+      const custom = chSel.value === KLING_MCP_CHANNEL_CUSTOM;
+      urlInp.readOnly = !custom;
+      urlInp.style.opacity = custom ? "" : "0.7";
+      urlInp.title = custom ? "" : I18n.t("该区域的官方 MCP 地址由内置配置提供，无需手填");
+    };
+    let refreshKlingAuthUi = () => {};
+    chSel.onchange = () => {
+      const id = chSel.value;
+      if (id === KLING_MCP_CHANNEL_CUSTOM) {
+        prov.videoChannel = KLING_MCP_CHANNEL_CUSTOM;
+        urlInp.value = String(prov.baseUrl || "");
+      } else {
+        const c = klingMcpChannelById(id);
+        prov.videoChannel = c.id;
+        prov.baseUrl = c.baseUrl;
+        urlInp.value = c.baseUrl;
+      }
+      syncKlingUrlBox();
+      settingsSaved(0);
+      refreshKlingAuthUi(false);
+    };
+    const chField = mkField(I18n.t("可灵区域（国内 / 国际）"), chSel, true);
+    settingsTipBeside(
+      chField,
+      "可灵国内版（klingai.com）与国际版（kling.ai）账号、灵感值与任务各自独立；选定对应区服后点击下方「登录可灵账号」在浏览器授权即可。",
+      "可灵区域说明",
+    );
+    syncKlingUrlBox();
+
+    /* 可灵 AI 官方 MCP OAuth 2.1 登录授权面板（替代 API Key 输入框） */
+    const authBox = document.createElement("div");
+    authBox.style.cssText =
+      "display:flex;flex-direction:column;gap:8px;padding:10px 12px;border:1px solid var(--border, #8884);border-radius:8px;background:var(--bg-soft, rgba(128,128,128,0.06))";
+    const statusLine = document.createElement("div");
+    statusLine.style.cssText = "font-size:12.5px;line-height:1.5";
+    statusLine.textContent = I18n.t("正在检查可灵 AI 登录状态…");
+    const subLine = document.createElement("div");
+    subLine.style.cssText = "font-size:11.5px;opacity:.75;line-height:1.45";
+    const btnRow = document.createElement("div");
+    btnRow.style.cssText = "display:flex;gap:8px;flex-wrap:wrap;align-items:center";
+
+    const loginBtn = document.createElement("button");
+    loginBtn.type = "button";
+    loginBtn.className = "mini primary";
+    loginBtn.textContent = I18n.t("登录可灵账号");
+
+    const cancelLoginBtn = document.createElement("button");
+    cancelLoginBtn.type = "button";
+    cancelLoginBtn.className = "mini";
+    cancelLoginBtn.textContent = I18n.t("取消登录");
+    cancelLoginBtn.style.display = "none";
+
+    const refreshBtn = document.createElement("button");
+    refreshBtn.type = "button";
+    refreshBtn.className = "mini";
+    refreshBtn.textContent = I18n.t("刷新状态与模型");
+
+    const logoutBtn = document.createElement("button");
+    logoutBtn.type = "button";
+    logoutBtn.className = "mini";
+    logoutBtn.textContent = I18n.t("退出登录");
+    logoutBtn.style.display = "none";
+
+    btnRow.appendChild(loginBtn);
+    btnRow.appendChild(cancelLoginBtn);
+    btnRow.appendChild(refreshBtn);
+    btnRow.appendChild(logoutBtn);
+    authBox.appendChild(statusLine);
+    authBox.appendChild(subLine);
+    authBox.appendChild(btnRow);
+
+    const applyKlingModelsSync = (models) => {
+      const live = Array.isArray(models) ? models.map((m) => String(m || "").trim()).filter(Boolean) : [];
+      if (!live.length) return false;
+      const cur = Array.isArray(prov.models) ? prov.models.map(String) : [];
+      /* 保留用户已排序且仍在实时列表中的优先级，补齐新发现模型 */
+      const liveSet = new Set(live);
+      const kept = cur.filter((m) => liveSet.has(m));
+      const added = live.filter((m) => !kept.includes(m));
+      const next = kept.concat(added);
+      if (JSON.stringify(cur) !== JSON.stringify(next)) {
+        prov.models = next;
+        settingsSaved(0);
+        return true;
+      }
+      return false;
+    };
+
+    const renderKlingStatus = (st) => {
+      if (!st) {
+        statusLine.textContent = I18n.t("未登录可灵账号（需通过浏览器 OAuth 授权后方可使用）");
+        subLine.textContent = I18n.t("点击「登录可灵账号」将在系统浏览器打开可灵官方授权页；令牌加密保存在本机应用数据目录。");
+        loginBtn.textContent = I18n.t("登录可灵账号");
+        logoutBtn.style.display = "none";
+        return;
+      }
+      if (st.loggedIn) {
+        const parts = [I18n.t("已登录可灵 AI（MCP）")];
+        if (st.account && st.account.name) parts.push(String(st.account.name));
+        if (st.account && st.account.tier) parts.push(String(st.account.tier));
+        const cr = st.credits;
+        if (cr && typeof cr === "object") {
+          const val = cr.availableCredits ?? cr.credits ?? cr.balance ?? cr.totalCredits;
+          if (val !== undefined && val !== null) parts.push(I18n.t("灵感值：") + String(val));
+        }
+        statusLine.textContent = parts.join(" · ");
+        subLine.textContent =
+          I18n.t("当前端点：") +
+          String(st.endpoint || prov.baseUrl || "") +
+          (Array.isArray(st.models) && st.models.length
+            ? " · " + I18n.t("实时可用模型：") + st.models.join(", ")
+            : "");
+        loginBtn.textContent = I18n.t("重新登录 / 切换账号");
+        logoutBtn.style.display = "";
+      } else {
+        statusLine.textContent = st.expired
+          ? I18n.t("可灵 AI 登录授权已过期，请重新登录")
+          : I18n.t("未登录可灵账号（点击下方按钮通过浏览器 OAuth 授权）");
+        subLine.textContent = st.error
+          ? String(st.error)
+          : I18n.t("国内版与国际版账号、灵感值和任务相互独立；授权凭据仅加密保存在本机。");
+        loginBtn.textContent = I18n.t("登录可灵账号");
+        logoutBtn.style.display = "none";
+      }
+    };
+
+    refreshKlingAuthUi = async (forceRefresh) => {
+      if (!window.api || !window.api.klingMcpStatus) {
+        renderKlingStatus(null);
+        return;
+      }
+      if (forceRefresh) {
+        refreshBtn.disabled = true;
+        refreshBtn.textContent = I18n.t("刷新中…");
+      }
+      try {
+        const st = await window.api.klingMcpStatus({
+          providerId: prov.id,
+          baseUrl: prov.baseUrl,
+          videoChannel: prov.videoChannel,
+          refresh: !!forceRefresh,
+        });
+        renderKlingStatus(st);
+        if (st && st.loggedIn && Array.isArray(st.models) && st.models.length) {
+          if (applyKlingModelsSync(st.models)) {
+            rerender();
+            return;
+          }
+        }
+        if (forceRefresh) {
+          if (st && st.loggedIn) toast(I18n.t("可灵 MCP 状态与模型已刷新"), "ok");
+          else if (st && st.error) toast(String(st.error), "err");
+        }
+      } catch (e) {
+        renderKlingStatus({ loggedIn: false, error: (e && e.message) || String(e) });
+      } finally {
+        refreshBtn.disabled = false;
+        refreshBtn.textContent = I18n.t("刷新状态与模型");
+      }
+    };
+
+    loginBtn.onclick = async (ev) => {
+      ev.preventDefault();
+      if (!window.api || !window.api.klingMcpLogin) {
+        toast(I18n.t("当前版本不支持可灵 OAuth 登录"), "err");
+        return;
+      }
+      loginBtn.disabled = true;
+      loginBtn.textContent = I18n.t("等待浏览器授权…");
+      cancelLoginBtn.style.display = "";
+      statusLine.textContent = I18n.t("已在系统浏览器打开可灵 AI 授权页，请在浏览器中完成登录并同意授权…");
+      try {
+        const r = await window.api.klingMcpLogin({
+          providerId: prov.id,
+          baseUrl: prov.baseUrl,
+          videoChannel: prov.videoChannel,
+        });
+        if (r && r.ok && r.loggedIn) {
+          applyKlingModelsSync(r.models);
+          renderKlingStatus(r);
+          toast(
+            I18n.t("可灵 AI 登录成功") +
+              (Array.isArray(r.models) && r.models.length
+                ? I18n.t("（已同步 ") + r.models.length + I18n.t(" 个实时可用模型）")
+                : ""),
+            "ok",
+          );
+          rerender();
+          return;
+        }
+        const errMsg = (r && r.error) || I18n.t("登录未完成");
+        renderKlingStatus({ loggedIn: false, error: errMsg });
+        toast(I18n.t("可灵登录失败：") + errMsg, "err");
+      } catch (e) {
+        const errMsg = (e && e.message) || String(e);
+        renderKlingStatus({ loggedIn: false, error: errMsg });
+        toast(I18n.t("可灵登录失败：") + errMsg, "err");
+      } finally {
+        loginBtn.disabled = false;
+        cancelLoginBtn.style.display = "none";
+      }
+    };
+
+    cancelLoginBtn.onclick = async (ev) => {
+      ev.preventDefault();
+      try {
+        if (window.api && window.api.klingMcpCancelLogin) {
+          await window.api.klingMcpCancelLogin({ providerId: prov.id });
+        }
+      } catch {}
+    };
+
+    refreshBtn.onclick = (ev) => {
+      ev.preventDefault();
+      void refreshKlingAuthUi(true);
+    };
+
+    logoutBtn.onclick = async (ev) => {
+      ev.preventDefault();
+      if (!window.api || !window.api.klingMcpLogout) return;
+      logoutBtn.disabled = true;
+      try {
+        const st = await window.api.klingMcpLogout({
+          providerId: prov.id,
+          baseUrl: prov.baseUrl,
+          videoChannel: prov.videoChannel,
+        });
+        renderKlingStatus(st);
+        toast(I18n.t("已退出可灵 AI 登录"), "ok");
+      } catch (e) {
+        toast(I18n.t("退出登录失败：") + ((e && e.message) || String(e)), "err");
+      } finally {
+        logoutBtn.disabled = false;
+      }
+    };
+
+    mkField(I18n.t("可灵账号登录（OAuth 2.1 MCP）"), authBox, true);
+    void refreshKlingAuthUi(false);
   } else if (prov.type === "video_magi2") {
     const epRegSel = document.createElement("select");
     for (const [u, l] of [
@@ -5540,7 +6017,10 @@ function provCard(prov, i, onChange) {
     gridEl.appendChild(hint);
   }
 
-  const keyRow = mkField("API Key", (() => {
+  const keyRow =
+    prov.type === "video_kling_mcp"
+      ? null
+      : mkField("API Key", (() => {
     const wrap = document.createElement("div");
     wrap.style.display = "flex";
     wrap.style.gap = "4px";
@@ -5796,17 +6276,6 @@ function provCard(prov, i, onChange) {
           row.appendChild(act);
         }
       }
-      /* 被白 / 黑名单排除的模型：照旧留在表里（还要能调优先级 / 删掉），但标出来
-         「模型选择器里不会出现」—— 规则的效果一眼可见，不必去别处猜为什么选不到 */
-      if (!providerModelAllowed(prov, mid)) {
-        const out = document.createElement("span");
-        out.className = "pk-badge pk-mix";
-        out.textContent = I18n.t("策略外");
-        out.title = I18n.t(
-          "该模型被白名单 / 黑名单排除，不会出现在任何模型选择器里（这里仍可调顺序或删除）",
-        );
-        row.appendChild(out);
-      }
       row.appendChild(kindBtn);
       row.appendChild(up);
       row.appendChild(down);
@@ -5993,74 +6462,6 @@ function provCard(prov, i, onChange) {
   );
   modelField.appendChild(kindRow);
   gridEl.appendChild(modelField);
-
-  /* ── 模型白 / 黑名单（对标 OpenCode 的 provider 配置）──
-     两个文本框都是**可选**字段：留空 = 不限制（老配置什么都不填 ⇒ 行为一字不变）。
-     通配语义 * 零或多个字符、? 一个字符，其余字符按字面量；匹配对象是模型 id、大小写不敏感。
-     白名单先收窄、黑名单再剔除，之后所有「给用户选模型」的地方（节点设置 / 智能会话 /
-     画布助手 / 开发节点的下拉，以及上面这份模型列表的徽标）都按过滤结果说话。 */
-  const allowInp = document.createElement("input");
-  allowInp.type = "text";
-  allowInp.value = String(prov.modelAllow || "");
-  allowInp.placeholder = "deepseek-*";
-  allowInp.oninput = () => {
-    prov.modelAllow = allowInp.value;
-    paintPolicyNote();
-    settingsSaved(600);
-  };
-  /* 失焦 / 回车时才重画模型行徽标：打字过程中不整表重排，看得见效果又不必等 */
-  allowInp.onchange = () => {
-    prov.modelAllow = allowInp.value;
-    paintModels();
-  };
-  mkField(
-    I18n.t("模型白名单"),
-    allowInp,
-    true,
-    "留空 = 不限制；支持 * 与 ? 通配；白名单先收窄，黑名单再剔除",
-    "模型白名单说明",
-  );
-
-  const denyInp = document.createElement("input");
-  denyInp.type = "text";
-  denyInp.value = String(prov.modelDeny || "");
-  denyInp.placeholder = "*-vision *-exp";
-  denyInp.oninput = () => {
-    prov.modelDeny = denyInp.value;
-    paintPolicyNote();
-    settingsSaved(600);
-  };
-  denyInp.onchange = () => {
-    prov.modelDeny = denyInp.value;
-    paintModels();
-  };
-  mkField(I18n.t("模型黑名单"), denyInp, true);
-
-  /* 规则生效后的实时小结（写不出「结果」用户就得一个个去数）—— 属回显，常显 */
-  const policyNote = document.createElement("div");
-  policyNote.className = "settings-hint pf-wide";
-  policyNote.style.margin = "0";
-  gridEl.appendChild(policyNote);
-  function paintPolicyNote() {
-    const nAllow = modelPatterns(prov.modelAllow).length;
-    const nDeny = modelPatterns(prov.modelDeny).length;
-    const all = Array.isArray(prov.models) ? prov.models.length : 0;
-    const keep = providerModelFilter(prov, prov.models).length;
-    if (!nAllow && !nDeny) {
-      policyNote.textContent = I18n.t("当前不限制：全部 ") + all + I18n.t(" 个模型都可用");
-      return;
-    }
-    policyNote.textContent =
-      I18n.t("白名单 ") +
-      nAllow +
-      I18n.t(" 条 · 黑名单 ") +
-      nDeny +
-      I18n.t(" 条 · 过滤后可用 ") +
-      keep +
-      " / " +
-      all;
-  }
-  paintPolicyNote();
 
   const tmoTip = "三档都是毫秒，缺省 300000；留空即用缺省。哪一档等超了就在报错里写明哪一档";
   for (const [key, label] of [

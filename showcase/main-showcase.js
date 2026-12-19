@@ -211,12 +211,16 @@ function registerShowcaseIpc(deps = {}) {
       name: String(fileMeta.name || ""),
       mime: String(fileMeta.mime || ""),
       itemId: String(fileMeta.itemId || ""),
-      onProgress: (got, total) => {
+      onProgress: (got, total, extra) => {
+        const ex = extra && typeof extra === "object" ? extra : {};
         sendToMain("showcase:transferProgress", {
           sha256,
           itemId: String(fileMeta.itemId || ""),
           got,
           total,
+          activePeers: Number(ex.activePeers) || 0,
+          speedBps: Number(ex.speedBps) || 0,
+          resumedBytes: Number(ex.resumedBytes) || 0,
         });
       },
     });

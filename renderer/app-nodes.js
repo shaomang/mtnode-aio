@@ -102,6 +102,9 @@ function videoSpecOptsOf(node) {
     enhancePrompt: !!node.videoEnhancePrompt,
     seed: node.videoSeed,
     extraParams: node.videoExtraParams || "",
+    klingToolMode: node.videoKlingTool || "auto",
+    klingKeepOriginalSound: !!node.videoKeepOriginalSound,
+    klingHdr: node.videoHdr || "",
   };
 }
 
@@ -156,7 +159,8 @@ function videoResumeProviderOf(node) {
 
 function videoResumeSupported(node) {
   const p = videoResumeProviderOf(node);
-  return !!p && String(p.type || "") === "video_happywan";
+  const t = String((p && p.type) || "");
+  return t === "video_happywan" || t === "video_kling_mcp";
 }
 
 async function videoResumeRun(node, taskId) {
@@ -184,7 +188,7 @@ async function videoResumeRun(node, taskId) {
 async function videoResumeDialog(node) {
   if (!node) return;
   if (!videoResumeSupported(node)) {
-    toast(I18n.t("断点续联目前只支持 HappyWan 服务商"), "warn");
+    toast(I18n.t("断点续联目前支持 HappyWan 与可灵 AI（MCP）服务商"), "warn");
     return;
   }
   if (typeof openOverlay !== "function") return;
@@ -276,7 +280,12 @@ async function videoResumeDialog(node) {
     }
     const tasks = Array.isArray(r.tasks) ? r.tasks : [];
     if (!tasks.length) {
-      list.textContent = I18n.t("最近 24 小时没有可接回的任务");
+      const p = videoResumeProviderOf(node);
+      list.textContent = I18n.t(
+        p && p.type === "video_kling_mcp"
+          ? "暂无本机记录的可灵任务（可直接粘贴 generationId 接回）"
+          : "最近 24 小时没有可接回的任务",
+      );
       return;
     }
     list.innerHTML = "";
@@ -1427,7 +1436,7 @@ async function previewNode(node) {
     toast(I18n.t("未配置服务商（设置 · API/配置）"), "warn");
     return;
   }
-  if (!String(prov.apiKey || "").trim()) {
+  if (!String(prov.apiKey || "").trim() && String(prov.type || "") !== "video_kling_mcp") {
     /* 官方 DeepSeek 没 Key：不再只丢一句 toast，直接弹那张图文引导窗 */
     if (
       typeof dsEnsureModelReady === "function" &&
@@ -4442,6 +4451,11 @@ function nsMediaGenParamFields(ctx, node) {
     },
   );
   /* 抽卡次数 / 时长 / 种子 / 输出路径：自建与内置对齐（同一套控件与范围） */
+  const isMultiDur =
+    isCustomVid &&
+    typeof h3WfHasAlignedField === "function" &&
+    h3WfHasAlignedField(node, "duration");
+  const maxDur = isMultiDur ? 60 : 15;
   nsNumber(
     ctx,
     I18n.t("时长（秒）"),
@@ -4449,15 +4463,15 @@ function nsMediaGenParamFields(ctx, node) {
     {
       id: nodeSettingsCtlId("mgdur", node.id),
       min: 4,
-      max: 15,
+      max: maxDur,
       step: 0.5,
       fallback: 5,
-      title: I18n.t("时长（秒，4–15）"),
+      title: I18n.t(isMultiDur ? "时长（秒，4–60）" : "时长（秒，4–15）"),
     },
     (v) => {
-      node.duration = Math.max(4, Math.min(15, v || 5));
+      node.duration = Math.max(4, Math.min(maxDur, v || 5));
       if (isCustomVid && typeof clearH3WfAlignedOverride === "function") {
-        clearH3WfAlignedOverride(node, ["length"]);
+        clearH3WfAlignedOverride(node, ["length", "duration"]);
       }
       syncNodeSettingsValue(
         node,
@@ -5195,12 +5209,18 @@ function videoGenCalcLength(duration, fps) {
   const a = Math.max(5, Math.round((Number.isFinite(sec) && sec > 0 ? sec : 5) * f));
   return a + ((5 - (a % 17)) % 17);
 }
-function h3WfAlignedFieldOf(p) {
+function h3WfAlignedFieldOf(p, allParams) {
   if (!p || typeof p !== "object") return "";
   const BY_ROLE = {
     width: "width",
     height: "height",
     length: "length",
+    duration: "duration",
+    duration_sec: "duration",
+    default_duration_sec: "duration",
+    total_duration: "duration",
+    total_duration_sec: "duration",
+    video_duration: "duration",
     steps: "steps",
     sampler: "sampler",
     scheduler: "scheduler",
@@ -5226,6 +5246,12 @@ function h3WfAlignedFieldOf(p) {
     width: "width",
     height: "height",
     length: "length",
+    duration: "duration",
+    duration_sec: "duration",
+    default_duration_sec: "duration",
+    total_duration: "duration",
+    total_duration_sec: "duration",
+    video_duration: "duration",
     steps: "steps",
     sampler: "sampler",
     sampler_name: "sampler",
@@ -5256,6 +5282,9 @@ function h3WfAlignedFieldOf(p) {
     num_frames: "length",
     video_length: "length",
     frame_count: "length",
+    duration_sec: "duration",
+    default_duration_sec: "duration",
+    total_duration_sec: "duration",
     steps: "steps",
     sampler_name: "sampler",
     scheduler: "scheduler",
@@ -5281,10 +5310,23 @@ function h3WfAlignedFieldOf(p) {
   if (pt === "text" || pt === "image" || pt === "video" || pt === "audio" || pt === "mask" || pt === "image_list") {
     return "";
   }
+  const isMultiSampler = () =>
+    Array.isArray(allParams) &&
+    allParams.filter(
+      (x) =>
+        x &&
+        !x.stale &&
+        (x.role === "pass1_sampler" ||
+          x.role === "pass2_sampler" ||
+          x.role === "sampler" ||
+          (x.source && x.source.field === "sampler_name")),
+    ).length > 1;
+  const checkSampler = (af) => (af === "sampler" && isMultiSampler() ? "" : af);
   const role = String(p.role || "").trim();
-  if (role && BY_ROLE[role]) return BY_ROLE[role];
+  if (role === "pass1_sampler" || role === "pass2_sampler") return "";
+  if (role && BY_ROLE[role]) return checkSampler(BY_ROLE[role]);
   const key = String(p.key || "").trim();
-  if (key && BY_KEY[key]) return BY_KEY[key];
+  if (key && BY_KEY[key]) return checkSampler(BY_KEY[key]);
   const field = String((p.source && p.source.field) || "").trim();
   if (field && BY_FIELD[field]) {
     if (field === "format" || field === "codec") {
@@ -5299,13 +5341,13 @@ function h3WfAlignedFieldOf(p) {
         ? field
         : "";
     }
-    return BY_FIELD[field];
+    return checkSampler(BY_FIELD[field]);
   }
   return "";
 }
 function h3WfHasAlignedField(node, fieldName) {
   const list = Array.isArray(node && node.wfParams) ? node.wfParams : [];
-  return list.some((p) => p && !p.stale && h3WfAlignedFieldOf(p) === fieldName);
+  return list.some((p) => p && !p.stale && h3WfAlignedFieldOf(p, list) === fieldName);
 }
 function clearH3WfAlignedOverride(node, fieldNames) {
   if (!node || !node.wfParamValues || typeof node.wfParamValues !== "object") return;
@@ -5323,7 +5365,7 @@ function syncVideoGenFieldsFromWfDefaults(node, wfParams, opts) {
   const byAligned = new Map();
   for (const p of wfParams) {
     if (!p || p.stale) continue;
-    const af = h3WfAlignedFieldOf(p);
+    const af = h3WfAlignedFieldOf(p, wfParams);
     if (af && !byAligned.has(af)) byAligned.set(af, p.defaultValue);
   }
   const setNum = (prop, af, fb) => {
@@ -5363,7 +5405,19 @@ function syncVideoGenFieldsFromWfDefaults(node, wfParams, opts) {
     node.optSageAttn = !/^(disabled|off|none|false|0)$/i.test(sm);
     node.sageMode = sm || "auto";
   }
-  if (byAligned.has("length") && (!onlyMissing || node.duration === undefined || node.duration === 5)) {
+  if (byAligned.has("duration")) {
+    const dSec = Number(byAligned.get("duration"));
+    if ((!onlyMissing || node.duration === undefined || node.duration === 5) && Number.isFinite(dSec) && dSec > 0) {
+      node.duration = Math.max(4, Math.min(60, Math.round(dSec * 2) / 2));
+    }
+    if (node.wfParamValues && typeof node.wfParamValues === "object") {
+      for (const p of wfParams) {
+        if (p && p.key && h3WfAlignedFieldOf(p, wfParams) === "duration") {
+          delete node.wfParamValues[p.key];
+        }
+      }
+    }
+  } else if (byAligned.has("length") && (!onlyMissing || node.duration === undefined || node.duration === 5)) {
     const len = Number(byAligned.get("length"));
     const fps = Number(node.fps) > 0 ? Number(node.fps) : 24;
     if (Number.isFinite(len) && len > 0) {
@@ -5895,44 +5949,152 @@ function appendVideoGenWorkflowControls(panel, node, addField) {
     panel.appendChild(noteEl);
   }
   const reqModels = Array.isArray(meta.requiredModels) ? meta.requiredModels : [];
-  if (reqModels.length) {
-    const ready = meta.modelsReady !== false && reqModels.every((m) => m && m.installed);
-    const depRow = document.createElement("div");
-    depRow.className = "mgwf-row";
+  const reqNodes = Array.isArray(meta.requiredNodes) ? meta.requiredNodes : [];
+  const missingModels = reqModels.filter((m) => m && !m.installed);
+  const missingNodes = reqNodes.filter((n) => n && !n.installed);
+  const modelsReady = meta.modelsReady !== false && missingModels.length === 0;
+  const nodesReady = meta.nodesReady !== false && missingNodes.length === 0;
+  const taskKey = `minimax-h3::wf::${String(node.workflowId || "")}`;
+  const dlMap = window.__mtnodeAssetDownloads;
+  const curDl = dlMap && typeof dlMap.get === "function" ? dlMap.get(taskKey) : null;
+  if (reqModels.length || reqNodes.length || (curDl && curDl.status !== "done")) {
+    const allReady = modelsReady && nodesReady;
+    const depWrap = document.createElement("div");
+    depWrap.className = "mgwf-row";
+    depWrap.style.flexDirection = "column";
+    depWrap.style.alignItems = "stretch";
+    depWrap.style.gap = "4px";
+    depWrap.dataset.wfDlKey = taskKey;
+
+    const topRow = document.createElement("div");
+    topRow.style.display = "flex";
+    topRow.style.alignItems = "center";
+    topRow.style.gap = "6px";
+
     const depTxt = document.createElement("div");
     depTxt.className = "n-backend-hint mgwf-grow";
-    const labelList = reqModels.map((m) => `${m.filename} (${m.sizeLabel || ""})`).join("、");
-    depTxt.textContent = ready
-      ? `${I18n.t("额外依赖模型已就绪：")}${labelList}`
-      : `${I18n.t("缺少额外依赖模型（首次运行时自动拉取）：")}${labelList}`;
-    if (!ready) depTxt.style.color = "var(--warn, #d8a13a)";
-    depRow.appendChild(depTxt);
-    if (!ready && window.api && typeof window.api.h3WorkflowEnsureModels === "function") {
-      const pullBtn = document.createElement("button");
+    const summaryParts = [];
+    if (missingNodes.length) {
+      summaryParts.push(
+        `${I18n.t("缺少自定义节点包：")}${missingNodes.map((n) => n.name).join("、")}`,
+      );
+    }
+    if (reqModels.length) {
+      const labelList = reqModels.map((m) => `${m.filename} (${m.sizeLabel || ""})`).join("、");
+      const partialSum = missingModels.reduce((acc, m) => acc + (Number(m.partialBytes) || 0), 0);
+      if (modelsReady) {
+        if (!missingNodes.length) summaryParts.push(`${I18n.t("额外依赖模型已就绪：")}${labelList}`);
+      } else {
+        const partTag = partialSum > 0 ? ` · 已断点缓存 ${(partialSum / 1024 / 1024).toFixed(1)} MB` : "";
+        summaryParts.push(`${I18n.t("缺少额外依赖模型（支持后台断点续传）：")}${labelList}${partTag}`);
+      }
+    }
+    depTxt.textContent = summaryParts.join("；") || I18n.t("额外节点与模型已就绪");
+    if (!allReady) depTxt.style.color = "var(--warn, #d8a13a)";
+    topRow.appendChild(depTxt);
+
+    let pullBtn = null;
+    let pauseBtn = null;
+    if (!allReady && window.api && typeof window.api.h3WorkflowEnsureModels === "function") {
+      pullBtn = document.createElement("button");
       pullBtn.className = "mini";
-      pullBtn.textContent = I18n.t("立即拉取模型");
+      pauseBtn = document.createElement("button");
+      pauseBtn.className = "mini";
+      pauseBtn.textContent = I18n.t("暂停");
+      pauseBtn.hidden = !(curDl && curDl.status === "running");
+
       pullBtn.onclick = async (ev) => {
         ev.stopPropagation();
-        pullBtn.disabled = true;
-        pullBtn.textContent = I18n.t("拉取中…");
-        toast(I18n.t("正在从稳定镜像拉取社区依赖模型…"), "info");
-        try {
-          const dr = await window.api
-            .h3WorkflowEnsureModels(node.workflowId)
-            .catch((e) => ({ ok: false, message: String((e && e.message) || e) }));
-          if (!dr || !dr.ok) {
-            toast(I18n.t("模型拉取失败：") + String((dr && (dr.message || dr.error)) || ""), "err");
+        toast(I18n.t("已在后台开启断点续传拉取，关闭或切换窗口不会中断…"), "info");
+        const dr = await window.api
+          .h3WorkflowEnsureModels(node.workflowId)
+          .catch((e) => ({ ok: false, message: String((e && e.message) || e) }));
+        if (dr && !dr.ok) {
+          if (dr.paused || dr.error === "cancelled") {
+            toast(I18n.t("已暂停拉取，断点进度已保留"), "info");
           } else {
-            toast(I18n.t("社区依赖模型已就绪"), "ok");
-            await refreshVideoGenWorkflow(node, { quiet: true });
+            toast(I18n.t("拉取失败（断点已保留）：") + String((dr && (dr.message || dr.error)) || ""), "err");
           }
-        } finally {
-          pullBtn.disabled = false;
+        } else if (dr && dr.ok) {
+          toast(I18n.t("工作流依赖（节点与模型）已全部就绪"), "ok");
+          await refreshVideoGenWorkflow(node, { quiet: true });
         }
       };
-      depRow.appendChild(pullBtn);
+      pauseBtn.onclick = (ev) => {
+        ev.stopPropagation();
+        if (window.api && typeof window.api.comfyModelsCancel === "function") {
+          window.api.comfyModelsCancel(taskKey);
+        }
+      };
+      topRow.appendChild(pullBtn);
+      topRow.appendChild(pauseBtn);
     }
-    panel.appendChild(depRow);
+    depWrap.appendChild(topRow);
+
+    const progBox = document.createElement("div");
+    progBox.className = "wf-dl-bar";
+    progBox.hidden = true;
+    const track = document.createElement("div");
+    track.className = "wf-dl-track";
+    const fill = document.createElement("i");
+    fill.className = "wf-dl-fill";
+    track.appendChild(fill);
+    const sub = document.createElement("div");
+    sub.className = "wf-dl-sub";
+    progBox.appendChild(track);
+    progBox.appendChild(sub);
+    depWrap.appendChild(progBox);
+
+    const paintInlineDl = (ev) => {
+      if (!depWrap.isConnected && arguments.length && arguments[0] && arguments[0]._fromWindowEvent) return;
+      const d = ev || (dlMap && typeof dlMap.get === "function" ? dlMap.get(taskKey) : null);
+      if (!d || d.status === "done") {
+        progBox.hidden = true;
+        if (pullBtn) {
+          pullBtn.disabled = false;
+          pullBtn.textContent = missingModels.some((m) => Number(m.partialBytes) > 0)
+            ? I18n.t("继续断点续传")
+            : missingNodes.length
+              ? I18n.t("立即拉取节点与模型")
+              : I18n.t("立即拉取模型");
+        }
+        if (pauseBtn) pauseBtn.hidden = true;
+        return;
+      }
+      progBox.hidden = false;
+      const pct = Math.max(0, Math.min(100, Number(d.pct) || 0));
+      fill.style.width = (d.status === "running" ? Math.max(2, pct) : pct) + "%";
+      fill.style.background = d.status === "paused" ? "#d8a13a" : d.status === "error" ? "#ef6f6c" : "";
+      const mbDone = ((Number(d.receivedBytes) || 0) / 1024 / 1024).toFixed(1);
+      const mbAll = d.totalBytes > 0 ? (d.totalBytes / 1024 / 1024).toFixed(1) : "?";
+      const sp = d.speedBps >= 1024 * 1024 ? (d.speedBps / 1024 / 1024).toFixed(1) + " MB/s" : d.speedBps > 0 ? Math.round(d.speedBps / 1024) + " KB/s" : "";
+      const idxTxt = Number(d.total) > 1 ? `[${d.index || 1}/${d.total}] ` : "";
+      if (d.status === "running") {
+        sub.textContent = `${idxTxt}${d.filename || ""} · ${pct}% · ${mbDone}/${mbAll} MB${sp ? " · " + sp : ""}${d.provider ? " · " + d.provider : ""}`;
+        if (pullBtn) { pullBtn.disabled = true; pullBtn.textContent = `${pct}%`; }
+        if (pauseBtn) pauseBtn.hidden = false;
+      } else {
+        sub.textContent = d.message || (d.status === "paused" ? "已暂停（已保留断点）" : "失败（已保留断点）");
+        if (pullBtn) { pullBtn.disabled = false; pullBtn.textContent = I18n.t("继续续传"); }
+        if (pauseBtn) pauseBtn.hidden = true;
+      }
+    };
+
+    paintInlineDl(curDl);
+    const onWinDl = (e) => {
+      const d = e && e.detail;
+      if (!d || d.taskKey !== taskKey) return;
+      if (!depWrap.isConnected) {
+        window.removeEventListener("mtnode:assetDownloadUpdate", onWinDl);
+        return;
+      }
+      paintInlineDl(d);
+      if (d.status === "done") {
+        refreshVideoGenWorkflow(node, { quiet: true });
+      }
+    };
+    window.addEventListener("mtnode:assetDownloadUpdate", onWinDl);
+    panel.appendChild(depWrap);
   }
 
   /* 输出节点 */
@@ -8371,9 +8533,14 @@ function collectVideoGenWfValues(node) {
   const wh = hasWhNodeFields ? videoGenResolveWh(node.ratio, node.outputRes) : null;
   const fpsVal = node.fps != null ? Number(node.fps) : 24;
   for (const p of list) {
-    if (!p || !p.key || Object.prototype.hasOwnProperty.call(out, p.key)) continue;
-    const af = h3WfAlignedFieldOf(p);
+    if (!p || !p.key) continue;
+    const af = h3WfAlignedFieldOf(p, list);
     if (!af) continue;
+    if (af === "duration" && node.duration != null) {
+      put(p.key, Number(node.duration));
+      continue;
+    }
+    if (Object.prototype.hasOwnProperty.call(out, p.key)) continue;
     if (af === "width" && wh) put(p.key, wh[0]);
     else if (af === "height" && wh) put(p.key, wh[1]);
     else if (af === "length" && node.duration != null) put(p.key, videoGenCalcLength(node.duration, fpsVal));
@@ -8407,14 +8574,22 @@ function collectVideoGenWfValues(node) {
     }
   }
   const v1 = videoGenSlotValue(node, 1);
-  if (v1 && v1.text) {
+  const v1Text = v1 && v1.text ? String(v1.text).trim() : "";
+  const rawBodyPrompt = String(node.prompt || "").trim();
+  const bodyText = rawBodyPrompt
+    ? typeof vpeExpandLocalPromptRefs === "function"
+      ? String(vpeExpandLocalPromptRefs(rawBodyPrompt, node, videoGenPortOfSlot(1)) || "").trim()
+      : rawBodyPrompt
+    : "";
+  const resolvedText = v1Text || bodyText;
+  if (resolvedText) {
     let tk = null;
     if (pm["1"] && list.some((p) => p.key === pm["1"])) tk = pm["1"];
     else {
       const t = videoGenWfTextParam(node);
       if (t) tk = t.key;
     }
-    if (tk) put(tk, String(v1.text));
+    if (tk) put(tk, resolvedText);
   }
   const files = videoGenWfFileParams(node);
   files.forEach((p, idx) => {
@@ -11742,7 +11917,7 @@ async function playNodeBody(node, quiet, opts) {
     renderCanvas();
     return;
   }
-  if (!String(prov.apiKey || "").trim()) {
+  if (!String(prov.apiKey || "").trim() && String(prov.type || "") !== "video_kling_mcp") {
     clearPendingEarly();
     /* 选中的就是官方 DeepSeek 而它没 Key → 弹图文引导窗（renderer/app-deepseek-onboard.js）。
        这里以前只写一条节点红字就 return，请求根本发不出去，所以上层那些「调用前闸门」的

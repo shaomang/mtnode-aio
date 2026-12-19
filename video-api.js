@@ -15,8 +15,21 @@ const http = require("http");
 const https = require("https");
 const { fileURLToPath } = require("url");
 
+const {
+  KLING_MCP_CHANNELS,
+  KLING_MCP_CHANNEL_CUSTOM,
+  KLING_MCP_DEFAULT_CHANNEL,
+  KLING_MCP_DEFAULT_BASE_URL,
+  klingMcpChannelById,
+  normalizeKlingMcpBaseUrl,
+  klingMcpChannelOf,
+  resolveKlingMcpEndpoint,
+  buildKlingPreview,
+} = require("./kling-mcp.js");
+
 const VIDEO_PROVIDER_TYPES = new Set([
   "video_happywan",
+  "video_kling_mcp",
   "video_magi2",
   "video_custom",
 ]);
@@ -1059,6 +1072,7 @@ function inferVideoExt(videoUrl, outputFormat) {
 function providerStrategyOf(provider, model) {
   const t = String((provider && provider.type) || "").toLowerCase();
   if (t === "video_happywan") return "happywan";
+  if (t === "video_kling_mcp") return "kling_mcp";
   if (t === "video_magi2") return "magi2";
   if (t === "video_custom") return "custom";
   const m = String(model || "").toLowerCase();
@@ -1162,6 +1176,30 @@ function resolveCustomMedia(media) {
 
 async function callVideoApi(spec, deps) {
   const provider = (spec && spec.provider) || {};
+  const strategy = providerStrategyOf(provider, spec && spec.model);
+  if (strategy === "kling_mcp") {
+    const abKey = String((spec && spec.abKey) || "");
+    try {
+      if (!deps || !deps.klingMcp || typeof deps.klingMcp.callKlingMcpVideo !== "function") {
+        throw new Error("未初始化可灵 MCP 客户端");
+      }
+      return await deps.klingMcp.callKlingMcpVideo(spec, deps, {
+        ensureTaskEntry,
+        checkAborted,
+        sleepAbortable,
+        isTransientNetError,
+        tagTaskId,
+        recordVideoTask,
+        downloadToFile,
+        inferVideoExt,
+        normalizeMediaSource,
+        mimeFromPath,
+        classifyVideoMedia,
+      });
+    } finally {
+      cleanupTaskEntry(abKey);
+    }
+  }
   const apiKey = String(
     (deps && typeof deps.apiKeyOf === "function" ? deps.apiKeyOf(provider) : provider.apiKey) || "",
   ).trim();
@@ -1176,7 +1214,6 @@ async function callVideoApi(spec, deps) {
       : deps && typeof deps.onProgress === "function"
         ? deps.onProgress
         : null;
-  const strategy = providerStrategyOf(provider, spec && spec.model);
   const media = classifyVideoMedia(spec);
 
   try {
@@ -1464,13 +1501,16 @@ async function callVideoApi(spec, deps) {
 
 function buildVideoPreview(spec, deps) {
   const provider = (spec && spec.provider) || {};
+  const strategy = providerStrategyOf(provider, spec && spec.model);
+  if (strategy === "kling_mcp") {
+    return buildKlingPreview(spec, { classifyVideoMedia });
+  }
   const apiKey = String(
     (deps && typeof deps.apiKeyOf === "function" ? deps.apiKeyOf(provider) : provider.apiKey) || "",
   ).trim();
   if (!apiKey) {
     throw new Error("未配置 API Key（请在「设置 · 提供商」中填写）");
   }
-  const strategy = providerStrategyOf(provider, spec && spec.model);
   const media = classifyVideoMedia(spec);
 
   const uploadPlan = [];
@@ -1544,10 +1584,16 @@ function buildVideoPreview(spec, deps) {
   };
 }
 
-async function validateVideoProviderKey(provider, apiKey) {
+async function validateVideoProviderKey(provider, apiKey, deps) {
+  const t = String((provider && provider.type) || "").toLowerCase();
+  if (t === "video_kling_mcp") {
+    if (!deps || !deps.klingMcp || typeof deps.klingMcp.validateSession !== "function") {
+      return { ok: false, error: "未初始化可灵 MCP 客户端" };
+    }
+    return await deps.klingMcp.validateSession(provider);
+  }
   const key = String(apiKey || "").trim();
   if (!key) return { ok: false, error: "未配置 API Key" };
-  const t = String((provider && provider.type) || "").toLowerCase();
   const headers = {
     Authorization: "Bearer " + key,
     Accept: "application/json",
@@ -1573,8 +1619,14 @@ async function validateVideoProviderKey(provider, apiKey) {
   return { ok: true };
 }
 
-async function listVideoProviderModels(provider, apiKey) {
+async function listVideoProviderModels(provider, apiKey, deps) {
   const t = String((provider && provider.type) || "").toLowerCase();
+  if (t === "video_kling_mcp") {
+    if (!deps || !deps.klingMcp || typeof deps.klingMcp.listModels !== "function") {
+      return { ok: false, error: "未初始化可灵 MCP 客户端" };
+    }
+    return await deps.klingMcp.listModels(provider);
+  }
   if (t === "video_happywan") {
     const check = await validateVideoProviderKey(provider, apiKey);
     if (!check.ok) return check;
@@ -1739,4 +1791,12 @@ module.exports = {
   validateVideoProviderKey,
   listVideoProviderModels,
   listHappywanTasks,
+  KLING_MCP_CHANNELS,
+  KLING_MCP_CHANNEL_CUSTOM,
+  KLING_MCP_DEFAULT_CHANNEL,
+  KLING_MCP_DEFAULT_BASE_URL,
+  klingMcpChannelById,
+  normalizeKlingMcpBaseUrl,
+  klingMcpChannelOf,
+  resolveKlingMcpEndpoint,
 };

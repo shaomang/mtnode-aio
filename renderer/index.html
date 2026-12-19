@@ -944,6 +944,21 @@
     <button type="button" class="ub-act" id="ubApply" data-i18n="重启并更新">重启并更新</button>
   </div>
 </div>
+<!-- 后台模型 / LoRA / 自定义节点包拉取浮窗（断点续传 + 收起至右下角胶囊，绝不中断后台任务） -->
+<div id="assetDlBanner" class="adb" hidden aria-live="polite">
+  <div class="adb-head">
+    <span class="adb-ico" aria-hidden="true">⬇</span>
+    <span class="adb-title" id="adbTitle">正在后台拉取依赖</span>
+    <span class="adb-count" id="adbCount"></span>
+    <button type="button" class="adb-btn-ico" id="adbMinBtn" title="收起至后台继续下载">—</button>
+    <button type="button" class="adb-btn-ico" id="adbCloseBtn" title="关闭面板（后台仍保留断点或完成任务）">✕</button>
+  </div>
+  <div class="adb-list" id="adbList"></div>
+</div>
+<button type="button" id="assetDlPill" class="adb-pill" hidden title="展开后台模型 / 节点下载详情">
+  <span class="adb-pill-dot"></span>
+  <span id="assetDlPillText">后台拉取 0%</span>
+</button>
 <div id="toastBox"></div>
 
 

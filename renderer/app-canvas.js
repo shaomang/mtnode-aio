@@ -3398,7 +3398,9 @@ function nsProviderModelFields(ctx, node) {
   const hasKind = (p) =>
     /* 停用的服务商不进模型选择器（设置里仍可见、可编辑、可恢复） */
     !(typeof providerDisabled === "function" && providerDisabled(p)) &&
-    providerHasKind(S.config, p, kind);
+    (kind === "video"
+      ? String((p && p.type) || "").toLowerCase().startsWith("video_")
+      : providerHasKind(S.config, p, kind));
   const provs = allProvs.filter(hasKind);
   /* 节点已经绑着这家、而用户把它停用了：不能因为「收起来」就静默把节点改到别家 ——
      把当前这家（标「已停用」）留在表里回显，用户在设置里取消勾选后原样生效。 */
@@ -3407,7 +3409,9 @@ function nsProviderModelFields(ctx, node) {
     bound &&
     typeof providerDisabled === "function" &&
     providerDisabled(bound) &&
-    providerHasKind(S.config, bound, kind)
+    (kind === "video"
+      ? String((bound && bound.type) || "").toLowerCase().startsWith("video_")
+      : providerHasKind(S.config, bound, kind))
   );
   if (boundOff && !provs.some((p) => p.id === bound.id)) provs.unshift(bound);
   const switchedAway = !provs.some((p) => p.id === node.providerId);
@@ -3906,6 +3910,7 @@ registerNodeSettingsForm("proc_video", {
     );
     const pType = String((prov && prov.type) || "").trim();
     const isHappyWan = pType === "video_happywan";
+    const isKlingMcp = pType === "video_kling_mcp";
     const isMagi2 = pType === "video_magi2";
 
     /* 素材角色模式 */
@@ -3948,7 +3953,9 @@ registerNodeSettingsForm("proc_video", {
           ? "视频时长（秒 · MAGI-2 为 4–30）"
           : isHappyWan
             ? "视频时长（秒 · HappyWan 为 -1 自动或 2–45）"
-            : "视频时长（秒 · -1 为自动）",
+            : isKlingMcp
+              ? "视频时长（秒 · -1 为模型默认，可灵通常 3–45）"
+              : "视频时长（秒 · -1 为自动）",
       ),
       durInp,
     );
@@ -4117,6 +4124,106 @@ registerNodeSettingsForm("proc_video", {
       resumeBtn.className = "btn";
       resumeBtn.textContent = I18n.t("断点续联…");
       resumeBtn.title = I18n.t("按账号列出最近 24 小时的 HappyWan 任务，挑一条接着轮询");
+      resumeBtn.addEventListener("click", () => {
+        if (typeof videoResumeDialog === "function") videoResumeDialog(node);
+        else toast(I18n.t("视频执行模块未加载（renderer/app-nodes.js）"), "err");
+      });
+      resumeRow.appendChild(resumeBtn);
+      ctx.append(resumeRow);
+      ctx.hint(
+        node.lastVideoTaskId
+          ? I18n.t("上次记录的任务：") + String(node.lastVideoTaskId)
+          : I18n.t("还没有记录过任务号（提交成功后会随进度记在这里）"),
+      );
+    } else if (isKlingMcp) {
+      ctx.section(I18n.t("可灵 AI（MCP）参数"));
+      const selKlingTool = document.createElement("select");
+      for (const [v, label] of [
+        ["auto", I18n.t("auto（按连线与模型能力自动选择）")],
+        ["text_to_video", I18n.t("text_to_video（文生视频）")],
+        ["image_to_video", I18n.t("image_to_video（图生视频 · 首尾帧）")],
+        ["omni_ref_video", I18n.t("omni_ref_video（全能多模态参考 · 视频修改）")],
+        ["motion_control", I18n.t("motion_control（动作控制）")],
+      ]) {
+        const o = document.createElement("option");
+        o.value = v;
+        o.textContent = label;
+        selKlingTool.appendChild(o);
+      }
+      selKlingTool.value = node.videoKlingTool || "auto";
+      selKlingTool.addEventListener("change", () => {
+        node.videoKlingTool = selKlingTool.value;
+        ctx.commit();
+      });
+      ctx.field(I18n.t("生成工具路由（MCP Tool）"), selKlingTool, { span: true });
+
+      const selShot = document.createElement("select");
+      for (const [v, label] of [
+        ["", I18n.t("默认（不传）")],
+        ["single", I18n.t("single（单镜头）")],
+        ["multi", I18n.t("multi（多镜头分镜）")],
+      ]) {
+        const o = document.createElement("option");
+        o.value = v;
+        o.textContent = label;
+        selShot.appendChild(o);
+      }
+      selShot.value = node.videoShotType || "";
+      selShot.addEventListener("change", () => {
+        node.videoShotType = selShot.value;
+        ctx.commit();
+      });
+      ctx.field(I18n.t("镜头类型 prefer_multi_shots"), selShot);
+
+      const selHdr = document.createElement("select");
+      for (const [v, label] of [
+        ["", I18n.t("默认（SDR）")],
+        ["hdr", I18n.t("hdr（HDR 高动态范围，需模型支持）")],
+      ]) {
+        const o = document.createElement("option");
+        o.value = v;
+        o.textContent = label;
+        selHdr.appendChild(o);
+      }
+      selHdr.value = node.videoHdr || "";
+      selHdr.addEventListener("change", () => {
+        node.videoHdr = selHdr.value;
+        ctx.commit();
+      });
+      ctx.field(I18n.t("动态范围 HDR"), selHdr);
+
+      nsCheck(
+        ctx,
+        I18n.t("保留参考视频原声 keepOriginalSound（开启时优先保留参考视频原声）"),
+        !!node.videoKeepOriginalSound,
+        (v) => {
+          node.videoKeepOriginalSound = !!v;
+        },
+        { span: true },
+      );
+
+      nsText(
+        ctx,
+        I18n.t("反向提示词 Negative Prompt"),
+        node.negativePrompt || "",
+        { span: true, placeholder: I18n.t("不希望出现在画面中的元素（可选，仅支持模型发送）") },
+        (v) => {
+          node.negativePrompt = v;
+        },
+      );
+
+      ctx.section(I18n.t("断点续联"), {
+        tip: I18n.t(
+          "应用意外退出后，云端任务仍在跑：列出本机记录的最近可灵任务或粘贴 generationId，选一条接着轮询并取回成片，不重新提交、不重复计费",
+        ),
+      });
+      const resumeRow = document.createElement("div");
+      resumeRow.style.cssText = "display:flex;gap:8px;flex-wrap:wrap;align-items:center";
+      const resumeBtn = document.createElement("button");
+      resumeBtn.type = "button";
+      resumeBtn.className = "btn";
+      resumeBtn.textContent = I18n.t("断点续联…");
+      resumeBtn.title = I18n.t("列出最近记录的可灵任务，或粘贴 generationId 接着轮询");
       resumeBtn.addEventListener("click", () => {
         if (typeof videoResumeDialog === "function") videoResumeDialog(node);
         else toast(I18n.t("视频执行模块未加载（renderer/app-nodes.js）"), "err");
@@ -4884,12 +4991,11 @@ registerNodeSettingsForm("video_gen", {
           ctx,
           I18n.t("输出分辨率"),
           [
-            ["auto", "自动（按比例默认）"],
             ["480p", "480p（0.4MP 抽卡）"],
-            ["720p", "720p（~0.9MP）"],
+            ["720p", "720p（~0.9MP 高清）"],
             ["1080p", "1080p（1920×1088 · 2MP）"],
           ],
-          node.outputRes || "auto",
+          node.outputRes && node.outputRes !== "auto" ? node.outputRes : "720p",
           (v) => {
             node.outputRes = v;
             clearAligned(["width", "height"]);
@@ -19542,7 +19648,7 @@ function buildBody(node, body) {
     body.appendChild(meta);
     appendMediaGenSummaryBody(node, body, "video");
     if (
-      (node.kind === "video_gen" && !isCustomVideoGen(node)) ||
+      node.kind === "video_gen" ||
       (lc && !(typeof isCustomComfyNode === "function" && isCustomComfyNode(node)))
     ) {
       const f3 = document.createElement("div");

@@ -627,7 +627,7 @@ function createComputeProvider(opts) {
           : provCfg.providerMode === "friends"
             ? "friends"
             : "public";
-      const san = adapter.sanitizeParams(unpacked.params, unpacked.fileMap, {
+      const rawSan = adapter.sanitizeParams(unpacked.params, unpacked.fileMap, {
         jobId,
         trustContext,
         policy: provCfg.customWorkflowPolicy || { allowL1SafeOp: true, allowL2Signed: true, allowL3Private: false },
@@ -635,6 +635,10 @@ function createComputeProvider(opts) {
         installedWeights: capPre && Array.isArray(capPre.installedWeights) ? capPre.installedWeights : undefined,
         installedLoras: capPre && Array.isArray(capPre.installedLoras) ? capPre.installedLoras : undefined,
       });
+      const san =
+        typeof adapters.assertSanitizeContract === "function"
+          ? adapters.assertSanitizeContract(job.modelId, rawSan)
+          : rawSan;
       if (!san.ok) throw new Error(san.error + ": " + (san.message || ""));
       try {
         const specPre = pricing.getServiceSpec ? pricing.getServiceSpec(job.modelId) : null;

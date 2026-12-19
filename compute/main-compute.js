@@ -69,6 +69,7 @@ function getH3WorkflowCatalog(cfg) {
   try {
     const h3 = require("../h3/main-h3.js");
     const h3Community = require("../h3/h3-community-presets.js");
+    const comfySec = require("../comfy/comfy-security.js");
     const installedWeights = new Set();
     for (const w of typeof h3.getInstalledWeights === "function" ? h3.getInstalledWeights() : []) {
       const low = String(w || "").trim().toLowerCase();
@@ -89,7 +90,24 @@ function getH3WorkflowCatalog(cfg) {
         .map((it) => {
           const id = String(it.id || "");
           const preset = id.startsWith("builtin:community_") ? h3Community.getCommunityPreset(id) : null;
-          const reqModels = preset && Array.isArray(preset.requiredModels) ? preset.requiredModels.slice() : [];
+          const recGraph =
+            it.graph && typeof it.graph === "object"
+              ? it.graph
+              : lib && typeof lib.get === "function"
+                ? (lib.get(id) || {}).graph
+                : null;
+          const reqSet = new Map();
+          for (const m of preset && Array.isArray(preset.requiredModels) ? preset.requiredModels : []) {
+            const name = path.basename(String(m || "").replace(/\\/g, "/")).trim();
+            if (name && !reqSet.has(name.toLowerCase())) reqSet.set(name.toLowerCase(), name);
+          }
+          if (recGraph && typeof comfySec.extractRequiredWeights === "function") {
+            for (const m of comfySec.extractRequiredWeights(recGraph)) {
+              const name = path.basename(String(m || "").replace(/\\/g, "/")).trim();
+              if (name && !reqSet.has(name.toLowerCase())) reqSet.set(name.toLowerCase(), name);
+            }
+          }
+          const reqModels = Array.from(reqSet.values());
           const missingModels = reqModels.filter((m) => {
             const low = String(m || "").trim().toLowerCase();
             return low && !installedWeights.has(low) && !installedWeights.has(path.basename(low));

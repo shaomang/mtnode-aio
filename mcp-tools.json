@@ -665,7 +665,7 @@
                 },
                 "negativePrompt": {
                   "type": "string",
-                  "description": "proc_video 反向提示词（HappyWan / 自定义视频 API 生效）。"
+                  "description": "proc_video 反向提示词（HappyWan / 可灵 AI MCP / 自定义视频 API 生效）。"
                 },
                 "videoMediaMode": {
                   "type": "string",
@@ -678,11 +678,11 @@
                 },
                 "videoDuration": {
                   "type": "number",
-                  "description": "proc_video 时长（秒）：HappyWan 支持 -1（自动）或 2–45；MAGI-2 支持 4–30。"
+                  "description": "proc_video 时长（秒）：HappyWan 支持 -1（自动）或 2–45；可灵 MCP 支持 -1（默认）或 3–45；MAGI-2 支持 4–30。"
                 },
                 "videoResolution": {
                   "type": "string",
-                  "description": "proc_video 输出分辨率（HappyWan 480P/720P/1080P；MAGI-2 固定 1080p）。",
+                  "description": "proc_video 输出分辨率（HappyWan/可灵 MCP 480P/720P/1080P；MAGI-2 固定 1080p）。",
                   "enum": [
                     "480P",
                     "720P",
@@ -691,7 +691,7 @@
                 },
                 "videoRatio": {
                   "type": "string",
-                  "description": "proc_video 画幅比例（adaptive 仅 HappyWan 可用）。",
+                  "description": "proc_video 画幅比例（adaptive 仅 HappyWan/可灵 MCP 可用）。",
                   "enum": [
                     "adaptive",
                     "21:9",
@@ -734,11 +734,34 @@
                 },
                 "videoShotType": {
                   "type": "string",
-                  "description": "proc_video 镜头分镜类型（HappyWan shot_type）。",
+                  "description": "proc_video 镜头分镜类型（HappyWan shot_type / 可灵 MCP prefer_multi_shots）。",
                   "enum": [
                     "",
                     "single",
                     "multi"
+                  ]
+                },
+                "videoKlingTool": {
+                  "type": "string",
+                  "description": "proc_video 可灵 AI MCP 生成工具路由。",
+                  "enum": [
+                    "auto",
+                    "text_to_video",
+                    "image_to_video",
+                    "omni_ref_video",
+                    "motion_control"
+                  ]
+                },
+                "videoKeepOriginalSound": {
+                  "type": "boolean",
+                  "description": "proc_video 是否保留参考视频原声（可灵 AI MCP）。"
+                },
+                "videoHdr": {
+                  "type": "string",
+                  "description": "proc_video 动态范围输出（\"\" 默认 SDR / \"hdr\" 高动态范围，可灵 AI MCP）。",
+                  "enum": [
+                    "",
+                    "hdr"
                   ]
                 },
                 "videoEnhancePrompt": {

@@ -33,6 +33,7 @@ const comfyWf = require("../comfy/comfy-workflows.js");
 const comfyRuntime = require("../comfy/comfy-runtime.js");
 const krea2GraphCache = comfyRuntime.createGraphCacheTracker();
 const comfyConsole = require("../comfy/main-comfy-console.js");
+const assetDl = require("../comfy/comfy-asset-downloader.js");
 
 const PLUGIN_ID = "krea2-local";
 const NODE_KIND = "krea2_gen";
@@ -615,73 +616,45 @@ function buildDownloadUrlChain(opts) {
   return urls;
 }
 
-function downloadWithCurlChain(urls, destPath, label, onPct) {
-  return new Promise(async (resolve) => {
-    const tmpPath = destPath + ".part";
-    mk(path.dirname(destPath));
-    for (const u of urls) {
-      appendConsole(`[download] ${label} <- ${u}`);
-      const code = await new Promise((done) => {
-        let lastPct = -1;
-        const c = spawn(
-          "curl.exe",
-          [
-            "-L",
-            "-A",
-            "Mozilla/5.0",
-            "--fail",
-            "--retry",
-            "3",
-            "--retry-all-errors",
-            "--retry-delay",
-            "3",
-            "-C",
-            "-",
-            "--connect-timeout",
-            "30",
-            "--speed-time",
-            "60",
-            "--speed-limit",
-            "2048",
-            "-o",
-            tmpPath,
-            u,
-          ],
-          { windowsHide: true },
-        );
-        const parsePct = (chunk) => {
-          const m = String(chunk || "").match(/(\d{1,3})\s+/);
-          if (m && typeof onPct === "function") {
-            const pct = Math.max(0, Math.min(99, Number(m[1]) || 0));
-            if (pct !== lastPct) {
-              lastPct = pct;
-              onPct(pct);
-            }
-          }
-        };
-        c.stderr.on("data", parsePct);
-        c.on("close", (exitCode) => done(exitCode));
-        c.on("error", () => done(-1));
-      });
-      if (code === 0 && isValidSafetensorsFile(tmpPath)) {
-        try {
-          if (fs.existsSync(destPath)) fs.unlinkSync(destPath);
-          fs.renameSync(tmpPath, destPath);
-          return resolve({ ok: true, url: u, path: destPath });
-        } catch (e) {
-          appendConsole(`[download] rename failed: ${String((e && e.message) || e)}`);
-        }
-      }
-      appendConsole(`[download] source incomplete/failed (exit=${code}), trying next...`);
-      // 若写入了极小的 HTML 错误页则删掉，避免影响下一个镜像的 -C - 续传
-      try {
-        if (fs.existsSync(tmpPath) && fs.statSync(tmpPath).size < 256 * 1024) {
-          fs.unlinkSync(tmpPath);
-        }
-      } catch {}
+function downloadUrlsToSources(urls) {
+  return (Array.isArray(urls) ? urls : []).map((raw) => {
+    const url = String(raw || "").trim();
+    let provider = "mirror";
+    if (/modelscope\.cn/i.test(url)) provider = "modelscope";
+    else if (/hf-mirror/i.test(url)) provider = "hf-mirror";
+    else if (/huggingface\.co/i.test(url)) provider = "huggingface";
+    else {
+      try { provider = new URL(url).hostname; } catch {}
     }
-    resolve({ ok: false, error: "download_failed", message: "所有镜像源均下载失败或文件校验未通过" });
+    return { provider, url };
   });
+}
+
+async function downloadWithResumableChain(urls, destPath, label, { signal, onProgress, expectedBytes } = {}) {
+  try {
+    const r = await assetDl.downloadResumableFile({
+      sources: downloadUrlsToSources(urls),
+      destPath,
+      partPath: destPath + ".part",
+      minBytes: 1024 * 1024,
+      expectedBytes: Number(expectedBytes) || 0,
+      validateFile: (fp) => isValidSafetensorsFile(fp),
+      signal,
+      onLog: (line) => appendConsole(line),
+      onProgress,
+      meta: { kind: "model", label },
+    });
+    return { ok: true, provider: r.provider, path: destPath };
+  } catch (err) {
+    const aborted = (signal && signal.aborted) || assetDl.isAbortError(err);
+    return {
+      ok: false,
+      error: aborted ? "cancelled" : "download_failed",
+      paused: aborted,
+      resumable: true,
+      message: aborted ? "已暂停下载，已保留断点续传进度" : String((err && err.message) || err),
+    };
+  }
 }
 
 function listLoras() {
@@ -729,34 +702,73 @@ async function downloadLora(req) {
   }
 
   const destPath = path.join(dir, filename);
-  activeLoraDownloads.set(filename, { active: true, pct: 0, status: "准备下载…" });
-  emitLoraProgress({ filename, active: true, pct: 0, status: "准备下载…" });
-  try {
-    const res = await downloadWithCurlChain(urls, destPath, `LoRA ${filename}`, (pct) => {
-      activeLoraDownloads.set(filename, { active: true, pct, status: `下载中 ${pct}%` });
-      emitLoraProgress({ filename, active: true, pct, status: `下载中 ${pct}%` });
-    });
-    if (!res.ok) {
-      emitLoraProgress({ filename, active: false, pct: 0, error: true, status: res.message || "下载失败" });
-      return res;
-    }
-    if (!curated) {
-      const meta = loadLoraMeta();
-      meta[filename] = Object.assign({}, meta[filename] || {}, {
-        name: String(r.name || filename.replace(/\.safetensors$/i, "")),
-        triggerWords: String(r.triggerWords || "").trim(),
-        defaultStrength: r.defaultStrength != null ? Number(r.defaultStrength) : 0.85,
-        category: String(r.category || "custom"),
-        description: String(r.description || `从链接下载：${String(r.url || "").slice(0, 120)}`),
-      });
-      saveLoraMeta(meta);
-    }
-    emitLoraProgress({ filename, active: false, pct: 100, done: true, status: "已就绪" });
-    notifyLorasChanged();
-    return { ok: true, filename, path: destPath };
-  } finally {
-    activeLoraDownloads.delete(filename);
-  }
+  const taskKey = `${PLUGIN_ID}::lora::${filename}`;
+  return await comfyConsole.downloadMgr.runTask({
+    taskKey,
+    pluginId: PLUGIN_ID,
+    workflowId: filename,
+    kind: "model",
+    label: `LoRA ${filename}`,
+    executor: async ({ signal, reportProgress }) => {
+      activeLoraDownloads.set(filename, { active: true, pct: 0, status: "准备下载…" });
+      emitLoraProgress({ filename, active: true, pct: 0, taskKey, status: "准备下载…" });
+      try {
+        const res = await downloadWithResumableChain(urls, destPath, `LoRA ${filename}`, {
+          signal,
+          expectedBytes: curated && curated.sizeBytes ? curated.sizeBytes : 0,
+          onProgress: (ev) => {
+            const stText = `下载中 ${ev.pct || 0}%`;
+            activeLoraDownloads.set(filename, {
+              active: true,
+              pct: ev.pct || 0,
+              speedBps: ev.speedBps || 0,
+              status: stText,
+            });
+            emitLoraProgress({
+              filename,
+              active: true,
+              taskKey,
+              pct: ev.pct || 0,
+              speedBps: ev.speedBps || 0,
+              receivedBytes: ev.receivedBytes || 0,
+              totalBytes: ev.totalBytes || 0,
+              provider: ev.provider || "",
+              status: stText,
+            });
+            reportProgress(ev);
+          },
+        });
+        if (!res.ok) {
+          emitLoraProgress({
+            filename,
+            active: false,
+            pct: 0,
+            error: !res.paused,
+            paused: !!res.paused,
+            taskKey,
+            status: res.message || "下载失败",
+          });
+          return res;
+        }
+        if (!curated) {
+          const meta = loadLoraMeta();
+          meta[filename] = Object.assign({}, meta[filename] || {}, {
+            name: String(r.name || filename.replace(/\.safetensors$/i, "")),
+            triggerWords: String(r.triggerWords || "").trim(),
+            defaultStrength: r.defaultStrength != null ? Number(r.defaultStrength) : 0.85,
+            category: String(r.category || "custom"),
+            description: String(r.description || `从链接下载：${String(r.url || "").slice(0, 120)}`),
+          });
+          saveLoraMeta(meta);
+        }
+        emitLoraProgress({ filename, active: false, pct: 100, done: true, taskKey, status: "已就绪" });
+        notifyLorasChanged();
+        return { ok: true, filename, path: destPath };
+      } finally {
+        activeLoraDownloads.delete(filename);
+      }
+    },
+  });
 }
 
 async function pickAndImportLoraFile() {
@@ -873,22 +885,38 @@ async function downloadOptionalWeight(variant) {
   const targets = specs[v];
   if (!targets) return { ok: false, error: "unknown_variant", message: "未知的可选权重档位：" + v };
 
-  for (const item of targets) {
-    const dest = path.join(comfyRoot(safe.path), "models", item.rel.replace(/\//g, path.sep));
-    if (isValidSafetensorsFile(dest)) continue;
-    const urls = buildDownloadUrlChain({
-      msRepo: "Comfy-Org/Krea-2",
-      repo: "Comfy-Org/Krea-2",
-      relPath: item.rel,
-    });
-    const res = await downloadWithCurlChain(urls, dest, item.label, (pct) => {
-      emitProgress({ phase: "weights", step: v, pct, message: `下载 ${item.label} (${pct}%)` });
-    });
-    if (!res.ok) return res;
-  }
-  notifyConsoleChanged();
-  notifyLorasChanged();
-  return { ok: true, variant: v };
+  const taskKey = `${PLUGIN_ID}::weight::${v}`;
+  return await comfyConsole.downloadMgr.runTask({
+    taskKey,
+    pluginId: PLUGIN_ID,
+    workflowId: v,
+    kind: "model",
+    label: targets.map((x) => x.label).join(" + "),
+    total: targets.length,
+    executor: async ({ signal, reportProgress }) => {
+      for (let i = 0; i < targets.length; i++) {
+        const item = targets[i];
+        const dest = path.join(comfyRoot(safe.path), "models", item.rel.replace(/\//g, path.sep));
+        if (isValidSafetensorsFile(dest)) continue;
+        const urls = buildDownloadUrlChain({
+          msRepo: "Comfy-Org/Krea-2",
+          repo: "Comfy-Org/Krea-2",
+          relPath: item.rel,
+        });
+        const res = await downloadWithResumableChain(urls, dest, item.label, {
+          signal,
+          onProgress: (ev) => {
+            reportProgress({ ...ev, index: i + 1, total: targets.length });
+            emitProgress({ phase: "weights", step: v, pct: ev.pct, message: `下载 ${item.label} (${ev.pct}%)` });
+          },
+        });
+        if (!res.ok) return res;
+      }
+      notifyConsoleChanged();
+      notifyLorasChanged();
+      return { ok: true, variant: v };
+    },
+  });
 }
 
 /* ───────────────────────── 后端启停 ───────────────────────── */

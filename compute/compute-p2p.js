@@ -221,6 +221,8 @@ function createP2pManager(opts) {
     const waitMs = Number(timeoutMs) || DEFAULT_P2P_CONNECT_TIMEOUT_MS;
     let paused = false;
     let drainResolve = null;
+    let drainReject = null;
+    let yieldCounter = 0;
 
     const sess = {
       sessionId,
@@ -234,6 +236,7 @@ function createP2pManager(opts) {
         if (drainResolve) {
           const r = drainResolve;
           drainResolve = null;
+          drainReject = null;
           r();
         }
       },
@@ -261,6 +264,12 @@ function createP2pManager(opts) {
       };
       sess.onError = (err) => {
         if (openTimer) { clearTimeout(openTimer); openTimer = null; }
+        if (drainReject) {
+          const rej = drainReject;
+          drainResolve = null;
+          drainReject = null;
+          rej(err || new Error("p2p_error"));
+        }
         if (!sess.opened) reject(err);
       };
     });
@@ -270,10 +279,11 @@ function createP2pManager(opts) {
       if (sess.closed) return;
       sess.closed = true;
       if (openTimer) { clearTimeout(openTimer); openTimer = null; }
-      if (drainResolve) {
-        const r = drainResolve;
+      if (drainReject) {
+        const rej = drainReject;
         drainResolve = null;
-        r();
+        drainReject = null;
+        rej(new Error("p2p_closed"));
       }
       sessions.delete(sessionId);
       toBridge({ op: "closePeer", sessionId });
@@ -284,6 +294,18 @@ function createP2pManager(opts) {
       }
       if (typeof sess.onClose === "function") {
         try { sess.onClose(); } catch {}
+      }
+    }
+
+    async function waitDrain() {
+      if (sess.closed) throw new Error("p2p_closed");
+      if (paused) {
+        await new Promise((resolve, reject) => {
+          drainResolve = resolve;
+          drainReject = reject;
+        });
+      } else if ((++yieldCounter & 3) === 0) {
+        await new Promise((r) => setImmediate(r));
       }
     }
 
@@ -352,9 +374,7 @@ function createP2pManager(opts) {
         try {
           while (offset < stat.size) {
             if (sess.closed) throw new Error("p2p_closed_during_send");
-            if (paused) {
-              await new Promise((r) => { drainResolve = r; });
-            }
+            await waitDrain();
             const toRead = Math.min(CHUNK_BYTES, stat.size - offset);
             const n = fs.readSync(fd, buf, 0, toRead, offset);
             if (n <= 0) break;
@@ -429,6 +449,25 @@ function createP2pManager(opts) {
             if (!finished) fail(new Error("p2p_closed_before_eof"));
           };
         });
+      },
+      isClosed() {
+        return sess.closed;
+      },
+      sendText(text) {
+        if (sess.closed) return false;
+        return toBridge({ op: "sendChunk", sessionId, text: String(text) });
+      },
+      sendBinary(buf) {
+        if (sess.closed) return false;
+        const payload = Buffer.isBuffer(buf) ? buf : Buffer.from(buf);
+        return toBridge({ op: "sendChunk", sessionId, data: payload });
+      },
+      waitDrain,
+      setHandlers(handlers = {}) {
+        if ("onText" in handlers) sess.onText = handlers.onText;
+        if ("onChunk" in handlers) sess.onChunk = handlers.onChunk;
+        if ("onClose" in handlers) sess.onClose = handlers.onClose;
+        if ("onError" in handlers) sess.onError = handlers.onError;
       },
       close: cleanup,
     };

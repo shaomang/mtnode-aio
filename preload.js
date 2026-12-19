@@ -918,6 +918,8 @@ contextBridge.exposeInMainWorld('api', {
   h3WorkflowGet: (id) => ipcRenderer.invoke('h3:wfGet', id),
   h3WorkflowValidate: (id) => ipcRenderer.invoke('h3:wfValidate', id),
   h3WorkflowEnsureModels: (id) => ipcRenderer.invoke('h3:wfEnsureModels', id),
+  h3WorkflowModelsState: () => ipcRenderer.invoke('h3:wfModelsState'),
+  h3WorkflowCancelModels: (taskKey) => ipcRenderer.invoke('h3:wfCancelModels', taskKey),
   h3WorkflowSyncParams: (opts) => ipcRenderer.invoke('h3:wfSyncParams', opts || {}),
   /* 只读条目（内置模板 / ComfyUI 目录）另存一份到「我的工作流」 */
   h3WorkflowClone: (opts) => ipcRenderer.invoke('h3:wfClone', opts || {}),
@@ -927,6 +929,16 @@ contextBridge.exposeInMainWorld('api', {
   comfyWfGet: (pluginId, id) => ipcRenderer.invoke('comfy:wfGet', { pluginId, id }),
   comfyWfValidate: (pluginId, id) => ipcRenderer.invoke('comfy:wfValidate', { pluginId, id }),
   comfyWfEnsureModels: (pluginId, id) => ipcRenderer.invoke('comfy:wfEnsureModels', { pluginId, id }),
+  comfyWfEnsureNodes: (pluginId, opts) => ipcRenderer.invoke('comfy:wfEnsureNodes', { pluginId, ...(opts || {}) }),
+  comfyModelsDownloadState: (pluginId) => ipcRenderer.invoke('comfy:modelsDownloadState', { pluginId }),
+  comfyModelsCancel: (taskKey) => ipcRenderer.invoke('comfy:modelsCancel', { taskKey }),
+  onComfyModelsProgress: (cb) => {
+    const handler = (_e, data) => {
+      try { if (typeof cb === 'function') cb(data); } catch (_) {}
+    };
+    ipcRenderer.on('comfy:modelsProgress', handler);
+    return () => ipcRenderer.removeListener('comfy:modelsProgress', handler);
+  },
   comfyWfSyncParams: (pluginId, opts) => ipcRenderer.invoke('comfy:wfSyncParams', { pluginId, ...(opts || {}) }),
   comfyWfObjectInfo: (pluginId) => ipcRenderer.invoke('comfy:wfObjectInfo', pluginId),
   comfyWfOpenInEditor: (pluginId, id) => ipcRenderer.invoke('comfy:wfOpenInEditor', { pluginId, id }),
@@ -1570,8 +1582,13 @@ contextBridge.exposeInMainWorld('api', {
     ipcRenderer.on('video:progress', fn);
     return () => ipcRenderer.removeListener('video:progress', fn);
   },
-  /* 断点续联：列出该账号最近的云端视频任务（目前只有 HappyWan），由用户挑一条接着轮询 */
+  /* 断点续联：列出该账号最近的云端视频任务（HappyWan / 可灵 AI MCP），由用户挑一条接着轮询 */
   videoListTasks: (p) => ipcRenderer.invoke('video:tasks', p || {}),
+  /* 可灵 AI 官方 MCP OAuth 2.1 状态 / 浏览器登录 / 取消 / 退出 */
+  klingMcpStatus: (p) => ipcRenderer.invoke('klingMcp:status', p || {}),
+  klingMcpLogin: (p) => ipcRenderer.invoke('klingMcp:login', p || {}),
+  klingMcpCancelLogin: (p) => ipcRenderer.invoke('klingMcp:cancelLogin', p || {}),
+  klingMcpLogout: (p) => ipcRenderer.invoke('klingMcp:logout', p || {}),
 
   /* 流式调用：回调接收 {type:'reasoning'|'delta'|'done'|'error', text?, error?}；
      done/error 后自动移除监听。返回 invoke 的 Promise（{ok}）。 */

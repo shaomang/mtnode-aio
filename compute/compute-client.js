@@ -308,9 +308,13 @@ function createComputeClient(opts) {
     if (!adapter) return { ok: false, error: "unsupported_model", message: "不支持的模型：" + modelId };
     const collected = adapter.collectInputFiles(rawParams);
     if (!collected.ok) return collected;
-    const preSan = adapter.sanitizeParams(rawParams, null, {
+    const rawPreSan = adapter.sanitizeParams(rawParams, null, {
       trustContext: String(req && req.target && req.target.mode) === "private" ? "private" : "public",
     });
+    const preSan =
+      typeof adapters.assertSanitizeContract === "function"
+        ? adapters.assertSanitizeContract(modelId, rawPreSan)
+        : rawPreSan;
     if (!preSan.ok) return preSan;
     const billing = adapter.resolveBilling(preSan.cleanParams, collected.files);
     const { serverBase, token } = requireAuth();
@@ -378,9 +382,13 @@ function createComputeClient(opts) {
     /* 1. 需求方前置校验与收集输入文件（对自定义工作流运行四级静态安全校验） */
     const collected = adapter.collectInputFiles(rawParams);
     if (!collected.ok) return collected;
-    const preSan = adapter.sanitizeParams(rawParams, null, {
+    const rawPreSan = adapter.sanitizeParams(rawParams, null, {
       trustContext: String(target.mode || "") === "private" ? "private" : "public",
     });
+    const preSan =
+      typeof adapters.assertSanitizeContract === "function"
+        ? adapters.assertSanitizeContract(modelId, rawPreSan)
+        : rawPreSan;
     if (!preSan.ok) return preSan;
     const billing = adapter.resolveBilling(preSan.cleanParams, collected.files);
 
@@ -1110,6 +1118,9 @@ function createComputeClient(opts) {
           : {},
         outMeta.kind === "audio"
           ? { durationSec: Number(outMeta.durationSec) || 0, mode: String(outMeta.mode || "") }
+          : {},
+        outMeta.kind === "image" && outMeta.width && outMeta.height
+          ? { width: Number(outMeta.width) || 0, height: Number(outMeta.height) || 0 }
           : {},
         outMeta.fps ? { fps: outMeta.fps, rtf: outMeta.rtf, chunks: outMeta.chunks, durationSec: outMeta.durationSec } : {},
       );

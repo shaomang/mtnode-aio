@@ -73,6 +73,12 @@ const KNOWN_PACK_HINTS = [
   [/^VHS_/i, "Kosinkadink/ComfyUI-VideoHelperSuite"],
   [/KJ$/i, "kijai/ComfyUI-KJNodes"],
   [/^RIFE\s*VFI$/i, "Fannovel16/ComfyUI-Frame-Interpolation"],
+  [/^easy\s+/i, "yolain/ComfyUI-Easy-Use"],
+  [/^MiniMaxH3AudioGuideFeather$/i, "wjc573/ComfyUI-MiniMax-H3-Audio-Guide-Feather"],
+  [/^MiniMaxH3MotionContext/i, "NikoDemon80/ComfyUI-H3-Motion-Context"],
+  [/^MiniMaxH3ContextTaperNoise$/i, "beijinren/ComfyUI-H3-Context-Noise"],
+  [/^PainterAudioCut$/i, "princepainter/Comfyui-audioLength"],
+  [/SemanticBridge.*T8|LoRACompatibilityLoaderT8/i, "T8mars/comfyui-minimax-h3-audio-T8"],
   [/^Impact/i, "ltdrdata/ComfyUI-Impact-Pack"],
   [/^ReActor/i, "Gourieff/comfyui-reactor-node"],
 ];
@@ -926,6 +932,11 @@ function customNodesDirSignature(customNodesDir) {
   }
 }
 
+function invalidateOfflineNodeScanCache(comfyDir) {
+  if (comfyDir) _offlineNodeScanCache.delete(comfyDir);
+  else _offlineNodeScanCache.clear();
+}
+
 function scanOfflineMissingClasses(comfyDir, uniqueClasses) {
   const classes = Array.from(uniqueClasses);
   if (!classes.length) return [];
@@ -1163,6 +1174,7 @@ module.exports = {
   listInstalledInputs,
   collectRepairEnv,
   inspectWorkflowDeps,
+  invalidateOfflineNodeScanCache,
   runCustomWorkflow,
   createComfyEditorController,
   makeComfyRunTag,

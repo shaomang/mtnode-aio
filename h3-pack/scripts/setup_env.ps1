@@ -348,6 +348,51 @@ Ensure-CustomNode -Name "ComfyUI-MiniMaxH3-TeaCache" -Url "https://github.com/Ic
 Ensure-CustomNode -Name "ComfyUI-KJNodes" -Url "https://github.com/kijai/ComfyUI-KJNodes.git"
 # 4K upscale / frame-interpolation post-processing: the RIFE VFI interpolation node (the rife model + RealESRGAN weights are fetched by download_models.ps1)
 Ensure-CustomNode -Name "ComfyUI-Frame-Interpolation" -Url "https://github.com/Fannovel16/ComfyUI-Frame-Interpolation.git"
+# Community Wuxian-V2 multi-segment loop + audio/motion context + semantic bridge + beat-locked MV nodes
+Ensure-CustomNode -Name "ComfyUI-Easy-Use" -Url "https://github.com/yolain/ComfyUI-Easy-Use.git"
+Ensure-CustomNode -Name "comfyui-minimax-h3-audio-T8" -Url "https://github.com/T8mars/comfyui-minimax-h3-audio-T8.git"
+# Guard _PiH3Extension in T8 __init__.py on ComfyUI builds lacking NonCausalViT3DDecoder, and ensure semantic_bridge dir exists
+$T8Init = Join-Path $ComfyRoot "custom_nodes\comfyui-minimax-h3-audio-T8\__init__.py"
+if (Test-Path -LiteralPath $T8Init) {
+    $t8Raw = Get-Content -LiteralPath $T8Init -Raw -Encoding UTF8
+    if ($t8Raw) {
+        $t8Patched = [regex]::Replace(
+            $t8Raw,
+            "class _PiH3Extension\(_AnyFlow2Extension\):\r?\n([ \t]+)async def get_node_list\(self\):\r?\n([ \t]+)from \.h3_t8\.nodes_pih3 import NODES\r?\n([ \t]+)return \[\*\(await super\(\)\.get_node_list\(\)\), \*NODES\]",
+            { param($m) "class _PiH3Extension(_AnyFlow2Extension):`n$($m.Groups[1].Value)async def get_node_list(self):`n$($m.Groups[2].Value)try:`n$($m.Groups[2].Value)    from .h3_t8.nodes_pih3 import NODES`n$($m.Groups[2].Value)except ImportError:`n$($m.Groups[2].Value)    return await super().get_node_list()`n$($m.Groups[2].Value)return [*(await super().get_node_list()), *NODES]" }
+        )
+        if ($t8Patched -ne $t8Raw) {
+            [System.IO.File]::WriteAllText($T8Init, $t8Patched, (New-Object System.Text.UTF8Encoding($false)))
+        }
+    }
+}
+$T8Legacy = Join-Path $ComfyRoot "custom_nodes\comfyui-minimax-h3-audio-T8\h3_t8\modular_sampling\legacy_pass_through_nodes.py"
+if (Test-Path -LiteralPath $T8Legacy) {
+    $lRaw = Get-Content -LiteralPath $T8Legacy -Raw -Encoding UTF8
+    $lOld = "schema.hidden = [io.Hidden.execution_list, io.Hidden.unique_id]"
+    $lNew = 'schema.hidden = [h for h in (getattr(io.Hidden, "execution_list", None), io.Hidden.unique_id) if h is not None]'
+    if ($lRaw -and $lRaw.Contains($lOld)) {
+        [System.IO.File]::WriteAllText($T8Legacy, $lRaw.Replace($lOld, $lNew), (New-Object System.Text.UTF8Encoding($false)))
+    }
+}
+$T8SbDir = Join-Path $ComfyRoot "models\semantic_bridge\t8_compat"
+if (-not (Test-Path -LiteralPath $T8SbDir)) {
+    New-Item -ItemType Directory -Path $T8SbDir -Force | Out-Null
+}
+Ensure-CustomNode -Name "ComfyUI-MiniMax-H3-Audio-Guide-Feather" -Url "https://github.com/wjc573/ComfyUI-MiniMax-H3-Audio-Guide-Feather.git"
+Ensure-CustomNode -Name "ComfyUI-H3-Motion-Context" -Url "https://github.com/NikoDemon80/ComfyUI-H3-Motion-Context.git"
+Ensure-CustomNode -Name "ComfyUI-H3-Context-Noise" -Url "https://github.com/beijinren/ComfyUI-H3-Context-Noise.git"
+Ensure-CustomNode -Name "Comfyui-audioLength" -Url "https://github.com/princepainter/Comfyui-audioLength.git"
+
+# Compatibility shim for ComfyUI installs predating built-in ConcatenateVideo
+$ConcatShimSrc = Join-Path $PSScriptRoot "mtnode_concat_video_shim.py"
+if (Test-Path -LiteralPath $ConcatShimSrc) {
+    $ConcatShimDir = Join-Path $ComfyRoot "custom_nodes\mtnode_concat_video_shim"
+    if (-not (Test-Path -LiteralPath $ConcatShimDir)) {
+        New-Item -ItemType Directory -Path $ConcatShimDir -Force | Out-Null
+    }
+    Copy-Item -LiteralPath $ConcatShimSrc -Destination (Join-Path $ConcatShimDir "__init__.py") -Force
+}
 
 # Idempotent: the newer ComfyUI MiniMaxH3ReferenceToVideo uses io.Autogrow nested refs while the plugin sends
 # flat keys, so execute needs **legacy_refs to fold flat keys, otherwise it throws comfy_execution_error.

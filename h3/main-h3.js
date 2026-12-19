@@ -39,6 +39,7 @@ const {
 } = require("../media-gen-global-lock.js");
 const h3wf = require("./h3-workflows.js");
 const h3Community = require("./h3-community-presets.js");
+const assetDl = require("../comfy/comfy-asset-downloader.js");
 /* 插件报错总线：失败出口统一上报主窗口（跨窗可见 + 一键自我修复），见 plugin-error-repair.js */
 const pluginErrors = require("../plugin-error-repair.js");
 /* 安装窗编排（主进程单例，见 plugins/main-install.js）：安装脚本的步骤行上报给它，
@@ -2166,6 +2167,92 @@ function comfyDir(installDir) {
   return nested;
 }
 
+/** Older ComfyUI installs lack built-in ConcatenateVideo; sync lightweight compat node before startup */
+function ensureConcatVideoCompatShim(comfy) {
+  if (!comfy || !fs.existsSync(comfy)) return;
+  const src = join(bundledPackRoot(), "scripts", "mtnode_concat_video_shim.py");
+  if (!fs.existsSync(src)) return;
+  const dstDir = join(comfy, "custom_nodes", "mtnode_concat_video_shim");
+  const dst = join(dstDir, "__init__.py");
+  const nextBuf = fs.readFileSync(src);
+  try {
+    if (fs.existsSync(dst)) {
+      const curBuf = fs.readFileSync(dst);
+      if (curBuf.equals(nextBuf)) return;
+    }
+  } catch {}
+  mk(dstDir);
+  fs.writeFileSync(dst, nextBuf);
+}
+
+/** Keep T8 plugin importable on ComfyUI builds without NonCausalViT3DDecoder and sync bundled bridge weights */
+function ensureT8PluginCompat(comfy) {
+  if (!comfy || !fs.existsSync(comfy)) return;
+  const t8Dir = join(comfy, "custom_nodes", "comfyui-minimax-h3-audio-T8");
+  if (!fs.existsSync(t8Dir)) return;
+  const initPath = join(t8Dir, "__init__.py");
+  try {
+    if (fs.existsSync(initPath)) {
+      const raw = fs.readFileSync(initPath, "utf8");
+      const next = raw.replace(
+        /class _PiH3Extension\(_AnyFlow2Extension\):\r?\n([ \t]+)async def get_node_list\(self\):\r?\n([ \t]+)from \.h3_t8\.nodes_pih3 import NODES\r?\n([ \t]+)return \[\*\(await super\(\)\.get_node_list\(\)\), \*NODES\]/,
+        (m, indentMethod, indentBody) => {
+          const eol = raw.includes("\r\n") ? "\r\n" : "\n";
+          const inner = indentBody + "    ";
+          return (
+            "class _PiH3Extension(_AnyFlow2Extension):" +
+            eol +
+            indentMethod +
+            "async def get_node_list(self):" +
+            eol +
+            indentBody +
+            "try:" +
+            eol +
+            inner +
+            "from .h3_t8.nodes_pih3 import NODES" +
+            eol +
+            indentBody +
+            "except ImportError:" +
+            eol +
+            inner +
+            "return await super().get_node_list()" +
+            eol +
+            indentBody +
+            "return [*(await super().get_node_list()), *NODES]"
+          );
+        },
+      );
+      if (next !== raw) fs.writeFileSync(initPath, next, "utf8");
+    }
+  } catch {}
+  try {
+    const legacyPath = join(t8Dir, "h3_t8", "modular_sampling", "legacy_pass_through_nodes.py");
+    if (fs.existsSync(legacyPath)) {
+      const lRaw = fs.readFileSync(legacyPath, "utf8");
+      const lNext = lRaw.replace(
+        "schema.hidden = [io.Hidden.execution_list, io.Hidden.unique_id]",
+        'schema.hidden = [h for h in (getattr(io.Hidden, "execution_list", None), io.Hidden.unique_id) if h is not None]',
+      );
+      if (lNext !== lRaw) fs.writeFileSync(legacyPath, lNext, "utf8");
+    }
+  } catch {}
+  try {
+    const srcBridgeDir = join(t8Dir, "models", "t8_compat");
+    const dstBridgeDir = join(comfy, "models", "semantic_bridge", "t8_compat");
+    if (fs.existsSync(srcBridgeDir)) {
+      for (const f of fs.readdirSync(srcBridgeDir)) {
+        if (!f.toLowerCase().endsWith(".safetensors")) continue;
+        const srcFile = join(srcBridgeDir, f);
+        const dstFile = join(dstBridgeDir, f);
+        if (!fs.existsSync(dstFile)) {
+          mk(dstBridgeDir);
+          fs.copyFileSync(srcFile, dstFile);
+        }
+      }
+    }
+  } catch {}
+}
+
 function modelExists(comfy, relParts) {
   const p = join(comfy, ...relParts);
   try {
@@ -3632,7 +3719,8 @@ function findListeningPid(listenPort) {
   });
 }
 
-async function stopBackend() {
+async function stopBackend(opts) {
+  const o = opts && typeof opts === "object" ? opts : {};
   backendStopSeq++;
   if (ramRecycleTimer) {
     clearTimeout(ramRecycleTimer);
@@ -3658,7 +3746,7 @@ async function stopBackend() {
   }
   clearPidMeta();
   saveConfig({ wantRunning: false });
-  clearLock();
+  if (!o.keepLock) clearLock();
   activeGenerate = null;
   clearWarmSlot("后端已停止");
   h3GraphCache.clear();
@@ -3903,6 +3991,10 @@ async function startBackend() {
   }
 
   const comfy = comfyDir(installDir);
+  try {
+    ensureConcatVideoCompatShim(comfy);
+    ensureT8PluginCompat(comfy);
+  } catch {}
   const pyExe = join(comfy, "venv", "Scripts", "python.exe");
   if (!fs.existsSync(pyExe)) {
     reportErr("no_venv", "H3 后端缺少 Python 环境（" + pyExe + "）", { phase: "start" });
@@ -4949,7 +5041,7 @@ async function postProcessVideo(params) {
     }
 
     const cfg = loadConfig();
-    const port = Number(ready.port) || Number(cfg.port) || DEFAULT_PORT;
+    let port = Number(ready.port) || Number(cfg.port) || DEFAULT_PORT;
     const comfy = comfyDir(cfg.installDir);
 
     /* 连续跑同一套后处理权重：先对齐显存（见 prepareModelSlot 头部）—— 同签名复用，
@@ -4958,7 +5050,9 @@ async function postProcessVideo(params) {
        上一份权重拒单。 */
     const postModelHint = String(((kind === "interp" ? req.interp : req.upscale) || {}).model || "");
     emitProgress({ phase: "post", nodeId, message: "正在对齐显存（同一档连续后处理会直接复用）…", pct: 4 });
-    const slot = await prepareModelSlot(port, "post:" + kind + ":" + postModelHint, label);
+    const slot = await prepareModelSlot(port, "post:" + kind + ":" + postModelHint, label, {
+      waitForFreeGb: vramPre.POST_MIN_FREE_GB,
+    });
 
     /* 显存预检（后处理门槛 12G，见 vram-preflight.js 头部口径）：显存不够时 ComfyUI 不报错、
        只会一直没进度。forceVram = 用户已明确点过「仍然执行」（只对本次这一跑生效）。 */
@@ -4966,7 +5060,12 @@ async function postProcessVideo(params) {
     if (slot.reused) {
       appendConsole("[vram] 同一套权重已在显存里 → 跳过本次显存预检（上一个同款任务已证明这张卡放得下）");
     } else {
-      const postVram = await vramPre.gate({ kind: "post", force: req.forceVram === true });
+      const checked = await ensureVramWithRecycle(port, {
+        kind: "post",
+        force: req.forceVram === true,
+      });
+      port = checked.port;
+      const postVram = checked.gate;
       if (!postVram.ok) {
         clearLock();
         appendConsole("[post] reject: 显存不足 —— " + postVram.message);
@@ -7088,20 +7187,114 @@ async function submitAndWaitComfy(port, clientId, promptGraph, nodeId, stage, op
   return collect ? { videoMeta, collected } : videoMeta;
 }
 
-/** 释放 ComfyUI 全部模型（阶段间调用，确保前一步的 H3/VAE 完全卸载）。 */
-async function comfyFreeModels(port) {
-  appendConsole("[post] freeing all models (POST /free)…");
-  try {
-    await httpJson("POST", `http://127.0.0.1:${port}/free`, { unload_models: true, free_memory: true }, 30000);
-    appendConsole("[post] models freed");
-  } catch (e) {
-    appendConsole("[post] /free warn: " + String((e && e.message) || e));
+function bestFreeGbFromReading(reading) {
+  const cards = reading && reading.ok && Array.isArray(reading.cards) ? reading.cards : [];
+  let best = null;
+  for (const c of cards) {
+    if (!c || c.freeMb == null) continue;
+    const fg = Number(c.freeMb) / 1024;
+    if (Number.isFinite(fg) && (best == null || fg > best)) best = fg;
   }
-  /* 卸载过就不再是「本轮常驻的那套权重」：下一次 prepareModelSlot 会重新释放并重新记签名 */
+  return best;
+}
+
+/** 释放 ComfyUI 全部模型并轮询 NVML 等待显存真正归还（POST /free 仅异步设标志，立即返回会导致下一单误判显存不足）。 */
+async function comfyFreeModels(port, opts) {
+  const o = opts && typeof opts === "object" ? opts : {};
+  const waitForFreeGb = Number(o.waitForFreeGb) > 0 ? Number(o.waitForFreeGb) : 0;
+  const maxWaitMs = Number(o.maxWaitMs) > 0 ? Number(o.maxWaitMs) : 15000;
+  const before = await vramPre.readVram();
+  const beforeFreeGb = bestFreeGbFromReading(before);
+
+  const sendFree = async () => {
+    try {
+      await httpJson("POST", `http://127.0.0.1:${port}/free`, { unload_models: true, free_memory: true }, 30000);
+      return true;
+    } catch (e) {
+      appendConsole("[post] /free warn: " + String((e && e.message) || e));
+      return false;
+    }
+  };
+
+  appendConsole("[post] freeing all models (POST /free)…");
+  await sendFree();
   clearWarmSlot("模型已释放");
   h3GraphCache.clear();
   comfyRuntime.clearPortCacheTracker(port);
-  await sleep(1500);
+
+  if (!before.ok || beforeFreeGb == null) {
+    await sleep(1500);
+    appendConsole("[post] models freed");
+    return;
+  }
+  if (waitForFreeGb > 0 && beforeFreeGb >= waitForFreeGb) {
+    await sleep(500);
+    appendConsole(`[post] models freed · 空闲 ${beforeFreeGb.toFixed(1)}G`);
+    return;
+  }
+
+  const t0 = Date.now();
+  let lastFreeGb = beforeFreeGb;
+  let prevSampleGb = beforeFreeGb;
+  let stableCount = 0;
+  let retried = false;
+  while (Date.now() - t0 < maxWaitMs) {
+    await sleep(500);
+    const r = await vramPre.readVram();
+    const curFreeGb = bestFreeGbFromReading(r);
+    if (curFreeGb == null) break;
+    lastFreeGb = curFreeGb;
+    if (waitForFreeGb > 0 && curFreeGb >= waitForFreeGb) {
+      appendConsole(`[post] models freed · 空闲 ${curFreeGb.toFixed(1)}G (耗时 ${Date.now() - t0}ms)`);
+      return;
+    }
+    const gainedGb = curFreeGb - beforeFreeGb;
+    if (!waitForFreeGb) {
+      if (Math.abs(curFreeGb - prevSampleGb) < 0.25) stableCount++;
+      else stableCount = 0;
+      if ((gainedGb >= 1.0 && stableCount >= 2) || (Date.now() - t0 >= 2500 && curFreeGb >= 14 && stableCount >= 2)) {
+        appendConsole(`[post] models freed · 空闲 ${curFreeGb.toFixed(1)}G (耗时 ${Date.now() - t0}ms)`);
+        return;
+      }
+    } else if (!retried && Date.now() - t0 >= 5000 && gainedGb < 0.5) {
+      retried = true;
+      appendConsole("[post] /free 后显存尚未明显回落，补发一次释放请求…");
+      await sendFree();
+    }
+    prevSampleGb = curFreeGb;
+  }
+  appendConsole(`[post] models freed · 空闲 ${lastFreeGb.toFixed(1)}G (耗时 ${Date.now() - t0}ms)`);
+}
+
+/** 显存预检 + 软释放未收回残留显存时自动重启一次 ComfyUI 再复检（连续切换不同工作流不误拒单） */
+async function ensureVramWithRecycle(port, opts) {
+  const o = opts && typeof opts === "object" ? opts : {};
+  const kind = o.kind === "post" ? "post" : "gen";
+  const force = o.force === true;
+  let gate = await vramPre.gate({ kind, force });
+  if (gate.ok || force) return { port, gate };
+  const alive = backendRunning() || (await probeComfy(port));
+  if (!alive) return { port, gate };
+  appendConsole(
+    "[vram] 软释放后显存仍不足（空闲 " +
+      (gate.judge && gate.judge.freeGb != null ? gate.judge.freeGb : "?") +
+      "G / 需 " +
+      (gate.judge && gate.judge.minFreeGb != null ? gate.judge.minFreeGb : "?") +
+      "G）→ 自动重启 ComfyUI 释放残留显存",
+  );
+  await stopBackend({ keepLock: true });
+  const minGb = kind === "post" ? vramPre.POST_MIN_FREE_GB : vramPre.GEN_MIN_FREE_GB;
+  const waitStart = Date.now();
+  while (Date.now() - waitStart < 8000) {
+    const fg = bestFreeGbFromReading(await vramPre.readVram());
+    if (fg != null && fg >= minGb) break;
+    await sleep(500);
+  }
+  const restarted = await ensureBackendReadyForJob();
+  if (!restarted || !restarted.ok) return { port, gate };
+  const nextPort = Number(restarted.port) || port;
+  const nextGate = await vramPre.gate({ kind, force });
+  return { port: nextPort, gate: nextGate };
 }
 
 /* ── 连续运行复用已加载权重（同一模型连跑不卸载 / 不重载） ─────────────────────
@@ -7150,7 +7343,7 @@ async function currentVramUsedMb() {
  *   · 否则先 /free 卸干净（换模型 / 首次 / 上一轮已释放），再记下新签名。
  * 每次调用都会让 warmSlot.seq +1 —— 调用方据此判断「本单到底动没动过显存里的权重」。
  */
-async function prepareModelSlot(port, sig, label) {
+async function prepareModelSlot(port, sig, label, opts) {
   const want = String(sig || "");
   const now = Date.now();
   if (want && warmSlot.sig === want && now - warmSlot.at < H3_WARM_IDLE_MS) {
@@ -7168,7 +7361,7 @@ async function prepareModelSlot(port, sig, label) {
   if (warmSlot.sig && warmSlot.sig !== want) {
     appendConsole("[vram] 任务模型已变化（" + warmSlot.sig + " → " + (want || "?") + "）→ 先释放旧权重");
   }
-  await comfyFreeModels(port);
+  await comfyFreeModels(port, opts);
   warmSlot = { sig: want, at: Date.now(), jobs: 0, baseUsedMb: null, seq: warmSlot.seq + 1 };
   return { reused: false };
 }
@@ -7375,7 +7568,7 @@ async function generateVideo(params) {
     }
 
     const cfg = loadConfig();
-    const port = Number(ready.port) || Number(cfg.port) || DEFAULT_PORT;
+    let port = Number(ready.port) || Number(cfg.port) || DEFAULT_PORT;
 
     const installDir = cfg.installDir;
     const comfy = comfyDir(installDir);
@@ -7401,6 +7594,7 @@ async function generateVideo(params) {
       port,
       customWfId ? "wf:" + customWfId : genSlotSig,
       customWfId ? "自建工作流" : "H3 生成（" + (sig.hasRef2va ? "R2V" : "FL2VA") + "）",
+      { waitForFreeGb: vramPre.GEN_MIN_FREE_GB },
     );
 
     /* 显存预检（提交前，生成 / 自建 14G 空闲）：不够就当场拒绝，不提交给 ComfyUI 去卡死。
@@ -7409,7 +7603,12 @@ async function generateVideo(params) {
     if (slot.reused) {
       appendConsole("[vram] 同一套权重已在显存里 → 跳过本次显存预检（上一个同款任务已证明这张卡放得下）");
     } else {
-      const genVram = await vramPre.gate({ kind: "gen", force: params.forceVram === true });
+      const checked = await ensureVramWithRecycle(port, {
+        kind: "gen",
+        force: params.forceVram === true,
+      });
+      port = checked.port;
+      const genVram = checked.gate;
       if (!genVram.ok) {
         clearLock();
         appendConsole("[job] reject: 显存不足 —— " + genVram.message);
@@ -7960,37 +8159,51 @@ function getComfyModelsDir(installDirOverride) {
   return dir ? path.join(dir, "models") : "";
 }
 
-/** 根据工作流 id / API 图附着额外依赖模型的本地安装状态 */
+/** 根据工作流 id / API 图附着额外依赖模型与已知自定义节点的本地安装状态 */
 function enrichWorkflowModelStatus(item, graph, installDirOverride) {
   const o = item && typeof item === "object" ? { ...item } : {};
   const preset = h3Community.getCommunityPreset(o.id);
+  const targetGraph = graph || o.graph || null;
   const explicit =
     Array.isArray(o.requiredModels) && o.requiredModels.length
       ? o.requiredModels
       : preset
         ? preset.requiredModels
         : [];
-  const specs = h3Community.resolveRequiredModelsForGraph(graph || o.graph || null, explicit);
-  if (!specs.length) {
-    o.modelsReady = true;
-    return o;
-  }
+  const specs = h3Community.resolveRequiredModelsForGraph(targetGraph, explicit);
+  const comfy = comfyDir(installDirOverride || loadConfig().installDir);
   const modelsDir = getComfyModelsDir(installDirOverride);
-  const chk = h3Community.inspectRequiredModels(
-    modelsDir,
-    specs.map((s) => s.key),
-  );
-  o.requiredModels = chk.items.map((it) => ({
-    key: it.key,
-    filename: it.filename,
-    subdir: it.subdir,
-    repo: it.repo,
-    sizeBytes: it.sizeBytes,
-    sizeLabel: it.sizeLabel,
-    description: it.description,
-    installed: it.installed,
-  }));
-  o.modelsReady = chk.ready;
+
+  if (specs.length) {
+    const chk = h3Community.inspectRequiredModels(
+      modelsDir,
+      specs.map((s) => s.key),
+    );
+    o.requiredModels = chk.items.map((it) => ({
+      key: it.key,
+      filename: it.filename,
+      subdir: it.subdir,
+      repo: it.repo,
+      sizeBytes: it.sizeBytes,
+      sizeLabel: it.sizeLabel,
+      description: it.description,
+      installed: it.installed,
+      partialBytes: Number(it.partialBytes) || 0,
+    }));
+    o.modelsReady = chk.ready;
+  } else {
+    o.modelsReady = true;
+  }
+
+  if (comfy && targetGraph) {
+    const nChk = assetDl.inspectRequiredNodePacks(comfy, targetGraph);
+    o.requiredNodes = nChk.items;
+    o.nodesReady = nChk.ready;
+  } else {
+    o.requiredNodes = [];
+    o.nodesReady = true;
+  }
+
   if (preset && !o.presetMeta) {
     o.presetMeta = {
       category: preset.category,
@@ -8001,8 +8214,8 @@ function enrichWorkflowModelStatus(item, graph, installDirOverride) {
   return o;
 }
 
-/** 按需检查并自动拉取社区工作流或副本所需的额外模型（LoRA 等） */
-async function ensureWorkflowModelsForIdOrGraph({ id, graph, nodeId, signal, installDir } = {}) {
+/** 按需检查并自动后台拉取社区工作流或副本所需的自定义节点包与额外模型（LoRA 等，支持进度 + 断点续传） */
+async function ensureWorkflowModelsForIdOrGraph({ id, graph, nodeId, signal, installDir, includeNodes = true } = {}) {
   const lib = workflowLibrary();
   const key = String(id || "").trim();
   const rec = key ? lib.get(key) : null;
@@ -8013,12 +8226,16 @@ async function ensureWorkflowModelsForIdOrGraph({ id, graph, nodeId, signal, ins
     (preset && preset.requiredModels) ||
     [];
   const specs = h3Community.resolveRequiredModelsForGraph(targetGraph, explicit);
-  if (!specs.length) {
-    return { ok: true, modelsReady: true, downloaded: [], skipped: [], items: [] };
+  const comfy = comfyDir(installDir || loadConfig().installDir);
+  const modelsDir = getComfyModelsDir(installDir);
+  const nodeChkPre = includeNodes !== false && comfy && targetGraph ? assetDl.inspectRequiredNodePacks(comfy, targetGraph) : { ready: true, items: [] };
+  const missingNodePacks = (nodeChkPre.items || []).filter((it) => !it.installed);
+
+  if (!specs.length && !missingNodePacks.length) {
+    return { ok: true, modelsReady: true, nodesReady: true, downloaded: [], skipped: [], items: [] };
   }
 
-  const modelsDir = getComfyModelsDir(installDir);
-  if (!modelsDir) {
+  if (specs.length && !modelsDir) {
     return {
       ok: false,
       error: "comfy_models_dir_missing",
@@ -8026,63 +8243,122 @@ async function ensureWorkflowModelsForIdOrGraph({ id, graph, nodeId, signal, ins
     };
   }
 
-  const pre = h3Community.inspectRequiredModels(
-    modelsDir,
-    specs.map((s) => s.key),
-  );
-  if (pre.ready) {
+  const pre = specs.length
+    ? h3Community.inspectRequiredModels(
+        modelsDir,
+        specs.map((s) => s.key),
+      )
+    : { ready: true, items: [] };
+  if (pre.ready && !missingNodePacks.length) {
     return {
       ok: true,
       modelsReady: true,
+      nodesReady: true,
       downloaded: [],
       skipped: pre.items.map((i) => i.filename),
       items: pre.items,
     };
   }
 
-  const missingNames = pre.items.filter((i) => !i.installed).map((i) => i.filename).join("、");
-  appendConsole(`[wf-models] 检测到缺失额外模型：${missingNames}，开始自动拉取…`);
+  const missingNames = [
+    ...missingNodePacks.map((i) => i.name),
+    ...pre.items.filter((i) => !i.installed).map((i) => i.filename),
+  ].join("、");
+  appendConsole(`[wf-models] 检测到缺失依赖：${missingNames}，开始后台断点续传拉取…`);
   if (nodeId) {
     emitProgress({
       phase: "generate",
       nodeId,
-      message: `正在拉取社区依赖模型：${missingNames}…`,
+      message: `正在拉取依赖：${missingNames}…`,
       pct: 7,
     });
   }
 
-  const dl = await h3Community.ensureModelsDownloaded({
-    comfyModelsDir: modelsDir,
-    models: specs.map((s) => s.key),
+  const taskKey = `${PLUGIN_ID}::wf::${key || (nodeId ? "node_" + nodeId : "graph")}`;
+  const totalCount = missingNodePacks.length + pre.items.filter((i) => !i.installed).length;
+  const label = (rec && rec.title) || (preset && preset.title) || key || "MiniMax-H3 工作流依赖";
+
+  return await comfyConsole.downloadMgr.runTask({
+    taskKey,
+    pluginId: PLUGIN_ID,
+    workflowId: key,
+    kind: missingNodePacks.length && !pre.items.some((i) => !i.installed) ? "node" : "model",
+    label,
+    total: totalCount || 1,
     signal,
-    onLog: (line) => appendConsole(line),
-    onProgress: (ev) => {
-      if (nodeId) {
-        const mbDone = (ev.receivedBytes / 1024 / 1024).toFixed(1);
-        const mbAll = ev.totalBytes > 0 ? (ev.totalBytes / 1024 / 1024).toFixed(1) : "?";
-        emitProgress({
-          phase: "generate",
-          nodeId,
-          message: `拉取额外模型 ${ev.filename}（${ev.provider} · ${mbDone}/${mbAll} MB · ${ev.pct}%）`,
-          pct: Math.min(20, 7 + Math.round((ev.pct / 100) * 12)),
+    executor: async ({ signal: taskSignal, reportProgress }) => {
+      if (missingNodePacks.length && comfy) {
+        const nodeRes = await assetDl.ensureCustomNodesDownloaded({
+          comfyDir: comfy,
+          packs: targetGraph,
+          signal: taskSignal,
+          onLog: (line) => appendConsole(line),
+          onProgress: (ev) => {
+            reportProgress({ ...ev, kind: "node" });
+            if (nodeId) {
+              const mbDone = (ev.receivedBytes / 1024 / 1024).toFixed(1);
+              const mbAll = ev.totalBytes > 0 ? (ev.totalBytes / 1024 / 1024).toFixed(1) : "?";
+              emitProgress({
+                phase: "generate",
+                nodeId,
+                message: `拉取节点包 ${ev.filename}（${ev.provider} · ${mbDone}/${mbAll} MB · ${ev.pct}%）`,
+                pct: Math.min(12, 7 + Math.round(((ev.pct || 0) / 100) * 5)),
+              });
+            }
+          },
+        });
+        try {
+          ensureConcatVideoCompatShim(comfy);
+          ensureT8PluginCompat(comfy);
+        } catch {}
+        comfyRuntime.invalidateOfflineNodeScanCache(comfy);
+        if (!nodeRes || !nodeRes.ok) {
+          return { ...(nodeRes || { ok: false, error: "node_download_failed" }), modelsReady: pre.ready, nodesReady: false };
+        }
+      }
+
+      let dl = { ok: true, downloaded: [], skipped: pre.items.map((i) => i.filename), items: pre.items };
+      if (specs.length && !pre.ready) {
+        dl = await h3Community.ensureModelsDownloaded({
+          comfyModelsDir: modelsDir,
+          models: specs.map((s) => s.key),
+          signal: taskSignal,
+          onLog: (line) => appendConsole(line),
+          onProgress: (ev) => {
+            reportProgress({ ...ev, kind: "model" });
+            if (nodeId) {
+              const mbDone = (ev.receivedBytes / 1024 / 1024).toFixed(1);
+              const mbAll = ev.totalBytes > 0 ? (ev.totalBytes / 1024 / 1024).toFixed(1) : "?";
+              emitProgress({
+                phase: "generate",
+                nodeId,
+                message: `拉取额外模型 ${ev.filename}（${ev.provider} · ${mbDone}/${mbAll} MB · ${ev.pct}%）`,
+                pct: Math.min(20, 7 + Math.round(((ev.pct || 0) / 100) * 12)),
+              });
+            }
+          },
         });
       }
-      try {
-        comfyConsole.broadcastEvent(PLUGIN_ID, "modelsProgress", {
-          workflowId: key,
-          ...ev,
-        });
-      } catch {}
+
+      if (dl.downloaded && dl.downloaded.length) {
+        _objectInfoCache = { port: 0, data: null, at: 0 };
+      }
+      if (dl.ok && key && typeof comfyConsole.broadcastToMain === "function") {
+        try {
+          comfyConsole.broadcastToMain("comfy:workflowUpdated", {
+            pluginId: PLUGIN_ID,
+            workflowId: key,
+            title: label,
+          });
+        } catch {}
+      }
+      return {
+        ...dl,
+        modelsReady: !!dl.ok,
+        nodesReady: true,
+      };
     },
   });
-
-  if (dl.downloaded && dl.downloaded.length) {
-    _objectInfoCache = { port: 0, data: null, at: 0 };
-  }
-  return {
-    ...dl,
-    modelsReady: !!dl.ok,
-  };
 }
 
 /** 内置模板清单：由随包代码现算（不读库里可能过期的副本），只读 */
@@ -8456,23 +8732,94 @@ async function runCustomWorkflow(ctx) {
           .join("；"),
     );
   }
-  /* 自建/社区工作流跑 1080p（>1MP）时自动调节 24G 分块护栏，避免 LowVRAM / FFN 峰值显存溢出 */
+  /* 舞蹈/MV 完整音乐母带分轨自裁剪：未接入 master_audio 时裁剪无用 PainterAudioCut 分支并回接原生音频链路 */
   {
-    const hasHighResH3 = Object.values(applied.graph || {}).some((n) => {
+    const g = applied.graph || {};
+    if (g["1599"] && g["1599"].class_type === "PainterAudioCut") {
+      const audNode = g["1586"];
+      const audVal = audNode && h3wf.isPlainObject(audNode.inputs) ? String(audNode.inputs.audio || "").trim() : "";
+      const hasMasterAudio = !!(audNode && audVal && !/^__optional_/i.test(audVal));
+      if (!hasMasterAudio) {
+        for (const node of Object.values(g)) {
+          if (!node || !h3wf.isPlainObject(node.inputs)) continue;
+          for (const [k, v] of Object.entries(node.inputs)) {
+            if (h3wf.isLink(v) && String(v[0]) === "1614" && Number(v[1]) === 0) {
+              node.inputs[k] = ["704", 0];
+            }
+          }
+        }
+        if (g["43"] && h3wf.isPlainObject(g["43"].inputs)) g["43"].inputs.audio = ["218", 0];
+        if (g["1247"] && h3wf.isPlainObject(g["1247"].inputs)) g["1247"].inputs.on_false = ["43", 1];
+        if (g["15"] && h3wf.isPlainObject(g["15"].inputs)) {
+          g["15"].inputs.initial_value3 = ["1254", 0];
+          delete g["15"].inputs.initial_value4;
+        }
+        if (g["14"] && h3wf.isPlainObject(g["14"].inputs)) {
+          delete g["14"].inputs.initial_value4;
+        }
+        for (const rmId of [
+          "1584",
+          "1586",
+          "1589",
+          "1595",
+          "1596",
+          "1597",
+          "1599",
+          "1604",
+          "1605",
+          "1606",
+          "1612",
+          "1614",
+          "1617",
+          "1618",
+        ]) {
+          delete g[rmId];
+        }
+        appendConsole("[wf] 舞蹈/MV 未接入音乐母带，已自动裁剪节拍切片分支并保持原生音画生成");
+      } else if (g["1584"] && h3wf.isPlainObject(g["1584"].inputs) && values.mv_audio_mode !== false) {
+        g["1584"].inputs.value = true;
+      }
+    }
+  }
+  /* 自建/社区工作流跑 720p/1080p（≥0.65MP）时自动调节 24G 分块护栏，避免 LowVRAM / FFN 峰值显存溢出 */
+  {
+    const gMap = applied.graph || {};
+    const resolvePx = (v) => {
+      if (h3wf.isLink(v)) {
+        const ref = gMap[String(v[0])];
+        if (ref && h3wf.isPlainObject(ref.inputs)) return Number(ref.inputs.value) || 0;
+        return 0;
+      }
+      return Number(v) || 0;
+    };
+    const hasHighResH3 = Object.values(gMap).some((n) => {
       if (!n || !h3wf.isPlainObject(n.inputs)) return false;
       if (!/MiniMaxH3(ImageToVideo|ReferenceToVideo)/i.test(String(n.class_type || ""))) return false;
-      const w = Number(n.inputs.width) || 0;
-      const h = Number(n.inputs.height) || 0;
-      return w * h > 1e6;
+      const w = resolvePx(n.inputs.width);
+      const h = resolvePx(n.inputs.height);
+      return w * h >= 0.65e6;
     });
     if (hasHighResH3) {
-      for (const n of Object.values(applied.graph || {})) {
+      for (const n of Object.values(gMap)) {
         if (!n || !h3wf.isPlainObject(n.inputs)) continue;
         if (n.class_type === "MiniMaxLowVRAMAttention") {
           n.inputs.head_chunks = Math.max(4, Number(n.inputs.head_chunks) || 2);
         } else if (n.class_type === "MiniMaxChunkFeedForward") {
           n.inputs.chunks = Math.max(2, Number(n.inputs.chunks) || 2);
         }
+      }
+    }
+    /* 双采 Sol-Attn 同步：用户在面板调 sparse_attn_*（主落点 1403）时，二采 #1404 同步对齐 */
+    if (
+      gMap["1403"] &&
+      gMap["1403"].class_type === "BlockSparseAttention" &&
+      h3wf.isPlainObject(gMap["1403"].inputs) &&
+      gMap["1404"] &&
+      gMap["1404"].class_type === "BlockSparseAttention" &&
+      h3wf.isPlainObject(gMap["1404"].inputs)
+    ) {
+      for (const sk of ["selection.tau", "start_percent", "extra_tokens", "min_tokens"]) {
+        if (gMap["1403"].inputs[sk] !== undefined) gMap["1404"].inputs[sk] = gMap["1403"].inputs[sk];
       }
     }
   }
@@ -8552,111 +8899,139 @@ async function runCustomWorkflow(ctx) {
         }
       }
     }
-    /* 2. 内置社区模板专有 UNET / CLIP 缺失回退 + 低空闲显存自动切换 16G W6A8 轻量模型（仅对 builtin:* 生效） */
-    if (String(wfId || "").startsWith("builtin:")) {
-      const hasR2v = Object.values(applied.graph || {}).some(
-        (n) => n && /MiniMaxH3ReferenceToVideo/i.test(String(n.class_type || "")),
-      );
+    const getSpecCombo = (clsName, fieldName) => {
+      const clsInfo = objectInfo && objectInfo[clsName];
+      const inp = clsInfo && clsInfo.input;
+      const spec = inp && ((inp.required && inp.required[fieldName]) || (inp.optional && inp.optional[fieldName]));
+      return comboOptionsOf(spec);
+    };
+    const getSpecComboOptions = (clsName, fieldName) => {
+      const combo = getSpecCombo(clsName, fieldName);
+      return combo && Array.isArray(combo.options) ? combo.options : [];
+    };
+    const matchOptionByBase = (options, rawName) => {
+      const clean = String(rawName || "").trim();
+      if (!clean || !Array.isArray(options) || !options.length) return "";
+      if (options.includes(clean)) return clean;
+      const wantBase = path.basename(clean.replace(/\\/g, "/")).toLowerCase();
+      if (!wantBase) return "";
+      return options.find((o) => path.basename(String(o || "").replace(/\\/g, "/")).toLowerCase() === wantBase) || "";
+    };
+
+    /* 2. 严格校验核心模型权重（禁止跨模型/降级替代；仅本机非沙箱 builtin 标准官方底座可按量化档选 w6a8 / int8_vae） */
+    {
+      const isBuiltinLocal = String(wfId || "").startsWith("builtin:") && params.sandboxMode !== true;
       const cfgTier = normalizeModelTier(loadConfig().optModelTier);
       const freeGb = Number(ctx.freeVramGb);
       const resolved = resolveInstalledModels(comfy, { modelTier: cfgTier, freeVramGb: freeGb });
       const preferLowVram =
-        cfgTier === "w6a8" || (cfgTier === "auto" && Number.isFinite(freeGb) && freeGb > 0 && freeGb < 20);
-      const unetSpec =
-        objectInfo.UNETLoader &&
-        objectInfo.UNETLoader.input &&
-        ((objectInfo.UNETLoader.input.required && objectInfo.UNETLoader.input.required.unet_name) ||
-          (objectInfo.UNETLoader.input.optional && objectInfo.UNETLoader.input.optional.unet_name));
-      const unetCombo = comboOptionsOf(unetSpec);
-      if (unetCombo && unetCombo.options.length) {
-        const prefList = [
-          hasR2v ? resolved.ref2va : resolved.fl2va,
-          hasR2v ? resolved.fl2va : resolved.ref2va,
-          MODELS.ref2va,
-          MODELS.fl2va,
-        ].filter(Boolean);
+        isBuiltinLocal &&
+        (cfgTier === "w6a8" || (cfgTier === "auto" && Number.isFinite(freeGb) && freeGb > 0 && freeGb < 20));
+      const missingCoreWeights = [];
+      const seenMissing = new Set();
+      const pushMissingWeight = (subdir, rawVal) => {
+        const fname = path.basename(String(rawVal || "").replace(/\\/g, "/")).trim() || String(rawVal || "").trim();
+        if (!fname) return;
+        const k = `${subdir}:${fname.toLowerCase()}`;
+        if (seenMissing.has(k)) return;
+        seenMissing.add(k);
+        missingCoreWeights.push({ subdir, filename: fname });
+      };
+
+      const unetCombo = getSpecCombo("UNETLoader", "unet_name");
+      if (unetCombo && Array.isArray(unetCombo.options)) {
         let warnedLowFree = false;
         for (const n of Object.values(applied.graph || {})) {
           if (!n || n.class_type !== "UNETLoader" || !h3wf.isPlainObject(n.inputs)) continue;
           const curUnet = String(n.inputs.unet_name || "").trim();
-          const w6Candidate = hasR2v ? MODELS_LOW_VRAM.ref2va : MODELS_LOW_VRAM.fl2va;
-          if (preferLowVram && w6Candidate && unetCombo.options.includes(w6Candidate)) {
-            if (curUnet !== w6Candidate) {
-              n.inputs.unet_name = w6Candidate;
-              appendConsole(
-                "[wf] 省显存档位/空闲显存不足 20G（" +
-                  (Number.isFinite(freeGb) ? freeGb.toFixed(1) + "G" : cfgTier) +
-                  "），已自动切换 16G 轻量 DiT：" +
-                  w6Candidate +
-                  "（14.9G，防 PCIe 权重换页）",
-              );
+          if (!curUnet) continue;
+          if (preferLowVram && (curUnet === MODELS.ref2va || curUnet === MODELS.fl2va)) {
+            const w6Candidate = curUnet === MODELS.ref2va ? MODELS_LOW_VRAM.ref2va : MODELS_LOW_VRAM.fl2va;
+            const w6Hit = w6Candidate ? matchOptionByBase(unetCombo.options, w6Candidate) : "";
+            if (w6Hit) {
+              if (curUnet !== w6Hit) {
+                n.inputs.unet_name = w6Hit;
+                appendConsole(
+                  "[wf] 省显存档位/空闲显存不足 20G（" +
+                    (Number.isFinite(freeGb) ? freeGb.toFixed(1) + "G" : cfgTier) +
+                    "），已自动切换 16G 轻量量化同源权重：" +
+                    w6Hit +
+                    "（14.9G，防 PCIe 权重换页）",
+                );
+              }
+              continue;
             }
+          }
+          const matchedUnet = matchOptionByBase(unetCombo.options, curUnet);
+          if (!matchedUnet) {
+            pushMissingWeight("diffusion_models", curUnet);
             continue;
           }
+          n.inputs.unet_name = matchedUnet;
           if (
-            curUnet &&
-            unetCombo.options.includes(curUnet) &&
             Number.isFinite(freeGb) &&
             freeGb > 0 &&
             freeGb < 20 &&
-            !/w6a8/i.test(curUnet) &&
+            !/w6a8/i.test(matchedUnet) &&
             !warnedLowFree
           ) {
             warnedLowFree = true;
             appendConsole(
               "[wf] 提示：当前空闲显存 " +
                 freeGb.toFixed(1) +
-                "G < 20G，运行 20G DiT 可能触发每步 PCIe 权重换页变慢；建议关闭占卡程序或在 H3 设置下载 16G 轻量权重（pruned_w6a8）",
+                "G < 20G，运行 20G DiT 可能触发每步 PCIe 权重换页变慢；建议关闭占卡程序或预留更多空闲显存",
             );
           }
-          if (curUnet && !unetCombo.options.includes(curUnet)) {
-            const fbUnet =
-              prefList.find((c) => unetCombo.options.includes(c)) ||
-              unetCombo.options.find((c) => /minimax[_-]?h3/i.test(c) && (hasR2v ? /ref2va|hybrid/i.test(c) : true)) ||
-              unetCombo.options.find((c) => /minimax[_-]?h3/i.test(c));
-            if (fbUnet) {
-              n.inputs.unet_name = fbUnet;
-              appendConsole("[wf] 社区模板权重 " + curUnet + " 未安装，已自动切换为本机已装权重 " + fbUnet);
-            }
-          }
         }
       }
-      const vaeSpec =
-        objectInfo.VAELoader &&
-        objectInfo.VAELoader.input &&
-        ((objectInfo.VAELoader.input.required && objectInfo.VAELoader.input.required.vae_name) ||
-          (objectInfo.VAELoader.input.optional && objectInfo.VAELoader.input.optional.vae_name));
-      const vaeCombo = comboOptionsOf(vaeSpec);
-      if (resolved.vaeVideoTier === "int8" && vaeCombo && vaeCombo.options.includes(MODELS_LOW_VRAM.vaeVideo)) {
+
+      const vaeCombo = getSpecCombo("VAELoader", "vae_name");
+      if (vaeCombo && Array.isArray(vaeCombo.options)) {
         for (const n of Object.values(applied.graph || {})) {
           if (!n || n.class_type !== "VAELoader" || !h3wf.isPlainObject(n.inputs)) continue;
-          if (String(n.inputs.vae_name || "").trim() === MODELS.vaeVideo) {
-            n.inputs.vae_name = MODELS_LOW_VRAM.vaeVideo;
-            appendConsole("[wf] 已自动使用轻量高速视频 VAE：" + MODELS_LOW_VRAM.vaeVideo);
+          const curVae = String(n.inputs.vae_name || "").trim();
+          if (!curVae) continue;
+          if (isBuiltinLocal && resolved.vaeVideoTier === "int8" && curVae === MODELS.vaeVideo) {
+            const int8VaeHit = matchOptionByBase(vaeCombo.options, MODELS_LOW_VRAM.vaeVideo);
+            if (int8VaeHit) {
+              n.inputs.vae_name = int8VaeHit;
+              appendConsole("[wf] 已自动使用同源轻量高速视频 VAE：" + int8VaeHit);
+              continue;
+            }
           }
+          const matchedVae = matchOptionByBase(vaeCombo.options, curVae);
+          if (!matchedVae) {
+            pushMissingWeight("vae", curVae);
+            continue;
+          }
+          n.inputs.vae_name = matchedVae;
         }
       }
-      const clipSpec =
-        objectInfo.CLIPLoader &&
-        objectInfo.CLIPLoader.input &&
-        ((objectInfo.CLIPLoader.input.required && objectInfo.CLIPLoader.input.required.clip_name) ||
-          (objectInfo.CLIPLoader.input.optional && objectInfo.CLIPLoader.input.optional.clip_name));
-      const clipCombo = comboOptionsOf(clipSpec);
-      if (clipCombo && clipCombo.options.length) {
+
+      const clipCombo = getSpecCombo("CLIPLoader", "clip_name");
+      if (clipCombo && Array.isArray(clipCombo.options)) {
         for (const n of Object.values(applied.graph || {})) {
           if (!n || n.class_type !== "CLIPLoader" || !h3wf.isPlainObject(n.inputs)) continue;
           const curClip = String(n.inputs.clip_name || "").trim();
-          if (curClip && !clipCombo.options.includes(curClip)) {
-            const fbClip =
-              (clipCombo.options.includes(MODELS.clip) ? MODELS.clip : "") ||
-              clipCombo.options.find((c) => /qwen3vl.*h3/i.test(c)) ||
-              clipCombo.options.find((c) => /qwen3vl/i.test(c));
-            if (fbClip) {
-              n.inputs.clip_name = fbClip;
-              appendConsole("[wf] 社区模板编码器 " + curClip + " 未安装，已自动切换为本机已装编码器 " + fbClip);
-            }
+          if (!curClip) continue;
+          const matchedClip = matchOptionByBase(clipCombo.options, curClip);
+          if (!matchedClip) {
+            pushMissingWeight("text_encoders", curClip);
+            continue;
           }
+          n.inputs.clip_name = matchedClip;
         }
+      }
+
+      if (missingCoreWeights.length) {
+        const desc = missingCoreWeights
+          .map((m) => `${m.filename} (ComfyUI/models/${m.subdir}/)`)
+          .join("、");
+        const msg =
+          `工作流缺少必需模型权重，已中止执行（禁止降级替代，以免生成结果偏离预期）：${desc}。` +
+          `请在工作流设置或算力分发面板点击「拉取依赖 / 补齐权重」自动下载，或手动将对应权重放入上述目录后重试。`;
+        appendConsole("[wf] " + msg);
+        throw new Error(msg);
       }
     }
     for (const [nid, n] of Object.entries(applied.graph || {})) {
@@ -8698,6 +9073,105 @@ async function runCustomWorkflow(ctx) {
         }
       }
     }
+
+    /* 可选 T8 语义桥接自愈：节点或权重未安装时自动旁路，不阻断社区预设与共享任务 */
+    {
+      const t8Models = getSpecComboOptions("MiniMaxH3SemanticBridgeConfigT8", "model_name");
+      const hasT8Nodes = !!(objectInfo.MiniMaxH3SemanticBridgeConfigT8 && objectInfo.MiniMaxH3SemanticBridgeApplyT8);
+      for (const nid of Object.keys(applied.graph || {})) {
+        const n = applied.graph[nid];
+        if (!n || n.class_type !== "MiniMaxH3SemanticBridgeApplyT8" || !h3wf.isPlainObject(n.inputs)) continue;
+        const cfgId = h3wf.isLink(n.inputs.semantic_bridge) ? String(n.inputs.semantic_bridge[0]) : "";
+        const cfgNode = cfgId ? applied.graph[cfgId] : null;
+        const rawModel =
+          cfgNode && h3wf.isPlainObject(cfgNode.inputs) ? String(cfgNode.inputs.model_name || "").trim() : "";
+        const matchedModel = hasT8Nodes ? matchOptionByBase(t8Models, rawModel) : "";
+        if (hasT8Nodes && matchedModel && cfgNode && h3wf.isPlainObject(cfgNode.inputs)) {
+          cfgNode.inputs.model_name = matchedModel;
+          continue;
+        }
+        const isOptionalT8 =
+          !!(n._meta && n._meta.mtnode_optional_t8) ||
+          !!(cfgNode && cfgNode._meta && cfgNode._meta.mtnode_optional_t8) ||
+          String(wfId || "").startsWith("builtin:");
+        if (isOptionalT8 && h3wf.isLink(n.inputs.conditioning)) {
+          const upstreamCond = n.inputs.conditioning.slice();
+          for (const [cid, cn] of Object.entries(applied.graph)) {
+            if (cid === nid || !cn || !h3wf.isPlainObject(cn.inputs)) continue;
+            for (const [k, v] of Object.entries(cn.inputs)) {
+              if (h3wf.isLink(v) && String(v[0]) === String(nid) && Number(v[1]) === 0) {
+                cn.inputs[k] = upstreamCond.slice();
+              }
+            }
+          }
+          delete applied.graph[nid];
+          if (cfgId && applied.graph[cfgId]) {
+            const stillUsed = Object.values(applied.graph).some(
+              (cn) =>
+                cn &&
+                h3wf.isPlainObject(cn.inputs) &&
+                Object.values(cn.inputs).some((v) => h3wf.isLink(v) && String(v[0]) === cfgId),
+            );
+            if (!stillUsed) delete applied.graph[cfgId];
+          }
+          appendConsole("[wf] 未安装可选 T8 语义桥接节点/权重，已自动跳过");
+        }
+      }
+    }
+
+    /* LoRA 路径自适应匹配（兼容子目录 / basename）+ 可选/回退 LoRA 无感降级 */
+    {
+      const stdLoraOpts = getSpecComboOptions("LoraLoaderModelOnly", "lora_name");
+      const t8AdvLoraOpts = getSpecComboOptions("MiniMaxH3LoRACompatibilityLoaderT8Advanced", "lora_name");
+      const hasT8Adv = !!objectInfo.MiniMaxH3LoRACompatibilityLoaderT8Advanced;
+      for (const nid of Object.keys(applied.graph || {})) {
+        const n = applied.graph[nid];
+        if (!n || !h3wf.isPlainObject(n.inputs)) continue;
+        if (n.class_type !== "LoraLoaderModelOnly" && n.class_type !== "MiniMaxH3LoRACompatibilityLoaderT8Advanced") {
+          continue;
+        }
+        const curName = String(n.inputs.lora_name || "").trim();
+        if (n.class_type === "MiniMaxH3LoRACompatibilityLoaderT8Advanced" && !hasT8Adv) {
+          const stdHit = matchOptionByBase(stdLoraOpts, curName);
+          if (stdHit) {
+            n.class_type = "LoraLoaderModelOnly";
+            n.inputs = {
+              model: n.inputs.model,
+              lora_name: stdHit,
+              strength_model: n.inputs.strength_model,
+            };
+            appendConsole("[wf] T8 高级 LoRA 节点未加载，已自动切换为标准 LoraLoaderModelOnly：" + stdHit);
+            continue;
+          }
+        } else {
+          const optsForNode = n.class_type === "MiniMaxH3LoRACompatibilityLoaderT8Advanced" ? t8AdvLoraOpts : stdLoraOpts;
+          const primaryHit = matchOptionByBase(optsForNode, curName);
+          if (primaryHit) {
+            n.inputs.lora_name = primaryHit;
+            continue;
+          }
+        }
+        const meta = n._meta && h3wf.isPlainObject(n._meta) ? n._meta : null;
+        const fbName = meta && meta.mtnode_fallback_lora ? String(meta.mtnode_fallback_lora).trim() : "";
+        const fbHit = fbName ? matchOptionByBase(stdLoraOpts, fbName) : "";
+        if (fbHit) {
+          n.class_type = "LoraLoaderModelOnly";
+          n.inputs = {
+            model: n.inputs.model,
+            lora_name: fbHit,
+            strength_model: n.inputs.strength_model,
+          };
+          appendConsole("[wf] 可选 LoRA " + curName + " 未安装，已自动回退到公开权重 " + fbHit);
+          continue;
+        }
+        if (meta && meta.mtnode_optional_lora === true) {
+          if (bypassSingleModelNode(applied.graph, nid)) {
+            appendConsole("[wf] 可选局部 LoRA " + curName + " 未安装，已自动跳过");
+          }
+        }
+      }
+    }
+
     const healed = healEmptyComboInputs(applied.graph, objectInfo);
     if (healed.fixed.length) {
       appendConsole("[wf] 空值下拉已按后端 schema 自愈 " + healed.fixed.length + " 处");
@@ -10259,21 +10733,64 @@ function registerH3Ipc(opts) {
           : [];
       let baseParams = existingParams;
       if (existingParams.length && defaultNorm.length) {
-        const seenSrc = new Set(
-          existingParams
-            .filter((p) => p && p.source && p.source.nodeId && p.source.field)
-            .map((p) => String(p.source.nodeId) + "|" + String(p.source.field)),
-        );
-        const seenKey = new Set(existingParams.filter((p) => p && p.key).map((p) => String(p.key)));
-        const extras = defaultNorm.filter((dp) => {
-          if (!dp || !dp.source || !dp.source.nodeId || !dp.source.field) return false;
-          const sk = String(dp.source.nodeId) + "|" + String(dp.source.field);
-          if (seenSrc.has(sk) || seenKey.has(String(dp.key))) return false;
-          seenSrc.add(sk);
-          seenKey.add(String(dp.key));
-          return true;
-        });
-        if (extras.length) baseParams = existingParams.concat(extras);
+        if (rec.readOnly) {
+          const defBySrc = new Map();
+          for (const dp of defaultNorm) {
+            if (dp && dp.source && dp.source.nodeId && dp.source.field) {
+              defBySrc.set(String(dp.source.nodeId) + "|" + String(dp.source.field), dp);
+            }
+          }
+          const upgraded = [];
+          const seenSrc = new Set();
+          const seenKey = new Set();
+          for (const ep of existingParams) {
+            if (!ep || !ep.source || !ep.source.nodeId || !ep.source.field) continue;
+            if (!h3wf.paramSourceExists(graph, ep)) continue;
+            const sk = String(ep.source.nodeId) + "|" + String(ep.source.field);
+            const dp = defBySrc.get(sk);
+            const nextP = dp
+              ? Object.assign({}, ep, {
+                  key: dp.key,
+                  label: dp.label,
+                  role: dp.role,
+                  type: dp.type,
+                  options: Array.isArray(dp.options) ? dp.options.slice() : ep.options,
+                  min: dp.min != null ? dp.min : ep.min,
+                  max: dp.max != null ? dp.max : ep.max,
+                  step: dp.step != null ? dp.step : ep.step,
+                  defaultValue: dp.defaultValue,
+                })
+              : Object.assign({}, ep);
+            seenSrc.add(sk);
+            if (nextP.key) seenKey.add(String(nextP.key));
+            upgraded.push(nextP);
+          }
+          for (const dp of defaultNorm) {
+            if (!dp || !dp.source || !dp.source.nodeId || !dp.source.field) continue;
+            const sk = String(dp.source.nodeId) + "|" + String(dp.source.field);
+            if (seenSrc.has(sk) || seenKey.has(String(dp.key))) continue;
+            seenSrc.add(sk);
+            if (dp.key) seenKey.add(String(dp.key));
+            upgraded.push(Object.assign({}, dp));
+          }
+          baseParams = upgraded;
+        } else {
+          const seenSrc = new Set(
+            existingParams
+              .filter((p) => p && p.source && p.source.nodeId && p.source.field)
+              .map((p) => String(p.source.nodeId) + "|" + String(p.source.field)),
+          );
+          const seenKey = new Set(existingParams.filter((p) => p && p.key).map((p) => String(p.key)));
+          const extras = defaultNorm.filter((dp) => {
+            if (!dp || !dp.source || !dp.source.nodeId || !dp.source.field) return false;
+            const sk = String(dp.source.nodeId) + "|" + String(dp.source.field);
+            if (seenSrc.has(sk) || seenKey.has(String(dp.key))) return false;
+            seenSrc.add(sk);
+            seenKey.add(String(dp.key));
+            return true;
+          });
+          if (extras.length) baseParams = existingParams.concat(extras);
+        }
       } else if (!existingParams.length) {
         baseParams = defaultNorm;
       }
@@ -10292,6 +10809,8 @@ function registerH3Ipc(opts) {
         notes: rec.notes || "",
         requiredModels: enriched.requiredModels || [],
         modelsReady: enriched.modelsReady !== false,
+        requiredNodes: enriched.requiredNodes || [],
+        nodesReady: enriched.nodesReady !== false,
         presetMeta: enriched.presetMeta || null,
         params: merged.params,
         added: merged.added,
@@ -10314,6 +10833,11 @@ function registerH3Ipc(opts) {
       return { ok: false, error: "model_download_failed", message: String((err && err.message) || err) };
     }
   });
+  ipcMain.handle("h3:wfModelsState", async () => ({
+    ok: true,
+    tasks: comfyConsole.downloadMgr.listTasks(PLUGIN_ID),
+  }));
+  ipcMain.handle("h3:wfCancelModels", async (_e, taskKey) => comfyConsole.downloadMgr.cancelTask(String(taskKey || "")));
   ipcMain.handle("h3:wfTemplateExport", async (e, mode) => {
     try {
       return await templateToWorkflow(String(mode || "fl2va"));

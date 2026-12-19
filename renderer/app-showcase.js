@@ -712,7 +712,13 @@
     if (!unsubProgress && window.api && window.api.showcaseOnTransferProgress) {
       unsubProgress = window.api.showcaseOnTransferProgress((ev) => {
         if (!ev || !ev.sha256) return;
-        activeFileProgress.set(ev.sha256, { got: ev.got || 0, total: ev.total || 0 });
+        activeFileProgress.set(ev.sha256, {
+          got: ev.got || 0,
+          total: ev.total || 0,
+          activePeers: Number(ev.activePeers) || 0,
+          speedBps: Number(ev.speedBps) || 0,
+          resumedBytes: Number(ev.resumedBytes) || 0,
+        });
         renderMediaStageOnly();
       });
     }
@@ -1534,13 +1540,33 @@
 
     if (cached && cached.pending) {
       const pct = prog && prog.total > 0 ? Math.min(100, Math.round((prog.got / prog.total) * 100)) : 0;
-      const msg = prog && prog.total > 0
-        ? T("正在通过 P2P 拉取高清产物… {pct}% ({got}/{tot})", { pct, got: fmtBytesLocal(prog.got), tot: fmtBytesLocal(prog.total) })
-        : T("正在搜索在线分享节点并建立 P2P 连接…");
+      let msg;
+      if (prog && prog.total > 0) {
+        const parts = [
+          T("正在通过 P2P 拉取高清产物… {pct}% ({got}/{tot})", {
+            pct,
+            got: fmtBytesLocal(prog.got),
+            tot: fmtBytesLocal(prog.total),
+          }),
+        ];
+        if (prog.activePeers > 1) parts.push(T("{n} 节点并行", { n: prog.activePeers }));
+        if (prog.speedBps > 0) parts.push(fmtBytesLocal(prog.speedBps) + "/s");
+        msg = parts.join(" · ");
+      } else {
+        msg = T("正在搜索在线分享节点并建立 P2P 连接…");
+      }
       bar.appendChild(el("span", "", msg));
     } else if (cached && !cached.ok) {
-      bar.appendChild(el("span", "", `⚠ ${cached.error || T("暂无在线种子")}`));
-      const retry = el("button", "mini primary", T("重试 P2P 拉取"));
+      const hasPartial = Number(cached.partialGot) > 0 && Number(cached.partialTotal) > 0;
+      const errPrefix = hasPartial
+        ? T("传输中断（已保存断点 {pct}%：{got}/{tot}）", {
+            pct: Math.min(99, Math.round((cached.partialGot / cached.partialTotal) * 100)),
+            got: fmtBytesLocal(cached.partialGot),
+            tot: fmtBytesLocal(cached.partialTotal),
+          })
+        : (cached.error || T("暂无在线种子"));
+      bar.appendChild(el("span", "", `⚠ ${errPrefix}`));
+      const retry = el("button", "mini primary", hasPartial ? T("继续断点续传") : T("重试 P2P 拉取"));
       retry.onclick = () => fetchFileViaP2p(primary, item.id);
       bar.appendChild(retry);
     } else {

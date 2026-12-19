@@ -6626,6 +6626,7 @@ const PROVIDER_TYPE_LABELS = [
   ["image_stability", "图像 · Stability AI（v2beta core）"],
   ["image_mj", "图像 · Midjourney（自定义接口）"],
   ["video_happywan", "视频 · 千问 HappyWan（DashScope 原生接口）"],
+  ["video_kling_mcp", "视频 · 可灵 AI（官方 MCP · OAuth 登录）"],
   ["video_magi2", "视频 · MAGI-2（Sand.ai 音视频生成）"],
   ["video_custom", "视频 · 自定义视频 API（异步 / 同步 JSON）"],
 ];
@@ -10571,7 +10572,7 @@ function nodeKindPurposeKey(node) {
     /* 节点类型名 = 图像生成（缺省标题见 NODE_DEFAULTS.proc_image）；
        括号里只留稳定的区分字段「云端服务商」，与本地图像节点区分 */
     proc_image: "图像生成（云端服务商）",
-    proc_video: "视频生成（云端服务商 · HappyWan / MAGI-2 / 自定义）",
+    proc_video: "视频生成（云端服务商 · HappyWan / 可灵 AI MCP / MAGI-2 / 自定义）",
     yue_gen: "YuE2（音乐生成 · 风格提示词 + 歌词 → 整曲 · 可编辑 ABC 谱面）",
     moss_music:
       "MOSS-Music 音乐理解（本地音乐理解 · 音频 / 视频 → 时间戳歌词 / 曲式与和弦 / 情绪标签 / 自由提问）",
@@ -24880,10 +24881,10 @@ function canvasCreateMenuGroups(pt) {
         /* 音频 / 视频生成：各自收进一个一级子菜单，成员按后端命名
            （菜单只显示括号前的短名，括号内为说明） */
         ctxSubmenu(I18n.t("视频生成"), "video_gen", "video", ctxDropVramHidden([
-          /* 云端视频生成（HappyWan / MAGI-2 / 自定义 API）：无本机显存门槛 */
+          /* 云端视频生成（HappyWan / 可灵 AI MCP / MAGI-2 / 自定义 API）：无本机显存门槛 */
           ctxKindItem(
             "proc_video",
-            I18n.t("视频生成（云端服务商 · HappyWan / MAGI-2）"),
+            I18n.t("视频生成（云端服务商 · HappyWan / 可灵 AI MCP / MAGI-2）"),
             () => addNode("proc_video", pt.x, pt.y),
           ),
           /* Minimax H3 本地视频生成：显存档不够（未装 + <16G）时由 ctxDropVramHidden 收掉；
@@ -39974,11 +39975,14 @@ function apiProvidersForKind(kind) {
       : kind === "proc_image" || kind === "image"
         ? "image"
         : "text";
-  /* 停用的服务商不进模型选择器（设置里仍可见、可编辑、可恢复） */
+  /* 停用的服务商不进模型选择器（设置里仍可见、可编辑、可恢复）；
+     视频节点仅列出 video_* 专属服务商，不列出大语言模型（text_openai）提供商。 */
   return list.filter(
     (p) =>
       !(typeof providerDisabled === "function" && providerDisabled(p)) &&
-      providerHasKind(S.config, p, want),
+      (want === "video"
+        ? String((p && p.type) || "").toLowerCase().startsWith("video_")
+        : providerHasKind(S.config, p, want)),
   );
 }
 
@@ -40003,6 +40007,9 @@ function apiProviderValid(providerId, kind) {
       : kind === "proc_image"
         ? "image"
         : "text";
+  if (want === "video") {
+    return String((p && p.type) || "").toLowerCase().startsWith("video_");
+  }
   return providerHasKind(S.config, p, want);
 }
 

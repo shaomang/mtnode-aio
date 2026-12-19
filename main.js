@@ -44,6 +44,7 @@ const fs = require("fs");
 const { StringDecoder } = require("string_decoder");
 const { launchDetached } = require("./main-exec-launch.js");
 const videoApi = require("./video-api.js");
+const klingMcpMod = require("./kling-mcp.js");
 /* 常驻托盘 + 关闭收托盘 + 任务完成系统通知（本次需求）：主进程侧状态都在这个小模块里，
    见 main-tray-notify.js 文件头。这里只做接线：close / window-all-closed / before-quit
    与托盘、通知 IPC 的挂点；渲染层只负责判定「什么时候该提醒」。 */
@@ -6033,6 +6034,13 @@ const authStore = createAuthStore({
   onWarn: (msg) => errLog("[auth] " + msg),
 });
 
+/* 可灵 AI 官方远程 MCP 客户端（OAuth 2.1 + AES-256-GCM 凭据加密存于 APP_DATA_ROOT） */
+const klingMcp = klingMcpMod.createKlingMcpClient({
+  dataDir: () => APP_DATA_ROOT,
+  openExternal: (u) => shell.openExternal(u),
+  onWarn: (msg) => errLog("[kling-mcp] " + msg),
+});
+
 function notifyAuthChanged() {
   const st = authStore.state();
   for (const w of BrowserWindow.getAllWindows()) {
@@ -8885,8 +8893,10 @@ function checkProvider(provider) {
      的 HAPPYWAN_CHANNELS）：用户不需要手填，所以这里不再拿「没填 Base URL」挡人；
      真连不上时由上游给出 401/404 这类可读的错，比一句「未配置接口地址」有用得多。 */
   const isHappywan = String(provider.type || "") === "video_happywan";
-  if (!isHappywan && !String(provider.baseUrl || "").trim())
+  const isKlingMcp = String(provider.type || "") === "video_kling_mcp";
+  if (!isHappywan && !isKlingMcp && !String(provider.baseUrl || "").trim())
     throw new Error(I18n.t("未配置接口地址（设置 · API/配置）"));
+  if (isKlingMcp) return;
   /* 中转服务（账号托管）：配置里只有占位串，真凭据是账号登录 token。
      余额耗尽（relay.blocked）在这里就给出可执行的错，别等上游回 402。 */
   if (String(provider.source || "") === RELAY_PROVIDER_SOURCE) {
@@ -9001,6 +9011,7 @@ async function apiCall({
       {
         assetsDirForWf: (id) => assetDir(id || "default"),
         apiKeyOf: providerAuthKey,
+        klingMcp,
         emitProgress: (d) => {
           try {
             if (mainWin && !mainWin.isDestroyed())
@@ -9204,7 +9215,7 @@ async function apiCall({
 async function validateApiKey(provider) {
   checkProvider(provider);
   if (videoApi.VIDEO_PROVIDER_TYPES.has(String(provider.type || ""))) {
-    return await videoApi.validateVideoProviderKey(provider, providerAuthKey(provider));
+    return await videoApi.validateVideoProviderKey(provider, providerAuthKey(provider), { klingMcp });
   }
   const base = String(provider.baseUrl).trim().replace(/\/+$/, "");
   const headers = {
@@ -9310,9 +9321,9 @@ function modelMetaRows(pool) {
    engines（两档都拿不到时再退回本地已配模型）。全程只读、不发起推理。 */
 async function listProviderModels(provider) {
   const p = provider || {};
-  if (p.type === "video_happywan" || p.type === "video_magi2") {
+  if (p.type === "video_happywan" || p.type === "video_magi2" || p.type === "video_kling_mcp") {
     const k = String(providerAuthKey(p) || "").trim();
-    const res = await videoApi.listVideoProviderModels(p, k);
+    const res = await videoApi.listVideoProviderModels(p, k, { klingMcp });
     if (res) return res;
   }
   const base = String(p.baseUrl || "").trim().replace(/\/+$/, "");
@@ -9481,11 +9492,47 @@ ipcMain.handle("api:call", async (e, spec) => {
 ipcMain.handle("video:tasks", async (e, p) => {
   try {
     const prov = (p && p.provider) || {};
-    if (String(prov.type || "") !== "video_happywan") {
-      return { ok: false, error: "断点续联目前只支持 HappyWan 服务商" };
+    const pType = String(prov.type || "");
+    if (pType === "video_kling_mcp") {
+      return await klingMcp.listKlingTasks(prov, p || {});
+    }
+    if (pType !== "video_happywan") {
+      return { ok: false, error: "断点续联目前只支持 HappyWan 与可灵 AI（MCP）服务商" };
     }
     checkProvider(prov);
     return await videoApi.listHappywanTasks(prov, providerAuthKey(prov), p || {});
+  } catch (err) {
+    return { ok: false, error: (err && err.message) || String(err) };
+  }
+});
+
+ipcMain.handle("klingMcp:status", async (_e, p) => {
+  try {
+    return await klingMcp.getStatus(p || {});
+  } catch (err) {
+    return { ok: false, error: (err && err.message) || String(err) };
+  }
+});
+
+ipcMain.handle("klingMcp:login", async (_e, p) => {
+  try {
+    return await klingMcp.login(p || {});
+  } catch (err) {
+    return { ok: false, error: (err && err.message) || String(err) };
+  }
+});
+
+ipcMain.handle("klingMcp:cancelLogin", async (_e, p) => {
+  try {
+    return klingMcp.cancelLogin(p || {});
+  } catch (err) {
+    return { ok: false, error: (err && err.message) || String(err) };
+  }
+});
+
+ipcMain.handle("klingMcp:logout", async (_e, p) => {
+  try {
+    return await klingMcp.logout(p || {});
   } catch (err) {
     return { ok: false, error: (err && err.message) || String(err) };
   }

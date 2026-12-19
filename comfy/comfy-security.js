@@ -144,6 +144,13 @@ const SAFE_COMFY_CLASSES = new Set([
   "MiniMaxH3ImageToVideo",
   "MiniMaxH3ReferenceToVideo",
   "MiniMaxH3SigmaShift",
+  "MiniMaxH3AddGuide",
+  "MiniMaxH3AudioGuideFeather",
+  "MiniMaxH3ContextTaperNoise",
+  "MiniMaxH3MotionContextTrim",
+  "MiniMaxH3SemanticBridgeConfigT8",
+  "MiniMaxH3SemanticBridgeApplyT8",
+  "MiniMaxH3LoRACompatibilityLoaderT8Advanced",
   "MiniMaxLowVRAMAttention",
   "MiniMaxChunkFeedForward",
   "EasyCache",
@@ -151,7 +158,18 @@ const SAFE_COMFY_CLASSES = new Set([
   "VRAM_Debug",
   "VAEDecodeAudio",
   "GetVideoComponents",
+  "ConcatenateVideo",
   "ImageFromBatch",
+  "EmptyImage",
+  "ColorTransfer",
+  "PainterAudioCut",
+  "DisableNoise",
+  "RegexExtract",
+  "StringFormat",
+  "easy forLoopStart",
+  "easy forLoopEnd",
+  "easy ifElse",
+  "easy convertAnything",
   "H3Loader",
   "H3Sampler",
   "ReferenceMultiLatent",
@@ -275,33 +293,54 @@ function looksLikePathTraversalStr(s) {
   return false;
 }
 
-/** 扫描图中全部权重文件引用，返回去重后的 basename（小写比较） */
-function extractRequiredWeights(graph) {
-  const weights = new Set();
-  if (!isPlainObject(graph)) return [];
+/** 提取图中权重依赖项（支持可选/回退 LoRA 与可选 T8 跳过） */
+function extractWeightRequirements(graph) {
+  const reqs = [];
+  const seen = new Set();
+  if (!isPlainObject(graph)) return reqs;
   for (const nid of Object.keys(graph)) {
     const node = graph[nid];
     if (!isPlainObject(node)) continue;
+    const meta = isPlainObject(node._meta) ? node._meta : null;
+    if (meta && meta.mtnode_optional_t8 === true) continue;
     const ct = String(node.class_type || "");
     const inputs = isPlainObject(node.inputs) ? node.inputs : {};
     if (!/(loader|checkpoint|vae|clip|lora|controlnet|unet|wav2vec|multitalk|h3)/i.test(ct)) {
       continue;
     }
+    const isOptLora = !!(meta && meta.mtnode_optional_lora === true);
+    const fbName = meta && meta.mtnode_fallback_lora ? path.basename(String(meta.mtnode_fallback_lora).trim()) : "";
+    if (isOptLora && !fbName) continue;
     for (const f of WEIGHT_LOADER_FIELDS) {
       const val = inputs[f];
       if (typeof val === "string" && val.trim() && !Array.isArray(val)) {
         const clean = val.trim();
         if (/\.(safetensors|ckpt|pt|pth|bin|gguf|sft|onnx)$/i.test(clean) || f !== "model") {
-          weights.add(path.basename(clean));
+          const primary = path.basename(clean.replace(/\\/g, "/"));
+          const key = `${primary.toLowerCase()}|${fbName.toLowerCase()}`;
+          if (!seen.has(key)) {
+            seen.add(key);
+            reqs.push({ primary, fallback: fbName, optional: isOptLora });
+          }
         }
       }
     }
   }
-  return Array.from(weights);
+  return reqs;
+}
+
+/** 扫描图中全部必需权重文件引用，返回去重后的 basename（纯可选 LoRA/T8 自动豁免，带回退的可选 LoRA 优先报回退公开权重） */
+function extractRequiredWeights(graph) {
+  const out = new Set();
+  for (const r of extractWeightRequirements(graph)) {
+    const pick = r.optional && r.fallback ? r.fallback : r.primary;
+    if (pick) out.add(pick);
+  }
+  return Array.from(out);
 }
 
 /** DAG 校验 + 节点数上限检查 + 循环依赖检测 */
-function checkDagAndSize(graph, maxNodes = 80) {
+function checkDagAndSize(graph, maxNodes = 180) {
   if (!isPlainObject(graph)) {
     return { ok: false, error: "INVALID_WORKFLOW_GRAPH", message: "工作流图必须是有效的 API 对象" };
   }
@@ -365,6 +404,67 @@ function checkDagAndSize(graph, maxNodes = 80) {
   return { ok: true, nodeCount: nodeIds.length };
 }
 
+function parseWuxianSegmentsDuration(evalGraph, lim) {
+  let hasForLoop = false;
+  let promptVal = "";
+  let startSeg = 1;
+  let endSeg = 0;
+  let defaultSec = 10;
+  for (const nid of Object.keys(evalGraph)) {
+    const node = evalGraph[nid];
+    if (!isPlainObject(node)) continue;
+    const ct = String(node.class_type || "");
+    const inputs = isPlainObject(node.inputs) ? node.inputs : {};
+    if (/^easy forLoopStart$/i.test(ct)) hasForLoop = true;
+    else if (nid === "1" && /^PrimitiveStringMultiline$/i.test(ct) && typeof inputs.value === "string") promptVal = inputs.value;
+    else if (nid === "11" && /^PrimitiveInt$/i.test(ct) && Number.isFinite(Number(inputs.value))) startSeg = Math.max(1, Math.round(Number(inputs.value)));
+    else if (nid === "10" && /^PrimitiveInt$/i.test(ct) && Number.isFinite(Number(inputs.value))) endSeg = Math.max(0, Math.round(Number(inputs.value)));
+    else if (nid === "132" && /^PrimitiveFloat$/i.test(ct) && Number(inputs.value) > 0) defaultSec = Number(inputs.value);
+  }
+  if (!hasForLoop) return null;
+  const text = typeof lim.promptText === "string" ? lim.promptText : promptVal;
+  const rawSegs = text.includes("===")
+    ? text.split("===").map((s) => s.trim()).filter(Boolean)
+    : [text.trim()];
+  const nonEmpty = rawSegs.length ? rawSegs : [""];
+  const hasTotalSplit =
+    isPlainObject(evalGraph["1320"]) &&
+    /^ComfyMathExpression$/i.test(String(evalGraph["1320"].class_type || ""));
+  let active = [];
+  let fallbackPerSeg = defaultSec;
+  if (hasTotalSplit) {
+    let segCount = 1;
+    if (endSeg > 0) {
+      const effEnd = Math.min(nonEmpty.length, endSeg);
+      segCount = Math.max(1, effEnd - startSeg + 1);
+    } else {
+      const autoTotal = Math.max(nonEmpty.length, Math.ceil(defaultSec / 15));
+      segCount = Math.max(1, autoTotal - startSeg + 1);
+    }
+    fallbackPerSeg = defaultSec / segCount;
+    for (let i = 0; i < segCount; i++) {
+      const idx = Math.min(Math.max(0, startSeg - 1) + i, nonEmpty.length - 1);
+      active.push(nonEmpty[idx] || "");
+    }
+  } else {
+    const effEnd = endSeg > 0 ? Math.min(nonEmpty.length, endSeg) : nonEmpty.length;
+    const sliced = nonEmpty.slice(Math.max(0, startSeg - 1), Math.max(startSeg, effEnd));
+    active = sliced.length ? sliced : [nonEmpty[0] || ""];
+  }
+  const segSecs = active.map((seg) => {
+    const m = /^[\s\ufeff]*&\s*([0-9]+(?:\.[0-9]+)?)\s*&/.exec(String(seg || ""));
+    const s = m ? Number(m[1]) : fallbackPerSeg;
+    return Number.isFinite(s) && s > 0 ? s : fallbackPerSeg;
+  });
+  const totalDurationSec = Math.round(segSecs.reduce((a, b) => a + b, 0) * 10) / 10;
+  const maxSegSec = segSecs.reduce((a, b) => Math.max(a, b), 0);
+  return {
+    segmentCount: active.length,
+    durationSec: totalDurationSec,
+    maxSegSec,
+  };
+}
+
 /** 静态计算预算与防 DoS 护栏 */
 function estimateGraphBudget(graph, limits) {
   const lim = Object.assign(
@@ -375,10 +475,13 @@ function estimateGraphBudget(graph, limits) {
       maxBatch: 8,
       maxFrames: 360,
       maxSamplers: 6,
+      maxSegments: 8,
+      maxTotalDurationSec: 60,
     },
     limits || {},
   );
-  if (!isPlainObject(graph)) {
+  const evalGraph = isPlainObject(lim.effectiveGraph) ? lim.effectiveGraph : graph;
+  if (!isPlainObject(evalGraph)) {
     return { ok: false, error: "INVALID_WORKFLOW_GRAPH", message: "无效图对象" };
   }
   let maxWidth = 0;
@@ -394,8 +497,8 @@ function estimateGraphBudget(graph, limits) {
   let hasFlux3Node = mid === "flux3-klein-local";
   let hasMossImageNode = mid === "moss-image-local";
 
-  for (const nid of Object.keys(graph)) {
-    const node = graph[nid];
+  for (const nid of Object.keys(evalGraph)) {
+    const node = evalGraph[nid];
     if (!isPlainObject(node)) continue;
     const ct = String(node.class_type || "");
     if (/(MiniMaxH3|H3Loader|H3Sampler|EmptyMiniMaxH3)/i.test(ct)) hasH3Node = true;
@@ -481,8 +584,21 @@ function estimateGraphBudget(graph, limits) {
       }
     }
 
-    const w = Number(inputs.width);
-    if (Number.isFinite(w) && !Array.isArray(inputs.width)) {
+    const resolveScalarNum = (val) => {
+      if (Array.isArray(val) && val.length >= 1) {
+        const ref = evalGraph[String(val[0])];
+        if (ref && /^(PrimitiveInt|PrimitiveFloat|INTConstant|FloatConstant)$/i.test(String(ref.class_type || "")) && ref.inputs) {
+          const n = Number(ref.inputs.value);
+          return Number.isFinite(n) ? n : NaN;
+        }
+        return NaN;
+      }
+      const n = Number(val);
+      return Number.isFinite(n) ? n : NaN;
+    };
+
+    const w = resolveScalarNum(inputs.width);
+    if (Number.isFinite(w)) {
       if (w <= 0 || w > lim.maxWidth) {
         return {
           ok: false,
@@ -493,8 +609,8 @@ function estimateGraphBudget(graph, limits) {
       if (w > maxWidth) maxWidth = w;
     }
 
-    const h = Number(inputs.height);
-    if (Number.isFinite(h) && !Array.isArray(inputs.height)) {
+    const h = resolveScalarNum(inputs.height);
+    if (Number.isFinite(h)) {
       if (h <= 0 || h > lim.maxHeight) {
         return {
           ok: false,
@@ -518,6 +634,7 @@ function estimateGraphBudget(graph, limits) {
     }
 
     for (const ff of ["length", "frame_load_cap", "num_frames"]) {
+      if (ff === "length" && /^ImageFromBatch$/i.test(ct)) continue;
       const f = Number(inputs[ff]);
       if (Number.isFinite(f) && !Array.isArray(inputs[ff])) {
         if (f <= 0 || f > lim.maxFrames) {
@@ -538,6 +655,29 @@ function estimateGraphBudget(graph, limits) {
       error: "BUDGET_EXCEEDED",
       message: `采样器节点数量（${totalSamplers}）超过上限（${lim.maxSamplers}）`,
     };
+  }
+
+  const loopMeta = parseWuxianSegmentsDuration(evalGraph, lim);
+  const segmentCount = loopMeta ? loopMeta.segmentCount : 1;
+  const durationSec = loopMeta ? loopMeta.durationSec : 0;
+  if (loopMeta) {
+    if (loopMeta.segmentCount > lim.maxSegments) {
+      return {
+        ok: false,
+        error: "BUDGET_EXCEEDED",
+        message: `多段循环段落数（${loopMeta.segmentCount}）超过远端算力安全上限（${lim.maxSegments} 段）`,
+      };
+    }
+    if (loopMeta.durationSec > lim.maxTotalDurationSec) {
+      return {
+        ok: false,
+        error: "BUDGET_EXCEEDED",
+        message: `多段循环总时长（${loopMeta.durationSec} 秒）超过远端算力安全上限（${lim.maxTotalDurationSec} 秒）`,
+      };
+    }
+    const maxSegFrames = Math.round(loopMeta.maxSegSec * 24) + 27;
+    if (maxSegFrames > maxFrames) maxFrames = maxSegFrames;
+    if (segmentCount > 1) totalSteps = totalSteps * segmentCount;
   }
 
   const maxPixels = (maxWidth || 1024) * (maxHeight || 1024);
@@ -601,7 +741,10 @@ function estimateGraphBudget(graph, limits) {
 
   const pixelFactor = Math.max(1, maxPixels / (1024 * 1024));
   const stepUnits = Math.max(1, Math.round((totalSteps || 20) / 10));
-  const units = Math.max(1, Math.round(stepUnits * pixelFactor * maxBatch * Math.max(1, maxFrames / 24)));
+  const units = Math.max(
+    1,
+    Math.round(stepUnits * pixelFactor * maxBatch * Math.max(1, (durationSec || maxFrames / 24))),
+  );
 
   return {
     ok: true,
@@ -613,16 +756,29 @@ function estimateGraphBudget(graph, limits) {
     totalSamplers,
     maxBatch,
     maxFrames,
+    segmentCount,
+    durationSec,
   };
 }
 
-/** 检查提供方权重集合（不区分大小写对比文件名） */
+/** 检查提供方权重集合（严格按文件名精确对比、不区分大小写，仅显式 optional+fallback 任一匹配，不做底座跨模型降级替代） */
 function checkProviderWeights(requiredWeights, installedWeights) {
   if (!Array.isArray(installedWeights) || !requiredWeights.length) {
     return { ok: true, missing: [] };
   }
-  const have = new Set(installedWeights.map((w) => path.basename(String(w || "")).trim().toLowerCase()));
-  const missing = requiredWeights.filter((w) => !have.has(path.basename(String(w || "")).trim().toLowerCase()));
+  const have = new Set(installedWeights.map((w) => path.basename(String(w || "").replace(/\\/g, "/")).trim().toLowerCase()));
+  const missing = [];
+  for (const item of requiredWeights) {
+    if (isPlainObject(item)) {
+      const pBase = path.basename(String(item.primary || "").replace(/\\/g, "/")).trim().toLowerCase();
+      const fbBase = item.fallback ? path.basename(String(item.fallback).replace(/\\/g, "/")).trim().toLowerCase() : "";
+      if ((pBase && have.has(pBase)) || (fbBase && have.has(fbBase))) continue;
+      missing.push(fbBase || item.primary);
+    } else {
+      const base = path.basename(String(item || "").replace(/\\/g, "/")).trim().toLowerCase();
+      if (base && !have.has(base)) missing.push(String(item));
+    }
+  }
   if (missing.length) {
     return {
       ok: false,
@@ -672,7 +828,7 @@ function verifyCustomGraphSecurity(graph, opts) {
     .slice(0, 32) || "job";
 
   // 1. DAG & size check
-  const dag = checkDagAndSize(graph, Number(o.maxNodes) || 80);
+  const dag = checkDagAndSize(graph, Number(o.maxNodes) || 180);
   if (!dag.ok) return dag;
 
   // 2. Budget guard
@@ -750,6 +906,7 @@ function verifyCustomGraphSecurity(graph, opts) {
   }
 
   const graphHash = canonicalGraphHash(graph);
+  const weightReqs = extractWeightRequirements(graph);
   const requiredWeights = extractRequiredWeights(graph);
 
   // 4. L2 signed verification (takes precedence whenever signature is supplied)
@@ -769,7 +926,7 @@ function verifyCustomGraphSecurity(graph, opts) {
         message: "工作流 Ed25519 签名无效或工作流内容已被篡改",
       };
     }
-    const wChk = checkProviderWeights(requiredWeights, o.installedWeights);
+    const wChk = checkProviderWeights(weightReqs, o.installedWeights);
     if (!wChk.ok) return wChk;
     return {
       ok: true,
@@ -790,7 +947,7 @@ function verifyCustomGraphSecurity(graph, opts) {
         message: "算力提供方当前未开启 L1 自定义安全算子图",
       };
     }
-    const wChk = checkProviderWeights(requiredWeights, o.installedWeights);
+    const wChk = checkProviderWeights(weightReqs, o.installedWeights);
     if (!wChk.ok) return wChk;
     return {
       ok: true,
@@ -831,7 +988,7 @@ function verifyCustomGraphSecurity(graph, opts) {
       };
     }
   }
-  const wChk = checkProviderWeights(requiredWeights, o.installedWeights);
+  const wChk = checkProviderWeights(weightReqs, o.installedWeights);
   if (!wChk.ok) return wChk;
 
   return {
@@ -848,7 +1005,9 @@ module.exports = {
   SAFE_COMFY_CLASSES,
   DANGEROUS_CLASS_RE,
   canonicalGraphHash,
+  extractWeightRequirements,
   extractRequiredWeights,
+  checkProviderWeights,
   checkDagAndSize,
   estimateGraphBudget,
   verifyCustomGraphSecurity,

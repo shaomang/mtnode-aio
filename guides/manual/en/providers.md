@@ -48,9 +48,8 @@ If you want overseas models or GPT image generation through a third-party OpenAI
 
 ## Optional settings (leave blank for defaults)
 
-Open any provider card for four optional controls:
+Open any provider card for optional controls:
 
-- **Model allowlist / denylist**: Narrow a long model list using `*` and `?` wildcards (for example `deepseek-*` in allowlist, or `gpt-image-*` in denylist). Excluded models stay visible in Settings with an out-of-policy badge but are hidden from pickers.
 - **Disable provider**: Temporarily hide a provider from all model pickers without deleting its key or config. Existing canvas nodes bound to it keep working.
 - **Vision (image input)**: Works out of the box with no toggle needed. If a model doesn't accept images, MTNode reports the error clearly so you can switch to a vision-capable model (such as DeepSeek's default model).
 - **Timeouts (ms)**: Connect, first-byte, and chunk idle timeouts default to 300000 ms (5 minutes). Leave empty unless you hit slow networks.

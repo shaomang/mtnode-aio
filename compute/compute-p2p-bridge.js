@@ -11,9 +11,9 @@
   const bridge = window.computeP2pBridge;
   if (!bridge) return;
 
-  const peers = new Map(); // sessionId -> { pc, dc, role, remoteSet, pendingIce }
+  const peers = new Map(); // sessionId -> { pc, dc, role, remoteSet, pendingIce, sendQueue, backpressured }
   const cmdQueues = new Map(); // sessionId -> Promise chain（串行执行同会话命令，防 setRemote 抢在 createPeer 之前）
-  const HIGH_WATER = 4 * 1024 * 1024;
+  const HIGH_WATER = 2 * 1024 * 1024;
   const LOW_WATER = 512 * 1024;
   const DEFAULT_ICE = [
     {
@@ -31,20 +31,56 @@
     bridge.send(event, payload);
   }
 
-  function wireChannel(sessionId, dc) {
+  function flushSendQueue(sessionId, entry) {
+    if (!entry || !entry.dc || entry.dc.readyState !== "open") return;
+    while (entry.sendQueue.length > 0) {
+      if (entry.dc.bufferedAmount >= HIGH_WATER) {
+        if (!entry.backpressured) {
+          entry.backpressured = true;
+          emit("dc_backpressure", { sessionId, bufferedAmount: entry.dc.bufferedAmount });
+        }
+        return;
+      }
+      const item = entry.sendQueue.shift();
+      try {
+        if (item.text != null) {
+          entry.dc.send(String(item.text));
+        } else if (item.data) {
+          entry.dc.send(item.data);
+        }
+      } catch (err) {
+        entry.sendQueue.length = 0;
+        emit("dc_error", { sessionId, message: String((err && err.message) || "dc_send_failed") });
+        return;
+      }
+    }
+    if (entry.backpressured && entry.dc.bufferedAmount <= LOW_WATER) {
+      entry.backpressured = false;
+      emit("dc_drain", { sessionId, bufferedAmount: entry.dc.bufferedAmount });
+    }
+  }
+
+  function wireChannel(sessionId, dc, entry) {
     dc.binaryType = "arraybuffer";
     dc.bufferedAmountLowThreshold = LOW_WATER;
 
     dc.onopen = () => {
+      flushSendQueue(sessionId, entry);
       emit("dc_open", { sessionId });
     };
     dc.onclose = () => {
+      if (entry) entry.sendQueue.length = 0;
       emit("dc_close", { sessionId });
     };
     dc.onerror = (err) => {
+      if (entry) entry.sendQueue.length = 0;
       emit("dc_error", { sessionId, message: String((err && err.message) || "dc_error") });
     };
     dc.onbufferedamountlow = () => {
+      if (entry) {
+        entry.backpressured = false;
+        flushSendQueue(sessionId, entry);
+      }
       emit("dc_drain", { sessionId, bufferedAmount: dc.bufferedAmount });
     };
     dc.onmessage = (ev) => {
@@ -65,7 +101,7 @@
       iceServers: Array.isArray(iceServers) && iceServers.length ? iceServers : DEFAULT_ICE,
       iceCandidatePoolSize: 4,
     });
-    const entry = { pc, dc: null, role, remoteSet: false, pendingIce: [] };
+    const entry = { pc, dc: null, role, remoteSet: false, pendingIce: [], sendQueue: [], backpressured: false };
     peers.set(sessionId, entry);
 
     pc.onicecandidate = (ev) => {
@@ -83,14 +119,14 @@
     if (role === "offerer") {
       const dc = pc.createDataChannel("mtnode-compute", { ordered: true });
       entry.dc = dc;
-      wireChannel(sessionId, dc);
+      wireChannel(sessionId, dc, entry);
       const offer = await pc.createOffer();
       await pc.setLocalDescription(offer);
       emit("sdp", { sessionId, signalKind: "offer", sdp: pc.localDescription.toJSON() });
     } else {
       pc.ondatachannel = (ev) => {
         entry.dc = ev.channel;
-        wireChannel(sessionId, ev.channel);
+        wireChannel(sessionId, ev.channel, entry);
       };
     }
   }
@@ -138,19 +174,18 @@
       return;
     }
     if (text != null) {
-      entry.dc.send(String(text));
+      entry.sendQueue.push({ text: String(text) });
     } else if (data) {
       const u8 = data instanceof Uint8Array ? data : new Uint8Array(data);
-      entry.dc.send(u8);
+      entry.sendQueue.push({ data: u8 });
     }
-    if (entry.dc.bufferedAmount >= HIGH_WATER) {
-      emit("dc_backpressure", { sessionId, bufferedAmount: entry.dc.bufferedAmount });
-    }
+    flushSendQueue(sessionId, entry);
   }
 
   function closePeer(sessionId) {
     const entry = peers.get(sessionId);
     if (!entry) return;
+    entry.sendQueue.length = 0;
     peers.delete(sessionId);
     try { if (entry.dc) entry.dc.close(); } catch {}
     try { if (entry.pc) entry.pc.close(); } catch {}
