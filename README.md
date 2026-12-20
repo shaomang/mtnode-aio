@@ -8,12 +8,12 @@
 
 会话 · 画布 · 应用 · 扩展 —— 同一个本机 Agent 内核，服务四类核心场景
 
-[![Version](https://img.shields.io/badge/version-v1.7.12-ff8f2e?style=flat-square)](changelog/v1.7.12.md)
+[![Version](https://img.shields.io/badge/version-v1.8.1-ff8f2e?style=flat-square)](changelog/v1.8.1.md)
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-38d6ff?style=flat-square)](https://www.mt-agent.com/mtnode/)
 [![License](https://img.shields.io/badge/license-MIT-8dde71?style=flat-square)](LICENSE)
 [![QQ Group](https://img.shields.io/badge/官方%20QQ%20群-971061784-a48bff?style=flat-square)](#交流与反馈)
 
-[官网与交互演示](https://www.mt-agent.com/mtnode/) · [下载 Windows 安装包（v1.7.12）](https://www.mt-agent.com/mtnode/updates/MTNodeAIO-Setup-1.7.12.exe) · [更新日志](changelog/README.md) · [使用手册](guides/manual/) · [反馈讨论](https://github.com/shaomang/mtnode-aio/issues)
+[官网与交互演示](https://www.mt-agent.com/mtnode/) · [下载 Windows 安装包（v1.8.1）](https://www.mt-agent.com/mtnode/updates/MTNodeAIO-Setup-1.8.1.exe) · [更新日志](changelog/README.md) · [使用手册](guides/manual/) · [反馈讨论](https://github.com/shaomang/mtnode-aio/issues)
 
 </div>
 
@@ -45,7 +45,7 @@
 ### Windows 安装包（推荐）
 
 1. 前往 [官方下载页](https://www.mt-agent.com/mtnode/) 或直接下载最新版安装程序：
-   - **[MTNodeAIO-Setup-1.7.12.exe](https://www.mt-agent.com/mtnode/updates/MTNodeAIO-Setup-1.7.12.exe)**（Windows 10 / 11 · x64）
+   - **[MTNodeAIO-Setup-1.8.1.exe](https://www.mt-agent.com/mtnode/updates/MTNodeAIO-Setup-1.8.1.exe)**（Windows 10 / 11 · x64）
 2. 双击安装后直接启动，无需手动配置运行环境。
 3. 首次启动后进入 **设置 → 服务商与 API** 填入 API Key（仅保存在本机）即可开始使用。
 
@@ -104,7 +104,7 @@ npm test
 
 ## 更新日志
 
-最新版本：**v1.7.12（2026-11-26）** —— 插件支持一键清理产出物缓存，轻松释放磁盘空间。
+最新版本：**v1.8.1（2026-11-26）** —— 插件支持一键清理产出物缓存，轻松释放磁盘空间。
 
 - 完整版本索引见 [`changelog/README.md`](changelog/README.md)（已收录 67 个正式版本记录）
 - 也可在 [官网更新日志页](https://www.mt-agent.com/mtnode/#changelog) 按分类筛选或搜索历史改动
