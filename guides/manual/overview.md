@@ -40,3 +40,4 @@ MTNode 是本地优先的桌面软件，**所有画布、对话记录、素材�
 - 还没配模型 → [配置模型与 API Key](#providers)
 - 想认识底栏的语音、补全、小窗快捷键 → [底栏工具、语音与快捷键](#quick-tools)
 - 想自己动手摆节点、连线 → [画布基础：节点、连线与排版](#nodes-wires)
+- 想查某个具体节点的端口与参数 → 切换到文档中心左侧 **节点速查** 标签页，或直接搜索节点名（如 [Minimax H3](#node:video_gen)、[Krea 2](#node:krea2_gen)、[MOSS Image](#node:mossimage_gen)）

@@ -16,8 +16,8 @@
 
 |区域|路径与约定|
 |-|-|
-|主进程|`main.js`、`preload.js`（contextBridge 白名单桥）、持久化 `\*-store.js`、配置与运行支撑模块|
-|渲染层|`renderer/`（无前端框架、无构建器）；`app.js` 为主体，按 `renderer/index.html` 的 `<script>` 顺序分层，样式进 `renderer/css/`|
+|主进程|`main.js`、`main/`（`docs-ipc.js` / `net-nodes.js` / `workflow-backup.js` / `canvas-capture.js` / `sidebar-files-ipc.js` / `media-read.js` / `im-channel-ipc.js` / `forum-ipc.js`）、`mcp-server.js` + `mcp/`（`constants` / `audit` / `jobs` / `handoff` / `sse` / `http`）、`apps-store.js` + `apps/`（`app-styles` / `app-zip` / `app-image-bridge`）、`preload.js`（contextBridge 白名单桥）、持久化 `\*-store.js`（模块导航见 `docs/ARCHITECTURE.md`）|
+|渲染层|`renderer/`（无前端框架、无构建器）；`app.js` / `app-nodes.js` / `app-assist.js` / `mcp-extra.js` 按领域拆分至 `renderer/{canvas,nodes,assist,mcp}/`，按 `renderer/index.html` 的 `<script>` 顺序分层，样式进 `renderer/css/`|
 |画布读侧内核|`canvas-doc/`（渲染层 `<script>` 与主进程/MCP 共用同一份 `canvas-doc-core.js`，不复制；改 `main.js` 锚点需同步 `docs/canvas-doc-migration.md` 并过 `test/smoke-canvas-doc-parity.js`）|
 |Agent 网关|`dsh/`；`dsh/gateway/gateway.mjs` 是唯一 import dsh 入口，由 `dsh-node.js` 选定的外部 Node（≥22.19）拉起，禁止传 Electron `process.execPath`（改前读 `dsh/DESIGN.md`）|
 |本地后端插件|`<id>/` 宿主 + `<id>-pack/` 随包脚手架（`yue` / `h3` / `llama` / `breeze` / `moss-music` / `infinitetalk` / `soulxflashhead` / `flux3klein` / `qwenimage` / `remotion` / `blender` / `paseo` / `pet` / `audio`）|
@@ -28,7 +28,7 @@
 
 ## 必须遵守的开发纪律
 
-1. **打包白名单（`build.json`）**：`files` 为显式白名单。根目录新增的 `\*.js`（含主进程模块与 `preload\*.js`）只要被 `require` 就必须加入 `files`，否则打包后直接报错缺模块；`renderer/\*\*`、`canvas-doc/\*\*`、`guides/\*\*` 已通配涵盖。
+1. **打包白名单（`build.json`）**：`files` 为显式白名单。根目录新增的 `\*.js`（含主进程模块与 `preload\*.js`）只要被 `require` 就必须加入 `files`，否则打包后直接报错缺模块；`main/\*\*`、`mcp/\*\*`、`apps/\*\*`、`h3/\*\*`、`renderer/\*\*`、`canvas-doc/\*\*`、`guides/\*\*` 已通配涵盖。
 2. **发版日志**：发版前补 `changelog/v<版本>.md`（面向用户、简洁明了、无技术黑话）并同步 `changelog/README.md`，`scripts/release.mjs` 会硬校验。
 3. **带输入或设置的浮层一律 persistent**：禁止「点外部 / 点蒙层自动关闭」，只能通过窗内按钮 / `✕` / `Esc` / 开关本身关闭；节点浮层走 `closeNodePopsExcept` 与 `repositionNodePops`（瞬时菜单与图片灯箱不算；回归 `test/smoke-dialog-persistence.js`）。
 4. **安装脚本纯 ASCII（无 BOM）**：`\*-pack/scripts/\*.ps1` 内禁止出现中文（含注释），中文文案放 `steps.json` 或 i18n；改后跑 `test/smoke-install-scripts.js`。

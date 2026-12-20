@@ -15,20 +15,8 @@ const MARK_DEFAULTS = {
   text: { w: 200, h: 44, text: "说明文字", color: "#38d6ff", fontSize: 16 },
 };
 
-/* 「未选中 = 浏览态」的 kind 集合（判定逻辑见文件后半的「节点浏览态」区块）。
-   ⚠ 必须**声明在本文件最前面**：本文件的装载期（顶层执行）一旦被打断 —— 例如上一支脚本
-   （app.js）在顶层就触发了 renderCanvas，或本文件后面的顶层代码抛错 —— 这条 const 会停在
-   TDZ（暂时性死区），此刻任何 renderCanvas / mountNodeEl 走到 nodeBrowseKind 都抛
-   「Cannot access 'NODE_BROWSE_KINDS' before initialization」，画布上**所有**节点都画不出来。
-   放在最前面 + nodeBrowseKind 里的兜底 try/catch，两处一起保证「画布渲染永远不会被它炸掉」。
-   同理的还有紧随其后的 NODE_BROWSE_BODY（浏览态 body 登记表）：装载期被打断时它是同一个
-   事故的第二个受害者（本文件顶层引用了后加载文件的绑定 → 顶层在 4582 中断 → 7495 的 const
-   停在 TDZ → 每次渲染报「Cannot access 'NODE_BROWSE_BODY' before initialization」）。
-   由此定死两条口径：① 本文件顶层**不得引用**后加载文件（index.html 里排在后面的文件）的
-   绑定，要取就在调用期取（如 `summary: (node) => helper(node)`）；② 下面这两条声明一律
-   留在文件最前面，并各自带兜底 try/catch。
-   回归口径见 test/smoke-canvas-boot-tdz.js。 */
-const NODE_BROWSE_KINDS = new Set([
+/* 「未选中 = 浏览态」的 kind 集合（判定逻辑见文件后半的「节点浏览态」区块）。 */
+const NODE_BROWSE_KINDS = new Set([ /* 回归：test/smoke-canvas-boot-tdz.js */
   "input_text",
   "input_image",
   "proc_text",
@@ -43,10 +31,7 @@ const NODE_BROWSE_KINDS = new Set([
   "asset",
 ]);
 
-/* 浏览态 body 渲染器的登记表（kind 键 → function(node, body)，登记点见文件后半
-   「浏览态 body 渲染器」区块；旧别名 save_text / save_image 走 nodeBrowseKindKey 归一）。
-   与上面的 kind 集合同一个理由**必须声明在本文件最前面**：它是 buildBrowseBody 每次渲染
-   都要取的表，一旦停在 TDZ 就是整张画布画不出来（见上面 NODE_BROWSE_KINDS 的注释）。 */
+/* 浏览态 body 渲染器的登记表（kind 键 → function(node, body)，登记点见文件后半 */
 const NODE_BROWSE_BODY = {};
 
 function marksOf() {
@@ -354,19 +339,7 @@ function flushDeferredMarkCanvas() {
   S._deferCanvasForMarkEdit = false;
   if (!isMarkTextEditing()) renderCanvas();
 }
-/* ── 节点输入框的焦点守卫（本次需求：保存后输入框失焦）───────────────────────────
- * 现场：画布上只要有一颗「接了上游且开了自动保存」的保存节点，每次自动保存
- * （scheduleSave → 250ms → persist 落盘成功）都会调 autoSaveSaves()，它落盘后
- * 走 renderCanvas()；而整幅重建干的第一件事就是把 activeElement blur 掉再拆节点 DOM。
- * 于是「正在打字的输入框」被换成新元素：字还在、光标没了，中文输入法连组合态一起断。
- * 画布上没有这类保存节点的机器永不重绘 —— 这就是「对方必现、本机复现不了」的全部差别。
- * 口径：① 有焦点在舞台输入控件（含输入法组合态）时，**会拆 DOM 的重绘**推迟，
- *       编辑结束（失焦 / 组合结束）补一拍；② 万一真重建（形状真变了 / 强制），
- *       重建后按「节点 id + 字段序号」把焦点、光标与选区原位恢复。
- * 复用快速通道不拆 DOM，照旧即时渲染，不受本闸影响。
- * 闸门只认「可写字段 + 结构没变」这两条（canvasFieldFocused / canvasMountSetIdle）：
- * 按节点头部按钮（✕ 删节点 / ▶ 跑节点）不算编辑中，删节点 / 新建 / 撤销这类结构变化
- * 一刻都不推迟 —— 否则删掉的节点会一直留在画面上，看起来就是「节点删不掉」。 */
+/* ── 节点输入框的焦点守卫（本次需求：保存后输入框失焦） */
 function canvasStageFieldEl() {
   /* 一路走到根，不设层数上限：节点形态一变（批次的 .n-bentries、提示词的 .n-prompt-wrap、
      超级壳里的子节点）输入框就会埋得更深，早先的「最多上溯 10 层」会在深层输入框上
@@ -497,11 +470,7 @@ function canvasMountedIds(sel, key) {
   }
   return out.sort();
 }
-/* 结构闸：这一拍要挂的那批节点 / 绘制 / 分组，与舞台上现挂着的是不是同一批。
-   不是同一批 = 结构真的变了（删节点 / 删绘制 / 新建 / 粘贴 / 撤销换对象 …）——
-   这种重绘一刻都不能推迟：推迟出去，被删的节点会继续留在画面上，而焦点还留在某个
-   输入框里、被推迟的那一拍要等到失焦才补，现场表现就是「节点删不掉 / 删了还在」。
-   取不到舞台（异常）时返回 false = 不推迟，宁可多重建一次也不留一颗错节点。 */
+/* 结构闸：这一拍要挂的那批节点 / 绘制 / 分组，与舞台上现挂着的是不是同一批。 */
 function canvasMountSetIdle(parts) {
   const same = (sel, key, list) => {
     const have = canvasMountedIds(sel, key);
@@ -588,20 +557,7 @@ function flushDeferredCanvasFocus() {
     S._resumeCanvasFocus = false;
   }
 }
-/* ── 「用户刚在输入框里交出这一句」的那一拍：不许被焦点守卫闸推迟 ────────────────
-   现场（bug）：智能任务节点在下方输入框里按回车（或点发送）之后，**上方会话区一动不动**，
-   点一下别处（失焦）它才整段刷出来。
-   成因：发送把 node.running 由 0 变 1、把用户这一句推进 node.messages，两者都会改变
-   canvasNodeSig ⇒ 复用快速通道判为「不可复用」，必须整幅重建才画得出「刚发出去的那一条 +
-   AI · 运行中」这一行；而这一刻焦点还握在这颗节点的输入框里（Enter 是 preventDefault，
-   焦点根本不会自己走），守卫闸于是把这一拍记进 _deferCanvasForFieldEdit、等失焦再补。
-   等出来的就是上面那句现场 —— 更糟的是整轮流式都在往 #agent-node-stream-<节点id> /
-   #agent-node-think-<节点id> 里写，而这两颗元素压根还没被建出来：正文一个字都不显示，
-   用户只能靠「点出去再点回来」把它逼出来。
-   发送 / 收尾 ≠ 打字：这一拍必须当场画。放行口径与补拍（flushDeferredCanvasFocus）
-   完全一致 —— S._resumeCanvasFocus 是「这一拍必须画」的放行旗，跳过守卫闸，
-   重建后按 fieldFocus 把焦点 / 光标 / 选区原位恢复，所以用户不会被踢出输入框。
-   输入法组合中仍然让路：那一刻拆 DOM 会把正在拼的那个字弄丢 → 按老口径推迟，由组合结束补拍。 */
+/* ── 「用户刚在输入框里交出这一句」的那一拍：不许被焦点守卫闸推迟 */
 function renderCanvasNow() {
   if (S._renderingCanvas || S._canvasImeComposing) {
     renderCanvas();
@@ -615,10 +571,7 @@ function renderCanvasNow() {
     S._resumeCanvasFocus = prev;
   }
 }
-/* 这一拍是不是「用户刚在这颗节点上下达了动作」——判据 = 焦点正握着这颗节点的输入框
-   （刚在这儿敲回车 / 点它的按钮，mousedown 普遍 preventDefault，焦点还留在原地）。
-   是就当场画（见 renderCanvasNow），不是就照旧走渲染队列：
-   别的节点正在打字时（级联 / 批次的起跑与收尾）不许拆 DOM，那条老口径一个字都不动。 */
+/* 这一拍是不是「用户刚在这颗节点上下达了动作」——判据 = 焦点正握着这颗节点的输入框 */
 function renderCanvasForNodeAction(node) {
   const el =
     node && node.id
@@ -885,11 +838,7 @@ function markElement(m) {
     m.text = t.innerText || t.textContent || "";
     scheduleSave();
   });
-  /* 拖动优先、原地单击才进编辑（与节点标题同一套手势）：
-     ① 未在编辑时按下先不聚焦（preventDefault 挡掉原生插入光标与选字），只记起点；
-     ② 位移过 3px 就把这次手势交给 startMarkDrag（从当前位置起算，标注不会弹一下）；
-     ③ 原地松开才把光标送进文字（见 enterMarkTextEdit，落在按下的那一点）；
-     ④ 已经在编辑（activeElement 就是这段文字）时一律让给浏览器：移光标 / 选词是编辑里该做的事。 */
+  /* 拖动优先、原地单击才进编辑（与节点标题同一套手势）： */
   t.addEventListener("mousedown", (ev) => {
     ev.stopPropagation();
     const multi = ev.ctrlKey || ev.metaKey || ev.shiftKey;
@@ -1077,22 +1026,7 @@ function toggleHideWires() {
   );
 }
 
-/* ============ 顶栏「简略」：画布不加载任何图像（省显存给本地视频模型） ============
-   为什么需要它：画布上每一张预览图（节点 body、素材条目、节点层封面、视频首帧）解码出来的
-   位图都由 Chromium 的 GPU 进程按「显示尺寸」建纹理，纹理要等渲染进程销毁才归还 ——
-   本地视频模型（H3 / 图像生成）跑之前，这一批纹理就是白白占着的显存，够把 20G 的预留吃掉。
-   简略模式做的这几件事（全部是纯渲染开关，不写画布数据、不进撤销栈、不落盘）：
-     · #canvas 加 .lean-canvas 类：节点层封面（::before 的 --node-cover-img）与展开态底图
-       一律不铺（见 css/canvas.css 的「简略」段），CSS 一撤，纹理当场不再被引用；
-       同一段里预览位的 <img>/<video> 改成不显示、原位画一个 ::before 的固定虚线小框
-       （96×54 + 类型文字，纯矢量、不进 DOM —— 整幅重建时不会多挂节点）；
-     · previewLazySetLean(true)（renderer/app-preview-lazy.js）：舞台里已在显示的 <img>/<video>
-       当场摘掉 src、视频再 load() 一次放开解码器；之后新出现的预览位也不再取字节；
-     · setThumbPreviewSrc 直接跳过赋值：连请求都不发（MO 那条兜底只负责漏网的那些）；
-     · 唯一例外是「选中放行」：点中的那颗节点按正常路径取图、其余一律占位
-       （见 setThumbPreviewSrc 的 thumbLeanFocusAllowed 与 leanCanvasSyncFocus）——
-       纹理数因此有上限，最多就是选中集上的那几张，而不是整张画布的规模。
-   退出简略：强制整幅重建（S._renderSig 置空），预览按正常路径重新取图。 */
+/* ============ 顶栏「简略」：画布不加载任何图像（省显存给本地视频模型） */
 const LEAN_CANVAS_LS = "mtnode.leanCanvas";
 
 function leanCanvasOn() {
@@ -1153,23 +1087,7 @@ function toggleLeanCanvas() {
 
 /* ============ 画布渲染 ============ */
 
-/* ── 渲染结构签名（本轮修 bug：点击 / 移动画布时图像闪烁）─────────────────────────
- * 整幅 renderCanvas 会把舞台上每一颗节点的 DOM 拆掉重挂：图片 / 视频 / 音频预览元素
- * 随之被销毁重建、重新加载解码，看起来就是「点一下节点，图闪一下」；正在流式输出的
- * textarea / 会话列表也会被换掉。但绝大多数重绘请求（点选节点、点空白取消选择、多选、
- * 形态同步、拖拽中的几何变化）**并没有改变任何一颗节点的渲染形状** —— 这类请求只该更新
- * 相机与连线，DOM 必须原地不动。
- *
- * 判据：把「舞台 DOM 该长什么样」压成一串签名，与上一次渲染记下的签名逐字比较。签名不同
- * 一律走原来的整幅重建（形状 / 顺序 / 层级变化都由它兜底），相同才走复用快速通道。
- * 签名只收「真的会改变元素形状或顺序」的字段：
- *   · 可见节点顺序（DOM 顺序 = 堆叠顺序，变了必须重挂）
- *   · 节点的宽高与展开态尺寸（元素的内联宽高只在 nodeElement 里写）
- *   · 浏览态 / 选中态（body 的形态分流）
- *   · 运行中 / 报错 / 折叠 / 展开壳（节点头部按钮、状态行、内侧端子）
- * 位置（x / y）与相机**不进签名**：它们由 .style.left/top 与 stage transform 承担，
- * 复用 DOM 时无需重建。
- * 显式失效：任何想强制整幅重建的调用点把 S._renderSig 置空即可。 */
+/* ── 渲染结构签名（本轮修 bug：点击 / 移动画布时图像闪烁） */
 function canvasNodeSig(n) {
   if (!n) return "?";
   const open = superIsOpenShell(n);
@@ -1188,16 +1106,9 @@ function canvasNodeSig(n) {
     n.error ? 1 : 0,
     n.expanded ? 1 : 0,
     open ? 1 : 0,
-    /* 素材节点在浏览态：某个条目「输出端子被连」会让该条由一行标题展开出预览块
-       （图像 / 视频 = 缩略图，文本 = 正文预览），body 形状随之改变 —— 所以「哪些端口有出线」
-       必须进签名，否则接上 / 断开后预览态会一直停在旧形状
-       （真机自验复现：断开后缩略图不消失）。 */
+    /* 素材节点在浏览态：某个条目「输出端子被连」会让该条由一行标题展开出预览块 */
     browse && n.kind === "asset" ? assetBrowseOutMask(n) : "",
-    /* 标题与描述：它们不止在节点头部，节点层折叠卡的 body 就是这两件
-       （大标题 .super-folder-title + 小字描述 .super-folder-desc）。改名 / 改描述
-       只换文字、不改形状，复用快速通道一个 DOM 都不拆 —— 不收进签名就会出现
-       「头部标题已经改了（或还停在一只输入框上），body 那张文件夹卡还是旧字」。
-       收进签名后，改完这一拍整幅重建一次，body 立刻跟着更新。 */
+    /* 标题与描述：它们不止在节点头部，节点层折叠卡的 body 就是这两件 */
     String(n.title || ""),
     String(n.note || ""),
     /* 节点层外侧端子名（「外观」面板里改的）：改名只换徽标文字、不改形状，
@@ -1220,11 +1131,34 @@ function canvasNodeSig(n) {
             n.videoAudio === false ? 0 : 1,
             n._videoStatusText || "",
           ].join("|")
-        : "",
-    /* 文件类节点「身上挂的是哪份文件」：body 里的文件名 / 路径 / 波形 / 首帧 / 缩略图
-       全部由这几个字段派生，而换文件只换文字与媒体源、形状与标题都不变 ——
-       不收进签名就会命中复用快速通道，换完文件节点上还挂着旧文件名
-       （本次 bug：换音频后节点显示的文件名仍是旧的）。 */
+        : n.kind === "suno_gen"
+          ? [
+              n._sunoAdvOpen ? 1 : 0,
+              n.sunoInstrumental ? 1 : 0,
+              n.sunoVocalGender || "",
+              n.sunoWeirdness ?? 50,
+              n.sunoStyleWeight ?? 50,
+              n.sunoFormat || "mp3",
+              n.sunoPreviewFirst === false ? 0 : 1,
+              n.sunoSelectedId || "",
+              n.sunoStatus || "",
+              String(n.sunoTitle || ""),
+              String(n.sunoStyle || ""),
+              String(n.sunoNegativeTags || ""),
+              String(n.model || n.sunoModel || ""),
+              Array.isArray(n.sunoCandidates) ? n.sunoCandidates.length : 0,
+              typeof n.audioAsset === "string"
+                ? n.audioAsset
+                : (n.audioAsset && n.audioAsset.path) || "",
+              typeof sunoSlotWireInfo === "function"
+                ? [0, 1, 2, 3].map((idx) => {
+                    const wi = sunoSlotWireInfo(n, idx);
+                    return wi.wired ? "1:" + wi.text + ":" + wi.fromTitle : "0";
+                  }).join("~")
+                : "",
+            ].join("|")
+          : "",
+    /* 文件类节点「身上挂的是哪份文件」：body 里的文件名 / 路径 / 波形 / 首帧 / 缩略图 */
     nodeFileSig(n),
     (n.kind === "input_batch" || (typeof isBatchContainerNode === "function" && isBatchContainerNode(n))) &&
     typeof window !== "undefined" &&
@@ -1304,14 +1238,7 @@ function canvasRenderParts() {
       !(markParentSuperId(m) &&
         nodeIsNestedInOpenSuper({ parentSuperId: markParentSuperId(m) })),
   );
-  /* 展开壳 viewport 里真正挂上的子节点 / 标注（fillSuperShellViewport 挂的那批）：
-     DOM 里它们同样是 .wf-node / .wf-mark，必须一起进「这一拍挂了什么」的结构账
-     （签名 / 复用判定 / 焦点守卫闸都按这份账比）。漏掉它们时 stage 里的实际元素数
-     永远比账本多，于是「只要有展开壳」→ 复用通道永远判不齐、守卫闸永远判不是同一批
-     → 每一拍都整幅重建：正在打字的正文框被拆掉再重聚焦，中日文输入法的组合被反复
-     打断（英文不走输入法所以照打），输入框闪、CPU 飙；而重建前的 blur 又触发
-     「失焦即落盘」→ 落盘 → 自动保存节点 → 再重绘，滚成自持循环。
-     按 allOpenShells 取（含套在展开壳里的那颗展开壳）：否则壳里的壳的子节点照样漏账。 */
+  /* 展开壳 viewport 里真正挂上的子节点 / 标注（fillSuperShellViewport 挂的那批）： */
   const shellKids = [];
   const shellMarks = [];
   for (const s of allOpenShells) {
@@ -1429,14 +1356,7 @@ function applyStageExtent(parts) {
   }
 }
 
-/* 复用快速通道里的「坐标补写」：节点 x/y **不进渲染签名**（见 canvasRenderSig 的注释），
-   写 DOM 的 left/top 只在 nodeElement（整幅重建）与拖拽逻辑里做。于是「只改坐标、不改尺寸」
-   的一拍会落进复用通道：模型里的坐标已经变了，节点 DOM 还停在旧位置，而组框是
-   updateGroupFrames 按**新**坐标重算的 —— 画面表现正是「组框跳过去、框里的内容留在原地，
-   拖一下才复原」（2026-02 需求：一键排版 / agent layout:true 第二次以后就会命中，
-   因为尺寸已经被上一轮吸成网格倍数，签名不再变化）。
-   所以复用这一拍必须按当前模型把坐标补写一遍：节点、组内成员、壳内子节点都走这份口径。
-   拖拽中的元素跳过 —— 它们由拖拽逻辑自己写坐标（嵌套壳被拎到 stage 时用的是世界坐标）。 */
+/* 复用快速通道里的「坐标补写」：节点 x/y **不进渲染签名**（见 canvasRenderSig 的注释）， */
 function syncCanvasNodeDomPos(parts) {
   for (const n of (parts && parts.visNodes) || []) {
     if (!n || n.x == null || n.y == null) continue;
@@ -1487,13 +1407,7 @@ function afterCanvasRender() {
   }
 }
 
-/* 全屏进入态的「画布外框」两件东西：钉在画布左右边缘的端子层（app.js 的
-   mountSuperFocusPorts）与左上角面包屑（app.js 的 renderTaskCrumb）。
-   它们过去分别写在重绘主体的中段 / 末尾 —— 这一拍被「舞台输入框还握着焦点」推迟
-   （下面的守卫闸直接 return）、或主体里任一步抛错时，这两处就整段被跳过：
-   现场正是用户报的「进了节点层，输入输出端子没了、面包屑也没了，回不到根画布」。
-   收进 finally 里统一同步一次，于是任何一次重绘（含被推迟的那一拍）之后，
-   这两件东西都与真实焦点一致。各自 try：一件出错不许连累另一件。 */
+/* 全屏进入态的「画布外框」两件东西：钉在画布左右边缘的端子层（app.js 的 */
 function syncLayerChrome() {
   try {
     const host = nodeById(currentSuperFocus());
@@ -1539,29 +1453,10 @@ function renderCanvas() {
     closeRefMenu();
     const stage = $("#stage"),
       svg = $("#wfSvg");
-    /* ── 复用快速通道（止闪主路径）──────────────────────────────────────────
-       签名一致 = 这次重绘没有改变任何节点的形状 / 顺序 / 形态，只是相机、连线或数据
-       变了：此时**一个 DOM 都不拆**，只更新舞台外框、相机、连线与各类回填。图片 / 视频 /
-       音频元素、正在编辑的 textarea、流式输出面板全部原地保留 —— 这正是「点选节点 /
-       点空白取消选择 / 多选 / 拖拽」不再闪烁的原因。签名不一致则落到下面的整幅重建。 */
+    /* ── 复用快速通道（止闪主路径） */
     const parts = canvasRenderParts();
     const sig = canvasRenderSig(parts);
-    /* ── 焦点守卫闸（本次需求：保存后输入框失焦）─────────────────────────────
-       只挡「真要拆 DOM 的那一拍」：能走复用通道的照旧即时渲染（它一个 DOM 都不拆，
-       焦点自然不受影响）。真拆 DOM 时：
-       ① 有人正在舞台输入控件里打字（或输入法正组合）→ 推迟这一拍，编辑结束（失焦 /
-          组合结束）由 flushDeferredCanvasFocus 补上 —— 别把正在打的框拆掉；
-       ①b 有人在 Markdown 编辑面里打字（✎ 文本编辑器 / AI 审阅窗 / 阅读器编辑态 / 板身
-          正文框 —— 判据 MTMdEdit.surfaceKey，见 markdownEditSurfaceFocused）时同样推迟：
-          保存路径顺手的那次整幅重建会把编辑区外的东西全换一遍，虽然编辑面不在舞台上，
-          但同一次重建里的 applyFocusFormAfterRender / 板身回填都可能把焦点带走。推迟到
-          「离开编辑面」再补一拍，「保存」这一下对用户就是纯无感；
-       ② 但**结构变了**（删 / 新建 / 粘贴 / 撤销换对象：舞台上该挂的那批节点 / 绘制 /
-          分组与现挂着的不是同一批）时一刻都不许推迟 —— 推迟出去被删的节点会留在画面上，
-          而焦点还留在某个输入框里、补拍要等失焦（这个仓的 mousedown 普遍 preventDefault，
-          点空白根本移不走焦点），现场表现就是「节点删不掉」（本次回归）。
-       这一拍必须排在下面那句主动 blur **之前**（blur 之后 activeElement 就没了，
-       既推迟不了也恢复不了）。 */
+    /* ── 焦点守卫闸（本次需求：保存后输入框失焦） */
     if (
       !S._resumeCanvasFocus &&
       (canvasFieldFocused() || markdownEditSurfaceFocused() || S._canvasImeComposing) &&
@@ -1569,10 +1464,7 @@ function renderCanvas() {
       canvasMountSetIdle(parts)
     ) {
       S._deferCanvasForFieldEdit = true;
-      /* 连线层是独立的 SVG，拆不拆节点 DOM 与它无关：这一拍为保住输入焦点推迟了，
-         但线本身必须立刻画出来 —— 否则刚放下的线要等到失焦 / 移动画布才补拍，
-         现场就是「线没接上」（焦点在文本节点输入框里时拖出端子必现）。
-         端点位置按模型坐标算（updateWires 同一口径），不依赖这次被推迟的 DOM 拆建。 */
+      /* 连线层是独立的 SVG，拆不拆节点 DOM 与它无关：这一拍为保住输入焦点推迟了， */
       updateWires();
       return;
     }
@@ -1588,11 +1480,7 @@ function renderCanvas() {
       for (const n of parts.visNodes)
         if (n.kind === "input_text") applyTextNodeFontSizeLive(n);
       updateGroupFrames();
-      /* 端子数与模型对不上就先重建那一颗（本次 bug：图像节点接上输入 1 之后，
-         输入 2 不出现）。复用通道只给**已有**端子重排位置，从不补建新端子，而动态端子
-         节点（proc_image / proc_text / input_* …）的端子数正是随连线
-         增长的 —— 不在这里补一次节点级重建，新空槽要等下一次整幅重建（切选中 / 改尺寸）
-         才画得出来。只重建数量真的对不上的那颗，其它节点与焦点都不动。 */
+      /* 端子数与模型对不上就先重建那一颗（本次 bug：图像节点接上输入 1 之后， */
       stage.querySelectorAll(".wf-node").forEach((nel) => {
         const n = nodeById(nel.dataset.nid);
         /* 展开壳的外侧端子不渲染（内侧端子另有一套），数量天然对不上 → 跳过 */
@@ -1725,11 +1613,7 @@ function renderCanvas() {
         if (!S._renderingCanvas && !isMarkTextEditing()) renderCanvas();
       }, 0);
     }
-    /* 焦点守卫闸：被推迟的那一拍由「编辑结束」来补 —— 失焦 / 组合结束时会调
-       flushDeferredCanvasFocus()（app-boot.js 的 focusout / compositionend）。
-       这里不再自己排定时器：推迟那一拍根本没走到 blur，收尾这一刻焦点还在输入框上，
-       按「现在没焦点」排定时器等于永远排不出来（有焦点的那一拍反而不该补）。
-       结构变化（删节点 / 新建 / 撤销…）从不进这条推迟账：那种重绘当场就画了。 */
+    /* 焦点守卫闸：被推迟的那一拍由「编辑结束」来补 —— 失焦 / 组合结束时会调 */
   }
 }
 
@@ -1746,12 +1630,7 @@ function updateWires(touchIds) {
      必须晚于节点层壳层内部连线刷新（同一个 .super-wires SVG，早画会被当成残留清掉） */
   for (const w of S.wf.wires) {
     if (w.rel) continue;
-    /* 组线（w.grp）：起点是画布组框上的 □，不是节点 —— nodeById 取不到来源，
-       单独走这一支画（几何 = 组口中心 → 目标节点组输入端子）。
-       节点的 filter 管不住它：w.from 是 "grp:<id>" 哨兵、目标的 id 又往往不在
-       被拖的那批里，可组框会整体跟着成员移动 / 缩放（updateGroupFrames），□ 也跟着走。
-       所以这里改用**组自己**的成员判定：成员（节点 / 绘制）或目标节点在 filter 里就重画，
-       否则拖组时线头会留在原地（线随组移动的根因）。 */
+    /* 组线（w.grp）：起点是画布组框上的 □，不是节点 —— nodeById 取不到来源， */
     if (w.grp) {
       if (filter) {
         const g0 = typeof groupById === "function" ? groupById(w.grp) : null;
@@ -1901,12 +1780,7 @@ function updateWires(touchIds) {
       badgeEl.remove();
     }
   }
-  /* ── 回收「数据里已经没有这条线」的旧 path ─────────────────────────────────
-     断线 / 连线被删 / 撤销换对象时节点形状没变 → renderCanvas 走复用快速通道（不拆 DOM），
-     而上面那段只对**现存线**做新建与更新 —— 旧 path 就留在画面上。现场表现正是用户报的
-     「提示已切断，线还在」：再右键那颗端子又只会得到「该端子没有连线」（数据确实没了），
-     于是看起来怎么都切不断。这里按 wire id 集合做一次回收，只动主画布 #wfSvg 的
-     wire-<id> / wire-<id>-r 两层；壳层 .super-wires、关系线、wireTemp 各有各的 id 口径，不碰。 */
+  /* ── 回收「数据里已经没有这条线」的旧 path */
   const liveWids = new Set();
   for (const w of S.wf.wires || []) if (w && w.id != null) liveWids.add(String(w.id));
   for (const el of svg.querySelectorAll('path[id^="wire-"]')) {
@@ -1987,12 +1861,7 @@ function updateWires(touchIds) {
   renderRelWiresPass(filter);
 }
 
-/* 该侧没有端子 → 不画「接线排」的凹陷分割线（.wf-node::before/::after 那道竖刻线）。
-   那道线本来只为「把端子接口的落位区圈出来」而渲染：一侧一颗端子都没有时，它只是一道
-   白多出来的竖线，把正文挤在中间（见 canvas.css 的 .no-in-ports / .no-out-ports）。
-   端子数会随连 / 断线与增量端子变化，所以和端子位置同在 refreshPorts 里刷新，而不是
-   只在建元素时盖一次章。展开的节点层板内是子画布、外侧两排本就由 .super-open 关掉，
-   这里不再插手（其内侧端子数恒 ≥1，见 superDynamicPortCount）。 */
+/* 该侧没有端子 → 不画「接线排」的凹陷分割线（.wf-node::before/::after 那道竖刻线）。 */
 function syncPortSideClasses(el, node) {
   if (!el || !el.classList || !node) return;
   const openShell = superIsOpenShell(node);
@@ -2087,11 +1956,7 @@ function statusOf(node) {
   return { cls: "", txt: I18n.t("○ 未处理 · 点击 ▶ 基于提示词+输入处理") };
 }
 
-/* 泛用文件节点（input_any）菜单栏的「手动更改类型」四连图标按钮：文本 / 图像 / 音频 /
-   视频，点一下就地把本节点换成对应的输入节点（逻辑在 app.js 的 convertAnyNodeKind）。
-   按钮只画图标 —— 取 KIND_ICON_SVG 里各输入节点自己的线性图标（与节点标题栏同一份），
-   名称只留 title / aria-label 提示：节点头部按钮排窄，中文短名会把整排撑开。
-   目标清单与右键「转换为输入节点」子菜单共用 INPUT_ANY_TARGETS。 */
+/* 泛用文件节点（input_any）菜单栏的「手动更改类型」四连图标按钮：文本 / 图像 / 音频 / */
 function inputAnyConvertBar(node) {
   const wrap = document.createElement("span");
   wrap.className = "n-any-conv";
@@ -2134,10 +1999,7 @@ function apiPreviewButtons(node) {
   return [pv];
 }
 
-/* 思考强度按钮（proc_text 文本模型）：无 / 低 / 中 / 高 / 最强，左键加一档、右键降一档，默认低
-   「无」= 关闭思考（参考 dsh：thinking.type=disabled，不发送 reasoning_effort）；旧 none/minimal 归一为 low。
-   「最强」(max) 直接进按钮环 → main.js applyTextThinkingEffort 原样下发 reasoning_effort=max；
-   xhigh 不露出（默认路由会把它夹到 high，露出即静默降档），但归一成 high 而不是掉到 low。 */
+/* 思考强度按钮（proc_text 文本模型）：无 / 低 / 中 / 高 / 最强，左键加一档、右键降一档，默认低 */
 const EFFORT_LEVELS = ["off", "low", "medium", "high", "max"];
 const EFFORT_LABELS = {
   off: "无",
@@ -2230,17 +2092,7 @@ function fitSuperFolderCard(el) {
   }
 }
 
-/* ============ 开发节点折叠卡：「文件 N」按钮 + 核心文件列表面板 ============
- * 数据口径全在 app-devnode.js 的 devCoreFiles*（这里只做展示与交互）：
- *   · 顶层（项目）块不列举核心文件 → 连按钮都不插入；
- *   · 其余开发块在「打开」之后、「会话 N」之前插入「文件 N」（0 条只显示「文件」）；
- *   · 展开态记在 S.uiDevFiles（只存节点 id · 与 S.uiDevModelNode 同一做法）：画布重绘时
- *     nodeElement 依据它重新渲染面板，所以重绘后依然保持展开；
- *   · 点任意一行 = shellShowItem(绝对路径) 在资源管理器中定位该文件所在文件夹；
- *     解不出路径 / 没有 devPath 时给 toast（与文件节点「打开」同一口径，不静默）；
- *   · 存在性异步问主进程（window.api.fileExists），结果缓存到模块级 Map，避免每次
- *     重绘都重复探测；探测为 false 的行补一个「不存在」标记。
- */
+/* ============ 开发节点折叠卡：「文件 N」按钮 + 核心文件列表面板 */
 const _devFileExistsCache = new Map();
 
 /* 本块要展示的核心文件（≤10 · 相对本块项目根）；顶层块恒为空 */
@@ -2642,22 +2494,7 @@ function devFilesPanelEl(node, list) {
   return wrap;
 }
 
-/* ═══════════════════════ 节点「设置」跳窗框架（统一入口 · 登记表 · 摘要行） ═══════════════════════
- * 立规：节点的**设置**一律在跳窗里改，不再嵌进节点 body —— 卡片就那么宽，参数一多
- * 就挤成一团、改了也看不见。body 只留「一行只读摘要 + ⚙ 入口」。
- * 内容型输入不算设置：提示词 / 正文 / 批量条目 / 任务描述 / 判断标准 / 函数 JS 代码
- * 仍留在 body，那些是节点要写要看的主体。
- *
- * 各 kind 的表单靠 NODE_SETTINGS_FORMS 登记（键的口径见 nodeSettingsFormKey）。
- * ⚙ 只在**已登记**的节点上出现 → 迁移可以一类一类落地，未迁移的 kind 原样不动，
- * 每一步都能单独回退。
- *
- * 登记契约（def）：
- *   def.summary(node) → string   body 摘要行的只读文本（一行，不换行）
- *   def.title(node)   → string   窗口标题（默认「设置 · 」+ 节点标题）
- *   def.build(ctx)                往 ctx.root 里填控件；控件即时写回 node 字段后调 ctx.commit()
- * ctx：node / root / section() / hint() / field() / append() / commit()
- * ─────────────────────────────────────────────────────────────────────── */
+/* ═══════════════════════ 节点「设置」跳窗框架（统一入口 · 登记表 · 摘要行） */
 
 /* 登记表：key（nodeSettingsFormKey 的返回值）→ def */
 const NODE_SETTINGS_FORMS = {};
@@ -2707,10 +2544,7 @@ function nodeSettingsFormVisible(node) {
   return def;
 }
 
-/* 字段标题行：文字 +（可选）「?」图标。
-   口径（本窗口径）：说明**不再平铺成灰字**，一律收进标题右侧的「?」里，鼠标移上去
-   （或键盘 focus）才出全文。图标实现走 app-node-params.js 的 settingsQ（自绘浮层，
-   不用原生 title——系统 tooltip 延迟 ~1s 且样式不可控）。 */
+/* 字段标题行：文字 +（可选）「?」图标。 */
 function nsFieldHead(labelText, opts) {
   const head = document.createElement("span");
   head.className = "nsf-cap";
@@ -2893,10 +2727,7 @@ function renderNodeSettingsForm() {
   } catch (_) {}
 }
 
-/* 表单「形状签名」：def.signature(node) 可选。有些设置项一改，整张表单的结构就变
-   （video_gen 切到自建 ComfyUI 工作流 → 内置参数整块换成工作流参数表），而这类改动
-   是控件自己的回调里 renderCanvas() 收尾的，轮不到 ctx.commit。所以在每次画布重绘后
-   比对一次签名：变了才重建表单，没变一律不动（免得打断用户正在输入的文本框）。 */
+/* 表单「形状签名」：def.signature(node) 可选。有些设置项一改，整张表单的结构就变 */
 function nodeSettingsShapeSig(node, def) {
   if (!def || typeof def.signature !== "function") return "";
   try {
@@ -2914,10 +2745,7 @@ function syncNodeSettingsDialogShape() {
   renderNodeSettingsForm();
 }
 
-/* 关闭设置窗：设置都即时写回了，这里只落盘 + 让 body 摘要行重画。
-   opts.silentRerender = 调用方随后自己整体重绘（切画布 / 撤销）时传 true。
-   opts.skipSave = 连落盘都不要（切画布：这张画布刚 flush 过，或它已被删除——
-   此时再 persist 一次会把已删的画布凭空写回磁盘，见 loadWorkflow 的 skipFlush）。 */
+/* 关闭设置窗：设置都即时写回了，这里只落盘 + 让 body 摘要行重画。 */
 function closeNodeSettingsDialog(opts) {
   opts = opts || {};
   const d = _nodeSettingsDlg;
@@ -2947,14 +2775,7 @@ function discardNodeSettingsDialog() {
   _nodeSettingsDlg = null;
 }
 
-/* 节点集合刚被整体替换（撤销 / 重做 / 切画布）或删了某个节点之后的统一收口。
-   判据是「对象身份」而不是 id：撤销恢复走 snapshotState 的 JSON 深拷贝，画布上会
-   出现一个同 id 的**新对象**，而设置窗绑的还是旧对象——只看 id 会以为一切都好，
-   实际上窗里每次修改都写在一张已脱离画布的节点上，用户看不见也存不进存档。
-   opts.silentRerender = 调用方随后自己 renderCanvas（撤销 / 切画布都是这样）；
-   opts.skipSave = 连落盘都跳过（切画布路径已经 flush 过，或这张画布已被删除）；
-   opts.quiet = 不弹提示（调用方自己有 toast 的场合，如批量删除）。
-   返回值 = 是否真的关掉了窗口。 */
+/* 节点集合刚被整体替换（撤销 / 重做 / 切画布）或删了某个节点之后的统一收口。 */
 function closeNodeSettingsDialogIfStale(opts) {
   opts = opts || {};
   if (!nodeSettingsDialogNodeId()) return false;
@@ -3001,17 +2822,7 @@ function nodeSettingsGearButton(node, opts) {
   return b;
 }
 
-/* body 摘要行：一行只读文本 + ⚙（＋可选动作按钮）。
-   opts：
-     text?    覆盖摘要文本
-     gear?: false 只出文字（浏览态请用这个）
-     cls?     附加类名
-     slots?   [{ id, label, value }] —— 给定了就按片段拼这一行，每段的值是一个带 id 的
-              只读元素。生成 / 保存的运行期回填靠 id 找到它（沿用老控件那批 id：
-              mgpath- / mgseed- / mgdur- / mgrolls-），跳窗里对应的可编辑控件带
-              nodeSettingsCtlId() 前缀，两边由 syncNodeSettingsValue() 一起刷。
-     actions? 跟在 ⚙ 后面的动作按钮元素（浏览 / 位置 / 打开 这类——它们是动作，不是设置）
-   未登记设置表单且没给 text / slots → 返回 null 什么都不画（调用方可零成本沿用老渲染）。 */
+/* body 摘要行：一行只读文本 + ⚙（＋可选动作按钮）。 */
 function appendNodeSettingsSummary(node, body, opts) {
   opts = opts || {};
   const slots = Array.isArray(opts.slots) ? opts.slots : null;
@@ -3052,10 +2863,7 @@ function appendNodeSettingsSummary(node, body, opts) {
   return row;
 }
 
-/* ── 摘要 ⇄ 跳窗控件的共用回填通道 ─────────────────────────────────
-   设置项搬进跳窗后，同一个设置在两处出现：body 里是带老 id 的只读文本（引擎回填、
-   摇数 +1、后端纠正输出文件名都写它），窗里是带 nsf- 前缀 id 的可编辑控件。
-   读写一律走这条通道，别在各处 querySelector 之后自己猜该写 .value 还是 .textContent。 */
+/* ── 摘要 ⇄ 跳窗控件的共用回填通道 */
 
 /* 跳窗控件 id：前缀 + 老 id 的基名 + 节点 id（与 body 摘要元素天然不同名，不撞 id） */
 function nodeSettingsCtlId(base, nodeId) {
@@ -3095,10 +2903,7 @@ function readNodeSettingsCtl(node, base) {
   return ctl && "value" in ctl ? String(ctl.value) : "";
 }
 
-/* 节点「设置」跳窗里的音频预听：跳窗打开（每次重建表单）时补一只方角波形预览器
-   （见 renderer/app-audioview.js），路径与参数摘要同步走同一份 node 字段。
-   幂等：同一节点只建一只；找得到输出路径输入框就插在它后面，否则追加到表单末尾。
-   media 传当前要预听的内容类型（"audio" 才建；视频仍用原生播放器）。 */
+/* 节点「设置」跳窗里的音频预听：跳窗打开（每次重建表单）时补一只方角波形预览器 */
 function ensureNodeSettingsWave(node, root, media) {
   if (!node || !node.id || media !== "audio") return;
   if (!root || typeof wavePreviewCreate !== "function") return;
@@ -3133,11 +2938,7 @@ registerNodeSettingsForm("__empty__", {
   },
 });
 
-/* ═══════════════ 已迁移的表单 · API / 生成类节点（proc_text / proc_image / agent_task /
-   video_gen / remotion）═══════════════
-   这些 kind 原来是节点里的 .n-api-panel（点「API / 设置」就地展开），字段一律原样
-   搬进跳窗：真源还是 node 上的同一批字段，只是换了个够宽的地方摆。
-   共用控件小工具（外观全部复用 .n-field / .n-api-adv-grid，不再自拼样式）。 */
+/* ═══════════════ 已迁移的表单 · API / 生成类节点（proc_text / proc_image / agent_task / */
 
 /* 下拉：items 支持 "值" 或 ["值","标签"]（标签走 I18n）；现值不在表里时补一项保住原值 */
 function nsSelect(ctx, labelText, items, cur, onChange, opts) {
@@ -3258,10 +3059,7 @@ function nsAssetGateFields(ctx, node) {
   );
 }
 
-/* 文本框：opts.live = 边打字边写回 node（老 body 就是这个口径，路径类字段靠它）；
-   opts.normalize = 只在 change（失焦 / 回车）时做一次归一（补后缀、相对化…）并把结果回写进框；
-   opts.actions = [按钮元素] 与输入框同排（浏览 / 智能填写这类动作）；
-   opts.commitOn = "change"（默认）| "input"。 */
+/* 文本框：opts.live = 边打字边写回 node（老 body 就是这个口径，路径类字段靠它）； */
 function nsText(ctx, labelText, cur, opts, onChange) {
   opts = opts || {};
   const el = document.createElement("input");
@@ -3322,13 +3120,7 @@ function nsDuration(ctx, labelText, sec, opts, onChange) {
   return ctx.append(host, opts);
 }
 
-/* 智能任务节点的「工作目录」（本轮从节点内那行 .agent-ws-row 搬进设置跳窗）：
-   节点里只剩上下栏，不再为它多占一行 —— 编辑口挪到这里，行为一字不变：
-     · 画布设了统一工作目录 → 只读继承那一个（与节点内旧口径一致，标题也照抄）；
-     · 否则本节点可自定义一个目录（留空 = 应用数据目录），带「浏览 / 打开」两枚按钮。
-   ⚠ 读写一律走下面两个**调用期取**的本地包装，不直接引用 app-db.js 的 dshWsOf / setDshWs：
-   那个文件排在本文件之后加载，顶层引用会撞上装载期 TDZ（见 index.html 里 app-canvas.js 上方
-   那段注释），而设置表单的 build 是调用期跑的 —— 包一层两边都安全。 */
+/* 智能任务节点的「工作目录」（本轮从节点内那行 .agent-ws-row 搬进设置跳窗）： */
 function agentTaskWsOf(node) {
   if (typeof dshWsOf === "function") return dshWsOf(node) || "";
   return (node && node.kind === "agent_task" ? node.workspace : node && node.agentWorkspace) || "";
@@ -3386,12 +3178,7 @@ function nsAgentWorkspaceField(ctx, node) {
   ctx.root.appendChild(lab);
 }
 
-/* 服务商 / 模型：proc_text · remotion 要文本模型，proc_image 要图像生成模型。
-   「谁算文本服务商 / 谁算图像服务商」不再只看服务商级 type —— 同一 OpenAI 兼容
-   端点常把两类模型挂在一起，只看 type 会让图像节点漏掉配成文本的那家。
-   判定统一走 renderer/app-model-kind.js 的 providerHasKind / modelsOfKind：
-     · 服务商下拉 = 含该形态模型的服务商；
-     · 模型下拉 = 该服务商里属于该形态的模型（选不到反形态的模型）。 */
+/* 服务商 / 模型：proc_text · remotion 要文本模型，proc_image 要图像生成模型。 */
 function nsProviderModelFields(ctx, node) {
   const kind = modelKindForNode(node);
   const allProvs = S.config.providers || [];
@@ -3400,7 +3187,9 @@ function nsProviderModelFields(ctx, node) {
     !(typeof providerDisabled === "function" && providerDisabled(p)) &&
     (kind === "video"
       ? String((p && p.type) || "").toLowerCase().startsWith("video_")
-      : providerHasKind(S.config, p, kind));
+      : kind === "music"
+        ? String((p && p.type) || "").toLowerCase().startsWith("music_")
+        : providerHasKind(S.config, p, kind));
   const provs = allProvs.filter(hasKind);
   /* 节点已经绑着这家、而用户把它停用了：不能因为「收起来」就静默把节点改到别家 ——
      把当前这家（标「已停用」）留在表里回显，用户在设置里取消勾选后原样生效。 */
@@ -3411,7 +3200,9 @@ function nsProviderModelFields(ctx, node) {
     providerDisabled(bound) &&
     (kind === "video"
       ? String((bound && bound.type) || "").toLowerCase().startsWith("video_")
-      : providerHasKind(S.config, bound, kind))
+      : kind === "music"
+        ? String((bound && bound.type) || "").toLowerCase().startsWith("music_")
+        : providerHasKind(S.config, bound, kind))
   );
   if (boundOff && !provs.some((p) => p.id === bound.id)) provs.unshift(bound);
   const switchedAway = !provs.some((p) => p.id === node.providerId);
@@ -3439,11 +3230,13 @@ function nsProviderModelFields(ctx, node) {
           : providerKinds(S.config, p).length > 1
             ? " · " +
               I18n.t(
-                kind === "video"
-                  ? "视频模型"
-                  : kind === "image"
-                    ? "图像模型"
-                    : "文本模型",
+                kind === "music"
+                  ? "音乐模型"
+                  : kind === "video"
+                    ? "视频模型"
+                    : kind === "image"
+                      ? "图像模型"
+                      : "文本模型",
               )
             : "");
       if (p.id === node.providerId) o.selected = true;
@@ -3491,10 +3284,7 @@ function nsProviderModelFields(ctx, node) {
   const prov = provs.find((p) => p.id === node.providerId);
   const mod = document.createElement("select");
   {
-    /* 只列该形态的模型；节点现存模型若不是这个形态（老画布 / 手工改过配置）
-       也补进列表并标注，保住原值不静默改掉，用户看得见原因。
-       「本机不存在」＝这只模型根本不在本机该服务商的清单里（模型不可见）——
-       照实标注并留在第一项回显，节点摘要会写「无模型」，点 ▶ 会提示重选。 */
+    /* 只列该形态的模型；节点现存模型若不是这个形态（老画布 / 手工改过配置） */
     const models = modelsOfKind(S.config, prov, kind);
     const cur = String(node.model || "").trim() || models[0] || "";
     if (cur && !models.includes(cur)) models.unshift(cur);
@@ -3588,6 +3378,10 @@ function nsApiSummary(node) {
     if (node.videoResolution) parts.push(String(node.videoResolution));
     if (node.videoRatio) parts.push(String(node.videoRatio));
     parts.push(node.videoAudio === false ? I18n.t("无声") : I18n.t("有声"));
+  } else if (node.kind === "suno_gen") {
+    parts.push(node.sunoMode === "custom" ? I18n.t("自定义") : I18n.t("灵感"));
+    if (node.sunoInstrumental) parts.push(I18n.t("纯音乐"));
+    parts.push(String(node.sunoFormat || "mp3").toUpperCase());
   }
   if (node.temperature != null) parts.push("T=" + node.temperature);
   return parts.join(" · ");
@@ -3733,10 +3527,7 @@ function nsAgentFields(ctx, node) {
     ctx.commit({ history: true });
   });
   ctx.field(I18n.t("模型"), mod);
-  /* 思考强度 = 会话同一张档位表（AGENT_EFFORT_UI_ORDER：无 / 轻 / 标准 / 强 / 最强），
-     选哪档就按哪档跑：预设不再压档（历史上思维精简会把 high 降到 low，现已取消），
-     标签与 tooltip 都无需再标「生效档」。「无」= off = 关闭思考，智能节点链路同样支持
-     （见 app-agent.js dshEffortOf：非 proc_text 的 off 原样下发）。 */
+  /* 思考强度 = 会话同一张档位表（AGENT_EFFORT_UI_ORDER：无 / 轻 / 标准 / 强 / 最强）， */
   const eff = document.createElement("select");
   {
     const uiOrder =
@@ -3839,10 +3630,7 @@ registerNodeSettingsForm("proc_image", {
       I18n.t("尺寸 Size（gpt-image-2-vip · auto 或 30 档）"),
       selS,
     );
-    /* ── gpt-image-2 直传参数：quality / background（见 OpenAI 兼容图像服务文档）──
-       quality 只认官方六个枚举值（旧版 DALL·E 的 standard / hd 会被渠道静默忽略或 400）；
-       background 选「透明」时接口直出带 Alpha 的 PNG，提示词会自动补「背景透明」要求，
-       同时差分透明算法（双通道抠图）按钮被禁用 —— 已经透明了没必要再花 2 倍 Token。 */
+    /* ── gpt-image-2 直传参数：quality / background（见 OpenAI 兼容图像服务文档） */
     if (typeof normalizeImgParams === "function") normalizeImgParams(node);
     const selQ = document.createElement("select");
     for (const [v, label] of [
@@ -3911,6 +3699,11 @@ registerNodeSettingsForm("proc_video", {
     const pType = String((prov && prov.type) || "").trim();
     const isHappyWan = pType === "video_happywan";
     const isKlingMcp = pType === "video_kling_mcp";
+    const isMcpPlatform =
+      pType === "video_libtv_mcp" ||
+      pType === "video_runninghub_mcp" ||
+      pType === "video_vidu_mcp" ||
+      pType === "video_jimeng_mcp";
     const isMagi2 = pType === "video_magi2";
 
     /* 素材角色模式 */
@@ -3918,7 +3711,7 @@ registerNodeSettingsForm("proc_video", {
     for (const [v, label] of [
       ["auto", I18n.t("自动判断（按连线数量与类型）")],
       ["reference", I18n.t("多参考素材（图像 / 视频 / 音频联合参考）")],
-      ["first_last", I18n.t("首尾帧控制（第 1 张图=首帧，第 2 张图=尾帧）")],
+      ["first_last", I18n.t("首尾帧控制（固定首帧 / 尾帧图像端子）")],
     ]) {
       const o = document.createElement("option");
       o.value = v;
@@ -3927,8 +3720,23 @@ registerNodeSettingsForm("proc_video", {
     }
     selMode.value = node.videoMediaMode || "auto";
     selMode.addEventListener("change", () => {
+      const prevMode = node.videoMediaMode || "auto";
+      if (selMode.value === prevMode) return;
+      if (typeof pushHistory === "function") pushHistory();
       node.videoMediaMode = selMode.value;
-      ctx.commit();
+      const dropped =
+        typeof syncProcVideoModeWires === "function"
+          ? syncProcVideoModeWires(node)
+          : 0;
+      if (dropped > 0 && typeof toast === "function") {
+        toast(
+          I18n.t("切换为首尾帧模式后已自动断开 {n} 条多余或非图像连线", {
+            n: String(dropped),
+          }),
+          "warn",
+        );
+      }
+      ctx.commit({ rerender: true, clearDownstream: true });
     });
     ctx.field(I18n.t("素材作用模式（不可混用首尾帧与多参考）"), selMode, {
       span: true,
@@ -4224,6 +4032,40 @@ registerNodeSettingsForm("proc_video", {
       resumeBtn.className = "btn";
       resumeBtn.textContent = I18n.t("断点续联…");
       resumeBtn.title = I18n.t("列出最近记录的可灵任务，或粘贴 generationId 接着轮询");
+      resumeBtn.addEventListener("click", () => {
+        if (typeof videoResumeDialog === "function") videoResumeDialog(node);
+        else toast(I18n.t("视频执行模块未加载（renderer/app-nodes.js）"), "err");
+      });
+      resumeRow.appendChild(resumeBtn);
+      ctx.append(resumeRow);
+      ctx.hint(
+        node.lastVideoTaskId
+          ? I18n.t("上次记录的任务：") + String(node.lastVideoTaskId)
+          : I18n.t("还没有记录过任务号（提交成功后会随进度记在这里）"),
+      );
+    } else if (isMcpPlatform) {
+      ctx.section(I18n.t("平台参数"));
+      nsText(
+        ctx,
+        I18n.t("反向提示词 Negative Prompt"),
+        node.negativePrompt || "",
+        { span: true, placeholder: I18n.t("不希望出现在画面中的元素（可选，仅支持模型发送）") },
+        (v) => {
+          node.negativePrompt = v;
+        },
+      );
+      ctx.section(I18n.t("断点续联"), {
+        tip: I18n.t(
+          "应用意外退出后，云端任务仍在跑：列出本机记录的最近任务或粘贴任务 ID，选一条接着轮询并取回成片，不重新提交、不重复计费",
+        ),
+      });
+      const resumeRow = document.createElement("div");
+      resumeRow.style.cssText = "display:flex;gap:8px;flex-wrap:wrap;align-items:center";
+      const resumeBtn = document.createElement("button");
+      resumeBtn.type = "button";
+      resumeBtn.className = "btn";
+      resumeBtn.textContent = I18n.t("断点续联…");
+      resumeBtn.title = I18n.t("列出最近记录的视频任务，或粘贴任务 ID 接着轮询");
       resumeBtn.addEventListener("click", () => {
         if (typeof videoResumeDialog === "function") videoResumeDialog(node);
         else toast(I18n.t("视频执行模块未加载（renderer/app-nodes.js）"), "err");
@@ -4727,6 +4569,887 @@ registerNodeSettingsForm("remotion", {
        构建 Agent 的路由在上面「构建 Agent 的模型」里（buildProvider / buildModel …）。 */
     /* 随工作流带过来的中间产物（典型就是 Composition.tsx：复用 / 重生成 / 剔除） */
     if (typeof nsArtifactFields === "function") nsArtifactFields(ctx, node);
+  },
+});
+
+const SUNO_QUICK_STYLES = [
+  "Pop",
+  "Lo-Fi",
+  "国风 / Chinese Folk",
+  "Cinematic",
+  "Rock",
+  "Jazz",
+  "Synthwave",
+  "Acoustic",
+  "R&B",
+  "EDM",
+];
+
+let _activeSunoPreview = null; // { slotEl, btnEl, trackId }
+const _sunoEmbedPrepCache = new Map(); // trackId -> { partition, embedUrl }
+const _sunoStreamUrlCache = new Map(); // mediaSrc -> previewUrl
+const _sunoHiddenSlots = []; // LRU of hidden cached slotEls (max 6)
+const SUNO_PREVIEW_CACHE_MAX = 6;
+
+function pauseSunoSlot(slotEl) {
+  if (!slotEl) return;
+  slotEl.style.display = "none";
+  slotEl.dataset.sunoHidden = "1";
+  try {
+    const aud = slotEl.querySelector && slotEl.querySelector("audio");
+    if (aud && typeof aud.pause === "function") aud.pause();
+  } catch {}
+  try {
+    const wv = slotEl.querySelector && slotEl.querySelector("webview");
+    if (wv) {
+      if (wv.dataset) wv.dataset.sunoHidden = "1";
+      if (typeof wv.setAudioMuted === "function") wv.setAudioMuted(true);
+      if (typeof wv.executeJavaScript === "function") {
+        void Promise.resolve(
+          wv.executeJavaScript("document.querySelectorAll('audio,video').forEach(e=>{try{e.pause();}catch{}})")
+        ).catch(() => {});
+      }
+    }
+  } catch {}
+}
+
+function resumeSunoSlot(slotEl) {
+  if (!slotEl) return;
+  slotEl.style.display = "";
+  slotEl.dataset.sunoHidden = "0";
+  try {
+    const aud = slotEl.querySelector && slotEl.querySelector("audio");
+    if (aud && typeof aud.play === "function") {
+      void Promise.resolve(aud.play()).catch(() => {});
+    }
+  } catch {}
+  try {
+    const wv = slotEl.querySelector && slotEl.querySelector("webview");
+    if (wv) {
+      if (wv.dataset) wv.dataset.sunoHidden = "0";
+      if (typeof wv.setAudioMuted === "function") wv.setAudioMuted(false);
+    }
+  } catch {}
+}
+
+function pruneHiddenSunoSlots() {
+  for (let i = _sunoHiddenSlots.length - 1; i >= 0; i--) {
+    const el = _sunoHiddenSlots[i];
+    if (!el || (typeof el.isConnected === "boolean" && !el.isConnected)) {
+      try { if (el) el.innerHTML = ""; } catch {}
+      _sunoHiddenSlots.splice(i, 1);
+    }
+  }
+  while (_sunoHiddenSlots.length > SUNO_PREVIEW_CACHE_MAX) {
+    const oldest = _sunoHiddenSlots.shift();
+    if (oldest) {
+      try {
+        oldest.innerHTML = "";
+        if (oldest.dataset) delete oldest.dataset.sunoCachedId;
+      } catch {}
+    }
+  }
+}
+
+function stopActiveSunoPreview(destroy) {
+  if (_activeSunoPreview) {
+    const { slotEl, btnEl } = _activeSunoPreview;
+    _activeSunoPreview = null;
+    try {
+      if (btnEl) {
+        btnEl.textContent = I18n.t("▶ 试听");
+        btnEl.disabled = false;
+      }
+    } catch {}
+    if (slotEl) {
+      if (destroy || !(slotEl.dataset && slotEl.dataset.sunoCachedId)) {
+        try {
+          slotEl.innerHTML = "";
+          if (slotEl.dataset) delete slotEl.dataset.sunoCachedId;
+        } catch {}
+      } else {
+        pauseSunoSlot(slotEl);
+        const existingIdx = _sunoHiddenSlots.indexOf(slotEl);
+        if (existingIdx >= 0) _sunoHiddenSlots.splice(existingIdx, 1);
+        _sunoHiddenSlots.push(slotEl);
+      }
+    }
+  }
+  if (destroy) {
+    while (_sunoHiddenSlots.length) {
+      const el = _sunoHiddenSlots.pop();
+      try {
+        if (el) {
+          el.innerHTML = "";
+          if (el.dataset) delete el.dataset.sunoCachedId;
+        }
+      } catch {}
+    }
+  } else {
+    pruneHiddenSunoSlots();
+  }
+}
+
+async function mountSunoInlinePlayer(slotEl, track, btnEl) {
+  if (!slotEl || !track) return;
+  if (_activeSunoPreview && _activeSunoPreview.slotEl === slotEl) {
+    stopActiveSunoPreview(false);
+    return;
+  }
+  stopActiveSunoPreview(false);
+  const mediaSrc = track.streamUrl || track.audioUrl || "";
+  const cacheKey = String(track.id || mediaSrc || "");
+  const prevState = { slotEl, btnEl, trackId: track.id || "" };
+
+  // Reuse already-loaded cached <webview> / <audio> in this slot without reloading
+  if (
+    cacheKey &&
+    slotEl.dataset &&
+    slotEl.dataset.sunoCachedId === cacheKey &&
+    slotEl.children &&
+    slotEl.children.length > 0
+  ) {
+    const idx = _sunoHiddenSlots.indexOf(slotEl);
+    if (idx >= 0) _sunoHiddenSlots.splice(idx, 1);
+    _activeSunoPreview = prevState;
+    resumeSunoSlot(slotEl);
+    if (btnEl) {
+      btnEl.textContent = I18n.t("⏹ 停止试听");
+      btnEl.disabled = false;
+    }
+    return;
+  }
+
+  _activeSunoPreview = prevState;
+  if (btnEl) {
+    btnEl.textContent = I18n.t("⏹ 停止试听");
+    btnEl.disabled = true;
+  }
+  slotEl.style.display = "";
+  slotEl.dataset.sunoHidden = "0";
+  slotEl.innerHTML = "";
+  const loading = document.createElement("div");
+  loading.className = "hint";
+  loading.style.cssText = "font-size:10px;padding:3px 0";
+  loading.textContent = I18n.t("正在加载试听…");
+  slotEl.appendChild(loading);
+  try {
+    if (mediaSrc && window.api && window.api.sunoMcpPreviewUrl) {
+      let previewUrl = _sunoStreamUrlCache.get(mediaSrc) || "";
+      if (!previewUrl) {
+        const r = await window.api.sunoMcpPreviewUrl({ url: mediaSrc });
+        if (_activeSunoPreview !== prevState) return;
+        if (!r || !r.ok || !r.previewUrl) {
+          throw new Error((r && r.error) || I18n.t("试听流创建失败"));
+        }
+        previewUrl = r.previewUrl;
+        _sunoStreamUrlCache.set(mediaSrc, previewUrl);
+      }
+      if (_activeSunoPreview !== prevState) return;
+      slotEl.innerHTML = "";
+      const aud = document.createElement("audio");
+      aud.controls = true;
+      aud.autoplay = true;
+      aud.preload = "auto";
+      aud.src = previewUrl;
+      aud.style.cssText = "width:100%;height:30px";
+      slotEl.appendChild(aud);
+      slotEl.dataset.sunoCachedId = cacheKey;
+      return;
+    }
+    if (track.id && window.api && window.api.sunoMcpPrepareEmbed) {
+      let prep = _sunoEmbedPrepCache.get(track.id) || null;
+      if (!prep) {
+        const r = await window.api.sunoMcpPrepareEmbed({ trackId: track.id });
+        if (_activeSunoPreview !== prevState) return;
+        if (!r || !r.ok || !r.embedUrl) {
+          throw new Error((r && r.error) || I18n.t("无法创建 Suno 在线试听播放器"));
+        }
+        prep = { partition: r.partition || "persist:suno-preview", embedUrl: r.embedUrl };
+        _sunoEmbedPrepCache.set(track.id, prep);
+      }
+      if (_activeSunoPreview !== prevState) return;
+      slotEl.innerHTML = "";
+      const wv = document.createElement("webview");
+      wv.setAttribute("partition", prep.partition);
+      wv.setAttribute("src", prep.embedUrl);
+      wv.dataset.sunoHidden = "0";
+      wv.style.cssText = "width:100%;height:152px;border-radius:8px;overflow:hidden;background:#111;display:block";
+      wv.addEventListener("mousedown", (ev) => ev.stopPropagation());
+      wv.addEventListener("media-started-playing", () => {
+        if (wv.dataset && wv.dataset.sunoHidden === "1") {
+          try { if (typeof wv.setAudioMuted === "function") wv.setAudioMuted(true); } catch {}
+          try {
+            if (typeof wv.executeJavaScript === "function") {
+              void Promise.resolve(
+                wv.executeJavaScript("document.querySelectorAll('audio,video').forEach(e=>{try{e.pause();}catch{}})")
+              ).catch(() => {});
+            }
+          } catch {}
+        }
+      });
+      slotEl.appendChild(wv);
+      slotEl.dataset.sunoCachedId = cacheKey;
+      return;
+    }
+    throw new Error(I18n.t("该曲目暂无可用试听地址或 ID"));
+  } catch (err) {
+    if (_activeSunoPreview !== prevState) return;
+    slotEl.innerHTML = "";
+    if (slotEl.dataset) delete slotEl.dataset.sunoCachedId;
+    const msg = String((err && err.message) || err);
+    if (typeof toast === "function") toast(msg, "err");
+    stopActiveSunoPreview(true);
+  } finally {
+    if (_activeSunoPreview === prevState && btnEl) btnEl.disabled = false;
+  }
+}
+
+const SUNO_UNLOCKED_BTN_CSS = "background:#2e8b57;border-color:#2e8b57;color:#fff";
+function makeSunoUnlockedBadge() {
+  const b = document.createElement("span");
+  b.style.cssText = "font-size:9.5px;padding:1px 5px;border-radius:4px;background:rgba(46,139,87,0.2);color:#3ec97d;border:1px solid rgba(46,139,87,0.45);flex-shrink:0;white-space:nowrap";
+  b.textContent = I18n.t("✓ 已解锁");
+  b.title = I18n.t("该曲目已解锁，可免费重新下载");
+  return b;
+}
+function paintSunoQuotaEl(el) {
+  if (!el) return;
+  const st = (typeof S === "object" && S && S._sunoQuota) || null;
+  if (!st || (st.loading && !st.data)) {
+    el.textContent = I18n.t("额度加载中…");
+    return;
+  }
+  const d = st.data;
+  if (!d || d.ok === false) {
+    el.textContent = I18n.t("额度暂不可用");
+    return;
+  }
+  if (!d.loggedIn) {
+    el.textContent = I18n.t("未登录 Suno");
+    return;
+  }
+  const parts = [];
+  if (d.creditsRemaining != null) parts.push(I18n.t("积分: ") + String(d.creditsRemaining));
+  if (d.downloadCreditsRemaining != null) parts.push(I18n.t("下载额度: ") + String(d.downloadCreditsRemaining));
+  if (d.planName) parts.push(String(d.planName));
+  el.textContent = parts.length ? parts.join(" · ") : I18n.t("已登录 Suno");
+}
+async function refreshSunoQuota(force) {
+  if (typeof window === "undefined" || !window.api || !window.api.sunoMcpQuota) return null;
+  if (typeof S !== "object" || !S) return null;
+  const cur = S._sunoQuota || { data: null, loading: false, fetchedAt: 0 };
+  if (cur.loading) return cur.data;
+  if (!force && cur.data && Date.now() - cur.fetchedAt < 60000) return cur.data;
+  S._sunoQuota = { data: cur.data, loading: true, fetchedAt: cur.fetchedAt };
+  try {
+    const r = await window.api.sunoMcpQuota({ force: !!force });
+    S._sunoQuota = { data: r, loading: false, fetchedAt: Date.now() };
+  } catch (e) {
+    S._sunoQuota = { data: { ok: false, error: String(e) }, loading: false, fetchedAt: Date.now() };
+  }
+  try {
+    document.querySelectorAll(".suno-quota-text").forEach(paintSunoQuotaEl);
+  } catch {}
+  return S._sunoQuota.data;
+}
+
+function openSunoTrackDetailDialog(node, track, opts) {
+  if (!track) return;
+  const o = opts && typeof opts === "object" ? opts : {};
+  const hasBack = typeof o.onBack === "function";
+  stopActiveSunoPreview(true);
+  if (typeof setOverlayCloseHook === "function") setOverlayCloseHook(null);
+  openOverlay((track.title || I18n.t("Suno 曲目详情")) + (track.duration ? ` · ${Math.round(Number(track.duration))}s` : ""), { persistent: true });
+  let suppressBack = false;
+  if (hasBack && typeof setOverlayCloseHook === "function") {
+    setOverlayCloseHook(() => {
+      stopActiveSunoPreview(true);
+      if (suppressBack) return;
+      setTimeout(() => { o.onBack(); }, 0);
+    });
+  }
+  const body = $("#ovBody");
+  body.style.cssText = "display:flex;flex-direction:column;gap:10px;max-height:70vh;overflow:auto";
+
+  const head = document.createElement("div");
+  head.style.cssText = "display:flex;gap:12px;align-items:flex-start";
+  const coverSrc = track.coverProxyUrl || track.imageUrl || "";
+  if (coverSrc) {
+    const img = document.createElement("img");
+    img.src = coverSrc;
+    img.loading = "lazy";
+    img.alt = track.title || "";
+    img.style.cssText = "width:72px;height:72px;border-radius:8px;object-fit:cover;flex-shrink:0;background:rgba(128,128,128,0.12)";
+    img.onerror = () => { img.style.display = "none"; };
+    head.appendChild(img);
+  }
+  const meta = document.createElement("div");
+  meta.style.cssText = "display:flex;flex-direction:column;gap:4px;min-width:0;flex:1";
+  const tRow = document.createElement("div");
+  tRow.style.cssText = "display:flex;align-items:center;gap:6px;flex-wrap:wrap";
+  const tEl = document.createElement("div");
+  tEl.style.cssText = "font-weight:700;font-size:14px";
+  tEl.textContent = track.title || I18n.t("Suno 曲目");
+  tRow.appendChild(tEl);
+  if (track.downloaded) tRow.appendChild(makeSunoUnlockedBadge());
+  meta.appendChild(tRow);
+  if (track.tags) {
+    const tg = document.createElement("div");
+    tg.className = "hint";
+    tg.textContent = track.tags;
+    meta.appendChild(tg);
+  }
+  const badgeLine = document.createElement("div");
+  badgeLine.className = "hint";
+  badgeLine.style.fontSize = "11px";
+  const bp = [];
+  if (track.model) bp.push(track.model);
+  if (track.duration) bp.push(`${Math.round(Number(track.duration))}s`);
+  if (track.id) bp.push(`ID: ${track.id}`);
+  badgeLine.textContent = bp.join(" · ");
+  meta.appendChild(badgeLine);
+  head.appendChild(meta);
+  body.appendChild(head);
+
+  const audioBox = document.createElement("div");
+  const playerSlot = document.createElement("div");
+  playerSlot.style.cssText = "margin-top:6px";
+  const mediaSrc = track.streamUrl || track.audioUrl || "";
+  if (mediaSrc || track.id) {
+    const pvBtn = document.createElement("button");
+    pvBtn.type = "button";
+    pvBtn.className = "btn btn-sm";
+    pvBtn.textContent = I18n.t("▶ 试听");
+    pvBtn.onclick = () => {
+      void mountSunoInlinePlayer(playerSlot, track, pvBtn);
+    };
+    audioBox.appendChild(pvBtn);
+  }
+  audioBox.appendChild(playerSlot);
+  body.appendChild(audioBox);
+
+  if (track.lyrics) {
+    const lyrLbl = document.createElement("div");
+    lyrLbl.style.cssText = "font-weight:600;font-size:12px";
+    lyrLbl.textContent = I18n.t("歌词 / 提示词");
+    body.appendChild(lyrLbl);
+    const lyrBox = document.createElement("textarea");
+    lyrBox.readOnly = true;
+    lyrBox.value = track.lyrics;
+    lyrBox.style.cssText = "width:100%;min-height:110px;font-size:12px;line-height:1.5";
+    body.appendChild(lyrBox);
+  }
+
+  const extSec = document.createElement("div");
+  extSec.style.cssText = "padding-top:10px;border-top:1px solid var(--border);display:flex;flex-direction:column;gap:6px";
+  const extTitle = document.createElement("div");
+  extTitle.style.cssText = "font-weight:600;font-size:12px";
+  extTitle.textContent = I18n.t("续写（Extend）");
+  extSec.appendChild(extTitle);
+
+  const extRow = document.createElement("label");
+  extRow.className = "n-field";
+  extRow.style.cssText = "flex-direction:row;align-items:center;gap:8px";
+  extRow.appendChild(document.createTextNode(I18n.t("起始时间（秒）")));
+  const atInp = document.createElement("input");
+  atInp.type = "number";
+  atInp.min = "0";
+  atInp.step = "1";
+  atInp.style.width = "90px";
+  atInp.value = String(Math.max(0, Math.floor((Number(track.duration) || 60) - 5)));
+  extRow.appendChild(atInp);
+  extSec.appendChild(extRow);
+
+  const extPromptInp = document.createElement("textarea");
+  extPromptInp.placeholder = I18n.t("输入续写歌词或段落描述（可选）");
+  extPromptInp.style.cssText = "width:100%;min-height:60px;font-size:12px";
+  extSec.appendChild(extPromptInp);
+
+  const extBtn = document.createElement("button");
+  extBtn.type = "button";
+  extBtn.className = "mini primary";
+  extBtn.style.alignSelf = "flex-start";
+  extBtn.textContent = I18n.t("续写生成");
+  extBtn.onclick = async () => {
+    if (typeof extendSunoCandidate === "function") {
+      closeOverlay();
+      void extendSunoCandidate(node, track, Number(atInp.value) || 0, extPromptInp.value);
+    }
+  };
+  extSec.appendChild(extBtn);
+  body.appendChild(extSec);
+
+  const foot = $("#ovFoot");
+  foot.innerHTML = "";
+  const mkFootBtn = (txt, cls, fn) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = cls || "mini";
+    b.textContent = txt;
+    b.onclick = fn;
+    foot.appendChild(b);
+  };
+  mkFootBtn(I18n.t("复用提示词与风格"), "mini", () => {
+    if (track.lyrics) node.prompt = track.lyrics;
+    if (track.tags) node.sunoStyle = track.tags;
+    if (track.title) node.sunoTitle = track.title;
+    if (typeof scheduleSave === "function") scheduleSave();
+    if (typeof S === "object" && S) S._renderSig = null;
+    if (typeof renderCanvas === "function") renderCanvas();
+    if (typeof toast === "function") toast(I18n.t("已填充到当前节点"), "ok");
+  });
+  if (track.songUrl) {
+    mkFootBtn(I18n.t("网页打开"), "mini", () => {
+      if (window.api && window.api.openExternal) window.api.openExternal(track.songUrl);
+    });
+  }
+  const mkAdoptBtn = (label, fmt) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "mini" + (fmt === "mp3" && track.downloaded ? "" : " primary");
+    if (fmt === "mp3" && track.downloaded) b.style.cssText = SUNO_UNLOCKED_BTN_CSS;
+    b.textContent = label;
+    b.title = track.downloaded ? I18n.t("已解锁 · 免费重新下载") : I18n.t("未解锁 · 下载将消耗 1 个下载额度");
+    b.onclick = () => {
+      suppressBack = true;
+      stopActiveSunoPreview(true);
+      if (typeof setOverlayCloseHook === "function") setOverlayCloseHook(null);
+      closeOverlay();
+      if (typeof adoptSunoCandidate === "function") {
+        void adoptSunoCandidate(node, track, fmt, {
+          onCancel: () => openSunoTrackDetailDialog(node, track, o),
+        });
+      }
+    };
+    foot.appendChild(b);
+  };
+  mkAdoptBtn(I18n.t("采纳 MP3"), "mp3");
+  mkAdoptBtn(I18n.t("采纳 WAV"), "wav");
+  mkFootBtn(hasBack ? I18n.t("返回曲库") : I18n.t("关闭"), "mini", () => {
+    stopActiveSunoPreview(true);
+    if (hasBack) {
+      suppressBack = true;
+      if (typeof setOverlayCloseHook === "function") setOverlayCloseHook(null);
+      o.onBack();
+      return;
+    }
+    closeOverlay();
+  });
+}
+
+function openSunoLibraryDialog(node, opts) {
+  const o = opts && typeof opts === "object" ? opts : {};
+  stopActiveSunoPreview(true);
+  if (typeof setOverlayCloseHook === "function") setOverlayCloseHook(null);
+  openOverlay(I18n.t("Suno 曲库"), { persistent: true });
+  const body = $("#ovBody");
+  body.style.cssText = "display:flex;flex-direction:column;gap:8px;max-height:72vh";
+
+  const bar = document.createElement("div");
+  bar.style.cssText = "display:flex;gap:6px;align-items:center";
+  const qInp = document.createElement("input");
+  qInp.type = "text";
+  qInp.value = String(o.query || "");
+  qInp.placeholder = I18n.t("搜索歌名、风格或任务 ID…");
+  qInp.style.flex = "1";
+  const searchBtn = document.createElement("button");
+  searchBtn.type = "button";
+  searchBtn.className = "mini primary";
+  searchBtn.textContent = I18n.t("同步刷新");
+  bar.appendChild(qInp);
+  bar.appendChild(searchBtn);
+  body.appendChild(bar);
+
+  const hintEl = document.createElement("div");
+  hintEl.className = "hint";
+  hintEl.style.fontSize = "11px";
+  body.appendChild(hintEl);
+
+  const listEl = document.createElement("div");
+  listEl.style.cssText = "display:flex;flex-direction:column;gap:6px;overflow:auto;flex:1;padding-right:2px";
+  body.appendChild(listEl);
+
+  const moreBtn = document.createElement("button");
+  moreBtn.type = "button";
+  moreBtn.className = "mini";
+  moreBtn.style.cssText = "align-self:center;display:none;margin-top:2px";
+  moreBtn.textContent = I18n.t("加载更多");
+  body.appendChild(moreBtn);
+
+  let _nextCursor = "";
+  let _loading = false;
+
+  const renderTracks = (tracks) => {
+    stopActiveSunoPreview(true);
+    listEl.innerHTML = "";
+    if (!tracks.length) {
+      const em = document.createElement("div");
+      em.className = "hint";
+      em.style.padding = "12px 0";
+      em.textContent = I18n.t("暂无匹配曲目");
+      listEl.appendChild(em);
+      return;
+    }
+    for (const tr of tracks) {
+      const wrap = document.createElement("div");
+      wrap.style.cssText =
+        "display:flex;flex-direction:column;gap:6px;padding:8px;border:1px solid var(--border);border-radius:6px;background:rgba(128,128,128,0.04)";
+      const row = document.createElement("div");
+      row.style.cssText = "display:flex;gap:8px;align-items:center";
+      const coverSrc = tr.coverProxyUrl || tr.imageUrl || "";
+      if (coverSrc) {
+        const img = document.createElement("img");
+        img.src = coverSrc;
+        img.loading = "lazy";
+        img.alt = tr.title || "";
+        img.style.cssText = "width:42px;height:42px;border-radius:6px;object-fit:cover;flex-shrink:0;background:rgba(128,128,128,0.12)";
+        img.onerror = () => { img.style.display = "none"; };
+        row.appendChild(img);
+      }
+      const info = document.createElement("div");
+      info.style.cssText = "flex:1;min-width:0;display:flex;flex-direction:column;gap:2px";
+      const nmRow = document.createElement("div");
+      nmRow.style.cssText = "display:flex;align-items:center;gap:6px;min-width:0";
+      const nm = document.createElement("div");
+      nm.style.cssText = "font-weight:600;font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;min-width:0";
+      nm.textContent = tr.title || tr.id || I18n.t("Suno 曲目");
+      nmRow.appendChild(nm);
+      if (tr.downloaded) nmRow.appendChild(makeSunoUnlockedBadge());
+      const sub = document.createElement("div");
+      sub.className = "hint";
+      sub.style.cssText = "font-size:10px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap";
+      sub.textContent = [tr.tags, tr.duration ? `${Math.round(Number(tr.duration))}s` : "", tr.model].filter(Boolean).join(" · ");
+      info.appendChild(nmRow);
+      info.appendChild(sub);
+      row.appendChild(info);
+
+      const previewSlot = document.createElement("div");
+
+      const acts = document.createElement("div");
+      acts.style.cssText = "display:flex;gap:4px;flex-wrap:wrap;flex-shrink:0";
+      if (tr.streamUrl || tr.audioUrl || tr.id) {
+        const bPlay = document.createElement("button");
+        bPlay.type = "button";
+        bPlay.className = "mini";
+        bPlay.textContent = I18n.t("▶ 试听");
+        bPlay.title = I18n.t("在线试听（不消耗下载额度）");
+        bPlay.onclick = () => { void mountSunoInlinePlayer(previewSlot, tr, bPlay); };
+        acts.appendChild(bPlay);
+      }
+      const bDet = document.createElement("button");
+      bDet.type = "button";
+      bDet.className = "mini";
+      bDet.textContent = I18n.t("详情");
+      bDet.onclick = () => openSunoTrackDetailDialog(node, tr, {
+        onBack: () => openSunoLibraryDialog(node, { query: qInp.value }),
+      });
+      acts.appendChild(bDet);
+
+      const bMp3 = document.createElement("button");
+      bMp3.type = "button";
+      bMp3.className = tr.downloaded ? "mini" : "mini primary";
+      if (tr.downloaded) bMp3.style.cssText = SUNO_UNLOCKED_BTN_CSS;
+      bMp3.textContent = "MP3";
+      bMp3.title = tr.downloaded ? I18n.t("已解锁 · 免费重新下载 MP3") : I18n.t("未解锁 · 下载将消耗 1 个下载额度");
+      bMp3.onclick = () => {
+        stopActiveSunoPreview(true);
+        closeOverlay();
+        if (typeof adoptSunoCandidate === "function") {
+          void adoptSunoCandidate(node, tr, "mp3", {
+            onCancel: () => openSunoLibraryDialog(node, { query: qInp.value }),
+          });
+        }
+      };
+      const bWav = document.createElement("button");
+      bWav.type = "button";
+      bWav.className = "mini";
+      bWav.textContent = "WAV";
+      bWav.title = tr.downloaded ? I18n.t("已解锁 · 免费重新下载 WAV") : I18n.t("未解锁 · 下载将消耗 1 个下载额度");
+      bWav.onclick = () => {
+        stopActiveSunoPreview(true);
+        closeOverlay();
+        if (typeof adoptSunoCandidate === "function") {
+          void adoptSunoCandidate(node, tr, "wav", {
+            onCancel: () => openSunoLibraryDialog(node, { query: qInp.value }),
+          });
+        }
+      };
+      acts.appendChild(bMp3);
+      acts.appendChild(bWav);
+      row.appendChild(acts);
+      wrap.appendChild(row);
+      wrap.appendChild(previewSlot);
+      listEl.appendChild(wrap);
+    }
+  };
+
+  const callLib = async (mode, extra) => {
+    if (!window.api || !window.api.sunoMcpLibrary) {
+      hintEl.textContent = I18n.t("Suno 曲库接口不可用");
+      return null;
+    }
+    const q = qInp.value.trim();
+    const r = await window.api.sunoMcpLibrary(Object.assign({ query: q, mode }, extra || {}));
+    if (!r || r.ok === false) {
+      hintEl.textContent = (r && r.error) || I18n.t("读取曲库失败");
+      return null;
+    }
+    _nextCursor = r.nextCursor || "";
+    moreBtn.style.display = r.hasMore && !q ? "" : "none";
+    return r;
+  };
+
+  const syncIncremental = async (silentCacheFirst) => {
+    if (_loading) return;
+    _loading = true;
+    searchBtn.disabled = true;
+    moreBtn.disabled = true;
+    try {
+      const q = qInp.value.trim();
+      if (silentCacheFirst && !q) {
+        const cr = await callLib("cache", { limit: 40 });
+        if (cr && Array.isArray(cr.tracks) && cr.tracks.length) {
+          renderTracks(cr.tracks);
+          hintEl.textContent = I18n.t("已加载本地缓存 {n} 首 · 正在增量同步…", { n: String(cr.tracks.length) });
+        } else {
+          hintEl.textContent = I18n.t("正在读取曲库…");
+        }
+      } else {
+        hintEl.textContent = q ? I18n.t("正在检索曲库…") : I18n.t("正在增量同步曲库…");
+      }
+      const r = await callLib(q ? "search" : "incremental", { limit: q ? 25 : 20 });
+      if (!r) return;
+      const tracks = Array.isArray(r.tracks) ? r.tracks : [];
+      if (r.source === "remote") {
+        if (q) {
+          hintEl.textContent = I18n.t("搜索结果：共 {n} 首", { n: String(tracks.length) });
+        } else if (Number(r.addedCount) > 0) {
+          hintEl.textContent = I18n.t("已增量同步 · 新增 {a} 首 · 共 {n} 首", { a: String(r.addedCount), n: String(tracks.length) });
+        } else {
+          hintEl.textContent = I18n.t("已是最新 · 共 {n} 首", { n: String(tracks.length) });
+        }
+      } else if (r.source === "cache") {
+        hintEl.textContent = I18n.t("本地缓存（共 {n} 首）", { n: String(tracks.length) });
+      } else {
+        hintEl.textContent = I18n.t("来源：本机任务记录（共 {n} 条）", { n: String(tracks.length) });
+      }
+      if (!silentCacheFirst || Number(r.addedCount) > 0 || !listEl.children.length) {
+        renderTracks(tracks);
+      }
+    } finally {
+      _loading = false;
+      searchBtn.disabled = false;
+      moreBtn.disabled = false;
+    }
+  };
+
+  moreBtn.onclick = async () => {
+    if (_loading || !_nextCursor) return;
+    _loading = true;
+    moreBtn.disabled = true;
+    hintEl.textContent = I18n.t("正在加载更多曲目…");
+    try {
+      const r = await callLib("more", { cursor: _nextCursor, limit: 20 });
+      if (!r) return;
+      const tracks = Array.isArray(r.tracks) ? r.tracks : [];
+      renderTracks(tracks);
+      hintEl.textContent = I18n.t("已加载 {n} 首", { n: String(tracks.length) });
+    } finally {
+      _loading = false;
+      moreBtn.disabled = false;
+    }
+  };
+
+  searchBtn.onclick = () => { void syncIncremental(false); };
+  qInp.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") { e.preventDefault(); void syncIncremental(false); }
+  });
+  const foot = $("#ovFoot");
+  foot.innerHTML = "";
+  const cls = document.createElement("button");
+  cls.type = "button";
+  cls.className = "mini";
+  cls.textContent = I18n.t("关闭");
+  cls.onclick = () => {
+    stopActiveSunoPreview(true);
+    closeOverlay();
+  };
+  foot.appendChild(cls);
+  void syncIncremental(true);
+}
+
+registerNodeSettingsForm("suno_gen", {
+  gearTitle: () => I18n.t("音乐模型 / 风格 / 创意度 / 排除风格 / 人声 / 代理"),
+  summary: (node) => {
+    const vocal = node.sunoInstrumental ? I18n.t("纯音乐") : I18n.t("人声");
+    const fmt = String(node.sunoFormat || "mp3").toUpperCase();
+    const pv = node.sunoPreviewFirst !== false ? I18n.t("先试听") : I18n.t("直下");
+    return `${vocal} · ${fmt} · ${pv}`;
+  },
+  build: (ctx) => {
+    const node = ctx.node;
+    ctx.section(I18n.t("音乐模型与账号"));
+    nsProviderModelFields(ctx, node);
+
+    const authRow = document.createElement("div");
+    authRow.style.cssText = "display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-bottom:6px";
+    const stTxt = document.createElement("span");
+    stTxt.className = "hint";
+    stTxt.style.flex = "1";
+    stTxt.textContent = I18n.t("正在检查 Suno 状态…");
+    const openProvBtn = document.createElement("button");
+    openProvBtn.type = "button";
+    openProvBtn.className = "btn btn-sm";
+    openProvBtn.textContent = I18n.t("音乐模型设置");
+    const openNetBtn = document.createElement("button");
+    openNetBtn.type = "button";
+    openNetBtn.className = "btn btn-sm";
+    openNetBtn.textContent = I18n.t("配置代理");
+    authRow.appendChild(stTxt);
+    authRow.appendChild(openProvBtn);
+    authRow.appendChild(openNetBtn);
+    ctx.append(authRow);
+
+    const paint = (r) => {
+      if (!r || r.ok === false) {
+        stTxt.style.color = "var(--err, #e05252)";
+        stTxt.textContent = (r && r.error) || I18n.t("无法读取 Suno 状态");
+        return;
+      }
+      const pInfo = r.proxyConfigured
+        ? I18n.t("代理：") + (r.proxyMaskedUrl || "")
+        : I18n.t("未启用代理");
+      stTxt.style.color = r.loggedIn ? "var(--ok, #3aa66b)" : "";
+      stTxt.textContent = (r.loggedIn ? I18n.t("已登录 · ") : I18n.t("未登录 · ")) + pInfo;
+    };
+    if (window.api && window.api.sunoMcpStatus) {
+      window.api.sunoMcpStatus().then(paint).catch((e) => paint({ ok: false, error: String(e) }));
+    }
+    openProvBtn.onclick = () => {
+      if (typeof closeNodeSettingsDialog === "function") closeNodeSettingsDialog({ silentRerender: true });
+      if (typeof openSettings === "function") openSettings();
+    };
+    openNetBtn.onclick = () => {
+      if (typeof closeNodeSettingsDialog === "function") closeNodeSettingsDialog({ silentRerender: true });
+      if (typeof openSettings === "function") openSettings("setProxyBox");
+    };
+
+    ctx.section(I18n.t("高级创作参数"));
+    nsCheck(
+      ctx,
+      I18n.t("纯音乐（Instrumental，无人声）"),
+      !!node.sunoInstrumental,
+      (v) => { node.sunoInstrumental = v; },
+    );
+    {
+      const stWrap = document.createElement("label");
+      stWrap.className = "n-field";
+      const stLbl = document.createElement("span");
+      stLbl.textContent = I18n.t("风格标签（Styles · 端口 1 未接时生效）");
+      stWrap.appendChild(stLbl);
+      const stArea = document.createElement("textarea");
+      stArea.className = "n-text";
+      stArea.placeholder = "indie folk, warm acoustic guitar, soft vocals";
+      stArea.value = String(node.sunoStyle || "");
+      stArea.style.cssText = "width:100%;min-height:72px;max-height:260px;resize:vertical;font-size:12px;line-height:1.45";
+      stArea.oninput = () => {
+        node.sunoStyle = stArea.value;
+        ctx.commit({ rerender: true });
+      };
+      stWrap.appendChild(stArea);
+      ctx.append(stWrap);
+    }
+
+    const chipBar = document.createElement("div");
+    chipBar.style.cssText = "display:flex;flex-wrap:wrap;gap:4px;margin-bottom:6px";
+    for (const st of SUNO_QUICK_STYLES) {
+      const ch = document.createElement("button");
+      ch.type = "button";
+      ch.className = "mini";
+      ch.style.fontSize = "10.5px";
+      ch.textContent = "+ " + st;
+      ch.onclick = () => {
+        const cur = String(node.sunoStyle || "").trim();
+        if (!cur.toLowerCase().includes(st.toLowerCase())) {
+          node.sunoStyle = cur ? `${cur}, ${st}` : st;
+          ctx.commit({ rerender: true, rebuild: true });
+          if (typeof toast === "function") toast(I18n.t("已加入风格：") + st, "ok");
+        }
+      };
+      chipBar.appendChild(ch);
+    }
+    ctx.append(chipBar);
+
+    nsText(
+      ctx,
+      I18n.t("排除风格（Negative Tags）"),
+      node.sunoNegativeTags || "",
+      { placeholder: "heavy metal, screaming", live: true, span: true },
+      (v) => { node.sunoNegativeTags = v; },
+    );
+    nsText(
+      ctx,
+      I18n.t("歌曲标题（可选）"),
+      node.sunoTitle || "",
+      { placeholder: "", live: true, span: true },
+      (v) => { node.sunoTitle = v; },
+    );
+    nsSelect(
+      ctx,
+      I18n.t("人声性别"),
+      [
+        ["", I18n.t("自动")],
+        ["m", I18n.t("男声")],
+        ["f", I18n.t("女声")],
+      ],
+      node.sunoVocalGender === "m" || node.sunoVocalGender === "f" ? node.sunoVocalGender : "",
+      (v) => { node.sunoVocalGender = v; },
+    );
+
+    const mkSlider = (label, key, defVal) => {
+      const wrap = document.createElement("label");
+      wrap.className = "n-field";
+      const val = Number.isFinite(Number(node[key])) ? Number(node[key]) : defVal;
+      const lbl = document.createElement("span");
+      lbl.textContent = `${I18n.t(label)}: ${val}%`;
+      const sl = document.createElement("input");
+      sl.type = "range";
+      sl.min = "0";
+      sl.max = "100";
+      sl.step = "5";
+      sl.value = String(val);
+      sl.oninput = () => {
+        node[key] = Number(sl.value);
+        lbl.textContent = `${I18n.t(label)}: ${sl.value}%`;
+      };
+      sl.onchange = () => {
+        node[key] = Number(sl.value);
+        ctx.commit();
+      };
+      wrap.appendChild(lbl);
+      wrap.appendChild(sl);
+      ctx.append(wrap, { half: true });
+    };
+    mkSlider("创意度（Weirdness）", "sunoWeirdness", 50);
+    mkSlider("风格权重（Style Influence）", "sunoStyleWeight", 50);
+
+    nsSelect(
+      ctx,
+      I18n.t("默认下载格式"),
+      [
+        ["mp3", "MP3"],
+        ["wav", "WAV"],
+      ],
+      node.sunoFormat === "wav" ? "wav" : "mp3",
+      (v) => { node.sunoFormat = v; },
+    );
+    nsCheck(
+      ctx,
+      I18n.t("先试听再采纳（免落盘 / 省下载积分）"),
+      node.sunoPreviewFirst !== false,
+      (v) => { node.sunoPreviewFirst = v; },
+    );
   },
 });
 
@@ -5286,10 +6009,7 @@ registerNodeSettingsForm("video_gen", {
   },
 });
 
-/* ───────── 视频后处理节点（video_upscale / video_interp）─────────
-   超分 / 补帧从 H3 生成链拆出来后的两个独立节点：设置面板只放本节点的后处理参数
-   与低显存安全档（超分默认走逐帧分块流式链，内存只跟一个分块有关、与时长无关），
-   输出路径沿用媒体生成节点同一套（mediaGenOutputRaw / 后缀 .mp4）。 */
+/* ───────── 视频后处理节点（video_upscale / video_interp） */
 registerNodeSettingsForm("video_upscale", {
   gearTitle: () => I18n.t("超分模型 / 倍率 / 目标长边 / 分块流式"),
   summary: (node) =>
@@ -5476,12 +6196,7 @@ registerNodeSettingsForm("video_interp", {
   },
 });
 
-/* ═══════════════ 已迁移的表单 · 函数 / 工具节点（参数即端子）═══════════════
-   这两类的「设置」原来是挂在节点 body 下方就地展开的一整块面板（S.uiOpenNode）：
-   名称 + 描述 + 两套参数列表，每行还带 ● 类型 / ⠿ 把手 / 下拉 / 数组勾选 / ▲▼ / ✕。
-   卡片就那么宽，一行六七个控件挤在一起，改个参数名都要先瞪着找。
-   现在面板本体（buildFnToolSettings 返回的 DOM）**原样复用**，只是宿主从 body
-   换成跳窗 —— 端子重排、增删参数、生成脚手架这些动作一个都没少，地方变宽了。 */
+/* ═══════════════ 已迁移的表单 · 函数 / 工具节点（参数即端子） */
 
 /* 参数表就是这张表单的骨架：任一条目的名称 / 类型 / 数组位变化（含增删与重排）
    都要重建，才能让用户立刻看到新的端子序号与顺序；其余字段改动不动它。 */
@@ -5530,14 +6245,7 @@ registerNodeSettingsForm("tool", {
   build: nsFnToolBuild,
 });
 
-/* ═══════════════ 已迁移的表单 · 其余带参数的节点（save / wait_file / 节拍族 /
-    网络族 / 语音 / 控制）═══════════════
-   这些 kind 的参数原来直接长在 body 上：两三百像素宽的小卡片里塞路径输入框、轮询秒数、
-   路数下拉，字小到要点三下才选得中，改了还容易以为没生效。现在统统进 ⚙ 跳窗，
-   body 只留**一行只读摘要**（＋ 浏览 / 位置 / 打开 / 立即触发 / 清零 这些动作按钮——
-   它们是动作，不是设置，留在手边）。
-   摘要里的值片段沿用老控件的 id（mgpath- / mgseed- / mgdur- / mgrolls- / mgmeta-），
-   引擎运行期回填照旧命中；跳窗里对应的控件走 syncNodeSettingsValue() 同步。 */
+/* ═══════════════ 已迁移的表单 · 其余带参数的节点（save / wait_file / 节拍族 / */
 
 /* 相对路径 / 工作目录这套解析口径的说明（save 与 wait_file 共用） */
 function nsPathModeHint(raw, node) {
@@ -5590,10 +6298,7 @@ function saveSettingsSummary(node) {
   return parts.join(" · ");
 }
 
-/* save：节点卡上直接改「文件名」（不必开 ⚙ 跳窗、也不必先选目录）。
-   输入框里只有主名、默认不带后缀 —— 后缀由输入内容类型决定：已定型的以只读小片
-   贴在右边（.md / .png / .wav / .mp4），还没连输入就显示「后缀待定」，落盘前不猜。
-   只改文件名，目录沿用原 savePath；失焦 / 回车提交，Esc 撤销。 */
+/* save：节点卡上直接改「文件名」（不必开 ⚙ 跳窗、也不必先选目录）。 */
 function saveNameFieldRow(node) {
   const row = document.createElement("div");
   row.className = "n-field sv-name";
@@ -5780,10 +6485,7 @@ registerNodeSettingsForm("save", {
   },
 });
 
-/* ── PDF 生成（保存族 · 文本 → PDF）────────────────────────────────────────
-   版面选项的「键」与主进程 pdf-write.js 的 PDF_PAGE_SIZES / PDF_MARGINS /
-   PDF_FONT_SCALES 一一对应（那边是排版与分页的执行真源，这里只负责让人选；
-   两边一致由 test/smoke-pdf-gen.js 钉住）。 */
+/* ── PDF 生成（保存族 · 文本 → PDF） */
 const PDF_PAGE_SIZE_ITEMS = [
   ["A4", "A4"],
   ["A3", "A3"],
@@ -6114,11 +6816,7 @@ function savePathActionButtons(node) {
   return btns;
 }
 
-/* ── PDF 生成节点：预览态只列文件名 + 节点上方「打开」小按钮 ──
-   预览（浏览）态不渲染预览图（卡片里的 <img> 显示不了 PDF；要看内容走应用内
-   预览浮层，见 renderer/app-pdfview.js），只列一行文件名；打开动作收进节点头部的
-   小按钮 —— 浏览态只有头部那排按钮带 onclick（见 NODE_BROWSE_BODY 口径），
-   所以这枚按钮必须留在头部。 */
+/* ── PDF 生成节点：预览态只列文件名 + 节点上方「打开」小按钮 */
 
 /* 预览里显示的文件名：已生成用实际文件名，未生成给一句提示。 */
 function savePdfNameText(node) {
@@ -6127,11 +6825,7 @@ function savePdfNameText(node) {
     : I18n.t("尚未生成（点击 ▶ 生成 PDF）");
 }
 
-/* 打开已生成的 PDF：本次已保存的文件优先，否则看配置路径上是否已有文件；
-   都没有只给提示，不误开不存在的文件。
-   默认走**应用内预览**（renderer/app-pdfview.js 的翻页浮层，页面图走 pdf:render）；
-   预览窗里另有「系统阅读器」按钮 —— 矢量版式 / 批注 / 可搜索文本仍是系统阅读器更完整。
-   预览模块不可用（老窗口）时退回系统阅读器，功能不回退。 */
+/* 打开已生成的 PDF：本次已保存的文件优先，否则看配置路径上是否已有文件； */
 async function openPdfSaveTarget(node) {
   const last =
     (node.savedPaths && node.savedPaths[node.savedPaths.length - 1]) ||
@@ -6157,10 +6851,7 @@ async function openPdfSaveTarget(node) {
   window.api.shellOpenPath(target);
 }
 
-/* PDF 预览图标（节点头部小按钮用）：放大镜 = 「看一眼预览」（不再用眼睛，色走 CSS 的绿色）。
-   ⚠ 必须带 width / height 属性：.n-play 是 flex 容器，只靠 CSS 里的 width/height
-   给一个没有内在尺寸的 <svg>（只有 viewBox）当弹性子项时，浏览器会把它压成 0 宽 ——
-   按钮只剩一圈边框、图标整个看不见（实测坑）。与 KIND_ICON_SVG 一样写死属性最稳。 */
+/* PDF 预览图标（节点头部小按钮用）：放大镜 = 「看一眼预览」（不再用眼睛，色走 CSS 的绿色）。 */
 const PDF_OPEN_ICON_SVG =
   '<svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">' +
   '<circle cx="7" cy="7" r="3.6" fill="none" stroke="currentColor" stroke-width="1.5"/>' +
@@ -6198,10 +6889,7 @@ function savePdfOpenButtonEl(node) {
   return b;
 }
 
-/* 泛用文件节点（input_any）里放着一份 PDF —— 拖入画布就是这么建的 —— 头部给一枚
-   PDF 预览小按钮：body 在浏览态点不动（见 NODE_BROWSE_BODY 口径），能点的位置只有头部。
-   不是 PDF / 没有路径 / 预览模块缺席（老窗口）时返回 null，节点外观与从前一致，
-   调用方拿不到按钮就当没这回事，绝不留一颗点了没反应的按钮。 */
+/* 泛用文件节点（input_any）里放着一份 PDF —— 拖入画布就是这么建的 —— 头部给一枚 */
 function inputAnyPdfButtonEl(node) {
   const p = String((node && node.anyFile) || "").trim();
   if (!inputAnyHoldsPdf(node)) return null;
@@ -6731,19 +7419,13 @@ function breezePresetRow(node, onChange) {
   return box;
 }
 
-/* 角色 / 组名的下拉（节点 head 与 body 共用这一份选项口径）：
-   角色 = 非草稿的角色预设；组名 = 该角色的样本组（组名优先，无名字的旧组回退「第 N 组」）。
-   两处都留「无（走端子 / 音色库）」—— 没选角色的老工作流照旧靠端口 1/2 与音色库出声。
-   预设清单在宿主，异步读；首帧还没读到就先按缓存画，读完补一次重绘（缓存新鲜后不会再触发）。 */
+/* 角色 / 组名的下拉（节点 head 与 body 共用这一份选项口径）： */
 let breezePresetPullPending = false;
 function breezePresetChoiceList() {
   const list = (typeof breezePresetCache === "object" && breezePresetCache && breezePresetCache.presets) || [];
   return list.filter((p) => p && !p.draft);
 }
-/* 角色清单变了（首帧读到 / 新建 / 删除 / 拖动排序）后，把台上 breeze_gen 的卡片重建一次。
-   renderCanvas 走复用快速通道（节点形状签名没变）一个 DOM 都不拆，body 里的「角色」下拉
-   会一直停在旧清单（首次打开时就是只有「无（走端子 / 音色库）」）—— 必须走节点级重建，
-   口径与 breezePickCommit 一致。台上没有 breeze_gen 卡片才退回整幅重绘。 */
+/* 角色清单变了（首帧读到 / 新建 / 删除 / 拖动排序）后，把台上 breeze_gen 的卡片重建一次。 */
 function breezeRefreshNodeCards() {
   const nodes = ((S.wf && S.wf.nodes) || []).filter((n) => n && n.kind === "breeze_gen");
   if (!nodes.length) return;
@@ -6904,11 +7586,7 @@ function breezePickRow(node) {
   return row;
 }
 
-/* body 下拉下面那条「高度较窄」的参考音试听条（需求：紧贴「角色 + 组名」下方）。
-   播的是当前选中组自己的样本音频（group.audioPath，本地文件直放，不走后端、不重新合成）；
-   节点 body 底部那条管的是生成结果，两条职责分开，互不替代。
-   播放器与角色窗的组卡同源（wavePreviewCreate / wavePreviewSetSource），点 / 拖波形行为一致。
-   没选角色、该角色没有样本组、或这一组缺参考音频 → 整块不出现（不占位，节点也就不会空一截）。 */
+/* body 下拉下面那条「高度较窄」的参考音试听条（需求：紧贴「角色 + 组名」下方）。 */
 function breezeRefWaveEl(node) {
   if (!node || node.kind !== "breeze_gen") return null; /* 参考音试听条只属于语音节点 */
   if (typeof wavePreviewCreate !== "function") return null;
@@ -6931,11 +7609,7 @@ function breezeRefWaveEl(node) {
   return box;
 }
 
-/* 角色（音色预设）跳窗 —— 左列角色，右侧「浏览 / 三步向导」。
-   三步：① 声线设定（「声线设计」AI 造声线 / 「音频参考」用现成音频）→ ② 候选挑选 → ③ 基础音色确认，
-   每步都能回头改。角色的结构 = 1 个基础音色 + N 个备选音色（按场景 / 情绪分类）。
-   数据全在宿主（%APPDATA%/pipeline-console/breeze-tts/presets/：index.json + audio/ + candidates/），
-   音频一律复制入库 —— 所以角色能跨画布复用，移动 / 删除用户原文件也不影响。 */
+/* 角色（音色预设）跳窗 —— 左列角色，右侧「浏览 / 三步向导」。 */
 function openBreezePresetDialog(node, onDone) {
   if (!node) return;
   openOverlay(I18n.t("角色与音色"), { persistent: true });
@@ -6994,10 +7668,7 @@ function openBreezePresetDialog(node, onDone) {
   const rndSeed = () => 1 + Math.floor(Math.random() * 2147483000);
   /* design 模式官方建议 cfg=4；这里按「随机 3~5」抽一位小数，方便复现 */
   const rndCfg = () => Math.round((3 + Math.random() * 2) * 10) / 10;
-  /* ── 提示词两档（用户口径：一档照当前，一档更详细）──────────────────
-     简洁 = 现状那一句（Breeze 官方散文形态）；详细 = 四段分行（声线类型 / 音色关键词 /
-     共鸣位置 / 参考质感），写法真源在 mtnode-agent-skills/music/breeze-voice-design/SKILL.md。
-     默认简洁；档位只挂在这趟跳窗的对象上（obj.tier），不落盘、不进草稿。 */
+  /* ── 提示词两档（用户口径：一档照当前，一档更详细） */
   const PROMPT_TIERS = [
     {
       id: "brief",
@@ -7201,10 +7872,7 @@ function openBreezePresetDialog(node, onDone) {
 
   const isCloudOn = () => !!(window.MTNodeCompute && window.MTNodeCompute.resolveTargetFor(node, "breeze-tts-local"));
 
-  /* 本地后端只管「合成音频」这一步，而且合成时主进程会自己拉起（ensureBackendForJob）：
-     创建音色 / 写提示词 / 出台词走的是云端模型，后端没跑一律放行 —— 绝不拿后端状态当门禁
-     （其它插件同口径：只走云端的步骤不因为本地后端没启用而置灰）。
-     这里只在第二步（真要合成音频）留一行说明，并给「去启用」当预热入口；若节点已开启云端算力，则走云端计费链路。 */
+  /* 本地后端只管「合成音频」这一步，而且合成时主进程会自己拉起（ensureBackendForJob）： */
   const readyHint = (container) => {
     if (isCloudOn()) {
       const r = el("div", "bpf-ok");
@@ -9235,10 +9903,7 @@ function openBreezePresetDialog(node, onDone) {
   });
 }
 
-/* ── breeze_gen：角色（音色预设）/ 指令 / cfg_scale / 种子 / 输出格式 / 输出路径 / 抽卡 ──
-   参考源优先级：选了角色 → 用那一组的「音频 + 样本文字 + 指令」（端口 1/2 不参与）；
-   没选角色 → 端子优先，端子空了才用音色库（老口径，老工作流照旧跑）。
-   本次实际用了哪个源写在节点状态行上（见 app-nodes.js 的 breezeResolveRef）。 */
+/* ── breeze_gen：角色（音色预设）/ 指令 / cfg_scale / 种子 / 输出格式 / 输出路径 / 抽卡 */
 registerNodeSettingsForm("breeze_gen", {
   gearTitle: () => I18n.t("角色 / 指令 / cfg_scale / 种子 / 输出格式 / 输出路径"),
   /* 调用期取：breezeGenParamSummaryText 在 app-nodes.js（本文件之后加载），顶层直接写
@@ -9495,20 +10160,7 @@ registerNodeSettingsForm("breeze_gen", {
   },
 });
 
-/* ═══════════ 端子标签（徽标正文 + 悬停提示）唯一真源 ═══════════
- * 需求：节点端子的输入 / 输出标签分别落在端子左侧与右侧（CSS .port.in>.port-badge
- *   right:100% · .port.out>.port-badge left:100% 已经钉住位置，这里只负责给文字）。
- * 口径（画布上所有节点一致，不再按节点 kind 列白名单）：
- *   · 有语义名的端子写名字（提示词 / 歌词 / 控制 / 首帧图像 / 素材条目标题 /
- *     保存结果 / Breeze 的参考音频…），**不加序号**；
- *   · 没名字的端子写「输入N」/「输出N」（左右各自从 1 起数，空端子同样有标签）；
- *   · 名字来自各节点自己的真源：inPortIsControl（控制口）、IN_PORT_DATA_KINDS
- *     与各 kind 的固定端口表（与 body / 接线校验同一份口径，绝不在这里另编一套），
- *     能挂信息就用，挂不上才退回序号。
- * 返回 { badge, title, zh }：badge = 徽标正文；title = 端子悬停提示（没给语义名时
- *   与 badge 同源，解决「悬停说一个名、板上没有字」或两者对不上的问题）；
- *   zh = 正文是中文（走 .zh-label 字体，与从前按节点 kind 打标的做法同效）。
- * setPortBadgeName 只负责把正文塞进节点板外侧那一颗 <i class="pb-name">。 */
+/* ═══════════ 端子标签（徽标正文 + 悬停提示）唯一真源 */
 function setPortBadgeName(badge, text) {
   const s = document.createElement("i");
   s.className = "pb-name";
@@ -9516,20 +10168,7 @@ function setPortBadgeName(badge, text) {
   badge.appendChild(s);
 }
 
-/* ═══════════ 节点层外侧端子命名（唯一真源）═══════════════════════════════
- * 需求：节点层（kind "super"）的外侧端子可以自己起名字，名字要同时出现在
- *   ① 收起态卡片外侧端子徽标 · ② 端子悬停提示 · ③ 展开舞台的内侧桥接 / 汇流端子 ·
- *   ④ 全屏进入态钉在画布边缘的端子 · ⑤ 工作流库端口清单与 Agent 端口表。
- * 存储：node.portNames = { in: { "<端子号>": "名字" }, out: { … } }。
- *   · 键 = **端子号**（端子号就是端子的身份，与 app.js inputCount / outputCount 的现算口径一致）；
- *   · 端子数仍由连线现算，删线让某个号暂时不存在时**名字保留**（重新接回同一号还在）；
- *   · 名字留空 = 删除该名，回落「输入N / 输出N / 控制」（见 portBadgeText）；
- *   · 最长 SUPER_PORT_NAME_MAX 字（超出截断），允许重名（端子号才是身份）。
- * 范围：普通 / 工作流节点层与开发节点层。工具节点层的端子名由 toolConfig 的参数名决定
- *   （见 fnToolParamList）、数据库副本节点的端口是固定的 —— 这两类不给命名。
- * 消费出口只有两个：portBadgeText（徽标）与 superPortTitleWithName（悬停提示），
- *   二者再被 app.js 的 superInnerPortInfo 复用，所以五处显示不会各写一套。
- * ─────────────────────────────────────────────────────────────────── */
+/* ═══════════ 节点层外侧端子命名（唯一真源） */
 const SUPER_PORT_NAME_MAX = 12;
 
 function superPortNamingAllowed(node) {
@@ -9615,11 +10254,7 @@ function superPortNamesSig(node) {
   return out.join(",");
 }
 
-/* 端子标签正文：见上方注释块（画布上每一个端子都要有，按 dir 决定「输入N / 输出N」）。
- * ⚠ inPortIsControl / portBadgeIsControlOut 是**节点级**判断（控制类节点的每一颗端子都算
- *   「控制端子」，那是给 .ctrl 配色用的），而端子名是**端子级**语义（判断节点 0 号出叫
- *   「是」不叫「控制」）—— 所以这里只在 opt.ctrlIsPort（调用方按端子号判定的真控制口）
- *   为真时直接写「控制」，控制类节点的其它端子继续往下走各自的语义名。 */
+/* 端子标签正文：见上方注释块（画布上每一个端子都要有，按 dir 决定「输入N / 输出N」）。 */
 function portBadgeText(node, dir, idx, opt) {
   const o = opt && typeof opt === "object" ? opt : {};
   const i = Math.max(0, Number(idx) || 0);
@@ -9714,6 +10349,23 @@ function portBadgeText(node, dir, idx, opt) {
         return { badge: I18n.t("输入") + (i + 1), title: I18n.t("（需全部到达）"), zh: true };
       case "mutex":
         return { badge: I18n.t("输入") + (i + 1), title: I18n.t("（互斥）"), zh: true };
+      case "suno_gen":
+        return {
+          badge:
+            [I18n.t("歌词"), I18n.t("风格"), I18n.t("排除风格"), I18n.t("曲名"), I18n.t("控制")][i] ||
+            I18n.t("输入") + (i + 1),
+          title:
+            i === 0
+              ? I18n.t("（歌词 / 编曲结构 · 连线后节点内变灰只读）")
+              : i === 1
+                ? I18n.t("（Styles 风格描述 · 连线后节点内变灰只读）")
+                : i === 2
+                  ? I18n.t("（Exclude Styles 排除风格 · 连线后节点内变灰只读）")
+                  : i === 3
+                    ? I18n.t("（曲名 Title · 连线后节点内变灰只读）")
+                    : I18n.t("（触发生成）"),
+          zh: true,
+        };
       case "yue_gen":
         return {
           badge:
@@ -9890,6 +10542,29 @@ function portBadgeText(node, dir, idx, opt) {
           };
         return { badge: I18n.t("参考音频") + meta.label, title: meta.label, zh: true };
       }
+      case "proc_video":
+        if (node.videoMediaMode === "first_last") {
+          return {
+            badge:
+              i === 0
+                ? I18n.t("提示词")
+                : i === 1
+                  ? I18n.t("首帧")
+                  : i === 2
+                    ? I18n.t("尾帧")
+                    : I18n.t("控制"),
+            title:
+              i === 0
+                ? I18n.t("（可选 · 文本提示词）")
+                : i === 1
+                  ? I18n.t("（首帧图像 · 仅接受单张图像）")
+                  : i === 2
+                    ? I18n.t("（尾帧图像 · 仅接受单张图像）")
+                    : I18n.t("（触发生成）"),
+            zh: true,
+          };
+        }
+        return { badge: fb, title: "", zh: true };
       case "remotion": {
         /* 固化后端子按契约来：第 i 颗 = 契约第 i 项的 label（缺 label 用 key），
            末位那颗是控制端子；没固化时沿用「输入 N」（无差别端子）。
@@ -10030,6 +10705,9 @@ function portBadgeText(node, dir, idx, opt) {
         title: "",
         zh: true,
       };
+    case "suno_gen":
+      /* 0 号出的是采纳后的音频 · 1 号是控制出 */
+      return { badge: i === 0 ? I18n.t("音频") : I18n.t("控制"), title: "", zh: true };
     case "breeze_gen":
       /* 0 号出的是合成好的语音（与 save / 下游媒体端子同族）· 1 号是控制出 */
       return { badge: i === 0 ? I18n.t("音频") : I18n.t("控制"), title: "", zh: true };
@@ -10103,11 +10781,7 @@ function portBadgeText(node, dir, idx, opt) {
     (typeof isVideoPostKind === "function" && isVideoPostKind(node))
   )
     return { badge: i === 0 ? I18n.t("内容") : I18n.t("控制"), title: "", zh: true };
-  /* 音频 / 视频输入：输出端子**固定两个**，徽标就写清是哪两个 ——
-     0 = 音频输出 / 视频输出（该文件的 file:/// URL）· 1 = 转写输出（该文件的转写文字，
-     本机 SenseVoice；值见 renderer/app-asr.js 的 asrTranscriptOutValue）。
-     与 app.js 的 outputCount / 端口 1 判型、app-nodes.js 的 editPortNameOf（agent 侧
-     ports 表）同一份端子命名口径。 */
+  /* 音频 / 视频输入：输出端子**固定两个**，徽标就写清是哪两个 —— */
   if (node.kind === "input_audio" || node.kind === "input_video")
     return {
       badge: I18n.t(
@@ -10142,10 +10816,7 @@ function portBadgeIsControlOut(node, idx) {
   return false;
 }
 
-/* 输出端子的**标签**是不是就该写「控制」：只有「端子本体就是控制口」（工具 / 函数节点的
-   末位控制出、壳层外侧控制端子）才直接写控制；控制类节点（判断 / 任务 / 序列 / 分发 /
-   闸门…）的出端子各有语义名（是 / 否 · 成功 / 失败 · 序列N · 分发N），一个一个走自己的名字，
-   绝不被一律写成「控制」——这也是「上色判据」与「命名判据」分开的唯一原因。 */
+/* 输出端子的**标签**是不是就该写「控制」：只有「端子本体就是控制口」（工具 / 函数节点的 */
 function portBadgeOutIsCtrlPort(node, idx) {
   const i = Math.max(0, Number(idx) || 0);
   if (!node) return false;
@@ -10186,6 +10857,8 @@ function portBadgeInIsCtrlPort(node, idx) {
     case "qa_audio":
     case "qa_file":
       return i === 2;
+    case "suno_gen":
+      return i === 4;
     case "yue_gen":
       return i === 3;
     case "breeze_gen":
@@ -10197,6 +10870,13 @@ function portBadgeInIsCtrlPort(node, idx) {
     case "video_upscale":
     case "video_interp":
       return i === 0;
+    case "proc_video":
+      if (node.videoMediaMode === "first_last") return i === 3;
+      return typeof isDynCtrlNode === "function" &&
+        isDynCtrlNode(node) &&
+        typeof dynCtrlInPortIndex === "function"
+        ? i === dynCtrlInPortIndex(node)
+        : false;
     case "remotion": {
       /* 固化后：末位契约项之后那颗才是控制端子（真源 app.js remotionPortIsControl）；
          未固化仍按「这颗口上挂的是什么线」反推。 */
@@ -10218,10 +10898,7 @@ function portBadgeInIsCtrlPort(node, idx) {
   }
 }
 
-/* 展开的节点层里「指针实际压在哪个子节点上」：按矩形判，不依赖 DOM 命中 ——
-   子节点可能正戴着 .super-drag-lift（pointer-events:none，拖拽中 / 残留），此时
-   closest(".wf-node") 只能拿到宿主壳，事件就会落到壳的舞台被当成空白平移。
-   只认壳内的直接子节点（含展开的子壳），端子节点不参与。 */
+/* 展开的节点层里「指针实际压在哪个子节点上」：按矩形判，不依赖 DOM 命中 —— */
 function superChildAtPoint(host, stage, x, y) {
   if (!host || !stage || typeof superChildrenOf !== "function") return null;
   let hit = null;
@@ -10405,13 +11082,7 @@ function nodeElement(node) {
     if (purpose) return truncated ? fullTitle + "\n" + purpose : purpose;
     return truncated ? fullTitle : "";
   });
-  /* 标题：点一下（原地松开）才进编辑，按住拖动则整颗节点跟着走位移。
-     旧写法只认 click —— .n-title 在节点 mousedown 里是放行区，按住标题根本没有拖拽，
-     手指一松反而落进改名，等于把标题从「可拖的头部」里挖掉了一块。所以这里自己起一次手势：
-     ① 按下先不动（不选、不 preventDefault），节点 DOM 不会就地重建把手势打断；
-     ② 位移超过 3px 就把控制权交给 startNodeDrag（从当前这一点起算，节点不会弹一下）；
-     ③ 原地松开才进标题编辑。click 不再参与（拖完松手也可能冒出一只 click）。
-     只读节点同一条手势，只是不做第 ③ 步（标题不给改）。 */
+  /* 标题：点一下（原地松开）才进编辑，按住拖动则整颗节点跟着走位移。 */
   title.addEventListener("mousedown", (ev) => {
     if (ev.button !== 0) return;
     if (ev.ctrlKey || ev.metaKey || ev.shiftKey) {
@@ -10475,10 +11146,7 @@ function nodeElement(node) {
     );
     head.appendChild(chip);
   }
-  /* 泛用文件节点：菜单栏（上方那排小按钮）直接给出四种目标输入节点 —— 与 body 的
-     「上传文件」（按文件类型自动转换）互补，这里不必先选文件就能手动指定类型，
-     与右键「转换为输入节点」子菜单同一份真源（INPUT_ANY_TARGETS / convertAnyNodeKind，
-     都在 app.js）。点一下就地换 kind：id / 位置 / 归属不变，Ctrl+Z 可撤销。 */
+  /* 泛用文件节点：菜单栏（上方那排小按钮）直接给出四种目标输入节点 —— 与 body 的 */
   if (node.kind === "input_any") {
     /* 留着一份 PDF 时不再露「手动更改类型」四连按钮：PDF 就是它的文件类型，不让切成
        文本 / 图像 / 音频 / 视频（右键「转换为输入节点」同口径，见节点菜单）。 */
@@ -10583,10 +11251,7 @@ function nodeElement(node) {
     /* 「文本处理节点转智能节点」已移除：这里不再摆 🐋 智能模式开关。
        旧画布上已经是智能模式的文本节点仍按原样运行（node.agent 保留，见 app-nodes.js），
        只是不再提供开启入口。 */
-    /* 思考按钮：文本节点 / 智能任务。先出规划文本再出正文，思考文本由生成回执
-       接进同一份思考缓冲。按钮本身只在有思考内容时才显形（CSS .n-think
-       默认 display:none，有内容才加 .show），所以没思考内容的节点不会
-       多一颗空按钮。 */
+    /* 思考按钮：文本节点 / 智能任务。先出规划文本再出正文，思考文本由生成回执 */
     if (
       node.kind === "proc_text" ||
       node.kind === "agent_task"
@@ -10676,10 +11341,7 @@ function nodeElement(node) {
         head.appendChild(ib);
       }
     }
-    /* ▶ + ■ 那一对键：与生成族同一只实现（排队中同样给 ■）。
-       FLUX 3 Image Klein / Qwen Image 2.1 / Krea 2 / MOSS Image 是本地图像后端节点，头部那一对键由它们
-       各自分支里的 appendMediaPlayBtns 给（见下），这里不能再给一次 —— 否则头上会
-       并排出现两颗 ▶（本轮 bug：qwen 图像节点的运行按钮出现两遍）。 */
+    /* ▶ + ■ 那一对键：与生成族同一只实现（排队中同样给 ■）。 */
     if (
       node.kind !== "flux3klein_gen" &&
       node.kind !== "qwenimage_gen" &&
@@ -11322,10 +11984,42 @@ function nodeElement(node) {
       stopTitle: "取消后处理请求",
     });
   }
-  /* DeepSeek 云端语音（官方 API 固定）：chip + ▶。
-     ▶ 直接调节点自己的执行体（playDsTtsNode / playDsAsrNode），不走 playUserNode 的工作目录闸 ——
-     云端节点默认把 wav 落在系统临时目录，没有「必须先设工作目录」这条约束；
-     没有本地媒体队列，所以也不用 appendMediaPlayBtns（它会给排队态发 ■）。 */
+  /* Suno 官方远程 MCP 音乐生成：chip + 曲库 + ▶ / ⏹ */
+  if (node.kind === "suno_gen") {
+    const chip = document.createElement("span");
+    chip.className = "n-chip" + (node.running ? " on" : "");
+    chip.textContent = I18n.t("Suno MCP");
+    chip.title = I18n.t("Suno 官方远程 MCP（Advanced）· 0=歌词 · 1=风格 · 2=排除风格 · 3=曲名 · 4=控制");
+    head.appendChild(chip);
+    const libBtn = document.createElement("button");
+    libBtn.type = "button";
+    libBtn.className = "n-play";
+    libBtn.style.cssText = "width:auto;padding:0 6px;font-size:10px";
+    libBtn.textContent = I18n.t("曲库");
+    libBtn.title = I18n.t("打开 Suno 远端曲库");
+    libBtn.addEventListener("mousedown", (ev) => ev.stopPropagation());
+    libBtn.onclick = (ev) => {
+      ev.stopPropagation();
+      openSunoLibraryDialog(node);
+    };
+    head.appendChild(libBtn);
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "n-play" + (node.running ? " running" : node.error ? " error" : "");
+    b.textContent = node.running ? "■" : "▶";
+    b.title = I18n.t(node.running ? "取消 Suno 生成" : "调用 Suno MCP 生成音乐");
+    b.addEventListener("mousedown", (ev) => ev.stopPropagation());
+    b.onclick = async (ev) => {
+      ev.stopPropagation();
+      if (node.running) {
+        if (window.api && window.api.sunoMcpCancel) void window.api.sunoMcpCancel({ nodeId: node.id });
+        return;
+      }
+      if (typeof playSunoGenNode === "function") void playSunoGenNode(node, false);
+    };
+    head.appendChild(b);
+  }
+  /* DeepSeek 云端语音（官方 API 固定）：chip + ▶。 */
   if (node.kind === "deepseek_tts" || node.kind === "deepseek_asr") {
     const isTts = node.kind === "deepseek_tts";
     const chip = document.createElement("span");
@@ -11467,10 +12161,7 @@ function nodeElement(node) {
        工具节点不显示 —— 它自己不出图，内部子图要出图直接放图像节点即可。 */
     if (!isTool && typeof imgBackendButtonEl === "function")
       head.appendChild(imgBackendButtonEl(node));
-    /* 「设置」入口：与 ▶/✕ 同一口径的头部按钮，点开跳窗（名称 / 描述 / 增删参数 = 增删端子）。
-       原地点开的是折叠在卡片里的面板 —— 卡片宽度塞不下一整排参数行，改一次要来回滚，
-       现在统一进窗口改（表单见 NODE_SETTINGS_FORMS 的 function / tool 登记）。
-       位置留在「测试」之前，两类节点按钮顺序不变。 */
+    /* 「设置」入口：与 ▶/✕ 同一口径的头部按钮，点开跳窗（名称 / 描述 / 增删参数 = 增删端子）。 */
     {
       const sDef = nodeSettingsFormFor(node);
       const gTitle =
@@ -11653,11 +12344,7 @@ function nodeElement(node) {
     };
     head.appendChild(g);
   }
-  /* 统一「设置」入口：登记过设置表单的 kind 才亮 ⚙（设置一律走跳窗，body 只留摘要行）。
-     与 ▶/✕ 同一口径挂在头部菜单栏 → 浏览态（未选中）也照样可点。
-     tooltip 用各 kind 自己的说明（def.gearTitle），沿用老「API / 设置」按钮的提示。
-     def.headerEntry === false：这个 kind 在自己的头部区块里就地挂了入口（函数 / 工具
-     节点要保住「设置 · 测试」相邻的原位置），统一入口让位，避免出现两个设置按钮。 */
+  /* 统一「设置」入口：登记过设置表单的 kind 才亮 ⚙（设置一律走跳窗，body 只留摘要行）。 */
   {
     const sDef = nodeSettingsFormVisible(node);
     if (sDef && sDef.headerEntry !== false) {
@@ -11778,11 +12465,7 @@ function nodeElement(node) {
   const aItems = isANode ? assetItems(node) : null;
   for (let i = 0; i < ic; i++) {
     const p = document.createElement("div");
-    /* 空闲（变暗）与否一律问 inPortIsSpare：**所有节点**都逐号看这条端子上挂没挂线。
-       端子号是端子的身份，不是「第几条入线」——按「i ≥ 入线总数」推断，只要端子号不连续
-       （媒体 / 后处理最前面那颗没接线的控制口、删过中间一条线留下的空洞），
-       空着的端子就会被显示成已连接并上色（用户看到的「连别的节点时，第一个未连接的控制被上色」），
-       真接了线的反倒变暗。落点与占用校验共用同一份口径（见 app.js firstFreeInPortIndex）。 */
+    /* 空闲（变暗）与否一律问 inPortIsSpare：**所有节点**都逐号看这条端子上挂没挂线。 */
     const spare = inPortIsSpare(node, i);
     /* 控制端子判定走共享真源 inPortIsControl（app.js）：与接线校验 / 落点同一份归类，
        画布上涂成 .ctrl 的那颗就是「只能接控制线」的那颗。 */
@@ -11876,6 +12559,17 @@ function nodeElement(node) {
       inTitle = I18n.t("互斥输入 ") + (i + 1);
     else if (node.kind === "task")
       inTitle = I18n.t("控制输入（激活内部起点）");
+    else if (node.kind === "suno_gen")
+      inTitle =
+        i === 0
+          ? I18n.t("歌词（Lyrics · 连线后节点内歌词框显示上游内容并变灰只读）")
+          : i === 1
+            ? I18n.t("风格（Styles · 连线后节点内风格框显示上游内容并变灰只读）")
+            : i === 2
+              ? I18n.t("排除风格（Exclude Styles · 连线后节点内对应框变灰只读）")
+              : i === 3
+                ? I18n.t("曲名（Title · 连线后节点内对应框变灰只读）")
+                : I18n.t("控制输入（触发生成）");
     else if (node.kind === "yue_gen")
       inTitle =
         i === 0
@@ -12123,10 +12817,7 @@ function nodeElement(node) {
     });
     el.appendChild(p);
   }
-  /* 「参数」端子：输入端最末位多一颗独立端子（端子号 = 哨兵值 PARAM_IN_INDEX）。
-     它不参与 0..ic-1 的顺序端口，所以既有连线号码一颗都不动；判定 / 取值 / 套用都在
-     renderer/app-node-params.js（NParam）。没有配置的节点（控制 / 输入源 / 结构壳 /
-     工具与函数…）不长这颗端子。 */
+  /* 「参数」端子：输入端最末位多一颗独立端子（端子号 = 哨兵值 PARAM_IN_INDEX）。 */
   if (typeof NParam === "object" && NParam && typeof NParam.eligible === "function" && NParam.eligible(node)) {
     const npWires = NParam.paramWires(node);
     const isArmed = typeof NParam.isPortArmed === "function" && NParam.isPortArmed(node.id);
@@ -12214,10 +12905,7 @@ function nodeElement(node) {
     const p = document.createElement("div");
     let outCls = "port out";
     const outDataN = isFnTNode ? fnToolParamList(node, "out").length : 0;
-    /* 端子数据类型（工具 / 函数节点的数据端子 · 素材节点的条目端子 · 保存节点的
-       「保存结果」端子才声明）：图像 / 音频 / 视频各一色，文本沿用默认色。
-       保存节点整节点没有单一媒体类型，按它自己的口径（saveMediaKind：接进来的内容 /
-       落盘路径）判 —— 缺这一支，保存的音频端子被画成文本色，下游也认不出它是音频。 */
+    /* 端子数据类型（工具 / 函数节点的数据端子 · 素材节点的条目端子 · 保存节点的 */
     const outKind = isFnTNode
       ? fnToolPortKind(node, "out", oi)
       : isANode
@@ -12334,6 +13022,11 @@ function nodeElement(node) {
                 : I18n.t("输出端子（输出本节点内容）")
           : I18n.t("控制输出（生成完成后触发下游控制目标）");
     /* Breeze 语音（本轮修的命名 bug）：0 号出的是合成好的语音，1 号是控制出 */
+    else if (node.kind === "suno_gen")
+      outTitle =
+        oi === 0
+          ? I18n.t("音频输出（采纳后的音频文件 · 可直接连保存 / 播放）")
+          : I18n.t("控制输出（生成并采纳完成后触发下游控制目标）");
     else if (node.kind === "breeze_gen")
       outTitle =
         oi === 0
@@ -12410,11 +13103,7 @@ function nodeElement(node) {
     });
     el.appendChild(p);
   }
-  /* 节点层的「组」输出端子（本次需求）：右侧输出端子排最末一颗，形态 = 普通输出端子
-     （同尺寸同圆点），端子号 = 哨兵值 GROUP_OUT_INDEX，位置由 groupOutPortY 算（与连线几何
-     同源）。按住拖出的是一条组线 → 落到智能节点的「组」输入端子（判据见 app.js 的
-     isGroupOutPort / app-nodes.js 的 connectLayerGroup）。它不出现在顺序端子号里，
-     所以既有连线一颗都不会漂号；展开态由外层 .super-open 统一隐藏外侧端子。 */
+  /* 节点层的「组」输出端子（本次需求）：右侧输出端子排最末一颗，形态 = 普通输出端子 */
   if (node.kind === "super") {
     const sWires = S.wf.wires.filter(
       (w) => isGroupWire(w) && String(w.sup || "") === String(node.id),
@@ -12507,10 +13196,7 @@ function nodeElement(node) {
       finishRelAtNode(node);
       return;
     }
-    /* 浏览态（未选中）里那颗**只读**任务框（agent_task 预览形态的 textarea.n-text[readonly]）：
-       点它就是点节点 —— 必须放行到下面的点选路径，切到编辑态才有可写的输入框。
-       只对浏览态生效：编辑态里那些只读 .n-text（node.ro / 批量条目 / 输出摘要）照旧放行，
-       它们的文字要能选中复制；可写的 .n-text 也照旧放行（焦点与选词交给 textarea 自己）。 */
+    /* 浏览态（未选中）里那颗**只读**任务框（agent_task 预览形态的 textarea.n-text[readonly]）： */
     const roPrompt = nodeBrowseMode(node)
       ? ev.target.closest("textarea.n-text[readonly]")
       : null;
@@ -12556,11 +13242,7 @@ function nodeElement(node) {
     ev.stopPropagation();
     /* 阻止原生框选：拖动节点体时不产生文字选区（输入框 / 文字标注等可编辑处已在上方放行） */
     ev.preventDefault();
-    /* 点选会把节点换成编辑态、并把光标送进主输入框（startNodeDrag → applyFocusFormAfterRender）。
-       可编辑元素不能在「被 preventDefault 掉的鼠标事件里」被创建并聚焦：那一刻 Chromium
-       还没把这一次点击当成「鼠标激活的文本输入目标」，中日文输入法（TSF 文本存储 / 候选窗
-       取词）就挂不上来 —— 框里能打英文（不过输入法），却打不进中日文。所以只在这一拍打个
-       标记，真正的聚焦推到这次事件走完之后（见 app.js · applyFocusFormAfterRender）。 */
+    /* 点选会把节点换成编辑态、并把光标送进主输入框（startNodeDrag → applyFocusFormAfterRender）。 */
     S._inNodeMouseDown = true;
     try {
       startNodeDrag(ev, node);
@@ -13138,19 +13820,7 @@ function freezeInputButton(node) {
   return b;
 }
 
-/* ============ 节点浏览态（未选中 = 浏览形态）============
-   全局约定（后续改动按此对齐）：
-   · 判定口径：nodeBrowseMode(n) = 未选中(n)，且仅对 NODE_BROWSE_KINDS 内的 kind 生效；
-     其余 kind（控制流 / 判断 / 任务 / 超级 / 开发 / 数据库 / 媒体 / 网络…）恒为编辑形态。
-   · DOM：浏览态节点根元素带 .wf-node.browse；el.dataset.nodeForm 记录当前形态（browse / edit）。
-   · 只读视图容器：.n-view（子块 .n-view-plain / .n-view-md / .n-view-yaml /
-     .n-view-entries / .n-view-entry / .n-view-entry-title / .n-view-entry-body /
-     .n-view-empty；图像为 .n-img.bare），由 app-nodeview.js 生成。
-     浏览态只渲染展示型元素，不挂任何 onclick —— 可交互元素只保留节点头部那一排小按钮。
-   · 形态与选中必须同步：全量重绘由 renderCanvas 走 nodeElement；就地改 class 的场合
-     （如 .n-resize 的 mousedown）一律走 setNodeSelClass，否则会出现「已选中却还是浏览态」。
-   · kind 集合 NODE_BROWSE_KINDS 声明在**本文件最前面**（装载期安全，见那里的注释与
-     test/smoke-canvas-boot-tdz.js），别挪回本区块。 */
+/* ============ 节点浏览态（未选中 = 浏览形态） */
 
 /* 浏览态分流用的 kind 键：旧 save_text / save_image 别名归一到 save */
 function nodeBrowseKindKey(n) {
@@ -13182,15 +13852,12 @@ function nodeBrowseMode(n) {
   return !nodeSelState(n);
 }
 
-/* 各 kind 的浏览态 body 渲染器（kind 键 → function(node, body)）；
-   未登记 = 该 kind 尚无浏览形态 → buildBody 回落到编辑态渲染（与今天一致）。
-   ⚠ 登记表本体（const NODE_BROWSE_BODY）声明在**本文件最前面**，别搬回这里 ——
-   装载期（顶层执行）一旦被打断，放在这里就是整张画布画不出来的 TDZ 事故，
-   见文件开头 NODE_BROWSE_KINDS 处那份注释与 test/smoke-canvas-boot-tdz.js。 */
+/* 各 kind 的浏览态 body 渲染器（kind 键 → function(node, body)）； */
 
 /* 浏览态 body 入口：body 传入时为空，handler 填满并返回真值；失败则清空后回落编辑态。
    取表带兜底：装载期（登记表还在 TDZ）或任何取值异常一律当「没登记」放行编辑态渲染 ——
    宁可少一层浏览态，也绝不让异常冒出去把 renderCanvas 炸掉。 */
+/* ============ 浏览态 body 渲染器（NODE_BROWSE_BODY 登记表） ============ */
 function buildBrowseBody(node, body) {
   let fn = null;
   try {
@@ -13216,13 +13883,7 @@ function buildBrowseBody(node, body) {
   return ok;
 }
 
-/* ===== 浏览态（未选中 / 预览形态）滚轮兜底 =====
-   把「指针在节点上，却落在一块既不滚、也不在可滚容器里」的滚轮，补给节点的主滚动区
-   （最大的 .n-view 文本 / 条目视图，找不到就退回该节点里最大的可滚元素）。
-   为什么要兜这一层：文本节点在预览形态下，.n-view 自己是滚动主体，指针一旦落到
-   它外面（body 内边距、status 行、OUTPUT 标题行、窄边）滚轮就什么也不做 ——
-   用户在那里滚等于「卡住」，而这恰恰是移动鼠标时最容易经过的位置。
-   已有滚动容器（.n-view / .n-out / 展开的代码块）自己滚得动时一律不接管，避免双速。 */
+/* ===== 浏览态（未选中 / 预览形态）滚轮兜底 */
 function nodeBrowseScrollTarget(body) {
   const views = body.querySelectorAll(".n-view");
   let best = null;
@@ -13262,10 +13923,7 @@ function elScrollableY(el) {
 function browseWheelNativeOwner(ev, body) {
   const t = ev.target;
   if (!t || typeof t.closest !== "function") return null;
-  /* overflow 必须**逐个元素现查**：早先只量 ev.target 一个（指针压在 .n-out 里的
-     <p>/<span> 上时那是 visible），于是 .n-out 明明能滚也被判成「不归它」，
-     事件转手给了节点里的另一个滚动区（智能任务节点上就是上方的会话框）——
-     表现就是「输出面板用滚轮滚不动，滚的是别处」。 */
+  /* overflow 必须**逐个元素现查**：早先只量 ev.target 一个（指针压在 .n-out 里的 */
   const own = (el) => {
     if (!el || el === body) return false;
     let oy = "";
@@ -13298,17 +13956,7 @@ function raWheelPixels(ev, ref) {
   if (px < -max) px = -max;
   return px;
 }
-/* 滚轮路由器（document 捕获阶段，全局只装一次）。
-   为什么不能「建 body 时挂到节点上」：nodeElement 里是**先** buildBody(node, body)、
-   **后**才 el.appendChild(body)（见 nodeElement 末尾），所以建 body 那一刻
-   body.closest(".wf-node") 是 null —— 早退之后这枚监听就再没装上过，
-   表现就是「预览形态下滚轮什么也不做」（节点上连 dataset 也不会留痕）。
-   改成全局捕获：
-     · 与建 DOM 的时序无关，形态切换 / body 重建都不会失效；
-     · 覆盖整个节点（含头部空白 / 状态行 / 内边距），
-       指针落在节点任何非交互位置滚一下都能继续浏览正文；
-     · 按钮 / 输入框 / 端子 / 缩放把手 / 节点层展开舞台 / 图片灯箱一律不接管。
-   捕获阶段先于画布自己的 wheel（#canvas 冒泡）执行，本层决定要不要吞掉事件。 */
+/* 滚轮路由器（document 捕获阶段，全局只装一次）。 */
 let browseWheelRouterOn = false;
 function bindNodeBrowseWheel(_body) {
   if (browseWheelRouterOn || typeof document === "undefined") return;
@@ -13425,10 +14073,7 @@ function applyNodeForm(el, node) {
   if (body) rebuildNodeBody(node, body);
 }
 
-/* 单个节点的 body 就地重建：body 内部的视图状态变了、但浏览 / 编辑形态没变时用。
-   applyNodeForm 只认「形态变没变」（el.dataset.nodeForm 一样就早退），所以「表单 ↔ 源码」
-   这类 body 内部的开关拿它当刷新口等于什么都没做（点了没反应，本 bug）。
-   调用方传节点对象即可；找不到元素 / body 返回 false，调用方可回落整幅重绘。 */
+/* 单个节点的 body 就地重建：body 内部的视图状态变了、但浏览 / 编辑形态没变时用。 */
 function refreshNodeBody(node) {
   if (!node || !node.id) return false;
   const el = document.querySelector('.wf-node[data-nid="' + node.id + '"]');
@@ -13489,11 +14134,7 @@ function nodeMainInputEl(el) {
   );
 }
 
-/* renderCanvas 收尾：兑现 markFormFocusAfterRender 许下的聚焦。
-   注意「点选节点」这条路径是在节点 mousedown 里调进来的（S._inNodeMouseDown）：那里
-   preventDefault 掉了原生焦点转移，此时同步 focus 出来的文本框不算「鼠标激活」，中日文
-   输入法挂不上去（能打英文、打不了中日文）。所以鼠标事件里只记 id，等这一拍走完再聚焦，
-   光标照样落进框里，输入法也能正常接上。 */
+/* renderCanvas 收尾：兑现 markFormFocusAfterRender 许下的聚焦。 */
 function applyFocusFormAfterRender() {
   const id = S._focusFormAfterRender;
   if (!id) return;
@@ -13532,18 +14173,9 @@ function applyFocusFormAfterRender() {
   focusNow(id);
 }
 
-/* ============ 浏览态 body 渲染器（NODE_BROWSE_BODY 登记表） ============
-   口径：浏览态只渲染展示型元素 —— 只读文本视图 / 紧凑条目列表 / 裸图 / 会话流 /
-   输出正文 + status 行；不挂任何 onclick（图像保留点击预览大图这一查看动作）。
-   节点头部那排小按钮（▶、批量、拆、🐋、×N、💬、↗、⚙、✕…）在 nodeElement 里，
-   本层一概不动 —— 它们就是浏览态要留下的「菜单栏」。
-   依赖缺失（返回 null / false）时 buildBrowseBody 会清空并回落编辑态渲染。 */
+/* ============ 浏览态 body 渲染器（NODE_BROWSE_BODY 登记表） */
 
-/* 只读文本块：语言判定（plain / md / yaml）与 @引用着色都在 app-nodeview.js，
-   这里只补 canvas.css 浏览态约定的类：外层 .n-view 负责滚动，内层 .n-view-<lang>
-   负责排版（md 再挂 .md，让节点内 Markdown 压缩规则命中）。
-   opts.inner = true：嵌在条目体内，不套 .n-view（避免出现双层滚动）。
-   opts.lang = "plain" | "md" | "yaml"：跳过自动判定（代码正文用它锁死 plain）。 */
+/* 只读文本块：语言判定（plain / md / yaml）与 @引用着色都在 app-nodeview.js， */
 function browseTextEl(text, node, opts) {
   if (
     typeof nodeTextViewEl !== "function" ||
@@ -13737,12 +14369,7 @@ function outResizeHandleEl(node) {
   return rz;
 }
 
-/* 输出标题行右对齐按钮组（.n-out-btns：复制 / 清空 / 浏览 / 审阅）。
-   编辑态与浏览态共用这一份，两态的可用按钮与文案永远一致：
-     · 复制 ＝ 有文本可复制（已跑完的文本输出 / 智能节点的运行中流）时才出现；
-     · 清空 / 浏览 ＝ 恒有；审阅 ＝ 普通（非智能）proc_text 节点专属。
-   复制走全渲染层唯一出口（renderer/app-clipboard.js 的三级链路）：裸调
-   navigator.clipboard.writeText 会被权限闸直接拒，用户看到的就是「点复制按钮就报错」。 */
+/* 输出标题行右对齐按钮组（.n-out-btns：复制 / 清空 / 浏览 / 审阅）。 */
 function outButtonsEl(node, liveDsh, r) {
   const ob = document.createElement("div");
   ob.className = "n-out-btns";
@@ -13790,13 +14417,7 @@ function browseProcOutEl(node) {
   return procOutPanelEl(node, r, liveDsh, { longText: true });
 }
 
-/* 输出面板（编辑态与预览态共用一份实现）：标题行（OUTPUT / ERROR + 尝试序号）
-   + 右对齐按钮组（复制 / 清空 / 浏览 / 审阅）+ 左缘拖宽条 + 内容本体。
-     · opts.longText = 预览态口径：超长正文走「整块纯文本 + 字符数」轻量形态
-       （一次 renderMarkdown 会把几万字符摊成几万 DOM 节点，画布每次重绘都要重建一遍）；
-     · 智能任务节点不渲染「右侧 Output 的镜像流」（全会话已在上面那栏里，避免重复工具 id）。
-   元素 id 与两态一致（dsh-out-stream-* / out-img-* / outimg-*）：运行中的流式增量与
-   fillPreviews 的图像回填都不用另写一套。 */
+/* 输出面板（编辑态与预览态共用一份实现）：标题行（OUTPUT / ERROR + 尝试序号） */
 function procOutPanelEl(node, r, liveDsh, opts) {
   const o = opts || {};
   if (node.outW == null) node.outW = 210;
@@ -13804,10 +14425,7 @@ function procOutPanelEl(node, r, liveDsh, opts) {
   out.className = "n-out";
   out.appendChild(outResizeHandleEl(node));
   const nA = attemptCount(node);
-  /* opts.head === "host" = 宿主（智能任务节点的输出折叠区标题条）已经把「输出 + 尝试 /
-     出错 / 批量」与按钮组画在自己那一行上了：这里不再另起一行 OUTPUT，否则折叠区一展开
-     就是两行同义标题叠着（用户报的绘制错误）。标题相关的一切（文案与按钮）都归宿主那一行，
-     面板本体只剩内容 —— 两边共用同一份 outButtonsEl，按钮一个都没少。 */
+  /* opts.head === "host" = 宿主（智能任务节点的输出折叠区标题条）已经把「输出 + 尝试 / */
   if (o.head !== "host") {
     const oh = document.createElement("div");
     oh.className = "n-out-head";
@@ -14020,13 +14638,7 @@ function procOutPanelEl(node, r, liveDsh, opts) {
   return out;
 }
 
-/* 智能任务节点的输出区（本轮版式）：**不再与主列并排**，改挂输入框下方、整幅宽，
-   默认收起（一行「输出」标题条可点开），展开态记在 S.agentTaskOutOpen[node.id]
-   —— 画布每次重绘都会重建 DOM，不记就会「展开看结果、一刷新又缩回去」。
-   内容与按钮与既有 OUTPUT 面板**同一份实现**（procOutPanelEl），一个都没少。
-   **标题只有一行**（本次修复）：那行「输出 · 尝试 N/M · 出错」同时承载输出面板的
-   按钮组（复制 / 清空 / 浏览），面板本体的 OUTPUT 标题行由 opts.head:"host" 抑制
-   —— 两行标题叠在一起是上一版的绘制错误。 */
+/* 智能任务节点的输出区（本轮版式）：**不再与主列并排**，改挂输入框下方、整幅宽， */
 function agentTaskOutFoldEl(node, r, liveDsh) {
   const det = document.createElement("details");
   det.className = "n-agent-out";
@@ -14067,11 +14679,7 @@ function agentTaskOutFoldEl(node, r, liveDsh) {
   return det;
 }
 
-/* 输出正文（浏览态）：短输出照旧 Markdown 渲染；
-   超长输出降级成「整块纯文本 + 一行字符数」——一次 renderMarkdown 就能把几万字符
-   摊成几万个 DOM 节点，而画布每次重绘都要重建一遍，这就是「超长文本 → 画布卡顿」
-   的主因。超长输出改走「整块纯文本 + 一行字符数」的轻量形态，正文就在 .n-out-long-body
-   里可滚动读全（不再有只读预览大窗可跳，见本轮「移除预览、只留编辑」）。 */
+/* 输出正文（浏览态）：短输出照旧 Markdown 渲染； */
 function browseOutTextView(text) {
   const txt = String(text == null ? "" : text);
   if (typeof nodeViewIsLong === "function" && nodeViewIsLong(txt)) {
@@ -14252,13 +14860,7 @@ NODE_BROWSE_BODY.input_image = function (node, body) {
   body.appendChild(browseImageEl(node.imageAsset, singleImageTitle(node), node.sourceName));
 };
 
-/* ── 文本节点（input_text）字号 ────────────────────────────────────────────────
-   头部那颗「A」小按钮开一块字号浮层（persistent），里面是一根竖着拖、按档吸附的
-   滑杆：往上拖 = 变大，最低一档 = 默认（12.5px，不写 node.fontSize，沿用 CSS 基准）。
-   选中的值记在 node.fontSize 上，随画布一起落盘。
-   读这个值的只有一处真源：编辑态正文框（buildBody 的 input_text 分支）与失焦后的
-   Markdown 预览块（browseMdPreviewEl / 浏览态纯文本回落）—— 所以编辑态和预览态
-   永远是同一个字号。0 / 未设 = 沿用 CSS 基准（12.5px），不写内联样式。 */
+/* ── 文本节点（input_text）字号 */
 const TEXT_NODE_FONT_STEPS = [12.5, 13, 14, 15, 16, 18, 20, 22, 24, 28, 32];
 function textNodeFontSize(node) {
   const fs = Number(node && node.fontSize);
@@ -14288,12 +14890,7 @@ function applyTextNodeFontSize(node, el) {
   else el.style.removeProperty("font-size");
   return el;
 }
-/* 改字号要**当场**看见：这条路径不能指望 renderCanvas() —— 签名（canvasNodeSig）里没有
-   fontSize，重绘会命中复用快速通道，一个 DOM 都不拆，于是正文框 / 预览块一直停旧字号
-   （现场表现就是「拖了滑杆没反应，松手 / 重新点选一下才变」）。
-   所以直接把当前这颗节点里正在显示的那几块（编辑态 .n-text、浏览态 .n-md-browse 与
-   .n-view 纯文本回落）的内联字号改掉，并同步头部「A」的高亮与 title；
-   下一次真正的整幅重建再由 applyTextNodeFontSize 按 node.fontSize 落一遍，两边同源。 */
+/* 改字号要**当场**看见：这条路径不能指望 renderCanvas() —— 签名（canvasNodeSig）里没有 */
 function applyTextNodeFontSizeLive(node) {
   if (!node || node.kind !== "input_text") return false;
   const el = document.querySelector('.wf-node[data-nid="' + node.id + '"]');
@@ -14311,10 +14908,7 @@ function applyTextNodeFontSizeLive(node) {
   }
   return targets.length > 0;
 }
-/* ── 字号浮层：一根竖着拖、按档吸附的滑杆 ─────────────────────────────────────
-   persistent（点外部不关）：只走窗内 ✕ / 再点那颗「A」收起，开新面板前先
-   closeNodePopsExcept("textFs") 与别块互斥；落位与跟随交给 app.js 的
-   nodePopAnchor / placeNodePop / repositionNodePops（那里有本块的登记项）。 */
+/* ── 字号浮层：一根竖着拖、按档吸附的滑杆 */
 let _textFsNodeId = "";
 function textFsCurNode() {
   return _textFsNodeId && typeof nodeById === "function"
@@ -14498,24 +15092,7 @@ function textNodeFontButton(node) {
   return b;
 }
 
-/* 浏览态正文的 **Markdown 预览块**（需求：失焦 / 未选中时这两处输入框的正文就该是
-   渲染后的样子，而不是原文本）。谁在用：
-     · 文本节点板身正文框（input_text 可编辑分支，见 NODE_BROWSE_BODY.input_text）
-     · 文本处理节点提示词框（proc_text，见 browseProcBody）
-   为什么要单开一条路：浏览态的通用入口 browseTextEl 先问 detectViewLang「像不像 Markdown」，
-   而它的信号只有标题 / 粗体 / 表格 / 链接 / 引用 / 代码围栏 —— **列表（`1. ` / `- `）不在
-   信号里**，于是「只有编号列表」的正文被判成普通文本、原样显示（用户报的就是这个）。
-   解析与编辑态那颗「预览」按钮**同源**（renderer/app-mdpreview.js 的 previewHtml：GFM +
-   breaks、表格与公式、@引用 / @标签高亮、内嵌图像胶囊只读块），所以两处长相永远一致。
-   容器类名刻意拼成 `.n-view.md`（= 既有 Markdown 浏览态的同一套滚动与排版口径，见
-   canvas.css 的「节点浏览态」段）：滚动只发生在 .n-view 一层，内层 .md 不自己滚。
-   阅读间距另有一条专属规则（canvas.css 的 `.wf-node.browse .md.n-md-browse`）：浏览态是
-   「读」的面，比编辑态那颗预览多留一点上下内边距、行距放宽一档、段与列表项各撑开一点。
-   ⚠ 这段渲染在**启动装载期**就会跑（app-boot.js 拉起工作流时的第一遍渲染），所以
-   renderer/app-mdpreview.js 必须排在 app-canvas.js / app-boot.js 之前（见 index.html 那段
-   注释）：applyNodeForm 只在形态真的变了时才重建 body，晚一帧就位＝首屏永远是纯文本回落。
-   超长 / 空正文仍走 browseTextEl 的既有护栏（> 6000 字符 / > 240 行只出整块纯文本，
-   空正文出「（空）」），不在这里另造一套。 */
+/* 浏览态正文的 **Markdown 预览块**（需求：失焦 / 未选中时这两处输入框的正文就该是 */
 function browseMdPreviewEl(text, node) {
   if (
     typeof MTMdPreview === "undefined" ||
@@ -14594,25 +15171,12 @@ NODE_BROWSE_BODY.proc_text = browseProcBody;
 NODE_BROWSE_BODY.proc_image = browseProcBody;
 NODE_BROWSE_BODY.proc_video = browseProcBody;
 
-/* 智能任务节点：会话框（上框）在列里的那只**弹性项** —— app-assist.js 的轮次轨壳
-   （.hist-scroll-wrap，由 ensureHistRail 在渲染后一帧套上）会套在 .agent-conv 外面；
-   高度必须落在壳上：写在 conv 身上会被壳按内容高钉住，而壳自己 shrink 得下去，
-   于是会话框就越出壳外、盖住下方的输入框 —— 用户报的「上方框过长延伸到消息栏后面 /
-   UI 框体不允许重叠」就是这个根因。渲染时（会话框还在文档外）它是 conv 自己，
-   壳套上以后就是壳；拖拽（app.js 的 vresize）与 ensureHistRail 都问这一处口径。 */
+/* 智能任务节点：会话框（上框）在列里的那只**弹性项** —— app-assist.js 的轮次轨壳 */
 function agentConvFlexItem(conv) {
   const p = conv && conv.parentElement;
   return p && p.classList && p.classList.contains("hist-scroll-wrap") ? p : conv;
 }
-/* 把 node.convH 落到某只弹性项上（**内联样式**：`.wf-node.browse .n-view > * { flex:none }`
-   与 dsh.css 的 .hist-scroll-wrap.is-flex-fill 同特异度、只靠加载顺序取胜，内联才压得住）：
-     · basis = convH —— splitter 拖到哪，会话框就是多高；
-     · grow 归 0 —— 不替用户把富余高度自动吃满：会话框该多高由 splitter 说了算，
-       拖上去就变矮，多出来的空白留在列尾，绝不转嫁给下方框体；
-     · shrink 归 1 + 下限 72px —— 节点被拖矮 / 输入框随内容变高 / 输出区展开时
-       **会话框先让位**（72px = 至少看得见几行的下限，也保证 minHFor(agent_task)=240
-       时列内所有下限之和仍装得下）。
-   **绝不能写成 min-height = convH**：那是把框体钉死，列装不下时它就越出列外压住别的框。 */
+/* 把 node.convH 落到某只弹性项上（**内联样式**：`.wf-node.browse .n-view > * { flex:none }` */
 function agentConvItemApply(item, node) {
   if (!item || !item.style) return;
   const h = Math.max(72, Math.round(Number(node && node.convH) || 200));
@@ -14640,11 +15204,7 @@ function agentConvShellApply(wrap) {
   conv.style.minWidth = "0";
 }
 
-/* agent_task（预览态 = 未选中）：**与焦点态同一套版式** ——
-   上会话（.agent-conv + .hist-scroll-wrap 壳）· 下输入框 · 会话与输入之间同一根 splitter
-   · status 行 · 输入框下方的输出折叠区。两态唯一的差别是输入框只读、不响应 Enter：
-   预览态是「扫一眼」的形态，不给发送 / 清空这类会写数据的动作。
-   DOM 顺序、类名与 data-vbox 标记都与焦点态一致，所以切换选中不跳版、不重排。 */
+/* agent_task（预览态 = 未选中）：**与焦点态同一套版式** —— */
 NODE_BROWSE_BODY.agent_task = function (node, body) {
   if (typeof agentConvListEl !== "function") return false;
   const row = document.createElement("div");
@@ -14813,19 +15373,7 @@ NODE_BROWSE_BODY.save = function (node, body) {
   body.appendChild(prev);
 };
 
-/* asset：浏览态（未选中）＝**轻量摘要**，只列「素材名 + 每条内容标题 + 类型徽标」，
-   外加一条本轮需求：**输出端子被连接的条目**（该条内容正在喂给下游）额外展开一块只读缩略图。
-   为什么不做成「全部条目都渲染内容本体」：素材节点是「未 focus 也不算小」的那类节点 ——
-   编辑态 body 会为每条内容造一颗 textarea / <img> / <video> / 波形预览器并向素材库逐条发
-   assets:itemRead；一屏摆十几颗素材节点时这些 DOM 与 IPC 会把画布拖慢，而用户此刻并没有
-   在看它们。所以浏览态的门槛按「这条内容有没有在用」划：只有被接出去的条目才读库、造图，
-   其余仍是单行标题（正文 / 播放器 /「覆盖」按钮 / 可编辑文本框依旧只在点选后的编辑态出现）。
-   用户口径（本轮共识）：只给图像 / 视频缩略图；文本与音频保持单行；视频只取首帧静图
-   （不进播放器池、不自动播放）；缩略图铺满 body 宽、限高 120px 裁切填满；不动节点尺寸
-   （内容超出照旧在 body 内滚动）；纯只读（点击 = 选中节点进编辑态，由节点根既有链路处理）。
-   未绑定（空壳）与失联不碰内容本体：空壳照旧给「绑定… / 上传…」两颗入口（刚建出来就能用），
-   失联照旧留一句去向（重绑入口在节点头部 / 右键，端子与连线原样保留）—— 失联时条目清单
-   照样列出，已连接条目的缩略图位置给一行「素材失联」灰字。 */
+/* asset：浏览态（未选中）＝**轻量摘要**，只列「素材名 + 每条内容标题 + 类型徽标」， */
 /** 已连接条目的只读缩略图（图像 / 视频）。只读：不挂按钮、不绑预览灯箱、不写库。
  *  取数走素材库的条目视图缓存（app-assets.js 的 assetItemViewGet / assetItemViewLoad）：
  *  缓存没命中就先显示「读取中…」并等一次读取，**读到后原地换掉这一块**（settled=true）。
@@ -15152,13 +15700,7 @@ function fnBrowseParamLine(label, list) {
   return el;
 }
 
-/* function：未选中只显示内容 —— 函数名 / 描述、入参与出参摘要（数组参数标 ×N）、
-   等宽无行号的代码正文，末尾照旧是状态行与输出摘要。
-   这一层一个交互构件都不挂（代码编辑器、格式化条、「开发」按钮、「设置」面板全在编辑态），
-   点选走既有的板身 mousedown → startNodeDrag：切编辑态后 applyFocusFormAfterRender
-   把光标送进代码 textarea，于是「点进去才出可编辑代码块」成立。
-   注意：浏览态正文一律不得用 .n-text 类 —— 它在节点根 mousedown 的放行名单里，
-   命中就不拖节点、也不触发选中，点选切编辑态这条路会被自己堵死。 */
+/* function：未选中只显示内容 —— 函数名 / 描述、入参与出参摘要（数组参数标 ×N）、 */
 NODE_BROWSE_BODY.function = function (node, body) {
   ensureFnToolNodeState(node);
   const oneLine = (txt) =>
@@ -15324,15 +15866,7 @@ function fnToolOutPreviewEl(node) {
   return fnToolMediaPreview(host, kind, path) ? host : null;
 }
 
-/* 「这个入参没取到值」的提示块（工具 / 函数节点卡片各一行）：
-   文案由 app-nodes.js 的 fnInputBlankReason 归因（空值 + 为什么 + 断在哪一环），
-   这里负责**什么时候算**与画出来。
-   两条纪律：
-     · 建卡片时就算（不走运行）—— 画布任何变化都会重建卡片，于是没点 ▶ 也能看见
-       「这个入参当前取不到值」，不必先撞一次报错（computeWireInputNotes 只读）；
-     · 工具节点的提示要画在**工具节点自己的卡片上**（壳收起时内部函数节点的提示块
-       根本不参与绘制，用户看不到原因），所以这里按内侧子节点自己算一遍再汇总。
-   运行态脏字段 node._inputNotes 不进存档；没有可说的就返回空占位，调用方不必判空。 */
+/* 「这个入参没取到值」的提示块（工具 / 函数节点卡片各一行）： */
 function fnToolShellInputNotes(node) {
   const out = [];
   if (!node || !isToolNode(node) || !S.wf) return out;
@@ -15359,10 +15893,7 @@ function fnToolInputNotesEl(node) {
      顺序上内部那条优先（它沿壳上溯，点的是用户真正该改的那个节点）。 */
   const inner = isTool ? fnToolShellInputNotes(node) : [];
   if (typeof computeWireInputNotes === "function") computeWireInputNotes(node);
-  /* 壳内子节点（以及壳自己）上「来源是父壳、且壳那个外侧端子还没接线」的那几条：不是
-     「取到空值」而是「这个参数还没配」，文案还会把用户指向壳自己 —— 卡片上不画。
-     同一个参数名在壳自己的预检里如果真有缺口（外侧接了线却没值），那条照旧留着，
-     它指向的是壳外面那个真节点。运行时口径不受影响。 */
+  /* 壳内子节点（以及壳自己）上「来源是父壳、且壳那个外侧端子还没接线」的那几条：不是 */
   const bare = [];
   const addBare = (n) => {
     if (!n || typeof fnInputBareShellPorts !== "function") return;
@@ -15568,10 +16099,7 @@ function fnScaffoldCode(node) {
   return L.join("\n") + "\n";
 }
 
-/* 「设置」跳窗里的参数面板：名称 / 描述 / 增删输入输出参数（参数增删即端子增删）。
-   工具节点写 toolConfig，函数节点写自身字段；两类共用同一份参数模型 [{name, kind}]。
-   面板 DOM 由 NODE_SETTINGS_FORMS 的 function / tool 登记表单挂进跳窗（openNodeSettingsDialog
-   → nsFnToolBuild），节点 body 里不再出现这份面板。 */
+/* 「设置」跳窗里的参数面板：名称 / 描述 / 增删输入输出参数（参数增删即端子增删）。 */
 function buildFnToolSettings(node, isTool) {
   const wrap = document.createElement("div");
   /* 标记：双击进子画布的判定靠它把「设置面板」整块排除在交互之外（面板里全是输入控件） */
@@ -15829,10 +16357,7 @@ function buildFnToolSettings(node, isTool) {
           commit(true);
         });
         row.appendChild(ks);
-        /* 数组（批量）入参勾选：勾上后这个端子可挂多条数据线，函数体里该参数恒为数组。
-           真源仍是参数上的 list 位（normFnToolEntry 只在输入侧保留它，工具节点没有这层
-           语义 —— 所以「工具节点不显示该勾选」）。改完与改 kind 同一口径：commit(true)
-           ＝清下游 + 重画端子（端子徽标上的挂线条数随之刷新）。 */
+        /* 数组（批量）入参勾选：勾上后这个端子可挂多条数据线，函数体里该参数恒为数组。 */
         if (dir === "in" && !isTool) {
           const al = document.createElement("label");
           al.style.cssText =
@@ -15886,11 +16411,7 @@ function buildFnToolSettings(node, isTool) {
         };
         row.appendChild(rm);
         listEl.appendChild(row);
-        /* 「描述自足」第二行：参数说明（给 Agent 看的「这个参数该填什么」）+ 可选位。
-           参数说明入出参都可写；可选位只在输入侧且工具节点上有意义（给模型的 required
-           列表据此生成 —— 函数节点不进 Agent 可调用清单，不显示它）。
-           改完不重建面板（说明 / 可选位不进 signature），但重新取一次参数数组再写，
-           避免与「改名字触发的结构归一」抢同一个数组引用。 */
+        /* 「描述自足」第二行：参数说明（给 Agent 看的「这个参数该填什么」）+ 可选位。 */
         const sub = document.createElement("div");
         sub.style.cssText =
           "display:flex;gap:6px;align-items:center;padding:0 0 4px 18px";
@@ -16224,10 +16745,7 @@ function buildFnToolBodyMain(node, body, isTool) {
      本张卡片上这一行就是「我明明给了路径却报缺少路径」那类困惑的正面回答 —— 只提示，
      不改取值语义（卡片上截断到 120 字，完整清单进悬浮提示）。 */
   body.appendChild(fnToolInputNotesEl(node));
-  /* 函数 / 工具节点下方「开发」：弹窗填本次要改 / 扩展什么 → 确认后新建绑定会话在其中运行。
-     复用开发节点那套按钮样式（.n-dev-info / .n-dev-btns / .n-dev-open），不新增 CSS 规则；
-     函数节点实现（对话框 + 会话创建 + 契约）在 app-tools.js developFunctionNode；
-     工具节点（super+tool 变体）同样支持：developToolNode —— 可改 toolConfig，也可重建内部子图。 */
+  /* 函数 / 工具节点下方「开发」：弹窗填本次要改 / 扩展什么 → 确认后新建绑定会话在其中运行。 */
   {
     const devInfo = document.createElement("div");
     devInfo.className = "n-dev-info";
@@ -16285,10 +16803,7 @@ function buildFnToolBodyMain(node, body, isTool) {
   }
   /* 参数设置面板不再挂进 body：整块搬进「设置」跳窗（NODE_SETTINGS_FORMS 的
      function / tool 登记），卡片上只留上面的只读摘要行 + 头部「设置」入口。 */
-  /* 收起态工具卡＝叶子外观，拿不到节点层折叠卡那份 card.ondblclick，
-     「双击进入子画布」这条既有交互在工具节点上整条缺失（只能去点头部 ↪）。
-     这里按同一口径补上：双击板身空白 / 摘要文字即 enterSuper 进入内部画布。
-     交互控件（按钮 · 输入框 · 代码编辑器 · 端子）内的双击一律不算——那是要选词与改值。 */
+  /* 收起态工具卡＝叶子外观，拿不到节点层折叠卡那份 card.ondblclick， */
   if (isTool) {
     body.ondblclick = (ev) => {
       const t = ev.target;
@@ -16311,10 +16826,7 @@ function buildFnToolBodyMain(node, body, isTool) {
   }
 }
 
-/* ═════ 素材节点 body：内容条目逐条列出（标题 + 该类型的编辑 / 预览视图）═════
-   与端子的对应关系：数组第 i 条 = 第 i 个输入端子 = 第 i 个输出端子。
-   正文一律不落在节点上 —— 读写都走素材库（app-assets.js 的条目视图缓存），
-   所以「改内容＝改库」「删画布不丢」这两条语义天然成立。 */
+/* ═════ 素材节点 body：内容条目逐条列出（标题 + 该类型的编辑 / 预览视图） */
 /** 条目行下方的操作排（四种类型共用）：从本机上传一个文件顶掉这条内容 +
  *  在文件夹中显示。文本条目同样吃得下上传 —— 主进程按 utf8 收下、恒落 .txt
  *  （见 assets-store.js · readTextSrc），所以「文本只能手打」从来不是设计。
@@ -16356,13 +16868,7 @@ function assetItemOps(node, it, view, type) {
   }
   return ops;
 }
-/* ── 素材文本条目正文框的「手动高度」──────────────────────────────────────
-   需求：这段正文框可以按住底部拖拽条往下拉高（也能向上拖矮、双击复位）。
-   记法：**每条文本条目各记各的** —— 键 = 条目 id（没有 id 时退回它的序号），
-   值 = 用户拖出来的像素高度；存在节点字段 node.assetTextH 上、随画布一起落盘，
-   所以重绘 / 关掉重开都还是那个高度。
-   不设上限（用户口径）：框拉多高都行，超出节点的那部分照旧在 .n-asset-list 里滚动，
-   素材节点本身的尺寸一概不动。 */
+/* ── 素材文本条目正文框的「手动高度」 */
 const ASSET_TEXT_H_MIN = 54;
 function assetTextHKey(it, idx) {
   const id = String((it && it.id) || "").trim();
@@ -16785,20 +17291,7 @@ function procReviewOpenEl(node) {
   return b;
 }
 
-/* ═══════════ 工具构建 · 节点入口与方案 / 进度对话框（UI） ═══════════
- * 判定 / 方案 / 构建链都在 renderer/app-toolbuild.js（上半 · 中段 · 下半），本段只做
- * 画布上的入口渲染与对话框交互，不改判定与构建逻辑。
- *
- * 数据（只读）：node.toolBuild = { ver, status, filePath, fileType, plan, toolLibId,
- *   toolName, inputParam, builtAt, log:[] }（形态唯一真源 = app-toolbuild.js 上半）。
- * 构建链调用期入口：window.ToolBuild.buildToolForFile(consumerNode, filePath, plan)
- *   → Promise<{ ok, toolNode, toolName, toolLibId, error, … }>。
- * 进度：构建链把过程写进「工具节点 / 处理节点」的 node.toolBuild.log；本窗在构建期间
- *   轮询（日志增量 + 开发会话正文片段 + 实测结果），不要求构建链反向回调。
- * 入口显隐：处理节点（fileConsumerAccept 登记的 kind）且「有吃不下的入线文件」或
- *   「已有构建记录」时才出现；其余节点零影响。
- * 加载顺序：本文件早于 app-toolbuild.js，所有跨模块函数一律只在调用期取，缺了就降级。
- * ─────────────────────────────────────────────────────────────── */
+/* ═══════════ 工具构建 · 节点入口与方案 / 进度对话框（UI） */
 
 /* 是不是「会被文件类型卡住」的处理节点（口径 = 上半 fileConsumerAccept 登记表），
    或身上已挂着一条工具构建记录（老记录不分 kind 都要能再打开）。 */
@@ -16833,11 +17326,7 @@ function toolBuildRecordOf(node) {
   };
 }
 
-/* 进这个节点的全部入线文件路径（去重，按连线顺序）
-   取文件这一步走 app-toolbuild.js 的 wireSourceFiles —— 它只认「携带文件的来源 kind」
-   （input_file 那一类白名单），文本节点 / 处理节点的端口值一律不算文件：
-   于是这里与连线拦截（app-nodes.js fileWireSupportError）同一口径，不会出现
-   「连线不拦、节点上却冒工具构建卡」（本轮修 bug：文本输入 → 图像处理）。 */
+/* 进这个节点的全部入线文件路径（去重，按连线顺序） · 携带文件的来源 kind */
 function toolBuildInboundFiles(node) {
   const out = [];
   const seen = Object.create(null);
@@ -16862,6 +17351,7 @@ function toolBuildInboundFiles(node) {
 }
 
 /* 入线里「这个处理节点吃不下」的文件明细（pdf 走 pdf-markdown 链，不计入） */
+/* 入线里「这个处理节点吃不下」的文件明细 */
 function toolBuildUnsupportedList(node) {
   if (typeof fileSupportDetail !== "function") return [];
   return toolBuildInboundFiles(node)
@@ -17049,12 +17539,7 @@ function toolBuildLogLine(e) {
   return (hms ? hms + " " : "") + mark + String((e && e.text) || "");
 }
 
-/* 工具构建对话框：本次需求（必填）→ 方案展示（文件类型 / 缺口 / 要点 / 参数表 / 实测用例 /
-   失败风险 / 待用户确认）+「生成方案」/「确认开发」/「取消」+ 实时进度（构建日志增量 ·
-   开发会话片段 · 实测结果）。
-   本次需求是这块地方新增的**必填**输入：用户写下「要这个工具做什么」之后才让 AI 出方案，
-   AI 不再自行读文件内容分析（提示词侧见 app-toolbuild.js 的 toolBuildPlanPrompt）。
-   persistent（点外部不关）、可最小化；关闭只走窗内按钮 / ✕ / Esc。 */
+/* 工具构建对话框：本次需求（必填）→ 方案展示（文件类型 / 缺口 / 要点 / 参数表 / 实测用例 / */
 function openToolBuildDialog(node, opts) {
   if (!node) return;
   const o = opts && typeof opts === "object" ? opts : {};
@@ -17469,15 +17954,7 @@ function openToolBuildDialog(node, opts) {
   }
 }
 
-/* 泛用文件节点的 body：一颗「上传文件」按钮 + 一行说明；文件解析不出来时（node.anyFile
-   有值）上面再加一行「只保留的这条本机路径」—— 下游接线 / @引用 拿到的就是它。
-   按钮就是本节点最常用的功能（选任意类型文件 → 就地转成对应输入节点），所以不铺四种
-   类型按钮；手动转类型的入口在节点头部菜单栏的四连小按钮与节点右键菜单里（两处都不给
-   「退回文件节点」的选项）。
-   PDF 例外（拖入画布建成的就是这一类）：body 整块只留一个预览入口 —— 点内部直接开应用内
-   翻页浮层（renderer/app-pdfview.js）。路径 / 说明文字 / 上传按钮对 PDF 都用不上（原文件不
-   做正文抽取，路径也不在这里编辑），所以一概不铺；预览模块缺席（老窗口）时退回老的
-   「路径 + 上传」形态，功能不回退。 */
+/* 泛用文件节点的 body：一颗「上传文件」按钮 + 一行说明；文件解析不出来时（node.anyFile */
 function buildInputAnyBody(node, body) {
   const keptPath = String(node.anyFile || "").trim();
   if (
@@ -17607,11 +18084,7 @@ function buildBody(node, body) {
     buildAssetBody(node, body);
     return;
   }
-  /* 泛用文件节点（kind input_any）：body 只有「上传文件」一颗按钮 —— 类型由文件本身决定，
-     不再让用户先想清楚「我这文件该进哪种节点」。没上传之前想手动指定类型有两条入口：
-     节点头部那排「手动更改类型」四连小按钮（见 inputAnyConvertBar），或本节点右键
-     「转换为输入节点」；选定文件后就地转成对应节点，之后不再退回泛用形态（逻辑见 app.js
-     的 uploadIntoAnyNode / convertAnyNodeTo / convertAnyNodeKind）。 */
+  /* 泛用文件节点（kind input_any）：body 只有「上传文件」一颗按钮 —— 类型由文件本身决定， */
   if (node.kind === "input_any") {
     buildInputAnyBody(node, body);
     return;
@@ -17794,12 +18267,7 @@ function buildBody(node, body) {
       ta.addEventListener("input", () => {
         node.text = ta.value;
       });
-      /* 板身正文的 Tab / Shift+Tab（renderer/app-mdedit.js 的共享实现 tabSource）：
-         插 4 个空格 / 反缩进一档，与其它源码档同一口径。
-         早先这里接过「大纲编号」（Tab 把 `3. ` 接成 `3.1. `），已整体下线 ——
-         `3.1. ` 不是合法的有序列表标记，渲染出来是普通段落（自创语法）。
-          有序列表的层级序号（1. → 1.1. → 1.1.1.）与「Tab 造层级」已按用户口径整体下线：
-          编辑器不再替用户改 Markdown 结构，层级只能靠手写缩进。 */
+      /* 板身正文的 Tab / Shift+Tab（renderer/app-mdedit.js 的共享实现 tabSource）： */
       if (typeof MTMdEdit !== "undefined" && MTMdEdit && typeof MTMdEdit.bindSource === "function") {
         try {
           MTMdEdit.bindSource(ta);
@@ -17813,12 +18281,7 @@ function buildBody(node, body) {
           window.MTPasteShot.bindBoardTextarea(ta);
         } catch (_) {}
       }
-      /* 正文框直接铺在 .n-body 里（flex:1，尺寸口径与套壳时一致）。
-         **框内右上角那颗「预览」开关已移除**：它 absolute 压在正文上、挡住右上角那几行字，
-         用户明确要求拿掉，连带不再挂预览层与定位宿主 —— 文本节点正文只在编辑态写，
-         失焦后的浏览态正文另有渲染路径（browseMdPreviewEl），不受影响。
-         文本处理节点（proc_text）提示词框那一颗不在本轮范围，仍由
-         renderer/app-mdpreview.js 挂在 .n-prompt-wrap 上。 */
+      /* 正文框直接铺在 .n-body 里（flex:1，尺寸口径与套壳时一致）。 */
       body.appendChild(ta);
     }
   } else if (node.kind === "input_image") {
@@ -17916,10 +18379,7 @@ function buildBody(node, body) {
     } else {
       const wrap = document.createElement("div");
       wrap.className = "n-img";
-      /* 整块都进预览：以前只有 <img> 本体开灯箱（img 自己 stopPropagation），
-         点图片下面那行文件名 / 尺寸（.img-meta）或 img 周边留白会掉进 pickImage
-         → 弹「重新选择图片」，看着像点坏了。现在有图就一律开大图，
-         换图只走「选择图像」按钮或把文件拖到节点上。 */
+      /* 整块都进预览：以前只有 <img> 本体开灯箱（img 自己 stopPropagation）， */
       wrap.title = node.imageAsset
         ? I18n.t("点击此处任意位置预览大图；换图走「选择图像」或把文件拖到节点上")
         : I18n.t("点击此处选择图像，或把文件拖到节点上");
@@ -17958,10 +18418,7 @@ function buildBody(node, body) {
       body.appendChild(ops);
     }
   } else if (node.kind === "input_audio" || node.kind === "input_video") {
-    /* 音频 / 视频输入：选择与本机预览。mediaAsset 存原始绝对路径（音视频往往很大，
-       不复制进工作流资产）；输出端子把该文件汇成 file:/// URL 交给下游。
-       **接了入线（含节点层边界端子桥接进来的）就走继承**：内容 = 上游那份媒体、
-       只读（与文本 / 图像输入节点同口径，取数口径见 app.js 的 mediaInputValueOf）。 */
+    /* 音频 / 视频输入：选择与本机预览。mediaAsset 存原始绝对路径（音视频往往很大， */
     const isVid = node.kind === "input_video";
     const inheriting =
       typeof mediaInputInherited === "function" && mediaInputInherited(node);
@@ -18289,10 +18746,7 @@ function buildBody(node, body) {
     );
     mountPromptTextarea(f3, ta, node, persistPrompt);
     left.appendChild(f3);
-    /* 智能任务节点：上下栏 —— 上会话（与智能会话同款）· 下输入框；
-       节点内**不再有左右侧栏**（原先右侧那列 OUTPUT 面板改挂输入框下方的可折叠区，
-       见下面 hasOut 那一支），且**只有一根 splitter** = 会话与输入之间这一根
-       （原 inputH 那根已删：输入框自动增高，高度由内容决定）。 */
+    /* 智能任务节点：上下栏 —— 上会话（与智能会话同款）· 下输入框； */
     if (node.kind === "agent_task") {
       left.classList.add("n-agent-split");
       const conv = agentConvListEl(node);
@@ -18390,12 +18844,7 @@ function buildBody(node, body) {
     }
     row.appendChild(left);
 
-    /* 输出区落位：**智能任务节点与其它节点不同行** ——
-       agent_task 的折叠输出区挂在左侧列里（输入框下方、整幅宽），**不是** row 的第二个
-       子元素。row 是 display:flex 的横向行，把它当兄弟 append 进去就会被排成「右栏」：
-       面板按 outW 定宽、主列（会话 + 输入框）被挤成一条，正是用户报的「输出区显示不对」。
-       hasSideOutPanel 是这一支的唯一判据（app.js）——「谁还有右侧并排栏」只有那一处口径，
-       宽度下限（procMinNodeW）与这里的落位不会各自漂。 */
+    /* 输出区落位：**智能任务节点与其它节点不同行** —— */
     const r = selResult(node);
     const liveDsh = !!(node.running && isDshTask(node));
     const hasOut = !!(liveDsh || (r && (r.output || r.batchOutputs || r.error)));
@@ -18724,11 +19173,7 @@ function buildBody(node, body) {
           : I18n.t("未编译 · 点头部 ⚙ 生成数据库副本");
         body.appendChild(info);
       }
-      /* 开发节点：body 保持精简——只放动作按钮组与上次建议摘要。
-         项目根目录 / 状态字样 / 生效模型行不再常驻 body（避免无用信息占用空间）：
-         路径与状态见「开发 / 细化」对话框，生效模型见头部模型按钮的悬浮提示。
-         按钮顺序：开发 → 细化 → 打开（文件节点）→ 文件 N（核心文件 · 顶层块不插入）→ 会话 N（有历史时）。
-         「建议」「问询」两个卡片按钮已移除：建议只留右键菜单入口，问询不再有 UI 入口。 */
+      /* 开发节点：body 保持精简——只放动作按钮组与上次建议摘要。 */
       if (node.dev && !node.db) {
         const devBar = document.createElement("div");
         devBar.className = "n-dev-info";
@@ -18819,12 +19264,7 @@ function buildBody(node, body) {
           line.title = sug.items.map((x) => x.title).join(" / ");
           devBar.appendChild(line);
         }
-        /* 在途 / 已就绪的建议调研：折叠卡给出一行可见、可点的状态（用户「返回」到
-           后台后，这是离开对话框期间唯一的可见入口；入口已收进右键菜单，卡片上不再
-           有「建议」按钮）。点击打开对应形态的对话框：
-           调研中 = 进度视图（可再「返回」或「停止生成」）；已就绪 = 方案清单
-           （不重跑模型，可直接多选 + 补充 + 就地开发）。作业状态一变会走
-           devSuggestQueueSync 重绘画布，这一行随之实时刷新。 */
+        /* 在途 / 已就绪的建议调研：折叠卡给出一行可见、可点的状态（用户「返回」到 */
         const sugJob =
           typeof devSuggestJobOf === "function" ? devSuggestJobOf(node) : null;
         if (
@@ -18993,12 +19433,7 @@ function buildBody(node, body) {
         const hitNode = ev.target.closest(".wf-node");
         if (hitNode && hitNode.dataset.nid !== node.id) return;
         if (ev.button !== 0 && ev.button !== 1) return;
-        /* 命中兜底（Bug：展开的节点层里偶尔点不中内部节点，一下变成壳内平移）。
-           不能只信 ev.target.closest(".wf-node")：被拖起的子节点会临时提到主舞台
-           （.super-drag-lift，pointer-events:none），那份标记一旦残留（拖拽结束 / 窗口失焦
-           吞掉 mouseup），它的 DOM 就不再吃指针 —— 指针"穿透"到壳的舞台，于是这一下被判成
-           空白，启动 superpan，节点既选不中也点不动。所以按「指针落在谁的矩形里」再判一次：
-           命中子节点就把这一下交给它（选中 / 拖动），绝不平移。 */
+        /* 命中兜底（Bug：展开的节点层里偶尔点不中内部节点，一下变成壳内平移）。 */
         const under = superChildAtPoint(node, stage, ev.clientX, ev.clientY);
         if (under) {
           ev.stopPropagation();
@@ -19533,6 +19968,507 @@ function buildBody(node, body) {
       node.imageupscaleStatus ||
       I18n.t("输入单图（端口 0）→ SeedVR2 超分至 4K → 输出超分单图");
     body.appendChild(stt);
+  } else if (node.kind === "suno_gen") {
+    /* Suno Web Advanced 风格卡片：固定 Custom/Advanced · 歌词 & Styles 可调高度 · 下方折叠「高级创作」 · 端子连线变灰只读 */
+    node.sunoMode = "custom";
+    body.style.display = "flex";
+    body.style.flexDirection = "column";
+    body.style.minHeight = "0";
+    const sunoScroll = document.createElement("div");
+    sunoScroll.className = "suno-scroll-body";
+    sunoScroll.style.cssText = "display:flex;flex-direction:column;gap:4px;flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;padding-right:4px";
+    sunoScroll.addEventListener("wheel", (ev) => {
+      if (sunoScroll.scrollHeight > sunoScroll.clientHeight + 1) {
+        ev.stopPropagation();
+      }
+    }, { passive: true });
+    const _origSunoAppend = sunoScroll.appendChild.bind(sunoScroll);
+    sunoScroll.appendChild = (ch) => {
+      if (ch && ch.style && !ch.style.flexShrink) ch.style.flexShrink = "0";
+      return _origSunoAppend(ch);
+    };
+    body.appendChild(sunoScroll);
+
+    const quotaBar = document.createElement("div");
+    quotaBar.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:6px;padding:3px 6px;border-radius:5px;background:rgba(128,128,128,0.08);font-size:10px";
+    const quotaTxt = document.createElement("span");
+    quotaTxt.className = "hint suno-quota-text";
+    quotaTxt.style.cssText = "overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1";
+    paintSunoQuotaEl(quotaTxt);
+    const quotaRef = document.createElement("button");
+    quotaRef.type = "button";
+    quotaRef.className = "mini";
+    quotaRef.style.cssText = "padding:0 5px;font-size:10px;line-height:1.4;flex-shrink:0";
+    quotaRef.textContent = "↻";
+    quotaRef.title = I18n.t("刷新 Suno 积分与下载额度");
+    quotaRef.addEventListener("mousedown", (ev) => ev.stopPropagation());
+    quotaRef.onclick = (ev) => {
+      ev.stopPropagation();
+      quotaTxt.textContent = I18n.t("刷新中…");
+      void refreshSunoQuota(true);
+    };
+    quotaBar.appendChild(quotaTxt);
+    quotaBar.appendChild(quotaRef);
+    sunoScroll.appendChild(quotaBar);
+    void refreshSunoQuota(false);
+    const redrawSunoCard = () => {
+      if (document.activeElement && typeof document.activeElement.blur === "function") {
+        document.activeElement.blur();
+      }
+      if (typeof scheduleSave === "function") scheduleSave();
+      if (typeof refreshNodeEl === "function") {
+        refreshNodeEl(node.id);
+        if (typeof S === "object" && S && typeof canvasRenderSig === "function") {
+          S._renderSig = canvasRenderSig();
+        }
+      } else if (typeof renderCanvas === "function") {
+        renderCanvas();
+      }
+    };
+    const wireOf = (slot) =>
+      typeof sunoSlotWireInfo === "function"
+        ? sunoSlotWireInfo(node, slot)
+        : { wired: false, text: "", fromTitle: "" };
+    const wLyrics = wireOf(0);
+    const wStyle = wireOf(1);
+    const wNeg = wireOf(2);
+    const wTitle = wireOf(3);
+    const isInstr = !!node.sunoInstrumental;
+
+    const mkFieldHead = (labelText, info) => {
+      const row = document.createElement("div");
+      row.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:6px;margin-top:3px;margin-bottom:2px;font-size:10.5px";
+      const lbl = document.createElement("span");
+      lbl.className = "hint";
+      lbl.style.fontWeight = "600";
+      lbl.textContent = labelText;
+      row.appendChild(lbl);
+      if (info && info.wired) {
+        const badge = document.createElement("span");
+        badge.className = "hint";
+        badge.style.cssText = "font-size:9.5px;opacity:.85;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:60%";
+        badge.textContent = I18n.t("已连线") + (info.fromTitle ? " · " + info.fromTitle : "");
+        row.appendChild(badge);
+      }
+      return row;
+    };
+    const applyWiredFieldStyle = (el, info, ownVal) => {
+      if (info && info.wired) {
+        el.value = String(info.text || "");
+        el.readOnly = true;
+        el.style.opacity = "0.65";
+        el.style.background = "rgba(128,128,128,0.15)";
+        el.style.color = "var(--muted, #9aa6b2)";
+        el.style.cursor = "not-allowed";
+      } else {
+        el.value = String(ownVal || "");
+        el.readOnly = false;
+      }
+    };
+
+    // 1. Lyrics (Port 0)
+    sunoScroll.appendChild(mkFieldHead(I18n.t("歌词（Lyrics）"), wLyrics));
+    const promptInp = document.createElement("textarea");
+    promptInp.className = "n-text";
+    promptInp.placeholder = isInstr
+      ? I18n.t("纯音乐模式：可留空，或写段落/编曲结构提示…")
+      : I18n.t("输入歌词或段落结构提示…");
+    promptInp.style.cssText = "width:100%;min-height:72px;max-height:360px;resize:vertical;font-size:11.5px;line-height:1.45";
+    if (Number(node._sunoPromptH) >= 56) promptInp.style.height = Math.round(Number(node._sunoPromptH)) + "px";
+    applyWiredFieldStyle(promptInp, wLyrics, node.prompt);
+    promptInp.addEventListener("mousedown", (ev) => ev.stopPropagation());
+    promptInp.addEventListener("mouseup", () => {
+      if (promptInp.offsetHeight >= 56 && node._sunoPromptH !== promptInp.offsetHeight) {
+        node._sunoPromptH = promptInp.offsetHeight;
+        if (typeof scheduleSave === "function") scheduleSave();
+      }
+    });
+    if (!wLyrics.wired) {
+      promptInp.oninput = () => {
+        node.prompt = promptInp.value;
+        if (typeof scheduleSave === "function") scheduleSave();
+      };
+    }
+    sunoScroll.appendChild(promptInp);
+
+    // 2. Styles (Port 1) — resizable textarea
+    sunoScroll.appendChild(mkFieldHead(I18n.t("风格（Styles）"), wStyle));
+    const styleInp = document.createElement("textarea");
+    styleInp.className = "n-text";
+    styleInp.placeholder = I18n.t("风格标签与音色描述，如 indie folk, warm nylon guitar, 76 BPM");
+    styleInp.style.cssText = "width:100%;min-height:68px;max-height:360px;resize:vertical;font-size:11.5px;line-height:1.45";
+    if (Number(node._sunoStyleH) >= 56) styleInp.style.height = Math.round(Number(node._sunoStyleH)) + "px";
+    applyWiredFieldStyle(styleInp, wStyle, node.sunoStyle);
+    styleInp.addEventListener("mousedown", (ev) => ev.stopPropagation());
+    styleInp.addEventListener("mouseup", () => {
+      if (styleInp.offsetHeight >= 56 && node._sunoStyleH !== styleInp.offsetHeight) {
+        node._sunoStyleH = styleInp.offsetHeight;
+        if (typeof scheduleSave === "function") scheduleSave();
+      }
+    });
+    if (!wStyle.wired) {
+      styleInp.oninput = () => {
+        node.sunoStyle = styleInp.value;
+        if (typeof scheduleSave === "function") scheduleSave();
+      };
+    }
+    sunoScroll.appendChild(styleInp);
+
+    // 3. Collapsible Advanced section (default collapsed, matching Suno Web)
+    const advOpen = !!node._sunoAdvOpen;
+    const advWrap = document.createElement("div");
+    advWrap.style.cssText = "margin-top:6px;border:1px solid var(--border);border-radius:6px;background:rgba(128,128,128,0.05);overflow:hidden";
+    const advToggle = document.createElement("button");
+    advToggle.type = "button";
+    advToggle.style.cssText = "width:100%;display:flex;align-items:center;justify-content:space-between;gap:6px;padding:5px 8px;border:none;background:transparent;color:inherit;font-size:11px;font-weight:600;cursor:pointer;text-align:left";
+    const advLeft = document.createElement("span");
+    advLeft.textContent = (advOpen ? "▾ " : "▸ ") + I18n.t("高级创作");
+    const advRight = document.createElement("span");
+    advRight.className = "hint";
+    advRight.style.cssText = "font-size:10px;font-weight:400;overflow:hidden;text-overflow:ellipsis;white-space:nowrap";
+    const wVal = Number.isFinite(Number(node.sunoWeirdness)) ? Math.round(Number(node.sunoWeirdness)) : 50;
+    const sVal = Number.isFinite(Number(node.sunoStyleWeight)) ? Math.round(Number(node.sunoStyleWeight)) : 50;
+    const fmtStr = String(node.sunoFormat || "mp3").toUpperCase();
+    advRight.textContent = [
+      isInstr ? I18n.t("纯音乐") : I18n.t("人声"),
+      I18n.t("创意 ") + wVal + "%",
+      I18n.t("风格 ") + sVal + "%",
+      fmtStr,
+    ].join(" · ");
+    advToggle.appendChild(advLeft);
+    advToggle.appendChild(advRight);
+    advToggle.addEventListener("mousedown", (ev) => ev.stopPropagation());
+    advToggle.onclick = (ev) => {
+      ev.stopPropagation();
+      node._sunoAdvOpen = !node._sunoAdvOpen;
+      redrawSunoCard();
+    };
+    advWrap.appendChild(advToggle);
+
+    if (advOpen) {
+      const advPanel = document.createElement("div");
+      advPanel.style.cssText = "padding:6px 8px 8px;border-top:1px solid var(--border);display:flex;flex-direction:column;gap:6px;font-size:11px";
+
+      // Instrumental switch
+      const instrRow = document.createElement("label");
+      instrRow.style.cssText = "display:flex;align-items:center;gap:6px;cursor:pointer";
+      const instrChk = document.createElement("input");
+      instrChk.type = "checkbox";
+      instrChk.checked = isInstr;
+      instrChk.addEventListener("mousedown", (ev) => ev.stopPropagation());
+      instrChk.onchange = () => {
+        node.sunoInstrumental = !!instrChk.checked;
+        redrawSunoCard();
+      };
+      instrRow.appendChild(instrChk);
+      instrRow.appendChild(document.createTextNode(I18n.t("纯音乐（Instrumental，无人声）")));
+      advPanel.appendChild(instrRow);
+
+      // Exclude styles (Port 2)
+      const negBox = document.createElement("div");
+      negBox.appendChild(mkFieldHead(I18n.t("排除风格（Exclude Styles）"), wNeg));
+      const negInp = document.createElement("textarea");
+      negInp.className = "n-text";
+      negInp.placeholder = I18n.t("要排除的元素，如 vocals, drums, distortion");
+      negInp.style.cssText = "width:100%;min-height:42px;max-height:140px;resize:vertical;font-size:11px;line-height:1.4";
+      applyWiredFieldStyle(negInp, wNeg, node.sunoNegativeTags);
+      negInp.addEventListener("mousedown", (ev) => ev.stopPropagation());
+      if (!wNeg.wired) {
+        negInp.oninput = () => {
+          node.sunoNegativeTags = negInp.value;
+          if (typeof scheduleSave === "function") scheduleSave();
+        };
+      }
+      negBox.appendChild(negInp);
+      advPanel.appendChild(negBox);
+
+      // Title (Port 3)
+      const titleBox = document.createElement("div");
+      titleBox.appendChild(mkFieldHead(I18n.t("曲名（Title，可选）"), wTitle));
+      const titleInp = document.createElement("input");
+      titleInp.type = "text";
+      titleInp.placeholder = I18n.t("歌曲标题");
+      titleInp.style.cssText = "width:100%;font-size:11px";
+      applyWiredFieldStyle(titleInp, wTitle, node.sunoTitle);
+      titleInp.addEventListener("mousedown", (ev) => ev.stopPropagation());
+      if (!wTitle.wired) {
+        titleInp.oninput = () => {
+          node.sunoTitle = titleInp.value;
+          if (typeof scheduleSave === "function") scheduleSave();
+        };
+      }
+      titleBox.appendChild(titleInp);
+      advPanel.appendChild(titleBox);
+
+      // Vocal gender
+      const vgRow = document.createElement("label");
+      vgRow.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:8px";
+      const vgLbl = document.createElement("span");
+      vgLbl.className = "hint";
+      vgLbl.textContent = I18n.t("人声性别");
+      const vgSel = document.createElement("select");
+      vgSel.style.cssText = "font-size:11px;min-width:96px";
+      for (const [val, txt] of [["", I18n.t("自动")], ["m", I18n.t("男声")], ["f", I18n.t("女声")]]) {
+        const opt = document.createElement("option");
+        opt.value = val;
+        opt.textContent = txt;
+        if ((node.sunoVocalGender || "") === val) opt.selected = true;
+        vgSel.appendChild(opt);
+      }
+      vgSel.disabled = isInstr;
+      if (isInstr) vgSel.style.opacity = "0.55";
+      vgSel.addEventListener("mousedown", (ev) => ev.stopPropagation());
+      vgSel.onchange = () => {
+        node.sunoVocalGender = vgSel.value;
+        if (typeof scheduleSave === "function") scheduleSave();
+      };
+      vgRow.appendChild(vgLbl);
+      vgRow.appendChild(vgSel);
+      advPanel.appendChild(vgRow);
+
+      // Sliders: Weirdness & Style Influence
+      const mkAdvSlider = (labelText, key, defVal) => {
+        const wrap = document.createElement("div");
+        wrap.style.cssText = "display:flex;flex-direction:column;gap:2px";
+        const cur = Number.isFinite(Number(node[key])) ? Math.round(Number(node[key])) : defVal;
+        const headRow = document.createElement("div");
+        headRow.style.cssText = "display:flex;justify-content:space-between;font-size:10.5px";
+        const lSpan = document.createElement("span");
+        lSpan.className = "hint";
+        lSpan.textContent = labelText;
+        const vSpan = document.createElement("span");
+        vSpan.textContent = cur + "%";
+        headRow.appendChild(lSpan);
+        headRow.appendChild(vSpan);
+        const inp = document.createElement("input");
+        inp.type = "range";
+        inp.min = "0";
+        inp.max = "100";
+        inp.value = String(cur);
+        inp.style.width = "100%";
+        inp.addEventListener("mousedown", (ev) => ev.stopPropagation());
+        inp.oninput = () => {
+          const nv = Math.max(0, Math.min(100, Math.round(Number(inp.value) || 0)));
+          node[key] = nv;
+          vSpan.textContent = nv + "%";
+          const nw = Number.isFinite(Number(node.sunoWeirdness)) ? Math.round(Number(node.sunoWeirdness)) : 50;
+          const ns = Number.isFinite(Number(node.sunoStyleWeight)) ? Math.round(Number(node.sunoStyleWeight)) : 50;
+          advRight.textContent = [
+            node.sunoInstrumental ? I18n.t("纯音乐") : I18n.t("人声"),
+            I18n.t("创意 ") + nw + "%",
+            I18n.t("风格 ") + ns + "%",
+            String(node.sunoFormat || "mp3").toUpperCase(),
+          ].join(" · ");
+          if (typeof scheduleSave === "function") scheduleSave();
+        };
+        wrap.appendChild(headRow);
+        wrap.appendChild(inp);
+        return wrap;
+      };
+      advPanel.appendChild(mkAdvSlider(I18n.t("创意怪诞度（Weirdness）"), "sunoWeirdness", 50));
+      advPanel.appendChild(mkAdvSlider(I18n.t("风格权重（Style Influence）"), "sunoStyleWeight", 50));
+
+      // Format & preview-first row
+      const fmtRow = document.createElement("div");
+      fmtRow.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:8px;padding-top:2px";
+      const fmtSel = document.createElement("select");
+      fmtSel.style.cssText = "font-size:11px";
+      for (const [val, txt] of [["mp3", "MP3"], ["wav", "WAV"]]) {
+        const opt = document.createElement("option");
+        opt.value = val;
+        opt.textContent = txt;
+        if ((node.sunoFormat === "wav" ? "wav" : "mp3") === val) opt.selected = true;
+        fmtSel.appendChild(opt);
+      }
+      fmtSel.addEventListener("mousedown", (ev) => ev.stopPropagation());
+      fmtSel.onchange = () => {
+        node.sunoFormat = fmtSel.value === "wav" ? "wav" : "mp3";
+        redrawSunoCard();
+      };
+      const pvLbl = document.createElement("label");
+      pvLbl.style.cssText = "display:flex;align-items:center;gap:4px;cursor:pointer;font-size:10.5px";
+      const pvChk = document.createElement("input");
+      pvChk.type = "checkbox";
+      pvChk.checked = node.sunoPreviewFirst !== false;
+      pvChk.addEventListener("mousedown", (ev) => ev.stopPropagation());
+      pvChk.onchange = () => {
+        node.sunoPreviewFirst = !!pvChk.checked;
+        if (typeof scheduleSave === "function") scheduleSave();
+      };
+      pvLbl.appendChild(pvChk);
+      pvLbl.appendChild(document.createTextNode(I18n.t("先试听再采纳")));
+      fmtRow.appendChild(fmtSel);
+      fmtRow.appendChild(pvLbl);
+      advPanel.appendChild(fmtRow);
+
+      advWrap.appendChild(advPanel);
+    }
+    sunoScroll.appendChild(advWrap);
+
+    const statusDiv = document.createElement("div");
+    statusDiv.className = "hint";
+    statusDiv.style.fontSize = "11px";
+    statusDiv.textContent =
+      node.error
+        ? I18n.t("错误：") + String(node.error)
+        : node.sunoStatus ||
+          (node.sunoPreviewFirst !== false
+            ? I18n.t("先试听再采纳 · 在「设置 → 音乐模型」添加并登录 Suno")
+            : I18n.t("生成后自动下载首条曲目 · 点 ⚙ 配置"));
+    if (node.error) statusDiv.style.color = "var(--err, #e05252)";
+    sunoScroll.appendChild(statusDiv);
+
+    const cands = Array.isArray(node.sunoCandidates) ? node.sunoCandidates : [];
+    if (cands.length) {
+      const list = document.createElement("div");
+      list.style.cssText = "display:flex;flex-direction:column;gap:6px;margin-top:4px";
+      for (const tr of cands) {
+        const card = document.createElement("div");
+        const isSel = !!(node.sunoSelectedId && tr.id && node.sunoSelectedId === tr.id);
+        card.style.cssText =
+          "padding:6px;border-radius:6px;border:1px solid " +
+          (isSel ? "var(--ok, #3aa66b)" : "var(--border)") +
+          ";background:rgba(128,128,128,0.06);display:flex;flex-direction:column;gap:4px";
+
+        const top = document.createElement("div");
+        top.style.cssText = "display:flex;align-items:center;gap:6px;font-size:11px";
+        const coverSrc = tr.coverProxyUrl || tr.imageUrl || "";
+        if (coverSrc) {
+          const img = document.createElement("img");
+          img.src = coverSrc;
+          img.loading = "lazy";
+          img.alt = tr.title || "";
+          img.style.cssText = "width:36px;height:36px;border-radius:5px;object-fit:cover;flex-shrink:0;background:rgba(128,128,128,0.12)";
+          img.onerror = () => { img.style.display = "none"; };
+          top.appendChild(img);
+        }
+        const metaCol = document.createElement("div");
+        metaCol.style.cssText = "flex:1;min-width:0;display:flex;flex-direction:column;gap:1px";
+        const nmRow = document.createElement("div");
+        nmRow.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:4px";
+        const nm = document.createElement("span");
+        nm.style.cssText = "font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;min-width:0";
+        nm.textContent = (isSel ? "✓ " : "") + (tr.title || I18n.t("Suno 曲目"));
+        const dur = document.createElement("span");
+        dur.className = "hint";
+        dur.style.flexShrink = "0";
+        dur.textContent = [tr.duration ? `${Math.round(Number(tr.duration))}s` : "", tr.model || ""].filter(Boolean).join(" · ");
+        nmRow.appendChild(nm);
+        if (tr.downloaded) nmRow.appendChild(makeSunoUnlockedBadge());
+        nmRow.appendChild(dur);
+        metaCol.appendChild(nmRow);
+        if (tr.tags) {
+          const tg = document.createElement("div");
+          tg.className = "hint";
+          tg.style.cssText = "font-size:10px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap";
+          tg.textContent = tr.tags;
+          metaCol.appendChild(tg);
+        }
+        top.appendChild(metaCol);
+        card.appendChild(top);
+
+        const audioSlot = document.createElement("div");
+        card.appendChild(audioSlot);
+
+        const acts = document.createElement("div");
+        acts.style.cssText = "display:flex;flex-wrap:wrap;gap:4px";
+
+        const mediaSrc = tr.streamUrl || tr.audioUrl || "";
+        if (mediaSrc || tr.id) {
+          const pvBtn = document.createElement("button");
+          pvBtn.type = "button";
+          pvBtn.className = "btn btn-sm";
+          pvBtn.textContent = I18n.t("▶ 试听");
+          pvBtn.title = I18n.t("在线试听（不消耗下载额度）");
+          pvBtn.addEventListener("mousedown", (ev) => ev.stopPropagation());
+          pvBtn.onclick = (ev) => {
+            ev.stopPropagation();
+            void mountSunoInlinePlayer(audioSlot, tr, pvBtn);
+          };
+          acts.appendChild(pvBtn);
+        }
+        if (tr.songUrl) {
+          const webBtn = document.createElement("button");
+          webBtn.type = "button";
+          webBtn.className = "btn btn-sm";
+          webBtn.textContent = I18n.t("网页试听");
+          webBtn.addEventListener("mousedown", (ev) => ev.stopPropagation());
+          webBtn.onclick = (ev) => {
+            ev.stopPropagation();
+            if (window.api && window.api.openExternal) window.api.openExternal(tr.songUrl);
+          };
+          acts.appendChild(webBtn);
+        }
+
+        const detBtn = document.createElement("button");
+        detBtn.type = "button";
+        detBtn.className = "btn btn-sm";
+        detBtn.textContent = I18n.t("详情/歌词");
+        detBtn.addEventListener("mousedown", (ev) => ev.stopPropagation());
+        detBtn.onclick = (ev) => {
+          ev.stopPropagation();
+          openSunoTrackDetailDialog(node, tr);
+        };
+        acts.appendChild(detBtn);
+
+        const mp3Btn = document.createElement("button");
+        mp3Btn.type = "button";
+        mp3Btn.className = "btn btn-sm";
+        if (tr.downloaded) mp3Btn.style.cssText = SUNO_UNLOCKED_BTN_CSS;
+        mp3Btn.textContent = I18n.t("采纳 MP3");
+        mp3Btn.title = tr.downloaded ? I18n.t("已解锁 · 免费重新下载 MP3") : I18n.t("未解锁 · 下载将消耗 1 个下载额度");
+        mp3Btn.addEventListener("mousedown", (ev) => ev.stopPropagation());
+        mp3Btn.onclick = (ev) => {
+          ev.stopPropagation();
+          if (typeof adoptSunoCandidate === "function") void adoptSunoCandidate(node, tr, "mp3");
+        };
+        const wavBtn = document.createElement("button");
+        wavBtn.type = "button";
+        wavBtn.className = "btn btn-sm";
+        wavBtn.textContent = I18n.t("采纳 WAV");
+        wavBtn.title = tr.downloaded ? I18n.t("已解锁 · 免费重新下载 WAV") : I18n.t("未解锁 · 下载将消耗 1 个下载额度");
+        wavBtn.addEventListener("mousedown", (ev) => ev.stopPropagation());
+        wavBtn.onclick = (ev) => {
+          ev.stopPropagation();
+          if (typeof adoptSunoCandidate === "function") void adoptSunoCandidate(node, tr, "wav");
+        };
+        acts.appendChild(mp3Btn);
+        acts.appendChild(wavBtn);
+        card.appendChild(acts);
+        list.appendChild(card);
+      }
+      sunoScroll.appendChild(list);
+    }
+
+    const adoptedPath =
+      (node.audioAsset && (typeof node.audioAsset === "string" ? node.audioAsset : node.audioAsset.path)) ||
+      (node.output && node.output.path) ||
+      "";
+    if (adoptedPath) {
+      const doneBox = document.createElement("div");
+      doneBox.style.cssText = "margin-top:4px;display:flex;flex-direction:column;gap:2px";
+      const lbl = document.createElement("div");
+      lbl.className = "hint";
+      lbl.style.fontSize = "10px";
+      lbl.textContent = I18n.t("已采纳：") + adoptedPath.split(/[\\/]/).pop();
+      doneBox.appendChild(lbl);
+      if (typeof wavePreviewCreate === "function") {
+        const aud = wavePreviewCreate("sunoaud-" + node.id);
+        if (typeof wavePreviewSetSource === "function") {
+          wavePreviewSetSource(aud, adoptedPath, node.ranAt || adoptedPath);
+        }
+        aud.addEventListener("mousedown", (ev) => ev.stopPropagation());
+        doneBox.appendChild(aud);
+      } else {
+        const aud = document.createElement("audio");
+        aud.controls = true;
+        aud.preload = "none";
+        aud.src = typeof mediaFileUrlOf === "function" ? mediaFileUrlOf(adoptedPath) : adoptedPath;
+        aud.style.cssText = "width:100%;height:28px";
+        doneBox.appendChild(aud);
+      }
+      sunoScroll.appendChild(doneBox);
+    }
   } else if (node.kind === "deepseek_tts" || node.kind === "deepseek_asr") {
     /* DeepSeek 云端语音（renderer/app-ds-speech.js）：body = 正文框 / 转写预览 + 摘要行（⚙）
        + 状态行；参数全在 ⚙ 设置窗（音色 / 格式 / 通道 / 去 Markdown / 路径 / 超时）。
@@ -19541,11 +20477,7 @@ function buildBody(node, body) {
       if (typeof dsTtsAppendBody === "function") dsTtsAppendBody(node, body);
     } else if (typeof dsAsrAppendBody === "function") dsAsrAppendBody(node, body);
   } else if (node.kind === "audio_spectrum") {
-    /* MT 音频频谱分析（renderer/app-audioanalysis.js）：body = 一条折叠条（默认收纳 →
-       波形 / 热力图 / 事件叠加层全都不建，免得一张画布几颗频谱节点就为解码位图卡住）
-       + 展开后的波形播放器 + 热力图频谱（播放头跟同一只全局播放引擎同步）+ 一枚
-       「查看分析报告」入口 —— 别的一个都不挂（摘要 / 输入提示 / 参数摘要 / 状态行已按
-       用户口径移除，报告在大窗里看）。频谱 / 波形都是本机文件路径，走 mediaFileUrlOf 那一路显示。 */
+    /* MT 音频频谱分析（renderer/app-audioanalysis.js）：body = 一条折叠条（默认收纳 → */
     if (typeof aaAppendBody === "function") aaAppendBody(node, body);
     else if (typeof window !== "undefined" && window.AudioAnalysis)
       window.AudioAnalysis.appendBody(node, body);
@@ -20003,10 +20935,7 @@ function buildBody(node, body) {
       });
       prev.appendChild(pre);
     } else if (media === "pdf") {
-      /* PDF：卡片里放不下整页，整块 body 是一枚「预览该 PDF」的大按钮——
-         铺满预览区的 PDF logo（红底 + 白色 PDF 字样）+ 文件名，点一下开应用内预览浮层（翻页 / 缩放，
-         窗里还能转系统阅读器）。未生成时按钮为禁用态（点击给提示），不会误开
-         一个不存在的文件。 */
+      /* PDF：卡片里放不下整页，整块 body 是一枚「预览该 PDF」的大按钮—— */
       const dm = document.createElement("button");
       dm.type = "button";
       dm.className = "sv-pdf" + (node.savedPath ? "" : " is-empty");
@@ -20096,16 +21025,7 @@ function buildBody(node, body) {
     }
     body.appendChild(prev);
   } else if (node.kind === "execute") {
-    /* 执行节点 body 两态：
-       ① 已绑定文件（.exec-bound）：body 不显示图标，执行按钮充满整个 body ——
-          文件路径 / 执行结果都收进按钮 tooltip（或按钮下方状态行），点一下即执行；
-       ② 未绑定（.exec-unbound）：留图标 + 绑定引导（路径行与「绑定…」按钮），
-          执行按钮置灰不可点，避免误点。
-       **一次点击就执行**（本轮 bug：用户报「点击一次开始经常无效，需要点第二次」）——
-       旧实现是两段式预备态，第一下只把播放键染绿（.armed）、第二下才真跑，与这个节点的
-       卖点（一键启动）和节点说明「点一下，就打开这个节点绑定的程序」都相反；误点想反悔的
-       出口本来就另有两条：节点右键菜单的「执行」与 body 上那枚置灰态（未绑定不可点）。
-       body 只保留运行中脉冲（.running）。标题显示在节点头部，body 不重复显示标题。 */
+    /* 执行节点 body 两态： */
     const bound = !!String(node.execPath || "").trim();
     const p = String(node.execPath || "").trim();
     body.classList.add(bound ? "exec-bound" : "exec-unbound");
@@ -20277,71 +21197,7 @@ function fillImageArea(node, wrap) {
 }
 
 /* 图像像素尺寸 + 文件大小（缓存；用于评估视觉输入 token） */
-const _imageMetaCache = new Map();
-function formatBytes(n) {
-  n = Number(n) || 0;
-  if (n < 1024) return n + " B";
-  if (n < 1024 * 1024)
-    return (n / 1024).toFixed(n < 10 * 1024 ? 1 : 0) + " KB";
-  return (n / (1024 * 1024)).toFixed(2) + " MB";
-}
-function formatImageMeta(m, p) {
-  const parts = [];
-  const name = p ? fileName(p) : "";
-  if (name) parts.push(name);
-  if (m && m.ok) {
-    if (m.width > 0 && m.height > 0) parts.push(m.width + "×" + m.height);
-    if (m.bytes > 0) parts.push(formatBytes(m.bytes));
-  }
-  return parts.join(" · ");
-}
-function invalidateImageMeta(p) {
-  if (p) _imageMetaCache.delete(String(p));
-}
-async function getImageMeta(p) {
-  const key = String(p || "");
-  if (!key) return null;
-  if (_imageMetaCache.has(key)) return _imageMetaCache.get(key);
-  if (!window.api || !window.api.assetMeta) return null;
-  const prom = window.api
-    .assetMeta(key)
-    .then((r) => {
-      if (r && r.ok) {
-        _imageMetaCache.set(key, r);
-        return r;
-      }
-      _imageMetaCache.delete(key);
-      return null;
-    })
-    .catch(() => {
-      _imageMetaCache.delete(key);
-      return null;
-    });
-  _imageMetaCache.set(key, prom);
-  return prom;
-}
-function makeImageMetaEl(path, cls) {
-  const el = document.createElement("div");
-  el.className = cls || "img-meta";
-  el.dataset.imgMeta = path || "";
-  el.title = I18n.t("文件名 · 尺寸 · 大小（用于评估视觉输入 token）");
-  el.textContent = path ? fileName(path) + " · …" : "";
-  return el;
-}
-async function fillImageMetas() {
-  const els = document.querySelectorAll("[data-img-meta]");
-  for (const el of els) {
-    if (!el.isConnected) continue;
-    const p = el.dataset.imgMeta;
-    if (!p) continue;
-    const m = await getImageMeta(p);
-    if (!el.isConnected) continue;
-    const t = formatImageMeta(m, p);
-    el.textContent = t || I18n.t("（无法读取）");
-  }
-}
-
-/* file:// 同路径覆盖写入后需 bust，否则预览仍显示缓存旧图 */
+/* image meta cache moved to renderer/app-canvas-meta.js */
 function fileUrlWithBust(p, bust) {
   if (!p) return "";
   const u = window.api.toFileUrl(p);
@@ -20349,17 +21205,10 @@ function fileUrlWithBust(p, bust) {
   return u + (u.indexOf("?") >= 0 ? "&" : "?") + "t=" + encodeURIComponent(String(t));
 }
 
-/* 预览画质档位（设置 · 画布预览 的「预览画质」三档，值 = 长边像素）：
-   低 192 / 中 320（默认）/ 高 640。
-   这是**全局唯一**的读值入口：画布节点预览、视频首帧静图、素材库缩略、应用网格预览
-   都调 previewEdge() 取边长，不要再各写一份数字（真源 = S.config.previewQuality，
-   缺省 / 写了不认识的值一律按「中 320」）。 */
+/* 预览画质档位（设置 · 画布预览 的「预览画质」三档，值 = 长边像素）： */
 const PREVIEW_EDGE_STEPS = { low: 192, mid: 320, high: 640 };
 const PREVIEW_EDGE_DEFAULT = PREVIEW_EDGE_STEPS.mid;
-/* 小图档（固定值，不跟设置档位走）：卡片行里 30–52px 的缩略
-   （.bentry-thumb / .sv-thumb），按 2x 屏也不到 110px，用不着 320。
-   其余按调用点显示尺寸：节点 body / 铺满 body 的用 previewEdge()，
-   长周期产物整幅预览仍显式传 1280。 */
+/* 小图档（固定值，不跟设置档位走）：卡片行里 30–52px 的缩略 */
 const PREVIEW_EDGE_THUMB = 128;
 function previewEdge() {
   let q = "";
@@ -20373,18 +21222,8 @@ function previewEdge() {
   return PREVIEW_EDGE_STEPS[q] || PREVIEW_EDGE_DEFAULT;
 }
 
-/* 预览位取图：走主进程的缩略图协议（assets-store.js 的 registerThumbProtocol），
-   长边压到 ≤ edge（不给 = 设置档位 previewEdge()：低 192 / 中 320 / 高 640）后再进 <img>。
-   为什么必须这样取：图解码出来的位图由 Chromium 的 GPU 进程按**源分辨率**建纹理，
-   而纹理只有渲染进程销毁才归还 —— 画布上每多一张原图预览，显存就多占一块且永不下落
-   （同机实测：重启前 GPU 进程 3151MB，重启后 265MB）。预览位本来只有一两百像素，
-   按原图建纹理是纯浪费；大图 / 灯箱 / 导出仍走原图（fileUrlWithBust / toFileUrl）。 */
-/* 同路径的稳定防缓存串（不再用 Date.now()）：
-   以前不给 bust 时每次调用都取当前时间 —— 同一张图每次重绘 URL 都变，
-   浏览器就得重新取字节 + 重新解码（画布一重绘就一片重解码）。
-   现在「换路径 / 产物时间变了」才换：默认串按路径发一次并记住，
-   产物真的被覆写时由调用点传自己的 bust（ranAt / savedAt / mtime）。
-   协议本身带 no-store，URL 稳定反而正好命中同一份已解码位图。 */
+/* 预览位取图：走主进程的缩略图协议（assets-store.js 的 registerThumbProtocol）， */
+/* 同路径的稳定防缓存串（不再用 Date.now()）： */
 const thumbBustByPath = new Map(); /* path -> 串 */
 let thumbBustSeq = 0;
 function thumbBustOf(p) {
@@ -20417,26 +21256,13 @@ function thumbUrlWithBust(p, bust, edge) {
   );
 }
 
-/* 预览位 <img> 的统一赋值（本次 bug 的修法）：
-   以前「图像节点」输出面板里的 <img> 建出来**不带 src**，只靠重绘收尾的
-   fillPreviews() 异步回填 —— 只要节点 body 被单独重建（rebuildNodeBody 不跑
-   fillPreviews）、或那一轮异步回填没轮到这颗节点，预览就剩一个空框
-   （.n-out img 有 border + background + flex:1，看起来就是「图像丢了」），
-   而 dataset.path 与大图预览的绑定都在，于是「点一下还能出图」。
-   现在三处口径统一在这里：
-     · 建元素时就按路径把 src 写上（不再依赖第二次异步回填）；
-     · 同一个路径 + 同一档边长 + 同一个防缓存串不重复赋值（不白白重新解码）；
-     · 缩略图协议万一取不到字节（stat / 读盘瞬时失败）→ 退回原图 file:///，
-       预览宁可多解码一次，也不能变空白。 */
+/* 预览位 <img> 的统一赋值（本次 bug 的修法）： */
 /* 简略模式的「选中放行」判据：预览元素所在的节点在当前选中集（S.selSet 多选 / S.sel 主选中，
    两者都认 —— 与 nodeSelState 同口径）里时才允许真的取图。简略档的口径从「一只都不取」变成
    「只取选中那几颗」（见 leanCanvasSyncFocus）：纹理数因此有上限，其余一律留占位。 */
 function thumbLeanFocusAllowed(img) {
   if (typeof leanCanvasOn !== "function" || !leanCanvasOn()) return true;
-  /* 简略档只压画布舞台（#stage）里的预览。素材库 / 素材节点设置框的行内缩略图、
-     应用网格封面也走 setThumbPreviewSrc 取图，它们不在任何 .wf-node 里，以前被
-     一并判成「不在选中集」→ src 被摘掉，只剩缩略框的深色底 —— 看着就是一张纯黑缩略图。
-     舞台外的图一律放行（本档的纹理卸载只看舞台，见 app-preview-lazy.js）。 */
+  /* 简略档只压画布舞台（#stage）里的预览。素材库 / 素材节点设置框的行内缩略图、 */
   if (!img || typeof img.closest !== "function" || !img.closest("#stage")) return true;
   const host =
     img && typeof img.closest === "function" ? img.closest(".wf-node") : null;
@@ -20487,22 +21313,7 @@ function setThumbPreviewSrc(img, path, bust, edge) {
   return img;
 }
 
-/* ── 简略模式的「聚焦复原 / 失焦降级」──────────────────────────────────────────
-   简略档本来一只预览都不取字节（纹理全部还给显存），但用户点中的那颗往往正是此刻要看的那
-   张图。于是这一幕按**当前选中集**收敛预览，把「一只都不留」变成「只留选中那几颗」：
-     · 选中节点里带 data-path 的 <img> → 按正常口径把 src 补回来（同一份 thumbUrlWithBust，
-       沿用元素手上的 __thumbEdge / __thumbBust：URL 不变才不会重复解码），并给它打上
-       __plKeep「钉住」记号 —— 简略档的预览卸载走 app-preview-lazy.js，它认这条记号才
-       不在属性打点里把刚补回来的 src 当场又摘掉；
-     · 其余节点 → 摘掉 src（连钉住记号一起撤），<video> 再 load() 一次把解码器与已解出的帧
-       放开（与 app-preview-lazy.js 的 previewLazyHide 同口径）。
-   于是纹理数有上限：最多就是选中集上那几张，不随画布规模增长；换选区 / 点空白时被撤下的
-   那些当场降级成 CSS 的虚线占位小框。
-   调用点两处（都是「选择变了但没重排 DOM」的出口）：
-     · app.js 的 applySelectionInPlace 收尾 —— 点选 / 多选 / 点空白只换形态的唯一出口；
-     · renderCanvas 收尾（afterCanvasRender）—— 整幅重建与复用快速通道共用。
-   退出简略走 toggleLeanCanvas：S._renderSig 置空 + renderCanvas，全部预览按正常路径重建。
-   非简略模式直接返回：预览照旧交给 app-preview-lazy.js 按视口懒加载。 */
+/* ── 简略模式的「聚焦复原 / 失焦降级」 */
 function leanCanvasSyncFocus() {
   if (typeof leanCanvasOn !== "function" || !leanCanvasOn()) return 0;
   const set = (typeof S !== "undefined" && S && S.selSet) || null;
@@ -20551,13 +21362,7 @@ function leanCanvasSyncFocus() {
   return n;
 }
 
-/* 任意图片来源 → 预览位地址（**唯一**一处的口径：素材库行内缩略、应用网格封面共用）：
-    · 本机文件（绝对路径 / file:// URL）改走主进程缩略图协议并按档位压好 —— 与画布预览
-      同一套：长边 ≤ edge 再进 <img>，解码出来的纹理不跟源图分辨率走（大图预览 / 灯箱
-      仍走原图，见 fileUrlWithBust）。edge 不给 = 设置档位 previewEdge()；
-      行内 40px 这类小图由调用点显式传 PREVIEW_EDGE_THUMB。
-    · 云端 http(s) / data: / 已经是 mtnode-thumb:// 的原样返回 —— 这些的档位由下发方决定，
-      绝不在这里二次拼地址。 */
+/* 任意图片来源 → 预览位地址（**唯一**一处的口径：素材库行内缩略、应用网格封面共用）： */
 function previewLocalPathOf(src) {
   const s = String(src || "").trim();
   if (!s) return "";
@@ -20588,15 +21393,7 @@ function previewSrcFor(src, edge, bust) {
   }
 }
 
-/* ═══════════ 保存节点「文本」预览的三道闸（体积 / 二进制 / 截断）═══════════
-   现场 bug：删掉一颗节点层后，失去上游的「保存节点」被判成文本 ——
-   saveMediaKind 没有数据线可看，只能退回按配置路径判型（savePath 是 .md），
-   而它上一次实际落盘的是 mp4。文本预览于是把 6.4MB 的 mp4 原始字节整份贴进
-   <pre>：单次文本排版实测 24 秒（trace 里就是 inline 文本塑形
-   InlineNode::ShapeTextIncludingFirstLine），整窗看起来像卡死；这份 DOM 每次
-   启动都会重建，重启也躲不过去。
-   三道闸：① 体积（超过上限不读，也不贴）；② 二进制嗅探（不把乱码贴出来）；
-   ③ 截断（贴进 DOM 的字符数有上限，被截断会明说）。 */
+/* ═══════════ 保存节点「文本」预览的三道闸（体积 / 二进制 / 截断） */
 const SAVE_PREVIEW_HARD_BYTES = 4 * 1024 * 1024;
 /* 贴进 DOM 的字符上限：卡片预览只是「瞄一眼」，全文点击后用阅读器打开。
    2 万字（≈几百行）已远超卡片可见范围，同时把单次文本排版的成本按在毫秒级。 */
@@ -20624,12 +21421,7 @@ function savePreviewExtMedia(p) {
   return "";
 }
 
-/* 预览用的媒体类型：**盘上那一份**的后缀比「接下来要存成什么」更可信。
-   两者不一致正是本 bug 的入口 —— saveMediaKind 判成 text（配置路径 .md），
-   盘上却是 .mp4，文本预览就把二进制灌进了 DOM。
-   save_pdf 例外：它只出 PDF，预览形态固定，不按 savedPath 改判。
-   只影响预览形态（卡片 body 与 fillPreviews 同一口径）；落盘 / 判型 / 连线校验
-   仍走 saveMediaKind，一个字不动。 */
+/* 预览用的媒体类型：**盘上那一份**的后缀比「接下来要存成什么」更可信。 */
 function savePreviewMedia(node) {
   const base = typeof saveMediaKind === "function" ? saveMediaKind(node) : "text";
   if (!node || node.kind === "save_pdf") return base;

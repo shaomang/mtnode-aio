@@ -221,10 +221,7 @@ function renderDbConsoleBody(node, body) {
       ? ' · <span class="n-db-console-folder">' + escapeHtml(idx.folder) + "</span>"
       : "");
   body.appendChild(meta);
-  /* 折叠态双击进入子画布（数据库形态）：控制台内嵌大量交互控件，
-     故只绑顶部 meta 标题行这类非交互区，并显式跳过 input/textarea/select/button/.port，
-     避免与文本选词、按钮点击冲突。复用节点层折叠卡同一个 enterSuper（本节点即 kind==="super"），
-     不造第二套 focus 逻辑。 */
+  /* 折叠态双击进入子画布（数据库形态）：控制台内嵌大量交互控件， */
   meta.addEventListener("dblclick", (ev) => {
     if (ev.target && ev.target.closest) {
       if (
@@ -453,12 +450,7 @@ async function dbDirtyCheck(node) {
   }
 }
 
-/* ==========================================================================
-   数据库 · 文件节点(input_file) / 表节点(db_table)：批量导入文件并「建表」
-   - 文件节点：批量导入任意文件，复制进数据库子文件夹
-   - 表节点：读取连入的文件节点 → agent 抽元数据得到表单 → 用户确认 → 按表单建表
-   - 非文本文件 → 「文件名」「内容说明」索引；图像 → 询问是否识图，结果填内容说明
-   ========================================================================== */
+/* 数据库 · 文件节点(input_file) / 表节点(db_table)：批量导入文件并「建表」 */
 const DB_IMG_EXT = new Set([
   "png", "jpg", "jpeg", "webp", "gif", "bmp", "svg", "ico", "avif", "tif", "tiff",
 ]);
@@ -538,12 +530,7 @@ function dbFileRowEl(node, f) {
     scheduleSave();
     renderCanvas();
   });
-  /* PDF：行上直接给「预览」+「解析为 Markdown」两个入口。
-     「预览」走应用内预览浮层（renderer/app-pdfview.js：翻页 / 缩放，页面图走主进程
-     pdf:render）；要看矢量原样式 / 批注 / 可搜索文本，预览窗里那颗「系统阅读器」就是。
-     解析是**用户主动点**才发生的动作，绝不会在拖入时自动跑。
-     **原样保留这一行的 binary 记录**：解析产物只写成源文件同目录的 <同名>.md 并交给 Markdown 编辑器，
-     不改 f.type / 不换引用，文件节点连给「表」的还是那份原始文件。 */
+  /* PDF：行上直接给「预览」+「解析为 Markdown」两个入口。 */
   const isPdf = /\.pdf$/i.test(String(f.name || f.path || ""));
   if (isPdf) {
     const openBtn = document.createElement("button");
@@ -633,10 +620,7 @@ function dbTableConnectedFiles(node) {
   walk(node);
   return files;
 }
-/* 识图路由（去闸）：默认不另挑模型 —— 直接让调用方用自己的当前模型跑。
-   以前这里是「找一个已保存的视觉模型」，找不到就不识图；现在默认就当当前模型能识图，
-   真不支持时由上游 API 报错，按原样带出（见 dbVisionFailText）。
-   返回 null = 不指定 provider / model，走调用方的当前模型 / 默认路由。 */
+/* 识图路由（去闸）：默认不另挑模型 —— 直接让调用方用自己的当前模型跑。 */
 function dbFirstVisionModel() {
   return null;
 }
@@ -663,14 +647,11 @@ function dbVisionFailText(err) {
   if (!msg || !visionImageUnsupportedText(msg)) return "(未识别)";
   return "(" + I18n.t("当前模型不支持图片输入") + "：" + msg + ")";
 }
-/* 图像识图：返回内容说明（失败则回退为占位）
-   注：这三处内部抽取跑（识图 / 建表列结构 / 行抽取）写死 standard 是**刻意选择**，
-   不是界面默认档的兜底（默认档真源见 app.js 的 AGENT_PRESET_DEFAULT，现已是 minimal）：
-   它们要的是可被 JSON 解析器直接吞下的规整输出，与用户在界面上选哪档无关。 */
+/* 图像识图：返回内容说明（失败则回退为占位） */
 async function dbRecognizeImage(node, absPath) {
   /* 去闸：不再先找「已保存的视觉模型」（见 dbFirstVisionModel），
      就用当前 / 默认模型直跑；不吃图片时由 dbVisionFailText 如实写出来。 */
-  const opts = { node, effort: "low", preset: "standard" };
+  const opts = { node, effort: "low", preset: "standard" /* 刻意选择 */ };
   try {
     const text = await dshRunTask(
       "请阅读图片并给出内容说明（70 字以内，只输出说明正文，不要前缀或解释）。",
@@ -1172,15 +1153,7 @@ async function dbLogToStore(db, wf, node, action, q, hits) {
     });
   } catch (_) {}
 }
-/* ---------- 宿主侧 mtnode_assets 事件处理（素材库 / 窗口截图 → 应答） ----------
-   dsh/gateway/assets-plugin.mjs 那只工具的唯一宿主分发口。动作→许可键的映射真源在
-   app-nodes.js 的 assetsToolKeyOf（一个许可项 = 一个工具：整只被拒就整只不注册）。
-   实现体在 app-assets.js（handleAssetEvent，读库 / 读条目 / 拍图落盘）。
-
-   回执通道：默认走 dshInteract（自家 Agent 那一轮，网关按 id 认领）；
-   第三方 MCP 客户端（主进程 mcp-server.js）推来的帧**不在任何 dsh 轮里**，
-   由 renderer/mcp-bridge.js 传 reply 覆盖成本桥的回执（window.api.mcpInteract）——
-   不覆盖就会把结果写给一个没人认领的 id，客户端一直等到超时。 */
+/* ---------- 宿主侧 mtnode_assets 事件处理（素材库 / 窗口截图 → 应答） */
 function handleAssetToolEvent(data, runKey, replyOverride) {
   const id = data && data.id;
   if (!id) return;
@@ -1452,10 +1425,7 @@ function handleAiFactsToolEvent(data, wf, replyOverride) {
     .then((result) => reply(result))
     .catch((e) => reply({ ok: false, error: String((e && e.message) || e) }));
 }
-/* ---------- Agent 语言口味：界面语言 = agent 的交流与回答语言 ----------
-   文案真源在 renderer/i18n.js 的 agentLangTaste()，这里只做兜底封装；
-   所有 agent 运行（会话 / 智能节点 / 助手 / 计划子任务 / 开发节点建议·问询·开发）
-   都经 dshRunTask 的 systemPrompt 统一带上这一段。 */
+/* ---------- Agent 语言口味：界面语言 = agent 的交流与回答语言 */
 function agentLangTasteNote() {
   try {
     return typeof I18n !== "undefined" && typeof I18n.agentLangTaste === "function"
@@ -1497,19 +1467,7 @@ function agentDbGroundingNote(node, wf) {
   ].join("\n");
 }
 
-/* ── 按步切段的运行轨迹（思考 / 正文 / 工具 / 错误 各归各位）──────────────
-   一次 run 一条轨迹，挂在 S.runTrace[runKey]。runKey 与取消句柄同键：
-   节点 = node.id、会话 = agent:<id>、画布助手 = assist。
-   段模型 items: [{ k:'think'|'say'|'tool'|'err', text, step, callId }]
-     · reasoning → think 段：按「够长才收口」合并 —— 同一条流的增量原样相接，跨
-       step / 跨工具用换行；没写够阈值就保持开放继续吸碎片，写够了才在本流的工具 /
-       换 step 处收口（保留「思考 → 工具 → 思考」的交替）。同一轮里并发到达的其它流
-       （子代理 / 续跑轮）的正文 / 工具不参与本流收口，否则每来一块就断一段
-     · text      → say 段 ：收到 say-end（正文块收尾）或本流开口即封口
-     · tool      → 只挂 callId，不再往思考文本里混「🔧 工具名」
-     · error     → err 段
-   切段依据是网关新字段 turn/step 与 say-end 事件；老网关不给这些字段时统一按
-   step 0 归段，退化成「一段 think + 一段 say」的旧语义，渲染层无需分版本兼容。 */
+/* ── 按步切段的运行轨迹（思考 / 正文 / 工具 / 错误 各归各位） */
 function traceRunKey(runKey) {
   return String(runKey || "default");
 }
@@ -1536,21 +1494,13 @@ function traceReset(runKey) {
        轮头编号只认它 —— 网关的 turn 是「模型往返次数」，一次发送里调几次工具就会 +1，
        按它分轮会把同一次发送的正文与工具调用拆到不同轮里去（见 dshRunTask 起始处的落号）。 */
     round: 0,
-    /* 当前开放段所属的 `${turn}:${step}`、正在增长的思考段下标、按「流键」记的工具
-       调用计数（判「思考增量是否还是同一条流」）与可续写正文标记。
-       流键 = 网关给的会话 id（e.sid，并发子代理 / 续跑轮会各带各的），老网关没有就
-       退化成 `turn:step`。同一轮里并发流的事件会交错到达，靠它区分，避免别的流的
-       正文 / 工具把这条流的思考段切碎。 */
+    /* 当前开放段所属的 `${turn}:${step}`、正在增长的思考段下标、按「流键」记的工具 */
     _seg: "0:0",
     _thinkIdx: -1,
     _toolSeq: Object.create(null),
     _openSay: false,
     _calls: Object.create(null),
-    /* 本次「开一轮」的时刻（本次需求 · 每步 token 丢失修复）：usage 明细现在**自带
-       轮号 + 步号**（app-assist.js 的 usage 分支 → tokUsageStepNote），而每步明细挂在
-       会话对象上（st._usageSteps）；同名 runKey 被连续复用（「立即终止 + 立刻重发」等）
-       时，采集侧靠这个时刻判断「轨迹已新开一轮 → 上一轮的明细作废」，不必在 reset
-       路径上再去够会话对象（本函数拿不到 st）。 */
+    /* 本次「开一轮」的时刻（本次需求 · 每步 token 丢失修复）：usage 明细现在**自带 */
     resetAt: Date.now(),
   };
   S.runTrace[traceRunKey(runKey)] = tr;
@@ -1561,10 +1511,7 @@ function traceOf(runKey) {
   const k = traceRunKey(runKey);
   return S.runTrace[k] || traceReset(k);
 }
-/* 思考碎片阈值：模型逐步思考时每步只吐十几 / 几十个字。规则是「够长才收口」——
-   一段思考写到本阈值，遇到工具调用 / 换 step 就封口，时间线保留「思考 → 工具 →
-   思考」的交替；没写够就保持开放，让后续 step 的思考继续并进来，避免攒出成排
-   「◉ 思考 · 8 字」的小块。只为减少 DOM 段数与整表重绘，不改变文本内容。 */
+/* 思考碎片阈值：模型逐步思考时每步只吐十几 / 几十个字。规则是「够长才收口」—— */
 const THINK_TINY_CHARS = 64;
 /* 把思考增量并进当前段：同一条思考流的增量原样相接（reasoning-delta 是逐块增量，
    插任何字符都会把字词拆开）；跨 step / 跨工具 = 另一段思考，用换行分隔。
@@ -1635,12 +1582,7 @@ function traceCloseThink(tr) {
     } catch (_) {}
   }
 }
-/* 收口当前开放的正文段（与 traceCloseThink 对称）：清掉段上的「仍在流式增长」标记。
-   渲染层据此区分「还在逐 token 增长的尾段」与「已定稿的正文段」——定稿段一律按
-   markdown 渲染（见 app-assist.js agentLiveSegsEl），否则会话最终答复（按定义就是
-   最后一个正文段）会一直停在未渲染原文的状态，直到本轮整体重绘才变回来。
-   所有原本把 tr._openSay 置 false 的地方（say-end 收尾 / 换 turn / 换 step / 调工具 /
-   报错）都改走这里：语义不变，额外把最后那个 say 段标记为已定稿。 */
+/* 收口当前开放的正文段（与 traceCloseThink 对称）：清掉段上的「仍在流式增长」标记。 */
 function traceCloseSay(tr) {
   if (!tr) return;
   tr._openSay = false;
@@ -1648,20 +1590,7 @@ function traceCloseSay(tr) {
   const last = items && items.length ? items[items.length - 1] : null;
   if (last && last.k === "say" && last.open !== false) last.open = false;
 }
-/* ── 续跑起步前「切开」思考段：上一段收口，新一轮的思考另起一段（一段都不删）──
-   续跑轮（keepTrace）按续跑契约不 reset 轨迹：已经写出来的**正文**必须留在轨迹里，
-   归档段才能还原「前半 + 续写后半」（见 traceSegmentsOf / dshMsgSegsViewable）。
-   思考段同理必须留：它是这一轮**已经发生过**的过程记录，随消息落进
-   msg.reasoning / msg.segments 存档（需求「一轮结束后不要自动隐藏或删除思考」）。
-   旧口径在续跑起步时把 think 段整段摘掉 —— 那是**错误移除**：用户已经看到的思考
-   会从时间线上消失，而且再也归档不回来（正文留着、思考没了的怪状态）。
-   真正的病根是「新思考并进旧段」：续跑轮沿用同一 runKey、同一份轨迹，
-   traceThinkOpenItem 会把新推理并进那条仍开放的旧思考段（traceText('think') = 旧 + 新），
-   界面上看起来就是「思考框挂着上一失败轮的旧思考」。所以这里只做**切开**：
-   把当前开放的思考段收口（open=false → 渲染成一块独立的折叠块），段下标复位，
-   下一段思考自会另起一块 —— 旧思考原样可回看，新思考也不再与它混成一段。
-   判据 = opts.resumeSession（真·续跑起步）：长任务纠错轮那类 keepTrace 不带
-   resumeSession，不在这里切。 */
+/* ── 续跑起步前「切开」思考段：上一段收口，新一轮的思考另起一段（一段都不删） */
 function traceSplitThink(runKey) {
   const tr = S.runTrace && S.runTrace[traceRunKey(runKey)];
   if (!tr || !Array.isArray(tr.items) || !tr.items.length) return tr || null;
@@ -1681,21 +1610,14 @@ function tracePush(runKey, kind, txt, ev) {
   if (!kind) return null;
   const tr = traceOf(runKey);
   const e = ev || {};
-  /* 段的真实起始时刻（本次需求「时间应当在每一项」）：事件**到达**这一刻记一次，
-     与工具调用记录（app-assist.js 的 st._liveTools[].at = Date.now()）同一口径 ——
-     网关事件本身不带时间戳，这里不拿 turn/step 之类的序号去推算时刻。
-     只在**新起一段**时写：后续增量续写同一段时不覆盖，段上留的是它开头那一刻。 */
+  /* 段的真实起始时刻（本次需求「时间应当在每一项」）：事件**到达**这一刻记一次， */
   const atNow = Date.now();
   if (kind === "say-end") {
     traceCloseSay(tr);
     return null;
   }
   if (kind === "turn" || kind === "step") {
-    /* 边界事件在老网关 / session-event 透传里可能不带 turn/step 数字：
-       这里只负责封口，真正的数字由随后第一个增量事件带进来。
-       换 turn 一律收口思考段；同轮内的 step 边界不在这里收口 —— 交给增量事件
-       按「同一条流」判定（见 traceThinkEventSameStream），否则另一条并发流换 step
-       也会把这条流的思考段切碎。 */
+    /* 边界事件在老网关 / session-event 透传里可能不带 turn/step 数字： */
     if (kind === "turn") {
       tr.turn = traceNum(e.turn, tr.turn);
       traceCloseThink(tr);
@@ -1763,11 +1685,7 @@ function tracePush(runKey, kind, txt, ev) {
     return cit;
   }
   if (kind === "compact") {
-    /* 自动压缩（任务 3/8）：网关的 compaction 帧按 phase 分三拍到达，同一次压缩共用
-       一个段 —— start 起行（「正在压缩上文…」），summary 就地补统计与摘要正文，
-       end 只负责收口（带 error 时另起一条失败段）。
-       本段**不参与正文拼接**（dshMsgSegsViewable 只认 say / err），压缩失败也不写进
-       会话正文：它是过程记录，不是模型的答复。 */
+    /* 自动压缩（任务 3/8）：网关的 compaction 帧按 phase 分三拍到达，同一次压缩共用 */
     const phase = String(e.phase || "");
     const lastCompact = () => {
       for (let i = items.length - 1; i >= 0; i--) {
@@ -1866,11 +1784,7 @@ function tracePush(runKey, kind, txt, ev) {
     return it;
   }
   if (kind === "steer") {
-    /* 轮内插话（本次需求 · 用户口径「插话应当插入会话中，而不是在整个会话的前面或后面」）：
-       它是**时间线上的一项**，落在插话发生的这一刻 —— 之前的思考 / 正文就地收口（之后
-       产生的思考 / 工具 / 正文另起一段、排在它下面），于是会话读起来是
-       「…过程 → ⚡插话 → 之后的过程与答复」，而不是被挪到整段会话的开头或末尾。
-       不参与正文拼接（dshMsgSegsViewable 只认 say / err），随本轮段快照落盘。 */
+    /* 轮内插话（本次需求 · 用户口径「插话应当插入会话中，而不是在整个会话的前面或后面」）： */
     const msg = String(txt || "").trim();
     if (!msg) return null;
     traceCloseThink(tr);
@@ -1883,12 +1797,7 @@ function tracePush(runKey, kind, txt, ev) {
   const body = String(txt || "");
   if (!body) return null;
   if (kind === "think") {
-    /* 只并进「当前仍开放」的思考段（下标由 traceThinkCloseIfBig 维护）：段一收口，
-       下一段思考就另起一块 —— 于是「思考 → 工具 → 思考」的交替得以保留，而没写够
-       阈值的小段会一直开放、把后续 step 的碎片吸进来，不会散成几十个小块。
-       并发流（子代理 / 续跑轮）交错到达时也并进同一段：老网关不给会话 id 就分不清
-       哪条流，宁可并在一起，也绝不能每来一个碎片就断一段 —— 那正是「思考被拆成几个
-       字」的成因。段上记着自己的 turn/step/sid 与工具计数，供收口 / 分隔判定。 */
+    /* 只并进「当前仍开放」的思考段（下标由 traceThinkCloseIfBig 维护）：段一收口， */
     const sid = e.sid != null ? String(e.sid) : "";
     let it = traceThinkOpenItem(tr);
     /* 同一条流换 step = 另一段推理：已经写够的收口，让它与后续工具 / 思考交替；
@@ -1896,10 +1805,7 @@ function tracePush(runKey, kind, txt, ev) {
     if (it && it.step !== step && (it.sid || "") === sid && traceThinkCloseIfBig(tr))
       it = null;
     if (it) {
-      /* 同一条思考流的增量：还在同一 turn+step、且自上次追加以来这条流没发生过工具
-         调用。这种必须原样相接 —— reasoning-delta 是逐块增量，插空格会把「字与词」
-         拆开（正是「字符间被插入空格」的成因）；跨 step / 跨工具才是另一段思考，
-         换行分隔。 */
+      /* 同一条思考流的增量：还在同一 turn+step、且自上次追加以来这条流没发生过工具 */
       const seq = traceToolSeq(tr, traceStreamKey(e, turn, step));
       const sameStream =
         it.step === step &&
@@ -1952,10 +1858,7 @@ function traceText(runKey, kind) {
     .map((it) => it.text)
     .join("\n\n");
 }
-/* ── 消费侧统一口径：节点输出区 / 会话正文 / 助手侧栏都从这里取分段文本 ──
-   正文（say）按段显示、段间保留空行；错误段以「⚠ 」段落附在尾部，与旧的
-   _pendingAnswer 追加口径一致（stripStreamErrors 仍能整行剥掉）。
-   没有轨迹时（非 dsh 运行 / 异常路径）回退到调用方给的旧缓冲，显示不退化。 */
+/* ── 消费侧统一口径：节点输出区 / 会话正文 / 助手侧栏都从这里取分段文本 */
 function traceSayDisplay(runKey, fallback) {
   const body = traceText(runKey, "say");
   const errs = traceText(runKey, "err")
@@ -1979,11 +1882,7 @@ function stripToolLines(t) {
     .filter((l) => !/^\s*🔧/.test(l))
     .join("\n");
 }
-/* 分段快照：think / say / err 带正文，tool 只留 callId 与 step（工具明细在 m.tools），
-   每段另带这一轮的会话轮号 round（本次需求，见 traceSegmentsOf 内的注释）。
-   随助手消息存档，重绘后仍能按同一步序还原「思考 · 正文 · 工具」的交替。
-   只有 say / err 过限长闸；think 整段照收 —— 需求「一轮结束后不要自动隐藏或删除
-   思考」，裁剪 / 丢弃思考段就是思考从会话里消失。 */
+/* 分段快照：think / say / err 带正文，tool 只留 callId 与 step（工具明细在 m.tools）， */
 const TRACE_SEG_MAX_CHARS = 60000;
 function traceSegmentsOf(runKey) {
   const tr = S.runTrace && S.runTrace[traceRunKey(runKey)];
@@ -2063,13 +1962,7 @@ function attachTraceSegments(msg, runKey) {
   if (typeof agentSegsForDisk === "function") segs = agentSegsForDisk(segs);
   if (!segs || segs.length < 2) return msg;
   msg.segments = segs;
-  /* 正文对不上（say 段被单段上限截过 / 老数据裁过）时的旧口径是**整份 delete msg.segments**
-     —— 那等于把这一轮的时间线（含全部思考段）一起丢掉：思考不再随消息存档，重绘后会话里
-     就只剩正文，用户看到的正是「思考内容被移除了」。
-     新口径分两种，绝不整份丢：
-       · 段里还有思考 → 留着，只标 _segNoBody（渲染层据此不拿段重建正文，见 app-assist 的
-         dshMsgSegsViewable / dshMsgBlock：正文走 m.content，思考照旧按段渲染）；
-       · 段里没有思考（只有对不上的 say / err）→ 段本身没信息量，仍按旧口径丢掉。 */
+  /* 正文对不上（say 段被单段上限截过 / 老数据裁过）时的旧口径是**整份 delete msg.segments** */
   if (typeof dshMsgSegsViewable === "function" && !dshMsgSegsViewable(msg)) {
     const hasThink = segs.some((s) => s && s.k === "think" && String(s.text || "").trim());
     if (!hasThink) delete msg.segments;
@@ -2115,10 +2008,7 @@ function traceFeedEvent(runKey, type, d) {
   }
 }
 
-/* developer/message 里的「工具增删」摘要：抽不出工具增删就返回 null（整行不显示）。
-   块形状见 @deepseek-ai/dsh-llm/types 的 ToolAdditionBlock / ToolRemovalBlock
-   （type: 'tool-addition' | 'tool-removal' + toolName），上游文案见 dsh-client-ui-chat
-   的 message.toolAdded / message.toolRemoved / message.toolsAdded / message.toolsChanged。 */
+/* developer/message 里的「工具增删」摘要：抽不出工具增删就返回 null（整行不显示）。 */
 function traceContextNoteOf(data) {
   const msg = data && (data.message || data);
   const blocks = Array.isArray(msg && msg.content) ? msg.content : [];
@@ -2140,42 +2030,7 @@ function traceContextNoteOf(data) {
 }
 
 /* 运行一次 agent 任务；返回最终文本。onEvent(type, data) 观察流式事件。 */
-/* ---------- 出错自动重发（宿主侧最外层重试 · 需求「429 不要跳过下一个任务」） ----------
- * 网关一次 error = 整轮失败。旧行为：会话落一条「（错误：…）」就完事，计划执行器
- * 把这一项记为 failed 并**直接接着跑下一项** —— 用户看到的是「429 一响，任务全跳过」。
- * 现在在最外面补一道闸：一次运行失败 → 等一会儿 → **原样重发这一轮**（同 input、同 runKey、
- * 同轨迹口径；重发那一轮开头 traceReset 会把上一轮的部分正文与 ⚠ 错误行一起清掉），
- * 最多 DSH_RETRY_MAX 次。等待窗口里这一轮仍算「在跑」：计划不会往下走、用户新消息
- * 照旧进发送队列、左下角运行队列仍然挂着这条会话 —— 正是「不跳过，等一会儿重发」。
- * 绝不重发的两种情形：
- *   · 用户主动终止（错误文案是取消类 / 节点 _aborted / 等待中被 ■ 打断）；
- *   · 重发也不可能变好的配置类错误（没配 API Key、任务内容为空、工作范围受限）。
- * 引擎内部另有一层 @deepseek-ai/dsh-llm-retry（按服务商 retryPolicy，见 cordis.yml），
- * 那一层管单次模型请求；本层管「整轮消息」，两者互不替代。
- * ---------- 优先续跑（重发闸的新默认 · 「原样重发」退为兜底） ----------
- * 整轮重发的代价是前功尽弃：模型上下文从零重建，已经写出来的几千字白烧一遍 token。
- * 现在重发前先试着接着写：
- *   · dshRunOnce 捕获网关报回的本轮 dsh 会话 id（session 帧，以及 done / error 上的
- *     data.sessionId），连同这一轮的配置指纹 sig 存进 S._runSession[runKey]，
- *     本轮成功结束后清掉该键；
- *   · 失败要重发时：会话在、指纹没变 → 下一 attempt 发
- *     dshResumeDirective 的「从中断处接着写」指令 + resumeSession，运行时沿用原上下文
- *     （见 dsh/DESIGN.md 断点续跑契约），不再重发任务原文；已累计的正文以 seedText
- *     带进 dshRunOnce，所以返回给调用方的仍是整轮完整正文；keepTrace 让失败轮的
- *     轨迹不被抹掉，归档段仍能还原「前半 + 续写后半」；
- *   · 续不上（没抓到会话 / 指纹变了）就退回上面的整轮重发；
- *   · 「一个字都还没写出来」**不算**续不上（本次修复）：模型常常先发思考 / 工具调用、
- *     正文一个字没落就在流里报错（典型现场 `DeepSeek Messages stream: tool input is
- *     invalid JSON`），此时会话里已经有这一轮的用户任务、以及此前跑完的工具结果 ——
- *     整轮重发等于把中断前的全部内容（工具调用与其结果、上下文）丢掉重跑一遍，正是
- *     用户报的「整轮会话完全重跑」。会话真没落盘时网关会回 RESUME_UNAVAILABLE，
- *     宿主立刻退回整轮重发，不需要宿主侧先猜；
- *   · 网关点名 RESUME_UNAVAILABLE（会话不可续跑：盘上无日志、或运行时经 session/resume
- *     握手也恢复不了 —— 宿主只认这个前缀，见 dshResumeUnavailable）时立刻用原始 input
- *     整轮重发；老网关没有握手桥、原样透传运行时 id collision（见 dshResumeCollision）
- *     时同样整轮重发，且这一次不计入 DSH_RETRY_MAX 预算 —— 它只是续不上，不是又
- *     失败了一次。（续跑三态：同进程复用 / 跨进程盘上恢复 / 整轮重发兜底，见
- *     dsh/DESIGN.md「断点续跑契约」。） */
+/* ---------- 出错自动重发（宿主侧最外层重试 · 需求「429 不要跳过下一个任务」） */
 const DSH_RETRY_FIRST_DELAY_MS = 30000; /* 需求指定：首次错误（如 429）等 30 秒后重新发送 */
 const DSH_RETRY_AGAIN_DELAY_MS = 60000; /* 需求指定：第二次起每次等 1 分钟再重新发送 */
 /* 重发前的等待窗口随重试次数递增：第 1 次错等 30 秒（给限流 / 瞬时故障缓一缓），
@@ -2186,15 +2041,7 @@ function dshRetryDelayMs(tryIndex) {
 const DSH_RETRY_MAX = 5; /* 上限：持续限流也不能无限占着这一轮 */
 const DSH_RESUME_UNAVAILABLE = /^RESUME_UNAVAILABLE\b/; /* 网关固定的「不可续跑」标记 */
 
-/* 续跑点名的会话「盘上有日志但接不上」（运行时侧 id collision）：dsh-session-persistence
-   在会话/created 时发现盘上旧日志与实时会话的前缀对不上，会硬抛这几句。接入 session/resume
-   桥（plugins/session-resume-server.mjs）后，续跑轮会先握手让运行时从盘上恢复（跨进程真续），
-   同进程命中更是零开销 —— collision 只剩兜底路径才出现：老网关没有握手桥而回落 create
-   语义（新 runtime 以「新会话 + 只有续跑指令的 seed」去碰盘上旧日志 → 冲突报错），或
-   恢复被拒后仍落到 create 路径；即「文件在盘 ≠ 续得上」的最终形态。
-   这类报文对宿主与 RESUME_UNAVAILABLE 同义：续不上 → 立即用原始 input 整轮重发，
-   绝不拿同一个 dead id 连撞 5 次重发预算（用户只看到莫名 id collision 报错）。
-   （三态与握手细节见 dsh/DESIGN.md「断点续跑契约」。） */
+/* 续跑点名的会话「盘上有日志但接不上」（运行时侧 id collision）：dsh-session-persistence */
 const DSH_RESUME_COLLISION = /\(id collision\)|persisted log on disk|does not match this live session|persisted at a different cwd|bound to a different live session/;
 
 /* 报文是否属「运行时续不上」的 id collision 家族（网关新版本会先转译成
@@ -2203,19 +2050,7 @@ function dshResumeCollision(msg) {
   return DSH_RESUME_COLLISION.test(String(msg || ""));
 }
 
-/* 本轮配置指纹：原七项（workspace|model|provider|preset|effort|pure|maxTokens）
-   + 网关 runtimeKey 的同源成分（见 dsh/gateway/gateway.mjs getRuntime →
-   runtimeKey / provHash：apiKey secret、baseUrl、webSearchKey 前缀 ws:、persona
-   hp:、工具集 tl:、envPatch 服务商密钥表、officialModels 官方可吃图模型清单）的稳定哈希。缺失字段一律按空串计
-   （调用点只传它拿得到的值，如分节快照口径只传配置七项也合法）。
-   指纹变了 = 这一次运行与那条会话不是同一套配置跑出来的，续跑会把别的配置的上下文
-   灌进本轮，只能整轮重发。
-   为什么必须带 runtimeKey 同源成分：网关的 runtime key 由上述全部成分拼成，任一
-   成分漂移（密钥 / 端点 / 联网搜索 Key / 人设 / 工具集 / 服务商密钥表 / 官方模型清单）都会让网关
-   另起一台新 runtime；此时若宿主侧签名还判「一致」、点名续跑那条旧会话，即使
-   session/resume 握手能把旧日志从盘上恢复为 live，恢复出来的也是**旧配置的上下文**，
-   与本轮不符 —— 等价于「假装续上，实则换配置冷起」（老网关/老运行时无握手桥时则
-   直接撞 id collision）。把这些成分纳入签名后，漂移即判整轮重发，从根上杜绝该场景。 */
+/* 本轮配置指纹：原七项（workspace|model|provider|preset|effort|pure|maxTokens） */
 function dshRunSigOf(p) {
   return dbHash(
     [
@@ -2250,12 +2085,7 @@ function dshRunSigOf(p) {
   );
 }
 
-/* 上一轮的服务端工具账本（msg.webTools 里 kind === "server-tool-calls" 的原样 data）：
-   「阅读链接」的 call 带 signature —— 下一轮必须原样回传，否则那次抓取的正文会被上游
-   静默丢掉且不报错（探针文档 §5 的 G1/G2 对照：带 signature 331 字符逐字命中，删掉只剩
-   61 字的「我无法逐字引用」）。这里只做「取最近若干条 / 条数与字节双重封顶」，
-   **一个字段都不改写**（不裁 signature、不扁平化、不排序）。
-   三重上限的理由：signature 一条约 1904 字符，整份历史带上会白白撑爆每轮请求。 */
+/* 上一轮的服务端工具账本（msg.webTools 里 kind === "server-tool-calls" 的原样 data）： */
 function dshWebToolReplayOf(st, opts) {
   const o = opts || {};
   const maxMsgs = Number(o.maxMsgs) || 8;
@@ -2301,31 +2131,19 @@ function dshLeanToolsOn() {
   return !!(S.config && S.config.dsh && S.config.dsh.leanToolPayload);
 }
 
-/* 「扩展能力管理 → 开发调试」总开关（默认关）。开了它，每一轮都带 devDebug=1 →
-   网关注册 mtnode_dev（自己起一只隔离调试实例 + CDP 驱动 + reload/restart 复验）。
-   与 appDebug（mtnode_gui，只给应用开发会话）是两件事：那个点用户正在用的窗口，
-   这个只碰 agent 自己 spawn 的那只，数据目录还有主进程侧的硬校验。 */
+/* 「扩展能力管理 → 开发调试」总开关（默认关）。开了它，每一轮都带 devDebug=1 → */
 function dshDevToolsOn() {
   return !!(S.config && S.config.dsh && S.config.dsh.devTools);
 }
 
-/* lean / noCanvas 两个整档闸各自裁掉的名字（与 dsh/gateway/canvas-plugin.mjs 里的
-   LEAN_DROP_WHEN_LEAN / CANVAS_FREE_DROP 同值 —— 那边是真源，改那边记得改这里）。
-   宿主侧列这份只为「别把已经被整档闸裁掉的名字再重复写进 hideTools 名单」：重复不致错
-   （注册口取并集），但会让网关那句「本轮不注册的工具」与「精简工具负载」说两遍。 */
+/* lean / noCanvas 两个整档闸各自裁掉的名字（与 dsh/gateway/canvas-plugin.mjs 里的 */
 const DSH_TOOLS_DROPPED_BY_LEAN = ["mtnode_app", "mtnode_vision"];
 const DSH_TOOLS_DROPPED_BY_NO_CANVAS = [
   "mtnode_canvas_get",
   "mtnode_canvas_edit",
   "mtnode_app",
 ];
-/* 开发绑定会话（Gate A）画布三件套全裁：mtnode_canvas_get 的整张快照、mtnode_app 的画布
-   目录、以及 mtnode_canvas_edit 的建图 schema 对它都没有信息量（改代码读的是项目根真实
-   文件）。本会话不读也不改画布 —— 不回写本节点的 note / devStatus / devFiles（见
-   app-assist.js noRead 人设与任务书），因此 mtnode_canvas_edit 留着只是每步重发约 19K
-   字符（schema 本身，约 7K token）。合计约 29K 字符/步不再重发。
-   这份名单是 DSH_TOOLS_DROPPED_BY_NO_CANVAS 的子集：dshHiddenToolsFor 的 covered 判据
-   会把 noCanvas 整档已裁的名字剔掉，两档同时成立时不会重复下发。 */
+/* 开发绑定会话（Gate A）画布三件套全裁：mtnode_canvas_get 的整张快照、mtnode_app 的画布 */
 const DSH_TOOLS_DROPPED_BY_NO_READ = [
   "mtnode_canvas_get",
   "mtnode_canvas_edit",
@@ -2336,12 +2154,7 @@ const DSH_TOOLS_DROPPED_BY_NO_READ = [
    但**应用两件套仍然藏掉** —— 画布改名 / 删画布 / 装插件不属于节点该干的事。 */
 const DSH_TOOLS_DROPPED_BY_NODE_AGENT = ["mtnode_app"];
 
-/* 画布智能节点的本轮工具许可（随 run 参数下发，见 setRunToolPolicy）：
-   · canvas_read / canvas_nodes 放行 —— 读画布、建节点与连线不再逐次弹审批；
-     「动现有节点之前先问用户」由提示词纪律约束，不再靠审批卡；
-   · 控制类节点 / 节点层（含改画布名）/ 绘图 / 排版与成组 = 询问；
-   · 应用操作与删除画布 = 拒绝（mtnode_app 本轮也不注册）。
-   这是节点运行的作用域策略，不写全局预设表 —— 助手 / 会话的许可口径一个字不动。 */
+/* 画布智能节点的本轮工具许可（随 run 参数下发，见 setRunToolPolicy）： */
 const NODE_AGENT_TOOL_POLICY = {
   canvas_read: "allow",
   canvas_nodes: "allow",
@@ -2353,20 +2166,7 @@ const NODE_AGENT_TOOL_POLICY = {
   app_delete: "deny",
 };
 
-/* 按运行要隐藏的工具名（第三个闸：随 run 参数 hideTools 下发网关 → runtime key 的
-   hx: 指纹 + spawn env MTNODE_HIDE_TOOLS → 注册口不注册 / mtnode-tool-visibility 插件
-   在 agent 作用域 ctx.tools.restrict({deny}) 摘除）。判据主要来自「这一轮宿主会不会
-   直接拒绝这个调用」，另加一条纯省 token 的（第三个点）：
-   · Agent 工具许可预设里被拒到点上的类别（映射真源 app-nodes.js agentDeniedToolNames）；
-     带 o.runKey 时按**该轮**的工具许可算（「一人公司」专家自带 perm.toolAllow），
-     不带就按全局预设 —— 助手 / 老会话 / 裸节点行为一字不变；
-   · 本轮没接入任何数据库副本 → mtnode_db（未接入时宿主一律回「当前任务未接入数据库」）；
-   · 开发绑定会话（noCanvasRead）→ 画布三件套：它本就不读也不改画布，开发改的是项目根
-     里的真实文件，整张画布快照与建图 schema 对这个会话都没有信息量（也不回写任何节点）。
-   输出排序去重：同一档每轮逐字相同，runtime key 才稳定，同档会话共享一台运行时、
-   每一步前缀一致 —— 轮内改可见集是从第一个变化的 schema 起整段缓存失效，赔得更多。
-   工具族按需注册（browser_* / 素材 / 音视频）也走这条通道：这一轮原话（+ 最近几轮用户
-   消息）一句都没提到就整族点名藏掉（判据真源 app-nodes.js agentHiddenToolNames）。 */
+/* 按运行要隐藏的工具名（第三个闸：随 run 参数 hideTools 下发网关 → runtime key 的 */
 /* IM 远控精简工具档摘除名单（全在 dsh/gateway/tool-visibility.mjs 的 HIDEABLE_TOOLS 白名单里）：
    手机上点不到桌面弹窗（ask_user_question），也不需要目标/清单/子代理/后台作业编排，整批摘除可省大量 schema token。 */
 const DSH_TOOLS_DROPPED_BY_IM_SLIM = [
@@ -2415,18 +2215,11 @@ function dshHiddenToolsFor(o) {
   if (o.imSlim) for (const n of DSH_TOOLS_DROPPED_BY_IM_SLIM) names.push(n);
   if (o.chatSlim) for (const n of DSH_TOOLS_DROPPED_BY_CHAT_SLIM) names.push(n);
   if (!o.dbGrounded) names.push("mtnode_db");
-  /* 开发绑定会话（noCanvasRead）：画布三件套点名进名单（含 mtnode_canvas_edit）。走的是
-     「按名字」这条通道，而不是 MTNODE_NO_CANVAS 整档闸 —— 这一档只是不碰画布，别的画布
-     干线与大档位互不牵连。若 lean / noCanvas 已经把这些名字裁掉，
-     下面 covered 判据让它不重复出现。 */
+  /* 开发绑定会话（noCanvasRead）：画布三件套点名进名单（含 mtnode_canvas_edit）。走的是 */
   if (o.noCanvasRead) for (const n of DSH_TOOLS_DROPPED_BY_NO_READ) names.push(n);
   /* 画布智能节点：读画布 / 改画布本轮都放行，只把应用两件套点名藏掉。 */
   if (o.nodeAgent) for (const n of DSH_TOOLS_DROPPED_BY_NODE_AGENT) names.push(n);
-  /* 工具族按需注册（browser_* / 素材 / 音视频）：这一轮原话 + 最近几轮用户消息一句都没
-     提到，就整族点名藏掉（判据真源 app-nodes.js agentHiddenToolNames）。判据只在这一处算
-     （spawn 时定档、轮内不变）：o.roundText 是这一轮用户原话（dshRunTask 冻结后随 baseOpts
-     透传，续跑 / 重发轮读到的仍是同一份原文），o.roundHistory 是最近几轮用户消息。
-     判据函数缺失（老沙箱只抠单文件）按「不裁」处理。 */
+  /* 工具族按需注册（browser_* / 素材 / 音视频）：这一轮原话 + 最近几轮用户消息一句都没 */
   if (typeof agentHiddenToolNames === "function") {
     let family = [];
     try {
@@ -2480,11 +2273,7 @@ function dshResumeInstruction() {
   );
 }
 
-/* 暂停后「继续」的指令：与续跑同一口径（沿用那条 dsh 会话、绝不复述任务），
-   但明说这一轮是用户按停的，让模型知道自己上次是被打断而不是自然结束。
-   这两句都是**发给模型**的指令文本 —— 与 dshResumeDirective 同规矩保持中文，
-   不进 i18n 词表（界面语言只决定「交流口味」，另由 I18n.agentLangTaste 那段下达；
-   模型面向的指令在两种界面语言下都该是同一份，见 AGENTS.md「提示词单一真源」）。 */
+/* 暂停后「继续」的指令：与续跑同一口径（沿用那条 dsh 会话、绝不复述任务）， */
 function dshPausedResumeDirective() {
   return (
     I18n.t("【继续】上一轮回答被你手动暂停在半路，现在已经恢复运行。") +
@@ -2513,12 +2302,7 @@ function dshResumeUnavailable(msg) {
   return DSH_RESUME_UNAVAILABLE.test(String(msg || ""));
 }
 
-/* 可续跑的会话登记：这一轮登记过 session id，且它的配置指纹与刚失败的这一轮一致
-   （不是别的轮次留在表里的旧条目）。不满足返回 null → 退回整轮重发。
-   指纹口径 = dshRunSigOf 全量成分（含网关 runtimeKey 同源成分）：apiKey / baseUrl /
-   webSearchKey / persona / tools / envPatch 任一漂移都会让网关另起 runtime —— 即便
-   session/resume 握手把旧会话恢复为 live，恢复出的也是旧配置的上下文，必须在此判
-   null、整轮重发。 */
+/* 可续跑的会话登记：这一轮登记过 session id，且它的配置指纹与刚失败的这一轮一致 */
 function dshResumableSession(runKey) {
   const sess = S._runSession && S._runSession[runKey];
   if (!sess || !sess.sid) return null;
@@ -2528,14 +2312,12 @@ function dshResumableSession(runKey) {
 }
 
 /* 重发判据：取消 / 终止类与配置类不重发，其余（429 / RATE_LIMIT / 5xx / 网络 / 引擎掉线）都重发 */
+/* 403 not eligible 重发只会让用户以为程序卡住 */
 function dshRunRetryable(msg) {
   const s = String(msg || "");
   if (!s.trim()) return false;
   if (typeof isCancelishError === "function" && isCancelishError(s)) return false;
-  /* 「已手动终止」「运行长时间无响应，已自动终止」这类宿主自己收尾的报文：
-     词表里的整词（已终止 / 已请求终止）都不含它们 —— 旧判据把它们当「引擎掉线」
-     重烧 5 轮，用户明明按了停止。终止 / 中止 一律判死（只在本闸内收，
-     不去动那个被界面多处复用的显示判据 isCancelishError）。 */
+  /* 「已手动终止」「运行长时间无响应，已自动终止」这类宿主自己收尾的报文： */
   if (/终止|中止/.test(s)) return false;
   if (
     /* 范围被拒（助手「仅当前画布」/ 会话所属画布）与所属画布已删都是「重发也不会有别的
@@ -2546,12 +2328,7 @@ function dshRunRetryable(msg) {
     )
   )
     return false;
-  /* 403「not eligible」= 这家服务商 / 这个套餐没买到这个模型。实测记法：阿里云百炼
-     Token Plan 域名对**所有**模型都回 403 {"type":"AccessDenied.Unpurchased",
-     "message":"Access to model denied. Please make sure you are eligible…"}。
-     等待 5 秒 / 60 秒再原样重发是同一个模型、同一把 Key、同一份套餐 —— 结果一模一样，
-     只会白等 5 分钟、让用户以为程序卡住。判据与 renderer/app-assist.js 的
-     dshAccessDeniedText 同源；真要修得靠换模型 / 换服务商 / 开通套餐，不是重发。 */
+  /* 403「not eligible」= 这家服务商 / 这个套餐没买到这个模型。实测记法：阿里云百炼 */
   if (
     /AccessDenied|Unpurchased|not eligible|not_eligible|ineligible|(^|[^0-9])403([^0-9]|$)/i.test(
       s,
@@ -2566,19 +2343,7 @@ function dshRunKeyOf(opts) {
   return String(opts.runKey || (opts.node && opts.node.id) || "default");
 }
 
-/* ── 完成音的时基（本次需求：「全部完成」那一档整体下线）──
-   只剩**一种**声音：任何一件任务跑完就响一声（E5→A5，两音各 0.18s）。判据 =
-   运行队列前后对比：上拍还在队列里的一条运行项这一拍不见了 = 它完成了（见
-   dshRunQueueDoneCheck）。只认「正在跑」的行，且换了键但活还在的行不算完成
-   （暂停↔运行 / 会话↔并行组 / 开发块行折叠都不发声）；被用户手动停止 / 取消的也不算。
-   于是「最后一件跑完」= 队列里最后一条在飞的行消失，响的就是这同一声普通短促音 ——
-   全部完成与单件完成听感完全一致，**没有**额外的一声、没有 1.5 倍音量档、
-   也没有「队列空 + 空闲确认窗」那套判定（dshRunAllDoneCheck / _queueIdleAt /
-   _queueRanAt / dshRunBusy 一并删除）。判据里没有时长门槛：干完那一刻就响。
-   挂在 S 上的两张表：
-     _runLongAt[runKey]  = 本轮的起跑时刻（毫秒）—— 留作诊断（哪一轮还挂着）；
-     _runUserAt[runKey]  = 你在这一轮最近一次回答 / 审批的时刻（留作诊断）；
-     _doneSoundAt        = 上一次短促音的时刻（同一瞬并行收尾据此合并成一声）。 */
+/* ── 完成音的时基（本次需求：「全部完成」那一档整体下线） */
 /* 同一瞬间并行收尾（并行任务 / 批处理）合成一声：这一窗内的后续完成不再单独发声 */
 const DSH_DONE_SOUND_MERGE_MS = 500;
 function dshRunLongMark(runKey) {
@@ -2599,14 +2364,7 @@ function dshRunLongDrop(runKey) {
   if (S._runLongAt) delete S._runLongAt[runKey];
   if (S._runUserAt) delete S._runUserAt[runKey];
 }
-/* ── 任务级短促音：任何一件任务跑完就一声（本次需求，队列前后对比判定）──
-   运行队列（collectRunQueueAll）就是「全应用正在跑的活」的唯一总览：智能体会话 / 画布
-   节点 / 开发块 / 画布助手 / 后端媒体生成 / 排队项 / 批处理都在里面。上拍还在的一项这一拍
-   不见了 = 它结束了 —— 只要不是被你手动停止 / 取消（节点 _aborted / 明确取消的条目），
-   就发一声短促音。为什么走队列对比：这些类型各有各的收尾分支（app-nodes 的媒体链、
-   批处理级联、app-db 的智能运行…），逐条埋钩子必漏；队列是全应用唯一汇总处，一处覆盖全部。
-   毫秒级的函数节点 / 执行节点不发声（用户口径：这类短活会响成噪音）。
-   同一瞬间并行收尾（并行任务 / 批处理一批跑完）合并成一声：靠 DSH_DONE_SOUND_MERGE_MS。 */
+/* ── 任务级短促音：任何一件任务跑完就一声（本次需求，队列前后对比判定） */
 function dshRunQueueIsShortLived(node) {
   const k = node && node.kind;
   return k === "function" || k === "execute";
@@ -2623,11 +2381,7 @@ function dshRunItemCancelled(it) {
   } catch (_) {}
   return false;
 }
-/* 这一行的状态（面板三枚举 run / wait / paused）。**只把「正在跑」的行算作在飞**
-   （修复 · 症状「会话一开始先响一声」）：排队中与已暂停都不是在飞的任务，可它们的行键
-   会随状态换 —— 会话「已暂停」行是 paused:<id>，点「继续」后那一行消失、运行行 sess:<id>
-   才出现，旧版把「键不见了」直接当「跑完了」，于是每点一次「继续」都先响一声短促音。
-   行上没有 state（老快照 / 单测桩）按 run 处理，口径与面板的 state 三枚举同源。 */
+/* 这一行的状态（面板三枚举 run / wait / paused）。**只把「正在跑」的行算作在飞** */
 function dshRunQueueRowState(it) {
   return String((it && it.state) || "run");
 }
@@ -2657,11 +2411,7 @@ function dshRunRowStillAlive(rec, live) {
   if (nid && live.has("nodeid:" + nid)) return true;
   return false;
 }
-/* 快照：key → { node, sess, type, id, stateText, at }。node / stateText 都留着 —— 判定
-    「是不是被手动停止」要看节点上的 _aborted 与队列行上的取消文案（只留 node 会把「已取消」
-    的文案丢掉）；type / id 留着判「这一行是不是换了键但活还在」（见 dshRunRowStillAlive）。
-    at = 我们第一次看见它在队列里的时刻（只用于诊断，不参与判定 —— 用户口径是
-    「任何任务跑完都响」，没有最低时长门槛）。 */
+/* 快照：key → { node, sess, type, id, stateText, at }。node / stateText 都留着 —— 判定 */
 function dshRunQueueDoneCheck() {
   if (typeof S === "undefined" || !S) return;
   try {
@@ -2713,23 +2463,14 @@ function dshRunQueueDoneCheck() {
     const lastShort = Number(S._doneSoundAt) || 0;
     const merged = !!(lastShort && now - lastShort < DSH_DONE_SOUND_MERGE_MS);
     if (!merged) playTaskDoneSound();
-    /* 本次需求：完成时还要「弹」——系统通知 + 右下角完成卡片（非前台时才弹，判定在
-       app-notify.js 里；它自己再按 500ms 合并窗合成一条「N 项任务已完成」，所以这里
-       即使在音效合并窗内也照发，两件事互不牵连）。开关也分开：上面只看「任务完成音效」，
-       这里只看 S.config.dsh.donePopup。 */
+    /* 本次需求：完成时还要「弹」——系统通知 + 右下角完成卡片（非前台时才弹，判定在 */
     try {
       if (typeof notifyTaskDone === "function") notifyTaskDone(doneRecs);
     } catch (_) {}
   } catch (_) {}
 }
 
-/* 本轮活动流（浏览器活动右边栏）的归属会话：**渲染层会话 id**（agentSessions 的 as…）。
-   网关按它给这一轮的浏览器动作 / 命令 / 文件摘要盖章（见 dsh/gateway 的 hostSessionTagOf），
-   面板据此只显示当前会话的活动、切会话即切换。三个来源按优先级：
-     ① opts.hostSessionId（调用方点名）；
-     ② runKey = "agent:<会话id>"（会话聊天 / 计划执行 / 长任务续跑都是这个形状）；
-     ③ 画布智能任务节点绑定的会话（node.agentSessionId）。
-   助手（runKey "assist"）与未绑定节点返回空串＝不带归属，那类条目不算进任何会话的账。 */
+/* 本轮活动流（浏览器活动右边栏）的归属会话：**渲染层会话 id**（agentSessions 的 as…）。 */
 function dshHostSessionIdOf(runKey, opts) {
   const explicit = String((opts && opts.hostSessionId) || "").trim();
   if (explicit) return explicit;
@@ -2743,19 +2484,7 @@ function dshHostSessionIdOf(runKey, opts) {
   return String((node && node.agentSessionId) || "").trim();
 }
 
-/* ── 终止戳：这一轮是不是被「判死」了（重发闸唯一的判据） ──
-   写入方 = 所有终止入口共用的 dshCancelActive（app.js / app-agent.js 两份同名实现，
-   会话 ■ / 节点 ■ / 全部终止 / 运行队列行 / 提问卡「稍后·中断」/ 看门狗静默超时都走它）；
-   消费方 = 下面 dshRunTask 的重发闸。
-   为什么必须有一枚戳、不能只看报错文案：用户按停止 → 网关关掉这一轮的运行时进程 →
-   回给宿主的多半是工程报文（"Harness runtime closed" / "runtime is not running" /
-   "transport closed" / 进程退出码），一个「取消 / 终止」字样都没有 —— 旧判据把它们
-   当「引擎掉线」，于是「按了停止反而进入 5 秒 × 5 次重发」，钱照烧、界面照动。
-   记的是**单调递增代号**而不是时间戳：不依赖时钟粒度；比较口径 = 「本轮起跑之后代号
-   有没有变过」，所以「先停止、再发新消息」的下一轮不会被上一轮的停止误判死。
-   不带 runKey 的「全部终止」盖全局 '*'：连还没占上取消句柄（正在异步起 runtime）的
-   在途轮也一并判死。静默超时的自动终止同样判死 —— 30 分钟无响应再重烧 5 轮
-   （每轮上限又是 30 分钟）不叫恢复，叫拖死界面。 */
+/* ── 终止戳：这一轮是不是被「判死」了（重发闸唯一的判据） */
 function dshStopMark(runKey, opts) {
   if (typeof S === "undefined" || !S) return 0;
   S._runStop = S._runStop || {};
@@ -2783,23 +2512,7 @@ function dshStopStamped(runKey, base) {
   return dshStopSeqOf(runKey) > (Number(base) || 0);
 }
 
-/* ── 「用户主动关闭」判定（本次需求） ─────────────────────────────────────
-   现场：用户按会话里的 ■（或删掉正在跑的会话 / 全部终止）时，网关把这台运行时优雅关掉，
-   SDK 客户端随即把工程报文回给宿主：
-       dsh profile "sdk": DeepSeek Harness runtime exited
-       exit code: 0
-       stderr tail:
-       [ix-speech] speech providers=0 []
-       dsh: warning: 2 entries did not activate
-       compaction-basic (...): ValidationError: ...
-   这不是故障，是「用户自己关掉了这一轮」。旧实现把它当错误落成 err 段 / 红 toast，
-   用户看到的就是一屏 stderr。判据两条，缺一不可：
-     ① 本轮起跑之后真的盖过终止戳（dshStopMark：用户确实按了停）；
-     ② 退出码是 0（网关关进程的正常收尾）。
-   退出码非 0（被强杀 / 崩溃）照旧报错 —— 那可能是真故障，绝不能用一句
-   「用户主动关闭会话」掩盖掉。命中后的呈现统一为 USER_CLOSED_TEXT：会话里是一条
-   中性状态行 + 折叠的原始报文（见 app-assist.js 的 userClosedRowEl / 下面的
-   userClosedTrace），节点 / 助手 / 计划并行组只换文案、不弹红 toast。 */
+/* ── 「用户主动关闭」判定（本次需求） */
 const USER_CLOSED_TEXT = "用户主动关闭会话";
 const USER_CLOSED_SRC = "user-closed";
 function dshUserClosedText() {
@@ -2858,14 +2571,7 @@ function dshIsUserClosedError(e) {
   return !!(e && e.userClosed);
 }
 
-/* 续跑不可用的原因（消费方据此给 toast 措辞；返回 null = 本轮可续跑）：
-   · 'no-session' —— 本轮还没登记到网关报回的 session id（很早期就挂了 / 宿主没接入续跑）；
-   · 'sig-drift'  —— 会话在，但配置指纹变了：不是同一套配置跑出来的。指纹含网关
-      runtimeKey 同源成分（apiKey / baseUrl / webSearchKey / persona / tools /
-      envPatch），这些漂移 = 网关会另起新 runtime —— 即便握手把旧会话恢复为 live，
-      恢复出的也是旧配置的上下文，只能整轮重发（杜绝「假装续上，实则换配置冷起」）；
-   「一个字都还没写出来」不在此列（本次修复）：那时会话里已有本轮的用户任务与已跑完的
-   工具结果，正是最该保留的东西（见上方重发闸注释与 dsh/DESIGN.md 断点续跑契约）。 */
+/* 续跑不可用的原因（消费方据此给 toast 措辞；返回 null = 本轮可续跑）： */
 function dshResumeBlockReason(runKey) {
   const sess = dshResumableSession(runKey);
   if (!sess) {
@@ -2877,25 +2583,7 @@ function dshResumeBlockReason(runKey) {
   return null;
 }
 
-/* 这一次重发算「续写」还是「整轮重发」（消费方据此决定清不清失败轮的残文）：
-   · resumed=true  —— 重发点名沿用失败轮那条 dsh 会话（resumeSession），新内容接在
-     **同一条逻辑轮次**后面：已显示的部分正文 / 工具列表 / 思考槽一律保留；
-   · resumed=false —— 整轮重发（新铸会话、上文全丢）：照旧清空重画，否则同一轮
-     内容会叠两遍。
-   判据与重发闸同源：本轮已在续跑通道上（opts.resumeSession）、或该 runKey 登记过
-   可续跑的会话（配置指纹一致，见 dshResumableSession）都算续写；网关已判
-   RESUME_UNAVAILABLE（会话不可续跑：盘上无日志、或运行时握手也恢复不了）时一律
-   false，退回整轮重发。
-   指纹口径含网关 runtimeKey 同源成分：apiKey / baseUrl / webSearchKey / persona /
-   tools / envPatch 任一漂移时 dshResumableSession 已判 null → resumed=false
-   （整轮重发），绝不在配置已变时点名续跑旧会话 —— 哪怕握手能把旧会话恢复为 live，
-   恢复出的也是旧配置的上下文。
-   宿主完全没接入续跑（没有会话登记）时也恒为 false，与接入前行为一字不差。
-   与重发闸逐条同源：会话在（dshResumableSession 非 null，指纹一致）就算续写 ——
-   不再要求「已经攒到正文字数」。模型可能只发了个工具调用 / 思考就在流里报错
-   （`tool input is invalid JSON` 这类），一个字没写但会话里已有本轮任务与跑完的
-   工具结果；那次重发闸走的是真续跑，这里也必须报 resumed=true，否则消费方把同一轮
-   的正文 / 工具 / 思考全清掉，用户看到的就是「整轮完全重跑」。 */
+/* 这一次重发算「续写」还是「整轮重发」（消费方据此决定清不清失败轮的残文）： */
 function dshRetryResumed(opts, msg, runKey) {
   if (dshResumeUnavailable(msg) || dshResumeCollision(msg)) return false;
   if (opts && opts.resumeSession) return true;
@@ -2905,11 +2593,7 @@ function dshRetryResumed(opts, msg, runKey) {
   );
 }
 
-/* 重发等待窗口：先占一个「本轮仍在途」的取消句柄，用户此刻按 ■ 也能立刻打断
-   （dshCancelActive 删掉句柄 = 用户不要这一轮了 → 不再重发）。
-   句柄已被别的新一轮接管时同样不重发，绝不与新一轮抢同一个 runKey。
-   等待不是「睡满 N 秒再醒」：旧实现只在 setTimeout 到点时看一眼，用户按了停止也要
-   把剩下的秒数等完（停止最慢 5 秒才生效）。现在每 ~100ms 醒一次，句柄一没就立刻收尾。 */
+/* 重发等待窗口：先占一个「本轮仍在途」的取消句柄，用户此刻按 ■ 也能立刻打断 */
 function dshRetryWait(runKey, delayMs) {
   S._runCancels = S._runCancels || {};
   if (S._runCancels[runKey]) return Promise.resolve(false);
@@ -2939,14 +2623,7 @@ function dshRetryWait(runKey, delayMs) {
 
 /* 一次智能运行的唯一入口：失败自动等一会儿（首错 30s、第 2 次起 60s）再重发（见上），真正发请求的是 dshRunOnce。
    重发的新默认是「优先续跑」：拿得到本轮会话就发续跑指令接着写，续不上才整轮重发。 */
-/* 本轮随消息下发的图像附件（本机绝对路径数组）。真源 = **这一轮新增**的那段正文里的
-   内嵌图行（会话 / 开发节点正文框写的 `![名称](绝对路径)`，解析在共享模块
-   renderer/app-inline-img.js 的 absImgPaths 里）。
-   为什么只认这一轮：历史轮的图早就随历史落在会话上下文里（运行时每步都会带上），
-   宿主每轮再发一遍 = 同一张图反复计费；暂停续跑轮同理，那份会话里图已经在上下文里。
-   网关侧（dsh/gateway/gateway.mjs 的 attachImages）把这些路径写进附件对象库
-   （<DSH_HOME>/attachments/v1，内容寻址），再把用户消息拼成「文本块 + image 内容块」。
-   共享模块缺席（老构建 / 切片冒烟）→ 空数组，行为与改动前一字不差。 */
+/* 本轮随消息下发的图像附件（本机绝对路径数组）。真源 = **这一轮新增**的那段正文里的 */
 function dshRunImages(text) {
   const m = typeof window !== "undefined" ? window.MTInlineImg : null;
   if (!m || typeof m.absImgPaths !== "function") return [];
@@ -2956,12 +2633,7 @@ function dshRunImages(text) {
     return [];
   }
 }
-/* ── 会话 / 助手 / 节点这一轮被服务商拒了模型时，问用户要不要换一个模型重发 ──
-   「not eligible」= 这家服务商 / 这个套餐没买到这个模型（实测阿里云百炼 Token Plan 域名对
-   所有模型都回 403 AccessDenied.Unpurchased）。原样重发是同一模型、同一把 Key、同一份套餐，
-   结果一模一样 —— 所以既不白等 5×（见 dshRunRetryable），也不静默降级到别家（会话选好的
-   模型不能被程序悄悄换掉），而是弹窗请用户拍板：换 = 这一轮就用新模型重发并记住选择。
-   判据与 renderer/app-assist.js 的 dshAccessDeniedText 同源。 */
+/* ── 会话 / 助手 / 节点这一轮被服务商拒了模型时，问用户要不要换一个模型重发 */
 function dshRunAccessDenied(msg) {
   const s = String(msg || "");
   if (!s.trim()) return false;
@@ -3075,17 +2747,7 @@ async function dshRunAskSwitchModel(opts, errText) {
   return ok ? picked : null;
 }
 
-/* ── 会话最忙时画布交互优先（本次需求）· 帧预算调度器接入 ───────────────────────
- * 网关的正文 / 思考是**逐 token 的增量帧**（一次长回答数千帧）。过去每一帧都在 IPC 回调里
- * 当场派给界面（opts.onEvent → 写 textContent / 贴底滚动 / 整表重建），用户这时候正在拖节点，
- * 手上就掉帧。这里只改**调度**，一帧的处理内容一字不动：
- *   · 增量帧（text / reasoning）：到达时先把文字累进缓冲（与逐帧追加的结果完全一致），
- *     再合流到下一帧派发一次 —— 同一帧里的多帧只画一遍；
- *   · 其余帧（tool / tool-result / usage / done / error / canvas / question / …）：
- *     **先 flush 这一轮攒着的增量**再当场处理，所以派发顺序仍然等于到达顺序，
- *     done / error 看到的一定是完整正文；
- *   · 一帧的预算由 app-frame-budget.js 兜着（8ms），超了就把剩下的帧留到下一帧（让帧）。
- * 没有调度器（node 冒烟单测 / 老壳）时全部退回逐帧同步派发，行为与改动前一致。 */
+/* ── 会话最忙时画布交互优先（本次需求）· 帧预算调度器接入 */
 const DSH_EV_COALESCE_TYPES = { text: 1, reasoning: 1 };
 const dshEvDeltaBuf = new Map(); /* "runKey|type" → { text, data } 累加中的增量 */
 
@@ -3121,10 +2783,7 @@ function dshEvDispatch(opts, msg) {
 
 function dshRunTask(input, opts) {
   opts = opts || {};
-  /* 首次使用闸（renderer/app-deepseek-onboard.js）：这一轮实际要跑的路由就是
-     DeepSeek 官方（含「还没选过」的默认路由）而官方 API Key 尚未配置 →
-     先弹图文引导窗（注册 / 充值 / 拿 Key / 填进供应商），不发起任何请求、不烧 Token。
-     别家服务商（mtnode_xxx）有自己的 Key，不放这条闸。 */
+  /* 首次使用闸（renderer/app-deepseek-onboard.js）：这一轮实际要跑的路由就是 */
   if (typeof dsEnsureModelReady === "function") {
     let gateRoute = String(opts.provider || "").trim();
     if (!gateRoute && typeof dshDefaultProviderRoute === "function") {
@@ -3160,11 +2819,7 @@ function dshRunTask(input, opts) {
       );
   }
   const runKey = dshRunKeyOf(opts);
-  /* 本轮 Token 台账的「会话轮次」归属键与标题（additive，只影响轮次明细，不动合计口径）：
-     tokRoundKey 缺省 = runKey（agent:<会话id> / 节点 id / assist / default）；
-     标题优先调用方给的计划任务标题（tokTitle），否则由输入文本前 24 字回落
-     （清洗口径见 app-agent.js tokRoundTitleOf）；都没有时留空，展示层回落「未命名轮次」。
-     在这里算一次并随 baseOpts 透传，重发（续跑 / 整轮）不会换标题。 */
+  /* 本轮 Token 台账的「会话轮次」归属键与标题（additive，只影响轮次明细，不动合计口径）： */
   const tokRoundKey = String(opts.tokRoundKey || runKey || "default");
   const tokTitleInfo =
     typeof tokRoundTitleOf === "function"
@@ -3208,14 +2863,7 @@ function dshRunTask(input, opts) {
     },
   });
   const notifyRetry = (probeOpts, msg, delayMs, carriedChars, resume) => {
-    /* 通知调用方本轮重发的口径（resumed 见 dshRetryResumed）：
-       · resumed=true  → 续写：已显示的部分正文 / 工具列表保留（那是同一轮的内容）；
-                         思考槽由消费方按「本尝试」重置（思考不跨尝试累计）；
-       · resumed=false → 整轮重发：清掉上一轮残文（否则重发后内容会叠两遍）
-       carriedChars = 这一次重发还替调用方守着多少已写正文（整轮重发记 0）。
-       关键：resume 是**这一次重发到底怎么发**的裁定结果（由调用点显式给出，与
-       attempt() 收到的是同一个值），不是「按登记表猜一个」—— 猜错的那一次会让
-       消费方保留一份实际已被整轮重发顶掉的思考槽 / 残文（残留旧思考的成因）。 */
+    /* 通知调用方本轮重发的口径（resumed 见 dshRetryResumed）： */
     const willResume = resume
       ? true
       : dshRetryResumed(probeOpts, msg, runKey);
@@ -3259,12 +2907,7 @@ function dshRunTask(input, opts) {
       const msg = (err && err.message) || String(err || "");
       const node = opts.node;
       if (node && node._aborted) throw err;
-      /* 本轮已被判死（有人调了 dshCancelActive：■ 停止 / 全部终止 / 中断任务 /
-         看门狗静默超时）→ 立即收口，一次都不重发，也不走下面「不可续跑 → 整轮重发」
-         那条快速通道。需求口径：「停止模型或会话时，应当立即停止，而不是进入 5 次重试」。
-         终止时刻与本轮重叠时（如 429 之后已进入等待窗口）多半就是这条路径 ——
-         网关把运行时关掉后回来的工程报文（"Harness runtime closed" 等）不含取消字样，
-         只有这枚戳认得它。保留原始报错当收尾文案更有信息量，但它必须先是取消类文案。 */
+      /* 本轮已被判死（有人调了 dshCancelActive：■ 停止 / 全部终止 / 中断任务 / */
       if (dshStopStamped(runKey, stopBase)) {
         /* 用户按停 + 运行时干净退出（exit code: 0）= 用户主动关闭：中性收尾，
            不把 stderr 当错误甩给界面。退出码非 0 / 判不出的照旧按报错收场。 */
@@ -3301,12 +2944,7 @@ function dshRunTask(input, opts) {
         if (!go) throw new Error(I18n.t("已手动终止"));
         return attempt(null);
       }
-      /* 续跑点名的会话在本机不可续跑：立刻用原始 input 整轮重发，不消耗 5 次
-         重发预算 —— 它只是续不上，不是又失败了一次（见上方续跑闸注释）。
-         识别口径两类：网关固定的 RESUME_UNAVAILABLE 前缀（盘上无日志 / 运行时握手
-         也恢复不了），以及运行时侧 id collision 家族（老网关没有握手桥而回落 create
-         语义撞盘上旧日志、原样透传时在这里兜底；新网关会先转译成
-         RESUME_UNAVAILABLE 前缀）。 */
+      /* 续跑点名的会话在本机不可续跑：立刻用原始 input 整轮重发，不消耗 5 次 */
       if (sid && (dshResumeUnavailable(msg) || dshResumeCollision(msg))) {
         /* 立刻退回整轮重发：resume=null 显式告诉消费方「失败轮的残文 / 思考槽清掉」 */
         notifyRetry(baseOpts, msg, 0, 0, null);
@@ -3348,14 +2986,7 @@ function dshRunTask(input, opts) {
       tries++;
       const delayMs = dshRetryDelayMs(tries); /* 首错 30s，第 2 次起 60s */
       const brief = msg.length > 120 ? msg.slice(0, 120) + "…" : msg;
-      /* 优先续跑的判据：本轮登记过会话且配置指纹没变（dshResumableSession，
-         指纹含网关 runtimeKey 同源成分：apiKey / baseUrl / webSearchKey / persona /
-         tools / envPatch —— 这些漂移 = 网关另起 runtime 冷起伪续跑，必须退回整轮重发）。
-         **不看已经写出来多少正文**（本次修复）：模型先发工具调用 / 思考、正文一个字没落
-         就在流里报错（`tool input is invalid JSON` 等）时，会话里已有本轮任务与此前跑完
-         的工具结果，整轮重发会把中断前全部内容丢掉重跑。会话真没落盘时网关会回
-         RESUME_UNAVAILABLE，下面的快速通道立刻退回整轮重发（不占重发预算）。
-         resumeBlocked 区分「为什么续不上」，配置漂移时给用户明确 toast。 */
+      /* 优先续跑的判据：本轮登记过会话且配置指纹没变（dshResumableSession， */
       const sess = dshResumableSession(runKey);
       const next = sess ? { sid: sess.sid, err: msg } : null;
       const resumeBlocked = dshResumeBlockReason(runKey);
@@ -3403,22 +3034,9 @@ function dshRunTask(input, opts) {
   );
 }
 
-/* ── 本轮运行的「绑定画布」：会话所属画布，不是用户此刻看到的画布 ──
-   过去这里每轮现取 S.wf：用户在会话跑着的时候切去别的画布干活，会话的画布读写、
-   工作区、数据库接地就整轮漂到那张图上（本轮改动全落错地方）。现在归属真源只有一个：
-   会话创建时绑下的 canvasWfId（app-assist.js），按 id 解析回画布对象见 app.js
-   wfOfCanvasIdForRun（前台 → 内存袋 → 读盘，画布已删直接抛明确错，绝不漂）。
-   解析不到归属的运行才跟着用户看到的画布：裸节点运行（节点本就活在前台画布上）、
-   以及没有 canvasWfId 的老会话 —— 助手会话同样在建立那一刻绑画布（不再现取前台），
-   所以它也不随切图漂；没有 canvasWfId 的老会话在本轮就地补绑一次并落盘，
-   从下一轮起它就是稳定真源。
-    助手那一轮（runKey "assist"）的归属 = 助手栏此刻绑定的那条会话，与快照 / 提示词 /
-    输入框 / 文件面板同一个真源（app-assist.js assistBoundSession + canvasWfId）。 */
+/* ── 本轮运行的「绑定画布」：会话所属画布，不是用户此刻看到的画布 */
 async function dshResolveRunBoundWf(opts) {
-  /* 归属会话的唯一读法：runKey agent:<id> / planpar / 节点绑定会话，之外还有**助手那一轮**
-     （runKey 恒为 "assist"，agentSessionOfRun 认不出它）—— 助手栏那一轮同样是「一条会话在跑」，
-     它的所属画布只能问 assistBoundSession()，不能按 S.wf 现取。工具 / 数据库 / 工作区 /
-     画布事件路由因此与助手栏、会话视图、文件面板落在同一张图画布上。 */
+  /* 归属会话的唯一读法：runKey agent:<id> / planpar / 节点绑定会话，之外还有**助手那一轮** */
   let sess =
     typeof agentSessionOfRun === "function" ? agentSessionOfRun(opts) : null;
   if (!sess && String((opts && opts.runKey) || "") === "assist" && typeof assistBoundSession === "function")
@@ -3430,11 +3048,7 @@ async function dshResolveRunBoundWf(opts) {
     if (sess && cur && cur.id) {
       try {
         sess.canvasWfId = String(cur.id);
-        /* 补绑的同时把当时的工作目录也冻结（本次需求 · 用户已确认的严格冻结口径）：
-           老会话第一次开轮就地补绑画布，目录一并定下来；此后切画布不再变。
-           目录已经有值（手填 / 冻结过）→ 一个字不动。助手会话只补绑、**不冻结**：
-           它的目录按所属画布现算（app-assist.js assistWorkspaceInfo），落成快照就等于
-           又回到「目录冻结在某一版画布上」的老口径。 */
+        /* 补绑的同时把当时的工作目录也冻结（本次需求 · 用户已确认的严格冻结口径）： */
         if (
           !sess.assist &&
           !String(sess.workspace || "").trim() &&
@@ -3454,12 +3068,7 @@ async function dshResolveRunBoundWf(opts) {
   return await wfOfCanvasIdForRun(id);
 }
 
-/* ── 按运行的写根（runKey 作用域）──
-   某些运行自带一份「可写目录」：团队专家要就地维护「团队事实库」，而库目录常在会话工作区
-   之外（库目录由用户选定的项目文件夹根 / 画布工作区决定），写入会触发 dsh
-   沙箱升权审批。expertRunParams 把库目录 / 共享图片目录随 opts.writeRoots 下发，这里按
-   runKey 装好；审批帧里抽出的路径全部落在写根内时，宿主直接回 allowed-once，专家逐次
-   建档不再弹窗。与按运行的工具许可同口径：下一轮没带 writeRoots 即清掉该键，缺省一字不变。 */
+/* ── 按运行的写根（runKey 作用域） */
 function setRunWriteRoots(runKey, roots) {
   const k = String(runKey || "").trim();
   if (!k) return [];
@@ -3523,10 +3132,7 @@ function collectRunWritePaths(argsRaw, workspace) {
   return out;
 }
 
-/* 审批帧是否属于「本轮写根内的沙箱升权」：是则宿主直接放行（allowed-once），不弹卡片。
-   只在能确证「至少抽到一个路径、且全部路径都在写根内」时放行 —— 抽不到路径 / 任一
-   路径在写根外都照旧走人工审批。专家许可显式拒绝写文件（fs_write=deny）时也不放行。
-   callArgs = 本轮 callId → 工具入参（dshRunOnce 在 tool 帧上现采），用于拿到 file_path。 */
+/* 审批帧是否属于「本轮写根内的沙箱升权」：是则宿主直接放行（allowed-once），不弹卡片。 */
 function autoApproveRunWrite(data, runKey, workspace, callArgs) {
   const roots = runWriteRootsOf(runKey);
   if (!roots.length) return false;
@@ -3537,10 +3143,7 @@ function autoApproveRunWrite(data, runKey, workspace, callArgs) {
   if (typeof agentToolMode === "function" && agentToolMode("fs_write", runKey) === "deny")
     return false;
   const args = (data && data.callId && callArgs && callArgs[data.callId]) || "";
-  /* 优先以「这次调用自己的目标路径」（入参里的 file_path 等）作判据：升权理由
-     （justification）是模型自由文本，里面常顺带提到别的路径（读过的文件、工作区、
-     资料目录），把它和入参混成一个集合做 every 判定，会把一次完全正当的库内写入
-     否掉 —— 专家于是每次都被弹审批卡。入参拿不到路径时才退回理由文本里的路径。 */
+  /* 优先以「这次调用自己的目标路径」（入参里的 file_path 等）作判据：升权理由 */
   const argPaths = collectRunWritePaths(args, workspace);
   const paths = [
     ...new Set(
@@ -3559,16 +3162,7 @@ function autoApproveRunWrite(data, runKey, workspace, callArgs) {
   return true;
 }
 
-/* ── 沙箱拒绝一律问用户（沙箱升权审批的宿主侧）──
-   运行时在沙箱拒绝工作区外的写 / 执行后，会带一句「retry this exact … once with
-   sandbox_permissions + justification」的提示；模型照提示重试时，工具层才发起这次
-   approval/request。宿主在这里做三件事：
-     1) 认出这是「沙箱升权」而不是别的工具许可询问（判据 = reason 前缀）；
-     2) 用户在本会话里已经选过「本会话后续都放行」→ 直接回 allowed-once，不再弹卡；
-     3) 其余走交互卡片，卡片给三个出口：允许一次 / 本会话后续都放行 / 拒绝。
-   逐轮记忆而不是落盘：作用域就是这次运行（会话 = agent:<id>；节点 = 节点 id），
-   启动时清零，与「本会话」的语义一致。记忆键 = runKey + 升权目标模式，认不出模式
-   就只当普通条目（不记忆、每次都问），绝不因为「认不出」而静默放行。 */
+/* ── 沙箱拒绝一律问用户（沙箱升权审批的宿主侧） */
 function dshSandboxEscalationReason(data) {
   const reason = String((data && data.reason) || "");
   return reason.indexOf("escalate sandbox to ") === 0 ? reason : "";
@@ -3635,11 +3229,7 @@ function dshSandboxAskInfo(data) {
 /* 单次运行（一次请求 = 一轮）：组装 runParams、挂取消句柄、收流式事件 */
 function dshRunOnce(input, opts) {
   opts = opts || {};
-  /* 按运行的工具许可（app-nodes.js 的 S._runToolPolicy）：本轮 opts 带了 toolPolicy /
-     toolAllow 就装进该 runKey 的作用域，没带就清掉同键旧策略 → 缺省回退全局预设。
-     必须在这里（hideTools 名单与工具许可提示词之前）同步装好，本轮 canvas / app / vision
-     的 ensureAgentTool 与 dshHiddenToolsFor 才看得到这份策略。runKey 隔离保证群聊里
-     每位专家各跑一轮互不串味；「一人公司」专家即经 expertRunParams 传入 perm.toolAllow。 */
+  /* 按运行的工具许可（app-nodes.js 的 S._runToolPolicy）：本轮 opts 带了 toolPolicy / */
   if (typeof setRunToolPolicy === "function")
     setRunToolPolicy(
       dshRunKeyOf(opts),
@@ -3648,20 +3238,13 @@ function dshRunOnce(input, opts) {
   /* 按运行的写根（见上方 setRunWriteRoots）：本轮带了 writeRoots 就装进该 runKey，
      没带即清掉同键旧值 —— 审批自动放行只在本轮生效，不跨轮残留。 */
   setRunWriteRoots(dshRunKeyOf(opts), opts.writeRoots || null);
-  /* 终止代号基线：装配这一段是异步的（工作目录探测 / 分节快照 / 工具快照都要读盘），
-     期间用户完全可能已经按了 ■ —— 那一刻取消句柄还没登记，dshCancelActive 抓不到这一轮
-     （网关侧另有 wantCancelTag 兜「已发到网关」的早到取消，宿主这段空白只能自己判）。
-     所以到真要发请求之前用终止戳补判一次：被判死就一个 token 都不烧。 */
+  /* 终止代号基线：装配这一段是异步的（工作目录探测 / 分节快照 / 工具快照都要读盘）， */
   const stopBase = dshStopSeqOf(dshRunKeyOf(opts));
   const sup = dshSupported();
   if (!sup.ok) return Promise.reject(new Error(sup.reason));
   const d = (S.config && S.config.dsh) || {};
   const piProvs = mtnodePiProviders();
-  /* 设置 · 默认模型（全应用唯一一份默认，本次需求）：
-     · 本轮没给 model = 这条会话自己没选过 → 按设置取；设置的模型挂不上会话那家服务商时，
-       「提供商 + 模型」成对按设置拨正（绝不出现 A 家模型配 B 家路由）；
-       设置里也没选模型 → 才回落到该服务商清单第一只（旧口径）。
-     · 旧实现无条件取清单第一只 —— 设置里选的默认模型对会话完全不起作用。 */
+  /* 设置 · 默认模型（全应用唯一一份默认，本次需求）： */
   const ownProvider = String(opts.provider || "").trim();
   const dfltModel =
     typeof dshDefaultModelValue === "function" ? dshDefaultModelValue() : "";
@@ -3670,12 +3253,7 @@ function dshRunOnce(input, opts) {
       ? dshDefaultProviderRoute()
       : "";
   let provider = ownProvider || dfltProvider || "deepseek-official";
-  /* 陈旧路由自愈：mtnode_<id> 这一族只有真在 mtnodePiProviders 表里的那几条才有适配器
-     （官方 DeepSeek 卡故意不进这张表 —— 它走 llm-deepseek 的 deepseek-official 路由）。
-     老版本存下来的「自配 DeepSeek 卡 → mtnode_deepseek」这类路由发出去只会换来
-     引擎一句 no adapter registered for provider，宿主再按重发闸一轮轮重试，1 分钟起步、
-     一个 token 都不出。这里就地按服务商 id 回查：能拨正就拨正（同一张卡、同一个 Key、
-     同一个端点，不存在「换家」），并把拨正结果写回会话，别让它下一轮再犯。 */
+  /* 陈旧路由自愈：mtnode_<id> 这一族只有真在 mtnodePiProviders 表里的那几条才有适配器 */
   if (
     provider.indexOf("mtnode_") === 0 &&
     !piProvs.some((x) => "mtnode_" + x.route === provider)
@@ -3796,64 +3374,26 @@ function dshRunOnce(input, opts) {
      beginCanvasRun 与画布事件路由全用这一个对象 —— 用户中途切画布，本轮不漂。 */
   if (!boundWf) boundWf = currentVisibleWf() || S.wf;
   const nodeLock = isCanvasScopedAgentNode(opts.node);
-  /* 提示词档位（用户口径 · 三档互斥，判据由调用方给：会话侧 app-assist.js agentSessionSend）：
-     · pureOn  = 真·纯净模式（opts.pure）：**真正的无 prompt** —— 分节表整份为空，systemPrompt
-       空串；网关侧再按 pure 标记强制空预设文本，运行时 pure-prompt 插件清空 sections/contexts。
-     · trimOn  = 基线条（opts.trim：纯净关、其它模式也关）：只按本轮用户原话命中注入分节
-       （命中表真源 renderer/app-prompt-sections.js 的 promptTrimSections，与会话侧同一个函数），
-       一节都没命中 → systemPrompt 空串。这正是「纯净模式」改语义之前那份设置，现在是普通轮默认。
-     · 两者都不是 = 全量注入（「先拷问需求 / 快速热修」轮：那两段契约必须贴进 system prompt）。
-     工具侧口径（用户口径 · 本轮修正）：**纯净轮只摘 MTNode 注入的工具** —— 提示词清零之后剩下的全是
-     工具定义（实测纯净轮首步 36,341 token 里 23,739 是工具 schema，比普通轮还多 7.3K），
-     所以网关按 pure 位下发 MTNODE_PURE_TOOLS，运行时装 restrict({ deny: PURE_DROP_TOOLS })：
-     只摘 MTNode 自有工具（画布 / 数据库 / 识图子代理 / 浏览器 / 媒体 / 素材），引擎自带的读 / 写 / 命令 / 联网 / read_image 识图照常可用（真源 dsh/gateway/tool-visibility.mjs）。
-     基线条与全量档照旧全量注册（dsh/gateway/cordis.yml 里的 MTNODE_PURE 门控早已摘掉）。
-     下面 leanOn / canvasFreeOn / noReadOn 这些「pure 归零」的判据保留：纯净轮有更强的一档，
-     这几位的结论在 pure 轮里不再有实际作用（只减不加）。 */
+  /* 提示词档位（用户口径 · 三档互斥，判据由调用方给：会话侧 app-assist.js agentSessionSend）： */
   const pureOn = !!opts.pure;
   const trimOn = !pureOn && !!opts.trim;
-  /* 按运行裁剪可见工具集（下发网关 → spawn env → canvas-plugin 的 register()）：
-     · leanOn = 设置「精简工具负载」：整个不注册 mtnode_app / mtnode_vision；
-     · noCanvasOn = 用户声明「与画布无关」（opts.noCanvas）：这一轮本来就不碰画布，
-       那约 25,993 字符的画布工具定义干脆不发（每步约省 7K token），mtnode_vision 仍保留。
-       来源：会话输入区「与画布无关」chip 与助手栏同名开关（Gate B），
-       由调用方经 opts.noCanvas 传进来（app-assist.js agentSessionSend / assistSend）。
-     两者都改 runtime key 与固定前缀形状 → 一并进 runSig（见 dshRunSigOf）。 */
+  /* 按运行裁剪可见工具集（下发网关 → spawn env → canvas-plugin 的 register()）： */
   const leanOn = dshLeanToolsOn() && !pureOn;
   /* 用户声明档（与 nodeLock 区分开：nodeLock 的人设与技能索引口径本轮照旧不改） */
   const canvasFreeOn = !!opts.noCanvas && !pureOn;
-  /* 画布智能节点本轮**不再整档裁掉画布三件套**（本次需求）：组输入注入的是组内节点清单，
-     模型要能自己去读正文（canvas_read 放行）、也允许按用户要求建节点 / 连线（canvas_nodes
-     放行）；控制类 / 节点层 / 绘图 / 排版 = 询问（见 NODE_AGENT_TOOL_POLICY），应用两件套
-     仍由 hideTools 点名藏掉。整档闸只留给用户声明的「与画布无关」。 */
+  /* 画布智能节点本轮**不再整档裁掉画布三件套**（本次需求）：组输入注入的是组内节点清单， */
   const noCanvasOn = canvasFreeOn && !pureOn;
-  /* 真机调试档（mtnode_gui）：只有「属于某个应用」的会话（应用开发 / 版本合并）由调用方
-     打 opts.appDebug → 运行时才注册 GUI 工具，会话因此能开应用自己的窗口、点一遍、截图。
-     判据由宿主按会话的 appId 给（见 app-assist.js agentSessionSend），与画布两个整档标记
-     互不影响；pure 轮归零。可见集变化由 ad: 指纹与 runSig 的 appDebug 成分承载。 */
+  /* 真机调试档（mtnode_gui）：只有「属于某个应用」的会话（应用开发 / 版本合并）由调用方 */
   const appDebugOn = !!opts.appDebug && !pureOn;
   /* 开发调试档（mtnode_dev）：判据是「扩展能力管理 → 开发调试」总开关（默认关，写 config.json
      的 dsh.devTools）。开着 = 每一轮都注册调试工具，agent 因此能自己起一只隔离实例、CDP 驱动、
      改完 reload/restart 复验；关着 = 一步都不发它的工具定义。 */
   const devDebugOn = dshDevToolsOn() && !pureOn;
-  /* 读图裁剪（点名画布三件套，含 mtnode_canvas_edit）：开发绑定会话由宿主打标
-     noCanvasRead（真源 app.js createDevSessionForNode：mode === "dev" 时置位、随会话
-     落盘），经 agentSessionSend → dshRunTask 的 baseOpts 原样透到这里。它不动上面两个
-     整档标记，只往 hideTools 名单里点名 mtnode_canvas_get / mtnode_canvas_edit /
-     mtnode_app（约 29K 字符/步）—— 本会话按契约不回写本节点任何字段，改图能力整份不发。
-     可见集变化已经由 hideTools 进 runSig 的 hide: 与网关 hx: 指纹，不必另加签名成分。
-     整档闸已生效时（canvasFreeOn）这一位无需再点名：三件套本来就不注册。 */
+  /* 读图裁剪（点名画布三件套，含 mtnode_canvas_edit）：开发绑定会话由宿主打标 */
   const noReadOn = !!opts.noCanvasRead && !pureOn && !canvasFreeOn;
-  /* 技能索引档位：无读画布的那几轮（Gate A 开发绑定会话、Gate B 用户声明「与画布无关」）
-     不下发画布类技能条目 —— 条目指向的操作规范本轮执行不了，留着只是白占前缀 + 诱导模型
-     去调不存在的工具。档位名真源 = app-agent.js MTNODE_SKILL_INDEX_TRIM（这里写字面量，
-     免得测试沙箱缺这个跨文件常量）。nodeLock（画布智能节点）本轮不改（它的人设另有出处，
-     行为照旧）。 */
+  /* 技能索引档位：无读画布的那几轮（Gate A 开发绑定会话、Gate B 用户声明「与画布无关」） */
   const indexBlock = await mtnodeInternalSkillIndexBlock(
-    /* 「快速热修」轮（opts.hotfix，由调用方按 hotfixTurn / assistHotfix 下发）：
-       热修契约明说「不加载内置技能 mtnode-grill-me、不走整轮前沿拷问」，
-       索引里再挂一条需求拷问就是同一轮两份相反指令（用户实报的 agent 困惑）。
-       与无画布档可叠加 → 组合档名。 */
+    /* 「快速热修」轮（opts.hotfix，由调用方按 hotfixTurn / assistHotfix 下发）： */
     [
       noReadOn || canvasFreeOn ? "noCanvas" : "",
       !!opts.hotfix && !pureOn ? "hotfix" : "",
@@ -3902,18 +3442,9 @@ function dshRunOnce(input, opts) {
     roundText: String(opts.roundText == null ? input == null ? "" : input : opts.roundText),
     roundHistory: opts.roundHistory,
   });
-  /* 用户工具描述子（func call 单一真源，见 app-tools.js）：本轮绑定画布（= 会话所属画布）
-     上的工具节点 + 工具库中开启「随时可调用」的工具。用 boundWf 而不是 S.wf：画布看着 A、
-     工具与库接地按 B 的串台从此不可能 —— 描述子来自哪张图，tool-run 帧就只在那张图上找
-     执行目标。
-     纯净模式不再下发这些描述子（网关 handleRun 按 pure 清空 toolsJson）：工具节点属 MTNode
-     注入，纯净轮只留引擎自带的能力 —— 这是「纯净」的应有含义，不是漏发。 */
+  /* 用户工具描述子（func call 单一真源，见 app-tools.js）：本轮绑定画布（= 会话所属画布） */
   const agentTools = await agentUserToolsSnapshot(boundWf);
-  /* 分节装配要先有配置指纹（快照的准入条件），而 dshRunSigOf 先读基础七项
-     （workspace/model/provider/preset/effort/pure/maxTokens）再读网关 runtimeKey
-     同源成分 —— 先把它们全定成局部量，探针与 runParams 共用同一份取值：
-     本轮探针与续跑重发之间这些成分若漂移，网关会另起 runtime（即便握手把旧会话
-    恢复出来，也是旧配置的上下文），所以它们必须进签名（见 dshRunSigOf 注释）。 */
+  /* 分节装配要先有配置指纹（快照的准入条件），而 dshRunSigOf 先读基础七项 */
   const runModel = opts.model || d.model || "deepseek-flash";
   const runMaxTokens = (() => {
     const t = effectiveDshMaxTokens(d.maxTokens);
@@ -3924,11 +3455,7 @@ function dshRunOnce(input, opts) {
        没有角色前缀」—— 与它改语义之前（还叫纯净模式时）的产物逐字一致。 */
     if (pureOn || trimOn) return "pure";
     const p = opts.preset || d.preset || AGENT_PRESET_DEFAULT;
-    /* 画布智能节点（nodeLock）跑内部 node 档：以办事为主，画布读取与节点 / 连线按
-       本轮工具许可放行。判定 keyed 在「默认档」
-       上而不是某个档名上 —— 默认档已从 standard 换成 minimal，老画布节点存的
-       "standard" 与新默认都照常落到 node 档（行为逐字不变）；用户为节点显式
-       挑选的其它档（code / cordis / lean）不改写。 */
+    /* 画布智能节点（nodeLock）跑内部 node 档：以办事为主，画布读取与节点 / 连线按 */
     return nodeLock && (p === "standard" || p === AGENT_PRESET_DEFAULT)
       ? "node"
       : p;
@@ -3937,12 +3464,7 @@ function dshRunOnce(input, opts) {
     opts.effort,
     !!(opts.node && opts.node.kind === "proc_text"),
   );
-  /* 联网搜索（DeepSeek 服务端工具）：设置里那枚全局开关（默认开）× 本路由能不能吃这套
-     协议（判据真源 = app-agent.js 的 dshWebSearchOn / providerSupportsServerWebTools）。
-     两项都成立才下发 —— 网关据此决定请求体里声明不声明 deepseek_web_search /
-     deepseek_read_url，并把它折进 runtime key（wt: 指纹；换档 = 换 runtime）。
-     思考档不另传：网关按本轮 effort 自己判（开着思考时上游走 deep_search —— kind 由服务端
-     决定，协议里没有「强制深度搜索」的客户端参数，见 docs/deepseek-web-tools-probe.md §2.2）。 */
+  /* 联网搜索（DeepSeek 服务端工具）：设置里那枚全局开关（默认开）× 本路由能不能吃这套 */
   const runWebSearch =
     typeof dshWebSearchOn === "function" &&
     typeof providerSupportsServerWebTools === "function" &&
@@ -3957,14 +3479,7 @@ function dshRunOnce(input, opts) {
       )
     : null;
 
-  /* runtimeKey 同源成分的宿主侧取值（网关 getRuntime 的指纹输入，见 dshRunSigOf）：
-     · apiKey / baseUrl / webSearchApiKey 上面已按路由定好（本路由密钥、端点、联网搜索 Key）；
-     · persona = 本轮下发的宿主人设（主链路恒空，桌宠类独立进程由 main 直传 hostPersona）；
-     · tools = 本轮工具描述子原文（网关 normRunTools → JSON 哈希 tl: 进 runtime key，
-       工具集漂移 → 换 runtime 冷起 → 续跑点名撞 id collision，必须进签名）；
-     · envPatch = 网关注入运行时的服务商密钥表 MTNODE_KEY_i 同源投影（= mtnodeProviders
-       里每个可用服务商的 route/baseUrl/apiKey/api/models；key 表与端点模型任一漂移
-       都让网关另起 runtime）。只取网关消费的字段，不含展示用 name。 */
+  /* runtimeKey 同源成分的宿主侧取值（网关 getRuntime 的指纹输入，见 dshRunSigOf）： */
   const runPersona = String(opts.persona || "").trim();
   const runToolsJson =
     agentTools.descs && agentTools.descs.length
@@ -3982,13 +3497,7 @@ function dshRunOnce(input, opts) {
           })),
         )
       : "";
-  /* 官方可吃图模型清单（只有 deepseek-official 路由下发，非官方路由一律不传 ->
-     老网关忽略未知字段即行为不变）：网关凭它知道「本轮这条官方路由到底有哪些模型
-     能吃图」，不必自己再猜服务商侧的模型清单。真源与 app-agent.js 的
-      visionModelsForProvider("deepseek-official") 同一判据（input 含 image = 吃图），
-     来源 = 该服务商实际配置 / 下发的官方目录 S.providerCatalog.deepseek；非吃图的
-     也照实带着并标 image:false，让网关看到完整官方清单。目录缺席（懒加载未完成）时
-     整条不下发 = 退回老路径。 */
+  /* 官方可吃图模型清单（只有 deepseek-official 路由下发，非官方路由一律不传 -> */
   const runOfficialModels = (() => {
     if (provider !== "deepseek-official") return null;
     const list =
@@ -4047,10 +3556,7 @@ function dshRunOnce(input, opts) {
     webTools: runWebSearch ? 1 : 0,
     chatBare: !!opts.chatBare,
   });
-  /* 调用方携带了中断/暂停续跑会话且同时给出预期配置指纹 resumeSessionSig：
-     先核对本轮 runSig —— 若配置（模型/服务商/档位/工具集等）已变化，自动退回完整
-     fallbackInput / fallbackSystemPrompt 走新会话，绝不拿旧配置硬续；
-     若一致且附带了 resumeInput（如新发消息只传 latest），才精简下发。 */
+  /* 调用方携带了中断/暂停续跑会话且同时给出预期配置指纹 resumeSessionSig： */
   const rawResumeSid = String(opts.resumeSession || opts.autoResumeSession || "").trim();
   const wantResumeSig = String(opts.resumeSessionSig || "").trim();
   const resumeSigOk = !wantResumeSig || wantResumeSig === runSig;
@@ -4079,15 +3585,7 @@ function dshRunOnce(input, opts) {
     opts = Object.assign({}, opts, { systemPrompt: "" });
   }
   if (pureOn || trimOn || resumeRound) invalidatePromptSections(runKey);
-  /* 基线条的命中表（真源 = app-prompt-sections.js 的 promptTrimSections，会话侧
-     agentSessionSend 用的是同一个函数）：输入 = **这一轮用户自己说的那句话**
-     （opts.userText —— 调用方在拼【系统注入 · 本轮流程指令】之前就把它交进来）。
-     一节都没命中 → 空表 → 下面出空串。
-     为什么不能拿 input / roundText 算（真机现场 · 纯闲聊也下发 2849 字符）：会话侧 input =
-     「用户(最新)：<原话>」+「【系统注入 · 本轮流程指令】…」，而那段指令文本自己就带
-     「Skill」「画布」「节点」这些字（见 app-plan.js 的 planFlowDirective）—— 拿整条 input
-     去算命中，命中表恒为真，这一档等于永远不生效。roundText 仍留给工具族按需注册
-     （那边的判据本来就该看整轮输入），分节命中只看 userText。 */
+  /* 基线条的命中表（真源 = app-prompt-sections.js 的 promptTrimSections，会话侧 */
   const pureInput =
     opts.userText == null
       ? String(opts.roundText == null ? (typeof input === "string" ? input : "") : opts.roundText)
@@ -4131,12 +3629,7 @@ function dshRunOnce(input, opts) {
     /* 语言口味放最后（节序表把它钉在末位）：紧贴上下文尾部，模型最容易照做 */
     { id: PROMPT_SECTION_IDS.lang_taste, text: agentLangTasteNote() },
   ];
-  /* 分节取舍：
-     · 纯净轮（pureOn）→ **整份空表**：真正的无 prompt（人设 / 技能索引 / 接地注记 / 许可注记 /
-       计划注记 / 语言口味一节都不发，连 persona_host 也不发）。
-     · 基线条（trimOn）→ 只留本轮原话命中的那几节（persona_host 由调用方按同一份命中表裁过，
-       原样透传，它也可能是空串 → buildSections 照旧丢空节）；一节都没命中 → 空表。
-     · 其余（全量档：拷问 / 热修轮）→ 原样全发。 */
+  /* 分节取舍： */
   const promptSections = buildSections(
     pureOn
       ? []
@@ -4174,10 +3667,7 @@ function dshRunOnce(input, opts) {
     /* 跨轮注入预留的出参（runKey + sig + 每节哈希）：老网关忽略即降级保底，
        等 dsh 线协议支持 session 常驻后据此只重注变化分节 */
     sectionCache: promptRender.sectionCache,
-    /* pure 标记必须原样下发网关：gateway 据此强制空预设文本，并给运行时进程
-       注入 MTNODE_PURE（引擎侧 pure-prompt 插件与 cordis 门控全看这个环境变量）。
-       此前 runParams 漏掉该字段 → 网关 pureFlag 恒为 false，纯净分支沦为死代码，
-       这正是「纯净模式实现有误」的根因。 */
+    /* pure 标记必须原样下发网关：gateway 据此强制空预设文本，并给运行时进程 */
     pure: pureOn,
     /* 按运行裁剪可见工具集的两个整档标记（见上方 leanOn / noCanvasOn）：网关把它们
        注入 spawn env（MTNODE_LEAN_TOOLS / MTNODE_NO_CANVAS）并写进 runtime key。
@@ -4188,18 +3678,9 @@ function dshRunOnce(input, opts) {
        + 排序）后进 runtime key 的 hx: 指纹并注入 MTNODE_HIDE_TOOLS；空名单不下发
        （= 老网关同一条路径，可见集一字不变）。 */
     hideTools: hideToolsOn.length ? hideToolsOn : undefined,
-    /* 第四个整档标记：浏览器工具（browser_*，仅会话可用）。用户已确认的口径
-       「仅会话；纯净模式与画布节点不注册」：
-         · 画布智能节点（nodeLock）= 没人看着的自动运行 → 整只不注册；
-         · 用户声明「与画布无关」的会话 → 一并按不注册处理（那个开关的意图是省 token /
-           与工程无关，不是「让浏览器自动跑」）。
-       网关把它注入 spawn env（MTNODE_NO_BROWSER）并写进 runtime key：可见集变了就
-       换一台运行时，与 lean / noCanvas 同一判据。老网关忽略未知字段 = 照旧注册。 */
+    /* 第四个整档标记：浏览器工具（browser_*，仅会话可用）。用户已确认的口径 */
     noBrowser: noBrowserOn,
-    /* 第五个整档标记：真机调试（mtnode_gui，只有「属于某个应用」的会话带这一位，
-       见上方 appDebugOn）。网关把它注入 spawn env（MTNODE_APP_DEBUG）并写进 runtime key：
-       会话因此能开应用自己的窗口、点一遍、读文字、截图；其余会话与节点不注册它。
-       老网关忽略未知字段 = 少一个工具，降级保底。 */
+    /* 第五个整档标记：真机调试（mtnode_gui，只有「属于某个应用」的会话带这一位， */
     appDebug: appDebugOn,
     /* 开发调试档（mtnode_dev）：网关把它注入 spawn env（MTNODE_DEV_DEBUG）并写进 runtime key。
        默认关（扩展能力管理里的总开关）→ 老网关忽略未知字段 = 少一个工具，降级保底。 */
@@ -4226,30 +3707,18 @@ function dshRunOnce(input, opts) {
       Array.isArray(opts.images) && opts.images.length
         ? opts.images.slice()
         : undefined,
-    /* 会话附件（PDF / Word / 文本 / 表格）：每项 {fileId, name, kind, size, purpose, host, at,
-       path}（上传失败那条只有 path，网关退化成把本机路径交给模型）。网关把 file_id 写进
-       用户消息末尾的附件标记，运行时在 fetch 层还原成服务商原生的附件部分 ——
-       标记格式与自我保护见 dsh/gateway/llm-attachments.mjs。 */
+    /* 会话附件（PDF / Word / 文本 / 表格）：每项 {fileId, name, kind, size, purpose, host, at, */
     files:
       Array.isArray(opts.files) && opts.files.length ? opts.files.slice() : undefined,
     /* 断点续跑（重发闸的「优先续跑」分支）：点名沿用上一轮那条 dsh 会话，
        运行时带着原上下文继续，而不是新铸一个空会话。网关判它在本机不可续跑时
        以 RESUME_UNAVAILABLE 报错收轮、绝不静默新铸，由 dshRunTask 退回整轮重发。 */
     resumeSession: String(opts.resumeSession || "").trim() || undefined,
-    /* 活动流（浏览器活动右边栏）的归属会话＝渲染层会话 id：网关拿它给这一轮的
-       浏览器动作 / 命令 / 文件摘要盖章，面板据此「跟随当前会话」过滤
-       （见 dsh/gateway 的 hostSessionTagOf 与 renderer/app-browser.js 的 BA.setSession）。
-       取值：调用方显式给的 opts.hostSessionId > runKey 里的会话（会话聊天 / 计划执行 /
-       长任务续跑都是 runKey = "agent:<会话id>"）> 节点绑定的会话（画布上的智能任务节点）。
-       都没有（助手 / 未绑定节点）＝不带，那类条目不算进任何会话的账上。 */
+    /* 活动流（浏览器活动右边栏）的归属会话＝渲染层会话 id：网关拿它给这一轮的 */
     hostSessionId: dshHostSessionIdOf(runKey, opts),
     chatBare: !!opts.chatBare,
   };
-  /* 本轮配置指纹：与网关报回的 session id 一起登记（见 captureRunSession），
-     重发闸据此判断「这条会话还是不是这一套配置跑出来的」；runSig 已在分节装配前
-     算出，口径 = dshRunSigOf 全量成分（含网关 runtimeKey 同源成分：apiKey / baseUrl /
-     webSearchKey / persona / tools / envPatch）—— 这些漂移即换 runtime 冷起，
-     握手恢复也只拿回旧配置的上下文，指纹变化正是退回整轮重发的判据。 */
+  /* 本轮配置指纹：与网关报回的 session id 一起登记（见 captureRunSession）， */
   S._runSig = S._runSig || {};
   S._runSig[runKey] = runSig;
   /* 可续跑会话登记表：session 帧最先到达，done / error 上的 sessionId 兜底 */
@@ -4283,21 +3752,10 @@ function dshRunOnce(input, opts) {
      其它会话（含画布助手）一起打断。 */
   runParams.cancelTag = runKey;
   S._runCancels = S._runCancels || {};
-  /* 本轮轨迹开一盏：按步切段的运行轨迹与取消句柄同键，互不串台。
-     续跑那一轮（keepTrace）例外：失败轮已经写出来的前半正文必须留在轨迹里，
-     续写接在后面，归档段才能还原「前半 + 续写后半」这条完整时间线。
-     续跑起步（opts.resumeSession 非空）额外把轨迹里的**思考**段切开（收口，不删）：
-     已经思考过的内容原样留在时间线上，新一轮的思考另起一段，不与上一段混成一块
-     （见 traceSplitThink —— 旧口径在这里整段摘掉，等于把会话里的思考内容删了）。 */
+  /* 本轮轨迹开一盏：按步切段的运行轨迹与取消句柄同键，互不串台。 */
   if (!opts.keepTrace) traceReset(runKey);
   else if (opts.resumeSession) traceSplitThink(runKey);
-  /* 会话轮号落号（本次需求 · 用户已确认口径）：第 N 轮 = 该会话里用户第几次发送，
-     由调用方（app-assist 的 agentRoundOfRun）算好随 opts.round 透传。
-     轮头编号**只认它**，不再用网关的 turn 值：turn 是模型往返次数，一次发送里调几次
-     工具就会 +1，按它分轮会把同一次发送的正文与工具调用拆到不同的轮头里
-     （用户报的「一个在第一轮、一个在全部」正是这个成因 + 段上没记轮号）。
-     keepTrace（5s×5 重发 / 续跑 / 长任务纠错轮）沿用开轮时那一个号：同一逻辑轮不换轮头；
-     keepTrace 又没带号时保留轨迹上原有的号。拿不到号（非会话运行）就留 0 = 不编号。 */
+  /* 会话轮号落号（本次需求 · 用户已确认口径）：第 N 轮 = 该会话里用户第几次发送， */
   {
     const rn = traceNum(opts.round, 0);
     if (rn > 0) traceOf(runKey).round = rn;
@@ -4339,10 +3797,7 @@ function dshRunOnce(input, opts) {
   const scopeLock = nodeLock;
   if (scopeLock) {
     S._canvasNodeAgentDepth = (S._canvasNodeAgentDepth || 0) + 1;
-    /* 只记「此刻有画布智能节点在跑」这一层（restrictOtherCanvases 用它把可见范围锁在
-       本轮绑定的那张画布上）。**不再**给这一轮挂画布硬锁：本次需求起，智能节点可以用
-       canvas_read 读画布、用 canvas_nodes 建节点 / 连线（临界类别走工具许可询问），
-       硬锁会让「读画布」这条授权兑现不了（见 NODE_AGENT_TOOL_POLICY）。 */
+    /* 只记「此刻有画布智能节点在跑」这一层（restrictOtherCanvases 用它把可见范围锁在 */
   }
   if (opts.node && boundWf) {
     S.nodeWfId = S.nodeWfId || {};
@@ -4369,22 +3824,11 @@ function dshRunOnce(input, opts) {
     /* 本轮 callId → 工具入参（tool 帧现采）：沙箱升权审批帧只带 justification，
        目标路径得从这次调用的 file_path 里取，见 autoApproveRunWrite。 */
     const runCallArgs = Object.create(null);
-    /* 看门狗：网关 / 运行时卡住（harness.run 不返回、不发 done）时保证本轮一定收尾，
-       渲染层绝不永久等待 —— 否则 assistRunning / st.running 残留 true，新消息全被丢弃，
-       AI 回复永不追加，列表最底层永远停在旧会话内容（画布助手卡死 Bug 的根因）。
-       - 终止宽限：用户点「■ 终止」后 dshCancelActive 会删掉 _runCancels 条目，
-         若网关 N 秒内不响应取消 → 兜底强制 finish；
-       - 静默超时：超过 DSH_RUN_IDLE_TIMEOUT_MS 无任何事件、且没有待处理提问/审批
-         （模型在等用户回答是合法静默）→ 自动取消并终止。 */
+    /* 看门狗：网关 / 运行时卡住（harness.run 不返回、不发 done）时保证本轮一定收尾， */
     const DSH_WATCHDOG_INTERVAL_MS = 5000;
     const DSH_CANCEL_GRACE_MS = 10000;
     const DSH_RUN_IDLE_TIMEOUT_MS = 30 * 60 * 1000;
-    /* 有未消费的提问 / 审批 / **浏览器求助卡片** / **画布确认框**时**永久等待**
-       （本次需求 · 拷问共识：所有「等用户回应」的东西一条口径）：
-       原实现给 2 小时，超时后自动取消 —— 用户正好在登录 / 看页面 / 慢慢填答案时，
-       这一刀下来就是「我明明答了，会话却自己停了」。现在只要还有东西在等用户
-       （pendingWait > 0）就不设上限：唯一能结束这一问的是用户自己（作答 / 稍后 / 中断 /
-       确认或拒绝那张框）。真正的「引擎挂了」由会话里的终止键与各卡片自己的出口兜。 */
+    /* 有未消费的提问 / 审批 / **浏览器求助卡片** / **画布确认框**时**永久等待** */
     const DSH_IX_WAIT_TIMEOUT_MS = Number.POSITIVE_INFINITY;
     let lastActivity = Date.now();
     const finish = (ok, val, keepRunSession) => {
@@ -4409,10 +3853,7 @@ function dshRunOnce(input, opts) {
       S._runCount = Math.max(0, (S._runCount || 1) - 1);
       /* 与起跑那一笔成对：这一轮不再占用「会话在跑」的那档调度窗口 */
       dshSchedNoteRun(-1);
-      /* 本轮收尾把这一轮推上来的卡片**按族收口**（见 ixEndRound）：危险动作确认卡当场
-         撤卡，提问卡 / 审批卡 / **浏览器求助卡**（本次需求：求助卡与询问卡同族）转
-         「这一轮已经结束」态留住（回答没丢，卡上给一枚键把它当新消息发出去），
-         并在会话里落一行可复核的痕迹。另一条在途会话的卡片不受影响（只按 runKey 过滤） */
+      /* 本轮收尾把这一轮推上来的卡片**按族收口**（见 ixEndRound）：危险动作确认卡当场 */
       ixEndRound(runKey);
       /* 同理撤掉这一轮挂起的宿主确认框（画布修改 / 危险操作）：本轮已经封口，
          再留着就是一张点「确认」也没人回执的死框 */
@@ -4429,11 +3870,7 @@ function dshRunOnce(input, opts) {
           (S._canvasNodeAgentDepth || 1) - 1,
         );
       }
-      /* 本轮跑完了（成功）：它登记的可续跑会话就此作废，绝不留给下一次运行 ——
-         下一次是新的任务，拿旧会话续跑会把上一轮的上下文灌进来。
-         失败收尾不清：正是失败那一轮留着的会话才是重发闸的续跑原料。
-         被用户「⏸暂停」收尾的这一轮也不清（keepRunSession）：暂停不是跑完，
-         会话留在表里，宿主点「继续」时按它点名那条 dsh 会话从中断处接下去。 */
+      /* 本轮跑完了（成功）：它登记的可续跑会话就此作废，绝不留给下一次运行 —— */
       if (ok && !keepRunSession && S._runSession) delete S._runSession[runKey];
       if (ok) resolve(val);
       else reject(val instanceof Error ? val : new Error(String(val || "")));
@@ -4447,20 +3884,14 @@ function dshRunOnce(input, opts) {
       const h = S._runCancels && S._runCancels[runKey];
       const idle = Date.now() - lastActivity;
       if (!h || (h && h._runInst !== runInst)) {
-        /* 条目被 dshCancelActive 删除 = 用户请求终止；或已被同 runKey 的新一轮覆盖。
-           兜底收尾按「句柄消失多久」起算（cancelSeenAt），不看 lastActivity：本轮被判死之后
-           网关若还在吐帧，idle 会被这些帧一路刷新，旧口径下「已请求终止」可以永远不落地
-           （停止不生效、running 一直挂着、这一轮还占着重发判定）。 */
+        /* 条目被 dshCancelActive 删除 = 用户请求终止；或已被同 runKey 的新一轮覆盖。 */
         if (!cancelSeenAt) cancelSeenAt = Date.now();
         if (Date.now() - cancelSeenAt >= DSH_CANCEL_GRACE_MS)
           finish(false, new Error(I18n.t("已手动终止")));
         return;
       }
       cancelSeenAt = 0;
-      /* 模型等待用户回答（提问 / 审批 / 求助卡 / 画布确认框）时没有任何事件，属合法静默：
-         这些一律**永久等待**（上限见 DSH_IX_WAIT_TIMEOUT_MS），只有真的一个等用户的
-         东西都没有时才按静默上限兜底，免得引擎挂死时 UI 无限卡着。
-         只数本 runKey 的：全局条数会把「别的会话正挂着提问」算进本轮静默。 */
+      /* 模型等待用户回答（提问 / 审批 / 求助卡 / 画布确认框）时没有任何事件，属合法静默： */
       const pendingIx = ((S.activeIx && S.activeIx.items) || []).filter(
         (x) => x && x.runKey === runKey,
       ).length;
@@ -4490,10 +3921,7 @@ function dshRunOnce(input, opts) {
           if (settled) return;
           /* 任何业务事件（含 canvas / db 工具回执）都刷新看门狗的活动时间戳 */
           lastActivity = Date.now();
-          /* 断点续跑的原料：网关在起真实轮之前就把本轮 dsh session id 报回来
-             （session 帧，运行时自行改铸 id 时还会再报一次），done / error 上各带
-             一份兜底 —— 拿到它，这一轮失败后才有可能接着写而不是从头再烧一遍。
-             本轮成功结束时在 finish 里清掉这个键。 */
+          /* 断点续跑的原料：网关在起真实轮之前就把本轮 dsh session id 报回来 */
           if (msg.type === "session") {
             captureRunSession(msg.data && msg.data.sessionId);
           } else if (
@@ -4504,11 +3932,7 @@ function dshRunOnce(input, opts) {
             captureRunSession(msg.data.sessionId);
           }
           if (msg.type === "canvas") {
-            /* 把这一轮的 runKey 与帧上的 sessionId 透传给宿主：确认框据此登记归属，
-               本轮结束 / 被终止时才能自动撤框（见 app-nodes.js canvasConfirm*）。
-               wf = 本轮绑定画布（= 会话「所属画布」）：画布写与应用写一律按它路由，
-               不再依赖运行栈栈顶 —— 用户切去别的画布干活时，会话的改动仍精准命中
-               它自己那张图，也绝不会顺手写进用户正开着的前台画布。 */
+            /* 把这一轮的 runKey 与帧上的 sessionId 透传给宿主：确认框据此登记归属， */
             handleCanvasEvent(msg.data || {}, {
               planMode: !!opts.planMode,
               runKey,
@@ -4541,19 +3965,13 @@ function dshRunOnce(input, opts) {
             return;
           }
           if (msg.type === "manifest") {
-            /* 项目 manifest 工具（mtnode_manifest）：宿主按「显式 root > 画布工作目录」
-               读写 <root>/manifest.json（数据层 manifest-store.js），结果经
-               dshInteract kind:'manifest' 回传。没有工作目录 / 没 init 都回错误文本
-               （工具失败但会话不中断，与 db / facts 同一口径）。见 app-manifest.js。 */
+            /* 项目 manifest 工具（mtnode_manifest）：宿主按「显式 root > 画布工作目录」 */
             if (typeof handleManifestToolEvent === "function")
               handleManifestToolEvent(msg.data || {}, opts.node, boundWf);
             return;
           }
           if (msg.type === "shot") {
-            /* 截屏标注工具（mtnode_screenshot）：先弹一只对话框（写一句话 + 可选本机图片
-               路径），用户点「开始截图…」才冻结鼠标那块屏，框选 → 标注 → 完成，回执把
-               「图（截图或他给的路径）+ 编号清单 + 他写的那句话」送回去（kind:'shot'）。
-               用户取消 = canceled，工具以正常结果收场，会话不中断。实现体在 app-shot.js。 */
+            /* 截屏标注工具（mtnode_screenshot）：先弹一只对话框（写一句话 + 可选本机图片 */
             try {
               if (window.MTNodeShot && typeof window.MTNodeShot.handleToolEvent === "function")
                 window.MTNodeShot.handleToolEvent(msg.data || {});
@@ -4568,23 +3986,13 @@ function dshRunOnce(input, opts) {
             return;
           }
           if (msg.type === "recall") {
-            /* 会话反查工具（mtnode_recall）：宿主按「本轮绑定会话 > 显式 sessionId」读自己
-               的会话存储 —— 上下文被手动压缩（_fold）、被运行时自动压缩（压缩记录里
-               kind:'auto' 那一类）、或被 AGENT_HIST_MAX_CHARS 从最早处截断之后，早期原文仍在盘上，
-               四个动作（outline / search / read / context）按索引 / 关键词 / 区间把它取回来，
-               全部只读、单次调用可重复。条数与字数上限一律由宿主夹住（见
-               app-session-recall.js 的常量），绝不把整份会话塞进回包。
-               结果经 dshInteract kind:'recall' 回传。没有绑定会话 / 读不到会话文件一律回
-               错误文本（这一次工具调用失败，会话不中断，与 db / facts / manifest 同一口径）。 */
+            /* 会话反查工具（mtnode_recall）：宿主按「本轮绑定会话 > 显式 sessionId」读自己 */
             if (typeof handleSessionRecallToolEvent === "function")
               handleSessionRecallToolEvent(msg.data || {}, { runKey: runKey, node: opts.node });
             return;
           }
           if (msg.type === "asset") {
-            /* 素材库 / 窗口截图工具（mtnode_assets）：宿主读库、读条目、拍窗口静帧，
-                结果经 dshInteract kind:'asset' 回传。许可闸在 assetToolEventReplied 里
-                按「素材库与截图」（assets_read）判：拒 = ok:false 错误文本回执，
-                会话不中断（与 db / tool-run 同一口径）。 */
+            /* 素材库 / 窗口截图工具（mtnode_assets）：宿主读库、读条目、拍窗口静帧， */
             handleAssetToolEvent(msg.data || {}, runKey);
             return;
           }
@@ -4701,10 +4109,7 @@ function dshRunOnce(input, opts) {
               }
             }
           }
-          /* 按步切段的运行轨迹：所有 run（节点 / 会话 / 助手）都在此统一采集，
-             再交给各自的 onEvent 做界面刷新。
-             用户主动关闭的那一帧错误除外：它不进轨迹（否则 err 段会把一屏 stderr
-             永久写进会话正文），也不派给界面（各自的 error 分支只认真故障）。 */
+          /* 按步切段的运行轨迹：所有 run（节点 / 会话 / 助手）都在此统一采集， */
           if (msg.type === "tool" && msg.data && msg.data.callId)
             runCallArgs[msg.data.callId] = msg.data.args || "";
           const userClosedFrame =
@@ -4714,20 +4119,13 @@ function dshRunOnce(input, opts) {
           if (!userClosedFrame) {
             try { traceFeedEvent(runKey, msg.type, msg.data || {}); } catch {}
           }
-          /* 会话桥（Paseo 手机端）：把**已经在跑的那一轮**的事件复制一份推给主进程 → SSE。
-             这里是唯一同时拿得到 runKey 与 msg 的收口点，所以归属会话（as…）在这一句里定死，
-             下游（session-bridge.js → 桥）不用再猜。没人观察时 isRemoteWatching() 为假，
-             这一次函数调用都没有额外开销（正常本机使用完全不进这条链）。 */
+          /* 会话桥（Paseo 手机端）：把**已经在跑的那一轮**的事件复制一份推给主进程 → SSE。 */
           try {
             if (window.MTNodeSession && typeof window.MTNodeSession.onRunEvent === "function")
               window.MTNodeSession.onRunEvent(runKey, msg.type, msg.data || {}, msg.reqId);
           } catch {}
           if (opts.onEvent && !userClosedFrame) {
-            /* 诊断（app-render-perf.js）：网关逐帧事件在渲染层的整段处理耗时。trace 关着时
-               是一次直通调用；开着时只有超过 50ms 才打一行 —— 会话运行期间画布卡顿到底卡在
-               哪一类帧上（text / reasoning / tool / usage）就靠这一行认。
-               调度（本次需求 · 会话最忙时画布交互优先）：正文 / 思考这两类增量帧合流到下一帧
-               派发，其余帧先 flush 再当场处理 —— 派发顺序仍等于到达顺序（见上方 helper 注释）。 */
+            /* 诊断（app-render-perf.js）：网关逐帧事件在渲染层的整段处理耗时。trace 关着时 */
             const evType = String(msg.type || "");
             const evData = msg.data || {};
             const canCoalesce =
@@ -4763,10 +4161,7 @@ function dshRunOnce(input, opts) {
                前后对比判定（任何一件任务跑完都响一声，最后一件也是它）—— 不在这条分支上，
                这里只负责收尾记账。 */
             const data = msg.data || {};
-            /* 一轮结束：把本次用量按模型并进所属会话的累计台账（并落一条逐轮明细）。
-               压缩轮走专用入账（tokAddCompactionRound）：标题固定「上下文压缩」，
-               且绝不调 tokMergeRun —— 后者会清空 owner._tokLive，压缩发生在运行中时
-               会把在途那一轮的实时台账踩掉。 */
+            /* 一轮结束：把本次用量按模型并进所属会话的累计台账（并落一条逐轮明细）。 */
             if (tokOwner && opts.tokCompaction && typeof tokAddCompactionRound === "function") {
               try {
                 tokAddCompactionRound(tokOwner, data.metrics, {
@@ -4817,10 +4212,7 @@ function dshRunOnce(input, opts) {
             } else if (seenError) {
               finish(false, new Error(String(seenError)));
             } else {
-              /* data.paused = 用户按「⏸暂停」让这一轮停在当前步（网关保证暂停轮不会有
-                 error 事件，所以绝不会被上面的重发闸当 429 类失败连重发 5 次）。
-                 暂停不是跑完：本轮文字照现状定稿，但那可续跑的会话登记要留着，
-                 宿主点「继续」时按它点名原来的 dsh 会话从中断处接下去。 */
+              /* data.paused = 用户按「⏸暂停」让这一轮停在当前步（网关保证暂停轮不会有 */
               finish(
                 true,
                 String(accText || data.finalResponse || ""),
@@ -4894,12 +4286,7 @@ function refreshLiveDshOutTools(node) {
 /* 节点智能运行的流式事件:右侧 Output + 已打开的关联智能会话同步刷新 */
 function onDshNodeEvent(node, attemptT, type, data) {
   if (!node) return;
-  /* 出错自动重发（dshRunTask 触发 retry 事件 · 需求「429 不跳过下一个任务」）：
-     清不清残文看 resumed ——
-     · resumed=true（续写）：新内容接在**同一条逻辑轮次**后面，已显示的部分正文 /
-       工具清单 / 思考槽一律保留，这里什么都不清（清了等于把已经说出去的话抹掉）；
-     · resumed=false（整轮重发）：上一失败轮的部分正文 / ⚠ 错误行 / 思考槽先清空，
-       重发那一轮从零流式，不会把失败轮内容叠两遍；节点工具清单由 dshRunOnce 自行重置 */
+  /* 出错自动重发（dshRunTask 触发 retry 事件 · 需求「429 不跳过下一个任务」）： */
   if (type === "retry") {
     if (data && data.resumed) return;
     node._pendingAnswer = "";
@@ -4984,10 +4371,7 @@ function onDshNodeEvent(node, attemptT, type, data) {
   scrollElToBottomIfStuck(list);
 }
 
-/* 内置完成音的音量：设置里「完成音效音量」滑杆的百分比（0~100，默认 35）。
-   只在 0~100 的有限数字上取值；其余（未设 / 越界 / 非数字）一律回落到默认 35。
-   0.34 = 滑杆拉满时的增益（35% 对应 0.119，与早先固定幅度 0.14 的内置音听感相当，
-   并行的低一个八度分音贡献了低频能量）。 */
+/* 内置完成音的音量：设置里「完成音效音量」滑杆的百分比（0~100，默认 35）。 */
 const DSH_DONE_SOUND_VOL_DEFAULT = 35;
 function doneSoundVolumePct() {
   const d = (typeof S !== "undefined" && S && S.config && S.config.dsh) || {};
@@ -5001,11 +4385,7 @@ function doneSoundVolumePct() {
 function doneSoundGain() {
   return (doneSoundVolumePct() / 100) * 0.34;
 }
-/* ── 完成音的音色真源 ──
-   只有**一把**音色：任务完成短促音 = 合成双音 E5 → A5（约 0.42s），
-   任何一件任务跑完响它 —— 最后一件跑完也是它，全部完成没有额外一声、没有放大档。
-   原来的第二把音色（长任务音效：三音上行 C6→E6→G6 / 随包 renderer/sounds/all-done.wav）
-   与承载它的主进程提醒音通道早已下线，这里的表就是全仓唯一的完成音音色真源。 */
+/* ── 完成音的音色真源 */
 const DONE_TONE_DING = [
   [659.25, 0, 0.18],
   [880, 0.18, 0.18],
@@ -5020,11 +4400,7 @@ function doneNoteFloor(decay, dur) {
   const v = Math.exp(-Math.max(0.5, Number(decay) || 9) * Math.max(0.02, Number(dur) || 0.16));
   return Math.max(0.00004, Math.min(0.25, v));
 }
-/* 完成音 / 提示音共用的 AudioContext：懒创建 + 每次发声前确保在跑。
-   旧版只在建好那一刻 `if (state === "suspended") resume()` 一次：Windows 上音频会话被系统
-   打断（独占设备 / 睡眠唤醒 / 切输出设备）时 context 会落到 suspended / interrupted，
-   之后再也回不到 running —— 那一拍就静音了，而且只有等下一次用户点界面（一次用户手势）
-   才可能恢复，看起来就像「后台不响、切回来才响」。这里挂 onstatechange 一直续，resume 幂等。 */
+/* 完成音 / 提示音共用的 AudioContext：懒创建 + 每次发声前确保在跑。 */
 function doneAudioCtx() {
   const AC = window.AudioContext || window.webkitAudioContext;
   if (!AC) return null;
@@ -5074,18 +4450,7 @@ function playBuiltinTones(notes, decays, tail) {
     o.stop(t0 + end + 0.02);
   });
 }
-/* ── 完成音的发声（一把音色 · 一档音量）──
-   只有一种声音：任何一件任务跑完（含最后一件）= 内置短促双音 E5→A5（合成）。
-   「全部完成」不再单独发声、也不再有 ×1.5 音量档（本次需求：两者没区别）。
-   共用完成音效开关与音量滑杆；自定义音频文件设了就用用户选的音，留空用内置音。
-   原来的「长任务音效」（全局三音上行 / 随包 all-done.wav）早已移除。
-   发声只走页面内 WebAudio / <audio>：提醒音的主进程通道（preload 的 soundAlert →
-    sound-alert.js）早已下线，主进程只剩下「判定心跳」（sound:watch → sound:tick）。
-  后台能不能按时响，取决于两件事，两件都做了：
-    ① 判定时机 —— 不能只靠渲染层定时器（后台节流会把那一拍推迟到窗口重新激活），
-       由主进程心跳驱动（见 app.js 的 syncSoundWatch / onSoundTick）；
-    ② 音频输出 —— 建好 AudioContext 后一直续跑（见 doneAudioCtx 的 onstatechange），
-       窗口重新激活时再补一次判定（那条路不会重复响）。 */
+/* ── 完成音的发声（一把音色 · 一档音量） */
 function playTaskDoneSound() {
   const d = (S.config && S.config.dsh) || {};
   if (d.doneSound === false) return;
@@ -5156,15 +4521,7 @@ function playDoneSoundFile(file) {
   }
 }
 /* ── 交互面板:dsh 提问(ask_user)/ 审批(approval)的宿主侧 UI ── */
-/* 一次 run 的来源归属 → 卡片头部那行「来自：」+ 点击跳转目标。
-   并行运行时（多个会话 / 多个节点 / 助手同时在跑）不标来源，用户根本分不清
-   是谁在等自己回答。分类口径与运行队列（collectRunQueueAll）保持一致：
-     - opts.node                     画布上的智能节点（agent_task / 智能文本 / 计划节点模式）
-     - runKey === "assist"           画布助手
-     - runKey === "agent:<id>"       智能会话；带 _devContract = 开发 / 细化绑定会话
-     - runKey === "devsuggest:<id>"  功能块的「建议」只读调研
-     - runKey === "devask:<id>"      功能块的「问询」只读回答
-   其余（如计划并行子任务）拿不到更细的归属 → label 留空，卡片不显示来源行。 */
+/* 一次 run 的来源归属 → 卡片头部那行「来自：」+ 点击跳转目标。 */
 function dshIxSrcOf(opts, runKey) {
   const key = String(runKey || "");
   const src = { type: "", label: "", id: "", wfId: "", hint: "" };
@@ -5323,13 +4680,7 @@ function ixReset() {
   ixFocusMemo = null;
   renderIxPanel();
 }
-/* ── 询问窗（#ixPanel）位置：可拖出 footer、也要能一键收回 ────────────────
-   原来这只面板钉死在 left:50% / bottom:44px，正好压在状态栏上沿：
-   拷问轮里问题一多，面板就把画布中间那一块盖住，用户想看画布只能先关掉、
-   回来又得重新找。现在头部就是拖拽手柄（拖动改 left/top，位置记 localStorage），
-   拖到窗口底部（footer / 状态栏那一条，容忍 12px 误差）=「收到 footer 里」，
-   面板自动切成一条紧凑条（只留头部计数行，点一下再展开），
-   画布因此完全露出来；双击头部 = 取消自定位置，回到默认的底部居中。 */
+/* ── 询问窗（#ixPanel）位置：可拖出 footer、也要能一键收回 */
 const IXPOS_KEY = "mtnode.ixPanel.pos";
 const IXPOS_DOCK_PX = 12;
 function ixPosLoad() {
@@ -5409,17 +4760,7 @@ function ixPosResetStyle(el) {
   el.classList.remove("ix-docked");
   el.removeAttribute("title");
 }
-/* ── 新的一问到达 = 这只窗必须立刻回到用户眼前 ────────────────────────────
-   位置记忆有可能正停在「收进底栏」（只剩头部一条）或上一轮的旧坐标上：用户不点
-   一下就看不到问题，而模型正卡在这一问上干等。所以每有新卡进来：
-     ① 取消收起态（把正文放开）；
-     ② 把记住的 top 抬到「未收起的整窗完整可见」处 —— 收起态的落点本就贴着窗口底，
-        按原样套上去不只是看不见，下一轮重绘还会被 ixRestorePos 原样收回底栏；
-     ③ 本来就在屏上的窗再让头部闪两下（.ix-head.ix-attn）喊人。
-   抬高口径必须与 ixRestorePos / ixDockedAt 完全一致（未收起的整窗按 78vh 折算），
-   并多留 4px：落点刚好落在「收起判定线」上方，重绘多少次都还是展开态。
-   只在「有新卡进来」时走这条路径：用户自己拖出去 / 主动收起的摆放习惯照旧保留，
-   答题过程中的重绘（ixDrop）不打扰。 */
+/* ── 新的一问到达 = 这只窗必须立刻回到用户眼前 */
 let ixFreshCard = false; /* 本次重绘来自新卡到达 */
 let ixFreshPulse = false; /* 到达时这只窗本来就在屏上（才需要闪一下） */
 let ixAttnTimer = 0;
@@ -5551,22 +4892,7 @@ function beginIxDrag(box, head, ev) {
   document.addEventListener("mousemove", move);
   document.addEventListener("mouseup", up);
 }
-/* ── 询问卡的「多选题」（本次开发需求：应当多选却变成单选）────────────────────
-   多选在链路上只有一个真源：模型给 `multi_select: true`（工具 schema 的字段名是
-   下划线写法；服务内部叫 multiSelect，老网关经 camelCase 过来的也认）。
-   但「单选 vs 多选」此前**全押在模型记得写这个字段**上：
-     · 工具 schema 里它没有默认值（Defaults to false），描述只有一行，模型经常不写；
-     · 各会话契约 / 拷问模式提示此前也没提它（只有 mtnode-grill-me 技能里一句）；
-     · 模型若写成 camelCase `multiSelect`，dsh 的入参 schema 只收 multi_select（宽松
-       对象会静默丢掉这个未知键），一路到卡片上就只剩多选缺失。
-   结果是用户在卡片上勾第二项时第一项被取消（radio）——「应当全选，变成了单选」。
-   这里做两件事，顺序即优先级：
-     1) 归一：`multiSelect` / `multi_select` 任一为真都算多选（老网关 / 别名都认）；
-     2) 兜底：模型没写时，就看题面 / 标题 / 选项文本是否明说「可多选 / 多选 / 全选 /
-        勾选所有 / select all / multiple / choose several…」——明说可多选的题一律给
-        多选框。宁可多给一个勾选框（勾一个也照样能提交），也不要让用户想多选时勾不上。
-   判据只认这些**明确**词，不搞「答案看起来像并列」那种猜测：收尾确认卡（只留推荐项
-   与「还要改，我补充」两项、二选一）不该被误判成多选。 */
+/* ── 询问卡的「多选题」（本次开发需求：应当多选却变成单选） */
 const IX_MULTI_RE = /多选|可多选|复选|全选|勾选所有|全部勾选|都要|多答案|一到多项|多项可选|select\s+all|multi[-_ ]?select|multiple\s+(?:choice|answer|option|selection)|choose\s+(?:several|multiple|any\s+number)|pick\s+(?:several|multiple|any\s+number)|all\s+that\s+apply|any\s+number\s+of/i;
 function ixMultiOf(q) {
   q = q && typeof q === "object" ? q : {};
@@ -5578,16 +4904,7 @@ function ixMultiOf(q) {
     bits.push(o && typeof o === "object" ? o.label : o);
   return IX_MULTI_RE.test(bits.filter(Boolean).map((x) => String(x)).join(" \n "));
 }
-/* ── 求助卡的题面归一（本次需求：求助卡 = 询问模式那张卡）────────────────────
-   与询问卡同一份题面（id / question / header / detail / options[{label,description}] /
-   multiSelect），差别只在渲染时多带浏览器独有的两行（当前 URL + 页面截图）。
-   归一在**收卡这一拍**做（ixPush），后面所有消费者（渲染 / 采集答案 / 回答气泡 /
-   轮末收口）看到的就是同一份题面，绝不各算一份：
-     · 网关（新契约）已把 questions[] 归一；老网关只给 message + options；
-     · 整张卡一道题都没有 → 合成一道（题面 = 求助说明，取不到就用卡上的标题）；
-     · 整张卡一个选项都没有 → 给第一道题补一枚「我已处理，继续」——
-       等价于旧求助卡上那枚同名按钮：求助卡总得有个「没什么可选的，我处理完了」的出口。
-       手填与选项互斥（见渲染时那条规则），想写字的用户照旧直接写。 */
+/* ── 求助卡的题面归一（本次需求：求助卡 = 询问模式那张卡） */
 function ixHelpQuestionsOf(d) {
   d = d || {};
   const src = Array.isArray(d.questions) ? d.questions : [];
@@ -5631,16 +4948,7 @@ function ixHelpQuestionsOf(d) {
   if (!out.some((q) => q.options.length)) out[0].options = [{ label: I18n.t("我已处理，继续") }];
   return out;
 }
-/* ── 手机端（Paseo）会话：**不开询问卡**（本次需求 · 用户确认的口径）──────────────
-   现场：用手机 Paseo 接管一条会话时，模型一问话就在电脑上开一张询问卡 —— 而 Paseo
-   **没有关掉 MTNode 界面上那张卡的能力**，卡就一直挂着、挡在眼前（用户报的「弹窗卡住」）。
-   口径（用户确认）：认「这条会话正被手机端驱动」为判据 —— 那条通道走的就是 Paseo 桥自己
-   开的观察（`session/watch`，登记在 renderer/app-session-bridge.js 的 remoteDriven 名单里），
-   凡是被它登记过的会话，**电脑侧不再开卡**，改在会话里落一行可读痕迹（谁也不白等）。
-   手机侧本来就是纯文字：桥把题面 / 选项拼成一条可读消息发下去（paseo/acp-bridge.mjs 的
-   questionChatText），用户回一条消息就是答案，桥按题 id 对齐成 answers[] 打回
-   session/approval —— 这条链与「电脑上有没有开卡」无关，所以不开卡不会让模型收不到答案。
-   谁在作答也写进痕迹里，电脑前的人一眼看得出「这一问在手机上答」。 */
+/* ── 手机端（Paseo）会话：**不开询问卡**（本次需求 · 用户确认的口径） */
 function ixSessionOfRun(runKey) {
   const k = String(runKey || "");
   return k.slice(0, 6) === "agent:" ? k.slice(6).trim() : "";
@@ -5791,29 +5099,9 @@ function ixDropRun(runKey) {
   S.activeIx.items = items;
   renderIxPanel();
 }
-/* ── 轮次收尾时的卡片收口（本次需求 · 拷问共识）─────────────────────────────
-   症状：点浏览器求助卡上的按钮，右下角弹出「这张卡已失效（发起轮已结束）」。
-   根因：卡所属的那一轮早已收尾（网关侧 bridgePending 里那条 pending 已删），卡片却
-   还挂在屏上 —— 回执帧一到网关只能回 { ok:true, stale:true }（见 dsh/gateway/gateway.mjs
-   的 interact 分支与 diag `interact stale browser`），渲染层 ixFinalizeCard 就把它翻成
-   一条 warn toast。与 30 秒 interact 超时无关。
-   本次改版后的两族口径（用户已确认）：
-     · 询问模式那一族（提问卡 / **浏览器求助卡**）：**留住并转「这一轮已经结束」态** ——
-       卡上就地说明 + 一枚「把这句回答作为新消息发给模型」（回答本身没丢，重发即见效）；
-     · 危险动作确认卡：**当场撤卡**（一次性闸门，撤卡不丢东西），会话里落一行痕迹
-       说明「这一轮已经结束」。
-   两族的痕迹都落盘、重开可见、**不进模型上下文**，并自带「重发本轮」出口。
-   ★ 本次需求（真 bug 修复）：上面那句「点按钮只撞 stale」的根因已在网关侧修掉 ——
-   interact 的 browser 分支曾二次取 pending（那一拍它已经被删掉）而**恒回 stale**，
-   答案被就地丢掉、模型白等（实证 2026-10-08 08:30 dsh.log `interact stale browser
-   id=ea54e4fa…`）。所以这里的 stale 收口从此退回「发起轮真的已经结束」这一种情况；
-   万一再遇到「发起轮明明还在跑」，ixEndCardOnStale 会如实说明并给「终止这一轮」的出口，
-   不再一律说「这一轮已经结束」。 */
+/* ── 轮次收尾时的卡片收口（本次需求 · 拷问共识） */
 const IX_ROUND_END_SRC = "ix-round-end";
-/* 「本轮这一张卡是不是询问模式那一族」（本次需求）：提问卡与浏览器求助卡（kind:'help'）
-   同族 —— 答案落进会话、轮末转「这一轮已经结束」态留住，两处口径完全一致。
-   浏览器帧里 kind:'confirm'（危险动作确认卡）仍是单独一族：一次性闸门，
-   轮末照旧当场撤卡（本次不改它）。 */
+/* 「本轮这一张卡是不是询问模式那一族」（本次需求）：提问卡与浏览器求助卡（kind:'help'） */
 function ixIsHelpCard(it) {
   return !!(it && it.kind === "browser-help" && it.data && it.data.kind === "help");
 }
@@ -5862,12 +5150,7 @@ function ixEndRound(runKey) {
   );
   renderIxPanel();
 }
-/* 「用户主动关闭会话」状态行（本次需求）：
-   与「这一轮已经结束」同一套痕迹口径 —— 落盘、重开可见、**不进模型上下文**
-   （agentHistoryEntries 按 _src 过滤；content 为空，本来就进不去）。
-   detail = 原始工程报文（exit code / stderr tail），默认折叠，点「详情」才展开
-   （渲染在 app-assist.js 的 userClosedRowEl）。content 刻意留空：这一行不是
-   模型说的话，也不是用户说的话，渲染层按 _src 单独画。 */
+/* 「用户主动关闭会话」状态行（本次需求）： */
 function userClosedTrace(runKey, detail) {
   const k = String(runKey || "");
   const sid = k.slice(0, 6) === "agent:" ? k.slice(6).trim() : "";
@@ -5914,10 +5197,7 @@ function ixRoundEndTrace(runKey, text) {
     _src: IX_ROUND_END_SRC,
     _roundKey: k,
   });
-  /* 消息一条不裁（本次需求 · 用户口径「保留全部」，口径说明在 app-assist.js
-     「会话消息不做条数裁剪」那一段）：这里原来与开轮 / 落盘同源调用按轮裁剪的那个函数
-     （agent-assist 侧已整体删除）、模块未加载时还就地按 1920 条兜底 —— 两处都删掉，
-     免得旧上限从这里又漏回来。 */
+  /* 消息一条不裁（本次需求 · 用户口径「保留全部」，口径说明在 app-assist.js */
   /* 轮末痕迹是这一轮的产出：点名这条会话盖一次时间戳（收口走 agentTouchSession） */
   try {
     if (typeof agentTouchSession === "function") agentTouchSession(st);
@@ -6012,10 +5292,7 @@ function ixEndCardOnStale(it, answerText) {
   it.ended = true;
   it.endedAt = Date.now();
   if (answerText != null) it.endedText = String(answerText || "");
-  /* 本次需求：stale 不再一律说「这一轮已经结束」——那一句在「发起轮其实还在跑」时是假话
-     （实证：模型还在那一问上等，用户却被告知这一轮结束了）。真话分两种，出口也不同：
-       · 发起轮仍在跑 → 如实说「这一问没能送达」，并给「终止这一轮」的出口（模型正卡着）；
-       · 发起轮真的结束了 → 沿用原话术（回答没丢，可当新消息重发）。 */
+  /* 本次需求：stale 不再一律说「这一轮已经结束」——那一句在「发起轮其实还在跑」时是假话 */
   const live = !!(it.runKey && S._runCancels && S._runCancels[it.runKey]);
   it.endedLive = live;
   ixRoundEndTrace(
@@ -6026,10 +5303,7 @@ function ixEndCardOnStale(it, answerText) {
   );
   renderIxPanel();
 }
-/* 「这一轮已经结束」态的卡片（提问卡 / 审批卡专用，见 ixEndRound / ixEndCardOnStale）：
-   只留两件事 —— ① 就地说明这一轮已结束、回答送不到模型；② 一枚把这份回答当成
-   **新的一句用户消息**发出去的出口。原来的「回答 / 允许一次 / 拒绝 / 稍后 / 中断」
-   一律不下发：它们的回执注定撞 stale，留着就是「点了就报错」。 */
+/* 「这一轮已经结束」态的卡片（提问卡 / 审批卡专用，见 ixEndRound / ixEndCardOnStale）： */
 function ixRenderEndedCard(card, it) {
   card.classList.add("ix-ended");
   /* 「发起轮仍在跑」与「真的结束了」两态（本次需求，见 ixEndCardOnStale）：
@@ -6119,18 +5393,11 @@ function ixResendEndedAnswer(it) {
     toast(I18n.t("重发失败：") + ((e && e.message) || String(e)), "warn");
   }
 }
-/* 本地兜底撤卡：卡片所属那一轮的取消句柄已经不在 _runCancels 里 = 那一轮已经结束
-   （正常收尾 / 用户点终止 / 看门狗兜底），网关的 ix-drop 却没来（进程被强杀、
-   老版网关不认识撤卡帧）。这种卡点任何选项都会撞「交互已失效」，是永不消失的死卡，
-   所以在每次推送与重绘前先把孤儿卡清掉。runKey 为空的卡不做归属判定，保留。
-   返回是否删过，由调用方决定是否重绘（本函数不自己重绘，避免递归）。 */
+/* 本地兜底撤卡：卡片所属那一轮的取消句柄已经不在 _runCancels 里 = 那一轮已经结束 */
 function ixPruneOrphanCards() {
   if (!S.activeIx || !S.activeIx.items || !S.activeIx.items.length) return false;
   const live = S._runCancels || {};
-  /* 判活：取消句柄还在 = 那一轮还在跑。两种例外保留不动 ——
-       ① runKey 为空的卡不归属任何轮次（渲染层本地调用，老行为）；
-       ② `ended` 卡是**故意**留着的（提问 / 审批卡转「这一轮已经结束」态，见 ixEndRound）：
-          它的轮次本就该已经结束，按判活口径清掉就等于把用户还没发出去的回答丢了。 */
+  /* 判活：取消句柄还在 = 那一轮还在跑。两种例外保留不动 —— */
   const items = S.activeIx.items.filter((x) => !x.runKey || live[x.runKey] || x.ended);
   if (items.length === S.activeIx.items.length) return false;
   for (const x of S.activeIx.items)
@@ -6159,16 +5426,7 @@ function ixMarkFirstSend(it) {
   it._ixSent = true;
   return true;
 }
-/* ── 询问窗答案落进会话消息（本 bug 的直接修复）─────────────────────────
-   此前一次询问的回答只经 window.api.dshInteract 作为「工具结果」回到运行时：
-   同一轮内模型确实看得到，但它**从不进会话消息**（agentSessions[].messages），
-   而渲染层每一轮的用户输入都是拿 st.messages 拼出来的（app-assist.js
-   agentSessionSend 的 hist 段）。于是任务一旦中断 / 停止 / 运行时被回收，
-   再次起轮时那份上下文里就没有用户答过什么 —— 用户看到的就是「重新任务后
-   丢失我的全部回答」，模型也只能把已经确认过的问题再问一遍。
-   现在把「问题 → 所选答案」作为一条普通用户消息写进会话：它随 persistAgentSession
-   落盘，也自然参与之后的每一轮 hist 拼装（题 id 去重取最新见 ixAnswerBubbleText 的
-   answer 记录与会话历史段的构造）。 */
+/* ── 询问窗答案落进会话消息（本 bug 的直接修复） */
 function ixAnswerSessionOf(it) {
   const runKey = String((it && it.runKey) || "");
   const sid =
@@ -6180,11 +5438,7 @@ function ixAnswerSessionOf(it) {
   const st = sid && typeof agentSessionById === "function" ? agentSessionById(sid) : null;
   return st && st.id ? st : null;
 }
-/* 卡片上每道题的「题面」与用户最终给出的答案。
-   answers 与 questions 按 id 对齐；手填（custom）优先，与 ixAnswerQuestion 回传口径同源 ——
-   界面气泡、落库正文、之后补进上下文的文字三处必须字字一致，否则用户对不上账。
-   ★ 手机端（Paseo 表单）回来的答案只有 selected[]、没有 custom 键，所以这里**先看 custom、
-     再从 selected 里取** —— 少这一步会出「手机上明明答了、气泡里却写着（未作答）」。 */
+/* 卡片上每道题的「题面」与用户最终给出的答案。 */
 function ixAnswerTextOf(a) {
   if (!a) return "";
   const sel = Array.isArray(a.selected) ? a.selected.filter((x) => String(x || "").trim()) : [];
@@ -6246,22 +5500,7 @@ function ixCommitAnswerToSession(it, answers) {
     } else if (typeof renderAgentSessionSidebar === "function") renderAgentSessionSidebar();
   } catch (_) {}
 }
-/* ── 会话历史段（每轮随输入重发的上文）的字符预算 ─────────────────────────────
-   唯一真源：会话视图（app-assist.js agentSessionSend 的 hist）与右侧助手栏
-   （assistSend 的 hist）共用这一份数。
-   沿革（本次修复）：过去调用方写死 maxChars: 4000 —— 多轮会话里一两条长回复就把它
-   填满，更早的轮次被整段挤掉。于是用户对**前几轮**的回复加批注时，批注块里的
-   「> 原文」在模型上下文里根本不存在，模型只能回「找不到这段内容」（用户实报）。
-   现在的口径 = **前面所有轮都进上下文**，只留一道防爆上限：
-     · 网关给每条路由声明的上下文窗口是 1,000,000 token（dsh/gateway/gateway.mjs 的
-       ROUTE_CONTEXT_WINDOW），压缩触发线最低一档是 150,000 token
-       （dsh-compact-policy.js 的 TRIGGER_TOKENS.frugal）；
-     · 1 token ≈ 2 字符（app-dsh-compact.js 的 COMPACT_CHARS_PER_TOKEN）；
-     · 200,000 字符 ≈ 100,000 token，落在最低触发线之下 —— 历史段自己不会把一次请求
-       顶到压缩线上，同时足够装下几十轮正常对话。
-   为什么仍要有上限而不是 Infinity：一条几百轮的极端长会话若整段重发，输入会超出模型
-   窗口直接 400（整轮报废）。真被砍时由调用方在段首写明「更早的 N 条已省略」——
-   砍掉的轮次模型是真看不见，不能让它以为自己看全了。 */
+/* ── 会话历史段（每轮随输入重发的上文）的字符预算 */
 const AGENT_HIST_MAX_CHARS = 200000;
 /* 按字符预算从**最早处**丢、始终保留最近的若干条（会话侧 / 助手侧共用一份实现）。
    opts.textOf = 取该条正文的函数（默认元素本身就是字符串）。
@@ -6283,14 +5522,8 @@ function agentHistTrimTail(list, opts) {
   }
   return { rows: rows, dropped: dropped, total: arr.length };
 }
-/* 会话历史段（每轮随输入重发的那一段，见 app-assist.js agentSessionSend 的 hist）：
-   过去只用「m.content」，于是询问窗答案这类没有正文形态的记录进不去。这里统一构造：
-     · 普通用户 / 助手消息按出现顺序保留，同文去重（用户手打重复也照实去重）；
-     · 回答气泡按题 id 去重取最新（同一题重答只留最后一次）；
-     · 整段按字符数封顶（预算见 AGENT_HIST_MAX_CHARS），超出从最早的记录开始丢；
-     · opts.stats（可选出参）= 把 { dropped, total } 写回调用方给的那个对象，
-       调用方据此在段首写明省略了几条（口径变了但返回形状不变）。
-   返回的每一条带 role，调用方自己决定前缀怎么写。 */
+/* 会话历史段（每轮随输入重发的那一段，见 app-assist.js agentSessionSend 的 hist）： */
+/* 这里是「压缩生效」的**唯一过滤点** */
 function agentHistoryEntries(st, opts) {
   opts = opts || {};
   const src = Array.isArray(st && st.messages) ? st.messages.slice() : [];
@@ -6408,11 +5641,7 @@ function agentHistoryEntries(st, opts) {
     if (String(m._src || "") === "ix-init-progress") continue;
     /* 「用户主动关闭会话」状态行同理（本次需求）：它是界面状态，不是用户说过的话 */
     if (String(m._src || "") === USER_CLOSED_SRC) continue;
-    /* 手动压缩折起来的历史（本次开发需求 · 拷问共识）：它们已经被收进摘要，**不再进
-       模型上下文** —— 折叠行只负责界面回看（app-assist.js 的 agentFoldRowEl）。
-       这里是「压缩生效」的**唯一过滤点**：压缩不删任何一条消息，只给它们盖 `_fold`
-       标记（agentCompactRun），上下文因此只剩「（上文已压缩）+ 摘要」那一条。
-       注意：会话的轮次 / 时间区间 / 轨迹 / Token 报告 / 导出照旧包含这些消息（用户口径）。 */
+    /* 手动压缩折起来的历史（本次开发需求 · 拷问共识）：它们已经被收进摘要，**不再进 */
     if (m._fold) continue;
     if (m.role === "user" && String(m._src || "") === "ix-answer") {
       /* 这张卡答过的题里，只要有一题的最新答案不在这条上 → 这条是旧版，整条丢掉 */
@@ -6523,10 +5752,7 @@ function agentMsgInterruptedDigest(m) {
   }
   return parts.join("\n\n").trim();
 }
-/* 「用户已确认过的东西」= 询问窗回答气泡 + 用户自己发的消息（不含 AI 回复）。
-   续跑兜底专用（见 app-assist.js agentSessionSend 的续跑轮补段）：只带用户侧确认过的
-   结论，不带助手正文，避免与那份 session 里的历史重复一大段。
-   返回顺序 = 会话语义顺序（气泡与用户消息按 at 排）。 */
+/* 「用户已确认过的东西」= 询问窗回答气泡 + 用户自己发的消息（不含 AI 回复）。 */
 function agentConfirmedHistoryEntries(st, opts) {
   opts = opts || {};
   const src = Array.isArray(st && st.messages) ? st.messages.slice() : [];
@@ -6571,11 +5797,7 @@ function agentConfirmedHistoryEntries(st, opts) {
   while (out.length > 1 && size(out) > cap) out = out.slice(1);
   return out;
 }
-/* ── 「回答」这一下（提问卡 / 求助卡同一个出口，本次需求）──────────────────────
-   求助卡与询问卡是同一张卡：答案同样按题采集（ixCollectAnswers）、同样以 answers[]
-   回执（求助帧走网关的 browser 通道，kind:'browser'；提问帧走 kind:'question'）、
-   同样落进会话消息（进上下文 + 界面留痕）。两族的差别只剩通道名与卡片上多出来的
-   浏览器上下文（URL / 截图）。 */
+/* ── 「回答」这一下（提问卡 / 求助卡同一个出口，本次需求） */
 function ixAnswerChannelOf(it) {
   return ixIsHelpCard(it) ? "browser" : "question";
 }
@@ -6617,13 +5839,7 @@ function ixAnswerQuestion(it) {
       ),
     );
 }
-/* 危险动作确认卡的一次性闸门回执（本次不改它：outcome = allowed-once | rejected）。
-   本次需求（「答了卡、模型不往下走」的直接成因之一）：
-     `_ixSent` 原来在入口就置位，**失败也照样锁死** —— 网关那一发超时 / IPC 报错之后，
-     卡还留在屏上，可它后面每一次点击（「允许这一次」「拒绝」）都在第一行被静默 return。
-     用户看到的就是「点了没反应」，而模型那边仍在等这一问，整条会话就此停住。
-     现在只有**回执真的送到网关**才保持锁定；失败 / stale 一律解锁并写明原因，
-     用户可以直接再点一次（绝不会出现「一次失败 = 这张卡永久哑掉」）。 */
+/* 危险动作确认卡的一次性闸门回执（本次不改它：outcome = allowed-once | rejected）。 */
 function ixAnswerBrowser(it, outcome, extra) {
   if (!ixMarkFirstSend(it)) return;
   const d = it.data || {};
@@ -6667,15 +5883,7 @@ function ixAnswerBrowser(it, outcome, extra) {
   );
 }
 
-/* ── 已撤：求助卡的「已回应，模型继续中」＋ 60 秒无进展看门狗（本次需求）────────
-   求助卡改成与询问模式完全同一套之后，这两样求助卡专属的可见态一并下线（用户已确认）：
-     · 「⏳ 模型正在等你的回应 · 已等 N 秒」常驻行 —— 询问卡没有它；
-     · 答完落的「已回应，模型继续中」痕迹 + 60 秒无新进展的「重发本轮 / 终止本轮」横幅
-       —— 询问卡也没有；用户答完的可见凭据改为会话里那条回答气泡（ixCommitAnswerToSession，
-       与询问模式同源）。
-   **不要再把它们加回来**：回归口径见 test/smoke-browser.js [7]。
-   IX_BROWSER_NOTE_SRC 仍留着 —— 老会话里落过盘的「已回应，模型继续中」记录还在，
-   「重发本轮」挑最后一条用户消息时必须继续跳过它（它只是界面痕迹，不是用户说的话）。 */
+/* ── 已撤：求助卡的「已回应，模型继续中」＋ 60 秒无进展看门狗（本次需求） */
 const IX_BROWSER_NOTE_SRC = "ix-browser";
 /* 「重发本轮」：终止当前这一轮 → 把最后一条用户消息再发一次。
    找不到最后一条用户消息（例如首轮就是开发任务书）时发一句「继续」兜底 ——
@@ -6765,13 +5973,7 @@ function ixLaterButton(it) {
   b.onclick = () => ixDeferRun(it);
   return b;
 }
-/* ── 「中断任务」出口 ──
-   与「稍后」的区别（写在中断按钮的 title 提示里）：稍后 = 暂时不答、把这轮停掉；
-   中断 = 明确放弃这次提问，并给运行时一个**失败**回执 —— 先发 kind:'abort'
-   （网关 gateway.mjs 的 interact 与桥侧 t:'abort' 都已支持：ask_user_question 直接
-   reject，而不是回一份空 selected 的答案把模型骗过去继续跑），
-   再终止发起这张卡片的那一轮，最后撤掉该轮全部卡片
-   （网关的 ix-drop 可能因进程被强杀而不来，这里本地兜底，绝不留死卡）。 */
+/* ── 「中断任务」出口 */
 function ixAckAbort(it) {
   const id = it && it.data && it.data.id;
   if (!id || it._ixSent) return; /* 已回答 / 已中断过的卡不再发第二帧 */
@@ -6826,17 +6028,7 @@ function ixAbortButton(it) {
   b.onclick = () => ixAbortRun(it);
   return b;
 }
-/* ── 询问窗草稿：面板是**整窗重绘**式渲染，绝不拿用户填到一半的内容当代价 ──────
-   根因（本次开发需求）：renderIxPanel() 每次重绘都 box.innerHTML="" 之后重建整只窗，
-   于是「并行多条会话 / 多轮同时各弹一张卡」时，后到的卡一进来重绘，前一张卡里用户
-   已经打好的「其他（自定义回答）」与已勾选项就被静默清空 —— 用户看到的就是
-   「弹出多个询问窗时，前一个询问窗的内容被清空重置」。
-   口径（已与用户确认）：
-     · 界面仍是一只窗、不做可叠多窗；重绘前把当前卡面抄进本模块内存，重绘后原样回填
-       （含勾选态与「选项 / 手填互斥」的既有语义）；
-     · 草稿活到该卡被提交 / 被撤（ixDrop / ixDropRun / ixReset）为止，**不落盘、不跨重启**；
-     · 静默保留，不加提示、不加词条。
-   键 = 卡 id + 题 id：题 id 在一条会话里可能重复（q1 / confirm），只有带上卡 id 才不串题。 */
+/* ── 询问窗草稿：面板是**整窗重绘**式渲染，绝不拿用户填到一半的内容当代价 */
 let ixDraft = Object.create(null); /* { [卡id]: { [题id]: { text, checked } } } */
 function ixDraftCardOf(cardId) {
   const k = String(cardId || "");
@@ -6882,10 +6074,7 @@ function ixDraftSaveFromDom() {
     } else if (i >= 0) qd.checked.splice(i, 1);
     if (!ixDraftAlive(qd)) delete d[qid];
   }
-  /* 抄完把「选项 / 手填互斥」这条既有不变式在草稿层面收口：两者同时留值 = 提交时自相矛盾
-     （ixAnswerQuestion 的手填优先会让勾选白勾）。只在草稿里落一条，不碰面板显示 ——
-     真实操作路径下本来就是互斥的（onCustomInput / 选项 change），这里收的是
-     「历史草稿 + 本轮新操作」叠加出来的那种混合态。 */
+  /* 抄完把「选项 / 手填互斥」这条既有不变式在草稿层面收口：两者同时留值 = 提交时自相矛盾 */
   for (const cardId in ixDraft) {
     const dc = ixDraft[cardId];
     if (!dc) continue;
@@ -6946,19 +6135,7 @@ function ixFocusRestoreToDom() {
   }
 }
 
-/* ── 询问卡正文：一句话题面 + 「📋 总结」区（本次开发需求）──────────────────
-   模型侧 ask_user_question 的 schema 只有 id / question / header / options /
-   multi_select 五项（没有 summary 那一格，detail 在本链路上也永远为空），长文本
-   只能落在 question 里。拷问 / 询问流程的**收尾确认卡**正是把整份共识塞进
-   question：这里原来走 textContent、`.ix-q` 又没有 pre-wrap —— 多行共识被 HTML
-   折成一整坨，用户看到的就是「最后的总结询问过于杂乱」。
-   现在按确认过的口径切成两块：
-     · 首行 = 一句话题面（.ix-q，大字、纯文本：保住「要你确认什么」第一眼可见）；
-     · 其余 = 总结区（.ix-summary：小标题「📋 总结」+ 渲染后的 Markdown +
-       限高内滚 + 「复制总结 Markdown」），一律启用、不设长度门槛；
-   没有其余内容 ≠ 有总结：那时不出现总结区（绝不把题面再抄一遍）。
-   渲染一律走全站唯一入口 renderMarkdown（GFM 表格 / 公式 / 链接安全），拿不到它
-   或它抛错时回落成转义后的纯文本 —— 卡片宁可朴素，也不能白屏或被执行注入。 */
+/* ── 询问卡正文：一句话题面 + 「📋 总结」区（本次开发需求） */
 function ixSummarySplit(text) {
   const raw = String(text == null ? "" : text).replace(/\r\n?/g, "\n").trim();
   if (!raw) return { title: "", body: "" };
@@ -6966,11 +6143,7 @@ function ixSummarySplit(text) {
   if (cut < 0) return { title: raw, body: "" };
   return { title: raw.slice(0, cut).trim(), body: raw.slice(cut + 1).trim() };
 }
-/* 选项文本的行内 Markdown（只做行内子集：`code` / **粗体** / *斜体*）。
-   模型常把推荐项写成 **xxx（推荐）**、把标识符包进反引号，不渲染就是满屏星号
-   （「最后的总结询问过于杂乱」的一半来源）；块级结构一概不认 —— 选项是单行标签，
-   不是文档。先转义再替换，与 renderMarkdown 同一条安全纪律：HTML 标签进不来，
-   星号与反引号照旧是普通字符。 */
+/* 选项文本的行内 Markdown（只做行内子集：`code` / **粗体** / *斜体*）。 */
 function ixEsc(text) {
   /* 与 app.js 的 escapeHtml 同一口径（它就是全站唯一实现）；被单独抠出来跑等边角
      拿不到它时，就地做同一份转义 —— 绝不返回未转义的原文。 */
@@ -7007,10 +6180,7 @@ function ixMdBlock(text, cls) {
   md.innerHTML = ixMdHtml(text);
   return md;
 }
-/* 写剪贴板：走全渲染层唯一出口（renderer/app-clipboard.js 的三级链路：
-   ① navigator.clipboard.writeText → ② preload 桥 → ③ execCommand 兜底）。
-   原来这里「失败就只当没复制、不报错」—— 用户点一下没有任何反馈，等于静默丢东西；
-   现在失败也弹准确原因（与全仓复制按钮同一口径）。 */
+/* 写剪贴板：走全渲染层唯一出口（renderer/app-clipboard.js 的三级链路： */
 function ixCopyText(txt, okMsg) {
   const s = String(txt == null ? "" : txt);
   const done = () => {
@@ -7049,10 +6219,7 @@ function ixSummaryBlock(bodyText) {  const wrap = document.createElement("div");
   wrap.appendChild(ixMdBlock(bodyText, "ix-summary-md"));
   return wrap;
 }
-/* 回填一题的草稿（见上面 ixDraft 段）：先恢复勾选，再按「选项 / 手填互斥」还原手填。
-   顺序不能反 —— 与用户手填时同一条规则（onCustomInput 会撤掉已勾选项），
-   否则「回填了文字却还留着勾选」这一对矛盾会在提交时打架。
-   勾选按 value 对号：同一个 label 出现两次时浏览器本来就只认其中一个，这里一视同仁。 */
+/* 回填一题的草稿（见上面 ixDraft 段）：先恢复勾选，再按「选项 / 手填互斥」还原手填。 */
 function ixRestoreQuestionDraft(card, q, custom, optInputs, onCustomInput) {
   const d = ixDraftCardOf(card.id.slice(7));
   const qd = d ? d[String(q.id)] : null;
@@ -7072,14 +6239,7 @@ function ixRestoreQuestionDraft(card, q, custom, optInputs, onCustomInput) {
   }
 }
 
-/* ── 题面渲染：提问卡与浏览器求助卡**共用同一份**（本次需求）──────────────────
-   一段 questions[] → 卡片上的题面 / 选项行 / 自定义回答输入框。
-   两族卡片的差别只剩卡片头部那几行上下文（求助卡多标题 / 当前 URL / 页面截图），
-   题面这一层完全同源 —— 口径改一处两族一起变，不会再长出一条求助卡专属分支。
-   radio 的 name 是整个 document 的互斥域：原来只用 "ix_" + q.id，两条并行运行的题 id
-   常常都是 q1 / confirm —— B 卡一选就把 A 卡的选中取消，A 卡提交时 inp.checked 全 false
-   → selected 空 → 模型收到空答案，表现正是「任何选项都不起作用」。
-   分组键必须是「卡片 id + 卡内题序」。 */
+/* ── 题面渲染：提问卡与浏览器求助卡**共用同一份**（本次需求） */
 function ixRenderQuestions(card, it, questions) {
   if (!card) return;
   const d = (it && it.data) || {};
@@ -7158,11 +6318,7 @@ function ixRenderQuestions(card, it, questions) {
     custom.className = "ix-custom";
     custom.placeholder = I18n.t("其他（自定义回答，选填）");
     custom.dataset.qid = q.id;
-    /* 手填与选项互斥：这一格是「其他（自定义回答）」而不是补充说明，
-       两边同时留值会让提交带着「别的选项」一起走（模型因此不认手填值）。
-       开始手填就撤掉已勾选项；改点选项就清掉手填文字，最终只留一种意图。
-       重绘后的回填也走同一条规则（见下面 ixRestoreQuestionDraft）：
-       回填写了字，就与「撤掉已勾选项」等价 —— 否则填的字与选中的项会在提交时打架。 */
+    /* 手填与选项互斥：这一格是「其他（自定义回答）」而不是补充说明， */
     const onCustomInput = () => {
       if (!custom.value.trim()) return;
       for (const c of optInputs) c.checked = false;
@@ -7180,12 +6336,7 @@ function ixRenderQuestions(card, it, questions) {
   }
 }
 
-/* ── 危险动作确认卡的常驻可见态：卡还在 = 模型还在等（本次需求）──────────────
-   等待口径改成**永久等待、不超时**之后，用户最需要知道的一件事就是「它还在等，
-   不是我点了没反应」。这一块给每张确认卡挂一行「模型正在等你回应 · 已等 N 秒」，
-   按卡 id 记账，1 秒刷一次（只改这一行的文字，不重绘整只面板）。
-   求助卡（kind:'help'）改成与询问模式同一张卡之后不再有这一行（询问卡没有），
-   所以这里的调用方只剩确认卡（见 renderIxPanel 的 browser-help 分支）。 */
+/* ── 危险动作确认卡的常驻可见态：卡还在 = 模型还在等（本次需求） */
 const _ixWaitTimers = new Map();
 function ixWaitStop(id) {
   const k = String(id || "");
@@ -7231,18 +6382,7 @@ function ixCardNote(card, text) {
   card.appendChild(n);
 }
 
-/* ── 登录 / 验证码求助卡：自动切真窗口（本次需求 · 拷问共识）──────────────
-   为什么需要它：会话自动拉起的那只浏览器是**无窗口（headless）**跑的 —— 右栏实况
-   里能看画面，但「登录 / 验证码要你亲自看一眼并输入」这件事在无窗口那只上做不到
-   （CDP 里没有窗口可显形）。所以登录类求助卡一到，就把那只**温和关掉、重开一只带
-   窗口的**并摆到眼前（同一用户目录 + 当前 URL 带回，登录态与页面填了一半的内容不
-   丢）。接管由网关在这一问开始时给（见 gateway.mjs 的 help 分支），用户答完那一问即
-   自动交还 —— 卡上没有按钮，所以这里只管窗口形态，不碰接管态。
-   前提（缺一不做，只给说明 + 让用户去右栏实况区点那枚「用真窗口打开」小键）：
-     · 那只真的没窗口（status.headless）；
-     · 没有别的会话正驱动它（driver 为空或就是本条会话）；
-     · 用户已经亲手把它收回右栏过一次 → 不再自动往外切，尊重他的选择。
-   每张卡只自动尝试一次，避免反复「关掉重开」。 */
+/* ── 登录 / 验证码求助卡：自动切真窗口（本次需求 · 拷问共识） */
 const _ixAutoWinTried = new Set();
 async function ixMaybeAutoRealWindow(it, card) {
   const d = (it && it.data) || {};
@@ -7366,11 +6506,7 @@ function renderIxPanel() {
   abortAll.onclick = () => ixAbortAllRuns();
   head.appendChild(abortAll);
   box.appendChild(head);
-  /* 头部是这只窗的拖动条，必须钉在窗顶：卡片一律进这只内容滚动容器（.ix-body），
-     滚动只发生在它身上 —— 以前滚动条挂在 #ixPanel 自己身上，问题 / 总结一长，
-     往下滚就把拖动条一起滚出视野（本次开发需求：「拖动条不应跟着下方下拉」）。
-     容器与头部之间不留缝（零缝 + 一条 1px 分隔线，见 css/dsh.css 的 .ix-head /
-     .ix-body），多张卡片之间仍保留原来的 6px。 */
+  /* 头部是这只窗的拖动条，必须钉在窗顶：卡片一律进这只内容滚动容器（.ix-body）， */
   const body = document.createElement("div");
   body.className = "ix-body";
   box.appendChild(body);
@@ -7396,14 +6532,7 @@ function renderIxPanel() {
       continue;
     }
     if (it.kind === "browser-help" && ixIsHelpCard(it)) {
-      /* ── 求助卡：**就是询问模式那张卡**（本次需求 · 用户已确认）──────────────
-         题面 / 选项 / 自定义回答 / 「回答」键与提问卡完全同一套（共用 ixRenderQuestions），
-         求助卡只多带三样浏览器上下文：kind 的标题一行、当时那个页面的 URL 一行、
-         页面截图缩略图（仍可点开大图）。浏览器专属的那几枚按钮（接管、真窗口、处理完、撤卡）
-         与专属可见态（已等 N 秒常驻行、60 秒无进展提示）一律下架：卡上只剩
-         「回答 / 稍后 / 中断」。
-         真窗口与接管去了别处：接管 = 登录类求助自动进入、答完由网关自动交还；
-         真窗口 = 右栏浏览器实况区那枚「用真窗口打开 / 收回」小键（app-browser.js）。 */
+      /* ── 求助卡：**就是询问模式那张卡**（本次需求 · 用户已确认） */
       const d = it.data || {};
       card.classList.add("ix-browser-help");
       /* 提醒：这张卡可能在用户没看这一条会话时到达 —— 弹一枚提示让他知道
@@ -7621,17 +6750,7 @@ function renderIxPanel() {
   ixFocusRestoreToDom();
 }
 
-/* ── 主题(industrial = 默认 MTNode, dsh = DSH, endfield = 终末地, light = 亮色) ──
-   四档主题共用同一套皮肤（终末地那套：直角 / 45° 切角 / 发丝线 / 等宽读数 / 呼吸），
-   颜色真源在 css/theme-endfield.css 的 body.ef-skin 槽位里；四档都挂 ef-skin，
-   各主题只在那份 CSS 的「一·二」里换回自己的强调色（青 / 蓝 / 信号黄）。
-   亮色（light）：形状仍吃同一套皮肤，颜色由 css/theme-daylight.css 的令牌层整段重映射。
-   验收闸门：node test/verify-theme-light-contrast.js。
-
-   **THEMES 表与「挂 ef-skin / theme-* 类 + 注入 #themeStyle 强调色」这套 DOM 活都不在这里**：
-   它们在 renderer/theme-boot.js（全仓唯一真源）—— 那份脚本是 <body> 的第一个子元素，
-   首帧之前就把主题落定；以前这里要等 config:load 回来才调 applyTheme，开机头一秒是没挂
-   皮肤的旧样式。本函数只负责「写配置 + 联动别的东西」，切换时照样立即换肤。 */
+/* ── 主题(industrial = 默认 MTNode, dsh = DSH, endfield = 终末地, light = 亮色) */
 function applyTheme(name) {
   /* theme-boot.js 是 <body> 第一个子元素，正常一定已装载；万一没装载（单独引用本文件的页面）
      就退回一个能用的名字，别让换肤把后续写盘 / 联动全带崩。 */
@@ -8118,20 +7237,9 @@ function workspaceBrowseButton(inp, onPicked) {
   return b;
 }
 
-/* ── 外层工作目录输入一律只读 ──────────────────────────────────────────────
-   为什么：工作目录是「画布项目目录 / 助手工作区 / 功能块项目文件夹」这类**外层**
-   设置，落盘、执行节点、相对路径解析全按它走。手打一个字错（少个斜杠、目录名里
-   混了空格）不会当场报错，而是等到很深的写盘步骤才失败，用户只看到一句「写入失败」。
-   所以这些输入框不接受键入：目录一律经系统文件夹选择器（窗口里可以直接新建）。
-   手里已有路径的场景留一条路：双击 = 直接弹选择器，Ctrl+V = 把剪贴板里的路径落进框
-   （守卫直接赋值并派发 change，不经过原生插入）。 */
+/* ── 外层工作目录输入一律只读 */
 
-/* 只读守卫：拦住一切键盘输入（含拖入文本 / 输入法提交 → beforeinput），
-   Esc / Enter 等无字符按键放行；点框、双击、粘贴各给一句该走哪里的提示。
-   建出来即只读（inp.readOnly = true），且**没有恢复可编辑的入口** —— 外层工作目录
-   不给打错字的机会：没有 unlock()，lockKeys(false) 也只是放开「粘贴 / 双击」两条路。
-   guard.lockKeys(true) 占死这两条路（如助手「仅当前画布」只能跟随画布口径）。
-   guard.browse(fn) 登记「双击 = 直接选目录」；guard.hint(text) 换提示语。 */
+/* 只读守卫：拦住一切键盘输入（含拖入文本 / 输入法提交 → beforeinput）， */
 function workspaceReadOnlyGuard(inp) {
   let browseFn = null;
   let keysLocked = false;

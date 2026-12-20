@@ -67,13 +67,7 @@ const PLUGIN_ID = "minimax-h3";
 const H3_FEED = process.env.MTNODE_H3_URL || "http://mt-agent.com/mtnode/h3";
 const DEFAULT_PORT = 8188;
 const DISK_HINT_GB = 70;
-/* 任务上限 / 无进度看门狗（用户口径：显存不够时 ComfyUI 不报错、只一直没进度，
-   以前要死等满 1 小时；现在「多久没有进度」就当场判失败，并指向显存嫌疑）。
-   · 生成 / 自建工作流：无进度 30 分钟中止，总上限 60 分钟（用户口径：H3 一次自建图 /
-     分段衔接本来就可能要跑半小时，10 分钟会误杀健康任务）。
-   · 独立后处理（超分 / 补帧）：逐帧过 GPU、进度事件稀疏，阈值放宽到 20 / 60 分钟。
-   看门狗判据只认「采样 progress / 执行节点切换」这类真进度事件；
-   轮询 history 本身不算进度（否则显存卡死时也会一直有「心跳」，治不了这个问题）。 */
+/* 任务上限 / 无进度看门狗（用户口径：显存不够时 ComfyUI 不报错、只一直没进度， */
 const GENERATE_STALL_MS = 30 * 60 * 1000;
 const GENERATE_MAX_MS = 60 * 60 * 1000;
 const POST_STALL_MS = 20 * 60 * 1000;
@@ -87,19 +81,7 @@ const CONSOLE_PANE_W = 360;
 const CONSOLE_PANE_MAX_W = 900;
 const CONSOLE_WIN_MIN_W = 420;
 
-/* EasyCache 在 MiniMax H3 上的质量安全档（4090 24G 实测口径，勿按官方默认随手改）。
- *
- * ComfyUI 原生 EasyCache 节点自带默认 0.2 / 0.15 / 0.95，那套是按「几十步的图像模型」
- * 调的；H3 的生成链只有 20 步（官方 template 靠 turbo LoRA 压到 4–8 步、根本不用
- * EasyCache），起点 0.15 会让缓存从第 3 步就生效，reuse 累计额度 0.2 又够大 ——
- * 结果第 3 步起大段步骤直接复用上一版输出，实测（864×480 / 20 步 / 同种子）：
- *   官方默认 0.2/0.15/0.95 → 与关缓存逐帧差异 mean 0.0385、max 0.1323，
- *                             相邻帧抖动 mean 0.0119（关缓存 0.0092），画面明显跳变/漂移；
- *   本档     0.08/0.30/0.90 → 差异 mean 0.004、抖动与关缓存基本一致（0.0092），
- *                             且仍能实打实跳步（有加速收益）。
- * 所以「开了 EasyCache 画质大幅下降」不是节点开关的问题，是这套复用阈值对 H3 的
- * 20 步 schedule 太激进。默认值按本档下发；用户在「高级参数」里的自定义值仍尊重，
- * 但夹到质量安全区间，避免再退回官方默认那种一开就废的档位。 */
+/* EasyCache 在 MiniMax H3 上的质量安全档（4090 24G 实测口径，勿按官方默认随手改）。 */
 const EASY_SAFE = {
   /* 三个都是「越小/越晚 = 画质越保真、越不加速」：reuse 小=更少跳步，start 大=更晚
    * 进缓存，end 小=更早退出。默认值是实测下与关缓存几乎一致、又能跳步的那一档。 */
@@ -207,11 +189,7 @@ function resolveH3Resolution(ratio, outputRes) {
   return { wh: [rw, rh], outRes, clamped, tier: outRes || "auto", base };
 }
 
-/* 独立后处理（超分 / 补帧）模型：两者已从 MiniMax H3 生成链拆出，各自单独成图。
- *  Real-ESRGAN（x4plus 通用 / x2plus 原生 x2）走 ComfyUI 原生 UpscaleModelLoader +
- *  KJNodes 分块上采样；RIFE 由 ComfyUI-Frame-Interpolation 提供。
- *  x2plus 是可选权重：本机没有也能用 x2 倍率（走 x4 模型 + 输出端缩到 2 倍），
- *  只是中间张量仍按 x4 算 —— 见 pickNativeX2Model / upscaleFactorOfModel。 */
+/* 独立后处理（超分 / 补帧）模型：两者已从 MiniMax H3 生成链拆出，各自单独成图。 */
 const POST_MODELS = {
   upscale: "RealESRGAN_x4plus.pth",
   upscaleX2: "RealESRGAN_x2plus.pth",
@@ -220,10 +198,7 @@ const POST_MODELS = {
 /* 超分倍率（对外可选项）：2 = 输出相对源放大 2 倍，4 = Real-ESRGAN x4 原生倍率。 */
 const POST_UPSCALE_SCALES = [2, 4];
 
-/* 后处理 24G 安全档默认值（4090 24G 口径）：超分逐帧（per_batch=1）、RIFE 低显存
- * （batch_size=1 + 极小 clear_cache）。tile / lowVram 不直接进图（ComfyUI 的
- * UpscaleModelLoader / ImageUpscaleWithModelBatched 没有这两个输入），
- * 只在这里换算成 per_batch：lowVram 强制 1。 */
+/* 后处理 24G 安全档默认值（4090 24G 口径）：超分逐帧（per_batch=1）、RIFE 低显存 */
 const POST_SAFE_DEFAULTS = {
   upscale: { model: POST_MODELS.upscaleX2, scale: 2, targetLongSide: 3840, perBatch: 1, tile: 0, lowVram: true },
   interp: { multiplier: 2, clearCacheEvery: 2, batchSize: 1, scaleFactor: 1.0 },
@@ -234,33 +209,12 @@ const POST_TARGET_LONG_SIDE_MIN = 1280;
  * "RealESRGAN_x4plus"，直接下发会被判 value_not_in_list 拒图。 */
 const POST_MODEL_EXTS = [".pth", ".pt", ".safetensors", ".bin", ".onnx"];
 
-/* ── 系统内存（RAM）闸：超分把 64G 内存跑满、显存反而空着 ──────────────────
- * 成因两层，都在 ComfyUI 侧，节点只是触发器：
- *  ① 启动参数没给 ComfyUI 的**系统内存缓存**任何上限 → 默认活跃阈值 10% 内存（2–10G）、
- *     非活跃阈值 100%（最高 128G）：节点产物（整段视频的帧张量，float32 一份就是几十 G）
- *     会被尽可能久地留在 RAM 里，机器 64G 直接见顶（见 comfy_execution/caching.py
- *     RAMPressureCache.ram_release 与 execution.py 的 ram_headroom）。
- *  ② 超分链的峰值本来就是「RAM 里同时躺着帧张量 + 张量 float32 副本」，与显存无关：
- *     KJNodes 的 ImageUpscaleWithModelBatched 是逐批过 GPU、结果 .cpu() 攒在 RAM，
- *     最后 torch.cat + .float() 再复制一份 —— 显存空着是正常的，瓶颈在 CPU 侧内存。
- * 所以这里做两件事：给后端加系统内存保留下限（--cache-ram，可在管理窗关掉），
- * 以及提交前按「源分辨率 + 帧数」估一次峰值内存，超预算就自动降目标长边（见
- * resolveUpscaleRamPlan / probeMp4Meta），而不是等机器被跑满。 */
+/* ── 系统内存（RAM）闸：超分把 64G 内存跑满、显存反而空着 */
 const POST_CACHE_RAM_ACTIVE_GB = 8;
 /** 系统内存保留比例：峰值预算 = min(可用内存, 总内存的一半) - POST_RAM_RESERVE_GB */
 const POST_RAM_RESERVE_GB = 6;
 
-/* ── 系统内存「持续攀升」护栏（后端进程本身不回收 → 每一单都比上一单更紧） ─────
- * 上面那套内存闸（估峰值 + --cache-ram + 预缩放）管的是**单次**峰值；实测还有第二层问题：
- *   ① ComfyUI 是常驻服务（stopBackend 只在用户点「停止」时才杀），`POST /free`
- *      只卸模型、不清 glibc 的 arena，一个跑了 N 单 4K 超分 / RIFE 的 Python 进程
- *      RSS 会一路上涨、**永不回落**（Windows 上尤其明显：malloc 不把大块还给系统）；
- *   ② 于是第 N+1 单的可用内存比第 2 单少得多，内存闸再准也只是「在一台越来越小的机器上收敛」。
- * 所以护栏要放在**任务之间**：每单收尾时量一次这台机器还剩多少内存、服务占了多少，
- * 「守住的量 > 一半内存」或「本机已不足 POST_MEM_RAIL_MIN_FREE_GB」就把后端重启回收
- * （不阻塞本次回执：后台等空闲再重启，下次任务自己拉起）。
- * 度量取 /system_stats 的 system.ram_free（后端自己报的事实）而不是宿主 os.freemem()：
- * 同一时刻同口径，算「守住的内存 = 这次量到的空闲 - 任务开始时看到的空闲」时不会被别的程序干扰。 */
+/* ── 系统内存「持续攀升」护栏（后端进程本身不回收 → 每一单都比上一单更紧） */
 const POST_MEM_RAIL_MIN_FREE_GB = 6;
 /** 服务在两次采样之间「守住」的比例超过它 → 认为进程不回收（默认 0.5 = 一半内存） */
 const POST_MEM_RAIL_KEEP_RATIO = 0.5;
@@ -276,13 +230,7 @@ const BYTES_PER_F32_PX = 4;
 const POST_OOM_RE =
   /out of memory|OutOfMemory|insufficient memory|allocation on device|CUBLAS_STATUS_ALLOC_FAILED|CUDNN_STATUS_ALLOC_FAILED/i;
 
-/* ── 超分引擎选路：逐帧流式（默认）vs ComfyUI 图（兜底） ──────────────────────
- * 旧图链（LoadVideo → ImageUpscaleWithModelBatched → CreateVideo）把**整段视频的帧张量 +
- * float32 副本**全攒在系统内存里，峰值 ∝ 时长：15s@720p 走 x4 中间张量就 ~21GB，
- * 所以 64G 会见顶、16G 根本跑不动（成因见上面 RAM 闸注释与 h3-pack/post/stream_upscale.py 头注释）。
- * 新链逐帧 decode → 按 tile 分块过模型 → 立刻编码写盘，常驻内存只与「一个 tile + 一帧」有关，
- * 与时长无关 —— 16G 机器也能跑 15 秒级 x2/x4 超分。
- * 这里只做选路：能跑流式就走流式；缺脚本 / 缺 venv / 用户显式要图时原样回退旧图（控制台写明原因）。 */
+/* ── 超分引擎选路：逐帧流式（默认）vs ComfyUI 图（兜底） */
 const POST_STREAM_SCRIPT = "stream_upscale.py";
 /* 流式补帧（RIFE）：脚本与超分同目录随包（h3-pack/post/），权重按 ComfyUI-Frame-Interpolation
  * 的既有落点探测 —— 顺序与 stream_interp.py 的 RIFE_WEIGHT_PREFERENCE 一字对齐，
@@ -308,12 +256,7 @@ function postDimsForLongSide(width, height, longSide) {
   return [tw, th];
 }
 
-/* ── 超分倍率（x2 / x4） ───────────────────────────────────────────────────
- * 倍率决定两件事，二者必须分开看：
- *  ① 输出尺寸 = min(目标长边, 源长边 × 倍率) —— 「x2」= 画面只放大一倍；
- *  ② 模型固有倍数（权重名里的 x2 / x4）决定**中间张量**多大 —— 峰值内存的主项。
- * 本机只有 x4plus 时选 x2 也成立（输出端 ImageScale 从 x4 缩到 2 倍），
- * 但中间张量仍是 x4 口径，内存估算按模型算而不是按倍率算（见 upscaleFactorOfModel）。 */
+/* ── 超分倍率（x2 / x4） */
 function normalizeUpscaleScale(raw) {
   const n = Math.round(Number(raw) || 0);
   return POST_UPSCALE_SCALES.indexOf(n) >= 0 ? n : POST_SAFE_DEFAULTS.upscale.scale;
@@ -344,10 +287,7 @@ function upscaleOutputLongSide(targetLongSide, sourceLong, scale) {
   return Math.min(want, cap);
 }
 
-/* ─────────────── MP4 元数据（估内存用，不解码视频） ───────────────
- * 只为「这一单要多少内存」服务：从 moov 里读 mvhd 的时长/时间基、视频轨的 tkhd 宽高与
- * stts 采样数（= 帧数）。全是容器级字段，不用 ffmpeg / 不用解码，毫秒级。
- * 读不到（fragmented mp4 / 异常文件）一律返回 null —— 估不出来的路径不阻断任务。 */
+/* ─────────────── MP4 元数据（估内存用，不解码视频） */
 
 /** 会套子 box 的容器（递归只往这些里钻；别的 box 直接跳过，免得白扫几十 MB 的 mdat） */
 const CONTAINER_BOXES = ["moov", "trak", "mdia", "minf", "stbl", "edts", "udta", "meta"];
@@ -388,10 +328,7 @@ function readMoovMeta(moov) {
   const mvhd = findBoxDeep(moov, 0, moov.length, "mvhd");
   if (mvhd) {
     const version = moov[mvhd.start];
-    /* mvhd：ver/flags(4) + ctime + mtime + timescale(4) + duration(4/8)（ISO/IEC 14496-12）。
-     * version 0 的 ctime/mtime 各 4 字节 → timescale 在 +12、duration 在 +16；
-     * version 1 各 8 字节 → +20 / +24。别想当然：实测真实文件（ComfyUI 导出的 mp4）里
-     * 把 ctime 当成 8 字节去读会拿到 timescale=0，读不出时长。 */
+    /* mvhd：ver/flags(4) + ctime + mtime + timescale(4) + duration(4/8)（ISO/IEC 14496-12）。 */
     const tsOff = mvhd.start + (version === 1 ? 20 : 12);
     const durOff = mvhd.start + (version === 1 ? 24 : 16);
     const timescale = tsOff + 4 <= mvhd.end ? moov.readUInt32BE(tsOff) : 0;
@@ -427,10 +364,7 @@ function readMoovMeta(moov) {
         const tkhd = findBoxDeep(moov, trakStart, trakEnd, "tkhd");
         if (tkhd) {
           const version = moov[tkhd.start];
-          /* version 0：(ver/flags 4)(ctime 4)(mtime 4)(track_id 4)(reserved 4)(duration 4)
-           *             (reserved 8)(layer 2)(alt 2)(volume 2)(reserved 2)(matrix 36)
-           *             → w/h 各 16.16 定长点在 +76 / +80；version 1 表头多 12 字节 → +88 / +92。
-           * （实测 ComfyUI 导出的 mp4 就是 +76 / +80，别把矩阵想成 8 字节对齐。） */
+          /* version 0：(ver/flags 4)(ctime 4)(mtime 4)(track_id 4)(reserved 4)(duration 4) */
           const whOff = tkhd.start + (version === 1 ? 88 : 76);
           if (whOff + 8 <= tkhd.end) {
             const w = moov.readUInt32BE(whOff) / 65536;
@@ -567,10 +501,7 @@ function vramSummaryText(pre) {
   return (j.card || "GPU") + " 空闲 " + j.freeGb + "G ≥ " + j.minFreeGb + "G";
 }
 
-/* ComfyUI 的 /system_stats 里 system.ram_free / ram_total 是字节；
- * 不同版本可能改用 free_memory（MB）等别名，所以按候选键依次认。
- * probeComfy 只判状态码，这里顺手把它已经取过的那次响应缓存 60 秒给内存口径复用，
- * 免得状态轮询每 4 秒各打一次 /system_stats。 */
+/* ComfyUI 的 /system_stats 里 system.ram_free / ram_total 是字节； */
 let comfyRamStatsCache = { at: 0, port: 0, origin: "", ram: null };
 
 /**
@@ -805,12 +736,7 @@ function resolveUpscaleRamPlan(opts, sourceW, sourceH) {
     plan.budgetGb = Math.max(2, Math.round((usable - POST_RAM_RESERVE_GB) * 10) / 10);
   }
   plan.beforeGb = estimateUpscaleRamGb(w, h, next.targetLongSide, meta.frames, next);
-  /* 流式档（超分 / 补帧共用这条判定）：超分新链逐帧 decode → 分块 → 立刻编码，
-   * 补帧新链逐对插值 → 立刻编码，两者常驻内存都只与「当前那一帧 / tile + 模型」有关、
-   * 与时长无关（见 h3-pack/post/stream_upscale.py 与 stream_interp.py 头注释），
-   * 所以这里**不做任何降档**：不二分目标长边、也不做 preScale 预缩放、更不降倍率
-   * —— 源越清晰成片越好，内存不再是约束。
-   * 上面的 beforeGb 只是旧图链口径的对照数字，照样打进控制台。图档行为一字未变。 */
+  /* 流式档（超分 / 补帧共用这条判定）：超分新链逐帧 decode → 分块 → 立刻编码， */
   if (String(next.engine || "") === "stream") {
     plan.stream = true;
     plan.afterGb = plan.beforeGb;
@@ -877,10 +803,7 @@ function resolveUpscaleRamPlan(opts, sourceW, sourceH) {
   return Object.assign(plan, { opts: next });
 }
 
-/* ── 流式超分的运行件定位 ─────────────────────────────────────────────────
- * 解释器取 ComfyUI 隔离 venv（torch / av / kornia 都装在那里，与安装流程同一路径口径）；
- * 脚本取 h3-pack 整目录随包（build.json extraResources）——打包态从 process.resourcesPath
- * 拿（同 bundledPackRoot() 口径），再兜运行时更新包 packRoot()。 */
+/* ── 流式超分的运行件定位 */
 
 /** 流式超分用的解释器路径：<ComfyUI 目录>/venv/Scripts/pythonw.exe（不判存在，缺件时供日志指认；
  *  注意与 installDir 口径的 comfyVenvPython() 区分——这里吃的是 comfyDir() 的结果）。
@@ -1872,21 +1795,7 @@ function defaultConfig() {
     cudaPython: "",
     wantRunning: false,
     optVramProfileVer: OPT_VRAM_PROFILE_VER,
-    /* 16G / 24G 防卡死与启动优化（24G 目标 18–20G Resident + 高速 DMA）：
-     *  · optDisableDynamicVram：默认 false（保持 ComfyUI 0.34+ comfy-aimdo 动态显存开启）。
-     *    Windows WDDM 下 torch.cuda.mem_get_info() 看不到其它进程占用的显存，关掉 DynamicVRAM
-     *    会导致旧 ModelPatcher 误以为全卡空闲而把 DiT 硬塞进 WDDM 共享内存，卡死在节点 15
-     *    （SamplerCustomAdvanced 0/20，GPU 功耗跌至 ~120W）。开启 DynamicVRAM 后 comfy-aimdo
-     *    通过 NVML 实时感知全卡显存压力 + 配合采样前 VRAM_Debug 卸模型，稳定吃满目标显存预算。
-     *  · optVramHeadroomGb：配合 DynamicVRAM 传 --vram-headroom（默认 1.5G），让 comfy-aimdo
-     *    计入其它程序占用的显存并保留足够安全余量，避免 WDDM 共享内存溢出同时保持高权重驻留。
-     *  · optDisableComfyCompiler：关闭 aimdo 内存图编译与 CUDA Graph 录制（默认开），避免
-     *    malloc_graph 死锁 / 图打断与 Windows 栈溢出。
-     *  · optDisablePinnedMemory：默认 false（启用 comfy-aimdo Pinned DMA，Windows 下由 ComfyUI
-     *    自动封顶至物理内存 40%）；显著加快 DynamicVRAM 权重交换与多 LoRA 流式传输。
-     *  · optReserveVramGb：预留安全垫，默认 1G；若用户手动勾选 --disable-dynamic-vram，
-     *    启动时会自动叠加当前其它进程已占用的显存，防止旧分配器溢出 WDDM。
-     *  · optExpandableSegments：仅配合 --disable-cuda-malloc 有效，cu130 默认关闭。 */
+    /* 16G / 24G 防卡死与启动优化（24G 目标 18–20G Resident + 高速 DMA）： */
     optDisableDynamicVram: false,
     optDisableComfyCompiler: true,
     optDisablePinnedMemory: false,
@@ -1912,11 +1821,7 @@ function defaultConfig() {
 function loadConfig() {
   const raw = readJson(configPath(), {}) || {};
   const cfg = Object.assign(defaultConfig(), raw);
-  /* 一次性迁移旧版配置：
-   *  · v1→v2：把旧硬编码 4G reserve 与 cu130 冲突的 expandable_segments 迁到新默认；
-   *  · v2→v3：v2 曾默认开启 --disable-dynamic-vram，导致 Windows WDDM 下其它进程占显存时
-   *    卡死在节点 15（SamplerCustomAdvanced）；升级后恢复 DynamicVRAM + --vram-headroom 2，
-   *    后续用户在 UI 手动改过的选项一律保留。 */
+  /* 一次性迁移旧版配置： */
   const prevVer = Number(raw.optVramProfileVer || 0);
   if (prevVer < OPT_VRAM_PROFILE_VER) {
     if (prevVer < 2) {
@@ -3814,10 +3719,7 @@ function backendStartFailText(err, detail) {
 }
 
 /** 任务用：确保 ComfyUI 可用 */
-async function ensureBackendReadyForJob() {  /* ① 先用后端自己报的内存事实看一眼：跑过多轮 4K 超分 / 补帧的服务进程 RSS 只涨不落，
-   *    第 N 单比第 2 单的可用内存少得多（见 POST_MEM_RAIL_* 注释）。
-   *    空闲内存已经低于硬闸、又确实是「量到的水位偏低」时，先回收再干活 —— 与其在
-   *    一台被自己撑小的机器上再挤一单，不如花一次重载把内存要回来。 */
+async function ensureBackendReadyForJob() {  /* ① 先用后端自己报的内存事实看一眼：跑过多轮 4K 超分 / 补帧的服务进程 RSS 只涨不落， */
   const cfg0 = loadConfig();
   const port0 = Number(cfg0.port) || DEFAULT_PORT;
   const active0 = refreshStaleLock() || !!activeGenerate; /* 有任务在跑就绝不动后端 */
@@ -4016,13 +3918,7 @@ async function startBackend() {
   appendConsole("starting ComfyUI…");
   const outFd = fs.openSync(consoleLogPath(), "a");
   const args = ["main.py", "--listen", "127.0.0.1", "--port", String(port)];
-  /* 根治空闲显存 <20G 卡死在节点 15（SamplerCustomAdvanced）的核心组合：
-   *  ① 默认保持 DynamicVRAM 开启（comfy-aimdo 通过 NVML + WDDM 匹配实时感知其它进程显存占用），
-   *     同时传 --vram-headroom（默认 2G）保证全卡至少留出 2G 真实空闲显存，避免 WDDM 共享内存溢出；
-   *  ② 默认开启 --disable-comfy-compiler：彻底消除 malloc_graph 死锁 / 图打断与 Windows 栈溢出；
-   *  ③ 若用户显式勾选 --disable-dynamic-vram，因为 Windows WDDM 下 torch.cuda.mem_get_info()
-   *     看不到其它进程已占用的显存，这里自动用 nvidia-smi 测出当前外部显存占用并叠加进 --reserve-vram，
-   *     避免旧 ModelPatcher 把 DiT 硬顶进共享内存导致卡死。 */
+  /* 根治空闲显存 <20G 卡死在节点 15（SamplerCustomAdvanced）的核心组合： */
   const disableDynamic = cfg.optDisableDynamicVram === true;
   if (disableDynamic) args.push("--disable-dynamic-vram");
   if (cfg.optDisableComfyCompiler !== false) args.push("--disable-comfy-compiler");
@@ -4058,10 +3954,7 @@ async function startBackend() {
   if (reserveGb > 0) {
     args.push("--reserve-vram", String(reserveGb));
   }
-  /* 系统内存缓存保留下限：ComfyUI 默认非活跃阈值 = 100% 内存（最高 128G），
-   * 会把超分链的整段视频帧张量一直留在 RAM 里 → 64G 机器被跑满。
-   * 给两个阈值（活跃 headroom / 非活跃 headroom）后，内存吃紧时它才开始释放缓存产物。
-   * 0 / 非法值 = 不加这个参数，退回服务默认（留给想自己调的机器）。 */
+  /* 系统内存缓存保留下限：ComfyUI 默认非活跃阈值 = 100% 内存（最高 128G）， */
   const cacheRamGb = Math.round(Number(cfg.optCacheRamGb));
   if (Number.isFinite(cacheRamGb) && cacheRamGb > 0) {
     const inactiveGb = Math.max(1, Math.floor(cacheRamGb / 2));
@@ -4320,16 +4213,7 @@ function buildH3Workflow(params, uploaded, notes) {
     audioLinks.push(link(an, 0));
   });
 
-  /* 分段衔接子图（内置 FL2VA / R2V 都生效；自建 ComfyUI 工作流不走这里）：
-   *   上一段成片 → 末尾 chainFrames 帧 = 段间引导窗口（构图 / 角色 / 场景连续性的来源）。
-   * FL2VA：再取该窗口最后一帧（=「帧数-1」）充当锚定构图的首帧；用户自备首帧时尊重用户首帧，
-   *        衔接帧只作兜底（不覆盖）。
-   * R2V ：MiniMaxH3ReferenceToVideo 没有 first_frame，锚只能是「一路参考视频」——该窗口的画面帧
-   *        直接作为 ref_video_k（官方 <Video N> 语义含 video continuation / 续写起点）。
-   *        ref_video_k 收 IMAGE 帧序列（与既有 GetVideoComponents 输出同口径，不必 CreateVideo 回灌
-   *        成 VIDEO 再拆），且只喂画面不喂音轨：窗口只有 N 帧，配整段音轨会音画长度不匹配。
-   * chainDenoise ∈ (0,1) 时落到 BasicScheduler.denoise = 引导加重绘（对引导区域重绘以重置画质，
-   * 抑制长片逐段劣化）；0 / 1 = 纯引导（沿用全局 denoise）。 */
+  /* 分段衔接子图（内置 FL2VA / R2V 都生效；自建 ComfyUI 工作流不走这里）： */
   const chainFrames = Math.max(1, Math.min(60, Math.round(Number(params.chainFrames) || 22)));
   let chainAnchor = null;
   let chainRefVideo = null;
@@ -4442,12 +4326,7 @@ function buildH3Workflow(params, uploaded, notes) {
     };
     const first = imageNodes.find((x) => x.role === "first");
     const last = imageNodes.find((x) => x.role === "last");
-    /* 有用户首帧则尊重用户首帧；否则用上一段成片的末帧充当锚定构图的首帧（分段衔接）。
-     * 首帧一律先过 ImageScale 归一化到「本次画布 + 等比铺满 + 居中裁切」——与后端 last_frame 的口径
-     * 完全一致（nodes_minimax_h3.py 的 _resize(..., "center")）。原因：后端对 first_frame 曾经是硬拉伸
-     * （_resize(..., "disabled")），同一张图分别接首/末帧时，只要宽高比与输出不符，两端就是拉伸版 vs
-     * 裁切版两张不同的张量，模型只能从一张走到另一张 → 表现为镜头推近 / 构图漂移 / 收不回原位（首尾
-     * 同图也不 loop；1080×717 → 1280×704 实测首尾 PSNR 12.5dB）。这里先裁好，两端才对得上。 */
+    /* 有用户首帧则尊重用户首帧；否则用上一段成片的末帧充当锚定构图的首帧（分段衔接）。 */
     const firstSrc = first ? link(first.nid, 0) : chainAnchor ? link(chainAnchor, 0) : null;
     if (firstSrc) {
       const firstFit = String(id++);
@@ -4464,11 +4343,7 @@ function buildH3Workflow(params, uploaded, notes) {
     nodes[h3Node] = w("MiniMaxH3ImageToVideo", h3Inputs);
   }
 
-  /* 24G 优化链（均可关，默认开）：Easy → Shift → (LowVRAM 或 Sol-Attn) → ChunkFFN → Sage
-   * 注意：ComfyUI 原生 BlockSparseAttention 通过 double_block 传 attention= 参数，与 KJNodes 的
-   * MiniMaxLowVRAMAttention（minimax_block_lowmem_forward 不接收 attention= 且自带 4K qkv chunk）冲突，
-   * 开启 Sol-Attn 稀疏注意力时必须跳过 MiniMaxLowVRAMAttention，两者不可并存。
-   * TeaCache 已移除（仅保留 EasyCache 步缓存） */
+  /* 24G 优化链（均可关，默认开）：Easy → Shift → (LowVRAM 或 Sol-Attn) → ChunkFFN → Sage */
   if (params.optEasyCache !== false) {
     const easyNode = String(id++);
     nodes[easyNode] = w("EasyCache", {
@@ -4907,14 +4782,7 @@ function buildPostWorkflow(params) {
   return nodes;
 }
 
-/* 后处理收尾段（释放权重 / 量显存 / 回收后端）的封顶时间。
- * 产物落盘、全局锁与 activeGenerate 都已经放掉，这段只是「打扫战场」。
- * 旧写法把它整段 await 在 IPC 回执之前：一旦其中任何一步卡住（4K 超分后
- * nvidia-smi 无响应、/free 不答、taskkill 拖死），h3:postProcess 就永远不返回 →
- * 画布上那颗超分 / 补帧节点一直停在「运行中」，而渲染层的媒体串行链正等着这个回执，
- * 于是后面所有媒体节点全被它堵死，连点 ✕ 停止也放不出来（用户报的现场：
- * 超分出了片、节点不结束、手动关闭照样堵）。现在给它封顶：超时只记一条日志，
- * 回执先发，打扫继续在后台跑。 */
+/* 后处理收尾段（释放权重 / 量显存 / 回收后端）的封顶时间。 */
 const POST_TAIL_TIMEOUT_MS = 30000;
 
 /** Promise 软超时：超时不抛错、不取消，只让调用方不再等它（后续仍在后台继续）。 */
@@ -5044,10 +4912,7 @@ async function postProcessVideo(params) {
     let port = Number(ready.port) || Number(cfg.port) || DEFAULT_PORT;
     const comfy = comfyDir(cfg.installDir);
 
-    /* 连续跑同一套后处理权重：先对齐显存（见 prepareModelSlot 头部）—— 同签名复用，
-       换类型 / 换权重 / 从生成切过来才先释放。必须放在显存预检**之前**：从生成切过来时
-       先把常驻的 DiT / VAE 卸掉，卡才腾得出来；连着超分 / 补帧同一档时也不会被自己常驻的
-       上一份权重拒单。 */
+    /* 连续跑同一套后处理权重：先对齐显存（见 prepareModelSlot 头部）—— 同签名复用， */
     const postModelHint = String(((kind === "interp" ? req.interp : req.upscale) || {}).model || "");
     emitProgress({ phase: "post", nodeId, message: "正在对齐显存（同一档连续后处理会直接复用）…", pct: 4 });
     const slot = await prepareModelSlot(port, "post:" + kind + ":" + postModelHint, label, {
@@ -5216,10 +5081,7 @@ async function postProcessVideo(params) {
         appendConsole("[post] upscale model 校正：" + opts.model + " → " + m.model);
         opts = Object.assign({}, opts, { model: m.model });
       }
-      /* 内存闸：超分链的峰值是「整段视频的帧张量 + float32 副本」，全在系统内存里，
-       * 显存反而是空的。提交前按源分辨率 + 容器里的帧数估一次：先二分目标长边，
-       * 仍放不进预算就进超分前预缩放源帧（preScale），别等 64G 被跑满
-       * （估不出帧数 / 读不到系统内存时原样放行，不误伤）。 */
+      /* 内存闸：超分链的峰值是「整段视频的帧张量 + float32 副本」，全在系统内存里， */
       const ramPlan = resolveUpscaleRamPlan(
         Object.assign({}, opts, { sourcePath }),
         sourceWidth,
@@ -5729,10 +5591,7 @@ async function postProcessVideo(params) {
         const freePort = Number(cfg.port) || DEFAULT_PORT;
         if (warmSlot.seq !== warmSeq0) await finishModelUse(freePort, jobOk, label);
         appendConsole("[post] 显存处理完毕");
-        /* 内存护栏：/free 只卸模型、不清 glibc arena —— 刚这一单积下的帧张量缓存未必还回系统。
-         * 这里量一次「任务之后还剩多少」，与任务开始时那次比较：
-         * 服务守住超过一半内存 / 本机已低于硬闸 → 把后端回收掉（后台等空闲再重启，不阻塞本次回执）。
-         * 判据只认后端自己报的 fact（同口径），量不到就一条都不动。 */
+        /* 内存护栏：/free 只卸模型、不清 glibc arena —— 刚这一单积下的帧张量缓存未必还回系统。 */
         if (!isSandbox && cfg.optRebuildOnRamHigh !== false && ramBeforeFreeGb != null) {
           ramAfterFreeGb = (await probeComfyRamStats(freePort, { reuse: false })).free;
           if (ramAfterFreeGb != null) {
@@ -5846,10 +5705,7 @@ async function copyOutputToDir(comfy, filename, subfolder, exportDir, preferredN
   return uniq.path;
 }
 
-/* ── 产物 take 编号：目标文件已存在时固定用 #1、#2 … 标「第几个 take」 ──
- *  旧版本固定贴 _1，且渲染层把改名后的路径写回节点，于是同一路径反复跑会叠成 foo_1_1_1。
- *  这里统一：先剥掉末尾的 take 标记（#N 认号，_N / _0N 当旧标记剥掉），
- *  再从「上一个号 + 1」起找第一个空号 —— 号只增不减，绝不叠加后缀。 */
+/* ── 产物 take 编号：目标文件已存在时固定用 #1、#2 … 标「第几个 take」 */
 function takeStemParts(stem) {
   let base = String(stem || "");
   let from = 0;
@@ -5895,16 +5751,7 @@ function isSageDisabledMode(mode) {
   return /^(disabled|off|none|false|0)?$/i.test(String(mode == null ? "disabled" : mode).trim());
 }
 
-/* ── Sage Attention（注意力加速）自检与补装 ────────────────────────────────
- * 为什么判据不是 `import sageattention` 一条就够（原来只判这一条）：
- *   · sageattention 的 core 在 **import 期**就 `from .triton.… import …` 拉 Triton kernel；
- *     Windows 上 PyPI 没有 `triton`（Linux-only），只装 sageattention 不装 triton-windows
- *     一样 import 失败 —— 两个包必须成对。
- *   · sm89（4090）走的是预编译 CUDA 内核 `_qattn_sm89`；架构不在内核白名单里等于没加速。
- *   · 判错的代价很大：工作流里挂了 PathchSageAttentionKJ 而包实际不可用时，ComfyUI 在
- *     /prompt 校验阶段就炸（invalid prompt: prompt_outputs_failed_validation），整次生成白跑。
- * 所以一次 python 探测同时报出 py / torch / cuda / sm / triton / sage 六项事实，
- * 结果缓存 10 分钟（import torch 要几秒，状态刷新每 4 秒一次，绝不能每次都探）。 */
+/* ── Sage Attention（注意力加速）自检与补装 */
 const SAGE_PROBE_TTL_MS = 10 * 60 * 1000;
 const SAGE_SUPPORTED_SM = ["sm75", "sm80", "sm86", "sm87", "sm89", "sm90", "sm100", "sm120", "sm121"];
 const SAGE_RELEASE_API = "https://api.github.com/repos/woct0rdho/SageAttention/releases?per_page=30";
@@ -6102,15 +5949,7 @@ function readSageProbe(installDir) {
   return _sageProbe ? _sageProbe.value : { probed: false, ok: false, why: "checking" };
 }
 
-/* ── 后处理依赖体检（流式超分 / 补帧的 venv 依赖）──────────────────────────
- * 现场（2026-xx）：流式超分不出片，日志只有一行
- *   "stream_upscale_failed: ... No module named 'cv2'"
- * 然后宿主静默回退 ComfyUI 图链。根因不是显卡也不是权重，而是**安装漏了 opencv**：
- * ComfyUI 自带 requirements.txt 只有 numpy / av / kornia，h3-pack 的安装脚本也从没补过
- * opencv，而流式脚本缩帧时 import cv2 → 第一帧就炸。
- * 现在两边都堵住：脚本缺 cv2 也照跑（torch area 缩放），安装脚本显式装
- * opencv-python-headless；这里的探针只负责**把缺哪个模块说清楚**（出片前，而不是出片后）。
- * find_spec 不 import 模块（torch 要几秒），但结果照样缓存 10 分钟。 */
+/* ── 后处理依赖体检（流式超分 / 补帧的 venv 依赖） */
 const POST_DEPS_PROBE_PY = [
   "import json",
   "import importlib.util as u",
@@ -6190,11 +6029,7 @@ function readPostDepsProbe(installDir) {
   return value;
 }
 
-/* ── kernel 试跑（生成前那一档，必须项）─────────────────────────────────
- * 「正确启动」不能只证明 import 成功：缺本机架构的 .pyd 时是**调用期**才炸，而工作流里挂了
- * PathchSageAttentionKJ 之后再炸，ComfyUI 会直接把 /prompt 打到 validation failed，白跑一轮。
- * 所以生成前真跑一次 sageattn 小张量并校验 finite。结果按 venv + 版本三件套缓存 10 分钟
- * （与 import 探测同一个 TTL），不会每次出片都多花几秒。 */
+/* ── kernel 试跑（生成前那一档，必须项） */
 let _sageSmoke = null;
 const SAGE_SMOKE_TTL_MS = 10 * 60 * 1000;
 /** 编译器进程（ptxas）自己起不来 ≠ Sage 装坏了：0xC0000142 STATUS_DLL_INIT_FAILED 是进程
@@ -6266,16 +6101,7 @@ function sageMissingHint(probe) {
   );
 }
 
-/* ── 豁免（唯一出口）─────────────────────────────────────────────────────
- * 口径（需求确认）：Sage 加速是 H3 的**必须项** —— 安装装不上就判安装失败、后端未就绪就
- * 拒绝启动、生成未就绪就阻断。撞上客观不可用（GPU 架构不在支持列表 / 本机 torch+CUDA 组合
- * 没发轮子 / 非 N 卡 / 离线）时，唯一出口是用户**显式**声明放弃：
- *   · 配置项 sageExempt { venv, sm }：写进 H3 的 config.json；
- *   · 环境变量 MT_H3_SAGE_EXEMPT=1：临时（本次运行）生效，安装脚本 install.ps1 同样认它。
- * 生效范围绑定环境：venv 路径不同 → 失效（换目录重装即重新变严）；记录的 sm 与实测不同 →
- * 失效（换显卡）。不放界面按钮：这是一条「我知道后果」的声明，不是顺手一点的开关。
- * 另：画布节点显式关掉 Sage（optSageAttn=false / sageMode=disabled）也按「已豁免」处理，
- * 但每条都留 warning，绝不静默。 */
+/* ── 豁免（唯一出口） */
 function sageEnvExemptOn() {
   return /^(1|true|yes|on)$/i.test(String(process.env.MT_H3_SAGE_EXEMPT || "").trim());
 }
@@ -7096,11 +6922,7 @@ async function submitAndWaitComfy(port, clientId, promptGraph, nodeId, stage, op
           const msg = String((e && e.message) || e);
           if (msg === "cancelled" || (activeGenerate && activeGenerate.abort))
             throw new Error("cancelled");
-          /* 轮询 /history 的超时与连接抖动**不是**任务失败：ComfyUI 在采样前的模型初始化
-             （装载 15G TE / 20G DiT）会把 CPU 占满，aiohttp 的响应可能超过这次 20s 超时。
-             旧写法把它当任务错误 → 节点在「刚提交、还在 Model Initializing」时就报一句裸
-             "timeout" 收场，收尾再把后端停掉：用户看到的正是「点 ▶ 立刻自动结束、H3 根本没跑」。
-             这里只记一行继续轮询；真卡死仍由无进度看门狗（stallMs）与总上限（maxMs）兜住。 */
+          /* 轮询 /history 的超时与连接抖动**不是**任务失败：ComfyUI 在采样前的模型初始化 */
           if (/timeout|ETIMEDOUT|ECONNRESET|ECONNREFUSED|socket hang up/i.test(msg)) {
             appendConsole("[watchdog] 轮询 " + label + " 暂时无响应（" + msg + "），继续等后端");
             await sleepAbortable(2500);
@@ -7297,20 +7119,7 @@ async function ensureVramWithRecycle(port, opts) {
   return { port: nextPort, gate: nextGate };
 }
 
-/* ── 连续运行复用已加载权重（同一模型连跑不卸载 / 不重载） ─────────────────────
- * 用户口径：同一插件连续处理（例如连着出几条 H3 视频、连着超分几段）时，过去每单收尾都
- * POST /free 把 DiT / VAE 卸掉、下一单再重新加载 —— 白等几分钟，还多一轮显存分配抖动，
- * 而 ComfyUI 偶发卡死正是「上一单残留还挂在卡上」这一类。只有**换模型 / 换任务类型**才需要
- * 先释放；同一件事连跑就直接复用显存里已加载的权重。
- * 三条护栏（少一条就会变成「省了时间但攒显存」）：
- *   ① 签名不同（换生成形态 R2V↔FL2VA / 换自建工作流 / 生成↔后处理 / 换后处理权重）
- *      → 提交前照旧 POST /free 卸干净，绝不把旧的权重带进新模型；
- *   ② 同签名连跑 → 不动手，ComfyUI 自己复用显存里的权重（最省时间）；
- *   ③ 泄漏护栏：每单收尾量一次整卡占用，比「本轮首次常驻」涨过 H3_WARM_LEAK_MB
- *      → 立刻释放并重建基线（残留张量 / 碎片不跨多单累积）。
- * 空闲释放：vramHooks 登记了 keepWarmMs（H3_WARM_IDLE_MS）—— 收尾窗口内没有新任务，
- * 主进程 local-model-vram 会调 soft() 释放；别的后端起跑要显存时也会立刻释放它。
- */
+/* ── 连续运行复用已加载权重（同一模型连跑不卸载 / 不重载） */
 const H3_WARM_IDLE_MS = 10 * 60 * 1000;
 /* 连续同签名运行之间整卡占用允许的涨幅（MB）：超过就认为有残留没还，释放一次重建基线 */
 const H3_WARM_LEAK_MB = 1024;
@@ -7576,11 +7385,7 @@ async function generateVideo(params) {
 
     emitProgress({ phase: "generate", nodeId, message: "正在对齐显存（同一模型连续运行会直接复用）…", pct: 4 });
 
-    /* 连续跑同一套权重：先对齐显存（见 prepareModelSlot 头部）——同签名复用、换模型先释放。
-       必须在显存预检**之前**：卡上已经躺着同一套权重时，14G 空闲门槛对本次没有意义
-       （上一个同款任务刚用它跑过），否则连跑第二单会被自己常驻的权重拒单。
-       签名里带上「会改变权重加载方式」的开关（Sage / 低显存注意力 / 权重档位）：改了它们就当成换模型，
-       老老实实释放重载一次，别把按旧方式补丁过的权重拿来跑新设置。 */
+    /* 连续跑同一套权重：先对齐显存（见 prepareModelSlot 头部）——同签名复用、换模型先释放。 */
     const genSlotSig =
       "gen:" +
       (sig.hasRef2va ? "r2v" : "fl2va") +
@@ -7948,11 +7753,7 @@ async function generateVideo(params) {
   }
 }
 
-/* ═══════════ 安装后自检（视频类）：把「装好了」证成「真能出片」 ═══════════
- * 编排（谁跑 / 结果落哪 / 等锁排队 / 产物目录 / 往安装窗推进度）全在 plugins/plugin-selfcheck.js，
- * 本宿主只负责这一段业务：要件判据 → 环境体检 → 等全局生成锁 → 真出片 → 校验产物。
- * 档位一律取最低：4 秒（duration 的夹取下限）/ 480p（最小分辨率档）/ 20 步 ——
- * 自检要证明的是「这条链路通」，不是「出一支好片」；更大的档位只是白烧用户几分钟显卡。 */
+/* ═══════════ 安装后自检（视频类）：把「装好了」证成「真能出片」 */
 
 /** 体检超时：healthCheckInstall 内部会把入参夹到 ≥30s（该函数的 Math.max(30000, …)），
  *  这里给 60s —— `python -m app` 只打印一份环境 JSON，正常几秒就退；
@@ -7991,11 +7792,7 @@ async function selfcheckVideo(ctx) {
 
   if (aborted()) return outCancelled();
 
-  /* ── 1. 安装信号：要件都不齐就别往后走（这一步只读文件，不碰后端、不烧显存） ──
-   * 安装目录优先取内核给的 ctx.installDir；内核当前的 getInstallDirOf 接线回的是空串
-   * （见 main.js 的 initPluginSelfcheck），所以再回落到本宿主自己的 config（loadConfig().installDir）
-   * —— 只认 ctx 会把「已经装好」误判成「没装」。
-   * 判据用本文件现成的 projectSignals().ready = 脚手架 && ComfyUI venv && 主权重三件齐。 */
+  /* ── 1. 安装信号：要件都不齐就别往后走（这一步只读文件，不碰后端、不烧显存） */
   const installDir = String(C.installDir || "").trim() || String(loadConfig().installDir || "").trim();
   const sig = projectSignals(installDir);
   const miss = [];
@@ -8044,10 +7841,7 @@ async function selfcheckVideo(ctx) {
   }
   step("等待全局生成锁", "ok", "锁已空闲");
 
-  /* ── 4. 真出片：走与画布节点完全同一条 generateVideo（只把档位压到最低） ──
-   * 产物目录必须用内核给的本次自检目录；拿不到就**不生成** ——
-   * generateVideo 在 outputDir 为空时会兜底复进画布资产目录（用户的正经产物区），
-   * 自检的临时产物落到那儿，比不测更糟。 */
+  /* ── 4. 真出片：走与画布节点完全同一条 generateVideo（只把档位压到最低） */
   const artifactDir = String(C.artifactDir || "").trim();
   if (!artifactDir) {
     step("准备产物目录", "fail", "内核没给自检产物目录（取不到数据目录）");
@@ -8057,10 +7851,7 @@ async function selfcheckVideo(ctx) {
   /* nodeId 必给：generateVideo 第一件事就是查它，缺了直接 missing_node_id。
      固定前缀 + 时间戳 —— 一眼认得出是自检单，也不会和画布节点 id 撞。 */
   const nodeId = "selfcheck-h3-" + Date.now();
-  /* 取消要能真打断这一单：内核的 signal.abort() 会回调 signal.onAbort（它在 abort 里调），
-     这里接上本宿主现成的 cancelGenerate(nodeId)（置 abort 标志 + interrupt ComfyUI + 释放锁 + 收尾停后端）。
-     只靠 ctx.signal.aborted 轮询的话，用户点了「取消自检」得等整段视频跑完才收手。
-     注：全局锁不在这里手工清 —— generateVideo 自己 tryAcquireLock，也自己 clearLock。 */
+  /* 取消要能真打断这一单：内核的 signal.abort() 会回调 signal.onAbort（它在 abort 里调）， */
   if (C.signal && typeof C.signal === "object") {
     C.signal.onAbort = () => {
       try {
@@ -8672,10 +8463,7 @@ async function runCustomWorkflow(ctx) {
         ? params.wfValues
         : {},
   );
-  /* 提示词兜底：自建工作流里那颗文本 / 提示词参数没被映射（节点 wfParams 为空、或映射表里
-     没有它）时，端口上接的提示词会被**静默丢掉** —— 现场：内置 FL2VA 模板跑出一条
-     prompt="" 的片子，只有翻 /history 才看得出来（用户侧看起来「生成成功」）。
-     只在「参数表里确实有文本参数、而它还没有值」时补调用方的提示词，不做别的注入。 */
+  /* 提示词兜底：自建工作流里那颗文本 / 提示词参数没被映射（节点 wfParams 为空、或映射表里 */
   {
     const promptText = String(params.prompt == null ? "" : params.prompt).trim();
     if (promptText) {
@@ -9955,16 +9743,7 @@ async function openWorkflowInComfyEditor(opts) {
   };
 }
 
-/* ───────────── 内嵌 ComfyUI 编辑器：为什么需要一条专用的 session ─────────────
- *
- * 症状（真机取证）：控制台窗是 file:// 页面，把 http://127.0.0.1:<port>/ 塞进 <iframe> 后是空白的，
- * iframe 里没有 window.app，注入超时报 frontend_not_ready。
- * 根因在 ComfyUI 自己的 server.py：它对任何带 `Sec-Fetch-Site: cross-site` 的请求直接 403
- * （create_origin_only_middleware，0.34 起的行为）。Chromium 对 file:// 页面里嵌的 http 子帧
- * 正好发这个头 —— 顶层打开（地址栏导航）发的是 `none`，所以「单独开个窗口」能载入，「内嵌」不行。
- * 修法：只给控制台窗单独一个 partition，只对回环地址的请求去掉这个头。
- * 不动 ComfyUI 的 Host/Origin 一致性检查（那才是它真正防跨站的东西），也不污染应用全局 session。
- * 用 persist: 前缀，ComfyUI 自己的 localStorage / IndexedDB 设置照旧留存。 */
+/* ───────────── 内嵌 ComfyUI 编辑器：为什么需要一条专用的 session */
 const H3_CONSOLE_PARTITION = "persist:h3-console";
 let comfyFrameSessionReady = false;
 
@@ -10706,10 +10485,7 @@ function registerH3Ipc(opts) {
       return { ok: false, error: String((e && e.message) || e) };
     }
   });
-  /* 画布 video_gen 节点面板用：把节点上已存的「提升为节点参数」表与该图最新扫描合并
-     （保留用户改过的 key / label / type；图上已消失的落点标 stale 不直接删；
-     新扫出的建议参数按落点去重追加）。合并逻辑真源只在 h3-workflows.js，渲染层不复制一份。
-     只读条目（内置 / ComfyUI 目录）同样走这里 —— 它们在节点里可以直接选中执行。 */
+  /* 画布 video_gen 节点面板用：把节点上已存的「提升为节点参数」表与该图最新扫描合并 */
   ipcMain.handle("h3:wfSyncParams", async (e, opts) => {
     try {
       const o = h3wf.isPlainObject(opts) ? opts : {};

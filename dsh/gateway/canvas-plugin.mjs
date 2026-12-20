@@ -30,7 +30,7 @@ export const name = 'mtnode-canvas'
 export const inject = ['tools']
 
 const KINDS = [
-  'input_any', 'input_text', 'input_image', 'input_audio', 'input_video', 'input_file', 'db_table', 'proc_text', 'proc_image', 'proc_video', 'flux3klein_gen', 'qwenimage_gen', 'krea2_gen', 'mossimage_gen', 'image_upscale', 'yue_gen', 'breeze_gen', 'deepseek_tts', 'deepseek_asr', 'moss_music', 'infinitetalk_gen', 'video_gen', 'video_upscale', 'video_interp', 'remotion',
+  'input_any', 'input_text', 'input_image', 'input_audio', 'input_video', 'input_file', 'db_table', 'proc_text', 'proc_image', 'proc_video', 'flux3klein_gen', 'qwenimage_gen', 'krea2_gen', 'mossimage_gen', 'image_upscale', 'yue_gen', 'breeze_gen', 'suno_gen', 'deepseek_tts', 'deepseek_asr', 'moss_music', 'infinitetalk_gen', 'video_gen', 'video_upscale', 'video_interp', 'remotion',
   /* 表单输入 / 批量清单 / 素材绑定 / 应用节点 */
   'input_form', 'input_batch', 'asset', 'appnode',
   /* 数字人节点（插件后端，右侧菜单「处理节点 → 视频生成」的成员）：端口见 mtnode-canvas-edit-rules */
@@ -171,6 +171,7 @@ Available actions:
 - undo / redo: undo or redo the last canvas edit — same foreground-only rule (the undo stack belongs to the canvas you see).
 - export_canvas_png: take a high-resolution PNG "photo" of the whole canvas this run belongs to — every node, wire and mark, tiled and stitched exactly like the app's footer camera button (生成高清总览图). Read-only: nothing on the canvas changes. Like select_nodes it acts on the canvas on screen, so it is rejected when this run's own canvas is in the background (switch to it first); the host briefly reveals the canvas and restores the view afterwards, so the user sees a short pan. Pass path to choose an absolute .png destination; omit it and the PNG is written into that canvas's asset folder. The receipt returns the file path — hand it to mtnode_vision when you actually need to READ the picture (OCR / layout / verifying what was built), or give it to the user as a deliverable.
 - list_dsh_plugins: list DSH agent plugins (id, package, enabled/disabled, core/user). Read-only; no restart.
+- get_proxy / set_proxy / test_proxy: inspect, configure, and connectivity-test MTNode's proxy (scoped to services requiring a proxy such as suno; never modifies global proxy settings or affects direct providers/nodes). set_proxy accepts proxyUrl (socks5://... or http://...), enabled (boolean), scopes (currently restricted to ["suno"]). test_proxy accepts optional proxyUrl and targetUrl (default https://www.google.com/generate_204).
 
 Irreversible / admin actions — only when the user's own request names the action and its target; never as a diagnostic or to "prepare the runtime":
 - delete_workflow: permanently delete a workflow + its local assets (a locked run: own canvas only).
@@ -339,7 +340,7 @@ const NODE_PROPS = {
   imgBackground: { type: 'string', enum: ['', 'auto', 'opaque', 'transparent'] },
   maskOn: { type: 'boolean', description: '蒙版重绘（透明区 = 重绘）。' },
   negativePrompt: { type: 'string', description: 'proc_video 反向提示词（HappyWan / 可灵 AI MCP / 自定义视频 API 生效）。' },
-  videoMediaMode: { type: 'string', enum: ['auto', 'reference', 'first_last'], description: 'proc_video 输入素材角色模式：auto（自动） / reference（多参考素材） / first_last（首尾帧，不可与多参考混用）。' },
+  videoMediaMode: { type: 'string', enum: ['auto', 'reference', 'first_last'], description: 'proc_video 输入素材角色模式：auto（自动） / reference（多参考素材） / first_last（首尾帧，会固化输入端子为 0=提示词 / 1=首帧 / 2=尾帧 / 3=控制，不可与多参考混用）。' },
   videoDuration: { type: 'number', description: 'proc_video 时长（秒）：HappyWan 支持 -1（自动）或 2–45；可灵 MCP 支持 -1（默认）或 3–45；MAGI-2 支持 4–30。' },
   videoResolution: { type: 'string', enum: ['480P', '720P', '1080P'], description: 'proc_video 输出分辨率（HappyWan/可灵 MCP 480P/720P/1080P；MAGI-2 固定 1080p）。' },
   videoRatio: { type: 'string', enum: ['adaptive', '21:9', '16:9', '4:3', '1:1', '3:4', '9:16'], description: 'proc_video 画幅比例（adaptive 仅 HappyWan/可灵 MCP 可用）。' },
@@ -838,6 +839,9 @@ export function apply(ctx) {
           'install_dsh_plugin',
           'remove_dsh_plugin',
           'set_dsh_plugin',
+          'get_proxy',
+          'set_proxy',
+          'test_proxy',
         ],
         description: 'App-level action to perform.',
       },
@@ -876,7 +880,20 @@ export function apply(ctx) {
       },
       enabled: {
         type: 'boolean',
-        description: 'For set_dsh_plugin: true = mount, false = unmount.',
+        description: 'For set_dsh_plugin: true = mount, false = unmount. For set_proxy: true = enable proxy, false = disable.',
+      },
+      proxyUrl: {
+        type: 'string',
+        description: 'For set_proxy / test_proxy: proxy URL such as socks5://127.0.0.1:8400 or http://127.0.0.1:8400.',
+      },
+      targetUrl: {
+        type: 'string',
+        description: 'For test_proxy: URL to test through the proxy (default https://www.google.com/generate_204).',
+      },
+      scopes: {
+        type: 'array',
+        items: { type: 'string' },
+        description: 'For set_proxy: scoped targets (currently restricted to ["suno"]).',
       },
       id: {
         type: 'string',

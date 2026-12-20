@@ -55,17 +55,9 @@
 
 /* ───────────────────────── 常量 ───────────────────────── */
 
-/* 顶栏「应用」入口的可见口径：**所有已登录账号**都能看到应用中心与应用开发（原白名单
-   常量 ["ms2308"] 已去掉）。未就绪 / 未登录一律隐藏；登录态变化时
-   同步显隐（退出登录时连页面一起收掉）。上架不吃客户端门禁：服务端按当前登录账号绑 owner
-   并强制账号配额（store-saas/server.mjs 的 appQuotaError）。 */
+/* 顶栏「应用」入口的可见口径：**所有已登录账号**都能看到应用中心与应用开发（原白名单 */
 
-/* 左导航（顺序即显示顺序）：[id, 标题, 副标题]
-   本轮口径（用户共识）：应用 / 库 / 开发中应用 / 开发 —— 第 3 格是原「我的应用」那一页改名后
-   装两块：上半 = **本机开发目录里的应用**（只读清单，点一条去「开发」页），
-   下半 = 我上架到云端的条目（原页能力原样留着，见 appsPaintMinePage）。
-   id 仍是 "mine"（沿用既有取数 / 视图切换 / 冒烟口径；改 id 会把这一条链整个拔起来，
-   而它承载的还是同一份「我的东西」），判据见 appsDevListOf。 */
+/* 左导航（顺序即显示顺序）：[id, 标题, 副标题] */
 const APPS_NAV = [
   ["apps", "应用", "浏览云端目录 · 下载到本机后用独立窗口运行"],
   ["lib", "库", "本机已下载的应用：打开 · 更新 · 二次开发 · 卸载"],
@@ -76,10 +68,7 @@ const APPS_NAV = [
 /* 目录缓存新鲜期（毫秒）：这段时间内重开页面 / 切页不重复拉云端目录 */
 const APPS_CAT_TTL = 5 * 60 * 1000;
 
-/* 「云端答了、就是 0 条」原来在页头有一句实话（APPS_CAT_EMPTY_HINT）：
-   随页头那条目录状态行一起**整条移除**（2026-10，用户口径：有目录就直接用，界面不再解释目录来源）。
-   这件事现在只由空态说 —— 见 appsPaintAppsPage 里的 appsPaintEmpty("empty")：文案仍是
-   「云端目前没有可上架的应用（目录为空，不是网络问题）」，只是不再在页头重复第二遍。 */
+/* 「云端答了、就是 0 条」原来在页头有一句实话（APPS_CAT_EMPTY_HINT）： */
 
 /* 搜索框防抖（毫秒）：输入框**不在**每次重绘的正文里（见 appsHubTopbar），所以打字
    「不丢焦点」与「不每敲一个字重排整页」是两件事——前者靠 DOM 不入正文，后者靠这个闸。
@@ -121,13 +110,7 @@ const APPS_ST = {
   tipsFailed: false, /* 上一次问失败（未登录 / 断网 / 5xx）：文案说「暂未取到」，金币 icon 照旧可点 */
   tipsAsked: "", /* 上一次问过的 id 集合签名（同一批不再重问，避免重绘 → 再问 → 再重绘） */
   tipsErr: "",
-  /* ── 轻表（首帧）与回填（本轮需求） ──────────────────────────────────────
-     口径：商店与库**先**拿一份只有标题等必要文字的小表把界面画出来（cat / list 里那份，
-     带 slim:true = 「版本树 / 截图 / 校验值 / 体积 / 文件数 / 核心文件还没到」），
-     图像与重字段随后补，常规打开「瞬间完成」。两段绘制的收口全在本文件：
-     · list / cat 两份数据都带 slim 标记，完整那一趟回来时整份替换（见 appsListLoad / appsCatalogLoad）；
-     · 重字段不影响卡片长相（卡片只有封面 + 标题），所以回填时**按签名比对**：看得见的东西
-       没变就只换数据、不重绘（避免滚动位置被顶回顶部、避免闪一下）。 */
+  /* ── 轻表（首帧）与回填（本轮需求） */
   listAt: 0, /* 本机列表（轻或全）到手时间 */
   catSlimAt: 0, /* 精简目录到手时间（只影响「要不要再拉一次」，判据见 appsCatalogSlimLoad） */
   /* 独立窗口打开态：库页那次批量问已挪到**渲染之后**（用户口径：不为一个角标卡住首帧）。
@@ -136,10 +119,7 @@ const APPS_ST = {
   seq: 0, /* 渲染序号：异步回来时对不上就丢弃（防切页后旧数据重绘） */
 };
 
-/* 同一份数据**同一批只派发一次**（in-flight 去重）：
-   首帧路径与回填路径会各自请求目录 / 本机列表，而 openAppsHub 与 appsPaint*Page 之间也会
-   重复派发（实测首开一次页面会把同一次重活发 4~6 遍，见 appsPaintAppsPage 的注释）——
-   这里把在飞的 Promise 记住，后来者直接复用同一个结果。 */
+/* 同一份数据**同一批只派发一次**（in-flight 去重）： */
 const APPS_INFLIGHT = { cat: null, catSlim: null, list: null, listSlim: null };
 
 let APPS_HUB_OPEN = false;
@@ -152,20 +132,7 @@ let APPS_SEARCH_TIMER = 0;
    连点几下只打一次网络，且按钮在跑的时候是 disabled + .on（转圈） */
 let APPS_RELOAD_BUSY = false;
 
-/* ── 应用开发界面「三栏」栏宽：夹取 / 应用 / 绑定把手 ──
-   需求口径：开发界面里会话的左 / 中 / 右三栏（左 = 会话列表 · 中 = 预览 · 右 = 会话正文）
-   允许互相调整宽度，并设合理的最小 / 最大值。
-   **左导航（.apps-hub-side）不参与** —— 它是整页的固定 176px 导航，不是「边栏之间」，
-   拖它只会把导航栏与正文一起挤变形（本轮按用户反馈去掉）。
-   把手 9px 宽、绝对定位在栏边缘（与 #agentSideResize / #assistResize 同观感，不占 grid 空间）。
-   夹取口径一处写死：三栏每栏最小 240px、上限 = 容器宽的一半（容器 = .apps-dev-cols 实测宽，
-   不是窗口宽 —— 左侧还有固定 176px 导航与 .apps-hub-body 的内边距，拿窗口宽当上限必然超出去）；
-   另钉「三栏总宽不得溢出容器」：窄窗口下从右栏开始收，收不动再收左栏。
-   **落盘值（S.appsDevSideW / S.appsDevConvW）与写进布局的值在这里分开**：
-   落盘存「用户要的宽度」（夹在 240 … 半容器之间），布局写「按当前容器宽贴合后的宽度」
-   （appsDevFitCols）。以前两个 CSS 变量直接写落盘原值，窗口比拖宽时小 / 首次打开时
-   右栏会被挤出容器右缘 —— 会话列表在左栏好好的，右栏正文整块看不见（用户报的
-   「左栏能选会话，右栏正文空白」）。 */
+/* ── 应用开发界面「三栏」栏宽：夹取 / 应用 / 绑定把手 */
 const APPS_DEV_COL_W_MIN = 240; /* 三栏每栏最小宽（左会话 / 中预览 / 右正文同一口径） */
 const APPS_DEV_COL_GAP = 8; /* .apps-dev-cols 的 gap（与 app-apps-dev.js 同一口径） */
 
@@ -207,10 +174,7 @@ function clampAppsColsW(kind, w) {
     Math.min(appsColsHalfW(appsColsBoxW()), n),
   );
 }
-/* 容器宽贴合（不落盘）：期望的一对宽度 → 写进布局的一对宽度。
-   ① 先按「每栏 240 … 半容器」夹一次；
-   ② 再保三栏都在容器内：中栏（预览）保住 240px 后右栏吃剩下的，还不够才收左栏。
-   返回恰好与 .apps-dev-cols 的 grid 同宽的 { side, view, conv }（view 只用于核对，不写变量）。 */
+/* 容器宽贴合（不落盘）：期望的一对宽度 → 写进布局的一对宽度。 */
 function appsDevFitCols(sideW, convW, boxW) {
   const box = Number(boxW) > 0 ? Number(boxW) : appsColsBoxW();
   const total = Math.max(0, box);
@@ -277,12 +241,7 @@ function appsHubIsOpen() {
   return !!APPS_HUB_OPEN;
 }
 
-/* 需求：「把画布的 footer 也放进应用界面」。#appsHub 是 position:fixed 的整屏浮层，
-   以前 inset:0 连 footer.statusbar 一起盖住 —— 状态栏最左那枚全局语音话筒 🎤 因此在应用中心
-   里既看不见也点不到。这里把浮层下沿抬到状态栏上沿（写 CSS 变量 --apps-hub-foot，规则在
-   css/apps.css 的 .apps-hub），footer 原样露在下面：话筒、画布截图、缩放 / 保存态都照旧可用，
-   全局语音识别出的文字仍写进当前 focus 的输入框（开发页的输入框也一样）。
-   高度实测（字号 / 主题 / 状态栏内容变了都跟着走）；量不到就退回 0 = 盖满，等于改动前的行为。 */
+/* 需求：「把画布的 footer 也放进应用界面」。#appsHub 是 position:fixed 的整屏浮层， */
 let APPS_FOOT_GAP_HOOKED = false;
 function appsHubFootGap() {
   const host = appsHubEl();
@@ -308,10 +267,7 @@ function appsHubFootGapHook() {
     });
   } catch (_) {}
 }
-/* 与 I18n 未就绪时同一口径：拿不到模块就原样回显中文（不报错、不缺字）。
-   vars = 占位符替换表（I18n.t 第二参，如 { author, version }）：**必须照传** ——
-   带 {作者}/{版本} 的整句（合并入口文案 / 合并会话标题与关键输入）少传这一位就会把
-   「把 {author} v{version} 的差异…」原样甩到界面上（2026-xx 用户报的现场）。 */
+/* 与 I18n 未就绪时同一口径：拿不到模块就原样回显中文（不报错、不缺字）。 */
 function appsT(s, vars) {
   return window.I18n && window.I18n.t ? window.I18n.t(s, vars) : String(s == null ? "" : s);
 }
@@ -349,10 +305,7 @@ function appsMiniBtn(label, onclick, primary) {
 function appsToast(msg, kind) {
   if (typeof toast === "function") toast(msg, kind || "ok");
 }
-/* 「运行」= 让主进程为这个应用开独立窗口（apps-store.js 的 openAppWindow：
-   BrowserWindow + preload-app.js → loadFile 应用目录里的 index.html）。库页（本机 / 目录
-   卡片）与开发页（选中的那个应用）共用这一个按钮口径：data-app-run 标记 + 稳定 title，
-   库页的打开态回贴（appsPaintLibPage 的收尾循环）按它定位。 */
+/* 「运行」= 让主进程为这个应用开独立窗口（apps-store.js 的 openAppWindow： */
 function appsRunBtnEl(id, label, onclick) {
   const b = appsMiniBtn(label, onclick, true);
   b.dataset.appRun = "1";
@@ -361,17 +314,9 @@ function appsRunBtnEl(id, label, onclick) {
   return b;
 }
 
-/* 「运行」的**图标**形态（封面卡右下角那一排）**已随「封面无按钮」整体下线**：
-   卡片上不再有任何按钮，所以这个只看打开态的画法没有落点了。窗口打开态仍由
-   appsOpenIdsOf → spec.windowOpen 带着（详情窗读它），要恢复图标按钮时从这里重建，
-   别在别处另写一套 data-app-run / id 口径。 */
+/* 「运行」的**图标**形态（封面卡右下角那一排）**已随「封面无按钮」整体下线**： */
 
-/* ─────────── 图标表（卡片上的图标按钮**本轮已全部下线**：封面右下角不留任何按钮）───────────
- * 下面这批 SVG 现在只服务**详情窗 / 库页面板 / 壳顶栏**里的按钮（走 appsMiniBtn / appsIcoBtnEl）：
- * 下载 / 更新 / 编辑 / 删除 / 打赏都搬进了详情，封面右下角与卡片下方都不再有按钮
- * （用户口径：任何应用封面都不要出现按钮）。留表是为了「要恢复图标按钮时从这里取」——
- * 图标一律内联 SVG、stroke=currentColor 跟着主题走，与顶栏那批线性图标同一风格；不带文案，
- * 用途全在 title / aria-label 上。 */
+/* ─────────── 图标表（卡片上的图标按钮**本轮已全部下线**：封面右下角不留任何按钮） */
 const APPS_ICO_SVG = {
   download:
     '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2v8"/><path d="M4.6 7.4 8 10.8l3.4-3.4"/><path d="M2.6 13.4h10.8"/></svg>',
@@ -395,16 +340,7 @@ const APPS_ICO_SVG = {
   /* 「应用目录」那枚图标（箱盖 + 箱体）**已随本轮需求下线**：图标名不再被任何按钮使用
      （库页那枚按钮 + 它的小菜单一起删了），留一份 SVG 只会让人以为还有入口。
      真要恢复「打开下载根」这类入口，路径信息在 appsDirSettingsOpen 里已经有了 —— 从那里出按钮。 */
-  /* 「齿轮」这枚图标本轮**服务两个各自独立的入口**（用户口径：库 / 开发的目录设置 与 应用自己的设置
-     必须分开）：
-       · 右上角「返回 MTNode」左侧那枚 —— 开的是**目录设置**窗（只剩库目录 / 开发目录两行，
-         见 appsDirSettingsOpen）；
-       · 开发页中栏预览列头条上那枚「应用设置」—— 开的是**应用设置**窗（应用文件夹 / 数据目录 /
-         应用能力 / 预览 / 删除应用，见 appsAppSettingsOpen）。
-     画法：**8 齿齿轮轮廓**（外半径 7.0 与齿底 4.0 交替取点，16 点闭合多边形，路径点由
-     R=7.0 / r=4.0 / 圆心 8,8 算出）+ 中心孔 r2.1。齿尖与齿底差得够大、齿数少，14px 下才读得出
-     「齿轮」而不是「太阳」（第一版画的是「中心圆 + 八根细放射线」，真机截图读图被认成太阳 ——
-     自验记录在 verify 目录里）。与上面几枚同一份口径（内联 SVG、16 viewBox、stroke=currentColor）。 */
+  /* 「齿轮」这枚图标本轮**服务两个各自独立的入口**（用户口径：库 / 开发的目录设置 与 应用自己的设置 */
   gear:
     '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M8 1 L9.53 4.3 L12.95 3.05 L11.7 6.47 L15 8 L11.7 9.53 L12.95 12.95 L9.53 11.7 L8 15 L6.47 11.7 L3.05 12.95 L4.3 9.53 L1 8 L4.3 6.47 L3.05 3.05 L6.47 4.3 Z"/><circle cx="8" cy="8" r="2.1"/></svg>',
   /* 「画布」（本轮新增）：开发页预览列头条上那枚「打开画布」按钮用 —— 画布 = 一张带节点与连线的
@@ -465,10 +401,7 @@ function appsIcoBtnEl(kind, title, onclick) {
   };
   return b;
 }
-/* 「详细」那一枚 ⓘ 图标按钮：**本轮已按用户口径摘掉**（应用中心与库页封面都不再有它）——
-   理由：点卡片本身就是打开详情窗，两者用途完全一样，多一枚纯属重复。
-   现在开详情的路只有一条：点卡片（整卡可点 + Enter / 空格）。这个函数留在原地不删，
-   是为了让**上架窗 / 卡片路径之外**的调用方（第三方脚本按名字探测）不至于拿到 undefined。 */
+/* 「详细」那一枚 ⓘ 图标按钮：**本轮已按用户口径摘掉**（应用中心与库页封面都不再有它）—— */
 function appsDetailBtnEl(id, label) {
   const text = label ? appsT(label) : "ⓘ";
   const b = appsMiniBtn(text, () => {
@@ -483,12 +416,7 @@ function appsDetailBtnEl(id, label) {
 
 /* 卡片上的图标入口（本轮只剩「下载 / 更新」）排在封面右下角，见 appsCoverActionsEl；
    打赏 icon 按钮已搬进详情正文（appsTipBtnEl）。 */
-/* 悬停文案的数据来源：先问本轮拉到的公开汇总（GET /api/tips/summary，见 appsTipsLoad），
-   退回目录条目自带的 tips（tips 有值时就是原地走 MtTips.tipSumTitle(tips)），
-   再退回「还没有人打赏」—— 三种状态各有各的话：
-   · 有数字（哪怕 0 次）→「累计打赏 N 币（M 次）」/「还没有人打赏」；
-   · 还没问回来 →「正在读取打赏数据…」；
-   · 问失败（未登录 / 断网 / 5xx）→「打赏数据暂未取到」——**绝不谎报成无人打赏**。 */
+/* 悬停文案的数据来源：先问本轮拉到的公开汇总（GET /api/tips/summary，见 appsTipsLoad）， */
 function appsTipsTitleEl(spec) {
   const T = window.MtTips;
   if (!T || typeof T.tipSumTitle !== "function") return appsT("打赏作者（鲸圆币）");
@@ -509,17 +437,7 @@ function appsTipsRefreshNow() {
 function appsBridgeMissing() {
   appsToast(appsT("应用服务未就绪（主进程应用宿主尚未接入）"), "err");
 }
-/* 主进程侧失败 → 给用户看的一句话（与 app-plugins.js 的 pluginErrText 同一口径：
-   先认失败码，认不出再用主进程给的归类 hint，最后才是原始串）。失败码的单一真源在
-   主进程 apps-store.js 的 installFailHint / uninstallApp / openAppWindow。
-   匹配按**前缀**（与 installFailHint 的 /^code/ 同源）：主进程会在码后补上下文
-   （如 not_in_catalog_removed），整串精确比对会漏认，用户就会看到英文码本身。
-   **云端接口的失败要说云端那句话**：主进程 storeRequest 把服务端的 JSON 整块放在 `r.data`
-   （`{ ok:false, status, data:{ ok:false, code, error } }`），`r.error` 只装它自己那一层
-   （进程 / 网络）的失败。只读 `r.error` 的话，服务端每一条拒绝（400 声明缺失 / 403 只能更新
-   自己的分支 / 400 截图无效 / 配额超限…）在界面上都塌成「保存失败：未知错误」，用户拿着这句话
-   什么也做不了 —— 与 app-store.js 的 tplErr / app-publish.js 的 pubErrText 同一条顺序：
-   码表 → 服务端原文 → hint → 原始串。 */
+/* 主进程侧失败 → 给用户看的一句话（与 app-plugins.js 的 pluginErrText 同一口径： */
 function appsErrText(r) {
   const raw = String((r && r.error) || "").trim();
   const srv = String((r && r.data && r.data.error) || "").trim();
@@ -529,10 +447,7 @@ function appsErrText(r) {
     busy: "该应用已有安装任务在跑",
     bad_id: "应用 id 不合法",
     not_in_catalog: "云端目录里找不到这个应用",
-    /* 云端目录里没有它（作者已删除）：与「没连上目录」分开说，用户才知道该去商店
-       重新找一份，还是先查网络（见 apps-store.js 的 installCatalogMiss）。措辞对「本机装过」
-       与「从没装过（别人分享的 id / 缓存旧卡片）」两种人都成立 —— 别说「本机这一份」，
-       后一种人本机根本没有这一份。 */
+    /* 云端目录里没有它（作者已删除）：与「没连上目录」分开说，用户才知道该去商店 */
     not_in_catalog_removed: "云端目录里已经找不到这个应用（作者已删除），没法再从云端下载",
     catalog_unreachable: "这次没能连上云端目录：检查网络后重试；离线时只有本机已有的版本能在本机切换",
     bad_zip_url: "云端目录里该应用的下载地址不合法",
@@ -675,11 +590,7 @@ function appsIconEl(spec, name, cls) {
 
 /* ───────────────── 数据：云端目录 / 本机列表 / 根目录 ───────────────── */
 
-/* 一条「在飞就复用」的小工具：key 是 APPS_INFLIGHT 的键。
-   为什么必须去重：openAppsHub 先 appsHubPaint()（它会派发一次），随后 3412 行又派发同一批；
-   两个调用点都只检查「已解析的值」（APPS_ST.cat / APPS_ST.list），而它们要等 await 之后才被赋值
-   —— 于是同一帧里 apps:catalog ×2、apps:list ×2 真的都发出去（主进程那两条都是同步全盘扫描），
-   白白多跑一遍。这里让第二个调用方直接等第一个的 Promise。 */
+/* 一条「在飞就复用」的小工具：key 是 APPS_INFLIGHT 的键。 */
 function appsJoinInflight(key, run) {
   const cur = APPS_INFLIGHT[key];
   if (cur) return cur;
@@ -841,12 +752,7 @@ async function appsOpenIdsEnsure(force) {
   APPS_ST.openIds = map;
   return map;
 }
-/* 「看得见的东西」的签名（卡片只画封面 + 标题：体积 / 文件数 / 核心文件 / 详单不在里面）：
-   回填时用它判断要不要重绘 —— 变了才重绘，没变只换数据，避免滚动位置被顶回顶部。
-   **slim 标记不算「看得见」**：轻表 → 完整那一趟补的是体积 / 文件数 / 核心文件 / zip 哈希，
-   卡片长相一个字都不变。把它算进签名就等于每次回填都白重绘一次，而重绘会走
-   appsImgFlush（把还没取完的封面当场落定/作废）—— 真机实测的后果是首屏封面被推迟甚至
-   整屏停在占位上（见 test/apps-first-paint.mjs 的对照：新口径 imgAtFirst=0 之后 3 秒仍为 0）。 */
+/* 「看得见的东西」的签名（卡片只画封面 + 标题：体积 / 文件数 / 核心文件 / 详单不在里面）： */
 function appsLocalVisibleSig(list) {
   const arr = (list && Array.isArray(list.apps) && list.apps) || [];
   return arr
@@ -970,11 +876,7 @@ async function appsRootLoad() {
 function appsCatalogList() {
   return (APPS_ST.cat && Array.isArray(APPS_ST.cat.apps) ? APPS_ST.cat.apps : []).slice();
 }
-/* 本页能看到的全部条目（云端目录 + 作者自己的线上条目）——
-   同 id 多分支**已合并成一条**（主干那条带上 branchSiblings / branchCount / branchSummary，
-   见 appsMergeSameId），所以列表、标签条、搜索看到的都是「一个应用一张卡」。
-   另挂上打赏汇总（appsSpecWithTips：接口那份优先、目录条目自带的 tips 兜底）——
-   卡片金币 icon 的悬停文案与合并卡片的副标题都读它。 */
+/* 本页能看到的全部条目（云端目录 + 作者自己的线上条目）—— */
 function appsSpecListAll() {
   return appsMergeSameId(appsSpecPoolAll()).map(appsSpecWithTips);
 }
@@ -982,21 +884,10 @@ function appsSpecListAll() {
 function appsSpecPoolRaw() {
   return appsSpecPoolAll();
 }
-/* 本机这条摘要来自**哪一套根**（主进程 apps:list 的回执字段 listKind；老回执 / 缺字段按 kind
-   回落成 down|dev）。用户报的「合并分支后开发会话里这个项目消失」根因链的最后一环：
-   同一个 id 在下载根与项目根各有一份时（他看对方那一版时装了一份同 id 的进下载根），
-   只按 id 找就会拿到下载那份 → 开发页的 dev:true 判定全落空（列表过滤、预览、数据目录、台账）。
-   所以本机取值一律先问「我要的是哪一套根」。 */
+/* 本机这条摘要来自**哪一套根**（主进程 apps:list 的回执字段 listKind；老回执 / 缺字段按 kind */
 function appsLocalRootKind(a) {
   if (!a) return "";
-  /* **归页判据（本轮口径 · 用户共识）= 物理目录**：躺在项目根（config 的 apps.projectDir）里
-     的就是「开发中应用」，躺在下载根（apps.installDir）里的是「库」；同一个 id 两边各有一份时
-     各算各的、各页各列一条（listApps 按根去重，并给每条标上 listKind = 扫到它的那一套根）。
-     为什么不再认 app.json 的 dev 标记：存量里「已经搬进开发目录、标记却还是 dev:false」的应用
-     （装过 / 更新过的那几条）会被塞进「库」，而库页那几条通道按下载根解析目录 ——
-     用户看到的就是「库与开发中应用混在一起」。
-     老主进程 / 老缓存没有 listKind 时才退回 kind（仲裁后的身份），再退回 dev 标记：
-     两层兜底都是旧口径逐字，绝不因为缺字段把应用漏列。 */
+  /* *归页判据（本轮口径 · 用户共识）= 物理目录**：躺在项目根（config 的 apps.projectDir）里 */
   const lk = String(a.listKind || "");
   if (lk === "dev" || lk === "down") return lk;
   if (a.kind === "dev" || a.kind === "down") return a.kind;
@@ -1015,15 +906,7 @@ function appsLocalById(id, kind) {
   return list.find((a) => a && a.id === sid) || null;
 }
 function appsSpecById(id) {
-  /* 同 id 多分支（§十）：缺省给主干那条（目录里同 id 的第一条 = 服务端的缺省口径）；
-     要指名某条分支用 appsSpecOfBranch(id, ownerId)。
-     **不许把这里写成 appsSpecOfBranch(id, "") 当唯一实现** —— 那一对是互相回落的：
-     appsSpecOfBranch 在「同 id 一条候选都没有」时回落 appsSpecById，appsSpecById 又回落
-     appsSpecOfBranch，两者对着递归，栈一满就是 `RangeError: Maximum call stack size exceeded`。
-     用户报的「消息里点开就报错」正是这条链：点打赏通知（app-messages.js）→ openAppsDetail(id)
-     → appsDetailSpecOf → appsSpecById → appsSpecOfBranch → appsSpecById → …（真堆栈见
-     %APPDATA%\pipeline-console\logs\error.log，报错位置 app-apps.js:665 = appsSpecPoolAll）。
-     所以这一支**自己查表**（与 appsSpecOfBranch 的「没指定作者」口径逐字同源），不绕回去。 */
+  /* 同 id 多分支（§十）：缺省给主干那条（目录里同 id 的第一条 = 服务端的缺省口径）； */
   const list = appsSpecPoolAll().filter((s) => appsBranchIdOf(s) === String(id || ""));
   return list[0] || null;
 }
@@ -1047,17 +930,7 @@ function appsSpecDesc(spec) {
   return raw === "[object Object]" ? "" : raw;
 }
 
-/* ─────────── 作者 / 二次开发来源 / 校验值小按钮（docs/apps-market.md §八） ───────────
- * 作者显示口径（本轮共识，与 store-saas/server.mjs 的 accountDisplayNameOf **同源**）：
- *   · 显示名 = 账号昵称 —— 服务端按 uid **实时解析**（字段 `ownerName` / `uploaderName`），
- *     作者在账户菜单改一次昵称，应用市场处处同步；
- *   · 昵称为空才回落账号名，且**系统自动占位名**（微信 / 手机号自动建号时生成的 `u_xxxxxxxx`，
- *     不是作者取的）不算名字；
- *   · 两者都没有 → 空串（调用方显示「未知作者」）。
- * 云端条目的 `owner` 仍是账号名（可能正是那个占位名）：它只用于「同作者」判定与下载寻址
- * （见 appsSameAuthor / appsDownload），界面一律不直接显示它。
- * 本机条目：app.json 里的 author 优先（离线可读）；它也是占位名 / 为空时回落当前登录账号的昵称。
- * 应用身份 = 应用 id + 作者 uid：uid 只在内部判定（同不同作者、分支归组）用，界面一律显示昵称。 */
+/* ─────────── 作者 / 二次开发来源 / 校验值小按钮（docs/apps-market.md §八） */
 
 /* 系统自动占位账号名（account-store.mjs 的 newPlaceholderUsername：`u_` + 4 字节十六进制）。 */
 const APPS_PLACEHOLDER_NAME_RE = /^u_[0-9a-f]{6,24}$/i;
@@ -1113,18 +986,7 @@ function appsNormForkOf(v) {
     ownerName: String(v.ownerName || "").trim(),
   };
 }
-/* ─────────── 上架留痕（app.json 的 cloud）───────────────────────────
- * 留痕 = 上架成功时渲染层写进 app.json 的 cloud 字段（主进程 apps:setMeta 落盘）：
- *   { id（云端那条的 id）, ownerId（上架账号 uid）, owner（账号名，只作显示）, version, at }
- * 与主进程 apps-store.js 的 normCloudPub 同一口径：空 / 非法 = 没有留痕。
- *
- * 用途（**唯一真源**，上架窗 renderer/app-publish.js 读这一份）：
- *   · 开窗时定默认锁定 id：有留痕 = 留痕里的云端 id，没有 = 本机应用 id；
- *   · 线上状态读不回来（离线 / 未登录 / 接口异常）时，按留痕判这次是对着同一条提交
- *     （对照 renderer/app-publish.js 的 pubTraceUpdate）。
- * 账号比对一律用 ownerId（uid）：uid 是身份，owner 只作显示；留痕里没记账号（老数据）就认它。
- * 为什么把留痕写在 app.json：与 author / forkOf 同一先例（本机状态字段、随包走）；
- * 下载者拿到别人的包也不会被误判成「我上架的」—— 上面那条账号比对就是为它准备的。 */
+/* ─────────── 上架留痕（app.json 的 cloud） */
 function appsNormCloudOf(v) {
   if (!v || typeof v !== "object") return null;
   const id = String(v.id || "").trim().toLowerCase();
@@ -1141,25 +1003,11 @@ function appsNormCloudOf(v) {
 function appsPublishTraceOf(app) {
   return appsNormCloudOf(app && app.cloud);
 }
-/* ─────────── 同 id 多分支：分支树（docs/apps-market.md §十，本轮） ───────────
- * 口径（用户共识）：
- *   · 应用身份 = id + 作者 uid；**同一个 id 下的不同作者各占一条分支**，主干 = createdAt 最早那条；
- *   · 列表里同 id 的条目**合并成一张卡**（q21），树上主干在最左、每个作者分支向右延伸一级（q4/q5）；
- *   · 每行写「作者（账号名 / 昵称）· 最新版 · 本机已装哪一版」，并带自己的下载（q28/q29/q37）；
- *   · 另给「作者 ▾ / 版本 ▾」两个联动下拉（先选作者，版本只列该作者的版本，q13/q22）。
- * 旧那套「不同 id 的 forkOf 条目当分支」的字段与数据保留，但**不再作为归组键**（q14/q25/q31）：
- * 分支 = 同 id，跨 id 的 fork 只在上架窗的「二次开发来源」里体现。 */
+/* ─────────── 同 id 多分支：分支树（docs/apps-market.md §十，本轮） */
 function appsBranchIdOf(spec) {
   return String((spec && (spec.id || spec.appId)) || "").trim();
 }
-/* ─────────── 应用家族（本轮需求：分支树统一 · 打赏/评论按根应用统一） ───────────
- * 用户口径：
- *   · 「只要基于一个应用开发都应当是同一个 id」+「填同 id 就自动当分支」→ 服务端把同一个应用
- *     的所有分支归到**一个家族**（`familyRootId` = 家族根条目的 id）；
- *   · 分支树是**多层**的：谁基于谁开发就挂在谁下面（`parentOwnerId` = 父分支的作者 uid）；
- *   · 打赏与评论/评分**按根应用统一**（服务端已按家族汇总，客户端一律拿家族根 id 去问）。
- * 客户端据此把「同一个家族的条目」合并成一张卡、画一棵树、共用一个打赏口径。
- * 老目录（没下发 familyRootId）退回按 id 归组 —— 与老客户端行为一致，不会炸。 */
+/* ─────────── 应用家族（本轮需求：分支树统一 · 打赏/评论按根应用统一） */
 function appsFamilyKeyOf(spec) {
   const root = String((spec && spec.familyRootId) || "").trim();
   if (root) return root;
@@ -1289,11 +1137,7 @@ function appsBranchShortOf(spec) {
 function appsBranchVersionOf(spec) {
   return String((spec && (spec.latestVersion || spec.version)) || "0.0.0");
 }
-/* 版本号比较：与主进程 apps-store.js 的 verCmp **同一口径**（按 . - + 切段、逐段取整比较、
-   段缺位当 0）。这一份必须存在于此：本文件里排版本（合并卡的「最新 vX」、分支对比）
-   用的是它 —— 早先直接写出 `verCmp(...)` 而渲染层根本没有这个函数，页面一渲染就
-   `Uncaught ReferenceError: verCmp is not defined @ app-apps.js`（用户报的「打开应用时的报错」）。
-   命名加 apps 前缀是为了不在渲染层抢一个通用名字（同名冲突一出现又是一次静默错指）。 */
+/* 版本号比较：与主进程 apps-store.js 的 verCmp **同一口径**（按 . - + 切段、逐段取整比较、 */
 function appsVerParts(s) {
   return String(s == null ? "" : s)
     .split(/[.\-+]/)
@@ -1330,16 +1174,7 @@ function appsVersionsOfBranch(branch) {
 /* 分支树本体（详情窗 / 上架窗共用）。
    opts.selectedOwnerId：初始展开（也是下拉默认）的那条分支；
    opts.mount(el)：塞进宿主（上架窗自己在它的左栏里再排一遍）。 */
-/* 应用家族的多层分支树（本轮需求：分支树统一、与当前版本无关、选中后才出下载/覆盖）
- *
- * 形态（用户共识）：
- *   · 根 = 原作者（主干那条），谁基于谁开发就挂在谁下面 → 真正的多层，横向缩进一级一层；
- *   · 每个节点只写「作者名 · v最新版号」（树上不放版本列表），未选中时下方**什么都不出现**；
- *   · 点某个节点 = 选中它 → 下方才出现这一支的版本列表与下载 / 覆盖 / 启动（见 appsBranchTreeVerSelEl）；
- *   · 排序：原作者永远最左，其余按 createdAt 从早到晚（同刻按作者名稳定比较）；
- *   · 默认选中 = 原作者（主干）+ 其最新版（APPS_DETAIL.branchOwnerId 为空时即此口径）。
- * 与版本无关：树本身只由家族结构与作者决定，不随「当前选了哪一版」变化。
- */
+/* 应用家族的多层分支树（本轮需求：分支树统一、与当前版本无关、选中后才出下载/覆盖） */
 function appsBranchChildrenMap(branches) {
   const list = Array.isArray(branches) ? branches.slice() : [];
   const map = new Map();
@@ -1376,15 +1211,9 @@ function appsBranchTreeEl(id, opts) {
   const localOwnerId = String((local && local.ownerId) || "").trim();
   const localAuthor = String((local && (local.owner || local.author)) || "").trim().toLowerCase();
   const tree = appsBranchChildrenMap(branches);
-  /* 交互开关（withSel）：**只有应用详情**开它（点分支 → 下方才出现版本与下载/覆盖/启动）。
-     上架窗那处复用不带这个开关 —— 那边只是看一眼分支，不该长出下载按钮（用户口径：
-     「选择好分支后，下方才出现下载/覆盖等信息」说的是**应用详情**）。
-     没开开关时不读 APPS_DETAIL（上架窗与详情窗共用同一份模块状态，读了会显示错分支的详情）。 */
+  /* 交互开关（withSel）：**只有应用详情**开它（点分支 → 下方才出现版本与下载/覆盖/启动）。 */
   const withSel = !!o.withSel;
-  /* 行可不可点（本轮需求 1）：withSel（应用详情 / 「分支 / 版本」跳窗，点行 = 选中并出下载）
-     与 o.clickable（上架窗那种「只看结构、点一下选中高亮」的宿主）。
-     可点的行才有手型指针 + 悬停底色 —— 用户报的「选择分支时没有交互指针」就是这行
-     原先只有 click、CSS 里既没 cursor 也没 :hover（见 css/apps.css 的 .apps-br-branch.is-pick）。 */
+  /* 行可不可点（本轮需求 1）：withSel（应用详情 / 「分支 / 版本」跳窗，点行 = 选中并出下载） */
   const clickable = withSel || !!o.clickable;
   const want = withSel
     ? String(o.selectedOwnerId || appsDetailSelKey() || "")
@@ -1722,10 +1551,7 @@ function appsBranchSummaryLine(branches) {
     (latest || appsBranchVersionOf(top))
   );
 }
-/* 同一个**应用族**的多条合并成一张卡（本轮需求）：主条目 = 家族根（原作者那条），
-   其余挂到 spec.branchSiblings。家族键优先用服务端下发的 familyRootId（跨 id 的 fork 也能归到一起），
-   老目录没有这个字段时退回应用 id —— 与老客户端行为一致。
-   搜索命中任一分支都显示这一条卡（命中哪支就在卡上标出来，供标签 / 作者搜索）。 */
+/* 同一个**应用族**的多条合并成一张卡（本轮需求）：主条目 = 家族根（原作者那条）， */
 function appsMergeSameId(list) {
   const out = [];
   const at = Object.create(null);
@@ -1790,10 +1616,7 @@ function appsSameAuthor(spec) {
   if (author) return !!cloudName && author === cloudName;
   return true;
 }
-/* 复制一段文本到系统剪贴板（校验值直接用，不再为它开小窗）。
-   走全渲染层唯一出口 renderer/app-clipboard.js（三级链路：navigator → preload 桥 → execCommand）；
-   这里原来自带一份「settingsClipboardWrite 不在就自己拼一遍同样三级」的抄本 —— 同一套逻辑两份
-   实现必然会漂，已删。宁可失败也不假装复制成功：返回 Promise<boolean>。 */
+/* 复制一段文本到系统剪贴板（校验值直接用，不再为它开小窗）。 */
 function appsCopyText(txt) {
   const s = String(txt == null ? "" : txt);
   if (!s) return Promise.resolve(false);
@@ -1862,19 +1685,7 @@ function appsDevMetaEl(rows, hash) {
   return d;
 }
 
-/* ─────────── 作者视角的线上条目：mine / 版本树（docs/apps-market.md §七） ───────────
- * 公开目录（静态 catalog.json）不一定带上作者自己那一条，作者也看不出哪条是自己的。
- * 所以登录后额外拉一次接口（owner = 自己），成功就把结果缓存起来；
- * 拉不到（没登录 / 断网 / 服务端没这个参数）就**静静跳过** —— 公开目录照常显示，绝不因此报错。
- *
- * ⚠ owner 必须是**账号标识串**（uid 优先、退账号名），走 appsMineOwnerKey() 那一个口径 ——
- *   绝不把 appsAuthUser() 的**用户对象**塞进 URL！encodeURIComponent({…}) 得到的是
- *   "%5Bobject%20Object%5D"，服务端按它过滤 owner 一条都匹配不上 → 回 { items: [] }，
- *   这里就把「我的线上条目」当成「我一条都没有」缓存下来。
- *   线上现场（2026-10，云端确有一条作者自己的应用 sudoku）：
- *   应用页 = 公开目录（空）+ 我的线上条目（被这句写坏的 owner 拉空）→ 首屏「无内容」；
- *   而「我的应用」页走 appsMineOwnerKey() 发的是 uid → 有内容，切过去 / 重开（沿用上次那页）
- *   就「有了」—— 用户报的「第一次进入应用商店无法获取内容，关闭后再开或切换就有了」正是这一条。 */
+/* ─────────── 作者视角的线上条目：mine / 版本树（docs/apps-market.md §七） */
 async function appsMineLoad(force) {
   if (!force && APPS_ST.mine && Date.now() - APPS_ST.mineAt < APPS_CAT_TTL) return APPS_ST.mine;
   const api = window.api || {};
@@ -1909,14 +1720,7 @@ function appsMineOf(id) {
   return (m && m.byId && m.byId[String(id || "")]) || null;
 }
 
-/* ─────────── 打赏汇总（卡片金币 icon 的悬停数据来源） ───────────
- * 需求口径：**已打赏的应用从外部 hover 要显示真实的累计（N 币 · M 次）**，不能写「无人打赏」。
- * 数据来源三条，优先级从高到低：
- *   ① GET /api/tips/summary?kind=app&ids=…（本轮新增，免登录、批量、只回公开数字）；
- *   ② 静态目录条目自带的 tips（服务端 appCatalogDoc 写进 catalog.json 的那一份）；
- *   ③ 都没有 → 「打赏数据暂未取到」/「还没有人打赏」由 appsTipsTitleOf 分辨（绝不谎报）。
- * 触发时机：应用列表**载入 / 刷新时**问一次（打开页、切回来、手动刷新、打赏成功后），
- * 不是悬停那一刻才问 —— 悬停是最频繁的动作，不能让它等网络。 */
+/* ─────────── 打赏汇总（卡片金币 icon 的悬停数据来源） */
 
 /** 一次问的 id 集合签名：排序 + 拼接，用来判断「这批 id 已经问过了」。 */
 function appsTipsSigOf(ids) {
@@ -2031,11 +1835,7 @@ function appsTipsEnsure(list, force) {
 function appsSpecWithMine(spec) {
   const mine = appsMineOf(spec && spec.id);
   if (!mine) return spec;
-  /* 同 id 多分支：**只有「这一条就是我自己的那条分支」才把我的线上条目并进来**。
-     以前只按 id 查就合并 → 同一个 id 下别人（含真正主干）的条目统统被我的
-     owner / ownerName / ownerId 顶掉，界面上的表现正是用户报的
-     「原作者显示的是现作者」（主干对象还是主干，作者字段却已经换成我）。
-     判据用 uid（身份）；老目录只有账号名时按账号名兜一层；两者都拿不到才照旧合并。 */
+  /* 同 id 多分支：**只有「这一条就是我自己的那条分支」才把我的线上条目并进来**。 */
   const mineOwnerId = String(mine.ownerId || (mine.ownerUser && mine.ownerUser.id) || "").trim();
   const specOwnerId = String((spec && spec.ownerId) || "").trim();
   if (mineOwnerId && specOwnerId && mineOwnerId !== specOwnerId) return spec;
@@ -2080,15 +1880,7 @@ function appsSpecPatchStoreUrls(spec) {
       urls.icon = storeBase + "/api/apps/" + encodeURIComponent(id) + "/icon";
     }
   }
-  /* 封面缩略图（卡片 16:9 背景图）同源补一次：接口这条路由是懒生成 + 落盘缓存
-     （store-saas/server.mjs；**源 = 上架截图第 1 张**，没有截图才是图标）。
-     地址口径与 icon 同一条：服务端下发的 thumb 是**静态目录的相对写法**
-     （icons/<主干>[__shot].png），接口侧没有 icons/ 这条静态路由 —— 直拼就是线上 404
-     （封面先白跑两次请求、再一路退到原图 / 图标，卡片上等于拿不到封面），接口来源必须换成
-     /api/apps/<id>/thumb（那条路由自己知道封面源）。
-     判「基址是不是接口」看 source 与 sourceUrl 两处（**不能只看 source === "cache"**：
-     缓存可能是从静态目录写下的，那时 base 就是静态基址，相对路径直拼才对）。
-     没有 thumb 字段（老服务端）时仍按 icon 推一条 /thumb，行为与改动前一致。 */
+  /* 封面缩略图（卡片 16:9 背景图）同源补一次：接口这条路由是懒生成 + 落盘缓存 */
   const apiBase =
     st.source === "api" || /\/api\/apps\/catalog(\?|$)/.test(String(st.sourceUrl || ""));
   if (!urls.thumb) {
@@ -2158,11 +1950,7 @@ function appsSpecFromMine(item) {
   });
 }
 
-/* ─────────── 版本树（§七）：一个应用收纳多个版本 ───────────
- * versions[] 按 parentVersion 串成缩进树。作者删掉某一版时接口**不留灰行**（包与记录一起下掉），
- * 于是孩子会悬空 —— 这里给那一层补一行「根版本（已删）」占位、孩子仍挂在它下面：
- * 版本从界面上消失是最不能接受的（用户会以为自己的包丢了）。环形 / 自指的脏数据平铺在末尾，
- * 一个版本都不可丢。 */
+/* ─────────── 版本树（§七）：一个应用收纳多个版本 */
 function appsVersionRows(spec) {
   const raw =
     Array.isArray(spec && spec.versions) && spec.versions.length
@@ -2301,10 +2089,7 @@ function appsVersionTreeEl(spec) {
   return box;
 }
 
-/* 下架 / 重新发布**已整体移除**（本轮共识）：作者侧不再有「下架」，控制台也不再有
- * 「重新发布」—— 要撤下应用就走删除（不可恢复），删除入口在「编辑应用」窗的底部。
- * 服务端的 POST /api/apps/:id/(unpublish|publish) 路由与相关冒烟断言一并删除。
- * 这条注释留在原地，是为了让下一个读到这里的人一眼看出「这里原来有什么、为什么没有」。 */
+/* 下架 / 重新发布**已整体移除**（本轮共识）：作者侧不再有「下架」，控制台也不再有 */
 
 /* ───────────────── 独立窗口状态（打开 / 关闭按钮面跟随） ───────────────── */
 
@@ -2427,33 +2212,12 @@ function appsHubPaintNav(host) {
   if (brand) brand.textContent = appsT("应用");
   const foot = host.querySelector(".apps-hub-sidefoot");
   if (foot) {
-    /* 页脚**本轮清空**（用户口径：移除「项目根」这类常驻路径内容）——
-       原来这里挂着「项目根目录（开发中的应用）：<路径>」，与开发页工具栏那一块重复，
-       路径/目录类信息现在只在右上角齿轮那只**目录设置**窗里（appsDirSettingsOpen）读。
-       容器留着（CSS 的 .apps-hub-sidefoot 还在用它，删 DOM 反而会让左栏底部跳动）。 */
+    /* 页脚**本轮清空**（用户口径：移除「项目根」这类常驻路径内容）—— */
     foot.innerHTML = "";
   }
 }
 
-/* ───────────────── 正文顶部：第 1 行＝搜索框（带防抖）+ 右上角「返回 MTNode」，第 2 行＝标签筛选 ─────────────────
- *
- * 分两行（本次修「出口单占一行」）：出口与搜索框同在第 1 行（.apps-hub-toprow，nowrap），
- * 由弹性占位推到最右 —— 以前「搜索 → 标签条 → 占位 → 返回钮」的 DOM 顺序会让标签条
- * （flex:1 1 100%）先折到第 2 行，把返回钮顶到**第 3 行单独占一行**（顶区 3 行、第 1 行右侧
- * 一片空白）。现在顺序改成「第 1 行：[搜索][占位][返回] → 第 2 行：标签条」，顶区 2 行。
- * 第 1 行 nowrap：窗口再窄按钮也不落到下一行，只压搜索框（200px → 下限 120px）。
- *
- * 位置不变（正文顶部、左导航右侧），但**DOM 不再挂在 .apps-hub-body 里**：正文本页每次
- * 重绘都整块换掉（body.innerHTML = ""），搜索框跟着一起被拆掉 —— 这就是「输入一个字就
- * 失焦」的根因（重建的输入框拿不到焦点，中文输入法连组合态一起断）。现在这一行是
- * #appsHub 的固定壳（.apps-hub-topbar），只建一次、活到本页关闭，重绘只换它下面的正文。
- *
- * 防抖：打字时**只**更新 APPS_ST.q，180ms 静默后才重绘一次（见 APPS_SEARCH_DEBOUNCE）。
- * 「点标签」「清除筛选」这类显式动作不等防抖（appsSearchFlush 先把待办落地再画），
- * 否则用户会看到「点了标签但列表还是上一秒的样子」。
- *
- * 标签筛选：条上的标签从当前能看到的条目里收集（云端目录 + 本机已有），选中的取 OR
- * （多选即「任选其一」，不越选越空）；与搜索词同时生效时取交集。 */
+/* ───────────────── 正文顶部：第 1 行＝搜索框（带防抖）+ 右上角「返回 MTNode」，第 2 行＝标签筛选 */
 
 /* 标签去重用的键：大小写 / 前后空白不敏感，值保留第一次见到的原样 */
 function appsTagKey(s) {
@@ -2627,22 +2391,13 @@ function appsHubSearchRow() {
     appsSearchSchedule();
   });
   row.appendChild(search);
-  /* 搜索框之后 = 手动刷新入口（本轮需求）：「从云端重新拉取应用目录」。
-     它建在**壳**的第 1 行里（.apps-hub-topbar 的 .apps-hub-headacts），与搜索框同一份待遇 ——
-     正文每次重绘（body.innerHTML = ""）够不着它，所以它不随正文重绘被拆掉。
-     图标 / 方框尺寸 / title 都走文件内既有的 appsIcoBtnEl + APPS_ICO_SVG 口径；
-     点击只走 appsHubReloadNow（防重入 → appsHubRefresh({force:true})），不在这里另写一条拉取路径。
-     其余三页（我的应用 / 库 / 开发）也看得见它：那几页的刷新由 appsHubReloadNow 额外作废
-     本机列表与「我的应用」缓存（见那里的注释）。 */
+  /* 搜索框之后 = 手动刷新入口（本轮需求）：「从云端重新拉取应用目录」。 */
   const reload = appsIcoBtnEl("refresh", appsT("刷新云端应用目录"), () => appsHubReloadNow());
   reload.id = "appsHubReload";
   reload.classList.add("apps-hub-reload");
   reload.setAttribute("aria-label", appsT("重新从云端拉取应用目录"));
   row.appendChild(reload);
-  /* 「应用目录」那枚按钮（下载根小菜单）**本轮已下线**（用户口径：移除常驻的路径入口）——
-     库与应用两套根一律固定（库 = <数据目录>\apps、开发 = <数据目录>\apps-dev），
-     路径只在右上角齿轮那只全局设置窗里**只读**显示 + 在资源管理器中打开；
-     原来那枚按钮 + appsRootMenuToggle / AppsList.rootMenuEl 的小菜单一并删除。 */
+  /* 「应用目录」那枚按钮（下载根小菜单）**本轮已下线**（用户口径：移除常驻的路径入口）—— */
   /* 列表 / 网格视图切换（本轮需求：应用 · 库 · 我的应用 三页可选列表模式，类似 Steam）：
      图标与 title 随**当前页当前模式**给「下一步动作」；状态按页写本机 localStorage。 */
   const viewBtn = document.createElement("button");
@@ -2660,10 +2415,7 @@ function appsHubSearchRow() {
   return row;
 }
 
-/* ── 列表 / 网格视图（本轮需求） ─────────────────────────────────────────
- * 状态与落盘都在 renderer/app-apps-list.js（window.AppsList，按页分别记住）；
- * 这里只负责三件事：壳上那枚切换按钮的图标 / 文案、开发页不出现、正文按模式分流。
- * 兜底：AppsList 没加载（老包 / 局部测试）时恒为网格模式 —— 一行都不会走到列表分支。 */
+/* ── 列表 / 网格视图（本轮需求） */
 function appsViewIsList(nav) {
   const n = nav || APPS_ST.nav;
   try {
@@ -2697,30 +2449,7 @@ function appsViewBtnSync() {
   btn.setAttribute("aria-label", btn.title);
 }
 
-/* ═══════════ 两只设置窗：目录设置（右上角齿轮）· 应用设置（预览列头条）═══════════
- *
- * **本轮需求（用户共识）：这两件事必须分开。**
- *   · 右上角那枚齿轮（壳的第 1 行、紧挨「返回 MTNode」左侧，四页共用）→ **目录设置**
- *     （appsDirSettingsOpen）：放**库目录（\apps）**与**开发目录（\apps-dev）**两套根，
- *     每行右侧两枚按钮 —— 「修改」（换根 + 按需把旧目录里的应用一起搬过去）与
- *     「打开」（在资源管理器中打开）；末尾一节「预览」放**维持状态**开关
- *     （本轮从「应用设置」窗搬来：它是整个开发页预览的全局行为，不是某个应用的属性）。
- *   · 开发页中栏「预览」列头条上那枚「应用设置」→ **应用设置**
- *     （appsAppSettingsOpen）：只放**这一个应用自己的事** ——
- *       ① 应用文件夹（「修改」= 把整个应用目录搬进两套根之内的另一个文件夹，见
- *       appsAppDirChangeNow；右侧「打开」在资源管理器里看它）② 数据目录（「修改」= 换数据文件夹，
- *       与独立窗口里那条同源，见 appsDataDirChangeNow；右侧「打开」，路径真源只有主进程，
- *       见 appsDataOpenNow）③ 应用能力（app.json 的 capabilities：**勾选即写盘**，
- *       只写声明、入口页一个字不动；打开这只窗顺手清一次旧内联听写段）④ 预览（预览地址 / 预览状态，两手只读）
- *       ⑤ 删除应用（危险动作放最后；二次确认后把应用文件夹与该 app 的画布一起移入
- *       系统回收站，见 appsDeleteApp）。
- *     窗里**没有**保存按钮（能力位勾选当场生效），**没有**两套根目录（那是目录设置的事），
- *     也**没有**「关掉独立窗口」
- *     —— 预览条右端那枚常驻按钮是它唯一的家（用户口径：同一动作只留一处）。
- *
- * 为什么用 openOverlay 而不是自己建浮层：对话框纪律（AGENTS.md）要求带输入 / 设置的浮层
- * 一律 persistent（点蒙层不关）+ 互斥（开新窗换掉旧窗）—— openOverlay 这两条都已经做齐，
- * 自己另起一只就是第 N 份壳，迟早漂移。 */
+/* ═══════════ 两只设置窗：目录设置（右上角齿轮）· 应用设置（预览列头条） */
 function appsHubSettingsRow(label, value, opts) {
   const o = opts || {};
   const row = document.createElement("div");
@@ -2797,17 +2526,7 @@ function appsSettingsCtx() {
   } catch (_) {}
   return { app: app, preview: preview };
 }
-/* ── ① 目录设置（右上角齿轮那只窗，四页共用）───────────────────────────────
- * **本轮口径**：这只窗只放「库目录」与「开发目录」两套根，每行右侧**两枚按钮** ——
- *   · 「修改」= 换这一套根：先问一句「旧目录里的应用要不要一起搬过去」（行内确认，不另开浮层：
- *     另开一只 #overlay 会把本窗原地换掉），再弹系统选目录框；
- *   · 「打开」= 在资源管理器中打开这个根目录。
- * 应用自己的东西（应用文件夹 / 数据目录 / 能力位 / 预览 / 删除应用）全在开发页
- * 预览列头条那枚「应用设置」里（appsAppSettingsOpen）；末尾的「预览」一节管的是**整个开发页**
- * 预览的「维持状态」（本轮从那只窗搬来，见下面那一节）。
- * 换根的真源在主进程（apps-store.js 的 setRootAndMaybeMove）：渲染层只把结果对回内存副本
- * （appsRootsSyncConfig）、重列应用（appsListLoad(true)）、校准搬过家的画布与会话工作区，
- * 然后重开这只窗（APPS_ROOT_LAST 带着搬迁回执显示一次）。 */
+/* ── ① 目录设置（右上角齿轮那只窗，四页共用） */
 
 /* 上一次换根的回执（搬了哪些 / 跳过哪些）：本窗重开时显示一次就清掉 */
 let APPS_ROOT_LAST = null;
@@ -2989,11 +2708,7 @@ async function appsDirSettingsOpen() {
     body.appendChild(b.ask);
   }
 
-  /* 「维持状态」（**本轮从「应用设置」窗搬到这只窗**，用户口径：它是预览那一块的事）：
-     真源 = 全局配置 S.config.appsDevKeepState（缺省开，读写见 app-apps-dev.js 的
-     appsDevKeepStateOn / appsDevKeepStateSet）。它管的是**整个开发页**的预览行为
-     （刷新 / 切应用前后存不存页面状态），不是某一个应用的属性，所以住在目录设置这只窗的
-     「预览」一节里；「应用设置」窗里那一节整块删掉了。 */
+  /* 「维持状态」（**本轮从「应用设置」窗搬到这只窗**，用户口径：它是预览那一块的事）： */
   body.appendChild(
     appsSetSection(
       "预览",
@@ -3026,11 +2741,7 @@ async function appsDirSettingsOpen() {
   }
 }
 
-/* ── ② 应用设置（开发页中栏「预览」列头条上那枚 ⚙ 开的窗）───────────────────
- * 只放**这一个应用自己的事**：应用文件夹 / 数据目录 / 应用能力 / 预览 / 删除应用。
- * 两套根目录不在这里（那是目录设置窗的事），「关掉独立窗口」也不在这里
- * —— 预览列头条右端那枚按钮是它唯一的家（用户口径：同一动作只留一处）。
- * 「维持状态」本轮**搬去目录设置窗**（它是整个开发页预览的全局开关，不是这个应用的属性）。 */
+/* ── ② 应用设置（开发页中栏「预览」列头条上那枚 ⚙ 开的窗） */
 async function appsAppSettingsOpen() {
   if (typeof openOverlay !== "function") return;
   const ctx0 = appsSettingsCtx();
@@ -3065,10 +2776,7 @@ async function appsAppSettingsOpen() {
   whoEl.textContent = String((app && app.name) || appId) + "（" + appId + "）";
   body.appendChild(whoEl);
 
-  /* ① 应用文件夹（可改位置 + 打开）：两枚按钮 —— 「修改」把应用搬到**另一套根的根目录**下
-     （主进程 apps:appDirPick，口径见那里的注释：应用在列表 / 预览 / 数据里一律按 <根>\<应用 id>\ 认，
-     所以能选的落点就是这两套根本身），「打开」在资源管理器里看它。
-     按钮文案统一叫「打开」（用户口径：不要那句长的「在资源管理器中打开」，两行一致）。 */
+  /* ① 应用文件夹（可改位置 + 打开）：两枚按钮 —— 「修改」把应用搬到**另一套根的根目录**下 */
   const folderRow = appsHubSettingsRow(
     "应用文件夹",
     appDir,
@@ -3228,12 +2936,7 @@ async function appsAppSettingsOpen() {
   );
   body.appendChild(iconRow);
 
-  /* ③ 应用能力（app.json 的 capabilities）：原来在开发页工具栏那一枚「应用能力…」
-     对话框里，本轮之前整体搬进这只窗、并且还留着窗内那枚「保存」。
-     **本轮口径（用户共识）**：能力位不再单独保存 —— 勾一下/取消一下**当场写盘**（只写 app.json
-     的声明 + 按需补撤语音模块文件，页面一个字不改），窗内那枚「保存」整块删掉；
-     写盘静默进行（成功不弹提示），**失败才说话**并把勾选态回滚成磁盘上的真实值。
-     写盘成功后：应用名单重拉一次（卡片上的能力小标立刻跟上）+ 预览硬刷一帧。 */
+  /* ③ 应用能力（app.json 的 capabilities）：原来在开发页工具栏那一枚「应用能力…」 */
   body.appendChild(
     appsSetSection(
       "应用能力",
@@ -3490,11 +3193,7 @@ function appsHubTagRow() {
   return row;
 }
 
-/* 标签筛选条的显隐（唯一判定处）：**开发页与「我的应用」页不显示标签**（前者整屏交给三栏
-   开发台、后者是作者自管页，筛选只有那一只搜索框），其余页照旧
-   —— 仍有标签可筛才露脸（appsTagCatalog 为空时条上什么都没有，留着只是白占一行），
-   已选中的标签一定还在条上（appsTagShown 的规矩），所以「有选中但目录空」也照样显示。
-   重绘（appsHubTopbar）与换页（appsHubNav）都调它：切走立刻收起，切回来立刻还原。 */
+/* 标签筛选条的显隐（唯一判定处）：**开发页与「我的应用」页不显示标签**（前者整屏交给三栏 */
 function appsHubTagsHidden() {
   const bar = document.querySelector(".apps-hub-topbar");
   const row = bar ? bar.querySelector(".apps-hub-tags") : null;
@@ -3502,10 +3201,7 @@ function appsHubTagsHidden() {
   row.hidden = APPS_ST.nav === "dev" || APPS_ST.nav === "mine" || !appsTagCatalog().length;
 }
 
-/* 正文顶部（幂等）：第 1 行 = 搜索框 + 右上角「返回 MTNode」，第 2 行 = 标签条。
-   第 1 行（.apps-hub-toprow）是 **nowrap** 的：出口永远钉在这一行的最右，窗口再窄也不折到
-   下一行去单占一行；空间不够只压搜索框（200px → 下限 120px，见 apps.css）。
-   任何一次重绘都调它 —— 已就位就只更新页名 / 隐藏态，不重建节点。 */
+/* 正文顶部（幂等）：第 1 行 = 搜索框 + 右上角「返回 MTNode」，第 2 行 = 标签条。 */
 function appsHubTopbar(host) {
   const hub = host || appsHubEl();
   if (!hub) return null;
@@ -3521,10 +3217,7 @@ function appsHubTopbar(host) {
     const spacer = document.createElement("div");
     spacer.className = "apps-hub-topspace";
     top.appendChild(spacer);
-    /* 设置按钮（本轮需求：紧挨「返回 MTNode」**左侧**一枚齿轮）。
-       它开的是**目录设置**窗（appsDirSettingsOpen）：**只剩**库与开发两套根目录 ——
-       应用自己的设置（应用文件夹 / 数据目录 / 应用能力 / 预览 / 删除应用）本轮已搬去
-       开发页中栏「预览」列头条上那枚「应用设置」（appsAppSettingsOpen）。 */
+    /* 设置按钮（本轮需求：紧挨「返回 MTNode」**左侧**一枚齿轮）。 */
     const gear = appsIcoBtnEl("gear", appsT("目录设置：库目录 / 开发目录"), () =>
       appsDirSettingsOpen(),
     );
@@ -3563,10 +3256,7 @@ function appsHubTopbar(host) {
     search.hidden = !searchable;
     if (document.activeElement !== search && search.value !== APPS_ST.q) search.value = APPS_ST.q;
   }
-  /* 标签筛选条只在「应用」/「库」两页出现：**开发页不显示标签**（本轮需求）——
-     那一页整屏交给三栏开发视图（左应用 / 中预览 / 右会话），标签筛选对它没有意义，
-     挂着只会白占一行。判定只有 appsHubTagsHidden() 一处：切走再切回来时
-     条上的标签照旧（选中态与热度排序都不动，只有 hidden 在变）。 */
+  /* 标签筛选条只在「应用」/「库」两页出现：**开发页不显示标签**（本轮需求）—— */
   appsHubTagsHidden();
   /* 列表 / 网格切换钮的显隐与外观（页名一换就得跟着换） */
   appsViewBtnSync();
@@ -3611,10 +3301,7 @@ function appsHubPaint() {
   else appsPaintDevPage(body, seq);
 }
 
-/* 强制重拉（force）= 用户明确要求「给我最新的」：目录与打赏汇总一并作废重拉。
-   quiet = 调用方自己说话（手动「刷新」按钮要按结果给更贴切的一句，见 appsHubReloadNow），
-   这时本函数不弹自带的那句 toast —— 一次刷新只留一句，不叠两条。
-   返回是否真拿到云端目录（remote / api）：调用方据此决定说什么，**绝不谎报「已更新」**。 */
+/* 强制重拉（force）= 用户明确要求「给我最新的」：目录与打赏汇总一并作废重拉。 */
 async function appsHubRefresh(opts) {
   const o = opts || {};
   APPS_ST.cat = o.force ? null : APPS_ST.cat;
@@ -3630,19 +3317,7 @@ async function appsHubRefresh(opts) {
   return cloud;
 }
 
-/* ── 手动刷新（本轮需求）：顶部第 1 行那颗环形箭头按钮 + F5 / Ctrl+R ──
-   与「自动重拉」（开页 / 每次下载结束）的唯一区别就是 force：新鲜期（APPS_CAT_TTL /
-   APPS_TIPS_TTL）一律不作数，问的就是最新一份目录。
-   纪律：
-   · 防重入：跑着的时候按钮 disabled + .on（转圈），再点 / 再按快捷键直接返回，
-     连点几下也只打一次网络；
-   · 先落定筛选待办（appsSearchFlush）再拉：不落定的话，防抖到期那次重绘会把
-     上一秒的旧列表画回来；
-   · 当前页是「应用」时，appsHubRefresh({force:true}) 一条路走到底（目录云端重拉 +
-     打赏缓存作废 + 按当前 nav 重绘）；**其余页**（我的应用 / 库 / 开发）额外把本机列表
-     与「我的应用」那份缓存一并作废 —— 否则刷完还是旧的自有条目（那两页不走目录缓存）；
-   · 拉不到就明说还在看本机缓存（下面按 appsHubRefresh 回的 cloud 说），绝不谎报「已更新」；
-   · 无论成功 / 失败 / 抛错，按钮都在 finally 里回位。 */
+/* ── 手动刷新（本轮需求）：顶部第 1 行那颗环形箭头按钮 + F5 / Ctrl+R */
 async function appsHubReloadNow() {
   if (APPS_RELOAD_BUSY) return false;
   APPS_RELOAD_BUSY = true;
@@ -3664,10 +3339,7 @@ async function appsHubReloadNow() {
       if (APPS_ST.minePage) APPS_ST.minePage.at = 0;
     }
     const cloud = await appsHubRefresh({ force: true, quiet: true });
-    /* 反馈只剩**需要用户知道**的两种情况（成功一律安静，按钮转圈即反馈）：
-       · 云端**答了**、只是 0 条 → 如实说「云端目前没有应用」（连接没毛病，没有缓存可回退）；
-       · 真连不上（静态 + 接口都没成、本机也没有缓存）→ 说一句「拉不到云端目录」。
-       顶部那条常驻状态文字（含「显示的是本机缓存（时间）」）已按用户口径整条移除。 */
+    /* 反馈只剩**需要用户知道**的两种情况（成功一律安静，按钮转圈即反馈）： */
     const answeredEmpty = appsCatalogAnsweredEmpty();
     if (!cloud) {
       appsToast(
@@ -3785,10 +3457,7 @@ function appsHubPreOpenCleanup() {
       window.hideNodeHelpTip();
     } catch (_) {}
   }
-  /* 画布里开着的应用界面（.appnode-host，z-index 820）比本页（.apps-hub，z-index 90）高：
-     不收起就会浮在应用中心之上、跟正文叠成一片（用户报障：点右上角「应用」后应用窗还盖着本页）。
-     收起口径与卡片上的「收起」同一条 —— 回后台继续运行（不撤租约、不拆 iframe）；
-     这里**不传 id**：本页整幅盖住画布，同一个应用的界面同样必须收掉。 */
+  /* 画布里开着的应用界面（.appnode-host，z-index 820）比本页（.apps-hub，z-index 90）高： */
   if (typeof window.appNodeCollapseForOther === "function") {
     try {
       window.appNodeCollapseForOther();
@@ -3848,10 +3517,7 @@ function openAppsHub(nav) {
   /* 合并收尾的推送（主进程看门狗看到 Agent 的结束声明就发）：只订阅一次，与进度订阅同一处开关 */
   appsMergeDoneBind();
   appsHubPaint();
-  /* 首次打开：只预拉**轻表**（精简目录 + 本机轻表 + 两套根），页面自己会在拿到后立刻重绘 ——
-     完整目录与本机重字段交给 appsBackfillStart（首帧之后），所以这里不再等它们。
-     原来这一行派发的是完整目录 + 完整本机列表，且**与 appsHubPaint 里那次重复**（见
-     appsJoinInflight 的注释：同一帧里那两条重活各发两遍）。 */
+  /* 首次打开：只预拉**轻表**（精简目录 + 本机轻表 + 两套根），页面自己会在拿到后立刻重绘 —— */
   appsHubPrefetchSlim().then(() => {
     if (APPS_HUB_OPEN) {
       appsHubPaint();
@@ -3990,12 +3656,7 @@ function appsConflictAsk(res) {
 
 /* ───────────────── 下载 / 更新（含冲突三态） ───────────────── */
 
-/* 「下载前必须先选一个应用根目录」这套引导**已整体删除**（本轮需求：不再要求手动指定文件夹）：
- * 根目录默认就在画布所在的数据目录下（<数据目录>/apps，主进程 defaultRoot），由主进程在
- * 「列应用 / 下载 / 新建」时把默认路径固化进 config.json（apps-store.js 的 ensureRootPersisted），
- * 所以渲染层这里不再有 appsEnsureRoot 这一前置、也不弹系统选目录框。
- * **本轮进一步锁定**：连「改到别的盘」这条路也取消了（用户口径：固定 apps / apps-dev）——
- * 路径只在右上角齿轮那只**目录设置**窗里只读显示 + 打开，见 appsDirSettingsOpen。 */
+/* 「下载前必须先选一个应用根目录」这套引导**已整体删除**（本轮需求：不再要求手动指定文件夹）： */
 
 /* version 非空 = 只下那一版（版本树里点「下载这一版」；目录里没有那一版时主进程如实报错） */
 /* 下载 / 更新某一条分支的某一版（同 id 多分支，§十）：
@@ -4035,10 +3696,7 @@ async function appsDownload(id, mode, version, ownerId) {
   APPS_ST.busy[id] = false;
   delete APPS_ST.progress[id];
   if (r && r.ok) {
-    /* 下载 / 更新 / 覆盖**一律只动库里的那一份**（主进程把安装写死在下载根，见 apps-store.js
-       的 installApp）：与「开发中」的项目文件夹毫无关系，也不弹任何与开发相关的确认。
-       同一 id 两边各有一份时（我开发的那份还在项目根），这句话必须写进 toast ——
-       以前只报「已更新：X v1.1.0」，用户会以为自己的开发版被覆盖了（用户报障原话）。 */
+    /* 下载 / 更新 / 覆盖**一律只动库里的那一份**（主进程把安装写死在下载根，见 apps-store.js */
     const verb = r.updated ? "已更新：" : "已下载：";
     appsToast(
       appsT(verb) +
@@ -4060,13 +3718,7 @@ async function appsDownload(id, mode, version, ownerId) {
 }
 
 /* 打开（独立窗口运行）/ 更新 / 卸载 */
-/* kind（"dev" / "down"，可选）＝**打开哪一套根下的那一份**：点名了就开点名的那一套。
-   不点名时的口径（本轮修的用户报障：应用中心点「启动 / 运行」开出来是旧版本）：
-   **只要本机还留着我开发中的那一份（项目根），就开项目根那份** —— 同一个 id 在下载根
-   与项目根各有一份时，主进程缺省口径是「下载根优先」（apps-store.js 的 diskKindOf，
-   那条口径是给库页 / 台账 / 安装链用的），而用户点「启动」想看的是**自己刚改完的代码**；
-   只有在项目根没有这一份时才落到下载那份（纯下载的应用行为一字不变）。
-   开发页一直是显式传 "dev" 的，这里不影响它。 */
+/* kind（"dev" / "down"，可选）＝**打开哪一套根下的那一份**：点名了就开点名的那一套。 */
 function appsOpenKindOf(id) {
   const sid = String(id || "");
   const dev = sid ? appsLocalById(sid, "dev") : null;
@@ -4143,22 +3795,7 @@ async function appsOpenApp(id, kind) {
   appsPaintCardState(id);
 }
 
-/* ── 删除应用（本轮需求：内容与画布一同移入回收站）──────────────────────────────
- *
- * 用户共识（本轮）：二次确认 → 把**应用文件夹**与**该 app 的画布**一起送进回收站；
- * app 数据（apps-data / storage）、会话与导出包保留。
- *
- * 两半各走各的真源，谁也不替谁写文件：
- *   ① 应用目录：window.api.appsDelete（主进程 apps-store.js 的 deleteApp）——
- *      <该套根>/<id> 整份 shell.trashItem；回收站不可用时**拒绝**（回 code:'trash_failed'），
- *      绝不物理删（老卸载那条链在回收站失败时会退化成 rmSync，删除应用不走那条）。
- *   ② 画布：window.wfDeleteById（renderer/app.js）→ 既有 workflow:delete —— 画布与它的资产
- *      进 trash/<时间戳>__<id>/，并做齐渲染层收口（黑名单 / 摘 bag / 剔运行栈）。
- *      画布本来就不在 = noop，不算失败（老库里的应用可能从来没建过画布）。
- *
- * 顺序：**先删应用目录，成功了再删画布**。反过来（先删画布）一旦应用那半失败，用户会落下
- * 一张没有画布的应用；这个顺序失败时最坏也只是「应用还在」，重试一次即可。
- * 类型点名（kind）：同 id 在下载根与项目根各有一份时，用户点的是哪一份就删哪一份。 */
+/* ── 删除应用（本轮需求：内容与画布一同移入回收站） */
 async function appsDeleteApp(app) {
   const id = String((app && app.id) || "");
   if (!id) return false;
@@ -4311,16 +3948,7 @@ function appsPaintCardState(id) {
 
 /* ───────────────── 应用页（云端目录） ───────────────── */
 
-/* 卡片动作行（旧 appsFillCatalogActions）**本轮已整体删除**：用户口径是「任何应用封面都不要
- * 出现按钮」—— 卡片下面的那条文字按钮行（下载 / 启动 / 更新 / 其他版本）与封面右下角那排图标
- * 一起下线，卡片只剩封面 + 名称 / 作者。
- *
- * 那批动作一个都没丢，全部收进**详情窗**（卡片的唯一入口就是点卡：整卡可点 + Enter / 空格）：
- *   · 未装 → 详情里的分支 / 版本块（appsOpenDetailForPick 的默认落点：原作者 + 最新版）；
- *   · 已装 → 详情「本机应用」动作区（appsDetailLocalActionsEl）：运行 / 数据目录 / 二次开发 / 删除；
- *   · 更新 / 拉取合并 → 详情「本机版本」与分支树那两处（appsCardUpdateTargetOf /
- *     appsCardMergeTargetOf 仍是它们的判据真源，这里不再自己排一遍按钮）。
- * 「看分支 / 详细 / 评论 / 打赏」更早前就已按用户口径从卡片上收掉，这里一并留个记录。 */
+/* 卡片动作行（旧 appsFillCatalogActions）**本轮已整体删除**：用户口径是「任何应用封面都不要 */
 
 /** 「更新」按钮的目标：**本机已装那一支的作者**的最新版（本机没装 → null）。
  *  用户口径：更新按钮指向本机已装那一支的作者最新版，不跟着「谁版本号最高」乱跑。
@@ -4472,29 +4100,13 @@ function appsCatalogBadges(spec) {
   return [];
 }
 
-/* ─────────── 卡片封面（16:9 背景图 + 左下标题/作者 + 右下图标行）───────────
- * 需求口径（本轮，参考微软商店）：
- *   · 整张卡就是一块 16:9 圆角封面（背景图固定长宽比、居中裁切），标题与作者压在封面**左下角**，
- *     底部一条黑色渐变遮罩保证亮底截图上也看得清；悬停封面轻微提亮 + 描边加重。
- *   · 卡上只留「下载 / 更新」那一枚小图标排在封面**右下角**（「我的应用」卡是编辑）；其余动作全进详情窗
- *     —— 打赏那一枚按本轮需求搬进详情正文的打赏条（见 appsTipBtnEl / appsDetailBodyEl）。
- *   · 点封面空白处 = 打开应用详情窗（图标按钮各自 stopPropagation，不误触）。
- *   · 「已安装 / 可更新」不加徽标，靠那颗动作图标的形态与提示区分（用户口径）。 */
+/* ─────────── 卡片封面（16:9 背景图 + 左下标题/作者 + 右下图标行） */
 
-/* 封面的取图口径（**唯一**一处）：
- *   ① spec.urls.thumb（主进程按来源算好的缩略图；接口 = …/api/apps/<id>/thumb，静态 = FEED + thumb）
- *   ② spec.thumb（静态目录里服务端下发的相对写法 icons/<主干>[__shot].png，拼 sourceBase）
- *   ③ 退回按 icon 地址推导同主干 .png（老目录没有 thumb 字段时的那条老链路）
- * 服务端这一份 thumb 的**源就是上架截图第 1 张**（没有截图才退回图标，见 store-saas/server.mjs 的
- * appCoverSourceOf）—— 本轮修的正是「截图传上去了，卡片封面却还是图标」。
- * 静态目录没有 /thumb 路由（nginx 直发），所以地址得自己拼；接口目录走 /api/apps/<id>/thumb。 */
+/* 封面的取图口径（**唯一**一处）： */
 function appsThumbUrlOf(spec) {
   const direct = String((spec && spec.urls && spec.urls.thumb) || "").trim();
   if (direct) return direct;
-  /* 静态目录下发的相对 thumb（icons/…__shot.png）：只认放在目录基址下的写法，
-     绝不把外站地址拼进来（thumb 来自目录内容，同 zipUrl 的防投毒口径）。
-     基址取 appsFeedBase；它空着（老条目没有 sourceBase）就退回「icon 地址里 icons/ 之前那一截」
-     —— 两条都是同一份目录基址，推不出来就干脆返回空串（宁可退回原图，不拼坏地址）。 */
+  /* 静态目录下发的相对 thumb（icons/…__shot.png）：只认放在目录基址下的写法， */
   const rel = String((spec && spec.thumb) || "").trim().replace(/^\.\//, "");
   if (rel && !/^data:image\//i.test(rel) && !/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(rel)) {
     let base = appsFeedBase(spec);
@@ -4519,16 +4131,7 @@ function appsThumbUrlOf(spec) {
   return "";
 }
 
-/* 上架截图的可用地址（**唯一一处**，与图标同一套来源口径）：
- *   · 静态目录：条目里的 shots[] 是相对静态目录的写法（shots/<主干>/<n>.png，主干 = <id>__<作者uid>）
- *     → sourceBase + 它（**每条分支各自一份**，喂对 spec 就是对的那位作者的图）；
- *   · 接口目录：源站没有 /shots 静态路由时走 /api/apps/<id>/shots/<n>（见 store-saas/server.mjs）
- *     —— 这条路由认 `?owner=<uid|账号名>`，**必须带上这一条的作者**，否则服务端一律回主干，
- *     用户看到的就是「切到别的作者分支，截图还是老那位作者的」（本轮修的 bug 3）。
- * 一律带上限大小的图；拿不到就回空数组（详情窗不画画廊，绝不画一堆破图）。
- * `opts.size === "list"` = 要**列表小图**（服务端另出的长边 1280 那一档，见 shotsThumb[]）：
- *   列表页只下小图，详情才下原图 —— 这是「图片缓存」省服务器流量的另一半。
- *   shotsThumb 缺席 / 对应位置为空 / 老服务端没有这个字段 → 原样退回原图地址（绝不 404）。 */
+/* 上架截图的可用地址（**唯一一处**，与图标同一套来源口径）： */
 /** 一条条目的**分支作者**（「按分支取」的接口要的 ?owner= 值）：uid 优先（身份），
  *  老目录只有账号名时才退账号名；两者都没有 = 空串（服务端按主干处理）。 */
 function appsBranchOwnerOf(spec) {
@@ -4566,15 +4169,7 @@ function appsShotsUrlsOf(spec, opts) {
   return out;
 }
 
-/* 封面地址的**缓存令牌**（本轮需求：换了图立刻看到新图，不再被 HTTP 缓存卡住）：
- *   服务端 /api/apps/<id>/icon|thumb 都回 Cache-Control（icon 1 小时 / thumb 7 天），而图标与
- *   截图文件本身是「每个分支只保留最新一份」—— 重新发布 / 换图后**文件名不变**，不补令牌就会
- *   一直看到老图。口径：
- *     · 首选服务端下发的 coverVer（封面源文件的 mtime 秒）：作者在「编辑」里只换截图**不产生
- *       新版本号**，版本号当令牌那种算法根本变不了，而目标图已经换了 —— 这正是本轮修的口子；
- *     · 老目录没有 coverVer，退回版本号（与改动前逐字一致）。
- *   静态目录那条链（urls.icon = icons/<主干>.png）文件名里已经带版本信息、没有查询串可加字段
- *   时不动它；data: 图直接跳过。 */
+/* 封面地址的**缓存令牌**（本轮需求：换了图立刻看到新图，不再被 HTTP 缓存卡住）： */
 function appsCoverVerToken(spec) {
   const s = spec || {};
   return String(s.coverVer || s.latestVersion || s.version || "").trim();
@@ -4601,15 +4196,7 @@ function appsLocalCoverOf(spec) {
   return String((local && local.iconBase64) || "").trim();
 }
 
-/* ── 「界面先出、图像一次到位」（本轮需求：应用中心首屏慢 / 反复刷新闪）────────────
- * 封面图不再「建元素即带真地址」：先挂 1×1 透明占位（零请求、不破图），真地址交给
- * renderer/app-apps-img.js 按视口懒加载，并且**同一窗口周期内的图合成一批一起换上**。
- * 这里只放三个薄壳 —— 本模块不重复实现取图 / 分批 / 观察器那一套：
- *   appsImgDefer : 建延迟取图的 <img>（模块缺席时退回原来的「建元素即取图」）
- *   appsImgLoad  : 回退链要换一张图时用（同样先占位再取，看不出中间那一步）
- *   appsImgFlush : 整页重绘 / 切页 / 关闭前当场落定，不留半张半张的卡
- * 为什么详情头（o.big）与卡片走同一套：详情是用户点开才出现的，图晚一两帧无感；
- * 卡片是首屏，慢的正是它。 */
+/* ── 「界面先出、图像一次到位」（本轮需求：应用中心首屏慢 / 反复刷新闪） */
 function appsImgDefer(cls, url, eager) {
   if (typeof appAppsImgDefer === "function") return appAppsImgDefer(cls, url, eager);
   const img = document.createElement("img");
@@ -4641,20 +4228,11 @@ function appsImgFlush() {
   }
 }
 
-/* 这个条目的封面源是不是上架截图第 1 张（服务端下发 coverSource，见 store-saas/server.mjs）：
- *   "shot" = 是，"icon" = 不是，"", 空 = 老目录（没这个字段，按原来的「图标即封面」走）。
- * 用途只有一个：缩略图取不到时，知道**退回到哪张原图** —— 封面源是截图就该退到那张截图，
- * 而不是把图标顶上去（那正是用户报的「截图传了却不当封面」）。 */
+/* 这个条目的封面源是不是上架截图第 1 张（服务端下发 coverSource，见 store-saas/server.mjs）： */
 function appsCoverIsShot(spec) {
   return String((spec && spec.coverSource) || "").trim() === "shot";
 }
-/* 封面备选地址链（顺序即优先级，去重；**唯一一处**）：
- *   ① 封面缩略图（源 = 上架截图第 1 张；没有截图才是图标）—— 640×360，卡片就该用它
- *   ② 另一条缩略图（封面源是截图时补一条）：截图那张 404 还能退到图标那条 16:9 的图，
- *      而不是直接掉到「图标原图」（小方块铺满卡片 = 糊）
- *   ③ 封面源原图（截图第 1 张 / 图标）：缩略图都没有时的第二选择
- *   ④ 图标原图（最后一张：至少有图）
- * 拿不到就回空数组（调用方退回本机封面 / 兜底底色）。 */
+/* 封面备选地址链（顺序即优先级，去重；**唯一一处**）： */
 function appsCoverCandidatesOf(spec) {
   const s = spec || {};
   const isShot = appsCoverIsShot(s);
@@ -4801,10 +4379,7 @@ function appsDangerIcoBtnEl(kind, title, onclick) {
   return b;
 }
 
-/* 打赏入口那一枚金币图标按钮（打赏 icon，同一套小方框 .apps-ico-btn）：
- *  **唯一落点是详情正文的打赏条**（见 appsDetailBodyEl —— 挂在「打赏记录 N 币」的右侧）。
- *  本轮需求：卡片封面右下角那枚金币已移除（封面上不再有打赏入口）；
- *  本函数留着是为了详情条与将来其它位置都从同一处出按钮，不再各写一套。 */
+/* 打赏入口那一枚金币图标按钮（打赏 icon，同一套小方框 .apps-ico-btn）： */
 function appsTipBtnEl(spec) {
   const cloudTarget = appsCloudTarget(spec);
   if (!cloudTarget || !window.MtTips) return null;
@@ -4830,32 +4405,12 @@ function appsTipBtnEl(spec) {
   return btn;
 }
 
-/* 封面右下角那一排图标按钮 —— **本轮需求：整个下线**（用户口径：任何应用封面都不要出现按钮）。
- *
- * 现在这一排与卡片下面那条文字按钮行（旧 appsFillCatalogActions）都不再生成：
- * 卡片只剩「封面 + 名称 / 作者」，下载 / 启动 / 更新 / 编辑 / 删除 / 其他版本**全部只走详情窗**
- * （详情窗与列表模式的右侧面板是同一份实现：appsDetailBodyEl → appsDetailLocalActionsEl，
- * 那里本来就已经有运行 / 数据目录 / 二次开发 / 删除这一套）。
- *
- * 函数本体保留为「返回 null」的空实现，理由有两条、都不是洁癖：
- *   ① `appsPaintTileActions` 是卡片**动态局部重画**的唯一出口（下载完 / 窗口开关后回贴状态），
- *      它按 .apps-cover-acts 找旧行；留一个恒 null 的按钮工厂，那条路就只有一种行为（没有按钮）；
- *   ② 冒烟脚本与第三方按名字探测 `window.appsCoverActionsEl`，删了会变成 TypeError 而不是断言失败。
- * 需要按钮就去详情里出 —— 别在这里复活它。 */
+/* 封面右下角那一排图标按钮 —— **本轮需求：整个下线**（用户口径：任何应用封面都不要出现按钮）。 */
 function appsCoverActionsEl(spec, opts) {
   return null;
 }
 
-/* 卡片**下方那条通栏按钮**（库 / 应用中心 / 我的应用共用，用户口径：
- * 「应用下方也增加等宽按钮（与库一样），显示『下载』或『启动』」）。
- *
- *   · 已装（本机任一串根下有这一份，或调用方点名 local）→ 「启动」，绿色（.apps-launch-run）
- *     —— 与「下载」一眼分得开；点它一步启动，省掉「点卡片开详情 → 再点运行」。
- *   · 没装 → 「下载」（.apps-launch-get）→ 按主干最新版直接装，装完这枚自动变「启动」
- *     （appsDownload 成功后会重拉清单并整页重绘）。
- *
- * 与「封面上不出按钮」的老口径不冲突：那条说的是封面上的图标 / 文字动作行（更新 / 编辑 /
- * 删除 … 仍只走详情窗）。按钮自己 stopPropagation：点它只启动 / 下载，不连带把详情窗打开。 */
+/* 卡片**下方那条通栏按钮**（库 / 应用中心 / 我的应用共用，用户口径： */
 function appsLaunchStripEl(spec, opts) {
   const o = opts || {};
   const id = String((spec && spec.id) || "");
@@ -4932,11 +4487,7 @@ function appsTileEl(spec, opts) {
    在云端不存在，打赏与评论都无处可挂 —— 那种情况下一律不显示这两个入口，不弹空窗）。
    判据用「有没有云端作者身份」（ownerId / owner），与 appsSpecFromMine / catalog 条目同源。 */
 function appsCloudTarget(spec) {
-  /* 口径：**打赏**的目标 = 家族根条目的 id（同一应用族的各作者分支共用一份累计；
-     服务端按家族根统计，见 store-saas/tips.mjs 的 idSetOf）。根条目在云端不存在（本机自建、
-     还没上架）时返回 null —— 调用方不放入口，不弹空窗。
-     ⚠ 评论**不再走这里**（本轮需求 4：评论跟着作者走，目标 = 当前选中的那条分支，
-     见 appsCommentTarget）—— 两者刻意分开，别把这条又接回评论区。 */
+  /* 口径：**打赏**的目标 = 家族根条目的 id（同一应用族的各作者分支共用一份累计； */
   const root = appsFamilyRootOf(spec) || spec || {};
   const id = String(root.id || (spec && spec.id) || "");
   if (!id) return null;
@@ -4944,12 +4495,7 @@ function appsCloudTarget(spec) {
   return cloud ? { kind: "app", id: id } : null;
 }
 
-/* 评论的对象标识（本轮需求 4：**应用的评论跟着作者走**）：
- *   目标 = **当前选中的那条分支**（同 id + 分支作者）——服务端按「应用 id + 分支作者」各存各的，
- *   切到哪一支就只显示那一支的评论、发评论也只发给那一支；老评论（没有分支标记）归主干。
- *   与打赏**刻意分开**：打赏仍是 appsCloudTarget 的家族根 id（全局统一，用户口径）。
- *   返回 null = 这一条在云端没有分支身份（本机自建还没上架 / 老目录连账号名都没有）→ 不挂评论区。
- * @returns {{kind:string, id:string, ownerId:string}|null} */
+/* 评论的对象标识（本轮需求 4：**应用的评论跟着作者走**）： */
 function appsCommentTarget(spec) {
   const s = spec || {};
   const id = String(s.id || "").trim();
@@ -4958,11 +4504,7 @@ function appsCommentTarget(spec) {
   return { kind: "app", id: id, ownerId: ownerId };
 }
 
-/* ── 评论区挂载（详情窗 / 列表面板**共用这一处**，本轮需求 4） ────────────────────
- *   · 目标 = 当前选中的那条分支（appsCommentTarget）→ 切分支 = 整块换成那一支的评论；
- *   · **草稿保护**：整块重挂会把 .cmt-input 拆掉，所以先按应用 id 把已输入的文字记下来，
- *     挂好后原样塞回去（用户口径：在详情/面板里切分支，不丢还没发出去的评论草稿）；
- *   · 同一支且已挂好 → 原地不动（不白拆一次输入框）。 */
+/* ── 评论区挂载（详情窗 / 列表面板**共用这一处**，本轮需求 4） */
 const APPS_CMT_DRAFT = Object.create(null);
 /** 拆掉评论区之前先把草稿记下来（调用方在 host.innerHTML = "" 之前调它） */
 function appsCommentsStashDraft(host) {
@@ -5043,19 +4585,9 @@ function appsCommentsMountInto(host, target, opts, branchKey) {
   return true;
 }
 
-/* 「应用 / 评论」页签那一版详情（appsDetailEl）**本轮已整体删除**（用户口径：移除下方 tab，
-   下方只保留评论）：详情窗下方只挂评论这一块（见 appsDetailBuildShell 的 .apps-detail-cmt
-   与 appsDetailPaint 的挂载），全仓再无第二个调用方需要「应用 / 评论」两页。
-   工坊条目（app-store.js）自己的 detailTabsEl 用法不受影响 —— 那是另一个页面。 */
+/* 「应用 / 评论」页签那一版详情（appsDetailEl）**本轮已整体删除**（用户口径：移除下方 tab， */
 
-/* 详情正文 = **右列**那一串块（本轮版式：应用的说明 / 分支 / 打赏 / 开发者信息都在右侧）。
- *   ★ 详情窗与列表模式的内嵌面板都读这一份（面板由 app-apps-list.js 追加在它自己的信息行之后），
- *     所以两边的内容永远不会走样 —— 加块只加在这里一处。
- * 顺序（本轮共识）：描述 → 分支树（含选中分支的版本与动作）→ 打赏记录 → 能力小标 →
- *   （作者自己的条目）上架状态提示 + 编辑 → 开发者信息▾。
- * head=true（详情窗那条路径）：作者 / 更新时间 / 版本 / 大小 / 标签 / 二次开发来源已经在
- *   appsDetailWhoEl 的信息行里，说明也由 appsDetailDescEl 排好，这里不再重复画一遍；
- * 其它调用方（卡片路径，历史沿用）行为一字不变：版本表 + 信息行 + 完整说明都在。 */
+/* 详情正文 = **右列**那一串块（本轮版式：应用的说明 / 分支 / 打赏 / 开发者信息都在右侧）。 */
 function appsDetailBodyEl(spec, extra) {
   const local = (extra && extra.app) || appsLocalById(spec.id);
   /* 云端版本表（多版本条目）默认画在这里；详情对话窗里由窗口自己排（本机版本块在前），
@@ -5130,13 +4662,7 @@ function appsDetailBodyEl(spec, extra) {
     table.appendChild(row);
   }
   if (rows.length) box.appendChild(table);
-  /* ② 打赏条（**本轮需求：打赏入口从卡片封面搬到详情里**）：
-     形态 = 一行「打赏记录 N 币」（币数走鲸圆币图标）+ **右侧一枚打赏 icon 按钮**，
-     两者同一个 .apps-detail-tipbar 条里（见 app-tips.js 的 detailRecordEl 与
-     app-apps.js 的 appsTipBtnEl）。
-     历史口径（修「详细里打赏反复全套了两次」）仍然成立：记录那一行**只读、不可点**，
-     也没有第二份小字汇总；能开打赏窗的只有右边这一枚按钮。
-     一次都没被打赏过 / 汇总没取到 → 只画按钮（不写「0 币」的假数字）。 */
+  /* ② 打赏条（**本轮需求：打赏入口从卡片封面搬到详情里**）： */
   const tipBtn = appsTipBtnEl(spec);
   if (tipBtn) {
     /* 详情窗是按 id 取条目的（appsDetailSpecOf 不走 appsSpecListAll 那条挂汇总的路），
@@ -5169,11 +4695,7 @@ function appsDetailBodyEl(spec, extra) {
       box.appendChild(capRow);
     }
   }
-  /* ④ 作者自己的条目：只留「编辑…」。
-     本轮口径：下架功能整体移除（卡片与详情都不再摆「下架 / 重新发布」）；
-     删除也搬进编辑窗（那颗与保存 / 取消同排的危险按钮），这里不摆危险动作。
-     「这个应用不在商店目录里…」那条上架状态提示（appsVisibilityNoticeOf）按用户口径**整条移除**
-     —— 云端那条记录带着历史「已下架」标记时它会一直显示，作者要的只是重新上传一版。 */
+  /* ④ 作者自己的条目：只留「编辑…」。 */
   if (spec.mine === true) {
     const mineBar = document.createElement("div");
     mineBar.className = "apps-detail-mine";
@@ -5185,12 +4707,7 @@ function appsDetailBodyEl(spec, extra) {
   return box;
 }
 
-/* 作者自己的应用**目录可见性**提示（appsVisibilityNoticeOf）按用户口径**整条移除**（2026-10）：
- *   原来它判「我这一支不在公开目录里」就给一句「这个应用不在商店目录里（云端确实没把它列出来）：
- *   包与版本还在，重新上传一次即可回到目录。」—— 线上唯一那条测试应用的现场是：云端记录带着
- *   历史「已下架」标记（GET /api/apps/pub 的 last.reason = 下架 sudoku（ms2308）），目录生成时被
- *   过滤掉，于是这句提示永远挂着。作者要的操作只有一个：重新上传一版（服务端追加版本会恢复可见），
- *   界面上不必再解释一遍。 */
+/* 作者自己的应用**目录可见性**提示（appsVisibilityNoticeOf）按用户口径**整条移除**（2026-10）： */
 
 /* 详情窗里「本机应用」的管理动作区（本轮需求：库页卡上收掉的那三个入口搬到这里）：
    运行 / 📂 数据目录 / 二次开发 / 卸载。只在本机装了时出现，且只在详情正文里出现一次
@@ -5222,10 +4739,7 @@ function appsDetailLocalActionsEl(spec, local) {
     vb.title = appsT("打开「分支 / 版本」窗口：可选别的作者分支或别的版本（本机已装的那一支会被替换，数据保留）");
     row.appendChild(vb);
   }
-  /* 「删除应用」（本轮需求）：二次确认 → 应用文件夹与该 app 的画布一起进系统回收站；
-     app 数据 / 会话 / 导出包保留。**不再是**「移除登记」（那条只摘登记、文件一个不删的路
-     会让用户以为删掉了东西，已下线 —— 主进程的 unregisterApp 仍留着当语义出口）。
-     危险按钮一律 danger 红：开发中的那份同样是真删。 */
+  /* 「删除应用」（本轮需求）：二次确认 → 应用文件夹与该 app 的画布一起进系统回收站； */
   const del = appsMiniBtn(appsT("删除应用"), () => appsAppDeleteRun(local || { id: id }));
   del.classList.add("danger");
   del.title = appsT("二次确认后把这个应用的应用文件夹与它的画布一起移入系统回收站（可在资源管理器还原）；应用数据与会话保留");
@@ -5269,18 +4783,7 @@ function appsDetailDevMetaEl(spec, local) {
   return appsDevMetaEl(devRows, { label: "安装包 sha256", value: spec.sha256 || (local && local.sha256) || "" });
 }
 
-/* ── 同一次「内容不变」的重绘不再整屏重建（本轮需求：反复刷新导致闪烁）──────────────
- * 打开应用中心这一路上，正文会被重画好几次：开页那次（壳）、数据到齐那次、
- * 打赏汇总到齐那次、点搜索 / 切标签（180ms 防抖）各一次 —— 每一次都走 appsHubPaint：
- * body.innerHTML="" → 重建整个卡片网格（窗口化实例也重挂、滚动位置回零）。
- * 内容没变也重建 = 用户看到的「一直在刷新」：卡片位置跳、图重挂重播淡入。
- *
- * 收口：画之前先算一个**内容摘要**（页 / 搜索词 / 标签 / 展示条目 id 顺序 / 目录元信息），
- * 与「上一次画进 DOM 的那一份」比对 —— 一致就什么都不做（既不重建，也不动滚动位置），
- * 只把该补的（壳顶那两行由 appsHubTopbar 负责）留给上层。栅栏用一枚标记元素：
- * 它还在 .apps-hub-body 里 = 上一次画的这一屏**还在**，摘要才有可比性
- * （换页 / 关闭 / 别处重建都把它拆掉，那时一律照画）。
- * 数据真的变了（新版本 / 下载完 / 搜索词变）摘要自然不同 → 照旧整屏重画，功能不受影响。 */
+/* ── 同一次「内容不变」的重绘不再整屏重建（本轮需求：反复刷新导致闪烁） */
 function appsPaintKey(parts) {
   try {
     return JSON.stringify(parts);
@@ -5308,14 +4811,7 @@ function appsPaintSkippable(host, body, nav, key) {
   return mark.isConnected !== false;
 }
 
-/* 应用页「目录拉不到」的**唯一**判定：true = 真连不上（该说一句话），false = 不算错误。
- *   · source "remote" / "api" / "cache"：拿到目录了（0 条也一样是拿到了），不是连接问题；
- *   · source "empty" + answered：云端**答了**、只是 0 条（静态空目录 / 接口空表都算答了）
- *     —— 0 条不是错误，更不是网络问题，这里什么都不说；
- *   · 其余（source "empty" 且 answered=false ／ source "error"，即静态与接口都没成、
- *     本机也没有缓存）：这才是真的连不上 → 只说一句「无法连接」。
- * 拆成纯函数是为了能真跑（test/smoke-apps.js [13b] 把它切进 vm 喂四种成因）。
- * 用户口径（2026-10-09）：不要成因解释、不要诊断信息 —— 真出错只报「无法连接」。 */
+/* 应用页「目录拉不到」的**唯一**判定：true = 真连不上（该说一句话），false = 不算错误。 */
 function appsCatalogDown(cat) {
   const c = cat || {};
   const src = String(c.source || "");
@@ -5324,18 +4820,12 @@ function appsCatalogDown(cat) {
   return true;
 }
 
-/* 「云端确实答上了」（拿到目录就算答了，0 条也是答了）：与 appsCatalogDown 互补的另一半。
-   两件事必须分开说（用户口径 2026-10-09）：**连不上**说「无法连接」，**没内容**说「无内容」。
-   拆成纯函数与 appsCatalogDown 同源；判定吃的是当前目录状态（APPS_ST.cat），不再另收一份入参
-   （两份入参就是在问「谁说了算」，回归见 test/smoke-apps.js [13b]）。 */
+/* 「云端确实答上了」（拿到目录就算答了，0 条也是答了）：与 appsCatalogDown 互补的另一半。 */
 function appsCatalogKind() {
   return appsCatalogDown(APPS_ST.cat) ? "down" : "content";
 }
 
-/* 「云端答上了、目录就是空的」（connection 没问题，只是线上还没有可上架的应用）。
-   与 appsCatalogBlank 的区别：那个还要求「本页一条卡片都没画」；这一条只看目录本身，
-   因此**刷新按钮的文案**能借它说实话 —— 云上就是 0 条时报「刷新失败：仍在显示本机缓存」
-   是假话（根本没有缓存可显示，用户白查一遍网络，2026-10-09 报的就是这句）。 */
+/* 「云端答上了、目录就是空的」（connection 没问题，只是线上还没有可上架的应用）。 */
 function appsCatalogAnsweredEmpty() {
   const c = APPS_ST.cat || {};
   return !appsCatalogDown(c) && String(c.source || "") === "empty" && c.answered === true;
@@ -5348,15 +4838,7 @@ function appsCatalogBlank() {
   return appsCatalogKind() === "content" && !appsCatalogList().length;
 }
 
-/* 空态的**唯一**渲染出口（三个空态都在这里，方便真跑，见 test/smoke-apps.js [13b]）：
- *   kind "down"    → 真连不上：只说一句「无法连接」+「重试」（不要成因解释 / 诊断信息）；
- *   kind "empty"   → 云端答了、只是 0 条：如实说「无内容」+「刷新」
- *                    （原来这里什么都不画，用户看到的是一片空白）；
- *   kind "nomatch" → 目录里有内容、只是被搜索词 / 标签筛掉了：appsNoMatchText() 说清怎么退回去。
- * 三支各挂一个 data 标记：调试与回归都认它（连不上 = 这一屏是错误，空目录 = 这一屏是实话）。
- * 回执 { kind, text, btn } 就是这一屏说了什么 —— 调用方不看，但真跑的口径（冒烟）靠它认字，
- * 不必去 DOM 里猜。
- * 调用方（appsPaintAppsPage）负责「要不要画空态」的判定（needEmpty）。 */
+/* 空态的**唯一**渲染出口（三个空态都在这里，方便真跑，见 test/smoke-apps.js [13b]）： */
 function appsPaintEmpty(body, kind) {
   const box = document.createElement("div");
   box.className = "apps-empty";
@@ -5384,12 +4866,7 @@ async function appsPaintAppsPage(body, seq) {
     loading.textContent = appsT("正在拉取云端应用目录…");
     body.appendChild(loading);
   }
-  /* 首帧只等**小表**：精简目录 + 两套根。原来这里等的四条（完整目录 / 完整本机列表 /
-   * 我的线上条目 / 网络打赏）全部挪到 appsBackfillStart（openAppsHub 首帧之后调用）——
-   * 用户口径：先出字、能滚能点，图像与其余内容随后补。
-   * 卡片上的「已装 / 打开 / 更新」状态**不在这里等了**：整块的按钮早已搬进详情窗（卡片只画
-   * 封面 + 标题，见 appsCoverActionsEl 恒 null），等本机扫描换不来任何看得见的东西；
-   * 本机状态由完整那一趟 attach 之后随重绘补齐（详情窗读的是那一刻的最新数据）。 */
+  /* 首帧只等**小表**：精简目录 + 两套根。原来这里等的四条（完整目录 / 完整本机列表 / */
   await Promise.all([appsCatalogSlimLoad(false), appsRootLoad()]);
   if (seq !== APPS_ST.seq || APPS_ST.nav !== "apps") return;
   /* 内容一字未变（打赏汇总 / 目录回调 / 同词防抖这类「无变化重绘」）→ 什么都不做：
@@ -5417,30 +4894,13 @@ async function appsPaintAppsPage(body, seq) {
   /* 打赏汇总（卡片金币 icon 的悬停数据来源）**不在首帧这一趟问**（用户口径：首帧之后再拉）：
      它是一次网络请求，只影响悬停文案，由 appsBackfillStart 的目录那一步顺手问一次
      （同一批 id 只问一次，回来重绘一次 —— 那时卡片早已在屏幕上）。 */
-  /* 顶部那条「目录状态」文字按用户口径**整条移除**（2026-10）：
-     原来这里会写「云端目录已更新（时间）/ 云端接口目录（…）/ 云端目录暂时拉不到，显示的是本机缓存
-     （时间）/ 云端目录为空或还没发布…」。用户点名要去掉的就是那句「本机缓存 + 时间戳」——
-     有目录就直接用，界面不再解释目录是从哪儿来的、什么时候拉的。
-     目录**真的拉不到**时的反馈只剩一处：点刷新按钮（appsHubReloadNow）失败时弹一下 toast；
-     「有没有内容」由下面的空态说（appsPaintEmpty：无内容 / 无法连接）。 */
+  /* 顶部那条「目录状态」文字按用户口径**整条移除**（2026-10）： */
 
   /* 有筛选时给一行摘要（含「清除筛选」）：用户一眼看出列表为什么短了、怎么回到全量 */
   const fline = appsFilterLineEl(list.length, shown.length);
   if (fline) body.appendChild(fline);
 
-  /* ── 空态：**只按「有没有拿到目录」分两句**（用户口径 2026-10-09） ─────────────────
-     ① 目录到手、就是 0 条（source "remote"/"api"/"cache"，或 source "empty" + answered）
-        → 如实说一句「无内容」（这里原来什么都不画，用户看到的就是**一片空白**：
-        以为页面坏了 / 以为还在加载，正是「无内容时显示无内容」这条要求的由来）；
-     ② 静态目录与云端接口都没成、本机也没有缓存 → 只说一句「无法连接」+ 一颗「重试」。
-        用户明确不要成因解释、不要诊断信息、不要「请检查网络 + 重新进入本页」。
-        「重试」走 appsHubReloadNow：force 绕开 5 分钟新鲜期（APPS_CAT_TTL）真重拉，
-        比让用户「重新进入本页」管用（重进多少次都还是同一份新鲜期内的结果）。
-     判定在 appsCatalogKind / appsCatalogBlank（纯函数），三支空态的渲染唯一出口是 appsPaintEmpty
-     —— 都能真跑，见 test/smoke-apps.js [13b]。
-     `needEmpty` = 正文一条卡片都没画（作者自己那些只在接口回执里的条目也算进去：
-     他在这一屏看得见自己的应用就不用再说「无内容」）。
-     筛选后 0 条不在这里 —— 那是 appsPaintEmpty("nomatch")「没有匹配…」，给的是退回去的办法。 */
+  /* ── 空态：**只按「有没有拿到目录」分两句**（用户口径 2026-10-09） */
   const needEmpty = !shown.length && !appsCatalogList().length;
   if (needEmpty && appsCatalogKind() === "down") {
     appsPaintEmpty(body, "down");
@@ -5465,17 +4925,11 @@ async function appsPaintAppsPage(body, seq) {
   if (appsViewIsList("apps") && appsListModeMount(body, shown, { sort: "updated" })) {
     return;
   }
-  /* 卡片网格走**窗口化渲染**（见 appsVirtualGrid）：目录 1000 条时只渲染看得见的那几行，
-     首帧 DOM、首帧布局与内存都不再随目录条数线性增长；封面图本来已 loading=lazy。
-     这里走一层 APPS_GRID_PAINT：验证台 test/apps-scale-1000.cjs 把它换成「一次性全建」，
-     就能用同一份数据量出优化前后的对照 —— 不必在生产代码里留开关。 */
+  /* 卡片网格走**窗口化渲染**（见 appsVirtualGrid）：目录 1000 条时只渲染看得见的那几行， */
   APPS_GRID_PAINT(body, shown);
 }
 
-/* ── 列表模式的装配出口（应用 / 库 / 我的应用三页共用） ───────────────────────
- * 做两件事：① 按各页口径排序 ② 交给 renderer/app-apps-list.js 装配「左列表 + 右面板」。
- * AppsList 没加载（老包 / 局部测试）时如实回 false，调用方回落卡片网格。
- * opts.sort："updated"（默认，按云端更新时间）| "lastRun"（库页，按最后一次运行）。 */
+/* ── 列表模式的装配出口（应用 / 库 / 我的应用三页共用） */
 function appsListModeMount(body, items, opts) {
   const o = opts || {};
   const L = window.AppsList;
@@ -5500,10 +4954,7 @@ function appsListModeMount(body, items, opts) {
   }
   return true;
 }
-/* 列表模式的排序（本轮共识）：
- *   应用中心 → 云端「更新时间」倒序（新的在上）；我的应用 → 更新时间倒序；
- *   库 → **最后一次运行时间**（lastRunAt）倒序，没跑过的按安装时间兜底排最后。
- * 时间相同用 id 兜底，保证顺序稳定（不然每次重绘列表会抖）。 */
+/* 列表模式的排序（本轮共识）： */
 function appsSortForList(items, sort) {
   const list = Array.isArray(items) ? items.slice() : [];
   const stampOf = (s) => {
@@ -5531,18 +4982,7 @@ function APPS_GRID_PAINT(body, list, opts) {
   return appsVirtualGridMount(body, list, opts);
 }
 
-/* ── 卡片网格窗口化渲染（renderer/app-apps.js · 应用页与库页共用） ──────────────
-   为什么要它（本轮需求「1000 个应用」）：原来是把 shown 里每一条都 appendChild 进
-   .apps-grid —— 1000 条目录就是 1000 张卡一次进 DOM：首帧要建一万多个节点、布局一次，
-   内存与首次可交互时间一起线性上涨，弱机直接卡死。这里只渲染**可视区 + 上下各两行**，
-   其余用小薄片撑出精确高度（滚动条长度与实际条数一致，不跳、不闪）。
-
-   为什么自算几何（不用 CSS auto-fill 网格）：卡片是固定 16:9（.apps-cover 的 aspect-ratio），
-   行高只由列宽决定。所以量一次 .apps-hub-body 的内容宽就能算出列数与行高，几何是确定的 ——
-   绝对定位 + 小薄片比 IntersectionObserver 更可控（没有「滚太快露白」的窗口）。
-
-   生命周期：宿主每次重绘都会 body.innerHTML = ""，所以这里在挂载前先收掉上一次的实例
-   （dispose 拆 scroll / resize 监听）；appsHubPaint 里也再兜一层。 */
+/* ── 卡片网格窗口化渲染（renderer/app-apps.js · 应用页与库页共用） */
 let APPS_VGRID = null;
 
 function appsVirtualGridDispose() {
@@ -5617,10 +5057,7 @@ function appsVirtualGridMount(body, list, opts) {
   function cardAt(i) {
     let el = byIdx.get(i);
     if (el) return el;
-    /* o.mine 必须一起传下去：「我的应用」那一页的卡片靠它画作者那一枚编辑入口。
-       窗口化渲染上线时这里漏了它，整页的自管按钮
-       当场消失、还多出一枚「下载」—— 库里已装的那份会被「更新」顶掉，用户看到的就是
-       「我的应用显示不对」。**加选项时先看 appsTileEl 到底认哪几个键。** */
+    /* o.mine 必须一起传下去：「我的应用」那一页的卡片靠它画作者那一枚编辑入口。 */
     el = appsTileEl(items[i], { local: !!o.local, mine: !!o.mine });
     el.style.position = "absolute";
     el.style.width = colW + "px";
@@ -5764,23 +5201,14 @@ function appsNoMatchText() {
 
 /* ───────────────── 库页（本机已下载） ───────────────── */
 
-/* 卡片上那一排图标入口 —— 本轮需求后**卡片上不再有任何按钮**，所以这里只剩一件事：
-   把历史遗留的那一行（老版本画下的 .apps-cover-acts）摘掉。
-   为什么还留着这个函数：它是卡片**动态局部重画**的唯一出口（下载完 / 窗口开关 / 悬停态回贴，
-   见 appsPaintCardState），调用方不该因为「卡片上没按钮了」而各自写一遍清理；保留同一个名字，
-   将来万一某个状态需要贴回卡片，也只有这一处会改。 */
+/* 卡片上那一排图标入口 —— 本轮需求后**卡片上不再有任何按钮**，所以这里只剩一件事： */
 function appsPaintTileActions(card, spec, local) {
   if (!card) return;
   const row = card.querySelector(".apps-cover-acts");
   if (row && row.parentNode) row.parentNode.removeChild(row);
 }
 
-/* 库页卡片 = **与应用中心同一套 16:9 封面卡**（用户口径：库页一起统一）：本机这一份的作者 / 版本 /
-   占用 / 路径 / 能力标全部收进详情窗（封面上只留标题 + 作者 +「本机 vX」），卡上只留运行那一枚图标
-   （金币打赏本轮已搬进详情正文的打赏条）；卸载 / 数据目录 / 二次开发三个入口在详情窗底栏左下角。
-   本机条目 → 卡片 / 详情用得上的合并条目：显示名走本机 app.json 的 name（用户自己改过的那个），
-   封面图 / 作者 / 打赏口径走云端目录条目（那条有 ownerId / ownerName / icon）。
-   云端条目暂时拉不到（离线 / 还没上架）时退回本机 app.json 的作者，绝不因此不显示封面。 */
+/* 库页卡片 = **与应用中心同一套 16:9 封面卡**（用户口径：库页一起统一）：本机这一份的作者 / 版本 / */
 function appsLocalSpecOf(app) {
   const id = String((app && app.id) || "");
   const spec = appsSpecById(id);
@@ -5796,11 +5224,7 @@ function appsLocalSpecOf(app) {
     /* 最后一次运行时间（本轮需求：库页列表模式按它倒序）—— 主进程写在安装账本里、
        appSummary 带上来。没有（本机自建 / 从没跑过）= 0，排序时排到末尾，不编造时间。 */
     lastRunAt: Number((app && app.lastRunAt) || 0) || 0,
-    /* **归页身份（哪一套根）跟着走**（本轮口径）：详情窗 / 列表模式手里的动作（删除应用 /
-       打开窗口 / 数据目录 / 能力位）拿到的都是这份 spec —— 缺了 listKind 就会被
-       appsLocalRootKind 判成「下载那份」，同 id 两边各有一份时会去动错副本。
-       只带 listKind（云端 spec 没有这个字段），**不动 kind**：云端 spec 的 kind 是窗口类应用
-       的 "window"，这里覆写会波及另一条链。 */
+    /* *归页身份（哪一套根）跟着走**（本轮口径）：详情窗 / 列表模式手里的动作（删除应用 / */
     listKind: String((app && app.listKind) || ""),
   });
 }
@@ -5814,21 +5238,7 @@ function appsLocalRowEl(app) {
   return card;
 }
 
-/* 根目录那一行 / 两行 + 「迁移旧布局…」入口 + 「应用目录」按钮与小菜单**已整体移除**
- * （本轮共识，最后一块也下线了）：
- *   · 库页不再显示「项目根目录（开发中的应用）」那一行（开发中的应用在「开发」页管）；
- *   · 「迁移旧布局…」按钮与它的功能代码（appsMigrateLayoutNow + appsRewriteMovedAppPaths）
- *     一并删除 —— 用户口径是「移除按钮与功能」；
- *   · **路径本身也不再让用户改**（用户口径：「固定应用目录，库在 \apps、开发在 \apps-dev，
- *     不再要求用户手动设置」）：库页左上角那枚「应用目录」按钮、它的小菜单、开发页工具栏那块
- *     「项目根 … 更改…」、以及下面这两个动作函数（appsRootPickNow / appsRootFolderNow）
- *     全部删除；两套根的路径只在右上角齿轮那只**目录设置**窗里**只读**显示 + 在资源管理器中打开
- *     （app-apps.js 的 appsDirSettingsOpen）。
- *   · 主进程侧的 apps:rootSet / apps:rootPick 两个通道**也一并注销**（apps-store.js 的
- *     registerAppsIpc）：界面已经没有入口，留着就是一条「设置了一个另一个变成未设置」的旧路。
- *     已有 config.json 里手改过的根**照旧生效**（rootPathOf 优先读配置，老机器行为不变）。
- *   · 「二次开发」那条链路仍会调主进程的 apps:migrateLayout({id}) 把这一个应用归位到项目根
- *     （app-app-flow.js），那是**另一条**用户路径，与这里的按钮无关，不受影响。 */
+/* 根目录那一行 / 两行 + 「迁移旧布局…」入口 + 「应用目录」按钮与小菜单**已整体移除** */
 
 /* 路径比较（同一个目录的不同写法算同一个）：大小写不敏感（Windows 盘）、
    分隔符统一成 /（用户手填的目录可能写成 E:/apps/x）、去掉尾部斜杠。 */
@@ -5844,10 +5254,7 @@ function appsSamePath(a, b) {
   if (!x || !y) return false;
   return x === y;
 }
-/* ── 「📂 打开数据目录」与「二次开发」：库页每张卡片右侧、开发页菜单条共用同一份动作 ──
- *   数据目录用 app id 管理：默认 <数据目录>/apps-data/<id>/（用户改过数据文件夹则是他选的那个），
- *   路径只由主进程解析（apps:dataOpen），渲染层不拼路径、不写路径。
- *   这两个动作以前一个散在库页顶部的下拉行、一个散在「二次开发」独占行，现在都收进卡片右侧按钮。 */
+/* ── 「📂 打开数据目录」与「二次开发」：库页每张卡片右侧、开发页菜单条共用同一份动作 */
 /* kind（"dev" / "down"，可选）＝打开**哪一套根那个副本**的数据目录：数据根本来就按类型分两棵
    （apps-data/dev/<id> 与 apps-data/downloaded/<id>），同 id 两边各有一份时，
    开发页必须点名 dev，否则打开的是下载副本那一棵。不给 kind 仍按本机实际所在的那一边（老口径）。 */
@@ -5874,14 +5281,7 @@ async function appsDataOpenNow(id, kind) {
   }
   appsToast(appsT("已打开数据目录：") + String(r.dir || ""), "ok");
 }
-/* ── 「应用文件夹 · 修改」（「应用设置」窗那一枚）：把这个应用搬到**另一套根的根目录**下 ──
- * 为什么落点只有这两套根：应用在列表 / 预览 / 数据里一律按 `<根>\<应用 id>\` 认（只扫两套根的
- * 直接子目录）—— 放进根内的子文件夹，它就当场从列表里消失。所以「修改」在界面上给的是
- * 「放到库目录 / 放到开发目录」两枚按钮（行内二选一，见 appsAppSettingsOpen），不弹选目录框。
- * 口径：一律整份搬过去（旧目录清空，不多问一句）；目标已有同名目录 = 主进程拦下、绝不覆盖；
- * 搬之前主进程会先关掉它已打开的独立窗口；搬到另一套根不改归页（归哪页看 app.json 的 dev 标记）。
- * 渲染层只拿回执，然后按与换根（appsRootChange）**逐字同一条收尾**：重扫名单 → 校准该应用的
- * 开发会话工作区与画布路径（appsRootHealAfterMove）→ 刷一帧预览 → 重开这只窗（路径当场对上）。 */
+/* ── 「应用文件夹 · 修改」（「应用设置」窗那一枚）：把这个应用搬到**另一套根的根目录**下 */
 async function appsAppDirChangeNow(id, kind, to) {
   const appId = String(id || "").trim();
   if (!appId) {
@@ -5968,18 +5368,7 @@ async function appsDataDirChangeNow(id, kind) {
   appsToast(appsT("数据目录已改到：") + String(r.dir || ""), "ok");
   appsAppSettingsOpen();
 }
-/* 「二次开发」= **复制到开发目录**（本轮口径 · 用户共识）：
-   执行体是 window.appsCopyToDevRun（renderer/app-app-flow.js）—— 它只负责「复制 + 画布 /
-   开发节点 + 一应登记」；本函数管「目标已存在时问一句走哪条路」与一键收尾（切「开发」页 + 选中）。
- *
- * 两条路（都在这一处问，别处不再问）：
- *   · 覆盖 —— 用「库」里刚点的这一份整目录覆盖开发目录里那一份；覆盖前主进程把旧那份整目录
- *     备份到 <数据目录>/merge-backups（界面不提供回滚入口，与「完全替换」同一条退路口径）。
- *   · 交给 AI 合并 —— 保持本机这一份继续用：把**对方那一版**拉到合并暂存目录，起一条合并会话
- *     让 Agent 逐项对比、问过你才写入（走现成的 appsMergeStart，拉完直接进 AI 合并，不再二问）。
- *
- * 「对方那一版」的取数：优先本机这一份的云端来源（安装账本写在摘要上的 ownerId / owner）；
- * 拿不到（纯本机自建 / 老包）就没有可拉的云端分支，那一问里只留「覆盖」一条路。 */
+/* 「二次开发」= **复制到开发目录**（本轮口径 · 用户共识）： */
 /* 「二次开发」按钮（库页卡片详情 / 详情窗动作区共用）：点它走 appsSecondaryDevRun。 */
 function appsSecondaryDevBtnEl(app) {
   const id = String((app && app.id) || "");
@@ -6143,30 +5532,18 @@ async function appsPaintLibPage(body, seq) {
   loading.className = "apps-empty";
   loading.textContent = appsT("正在读取本机应用…");
   body.appendChild(loading);
-  /* 首帧只等**轻表**（有磁盘缓存就先把缓存那份画出来，主进程随后给实时轻表并原地刷新）——
-   * 目录体积 / 文件数 / 核心文件 / zip 哈希这些要递归目录、整读包的重字段由 appsListLoad
-   * 在首帧之后补齐（见 appsBackfillStart）；「哪些应用开着独立窗口」也一起挪到渲染之后。
-   * 原来这里的等待链是：完整本机扫描 → 再逐应用问一次 apps:isOpen（N 次 IPC）→ 才画第一张卡。 */
+  /* 首帧只等**轻表**（有磁盘缓存就先把缓存那份画出来，主进程随后给实时轻表并原地刷新）—— */
   await Promise.all([appsListSlimLoad({ cache: true }), appsRootLoad()]);
   if (seq !== APPS_ST.seq || APPS_ST.nav !== "lib") return;
   body.innerHTML = "";
   /* 顶部一行在壳里（搜索框 / 标签条 / 右上角「返回 MTNode」），本页只更新它 */
   appsHubTopbar();
-  /* 库页**不再显示根目录那两行**（本轮共识）：下载根改成左上角那枚「应用目录」按钮
-     （壳的第 1 行、刷新右边，点它弹小菜单），项目根那一行整条撤掉（开发中的应用在「开发」页管）。
-     旧的「迁移旧布局」入口与它的功能代码也一并删除 —— 见 appsRootPickNow 上面那段注释。
-     「项目根丢了 → 一键恢复候选目录」那一行**也随本轮需求删除**：根目录默认就在数据目录下
-     （<数据目录>/apps-dev），主进程列应用时顺手把默认路径固化下来，不存在「没配就整列消失」
-     这个状态了；真有应用躺在别处，走开发页「项目根 … 更改…」指过去就行。 */
+  /* 库页**不再显示根目录那两行**（本轮共识）：下载根改成左上角那枚「应用目录」按钮 */
   /* 「＋ 新建应用」入口**只留在开发页**（本轮共识）：新建出来的应用一律算「开发中」，
      库页只列已下载、还没在开发的应用。 */
   const list = appsLibList();
   const devCount = appsLocalList().length - list.length;
-  /* 「哪个应用已经开着独立窗口」**不再挡在首帧前面**（本轮需求）：它只是一个角标态，
-     却要在画卡前逐应用发一次 IPC（装几十个应用 = 几十次往返）。
-     现在改成渲染之后由 appsBackfillStart → appsOpenIdsEnsure 一次问齐写进 APPS_ST.openIds，
-     由 appsLocalSpecOf 现读（卡片窗口化渲染，逐张回贴本来就贴不到离屏卡）；
-     用户在这之前点开某只详情窗时，openAppsDetail 会就那一个 id 补问一次（见 appsDetailWarmOpen）。 */
+  /* 「哪个应用已经开着独立窗口」**不再挡在首帧前面**（本轮需求）：它只是一个角标态， */
   if (!list.length) {
     const empty = document.createElement("div");
     empty.className = "apps-empty";
@@ -6186,10 +5563,7 @@ async function appsPaintLibPage(body, seq) {
     body.appendChild(empty);
     return;
   }
-  /* 库页与应用中心同一套封面卡网格：同样走窗口化渲染（已装几百个应用的机器上，
-     一次建上千张卡一样会卡）。打开态由 appsLocalSpecOf 从 APPS_ST.openIds 现读
-     （渲染之后才问，见上面那段注释）。
-     列表模式（本轮共识）：走「左列表 + 右内嵌详情」，排序按**最后一次运行时间**倒序。 */
+  /* 库页与应用中心同一套封面卡网格：同样走窗口化渲染（已装几百个应用的机器上， */
   const shown = list.map((app) => appsLocalSpecOf(app));
   if (appsViewIsList("lib") && appsListModeMount(body, shown, { sort: "lastRun" })) return;
   APPS_GRID_PAINT(body, shown, { local: true });
@@ -6210,26 +5584,14 @@ async function appsPaintDevPage(body, seq) {
      （renderer/app-apps-dev.js 的 appsDevPagePaint）并进它自己那条工具栏里，
      宽度不够时自动收进「更多 ▾」。库页（appsPaintLibPage）仍按原来的两行排。 */
 
-  /* 三栏开发页（renderer/app-apps-dev.js）：左 = 只属于该 appId 的会话列表 ·
-     中 = iframe 实时预览该应用的静态页 · 右 = 该会话正文 · 下 = 输入框（同一个 composer）。
-     首轮输入 = 在该应用的开发节点上点「开发」并提交；每轮开发结束后按应用目录的内容快照
-     决定要不要重载预览（「维持状态」开关控制重载前后存 / 写回页面状态）。 */
+  /* 三栏开发页（renderer/app-apps-dev.js）：左 = 只属于该 appId 的会话列表 · */
   if (typeof appsDevPagePaint === "function") appsDevPagePaint(body, seq);
 
   /* 页脚那个「更多：导出应用包 / 变更探测 / 开发绑定」折叠块本轮移除：
      三栏开发台是这一页唯一的正文（应用根目录 / ＋新建应用 在它自己那条工具栏里）。 */
 }
 
-/* ───────────────── 应用详情对话窗（单开一只浮层；不再内联进卡片） ─────────────────
- * 需求口径：应用的详情**单开一个 dialogue**，避免内容挤兑 —— 卡片列窄，版本表 / 详情行 /
- * 评论区塞进卡片里既挤又会被邻卡的展开挤歪，所以详情整体搬进一只可调宽高的浮层。
- * 形态：window.openAppsDetail(id)，宽身（apps-detail-box）+ 右下角手柄可拖调宽高；
- * persistent（点外部不关）+ ✕ / Esc 显式关（与 AGENTS.md 的弹窗纪律一致；最小化已整体下线）。
- * 内容（本轮版式）：左列图 + 右列（应用名 / 信息行 / 说明 / 分支 / 打赏 / 回滚 / 开发者信息▾）
- *   + 下方评论；底栏左边是下载·启动 / 二次开发 / 数据目录 / 卸载，右边是「关闭」。
- * 入口：点卡片（整卡可点）—— ⓘ 那一枚本轮已摘掉，库页与目录页共用同一个行为。
- * 注意：列表模式（类似 Steam）的右侧内嵌面板画的是**同一份内容**（见 renderer/app-apps-list.js
- *   与 appsDetailBodyEl 的注释），所以两边的块只会有一份实现，改一处两边同时生效。 */
+/* ───────────────── 应用详情对话窗（单开一只浮层；不再内联进卡片） */
 
 const APPS_DETAIL = {
   id: "", /* 窗里讲的是哪个应用 */
@@ -6264,11 +5626,7 @@ function appsDetailBoxCleanup() {
     if (f) f.classList.remove("apps-verdlg-footwrap");
   } catch (_) {}
 }
-/* 关窗收尾：.overlay-box 是 **全应用共享** 的一只壳（见 AGENTS.md 与 app-publish.js 同一个坑），
-   openOverlay / closeOverlay 只清内联样式、不摘未登记的类 —— 残留的宽身会让下一个弹窗
-   （设置 / 插件 / 工坊…）继承近全屏尺寸，甚至顶到屏幕外关不掉。
-   关窗路径不止 ✕：Esc、切画布、别的入口开新窗都会走 closeOverlay，所以这里不挂某一只按钮，
-   而是盯 #overlay 的显隐：它一变成 display:none（只有 closeOverlay 会做这件事）就摘类并撤掉观察。 */
+/* 关窗收尾：.overlay-box 是 **全应用共享** 的一只壳（见 AGENTS.md 与 app-publish.js 同一个坑）， */
 let APPS_DETAIL_OV_WATCH = null;
 function appsDetailWatchOverlay() {
   appsDetailUnwatchOverlay();
@@ -6385,13 +5743,7 @@ function appsDetailSpecOf(id) {
 function appsDetailLocalOf(id) {
   return appsLocalById(id) || null;
 }
-/* ── 详情的「当前绘制目标」（本轮新增） ──────────────────────────────────────
- * 详情窗之外，列表模式的右侧内嵌面板画的是**同一份内容**（本轮共识：面板 = 左图画廊 +
- * 右列 + 下方评论 + 底部按钮，同详情窗）。两者共用这一批绘制函数，靠这一个当前目标指针
- * 区分「选中哪条分支 / 台账在哪 / 回画哪一格」：
- *   · 窗里：app-apps.js 的 APPS_DETAIL（历史沿用，指针为空时一律回落到它）；
- *   · 面板：app-apps-list.js 的 panelEl 在自己的 paint 期间把指针挂成它那一格。
- * 指针只在**绘制期间**挂着（画完就还原），所以不会把窗的状态带脏。 */
+/* ── 详情的「当前绘制目标」（本轮新增） */
 function appsDetailCtx() {
   const c = window.APPS_DETAIL_CTX;
   return c && typeof c === "object" ? c : null;
@@ -6438,11 +5790,7 @@ function appsDetailBuildShell(body, foot) {
   root.className = "apps-detail-root";
   APPS_DETAIL.dom.root = root;
 
-  /* 头部外面套一层 .apps-detail-top —— 它是**容器查询的容器**（container-type: inline-size）。
-     容器查询只能被**后代**命中：把 container-type 挂在 .apps-detail-head 自己身上，
-     「< 720px 时改成上下堆叠」那条规则永远匹配不到它本人（窄窗下量出来仍是 row）。
-     套一层还顺带避开了 inline-size 容器的 layout containment 影响 —— 右下角手柄
-     .apps-detail-resize 是绝对定位挂在 .overlay-box 上的，容器套在它外层会换掉它的包含块。 */
+  /* 头部外面套一层 .apps-detail-top —— 它是**容器查询的容器**（container-type: inline-size）。 */
   const top = document.createElement("div");
   top.className = "apps-detail-top";
   root.appendChild(top);
@@ -6509,17 +5857,7 @@ function appsDetailBuildShell(body, foot) {
   foot.appendChild(closeBtn);
 }
 
-/* 详情窗头部（本轮需求重排：**左图 + 右信息**两栏；文字介绍另起一块排在它正下方，
- * 见 appsDetailDescEl）
- * 用户口径：
- *   · 头部**不再放 320px 小封面** —— 它与左列大图取的是同一张图（封面源就是上架截图第 1 张，
- *     见 appsCoverEl / appsShotsUrlsOf 的注释），留着会同一张图并排两遍；标题与全部信息进右列；
- *   · 左列 = 一张大图 + 正下方概览缩略图条：点缩略图切大图，点大图开全站图片灯箱看原图；
- *     一张截图都没有的条目（老目录常见）画占位（应用图标 + 一句话），不拿本机封面兜底；
- *   · 右列字段顺序 = 应用名 → 作者 → 更新时间 → 版本 → 大小 → 标签 → 二次开发来源，
- *     **缺哪个字段就不画哪一行**（未装的应用没有本机占用那一行，没有时间也不编造）；
- *   · 窄窗（内容宽 < 720px）改成上下堆叠 —— 见 css/apps.css 的 @container 段。
- * 其余技术字段（哈希 / 路径 / 文件数）仍在正文的「开发者信息 ▾」里，不受影响。 */
+/* 详情窗头部（本轮需求重排：**左图 + 右信息**两栏；文字介绍另起一块排在它正下方， */
 function appsDetailPaintHead() {
   const id = appsDetailCtxId() || APPS_DETAIL.id;
   const spec = appsDetailSpecOf(id);
@@ -6527,11 +5865,7 @@ function appsDetailPaintHead() {
   const head = APPS_DETAIL.dom.head;
   const right = APPS_DETAIL.dom.right;
   if (!head || !right) return;
-  /* ★ 这里**不许**用 head.innerHTML = "" 清场：右列 `.apps-detail-who` 就是 head 的子节点，
-     清空 head 会把它一起摘下来（right.parentNode 变成 null），之后 who / 说明 / 分支 /
-     开发者信息全被 append 到**游离树**上 —— 界面表现就是用户报的「应用详情右侧信息全部丢失」
-     （左图还在，因为左列媒体节点是每帧新建后重新 append 进 head 的）。
-     正确做法：只摘上一帧的左列媒体节点，右列留在原地；右列自己只清内部内容。 */
+  /* ★ 这里**不许**用 head.innerHTML = "" 清场：右列 `.apps-detail-who` 就是 head 的子节点， */
   if (right.parentNode !== head) head.appendChild(right);
   for (const n of Array.from(head.children)) if (n !== right) n.remove();
   right.innerHTML = "";
@@ -6562,11 +5896,7 @@ function appsDetailInfoRow(k, v, title) {
   return row;
 }
 
-/* 目录里的时间戳归一（详情右列的「更新时间」用）：数字 / 数字串 / ISO 串都收，
-   认不出来回 0 = 「没有这个值」（界面据此决定画不画那一行）。主进程已经归一过一遍
-   （apps-store.js 的 normStamp），这里再兜一次是因为本机那份台账 / 老缓存可能直接给串。
-   **2000-01-01 之前的值一律当没有**：目录里塞 0 / 1 / 2 这类占位值的条目（手写清单、
-   夹具数据）真渲染出来就是「1970/1/1 08:00:00」这种假时间，宁可整行不画。 */
+/* 目录里的时间戳归一（详情右列的「更新时间」用）：数字 / 数字串 / ISO 串都收， */
 const APPS_STAMP_MIN = 946684800000;
 function appsStampOf(v) {
   if (typeof v === "number") return isFinite(v) && v >= APPS_STAMP_MIN ? v : 0;
@@ -6579,10 +5909,7 @@ function appsStampOf(v) {
   const t = Date.parse(s);
   return isFinite(t) && t >= APPS_STAMP_MIN ? t : 0;
 }
-/* 「更新时间」的取数链（用户口径：取云端条目的 updatedAt）：
- *   ① 条目 updatedAt（本轮起由 apps-store.js 的 normSpec 透传，服务端本来就下发）；
- *   ② 老静态目录没有这个字段 → 退**最新版本的上传时间**（versions[] 里最大的 createdAt）；
- *   ③ 都没有 → 0，右列整行不画（绝不编造时间、也不拿本机安装时间顶云端口径）。 */
+/* 「更新时间」的取数链（用户口径：取云端条目的 updatedAt）： */
 function appsUpdatedAtOf(spec) {
   const direct = appsStampOf(spec && spec.updatedAt);
   if (direct) return direct;
@@ -6595,11 +5922,7 @@ function appsUpdatedAtOf(spec) {
   return best;
 }
 
-/* 左列：大图 + 概览缩略图条；一张截图都没有时画占位。
- * 缩略图用**列表小图**（长边 1280 那一档，服务端懒生成）：图片放宽到 5MB 之后，
- * 打开详情不该先把 8 张 2560 原图全拉一遍 —— 大图只在切到某一张时才换 src。
- * 卡片封面用的也是这一组里的**第 1 张**（服务端 thumb 的封面源就是它，见 appsThumbUrlOf
- * 注释），所以这里换顺序 = 换封面，两处不打架。 */
+/* 左列：大图 + 概览缩略图条；一张截图都没有时画占位。 */
 function appsDetailMediaEl(spec, app, name) {
   const seed = spec || app || {};
   const media = document.createElement("div");
@@ -6675,14 +5998,7 @@ function appsDetailWhoEl(spec, app, name) {
   who.appendChild(h);
   const rows = document.createElement("div");
   rows.className = "apps-detail-info";
-  /* 作者（本轮需求 2：**分两行**）
-     · 原作者 = 家族主干那条的作者（这个应用第一次上架的那位），与「当前选中哪条分支」
-       「本机装的是哪一支」都无关；
-     · 作者   = **当前选中的那条分支**的作者（在「分支 / 版本」窗里切了分支就跟着变，
-       与左列截图、下面的评论区同源）。
-     以前挤成一行「原作者 X · 当前版本作者 Y」：一旦主干条目被我的身份覆盖
-     （见 appsSpecWithMine），这行就只剩「原作者 <现作者>」—— 分开两行 + 不再覆盖身份，
-     两个问题一起收掉；主干作者认不出来时显示「未知作者」，**不再回落成当前作者**。 */
+  /* 作者（本轮需求 2：**分两行**） */
   const fam = appsFamilyEntriesOf(seed);
   const root = appsFamilyRootOf(seed);
   const curAuthor = appsAuthorOf(seed) || appsT("未知作者");
@@ -6804,20 +6120,7 @@ function appsDetailBodyBox(id) {
   return box;
 }
 
-/* ═════════ 「分支 / 版本」跳窗（本轮需求 4）+ 外面那一行动作条 ═════════
- *
- * 用户口径（本轮拷问确认）：
- *   · 版本相关的内容（分支树 / 这一支的版本列表 / 本机当前与上一版回滚）**单独一只跳窗**；
- *   · 窗里能切换分支：点分支行 = 选中它（高亮），下面列出这一支的版本；点版本行 = 选中那一版；
- *   · 窗内底部**一颗主按钮**才真的开始（「下载这一版」/「覆盖安装 vX」）—— 点行不会误触发下载；
- *   · 默认选中 = 原作者（家族根）+ 其最新版；
- *   · 关窗之后，外面（详情窗右列 / 列表模式右面板）显示**当前选择的作者与版本**，旁边一枚按情况
- *     变形的主按钮：没装 → 「下载这一版」；本机就是这一支这一版 → 「启动」；本机是同一支的别的
- *     版本 → 「更新到 vX」；本机装的是别的分支 → 「覆盖安装 vX」；再一颗「选择版本…」重新开窗。
- *   · 卡片上的「下载 / 其他版本」也直接落到这只窗（不再先开详情）。
- * 窗壳：复用 openOverlay（标题 + ✕ + Esc 显式关；**没有**「点外部即关」—— AGENTS.md 的弹窗纪律）。
- * 选择记忆：APPS_PICK 按应用 id 记在内存里（不落盘）—— 重进页面 / 换应用就回默认的原作者最新版。
- */
+/* ═════════ 「分支 / 版本」跳窗（本轮需求 4）+ 外面那一行动作条 */
 const APPS_PICK = Object.create(null); /* id → { key: 分支键（作者 uid）, ver: 版本号 } */
 const APPS_VDLG = {
   id: "",
@@ -7118,10 +6421,7 @@ function appsVdlgPaintFoot(branch, selVer) {
         : appsT("（换到别的分支会覆盖本机的应用文件；storage / 数据文件夹 / 画布保留）"))
     : appsT("本机还没装这个应用。");
   left.appendChild(note);
-  /* 来源 / 分支点（本轮需求）：本机这一份是基于谁的那一版 —— 「选择版本 / 分支树」窗里要看得见，
-     上架与换分支时才认得出分支点。来源记录（forkOf）由「复制到开发文件夹 / 覆盖 / AI 合并」
-     那几条路写进 app.json（见 apps-store.js 的 copyAppToDev、app-branch-replace.js、
-     app-branch-merge.js）；没有记录 = 原创，这一行不出现。 */
+  /* 来源 / 分支点（本轮需求）：本机这一份是基于谁的那一版 —— 「选择版本 / 分支树」窗里要看得见， */
   const fo = local && local.forkOf && typeof local.forkOf === "object" ? local.forkOf : null;
   if (local && fo && String(fo.id || "").trim()) {
     const from = document.createElement("div");
@@ -7267,18 +6567,7 @@ function closeAppsVersionDlg() {
   if (typeof closeOverlay === "function") closeOverlay();
 }
 
-/* ─────────── 版本合并：拉取对方那一版 → 新建会话交给 Agent（本轮需求） ───────────
- * 用户口径（与 app-branch-merge.js 的文件头是同一份）：
- *   · 入口两处 = 应用中心「选择版本…」跳窗的分支树上 + 开发中应用的卡片/详情/列表行按钮；
- *   · 主进程只**拉取**（对方那一版 → 暂存目录）+ **合并前整目录备份** + 一份**文件级差异清单**，
- *     不写开发目录、也不改版本号；
- *   · 差异怎么覆盖由用户在**新建的那条会话里**逐项定（Agent 按内置技能 mtnode-app-merge 对比 +
- *     mtnode-grill-me 拷问），确认后由 Agent 自己改开发目录；app.json 只有主进程的 mergeNote 写
- *     （补一条 merges 留痕；版本号默认不动）；
- *   · Agent 用 .merge-done.json 宣布结束后，主进程才清暂存目录、入口解禁（没宣布就留着，
- *     下一次同一应用拉取时先清旧的）；**绝不自动上架**。
- * 开发态与「上次留下的暂存」按 id 缓存（一次问答管一段会话）：分支树每选一次分支都会重画，
- * 每次都问一遍主进程纯属白跑 IPC。 */
+/* ─────────── 版本合并：拉取对方那一版 → 新建会话交给 Agent（本轮需求） */
 const APPS_MERGE = {
   dev: Object.create(null),  /* id → apps:mergeInfo 回执（dev / version / pending） */
   run: Object.create(null),  /* id → { staging, sessionId }：本次运行里已拉取、会话正在跟 */
@@ -7319,10 +6608,7 @@ function appsMergeDoneBind() {
       delete APPS_MERGE.replace[sid];
       appsMergeRepaint(sid);
       const wfId = String((r && r.wfId) || sid);
-      /* 画布层真的换了（kind 有值）才谈「内存里那份作废」：主进程没换画布时这里什么都不做。
-         判据用节点 id 表：内存里那份还是旧的那一批 id = 用户看到的仍是旧画布，
-         而盘上已经是新的 —— 这种时候**不自动重载**（重载会先把内存里那份落盘，反而把新画布
-         盖回旧内容），而是明确告诉用户「关掉这张画布再打开」。 */
+      /* 画布层真的换了（kind 有值）才谈「内存里那份作废」：主进程没换画布时这里什么都不做。 */
       const kind = String((r && r.canvas) || "");
       if (!kind) return;
       let cur = null;
@@ -7486,11 +6772,7 @@ async function appsMergeStart(id, ownerId, version, label, force) {
     /* 用户口径：上次没宣布结束的暂存由这一次拉取清掉（主进程已做），这里只说清发生过什么 */
     appsToast(appsT("已清掉上次留下的暂存目录，重新拉取了对方这一版"));
   }
-  /* 两条路二选一（本轮需求）：先把对方那一版拉到暂存目录，再问用户走哪条 ——
-     ① AI 逐项合并（新建会话，Agent 对比 + 拷问 + 按确认落地）；
-     ② 完全替换（删掉本机旧版本含画布，直接用对方这一版继续开发，**不需要 Agent**）。
-     两条路的拉取产物是**同一份暂存目录**，所以拉取只做一次；用户取消 = 暂存留着，
-     下次点这个入口会先清掉它（主进程口径）。 */
+  /* 两条路二选一（本轮需求）：先把对方那一版拉到暂存目录，再问用户走哪条 —— */
   /* force = "agent"：调用方（二次开发的「覆盖 / 交给 AI 合并」那一问）已经问过走哪条路了，
      这里不再二问，直接进 AI 合并。 */
   const how = String(force || "") === "agent" ? "agent" : await appsMergeChoice(sid, pull, label);
@@ -7714,10 +6996,7 @@ async function appsMergeDoReplace(id, pull, label) {
     "ok",
   );
   return true;
-}/* 本机回滚（原「本机版本（可回滚）」块的入口形态）：只留一句说明 + 一颗按钮，
- * 没有可回滚的上一版时**整块不出现**（不编造来源）。
- * 台账（apps:versions）有两份来源：详情窗读 APPS_DETAIL.ver，列表模式的面板读它自己那一格
- * （绘制期间挂在 APPS_DETAIL_CTX 上，见 appsDetailCtx）。*/
+}/* 本机回滚（原「本机版本（可回滚）」块的入口形态）：只留一句说明 + 一颗按钮， */
 function appsLocalRollbackEl(id) {
   const ctx = appsDetailCtx();
   const v = ctx && "ver" in ctx ? ctx.ver : APPS_DETAIL.ver;
@@ -7738,12 +7017,7 @@ function appsLocalRollbackEl(id) {
   box.appendChild(note);
   return box;
 }
-/* 文字介绍块（本轮需求：排在头部正下方通栏，Markdown 渲染）：
- *   · 空描述**整块不画**（用户口径 —— 不再显示「（这个应用还没写描述）」占位）；
- *   · 渲染走全站唯一入口 renderMarkdown（renderer/app.js：先转义再 marked 解析、拦掉
- *     非 http 链接、公式同源），容器带 .md 类 —— 全站链接点击（app.js 的
- *     bindOpenableContentClicks）靠 .md 认领：http 外链交给系统浏览器、file: 走应用内预览；
- *   · **CSP 不动**（用户口径）：描述里非 mt-agent.com 域的外链图显示不出来，这是刻意保留的边界。 */
+/* 文字介绍块（本轮需求：排在头部正下方通栏，Markdown 渲染）： */
 function appsDetailDescEl(spec, app) {
   const md = String(appsSpecDesc(spec || app || {}) || "").trim();
   if (!md) return null;
@@ -7790,10 +7064,7 @@ function appsDetailPaint() {
   appsDetailPaintProg();
 }
 
-/* 底栏左下角那一串操作按钮（本轮口径：打开 / 启动 · 数据目录 · 二次开发 · 删除应用（+ 回滚），
-   与右下角的「关闭」同一行）。只在本机装了这份时出现 —— 没装时底栏只有「关闭」，
-   下载入口在右列的选中分支动作区里（那里才是「装哪一支哪一版」的地方）。
-   本轮需求：原来的「卸载 / 移除登记」统一成「删除应用」（二次确认 → 应用文件夹 + 画布进回收站）。 */
+/* 底栏左下角那一串操作按钮（本轮口径：打开 / 启动 · 数据目录 · 二次开发 · 删除应用（+ 回滚）， */
 function appsDetailFootActsPaint(id, host) {
   host.innerHTML = "";
   const sid = String(id || "");
@@ -7980,12 +7251,7 @@ function openAppsDetail(id) {
   return true;
 }
 
-/* 详情窗的两个「按需补一件事」：
-   · appsDetailWarmLocal：库页 / 应用页首帧用的是轻表（体积 / 文件数 / 核心文件 / zip 哈希都还
-     没算），详情里那两行信息要真值 —— 就这一个 id 问一次 apps:detail，写完回执原地重绘。
-   · appsDetailWarmOpen：库页那次「哪些应用开着独立窗口」已挪到渲染之后（不再挡首帧），
-     用户可能在这之前就点开了详情 —— 那一个 id 补问一次 apps:isOpen。
-   两只都只在「窗还开着、还是这个应用」时才重绘，且失败静默（少一行信息，不弹错）。 */
+/* 详情窗的两个「按需补一件事」： */
 function appsDetailWarmLocal(sid) {
   const api = window.api || {};
   if (typeof api.appsDetail !== "function") return;
@@ -8069,30 +7335,7 @@ function appsDetailWarmTips(id) {
     .catch(() => {});
 }
 
-/* ═════════ 「开发中应用」（第 3 页）下半块：我上架到云端的条目 —— 编辑 · 删除 ═════════════
- *
- * 数据源：GET /api/apps?owner=<登录账号 uid>&page=N&pageSize=50
- *   —— 服务端里「应用 = 应用 id + 作者 uid」各占一条，这个过滤回的就是**我自己那一条分支**
- *   （别人 fork 后上架的条目 owner 不是我，不在这一页，我也删不到它们）。
- *   owner 一律发 uid（拿不到才退账号名）：账号名 / 昵称可改，只有 uid 是身份。
- * 能力：搜索（本地过滤已拉回的条目）/ 分页「加载更多」/
- *   卡片上的编辑入口（删除在编辑窗底栏）。**不做**批量操作（逐个应用点，误删代价小）。
- *   工具条上只有「刷新」一颗，没有我的应用时只显示一句「无应用」。
- *
- * 编辑：标题 / 描述 / 标签 / 图标 / 上架截图（可增删单张 + 拖拽排序）→
- *   PATCH /api/apps/<id>?owner=<我>（服务端强制 acceptDeclaration，所以保存前必须勾声明）。
- *   截图整批提交：新图直接给 data URL，**保留的云端老图用 {keep:n} 指代**（n = 保存前那一套里的
- *   下标）—— 渲染层手里没有老图字节，只有这个指代能让「删一张 + 排个序」不必重传 8 张图。
- *   保存后拿回执里的 item.shots 校验收到的张数：老服务端不认识 shotsBase64 会静默忽略，
- *   那种情况必须明说「云端服务端需升级后生效」，绝不假装改成功了。
- *   保存成功后把标题 / 描述 / 标签同步写回**本机所有同 id 副本**（下载根 + 项目根，见
- *   apps-store.js 的 apps:syncCloudMeta）；图标不写本机文件（库页封面取的就是云端条目）。
- *
- * 删除：DELETE /api/apps/<id>?owner=<我> —— 只删我这一条分支（记录 / 包 / 图标 / 截图一起下掉，
- *   不可恢复），别人的分支与包一律不动（服务端这条路由本来就是这个口径）。确认框要求
- *   **手动输入应用标题**，并写明「另有 N 位作者的派生分支会保留」与「本机副本不会被删除」。
- * 两个对话框都是 persistent（点外部不关，见 AGENTS.md）：出口只有窗内按钮、✕、Esc。
- */
+/* ═════════ 「开发中应用」（第 3 页）下半块：我上架到云端的条目 —— 编辑 · 删除 */
 
 const APPS_MINE_PAGE_SIZE = 50;
 const APPS_EDIT_MAX_SHOTS = 8;
@@ -8264,19 +7507,7 @@ function appsMineSpecOf(id) {
   if (!want) return null;
   return appsMineSpecs().find((s) => String(s.id) === want) || null;
 }
-/* 「编辑 / 删除」要的那一条 —— 三层回坠，找不到才回 null：
- *   ① 当前已载入的「我的应用」页条目（appsMineSpecOf，字段最全）；
- *   ② 我的线上条目本身（APPS_ST.mine.byId：应用页的目录合并也读它，未必与这一页同时载入）；
- *   ③ 目录池里那一条并按我的线上条目合并（appsSpecPoolAll 的 appsSpecWithMine）。
- *
- * 为什么要 ②③（用户报的现场：**详情窗点「编辑…」弹「这条应用不在「我的应用」列表里：先刷新
- * 一下再编辑」，可那条应用明明是我自己的**）：
- *   详情窗 / 列表模式那一列的「编辑…」入口是按**合并后的 spec**（appsSpecWithMine → mine:true）
- * 画出来的，而这一页的分页列表（APPS_ST.minePage）与目录合并（APPS_ST.mine）是**两条各自取数、
- * 各自记新鲜期**的链：翻到第 2 页之后重画、或目录合并那次请求成了而这一页那次没成（断网 / 登录
- * 态过期 / 5 分钟新鲜期内只重拉了目录），都会出现「卡片上有编辑按钮、按 id 却在那一页里查不到」。
- * 这时按 id 从 ②③ 拿到的**还是我自己那一条**，不该拿一句「先刷新」把作者挡在门外、更不该让他重进
- * 页面（列表重拉一次也不改这两条链的新鲜期口径）。 */
+/* 「编辑 / 删除」要的那一条 —— 三层回坠，找不到才回 null： */
 function appsMineEditSpecOf(id) {
   const want = String(id || "");
   if (!want) return null;
@@ -8320,10 +7551,7 @@ function appsMineFiltered(specs) {
 
 /* ── 页面 ─────────────────────────────────────────────────────────────── */
 
-/* ── 「开发中应用」页的上块：本机开发中的应用（**只读清单** · 用户共识）─────────────
- * 取数 = 物理目录躺在项目根里的那几条（appsDevApps，与「开发」页左栏同一份判据）。
- * 只读：点一条 = 切到「开发」页并选中它（打开文件夹 / 移除登记等动作都留在那一页）。
- * 顺序：最近开发在前（该应用最新一条会话的更新时间；没有会话就退回目录 mtime）。 */
+/* ── 「开发中应用」页的上块：本机开发中的应用（**只读清单** · 用户共识） */
 function appsDevAppRows() {
   const list = typeof appsDevApps === "function" ? appsDevApps() : [];
   const rows = list.map((a) => {
@@ -8527,13 +7755,7 @@ async function appsPaintMinePage(body, seq) {
   appsPaintMark(body);
 }
 
-/* 描述框的「预览」（本轮需求）：点一下在框下方**就地展开** renderMarkdown 的结果，
- * 再点收起 —— 作者能当场看见「这段说明在应用详情里长什么样」，不必先上架再看。
- * 两处入口共用这一个：应用中心的「编辑应用」窗（本文件）与上架窗（app-publish.js，
- * 按 typeof 探测调用，传自己的 tr / toast）。渲染与详情同源（全站 renderMarkdown：
- * 先转义再 marked 解析、拦掉非 http 链接、公式同源），所以预览所见 = 详情所得。
- * 入参 opts.text = 取当前描述文本的函数（**必须挂在对象上调用**：test/smoke-apps-tips.js 的
- * 「渲染层未定义全局」扫描按裸名 `名字(` 抓调用，裸参调用会被当成未定义全局报错）。 */
+/* 描述框的「预览」（本轮需求）：点一下在框下方**就地展开** renderMarkdown 的结果， */
 function appsDescPreviewEl(opts) {
   const o = Object.assign({ text: null, t: appsT, toast: appsToast }, opts || {});
   const tr = typeof o.t === "function" ? o.t : appsT;
@@ -9098,10 +8320,7 @@ function appsFmtBytes(n) {
   if (v < 1024 * 1024) return (v / 1024).toFixed(1) + " KB";
   return (v / 1024 / 1024).toFixed(2) + " MB";
 }
-/* 这个内容指纹云端是不是已经有了？两处来源（任一命中即可）：
-   · 本窗见过 / 上传成功过的那些（app-publish.js 的会话级表）；
-   · 云端条目下发的 shotsSha[]（正在编辑的这条应用当前那一套截图）。
-   判错也不会丢图：服务端对「引用不存在」回 OBJ_NOT_FOUND，调用方会整批发字节重试一次。 */
+/* 这个内容指纹云端是不是已经有了？两处来源（任一命中即可）： */
 function appsShotShaSeenHas(sha) {
   const h = String(sha || "").trim().toLowerCase();
   if (!/^[0-9a-f]{64}$/.test(h)) return false;
@@ -9140,12 +8359,7 @@ async function appsEditSave() {  const api = window.api || {};
   };
   if (f.icon && f.icon.dataUrl) body.iconBase64 = f.icon.dataUrl;
   else if (f.iconCleared) body.iconBase64 = "";
-  /* 截图整批提交：新图给 data URL（或 {sha} 引用），保留的云端老图给 {keep:n}（n = 保存前那一套里的下标）。
-     用户没动过截图（增 / 删 / 排序）就**不带这个字段** —— 服务端按「不传 = 不动」处理。
-     新图这一路**与上架窗同一套压缩 + 内容指纹口径**：
-       · 客户端先压（长边 2560 / ≤5MB，见 app-publish.js 的 pubPrepareShot）；
-       · 算 sha256，若这个指纹已经在云端（服务端条目下发过 shotsSha）→ 只发 { sha } 引用，
-         **不再重传字节**；服务端发现引用不存在会回 OBJ_NOT_FOUND，这时整批发字节重试一次。 */
+  /* 截图整批提交：新图给 data URL（或 {sha} 引用），保留的云端老图给 {keep:n}（n = 保存前那一套里的下标）。 */
   let shotsSent = null;
   if (f.shotsTouched) {
     const IMG = window.MTNodePublishImg;
@@ -9193,11 +8407,7 @@ async function appsEditSave() {  const api = window.api || {};
     "/api/apps/" + encodeURIComponent(String(spec.id || "")) + (ownerId ? "?owner=" + encodeURIComponent(ownerId) : "");
   const dom = APPS_EDIT.dom;
   if (dom.save) dom.save.disabled = true;
-  /* 请求体字段名必须是 **json**：主进程 `store:request` 只认 `opts.json`
-     （main.js storeRequest：`if (o.json != null) { … body = JSON.stringify(o.json) }`），
-     写成 `body` / `payload` 会被静默丢掉 —— 正文一个字节都不发，服务端读到空 body 就当
-     acceptDeclaration 缺失，回 400，界面表现 =「编辑完点保存必失败」。保存与「引用失效重发」
-     两条路都走这一条口径。 */
+  /* 请求体字段名必须是 **json**：主进程 `store:request` 只认 `opts.json` */
   let r = null;
   try {
     r = await api.storeRequest({ method: "PATCH", path: path, json: body });

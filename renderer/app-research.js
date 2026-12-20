@@ -60,10 +60,7 @@
     multiSel: [],
     multiAnchor: "",
     md: "",
-    /* read = 渲染后的阅读态（默认，不写回 DOM）；edit = 左源码 + 右实时预览。
-       为什么不再走 contentEditable 富文本往返：mermaid 代码块被渲染成 SVG 后，
-       richToMarkdown 只读得到 SVG 的文字，围栏与语言标记全丢 —— Pele/流程图 一保存就烂掉
-       （真机复现：插入流程图后笔记正文变成「是/问题/可分解?」这样的一堆散字）。 */
+    /* read = 渲染后的阅读态（默认，不写回 DOM）；edit = 左源码 + 右实时预览。 */
     editorMode: "read", // read | edit
     /* 索引页（corePath）的阅读态：dash = 紧凑仪表盘（默认，见 renderer/research-index.js），
        raw = 这一篇的 Markdown 阅读态。卡片是默认形态，页头那颗「原文」只切这一篇。 */
@@ -82,10 +79,7 @@
     /* 研究页自己的视图偏好（写 research.json 的 ui.rsFs / ui.rsBg）：
        fs = 正文字号 px（12–24，菜单里给 14–20 逐 1px 与 22 / 24 两档，落到页面根的 --rs-fs 上）。 */
     fs: 16,
-    /* 阅读背景色（写 research.json 的 ui.rsBg）：默认 RS_BG_DEF（#222222）；
-       空 = 用户显式选了「跟随主题」，亮暗由全局主题决定；
-       有值 = 一个 #rrggbb，落到页面根的内联 --bg 系列变量上，只改这一页的纸色，
-       文字深浅按纸色明暗自动翻一档 —— 所以不再单设一个亮暗开关。 */
+    /* 阅读背景色（写 research.json 的 ui.rsBg）：默认 RS_BG_DEF（#222222）； */
     bg: RS_BG_DEF,
     chatDraft: "",
     dirty: false,
@@ -98,10 +92,7 @@
     inlineEl: null,
     inlineBarEl: null,
     inlineBarStateEl: null,
-    /* 批注（局部 / 全文）：持久化在 research.json 的 annotations（键 = 笔记相对路径），
-       不改 md 正文 —— 「插入为批注」那条才是往 md 里写 > [!note] 块。
-       annoCollapsed: null = 跟着「这一篇有没有批注」走（没有就收成细条），true / false = 用户手动开合。
-       annoSnap = 最近一次选段快照（.rs-anno-bar 的「局部批注」据此亮灭）。 */
+    /* 批注（局部 / 全文）：持久化在 research.json 的 annotations（键 = 笔记相对路径）， */
     annoMap: {},
     annoCollapsed: null,
     annoBarEl: null,
@@ -265,16 +256,7 @@
     return !!(r && r.ok);
   }
 
-  /* ── 变更记录 + 撤销 / 重做（Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y）──
-   * 每条 = 一次「文件内容替换」：{ts, kind, path, before, after}。
-   * 撤销 = 把 before 写回去，并把这一行从 changes.jsonl 摘掉（同时压进内存重做栈）；
-   * 重做 = 把 after 写回去，再把这行追加回日志。
-   * 为什么不靠 textarea 的原生撤销：插入标题 / 加粗 / 批注 / 引用 / 流程图这些写入都是
-   *   直接赋值 `ta.value = next`（字符串手术），浏览器自己的 undo 栈当场被清空 —— 用户按
-   *   Ctrl+Z 就像没按过（本轮修的 bug）。所以撤销一律走应用层：文件内容的 before/after 才是真源。
-   * 合并：同一篇、同一种操作、5 秒内的连续保存算一条 —— 否则 900ms 一次的自动保存会让
-   *   撤销变成「一次撤一个字符」。
-   * 只记文本变更（md / library.json）；PDF 二进制入库不记（删不掉就重拷，代价可控）。 */
+  /* ── 变更记录 + 撤销 / 重做（Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y） */
   const CHANGES = "changes.jsonl";
   const HIST_COALESCE_MS = 5000;
   function changeLines(raw) {
@@ -442,12 +424,7 @@
     return rsUndo();
   }
 
-  /* ── 写入闸：金色版本优先（renderer/research-versions.js 的三态）──
-   * 一个版本组里只要有一份是金色（diverged：有基线、当前字节与基线不一致），改动就该集中在
-   * 它身上，改完再扩散。这时再去写同组**别的**版本，先问一句「仍要改这一版吗」，默认取消。
-   * 判据全部来自 research-versions.js（版本组 + stateOf）：这里不自己算哈希、不猜谁金色；
-   * 一律在**动盘之前**问 —— 拒绝就整笔不落盘，不留半截文件、不留半截 changes.jsonl。
-   * 覆盖：自动保存 / 批注与论断 / 插入 / 同步下游 / 撤销重做 / 新建笔记（都是写 md 的入口）。 */
+  /* ── 写入闸：金色版本优先（renderer/research-versions.js 的三态） */
   let rsVerInst = null;
   function rsVersions() {
     if (typeof window === "undefined" || !window.MTResearchVersions) return null;
@@ -490,11 +467,7 @@
     } catch (_) {}
     return null;
   }
-  /* ── 四态判色的唯一出口（灰 / 绿 / 橙 / 金）──
-     判据只在 research-versions.js 的 statusOfGroup 里：组 members + store + 规则表 → 每项
-     { path, exists, status }（absent / clean / stale / diverged）。
-     左栏树（app-research-tree.js 的 statusOf 分支）、rsGoldSelf（当前这一篇是否金色）、
-     阅读区上方那条平铺条都问这一份 —— 不各自比哈希，也不各定一套颜色。 */
+  /* ── 四态判色的唯一出口（灰 / 绿 / 橙 / 金） */
   function rsStatusRows(members) {
     if (!rsVerReady()) return [];
     const V = rsVersions();
@@ -507,10 +480,7 @@
   }
   /* 一轮笔记只算一遍：树逐行问、平铺条逐颗问，判据是同一份，重复的只是哈希 */
   let rsStatusCache = { notes: null, store: null, sig: "", map: null };
-  /* 盘上字节一变就把这一轮判色作废（三态必须按盘上新字节重算）：
-     RS.notes 整个换掉（rsLoadNotes）本来就会让缓存失效，但「就地改 RS.notes 里那份 md」
-     （保存落盘 / 扩散后把内存稿同步回来 / 撤销重做写回文件）不换数组、不换 store ——
-     不显式清，平铺条与左栏树就会拿上一轮的颜色继续画。 */
+  /* 盘上字节一变就把这一轮判色作废（三态必须按盘上新字节重算）： */
   function rsStatusReset() {
     rsStatusCache = { notes: null, store: null, sig: "", map: null };
   }
@@ -557,10 +527,7 @@
     for (const r of rows) if (r && r.path === want) return r.status || "";
     return "";
   }
-  /* 闸：true = 可以写，false = 用户选了「取消」。
-     · 同组没有金色 → 直接放行；
-     · 这一版这次会话里已经确认过「仍要改」→ 不再重复问（自动保存 900ms 一次，否则会一直弹）；
-     · 同一时刻只问一只窗：重入时后来的那次按「取消」结算，不并发弹窗。 */
+  /* 闸：true = 可以写，false = 用户选了「取消」。 */
   const rsGateOk = new Map(); /* rel → 已确认可以继续写的那份金色路径 */
   let rsGateAsking = false;
   async function rsWriteGate(relPath) {
@@ -706,14 +673,7 @@
     await window.api.fileWriteText(p, body);
   }
   async function rsLoadNotes() {
-    /* 笔记真源 = notes/（自己写的）+ core/（核心文件转出来的正文）+ terms/（术语页）。
-       核心文件也是「一切陈述的主体」，要进图谱、能被 [[标题]] 指到，所以一并装载；
-       terms/ 是初始化时从原文归纳出来的术语 / 公式页（见 research-core 的 termDoc）：
-       它们与笔记同权 —— 能打开、能 [[名字]] 指到、能派生变体、也能被折叠，
-       所以必须进同一份 RS.notes，而不是另立一套只读清单（另立就会在树上消失、在图谱里断边）。
-       literature/folds/ 不进（那是折叠视图，不是笔记，原文已在核心或笔记里）。
-       notes/ 下的一层子目录也扫（notes/cites/ 存的是「某一处 @ 的批注」）——
-       它们是货真价实的笔记：要能打开、要能被 [[人物]] 指到，也得在重启后照样看得见。 */
+    /* 笔记真源 = notes/（自己写的）+ core/（核心文件转出来的正文）+ terms/（术语页）。 */
     const dirs = ["notes", "core", "terms"];
     const sub = await window.api.fileReadDir(joinP(RS.root, "notes")).catch(() => null);
     for (const e of (sub && sub.entries) || []) {
@@ -996,23 +956,13 @@
     host.appendChild(RS.gate);
   }
 
-  /* 顶栏 = 唯一一条工具行：左面包屑（占满余量），右工具组
-     （衍生物队列 → 水滴 / 刷新）。
-     共识：笔记 / 图谱切换与「笔记 N」「初始化完成」「已保存」这些文字胶囊都收掉了 ——
-     视图入口在左栏（「转为图谱」是 toggle，再点回笔记），保存状态并进编辑按钮。
-     「同步下游」「初始化」两颗 toggle 已移除（不再占顶栏）：扫描逻辑与 sync.json 保留，
-     初始化队列照旧入队，只是没有这颗入口；编辑按钮挪到平铺条右端的字号左边（rsTailTools）。
-     这一行的配色走 --app-*（应用主题），不跟阅读纸色。 */
+  /* 顶栏 = 唯一一条工具行：左面包屑（占满余量），右工具组 */
   function renderTop() {
     const top = RS.topEl;
     if (!top) return;
     top.innerHTML = "";
 
-    /* 面包屑：导航路径（索引 › … › 现在这一篇）—— 工具行左侧，占满余量。
-       它只做**页面导航**，不是项目路径：每级 = 你真点过的那一篇（点定义 / 链接会递进一层），
-       点哪级回哪级，条首那颗 ← 后退一级；条尾是正文里的章与节，吃的是阅读器
-       （research-reader.js）那一份章节表 —— 右侧大纲也用同一份，不解析两遍；
-       点章 / 节由 reader 滚动到对应位置。 */
+    /* 面包屑：导航路径（索引 › … › 现在这一篇）—— 工具行左侧，占满余量。 */
     ensureCrumbCss();
     RS.crumbsEl = el("div", "rs-crumbs");
     top.appendChild(RS.crumbsEl);
@@ -1056,10 +1006,7 @@
     rsCrumbsPaint();
   }
 
-  /* ── 工具行右侧：两颗 toggle 的「有没有内容」+ 条件入口 ──
-     · sync = 同步下游（有命中才亮，角标 N = 待同步处数）
-     · init = 初始化（队列有项才亮，角标 = 未完成项数）
-     两者的展开行见 rsTogglePaint；这里只管图标态与金色 / 衍生物两个入口。 */
+  /* ── 工具行右侧：两颗 toggle 的「有没有内容」+ 条件入口 */
   function rsToggleData(kind) {
     const d = { ready: false, badge: "", title: "", summary: "", action: "", failed: 0 };
     if (kind === "sync") {
@@ -1227,10 +1174,7 @@
     }
     list.sort((a, b) => a.path.localeCompare(b.path));
     RS.folds = list;
-    /* 文献正文：`[@key]` 点开后「导向的那篇文章」就是这两处的 md。
-       与折叠文件同一条只读文档通道（见 rsOpenLitDoc），但**不冒充折叠**：没有层级切换、
-       默认阅读态。sources 优先于 pdf（前者是整理过的正文，后者是抽取原文）。
-       这里只登记路径（PDF 抽出来的全文可能很大），正文在打开那一刻才读（rsOpenLitDoc）。 */
+    /* 文献正文：`[@key]` 点开后「导向的那篇文章」就是这两处的 md。 */
     const docs = [];
     for (const [dirRel, kind] of [
       ["literature/sources", "source"],
@@ -1290,13 +1234,7 @@
         };
       });
   }
-  /* ── 载入反馈（.rs-busy 那层淡纱 + 转圈，样式见 css/research.css）──
-     文献原文是 PDF 抽出来的 md，几千行很常见：读盘 + 渲染整篇的时候阅读区是空的，
-     几秒没有反馈就像点了没反应。这里只盖一层淡纱说一句「在读了」——不做进度条、不改布局、
-     不吃点击。三条「不突兀」的规矩：
-     ① 140ms 内载完的不出现（快的一次点击不该闪一下）；
-     ② 出现后至少留 240ms（刚淡入就淡出，看着像抖了一下）；
-     ③ 进出都交给 CSS 的 opacity transition（ease-in-out），JS 只切 class、不手搓动画。 */
+  /* ── 载入反馈（.rs-busy 那层淡纱 + 转圈，样式见 css/research.css） */
   const RS_BUSY_DELAY = 140;
   const RS_BUSY_MIN = 240;
   let rsBusyEl = null;
@@ -1412,11 +1350,7 @@
     }
     toastSafe(t("打开文献正文：") + rec.path, "ok");
   }
-  /* ── 获取文献 ──
-     口径（本轮共识）：默认不联网检索、不下载全文（很贵）；只有用户点了「获取文献」才做。
-     出口三处，走同一套：正文 `[@key]` 浮层顶上那颗「文献」行、参考文献段落里点整行、左栏文献行动作。
-     本地已有全文 → 打开文章；没有 → 派一条任务给当前研究会话（检索 → 下载 → 转 md → 入库 → 回执）。
-     花费提示只问一次（记进 config.json 的 research 段，研究视图全局一份）。 */
+  /* ── 获取文献 */
   const RS_FETCH_NOTE_SRC = "ix-init-progress"; /* 与初始化过程行同一口径：只给用户看，不进模型上下文 */
   function rsFetchConsentDone() {
     try {
@@ -1812,12 +1746,7 @@
     x.onclick = close;
   }
 
-  /* ── 衍生物：生成 / 批量 / 导入（实现在 renderer/research-derive.js · window.MTResearchDerive）──
-     面板、串行队列、导入与全部纯函数都在那个模块里；这里只做「RS ⇄ 模块」的接线：
-       · generate  = 与「框选询问」同一条文本生成通道（apiCallTextStream + 当前服务商首个文本模型）
-       · reload    = 一项跑完就重读笔记、重画树与顶栏（图已建过就增量投影，保住节点位置）
-       · syncDoc   = 父笔记正开着时，把「补 derives」之后的那份内存稿同步回去（有未保存输入也不丢）
-     失败原因（模型不可用 / 目标已存在 / parent 不存在 / 返回空内容）由模块抛上来，这里只负责原样给人看。 */
+  /* ── 衍生物：生成 / 批量 / 导入（实现在 renderer/research-derive.js · window.MTResearchDerive） */
   let rsDeriveInst = null;
   function rsDerive() {
     if (!window.MTResearchDerive) return null;
@@ -1884,10 +1813,7 @@
     const r = await apiCallTextStream(spec, null, null);
     return String((r && r.text) || "");
   }
-  /* 变体生成的留痕（kind=derive）：起 / 进度 / 收尾各记一条，进会话活动流。
-     落库直接走 activityPush —— 会话右栏那个「只看浏览器」收起态收的是列表刷新，不是留痕；
-     栏正好开着、且就是这条会话时同时插进眼前这份列表，不用等下一次 reload 才看见。
-     绝不走 BA.onEvent：它会在收起态直接丢掉，也会把会话误标成「用过浏览器」。 */
+  /* 变体生成的留痕（kind=derive）：起 / 进度 / 收尾各记一条，进会话活动流。 */
   function rsDeriveAct(row) {
     try {
       const o = row || {};
@@ -1931,10 +1857,7 @@
       .replace(/^\.\//, "");
     return !!p && !!core && p === core;
   }
-  /* ── 索引页 = 原文在前的紧凑仪表盘（renderer/research-index.js · window.MTResearchIndex）──
-     只做「视图状态 ⇄ 模块」的薄适配：数据装配 / 归组 / 过滤 / 计数都在模块里（node 也能复核）。
-     索引页的卡片**只由全库聚合决定**（不解析索引笔记正文的小节顺序），
-     索引笔记本身一个字节都不改写 —— Markdown 仍是真源，页头那颗「原文」就回到它。 */
+  /* ── 索引页 = 原文在前的紧凑仪表盘（renderer/research-index.js · window.MTResearchIndex） */
   let rsIndexInst = null;
   function rsIndexDash() {
     /* 依赖只有一份：建实例与每一次重画都取 rsIndexOpts()（不再在 create 里另抄一遍） */
@@ -1967,14 +1890,7 @@
       return null;
     }
   }
-  /* ── 索引页「制作」那一页：这一棵库做出来的演示与成片视频 ─────────────────────────
-     清单只从研究目录读，不另造第二份真源：
-       slides/<slug>.json     演示存档（标题 / 保存时间 / 版本 / 导出视频回填的成片信息）
-       exports/<slug>/        导出物（<slug>.html / .mp4 / -cover.png）
-     扫盘是异步的（fileReadDir，一次一个目录），结果缓存 30 秒；第一次拿不到就先按空列表画，
-     扫完若还停在索引页的卡片态就重画一次 —— 与上面 rsIndexGroups 同一套「先画后补」的做法。
-     动作全是用户点了才走：预览 = 应用内放映，编辑 = 演示编辑器，
-     打开 = 系统默认程序（与导出成功后 toast 里那条同一个口子），另给「在文件夹中显示」。 */
+  /* ── 索引页「制作」那一页：这一棵库做出来的演示与成片视频 */
   let rsIdxDecksCache = null;
   let rsIdxDecksAt = 0;
   let rsIdxDecksRoot = "";
@@ -2218,10 +2134,7 @@
       () => {},
     );
   }
-  /* 「制作」页那一位 producing = 这一份正在**派单或渲染**（内存里的活状态，盘上没有痕迹）：
-       · 脚本 / 重写那一轮还在等会话落盘（D.job 的交付文件就是 slides/<slug>.script.md 或 .rewrite.json）；
-       · 或者这一份正在渲 mp4（RS_VIDEO_JOB 的 jobId 按 slug 拼，见 rsDeckExportVideo）。
-     返回值是原因（script / rewrite / video），空串 = 没在忙；界面只用「忙不忙」这一位。 */
+  /* 「制作」页那一位 producing = 这一份正在**派单或渲染**（内存里的活状态，盘上没有痕迹）： */
   function rsIdxDecksProducing(slug) {
     const s = String(slug || "").trim();
     if (!s) return "";
@@ -2301,17 +2214,7 @@
     if (card) toastSafe(t("这一份固定走「按指示创作」：卡里的「照原文直出」在这条入口不生效"));
     return card;
   }
-  /* 索引页模块（renderer/research-index.js）的**唯一一份依赖包**：数据（每次重画现取）+ 全部动作回调。
-     模块是 UMD 纯函数、不碰盘也不认识 RS —— 渲染、落盘、打开笔记、重画全从这里注入。
-     计划里的几个名字对到实现上：
-       renderMd       → 本文件的 renderMarkdown（全站唯一 Markdown 入口，模块不引第二份）
-       saveNote       → rsTopicWrite（rsWriteGate + writeText + logChange + rsLoadNotes + onChanged）；
-                        模块按字段分开的三个入口 onTopicSave / onQuestionAdd / onQuestionSave 底层就是它
-       questionStatus → 字典快照（模块缺省也认 meta.questionStatus 自己现算，这里给一份省得再算）
-       saveStatuses   → rsQStatusSave（saveMetaPatch 写 research.json 的 questionStatus + 引用回落）
-       openNote       → rsOpenNote（与左栏树 / 图谱跳转同一条路径，带 line 的滚到那一块）
-       onChanged      → rsIndexChanged（renderEditor：索引页 dash 态在 renderEditor 里直接走仪表盘分支，
-                        不挂阅读态增强 —— 卡片态没有正文可批注、也没有章节可进大纲） */
+  /* 索引页模块（renderer/research-index.js）的**唯一一份依赖包**：数据（每次重画现取）+ 全部动作回调。 */
   function rsIndexOpts() {
     const I = window.MTResearchIndex;
     return {
@@ -2358,10 +2261,7 @@
         RS.indexMode = mode === "raw" ? "raw" : "dash";
         renderEditor();
       },
-      /* 浮空卡：与阅读区**同一份**（renderer/research-reader.js 的 cards / noteCardList）。
-         索引页只学会「点这一行 → 在这一行下面弹卡（卡里就这一篇一条）」；
-         卡的结构、锚点定位、点外面关 / Esc 全在阅读器那份能力里，索引页不复制第二份卡。
-         阅读器没加载（老页面）就整组不给，索引模块按老路「点行 = 打开笔记」退回。 */
+      /* 浮空卡：与阅读区**同一份**（renderer/research-reader.js 的 cards / noteCardList）。 */
       noteCards: rsIndexNoteCards(),
       /* 制作（演示 / 成片视频）：清单来自研究目录本身（见 rsIndexDecks），
          三个动作都在宿主这一侧：预览 = 应用内放映，编辑 = 演示编辑器，
@@ -2377,22 +2277,13 @@
       onDeckNew: () => void rsIndexDeckNew(),
     };
   }
-  /* ── 索引页的浮空卡：把阅读器那份能力包成「hits + 锚点元素 + 选中项展开」三件事 ──
-     卡本体（list）、卡的去处（open）、摘要取法（summary）一并给出去：
-     索引页要自己拼一份卡时也吃同一份结构，不在第二处重写。
-     缺席（window.MTResearchReader 没加载）返回 null → rsIndexOpts 不下这一项。 */
+  /* ── 索引页的浮空卡：把阅读器那份能力包成「hits + 锚点元素 + 选中项展开」三件事 */
   function rsIndexNoteCards() {
     /* 只在**真要弹卡**时才建阅读器（它同时是阅读态那一份实例，不另起第二只）：
        描述能力这一步不该有副作用 */
     if (!window.MTResearchReader || typeof window.MTResearchReader.create !== "function") return null;
     return {
-      /* show(anchorEl, { hits, kind, kindLabel, title, keys, openSelected })
-         · hits        这一行对应的条目（索引页永远是一篇一条）
-         · anchorEl    这一行：卡在它下方 8px，出界自动翻到上方（阅读器那一套定位）
-         · kind        卡头种类（term / formula / cite / link），卡头色相档跟着它走
-         · kindLabel   卡头那颗种类字（索引页按行给「论断 / 概念 / 方法 / 问题」）
-         · openSelected=true（缺省）= 卡里那一条直接展开：点行即看全文，不必再点一次。
-           再点同一行 = 收起（阅读器那一套「同一条再点一次关」），这时不补展开。 */
+      /* show(anchorEl, { hits, kind, kindLabel, title, keys, openSelected }) */
       show(anchorEl, o) {
         const R = rsReader();
         if (!R || typeof R.cards !== "function") return false;
@@ -2445,15 +2336,7 @@
   function rsIndexChanged() {
     renderEditor();
   }
-  /* ── 课题头卡：就地编辑标题 / 核心问题、新增问题 ──
-     写的都是**那一篇真源**（索引笔记 = corePath）：
-       标题     → frontmatter 的 title + 正文首个 `# 行`
-       核心问题 → `> [!question] 核心问题` 的正文
-       新增问题 → 末尾追加一条 `> [!question] 问题 N` 块
-     字符串手术全在 research-index.js 的纯函数里（node 可复核）；这里只负责落盘：
-     rsWriteGate + writeText + logChange（Ctrl+Z 撤销照旧能撤回来）+ rsLoadNotes + onChanged。
-     它就是依赖包里那颗 saveNote —— 索引页里任何一次整篇写回（头卡标题 / 核心问题 / 新增问题 /
-     行内改内容 / 改状态 / 批量改状态）最后都落到这一处。 */
+  /* ── 课题头卡：就地编辑标题 / 核心问题、新增问题 */
   async function rsTopicWrite(rel, before, next, kind) {
     if (!RS.root || !rel || !next || next === before) return false;
     /* 写入闸与编辑器同一个判断：同组里有金色版本时先问一句 */
@@ -2514,12 +2397,7 @@
     if (ok) toastSafe(t("已新增一条问题"), "ok");
     return ok;
   }
-  /* ── 问题清单：行内改内容 / 改状态、勾选批量改状态 ──
-     每一项都锚在**它自己那一篇的 Markdown** 上（行号来自 research-core 的 parsed.nodes）：
-       内容 → 那一条 `> [!question]` 块里的正文行（kind: note 的项改的是笔记标题）
-       状态 → 块里写 / 换 / 删一行 `> qstatus: <id>`（kind: note 的项写 frontmatter 的 qstatus）
-     只改这一个块，其它块一个字节不动；落盘仍走 rsWriteGate + writeText + logChange
-     （Ctrl+Z 撤销照旧），写完 rsLoadNotes + renderEditor 让清单重算。 */
+  /* ── 问题清单：行内改内容 / 改状态、勾选批量改状态 */
   async function rsQuestionSave(p) {
     const I = window.MTResearchIndex;
     if (!I || typeof I.applyQuestionEdits !== "function") return false;
@@ -2632,12 +2510,7 @@
     if (ok) toastSafe(t("问题已从那一篇笔记里删除"), "ok");
     return ok;
   }
-  /* ── 状态字典：默认四档 + 自定义名称 / 颜色（存 research.json 的 questionStatus）──
-     依赖包里那颗 saveStatuses 就是这里：字典本身走 saveMetaPatch（Object.assign 合并，
-     meta 里别的键原样留着）；
-     删掉 / 改名后**不留悬空 id**：全库扫一遍引用，字典里已经没有的状态一律回落成 默认
-     （只改 `> qstatus:` 那一行 / frontmatter 的 qstatus:，别的块一个字节不动）。
-     归一化是 research-index.js 的纯函数（node 可复核），这里只负责逐篇写盘 + 刷新模型。 */
+  /* ── 状态字典：默认四档 + 自定义名称 / 颜色（存 research.json 的 questionStatus） */
   async function rsQStatusSave(list) {
     const I = window.MTResearchIndex;
     if (!I || typeof I.qStatusDict !== "function") return false;
@@ -2733,10 +2606,7 @@
     }
     return p;
   }
-  /* ── 金色版本 → 扩散到其他版本 ──
-     顶栏不再摆「金色 · 待扩散」chip / 「扩散到其他版本…」按钮 / 「N 个版本待扩散」汇总 chip：
-     扩散入口只留树上右键「扩散到其他版本…」（app-research-tree.js），面板与串行写盘仍在
-     research-derive.js 的 openSpread 里。判色照旧只认 research-versions.js（与树同一份）。 */
+  /* ── 金色版本 → 扩散到其他版本 */
   /* 当前这一篇自己是不是金色：判据只认 research-versions.js 的 stateOf（与树、阅读区提示同一份） */
   function rsGoldSelf() {
     const p = String(RS.curPath || "");
@@ -2776,12 +2646,7 @@
     D.paintChip(RS.deriveChipEl || null);
   }
 
-  /* ── 变体一致化：按「改动量最大的那一版」重新生成同组其它版本 ──
-     与「扩散」不是一件事：扩散 = 把金色版正文直接拷给别的版本（零 Token）；
-     这里 = 让模型按新原文重译 / 重摘 / 重节选（花 Token）。所以先确认、并写明代价。
-     basePath 由 rsSyncPickBase 选（多版都被改过时取改动量最大的那一版）；targets 来自平铺条
-     那次的版本组成员（{path,title,kind,lang}），只含已生成的非原文版本 ——
-     **含其它也被改过的版本**（它们会被基准版覆盖，冲突就在这一步解掉）。 */
+  /* ── 变体一致化：按「改动量最大的那一版」重新生成同组其它版本 */
   async function rsSyncVariants(basePath, targets) {
     const D = rsDerive();
     if (!D || typeof D.syncVariants !== "function") {
@@ -2838,27 +2703,13 @@
     renderReadTools();
     if (RS.graph) rsRebuildGraph({ keepPositions: true, silent: true });
   }
-  /* 阅读区上方那条「全部衍生稿」平铺条：把当前笔记的版本组（原文 + 规则表里每一类）逐颗摆出来。
-     · 已生成的（组里这份还在）→ 点一下打开那一篇（rsOpenNote）
-     · 未生成的 → 点一下就地生成这一份（runSingle：模板 / 目标路径 / 落盘都在 research-derive.js）
-     五态与树、顶栏同一套判据（research-versions.js 的 statusOfGroup，整组一起判）：
-       灰（虚线）= 未生成，绿 = 已生成且与基线一致，橙 = 同组有人改过、这份未同步，
-       金 = 就是被改过的那一版（点它照旧打开，改动集中在那一份上），
-       青 = 已经生成但盘上还没有基线（旧稿 / 外部放进来的稿，不与「未生成」混色）。
-     正在生成的那一颗（以及顶栏队列 chip、同步更新按钮）走滚动呼吸灯 = 工作中。
-     左栏树多选时另有一颗「生成所选变体」（选中集合非空才出）；两者都没有时整条收空。 */
+  /* 阅读区上方那条「全部衍生稿」平铺条：把当前笔记的版本组（原文 + 规则表里每一类）逐颗摆出来。 */
   const rsDvBusy = new Set(); /* 正在就地生成的目标路径：连点不重复发请求 */
   /* 「＋ 变体」小面板的状态：打开着就跟 renderReadTools 一起重画（别处重画不把它关掉，
      只有面板里的取消 / 添加成功会收起它）。
      null = 收起；否则 { kind, lang, code, err } —— lang 为空串表示「自定义语言码」 */
   let rsAddVar = null;
-  /* 新变体规则（「＋ 变体」小面板用）：种类（translate / skim / concept / tech）+ 语言码 → 一条规则。
-     · 表里已有「同一变体」的就直接复用（existed:true），不重复加。判同一变体：翻译按语言认；
-       3-Pass 三条不分语言（lang 恒为空 = 跟随原文语言），同一种类只留一条 ——
-       否则两篇抢同一个文件名，第二篇会撞「目标已存在」；
-     · 新加那条的 id / suffix 取「种类-语言」（翻译直接用语言码），撞了就加序号 ——
-       suffix 必须唯一，否则 research-versions.js 的 suffixOf 会把两篇认成同一类变体；
-     · label 同一条口径：翻译 = 语言名，3-Pass = 种类名。 */
+  /* 新变体规则（「＋ 变体」小面板用）：种类（translate / skim / concept / tech）+ 语言码 → 一条规则。 */
   function rsVariantRule(rules, kind, lang, baseLang) {
     const list = Array.isArray(rules) ? rules : [];
     const K = String(kind || "").trim() || "translate";
@@ -2908,11 +2759,7 @@
     renderReadTools();
     return next;
   }
-  /* 每颗 chip 的 ×：把这条规则从**这一页**的表里移除（别的页不受影响）。
-     没生成 → 盘上没有文件，直接移除；
-     已生成 → 只从规则集合移除，盘上文件保留（不做静默删文件，删除走左栏右键）。
-     允许删到空：空表照常写回（ui.deriveRulesByPage[页] = []），这一页之后不出任何默认衍生物。
-     删除一律先问一句：这是把一条变体从这一页的规则里删掉，点歪了就没了（删到空还会让整排消失）。 */
+  /* 每颗 chip 的 ×：把这条规则从**这一页**的表里移除（别的页不受影响）。 */
   async function rsDropVariant(D, kindId, exists, pagePath, label) {
     if (!D || typeof D.saveRules !== "function") {
       return toastSafe(t("衍生物模块版本过旧（缺 saveRules）"), "err");
@@ -2953,14 +2800,7 @@
       exists ? "warn" : "ok",
     );
   }
-  /* ── 一致化的基准：同组多版都被改过时，取「改动量最大」的那一版 ──
-   * 金的判据（research-versions.js 的 stateOf）只存基线哈希，盘上没有基线正文；改动前的正文
-   * 只在 changes.jsonl 每条记录的 before 里。所以「改动量」= 这一篇**最早一条记录**的 before
-   * 与现在正文的行级差异（增 + 删行数，按行做多重集比对：同一行只在共同的那一份里抵一次）。
-   * · 日志里没有这一篇的记录（外部编辑 / 日志已裁剪）→ 记 0，不猜；
-   * · 并列（含都为 0）→ 取最近一次被编辑的那一版（该篇最后一条记录的 ts）；
-   * · 只有一版被改过 → 直接用它，不必读日志。
-   * 只读盘、不写盘，返回 "" 表示一版都判不出来（调用方按「没得同步」处理）。 */
+  /* ── 一致化的基准：同组多版都被改过时，取「改动量最大」的那一版 */
   async function rsSyncPickBase(paths) {
     const list = (paths || []).map((p) => String(p || "").replace(/\\/g, "/")).filter(Boolean);
     if (!list.length) return "";
@@ -3018,12 +2858,7 @@
     return A.length + B.length - 2 * same;
   }
 
-  /* ── 平铺条右端的视图偏好：正文字号（点击直选，菜单见 rsFsMenu）──
-   * 字号只属于**这一页**：写进页面根的 --rs-fs（11–24px），正文 / 引用块 / 元信息行按它缩放。
-   * 档位 14–20 逐 1px，另加 22 / 24（大标题稿与学生屏读），再加 11 / 12 / 13 三档小字
-   * （密排的文献摘录、投影屏上要给旁边留地方时用）；MIN / MAX 就是菜单的两端。
-   * 亮暗不再单设开关：跟随全局主题（body.theme-light → .rs-light），想换纸色走顶栏的水滴取色。
-   * 状态与规则表同一份通道：research.json 的 ui（ui.rsFs）；读不到就按默认字号。 */
+  /* ── 平铺条右端的视图偏好：正文字号（点击直选，菜单见 rsFsMenu） */
   const RS_FS_MIN = 11;
   const RS_FS_MAX = 24;
   const RS_FS_DEF = 16;
@@ -3034,11 +2869,7 @@
     if (!isFinite(n)) return RS_FS_DEF;
     return n < RS_FS_MIN ? RS_FS_MIN : n > RS_FS_MAX ? RS_FS_MAX : n;
   }
-  /* ── 阅读背景色（只这一页的纸色）──
-   * 空 = 跟随主题；#rrggbb = 用户自己挑的纸色。
-   * 落地方式：只往 #researchPane 上写内联 CSS 变量（内联压过 .rs-light / 暗色那两段规则），
-   * 因此页面底、阅读区、卡片面一起换色，**不动**设置里的全局主题，也不改任何文件。
-   * 文字与描边跟着纸色的明暗自动翻一档（浅纸 → 深字，深纸 → 浅字），避免挑了浅底还留白字。 */
+  /* ── 阅读背景色（只这一页的纸色） */
   function rsBgNormalize(v) {
     const s = String(v == null ? "" : v).trim();
     return /^#[0-9a-f]{6}$/i.test(s) ? s.toLowerCase() : "";
@@ -3182,10 +3013,7 @@
     frag.appendChild(btn);
     return frag;
   }
-  /* ── 正文字号菜单（持久小浮层，与 rsBgPicker 同一口径）──
-   * 点菜单外**不**关；关只走：窗内 ✕ / Esc / 再点同一颗按钮。
-   * 开菜单前先 closeNodePopsExcept 收掉别的节点级浮层（同时收掉自己的上一块）。
-   * 选中即 applyViewSkin（写 --rs-fs）+ saveViewMeta（写 research.json 的 ui.rsFs），不关窗，方便连着试几档。 */
+  /* ── 正文字号菜单（持久小浮层，与 rsBgPicker 同一口径） */
   let rsFsMenuEl = null;
   let rsFsMenuAnchor = null;
   let rsFsMenuPaint = null;
@@ -3260,10 +3088,7 @@
     if (paintBtn) paintBtn();
     return box;
   }
-  /* ── 顶栏右侧两颗视图图标：背景色 / 刷新 ──
-   * 为什么放顶栏而不是笔记工具条：它们管的是「这一页怎么看」，一张笔记都没打开时也要能点。
-   * 亮暗 toggle 已移除：亮暗跟随全局主题，纸色（含浅底/深底）全交给这颗水滴取色。
-   * 两颗都只改这一页（内联 --bg 变量），不碰设置里的全局主题。 */
+  /* ── 顶栏右侧两颗视图图标：背景色 / 刷新 */
   function rsViewIcons() {
     const wrap = el("div", "rs-top-icons");
 
@@ -3479,11 +3304,7 @@
       return b;
     };
     if (p) {
-      /* ── 平铺条：原文 + 这一页规则表里的每一类，一颗一份 ──
-         组与成员只认 research-versions.js（RS.notes 上归组，页表换过会自己重算）；
-         目标路径 / 语言 / 生成模板都交给 research-derive.js，这里不自己拼。
-         表是**每页一份**（这一页加的变体不会出现在别的页）——先归组拿到原文，再取原文那一页的表。
-         页表为空（用户把变体删光了）就只剩「原文」这一颗 + 条尾的「＋ 变体」，不补任何默认稿。 */
+      /* ── 平铺条：原文 + 这一页规则表里的每一类，一颗一份 */
       const V = rsVersions();
       let g = null;
       try {
@@ -3522,11 +3343,7 @@
       strip.title = t("全部衍生稿：原文与规则表里每一类的现状（缺的点一下就地生成）");
       const chip = (label, path, kindId, isOrig, langIn) => {
         const exists = !!byPath[path];
-        /* 四态只问 research-versions.js 那一份判据（橙是整组的结论，不在这里自己叠）：
-           灰 = 未生成，绿 = 已生成且与基线一致，橙 = 同组有人改过、这份没跟上，
-           金 = 就是被改过那一版，青 = 已经生成但盘上没有基线（旧稿 / 外部放进来）。
-           「没有基线」必须与「未生成」分开上色：两者混成同一个灰，用户看到的就是
-           「明明有稿却还是灰的」—— 上一版就是这里没按规则分色。 */
+        /* 四态只问 research-versions.js 那一份判据（橙是整组的结论，不在这里自己叠）： */
         const st = exists ? statusBy[path] || "" : "";
         const cls = !exists
           ? "is-muted"
@@ -3618,10 +3435,7 @@
         const lang = typeof D.langOf === "function" ? D.langOf(k.id, wantLang, rules) : wantLang;
         const rel = typeof D.targetRel === "function" ? D.targetRel(original, k.id, lang, rules) : "";
         if (!rel) continue;
-        /* 译稿语言互斥（**只过滤这一条 chip 的显示**，规则表 / 盘上文件 / 判色 / 批量生成一概不动）：
-           英文原文只留中译、中文原文只留英译 —— 与原文同语言的那一稿就是原文本身，
-           再挂一颗「英译」只会让人以为还有第二份稿子。种类先问规则表（自定义规则也认），
-           语言用上面算好的 lang（与 targetRel 同一个值），口径同 D.langOf / noteMeta。 */
+        /* 译稿语言互斥（**只过滤这一条 chip 的显示**，规则表 / 盘上文件 / 判色 / 批量生成一概不动）： */
         const rule = typeof D.kindOf === "function" ? D.kindOf(k.id, rules) : k;
         const sameLang =
           String(lang || "")
@@ -3634,12 +3448,7 @@
         chip(k.label, rel, k.id, false, lang);
       }
 
-      /* ── 条尾那颗「＋ 变体」与它的小面板 ──
-         面板里选种类（翻译 / 摘要 / 节选）+ 语言（中 / 英 / 自定义语言码），点「添加」只做一件事：
-         把这条规则写进**这一页**的表（research.json 的 ui.deriveRulesByPage，research-derive.js 的 saveRules），
-         然后收起面板、重画平铺条 —— 新 chip 以「未生成」的 is-muted 态出现。
-         **不在这里出稿**：生成走既有入口（点 chip 就地生成 / 左栏右键「生成所选变体」）。
-         面板不是蒙层浮层：点别处不会关，只走面板里的取消；重画时按 rsAddVar 原样重挂。 */
+      /* ── 条尾那颗「＋ 变体」与它的小面板 */
       const addBtn = el("button", "rs-dv-add", "＋ " + t("变体"));
       addBtn.title = t("往这一页的规则表里加一条变体（种类 + 语言）：只写入规则表，不立即生成");
       addBtn.onclick = () => {
@@ -3679,10 +3488,7 @@
         if (needLang) {
           box.appendChild(el("span", "rs-dv-addk", t("语言")));
           const lsel = el("select", "rs-dv-addsel");
-          /* 预设只留 中 / 英：日（ja）不再从界面新增。
-             盘上已有的 .ja.md 仍由 research-versions.js 的 LANG_LABELS / 后缀归组认出来，
-             不会因此变成「非标准变体」—— 只是这里不再给预设入口。
-             自定义语言码（fr / de / pt-BR…）保留：它不是预设语言，去掉会让旧稿无从对应。 */
+          /* 预设只留 中 / 英：日（ja）不再从界面新增。 */
           for (const lv of [
             ["zh", t("中")],
             ["en", t("英")],
@@ -3755,11 +3561,7 @@
         }
       }
       host.appendChild(strip);
-      /* ── 「变体一致化」：组里任意一版被改过（金色）时出现，基准自动取「改动量最大」的那一版 ──
-         与「扩散到其他版本」分工不同：扩散把金色版正文**直接拷**过去（不调模型、不花 Token）；
-         这一颗是让模型按改后的那一版**重新生成**其它版本（重译 / 重摘 / 重节选）——
-         因此先确认、并当场提醒消耗 Token，建议阶段性修改之后再同步。
-         基准不在这里定：要读 changes.jsonl 才知道谁的改动量最大，所以点击时才算（rsSyncPickBase）。 */
+      /* ── 「变体一致化」：组里任意一版被改过（金色）时出现，基准自动取「改动量最大」的那一版 */
       const goldPaths = members
         .filter((m) => m && m.path && statusBy[m.path] === "diverged")
         .map((m) => m.path);
@@ -3813,10 +3615,7 @@
        编辑按钮在字号的**左边**（rsTailTools 里先编辑、后字号）。 */
     rsTailTools(host);
   }
-  /* ── 平铺条条尾那一撮：编辑按钮 + 正文字号 ──
-     编辑按钮原先挂在顶栏工具行（.rs-top-tools 的 .rs-tool-slot），现在挨着字号放：
-     两者都是「这一篇正文」的开关（怎么写、怎么读），平铺条末尾是它们该在的地方。
-     折叠的第 2 / 3 层是只读投影：只给字号，不给编辑。 */
+  /* ── 平铺条条尾那一撮：编辑按钮 + 正文字号 */
   function rsTailTools(host) {
     /* 没打开笔记：条尾整撮不出现（编辑与字号都属于「这一篇」，空库时不给一条空条） */
     if (!RS.curPath) return;
@@ -3836,10 +3635,7 @@
     host.appendChild(tail);
   }
 
-  /* 内容树：实现在 renderer/app-research-tree.js（window.MTResearchTree）。
-     左栏现在只有这一棵树 —— 索引根 / 原文 / 衍生物 / 折叠（参考资料）四段都由它画，
-     原来那两份平铺清单（笔记列表 / 折叠列表）已移除。这里只做「RS ⇄ 树」的薄适配：
-     打开笔记、落盘（新建衍生稿 / 删除）、重读、在文件管理器打开。 */
+  /* 内容树：实现在 renderer/app-research-tree.js（window.MTResearchTree）。 */
   let rsTreeInst = null;
   function rsTree() {
     if (!window.MTResearchTree) return null;
@@ -3975,11 +3771,7 @@
     return row;
   }
 
-  /* ── 左栏「核心」页 = 「＋ 创建原文」+ 原文列表 ──
-     这一页只放两样东西：一颗新建原文的按钮，和下面一张原文列表（内容树的「原文」分组）。
-     搜索行 / 「＋ 衍生」/「转为图谱」都已移除 —— 图谱入口挪到顶栏刷新右边（见 rsViewIcons）。
-     画的是应用左栏的 #sideCore：研究视图自己不再有内部左栏，切页由
-     app-sidebar-files.js 的 sfSetTab 调 MTResearch.paintSide 进来。 */
+  /* ── 左栏「核心」页 = 「＋ 创建原文」+ 原文列表 */
   function renderSide() {
     const side = qid("sideCore");
     if (!side) return;
@@ -4002,12 +3794,7 @@
     }
     side.appendChild(el("div", "rs-empty", t("内容树模块没加载（renderer/app-research-tree.js）")));
   }
-  /* 往左栏「核心 / 资料」页拖文件 = 打开「＋ 添加内容」对话框并预填这批路径：
-     拖拽解析仍走投料台同一条通道（MTResearchInit.pathsFromDrop），不另抄一份；
-     核心页拖进来的默认当「核心文件」，资料页默认当「参考资料」。
-     用户在对话框里还能补网址 / 写指示，确认后由 rsAddHandoff 一次性交给投料台执行
-     （见 rsAddContent）。没有工作目录时由 rsAddContent 统一提示，这里不重复报。
-     两个入口共用它：面板空白处、以及左栏那两颗 Tab（拖到 Tab 上也照样算投到那一页）。 */
+  /* 往左栏「核心 / 资料」页拖文件 = 打开「＋ 添加内容」对话框并预填这批路径： */
   function dropIntoPanel(role, dt) {
     const ini = window.MTResearchInit;
     if (!ini || typeof ini.pathsFromDrop !== "function") return;
@@ -4196,11 +3983,7 @@
     b.setAttribute("aria-label", base + " · " + txt);
   }
 
-  /* 正文 ⇄ 富文本：**frontmatter 不参与往返**。
-     为什么：mdToRichHtml / richToMarkdown 是通用 Markdown 转换器，把 `---` 之间的 YAML 当正文
-     排版，回来时标题就变成了 `## title: "..."`、行尾多出硬换行 —— 真机里一跳就把文件的
-     frontmatter 改坏（title / tags / verify 全丢）。这里把头部原样切出来、只转正文，
-     写回时再原样拼回去；要改 frontmatter 请切「源码」档。 */
+  /* 正文 ⇄ 富文本：**frontmatter 不参与往返**。 */
   function splitFm(md) {
     const src = String(md || "");
     const m = /^---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/.exec(src);
@@ -4213,11 +3996,7 @@
     return head + "\n\n" + b;
   }
 
-  /* ── 节级三级粒度（一句话 / 一段话 / 原文）──
-     设计参考 TextFold：**折叠而不是摘要** —— 同一节留三档，切档是就地换一层，不是跳去另一页。
-     真源在折叠文件的 frontmatter（secLevel = 全篇档、secPins = 每节钉住），正文一个字节不动。
-     切档不写 changes.jsonl：这是「这一篇读到哪一档」的视图状态，不是内容改动；
-     塞进撤销栈只会让人在真改内容时按到一堆读档记录。 */
+  /* ── 节级三级粒度（一句话 / 一段话 / 原文） */
   function rsSecLoad() {
     const Cc = C();
     if (!Cc || typeof Cc.foldSectionState !== "function") return;
@@ -4491,11 +4270,7 @@
       RS.selHost = null;
       return;
     }
-    /* 索引页（corePath）默认**不是**一篇 Markdown 文档，而是一张原文在前的仪表盘：
-       课题头卡（标题 + 核心问题 + 问题清单，三块一张卡）→ 标签页（原文 / 论断 / 概念 / 方法 /
-       问题，默认原文，点一下换下方卡片区）→ 卡片（至少五行，单张占满）。
-       衍生物并进原文那张卡，只在点开之后于页面内切换。
-       「原文」只切这一篇的阅读形态（RS.indexMode），不动文件、不改 frontmatter。 */
+    /* 索引页（corePath）默认**不是**一篇 Markdown 文档，而是一张原文在前的仪表盘： */
     if (rsIsIndexPage(RS.curPath)) {
       /* 索引页重画：先把这一页的浮空卡收起来（展开态不记忆，重画即回到干净态） */
       rsIndexCardsHide();
@@ -4543,11 +4318,7 @@
     rsResolveImgs(ed, { fig: !inlineNow });
     body.appendChild(ed);
     if (inlineNow) {
-      /* 编辑面不挂阅读器那套装饰（公式编号 / callout 抬头）：那些都是**投影**，
-         richToMarkdown 只认得出文字，`[!claim]` 的记号会被当场吃掉。
-         双链 `[[译名]]` 例外：它回写可逆（rsInlineMd 按 data-wl 还原成 `[[…]]`，与引用梗同一口径），
-         所以编辑面里照样收成链接 —— 否则一进就地编辑，正文里所有术语都变回 `[[序列转导]]` 这种源码。
-         链接在编辑面里只作显示：点了只放光标，不跳篇（见 research-reader.js 的 click 分支）。 */
+      /* 编辑面不挂阅读器那套装饰（公式编号 / callout 抬头）：那些都是**投影**， */
       ed.dataset.rsInline = "1";
       rsDecorateInlineLinks(ed);
       rsJoinSoftBreaks(ed);
@@ -4574,15 +4345,7 @@
     }
   }
 
-  /* ── 正文就地编辑（Markdown 直接改）──
-   * 进：双击正文（公式 / 图片 / 围栏块上的双击不触发）；出：Esc、底栏「完成」，或底栏「源码态」。
-   * 口径：
-   *   · contenteditable 开在 .rs-read 上，公式 / 图片 / 围栏块（mermaid、代码）子块一律
-   *     contenteditable=false —— KaTeX 与 SVG 里再打进字，式子当场就烂了；
-   *   · 打字只记账（脏标记 + 底栏），debounce 后 richToMarkdown → **只替换 splitFm 之后的正文段**
-   *     → rsSaveCurrent 落盘（写入闸 / changes.jsonl / 图谱增量一个不少）；
-   *   · 编辑中不重渲染（一渲染光标就被打回块首），保存态只回显底栏；
-   *   · Esc 退出并重渲染（围栏恢复成 SVG）；源码态（左源码 + 右预览）本身没有改动。 */
+  /* ── 正文就地编辑（Markdown 直接改） */
   let inlineTimer = null;
   let inlinePending = null; /* {idx, top}：进来时点的是第几块，重渲染后把光标放回它开头 */
 
@@ -4624,10 +4387,7 @@
       kind === "dirty" ? t("未保存…") : kind === "cancelled" ? t("未保存（已取消写入）") : t("已保存");
   }
 
-  /* 就地编辑态里的点击命中：contenteditable 会把正文里所有点击吃掉（点 `[[…]]` 不跳、
-     点外链不打开），用户看到的就是「正文里所有链接都失效」。
-     这里只做**认位置**：先看是不是点在 <a href> 上，再看点击点落在哪个文本节点的
-     `[[双链]]` 里（caretPositionFromPoint / caretRangeFromPoint，两者都没有就放弃）。 */
+  /* 就地编辑态里的点击命中：contenteditable 会把正文里所有点击吃掉（点 `[[…]]` 不跳、 */
   function rsInlineLinkAt(ev, ed) {
     let node = null;
     let off = -1;
@@ -4804,13 +4564,7 @@
     /* 写入闸刚拒过就别在退出这一下再问一遍：md 已经收回内存，编辑按钮上的告警还在 */
     if (RS.dirty && RS.saveState !== "cancelled") void rsSaveCurrent();
   }
-  /* 编辑面 DOM → Markdown：**只替换 splitFm 之后的正文段**（frontmatter 原样留着，只在源码态改）。
-     转换口径沿用 app-review.js 的 richToMarkdown，编辑面另补三件事：
-       ① 围栏块整块摘出来再放回 —— 它的 <pre> 分支会吃掉 ```lang 的语言标记，也会归一化代码里的空白；
-       ② 查找高亮 mark.rs-find 去壳（只留文字）；
-       ③ 引用梗 .rs-cite 按 data-cite 还原成 `[@a; @b]`（合软换行时包上的，纸面上只显示 `@a; @b`）；
-       ④ 双链 .rs-wl 按 data-wl 还原成 `[[目标]]` / `[[目标|显示名]]`（编辑面里也挂了链接装饰）。
-     返回 null = 现在没有编辑面（只读投影 / 源码态 / 转换器没加载），调用方据此保持原样。 */
+  /* 编辑面 DOM → Markdown：**只替换 splitFm 之后的正文段**（frontmatter 原样留着，只在源码态改）。 */
   function rsInlineMd() {
     const ed = RS.inlineEl;
     if (!ed || !RS.inlineOn) return null;
@@ -4862,18 +4616,7 @@
     }, 800);
   }
 
-  /* ── 批注（局部 / 全文）：阅读面上的批注，**不改 md 正文** ──
-   * 与「插入为批注」分工（两个入口的文案要能分开）：那条（rsAnnotate / 框选询问结果里的
-   * 「插入为批注」）往 md 里写 `> [!note]` 块、进图谱；这条只落在 research.json 的 annotations
-   * 映射（键 = 笔记相对路径，写入走 saveMetaPatch 同一通道），正文一个字不动。
-   *   · 局部：拖选正文 →「局部批注」→ 浮空便笺；写入后正文加淡橙虚线下划线，hover 才显到右侧
-   *     批注卡的连线，点高亮重开便笺（可改可删）。锚点 = snippet + from/to —— from/to 是**渲染后
-   *     正文**的字符偏移（md 一改就对不上），所以正文改动后按 snippet 就近重锚，找不到标「失效」。
-   *   · 全文：不绑选段，列在批注栏顶部。
-   *   · 批注栏挂在阅读区右侧、可折叠（没有批注时收成一条细栏）；换篇 / 换折叠档 / 切态一律
-   *     收浮层并重画（见 rsAnnoSync）。
-   * 高亮与连线画在 .rs-main 的叠层上：连线要跨过阅读区右缘接进批注卡，叠层不能放进会裁剪的正文容器。
-   */
+  /* ── 批注（局部 / 全文）：阅读面上的批注，**不改 md 正文** */
   /* `svg` 也在跳过名单里：图的标签是 SVG `<text>` 里的字，换行内高亮只能塞 HTML 节点，
      塞进 `<text>` 那一段标签会整块不画（与 reading 层 .rs-pele 的口径一致）。 */
   const RS_ANNO_SKIP = ".katex, .katex-display, .rv-math, .rs-eq-no, script, style, textarea, svg, .rs-anno-float";
@@ -5309,14 +5052,7 @@
     rsAnnoBarRender();
     rsAnnoPaintAll();
   }
-  /* ── AI 依据批注处理：批注 → 整篇新稿（**只出稿，不落盘、不动批注**）──
-   * 与 app-review.js 的 teRunRevision 同一口径（全文 + 全部批注 → 整篇 Markdown），但**不建版本链**：
-   * 结果只进内存态 RS.annoAi = { baseMd, nextMd }，后续的 diff 卡让用户确认，确认才覆盖原文件。
-   * 提示词直接复用 app-review.js 的全局 buildRevisionPrompt(md, log)（脚本顺序：app-review.js 在前，
-   * index.html:1326 → :1374），模型走 resolveProv() / modelOf() —— 与「设置 · 默认模型」、
-   * 框选询问（rsAskOpen）、rsMissStream 同一条路由，不另开设置窗。
-   * 本函数**不做**的事：不写盘（rsSaveCurrent 只由「采纳」调）、不改批注的 done、不产生任何版本副本。
-   */
+  /* ── AI 依据批注处理：批注 → 整篇新稿（**只出稿，不落盘、不动批注**） */
   function rsAnnoAiList() {
     /* 未处理的批注：local 带 snippet、full 不带（两者都送进提示词）；done 位由「采纳并覆盖」置上 */
     return rsAnnoList(RS.curPath, false).filter((nt) => nt && !nt.done);
@@ -5445,11 +5181,7 @@
     }
   }
 
-  /* ── 行级 diff：给「AI 处理结果」卡算 rows ──
-   * rsAnnoDiffRows(oldMd, newMd) → [{ k: "del" | "add" | "same", t: 整行文本 }]
-   * 先裁掉公共前缀 / 后缀（几百行的笔记一般只剩一个小变更块），块内再走 LCS 保序配对；
-   * 换行一律按 \n 切（\r\n 先归一），行尾不补换行符 —— 渲染侧按行平铺。
-   * 折叠成「… 其余 N 行」是**渲染**的事（rsAnnoDiffView），数据这一层保留全量 same 行。 */
+  /* ── 行级 diff：给「AI 处理结果」卡算 rows */
   function rsAnnoDiffLines(md) {
     return String(md == null ? "" : md).replace(/\r\n?/g, "\n").split("\n");
   }
@@ -5617,10 +5349,7 @@
     return card;
   }
 
-  /* ── 采纳即覆盖：AI 结果写回原文件 + 参与本轮的批注置「已处理」──
-   * 落盘只走 rsSaveCurrent：写入闸（金色版本校验）与 changes.jsonl 都由它负责；
-   * 被拒就整笔不落（文件、changes、图谱都没动），diff 结果卡留着让用户再决定。
-   * 不产生任何版本副本（不建版本链、不写备份文件）。 */
+  /* ── 采纳即覆盖：AI 结果写回原文件 + 参与本轮的批注置「已处理」 */
   async function rsAnnoAiAccept() {
     const ai = rsAnnoAiReady();
     if (!ai) return false;
@@ -6081,16 +5810,7 @@
     }, 160);
   }
 
-  /* ── 源码 ⇄ 预览 位置同步（编辑态：左边源码、右边实时预览）──
-   * 用户要求：左侧源码的光标一动，右侧渲染页就滚到对应位置，并把那一块标出来。
-   * 口径：
-   *   · 行 ⇄ 块 的唯一依据是 marked 的**顶层 token**：每个顶层块在正文里的字符偏移是确定的
-   *     （按顺序 indexOf 出各自的 raw），光标落在哪个 token 里就对应哪一块 —— 不按比例猜、
-   *     不重排、不改正文。marked 缺席（切片沙箱）时退化成「按空行切段」，同步仍在，粒度粗一档。
-   *   · 顶层 token ⇄ 预览的直接子元素按顺序对齐（一个 token 出一颗元素，space / def 不出），
-   *     对齐时先用「块头几个字」认一遍，认不出就顺位顶一个（顺序天然一致，顺位不会错）。
-   *   · 只有目标块跑出视野才滚，滚到离顶 16px：块内继续打字不会被反复拖动。
-   *   · 标记 = 那一块加 .rs-sync-hl（淡底 + 左侧一道强调色，见 research.css），换块就挪走。 */
+  /* ── 源码 ⇄ 预览 位置同步（编辑态：左边源码、右边实时预览） */
   const RS_SYNC_PAD = 16;
   let srcSyncCache = null; /* { preview, gen, body, toks, elByTok } */
   let srcSyncHl = null; /* 当前被标记的那一块 */
@@ -6200,12 +5920,7 @@
     }
   }
 
-  /* ── 文章内查找 ↔ 替换（Ctrl+F，只作用于当前这一篇）──
-   * 查找条挂在阅读区最上面（RS.editorWrap 的第一颗），随视图存在、不随换页销毁。
-   * 匹配：遍历**渲染后**的阅读容器（阅读态 .rs-read / 编辑态预览 .rs-preview / 折叠只读 .rs-fold-ro）
-   * 里的行内文本节点，逐段包 `<mark class="rs-find">`；当前命中单独一档（.rs-find-on）并滚进视野。
-   * 替换：只写这一篇的 RS.md（跳过 frontmatter），走 rsSaveCurrent 落盘（写入闸 / changes.jsonl /
-   * 图谱增量都在里面），落盘后重渲染重新计数。折叠第 2 / 3 层是只读投影 —— 两颗替换钮禁用。 */
+  /* ── 文章内查找 ↔ 替换（Ctrl+F，只作用于当前这一篇） */
   const RSF = { q: "", hits: [], cur: -1 };
   /* 高亮要跳过的子树：公式（KaTeX 里再切文本就散成碎片）、脚本 / 样式、查找条自己 */
   /* `svg` 同上：查找高亮用的是 <mark>，塞进图的 `<text>` 里那一段标签就不画了 */
@@ -6510,10 +6225,7 @@
     );
   }
 
-  /* Markdown → 富文本：复用 app-review.js 的同一套实现（公式 / 表格 / 图片往返口径一致）。
-     opt.rawFences = 围栏块**不**现场渲成 SVG（```mermaid / ```pele 原样留成
-     <pre><code class="language-…">）：编辑面要把它转回 Markdown，渲成 SVG 就只能读到散字了。
-     只读面（阅读态 / 预览 / 折叠投影）照旧走替换。 */
+  /* Markdown → 富文本：复用 app-review.js 的同一套实现（公式 / 表格 / 图片往返口径一致）。 */
   function renderMarkdown(md, opt) {
     const rawFences = !!(opt && opt.rawFences);
     let html = "";
@@ -6546,12 +6258,7 @@
     }
     return html;
   }
-  /* ── 图（```mermaid / ```pele 渲出来的 SVG）点一下开大图 ──
-     为什么走灯箱而不是自己画一层：灯箱那条链（滚轮缩放 / 点图逐级放大 / 1:1 / 适应窗口 /
-     放大后拖动平移）已经写好了，这里只负责把图交过去，不再养第二套缩放交互。
-     交过去的是 data: 图：灯箱里装的是一只 <img>，页面里的 CSS 变量在 <img> 内不生效，
-     所以序列化前先把每个元素的 fill / stroke / 字体按**计算值**钉死 ——
-     否则大图里的字会退回兜底色（亮色主题下等于看不见）。 */
+  /* ── 图（```mermaid / ```pele 渲出来的 SVG）点一下开大图 */
   let rsPeleZoomBound = false;
   function rsSvgDataUrl(svg) {
     const clone = svg.cloneNode(true);
@@ -6624,14 +6331,7 @@
      data: 图）、`bind`（点图开灯箱的委托，renderEditor 第一次渲染时自动调）。
      给冒烟脚本一条真入口（test/smoke-research-pele.js），别的视图要复用也走这里。 */
   window.MTResearchPele = { renderMarkdown: renderMarkdown, dataUrl: rsSvgDataUrl, bind: rsBindPeleZoom };
-  /* ── 正文插图：相对引用按「当前笔记所在目录」解析 ──
-     盘上正文里的 `![图注](assets/x.png)` 是相对**这篇笔记**的，阅读态直接把相对路径塞进
-     <img src> 就是一只裂图。这里把 src 换成 file:/// 绝对 URL，原始相对路径记在 data-rv-src 上
-     —— 就地编辑面回写时 richToMarkdown 优先读它，正文里的相对路径一个字符都不会被改掉。
-     只读面（阅读态 / 源码右预览 / 索引页原文态）再包一层 .rs-fig：居中等宽、alt 当图注、
-     点开灯箱看原图；文件不在就换一行「缺图：…」，不留裂图。
-     opt.fig = false（就地编辑面）只做 src / data-rv-src 两步：包 <figure> 会把图注文字
-     带进正文，richToMarkdown 当场把它当段落写回 Markdown。 */
+  /* ── 正文插图：相对引用按「当前笔记所在目录」解析 */
   function rsNoteDir() {
     const root = String(RS.root || "");
     if (!root) return "";
@@ -6820,14 +6520,7 @@
     return true;
   }
 
-  /* ── 断链提醒（dead links）──
-     上游笔记的标题 / 别名被改掉、或整篇被删掉之后，别的笔记里还写着 [[旧标题]] 的地方
-     就成了断链（点下去只会弹「库里没有这条笔记」）。这里把那些位置一次列成一张清单，
-     让用户当场决定：
-       · 保留 = 一字不动（也许马上要把标题改回去，或打算换个库）
-       · 删除 = 只摘掉 [[ ]] 这一层包裹（[[旧标题]] → 旧标题、[[旧|显示]] → 显示），
-                正文一个字不删；每篇各记一条 changes.jsonl，撤销照样退得回去。
-     判据是「这个名字在库里还认不认」（标题 / label / 别名任一命中）—— 不看缓存，不看印象。 */
+  /* ── 断链提醒（dead links） */
   let rsDeadEl = null;
   let rsDeadEsc = null;
   /* 还没弹的那一批旧名字：自动保存一次一次地来，名字会经过一串中间态 ——
@@ -6997,10 +6690,7 @@
     toastSafe(t("已摘掉 ") + changed + t(" 篇里的断链（显示文字留在原处）"));
   }
 
-  /* 阅读态的键盘绑定（Ctrl+S 存盘）。
-   * 选区浮动条已整体移除：它在文档级 selectionchange 上弹，只要研究视图开着，
-   * 在应用任何地方选字都会冒出「批注 / 问 AI / 改成论断」那一排（见 RS.selHost 口径）。
-   * 批注改走正文上方那条批注行（「局部批注」/「全文批注」，见 rsAnnoBarRender）。 */
+  /* 阅读态的键盘绑定（Ctrl+S 存盘）。 */
   function bindEditorKeys(ed) {
     if (!ed || ed.dataset.selBound === "1") return;
     ed.dataset.selBound = "1";
@@ -7096,10 +6786,7 @@
     toastSafe(t("已写入 ") + C().NODE_KINDS[kind === "question" ? "question" : kind === "claim" ? "claim" : "annotation"]);
   }
 
-  /* ── 正文写入：一律落进源码（编辑态），不再走 contentEditable 往返 ──
-   * 为什么这样改：富文本态把 ```mermaid 渲成 SVG，保存时 richToMarkdown 只能读回 SVG 的文字，
-   * 围栏 / 语言标记全丢 —— 流程图（旧「Pele」按钮）插进去一保存就烂成「是/问题/可分解?」的散字，
-   * 用户看到的就是「点了没反应 / 图没了」。源码是真源，预览只是投影。 */
+  /* ── 正文写入：一律落进源码（编辑态），不再走 contentEditable 往返 */
   /* 笔记与折叠文件的全文层都能进源码态；只有折叠的第 2/3 层（只读投影）不给改，
      调用方（插入标题 / 公式 / 流程图 / 引用）这时自行退到「追加到文末」的正文级写入。 */
   function rsEnsureEdit() {
@@ -7197,11 +6884,7 @@
     const next = md.slice(0, at) + a + sel + b + md.slice(at + sel.length);
     rsSetBody(next, at + a.length + sel.length + b.length);
   }
-  /* ── 选区右键菜单里要动源码的两项（阅读器只回调，md 与落盘都在这儿）──
-   * 创建链接：把选中的那段文字在**正文**里包成 `[[…]]`（frontmatter 不参与，原样留着）；
-   *           源码里找不到这段原文（渲染把空白 / 标记拉开了）就退回编辑态，把 `[[…]]` 插到光标处。
-   * 剪切：只认编辑态，删的是源码（textarea）里那段 —— setRangeText 删字，删掉的写进剪贴板。
-   * 落盘照旧走 rsSaveCurrent / rsScheduleSave：写入闸、changes.jsonl、图谱增量一个不少。 */
+  /* ── 选区右键菜单里要动源码的两项（阅读器只回调，md 与落盘都在这儿） */
   async function rsWrapLinkText(text) {
     /* 双链名要能当笔记标题：换行与连续空白折成一个空格，别把整段硬塞进 [[…]] */
     const raw = String(text == null ? "" : text)
@@ -7317,13 +7000,7 @@
   }
 
   /* ── 框选询问（浮窗就地回答 + 一键落图）── */
-  /* 走哪个服务商 / 哪只模型 —— 与设置 · 默认模型同一口径，不再自己另判一套：
-     ① 设置里设了默认模型（S.config.dsh.model）且本机能挂它 → 就用那条路由与那只模型；
-     ② 没设 / 那只不可用 → 本机有效的智能路由里第一只能跑文本的服务商（有 Key / 中转卡优先）；
-     ③ 再兜底：任何含文本模型的服务商（混挂端点、没配默认模型的旧库）。
-     以前只认「type=text_openai 且有 API Key」，于是中转卡（Key 由账号登录托管）、
-     混挂端点、以及设了默认模型却没在第一张卡上的情况都报「没有可用的文本模型」。
-     真的一个文本服务商都没有时仍返回 null，由调用点给出指路错误。 */
+  /* 走哪个服务商 / 哪只模型 —— 与设置 · 默认模型同一口径，不再自己另判一套： */
   function resolveProv() {
     const cfg = (window.S && S.config) || {};
     const list = cfg.providers || [];
@@ -7535,12 +7212,7 @@
     toastSafe(t("已插入并写入图谱"));
   }
 
-  /* ── 问题清单里的「建议 / 方案」起草面板（参考原文与文献）──
-     入口给的是清单里的一行问题：{ path（问题所在笔记）, title, text }（见 research-index.js 的
-     .rs-idx-qs-adv 那一条）。面板三块：① 问题标题 + 正文（都能再改，起草按改后的算）；
-     ②「建议」「方案」两块也能手写；③「AI 起草」按固定三段让模型出稿，流式回填、失败原因就地显示。
-     模型路由与「框选询问」同一条：resolveProv() + modelOf() + apiCallTextStream（错误提示、设置页口径一致）。
-     浮层口径：persistent —— 只走窗内「关闭」/ ✕ / Esc，不点外关闭；开新的先收旧的，与其它节点级浮层互斥。 */
+  /* ── 问题清单里的「建议 / 方案」起草面板（参考原文与文献） */
   let rsQAdvEl = null;
   let rsQAdvEsc = null;
   function rsQuestionAdviseClose() {
@@ -7781,11 +7453,7 @@
     }
     return { md: out, done, miss };
   }
-  /* ④ 采纳之后在该处补一行指向建议衍生物的双链：`> advice: [[标题]]`（问题块里的建议链接字段）。
-     Markdown 手术不在这里另写一份 —— 走 research-index 的 setQuestionAdvice（与清单那颗
-     「＋ 建议 / 建议笔记」读的是同一份字段）。与下一任务协同：存衍生物的那一步也调这里，
-     块里已经有同一个标题就原样返回（幂等），不会写第二行；找不到那一块（问题被改 / 删了）
-     同样原样返回，链接不硬塞。 */
+  /* ④ 采纳之后在该处补一行指向建议衍生物的双链：`> advice: [[标题]]`（问题块里的建议链接字段）。 */
   function rsQAdvLinkAdd(md, q, title) {
     const I = window.MTResearchIndex;
     const ttl = String(title || "").trim();
@@ -7816,17 +7484,7 @@
     }
     return b;
   }
-  /* ── 存成「建议稿」衍生物并建链接（问题块 ↔ 建议稿 ↔ 原文）──
-     只在用户点面板里那颗「存为建议稿」时发生，一次事务式操作：
-       ① notes/<问题标题slug>-建议.md：frontmatter 写 title / kind: note / parent: 原文路径 /
-          relates: [原文标题] / derived: advice / verify: unverified / date；正文 = 建议 + 方案 + 参考文献
-       ② 原文 frontmatter 补一条 derives（withDerives，幂等、只动那几行）
-       ③ 问题块写 `> advice: [[建议稿标题]]`（有方案再补一条 `> fix:`，指的还是同一篇稿子）
-     ②③ 落在同一份 md 上、**一次写盘**（一条 logChange，Ctrl+Z 一次撤回）；全部写盘走
-     rsWriteGate + writeText + logChange，写完 rsLoadNotes + renderEditor（rsTopicWrite 内部那一步）。
-     ⑤ 判色：`derived: advice` 不在规则表里 —— suffixOf 认不出（文件名以「-建议」收尾，没有变体后缀）、
-     平铺条不为它画 chip、也没有基线，所以它不会挤进译文版本组的平铺条与金色判色；归组只由 `parent` 决定
-     （它作为原文的衍生物挂在原文那一组里，与中译 / 摘要同列在左栏树，但不参与变体判色）。 */
+  /* ── 存成「建议稿」衍生物并建链接（问题块 ↔ 建议稿 ↔ 原文） */
   async function rsQAdvSaveNote(q, draft) {
     const o = q || {};
     const d = draft || {};
@@ -7924,10 +7582,7 @@
       },
       parts.join("\n"),
     );
-    /* 原文那一份：问题块链接（只动 advice / fix 两行）+ 补 derives（只动 frontmatter 那几行）。
-       顺序不能反：**先按 `before` 里的行号改问题块**，再补 derives —— 补 derives 会往 frontmatter
-       插一行，块的行号当场全部下移，反过来做就会写到一个不相干的块上（或干脆写不进去）。
-       两处合成同一份 md：一次写盘，一次 Ctrl+Z 就能撤回。 */
+    /* 原文那一份：问题块链接（只动 advice / fix 两行）+ 补 derives（只动 frontmatter 那几行）。 */
     let next = before;
     if (blk) {
       const advLinks = (blk.advice || []).slice();
@@ -8475,11 +8130,7 @@
     renderTop();
     toastSafe(t("已新建 ") + rel);
   }
-  /* ── 引用梗 → 「写一条笔记」（只绑这一处 @）──
-     唯一键 = 引用键 + 当前笔记路径 + 行号：落 notes/cites/<key>-<行号>.md（重名 -2 / -3），
-     正文第一行写 `来源：<笔记>:<行号>`，浮层此后按这一行精确匹配 ——
-     同一篇文章在别处（或某个人物名下的所有 @）不会被这一篇抢走。
-     骨架不调模型、不花 Token：只写引用块与来源行，正文由作者自己补。 */
+  /* ── 引用梗 → 「写一条笔记」（只绑这一处 @） */
   async function rsCiteNewNote(req) {
     const o = req || {};
     const key = String(o.key || "").trim().replace(/^@+/, "");
@@ -8550,10 +8201,7 @@
     });
   }
 
-  /* ── 阅读区增强（大纲 / 公式编号与放大 / 术语解释 / 阅读进度）──
-     实现在 renderer/research-reader.js（window.MTResearchReader）：只读 DOM 增强，
-     不动 RS.md、不写 changes.jsonl。这里只做「视图状态 ⇄ 阅读器」的薄适配，
-     保证真机与验证页跑的是同一份代码。 */
+  /* ── 阅读区增强（大纲 / 公式编号与放大 / 术语解释 / 阅读进度） */
   let rsReaderInst = null;
   function rsReader() {
     if (!rsReaderInst && window.MTResearchReader) {
@@ -8590,10 +8238,7 @@
     }
     return rsReaderInst;
   }
-  /* `[[条目]]` → 同名笔记（标题 / label / 别名都认）。没有就明说没有 ——
-     图谱要用户按需建，阅读态不假装那条笔记存在。
-     返回值是「开没开成」：false 交给阅读器的 onMissing，由 rsMissingOpen 弹候选面板
-     （不在这一层 toast，否则点一下既要弹面板又冒一条警告）。 */
+  /* `[[条目]]` → 同名笔记（标题 / label / 别名都认）。没有就明说没有 —— */
   function rsOpenLinkByName(name) {
     const key = String(name || "").trim();
     if (!key) return false;
@@ -8631,12 +8276,7 @@
     };
   }
 
-  /* ── 缺失条目候选面板（点「还没有那条笔记」的名词；公式走阅读器的 .rs-eqmodal，不在这块）──
-      内容由本机文本模型现场生成：与「框选询问」同一条通道（resolveProv + modelOf + apiCallTextStream）。
-     三个角度各一段，每段带「依据本页哪一段」的锚点；名词 = wiki 式简释，公式 = 由来分析。
-     浮层口径：persistent —— 只走面板内 ✕ / Esc / 再点同一元素关闭，不点外关闭；
-     开新面板与其它节点级浮层互斥（closeNodePopsExcept）。面板自己只做生成、不落盘；
-     **点某一条候选**才派会话写出 notes/<标题>.md（见下面的 rsMissPick 一段）。 */
+  /* ── 缺失条目候选面板（点「还没有那条笔记」的名词；公式走阅读器的 .rs-eqmodal，不在这块） */
   let rsMissEl = null;
   let rsMissKey = "";
   let rsMissEsc = null;
@@ -8688,10 +8328,7 @@
     if (kind !== "formula") return s;
     return rsMissParts(s).label || t("公式");
   }
-  /* 可选的补充方向：面板打开时只列这些按钮，**一个模型请求都不发**；
-    用户点某一个方向、再确认「会花 Token」之后才真正调用（rsMissSuggest 里的 runAngle）。
-    每条 = 一个角度：给一份单角度简释；id "all" = 三个角度一起（旧行为，三张候选卡）。
-   列表之外面板末尾另加一颗「自定义…」——用户自己写角度（ask = 原文，见 rsMissCustomAngle）。 */
+  /* 可选的补充方向：面板打开时只列这些按钮，**一个模型请求都不发**； */
   const RS_MISS_ANGLES = {
     term: [
       { id: "define", label: "定义", ask: "它是什么：一句话说清，再补两句边界（什么算、什么不算）" },
@@ -8899,14 +8536,7 @@
     }
     if (!cards.length) bodyEl.appendChild(el("div", "rs-miss-live", raw));
   }
-  /* ── 「扩充方向」那一块（第一屏只列方向按钮，**一个模型请求都不发**）──
-     术语浮层（rsMissingOpen）与公式浮层（阅读器的 .rs-eqmodal，见 rsEqExpand）共用这一份：
-     点一个方向 → 就地弹一行确认（会花 Token）→ 确认后才跑 rsMissStream → 卡片可点，
-     点卡片才派会话写出 notes/<标题>.md。
-     o = { body, kind, name, place?, alive? }
-       body  = 挂内容的容器（每次重画前清空）
-       place = 内容长高后重摆面板（浮层贴锚点定位时给，缺省不动）
-       alive = () => 还该往这块写吗（面板关了 / 换成另一条就成了 false） */
+  /* ── 「扩充方向」那一块（第一屏只列方向按钮，**一个模型请求都不发**） */
   function rsMissSuggest(o) {
     const kind = String(o.kind || "term") === "formula" ? "formula" : "term";
     const nm = String(o.name || "");
@@ -9089,10 +8719,7 @@
       rsMissClose();
     };
     document.addEventListener("keydown", rsMissEsc, true);
-    /* 点外部就关：这块浮层是「点一下看一眼」的只读面板，不做 persistent
-       （只有带输入的 .rs-ask 表单才 persistent；公式浮层与它同类，点幕布即收）。
-       点在术语 / 公式 / 引用 / 双链上不算外部 ——
-       那颗 click 自己会换一块浮层，同一处再点一次也还要留成「关」。 */
+    /* 点外部就关：这块浮层是「点一下看一眼」的只读面板，不做 persistent */
     rsMissDown = (ev) => {
       if (rsMissEl !== box) return;
       const tgt = ev.target;
@@ -9112,10 +8739,7 @@
       alive: () => rsMissEl === box,
     });
   }
-  /* ── 公式浮层（阅读器的 .rs-eqmodal）下部的「扩充方向」──
-     阅读器每打开一次浮层就把容器交过来，这里把与术语浮层同一份方向区挂进去：
-     点方向 → 确认「会消耗 Token」→ 调模型 → 卡片可点 → 派会话扩充成笔记。
-     两块浮层不会同时开，状态行（rsMissStateEl）同一时刻只服务一块。 */
+  /* ── 公式浮层（阅读器的 .rs-eqmodal）下部的「扩充方向」 */
   let rsEqToken = null; /* 当前这块方向区的身份：浮层重开就换一个，老的流式结果不再往回写 */
   function rsEqExpand(mountEl, info) {
     if (!mountEl) return;
@@ -9139,10 +8763,7 @@
     };
     rsMissSuggest({ kind: "formula", name, body, alive });
   }
-  /* ── 候选 → 派给会话扩充成笔记（接上一项：点候选 → 会话在原研究目录里写 notes/<标题>.md）──
-     会话走 research-sync.js 同一套 sessions 薄适配（create / setWorkspace / send / persist / sidebar）；
-     面板只负责：派活 → 等那一个文件落盘 → 源笔记那一处写成 [[标题]] → 判色 / 树 / 图谱重建。
-     全程只新建这一个 md（源笔记只多一个 [[标题]]，别的一字不动）；失败原因一律回显在面板里。 */
+  /* ── 候选 → 派给会话扩充成笔记（接上一项：点候选 → 会话在原研究目录里写 notes/<标题>.md） */
   const RS_MISS_WAIT_MS = 240000; /* 会话迟迟不落盘也算失败，别让面板永远停在「等落盘」 */
   function rsMissSay(text, bad) {
     const s = rsMissStateEl;
@@ -9415,10 +9036,7 @@
       t("已生成 ") + N.rel + " · " + (link.changed ? t("源笔记那一处已写成 ") + "[[" + N.title + "]]" : t("源笔记") + link.why),
     );
   }
-  /* ── 术语页「引申」：候选清单 → 勾选 → 长出一层 ──
-     术语页（terms/<slug>.md）既是图谱里的一类节点，也是「递归解释」的入口：每一页底部列着
-     「还能引申」的候选，勾几个就长出下一层，下一层自己也可以再引申 —— 越读越贴近根的直觉。
-     两道闸（共识）：① 候选先摆在眼前（不花 Token，勾选即止）；② 点「生成这一层」才派会话。 */
+  /* ── 术语页「引申」：候选清单 → 勾选 → 长出一层 */
   let rsTermEl = null;
   let rsTermJob = null;
   let rsTermEsc = null;
@@ -9802,10 +9420,7 @@
     }
   }
 
-  /* 「直接新建空笔记」：**不派会话、不调模型、不花 Token** ——
-     只落一个带 frontmatter 的空骨架（标题 + 日期 + verify: unverified），
-     再把源笔记那一处写成 [[标题]]，最后把这篇打开给用户自己写。
-     与 rsMissDone 的收尾同一套（判色 / 树 / 图谱 / 打开），只少了「等会话写盘」那一段。 */
+  /* 「直接新建空笔记」：**不派会话、不调模型、不花 Token** —— */
   async function rsMissBlank(kind, name) {
     if (!RS.root) return rsMissSay(t("研究目录还没就绪"), true);
     const srcRel = String(RS.curPath || "");
@@ -9899,10 +9514,7 @@
       return { changed: true, md: text.slice(0, lat + lb.length) + " " + link + text.slice(lat + lb.length) };
     return { changed: false, md: text, why: t("里没找到这条式子，未插入链接") };
   }
-  /* 公式浮层里改 LaTeX：只换原文里**这一条**式子（第一处匹配，四种定界符都认），
-     就地换掉阅读区那颗节点（不整篇重渲染，阅读位置不跳），再走常规落盘（含 changes 记录）。
-     源码里找不到（例如式子在 frontmatter / 折叠投影里）→ false，浮层原样留着让用户取消。
-     写入闸拒了：整笔不落盘（RS.md 没动过），重渲染回到改之前那一版，并 toast 说清。 */
+  /* 公式浮层里改 LaTeX：只换原文里**这一条**式子（第一处匹配，四种定界符都认）， */
   async function rsSwapFormula(hostEl, oldTex, newTex) {
     const from = String(oldTex || "").trim();
     const to = String(newTex || "").trim();
@@ -10027,10 +9639,7 @@
     if (R) R.stopSpy();
   }
 
-  /* ── 同步下游（renderer/research-sync.js · window.MTResearchSync）──
-     上游改一段，下游衍生物 / 参考内容里还留着旧字句的地方先记进 research/sync.json，
-     顶栏冒一颗「同步下游 · N」；勾选后逐项交给 subagent **原地改写**（不另存 v2），
-     每项各记一条 changes.jsonl（撤销照样能一条条退）。这里只做「视图 ⇄ 模块」的薄适配。 */
+  /* ── 同步下游（renderer/research-sync.js · window.MTResearchSync） */
   let rsSyncInst = null;
   let rsSyncQuiet = false;
   function rsSync() {
@@ -10100,12 +9709,7 @@
     if (RS.graph) await rsRebuildGraph({ keepPositions: true, silent: true });
   }
 
-  /* ── 顶栏面包屑：索引 › 原文 › 衍生物 › 章 › 节 ──
-     前三级是「当前这一篇在知识库里的位置」，判读口径与左栏内容树一致：
-     meta.corePath 是索引根，core/*.md 是原文，notes/ 里其余是衍生物；
-     父子链读 frontmatter 的 parent / derivedFrom（research-core.js 的 readDeriveParents）。
-     后两级是正文里的章与节 —— 章节表由 research-reader.js 统一解析（右侧大纲同源），
-     这里只取「现在读到哪一节」，不重复解析 Markdown。 */
+  /* ── 顶栏面包屑：索引 › 原文 › 衍生物 › 章 › 节 */
   const CRUMB_CSS_ID = "rsCrumbCss";
   function ensureCrumbCss() {
     if (document.getElementById(CRUMB_CSS_ID)) return;
@@ -10140,10 +9744,7 @@
   function crumbSep() {
     return el("span", "rs-crumb-sep", "›");
   }
-  /* ── 导航路径：面包屑就是「你怎么走到这一篇的」──
-     点术语定义 / `[[链接]]` 打开另一篇 = 往下压一层；点面包屑某一层回到那一层；
-     左栏点树 / 新建 / 图谱跳转 = 从头开一条新路径（索引 › 目标）。
-     路径只在内存里（RS.navTrail），换画布就清 —— 不进 research.json，也不写盘。 */
+  /* ── 导航路径：面包屑就是「你怎么走到这一篇的」 */
   function rsNavRel(rel) {
     return C().normRel(String(rel == null ? "" : rel));
   }
@@ -10197,11 +9798,7 @@
     const last = trail[trail.length - 1];
     if (last) await rsOpenNote(last.path, { trail: "back" });
   }
-  /* ── 返回边距（阅读区最左那一竖条）──
-     只在「展开」时出现：最后一层是从阅读器里点术语定义 / 双链压上去的（drill），
-     且下面还有一层来源页。从树 / 新建 / 文献页点开的新路径不是展开，不出现。
-     点整条 = rsNavBack（沿路径退一级，与面包屑的 ← 同一份实现）。
-     文案取来源页标题，悬停由 CSS 把标签弹出来（ease-in-out）。 */
+  /* ── 返回边距（阅读区最左那一竖条） */
   function rsBackRail() {
     const btn = RS.backRailEl;
     if (!btn) return;
@@ -10289,10 +9886,7 @@
   }
 
   /* ── 图谱 ── */
-  /* 转为图谱：笔记 + 它们的衍生物一起投影。
-     衍生物写了自己的 parent，而 parent 可能不在 notes/ 与 core/ 里（被挪走 / 还没落过去）——
-     盘上真有的就补读进来，读不到的交给内核记成缺口条目，**这里不抛错**：
-     初始化后第一次「转为图谱」不能因为一条悬空 parent 就整个失败。 */
+  /* 转为图谱：笔记 + 它们的衍生物一起投影。 */
   async function buildFullGraph() {
     const docs = RS.notes.map((n) => ({
       path: n.path,
@@ -10733,12 +10327,7 @@
     } catch (_) {}
   }
 
-  /* ── 左栏「资料」页 = 文献库 + 折叠参考资料 ──
-   * 原来顶栏那颗「文献」开的是一个持久浮层；现在整套能力（＋添加内容 / 插入引用 / 折叠 /
-   * ↗ / 移除）就画在应用左栏的 #sideRefs 里，与「文件」「核心」两页并列成 Tabs ——
-   * 研究视图不再有自己的内部左栏。
-   * 投料入口收成一颗「＋ 添加内容」：拖文件 / 填网址 / 写 agent 指示都在同一只对话框里累加，
-   * 确认后一次性入队执行（见 rsAddContent）。 */
+  /* ── 左栏「资料」页 = 文献库 + 折叠参考资料 */
   function renderLit() {
     const host = qid("sideRefs");
     if (!host) return;
@@ -10882,18 +10471,7 @@
     };
     applySearch();
   }
-  /* ── 「＋ 添加内容」：拖文件 / 填网址 / 写 agent 指示，收进同一只对话框 ──
-   * 壳沿用 .rs-ask（fixed 挂 body、面板内滚动、persistent —— 只有窗内 ✕ / 取消 / Esc 能关，
-   * 点外面一概不关）。内容三段：
-   *   ① 拖放区 + 「选择文件…」：拖进来走 MTResearchInit.pathsFromDrop（与投料台同一条通道，
-   *      见 dropIntoPanel），选择走 api.fileOpenDialog({multi:true})；两处都能多次追加，
-   *      列表里显示文件名与大小，可 ✕ 删；
-   *   ② 网址行：一个输入框 + 「加入」（回车也加入），一次可以贴多行 —— 每行交
-   *      MTResearchCore.initClassifyLine 认 url / DOI / arXiv / 检索式，认不出就当文字条目；
-   *   ③ 「给 agent 的指示」textarea：一段自然语言，可为空。
-   * 每条条目自己带一个「核心文件 / 参考资料」的小 select（默认参考资料，这是「资料」页的语义）。
-   * 底部「已添加 N 项」+「取消」+「确认执行（N 项）」；确认时收集
-   * {files:[{path,role}], rows:[{source,value,role,title}], instruction} 交给投料台，然后关窗。 */
+  /* ── 「＋ 添加内容」：拖文件 / 填网址 / 写 agent 指示，收进同一只对话框 */
   const RS_ADD_ID = "rsAdd";
   /* 角色 / 来源的文案（投料台内部用的是 core / ref、url / query / text 这些短码） */
   const RS_ADD_ROLES = { core: "核心文件", ref: "参考资料" };
@@ -10980,11 +10558,7 @@
       toastSafe(t("选择文件失败：") + String((e && e.message) || e), "err");
     }
   }
-  /* 确认后这一批的去处：投料台（renderer/app-research-init.js 那只整画布投料台）。
-     先把它打开（openInitWizard 按 research.json 在不在自动选首次 / 增量，并清掉上一批的列表），
-     再把条目按角色灌进它的两栏：文件走 addFiles（由它复制进 research/），网址 / 检索式 / 文字
-     走 addRows；「给 agent 的指示」挂到这批条目的 note 上 —— 投料台会把它写进正文骨架的
-     「用户交代」一节。 */
+  /* 确认后这一批的去处：投料台（renderer/app-research-init.js 那只整画布投料台）。 */
   async function rsAddHandoff(bundle) {
     const I = window.MTResearchInit;
     if (!I) {
@@ -11327,10 +10901,7 @@
     }
   }
 
-  /* 收掉投料台，并把按「上一张画布」攒下的状态清干净。
-     只藏界面不够：MTResearchInit.open() 只在 topic / question 为空时才重取，留着旧值就会把
-     上一张画布的课题名串到新画布；核心 / 参考列表与队列同理（队列的真源在盘上，清的是内存里
-     那份快照，换画布后由 open() 重新读新目录）。 */
+  /* 收掉投料台，并把按「上一张画布」攒下的状态清干净。 */
   function rsDropInitWizard() {
     const I = window.MTResearchInit;
     if (!I) return;
@@ -11475,10 +11046,7 @@
       return;
     }
     if (!r.ok && r.code === "not_initialized") {
-      /* 还没初始化：不给一份空壳目录，先把「要放什么」问清楚（共识：先初始化才建 research/）。
-         先清空视图再出闸门 —— 否则底图是上一张画布的笔记 / 图谱。
-         但这一轮初始化正跑在这份目录上时不能这么说（盘上还没 meta，其实后台正在准备）：
-         投料台的进度 / 一张「正在初始化」的卡片才是真话。 */
+      /* 还没初始化：不给一份空壳目录，先把「要放什么」问清楚（共识：先初始化才建 research/）。 */
       rsClearPane();
       if (initRunningHere()) showInitBusyGate();
       else showInitGate();
@@ -11559,10 +11127,7 @@
       return false;
     }
   }
-  /* 「正在初始化」闸门：这一轮还在后台准备时不许说「这个课题还没有初始化」（用户报的 bug）。
-     投料台本身开着就让它露出来（它自己画实时进度），关着就给一张带「查看进度」的卡片；
-     两种都把闸门停在一支小轮询上：meta 一落盘就自动装载，准备收工（busy 变 false）还没 meta
-     就退回正常的初始化入口。 */
+  /* 「正在初始化」闸门：这一轮还在后台准备时不许说「这个课题还没有初始化」（用户报的 bug）。 */
   function showInitBusyGate() {
     if (!RS.gate) return;
     const I = window.MTResearchInit;
@@ -11661,10 +11226,7 @@
     renderChat();
     if (RS.mode === "graph") rsSetMode("graph");
   }
-  /* 初始化跑完后的落点：研究视图的**索引页**（research.json 的 corePath，缺省 notes/00-课题.md）。
-     投料台一关就该看见「这个课题现在有什么」，而不是停在发起初始化的那一页：
-     先重读一遍盘（agent 刚写进来的原文 / 术语页 / 折叠 / 文献都在这一趟进树），
-     再把当前这篇切回索引页（等初始化时用户可能已经翻到别的笔记、或切到了图谱）。 */
+  /* 初始化跑完后的落点：研究视图的**索引页**（research.json 的 corePath，缺省 notes/00-课题.md）。 */
   async function rsShowIndexPage() {
     await rsReloadAll();
     if (!RS.ready) return;
@@ -11729,21 +11291,7 @@
     if (tab === "refs") renderLit();
     else if (tab === "core") renderSide();
   }
-  /* ══ 演示（PPT）：入口接线 · 落盘 · 模型重写派单 ══════════════════════════════
-     三个模块的分工（本段只做接线、落盘与派单，页模型与界面都不在这里重写）：
-       · research-slides.js        内核：notes + 3-Pass 变体（.skim / .concept / .tech）→ 页模型
-       · research-slides-view.js   放映 / 单文件导出（零外链）
-       · app-research-slides.js    三栏编辑器（window.MTResearchSlidesEditor）
-
-     落盘口径（与 versions.json 同级、应用独占；不进 changes.jsonl —— 它不是正文）：
-       research/slides/<slug>.json         手改（overlay / order / hidden）+ 主题 + 转场
-       research/slides/<slug>.rewrite.json 模型重写的交付文件（模型写，宿主读走后合并进 overlay）
-       research/exports/<slug>/<slug>.html 导出的单文件 HTML
-
-     Token 口径：首次生成、单页重新生成、重置为自动生成全走内核直出（读盘上没改过的 notes 与
-     三份变体稿，不花 Token）；**只有**「让 Agent 重写这一页 / 整份」才派现有 agent 会话，
-     且**首次**派活一定先过「会消耗 Token」的确认：编辑器那颗小输入框在第一次时按钮上就写着它
-     （编辑器的幕布层级高于 #mtDialog，宿主确认窗在幕布里看不见），宿主这张窗只留给不经编辑器的调用方。 */
+  /* ══ 演示（PPT）：入口接线 · 落盘 · 模型重写派单 */
   const RS_SLIDES_WAIT_MS = 240000; /* 只用来「多久刷一次状态行」—— 等不到不算失败，不催、不收工 */
   /* 「会消耗 Token」那张确认只在**首次**派活时问一次：同一会话里后面的每一轮不再拦
      （多轮迭代本来就要来回好几次，每轮都弹一次窗只会挡住人）。 */
@@ -11916,12 +11464,7 @@
     }
     return input;
   }
-  /* 建 / 读一份 deck：内核算页 → 把 slides/<slug>.json 里的 brief、手改与主题盖回去。
-     force = 丢掉内存里那份（盘上改了笔记 / 刚重置过）。
-     onlySlug = 只读盘上那一份（索引页「制作」里预览旧稿用）：不写 D.deck / D.slug 缓存，
-     编辑器打开的那一份不受影响；不给就是当前这一份。
-     brief 与 theme / patch 同级存在存档顶层（初始化卡写的）；老存档没有这个键 → 归一成默认值，
-     读进来与今天完全一样（内核 briefOf 就是这条兼容口径）。 */
+  /* 建 / 读一份 deck：内核算页 → 把 slides/<slug>.json 里的 brief、手改与主题盖回去。 */
   async function rsDeckLoad(force, onlySlug) {
     const Ck = rsSlidesCoreMod();
     const D = rsDeck();
@@ -11985,10 +11528,7 @@
       }
     }
     if (!deck) deck = Ck.build(input);
-    /* 旧直出稿：盘上有存档、却没有 slides/<slug>.script.md，且 tier 写着 direct 或整个键缺着
-       （新卡之前的老存档）。新口径里成品由脚本编来，这一份只能算「旧稿」：
-       打上 legacy，打开它 / 从「制作」页点编辑时先按新口径派一轮 author 脚本（见 rsSlidesOpen），
-       旧稿照旧能预览、能导出，不是错误状态。tier 真写着 author（只是脚本还没写出来）不算旧稿。 */
+    /* 旧直出稿：盘上有存档、却没有 slides/<slug>.script.md，且 tier 写着 direct 或整个键缺着 */
     const savedTierKey = saved && saved.tier != null ? String(saved.tier).trim() : "";
     if (saved && !scriptTxt.trim() && (savedTierKey === "direct" || !savedTierKey)) {
       deck.legacy = true;
@@ -12005,10 +11545,7 @@
     }
     return deck;
   }
-  /* 存档里的主题只留「预设 + 明暗 + 转场 + 真被改过的覆盖」：
-     编辑器给的 theme 是把预设算开之后的整张表（primary / paper / font 都已解析），
-     原样写回去再读回就会把「当时算出来的颜色」当成用户显式覆盖 —— 之后换预设 / 切明暗，
-     纸色会被上一次的解析结果顶住。与预设默认值相同的一律不存。 */
+  /* 存档里的主题只留「预设 + 明暗 + 转场 + 真被改过的覆盖」： */
   function rsSlidesCompactTheme(theme) {
     const Ck = rsSlidesCoreMod();
     if (!Ck || !theme || typeof theme !== "object") return null;
@@ -12078,12 +11615,7 @@
     rsIdxDecksInvalidate();
     return rel;
   }
-  /* ── 演示叠加媒体：导入（复制进研究目录）/ 放映解析 / 导出内联 ──────────────────
-     口径：overlay 里只存 slides/media/<slug>/<文件名> 这条**相对**路径（研究目录整包搬走
-     也不丢，且绝不落应用目录）；放映 / 预览前宿主把它换成 file:// 绝对 URL，
-     导出前换成 data: URL 内联，所以导出仍然是一份单文件 HTML。
-     视频单项超过 ~24MB 不内联 —— toast 明确说明（不静默失败），这一项降级成相对导出文件
-     的 ../../slides/media/…（文件留在原处时仍能播）。 */
+  /* ── 演示叠加媒体：导入（复制进研究目录）/ 放映解析 / 导出内联 */
   const RS_MEDIA_VIDEO_MAX = 24 * 1024 * 1024;
   const RS_MEDIA_IMG_EXT = ["png", "jpg", "jpeg", "webp", "gif", "svg", "avif", "bmp"];
   const RS_MEDIA_VID_EXT = ["mp4", "webm", "ogv", "ogg", "mov", "m4v"];
@@ -12304,16 +11836,7 @@
       inline: (deck) => rsMediaInline(deck),
     };
   }
-  /* ── 导出视频（Remotion → MP4）────────────────────────────────────────────────
-     分工与导出 HTML 同一条口径：渲染层只交数据，进程与落盘都在主进程。
-       · 工程树 / 时间轴 / 字幕由 window.MTResearchSlidesVideo（纯函数）现算；
-       · 宿主（remotion/main-remotion.js 的 renderProjectTree）只认「源码树 + props + 输出路径」，
-         **不依赖画布节点**；产物与 HTML 同一目录：research/exports/<slug>/<slug>.mp4；
-       · 旁白音轨**存在才混**（deck.narration 或约定位置 slides/media/<slug>/narration.<ext>），
-         没有就纯画面、也不铺字幕；
-       · 封面帧宿主用 ffmpeg 抽一帧 <slug>-cover.png（失败只记 warning，不影响成片）；
-       · 成功后把 deck.video = { path, durationSec, w, h, fps } 回填并落盘（path 相对研究目录）。
-     进度 / 取消：宿主推 research:slidesVideoProgress，取消走 researchSlidesVideoCancel(jobId)。 */
+  /* ── 导出视频（Remotion → MP4） */
   function rsSlidesVideoMod() {
     return window.MTResearchSlidesVideo || null;
   }
@@ -12530,15 +12053,7 @@
       RS_VIDEO_JOB = "";
     }
   }
-  /* ── 一轮到底：脚本落地 / 直出档重算完 → 自动出成品（**不依赖编辑器开着**）──────────
-     判据只看 brief.mode（与编辑器那颗「导出视频」同一份版本口径）：
-       · slides        = 只要静态版：出一份单文件 HTML 就收尾（不出片）；
-       · video / both  = 先出一份 HTML（脚本落盘后盘上立刻有可打开的单文件），再出 mp4。
-     以前这一段交给 rsSlidesAutoVideo —— 它必须借编辑器那颗 exportVideo（D.ctrl）才渲，
-     编辑器没开就整条链断在「没有片」上。现在渲染直接走 rsDeckExportVideo 的 headless 分支：
-     进度只进状态行（编辑器开着顺带看到同一份）与关键节点 toast，不画编辑器进度条。
-     渲染失败自动重试 1 次（jobId 按 slug 固定 = 同一条工程目录 / 同一个落点，不新开一条），
-     再失败才写报错行。失败不打断链路：脚本 / 页 / HTML 都在盘上，重试仍是点那颗「导出视频」。 */
+  /* ── 一轮到底：脚本落地 / 直出档重算完 → 自动出成品（**不依赖编辑器开着**） */
   /* headless 出 HTML：与编辑器那颗「导出 HTML」同一份字节（媒体内联 → V.toHtml → rsDeckExport 落盘）。 */
   async function rsSlidesAutoHtml(deck) {
     const V = window.MTResearchSlidesView;
@@ -12686,14 +12201,7 @@
     const hit = pages.filter((p) => p && p.src && rsNormRel(p.src.path) === want)[0];
     if (hit) ctrl.goto(hit.id);
   }
-  /* ── 初始化卡（renderer/app-research-slides-init.js）──────────────────────────
-     三块：版本（brief.mode）/ 风格（theme = preset + mode）/ 额外指示（brief 的受众 / 场合 /
-     时长 / 重点 / 忌口 / extra）。卡本身不碰盘、不重算页；这里只做三件事：
-       ① 给卡喂当前 brief / theme（老存档没有 brief → 归一成默认值，卡里就是默认选项）；
-       ② 卡确认后走 rsDeckSave 落盘（brief 与 theme 同级，patch 一个字节都不动）；
-       ③ 按盘上刚写的 brief + theme 重跑内核，再把结果交给编辑器（setDeck）或打开编辑器。
-     弹卡口径（spec §4.3）：brief 没有或 updatedAt === 0（从没确认过）才先出这张卡；
-     有就直接进编辑器，「重新生成 / 重置 / 单页重算」都复用同一份 brief，不再弹。 */
+  /* ── 初始化卡（renderer/app-research-slides-init.js） */
   function rsSlidesInitMod() {
     return window.MTResearchSlidesInit || null;
   }
@@ -12849,11 +12357,7 @@
     const id = scope === "page" ? String((rsSlidesPageTarget() || {}).id || "") : "";
     return await ctrl.askRewrite(scope === "page" ? "page" : "all", id);
   }
-  /* 打开编辑器：首次进来就是内核直出（不花 Token）。
-     onChange 一回就写 slides/<slug>.json（含 brief）；onExport 走上面的落盘；
-     onReset / onRegeneratePage 都只重跑内核（重读盘上的稿子），不派会话。
-     从没确认过初始化卡（brief 没有 / updatedAt === 0）时，先出那张卡，确认后由
-     rsSlidesInitSubmit 落盘再回到这里 —— 所以这条分支只会走一次。 */
+  /* 打开编辑器：首次进来就是内核直出（不花 Token）。 */
   async function rsSlidesOpen(rel) {
     const Ck = rsSlidesCoreMod();
     const UI = rsSlidesEditorMod();
@@ -12975,10 +12479,7 @@
       },
     });
     D.ctrl = ctrl || null;
-    /* 旧直出稿（deck.legacy = 有存档、没有脚本文件、tier 是 direct 或缺键）：
-       新口径是 Agent 按指示从头做一份，所以打开它的同时就把那一轮 author 脚本派出去
-       （同一份 brief 原样带上）。编辑器里仍是那份旧稿，照旧能翻页 / 预览 / 导出 ——
-       脚本落盘后 rsSlidesScriptAdopt 才整体换掉。已有脚本在等写盘、或这份 slug 自动派过，就不再派。 */
+    /* 旧直出稿（deck.legacy = 有存档、没有脚本文件、tier 是 direct 或缺键）： */
     const legacySlug = String(deck.slug || D.slug || "slides");
     if (deck.legacy && !rsLegacyAsked[legacySlug] && !(D.job && D.job.kind === "script")) {
       rsLegacyAsked[legacySlug] = true;
@@ -13009,15 +12510,8 @@
     if (D.deck) return D.deck;
     return await rsDeckLoad(true);
   }
-  /* 派给会话的改写提示：只改文案、不动页 id、不编事实；交付文件是 rewrite.json（宿主读走后合进 overlay）。
-     规格 §4.2 的两条口径在这一层定死：
-       · brief 全字段（受众 / 场合 / 语气 / 重点 / 忌口 / 额外指示）必须进提示词 —— 不然模型不知道讲给谁听；
-       · 这是可反复迭代的一轮，不是一次性交付 —— 这一轮改哪些由用户那句「想怎么改」(memo) 决定，改完停手等下一轮。 */
-  /* ── 创作档（tier = author）：Agent 写演示脚本，内核编译成 deck ────────────────
-     与「模型重写」(rewrite.json) 是两条独立的路：
-       · rewrite 只换页里的字（overlay 压在页上），页结构仍由内核从笔记算；
-       · script  就是演示本身（每页一节），整份 deck 由它编（research-slides.js 的 parseScript）。
-     交付文件固定 slides/<slug>.script.md —— 格式的解释器只有内核一份，这里只负责写给模型看。 */
+  /* 派给会话的改写提示：只改文案、不动页 id、不编事实；交付文件是 rewrite.json（宿主读走后合进 overlay）。 */
+  /* ── 创作档（tier = author）：Agent 写演示脚本，内核编译成 deck */
   function rsSlidesScriptRel(slug) {
     const Ck = rsSlidesCoreMod();
     return String((Ck && Ck.STORE_DIR) || "slides") + "/" + (String(slug || "").trim() || "slides") + ".script.md";
@@ -13058,11 +12552,7 @@
   };
   /* 派单提示词：做法（受众 / 场合 / 重点 / 风格）、可联网的边界、图示的口径、脚本格式，一次说清。
      格式与内核 parseScript 一一对应 —— 改格式（含 `<!-- figure: … -->`）必须两边一起改，否则模型写的脚本编不成页。 */
-  /* ── §15 叙事契约摘要（进 RS_PROMPT_SCRIPT 的 {{contract}}）──────────────────
-     docs/research-slides-video-spec.md §15 的**可执行**压缩版：只留阈值与动作，不搬论证。
-     三处必须同一口径，改一处要三处对账：§15 契约 / 这里 / renderer/research-slides-prose.js 的机判项。
-     为什么进提示词：契约层不设拒片闸（§15.8），模型拿不到的规矩等于不存在（基线审计：
-     21 页里 18 页无页间承接、元话语占禁用句式的 2/3）。 */
+  /* ── §15 叙事契约摘要（进 RS_PROMPT_SCRIPT 的 {{contract}}） */
   const RS_SLIDE_CONTRACT = [
     "① 主张链（每页三步，缺一不合格）：副题或第一条要点的前半句**接住上一页交出的东西**（「上一页那个 O(log N) 是在均匀假设下拿到的」）；标题写成一句**能被否掉的判断**，不是话题名（「假设一破，界立刻退成 Θ(N)」，不是「复杂度分析」）；最后一条要点或旁白末句**交出具体物**（一个数 / 一个条件 / 一个反例 / 一个待答问题），不许「以上是本节内容」。",
     "② 锚点（每页 ≥1 种、≤3 种，封面与末页同样要）：只认六种 —— 数字（带单位与量级）、定义或条件（「当且仅当…」「n > 10⁶」）、出处（`[@cite]` 或「作者 年份」）、同口径对照（两组数一个基准）、反例或边界（「n = 1 时退化成恒等映射」）、图或公式。末页不许只剩「谢谢」；形容词、无基准的百分比、「最近 / 现在」都不算锚点。",
@@ -13086,11 +12576,7 @@
     out.push("- 这 8 条是最常犯的；同一类写法（导航句、空收束、形容词、念符号、复述、双否定、无主语、裸缩写）一律避开。");
     return out.join("\n");
   }
-  /* 创作档（tier = author）派单骨架（PS 登记 → 设置 · 内置能力里可改）。{{…}} 是这一轮现算的段落：
-     用户改这份文本时要把占位符留着，否则那一段整块消失（fillVars 认不出的占位符原样保留）。
-     口径：先按受众定水位（可能是普通本科生，不是同行），材料只供事实、不供措辞；
-     **文件一次交、页一页结**（§15.5）：先写一页大纲（每页的主张链），再逐页写、逐页念；
-     图示可选，但每张图都要带来源与许可。 */
+  /* 创作档（tier = author）派单骨架（PS 登记 → 设置 · 内置能力里可改）。{{…}} 是这一轮现算的段落： */
   const RS_PROMPT_SCRIPT = [
     "你要把这份研究做成一支能直接讲给人听的演示：先写演示脚本（每页一节），宿主会用内核把它编成演示页与视频。脚本就是成品的唯一真源 —— 页标题、要点、公式、图示、口播旁白全从它来。",
     "",
@@ -13299,14 +12785,7 @@
       return "";
     }
   }
-  /* 盯脚本文件：两拍字节一样才算写完 → 内核 parseScript 过一遍 → 编成 deck。
-     两道关，都在编页之前：
-       ① 格式：编不出来就用同一条会话回一句让它修（把行号 / 缺哪节写清楚），
-         一轮最多自动返修 RS_SLIDES_REPAIR_MAX（2）次，第 3 次仍不合格才落失败提示；
-       ② 叙事（§15 契约 · renderer/research-slides-prose.js）：格式过关但命中叙事问题（单句超长 /
-         括号 / 旁白念符号 / 无锚点 / 无承接 / 禁用句式）→ 同样回一句，把「第几页 / 第几行 / 超了哪一条」
-         写清楚，与①共用同一个预算；预算用满仍命中 → **照样编页**（§15.8 不设拒片闸），只把剩余命中项报出来。
-     —— 与 rewrite 那条同一套自救口径。 */
+  /* 盯脚本文件：两拍字节一样才算写完 → 内核 parseScript 过一遍 → 编成 deck。 */
   function rsSlidesWatchScript(abs, rel, slug, sessionId) {
     const Ck = rsSlidesCoreMod();
     const D = rsDeck();
@@ -13403,10 +12882,7 @@
             );
             return;
           }
-          /* 格式过关 → 编页**之前**再过一遍叙事契约（§15 机判：renderer/research-slides-prose.js）。
-             命中就回同一条会话让它就地改（与格式错共用 RS_SLIDES_REPAIR_MAX 的预算）；
-             预算用满仍命中 → 照样编页出片（§15.8：这一层不设拒片闸），只把剩下的命中项报出来。
-             job.seen 在上面已经置成这一版：同一版文本不会被重复回话、也不会重复编页。 */
+          /* 格式过关 → 编页**之前**再过一遍叙事契约（§15 机判：renderer/research-slides-prose.js）。 */
           const prose = rsSlidesProseLint(s, rel);
           const hits = (prose && prose.errors) || [];
           if (hits.length) {
@@ -13500,11 +12976,7 @@
     rsIdxDecksRefresh();
     return rel;
   }
-  /* 改写派单的骨架（PS 登记 → 设置 · 内置能力里可改）。{{…}} 都是这一轮现算的段落：
-     用户改这份文本时要把占位符留着，否则那一段整块消失（fillVars 认不出的占位符原样保留）。
-     口径：用户那句话压过一切；材料 / 当前这一版 / 已有素材**只是参考，不是限制** ——
-     页数、页序、每页几条、要不要加页 / 删页 / 加图，全由模型按「讲清楚」自己定。
-     宿主只认文件格式（JSON 的键），不设内容门槛。 */
+  /* 改写派单的骨架（PS 登记 → 设置 · 内置能力里可改）。{{…}} 都是这一轮现算的段落： */
   const RS_PROMPT_REWRITE = [
     "你要把一份研究演示（PPT）改到能当面讲：像上课，不像念论文。",
     "这是一次可以反复来的改写：这一轮把用户要的那件事做完就停手，等下一轮。",
@@ -13663,10 +13135,7 @@
   function rsSlidesLegacyDeck(deck) {
     return !!(deck && deck.legacy);
   }
-  /* 模型重写（这一页 / 整份）：先确认「会消耗 Token」→ 清空交付文件 → 派会话 → 盯着它落盘。
-     memo = 用户这一轮「想怎么改」的原话（可空）：只进提示词，说明这一轮想怎么改（内容上不设限）。
-     opts.acked = 调用方已经确认过 Token（编辑器那颗小输入框，第一次派活时按钮上就写着「会消耗 Token」）——
-     这时不再叠一张宿主确认窗：编辑器的幕布 z-index（9995）高于 #mtDialog（2400），弹出来也看不见。 */
+  /* 模型重写（这一页 / 整份）：先确认「会消耗 Token」→ 清空交付文件 → 派会话 → 盯着它落盘。 */
   async function rsSlidesRewrite(scope, pageHint, memo, opts) {
     const Ck = rsSlidesCoreMod();
     if (!Ck || !RS.root) return null;
@@ -13733,10 +13202,7 @@
     rsSlidesWatch(abs, rel, scope, sid);
     return rel;
   }
-  /* 模型交回来的东西不能用（不是合法 JSON / 没有 pages / 页 id 全对不上）时的自救：
-     用同一条会话自动回一句，把「上一轮哪里不对」写清楚（格式错报行号 / 缺哪一节）；
-     一轮里最多自动返修 RS_SLIDES_REPAIR_MAX（2）次，第 3 次仍不合格才落失败提示。
-     返回 true = 已经把话递出去了（调用方就别再弹错了）；false = 没递（没会话 / 预算用满）。 */
+  /* 模型交回来的东西不能用（不是合法 JSON / 没有 pages / 页 id 全对不上）时的自救： */
   function rsSlidesRepairAsk(job, rel, why) {
     if (!job) return false;
     const used = Number(job.retries) || 0;
@@ -13779,10 +13245,7 @@
     );
     return true;
   }
-  /* 盯交付文件：会话是异步写盘的，连着两拍字节一样才算写完（与 rsMissWatch 同一口径）。
-     合成之后**不停**：同一份文件继续盯下一轮写入（多轮迭代，用户下一句「想怎么改」会再写一次它）；
-     合过的那一版（job.seen）不再重复合。等不到文件也不催、不收工、不弹窗 —— 只把状态行写成
-     「已经等了 N 分钟」，它写出来就自动合进来（想停就重开编辑器，或直接说下一句）。 */
+  /* 盯交付文件：会话是异步写盘的，连着两拍字节一样才算写完（与 rsMissWatch 同一口径）。 */
   function rsSlidesWatch(abs, rel, scope, sessionId) {
     const D = rsDeck();
     if (D.job && D.job.timer) clearInterval(D.job.timer);
@@ -13891,10 +13354,7 @@
     }, 1500);
     tick().catch(() => {});
   }
-  /* ── 模型改写前的快照 + 「撤销这次模型改写」 ────────────────────────────────
-     模型改写的落点就是 patch（手改全在里面），覆盖之前先把**当前** patch 原样存成
-     slides/<slug>.pre-agent-<时间戳>.json；只留最近 5 份，多的删旧。
-     写盘只走 window.api.fileWriteText（与 rsDeckSave 同一个入口，不开第二条写盘路径）。 */
+  /* ── 模型改写前的快照 + 「撤销这次模型改写」 */
   const RS_SLIDES_SNAP_KEEP = 5;
   function rsSlidesSnapStamp(d) {
     const x = d instanceof Date ? d : new Date();
@@ -13992,10 +13452,7 @@
     rsSlidesAgentStatus("已撤销这次模型改写（回到 " + String(list[0].split("/").pop()) + "）");
     return list[0];
   }
-  /* 模型写回来的 {pages:[…]} → 合并进 patch.overlay（只认 deck 里真有的页 id）→ 落盘 → 编辑器换页。
-     用不了（不是 JSON / 没有 pages / 页 id 全对不上）先在同一条会话里回一句、把行号与缺哪节写清楚，
-     一轮最多自动返修 2 次；第 3 次仍不合格才报错。
-     返回 true = 这一轮合进去了；false = 这一版不能用（调用方据此报「第几次自动返修」/ 收工）。 */
+  /* 模型写回来的 {pages:[…]} → 合并进 patch.overlay（只认 deck 里真有的页 id）→ 落盘 → 编辑器换页。 */
   async function rsSlidesApplyRewrite(txt, rel, scope, job) {
     const Ck = rsSlidesCoreMod();
     const D = rsDeck();
@@ -14170,10 +13627,7 @@
     slidesUndoRewrite: rsSlidesUndoRewrite,
   };
 
-  /* Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y：研究视图里的撤销与重做。
-     为什么挂在 document 捕获阶段：焦点常常不在正文源码框里（刚点过工具条 / 左栏），
-     那时 app.js 的全局 Ctrl+Z 会把**画布**的撤销跑起来 —— 在研究界面按撤销，
-     撤掉的却是背后画布上的节点。这里先吃掉，只在研究面板可见时生效。 */
+  /* Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y：研究视图里的撤销与重做。 */
   let histKeyWired = false;
   function wireHistoryKeys() {
     if (histKeyWired) return;

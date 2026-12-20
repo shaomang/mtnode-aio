@@ -1328,6 +1328,87 @@
   justify-content: space-between;
   gap: 8px;
 }
+.compute-hud-hd-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.compute-hud-min-btn {
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 5px;
+  border: 1px solid var(--bd);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  transition: color 0.14s ease, border-color 0.14s ease, background 0.14s ease;
+}
+.compute-hud-min-btn:hover {
+  color: var(--ink);
+  border-color: var(--cyan);
+  background: var(--panel2);
+}
+.statusbar .sb-cmp-cloud {
+  flex: none;
+  order: 0;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  margin-right: -6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+.statusbar .sb-cmp-cloud[hidden] {
+  display: none !important;
+}
+.statusbar .sb-cmp-cloud:hover {
+  border-color: var(--bd2);
+  background: var(--panel2);
+}
+.statusbar .sb-cmp-cloud.is-provide {
+  color: var(--orange, #ff8f2e);
+  animation: cmpCloudBreatheOrange 2.2s ease-in-out infinite;
+}
+.statusbar .sb-cmp-cloud.is-rent {
+  color: var(--blue, #4d9bff);
+  animation: cmpCloudBreatheBlue 2.2s ease-in-out infinite;
+}
+@keyframes cmpCloudBreatheOrange {
+  0%, 100% {
+    color: var(--orange, #ff8f2e);
+    filter: drop-shadow(0 0 2px color-mix(in srgb, var(--orange, #ff8f2e) 45%, transparent));
+    opacity: 0.78;
+  }
+  50% {
+    color: var(--orange2, #ffb066);
+    filter: drop-shadow(0 0 6px color-mix(in srgb, var(--orange, #ff8f2e) 85%, transparent));
+    opacity: 1;
+  }
+}
+@keyframes cmpCloudBreatheBlue {
+  0%, 100% {
+    color: var(--blue, #4d9bff);
+    filter: drop-shadow(0 0 2px color-mix(in srgb, var(--blue, #4d9bff) 45%, transparent));
+    opacity: 0.78;
+  }
+  50% {
+    color: color-mix(in srgb, var(--blue, #4d9bff) 75%, #ffffff);
+    filter: drop-shadow(0 0 6px color-mix(in srgb, var(--blue, #4d9bff) 85%, transparent));
+    opacity: 1;
+  }
+}
 .compute-hud-title {
   display: inline-flex;
   align-items: center;
@@ -2392,7 +2473,9 @@ body.ef-skin .cmp-pick-total {
 }
 @media (prefers-reduced-motion: reduce) {
   .sb-cmp-ledger-led,
-  .compute-ledger-modal {
+  .compute-ledger-modal,
+  .statusbar .sb-cmp-cloud.is-provide,
+  .statusbar .sb-cmp-cloud.is-rent {
     animation: none !important;
   }
 }

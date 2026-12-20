@@ -660,7 +660,7 @@ function scanPromptDefaults(opts) {
   const map = Object.create(null);
   const files = [];
   const collect = (dir, depth) => {
-    if (depth > 2 || files.length > 120) return;
+    if (depth > 3 || files.length > 500) return;
     let ents = [];
     try {
       ents = fs.readdirSync(dir, { withFileTypes: true });

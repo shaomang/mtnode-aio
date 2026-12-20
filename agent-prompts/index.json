@@ -66,6 +66,11 @@
       "id": "showcase",
       "title": "展示区",
       "desc": "社区展示区作品智能填充与打标签"
+    },
+    {
+      "id": "director",
+      "title": "导演台",
+      "desc": "镜台 AIGC 导演台：剧本拆解、VLM 质检与导演协作 Agent 提示词（仅测试管理员 ms2308）"
     }
   ],
   "items": [
@@ -494,6 +499,27 @@
       "group": "showcase",
       "where": "renderer/app-showcase.js · SHOWCASE_AUTOFILL_PROMPT_DEFAULT",
       "desc": "展示区发布/编辑弹窗右上角点击「AI 填充」时发送的系统提示词：要求模型结合图像与已有上下文，在无思考模式下快速输出严格 JSON（title / prompt / guideMd / tags），优先复用热门标签，且对已有字段只做补充不重复。"
+    },
+    {
+      "id": "director.script.breakdown",
+      "title": "导演台 · 剧本自动拆分镜",
+      "group": "director",
+      "where": "renderer/app-director-engine.js · directorBreakdownScriptWithAi",
+      "desc": "将剧本/小说拆解为结构化场次、镜头表与实体清单（角色/场景/道具/节奏节拍）的严格 JSON 输出指令。"
+    },
+    {
+      "id": "director.vlm.qa",
+      "title": "导演台 · VLM 镜头自动质检",
+      "group": "director",
+      "where": "renderer/app-director-engine.js · directorRunVlmQa",
+      "desc": "视觉大模型对 Take 关键帧拼图与角色定妆照做 6 维质检评分（总分、角色一致性、手部肢体、画面描述、运镜、闪烁/文字乱码）的 JSON 指令。"
+    },
+    {
+      "id": "director.agent.copilot",
+      "title": "导演台 · 协作 Agent 系统指令",
+      "group": "director",
+      "where": "renderer/app-director-engine.js · directorSendAgentMessage",
+      "desc": "导演台右侧协作 Agent 的系统提示词：结合当前项目与分镜上下文，通过结构化工具动作提出分镜 diff、生成计划、选片建议与成本护栏提醒。"
     }
   ]
 }

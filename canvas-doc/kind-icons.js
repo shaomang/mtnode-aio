@@ -235,6 +235,9 @@ SVG.image_upscale = SVG.video_upscale;
 /* DeepSeek 云端语音合成：麦克风 + 云端小云朵（与本地 Breeze 语音区分「云端」） */
 SVG.deepseek_tts =
   '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="4.2" y="1.7" width="3.4" height="7" rx="1.7" fill="none" stroke="currentColor" stroke-width="1.25"/><path d="M2 6.8v.6a4 4 0 0 0 8 0v-.6" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"/><path d="M6 10.4v1.5M4.2 11.9h3.6" fill="none" stroke="currentColor" stroke-width="1.15" stroke-linecap="round"/><path d="M10.2 12.6a2.1 2.1 0 0 1 .4-4.15 2.7 2.7 0 0 1 5.1.75 1.85 1.85 0 0 1-.5 3.4z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/></svg>';
+/* Suno 官方远程 MCP 音乐生成：音符 + 云端小云朵 */
+SVG.suno_gen =
+  '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6.2 11.2V3.8l6-1.2v6.6" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/><circle cx="4.5" cy="11.4" r="1.7" fill="none" stroke="currentColor" stroke-width="1.25"/><circle cx="10.5" cy="9.4" r="1.7" fill="none" stroke="currentColor" stroke-width="1.25"/></svg>';
 /* DeepSeek 云端语音识别：声波 + 云端小云朵 */
 SVG.deepseek_asr =
   '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1.6 8h1.3M4.2 5.6v4.8M6.8 3.4v9.2M9.4 6.2v3.6" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><path d="M10.2 12.6a2.1 2.1 0 0 1 .4-4.15 2.7 2.7 0 0 1 5.1.75 1.85 1.85 0 0 1-.5 3.4z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/></svg>';

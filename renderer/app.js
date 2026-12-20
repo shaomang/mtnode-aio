@@ -62,20 +62,14 @@ const S = {
   /* 被删画布【对象】的墓碑：同名画布之后被合法重建（default 最常见）时只解
      id 黑名单，旧对象引用依然写不进新画布，防 agent 拿残留引用串写。 */
   _deadWfObjs: typeof WeakSet === "function" ? new WeakSet() : null,
-  /* MCP 第三方连接的「首次连接授权」开关：由 renderer/mcp-bridge.js 在每一帧调用前后
-     同步开关（跑完 finally 复原原值），绝不常驻、不影响用户自己的会话。这里给一个显式
-     初值 —— 与 undefined 同为假，只是让这个状态在 S 上看得见（canvasOpNeedsConfirm /
-     ensureAgentTool 读的正是它：为真时不再逐笔弹画布确认框）。 */
+  /* MCP 第三方连接的「首次连接授权」开关：由 renderer/mcp-bridge.js 在每一帧调用前后 */
   _mcpAuthorized: false,
   /* 后台对非当前画布做 canvas 编辑时为 false，禁止 renderCanvas 闪到别的画布 */
   _canvasEditVisible: true,
   /* 编辑事务（canvases.editTxn = on）：runKey → { wf, visible }，攒着的「该重绘 / 该落盘」。
      见 app-nodes.js 的 canvasEditTxnQueue / commitCanvasEditTxn；关掉开关时恒为空。 */
   _editTxnPending: null,
-  /* 前台画布唯一真源：用户当前看到的那个画布对象。只由用户可见的切换
-     （ensureWorkflow / loadWorkflow / newWorkflowDialog / createWorkflowNamed /
-     adoptImportedWorkflow / 删除后重建默认画布）经 setForegroundWf 赋值；
-     runAgainstWf 等后台编辑只临时换 S.wf，绝不改这里。 */
+  /* 前台画布唯一真源：用户当前看到的那个画布对象。只由用户可见的切换 */
   _fgWf: null,
   /* 后台换画布编辑的在飞行计数（runAgainstWf 进出 ±1，异常也减）。
      >0 期间 S.wf 可能正指向别的画布，「保存当前画布」只准写 currentVisibleWf()。 */
@@ -118,11 +112,7 @@ const S = {
   assistScope: "current",
   assistW: 320, /* 右侧助手栏宽度：最小 320，最大半屏 */
   agentSideW: 280, /* 会话左栏宽度：默认即最小 280，可拖拽加宽（最大半屏） */
-  /* 应用开发界面三栏栏宽（renderer/app-apps.js 的 clampAppsColsW + app-apps-dev.js 的把手）：
-     会话的左 / 中 / 右三栏，把手绝对定位在栏边缘、松手落盘，双击把手复位默认。
-     三栏每栏最小 240px、一律最大半屏；中栏 = 1fr 自动吃剩余，
-     如下只存「左栏」与「右栏」两档（中栏是推算值，不落盘）。
-     整页左导航（.apps-hub-side）是固定 176px，不在这里、也不可拖。 */
+  /* 应用开发界面三栏栏宽（renderer/app-apps.js 的 clampAppsColsW + app-apps-dev.js 的把手）： */
   appsDevSideW: 240,
   appsDevConvW: 0,
   /* 会话「计划」清单的最小高度：默认即最小（app-plan.js PLAN_LIST_MIN_H），
@@ -162,11 +152,7 @@ const S = {
    内部子节点归属（parentSuperId）随节点一起保存，粘贴时重建。 */
 let nodeClipboard = null;
 
-/* ── 应用插件目录缓存：菜单项可见性 / 节点未安装警示条 ──
-   刷新 S.plugins = appPluginsCatalog().plugins 快照。启动时（app-boot）与
-   插件对话框增删后（app-plugins）调用；appPluginInstalled(id) 判断某插件是否已安装。
-   remotion：主进程目录对宿主型插件 installed 恒为 true（占位），这里用
-   remotionStatus IPC 异步修正为真实状态（未安装 → 菜单隐藏 + 节点警示条）。 */
+/* ── 应用插件目录缓存：菜单项可见性 / 节点未安装警示条 */
 async function refreshAppPluginsCache() {
   const before = appPluginsInstalledSig();
   try {
@@ -234,13 +220,7 @@ function appPluginInstalled(id) {
 function appPluginMissing(id) {
   return S.pluginsReady === true && !appPluginInstalled(id);
 }
-/* ── 显存门槛（本轮需求：显存不够的本地后端插件直接隐藏）──
-   名单与门槛的唯一真源在主进程 plugins/vram-gate.js：yue2-local 16G · minimax-h3 16G。
-   两路判据（都要看，因为被隐藏的插件**根本不在目录里**）：
-     · ① 目录条目上的 vram.hide（已装 / 显存够的条目恒为 false）；
-     · ② S.pluginsVramHidden（appPluginsVramState 的 hidden 名单 —— 被滤掉的那几个只在这里）。
-   画布入口的可见性与插件列表同源：列表框里看不到，这里也就不列出对应节点（用户共识）；
-   「显示不支持的插件」开关只管插件列表，不影响画布（开关状态在 renderer/app-plugins.js）。 */
+/* ── 显存门槛（本轮需求：显存不够的本地后端插件直接隐藏） */
 function appPluginHiddenByVram(id) {
   const pid = String(id || "");
   if (!pid) return false;
@@ -315,11 +295,7 @@ function nodeKindHiddenByVram(kind) {
 }
 
 const HEAD = 28;
-/* 「参数」端子的端子号（哨兵值，**不是** 0..inputCount-1 里的顺序端口）：
-   参数端子固定排在输入端最末位，而 proc_text / proc_image 这类动态端子节点的
-   顺序端口会随连线增减 —— 若让它参与顺序编号，参数线会跟着别的线一起漂号。
-   用一个远大于任何真实端子数的常量当身份：既有连线一个都不动，老画布零迁移。
-   判定 / 合并 / 套用在 renderer/app-node-params.js（NParam 的唯一真源）。 */
+/* 「参数」端子的端子号（哨兵值，**不是** 0..inputCount-1 里的顺序端口）： */
 const PARAM_IN_INDEX = 9001;
 function isParamWire(w) {
   return !!w && !w.rel && Number(w.toIndex) === PARAM_IN_INDEX;
@@ -339,11 +315,7 @@ const GROUP_OUT_INDEX = 9003;
 function isGroupOutPort(node, idx) {
   return !!node && node.kind === "super" && Number(idx) === GROUP_OUT_INDEX;
 }
-/* 组线：来源不是节点而是画布里的一个组（wf.groups）。w.from 写成 "grp:<组id>"，
-   让一切按 nodeById 遍历的链路自然跳过它；真源另存在 w.grp 上。
-   节点层那颗组输出端子（GROUP_OUT_INDEX）是组线的第二种来源：w.from 就是层自己的
-   id（它确实是节点），另在 w.sup 上记一份来源层，isGroupWire 一并认 —— 这样它
-   同样不参与数据流（取值 / 补跑 / 端口占用一条都不沾）。 */
+/* 组线：来源不是节点而是画布里的一个组（wf.groups）。w.from 写成 "grp:<组id>"， */
 const GROUP_WIRE_PREFIX = "grp:";
 function isGroupWire(w) {
   return (
@@ -408,12 +380,7 @@ function procMinNodeW(outW) {
     PROC_BORDER
   );
 }
-/* 这颗节点的输出是不是**右侧并排栏**（.n-out 与主列同行、按 outW 定宽）。
-   智能任务节点（agent_task）本轮起不是：它的输出是输入框下方的可折叠区
-   （整幅宽、挂在左侧列里，见 app-canvas.js agentTaskOutFoldEl），那块面板
-   与主列**不同行**，所以它再也不能按「主列 + 面板」去算宽度下限 —— 那正是
-   「选中态输出区被挤成窄栏」的另一半根因（节点被撑到 546px 起，主列却没得到宽度）。
-   其余节点（proc_text / proc_image）照旧并排，口径不变。 */
+/* 这颗节点的输出是不是**右侧并排栏**（.n-out 与主列同行、按 outW 定宽）。 */
 function hasSideOutPanel(n) {
   return !!(n && n.kind !== "agent_task");
 }
@@ -482,6 +449,7 @@ const KIND_CLS = {
   /* DeepSeek 云端语音（官方 API）：合成与识别同属语音族配色，一眼能看出是「声音」节点 */
   deepseek_tts: "tts",
   deepseek_asr: "tts",
+  suno_gen: "music",
   video_gen: "video",
   /* InfiniteTalk 数字人：产物是 mp4，复用视频族配色 */
   infinitetalk_gen: "video",
@@ -501,10 +469,7 @@ const KIND_CLS = {
   db_replica: "db",
 };
 
-/* 节点标题栏拖动手柄图标（SVG，stroke=currentColor）：**真源在 canvas-doc/kind-icons.js**
-   （window.MTKindIcons.SVG，index.html 在本文件之前引入）—— take 单文件回放页与画布读侧内核
-   画的是同一批图标，两处引用同一份，不复制第二份。插件（app-nodeplugins.js）与内置应用
-   （app-appnode.js）仍按原口径往这个对象里加键，所以这里拿的是**同一个对象引用**。 */
+/* 节点标题栏拖动手柄图标（SVG，stroke=currentColor）：**真源在 canvas-doc/kind-icons.js** */
 const KIND_ICON_SVG = (typeof MTKindIcons !== 'undefined' && MTKindIcons && MTKindIcons.SVG) || {};
 
 function nodeKindIconKey(node) {
@@ -556,10 +521,7 @@ function fillNodeKindIcon(el, node) {
   el.innerHTML = svg;
   el.dataset.kindIcon = key;
 }
-/* gpt-image-2-vip 支持的尺寸（含 auto）· 默认档。
-   真源已移到 canvas-doc/canvas-doc-core.js（浏览器全局 MTCanvasDoc，主进程 require 同一份文件），
-   这里只取一次引用：画布选档、节点默认值、Agent 快照读到的都还是同一个数组。
-   加载顺序由 index.html 保证（它排在 app.js 之前）。 */
+/* gpt-image-2-vip 支持的尺寸（含 auto）· 默认档。 */
 const IMAGE_SIZES = MTCanvasDoc.IMAGE_SIZES;
 const DEFAULT_IMAGE_SIZE = MTCanvasDoc.DEFAULT_IMAGE_SIZE;
 /* Remotion 视频输出分辨率预设（宽x高，px）——app-canvas.js / app-nodes.js 共用 */
@@ -571,11 +533,7 @@ const REMOTION_SIZES = [
   "1024x1024",
   "1080x1080",
 ];
-/* 像素尺寸 → 带比例的选项标签："2048x1536" → "[4:3] 2048x1536"，
-   "832×480"（全角乘号也认）同样适用；auto / 非法值原样返回。
-   约分后的比例太碎（如 1360x2048 = 85:128，用户读不出画幅）时，
-   退一步取最接近的常见画幅（差得离谱才退回一位小数的宽高比）。
-   用途：下拉选项要让用户一眼看出画幅，避免挑错尺寸。 */
+/* 像素尺寸 → 带比例的选项标签："2048x1536" → "[4:3] 2048x1536"， */
 const SIZE_ASPECT_PRESETS = [
   [1, 1], [5, 4], [4, 3], [3, 2], [16, 9], [21, 9], [2, 1],
   [3, 4], [4, 5], [2, 3], [9, 16], [9, 21], [1, 2],
@@ -609,14 +567,7 @@ function sizeAspectLabel(size) {
   return a ? "[" + a + "] " + s : s;
 }
 
-/* Agent 预设（对应 dsh/gateway/gateway.mjs 的 PRESETS）——渲染层唯一真源：
-   会话模型菜单、右侧助手栏「预设」下拉（syncAssistPresetOptions）、智能节点面板「预设」、
-   设置「Agent 预设」下拉、开发节点模型弹层与 agentPresetLabel() 都遍历此表，
-   任何一处自抄一份都会漏档（选不到 / 丢档）。
-   labelKey：菜单与当前档回显用的短名；settingsLabelKey：设置里带括号说明的长名；
-   hint：悬停说明（tooltip）。文本存 i18n key，取用时再 I18n.t（切语言即生效）。
-   node / pure / bongochat 由宿主内部指定，刻意不上 UI 列表；新增可见档位只改这里。
-   **表序 = 菜单与设置下拉的显示序**：默认档排第一（一眼看到的就是出厂那一档）。 */
+/* Agent 预设（对应 dsh/gateway/gateway.mjs 的 PRESETS）——渲染层唯一真源： */
 const AGENT_PRESETS = [
   {
     id: "minimal",
@@ -657,23 +608,7 @@ const AGENT_PRESET_DEFAULT = "minimal";
    仍是 sketch。网关侧也有一份同样的归一（gateway.mjs 的 LEGACY_PRESET_IDS），
    两侧都要认，否则旧值会在界面上静默显示成「标准模式」。 */
 const AGENT_PRESET_LEGACY_IDS = { sketch: "lean" };
-/* Agent 会话 / 助手 / 智能节点的思考强度档（对应 dsh/gateway/reasoning-effort.mjs 的
-   EFFORT_ORDER）——渲染层唯一真源：
-   - AGENT_EFFORT_ORDER：可选用档词汇 low/medium/high/xhigh/max（与网关口白逐值一致，
-     含未露出 UI 的 medium），也是「开发节点」的落盘白名单（`devEffortKnown` 只认这五个：
-     agent 链上不能让功能块把思考关掉，proc_text 非智能节点另有自己的 off/低/中/高 循环）。
-   - AGENT_EFFORT_UI_ORDER：会话 / 助手（含「构建工作流」Agent 设定、工具 · 函数节点
-     「AI 调用」、专家团档位）的露出档，表序 = 菜单序 = 由弱到强：无 / 轻 / 标准 / 强 / 最强。
-     「无」= off = 关闭思考（网关 reasoning-effort.mjs 的 off 档，deepseek-official 路由
-     能力表含 off，直达 llm-deepseek 的 thinking.type=disabled）；归一化不迁移不重置
-     已存会话的档位（值在露出集或词汇表内一律原样保留）。medium 不在露出集：默认
-     deepseek-official 路由把 medium 按同侧最近低档夹到 low（见 dsh/DESIGN.md「思考强度
-     契约」），露出来会在默认路由静默降档；若能力查证确认有真实可消费 medium 的路由 / 模型，
-     把 "medium" 插进 AGENT_EFFORT_UI_ORDER 即可——词汇表与白名单归一已含 medium。
-   - AGENT_EFFORT_DEV_ORDER：开发节点（功能块）「Agent 设定」弹层的思考强度格 ——
-     不含「无」（`devEffort` 白名单 = AGENT_EFFORT_ORDER，选得到的档才落得下盘）。
-   - AGENT_EFFORT_LABELS：档位短名（zh 文本同时是 i18n key，取用时 I18n.t 即切语言；
-     未露出 UI 的 medium 也有短名）。 */
+/* Agent 会话 / 助手 / 智能节点的思考强度档（对应 dsh/gateway/reasoning-effort.mjs 的 */
 const AGENT_EFFORT_ORDER = ["low", "medium", "high", "xhigh", "max"];
 const AGENT_EFFORT_UI_ORDER = ["off", "low", "high", "xhigh", "max"];
 const AGENT_EFFORT_DEV_ORDER = ["low", "high", "xhigh", "max"];
@@ -699,11 +634,7 @@ function agentPresetById(id) {
     AGENT_PRESETS[0]
   );
 }
-/* ── 思考强度归一与显示名 ─────────────────────────────────────────────
-   会话 / 助手 / 智能节点共用。选哪档就按哪档下发：网关已取消按预设压档
-   （历史上「思维精简」会把「标准」自动降到 low），预设只管思考的表达形式，
-   思考预算由用户设置说了算。路由能力不足时网关把请求夹到同侧最近低档并回传
-   effort 事件（回显 = 下发契约），渲染层不再拍平（medium/xhigh 原样放行）。 */
+/* ── 思考强度归一与显示名 */
 /* 白名单归一：可选用档原样返回；off / none / 无 → off（会话 / 助手的「无」= 关闭思考，
    与网关口白同判）；空串与未知值 → high 默认。 */
 function normalizeAgentEffort(v) {
@@ -727,18 +658,12 @@ function isQaKindNode(n) {
 /* 端口 / 控制流判定要在「只加载了部分 app.js 的测试沙箱」里也安全：不是每个调用点
    都能假定同文件顶部的函数已求值（冒烟会整块 eval NODE_DEFAULTS / 单个函数）。 */
 const NODE_DEFAULTS = {
-  /* 泛用「文件节点」：画布右键唯一的输入节点入口。本体没有任何内容，body 只有一个
-     「上传文件」按钮 —— 选定本机文件后按类型就地转成文本 / 图像 / 音频 / 视频输入节点
-     （见 app.js 的 convertAnyNodeTo）；没有端子（inputCount / outputCount 都回 0），
-     所以它连不了线，也不会被当成数据源。未上传前可在节点右键「转换为」手动指定类型。 */
+  /* 泛用「文件节点」：画布右键唯一的输入节点入口。本体没有任何内容，body 只有一个 */
   input_any: {
     w: 240,
     h: 130,
     title: "文件",
-    /* 解析不出来的文件（压缩包 / Office / 可执行程序 / 无扩展名的二进制…）不硬读成文本：
-       只把这条本机绝对路径记在这里（见 uploadIntoAnyNode / setInputAnyFilePath）。
-       有它时本节点对外就是一个「路径来源」—— 下游接线 / @引用 拿到的就是这段路径，
-       可据此触发工具（见 isTextSource / valueForInput / allTextItems 的 input_any 分支）。 */
+    /* 解析不出来的文件（压缩包 / Office / 可执行程序 / 无扩展名的二进制…）不硬读成文本： */
     anyFile: "",
   },
   input_text: {
@@ -775,16 +700,7 @@ const NODE_DEFAULTS = {
     mediaAsset: "",
     sourceName: "",
   },
-  /* 表单输入节点（kind input_form）：本体是一份设计好结构的 JSON，供人填写 / 拖入素材。
-     fields = 字段定义（类型 / 必填 / 选项 / 默认值 / 计算 / 显示规则），values = 值；
-     图像 / 视频 / 音频 / 文件字段的值是 { path, name, desc, tags[], marks[] } ——
-     desc 可点「识图补充」自动填，marks 是注释（图像矩形框 0~1 归一化 / 视频时间点与起止段）。
-     对外 1 个输出端子 = 整份 JSON 文本；@引用 给紧凑摘要 + 落盘 .json 的绝对路径
-     （见 renderer/app-input-form.js 的 summary / refText）。
-     另有固定 1 个输入端子（标题「引用」）：连进来的上游内容被复制一份进本表单后，
-     那条线立刻断开（一次性引用，见 inputCount 与 IF.absorbWire）；落线时上游还没有值
-     就先留着线，等它有值了自动复制（IF.maybeAbsorbPending / ensurePendingWatch）。
-     不登记 ⚙ 设置窗。 */
+  /* 表单输入节点（kind input_form）：本体是一份设计好结构的 JSON，供人填写 / 拖入素材。 */
   input_form: {
     w: 300,
     h: 240,
@@ -792,10 +708,7 @@ const NODE_DEFAULTS = {
     formName: "表单",
     fields: [],
     values: {},
-    /* refs：从输入端子连入后被吸收的外部引用（结构 { fromTitle, kind, text, path, at }）——
-       吸收即复制一份进本表单，并断开那条线（上游后续变化不再影响本表单）。
-       与 values / fields 一样是 @引用 可见的内容（见 renderer/app-input-form.js 的
-       payload / summary）。 */
+    /* refs：从输入端子连入后被吸收的外部引用（结构 { fromTitle, kind, text, path, at }）—— */
     refs: [],
     /* uiCollapsed：板身上被折起来的字段 id 列表（纯展示状态，随节点落盘一起保存） */
     uiCollapsed: [],
@@ -812,12 +725,7 @@ const NODE_DEFAULTS = {
     columns: [{ id: "c1", name: "内容", kind: "text" }],
     items: [],
   },
-  /* 素材节点（素材库 · 纯内容类节点）：把一堆文本 / 图像 / 音频 / 视频打包成一个可复用
-     的内容源。节点本体只是「绑定」——assetId + 相对素材库根目录的 assetRel（不存绝对路径，
-     换盘后按 id→相对路径重定位），内容实体永远在素材夹里，删画布也不丢。
-     items = 内容条目快照 [{id,title,type}]：端子唯一真源 —— 一个条目 = 一个输入端子 +
-     一个输出端子（第 i 入 ↔ 第 i 出，端子标题即条目标题），无控制端子、不参与控制流。
-     端子数随条目增删 / 重排而变（app-canvas.js buildAssetBody 渲染、app-assets.js 读写库）。 */
+  /* 素材节点（素材库 · 纯内容类节点）：把一堆文本 / 图像 / 音频 / 视频打包成一个可复用 */
   asset: {
     w: 300,
     h: 250,
@@ -887,11 +795,7 @@ const NODE_DEFAULTS = {
     bgRmSoft: 32,
     bgRmAlign: true,
     bgRmPairs: [],
-    /* 与首参考图保持一致长宽比（画幅锁定）：先把首参考图补边到目标画幅再生图，
-       出图后按同一矩形裁回 —— 输出长宽比 = 首参考图长宽比。
-       mode auto=自动挑最贴近参考图的档位 / size=跟随节点「尺寸」所选长宽比；
-       padFill=补边怎么填（edge 边缘延展 / mirror 镜像 / white / black / custom）；
-       exact=出图后再缩放回参考图的原始像素尺寸（默认关，保留生图分辨率） */
+    /* 与首参考图保持一致长宽比（画幅锁定）：先把首参考图补边到目标画幅再生图， */
     ratioLockOn: false,
     ratioLockMode: "auto",
     ratioPadFill: "edge",
@@ -1003,13 +907,7 @@ const NODE_DEFAULTS = {
     savedAt: 0,
     boundFromId: "",
   },
-  /* PDF 生成（保存族变体）：接文本输入，把内容排版成 .pdf 落盘。
-     排版本体在主进程 pdf-write.js（隐藏窗口 + printToPDF），公式走 renderer/math-render.js
-     同一份渲染器（KaTeX 离线内置，缺 KaTeX 时回退子集）→ PDF 里的公式与画布预览长得一样。
-     字段 pdfPageSize / pdfLandscape / pdfMargin / pdfFontScale / pdfPageNumbers / pdfTitle
-     就是「版面」设定（真源在 app-canvas.js 的 save_pdf 设置表单，取值口径见 pdf-write.js）。
-     auto:false —— 只有「点 ▶ 才生成」一种口径：接线 / 上游更新都不自动落盘
-     （autoSaveSaves 里对 save_pdf 直接跳过，见 app-nodes.js）。 */
+  /* PDF 生成（保存族变体）：接文本输入，把内容排版成 .pdf 落盘。 */
   save_pdf: {
     w: 320,
     h: 250,
@@ -1052,21 +950,14 @@ const NODE_DEFAULTS = {
        路由，由模型自动推断，未选模型时无意义）；子块未选择时继承上层 */
     devModel: "",
     devProvider: "",
-    /* 开发节点 Agent 预设与思考强度（与会话语义同一张表 AGENT_PRESETS）：
-       devPreset = 预设档 id（minimal/standard/lean/code/cordis），devEffort = 思考
-       强度（只认 high / max，预设不再压档——思考预算只由这一项决定）。空串 = 跟随
-       默认（默认档 = AGENT_PRESET_DEFAULT）；子块未选择时与 devModel 一样就近向上继承。 */
+    /* 开发节点 Agent 预设与思考强度（与会话语义同一张表 AGENT_PRESETS）： */
     devPreset: "",
     devEffort: "",
     /* 开发节点「核心文件列表」：本块最关键的源码文件路径（相对本块项目根，
        分隔符统一 '/'；也容忍绝对路径），最多 DEV_CORE_FILES_MAX 个。
        最外层开发节点（项目节点）不列举。口径见 app-devnode.js 同名小节。 */
     devFiles: [],
-    /* 「AI 调用」设定（工具节点 / 开发节点共用同一组字段；函数节点见 function 段）：
-       aiModel 空 = 未选择、跟随默认；aiProvider 为智能路由 id（由模型自动推断）；
-       aiPreset = 预设档 id（AGENT_PRESETS）；aiEffort = 思考强度档位词汇表内值。
-       工具节点上选中后＝其内部子图 AI 节点的默认；内部节点自己选过则以内部为准
-       （按 nodeParentSuperId 就近向上找最近的工具节点）。口径见 app-aicall.js。 */
+    /* 「AI 调用」设定（工具节点 / 开发节点共用同一组字段；函数节点见 function 段）： */
     aiModel: "",
     aiProvider: "",
     aiPreset: "",
@@ -1147,12 +1038,7 @@ const NODE_DEFAULTS = {
     running: false,
     judgeResult: "",
   },
-  /* 质检节点（qa_text / qa_image / qa_video / qa_audio / qa_file）：
-     被检内容 + 质检要求 → 按 JSON 评分标准跑 Agent → 0–100 总分 → 通过 / 未过门禁。
-     判据全在模板里（qaTemplate 指向 qa-templates/*.json；qaTemplateJson 是节点本地的 JSON 覆盖，
-     body 里直接改的就是它），执行参数只剩视频抽帧数（参考样例不设上限）。
-     门禁与 Agent 循环在 renderer/app-qa.js，媒体活（ffprobe / 抽帧 / 落报告 / 列模板）在主进程。
-     五类共用一套字段（逐条写出来而不是调工厂：NODE_DEFAULTS 会被单测整块 eval，必须自足）。 */
+  /* 质检节点（qa_text / qa_image / qa_video / qa_audio / qa_file）： */
   qa_text: {
     w: 330, h: 210, title: "文本质检", providerId: "", model: "",
     qaTemplate: "builtin/text-general", qaTemplateJson: "", qaFrames: 7,
@@ -1245,11 +1131,7 @@ const NODE_DEFAULTS = {
     ranAt: 0,
     running: false,
   },
-  /* 应用节点（kind appnode）：一颗节点钉一个应用。**纯启动器** —— 无端子、不参与运行，
-     点卡片 body 就**弹出独立窗口**跑这个应用（apps:openWindow + preload-app.js）。
-     appId = 绑定的应用（选一次即固定，仅「应用不可用」时可重新绑定）；appTitle / appEntry /
-     appDir 只作显示与加载；appDataDir / appDataFile 是它的数据落点
-     （<画布工作目录>/apps-data/<appId>/data.json）。界面与桥见 renderer/app-appnode.js。 */
+  /* 应用节点（kind appnode）：一颗节点钉一个应用。**纯启动器** —— 无端子、不参与运行， */
   appnode: {
     w: 340,
     h: 190,
@@ -1322,6 +1204,36 @@ const NODE_DEFAULTS = {
     ranAt: 0,
     running: false,
   },
+  /* Suno 官方远程 MCP 音乐生成（固定 Advanced / Custom 模式 · 先试听再采纳 + 代理）：
+     输入 端口0=歌词 · 端口1=风格 · 端口2=排除风格 · 端口3=曲名 · 端口4=控制输入；
+     输出 端口0=音频 · 端口1=控制输出。 */
+  suno_gen: {
+    w: 390,
+    h: 420,
+    title: "Suno 音乐生成",
+    providerId: "",
+    model: "suno-auto",
+    prompt: "",
+    sunoMode: "custom",
+    sunoInstrumental: false,
+    sunoPreviewFirst: true,
+    sunoFormat: "mp3",
+    sunoModel: "",
+    sunoStyle: "",
+    sunoNegativeTags: "",
+    sunoVocalGender: "",
+    sunoWeirdness: 50,
+    sunoStyleWeight: 50,
+    sunoTitle: "",
+    sunoCandidates: [],
+    sunoSelectedId: "",
+    sunoStatus: "",
+    audioAsset: "",
+    output: null,
+    error: null,
+    ranAt: 0,
+    running: false,
+  },
   /* DeepSeek 云端语音合成（官方 API · POST /v1/tools/tts）：
      输入 端口0=文本 · 端口1=控制输入；输出 端口0=音频 · 端口1=控制输出。
      没有「换一家」的入口：服务商恒为官方 DeepSeek（见 renderer/app-ds-speech.js）。 */
@@ -1378,10 +1290,7 @@ const NODE_DEFAULTS = {
     ranAt: 0,
     running: false,
   },
-  /* MT 音频频谱分析（audio_spectrum · 本机音频分析后端）：
-     输入 端口0=音频（**单个端子**，音频或视频，视频只取音轨）；输出 端口0=分析结果 ·
-     端口1=频谱图 · 端口2=控制输出。参数（分析档位 / 事件上限 / 可视化 /
-     缓存）在 ⚙ 设置里，执行体与板身见 renderer/app-audioanalysis.js。 */
+  /* MT 音频频谱分析（audio_spectrum · 本机音频分析后端）： */
   audio_spectrum: {
     w: 380,
     /* 板身只剩波形 + 频谱 + 一枚报告入口（摘要 / 提示 / 状态行已移除），520 → 380 */
@@ -1608,10 +1517,7 @@ const NODE_DEFAULTS = {
     attempts: 1,
     imageupscaleStatus: "",
   },
-  /* Breeze 语音生成（Breeze TTS 2 本机后端 · 文本转语音 · 音色克隆 / 设计 / 导演）：
-     端子 —— 输入 端口0=待合成文本 · 端口1=参考音频 · 端口2=参考文稿 · 端口3=指令 instruction
-     · 端口4=控制输入；输出 端口0=音频内容 · 端口1=控制输出。尺寸参照 video_gen。
-     参考源优先级：端子优先，端子空了才用节点设置里选的音色（后端音色库 voices/<id>）。 */
+  /* Breeze 语音生成（Breeze TTS 2 本机后端 · 文本转语音 · 音色克隆 / 设计 / 导演）： */
   breeze_gen: {
     /* 420 起：body 第一行要并排放「角色 + 组名」两枚带标签的下拉（head 只留 👤） */
     w: 420,
@@ -1640,10 +1546,7 @@ const NODE_DEFAULTS = {
     ranAt: 0,
     running: false,
   },
-  /* InfiniteTalk 数字人（Wan2.1 I2V 14B · 独立 ComfyUI 后端）：
-     端子 —— 输入 端口0=人物图（图像）· 端口1=语音（音频）· 端口2=源视频（V2V，可空）
-     · 端口3=提示词（文本，可空）· 端口4=控制输入；输出 端口0=视频 mp4 · 端口1=控制输出。
-     长音频由宿主按 81 帧分块续写（下一块接上一块末帧与末 9 帧），产物保留可断点续跑。 */
+  /* InfiniteTalk 数字人（Wan2.1 I2V 14B · 独立 ComfyUI 后端）： */
   infinitetalk_gen: {
     w: 400,
     h: 380,
@@ -1662,10 +1565,7 @@ const NODE_DEFAULTS = {
     ranAt: 0,
     running: false,
   },
-  /* SoulX-FlashHead Lite 实时数字人（1.3B 流式 · 自带 Python 服务）：
-     端子 —— 输入 端口0=人物图（图像）· 端口1=语音（音频）· 端口2=控制输入；
-     输出 端口0=视频 mp4（已封原音轨）· 端口1=控制输出。
-     输出固定 512×512 @25fps；模型自己按 33 帧窗口无限长流式续写，宿主不切块。 */
+  /* SoulX-FlashHead Lite 实时数字人（1.3B 流式 · 自带 Python 服务）： */
   soulxflashhead_gen: {
     w: 400,
     h: 340,
@@ -1752,12 +1652,8 @@ const NODE_DEFAULTS = {
     ranAt: 0,
     running: false,
   },
-  /* 视频超分（独立后处理节点）：源视频 → 逐帧分块流式 Real-ESRGAN 超分（x2 / x4）→ 缩放到输出长边。
-     与 H3 生成解耦：生成只出原生片，超分按需单独运行（IPC h3:postProcess · kind=upscale）。
-     后端默认走流式档（h3-pack/post/stream_upscale.py：PyAV 逐帧 decode → 按 tile 分块过模型 →
-     立刻编码写盘），常驻内存只与一个分块有关、与视频时长无关，所以 16G 内存也能跑 15 秒级视频；
-     旧 ComfyUI 图链只作兜底（脚本 / venv 缺失或流式非 OOM 失败时自动回退）。
-     媒体类型 video（SAVE_EXT → .mp4）；端子 0=控制输入 · 1=源视频 · 2+=可选素材。 */
+  /* 视频超分（独立后处理节点）：源视频 → 逐帧分块流式 Real-ESRGAN 超分（x2 / x4）→ 缩放到输出长边。 */
+  /* 16G 内存也能跑 15 秒级视频；常驻内存只与相邻两帧有关、与视频时长无关 */
   video_upscale: {
     w: 400,
     h: 320,
@@ -1778,12 +1674,7 @@ const NODE_DEFAULTS = {
     ranAt: 0,
     running: false,
   },
-  /* 视频补帧（独立后处理节点）：源视频 → 逐帧流式 RIFE 补帧 → fps 按倍数重算。
-     与 H3 生成解耦：IPC h3:postProcess · kind=interp。
-     后端默认走流式档（h3-pack/post/stream_interp.py：PyAV 顺序 decode → 相邻两帧过 RIFE 插出中间帧 →
-     立刻编码写盘），常驻内存只与相邻两帧有关、与视频时长无关，所以 16G 内存也能跑 15 秒级视频；
-     旧 ComfyUI 图链只作兜底（脚本 / venv / 权重缺失或流式非 OOM 失败时自动回退）。
-     媒体类型 video（SAVE_EXT → .mp4）；端子 0=控制输入 · 1=源视频 · 2+=可选素材。 */
+  /* 视频补帧（独立后处理节点）：源视频 → 逐帧流式 RIFE 补帧 → fps 按倍数重算。 */
   video_interp: {
     w: 400,
     h: 300,
@@ -1804,21 +1695,14 @@ const NODE_DEFAULTS = {
     ranAt: 0,
     running: false,
   },
-  /* Remotion 视频（应用插件 remotion · React 动效合成 → 本地渲染 mp4）：
-     描述写在节点里（text）→ LLM 生成 Composition.tsx → 主进程 remotion/main-remotion.js 渲染。
-     输入端子无差别（0、1、2… 连一条长一条，数据线与控制线共用，见 inputCount / remotionPortIsControl）；
-     remotionPortsV2 = 已经是新端子口径，读档迁移（migrateWf）不再动它。 */
+  /* Remotion 视频（应用插件 remotion · React 动效合成 → 本地渲染 mp4）： */
   remotion: {
     w: 400,
     h: 460,
     title: "Remotion 视频",
     text: "", /* 构建提示词 / 描述（有源码时只是需求记录，运行不再读模型） */
     remotionPortsV2: 1,
-    /* ── 固化后的合成工程（构建期由 agent 产出，运行时纯脚本渲染）──────────
-       remotionFiles   { "Composition.tsx": "...", "components/X.tsx": "..." }（相对 src/）
-       remotionInputs  从源码导出的端子契约 [{ key, kind, label, list, required, ... }]
-       remotionBuiltAt 固化时间（0 = 未固化）
-       构建 Agent 三项：空 = 跟随全局默认（与开发节点 devModel/devPreset/devEffort 同口径） */
+    /* ── 固化后的合成工程（构建期由 agent 产出，运行时纯脚本渲染） */
     remotionFiles: null,
     remotionInputs: [],
     remotionBuiltAt: 0,
@@ -1896,12 +1780,7 @@ const NODE_DEFAULTS = {
     ranAt: 0,
     running: false,
   },
-  /* 函数节点：纯 JS 计算（渲染层宽松执行 · 契约见 js-exec.js 与 docs/tool-function-nodes.md）。
-     inputs/outputs = 参数端子列表 [{name, kind}]（kind: text|image|video|audio，缺省 text）；
-     jscode = 函数体：入参对象 input = { 参数名: 值, params: {...} }，return 即输出。
-     paramsJson = 「参数」端子（9001）没接线时用的默认参数 JSON（文本，一行一份对象）；
-     运行时注入 input.params（9001 深合并覆盖），不改节点字段。
-     端子：输入 0 = 控制入（固定）+ 各输入参数；输出 0..n-1 = 各输出参数 + 末位控制出。 */
+  /* 函数节点：纯 JS 计算（渲染层宽松执行 · 契约见 js-exec.js 与 docs/tool-function-nodes.md）。 */
   function: {
     w: 380,
     h: 240,
@@ -1929,13 +1808,7 @@ const NODE_DEFAULTS = {
     ranAt: 0,
     running: false,
   },
-  /* 工具节点：创建 kind 写 "tool"，落盘形态＝节点层变体（kind:"super" + tool:true，
-     见 NODE_FORM_OF_KIND）——由此直接继承节点层的全部子画布能力（展开壳 / 进入 /
-     拖入收纳 / 内外桥接），不再维护第二套形态。真正的默认值在 NODE_DEFAULTS 之后由
-     超级默认值与本段字段合成。
-     toolConfig = { name, description, inputs:[{name,kind}], outputs:[{name,kind}] }；
-     端子（参数优先 · 与画布连线无关）：输入 0 = 控制入（固定）+ 各输入参数；
-     输出 0..n-1 = 各输出参数 + 末位控制出。 */
+  /* 工具节点：创建 kind 写 "tool"，落盘形态＝节点层变体（kind:"super" + tool:true， */
   tool: {
     w: 320,
     h: 220,
@@ -1960,10 +1833,7 @@ const NODE_DEFAULTS = {
   },
 };
 
-/* 工具节点默认值＝节点层默认值（壳层字段一处不漏：note / expandW·expandH /
-   superOpen / subFolder / innerPanX·innerPanY / db / dbMode / devModel…）叠加
-   tool 专有字段，并钉死变体标记 tool:true。makeNode 把创建 kind "tool" 换算成
-   实际落盘的 kind "super"，判定仍只认 isToolNode()。 */
+/* 工具节点默认值＝节点层默认值（壳层字段一处不漏：note / expandW·expandH / */
 NODE_DEFAULTS.tool = Object.assign({}, NODE_DEFAULTS.super, NODE_DEFAULTS.tool, {
   tool: true,
 });
@@ -2118,14 +1988,7 @@ function superInnerPan(s) {
     y: Number(s && s.innerPanY) || 0,
   };
 }
-/* 宿主壳层「本地坐标 → 落点坐标（舞台坐标）」的原点：
-   本地坐标 = 落点 − 本函数返回值 − 内部平移（superInnerPan）。
-   · 根画布：宿主自己也在世界坐标里 → nodeWorldPos(host) 就是它在舞台上的位置；
-   · 全屏进入态（superFocus）：子节点本来就以舞台坐标展示（nodeWorldPos 对直接子节点
-     返回本地坐标），此时宿主的 x/y 已经是舞台坐标 —— 再叠加 nodeWorldPos(host) 的
-     父级链（nodeIsNestedInOpenSuper 不看 focus，父壳仍会被算进世界坐标）就会整体偏离，
-     表现为「子画布里的祖先壳命中后，节点被塞到别处 / 只进去一部分」。
-     凡「按落点把节点 / 标注塞进某个壳」的换算，一律走这里，勿各写各的。 */
+/* 宿主壳层「本地坐标 → 落点坐标（舞台坐标）」的原点： */
 function superInnerAnchor(s) {
   if (!s) return { x: 0, y: 0 };
   if (currentSuperFocus() === s.id) return { x: s.x, y: s.y };
@@ -2171,10 +2034,7 @@ function superExternalInWiresAll(superNode, wf) {
     })
     .sort((a, b) => a.toIndex - b.toIndex);
 }
-/* 控制线判定的唯一入口是 wireFromIsControl：它按方向分派到 superInPortIsControl（输入侧 /
-   壳内桥接，fromIndex = 壳的输入端子号）与 superOutPortIsControl（输出侧 / 壳外侧汇流），
-   递归隧穿由 nodeEmitsControlOnPort 带 seen 兜环。下面这只「外侧输入数据线」只排除直接
-   控制源（isControlKind），不反问 wireFromIsControl —— 否则会与节点层隧穿互相递归。 */
+/* 控制线判定的唯一入口是 wireFromIsControl：它按方向分派到 superInPortIsControl（输入侧 / */
 /** 外侧输入数据线（直接控制源排除；勿用 wireFromIsControl，避免与节点层隧穿互相递归） */
 function superExternalInWires(superNode, wf) {
   wf = wf || S.wf;
@@ -2240,12 +2100,7 @@ function superInternalBridgeWires(superNode, wf) {
     (x) => !superInPortIsControl(superNode, x.fromIndex, wf),
   );
 }
-/* ── 处理类节点的「末位控制出」 ───────────────────────────────────────────────
-   proc_text / proc_image / agent_task / moss_music：**数据口一个号都不动**（旧档里的
-   连线不位移），控制出恒挂在数据口之后那一位 —— 与 video_gen 端口 1 同一
-   语义（处理完毕 = 该口激活，驱动下游控制目标；控制线永不参与数据取值）。
-   数据口数只在这里定义一次：outputCount / nodeEmitsControlOnPort / wireFromIsControl
-   （app.js）、端子配色与徽标（app-canvas.js）、端口表（app-nodes.js 的 editPort*）都问它。 */
+/* ── 处理类节点的「末位控制出」 */
 function procNodeDataOutCount(node) {
   if (!node) return 0;
   /* MOSS-Music：0=结果文本 · 1=JSON 文本 · 2=md 产物路径（三颗数据口原样保留） */
@@ -2288,6 +2143,7 @@ function nodeEmitsControlOnPort(node, portIndex, wf, seen) {
     return Number(portIndex || 0) >= comfyCustomOutputSpecs(node).length;
   /* 音乐 / 视频 / 语音 / Remotion：端口1 为控制输出（生成完成后触发下游控制目标） */
   if (
+    node.kind === "suno_gen" ||
     node.kind === "yue_gen" ||
     node.kind === "flux3klein_gen" ||
     node.kind === "qwenimage_gen" ||
@@ -2420,15 +2276,7 @@ function wireOpenSuperHost(w, from, to) {
 }
 function ensureSuperWiresSvg(stage) {
   if (!stage) return null;
-  /* 连线 SVG 必须挂进 .super-stage-viewport，而不是舞台本身：
-     视口带 translate(innerPan) 且自身有 position + z-index → 它自成层叠上下文，
-     放在它外面的 svg（哪怕 z-index 更高）也只能整层压在视口**下面**，于是壳内每一根
-     接线都被子节点卡片盖住（用户报的「节点层展开时接线被压在节点下方」）。
-     挂进视口后壳内层级与主画布同构：节点卡片 z2 < 连线 z3 < 展开的内层壳 z50
-     （见 canvas.css 的 .super-stage-viewport>.wf-node / .super-wires / .super-open），
-     内层壳仍压住外层连线，旧口径不回退。
-     线的坐标仍是舞台坐标（superStageLocalOut/In 已把 pan 加进去），所以给 svg 反向
-     平移同样的 pan，把视口的平移抵消掉 —— 几何一处都不用改。 */
+  /* 连线 SVG 必须挂进 .super-stage-viewport，而不是舞台本身： */
   const vp = stage.querySelector(":scope > .super-stage-viewport");
   const layer = vp || stage;
   let svg = layer.querySelector(":scope > svg.super-wires");
@@ -2674,12 +2522,7 @@ function bindWirePathInteractions(p, w) {
     ]);
   });
 }
-/* 回收壳内连线层里「数据里已经没有这条线」的 path。每条线是成对的两层：线芯
-   （path.fn-edge）＋ 暗色外圈（path.fn-edge-ring，见 ensureWireRing）。两样都必须扫 ——
-   只扫线芯会留下外圈那圈 3.5px 的暗色描边，断线后画面上就是一道残痕
-   （用户报的「移除线时会留下一个痕迹」）。present 由调用方按现存线成对灌入
-   （id 与 id + "-r"）。关系线（rsw-*）由 renderRelWiresPass 自己管理、拖动临时线
-   （swireTemp / swireTemp-r）常驻复用，都别当残留删掉。 */
+/* 回收壳内连线层里「数据里已经没有这条线」的 path。每条线是成对的两层：线芯 */
 function pruneStaleSuperInnerWires(svg, present) {
   if (!svg || !present) return;
   const paths = svg.querySelectorAll(
@@ -3799,14 +3642,7 @@ function pruneInvalidSuperBoundaryWiresIn(wf) {
   );
   return before - wf.wires.length;
 }
-/* 拖拽单元：把「选中集里某颗壳的后代」从独立拖拽名单里剔掉（任意深度的壳，展开 / 收起都算）。
-   壳被拖动时，内部节点本来就该跟着壳走 —— 展开壳是 DOM 内嵌跟随，收起壳的坐标本来就在
-   壳的局部坐标系里。它们一旦留在拖拽名单里就有两处会坏事：
-     ① applyNodeDragVisual 会按世界坐标给它们叠加位移（收起壳里等于把内容在壳内挪走）；
-     ② 松手时 finalizeNodeDragNest 按落点逐个改写 parentSuperId —— 光标在壳外的空白处松手，
-        整壳的内部节点就被抬成画布顶层（现场：粘贴后连着壳一起拖，壳里东西全被甩出来，
-        撤销一次才回得来）。
-   壳自己留在名单里（它才是被拖的那颗），后代一律交给壳带着走。 */
+/* 拖拽单元：把「选中集里某颗壳的后代」从独立拖拽名单里剔掉（任意深度的壳，展开 / 收起都算）。 */
 function dragUnitIds(ids) {
   const src = ids || [];
   const supers = new Set();
@@ -3873,20 +3709,7 @@ function finalizeNodeDragNest(ids, curWorld, cursorPt) {
     const sz = nodeDrawSize(n);
     return { x: w.x, y: w.y, w: sz.w, h: sz.h };
   };
-  /* ── 落点判据（拖拽落定专用） ──────────────────────────────────────────
-     旧口径只看「节点中点是否落在壳的可见矩形里」，于是展开态下最容易踩的两脚：
-       ① 想留在壳里、只把节点往壳的边缘挪一点 → 节点比壳的下沿/右沿伸出去，中点一过界
-          就被判成「出壳」→ 归属被改写成画布顶层、视觉上整块弹出去，看着就是「挪不动」；
-       ② 想把它拖出去 → 得把中点也拖出壳外才算数，光标明明已经在外面了，节点仍被拽回去。
-     改成与用户所见对齐的判据（从强到弱三档）：
-       A. 鼠标压着的展开壳 —— 最强；光标在壳里就是「留下 / 进这颗壳」。
-          例外：这颗节点本来就属于这颗壳、且它自己已经大半挪到壳外（见 dragLeavesOpenSuper）——
-          抓握点永远在节点身上，从左上角的拖拽手柄抓着往外拖时，光标会一直压在壳里，
-          只看光标就永远拖不出来；
-       B. 光标落在节点本体上（外扩 DRAG_RECT_TOL 内）、人已经离开任何壳时：节点外接世界
-          矩形仍与某颗展开壳有实质重叠 → 仍认那颗壳（贴着壳沿松手不算出壳）；
-       C. 以上都不中（光标已不在节点上、或整颗都拖到壳外）→ 按老口径走中点判定，
-          中点也不再命中就是出壳（多选整组进来 / 单颗拖进壳的既有行为不变）。 */
+  /* ── 落点判据（拖拽落定专用） */
   const dragDropHost = (n, c) => {
     const cur =
       cursorPt && Number.isFinite(cursorPt.x) && Number.isFinite(cursorPt.y)
@@ -3915,10 +3738,7 @@ function finalizeNodeDragNest(ids, curWorld, cursorPt) {
     const byCenter = findOpenSuperAtWorld(c.x, c.y, skipHosts);
     return byCenter && canMoveNodeIntoSuper(byCenter, n) ? byCenter : null;
   };
-  /* 整组只认一个落点宿主：拖动是「一整把」移动，命中一颗展开壳就整组一起进去
-     （不能只把中点已在壳内的那几个塞进去、剩下几个留在外面 —— 多选拖入会因此散架）。
-     按选中顺序找第一个命中的成员定宿主（与那颗节点落点所见一致，也让「拖一颗出去」
-     仍按那颗自己的位置判定），不要求整组的中点都落在壳内。 */
+  /* 整组只认一个落点宿主：拖动是「一整把」移动，命中一颗展开壳就整组一起进去 */
   let pick = null;
   let pickHit = "";
   const seenCenters = new Set();
@@ -4012,15 +3832,7 @@ function isSaveNode(n) {
 function isPinnedWire(w) {
   return !!(w && w.pinned);
 }
-/* ── 保存路径真源：节点的数据输出是否接到保存节点 ──────────────────────────────
-   接到了 = 该节点的产物路径归**保存节点**（及宿主 / 主进程）管：节点自己不需要
-   outputPath，命名与落盘由下游决定（resolveMediaGenExport → managed）。
-   判定口径与 app-nodes.js 的 controlTargets 同源，两层：
-     ① 直接数据线（含同壳内线；控制源连入的指挥线不算，关系线不参与）；
-     ② 跨节点层壳的隧穿 —— 内侧汇流（本节点 → 所属壳，toIndex = 壳的输出端子号）
-        接壳外侧同号输出线 superExternalOutWiresAll；外侧入线接壳内同号桥接线
-        superInternalBridgeWiresAll（壳里那颗下游若还是壳，最多再走 3 层，seen 兜环）。
-   控制输出端子不算数据（nodeEmitsControlOnPort 判控）：控制线是「去执行」，不是「内容」。 */
+/* ── 保存路径真源：节点的数据输出是否接到保存节点 */
 function nodeFeedsSaveNode(node, wf) {
   wf = wf || (typeof S !== "undefined" && S ? S.wf : null);
   if (!node || !wf || !Array.isArray(wf.wires)) return false;
@@ -4081,11 +3893,7 @@ function stemOfFilename(name) {
     .trim()
     .replace(/\.(ya?ml|png|jpe?g|webp|gif|wav|flac|mp3|mp4|webm|mov|pdf)$/i, "");
 }
-/* ── 产物「take」编号：同一个保存路径反复产出时固定用 #1、#2 … 标第几个 take ──
-   旧版本在撞名时固定贴 _1，而且把改名后的路径写回 node.outputPath，于是同一个路径
-   跑三次叠成 foo_1_1_1。这里统一口径：先把末尾的 take 标记全部剥掉，再按 #N 编号 ——
-   #N 认号（接着上一个号往下递增），_N / _0N 只当旧版本贴出来的标记剥掉（不认号，从 #1 起），
-   所以「保存路径已有文件」时只会得到 #1、#2、#3 …… 号只增不减，绝不叠加后缀。 */
+/* ── 产物「take」编号：同一个保存路径反复产出时固定用 #1、#2 … 标第几个 take */
 function takeStemParts(stem) {
   let base = String(stem || "");
   let from = 0;
@@ -4111,11 +3919,7 @@ function dirOfPath(p) {
   const i = Math.max(s.lastIndexOf("/"), s.lastIndexOf("\\"));
   return i >= 0 ? s.slice(0, i) : "";
 }
-/* ── 媒体端子值：路径 ⇄ file:/// URL 的成对换算（音视频节点输出的唯一口径）──
-   对外（画布端子值、@引用、保存与下游展示）给 URL；真正把文件交给后端
-   （H3 参考图/参考视频/参考音频、保存节点复制源）必须先归一回本机绝对路径，
-   否则 fs.existsSync / fileCopyAssetTo 拿到 "file:///E:/…" 一律判为文件不存在。
-   非 URL 的字符串原样返回，所以归一函数可以无脑套在任何取数口上。 */
+/* ── 媒体端子值：路径 ⇄ file:/// URL 的成对换算（音视频节点输出的唯一口径） */
 function pathFromMediaUrl(u) {
   const s = String(u || "").trim();
   if (!s || !/^file:\/\//i.test(s)) return s;
@@ -4166,12 +3970,7 @@ function mediaFileUrlOf(p) {
       .join("/")
   );
 }
-/* ── 音频 / 视频输入节点的「继承输入」（与文本 / 图像输入节点同口径）──
-   接上一条数据入线之后，本节点对外给的就是**上游那份媒体**（只读继承），
-   自己原先的 mediaAsset 仍然留在节点上，拔线即恢复。
-   为什么必须有这一层：节点层里的这颗节点，入线常常来自壳（super）—— 取数时
-   必须把 consumer 传成本节点，valueForInput 才会走「外侧输入端子 → 壳内节点」
-   这条桥接方向；不传就永远拿到壳内汇入的值（空）。 */
+/* ── 音频 / 视频输入节点的「继承输入」（与文本 / 图像输入节点同口径） */
 function mediaInputInWire(n) {
   if (!n || (n.kind !== "input_audio" && n.kind !== "input_video")) return null;
   const ws = (typeof wiresTo === "function" ? wiresTo(n.id) : []).filter(
@@ -4226,12 +4025,7 @@ function mediaInputValueOf(node) {
   const url = mediaFileUrlOf(p);
   return { kind, path: p, url, text: url };
 }
-/* ═════ 素材节点（kind "asset"）：素材库内容条目 = 该节点的端子 ═════
-   判定与数端子的口径只写在这一处，app-canvas.js（端子 / body）、
-   app-nodes.js（连线校验）一律调过来，不再各写一套。
-   · 节点上只存绑定（assetId + 相对素材库根目录的 assetRel）与条目快照 items；
-   · 一个条目 = 第 i 个输入端子 ↔ 第 i 个输出端子（无控制端子、不参与控制流）；
-   · 端子标题 = 条目标题，端子类型 = 条目类型（text|image|audio|video）。 */
+/* ═════ 素材节点（kind "asset"）：素材库内容条目 = 该节点的端子 */
 const ASSET_ITEM_TYPES = { text: 1, image: 1, audio: 1, video: 1 };
 function isAssetNode(n) {
   return !!(n && n.kind === "asset");
@@ -4477,14 +4271,7 @@ function assetBindNode(node, summary) {
   r.oldAssetId = oldAssetId;
   return r;
 }
-/* ── 素材节点取值（引擎侧唯一入口）─────────────────────────────────────
- * 内容实体恒在素材库，节点上只有绑定（assetId / assetRel）与条目快照，所以端子值
- * 只有两个来源：① 素材库最近一次扫描的摘要（每条带 absPath / bytes / missing ——
- * 媒体端子不必逐条读盘就有值）；② 渲染层向库发过一次读取后缓存下来的正文
- * （文本条目只能靠它，app-assets.js · ASSET_ITEM_VIEW）。
- * 输出形状与既有静态源逐字同口径：文本 → {kind:"text",text}；
- * 图像 / 音频 / 视频 → {kind,path,url,text=url}（与 mediaInputValueOf 同一形状，
- * 下游 proc_image / video_gen 的媒体端子直接可用）。 */
+/* ── 素材节点取值（引擎侧唯一入口） */
 /** 条目在库摘要里的那一项（没扫过 / 库里没这条 → null） */
 function assetItemSummary(node, itemId) {
   if (!node || !itemId) return null;
@@ -4641,11 +4428,7 @@ function assetDisplayValueOf(node) {
   if (texts.length) return { items: texts };
   return { images: images };
 }
-/* 素材节点「某一个内容端子」的对外可读展示（只读继承 / 单端子下游用）：
- * 形状与 assetDisplayValueOf 的单条目折叠一致 —— 图像给 {image,title}，
- * 文本 / 音频 / 视频给 {text}（媒体给 file:/// URL）。与 assetItemValueOf / valueForInput
- * 同取第 portIdx 个条目；库里该条还读不到 → null（调用方回落整份 / 空展示）。
- * 与 assetDisplayValueOf 的区别：只读「这一个端子」，绝不把素材整份条目列表摊开。 */
+/* 素材节点「某一个内容端子」的对外可读展示（只读继承 / 单端子下游用）： */
 function assetDisplayValueOfPort(node, portIdx) {
   const it = assetItems(node || {})[Number(portIdx)];
   if (!it) return null;
@@ -4654,11 +4437,7 @@ function assetDisplayValueOfPort(node, portIdx) {
   if (v.kind === "image") return { image: v.path, title: it.title };
   return { text: String(v.text != null ? v.text : v.url || "") };
 }
-/* 来源节点这条线的媒体类型（不含端子声明的那一层，见 wireSourceMediaType）。
-   工具 / 函数节点按真正接出来的那个端子取实际值判断，其余节点仍只看 0 号端子（行为逐字不变）。
-   consumer = 这条线的**目标节点**（可选）：节点层的「外侧输入端子 → 壳内节点」这条桥接
-   方向必须靠它才能分清取数通道 —— 壳的同一颗端子号在「流向壳内」时取的是外侧入线的值，
-   在「流向壳外」时取的是壳内汇入的值（见 valueForInput 的 super 分支）。 */
+/* 来源节点这条线的媒体类型（不含端子声明的那一层，见 wireSourceMediaType）。 */
 function inferMediaFromSource(from, fromIndex, consumer) {
   if (!from) return "text";
   if (
@@ -4669,7 +4448,7 @@ function inferMediaFromSource(from, fromIndex, consumer) {
     const cm = comfyCustomOutputMeta(from, Number(fromIndex || 0));
     if (cm && (cm.kind === "image" || cm.kind === "video" || cm.kind === "audio")) return cm.kind;
   }
-  if (from.kind === "yue_gen" || from.kind === "breeze_gen")
+  if (from.kind === "yue_gen" || from.kind === "breeze_gen" || from.kind === "suno_gen")
     return "audio";
   if (
     from.kind === "video_gen" ||
@@ -4694,10 +4473,7 @@ function inferMediaFromSource(from, fromIndex, consumer) {
     return Number(fromIndex || 0) > 0 ? "text" : "audio";
   if (from.kind === "input_video")
     return Number(fromIndex || 0) > 0 ? "text" : "video";
-  /* 保存节点：接出来的是「本次保存的那份内容」，媒体类型按保存节点自己的口径判
-     （save_pdf 恒 text —— 它的内容是 PDF 落盘地址，缺这一支会被下面按输入值误判成 image，
-     下游保存 / 预览就会报「图像保存需要图像来源」）。
-     typeof 守卫：本函数会被冒烟脚本按函数体抠进沙箱，沙箱里不一定带这几个帮手。 */
+  /* 保存节点：接出来的是「本次保存的那份内容」，媒体类型按保存节点自己的口径判 */
   if (typeof isSaveNode === "function" && isSaveNode(from)) {
     if (from.kind === "save_pdf") return "text";
     const m =
@@ -4903,6 +4679,11 @@ function mediaGenProducedPath(node) {
   if (!node) return "";
   const out = (node.output && (node.output.path || node.output.text)) || "";
   if (String(out).trim()) return String(out).trim();
+  if (node.kind === "suno_gen" && node.audioAsset) {
+    const a = node.audioAsset;
+    const ap = typeof a === "string" ? a : (a && a.path) || "";
+    if (String(ap).trim()) return String(ap).trim();
+  }
   const gp =
     typeof node.genPaths === "string"
       ? [node.genPaths]
@@ -5119,10 +4900,7 @@ function mediaGenLockBusyMsg(lock) {
   const name = (other && other.title) || (lock && lock.nodeId) || "?";
   return I18n.t("已有音视频生成任务进行中（全局仅 1 个，禁止并行）：") + name;
 }
-/* ── 残留的「全局锁被占」红字（本次需求）──────────────────────────────────
-   全局音视频锁改成活性判定后（见 media-gen-global-lock.js 头部），真正的冲突只会发生在
-   点 ▶ 的那一拍；节点**没在跑**却还挂着这类红字，就是上一次尝试留下的残影（锁早就被清掉了）。
-   未运行态一律静默清掉，别让它继续挂在节点上误报。 */
+/* ── 残留的「全局锁被占」红字（本次需求） */
 const MEDIA_BUSY_ERROR_TEXTS = [
   "已有音视频生成任务进行中（全局仅 1 个，禁止并行）：",
   "已有音视频生成任务进行中，已中断本节点（全局仅 1 个，禁止并行）",
@@ -5303,10 +5081,7 @@ function outputCount(n) {
   if (n.kind === "appnode") return 0; /* 应用节点：纯启动器 · 无输出 */
   /* 素材节点：输出端子 = 内容条目（第 i 出 = 第 i 个条目的内容），无控制输出端子 */
   if (n.kind === "asset") return assetItems(n).length;
-  /* 音频 / 视频输入：2 个数据输出端子 —— 端口 0 = 该本机文件的 file:/// URL
-     （见 mediaInputValueOf）· 端口 1 = 该文件的**转写文字**（本机 SenseVoice，写在节点自己的
-     asrTranscripts 上；还没转 / 没转出内容时给空文本，见 renderer/app-asr.js 的
-     asrTranscriptOutValue）。两个端子都是纯数据口，没有控制出。 */
+  /* 音频 / 视频输入：2 个数据输出端子 —— 端口 0 = 该本机文件的 file:/// URL */
   if (n.kind === "input_audio" || n.kind === "input_video") return 2;
   /* 函数 / 工具节点：输出 0..n-1 = 各输出参数（数据），末位 = 控制输出（固定 1 控制出） */
   if (isFnToolNode(n)) return fnToolParamList(n, "out").length + 1;
@@ -5339,7 +5114,7 @@ function outputCount(n) {
   if (n.kind === "net_recv") return 2; /* 端口0=信息输出(数据) · 端口1=控制输出 */
   if (n.kind === "net_send") return 0; /* 发送无输出（末端） */
   /* DeepSeek 云端语音：端口0=内容输出(数据) · 端口1=控制输出（跑完触发下游控制目标） */
-  if (n.kind === "deepseek_tts" || n.kind === "deepseek_asr") return 2;
+  if (n.kind === "deepseek_tts" || n.kind === "deepseek_asr" || n.kind === "suno_gen") return 2;
   /* MT 音频频谱分析：0=分析结果 JSON · 1=频谱图 PNG · 2=控制输出（分析完成后触发下游） */
   if (n.kind === "audio_spectrum") return 3;
   if (
@@ -5477,11 +5252,7 @@ function externalValueIntoSuper(superNode, index, seen, consumer) {
     return window.MTBatch.resolveBatchBridgeValue(superNode, index, consumer);
   }
   const i = Number(index) || 0;
-  /* 工具节点被 Agent 工具调用（func call）时：模型入参按端子序号优先注入。
-     node._agentCallArgs = 长度 (入参数+1) 的值数组，索引 0 = 控制入（置 null），
-     参数 i 在索引 i+1（契约见 docs/tool-function-nodes.md §2）；元素为
-     {kind,text|path} 或 null。由渲染层 app-tools.js 在执行前设置、执行后清除，
-     只对本次调用生效，不落盘。 */
+  /* 工具节点被 Agent 工具调用（func call）时：模型入参按端子序号优先注入。 */
   const callArgs = superNode._agentCallArgs;
   let value; /* undefined = 注入点没覆盖这个端子，仍走外侧连线取数 */
   let fromArgs = false;
@@ -5502,10 +5273,7 @@ function externalValueIntoSuper(superNode, index, seen, consumer) {
       seen,
     );
   }
-  /* 端子声明类型 ↔ 实际值对齐（唯一归一处 normPortValueByKind）：
-     工具 / 函数节点按本端子声明归一，普通节点层无声明 → 原样（行为逐字不变）。
-     注入点（Agent func call / 「测试」台）按 loose 口径：参数类型是定义里写明的，
-     字符串一律视作路径；连线取数只认带图像扩展名的路径文本，不把散文臆造成图像。 */
+  /* 端子声明类型 ↔ 实际值对齐（唯一归一处 normPortValueByKind）： */
   return normFnToolPortValue(superNode, "in", i, value, { loose: fromArgs })
     .value;
 }
@@ -5536,10 +5304,7 @@ function valueFromWire(w, consumer, batchIdx, seen) {
     (consumer && consumer._batchRuntimeMap && consumer._batchRuntimeMap.get(w.from)) ||
     nodeById(w.from);
   if (!src) return null;
-  /* 工具 / 函数节点：输出「参数即端子」，线上 fromIndex 才是要取的那颗端子
-     （与 app.js wireSourceMediaType 的 perPort 同口径）。缺这一支时不管线接在
-     第几颗输出端子上，一律读 0 号 —— 函数节点声明成「视频」的第 2 颗输出被
-     Remotion 的视频端子接住，运行时却取回 0 号（空 / 文本），成片里没有视频。 */
+  /* 工具 / 函数节点：输出「参数即端子」，线上 fromIndex 才是要取的那颗端子 */
   const idx =
     isSuperLikeNode(src) ||
     isItemPortSource(src) ||
@@ -6302,10 +6067,7 @@ async function unwrapSuperToOuter(host) {
     /* 绑不到任何内部节点的绘制（只罩着壳 / 绑的是壳外节点）：跟着壳走，否则会悬在无关节点上 */
     if (!inShell(bindById.get(m.id))) markDel.add(m.id);
   }
-  /* 整组刚性平移：差值只取一次（取组内居中那个孩子的网格差），整组按同一个 (dx,dy) 落位。
-     逐个 snap 会改掉孩子之间的距离，整组刚性平移则原样保住「原本位置关系」；
-     末端只取整、不再吸网格（再 snap 一次同样会改相对距离）。
-     根层不换算坐标系（前缀为空 → 差值恒为 0，一动不动最忠实），只有跨壳时才整组吸网格。 */
+  /* 整组刚性平移：差值只取一次（取组内居中那个孩子的网格差），整组按同一个 (dx,dy) 落位。 */
   const anchor = kids[Math.floor(kids.length / 2)] || null;
   const aWorld = anchor ? worlds.get(anchor.id) : { x: 0, y: 0 };
   const dx = anchor && hostParentSuper ? snap(aWorld.x) - aWorld.x : 0;
@@ -6627,23 +6389,18 @@ const PROVIDER_TYPE_LABELS = [
   ["image_mj", "图像 · Midjourney（自定义接口）"],
   ["video_happywan", "视频 · 千问 HappyWan（DashScope 原生接口）"],
   ["video_kling_mcp", "视频 · 可灵 AI（官方 MCP · OAuth 登录）"],
+  ["video_libtv_mcp", "视频 · LibTV（哩布哩布 MCP · OAuth 登录）"],
+  ["video_jimeng_mcp", "视频 · 即梦 AI（火山方舟 / 远程 MCP / 官方 CLI）"],
+  ["video_runninghub_mcp", "视频 · RunningHub（rhTV MCP · OAuth / API Key）"],
+  ["video_vidu_mcp", "视频 · Vidu（生数科技官方 MCP · Token）"],
   ["video_magi2", "视频 · MAGI-2（Sand.ai 音视频生成）"],
   ["video_custom", "视频 · 自定义视频 API（异步 / 同步 JSON）"],
+  ["music_suno_mcp", "音乐 · Suno（官方 MCP · OAuth 登录）"],
 ];
 
-/* ============ dsh agent 能力（契约见 dsh/DESIGN.md）============
-   ⚠ 本段（dshProvider … dshRunMaxTokens 共 46 个全局函数）在 renderer/app-agent.js
-   里有一份**逐字同步的第二份**，且那一份才是运行期生效的：index.html 里 app.js 先加载、
-   app-agent.js 后加载，同名 function 声明被后一份静默覆盖。
-   为什么留两份：回归脚本按名字从本文件切出源码进 vm 真跑
-   （test/smoke-save.js 的「已并入：smoke-save-name.js」段 · smoke-workspace-project.js · smoke-file-node.js ·
-   smoke-resume-on-retry.js [6c]），改这里必须同步改 app-agent.js 那一份 —— 两边内容
-   必须逐字一致（含行尾 LF），否则 test/smoke-workspace-project.js [7] 的「两份逐字一致」判红。 */
+/* ============ dsh agent 能力（契约见 dsh/DESIGN.md） */
 
-/* agent 能力走 DeepSeek 路由：取第一个 **未停用** 的 DeepSeek 兼容文本服务商。
-   返回的是一份浅拷贝，models 已过白 / 黑名单 —— 拿到的模型清单就是「真正可选」的那份，
-   会话 / 助手 / 开发节点的下拉不必各自再过滤；这家服务商被停用时返回 null（该路由不出现，
-   设置里它照旧可见、可编辑、可恢复）。 */
+/* agent 能力走 DeepSeek 路由：取第一个 **未停用** 的 DeepSeek 兼容文本服务商。 */
 function dshProvider() {
   const provs = (S.config && S.config.providers) || [];
   const pf =
@@ -6709,15 +6466,7 @@ function preferredAgentModelForRoute(route) {
   return models[0] || "";
 }
 
-/* ── 设置 · 默认模型的那几格（本次需求：那块已挪到设置整页第一块）────────────
-   真源 = S.config.dsh.provider / model / effort（preset / compact 也在那一块里，
-   各有自己的旧入口，不在这里解析）。这几个函数是「设置里到底选了什么」的唯一读法：
-   设置页回显、新建会话播种、运行期兜底、助手栏镜像都走它们，别处不再各自翻 config 的键。
-
-   · provider 为空 = 没选过 → 跟随本机生效的默认智能路由（preferredAgentProviderRoute，
-     与旧口径一致，不硬编码 deepseek）；选过但已不可用（服务商被停用 / 删掉）同样跟随。
-   · model 为空 = 没选过 → 由调用点决定（运行期落到该服务商清单第一只，设置页回显同一只）。
-   · effort 缺省 high（与会话 / 助手的历史默认一致）。 */
+/* ── 设置 · 默认模型的那几格（本次需求：那块已挪到设置整页第一块） */
 function dshDefaultProviderRoute() {
   const cfg = (S && S.config && S.config.dsh) || {};
   const want = String(cfg.provider || "").trim();
@@ -6752,21 +6501,7 @@ function dshDefaultPresetValue() {
   return typeof AGENT_PRESET_DEFAULT === "string" ? AGENT_PRESET_DEFAULT : "";
 }
 
-/* ═══════════ 「默认模型」（设置 · 整页第一块）—— 全应用唯一一份解析 ═══════════
-   用户在设置 · 默认模型（设置整页第一块）里填的提供商 / 模型 / 思考强度 = S.config.dsh.provider / model / effort（
-   app-settings.js 的 modelSel 写的就是这一格），这里给出「此刻到底用哪一只」与
-   「用不了时该说什么」的唯一口径。工具构建（方案生成 / 开发会话 / 工具运行 / 节点
-   头部 🤖 按钮）一律按它取值，不再各拿 preferredAgentModelForRoute（那条链读的是
-   S.assistModel，与设置里的默认模型可以不一致 —— 这正是「工具用的模型与设置不符」）。
-
-   三条纪律（用户口径）：
-     · 不静默回落：这一格为空、或那只模型在本机任何服务商里都找不到、或它能挂的服务商
-       全被停用 / 没填 Key —— 一律报错并指路「设置 · 默认模型」，绝不偷偷
-       换成别的模型；
-     · 只在运行期算生效值：不往节点写 aiModel / aiProvider（改设置后所有未自选的节点
-       立刻跟着变，不会留下「新建时补种的那一份旧默认」）；
-     · 路由优先用设置里选的提供商（没选过 → 本机默认智能路由 preferredAgentProviderRoute），
-       只有当这只模型压根不属于那条路由时才改成它所属的路由。 */
+/* ═══════════ 「默认模型」（设置 · 整页第一块）—— 全应用唯一一份解析 */
 
 /* 这只模型能不能挂在这条路由上：路由不在本机 / 该路由清单里没有它 → 不能。 */
 function dshModelFitsRouteNow(route, model) {
@@ -6789,10 +6524,7 @@ function dshModelFitsRouteNow(route, model) {
   });
 }
 
-/* 本机此刻「可挂这只模型的智能路由」清单（同一条路由只出一次，顺序 = 候选优先级）：
-   ① 设置里的提供商（没选过 / 已不可用 → 本机生效的默认智能路由，不改用户的服务商）；
-   ② 路由反查真源 devRouteOfModel（模型只登记在别家时把服务商一并拨正）；
-   ③ 兜底：本机默认路由。 */
+/* 本机此刻「可挂这只模型的智能路由」清单（同一条路由只出一次，顺序 = 候选优先级）： */
 function dshDefaultModelRoutes(model) {
   const m = String(model || "").trim();
   const out = [];
@@ -6895,10 +6627,7 @@ function agentRouteOptions() {
   return routes;
 }
 
-/* 这条路由对应的服务商只是被「停用」，而不是被删掉 / 改名。
-   停用只把它从选择器里收起来：节点上早就绑着它的**不能因此被改到别家** ——
-   syncAgentProviderRoute 只在路由真的不存在时才兜底换路由，这里把「停用」摘出去，
-   用户取消勾选后原样生效（配置与密钥一直都在）。 */
+/* 这条路由对应的服务商只是被「停用」，而不是被删掉 / 改名。 */
 function agentRouteDisabled(route) {
   const r = String(route || "").trim();
   if (!r) return false;
@@ -6919,11 +6648,7 @@ function agentRouteDisabled(route) {
   );
 }
 
-/* 全部可选「模型提供商 / 服务商」分组：[{ id: 智能路由, name: 服务商显示名, models: [模型 id] }]。
-   模型选择处加「模型提供商」选项的唯一真源（会话输入区菜单 / 开发节点 Agent 设定 /
-   AI 调用弹层都取它）：同一批服务商只在这里列一次，别处不再各拼一份名单。
-   deepseek-official 的显示名 = 配置里那家 DeepSeek 服务商的名字，取不到才退回「DeepSeek 官方」；
-   没配 API Key / 没模型的 mtnode 服务商不进清单（与 agentRouteOptions 同口径）。 */
+/* 全部可选「模型提供商 / 服务商」分组：[{ id: 智能路由, name: 服务商显示名, models: [模型 id] }]。 */
 function agentRouteGroupsNow() {
   const out = [];
   try {
@@ -7053,11 +6778,7 @@ function modelLabel(m, vis) {
   return base + (vis && vis.has(m.id) ? I18n.t(" 图") : "");
 }
 
-/* 节点默认工作目录，优先级：节点/会话手填目录 > 画布项目根（开发节点 devPath 单一真源，
-   见 devProjectRootOf；多根歧义时另置 S.devProjectRootAmbiguous = true 供 UI 提示）>
-   画布统一目录 wf.workspace > 应用默认数据目录。
-   ⚠ 同名副本有两份：renderer/app.js 与 renderer/app-agent.js（后者后加载生效），
-   两份必须与 devProjectRootOf 保持同一逻辑，任何改动都要逐字同步。 */
+/* 节点默认工作目录，优先级：节点/会话手填目录 > 画布项目根（开发节点 devPath 单一真源， */
 function dshWorkspaceOf(node) {
   const manual = node && (node.agentWorkspace || node.workspace);
   if (manual) return manual;
@@ -7114,10 +6835,7 @@ function visionModelIndex() {
   }
   return map;
 }
-/* 该供应商可用的视觉模型（顺序 = 用户模型列表优先级）：
-   1) 目录源中的视觉模型 ∩ 已保存模型列表（按已保存顺序）
-   2) 已保存模型 id 在任意目录中标为视觉
-   3) 服务商自带 vision 标记时，已保存模型全部作为候选（手填服务商） */
+/* 该供应商可用的视觉模型（顺序 = 用户模型列表优先级）： */
 function visionModelsForProvider(providerId) {
   const c = S.providerCatalog || { deepseek: [], piai: [] };
   if (providerId === "deepseek-official")
@@ -7157,11 +6875,7 @@ function visionModelsForProvider(providerId) {
   return out;
 }
 
-/* 这次请求的「服务商 + 模型」能不能看图：目录里该模型声明了 image，或服务商勾了「支持视觉」
-   （visionModelsForProvider 已经把这两条合在一起）。它是**唯一**判据 —— 文本节点接的参考图
-   要不要真下发、智能节点要不要把图片塞进运行时消息，都走这一条（见 app-nodes.js 的
-   buildSpec / taskModelReadsImages）。providerId 允许是卡 id（mtnode_ 前缀可有可无），
-   也允许是目录路由名（如 opencode-go），按 source 回查本机那张卡。 */
+/* 这次请求的「服务商 + 模型」能不能看图：目录里该模型声明了 image，或服务商勾了「支持视觉」 */
 function modelReadsImages(providerId, model) {
   const id = String(model || "").trim();
   const pid = String(providerId || "").trim();
@@ -7358,11 +7072,7 @@ function providerDisplayName(provider) {
   return provider || I18n.t("当前");
 }
 
-/* 图像运行决策（去闸）：默认就相信当前模型能识图，直接把它交给本轮请求。
-   - 不再判「有没有已保存的视觉模型」，也不再弹「切到视觉模型」窗、不自动改 node.provider / node.model；
-   - 真不吃图片时由上游 API 报错，调用方按原样带出（「当前模型不支持图片输入」+ 上游报错）；
-   - 智能节点(agent_task / 文本智能模式) → 靠 mtnode_vision 识图，不下发视觉路由（不把图片塞进主模型提示词）；
-   - 返回 null = 没有可指定的当前模型（按调用方的默认路由跑）。 */
+/* 图像运行决策（去闸）：默认就相信当前模型能识图，直接把它交给本轮请求。 */
 async function resolveVisionForRun(node) {
   /* 智能节点：靠 mtnode_vision 识图，不切换主模型、不弹窗 */
   if (isDshTask(node)) return null;
@@ -7596,13 +7306,7 @@ function recordDshMetrics(node, m) {
   renderStatus();
 }
 
-/* 思考强度映射（下发网关前的最后归一，词汇与 dsh/gateway/reasoning-effort.mjs 对齐）:
-   - 会话 / 助手 / 智能节点：off/low/medium/high/xhigh/max 全档原样下发（off = 「无」＝
-     关闭思考，网关侧命中路由能力即下发 thinking disabled；medium/xhigh 不再拍平）
-   - 空串 / none 与未知值 → high（兜底默认，兼容已存工作流）
-   - 智能文本节点（proc_text agent，自带 无/低/中/高/最强 五档，fromProcText=true）：
-     off（无）→ high（agent 链上思考不能关闭）；高 → max（历史口径：文本节点顶档 = dsh
-     顶档，已存节点语义不变）；低 → low、中 → medium、最强 → max（跟随档位词汇原样） */
+/* 思考强度映射（下发网关前的最后归一，词汇与 dsh/gateway/reasoning-effort.mjs 对齐）: */
 function dshEffortOf(v, fromProcText) {
   let raw = String(v == null || v === "" ? "high" : v).toLowerCase();
   if (raw === "off" || raw === "none" || raw === "无") return fromProcText ? "high" : "off";
@@ -7616,11 +7320,7 @@ function dshEffortOf(v, fromProcText) {
 function dshCancelActive(runKey, opts) {
   const map = (S && S._runCancels) || {};
   const keys = runKey ? [String(runKey)] : Object.keys(map);
-  /* 判死这一轮：盖终止代号（自增），重发闸据此一次都不重发 —— 需求「停止模型或会话时
-     应当立即停止，而不是进入 5 次重试」。为什么不能只靠删句柄：句柄是本轮运行自己登记的，
-     本轮还没起 runtime（正在异步装配）或被 finish 抢先删掉时，删句柄这条信号就丢了；
-     不带 runKey 的「全部终止」更要盖全局 '*'，连还没占上句柄的在途轮一并判死。
-     （真源判据与消费方见 app-db.js dshStopMark / dshRunTask。） */
+  /* 判死这一轮：盖终止代号（自增），重发闸据此一次都不重发 —— 需求「停止模型或会话时 */
   if (typeof dshStopMark === "function") {
     try {
       /* opts.auto = 看门狗自己收的摊（不是用户按的停）：文案要走「自动终止」那一档 */
@@ -7653,14 +7353,7 @@ function stripStreamErrors(text) {
     .trim();
 }
 
-/* 某个服务商下某个模型能不能吃图：true / false / null（判不出）。
-   三处共用这一份判据（识图弹窗候选排序、网关写 input 模态、智能节点的视觉路由）：
-     · 目录（DeepSeek 官方目录 + pi-ai 目录）里同 id 的条目标了 input:image → true；
-       标了只有 text → false。按 id 全局回查：中转 / 自定义服务商卖的就是同一批模型,
-       目录源对不上不等于模型不吃图（此前只查服务商自己的目录源，deepseek-v4-flash
-       在「MTNode 中转」上就被判成未知）；
-     · 目录查不到 → 看服务商自己的 vision 开关（手填 / 中转服务商）；
-     · 都没有 → null（未知）。 */
+/* 某个服务商下某个模型能不能吃图：true / false / null（判不出）。 */
 function providerModelVision(p, modelId) {
   const id = String(modelId || "").trim();
   if (!id) return null;
@@ -7717,10 +7410,7 @@ function mtnodePiProviders() {
       name: p.name || p.id,
       baseUrl: p.baseUrl,
       apiKey: p.apiKey,
-      /* source 必须带上：主进程靠它认出中转卡（source="mtnode-relay"）并把配置里的
-         占位串换成账号真 token（见 main.js 的 dshParamsWithRelayKey）。丢了它，
-         网关会把占位串写进 settings.yaml 的 apiKeyEnv，会话请求就回
-         「缺少或已失效的中转 Key」401。 */
+      /* source 必须带上：主进程靠它认出中转卡（source="mtnode-relay"）并把配置里的 */
       source: String(p.source || ""),
       api: p.api || "openai-completions",
       models,
@@ -7749,11 +7439,7 @@ function snapshotState() {
       wires: S.wf.wires,
       groups: S.wf.groups,
       marks: S.wf.marks || [],
-      /* 素材库文件在画布快照之外，这一格撤销「顺带要回滚哪些库内容」记在这里：
-         [{assetId,itemId,type,title,prevFile,prevEmpty}]（prevFile ＝ .versions/ 里那份
-         旧文件的绝对路径，"" ＝ 改之前本来就是空的）。写库动作先 pushHistory 拿到
-         快照对象，再往它的 assetEdits 上追加（见 app-assets.js · assetRecordEdit）。
-         不记这一笔的话「撤销」只回滚画布，磁盘上库里那份内容仍是被改过的状态。 */
+      /* 素材库文件在画布快照之外，这一格撤销「顺带要回滚哪些库内容」记在这里： */
       assetEdits: [],
     }),
   );
@@ -7780,16 +7466,7 @@ function blurMarkEditing() {
     } catch (_) {}
   }
 }
-/* 画布上「绘制文字」（.mk-text）编辑中，点其它任何位置都必须先退出编辑态。
-   为什么不能指望浏览器自己移走焦点：画布空白、节点、组、端子与各类拖拽手柄的
-   mousedown 普遍 preventDefault（各自为了阻止原生拖选 / 保住拖拽），preventDefault
-   会连「焦点转移」一起挡掉 —— contentEditable 便一直握着 document.activeElement；
-   而 renderCanvas 在 isMarkTextEditing() 为真时又把重绘 defer 掉，于是点哪儿都退不出
-   编辑态、被推迟的重绘也永远补不上（选中态 / 文本 DOM 停在编辑形态）。
-   这里在 document 捕获阶段显式补一次 blur（早于任何 preventDefault 生效），
-   只放行「点在正在编辑的那枚绘制自身内部」——移动 / 缩放手柄、工具条、颜色选择器。
-   blur 处理器负责落盘正文并兑现之前被 defer 的重绘。返回是否真的收起了编辑态，
-   便于回归测试直接跑这段判据。 */
+/* 画布上「绘制文字」（.mk-text）编辑中，点其它任何位置都必须先退出编辑态。 */
 function markTextBlurOnOutsidePointer(ev) {
   const ae = document.activeElement;
   if (
@@ -7996,12 +7673,7 @@ function gridDevPx(v, dpr) {
   const d = dpr > 0 && isFinite(dpr) ? dpr : gridDpr();
   return Math.round(Number(v) * d) / d;
 }
-/* ── 点阵抽稀（拉远时跳点）──────────────────────────────────────────────────
-   落屏一格 = grid()×zoom（CSS px）。缩得越小，格距就越小，每格一个点会密成一片糊。
-   这里按 1/2/4/8… 的倍数跳掉一部分网点：倍数取「让落屏格距不小于 GRID_MIN_CSS_PX
-   的最小 2 的幂」，于是格距始终落在 [GRID_MIN_CSS_PX, 2×) 之间 —— 越拉越疏，不会堆积。
-   只作用于底纹；吸附仍按 grid() 走（节点落点、坐标轴刻度都不变）。
-   倍数只取 2 的幂，间距因此仍是「基准格距的整数倍」，整设备像素量化口径不受影响。 */
+/* ── 点阵抽稀（拉远时跳点） */
 const GRID_MIN_CSS_PX = 12;
 function gridDotMul(cssStep) {
   const step = Number(cssStep);
@@ -8010,19 +7682,7 @@ function gridDotMul(cssStep) {
   while (step * m < GRID_MIN_CSS_PX && m < 4096) m *= 2;
   return m;
 }
-/* 背景点阵间距 = snap×zoom×抽稀倍数；点径随 zoom 缩小，拉远时网格点不会显得过大。
-   ── 为什么所有值都要量化到整设备像素 ─────────────────────────────────────────
-   CSS 的 repeat 背景在 Chromium 里是「按 background-size 栅格化一张贴图，再平铺」。
-   尺寸或位置只要带小数（相机一平移，--grid-x / -y 就是小数；滚轮缩放过一次，
-   --grid-size 也是小数），每张平铺贴图落在不同的亚像素相位上，点的抗锯齿覆盖率
-   逐帧变一点 —— 整片点阵就会以「呼吸」的样子闪，拖动画布时最明显。
-   把尺寸与相位都对齐到整设备像素（乘 dpr 取整再除回来），贴图与每张平铺的位置恒定，
-   点的形状不再随相机变化，闪烁从根上消失；点径（--grid-dot-r / -end）留在贴图内部，
-   只要贴图不被重采样它就不会抖，所以照旧随 zoom 连续变化，不额外量化。
-   副作用只有一个：贴图间距变成「最接近的整设备像素」（24×1.13=27.12 → 27），点阵与
-   节点落点会有 <0.5 设备像素的累积错位 —— 点阵只是底纹、没有任何参照线，肉眼不可见；
-   换来的是不再闪。壳内舞台（syncSuperInnerPanDom）与长任务图的点阵走同一口径 gridDevPx。
-   写值前比一次缓存：相机只动一个轴时另一轴（以及 zoom 不变时的尺寸 / 点径）不再重复写。 */
+/* 背景点阵间距 = snap×zoom×抽稀倍数；点径随 zoom 缩小，拉远时网格点不会显得过大。 */
 function syncCanvasGrid() {
   const canvas = $("#canvas");
   if (!canvas || !S.cam) return;
@@ -8055,13 +7715,7 @@ function syncCanvasGrid() {
   if (canvas._gR !== ir) { canvas._gR = ir; canvas.style.setProperty("--grid-dot-r", ir); }
   if (canvas._gE !== ie) { canvas._gE = ie; canvas.style.setProperty("--grid-dot-end", ie); }
 }
-/* ── 画布坐标轴（横轴 / 纵轴边缘的灰色小数字）────────────────────────────────
-   只是坐标提示：屏幕像素 → 世界坐标 = (屏幕像素 - 相机平移) / 缩放（与 toStage 同一份口径），
-   再除一格网格（grid()）换成「单位」显示 —— 一格小网格 = 1 单位，数字与像素无关。
-   横轴贴画布下缘、纵轴贴左缘。刻度间距取当前网格的 1/2/5×10ⁿ 倍（即 1/2/5×10ⁿ 单位），
-   保证相邻数字落屏至少 AXIS_MIN_GAP 像素；
-   相机平移 / 缩放每帧走 applyTransform → 这里重排一次，只改已有 number span 的位置与
-   文本，不重建节点（不碰热路径上的其它东西）。挂 #stage 外面，数字不随相机缩放。 */
+/* ── 画布坐标轴（横轴 / 纵轴边缘的灰色小数字） */
 const AXIS_MIN_GAP = 72;
 const AXIS_STEP_MUL = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000, 50000];
 function axisStepWorld() {
@@ -8210,16 +7864,10 @@ function isControlKind(n) {
 ;
 
 
-/* ── 动态端子节点（端子随已连数据线增量）的**专用控制端子** ────────────────
-   proc_text / proc_image / agent_task / input_*：输入端子 0 = 提示词 /
-   内容入口，之后每多一条数据线多一颗；控制端子固定在数据槽之后**单独一颗**，
-   数据线永远不占它、控制线也只能落它（与 video_gen 的固定控制口同一语义，
-   区别只是号随数据槽增长 —— 数据槽一变就由 syncDynCtrlWires 把控制线重绑过去）。
-   判据与端子数、配色、接线校验、落点、快照共用这一处，不许各处自算一份：
-   inPortIsControl / inPortKindOf / inputCount（app.js）、dataNodeControlInPort /
-   connectError / addWire / removeWire（app-nodes.js）、端口徽标（app-canvas.js）。 */
+/* ── 动态端子节点（端子随已连数据线增量）的**专用控制端子** */
 function isDynCtrlNode(node) {
   if (!node) return false;
+  if (node.kind === "proc_video" && node.videoMediaMode === "first_last") return false;
   if (isControlKind(node)) return false; /* 控制类节点整排端子都收控制线，不走这套 */
   if (isFnToolNode(node)) return false; /* 工具 / 函数：端口 0 就是控制口，参数即端子 */
   /* 名单就地写在函数里（不单开一个常量数组）：源码切片沙箱只抽函数，
@@ -8284,12 +7932,7 @@ function syncAllDynCtrlWires(wf) {
   return moved;
 }
 
-/* ── 端子「是控制端子还是数据端子」的单一真源 ──────────────────────────────
-   控制端子只能与控制端子相连（数据端子只能与数据端子相连），判定要用**同一份**
-   端子归类：画布端子配色（app-canvas.js）、接线校验（app-nodes.js connectError）、
-   落点（app-nodes.js addWire）三处都问这里，任一处自算一份就会出现
-   「显示是控制口、却被当成数据口接上」这类错位。
-   数据端子的类型（text / image / video …）另有各节点自己的真源，不在这里判。 */
+/* ── 端子「是控制端子还是数据端子」的单一真源 */
 function inPortIsControl(node, idx) {
   if (!node) return false;
   const i = Number(idx);
@@ -8304,6 +7947,8 @@ function inPortIsControl(node, idx) {
   if (node.kind === "breeze_gen") return i === 4; /* 端口4=控制输入 */
   /* DeepSeek 云端语音：0=内容输入（文本 / 音频）· 1=控制输入 */
   if (node.kind === "deepseek_tts" || node.kind === "deepseek_asr") return i === 1;
+  /* Suno 音乐生成：0=歌词 · 1=风格 · 2=排除风格 · 3=曲名 · 4=控制输入 */
+  if (node.kind === "suno_gen") return i === 4;
   /* InfiniteTalk / FLUX 3 / Qwen Image / Krea 2 / MOSS Image：自定义工作流模式固定 0 号为控制输入，否则保持各自内置端口 */
   if (
     (node.kind === "infinitetalk_gen" || node.kind === "flux3klein_gen" || node.kind === "qwenimage_gen" || node.kind === "krea2_gen" || node.kind === "mossimage_gen") &&
@@ -8330,6 +7975,7 @@ function inPortIsControl(node, idx) {
   if (node.kind === "video_gen") return i === videoGenControlPort(node);
   if (isVideoPostKind(node)) return i === 0;
   if (node.kind === "remotion") return remotionPortIsControl(node, i);
+  if (node.kind === "proc_video" && node.videoMediaMode === "first_last") return i === 3;
   /* 动态端子节点：控制端子 = 数据槽之后那颗（专用，数据线永不占；见 dynCtrlInPortIndex） */
   if (typeof isDynCtrlNode === "function" && isDynCtrlNode(node))
     return typeof dynCtrlInPortIndex === "function" && i === dynCtrlInPortIndex(node);
@@ -8337,11 +7983,7 @@ function inPortIsControl(node, idx) {
   return false;
 }
 
-/* Remotion 的「无差别端子」：数据线与控制线共用同一批口，端子 0、1、2… 都可能是控制口。
-   所以它的控制语义**不能按节点固定**，只能按「这颗口上现在挂的是什么线」判定 ——
-   来源是控制节点（control / task 等）就是控制口，否则是数据口。空口恒按数据口算
-   （控制线要落空口时先到先占，见 app-nodes.js connectError / dataNodeControlInPort）。
-   这是全仓唯一按连线反推控制语义的节点，所以判定与配色 / 接线校验 / 落点共用这一处。 */
+/* Remotion 的「无差别端子」：数据线与控制线共用同一批口，端子 0、1、2… 都可能是控制口。 */
 function remotionPortIsControl(node, idx) {
   if (!node || !S.wf) return false;
   const i = Number(idx);
@@ -8364,6 +8006,8 @@ const IN_PORT_DATA_KINDS = {
   /* DeepSeek 云端语音：合成 0=文本 · 1=控制；识别 0=音频 · 1=控制 */
   deepseek_tts: ["text", "control"],
   deepseek_asr: ["audio", "control"],
+  /* Suno 音乐生成：0=歌词 · 1=风格 · 2=排除风格 · 3=曲名 · 4=控制 */
+  suno_gen: ["text", "text", "text", "text", "control"],
   /* Breeze 语音：0=待合成文本 · 1=参考音频（音频文件 URL）· 2=参考文稿 · 3=指令 · 4=控制输入 */
   breeze_gen: ["text", "audio", "text", "text", "control"],
   /* MT 音频频谱分析：0=音频或视频（任意路径 / file:/// URL；视频只取音轨）。
@@ -8422,6 +8066,8 @@ function inPortKindOf(node, idx) {
       : remotionPortIsControl(node, i)
         ? "control"
         : null;
+  if (node.kind === "proc_video" && node.videoMediaMode === "first_last")
+    return i === 0 ? "text" : i === 1 || i === 2 ? "image" : i === 3 ? "control" : null;
   /* 动态端子节点：专用控制端子声明 control，数据槽不声明类型（任意） */
   if (typeof isDynCtrlNode === "function" && isDynCtrlNode(node))
     return typeof dynCtrlInPortIndex === "function" && i === dynCtrlInPortIndex(node) ? "control" : null;
@@ -8481,6 +8127,7 @@ function hasFixedInPorts(n) {
       /* 表单输入：固定 1 颗「引用」入端子 —— 断线不重排、端子号恒为 0 */
       n.kind === "input_form" ||
       n.kind === "mutex" ||
+      n.kind === "suno_gen" ||
       n.kind === "yue_gen" ||
       n.kind === "moss_music" ||
       n.kind === "breeze_gen" ||
@@ -8493,6 +8140,7 @@ function hasFixedInPorts(n) {
       n.kind === "image_upscale" ||
       (typeof isQaKindNode === "function" && isQaKindNode(n)) ||
       n.kind === "video_gen" ||
+      (n.kind === "proc_video" && n.videoMediaMode === "first_last") ||
       isVideoPostKind(n) ||
       /* Remotion 未固化时是无差别动态端子（与 proc_text 同族）：断线可以重排端子号，
          控制语义按连线反推而不是按节点固定；**固化后端子由契约钉死**，断线绝不重排 */
@@ -8557,6 +8205,10 @@ function firstFreeInPortIndex(node, wf) {
       if (!used.has(k) || remotionContract[k].list) return k;
     return null;
   }
+  if (node.kind === "proc_video" && node.videoMediaMode === "first_last") {
+    for (let k = 0; k < 3; k++) if (!used.has(k)) return k;
+    return null;
+  }
   /* 动态端子节点的专用控制端子永远不算「数据落点」：它恒没挂数据线，按「没挂线」挑会
      挑中它，数据线就把控制通道占了（数据槽 0..ctrl-1 里恒有一颗空槽，够接） */
   const ctrlPort =
@@ -8588,7 +8240,8 @@ function wireFromIsControl(w, wf) {
     return Number(w.fromIndex || 0) >= comfyCustomOutputSpecs(from).length;
   /* 音乐 / 视频 / 语音 / Remotion：端口1 为控制输出（生成完成后触发下游控制目标） */
   if (
-    (from.kind === "yue_gen" ||
+    (from.kind === "suno_gen" ||
+      from.kind === "yue_gen" ||
       from.kind === "flux3klein_gen" ||
       from.kind === "qwenimage_gen" ||
       from.kind === "krea2_gen" ||
@@ -8608,10 +8261,7 @@ function wireFromIsControl(w, wf) {
   )
     return true;
   const to = nodeByIdIn(w.to, wf);
-  /* 壳内桥接优先判：这条线的 fromIndex 是**壳的输入端子号**（内侧桥接 = 壳 → 子节点），
-     不能拿去问「输出端子判据」。历史 bug：内置「Markdown 转 PDF」壳 3 入 2 出，端子 2 / 3
-     的桥接线被下面的输出判据判成控制线 → wiresTo() 静默滤掉 → 内部函数恒收不到「输出路径」。
-     只对工具 / 函数壳（参数即端子的那类）走这个分支，普通节点层仍按外侧输出口径判。 */
+  /* 壳内桥接优先判：这条线的 fromIndex 是**壳的输入端子号**（内侧桥接 = 壳 → 子节点）， */
   if (isFnToolNode(from) && to && nodeParentSuperId(to) === from.id) {
     return superInPortIsControl(from, w.fromIndex, wf);
   }
@@ -8629,12 +8279,7 @@ function wireFromIsControl(w, wf) {
   /* 其余（多输入生成节点 / 递归隧穿）：统一走「该节点这个输出口会不会发控制」 */
   return nodeEmitsControlOnPort(from, w.fromIndex, wf, new Set());
 }
-/* 数据输入（不含控制节点连入的指挥线；关系线不参与数据流）
-   「参数」端子上的线不算内容输入：它只在运行时覆写配置（见 app-node-params.js）——
-   混进 wiresTo / allWiresTo 会让「第一个来源」变成参数节点、动态端子数也跟着变，
-   所以在这里一次剔除。要读参数线用 NParam.paramWires(node)。
-   ⚠ 判定写成内联的端子号比较而不是调 isParamWire()：这两个函数常被冒烟单独切出来跑
-   （test/smoke-global-refs.js、smoke-fn-array-param.js 的 vm 沙箱里没有 isParamWire）。 */
+/* 数据输入（不含控制节点连入的指挥线；关系线不参与数据流） */
 function wiresTo(id) {
   const npIdx = typeof PARAM_IN_INDEX === "number" ? PARAM_IN_INDEX : 9001;
   return S.wf.wires
@@ -8642,11 +8287,7 @@ function wiresTo(id) {
       (w) =>
         w.to === id &&
         !w.rel &&
-        /* 组线不是数据线：来源是「组」（w.from = "grp:<id>"，nodeById 取不到），
-           或者是节点层的组输出端子（w.sup 记着来源层，第 9003 号端子）。
-           留在这里会让所有「按来源节点取数」的路径拿到 null —— 统一在这里挡掉，
-           需要组线的地方（组端子占位 / 组清单）直接读 S.wf.wires。
-           直接看 w.grp / w.sup 而不调 isGroupWire：这两只取线函数会被单独抽进冒烟沙箱跑。 */
+        /* 组线不是数据线：来源是「组」（w.from = "grp:<id>"，nodeById 取不到）， */
         !(w && !w.rel && (w.grp || w.sup)) &&
         Number(w.toIndex) !== npIdx &&
         !wireFromIsControl(w),
@@ -8690,6 +8331,7 @@ function isTextSource(n) {
        （与 video_gen 把产物路径当文本对外同口径），可进文本 / 媒体路径端子 */
     n.kind === "input_audio" ||
     n.kind === "input_video" ||
+    n.kind === "suno_gen" ||
     n.kind === "yue_gen" ||
     n.kind === "moss_music" ||
     n.kind === "breeze_gen" ||
@@ -8700,10 +8342,7 @@ function isTextSource(n) {
     n.kind === "super" ||
     n.kind === "function" ||
     isToolNode(n) ||
-    /* 保存节点：唯一输出端子给的就是本次保存的内容 —— 文本类保存（含 PDF：内容是落盘地址）
-       因此可进文本端子 / 可被 @ 引用 / 可进全局广播。图像 / 音频 / 视频类保存不算文本来源，
-       既避免 @ 候选里冒出这些节点，也不让它们被当文本喂进纯文本处理。
-       （typeof 守卫：本函数会被冒烟脚本按函数体抠进沙箱，沙箱里不一定带这个帮手） */
+    /* 保存节点：唯一输出端子给的就是本次保存的内容 —— 文本类保存（含 PDF：内容是落盘地址） */
     (typeof saveNodeOutputsText === "function" && saveNodeOutputsText(n))
   );
 }
@@ -8731,10 +8370,7 @@ function isImageSource(n) {
     n.kind === "split"
   );
 }
-/* 连线着色：从图像类节点拉出的数据线（控制线仍用金色）。
-   工具 / 函数节点没有「图像类 kind」可看，改按真正接出来的那个端子的声明类型判定；
-   素材节点同理 —— 整节点既可能是文本也可能是图像，只有条目端子说得清（assetPortKind）。
-   其余节点仍只看源节点 kind（行为逐字不变）。 */
+/* 连线着色：从图像类节点拉出的数据线（控制线仍用金色）。 */
 function isImageWireFrom(n, fromIndex) {
   if (!n) return false;
   if (
@@ -8784,6 +8420,7 @@ function isAudioWireFrom(n, fromIndex) {
   )
     return wireSourceMediaType(n, fromIndex) === "audio";
   return (
+    n.kind === "suno_gen" ||
     n.kind === "yue_gen" ||
     n.kind === "breeze_gen"
   );
@@ -8816,25 +8453,14 @@ function isVideoWireFrom(n, fromIndex) {
   );
 }
 
-/* ── 工具节点 / 函数节点：单一真源判定与参数模型（渲染层全量契约见 docs/tool-function-nodes.md）
-   ① 工具节点 = 节点层变体 kind super + tool:true（沿用 db:/dev: 变体模式），因此白得
-      节点层的整套子画布能力（展开壳 / 进入 / 拖入收纳 / 内外桥接 / 尺寸）。引擎按
-      isToolNode() 分发（不再看 kind 字面值）；旧存档的普通 kind "tool" 在加载 / 插入时
-      经 migrateToolNodeToSuperForm() 一次性原地转成该变体（见 migrateWf 与 app-tools.js）。
-      两类形态统一以 toolConfig{name,description,inputs,outputs} 存储，参数增删即端子增删
-      （端子数以参数为准，与画布连线无关），标题默认 = 工具名、手动改名后 name 独立。
-   ② 函数节点 = 普通 kind "function"；字段 fnName/description/jscode/inputs/outputs。
-   两类共享同一份参数条目模型 [{name, kind}]，kind ∈ text | image（缺省 text）。 */
+/* ── 工具节点 / 函数节点：单一真源判定与参数模型（渲染层全量契约见 docs/tool-function-nodes.md） */
 function isToolNode(n) {
   return !!(
     n &&
     ((n.kind === "super" && !!n.tool && !n.db) || n.kind === "tool")
   );
 }
-/* 工具节点形态归一（一次性 · 幂等）：旧 kind:"tool" 节点原地转成 super + tool:true 变体。
-   只改「形态字段」：id / 标题 / 坐标 / 尺寸 / toolConfig / toolLibId / 父子归属
-   （parentSuperId 与其内部子节点）一律原样保留，连线两端仍是同一批 id 与端子序号，
-   所以既不需要改写连线，也不会改动画布内容。已是新形态（或不是工具节点）时返回 false。 */
+/* 工具节点形态归一（一次性 · 幂等）：旧 kind:"tool" 节点原地转成 super + tool:true 变体。 */
 function migrateToolNodeToSuperForm(n) {
   if (!n || n.kind !== "tool") return false;
   n.kind = "super";
@@ -8852,11 +8478,7 @@ function isFunctionNode(n) {
 function isFnToolNode(n) {
   return isToolNode(n) || isFunctionNode(n);
 }
-/* ── 端子契约（参数优先）：工具 / 函数节点的端子数与性质由 toolConfig 参数钉死，
-   与画布连线无关 —— 输入 0 = 控制入、1..N = 各输入参数；输出 0..M-1 = 各输出参数、
-   M（末位）= 控制出。普通节点层的端子随连线伸缩、控制性由连线推断（见下方
-   superInPortIsControl / superOutPortIsControl），工具节点必须改按序号固定判定，
-   否则展开子画布后内侧桥接 / 汇流端子的控制色与取数通道会随连线漂移。 */
+/* ── 端子契约（参数优先）：工具 / 函数节点的端子数与性质由 toolConfig 参数钉死， */
 function fnToolInPortIsControl(node, i) {
   return isFnToolNode(node) && Number(i || 0) === 0;
 }
@@ -8978,17 +8600,7 @@ function fnToolParamList(node, dir) {
   return [];
 }
 
-/* ── 参数重排（需求：工具 / 函数节点允许调整输入输出参数顺序） ──
- * 参数即端子：inputs[i] ↔ 外侧输入端子 i+1、outputs[j] ↔ 输出端子 j。
- * 把某一参数从 from 移到 to（数组下标，to = 移入后的位置；支持上移 / 下移 /
- * 拖动 insert 整段移位）后，凡指向该节点的数据线要按「参数跟端子走」重映射端子号，
- * 否则换序只改了名字、线仍连旧端子 —— 语义错位。重映射口径：
- *   输入方向（dir="in"）：线 to === node.id，数据端子号 ∈ 1..N → 依 perm 重映射；
- *   输出方向（dir="out"）：线 from === node.id，数据端子号 ∈ 0..M-1 → 依 perm 重映射。
- * 控制端子（输入 0 / 输出末位）、关系线、与该节点无关的线一律不动；
- * 超级壳（工具节点变体）内侧桥接 / 汇流线同样按端子号重映射（另一头是否壳内子节点
- * 不影响「端子号 = 参数位置」的语义）。返回 perm（oldIdx → newIdx）供冒烟断言；
- * S.wf 缺失（纯数据环境）时仍返回 perm，只是不真正改线。 */
+/* ── 参数重排（需求：工具 / 函数节点允许调整输入输出参数顺序） */
 function fnToolMoveParam(node, dir, from, to) {
   const list = fnToolParamList(node, dir);
   const n = list.length;
@@ -9013,14 +8625,7 @@ function fnToolMoveParam(node, dir, from, to) {
   return perm;
 }
 
-/* 参数重排后按 perm（oldIdx → newIdx）重映射节点数据线端子号。
- * 工具节点 = 超级壳变体，同一节点上有四类线都要按端子号跟参数走：
- *   ① 外侧输入：w.to === node.id（来源非壳内子节点）→ toIndex ∈ 1..N（dir in）
- *   ② 内侧桥接：w.from === node.id 且目标是壳内子节点 → fromIndex ∈ 1..N（dir in）
- *   ③ 外侧输出：w.from === node.id（目标非壳内子节点）→ fromIndex ∈ 0..M-1（dir out）
- *   ④ 内侧汇流：w.to === node.id 且来源是壳内子节点 → toIndex ∈ 0..M-1（dir out）
- * 函数节点无壳，只命中 ①③。控制端子（输入 0 / 输出末位）、关系线不参与。
- * 纯函数：不依赖 UI，S.wf 存在才实际改写线；返回是否改过。 */
+/* 参数重排后按 perm（oldIdx → newIdx）重映射节点数据线端子号。 */
 function fnToolRemapParamWires(node, dir, n, perm) {
   if (!node || !S.wf || !Array.isArray(S.wf.wires)) return false;
   const wires = S.wf.wires;
@@ -9115,19 +8720,7 @@ function fnToolPortIsList(node, dir, idx) {
   const e = fnToolParamList(node, "in")[i - 1];
   return !!(e && e.list === true);
 }
-/* 端子值 ↔ 端子声明类型的唯一归一处（只做形状转换，不吞数据）：工具 / 函数节点、
-   Agent func-call 注入、超级壳层内外桥接全部复用这一份，不再各写一套。
-   声明类型域 = text | image | video | audio（唯一清单 FN_TOOL_PORT_KINDS）。
-   · 声明 image / video / audio，实际拿到的是路径文本（"E:\a.png" /
-     {kind:"text",text:"E:\a.mp4"} / {kind:"path",path}）→ 转 {kind,path,text}，
-     下游保存节点与媒体端子才认它；opts.loose = true（注入点口径：参数类型是定义里
-     写明的，字符串一律按路径收下）时不检查扩展名，否则只认该类媒体扩展名 ——
-     不把散文臆造成媒体。
-   · 声明 text，实际拿到媒体值 → 取其路径作文本（fix = "text"：形状降级，调用方据此
-     在节点摘要提示一句，路径本身不丢）。
-   · 值本身为空、端子无声明（普通节点 / 控制端子 / 旧画布）一律原样返回。
-   返回 { value, fix }：fix = "" | "image" | "video" | "audio"（文本→媒体，补齐形状）
-   | "text"（媒体→文本，降级）。 */
+/* 端子值 ↔ 端子声明类型的唯一归一处（只做形状转换，不吞数据）：工具 / 函数节点、 */
 const FN_TOOL_IMG_EXT_RE = /\.(png|jpe?g|webp|gif|bmp|svg|ico|avif|apng|tiff?)$/i; /* 与 js-exec mediaKindOfPath / inferMediaFromSource 同一图像扩展名口径 */
 const FN_TOOL_VIDEO_EXT_RE = /\.(mp4|m4v|webm|mov|avi|mkv|wmv|flv|3gp|mpe?g|ogv)$/i;
 const FN_TOOL_AUDIO_EXT_RE = /\.(mp3|wav|ogg|oga|m4a|aac|flac|opus|amr|aiff?|weba)$/i;
@@ -9207,15 +8800,7 @@ function notePortKindFix(node, dir, idx, fix, name) {
   if (node._portKindFix.indexOf(msg) < 0) node._portKindFix.push(msg);
   while (node._portKindFix.length > 4) node._portKindFix.shift();
 }
-/* 单条参数归一：确保 {name, kind[, list][, description][, optional]}，name 空补默认名，
-   kind 只认 text|image|video|audio（白名单外 / 缺省一律 text）。
-   dir = "in" 时保留 list 布尔（列表入参：一条线喂一组值，供 fnToolPortIsList 判定）；
-   dir = "out"（含省略）时一律清掉 list —— 列表只是输入侧的取值语义，输出方向「参数即端子」
-   的端子表必须与 kind 一一对应，留着它会让输出端子被曲解成可展开的多值端子。
-   description（参数说明）入出参都保留：它是「描述自足」六项判据里「每个参数含义」的载体，
-   Agent 侧最终会拼进给模型的参数描述（见 dsh/gateway/tools-plugin.mjs）。
-   optional（可选位）只在输入侧保留：给模型的 required 列表据此生成；**未标注 = 必填**
-   （与历史口径一致，老工具包升级后行为不变）。 */
+/* 单条参数归一：确保 {name, kind[, list][, description][, optional]}，name 空补默认名， */
 function normFnToolEntry(e, i, dir) {
   if (e == null || typeof e !== "object") e = {};
   const name = String(e.name == null ? "" : e.name).trim();
@@ -9267,11 +8852,7 @@ function ensureFnToolNodeState(node) {
         : {};
     if (typeof c.name !== "string") c.name = "";
     if (typeof c.description !== "string") c.description = "";
-    /* 「描述自足」的工具级字段（给 Agent 看，缺省空串 = 未写，不报错）：
-       · example   一份完整的最小成功调用（JSON 文本，键 = 参数名）——失败回执 / 冒烟 / 测试台都用它；
-       · limits    会失败的情形与限制（如路径规则、必须存在的目录、输入形式）；
-       · atLeastOne 参数组「至少给一个」：[[参数名, 参数名], …]（每组 ≥ 2 个名字才保留）。
-       参数即端子，这三个字段不参与端子计算，只描述调用方式。 */
+    /* 「描述自足」的工具级字段（给 Agent 看，缺省空串 = 未写，不报错）： */
     if (typeof c.example !== "string") c.example = "";
     if (typeof c.limits !== "string") c.limits = "";
     if (!Array.isArray(c.atLeastOne)) c.atLeastOne = [];
@@ -9298,12 +8879,7 @@ function ensureFnToolNodeState(node) {
     node.toolConfig = c;
   }
 }
-/* 「描述自足」自检（与 test/smoke-tools.js 的内置工具硬判据同一口径）：
-   返回缺失项的中文名数组，空数组 = 达标。只判「写没写」，不判写得好不好。
-   六项判据的落地：用途（description）/ 每个入参含义 / 每个出参含义 / 最小调用示例
-   （必须是键为入参名的合法 JSON 对象）/ 限制与失败情形 / 可选性（参数说明里写清，
-   真正可选的参数必须标 optional；「至少给一个」的参数组只能引用存在的入参名）。
-   工具节点仅提示、不阻断保存；随包内置工具由冒烟测试硬性拦下。 */
+/* 「描述自足」自检（与 test/smoke-tools.js 的内置工具硬判据同一口径）： */
 function toolSelfSuffMissing(node) {
   if (!node || !isToolNode(node)) return [];
   const c =
@@ -9432,20 +9008,7 @@ function globalRefSources(exceptId) {
   return out;
 }
 
-/* ===== @ 引用切词（标题 / 标签可以含空格的唯一真源）=====
-   节点标题与 Tag 都可能带空格（重名自动编号本身就是「文本节点 2」），而旧写法
-   一律 `/@([^\s@，。；、！？：,!?;:]+)/`「遇空格就断」，于是 @文本节点 2 只切出
-   「文本节点」→ 走前缀兜底时撞上另一个同前缀节点（错误引用），写回整条标题后
-   剩下的「 2」还留在正文里（回显与实发都多出一截残渣）。统一改成 atMentionsOf：
-     1 整名优先：@ 之后能整段等上某个已知候选名（标题 / Tag；名字里的空格在正文里
-       可多可少可省略，但 @ 与首字之间不许插空格）→ 连空格一起消费掉。
-       不含空格的名字要求右邻是分隔符 / 结尾，免得 @图片处理 被切成 @图片。
-     2 半截标题：整名等不上时按旧口径切非空白 token；若它正好是某个候选名的开头，
-       且正文接着把剩下的字也写完了 → 一并消费（不再留残渣）。
-     3 都没命中：保留旧的短 token，交给调用方按「全等 → 去尾标点 → 前缀」判一次，
-       判不中就报未解析。
-   resolveRefs / resolveRefsAgg / 提示词高亮 / 节点浏览态高亮 / 明文 @ 命中判定 /
-   !@数据库 引用全部走这里，避免各处各写一套切词又互相对不上。 */
+/* ===== @ 引用切词（标题 / 标签可以含空格的唯一真源） */
 const AT_REF_STOP = /[^\s@，。；、！？：,!?;:]/;
 const AT_REF_EDGE = /[\s@，。；、！？：,!?;:()（）"'「」【】]/;
 const AT_REF_WS_TEXT = /[ \t]/;
@@ -9577,10 +9140,7 @@ function mapAtMentions(text, names, fn, opts) {
   return eachAtMention(text, names, null, fn, opts);
 }
 
-/* ===== @ 明文引用命中判定（全局广播注入的唯一门槛）=====
-   与 resolveRefs / resolveRefsAgg / promptRefBackdropHtml 用同一套切词（atMentionsOf）
-   与同一套匹配规则（findCandidateByTitle / tagByAtToken + nodeHasTag），
-   保证「提示词里明文 @ 命中的来源」与「实际被解析注入的来源」严格一致。 */
+/* ===== @ 明文引用命中判定（全局广播注入的唯一门槛） */
 function atTokensOf(text, names) {
   return atMentionsOf(text, names).map((h) => h.name || h.token);
 }
@@ -9761,13 +9321,7 @@ function globalChipKindCls(n) {
   return nodeKindCls(n);
 }
 
-/* ═══════════ Remotion 固化端子契约（唯一真源）═══════════════════════════
- * Remotion 节点固化后，端子不再「无差别增量」，而由合成源码里导出的 inputs 契约钉死：
- *   export const inputs = [{ key:"hero", kind:"image", label:"主图", required:true }]
- * 端子表 = 契约项（第 i 项 ↔ 第 i 号端子）+ 末尾一颗专用控制输入端子。
- * 没固化的老节点（无契约）沿用原来的无差别动态端子，行为一字不变。
- * 契约解析 / 校验在 app-nodes.js（remotionContractOf / remotionParseContract），
- * 这里只读节点上已固化好的 remotionInputs，供端子数 / 类型 / 标签 / 控制口共用。 */
+/* ═══════════ Remotion 固化端子契约（唯一真源） */
 function remotionContractOf(node) {
   if (!node || node.kind !== "remotion") return [];
   const list = Array.isArray(node.remotionInputs) ? node.remotionInputs : [];
@@ -9854,6 +9408,8 @@ function inputCount(node) {
   if (node.kind === "audio_spectrum") return 1;
   /* DeepSeek 云端语音：0=文本 / 音频 · 1=控制输入（固定 2 颗，不随连线增量） */
   if (node.kind === "deepseek_tts" || node.kind === "deepseek_asr") return 2;
+  /* Suno 音乐生成：0=歌词 · 1=风格 · 2=排除风格 · 3=曲名 · 4=控制输入（固定 5 颗） */
+  if (node.kind === "suno_gen") return 5;
   /* InfiniteTalk / FLUX 3 / Qwen Image：自定义工作流模式按参数表动态生端口，内置模式保持固定 */
   if (
     (node.kind === "infinitetalk_gen" || node.kind === "flux3klein_gen" || node.kind === "qwenimage_gen" || node.kind === "krea2_gen" || node.kind === "mossimage_gen") &&
@@ -9878,11 +9434,7 @@ function inputCount(node) {
   if (node.kind === "image_upscale") return 2;
   if (node.kind === "video_gen") return videoGenInputCount(node); /* 端口0=控制输入（固定）· 端口1+=数据槽 */
   if (isVideoPostKind(node)) return videoPostInputCount(node); /* 端口0=控制 · 端口1=源视频 · 端口2+=可选素材 */
-  /* Remotion 视频：**无差别动态端子**（与 proc_text 同一套增量口径）——
-     端口 0、1、2… 连一条长一条，数据线与控制线共用同一批端子（先到先占，见
-     remotionPortIsControl）；描述已搬进节点（node.text），不再占端子。
-     端子数 = max(已挂线数 + 1, 最高已占端口 + 2)：恒留一颗空槽，最高那颗口不会
-     「有线却没画出来」。取值见 app-nodes.js remotionInputList。 */
+  /* Remotion 视频：**无差别动态端子**（与 proc_text 同一套增量口径）—— */
   if (node.kind === "remotion") {
     /* 固化后：契约项各一颗端子 + 末尾一颗专用控制输入端子（固定，不随连线增量）。
        未固化：无差别动态端子（与 proc_text 同一套增量口径）——端口 0、1、2… 连一条长一条，
@@ -9896,6 +9448,7 @@ function inputCount(node) {
   }
   if (node.kind === "net_recv") return 0; /* 接收是异步源，无数据输入 */
   if (node.kind === "net_send") return 2; /* 端口0=信息输入(数据) · 端口1=控制输入 */
+  if (node.kind === "proc_video" && node.videoMediaMode === "first_last") return 4;
   /* 动态端子节点（proc_text / proc_image / agent_task / input_*）：
      数据槽 0..N-1（0 = 提示词 / 内容入口，恒留一颗空槽）+ 末位专用控制端子。
      控制端子恒存在（画布上恒显示一颗控制口），数据线与控制线各走各的号。 */
@@ -9941,13 +9494,7 @@ function videoGenMaxAudios(node) {
   const n = Number(raw);
   return Number.isFinite(n) ? Math.max(0, Math.min(6, Math.round(n))) : 3;
 }
-/* 分段衔接（长视频无缝衔接）：内置两种模式各多一个数据槽 ——
-   接「上一段视频」，由后端取末帧/末段做引导 + 按重绘幅度重置画质（详见 guides/nodes/）。
-   · FL2VA：槽排在首/末帧之后，宿主拿末帧当 first_frame 锚定构图。
-   · R2V（多参考）：参考图节点没有 first_frame，衔接以「上一段末尾 N 帧」充当一路参考视频
-     （官方 ref 规范里 <Video N> 本就是 continuation starting point）。
-     槽位**必须排在参考图/参考视频/参考音频三组之后**，见 videoGenSlotMeta。
-   自建工作流模式由工作流自身决定端口，不加。 */
+/* 分段衔接（长视频无缝衔接）：内置两种模式各多一个数据槽 —— */
 function videoGenMaxChains(node) {
   if (isCustomVideoGen(node)) return 0;
   return node && node.chainEnabled === true ? 1 : 0;
@@ -9996,30 +9543,13 @@ function customWfInputCount(node) {
   const nAud = Math.min(capAud, files.filter((p) => p.type === "audio").length);
   return 1 + nImg + nVid + nAud; /* 数据槽总数：槽1=文本 · 槽2+=文件槽（控制输入不在数据槽里） */
 }
-/* H3（video_gen）端子布局 v5：**控制输入固定在最前 = 端口 0**，数据端口 1..N 往后连成一片。
-   与 Remotion / 视频超分 / 补帧同一条规矩：所有节点的「控制」都在第一个端子，
-   用户扫一眼端子排就知道哪颗是开关，不必数到末尾去找。
-   两套编号必须分清（历史上混用过，导致末位控制口根本没渲染出来、端口 0 还多出一个错槽）：
-   · 数据槽号 slot（1 起始）= 1 提示词 · 2.. 参考图 / 视频 / 音频。引擎、后端参数名
-     （ref_image_0..8 / ref_video_0..2 / ref_audio_0..2）与自建工作流参数表（「端子 N」）
-     一律用这套号，本次不动它；videoGenSlotMeta 的参数就是它。
-   · 端口下标 port（画布连线 wire.toIndex 与端子渲染用它）：v5 起 **port ≡ slot**
-     —— 端口 0 被控制输入占了，数据端口天然从 1 起，正好与数据槽号对齐（换算函数保留，
-     只为一处改口径：所有落点 / 校验 / 取值都问它，不再各处 ±1）。
-   · 端子总数 = 数据槽总数 N + 1（控制输入那一个）。
-   历史布局：v1 = 端口0 提示词 + 数据槽 + 动态控制槽；v2 = 控制口在最前（端口0）；
-   v3 = 控制口挪到最后但数据端口号仍从 1 起（末位控制口越界不渲染，历史 bug）；
-   v4 = 数据端口 0 起 + 控制口在最后；v5 = 控制口回到端口 0、数据端口号与槽号对齐（见 migrateWf）。 */
+/* H3（video_gen）端子布局 v5：**控制输入固定在最前 = 端口 0**，数据端口 1..N 往后连成一片。 */
 function videoGenDataSlotsTotal(node) {
   if (isCustomVideoGen(node)) return customWfInputCount(node);
   const maxImg = videoGenMaxImages(node);
   const maxVid = videoGenMaxVideos(node);
   const maxAud = videoGenMaxAudios(node);
-  /* R2V：参考图 / 视频 / 音频三组端子一次排全（图 2..10 · 视频 11..13 · 音频 14..16）。
-     若按「占用数渐进展开」只露前缀，排在最后的音频端子要等 9 张参考图 + 3 段参考视频
-     全接满才露头（等于永远用不上）。自建工作流模式同样一次排全。
-     R2V 开衔接：再往后多一个「↩ 上一段视频」槽（槽 17，**必须排在音频组之后**，见 videoGenSlotMeta）；
-     控制口恒在端口 0 不参与顺延，默认 chainEnabled=false → R2V 仍 16 端子，零回归。 */
+  /* R2V：参考图 / 视频 / 音频三组端子一次排全（图 2..10 · 视频 11..13 · 音频 14..16）。 */
   if (videoGenMode(node) === "r2v") return 1 + maxImg + maxVid + maxAud + videoGenMaxChains(node);
   const imgN =
     videoGenMode(node) === "fl2va"
@@ -10218,6 +9748,8 @@ function minWFor(n) {
     case "deepseek_tts":
     case "deepseek_asr":
       return 340;
+    case "suno_gen":
+      return 360;
     /* MT 音频频谱分析：波形播放器（44）+ 频谱图（≤150）+ 报告入口（26） */
     case "audio_spectrum":
       return 380;
@@ -10288,6 +9820,8 @@ function minHFor(n) {
       return 250;
     case "deepseek_tts":
       return 260;
+    case "suno_gen":
+      return 280;
     case "deepseek_asr":
       return 240;
     /* MT 音频频谱分析：波形 + 频谱图是主体，最小高度给够，别让频谱被压成一条线 */
@@ -10404,14 +9938,7 @@ function selResult(n) {
   return resultOf(n, attemptIdx(n));
 }
 
-/* 画布右下角提示条（本轮需求）：平时不再显示「操作内容」——成功回执（ok）、普通提示（info）
-   与不带 kind 的中性文案一律不弹；只有需要人知道的 **warn（黄色提醒）** 与 **err（红色报错）**
-   才真的出现在右下角。
-   为什么收在这一处：全仓所有提示都汇到 app.js 的这个 toast()（appsToast / pubToast /
-   pdfToast / toastSafe / toastMsg 等包装器最终都调它），在这里判一次即可，
-   不必去改几百个调用点的 kind，也不会漏掉将来新增的调用。
-   口径边界：err 一定弹（不静默失败）；warn 保留，因为它多是「下一步该点哪里」的引导
-   （如「请先选中要收纳的节点」），删掉反而让人卡住。 */
+/* 画布右下角提示条（本轮需求）：平时不再显示「操作内容」——成功回执（ok）、普通提示（info） */
 /* 只显示 err / warn 两档，外加 copy（复制节点的成功回执：右下角金色提示，需求点名要它）。
    ok 一律不弹，别的成功提示也别往这里加。 */
 const TOAST_KINDS_SHOWN = { err: 1, warn: 1, copy: 1 };
@@ -10525,6 +10052,7 @@ function nodeKindLabel(node) {
     /* DeepSeek 云端语音（官方 API · 官方提供商固化，不可切换） */
     deepseek_tts: "DeepSeek 语音合成",
     deepseek_asr: "DeepSeek 语音识别",
+    suno_gen: "Suno 音乐生成",
     /* MT 音频频谱分析（本机 · 拍点 / 小节 / 频谱） */
     audio_spectrum: "MT 音频频谱分析",
     remotion: "Remotion 视频",
@@ -10597,6 +10125,8 @@ function nodeKindPurposeKey(node) {
       "Breeze 语音生成（文本转语音 · Breeze TTS 2 · 音色克隆 / 设计 / 导演）",
     deepseek_tts:
       "DeepSeek 语音合成（云端 · 官方 TTS · stella / tide 双音色 · 整段或流式 · 10000 计费字符上限自动分段）",
+    suno_gen:
+      "Suno 音乐生成（官方远程 MCP · OAuth 2.1 + Suno 专用代理 · 支持先试听再采纳 MP3/WAV）",
     deepseek_asr:
       "DeepSeek 语音识别（云端 · 官方 ASR · 语种自动 · 逐句上传 · 单段 ≤8MiB / ≤120 秒自动切段）",
     audio_spectrum:
@@ -10674,10 +10204,7 @@ function devRunStateText(node, wfNodes) {
   return "";
 }
 
-/* 开发块 · 队列展示用的绑定会话：最近一个正在运行的开发 / 细化会话（全局会话表里找）。
-   与 devNodeRunningState 的 sess 判定同源；运行队列的副标题与悬浮全文都从它身上取内容。
-   口径 = sessionBusyForUi（自己那一轮 ∪ 名下计划并行组），并行组在跑时也要能取到
-   这条会话，否则队列行只剩「绑定会话运行中」而拿不到具体开发需求。 */
+/* 开发块 · 队列展示用的绑定会话：最近一个正在运行的开发 / 细化会话（全局会话表里找）。 */
 function devRunningSessionOf(node) {
   if (!node) return null;
   const sessions = typeof agentSessions === "function" ? agentSessions() : [];
@@ -10787,15 +10314,7 @@ function collectRunQueue() {
   return { running, waiting };
 }
 
-/* ===== 运行队列统一条目（全应用运行总览的取数层） =====
-   collectRunQueue() 只回答「哪些节点在跑」，stopAllRuns 依赖它 {running,waiting}
-   数组契约，一律不改。下面这层在它之上包一层：再补齐 其它画布上 running 的节点、
-   独立智能会话、画布助手、后端音/视频生成，并做「同一件事只出一行」的去重，
-   交给左下角面板分组渲染（点击定位 / 逐条终止）。
-   条目：{key,type,id,title,kindCls,kindLabel,stateText,sub,state,wfId,wfName,node?,sess?}
-     type  node 处理节点 · dev 开发块 · session 独立智能会话 · assist 画布助手
-           media 只有后端在跑（画布上已无 running）的生成任务
-     state run 处理中 · wait 等待中    sub 次要信息：节点 = 画布名，会话 = 工作目录分组 */
+/* ===== 运行队列统一条目（全应用运行总览的取数层） */
 function runQueueLookupNode(id) {
   if (!id) return null;
   const n = typeof nodeById === "function" ? nodeById(id) : null;
@@ -10825,11 +10344,7 @@ function runQueueJoinText(a, b) {
   if (!y) return x;
   return x + " · " + y;
 }
-/* ---------- 计划的「并行任务」组 → 运行队列一行（看得见 · 停得掉） ----------
- * 并行期间 owner 会话 st.running 故意为 false（保用户随时改口，见 app-plan.js
- * planParBegin 的注释），所以 ③ 的会话扫描扫不到它 —— 左下角既看不见也停不掉。
- * st._planPar 是那一组的运行时记账（组名 / 每条子任务的 runKey / done / total / at），
- * 下面两个纯函数只读它和子任务的 t._live 轨迹，绝不写任何状态。 */
+/* ---------- 计划的「并行任务」组 → 运行队列一行（看得见 · 停得掉） */
 function runQueueParActive(st) {
   const par = st && st._planPar;
   if (!par || typeof par !== "object") return null;
@@ -11078,10 +10593,7 @@ function collectRunQueueAll() {
       });
     }
   } catch (_) {}
-  /* ②c 研究视图「生成变体」在途（research-derive.js 的 window.MTNodeDeriveRuns）：
-     模型正在改写一篇稿子的那几十秒，以前只有研究视图顶栏那颗 chip 知道 —— 离开那一页
-     就完全看不见、也停不掉。这里出成一行：点行回研究视图（结果就在那篇原文旁边），
-     行内 ■ 走 row.stop() + apiAbort(abKey)，只中止这一次生成，不碰画布节点。 */
+  /* ②c 研究视图「生成变体」在途（research-derive.js 的 window.MTNodeDeriveRuns）： */
   try {
     const dr = typeof window !== "undefined" ? window.MTNodeDeriveRuns : null;
     const rows = dr && dr.rows ? Array.from(dr.rows.values()) : [];
@@ -11207,10 +10719,7 @@ function collectRunQueueAll() {
     } catch (_) {}
     const owner = boundDevOfSession(st.id);
     const ownerText = owner ? owner.title || owner.id || "" : "";
-    /* 同一开发节点并行多条开发任务：只有「多行」还不够 —— 行标题都是同一个模块名
-       （「开发 · 建议对话框」×N），一眼看去仍像一条。把该行归属的功能块名写进状态文案，
-       并在同块 ≥2 条时点明条数，用户才能分辨「哪一条是哪一件任务」、逐条停止 / 跳转。
-       不带「运行中」尾缀：会话段本身就是「处理中」的语义，多一段只是噪声。 */
+    /* 同一开发节点并行多条开发任务：只有「多行」还不够 —— 行标题都是同一个模块名 */
     const sibN = owner ? devRunningSessionsOf(owner).length : 0;
     const stateText = ownerText
       ? sibN > 1
@@ -11263,10 +10772,7 @@ function collectRunQueueAll() {
         });
       }
   } catch (_) {}
-  /* ③b 计划并行组：这一组跑起来时 owner 会话 st.running 是 false（见上面的说明），
-     ③ 的扫描看不见它 → 按 st._planPar 补一条。type 仍用 "session"：
-     点行 = 切回这条会话的视图（复用 jumpRunQueueItem 的会话分支），
-     行内 ■ = 精确取消这一组的每个 runKey（见 stopSessionRuns）。 */
+  /* ③b 计划并行组：这一组跑起来时 owner 会话 st.running 是 false（见上面的说明）， */
   const parTitleOf = (par) => {
     const g = String(par.group || "").trim() || I18n.t("未命名并行组");
     const n = Math.max(0, Number(par.total) || 0);
@@ -11315,10 +10821,7 @@ function collectRunQueueAll() {
         it.stateText,
         I18n.t("会话") + "：" + it.sessTitles.join("、"),
       );
-  /* 同一开发节点有多条「开发 / 细化」会话同时在跑：每条已在上面单独成行
-     （可单独停止 / 跳转）。若开发块行只因会话在跑（sess 态）而存在，此时整行
-     删除 —— 否则队列又回到「1 行折叠 N 条」的老毛病（本 bug 的根因）。
-     节点自身 / 后代 / 只读调研在跑的开发块行不受影响（dst 不是 sess）。 */
+  /* 同一开发节点有多条「开发 / 细化」会话同时在跑：每条已在上面单独成行 */
   const dropSessOnlyDevRows = () => {
     for (let i = items.length - 1; i >= 0; i--) {
       const it = items[i];
@@ -11347,11 +10850,7 @@ function collectRunQueueAll() {
       for (const it of superRunQueueItems()) addItem(it);
     } catch (_) {}
   }
-  /* ④a 子代理（本次需求）：引擎的 subagent 工具**一调用就返回**（`started subagent <id>`），
-     真正的活在后台跑，而父会话那一轮往往当场就 idle 了 —— 会话行不再转圈、run 也结束了，
-     界面上等于「什么都看不见」。所以每只子代理在这里各占一行（子代理 1 / 子代理 2 按启动顺序）：
-     行内 ■ = 中断该子代理（session/interrupt-subagent），点行 = 打开它所在的那条会话。
-     数据来自 renderer/app-subagent.js（网关常驻长订阅喂的全局帧）。 */
+  /* ④a 子代理（本次需求）：引擎的 subagent 工具**一调用就返回**（`started subagent <id>`）， */
   try {
     const api = window.MTNodeSubagent;
     const subs = api && typeof api.runningAll === "function" ? api.runningAll() : [];
@@ -11535,12 +11034,7 @@ function runQueueTipOf(it) {
   return bits.join(" · ");
 }
 
-/* ── 运行队列贴画布内侧左下角 ────────────────────────────────────────────────
-   面板是 body 下的 fixed 浮层，位置按 #canvas 的实测矩形现算：left = 画布左边界，
-   bottom = 画布底边到窗口底的距离（画布底边就是状态栏上沿）→ 面板左下角与画布内侧
-   那个直角完全重合。不写死 px：侧栏开合、窗口缩放、视图切换都会挪动画布左边界。
-   ResizeObserver 只盯 #canvas 与状态栏这两只盒子，尺寸一变就重算（不是轮询）；
-   #canvas 在会话 / 团队视图下是隐藏的（矩形宽 0），那时退回窗口左下 + 状态栏上沿。 */
+/* ── 运行队列贴画布内侧左下角 */
 let _rqAnchorRO = null;
 function positionRunQueue(el) {
   const box = el || $("#runQueue");
@@ -11568,10 +11062,7 @@ function bindRunQueueAnchor() {
   window.addEventListener("resize", () => positionRunQueue());
 }
 
-/* 左下角「运行队列」= 全应用运行总览：
-   画布助手 → 智能会话 → 处理中（普通节点 + 开发块）→ 后端生成中 → 等待中。
-   取数一律走 collectRunQueueAll()（跨画布节点 / 独立会话 / 助手 / 后端媒体 + 去重），
-   以前只有会话在跑时整条被隐藏（用户看不见也停不掉），现在会话与助手同样计入 hasQueue。 */
+/* 左下角「运行队列」= 全应用运行总览： */
 function updateRunQueuePanel() {
   const el = $("#runQueue");
   const btn = $("#btnRunQueue");
@@ -11619,10 +11110,7 @@ function updateRunQueuePanel() {
      「全部终止运行」的可用性靠它（app-notify.js 自己判重，只在数量变化时才发 IPC）。
      只算 run：排队中 / 已暂停不是「在跑」。 */
   if (typeof notifySyncTrayRunning === "function") notifySyncTrayRunning(runItems.length);
-  /* 任务级完成短促音（本次需求）：同一次取数里先做一次「队列前后对比」——
-     上拍还在的运行项这一拍不见了 = 它跑完了，响一声短促音（被手动停止 / 取消的不发）。
-     放在这里 = 任何类型（智能体会话 / 节点 / 开发块 / 助手 / 后端媒体 / 排队项 / 批处理）
-     的收尾都汇到这一处，不必在 app-nodes / app-db 的每条收尾分支上各埋一遍。 */
+  /* 任务级完成短促音（本次需求）：同一次取数里先做一次「队列前后对比」—— */
   if (typeof dshRunQueueDoneCheck === "function") dshRunQueueDoneCheck();
   /* 「全部完成」不再有专门判定：最后一件跑完也由上面这一处对比出来，响同一声短促音。
      （原来的 dshRunAllDoneCheck「队列空 + 3 秒确认窗 + ×1.5 音量」整档已删除。） */
@@ -11801,10 +11289,7 @@ function updateRunQueuePanel() {
   el.appendChild(body);
 }
 
-/* 轻量心跳：队列非空时每 ~2s 只重绘一次「运行队列」面板本身
-   （不 renderCanvas、不 scheduleSave —— 纯面板级 DOM 重建）。
-   长任务期间节点文案 / 后端在途 / 会话轮次都在悄悄变，光靠事件刷新会「看着不动」。
-   队列一空立刻自毁，平时零常驻开销。思路同 app-assist.js 的 startAgentSideTimeTicker。 */
+/* 轻量心跳：队列非空时每 ~2s 只重绘一次「运行队列」面板本身 */
 const RUN_QUEUE_TICK_MS = 2000;
 let _runQueueTicker = null;
 function stopRunQueueTicker() {
@@ -11836,13 +11321,7 @@ function syncRunQueueTicker(on) {
     }
   }, RUN_QUEUE_TICK_MS);
 }
-/* ── 完成音的主进程心跳 ──
-   渲染层只负责告诉主进程「现在有活在跑 / 都跑完了」，主进程按 2 秒回一发 sound:tick，
-   我们收到就当场刷一次运行队列面板（= 当场跑一次完成判定并可能发声）。
-   为什么要有它：完成判定原先只靠上面那只 setInterval；窗口被最小化 / 整片盖住时，
-   Chromium 的后台节流会把定时器降到一分钟甚至停掉，那一拍就只能等窗口被重新激活才落地。
-   IPC 走的是消息循环，不受定时器节流影响，所以判定时机不再取决于窗口是否在前台。
-   声音本身仍由本页 WebAudio 发出（不新增第二条发声通道，也就没有双响）。 */
+/* ── 完成音的主进程心跳 */
 let _soundWatchOn = false;
 function syncSoundWatch(on) {
   const want = !!on;
@@ -11980,10 +11459,7 @@ async function jumpRunQueueItem(it) {
   updateRunQueuePanel();
 }
 
-/* 计划「并行任务」这一组的停止：组里每个子任务各有自己的 runKey（app-plan.js
-   planParRunKey），并行期间会话自己的 agent:<id> 并不在途 → 只能逐个取消。
-   取消后各 run 以 rejected 落回 planRunParallel 现有的失败收尾（结果行显示
-   「失败：…」），游标的 runId 守卫已有，不改它的续跑契约。 */
+/* 计划「并行任务」这一组的停止：组里每个子任务各有自己的 runKey（app-plan.js */
 function stopPlanParRuns(st) {
   const par = st && st._planPar;
   const keys = par && Array.isArray(par.runKeys) ? par.runKeys.filter(Boolean) : [];
@@ -11998,11 +11474,7 @@ function stopPlanParRuns(st) {
   if (!hadRound) armPlanParCancelReset(st, par);
   return true;
 }
-/* 并行期间会话自己没有轮次在跑，所以这个作废标记没有「轮次收尾」替它擦除：
-   留着它，planExecContinue 续跑的下一轮一结束就被 app-assist 当成「已终止」
-   （outcome=cancelled → planDrop）→ 整份计划被静默清掉，停一组等于废全案。
-   给本组记一个令牌，等这一组了结（planParEnd 摘掉 st._planPar）就把标记擦回原样；
-   令牌被后来的 ■ 顶掉时一律闭嘴，绝不越权擦别人的标记。 */
+/* 并行期间会话自己没有轮次在跑，所以这个作废标记没有「轮次收尾」替它擦除： */
 function armPlanParCancelReset(st, par) {
   if (typeof setTimeout !== "function" || !st || !st.id) return;
   const token = "planpar:" + String(par.runId || par.at || "");
@@ -12020,11 +11492,7 @@ function armPlanParCancelReset(st, par) {
   };
   poll();
 }
-/* 停一条会话名下的运行：左下角队列行与会话视图的 ■ 共用这一份口径。
-   先按 runKey 精确取消并行组，再照旧作废并取消会话自己那一轮
-   （agent:<id> 没在途时 dshCancelActive 就是空操作，不会误伤别的会话）。
-   clearRunning：队列行沿用旧口径（立刻置 running=false）；
-   会话视图里不提前置 false —— 那一轮的 finally 自己收尾，避免抢跑。 */
+/* 停一条会话名下的运行：左下角队列行与会话视图的 ■ 共用这一份口径。 */
 function stopSessionRuns(st, clearRunning) {
   if (!st || !st.id) return false;
   st._cancelled = true;
@@ -12043,11 +11511,7 @@ function stopSessionRuns(st, clearRunning) {
   return par;
 }
 
-/* 行内 ■ = 只停这一条（语义与各处的单条停止完全一致，不动别的运行项）：
-   节点沿用 stopNode（开发块分支会递归停后代 + 绑定会话，生成节点走
-   video_gen 分支：关监视器 + 作废排队 + 取消后端任务）；
-   会话与「全部终止」里同款：标记作废 + 关掉该会话自己的运行时进程，
-   并在跑的是计划并行组时逐个取消那一组的 runKey（stopSessionRuns）。 */
+/* 行内 ■ = 只停这一条（语义与各处的单条停止完全一致，不动别的运行项）： */
 async function stopRunQueueItem(it) {
   if (!it) return;
   /* 研究视图的变体生成：■ = 停这一批（停掉队列，并按 abKey 中止此刻在途的那次模型请求）。
@@ -12144,13 +11608,7 @@ async function stopRunQueueItem(it) {
   updateRunQueuePanel();
 }
 
-/* 一键终止：运行中 + 排队中（含隐藏的媒体排队）+ 后端生成任务 + 定时触发 + 画布助手/会话。
-   关键：先递增全局终止代号并给每个「有活干」的节点打停止标记，再取消主进程后端任务，
-   最后关掉所有轮询；否则「结束所有节点任务」只是把 running 置 false，
-   队列与后端会自己把视频 / 音乐任务重新拉起来。
-   函数 / 工具节点是例外：它们的执行体在主进程的独立线程里，光打标记停不掉 ——
-   必须按 runId 取消（terminate 线程 + 连进程树回收），所以本函数是 async，
-   等这些取消真的落地之后再刷新界面与 toast（数字要诚实）。 */
+/* 一键终止：运行中 + 排队中（含隐藏的媒体排队）+ 后端生成任务 + 定时触发 + 画布助手/会话。 */
 async function stopAllRuns() {
   const { running, waiting } = collectRunQueue();
   const assistOn = !!S.assistRunning;
@@ -12308,10 +11766,7 @@ async function stopAllRuns() {
       } catch (_) {}
     }
   }
-  /* ③b 开发块的「建议 / 问询」只读调研：它们不是 dsh 任务节点，③ 的
-     dshCancelActive() 不会主动命中各自的 runKey——不显式取消的话，「全部终止」
-     后队列里还会残留「建议调研中 / 问询中」的行。只动 running 的作业：
-     已完成但未查看的作业（phase options/ready）不在此列，别误删（见 devSuggestJobDrop）。 */
+  /* ③b 开发块的「建议 / 问询」只读调研：它们不是 dsh 任务节点，③ 的 */
   let nDevJob = 0;
   for (const n of running) {
     if (!n || n.kind !== "super" || !n.dev || n.db) continue;
@@ -12421,10 +11876,7 @@ async function stopAllRuns() {
     }
     nStop++;
   }
-  /* ③c 子代理：它们挂在会话名下干活，但**比父那一轮活得久**（见 dsh/DESIGN.md
-     「子代理运行提示契约」），③ 的 dshCancelActive() 只会作废会话自己的轮次，
-     碰不到后台那只 —— 不在这里挨个中断，「全部终止」之后它还在偷跑。
-     只发中断、不等收尾帧：行消失的速度取决于运行时那边（界面由 subagent.finished 转态）。 */
+  /* ③c 子代理：它们挂在会话名下干活，但**比父那一轮活得久**（见 dsh/DESIGN.md */
   let nSubStop = 0;
   if (subApi0 && subsToStop.length) {
     for (const row of subsToStop) {
@@ -12473,10 +11925,7 @@ let overlayKind = "";
    （本轮需求：移除 footer 最小化与所有的最小化，仅保留关闭），不再有任何停放 / 页签机制。 */
 let overlayClosable = true;
 
-/* 开着的阻塞式浮层（目前只有弹窗节点 kind popup）的关窗回调。
-   #overlay 是全应用共享的一只壳：关窗路径不止窗内按钮 —— ✕、Esc、切画布、别处开新窗
-   都会走到 closeOverlay / openOverlay。等用户确认的控制流不能因为这个永远悬着，
-   所以关窗时顺手把回调执行一次（弹窗节点据此按「取消」结算）。执行即清空，只跑一次。 */
+/* 开着的阻塞式浮层（目前只有弹窗节点 kind popup）的关窗回调。 */
 let overlayCloseHook = null;
 function setOverlayCloseHook(fn) {
   overlayCloseHook = typeof fn === "function" ? fn : null;
@@ -12490,10 +11939,7 @@ function runOverlayCloseHook() {
   } catch (_) {}
 }
 
-/* 结构须与 index.html 里 #overlay 的初始窗壳一致（加元素两边都要改）。
-   标题栏只有一颗方钮：关闭（✕）—— ✕ 是全应用**每一只 #overlay 弹窗**的通用显式出口
-   （点外部 / 点蒙层依旧不算关闭）；opts.min === false 的阻塞式确认框不给 ✕
-   （关掉等于替用户做决定，出口只能走窗内按钮）。 */
+/* 结构须与 index.html 里 #overlay 的初始窗壳一致（加元素两边都要改）。 */
 const OV_SHELL_HTML =
   '<div class="overlay-head"><b id="ovTitle"></b>' +
   '<button type="button" class="ov-close-btn" aria-label="' +
@@ -12529,10 +11975,7 @@ function ovShellEnsure() {
       closeOverlay();
     });
   }
-  /* 补壳 / 空壳回收后再建都会走到这里：OV_SHELL_HTML 里本来就写着 ovTitle / ovBody /
-     ovFoot，但照它新造的这只壳在**没有 innerHTML 解析的环境**里可能拿不到这三个 id
-     （app.js 的单测就是这种环境），而 openOverlay 紧接着就要写 #ovTitle / #ovBody ——
-     缺 id 会直接抛错。这里按同一份结构把 id 对齐，幂等：线上解析出来的壳本来就对得上。 */
+  /* 补壳 / 空壳回收后再建都会走到这里：OV_SHELL_HTML 里本来就写着 ovTitle / ovBody / */
   ovShellIds(box, true);
   return box;
 }
@@ -12550,13 +11993,7 @@ function ovShellIds(box, on) {
     else el.removeAttribute("id");
   });
 }
-/* ═══════════════ 开新窗 = 原地换窗（本次开发需求：最小化已整体下线）═══════════════
-   全应用只有一只 #overlay，openOverlay 会把 #ovBody / #ovFoot 清空重建。此前为了不丢
-   用户改到一半的输入，开新窗前会把当前这只窗**无损停到状态栏**（ovMinimizeActive +
-   页签 + #ovPark 停放）；「移除 footer 最小化与所有的最小化，仅保留关闭」之后这条
-   停放链整体删掉：开新窗就是原地换窗 —— 旧窗内容当场作废，用户要保住输入只能在
-   开新窗之前自己提交或关闭。窗自己的结算语义不变（确认框仍只在「发起轮结束」时
-   由 closeOverlay 自动撤框）。 */
+/* ═══════════════ 开新窗 = 原地换窗（本次开发需求：最小化已整体下线） */
 function openOverlay(title, opts) {
   opts = opts || {};
   /* 上一只浮层被就地换掉：先让它自己的关窗回调结算（见 overlayCloseHook） */
@@ -12632,18 +12069,7 @@ function closeOverlay() {
 
 /* 独立于 #overlay 的深色确认 / 输入框（设置等弹窗打开时也能用，不冲掉内容） */
 let _mtDialogSeq = 0;
-/* ── 深色弹窗（#mtDialog）也是单例宿主：第二个窗起来会把第一个窗的内容清掉 ──────
-   根因（本次开发需求）：promptDialog / confirmDialog / mtDialogForm 共用一只 #mtDialog，
-   每次开窗都 body.innerHTML = "" 并把 _mtDialogSeq + 1 —— 前一只窗的正文与输入框当场
-   没了，而且它的 Promise 因为 seq 对不上**永远不会 resolve**，等它的调用方（rename /
-   保存路径 / 开发草稿 / 应用操作…）就永久挂住，用户看到的是「前面那只窗被清空重置、
-   点了也没反应」。
-   口径（已与用户确认，且与前一只窗的既有约定一致）：
-     · 仍是单例阻塞弹窗、不做可叠多窗，也不往状态栏放；
-     · 新窗起来时把前一只窗当场以「已取消」（null）结算并关掉 —— 与 Esc / 取消同一条
-       约定，调用方不必改代码（它们本来就要处理 null），也不再永久挂住；
-     · 前一只窗里已经打好的字由它自己的草稿机制兜住（mtDialogForm 的 opts.onText /
-       开发节点的 devDraft），这一层不重复存。 */
+/* ── 深色弹窗（#mtDialog）也是单例宿主：第二个窗起来会把第一个窗的内容清掉 */
 let _mtDlgActive = null; /* 当前有回应权的那只窗：{ finish, close } */
 function mtDlgSupersede() {
   const prev = _mtDlgActive;
@@ -12678,14 +12104,7 @@ function closeMtDialog() {
   if (host) host.classList.remove("on");
 }
 
-/* ── 可浮动弹窗：标题行能拖走 · 能「让开」（最小化）────────────────────────────
-   为什么要它（本次需求）：截图询问窗是「先把画面摆好、再按开始截图」用的 ——
-   它必须能让开，用户才能先去画布上滚动 / 展开节点 / 拖到合适位置，摆好再拍。
-   默认一只都不开：只有建窗时显式给 opts.floating:true 的窗（截图询问窗）才有这两颗能力，
-   其余弹窗的排版与行为一个像素都不动。
-   铁律不变：仍然 persistent（点蒙层 / 点窗外一律不关），关闭只走窗内按钮 / ✕ / Esc；
-   仍是单例宿主 —— 新窗起来时先 mtDlgResetPlacement()，上一只窗的拖动位置与让开状态
-   绝不串到下一只窗上（不然会出现「新窗一开就贴在角上、只剩一条标题」）。 */
+/* ── 可浮动弹窗：标题行能拖走 · 能「让开」（最小化） */
 
 /* 复位：位置、让开态、标题行上的拖动 / 让开控件全部清掉（宿主是单例，必须每次都清） */
 function mtDlgResetPlacement() {
@@ -13030,11 +12449,7 @@ function promptDialog(message, defaultValue, opts) {
   });
 }
 
-/* 信息展示 + 文本输入的通用对话框（开发 / 细化等动作用）。
- * opts: { title, wide, rows:[[k,v]], note:{label,text}, list:{label,items}, msg, warn,
- *         textarea:{label,placeholder,value}, hint, requireText,
- *         actions:[{id,label,primary,danger}] }
- * resolve({action,text}) ；取消 / Esc → null。requireText 且输入为空时不关闭。 */
+/* 信息展示 + 文本输入的通用对话框（开发 / 细化等动作用）。 */
 function mtDialogForm(opts) {
   opts = opts || {};
   return new Promise((resolve) => {
@@ -13083,13 +12498,7 @@ function mtDialogForm(opts) {
         }
         frag.appendChild(wrap);
       }
-      /* 概述块现在是**可折叠的概述条**（本轮需求）：默认收起，只留标签 + 首行摘要 + 箭头，
-         点标题行任意处展开 / 收起（.on = 展开，样式在 css/base.css 的 .mt-form-note 一组）。
-         为什么收起来：这份概述常常是好几段（功能区 + 实现区），整段铺在表单最上面会把要填写
-         的字段挤出视野 —— 而它本来就是「看一眼就够」的参考信息，不是每次都要读。
-         结构约束（回归口径见 test/smoke-plan-dialog.js）：<i> 与 <p> 仍是 .mt-form-note 的
-         直接子元素（querySelector("i") / querySelector("p") 照旧命中），只是 <i> 被收进标题行
-         容器里；展开 / 收起由 CSS 控制 <p> 的显隐，不动正文文本。 */
+      /* 概述块现在是**可折叠的概述条**（本轮需求）：默认收起，只留标签 + 首行摘要 + 箭头， */
       const _noteTextOf = (p) =>
         [String((p && p.design) || "").trim(), String((p && p.impl) || "").trim()]
           .filter(Boolean)
@@ -13354,10 +12763,7 @@ function mtDialogForm(opts) {
     /* 截图询问窗这类「先摆好画面再拍」的窗：标题行可拖、可让开（opts.floating）。
        只在这里挂，别的窗一个像素都不动 —— 让开态点标题条自己回来，内容不丢。 */
     if (opts.floating) mtDlgFloat(host, box, host.querySelector(".mt-dialog-head"), { moveable: true });
-    /* 登记为「当前可被顶掉的那只窗」：下一次开窗（confirmDialog / promptDialog /
-       mtDialogForm）会先把它以「取消」结算掉。必须排在 addEventListener 之后 ——
-       顶掉它的那一步会连带清掉本窗的按键监听，注册早了新的监听就白挂。
-       新窗自己的注册同样晚于它自己的 addEventListener，所以旧的收尾动不到新窗。 */
+    /* 登记为「当前可被顶掉的那只窗」：下一次开窗（confirmDialog / promptDialog / */
     _mtDlgActive = { finish: mySupersede, close: closeMtDialog };
     setTimeout(() => {
       try {
@@ -13368,771 +12774,7 @@ function mtDialogForm(opts) {
   });
 }
 
-function nodeGuideId(node) {
-  if (!node) return "";
-  if (isSaveNode(node)) return "save";
-  if (node.kind === "control") return "control";
-  return node.kind || "";
-}
-
-function closeNodeGuideDlg() {
-  const host = document.getElementById("nodeGuideDlg");
-  if (host) host.classList.remove("on");
-}
-
-function ensureNodeGuideDlg() {
-  let host = document.getElementById("nodeGuideDlg");
-  if (host) return host;
-  host = document.createElement("div");
-  host.id = "nodeGuideDlg";
-  host.className = "mt-dialog node-guide-dlg";
-  host.innerHTML =
-    '<div class="mt-dialog-box node-guide-box" role="dialog" aria-modal="false">' +
-    '<div class="mt-dialog-head node-guide-head">' +
-    '<b id="nodeGuideTitle"></b>' +
-    '<button type="button" class="mini node-guide-x" id="nodeGuideClose" title="">✕</button>' +
-    "</div>" +
-    '<div class="mt-dialog-body node-guide-body md" id="nodeGuideBody"></div>' +
-    '<div class="mt-dialog-foot">' +
-    '<button type="button" class="mini" id="nodeGuideOk"></button>' +
-    "</div></div>";
-  document.body.appendChild(host);
-  const close = () => closeNodeGuideDlg();
-  host.querySelector("#nodeGuideClose").onclick = close;
-  host.querySelector("#nodeGuideOk").onclick = close;
-  host.addEventListener("keydown", (ev) => {
-    if (ev.key === "Escape") {
-      ev.preventDefault();
-      close();
-    }
-  });
-  return host;
-}
-
-function renderGuideMarkdown(text, assets) {
-  assets = assets || {};
-  const R = window.MTRender;
-  if (R && typeof R.toHtml === "function") {
-    return R.toHtml(text, {
-      escapeHtml: escapeHtml,
-      linkify: linkifyHtml,
-      assets: assets,
-    });
-  }
-  let html = renderMarkdown(text);
-  html = html.replace(/<img src="([^"]+)"/g, (m, u) => {
-    const raw = String(u || "").trim();
-    const hit = assets[raw] || assets[decodeURIComponent(raw)];
-    if (hit) return '<img src="' + hit + '"';
-    return m;
-  });
-  return html;
-}
-
-async function openNodeGuide(node) {
-  const id = nodeGuideId(node);
-  if (!id) {
-    toast(I18n.t("找不到该节点指南"), "warn");
-    return;
-  }
-  const host = ensureNodeGuideDlg();
-  const titleEl = host.querySelector("#nodeGuideTitle");
-  const body = host.querySelector("#nodeGuideBody");
-  const footBtn = host.querySelector("#nodeGuideOk");
-  const xBtn = host.querySelector("#nodeGuideClose");
-  const name = node.title || I18n.t(nodeKindLabel(node)) || id;
-  if (titleEl) titleEl.textContent = I18n.t("节点指南") + " · " + name;
-  if (footBtn) footBtn.textContent = I18n.t("关闭");
-  if (xBtn) xBtn.title = I18n.t("关闭");
-  if (body) body.innerHTML = "<p class='n-empty'>" + I18n.t("载入中…") + "</p>";
-  host.classList.add("on");
-  try {
-    const loc = I18n.getLocale ? I18n.getLocale() : "zh";
-    const r = await window.api.guideLoad(id, loc);
-    if (!r || !r.ok) {
-      if (body)
-        body.innerHTML =
-          "<p class='n-empty'>" +
-          I18n.t("找不到该节点指南") +
-          " <code>" +
-          id +
-          "</code></p>";
-      return;
-    }
-    if (body) body.innerHTML = renderGuideMarkdown(r.markdown, r.assets);
-  } catch (e) {
-    if (body)
-      body.innerHTML =
-        "<p class='n-empty'>" +
-        I18n.t("载入失败：") +
-        ((e && e.message) || String(e)) +
-        "</p>";
-  }
-}
-
-const APP_DOCS = {
-  catalog: null,
-  pageId: "",
-  filter: "",
-  searchHits: null,
-  searchTimer: 0,
-  searchToken: 0,
-  chat: [],
-  busy: false,
-  askOpen: false,
-  bundle: "",
-  pageTitle: "",
-};
-
-function docsFlatPages() {
-  const cat = APP_DOCS.catalog;
-  const list = [];
-  if (!cat || !Array.isArray(cat.sections)) return list;
-  for (const sec of cat.sections) {
-    const secTitle = docsLocText(sec.title, sec.id);
-    for (const page of sec.pages || []) {
-      if (!page || !page.id) continue;
-      list.push({
-        id: page.id,
-        title: docsLocText(page.title, page.id),
-        section: secTitle,
-      });
-    }
-  }
-  return list;
-}
-
-function docsLocale() {
-  return I18n.getLocale && I18n.getLocale() === "en" ? "en" : "zh";
-}
-
-function docsLocText(obj, fallback) {
-  if (!obj) return fallback || "";
-  if (typeof obj === "string") return obj;
-  if (typeof obj !== "object") return fallback || "";
-  const loc = docsLocale();
-  return obj[loc] || obj.zh || obj.en || fallback || "";
-}
-
-function closeAppDocs() {
-  const host = document.getElementById("appDocsDlg");
-  if (!host) return;
-  host.classList.remove("on", "ask-on");
-  APP_DOCS.askOpen = false;
-  const btn = $("#btnDocs");
-  if (btn) btn.classList.remove("on");
-}
-
-function appDocsOnEscape() {
-  const host = document.getElementById("appDocsDlg");
-  if (!host || !host.classList.contains("on")) return;
-  if (APP_DOCS.askOpen) {
-    setDocsAskOpen(false);
-    return;
-  }
-  closeAppDocs();
-}
-
-function setDocsAskOpen(on) {
-  APP_DOCS.askOpen = !!on;
-  const host = document.getElementById("appDocsDlg");
-  if (host) host.classList.toggle("ask-on", APP_DOCS.askOpen);
-  const toggle = host && host.querySelector("#appDocsAskBtn");
-  if (toggle) toggle.classList.toggle("on", APP_DOCS.askOpen);
-  if (APP_DOCS.askOpen) {
-    const ta = host && host.querySelector("#appDocsAskInput");
-    if (ta) setTimeout(() => ta.focus(), 0);
-  }
-}
-
-function paintAppDocsChrome() {
-  const host = document.getElementById("appDocsDlg");
-  if (!host) return;
-  const title = host.querySelector("#appDocsTitle");
-  const askBtn = host.querySelector("#appDocsAskBtn");
-  const closeBtn = host.querySelector("#appDocsClose");
-  const filter = host.querySelector("#appDocsFilter");
-  const askTitle = host.querySelector("#appDocsAskTitle");
-  const askSub = host.querySelector("#appDocsAskSub");
-  const askSend = host.querySelector("#appDocsAskSend");
-  const askHide = host.querySelector("#appDocsAskHide");
-  const inp = host.querySelector("#appDocsAskInput");
-  if (title) title.textContent = I18n.t("使用手册");
-  if (askBtn) {
-    askBtn.textContent = I18n.t("答疑");
-    askBtn.title = I18n.t("文档答疑：仅根据本手册回答，不会操作画布");
-  }
-  if (closeBtn) closeBtn.title = I18n.t("关闭");
-  if (filter) filter.placeholder = I18n.t("搜索目录与正文…");
-  if (askTitle) askTitle.textContent = I18n.t("文档答疑");
-  if (askSub)
-    askSub.textContent = I18n.t("仅根据内置手册作答，不会改画布");
-  if (askSend) askSend.textContent = I18n.t("发送");
-  if (askHide) askHide.title = I18n.t("关闭");
-  if (inp)
-    inp.placeholder = I18n.t("问手册…（Enter 发送，Shift+Enter 换行）");
-}
-
-function scheduleDocsSearch() {
-  if (APP_DOCS.searchTimer) {
-    clearTimeout(APP_DOCS.searchTimer);
-    APP_DOCS.searchTimer = 0;
-  }
-  const q = String(APP_DOCS.filter || "").trim();
-  if (!q) {
-    APP_DOCS.searchHits = null;
-    APP_DOCS.searchToken += 1;
-    renderDocsNav();
-    return;
-  }
-  /* 先即时按标题筛选一帧，再异步补正文全文搜索结果 */
-  APP_DOCS.searchHits = null;
-  renderDocsNav();
-  if (!window.api || typeof window.api.docsSearch !== "function") return;
-  const tok = ++APP_DOCS.searchToken;
-  APP_DOCS.searchTimer = setTimeout(async () => {
-    APP_DOCS.searchTimer = 0;
-    try {
-      const r = await window.api.docsSearch(q, docsLocale());
-      if (tok !== APP_DOCS.searchToken) return;
-      if (r && r.ok && Array.isArray(r.hits)) {
-        APP_DOCS.searchHits = r.hits;
-        renderDocsNav();
-      }
-    } catch (_) {}
-  }, 140);
-}
-
-function ensureAppDocsDlg() {
-  let host = document.getElementById("appDocsDlg");
-  if (host) return host;
-  host = document.createElement("div");
-  host.id = "appDocsDlg";
-  host.className = "mt-dialog app-docs-dlg";
-  host.innerHTML =
-    '<div class="mt-dialog-box app-docs-box" role="dialog" aria-modal="true">' +
-    '<div class="app-docs-head">' +
-    '<b id="appDocsTitle"></b>' +
-    '<div class="app-docs-head-actions">' +
-    '<button type="button" class="mini" id="appDocsAskBtn"></button>' +
-    '<button type="button" class="mini node-guide-x" id="appDocsClose">✕</button>' +
-    "</div></div>" +
-    '<div class="app-docs-main">' +
-    '<aside class="app-docs-nav">' +
-    '<input id="appDocsFilter" class="app-docs-filter" type="text">' +
-    '<nav class="app-docs-tree" id="appDocsTree"></nav>' +
-    "</aside>" +
-    '<article class="app-docs-article md" id="appDocsBody"></article>' +
-    '<aside class="app-docs-ask" id="appDocsAskPane">' +
-    '<div class="app-docs-ask-head">' +
-    '<b id="appDocsAskTitle"></b>' +
-    '<span class="app-docs-ask-sub" id="appDocsAskSub"></span>' +
-    '<button type="button" class="mini" id="appDocsAskHide">✕</button>' +
-    "</div>" +
-    '<div class="app-docs-ask-list" id="appDocsAskList"></div>' +
-    '<div class="app-docs-ask-foot">' +
-    '<textarea id="appDocsAskInput" rows="2"></textarea>' +
-    '<button type="button" class="mini primary" id="appDocsAskSend"></button>' +
-    "</div></aside></div></div>";
-  document.body.appendChild(host);
-  host.querySelector("#appDocsClose").onclick = () => closeAppDocs();
-  /* 手册窗 persistent：点外部 / 点蒙层不关（只走 ✕ / Esc） */
-  host.querySelector("#appDocsAskBtn").onclick = () =>
-    setDocsAskOpen(!APP_DOCS.askOpen);
-  host.querySelector("#appDocsAskHide").onclick = () => setDocsAskOpen(false);
-  host.querySelector("#appDocsAskSend").onclick = () => sendDocsAsk();
-  const filter = host.querySelector("#appDocsFilter");
-  filter.addEventListener("input", () => {
-    APP_DOCS.filter = filter.value || "";
-    scheduleDocsSearch();
-  });
-  host.querySelector("#appDocsBody").addEventListener("click", (ev) => {
-    const a = ev.target.closest && ev.target.closest("a");
-    if (!a) return;
-    const href = String(a.getAttribute("href") || "");
-    if (href.charAt(0) === "#") {
-      ev.preventDefault();
-      const raw = href.slice(1);
-      /* 页内小节锚点（#h-N）：直接滚到该标题，不换页 */
-      if (/^h-\d+$/.test(raw)) {
-        const target = host.querySelector("#appDocsBody #" + raw);
-        if (target && target.scrollIntoView) {
-          target.scrollIntoView({ behavior: "smooth", block: "start" });
-        }
-        return;
-      }
-      const id = raw.replace(/[^a-z0-9_-]/gi, "");
-      if (id) loadDocsPage(id);
-      return;
-    }
-    if (/^https?:/i.test(href)) {
-      ev.preventDefault();
-      if (window.api && window.api.openInAppDialog)
-        window.api.openInAppDialog({ kind: "url", target: href });
-      else if (window.api && window.api.openExternal) window.api.openExternal(href);
-    }
-  });
-  const ta = host.querySelector("#appDocsAskInput");
-  ta.addEventListener("keydown", (ev) => {
-    if (ev.key === "Enter" && !ev.shiftKey) {
-      ev.preventDefault();
-      sendDocsAsk();
-    }
-  });
-  renderDocsAskList();
-  return host;
-}
-
-function renderDocsNav() {
-  const host = document.getElementById("appDocsDlg");
-  const tree = host && host.querySelector("#appDocsTree");
-  if (!tree) return;
-  const cat = APP_DOCS.catalog;
-  const q = String(APP_DOCS.filter || "")
-    .trim()
-    .toLowerCase();
-  tree.innerHTML = "";
-  if (!cat || !Array.isArray(cat.sections)) {
-    const empty = document.createElement("p");
-    empty.className = "n-empty";
-    empty.textContent = I18n.t("找不到该文档");
-    tree.appendChild(empty);
-    return;
-  }
-  /* 全文搜索结果就绪时，优先展示按相关度排序的命中清单（带正文摘录） */
-  if (q && Array.isArray(APP_DOCS.searchHits)) {
-    if (!APP_DOCS.searchHits.length) {
-      const empty = document.createElement("p");
-      empty.className = "n-empty";
-      empty.textContent = I18n.t("无匹配项");
-      tree.appendChild(empty);
-      return;
-    }
-    const secWrap = document.createElement("div");
-    secWrap.className = "app-docs-sec";
-    const secHead = document.createElement("div");
-    secHead.className = "app-docs-sec-title";
-    secHead.textContent = I18n.t("搜索结果") + " (" + APP_DOCS.searchHits.length + ")";
-    secWrap.appendChild(secHead);
-    for (const hit of APP_DOCS.searchHits) {
-      const b = document.createElement("button");
-      b.type = "button";
-      b.className = "app-docs-page-btn app-docs-hit-btn";
-      if (hit.id === APP_DOCS.pageId) b.classList.add("on");
-      const titleEl = document.createElement("span");
-      titleEl.className = "app-docs-hit-title";
-      titleEl.textContent = hit.title || hit.id;
-      b.appendChild(titleEl);
-      if (hit.section) {
-        const metaEl = document.createElement("span");
-        metaEl.className = "app-docs-hit-sec";
-        metaEl.textContent = hit.section;
-        b.appendChild(metaEl);
-      }
-      if (hit.snippet) {
-        const snipEl = document.createElement("span");
-        snipEl.className = "app-docs-hit-snip";
-        snipEl.textContent = hit.snippet;
-        b.appendChild(snipEl);
-      }
-      b.onclick = () => loadDocsPage(hit.id);
-      secWrap.appendChild(b);
-    }
-    tree.appendChild(secWrap);
-    return;
-  }
-  let shown = 0;
-  for (const sec of cat.sections) {
-    const pages = (sec.pages || []).filter((p) => {
-      if (!q) return true;
-      const t =
-        docsLocText(p.title, p.id) +
-        " " +
-        docsLocText(sec.title, sec.id) +
-        " " +
-        (p.id || "");
-      return t.toLowerCase().indexOf(q) >= 0;
-    });
-    if (!pages.length) continue;
-    const wrap = document.createElement("div");
-    wrap.className = "app-docs-sec";
-    const h = document.createElement("div");
-    h.className = "app-docs-sec-title";
-    h.textContent = docsLocText(sec.title, sec.id);
-    wrap.appendChild(h);
-    for (const page of pages) {
-      const b = document.createElement("button");
-      b.type = "button";
-      b.className = "app-docs-page-btn";
-      if (page.id === APP_DOCS.pageId) b.classList.add("on");
-      b.textContent = docsLocText(page.title, page.id);
-      b.onclick = () => loadDocsPage(page.id);
-      wrap.appendChild(b);
-      shown += 1;
-    }
-    tree.appendChild(wrap);
-  }
-  if (!shown) {
-    const empty = document.createElement("p");
-    empty.className = "n-empty";
-    empty.textContent = I18n.t("无匹配项");
-    tree.appendChild(empty);
-  }
-}
-
-function docsPageMeta(id) {
-  const cat = APP_DOCS.catalog;
-  if (!cat) return null;
-  for (const sec of cat.sections || []) {
-    for (const page of sec.pages || []) {
-      if (page.id === id)
-        return {
-          section: docsLocText(sec.title, sec.id),
-          title: docsLocText(page.title, page.id),
-        };
-    }
-  }
-  return null;
-}
-
-function decorateDocsArticle(body, pageId) {
-  if (!body) return;
-  const inner = body.querySelector(".app-docs-article-inner");
-  if (!inner) return;
-  /* 给 h2/h3 分配页内锚点；超过 2 个二级标题时在 H1 下方挂一行精简的页内快捷跳转 */
-  const h2s = Array.from(inner.querySelectorAll("h2"));
-  const h3s = Array.from(inner.querySelectorAll("h3"));
-  let idx = 0;
-  for (const h of h2s) h.id = "h-" + (++idx);
-  for (const h of h3s) h.id = "h-" + (++idx);
-  if (h2s.length >= 3) {
-    const toc = document.createElement("nav");
-    toc.className = "app-docs-toc";
-    toc.setAttribute("aria-label", I18n.t("本页目录"));
-    const lab = document.createElement("span");
-    lab.className = "app-docs-toc-label";
-    lab.textContent = I18n.t("本页目录");
-    toc.appendChild(lab);
-    for (const h of h2s) {
-      const a = document.createElement("a");
-      a.className = "app-docs-toc-link";
-      a.href = "#" + h.id;
-      a.textContent = (h.textContent || "").trim();
-      toc.appendChild(a);
-    }
-    const h1 = inner.querySelector("h1");
-    if (h1 && h1.nextSibling) inner.insertBefore(toc, h1.nextSibling);
-    else inner.prepend(toc);
-  }
-  /* 页脚「上一篇 / 下一篇」顺序翻页 */
-  const flat = docsFlatPages();
-  const pos = flat.findIndex((p) => p.id === pageId);
-  if (pos >= 0 && flat.length > 1) {
-    const prev = pos > 0 ? flat[pos - 1] : null;
-    const next = pos + 1 < flat.length ? flat[pos + 1] : null;
-    const nav = document.createElement("nav");
-    nav.className = "app-docs-pager";
-    if (prev) {
-      const b = document.createElement("button");
-      b.type = "button";
-      b.className = "app-docs-pager-btn prev";
-      b.innerHTML =
-        '<span class="app-docs-pager-dir">← ' +
-        escapeHtml(I18n.t("上一篇")) +
-        '</span><span class="app-docs-pager-title">' +
-        escapeHtml(prev.title) +
-        "</span>";
-      b.onclick = () => loadDocsPage(prev.id);
-      nav.appendChild(b);
-    } else {
-      const sp = document.createElement("span");
-      sp.className = "app-docs-pager-spacer";
-      nav.appendChild(sp);
-    }
-    if (next) {
-      const b = document.createElement("button");
-      b.type = "button";
-      b.className = "app-docs-pager-btn next";
-      b.innerHTML =
-        '<span class="app-docs-pager-dir">' +
-        escapeHtml(I18n.t("下一篇")) +
-        ' →</span><span class="app-docs-pager-title">' +
-        escapeHtml(next.title) +
-        "</span>";
-      b.onclick = () => loadDocsPage(next.id);
-      nav.appendChild(b);
-    }
-    inner.appendChild(nav);
-  }
-}
-
-async function loadDocsPage(id) {
-  const host = ensureAppDocsDlg();
-  const body = host.querySelector("#appDocsBody");
-  const safe = String(id || "").replace(/[^a-z0-9_-]/gi, "");
-  if (!safe) return;
-  APP_DOCS.pageId = safe;
-  const meta = docsPageMeta(safe);
-  APP_DOCS.pageTitle = meta
-    ? meta.section + " / " + meta.title
-    : safe;
-  renderDocsNav();
-  if (body) body.innerHTML = "<p class='n-empty'>" + I18n.t("载入中…") + "</p>";
-  try {
-    const r = await window.api.docsLoad(safe, docsLocale());
-    if (!r || !r.ok) {
-      if (body)
-        body.innerHTML =
-          "<p class='n-empty'>" +
-          I18n.t("找不到该文档") +
-          " <code>" +
-          safe +
-          "</code></p>";
-      return;
-    }
-    /* 旧页 id 别名重定向后，把高亮同步到真实页面 id */
-    const realId = String(r.id || safe);
-    if (realId !== APP_DOCS.pageId) {
-      APP_DOCS.pageId = realId;
-      const realMeta = docsPageMeta(realId);
-      APP_DOCS.pageTitle = realMeta
-        ? realMeta.section + " / " + realMeta.title
-        : realId;
-      renderDocsNav();
-    }
-    if (body) {
-      body.innerHTML =
-        '<div class="app-docs-article-inner">' +
-        renderGuideMarkdown(r.markdown, r.assets) +
-        "</div>";
-      decorateDocsArticle(body, realId);
-      body.scrollTop = 0;
-    }
-  } catch (e) {
-    if (body)
-      body.innerHTML =
-        "<p class='n-empty'>" +
-        I18n.t("载入失败：") +
-        ((e && e.message) || String(e)) +
-        "</p>";
-  }
-}
-
-function renderDocsAskList() {
-  const host = document.getElementById("appDocsDlg");
-  const list = host && host.querySelector("#appDocsAskList");
-  if (!list) return;
-  list.innerHTML = "";
-  if (!APP_DOCS.chat.length) {
-    const hint = document.createElement("div");
-    hint.className = "app-docs-ask-hint";
-    hint.textContent = I18n.t(
-      "可以问「闸门为什么不放行」「如何配置 API Key」等。回答只依据左侧手册。",
-    );
-    list.appendChild(hint);
-    return;
-  }
-  for (const msg of APP_DOCS.chat) {
-    const row = document.createElement("div");
-    row.className =
-      "app-docs-ask-msg " + (msg.role === "user" ? "me" : "ai");
-    const bubble = document.createElement("div");
-    bubble.className = "chat-bubble";
-    if (msg.role === "assistant") {
-      const md = document.createElement("div");
-      md.className = "md";
-      md.innerHTML = renderMarkdown(msg.content || "");
-      bubble.appendChild(md);
-      /* 手册问答助手也是「对话」：回答里夹代码 / Markdown 时，气泡最下方补「复制 / 保存」
-         动作条（口径唯一真源在 app-assist.js dshMsgActionBar 上方注释） */
-      if (
-        typeof dshMsgNeedActions === "function" &&
-        typeof dshMsgActionBar === "function" &&
-        dshMsgNeedActions(msg.content)
-      ) {
-        try {
-          bubble.appendChild(dshMsgActionBar(msg.content, "assistant"));
-        } catch (_) {}
-      }
-    } else {
-      bubble.innerHTML = plainTextToLinkHtml(msg.content || "");
-    }
-    row.appendChild(bubble);
-    list.appendChild(row);
-  }
-  list.scrollTop = list.scrollHeight;
-}
-
-function docsSystemPrompt() {
-  const loc = docsLocale();
-  if (loc === "en") {
-    return (
-      "You are the built-in manual assistant for MTNode AI Orchestrator. " +
-      "Answer ONLY from the manual text provided. Do not operate the canvas, " +
-      "call tools, or invent features. If the manual does not say, say you don't know " +
-      "and point the user to a section name or the per-node right-click Node guide. " +
-      "Cite section titles when possible. Reply in the user's language.\n\n" +
-      "Current page: " +
-      (APP_DOCS.pageTitle || APP_DOCS.pageId || "") +
-      "\n\n--- MANUAL ---\n" +
-      (APP_DOCS.bundle || "")
-    );
-  }
-  return (
-    "你是 MTNode AI工作站 的内置文档答疑助手。只能根据下方「内置手册」回答。" +
-    "不要操作画布、不要调用工具、不要编造手册里没有的功能。" +
-    "手册没写到就明确说不知道，并建议用户去对应章节，或右键节点打开「节点指南」。" +
-    "回答时尽量指出一级/二级章节名。用用户提问的语言作答。\n\n" +
-    "当前页面：" +
-    (APP_DOCS.pageTitle || APP_DOCS.pageId || "") +
-    "\n\n--- 内置手册 ---\n" +
-    (APP_DOCS.bundle || "")
-  );
-}
-
-async function sendDocsAsk() {
-  const host = document.getElementById("appDocsDlg");
-  const ta = host && host.querySelector("#appDocsAskInput");
-  const text = ta ? String(ta.value || "").trim() : "";
-  if (!text || APP_DOCS.busy) return;
-  const prov =
-    (S.config &&
-      (S.config.providers || []).find(
-        (p) =>
-          p &&
-          p.type === "text_openai" &&
-          !p.disabled &&
-          !(p.relay && p.relay.blocked) &&
-          String(p.apiKey || "").trim(),
-      )) ||
-    null;
-  if (!prov) {
-    toast(
-      I18n.t("未配置带 API Key 的文本服务商（设置 · API/配置 → 模型服务）"),
-      "warn",
-    );
-    return;
-  }
-  if (ta) ta.value = "";
-  APP_DOCS.chat.push({ role: "user", content: text });
-  APP_DOCS.chat.push({ role: "assistant", content: "" });
-  APP_DOCS.busy = true;
-  renderDocsAskList();
-  const last = APP_DOCS.chat[APP_DOCS.chat.length - 1];
-  if (!APP_DOCS.bundle) {
-    try {
-      const b = await window.api.docsBundle(docsLocale());
-      APP_DOCS.bundle = (b && b.ok && b.text) || "";
-    } catch (_) {
-      APP_DOCS.bundle = "";
-    }
-  }
-  if (!APP_DOCS.bundle) {
-    last.content = I18n.t("找不到该文档");
-    APP_DOCS.busy = false;
-    renderDocsAskList();
-    return;
-  }
-  const history = [];
-  const prior = APP_DOCS.chat.slice(0, -1);
-  const start = Math.max(0, prior.length - 8);
-  for (let i = start; i < prior.length; i++) {
-    const m = prior[i];
-    history.push({
-      role: m.role === "assistant" ? "assistant" : "user",
-      content: String(m.content || "").slice(0, 4000),
-    });
-  }
-  const spec = {
-    provider: prov,
-    kind: "text",
-    model: (prov.models && prov.models[0]) || "",
-    temperature: 0.2,
-    prompt: "",
-    texts: [],
-    images: [],
-    chatMessages: [{ role: "system", content: docsSystemPrompt() }].concat(
-      history,
-    ),
-  };
-  let acc = "";
-  let raf = 0;
-  const flush = () => {
-    raf = 0;
-    last.content = acc;
-    renderDocsAskList();
-  };
-  try {
-    const r = await apiCallTextStream(spec, null, (t) => {
-      acc += t || "";
-      if (!raf) raf = requestAnimationFrame(flush);
-    });
-    last.content = (r && r.text) || acc || last.content || "";
-  } catch (e) {
-    last.content =
-      I18n.t("助手失败：") + ((e && e.message) || String(e));
-  } finally {
-    if (raf) cancelAnimationFrame(raf);
-    APP_DOCS.busy = false;
-    renderDocsAskList();
-  }
-}
-
-async function refreshAppDocsIfOpen() {
-  const host = document.getElementById("appDocsDlg");
-  if (!host || !host.classList.contains("on")) return;
-  paintAppDocsChrome();
-  APP_DOCS.bundle = "";
-  APP_DOCS.searchHits = null;
-  try {
-    const r = await window.api.docsCatalog();
-    if (r && r.ok) APP_DOCS.catalog = r.catalog;
-  } catch (_) {}
-  if (APP_DOCS.filter && APP_DOCS.filter.trim()) scheduleDocsSearch();
-  else renderDocsNav();
-  if (APP_DOCS.pageId) await loadDocsPage(APP_DOCS.pageId);
-  renderDocsAskList();
-}
-
-async function openAppDocs(pageId) {
-  const host = ensureAppDocsDlg();
-  paintAppDocsChrome();
-  host.classList.add("on");
-  const btn = $("#btnDocs");
-  if (btn) btn.classList.add("on");
-  if (APP_DOCS.askOpen) host.classList.add("ask-on");
-  const body = host.querySelector("#appDocsBody");
-  if (body && !APP_DOCS.pageId)
-    body.innerHTML = "<p class='n-empty'>" + I18n.t("载入中…") + "</p>";
-  try {
-    const r = await window.api.docsCatalog();
-    if (!r || !r.ok) {
-      if (body)
-        body.innerHTML =
-          "<p class='n-empty'>" +
-          I18n.t("载入失败：") +
-          ((r && r.error) || I18n.t("找不到该文档")) +
-          "</p>";
-      APP_DOCS.catalog = { sections: [] };
-      renderDocsNav();
-      return;
-    }
-    APP_DOCS.catalog = r.catalog;
-  } catch (e) {
-    if (body)
-      body.innerHTML =
-        "<p class='n-empty'>" +
-        I18n.t("载入失败：") +
-        ((e && e.message) || String(e)) +
-        "</p>";
-    return;
-  }
-  const fallback =
-    (APP_DOCS.catalog && APP_DOCS.catalog.defaultPage) || "overview";
-  const want = String(pageId || APP_DOCS.pageId || fallback);
-  await loadDocsPage(want);
-}
-
+/* node guide & app docs moved to renderer/app-docs.js */
 function yamlEscape(s) {
   s = String(s == null ? "" : s);
   if (s === "") return "''";
@@ -14194,10 +12836,7 @@ function yamlSaveBody(entries) {
   );
 }
 
-/* 整段是纯 JSON（对象 / 数组）→ 返回解析值，否则 null。
-   JSON 优先于 YAML 批量解析：JSON 正文在继承态 / 浏览态走 app-node-params.js 的
-   「JSON 表单」（npJsonBodyFor），固化时原样写回正文 —— 不交给 parseSimpleYaml 拆成
-   '{"a"' 这种假键条目（那会把一份 JSON 变成错误格式的 YAML 批量）。 */
+/* 整段是纯 JSON（对象 / 数组）→ 返回解析值，否则 null。 */
 function jsonContainerOf(text) {
   const t = String(text == null ? "" : text).trim();
   if (!t || (t[0] !== "{" && t[0] !== "[")) return null;
@@ -14271,15 +12910,7 @@ function parseSimpleYaml(text) {
   return entries;
 }
 
-/* 「要不要真的当 YAML 批量」的判定闸（parseSimpleYaml 之外的第二道）：
-   parseSimpleYaml 的口径是「有冒号就有条目」，于是「正文里夹一两行 key: value」的普通文本
-   （含 Markdown 列表项、中文散文里的冒号行）也会被拆成批量条目、节点上还亮起 YAML 芯片 ——
-   这就是「不是 YAML 却被当成 YAML 的文本节点」。
-   这里与画布只读文本的语言判定同源（app-nodeview.js 的保守打分器），另加一条占比：
-     · 必须被判成 yaml（Markdown / 散文 / 单行提示词一律不算）；
-     · 结构行要占非空行多数（≥60%），避免「大段正文 + 两行冒号」被整篇拆成批量。
-   yamlOff 不在这里判：这是「这段正文算不算 YAML」的问题，开关由调用方各自尊重
-   （关掉后原样显示普通文本）。 */
+/* 「要不要真的当 YAML 批量」的判定闸（parseSimpleYaml 之外的第二道）： */
 function yamlBatchEntries(text) {
   const t = String(text == null ? "" : text);
   if (!t.trim()) return [];
@@ -14439,10 +13070,7 @@ function nodePortHeight(node) {
   if (node && node.kind === "super") return superDisplaySize(node).h;
   return (node && node.h) || 160;
 }
-/* 端子 Y：在“从上至下”的接线排内分布（与插排占满高度一致）。
-   opts: top 内容起点、bottom 底部留白、bandA/bandB 带上下界比例、min 最小 Y、
-   step 相邻端子间距（缺省 = PORT_STEP；节点层内侧端子排用更宽的呼吸间距）。
-   端子从靠近顶端开始、逐次向下排列；端子过多放不下时退回整段可用区内居中，避免溢出节点。 */
+/* 端子 Y：在“从上至下”的接线排内分布（与插排占满高度一致）。 */
 function portBandY(totalH, i, count, opts) {
   const o = opts || {};
   const step = Number(o.step) > 0 ? Number(o.step) : PORT_STEP;
@@ -14466,11 +13094,7 @@ function inPortY(node, i, ic) {
     top: 45, bottom: 5, min: 45, bandA: 0, bandB: 1,
   });
 }
-/* 连线端点用的**输入**端子 Y：唯一真源。参数端子（哨兵号 PARAM_IN_INDEX / 9001）不是
-   顺序端口号，位置必须与端子本身渲染时同一处（NParam.portY）；把它当 i 直接喂给
-   inPortY 会算出 45 + 9001×PORT_STEP ≈ 135060px —— 端点落到卡片下方极远处，线就从
-   参数节点一路向下冲出画布，而端子圆点还好好待在卡片上（「线与端子分家」）。
-   主画布（inPos）与展开壳内的子画布（superStageLocalIn，含壳内拖线临时线）都走这里。 */
+/* 连线端点用的**输入**端子 Y：唯一真源。参数端子（哨兵号 PARAM_IN_INDEX / 9001）不是 */
 function inPortWireY(node, i, ic) {
   if (
     Number(i) === PARAM_IN_INDEX &&
@@ -14529,13 +13153,7 @@ function outPortY(node, i, oc) {
 }
 function superInnerPortY(stageH, i, count) {
   const h = Math.max(120, stageH || 200);
-  /* 起点必须由 top 给，不能只靠 min 兜底（与上面 inPortY / outPortY 的 min == top 同一口径）：
-     bandA=0 时 portBandY 的 start = top，返回 max(min, start + i*step)。旧口径传
-     top:0 + min:24 → 第 1、2、3 个端子全被算成 max(24, 0|12|24)=24，整列压在同一点上。
-     普通节点层的端子随连线伸缩、往往就 1 个，看不出来；工具节点「参数即端子」两侧各
-     ≥2 个（控制 + 参数），展开壳 / 进入内部画布后内侧输入端子与内侧输出端子各自重合，
-     分不清也点不中。内侧端子排挂在整面子画布的左右缘，间距放宽到 22px（= 端子命中座高
-     22px，与间距首尾相接），相邻端子的命中区不再互相压盖。 */
+  /* 起点必须由 top 给，不能只靠 min 兜底（与上面 inPortY / outPortY 的 min == top 同一口径）： */
   return portBandY(h, i, count, {
     top: 24, bottom: 12, min: 24, bandA: 0, bandB: 1, step: 22,
   });
@@ -14666,10 +13284,7 @@ function groupWireSourcePos(w) {
   return groupOutPos(g);
 }
 function wirePathAB(ax, ay, bx, by) {
-  /* 真实电线感：以两端点中点为控制点向下自然下垂（重力弧度），
-     不再使用 S 形三次贝塞尔，更接近实际线缆的松弛形态；
-     下垂幅度随线长增大（min 14 / max 52），配合连线的投影阴影
-     让电线看起来是悬空垂挂在画布上方 */
+  /* 真实电线感：以两端点中点为控制点向下自然下垂（重力弧度）， */
   const len = Math.hypot(bx - ax, by - ay) || 1;
   const sag = Math.min(52, Math.max(14, len * 0.15));
   const mx = (ax + bx) / 2;
@@ -14682,12 +13297,7 @@ function wirePath(from, to, idx, fromIndex, wire) {
   return wirePathAB(a.x, a.y, b.x, b.y);
 }
 
-/* ============ 关系线（rel）：UML 风格直线关系线 ============
-   仅表达模块 / 元素之间的关系，不参与数据流与执行；走线就是一条普通直线段。
-   同一层级（主画布 / 展开壳层舞台）内的所有关系线一起规划：
-   · 出射边选择（中心连线穿过哪条边）· 同侧多线扇形分散锚点 · 近似重合的直线彼此滑开
-   → 避免多条线完全重合无法辨认。
-   点选节点：与该节点相关（或以其为宿主）的关系线亮起，其余关系线退到背景。 */
+/* ============ 关系线（rel）：UML 风格直线关系线 */
 const REL_ARROWS = ["forward", "backward", "both", "none"];
 function relArrowOf(w) {
   const a = w && w.relArrow;
@@ -14874,10 +13484,7 @@ function relSeparateStraight(items) {
     it.b = B;
   }
 }
-/* 一趟锚点规划：贴边出射 → 同一节点同一侧的多条线沿该边扇形散开。
-   refine=false：按「对端方块中心」排序（第一趟）。
-   refine=true ：按「对端上一趟算出的锚点」排序 —— 汇聚到同一侧的几条线按真实来向定序，
-                 两端互相呼应，消掉这一类必然出现的 X 形交叉。 */
+/* 一趟锚点规划：贴边出射 → 同一节点同一侧的多条线沿该边扇形散开。 */
 function relPlanAnchors(items, refine) {
   const attach = new Map();
   for (const it of items) {
@@ -15195,13 +13802,7 @@ function applyRelWireState(p, ring, lab, w, base, host, hi) {
   return st;
 }
 /* 选中变化后（没有重排几何的场合）把高亮立刻刷到已有的线上 */
-/* ── 选中态就地换形态（本轮修 bug：点击节点 / 点空白时图像闪烁）──────────────────
- * 选中态变化**只影响被点中与被撤选的那几颗节点**：sel class 与浏览 / 编辑形态（body 的
- * 两套渲染）而已。以前这里一律调 renderCanvas()，而整幅重绘会把舞台上每颗节点的 DOM
- * 拆掉重挂 —— 图片 / 视频 / 音频预览元素被销毁重建再解码，用户看到的就是「点一下图就闪」。
- * 现在改成：先按调用方要求更新 S.selSet / S.sel，再只对「上一次已选 + 这一次已选」的
- * 节点调 setNodeSelClass（它会顺带把刚被撤选的节点切回浏览态），其余 DOM 一个都不碰。
- * 关系线高亮不在此处收：它由 refreshRelWireStates() 就地改 SVG（调用方各自负责）。 */
+/* ── 选中态就地换形态（本轮修 bug：点击节点 / 点空白时图像闪烁） */
 function applySelectionInPlace(ids) {
   const seen = new Set();
   for (const id of ids || []) {
@@ -15344,10 +13945,7 @@ function drawRelWire(svg, it, host, base, hi) {
   if (lab.textContent !== txt) lab.textContent = txt;
   lab.style.display = txt ? "" : "none";
 }
-/* 本帧所有关系线（updateWires 末尾调用；晚于壳层内部连线，避免被当残留删掉）。
-   规划时始终看全量关系线（锚点扇形 / 叠线错开是层级整体的性质），
-   filter 只决定哪些线重画几何 —— 拖节点时不会让没动的线锚点乱跳，
-   但没重画的线仍会刷新高亮状态。 */
+/* 本帧所有关系线（updateWires 末尾调用；晚于壳层内部连线，避免被当残留删掉）。 */
 function renderRelWiresPass(filter) {
   const hi = relHighlightInfo();
   const scopes = collectRelWireScopes(null);
@@ -16163,19 +14761,7 @@ function scheduleHidePortTip() {
   if (_portTipHideTimer) clearTimeout(_portTipHideTimer);
   _portTipHideTimer = setTimeout(hidePortTip, 280);
 }
-/* ── 端子内容预览（悬停提示里的预览块）──────────────────────────────────────
-   需求：鼠标停在输入 / 输出端子上时，如果这颗端子确实挂着内容（文字 / 图像 /
-   视频），就在提示卡里给一眼能看的预览 —— 文字只截前面一段（可截断），图像出
-   缩略图，视频只出静态首帧（不建播放器、不读整段视频）。
-   取值不另写一套，与引擎同源，但两端看的「主人」不同：
-   · 输入端子 = 这条线上游投递进来的那份（valueFromWire）—— 悬停输入口想看的是
-     「我收到的是什么」；
-   · 输出端子 = **这条线连到的下游（目标）自己产出的内容**（按目标取 valueForInput /
-     valueForSuperOutput，0 号数据出）—— 悬停输出口想看的是「它喂给了谁、那边是什么」，
-     不是这颗端子自己发出去的那一份；目标还没有产物（没跑过 / 纯控制节点）时才回落到
-     本端子发出的值，且表头写明「本端子发出」；
-   · 节点层内侧的桥端子 / 汇端子分别走 externalValueIntoSuper / valueForSuperOutput。
-   预览里看到的永远是被取数那一头的真实内容，绝不另算一份。 */
+/* ── 端子内容预览（悬停提示里的预览块） */
 const PORT_PV_TEXT_MAX = 240;
 /* 悬停预览的递归深度闸：目标自己又是穿透型节点（继承输入 / 保存 / 节点层）时，
    往上追几层就够，绝不让一张坏图把画布卡住。 */
@@ -16494,16 +15080,7 @@ function toStage(cx, cy) {
      避免旧公式 (canvasRect + cam) / 实测 zoom 与 S.cam 不一致导致拖线末端偏离鼠标 */
   return clientToLocal(st, cx, cy);
 }
-/* ── 缩略模式（低缩放总览）──────────────────────────────────────────────────────
-   相机缩到 25% 以下时，整张画布退化成「一块类型色 + 居中标题」的缩略图：
-   body 内容与端子隐去，位置 / 尺寸 / 层级一概不动（所以拉回 100% 时不会跳）。
-   全部表现由 css/canvas.css 的 `#canvas.lod-mini` 一族规则承担，这里做三件事：
-   ① 按缩放切一个容器类名（带滞回，见 LOD_MINI_IN / LOD_MINI_OUT）；
-   ② 写一个 --lod-title-size 变量，把标题按 1/z 反向补偿到落屏约 11px；
-   ③ 切档那一帧在 document 上广播 mtnode:lod-mini（见下）。
-   每帧只做一次 classList.toggle（状态没变时是一次布尔比较）与一次写变量，
-   不重建任何节点 —— 平移 / 缩放热路径扛得住；③只在类名真的翻转时发一次，
-   平移 / 缩放途中不发事件。 */
+/* ── 缩略模式（低缩放总览） */
 function syncNodeLod() {
   const cv = $("#canvas"),
     st = $("#stage");
@@ -16516,13 +15093,7 @@ function syncNodeLod() {
     cv.classList.toggle("lod-mini", mini);
     /* 离开缩略模式时把变量撤掉，别把一个巨大的字号留在普通视图里 */
     if (!mini) st.style.removeProperty("--lod-title-size");
-    /* ③ 切档广播（document 上的 mtnode:lod-mini）：
-       缩略总览只是把 .n-body 设成 visibility: hidden —— DOM 一个没少、解码一次没省
-       （用 visibility 不用 display，是为了 fitCanvas / 自动排版在低缩放下仍量得到真矩形）。
-       所以「要不要把重内容收掉」得由各模块自己决定：音频分析（app-audioanalysis.js）
-       收到就把全部登记节点的重内容拆掉、只留折叠条，回到普通档再由它那套可见性观察器
-       自然重建。只在**类名真的翻转时**发一次，平移 / 缩放途中不发。
-       detail.mini / detail.z 只是方便接收方判断，权威值仍是 #canvas 上的 .lod-mini 类。 */
+    /* ③ 切档广播（document 上的 mtnode:lod-mini）： */
     if (typeof document !== "undefined" && document.dispatchEvent) {
       try {
         document.dispatchEvent(new CustomEvent("mtnode:lod-mini", { detail: { mini: mini, z: zz } }));
@@ -16892,41 +15463,7 @@ function loadDataUrlImage(dataUrl) {
   });
 }
 
-function safeOverviewName() {
-  const raw = String((S.wf && S.wf.name) || "canvas");
-  const cleaned = raw.replace(/[<>:"/\\|?*\u0000-\u001f]/g, "_").trim() || "canvas";
-  return cleaned.slice(0, 60) + "-overview.png";
-}
-
-/* 「画布拍照」在智能会话 / 团队视图下也要能用：那两个视图把 #wfWrap 收成 display:none，
-   而拍照是**截屏**（主进程 webContents.capturePage），画布必须真的画在屏幕上。
-   这里临时把画布显示出来（同时收掉当前面板），返回「原样收回」的恢复函数；
-   只动这两个容器的行内 display，不碰 S.view、不重渲染 —— 收完界面与拍之前一模一样。
-   ⚠ 恢复**以 S.view 为真源重新落一次视图外壳**，不回填拍前那一刻的行内值：拍照期间用户
-   完全可能切了视图（或另一次拍照同时在跑），回填旧值会把界面写成与 S.view 相矛盾的状态 ——
-   画布一直亮着、而 S.view 说在会话视图，于是画布工具条那枚 ☰ 被视图闸拦下弹
-   「会话视图不使用画布边栏」（用户报的 bug 的第二个来路）。 */
-function revealCanvasForShot() {
-  const wrap = $("#wfWrap");
-  const panes = [$("#agentPane"), $("#teamPane")].filter(Boolean);
-  const saved = {
-    wrap: wrap ? wrap.style.display : "",
-    panes: panes.map((p) => p.style.display),
-  };
-  if (wrap) wrap.style.display = "";
-  for (const p of panes) p.style.display = "none";
-  flushCamTransform();
-  return () => {
-    if (typeof applyViewChrome === "function") applyViewChrome(S.view);
-    else {
-      if (wrap) wrap.style.display = saved.wrap;
-      panes.forEach((p, i) => {
-        p.style.display = saved.panes[i];
-      });
-    }
-    flushCamTransform();
-  };
-}
+/* safeOverviewName / revealCanvasForShot / captureCanvasTile / exportCanvasOverviewPng 已拆至 renderer/canvas/canvas-snapshot.js */
 
 /* PNG 字节 ↔ base64（分块，避免 String.fromCharCode 一次展开上百万个参数爆栈）：
    fileWriteBytes 只认字节（字符串会被当 utf8 写坏），assetWriteBase64 只认 base64。 */
@@ -16944,223 +15481,6 @@ function base64ToBytes(b64) {
   const out = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
   return out;
-}
-
-async function captureCanvasTile(cssX, cssY, cssW, cssH) {
-  const r = await window.api.captureRect({
-    x: cssX,
-    y: cssY,
-    width: cssW,
-    height: cssH,
-  });
-  if (!r || r.ok === false || !r.dataUrl) {
-    throw new Error((r && r.error) || I18n.t("未知错误"));
-  }
-  return loadDataUrlImage(r.dataUrl);
-}
-
-async function exportCanvasOverviewPng(opts) {
-  /* opts.fromAgent = 智能体工具路径（mtnode_app 的 export_canvas_png，见 app-nodes.js
-     captureCanvasForAgent）：没有确认框也没有保存框，拍完回 PNG base64 由调用方落盘。
-     页脚相机按钮不传参，行为与从前一字不差（确认 → 拍 → 保存框 → 打开所在目录）。 */
-  const o = opts || {};
-  const fromAgent = !!o.fromAgent;
-  if (!fromAgent && S.view === "agent") {
-    toast(I18n.t("请先切换到画布"), "warn");
-    return;
-  }
-  if (!S.wf) {
-    if (fromAgent) throw new Error(I18n.t("当前没有打开的画布"));
-    toast(I18n.t("当前没有打开的画布"), "err");
-    return;
-  }
-  const bounds = canvasWorldBounds();
-  if (!bounds) {
-    if (fromAgent) throw new Error(I18n.t("当前没有可导出的画布内容"));
-    toast(I18n.t("当前没有可导出的画布内容"), "warn");
-    return;
-  }
-  /* 一次只拍一张：截图期间相机会被瓦片循环反复指定，重叠进来必然拍歪 */
-  if (S._capturingCanvas) {
-    const busy = I18n.t("正在生成总览图，请稍后重试。");
-    if (fromAgent) throw new Error(busy);
-    toast(busy, "warn");
-    return;
-  }
-  if (!fromAgent) {
-    const ok = await confirmDialog(
-      I18n.t("将导出当前画布全部节点、连线与标注的高清总览图。生成时画面会短暂移动，完成后恢复你的视角。是否继续？"),
-      { title: I18n.t("生成高清总览图") },
-    );
-    if (!ok) return;
-  }
-
-  const btn = $("#btnCanvasShot");
-  if (btn) btn.disabled = true;
-  const canvasEl = $("#canvas");
-  const rq = $("#runQueue");
-  const rqWasHidden = !rq || rq.hidden;
-  const savedCam = { x: S.cam.x, y: S.cam.y, z: S.cam.z };
-  const stEl = $("#saveState");
-  let veil = null;
-  S._capturingCanvas = true;
-  if (typeof syncCanvasViewportCull === "function") syncCanvasViewportCull(true);
-  try {
-    if (rq) rq.hidden = true;
-    if (canvasEl) canvasEl.classList.add("is-snapshot");
-    const tip = $("#portTip");
-    if (tip) tip.hidden = true;
-    const ctxMenu = $("#ctx");
-    if (ctxMenu) ctxMenu.style.display = "none";
-    veil = document.createElement("div");
-    veil.style.cssText =
-      "position:fixed;inset:0;z-index:5000;background:transparent;cursor:wait";
-    document.body.appendChild(veil);
-
-    const pad = 72;
-    const dpr = Math.max(1, window.devicePixelRatio || 1);
-    const MAX_PX = 16384;
-    let scale = Math.min(CAM_Z_MAX, 1.7);
-    const worldW = Math.max(1, bounds.w + pad * 2);
-    const worldH = Math.max(1, bounds.h + pad * 2);
-    if (worldW * scale * dpr > MAX_PX) scale = MAX_PX / (worldW * dpr);
-    if (worldH * scale * dpr > MAX_PX) scale = MAX_PX / (worldH * dpr);
-    scale = Math.max(CAM_Z_MIN, scale);
-
-    const outW = Math.max(1, Math.ceil(worldW * scale));
-    const outH = Math.max(1, Math.ceil(worldH * scale));
-    const view = canvasEl.getBoundingClientRect();
-    const vw = Math.max(64, Math.floor(view.width));
-    const vh = Math.max(64, Math.floor(view.height));
-    const tilesX = Math.ceil(outW / vw);
-    const tilesY = Math.ceil(outH / vh);
-    const total = tilesX * tilesY;
-    const originX = -(bounds.minX - pad) * scale;
-    const originY = -(bounds.minY - pad) * scale;
-
-    flushCamTransform();
-    S.cam.z = scale;
-    S.cam.x = originX;
-    S.cam.y = originY;
-    applyTransform();
-    await waitCanvasPaint();
-
-    const firstTw = Math.min(vw, outW);
-    const firstTh = Math.min(vh, outH);
-    const firstImg = await captureCanvasTile(view.left, view.top, firstTw, firstTh);
-    const tileDprX = firstImg.width / firstTw;
-    const tileDprY = firstImg.height / firstTh;
-    const pixW = Math.round(outW * tileDprX);
-    const pixH = Math.round(outH * tileDprY);
-    const out = document.createElement("canvas");
-    out.width = pixW;
-    out.height = pixH;
-    const g = out.getContext("2d");
-    if (!g) throw new Error(I18n.t("未知错误"));
-    g.fillStyle = "#0a0e13";
-    g.fillRect(0, 0, pixW, pixH);
-    g.drawImage(firstImg, 0, 0);
-
-    let done = 1;
-    if (stEl) {
-      stEl.textContent = I18n.t("正在生成高清总览图 {cur}/{total}…", {
-        cur: done,
-        total: total,
-      });
-      stEl.className = "warn";
-    }
-
-    for (let ty = 0; ty < outH; ty += vh) {
-      for (let tx = 0; tx < outW; tx += vw) {
-        if (tx === 0 && ty === 0) continue;
-        const tw = Math.min(vw, outW - tx);
-        const th = Math.min(vh, outH - ty);
-        S.cam.z = scale;
-        S.cam.x = originX - tx;
-        S.cam.y = originY - ty;
-        applyTransform();
-        await waitCanvasPaint();
-        const img = await captureCanvasTile(view.left, view.top, tw, th);
-        g.drawImage(
-          img,
-          Math.round(tx * tileDprX),
-          Math.round(ty * tileDprY),
-        );
-        done += 1;
-        if (stEl) {
-          stEl.textContent = I18n.t("正在生成高清总览图 {cur}/{total}…", {
-            cur: done,
-            total: total,
-          });
-        }
-      }
-    }
-
-    const blob = await new Promise((resolve, reject) => {
-      out.toBlob((b) => (b ? resolve(b) : reject(new Error("png"))), "image/png");
-    });
-
-    /* 瓦片取完先撤标志，再恢复视角：恢复这一步回到常态（clampCam 生效） */
-    S._capturingCanvas = false;
-    S.cam.x = savedCam.x;
-    S.cam.y = savedCam.y;
-    S.cam.z = savedCam.z;
-    applyTransform();
-    if (canvasEl) canvasEl.classList.remove("is-snapshot");
-    if (rq && !rqWasHidden) rq.hidden = false;
-    /* 进度位用完就清空（状态栏不再常驻任何保存 / 进度文字，空槽由 CSS 隐藏） */
-    if (stEl) {
-      stEl.textContent = "";
-      stEl.className = "";
-    }
-    if (veil && veil.parentNode) veil.parentNode.removeChild(veil);
-    veil = null;
-
-    if (fromAgent) {
-      /* 工具路径：PNG 以 base64 交回调用方（它自己决定落盘到哪、再交给谁看），
-         不弹保存框、不打开所在目录、不 toast。 */
-      const shotBuf = await blob.arrayBuffer();
-      return {
-        ok: true,
-        base64: bytesToBase64(new Uint8Array(shotBuf)),
-        width: pixW,
-        height: pixH,
-      };
-    }
-
-    const dest = await window.api.fileSaveDialog({
-      title: I18n.t("生成高清总览图"),
-      defaultName: safeOverviewName(),
-      filters: [{ name: I18n.t("PNG 图像"), extensions: ["png"] }],
-    });
-    if (!dest || !dest.path) {
-      toast(I18n.t("已取消"), "warn");
-      return;
-    }
-    const buf = await blob.arrayBuffer();
-    const wr = await window.api.fileWriteBytes(dest.path, new Uint8Array(buf));
-    if (wr && wr.ok === false) throw new Error(wr.error || I18n.t("保存失败"));
-    toast(I18n.t("已保存总览图：") + dest.path, "ok");
-    try {
-      await window.api.shellShowItem(dest.path);
-    } catch (_) {}
-  } catch (e) {
-    /* 工具路径把失败原因原样抛给调用方（它会变成模型的工具错误回执），不乱弹 toast */
-    if (fromAgent) throw e;
-    toast(I18n.t("生成总览图失败：") + ((e && e.message) || String(e)), "err");
-  } finally {
-    /* 无论走哪条路径都在恢复视角前撤掉标志（出错路径靠这里兜底） */
-    S._capturingCanvas = false;
-    S.cam.x = savedCam.x;
-    S.cam.y = savedCam.y;
-    S.cam.z = savedCam.z;
-    applyTransform();
-    if (canvasEl) canvasEl.classList.remove("is-snapshot");
-    if (rq && !rqWasHidden) rq.hidden = false;
-    if (veil && veil.parentNode) veil.parentNode.removeChild(veil);
-    if (btn) btn.disabled = false;
-    renderStatus();
-  }
 }
 
 function fitNodes(nodes) {
@@ -17213,10 +15533,7 @@ function firstSource(n) {
   return w ? nodeById(w.from) : null;
 }
 
-/* 固化只读输入（文本 / 图像 / 音视频）：把**当前继承到的内容**写进节点自身，
-   再切断所有数据入线 —— 节点回到普通的输入节点模式（内容与原继承内容一致，
-   之后可照常编辑 / 换文件），整步可 Ctrl+Z 撤销。
-   与「改用正文（断开入线）」的区别：那条回到节点自己旧的正文，这条固化的是上游此刻的值。 */
+/* 固化只读输入（文本 / 图像 / 音视频）：把**当前继承到的内容**写进节点自身， */
 function freezeInputNode(node) {
   if (!node || !S.wf) return false;
   const isAV = node.kind === "input_audio" || node.kind === "input_video";
@@ -18124,16 +16441,7 @@ function refCandidates(node) {
   if (usesGlobalRefs(node)) {
     for (const n of globalRefSources(node.id)) pushNode(n);
   }
-  /* 素材节点：不投整节点候选，只把它的内容摊成「单条候选」（@条目标题 = 只取那一个
-     内容端子 / 条目）。轻量对象只承载 title / type / parent / itemIdx，命中后的注入 /
-     高亮语义由解析层决定。
-     引用边界：某条输出端子已直连进本节点时，只摊「连进来的端子」对应的条目 ——
-     未连线端子的内容绝不能被 @ 到（否则只接一个端子却能引用整份素材）。只有经全局
-     广播进来（无直连端子可言）的素材才维持全部分摊，与解析层「@素材标题 全带」口径一致。
-     两条纪律：非素材节点候选恒排在全部条目候选之前（素材节点自己不再占位）；nodeTitles
-     只收集真正投放的非素材节点标题，所以条目标题与素材节点同名时照样能投放，只有与
-     真正投放的节点标题重复才跳过。跨节点 / 同节点内同名条目只投放首个（后续同名一律
-     跳过，避免命中歧义）。 */
+  /* 素材节点：不投整节点候选，只把它的内容摊成「单条候选」（@条目标题 = 只取那一个 */
   const wiredPortsBySrc = new Map();
   for (const w of wiresTo(node.id)) {
     if (w.rel || wireFromIsControl(w)) continue;
@@ -18164,15 +16472,7 @@ function refCandidates(node) {
   return out;
 }
 
-/* ── 上游「内容指纹」（保存节点 ▶ 判上游是否已经过时）─────────────────────────
-   处理 / 智能节点的 output 是**当时那版内容**算出来的：用户改了提示词 / 正文 / 批量条目，
-   或者喂进去的上游值变了，那份 output 就不再代表当前内容 —— 但 nodeAlreadyProcessed 只认
-   「有没有 output」，于是保存节点 ▶ 会把旧输出重新排一遍版，PDF 里永远是旧内容（用户报的
-   「前面的内容已修改，重新执行 PDF 节点里面内容仍然未更新」）。
-   这里给一份便宜指纹（只看节点自己的文本类配置 + 直接输入值），节点起跑时记一次
-   （playProcNode 写 node._contentSig），保存节点 ▶ 时比对；不一致就作废旧输出、按新内容
-   补跑一次（见 app-nodes.js 的 invalidateChangedProcSources）。
-   只存摘要（FNV-1a + 长度）不存原文，几百节点的画布也不会因为这项多出几 MB。 */
+/* ── 上游「内容指纹」（保存节点 ▶ 判上游是否已经过时） */
 function sigDigestOf(text) {
   let h = 2166136261;
   const s = String(text == null ? "" : text);
@@ -18301,12 +16601,7 @@ function valueForInput(src, idx, consumer, seen) {
     }
     return src.imageAsset ? { kind: "image", path: src.imageAsset } : null;
   }
-  /* 音频 / 视频输入：静态源，输出端子固定两个 —— 端口 0 = 音频输出 / 视频输出（本机文件：
-     path + file:/// URL（url / text）），未选文件时返回 null → 端子显示未就绪，下游按
-     「无输入」处理；端口 1 = **转写输出**（该文件的转写文字，本机 SenseVoice 识别结果，
-     存在节点自己的 asrTranscripts 上）：没有转写内容时给**空文本**（不是 null）——
-     下游拿到的是一段真空文本，而不是「这个端子没值」。取值实现见 renderer/app-asr.js
-     的 asrTranscriptOutValue。 */
+  /* 音频 / 视频输入：静态源，输出端子固定两个 —— 端口 0 = 音频输出 / 视频输出（本机文件： */
   if (src.kind === "input_audio" || src.kind === "input_video") {
     if (Number(idx) > 0 && typeof asrTranscriptOutValue === "function")
       return asrTranscriptOutValue(src);
@@ -18321,10 +16616,7 @@ function valueForInput(src, idx, consumer, seen) {
   /* 素材节点：同样是静态源，只是「一个端子 = 素材库里的一条内容」——
      第 idx 出 ↔ 第 idx 条，值按条目类型给（见 assetItemValueOf）。 */
   if (src.kind === "asset") return assetItemValueOf(src, idx);
-  /* 质检节点（五种同构）：0 号端子 = 本次质检的完整报告 JSON（执行体写在 node.output.text）·
-     1 / 2 号端子是控制出（通过 / 未过），不带数据值。缺了这一支 0 号端子永远返回 null，
-     下游接上去只看到「报告没有内容」。没跑过（无 output）时回 null，
-     按「这个端子还没有值」处理，绝不编一份空报告。 */
+  /* 质检节点（五种同构）：0 号端子 = 本次质检的完整报告 JSON（执行体写在 node.output.text）· */
   if (typeof isQaKindNode === "function" && isQaKindNode(src)) {
     const r = selResult(src);
     const o = src.output || (r && r.output) || null;
@@ -18391,7 +16683,8 @@ function valueForInput(src, idx, consumer, seen) {
   if (
     src.kind === "yue_gen" ||
     src.kind === "breeze_gen" ||
-    src.kind === "deepseek_tts"
+    src.kind === "deepseek_tts" ||
+    src.kind === "suno_gen"
   ) {
     const r = selResult(src);
     /* 没有本次运行结果时回落到「上一次生成的那份」（mediaGenProducedPath）——
@@ -18518,10 +16811,7 @@ function valueForInput(src, idx, consumer, seen) {
     if (port.kind === "image") return { kind: "image", path: String(raw) };
     return { kind: "text", text: String(raw) };
   }
-  /* 保存节点：唯一输出端子 = 本次保存的同一份内容（保存什么就往下游给什么）。
-     取数只在这里算一份 —— 下游（proc_text / 保存 / 合并 / 智能节点 / @ 引用 / 预览）
-     一律经 valueForInput 拿到，并沿新线继续走失效级联。
-     typeof 守卫：本函数会被冒烟脚本按函数体抠进沙箱，沙箱里不一定带这两个帮手。 */
+  /* 保存节点：唯一输出端子 = 本次保存的同一份内容（保存什么就往下游给什么）。 */
   if (
     typeof isSaveNode === "function" &&
     isSaveNode(src) &&
@@ -18531,15 +16821,7 @@ function valueForInput(src, idx, consumer, seen) {
   return null;
 }
 
-/* ── 保存节点的输出内容（唯一输出端子 · 单一真源）────────────────────────────
-   「输出内容与保存内容一致」：
-   - PDF 生成（save_pdf）：内容就是落盘的 PDF 地址（与 savedPath 严格一致）；
-   - 图像 / 音频 / 视频保存：内容是最后落盘的那个文件，值形状与对应媒体节点同口径；
-   - 文本保存（含批量 / 聚合 YAML）：内容是最后写盘的那份正文（savedBody，与 yamlSaveBody
-     的落盘正文一致）；
-   - 还没落过盘（savedPath / savedBody 都空）→ 回落上游输入值，让「先连线后运行」时
-     下游先取到源头内容，不必先点一次 ▶ 才连得上。
-   取值全程复用 valueForInput / valueFromWire，不另算一套。 */
+/* ── 保存节点的输出内容（唯一输出端子 · 单一真源） */
 
 /* 最后落盘的那个文件：批量保存的 savedPath 是「基准路径」，真文件在 savedPaths 里 */
 function lastSavedFilePath(node) {
@@ -18603,10 +16885,7 @@ function wireSourceIndex(w, fallbackIdx) {
   /* 素材节点的端子号 = 内容条目号：继承链穿过它时也要按端子号取那一条 */
   if (src && (isSuperLikeNode(src) || isItemPortSource(src)))
     return Number(w.fromIndex || 0);
-  /* 函数节点（多输出分发）：端子号 = 数据线的 fromIndex —— valueForInput 的 function 分支
-     按它读 portOutputs.$<端子号>。这里不带端口号时，中间夹一个文本节点（继承态）就会把
-     1 号及以后的端子错取成 $0：$0 没被 return 命中 → 整条链取不到值，文本节点永远停在
-     「（等待上游输出…）内容只读」（用户报的「函数节点输出文本到文本节点一直显示等待内容」）。 */
+  /* 函数节点（多输出分发）：端子号 = 数据线的 fromIndex —— valueForInput 的 function 分支 */
   if (src && src.kind === "function") return Number(w.fromIndex || 0);
   /* 质检节点：0 报告 · 1 通过 · 2 未过 —— 继承链穿过它时也按线的 fromIndex 取 */
   if (src && typeof isQaKindNode === "function" && isQaKindNode(src))
@@ -18622,11 +16901,7 @@ function inheritedValue(n, idx) {
   return valueForInput(nodeById(w.from), wireSourceIndex(w, idx), n);
 }
 
-/* ── 工具构建：文件来源在文本流里的唯一出口（@ 引用 / 聚合 / 继承都经 allTextItems）──
-   数据库「文件节点」的文件内容本身**不进文本流**：只有该文件在消费者节点上已工具构建
-   绿灯（AI 按文件类型造好工具、并用该文件实测通过）时，才输出「文件绝对路径 +
-   指定工具调用」，供处理节点提示词引用 —— 纯文本节点因此仍不接触原始文件本身，
-   与「文/图/媒体隔离」纪律一致。未绿灯 → 输出空 + 一次提示（同一对节点不刷屏）。 */
+/* ── 工具构建：文件来源在文本流里的唯一出口（@ 引用 / 聚合 / 继承都经 allTextItems） */
 const TOOLBUILD_REF_HINTED = new Set();
 function toolBuildFileRefText(node, filePath) {
   const st =
@@ -18713,10 +16988,7 @@ function allTextItems(src, consumer, portIdx) {
     const asrItems = asrTextItemsOf(src, consumer, portIdx);
     if (asrItems && asrItems.length) return asrItems;
   }
-  /* 保存节点：输出端子给的就是本次保存的那份内容 —— 文本类给正文、音频 / 视频给
-     落盘路径（与 isTextSource / refTextFromValue 同一口径），图像不在此列（走
-     allImageItems）。缺这一支时，合并 / 拆分 / 智能节点的输入收集对保存节点恒为空，
-     下游只显示「无内容」。 */
+  /* 保存节点：输出端子给的就是本次保存的那份内容 —— 文本类给正文、音频 / 视频给 */
   if (typeof isSaveNode === "function" && isSaveNode(src)) {
     const v = valueForInput(src, 0, consumer || null);
     if (!v || v.kind === "image") return [];
@@ -19188,7 +17460,7 @@ function displayValueOf(src, consumer) {
     return { text: String(v.text || ""), title: src.title };
   }
   /* DeepSeek 云端语音：合成出音频（显示文件路径）· 识别出文本（显示正文） */
-  if (src.kind === "deepseek_tts") {
+  if (src.kind === "deepseek_tts" || src.kind === "suno_gen") {
     const v = valueForInput(src, 0, consumer || null);
     if (!v) return null;
     const t = String(v.path || v.text || "");
@@ -19306,10 +17578,7 @@ function displayValueOf(src, consumer) {
     }
     return assetDisplayValueOf(src);
   }
-  /* 保存节点：唯一输出端子 = 本次保存的那份内容（文本 / 图像 / 音频 / 视频都算），
-     取值口径与 valueForInput 的保存分支完全相同（saveNodeOutputValue）。缺了这一支，
-     下游（输入文本 / 输入图像节点的继承态、合并 / 智能节点的显示）明明连上了线却只显示
-     「（等待上游输出…）内容只读」—— 保存的音频 / 视频更是永远看不到。 */
+  /* 保存节点：唯一输出端子 = 本次保存的那份内容（文本 / 图像 / 音频 / 视频都算）， */
   if (typeof isSaveNode === "function" && isSaveNode(src)) {
     const v = valueForInput(src, 0, consumer || null);
     if (!v) return null;
@@ -19320,11 +17589,7 @@ function displayValueOf(src, consumer) {
     return text ? { text: text } : null;
   }
   if (src.kind === "function") {
-    /* 函数节点：显示必须与下游取值同一口径 —— valueForInput 的 function 分支按「连到
-       消费者的那根数据线的 fromIndex」读 portOutputs.$<端子号>，并接受 kind:"path"
-       （非媒体扩展名的路径值）。早先这里直接看 r.output（= $0）且只认 kind:"text"，
-       于是「函数节点 → 文本节点」只要接的不是 0 号端子（或返回的是路径值），节点卡就
-       永远显示「（等待上游输出…）内容只读」，而下游其实拿得到值。 */
+    /* 函数节点：显示必须与下游取值同一口径 —— valueForInput 的 function 分支按「连到 */
     let idx = 0;
     if (consumer) {
       const link = (S.wf.wires || []).find(
@@ -19342,11 +17607,7 @@ function displayValueOf(src, consumer) {
     if (v.path) return { text: String(v.text != null ? v.text : v.path) };
     return null;
   }
-  /* 用户插件节点：出端口的值存在 src.outputPaths（执行时写），第 i 出端口给第 i 个输出。
-     本函数只有 (src, consumer) 两个形参 —— 这里曾误写成 node / idx（都不存在），严格模式下
-     任何一路「取不到值」的输入走到这里就抛 ReferenceError（remotion / 智能节点的输入收集
-     全走它，整颗节点随之跑不起来）。出端口号按「连到 consumer 的那根数据线」的 fromIndex 取，
-     与上面 super / asset 分支同一口径；取不到就按 0 号口，任何情况下都不抛错。 */
+  /* 用户插件节点：出端口的值存在 src.outputPaths（执行时写），第 i 出端口给第 i 个输出。 */
   if (typeof isPluginKind === "function" && isPluginKind(src)) {
     const paths = src.outputPaths && typeof src.outputPaths === "object" ? src.outputPaths : {};
     const list = (pluginNodeDef(src) || { outputs: [] }).outputs || [];
@@ -19367,13 +17628,7 @@ function displayValueOf(src, consumer) {
   return null;
 }
 
-/* 函数节点来源「取不到值」时的指名道姓提示（返回 null = 不是这个场景，调用方用原占位）。
-   只对「来源是函数节点的文本节点（继承态）」生效，三态分开说：
-     · 上游报错  → 错误文案（比「等待」有用得多）
-     · 从没跑过  → 点 ▶ 运行（ranAt 只在成功收尾时才写）
-     · 跑过但这端子没被 return 命中 → 点名是哪个输出端子没有输出
-   判定与 valueForInput / displayValueOf 同一份取数口径：端子号取数据线的 fromIndex。
-   空字符串算「有输出但是空」—— 这里只在取不到值（v == null）时被调用，不会被空串命中。 */
+/* 函数节点来源「取不到值」时的指名道姓提示（返回 null = 不是这个场景，调用方用原占位）。 */
 function fnSourceEmptyHintOf(node) {
   if (!node || node.kind !== "input_text") return null;
   if (typeof inputInherited !== "function" || !inputInherited(node)) return null;
@@ -19521,27 +17776,8 @@ function escapePromptHl(s) {
     .replace(/>/g, "&gt;");
 }
 
-/* ============ 提示词正文框 · 内嵌图像胶囊块 ============
-   适用正文框（promptCapsuleSupported）：proc_text / agent_task 的提示词·任务，judge 的判断标准。
-   架构不变：仍是 textarea + 高亮镜像层（.n-prompt-hl），不改成 contenteditable，
-   refTick / refKey / slashTick 的分层照旧 —— 胶囊只借用镜像层「显示」，正文真值仍是 textarea.value。
-
-   口径：
-   · 正文里的 token = "@img:" + 7 位 base36 id（定长 → 排版宽度恒定）；
-   · 镜像层把 token 原样渲染成一个不可见的占位 span（.pc-slot，宽度 = token 自身的排版宽度），
-     再把绝对定位的胶囊块（.pc-pill：缩略图 + 文件名 + 悬停 ✕）盖在它的矩形上；
-     镜像层与 textarea 的断行因此严格同源，光标 / 选区 / @ 高亮都不会漂。
-   · id → { path, name, src, nodeId, at } 的登记表挂在节点上（node.inlineImgs），
-     随画布 JSON 一起落盘（persist → wfSave），不另开存储、不写旁路文件。
-   · 图片本体即时落盘到 <数据目录>/assets/<wfId>/（assetCopy / assetWriteBase64，
-     与画布其它节点同一去处、同一长边 1280px + 单张 4MB 口径），同时记进 wf.inlineAssets 台账。
-   · ✕ 删除 / 正文框清空 / 删节点：走统一的无引用回收（gcCanvasInlineImages）——
-     本功能创建的图在「一处引用都没有」之后才删盘（画布节点任何字段、会话、输入框都算引用），
-     用户手动放进资产目录的素材与别处产物从不进候选集，永不被自动删。
-   · 运行期：resolveRefs 把 token 就地换成一行「（图像输入）标题：…」+「图 N」（N = 该正文框
-     里第几张图，按出现顺序），并把路径并进 refImages
-     （proc_text 多模态 / agent_task 交给 agent 看图，走的就是这条既有通路）；
-     逐图内容块另交 buildSpec 写进【背景信息】，同一张图只下发一次。 */
+/* 已拆分至 renderer/canvas/prompt-capsules.js */
+/* ============ 提示词正文框 · 内嵌图像胶囊块 */
 const PROMPT_CAP_ID_LEN = 7;
 /* 定长 id：正则与登记 id 的位数由同一个常量派生，改位数不会两处对不上 */
 const PROMPT_CAP_SRC_RE =
@@ -19611,12 +17847,7 @@ function promptCapsuleTokens(text) {
     out.push({ id: m[1], raw: m[0], start: m.index, end: m.index + m[0].length });
   return out;
 }
-/* token → 就地一行「（图像输入）标题：…」+「图 N」，路径并进 refImages；
-   认不出的 token 原样保留（绝不动用户正文）。
-   N = 该正文框里第几张图（按 token 出现顺序），与正文行里的编号一一对应；
-   认得的 token 同时记下逐图内容块，供 resolveRefs 按位置写进正文。
-   返回 { prompt, blocks }：prompt = 换掉 token 的正文，blocks = 逐图内容块
-   [{ id, title, text, path, index }]（index 从 0 起 = 图 N-1）。 */
+/* token → 就地一行「（图像输入）标题：…」+「图 N」，路径并进 refImages； */
 function resolvePromptCapsules(prompt, node, refImages) {
   const s = String(prompt == null ? "" : prompt);
   const out = { prompt: s, blocks: [] };
@@ -19676,10 +17907,7 @@ function promptCapsulesToText(text, node) {
   return out;
 }
 
-/* ---------- 落盘：粘贴 / 拖入的图片 → <数据目录>/assets/<wfId>/ ----------
-   文件名前缀走共享模块的 CANVAS_IMG_PREFIX（"pc_"）—— 落盘命名与回收判据同源，不各写一份；
-   落盘成功后把这张图记进 wf.inlineAssets 台账（见 wfInlineAssetRemember）：
-   节点登记表会随节点一起消失（删节点），台账不会，回收才认得这是「本功能落的图」。 */
+/* ---------- 落盘：粘贴 / 拖入的图片 → <数据目录>/assets/<wfId>/ */
 function canvasInlineImgPrefix() {
   const m = inlineImgMod();
   const p = m && m.CANVAS_IMG_PREFIX;
@@ -19823,18 +18051,7 @@ function removePromptCapsule(ta, node, id, persistPrompt) {
   toast(I18n.t("已删除内嵌图片（资产文件保留）"), "ok");
 }
 
-/* ============ 无引用回收：画布资产目录里的内嵌图 ============
-   候选 = 本功能创建并登记过的图：wf.inlineAssets 台账（落盘那一刻记下，节点删了也还认得）
-        ∪ 各节点登记表 node.inlineImgs（历史画布没有台账，靠它兜底）。
-   引用 = 现存的每一处引用（collectInlineImgRefs）—— 画布节点任何字段（input_image /
-        生成节点 / save 节点 / 运行结果里的路径都算）、正文里真的还写着 token 的内嵌图、
-        全部会话的消息与草稿、两个输入框的当前正文。
-   只删「本功能创建 ∧ 一处引用都没有」的图：用户手动放进资产目录的素材、别处（素材库 /
-   生成节点 / save）产出的文件从不进候选集，永不被自动删；删盘再由主进程按
-   <数据目录>/assets/<wfId>/ 白名单复核（目录外一律 skipped），两道闸都在。
-   触发点（本函数只被这些地方叫）：✕ 删图 / 正文框被清空 / 删节点 / 删会话（带走的内嵌图）。
-   删画布不在这里：整条 <数据目录>/assets/<wfId>/ 随画布一起进回收站（main.js workflow:delete），
-   画布没了，它名下的内嵌图自然一份不剩。 */
+/* ============ 无引用回收：画布资产目录里的内嵌图 */
 function inlineImgMod() {
   return (typeof window !== "undefined" && window.MTInlineImg) || null;
 }
@@ -19984,384 +18201,6 @@ function gcCanvasInlineImagesSoon(delay) {
   }, wait);
 }
 
-/* ---------- 镜像层上的胶囊块 ---------- */
-/* 给每个 token 占位 span 盖一个胶囊块（绝对定位、不参与排版）：
-   · 位置 / 尺寸取自占位 span 的矩形，除以该元素实测渲染倍率（画布缩放 ≠100% 时
-     getBoundingClientRect 是屏幕 px，left / top 要的是本地 px，与 caretXY 同一口径）；
-   · 矩形换算到「滚动内容坐标」：+ hl.scrollTop / scrollLeft，胶囊随正文一起滚；
-   · 缩略图走 file:/// URL（mediaFileUrlOf），不读盘、不进内存；
-   · 点胶囊本体 = 光标落到 token 之后；点 ✕ = 删掉这张内嵌图片。 */
-function syncPromptCapsules(hl, ta, node, persistPrompt) {
-  if (!hl || !ta || !promptCapsuleSupported(node)) return;
-  const slots = hl.querySelectorAll(".pc-slot");
-  if (!slots.length) return;
-  const reg = promptCapsuleMap(node);
-  if (!reg.size) return;
-  const hb = hl.getBoundingClientRect();
-  const kx = hl.offsetWidth > 0 ? hb.width / hl.offsetWidth : 1;
-  const ky = hl.offsetHeight > 0 ? hb.height / hl.offsetHeight : 1;
-  const lineH = parseFloat(getComputedStyle(hl).lineHeight) || 0;
-  const title = String(node.title || node.id || "");
-  for (const slot of Array.from(slots)) {
-    const id = String(slot.getAttribute("data-pc") || "");
-    const e = reg.get(id);
-    if (!e) continue;
-    const sb = slot.getBoundingClientRect();
-    const w = sb.width / (kx || 1);
-    const sh = sb.height / (ky || 1);
-    if (!(w > 0) || !(sh > 0)) continue;
-    const h = Math.max(sh, lineH || sh);
-    const pill = document.createElement("div");
-    pill.className = "pc-pill";
-    pill.dataset.pc = id;
-    pill.style.left =
-      (sb.left - hb.left) / (kx || 1) - hl.clientLeft + hl.scrollLeft + "px";
-    pill.style.top =
-      (sb.top - hb.top) / (ky || 1) -
-      hl.clientTop +
-      hl.scrollTop -
-      (h - sh) / 2 +
-      "px";
-    pill.style.width = w + "px";
-    pill.style.height = h + "px";
-    pill.title =
-      String(e.name || fileName(e.path) || "") +
-      "\n" +
-      I18n.t("来源：") +
-      I18n.t(PROMPT_CAP_SRC_LABELS[e.src] || "粘贴") +
-      "\n" +
-      I18n.t("所属节点：") +
-      title +
-      "\n" +
-      I18n.t("时间：") +
-      new Date(Number(e.at) || 0).toLocaleString();
-    const img = document.createElement("img");
-    img.className = "pc-thumb";
-    img.alt = "";
-    img.src = mediaFileUrlOf(e.path);
-    img.addEventListener("error", () => {
-      img.style.visibility = "hidden";
-    });
-    const nm = document.createElement("span");
-    nm.className = "pc-name";
-    nm.textContent = String(e.name || fileName(e.path) || "");
-    const del = document.createElement("button");
-    del.type = "button";
-    del.className = "pc-del";
-    del.textContent = "✕";
-    del.title = I18n.t("删除这张内嵌图片");
-    del.addEventListener("mousedown", (ev) => {
-      ev.preventDefault();
-      ev.stopPropagation();
-    });
-    del.addEventListener("click", (ev) => {
-      ev.preventDefault();
-      ev.stopPropagation();
-      removePromptCapsule(ta, node, id, persistPrompt);
-    });
-    pill.addEventListener("mousedown", (ev) => {
-      if (ev.target === del) return;
-      /* 点胶囊本体：光标落到 token 之后（胶囊不参与排版，点它不该把光标丢到别处） */
-      ev.preventDefault();
-      const t = promptCapsuleTokens(String(ta.value || "")).find(
-        (x) => x.id === id,
-      );
-      if (!t) return;
-      try {
-        ta.focus();
-        ta.setSelectionRange(t.end, t.end);
-      } catch (_) {}
-    });
-    pill.appendChild(img);
-    pill.appendChild(nm);
-    pill.appendChild(del);
-    /* 胶囊盖在 textarea 之上（z-index 2）：拖到它头上的图片文件要接住，
-       否则这次拖拽会穿透到画布级 drop（= 新建节点）。 */
-    pill.addEventListener("dragover", (ev) => promptCapsuleDragOver(ev, node));
-    pill.addEventListener("drop", (ev) =>
-      promptCapsuleDrop(ev, ta, node, persistPrompt),
-    );
-    /* token 文字交给胶囊盖住：占位宽度仍原样保留，镜像层断行与 textarea 一致 */
-    slot.style.visibility = "hidden";
-    hl.appendChild(pill);
-  }
-}
-
-/* ---------- 粘贴 / 拖入绑定（图片 → 光标处胶囊块；文本粘贴一律不拦） ---------- */
-function promptCapsulePickedFromFile(file) {
-  return new Promise((resolve) => {
-    if (!file) return resolve(null);
-    let p = "";
-    try {
-      if (window.api && window.api.getPathForFile)
-        p = String(window.api.getPathForFile(file) || "");
-    } catch (_) {}
-    if (p) return resolve({ srcPath: p, name: fileName(p), ext: extOf(p) });
-    const rd = new FileReader();
-    rd.onload = () => {
-      const dataUrl = String(rd.result || "");
-      if (!dataUrl) return resolve(null);
-      const m = /^data:([^;,]+)/i.exec(dataUrl);
-      const mime = (m && m[1]) || "image/png";
-      /* base64 只留裸片段：assetWriteBase64 / fileWriteBytes 那一路不认 data URL 前缀
-         （Buffer.from(x,"base64") 会静默写出坏字节，图看着像坏了还不报错）。
-         归一函数与共享模块同源（inlineImgMod 就是 window.MTInlineImg）。 */
-      const mod = inlineImgMod();
-      const b64 =
-        mod && typeof mod.stripDataUrl === "function"
-          ? mod.stripDataUrl(dataUrl)
-          : dataUrl.replace(/^data:[^,]*,/, "");
-      resolve({
-        base64: b64,
-        name: String(file.name || "image"),
-        ext: "." + mime.replace(/^image\//i, "").replace(/^jpeg$/i, "jpg"),
-      });
-    };
-    rd.onerror = () => resolve(null);
-    try {
-      rd.readAsDataURL(file);
-    } catch (_) {
-      resolve(null);
-    }
-  });
-}
-function promptCapsuleClipboardFile(ev) {
-  const dt = ev.clipboardData;
-  if (!dt) return null;
-  for (const it of Array.from(dt.items || []))
-    if (it.kind === "file" && /^image\//i.test(it.type || "")) {
-      const f = it.getAsFile();
-      if (f) return f;
-    }
-  for (const f of Array.from(dt.files || []))
-    if (/^image\//i.test(f.type || "")) return f;
-  return null;
-}
-/* 拖入的图片文件 → 光标处胶囊块。正文框本体与「已经盖在正文上的胶囊」共用这一对处理器：
-   胶囊是 z-index 2 的元素，拖到它头上时事件不会落到 textarea（兄弟元素），
-   不接一手的话这次拖拽会落到画布级 drop 上（= 新建节点），与用户意图相反。 */
-function promptCapsuleDragOver(ev, node) {
-  const dt = ev.dataTransfer;
-  if (!promptCapsuleSupported(node) || !dt) return;
-  if (Array.from(dt.types || []).indexOf("Files") < 0) return;
-  ev.preventDefault();
-  ev.stopPropagation();
-  dt.dropEffect = "copy";
-}
-function promptCapsuleDrop(ev, ta, node, persistPrompt) {
-  const dt = ev.dataTransfer;
-  if (!promptCapsuleSupported(node) || !dt) return;
-  const file = Array.from(dt.files || []).find((f) =>
-    /^image\//i.test(f.type || ""),
-  );
-  if (!file) return;
-  ev.preventDefault();
-  ev.stopPropagation();
-  promptCapsulePickedFromFile(file).then((picked) => {
-    if (picked)
-      insertPromptCapsuleFromPicked(ta, node, persistPrompt, {
-        srcPath: picked.srcPath,
-        base64: picked.base64,
-        name: picked.name,
-        ext: picked.ext,
-        src: "drop",
-      });
-  });
-}
-function bindPromptCapsuleIO(ta, node, persistPrompt) {
-  ta.addEventListener("paste", (ev) => {
-    if (!promptCapsuleSupported(node)) return;
-    const dt = ev.clipboardData;
-    const file = promptCapsuleClipboardFile(ev);
-    if (file) {
-      ev.preventDefault();
-      promptCapsulePickedFromFile(file).then((picked) => {
-        if (picked)
-          insertPromptCapsuleFromPicked(ta, node, persistPrompt, {
-            srcPath: picked.srcPath,
-            base64: picked.base64,
-            name: picked.name,
-            ext: picked.ext,
-            src: "paste",
-          });
-      });
-      return;
-    }
-    /* 无文件项、且既不是文本也不是文件（多为截图）→ 走主进程剪贴板位图 */
-    const types = dt ? Array.from(dt.types || []) : [];
-    const hasText = types.some((t) => /^text\//i.test(t) || t === "text");
-    const hasFiles = types.indexOf("Files") >= 0;
-    if (!dt || hasText || hasFiles) return;
-    ev.preventDefault();
-    const api = window.api;
-    if (!api || typeof api.clipboardReadImage !== "function") return;
-    Promise.resolve(api.clipboardReadImage()).then(
-      (r) => {
-        if (!r || !r.ok) {
-          toast(I18n.t("剪贴板里没有图片"), "warn");
-          return null;
-        }
-        return insertPromptCapsuleFromPicked(ta, node, persistPrompt, {
-          base64: r.base64,
-          name: "screenshot",
-          ext: ".png",
-          src: "clipboard",
-        });
-      },
-      () => {},
-    );
-  });
-  /* dragover 也要就地消费：画布级的拖入（拖到空白处建节点）不能把这次拖拽也吃掉 */
-  ta.addEventListener("dragover", (ev) => promptCapsuleDragOver(ev, node));
-  ta.addEventListener("drop", (ev) => promptCapsuleDrop(ev, ta, node, persistPrompt));
-}
-
-/* 高亮层与 textarea 严格同源：正文一律用 textarea 的实际值，末尾恒定追加同一行占位。
-   （行尾换行在 pre-wrap 镜像层里会被折叠掉，所以恒定补 "\n" 而不是按 endsWith 手工补换行，
-   两层的行位置始终一致，滚动位置也能一一对应。） */
-const PROMPT_HL_TAIL = "\n";
-
-/* opts.refs === false（judge 的判断标准这类「@ 不会被解析」的正文框）：不做 @ 高亮。
-   胶囊 token 与该开关无关，照旧占位 + 盖胶囊（见 syncPromptCapsules）。 */
-function promptRefBackdropHtml(text, node, opts) {
-  const refsOn = !(opts && opts.refs === false);
-  const cands = refsOn ? refCandidates(node) : [];
-  const tags = refsOn ? new Set(refTagCandidates(node)) : new Set();
-  const names = refsOn ? atRefNamesFor(cands) : [];
-  const plainSeg = (seg) => {
-    if (!refsOn) return escapePromptHl(seg);
-    return eachAtMention(
-      seg,
-      names,
-      escapePromptHl,
-      (h, s) => {
-        const key = h.name || h.token;
-        const tag = tagByAtToken(key);
-        const cls = findCandidateByTitle(cands, key)
-          ? "at-ref-node"
-          : tag && tags.has(tag)
-            ? "at-ref-tag"
-            : "";
-        return cls ? '<span class="' + cls + '">' + escapePromptHl(s) + "</span>" : null;
-      },
-    );
-  };
-  const s = String(text == null ? "" : text);
-  const reg = promptCapsuleSupported(node) ? promptCapsuleMap(node) : new Map();
-  let out = "";
-  let last = 0;
-  if (reg.size) {
-    for (const t of promptCapsuleTokens(s)) {
-      if (!reg.has(t.id)) continue; /* 登记表里没有的 token 当普通文本（可见），不盖胶囊 */
-      if (t.start > last) out += plainSeg(s.slice(last, t.start));
-      /* token 原样占位（宽度 = 它自己的排版宽度）但不可见：胶囊块由 syncPromptCapsules 盖上去 */
-      out +=
-        '<span class="pc-slot" data-pc="' +
-        escapePromptHl(t.id) +
-        '">' +
-        escapePromptHl(t.raw) +
-        "</span>";
-      last = t.end;
-    }
-  }
-  if (last < s.length) out += plainSeg(s.slice(last));
-  return out + PROMPT_HL_TAIL;
-}
-
-function syncPromptRefBackdrop(ta, node) {
-  if (!ta) return;
-  const wrap = ta.closest(".n-prompt-wrap");
-  const hl = wrap && wrap.querySelector(".n-prompt-hl");
-  if (!hl) return;
-  /* 与 textarea 完全相同的文本，占位已在 promptRefBackdropHtml 内统一追加 */
-  hl.innerHTML = promptRefBackdropHtml(
-    String(ta.value || ""),
-    node,
-    ta.__mtPromptOpts,
-  );
-  hl.scrollTop = ta.scrollTop;
-  hl.scrollLeft = ta.scrollLeft;
-  /* 胶囊块必须等高亮层落定（innerHTML + 滚动位置）之后再按 token 的实际矩形贴上去 */
-  syncPromptCapsules(hl, ta, node, ta.__mtPromptPersist);
-  /* 预览档（renderer/app-mdpreview.js）：节点重画会整批换掉 textarea / 按钮 / 预览层，
-     这里顺带把现场搬到当前这一帧的 DOM 上。正文没变时不重画预览层
-     （滚动 / 选区这些高频同步因此不会把预览层的滚动位置拉回顶部）。 */
-  if (typeof MTMdPreview !== "undefined" && MTMdPreview)
-    try {
-      MTMdPreview.refresh(ta);
-    } catch (_) {}
-}
-
-function mountPromptTextarea(f3, ta, node, persistPrompt, opts) {
-  const wrap = document.createElement("div");
-  wrap.className = "n-prompt-wrap";
-  const hl = document.createElement("div");
-  hl.className = "n-prompt-hl";
-  hl.setAttribute("aria-hidden", "true");
-  wrap.appendChild(hl);
-  wrap.appendChild(ta);
-  ta.classList.add("n-text-layered");
-  /* 正文框自身的可选口径 + 落回回调：syncPromptRefBackdrop（镜像层重画）与胶囊块
-     都从这里取，不必给既有调用点再加参数。 */
-  ta.__mtPromptOpts = opts || null;
-  ta.__mtPromptPersist =
-    typeof persistPrompt === "function" ? persistPrompt : null;
-  const refsOn = !(opts && opts.refs === false);
-  const syncHl = () => syncPromptRefBackdrop(ta, node);
-  ta.addEventListener("input", () => {
-    persistPrompt(ta.value);
-    if (refsOn) refTick(ta, node);
-    syncHl();
-    if (node.kind === "proc_text") slashTick(ta, "node", persistPrompt);
-  });
-  /* 内嵌图的「清空框」回收：这一次输入把原本有内容的正文框清空了 → 本框登记的内嵌图
-     若已一处引用都没有，随清空一起回收（只在「有 → 空」这一跳触发，不逐键回收；
-     单独一只监听，不动上面那只有关高亮 / 斜杠菜单的顺序）。 */
-  if (promptCapsuleSupported(node)) {
-    ta._mtPromptHadText = !!String(ta.value || "").trim();
-    ta.addEventListener("input", () => {
-      const has = !!String(ta.value || "").trim();
-      if (!has && ta._mtPromptHadText) gcCanvasInlineImagesSoon();
-      ta._mtPromptHadText = has;
-    });
-  }
-  ta.addEventListener("scroll", () => {
-    closeRefMenu();
-    closeSlashMenu();
-    syncHl();
-  });
-  /* 除 input/scroll 外，这些时机 textarea 的实际值或滚动位置也可能已经变了：
-     select / selectionchange（落在本元素的选区变化，拖拽改选时常自行滚动）、
-     focus（重新聚焦时浏览器可能把光标滚回可视区而不派发 scroll）、
-     compositionend（输入法上屏后的最终值）。统一补一次高亮层同步，避免漂移。 */
-  for (const ev of ["select", "selectionchange", "focus", "compositionend"])
-    ta.addEventListener(ev, syncHl);
-  f3.appendChild(wrap);
-  syncHl();
-  /* 内嵌图像胶囊块：粘贴 / 从资源管理器拖入图片 → 光标处生成胶囊（只在支持的范围里挂） */
-  if (promptCapsuleSupported(node)) bindPromptCapsuleIO(ta, node, persistPrompt);
-  /* Markdown 预览档（renderer/app-mdpreview.js）：本轮需求只落「文本处理节点」这一处提示词框
-     —— 同样是 proc_text 的智能模式也算在内；judge 判据 / agent_task 任务框不在本次范围内，
-     它们与提示词框共用本函数，所以范围判据写在这里（见 .n-md-prev 的 CSS 注释）。 */
-  if (node.kind === "proc_text" && typeof MTMdPreview !== "undefined" && MTMdPreview)
-    try {
-      MTMdPreview.attach(ta, node);
-    } catch (_) {}
-  /* 提示词框的 Tab / Shift+Tab：与文本节点板身正文框、其它源码档同一口径
-     （renderer/app-mdedit.js 的 bindSource —— Tab 插 4 个空格、Shift+Tab 反缩进一档）。
-     早先这里接过「大纲编号」（Tab 把 `3. ` 接成 `3.1. `），已整体下线：`3.1. ` 不是合法的
-     有序列表标记，渲染出来是普通段落；编辑器也不再替用户改结构。 */
-  if (
-    node.kind === "proc_text" &&
-    typeof MTMdEdit !== "undefined" &&
-    MTMdEdit &&
-    typeof MTMdEdit.bindSource === "function"
-  )
-    try {
-      MTMdEdit.bindSource(ta);
-    } catch (_) {}
-}
-
 function resolveRefs(prompt, node, idx, opts) {
   const refImages = [];
   const unresolved = new Set();
@@ -20449,12 +18288,7 @@ function resolveRefs(prompt, node, idx, opts) {
       unresolved.add(tok);
       return raw;
     }
-    /* 素材「单条内容」候选（@条目标题，见 refCandidates 摊条目）：只取那一个内容
-       端子 / 条目，而非把整节点接进来的内容全带。文本条目 → addText 进背景；图像条目
-       → 参考图（图生图按 multipart 顺序认图 → 写成「第 N 张」）；音视频条目 → 其 file:///
-       URL（refTextFromValue 对 audio/video 取 .text）。背景块标题走 itemTitleOf = 该条目标题。
-       素材节点本身不再是候选（见 refCandidates），所以 @素材标题 既不命中也不注入，
-       按未解析原样保留（unresolved 点名）。 */
+    /* 素材「单条内容」候选（@条目标题，见 refCandidates 摊条目）：只取那一个内容 */
     if (c.__assetItem && c.itemIdx != null) {
       const iv = valueForInput(c.parent, c.itemIdx, node);
       if (refTextFromValue(iv) != null) {
@@ -20548,12 +18382,7 @@ function mergeImagePaths(primary, secondary) {
   return out;
 }
 
-/* 本节点本次运行真正会下发的图像序列（顺序 = 请求里的 image[]，「第 1 张」即 image[0]）。
-   口径与 buildSpec / buildSpecAgg 完全一致：连线输入图 + 未连线的全局广播图，
-   再与 @ 引用图按「@ 引用优先」合并（mergeImagePaths）。
-   · buildSpec / buildSpecAgg 把已经收好的连线+广播图用 imagesIn 传进来，省一次遍历；
-   · 蒙版编辑器与前置校验不传 imagesIn，按同一份定义现收（agg=true 走聚合口径的条目）；
-   · refs 可传已算好的 resolveRefs / resolveRefsAgg 结果复用，否则就地解析。 */
+/* 本节点本次运行真正会下发的图像序列（顺序 = 请求里的 image[]，「第 1 张」即 image[0]）。 */
 function runImagePaths(node, idx, refs, imagesIn, agg) {
   if (!node) return [];
   const images = Array.isArray(imagesIn) ? imagesIn.slice() : [];
@@ -20619,20 +18448,8 @@ function assemblePrompt(prompt, sources) {
   return "【背景信息】\n" + blocks.join("\n\n") + "\n\n【内容】\n" + prompt;
 }
 
-/* 量出光标在输入框内的位置（屏幕坐标），供 @ 引用菜单 / 技能斜杠菜单定位。
-   结论（本次光标错位排查记录，勿再猜）：
-   1) 节点正文的「点击 → 光标」由浏览器在 textarea 自身布局里算，#stage 的
-      translate+scale 由 Blink 反过来映射，缩放不会让光标落到别的字符上；
-      真正会让「看到的字」与「编辑到的字」错位的是高亮镜像层与 textarea 的
-      排版几何不一致，那部分修在 css（scrollbar-gutter / 断行规则）里。
-   2) 但本函数确实掺了第二处偏移：r 是已缩放的屏幕坐标，而 span.offsetLeft /
-      scrollTop 都是未缩放的本地 CSS px，混着相加在画布缩放 ≠100% 时会让弹层
-      整体偏离光标（偏离量 = 本地位移 ×(z-1)，越靠行尾偏得越多）。故本地量出的
-      位移统一乘该元素实测渲染倍率；倍率由自身矩形反推，不读 S.cam.z ——
-      助手侧栏 / 会话面板里同类输入框不在画布变换下，倍率天然是 1，一份代码
-      两种场合都正确，也不需要动画布变换。
-   3) 镜像的断行规则改成抄 textarea 的计算值：原先写死 word-break:break-all，
-      长 URL / 连续 token 时换行点与实际正文不同，量出来会整行偏掉。 */
+/* 量出光标在输入框内的位置（屏幕坐标），供 @ 引用菜单 / 技能斜杠菜单定位。 */
+/* 排查结论：缩放只影响弹层落点，误编辑根因是两层几何差（scrollbar-gutter） */
 function caretXY(ta, atIdx) {
   const r = ta.getBoundingClientRect();
   const cs = getComputedStyle(ta);
@@ -20687,12 +18504,7 @@ function caretXY(ta, atIdx) {
   return { x: r.left + lx * kx, y: r.top + ly * ky };
 }
 
-/* 光标前正在输入的 @token（只打了裸 @ 也算）：@ 前必须是行首或分隔符，
-   避免把 xxx@yyy、邮箱之类误判成引用。返回 { start, query } 或 null。
-   start = 「@」在正文里的下标；query = @ 之后已打出的片段，用来筛候选。
-   names = 本节点可 @ 的候选名（标题 / 标签）。标题里本来就可能带空格（重名自动
-   编号就是「文本节点 2」），所以带空格的这段只要【还是一个候选名的开头】就继续
-   算正在输入（可以边打边筛）；已经打到句子上去就照旧收起菜单。 */
+/* 光标前正在输入的 @token（只打了裸 @ 也算）：@ 前必须是行首或分隔符， */
 const REF_SEP = "\\s@，。；、！？：,.!?;:()（）\"'「」【】";
 const REF_TOKEN_RE = new RegExp(
   "(^|[" + REF_SEP + "])@([^" + REF_SEP + "]*)$",
@@ -21002,10 +18814,7 @@ const AGENT_SLASH_CMDS = [
 let _skillListCache = { at: 0, skills: [] };
 let _slashTickGen = 0;
 
-/* 技能清单缓存（TTL 只用来挡住「连按一串字符」这种密集重入；技能清单本身变化极少）。
-   别把 TTL 往小调：命中缓存是纯内存返回，未命中要走一次 IPC skill:list ——
-   宿主侧那一下会重扫技能库，主进程被占住时输入框就会顿（见 mtnode-agent-skills-lib.js
-   的 SYNC_STATE_FILE 段：宿主侧整树重建已改成「没变就不动」；这里再把窗口放宽，两层一起收敛）。 */
+/* 技能清单缓存（TTL 只用来挡住「连按一串字符」这种密集重入；技能清单本身变化极少）。 */
 async function loadSkillsCached(force) {
   if (!force && Date.now() - _skillListCache.at < 60000) return _skillListCache.skills;
   try {
@@ -21158,14 +18967,7 @@ function selectSlashItem(item) {
 function showSlashMenu(ta, items, scope, onChange) {
   const menu = $("#refMenu");
   if (!menu) return;
-  /* 候选没变就不重建 DOM（本轮修：打字卡顿）。
-     逐字打字时每次 input 都会走到这里，而候选列表只在 query 真的筛掉/加回条目时才变
-     （「/」后面接着打字命中同一批技能是常态）。重建是「清空 + 逐条建按钮 + 量宽定位」，
-     在一排候选下要 1ms 级、还把菜单整块重画一遍；这里按「作用域 + 每条的 name/标题」
-     记一个签名，签名一致就只重定位（光标横向移了，菜单得跟上），不碰列表内容。
-     选择位（sel）照旧归零：新的一次按键就是新的一轮候选，与旧写法一致。
-     签名挂在菜单宿主上（不是模块态），换输入框 / 关菜单都不会串味。
-     条数超过一屏没意义（菜单自己会滚），条数差异直接进签名前缀，签名串另有长度上限。 */
+  /* 候选没变就不重建 DOM（本轮修：打字卡顿）。 */
   const list_ = Array.isArray(items) ? items : [];
   const sig =
     String(scope || "agent") +
@@ -21179,11 +18981,7 @@ function showSlashMenu(ta, items, scope, onChange) {
       )
       .join("\u0003")
       .slice(0, 4096);
-  /* 复用的前提有三条，缺一不可：
-     ① 签名一致；
-     ② 菜单里挂着的那份列表**还是上一次斜杠候选自己建的那一只**；
-     ③ 它还是菜单的最后一个子节点 —— 菜单宿主与 @ 引用共用，@ 引用会往同一只宿主里追加
-        自己的列表（斜杠那份留在原地）：这时把「最后一份」当成技能条目用就会点错东西。 */
+  /* 复用的前提有三条，缺一不可： */
   const prevList = menu._slashList || null;
   const reuse =
     menu._slashSig === sig &&
@@ -21281,10 +19079,7 @@ function positionSlashMenu(menu, pos) {
 
 async function slashTick(ta, scope, onChange) {
   const gen = ++_slashTickGen;
-  /* 「/btw …」是忙时发送的免询问前缀（直接插话，见 app-assist.js 的 busySendBtw），
-     不是斜杠命令 / 技能名：不给它开菜单 —— 否则菜单会一直挂在输入框上方，而且
-     slashKey 会把 Enter 全吃掉（用户会觉得 /btw 按了没反应）。gen 已经加过一拍，
-     在途的那次 tick 也就此作废，不会稍后把菜单又打开。 */
+  /* 「/btw …」是忙时发送的免询问前缀（直接插话，见 app-assist.js 的 busySendBtw）， */
   if (typeof busySendBtw === "function" && busySendBtw(ta && ta.value).hit) {
     closeSlashMenu();
     return;
@@ -21364,6 +19159,7 @@ function slashKey(ta, ev) {
   }
   return false;
 }
+
 
 /* ============ 拖拽交互（平移 / 节点 / 缩放 / 连线） ============ */
 
@@ -21448,12 +19244,7 @@ function startNodeDrag(ev, node, opts) {
   /* 连线层不再随拖拽整体抬升：它必须待在自己的层里（主画布 z3），否则展开的节点层会把板面
      盖住、线上的节点却浮在壳上（见 canvas.css 顶部「层级口径」）。被拖的节点自己抬到 z60。 */
 }
-/* 连线落点命中：按「端子底座」的真实可视命中区算，而不是插孔本体的小圆。
-   插孔本体只有 10px（PORT_R=5），真正让人敢瞄的是 .port::after 那块 24×22 透明底座
-   （css：以圆心为中点对称铺开，水平 ±12 / 垂直 ±11）。早先这里用 1.5×半径的小圆
-   （z=1 时半径 7.5px），底座上下沿和大半个左右侧都在圆外 —— 光标看着压在端子上，落点判定却是「没命中」，
-   于是线没连上、也没有任何提示；用户再拖一次、瞄得更准就成功了，体感就是「第一次经常连不上」。
-   getBoundingClientRect 只回插孔本体，底座尺寸只能按常量折算（随缩放一起缩放）。 */
+/* 连线落点命中：按「端子底座」的真实可视命中区算，而不是插孔本体的小圆。 */
 const PORT_PAD_HALF_W = 12;
 const PORT_PAD_HALF_H = 11;
 function portHitAt(x, y, sel) {
@@ -21479,19 +19270,7 @@ function portHitAt(x, y, sel) {
   }
   return best;
 }
-/* ===== PORT-CUT-BEGIN · 端子右键切断连线（唯一真源） =====
-   现场需求：「右键点击节点端子切断连线经常切不断」。三处成因一律在这里收口：
-   ① 端子 mousedown 不分左右键 —— 右键一按下就起拖线（startWireDrag），松手走 mouseup 的
-      wire 分支，可能误连 / 误弹「新建节点」菜单，切断看着像没生效；
-   ② 连线 SVG（.fn-svg z-index:3 > 节点 z-index:2）的线芯 .fn-edge 带 pointer-events:stroke，
-      而线芯终点恰好压在端子圆心上 —— 瞄准圆心那一下点到的是线，不是端子（端子徽标又是
-      pointer-events:none，点字落到节点板上）→ 断线逻辑压根没跑，也没有任何提示；
-   ③ 端子号两种写法（`w.toIndex === idx` 与 `Number(w.toIndex || 0) === idx`）：旧档 / 外部
-      写进来的 toIndex 是字符串或缺省时，悬停能列出这条线、右键却回「该端子没有连线」。
-   所以这一下不认「事件目标是哪个 DOM」，只认「光标离哪颗端子最近」（portCutTargetAt），
-   再由 cutPortWires 一处改数据；普通端子 / 工具·函数数组端子 / 节点层内侧桥·汇端子全部同源。
-   数组参数端子的每个槽点（.fn-arr-slots 里的槽）仍按「只切那一条」由槽点自己处理 —— 见
-   app-canvas.js 的 .fn-arr-slot-dot。 */
+/* ===== PORT-CUT-BEGIN · 端子右键切断连线（唯一真源） */
 const PORT_CUT_DONE_TEXT = {
   in: "已切断输入端子 {n} 条连线（Ctrl+Z 可撤销）",
   out: "已切断输出端子 {n} 条连线（Ctrl+Z 可撤销）",
@@ -21664,17 +19443,7 @@ function bindPortWireCut() {
 }
 /* ===== PORT-CUT-END ===== */
 
-/* ===== WIRE-EDGE-PAN-BEGIN · 拖线到边缘自动平移 =====
-   现场需求：「拖动连线到边缘时，画布会向该边缘 Pan，解决画布范围以外如何连线」。
-   拖线时鼠标一停，window mousemove 就不再触发 —— 平移必须自己跑一条 rAF 循环：每帧按
-   「光标离边缘的距离」推进（越靠边越快，正压在边上满速），并重画临时线让线头仍咬住光标。
-   平移目标只有两个（用户定稿的口径）：
-   · 起点在**就地展开的壳**里（壳内子节点 / 壳的内侧端子）：光标还在壳里时**一律不平移** ——
-     展开态的内容就在壳里、没有「跑到画面外」的需求，滚壳内内容反而把要连的目标拖走，
-     连线更难；光标拖出壳外（要去连壳外节点）才落到下面那一支；
-   · 其余情况：平移主相机 S.cam（边界照旧由 applyTransform → clampCam 兜，CAM_PAN_PAD 余量）。
-     全屏进入节点层（currentSuperFocus）走的就是这一支：那层的子节点本来就摆在主画布上。
-   速度按真实时间折算（与帧率无关），光标越出画布按满速走，不无限加码。 */
+/* ===== WIRE-EDGE-PAN-BEGIN · 拖线到边缘自动平移 */
 const WIRE_PAN_EDGE = 56; // 触边判定带宽（屏幕 px）
 const WIRE_PAN_MAX_SPEED = 1000; // 满速（屏幕 px / 秒）
 /** 光标在某条轴上离边缘多近：{ dir: -1|0|1, depth: 0..1 }（depth 1 = 正压在边缘或更外侧） */
@@ -21898,11 +19667,7 @@ function applyNodeDragVisual(d, dx, dy) {
     el.style.top = (nestedShell ? wy : n.y) + "px";
   }
 }
-/* 落定吸附 + 落定手感（拖动中不取整，只有松手这一下吸附网格）：
-   ① snapDroppedNodes 把模型与 curWorld 取整 —— finalizeNodeDragNest 按 curWorld 算壳内本地坐标，
-      所以壳内 / 壳外都在这里一次收口；
-   ② playNodeDropSettle 在 DOM 上把「跟手位置 → 吸附位置」这一小段演成磁吸落定，
-      并从节点中心放一圈一次性的呼吸波纹。 */
+/* 落定吸附 + 落定手感（拖动中不取整，只有松手这一下吸附网格）： */
 function snapDroppedNodes(ids, curWorld) {
   for (const id of ids || []) {
     const n = nodeById(id);
@@ -21966,15 +19731,7 @@ function spawnNodeDropRipple(n, el) {
   /* 兜底：动画被系统「减少动态效果」等设置掐掉时，别把空节点留在画布上 */
   window.setTimeout(drop, 1200);
 }
-/* 摘下「壳内子节点被拎到主舞台」的 .super-drag-lift（z65 + pointer-events:none），并把
-   元素挂回它该在的那一层：还在展开壳里 → 那颗壳的 .super-stage-viewport（本地坐标，随壳内
-   平移）；已经出壳 → 主舞台（世界坐标）。
-   为什么必须连挂载一起做：只摘类不换父节点，元素就留在 #stage 上却写着壳内本地坐标，而
-   nodeElement 对壳内子节点写的正是本地坐标（壳的 viewport 自己带 translate(pan)）。紧接着
-   那次重绘若走复用通道（签名没变，正常拖一颗尺寸不变的节点就是这种），
-   syncCanvasNodeDomPos 会照模型坐标补写 left/top → 这颗节点被摆到主舞台上「本地坐标」
-   那个位置，现场就是「在展开的节点层里拖动节点，节点凭空消失，动一下外层壳才回来」。
-   返回是否真的摘过（调用方据此决定要不要补一次重绘）。 */
+/* 摘下「壳内子节点被拎到主舞台」的 .super-drag-lift（z65 + pointer-events:none），并把 */
 function releaseSuperDragLift() {
   const lifted = [...document.querySelectorAll(".wf-node.super-drag-lift")];
   if (!lifted.length) return false;
@@ -22717,10 +20474,7 @@ async function deleteNodes(ids, quiet) {
        让紧接着的那一拍按新那层（祖先壳 / 根画布）自己缓存过的镜头重新取景。 */
     S._pendingLayerCenter = true;
   }
-  /* 函数 / 工具节点删除即回收：它们在主进程独立线程里的运行、以及由此拉起的外部进程，
-     不能因为节点对象从画布上消失就变成没人管的孤儿（进程还活着、锁还没释放）。
-     ids 上面已展开成「含全部后代」，所以停外壳就等于连内部图一起停。
-     取消后运行体自己 await 到「已手动停止」并收尾（清 running、释放并发槽位）。 */
+  /* 函数 / 工具节点删除即回收：它们在主进程独立线程里的运行、以及由此拉起的外部进程， */
   const delStopped = [];
   for (const id of ids) {
     const n = nodeById(id);
@@ -22822,10 +20576,7 @@ async function deleteNodes(ids, quiet) {
   }
   return true;
 }
-/* 批量复制选中节点（含全部后代与内部内容；整体错开一格网格）。
-   保持两端都在复制集内的连线；标题原样保留（不加「副本」、也不加序号 —— 见 cloneNodesDeep）；
-   相对路径的保存节点不复制保存目标（复制后需重新指定）；
-   图像节点相对路径固化为绝对路径，复制品正确引用同一图像。 */
+/* 批量复制选中节点（含全部后代与内部内容；整体错开一格网格）。 */
 function duplicateNodes(nodes) {
   if (!nodes || !nodes.length) return;
   const srcs = collectWithDescendants(nodes);
@@ -22975,12 +20726,7 @@ function duplicateSelection() {
   duplicateMarks(marks);
   return true;
 }
-/* 复制品的「闪一下」：描边 + 外发光约 0.9 秒渐隐（样式见 canvas.css 的 .wf-node.dup-flash）。
-   两种调用场合：① 复制 / 粘贴出来的新节点；② Ctrl+C 时被复制的那批节点本身（用户要看
-   清复制走了哪些，见 copyNodesToClipboard）。
-   节点 DOM 每次 renderCanvas 都会重建，所以类名只贴在**本次渲染之后**的元素上；
-   重绘把它丢了也不影响功能 —— 它本来只是一次性的视觉反馈。
-   只按 id 找最外层那颗；壳内节点收起时不在 DOM 里，跳过即可。 */
+/* 复制品的「闪一下」：描边 + 外发光约 0.9 秒渐隐（样式见 canvas.css 的 .wf-node.dup-flash）。 */
 function flashCopiedNodes(ids) {
   const list = (ids || []).filter(Boolean);
   if (!list.length) return;
@@ -23008,12 +20754,7 @@ function flashCopiedNodes(ids) {
     }, 1500);
   }
 }
-/* 顶栏「复制」/ Ctrl+D：就地**完整克隆** —— 等同「复制 + 粘贴」，只是落点固定在
-   源节点右下各一格（不跟鼠标指针），且**不写内部粘贴板**（用户此前 Ctrl+C 的那批节点不被
-   覆盖，随后按 Ctrl+V 粘的仍是旧内容）。
-   内容口径与 Ctrl+V 同源（cloneNodesDeep + cloneWiresForSet）：正文 / 提示词 / 参数 /
-   子节点 / 集内连线照带，运行结果字段清空，标题原样保留（不改名、不加序号）。
-   ⚠ 旧口径是「只复制类型、不复制内容」，与需求「等同于复制再粘贴」相反，别再退回。 */
+/* 顶栏「复制」/ Ctrl+D：就地**完整克隆** —— 等同「复制 + 粘贴」，只是落点固定在 */
 function duplicateNodesBeside(nodes) {
   const list = (nodes || []).filter(Boolean);
   if (!list.length) {
@@ -23094,19 +20835,7 @@ function absImagePathOf(raw) {
   if (!base) return raw;
   return joinPath(base, s.replace(/\\/g, "/"));
 }
-/* 克隆节点集：深拷贝 → 新 id → **标题原样保留**（不加「副本」、也不加序号）→ 运行时字段清空。
-   标题为什么不唯一化：画布上的内部引用（@节点标题 / 标签 / 开发块与长任务按标题认人）都按
-   标题找节点，复制时改标题会让引用指向一个「看起来是它、其实不是它」的新名字；复制出来的
-   同名节点是同一份内容，按标题找仍命中原来那颗（候选按数组顺序取第一个），语义不丢。
-   相对路径的保存节点不复制保存目标（复制品与源会写同一文件，需重新指定）；
-   例外：opts.keepInnerSavePaths（画布内复制 / 粘贴）时，**落在被复制的节点层内部**的保存节点
-   保留相对路径 —— 那些路径本来就在壳的 subFolder 下，丢了就是「复制节点层，内部保存路径全空」
-   （本轮修的 bug）；复制后由 promptCopiedSuperPaths 按新 subFolder 重写（rebaseSuperPath）。
-   图像节点（input_image）的相对路径固化为绝对路径，复制品才能正确引用同一图像。
-   唯一例外：opts.uniqueTitle（从工具库 / 工作流库「插入」一份进来，它要求同画布不重名）才
-   走标题唯一化；复制 / 粘贴一律原样保留标题。
-   第二遍把父子归属 / 媒体-保存绑定（boundSaveId / boundFromId）按新 id 重映射：
-   另一端也在复制集内 → 指向新 id；否则断开（keepOrphanParent 时父归属保留原值）。 */
+/* 克隆节点集：深拷贝 → 新 id → **标题原样保留**（不加「副本」、也不加序号）→ 运行时字段清空。 */
 function cloneNodesDeep(srcs, opts) {
   opts = opts || {};
   const cps = [];
@@ -23257,13 +20986,7 @@ function copiedSuperIdsOf(cps) {
   for (const c of cps) if (c && c.kind === "super") s.add(c.id);
   return s;
 }
-/* ── 复制的落层口径（唯一真源）──────────────────────────────────────────────
-   复制品一律落在**当前的画布层级**（用户正在看的这一层）：不跟着源节点原来所在的层走。
-   不这样收口就是用户报的现象 —— 在展开的节点层里选中一颗节点按复制，复制品被塞进那颗壳的
-   内部（更内的一层）；反过来，在壳里复制外层的节点又会落到更外的一层。
-   只处理「复制集里的顶层」：父级也在复制集内的节点跟着新壳走（它们的层由新壳决定），不受影响。
-   坐标按**世界坐标**换算成目标层的本地坐标（与 moveNodesIntoSuper 同一套 superInner* 口径）。
-   返回真正换了层的节点数。pairs = cloneNodesDeep 给出的 { src, cp } 配对。 */
+/* ── 复制的落层口径（唯一真源） */
 function rebaseCopiedNodesToCurrentLayer(pairs) {
   const list = (pairs || []).filter((p) => p && p.src && p.cp);
   if (!list.length) return 0;
@@ -23279,35 +21002,14 @@ function rebaseCopiedNodesToCurrentLayer(pairs) {
     if ((cp.parentSuperId || "") === targetId) continue;
     const wp = nodeWorldPos(src);
     cp.parentSuperId = targetId;
-    /* 全屏进入态（S.superFocus）里焦点壳的子节点就以舞台坐标呈现（nodeWorldPos 对它们
-       直接返回 n.x / n.y），所以这里只补父级归属、坐标原样落 —— 再减锚点 / 内原点 / 内平移
-       会把复制品甩到壳外很远的地方（「复制了却看不到节点」）。与 adoptPastedNodeToCurrentLayer
-       同一口径。 */
+    /* 全屏进入态（S.superFocus）里焦点壳的子节点就以舞台坐标呈现（nodeWorldPos 对它们 */
     cp.x = wp.x;
     cp.y = wp.y;
     moved++;
   }
   return moved;
 }
-/* ── Ctrl+C / Ctrl+V 的归属判定（画布复制节点 vs 输入框里复制文字）────────────────
-   本轮修的 bug：点一颗文本节点后按 Ctrl+C 复制不出节点。两个成因都是「这次按键归谁」没判据：
-     ① 点选浏览态节点会把焦点落进它自己的主输入框（保「点文字就能直接打字」的手感），
-        而全局快捷键里那句 `if (inField) return;` 一刀切，Ctrl+C 于是整个让给了输入框；
-     ② 画布 .fn-canvas 是 user-select:none，节点 / 空白 / 手柄的 mousedown 又普遍
-        preventDefault（阻止原生拖选）—— 浏览器因此既不移焦点也不清选区，页面上更早留下的一段
-        选区会一直挂着，Ctrl+C 里那句「有选区就交给浏览器」便永远命中（点画布也清不掉它）。
-   两处都收口在这里：
-     · canvasPointerReleaseFocus（画布上按下鼠标）先把「画布之外的输入焦点 + 残留选区」放下；
-     · canvasClipboardKey 再判这次 Ctrl+C / Ctrl+V 归画布还是归输入框。
-   口径：
-     · 真有文字选区（画布之外的选区，或画布里的输入控件 / 可复制文本区 / 文字标注）→ 浏览器原生；
-     · 焦点在画布之外的输入区（会话 / 弹窗 / 设置…）→ 同样交给浏览器；
-     · 其余场合（画布焦点，或焦点就在画布节点的输入框里）→ 复制 / 粘贴节点与绘制。
-   粘贴再分一层：焦点在节点输入框里时，只有「最近一次复制的是节点」（nodeClipPasteWanted：
-    标记还热乎 + 粘贴板里确有节点 / 绘制）才粘贴节点，否则让编辑器原生粘贴文字。
-    ⚠ 这一层曾经被写成「输入框里一律让给编辑器」，直接废掉「点节点 → Ctrl+C → Ctrl+V」——
-    点选节点本来就把焦点落进它的正文框，于是画布上的节点看起来根本没法复制（已回归的
-    bug，口径收口在 nodeClipPasteWanted，别再退回「inField 一律 return false」）。 */
+/* ── Ctrl+C / Ctrl+V 的归属判定（画布复制节点 vs 输入框里复制文字） */
 const SELECTABLE_TEXT_HOSTS =
   ".assist-list, .agent-list, .agent-body, .chat-list, .agent-conv, .n-out, " +
   ".app-docs-article, .app-docs-box, .md, .dsh-msg-body, .overlay, .mt-dialog";
@@ -23316,19 +21018,10 @@ const SELECTABLE_TEXT_HOSTS =
    判据同 keydown 里的 inField（tagName input / textarea / select 或 contenteditable）。 */
 const EDITABLE_SEL =
   'input, textarea, select, [contenteditable="true"], [contenteditable=""], [role="textbox"]';
-/* 内部节点粘贴板是不是「用户最近一次复制的来源」。置真：画布拿走 Ctrl+C 复制了节点；
-   置假：任何一次真正的文字复制（copy 事件 / 应用自己的「复制」出口 / 切走窗口）。
-   这样在节点的输入框里按 Ctrl+V 不会被节点粘贴板抢走文字粘贴。
-   nodeClipAt = 置真的时刻（配合下面的 NODE_PASTE_WINDOW_MS 判「还热乎」）。 */
+/* 内部节点粘贴板是不是「用户最近一次复制的来源」。置真：画布拿走 Ctrl+C 复制了节点； */
 let nodeClipIsFresh = false;
 let nodeClipAt = 0;
-/* 画布节点里的输入框（节点正文框 / 参数框）按 Ctrl+V 时的抢与不抢，只有这一个开关：
-   这次复制节点还算不算「用户刚做完的动作」。窗口内 → 画布拿走这次 Ctrl+V 粘节点；
-   超时 / 用户做过任何文字复制（markNodeClipStale）→ 让编辑器原生粘贴文字。
-   为什么要这个窗口：点选一颗节点会把焦点落进它自己的正文框（保「点文字就能直接打字」），
-   之后按 Ctrl+V 若一律让给编辑器，就等于「复制了节点却粘不出来」—— 本轮修的 bug 现场
-   （旧口径只在 inField 之外才粘节点）。窗口给足 2 分钟：复制完节点出去转一圈回来仍能粘；
-   而想往框里粘文字的场景，一次文字复制（copy 事件 / 应用自己的复制出口）就把标记清了。 */
+/* 画布节点里的输入框（节点正文框 / 参数框）按 Ctrl+V 时的抢与不抢，只有这一个开关： */
 const NODE_PASTE_WINDOW_MS = 120000;
 function markNodeClipFresh() {
   nodeClipIsFresh = true;
@@ -23345,11 +21038,7 @@ function nodeClipPasteWanted() {
   if (!nodeClipIsFresh) return false;
   return Date.now() - nodeClipAt <= NODE_PASTE_WINDOW_MS;
 }
-/* 页面上那段选区是不是「用户真想复制的文字」：
-   · 输入控件自己的选区最先算（下面 ①，window.getSelection 看不见它）；
-   · 画布之外的选区一律算（画布点击会先把残留选区清掉，这里不再二次猜测）；
-   · 画布之内只有输入控件 / 可复制文本区 / 文字标注（.mk-text）才算 ——
-     画布本身 user-select:none，别处留下的陈旧选区不能挡住「复制节点」。 */
+/* 页面上那段选区是不是「用户真想复制的文字」： */
 function textSelectionWantsNativeCopy() {
   /* ① 输入控件「自己」的选区：textarea / input 内部的选区不进 window.getSelection()，
      只看后者必然漏判 —— 节点正文框是真 textarea，用户拖选一段按 Ctrl+C，复制到的是节点。
@@ -23372,11 +21061,7 @@ function textSelectionWantsNativeCopy() {
   }
   return false;
 }
-/* 文字复制出口（renderer/app-clipboard.js 的三级链路：navigator.clipboard.writeText → preload 桥
-   → execCommand）不触发 copy 事件，但它们同样意味着「用户手里的粘贴板是一份文字」—— 包一层，
-   让内部节点粘贴板及时退位（否则在节点输入框里粘贴文字会被当成「粘贴节点」）。
-   两个出口都包：全仓写剪贴板都走 app-clipboard.js，而它正是按这个顺序调用这两个的。
-   包不上（对象只读）就退回 copy 事件 / 切窗口两条路。 */
+/* 文字复制出口（renderer/app-clipboard.js 的三级链路：navigator.clipboard.writeText → preload 桥 */
 (function watchTextCopyOutlets() {
   try {
     const cb = navigator.clipboard;
@@ -23399,10 +21084,7 @@ function textSelectionWantsNativeCopy() {
     }
   } catch (_) {}
 })();
-/* Ctrl+C / Ctrl+V 归谁：返回 true = 已被画布消费（调用方直接 return，不再往下走快捷键）。
-   inField = 事件目标（真实按键时即当前焦点控件）是不是输入框 / 文本域 / 富文本。
-   assistPane 那条「焦点在助手栏就不复制节点」的老判据已去掉：焦点落在助手输入框属于 inField
-   分支（原生），而落在助手栏空白/气泡上（非输入控件）时按 Ctrl+C 正是要复制已选中的节点。 */
+/* Ctrl+C / Ctrl+V 归谁：返回 true = 已被画布消费（调用方直接 return，不再往下走快捷键）。 */
 function canvasClipboardKey(ev, key, inField) {
   const ae = document.activeElement;
   const focusEl =
@@ -23426,14 +21108,7 @@ function canvasClipboardKey(ev, key, inField) {
   }
   if (inFieldHere && !inCanvasField) return false; /* 会话 / 弹窗 / 设置等输入区：原生复制粘贴 */
   if (key === "v") {
-    /* ① 画布节点里的输入框（节点正文框 / 参数框）：**刚复制过节点就照粘节点**。
-       点选一颗节点会把焦点落进它自己的正文框（保「点文字就能直接打字」），旧口径在这里
-       一律 return false 交给编辑器 —— 于是「点节点 → Ctrl+C → Ctrl+V」粘不出来，画布上
-       的节点看起来根本没法复制（本轮修的 bug）。判据收口在 nodeClipPasteWanted：
-       粘贴板来源是节点 + 还在窗口内；用户做过任何一次文字复制（copy 事件 / 应用自己的
-       复制出口 / 拖选文字按 Ctrl+C）标记立刻转「陈旧」，这里就退回原生粘贴文字。
-       输入框里仍不介入「剪贴板图像」询问 —— 那条路归原生 / 内嵌图片逻辑
-       （见 app-inline-img.js 与提示词胶囊）。 */
+    /* ① 画布节点里的输入框（节点正文框 / 参数框）：**刚复制过节点就照粘节点**。 */
     if (inFieldHere) {
       if (!inCanvasField || !nodeClipPasteWanted()) return false;
       ev.preventDefault();
@@ -23493,16 +21168,7 @@ function copyNodesToClipboard() {
   flashCopiedNodes(nodeList.map((n) => n.id));
   return true;
 }
-/* ── 粘贴落点 = 鼠标指针（本轮需求）────────────────────────────────────────────
-   旧行为：包围盒中心对准**当前视口中心** —— 复制品总落在屏幕正中，与用户正看着的指针
-   毫无关系（画布一平移 / 缩放过就完全对不上，得多拖一次）。
-   现在：记「指针最近一次落在画布上的屏幕坐标」，粘贴时再换算成世界坐标，把粘贴集的
-   **包围盒左上角**贴到该点（吸附网格）。存屏幕坐标而不是世界坐标：中途滚轮缩放 / 中键
-   平移都不必重记，换算时用的是当下的镜头。
-   指针不在画布上过（纯键盘操作 / 从别的窗口切回来 / 指针停在侧栏）才退回视口中心；
-   指针落在节点层内部时，落点由下面的「绝对坐标 → 壳内坐标」换算照旧跟手。
-   记点：画布上的 mousemove（见 bindCanvas），拖拽中同样更新 —— 松手后的指针位置才是
-   用户心里的「这里」。 */
+/* ── 粘贴落点 = 鼠标指针（本轮需求） */
 let canvasPointerClient = null;
 function noteCanvasPointer(clientX, clientY) {
   const x = Number(clientX);
@@ -23559,11 +21225,7 @@ function pasteNodesFromClipboard() {
       }
     }
   }
-  /* 父子归属：cloneNodesDeep 已经按新 id 重映射过一遍（父在复制集内 → 指到新 id，孤儿 → 空），
-     这里**绝不能再映射一次**：此刻 cp.parentSuperId 已经是新壳 id，而 idMap 的键是旧 id，
-     再查一次必然命中失败、把壳内节点（含嵌套壳、super_io 端子）全清成顶层 —— 那就是
-     「复制节点层，壳和里面内容被摊到同一层」的 bug（旧代码在这里重复了一遍同样的三行）。
-     这一圈只做一件事：本来就没有父级的顶层节点，落进当前任务 / 当前展开的壳。 */
+  /* 父子归属：cloneNodesDeep 已经按新 id 重映射过一遍（父在复制集内 → 指到新 id，孤儿 → 空）， */
   const superFocus = currentSuperFocus();
   const sfHost = superFocus ? nodeById(superFocus) : null;
   const inSuper = !!(sfHost && sfHost.kind === "super");
@@ -23625,13 +21287,7 @@ function pasteNodesFromClipboard() {
     cp.x = snap((cp.x || 0) + dx);
     cp.y = snap((cp.y || 0) + dy);
   }
-  /* ⚠ 不要再把「顶层节点粘贴进当前节点层」的坐标减掉壳位置 / 内部原点 / 内部平移
-     （旧代码在这里这么干过一轮，用户报的「跨画布复制节点层，确认目录后画布上什么都没有」
-     就是它）：currentSuperFocus() 非空 = **全屏进入态**，焦点壳的子节点本来就以舞台坐标
-     呈现（nodeIsNestedInOpenSuper 对焦点壳返回 false，见 nodeWorldPos）。世界坐标在焦点态
-     就等于舞台坐标，减完再把负数夹到 8 会把整层甩到舞台原点、离当前镜头很远 —— 屏幕上看
-     就是「粘贴了但什么都没出来」。口径与 adoptPastedNodeToCurrentLayer（剪贴板图像）一致：
-     直接落世界坐标，只补父级归属。 */
+  /* ⚠ 不要再把「顶层节点粘贴进当前节点层」的坐标减掉壳位置 / 内部原点 / 内部平移 */
   S.wf.nodes.push(...cps);
   /* 保持连线：两端都在复制集内的连线按新 id 重建 */
   const wireCps = cloneWiresForSet(nodeClipboard && nodeClipboard.wires, idMap);
@@ -23680,18 +21336,7 @@ function pasteNodesFromClipboard() {
   promptCopiedSuperPaths(cps);
   return true;
 }
-/* ════════ 剪贴板图像 → 画布（Ctrl+V 询问窗）════════
-   需求：剪贴板里有图像 / 截图时，在画布上 Ctrl+V 先问一句「要不要用它创建图像节点」，
-   并把图像内容显示出来（缩略图 + 点击开大图灯箱）。共识口径：
-     · 只在画布（焦点不在输入框 / 正文框 / 富文本、且没有文字选区）发生；
-       编辑区里的粘贴一律让位原生粘贴与既有内嵌图片逻辑（app-inline-img.js），本功能不介入；
-     · 取材两态：被复制的图片文件（有本机路径）与位图截图（只有内存 base64，**确认前绝不落盘**）；
-     · 剪贴板同时有「最近复制的画布节点」时，在同一个窗里问用哪种，主按钮 = 用图像创建节点
-       （「以后不再询问」打开后仍优先粘节点、图像只兜底直接建，免得旧截图抢走节点粘贴）；
-     · 选项按情形裁剪：只有「恰好选中 1 个可接收图像的节点」时才出现「载入选中节点」；
-     · 落盘走 native 口径：原样保存（不缩小、不重编码），>32MB 在同一个窗里多一行提示、
-       主按钮变「仍然创建」（硬上限 64MB 在主进程，见 ASSET_IMAGE_NATIVE_MAX_BYTES）；
-     · 取消 = 静默、什么都不做、不写盘；「以后不再询问」写进配置（设置 · 画布粘贴 里可改回来）。 */
+/* ════════ 剪贴板图像 → 画布（Ctrl+V 询问窗） */
 const CLIP_IMAGE_ASK_BYTES = 32 * 1024 * 1024;
 /* 询问开关：缺省（字段没写过）就问；只有显式关掉才免询问 */
 function clipImageAskEnabled() {
@@ -23925,24 +21570,13 @@ async function clipImagesToCanvasAssets(imgs, opts) {
   }
   return { saved, errors };
 }
-/* 粘贴建出来的节点归哪一层：只看**当前画布层级**（S.superFocus）——
-   在根画布粘贴就是根画布，哪怕落点刚好压在某颗节点层上面；在展开的节点层里粘贴才进那一层。
-   不能沿用 makeNode 的 superHostAtWorld 坐标回退（它按落点几何猜宿主，根层粘截图会落进脚下的壳）。
-   坐标按世界坐标换算成目标层的本地坐标（根画布原样落舞台坐标；焦点壳里子节点本身就活在舞台坐标里，只补父级归属）。
-    见 adoptPastedNodeToCurrentLayer 函数内注释，别再减锚点 / 内原点 / 内平移。 */
+/* 粘贴建出来的节点归哪一层：只看**当前画布层级**（S.superFocus）—— */
 function adoptPastedNodeToCurrentLayer(node, wx, wy) {
   if (!node) return null;
   const sf = currentSuperFocus();
   const host = sf ? nodeById(sf) : null;
   if (host && host.kind === "super") {
-    /* 全屏进入态（S.superFocus）里，焦点壳的子节点本来就以**舞台坐标**展示：
-       nodeIsNestedInOpenSuper 对焦点壳返回 false，它们是直接挂在 #stage 上、
-       left/top = n.x / n.y（makeNode 在焦点态也是这么写的）。
-       所以这里**不能**再减壳自身的坐标 / 内部原点 / 内平移，否则粘出来的节点会被
-       算到离视口很远的地方，且常被 8 的下限夹成同一个角落 —— 用户报的
-       「画布粘贴图像总是落在固定的地方、可能离当前镜头很远」就是这个换算。
-       世界坐标在焦点态就等于舞台坐标，直接落即可；只补父级归属。
-       （仅根画布 + 展开壳那条路才需要减锚点，见 superInnerAnchor 的注释。） */
+    /* 全屏进入态（S.superFocus）里，焦点壳的子节点本来就以**舞台坐标**展示： */
     node.parentSuperId = host.id;
     node.x = snap(wx);
     node.y = snap(wy);
@@ -24128,598 +21762,7 @@ function syncGroupBtns() {
   }
 }
 
-/* ============ 左侧边栏（节点树状图 + 筛选） ============ */
-
-/* 左侧栏「当前画布」分类：必须覆盖全部节点类型，否则该类型的节点不出现在列表里。
- * 开发节点 = kind "super" + dev:true（含普通节点层），单独归类便于定位。 */
-/* 分类归属判定：工具节点的规范形态是超级变体（kind 字面值 "super"），但侧栏仍归
-   「工具节点」分类 ——  kinds 里带 "tool" 的那个分类就是它的归属，不吃 kind 字面值。 */
-function sideCatMatches(n, kinds) {
-  if (isToolNode(n)) return kinds.includes("tool");
-  return kinds.includes(n.kind);
-}
-const SIDE_CATS = [
-  ["输入节点", ["input_text", "input_image", "input_audio", "input_video", "input_any", "input_form", "input_batch", "input_file", "db_table"]],
-  ["全局节点", ["global"]],
-  ["处理节点", ["proc_text", "proc_image", "proc_video", "flux3klein_gen", "qwenimage_gen", "krea2_gen", "mossimage_gen", "image_upscale", "yue_gen", "moss_music", "audio_spectrum", "breeze_gen", "deepseek_tts", "deepseek_asr", "video_gen", "infinitetalk_gen", "soulxflashhead_gen", "video_upscale", "video_interp", "remotion"]],
-  ["质检节点", ["qa_text", "qa_image", "qa_video", "qa_audio", "qa_file"]],
-  ["保存节点", ["save", "save_pdf"]],
-  ["工具节点", ["split", "merge", "function", "tool"]],
-  ["网络节点", ["net_recv", "net_send"]],
-  ["智能节点", ["agent_task"]],
-  ["应用节点", ["appnode"]],
-  ["任务节点", ["task"]],
-  ["控制节点", ["control", "wait_file", "timer", "delayer", "popup", "sequencer", "gate", "splitter", "counter", "mutex", "judge"]],
-  ["执行节点", ["execute"]],
-  ["数据库", ["db_replica"]],
-  ["节点层/开发节点", ["super"]],
-];
-const KIND_TAGS = {
-  input_text: "文本",
-  /* 应用节点（kind appnode）：把应用钉在画布上 */
-  appnode: "应用",
-  input_image: "图像",
-  input_audio: "音频",
-  input_video: "视频",
-  /* 素材节点（素材库内容打包） */
-  asset: "素材",
-  input_any: "上传",
-  input_form: "表单",
-  input_batch: "批量清单",
-  input_file: "文件",
-  db_table: "表",
-  proc_text: "LLM",
-  proc_image: "图像生成",
-  proc_video: "视频生成",
-  flux3klein_gen: "图像生成",
-  qwenimage_gen: "图像生成",
-  krea2_gen: "图像生成",
-  mossimage_gen: "图像生成",
-  image_upscale: "图像超分",
-  yue_gen: "音乐",
-  moss_music: "音乐理解",
-  /* MT 音频频谱分析：侧栏 / 节点徽标上的短名 */
-  audio_spectrum: "频谱分析",
-  breeze_gen: "语音",
-  /* DeepSeek 云端语音：合成 / 识别分开打标签，侧栏筛选一眼能挑出来 */
-  deepseek_tts: "语音合成",
-  deepseek_asr: "语音识别",
-  video_gen: "视频",
-  infinitetalk_gen: "数字人",
-  remotion: "视频",
-  net_recv: "接收",
-  net_send: "发送",
-  execute: "执行",
-  save: "保存",
-  save_text: "保存",
-  save_image: "保存",
-  save_pdf: "PDF",
-  split: "拆分",
-  merge: "合并",
-  function: "函数",
-  tool: "工具",
-  global: "全局",
-  wait_file: "等待",
-  timer: "定时",
-  delayer: "延时",
-  popup: "弹窗",
-  sequencer: "序列",
-  gate: "闸门",
-  splitter: "分发",
-  counter: "计数",
-  mutex: "互斥",
-  agent_task: "智能",
-  task: "任务",
-  control: "控制",
-  judge: "判断",
-  qa_text: "质检",
-  qa_image: "质检",
-  qa_video: "质检",
-  qa_audio: "质检",
-  qa_file: "质检",
-  super: "节点层",
-  db_replica: "数据库",
-};
-function sidebarSupersInTask() {
-  return ((S.wf && S.wf.nodes) || []).filter(
-    (n) => n && n.kind === "super",
-  );
-}
-function sidebarSuperChildren(supers, parentId) {
-  const pid = parentId || "";
-  return supers
-    .filter((n) => (nodeParentSuperId(n) || "") === pid)
-    .sort((a, b) =>
-      String(a.title || "").localeCompare(String(b.title || ""), "zh"),
-    );
-}
-function sidebarSuperRoots(supers) {
-  const ids = new Set(supers.map((n) => n.id));
-  return supers
-    .filter((n) => {
-      const p = nodeParentSuperId(n);
-      return !p || !ids.has(p);
-    })
-    .sort((a, b) =>
-      String(a.title || "").localeCompare(String(b.title || ""), "zh"),
-    );
-}
-/** 边栏：进入节点层画布并适配内部节点 */
-function focusSuperFromSidebar(id) {
-  const n = nodeById(id);
-  if (!n || n.kind !== "super") return;
-  const prevNoSave = S._noLevelViewSave;
-  S._noLevelViewSave = true;
-  try {
-    enterSuper(n, { toast: true });
-  } finally {
-    S._noLevelViewSave = prevNoSave;
-  }
-  if (S.sidebarOpen) renderSidebar();
-}
-/** 左侧列表右键：删除（节点层会递归删内部） */
-function bindSidebarNodeCtx(el, node) {
-  if (!el || !node) return;
-  el.addEventListener("contextmenu", (ev) => {
-    ev.preventDefault();
-    ev.stopPropagation();
-    const items = [];
-    if (node.kind === "super") {
-      items.push(
-        ctxAction(I18n.t("进入"), () => enterSuper(node), "expand"),
-        ctxAction(I18n.t("定位"), () => focusSuperFromSidebar(node.id), "expand"),
-      );
-    } else {
-      items.push(
-        ctxAction(I18n.t("定位"), () => focusNode(node.id), "expand"),
-      );
-    }
-    items.push(
-      ctxAction(
-        I18n.t("删除"),
-        () => deleteNodes([node.id]),
-        "menu_delete",
-        { iconCls: "danger", cls: "ctx-danger" },
-      ),
-    );
-    showCtx(ev.clientX, ev.clientY, [[I18n.t("节点操作"), items]]);
-  });
-}
-function renderSuperSidebarTree(tree, filter) {
-  if (!tree) return false;
-  const supers = sidebarSupersInTask();
-  if (!supers.length && !filter) return false;
-  const f = String(filter || "").trim().toLowerCase();
-  const matchIds = new Set();
-  if (f) {
-    for (const n of supers) {
-      const title = String(n.title || "").toLowerCase();
-      const sub = String(n.subFolder || "").toLowerCase();
-      if (title.includes(f) || sub.includes(f)) matchIds.add(n.id);
-    }
-    if (!matchIds.size) return false;
-    /* 保留祖先链，树形不断档 */
-    for (const id of [...matchIds]) {
-      let sid = nodeParentSuperId(nodeById(id));
-      const seen = new Set();
-      while (sid && !seen.has(sid)) {
-        seen.add(sid);
-        matchIds.add(sid);
-        sid = nodeParentSuperId(nodeById(sid));
-      }
-    }
-  }
-  const visible = f ? supers.filter((n) => matchIds.has(n.id)) : supers;
-  if (!visible.length) return false;
-
-  const sec = document.createElement("div");
-  sec.className = "side-section side-section-super";
-  const sep = document.createElement("div");
-  sep.className = "side-section-sep";
-  sep.setAttribute("role", "separator");
-  sec.appendChild(sep);
-
-  const head = document.createElement("div");
-  head.className = "side-cat-head side-section-head";
-  const collapsed = !!S.sideCollapsed["__super_tree__"];
-  head.textContent =
-    (collapsed ? "▸ " : "▾ ") +
-    I18n.t("节点层") +
-    "（" +
-    visible.length +
-    "）";
-  head.title = collapsed
-    ? I18n.t("展开节点层树")
-    : I18n.t("折叠节点层树");
-  head.onclick = () => {
-    S.sideCollapsed["__super_tree__"] = !collapsed;
-    renderSidebar();
-  };
-  sec.appendChild(head);
-
-  if (!collapsed) {
-    const focusId = currentSuperFocus();
-    const stack = new Set(S.superStack || []);
-    const appendRow = (n, depth) => {
-      const kids = sidebarSuperChildren(visible, n.id);
-      const row = document.createElement("div");
-      row.className =
-        "side-item side-super-item" +
-        (focusId === n.id ? " sel" : "") +
-        (stack.has(n.id) && focusId !== n.id ? " on-path" : "");
-      row.style.setProperty("--depth", String(depth));
-      row.title =
-        I18n.t("进入节点层画布并定位：") + (n.title || I18n.t("节点层"));
-      const twisty = document.createElement("button");
-      twisty.type = "button";
-      twisty.className = "side-super-twisty";
-      const nodeCollapsed = !!S.sideSuperCollapsed[n.id];
-      if (kids.length) {
-        twisty.textContent = nodeCollapsed ? "▸" : "▾";
-        twisty.title = nodeCollapsed ? I18n.t("展开") : I18n.t("折叠");
-        twisty.onclick = (ev) => {
-          ev.stopPropagation();
-          S.sideSuperCollapsed[n.id] = !nodeCollapsed;
-          renderSidebar();
-        };
-      } else {
-        twisty.textContent = "·";
-        twisty.disabled = true;
-        twisty.classList.add("leaf");
-      }
-      const tag = document.createElement("span");
-      tag.className = "side-tag";
-      tag.textContent = I18n.t("节点层");
-      const t = document.createElement("span");
-      t.className = "t";
-      t.textContent = n.title || I18n.t("（未命名）");
-      const nChild = superChildrenOf(n.id).filter((c) => !isSuperIoNode(c))
-        .length;
-      const tip = document.createElement("span");
-      tip.className = "side-tag-list";
-      tip.textContent = String(nChild);
-      tip.title = I18n.t("内部节点数：") + nChild;
-      row.appendChild(twisty);
-      row.appendChild(tag);
-      row.appendChild(t);
-      row.appendChild(tip);
-      row.onclick = () => focusSuperFromSidebar(n.id);
-      bindSidebarNodeCtx(row, n);
-      sec.appendChild(row);
-      if (kids.length && !nodeCollapsed) {
-        for (const c of kids) appendRow(c, depth + 1);
-      }
-    };
-    for (const root of sidebarSuperRoots(visible)) appendRow(root, 0);
-  }
-  tree.appendChild(sec);
-  return true;
-}
-/** 画布左侧边栏只在画布视图存在：会话视图（自带会话列表 .agent-side）一律收起。
- *  用户偏好仍记在 S.sidebarOpen，切回画布自动恢复。
- *  研究视图复用同一条边栏（文件页，根 = research/），它的显隐单独记在 S.researchSide。 */
-function sidebarOpenForView() {
-  if (S.view === "agent") return false;
-  if (S.view === "research") return S.researchSide !== false;
-  return !!S.sidebarOpen;
-}
-function applySidebarVisibility() {
-  const open = sidebarOpenForView();
-  const layout = $("#layout");
-  if (layout) layout.classList.toggle("sidebar-open", open);
-  const btn = $("#btnSidebar");
-  if (btn) btn.classList.toggle("on", open);
-  return open;
-}
-function toggleSidebar() {
-  /* 会话视图不允许展开画布边栏（两套左侧栏互斥，避免运行时串场误弹） */
-  if (S.view === "agent") {
-    applySidebarVisibility();
-    toast(I18n.t("会话视图不使用画布边栏：请在「画布」视图中查看节点列表"), "warn");
-    return;
-  }
-  if (S.view === "research") {
-    S.researchSide = S.researchSide === false;
-    applySidebarVisibility();
-    if (typeof applyViewChrome === "function") applyViewChrome("research");
-    renderStatus();
-    return;
-  }
-  S.sidebarOpen = !S.sidebarOpen;
-  applySidebarVisibility();
-  if (S.sidebarOpen) renderSidebar();
-  renderStatus();
-}
-function renderSidebar() {
-  /* 不变式：边栏显隐始终与当前视图一致（会话视图永不显示画布边栏） */
-  applySidebarVisibility();
-  if (S.view === "agent") {
-    renderAgentSessionSidebar();
-    return;
-  }
-  /* 研究视图：同一条边栏 = 文件 / 核心 / 资料 三格（文件页根 = research/），节点树不参与；
-     这里不硬切页码，只把用户当前停的那一格按新画布重画 */
-  if (S.view === "research") {
-    const f = window.MTNodeSideFiles;
-    if (f && typeof f.repaintCurrent === "function") f.repaintCurrent();
-    return;
-  }
-  const tree = $("#sideTree");
-  if (!tree) return;
-  const filterEl = $("#sideFilter");
-  const f = filterEl ? filterEl.value.trim().toLowerCase() : "";
-  tree.innerHTML = "";
-  const visMarks = visibleMarks();
-  const hasAny =
-    S.wf &&
-    ((S.wf.nodes && S.wf.nodes.length) || (S.wf.marks && S.wf.marks.length));
-  if (!S.wf || !hasAny) {
-    const e = document.createElement("div");
-    e.className = "side-empty";
-    e.textContent = I18n.t("暂无节点或绘图");
-    tree.appendChild(e);
-    return;
-  }
-
-  const canvasSec = document.createElement("div");
-  canvasSec.className = "side-section side-section-canvas";
-  const canvasHead = document.createElement("div");
-  canvasHead.className = "side-cat-head side-section-head";
-  const canvasCollapsed = !!S.sideCollapsed["__canvas_list__"];
-  canvasHead.textContent =
-    (canvasCollapsed ? "▸ " : "▾ ") + I18n.t("当前画布");
-  canvasHead.title = canvasCollapsed
-    ? I18n.t("展开当前画布列表")
-    : I18n.t("折叠当前画布列表");
-  canvasHead.onclick = () => {
-    S.sideCollapsed["__canvas_list__"] = !canvasCollapsed;
-    renderSidebar();
-  };
-  canvasSec.appendChild(canvasHead);
-  tree.appendChild(canvasSec);
-
-  let any = false;
-  const appendCat = (cat, totalCount, shown, makeRow) => {
-    if (!shown.length) return;
-    any = true;
-    const catEl = document.createElement("div");
-    catEl.className = "side-cat";
-    const head = document.createElement("div");
-    head.className = "side-cat-head";
-    const collapsed = !!S.sideCollapsed[cat];
-    head.textContent =
-      (collapsed ? "▸ " : "▾ ") +
-      I18n.t(cat) +
-      "（" +
-      totalCount +
-      "）" +
-      (f ? " · " + shown.length : "");
-    head.title = collapsed ? I18n.t("展开分类") : I18n.t("折叠分类");
-    head.onclick = () => {
-      S.sideCollapsed[cat] = !collapsed;
-      renderSidebar();
-    };
-    catEl.appendChild(head);
-    if (!collapsed) {
-      for (const item of shown) catEl.appendChild(makeRow(item));
-    }
-    canvasSec.appendChild(catEl);
-  };
-  if (!canvasCollapsed) {
-  for (const [cat, kinds] of SIDE_CATS) {
-    const items = S.wf.nodes.filter(
-      (n) =>
-        sideCatMatches(n, kinds) &&
-        (f ? true : nodeInCurrentScope(n)),
-    );
-    if (!items.length) continue;
-    const shown = f
-      ? items.filter((n) => (n.title || "").toLowerCase().includes(f))
-      : items;
-    appendCat(cat, items.length, shown, (n) => {
-      const it = document.createElement("div");
-      it.className = "side-item" + (isSel(n.id) ? " sel" : "");
-      it.title = I18n.t("画布居中定位到：") + (n.title || "");
-      const tag = document.createElement("span");
-      tag.className = "side-tag";
-      let tagText = KIND_TAGS[n.kind] || n.kind;
-      /* 开发节点（kind=super + dev）标注元素类型，便于与普通节点层区分；
-         工具节点（kind=super + tool）保持「工具」标注（形态迁移后不再靠 kind 区分）。 */
-      if (n.kind === "super" && n.dev) {
-        tagText =
-          "开发·" +
-          I18n.t(DEV_KIND_LABEL[devKindOf(n) || "module"] || "模块");
-      } else if (isToolNode(n)) {
-        tagText = I18n.t(KIND_TAGS.tool);
-      } else if (n.kind === "super") {
-        tagText = I18n.t(KIND_TAGS.super);
-      }
-      tag.textContent = tagText;
-      const t = document.createElement("span");
-      t.className = "t";
-      t.textContent = n.title || I18n.t("（未命名）");
-      it.appendChild(tag);
-      it.appendChild(t);
-      const nodeTags = normalizeNodeTags(n);
-      if (nodeTags.length) {
-        const tip = document.createElement("span");
-        tip.className = "side-tag-list";
-        tip.textContent = nodeTags.slice(0, 3).join(" · ");
-        if (nodeTags.length > 3) tip.textContent += "…";
-        tip.title = nodeTags.join(" · ");
-        it.appendChild(tip);
-      }
-      it.onclick = () => focusNode(n.id);
-      bindSidebarNodeCtx(it, n);
-      return it;
-    });
-  }
-  {
-    const catalog = wfTagCatalog().slice().sort((a, b) => a.localeCompare(b, "zh"));
-    for (const tagName of catalog) {
-      const items = S.wf.nodes.filter(
-        (n) =>
-          n.kind !== "global" &&
-          nodeHasTag(n, tagName) &&
-          (f ? true : nodeInCurrentScope(n)),
-      );
-      if (!items.length && !f) continue;
-      const shown = f
-        ? items.filter(
-            (n) =>
-              (n.title || "").toLowerCase().includes(f) ||
-              tagName.toLowerCase().includes(f),
-          )
-        : items;
-      if (!shown.length) continue;
-      appendCat("Tag · " + tagName, items.length, shown, (n) => {
-        const it = document.createElement("div");
-        it.className = "side-item" + (isSel(n.id) ? " sel" : "");
-        it.title = I18n.t("画布居中定位到：") + (n.title || "");
-        const tag = document.createElement("span");
-        tag.className = "side-tag side-tag-user";
-        tag.textContent = tagName;
-        const t = document.createElement("span");
-        t.className = "t";
-        t.textContent = n.title || I18n.t("（未命名）");
-        it.appendChild(tag);
-        it.appendChild(t);
-        it.onclick = () => focusNode(n.id);
-        bindSidebarNodeCtx(it, n);
-        return it;
-      });
-    }
-  }
-  const markPool = f ? marksOf() : visMarks;
-  const markShown = markPool.filter((m) => {
-    if (!f && !markInCurrentScope(m)) return false;
-    if (!f) return true;
-    const title = markSidebarTitle(m).toLowerCase();
-    const kind = markKindLabel(m.kind).toLowerCase();
-    return (
-      title.includes(f) ||
-      kind.includes(f) ||
-      String(m.id || "").toLowerCase().includes(f)
-    );
-  });
-  appendCat("绘图", markPool.length, markShown, (m) => {
-    const selected =
-      S.selMark === m.id || (S.selMarkSet && S.selMarkSet.has(m.id));
-    const it = document.createElement("div");
-    it.className = "side-item" + (selected ? " sel" : "");
-    const label = markSidebarTitle(m);
-    it.title = I18n.t("画布居中定位到：") + label;
-    const tag = document.createElement("span");
-    tag.className = "side-tag";
-    tag.textContent = markKindLabel(m.kind);
-    const t = document.createElement("span");
-    t.className = "t";
-    t.textContent = label;
-    it.appendChild(tag);
-    it.appendChild(t);
-    it.onclick = () => focusMark(m.id);
-    return it;
-  });
-  if (!any) {
-    const maybeSuperHit =
-      !!f &&
-      sidebarSupersInTask().some((n) => {
-        const title = String(n.title || "").toLowerCase();
-        const sub = String(n.subFolder || "").toLowerCase();
-        return title.includes(f) || sub.includes(f);
-      });
-    if (!maybeSuperHit) {
-      const e = document.createElement("div");
-      e.className = "side-empty";
-      if (currentSuperFocus() && !f) {
-        e.textContent =
-          I18n.t("当前节点层内部暂无节点或绘图") +
-          " · " +
-          I18n.t("可从右键菜单添加，或返回上层");
-      } else {
-        e.textContent = I18n.t("没有匹配「{q}」的节点或绘图", {
-          q: filterEl ? filterEl.value : "",
-        });
-      }
-      canvasSec.appendChild(e);
-    }
-  }
-  } /* !canvasCollapsed */
-
-  const hasSuperTree = renderSuperSidebarTree(tree, f);
-  if (!any && !hasSuperTree && canvasCollapsed) {
-    const e = document.createElement("div");
-    e.className = "side-empty";
-    e.textContent = I18n.t("暂无节点或绘图");
-    tree.appendChild(e);
-  }
-}
-/* 画布居中到指定节点并选中 */
-function focusNode(id) {
-  const n = nodeById(id);
-  if (!n) return;
-  /* 节点在节点层内：确保目标 super 处于可见状态。
-   * - 宿主是展开壳（superOpen）且非当前 focus → 直接定位（nodeWorldPos 会算世界坐标）。
-   * - 宿主收起 / 处于 focus 模式 → 进入宿主 focus 视图（S.superFocus = 直接宿主），
-   *   使 nodeInCurrentScope 命中、nodeWorldPos 返回本地坐标，再定位。 */
-  const hostSuperId = nodeParentSuperId(n);
-  if (hostSuperId) {
-    const host = nodeById(hostSuperId);
-    if (host && host.kind === "super") {
-      const inOpenShell = host.superOpen && hostSuperId !== currentSuperFocus();
-      if (!inOpenShell) {
-        setSuperFocus(hostSuperId, { render: false, noViewSave: true });
-      }
-    }
-  }
-  const vw = $("#canvas").clientWidth,
-    vh = $("#canvas").clientHeight;
-  const p = nodeWorldPos(n);
-  const sz = nodeDrawSize(n);
-  S.cam.x = vw / 2 - (p.x + sz.w / 2) * S.cam.z;
-  S.cam.y = vh / 2 - (p.y + sz.h / 2) * S.cam.z;
-  S.selSet = new Set([id]);
-  S.sel = id;
-  S.selGroup = null;
-  S.selWire = null;
-  S.selMark = null;
-  if (S.selMarkSet) S.selMarkSet.clear();
-  renderCanvas();
-  renderStatus();
-  /* 定位改变了镜头 = 这一层的新视角，写回层记忆（下次回来还在这个节点上） */
-  rememberLevelView(S.wf);
-}
-
-function markSidebarTitle(m) {
-  if (!m) return I18n.t("（未命名）");
-  if (m.kind === "text") {
-    const t = String(m.text || "").replace(/\s+/g, " ").trim();
-    return t || I18n.t("说明文字");
-  }
-  return markKindLabel(m.kind);
-}
-
-function focusMark(id) {
-  const m = markById(id);
-  if (!m) return;
-  const b = markBounds(m) || { x: Number(m.x) || 0, y: Number(m.y) || 0, w: 40, h: 40 };
-  const vw = $("#canvas").clientWidth,
-    vh = $("#canvas").clientHeight;
-  S.cam.x = vw / 2 - (b.x + b.w / 2) * S.cam.z;
-  S.cam.y = vh / 2 - (b.y + b.h / 2) * S.cam.z;
-  const mset = ensureSelMarkSet();
-  mset.clear();
-  mset.add(id);
-  S.selMark = id;
-  S.sel = null;
-  if (S.selSet) S.selSet.clear();
-  S.selGroup = null;
-  S.selWire = null;
-  renderCanvas();
-  renderStatus();
-  rememberLevelView(S.wf);
-}
-
+/* 已拆分至 renderer/canvas/sidebar-tree.js */
 /* 数据库节点层处于「展开」态时，其内部空白处右键也可用数据库专属节点菜单 */
 function dbCreateMenuOpenAt(pt) {
   if (!pt || currentSuperFocus()) return false;
@@ -24748,10 +21791,7 @@ function canvasCreateMenuGroups(pt) {
       ],
     ];
   }
-  /* 工具 / 函数节点的创建入口在「其他节点」二级菜单里，顶层画布与子画布一视同仁
-     （不再按壳层门控：开发 / 流程壳里都能建，工具内部也还能继续套工具与函数；
-     顶栏「工具库」只管已保存的工具包，不建节点）。「插件」菜单的门控是另一条口径，
-     保持原样：开发 / 数据库壳层里不列插件节点。 */
+  /* 工具 / 函数节点的创建入口在「其他节点」二级菜单里，顶层画布与子画布一视同仁 */
   const sfHost = currentSuperFocus()
     ? nodeById(currentSuperFocus())
     : superHostAtWorld(pt && pt.x, pt && pt.y);
@@ -24775,11 +21815,7 @@ function canvasCreateMenuGroups(pt) {
     [
       I18n.t("输入节点（仅输出）"),
       [
-        /* 文本节点单列一条、排在「文件节点」之上：只想写一段文字 / 摘一条路径时，不必先建
-           文件节点再转类型（图像 / 音频 / 视频三类的 kind 本体照旧保留，只是不各占一条菜单项：
-           统一从一个「文件节点」进去 —— 上传什么类型的文件，就把它就地转成那种节点
-           （app.js convertAnyNodeTo）。老画布照旧能开、能跑、能连，拖文件进画布空白处也照旧
-           按类型直接建对应节点；这里只是不再要求新手先想清楚「我要哪种输入节点」。） */
+        /* 文本节点单列一条、排在「文件节点」之上：只想写一段文字 / 摘一条路径时，不必先建 */
         ctxKindItem(
           "input_text",
           I18n.t("文本节点（直接写文字 / 路径）"),
@@ -24956,6 +21992,11 @@ function canvasCreateMenuGroups(pt) {
           /* DeepSeek 云端语音：官方 API（TTS stella / tide 双音色 · ASR 语种自动）。
              云端节点不参与显存门槛，所以没有 vramKind。 */
           ctxKindItem(
+            "suno_gen",
+            I18n.t("音乐生成（Suno MCP · 类 Suno Web 体验）"),
+            () => addNode("suno_gen", pt.x, pt.y),
+          ),
+          ctxKindItem(
             "deepseek_tts",
             I18n.t("DeepSeek 语音合成（云端 · 官方 API · stella / tide）"),
             () => addNode("deepseek_tts", pt.x, pt.y),
@@ -24968,12 +22009,7 @@ function canvasCreateMenuGroups(pt) {
         ])),
       ],
     ],
-    /* 质检节点（缺口文档 P0-4 的扩展）：按被检对象分五类，五种端口同构
-       （入 0=被检内容 · 1=质检要求（文字 + 参考样例，可多线）· 2=控制；出 0=报告 · 1=通过 · 2=未过）。
-       判据不写死在代码里：每种节点在 ⚙ 里选一份 JSON 评分标准（qa-templates/*.json），
-       body 里还能直接改这份 JSON（只影响本节点）或另存为新模板。
-       五类不再各占一行：收进「质检节点」二级菜单（悬停展开），与「开发节点 / 控制节点 /
-       其他节点」同一套 ctxSubmenu 语汇 —— 一级菜单只留一条入口，成员清单在二级里选。 */
+    /* 质检节点（缺口文档 P0-4 的扩展）：按被检对象分五类，五种端口同构 */
     [
       "",
       [
@@ -25026,10 +22062,7 @@ function canvasCreateMenuGroups(pt) {
         ),
       ],
     ],
-    /* 「插件」一级菜单：用户自建插件（<数据目录>/user-plugins）声明出来的画布节点。
-       **只列当前可用（状态正常）的插件** —— 插件没装 / 被停用 / 不兼容时这里直接不出现，
-       而不是给一个点了报错的死条目。建图安全：节点外观、端子、执行全按清单走，
-       见 renderer/app-nodeplugins.js。 */
+    /* 「插件」一级菜单：用户自建插件（<数据目录>/user-plugins）声明出来的画布节点。 */
     ...(allowPluginMenu
       ? [
           [
@@ -25234,604 +22267,8 @@ function showCanvasCreateMenu(clientX, clientY, worldPt) {
   showCtx(clientX, clientY, canvasCreateMenuGroups(worldPt));
 }
 
-/* ============ 右键 · 构建工作流（选工具 = 工作流生成类技能 + 填写要求） ============ */
 
-/* 「工作流生成」大类内部的优先顺序；画布规范类只是约束，不能当生成工具 */
-const WF_BUILD_TYPE_RANK = { 画布搭建: 0, 开发架构: 1 };
-const WF_BUILD_SKIP_TYPES = { 画布规范: true };
-/* 这些内置技能带 .mtnode-internal 标记（skillList 不展示），需单独探测 */
-const WF_BUILD_INTERNAL_SKILLS = ["mtnode-dev-architect"];
-
-/** 从 SKILL.md 正文取 title / description（front matter，缺省回退首个 # 标题） */
-function parseSkillMarkdownMeta(text) {
-  const raw = String(text || "");
-  const out = { title: "", description: "" };
-  const fm = raw.match(/^---\s*\n([\s\S]*?)\n---/);
-  const src = fm ? fm[1] : raw.slice(0, 6000);
-  const t = src.match(/^title:[ \t]*(.+)$/m);
-  if (t) out.title = String(t[1]).trim().replace(/^['"]|['"]$/g, "");
-  const d = src.match(/^description:[ \t]*(.+)$/m);
-  if (d) out.description = String(d[1]).trim().replace(/^['"]|['"]$/g, "");
-  if (!out.title) {
-    const h = raw.match(/^#\s+(.+)$/m);
-    if (h) out.title = String(h[1]).trim();
-  }
-  out.title = out.title.slice(0, 40);
-  out.description = out.description.replace(/\s+/g, " ").slice(0, 180);
-  return out;
-}
-
-function wfBuildRank(s) {
-  const r = s && WF_BUILD_TYPE_RANK[s.type];
-  return typeof r === "number" ? r : 5;
-}
-
-/**
- * 构建工作流对话框的候选「工具」列表。
- * build = 工作流 / 画布生成类技能（默认只展示这些）；all = 全部可用技能。
- */
-async function collectWorkflowBuildSkills() {
-  const installed = ((await loadSkillsCached(false)) || []).filter(
-    (s) => s && s.name && !isInstallOnlySkillName(s.name),
-  );
-  const all = [];
-  const seen = new Set();
-  for (const s of installed) {
-    const c = skillMenuClassify(s);
-    all.push({
-      name: s.name,
-      title: s.title || s.name,
-      description: s.description || "",
-      cat: c.cat,
-      type: c.type,
-    });
-    seen.add(s.name);
-  }
-  /* 内置（隐藏）的画布构建技能：skillList 拿不到，逐个探测 */
-  for (const nm of WF_BUILD_INTERNAL_SKILLS) {
-    if (seen.has(nm)) continue;
-    const sk = await resolveSkillByName(nm);
-    if (!sk || !sk.body) continue;
-    const meta = parseSkillMarkdownMeta(sk.body);
-    const c = skillMenuClassify({
-      name: nm,
-      title: meta.title,
-      description: meta.description,
-    });
-    all.push({
-      name: nm,
-      title: meta.title || nm,
-      description: meta.description,
-      cat: c.cat,
-      type: c.type,
-      internal: true,
-    });
-    seen.add(nm);
-  }
-  all.sort((a, b) => {
-    const d = wfBuildRank(a) - wfBuildRank(b);
-    if (d) return d;
-    return String(a.title || a.name).localeCompare(
-      String(b.title || b.name),
-      "zh",
-    );
-  });
-  const build = all.filter(
-    (s) => s.cat === "workflow" && !WF_BUILD_SKIP_TYPES[s.type],
-  );
-  return { build, all };
-}
-
-/* ---------- 构建会话的 Agent 设定：模型 / 模式（预设）/ 思考强度 ----------
-   与开发节点（devModel / devPreset / devEffort）同一套真源与语义：
-   模型走 devAgentModelGroups() 的「路由|模型 id」，模式走 AGENT_PRESETS，
-   思考强度走 AGENT_EFFORT_UI_ORDER；三项各自独立，空 = 跟随当前默认。
-   选择存在画布上（wf.wfBuildAgent），重开本对话框沿用上次的选择。 */
-
-/** 归一：脏值（服务商被删 / 档位已废）一律当未选，绝不把不存在的模型带进会话 */
-function wfBuildAgentNormalize(raw) {
-  const r = raw && typeof raw === "object" ? raw : {};
-  const preset =
-    typeof devPresetKnown === "function"
-      ? devPresetKnown(r.preset)
-      : String(r.preset || "").trim();
-  const effort =
-    typeof devEffortKnown === "function"
-      ? devEffortKnown(r.effort)
-      : String(r.effort || "").trim();
-  return {
-    provider: String(r.provider || "").trim(),
-    model: String(r.model || "").trim(),
-    preset: preset || "",
-    effort: effort || "",
-  };
-}
-
-/** 对话框里的三格选择器：模型（按服务商分组）/ 模式 / 思考强度（改选即写回 state.agent） */
-function wfBuildAgentPicker(host, state) {
-  const a = state.agent;
-  const lab = document.createElement("div");
-  lab.className = "wfb-lab";
-  lab.textContent = I18n.t("Agent 设定（模型 / 模式 / 思考强度）");
-  host.appendChild(lab);
-  const grid = document.createElement("div");
-  grid.className = "wfb-agent";
-  host.appendChild(grid);
-  const addOpt = (sel, value, text, tip) => {
-    const o = document.createElement("option");
-    o.value = value;
-    o.textContent = text;
-    if (tip) o.title = tip;
-    sel.appendChild(o);
-    return o;
-  };
-  const cell = (label, sel) => {
-    const w = document.createElement("div");
-    w.className = "wfb-agent-cell";
-    const l = document.createElement("span");
-    l.className = "wfb-agent-lab";
-    l.textContent = label;
-    sel.className = "mt-form-input wfb-agent-sel";
-    w.appendChild(l);
-    w.appendChild(sel);
-    grid.appendChild(w);
-  };
-  /* 模型格：值 = 路由|模型 id（路由与模型必须成对，换模型即换路由） */
-  const modSel = document.createElement("select");
-  addOpt(modSel, "", I18n.t("跟随默认（不指定）"));
-  let anyModel = 0;
-  const groups =
-    typeof devAgentModelGroups === "function" ? devAgentModelGroups() || [] : [];
-  for (const g of groups) {
-    const models = g.models || [];
-    if (!models.length) continue;
-    const og = document.createElement("optgroup");
-    og.label = g.name || g.id;
-    for (const m of models) {
-      addOpt(og, g.id + "|" + m, String(m));
-      anyModel++;
-    }
-    modSel.appendChild(og);
-  }
-  const curKey = a.provider && a.model ? a.provider + "|" + a.model : "";
-  modSel.value = curKey;
-  if (modSel.value !== curKey) modSel.value = ""; /* 已不在清单里（服务商被删）→ 跟随默认 */
-  modSel.onchange = () => {
-    const v = String(modSel.value || "");
-    if (!v) {
-      a.provider = "";
-      a.model = "";
-      return;
-    }
-    const at = v.indexOf("|");
-    a.provider = v.slice(0, at);
-    a.model = v.slice(at + 1);
-  };
-  cell(I18n.t("模型"), modSel);
-  if (!anyModel) {
-    const hint = document.createElement("div");
-    hint.className = "wfb-agent-hint";
-    hint.textContent = I18n.t(
-      "暂无可用模型：请先在 设置 → 模型服务 中添加服务商与模型。",
-    );
-    grid.appendChild(hint);
-  }
-  /* 模式格：档位真源 AGENT_PRESETS（与会话 / 开发节点同一张表），不另抄一份 */
-  const preSel = document.createElement("select");
-  addOpt(preSel, "", I18n.t("跟随默认（不指定）"));
-  for (const p of (typeof AGENT_PRESETS !== "undefined" && AGENT_PRESETS) || [])
-    addOpt(preSel, p.id, I18n.t(p.labelKey), p.hint ? I18n.t(p.hint) : "");
-  preSel.value = a.preset || "";
-  preSel.onchange = () => {
-    a.preset = String(preSel.value || "");
-  };
-  cell(I18n.t("模式"), preSel);
-  /* 思考强度格：真源 AGENT_EFFORT_UI_ORDER（无 / 轻 / 标准 / 强 / 最强） */
-  const effSel = document.createElement("select");
-  addOpt(effSel, "", I18n.t("跟随默认（不指定）"));
-  const order =
-    (typeof AGENT_EFFORT_UI_ORDER !== "undefined" && AGENT_EFFORT_UI_ORDER) ||
-    ["low", "high", "xhigh", "max"];
-  const effLabels =
-    (typeof AGENT_EFFORT_LABELS !== "undefined" && AGENT_EFFORT_LABELS) || {};
-  for (const v of order) {
-    let label = "";
-    if (typeof agentEffortLabelOf === "function") {
-      try {
-        label = String(agentEffortLabelOf(v) || "");
-      } catch (_) {}
-    }
-    addOpt(effSel, v, label || I18n.t(effLabels[v] || "标准"));
-  }
-  effSel.value = a.effort || "";
-  effSel.onchange = () => {
-    a.effort = String(effSel.value || "");
-  };
-  cell(I18n.t("思考强度"), effSel);
-}
-
-/** 对话框内容：工具单选列表 + Agent 设定 + 「仅显示生成类」开关 + 要求输入框（写入 ref） */
-function buildWorkflowToolPicker(host, groups, ref, state) {
-  const lab = (text) => {
-    const d = document.createElement("div");
-    d.className = "wfb-lab";
-    d.textContent = text;
-    host.appendChild(d);
-    return d;
-  };
-  lab(I18n.t("工具（工作流生成技能）"));
-  const list = document.createElement("div");
-  list.className = "wfb-list";
-  host.appendChild(list);
-  const footRow = document.createElement("div");
-  footRow.className = "wfb-foot";
-  host.appendChild(footRow);
-  /* Agent 设定（模型 / 模式 / 思考强度）：与开发节点同一套真源与语义，
-     用户没选 = 跟随当前默认（构建会话里仍可随时切换） */
-  wfBuildAgentPicker(host, state);
-  lab(I18n.t("构建要求"));
-  const ta = document.createElement("textarea");
-  ta.className = "mt-form-input wfb-req";
-  ta.rows = 5;
-  ta.placeholder = I18n.t(
-    "例如：读取「素材清单」里的条目，逐条生成商品文案与主图提示词，输出 YAML 并保存；输入节点放上方，再给一个控制节点一键重跑……",
-  );
-  ta.value = String(state.req || "");
-  host.appendChild(ta);
-  const hint = document.createElement("p");
-  hint.className = "mt-form-hint";
-  hint.textContent = I18n.t(
-    "Ctrl+Enter 开始构建 · Esc 取消 · 要求写得越具体（输入来源 / 处理步骤 / 输出格式），生成结果越接近预期",
-  );
-  host.appendChild(hint);
-  ref.ta = ta;
-  ref.focus = () => {
-    setTimeout(() => {
-      try {
-        ta.focus();
-      } catch (_) {}
-    }, 0);
-  };
-  const render = () => {
-    const shown =
-      state.onlyBuild && groups.build.length ? groups.build : groups.all;
-    list.innerHTML = "";
-    footRow.innerHTML = "";
-    if (!shown.some((s) => s.name === state.chosen))
-      state.chosen = shown.length ? shown[0].name : "";
-    for (const s of shown) {
-      const b = document.createElement("button");
-      b.type = "button";
-      b.className = "wfb-item" + (s.name === state.chosen ? " on" : "");
-      b.title = "/" + s.name + (s.description ? "\n" + s.description : "");
-      const ck = document.createElement("span");
-      ck.className = "wfb-check";
-      ck.textContent = s.name === state.chosen ? "✓" : "";
-      const copy = document.createElement("span");
-      copy.className = "wfb-copy";
-      const nm = document.createElement("span");
-      nm.className = "wfb-name";
-      nm.textContent = s.title || s.name;
-      const cmd = document.createElement("em");
-      cmd.textContent = "/" + s.name;
-      nm.appendChild(cmd);
-      copy.appendChild(nm);
-      if (s.description) {
-        const ds = document.createElement("span");
-        ds.className = "wfb-desc";
-        ds.textContent = s.description;
-        copy.appendChild(ds);
-      }
-      const tag = document.createElement("span");
-      tag.className = "wfb-tag";
-      tag.textContent = I18n.t(
-        s.type || (s.cat === "workflow" ? "画布搭建" : "通用"),
-      );
-      b.appendChild(ck);
-      b.appendChild(copy);
-      b.appendChild(tag);
-      b.onclick = () => {
-        state.chosen = s.name;
-        render();
-      };
-      list.appendChild(b);
-    }
-    if (!shown.length) {
-      const e = document.createElement("div");
-      e.className = "wfb-empty";
-      e.textContent = I18n.t("暂无可用技能");
-      list.appendChild(e);
-    }
-    if (groups.build.length) {
-      const lb = document.createElement("label");
-      lb.className = "wfb-filter";
-      const cb = document.createElement("input");
-      cb.type = "checkbox";
-      cb.checked = !!state.onlyBuild;
-      cb.onchange = () => {
-        state.onlyBuild = cb.checked;
-        render();
-      };
-      const sp = document.createElement("span");
-      sp.textContent = I18n.t("仅显示工作流生成类技能");
-      lb.appendChild(cb);
-      lb.appendChild(sp);
-      footRow.appendChild(lb);
-    }
-    const cnt = document.createElement("i");
-    cnt.textContent =
-      I18n.t("共 ") +
-      (state.onlyBuild && groups.build.length
-        ? groups.build.length
-        : groups.all.length) +
-      I18n.t(" 个可选工具");
-    footRow.appendChild(cnt);
-  };
-  render();
-}
-
-/* ============ 构建工作流 → 新建独立绑定会话（不再借用画布助手） ============ */
-
-/* 会话标题「构建 · 画布名」：同一画布的构建会话靠它认出来（标题会随会话一起落盘，重启后仍有效） */
-function wfBuildSessionTitle() {
-  return I18n.t("构建 · ") + ((S.wf && S.wf.name) || I18n.t("未命名画布"));
-}
-
-/* 契约消息（会话首条）：只交代目标画布与工作边界；
-   技能正文 + 构建要求由首轮「/技能名 要求」注入，正文不在上下文里重复两遍 */
-function wfBuildContractText() {
-  const name = (S.wf && S.wf.name) || I18n.t("未命名画布");
-  const ws = wfWorkspace();
-  const lines = [
-    I18n.t("【画布构建任务书】") + " " + name,
-    I18n.t(
-      "本会话由画布右键「构建工作流」新建并绑定该画布：技能流程、构建要求与后续迭代都在这里进行，不再占用右侧画布助手。",
-    ),
-    I18n.t("工作范围：仅当前画布「") +
-      name +
-      I18n.t("」；动手改画布前先 mtnode_canvas_get 看清现状，不要编造已有节点。"),
-  ];
-  if (ws) lines.push(I18n.t("会话工作区：") + ws);
-  lines.push(
-    I18n.t(
-      "严格按技能说明书写的流程执行：技能要求由用户提供信息（项目路径 / 拆解粒度 / 方案取舍）时，先询问并等待确认，不要臆测。",
-    ),
-  );
-  return lines.join("\n");
-}
-
-/* 同一画布已有在跑的构建会话：两条会话同时改一张画布会互相覆盖，先挡住。
-   占用判断走展示口径 sessionBusyForUi：它名下跑着计划并行组时 st.running 是 false，
-   但那些子任务照样在往画布上写 —— 只看 sessionIsRunning 会放行第二条构建。 */
-function runningWfBuildSession() {
-  const title = wfBuildSessionTitle();
-  return (
-    agentSessions().find(
-      (s) =>
-        s &&
-        s.title === title &&
-        (typeof sessionBusyForUi === "function"
-          ? sessionBusyForUi(s)
-          : sessionIsRunning(s)),
-    ) || null
-  );
-}
-
-/* 每次发起构建都新建会话运行：上下文干净（首轮 = 任务书），工作区 = 画布统一目录。
-   Agent 设定 = 用户在「构建工作流」对话框里选的模型 / 模式 / 思考强度（与开发节点同一套
-   语义：空 = 跟随当前默认智能路由 / 默认预设 / 标准档），未选时回落原来的默认口径。 */
-function createWfBuildSession(agent) {
-  if (!S.wf) return null;
-  const a = wfBuildAgentNormalize(agent);
-  const route =
-    a.provider ||
-    (typeof preferredAgentProviderRoute === "function"
-      ? preferredAgentProviderRoute()
-      : "deepseek-official");
-  const sess = {
-    id: uid("as"),
-    title: wfBuildSessionTitle(),
-    workspace: dshWorkspaceOf(null),
-    /* 所属画布 = 发起构建时用户看到的那张图（此后不随切画布漂移） */
-    canvasWfId: currentVisibleWfId(),
-    preset: a.preset || AGENT_PRESET_DEFAULT,
-    provider: route || "deepseek-official",
-    model:
-      a.model ||
-      (typeof preferredAgentModelForRoute === "function"
-        ? preferredAgentModelForRoute(route) || ""
-        : ""),
-    effort: a.effort || "high",
-    messages: [],
-    archived: false,
-    updatedAt: Date.now(),
-  };
-  /* 工作目录创建即冻结（本次需求）：解析不出具体目录时锁默认目录，运行期不再按当前画布现算 */
-  if (!String(sess.workspace || "").trim() && typeof agentFreezeSessionWorkspace === "function")
-    agentFreezeSessionWorkspace(sess);
-  sess.messages.unshift({
-    role: "user",
-    content: wfBuildContractText(),
-    _src: "wf-build",
-    at: Date.now(),
-  });
-  agentSessions().unshift(sess);
-  return sess;
-}
-
-/**
- * 右键 · 构建工作流：选择工作流生成类技能（工具）+ 填写要求
- * → 确认后将新建一个绑定当前画布的独立 agent 会话，在其中执行（改画布仍按用户的审批设置生效）。
- * 不再投递给画布助手：一轮架构还原会把大量扫描与画布编辑上下文灌进助手会话，污染画布助手。
- */
-async function promptBuildWorkflow(pt, retryState) {
-  if (!S.wf) return;
-  const sup = dshSupported();
-  if (!sup.ok) {
-    toast(sup.reason, "warn");
-    return;
-  }
-  const groups = await collectWorkflowBuildSkills();
-  if (!groups.all.length) {
-    toast(
-      I18n.t(
-        "未找到可用的工作流生成技能：请先在 设置 → 技能 安装 generate-workflow",
-      ),
-      "warn",
-    );
-    return;
-  }
-  const state = {
-    chosen:
-      (retryState && retryState.chosen) ||
-      (groups.build.length ? groups.build[0].name : groups.all[0].name),
-    req: (retryState && retryState.req) || "",
-    onlyBuild: groups.build.length ? true : false,
-    /* Agent 设定（模型 / 模式 / 思考强度）：沿用上次为该画布选的值，未选 = 跟随默认 */
-    agent: wfBuildAgentNormalize(
-      (retryState && retryState.agent) || (S.wf && S.wf.wfBuildAgent),
-    ),
-  };
-  const ref = {};
-  const res = await mtDialogForm({
-    title: I18n.t("构建工作流"),
-    wide: true,
-    rows: [
-      [I18n.t("目标画布"), S.wf.name || I18n.t("未命名画布")],
-    ],
-    msg: I18n.t(
-      "选择要使用的工具（工作流生成类技能），并填写要求。确认后将新建一个绑定当前画布的独立会话在其中执行（不使用画布助手）。",
-    ),
-    actions: [
-      { id: "cancel", label: I18n.t("取消") },
-      { id: "build", label: I18n.t("开始构建"), primary: true },
-    ],
-    custom: (host) => {
-      buildWorkflowToolPicker(host, groups, ref, state);
-      if (ref.focus) ref.focus();
-    },
-  });
-  if (!res || res.action !== "build") return;
-  const skill = groups.all.find((s) => s.name === state.chosen) || groups.all[0];
-  const req = String((ref.ta && ref.ta.value) || "").trim();
-  if (!req) {
-    toast(I18n.t("请先填写构建要求"), "warn");
-    await promptBuildWorkflow(pt, { chosen: skill.name, req: "", agent: state.agent });
-    return;
-  }
-  /* 先确认技能正文真取到了：内置技能（skillList 探测不到）读不到就直接中止，绝不静默丢技能 */
-  const resolved = await resolveSkillByName(skill.name);
-  if (!resolved || !String(resolved.body || "").trim()) {
-    toast(
-      I18n.t("技能正文读取失败，未发起构建：") + (skill.title || skill.name),
-      "err",
-    );
-    return;
-  }
-  /* 占用判断只看构建会话自身（不再看画布助手是否在跑） */
-  const busy = runningWfBuildSession();
-  if (busy) {
-    toast(
-      I18n.t("该画布的构建会话正在执行中：请等待完成或先终止，再发起构建"),
-      "warn",
-    );
-    return;
-  }
-  /* 用户选定的 Agent 设定随画布落盘：下次为同一画布发起构建沿用同一套。
-     三项都没选（跟随默认）就不写字段，别让画布 JSON 多一个空对象。 */
-  const agentSel = wfBuildAgentNormalize(state.agent);
-  if (agentSel.provider || agentSel.model || agentSel.preset || agentSel.effort)
-    S.wf.wfBuildAgent = agentSel;
-  else delete S.wf.wfBuildAgent;
-  scheduleSave();
-  const sess = createWfBuildSession(state.agent);
-  if (!sess) return;
-  S.agentActiveId = sess.id;
-  await agentTouchSession();
-  renderAgentSessionSidebar();
-  updateRunQueuePanel();
-  toast(
-    I18n.t("已创建构建会话「") +
-      (sess.title || "") +
-      I18n.t("」并在后台运行（留在画布 · 左下角队列 / 会话列表可看进度）"),
-    "ok",
-  );
-  try {
-    /* 首轮注入「技能正文 + 构建要求」：正常走行首斜杠命令（agentSessionSend →
-       resolveSkillSlash → skillTaskPrompt 就地展开成技能说明书），会话记录里只留一行
-       /技能名，正文不重复入库。技能名含斜杠命令正则不接受的字符时展开不了，
-       就直接注入正文，绝不静默丢技能。
-       显式带 sessionId：这轮的归属就是刚建的构建会话，用户中途切会话也不会串台。 */
-    const slashOk = /^[a-zA-Z0-9_-]+$/.test(String(skill.name || ""));
-    const turn = slashOk
-      ? "/" + skill.name + " " + req
-      : skillTaskPrompt({
-          name: skill.name,
-          title: skill.title || skill.name,
-          body: resolved.body,
-          arg: req,
-        });
-    await agentSessionSend(turn, { sessionId: sess.id });
-  } catch (err) {
-    toast(
-      I18n.t("构建会话启动失败：") + ((err && err.message) || String(err)),
-      "err",
-    );
-  }
-}
-
-
-/* 画布上按下鼠标前先把「上一个输入区」放下：焦点从画布之外的输入控件收回、残留的文字选区清掉。
-   浏览器本该这么做，但画布 .fn-canvas 是 user-select:none、节点 / 空白 / 手柄的 mousedown 又
-   普遍 preventDefault（阻止原生拖选），于是焦点与选区都被留在原地 —— 用户先在会话输入框打过字
-   （或先选了一段文字）再点节点，Ctrl+C 就会被它们吃掉，看起来就是「复制不了节点」（本轮修的 bug）。
-   放行：指针落在当前持有焦点的那颗节点内部（就地打字不打断）；画布之外的点击根本不进来。
-   返回是否真的放下了什么，便于回归测试直接跑这段判据。 */
-function canvasPointerReleaseFocus(ev) {
-  const t = ev && ev.target && ev.target.nodeType === 1 ? ev.target : null;
-  if (!t || typeof t.closest !== "function" || !t.closest(".fn-canvas")) return false;
-  let changed = false;
-  const ae = document.activeElement;
-  if (
-    ae &&
-    ae.nodeType === 1 &&
-    ae !== document.body &&
-    ae !== document.documentElement
-  ) {
-    const tag = String(ae.tagName || "").toLowerCase();
-    const isField =
-      ae.isContentEditable || tag === "input" || tag === "textarea" || tag === "select";
-    const owner = t.closest(".wf-node");
-    const keep =
-      !!owner && typeof owner.contains === "function" && owner.contains(ae);
-    if (isField && !keep) {
-      try {
-        ae.blur();
-        changed = true;
-      } catch (_) {}
-    }
-  }
-  const sel = window.getSelection && window.getSelection();
-  if (sel && !sel.isCollapsed && typeof sel.removeAllRanges === "function") {
-    sel.removeAllRanges();
-    changed = true;
-  }
-  return changed;
-}
-/* ── 画布滚轮：节点内容区自己滚，别缩放镜头 ──────────────────────────────────
-   展开的节点层（.super-stage）里，画布 wheel 过去一律缩放，于是文本节点的板身正文框
-   （textarea.n-text）滚不动 —— 需求「在展开的节点层里对文本节点滚轮应滚文本框」。
-   这里给出一条与 app-canvas.js · browseWheelNativeOwner 同口径的判定：从事件目标一路往上
-   找到 .wf-node 为止，谁**真能滚**（overflow 允许 + scrollHeight/scrollWidth 真超出）就归谁。
-   只有 overflow:auto 但内容装得下不算 —— 那种情形按用户口径照常缩放画布。 */
-function canvasWheelAxis(ev) {
-  const dx = Number(ev && ev.deltaX) || 0;
-  const dy = Number(ev && ev.deltaY) || 0;
-  if (!dx && !dy) return "";
-  /* 纯横向（触控板横滑 / Shift+滚轮）：看横向滚动；两轴都有时以竖向为主 */
-  if (!dy && dx) return "x";
-  return "y";
-}
+/* 已拆分至 renderer/canvas/wf-builder-dlg.js */
 function elHasOverflowScroll(el, axis) {
   if (!el || el.nodeType !== 1) return false;
   let cs = null;
@@ -25861,10 +22298,7 @@ function canvasWheelContentOwner(ev) {
 }
 function bindCanvas() {
   const canvas = $("#canvas");
-  /* 绘制文字编辑中，点画布任何其它位置（空白 / 节点 / 组 / 手柄 / 工具条）都要先退出编辑态：
-     这些地方的 mousedown 大多 preventDefault，浏览器不会移走焦点，contentEditable 会一直
-     握着 activeElement，而重绘又被 isMarkTextEditing() defer 掉 —— 点哪儿都 unfocus 不了。
-     捕获阶段统一补一次 blur（见 markTextBlurOnOutsidePointer）。 */
+  /* 绘制文字编辑中，点画布任何其它位置（空白 / 节点 / 组 / 手柄 / 工具条）都要先退出编辑态： */
   document.addEventListener("mousedown", markTextBlurOnOutsidePointer, true);
   /* 画布上按下鼠标 = 用户离开了原来的输入区：把焦点从画布之外的输入控件收回、把残留的
      文字选区清掉（浏览器本该做，被 user-select:none + 各处 preventDefault 挡掉了）。不做这件事，
@@ -25968,14 +22402,7 @@ function bindCanvas() {
         ev.preventDefault();
         return;
       }
-      /* 指针压在节点内容的滚动区上（文本 / 提示词 textarea、输出面板、节点内会话、代码块 …）：
-         滚轮归内容自己滚，画布不缩放。展开节点层（.super-stage）过去一律缩放镜头，于是文本节点
-         正文滚不动 —— 本次修的就是这一条，全屏进入态与就地展开壳共用这一个判定。
-          · Ctrl / ⌘ + 滚轮仍归画布缩放（含触控板捏合，它同样带 ctrlKey）；
-          · 内容装得下（滚不动）时不认领 —— 按需求照常缩放画布；
-          · 滚到顶 / 到底继续滚：容器自己停住，这里不 preventDefault 也不缩放（壳层 overflow:hidden，
-            余量不会转给页面）。
-         判定放在下面「.wf-node 不缩放」之前：那一支靠的是原生滚动，走到展开壳 stage 这一支就先缩放了。 */
+      /* 指针压在节点内容的滚动区上（文本 / 提示词 textarea、输出面板、节点内会话、代码块 …）： */
       if (!ev.ctrlKey && !ev.metaKey && canvasWheelContentOwner(ev)) return;
       /* 节点内滚轮默认不缩放；展开节点层内部舞台例外（与画布一致缩放镜头） */
       if (
@@ -26122,10 +22549,7 @@ function bindCanvas() {
     } else if (d.mode === "resize") {
       const n = nodeById(d.id);
       if (!n) return;
-      /* **右侧并排栏**档的节点（见 hasSideOutPanel）：有输出面板时（含智能运行中），
-         最小宽度需容纳输入框最小宽 + 输出面板宽，避免出界。
-         智能任务节点不在此档：它的输出折叠区在输入框下方、与主列不同行，
-         按并排版式给下限只会把会话列白留一条空档（选中态输出区被挤窄的根因之一）。 */
+      /* *右侧并排栏**档的节点（见 hasSideOutPanel）：有输出面板时（含智能运行中）， */
       const r = selResult(n);
       const hasSideOut =
         hasSideOutPanel(n) &&
@@ -26282,10 +22706,7 @@ function bindCanvas() {
       if (!d.moved && wireDragMoved(d, ev)) d.moved = true;
       /* 拖到边缘持续平移（鼠标停着不动也要继续，见 WIRE-EDGE-PAN 段） */
       wireEdgePanTrack();
-      /* 反向拖线（输入端→输出端）时悬停目标为 .port.out，否则为 .port.in。
-         正向拖线还接受**展开节点层的内侧输入端子**（.super-inner-bridge）：壳展开时
-         外侧端子整排隐藏（css .super-open>.port），这颗桥端子就是它露在外面的输入端子，
-         外部节点的输出线可以直接瞄它（落点判定见 mouseup 同名分支）。 */
+      /* 反向拖线（输入端→输出端）时悬停目标为 .port.out，否则为 .port.in。 */
       const selCls = d.fromGroup
         ? ".port.in.grp-port"
         : isGroupOutPort(nodeById(d.fromId), d.fromIndex)
@@ -26598,19 +23019,11 @@ function bindCanvas() {
         nested = finalizeNodeDragNest(dragIds, curWorld, dropPt);
         if (hadNested) nested = true;
       }
-      /* 壳内子节点被拎到主舞台时戴的 .super-drag-lift（z65 + pointer-events:none）必须在这里
-         摘掉：它一旦残留，这颗节点就彻底点不动 —— 指针穿透到壳的舞台，一下变成壳内平移
-         （Bug：展开的节点层里偶尔无法选中内部节点）。
-         必须排在 finalizeNodeDragNest 之后：那时模型里的坐标才是落点后的最终坐标，
-         releaseSuperDragLift 按它挂回壳的 viewport / 主舞台（见该函数注释）。 */
+      /* 壳内子节点被拎到主舞台时戴的 .super-drag-lift（z65 + pointer-events:none）必须在这里 */
       liftedAny = releaseSuperDragLift();
       clearSuperDropHot(!!nested);
       updateGroupFrames();
-      /* 松手这一拍模型坐标刚被吸附取整（snapDroppedNodes / finalizeNodeDragNest），
-         而拖动中画的线停在「跟手」的未取整坐标上 —— 必须按最终坐标重画一次。
-         不补这一下，松手后线头与端子就错开最多半个网格（横向几像素，肉眼明显
-         「接线没对准」），一直留到下一次整幅重绘才复原（用户报的「拖动节点之后
-         输入/输出端子接线偶尔没对准」）。整组拖动与输出面板拖宽同样要补，见下面两处。 */
+      /* 松手这一拍模型坐标刚被吸附取整（snapDroppedNodes / finalizeNodeDragNest）， */
       if (wasMoved && dragIds.length) updateWires(new Set(dragIds));
       const skipToggle =
         ev.ctrlKey || ev.metaKey || ev.shiftKey || ev.button !== 0;
@@ -26964,11 +23377,7 @@ function bindCanvas() {
     },
     true,
   );
-  /* 允许浏览器原生全选（Ctrl+A）的容器 = 模块级 SELECTABLE_TEXT_HOSTS（输入框由 inField 放行），
-     与 Ctrl+C / Ctrl+V 的归属判定同源，定义见 canvasClipboardKey 那一段。
-     再补两条复位：任何一次真正的文字复制 / 切走窗口，都把「节点粘贴板就是最新一次复制」
-     这个标记清掉 —— Ctrl+V 在节点输入框里据此判「粘贴文字」还是「粘贴节点」
-     （复位收口在 markNodeClipStale，口径见 nodeClipPasteWanted）。 */
+  /* 允许浏览器原生全选（Ctrl+A）的容器 = 模块级 SELECTABLE_TEXT_HOSTS（输入框由 inField 放行）， */
   document.addEventListener("copy", () => {
     markNodeClipStale();
   });
@@ -26989,10 +23398,7 @@ function bindCanvas() {
     const docsHost = document.getElementById("appDocsDlg");
     const mod = ev.ctrlKey || ev.metaKey;
     const key = (ev.key || "").toLowerCase();
-    /* Ctrl+F：任何视图呼出全局搜索浮层（画布 / 会话 / 专家团 / 素材 / 工具技能模板文档）。
-       排在各浮层早退分支之前 —— 手册阅读器 / 弹窗开着时也要能呼出（它是跨区域的）。
-       焦点在可编辑区（输入框 / textarea / contenteditable）时不拦截，让位给编辑器自带查找；
-       浮层的 Esc 关闭由它自己的监听处理（见 renderer/app-search.js）。 */
+    /* Ctrl+F：任何视图呼出全局搜索浮层（画布 / 会话 / 专家团 / 素材 / 工具技能模板文档）。 */
     if (mod && key === "f" && !ev.altKey && !ev.shiftKey) {
       if (!inField && typeof openGlobalSearch === "function") {
         ev.preventDefault();
@@ -27008,13 +23414,7 @@ function bindCanvas() {
       }
       return;
     }
-    /* Esc 关窗兜底（本次需求）：各窗自己的 Esc 监听只挂在宿主元素上，焦点落到背景 / 窗内
-       控件之外时收不到事件，按 Esc 就像没反应。这里按「上层 → 下层」补一条窗口级兜底：
-       深色弹窗 #mtDialog（确认 / 输入 / 表单）→ 主弹窗壳 #overlay（设置 / 素材 / 工具库 /
-       工作流库 / 上架 / 消息 … 全应用共用那一只）。
-       已由窗内控件或窗自己的监听处理过（preventDefault）就不抢；#mtPop 这类盖在 #overlay
-       之上的二级浮层有自己的 Esc 出口（见 app-tips.js），它开着时不动下面的宿主窗。
-       阻塞式确认框（openOverlay 的 opts.min === false）与它没有 ✕ 同一条理由，也不给 Esc。 */
+    /* Esc 关窗兜底（本次需求）：各窗自己的 Esc 监听只挂在宿主元素上，焦点落到背景 / 窗内 */
     if (ev.key === "Escape" && !ev.defaultPrevented) {
       const mtPop = document.getElementById("mtPop");
       if (mtPop && mtPop.classList.contains("on")) return;
@@ -27066,12 +23466,7 @@ function bindCanvas() {
     if (mod && !ev.altKey && !ev.shiftKey && (key === "c" || key === "v")) {
       if (canvasClipboardKey(ev, key, inField)) return;
     }
-    /* Ctrl+D：就地完整克隆选中节点（等同复制 + 粘贴，落点在源节点右下各一格）。
-       归属与 Ctrl+C / Ctrl+V 同一笔账（见上面 canvasClipboardKey 的注释）：点选一颗节点会把
-       焦点落进它自己的正文框，若把 Ctrl+D 放在下面那句 `if (inField) return;` 之后，就成了
-       「点了节点再按 Ctrl+D 毫无反应」。所以在这里先判：焦点在画布内的可编辑控件里、且没有
-       真文字选区 → 画布拿走；画布之外的输入区（会话 / 弹窗 / 设置…）与有文字选区时归浏览器。
-       组合键不进 app-keys.js 的单键表，故不会与「隐藏线」的 D 单键冲突。 */
+    /* Ctrl+D：就地完整克隆选中节点（等同复制 + 粘贴，落点在源节点右下各一格）。 */
     if (mod && key === "d" && !ev.altKey && !ev.shiftKey) {
       if (S.view !== "workflow") return;
       if (inField) {
@@ -27222,16 +23617,12 @@ function bindCanvas() {
       }
       /* 节点「设置」已改为跳窗（#overlay · persistent），不再有点外部就地收起的内联面板；
          关窗只走「完成并关闭」/ ✕ / 切画布 / 撤销 / 删节点（见 closeNodeSettingsDialog）。 */
-      /* 节点上的参数面板（抠图 bgRmPop / 画幅锁定 ratioLockPop / Agent 设定 devModelPop /
-         外框色 devColorPop）同样一律 persistent：这里**不再**按「点外部」收起 ——
-         面板里有勾选、档位、颜色输入，点空白看一眼画布就把改到一半的参数丢掉是最伤的。
-         关闭只走面板 ✕ / 完成、再点一次触发它的那个按钮，以及开另一个面板时的互斥收起
-         （closeNodePopsExcept）；画布平移 / 缩放后由 repositionNodePops() 把面板跟回按钮。
-         上面两个仍是菜单（@ 引用候选 / 斜杠命令候选）：不是对话框，点外部即收没错。 */
+      /* 节点上的参数面板（抠图 bgRmPop / 画幅锁定 ratioLockPop / Agent 设定 devModelPop / */
     },
     true,
   );
 }
+
 
 /* ============ 右键菜单 ============ */
 
@@ -27422,11 +23813,7 @@ function ctxAction(label, run, iconKey, extra) {
   };
 }
 
-/* ============ 拖线落在画布空白处：就地「新建并连入」 ============
-   从输出端子向外拉、松手在画布空白处 → 在松手处弹出「这条线能连进哪些节点」的菜单；
-   选一项即在落点建好该节点，并把这条线连进它的输入端子。
-   「能不能连」不在这里另写一套规则：临时用真实 makeNode 造一个候选节点（落点相同 → 父子层级相同），
-   跑一遍真正的 connectError 判定，规则只有一份真源——端子占用 / 文本图像限制 / 控制线约束都自动跟着变。 */
+/* ============ 拖线落在画布空白处：就地「新建并连入」 */
 /* 候选目标清单：只列「值得在这里新建」的类型（顺序 = 菜单里的优先级）。
    刻意不收：定时 / 需求等待 / 接收 / 执行（没有输入端子，试连也过不去）；
    音频 / 视频输入（只是本机媒体文件选择器，不进执行引擎，连进去没有意义）。 */
@@ -27454,6 +23841,7 @@ const WIRE_DROP_TARGETS = [
   { kind: "breeze_gen", g: "处理节点" },
   /* DeepSeek 云端语音：官方提供商固化，不挂 vramKind（云端不吃显存门槛） */
   { kind: "deepseek_tts", g: "处理节点" },
+  { kind: "suno_gen", g: "处理节点" },
   { kind: "deepseek_asr", g: "处理节点" },
   { kind: "proc_video", g: "处理节点" },
   { kind: "video_gen", g: "处理节点", vramKind: "video_gen" },
@@ -27692,17 +24080,7 @@ function bindImgSaveAs(img) {
   });
 }
 
-/* 工作流内图像预览弹窗（点击缩略图）
- * 取图分两级：打开先按灯箱可用区（含 DPR）取一张缩放图，「适应窗口 / 缩小」用它；
- * 缩放档跨过接近 1:1 才换回原图（见 lbMaybeLoadOriginal），关闭时清空并释放。
- * <img> 的 CSS 宽高 = **真原生像素** × 缩放倍率（缩放改的是布局尺寸，不是把一张已经
- * 缩过的位图再 transform 拉大），配合 .img-lb-img 的 image-rendering:auto，
- * 1:1 及其以上那一档用的就是原图 → 缩小不锯齿、放大不糊。
- * 交互：打开即「适应窗口」（整图完整可见、高度撑满灯箱；小图不放大到失真，封顶 1:1）；
- * 滚轮以指针为心缩放（必须 { passive:false } + preventDefault，否则滚轮被当成页面滚动吞掉，
- * 这就是「点开预览后滚轮缩放没反应」的根因）；点图逐级放大 / Shift+点缩小；放大后按住拖动平移；
- * 底栏 － / 百分比 / ＋ / 适应窗口 / 1:1。
- * 缩放几何全在 lb* 这几个纯函数里（body._lbView 是唯一状态袋），便于冒烟真跑。 */
+/* 工作流内图像预览弹窗（点击缩略图） */
 const LB_ZMIN = 0.05;
 const LB_ZMAX = 24;
 /* 点击逐级放大的档位（适应窗口那一档在运行时插进这个梯子里） */
@@ -27754,12 +24132,7 @@ function lbAvail(body) {
     h: Math.max(1, Math.floor(r.height)),
   };
 }
-/* ── 取图分两级：先缩放图，跨过接近 1:1 再换原图 ─────────────────────────────
-   灯箱过去一打开就解码原图：一张 8K 成图由 Chromium 按**源分辨率**建纹理，而「适应窗口」
-   那一档实际只用到窗口那么大 —— 打开一张大图的代价与它被看了多少无关。
-   现在打开时按灯箱可用区（含 DPR）取一张缩放图（走主进程的 mtnode-thumb:// 协议，
-   见 assets-store.js 的 thumbEntryFor），缩放档跨过接近 1:1 时才换回原图，
-   关闭时清空 <img> 并释放。缩放几何仍按**真原生像素**算，百分比与「1:1」语义不变。 */
+/* ── 取图分两级：先缩放图，跨过接近 1:1 再换原图 */
 const LB_THUMB_MIN = 64;
 const LB_THUMB_MAX = 2048; /* = assets-store.js thumbEntryFor 的 maxEdge 上限 */
 const LB_ORIG_SCALE = 0.9; /* 接近 1:1（0.9 ≈ 100% 那一档）就换原图 */
@@ -27907,11 +24280,7 @@ function closeImageLightbox() {
     }
   }
 }
-/* 灯箱交互：滚轮以指针为心缩放 · 点图逐级放大（Shift+点缩小）· 放大后按住拖动平移。
- * 监听一律挂在 body（#imgLbBody）上，且只注册一次：换图只是换 body._lbView.img。
- * 关键：wheel 必须 { passive:false } 才拦得住默认滚动 —— 用 passive:true（或不传，
- * 由浏览器按 passve 默认）注册时 preventDefault 是空操作，滚轮被当成页面滚动吞掉，
- * 表现就是「点开预览图后滚缩放完全没反应」。 */
+/* 灯箱交互：滚轮以指针为心缩放 · 点图逐级放大（Shift+点缩小）· 放大后按住拖动平移。 */
 function bindImageLightbox(el, body) {
   body.addEventListener(
     "wheel",
@@ -28010,10 +24379,7 @@ function openImageLightbox(path, title, opts) {
     toast(I18n.t("文件不存在或无法预览"), "warn");
     return;
   }
-  /* 内存里的图（剪贴板截图预览）走 data URL：还没落盘也能看大图；opts.above 用于
-     从 #mtDialog 询问窗里开灯箱（它的 z-index 比弹窗低，得临时抬一层，见 .img-lb-top）。
-     http(s) 直通（本轮需求）：应用详情的大图是**云端上架截图**，过去一律走
-     fileUrlWithBust → pathToFileURL("https://…") 会拼成一个坏地址（图打不开）。 */
+  /* 内存里的图（剪贴板截图预览）走 data URL：还没落盘也能看大图；opts.above 用于 */
   const isData = /^data:image\//i.test(p);
   const isRemote = /^https?:\/\//i.test(p);
   let el = $("#imgLightbox");
@@ -28259,10 +24625,7 @@ function assignDefaultProvider(node) {
   }
 }
 
-/* 节点「创建 kind」→「存储形态」换算：工具节点的规范形态是节点层变体
-   （kind:"super" + tool:true，沿用 db:/dev: 变体模式，契约见 docs/tool-function-nodes.md）。
-   右键「其他节点」二级菜单、拖线落点候选、工具包快照等入口一律写 "tool"，落盘在此统一换算；
-   判定永远走 isToolNode()，不要再比较 kind === "tool"。 */
+/* 节点「创建 kind」→「存储形态」换算：工具节点的规范形态是节点层变体 */
 const NODE_FORM_OF_KIND = { tool: "super" };
 
 function makeNode(kind, x, y) {
@@ -28376,14 +24739,7 @@ function addNode(kind, x, y, extra) {
   return node;
 }
 
-/* ============ 拖外部文件进画布空白处：按类型自动建节点 ============
- * 图像 → input_image（复制进工作流资产）；文本/代码 → input_text（读正文，超大截断）；
- * 音频 / 视频 → input_audio / input_video（只引用原绝对路径）；
- * PDF → input_any（普通「文件节点」，只登记本机路径，原样保留，需要文字时再解析）；
- * 其他（可执行文件、未知扩展名、二进制、无扩展名）→ 执行节点（kind execute，绑定该文件，
- * 双击 / ▶ 时交给 Windows 默认程序启动 —— 不再建开发节点「文件」块 / 节点层）。
- * 先把所有磁盘 IO 做完（复制失败 / 读不出来的文件降级成执行节点），再一次性建节点：
- * 一次 pushHistory（一步撤销全部）、网格排布、建完全选、一条汇总 toast。 */
+/* ============ 拖外部文件进画布空白处：按类型自动建节点 */
 const DROP_FILE_STEP_X = 340;
 const DROP_FILE_STEP_Y = 250;
 /* 文本节点正文保留上限（字节）：超过只留开头一段并在正文里标注截断 */
@@ -28398,10 +24754,7 @@ function dropNodeTitle(p, keepExt) {
   return name.replace(/\.[^.]+$/, "").trim() || name;
 }
 
-/* 节点标题是不是「按文件名自动起的」（拖入画布 / 上传转换时自动生成的那种）。
-   自动起的才在换文件后跟着改名，用户亲手改过的标题一律不碰 —— 与图像批量条目
-   「e.title === oldSn 才跟着换」同一口径。name = 换文件**之前**那个文件的名字
-   （sourceName 或带后缀的文件名；空串 = 这个节点身上还没有过文件）。 */
+/* 节点标题是不是「按文件名自动起的」（拖入画布 / 上传转换时自动生成的那种）。 */
 function nodeTitleAutoFromName(node, name) {
   const t = String((node && node.title) || "").trim();
   if (!t) return true;
@@ -28741,10 +25094,7 @@ async function stopNode(node) {
        —— 先登记，递归结束后统一按 runId 取消（terminate 线程 + 连进程树回收）。 */
     const fnInside = [];
     let nFnProc = 0;
-    /* 停一条绑定会话名下的运行一律走 stopSessionRuns：它既作废并取消会话自己那一轮
-       （agent:<会话id>），也逐个取消该会话名下的计划并行组 runKey。
-       「在不在跑」用展示口径 sessionBusyForUi 判定 —— 并行组在跑时 st.running 是 false，
-       旧写法会出现「块亮着运行中、点 ■ 却提示没有运行任务」。 */
+    /* 停一条绑定会话名下的运行一律走 stopSessionRuns：它既作废并取消会话自己那一轮 */
     const stopBoundSession = (s) => {
       if (!s) return;
       const busy =
@@ -28860,18 +25210,11 @@ async function stopNode(node) {
     /* 视频后处理（超分 / 补帧）：与 video_gen 同走后端与全局媒体锁，停止口径一致 */
     isVideoPostKind(node)
   ) {
-    /* 单节点停止也要：关监视器 + 作废排队 + 取消主进程在途任务（释放大锁）。
-       旧实现只把 running 置 false，串行队列 / 后端任务照跑，稍后节点又回到运行队列。
-       语音（breeze_gen）以前没有取消接口，只能界面作废 —— 引擎照跑、显存照占，表现为
-       「停不掉 / 关不掉」；现在 mediaGenCancelRemote 会走 breeze:cancelGenerate
-       （断连接 + 停引擎，见 breeze/main-breeze.js 的 cancelBreezeRuns）。 */
+    /* 单节点停止也要：关监视器 + 作废排队 + 取消主进程在途任务（释放大锁）。 */
     const queuedOnly = mediaGenWaiters.has(node.id);
     const holdsSlot = typeof mediaSlotGates !== "undefined" && mediaSlotGates.has(node.id);
     if (!node.running && !queuedOnly && !holdsSlot) {
-      /* 既没在跑、也不在串行链上排队 —— 但它还挂着「等待中」（幽灵 pending：
-         一次被作废的排队 / 早先留下的残标记）时，点 ■ 必须能把它摘掉：
-         旧写法在这里直接 return，于是节点头部那对键（▶ 显示「排队等待中…」且点不动、
-         ■ 又根本不渲染）全都失效，用户看到的就是一个关不掉的「等待中」节点。 */
+      /* 既没在跑、也不在串行链上排队 —— 但它还挂着「等待中」（幽灵 pending： */
       const hadPending = !!(S.pendingRun && S.pendingRun.has(node.id));
       /* 照旧打停止标记（运行体在下一个检查点自行退出），状态位按「什么都没跑」清 */
       bumpNodeStop(node);
@@ -28955,30 +25298,15 @@ async function stopNode(node) {
     updateRunQueuePanel();
     return;
   }
-  /* 函数 / 工具节点（计算执行类）：执行体在主进程的独立线程里（根目录 fn-runtime.js），
-     它拉起的外部进程由隐藏宿主按 runId 记账（main-proc-host.js）。
-     通用「直接把 running 置 false」在这里是假停止：界面暗了，线程照跑、进程照活，
-     而且运行体自己的 finally 随后又把状态改回来，两边打架。
-     正确停法：bumpNodeStop（作废本批 + 打掉排队项，上面已做）→ 按 runId 取消这次运行
-     （主进程先 terminate 线程、再 taskkill 连进程树回收）；界面状态与「已手动停止」
-     文案一律交给 runComputeExecNode 的 finally 收尾，本函数只负责「真的把它停掉」
-     并把回收到的进程数告诉用户。工具节点连带停壳内内部图（见 fnCancelRunsOf）。 */
+  /* 函数 / 工具节点（计算执行类）：执行体在主进程的独立线程里（根目录 fn-runtime.js）， */
   if (isComputeExecKind(node)) {
     if (!computeBusy) return;
-    /* 一律走统一取消入口：它同时负责三件事 —— 取消在途线程（terminate + 连进程树回收）、
-       打掉壳内排队项、给「还没来得及注册句柄」的那一瞬补上待取消标记。
-       只在排队、线程还没起的节点，bumpNodeStop 已把它从「等待中」摘掉并作废
-       （运行体在出队点直接收尾，绝不起了线程再杀） */
+    /* 一律走统一取消入口：它同时负责三件事 —— 取消在途线程（terminate + 连进程树回收）、 */
     const r =
       typeof fnCancelRunsOf === "function"
         ? await fnCancelRunsOf(node)
         : { runs: 0, procs: 0 };
-    /* 措辞分四档：只在排队 → 取消排队；真杀掉了线程并回收了进程 → 报进程数；
-       杀掉了线程但没起过进程 → 已停止；这次没问到可取消的线程（还卡在上游补跑 /
-       内部图的模型请求上）→ 只说「已请求停止」，状态由运行体自己的收尾落定，
-       绝不谎报「已经停了」。
-       （不再在这里补 _aborted / running：顶部 bumpNodeStop 已经打过标记，
-       这里再写会和刚起跑的新一次运行抢状态） */
+    /* 措辞分四档：只在排队 → 取消排队；真杀掉了线程并回收了进程 → 报进程数； */
     let msg;
     if (!computeRunning && !r.runs && !r.procs)
       msg = I18n.t("已取消该节点的排队运行");
@@ -29065,10 +25393,7 @@ function stripLinkTrailPunct(s) {
   );
 }
 
-/* 网址停止符（字符类片段）：空白与 <>& 之外，**中文（汉字 / 假名 / 谚文）与全角符号一律不进网址**。
-   会话正文里「网址后紧跟中文」或「中文括号里夹一条网址」太常见了：停止符缺了这一档，href 会把
-   后面那串中文一起吃进去，用户点开就是一条打不开的死链（结尾标点另有 stripLinkTrailPunct 剥）。
-   它是下面 linkifyEscapedText 里 URL 那一支的真源，别再往那个字符类里手抄一份。 */
+/* 网址停止符（字符类片段）：空白与 <>& 之外，**中文（汉字 / 假名 / 谚文）与全角符号一律不进网址**。 */
 const MT_URL_STOP =
   "\\s<>&\\u3000-\\u303f\\uff01-\\uff5e\\u4e00-\\u9fff\\u3400-\\u4dbf\\u3040-\\u30ff\\uac00-\\ud7af";
 
@@ -29089,11 +25414,7 @@ function maskAnchorsForLinkify(html, store) {
   return out + s.slice(last);
 }
 
-/* 会话正文里的「相对文件路径」（renderer/app-fileview.js、dsh/DESIGN.md 这种）才做成链接：
-   必须带一层以上目录 + 认得出的扩展名。两条都满足才认 —— 正文里光溜溜的 "app.js" 或
-   "main" 太容易和普通词撞上，宁可不做，也不把满屏普通词变成链接。
-   `./renderer/app.js` / `../src/main.rs` 这两种相对写法要认（前置的 ./ ../ 属于路径本身，
-   以前被前置字符排除挡在门外，点了根本没反应）；单段文件名仍然不认。 */
+/* 会话正文里的「相对文件路径」（renderer/app-fileview.js、dsh/DESIGN.md 这种）才做成链接： */
 const MT_RELPATH_EXT =
   /\.(?:js|mjs|cjs|jsx|ts|tsx|json|jsonc|md|markdown|txt|log|csv|tsv|ya?ml|toml|ini|cfg|conf|css|scss|less|sass|html?|xhtml|xml|svg|vue|svelte|astro|py|rb|go|rs|java|kt|kts|c|h|cc|cpp|hpp|cs|php|sh|bash|zsh|ps1|bat|cmd|lua|sql|dart|swift|m|mm|r|pl|ex|exs|erl|hs|clj|scala|groovy|gradle|properties|patch|diff|png|jpe?g|gif|webp|bmp|ico|avif|tiff?|mp3|wav|ogg|flac|m4a|mp4|webm|mov|mkv|avi|pdf)$/i;
 
@@ -29663,1326 +25984,8 @@ function bindYamlViewerIpc() {
   }
 }
 
-/* ============ Markdown 阅读器（查看 + 大纲 + 所见即所得直接编辑 / 保存） ============
- * 与 YAML 阅读器同窗体样式（复用 yaml-viewer-* 类），内容区渲染为文档；
- * 「编辑」默认把渲染出的正文本身变成可编辑区（所见即所得，无需切源码），
- * 头部「源码」可切回 Markdown 原文；两种档 Ctrl+S 或「保存」都写回文件。 */
-function isMdFilePath(p) {
-  const s = String(p || "").trim();
-  if (!s) return false;
-  if (/[\\/]$/.test(s)) return false; /* 尾部带分隔符 = 目录，不是 Markdown 文件 */
-  if (/\.(md|markdown|mdown)$/i.test(s)) return true;
-  /* 没有后缀的文件也按 Markdown 打开（画布文件块 / 会话文件引用 / 侧栏文件页同口径）：
-     这类文件没有别的阅读器可去，md 阅读器对纯文本照样能正常显示。
-     以 "." 开头的隐藏文件不在此列（.env / .gitignore 还是按未知后缀走系统程序）。 */
-  const base = s.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || "";
-  return !!base && base.indexOf(".") < 0;
-}
-
-let _mdViewerState = {
-  path: "",
-  outline: true,
-  w: 0,
-  h: 0,
-  editing: false,
-  /* 编辑视图显示哪一档：false = 所见即所得（渲染出的正文直接改，默认），true = Markdown 源码 */
-  src: false,
-  /* 所见即所得档里正文是否被改过：没改过就原样交回（不做一次 Markdown 归一化往返） */
-  dirty: false,
-  raw: "",
-  /* 虚拟文档（opts.content）：不落文件，保存 / 关窗把正文交回 onSave（技能正文等表单草稿用） */
-  virtual: false,
-  readOnly: false,
-  onSave: null,
-  /* 实时保存（不再要求主动保存）：编辑态每次改动都排一次防抖落盘
-     —— 磁盘文件写 fileWriteText、虚拟文档调 onSave；状态只回显在底栏 */
-  autosaveTimer: 0,
-  saveState: "idle", // idle / pending / ok / err
-  saveErr: "",
-  saveAt: 0,
-};
-
-/* 当前编辑器里的正文（虚拟文档交给调用方时也用它，避免拿到旧值）。
-   所见即所得档：正文在 contenteditable 里，由审阅同源的 richToMarkdown 序列化回 Markdown
-   （renderer/app-review.js 的富文本 ↔ Markdown 双向转换，两处往返口径一致）。 */
-function mdViewerDraftText() {
-  const host = document.getElementById("mdViewerDlg");
-  if (!host) return _mdViewerState.raw;
-  const rich = host.querySelector("#mdViewerRich");
-  if (rich && typeof richToMarkdown === "function") {
-    /* 用户一个字都没改过：原样交回原文，别让「打开即关闭」把 HTML / 生僻语法
-       按语义子集重构一遍（只有真改过才做 Markdown 归一化往返）。 */
-    if (!_mdViewerState.dirty) return _mdViewerState.raw;
-    try {
-      const md = richToMarkdown(rich);
-      if (md != null) return md;
-    } catch (_) {}
-  }
-  const ed = host.querySelector("#mdViewerEditor");
-  return ed ? ed.value : _mdViewerState.raw;
-}
-
-function closeMdViewer() {
-  /* 实时保存：关窗前把待落盘的那一笔写完（磁盘文件 / 虚拟文档 onSave 各自的写入口）。 */
-  flushMdViewerSave();
-  const host = document.getElementById("mdViewerDlg");
-  if (host) host.classList.remove("on");
-}
-
-/* ---------- 实时保存（Markdown 编辑器：不再要求主动保存） ----------
-   编辑态下正文一改就排一次防抖落盘：磁盘文件写 fileWriteText、虚拟文档调 onSave；
-   编辑中不重渲染（重渲染 contenteditable 会把光标 / 选中打回去），状态只回显在底栏。
-   顶部「保存」按钮已移除；Ctrl+S 仍是「立即保存」。 */
-const MD_VIEWER_SAVE_DEBOUNCE_MS = 600;
-/* 有没有可写的目标（虚拟文档 = onSave，磁盘文件 = path） */
-function mdViewerCanSave() {
-  if (!_mdViewerState.editing || _mdViewerState.readOnly) return false;
-  if (_mdViewerState.virtual) return !!_mdViewerState.onSave;
-  return !!_mdViewerState.path;
-}
-/* 底栏状态行：只在编辑态显示（阅读态底栏是「行数 / 字节 / 标题数」）。 */
-function mdViewerSetSaveState(s, err) {
-  _mdViewerState.saveState = s;
-  _mdViewerState.saveErr = s === "err" ? String(err || "") : "";
-  if (_mdViewerState.editing) {
-    if (s === "ok") _mdViewerState.saveAt = Date.now();
-    refreshMdViewerEditMeta();
-  }
-}
-/* 「待保存…」的可见回显：底栏状态里带一句，用户可以自己判断存没存 */
-function mdViewerSaveStatusText() {
-  if (!mdViewerCanSave()) return "";
-  const st = _mdViewerState.saveState;
-  if (st === "err") return I18n.t("保存失败：") + (_mdViewerState.saveErr || "");
-  if (st === "ok") return I18n.t("已自动保存") + " · " + mdViewerAgoText(_mdViewerState.saveAt);
-  if (st === "pending") return I18n.t("保存中…");
-  return I18n.t("改动会自动保存");
-}
-function mdViewerAgoText(ts) {
-  const t = Number(ts) || 0;
-  if (!t) return I18n.t("刚刚");
-  const s = Math.max(0, Math.round((Date.now() - t) / 1000));
-  if (s < 5) return I18n.t("刚刚");
-  if (s < 60) return s + I18n.t(" 秒前");
-  const m = Math.floor(s / 60);
-  if (m < 60) return m + I18n.t(" 分钟前");
-  return new Date(t).toLocaleTimeString();
-}
-/* 停笔即保存：同一串输入只落盘一次（旧的定时器一律清掉） */
-function mdViewerScheduleSave() {
-  if (!mdViewerCanSave()) return;
-  try {
-    clearTimeout(_mdViewerState.autosaveTimer);
-  } catch (_) {}
-  mdViewerSetSaveState("pending");
-  _mdViewerState.autosaveTimer = setTimeout(() => {
-    _mdViewerState.autosaveTimer = 0;
-    mdViewerCommit();
-  }, MD_VIEWER_SAVE_DEBOUNCE_MS);
-}
-/* 把待落盘的那一笔立刻写完（Ctrl+S / 退出编辑 / 关窗 / 换文件共用）。没有待写的就什么都不做。 */
-function flushMdViewerSave() {
-  const pending = !!_mdViewerState.autosaveTimer || _mdViewerState.saveState === "pending";
-  try {
-    clearTimeout(_mdViewerState.autosaveTimer);
-  } catch (_) {}
-  _mdViewerState.autosaveTimer = 0;
-  if (!pending || !mdViewerCanSave()) return Promise.resolve(true);
-  return Promise.resolve(mdViewerCommit());
-}
-/* 落盘一次（留在编辑态：实时保存不关编辑、不重渲染）。
-   磁盘文件写 fileWriteText 并广播 mtnode:file-saved（产物节点据此刷新摘要）；
-   虚拟文档把正文交回 onSave（防抖后交回，退出编辑不再补一次）。
-   失败：底栏转红写原因 + 一次 toast，返回 false（由调用方决定是否继续）。 */
-async function mdViewerCommit() {
-  if (!mdViewerCanSave()) return false;
-  const content = mdViewerDraftText();
-  if (_mdViewerState.virtual) {
-    try {
-      const r = await _mdViewerState.onSave(content);
-      if (r === false) {
-        mdViewerSetSaveState("err", I18n.t("调用方未接受这次改动"));
-        return false;
-      }
-    } catch (e) {
-      mdViewerSetSaveState("err", (e && e.message) || e);
-      toast(I18n.t("保存失败：") + ((e && e.message) || e), "err");
-      return false;
-    }
-    _mdViewerState.raw = content;
-    mdViewerSetSaveState("ok");
-    return true;
-  }
-  const p = _mdViewerState.path;
-  if (!p) return false;
-  try {
-    const r = await window.api.fileWriteText(p, content);
-    if (r && r.ok === false) throw new Error((r && r.error) || "write failed");
-  } catch (e) {
-    mdViewerSetSaveState("err", (e && e.message) || e);
-    toast(I18n.t("保存失败：") + ((e && e.message) || e), "err");
-    return false;
-  }
-  /* 收尾这一段是「保存不许夺焦」的关键窗口：状态回写 + 广播 mtnode:file-saved 会让画布上的
-     产物节点重读文件指纹、刷新板身摘要（可能连带重绘）。整段包在 keepEditFocus 里，
-     跑完把编辑器的焦点 / 光标 / 滚动放回原样 —— 用户看不到保存发生过。 */
-  const keepFocus = (fn) =>
-    typeof MTMdEdit !== "undefined" && MTMdEdit && MTMdEdit.keepEditFocus
-      ? MTMdEdit.keepEditFocus(fn)
-      : fn();
-  keepFocus(() => {
-    _mdViewerState.raw = content;
-    mdViewerSetSaveState("ok");
-    /* 广播写盘成功：画布上的产物节点（app-canvas.js 的 ltartRefreshSavedFile）据此
-       重读文件指纹并刷新板身摘要（与 app-teamview.js 的 factlib:saved 同风格）。 */
-    if (typeof document !== "undefined" && document.dispatchEvent)
-      document.dispatchEvent(
-        new CustomEvent("mtnode:file-saved", { detail: { path: p, source: "viewer" } }),
-      );
-  });
-  return true;
-}
-
-function ensureMdViewer() {
-  let host = document.getElementById("mdViewerDlg");
-  if (host) return host;
-  host = document.createElement("div");
-  host.id = "mdViewerDlg";
-  host.className = "yaml-viewer-dlg";
-  host.innerHTML =
-    '<div class="yaml-viewer-box" id="mdViewerBox" role="dialog" aria-modal="true">' +
-    '<div class="yaml-viewer-head">' +
-    '<b id="mdViewerHeadTitle">' +
-    I18n.t("Markdown 阅读器") +
-    "</b>" +
-    '<span class="yaml-viewer-title" id="mdViewerTitle"></span>' +
-    '<div class="yaml-viewer-actions">' +
-    '<button type="button" class="mini" id="mdViewerOutlineBtn"></button>' +
-    '<button type="button" class="mini" id="mdViewerReloadBtn"></button>' +
-    '<button type="button" class="mini" id="mdViewerCopyBtn"></button>' +
-    '<button type="button" class="mini" id="mdViewerRevealBtn"></button>' +
-    '<button type="button" class="mini" id="mdViewerEditBtn"></button>' +
-    '<button type="button" class="mini" id="mdViewerSrcBtn"></button>' +
-    '<button type="button" class="mini" id="mdViewerCloseBtn">✕</button>' +
-    "</div></div>" +
-    '<div class="yaml-viewer-path" id="mdViewerPath"></div>' +
-    '<div class="yaml-viewer-main">' +
-    '<div class="yaml-viewer-outline" id="mdViewerOutline">' +
-    '<div class="yaml-viewer-outline-h">' +
-    I18n.t("大纲") +
-    "</div>" +
-    '<div class="yaml-viewer-outline-list" id="mdViewerOutlineList"></div>' +
-    "</div>" +
-    '<div class="yaml-viewer-body" id="mdViewerBody"></div>' +
-    "</div>" +
-    '<div class="yaml-viewer-foot">' +
-    '<span class="yaml-viewer-meta" id="mdViewerMeta"></span>' +
-    '<button type="button" class="mini primary" id="mdViewerClose2">' +
-    I18n.t("关闭") +
-    "</button></div>" +
-    '<div class="yaml-viewer-resize" id="mdViewerResize" title="' +
-    I18n.t("拖拽调整大小") +
-    '"></div>' +
-    "</div>";
-  document.body.appendChild(host);
-
-  const close = () => closeMdViewer();
-  host.querySelector("#mdViewerCloseBtn").onclick = close;
-  host.querySelector("#mdViewerClose2").onclick = close;
-  /* persistent：可编辑的 Markdown 阅读器，点外部 / 点蒙层不关（✕ / Esc 才关） */
-  document.addEventListener("keydown", (ev) => {
-    if (!host.classList.contains("on")) return;
-    if ((ev.ctrlKey || ev.metaKey) && (ev.key === "s" || ev.key === "S")) {
-      if (_mdViewerState.editing) {
-        ev.preventDefault();
-        ev.stopPropagation();
-        /* Ctrl+S = 立即保存（实时保存之外的那条显式出口），保存后留在编辑态 */
-        flushMdViewerSave().then((okSaved) => {
-          if (okSaved) toast(I18n.t("已保存"), "ok");
-        });
-      }
-      return;
-    }
-    if (ev.key === "Escape") {
-      closeMdViewer();
-    }
-  });
-
-  host.querySelector("#mdViewerOutlineBtn").onclick = () => {
-    _mdViewerState.outline = !_mdViewerState.outline;
-    applyMdViewerChrome();
-  };
-  host.querySelector("#mdViewerReloadBtn").onclick = async () => {
-    if (!_mdViewerState.path) return;
-    /* 重载前把待落盘的一笔写完，否则刚打的字会被刚读回来的旧文件盖掉 */
-    await flushMdViewerSave();
-    openMdViewer(_mdViewerState.path, { force: true });
-  };
-  host.querySelector("#mdViewerCopyBtn").onclick = () => {
-    /* 取当前草稿（所见即所得档要序列化一次），不是打开时那份原文 */
-    const text = mdViewerDraftText();
-    /* 同 YAML 阅读器：走唯一出口，原生被权限闸拒时还能退到 preload 桥 */
-    appClipboardCopy(text, I18n.t("已复制"));
-  };
-  host.querySelector("#mdViewerRevealBtn").onclick = () => {
-    const p = _mdViewerState.path;
-    if (p && window.api && window.api.shellShowItem) window.api.shellShowItem(p);
-  };
-  /* 编辑 / 退出编辑：进编辑默认「所见即所得」直接改正文，源码只是可切的一档；
-     实时保存下正文一改就落盘，故「退出编辑」只是回到只读预览（不回退文件），
-     退出前先把待落盘的一笔写完（正文由 mdViewerDraftText 负责序列化）。 */
-  host.querySelector("#mdViewerEditBtn").onclick = async () => {
-    if (_mdViewerState.editing) await flushMdViewerSave();
-    mdViewerCaptureCaret();
-    _mdViewerState.editing = !_mdViewerState.editing;
-    _mdViewerState.src = false;
-    renderMdViewerContent(_mdViewerState.raw);
-  };
-  host.querySelector("#mdViewerSrcBtn").onclick = () => {
-    const draft = mdViewerDraftText();
-    /* 切档前记住光标与滚动位置：切回来还在原处（只在同一只窗的编辑会话里有效） */
-    mdViewerCaptureCaret();
-    _mdViewerState.src = !_mdViewerState.src;
-    renderMdViewerContent(draft);
-  };
-
-  const box = host.querySelector("#mdViewerBox");
-  const rz = host.querySelector("#mdViewerResize");
-  rz.addEventListener("mousedown", (ev) => {
-    ev.preventDefault();
-    ev.stopPropagation();
-    const startX = ev.clientX;
-    const startY = ev.clientY;
-    const rect = box.getBoundingClientRect();
-    const startW = rect.width;
-    const startH = rect.height;
-    const onMove = (e) => {
-      const nw = Math.max(560, Math.min(window.innerWidth - 24, startW + (e.clientX - startX)));
-      const nh = Math.max(420, Math.min(window.innerHeight - 24, startH + (e.clientY - startY)));
-      box.style.width = nw + "px";
-      box.style.height = nh + "px";
-      _mdViewerState.w = nw;
-      _mdViewerState.h = nh;
-    };
-    const onUp = () => {
-      document.removeEventListener("mousemove", onMove);
-      document.removeEventListener("mouseup", onUp);
-    };
-    document.addEventListener("mousemove", onMove);
-    document.addEventListener("mouseup", onUp);
-  });
-
-  return host;
-}
-
-function applyMdViewerChrome() {
-  const host = document.getElementById("mdViewerDlg");
-  if (!host) return;
-  const ht = host.querySelector("#mdViewerHeadTitle");
-  if (ht) {
-    ht.textContent = I18n.t(
-      _mdViewerState.virtual && !_mdViewerState.readOnly
-        ? "Markdown 编辑器"
-        : "Markdown 阅读器",
-    );
-  }
-  const outline = host.querySelector("#mdViewerOutline");
-  const ob = host.querySelector("#mdViewerOutlineBtn");
-  if (outline)
-    outline.style.display = _mdViewerState.editing || !_mdViewerState.outline ? "none" : "";
-  if (ob) {
-    ob.textContent = I18n.t("大纲");
-    ob.classList.toggle("on", !!_mdViewerState.outline && !_mdViewerState.editing);
-    ob.title = _mdViewerState.outline
-      ? I18n.t("隐藏大纲")
-      : I18n.t("显示大纲");
-  }
-  const rb = host.querySelector("#mdViewerReloadBtn");
-  if (rb) {
-    rb.textContent = I18n.t("刷新");
-    rb.title = I18n.t("重新加载文件");
-    /* 虚拟文档没有磁盘文件可重载 / 定位 */
-    rb.style.display = _mdViewerState.virtual ? "none" : "";
-  }
-  const cb = host.querySelector("#mdViewerCopyBtn");
-  if (cb) {
-    cb.textContent = I18n.t("复制");
-    cb.title = I18n.t("复制全文");
-  }
-  const rv = host.querySelector("#mdViewerRevealBtn");
-  if (rv) {
-    rv.textContent = I18n.t("位置");
-    rv.title = I18n.t("在文件夹中显示");
-    rv.style.display = _mdViewerState.virtual ? "none" : "";
-  }
-  const eb = host.querySelector("#mdViewerEditBtn");
-  if (eb) {
-    /* 只读文档（内置技能正文）不给「编辑」入口 */
-    eb.style.display = _mdViewerState.readOnly ? "none" : "";
-    eb.textContent = _mdViewerState.editing ? I18n.t("退出编辑") : I18n.t("编辑");
-    eb.title = _mdViewerState.editing
-      ? I18n.t("回到预览（正文已实时保存，不会回退文件）")
-      : I18n.t("编辑此文件：改动实时保存，Ctrl+S 立即保存");
-    eb.classList.toggle("on", !!_mdViewerState.editing);
-  }
-  /* 源码 / 所见即所得切档：只在编辑态出现（阅读态没什么可切） */
-  const scb = host.querySelector("#mdViewerSrcBtn");
-  if (scb) {
-    scb.style.display = _mdViewerState.editing ? "" : "none";
-    scb.textContent = _mdViewerState.src ? I18n.t("所见即所得") : I18n.t("源码");
-    scb.title = _mdViewerState.src
-      ? I18n.t("回到所见即所得直接编辑")
-      : I18n.t("查看 / 编辑 Markdown 源码");
-    scb.classList.toggle("on", !!_mdViewerState.src);
-  }
-}
-
-function buildMdOutline(text) {
-  const items = [];
-  const lines = String(text || "").replace(/\r\n?/g, "\n").split("\n");
-  for (let i = 0; i < lines.length; i++) {
-    const m = lines[i].match(/^(#{1,6})\s+(.*)$/);
-    if (!m) continue;
-    const level = m[1].length;
-    const label = m[2].trim().replace(/[#*_`[\]()]/g, "").slice(0, 60);
-    if (!label) continue;
-    items.push({ line: i + 1, label, depth: Math.min(2, level - 1) });
-    if (items.length >= 120) break;
-  }
-  return items;
-}
-
-/* ---------- 光标 / 滚动位置（切档、重渲染时保留；只在同一只窗的编辑会话里有效） ----------
-   用户在「编辑 ⇄ 源码」之间切换时，不该被甩回文件开头。位置按「正文里的字符偏移」记，
-   因为两档的 DOM 结构完全不同（富文本 block ⇄ 源码 textarea），只有偏移是共同语言。 */
-function mdViewerCaretOffsetIn(root) {
-  if (!root) return -1;
-  let sel = null;
-  try {
-    sel = window.getSelection ? window.getSelection() : null;
-  } catch (_) {
-    sel = null;
-  }
-  if (!sel || !sel.rangeCount) return -1;
-  const r = sel.getRangeAt(0);
-  if (!r) return -1;
-  const anchor = r.startContainer;
-  if (!anchor) return -1;
-  try {
-    if (!root.contains(anchor)) return -1;
-  } catch (_) {
-    return -1;
-  }
-  const pre = document.createRange();
-  try {
-    pre.selectNodeContents(root);
-    pre.setEnd(anchor, r.startOffset);
-    return pre.toString().length;
-  } catch (_) {
-    return -1;
-  }
-}
-function mdViewerCaretNodeAt(root, offset) {
-  const walker = document.createTreeWalker(root, 4 /* SHOW_TEXT */, null);
-  let n = null;
-  let left = Math.max(0, Number(offset) || 0);
-  while ((n = walker.nextNode())) {
-    const len = n.nodeValue ? n.nodeValue.length : 0;
-    if (left <= len) return { node: n, offset: left };
-    left -= len;
-  }
-  return null;
-}
-/* 记下当前位置：编辑面 + 字符偏移 + 滚动位置（盒子与内层编辑面各记一份） */
-function mdViewerCaptureCaret() {
-  const host = document.getElementById("mdViewerDlg");
-  if (!host || !host.classList.contains("on")) return;
-  const box = host.querySelector("#mdViewerBody");
-  const ed = host.querySelector("#mdViewerRich") || host.querySelector("#mdViewerEditor");
-  if (!ed) return;
-  const off = mdViewerCaretOffsetIn(ed);
-  _mdViewerState.caret = {
-    src: _mdViewerState.src,
-    off: off,
-    scroll: mdViewerScrollOf(ed),
-    boxScroll: box ? box.scrollTop : 0,
-  };
-}
-function mdViewerScrollOf(el) {
-  let n = el;
-  for (let i = 0; i < 4 && n; i++) {
-    if (typeof n.scrollTop === "number" && n.scrollTop > 0) return n.scrollTop;
-    n = n.parentNode;
-  }
-  try {
-    return el && typeof el.scrollTop === "number" ? el.scrollTop : 0;
-  } catch (_) {
-    return 0;
-  }
-}
-/* 渲染出新编辑面之后把位置放回去（记的不是同一档 / 没有记录就什么都不做） */
-function mdViewerRestoreCaret(ed) {
-  const c = _mdViewerState.caret;
-  if (!ed || !c) return;
-  if (!!c.src !== !!_mdViewerState.src) return;
-  try {
-    if (c.off >= 0) {
-      if (_mdViewerState.src) {
-        const pos = Math.min(c.off, String(ed.value || "").length);
-        ed.setSelectionRange(pos, pos);
-      } else {
-        const hit = mdViewerCaretNodeAt(ed, c.off);
-        if (hit) {
-          const r = document.createRange();
-          r.setStart(hit.node, Math.min(hit.offset, hit.node.nodeValue.length));
-          r.collapse(true);
-          const sel = window.getSelection();
-          if (sel) {
-            sel.removeAllRanges();
-            sel.addRange(r);
-          }
-        }
-      }
-    }
-    if (c.scroll) ed.scrollTop = c.scroll;
-    const box = document.getElementById("mdViewerBody");
-    if (box && c.boxScroll) box.scrollTop = c.boxScroll;
-  } catch (_) {}
-}
-
-function renderMdViewerContent(text) {
-  const host = ensureMdViewer();
-  const body = host.querySelector("#mdViewerBody");
-  const list = host.querySelector("#mdViewerOutlineList");
-  const meta = host.querySelector("#mdViewerMeta");
-  body.innerHTML = "";
-  list.innerHTML = "";
-
-  const raw = String(text ?? "");
-  const lines = raw.replace(/\r\n?/g, "\n").split("\n");
-  _mdViewerState.raw = raw;
-  /* 每次重建编辑区（打开 / 切档 / 保存后）都从「未改」起步：
-     raw 已是当前稿，dirty 只在用户真的动了正文时置位 */
-  _mdViewerState.dirty = false;
-  /* 重建编辑区 = 上一笔已由 raw 认下（保存 / 切档 / 重开都先 flush），状态回到未改动 */
-  _mdViewerState.saveState = "idle";
-  _mdViewerState.saveErr = "";
-  if (_mdViewerState.autosaveTimer) {
-    try {
-      clearTimeout(_mdViewerState.autosaveTimer);
-    } catch (_) {}
-    _mdViewerState.autosaveTimer = 0;
-  }
-  if (_mdViewerState.editing) {
-    if (_mdViewerState.src) {
-      /* 源码模式：全文可改 textarea（旧通道，仍在）——改动实时落盘，Ctrl+S 立即落盘 */
-      const ta = document.createElement("textarea");
-      ta.className = "viewer-editor";
-      ta.id = "mdViewerEditor";
-      ta.value = raw;
-      ta.spellcheck = false;
-      ta.addEventListener("input", () => {
-        _mdViewerState.dirty = true;
-        refreshMdViewerEditMeta();
-        mdViewerScheduleSave();
-      });
-      /* 源码档的 Tab / Shift+Tab：4 空格缩进与反缩进（renderer/app-mdedit.js 的共享实现） */
-      if (typeof MTMdEdit !== "undefined" && MTMdEdit && typeof MTMdEdit.bindSource === "function") {
-        try {
-          MTMdEdit.bindSource(ta);
-        } catch (_) {}
-      }
-      body.appendChild(ta);
-      refreshMdViewerEditMeta();
-      applyMdViewerChrome();
-      ta.focus();
-      mdViewerRestoreCaret(ta);
-      return;
-    }
-    /* 所见即所得：渲染出来的正文本身就是编辑区 —— 直接改，不必先切源码。
-       正文 ↔ Markdown 双向转换与审阅对话框同源（app-review.js 的 mdToRichHtml /
-       richToMarkdown），故公式、表格、列表、行内语义往返一致。 */
-    body.appendChild(buildMdViewerRichEditor(raw));
-    applyMdViewerChrome();
-    refreshMdViewerEditMeta();
-    const rich = body.querySelector("#mdViewerRich");
-    if (rich) rich.focus();
-    if (rich) mdViewerRestoreCaret(rich);
-    return;
-  }
-
-  const doc = document.createElement("div");
-  doc.className = "md-viewer-doc md";
-  doc.innerHTML = renderMarkdown(raw);
-  /* 给渲染出的标题按顺序编锚点，供大纲跳转定位 */
-  const heads = doc.querySelectorAll("h1, h2, h3, h4, h5, h6");
-  heads.forEach((h, i) => {
-    h.id = "md-h-" + i;
-  });
-  body.appendChild(doc);
-
-  const outline = buildMdOutline(raw);
-  outline.forEach((it, i) => {
-    const b = document.createElement("button");
-    b.type = "button";
-    b.className = "yaml-outline-item depth-" + it.depth;
-    b.textContent = it.label;
-    b.title = I18n.t("行号") + " " + it.line;
-    b.onclick = () => {
-      const el = document.getElementById("md-h-" + i);
-      if (!el) return;
-      doc.querySelectorAll("h1, h2, h3, h4, h5, h6").forEach((n) => n.classList.remove("hl"));
-      el.classList.add("hl");
-      el.scrollIntoView({ block: "start", behavior: "smooth" });
-    };
-    list.appendChild(b);
-  });
-  if (!outline.length) {
-    const empty = document.createElement("div");
-    empty.className = "yaml-viewer-empty";
-    empty.style.padding = "12px";
-    empty.style.fontSize = "12px";
-    empty.textContent = I18n.t("无大纲条目");
-    list.appendChild(empty);
-  }
-
-  const bytes = new Blob([raw]).size;
-  meta.textContent =
-    lines.length +
-    I18n.t(" 行") +
-    " · " +
-    bytes +
-    " B" +
-    (outline.length ? " · " + outline.length + I18n.t(" 个标题") : "");
-  applyMdViewerChrome();
-}
-
-/* ===== Markdown 阅读器 · 所见即所得直接编辑（无需切到源码） =====
- * 编辑态默认把**渲染出来的正文**本身变成 contenteditable 编辑区，配一条 Markdown 工具栏；
- * 「源码」只是可切的一档（textarea 旧通道保留）。正文 ↔ Markdown 复用审阅对话框同源的
- * mdToRichHtml / richToMarkdown，落盘回磁盘的仍是 Markdown。
- *
- * 实时保存（本轮需求：Markdown 编辑采用实时保存，不再要求主动保存）：编辑态一改就防抖落盘
- * （mdViewerScheduleSave → mdViewerCommit：磁盘文件写 fileWriteText、虚拟文档调 onSave），
- * 顶部「保存」按钮已移除；Ctrl+S = flushMdViewerSave 立即落盘；退出编辑 / 关窗 / 重载前先 flush。
- * 落盘后**不重渲染**（重渲染 contenteditable 会把光标 / 选中打回去），保存状态只回显在底栏。
- *
- * 插入类动作（代码块 / 链接 / 行内码）在这里自己拼 DOM 插到光标处：
- * 审阅对话框那套 insertRichNode / rvInsertImgRich 认死了 `.review-editor .rv-rich`，
- * 两窗同开时会把内容插错编辑区，故不复用它的插入实现，只复用纯转换函数与 .rv-tool 样式。 */
-
-function mdViewerRichHtml(raw) {
-  if (typeof mdToRichHtml === "function") {
-    try {
-      return mdViewerAbsImgSrc(mdToRichHtml(raw));
-    } catch (_) {}
-  }
-  return renderMarkdown(raw);
-}
-
-/* 相对插图：富文本里必须绝对路径（file:///）才显示得出来；原始相对引用记在 data-rv-src 上，
-   richToMarkdown 序列化时优先读它 —— 正文里的相对路径一个字符都不会被改写成绝对路径。 */
-function mdViewerAbsImgSrc(html) {
-  const dir = mdViewerFileDir();
-  if (!dir) return html;
-  try {
-    const tpl = document.createElement("template");
-    tpl.innerHTML = String(html || "");
-    for (const img of tpl.content.querySelectorAll("img")) {
-      const src = String(img.getAttribute("src") || "").trim();
-      if (!src || /^(https?:|data:|file:|blob:)/i.test(src)) continue;
-      let rel = src;
-      try {
-        rel = decodeURIComponent(src);
-      } catch (_) {}
-      /* 相对引用按 md 文件所在目录拼；本来就是绝对路径的直接转 file:/// 显示。
-         data-rv-src 记的是原始引用（相对路径 / 绝对路径原样），序列化时优先取它。 */
-      const abs = isAbsPath(rel)
-        ? rel
-        : typeof joinPath === "function"
-          ? joinPath(dir, rel)
-          : "";
-      const url = abs && typeof rvFileUrl === "function" ? rvFileUrl(abs) : abs;
-      if (!url) continue;
-      img.setAttribute("data-rv-src", src);
-      img.setAttribute("src", url);    }
-    return tpl.innerHTML;
-  } catch (_) {
-    return html;
-  }
-}
-
-/* 当前 Markdown 文件所在目录（虚拟文档没有磁盘文件 → 空串，插图不重写） */
-function mdViewerFileDir() {
-  const p = String(_mdViewerState.path || "");
-  if (!p) return "";
-  const s = p.replace(/[\\/]+$/, "");
-  const i = Math.max(s.lastIndexOf("/"), s.lastIndexOf("\\"));
-  return i > 0 ? s.slice(0, i) : "";
-}
-
-function buildMdViewerRichEditor(raw) {
-  const wrap = document.createElement("div");
-  wrap.className = "md-viewer-edit";
-  const tb = document.createElement("div");
-  tb.className = "md-viewer-toolbar";
-  tb.id = "mdViewerToolbar";
-  buildMdViewerToolbar(tb);
-  const ed = document.createElement("div");
-  ed.className = "md md-viewer-doc md-viewer-rich";
-  ed.id = "mdViewerRich";
-  ed.contentEditable = "true";
-  ed.spellcheck = false;
-  ed.setAttribute("role", "textbox");
-  ed.setAttribute("aria-multiline", "true");
-  ed.innerHTML = mdViewerRichHtml(raw);
-  ed.addEventListener("input", () => {
-    _mdViewerState.dirty = true;
-    refreshMdViewerEditMeta();
-    /* 实时保存：停笔即落盘一次（编辑中不重渲染，状态只在底栏回显） */
-    mdViewerScheduleSave();
-  });
-  /* Markdown 编辑手感（renderer/app-mdedit.js 的共享实现）：Tab 只插 4 个空格
-     （选中多行就每行行首各插一次），Shift+Tab 不接管；粘贴优先吃剪贴板 HTML。 */
-  if (typeof MTMdEdit !== "undefined" && MTMdEdit && typeof MTMdEdit.bindRich === "function") {
-    try {
-      MTMdEdit.bindRich(ed);
-    } catch (_) {}
-  }
-  /* 粘贴一律按纯文本落进来：外部 HTML 会被序列化器当未知标签丢掉 / 丢格式，
-     要让用户贴 HTML 等于悄悄改他的正文。
-     （上面 bindRich 已经处理过「多行 Markdown / 剪贴板 HTML」的情形，这里只是兜底。） */
-  ed.addEventListener("paste", (ev) => {
-    if (ev.__mtMdPaste) return;
-    const dt = ev.clipboardData;
-    const t = dt ? dt.getData("text/plain") : "";
-    if (!t) return;
-    ev.preventDefault();
-    mdViewerInsertText(t);
-  });
-  wrap.appendChild(tb);
-  wrap.appendChild(ed);
-  return wrap;
-}
-
-/* 工具栏：方形图标按钮，动作全部作用于 #mdViewerRich（样式复用 review.css 的 .rv-tool，
-   与「✎ AI 审阅」对话框同一套图标语言）。 */
-function buildMdViewerToolbar(tb) {
-  if (!tb) return;
-  const mk = (action, label, title, html) => {
-    const b = document.createElement("button");
-    b.type = "button";
-    b.className = "rv-tool";
-    b.title = title || label;
-    if (html) b.innerHTML = html;
-    else b.textContent = label;
-    /* 按下不夺焦：编辑区里的光标 / 选区原样留着，execCommand 才能落对地方 */
-    b.addEventListener("mousedown", (ev) => ev.preventDefault());
-    b.onclick = (ev) => {
-      ev.preventDefault();
-      ev.stopPropagation();
-      mdViewerRichAct(action);
-    };
-    tb.appendChild(b);
-  };
-  const sep = () => {
-    const s = document.createElement("i");
-    s.className = "rv-tool-sep";
-    tb.appendChild(s);
-  };
-  mk("h1", "H1", I18n.t("一级标题"));
-  mk("h2", "H2", I18n.t("二级标题"));
-  mk("h3", "H3", I18n.t("三级标题"));
-  mk("p", "¶", I18n.t("正文段落"));
-  sep();
-  mk("bold", "B", I18n.t("加粗"), "<b>B</b>");
-  mk("italic", "I", I18n.t("斜体"), "<i>I</i>");
-  mk("strike", "S", I18n.t("删除线"), "<s>S</s>");
-  mk("quote", "❝", I18n.t("引用"));
-  sep();
-  mk("ul", "•≡", I18n.t("无序列表"));
-  mk("ol", "1.", I18n.t("有序列表"));
-  sep();
-  mk("link", "🔗", I18n.t("链接"));
-  mk("inlineCode", "⟨⟩", I18n.t("行内代码"));
-  mk("code", "{;}", I18n.t("代码块"));
-  sep();
-  mk("undo", "↶", I18n.t("撤销"));
-  mk("redo", "↷", I18n.t("重做"));
-}
-
-function mdViewerRichAct(action) {
-  const host = document.getElementById("mdViewerDlg");
-  const ed = host && host.querySelector("#mdViewerRich");
-  if (!ed) return;
-  try {
-    ed.focus();
-  } catch (_) {}
-  const exec = (cmd, val) => {
-    try {
-      document.execCommand(cmd, false, val);
-    } catch (_) {}
-    mdViewerMarkDirty();
-  };
-  switch (action) {
-    case "h1":
-    case "h2":
-    case "h3":
-      return exec("formatBlock", action);
-    case "p":
-      return exec("formatBlock", "p");
-    case "bold":
-      return exec("bold");
-    case "italic":
-      return exec("italic");
-    case "strike":
-      return exec("strikeThrough");
-    case "quote":
-      return exec("formatBlock", "blockquote");
-    case "ul":
-      return exec("insertUnorderedList");
-    case "ol":
-      return exec("insertOrderedList");
-    case "undo":
-      return exec("undo");
-    case "redo":
-      return exec("redo");
-    case "inlineCode":
-      return mdViewerWrapInline("code");
-    case "code":
-      return mdViewerInsertHtml(
-        "<pre><code>" + escapeHtml(I18n.t("代码")) + "</code></pre>",
-      );
-    case "link":
-      return mdViewerInsertLink();
-  }
-}
-
-/* 工具栏 / 粘贴之后的底栏计数（按当前草稿的 Markdown 行数算，与保存内容一致） */function refreshMdViewerEditMeta() {
-  const host = document.getElementById("mdViewerDlg");
-  const meta = host && host.querySelector("#mdViewerMeta");
-  if (!meta) return;
-  const n = mdViewerDraftText().replace(/\r\n?/g, "\n").split("\n").length;
-  const bits = [n + I18n.t(" 行")];
-  /* 实时保存的状态回显（保存按钮已移除，这里就是唯一的「存没存」落点） */
-  const st = mdViewerSaveStatusText();
-  if (st) bits.push(st);
-  meta.textContent = bits.join(" · ");
-}
-/* 工具栏 / 粘贴 / 源码输入统一走这里：标脏 + 排一次实时保存 */
-function mdViewerMarkDirty() {
-  _mdViewerState.dirty = true;
-  refreshMdViewerEditMeta();
-  mdViewerScheduleSave();
-}
-/* 在富文本光标处插入一段 HTML（选区不在编辑区内就追加到末尾），光标落到插入内容之后 */
-function mdViewerInsertHtml(html) {
-  const host = document.getElementById("mdViewerDlg");
-  const ed = host && host.querySelector("#mdViewerRich");
-  if (!ed) return;
-  const frag = document.createRange().createContextualFragment(html);
-  const last = frag.lastChild;
-  const sel = window.getSelection();
-  if (sel && sel.rangeCount && sel.anchorNode && ed.contains(sel.anchorNode)) {
-    const r = sel.getRangeAt(0);
-    r.deleteContents();
-    r.insertNode(frag);
-  } else {
-    ed.appendChild(frag);
-  }
-  mdViewerCaretAfter(last || ed.lastChild);
-  mdViewerMarkDirty();
-}
-
-function mdViewerInsertText(text) {
-  const host = document.getElementById("mdViewerDlg");
-  const ed = host && host.querySelector("#mdViewerRich");
-  if (!ed || !text) return;
-  try {
-    document.execCommand("insertText", false, text);
-  } catch (_) {}
-  mdViewerMarkDirty();
-}
-
-function mdViewerWrapInline(tag) {
-  const host = document.getElementById("mdViewerDlg");
-  const ed = host && host.querySelector("#mdViewerRich");
-  if (!ed) return;
-  const sel = window.getSelection();
-  if (!sel || sel.isCollapsed || !sel.rangeCount) {
-    return mdViewerInsertHtml(
-      "<" + tag + ">" + escapeHtml(I18n.t("code")) + "</" + tag + ">",
-    );
-  }
-  const r = sel.getRangeAt(0);
-  const wrap = document.createElement(tag);
-  try {
-    r.surroundContents(wrap);
-  } catch (_) {
-    const txt = sel.toString();
-    r.deleteContents();
-    wrap.textContent = txt;
-    r.insertNode(wrap);
-  }
-  mdViewerCaretAfter(wrap);
-  mdViewerMarkDirty();
-}
-
-function mdViewerInsertLink() {
-  const host = document.getElementById("mdViewerDlg");
-  const ed = host && host.querySelector("#mdViewerRich");
-  if (!ed || typeof promptDialog !== "function") return;
-  /* 先捕获正文选区：输入框夺焦后 window.getSelection() 就指向输入框了 */
-  const sel = window.getSelection();
-  const hasSel = !!(sel && !sel.isCollapsed && sel.rangeCount);
-  const anchorText = hasSel ? sel.toString() : "";
-  const range = hasSel ? sel.getRangeAt(0).cloneRange() : null;
-  promptDialog(I18n.t("链接地址（https://…）"), "https://", {
-    title: I18n.t("插入链接"),
-    inputType: "url",
-  }).then((url) => {
-    if (url == null) return;
-    if (range) {
-      const a = document.createElement("a");
-      a.href = url;
-      a.textContent = anchorText;
-      try {
-        range.deleteContents();
-        range.insertNode(a);
-      } catch (_) {}
-      mdViewerCaretAfter(a);
-      mdViewerMarkDirty();
-      return;
-    }
-    mdViewerInsertHtml(
-      '<a href="' + escapeHtml(url) + '">' + escapeHtml(url) + "</a>",
-    );
-  });
-}
-
-function mdViewerCaretAfter(el) {
-  if (!el) return;
-  try {
-    const r = document.createRange();
-    r.setStartAfter(el);
-    r.collapse(true);
-    const sel = window.getSelection();
-    sel.removeAllRanges();
-    sel.addRange(r);
-  } catch (_) {}
-}
-
-/* 把当前编辑内容写回文件 / 交回调用方（Markdown 编辑器 · 实时保存的唯一落盘口）。
-   编辑态一改就防抖落盘（mdViewerScheduleSave → mdViewerCommit）；Ctrl+S 走 flushMdViewerSave
-   立即落盘；退出编辑 / 关窗 / 重载文件前都会先 flush。落盘后留在编辑态（不关窗、不重渲染）。 */
-
-/* opts.content 存在 = 虚拟文档（技能正文等表单草稿）：不读不写磁盘，
-   改动实时交回 opts.onSave（退出编辑 / 关窗不再补一次）；opts.edit 直接进编辑态，opts.readOnly 只读。 */
-async function openMdViewer(filePath, opts) {
-  opts = opts || {};
-  const virtual = typeof opts.content === "string";
-  const resolved = virtual ? "" : resolveOpenableFilePath(filePath);
-  if (!virtual && !resolved) {
-    toast(I18n.t("无法打开路径"), "warn");
-    return;
-  }
-  if (!virtual && (!window.api || !window.api.fileReadText)) {
-    toast(I18n.t("无法打开路径"), "warn");
-    return;
-  }
-  const host = ensureMdViewer();
-  const box = host.querySelector("#mdViewerBox");
-  if (_mdViewerState.w > 0 && _mdViewerState.h > 0) {
-    box.style.width = _mdViewerState.w + "px";
-    box.style.height = _mdViewerState.h + "px";
-  }
-  /* 换文件 / 换虚拟文档前先把上一份的待落盘声明作废（否则防抖计时器会把旧正文写进新目标）：
-     写盘由各调用方在切目标前 flush，这里只保证状态与计时器干净。 */
-  if (_mdViewerState.autosaveTimer) {
-    try {
-      clearTimeout(_mdViewerState.autosaveTimer);
-    } catch (_) {}
-    _mdViewerState.autosaveTimer = 0;
-  }
-  _mdViewerState.saveState = "idle";
-  _mdViewerState.saveErr = "";
-  _mdViewerState.path = resolved;
-  _mdViewerState.virtual = virtual;
-  _mdViewerState.readOnly = !!opts.readOnly;
-  _mdViewerState.onSave = typeof opts.onSave === "function" ? opts.onSave : null;
-  _mdViewerState.editing = virtual ? !!opts.edit && !opts.readOnly : false;
-  /* 每次打开都回到「所见即所得」档：源码是可切的一档，不是默认入口 */
-  _mdViewerState.src = false;
-  _mdViewerState.raw = "";
-  host.querySelector("#mdViewerTitle").textContent =
-    opts.title || fileName(resolved) || "Markdown";
-  const sub = virtual ? String(opts.subtitle || "") : resolved;
-  host.querySelector("#mdViewerPath").textContent = sub;
-  host.querySelector("#mdViewerPath").title = sub;
-
-  const body = host.querySelector("#mdViewerBody");
-  body.innerHTML =
-    '<div class="yaml-viewer-empty">' + I18n.t("加载中…") + "</div>";
-  host.classList.add("on");
-  applyMdViewerChrome();
-
-  if (virtual) {
-    renderMdViewerContent(opts.content);
-    return;
-  }
-
-  try {
-    const rr = await window.api.fileReadText(resolved);
-    if (!rr || !rr.exists) {
-      body.innerHTML =
-        '<div class="yaml-viewer-empty">' +
-        I18n.t("文件不存在或无法预览") +
-        "</div>";
-      host.querySelector("#mdViewerMeta").textContent = "";
-      return;
-    }
-    renderMdViewerContent(rr.content || "");
-  } catch (e) {
-    body.innerHTML =
-      '<div class="yaml-viewer-empty">' +
-      escapeHtml(I18n.t("无法打开路径：") + ((e && e.message) || e)) +
-      "</div>";
-  }
-}
-
-function bindMdViewerIpc() {
-  if (document.documentElement._mtMdViewerBound) return;
-  document.documentElement._mtMdViewerBound = true;
-  if (window.api && typeof window.api.onMdViewerOpen === "function") {
-    window.api.onMdViewerOpen((data) => {
-      const p = data && data.path;
-      if (p) openMdViewer(p);
-    });
-  }
-}
-
-/* 按扩展名选择应用内文本阅读器（Markdown / YAML；其它文本退回 YAML 行视图） */
-async function openTextViewer(filePath) {
-  const resolved = resolveOpenableFilePath(filePath);
-  if (!resolved) {
-    toast(I18n.t("无法打开路径"), "warn");
-    return;
-  }
-  if (isMdFilePath(resolved)) return openMdViewer(resolved);
-  return openYamlViewer(resolved);
-}
-
-/* 会话正文里那条相对路径（renderer/app-fileview.js 这种）该落到哪个目录：
-   按优先级取三个真源 —— 左栏「文件」页当前根（SF.root）→ 画布工作目录 → 画布上开发节点的项目根。
-   绝不自己拼一个默认目录出来。
-   注意：这三个只是**兜底**基准；真正的第一顺位是这条会话自己的生效工作目录
-   （见 chatRelPathSessionBases），否则切了画布 / 会话写在别的项目里就必然点不开。 */
-function chatRelPathBases() {
-  const out = [];
-  const push = (p) => {
-    const s = String(p == null ? "" : p).trim().replace(/[\\/]+$/, "");
-    if (s && out.indexOf(s) < 0) out.push(s);
-  };
-  try {
-    if (typeof SF !== "undefined" && SF && SF.root) push(SF.root);
-  } catch (_) {}
-  try {
-    if (typeof wfWorkspace === "function") push(wfWorkspace());
-  } catch (_) {}
-  try {
-    if (typeof sfDevRoots === "function") for (const p of sfDevRoots()) push(p);
-  } catch (_) {}
-  return out;
-}
-
-/* 会话自己的基准目录（第一顺位）：与工具记录徽标 / 计划面板同一个真源
-   （app-fileview.js 的 fileviewSessionWorkspace），再补上**这条会话所属画布**的
-   项目根与工作目录 —— 不再只认「此刻前台那张画布」。
-   绑定会话（助手栏）优先，其次是会话页正看着的那条；两条都收，去重。 */
-function chatRelPathSessionBases() {
-  const out = [];
-  const push = (p) => {
-    const s = String(p == null ? "" : p).trim().replace(/[\\/]+$/, "");
-    if (s && out.indexOf(s) < 0) out.push(s);
-  };
-  const sts = [];
-  const addSt = (st) => {
-    if (!st || !st.id) return;
-    if (sts.some((x) => x && x.id === st.id)) return;
-    sts.push(st);
-  };
-  try {
-    if (typeof assistBoundSession === "function") addSt(assistBoundSession());
-  } catch (_) {}
-  try {
-    /* 会话页正看着的那条（走 id 查表，不调 agentSessionState —— 那会在没有会话时
-       现造一个占位空壳，这里只要真实存在的那条） */
-    if (typeof activeAgentId === "function" && typeof agentSessionById === "function")
-      addSt(agentSessionById(activeAgentId()));
-  } catch (_) {}
-  for (const st of sts) {
-    /* ① 会话生效工作目录 */
-    try {
-      if (typeof fileviewSessionWorkspace === "function")
-        push(fileviewSessionWorkspace(st));
-    } catch (_) {}
-    /* ② 会话所属画布的项目根（多根先取主根，再逐个收：多根 = 用户有多个开发块） */
-    try {
-      if (typeof canvasProjectRootOfSession === "function") {
-        const root = canvasProjectRootOfSession(st);
-        if (root) {
-          push(root.path);
-          for (const r of root.roots || []) push(r);
-        }
-      }
-    } catch (_) {}
-    /* ③ 会话所属画布自己的工作目录（顶栏「工作目录」） */
-    try {
-      if (typeof sessionCanvasWf === "function" && typeof canvasWorkspaceDirOf === "function")
-        push(canvasWorkspaceDirOf(sessionCanvasWf(st)));
-    } catch (_) {}
-  }
-  return out;
-}
-
-/* 全部候选基准：会话自己那份在最前，其后才是左栏 / 前台画布的兜底三个 */
-function chatRelPathBasesAll() {
-  const out = [];
-  const push = (p) => {
-    const s = String(p == null ? "" : p).trim().replace(/[\\/]+$/, "");
-    if (s && out.indexOf(s) < 0) out.push(s);
-  };
-  try {
-    for (const p of chatRelPathSessionBases()) push(p);
-  } catch (_) {}
-  try {
-    for (const p of chatRelPathBases()) push(p);
-  } catch (_) {}
-  return out;
-}
-
-/* 会话里写的相对路径可能带 ./ 前缀（./renderer/app.js）；../ 保留，交给
-   resolveToolPath → fvNormalizePath 里的词法归一真正消掉。 */
-function chatRelPathClean(rel) {
-  return String(rel == null ? "" : rel)
-    .trim()
-    .replace(/\\/g, "/")
-    .replace(/^\.\//, "")
-    .replace(/\/+$/, "");
-}
-
-/* 兜底搜索（只在上面全落空时才走）：在候选根里按「路径后缀」找这个文件。
-   · 最多下钻 4 层、最多 400 个目录 / 6000 个条目，跳过 node_modules / .git / dist / dist_check 与隐藏目录；
-   · 只在**第一个命中的基根**里找：命中唯一就返回它，命中多份就返回 ""（多处同名不猜，由调用方提示）；
-   · 纯只读（fileReadDir），不写盘、不改任何东西。 */
-const CHAT_REL_SEARCH = {
-  maxDepth: 4,
-  maxDirs: 400,
-  maxEntries: 6000,
-  skip: { node_modules: 1, ".git": 1, dist: 1, dist_check: 1 },
-};
-async function chatSearchRelInRoot(root, want) {
-  const api = window.api || {};
-  if (!api.fileReadDir) return [];
-  const hits = [];
-  const queue = [{ dir: root, depth: 0, rel: "" }];
-  let dirs = 0;
-  let entries = 0;
-  while (queue.length) {
-    if (dirs++ >= CHAT_REL_SEARCH.maxDirs) break;
-    const cur = queue.shift();
-    let r = null;
-    try {
-      r = await api.fileReadDir(cur.dir);
-    } catch (_) {
-      continue;
-    }
-    for (const e of (r && r.entries) || []) {
-      if (!e || !e.name) continue;
-      if (++entries > CHAT_REL_SEARCH.maxEntries) return hits;
-      const rel = cur.rel ? cur.rel + "/" + e.name : e.name;
-      if (!e.isDir) {
-        /* 按「路径后缀」比：Agent 少写了中间那几层（src/deep/target.js 实际在
-           ws/src/deep/target.js）也要认；后缀完全相同的只允许一份，两份就放弃 */
-        const low = rel.toLowerCase();
-        if (low === want || low.endsWith("/" + want)) {
-          hits.push(
-            (typeof joinPath === "function" ? joinPath(cur.dir, e.name) : cur.dir + "\\" + e.name),
-          );
-          if (hits.length > 1) return hits;
-        }
-        continue;
-      }
-      if (e.name.startsWith(".") || CHAT_REL_SEARCH.skip[e.name.toLowerCase()]) continue;
-      if (cur.depth + 1 > CHAT_REL_SEARCH.maxDepth) continue;
-      queue.push({
-        dir:
-          typeof joinPath === "function" ? joinPath(cur.dir, e.name) : cur.dir + "\\" + e.name,
-        depth: cur.depth + 1,
-        rel,
-      });
-    }
-  }
-  return hits;
-}
-async function chatFindRelPathBySuffix(rel) {
-  const want = chatRelPathClean(rel).toLowerCase();
-  if (!want || want.indexOf("/") < 0) return ""; /* 单段文件名不兜底搜索（太容易撞名） */
-  for (const base of chatRelPathBasesAll()) {
-    const hits = await chatSearchRelInRoot(base, want);
-    if (hits.length === 1) return hits[0];
-    if (hits.length > 1) return "";
-  }
-  return "";
-}
-
-/* 相对路径 → 绝对路径：先按基准顺序找一个「真有这个文件」的；全落空再按路径后缀
-   在候选根里搜唯一匹配。都找不到就返回 ""（调用方给一句提示），不猜、不乱开一个不存在的路径。 */
-async function resolveChatRelPath(rel) {
-  const api = window.api || {};
-  if (!api.fileStat) return "";
-  const want = chatRelPathClean(rel) || String(rel || "").trim();
-  if (!want) return "";
-  for (const base of chatRelPathBasesAll()) {
-    const abs = typeof resolveToolPath === "function" ? resolveToolPath(want, base) : "";
-    if (!abs) continue;
-    try {
-      const st = await api.fileStat(abs);
-      if (st && st.ok) return abs;
-    } catch (_) {}
-  }
-  try {
-    return await chatFindRelPathBySuffix(want);
-  } catch (_) {
-    return "";
-  }
-}
-
-async function openContentRef(href, kind, line) {
-  const raw = htmlUnescape(String(href || "").trim());
-  if (!raw) return;
-  const lineNo = Math.max(0, Math.round(Number(line) || 0));
-  /* 会话正文里的相对文件路径：定位到真文件后走右侧「文件查看」面板（与工具条上的文件名同一个出口） */
-  if (kind === "relpath") {
-    const abs = await resolveChatRelPath(raw);
-    if (!abs) {
-      toast(I18n.t("找不到这个文件（不在当前工作目录里）"), "warn");
-      return;
-    }
-    /* 面板没装载时也不落到下面那支去 —— 相对路径交给外部程序是打不开的，宁可什么都不做 */
-    if (typeof openFilePeek !== "function") {
-      toast(I18n.t("无法定位该文件的完整路径，只给你看文件名"), "warn");
-      return;
-    }
-    /* 正文里写成 `renderer/app.js:123` 时滚到那一行（行号越界由面板自己收在文末） */
-    if (lineNo > 0) openFilePeek(abs, { mode: "read", line: lineNo });
-    else openFilePeek(abs, { mode: "read" });
-    return;
-  }
-  if (kind === "url" || /^https?:\/\//i.test(raw)) {
-    if (!/^https?:\/\//i.test(raw)) {
-      toast(I18n.t("已阻止不安全链接"), "warn");
-      return;
-    }
-    try {
-      if (window.api && window.api.openInAppDialog) {
-        const r = await window.api.openInAppDialog({ kind: "url", target: raw });
-        if (r && r.ok === false)
-          toast(I18n.t("无法打开链接：") + (r.error || ""), "warn");
-      } else if (window.api && window.api.openExternal) {
-        await window.api.openExternal(raw);
-      }
-    } catch (e) {
-      toast(I18n.t("无法打开链接：") + ((e && e.message) || e), "warn");
-    }
-    return;
-  }
-  if (kind === "mailto" || /^mailto:/i.test(raw)) {
-    try {
-      if (window.api && window.api.openExternal) await window.api.openExternal(raw);
-    } catch (e) {
-      toast(I18n.t("无法打开链接：") + ((e && e.message) || e), "warn");
-    }
-    return;
-  }
-  let path = raw;
-  if (kind === "file" || /^file:/i.test(raw)) path = fileUrlToPath(raw);
-  path = String(path || "").trim();
-  if (!path) return;
-  if (isMdFilePath(path)) {
-    await openMdViewer(path);
-    return;
-  }
-  if (isYamlFilePath(path)) {
-    await openYamlViewer(path);
-    return;
-  }
-  try {
-    if (window.api && window.api.openInAppDialog) {
-      const r = await window.api.openInAppDialog({ kind: "path", target: path });
-      if (r && r.ok === false)
-        toast(I18n.t("无法打开路径：") + (r.error || ""), "warn");
-      return;
-    }
-    if (!window.api || !window.api.shellOpenPath) {
-      toast(I18n.t("无法打开路径"), "warn");
-      return;
-    }
-    const r = await window.api.shellOpenPath(path);
-    if (r && r.ok === false)
-      toast(I18n.t("无法打开路径：") + (r.error || ""), "warn");
-  } catch (e) {
-    toast(I18n.t("无法打开路径：") + ((e && e.message) || e), "warn");
-  }
-}
-
-function bindOpenableContentClicks() {
-  if (document.documentElement._mtLinkBound) return;
-  document.documentElement._mtLinkBound = true;
-  document.addEventListener(
-    "click",
-    (ev) => {
-      const a = ev.target && ev.target.closest && ev.target.closest("a");
-      if (!a) return;
-      const inContent =
-        a.classList.contains("mt-link") ||
-        a.closest(".md") ||
-        a.closest(".dsh-msg-body") ||
-        a.closest(".dsh-tool-body") ||
-        a.closest(".dsh-think") ||
-        a.closest(".chat-bubble") ||
-        a.closest(".app-docs-ask-msg");
-      if (!inContent) return;
-      const href = String(a.getAttribute("href") || "");
-      if (!href || href.charAt(0) === "#") return;
-      const kind = a.getAttribute("data-mt-open") || "";
-      if (
-        !kind &&
-        !/^https?:\/\//i.test(href) &&
-        !/^file:/i.test(href) &&
-        !/^mailto:/i.test(href)
-      )
-        return;
-      ev.preventDefault();
-      ev.stopPropagation();
-      if (/^mailto:/i.test(href)) {
-        if (window.api && window.api.openExternal) window.api.openExternal(href);
-        return;
-      }
-      /* `renderer/app.js:123` 这类行号引用：行号在链接属性上，href 仍是干净路径 */
-      const line = Number(a.getAttribute("data-mt-line") || 0) || 0;
-      openContentRef(href, kind, line);
-    },
-    true,
-  );
-}
-
-/* Markdown → HTML（全站预览唯一入口：文件预览 / 节点输出 / 会话正文 / 手册 / 搜索…）。
- * 内核已经抽到 renderer/md-render.js（`window.MTRender.toHtml`）：快捷会话小窗是**另一只
- * BrowserWindow**，调用不到本文件的函数，两处必须共用同一份内核 —— 否则小窗里的回复会退化成
- * 未渲染的原文（就是用户报的那个 bug）。本函数只剩下「接线」：主窗口自己的转义与链接化。
- * 公式仍走 renderer/math-render.js（`$…$` / `$$…$$` / `\(…\)` / `\[…\]` 四种定界符），
- * 安全纪律仍是「先转义再解析 + 只放行 http(s)/mailto/锚点」，细节见 md-render.js 文件头。 */
+/* 已拆分至 renderer/canvas/markdown-editor.js */
+/* Markdown → HTML（全站预览唯一入口：文件预览 / 节点输出 / 会话正文 / 手册 / 搜索…）。 */
 function renderMarkdown(text) {
   const R = window.MTRender;
   if (R && typeof R.toHtml === "function")
@@ -31000,24 +26003,8 @@ function parseHexColor(h) {
   return { r: (n >> 16) & 255, g: (n >> 8) & 255, b: n & 255 };
 }
 
-/* 图像生成 · 透明背景（双通道差分抠图 Two-Pass Difference Matting）
-   第 1 次生成纯黑背景 —— 它是唯一基准；第 2 次把那张原图当唯一参考图下发，只把背景换成纯白，
-   两图逐像素差分出真实 Alpha。顺序与「第 2 通道必须锚定第 1 通道」是硬约束：两张各自独立生成的图
-   必然整体错位，差分结果就是一层半透明虚影。
-   成像模型（wBg / bBg = 两张图**实测**的背景电平，见 matteBgLevels；不再是硬编码的 255 / 0）：
-     A = F·α + wBg·(1-α)（白底 · 第 2 通道）   B = F·α + bBg·(1-α)（黑底 · 第 1 通道基准）
-     ⇒ α = (bgRange - A + B) / bgRange，bgRange = wBg - bBg
-     ⇒ F = (B - bBg·(1-α)) / α（第 1 通道权威）；与 (A - wBg·(1-α)) / α 吻合时取两者均值压噪
-   背景电平为什么必须实测：模型并不听话，交回来的是 250 / 8 这类「伪黑白」。
-   硬编码 255 / 0 会让一片干净的背景被算出 α ≈ bBg/255 的常数透明度 —— 画面上就是
-   罩住整幅图的薄雾，也就是用户看到的「较大虚影」。                              */
-/* 双通道差分抠图的算法参数：
-   bgRmTol  = 噪点地板（0-128，越大越敢把半透明像素判成完全透明，用于压掉生图噪声/边缘灰雾）
-              背景电平实测归一化之后，干净背景的 α 已经是 0，地板只需盖住真实噪声：
-              默认由 24 降到 10（地板 ≈ 0.039），再大的地板会吃掉烟 / 玻璃 / 发丝这类真半透明
-   bgRmSoft = 边缘羽化（0-128，只糊 Alpha 通道，不动颜色，让抠图边缘更自然）
-   bgRmAlign= 自动对齐修正（默认开：按前景包围盒与边缘吻合度把两通道对齐）
-   bgRmKey  = 旧「色键抠图」遗留字段，保留读写仅为兼容旧画布，本算法不再使用 */
+/* 图像生成 · 透明背景（双通道差分抠图 Two-Pass Difference Matting） */
+/* 双通道差分抠图的算法参数： */
 function normalizeBgRm(node) {
   if (!node || node.kind !== "proc_image") return;
   if (node.bgRmOn == null) node.bgRmOn = false;
@@ -31042,12 +26029,7 @@ function stripMatteBlocks(prompt) {
 function matteBlock(text) {
   return MATTE_BLOCK_HEAD + "\n" + text + "\n" + MATTE_BLOCK_TAIL;
 }
-/* 工序（顺序不可颠倒）：
-   第 1 通道 = 纯黑背景，自由生成，是整套抠图的唯一基准（也是最终前景色的权威）；
-   第 2 通道 = 纯白背景，以第 1 通道原图为**唯一**参考图，只换背景色；
-   两图逐像素差分出 Alpha。
-   以前反过来（白底当基准、黑底补发）时，第 2 通道经常拿不到第 1 张而退化成「重新文生图」，
-   两张各自独立的图必然整体错位，差分在两图不一致处给出中间 Alpha —— 画面上就是满屏虚影。 */
+/* 工序（顺序不可颠倒）： */
 /* 第 1 通道：纯黑背景（基准） */
 function bgRmPromptSuffix(node) {
   if (!bgRmActive(node)) return "";
@@ -31082,19 +26064,7 @@ function bgRmSecondPrompt(node, prompt) {
   return stripMatteBlocks(prompt) + bgRmSecondSuffix(node);
 }
 
-/* ══════════════════════════════════════════════════════════════════════
-   图像生成 · 接口参数（quality / background）与「蒙版局部重绘」
-   gpt-image-2 的两个直传参数：quality（low…max / auto）与 background（transparent /
-   opaque / auto）。在节点设置窗口里选，未选 = 不传，交给服务商默认 auto。
-     · background=transparent：接口直接给真透明通道 PNG（编辑接口是「重绘去背」，
-       不是精确抠像）。所以 ① 提示词末尾自动注入「背景必须真透明」的要求；
-       ② 差分透明算法（双通道抠图）被禁用并关掉 —— 已经透明了，没必要再花 2 倍 Token。
-     · mask（蒙版局部重绘）：上传 原图 + 蒙版 + 提示词。蒙版按 **Alpha 通道**生效：
-       透明区域 = 允许模型编辑，不透明区域 = 尽量保留原图（引导式编辑，不是像素级硬限制）。
-       编辑器里用透明绿涂抹要改的区域，导出时把涂抹区抠成透明、其余填满不透明，
-       因此用户不必理解 Alpha 语义。
-   参考：https://docs.apiyi.com/api-capabilities/gpt-image-2/image-edit
-        https://docs.apiyi.com/api-capabilities/gpt-image-2/mask-editing          */
+/* 图像生成 · 接口参数（quality / background）与「蒙版局部重绘」 */
 const IMG_QUALITY_VALUES = ["", "auto", "low", "medium", "high", "xhigh", "max"];
 const IMG_BACKGROUND_VALUES = ["", "auto", "opaque", "transparent"];
 /* 透明背景直出注入段：ASCII 标记包裹，中英文界面下都能精确剥离，不污染用户正文 */
@@ -31198,10 +26168,7 @@ function withImageParamsPrompt(node, prompt) {
     maskPromptSuffix(node)
   );
 }
-/* 蒙版底图 = 本次运行实际下发的第 1 张图（image[0]，@ 引用优先，再补连线图）。
-   必须与 buildSpec 的 mergedImages[0] 同源：蒙版只对第 1 张 image 生效，编辑器按哪张图
-   画的蒙版，请求里的 image[0] 就必须是哪张（曾只取连线图 → @ 引用图像节点时二者不同源，
-   蒙版错位/失效）。编辑器背景、前置校验、imageSpec 三处统一走 runImagePaths。 */
+/* 蒙版底图 = 本次运行实际下发的第 1 张图（image[0]，@ 引用优先，再补连线图）。 */
 function maskBaseImagePath(node, idx) {
   try {
     /* FLUX 3 Image Klein：参考图在端口 1（端口 0 是提示词），默认取它的第 1 张 */
@@ -31212,10 +26179,7 @@ function maskBaseImagePath(node, idx) {
     return "";
   }
 }
-/* 蒙版局部重绘的运行前置校验：① 服务商必须是 OpenAI 兼容图像（gpt-image-2 的
-   /images/edits 才有 mask 字段）；② 必须有原图（mask 只对第 1 张 image 生效）。
-   同时处理「与画幅锁定互斥」：补边会改写第 1 张参考图，蒙版是按原图画的对不上，
-   所以蒙版开启时画幅锁定让位（预览里会写明）。 */
+/* 蒙版局部重绘的运行前置校验：① 服务商必须是 OpenAI 兼容图像（gpt-image-2 的 */
 let _maskPadWarnAt = 0;
 function ensureMaskPrereqs(node, prov, idx) {
   if (!node || node.kind !== "proc_image" || !maskActive(node)) return;
@@ -31407,10 +26371,7 @@ function downscaleRGBA(src, sw, sh, scale) {
   ctx.drawImage(src, 0, 0, w, h);
   return { id: ctx.getImageData(0, 0, w, h), w, h };
 }
-/* 对齐两通道（a = 白底 · 第 2 通道，b = 黑底 · 第 1 通道基准）：把 b 贴到 a 上，返回与 a 同尺寸的 b。
-   三步：① 等比仿射（以基准包围盒为准，中心对齐，绝不再非等比拉伸）
-        ② 半分辨率粗搜整数偏移 ③ 全分辨率围绕粗解 ±2px 精修一档
-   差分只有两通道真重合才干净：偏 1~2px，边缘一整圈都会被算成半透明 = 描了一圈重影。 */
+/* 对齐两通道（a = 白底 · 第 2 通道，b = 黑底 · 第 1 通道基准）：把 b 贴到 a 上，返回与 a 同尺寸的 b。 */
 function alignMatteSecond(aFull, bFull, node, lv) {
   const w = aFull.w,
     h = aFull.h;
@@ -31481,10 +26442,7 @@ function alignMatteSecond(aFull, bFull, node, lv) {
       }
     }
   }
-  /* ③ 精修：全分辨率上围绕粗解再走一档，把半分辨率步长（=2px）漏掉的奇数偏移找回来。
-     评分里的 dx 含义是「placed 相对 a 的位移」，所以落地必须画在**反方向**。
-     （旧代码写成 drawImage(c, +bestDx*2, +bestDy*2)：符号反了，等于把已经偏的图再朝反方向
-      推一倍，越对越歪 —— 当时只回归了评分、没回归落地方向，所以一直没被发现。） */
+  /* ③ 精修：全分辨率上围绕粗解再走一档，把半分辨率步长（=2px）漏掉的奇数偏移找回来。 */
   let fx = bestDx * 2,
     fy = bestDy * 2;
   /* 精修的取样范围框在主体附近（外扩一档最大位移）；两通道尺寸不一致时基准框在别人的
@@ -31570,11 +26528,7 @@ function featherMatteAlpha(out, w, h, radius) {
     }
   }
 }
-/* 残余重影清理：半透明像素只允许出现在「实心主体」（α ≥ 0.5）外扩 grow 像素的范围内。
-   两次生成即便严格锚定，也总有局部对不上的地方（模型自作主张改了一小块、边缘多画了几根发丝），
-   差分会在那儿给出中间 Alpha —— 落在主体外就是一粒粒碎影、一片薄雾，离主体远就直接归零。
-   距离用切比雪夫距离变换（前向 / 后向各一遍扫描，权重全 1）算，O(N)，不做连通块标记。
-   只清「中间 Alpha」：完全实心的像素哪怕真是一颗独立飘着的图钉也不动。 */
+/* 残余重影清理：半透明像素只允许出现在「实心主体」（α ≥ 0.5）外扩 grow 像素的范围内。 */
 function mattePruneStrayAlpha(out, w, h, grow) {
   const n = w * h;
   const BIG = 0x7fff;
@@ -31631,10 +26585,7 @@ function mattePruneStrayAlpha(out, w, h, grow) {
   }
   return removed;
 }
-/* 核心：两通道差分 → 透明 PNG 像素（a = 白底 · 第 2 通道，b = 对齐后的黑底 · 第 1 通道基准）
-   lv = 实测背景电平（省略则就地量一次）。流水线顺序固定：
-   α 归一化 → 噪点地板 → 前景色（分歧处认基准）→ 清残余重影 → 羽化。
-   清理必须排在羽化之前：只有这里的几何还是准的。 */
+/* 核心：两通道差分 → 透明 PNG 像素（a = 白底 · 第 2 通道，b = 对齐后的黑底 · 第 1 通道基准） */
 function differenceMattePixels(aId, bId, node, lv) {
   normalizeBgRm(node);
   const a = aId.data,
@@ -31662,10 +26613,7 @@ function differenceMattePixels(aId, bId, node, lv) {
     const kr = br - q * bBg[0],
       kg = bg - q * bBg[1],
       kb = bb - q * bBg[2];
-    /* 前景色以第 1 通道（基准）为权威：两通道对不上的地方（第 2 张局部被重画 / 还差几个像素）
-       要是照旧取均值，等于把两张不同的图各画半张 —— 那圈半明半暗的重影就是这么来的。
-       实心区（α≥0.98）也一律只认基准，白底那张再怎么说都可能把白边拽进来。
-       只有两通道确实吻合时才取均值：两路独立估计平均，噪声最低。 */
+    /* 前景色以第 1 通道（基准）为权威：两通道对不上的地方（第 2 张局部被重画 / 还差几个像素） */
     const dd = Math.max(
       Math.abs(wr - kr),
       Math.abs(wg - kg),
@@ -31753,19 +26701,11 @@ async function runBgRmSecondPass(node, spec, basePath, itemTitle, attemptT) {
   );
   if (!res || !res.ok || !res.path)
     throw new Error((res && res.error) || I18n.t("第 2 通道写入失败"));
-  /* 中转图像计费「按张」：第 2 通道是一次**真实调用**（中转服务端按 2 次计费），得跟第 1 通道
-     分开记一张 —— app-nodes.js 出图成功后那句 tokNoteImageCall 只记了第 1 通道那一张，
-     漏记这一张时台账里的图像张数与费用会比实际少一半。口径与 app-nodes.js:459 一致：
-     写盘成功才算一次调用。 */
+  /* 中转图像计费「按张」：第 2 通道是一次**真实调用**（中转服务端按 2 次计费），得跟第 1 通道 */
   tokNoteImageCall(node, spec, 1);
   return res.path;
 }
-/* 图像生成节点出图后的收尾：① 透明背景开启时内部自动补第 2 通道并抠图；
-   ② 画幅锁定开启时按补边矩形把图裁回首参考图的比例；
-   ③ 蒙版局部重绘开启时按 mask alpha 做「蒙版外像素回贴」（见 maskRestickOutput）。
-   对用户全程无感知 —— 正常输入提示词即可，任一步失败都退回上一步的图并提示原因。
-   顺序不能反：抠图必须在补边那一版画幅上做，裁回要落在最终那张图上，
-   蒙版回贴必须落在最终交付的那张图上（抠图 / 裁回之后）。 */
+/* 图像生成节点出图后的收尾：① 透明背景开启时内部自动补第 2 通道并抠图； */
 async function finishProcImageOutput(node, spec, path, itemTitle, attemptT) {
   if (!node || node.kind !== "proc_image" || !path) return path;
   normalizeBgRm(node);
@@ -31815,15 +26755,7 @@ async function finishProcImageOutput(node, spec, path, itemTitle, attemptT) {
   out = await cropRatioLockOutput(node, spec, out, itemTitle, attemptT);
   return maskRestickOutput(node, spec, out, itemTitle, attemptT);
 }
-/* ══ 蒙版外像素回贴（让蒙版硬生效）══════════════════════════════════════
-   官方口径：mask 只是「引导式编辑」，蒙版外像素仍会漂移；官方给的后处理就是
-   「生成后按 mask alpha 把蒙版外像素换回原图」。这里照此实现：
-     ① 蒙版透明区（alpha < 128）= 唯一可编辑区，先做二值化；
-     ② 对可编辑区做 2px 腐蚀 —— 把边界那一圈还给原图，消掉生成留下的蒙版边界光晕；
-     ③ 对腐蚀结果做 3×3 轻微羽化 —— 只糊这一圈，可编辑区内部仍是纯生成像素；
-     ④ 其余像素一律逐像素取底图原图 —— 「蒙版画的区域之外保持原图」不再靠模型自觉。
-   顺序：必须排在抠图 / 画幅锁定之后（此处的 path 已是最终交付版）。
-   任一步失败（读图 / 尺寸异常）都退回未经回贴的图并 toast 说明，绝不静默产错图。 */
+/* ══ 蒙版外像素回贴（让蒙版硬生效） */
 const MASK_RESTICK_THR = 128;
 const MASK_RESTICK_ERODE = 2;
 /* 取某张 RGBA ImageData 的 alpha 通道为单字节平面 */
@@ -32016,13 +26948,7 @@ async function reprocessProcImageBgRm(node) {
     toast(I18n.t("已按新参数重算 ") + done + I18n.t(" 张透明背景图像"), "ok");
   return done;
 }
-/* ══ 节点头部小按钮的 fixed 弹层：落位 / 互斥 / 跟画布走 ══════════════════
-   这些面板（抠图、画幅锁定、Agent 设定、外框色）都不再「点外部收起」（弹窗
-   persistent 是全应用原则，见 AGENTS.md「协作约定」）。代价是要自己管两件事：
-     ① 互斥 —— 同一时刻只允许一块浮层在屏上，否则点开的两块会叠在一起；
-     ② 跟随 —— 画布平移 / 缩放后面板必须跟回它的按钮，按钮没了（删节点 / 切画布 /
-        撤销换对象）就把这块没有主人的浮层收掉。
-   落位口径挂在元素上（_popSel / _popOpt），由 applyTransform → repositionNodePops 复用。 */
+/* ══ 节点头部小按钮的 fixed 弹层：落位 / 互斥 / 跟画布走 */
 function placeNodePop(el, anchorEl, opt) {
   opt = opt || {};
   const r = (anchorEl || document.body).getBoundingClientRect();
@@ -32312,16 +27238,7 @@ function bgRmButtonEl(node) {
   return btn;
 }
 
-/* ══════════════════════════════════════════════════════════════════════
-   图像生成 · 画幅锁定（与首参考图保持一致长宽比）
-   生图接口只认固定的几十档「宽x高」，参考图的实际比例多半不在其中：直接发过去
-   要么被拉伸，要么模型自作主张重构图，换完背景就对不上原图。
-   三步（对用户无感知）：
-     ① 复制首参考图，等比缩放居中贴进目标画幅，四周补边（边缘延展 / 镜像 / 纯色）；
-     ② 用补边后的副本发请求 —— 模型看到的是完整画幅，补边圈自由延展，主体不动；
-     ③ 出图后按同一矩形把补边裁掉 → 输出长宽比严格等于首参考图。
-   与「透明背景」互不干扰：注入段各用一套 ASCII 标记，双通道换色时补边段原样保留。
-   ══════════════════════════════════════════════════════════════════════ */
+/* 图像生成 · 画幅锁定（与首参考图保持一致长宽比） */
 /* 补边说明段：ASCII 标记包裹，中英文界面下都能精确剥离，不与抠图段互相污染 */
 const PAD_BLOCK_HEAD = "\n\n[[MTNODE-PAD-LOCK]]";
 const PAD_BLOCK_TAIL = "[[/MTNODE-PAD-LOCK]]";
@@ -32482,10 +27399,7 @@ function ratioPadFillColor(fill, node) {
   if (fill === "custom") return ratioPadColorOf(node);
   return "#000000";
 }
-/* 补边填充：
-   纯色档 → 整幅铺纯色后清晰画内框，四周就是干净的色带（不再叠拉伸底）；
-   edge / mirror → 先整幅拉伸铺一层兜底（保证四角不留空洞），再用延展 /
-   镜像覆盖四条边，最后清晰画出内框。 */
+/* 补边填充： */
 function paintPaddedRef(ctx, src, plan, fill, color) {
   const W = plan.genW;
   const H = plan.genH;
@@ -32809,6 +27723,7 @@ function openRatioLockPop(node, anchorEl) {
   placeNodePop(el, anchorEl || document.body, el._popOpt);
 }
 /* 节点头部的「画幅锁定」Toggle：单击开关，右键开补边参数（不额外花出图次数） */
+
 function ratioLockButtonEl(node) {
   normalizeRatioLock(node);
   const on = !!node.ratioLockOn;
@@ -32850,6 +27765,7 @@ function ratioLockButtonEl(node) {
   return btn;
 }
 
+
 /* ============ 思考内容（模型 reasoning，流式） ============ */
 
 /* 追加思考增量到 nodeId 的尝试槽；刷新节点 icon 与思考弹窗（rAF 节流） */
@@ -32876,10 +27792,7 @@ function agentThinkText(st, live) {
       S.thinking["agent:" + ((st && st.id) || "")][0]) || ""
   );
 }
-/* 思考区（reasoning 正文）的阅读位置：整表重绘时 details/pre 都是新元素，
-   所以把 scrollTop 与「是否跟随底部」按会话 id 存到 S 上，重建后还原。
-   跟随判定只看几何：用户上翻 → 脱离跟随；自己滚回底部 → 恢复跟随。
-   程序写入 scrollTop 期间（_convAutoScroll）不重新判定，避免与用户抢滚动条。 */
+/* 思考区（reasoning 正文）的阅读位置：整表重绘时 details/pre 都是新元素， */
 const THINK_STICK_SLACK = 24;
 function agentThinkKey(st) {
   return (st && st.id) || "agent";
@@ -32958,10 +27871,7 @@ function updateAgentThinkEl(st, live) {
     }
   });
 }
-/* 对话 / 会话列表：仅在已贴底（或强制）时自动滚到底，避免运行中上翻历史被拽回。
-   「贴底」以用户意图为准（_convStick）：只有用户自己滚到底部才跟随；用户一旦
-   上翻（哪怕一点）立刻脱离跟随，直到用户自己再滚回底部。程序写入 scrollTop
-   不打断该判定（_convAutoScroll 守卫），避免与用户抢滚动条。 */
+/* 对话 / 会话列表：仅在已贴底（或强制）时自动滚到底，避免运行中上翻历史被拽回。 */
 const CONV_SCROLL_SLACK = 56;
 function isScrollNearBottom(el, slack) {
   if (!el) return true;
@@ -32969,15 +27879,7 @@ function isScrollNearBottom(el, slack) {
   return el.scrollTop + el.clientHeight >= el.scrollHeight - s;
 }
 const CONV_STICK_SLACK = 24;
-/* 程序滚动：照写 scrollTop，但每一笔都带一个序号（_convAutoScrollGen）。
-   什么时候解除标记由事件循环决定，不看帧数：
-     · scroll 事件是「派发后排队」的，同步写 scrollTop 的这一次事件已经在队列里，
-       排在这个函数返回后的任务里跑 —— 队列里的任务先于 rAF 回调，所以下一帧才清标记
-       不会漏掉自己造成的事件；
-     · 真正会被漏掉的是「这一帧里又写了一笔」：旧实现无条件把标记清成 false，
-       清完再派发的自己那笔 scroll 事件就被当成用户滚动，重算出 _convStick=false ——
-       列表在贴底状态下莫名脱离跟随，随后的补滚 / 还原把画面小幅拽回去。
-       带序号后只认「最后一笔」的解除，中途的写入不提前解锁。 */
+/* 程序滚动：照写 scrollTop，但每一笔都带一个序号（_convAutoScrollGen）。 */
 function convScrollGuardOn(el) {
   return !!(el && el._convAutoScroll);
 }
@@ -33000,13 +27902,7 @@ function convStickOf(el) {
 function markConvStick(el, v) {
   if (el) el._convStick = !!v;
 }
-/* 尺寸变化补滚（会话消息区 / 助手栏 / 节点内联会话共用）：
-   底栏面板（计划 / 任务清单 / 发送队列）出现、变高或收起，左右分栏拖动、窗口缩放，
-   都会让消息区变矮 —— 此刻 scrollTop 一个字节都没动，内容底部却已经被挤到可视区之外，
-   用户体感正是「AI 最终回复未在最底部，要手动往下滚才能看完」。
-   补滚只对本来就在「跟随底部」的列表生效（_convStick 由用户自己的滚动决定），
-   用户上翻过的一律原地不动；也不与程序滚动抢：_convAutoScroll 期间不介入。
-   观察的只是元素自己的盒子，写 scrollTop 不改盒子尺寸，不会自激成环。 */
+/* 尺寸变化补滚（会话消息区 / 助手栏 / 节点内联会话共用）： */
 function bindConvResizeRepin(el) {
   if (!el || el._convRepinBound) return el;
   el._convRepinBound = true;
@@ -33097,10 +27993,7 @@ function scrollElToBottomIfStuck(el, force) {
   if (!convStickOf(el) && !isScrollNearBottom(el, CONV_STICK_SLACK)) return;
   setConvScrollTop(el, el.scrollHeight);
 }
-/* 阅读锚点：视口里最靠上的那条消息 + 它在视口内的偏移。
-   重绘 / 历史折叠会突变上方内容高度，用锚点还原才不会让画面突然跳走。
-   锚点必须认「键」：批次重绘（工具事件 → renderAgentSession 整表重建）里按序号回指
-   会指到另一条消息，还原出来的位置比原位高或低一截 —— 用户看到的就是滚动条小幅上跳。 */
+/* 阅读锚点：视口里最靠上的那条消息 + 它在视口内的偏移。 */
 function convRows(el) {
   const out = [];
   if (!el) return out;
@@ -33206,14 +28099,7 @@ function restoreConvStick(el, cap) {
   setConvScrollTop(el, 0);
 }
 
-/* ── 内层滚动块（思考过程 pre / 节点内联思考等自带 max-height 的块）───────
-   这些块以前每次流式增量都无条件 scrollTop = scrollHeight，用户根本翻不上去。
-   统一走这里的薄封装：判定与守卫全部复用上面会话列表那套（bindConvStick /
-   convStickOf / isScrollNearBottom / setConvScrollTop），语义一致：
-     · 只有「用户自己待在底部」才跟随，上翻（哪怕一点）立刻脱离；
-     · 程序写入由 _convAutoScroll 守卫，不反过来污染用户意图；
-     · 元素每次重绘都是新节点 → 跟随状态和阅读位置按 key 存到登记表，
-       重建后用 restoreStickPos 搬回去（重绘把 scrollTop 冲成 0 也是这个 bug 的一半）。 */
+/* ── 内层滚动块（思考过程 pre / 节点内联思考等自带 max-height 的块） */
 const STICK_POS_SLACK = 24;
 const _stickPos = new Map();
 /* 流式内容变高后调用：贴底才跟到底；已在底部则不重复写，避免无谓的 scroll 抖动 */
@@ -33389,12 +28275,7 @@ function scrollAgentConv(node, force) {
   }
   scrollElToBottomIfStuck(list);
 }
-/* 智能任务节点的输入框（下栏）**自动增高**：随内容长到上限，超过就在框内滚。
-   本轮口径「仅有一个 splitter」= 落在上下两框**之间**的那一根（convH，见
-   vResizeHandleEl）：会话框上沿不再有把手，输入框也没有自己的把手，
-   它的高度完全由内容决定（空间不够时会话框先让位，见 agentConvHeightApply）。
-   textarea 走三层结构（.n-field > .n-prompt-wrap > .n-text），
-   测量必须先把高度归零再读 scrollHeight，否则读到的是被 max-height 夹住后的可见高。 */
+/* 智能任务节点的输入框（下栏）**自动增高**：随内容长到上限，超过就在框内滚。 */
 const PROMPT_AUTO_MIN = 40;
 const PROMPT_AUTO_MAX = 200;
 function promptAutoGrowSize(ta) {
@@ -33423,11 +28304,7 @@ function promptAutoGrowBind(ta) {
   if (document.fonts && document.fonts.ready)
     document.fonts.ready.then(() => promptAutoGrowNow(ta)).catch(() => {});
 }
-/* 上下两框之间那根 splitter（智能任务节点的唯一一根）：它落在框体**下沿** ——
-   下拖 = 上框（会话框）变高、上拖 = 变矮；旧写法是把手在框体上沿、方向相反，那种挂法已删。
-   上限不是那个写死的 maxH：拖的每一步都按「列内此刻真实放得下多少」再夹一次
-   （见 vresizeLiveMax），所以松手时画出来的高度与存下来的 node.convH 一致，
-   也永远不会把下方的框体（输入框 / 状态行 / 输出折叠区）顶出列外或压在别的框上。 */
+/* 上下两框之间那根 splitter（智能任务节点的唯一一根）：它落在框体**下沿** —— */
 function vResizeHandleEl(node, key, minH, maxH) {
   const h = document.createElement("div");
   h.className = "vresize-handle";
@@ -33450,13 +28327,7 @@ function vResizeHandleEl(node, key, minH, maxH) {
   });
   return h;
 }
-/* 这只弹性项此刻**真实放得下**的最大高度：列高减去除它以外所有兄弟项的**下限**、
-   再减去实测的各段列间距（splitter 用负外边距吃掉一半缝，按常量算会差几像素）。
-   兄弟项一律按「它最少要占多少」记账，不按「此刻被挤成多小」：flex:none 的项
-   （输入框 / 状态行 / 拖条）压根不收缩，就按实测高算；可收缩的项（输出折叠区）
-   按它自己的 min-height 算 —— 否则拖的每一步都会把自己的预算越算越小（拖不动还倒退）。
-   于是上限在整个拖动过程里是稳定的：拖到下沿就停手，松手时存下来的 node.convH
-   与画出来的高度对得上，也永远不会把下方框体顶出列外。 */
+/* 这只弹性项此刻**真实放得下**的最大高度：列高减去除它以外所有兄弟项的**下限**、 */
 function vresizeLiveMax(item) {
   const col = item && item.parentElement;
   if (!col || !col.children) return null;
@@ -33534,11 +28405,7 @@ function refreshThinkingUI(nid) {
   }
 }
 
-/* ── 思考内容弹窗的正文渲染（本次需求）───────────────────────────────────────
-   用户口径：思考弹窗**不再用纯灰色等宽小字**，改成正常的 Markdown 阅读模式 ——
-   标题 / 列表 / 代码块 / 表格按结构排版，正文字号与行高与别处的阅读区同一档。
-   走应用唯一那份 Markdown 渲染入口（app.js 的 renderMarkdown，含公式与安全过滤）；
-   渲染器拿不到（老构建 / 切片冒烟）就回落成转义后的纯文本，绝不白框。 */
+/* ── 思考内容弹窗的正文渲染（本次需求） */
 function thinkMdHtml(raw) {
   const s = raw == null ? "" : String(raw);
   if (!s.trim()) return "";
@@ -33864,1355 +28731,8 @@ async function playWaitFileNode(node, quiet) {
   await runP;
 }
 
-/* ============ 定时触发器（系统时间 / 间隔 / cron） ============ */
-
-let _timerSchedulerId = null;
-const _timerFiring = new Set();
-
-function cronFieldMatch(field, value, min, max) {
-  const f = String(field || "").trim();
-  if (!f) return false;
-  if (f === "*") return true;
-  const vals = new Set();
-  for (const part of f.split(",")) {
-    const m = String(part)
-      .trim()
-      .match(/^(\*|\d+(?:-\d+)?)(?:\/(\d+))?$/);
-    if (!m) return false;
-    const step = m[2] ? Math.max(1, Number(m[2])) : 1;
-    let a;
-    let b;
-    if (m[1] === "*") {
-      a = min;
-      b = max;
-    } else if (m[1].indexOf("-") >= 0) {
-      const bits = m[1].split("-").map(Number);
-      a = bits[0];
-      b = bits[1];
-    } else {
-      a = b = Number(m[1]);
-    }
-    if (!isFinite(a) || !isFinite(b) || a > b) return false;
-    for (let i = a; i <= b; i += step) {
-      if (i >= min && i <= max) vals.add(i);
-    }
-  }
-  return vals.has(value);
-}
-
-function cronDowMatch(field, dow) {
-  const f = String(field || "").trim();
-  if (f === "*") return true;
-  const vals = new Set();
-  for (const part of f.split(",")) {
-    const m = String(part)
-      .trim()
-      .match(/^(\*|\d+(?:-\d+)?)(?:\/(\d+))?$/);
-    if (!m) return false;
-    const step = m[2] ? Math.max(1, Number(m[2])) : 1;
-    let a;
-    let b;
-    if (m[1] === "*") {
-      a = 0;
-      b = 7;
-    } else if (m[1].indexOf("-") >= 0) {
-      const bits = m[1].split("-").map(Number);
-      a = bits[0];
-      b = bits[1];
-    } else {
-      a = b = Number(m[1]);
-    }
-    if (!isFinite(a) || !isFinite(b)) return false;
-    for (let i = a; i <= b; i += step) {
-      const v = i === 7 ? 0 : i;
-      if (v >= 0 && v <= 6) vals.add(v);
-    }
-  }
-  return vals.has(dow);
-}
-
-function cronMatchesDate(expr, d) {
-  const parts = String(expr || "").trim().split(/\s+/);
-  if (parts.length !== 5) return false;
-  const [fMin, fHour, fDom, fMon, fDow] = parts;
-  if (!cronFieldMatch(fMin, d.getMinutes(), 0, 59)) return false;
-  if (!cronFieldMatch(fHour, d.getHours(), 0, 23)) return false;
-  if (!cronFieldMatch(fMon, d.getMonth() + 1, 1, 12)) return false;
-  const domAny = fDom === "*";
-  const dowAny = fDow === "*";
-  const domOk = cronFieldMatch(fDom, d.getDate(), 1, 31);
-  const dowOk = cronDowMatch(fDow, d.getDay());
-  if (!domAny && !dowAny) return domOk || dowOk;
-  return domOk && dowOk;
-}
-
-function nextCronFireMs(expr, afterMs) {
-  const parts = String(expr || "").trim().split(/\s+/);
-  if (parts.length !== 5) return 0;
-  let t = Math.floor(Number(afterMs) / 60000) * 60000 + 60000;
-  const end = t + 366 * 86400000;
-  while (t < end) {
-    if (cronMatchesDate(expr, new Date(t))) return t;
-    t += 60000;
-  }
-  return 0;
-}
-
-function parseTimerAtMs(s) {
-  const raw = String(s || "").trim();
-  if (!raw) return 0;
-  const norm = raw.indexOf("T") >= 0 ? raw : raw.replace(" ", "T");
-  const d = new Date(norm);
-  const ms = d.getTime();
-  return isFinite(ms) ? ms : 0;
-}
-
-function formatTimerWhen(ms) {
-  if (!ms || !isFinite(ms)) return "—";
-  const d = new Date(ms);
-  const p = (n) => (n < 10 ? "0" + n : String(n));
-  return (
-    d.getFullYear() +
-    "-" +
-    p(d.getMonth() + 1) +
-    "-" +
-    p(d.getDate()) +
-    " " +
-    p(d.getHours()) +
-    ":" +
-    p(d.getMinutes()) +
-    ":" +
-    p(d.getSeconds())
-  );
-}
-
-/* 时长：天(0–7) / 时(0–23) / 分(0–59)；合计最少 1 分钟、最多 7 天 */
-const DUR_MAX_SEC = 86400 * 7;
-const DUR_MIN_SEC = 60;
-
-function clampDurationSec(sec) {
-  const n = Math.round(Number(sec) || 0);
-  if (!isFinite(n) || n < DUR_MIN_SEC) return DUR_MIN_SEC;
-  if (n > DUR_MAX_SEC) return DUR_MAX_SEC;
-  return n;
-}
-
-function durationPartsFromSec(sec) {
-  let s = clampDurationSec(sec);
-  const days = Math.floor(s / 86400);
-  s %= 86400;
-  const hours = Math.floor(s / 3600);
-  s %= 3600;
-  const minutes = Math.floor(s / 60);
-  return { days, hours, minutes };
-}
-
-function durationSecFromParts(days, hours, minutes) {
-  const d = Math.max(0, Math.min(7, Math.round(Number(days) || 0)));
-  const h = Math.max(0, Math.min(23, Math.round(Number(hours) || 0)));
-  const m = Math.max(0, Math.min(59, Math.round(Number(minutes) || 0)));
-  return clampDurationSec(d * 86400 + h * 3600 + m * 60);
-}
-
-function formatDurationLabel(sec) {
-  const p = durationPartsFromSec(sec);
-  const bits = [];
-  if (p.days) bits.push(p.days + I18n.t(" 天"));
-  if (p.hours) bits.push(p.hours + I18n.t(" 时"));
-  if (p.minutes || !bits.length) bits.push(p.minutes + I18n.t(" 分"));
-  return bits.join(" ");
-}
-
-function appendDurationFields(parent, sec, onChange, opts) {
-  opts = opts || {};
-  const allowZero = !!opts.allowZero;
-  const row = document.createElement("div");
-  row.className = "dur-row";
-  const parts =
-    allowZero && !(Number(sec) > 0)
-      ? { days: 0, hours: 0, minutes: 0 }
-      : durationPartsFromSec(sec);
-  const fields = [
-    ["days", I18n.t("天"), 0, 7, parts.days],
-    ["hours", I18n.t("时"), 0, 23, parts.hours],
-    ["minutes", I18n.t("分"), 0, 59, parts.minutes],
-  ];
-  const inputs = {};
-  const emit = () => {
-    const d = Math.max(0, Math.min(7, Math.round(Number(inputs.days.value) || 0)));
-    const h = Math.max(0, Math.min(23, Math.round(Number(inputs.hours.value) || 0)));
-    const m = Math.max(0, Math.min(59, Math.round(Number(inputs.minutes.value) || 0)));
-    let next = d * 86400 + h * 3600 + m * 60;
-    if (!allowZero) next = clampDurationSec(next);
-    else if (next > DUR_MAX_SEC) next = DUR_MAX_SEC;
-    const sync =
-      allowZero && next === 0
-        ? { days: 0, hours: 0, minutes: 0 }
-        : durationPartsFromSec(next || DUR_MIN_SEC);
-    if (allowZero && next === 0) {
-      inputs.days.value = "0";
-      inputs.hours.value = "0";
-      inputs.minutes.value = "0";
-    } else {
-      inputs.days.value = String(sync.days);
-      inputs.hours.value = String(sync.hours);
-      inputs.minutes.value = String(sync.minutes);
-    }
-    onChange(next);
-  };
-  for (const [key, lab, min, max, val] of fields) {
-    const wrap = document.createElement("label");
-    wrap.className = "dur-field";
-    const inp = document.createElement("input");
-    inp.type = "number";
-    inp.min = String(min);
-    inp.max = String(max);
-    inp.step = "1";
-    inp.value = String(val);
-    inp.title = lab + "（" + min + "–" + max + "）";
-    inp.onchange = emit;
-    inputs[key] = inp;
-    wrap.appendChild(inp);
-    wrap.appendChild(document.createTextNode(lab));
-    row.appendChild(wrap);
-  }
-  parent.appendChild(row);
-  return row;
-}
-
-function normalizeTimerNode(node) {
-  if (!node || node.kind !== "timer") return;
-  const mode = String(node.timerMode || "interval");
-  node.timerMode =
-    mode === "once" || mode === "cron" || mode === "interval" ? mode : "interval";
-  if (typeof node.timerAt !== "string") node.timerAt = "";
-  /* 旧配置可能是秒级；UI 改为天/时/分后至少 1 分钟 */
-  let every = Math.round(Number(node.timerEverySec) || 3600);
-  if (every > 0 && every < DUR_MIN_SEC) every = DUR_MIN_SEC;
-  node.timerEverySec = clampDurationSec(every || 3600);
-  if (typeof node.timerCron !== "string" || !String(node.timerCron).trim())
-    node.timerCron = "0 * * * *";
-  node.timerArmed = !!node.timerArmed;
-  node.timerLastAt = Number(node.timerLastAt) || 0;
-  node.timerNextAt = Number(node.timerNextAt) || 0;
-  node.timerFireCount = Math.max(0, Math.round(Number(node.timerFireCount) || 0));
-  if (typeof node.timerStatus !== "string") node.timerStatus = "";
-}
-
-function normalizeDelayerNode(node) {
-  if (!node || node.kind !== "delayer") return;
-  node.delaySec = clampDurationSec(node.delaySec || 60);
-  if (typeof node.delayStatus !== "string") node.delayStatus = "";
-}
-
-function normalizeSequencerNode(node) {
-  if (!node || node.kind !== "sequencer") return;
-  node.seqOutputs = Math.max(
-    2,
-    Math.min(8, Math.round(Number(node.seqOutputs) || 3)),
-  );
-  node.seqGapSec = Math.max(
-    0,
-    Math.min(DUR_MAX_SEC, Math.round(Number(node.seqGapSec) || 0)),
-  );
-  if (typeof node.seqStatus !== "string") node.seqStatus = "";
-}
-
-function normalizeGateNode(node) {
-  if (!node || node.kind !== "gate") return;
-  node.gateInputs = Math.max(
-    2,
-    Math.min(8, Math.round(Number(node.gateInputs) || 2)),
-  );
-  if (!node.gateArrived || typeof node.gateArrived !== "object")
-    node.gateArrived = {};
-  if (typeof node.gateStatus !== "string") node.gateStatus = "";
-}
-
-function normalizeSplitterNode(node) {
-  if (!node || node.kind !== "splitter") return;
-  node.splitOutputs = Math.max(
-    2,
-    Math.min(8, Math.round(Number(node.splitOutputs) || 3)),
-  );
-  if (typeof node.splitStatus !== "string") node.splitStatus = "";
-}
-
-function normalizeCounterNode(node) {
-  if (!node || node.kind !== "counter") return;
-  node.counterEvery = Math.max(
-    2,
-    Math.min(99, Math.round(Number(node.counterEvery) || 2)),
-  );
-  node.counterCount = Math.max(0, Math.round(Number(node.counterCount) || 0));
-  if (typeof node.counterStatus !== "string") node.counterStatus = "";
-}
-
-function normalizeMutexNode(node) {
-  if (!node || node.kind !== "mutex") return;
-  node.mutexInputs = Math.max(
-    2,
-    Math.min(8, Math.round(Number(node.mutexInputs) || 2)),
-  );
-  if (
-    node.mutexMode !== "first" &&
-    node.mutexMode !== "priority" &&
-    node.mutexMode !== "random"
-  )
-    node.mutexMode = "first";
-  if (typeof node.mutexStatus !== "string") node.mutexStatus = "";
-}
-
-function gateProgressLabel(node) {
-  normalizeGateNode(node);
-  const n = node.gateInputs;
-  const needed = [];
-  for (let i = 0; i < n; i++) needed.push(String(i));
-  const got = needed.filter((k) => node.gateArrived && node.gateArrived[k])
-    .length;
-  const wired = new Set(allWiresTo(node.id).map((w) => String(w.toIndex)));
-  const unwired = needed.filter((k) => !wired.has(k)).length;
-  let s =
-    I18n.t("已到 ") + got + "/" + n + I18n.t(" · 全部到达后放行");
-  if (unwired)
-    s +=
-      I18n.t(" · 尚有 ") +
-      unwired +
-      I18n.t(" 路未接线");
-  return s;
-}
-
-function mutexModeLabel(mode) {
-  if (mode === "priority") return I18n.t("端口优先（小号优先）");
-  if (mode === "random") return I18n.t("随机一路");
-  return I18n.t("先到优先");
-}
-
-function validateTimerConfig(node) {
-  normalizeTimerNode(node);
-  if (node.timerMode === "once") {
-    if (!parseTimerAtMs(node.timerAt))
-      return I18n.t("请填写计划时间（系统本地时间）");
-  } else if (node.timerMode === "cron") {
-    const parts = String(node.timerCron || "").trim().split(/\s+/);
-    if (parts.length !== 5) return I18n.t("Cron 需为 5 段：分 时 日 月 周");
-    if (!nextCronFireMs(node.timerCron, Date.now()))
-      return I18n.t("无法解析 Cron 表达式");
-  } else if (node.timerEverySec < DUR_MIN_SEC) {
-    return I18n.t("间隔无效（至少 1 分钟）");
-  }
-  return "";
-}
-
-function computeTimerNextAt(node, afterMs) {
-  normalizeTimerNode(node);
-  const from = Number(afterMs) || Date.now();
-  if (node.timerMode === "once") {
-    const at = parseTimerAtMs(node.timerAt);
-    if (!at) return 0;
-    return at;
-  }
-  if (node.timerMode === "cron") return nextCronFireMs(node.timerCron, from);
-  const every = node.timerEverySec * 1000;
-  if (node.timerLastAt > 0) {
-    let n = node.timerLastAt + every;
-    while (n <= from) n += every;
-    return n;
-  }
-  return from + every;
-}
-
-function timerOutTargets(node, wf) {
-  wf = wf || S.wf;
-  if (!node || !wf) return [];
-  const out = [];
-  const seen = new Set();
-  for (const w of wf.wires || []) {
-    if (w.rel) continue;
-    if (w.from !== node.id) continue;
-    const n = (wf.nodes || []).find((x) => x.id === w.to);
-    if (!n || seen.has(n.id) || !canControlRun(n)) continue;
-    seen.add(n.id);
-    out.push(n);
-  }
-  return out;
-}
-
-function allKnownWorkflows() {
-  const map = new Map();
-  if (S.wf && S.wf.id) map.set(S.wf.id, S.wf);
-  for (const id of Object.keys(S.wfBag || {})) {
-    const w = S.wfBag[id];
-    if (w && w.id) map.set(w.id, w);
-  }
-  return [...map.values()];
-}
-
-async function withWorkflowContext(wf, fn) {
-  const prev = S.wf;
-  try {
-    if (wf) S.wf = wf;
-    return await fn();
-  } finally {
-    S.wf = prev;
-  }
-}
-
-async function runTimerTargets(node, quiet) {
-  const targets = timerOutTargets(node);
-  if (!targets.length) {
-    if (!quiet) toast(I18n.t("未连接任何目标节点"), "warn");
-    return 0;
-  }
-  const running = targets.filter((n) => n.running && n.kind !== "control");
-  if (running.length) {
-    if (!quiet)
-      toast(
-        I18n.t("请先终止当前运行") +
-          "：" +
-          I18n.listJoin(running.map((n) => n.title)),
-        "warn",
-      );
-    return 0;
-  }
-  invalidateControlRunTargets(targets);
-  const seen = new Set([node.id]);
-  const ctrl = { id: node.id, _aborted: !!node._aborted, running: true };
-  await runControlRunnableQueue(ctrl, targets, seen);
-  return targets.length;
-}
-
-function refreshTimerStatus(node) {
-  normalizeTimerNode(node);
-  if (node.timerArmed) {
-    node.timerStatus =
-      I18n.t("已武装 · 下次 ") + formatTimerWhen(node.timerNextAt);
-  } else if (node.timerLastAt) {
-    node.timerStatus =
-      I18n.t("上次 ") +
-      formatTimerWhen(node.timerLastAt) +
-      " · " +
-      node.timerFireCount +
-      I18n.t(" 次");
-  } else {
-    node.timerStatus = I18n.t("未武装");
-  }
-}
-
-function disarmTimerNode(node, quiet) {
-  if (!node || node.kind !== "timer") return;
-  node.timerArmed = false;
-  node.running = false;
-  node._aborted = true;
-  refreshTimerStatus(node);
-  if (!quiet) toast(I18n.t("已停止定时触发器：") + (node.title || ""), "warn");
-  renderCanvas();
-  renderStatus();
-  scheduleSave(true);
-}
-
-function armTimerNode(node, quiet) {
-  if (!node || node.kind !== "timer") return false;
-  const err = validateTimerConfig(node);
-  if (err) {
-    node.error = err;
-    if (!quiet) toast(err, "warn");
-    renderCanvas();
-    return false;
-  }
-  node._aborted = false;
-  node.error = null;
-  node.timerArmed = true;
-  node.running = true;
-  let next = computeTimerNextAt(node, Date.now());
-  if (node.timerMode === "once") {
-    const at = parseTimerAtMs(node.timerAt);
-    if (at && at <= Date.now()) next = Date.now();
-  }
-  node.timerNextAt = next || 0;
-  refreshTimerStatus(node);
-  ensureTimerScheduler();
-  if (!quiet)
-    toast(
-      I18n.t("定时触发器已武装：") +
-        (node.title || "") +
-        " · " +
-        formatTimerWhen(node.timerNextAt),
-      "ok",
-    );
-  renderCanvas();
-  renderStatus();
-  scheduleSave(true);
-  if (node.timerMode === "once" && next && next <= Date.now() + 200) {
-    fireTimerNode(node, S.wf, { quiet: !!quiet });
-  }
-  return true;
-}
-
-async function fireTimerNode(node, wf, opts) {
-  opts = opts || {};
-  if (!node || node.kind !== "timer") return;
-  if (_timerFiring.has(node.id)) return;
-  _timerFiring.add(node.id);
-  try {
-    await withWorkflowContext(wf || S.wf, async () => {
-      normalizeTimerNode(node);
-      node.timerLastAt = Date.now();
-      node.timerFireCount += 1;
-      node.ranAt = node.timerLastAt;
-      node.error = null;
-      if (node.timerMode === "once") {
-        node.timerArmed = false;
-        node.running = false;
-        node.timerNextAt = 0;
-      } else if (node.timerArmed) {
-        node.timerNextAt = computeTimerNextAt(node, node.timerLastAt);
-        node.running = true;
-      } else {
-        node.timerNextAt = computeTimerNextAt(node, node.timerLastAt);
-        node.running = false;
-      }
-      refreshTimerStatus(node);
-      const n = await runTimerTargets(node, !!opts.quiet);
-      if (!opts.quiet)
-        toast(
-          I18n.t("定时触发：") +
-            (node.title || "") +
-            (n ? I18n.t(" · 已启用 ") + n + I18n.t(" 个目标") : ""),
-          "ok",
-        );
-    });
-  } catch (e) {
-    node.error = (e && e.message) || String(e);
-  } finally {
-    _timerFiring.delete(node.id);
-    renderCanvas();
-    renderStatus();
-    scheduleSave(true);
-  }
-}
-
-async function tickAllTimers() {
-  const now = Date.now();
-  for (const wf of allKnownWorkflows()) {
-    for (const node of wf.nodes || []) {
-      if (!node || node.kind !== "timer" || !node.timerArmed) continue;
-      normalizeTimerNode(node);
-      if (!node.timerNextAt) {
-        node.timerNextAt = computeTimerNextAt(node, now);
-        refreshTimerStatus(node);
-        continue;
-      }
-      if (now + 50 < node.timerNextAt) continue;
-      await fireTimerNode(node, wf, { quiet: true });
-    }
-  }
-}
-
-function ensureTimerScheduler() {
-  if (_timerSchedulerId != null) return;
-  _timerSchedulerId = setInterval(() => {
-    tickAllTimers().catch(() => {});
-  }, 1000);
-}
-
-async function waitForTimerPulse(node, task) {
-  normalizeTimerNode(node);
-  const err = validateTimerConfig(node);
-  if (err) {
-    node.error = err;
-    return "blocked";
-  }
-  let next = computeTimerNextAt(node, Date.now());
-  if (node.timerMode === "once") {
-    const at = parseTimerAtMs(node.timerAt);
-    if (at && at <= Date.now()) next = Date.now();
-  }
-  if (!next) {
-    node.error = I18n.t("无法计算下次触发时间");
-    return "blocked";
-  }
-  node.timerNextAt = next;
-  node.error = null;
-  const wasArmed = !!node.timerArmed;
-  node.running = true;
-  node.timerStatus = I18n.t("控制流等待触发 · ") + formatTimerWhen(next);
-  renderCanvas();
-  while (
-    !(task && task._aborted) &&
-    !node._aborted &&
-    Date.now() + 20 < node.timerNextAt
-  ) {
-    await new Promise((r) =>
-      setTimeout(r, Math.min(1000, Math.max(50, node.timerNextAt - Date.now()))),
-    );
-  }
-  if ((task && task._aborted) || node._aborted) {
-    node.running = wasArmed;
-    refreshTimerStatus(node);
-    return "abort";
-  }
-  node.timerLastAt = Date.now();
-  node.timerFireCount += 1;
-  node.ranAt = node.timerLastAt;
-  if (node.timerMode === "once") {
-    node.timerArmed = false;
-    node.running = false;
-    node.timerNextAt = 0;
-  } else {
-    node.timerNextAt = computeTimerNextAt(node, node.timerLastAt);
-    node.running = wasArmed;
-  }
-  refreshTimerStatus(node);
-  return "ok";
-}
-
-async function playTimerNode(node, quiet) {
-  if (!node || node.kind !== "timer") return;
-  if (node.timerArmed && node.running) {
-    disarmTimerNode(node, quiet);
-    return;
-  }
-  armTimerNode(node, quiet);
-}
-
-function extractCronExpression(text) {
-  const s = String(text || "").trim();
-  const m = s.match(
-    /(?:^|\n)\s*((?:[\d*,/\-]+|\*)(?:\s+(?:[\d*,/\-]+|\*)){4})\s*(?:$|\n)/,
-  );
-  if (m) return m[1].trim();
-  const line = s.split(/\n/).map((x) => x.trim()).find((x) => {
-    const p = x.split(/\s+/);
-    return p.length === 5 && p.every((t) => /^[\d*,/\-]+$/.test(t));
-  });
-  return line || "";
-}
-
-async function smartFillTimerCron(node) {
-  if (!node || node.kind !== "timer") return;
-  const need = await promptDialog(
-    I18n.t(
-      "描述你的定时计划（例如：每个工作日上午 9 点；每小时的第 0 分；每周日 22:30）",
-    ),
-    "",
-    { title: I18n.t("智能填写 Cron"), placeholder: I18n.t("用自然语言描述…") },
-  );
-  if (need == null) return;
-  const text = String(need).trim();
-  if (!text) {
-    toast(I18n.t("请填写计划需求"), "warn");
-    return;
-  }
-  const prov = pickTextProviderForJudge(node);
-  if (!prov) {
-    toast(I18n.t("未配置带 API Key 的文本服务商"), "warn");
-    return;
-  }
-  toast(I18n.t("正在生成 Cron…"), "ok");
-  try {
-    const rr = await window.api.apiCall({
-      provider: prov,
-      kind: "text",
-      model: node.model || (prov.models || [])[0] || "",
-      prompt:
-        I18n.t(
-          "你是 Cron 表达式生成器。根据用户的自然语言定时需求，只输出一行标准五段 Cron（分 时 日 月 周），使用本地时间；周日用 0 或 7。不要解释、不要代码块、不要其它文字。\n\n用户需求：\n",
-        ) + text,
-      texts: [],
-      images: [],
-      temperature: 0.1,
-      effort: "low",
-    });
-    if (!rr || !rr.ok) {
-      toast((rr && rr.error) || I18n.t("生成失败"), "err");
-      return;
-    }
-    const cron = extractCronExpression(rr.text);
-    if (!cron || !nextCronFireMs(cron, Date.now())) {
-      toast(
-        I18n.t("无法解析模型返回的 Cron：") +
-          String(rr.text || "").slice(0, 120),
-        "err",
-      );
-      return;
-    }
-    pushHistory();
-    node.timerMode = "cron";
-    node.timerCron = cron;
-    node.timerNextAt = computeTimerNextAt(node, Date.now());
-    node.error = null;
-    refreshTimerStatus(node);
-    scheduleSave(true);
-    renderCanvas();
-    toast(I18n.t("已填写 Cron：") + cron, "ok");
-  } catch (e) {
-    toast(I18n.t("生成失败：") + ((e && e.message) || String(e)), "err");
-  }
-}
-
-async function sleepMs(ms, shouldAbort) {
-  const total = Math.max(0, Number(ms) || 0);
-  if (total <= 0) return false;
-  const end = Date.now() + total;
-  while (Date.now() < end) {
-    if (shouldAbort && shouldAbort()) return true;
-    await new Promise((r) =>
-      setTimeout(r, Math.min(250, Math.max(20, end - Date.now()))),
-    );
-  }
-  return !!(shouldAbort && shouldAbort());
-}
-
-async function waitForDelayerPulse(node, task) {
-  normalizeDelayerNode(node);
-  const ms = node.delaySec * 1000;
-  node.error = null;
-  node.running = true;
-  node.delayStatus =
-    I18n.t("延时中… ") + formatDurationLabel(node.delaySec);
-  renderCanvas();
-  const aborted = await sleepMs(ms, () =>
-    !!(task && task._aborted) || !!node._aborted,
-  );
-  node.running = false;
-  if (aborted) {
-    node.delayStatus = I18n.t("已取消");
-    return "abort";
-  }
-  node.ranAt = Date.now();
-  node.delayStatus =
-    I18n.t("已延时 ") + formatDurationLabel(node.delaySec);
-  return "ok";
-}
-
-/* ═══════════ 弹窗节点（kind popup）══════════════════════════════════════
-   控制脉冲到达 → 在 #overlay 里弹一只浮层，正文可当场编辑：
-     · 确定 → 正文写回节点 popupText，控制流继续往下（点火输出端连接的目标）；
-     · 取消 / ✕ / Esc → 按「已取消」结算，这条控制流到此为止（与延时器被取消同口径）。
-   #overlay 全应用独一份，所以同一时刻只允许一只弹窗节点在等（_popupDlg）。 */
-let _popupDlg = null;
-
-function normalizePopupNode(node) {
-  if (!node || node.kind !== "popup") return;
-  if (typeof node.popupTitle !== "string") node.popupTitle = "";
-  if (typeof node.popupText !== "string") node.popupText = "";
-  if (typeof node.popupStatus !== "string") node.popupStatus = "";
-  node.ranAt = Number(node.ranAt) || 0;
-}
-
-/** 弹一次浮层并等用户结算：resolve("ok") = 确定 · resolve("abort") = 取消 / 关窗 · resolve("busy") = 已有弹窗在等 */
-function waitForPopupConfirm(node, task) {
-  normalizePopupNode(node);
-  if (_popupDlg) return Promise.resolve("busy");
-  node.error = null;
-  node.running = true;
-  node.popupStatus = I18n.t("弹窗中 · 等待确认…");
-  renderCanvas();
-  return new Promise((resolve) => {
-    let done = false;
-    /* 全局终止代号：期间点过「全部终止」就把弹窗收掉，绝不让一条已作废的控制流
-       卡在一只没人回答的窗上（与延时器 waitForDelayerPulse 同一口径）。 */
-    const stopAt = typeof GLOBAL_STOP_SEQ === "number" ? GLOBAL_STOP_SEQ : 0;
-    let watch = null;
-    const finish = (ok, text, fromHook) => {
-      if (done) return;
-      done = true;
-      if (watch) clearInterval(watch);
-      _popupDlg = null;
-      setOverlayCloseHook(null);
-      window.removeEventListener("keydown", onKey, true);
-      node.running = false;
-      node._aborted = false;
-      if (ok) {
-        if (typeof text === "string" && text !== node.popupText) {
-          node.popupText = text;
-        }
-        node.ranAt = Date.now();
-        node.popupStatus = I18n.t("已确认");
-      } else node.popupStatus = I18n.t("已取消");
-      /* fromHook：这次结算就是 closeOverlay 发起的，别再回调一次（会递归） */
-      if (!fromHook) closeOverlay();
-      renderCanvas();
-      scheduleSave(true);
-      resolve(ok ? "ok" : "abort");
-    };
-    watch = setInterval(() => {
-      if (
-        node._aborted ||
-        (task && task._aborted) ||
-        (typeof GLOBAL_STOP_SEQ === "number" && GLOBAL_STOP_SEQ !== stopAt)
-      ) {
-        finish(false);
-      }
-    }, 300);
-    /* Esc 是阻塞式浮层的显式关闭路径（点外部 / 蒙层照旧什么都不做）。
-       capture + stopPropagation：不让画布那边的 Esc（取消框选 / 清选择）跟着跑。 */
-    const onKey = (ev) => {
-      if (!ev || ev.key !== "Escape") return;
-      ev.preventDefault();
-      ev.stopPropagation();
-      finish(false);
-    };
-    _popupDlg = { nodeId: node.id, cancel: () => finish(false) };
-    openOverlay(
-      String(node.popupTitle || "").trim() || node.title || I18n.t("弹窗"),
-      { persistent: true },
-    );
-    setOverlayCloseHook(() => finish(false, undefined, true));
-    window.addEventListener("keydown", onKey, true);
-    const body = $("#ovBody");
-    const foot = $("#ovFoot");
-    const hint = document.createElement("div");
-    hint.className = "n-empty";
-    hint.textContent = I18n.t(
-      "控制流在这里等你确认：可直接改下面的文字，点「确定」继续往下走。",
-    );
-    body.appendChild(hint);
-    const ta = document.createElement("textarea");
-    ta.className = "n-text popup-node-text";
-    ta.style.cssText =
-      "width:100%;min-height:200px;resize:vertical;box-sizing:border-box;margin-top:6px";
-    ta.value = node.popupText || "";
-    ta.placeholder = I18n.t("填写要显示的文字内容…");
-    ta.spellcheck = false;
-    body.appendChild(ta);
-    const cancel = document.createElement("button");
-    cancel.type = "button";
-    cancel.className = "mini";
-    cancel.textContent = I18n.t("取消");
-    cancel.onclick = () => finish(false);
-    const ok = document.createElement("button");
-    ok.type = "button";
-    ok.className = "mini";
-    ok.textContent = I18n.t("确定");
-    ok.onclick = () => finish(true, ta.value);
-    foot.appendChild(cancel);
-    foot.appendChild(ok);
-    try {
-      ta.focus();
-    } catch (_) {}
-  });
-}
-
-async function playPopupNode(node, quiet) {
-  if (!node || node.kind !== "popup") return;
-  if (node.running) {
-    /* 已经有一只本节点的弹窗在等：再点 ▶ 不重开（要收掉就点窗里的取消 / 节点上的 ■）。
-       没有对应浮层的 running 是残标记（切画布 / 撤销留下的），清掉后照常弹。 */
-    if (_popupDlg && _popupDlg.nodeId === node.id) {
-      if (!quiet) toast(I18n.t("弹窗已经打开：在那只窗里点确定 / 取消"), "warn");
-      return;
-    }
-    node.running = false;
-  }
-  node._aborted = false;
-  const r = await waitForPopupConfirm(node, null);
-  if (r === "busy") {
-    if (!quiet) toast(I18n.t("已有一只弹窗在等待确认，先处理它"), "warn");
-    return;
-  }
-  if (r === "abort") {
-    if (!quiet) toast(I18n.t("弹窗已取消"), "warn");
-    renderCanvas();
-    return;
-  }
-  const n = await runTimerTargets(node, !!quiet);
-  if (!quiet)
-    toast(
-      I18n.t("弹窗已确认：") +
-        (node.title || "") +
-        (n ? I18n.t(" · 已启用 ") + n + I18n.t(" 个目标") : ""),
-      "ok",
-    );
-  renderCanvas();
-  scheduleSave(true);
-}
-
-async function playDelayerNode(node, quiet) {
-  if (!node || node.kind !== "delayer") return;
-  if (node.running) {
-    node._aborted = true;
-    return;
-  }
-  node._aborted = false;
-  const r = await waitForDelayerPulse(node, null);
-  if (r === "abort") {
-    if (!quiet) toast(I18n.t("延时已取消"), "warn");
-    renderCanvas();
-    return;
-  }
-  const n = await runTimerTargets(node, !!quiet);
-  if (!quiet)
-    toast(
-      I18n.t("延时结束：") +
-        (node.title || "") +
-        (n ? I18n.t(" · 已启用 ") + n + I18n.t(" 个目标") : ""),
-      "ok",
-    );
-  renderCanvas();
-  scheduleSave(true);
-}
-
-async function playSequencerNode(node, quiet) {
-  if (!node || node.kind !== "sequencer") return;
-  if (node.running) {
-    node._aborted = true;
-    return;
-  }
-  normalizeSequencerNode(node);
-  node._aborted = false;
-  node.running = true;
-  node.error = null;
-  const nOut = outputCount(node);
-  const gapMs = Math.max(0, Number(node.seqGapSec) || 0) * 1000;
-  try {
-    for (let i = 0; i < nOut; i++) {
-      if (node._aborted) break;
-      node.seqStatus = I18n.t("序列 ") + (i + 1) + "/" + nOut;
-      renderCanvas();
-      if (i > 0 && gapMs > 0) {
-        const aborted = await sleepMs(gapMs, () => !!node._aborted);
-        if (aborted) break;
-      }
-      const targets = [];
-      const seen = new Set();
-      for (const w of (S.wf && S.wf.wires) || []) {
-        if (w.from !== node.id || Number(w.fromIndex || 0) !== i) continue;
-        const t = nodeById(w.to);
-        if (!t || seen.has(t.id) || !canControlRun(t)) continue;
-        seen.add(t.id);
-        targets.push(t);
-      }
-      if (targets.length) {
-        invalidateControlRunTargets(targets);
-        const ctrl = { id: node.id, _aborted: !!node._aborted, running: true };
-        await runControlRunnableQueue(ctrl, targets, new Set([node.id]));
-      }
-    }
-    node.ranAt = Date.now();
-    node.seqStatus = node._aborted ? I18n.t("已取消") : I18n.t("序列完成");
-    if (!quiet)
-      toast(
-        (node._aborted ? I18n.t("序列已取消：") : I18n.t("序列完成：")) +
-          (node.title || ""),
-        node._aborted ? "warn" : "ok",
-      );
-  } catch (e) {
-    node.error = (e && e.message) || String(e);
-    if (!quiet) toast(I18n.t("序列失败：") + node.error, "err");
-  } finally {
-    node.running = false;
-    renderCanvas();
-    scheduleSave(true);
-  }
-}
-
-function gateConnectedKeys(node) {
-  normalizeGateNode(node);
-  const keys = [];
-  for (let i = 0; i < node.gateInputs; i++) keys.push(String(i));
-  return keys;
-}
-
-/* ── 控制线到达闸门：「多路 AND」 ──────────────────────
-   runControlledNode（控制节点 ▶ / 序列器 / 分发器 / 媒体节点控制输出 / 定时器）
-   是「控制线」那一套调度：它原本把闸门当普通目标直接 playGateNode = 强制放行，
-   于是**上游只来了第一路信号就自动放闸**（多路 AND 语义被整条绕开）。
-   这里改成：每次到达只记在该输入口上，**所有输入口都到齐才放行**；放行走控制线
-   下游调度（runTimerTargets），与用户按 ▶ 的「强制放行」严格区分。
-   落点端口来源：调用方传进来的 toIndex（控制线目标口）→ 上游节点的连线 → 空位兜底。 */
-function controlGateArrivalKeysFor(node, viaIndexes, sourceId) {
-  normalizeGateNode(node);
-  const keys = gateConnectedKeys(node);
-  const raw = [];
-  const addRaw = (v) => {
-    if (v != null && isFinite(Number(v))) raw.push(Number(v));
-  };
-  if (Array.isArray(viaIndexes)) viaIndexes.forEach(addRaw);
-  else addRaw(viaIndexes);
-  if (!raw.length && sourceId) {
-    for (const w of allWiresTo(node.id))
-      if (w.from === sourceId) addRaw(w.toIndex);
-  }
-  if (!raw.length) {
-    /* 推不出落点（例如控制节点被反向连线列成目标）：算一路到达，取最靠前的空位 */
-    const free = keys.find((k) => !node.gateArrived[k]);
-    return free == null ? { keys: [], off: false } : { keys: [free], off: false };
-  }
-  const hit = [...new Set(raw.map((v) => String(v)))].filter((k) =>
-    keys.includes(k),
-  );
-  return { keys: hit, off: hit.length === 0 };
-}
-
-/* 控制线驱动闸门：只记到达；全部到达才放行（▶ 强制放行仍走 playGateNode）。 */
-async function pulseGateByControl(node, seen, viaIndexes, sourceId) {
-  normalizeGateNode(node);
-  const needed = gateConnectedKeys(node);
-  if (!node.gateArrived || typeof node.gateArrived !== "object")
-    node.gateArrived = {};
-  const arrived = controlGateArrivalKeysFor(node, viaIndexes, sourceId);
-  node.error = null;
-  if (arrived.off) {
-    node.gateStatus = I18n.t("脉冲未落在配置输入口内");
-    renderCanvas();
-    return "open";
-  }
-  for (const k of arrived.keys) node.gateArrived[k] = true;
-  const got = needed.filter((k) => node.gateArrived[k]).length;
-  const wired = new Set(allWiresTo(node.id).map((w) => String(w.toIndex)));
-  const unwired = needed.filter((k) => !wired.has(k)).length;
-  node.gateStatus =
-    I18n.t("已到 ") +
-    got +
-    "/" +
-    needed.length +
-    (unwired
-      ? I18n.t(" · 尚有 ") + unwired + I18n.t(" 路未接线")
-      : "");
-  renderCanvas();
-  /* 上游没到齐：停在闸门前等下一路（绝不提前放闸） */
-  if (!needed.every((k) => node.gateArrived[k])) return "open";
-  if (node._gateFiring) return "open";
-  node._gateFiring = true;
-  node.gateArrived = {};
-  node.running = true;
-  node.gateStatus = I18n.t("闸门已放行");
-  try {
-    await runTimerTargets(node, true);
-    node.ranAt = Date.now();
-    return "open";
-  } finally {
-    node.running = false;
-    node._gateFiring = false;
-    renderCanvas();
-    scheduleSave(true);
-  }
-}
-
-async function playGateNode(node, quiet) {
-  if (!node || node.kind !== "gate") return;
-  normalizeGateNode(node);
-  beginNodeRun(node);
-  node.gateArrived = {};
-  node.error = null;
-  node.running = true;
-  node.gateStatus = I18n.t("强制放行");
-  renderCanvas();
-  try {
-    const n = await runTimerTargets(node, !!quiet);
-    node.ranAt = Date.now();
-    node.gateStatus = I18n.t("闸门已放行");
-    if (!quiet)
-      toast(
-        I18n.t("闸门放行：") +
-          (node.title || "") +
-          (n ? I18n.t(" · 已启用 ") + n + I18n.t(" 个目标") : ""),
-        "ok",
-      );
-  } catch (e) {
-    node.error = (e && e.message) || String(e);
-    if (!quiet) toast(I18n.t("闸门失败：") + node.error, "err");
-  } finally {
-    node.running = false;
-    renderCanvas();
-    scheduleSave(true);
-  }
-}
-
-async function playSplitterNode(node, quiet) {
-  if (!node || node.kind !== "splitter") return;
-  if (node.running) {
-    node._aborted = true;
-    return;
-  }
-  normalizeSplitterNode(node);
-  node._aborted = false;
-  node.running = true;
-  node.error = null;
-  const nOut = outputCount(node);
-  try {
-    node.splitStatus = I18n.t("并行分发 ") + nOut;
-    renderCanvas();
-    const jobs = [];
-    for (let i = 0; i < nOut; i++) {
-      const targets = [];
-      const seen = new Set();
-      for (const w of (S.wf && S.wf.wires) || []) {
-        if (w.from !== node.id || Number(w.fromIndex || 0) !== i) continue;
-        const t = nodeById(w.to);
-        if (!t || seen.has(t.id) || !canControlRun(t)) continue;
-        seen.add(t.id);
-        targets.push(t);
-      }
-      if (targets.length) {
-        invalidateControlRunTargets(targets);
-        const ctrl = { id: node.id, _aborted: !!node._aborted, running: true };
-        jobs.push(runControlRunnableQueue(ctrl, targets, new Set([node.id])));
-      }
-    }
-    await Promise.all(jobs);
-    node.ranAt = Date.now();
-    node.splitStatus = node._aborted ? I18n.t("已取消") : I18n.t("分发完成");
-    if (!quiet)
-      toast(
-        (node._aborted ? I18n.t("分发已取消：") : I18n.t("分发完成：")) +
-          (node.title || ""),
-        node._aborted ? "warn" : "ok",
-      );
-  } catch (e) {
-    node.error = (e && e.message) || String(e);
-    if (!quiet) toast(I18n.t("分发失败：") + node.error, "err");
-  } finally {
-    node.running = false;
-    renderCanvas();
-    scheduleSave(true);
-  }
-}
-
-async function playCounterNode(node, quiet) {
-  if (!node || node.kind !== "counter") return;
-  normalizeCounterNode(node);
-  beginNodeRun(node);
-  node.counterCount = (Number(node.counterCount) || 0) + 1;
-  const every = node.counterEvery;
-  node.error = null;
-  node.counterStatus = I18n.t("当前 ") + node.counterCount + "/" + every;
-  renderCanvas();
-  if (node.counterCount < every) {
-    if (!quiet)
-      toast(
-        I18n.t("计数 ") + node.counterCount + "/" + every + " · " + (node.title || ""),
-        "ok",
-      );
-    scheduleSave(true);
-    return;
-  }
-  node.counterCount = 0;
-  node.running = true;
-  node.counterStatus = I18n.t("计数放行");
-  try {
-    const n = await runTimerTargets(node, !!quiet);
-    node.ranAt = Date.now();
-    if (!quiet)
-      toast(
-        I18n.t("计数放行：") +
-          (node.title || "") +
-          (n ? I18n.t(" · 已启用 ") + n + I18n.t(" 个目标") : ""),
-        "ok",
-      );
-  } catch (e) {
-    node.error = (e && e.message) || String(e);
-    if (!quiet) toast(I18n.t("计数失败：") + node.error, "err");
-  } finally {
-    node.running = false;
-    renderCanvas();
-    scheduleSave(true);
-  }
-}
-
-function mutexPickPort(node, preferredIndex) {
-  normalizeMutexNode(node);
-  const wires = allWiresTo(node.id);
-  if (!wires.length) return null;
-  const ports = [...new Set(wires.map((w) => Number(w.toIndex) || 0))].sort(
-    (a, b) => a - b,
-  );
-  if (node.mutexMode === "first") {
-    if (preferredIndex != null && ports.includes(Number(preferredIndex)))
-      return Number(preferredIndex);
-    return ports[0];
-  }
-  if (node.mutexMode === "random")
-    return ports[Math.floor(Math.random() * ports.length)];
-  /* priority: 小号优先；若有 preferred 且存在则用它，否则取最小 */
-  if (preferredIndex != null && ports.includes(Number(preferredIndex))) {
-    /* 端口优先：仍允许先到触发，但 ▶ 试跑取最小口 */
-    return Number(preferredIndex);
-  }
-  return ports[0];
-}
-
-async function playMutexNode(node, quiet) {
-  if (!node || node.kind !== "mutex") return;
-  normalizeMutexNode(node);
-  beginNodeRun(node);
-  const win = mutexPickPort(node, null);
-  if (win == null) {
-    if (!quiet) toast(I18n.t("请先连接互斥输入"), "warn");
-    return;
-  }
-  node.mutexStatus =
-    I18n.t("选中输入 ") + (win + 1) + " · " + mutexModeLabel(node.mutexMode);
-  node.running = true;
-  node.error = null;
-  renderCanvas();
-  try {
-    const n = await runTimerTargets(node, !!quiet);
-    node.ranAt = Date.now();
-    if (!quiet)
-      toast(
-        I18n.t("互斥放行：") +
-          (node.title || "") +
-          I18n.t(" · 输入 ") +
-          (win + 1) +
-          (n ? I18n.t(" · 已启用 ") + n + I18n.t(" 个目标") : ""),
-        "ok",
-      );
-  } catch (e) {
-    node.error = (e && e.message) || String(e);
-    if (!quiet) toast(I18n.t("互斥失败：") + node.error, "err");
-  } finally {
-    node.running = false;
-    renderCanvas();
-    scheduleSave(true);
-  }
-}
-
-function pickTextProviderForJudge(node) {
-  const list = (S.config && S.config.providers) || [];
-  const hasText = (p) => providerHasKind(S.config, p, "text");
-  if (node && node.providerId) {
-    const hit = list.find((p) => p.id === node.providerId && hasText(p));
-    if (hit && String(hit.apiKey || "").trim()) return hit;
-  }
-  return (
-    list.find((p) => hasText(p) && String(p.apiKey || "").trim()) || null
-  );
-}
-
-function parseJudgeYesNo(text) {
-  const s = String(text || "")
-    .trim()
-    .toUpperCase();
-  if (/^(YES|Y|TRUE|是|达成|成功)\b/.test(s) || s === "YES" || s === "是")
-    return true;
-  if (/^(NO|N|FALSE|否|未达成|失败)\b/.test(s) || s === "NO" || s === "否")
-    return false;
-  if (/\bYES\b/.test(s) && !/\bNO\b/.test(s)) return true;
-  if (/\bNO\b/.test(s)) return false;
-  if (s.indexOf("是") >= 0 && s.indexOf("否") < 0) return true;
-  if (s.indexOf("否") >= 0) return false;
-  return null;
-}
-
-async function playJudgeNode(node, quiet) {
-  if (!node || node.kind !== "judge") return null;
-  if (node.running) {
-    const p = S.runPromises.get(node.id);
-    if (p) await p;
-    return node.judgeResult === "yes"
-      ? true
-      : node.judgeResult === "no"
-        ? false
-        : null;
-  }
-  node.running = true;
-  beginNodeRun(node);
-  node.error = null;
-  node.judgeResult = "";
-  renderCanvas();
-  const runP = (async () => {
-    try {
-      /* 判断标准里的内嵌图像胶囊 token 换成可读注记：judge 只做文本判读（images: []），
-         不能让「@img:xxxxxxx」原样漏进判据。 */
-      const goal = promptCapsulesToText(
-        String(node.prompt || "").trim(),
-        node,
-      );
-      if (!goal) {
-        node.error = I18n.t("请先填写判断标准");
-        return null;
-      }
-      const bits = [];
-      const seen = new Set();
-      const addBit = (src, w) => {
-        if (!src || seen.has(src.id)) return;
-        seen.add(src.id);
-        const v = w ? valueFromWire(w, node, 0) : valueForInput(src, 0, node);
-        if (v && v.kind === "text" && v.text)
-          bits.push("### " + (src.title || "") + "\n" + String(v.text));
-      };
-      for (const w of wiresTo(node.id)) addBit(nodeById(w.from), w);
-      /* 全局广播：需同时满足「开启彩虹开关」+「判断标准里明文 @ 引用」，否则一律不注入 */
-      for (const src of globalRefSourcesForRun(node, procPromptForRun(node)))
-        addBit(src, null);
-      const prov = pickTextProviderForJudge(node);
-      if (!prov) {
-        /* 无模型（本机没有带 Key 的文本服务商）：不起跑；用户亲手点 ▶ 才提示一次 */
-        node.error = I18n.t("无模型：本机没有带 API Key 的文本服务商，请在设置 · 模型服务里配一家");
-        if (!quiet) toast(node.error, "warn");
-        return "blocked";
-      }
-      const prompt =
-        I18n.t(
-          "你是任务裁决器。根据「目标」和「已有结果」判断目标是否已经达成。只输出一行：YES 或 NO，不要解释。",
-        ) +
-        "\n\n【目标】\n" +
-        goal +
-        (bits.length ? "\n\n【已有结果】\n" + bits.join("\n\n") : "");
-      const rr = await window.api.apiCall({
-        provider: prov,
-        kind: "text",
-        model: node.model || (prov.models || [])[0] || "",
-        prompt,
-        texts: [],
-        images: [],
-        temperature: 0.1,
-        effort: "low",
-      });
-      if (node._aborted) return "abort";
-      if (!rr || !rr.ok) {
-        node.error = (rr && rr.error) || I18n.t("判断调用失败");
-        return "blocked";
-      }
-      const yn = parseJudgeYesNo(rr.text);
-      if (yn == null) {
-        node.error = I18n.t("无法从模型回复中解析是/否");
-        node.output = { kind: "text", text: String(rr.text || "") };
-        return "blocked";
-      }
-      node.judgeResult = yn ? "yes" : "no";
-      node.output = { kind: "text", text: yn ? "YES" : "NO" };
-      node.ranAt = Date.now();
-      if (!quiet)
-        toast(
-          I18n.t("判断：") + (yn ? I18n.t("是") : I18n.t("否")),
-          yn ? "ok" : "warn",
-        );
-      return yn;
-    } catch (e) {
-      node.error = e.message || String(e);
-      return "blocked";
-    } finally {
-      node.running = false;
-      renderCanvas();
-      scheduleSave(true);
-    }
-  })();
-  S.runPromises.set(node.id, runP);
-  try {
-    return await runP;
-  } finally {
-    if (S.runPromises.get(node.id) === runP) S.runPromises.delete(node.id);
-  }
-}
-
-function execOutWires(node, fromIndex) {
-  const fi = Number(fromIndex || 0);
-  return ((S.wf && S.wf.wires) || []).filter(
-    (w) => w.from === node.id && Number(w.fromIndex || 0) === fi,
-  );
-}
-
-/* ============ 文本节点导入本机文件 ============
- * 「文件参考」什么类型都能选（对话框最后一档是「全部文件」），但两种情况必须先警告用户：
- *   ① 体积 > 1 MB —— 超长正文拖慢画布与预览，也极易一口撑爆下游模型的上下文；
- *   ② 读出来解析不成文本（压缩包 / Office / exe，或编码不是 utf-8）—— 导进去只有乱码。
- * 两道闸都不硬拦：弹窗写清原因，用户点「仍要导入」照样能导。体积闸排在读文件之前，
- * 免得把上百 MB 整个经 IPC 灌进渲染层。PDF 例外：它走自己的解析编排
- * （renderer/pdf-markdown.js：结构化 → 无文本层再逐页识图），失败由那边报可读错误。 */
+/* 已拆分至 renderer/canvas/popup-timer-nodes.js */
+/* ============ 文本节点导入本机文件 */
 const TEXT_IMPORT_WARN_BYTES = 1024 * 1024;
 
 /* 读出来的正文像不像能看的文本：与 app-fileview.js 的 looksBinary 同一口径（那边在本文件
@@ -35229,11 +28749,7 @@ function textImportLooksBinary(txt) {
   return bad > 8;
 }
 
-/* 把一个本机文件读成「可以进文本节点正文」的内容：命中上面两道警告就弹窗，
-   用户取消或根本读不到 → 返回 null（调用方一律什么都不写进节点，不留半截正文）。
-   opts.binaryAsNull = 调用方只想问「这文件能不能当文本收下」（泛用文件节点的
-   「解析不出来 → 仅保留路径」）：解析不成文本时不弹「仍要导入」，直接回报
-   { binary: true }；体积闸仍照问（那是「要不要读」，与解析结果无关）。 */
+/* 把一个本机文件读成「可以进文本节点正文」的内容：命中上面两道警告就弹窗， */
 async function readTextForNodeImport(p, opts) {
   const st = await window.api.fileStat(p).catch(() => null);
   const size = (st && Number(st.size)) || 0;
@@ -35339,13 +28855,7 @@ async function importFileToText(node, pathOverride) {
   await applyTextFileToNode(node, p);
 }
 
-/* ═════ 泛用「文件节点」（kind input_any）═════
- * 右键菜单里替代文本 / 图像 / 音频 / 视频四种输入节点的唯一入口：新建出来 body 只有一颗
- * 「上传文件」按钮 —— 用户不必先想清楚「我这文件该进哪种节点」，选定文件后按类型就地
- * 变成那种节点（同一个 id / 同一个位置，一步 Ctrl+Z 可撤销）。三条口径：
- *   · 四种输入节点本体一律保留：老画布照旧能开能跑，拖文件进画布空白处也照旧直建。
- *   · 转换后就是一颗普通输入节点，不再提供任何「退回文件节点」的入口。
- *   · 还没上传文件之前，节点右键「转换为」可以手动指定要变成哪一种。 */
+/* ═════ 泛用「文件节点」（kind input_any） */
 const INPUT_ANY_TARGETS = [
   { type: "text", kind: "input_text", label: "文本节点" },
   { type: "image", kind: "input_image", label: "图像节点" },
@@ -35394,10 +28904,7 @@ function anyNodeTitleAfterUpload(node, absPath, prevPath) {
   return uniqueNodeTitle(dropNodeTitle(absPath, false), node.id);
 }
 
-/* 「解析不出来 → 仅保留路径」：节点仍是泛用文件节点（kind input_any），只把这条本机
-   绝对路径记进 node.anyFile（见 NODE_DEFAULTS.input_any / isTextSource / valueForInput /
-   allTextItems 的 input_any 分支）—— 不读文件、不转成文本节点。
-   返回 true = 路径已登记。 */
+/* 「解析不出来 → 仅保留路径」：节点仍是泛用文件节点（kind input_any），只把这条本机 */
 function setInputAnyFilePath(node, p) {
   if (!node || node.kind !== "input_any") return false;
   const s = String(p || "").trim();
@@ -35406,11 +28913,7 @@ function setInputAnyFilePath(node, p) {
   return true;
 }
 
-/* 「上传文件」：任意类型都让选，选完按类型就地转成对应输入节点并装进内容。
-   磁盘 IO 全部做完才动节点 —— 用户在警告闸里取消、或复制 / 读取失败，本节点原样
-   保持泛用文件节点，不会留下一颗已经转好却是空的节点。
-   解析不出来的文件（压缩包 / Office / 可执行程序 / 二进制…）不硬读成文本：只在节点上
-   保留这条文件路径，下游接线 / @引用 拿到的就是这段路径（可据此触发工具）。 */
+/* 「上传文件」：任意类型都让选，选完按类型就地转成对应输入节点并装进内容。 */
 async function uploadIntoAnyNode(node, pathOverride) {
   if (!node || node.kind !== "input_any") return;
   if (node.ro) {
@@ -35445,10 +28948,7 @@ async function uploadIntoAnyNode(node, pathOverride) {
   let payload = null; /* 转换后要写进新节点的字段 */
   let pathOnly = false; /* 仅保留路径（节点不转换，只记 node.anyFile） */
   if (!target) {
-    /* 扩展名认不出来（压缩包 / Office / 无扩展名…）：先小读一次看看是不是纯文本 ——
-       无扩展名的 LICENSE / README 照旧按文本节点收下；读出来是二进制就只保留路径。
-       超过 1 MB 的认不出类型的文件不再整份经 IPC 读进来（体积大、又注定留路径），
-       也不弹「仍要导入」。 */
+    /* 扩展名认不出来（压缩包 / Office / 无扩展名…）：先小读一次看看是不是纯文本 —— */
     const st = await window.api.fileStat(p).catch(() => null);
     const size = (st && Number(st.size)) || 0;
     if (size > TEXT_IMPORT_WARN_BYTES) {
@@ -35480,11 +28980,7 @@ async function uploadIntoAnyNode(node, pathOverride) {
        转换后交给 setNodeMedia —— 只引用本机绝对路径，不复制进资产 */
     payload = null;
   } else if (!isPdf) {
-    /* 文本（含 .md / json / 代码…）：走同一道警告闸；后缀骗人、读出来其实是二进制
-       （或编码不是 UTF-8）时也只保留路径，不把乱码装进正文。PDF 例外 —— 它的正文由
-       解析编排产出（比原始文件小得多），体积与可解析性都由那边报。
-       音视频不设 payload：转换后交给 setNodeMedia（只引用本机绝对路径，不复制进资产，
-       路径口径与音视频节点自己的「选择…」按钮同一真源）。 */
+    /* 文本（含 .md / json / 代码…）：走同一道警告闸；后缀骗人、读出来其实是二进制 */
     const got = await readTextForNodeImport(p, { binaryAsNull: true });
     if (!got) return;
     if (got.binary) pathOnly = true;
@@ -35685,14 +29181,7 @@ async function pickMediaForNode(node) {
 
 /* ============ 实时保存 ============ */
 
-/* ── 已删画布黑名单（防复活 / 防串写）──
-   主进程删除是物理删（软删同理：列表里已经不再有它）：画布文件一旦没了，
-   渲染层残留的任何一次 wfSave 都会在磁盘上凭空写出一个 JSON —— 用户看到
-   「删掉的画布又回来了」。更糟的是同名重建（default 最常见）时，agent 手里
-   的旧对象写回会把旧内容串进新画布。所以删除确认后：
-   ① id 记进黑名单  ② 被删对象盖墓碑  ③ 它在渲染层的残留状态全部摘掉，
-   persist / persistWf / flushCurrentWf / rememberWf 命中即丢弃，agent 写入
-   入口（画布编辑 / 重命名 / 再删）直接抛「画布已删除」，不再静默落盘。 */
+/* ── 已删画布黑名单（防复活 / 防串写） */
 function wfBlacklist() {
   if (!S._deletedWfIds || typeof S._deletedWfIds !== "object")
     S._deletedWfIds = {};
@@ -35735,10 +29224,7 @@ function forgetDeletedWf(id, wf) {
         S._deadWfObjs.add(dead);
     } catch (_) {}
   }
-  /* 画布被删除 = 它名下函数 / 工具节点的运行也必须跟着没：对象从袋里摘掉之后再没人
-     能点 ■（连节点都查不到），线程与它拉起的外部进程就成了孤儿。这里就地作废这批
-     批次并按 runId 取消（主进程 terminate 线程 + 连进程树回收）；运行体自己 await 到
-     「已手动停止」收尾。取消是异步的，删除流程不等你 —— 兜底还有 before-quit 的 killAll。 */
+  /* 画布被删除 = 它名下函数 / 工具节点的运行也必须跟着没：对象从袋里摘掉之后再没人 */
   if (dead && Array.isArray(dead.nodes)) {
     try {
       for (const n of dead.nodes) {
@@ -35822,10 +29308,7 @@ function endCanvasRun(wf) {
 function canvasTargetWf() {
   return S.canvasRunWf || S.wf;
 }
-/* 该画布此刻是否正被某一轮在飞运行当「所属画布」绑着写：beginCanvasRun 进栈、
-   endCanvasRun 出栈（会话轮 / 智能节点轮 / 规划并行子任务都经这一对），栈里出现它的 id
-   就说明「这张图有人在写，内存袋里那份才是最新」。切回该画布时据此复用袋中对象，
-   不重新读盘 —— 见 loadWorkflow。 */
+/* 该画布此刻是否正被某一轮在飞运行当「所属画布」绑着写：beginCanvasRun 进栈、 */
 function wfInCanvasRun(id) {
   const key = String(id == null ? "" : id);
   if (!key) return false;
@@ -35842,14 +29325,7 @@ function currentVisibleWf() {
 }
 /* 用户可见的画布切换（打开 / 新建 / 导入 / 删除后重建）唯一经此赋值 */
 function setForegroundWf(wf) {
-  /* 视图交接：先把「用户正看着的那张图在哪一层、相机停在哪」按 id 存进记忆袋，
-     再换对象、再套用它自己那份记忆 —— 切 Tab 回来即回到离开时的那一块，而不是
-     站在根画布的陌生位置。capture 必须赶在赋值之前：此刻 S.superFocus / S.cam
-     还属于走掉的那一张。没有记忆的画布（本会话第一次打开 / 新建 / 导入）= 停在
-     根画布、相机不动（顺带堵掉老漏洞：新建画布不再带着上一张的 focus 变成白屏）。
-     交接只认「换的是另一张图」：事后重指前台真源（app-nodes.js 删除落点，S.wf 被
-     后台编辑临时换走后又指回来）时对象没变，不该把用户正看着的视图抖一下；
-     但赋值本身照旧要做 —— 前台真源必须落定。 */
+  /* 视图交接：先把「用户正看着的那张图在哪一层、相机停在哪」按 id 存进记忆袋， */
   const switching = S._fgWf !== wf;
   if (switching) rememberWfView(S._fgWf);
   S._fgWf = wf;
@@ -35868,11 +29344,7 @@ function setForegroundWf(wf) {
       assistRebindToCanvas();
     } catch (_) {}
   }
-  /* 研究视图（第 4 个视图）：一张画布 = 一个课题，数据在 <工作目录>/research/。
-     前台画布一换就得让它按新画布重新装载 —— 通知统一挂在这里，因为换画布有两条路：
-     loadWorkflow（下拉 / Tab）与几处「新建 / 导入即切前台」直接 setForegroundWf，
-     后者过去没有这份通知，于是新建画布后研究视图还停在上一张画布的笔记上。
-     不在研究视图时 onCanvasChanged 自己会跳过重绘，只把状态作废。 */
+  /* 研究视图（第 4 个视图）：一张画布 = 一个课题，数据在 <工作目录>/research/。 */
   if (switching) notifyCanvasSwitched();
   return wf;
 }
@@ -35883,21 +29355,8 @@ function notifyCanvasSwitched() {
       window.MTResearch.onCanvasChanged();
   } catch (_) {}
 }
-/* ── 画布视图记忆（切 Tab 不弹回根画布）──
-   用户眼里的「在这张画布的哪里」由三样拼成：① 任务子画布焦点（S.taskFocus + 返回栈）、
-   ② 节点层 focus 子画布（S.superFocus + 返回栈）、③ 相机 S.cam（平移 + 缩放）。
-   过去 ①② 是全局一份、切画布时被 loadWorkflow 一句 resetTaskFocus() 清空，③ 又是
-   跨画布共享 —— 从壳里钻出来切去看别的画布，回来就站在根画布的陌生位置，得重新钻一遍。
-   返回栈原样存一份只当「由深到浅的候选层」用：恢复时仍由 setTaskFocus / setSuperFocus
-   按节点身上的 parentTaskId / parentSuperId 现算真正的祖先链，被删掉的层级一律不认。
-   只存内存不落盘：相机随平移每帧都在变，写盘等于把平移手感变成磁盘 I/O。 */
-/* ── 分层视角记忆（本轮需求：画布每个层级缓存视角）──
-   一层 = 根画布 / 某颗节点层的内部 / 某颗任务的内部。键 = 画布 id + 层路径，
-   层路径只取「最深的那个焦点节点的 id」：superFocus 优先于 taskFocus，与
-   nodeInCurrentScope() 的判定顺序逐字一致（节点层在内部时那一屏就是壳的内部，
-   外层任务焦点只是返回路径）。用节点 id 而非层级序号：层内节点增删不动键，
-   层本身（壳 / 任务）被删掉时这条记忆再也命中不到，等价于自动作废。
-   只存内存：相机在平移时每帧都变，落盘等于把拖动画布变成磁盘 I/O。 */
+/* ── 画布视图记忆（切 Tab 不弹回根画布） */
+/* ── 分层视角记忆（本轮需求：画布每个层级缓存视角） */
 function levelViewKeyOf(wf) {
   const w = wf || S.wf || null;
   const wfId = w && w.id != null ? String(w.id) : "";
@@ -35920,10 +29379,7 @@ function levelViewOf(wf) {
   if (!(z > 0) || !isFinite(z)) return null;
   return { x: Number(v.x) || 0, y: Number(v.y) || 0, z };
 }
-/* 把当前相机写回当前层。三个不让写的时机：
-   ① _capturingCanvas —— 高清总览图逐块挪相机，那不是用户视角；
-   ② _noLevelViewSave —— 切画布交接期间 S.wf 已换、焦点还没换完，写进去就是串味；
-   ③ 没有画布 id（还没加载完）。 */
+/* 把当前相机写回当前层。三个不让写的时机： */
 function rememberLevelView(wf, force) {
   if (!force && S._noLevelViewSave) return false;
   if (S._capturingCanvas) return false;
@@ -35937,12 +29393,7 @@ function rememberLevelView(wf, force) {
   };
   return true;
 }
-/* 有内容时统一走 fitCanvas —— 与「一键居中」同一口径（节点 + 标注 + 分组、pad 60、
-   最大 1.2 倍），保证进层第一眼就能看全，而不是停在内容不在原点时的一角。
-   该层一个内容都没有（新建的空壳 / 空任务）时**不动视角**：没有东西可居中，就把镜头原样
-   留着。过去这里把相机设成 (vw/2, vh/2)，等于每次进空层都把世界原点摆到视口正中 ——
-   用户正看着的那片空白被平白挪走，看起来就是「空画布一点居中就跳回原点」。
-   （新建节点自己会居中到新节点，不靠这一刀找落点。） */
+/* 有内容时统一走 fitCanvas —— 与「一键居中」同一口径（节点 + 标注 + 分组、pad 60、 */
 function centerLayerView() {
   const canvas = $("#canvas");
   if (!canvas) return false;
@@ -36061,14 +29512,7 @@ function forgetWfView(id) {
 function bgCanvasWriteActive() {
   return (S._bgCanvasDepth || 0) > 0;
 }
-/* ── 会话「所属画布」→ 画布对象（一轮开轮绑定的唯一解析入口，app-db.js 用）──
-   会话跑着的时候用户切去别的画布干活是常态，所以「本轮写哪张图」不看 S.wf 现在是谁、
-   也不看运行栈栈顶，只按会话登记 stable 的 canvasWfId 去找：
-   ① 前台画布就是它（绝大多数轮次；顺带覆盖后台换画布编辑在飞、S.wf 恰好指着它的情况）；
-   ② 内存袋 S.wfBag 里有活对象 → 用它（可能正被另一条会话写，绝不重新读盘换对象）；
-   ③ 都没有 → 从磁盘 wfLoad 一份并 rememberWf 入袋，后续 persistWf / ownerWfOfNode 才认它。
-   命中已删黑名单 / 对象墓碑，或磁盘上根本读不出来 → 抛「本会话所属画布已被删除」：
-   宁可这一轮明确失败，也绝不把会话的改动静默写进用户此刻正开着的另一张图。 */
+/* ── 会话「所属画布」→ 画布对象（一轮开轮绑定的唯一解析入口，app-db.js 用） */
 function sessionWfDeletedError(wf) {
   const key = String((wf && (wf.id || wf.name)) || "").trim();
   const black = key ? wfBlacklist()[key] : null;
@@ -36123,11 +29567,7 @@ function canvasWfByIdLoaded(id) {
   if (bag && String(bag.id) === key && !wfWriteBlocked(bag)) return bag;
   return null;
 }
-/* 「所属画布」的显示名（同步版，给会话侧栏行与工作目录悬浮说明用）：
-   一次渲染几十行，绝不为取名字去读盘。取名顺序 = 内存里的活对象 → 已删标记（直说它没了，
-   不留一个「看着还在」的名字）→ 顶部标签条 visitedWorkflows 的 {id,name} 快照
-   （用户看过这张图就会在里面）→ 短 id。
-   画布没加载又不在标签条里时显示短 id 而不是瞎猜一个名字。 */
+/* 「所属画布」的显示名（同步版，给会话侧栏行与工作目录悬浮说明用）： */
 function wfNameOfId(id) {
   const key = String(id || "").trim();
   if (!key) return "";
@@ -36149,11 +29589,7 @@ function wfNameOfId(id) {
   }
   return key.length > 10 ? key.slice(0, 10) + "…" : key;
 }
-/* 一轮运行的生效工作区（dshWorkspaceOf 的「所属画布」版）：优先级一字不改 ——
-   节点 / 会话手填 > 该画布项目根（开发块 devPath）> 该画布统一目录 > 应用默认目录。
-   唯一区别是「该画布」= 本轮绑定（会话所属）的那张图，而不是用户此刻看到的图：
-   会话运行中用户切去别的画布干活，工作目录不能跟着漂（漂了产物就落错项目）。
-   绑定的就是前台画布时逐字等价于 dshWorkspaceOf，零回归。 */
+/* 一轮运行的生效工作区（dshWorkspaceOf 的「所属画布」版）：优先级一字不改 —— */
 function dshWorkspaceOfWf(node, wf) {
   const manual = node && (node.agentWorkspace || node.workspace);
   if (manual) return manual;
@@ -36209,10 +29645,7 @@ function runAgainstWfInner(wf, fn) {
   /* 换到后台画布时禁止 renderCanvas；换回前台画布（嵌套调用）才允许刷新 */
   S._canvasEditVisible = target === fg;
   const restore = () => {
-    /* 期间用户切了画布（loadWorkflow 改了 S.wf）就别把手换回去，避免覆盖新画布。
-       反向也一样：期间用户切「到」了这张正在被后台编辑的画布（loadWorkflow 复用了
-       袋中同一个对象，见 wfInCanvasRun），此刻 S.wf === target 指的是用户正看着的图，
-       换回 prev 会让前台视图的上下文指向另一张画布 —— 保持不动。 */
+    /* 期间用户切了画布（loadWorkflow 改了 S.wf）就别把手换回去，避免覆盖新画布。 */
     if (S.wf === target && currentVisibleWf() !== target) S.wf = prev;
     /* 还有外层后台编辑在飞行时保持「非可见」，不让内层收尾把画布闪出来 */
     const outerInFlight = (S._bgCanvasDepth || 0) > 1;
@@ -36246,10 +29679,7 @@ function persistWf(wf) {
   rememberWf(wf);
   let data;
   try {
-    /* 只 stringify 一趟并以字符串过桥（去掉 Promise / 函数等不可序列化字段的效果
-       与 JSON.parse(JSON.stringify(..)) 完全一致：那趟 parse 的结果再过 IPC 又会被
-       结构化克隆一次，等于在 UI 线程上白跑几十 ms）。报错文案不变：循环引用仍是
-       stringify 自己抛，落盘字节由主进程 writeJson 统一决定，与旧写法逐字相同。 */
+    /* 只 stringify 一趟并以字符串过桥（去掉 Promise / 函数等不可序列化字段的效果 */
     data = JSON.stringify(wf);
   } catch (e) {
     const msg = I18n.t("画布包含无法序列化的数据：") + (e.message || e);
@@ -36277,11 +29707,7 @@ function ownerWfOfNode(node) {
 function refreshNodeUi(node) {
   const owner = ownerWfOfNode(node);
   if (owner && S.wf && owner.id === S.wf.id) {
-    /* 智能任务节点：上方会话区就是它的「结果区」——这一轮收尾（去掉运行中、把成品落成
-      正式一条）也属于用户当场要看的东西。焦点若还握着它自己的输入框（用户在等结果时
-      顺手打下一句），守卫闸会把整幅重建推迟到失焦，现场就是「跑完了上面还挂着运行中」。
-      与发送同一口径：焦点在该节点里就当场画，别处照旧走渲染队列（见 app-canvas.js 的
-      renderCanvasForNodeAction / renderCanvasNow）。 */
+    /* 智能任务节点：上方会话区就是它的「结果区」——这一轮收尾（去掉运行中、把成品落成 */
     if (node && node.kind === "agent_task" && typeof renderCanvasForNodeAction === "function")
       renderCanvasForNodeAction(node);
     else renderCanvas();
@@ -36329,11 +29755,7 @@ function persist() {
   rememberWf(wf);
   let data;
   try {
-    /* 自动保存这条路每次编辑都会走（scheduleSave → 250ms → persist）。
-       原来一趟 parse + 一趟 stringify 再加 IPC 对整棵对象图的结构化克隆，
-       大画布（实测几 MB）每次都把 UI 线程钉住十几 ms；改成只 stringify 一趟、
-       字符串过桥：剥掉 Promise / 函数的效果与落盘字节完全不变（去除不可序列化
-       字段、防御 IPC 序列化失败这两点都照旧），省下的是本线程上的 parse + 克隆。 */
+    /* 自动保存这条路每次编辑都会走（scheduleSave → 250ms → persist）。 */
     data = JSON.stringify(wf);
   } catch (e) {
     S.saving = false;
@@ -36387,10 +29809,7 @@ function flushNow() {
 
 /* ============ 工作流管理 ============ */
 
-/* 「文本对话（chat）」节点已移除 → 旧节点原地迁移为智能任务的会话模式。
-   两者的对话记录结构完全一致（{ role, content, at, reasoning?, tools? }），
-   所以会话内容、标题、位置、尺寸都能原样搬过去；系统提示词折进首条
-   system 消息，服务商 providerId 折成智能体路由。只改这一个节点，不碰连线。 */
+/* 「文本对话（chat）」节点已移除 → 旧节点原地迁移为智能任务的会话模式。 */
 function migrateChatNodeToAgent(n) {
   const msgs = [];
   const sys = String(n.systemPrompt || "").trim();
@@ -36559,10 +29978,7 @@ function migrateWf(wf) {
     }
     wf.tagCatalog = cat;
   }
-  /* 绘制只剩 text：框体（box）/ 箭头（arrow）已移除，归类节点请用「组」。
-     老画布一次性迁移：box/arrow 直接丢弃（5 分钟自动备份 save-backups/ 可回找），
-     其余未知类型收敛为 text，并清掉只服务框体/箭头的字段（stroke/x2/y2/dx/dy）；
-     group.markIds 与空组在下方「清理组」段一并处理。 */
+  /* 绘制只剩 text：框体（box）/ 箭头（arrow）已移除，归类节点请用「组」。 */
   {
     const keptMarks = [];
     const keptMarkIds = new Set();
@@ -36636,16 +30052,7 @@ function migrateWf(wf) {
       if (!n.legacySaveMedia) n.legacySaveMedia = "image";
       n.kind = "save";
     }
-    /* 质检节点：旧版只有一颗 proc_qa（「镜头规格 + 候选媒体」五维打分），现在按被检对象
-       分成五类。proc_qa 检的就是视频 → 原地迁成 qa_video：id / 标题 / 位置尺寸原样保留，
-       只有 0 / 1 两个数据口的语义对调了（旧：0=镜头规格 · 1=候选媒体；
-       新：0=被检内容 · 1=质检要求），所以把这两颗口上的线互换。
-       旧判据字段（qaPass 合格线 / qaDims 维度开关 / qaHardFail 硬失败码）全部丢弃 ——
-       现在判据只来自 JSON 模板；补一份视频模板让老画布直接能再点 ▶。
-       注意：旧版入 2（参考基准）/ 入 3（控制）的线这里**一条也不挪**。新结构只有 3 颗输入端子
-       （0 被检内容 · 1 质检要求 · 2 控制），所以 toIndex>=3 的线不再有对应端子，取值与渲染都忽略，
-       节点 body 里提示「旧图需重连」—— 宁可让人自己重接，也不替用户猜线该落在哪。
-       幂等：迁完 kind 不再是 proc_qa，反复加载逐字不变。 */
+    /* 质检节点：旧版只有一颗 proc_qa（「镜头规格 + 候选媒体」五维打分），现在按被检对象 */
     if (n.kind === "proc_qa") {
       n.kind = "qa_video";
       delete n.qaPass;
@@ -36661,11 +30068,7 @@ function migrateWf(wf) {
         else if (i === 1) w.toIndex = 0;
       }
     }
-    /* 质检节点输出端子 4 出 → 3 出（0 报告 · 1 通过 · 2 未过）：
-       旧的 1 号「判定」与通过 / 未过两条控制出重复，已撤掉。读档时按**语义**左移出线：
-       旧 2（通过）→ 1、旧 3（未过）→ 2；旧 1（判定）上的线没有对应端子了，删掉并打
-       qaStaleOut，节点 body 提示「旧图需重连」—— 宁可让人自己重接，也不猜线该落在哪。
-       幂等：迁完打 qaOutV3，反复加载逐字不变（新建节点在 NODE_DEFAULTS 里就带 qaOutV3）。 */
+    /* 质检节点输出端子 4 出 → 3 出（0 报告 · 1 通过 · 2 未过）： */
     if (typeof isQaKindNode === "function" && isQaKindNode(n) && !n.qaOutV3) {
       for (let i = (wf.wires || []).length - 1; i >= 0; i--) {
         const w = wf.wires[i];
@@ -36679,26 +30082,11 @@ function migrateWf(wf) {
       }
       n.qaOutV3 = true;
     }
-    /* 「文本对话（chat）」节点已移除：旧画布上的对话节点原地迁移成
-       智能任务节点的「会话模式」（chatMode）——两者消息结构同为
-       { role, content, at }，对话记录、标题、位置与尺寸原样保留，
-       旧画布不报错、会话内容不丢。系统提示词并进首条 system 消息。 */
+    /* 「文本对话（chat）」节点已移除：旧画布上的对话节点原地迁移成 */
     if (n.kind === "chat") migrateChatNodeToAgent(n);
-    /* 工具节点一次性迁移为节点层变体（kind:"super" + tool:true）：规范形态见
-       docs/tool-function-nodes.md §0。只改形态字段并补齐超级壳层默认值，id / 标题 /
-       位置尺寸 / toolConfig / parentSuperId 与内部子节点关系一律不动，连线两端仍是
-       同一批 id 与端子序号，故无需改写连线。幂等：已是变体时不触发，旧画布反复加载
-       逐字不变（新形态不会再被本分支命中）。 */
+    /* 工具节点一次性迁移为节点层变体（kind:"super" + tool:true）：规范形态见 */
     if (n.kind === "tool") migrateToolNodeToSuperForm(n);
-    /* Remotion 端子一次性迁移（描述端子 → 节点描述 + 无差别动态端子）：
-       旧口径是「端口 0 = 控制输入 · 端口 1 = 描述文本 · 端口 2+ = 数据槽」，
-       新口径是「0、1、2… 无差别，描述写在节点里（node.text）」。读档时改一次：
-         · 端口 1 上那条**文本来源**的线 = 旧描述线 → 写成 node.text = "@上游标题"
-           （活引用，上游改描述节点跟着变；节点里已有描述则保留现描述）；
-         · 该线删掉，其余入线 toIndex 左移 1（0、1、2… 保持连续）；
-         · 迁移完打 remotionPortsV2 标记，老画布反复加载逐字不变（幂等）。
-       判定按来源 kind：媒体来源（input_video / input_audio / 图像 / 生成族）本来
-       就不是描述线，端口 1 上的媒体线按普通数据槽一起左移。 */
+    /* Remotion 端子一次性迁移（描述端子 → 节点描述 + 无差别动态端子）： */
     if (n.kind === "remotion" && !n.remotionPortsV2) {
       /* 旧描述线只可能是「纯文本来源」（描述就是一段文字）；媒体来源
          （音视频输入 / 图像 / 生成族）在旧口径下也是数据槽，不算描述线。
@@ -37060,15 +30448,7 @@ function migrateWf(wf) {
       delete n.filename;
     }
   }
-  /* 视频节点（Minimax H3）端子布局历史：
-      · v1（无 videoPortV2）= 端口0=提示词 + 数据槽 + 末尾动态控制槽；
-      · v2（有 videoPortV2）= 端口0=控制 + 端口1=提示词 + 数据槽（控制口在最前）；
-      · v3（有 videoPortV3）= 数据槽号 1 起当端口号用 + 控制口写 N+1 → 末位控制口越界不渲染，
-        端口 0 还多出一个错槽（历史 bug）；
-      · v4（有 videoPortV4）= 数据端口 = 数据槽号 - 1（0 起）+ 末位端口 = 控制输入；
-      · v5（有 videoPortV5）= **控制输入回到端口 0（固定在最前）**+ 数据端口 ≡ 数据槽号（1 起）。
-     一次性归一到 v5：数据线按各自年代的偏移量落到与槽号同号的端口上，控制线一律回到端口 0。
-     （v1 与 v4 的数据端口从 0 起 → 整体 +1；v2 / v3 的数据端口本来就是 1 起的槽号 → 与 v5 同号，不动。） */
+  /* 视频节点（Minimax H3）端子布局历史： */
   let videoPortMigrated = false;
   {
     const byId = new Map(wf.nodes.map((n) => [n.id, n]));
@@ -37099,10 +30479,7 @@ function migrateWf(wf) {
   {
     const ids = new Set(wf.nodes.map((n) => n.id));
     const byId = new Map(wf.nodes.map((n) => [n.id, n]));
-    /* 孤儿节点层引用自愈：父级不存在或不是节点层时清空，
-       避免节点挂到幽灵父级后从层级视图 / 左侧栏中消失（历史数据损坏的降级：
-       节点回到顶层画布，至少可见可操作，不再整体消失）。
-       工具节点＝节点层变体（super + tool:true）：其子节点 parentSuperId 天然合法。 */
+    /* 孤儿节点层引用自愈：父级不存在或不是节点层时清空， */
     for (const n of wf.nodes) {
       const host = n.parentSuperId ? byId.get(n.parentSuperId) : null;
       if (n.parentSuperId && (!host || !isSuperLikeNode(host))) n.parentSuperId = "";
@@ -37130,16 +30507,7 @@ function migrateWf(wf) {
       if (m.parentSuperId && (!mhost || mhost.kind !== "super")) m.parentSuperId = "";
     }
   }
-  /* 工具壳内侧桥接自愈（一次性 · 幂等）：工具 / 函数节点的端子由参数表钉死 ——
-     壳声明的第 p 个入参，与壳内子节点声明的第 p 个入参是同一个参数，中间那条
-     「壳 → 子节点」的桥接线属于契约的一部分。历史存档里它可能整批没写进去（内置
-     「Markdown 转 PDF」的现场：桥接线其实在，却被 wireFromIsControl 把桥接方向
-     错当输出端子判成控制线，被 wiresTo() 静默滤掉 → 内部函数恒收不到「输出路径」。
-     判据已修（见该函数），这里补的只是「线真的没写进存档」的存量）。
-     只补**两侧都声明了**的同号端子：壳有第 p 个入参、子节点也有第 p 个入参，才认这
-     条线该在；对不上的（两边参数表长度/顺序对不上）一律不猜，交给节点卡片的入参
-     提示说明。不改任何已有连线的端子号，不改参数表，不进撤销历史；返回 true 让调用
-     方立即落盘打标。 */
+  /* 工具壳内侧桥接自愈（一次性 · 幂等）：工具 / 函数节点的端子由参数表钉死 —— */
   let shellBridgeFilled = false;
   {
     for (const host of wf.nodes) {
@@ -37227,10 +30595,7 @@ function migrateWf(wf) {
   /* 跨节点层硬规则：历史脏线（层内节点直接连到层外）静默剪掉 —— 硬闸只拦新线，
      老图上已经存在的野线必须在这里收口，否则「打开就是错的」。不提示、不打断。 */
   const layerPruned = pruneInvalidSuperBoundaryWiresIn(wf);
-  /* 动态端子节点（proc_text / proc_image / agent_task / input_*）的专用
-     控制端子：早先控制线会落到端口 0 的提示词入口或数据槽中间（那时它们还被当成数据口），
-     读档时一次性挪到「数据槽之后那颗」（只动控制线，数据线端子号一个都不改）。
-     幂等：已经在那颗口上的线不动，反复加载逐字不变。 */
+  /* 动态端子节点（proc_text / proc_image / agent_task / input_*）的专用 */
   const dynCtrlMoved =
     typeof syncAllDynCtrlWires === "function" && syncAllDynCtrlWires(wf);
   return (
@@ -37302,12 +30667,7 @@ async function loadWorkflow(id, opts) {
   closeAllNodePops();
   clearHistory();
   let wf = null;
-  /* 袋里那份能不能顶掉磁盘副本：两种情况必须复用内存对象，否则整份读盘覆盖 =
-     丢掉内存里已经写进去的改动，而且用户下一次编辑落盘会把这些改动彻底冲没。
-     ① 该画布有节点在跑 / 在排队（老判据：换对象会把在飞运行变成看不见、停不掉的幽灵）；
-     ② 该画布正被某条在飞会话轮当「所属画布」绑着写（本轮需求：用户切去别的画布干活是常态，
-        会话在后台往自己那张图写节点；此刻切回来必须看到 agent 刚写的那份，
-        而不是开轮之前的旧副本 —— 旧副本一旦成为前台，随后的保存就把它盖回磁盘）。 */
+  /* 袋里那份能不能顶掉磁盘副本：两种情况必须复用内存对象，否则整份读盘覆盖 = */
   const bagWf = S.wfBag[id];
   if (bagWf && (wfHasRunning(bagWf) || wfInCanvasRun(id))) {
     wf = bagWf;
@@ -37385,10 +30745,7 @@ async function loadWorkflow(id, opts) {
   trackWorkflow(id, S.wf.name);
   try { restoreMediaGenLocks(); } catch {}
   try { ensureMediaBackendProbesForWorkflow({ reset: true }); } catch {}
-  /* 内置工具的文案刷新：画布上的工具节点是插入时的深拷贝，内置条目后来改准了描述 /
-     参数说明 / 可选位 / 调用示例 / 限制，副本不会自动跟过去 —— 而 Agent 调用时画布副本
-     优先于工具库条目，于是「改了内置描述」对已插入的节点等于没改。这里按内置最新刷新
-     文案类字段（参数个数与顺序永不动）。 */
+  /* 内置工具的文案刷新：画布上的工具节点是插入时的深拷贝，内置条目后来改准了描述 / */
   try {
     if (typeof refreshBuiltinToolCopies === "function") {
       if (await refreshBuiltinToolCopies(S.wf)) renderCanvas();
@@ -37398,10 +30755,7 @@ async function loadWorkflow(id, opts) {
 }
 
 /* ── 画布 Tab 条(Edge 风格):下拉选中或新建画布时加入标签页 ── */
-/* 画布名的显示口径：名字是**用户数据**（存在画布 json 里）不能改，但随包附带的
-   「快速开始」画布有 i18n 词条 —— 英文界面下这些位置走一次词条查表，查不到就原样
-   回显（zh 界面 / 用户自建画布的名字一字不变）。改名窗、判重、落盘一律用原名，
-   所以这只会影响「显示出来的一行字」，不会把英文写进用户的画布数据。 */
+/* 画布名的显示口径：名字是**用户数据**（存在画布 json 里）不能改，但随包附带的 */
 function wfNameLabel(name) {
   const s = String(name == null ? "" : name);
   return s ? I18n.t(s) : s;
@@ -38217,10 +31571,7 @@ function devPathOf(node) {
   }
   return "";
 }
-/* ── 同一套「就近继承」逻辑的指定画布版 ──
-   会话在自己所属的后台画布上跑时，解析项目根不能再看前台 S.wf（那会把用户此刻开着的
-   另一张图的目录当成本轮工作区）。取父节点同理：给了 wf 就在该画布节点表里找。
-   不传 wf 的调用点逐字走上面的老路（nodeById = 前台口径），零回归。 */
+/* ── 同一套「就近继承」逻辑的指定画布版 */
 function devParentOf(node, wf) {
   if (!node || !node.parentSuperId) return null;
   if (wf && Array.isArray(wf.nodes))
@@ -38255,14 +31606,7 @@ function devIsTopBlock(node, wf) {
   }
   return true;
 }
-/* 画布项目根（单一真源）：扫描画布上的开发节点块（kind super + dev:true），就近解析
-   devPath（含祖先继承），优先顶层块（devPath 约定设在顶层块、子块继承）；空值与相对路径忽略。
-   多块解析出多个不同根时：若存在共同祖先目录就用祖先（一个根覆盖全部），
-   否则取文档序第一个，并置 S.devProjectRootAmbiguous = true 供 UI 提示。
-   歧义标记在每次调用本函数时刷新（无开发块 / 单根时为 false），UI 读取前先调用一次。
-   本结果由 dshWorkspaceOf 并入工作区解析优先级（app.js / app-agent.js 两份逐字同步）。
-   可选 wf = 按「那张画布」解析（会话所属画布不是前台时用，见 dshWorkspaceOfWf）；
-   只解析非前台画布时不碰 S.devProjectRootAmbiguous —— 那是界面提示前台画布用的。 */
+/* 画布项目根（单一真源）：扫描画布上的开发节点块（kind super + dev:true），就近解析 */
 function devProjectRootOf(wf) {
   const canvas = wf || S.wf;
   const live = !wf || wf === S.wf;
@@ -38335,11 +31679,7 @@ function devProjectRootOf(wf) {
   if (live) S.devProjectRootAmbiguous = true;
   return roots[0];
 }
-/* 开发任务书：模块名 + 项目根 + AGENTS.md 指向 + 本次开发需求 + 画布禁改 / 收尾回写。
-   瘦身口径（用户已确认）：只留这五要素，**子元素清单、模块概述 / 实现要点长文、上层模块
-   说明一律不进提示**（要细节现读 AGENTS.md、目录与画布）；静态骨架 ≤ 1500 字，需求原文
-   照抄不截断。opts.noCanvasRead = 无读画布档位（Gate A：「开发」绑定会话）：本轮不注册
-   mtnode_canvas_get / mtnode_app，所以契约自带定位锚点（本节点 id）并明说「不用读图」。 */
+/* 开发任务书：模块名 + 项目根 + AGENTS.md 指向 + 本次开发需求 + 画布禁改 / 收尾回写。 */
 function devNodeContractText(node, req, opts) {
   const lines = [];
   const noRead = !!(opts && opts.noCanvasRead);
@@ -38380,10 +31720,7 @@ function devNodeContractText(node, req, opts) {
       ),
     );
   }
-  /* 「快速热修」开关（node.devHotfix，与 devGrill 互斥）：小型 Bug / <2 故事点功能 /
-     原型探索 / 紧急热修 / 提案后补丁走最快路径 —— 节奏写死成 ①定位最小 ②改动最小
-     ③验证最小，再加四条硬闸（零文书 / 不走计划 / 只问卡住的歧义 / 一句话收尾）。
-     与会话侧 HOTFIX_CONTRACT 同一套口径，只是主语换成「该功能块」。不另设技能。 */
+  /* 「快速热修」开关（node.devHotfix，与 devGrill 互斥）：小型 Bug / <2 故事点功能 / */
   if (node && node.devHotfix === true) {
     lines.push(
       I18n.t(
@@ -38439,10 +31776,7 @@ function devSessionTitleOf(node, mode) {
         : "") + (node.title || I18n.t("未命名模块"))
   );
 }
-/* 节点改名 → 其名下的细化 / 开发会话标题跟随（保留各自前缀）。
-   只跟随「后半那段还是模块名」的会话：被首轮自动命名（titleAuto）换成内容主题、
-   或用户亲口改过名（titleLocked）钉住的，标题真源已经换了，再刷回模块名
-   就是两条真源互相打脸 —— 一律跳过。 */
+/* 节点改名 → 其名下的细化 / 开发会话标题跟随（保留各自前缀）。 */
 function syncDevSessionTitles(node) {
   if (!node) return;
   const ids = devSessionIdsOf(node);
@@ -38500,26 +31834,15 @@ function createDevSessionForNode(node, mode, req, extra) {
     provider: (eff && eff.provider) || "deepseek-official",
     model: (eff && eff.model) || "",
     effort: (st && st.effort) || "high",
-    /* Gate A：「开发」绑定会话不读画布 —— 本轮不注册 mtnode_canvas_get / mtnode_app
-       （整张图的快照 + 两份工具定义合计约 10.0K 字符/步）。改代码靠的是项目根真实文件，
-       读图对它没有信息量；mtnode_canvas_edit 照常注册，但本会话不改画布 —— 执行与收尾都不回写
-       note / devStatus / devFiles（见 devNodeContractText 的完成收尾要求）。
-       「细化 / 问询」要在图上建块与调研架构，照旧可读，故只在 mode === "dev" 时置位。 */
+    /* Gate A：「开发」绑定会话不读画布 —— 本轮不注册 mtnode_canvas_get / mtnode_app */
     noCanvasRead: mode === "dev",
-    /* 该功能块开着「快速热修」（node.devHotfix）→ 绑定会话也按热修走（与模式菜单的
-       st.hotfix 同一位，用户口径一致）：不注入「任务流程」指令、不弹计划确认窗。
-       任务书里那段【快速热修模式】仍是它的契约（devContract 轮不叠 HOTFIX_CONTRACT），
-       热修这一位在这里只用来关掉「复杂任务 → 交计划块 → 弹窗」那条线，
-       见 renderer/app-plan.js 的 planHotfixRound。 */
+    /* 该功能块开着「快速热修」（node.devHotfix）→ 绑定会话也按热修走（与模式菜单的 */
     hotfix: node.devHotfix === true,
     messages: [],
     archived: false,
     updatedAt: Date.now(),
   };
-  /* 任务书整份写入会话契约 _devContract（发送时注入系统提示，见 agentSessionSend）：
-     不占用户消息位 —— 会话里只显示用户填写的关键输入（本次开发需求 / 细化范围）。
-     extra = 调用方追加的**整段约束**（开发页那条「自定义风格」路用它把「先问清风格」带进去），
-     接在任务书末尾；不给就是空串，老的调用方逐字不变。 */
+  /* 任务书整份写入会话契约 _devContract（发送时注入系统提示，见 agentSessionSend）： */
   const extraText =
     typeof extra === "string" ? extra.trim() : extra == null ? "" : String(extra).trim();
   sess._devContract = devNodeContractText(node, req, {
@@ -38538,10 +31861,7 @@ function createDevSessionForNode(node, mode, req, extra) {
     _src: "dev-node",
     _nid: node.id,
   });
-  /* 每个「开发 / 细化」绑定会话 = 独立干净上下文（首轮只有一条用户关键输入消息，
-     任务书整份在 _devContract 里随系统提示注入，不占消息位）：
-     不再整份沿用上一份没跑完的计划，也不注入「沿用旧计划」指令 ——
-     跨会话沿用正是「新会话开始时就突然执行旧计划」的直接来源，已取消。 */
+  /* 每个「开发 / 细化」绑定会话 = 独立干净上下文（首轮只有一条用户关键输入消息， */
   /* 工作目录创建即冻结：上面已显式解析过（devPath / 该画布目录），解析不出时按默认目录
      锁一次，绝不留空让运行期再按「当前画布」现算。 */
   if (!String(sess.workspace || "").trim() && typeof agentFreezeSessionWorkspace === "function")
@@ -38661,10 +31981,7 @@ async function developDevNode(node) {
     /* 本轮需求：删掉「开发」框底部那条提示（确认 = 新会话后台运行 … 下方开关……）。
        msg 那行已说明提交后会发生什么，提示条只是复述；底部只留选项本身
        （开关读数 / 写回逻辑未动，见下）。 */
-    /* 两枚选项：真源是节点上的 node.devGrill / node.devHotfix（布尔 · 随画布落盘），
-       不塞进 devDraft —— 那是文本草稿、提交后会清掉，而这是粘在功能块上的偏好。
-       真正生效在 devNodeContractText：拷问 → 多一段【拷问模式】；热修 → 换成
-       【快速热修模式】。老画布两枚都为真时按热修渲染（与任务书的优先级一致）。 */
+    /* 两枚选项：真源是节点上的 node.devGrill / node.devHotfix（布尔 · 随画布落盘）， */
     custom: (c) => {
       const lab = document.createElement("label");
       lab.className = "mt-form-lab";
@@ -38781,16 +32098,7 @@ async function startDevSessionWithText(node, text) {
     toast(I18n.t("开发会话启动失败：") + ((err && err.message) || String(err)), "err");
   }
 }
-/* ---------- 「问询」= 该功能块的只读会话（与「开发 / 细化」同一套会话机制） ----------
- * 旧实现把问询跑在弹窗作业上（devAskJobs + #mtDialog 单宿主视图）：视图被顶掉或
- * 点了「返回后台」之后，结算时没有地方渲染回答，问询就「无法查看」。会话承载后
- * 问答永久留在会话里，与弹窗活不活着无关。
- * 与开发会话的两点刻意差别：
- *   1) 契约是「只读问询任务书」（app-devnode.js devAskContractText），只回答问题，
- *      不改文件、不改画布、不回写本模块的 note / devStatus / devFiles；
- *   2) 会话 id 记在 node.devAskSessionId，不进 devSessionIds / agentSessionId ——
- *      那两处是「最近一次要求」与「会话 N」跳转的口径，混进问询会污染开发语义。
- * 同一功能块复用同一条问询会话：多轮追问落在同一上下文里。 */
+/* ---------- 「问询」= 该功能块的只读会话（与「开发 / 细化」同一套会话机制） */
 function devAskSessionOf(node) {
   if (!node || node.kind !== "super" || !node.dev) return null;
   const list = typeof agentSessions === "function" ? agentSessions() : [];
@@ -39332,13 +32640,7 @@ function wfInList(list, id) {
   );
 }
 
-/* ── 删除画布后的落点选择 ──
-   曾经的 bug（R1）：删除任何画布后都无条件 wfSave("default", {nodes:[],…})，
-   把磁盘上已存在的「默认画布」整个清空 —— 用户看到的就是「别的画布被删了」。
-   现在按顺序找落点，且只有 default.json 真的不存在时才新建空画布：
-   ① 标签条（visitedWorkflows）里删除后仍存在的「下一个」标签
-   ② 画布列表（wfList 按 mtime 倒序）里任意仍存在的画布
-   ③ 都没有 → 新建空默认画布 */
+/* ── 删除画布后的落点选择 */
 async function pickLandingWfAfterDelete(deletedId) {
   const del = String(deletedId || "");
   let list = [];
@@ -39400,172 +32702,7 @@ function esc(s) {
   );
 }
 
-/* ============ 画布导出 / 导入（.mtnodes 二进制包） ============ */
-
-function fmtBytes(n) {
-  if (n == null) return "";
-  if (n < 1024) return n + " B";
-  if (n < 1024 * 1024) return (n / 1024).toFixed(1) + " KB";
-  return (n / 1024 / 1024).toFixed(2) + " MB";
-}
-
-function mkMiniBtn(label, onclick, primary) {
-  const b = document.createElement("button");
-  b.className = primary ? "mini primary" : "mini";
-  b.textContent = label;
-  b.onclick = onclick;
-  return b;
-}
-function mkIconBtn(icon, title, onclick, opts) {
-  const b = document.createElement("button");
-  b.type = "button";
-  let cls = "mini btn-sq tpl-ico";
-  if (opts && opts.primary) cls += " primary";
-  if (opts && opts.on) cls += " on";
-  if (opts && opts.danger) cls += " danger";
-  b.className = cls;
-  /* icon 可以是字符（老口径），也可以是**节点**（本轮：鲸圆币图标是自绘 SVG 元件，
-     直接挂进按钮，不再退化成 "[object HTMLSpanElement]"） */
-  if (icon && typeof icon === "object" && icon.nodeType === 1) b.appendChild(icon);
-  else b.textContent = icon;
-  b.title = title;
-  b.setAttribute("aria-label", title);
-  b.onclick = onclick;
-  return b;
-}
-/* 模板商店：按视图与可用面积估算每页条数（上限 48） */
-function tplBrowsePageSize() {
-  const box = document.querySelector("#overlay .overlay-box");
-  const body = $("#ovBody");
-  const w = Math.max(360, (body && body.clientWidth) || (box && box.clientWidth) || 900);
-  const boxH = (box && box.clientHeight) || Math.min(window.innerHeight * 0.9, 860);
-  const availH = Math.max(220, boxH - 230);
-  if (TPL_ST.view === "list") {
-    const rowH = 72;
-    const rows = Math.max(4, Math.floor(availH / rowH));
-    return Math.min(48, Math.max(10, rows));
-  }
-  const cardW = 136;
-  const cardH = 206;
-  const cols = Math.max(2, Math.floor((w - 24) / cardW));
-  const rows = Math.max(2, Math.floor(availH / cardH));
-  return Math.min(48, Math.max(8, cols * rows));
-}
-
-function hintEl(text) {
-  const d = document.createElement("div");
-  d.className = "settings-hint";
-  d.textContent = text;
-  return d;
-}
-
-/* 序列化当前画布为可打包的纯数据对象（去除 Promise/函数等不可克隆字段） */
-function cloneWfForExport() {
-  try {
-    return JSON.parse(JSON.stringify(S.wf));
-  } catch (e) {
-    return null;
-  }
-}
-
-/* 创意工坊上传：去掉工作流/节点上的本机工作目录 */
-function stripWorkspacesForStoreUpload(wf) {
-  if (!wf || typeof wf !== "object") return wf;
-  wf.workspace = "";
-  for (const n of wf.nodes || []) {
-    if (!n || typeof n !== "object") continue;
-    if (typeof n.workspace === "string") n.workspace = "";
-    if (typeof n.agentWorkspace === "string") n.agentWorkspace = "";
-  }
-  return wf;
-}
-
-async function stripStoreMtNodesBase64(base64) {
-  const r = await window.api.mtnodesStripWorkspaceBase64(base64);
-  if (!r || !r.ok) {
-    throw new Error((r && r.error) || I18n.t("未知错误"));
-  }
-  return r;
-}
-
-/* 文件导出（复用主进程保存对话框） */
-async function doExportFile() {
-  const data = cloneWfForExport();
-  if (!data) {
-    toast(I18n.t("导出失败：画布包含无法序列化的数据"), "err");
-    return;
-  }
-  const r = await window.api.mtnodesExport(data);
-  if (r && r.ok) {
-    toast(I18n.t("画布已导出（") + fmtBytes(r.bytes) + "）", "ok");
-  } else if (r && r.error !== I18n.t("已取消")) {
-    toast(I18n.t("导出失败：") + r.error, "err");
-  }
-}
-
-/* 文件导入（复用主进程打开对话框） */
-async function doImportFile() {
-  const r = await window.api.mtnodesImport();
-  if (!r) return;
-  if (!r.ok) {
-    if (r.error !== I18n.t("已取消")) toast(I18n.t("导入失败：") + r.error, "err");
-    return;
-  }
-  adoptImportedWorkflow(r.workflow);
-}
-
-/* 导入成功后接管画布 */
-async function adoptImportedWorkflow(workflow) {
-  clearHistory();
-  setForegroundWf(workflow); /* 导入接管画布：用户可见切换，_fgWf 同步 */
-  S.wf.id = workflow.id;
-  migrateWf(S.wf);
-  S.config.activeWorkflowId = S.wf.id;
-  await sanitizeWfEnvironment({ quiet: false });
-  reviveWf(S.wf.id); /* 导入的是全新对象：同名 id 曾被删时，解禁让这张新画布能落盘 */
-  await window.api.wfSave(S.wf.id, S.wf);
-  await window.api.configSave(S.config);
-  renderAll();
-  refreshWfSelect();
-  trackWorkflow(S.wf.id, S.wf.name);
-  toast(I18n.t("画布已导入：") + (S.wf.name || S.wf.id), "ok");
-}
-
-/* ── 无效工作目录 / 服务商 · 模型：导入或打开他人模板后的修复 ── */
-async function wipeMatchingWorkspaces(badPath) {
-  const bad = String(badPath || "").trim();
-  if (!bad) return;
-  let changed = false;
-  const clr = (obj, key) => {
-    if (obj && String(obj[key] || "").trim() === bad) {
-      obj[key] = "";
-      changed = true;
-    }
-  };
-  if (S.wf) {
-    clr(S.wf, "workspace");
-    for (const n of S.wf.nodes || []) {
-      clr(n, "workspace");
-      clr(n, "agentWorkspace");
-    }
-  }
-  if (String(S.assistWorkspace || "").trim() === bad) {
-    S.assistWorkspace = "";
-    if (S.config) S.config.assistWorkspace = "";
-    changed = true;
-  }
-  /* 会话的工作目录「创建即冻结」（本次需求 · 用户已确认）：画布 / 节点的无效路径照旧清理，
-     但**绝不改写 / 清空会话字段** —— 那个目录只由用户手动点选来改。失效状态由启动体检
-     （sanitizeInvalidWorkspaces）打标记、会话行挂警示标，运行期退到应用默认目录。 */
-
-  if (changed) {
-    scheduleSave(true);
-    try {
-      if (S.config) await window.api.configSave(S.config);
-    } catch (_) {}
-  }
-}
-
+/* 已拆分至 renderer/canvas/mtnodes-io.js */
 async function pathIsExistingDir(p) {
   const s = String(p || "").trim();
   if (!s) return true;
@@ -39609,10 +32746,7 @@ function showInfoOverlay(title, summary, detail) {
 async function sanitizeInvalidWorkspaces(opts) {
   opts = opts || {};
   const cleared = [];
-  /* 静默体检（本次需求 · 用户已确认）：自动修好之后不再弹「工作目录无效」卡，
-     只把每一条落进主进程日志（error.log，界面「打开日志」可查）——
-     「往工作目录输入框里手填 / 粘贴一个不存在的路径」那张当场提示不受影响（见
-     renderWfWorkspace 的 setWs：那是用户刚输的东西，当场说才有用）。 */
+  /* 静默体检（本次需求 · 用户已确认）：自动修好之后不再弹「工作目录无效」卡， */
   const note = (level, text) => {
     cleared.push((level === "warn" ? "⚠ " : "") + text);
     try {
@@ -39665,10 +32799,7 @@ async function sanitizeInvalidWorkspaces(opts) {
       continue;
     }
     const label = I18n.t("智能会话") + " · " + (sess.title || sess.id || "");
-    /* 严格冻结（本次需求 · 用户已确认）：会话的工作目录在建立那一刻定下，之后只有用户
-       手动点选才能改。所以体检**不再归位、不再清空会话字段**（那都是替用户改路径），
-       只做两件事：给会话打失效标记（会话行挂警示标）、把这一条落进主进程日志。
-       运行期遇到失效目录会退到应用默认目录，见 app-db.js dshRunTask 的无效目录分支。 */
+    /* 严格冻结（本次需求 · 用户已确认）：会话的工作目录在建立那一刻定下，之后只有用户 */
     const alive = await pathIsExistingDir(cur);
     sess._wsInvalid = !alive;
     if (!alive) note("warn", label + "\n  " + cur);
@@ -39687,21 +32818,8 @@ async function sanitizeInvalidWorkspaces(opts) {
   return cleared.length;
 }
 
-/* 失效的会话工作目录「该改写成哪里」（上一轮需求的口径，**现已不再调用**）：
-   本次需求把会话工作目录改成「创建即冻结」（用户已确认的严格冻结口径）——体检不再归位、
-   不再清空会话字段，只打失效标记 + 落日志（见 sanitizeInvalidWorkspaces 的会话分支）。
-   这段判据保留但不接线：若将来要恢复「自动归位」，从这里接回去即可。
-   · 会话必须属于某个应用（appId），且该应用在当前**项目根**下真有一份（拿不到就回空，
-     绝不猜目录）；
-   · 现有路径必须落在「应用根家族」之下 —— 当前两套根（下载根 / 项目根）以及它们的
-     父目录（换过根的老路径就落在父目录下的兄弟目录里，如 E:\mtnode\apps\test）；
-   · 最后一级目录名必须等于 appId（指向的就是这个应用那一份，不是用户自己选的别处）；
-   · 已经等于当前应用目录 → 不回（一个字都不用动）。
-   四条的用意：只收拾「应用开发目录家族」里的历史路径，用户手填的其它目录一律不碰。 */
-/* 应用根家族：当前两套根 + 各自的父目录（换过根的老路径就落在父目录下的兄弟目录里）。
-   只在真有带 appId 的失效会话时才问一次主进程、并缓存在本进程内 —— 一次启动最多一次 IPC。
-   会话中途改根目录不会刷新这份缓存：那之后的判据会退化成「只按普通失效处理」（清空），
-   与修复前的行为一致，不会误改到别处。 */
+/* 失效的会话工作目录「该改写成哪里」（上一轮需求的口径，**现已不再调用**）： */
+/* 应用根家族：当前两套根 + 各自的父目录（换过根的老路径就落在父目录下的兄弟目录里）。 */
 let _wsHealRoots = null;
 async function wsHealFamilyRoots() {
   if (_wsHealRoots) return _wsHealRoots;
@@ -39766,12 +32884,7 @@ async function wsHealDirFor(sess) {
   return same ? "" : dir;
 }
 
-/* ── 工作目录闸门：填目录 / 建目录 / 选目录（三处共用同一套弹窗）────────────────
-   为什么要有这一层：画布上一切真干活的行为（执行节点、保存落盘、新建画布）都要往工作目录
-   写东西。目录空着 → 相对路径解析不出绝对路径；目录填错（被删 / 打错）→ 写入直接失败，
-   而失败点发生在很深的地方，用户看到的只是一句「写入失败」，不知道该改哪。
-   所以在动作起跑前问一次：路径不存在时**先问用户要不要新建**，确认才建（绝不偷偷建），
-   用户也可以直接走系统文件夹选择器当场新建。 */
+/* ── 工作目录闸门：填目录 / 建目录 / 选目录（三处共用同一套弹窗） */
 
 /* 建文件夹（主进程 file:mkdir）：已存在且是目录也算成功；命中同名文件返回失败，不覆盖 */
 async function createFolderPath(p) {
@@ -39805,10 +32918,7 @@ async function pickFolderDialogPath(title) {
   }
 }
 
-/* 「请填写工作目录」窗：输入框 + 浏览… + 确定 / 取消。
-   确定时按现场判定分派：有效 → 回填；不存在 → confirm 问「是否新建」→ 确认才建；
-   命中同名文件 / 建失败 → 窗内报错，改完可再按确定（不关窗、不丢输入）。
-   resolve：填好的路径（含新建成功的），或 null（取消 / 放弃）。 */
+/* 「请填写工作目录」窗：输入框 + 浏览… + 确定 / 取消。 */
 function chooseWorkspaceFolderDialog(opts) {
   opts = opts || {};
   return new Promise((resolve) => {
@@ -39963,10 +33073,7 @@ function chooseWorkspaceFolderDialog(opts) {
   });
 }
 
-/* 某形态（文本 / 图像）可用的服务商：不再只看服务商级 type ——
-   同一 OpenAI 兼容端点常把文本与图像模型挂在一起，只看 type 会让图像节点
-   漏掉配成 text_openai 的那家。判定统一走 app-model-kind.js。
-   （remotion 与 proc_text 一样要文本模型） */
+/* 某形态（文本 / 图像）可用的服务商：不再只看服务商级 type —— */
 function apiProvidersForKind(kind) {
   const list = (S.config && S.config.providers) || [];
   const want =
@@ -40013,15 +33120,8 @@ function apiProviderValid(providerId, kind) {
   return providerHasKind(S.config, p, want);
 }
 
-/* ── 「无模型」判定（本轮需求：模型不可见一律不弹提示，静默当作无模型）────────────
-   节点本次要用的模型解析不出来 = 无模型，三种情形：
-     · 本机没有该节点绑的服务商（他人模板 / 配置里删掉了这家）；
-     · 该服务商在本机没有这一形态的模型（文本节点要文本模型、图像节点要图像模型）；
-     · 节点存着的模型不在本机清单里（模型不可见）—— 以前会弹错并逐个询问替换，
-       现在一律静默。
-   这是**派生状态**，不改用户数据（不复位服务商 / 不吞掉原模型值），画布加载、
-   切画布、导入模板全程零弹窗；节点头摘要与设置面板照实显示「无模型」，
-   启动闸门（节点 ▶ / 控制 ▶）按它拦下并给一次提示 —— 判据只有这一份。 */
+/* ── 「无模型」判定（本轮需求：模型不可见一律不弹提示，静默当作无模型） */
+/* 派生状态：不改用户数据、零弹窗 */
 function nodeModelGate(node) {
   if (!node) return { ok: true };
   const isAgent =
@@ -40145,119 +33245,7 @@ function nodeModelStaleLabel(node) {
 /* 模型侧不再有「本机没有的服务商 / 模型」逐个询问弹窗：这类配置一律静默当作无模型
    （判据见 nodeModelGate），只在用户点启动（▶）时提示一次。 */
 
-async function sanitizeWfEnvironment(opts) {
-  opts = opts || {};
-  if (S._sanitizingEnv) return;
-  S._sanitizingEnv = true;
-  try {
-    await sanitizeInvalidWorkspaces(opts);
-  } finally {
-    S._sanitizingEnv = false;
-  }
-}
-
-/* Base64 导出结果展示：含多媒体或体积较大时提示改用文件 */
-async function doExportBase64() {
-  const body = $("#ovBody");
-  const foot = $("#ovFoot");
-  body.innerHTML = "";
-  foot.innerHTML = "";
-  const data = cloneWfForExport();
-  if (!data) {
-    body.appendChild(hintEl(I18n.t("导出失败：画布包含无法序列化的数据")));
-    foot.appendChild(mkMiniBtn(I18n.t("返回"), exportWorkflowDialog));
-    return;
-  }
-  const r = await window.api.mtnodesExportBase64(data);
-  if (!r || !r.ok) {
-    body.appendChild(hintEl(I18n.t("导出失败：") + ((r && r.error) || I18n.t("未知错误"))));
-    foot.appendChild(mkMiniBtn(I18n.t("返回"), exportWorkflowDialog));
-    return;
-  }
-  if (r.assets > 0 || r.bytes > 1024 * 1024) {
-    const warn = hintEl(
-      I18n.t("⚠ 本画布包含图像等多媒体资产或体积较大（约 ") +
-        fmtBytes(r.bytes) +
-        I18n.t("），Base64 会明显膨胀，建议改用「导出为文件」以保证完整可靠。"),
-    );
-    warn.style.color = "#e6a23c";
-    body.appendChild(warn);
-  }
-  const ta = document.createElement("textarea");
-  ta.className = "b64-area";
-  ta.readOnly = true;
-  ta.spellcheck = false;
-  ta.value = r.base64;
-  body.appendChild(ta);
-  foot.appendChild(mkMiniBtn(I18n.t("返回"), exportWorkflowDialog));
-  foot.appendChild(
-    mkMiniBtn(I18n.t("复制到剪贴板"), () => {
-      /* 走唯一出口（renderer/app-clipboard.js 的三级链路）：这里原来直连 preload 桥 ——
-         能用，但全仓的复制出口只应该有一个（桥没应答时也得知道失败原因）。 */
-      appClipboardWrite(r.base64).then((c) =>
-        toast(
-          c && c.ok
-            ? I18n.t("已复制 Base64 到剪贴板（") + fmtBytes(r.bytes) + "）"
-            : appClipboardFailureText(c),
-          c && c.ok ? "ok" : "err",
-        ),
-      );
-    }, true),
-  );
-  toast(I18n.t("Base64 已生成（") + fmtBytes(r.bytes) + "）", "ok");
-}
-
-/* 导出方式选择 */
-function exportWorkflowDialog() {
-  if (!S.wf) {
-    toast(I18n.t("当前没有已加载的画布"), "err");
-    return;
-  }
-  openOverlay(I18n.t("导出画布"), { persistent: true });
-  const body = $("#ovBody");
-  const foot = $("#ovFoot");
-  body.appendChild(
-    hintEl(
-      I18n.t("文件方式适合含图像或体积较大的画布；Base64 适合纯文本小画布，可复制到剪贴板后粘贴到另一台客户端。"),
-    ),
-  );
-  foot.appendChild(mkMiniBtn(I18n.t("取消"), closeOverlay));
-  foot.appendChild(mkMiniBtn(I18n.t("导出为文件"), async () => {
-    closeOverlay();
-    await doExportFile();
-  }));
-  foot.appendChild(mkMiniBtn(I18n.t("复制为 Base64"), doExportBase64, true));
-}
-
-/* Base64 粘贴导入 */
-function doImportBase64() {
-  const body = $("#ovBody");
-  const foot = $("#ovFoot");
-  body.innerHTML = "";
-  foot.innerHTML = "";
-  body.appendChild(hintEl(I18n.t("粘贴 .mtnodes 的 Base64 内容：")));
-  const ta = document.createElement("textarea");
-  ta.className = "b64-area";
-  ta.placeholder = I18n.t("粘贴 Base64 内容…");
-  ta.spellcheck = false;
-  body.appendChild(ta);
-  foot.appendChild(mkMiniBtn(I18n.t("返回"), importWorkflowDialog));
-  foot.appendChild(mkMiniBtn(I18n.t("导入"), async () => {
-    const r = await window.api.mtnodesImportBase64(ta.value);
-    if (!r || !r.ok) {
-      toast(I18n.t("导入失败：") + ((r && r.error) || I18n.t("未知错误")), "err");
-      return;
-    }
-    closeOverlay();
-    adoptImportedWorkflow(r.workflow);
-  }, true));
-}
-
-/* 从应用中心删掉某个应用的画布（本轮需求：删除应用 = 应用文件夹 + 画布一同进回收站）。
-   主进程那一半是既有的 workflow:delete（save/<id>.json 与 assets/<id> 整体搬进 trash/<时间戳>__<id>/，
-   可在回收站还原）；渲染层这一半必须做完整收口，否则会留下「删掉的画布又回来」这个老坑：
-   掐待保存定时器 + 摘 wfBag + 剔运行绑定栈 + 清 nodeWfId 归属 + 记黑名单（forgetDeletedWf 一处做全）。
-   调用方（app-apps.js 的删除应用）拿回执决定要不要报成功；画布本来就已不在 = noop，不算失败。 */
+/* wf base64 io & env sanitize moved to renderer/app-wf-io.js */
 function wfDeleteById(id, opts) {
   const sid = String(id == null ? "" : id);
   const o = opts && typeof opts === "object" ? opts : {};
@@ -40290,1038 +33278,5 @@ function importWorkflowDialog() {
   foot.appendChild(mkMiniBtn(I18n.t("粘贴 Base64"), doImportBase64, true));
 }
 
-/* ============ 画布录制（take · 旁路记账）============
 
-   目的：把一次画布操作记成一条可重放的 take（文档时间轴 + 相机轨道 + UI 现场 + 光标 + 整窗壳），
-   之后由同一份渲染代码逐帧重绘（Remotion / web player），**不录屏幕像素**。
-   本段只做记账，不做渲染，也不碰文件：
-
-     · 文档：pushHistory 每笔操作前压入的那份「操作前状态」本来就是全量结果态，这里旁路抄
-       一份（takeHistorySnap 就挂在 pushHistory 的入栈那一行，不录时原样返回、零开销）；
-     · 相机：applyTransform 是 S.cam 的唯一汇聚点（applyTransformSoon 只是对同一来源的合并），
-       这一处采样就能拿到整条相机轨道；
-     · 指针 / UI 现场 / 文字关键点 / 整窗壳：由 takeHooksAttach 挂在 window / document 上
-       （开录才挂，暂停与收尾即摘），口径见本节「采样点」那一段；
-     · 时钟：只报 wall clock 毫秒，帧号一律由主进程按 take.startedAtMs 换算（唯一换算点，
-       见 canvas-doc/canvas-take.js 的 frameOf）—— 两路时钟各自的抖动不会把轨道写乱；
-     · 落盘：主进程 take:append（<数据目录>\takes\<wfId>\<takeId>.json），渲染层只上送「记什么」，
-       一个字节都不自己写。
-
-   默认不录：window.CanvasTake.start() 才打开（跑任务 2 的 runner / 将来的录制按钮从这里进）；
-   录到一半要停手用 pause() / resume()，暂停期间一条轨都不采。
-   硬约束：只记结果态，不记 op —— uid() 带 Date.now()+Math.random()，重放 create 会漂 id。 */
-function takeRec() {
-  if (!S._take)
-    S._take = {
-      on: false,
-      takeId: "",
-      wfId: "",
-      startedAtMs: 0,
-      fps: 30,
-      /* 视口：开录那一刻的真实窗口尺寸（CSS 像素）+ devicePixelRatio。播放器的帧盒按它铺，
-         壳里的布局也在同一把尺子上，两者才对得上（缺陷：以前不传，一律落到 1920×1080@2）。 */
-      viewport: null,
-      queue: [],
-      timer: 0,
-      pending: null,
-      sent: 0,
-      docs: 0,
-      cams: 0,
-      lastCam: null,
-      lastErr: "",
-      /* ── 采样侧（补的三段 + 壳快照）──
-         paused = 暂停中（一条轨都不采）；bytes = 主进程回执里的「已写字节」累计；
-         ptrs / uis / texts / shells = 各路采样条数（status 与收尾回执要报给人看） */
-      paused: false,
-      bytes: 0,
-      ptrs: 0,
-      uis: 0,
-      texts: 0,
-      shells: 0,
-      shellBytes: 0,
-      shellDropped: 0,
-      shellHash: "",
-      shellAt: 0,
-      shellTimer: 0,
-      uiTimer: 0,
-      uiPrev: { sel: [], hover: "", shells: [] },
-      textPrev: {},
-      textTimer: 0,
-      textEl: null,
-      ptrLast: null,
-      ptrScreen: null,
-      ptrDown: false,
-      obs: null,
-      hooks: false,
-      handlers: null,
-    };
-  return S._take;
-}
-
-function takeBridge() {
-  return typeof window !== "undefined" &&
-    window.api &&
-    typeof window.api.takeAppend === "function"
-    ? window.api
-    : null;
-}
-
-/* 视口口径：**开录那一刻**的真实窗口尺寸（CSS 像素）+ devicePixelRatio。
-   为什么必须记：播放器的帧盒 = take.width×height，壳快照里的布局也是按这个尺寸排的；
-   不记就落到 DEFAULT_VIEWPORT（1920×1080@2），壳与内核图层立刻不是一个尺度。
-   录制中改窗口大小不追：一条 take 只有一份视口，追就得加视口轨道（本轮不做）。 */
-function takeViewportNow() {
-  const w = Math.max(1, Math.round(Number(window.innerWidth) || 0));
-  const h = Math.max(1, Math.round(Number(window.innerHeight) || 0));
-  const dpr = Number(window.devicePixelRatio) || 1;
-  return { width: w, height: h, dpr: Math.round(dpr * 100) / 100 };
-}
-
-/* 上送时随批带的 start：主进程只在**第一次**见到这条 take 时用它建账，所以三个视口键
-   必须跟着一起走（否则主进程侧建的还是默认视口）。 */
-function takeStartPayload(rec) {
-  const vp = (rec && rec.viewport) || takeViewportNow();
-  return {
-    startedAtMs: rec.startedAtMs,
-    fps: rec.fps,
-    wfName: (S.wf && S.wf.name) || "",
-    width: vp.width,
-    height: vp.height,
-    dpr: vp.dpr,
-  };
-}
-
-/* 上送用的文档形状：只带真源五键（take 的文档轨道与 contentHash 覆盖面一致）。
-   节点上的 data: URL（封面这类 base64 图片）在回放里一个像素都不画，落账前先剔掉 ——
-   口径只有一处（canvas-take.js 的 stripBinary，回放页生成也用同一份）。在这儿剔是为了
-   **过 IPC 之前就小掉**：一条 12.9s 的录制里它就占整页 40%。 */
-function takeDocPayload(doc) {
-  const d = doc || {};
-  const cur = S.wf || {};
-  const T = typeof window !== "undefined" ? window.MTCanvasTake : null;
-  const nodes = d.nodes || [];
-  return {
-    name: String((d.name != null ? d.name : cur.name) || ""),
-    nodes: T && typeof T.stripBinary === "function" ? T.stripBinary(nodes) : nodes,
-    wires: d.wires || [],
-    groups: d.groups || [],
-    marks: d.marks || [],
-  };
-}
-
-/* pushHistory 的旁路：录的时候抄一份结果态，不录时原样返回（调用点写成一行，行为不变） */
-function takeHistorySnap(snap) {
-  const rec = takeRec();
-  if (rec.on && snap) takeQueueDoc(snap);
-  return snap;
-}
-
-/* 只认「正在录的那张画布」：录制中途切到别的画布时，那边的 pushHistory / 相机变换一律不记 ——
-   一份 take 只能有一条文档时间轴，混进第二张画布，重放出来就是两张图叠在一起。 */
-function takeOwnsCanvas(rec) {
-  const id = (S.wf && S.wf.id) || "";
-  return !rec.wfId || !id || id === rec.wfId;
-}
-
-function takeQueueDoc(doc) {
-  const rec = takeRec();
-  if (!rec.on || !doc || !takeOwnsCanvas(rec)) return;
-  rec.queue.push({ t: "doc", ms: Date.now(), doc: takeDocPayload(doc) });
-  rec.docs++;
-  /* 文档态**立刻上送**（不攒批）：Agent 侧的编辑回执也在往同一条账里写，这一份晚到就会被
-     排到它后面，重放会先看到「改后」再看到「改前」。相机采样才走攒批（一次拖动几十帧）。 */
-  takeFlush();
-}
-
-/* applyTransform 的旁路：值没变就一条都不记（平移时每帧都会走到这里） */
-function takeRecordCam() {
-  const rec = takeRec();
-  if (!rec.on || !takeOwnsCanvas(rec)) return;
-  const cam = S.cam || {};
-  const x = Number(cam.x) || 0;
-  const y = Number(cam.y) || 0;
-  const z = Number(cam.z) || 1;
-  const last = rec.lastCam;
-  if (last && last.x === x && last.y === y && last.z === z) return;
-  rec.lastCam = { x, y, z };
-  rec.queue.push({ t: "cam", ms: Date.now(), x, y, z });
-  rec.cams++;
-  takeScheduleFlush();
-}
-
-/* ── 采样点：指针 / UI 现场 / 文字关键点 / 整窗壳快照 ────────────────────────────
-   uiTrack / pointer / shellTrack 的契约（读回、同帧合并、裁剪）早就齐了，缺的是采样；
-   这一段按 canvas-take.js 的条目形状补齐，一条都不自己发明：
-
-     · pointer：**窗口像素是主口径**（clientX / clientY），落账时用 toStage
-       （applyTransform 的逆，含 canvas 边框与 translate+scale）反算世界坐标 —— 内核的
-       pointer 轨只认世界坐标（回放按相机把它画回画面）；窗口像素随条目一起上送
-       （sx / sy / inCanvas），内核只挑 x / y / down 三个键。
-       **只记点击事件（按下 / 抬起），移动不落账**：两次点击之间的轨迹谁也没录过，所以回放侧
-       也不补间 —— 一次点击就是一次「跳到这儿」，中间那段位移补出来只会是假动作（以前那套
-       「≥4px 且 ≥60ms 抽稀 + 停顿补落点」一秒能落十几条，等于把半个屏幕录像塞进 pointer 轨）。
-       最后一次指针位置仍记在 rec.ptrScreen（悬停命中的依据），但它不是账。
-     · ui：选中 / 悬停 / 展开壳 / 当前钻进的节点层 / 节点头部菜单条那排按钮，只在真的变了时
-       push（250ms 轮询 + 指针事件后即时补）。前几个键恒为具体值（空数组 / 空串），
-       **不用 undefined 表示「删除」**：跨 IPC 的 structured clone 会把 undefined 值的键整条
-       抹掉，删除会变成静默丢失。
-       layer = 当前钻进的那颗 super（空 = 根画布）：相机是**按层**存的（S.levelViews），
-       同一条 take 里镜头属于哪一层不看这个键根本对不上 —— 回放侧拿它筛该画哪批节点。
-       head = 每颗节点头部菜单条上**真实**的那排按钮（徽标 / ⚙ / ▶ / ■ / 批量 …），
-       记真值而不是在内核里按 kind 再猜一套：猜出来的那套迟早和真画布不一样。
-     · 文字关键点：画布节点字段（标题 / 正文 / 参数框）与壳内输入框（含 #assistInput），
-       停笔（700ms 没有新输入）与失焦时记**整串值**；值没变不记。键名 text:<nid>:<tag>#<序号>
-       或 text:#<元素 id>，落在 uiTrack 上（内核只有五段轨，它本来就是「现场」那一轨）。
-     · 壳快照：document.body 整窗外壳。序列化前**先克隆**，后面所有裁剪都只动克隆；真 DOM
-       上只量几何（不可见子树、滚出可视区的条目正文、要换空位的媒体），一个字节都不改用户的界面。
-       MutationObserver 一有变化就标记，但**最短 1.5s 一份**（账攒到 8MB / 16MB 就放稀到
-       4s / 8s），内容哈希一样的直接丢。
-       **只录界面上看得见的东西**：不可见子树（display:none / hidden / 零几何）整棵换成一只
-       占位元素、滚出可视区的条目正文 →「…」、webview / video / live2d → 同尺寸空位、
-       #canvas 内部整个清空（画布内容由文档轨道逐帧重画，R.mount 反正会先清宿主）、
-       #stage 的内联 transform（相机走 camTrack，留着的话平移期间每份快照都「不一样」，
-       去重与体积都完蛋）、录制胶囊（#takeUi / #takeToast）。
-       可见内容本身也可能很大（会话正文摊在屏上就是几百 KB）：一份超 320KB 的保底动作是
-       把最大的可滚内容区折成同尺寸空位（面板位置 / 尺寸不变）。
-       字节上限与 canvas-take.js 的 SOFT_LIMITS.shellBytes 同口径（32MB）：超了不再采壳。
-
-   边界：不录时零开销 —— 监听只在开录时挂（takeHooksAttach），采样点统一走 takeLive() 早退。 */
-const TAKE_TEXT_IDLE_MS = 700; /* 停笔：这么久没有新输入就把整串值记下来 */
-const TAKE_UI_POLL_MS = 250; /* UI 现场轮询（选中 / 悬停 / 展开壳） */
-/* 壳快照最短间隔：录制胶囊上的秒数 / 字节数每 500ms 重绘一次，间隔太短就会被它带节奏
-   （400ms 时一分钟的账能录进五十多份壳，8MB 上限一分钟就顶）。1.5s 一份，面板切换照样跟得上。 */
-const TAKE_SHELL_MIN_MS = 1500;
-/* 与 canvas-take.js 的 shellBytes 软上限同口径（32MB） */
-const TAKE_SHELL_MAX_BYTES = 32 * 1024 * 1024;
-/* 录制器自己的键面不进壳快照（它是「正在录」这件事的读数，不是被录的画布现场；
-   而且它每半秒变一次，留着就是把壳快照的频率与体积一起毁掉）。 */
-const TAKE_SHELL_SELF_SEL = "#takeUi, #takeToast";
-const TAKE_SHELL_MAX_TRIM = 200; /* 一次最多换掉多少条「看不见的正文」 */
-/* 快照走查上限：不可见子树的判据要逐个量布局，一次录制里 1.5s 走一遍，给个硬上限免得
-   超大 DOM 把录制卡住（走不完的部分照旧进快照，只是少裁一点）。 */
-const TAKE_SHELL_WALK_MAX = 8000;
-/* 一份壳快照的目标上限（只对**可见内容**超标的场景生效）：可见的会话正文在屏上时一份就几百 KB，
-   超预算就把最大的可滚内容区折成同尺寸空位（面板位置 / 尺寸不变），折到预算以内为止。 */
-const TAKE_SHELL_BUDGET = 320 * 1024;
-
-/** 在录、没暂停、而且录的还是「正在看的那张画布」→ 返回 rec；否则 null（所有采样点的第一个门） */
-function takeLive() {
-  const rec = takeRec();
-  if (!rec.on || rec.paused) return null;
-  /* 录制中途切到别的画布：那边的指针 / 现场 / 壳一律不记（与 takeRecordCam 同一条纪律） */
-  return takeOwnsCanvas(rec) ? rec : null;
-}
-
-/* 世界坐标：toStage 就是 applyTransform 的逆。指针在画布外时同样算得出一个确定的世界点
-   （只是落在可视区之外），所以这里不另设分支，只用 inCanvas 把「在不在画布里」记下来。 */
-function takeWorldPoint(sx, sy) {
-  const cv = $("#canvas");
-  let inCanvas = false;
-  if (cv) {
-    const r = cv.getBoundingClientRect();
-    inCanvas = sx >= r.left && sx <= r.right && sy >= r.top && sy <= r.bottom;
-  }
-  const p = toStage(sx, sy);
-  return {
-    x: Math.round((Number(p.x) || 0) * 100) / 100,
-    y: Math.round((Number(p.y) || 0) * 100) / 100,
-    inCanvas,
-  };
-}
-
-/* 一个光标点落账：「窗口像素 → 世界坐标」只在这里做一次（只在按下 / 抬起时调） */
-function takePushPointer(sx, sy, ms, down) {
-  const rec = takeLive();
-  if (!rec) return;
-  const w = takeWorldPoint(sx, sy);
-  rec.queue.push({
-    t: "pointer",
-    ms,
-    pt: { x: w.x, y: w.y, down: !!down, sx, sy, inCanvas: w.inCanvas },
-  });
-  rec.ptrs++;
-  rec.ptrLast = { sx, sy, ms };
-  takeScheduleFlush();
-  /* 点击往往就是选中 / 展开壳发生的那一刻：落一个点就顺手看一眼现场（变了才记） */
-  takeSampleUi();
-}
-
-/** 指针采样：**只记点击事件** —— down（按下）/ up（抬起，带坐标）；move 只更新「手现在在哪」，
-    不落账（它只给悬停命中用）。两次事件之间那段位移从来没录过，所以回放侧也**不补间**：
-    停在上一次点击处，到点直接跳过去（见 take-player.js 的 cursorAt）。 */
-function takeRecordPointer(ev, kind) {
-  const rec = takeLive();
-  if (!rec || !ev) return;
-  const sx = Number(ev.clientX);
-  const sy = Number(ev.clientY);
-  if (!isFinite(sx) || !isFinite(sy)) return;
-  rec.ptrScreen = { sx, sy };
-  if (kind !== "down" && kind !== "up") return;
-  const now = Date.now();
-  if (kind === "down") {
-    rec.ptrDown = true;
-    takePushPointer(sx, sy, now, true);
-    return;
-  }
-  /* up：这一条自己 down=false，落账后再把状态清掉 */
-  takePushPointer(sx, sy, now, false);
-  rec.ptrDown = false;
-}
-
-/* 悬停：按最后一次指针位置做 DOM 命中（比世界坐标命中更准 —— 壳层 / 端子 / 内容都算） */
-function takeHoverId(rec) {
-  const s = (rec || takeRec()).ptrScreen;
-  if (!s || typeof document.elementFromPoint !== "function") return "";
-  let el = null;
-  try {
-    el = document.elementFromPoint(s.sx, s.sy);
-  } catch (_) {
-    el = null;
-  }
-  const host = el && el.closest ? el.closest("[data-nid]") : null;
-  const id = host ? String(host.dataset.nid || "") : "";
-  return id && nodeById(id) ? id : "";
-}
-
-/** 节点头部菜单条上那排按钮的真值：种类图标 / 标题 / ? / ✕ 由渲染内核自己画，
-    这里只收它们中间那段（徽标 / ⚙ 设置 / ▶ 运行 / ■ 停止 / 批量 …）。
-    形状：[tag, class, text, innerHTML?]（最后一项只在没有文字时给，图标按钮靠它还原）。 */
-function takeHeadButtons() {
-  const stage = typeof $ === "function" ? $("#stage") : null;
-  if (!stage || typeof stage.querySelectorAll !== "function") return {};
-  const out = {};
-  for (const el of stage.querySelectorAll(".wf-node[data-nid]")) {
-    const nid = String((el.dataset && el.dataset.nid) || "");
-    if (!nid) continue;
-    let head = null;
-    for (const c of el.children) if (c.classList && c.classList.contains("n-head")) head = c;
-    if (!head) continue;
-    const list = [];
-    for (const b of head.children) {
-      const cls = String(b.getAttribute("class") || "");
-      if (!cls) continue;
-      if (/(^|\s)n-drag-handle(\s|$)/.test(cls) || /(^|\s)n-title(\s|$)/.test(cls)) continue;
-      if (/(^|\s)n-help-btn(\s|$)/.test(cls) || /(^|\s)n-del(\s|$)/.test(cls)) continue;
-      const text = String(b.textContent || "").replace(/\s+/g, " ").trim();
-      const row = [String(b.tagName || "SPAN").toLowerCase(), cls, text];
-      if (!text) {
-        const inner = String(b.innerHTML || "");
-        if (inner && inner.length <= 600) row.push(inner);
-      }
-      list.push(row);
-    }
-    if (list.length) out[nid] = list;
-  }
-  return out;
-}
-
-/** UI 现场：选中 / 悬停 / 展开壳 / 当前层 / 头部按钮（值恒为具体值，见本节头注释） */
-function takeUiSnapshot(rec) {
-  const ids = [];
-  if (S.selSet && typeof S.selSet.forEach === "function" && S.selSet.size)
-    S.selSet.forEach((id) => ids.push(String(id)));
-  else if (S.sel) ids.push(String(S.sel));
-  ids.sort();
-  const shells = [];
-  for (const n of (S.wf && S.wf.nodes) || [])
-    if (n && n.kind === "super" && n.superOpen) shells.push(String(n.id));
-  shells.sort();
-  return {
-    sel: ids,
-    hover: takeHoverId(rec),
-    shells,
-    layer: String((typeof currentSuperFocus === "function" && currentSuperFocus()) || ""),
-    head: takeHeadButtons(),
-  };
-}
-
-/** 采一次 UI 现场：只把变了的键塞进一条 ui 条目（没变就一条都不记） */
-function takeSampleUi() {
-  const rec = takeLive();
-  if (!rec) return;
-  const snap = takeUiSnapshot(rec);
-  const prev = rec.uiPrev || { sel: [], hover: "", shells: [], layer: "", head: {} };
-  const set = {};
-  let changed = false;
-  for (const k of ["sel", "hover", "shells", "layer", "head"]) {
-    if (JSON.stringify(snap[k]) === JSON.stringify(prev[k])) continue;
-    set[k] = snap[k];
-    changed = true;
-  }
-  if (!changed) return;
-  rec.uiPrev = snap;
-  rec.queue.push({ t: "ui", ms: Date.now(), ui: set });
-  rec.uis++;
-  takeScheduleFlush();
-}
-
-/** 能不能当「文字关键点」采：输入控件 / 可选区（密码框一律不采，值不许进 take） */
-function takeIsField(el) {
-  if (!el || !el.tagName) return false;
-  const tag = String(el.tagName);
-  if (tag === "TEXTAREA" || tag === "SELECT") return true;
-  if (tag === "INPUT") return String(el.type || "") !== "password";
-  return !!el.isContentEditable;
-}
-
-function takeFieldValueOf(el) {
-  if (!el) return "";
-  if (typeof el.value === "string") return el.value;
-  return String(el.textContent || "");
-}
-
-/* 字段的稳定键：画布节点字段认「节点 id + 标签名 + 同标签序号」；壳内输入框认 id
-   （#assistInput 这类）。键要能从结果态复原出来，所以不用随机 id / 文案。 */
-function takeFieldKeyOf(el) {
-  if (!el || !el.tagName) return "";
-  const tag = String(el.tagName).toLowerCase();
-  const host = el.closest ? el.closest("[data-nid]") : null;
-  const nid = host ? String(host.dataset.nid || "") : "";
-  if (nid) {
-    const list = host.querySelectorAll(tag);
-    let idx = 0;
-    for (let i = 0; i < list.length; i++)
-      if (list[i] === el) {
-        idx = i;
-        break;
-      }
-    return "text:" + nid + ":" + tag + "#" + idx;
-  }
-  if (el.id) return "text:#" + String(el.id);
-  return "";
-}
-
-/** 文字关键点：记整串值（停笔 / 失焦时各调一次）；值没变不记 */
-function takeRecordText(el) {
-  const rec = takeLive();
-  if (!rec || !takeIsField(el)) return;
-  const key = takeFieldKeyOf(el);
-  if (!key) return;
-  const val = takeFieldValueOf(el);
-  if (rec.textPrev[key] === val) return;
-  rec.textPrev[key] = val;
-  /* 落 uiTrack：键名 text:… 与 sel / hover / shells 互不冲突 */
-  rec.queue.push({ t: "ui", ms: Date.now(), ui: { [key]: val } });
-  rec.texts++;
-  takeScheduleFlush();
-}
-
-/** 停笔计时：700ms 没有新输入就把那一格的值记下来（继续输入就重新计时） */
-function takeArmTextIdle(el) {
-  const rec = takeLive();
-  if (!rec) return;
-  if (rec.textTimer) clearTimeout(rec.textTimer);
-  rec.textEl = el;
-  rec.textTimer = setTimeout(() => {
-    rec.textTimer = 0;
-    const r = takeLive();
-    if (!r) return;
-    const el0 = r.textEl;
-    r.textEl = null;
-    takeRecordText(el0);
-  }, TAKE_TEXT_IDLE_MS);
-}
-
-/* FNV-1a（32 位）+ 长度：壳快照的内容哈希（只用于去重，不参与重放） */
-function takeHashOf(s) {
-  let h = 0x811c9dc5;
-  for (let i = 0; i < s.length; i++) {
-    h ^= s.charCodeAt(i);
-    h = (h * 0x01000193) >>> 0;
-  }
-  return h.toString(16).padStart(8, "0") + "-" + s.length.toString(16);
-}
-
-/* 元素 → 「从 root 起算的子节点下标路径」（克隆照这条路径改，真 DOM 不动） */
-function takePathOf(root, el) {
-  const path = [];
-  let cur = el;
-  while (cur && cur !== root) {
-    const p = cur.parentElement;
-    if (!p) return null;
-    path.unshift(Array.prototype.indexOf.call(p.children, cur));
-    cur = p;
-  }
-  return cur === root ? path : null;
-}
-
-function takeByPath(root, path) {
-  let el = root;
-  for (let i = 0; i < path.length; i++) {
-    const kids = el && el.children;
-    if (!kids || !kids[path[i]]) return null;
-    el = kids[path[i]];
-  }
-  return el;
-}
-
-/* 真 DOM 上量一次：不可见子树 / 滚出可视区的叶子正文 / 要换空位的媒体 / 可滚内容区，
-   一律记路径（克隆之后照路径改，真 DOM 一个字节都不动） */
-function takeShellTrimTargets(root) {
-  /* ① 不可见子树：**回放里它本来就不占一个像素**，一个字节都不该进 take（实测一次 36 秒的
-     录制里，藏在 display:none 里的助手会话正文独占整窗快照的 646KB / 835KB）。
-     判据用布局真值（不渲染 / hidden / 零几何），不看 class 名 —— 类名会变，布局不会。
-     只收「有内容」的那种（有子节点或有正文）：空壳删了对画面没有任何影响，不值一次走查。 */
-  const hidden = [];
-  let walks = TAKE_SHELL_WALK_MAX;
-  const walkHidden = (el) => {
-    for (let i = 0; i < el.children.length && walks > 0; i++) {
-      const c = el.children[i];
-      walks--;
-      let shown = true;
-      try {
-        if (typeof c.checkVisibility === "function")
-          shown = c.checkVisibility({ checkVisibilityCSS: true, checkOpacity: false });
-        else shown = c.getClientRects().length > 0;
-      } catch (_) {
-        shown = true;
-      }
-      /* display:contents 这类：自己没盒子、子节点照渲染 —— 子节点有几何就不许整棵删 */
-      if (!shown && c.children.length) {
-        for (const k of c.children) {
-          if (k.getClientRects().length) {
-            shown = true;
-            break;
-          }
-        }
-      }
-      if (!shown) {
-        if (c.children.length || String(c.textContent || "").trim()) {
-          const p = takePathOf(root, c);
-          if (p) hidden.push(p);
-        }
-        continue; /* 整棵都不再往下走 */
-      }
-      walkHidden(c);
-    }
-  };
-  walkHidden(root);
-  const texts = [];
-  const media = [];
-  for (const el of root.querySelectorAll(
-    "video, webview, [data-live2d], #assistLive2d, #assistLive2d canvas",
-  )) {
-    const p = takePathOf(root, el);
-    if (!p) continue;
-    const r = el.getBoundingClientRect();
-    media.push({
-      path: p,
-      tag: String(el.tagName || "").toLowerCase(),
-      w: Math.round(r.width),
-      h: Math.round(r.height),
-    });
-  }
-  /* 条目正文：只在「真的能滚」的容器里找叶子 —— 不扫全树（一份快照几十毫秒就打不住） */
-  const hosts = [];
-  const cands = root.querySelectorAll("div, ul, ol, section, aside, main");
-  for (let i = 0; i < cands.length && i < 1500; i++) {
-    const el = cands[i];
-    if (!(el.scrollHeight > el.clientHeight + 4) || el.clientHeight < 1) continue;
-    const ov = getComputedStyle(el).overflowY;
-    if (ov === "auto" || ov === "scroll") hosts.push(el);
-  }
-  for (const host of hosts) {
-    const hr = host.getBoundingClientRect();
-    const leaves = host.querySelectorAll("*");
-    for (let i = 0; i < leaves.length && texts.length < TAKE_SHELL_MAX_TRIM; i++) {
-      const el = leaves[i];
-      if (el.children.length) continue; /* 只认叶子：换正文不能把结构一起换掉 */
-      if (String(el.textContent || "").trim().length < 20) continue;
-      const r = el.getBoundingClientRect();
-      if (!r.width && !r.height) continue;
-      if (r.bottom > hr.top + 1 && r.top < hr.bottom - 1) continue; /* 还看得见 */
-      const p = takePathOf(root, el);
-      if (p) texts.push(p);
-    }
-  }
-  /* 可滚内容区（超预算时的保底折点）：按克隆后的字节数从大到小排，只要几条，现量。
-     #canvas 里面的不算：那一片马上要整个清空，清空会改它内部的下标路径。 */
-  const collapses = hosts
-    .filter((el) => !(el.closest && el.closest("#canvas")))
-    .map((el) => ({ path: takePathOf(root, el), bytes: String(el.innerHTML || "").length }))
-    .filter((h) => h.path && h.bytes > 8 * 1024)
-    .sort((a, b) => b.bytes - a.bytes);
-  return { hidden, texts, media, collapses };
-}
-
-/* 壳快照的根样式：**body 自己的排版与主题令牌都带不进 outerHTML** —— `body` 元素一进
-   innerHTML 就被解析器摘掉，壳退化成普通 block（#layout 的 flex:1 失效，画布面板塌成一条
-   细框），body.theme-* 上重定义的 --bg / --bd 一整套令牌也一起丢。这里把 body 的排版键与
-   **所有已算出的自定义属性**抄成一层 .take-shell-root 的内联样式，尺寸给 100%（壳多大它多大，
-   跟着帧盒走）。抄的是算出来的值，不是复制一份规则表。 */
-function takeShellRootCss() {
-  const b = document.body;
-  if (!b) return "";
-  const cs = getComputedStyle(b);
-  const box = [
-    "display",
-    "flex-direction",
-    "flex-wrap",
-    "align-items",
-    "justify-content",
-    "gap",
-    "padding",
-    "box-sizing",
-    "overflow",
-    "font-family",
-    "font-size",
-    "line-height",
-    "color",
-    "background-color",
-  ];
-  const out = ["position:absolute", "left:0", "top:0", "width:100%", "height:100%"];
-  for (const k of box) {
-    const v = cs.getPropertyValue(k);
-    if (v) out.push(k + ":" + v);
-  }
-  for (let i = 0; i < cs.length; i++) {
-    const p = cs[i];
-    if (p.slice(0, 2) === "--") out.push(p + ":" + cs.getPropertyValue(p));
-  }
-  return out.join(";");
-}
-
-/** 整窗壳快照（已裁过的 outerHTML）：只读、只量几何，改的全是克隆 */
-function takeShellHtml() {
-  const root = document.body;
-  if (!root) return "";
-  const trim = takeShellTrimTargets(root);
-  const clone = root.cloneNode(true); /* 先克隆：后面所有裁剪都只动这一份 */
-  /* ⓪ 不可见子树整棵换掉（display:none / hidden / 零几何）：回放里它本来就不占一个像素。
-        换成一只 <div hidden> 而不是删节点 —— 删节点会让后面兄弟的元素下标整体前移，
-        后面那些按「子节点下标路径」量好的裁剪目标（正文 / 媒体 / 可滚区）就会指到别人身上；
-        占位元素带 hidden，同样不占布局、也不占几十字节以上。 */
-  for (let i = trim.hidden.length - 1; i >= 0; i--) {
-    const el = takeByPath(clone, trim.hidden[i]);
-    if (!el || !el.parentElement) continue;
-    const stub = clone.ownerDocument.createElement("div");
-    stub.setAttribute("hidden", "");
-    el.parentElement.replaceChild(stub, el);
-  }
-  /* ① 滚出可视区的条目正文 →「…」 */
-  for (const p of trim.texts) {
-    const el = takeByPath(clone, p);
-    if (el) el.textContent = "…";
-  }
-  /* ② 媒体 → 同尺寸空位（webview 带登录态、video 是解码器、live2d 是 GPU 画布，
-        这些东西在 outerHTML 里没有可重放的内容） */
-  for (const m of trim.media) {
-    const el = takeByPath(clone, m.path);
-    if (!el || !el.parentElement) continue;
-    const box = clone.ownerDocument.createElement("div");
-    box.className = "take-blank take-blank-" + m.tag;
-    box.setAttribute("data-take-empty", m.tag);
-    if (m.w || m.h) box.setAttribute("style", "width:" + m.w + "px;height:" + m.h + "px");
-    el.parentElement.replaceChild(box, el);
-  }
-  /* ③ #canvas 内部全清空（连线 / 端子 / 标注每帧由文档轨道重算，容器与工具条留着）：
-        回放侧 take-player 的 R.mount 是先 removeChild 掉宿主的所有子节点再贴新场景的 ——
-        壳里那份节点卡片 / 连线 / 坐标轴一帧都不会显示，留着只是每份快照多几十 KB，
-        而且它们一改就换一份壳（去重直接失效）。 */
-  const cv = clone.querySelector("#canvas");
-  if (cv) while (cv.firstChild) cv.removeChild(cv.firstChild);
-  /* ④ #stage 的内联 transform 剔掉：相机走 camTrack，留着会让平移期间每份快照都「不一样」 */
-  const st = clone.querySelector("#stage");
-  if (st) st.removeAttribute("style");
-  /* ⑤ 录制器自己的键面剔掉（见 TAKE_SHELL_SELF_SEL 的注释）：它是「正在录」的读数，不是现场 */
-  for (const self of clone.querySelectorAll(TAKE_SHELL_SELF_SEL)) self.remove();
-  /* ⑥ 体积闸（保底）：可见内容也可能很大（会话正文摊在屏上时一份快照就是几百 KB）。
-        超预算就按「最大的可滚内容区」依次折成同尺寸空位 —— 面板位置 / 尺寸不变，只把里面
-        成百上千条正文换成空位；折到预算以内就停手（没超就一条都不折，画面与录制时一致）。
-    ⑦ 根换成一层 div：body 的排版 + 主题令牌（见 takeShellRootCss）+ 录制时 body 的那串 class。
-        注意 class **不能只挂在这层 div 上**：应用 CSS 里的皮肤 / 视图规则一律以 body.X 起头
-        （body.ef-skin / body.view-workflow …），挂在 div 上一条都不命中，回放页会整窗退回旧
-        皮肤。所以另写一份 data-take-body-class —— 回放侧（canvas-take.shellBodyClassOf →
-        take-html / take-player）原样把这串类写到真正的 <body> 上。class 里那份留着，老的
-        take 只认它（同一串类，两种读法）。 */
-  const bodyCls = root.className ? String(root.className) : "";
-  const cls = "take-shell-root" + (bodyCls ? " " + bodyCls : "");
-  const rootCss = takeShellRootCss();
-  const wrap = (inner) =>
-    '<div class="' + cls + '"' +
-    (bodyCls ? ' data-take-body-class="' + bodyCls.replace(/"/g, "&quot;") + '"' : "") +
-    ' style="' + rootCss + '">' + inner + "</div>";
-  let html = wrap(clone.innerHTML);
-  for (let i = 0; i < trim.collapses.length && html.length > TAKE_SHELL_BUDGET; i++) {
-    const host = takeByPath(clone, trim.collapses[i].path);
-    /* 只认真元素：那一格要是已经被换成注释（不可见子树）或干脆没了，就跳过这一条 */
-    if (!host || host.nodeType !== 1 || host === cv) continue;
-    const box = clone.ownerDocument.createElement("div");
-    box.setAttribute("data-take-collapsed", "scroll");
-    box.setAttribute("style", "width:100%;height:100%");
-    while (host.firstChild) host.removeChild(host.firstChild);
-    host.appendChild(box);
-    html = wrap(clone.innerHTML);
-  }
-  return html;
-}
-
-/** 采一份壳快照：内容哈希去重 + 字节软上限（与 canvas-take.js 同口径） */
-function takeSampleShell(src) {
-  const rec = takeLive();
-  if (!rec) return;
-  const html = takeShellHtml();
-  if (!html) return;
-  const h = takeHashOf(html);
-  if (rec.shellHash === h) return; /* 与上一份一样：一条都不记 */
-  if (rec.shellBytes + html.length > TAKE_SHELL_MAX_BYTES) {
-    rec.shellDropped++; /* 超软上限：不再往里塞（内核那侧也只 warn） */
-    return;
-  }
-  rec.shellHash = h;
-  rec.shellBytes += html.length;
-  rec.shellAt = Date.now();
-  rec.shells++;
-  rec.queue.push({ t: "shell", ms: Date.now(), html, src: src || "ui" });
-  takeScheduleFlush();
-}
-
-/* 壳采样间隔：账小的时候照 1.5s 走；账已经攒到 8MB / 16MB 就放稀到 4s / 8s。
-   长录制不该因为「界面一直在动」就把账录成几百 MB —— 内容那半已经靠「只录可见 + 体积闸」
-   压过了，剩下能省的只有重复的壳。 */
-function takeShellIntervalMs(rec) {
-  const mb = rec.shellBytes / (1024 * 1024);
-  if (mb > 16) return 8000;
-  if (mb > 8) return 4000;
-  return TAKE_SHELL_MIN_MS;
-}
-
-/* MutationObserver 的落点：抖得再凶也只按「当前档位的最短间隔」走 */
-function takeMarkShellDirty() {
-  const rec = takeLive();
-  if (!rec || rec.shellTimer) return;
-  const wait = Math.max(0, takeShellIntervalMs(rec) - (Date.now() - (rec.shellAt || 0)));
-  rec.shellTimer = setTimeout(() => {
-    rec.shellTimer = 0;
-    takeSampleShell("mutation");
-  }, wait);
-}
-
-/** 挂采样：开录时一次（暂停 / 收尾时由 takeHooksDetach 摘干净） */
-function takeHooksAttach() {
-  const rec = takeRec();
-  if (rec.hooks) return;
-  rec.hooks = true;
-  const H =
-    rec.handlers ||
-    (rec.handlers = {
-      down: (ev) => takeRecordPointer(ev, "down"),
-      up: (ev) => takeRecordPointer(ev, "up"),
-      move: (ev) => takeRecordPointer(ev, "move"),
-      /* 输入 / 失焦：停笔记一次、失焦再记一次（同一格值没变就只落一条） */
-      input: (ev) => {
-        if (takeLive() && takeIsField(ev.target)) takeArmTextIdle(ev.target);
-      },
-      blur: (ev) => {
-        if (takeLive() && takeIsField(ev.target)) takeRecordText(ev.target);
-      },
-    });
-  window.addEventListener("pointerdown", H.down, true);
-  window.addEventListener("pointerup", H.up, true);
-  window.addEventListener("pointermove", H.move, { capture: true, passive: true });
-  document.addEventListener("input", H.input, true);
-  document.addEventListener("focusout", H.blur, true);
-  if (typeof MutationObserver === "function" && document.body) {
-    rec.obs = new MutationObserver((list) => {
-      /* 平移 / 缩放每帧都在改 #stage 的 transform：那条不算「壳变了」（见 takeShellHtml ④）。
-         录制胶囊（#takeUi / #takeToast）自己每半秒重绘一次：它不进快照（⑤），也不算壳变了 ——
-         少了这一条，观察器会被自家读数带着跑，白白克隆 + 序列化整窗。 */
-      const hit = list.some(
-        (m) =>
-          !(
-            (m.target && m.target.closest && m.target.closest(TAKE_SHELL_SELF_SEL)) ||
-            (m.type === "attributes" &&
-              m.attributeName === "style" &&
-              m.target &&
-              m.target.id === "stage")
-          ),
-      );
-      if (hit) takeMarkShellDirty();
-    });
-    rec.obs.observe(document.body, {
-      childList: true,
-      subtree: true,
-      attributes: true,
-      characterData: true,
-    });
-  }
-  rec.uiTimer = setInterval(takeSampleUi, TAKE_UI_POLL_MS);
-  takeSampleUi(); /* 起手那一份现场 */
-  takeSampleShell("start"); /* 起手那一份壳 */
-}
-
-/** 摘采样：暂停 / 收尾时调（监听、观察器、三个计时器一并清掉） */
-function takeHooksDetach() {
-  const rec = takeRec();
-  if (rec.uiTimer) {
-    clearInterval(rec.uiTimer);
-    rec.uiTimer = 0;
-  }
-  if (rec.shellTimer) {
-    clearTimeout(rec.shellTimer);
-    rec.shellTimer = 0;
-  }
-  if (rec.textTimer) {
-    clearTimeout(rec.textTimer);
-    rec.textTimer = 0;
-  }
-  rec.textEl = null;
-  rec.ptrScreen = null;
-  if (rec.obs) {
-    try {
-      rec.obs.disconnect();
-    } catch (_) {
-      /* 已经断开过 */
-    }
-    rec.obs = null;
-  }
-  if (!rec.hooks) return;
-  rec.hooks = false;
-  const H = rec.handlers;
-  if (!H) return;
-  window.removeEventListener("pointerdown", H.down, true);
-  window.removeEventListener("pointerup", H.up, true);
-  window.removeEventListener("pointermove", H.move, true);
-  document.removeEventListener("input", H.input, true);
-  document.removeEventListener("focusout", H.blur, true);
-}
-
-/* 攒批上送：相机采样一次一送会把 IPC 打成筛子 */
-function takeScheduleFlush() {
-  const rec = takeRec();
-  if (!rec.on || rec.timer) return;
-  rec.timer = setTimeout(() => {
-    rec.timer = 0;
-    takeFlush();
-  }, 700);
-}
-
-async function takeFlush() {
-  const rec = takeRec();
-  if (!rec.on) return { ok: false, error: "off" };
-  const api = takeBridge();
-  if (!api) return { ok: false, error: "no_bridge" };
-  if (rec.timer) {
-    clearTimeout(rec.timer);
-    rec.timer = 0;
-  }
-  /* 串行排队：文档态立刻上送、相机采样攒批，两条路都会叫到这里 —— 排进同一条链，
-     免得两批交叉上送（后到的那批反而先落盘，轨道顺序就乱了） */
-  const prev = rec.pending || Promise.resolve();
-  rec.pending = prev.then(
-    () => takeSendBatch(rec, api),
-    () => takeSendBatch(rec, api),
-  );
-  return rec.pending;
-}
-
-async function takeSendBatch(rec, api) {
-  if (!rec.on || !rec.queue.length) return { ok: true, sent: 0 };
-  const batch = rec.queue.splice(0, 400);
-  try {
-    const r = await api.takeAppend({
-      wfId: rec.wfId,
-      takeId: rec.takeId,
-      start: takeStartPayload(rec),
-      entries: batch,
-    });
-    if (r && r.ok) {
-      rec.sent += batch.length;
-      /* 已写字节：主进程每次落盘回的就是「当时那份 take 文件」的字节数，
-         取最后一次的值（同一份账累计覆盖写，不该把每次的字节加在一起） */
-      if (r.bytes) rec.bytes = Number(r.bytes) || rec.bytes;
-      rec.lastErr = "";
-    } else {
-      /* 上送失败：把这批退回队头（宁可下次重发，不许静默丢帧） */
-      rec.queue = batch.concat(rec.queue);
-      rec.lastErr = String((r && r.error) || "append_failed");
-    }
-  } catch (err) {
-    rec.queue = batch.concat(rec.queue);
-    rec.lastErr = String((err && err.message) || err);
-  }
-  if (rec.queue.length) takeScheduleFlush();
-  return { ok: !rec.lastErr, sent: batch.length, error: rec.lastErr };
-}
-
-/** 开录：先记一份「现在的画布」当基础态（没有它，后面所有差量都没有可贴的地方） */
-function canvasTakeStart(opts) {
-  const o = opts && typeof opts === "object" ? opts : {};
-  const rec = takeRec();
-  if (rec.on) return { ok: false, error: I18n.t("已经在录制：") + rec.takeId };
-  const T = typeof window !== "undefined" ? window.MTCanvasTake : null;
-  if (!T) return { ok: false, error: I18n.t("录制不可用：canvas-take.js 未加载") };
-  if (!takeBridge()) return { ok: false, error: I18n.t("录制不可用：主进程桥未就绪") };
-  const at = Date.now();
-  const vp = takeViewportNow();
-  const take = T.newTake({
-    id: o.takeId,
-    wfId: (S.wf && S.wf.id) || "",
-    wfName: (S.wf && S.wf.name) || "",
-    fps: o.fps || 30,
-    startedAtMs: at,
-    width: vp.width,
-    height: vp.height,
-    dpr: vp.dpr,
-  });
-  rec.on = true;
-  rec.takeId = take.id;
-  rec.wfId = take.wfId;
-  rec.startedAtMs = at;
-  rec.fps = take.fps;
-  rec.viewport = { width: take.width, height: take.height, dpr: take.dpr };
-  rec.queue = [];
-  rec.timer = 0;
-  rec.pending = null;
-  rec.sent = 0;
-  rec.bytes = 0;
-  rec.docs = 0;
-  rec.cams = 0;
-  rec.ptrs = 0;
-  rec.uis = 0;
-  rec.texts = 0;
-  rec.shells = 0;
-  rec.shellBytes = 0;
-  rec.shellDropped = 0;
-  rec.shellHash = "";
-  rec.shellAt = 0;
-  rec.paused = false;
-  rec.uiPrev = { sel: [], hover: "", shells: [], layer: "", head: {} };
-  rec.textPrev = {};
-  rec.ptrLast = null;
-  rec.ptrScreen = null;
-  rec.ptrDown = false;
-  rec.lastCam = null;
-  rec.lastErr = "";
-  takeQueueDoc(S.wf);
-  takeRecordCam();
-  /* 采样从这里开始挂（指针 / UI / 文字 / 壳快照）：不录时一个监听都不挂 */
-  takeHooksAttach();
-  return { ok: true, takeId: take.id, wfId: take.wfId, fps: take.fps, paused: false };
-}
-
-/** 暂停：暂停期间一条轨都不采（监听一并摘下 = 真零开销）；已采的先落盘 */
-function canvasTakePause() {
-  const rec = takeRec();
-  if (!rec.on) return { ok: false, error: "not_recording" };
-  if (rec.paused) return { ok: true, paused: true, takeId: rec.takeId };
-  /* 还压在「停笔」计时里的那一格先补记，别把用户刚敲的字丢掉 */
-  if (rec.textTimer) {
-    clearTimeout(rec.textTimer);
-    rec.textTimer = 0;
-    const el = rec.textEl;
-    rec.textEl = null;
-    takeRecordText(el);
-  }
-  rec.paused = true;
-  takeHooksDetach();
-  takeFlush();
-  return { ok: true, paused: true, takeId: rec.takeId, bytes: rec.bytes, sent: rec.sent };
-}
-
-/** 继续：暂停期间画布可能已经变了，先补一份结果态与机位，再把采样挂回去 */
-function canvasTakeResume() {
-  const rec = takeRec();
-  if (!rec.on) return { ok: false, error: "not_recording" };
-  if (!rec.paused) return { ok: true, paused: false, takeId: rec.takeId };
-  rec.paused = false;
-  takeQueueDoc(S.wf);
-  takeRecordCam();
-  takeHooksAttach();
-  return { ok: true, paused: false, takeId: rec.takeId, bytes: rec.bytes, sent: rec.sent };
-}
-
-/** 收尾：补记最后一份结果态（否则最后一笔操作永远不在 take 里）→ 上送 → 定长 / 定校验和 */
-async function canvasTakeStop() {
-  const rec = takeRec();
-  if (!rec.on) return { ok: false, error: "not_recording" };
-  /* 先补那一格还压在「停笔」计时里的文字（摘监听之后就找不回那颗元素了），再停采样
-     （摘监听 → 收尾这一份不会被新采样插到前面） */
-  rec.paused = false; /* 收尾这一笔要能落账（监听马上就摘，不会再有新采样） */
-  if (rec.textTimer) {
-    clearTimeout(rec.textTimer);
-    rec.textTimer = 0;
-    const el = rec.textEl;
-    rec.textEl = null;
-    takeRecordText(el);
-  }
-  takeHooksDetach();
-  takeQueueDoc(S.wf);
-  await takeFlush();
-  const api = takeBridge();
-  const at = Date.now();
-  let r = null;
-  try {
-    r = api
-      ? await api.takeAppend({
-          wfId: rec.wfId,
-          takeId: rec.takeId,
-          start: takeStartPayload(rec),
-          entries: [],
-          stop: { endedAtMs: at },
-        })
-      : null;
-  } catch (err) {
-    rec.lastErr = String((err && err.message) || err);
-  }
-  rec.on = false;
-  rec.paused = false;
-  rec.lastCam = null;
-  const out = {
-    ok: !!(r && r.ok),
-    takeId: rec.takeId,
-    wfId: rec.wfId,
-    path: (r && r.path) || "",
-    /* 主进程在收尾那一笔顺手生成的自包含播放页（<数据目录>\takes\<wfId>\<takeId>.html）：
-       生成失败时是空串 + htmlError 说明，take 本身不受影响 */
-    htmlPath: (r && r.htmlPath) || "",
-    htmlBytes: (r && r.htmlBytes) || 0,
-    htmlError: (r && r.htmlError) || "",
-    bytes: (r && r.bytes) || rec.bytes,
-    durationFrames: (r && r.durationFrames) || 0,
-    finalHash: (r && r.finalHash) || "",
-    docs: rec.docs,
-    cams: rec.cams,
-    ptrs: rec.ptrs,
-    uis: rec.uis,
-    texts: rec.texts,
-    shells: rec.shells,
-    shellBytes: rec.shellBytes,
-    shellDropped: rec.shellDropped,
-    error: (r && r.error) || rec.lastErr || "",
-  };
-  return out;
-}
-
-function canvasTakeStatus() {
-  const rec = takeRec();
-  return {
-    recording: rec.on,
-    paused: !!rec.paused,
-    takeId: rec.takeId,
-    wfId: rec.wfId,
-    fps: rec.fps,
-    queued: rec.queue.length,
-    sent: rec.sent,
-    bytes: rec.bytes,
-    docs: rec.docs,
-    cams: rec.cams,
-    ptrs: rec.ptrs,
-    uis: rec.uis,
-    texts: rec.texts,
-    shells: rec.shells,
-    shellBytes: rec.shellBytes,
-    shellDropped: rec.shellDropped,
-    lastError: rec.lastErr,
-  };
-}
-
-window.CanvasTake = {
-  start: canvasTakeStart,
-  stop: canvasTakeStop,
-  pause: canvasTakePause,
-  resume: canvasTakeResume,
-  flush: () => takeFlush(),
-  status: canvasTakeStatus,
-};
-
+/* 已拆分至 renderer/canvas/take-recorder.js */

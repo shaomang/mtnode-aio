@@ -187,6 +187,21 @@
     body.textContent = nodeHelpText(node);
     el.appendChild(title);
     el.appendChild(body);
+    if (typeof openAppDocs === "function" && typeof nodeGuideId === "function") {
+      const gid = nodeGuideId(node);
+      if (gid) {
+        const more = document.createElement("button");
+        more.type = "button";
+        more.className = "node-help-tip-more";
+        more.textContent = I18n.t("完整指南 →");
+        more.onclick = (ev) => {
+          ev.stopPropagation();
+          hideNodeHelpTip();
+          openAppDocs("node:" + gid);
+        };
+        el.appendChild(more);
+      }
+    }
     el.hidden = false;
     el._helpAnchor = anchor || null;
     _helpNid = node.id || "";

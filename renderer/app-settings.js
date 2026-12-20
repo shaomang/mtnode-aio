@@ -749,11 +749,18 @@ function openSettingsBody() {
         empty: I18n.t("暂无视频模型服务商，可点击上方内置预设或「＋ 添加」新建"),
         presets: BUILTIN_VIDEO_PRESETS,
       },
+      {
+        kind: "music",
+        title: I18n.t("音乐模型"),
+        empty: I18n.t("暂无音乐模型服务商，可点击上方内置预设或「＋ 添加」新建"),
+        presets: BUILTIN_MUSIC_PRESETS,
+      },
     ];
     const kindOfProvForGroup = (p) => {
       if (typeof primaryKindOfProvider === "function") return primaryKindOfProvider(S.config, p);
       const t = String((p && p.type) || "").toLowerCase();
       if (t.startsWith("video_")) return "video";
+      if (t.startsWith("music_")) return "music";
       if (t.startsWith("image_")) return "image";
       return "text";
     };
@@ -766,7 +773,7 @@ function openSettingsBody() {
            还是旧地址（如 /compatible-mode/v1），按地址比对会漏判成「没建过」并加出
            第二条重复服务商。类型对上就直接打开已有那条。 */
         if (preset.type === "video_happywan") return true;
-        if (preset.type === "video_kling_mcp") return true;
+        if (isMcpVideoType(preset.type) || isMcpMusicType(preset.type)) return true;
         return String(x.baseUrl || "") === String(preset.baseUrl || "");
       });
       if (idx >= 0) {
@@ -779,12 +786,22 @@ function openSettingsBody() {
       paintTiles();
       openProviderConfigDialog(created);
       toast(
-        I18n.t("已加入视频预设：") +
+        I18n.t(isMcpMusicType(created.type) ? "已加入音乐预设：" : "已加入视频预设：") +
           created.name +
           I18n.t(
-            created.type === "video_kling_mcp"
-              ? "（请点击登录可灵账号完成授权）"
-              : "（请填入 API Key）",
+            created.type === "music_suno_mcp"
+              ? "（请点击登录 Suno 账号完成授权）"
+              : created.type === "video_kling_mcp"
+                ? "（请点击登录可灵账号完成授权）"
+                : created.type === "video_libtv_mcp"
+                  ? "（请点击登录 LibTV 账号完成授权）"
+                  : created.type === "video_runninghub_mcp"
+                    ? "（可点击 OAuth 登录或填入 API Key）"
+                    : created.type === "video_vidu_mcp"
+                      ? "（请填入 Vidu Token）"
+                      : created.type === "video_jimeng_mcp"
+                        ? "（请选择通道并填写火山方舟 Key 或登录 CLI）"
+                        : "（请填入 API Key）",
           ),
         "ok",
       );
@@ -817,11 +834,13 @@ function openSettingsBody() {
         gAdd.title = I18n.t("添加") + " " + cat.title;
         gAdd.onclick = () =>
           addProviderDialog(
-            cat.kind === "video"
-              ? { kind: "video", mode: "manual", defaultType: "video_custom" }
-              : cat.kind === "image"
-                ? { kind: "image", mode: "manual", defaultType: "image_openai" }
-                : { kind: "text", mode: "catalog", defaultType: "text_openai" },
+            cat.kind === "music"
+              ? { kind: "music", mode: "catalog", defaultType: "music_suno_mcp" }
+              : cat.kind === "video"
+                ? { kind: "video", mode: "manual", defaultType: "video_custom" }
+                : cat.kind === "image"
+                  ? { kind: "image", mode: "manual", defaultType: "image_openai" }
+                  : { kind: "text", mode: "catalog", defaultType: "text_openai" },
           );
         gHead.appendChild(gAdd);
         sec.appendChild(gHead);
@@ -1146,6 +1165,161 @@ function openSettingsBody() {
     netPortInp.onchange = () => commitPort(true);
     row.appendChild(netPortInp);
     sec.appendChild(row);
+
+    /* ── 代理（仅对需要代理的海外服务生效，不影响国内模型与其他直连节点）── */
+    {
+      const pWrap = document.createElement("div");
+      pWrap.id = "setProxyBox";
+      pWrap.style.marginTop = "12px";
+      pWrap.style.paddingTop = "10px";
+      pWrap.style.borderTop = "1px solid var(--border)";
+
+      const pTitle = document.createElement("div");
+      pTitle.style.fontWeight = "600";
+      pTitle.style.fontSize = "12px";
+      pTitle.style.marginBottom = "6px";
+      pTitle.textContent = I18n.t("代理");
+      pWrap.appendChild(pTitle);
+
+      const curProxy =
+        S.config && S.config.scopedProxy && typeof S.config.scopedProxy === "object"
+          ? S.config.scopedProxy
+          : { enabled: false, url: "", scopes: ["suno"] };
+
+      const enRow = document.createElement("label");
+      enRow.className = "n-field";
+      enRow.style.flexDirection = "row";
+      enRow.style.alignItems = "center";
+      enRow.style.gap = "6px";
+      const enChk = document.createElement("input");
+      enChk.type = "checkbox";
+      enChk.checked = !!curProxy.enabled;
+      enRow.appendChild(enChk);
+      enRow.appendChild(document.createTextNode(I18n.t("启用代理（SOCKS5 / HTTP）")));
+      pWrap.appendChild(enRow);
+
+      const urlRow = document.createElement("div");
+      urlRow.style.display = "flex";
+      urlRow.style.flexWrap = "wrap";
+      urlRow.style.alignItems = "center";
+      urlRow.style.gap = "6px";
+      urlRow.style.marginTop = "6px";
+
+      const urlInp = document.createElement("input");
+      urlInp.type = "text";
+      urlInp.placeholder = "socks5://127.0.0.1:8400 或 http://127.0.0.1:8400";
+      urlInp.value = String(curProxy.url || "");
+      urlInp.style.flex = "1";
+      urlInp.style.minWidth = "220px";
+      urlRow.appendChild(urlInp);
+
+      const detectBtn = document.createElement("button");
+      detectBtn.type = "button";
+      detectBtn.className = "btn btn-sm";
+      detectBtn.textContent = I18n.t("检测本机代理");
+
+      const testBtn = document.createElement("button");
+      testBtn.type = "button";
+      testBtn.className = "btn btn-sm";
+      testBtn.textContent = I18n.t("测试连通性 (Google)");
+
+      const saveBtn = document.createElement("button");
+      saveBtn.type = "button";
+      saveBtn.className = "btn btn-sm";
+      saveBtn.textContent = I18n.t("保存");
+
+      urlRow.appendChild(detectBtn);
+      urlRow.appendChild(testBtn);
+      urlRow.appendChild(saveBtn);
+      pWrap.appendChild(urlRow);
+
+      const statusEl = document.createElement("div");
+      statusEl.className = "hint";
+      statusEl.style.marginTop = "4px";
+      statusEl.textContent = I18n.t(
+        "仅对需要代理的海外服务（如 Suno）生效，不影响国内模型与其他直连节点。",
+      );
+      pWrap.appendChild(statusEl);
+
+      const syncProxySave = async (showSaved) => {
+        const nextUrl = String(urlInp.value || "").trim();
+        const nextEn = !!enChk.checked;
+        if (window.api && window.api.proxySet) {
+          const r = await window.api.proxySet({
+            enabled: nextEn,
+            url: nextUrl,
+            scopes: ["suno"],
+          });
+          if (!r || r.ok === false) {
+            statusEl.style.color = "var(--err, #e05252)";
+            statusEl.textContent = (r && r.error) || I18n.t("保存代理配置失败");
+            return false;
+          }
+          if (S.config) S.config.scopedProxy = r.config;
+          statusEl.style.color = "var(--ok, #3aa66b)";
+          if (showSaved) {
+            statusEl.textContent = r.config.enabled
+              ? I18n.t("已保存（代理已启用）：") + (r.maskedUrl || "")
+              : I18n.t("已保存（代理已关闭）");
+          }
+          return true;
+        }
+        if (S.config) S.config.scopedProxy = { enabled: nextEn, url: nextUrl, scopes: ["suno"] };
+        settingsSaved(0);
+        return true;
+      };
+
+      enChk.onchange = () => { void syncProxySave(true); };
+      saveBtn.onclick = () => { void syncProxySave(true); };
+
+      detectBtn.onclick = async () => {
+        if (!window.api || !window.api.proxyGet) return;
+        detectBtn.disabled = true;
+        try {
+          const r = await window.api.proxyGet();
+          const cands = (r && r.detected && r.detected.candidates) || [];
+          if (!cands.length) {
+            statusEl.style.color = "var(--muted)";
+            statusEl.textContent = I18n.t("未检测到本机代理端口，请手动填写 socks5://host:port 或 http://host:port");
+          } else {
+            urlInp.value = cands[0].url;
+            statusEl.style.color = "";
+            statusEl.textContent =
+              I18n.t("检测到候选代理：") + cands.map((c) => c.maskedUrl || c.url).join(" / ");
+          }
+        } finally {
+          detectBtn.disabled = false;
+        }
+      };
+
+      testBtn.onclick = async () => {
+        if (!window.api || !window.api.proxyTest) return;
+        testBtn.disabled = true;
+        statusEl.style.color = "";
+        statusEl.textContent = I18n.t("正在通过代理访问 Google 测试连通性…");
+        try {
+          const r = await window.api.proxyTest({
+            url: String(urlInp.value || "").trim(),
+            targetUrl: "https://www.google.com/generate_204",
+          });
+          if (r && r.ok) {
+            statusEl.style.color = "var(--ok, #3aa66b)";
+            statusEl.textContent =
+              I18n.t("代理连通成功：") +
+              `HTTP ${r.status} · ${r.ms}ms (${r.protocol || "proxy"} ${r.maskedUrl || ""})`;
+          } else {
+            statusEl.style.color = "var(--err, #e05252)";
+            statusEl.textContent =
+              I18n.t("代理测试失败：") + ((r && r.error) || I18n.t("无法连接到目标"));
+          }
+        } finally {
+          testBtn.disabled = false;
+        }
+      };
+
+      sec.appendChild(pWrap);
+    }
+
     /* 很少用 → 沉到设置最下方（见函数末尾统一补挂） */
     tailSecs.net = sec;
   }
@@ -3013,6 +3187,67 @@ function klingMcpChannelOf(prov) {
   return KLING_MCP_CHANNEL_CUSTOM;
 }
 
+/* 中国主流 AIGC 视频平台 MCP 通道定义（与 aigc-mcp-platforms.js 同步） */
+const AIGC_MCP_CHANNEL_MAP = {
+  video_libtv_mcp: [
+    { id: "cn", name: "LibTV 官方（国内）", host: "mcp.liblib.tv", baseUrl: "https://mcp.liblib.tv/mcp" },
+  ],
+  video_runninghub_mcp: [
+    { id: "cn", name: "RunningHub 国内站", host: "www.runninghub.cn", baseUrl: "https://www.runninghub.cn/canvas-api/v1/mcp" },
+    { id: "global", name: "RunningHub 国际站", host: "www.runninghub.ai", baseUrl: "https://www.runninghub.ai/canvas-api/v1/mcp" },
+  ],
+  video_vidu_mcp: [
+    { id: "cn", name: "Vidu 中国站", host: "service.vidu.cn", baseUrl: "https://service.vidu.cn/vidu/mcp" },
+    { id: "global", name: "Vidu 国际站", host: "service.vidu.com", baseUrl: "https://service.vidu.com/vidu/mcp" },
+  ],
+  video_jimeng_mcp: [
+    { id: "ark", name: "火山方舟官方 API（推荐）", host: "ark.cn-beijing.volces.com", baseUrl: "https://ark.cn-beijing.volces.com/api/v3" },
+    { id: "remote_mcp", name: "远程 MCP URL（火山 MCP 广场 / 自建）", host: "custom-mcp", baseUrl: "" },
+    { id: "cli", name: "本机即梦官方 CLI（dreamina）", host: "local-cli", baseUrl: "" },
+  ],
+};
+
+function isOAuthOnlyVideoType(t) {
+  return t === "video_kling_mcp" || t === "video_libtv_mcp";
+}
+function isOAuthOnlyMusicType(t) {
+  return t === "music_suno_mcp";
+}
+function isMcpMusicType(t) {
+  return t === "music_suno_mcp";
+}
+function isMcpVideoType(t) {
+  return (
+    t === "video_kling_mcp" ||
+    t === "video_libtv_mcp" ||
+    t === "video_runninghub_mcp" ||
+    t === "video_vidu_mcp" ||
+    t === "video_jimeng_mcp"
+  );
+}
+function aigcChannelsFor(type) {
+  return AIGC_MCP_CHANNEL_MAP[String(type || "")] || [];
+}
+
+const BUILTIN_MUSIC_PRESETS = [
+  {
+    id: "preset-suno-mcp",
+    name: "Suno（MCP）",
+    shortName: "Suno（MCP）",
+    type: "music_suno_mcp",
+    api: "suno-mcp",
+    baseUrl: "https://api.suno.com/mcp",
+    models: [
+      { id: "suno-auto", api: "suno-mcp" },
+      { id: "v6.1", api: "suno-mcp" },
+      { id: "v6.1-wild", api: "suno-mcp" },
+      { id: "v6", api: "suno-mcp" },
+      { id: "v6-wild", api: "suno-mcp" },
+      { id: "v6-mini", api: "suno-mcp" },
+    ],
+  },
+];
+
 const BUILTIN_VIDEO_PRESETS = [
   {
     id: "preset-happywan",
@@ -3039,6 +3274,64 @@ const BUILTIN_VIDEO_PRESETS = [
       { id: "kling-video-v4_5_preview", api: "kling-mcp" },
       { id: "kling-video-v4_0", api: "kling-mcp" },
       { id: "kling-video-v4_0_flash", api: "kling-mcp" },
+    ],
+  },
+  {
+    id: "preset-libtv-mcp",
+    name: "LibTV（哩布哩布 MCP）",
+    shortName: "LibTV（MCP）",
+    type: "video_libtv_mcp",
+    api: "libtv-mcp",
+    baseUrl: "https://mcp.liblib.tv/mcp",
+    videoChannel: "cn",
+    models: [
+      { id: "libtv-auto", api: "libtv-mcp" },
+      { id: "wan2.6", api: "libtv-mcp" },
+      { id: "seedance", api: "libtv-mcp" },
+      { id: "kling", api: "libtv-mcp" },
+    ],
+  },
+  {
+    id: "preset-jimeng-mcp",
+    name: "即梦 AI（火山方舟 / MCP / CLI）",
+    shortName: "即梦 AI",
+    type: "video_jimeng_mcp",
+    api: "jimeng-mcp",
+    baseUrl: "https://ark.cn-beijing.volces.com/api/v3",
+    videoChannel: "ark",
+    models: [
+      { id: "doubao-seedance-2-0-260128", api: "jimeng-mcp" },
+      { id: "doubao-seedance-1-5-pro-251215", api: "jimeng-mcp" },
+      { id: "doubao-seedance-1-0-pro-250528", api: "jimeng-mcp" },
+    ],
+  },
+  {
+    id: "preset-runninghub-mcp",
+    name: "RunningHub（rhTV MCP）",
+    shortName: "RunningHub（MCP）",
+    type: "video_runninghub_mcp",
+    api: "runninghub-mcp",
+    baseUrl: "https://www.runninghub.cn/canvas-api/v1/mcp",
+    videoChannel: "cn",
+    models: [
+      { id: "rhtv-auto", api: "runninghub-mcp" },
+      { id: "wan2.2-i2v", api: "runninghub-mcp" },
+      { id: "seedance-2.0", api: "runninghub-mcp" },
+    ],
+  },
+  {
+    id: "preset-vidu-mcp",
+    name: "Vidu（生数科技官方 MCP）",
+    shortName: "Vidu（MCP）",
+    type: "video_vidu_mcp",
+    api: "vidu-mcp",
+    baseUrl: "https://service.vidu.cn/vidu/mcp",
+    videoChannel: "cn",
+    models: [
+      { id: "viduq2-pro", api: "vidu-mcp" },
+      { id: "viduq2-turbo", api: "vidu-mcp" },
+      { id: "viduq1", api: "vidu-mcp" },
+      { id: "vidu2.0", api: "vidu-mcp" },
     ],
   },
   {
@@ -3082,6 +3375,14 @@ function materializeBuiltinVideoPreset(preset, opts) {
     prov.videoChannel = chId;
     prov.baseUrl = klingMcpChannelById(chId).baseUrl;
     prov.apiKey = "";
+  }
+  if (AIGC_MCP_CHANNEL_MAP[preset.type]) {
+    const chList = aigcChannelsFor(preset.type);
+    const chId = String(o.videoChannel || preset.videoChannel || (chList[0] && chList[0].id) || "");
+    const hit = chList.find((c) => c.id === chId) || chList[0];
+    prov.videoChannel = hit ? hit.id : "custom";
+    if (hit && hit.baseUrl) prov.baseUrl = hit.baseUrl;
+    if (isOAuthOnlyVideoType(preset.type)) prov.apiKey = "";
   }
   if (preset.type === "video_magi2") {
     prov.videoEndpointMode = String(o.videoEndpointMode || preset.videoEndpointMode || "auto");
@@ -3127,6 +3428,9 @@ function catalogAddableProviders() {
   }
   for (const vp of BUILTIN_VIDEO_PRESETS) {
     out.push(Object.assign({}, vp, { name: I18n.t(vp.name), builtinVideo: true }));
+  }
+  for (const mp of BUILTIN_MUSIC_PRESETS) {
+    out.push(Object.assign({}, mp, { name: I18n.t(mp.name), builtinMusic: true }));
   }
   return out;
 }
@@ -3295,6 +3599,7 @@ function normalizeProviderType(t) {
 function providerTypeMatchesKind(type, kind) {
   if (!kind) return true;
   const t = String(type || "").toLowerCase();
+  if (kind === "music") return t.startsWith("music_");
   if (kind === "video") return t.startsWith("video_");
   if (kind === "image") return t.startsWith("image_");
   if (kind === "text") return t.startsWith("text_");
@@ -3305,16 +3610,18 @@ function catalogProviderMatchesKind(p, kind) {
   if (!kind) return true;
   if (!p) return false;
   const t = String(p.type || "").toLowerCase();
+  if (kind === "music") return !!(p.builtinMusic || t.startsWith("music_"));
   if (kind === "video") return !!(p.builtinVideo || t.startsWith("video_"));
   if (kind === "image") {
     return !!(
       t.startsWith("image_") ||
       (!p.builtinVideo &&
+        !p.builtinMusic &&
         Array.isArray(p.models) &&
         p.models.some((m) => inferModelKind(typeof m === "string" ? m : m.id) === "image"))
     );
   }
-  if (kind === "text") return !p.builtinVideo && !t.startsWith("video_") && !t.startsWith("image_");
+  if (kind === "text") return !p.builtinVideo && !p.builtinMusic && !t.startsWith("video_") && !t.startsWith("music_") && !t.startsWith("image_");
   return true;
 }
 
@@ -3322,17 +3629,19 @@ function catalogProviderMatchesKind(p, kind) {
 function addProviderDialog(opts) {
   const dlgOpts = opts || {};
   const filterKind =
-    dlgOpts.kind === "video" || dlgOpts.kind === "image" || dlgOpts.kind === "text"
+    dlgOpts.kind === "music" || dlgOpts.kind === "video" || dlgOpts.kind === "image" || dlgOpts.kind === "text"
       ? dlgOpts.kind
       : "";
   openOverlay(
-    filterKind === "video"
-      ? I18n.t("添加服务商 · 视频模型")
-      : filterKind === "image"
-        ? I18n.t("添加服务商 · 图像模型")
-        : filterKind === "text"
-          ? I18n.t("添加服务商 · 大语言模型")
-          : I18n.t("添加服务商"),
+    filterKind === "music"
+      ? I18n.t("添加服务商 · 音乐模型")
+      : filterKind === "video"
+        ? I18n.t("添加服务商 · 视频模型")
+        : filterKind === "image"
+          ? I18n.t("添加服务商 · 图像模型")
+          : filterKind === "text"
+            ? I18n.t("添加服务商 · 大语言模型")
+            : I18n.t("添加服务商"),
   );
   overlayPersistent = true;
   const body = $("#ovBody");
@@ -3588,19 +3897,27 @@ function addProviderDialog(opts) {
     mCustomVidBox.style.display = t === "video_custom" ? "" : "none";
     mHwChannelRow.style.display = t === "video_happywan" ? "" : "none";
     mKlingChannelRow.style.display = t === "video_kling_mcp" ? "" : "none";
-    mKey.style.display = t === "video_kling_mcp" ? "none" : "";
+    mKey.style.display = isOAuthOnlyVideoType(t) || isOAuthOnlyMusicType(t) ? "none" : "";
     if (t === "video_happywan") {
       if (!mModelsInp.value.trim()) mModelsInp.value = "happywan, happywan-prime";
       syncHwChannel();
     } else if (t === "video_kling_mcp") {
       if (!mModelsInp.value.trim()) mModelsInp.value = "kling-video-v4_5_preview, kling-video-v4_0, kling-video-v4_0_flash";
       syncKlingChannel();
+    } else if (t === "music_suno_mcp") {
+      mUrlInp.readOnly = false;
+      mUrlInp.style.opacity = "";
+      if (!mUrlInp.value.trim()) mUrlInp.value = "https://api.suno.com/mcp";
+      if (!mModelsInp.value.trim()) mModelsInp.value = "suno-auto, v6.1, v6.1-wild, v6, v6-wild, v6-mini";
     } else {
       mUrlInp.readOnly = false;
       mUrlInp.style.opacity = "";
-      if (t === "video_magi2" && !mUrlInp.value.trim()) {
-        mUrlInp.value = "https://api.sandai.cn";
-        if (!mModelsInp.value.trim()) mModelsInp.value = "magi-2";
+      const preset = BUILTIN_VIDEO_PRESETS.find((x) => x.type === t);
+      if (preset) {
+        if (!mUrlInp.value.trim() && preset.baseUrl) mUrlInp.value = preset.baseUrl;
+        if (!mModelsInp.value.trim() && Array.isArray(preset.models)) {
+          mModelsInp.value = preset.models.map((m) => (typeof m === "string" ? m : m.id)).join(", ");
+        }
       }
     }
   };
@@ -3741,6 +4058,8 @@ function addProviderDialog(opts) {
     og1.label = I18n.t("DeepSeek 官方");
     const ogVid = document.createElement("optgroup");
     ogVid.label = I18n.t("视频模型 · 内置预设");
+    const ogMus = document.createElement("optgroup");
+    ogMus.label = I18n.t("音乐模型 · 内置预设");
     const og2 = document.createElement("optgroup");
     og2.label = I18n.t("pi-ai 目录");
     for (const p of provs) {
@@ -3755,10 +4074,12 @@ function addProviderDialog(opts) {
         I18n.t(" 个模型）");
       if (p.id === "deepseek-official") og1.appendChild(o);
       else if (p.builtinVideo) ogVid.appendChild(o);
+      else if (p.builtinMusic) ogMus.appendChild(o);
       else og2.appendChild(o);
     }
     if (og1.children.length) provSel.appendChild(og1);
     if (ogVid.children.length) provSel.appendChild(ogVid);
+    if (ogMus.children.length) provSel.appendChild(ogMus);
     if (og2.children.length) provSel.appendChild(og2);
     if (dlgOpts.presetId && provs.some((x) => x.id === dlgOpts.presetId)) {
       provSel.value = dlgOpts.presetId;
@@ -3772,29 +4093,34 @@ function addProviderDialog(opts) {
   const updateInfo = () => {
     const p = catalogAddableProviders().find((x) => x.id === provSel.value);
     nameInp.value = p ? p.name : "";
-    keyRow.style.display = p && p.type === "video_kling_mcp" ? "none" : "";
+    keyRow.style.display = p && (isOAuthOnlyVideoType(p.type) || isOAuthOnlyMusicType(p.type)) ? "none" : "";
     if (!p) {
       infoRow.textContent = "";
       return;
     }
-    /* 目录里同一服务商可能同时有文本 / 图像 / 视频模型（如 openai 兼容网关）：
+    /* 目录里同一服务商可能同时有文本 / 图像 / 视频 / 音乐模型（如 openai 兼容网关）：
        保存时会按模型形态拆成对应服务商条目，各自类型正确，
-       文本 / 图像 / 视频节点才都选得到。 */
+       各类节点才都选得到。 */
     const kinds = (p.models || []).map((m) =>
-      p.type === "video_happywan" || p.type === "video_magi2" || p.type === "video_kling_mcp"
+      String(p.type || "").startsWith("video_")
         ? "video"
-        : inferModelKind(typeof m === "string" ? m : m.id),
+        : String(p.type || "").startsWith("music_")
+          ? "music"
+          : inferModelKind(typeof m === "string" ? m : m.id),
     );
     const nImg = kinds.filter((k) => k === "image").length;
     const nVid = kinds.filter((k) => k === "video").length;
+    const nMus = kinds.filter((k) => k === "music").length;
     const kindTxt =
-      nVid === kinds.length
-        ? I18n.t("（视频模型）")
-        : nImg && nImg < kinds.length
-          ? I18n.t("（文本 + 图像混挂，保存时自动拆成两条服务商）")
-          : nImg
-            ? I18n.t("（图像模型）")
-            : I18n.t("（文本模型）");
+      nMus === kinds.length
+        ? I18n.t("（音乐模型）")
+        : nVid === kinds.length
+          ? I18n.t("（视频模型）")
+          : nImg && nImg < kinds.length
+            ? I18n.t("（文本 + 图像混挂，保存时自动拆成两条服务商）")
+            : nImg
+              ? I18n.t("（图像模型）")
+              : I18n.t("（文本模型）");
     infoRow.textContent =
       I18n.t("已载入 ") +
       p.models.length +
@@ -3834,22 +4160,33 @@ function addProviderDialog(opts) {
         toast("请先选择服务商", "warn");
         return;
       }
-      if (!keyInp.value.trim() && p.type !== "video_kling_mcp") {
+      if (!keyInp.value.trim() && !isOAuthOnlyVideoType(p.type) && !isOAuthOnlyMusicType(p.type) && p.type !== "video_runninghub_mcp") {
         toast("请填写 API Key", "warn");
         return;
       }
-      if (p.builtinVideo) {
+      if (p.builtinVideo || p.builtinMusic) {
         const created = materializeBuiltinVideoPreset(p, {
           name: (nameInp.value || p.name).trim(),
-          apiKey: p.type === "video_kling_mcp" ? "" : keyInp.value.trim(),
+          apiKey: isOAuthOnlyVideoType(p.type) || isOAuthOnlyMusicType(p.type) ? "" : keyInp.value.trim(),
         });
         S.config.providers.push(created);
         settingsSaved(0);
         closeOverlay();
         openSettings();
-        if (created.type === "video_kling_mcp") {
+        if (isOAuthOnlyVideoType(created.type) || isOAuthOnlyMusicType(created.type) || created.type === "video_runninghub_mcp") {
           openProviderConfigDialog(created);
-          toast(I18n.t("已加入视频预设：") + created.name + I18n.t("（请点击登录可灵账号完成授权）"), "ok");
+          toast(
+            I18n.t(p.builtinMusic ? "已加入音乐预设：" : "已加入视频预设：") +
+              created.name +
+              I18n.t(
+                created.type === "music_suno_mcp"
+                  ? "（请点击登录 Suno 账号完成授权）"
+                  : created.type === "video_kling_mcp"
+                    ? "（请点击登录可灵账号完成授权）"
+                    : "（请点击登录完成授权或填写密钥）",
+              ),
+            "ok",
+          );
         } else {
           toast(I18n.t("服务商已添加：") + created.name, "ok");
         }
@@ -3910,7 +4247,7 @@ function addProviderDialog(opts) {
       }
       /* 自定义服务商没有目录兜底：接口地址必填，否则保存下来也建不出任何请求。
          例外是千问 HappyWan —— 内置通道自带地址，选了通道就不需要用户填。 */
-      if (!mUrlInp.value.trim() && mTypeSel.value !== "video_happywan" && mTypeSel.value !== "video_kling_mcp") {
+      if (!mUrlInp.value.trim() && mTypeSel.value !== "video_happywan" && !isMcpVideoType(mTypeSel.value) && !isMcpMusicType(mTypeSel.value)) {
         toast(I18n.t("请填写接口地址 Base URL"), "warn");
         return;
       }
@@ -3919,7 +4256,7 @@ function addProviderDialog(opts) {
         name: mNameInp.value.trim(),
         type: mTypeSel.value,
         baseUrl: mUrlInp.value.trim(),
-        apiKey: mTypeSel.value === "video_kling_mcp" ? "" : mKeyInp.value.trim(),
+        apiKey: isOAuthOnlyVideoType(mTypeSel.value) || isOAuthOnlyMusicType(mTypeSel.value) ? "" : mKeyInp.value.trim(),
         models: mModelsInp.value.split(",").map((m) => m.trim()).filter(Boolean),
       };
       if (prov.type === "video_happywan") {
@@ -3938,6 +4275,14 @@ function addProviderDialog(opts) {
         if (chId !== KLING_MCP_CHANNEL_CUSTOM) prov.baseUrl = klingMcpChannelById(chId).baseUrl;
         if (!prov.baseUrl) prov.baseUrl = KLING_MCP_DEFAULT_BASE_URL;
         if (!prov.models.length) prov.models = ["kling-video-v4_5_preview", "kling-video-v4_0", "kling-video-v4_0_flash"];
+      } else if (AIGC_MCP_CHANNEL_MAP[prov.type]) {
+        const preset = BUILTIN_VIDEO_PRESETS.find((x) => x.type === prov.type);
+        const chList = aigcChannelsFor(prov.type);
+        prov.videoChannel = (chList[0] && chList[0].id) || "custom";
+        if (!prov.baseUrl && preset && preset.baseUrl) prov.baseUrl = preset.baseUrl;
+        if (!prov.models.length && preset && Array.isArray(preset.models)) {
+          prov.models = preset.models.map((m) => (typeof m === "string" ? m : m.id));
+        }
       } else if (prov.type === "video_magi2") {
         prov.videoEndpointMode = "auto";
         if (!prov.models.length) prov.models = ["magi-2"];
@@ -4537,14 +4882,14 @@ async function fetchModelsToProvider(prov, btn) {
   if (!prov) return;
   const apiKey = String(prov.apiKey || "").trim();
   const baseUrl = String(prov.baseUrl || "").trim();
-  /* HappyWan / 可灵 MCP 的地址有内置通道兜底，地址空着也能读 */
+  /* HappyWan / 可灵 / Suno MCP 的地址有内置通道兜底，地址空着也能读 */
   const isHappywan = String(prov.type || "") === "video_happywan";
-  const isKlingMcp = String(prov.type || "") === "video_kling_mcp";
-  if (!baseUrl && !isHappywan && !isKlingMcp) {
+  const isMcp = isMcpVideoType(String(prov.type || "")) || isMcpMusicType(String(prov.type || ""));
+  if (!baseUrl && !isHappywan && !isMcp) {
     toast(I18n.t("未配置接口地址（设置 · API/配置）"), "warn");
     return;
   }
-  if (!apiKey && !isKlingMcp) {
+  if (!apiKey && !isMcp) {
     toast(I18n.t("请填写 API Key"), "warn");
     return;
   }
@@ -4697,12 +5042,12 @@ async function validateProviderApiKey(prov, btn) {
   const baseUrl = String((prov && prov.baseUrl) || "").trim();
   /* HappyWan 走内置通道，地址空着也能验证（通道决定地址），不拿「未配置接口地址」挡人 */
   const isHappywan = String((prov && prov.type) || "") === "video_happywan";
-  const isKlingMcp = String((prov && prov.type) || "") === "video_kling_mcp";
-  if (!apiKey && !isKlingMcp) {
+  const isMcp = isMcpVideoType(String((prov && prov.type) || ""));
+  if (!apiKey && !isMcp) {
     toast(I18n.t("请填写 API Key"), "warn");
     return false;
   }
-  if (!baseUrl && !isHappywan && !isKlingMcp) {
+  if (!baseUrl && !isHappywan && !isMcp) {
     toast(I18n.t("未配置接口地址（设置 · API/配置）"), "warn");
     return false;
   }
@@ -5477,10 +5822,10 @@ function provCard(prov, i, onChange) {
      （见 renderer/app-model-kind.js），配错的一键纠回。 */
   const kinds = providerKinds(S.config, prov);
   const kindLabelOf = (k) =>
-    k === "video" ? I18n.t("视频生成") : k === "image" ? I18n.t("图像生成") : I18n.t("文本");
+    k === "music" ? I18n.t("音乐生成") : k === "video" ? I18n.t("视频生成") : k === "image" ? I18n.t("图像生成") : I18n.t("文本");
   const kindHint =
     kinds.length > 1
-      ? kinds.map((k) => (k === "video" ? I18n.t("视频") : k === "image" ? I18n.t("图像") : I18n.t("文本"))).join(" + ") +
+      ? kinds.map((k) => (k === "music" ? I18n.t("音乐") : k === "video" ? I18n.t("视频") : k === "image" ? I18n.t("图像") : I18n.t("文本"))).join(" + ") +
         I18n.t("（同一端点混合，按模型区分）")
       : kindLabelOf(kinds[0]);
   const kindWrap = document.createElement("div");
@@ -5885,6 +6230,412 @@ function provCard(prov, i, onChange) {
 
     mkField(I18n.t("可灵账号登录（OAuth 2.1 MCP）"), authBox, true);
     void refreshKlingAuthUi(false);
+  } else if (prov.type === "music_suno_mcp") {
+    if (!String(prov.baseUrl || "").trim()) {
+      prov.baseUrl = "https://api.suno.com/mcp";
+      urlInp.value = prov.baseUrl;
+    }
+    const authBox = document.createElement("div");
+    authBox.style.cssText =
+      "display:flex;flex-direction:column;gap:8px;padding:10px 12px;border:1px solid var(--border, #8884);border-radius:8px;background:var(--bg-soft, rgba(128,128,128,0.06))";
+    const statusLine = document.createElement("div");
+    statusLine.style.cssText = "font-size:12.5px;line-height:1.5";
+    statusLine.textContent = I18n.t("正在检查 Suno 登录状态…");
+    const subLine = document.createElement("div");
+    subLine.style.cssText = "font-size:11.5px;opacity:.75;line-height:1.45";
+    const btnRow = document.createElement("div");
+    btnRow.style.cssText = "display:flex;gap:8px;flex-wrap:wrap;align-items:center";
+
+    const loginBtn = document.createElement("button");
+    loginBtn.type = "button";
+    loginBtn.className = "mini primary";
+    loginBtn.textContent = I18n.t("登录 Suno 账号");
+
+    const cancelLoginBtn = document.createElement("button");
+    cancelLoginBtn.type = "button";
+    cancelLoginBtn.className = "mini";
+    cancelLoginBtn.textContent = I18n.t("取消登录");
+    cancelLoginBtn.style.display = "none";
+
+    const refreshBtn = document.createElement("button");
+    refreshBtn.type = "button";
+    refreshBtn.className = "mini";
+    refreshBtn.textContent = I18n.t("刷新状态");
+
+    const logoutBtn = document.createElement("button");
+    logoutBtn.type = "button";
+    logoutBtn.className = "mini";
+    logoutBtn.textContent = I18n.t("退出登录");
+    logoutBtn.style.display = "none";
+
+    const proxyBtn = document.createElement("button");
+    proxyBtn.type = "button";
+    proxyBtn.className = "mini";
+    proxyBtn.textContent = I18n.t("配置代理");
+    proxyBtn.onclick = () => {
+      closeOverlay();
+      openSettings("setProxyBox");
+    };
+
+    btnRow.appendChild(loginBtn);
+    btnRow.appendChild(cancelLoginBtn);
+    btnRow.appendChild(refreshBtn);
+    btnRow.appendChild(logoutBtn);
+    btnRow.appendChild(proxyBtn);
+    authBox.appendChild(statusLine);
+    authBox.appendChild(subLine);
+    authBox.appendChild(btnRow);
+
+    const paintSunoAuth = (r) => {
+      if (!r || r.ok === false) {
+        statusLine.style.color = "var(--err, #e05252)";
+        statusLine.textContent = (r && r.error) || I18n.t("无法获取 Suno 状态");
+        subLine.textContent = "";
+        logoutBtn.style.display = "none";
+        return;
+      }
+      const proxyTip = r.proxyConfigured
+        ? I18n.t("代理已就绪：") + (r.proxyMaskedUrl || "")
+        : I18n.t("未启用代理（可在「设置 → 网络 → 代理」中配置）");
+      subLine.textContent = proxyTip;
+      if (r.loggedIn) {
+        statusLine.style.color = "var(--ok, #3aa66b)";
+        statusLine.textContent = I18n.t("已登录 Suno 官方 MCP");
+        loginBtn.textContent = I18n.t("重新授权");
+        logoutBtn.style.display = "";
+      } else {
+        statusLine.style.color = "";
+        statusLine.textContent = I18n.t("未登录 Suno 官方 MCP");
+        loginBtn.textContent = I18n.t("登录 Suno 账号");
+        logoutBtn.style.display = "none";
+      }
+    };
+    const refreshSunoAuthUi = async () => {
+      if (!window.api || !window.api.sunoMcpStatus) {
+        statusLine.textContent = I18n.t("Suno MCP 接口不可用");
+        return;
+      }
+      try {
+        paintSunoAuth(await window.api.sunoMcpStatus());
+      } catch (e) {
+        paintSunoAuth({ ok: false, error: (e && e.message) || String(e) });
+      }
+    };
+    const syncSunoModels = async () => {
+      if (!window.api || !window.api.apiListModels) return;
+      try {
+        const mr = await window.api.apiListModels({
+          id: prov.id || "",
+          type: "music_suno_mcp",
+          baseUrl: prov.baseUrl || "",
+        });
+        if (mr && mr.ok && Array.isArray(mr.models) && mr.models.length) {
+          const cur = Array.isArray(prov.models) ? prov.models.map(String) : [];
+          const next = mr.models.map(String);
+          if (JSON.stringify(cur) !== JSON.stringify(next)) {
+            prov.models = next;
+            if (typeof settingsSaved === "function") settingsSaved(0);
+            if (typeof rerender === "function") rerender();
+          }
+        }
+      } catch {}
+    };
+    loginBtn.onclick = async () => {
+      if (!window.api || !window.api.sunoMcpLogin) return;
+      loginBtn.disabled = true;
+      cancelLoginBtn.style.display = "";
+      statusLine.style.color = "";
+      statusLine.textContent = I18n.t("已在浏览器打开 Suno 授权页，请完成登录…");
+      try {
+        const st = await window.api.sunoMcpLogin({});
+        paintSunoAuth(st);
+        if (st && st.loggedIn) {
+          await syncSunoModels();
+        }
+      } catch (e) {
+        paintSunoAuth({ ok: false, error: (e && e.message) || String(e) });
+      } finally {
+        loginBtn.disabled = false;
+        cancelLoginBtn.style.display = "none";
+      }
+    };
+    cancelLoginBtn.onclick = () => {
+      if (window.api && window.api.sunoMcpCancelLogin) void window.api.sunoMcpCancelLogin();
+    };
+    refreshBtn.onclick = () => { void refreshSunoAuthUi(); };
+    logoutBtn.onclick = async () => {
+      if (!window.api || !window.api.sunoMcpLogout) return;
+      logoutBtn.disabled = true;
+      try {
+        paintSunoAuth(await window.api.sunoMcpLogout());
+      } finally {
+        logoutBtn.disabled = false;
+      }
+    };
+    mkField(I18n.t("Suno 账号登录（OAuth 2.1 MCP）"), authBox, true);
+    void refreshSunoAuthUi();
+  } else if (AIGC_MCP_CHANNEL_MAP[prov.type]) {
+    const chList = aigcChannelsFor(prov.type);
+    const isJimeng = prov.type === "video_jimeng_mcp";
+    const isVidu = prov.type === "video_vidu_mcp";
+    const isRunningHub = prov.type === "video_runninghub_mcp";
+    const isLibtv = prov.type === "video_libtv_mcp";
+
+    let curCh = String(prov.videoChannel || "").trim();
+    if (!curCh || (!chList.some((c) => c.id === curCh) && curCh !== "custom")) {
+      curCh = (chList[0] && chList[0].id) || "custom";
+      prov.videoChannel = curCh;
+      if (chList[0] && chList[0].baseUrl && !String(prov.baseUrl || "").trim()) {
+        prov.baseUrl = chList[0].baseUrl;
+        urlInp.value = chList[0].baseUrl;
+      }
+      settingsSaved(0);
+    }
+
+    const chSel = document.createElement("select");
+    for (const c of chList) {
+      const o = document.createElement("option");
+      o.value = c.id;
+      o.textContent = I18n.t(c.name) + (c.host && c.host !== "custom-mcp" && c.host !== "local-cli" ? "（" + c.host + "）" : "");
+      chSel.appendChild(o);
+    }
+    if (!isJimeng) {
+      const o = document.createElement("option");
+      o.value = "custom";
+      o.textContent = I18n.t("自定义 MCP 地址（自行填写 Base URL）");
+      chSel.appendChild(o);
+    }
+    chSel.value = curCh;
+
+    const authBox = document.createElement("div");
+    authBox.style.cssText =
+      "display:flex;flex-direction:column;gap:8px;padding:10px 12px;border:1px solid var(--border, #8884);border-radius:8px;background:var(--bg-soft, rgba(128,128,128,0.06))";
+    const statusLine = document.createElement("div");
+    statusLine.style.cssText = "font-size:12.5px;line-height:1.5";
+    const subLine = document.createElement("div");
+    subLine.style.cssText = "font-size:11.5px;opacity:.75;line-height:1.45";
+    const btnRow = document.createElement("div");
+    btnRow.style.cssText = "display:flex;gap:8px;flex-wrap:wrap;align-items:center";
+    const loginBtn = document.createElement("button");
+    loginBtn.type = "button";
+    loginBtn.className = "mini primary";
+    loginBtn.textContent = I18n.t("登录账号（OAuth）");
+    const cancelBtn = document.createElement("button");
+    cancelBtn.type = "button";
+    cancelBtn.className = "mini";
+    cancelBtn.textContent = I18n.t("取消登录");
+    cancelBtn.style.display = "none";
+    const refreshBtn = document.createElement("button");
+    refreshBtn.type = "button";
+    refreshBtn.className = "mini";
+    refreshBtn.textContent = I18n.t("刷新状态与模型");
+    const logoutBtn = document.createElement("button");
+    logoutBtn.type = "button";
+    logoutBtn.className = "mini";
+    logoutBtn.textContent = I18n.t("退出登录");
+    logoutBtn.style.display = "none";
+    btnRow.appendChild(loginBtn);
+    btnRow.appendChild(cancelBtn);
+    btnRow.appendChild(refreshBtn);
+    btnRow.appendChild(logoutBtn);
+    authBox.appendChild(statusLine);
+    authBox.appendChild(subLine);
+    authBox.appendChild(btnRow);
+
+    const authFieldLabel = isLibtv
+      ? I18n.t("LibTV 账号登录（OAuth 2.1 MCP）")
+      : isRunningHub
+        ? I18n.t("RunningHub 认证（OAuth 2.1 或上方 API Key）")
+        : I18n.t("即梦账号授权 / CLI 登录");
+    const authField = mkField(authFieldLabel, authBox, true);
+
+    const syncPlatformUi = () => {
+      const id = chSel.value;
+      const hit = chList.find((c) => c.id === id);
+      const isCli = isJimeng && id === "cli";
+      const isArk = isJimeng && id === "ark";
+      const showFixedUrl = !!(hit && hit.baseUrl);
+      urlInp.readOnly = showFixedUrl;
+      urlInp.style.opacity = showFixedUrl ? "0.7" : "";
+      urlInp.placeholder = isCli
+        ? I18n.t("留空自动查找本机 dreamina，也可填可执行文件路径")
+        : I18n.t("https://.../mcp");
+      authField.style.display = isVidu || isArk ? "none" : "";
+      if (isCli) {
+        loginBtn.textContent = I18n.t("登录即梦 CLI");
+      } else if (isLibtv) {
+        loginBtn.textContent = I18n.t("登录 LibTV 账号");
+      } else if (isRunningHub) {
+        loginBtn.textContent = I18n.t("登录 RunningHub 账号");
+      } else {
+        loginBtn.textContent = I18n.t("登录账号（OAuth）");
+      }
+    };
+
+    const renderMcpStatus = (st) => {
+      if (!st) {
+        statusLine.textContent = I18n.t("未登录或未配置密钥");
+        subLine.textContent = isJimeng && chSel.value === "cli"
+          ? I18n.t("Windows 官方安装：irm https://jimeng.jianying.com/canvas-cli/install.ps1 | iex")
+          : I18n.t("点击登录在浏览器完成 OAuth 2.1 授权，凭据仅加密保存在本机应用数据目录。");
+        logoutBtn.style.display = "none";
+        return;
+      }
+      if (st.loggedIn) {
+        const parts = [I18n.t("已连接 / 已登录")];
+        if (st.account && st.account.name) parts.push(String(st.account.name));
+        if (st.credits && st.credits.balance != null) parts.push(I18n.t("余额/积分：") + String(st.credits.balance));
+        statusLine.textContent = parts.join(" · ");
+        subLine.textContent =
+          I18n.t("当前端点：") +
+          String(st.endpoint || prov.baseUrl || "") +
+          (Array.isArray(st.models) && st.models.length ? " · " + I18n.t("可用模型：") + st.models.join(", ") : "");
+        logoutBtn.style.display = st.authMode === "bearer" ? "none" : "";
+      } else {
+        statusLine.textContent = st.cliInstalled === false
+          ? I18n.t("未检测到本机 dreamina CLI")
+          : I18n.t("尚未登录（点击下方按钮完成授权）");
+        subLine.textContent = st.error
+          ? String(st.error)
+          : I18n.t("授权凭据仅加密保存在本机应用数据目录。");
+        logoutBtn.style.display = "none";
+      }
+    };
+
+    const refreshMcpUi = async (forceRefresh) => {
+      if (isVidu || (isJimeng && chSel.value === "ark")) return;
+      if (!window.api || !window.api.videoMcpStatus) {
+        renderMcpStatus(null);
+        return;
+      }
+      try {
+        const st = await window.api.videoMcpStatus({
+          type: prov.type,
+          providerId: prov.id,
+          baseUrl: prov.baseUrl,
+          videoChannel: prov.videoChannel,
+          apiKey: prov.apiKey || "",
+          refresh: !!forceRefresh,
+        });
+        renderMcpStatus(st);
+        if (forceRefresh && st && Array.isArray(st.models) && st.models.length) {
+          prov.models = st.models.slice();
+          settingsSaved(0);
+        }
+      } catch (e) {
+        renderMcpStatus({ loggedIn: false, error: String((e && e.message) || e) });
+      }
+    };
+
+    chSel.onchange = () => {
+      const id = chSel.value;
+      prov.videoChannel = id;
+      const hit = chList.find((c) => c.id === id);
+      if (hit && hit.baseUrl) {
+        prov.baseUrl = hit.baseUrl;
+        urlInp.value = hit.baseUrl;
+      } else if (id === "cli") {
+        prov.baseUrl = "";
+        urlInp.value = "";
+      }
+      syncPlatformUi();
+      settingsSaved(0);
+      void refreshMcpUi(false);
+    };
+
+    loginBtn.onclick = async (ev) => {
+      ev.preventDefault();
+      if (!window.api || !window.api.videoMcpLogin) return;
+      loginBtn.disabled = true;
+      cancelBtn.style.display = "";
+      statusLine.textContent = I18n.t("正在等待浏览器授权登录…");
+      try {
+        const st = await window.api.videoMcpLogin({
+          type: prov.type,
+          providerId: prov.id,
+          baseUrl: prov.baseUrl,
+          videoChannel: prov.videoChannel,
+          apiKey: prov.apiKey || "",
+        });
+        renderMcpStatus(st);
+        if (st && Array.isArray(st.models) && st.models.length) {
+          prov.models = st.models.slice();
+          settingsSaved(0);
+        }
+        toast(I18n.t("登录授权成功"), "ok");
+      } catch (e) {
+        const msg = String((e && e.message) || e);
+        renderMcpStatus({ loggedIn: false, error: msg });
+        toast(I18n.t("登录失败：") + msg, "err");
+      } finally {
+        loginBtn.disabled = false;
+        cancelBtn.style.display = "none";
+      }
+    };
+    cancelBtn.onclick = async (ev) => {
+      ev.preventDefault();
+      if (window.api && window.api.videoMcpCancelLogin) {
+        await window.api.videoMcpCancelLogin({ type: prov.type, providerId: prov.id });
+      }
+      cancelBtn.style.display = "none";
+      loginBtn.disabled = false;
+    };
+    refreshBtn.onclick = async (ev) => {
+      ev.preventDefault();
+      refreshBtn.disabled = true;
+      try {
+        await refreshMcpUi(true);
+      } finally {
+        refreshBtn.disabled = false;
+      }
+    };
+    logoutBtn.onclick = async (ev) => {
+      ev.preventDefault();
+      if (!window.api || !window.api.videoMcpLogout) return;
+      logoutBtn.disabled = true;
+      try {
+        const st = await window.api.videoMcpLogout({
+          type: prov.type,
+          providerId: prov.id,
+          baseUrl: prov.baseUrl,
+          videoChannel: prov.videoChannel,
+        });
+        renderMcpStatus(st);
+        toast(I18n.t("已退出登录"), "ok");
+      } finally {
+        logoutBtn.disabled = false;
+      }
+    };
+
+    const chLabel = isLibtv
+      ? I18n.t("LibTV 通道")
+      : isRunningHub
+        ? I18n.t("RunningHub 区域")
+        : isVidu
+          ? I18n.t("Vidu 区域（国内 / 国际）")
+          : I18n.t("即梦接入通道");
+    const chField = mkField(chLabel, chSel, true);
+    if (isVidu) {
+      settingsTipBeside(
+        chField,
+        "Vidu 官方 MCP 使用 Token 鉴权，请在下方 API Key 中直接粘贴 Vidu Token（系统会自动加上 Authorization: Token 前缀）。",
+        "Vidu 鉴权说明",
+      );
+    } else if (isJimeng) {
+      settingsTipBeside(
+        chField,
+        "默认推荐「火山方舟官方 API」（纯 HTTP 零子进程，填方舟 API Key 即可调用 Seedance）；也可切到「远程 MCP URL」对接云部署 MCP，或切到「本机即梦官方 CLI」调用个人账号。",
+        "即梦三通道说明",
+      );
+    } else if (isRunningHub) {
+      settingsTipBeside(
+        chField,
+        "RunningHub（rhTV）支持浏览器 OAuth 2.1 登录，也支持直接填写 API Key（Bearer 鉴权，优先使用 Key）。",
+        "RunningHub 鉴权说明",
+      );
+    }
+    syncPlatformUi();
+    void refreshMcpUi(false);
   } else if (prov.type === "video_magi2") {
     const epRegSel = document.createElement("select");
     for (const [u, l] of [
@@ -6018,9 +6769,15 @@ function provCard(prov, i, onChange) {
   }
 
   const keyRow =
-    prov.type === "video_kling_mcp"
+    isOAuthOnlyVideoType(prov.type) || isOAuthOnlyMusicType(prov.type)
       ? null
-      : mkField("API Key", (() => {
+      : mkField(
+          prov.type === "video_vidu_mcp"
+            ? I18n.t("Vidu Token（自动加 Token 前缀）")
+            : prov.type === "video_runninghub_mcp"
+              ? I18n.t("API Key（可选，留空走 OAuth）")
+              : "API Key",
+          (() => {
     const wrap = document.createElement("div");
     wrap.style.display = "flex";
     wrap.style.gap = "4px";

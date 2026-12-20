@@ -65,6 +65,8 @@ Whenever an AI task is running, a status chip appears on the bottom bar. Click i
 | `F3` | Toggle voice readout |
 | `F4` | Toggle voice input (or hold to talk in push-to-talk mode) |
 | `Ctrl + F` | Global search (nodes, sessions, files, manual) |
+| `Ctrl + K` / `/` (in Docs Center) | Focus docs search (`↑`/`↓` select, `Enter` open) |
+| `Alt + ←` / `Alt + →` (in Docs Center) | History back / forward |
 | `Space` | Fit the whole canvas in view |
 | `D` | Hide / show canvas wires |
 | `J` / `K` / `L` | Open Plugins / Tool library / Asset library |

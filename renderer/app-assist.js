@@ -50,10 +50,7 @@ async function assistAppSnapshot(opts) {
     assistScope: scopeCurrent ? "current" : "global",
     /* 明写在快照里：模型看到这一位就不会再尝试画布操作（人设也同步说了） */
     canvasFree: canvasFree,
-    /* 本机媒体后端实况（真源与智能节点同一份：app-nodes.js 的 mediaBackendStates）。
-       过去快照里没有这一项，模型判断「能不能出视频」只能去查重后端注册表（那里只放
-       Agent 现场登记的后端）或猜安装目录，于是误报「视频后端缺失 / 未装 Remotion」。
-       null = 插件目录还没取到。注册中心 list 的 plugins 字段是同一份事实的只读镜像。 */
+    /* 本机媒体后端实况（真源与智能节点同一份：app-nodes.js 的 mediaBackendStates）。 */
     mediaBackends:
       typeof mediaBackendStates === "function" ? mediaBackendStates() : null,
     mediaBackendsNote:
@@ -161,17 +158,7 @@ async function assistAppSnapshot(opts) {
   );
 }
 
-/* ── 「这轮任务跟画布有关吗」的唯一判据（本次开发需求：撤掉手动的「与画布无关」按钮，
-      改由宿主按这轮用户消息**自动判定**；会话侧与助手侧共用本函数）─────────────
-   · 命中则**不发**画布 / 应用工具说明、也不注入画布快照（app-db.js 的 MTNODE_NO_CANVAS
-     整档闸每步省约 26K 字符），人设同时换成「本轮不碰画布」版 —— 否则模型会照着旧纪律
-     撞不存在的工具、白烧一整步；
-   · **没命中就按「有关」处理**（宁可多带一次画布工具，也不让模型撞空 —— 少发一次
-     画布工具省的是 token，发错一次省的是用户的一整轮）；
-   · 另外两句是保险丝，让「少发一次工具」这件事可纠正：模型自己看得出本轮不相关、
-     也可请用户补一句「改画布上某个节点」再重跑，而不会去撞不存在的工具。
-   hist 给最近几轮用户消息（会话侧传）：这一轮说「继续 / 改一下」而前一轮在讲画布时，
-   接续轮照旧带画布工具 —— 上下文还在画布上，不该因为这一轮没复述关键词就把它抽走。 */
+/* ── 「这轮任务跟画布有关吗」的唯一判据（本次开发需求：撤掉手动的「与画布无关」按钮， */
 function agentCanvasTurnRelated(text, hist) {
   const s = String(text || "").trim();
   if (!s) return true;
@@ -204,10 +191,7 @@ function agentSessionUserHistory(st, msg) {  try {
     for (let i = list.length - 1; i >= 0 && out.length < 6; i--) {
       const m = list[i];
       if (!m || m.role !== "user") continue;
-      /* 只算用户真正说过的话：求助卡专属的界面痕迹都不算用户输入 ——
-         `_src:'ix-browser'`（老会话里的「已回应，模型继续中」，本次改版已下线，
-         这里继续挡着是为了老数据）与 `_src:'ix-round-end'`（轮次收尾时卡片收口的
-         痕迹）都不该参与「这轮与画布有关吗」的判据 */
+      /* 只算用户真正说过的话：求助卡专属的界面痕迹都不算用户输入 —— */
       if (String(m._src || "") === "ix-browser") continue;
       if (String(m._src || "") === "ix-round-end") continue;
       const c = String(m.content || "").trim();
@@ -253,16 +237,7 @@ function agentIsSimpleChatTurn(text, hist, opts) {
   return true;
 }
 
-/* ── 「先拷问需求（grill-me）」：会话窗口 + 右侧助手栏的模式开关（本次开发需求）──
-   口径（用户拷问四轮已确认）：
-     · 会话级缺省开（st.grill：没写过 = 开，点关之后这条会话记住，随会话落盘）；
-       助手栏那枚写的是**同一条助手会话的 st.grill**（本轮需求 · 会话为主体，全局键已删）。
-     · 契约**按轮注入**：每轮由模型自己判「这轮像不像需求 / 开发 / 要改东西」——
-       像才带契约；拿不准就不拷问、直接干活。判据写进契约，与「本轮是不是开工」
-       同一处判断，不会再出现两套判据互相打脸。
-     · 纯净模式开着时整段 system prompt 都置空（本就不注入）；
-       自动续跑轮 / 断点续跑轮 / 开发任务书契约会话都不注入（都不该由模型自己追问自己）；
-       用户手敲的斜杠命令（/plan、/compact 等）是命令不是需求，模型按契约自判不拷问。 */
+/* ── 「先拷问需求（grill-me）」：会话窗口 + 右侧助手栏的模式开关（本次开发需求） */
 /* 会话级开关态：只有用户亲口写过 false 才算关（缺省开；水合见 agentSessions）。
    这里刻意**不另抽一层函数**：本文件多处被冒烟按函数名抠进 vm 单独求值
    （如 smoke-think 抠 agentModeEntryOf），多一层未一起抠出的依赖就会当场 ReferenceError。 */
@@ -316,12 +291,7 @@ const GRILL_CONTRACT =
      ixSummaryBlock）：题面首行 + 空行后的 Markdown 总结 → 卡片渲染成「📋 总结」区。
      不写死这段，模型会把整份共识挤在题面那一行，卡片再好也只能显示成一坨。 */
   "收尾那张确认卡按固定格式写：question 的第一行只放一句话题面（如「以上共识是否无误？」），空行之后才是整份共识总结、用 Markdown 写（小标题 + 要点列表，必要时表格），卡片会把它渲染进「📋 总结」区；选项只留两项：「确认无歧义，开始实施（推荐）」与「还要改，我补充」，措辞随交流语言。";
-/* 快速热修契约正文（本轮需求）：文案与开发节点任务书那张【快速热修模式】同一套硬闸，
-   只把「该功能块」换成「这条会话 / 这一轮」—— 会话侧能改文件与画布，所以不禁只读查现状，
-   禁的是「写文档 / 自己加测试 / 铺开干活」。与 GRILL_CONTRACT 互斥，一轮只进其中一段。
-   上一版只列了「不写文档 / 不跑 smoke / 只做必须的验证」这类**禁令**，没给节奏 ——
-   模型照样先摸底全仓、每步回头验收、把时间花在调查与汇报上。用户口径：热修要的是
-   **最快且最高效**完成，所以这里把节奏写成 ①定位 ②改动 ③验证 三条，禁令排在后面。 */
+/* 快速热修契约正文（本轮需求）：文案与开发节点任务书那张【快速热修模式】同一套硬闸， */
 const HOTFIX_CONTRACT =
   "\n\n【快速热修模式 · 最快修完】这条会话开着「快速热修」：**用最少的步骤把问题修好** ——\n" +
   "① 定位最小：按线索直取相关文件 / 搜关键词，不摸底全仓、不逐个模块试读；要读的同一轮并发取全。\n" +
@@ -388,12 +358,7 @@ function assistWorkspaceLocked() {
   return assistRunLocked() || assistScopeIsCurrent();
 }
 
-/* ══════════ 工作区真源（运行与显示同一口径）══════════
-   优先级：手填（助手 S.assistWorkspace / 会话 st.workspace）
-          > 画布项目根（开发节点 devPath）
-          > 画布工作目录 / 应用默认目录。
-   运行按它解析，界面也按它显示：只改运行不改显示，用户会以为文件
-   还落在画布目录里。 */
+/* ══════════ 工作区真源（运行与显示同一口径） */
 
 /* 画布工作目录（顶栏统一目录）；宿主未加载该函数时退回空（不抛错） */
 function canvasWorkspaceDir() {
@@ -417,11 +382,7 @@ function canvasWorkspaceDirOf(wf) {
   }
 }
 
-/* 画布的项目根。单一真源 = app.js 的 devProjectRootOf()（顶层开发块优先、
-   devPath 就近继承、多根先归并共同祖先，归并不了才标歧义并取文档序第一个）；
-   这里只把它整理成 { path, roots, ambiguous, hasDevNodes } 供运行与显示共用。
-   可选 wf = 按「那张画布」解析（会话所属画布不是用户此刻看到的画布时用）：留空仍指前台。
-   宿主尚未加载该函数时（独立沙箱）退回本地最小扫描，逻辑保持一致。 */
+/* 画布的项目根。单一真源 = app.js 的 devProjectRootOf()（顶层开发块优先、 */
 function canvasProjectRoot(wf) {
   const canvas = wf || S.wf;
   const nodes = canvas && Array.isArray(canvas.nodes) ? canvas.nodes : [];
@@ -511,10 +472,7 @@ function workspaceInfoNote(info) {
   return bits.join(" ");
 }
 
-/* 助手（右侧栏）生效工作区（本任务口径 · 跟随所属画布，每轮现算）：
-   手填 > 所属画布项目根 > 所属画布工作目录 > 应用默认目录（仅当画布两者都为空）。
-   「所属画布」= 助手会话绑定的那张图（assistSessionRecord 写进去的 canvasWfId）；
-   还没有会话（空白态）时按前台画布算，下一次发送才建会话。切画布即换目录，不冻结。 */
+/* 助手（右侧栏）生效工作区（本任务口径 · 跟随所属画布，每轮现算）： */
 function assistWorkspaceInfo(st) {
   const manual = String(S.assistWorkspace || "").trim();
   if (manual && !assistScopeIsCurrent())
@@ -527,11 +485,7 @@ function assistWorkspaceInfo(st) {
       : typeof assistBoundSession === "function"
         ? assistBoundSession()
         : null;
-  /* 所属画布：会话绑了哪张就按哪张（那张图没加载时不退回前台，免得目录又跟着漂）；
-    会话还没绑画布 / 还没有会话时按前台画布。
-    注意：助手会话的 st.workspace **不参与**这里的优先级 —— 那是老版本「创建即冻结」
-    留下的快照（常常就是应用默认目录），继续认它就等于没修好本 bug；手填只认输入框
-    那一份 S.assistWorkspace。 */
+  /* 所属画布：会话绑了哪张就按哪张（那张图没加载时不退回前台，免得目录又跟着漂）； */
   const boundId = String((bst && bst.canvasWfId) || "").trim();
   const wf = boundId
     ? typeof sessionCanvasWf === "function"
@@ -554,6 +508,7 @@ function assistResolveWorkspace() {
 /* 输入框里显示的生效目录：运行中显示开轮时锁定的那份（运行链路的真源），
    否则按**当前助手会话的所属画布**现算 —— 与会话视图 / 文件面板 / 快照同一个函数，
    不再各写一套「|| 兜底」。 */
+/* 手填（助手 S.assistWorkspace / 会话 st.workspace） */
 function assistDisplayWorkspace() {
   if (assistRunLocked() && S.assistRunWorkspace != null)
     return String(S.assistRunWorkspace || "");
@@ -561,13 +516,7 @@ function assistDisplayWorkspace() {
   return String(assistWorkspaceInfo(bst && bst.assist ? bst : null).path || "").trim();
 }
 
-/* 会话运行 / 上文压缩的生效工作区（唯一真源）：
-   st.workspace 手填（或**创建时冻结**下来的目录）优先 > 所属画布项目根 > 应用默认目录，
-   不再各处自写 || 兜底。
-   「所属画布」= 会话自己那张图（canvasWfId），不是用户此刻看到的图：会话跑着的时候用户
-   切去别的画布干活，工作目录不能跟着漂。
-   **助手会话例外**（本次需求）：助手栏目录跟随**所属画布**现算、不冻结（见 assistWorkspaceInfo），
-   会话只按自己绑定的那张图解析，切画布即换目录；还没有助手会话（空白态）时才由助手栏按前台画布算。 */
+/* 会话运行 / 上文压缩的生效工作区（唯一真源）： */
 function sessionCanvasWf(st) {
   const id = st && st.canvasWfId;
   if (!id || typeof canvasWfByIdLoaded !== "function") return null;
@@ -577,10 +526,7 @@ function sessionCanvasWf(st) {
 function emptyProjectRoot() {
   return { path: "", roots: [], ambiguous: false, hasDevNodes: false };
 }
-/* 会话的项目根：只按它**自己所属的画布**解析（助手会话同样如此，没有例外）。
-   所属画布不在内存时（重启后直接聊老会话、那张图还没加载）返回空根，
-   **绝不退回前台画布** —— 那正是「切画布会话目录跟着变、Agent 改错项目」的根因；
-   上层随后落应用默认目录，与「创建时冻结」同口径。 */
+/* 会话的项目根：只按它**自己所属的画布**解析（助手会话同样如此，没有例外）。 */
 function canvasProjectRootOfSession(st) {
   if (!st) return emptyProjectRoot();
   const wf = sessionCanvasWf(st);
@@ -614,16 +560,7 @@ function agentRunWorkspace(st) {
   return String(agentWorkspaceInfo(st).path || "").trim();
 }
 
-/* ── 会话工作目录「创建即冻结」（本次需求 · 用户已确认口径）──────────────────
-   问题：会话的工作目录过去按「手填 > 所属画布项目根 > 默认目录」**每轮现算**，用户切去
-   别的画布干活，这条会话的目录就跟着漂到那张图上 —— Agent 于是把文件写进了不该写的项目。
-   口径：目录在会话**建立那一刻**解析一次，写进会话自己的 workspace 字段（它在会话存档
-   白名单里，重启不丢），此后画布怎么切、画布的 devPath 怎么改都不动它；唯一能改的入口
-   是用户手动输入 / 选目录（agentSetSessionWorkspace）。
-   · 已经有目录（调用方显式给的 / 应用开发页写的）→ 一个字不动；
-   · **助手会话不冻结**（本次需求）：它的目录按所属画布每轮现算（assistWorkspaceInfo），
-     这样才能「跟着当前画布路径、切换画布就换」；普通会话仍然创建即冻结；
-   · 解析不出具体目录时锁应用默认目录；连默认目录都没有就留空，不编造路径。 */
+/* ── 会话工作目录「创建即冻结」（本次需求 · 用户已确认口径） */
 function agentFreezeSessionWorkspace(st) {
   if (!st) return "";
   const cur = String(st.workspace || "").trim();
@@ -669,11 +606,7 @@ function sessionCanvasTooltipLine(st) {
   const nm = sessionCanvasName(st);
   return nm ? I18n.t("\n所属画布: ") + nm : "";
 }
-/* 节点绑定会话的标题：细化 / 问询 / 建议形如「细化 · 模块名」，开发会话就是模块名
-   （「开发」不写进标题，只占宽度）。两种口径都认：会话契约字段（开发 / 细化 / 问询 必有）
-   与标题前缀（建议记录会话只有标题）。
-   前缀词表 SESSION_BOUND_TITLE_WORDS 按当前 UI 语言 + 中文原文 + 英文原词三份取，
-   判据（sessionIsDevBoundTitle）与自动命名（sessionDevTitlePrefix）共用同一份。 */
+/* 节点绑定会话的标题：细化 / 问询 / 建议形如「细化 · 模块名」，开发会话就是模块名 */
 const SESSION_BOUND_TITLE_WORDS = ["开发", "细化", "问询", "建议", "Dev", "Refine", "Ask", "Suggest"];
 const sessionWordNorm = (s) =>
   String(s || "")
@@ -752,16 +685,7 @@ function autoSessionTitleOf(raw) {
   if (!s) return "";
   return clampAutoSessionTitle(s);
 }
-/* 消费引擎的 session-title 事件（网关 → {type:"title",data:{title,source}}）：
-   会话执行任务时，把左侧栏那条标题换成这一轮内容的主题。
-   每轮都改（用户口径 · 本次需求）：网关的 mtnode-session-title 已改成每轮重命名
-   （automatic: "all-prompts"，只把最后一条用户消息送进标题模型），所以这里不再有
-   「命名过一次就关闸」的武装位 —— 引擎每给一个新主题就照写，上一轮的话题能被这一轮换掉。
-   唯一的硬闸：用户亲口改过的标题永不被覆盖（st.titleLocked，在飞事件迟到也一样）；
-   清洗后为空 → 保留原回落（首条消息前 20 字，非中文 8 词）。
-   按来源分流：provider/user 命中写 st.title / st.titleAuto 并落盘（titleAuto = 这条是引擎
-   命名而不是节点名派生，节点改名不再刷回模块名；user 视同 titleLocked 永不让位）；
-   fallback／缺省仅占位、只在当前无标题时写一次，决不锁位；同值直接返回（幂等，不重绘不落盘）。 */
+/* 消费引擎的 session-title 事件（网关 → {type:"title",data:{title,source}}）： */
 function applyAutoSessionTitle(st, raw, srcKind) {
   if (!st || st.titleLocked) return false;
   const theme = autoSessionTitleOf(raw);
@@ -798,13 +722,7 @@ function applyAutoSessionTitle(st, raw, srcKind) {
   return true;
 }
 
-/* ============ 绑定会话的「主题」标题 ============
-   开发 / 细化绑定会话创建时标题固定是「开发 · 模块名」。产品承诺「跑起来后标题随
-   这一轮的主题更新」，真源是网关的 mtnode-session-title（dsh/gateway/plugins/
-   session-title-theme.mjs）：它先从首条消息里提纯「本次开发需求 / 细化范围」段再送
-   辅助模型，所以不会再被整份任务书顶爆 maxInputBytes。
-   这里的规则主题只作**占位**（LLM 还没回来时左栏别停在模块名），口径与普通会话的
-   20 字回落一致；刻意**不置 titleAuto** —— 引擎主题真到达时仍可覆盖它。 */
+/* ============ 绑定会话的「主题」标题 */
 function sessionTopicOfText(raw) {
   let s = String(raw == null ? "" : raw)
     .replace(/\s+/g, " ")
@@ -889,10 +807,7 @@ function syncAssistWorkspaceChrome() {
   const withNote = (text) => (note ? text + "\n" + note : text);
   if (ws) {
     if (document.activeElement !== ws || locked) ws.value = shown;
-    /* 助手工作目录也是**只读输入**（同顶栏画布目录）：一律走右侧文件夹选择器，
-       手打错目录同样只在很深的读写步骤才报错。
-       守卫建出来就是只读并一直保持；locked（运行中 / 锁定）与「仅当前画布」两种情况下
-       连 Ctrl+V 粘贴也不给，只能跟随画布口径。 */
+    /* 助手工作目录也是**只读输入**（同顶栏画布目录）：一律走右侧文件夹选择器， */
     if (!assistWsGuard) assistWsGuard = workspaceReadOnlyGuard(ws);
     assistWsGuard.lockKeys(locked || assistScopeIsCurrent());
     assistWsGuard.hint(I18n.t("双击直选文件夹，Ctrl+V 粘贴路径"));
@@ -928,10 +843,7 @@ function persistAssistUi() {
   S.config.assistOpen = !!S.assistOpen;
   S.config.assistLive2d = !!S.assistLive2d;
   S.config.assistPreset = S.assistPreset || AGENT_PRESET_DEFAULT;
-  /* 提供商 / 模型 / 思考强度**不在这里落盘**（本次需求 · 单一真源）：它们就是
-     「设置 · 默认模型」那三格（config.dsh.provider / model / effort），助手栏改选时
-     直接写 dsh.*（见 fillAssistModelControls 与 app-boot.js 的思考强度下拉）。
-     S.assist* 只是运行期镜像（长任务等旧入口仍读它），老键在老配置迁移时已删除。 */
+  /* 提供商 / 模型 / 思考强度**不在这里落盘**（本次需求 · 单一真源）：它们就是 */
   if (S.config.assistProvider !== undefined) delete S.config.assistProvider;
   if (S.config.assistModel !== undefined) delete S.config.assistModel;
   if (S.config.assistEffort !== undefined) delete S.config.assistEffort;
@@ -946,10 +858,7 @@ function persistAssistUi() {
   if (S.config.assistGrill !== undefined) delete S.config.assistGrill;
   if (S.config.assistPure !== undefined) delete S.config.assistPure;
   S.config.assistW = clampAssistW(S.assistW || 320);
-  /* 助手对话已并入会话体系（本轮需求）：正文落在 agent-sessions/<id>.json，
-     config 只留「当前指向哪一条」这个指针（清空 = 空串，下次发送才建新的一条）。
-     老字段 assistMessages / assistTokenReport 在启动时迁走并删除，这里只做兜底清理 ——
-     否则那份旧正文会被整份写回 config.json，形成第二份真源。 */
+  /* 助手对话已并入会话体系（本轮需求）：正文落在 agent-sessions/<id>.json， */
   S.config.assistSessionId = String(S.assistSessionId || "");
   if (S.config.assistMessages !== undefined) delete S.config.assistMessages;
   if (S.config.assistTokenReport !== undefined) delete S.config.assistTokenReport;
@@ -977,11 +886,7 @@ function applyAssistWidth(w, persist) {
   if (typeof placeAssistModeMenu === "function") placeAssistModeMenu();
 }
 
-/* 分栏之间的竖分界线（.agent-side-resize / .assist-resize / .ba-resize，样式见 css 对应文件）：
-   ① 整条边界都可拖 —— 命中区由 CSS 铺满栏高（top/bottom 0），不是中间那一小段；
-   ② 指针移出这条细线 / 移出窗口才松手也断不了线 —— 按下即 setPointerCapture；
-   ③ 收尾统一走 finish()，pointerup / pointercancel / 捕获丢失三路都回到干净态（光标、选中、
-   监听与 .dragging 一起撤），拖动中只改 CSS 变量 / 样式，松手才落盘一次。 */
+/* 分栏之间的竖分界线（.agent-side-resize / .assist-resize / .ba-resize，样式见 css 对应文件）： */
 function bindSideDividerDrag(opts) {
   const handle = $("#" + opts.id);
   if (!handle || handle._bound) return null;
@@ -1100,13 +1005,7 @@ function bindAgentSideResize() {
   );
 }
 
-/* ============ 会话正文字号档位（本次需求）：10 档，Ctrl（⌘）+ 滚轮调档 ============
- * 真源只有一份：config.json 的 convFontLevel（0–9 整数，第 1 档 = 0 = 现状最小号）。
- * 视觉只靠一个旋钮 CSS 变量 --conv-scale：写到 <html> 的内联样板上，
- * renderer/css/conv-font.css 里每条会话正文字号都乘算它（var(--conv-scale, 1)）——
- * 变量没设或第 1 档时视觉与改动前逐像素一致，所以升级后不会「莫名变大」。
- * 落盘复用既有链路 window.api.configSave(S.config)（与 persistAssistUi 同一份），
- * 不新增主进程模块、不动 build.json 白名单。 */
+/* ============ 会话正文字号档位（本次需求）：10 档，Ctrl（⌘）+ 滚轮调档 */
 const CONV_FONT_SCALES = [1.0, 1.07, 1.13, 1.2, 1.27, 1.33, 1.4, 1.47, 1.53, 1.6];
 const CONV_FONT_LEVEL_DEFAULT = 0; /* 第 1 档 */
 
@@ -1138,17 +1037,7 @@ function applyConvFontLevel(level, persist) {
   return lv;
 }
 
-/* ============ 会话窗滚轮兜底：主会话列两边的空白也能上下滚动会话 ============
- * 会话列 .agent-list 与输入区 .agent-composer 都是「居中定宽」（max-width:820px + margin auto），
- * 窗口一宽，两侧就各剩一条不属于任何滚动容器的空白；滚轮落在那里，浏览器从目标往上找不到
- * 一个可滚的祖先 → 画面纹丝不动（用户体感：会话滚不动，非得把鼠标挪进正文那一窄条）。
- * 这里在 .agent-main 上兜一层：wheel 冒泡到容器时，若「从事件目标到容器」整条祖先链上没有任何
- * 元素能沿该方向继续滚，就把这次位移补给会话列。
- * 三条边界：
- *   ① 内层真能滚的一律交回原生（消息里的代码块 / 思考折叠、计划清单 .at-list、发送队列、
- *      会话左栏列表、输入框……），既不双速也不抢滚动条；
- *   ② 会话列在该方向已经到头就不吞事件（惯性 / 连刷时不至于卡死在半路）；
- *   ③ 跟随底部（_convStick）与列表内滚轮同口径：上翻立刻脱离跟随，滚回底部恢复跟随。 */
+/* ============ 会话窗滚轮兜底：主会话列两边的空白也能上下滚动会话 */
 const AGENT_WHEEL_LINE_PX = 20; /* deltaMode=lines：一行按 20px 折算 */
 const AGENT_WHEEL_MAX_PX = 400; /* 单次位移上限：高刷滚轮 / 触控板一次别跳半屏 */
 /* 这些控件上的滚轮有自己的语义（改文本、翻下拉、展开菜单），一律不去接管 */
@@ -1241,21 +1130,7 @@ function bindAgentPaneWheelScroll() {
   );
 }
 
-/* ============ Ctrl（⌘）+ 滚轮：调「会话正文字号」档位（10 档 · 0–9） ============
- * 为什么必须在这里接手：上面 bindAgentPaneWheelScroll 对带 Ctrl / ⌘ 的滚轮**直接早退**
- * （「缩放（Ctrl+滚轮）与带修饰键的组合键不动」那一句），所以这个宿主里 Ctrl+滚轮原本
- * 什么也不做；而 Chromium 自带的 Ctrl+滚轮会把**整个界面**连菜单带画布一起放大 ——
- * 用户要的显然不是这个。三条口径：
- *   ① 只认 Ctrl（mac 上 ⌘）：其它滚轮一律放行，照旧交给滚动兜底 / 原生；
- *   ② 挡掉整页缩放：cancelable 时 preventDefault()（这是关掉 Chromium 页面缩放的唯一
- *      办法），再 stopPropagation，让更外层（document 上的画布滚轮路由等）看不到这一笔；
- *   ③ 一格一档：实格滚轮（Chromium 上一格 ≈ 100px，或 deltaMode=lines / pages）按符号
- *      走一档；触控板捏合那种小 delta 交给累加器，攒够 CONV_FONT_WHEEL_ACC 再折一档 ——
- *      两者都夹在 0–9（第 1 档 = 0 = 现状，见前面的 applyConvFontLevel）。
- *      方向沿用浏览器 / 编辑器的习惯：**上滚放大、下滚缩小**
- *      （wheel 的 deltaY 向下为正，所以 deltaY < 0 ⇒ 档位 +1）。
- * 改档后弹一枚 900ms 自动消失的 pill（字号 3/10），并把滚动位置还原一次：字号一变正文
- * 重排，不补这一步读者会被莫名其妙甩到别处。 */
+/* ============ Ctrl（⌘）+ 滚轮：调「会话正文字号」档位（10 档 · 0–9） */
 const CONV_FONT_WHEEL_NOTCH = 40; /* |deltaY|（px 口径）≥ 它 = 一次实格滚轮，一格一档 */
 const CONV_FONT_WHEEL_ACC = 100; /* 细粒度 delta（触控板捏合）攒够这么多折一档 */
 const CONV_FONT_HUD_MS = 900; /* 档位提示存活时长 */
@@ -1565,15 +1440,9 @@ function updateAssistScopeChrome() {
    用户口径「撤掉这两处提示」，功能本身保留在模式菜单里）—— 回归口径见
    test/smoke-grill-mode.js [4][6]：那两处标记与它们的样式都不许再冒出来。 */
 
-/* 助手侧「与画布无关」按钮已随本次需求移除（改为按消息自动判定，见 agentCanvasTurnRelated）：
-   原来这里那个 updateAssistCanvasFreeChrome()（回显按钮开启态 + tooltip）一并删掉。
-   S.assistCanvasFree / S.config.assistCanvasFree 仍按旧位落盘 —— 老存档读回来不报错，
-   但本轮起不再读它（运行时的判据只有一条：这轮消息跟画布有没有关）。 */
+/* 助手侧「与画布无关」按钮已随本次需求移除（改为按消息自动判定，见 agentCanvasTurnRelated）： */
 
-/* 助手栏「预设」下拉的档位清单：吃 app.js 的 AGENT_PRESETS 真源（**表序 = 菜单序，
-   第一档就是默认档**），不再由 index.html 写死一份漏档的旧名单（旧清单只有 4 项、
-   叫「通用助手 / 精简执行 / 代码专家 / Cordis 插件开发」，既没有思维精简，档位名也
-   与别三处不一致）。按「语言 + 档位序列」做指纹：切语言或档位表变动才重建。 */
+/* 助手栏「预设」下拉的档位清单：吃 app.js 的 AGENT_PRESETS 真源（**表序 = 菜单序， */
 function syncAssistPresetOptions(sel) {
   if (!sel || typeof document === "undefined" || !document.createElement) return;
   if (
@@ -1602,21 +1471,9 @@ function syncAssistPresetOptions(sel) {
   }
 }
 
-/* ── 助手栏「上下文压缩」档位下拉（本次需求：放在「思考强度」下一行）──────────────
-   与「设置 · 智能能力 · 上下文压缩」**同一份值**：真源 S.config.dsh.compact
-   （{enabled, tier, customTriggerTokens}，由 main.js 的 syncCompactPolicy 落进 dsh 组合的
-   compaction-basic 行，见 dsh-compact-policy.js）—— 这里只是同一份设置的一个人口，
-   不另立真源、不另存一份。档位清单 / 归一 / 档位词条都来自 renderer/app-dsh-compact.js
-   （与设置面板共用的那一小份真源）；「关闭」= enabled:false（仍在档位上保留用户选的 tier，
-   再打开时回到原档）。写回（下面这几个 apply*）只住在这一份文件里：设置面板与会话菜单
-   都调它们，保证落盘 / 提示 / 侧控件同步只有一条链。 */
+/* ── 助手栏「上下文压缩」档位下拉（本次需求：放在「思考强度」下一行） */
 
-/* 自定义档那一组数字填写的显示态（三处入口共用同一段口径）：
-   **只有「压缩开着 + 档位 = 自定义」才露出**（本次共识）—— 关闭 / 低 / 中 / 晚都不显示这些数，
-   那些档位一律按档位默认（见 app-dsh-compact.js 的生效函数与 dsh-compact-policy.js 的归一）。
-   一组共三行：自定义触发线 + 保留原文 + 摘要上限；隐藏时输入框一并 disabled，键盘也够不到。
-   宿主元素按 id 找（助手栏 #assistCompactCustom / #assistCompactRetainRow / #assistCompactSummaryRow；
-   #assistCompactCustomSet 是设置面板时期留下的旧 id，找不到就跳过）。 */
+/* 自定义档那一组数字填写的显示态（三处入口共用同一段口径）： */
 function syncCompactSideControls(tier, enabled) {
   /* 沙箱（smoke）里可能只给了部分 document 能力：没有 getElementById 就当作没有侧控件 */
   if (typeof document === "undefined" || !document.getElementById) return;
@@ -1660,12 +1517,7 @@ function syncCompactCustomInput(input) {
   input.value = String(cp.customTriggerTokens);
 }
 
-/* 写回：与设置面板同一份落盘链（persistAssistUi → configSave → main.js 的
-   syncCompactPolicy 改写组合行；生效时机 = 下一个新会话）。
-   这里只收**档位 id**（off / frugal / mid / late / custom）：选「关闭」时保留用户原来那一档
-   （再打开回到原档），选「自定义」时沿用已存的自定义触发线（没存过 = 100k）。
-   自定义触发线的数值写回走 applyAssistCompactTrigger（数字与档位分开，免得把 "100000"
-   这种数字串当成档位）。 */
+/* 写回：与设置面板同一份落盘链（persistAssistUi → configSave → main.js 的 */
 function applyAssistCompactChoice(v) {
   if (!S.config) return;
   const cur = compactPolicyOf(S.config);
@@ -1722,10 +1574,7 @@ function applyAssistCompactTrigger(raw) {
   return true;
 }
 
-/* 写回「压缩后的大小」两个可调量（本次需求）：
-     kind = "retain"（保留的最近原文 token）| "summary"（摘要输出上限 token）
-     空值 / 0 = 清空覆盖，回到跟随档位默认（consensus：不填就跟随档位）；
-     越界**拒绝并提示**，框里的值由调用方回填成当前生效值。返回 true = 已写入。 */
+/* 写回「压缩后的大小」两个可调量（本次需求）： */
 function applyAssistCompactLimit(kind, raw) {
   if (!S.config) return false;
   const isRetain = String(kind) === "retain";
@@ -1812,10 +1661,7 @@ function renderAssistPanel(opts) {
     empty.appendChild(note);
     list.appendChild(empty);
   }
-  /* 消息逐条渲染（用户消息下方的「↶ 回滚」入口已随会话轮次回滚功能一并移除）。
-     与会话视图完全同构（共识 q3）：可见窗口 = 最近 AGENT_MAX_VISIBLE_ITEMS 条（含分段），
-     最前端一行「显示更早内容」按 st._visItems 展开；手动压缩留下的折组用同一份
-     st.foldOpen 收起 / 展开。窗宽不同，内容与交互一致。 */
+  /* 消息逐条渲染（用户消息下方的「↶ 回滚」入口已随会话轮次回滚功能一并移除）。 */
   const slice = bst
     ? agentEntrySlice(bst)
     : { start: 0, skip: 0, msgs, total: msgs.length, shown: msgs.length, vis: msgs.length };
@@ -1893,12 +1739,7 @@ function renderAssistPanel(opts) {
     role.textContent = I18n.t("AI · 运行中");
     head.appendChild(role);
     row.appendChild(head);
-    /* ── 分段渲染优先（本次修复）：思考一行摘要条、正文 / 工具按发生顺序就地内联 ──
-       过去这里固定是「一整块思考 + 一整块工具 + 一整块正文」：中途写出来的说明全被拼到
-       最底下那一块里（越跑越长），思考也被它顶到视野之外 —— 用户报的「思考未显示、
-       中途内容累计到了底部」就是这么来的。现在直接走会话视图那同一个渲染器
-       （agentLiveSegsEl：思考 = 一行可点开的摘要条，点开在弹窗里读），两栏一字不差。
-       没有分段轨迹（老网关 / 非会话运行）时仍退回下面那套整段文本。 */
+    /* ── 分段渲染优先（本次修复）：思考一行摘要条、正文 / 工具按发生顺序就地内联 */
     const segItems = bst ? agentChatSegItems(bst) : null;
     /* 相位判定用的段表：分段那支直接用轨迹；非分段那支没有发生顺序，用累积缓冲
        合成一份最小段表（见 dshLiveItemsOf），只为算文案，不参与绘制。 */
@@ -2045,24 +1886,7 @@ function renderAssistPanel(opts) {
   } catch (_) {}
 }
 
-/* ══════════════ 画布助手 = 会话体系里的一等公民（本轮需求 · 拷问共识）══════════════
-   过去助手栏是一套独立历史（config.assistMessages），左栏会话列表里看不见它。
-   现在助手对话就是一条普通 agent-sessions 记录（st.assist = true）：
-
-   · **同一条会话、双向同步**：S.assistSessionId 指向当前那条助手会话，S.assistMessages
-     就是它的 messages（同一个数组引用，不是副本）—— 助手栏与会话视图读写同一份内容。
-   · **先发才建**：清空只断开指针（S.assistSessionId = ""），左栏不出现空壳；
-     用户发第一条消息时才创建会话并落库（共识 q7）。
-   · **清空＝结束这条**：旧会话保留在左栏可回看，不删除、不归档（共识 q2）。
-   · **按画布隔离**（bug 修复：过去助手栏只有一条会话，切画布它就跟着漂到新画布；
-     切画布就等于换会话）：每张画布各一条助手会话，建立那一刻绑当时的画布；切画布由
-     app.js 的 setForegroundWf → assistRebindToCanvas 换成该画布那条或回空白态，
-     绝不把上一条带过去；左栏显示「▣ 画布名」；只有本次修复前建的老会话在补绑前才
-     如实显示「全局」，第一次在该画布发言时就地补绑。
-   · **模型 / 预设 / 思考强度 / 纯净模式 / 先拷问需求全随会话**（st.preset / provider /
-     model / effort / pure / grill）：创建时按助手栏当时的值播种，绑定时同步回显；
-     只剩「范围」是全局偏好（范围决定这条会话能不能看别的画布，在会话视图里以只读
-     chip 回显）；工作目录随会话固化（见上一条）。 */
+/* ══════════════ 画布助手 = 会话体系里的一等公民（本轮需求 · 拷问共识） */
 function assistBoundSession() {
   const sid = String(S.assistSessionId || "");
   if (!sid) return null;
@@ -2071,10 +1895,7 @@ function assistBoundSession() {
   /* 用户已主动结束这条（清空 / 新建一条）：指针即使还残留着也不认 —— 空白态，
      下一次输入新建一条；点开左栏那条才会清位恢复（见 agentSelectSession）。 */
   if (st.assist && st.assistEnded) return null;
-  /* 助手会话按画布隔离（本轮需求 · 每个画布一条）：指针指向的那条若绑在**另一张**画布上，
-     就不是「当前这张图的助手会话」—— 视为空白态，绝不把它带过来继续用（切图 = 换会话）。
-     还没绑画布的老会话（canvasWfId 为空）仍如实返回（左栏显示「全局」），
-     第一次在本画布发言时由 assistEnsureSessionForSend 就地补绑。 */
+  /* 助手会话按画布隔离（本轮需求 · 每个画布一条）：指针指向的那条若绑在**另一张**画布上， */
   if (st.assist) {
     const bound = String(st.canvasWfId || "").trim();
     const cur = typeof currentVisibleWfId === "function" ? currentVisibleWfId() : "";
@@ -2098,10 +1919,7 @@ function assistSessionOfCanvas(cid) {
   }
   return null;
 }
-/* 切画布后的助手栏重绑（唯一入口 = app.js 的 setForegroundWf）：
-   本画布已有助手会话 → 指过去；没有 → 回空白态（下次发送才建新的一条，
-   并像 assistSessionRecord 那样绑到这张画布）。老会话（未绑画布）正在用时不打断，
-   它会在下一次发送时就地补绑到当时的画布。返回重绑后真正生效的那条会话。 */
+/* 切画布后的助手栏重绑（唯一入口 = app.js 的 setForegroundWf）： */
 function assistRebindToCanvas() {
   if (S.assistRunning) return assistBoundSession(); /* 一轮在跑：不中途换会话 */
   const cur = assistBoundSession();
@@ -2210,12 +2028,7 @@ function assistBindSession(st) {
   if (st.effort) S.assistEffort = st.effort;
   return st;
 }
-/* 助手会话正文的**唯一取法**（本轮需求 · 画布助手 = 会话的第二视图）：
-   永远以「当前绑定的那条助手会话」为准，顺手把 S.assistMessages 指回同一个数组。
-   为什么必须这样：agentEnsureSessionBody 的 `Object.assign(st, got)` 会把 st.messages
-   整个换成盘上那份新数组 —— 旧引用一旦残留在 S.assistMessages 上，助手栏此后 push 的
-   每一条都进不了会话（左栏 / 会话视图 / 落盘都看不见），正是用户报的
-   「画布助手的内容在会话里没有，只有标题和用户输入」。 */
+/* 助手会话正文的**唯一取法**（本轮需求 · 画布助手 = 会话的第二视图）： */
 function assistMsgs() {
   const st = assistBoundSession();
   if (st) {
@@ -2230,31 +2043,18 @@ function assistMsgs() {
     S.assistMessages.length = 0;
   return S.assistMessages;
 }
-/* 助手这一轮真正使用的运行键（本轮需求 · 单一根源）：就是那条助手会话的运行链
-   "agent:<会话id>" —— 与所有其它会话同一条链。画布助手不再有自己的 "assist" 运行根：
-   轨迹 / 浏览器动态归属 / token 台账 / 运行队列 / 停止按钮 / 会话视图的流式正文
-   全部按这一个 key 归集，两边看到的必然是同一份。 */
+/* 助手这一轮真正使用的运行键（本轮需求 · 单一根源）：就是那条助手会话的运行链 */
 function assistRunKeyOf(st) {
   const sid = st && st.id ? String(st.id) : String(S.assistSessionId || "");
   return sid ? "agent:" + sid : "assist";
 }
-/* ── 助手会话的两枚会话级开关（本轮需求 · 会话为主体）──────────────────────────
-   「纯净模式」与「先拷问需求」过去是助手栏自己的全局偏好（S.assistPure /
-   S.assistGrill，随 config 落盘），与会话视图里的 st.pure / st.grill 是两份真源。
-   现在只留会话字段：助手栏那两枚写的就是当前助手会话的 st.pure / st.grill ——
-   与普通会话完全同一套字段、同一份落盘（agentSessionMetaForDisk 已含这两键）。
-   还没有助手会话（空白态）时退回**本次运行内存**里的播种值：不落盘、不建空会话，
-   重启回缺省（pure = 关 / grill = 关 = 命中表基线条；真纯净或拷问都得用户自己点）。 */
+/* ── 助手会话的两枚会话级开关（本轮需求 · 会话为主体） */
 S.assistSeedPure = S.assistSeedPure === true;
 /* 「先拷问需求」播种值同样**缺省关**（用户口径 · 本轮）：默认档 = 非纯净 + 不开其它模式
    （= 命中表基线条）。以前这里缺省开，空白态第一轮就会带上拷问契约。 */
 S.assistSeedGrill = S.assistSeedGrill === true;
 S.assistSeedOverclock = S.assistSeedOverclock === true;
-/* 纯净模式与「先拷问需求 / 快速热修」互斥（用户口径）：**采用拷问或热修时，纯净模式当场失效**。
-   理由：那两档都得把契约贴进 system prompt，而纯净模式恰好把 system prompt 整段裁掉 ——
-   两枚同时开会变成「用户以为在拷问，模型什么都没收到」。反方向不成立：关掉拷问 / 热修
-   不会把纯净模式又打开（要用户自己点纯净那一枚）。四个写入口（会话菜单的两枚、助手栏的
-   那枚、存档水合）都走这里，只留一份判据。 */
+/* 纯净模式与「先拷问需求 / 快速热修」互斥（用户口径）：**采用拷问或热修时，纯净模式当场失效**。 */
 function agentPureOffByMode(st) {
   const s = st || null;
   if (!s || s.pure !== true) return false;
@@ -2435,10 +2235,7 @@ function clearAssistChat() {
     toast(I18n.t("请先终止当前运行"), "warn");
     return;
   }
-  /* 清空＝结束当前这条助手会话：旧会话留在左栏可回看，下一次发送才新建（共识 q2 / q7）。
-     必须给旧会话盖 assistEnded 并立刻落盘：否则切回这张画布 / 重启后，
-     assistSessionOfCanvas 又会把它当成「本画布那条」自动绑回来 —— 用户看到的就是
-     「清空了，重启它又回来了」。点开左栏那条才会恢复（agentSelectSession 清位）。 */
+  /* 清空＝结束当前这条助手会话：旧会话留在左栏可回看，下一次发送才新建（共识 q2 / q7）。 */
   const ended = assistBoundSession();
   if (ended) {
     ended.assistEnded = true;
@@ -2576,17 +2373,9 @@ async function assistSend(text, opts) {
     } catch (_) {}
   }
 
-  /* 与画布无关（Gate B · 助手侧）：本轮不注册画布三件套，也不取整张画布快照。
-     **本次开发需求：不再由用户按按钮声明，改为按这条消息自动判定**（按钮已移除）——
-     判据 = agentCanvasTurnRelated（与会话侧同一个函数）。判不准按「有关」处理，
-     所以助手默认行为与改造前完全一致，只有明确指向画布 / 节点图之外的消息才省这一档。
-     判据在这里定一次，往下（快照 / 分节 / 隐藏名单 / 签名 / 运行参数）全用同一个值。 */
+  /* 与画布无关（Gate B · 助手侧）：本轮不注册画布三件套，也不取整张画布快照。 */
   const assistCanvasFree = !assistCanvasTurnRelated(t);
-  /* 助手栏「纯净模式」与「先拷问需求」（本轮需求 · 会话为主体）：
-     与会话窗口完全一致 —— 真源是当前助手会话的 st.pure / st.grill（空白态才是
-     本次运行的播种值，见 agentAssistSwitchOn）。纯净 = system prompt 整段置空
-     （工具只留读 / 写 / 命令 / 联网搜索，见 dsh/gateway/tool-visibility.mjs）；拷问 / 热修契约
-     按轮贴在人设尾部，是否真拷问由模型自判（见下方 personaHostFull）。 */
+  /* 助手栏「纯净模式」与「先拷问需求」（本轮需求 · 会话为主体）： */
   const assistGrill = agentAssistSwitchOn("grill", aidSt);
   /* 快捷会话小窗那一轮的覆写（本轮需求 · 共识 q3 / q7）：小窗的两枚开关只作用于
      它自己发出的那一轮 —— **不读也不写会话字段**，所以这里在会话字段之上盖一层；
@@ -2607,11 +2396,7 @@ async function assistSend(text, opts) {
   );
   /* 历史存档里曾被回滚的轮次消息不进上下文（activeSessionMessages 无标记时不复制数组） */
   const assistHist = activeSessionMessages(msgs);
-  /* 界面痕迹（_src："user-closed" 的「用户主动关闭会话」状态行等）不进模型上下文：
-     它没有正文，混进去只会变成一条空的「用户：」。
-     **前面所有轮都进上下文**（本次修复）：原先这里另截到最近 16 条 —— 多轮之后更早
-     的轮次整段消失，对前几轮的回复加批注时模型找不到那段原文。预算与会话侧同一份
-     （app-db.js 的 AGENT_HIST_MAX_CHARS），真被砍时段首写明省略了几条。 */
+  /* 界面痕迹（_src："user-closed" 的「用户主动关闭会话」状态行等）不进模型上下文： */
   const assistHistTextOf = (m) =>
     typeof agentMsgInterruptedDigest === "function"
       ? agentMsgInterruptedDigest(m)
@@ -2656,12 +2441,7 @@ async function assistSend(text, opts) {
     : assistAuto
     ? "- mtnode_canvas_edit：创建/修改/连线/删除节点等图编辑；当前「画布修改确认」为批准，调用会直接生效；删除画布 / 插件装卸等危险操作仍会弹窗确认。\n"
     : "- mtnode_canvas_edit：创建/修改/连线/删除节点等图编辑；会弹窗请用户确认（请等待确认结果，勿臆造成功）。若用户拒绝：用文字说明已完成的文件/步骤与未完成项，不要静默结束。\n";
-  /* ── 规则段的真源分工（本轮去重）──────────────────────────────────────────
-     参数机制（字段 / 枚举 / 端子 / alias）的唯一真源 = mtnode_canvas_get 与
-     mtnode_canvas_edit 的工具描述与参数表；完整操作规范的唯一真源 = 内置技能
-     （mtnode-dev-architect / mtnode-canvas-edit-rules / mtnode-canvas-batch-safety /
-     mtnode-canvas-layout-ux / mtnode-media-gen-nodes / mtnode-db-facts / mtnode-ai-facts）。下面各节只留
-     「每轮都要照做的行为纪律」——同一规则不再抄第二遍，省下的就是每一步都在付的固定 token。 */
+  /* ── 规则段的真源分工（本轮去重） */
   const superConnectRule = assistCanvasFree
     ? ""
     : "  · 跨节点层是硬规则：层内节点不得直连层外，只能经边界端子逐层中转（内 → 直属壳输出端子 → … → 目标壳输入端子 → 内），每段只连直接父子，同壳兄弟直接连。connect / superConnect 都按这条自动改写，别自己建桥接线；全文见技能 mtnode-canvas-edit-rules。\n";
@@ -2685,11 +2465,7 @@ async function assistSend(text, opts) {
       "工具：\n" +
       "- mtnode_canvas_get：读取当前画布 + 全部画布列表（默认 minimal，只回节点索引；要读某节点正文用 ids:[标题或 id] + detail:\"full\"，看连线 / 结构用 sections 收窄）\n" +
       "- mtnode_app：rename_workflow / select_nodes / undo / redo / status / list_workflows / export_canvas_png（把当前画布拍成高清 PNG 落盘，仅前台画布，拍完把路径给你）；delete_workflow 会弹窗确认；list_dsh_plugins / install_dsh_plugin / remove_dsh_plugin / set_dsh_plugin（安装与挂载需确认，插件装在配置目录、升级保留）。\n";
-  /* ── systemPrompt 分节（见 app-prompt-sections.js）──────────────────────────
-     每段各自独立成节，节序 = 改造前的拼接顺序、节间分隔符传空串 ⇒
-     拼出来的字符串与今天逐字节一致；app_state（当前应用状态 JSON，每轮都变的最大头）
-     单独成节，便于将来按节 diff。skill_index / db_grounding / tool_policy /
-     lang_taste 由 app-db.js 统一追加，此处不重复注入。 */
+  /* ── systemPrompt 分节（见 app-prompt-sections.js） */
   const personaHost = assistCanvasFree
     ? "你是 MTNode AI工作站的画布助手，位于界面右侧栏。宿主按这条消息判定**本轮与画布无关**：本轮不注册任何画布与应用工具（mtnode_canvas_get / mtnode_canvas_edit / mtnode_app 都不可用），你只读写文件、联网、执行命令，也不注入整张画布快照。\n本轮不要承诺任何画布改动，也不要臆造节点或画布现状。若这条任务其实需要动画布：**先别硬做** —— 用一句话说明「这轮按无关档跑、画布工具没在」，请用户在同一句里补上画布 / 节点（例如「改画布上的『文本节点 2』」）再发一次，下一轮就会带上画布工具。\n"
     : "你是 MTNode AI工作站的画布助手，位于界面右侧栏。你能看到并操作应用内画布、节点、服务商与智能配置摘要。\n";
@@ -2738,10 +2514,7 @@ async function assistSend(text, opts) {
   /* 首轮也要带标记，理由同会话侧：不带标记时用户原话只是最后一行，容易被当成系统设定的一部分。 */
   let input = hist ? hist + "\n\n用户(最新)：" + latest : "用户(最新)：" + latest;
   const assistMaxTok = dshRunMaxTokens();
-  /* 三个可见集通道的助手侧取值：助手没有节点也就不可能接入数据库副本（dbGrounded 恒 false）；
-     noCanvas = 本轮被自动判定「与画布无关」（Gate B 助手侧，判据 agentCanvasTurnRelated），
-     与会话侧同一个整档闸。名单与 dshRunOnce 用同一个 dshHiddenToolsFor 算，否则判据一开，
-     分节快照与真实运行签名就长期错开（快照每轮白作废）。 */
+  /* 三个可见集通道的助手侧取值：助手没有节点也就不可能接入数据库副本（dbGrounded 恒 false）； */
   const assistLean = typeof dshLeanToolsOn === "function" ? dshLeanToolsOn() : false;
   const assistHide =
     typeof dshHiddenToolsFor === "function"
@@ -2792,10 +2565,7 @@ async function assistSend(text, opts) {
     ),
     app_state: PS("assist.app_state.heads", appStateHeads) + "当前应用状态 JSON：\n" + stateJson,
   };
-  /* 节序（app-prompt-sections.js 规范表）+ join:"" ⇒ 拼出来与改造前的整串逐字节一致。
-     档位（与会话侧同一套含义）：assistPure（真·纯净）→ 整段空串 = 真正的无 prompt；
-     非纯净 → 全量九段（助手这条链没有「基线命中表」这一档：它的人设就是它全部的
-     工具说明，用户口径里的「非纯净」在这里等于照旧全量）。 */
+  /* 节序（app-prompt-sections.js 规范表）+ join:"" ⇒ 拼出来与改造前的整串逐字节一致。 */
   const systemPrompt = assistPure
     ? ""
     : typeof renderSections === "function"
@@ -2828,15 +2598,7 @@ async function assistSend(text, opts) {
           assistSections.app_state,
         ].join("") +
         assistModeContract;
-  /* ── 这一轮的开轮参数与会话视图完全同构（本轮需求 · 会话为主体）───────────────
-     过去这些只存在于 agentSessionSend 里，助手栏这一轮一个都没传，于是：
-       · round 缺 → 轨迹的 tr.round = 0 → tokUsageStepNote 直接返回 false，
-         每步 token 明细整份不收（轨迹只能按时刻猜归步 = 用户报的「每步 token 缺失 / 错位」），
-         段快照也没有轮号（轨迹只好全塞进「全部」）；
-       · tokTitle 缺 → 逐轮明细表里这一轮没有标题；
-       · images / resumeSession / planMode 缺 → 正文里的内嵌图不真的给模型看、
-         暂停后点「继续」变成整轮重发、输入框里敲过 /plan 也不生效。
-     补齐后，助手会话与普通会话在轨迹 / 台账 / 续跑 / 计划这几条线上是同一套行为。 */
+  /* ── 这一轮的开轮参数与会话视图完全同构（本轮需求 · 会话为主体） */
   const planMode = !!(aidSt && aidSt.planNext);
   if (planMode && typeof PLAN_MODE_USER_DIRECTIVE === "string")
     input = PS("flow.plan_mode_directive", PLAN_MODE_USER_DIRECTIVE) + input;
@@ -2910,15 +2672,7 @@ async function assistSend(text, opts) {
         }
       },
       onEvent: (type, data) => {
-        /* 出错自动重发（dshRunTask 触发 retry）：看 resumed 决定清不清残文 ——
-           · resumed=true（续写）：已显示的部分正文 / 工具列表 / 用量保留（同一轮的内容）；
-             **思考槽也保留** —— 思考是这一轮已经发生的事情，续跑起步时轨迹里的思考段
-             只被切开收口（app-db.js traceSplitThink）、一段都没删，槽里清掉它就等于
-             把用户刚看过的思考抹掉（本 bug：会话里的思考内容被移除；节点侧一直是保留的）。
-             新一轮的思考会另起一段，不会与旧思考混成一段。
-           · resumed=false（整轮重发）：正文 / 工具 / 用量 / 思考槽全清，从零流式不叠字
-             （轨迹也走了 traceReset，留着槽只是残留旧内容）。
-           resumed 由宿主按「这一次实际怎么发」给出（见 app-db.js notifyRetry）。 */
+        /* 出错自动重发（dshRunTask 触发 retry）：看 resumed 决定清不清残文 —— */
         if (type === "retry") {
           /* resumed=true：整轮内容（正文 / 工具 / 用量 / 思考）一律保留，这里一行都不动 */
           if (data && data.resumed) return;
@@ -2993,12 +2747,7 @@ async function assistSend(text, opts) {
           if (aidSt) aidSt._pending = (aidSt._pending || "") + data.text;
           assistLiveTick(aidSt, rk);
         } else if (type === "usage" && data) {
-          /* 运行中实时 token 消耗（与会话视图同一个字段与口径）。
-             **每步 token 的明细必须在这里采集**（本轮需求 · 会话为主体）：助手栏这一轮
-             过去整段没有 usage 分支 → st._usageSteps 永远是空的 → 收尾时 m.usageSteps
-             不落盘 → 轨迹里每步 token 全缺（只能按时刻猜归步，猜不准的那几步就是
-             「未记到」）。tokUsageStepNote 自带 (轮号, 步号)，与轨迹轮头同一把键；
-             它没接手（拿不到轮号）时才回落内存时间线，两种口径互斥、绝不重复计。 */
+          /* 运行中实时 token 消耗（与会话视图同一个字段与口径）。 */
           const u = (aidSt._usageLive = aidSt._usageLive || {
             inputTokens: 0,
             outputTokens: 0,
@@ -3125,10 +2874,7 @@ async function assistSend(text, opts) {
         if (window.MTNodeSpeakBar && window.MTNodeSpeakBar.setReply)
           window.MTNodeSpeakBar.setReply(msg.content);
       } catch (_) {}
-      /* 一轮正常收口 → 内置 TTS 播报（见 renderer/app-tts.js）：画布助手栏这条链自己收尾，
-         所以在这里叫一次；会话视图 / 开发者节点绑定会话走的是 agentSessionSend 那条链
-         （它自己的收尾里另有一处同样的调用，见它的 st.messages.push(msg) 之后）。
-         开关没开 / 模块缺席时它自己直接返回，不产生任何副作用。 */
+      /* 一轮正常收口 → 内置 TTS 播报（见 renderer/app-tts.js）：画布助手栏这条链自己收尾， */
       try {
         if (window.MTNodeTts && window.MTNodeTts.onTurnEnd)
           window.MTNodeTts.onTurnEnd(body, (spoken) => {
@@ -3298,24 +3044,13 @@ async function assistSend(text, opts) {
   }
 }
 
-/* 助手这一轮每来一块（思考 / 正文 / 工具 / 报错）就把两边一起刷一次（本轮需求 · 单一根源）：
-   · 助手栏：只就地改 live 行的那几个元素（正文 / 思考），不整表重建；
-   · 会话视图若正看着这条会话：走会话自己那一套重绘（agentUiSoon 合并帧 + paintAgentStream /
-     agentLiveRepaint），与在会话里直接跑一轮的显示完全同一条路。
-   两边都按**同一个运行键**取轨迹，所以字面完全一致。 */
-/* 助手栏 live 行的刷新限频（本次修复：分段渲染下仍然保留这一道闸）：
-   分段模式每帧只对账新增段（便宜），但有分段轨迹之前的旧路径仍会整段写入 ——
-   把 87 万字的思考整段赋给 textContent，赋值本身 0.2ms，随后的排版要 **153ms**
-   （元素高达 38 万 px），按 30fps 每帧写一次就等于「一思考就卡」。这里统一限到
-   150ms 一次，尾随定时器补最后一帧（最后一个字不会漏）。会话视图那边的刷新不受影响。 */
+/* 助手这一轮每来一块（思考 / 正文 / 工具 / 报错）就把两边一起刷一次（本轮需求 · 单一根源）： */
+/* 助手栏 live 行的刷新限频（本次修复：分段渲染下仍然保留这一道闸）： */
 const ASSIST_TICK_PAINT_MS = 150;
 let _assistTickAt = 0;
 let _assistTickTimer = 0;
 let _assistTickPending = null;
-/* 面板这份 live 段 DOM 与会话视图那份可能同时在文档里（切到会话视图时助手栏只是隐藏，
-   DOM 还在）：两边都挂着 #agent-think / #agent-stream 的话，会话视图的就地更新
-   （updateAgentLiveThink / paintAgentStream 按 id 找元素）会写到面板那一份上。
-   面板自己不走那两个函数（它直接调 agentLiveSegsEl），把 id 摘掉即无副作用。 */
+/* 面板这份 live 段 DOM 与会话视图那份可能同时在文档里（切到会话视图时助手栏只是隐藏， */
 function dshAssistLiveIdsStrip(box) {
   if (!box || typeof box.querySelectorAll !== "function") return;
   const els = box.querySelectorAll("#agent-think, #agent-stream");
@@ -3388,10 +3123,7 @@ function assistLiveTick(st, rk, toolsChanged) {
     });
 }
 
-/* 这条会话有没有「待发批注」（唯一口径 = renderer/app-annotate.js 的 pendingCount：
-   body 非空、且还没发出去的那些批注胶囊）。有它时**输入框可以留空照样发送** ——
-   用户口径（本次需求）：「当存在批注时，输入框可以为空并发送」。
-   批注正文只在发送那一瞬由 takeForSend 拼进消息，所以这里只回答「有没有」，不取件。 */
+/* 这条会话有没有「待发批注」（唯一口径 = renderer/app-annotate.js 的 pendingCount： */
 function annoPendingOf(st) {
   try {
     if (!st || !window.SessionAnnotate) return false;
@@ -3446,11 +3178,7 @@ function assistStop() {
 
 /* ============ 智能会话画布(全屏 agent 会话,等于常驻的智能任务) ============ */
 
-/* ── 会话「所属画布」(canvasWfId) ──
-   会话过去每轮都现取用户此刻看到的画布（S.wf），用户一切去别的画布干活，会话就漂到
-   那张图上去了。现在会话在「新建那一刻」就绑定一张所属画布，之后它的画布读写、工作区、
-   数据库接地都精准落在所属画布上，与前台切到哪张图无关。
-   这里只负责产出与规范化绑定值；开轮时按这个 id 解析回画布对象（app-db.js dshRunTask 的 boundWf）。 */
+/* ── 会话「所属画布」(canvasWfId) */
 function currentVisibleWfId() {
   const w =
     typeof currentVisibleWf === "function"
@@ -3471,17 +3199,7 @@ function canvasWfIdForNode(node) {
   } catch (_) {}
   return currentVisibleWfId();
 }
-/* ── 自检与长时纪律（会话系统提示的行为纪律，唯一一处）────────────────────
-   瘦身口径（用户已确认）：系统提示只留**四条硬闸短句**，「可删软性建议，只留硬闸」——
-   理由、做法、清单与留痕细则搬到内置技能 mtnode-agent-skills/mtnode/self-check/SKILL.md，
-   这里只留一句指向。删掉的软性条目（不空转、浏览器留痕）都在技能里。
-   保留的四条：
-     · 问用户的两个入口（浏览器 → browser_help，其余 → ask_user_question）；
-     · 两道自检（阶段自检 + 交付前全检）；
-     · todo 清单随手收口；
-     · 先自修 + 硬断言带证据（合并成一条）。
-   浏览器一侧的纪律（接管期间停手、凭据不进对话、危险动作先问）写在 browser_help /
-   browser_type 的工具描述里，此处不重复。 */
+/* ── 自检与长时纪律（会话系统提示的行为纪律，唯一一处） */
 const SELF_CHECK_DISCIPLINE =
   "\n\n【自检与硬闸】\n" +
   "· 问用户只有两个入口：**与浏览器 / 当前页面有关的**用 browser_help；**其它一切询问**（共识确认、方案与范围选择、补充信息、可否开工）一律用 ask_user_question —— 网关会拒绝与浏览器无关的 browser_help。\n" +
@@ -3490,11 +3208,7 @@ const SELF_CHECK_DISCIPLINE =
   "· 产出与原目标不符或缺证据时：先自己修好 / 补证据并重跑那一步，修不好才带「试过什么、卡在哪、需要什么」来问；硬断言必须给可复核依据（来源 URL / 命令输出摘要 / 文件或截图绝对路径），拿不到就说「未验证」，不用印象补全。\n" +
   "细则（自修口径、证据形态、不空转、浏览器留痕）见技能 mtnode-self-check。";
 
-/* 快速热修轮的「自检与硬闸」变体（用户口径：热修只求最快且高效地修完）：
-   上面那段里有两条正好在拖慢热修 —— 「每个阶段 / 大步骤后自检一次 + 交付前全检」
-   逼模型每步回头验收，「todo_write 清单随手收口」与热修的「不登记清单」直接相反。
-   变体只留两条不花时间、只防说错话的硬闸（问用户的入口、硬断言带证据），
-   并把验证口径收紧成「改完跑一次能证明它的检查即可」。 */
+/* 快速热修轮的「自检与硬闸」变体（用户口径：热修只求最快且高效地修完）： */
 const SELF_CHECK_HOTFIX =
   "\n\n【自检与硬闸 · 快速热修】\n" +
   "· 问用户只有两个入口：**与浏览器 / 当前页面有关的**用 browser_help；**其它一切询问**（歧义点、范围选择、补充信息）一律用 ask_user_question —— 网关会拒绝与浏览器无关的 browser_help。\n" +
@@ -3562,15 +3276,7 @@ function agentSessions() {
      （热修是用户显式打开的档，纯净与它互斥时纯净让位，与模式菜单的写入口同一口径）。 */
   for (const s of S.agentSessions)
     if (s && s.hotfix === true && s.pure === true) s.pure = false;
-  /* 纯净模式语义迁移（用户口径 · 上一轮）：纯净模式过去是**默认档**（新会话缺省开），语义是
-     「只按本轮原话命中注入分节」；现在它改成「真正的无 prompt」，而那份命中表成为
-     **非纯净 + 不开其它模式**时的默认档。于是老存档里那些默认开着的纯净会话就地归一：
-     纯净关掉、拷问也一并关掉（它在纯净开着的时候本来就没注入过契约）—— 两者合起来，
-     这条会话的提示词与迁移前逐字一致；用户此后点纯净才是「一个字都不发」。
-     **只迁一次**：判据是会话自己的 pureV2 标记（随会话落盘，见 agentSessionMetaForDisk）。
-     本函数是读列表的热路径（每次落盘、每次重绘都会调），无标记地「见 pure 就按回 false」
-     会把用户刚点开的纯净模式当场改回去 —— 表现就是「纯净模式 toggle 点了不亮」。
-     迁完打标，此后 pure 只由用户自己点（两处写入口都会打这个标）。 */
+  /* 纯净模式语义迁移（用户口径 · 上一轮）：纯净模式过去是**默认档**（新会话缺省开），语义是 */
   for (const s of S.agentSessions)
     if (s && s.pureV2 !== true) {
       if (s.pure === true) {
@@ -3579,20 +3285,14 @@ function agentSessions() {
       }
       s.pureV2 = true;
     }
-  /* 「简报模式」水合（本任务）：会话级开关**缺省关** —— 老存档 / 没开过这一位的会话
-     一律归一成 false（每步都要多一次模型调用，没写过就当没开）。
-     注意别把它改成「按全局默认 briefOn 播种」：全局档只管**新建**会话（见 briefDefaultOn），
-     老会话各记各的 —— 用户口径是「关掉只影响之后的会话，之前开着的保持开启」。 */
+  /* 「简报模式」水合（本任务）：会话级开关**缺省关** —— 老存档 / 没开过这一位的会话 */
   for (const s of S.agentSessions) if (s && typeof s.brief !== "boolean") s.brief = false;
   /* 「对话」视图子 Tab 的水合（本任务）：只有 "brief" / "raw" 两档有意义，其余（缺位 /
      老存档 / 认不出的值）一律归成空串 = 「没选过」，打开会话时按简报模式取默认
      （开着就停在简报 · 用户口径），重启回来不会停在半不存在的档上。 */
   for (const s of S.agentSessions)
     if (s && s.briefTab !== "brief" && s.briefTab !== "raw") s.briefTab = "";
-  /* 懒加载钩子：眼前这条会话若只有索引（正文还在盘上），就地发起一次读回 ——
-     读回来会重画一帧。这是**唯一**的自动加载点，其余读正文的入口显式 ensure
-     （轨迹·改动栏 / 全局搜索 / 续跑），所以「什么会被读进内存」是可预期的。
-     无副作用：不新建会话、不动 activeId（agentEnsureViewSessionBody 只查表）。 */
+  /* 懒加载钩子：眼前这条会话若只有索引（正文还在盘上），就地发起一次读回 —— */
   agentEnsureViewSessionBody();
   return S.agentSessions;
 }
@@ -3636,1747 +3336,8 @@ function devContractHydrateSession(s) {
   s._devContract = body;
   first.content = visible;
 }
-/* ── 会话正文的懒加载（本次需求 · 用户已确认口径）────────────────────────────
-   agentSessions 已从 config.json 拆到 agent-sessions/：启动只读**索引**（左栏字段），
-   正文按需读回。读正文的入口只有这四处，全部收在这里：
-     · 选中 / 渲染一条会话（含开发页覆盖态、搜索跳转、续跑）→ agentEnsureSessionBody
-     · 全局搜索接会话内容 → agentEnsureAllSessionBodies（后台批量，齐了再出结果）
-     · 轨迹 / 改动栏 → 它渲染的就是当前会话，由上面那条覆盖
-     · 续跑 / 发送 → agentSessionSend 起轮前 ensure + flush
-   没加载的会话在内存里只有索引字段（messages = []），界面按空会话渲染 ——
-   所以任何**新读正文**的地方都必须先 ensure，这也是「本轮只改读正文的调用点」的落点。 */
-const AGENT_BODY_BATCH = 4; /* 后台批量读的每次请求条数：一份 5 MB 的会话解析要几十毫秒，
-                               4 条一批 + 让出一帧，界面不会因为加载会话而卡顿 */
-S._sessionBodyWait = S._sessionBodyWait instanceof Map ? S._sessionBodyWait : new Map();
-/* 「占位名」判据：空串 / 「新会话」/「New session」都只是占位，用户在左栏看见的真名不长这样。
-   与 agent-sessions-store.js 的 PLACEHOLDER_TITLES 同口径（主进程那份决定对账时谁更权威，
-   渲染层这份决定读回正文时护不护内存里的名字，两边不一致就会出现「一边认、一边盖」。） */
-function sessionTitleIsPlaceholder(t) {
-  const s = String(t == null ? "" : t).trim();
-  if (!s) return true;
-  if (s === "新会话" || s === "New session") return true;
-  try {
-    if (s === I18n.t("新会话")) return true;
-  } catch (_) {}
-  return false;
-}
-/* ── 简报按轮存档（任务 4/8：简报随会话落盘，每轮一份，重启仍在）────────────────
-   存在哪：会话文件顶层的 roundBriefs —— 键 = **该轮末助手消息的时间戳**（就是对话里那一条
-   答复的 at），值 = 那一轮的定稿简报 { at, summary, items:[{text, stepIds, status}], stale }。
-   为什么要另开一份存档：简报只活在调度器内存里（renderer/app-brief-sched.js 从不落盘），
-   而会话正文日常走追加段（<id>.jsonl 只追加消息），基线文件顶层字段一个字节都不动 ——
-   光把 st.roundBriefs 摆在内存里，重启就没了（定义在这一段的最前面：读回正文要用它合并盘上
-   那一份，见下面 agentEnsureSessionBody）。
-   三条写入口径（缺一不可）：
-     ① 只写**定稿版**：中途那一版随时会被下一版顶掉，进存档只是噪声（调度器 state().final
-        标的就是它，见 app-brief-sched.js 的 s.finalBrief）；
-     ② 一轮只写一次，且只在定稿落地那一刻写：不与正文的追加段抢写序（那条通道管「消息变长」，
-        这条只管顶层一个键）；
-     ③ 走主进程既有的字段级通道 session:patch（PATCH_KEYS 里的 roundBriefs）：按 id 直写
-        会话文件顶层那个键，不另开写盘路径。
-   落盘失败降级为「本次内存可见」：st.roundBriefs 已经改好、界面照旧，只如实记一行、不抛不弹窗，
-   并标脏让下一次整份落盘（agentSessionMetaForDisk 里有这个键）把它带上。 */
-const ROUND_BRIEF_MAX = 24; /* 存档最多留最近 24 轮（键是毫秒时间戳，多的从最旧那头丢） */
-const ROUND_BRIEF_ITEM_CAP = 12; /* 单轮要点条数上限 */
-const ROUND_BRIEF_TEXT_CAP = 400; /* 单条要点正文上限（简报一条本来就只有一两句） */
-/* ── 这一窗里「已经给用户看过的那一版简报」（id → { 该轮存档键 → 简报 }）──────────
-   为什么要有这份内存副本（用户报障：上一轮的简报在下一轮被清空重置）：
-     · 调度器手里永远只有**一版**（state() = 当前那一版，下一轮一开始就被新版顶掉）；
-     · 按轮存档又要等「轮末定稿 + 写盘成功」；
-     · 于是新一轮一开始，上一轮的卡位既不是「最后那一轮」（不再读调度器），存档又可能
-       还没到位（定稿调用超时 / 失败 / 写盘失败 / 用户当时停在「原始」那一片），
-       卡位就退回「原文摘录」—— 用户看过的简报凭空消失。
-   这里按轮留一份：**上过屏的一版不许再被顶掉**（取值优先级见 agentBriefOfRound）。
-   只活在内存里（本窗可见），不落盘、不改存档口径；最多留最近 ROUND_BRIEF_MAX 轮。 */
-S._roundBriefSeen = S._roundBriefSeen instanceof Map ? S._roundBriefSeen : new Map();
-function agentRoundBriefSeenMap(id) {
-  const k = String(id || "");
-  let m = S._roundBriefSeen.get(k);
-  if (!(m instanceof Map)) {
-    m = new Map();
-    S._roundBriefSeen.set(k, m);
-  }
-  return m;
-}
-/* 记一版（key = 该轮末助手消息的时间戳，与存档同一个键）。空键不记：记错了会把别的轮盖掉。 */
-function agentRoundBriefRemember(id, key, b) {
-  const k = String(key || "");
-  if (!id || !k || !b) return;
-  const m = agentRoundBriefSeenMap(id);
-  m.delete(k);
-  m.set(k, b); /* 重新插入 = 记成最新一档，淘汰时先丢最旧的 */
-  while (m.size > ROUND_BRIEF_MAX) {
-    const first = m.keys().next();
-    if (first.done) break;
-    m.delete(first.value);
-  }
-}
-function agentRoundBriefSeenTry(id, key) {
-  const k = String(key || "");
-  if (!id || !k) return null;
-  const m = S._roundBriefSeen.get(String(id));
-  return m instanceof Map ? m.get(k) || null : null;
-}
-S._roundBriefKey = S._roundBriefKey instanceof Map ? S._roundBriefKey : new Map();
-/* id → Set<存档键>：已经写进会话文件的那几轮（同一个键只写一次，见 agentRoundBriefSavedOf） */
-S._roundBriefSaved = S._roundBriefSaved instanceof Map ? S._roundBriefSaved : new Map();
-/* 这一轮的存档键 = 本轮末助手消息的 at。必须在**轮末那一刻**取下来存进 S._roundBriefKey：
-   定稿版最长要等一次模型调用（20s），这期间用户可能已经发了下一句，messages 末尾就不再是
-   这一轮的答复了 —— 等到定稿落地再去翻 messages 就会记错轮。 */
-function agentRoundBriefKeyOf(st) {
-  const msgs = st && Array.isArray(st.messages) ? st.messages : [];
-  for (let i = msgs.length - 1; i >= 0; i--) {
-    const m = msgs[i];
-    if (!m || m.role !== "assistant") continue;
-    const at = Number(m.at) || 0;
-    if (at) return String(at);
-  }
-  return "";
-}
-/* 只留最近 ROUND_BRIEF_MAX 轮（返回**新对象**：写盘那一份与内存那一份各自独立，别互相带改） */
-function agentRoundBriefsTrim(v) {
-  const src = v && typeof v === "object" ? v : null;
-  if (!src) return {};
-  const out = {};
-  const keys = Object.keys(src).sort((a, b) => (Number(b) || 0) - (Number(a) || 0));
-  for (const k of keys.slice(0, ROUND_BRIEF_MAX)) {
-    const r = src[k];
-    if (r && typeof r === "object") out[k] = r;
-  }
-  return out;
-}
-/* 盘上那份与内存那份合并（读回正文时用）：同键以**内存**为准（本窗口刚落的那一份比盘上新），
-   盘上独有的轮次补进来 —— 重启后把它们读回内存就是靠这一步。 */
-function agentRoundBriefsMerge(disk, mem) {
-  const out = Object.assign({}, disk && typeof disk === "object" ? disk : {});
-  const m = mem && typeof mem === "object" ? mem : null;
-  if (m) for (const k of Object.keys(m)) out[k] = m[k];
-  return agentRoundBriefsTrim(out);
-}
-/* 调度器那一份 state() → 存档里的一条记录。形状归一与卡片同源（agentBriefNormShape），
-   再按上面三个上限夹一次 —— 存档是要跟着会话文件一直留着的，不能把整份简报原样塞进去。 */
-function agentRoundBriefRecordOf(x) {
-  const n =
-    typeof agentBriefNormShape === "function"
-      ? agentBriefNormShape({ summary: x && x.summary, items: x && x.items, stale: x && x.stale })
-      : null;
-  if (!n) return null;
-  const items = [];
-  for (const it of n.items.slice(0, ROUND_BRIEF_ITEM_CAP)) {
-    items.push({
-      text: String(it.text || "").slice(0, ROUND_BRIEF_TEXT_CAP),
-      stepIds: Array.isArray(it.stepIds) ? it.stepIds.slice(0, 12).map((v) => String(v)) : [],
-      status: String(it.status || ""),
-    });
-  }
-  return {
-    at: Number((x && x.at) || 0) || Date.now(),
-    summary: String(n.summary || "").slice(0, ROUND_BRIEF_TEXT_CAP * 2),
-    items: items,
-    stale: !!n.stale,
-  };
-}
-/* 定稿版落地 → 写一次存档（唯一写入口，调用点 = 简报画笔那一支，见 agentBriefPainterBind）。
-   keyOverride（任务 5/8）：回填某一旧轮时显式给那一段的存档键（该轮末助手消息 at）——
-   不给就按内存里记账的那一轮（T4 的口径，一字不改）。
-   返回 true / Promise<boolean>；失败一律降级，不抛。 */
-function agentRoundBriefPersist(sid, x, keyOverride) {
-  const id = String(sid || "");
-  if (!id || !x || x.final !== true) return false; /* ① 只认定稿版（回填那一份也标 final） */
-  const rec = agentRoundBriefRecordOf(x);
-  if (!rec) return false;
-  const st = typeof agentSessionById === "function" ? agentSessionById(id) : null;
-  if (!st) return false;
-  const key =
-    String(keyOverride || "") ||
-    (S._roundBriefKey.get(id) || "") ||
-    agentRoundBriefKeyOf(st) ||
-    String(Number(x.at) || 0);
-  if (!key) return false;
-  /* ② 一轮（键）只写一次：paint 会来好几帧，回填也会反复读到同一份补好的结论。
-     按 **id → 已写过的键集合** 记账（T4 的定稿与 T5 的回填共用这一份账，互不覆盖）。 */
-  const done = agentRoundBriefSavedOf(id);
-  if (done.has(key)) return true;
-  done.add(key);
-  const prev = st.roundBriefs && typeof st.roundBriefs === "object" ? st.roundBriefs : {};
-  const next = Object.assign({}, prev);
-  next[key] = rec;
-  st.roundBriefs = agentRoundBriefsTrim(next);
-  /* ③ 主进程字段级通道。没有通道（老宿主）→ 只留内存，下一次整份落盘带上 */
-  const api = window.api && window.api.sessionPatch;
-  if (!api) {
-    try {
-      agentMarkSessionDirty(id);
-    } catch (_) {}
-    return true;
-  }
-  return Promise.resolve(api({ id: id, patch: { roundBriefs: st.roundBriefs } })).then(
-    (r) => {
-      if (r && r.ok !== false) return true;
-      /* 失败 / 盘上还没有这份文件：降级为「本次内存可见」，如实记一行，不打扰用户 */
-      try {
-        console.error(
-          "[brief] 本轮简报没能写进会话文件（已保留在内存里）: " +
-            id +
-            " " +
-            String((r && r.error) || ""),
-        );
-      } catch (_) {}
-      try {
-        agentMarkSessionDirty(id); /* 下一次整份落盘会把这个键一起带上 */
-      } catch (_) {}
-      done.delete(key); /* 没写进盘：下一次整份落盘 / 再试时还可以重来 */
-      return false;
-    },
-    (e) => {
-      try {
-        console.error("[brief] 本轮简报写盘异常（已保留在内存里）: " + id, e);
-      } catch (_) {}
-      try {
-        agentMarkSessionDirty(id);
-      } catch (_) {}
-      done.delete(key);
-      return false;
-    },
-  );
-}
-/* 某一会话「已写过的存档键」那份账（id → Set<key>）。老值是单个字符串（T4 早期的形状）
-   一并收编成集合，免得换版那一刻把同一个键写第二遍。 */
-function agentRoundBriefSavedOf(id) {
-  const k = String(id || "");
-  let set = S._roundBriefSaved.get(k);
-  if (typeof set === "string") set = new Set(set ? [set] : []);
-  if (!(set instanceof Set)) set = new Set();
-  S._roundBriefSaved.set(k, set);
-  return set;
-}
-/* 回填的结果写回存档（任务 5/8 ③：与 T4 同一条通道 —— 同一个 session:patch、同一个键位）。
-   调度器补好的那几轮由这里按 key 显式写：写过的键记在同一份账上，所以这一句每帧跑
-   也只会写「刚补成的那几条」；补败 / 排着的不写（没有内容可写）。 */
-function agentRoundBriefFlushBackfill(sid, x) {
-  const bf = x && x.backfill;
-  if (!bf || typeof bf !== "object") return 0;
-  let n = 0;
-  for (const key of Object.keys(bf)) {
-    const e = bf[key];
-    if (!e || e.phase !== "ok" || !e.hasBrief) continue;
-    const r = agentRoundBriefPersist(
-      sid,
-      {
-        at: Number(e.at) || 0,
-        summary: String(e.summary || ""),
-        items: Array.isArray(e.items) ? e.items : [],
-        stale: !!e.stale,
-        final: true, /* 回填的那一份就是这一轮的定稿：走同一个写入口、同一套上限 */
-      },
-      key,
-    );
-    if (r !== false) n++;
-  }
-  return n;
-}
-/* 读回一条会话的正文并原地合并（保留数组里的对象引用：别处的 st 变量不会失效）。
-   返回 true = 现在可以读 messages 了。 */
-async function agentEnsureSessionBody(st) {
-  if (!st || !st.id) return false;
-  if (st._lcLoaded) return true;
-  const api = window.api && window.api.sessionBody;
-  if (!api) return false; /* 老壳：没有会话通道，正文只能按空处理 */
-  if (st._lcMissing) {
-    st._lcLoaded = true; /* 主进程说盘上没有这一份（损坏 / 手删）：按空会话继续，不反复问 */
-    return true;
-  }
-  const id = String(st.id);
-  if (S._sessionBodyWait.has(id)) {
-    await S._sessionBodyWait.get(id);
-    return !!st._lcLoaded;
-  }
-  const p = (async () => {
-    let res = null;
-    try {
-      res = await api([id]);
-    } catch (_) {
-      res = null;
-    }
-    const got = res && Array.isArray(res.sessions) ? res.sessions.find((x) => x && x.id === id) : null;
-    if (got) {
-      /* 原地合并：索引里的元数据 + 正文（正文优先，索引那份只是同一份数据的旧快照） */
-      /* 标题是例外（真机 bug：重启后标题又被改回「新会话」）：用户亲口改过的名字
-         （titleLocked）在懒加载口径下只落过索引，盘上那份会话文件的 title 还是旧值。
-         读回正文不许把它盖回去 —— 保住内存里这一份，并立刻补写进会话文件，否则下一次
-         保存又会把旧值写回索引，形成「重启一次退一次」的死循环。 */
-      const keepTitle = String(st.title || "");
-      const keepTitleLocked = !!st.titleLocked;
-      const keepTitleAuto = !!st.titleAuto;
-      /* 同一类「盘上那份是旧快照」的还有三位（任务 4/8 ②：上一轮真机自验发现「重启后
-        简报开关与子 Tab 停留位置丢失」）：
-           · brief / briefTab（简报模式开关、上次停在哪个子 Tab）—— 它们与标题同一个根因：
-             日常落盘只走追加段，会话文件基线顶层那两位停在很久以前，而索引是最后写的那一份；
-             读回正文一盖，屏幕上就退回旧值（开关看着被关掉、子 Tab 跳回「原始」）。
-             索引那份**更新**，所以两位一律以内存为准，不许盘上那份盖回去；
-           · roundBriefs（按轮简报存档）反过来：索引里没有它这一格，内存可能是空的 ——
-             盘上那份要并进来（同键以内存为准，见 agentRoundBriefsMerge）。 */
-      const keepBrief = !!st.brief;
-      const keepBriefTab = String(st.briefTab || "");
-      /* 纯净模式那两位同理（同一个根因：点一下只落索引，盘上正文基线还停在旧值）：
-         pure 与「语义已迁移」标记都以内存为准，否则读回正文就把开关自己按回去。 */
-      const keepPure = !!st.pure;
-      const keepPureV2 = !!st.pureV2;
-      const keepRoundBriefs =
-        st.roundBriefs && typeof st.roundBriefs === "object" ? st.roundBriefs : null;
-      Object.assign(st, got);
-      if (!!st.brief !== keepBrief) st.brief = keepBrief;
-      if (String(st.briefTab || "") !== keepBriefTab) st.briefTab = keepBriefTab;
-      st.pure = keepPure;
-      st.pureV2 = keepPureV2;
-      if (keepRoundBriefs) st.roundBriefs = agentRoundBriefsMerge(st.roundBriefs, keepRoundBriefs);
-      else if (st.roundBriefs) st.roundBriefs = agentRoundBriefsTrim(st.roundBriefs);
-      /* 保留条件两条，任一成立就不许盘上那份盖回去：
-         ① 用户亲口改过名（titleLocked）；
-         ② 索引这份是真名，而盘上那份退化了 —— 是占位名（「新会话」），或者引擎已定名的
-            标记（titleAuto）在盘上丢了。②是「快捷会话建的新会话标题回滚成新会话」的主路径：
-            小窗建会话时会先落一次盘（文件里写着占位名），此后日常落盘只走追加段、基线顶层
-            字段一个字节都不动；这类会话的标题只来自引擎首轮命名 / 首条消息回落，从不置
-            titleLocked —— 只认 ① 的话，每次重启读回正文都会把名字退回占位值。 */
-      const diskTitle = String(st.title || "");
-      if (keepTitle && diskTitle !== keepTitle) {
-        const staleDisk =
-          keepTitleLocked ||
-          (!sessionTitleIsPlaceholder(keepTitle) &&
-            (sessionTitleIsPlaceholder(diskTitle) || (keepTitleAuto && !st.titleAuto)));
-        if (staleDisk) {
-          st.title = keepTitle;
-          st.titleAuto = keepTitleAuto;
-          st.titleLocked = keepTitleLocked;
-          try {
-            Promise.resolve(agentPersistSessionTitle(st)).catch(() => {});
-          } catch (_) {}
-        }
-      }
-      /* 工作目录体检刚修正过的值按它重放：盘上那份（或这次飞行中已经发出去的旧响应）
-         里的旧路径不许把修正值盖回去 —— 否则「修好了盘、下次读回正文又变回旧路径」。 */
-      const fixedWs =
-        S._wsFixed instanceof Map ? S._wsFixed.get(String(id)) : undefined;
-      if (fixedWs !== undefined && String(st.workspace || "") !== String(fixedWs)) {
-        st.workspace = String(fixedWs);
-        agentMarkSessionDirty(String(id));
-      }
-      st._lcLoaded = true;
-      /* 台账自愈（真机 bug · 重启后下方 token 统计丢失）：老存档 / 被那条丢账链抹过的会话
-         盘上 tokenReport 是 null，而每一步的真实用量随消息落盘（m.usageSteps）——
-         就地从消息重建一份，界面与状态栏的累计统计立刻回来（见 app-agent.js 的 tokReportRebuild）。
-         一轮正在跑时不重建：那一轮的步数还在长，收尾时 tokMergeRun 会整轮并进台账，
-         先建一份再并一次就是双计。 */
-      if (
-        !st.tokenReport &&
-        typeof tokReportRebuild === "function" &&
-        !(typeof sessionIsRunning === "function" && sessionIsRunning(st)) &&
-        !(st._tokLive && Object.keys(st._tokLive).length)
-      ) {
-        try {
-          /* 不强制落盘：这份账能从消息原样重建，下一次自然保存会把 meta 里的它带回索引 */
-          tokReportRebuild(st);
-        } catch (_) {}
-      }
-      /* 盘上已知条数 = 刚读回来的 messages 条数：增量落盘的起点（之后只送新增 / 尾部增长） */
-      agentSessionDiskLenSet(id, Array.isArray(st.messages) ? st.messages.length : 0);
-    } else {
-      /* 读不到（坏档已改名留痕 / 文件不在）：标 missing，按空会话继续并留一条日志口径 */
-      st._lcLoaded = true;
-      st._lcMissing = true;
-      st.messages = Array.isArray(st.messages) ? st.messages : [];
-    }
-    if (typeof planHydrateSession === "function") planHydrateSession(st);
-    if (typeof devContractHydrateSession === "function") devContractHydrateSession(st);
-    return !!st._lcLoaded;
-  })();
-  S._sessionBodyWait.set(id, p);
-  try {
-    await p;
-  } finally {
-    S._sessionBodyWait.delete(id);
-  }
-  return !!st._lcLoaded;
-}
-/* 把全部会话正文读回来（全局搜索要遍历所有会话的 messages）、到位后按批让出一帧。 */
-async function agentEnsureAllSessionBodies() {
-  const pending = agentSessions().filter((s) => s && s.id && !s._lcLoaded && !s._lcMissing);
-  for (let i = 0; i < pending.length; i += AGENT_BODY_BATCH) {
-    const batch = pending.slice(i, i + AGENT_BODY_BATCH);
-    await Promise.all(batch.map((s) => agentEnsureSessionBody(s)));
-    await new Promise((r) => setTimeout(r, 0)); /* 让出一帧：4 份会话的 parse 分批摊开 */
-  }
-  return pending.length;
-}
-/* 后台空闲补读（用户已确认口径：「用到才读」+「批量读齐」两条都保留）——
-   首屏画完后的空闲时段把还没读回来的会话正文分批读一遍，每批 4 条、批间让出一帧。
-   为什么要有它：会话已拆到 agent-sessions/（启动只读索引），于是「用到才读」这条路上
-   首次打开一条老会话要现读它那份文件（最大的一条约 5 MB，几十毫秒）。补读把这份等待
-   挪到用户没在看的时候；它只是**提前**读，不改变任何语义：
-     · 界面早已按索引画好（不阻塞首屏）；
-     · 用户在跑一轮会话 / 正在打字时不抢（bodyBusy 判据：任一会话 running 就等下一轮）；
-     · 页面不可见（窗口最小化）时不读，回到前台再补。
-   即便它完全没跑成（用户秒开秒切），懒加载的按需路径仍然保证功能正确。 */
-function agentBodyWorkBusy() {
-  try {
-    if (document.hidden) return true;
-    if (S._agentRenderedSessionId && typeof sessionIsRunning === "function") {
-      const cur = (Array.isArray(S.agentSessions) ? S.agentSessions : []).find(
-        (s) => s && s.id === S._agentRenderedSessionId,
-      );
-      if (cur && sessionIsRunning(cur)) return true;
-    }
-    if (Array.isArray(S.agentSessions) && S.agentSessions.some((s) => s && s.running)) return true;
-  } catch (_) {}
-  return false;
-}
-async function agentBackfillSessionBodies() {
-  if (S._bodyBackfillRunning) return 0;
-  S._bodyBackfillRunning = true;
-  let done = 0;
-  try {
-    for (;;) {
-      const pending = (Array.isArray(S.agentSessions) ? S.agentSessions : []).filter(
-        (s) => s && s.id && !s._lcLoaded && !s._lcMissing,
-      );
-      if (!pending.length) break;
-      if (agentBodyWorkBusy()) break; /* 忙就收手：下一次可见性变化 / 空闲再补 */
-      const batch = pending.slice(0, AGENT_BODY_BATCH);
-      await Promise.all(batch.map((s) => agentEnsureSessionBody(s)));
-      done += batch.length;
-      await new Promise((r) => setTimeout(r, 16)); /* 让出一帧：别把 parse 堆成一坨 */
-    }
-  } catch (_) {
-  } finally {
-    S._bodyBackfillRunning = false;
-  }
-  return done;
-}
-/* 开机后挂一次：空闲时补读 + 回到前台时接着补。幂等（S._bodyBackfillWired）。 */
-function agentWireBodyBackfill() {
-  if (S._bodyBackfillWired) return;
-  S._bodyBackfillWired = true;
-  const kick = () => {
-    Promise.resolve(agentBackfillSessionBodies()).catch(() => {});
-  };
-  try {
-    const idle = window.requestIdleCallback || ((fn) => setTimeout(fn, 800));
-    idle(() => setTimeout(kick, 600));
-  } catch (_) {
-    setTimeout(kick, 1500);
-  }
-  try {
-    document.addEventListener("visibilitychange", () => {
-      if (!document.hidden) setTimeout(kick, 1200);
-    });
-  } catch (_) {}
-}
-/* 「眼前这条会话」的正文就位（渲染 / 切换 / 发送都先过它）：到位后重画一帧。
-   注意这里**不能**走 agentSessionState()（它会新建会话 / 动 activeId），
-   只按 id 查表 —— 本函数是从 agentSessions() 的入口钩子调进来的，必须无副作用。 */
-function agentEnsureViewSessionBody() {
-  /* S.agentSessions 在本文件里既是数据（数组）又有一个同名函数 agentSessions()；
-     冒烟沙箱可能只摆了数据、没摆函数，所以这里一律先判数组再动它（不许 assume 函数存在） */
-  const list = Array.isArray(S.agentSessions) ? S.agentSessions : [];
-  const st = list.find((x) => x && x.id === S.agentActiveId);
-  if (!st || !st.id || st._lcLoaded || st._lcMissing) return false;
-  if (!(window.api && window.api.sessionBody)) return false; /* 没有会话通道（老壳 / 冒烟）→ 不折腾 */
-  agentEnsureSessionBody(st).then(() => {
-    if (typeof renderAgentSession === "function") renderAgentSession();
-  });
-  return false;
-}
-
-function activeAgentId() {
-  const list = agentSessions();
-  if (!list.some((s) => s.id === S.agentActiveId)) {
-    S.agentActiveId = list.length ? list[0].id : "";
-  }
-  return S.agentActiveId;
-}
-
-/* ── 会话视图「本页显示哪条会话」（显示覆盖）─────────────────────────────────
-   默认 = 用户选中的那条（S.agentActiveId，会话页一字不改）。应用中心的「应用 → 开发」
-   三栏页开着时，右栏要显示该页左栏那条开发会话 —— 走这里的显式覆盖，**绝不写
-   S.agentActiveId**：开发页开着 / 关着的整个过程中，会话页的选中项、正文与四块面板的
-   归属都保持原样（离开开发页即撤掉覆盖，见 app-apps-dev.js 的 appsDevViewClear）。
-   历史 bug：开发页直接把 S.agentActiveId 拨过去（清面板与拨 id 两步不同步、或那条会话
-   已不在时那一步被静默跳过），于是会话页里**正在跑的另一条会话**的计划 / 任务清单 /
-   发送队列会原样留在开发页右栏（用户看到的「点开开发页，右栏冒出进行中的计划表」）。
-   覆盖值：
-     · ""（空串）= 覆盖开着但**本页还没有会话**（开发页首轮态）→ 用占位空会话渲染：
-       正文与四块面板一律为空，绝不回落到会话页的当前会话；
-     · 会话 id    = 本页显示这条（它若已不在，同样落到占位空会话）。
-   只影响「看」：渲染 / 滚动 / 「用户是不是正看着它」的判断统一走 agentViewIs() /
-   agentViewHas()；写操作一律由调用方点名真实会话 id（发送 / 排队 / 暂停 / 终止本来
-   就带 sessionId），所以占位空会话永远不会被写到。 */
-let AGENT_VIEW_OVERRIDE = null; /* null = 没有覆盖；"" 或 会话 id = 覆盖值 */
-let AGENT_VIEW_BLANK = null; /* 覆盖态下的占位空会话（只在内存里：不注册、不落盘） */
-function agentViewOverrideOn() {
-  return AGENT_VIEW_OVERRIDE !== null;
-}
-function agentViewOverrideId() {
-  return AGENT_VIEW_OVERRIDE === null ? "" : String(AGENT_VIEW_OVERRIDE || "");
-}
-/* 开启 / 切换覆盖（id 为空 = 本页还没有会话：渲染成空，不回落） */
-function agentViewOverrideSet(id) {
-  const next = String(id || "");
-  if (AGENT_VIEW_OVERRIDE === next) return;
-  AGENT_VIEW_OVERRIDE = next;
-  /* 换页 / 换会话 = 新的空态：上一只占位里被改过的选项不再沿用 */
-  AGENT_VIEW_BLANK = null;
-}
-/* 撤掉覆盖：回到会话页自己的选中项（离开开发页时调用，调用方随后重绘一次） */
-function agentViewOverrideClear() {
-  if (AGENT_VIEW_OVERRIDE === null) return;
-  AGENT_VIEW_OVERRIDE = null;
-  AGENT_VIEW_BLANK = null;
-}
-/* 覆盖态下的占位空会话：没有消息 / 没有计划 / 没有待办 / 没有队列，一切渲染都是空 */
-/* 占位空会话的 id：非法会话 id，写路径一律点名真实 id，永不落到它身上。
-   另外两处按它认人：agentDraftKeyNow（首轮态那只输入框的草稿归谁）与
-   renderAgentSession 的草稿存取（见下面的「消息栏草稿」段）。 */
-const AGENT_VIEW_BLANK_ID = "\u0000agent-view-blank";
-function agentViewBlankSt() {
-  if (AGENT_VIEW_BLANK) return AGENT_VIEW_BLANK;
-  AGENT_VIEW_BLANK = {
-    id: AGENT_VIEW_BLANK_ID,
-    title: I18n.t("新会话"),
-    workspace: "",
-    canvasWfId: "",
-    preset: AGENT_PRESET_DEFAULT,
-    provider: "deepseek-official",
-    model: "",
-    effort: "high",
-    /* 纯净模式与真会话的播种值一致（新会话默认关，见 newAgentSession）：占位空会话也照这个
-       显示，免得「首轮态 chip 显示关、发出第一条就变开」。 */
-    pure: false,
-    /* 新会话 / 空壳都在迁移之后：打标，pure 此后只由用户自己点（见 agentSessions 的迁移） */
-    pureV2: true,
-    /* 「先拷问需求」同理（新会话默认关）：占位会话的「模式」菜单必须与首轮真跑的档一致。 */
-    grill: false,
-    /* 「简报模式」同理：按「之后新建会话的默认」显示（见 briefDefaultOn） */
-    brief: briefDefaultOn(),
-    briefTab: "",
-    messages: [],
-    archived: false,
-    updatedAt: Date.now(),
-  };
-  return AGENT_VIEW_BLANK;
-}
-/* 应用开发页首轮态（还没有该应用的会话）的「工作区」写入点（本轮需求 · 需求三）：
-   开发页把本页那个应用的本机目录写进来，底部会话对话框的「工作区」芯片就指着用户接下来
-   文件真正要落的目录（芯片显示末段目录名，悬浮说明给全路径 + 来源「所属应用的目录」）。
-   _appDirWorkspace = 这份目录是「跟着应用来的」，不是用户手填的（见 agentWorkspaceInfo）；
-   真正建会话时另有一处强制（app-apps-dev.js 的 appsDevStartDevSession 传 agentWorkspace）。 */
-function agentViewBlankWorkspaceSet(dir) {
-  /* 注意：这里写的是**占位空会话**（id = "\0agent-view-blank"，非法会话 id，盘上没有它），
-     所以故意不走 agentSetSessionWorkspace —— 那条入口会标脏 + 走 session:patch，
-     对着一个不存在的会话白写一次盘。真会话的写入一律走统一入口。 */
-  const st = agentViewBlankSt();
-  const p = String(dir || "").trim();
-  if (p) {
-    st.workspace = p;
-    st._appDirWorkspace = true;
-  } else {
-    st.workspace = "";
-    delete st._appDirWorkspace;
-  }
-  return st.workspace;
-}
-/* ── 会话工作目录的唯一写入口（本次需求 · 现场根因）──────────────────────────
-   为什么必须收成一个入口：会话的 workspace 有**两份**存档 —— 会话文件本体
-   （agent-sessions/<id>.json 顶层 workspace）与索引条目（index.json 的同一个键）。
-   落盘层（agentWriteAgentSessions → agent-sessions-store.js 的 saveSessions）只送
-   「脏的或正文已读回的」会话：一条既没读回正文、也没被标脏的老会话，它内存里的
-   workspace 改动会被**整条跳过** → 旧路径一直留在盘上（真机现场：应用开发根从
-   E:\mtnode\apps\test 改成 E:\mtnode\apps\dev 之后，两条开发会话仍记着旧路径，
-   「工作目录无效」的弹窗于是每次启动都重现）。所以：
-     ① 会话的 st.workspace 一律只经这里改（标脏，索引条目跟着走）；
-     ② 同时走主进程字段级通道 session:patch 把会话文件本体也改掉（不读正文）；
-     ③ 修正过的值记进 S._wsFixed，正文读回时按它重放（见 agentEnsureSessionBody）。
-   桥不可用（老宿主）时退化为：先把正文读回来 → 标脏 → 立即 flush 整份重写。 */
-S._wsFixed = S._wsFixed instanceof Map ? S._wsFixed : new Map();
-function agentSetSessionWorkspace(st, v, opts) {
-  opts = opts || {};
-  const id = st && st.id ? String(st.id) : "";
-  if (!id) return Promise.resolve(false);
-  const val = String(v == null ? "" : v).trim();
-  if (String(st.workspace || "").trim() === val) return Promise.resolve(false);
-  st.workspace = val;
-  /* 用户手动换目录 = 旧的那份失效标记作废（下一次体检再重新判） */
-  st._wsInvalid = false;
-  S._wsFixed.set(id, val);
-  agentMarkSessionDirty(id);
-  const run = async () => {
-    const api = window.api && window.api.sessionPatch;
-    if (api) {
-      try {
-        /* 盘上还没有这份文件（全新会话）→ 主进程回 missing：不是错误，紧接着的
-           session:save 会把整份正文写下去 */
-        await api({ id: id, patch: { workspace: val } });
-      } catch (_) {}
-      return true;
-    }
-    /* 老宿主兜底：会话文件只能整份重写，先把正文读回来（读回时按 _wsFixed 重放修正值） */
-    try {
-      if (typeof agentEnsureSessionBody === "function") await agentEnsureSessionBody(st);
-    } catch (_) {}
-    st.workspace = val;
-    try {
-      await agentFlushSessionSave();
-    } catch (_) {}
-    return true;
-  };
-  return Promise.resolve(run()).catch(() => false);
-}
-/* ── 标题落盘的兜底同步（真机 bug：改好的名字重启后又变回「新会话」）────────────
-   为什么光有下面那条 agentPersistSessionTitle 还不够：它只覆盖「显式改名」的三个调用点，
-   而标题其实有更多来源 —— 首条消息的回落命名、绑定会话按主题改名、引擎的 session-title
-   自动命名。这些路径改的只是内存里的 st.title，落盘那一层却**只把元数据写进索引**：
-   会话正文日常走追加段（agentWriteAgentSessionsNow 的 delta 分支），基线文件顶层的
-   title / titleAuto / titleLocked 一个字节都不动，而重启对账是**按会话文件重建条目**的
-   （agent-sessions-store.js 的 reconcile）—— 于是文件里那份旧占位值（典型就是「新会话」）
-   一路盖回索引，用户看到「改名后重启又变回新会话」。
-   所以这里加一条兜底：每次落盘时，凡是脏会话就把标题三键与「上次已同步进文件的那一份」
-   比一下，不一致就经 session:patch 直写会话文件本体。任何来源的改名都因此自动落盘，
-   不需要每个调用点都记得调持久化；patch 回 missing（全新会话盘上还没有文件）不记同步位，
-   下一笔保存自动再试。 */
-S._titleSynced = S._titleSynced instanceof Map ? S._titleSynced : new Map();
-function agentTitleSigOf(s) {
-  return [
-    String((s && s.title) || "").trim(),
-    !!(s && s.titleAuto),
-    !!(s && s.titleLocked),
-  ].join("\u0001");
-}
-function agentSyncSessionTitleToFile(s) {
-  const id = String((s && s.id) || "");
-  if (!id) return Promise.resolve(false);
-  const title = String(s.title || "").trim();
-  /* 空标题不写：宁可保留盘上旧的，也不把名字抹成「新会话」 */
-  if (!title) return Promise.resolve(false);
-  const sig = agentTitleSigOf(s);
-  if (S._titleSynced.get(id) === sig) return Promise.resolve(true);
-  const api = window.api && window.api.sessionPatch;
-  if (!api) return Promise.resolve(false);
-  return Promise.resolve(
-    api({
-      id: id,
-      patch: { title: title, titleAuto: !!s.titleAuto, titleLocked: !!s.titleLocked },
-    }),
-  )
-    .then((r) => {
-      /* missing（盘上还没有这份文件）/ 写失败：都不记同步位，下一笔保存再来一次 */
-      if (r && r.ok !== false) S._titleSynced.set(id, sig);
-      return !!(r && r.ok !== false);
-    })
-    .catch(() => false);
-}
-/* ── 会话标题的唯一写盘入口（真机 bug：重启后标题又被改回「新会话」）────────────
-   根因：改名在懒加载口径下**只落索引、不碰会话文件**（见 agentWriteAgentSessionsNow
-   的「脏但正文不在内存」分支）—— 会话文件里的 title 还停在旧值。重启后空闲补读
-   （agentWireBodyBackfill）把会话文件读回，agentEnsureSessionBody 的 Object.assign
-   一盖，索引里的新标题就退回盘上旧值，随后任意一次保存再把旧值写回索引 = 永久回退。
-   所以改名的三处（左栏改名 / 助手栏改名 / /rename）都经这里把标题同步进会话文件本体；
-   桥不可用（老宿主）时退化为标脏 + flush，由整份保存带上。 */
-function agentPersistSessionTitle(st) {
-  const id = st && st.id ? String(st.id) : "";
-  if (!id) return Promise.resolve(false);
-  agentMarkSessionDirty(id);
-  const api = window.api && window.api.sessionPatch;
-  if (!api) return Promise.resolve(agentFlushSessionSave()).catch(() => false);
-  const patch = { titleAuto: !!st.titleAuto, titleLocked: !!st.titleLocked };
-  const title = String(st.title || "").trim();
-  if (title) patch.title = title; /* 空标题不写：宁可保留盘上旧的，也不把名字抹成「新会话」 */
-  return Promise.resolve(api({ id: id, patch: patch }))
-    .then((r) => {
-      /* 写成功就记下「文件里已经是这一份」：兜底同步（agentSyncSessionTitleToFile）
-         据此不再重复打补丁 */
-      if (r && r.ok !== false) S._titleSynced.set(id, agentTitleSigOf(st));
-      return r;
-    })
-    .catch(() => false);
-}
-/* 视图会话 id：覆盖态 = 覆盖值（空串 = 空态 / 那条会话已不在）；否则 = 用户选中的 */
-function agentViewId() {
-  if (!agentViewOverrideOn()) return activeAgentId();
-  const id = agentViewOverrideId();
-  if (!id) return "";
-  const list = agentSessions();
-  return list.some((s) => s.id === id) ? id : "";
-}
-/* 「用户是不是正看着这条会话」的唯一判据（渲染 / 反馈 / 计划面板刷新都走它）。
-   非覆盖态与老写法（S.agentActiveId 直比）完全等价。 */
-function agentViewHas(id) {
-  const sid = String(id || "");
-  if (!sid) return false;
-  if (agentViewOverrideOn()) return agentViewOverrideId() === sid;
-  return String(S.agentActiveId) === sid;
-}
-function agentViewIs(st) {
-  return !!st && agentViewHas(st.id);
-}
-/* 通知会话主内容右边栏（app-browser.js 的 BrowserAct）：「眼前这条会话」变了。
-   右栏据此换活动范围、并按该会话有没有浏览器决定显不显（用户已确认口径）。
-   唯一挂钩点 = renderAgentSession（左栏点会话 / 新建 / 删除 / 归档 / 开发页覆盖态
-   切换 / 启动恢复都汇到它），取的是**本页显示的会话**（agentViewId），不是
-   S.agentActiveId —— 开发页开着时右栏显示的也是本页那条。
-   调用期取全局 + typeof 守卫：老壳 / 冒烟没有 BrowserAct 时静默跳过，不动画布。 */
-function agentNotifyBrowserSession(id) {
-  try {
-    if (window.BrowserAct && typeof window.BrowserAct.setSession === "function") {
-      window.BrowserAct.setSession(id == null ? agentViewId() : String(id || ""));
-    }
-  } catch (_) {}
-}
-/* 左栏点会话行 = 「我要看这条」：开发页开着时切的是**本页显示的会话**（覆盖值），
-   会话页的选中项（S.agentActiveId）一个字都不动；不在覆盖态时就是老行为。 */
-function agentSelectSession(id) {
-  const sid = String(id || "");
-  if (!sid) return;
-  if (agentViewOverrideOn()) agentViewOverrideSet(sid);
-  else S.agentActiveId = sid;
-  /* 点开的是「助手」会话 → 右侧助手栏跟着切到这一条（共识 q18：切换入口只有侧栏，
-     不另加下拉）。正文还在盘上时先读回来再绑，别让助手栏显示上一条的内容。 */
-  const st = agentSessionById(sid);
-  if (st && st.assist) {
-    const bind = () => {
-      /* 用户亲口点开这条旧助手会话 = 恢复它：清掉「已结束」位，之后切回这张画布
-         仍会把它当成本画布那条（这是用户明确要的，不是自动捡回）。 */
-      if (st.assistEnded) {
-        st.assistEnded = false;
-        if (typeof agentMarkSessionDirty === "function") agentMarkSessionDirty(st.id);
-        try {
-          Promise.resolve(persistAgentSession()).catch(() => {});
-        } catch (_) {}
-      }
-      assistBindSession(st);
-      persistAssistUi();
-      try {
-        renderAssistPanel();
-      } catch (_) {}
-    };
-    if (!st._lcLoaded && !st._lcMissing && typeof agentEnsureSessionBody === "function")
-      agentEnsureSessionBody(st).then(bind).catch(() => {});
-    else bind();
-  }
-}
-/* 按 id 取会话：取不到就是 null —— 绝不回退到「当前活动会话」。
-   计划等有明确归属（owner）的调用必须走它，否则用户一切换会话，
-   剩余任务就会发进别的会话（runKey / outbox / 上下文全部串台）。 */
-function agentSessionById(id) {
-  const sid = String(id || "").trim();
-  if (!sid) return null;
-  const list = agentSessions();
-  return list.find((s) => s && s.id === sid) || null;
-}
-function agentSessionState() {
-  const list = agentSessions();
-  /* 覆盖态（应用开发页开着）：只认本页显示的那条会话；本页还没有会话、或它已不在
-     → 占位空会话。绝不回落到会话页的当前会话 —— 那正是开发页右栏冒出「他会话的
-     计划 / 任务清单 / 发送队列」的来源（见上面 agentViewOverrideSet 的说明）。 */
-  if (agentViewOverrideOn()) {
-    const viewId = agentViewId();
-    const st0 =
-      (viewId ? list.find((s) => s.id === viewId) : null) || agentViewBlankSt();
-    if (st0.provider == null) st0.provider = "deepseek-official";
-    if (st0._draft == null) st0._draft = st0.draft || "";
-    /* 占位空会话（本页还没有会话）标 loaded：它本来就没有正文可读，别让渲染层等它 */
-    if (!st0.id) st0._lcLoaded = true;
-    return st0;
-  }
-  let st = list.find((s) => s.id === activeAgentId());
-  if (!st) {
-    st = {
-      id: uid("as"),
-      title: I18n.t("新会话"),
-      workspace: "",
-      /* 所属画布：新建那一刻用户看到的画布（用户一切画布，会话不跟着漂） */
-      canvasWfId: currentVisibleWfId(),
-      /* 占位会话（还没有任何会话时的空壳）同样按「设置 · 默认模型」播种：
-         它一旦收到第一条消息就会成为真会话，不能让它的模型与会话默认对不上。 */
-      preset: dshDefaultPresetValue() || AGENT_PRESET_DEFAULT,
-      provider: dshDefaultProviderRoute() || "deepseek-official",
-      model: dshDefaultModelValue(),
-      effort: dshDefaultEffortValue(),
-      /* 纯净模式 = 新会话默认关（与 newAgentSession 同一播种值）：这个空壳收到第一条消息就
-         成为真会话，不能让它的模式与会话默认对不上。 */
-      pure: false,
-      pureV2: true,
-      grill: false,
-      /* 「简报模式」同一条道理：播种值跟着「之后新建会话的默认」走（见 briefDefaultOn） */
-      brief: briefDefaultOn(),
-      briefTab: "",
-      messages: [],
-      archived: false,
-      updatedAt: Date.now(),
-      /* 正文就在内存里（还没落盘）：标 loaded + 脏，索引与文件都会在合并窗口里补上 */
-      _lcLoaded: true,
-      _lcDirty: true,
-    };
-    /* 工作目录在建立这一刻冻结（本次需求 · 严格冻结口径）：此后切画布不再变 */
-    agentFreezeSessionWorkspace(st);
-    list.unshift(st);
-    S.agentActiveId = st.id;
-  }
-  if (st.provider == null) st.provider = "deepseek-official";
-  if (st._draft == null) st._draft = st.draft || "";
-  return st;
-}
-function wsGroupOf(ws) {
-  const s = String(ws || "").trim();
-  if (!s) return I18n.t("默认目录");
-  const parts = s
-    .replace(/^[A-Za-z]:[\\/]?/, "")
-    .split(/[\\/]+/)
-    .filter(Boolean);
-  /* 用最内层文件夹名作为项目目录（分组标签） */
-  return parts.length ? parts[parts.length - 1] : I18n.t("默认目录");
-}
-/* ── 会话消息**不做条数裁剪**（本次需求 · 用户口径「token 出入量保留全部」）─────────
-   历史沿革（留档，避免以后有人再把它加回来）：这里先是「超过 100 条就从头裁」的固定
-   条数上限，后改成「按轮保留」（「最少留住 N 轮」×「一轮按 M 条折算」两个常量相乘
-   = 1920 条，多余的最老整条消息被切掉）。两版都有同一个后果：一轮被挤出去时，那一轮
-   助手消息上的 **usageSteps（每步 token 出入量）**、segments、tools 一起消失 ——
-   轨迹视图里就是「token 只保留了最新的一小部分」。
-   现在的口径（用户已确认）：**一条都不裁**。按轮保留的那两个常量与裁剪函数已整体删除，
-   开轮 / 落盘 / app-db.js 的写入路径都不再裁剪消息。
-   代价是长命会话的消息数组与单会话落盘大小随使用时间增长（用户侧回收手段仍是会话归档 /
-   删除）；这比「悄悄丢掉用户已经花掉的 token 账」更可接受。 */
-/* ── 会话落盘：懒加载 + 合并写盘（本次需求 · 用户已确认口径）──────────────────
-   背景：会话正文（agentSessions）原本跟着 config.json 一起落盘 —— 本机实测
-   75.8 MB，其中会话 56.1 MB / 74%，于是**每次保存设置**都要整份读写 + 备份
-   （探针实测单次主进程同步 775 ms、窗口被拖住 p95 821 ms），而 persistAgentSession
-   在渲染层有 180+ 调用点（会话运行中每写一条消息就一次）。
-   现在拆成三层：
-     ① agent-sessions/<id>.json 每会话一份 + index.json 索引（主进程
-        agent-sessions-store.js，三条硬口径见那边文件头）；
-     ② 本函数 = **合并窗口**（本次需求从 500 ms 放宽到 2000 ms）：窗口内的连续落盘合并成一次，只送被改动的会话；
-        切会话 / 关窗 / 跑画布 / 配置即时保存前立即 flush（见 agentFlushSessionSave）；
-     ③ 懒加载：正文没读回来的会话**只更新索引**（送 body: undefined），别的什么都不碰。
-   本文档里的 180+ 调用点一个字都不用改：它们只要求「这次改动最终会落盘」。 */
-/* 合并窗口（本次需求 · 用户已确认：500 ms → 2000 ms）。
-   为什么放宽：会话运行期间窗口内每次落盘 = 把整份会话正文序列化 + 结构化克隆过 IPC +
-   主进程同步写盘；长会话（几十 MB）时这几步会周期性占住两端的主线程，用户看到的就是
-   「画布一个节点都没动也顿一下」。2000 ms 只影响「运行中的常规写盘」，用户主动操作
-   （切会话 / 关窗 / 本轮结束 / 切画布）依旧立即 flush —— 见 agentFlushSessionSave 的调用点。 */
-const AGENT_SAVE_MS = 2000;
-/* 运行期再放宽一档（本次需求 · 会话最忙时画布交互优先）：轮中每一次「改了」都等窗口过去
-   才写，窗口一过就是整份会话文档的快照（序列化 + 过 IPC + 主进程落盘）。会话正在跑的时候
-   这类快照最密，且完全不该和用户手上的拖拽抢主线程 —— 所以运行期把窗口放到 4s。
-   **只改频率，不改内容**：写的还是同一份会话文档，切会话 / 关窗 / 本轮结束 / 切画布
-   照旧走 agentFlushSessionSave 立即落盘（见上文合并窗口的口径）。 */
-const AGENT_SAVE_RUN_MS = 4000;
-S._sessionDirty = S._sessionDirty instanceof Set ? S._sessionDirty : new Set();
-/* 「待删名单」：用户删掉的会话 id。主进程 session:save 只会删 drop 名单里的会话
-   （文件 + 索引条目），渲染层不点名就等于没删 —— 本机 bug「删了会话，重启又回来」
-   就是这么来的（只从内存数组里摘掉，盘上 index.json 与 as<id>.json 原样留着，
-   下次启动 app-boot.js 又从索引读回来）。
-   口径（用户已确认）：删 = 彻底删除（不可恢复）；写盘失败时这份名单**不丢**，
-   下一次任意保存继续带上重试，同时给用户一次明确提示（绝不静默吞掉）。 */
-S._sessionDrop = S._sessionDrop instanceof Set ? S._sessionDrop : new Set();
-/* ── 会话落盘增量化（本轮需求 · 已确认计划）──────────────────────────────────
-   过去每一次落盘都把**整份会话正文**序列化 → 结构化克隆过 IPC → 主进程整份重写盘，
-   长会话时这三笔开销都随消息条数线性涨（合并窗口只是把次数降下来，单次成本没变）。
-   现在渲染层只送「本窗口新增的消息条目 + 尾部增长条目的最新内容」：
-     { id, cver, from, total, entries, tail:{index,msg} }
-   主进程把它们追加到 <id>.jsonl（见 agent-sessions-store.js 的「追加段」段注释），
-   超过阈值 / 会话收尾 / 切换会话 / 退出时再整份压回基线。这里只维护三份本地状态：
-     · _sessionDiskLen   = 盘上基线 + 追加段已知的 messages 条数（delta.from 的起点）
-     · _sessionDeltaCver = 这一会话已送达的批次号（只用于对账 / 诊断，不作为重放判据）
-     · _sessionCompact   = 待压缩的会话（随下一次保存一起下发，主进程压回基线）
-   任何一项对不上（盘上被外面换过 / 上次没落地 / 会话被压缩变短）→ 退回整份正文，
-   绝不靠猜位置把消息贴错。 */
-S._sessionDiskLen = S._sessionDiskLen instanceof Map ? S._sessionDiskLen : new Map();
-S._sessionDeltaCver = S._sessionDeltaCver instanceof Map ? S._sessionDeltaCver : new Map();
-S._sessionCompact = S._sessionCompact instanceof Set ? S._sessionCompact : new Set();
-/* 记住「盘上已知条数」（读回正文时 / 主进程回执里都会调） */
-function agentSessionDiskLenSet(id, len) {
-  const sid = String(id || "");
-  if (!sid) return;
-  const n = Number(len);
-  if (!Number.isFinite(n) || n < 0) return;
-  if (!(S._sessionDiskLen instanceof Map)) S._sessionDiskLen = new Map();
-  S._sessionDiskLen.set(sid, n);
-}
-/* 排一次「整份压缩」（会话收尾 / 切换会话 / 退出时调；随下一次保存一起下发，幂等） */
-function agentQueueSessionCompact(id) {
-  const sid = String(id || "");
-  if (!sid) return false;
-  if (!(S._sessionCompact instanceof Set)) S._sessionCompact = new Set();
-  S._sessionCompact.add(sid);
-  return true;
-}
-/* 追加段（delta）：盘上已知条数对得上才给，否则返回 null（调用方改送整份正文）。
-   条目定位：entries[0] 在正文 messages 里的下标 = from = 盘上已知条数；
-   尾部增长条目 = messages[from - 1] 的最新内容（流式那一轮每写一次就重送这一条）。 */
-function agentSessionDeltaForDisk(s) {
-  const id = String((s && s.id) || "");
-  if (!id) return null;
-  const sent = S._sessionDiskLen instanceof Map ? S._sessionDiskLen.get(id) : undefined;
-  if (!Number.isFinite(sent) || sent < 0) return null;
-  const msgs = agentSessionDiskMessages(s);
-  /* 内存比盘上还短 = 会话被压缩 / 回退过：追加段表达不了「删条目」，只能整份重发 */
-  if (msgs.length < sent) return null;
-  /* 空会话又没有任何变化：没有可追加的东西，整份写一次（只在首次落盘时发生） */
-  if (!msgs.length && !sent) return null;
-  return {
-    id: id,
-    /* 版本号：渲染层这一批次的序号（随记录落进追加段备查）；重放判据用的是主进程
-       按会话单调分配的 ver —— 两者都在回执里对得上才更新本地状态 */
-    cver: (Number(S._sessionDeltaCver instanceof Map ? S._sessionDeltaCver.get(id) : 0) || 0) + 1,
-    from: sent,
-    total: msgs.length,
-    entries: msgs.slice(sent),
-    tail: sent > 0 ? { index: sent - 1, msg: msgs[sent - 1] } : null,
-  };
-}
-/* 追加段回执的收尾：对齐「盘上已知条数」/ 批次号；needFull 的会话下一轮整份重发；
-   压缩成功的会话从待压名单里摘掉。 */
-function agentSettleSessionDelta(res) {
-  if (!res || res.ok === false) return;
-  if (!(S._sessionFullRetry instanceof Map)) S._sessionFullRetry = new Map();
-  for (const it of Array.isArray(res.appendedList) ? res.appendedList : []) {
-    if (!it || !it.id) continue;
-    const sid = String(it.id);
-    agentSessionDiskLenSet(sid, it.len);
-    const c = Number(it.cver) || 0;
-    if (c && S._sessionDeltaCver instanceof Map) {
-      S._sessionDeltaCver.set(sid, Math.max(Number(S._sessionDeltaCver.get(sid)) || 0, c));
-    }
-    /* 这一条已经贴上了 → 它的整份重发次数清零 */
-    if (S._sessionFullRetry instanceof Map) S._sessionFullRetry.delete(sid);
-  }
-  if (S._sessionCompact instanceof Set) {
-    for (const id of Array.isArray(res.compactedIds) ? res.compactedIds : []) {
-      S._sessionCompact.delete(String(id));
-    }
-  }
-  const full = (Array.isArray(res.needFull) ? res.needFull : []).map(String).filter(Boolean);
-  if (!full.length) return;
-  let again = 0;
-  for (const id of full) {
-    /* 位置对不上：忘掉本地「盘上已知条数」（下一轮走整份正文），并把这条重新排队 */
-    if (S._sessionDiskLen instanceof Map) S._sessionDiskLen.delete(id);
-    if (S._sessionDeltaCver instanceof Map) S._sessionDeltaCver.delete(id);
-    if (S._sessionDirty instanceof Set) S._sessionDirty.add(id);
-    /* 整份重发最多自动补 3 次（盘上被反复外部改写的会话也不能在这里自激成死循环）；
-       之后等下一次自然保存再试 —— 数据仍在内存里，不会丢。 */
-    const n = (Number(S._sessionFullRetry.get(id)) || 0) + 1;
-    S._sessionFullRetry.set(id, n);
-    if (n <= 3) again++;
-  }
-  if (!again) return;
-  /* 立刻补一次整份重发（不占用户操作路径；失败就等下一次自然保存） */
-  setTimeout(() => {
-    Promise.resolve(agentWriteAgentSessions()).catch(() => {});
-  }, 0);
-}
-/* 记一次「这条会话改了」：等窗口过去或有人 flush 时一起落盘。 */
-function agentMarkSessionDirty(id) {
-  if (!id) return;
-  S._sessionDirty.add(String(id));
-  if (S._sessionSaveTimer) clearTimeout(S._sessionSaveTimer);
-  /* 运行期把窗口放宽到 AGENT_SAVE_RUN_MS（只调度、不改落盘内容，见常量注释） */
-  let win = AGENT_SAVE_MS;
-  try {
-    const sc = window.MTNodeSched;
-    if (sc && typeof sc.runBusy === "function" && sc.runBusy()) win = AGENT_SAVE_RUN_MS;
-  } catch (_) {}
-  S._sessionSaveTimer = setTimeout(() => {
-    S._sessionSaveTimer = null;
-    Promise.resolve(agentWriteAgentSessions()).catch(() => {});
-  }, win);
-}
-/* 记一条「这条会话被删了」：随下一次 session:save 的 drop 一起下发（见 agentWriteAgentSessions）。
-   删掉的会话已不在列表里，光靠「列表里没有它」主进程无从判断（懒加载下本来就只送脏会话），
-   必须由渲染层点名，主进程才会删文件 + 摘索引条目。 */
-function agentMarkSessionDrop(id) {
-  const sid = String(id || "");
-  if (!sid) return false;
-  /* 会话彻底删掉 → 它那份局部批注文件也一起回收（renderer/app-annotate.js） */
-  try {
-    if (window.SessionAnnotate && typeof SessionAnnotate.dropSession === "function")
-      SessionAnnotate.dropSession(sid);
-  } catch (_) {}
-  if (!(S._sessionDrop instanceof Set)) S._sessionDrop = new Set();
-  S._sessionDrop.add(sid);
-  /* 已删除的会话不必再作为「脏会话」排队（摘掉只是省一遍白算，不影响结果）；
-     本地增量记账与待压名单同样清掉（它已经要被删了，压缩没有意义） */
-  if (S._sessionDirty instanceof Set) S._sessionDirty.delete(sid);
-  if (S._sessionDiskLen instanceof Map) S._sessionDiskLen.delete(sid);
-  if (S._sessionDeltaCver instanceof Map) S._sessionDeltaCver.delete(sid);
-  if (S._sessionCompact instanceof Set) S._sessionCompact.delete(sid);
-  return true;
-}
-/* 立即把排队的会话改动写下去（调用方 await 它就等于「已经落盘」）。 */
-function agentFlushSessionSave() {
-  if (S._sessionSaveTimer) {
-    clearTimeout(S._sessionSaveTimer);
-    S._sessionSaveTimer = null;
-  }
-  return Promise.resolve(agentWriteAgentSessions()).catch(() => {});
-}
-/* 真正落盘：脏会话送「增量（新增条目 + 尾部增长条目）」或整份正文（对不上时兜底），
-   未加载的只有索引元数据；外加待压名单（compact）与待删名单（drop）。
-   **串行化**（追加段的前提）：两笔落盘同时在飞会撞同一个 from —— 第二笔必然被判
-   「位置对不上」而白退一次整份重发。调用点照旧直接调 agentWriteAgentSessions，
-   内部排成一条链：上一笔落了地，下一笔再按最新状态算 payload。 */
-function agentWriteAgentSessions() {
-  const prev = S._sessionSaveChain || Promise.resolve();
-  const run = prev.then(
-    () => agentWriteAgentSessionsNow(),
-    () => agentWriteAgentSessionsNow(),
-  );
-  S._sessionSaveChain = run.catch(() => {});
-  return run;
-}
-async function agentWriteAgentSessionsNow() {
-  const dirty = S._sessionDirty instanceof Set ? S._sessionDirty : new Set();
-  const list = agentSessions();
-  /* 60 条截断（原样口径：只留最近 60 条）：被截掉的会话**文件**也从盘上删掉
-     （drop），否则 agent-sessions/ 会一直长；索引里由主进程同步移除。 */
-  const dropped = [];
-  if (list.length > 60) {
-    for (const s of list.slice(60)) {
-      if (!s || !s.id) continue;
-      dirty.add(String(s.id));
-      dropped.push(String(s.id));
-      /* 这条马上要被删掉：本地增量记账一起清掉（否则待压名单永远压不掉一条已删会话） */
-      if (S._sessionDiskLen instanceof Map) S._sessionDiskLen.delete(String(s.id));
-      if (S._sessionDeltaCver instanceof Map) S._sessionDeltaCver.delete(String(s.id));
-      if (S._sessionCompact instanceof Set) S._sessionCompact.delete(String(s.id));
-    }
-    list.splice(60);
-    /* 被截断挤掉的正好是当前助手会话 → 指针清空（别指一条已经删掉的文件）。
-       下一轮发送会新建一条，共识 q7 的「先发才建」保持一致。 */
-    if (dropped.includes(String(S.assistSessionId || ""))) {
-      S.assistSessionId = "";
-      S.assistMessages = [];
-      if (S.config) S.config.assistSessionId = "";
-    }
-  }
-  /* 用户删掉的会话（待删名单）：与 60 条截断同一条 drop 通道 —— 主进程删文件 + 摘索引条目。
-     名单来自 agentMarkSessionDrop，只有写盘成功才摘掉，失败留着重试。 */
-  const pendingDrop = S._sessionDrop instanceof Set ? Array.from(S._sessionDrop) : [];
-  for (const id of pendingDrop) {
-    const sid = String(id || "");
-    if (!sid) continue;
-    if (dropped.indexOf(sid) < 0) dropped.push(sid);
-  }
-  const payloadSessions = [];
-  /* 诊断（app-render-perf.js）：这一段是「把整份会话正文序列化出来准备送 IPC」，长会话时
-     它本身就是一块主线程开销（trace 关着时是一层直通）。 */
-  const perfSpan = (label, fn) => {
-    const P = window.MTNodePerf;
-    return P && typeof P.span === "function" ? P.span(label, fn) : fn();
-  };
-  perfSpan("会话落盘·序列化", () => {
-    for (const s of list) {
-      if (!s || !s.id) continue;
-      const isDirty = dirty.has(String(s.id));
-      /* 既没脏、正文也还在盘上：本进程完全没动过它 —— 一条都不用送，
-         索引里那份（连同它记的 size/mtime 签名）保持原样。 */
-      if (!isDirty && !s._lcLoaded) continue;
-      /* 标题兜底同步（见 agentSyncSessionTitleToFile）：脏会话的标题三键一旦与文件里
-         那一份不一致，就直写会话文件本体 —— 正文走追加段时基线顶层字段不会自己更新，
-         不补这一下，重启对账按文件重建条目就会把名字退回「新会话」。 */
-      if (isDirty) {
-        try {
-          agentSyncSessionTitleToFile(s);
-        } catch (_) {}
-      }
-      const meta = agentSessionMetaForDisk(s);
-      if (isDirty && s._lcLoaded) {
-        /* 脏 + 正文在内存：只送**追加段**（本窗口新增条目 + 尾部增长条目的最新内容）。
-           盘上已知条数对不上（首次落盘 / 上次没落地 / 会话被压缩变短）时才退回整份正文。
-           正文一条不裁（见 agentSessionBodyForDisk 上方的口径说明）。 */
-        const delta = agentSessionDeltaForDisk(s);
-        if (delta) payloadSessions.push(Object.assign({}, meta, { delta: delta }));
-        else payloadSessions.push(Object.assign({}, meta, { body: agentSessionBodyForDisk(s) }));
-      } else if (isDirty) {
-        /* 脏但正文不在内存（只有索引里的元数据被改过：归档 / 拖序…）：
-           只更新索引条目 —— 主进程见到 body / delta 缺省就绝不碰会话文件。
-           **改名不属这一类**：标题另走 agentPersistSessionTitle（session:patch）直写
-           文件本体，否则重启补读正文时盘上旧标题会把新名字盖回去。 */
-        payloadSessions.push(Object.assign({}, meta, { loaded: false }));
-      } else {
-        /* 正文在内存、这次没改过：只送元数据，让索引（含它记的签名）与原样文件对齐 */
-        payloadSessions.push(meta);
-      }
-      s._lcDirty = false;
-    }
-  });
-  const activeId = String(activeAgentId() || "");
-  /* 切换会话 = 上一条活动会话的追加段收尾：把它的 delta 整份压回基线（幂等，主进程做） */
-  const prevActive = String(S._agentActiveIdSynced || "");
-  if (prevActive && prevActive !== activeId) agentQueueSessionCompact(prevActive);
-  const compact = S._sessionCompact instanceof Set ? Array.from(S._sessionCompact) : [];
-  if (!payloadSessions.length && !dropped.length && !compact.length && S._agentActiveIdSynced === activeId) {
-    return; /* 没有任何改动、活动会话也没换、没有待压缩：一次 IPC 都不发 */
-  }
-  S._agentActiveIdSynced = activeId;
-  dirty.clear();
-  const api = window.api && window.api.sessionSave;
-  if (!api) return; /* 老壳（没有会话通道）静默跳过，不影响其它功能 */
-  let res = null;
-  try {
-    /* 诊断：结构化克隆过 IPC + 主进程同步写盘的总耗时（超过 50ms 打一行，带体积）。
-       体积只在 trace 开着时算 —— 它自己就是一次 JSON.stringify，不能常态付这份钱。 */
-    const P = window.MTNodePerf;
-    const traceOn = !!(P && P.trace);
-    let payloadBytes = 0;
-    if (traceOn) {
-      try {
-        payloadBytes = JSON.stringify(payloadSessions).length;
-      } catch (_) {
-        payloadBytes = 0;
-      }
-    }
-    const p = api({ activeId: activeId, sessions: payloadSessions, drop: dropped, compact: compact });
-    res = await (P && typeof P.spanAsync === "function"
-      ? P.spanAsync("会话落盘·写盘", p, "payload " + Math.round(payloadBytes / 1024) + "KB")
-      : p);
-  } catch (_) {
-    res = null;
-  }
-  /* 待删名单的收尾只看回执：写盘成功才摘，失败留着重试（见 agentSettleSessionDrop） */
-  agentSettleSessionDrop(dropped, res);
-  /* 追加段回执：对齐「盘上已知条数」/ 批次号；needFull 的会话下一轮改送整份正文 */
-  agentSettleSessionDelta(res);
-  return res;
-}
-/* 落盘回执决定「待删名单」的去留（用户口径 · 已确认）：
-   · 成功 → 摘掉（这条会话的索引条目与文件都已经没了）；
-   · 失败 → 名单原样留着，下一次任意保存继续带上重试；只提示一次，不每次刷屏。
-   为什么必须看回执：界面已经删了、盘上没删掉，就等于「删了重启又回来」——
-   这种情况用户必须知道，程序也不能悄悄放弃。 */
-function agentSettleSessionDrop(dropped, res) {
-  const ids = (Array.isArray(dropped) ? dropped : []).map(String).filter(Boolean);
-  if (!ids.length) return;
-  const ok = !!(res && res.ok !== false);
-  if (ok) {
-    if (S._sessionDrop instanceof Set) for (const id of ids) S._sessionDrop.delete(id);
-    S._sessionDropWarned = false;
-    S._sessionDropRetries = 0;
-    if (S._sessionDropRetryTimer) {
-      clearTimeout(S._sessionDropRetryTimer);
-      S._sessionDropRetryTimer = null;
-    }
-    return;
-  }
-  if (!(S._sessionDrop instanceof Set)) S._sessionDrop = new Set();
-  for (const id of ids) S._sessionDrop.add(id);
-  if (!S._sessionDropWarned) {
-    S._sessionDropWarned = true;
-    toast(
-      I18n.t("会话已从列表删除，但没能从磁盘删干净（重启后可能又出现），已排队重试"),
-      "err",
-    );
-  }
-  agentScheduleSessionDropRetry();
-}
-/* 写盘失败后的有限次自动重试：2 秒一次、最多 3 次；之后仍失败就等下一次自然保存
-   （名单一直留着，避免「重试定时器无限打转」）。 */
-const AGENT_DROP_RETRY_MS = 2000;
-const AGENT_DROP_RETRY_MAX = 3;
-function agentScheduleSessionDropRetry() {
-  if (S._sessionDropRetryTimer) return;
-  const tries = Number(S._sessionDropRetries) || 0;
-  if (tries >= AGENT_DROP_RETRY_MAX) return;
-  S._sessionDropRetries = tries + 1;
-  S._sessionDropRetryTimer = setTimeout(() => {
-    S._sessionDropRetryTimer = null;
-    if (!(S._sessionDrop instanceof Set) || !S._sessionDrop.size) return;
-    Promise.resolve(agentWriteAgentSessions()).catch(() => {});
-  }, AGENT_DROP_RETRY_MS);
-}
-/* 索引条目 = 左栏要用的全部元数据（与主进程 META_KEYS 同步：漏一个键界面就少一块） */
-function agentSessionMetaForDisk(s) {
-  const meta = {
-    id: s.id,
-    title: s.title || I18n.t("新会话"),
-    /* 标题真源标记：titleAuto = 这条已被引擎首轮自动命名（节点改名不再刷回模块名）；
-       titleLocked = 用户亲口改过名（自动命名永久让位）。落盘并在水合时归一成布尔。 */
-    titleAuto: !!s.titleAuto,
-    titleLocked: !!s.titleLocked,
-    workspace: s.workspace || "",
-    /* 所属画布 id：随会话落盘，重启后仍归它自己那张图 */
-    canvasWfId: s.canvasWfId || "",
-    /* 所属应用 id：开发页按它过滤会话（不限条数、不参与 60 条截断口径）；
-       空串 = 不属于任何应用（普通会话、旧存档） */
-    appId: s.appId || "",
-    preset: s.preset || AGENT_PRESET_DEFAULT,
-    provider: s.provider || "deepseek-official",
-    model: s.model || "",
-    effort: s.effort || "high",
-    pure: !!s.pure,
-    /* 「纯净模式语义已迁移」标记（用户口径 · 上一轮那份迁移只做一次）：老存档里
-       pure 缺省开 = 旧语义，agentSessions() 见到这位不是 true 才迁一次。
-       必须随会话落盘 —— 不落盘就每次重启都重迁，用户点开的纯净模式会被再次按回去。 */
-    pureV2: !!s.pureV2,
-    /* 「超频模式」会话级开关：思考档固定 Max + 注入极限测试提示词 */
-    overclock: !!s.overclock,
-    /* 「先拷问需求（grill-me）」会话级开关：缺省开 —— 只有用户亲口关掉才落 false */
-    grill: s.grill !== false,
-    /* 「快速热修」会话级开关：缺省关，与 grill 互斥（见 agentModeEntryOf） */
-    hotfix: !!s.hotfix,
-    /* 「显示思考」：只落这条会话自己点过的那一态（null = 跟随全局默认档） */
-    showThink: typeof s.showThink === "boolean" ? s.showThink : null,
-    /* 「简报模式」会话级开关：缺省关（每步额外一次模型调用，消耗计入用量） */
-    brief: !!s.brief,
-    /* 上次停在哪个子 Tab（"" = 没选过 / "raw" = 原始 / "brief" = 简报）：随会话走，
-       重启回来还在那一片（与 brief 同批进索引，主进程 META_KEYS 里有同名的两位）。
-       "" 就是「没选过」—— 打开会话时按简报模式取默认（开着就停在简报，见 agentBriefTabOf）。 */
-    briefTab: s.briefTab === "brief" ? "brief" : s.briefTab === "raw" ? "raw" : "",
-    trajView: s.trajView === "trace" || s.trajView === "changes" ? s.trajView : "",
-    /* 开发绑定会话「不读画布」标记：必须随会话落盘（丢了可见集漂移 → 换 runtime 冷起） */
-    noCanvasRead: !!s.noCanvasRead,
-    canvasFree: !!s.canvasFree,
-    /* 「不走普通会话计划这条线」 */
-    noPlanFlow: !!s.noPlanFlow,
-    /* IM 远控固定会话标记：重启后继续识别，用于豁免计划块与精简工具集 */
-    imAgent: !!s.imAgent,
-    /* 画布助手会话标记（本轮需求）：驱动它的正文是助手栏那一份，左栏挂「助手」徽标、
-       画布归属显示「全局」、且不进任何「绑定会话」候选。 */
-    assist: !!s.assist,
-    /* 已由用户「清空 / 新建一条」主动结束：切画布 / 重启都不再自动绑回它 */
-    assistEnded: !!s.assistEnded,
-    /* 助手栏运行区（计划 / 清单 / 队列 / 暂停）那一行的展开态：会话自己的字段，
-       与 todosCollapsed / planCollapsed 同族 —— 每条会话各记各的，重启后照旧。 */
-    assistRunOpen: !!s.assistRunOpen,
-    draft: s._draft || "",
-    archived: !!s.archived,
-    /* 时间戳：索引的排序基准（正文没读回来时左栏按它排；读回来也不改口径） */
-    updatedAt: sessionLastAt(s) || Number(s.updatedAt) || 0,
-    createdAt: Number(s.createdAt) || 0,
-    /* 会话发送队列 + 任务清单（Todo）：重启后仍在 */
-    outbox: (s.outbox || []).slice(-20).map((x) => ({
-      id: x.id,
-      text: String(x.text || "").slice(0, 4000),
-      at: x.at || 0,
-      _planExec: !!x._planExec || undefined,
-      planRunId: x.planRunId != null ? String(x.planRunId) : undefined,
-      sessionId: x.sessionId != null ? String(x.sessionId) : undefined,
-    })),
-    todos: (s.todos || []).slice(-80).map((x) => ({
-      content: String(x.content || "").slice(0, 400),
-      status: x.status || "pending",
-      at: x.at || 0,
-    })),
-    todoHidden: (s.todoHidden || []).slice(-80).map(String),
-    todosCollapsed: !!s.todosCollapsed,
-    /* 已确认的计划清单（逐项状态 + 进度指针）：重启后「计划」面板仍在 */
-    plan:
-      typeof planSanitize === "function"
-        ? planSanitize(s.plan)
-        : s.plan && Array.isArray(s.plan.steps) && s.plan.steps.length
-          ? s.plan
-          : null,
-    planDelivered: !!(s._planDelivered || s.planDelivered),
-    planCollapsed: !!s.planCollapsed,
-    /* 作废计数：终止 / 清除 / 归档 / 用户改口后随会话一起落盘（重启后不点亮续跑入口） */
-    planDrops: Math.max(0, Number(s._planDrops) || 0),
-    tokenReport: s.tokenReport || null,
-    /* 手动压缩的记录（本次开发需求 · 拷问共识）：每次压缩一条
-       {id, at, count, chars, summary}；**摘要只留最近一份** —— 更早的那些在
-       agentCompactRun 里就地抹掉 summary，只留条数与时刻给那一行折叠当标题。
-       foldOpen = 各折组的展开态（键 = 折组 id，展开才写 true；默认收起不在表里）。 */
-    compacts: (Array.isArray(s.compacts) ? s.compacts : []).slice(-40).map((c) => ({
-      id: String((c && c.id) || ""),
-      /* 任务 4/8：来源（manual / auto）、这次压缩的 token 消耗与自动压缩的精简工具清单
-         一并落盘 —— 重启后「查看压缩摘要」与折叠行标题仍念得出来。老记录没有 kind
-         （或值不认识）一律按 manual。 */
-      kind: c && c.kind === "auto" ? "auto" : "manual",
-      at: Number(c && c.at) || 0,
-      count: Math.max(0, Number(c && c.count) || 0),
-      chars: Math.max(0, Number(c && c.chars) || 0),
-      summary: String((c && c.summary) || "").slice(0, 40000),
-      usage: compactUsageOfMetrics(c && c.usage),
-      provider: String((c && c.provider) || ""),
-      model: String((c && c.model) || ""),
-      tools:
-        c && c.kind === "auto" && Array.isArray(c.tools)
-          ? c.tools.slice(0, 20).map((t) => ({
-              name: String((t && t.name) || ""),
-              result: String((t && t.result) || "").slice(0, 500),
-            }))
-          : undefined,
-    })),
-    foldOpen:
-      s.foldOpen && typeof s.foldOpen === "object"
-        ? Object.keys(s.foldOpen)
-            .filter((k) => s.foldOpen[k])
-            .slice(-40)
-            .reduce((o, k) => {
-              o[k] = true;
-              return o;
-            }, {})
-        : {},
-    /* 开发 / 细化绑定会话的任务书契约：随会话持久化，重启后仍按契约运行 */
-    devContract: s._devContract || "",
-    /* 429 / 主动终止等中断轮的续跑凭据（sid + 配置指纹 + 原因），重启后仍可一键续跑 */
-    interruptedRun:
-      s.interruptedRun &&
-      typeof s.interruptedRun === "object" &&
-      (s.interruptedRun.sid || s.interruptedRun.outcome)
-        ? {
-            sid: String(s.interruptedRun.sid || "").slice(0, 128),
-            sig: String(s.interruptedRun.sig || "").slice(0, 64),
-            outcome:
-              s.interruptedRun.outcome === "cancelled" ? "cancelled" : "error",
-            err: String(s.interruptedRun.err || "").slice(0, 300),
-            at: Number(s.interruptedRun.at) || 0,
-          }
-        : null,
-  };
-  /* 简报按轮存档（任务 4/8）：主通道是 session:patch（一轮定稿版落地时写一次），
-     这里带上它是为了**整份正文落盘时不把它丢掉** —— 整份写的语义是「盘上那份 = 这一份」，
-     漏一个键就等于把已存的简报抹了。没有简报的会话不写这个键（空对象不进文件）。
-     注意：主进程的索引条目只取 META_KEYS，这个键不进索引（它是会话正文顶层的存档）。 */
-  {
-    const rb = agentRoundBriefsTrim(s && s.roundBriefs);
-    if (Object.keys(rb).length) meta.roundBriefs = rb;
-  }
-  return meta;
-}
-/* ── 轮中增量落盘（共识 q12 / q16：所有会话统一，会话运行链自己的落盘策略）──────────
-   过去正文 / 思考只在这一轮**结束时**才进 messages 并写盘，一崩 / 一刷窗 / 一强制重启，
-   整轮回复全没了 —— 盘上只剩轮首落的那条用户消息，界面上就是「会话里只有标题和用户输入」
-   （用户报的正是这个现场：磁盘上那条会话只有一条 174 字的用户消息，时间戳停在轮首）。
-   现在这一轮还在跑的时候，每 5 秒把轨迹里**已经到达**的思考 / 正文 / 工具段作为一条
-   「进行中」的助手消息一起写进会话文件：崩溃后它就在盘上，重启即见，绝不回退成空白。
-   · 它不读也不写 st.messages（内存里的会话正文一条都不提前动）：只在序列化的那一刻
-     追加一条，所以历史计算 / 计划线 / token 归集看到的东西与改造前完全一样；
-   · 只在 running 时存在，轮末 agentLiveWatchEnd 一收就没了（正常收轮永远只落一份完整结果）。 */
-/* 节拍从 2s 放宽到 5s（本次需求 · 思考期间不卡）：这枚定时器每次触发都要把轨迹段快照
-   序列化 + 过 IPC，长会话下是一笔稳定开销，而它只为「崩溃后还能看到轮中内容」兜底。
-   代价上限 = 崩溃最多丢 5s 的轮中输出；**思考段收口时会补落一次**（见 dshOnThinkClosed），
-   所以一次思考结束后它的正文已经落在盘上，不会等到下一个 5s 拍点。 */
-const AGENT_LIVE_SAVE_MS = 5000;
-function agentLiveWatchBegin(st) {
-  if (!st || !st.id) return;
-  agentLiveWatchEnd(st);
-  st._liveSaveTimer = setInterval(() => {
-    if (!st.running) {
-      agentLiveWatchEnd(st);
-      return;
-    }
-    try {
-      if (!agentLivePartialMsg(st)) return; /* 还没有任何产出：不必写盘 */
-      agentMarkSessionDirty(st.id);
-    } catch (_) {}
-  }, AGENT_LIVE_SAVE_MS);
-}
-function agentLiveWatchEnd(st) {
-  if (st && st._liveSaveTimer) {
-    clearInterval(st._liveSaveTimer);
-    st._liveSaveTimer = null;
-  }
-  /* 本轮收尾 = 这条会话的追加段落定：排一次整份压缩，随下一次保存（本轮结束必然会有）
-     把 <id>.jsonl 压回基线（幂等；主进程一次只压一条，不占用户操作路径）。 */
-  if (st && st.id) agentQueueSessionCompact(st.id);
-}
-/* 这一轮「到此刻为止」的正文快照（从轨迹取，不碰 messages）：
-   没有产出就返回 null（不落空壳）。段快照一并带上，轨迹 / 改动两栏重启后也读得出来。
-
-   **工具记录也必须带上（本轮修复 · 用户报「重启后会话里的 agent 行为全丢」）**：
-   段快照里的 tool 段只有 callId / step，名字 / 参数 / 结果全在工具记录（st._liveTools）里；
-   过去这一份只收思考与正文，于是「跑一轮中途关掉 / 重启」落盘的那条消息里有 60 多条
-   tool 段、却一条工具记录都没有 —— 重启读回来时每一段都配不上记录，会话里所有工具卡
-   整块消失（只剩一行行思考）。段与记录同源，必须一起落盘。
-   同理带上联网工具的原始块（webTools），否则重启后引用来源也一起没了。 */
-function agentLivePartialMsg(st) {
-  if (!st || !st.id || !st.running) return null;
-  let segs = [];
-  try {
-    segs = traceSegmentsOf("agent:" + st.id) || [];
-  } catch (_) {
-    return null;
-  }
-  /* 快照先算（落盘前只夹单段字数的那个出口，见 agentSegsForDisk）：
-     正文 / 思考**从快照本身**拼，而不是从轨迹拼 —— 拼接口径才与重启后渲染层的重建
-     （dshMsgSegsViewable）逐字一致（段被夹长时也不会对不上号）。 */
-  let snap = null;
-  try {
-    snap = agentSegsForDisk(segs);
-  } catch (_) {
-    snap = null;
-  }
-  const parts = Array.isArray(snap) && snap.length ? snap : segs;
-  const sayParts = [];
-  const errParts = [];
-  const thinkParts = [];
-  let toolSegs = 0;
-  for (const s of parts) {
-    if (!s) continue;
-    const txt = String(s.text || "");
-    if (s.k === "say") sayParts.push(txt);
-    else if (s.k === "err") errParts.push(txt);
-    else if (s.k === "think") thinkParts.push(txt);
-    else if (s.k === "tool") toolSegs++;
-  }
-  /* 正文 / 思考的拼法必须与收尾（traceSayDisplay / traceThinkDisplay）和渲染层的重建
-     （dshMsgSegsViewable）**逐字同口径**：say 段之间空一行、err 段以「⚠ 」附尾。
-     旧口径用 "" 直连，重启回来这条快照的 content 与「段拼出来的正文」对不上 →
-     整条消息判成「不能按段渲染」，退回「一整块思考 + 整段正文」：
-     用户看到的就是所有思考被压成一坨（thinking / tool 的时间线一起没了）。 */
-  const sayBody = sayParts.filter((t) => t.trim()).join("\n\n");
-  const errBody = errParts
-    .filter((t) => t.trim())
-    .map((t) => "⚠ " + t)
-    .join("\n\n");
-  const say = sayBody && errBody ? sayBody + "\n\n" + errBody : sayBody || errBody;
-  const think = thinkParts.join("\n\n");
-  /* 只有工具调用、还没吐思考 / 正文的那半步也算产出：不落就等于这半步没有过 */
-  const liveTools = Array.isArray(st._liveTools) ? st._liveTools : [];
-  if (!String(say).trim() && !String(think).trim() && !toolSegs && !liveTools.length)
-    return null;
-  const m = { role: "assistant", content: say, at: Date.now(), _partial: true };
-  if (String(think).trim()) m.reasoning = think;
-  if (Array.isArray(snap) && snap.length) m.segments = snap;
-  /* 工具记录（与 agentRoundMsgTail 收尾那一份同源同形）：段靠 callId 配它，缺一条就少一张卡 */
-  try {
-    if (liveTools.length) m.tools = liveTools.slice();
-  } catch (_) {}
-  try {
-    if (Array.isArray(st._webTools) && st._webTools.length) m.webTools = st._webTools.slice();
-  } catch (_) {}
-  /* 每步 token 明细同样随快照落盘（只**复制**不清采集缓冲 —— 清是收尾时 tokUsageStepsTake
-     的事）：不带的话，中途重启回来的那条消息每步 token 一行都没有，轨迹 / 对话里
-     「这一步用了多少 token」整轮变成未记到。 */
-  try {
-    if (Array.isArray(st._usageSteps) && st._usageSteps.length)
-      m.usageSteps = st._usageSteps.slice();
-  } catch (_) {}
-  return m;
-}
-/* 会话正文的 messages 列表（落盘形状，整份与追加段共用同一份）：
-   整对象（含 reasoning / tools / segments / usageSteps），**条数不裁**
-   （本次需求：一条都不裁，见本文件上方「会话消息不做条数裁剪」的口径说明）。
-   轨迹与改动两栏的数据源就是每条助手消息的 m.segments / m.tools / m.usageSteps，
-   历史上两次条数闸（固定 100 条 / 按轮 1920 条）都在这里与开轮处把最老的整条消息切掉，
-   那一轮的每步 token 也跟着没了 —— 现在整道去掉。
-   segments 仍限单段字数（只夹长，段一条不丢，见 agentSegsForDisk）——
-   段一丢，工具 chip 就会从消息尾部压住最终回复。
-   轮中增量（见 agentLivePartialMsg）：这一轮还在跑就把已到达的那半段追加在**序列化结果**里，
-   内存里的 s.messages 一字不动（它就是增量的「尾部增长条目」）。 */
-function agentSessionDiskMessages(s) {
-  let partial = null;
-  try {
-    partial = agentLivePartialMsg(s);
-  } catch (_) {
-    partial = null;
-  }
-  const out = (s.messages || []).map((m) => {
-    if (!m || !Array.isArray(m.segments) || !m.segments.length) return m;
-    try {
-      const segs = agentSegsForDisk(m.segments);
-      const c = Object.assign({}, m);
-      if (segs && segs.length) c.segments = segs;
-      else delete c.segments;
-      return c;
-    } catch (_) {
-      return m;
-    }
-  });
-  return partial ? out.concat([partial]) : out;
-}
-/* 会话正文（整份）= 落盘白名单里「除索引元数据以外」的那一份（与原 config.agentSessions 逐字同构）。
-   整份写完 = 盘上条数就等于这份 messages 的条数 → 顺手把增量起点对齐（否则下一轮还会整份重发）。 */
-function agentSessionBodyForDisk(s) {
-  const body = Object.assign({}, agentSessionMetaForDisk(s), {
-    messages: agentSessionDiskMessages(s),
-    _lcLoaded: undefined,
-    _lcDirty: undefined,
-  });
-  agentSessionDiskLenSet(String((s && s.id) || ""), body.messages.length);
-  return body;
-}
-/* 会话落盘入口（本文档 110+ 处调用点只用它的「会有一次落盘」语义）：
-   改动进合并窗口（AGENT_SAVE_MS = 2000 ms），窗口过去或有人 flush 时一起写；新会话在 newAgentSession
-   里直接标脏（索引要立刻带上它，左栏才不会少一行）。
-   **它自己一律不动时间戳**（本轮口径 · 用户已确认）：时间戳只由 agentTouchSession
-   盖 —— 也就是「用户真发了消息」与「AI 这一轮真有产出」两件事。
-   改内容却只调本函数 = 会话排序不会更新（缺一次 touch）；只是看一眼却调
-   agentTouchSession = 把这条会话凭空顶到最前（用户报过的 bug）。 */
-async function persistAgentSession() {
-  /* 活动会话之外的改动由各自的调用点先 markDirty（标题自动命名 / 计划面板 / 归档…）；
-     这里只把窗口推出去：同一窗口内的所有改动最终合并成一次 session:save。 */
-  return agentWriteAgentSessions();
-}
-/* 「这条会话真的有新内容了」——**全仓唯一**会盖 updatedAt 的入口：
-   · 用户把自己的一句话发出去（发送 / 排队 / 插话 / 继续）；
-   · AI 这一轮真的产出了东西（整轮收尾刷一次；写清单 / 问答提交这类轮内产出）。
-   左栏排序与行尾相对时长都以 sessionLastAt（updatedAt / 消息 / outbox 取最大）为基准，
-   所以只有这两类动作才该让一条会话往上走。调用它 = 盖时间戳 + 让这次改动进
-   合并窗口（AGENT_SAVE_MS）里（与 persistAgentSession 的落盘语义相同，只是多盖了一次时间）。
-   owner：要盖的那条会话，缺省 = 当前活动会话。并行计划 / 节点绑定会话这类
-   **跑的不是眼前这条**的调用点必须显式传 owner，否则会盖错人。 */
-function agentTouchSession(owner) {
-  const st = owner && owner.id ? owner : agentSessionState();
-  if (st && st.id) {
-    st.updatedAt = Date.now();
-    /* 会话对象上直接标脏（索引条目要带上这个新时间）；再沿原口径把「活动会话」
-       一并标一次并推窗口 —— 重复标脏是幂等的。 */
-    agentMarkSessionDirty(st.id);
-  }
-  return persistAgentSession();
-}
-/* 立即落盘，但**不动任何时间戳**。左栏排序基准（app-assist.js 的 sessionLastAt：
-   updatedAt / 消息 / outbox 取最大，renderAgentSessionSidebar 的 byNewest 用它）——
-   所以凡是「用户只是点了/切了一下/跳到某条会话看内容」的路径必须走这个入口：
-   否则点一下就把该会话顶到最前 + 行尾相对时长刷成「刚刚」（用户报的
-   「点击会话后立刻就更新了时间，导致左侧栏重新排序」）。 */
-function agentFlushSessionSaveQuiet() {
-  return persistAgentSession().catch(() => {});
-}
-/* 新建会话的「模型设置」从哪来（用户口径）：**沿用上一条会话**。上一条在会话菜单里
-   换过服务商 / 模型，点 ＋（或快捷会话小窗的 ＋）起来的新会话就还是那一家那一只，
-   不会被重置回官方 DeepSeek。只有上一条压根没选过（服务商与模型都空）、或它那家
-   已不在可选清单里，才回落到「设置 · 默认模型」（dshDefaultProviderRoute /
-   dshDefaultModelValue）。返回 { provider, model }；模型不在该家清单里就留空，
-   由运行期取该家第一只 —— 不硬塞一个跑不了的名字。 */
-function agentSeedModelFromSession(base) {
-  /* 余额中转兜底：官方没 Key 而中转可用时，缺省路由落到中转那张卡（见
-     renderer/app-deepseek-onboard.js 的 relayDefaultRoute，判据只在那里写一份）。
-     这种情况下模型留空 —— 不把官方那一只（如 deepseek-flash）塞到中转路由上，
-     由运行期取该路由清单第一只。 */
-  const relayRoute = (() => {
-    try {
-      return typeof relayDefaultRoute === "function"
-        ? String(relayDefaultRoute() || "")
-        : "";
-    } catch (_) {
-      return "";
-    }
-  })();
-  const fallback = {
-    provider: relayRoute || dshDefaultProviderRoute() || "deepseek-official",
-    model: relayRoute ? "" : dshDefaultModelValue(),
-  };
-  if (!base) return fallback;
-  const hasProvider = String(base.provider || "").trim();
-  const hasModel = String(base.model || "").trim();
-  if (!hasProvider && !hasModel) return fallback;
-  let route = hasProvider;
-  if (!route) {
-    /* 老会话没记服务商（空 = 沿用本机默认智能路由，与运行期同一口径） */
-    try {
-      route =
-        relayRoute ||
-        String(preferredAgentProviderRoute() || "") ||
-        "deepseek-official";
-    } catch (_) {
-      route = relayRoute || "deepseek-official";
-    }
-  }
-  let routeOk = false;
-  try {
-    routeOk = agentRouteOptions().has(route);
-  } catch (_) {
-    routeOk = false;
-  }
-  if (!routeOk) return fallback;
-  /* 「能在清单里选」不等于「能用」：上一条会话被固定成官方、而官方压根没填 Key 时，
-     继承它 = 每一条新会话起手就撞 no API key（真机现场：冷启动那一轮中转卡还没落配置，
-     首个会话按官方建起来，之后 ＋ 出来的会话全都继承官方，中转余额明明可用却一条都不走）。
-     relayRoute 有值本身就意味着「官方没 Key + 中转可用」，所以官方路由一律让位给 fallback；
-     别家（mtnode_xxx）有自己的 Key，照旧继承。判据仍只写在 relayDefaultRoute 一处。 */
-  if (relayRoute && route !== relayRoute) {
-    let official = false;
-    try {
-      official = typeof dsRouteIsOfficial === "function" ? dsRouteIsOfficial(route) : false;
-    } catch (_) {
-      official = false;
-    }
-    if (official) return fallback;
-  }
-  let model = hasModel;
-  if (model && typeof dshModelFitsRouteNow === "function") {
-    try {
-      if (!dshModelFitsRouteNow(route, model)) model = "";
-    } catch (_) {}
-  }
-  return { provider: route, model: model };
-}
-/* 「上一条会话」= 用户此刻正在看的那条（会话页选中的；开发页覆盖态取本页那条），
-   取不到才回落到助手栏绑着的那条 —— 都是「刚才在用的那条」，不是全新建的空壳。 */
-function agentSeedBaseSession() {
-  try {
-    const id = agentViewId();
-    const hit = id ? agentSessionById(id) : null;
-    if (hit) return hit;
-  } catch (_) {}
-  try {
-    const as = typeof assistBoundSession === "function" ? assistBoundSession() : null;
-    if (as && as.id) return as;
-  } catch (_) {}
-  try {
-    return agentSessionById(activeAgentId());
-  } catch (_) {
-    return null;
-  }
-}
-function newAgentSession() {
-  /* 老行为保留：没有活动会话时，这里顺手把默认会话补出来（agentSessionState 的副作用） */
-  agentSessionState();
-  const list = agentSessions();
-  /* 模型设置沿用上一条会话（见 agentSeedModelFromSession）；先取基准再建新会话，
-     以免读到刚 unshift 进去的那条自己 */
-  const modelSeed = agentSeedModelFromSession(agentSeedBaseSession());
-  const st = {
-    id: uid("as"),
-    title: I18n.t("新会话"),
-    /* 工作目录 = **当前所选画布的工作目录**（本次修复 · 用户口径）：一律从空目录起算，
-       由下面那句 agentFreezeSessionWorkspace 按这一刻所属画布（canvasWfId = 前台画布）
-       解析并冻结 —— 落点 = 画布项目根 > 画布工作目录 > 应用默认目录，与运行期同一真源。
-       不再沿用上一条会话的生效目录（旧行为：上一条会话手选过别的项目时，点 ＋ 的新会话
-       就落进那个项目里 —— 用户报的 bug）。 */
-    workspace: "",
-    /* 手动「新会话」= 用户此刻正在看的这张图 */
-    canvasWfId: currentVisibleWfId(),
-    /* 预设 / 思考强度 = 「设置 · 默认模型」那几格；提供商 / 模型 = **沿用上一条会话**
-       （用户口径：快捷会话与普通会话都一样 —— 上一条换过模型，新会话不许重置成
-       官方 DeepSeek）；上一条没选过 / 那家已不可用才回落到设置。 */
-    preset: dshDefaultPresetValue() || AGENT_PRESET_DEFAULT,
-    provider: modelSeed.provider,
-    model: modelSeed.model,
-    effort: dshDefaultEffortValue(),
-    /* 纯净模式 = **默认关**（用户口径 · 本轮）：纯净模式现在指的是「真正的无 prompt」，
-       不再当默认档用。默认档 = **非纯净 + 其它模式也不开** = 命中表基线条（只发本轮原话
-       命中的那几节，真源 = renderer/app-prompt-sections.js 的 promptTrimSections，
-       见 agentSessionSend 的三档判定与 app-db.js 的 trim 分支）—— 与旧默认（那时纯净模式
-       就是这条命中表）逐字一致。用户手动点开纯净 = 整段提示词一个字都不发。 */
-    pure: false,
-    /* 新建的会话在「纯净语义迁移」之后：打标，此后 pure 只由用户自己点
-       （否则下一次 agentSessions() 会把它当老存档再按回 false） */
-    pureV2: true,
-    /* 其它模式（「先拷问需求」）同样默认关：基线条要的正是「没开任何模式」。
-       以前它是缺省开，那会让每一轮都回落到全量注入 + 拷问契约，与用户的默认档不符。 */
-    grill: false,
-    /* 手动新建的会话照常读画布：「不读画布」是开发绑定会话专属（createDevSessionForNode 置位） */
-    noCanvasRead: false,
-    /* 「与画布无关」是用户手动声明档：新建会话默认关（照常读画布） */
-    canvasFree: false,
-    /* 「简报模式」播种值（本轮需求 · 粘性默认）：用户上次开过就默认开、关过就默认关
-       （真源 config.dsh.briefOn，缺位 = 关，见 briefDefaultOn）。这条会话此后各记各的。 */
-    brief: briefDefaultOn(),
-    briefTab: "",
-    messages: [],
-    archived: false,
-    updatedAt: Date.now(),
-    /* 新会话的正文就在内存里（没有正文要读回）；直接标脏，让索引立刻带上它 ——
-       否则左栏在合并窗口（AGENT_SAVE_MS）内会少一行（用户点了「新会话」却看不到它）。 */
-    _lcLoaded: true,
-    _lcDirty: true,
-  };
-  /* 本次需求：新建会话就按**当前画布的工作目录**冻结一次（开发项目根 > 画布目录 >
-     应用默认目录），而不是让空 workspace 每轮现算、落到应用默认目录。 */
-  agentFreezeSessionWorkspace(st);
-  list.unshift(st);
-  S.agentActiveId = st.id;
-  agentMarkSessionDirty(st.id);
-  return st;
-}
-/* ── 契约会话通用装配（开发 / 细化 / 问询 / 工具·函数开发 / 长任务引导共用）──
-   「专用会话」= 会话契约 `_devContract` 随每轮系统提示注入（不占用户消息位，见
-   agentSessionSend 的 devContract 注入段），首轮用一条 `_src:"dev-node"` 的关键输入
-   消息起轮（agentSessionSend 的 devContractMsg 分支只读它、不追加第二条用户消息）。
-   过去这段装配散在 app.js / app-tools.js / app-toolbuild.js / app-devnode.js 各自实现，
-   这里收成一个可复用注入点：调用方只给「标题 / 契约正文 / 首轮关键输入 / 归属画布」。
-
-   opts = {
-     title:       会话标题（专用会话的固定口径 → 置 titleLocked，首轮自动命名不再改它）,
-     contract:    契约正文（整份任务书，每轮随系统提示注入；落盘字段 devContract）,
-     kick:        首轮用户关键输入（那条 _src:"dev-node" 消息的正文；可空 = 首轮由调用方自己发）,
-     canvasWfId:  所属画布 id（缺省 = 用户此刻看到的画布）,
-     allowCanvas: 是否允许读画布（缺省 true；false = 置 noCanvasRead 走「不读画布」档）,
-     workspace / provider / model / effort: 可选覆盖（缺省继承新会话默认）。
-   返回新建的会话对象；起轮 / 追问一律走 agentContractRound。 */
-function agentContractSession(opts) {
-  opts = opts || {};
-  const st = newAgentSession();
-  if (String(opts.title || "").trim()) st.title = String(opts.title).trim();
-  /* 标题锁死：契约会话的名字是入口的固定口径，不让首轮自动命名改成正文前 20 字 */
-  st.titleLocked = true;
-  st.titleAuto = false;
-  st.canvasWfId = String(opts.canvasWfId || currentVisibleWfId() || "");
-  /* 「允许读画布」本次会话放开（Gate A 关掉）；「与画布无关」档（Gate B）不适用于契约会话 */
-  st.noCanvasRead = opts.allowCanvas === false;
-  st.canvasFree = false;
-  /* 工作目录冻结：按**这张会话所属的画布**重解析一次（newAgentSession 刚按前台算过，
-     显式传了别的 canvasWfId 时那份不算数）；调用方给了目录就用它的。 */
-  st.workspace = "";
-  if (opts.workspace != null) agentSetSessionWorkspace(st, opts.workspace);
-  else agentFreezeSessionWorkspace(st);
-  if (opts.provider) st.provider = String(opts.provider);
-  if (opts.model != null) st.model = String(opts.model || "");
-  if (opts.effort) st.effort = String(opts.effort);
-  st._devContract = String(opts.contract || "");
-  const kick = String(opts.kick || "").trim();
-  if (kick) st.messages.push({ role: "user", content: kick, _src: "dev-node", at: Date.now() });
-  return st;
-}
-/* 契约会话起一轮（或重新起本轮）：先落盘再发。
-   空文本 + _devContract 标记 = 「按契约跑这条会话里的那条关键输入」，不追加新消息。 */
-async function agentContractRound(st, opts) {
-  opts = opts || {};
-  if (!st || !st.id) return null;
-  await agentTouchSession();
-  return agentSessionSend(
-    "",
-    Object.assign({ _devContract: true, sessionId: st.id }, opts.send || {}),
-  );
-}
-async function archiveAgentSession(id, archived) {
-  const list = agentSessions();
-  const s = list.find((x) => x.id === id);
-  if (!s) return;
-  /* 防误操作:归档前确认(恢复不确认,可随时进行) */
-  if (
-    archived &&
-    !(await confirmDialog(
-      I18n.t("归档会话「") + (s.title || I18n.t("新会话")) + I18n.t("」？\n\n会话将收起到底部「已归档」区，可随时恢复。"),
-      { title: I18n.t("归档会话"), okText: I18n.t("归档") },
-    ))
-  )
-    return;
-  s.archived = archived;
-  /* 归档 = 用户主动改会话本身：盖它的时间戳（不是「当前活动会话」那条 —— 归档完
-     活动会话可能已经换人，别把别人顶到最前）。 */
-  s.updatedAt = Date.now();
-  agentMarkSessionDirty(s.id);
-  /* 归档 = 这条会话不再接活：它那份计划就地作废（弹窗里就是这么承诺的），
-     恢复会话后不会再冒出一份「可以继续跑」的旧清单。 */
-  if (archived && s.plan) {
-    try {
-      if (typeof planDrop === "function") planDrop(s, "archived");
-      else {
-        delete s._planExec;
-        s.plan = null;
-      }
-    } catch (_) {}
-  }
-  if (archived && S.agentActiveId === id) {
-    const next = list.find((x) => !x.archived && x.id !== id);
-    S.agentActiveId = next ? next.id : "";
-    if (!next) {
-      /* 全部归档:自动新建一个活动会话 */
-      newAgentSession();
-    }
-  }
-  await persistAgentSession();
-  renderAgentSessionSidebar();
-  renderAgentSession();
-}
-
-/* ============ 会话删除 ============
-   行内「删除」不再弹确认框：点一下按钮变成高亮的「确认」并开始呼吸，再点一下才真删；
-   鼠标移开按钮即恢复成「删除」（见 renderAgentSessionSidebar 的行按钮）。
-   删除仍是不可撤销的危险动作，两次点击之间必须有一次真实的用户意图 ——
-   比「弹窗 + 点确定」少一步，又比单击即删安全得多。 */
+/* 已拆分至 renderer/assist/session-storage.js */
+/* ============ 会话删除 */
 /* 一个会话算不算「在跑」：与列表行的「运行中」同一口径
    （sessionBusyForUi：自己那一轮 ∪ 名下计划并行组），删除前据此先兜底终止它。 */
 function agentSessionBusy(s) {
@@ -5484,1276 +3445,7 @@ async function deleteAgentSession(id) {
   const stillPending = S._sessionDrop instanceof Set && S._sessionDrop.has(String(id));
   if (!stillPending) toast(I18n.t("会话已删除：") + (s.title || I18n.t("新会话")), "ok");
 }
-/* ===================== dsh web composer（模型 / 命令 / 工作区 下拉） ===================== */
-function closeAgentMenus() {
-  /* 助手栏「模式」菜单（#assistModeMenu · 本次需求）与会话侧同族：互斥收起必须把它
-     也带上，否则两只菜单会同时开着叠在输入区上。 */
-  [
-    "agentModelMenu",
-    "agentCmdMenu",
-    "agentToolsMenu",
-    "agentModeMenu",
-    "assistModeMenu",
-    /* 本次需求新增的助手栏浮层（模型 / 工作区 / 技能 / 工具）与「模式」同族：
-       全栏同时只开一只，互斥收起必须把它们也带上。 */
-    "assistModelMenu",
-    "assistWsMenu",
-    "assistToolsMenu",
-    "assistCmdMenu",
-  ].forEach((id) => {
-    const el = document.getElementById(id);
-    if (el) el.hidden = true;
-  });
-}
-/* 只收会话输入框那一族（模型 / 命令 / 工具 / 模式）：点输入框外面时由 app-boot 那条
-   mousedown 监听调用。助手栏「模式」菜单**不在这里** —— 它是一只常驻的设置浮层
-   （AGENTS.md：带设置的浮层不点外部关闭），只由「再点一次模式」「Esc」「开别的菜单互斥」
-   收起来。 */
-function closeComposerMenus() {
-  ["agentModelMenu", "agentCmdMenu", "agentToolsMenu", "agentModeMenu"].forEach((id) => {
-    const el = document.getElementById(id);
-    if (el) el.hidden = true;
-  });
-}
-function openAgentMenu(id) {
-  closeAgentMenus();
-  const el = document.getElementById(id);
-  if (el) el.hidden = false;
-}
-/* ── 助手栏浮层的通用落点（本次需求：身份菜单 / 模型 / 工作区 / 工具 / 技能 与「模式」同款）──
-   与下面 placeAssistModeMenu 同一套算法，只是把「哪只菜单、按哪颗按钮」变成参数：
-     · 左边缘对齐按钮，宽度 180–320px 且不超出助手栏；
-     · 优先向下展开，以助手栏可视区为基准算可用高度，装不下才向上翻转；
-     · 量不到尺寸（栏没显示）时返回，保留 CSS 缺省，不写死 0px 的坏落点。 */
-function placeAssistMenuById(menuId, triggerId) {
-  const menu = document.getElementById(menuId);
-  const trig = document.getElementById(triggerId);
-  const pane = document.getElementById("assistPane");
-  if (!menu || !trig || !pane || menu.hidden) return;
-  const op = menu.offsetParent;
-  const base = op && op.getBoundingClientRect ? op.getBoundingClientRect() : pane.getBoundingClientRect();
-  const tr = trig.getBoundingClientRect();
-  if (!base.width || !tr.width) return;
-  const GAP = 6;
-  const PAD = 8;
-  /* 宽度：先清掉上一次写死的宽度，量这份菜单**自己的**自然宽（.agent-menu 240 /
-     技能三列 560 / 工具 320 都由 CSS 定），再夹进助手栏可用宽 —— 窄栏里最宽也就是整栏宽，
-     宽栏里技能菜单不必被压成一条。 */
-  menu.style.width = "";
-  const maxW = Math.max(180, Math.round(base.width - PAD * 2));
-  const natural = Math.round(menu.offsetWidth || 0);
-  const width = Math.max(180, Math.min(maxW, natural || 240));
-  const left = Math.max(PAD, Math.min(tr.left - base.left, base.width - PAD - width));
-  menu.style.width = width + "px";
-  menu.style.left = Math.round(left) + "px";
-  const want = Math.min(Math.round(menu.scrollHeight || menu.offsetHeight || 0) || 440, 440);
-  const below = Math.round(base.bottom - tr.bottom - GAP - PAD);
-  const above = Math.round(tr.top - base.top - GAP - PAD);
-  const down = below >= want || below >= above;
-  menu.style.maxHeight = Math.max(120, Math.min(440, down ? below : above)) + "px";
-  if (down) {
-    menu.style.top = Math.round(tr.bottom - base.top + GAP) + "px";
-    menu.style.bottom = "auto";
-  } else {
-    menu.style.top = "auto";
-    menu.style.bottom = Math.round(base.bottom - tr.top + GAP) + "px";
-  }
-}
-/* ── 助手栏「模式」菜单的落点（本次开发需求 · 用户报障「打开后被完全遮挡在上方」）──
-   这只菜单复用了会话侧的 .agent-menu / .agent-tools-menu：那份 CSS 的
-   `bottom: calc(100% - 8px)` 是给输入框底部菜单「向上弹」用的。挂进助手栏后，它的定位
-   基准成了整条 .assist-pane，于是整块被提到栏顶边界之外 —— 用户点「模式」什么也看不见。
-   所以每次打开按「模式」按钮现算一次落点：
-     · 左边缘对齐按钮，宽度 280–320px 且不超出助手栏（窄栏自动收窄，右边界不溢出）；
-     · 优先向下展开，以**助手栏可视区**为基准算可用高度，装不下才向上翻转（翻转也不越出栏顶）；
-     · 可用高度不够时菜单内部滚动（沿用 .agent-menu 的 overflow-y:auto）。 */
-function placeAssistModeMenu() {
-  const menu = document.getElementById("assistModeMenu");
-  const trig = document.getElementById("assistModeTrigger");
-  const pane = document.getElementById("assistPane");
-  if (!menu || !trig || !pane || menu.hidden) return;
-  const op = menu.offsetParent;
-  const base = op && op.getBoundingClientRect ? op.getBoundingClientRect() : pane.getBoundingClientRect();
-  const tr = trig.getBoundingClientRect();
-  /* 栏没显示 / 量不到（display:none 时全是 0）：保持 CSS 缺省，不写死 0px 的坏落点 */
-  if (!base.width || !tr.width) return;
-  const GAP = 6; /* 与按钮的间距 */
-  const PAD = 8; /* 与助手栏左右 / 底边的留白 */
-  const width = Math.max(180, Math.min(320, Math.round(base.width - PAD * 2)));
-  const left = Math.max(PAD, Math.min(tr.left - base.left, base.width - PAD - width));
-  menu.style.width = width + "px";
-  menu.style.left = Math.round(left) + "px";
-  /* 内容真高（scrollHeight 不受 max-height 夹取影响），上限与会话侧一致 */
-  const want = Math.min(Math.round(menu.scrollHeight || menu.offsetHeight || 0) || 440, 440);
-  const below = Math.round(base.bottom - tr.bottom - GAP - PAD);
-  const above = Math.round(tr.top - base.top - GAP - PAD);
-  const down = below >= want || below >= above;
-  menu.style.maxHeight = Math.max(120, Math.min(440, down ? below : above)) + "px";
-  if (down) {
-    menu.style.top = Math.round(tr.bottom - base.top + GAP) + "px";
-    menu.style.bottom = "auto";
-  } else {
-    menu.style.top = "auto";
-    menu.style.bottom = Math.round(base.bottom - tr.top + GAP) + "px";
-  }
-}
-/* Esc 收起 + 助手栏 / 窗口尺寸变化时跟着重算落点（只挂一次；菜单没开就直接返回）。 */
-let _assistModeWatchersOn = false;
-function bindAssistModeMenuWatchers() {
-  if (_assistModeWatchersOn) return;
-  _assistModeWatchersOn = true;
-  document.addEventListener("keydown", (ev) => {
-    if (!ev || (ev.key !== "Escape" && ev.key !== "Esc")) return;
-    const menu = document.getElementById("assistModeMenu");
-    if (menu && !menu.hidden) closeAgentMenus();
-  });
-  window.addEventListener("resize", () => placeAssistModeMenu());
-}
-function openAssistModeMenu() {
-  const el = document.getElementById("assistModeMenu");
-  if (!el) return;
-  buildAgentModeMenu("assistModeMenu", assistModeEntries, paintAssistModeChip);
-  openAgentMenu("assistModeMenu");
-  placeAssistModeMenu();
-  bindAssistModeMenuWatchers();
-}
-
-/* ══════════ 助手栏：会话身份行 / chip 行 / 运行区折叠行（本次需求 · 与原生会话对齐）══════════
-   用户已确认的共识（拷问三轮）：
-   · 单向拉齐：以原生会话为准，只补助手侧缺的部分，原生会话的观感与行为一个像素都不动；
-   · 头部＝会话身份：标题 + ▣所属画布 + 最后对话时间，右侧三颗会话操作平铺
-     （改名 / 清空 / 会话视图；「…」浮层已撤，栏宽够摆下）；
-     第三颗按钮叫「清空」（原名「新建一条」，功能等价）：结束当前这条助手会话、正文立刻
-     回空白态并落盘 assistEnded —— 切画布 / 重启都不会再自动绑回，旧会话只留在左栏会话
-     历史里可回看，下一次输入时新建一条；
-   · chip 行照原生顺序：工作区 → 模型 → 工具 → 模式（「技能」「压缩上下文 / 查看摘要」
-     「浏览器活动」三枚已按需求从界面移除，对应 JS 入口保留）；
-     原来平铺的五格（预设 / 供应商 / 模型 / 思考强度 / 上下文压缩）收进「模型」chip 的菜单，
-     「工作目录」收进「工作区」chip 的菜单 —— 元素与接线原样保留，只是搬了家、点开才出现；
-   · 运行区：计划 / 任务清单 / 发送队列 / 暂停折成一行摘要（「计划 x/y · 待办 n · 排队 n · 已暂停」），
-     点开展开成原生那四块（同一个渲染函数、只换容器）；展开态记在会话自己的 assistRunOpen 位上；
-   · 栏窄时不换行，chip 只留图标 + 悬停提示（用户口径）。
-
-   **数据模型一概不动**：仍每张画布一条助手会话、清空＝换新、工作目录不冻结（跟随所属画布）。 */
-
-/* 本栏自己的浮层清单（互斥收起与 Esc 共用一份） */
-const ASSIST_MENU_ID_LIST = [
-  "assistModelMenu",
-  "assistWsMenu",
-  "assistToolsMenu",
-  "assistCmdMenu",
-  "assistModeMenu",
-];
-
-/* 开 / 合一只浮层：开着就收起，关着就先建再开。builder 可以是 async（技能菜单要读技能表）。
-   不监听外部点击 —— 仓内约定：带输入的浮层一律 persistent，关闭只走按钮 / ✕ / Esc / 再点一次。 */
-async function openAssistChipMenu(menuId, triggerId, builder) {
-  const el = document.getElementById(menuId);
-  if (!el) return;
-  if (!el.hidden) {
-    el.hidden = true;
-    return;
-  }
-  if (typeof builder === "function") {
-    try {
-      await builder();
-    } catch (_) {}
-  }
-  openAgentMenu(menuId);
-  placeAssistMenuById(menuId, triggerId);
-}
-
-function assistRepositionMenus() {
-  placeAssistMenuById("assistModeMenu", "assistModeTrigger");
-  placeAssistMenuById("assistModelMenu", "assistModelChip");
-  placeAssistMenuById("assistWsMenu", "assistWsChip");
-  placeAssistMenuById("assistToolsMenu", "assistToolsChip");
-  placeAssistMenuById("assistCmdMenu", "assistCmdChip");
-}
-
-/* 栏窄档：八枚 chip 的中文标签加起来放不下整栏时只留图标（全名在 title 里）。
-   720px = 八枚的「图标 + 内边距 + 间距」与两条带值的文字（工作目录名 104 / 模型名 132，
-   都带省略上限）都摆得下的宽度；栏宽可拖，拖宽了自动回到带字。**永不换行**（用户口径）。 */
-function syncAssistChipsCompact() {
-  const chips = document.getElementById("assistChips");
-  const pane = document.getElementById("assistPane");
-  if (!chips || !pane) return;
-  const w = pane.clientWidth || 0;
-  chips.classList.toggle("compact", w > 0 && w < 720);
-}
-
-/* 模型 chip 的摘要：只显示模型名（用户口径：不再拼「纯净 / 预设」这类档位字样，
-   档位进菜单看即可） */
-function assistModelChipLabel() {
-  let name = "";
-  try {
-    const sel = document.getElementById("assistModelSel");
-    const opt = sel && sel.selectedOptions && sel.selectedOptions[0];
-    name = opt && opt.textContent ? String(opt.textContent).trim() : "";
-  } catch (_) {}
-  if (!name) name = String(assistOpt("model") || "");
-  return name;
-}
-
-/* chip 行的状态回显（每次面板重绘都刷一遍）：工作区目录名 / 模型摘要 / 压缩态 / 是否压过 /
-   工具限制数（读的都是原生那几份同一真源，改哪边两边一起变）。 */
-function paintAssistChips() {
-  const st = assistBoundSession();
-  const wsChip = document.getElementById("assistWsChip");
-  const wsText = document.getElementById("assistWsChipText");
-  if (wsChip) {
-    const shown = assistDisplayWorkspace();
-    if (wsText) wsText.textContent = shown ? wsGroupOf(shown) : I18n.t("选择工作区");
-    const canvasShown = st ? sessionCanvasName(st) : "";
-    const tip =
-      I18n.t("生效工作目录：") +
-      (shown || I18n.t("（默认）")) +
-      "\n" +
-      workspaceInfoNote(assistWorkspaceInfo(st && st.assist ? st : null)) +
-      (canvasShown ? "\n" + I18n.t("所属画布：") + canvasShown : "") +
-      "\n" +
-      I18n.t("点击可改工作目录（手填优先于画布项目根）");
-    wsChip.title = tip;
-    wsChip.dataset.i18nTitle = tip;
-  }
-  const mChip = document.getElementById("assistModelChip");
-  const mText = document.getElementById("assistModelChipText");
-  if (mChip) {
-    const val = assistModelChipLabel();
-    if (mText) mText.textContent = val;
-    const tip = I18n.t("模型提供商 / 预设 / 模型 / 思考强度 / 上下文压缩 / 简报模型") + "：" + val;
-    mChip.title = tip;
-    mChip.dataset.i18nTitle = tip;
-  }
-  const cChip = document.getElementById("assistCompactChip");
-  if (cChip) {
-    const busy = !!(st && st._compacting);
-    const running = !busy && !!st && sessionIsRunning(st);
-    /* 没有可压缩的内容时同样禁用（本次修复，与输入区那枚同一条判据） */
-    const empty = !busy && !running && !compactHasContent(st);
-    const key = busy ? "压缩中…" : "压缩上下文";
-    const tip = busy
-      ? "正在压缩上文…"
-      : running
-        ? "运行中不可压缩：请等待当前会话结束"
-        : empty
-          ? "没有可压缩的内容：先在这个会话里聊几句"
-          : "压缩上下文：把较早的对话收成一段摘要（会话保留，原文折起来仍可回看）";
-    const span = cChip.querySelector(".ach-text");
-    if (span) {
-      if (span.dataset.i18n !== key) span.dataset.i18n = key;
-      span.textContent = I18n.t(key);
-    }
-    cChip.dataset.i18nTitle = tip;
-    cChip.title = I18n.t(tip);
-    cChip.disabled = busy || running || empty;
-    cChip.classList.toggle("on", busy);
-  }
-  const vChip = document.getElementById("assistCompactViewChip");
-  if (vChip) vChip.hidden = !(st && compactLatestOf(st));
-  /* 工具 chip：与原生那枚读同一份逐工具许可（同一套 allow / ask / deny），数量口径一致。
-     这里自己算一遍而不是只等 paintAgentToolsChip() —— 那条路在会话视图还没渲染时没有宿主
-     元素就提前返回了，助手栏不能因此漏掉回显。 */
-  const tChip = document.getElementById("assistToolsChip");
-  if (tChip) {
-    let n = 0;
-    try {
-      for (const cat of agentToolCatalog())
-        for (const it of cat.items) if (agentToolMode(it.key) !== "allow") n++;
-    } catch (_) {}
-    tChip.classList.toggle("on", n > 0);
-    tChip.title = agentToolPresetStatusText();
-    tChip.dataset.i18nTitle = tChip.title;
-  }
-}
-
-/* ── 头部：会话身份行 ── */
-function assistPaintHeader(st) {
-  const tEl = document.getElementById("assistTitle");
-  const wfEl = document.getElementById("assistWf");
-  const whenEl = document.getElementById("assistWhen");
-  paintAssistSessionActions(st);
-  const title = st ? String(st.title || "").trim() : "";
-  if (tEl) tEl.textContent = title || I18n.t("画布助手");
-  const canvasShown = st ? sessionCanvasName(st) : "";
-  if (wfEl) {
-    wfEl.hidden = !canvasShown;
-    wfEl.textContent = canvasShown ? "▣ " + canvasShown : "";
-    wfEl.title = canvasShown ? I18n.t("所属画布：") + canvasShown : "";
-  }
-  if (whenEl) {
-    const lastAt = st ? sessionLastAt(st) : 0;
-    whenEl.hidden = !lastAt;
-    whenEl.textContent = lastAt ? I18n.t("最后对话：") + formatRelTime(lastAt) : "";
-    whenEl.title = lastAt ? I18n.t("最后对话：") + formatMsgStamp(lastAt) : "";
-  }
-  /* 切会话 / 重绘头部时同步这条会话的子代理状态条（在跑就出现，没有就收掉） */
-  try {
-    if (typeof paintAssistSubagentStrip === "function") paintAssistSubagentStrip();
-  } catch (_) {}
-}
-
-/* ── 输入框上方的子代理状态条（本次需求 · 共识 q4）────────────────────────────
- * 「父那一轮说我会等它回报、界面却什么都没在动」正是本 bug 的现场。状态条只说这一条
- * **当前显示**的助手会话名下还有哪几只子代理在后台跑、各跑了多久（走秒由
- * renderer/app-subagent.js 每秒就地改 [data-sub-state]）。没有在跑的子代理时整块 hidden，
- * 不占位、也不留一个空壳在那里晃。 */
-function paintAssistSubagentStrip() {
-  const box = document.getElementById("assistSubs");
-  if (!box) return;
-  const api = window.MTNodeSubagent;
-  if (!api) {
-    box.hidden = true;
-    box.textContent = "";
-    return;
-  }
-  const st = typeof assistBoundSession === "function" ? assistBoundSession() : null;
-  /* 只反映当前显示的这条会话（切走就不再显示它的子代理） */
-  const rows = st ? api.runningRowsOfSession(st.id) : [];
-  if (!rows.length) {
-    if (!box.hidden) {
-      box.hidden = true;
-      box.textContent = "";
-    }
-    return;
-  }
-  box.hidden = false;
-  box.textContent = "";
-  for (const row of rows) {
-    const line = document.createElement("div");
-    line.className = "assist-sub-line";
-    const dot = document.createElement("i");
-    dot.className = "assist-sub-dot";
-    line.appendChild(dot);
-    const txt = document.createElement("span");
-    txt.className = "dsh-sub-state st-running";
-    txt.dataset.subState = String(row.childSessionId || "");
-    txt.textContent = api.labelOf(row);
-    txt.title = api.titleOf(row);
-    line.appendChild(txt);
-    const stop = document.createElement("button");
-    stop.type = "button";
-    stop.className = "assist-sub-stop";
-    stop.textContent = "■";
-    stop.title = I18n.t("中断这只子代理（父会话那一轮已经收尾，停的只是后台子任务）");
-    stop.onclick = (ev) => {
-      ev.stopPropagation();
-      Promise.resolve(api.interrupt(row.childSessionId)).then((r) => {
-        if (r && r.ok === false)
-          toast(
-            I18n.t("中断失败") + (r.error ? "：" + r.error : ""),
-            "warn",
-          );
-        paintAssistSubagentStrip();
-      });
-    };
-    line.appendChild(stop);
-    box.appendChild(line);
-  }
-}
-
-/* ── 运行区：一行摘要 + 展开成原生那四块 ── */
-function assistRunSummary(st) {
-  if (!st) return "";
-  const bits = [];
-  try {
-    const steps = typeof planSteps === "function" ? planSteps(st).filter((s) => s && String(s.title || "").trim()) : [];
-    if (steps.length) {
-      const done = steps.filter((s) => (typeof planStepStatus === "function" ? planStepStatus(s.status) : s.status) === "done").length;
-      bits.push(I18n.t("计划") + " " + done + "/" + steps.length);
-    }
-  } catch (_) {}
-  try {
-    const list = Array.isArray(st.todos) ? st.todos : [];
-    if (list.length) {
-      const done = list.filter((t) => t.status === "done").length;
-      bits.push(I18n.t("待办") + " " + done + "/" + list.length);
-    }
-  } catch (_) {}
-  try {
-    const n = Array.isArray(st.outbox) ? st.outbox.filter(Boolean).length : 0;
-    const steers = typeof agentPendingSteers === "function" ? agentPendingSteers(st).length : 0;
-    if (n + steers) bits.push(I18n.t("排队") + " " + (n + steers));
-  } catch (_) {}
-  /* 「已暂停」放最后：它是状态收尾，不是又一件待办（与原生暂停条排在队列之上同一个意思） */
-  if (st.paused) bits.push(I18n.t("已暂停"));
-  return bits.join(" · ");
-}
-
-/* 展开态是**会话字段**（st.assistRunOpen），不是全局偏好：每条会话各自记住，重启后照旧 */
-function assistRunOpenOf(st) {
-  return !!(st && st.assistRunOpen);
-}
-
-function toggleAssistRunFold() {
-  const st = assistBoundSession();
-  if (!st) return;
-  st.assistRunOpen = !assistRunOpenOf(st);
-  try {
-    agentMarkSessionDirty(st.id);
-    persistAgentSession().catch(() => {});
-  } catch (_) {}
-  assistPaintRunFold(st, true);
-}
-
-/* 把计划 / 清单 / 队列 / 暂停画进助手栏那四块（容器换 id，渲染函数与交互与原生完全同一份） */
-function assistRenderRunAreas(st) {
-  const paused = document.getElementById("assistPaused");
-  const queue = document.getElementById("assistQueue");
-  const plan = document.getElementById("assistPlan");
-  const todo = document.getElementById("assistTodo");
-  if (!paused || !queue || !plan || !todo) return;
-  /* 防递归：这四只渲染函数各自会在开头回叫 assistAfterSessionRender，
-     而这里正是从那条链上下来的 —— 用一枚旗标短路，避免自激。 */
-  S._assistRunPainting = true;
-  try {
-    if (typeof renderAgentPlanPanel === "function") renderAgentPlanPanel(st, plan);
-    if (typeof renderAgentTodoPanel === "function") renderAgentTodoPanel(st, todo);
-    if (typeof renderAgentQueueBar === "function") renderAgentQueueBar(st, queue, paused);
-    if (typeof renderAgentPausedBar === "function") renderAgentPausedBar(st, paused);
-  } finally {
-    S._assistRunPainting = false;
-  }
-}
-
-function assistPaintRunFold(st, forceBody) {
-  const fold = document.getElementById("assistRunFold");
-  if (!fold) return;
-  const sum = assistRunSummary(st);
-  fold.hidden = !sum;
-  if (!sum) return;
-  const text = document.getElementById("assistRunFoldText");
-  if (text) text.textContent = sum;
-  const open = assistRunOpenOf(st);
-  fold.classList.toggle("open", open);
-  const body = document.getElementById("assistRunBody");
-  if (body) body.hidden = !open;
-  if (open || forceBody) assistRenderRunAreas(st);
-}
-
-/* 原生那四块被重绘时顺手把助手栏这一份也刷掉：同一份数据，两边看到的永远是同一刻。
-   只在这条会话**正是**助手栏绑定的那条时动手，其它会话的重绘与我无关。 */
-function assistAfterSessionRender(st) {
-  try {
-    if (!st || S._assistRunPainting || !S.assistOpen) return;
-    const bst = typeof assistBoundSession === "function" ? assistBoundSession() : null;
-    if (!bst || String(bst.id) !== String(st.id)) return;
-    assistPaintRunFold(st);
-    assistPaintHeader(st);
-  } catch (_) {}
-}
-
-/* ── 头部三颗会话操作：改名 / 清空 / 会话视图（用户口径：不加归档、删除、分支）──
-   它们平铺在头部（原来的「…」浮层已撤）：栏宽足够，多一次点击没必要。
-   「清空」不依赖已有会话（空白态也能点，等于重置成空白）；另两颗要有会话才有意义。 */
-function paintAssistSessionActions(st) {
-  const has = !!st;
-  ["btnAssistRename", "btnAssistOpenView"].forEach((id) => {
-    const b = document.getElementById(id);
-    if (b) b.disabled = !has;
-  });
-}
-
-/* 就地改名：头部标题换成输入框，回车确认 / Esc 取消 / 失焦确认。
-   真源与左栏那一套完全一致：用户亲口改的名 = 标题真源（titleLocked），自动命名永久让位。 */
-function startAssistTitleEdit() {
-  const st = assistBoundSession();
-  const el = document.getElementById("assistTitle");
-  if (!st || !el || document.getElementById("assistTitleInput")) return;
-  const input = document.createElement("input");
-  input.type = "text";
-  input.id = "assistTitleInput";
-  input.className = "n-title-input assist-id-input";
-  input.value = st.title || "";
-  input.spellcheck = false;
-  input.title = I18n.t("回车确认 · Esc 取消");
-  el.hidden = true;
-  el.parentElement.insertBefore(input, el.nextSibling);
-  input.focus();
-  input.select();
-  let done = false;
-  const finish = (save) => {
-    if (done) return;
-    done = true;
-    const v = input.value.trim();
-    if (save && v && v !== st.title) {
-      st.title = v;
-      st.titleLocked = true;
-      st.titleAuto = false;
-      st.updatedAt = Date.now();
-      try {
-        agentMarkSessionDirty(st.id);
-        /* 同左栏改名：标题必须写进会话文件本体，否则重启补读正文时会被盘上旧标题盖回 */
-        Promise.resolve(agentPersistSessionTitle(st)).catch(() => {});
-        persistAgentSession().catch(() => {});
-      } catch (_) {}
-    }
-    input.remove();
-    el.hidden = false;
-    try {
-      renderAssistPanel();
-      renderAgentSessionSidebar();
-    } catch (_) {}
-  };
-  input.addEventListener("keydown", (ev) => {
-    ev.stopPropagation();
-    if (ev.key === "Enter") {
-      ev.preventDefault();
-      finish(true);
-    } else if (ev.key === "Escape") {
-      ev.preventDefault();
-      finish(false);
-    }
-  });
-  input.addEventListener("blur", () => finish(true));
-  input.addEventListener("mousedown", (ev) => ev.stopPropagation());
-}
-
-/* 切到会话视图看这条助手会话：先选中它，再切视图（setView("agent") 按既有口径收起助手栏） */
-function assistOpenInSessionView() {
-  const st = assistBoundSession();
-  if (!st) return;
-  try {
-    if (typeof agentSelectSession === "function") agentSelectSession(st.id);
-  } catch (_) {}
-  try {
-    if (typeof setView === "function") setView("agent");
-  } catch (_) {}
-}
-
-/* 「浏览器活动」chip：助手栏是窄栏，不在里面再嵌一块面板 —— 切到会话视图看它的活动
-   （那里本来就有完整的浏览器活动栏），顺手把面板打开。 */
-function openAssistBrowserActivity() {
-  const st = assistBoundSession();
-  if (!st) return;
-  assistOpenInSessionView();
-  try {
-    const ba = window.BrowserAct;
-    if (ba && typeof ba.setSession === "function") ba.setSession(st.id);
-    if (ba && typeof ba.setOpen === "function") ba.setOpen(true);
-  } catch (_) {}
-}
-
-/* 助手栏 chrome 的总刷新入口：renderAssistPanel 每帧调一次（幂等、不用 ResizeObserver） */
-function assistPaintSessionChrome(st) {
-  try {
-    bindAssistChrome();
-  } catch (_) {}
-  try {
-    assistPaintHeader(st);
-  } catch (_) {}
-  try {
-    paintAssistChips();
-  } catch (_) {}
-  try {
-    assistPaintRunFold(st);
-  } catch (_) {}
-  try {
-    agentRoundLabelApply(st, document.getElementById("assistRound"));
-  } catch (_) {}
-  try {
-    syncAssistChipsCompact();
-  } catch (_) {}
-}
-
-let _assistChromeBound = false;
-function bindAssistChrome() {
-  if (_assistChromeBound) return;
-  _assistChromeBound = true;
-  const on = (id, fn) => {
-    const el = document.getElementById(id);
-    if (el) el.onclick = fn;
-  };
-  on("assistWsChip", () => void openAssistChipMenu("assistWsMenu", "assistWsChip"));
-  on("assistModelChip", () => void openAssistChipMenu("assistModelMenu", "assistModelChip"));
-  on("assistCmdChip", () =>
-    void openAssistChipMenu("assistCmdMenu", "assistCmdChip", () =>
-      buildAgentCmdMenu("assistCmdMenu", "assistInput"),
-    ),
-  );
-  on("assistCompactChip", () => void agentCompact(assistBoundSession() || undefined));
-  on("assistCompactViewChip", () => openCompactSummaryPop(assistBoundSession() || undefined));
-  on("assistToolsChip", () =>
-    void openAssistChipMenu("assistToolsMenu", "assistToolsChip", () =>
-      buildAgentToolsMenu("assistToolsMenu"),
-    ),
-  );
-  on("assistBrowserChip", () => openAssistBrowserActivity());
-  /* 会话操作三颗：平铺在头部（本轮需求：撤掉「…」浮层，按钮直接展开） */
-  on("btnAssistRename", () => startAssistTitleEdit());
-  on("btnAssistNew", () => clearAssistChat());
-  on("btnAssistOpenView", () => assistOpenInSessionView());
-  on("assistRunFoldBtn", () => toggleAssistRunFold());
-  /* Esc 收起本栏全部浮层（persistent 浮层的关法之一）；尺寸变化时重算落点 + 重判窄栏档 */
-  document.addEventListener("keydown", (ev) => {
-    if (!ev || (ev.key !== "Escape" && ev.key !== "Esc")) return;
-    for (const id of ASSIST_MENU_ID_LIST) {
-      const el = document.getElementById(id);
-      if (el && !el.hidden) el.hidden = true;
-    }
-  });
-  window.addEventListener("resize", () => {
-    assistRepositionMenus();
-    syncAssistChipsCompact();
-  });
-}
-function agentModelName(st) {
-  const dp = dshProvider();
-  const models = dp && dp.models ? dp.models : [];
-  const prov = st.provider || "deepseek-official";
-  if (prov === "deepseek-official") {
-    return st.model || (models[0] ? models[0] : "deepseek-flash");
-  }
-  const mp = mtnodePiProviders().find((x) => "mtnode_" + x.route === prov);
-  const ms = (mp && mp.models) || [];
-  return st.model || (ms[0] || "…");
-}
-function agentPresetLabel(id) {
-  /* 档位真源是 app.js 的 AGENT_PRESETS，这里只负责取显示名 */
-  return I18n.t(agentPresetById(id).labelKey);
-}
-/* 会话菜单「上下文压缩」一格的回显值（本轮需求）：与助手栏那一格同一份真源
-   （compactPolicyOf 读 config.dsh.compact）——「关闭」显示关闭，否则显示相应的那一档；
-   档名自带上下文阈值（固定档写死在词条里），自定义档的阈值是活的，另拼 compactCustomSuffix。 */
-function agentCompactMenuValue() {
-  const cp = compactPolicyOf(S.config);
-  if (cp.enabled === false) return I18n.t("关闭");
-  const base = I18n.t(assistCompactOptionLabel(cp.tier));
-  if (cp.tier === "custom") return base + compactCustomSuffix(cp.customTriggerTokens);
-  return base;
-}
-function renderAgentComposer() {
-  const st = agentSessionState();
-  const mv = document.getElementById("agentModelTriggerVal");
-  /* chip 只显示模型名（用户口径：纯净 / 预设这些字样不再上 chip）；
-     预设是什么档、思考是什么档，进菜单看即可 */
-  if (mv) mv.textContent = agentModelName(st);
-  const mt = document.getElementById("agentModelTrigger");
-  if (mt) {
-    mt.dataset.i18nTitle = "模型提供商 / 预设 / 模型 / 思考强度 / 上下文压缩 / 简报模型";
-    mt.title = I18n.t(mt.dataset.i18nTitle);
-  }
-  const wv = document.getElementById("agentWsTriggerVal");
-  if (wv) {
-    /* 芯片显示的是「生效工作区」（手填 > 画布项目根 > 默认）：运行就按它落盘，
-       不能只回显 st.workspace，否则用户会以为还在默认目录里写文件 */
-    const shownWs = sessionWorkspaceShown(st);
-    wv.textContent = shownWs ? wsGroupOf(shownWs) : I18n.t("选择工作区");
-    /* 工作目录是「按所属画布的项目根」解析出来的，所以同一颗芯片必须同时说清
-       归属是哪张图：否则用户切走画布后会看到目录没变、却不知道它跟着谁（以为串图）。 */
-    const canvasShown = sessionCanvasName(st);
-    const tip =
-      I18n.t("生效工作目录：") +
-      (shownWs || I18n.t("（默认）")) +
-      "\n" +
-      workspaceInfoNote(agentWorkspaceInfo(st)) +
-      (canvasShown
-        ? "\n" + I18n.t("所属画布：") + canvasShown
-        : "") +
-      "\n" +
-      I18n.t("点击可改选其它目录（手填优先于画布项目根）");
-    wv.title = tip;
-    const wt = document.getElementById("agentWsTrigger");
-    if (wt) {
-      /* 同步 dataset.i18nTitle：切换语言时 I18n.apply 会重刷 title，不会退回旧文案 */
-      wt.dataset.i18nTitle = tip;
-      wt.title = tip;
-    }
-  }
-  /* 会话级开关（先拷问需求 / 纯净模式 / 自动续跑）已收进「模式」菜单：chip 只留入口 +
-     摘要，逐项开关态由 paintAgentModeChip 统一回显（见下方 buildAgentModeMenu）。*/
-  /* 助手会话的范围回显（本轮需求 · 会话为主体）：只在助手会话上出现，纯只读。 */
-  try {
-    renderAgentScopeChip(st);
-  } catch (_) {}
-  paintCompactChips();
-  /* 「与画布无关」chip 已随本次需求移除（改为按消息自动判定）：这里不再回显它。
-     判据真源 = agentCanvasTurnRelated，下发点见 agentSessionSend 的 turnCanvasFree。 */
-  /* 计划已产出且未在运行 → 浮现「▶ 执行计划」 */
-  const rp = document.getElementById("agentRunPlanBtn");
-  if (rp) rp.hidden = !(st._planDelivered && !st.running);
-  paintAgentToolsChip();
-  paintAgentModeChip();
-}
-/* ── 会话视图头部的只读「范围」chip（本轮需求 · 会话为主体）─────────────────────
-   范围（仅当前画布 / 全局）仍是**全局偏好**：真源 = S.assistScope，唯一的修改入口是
-   右侧助手栏那颗「范围」下拉（助手没有节点，这一档只决定助手能看到几张画布）。
-   可是它原来在会话视图里完全看不见 —— 用户会以为这一轮的范围跟着会话走。所以这里给
-   一枚**只读**回显：只说这一轮按哪一档跑，不给改（绝不造第二个写入点）。
-   只对助手会话出现：普通会话的「范围」是由它自己的 canvasWfId 决定的，无需再标。 */
-function renderAgentScopeChip(st) {
-  const host =
-    document.querySelector("#agentPane .agent-composer-chips") ||
-    document.querySelector(".agent-composer-chips");
-  if (!host) return;
-  let el = document.getElementById("agentScopeChip");
-  if (!(st && st.assist)) {
-    if (el) el.remove();
-    return;
-  }
-  if (!el) {
-    el = document.createElement("span");
-    el.id = "agentScopeChip";
-    el.className = "agent-chip agent-chip-scope";
-    const anchor =
-      document.getElementById("agentWsTrigger") ||
-      document.getElementById("agentModelTrigger");
-    if (anchor && anchor.parentElement === host) host.insertBefore(el, anchor);
-    else host.insertBefore(el, host.firstChild);
-  }
-  const current =
-    typeof assistScopeIsCurrent === "function" ? assistScopeIsCurrent() : true;
-  const text = current ? I18n.t("范围：仅当前画布") : I18n.t("范围：全局");
-  if (el.textContent !== text) el.textContent = text;
-  const tip = I18n.t("只读回显：范围是全局偏好，在右侧助手栏的「范围」下拉里改");
-  if (el.title !== tip) el.title = tip;
-}
-
-/* 会话侧「模型提供商」那一格 / 那一页的唯一真源。
-   清单 = app-agent.js 的 agentRouteGroupsNow()（DeepSeek 官方 + 已配置的其它文本服务商），
-   与开发节点 · AI 调用弹层 · 助手栏「供应商」下拉同一批服务商，不另拼一份名单。 */
-function agentProviderGroupsNow() {
-  try {
-    if (typeof agentRouteGroupsNow === "function") return agentRouteGroupsNow() || [];
-  } catch (_) {}
-  return [];
-}
-/* 当前会话的供应商：st.provider 常驻有值，空 = DeepSeek 官方路由（老会话口径） */
-function agentSessionProviderRoute(st) {
-  const r = String((st && st.provider) || "").trim();
-  if (r) return r;
-  try {
-    return String(preferredAgentProviderRoute() || "").trim() || "deepseek-official";
-  } catch (_) {
-    return "deepseek-official";
-  }
-}
-/* 会话侧「供应商」格的回显名（id → 服务商名；id 已不在配置里就照实显示 id） */
-function agentProviderNameNow(route) {
-  const r = String(route || "").trim() || "deepseek-official";
-  const hit = agentProviderGroupsNow().filter((g) => g.id === r)[0];
-  if (hit && hit.name) return hit.name;
-  return r;
-}
-/* 会话菜单的格子：标签 + 当前值 + ›（根页的每一行都是它） */
-function agentMenuItemCell(menu, label, value, pane) {
-  const c = document.createElement("button");
-  c.className = "agent-menu-cell";
-  c.innerHTML =
-    '<span class="agent-menu-cell-label"></span>' +
-    '<span class="agent-menu-cell-value"></span><span class="agent-menu-cell-chevron">›</span>';
-  c.querySelector(".agent-menu-cell-label").textContent = I18n.t(label);
-  c.querySelector(".agent-menu-cell-value").textContent = value;
-  c.onclick = () => { menu.dataset.pane = pane; buildAgentModelMenu(); };
-  menu.appendChild(c);
-  return c;
-}
-function buildAgentModelMenu() {
-  const menu = document.getElementById("agentModelMenu");
-  if (!menu) return;
-  const st = agentSessionState();
-  const pane = menu.dataset.pane || "root";
-  menu.innerHTML = "";
-  const back = () => {
-    menu.dataset.pane = "root";
-    buildAgentModelMenu();
-  };
-  if (pane === "root") {
-    /* 第一格 = 模型提供商（本次需求）：所有模型选择都要有提供商选项，会话这一处
-       此前只能看当前供应商、换不了（st.provider 只在没值时兜底默认路由）。
-       选完提供商，第二格「模型」只列这一家的模型。 */
-    agentMenuItemCell(menu, "模型提供商", agentProviderNameNow(agentSessionProviderRoute(st)), "provider");
-    agentMenuItemCell(menu, "预设", agentPresetLabel(st.preset), "preset");
-    agentMenuItemCell(menu, "模型", agentModelName(st), "model");
-    agentMenuItemCell(menu, "思考强度", agentEffortDisplayLabel(st), "effort");
-    /* 「上下文压缩」一格（本轮需求）：右侧助手栏那一格（#assistCompactSel）的**第二个入口**，
-       会话侧此前没有 —— 用户打开的是会话，压缩档得在这里也够得着。
-       与助手栏 / 设置面板**同一份值**：档位清单 = ASSIST_COMPACT_OPTIONS（真源一处），
-       读 = compactPolicyOf(S.config)（= config.dsh.compact），写 = applyAssistCompactChoice
-       —— 所以这里只多一格入口，不另立真源、不另存一份。
-       值本身是**全局**的（main.js 的 syncCompactPolicy 把它写进 dsh 组合的 compaction-basic
-       行），生效时机 = 下一个新会话：正在跑的会话沿用原值，与助手栏的口径一字一致。 */
-    agentMenuItemCell(menu, "上下文压缩", agentCompactMenuValue(), "compact");
-    /* 「简报模型」一格（本轮需求）：紧挨「上下文压缩」—— 两者都是「智能能力」里的一次性 /
-       后台模型用途。真源 = S.config.dsh.brief（{ provider, model }），由 main.js 的
-       syncBriefModel 同步一份到主进程（手选那一档由主进程按快照补服务商与模型，
-       见 renderer/app-brief-model.js 的 briefModelOnce）。
-       **缺省不置灰**：provider 留空 = 跟随该会话当前 provider / model，本身就是可用档。
-       **只在简报模式开着时列出**（用户口径）：这一格管的是「简报那次一次性调用用哪只
-       模型」，模式没开就没有那次调用 —— 关着时这一格整行不出现。 */
-    if (st && st.brief === true)
-      agentMenuItemCell(menu, "简报模型", briefModelMenuValue(), "brief");
-    return;
-  }
-  const bk = document.createElement("button");
-  bk.className = "agent-menu-back";
-  const backLabel =
-    pane === "model"
-      ? I18n.t("模型")
-      : pane === "preset"
-        ? I18n.t("预设")
-        : pane === "provider"
-          ? I18n.t("模型提供商")
-          : pane === "compact"
-            ? I18n.t("上下文压缩")
-            : pane === "brief"
-              ? I18n.t("简报模型")
-              : I18n.t("思考强度");
-  bk.textContent = "← " + backLabel;
-  bk.onclick = back;
-  menu.appendChild(bk);
-  if (pane === "provider") {
-    /* 供应商清单：当前这一家打 ✓。选一家 = 连模型一起拨过去（模型跟着服务商走），
-       该家第一只模型成为新选择 —— 否则会留下「A 家的模型配 B 家路由」这种只到
-       运行时才炸的组合。选完自动进「模型」格，接着挑具体模型。 */
-    const cur = agentSessionProviderRoute(st);
-    const groups = agentProviderGroupsNow();
-    if (!groups.length) {
-      const e = document.createElement("div");
-      e.className = "agent-menu-empty";
-      e.textContent = I18n.t("没有可用的模型");
-      menu.appendChild(e);
-      return;
-    }
-    for (const g of groups) {
-      const on = g.id === cur;
-      const opt = document.createElement("button");
-      opt.className = "agent-menu-option" + (on ? " selected" : "");
-      opt.innerHTML =
-        '<span class="agent-menu-option-copy"><span class="agent-menu-option-name"></span></span>' +
-        '<span class="agent-menu-check">' + (on ? "✓" : "") + "</span>";
-      opt.querySelector(".agent-menu-option-name").textContent = g.name || g.id;
-      opt.title = g.id;
-      opt.onclick = () => {
-        if (g.id !== cur) {
-          st.provider = g.id;
-          st.model = (g.models && g.models[0]) || "";
-  agentTouchSession();
-          renderAgentSession();
-          renderAgentSessionSidebar();
-        }
-        menu.dataset.pane = "model";
-        buildAgentModelMenu();
-      };
-      menu.appendChild(opt);
-    }
-    return;
-  }
-  if (pane === "preset") {
-    /* 用归一后的档位 id 比较：历史会话存的旧 id（sketch）也要能正确打上 ✓ */
-    const curPreset = agentPresetById(st.preset).id;
-    for (const p of AGENT_PRESETS) {
-      const opt = document.createElement("button");
-      opt.className = "agent-menu-option" + (curPreset === p.id ? " selected" : "");
-      opt.innerHTML =
-        '<span class="agent-menu-option-copy"><span class="agent-menu-option-name"></span></span>' +
-        '<span class="agent-menu-check">' + (curPreset === p.id ? "✓" : "") + "</span>";
-      opt.querySelector(".agent-menu-option-name").textContent = I18n.t(p.labelKey);
-      if (p.hint) opt.title = I18n.t(p.hint);
-      opt.onclick = () => { st.preset = p.id; agentFlushSessionSaveQuiet(); closeAgentMenus(); renderAgentSession(); renderAgentSessionSidebar(); };
-      menu.appendChild(opt);
-    }
-    return;
-  }
-  if (pane === "model") {
-    /* 模型清单只列**当前供应商**的模型（本次需求）：供应商在上一格「模型提供商」已经定了
-       （会话 st.provider 常驻有值），模型这一格再摊出别家的模型，点一下就会把供应商
-       悄悄改掉 —— 用户看到的「选模型」实际是「连供应商一起换」，正是这次要修的误选。
-       换供应商请走「模型提供商」那一格（它换完会把模型重置为该家第一只）。 */
-    const cur = agentProviderGroupsNow().filter((g) => g.id === agentSessionProviderRoute(st))[0] || null;
-    /* 会话存的供应商已不在配置里（服务商被删 / 旧会话）：不静默切到别家，
-       照实说明并指向「模型提供商」那一格，让用户自己选一个存在的供应商。 */
-    if (!cur) {
-      const e = document.createElement("div");
-      e.className = "agent-menu-empty";
-      e.textContent = I18n.t("没有可用的模型");
-      menu.appendChild(e);
-      return;
-    }
-    const gh = document.createElement("div");
-    gh.className = "agent-menu-group-title";
-    gh.textContent = cur.name;
-    menu.appendChild(gh);
-    let any = 0;
-    for (const m of cur.models) {
-      any++;
-      const opt = document.createElement("button");
-      opt.className = "agent-menu-option" + (st.model === m ? " selected" : "");
-      opt.innerHTML =
-        '<span class="agent-menu-option-copy"><span class="agent-menu-option-name"></span></span>' +
-        '<span class="agent-menu-check">' + (st.model === m ? "✓" : "") + "</span>";
-      opt.querySelector(".agent-menu-option-name").textContent = m;
-      opt.onclick = () => {
-        st.model = m;
-  agentTouchSession();
-        closeAgentMenus();
-        renderAgentSession();
-        renderAgentSessionSidebar();
-      };
-      menu.appendChild(opt);
-    }
-    if (!any) {
-      const e = document.createElement("div");
-      e.className = "agent-menu-empty";
-      e.textContent = I18n.t("没有可用的模型");
-      menu.appendChild(e);
-    }
-  } else if (pane === "brief") {
-    /* 简报模型（本轮需求）：会话简报那次一次性调用用哪只模型 —— 口径与调用通道都在
-       renderer/app-brief-model.js（briefModelOf / briefModelOnce / setBriefModel）。
-       第一项 = 缺省档「跟随会话模型」（provider 留空，跑的时候用该会话当前那只），
-       其后按服务商分组列出本机可选的模型（清单与「模型提供商 / 模型」两格同一个
-       agentProviderGroupsNow，不另拼一份名单）。
-       写回只走 setBriefModel（S.config.dsh.brief → persistAssistUi 落盘 →
-       main.js 的 syncBriefModel 同步一份到主进程），这里不自己碰 config。
-       **这一页不置灰**：跟随会话模型本身就是可用档，只是会与主会话争并发、成本更高。 */
-    const cur = briefModelOf(S.config);
-    const follow = document.createElement("button");
-    follow.className = "agent-menu-option" + (cur.provider ? "" : " selected");
-    follow.innerHTML =
-      '<span class="agent-menu-option-copy"><span class="agent-menu-option-name"></span></span>' +
-      '<span class="agent-menu-check">' + (cur.provider ? "" : "✓") + "</span>";
-    follow.querySelector(".agent-menu-option-name").textContent = I18n.t("跟随会话模型");
-    follow.onclick = () => {
-      setBriefModel("", "");
-      closeAgentMenus();
-      renderAgentSession();
-    };
-    menu.appendChild(follow);
-    /* 缺省档的代价写在格的下面（用户看得见才叫「写明」）：与主会话共用同一只模型 →
-       并发争用、单价也就是主会话那只的单价。补一句「不带会话上下文」免得误会成摘要。 */
-    const note = document.createElement("div");
-    note.className = "agent-menu-empty";
-    note.textContent = I18n.t(
-      "跟随会话模型会与主会话争并发、成本更高（简报调用不带会话上下文，不影响会话历史）",
-    );
-    menu.appendChild(note);
-    const groups = agentProviderGroupsNow();
-    for (const g of groups) {
-      const gh = document.createElement("div");
-      gh.className = "agent-menu-group-title";
-      gh.textContent = g.name || g.id;
-      menu.appendChild(gh);
-      for (const m of g.models || []) {
-        const on = cur.provider === g.id && cur.model === m;
-        const opt = document.createElement("button");
-        opt.className = "agent-menu-option" + (on ? " selected" : "");
-        opt.innerHTML =
-          '<span class="agent-menu-option-copy"><span class="agent-menu-option-name"></span></span>' +
-          '<span class="agent-menu-check">' + (on ? "✓" : "") + "</span>";
-        opt.querySelector(".agent-menu-option-name").textContent = m;
-        opt.title = g.id;
-        opt.onclick = () => {
-          setBriefModel(g.id, m);
-          closeAgentMenus();
-          renderAgentSession();
-        };
-        menu.appendChild(opt);
-      }
-    }
-    if (!groups.length) {
-      const e = document.createElement("div");
-      e.className = "agent-menu-empty";
-      e.textContent = I18n.t("没有可用的模型");
-      menu.appendChild(e);
-    }
-  } else if (pane === "compact") {
-    /* 上下文压缩五档（关闭 / 低 / 中 / 晚 / 自定义）：清单与助手栏那一格共用
-       ASSIST_COMPACT_OPTIONS（同一个真源，改一处两边一起变），当前档打 ✓，选完走
-       applyAssistCompactChoice —— 与助手栏下拉、设置面板走**同一条写回链**
-       （S.config.dsh.compact → 落盘 → main.js 的 syncCompactPolicy 改写组合行），
-       所以这里不自己碰 config。
-       自定义档就地给一个触发线输入框（三处入口一致：设置面板 / 助手栏 / 这里），
-       写回走 applyAssistCompactTrigger（越界拒绝并提示）。 */
-    const cur = compactPolicyOf(S.config);
-    for (const pair of ASSIST_COMPACT_OPTIONS) {
-      const on = pair[0] === "off" ? !cur.enabled : cur.enabled && pair[0] === cur.tier;
-      const opt = document.createElement("button");
-      opt.className = "agent-menu-option" + (on ? " selected" : "");
-      opt.innerHTML =
-        '<span class="agent-menu-option-copy"><span class="agent-menu-option-name"></span></span>' +
-        '<span class="agent-menu-check">' + (on ? "✓" : "") + "</span>";
-      opt.querySelector(".agent-menu-option-name").textContent =
-        I18n.t(pair[1]) + (pair[0] === "custom" ? compactCustomSuffix(cur.customTriggerTokens) : "");
-      opt.onclick = () => {
-        applyAssistCompactChoice(pair[0]);
-        closeAgentMenus();
-        renderAgentSession();
-      };
-      menu.appendChild(opt);
-    }
-    /* 自定义触发线（仅选了自定义档才露出）：窄面板里只放「标签 + 数字框」一行 */
-    const trow = document.createElement("label");
-    trow.className = "agent-menu-option agent-menu-input-row";
-    trow.hidden = !(cur.enabled !== false && cur.tier === "custom");
-    const tlabel = document.createElement("span");
-    tlabel.className = "agent-menu-option-name";
-    tlabel.textContent = I18n.t("自定义触发线");
-    const tinp = document.createElement("input");
-    tinp.type = "number";
-    tinp.min = String(COMPACT_CUSTOM_MIN);
-    tinp.max = String(COMPACT_CUSTOM_MAX);
-    tinp.step = "1000";
-    tinp.value = String(cur.customTriggerTokens);
-    tinp.title = I18n.t("（单位：token，可填 100k – 500k；到这个数就压，与窗口大小无关）");
-    tinp.onchange = () => {
-      if (!applyAssistCompactTrigger(tinp.value)) syncCompactCustomInput(tinp);
-    };
-    trow.appendChild(tlabel);
-    trow.appendChild(tinp);
-    menu.appendChild(trow);
-    /* 压缩后的大小（本次需求）：保留的最近原文 token / 摘要输出上限 token。
-       **只有「开着 + 自定义」档才露出**（本次共识，与助手栏那一组同口径）：其它档位一律按
-       档位默认，不给暗值。留空 = 跟随档位默认（占位符里就是当前档位默认值），写回走
-       applyAssistCompactLimit（越界拒绝并提示），与助手栏那两个框同一条链、同一份 config.dsh.compact。 */
-    const sizeRows = [
-      ["retain", "保留原文", COMPACT_RETAIN_MIN, COMPACT_RETAIN_MAX, "compactRetain"],
-      ["summary", "摘要上限", COMPACT_SUMMARY_MIN, COMPACT_SUMMARY_MAX, "compactSummary"],
-    ];
-    const sizeShown = cur.enabled !== false && cur.tier === "custom";
-    for (const [kind, labelKey, min, max] of sizeRows) {
-      const eff = kind === "retain" ? compactRetainEffectiveOf(S.config) : compactSummaryEffectiveOf(S.config);
-      const custom = kind === "retain" ? cur.retainTokens : cur.summaryMaxTokens;
-      const row = document.createElement("label");
-      row.className = "agent-menu-option agent-menu-input-row";
-      row.hidden = !sizeShown;
-      const lab = document.createElement("span");
-      lab.className = "agent-menu-option-name";
-      lab.textContent = I18n.t(labelKey);
-      const inp = document.createElement("input");
-      inp.type = "number";
-      inp.min = String(min);
-      inp.max = String(max);
-      inp.step = "1024";
-      inp.value = custom === null ? "" : String(custom);
-      inp.placeholder = String(eff.tokens);
-      inp.disabled = !sizeShown;
-      inp.title = I18n.t(
-        kind === "retain"
-          ? "（单位：token；留空 = 跟随档位默认；超过触发线时按触发线夹取）"
-          : "（单位：token；留空 = 跟随档位默认；摘要真被截断时压缩会报错）",
-      );
-      inp.onchange = () => {
-        /* 写成功 / 失败都重建这一页：失败（越界）时把框里的值回填成当前生效值 */
-        applyAssistCompactLimit(kind, inp.value);
-        buildAgentModelMenu();
-      };
-      row.appendChild(lab);
-      row.appendChild(inp);
-      menu.appendChild(row);
-    }
-  } else {
-    /* 思考强度五档（无 / 轻 / 标准 / 强 / 最强）：选哪档就按哪档下发，路由能力不足时网关夹到
-       同侧最近低档并回传 effort 事件（回显 = 下发契约），此处不再拍平。档位真源 =
-       app.js 的 AGENT_EFFORT_UI_ORDER；「无」= off = 关闭思考；medium 未露出（默认 deepseek
-       路由会夹到 low）。 */
-    const cur = normalizeAgentEffort(st.effort);
-    for (const v of AGENT_EFFORT_UI_ORDER) {
-      const opt = document.createElement("button");
-      opt.className = "agent-menu-option" + (cur === v ? " selected" : "");
-      opt.innerHTML =
-        '<span class="agent-menu-option-copy"><span class="agent-menu-option-name"></span></span>' +
-        '<span class="agent-menu-check">' + (cur === v ? "✓" : "") + "</span>";
-      opt.querySelector(".agent-menu-option-name").textContent = agentEffortLabelOf(v);
-      opt.onclick = () => { st.effort = v; agentFlushSessionSaveQuiet(); closeAgentMenus(); renderAgentSession(); };
-      menu.appendChild(opt);
-    }
-  }
-}
-/* ── 技能 chip：三级分类菜单（大类 → 类型 → 技能）──
-   一级 = 工作流生成 / 提示词生成（+ 其他兜底）；二级 = 按类型（文本生成、音乐生成…）；
-   三级 = 具体技能。全部 DOM 在打开时一次性构建，hover 只做同步 class 切换——
-   立即出现，无任何延时/网络请求。 */
-const SKILL_MENU_CATS = [
-  { id: "workflow", label: "工作流生成" },
-  { id: "prompt", label: "提示词生成" },
-  { id: "misc", label: "其他" },
-];
-/* 已知内置技能的归类 [大类 id, 类型]；未知技能走关键词兜底 */
-const SKILL_MENU_TAX = {
-  "generate-workflow": ["workflow", "画布搭建"],
-  "decompose-novel-plot": ["workflow", "画布搭建"],
-  "mtnode-canvas-batch-safety": ["workflow", "画布规范"],
-  "mtnode-canvas-edit-rules": ["workflow", "画布规范"],
-  "mtnode-canvas-layout-ux": ["workflow", "画布规范"],
-  "mtnode-db-facts": ["workflow", "画布规范"],
-  "mtnode-ai-facts": ["workflow", "画布规范"],
-  "mtnode-media-gen-nodes": ["workflow", "画布规范"],
-  "mtnode-dev-architect": ["workflow", "开发架构"],
-  "compose-novel-from-canvas": ["prompt", "小说写作"],
-  "minimax-music-prompt": ["prompt", "音乐生成"],
-  "minimax-music-lyrics": ["prompt", "音乐生成"],
-  "humanizer-zh": ["prompt", "文本生成"],
-  "novel-to-video-preproduction": ["prompt", "视频生成"],
-};
-/* 各大类内二级类型的固定顺序（未列出的按出现顺序排在后面） */
-const SKILL_MENU_TYPE_ORDER = {
-  workflow: ["画布搭建", "画布规范", "开发架构"],
-  prompt: ["小说写作", "文本生成", "音乐生成", "视频生成", "图像生成"],
-  misc: ["通用"],
-};
-function skillMenuClassify(s) {
-  const n = String((s && s.name) || "").toLowerCase();
-  const hit = SKILL_MENU_TAX[n];
-  if (hit) return { cat: hit[0], type: hit[1] };
-  const hay =
-    n + " " + String((s && s.title) || "") + " " + String((s && s.description) || "");
-  let cat = "misc";
-  if (/提示词|prompt|歌词|lyric|caption|文案|写作|撰写/.test(hay)) cat = "prompt";
-  else if (/画布|工作流|节点|任务|拆解|canvas|workflow|task/.test(hay)) cat = "workflow";
-  let type = cat === "prompt" ? "文本生成" : cat === "workflow" ? "画布搭建" : "通用";
-  if (/音乐|歌词|music/.test(hay)) type = "音乐生成";
-  else if (/视频|影视|分镜|镜头|video/.test(hay)) type = "视频生成";
-  else if (/图像|图片|绘图|image|文生图/.test(hay)) type = "图像生成";
-  else if (/小说|正文|章节|文章|写作|文案/.test(hay)) type = "小说写作";
-  else if (/开发|架构|代码|模块/.test(hay)) type = "开发架构";
-  else if (/规范|排版|批量|事实/.test(hay)) type = "画布规范";
-  return { cat, type };
-}
-function skillMenuSortTypes(catId, types) {
-  const order = SKILL_MENU_TYPE_ORDER[catId] || [];
-  types.sort((a, b) => {
-    const ia = order.indexOf(a),
-      ib = order.indexOf(b);
-    if (ia >= 0 && ib >= 0) return ia - ib;
-    if (ia >= 0) return -1;
-    if (ib >= 0) return 1;
-    return String(a).localeCompare(String(b), "zh");
-  });
-  return types;
-}
-async function buildAgentCmdMenu(menuId, inputId) {
-  const menu = document.getElementById(menuId || "agentCmdMenu");
-  if (!menu) return;
-  menu.innerHTML = "";
-  let skills = [];
-  try {
-    skills = await loadSkillsCached(false);
-  } catch {}
-  const usable = (skills || []).filter(
-    (s) => s && s.name && !isInstallOnlySkillName(s.name),
-  );
-  if (!usable.length) {
-    menu.classList.remove("agent-skill-menu");
-    const e = document.createElement("div");
-    e.className = "agent-menu-empty";
-    e.textContent = I18n.t("暂无技能");
-    menu.appendChild(e);
-    return;
-  }
-  /* 分组：cat -> type -> skills */
-  const groups = new Map();
-  for (const s of usable) {
-    const { cat, type } = skillMenuClassify(s);
-    if (!groups.has(cat)) groups.set(cat, new Map());
-    const tmap = groups.get(cat);
-    if (!tmap.has(type)) tmap.set(type, []);
-    tmap.get(type).push(s);
-  }
-  const cats = SKILL_MENU_CATS.filter((c) => groups.has(c.id));
-  menu.classList.add("agent-skill-menu");
-  /* 三列容器 */
-  const col1 = document.createElement("div");
-  col1.className = "skill-col skill-col-cat";
-  const col2 = document.createElement("div");
-  col2.className = "skill-col skill-col-type";
-  const col3 = document.createElement("div");
-  col3.className = "skill-col skill-col-item";
-  menu.appendChild(col1);
-  menu.appendChild(col2);
-  menu.appendChild(col3);
-  const pickSkill = (s) => {
-    /* 落进哪只输入框：助手栏那枚「技能」chip 传自己的 #assistInput（同一份技能清单、
-       同一套插入语法），会话侧不传就是原来的 #agentInput。 */
-    const inp = document.getElementById(inputId || "agentInput");
-    if (inp) {
-      inp.value = "/" + s.name + " ";
-      inp.focus();
-    }
-    closeAgentMenus();
-  };
-  const showType = (k) => {
-    col2.querySelectorAll(".skill-type").forEach((b) =>
-      b.classList.toggle("on", b.dataset.key === k),
-    );
-    col3.querySelectorAll(".skill-pane").forEach((p) =>
-      p.classList.toggle("on", p.dataset.key === k),
-    );
-  };
-  const showCat = (catId) => {
-    col1.querySelectorAll(".skill-cat").forEach((b) =>
-      b.classList.toggle("on", b.dataset.cat === catId),
-    );
-    col2.querySelectorAll(".skill-pane").forEach((p) =>
-      p.classList.toggle("on", p.dataset.cat === catId),
-    );
-    /* 自动展开该大类第一个类型，保证列三始终有内容 */
-    const first = col2.querySelector(
-      '.skill-pane[data-cat="' + catId + '"] .skill-type',
-    );
-    if (first) showType(first.dataset.key);
-  };
-  for (const c of cats) {
-    const tmap = groups.get(c.id);
-    const types = skillMenuSortTypes(c.id, [...tmap.keys()]);
-    const count = types.reduce((n, t) => n + tmap.get(t).length, 0);
-    /* 一级：大类 */
-    const catBtn = document.createElement("button");
-    catBtn.type = "button";
-    catBtn.className = "skill-cat";
-    catBtn.dataset.cat = c.id;
-    catBtn.innerHTML =
-      '<span class="skill-row-label"></span><span class="skill-row-count"></span><span class="skill-row-chev">›</span>';
-    catBtn.querySelector(".skill-row-label").textContent = I18n.t(c.label);
-    catBtn.querySelector(".skill-row-count").textContent = String(count);
-    catBtn.onmouseenter = () => showCat(c.id); // hover 立即展开，无延时
-    catBtn.onclick = () => showCat(c.id);
-    col1.appendChild(catBtn);
-    /* 二级：类型 pane（预构建） */
-    const pane2 = document.createElement("div");
-    pane2.className = "skill-pane";
-    pane2.dataset.cat = c.id;
-    col2.appendChild(pane2);
-    for (const t of types) {
-      const key = c.id + "\u0000" + t;
-      const tb = document.createElement("button");
-      tb.type = "button";
-      tb.className = "skill-type";
-      tb.dataset.key = key;
-      tb.innerHTML =
-        '<span class="skill-row-label"></span><span class="skill-row-count"></span><span class="skill-row-chev">›</span>';
-      tb.querySelector(".skill-row-label").textContent = I18n.t(t);
-      tb.querySelector(".skill-row-count").textContent = String(tmap.get(t).length);
-      tb.onmouseenter = () => showType(key);
-      tb.onclick = () => showType(key);
-      pane2.appendChild(tb);
-      /* 三级：技能 pane（预构建） */
-      const pane3 = document.createElement("div");
-      pane3.className = "skill-pane";
-      pane3.dataset.key = key;
-      col3.appendChild(pane3);
-      const list = tmap.get(t)
-        .slice()
-        .sort((a, b) =>
-          String(a.title || a.name).localeCompare(String(b.title || b.name), "zh"),
-        );
-      for (const s of list) {
-        const opt = document.createElement("button");
-        opt.type = "button";
-        opt.className = "skill-item";
-        opt.innerHTML =
-          '<span class="agent-menu-option-copy"><span class="skill-item-name"></span><span class="skill-item-desc"></span></span>';
-        opt.querySelector(".skill-item-name").textContent = s.title || s.name;
-        opt.querySelector(".skill-item-desc").textContent =
-          s.description || "/" + s.name;
-        opt.title = "/" + s.name + (s.description ? "\n" + s.description : "");
-        opt.onclick = () => pickSkill(s);
-        pane3.appendChild(opt);
-      }
-    }
-  }
-  showCat(cats[0].id); // 打开即选中第一个大类
-}
+/* 已拆分至 renderer/assist/composer-ui.js */
 /* ── 「工具」chip：当前预设 + 逐工具 允许 / 询问 / 禁止 ──
    与右上角「审批 → Agent 工具」读写同一份配置（agentToolMode / setAgentToolMode），
    差别只是这里就地快切，不用开大面板。 */
@@ -6798,10 +3490,7 @@ function buildAgentToolsMenu(menuId) {
   };
   presetRow.appendChild(allBtn);
   menu.appendChild(presetRow);
-  /* ── 画布修改确认（本次需求）──────────────────────────────────────────────
-     会话里改画布以前只能去右上角「审批」面板切档，工具条这一层没有入口，
-     于是每次都弹确认。这里补一行就地切换，与审批面板同一份配置
-     （app-nodes.js 的 canvasEditMode / setCanvasEditMode，唯一真源）。 */
+  /* ── 画布修改确认（本次需求） */
   const cvHead = document.createElement("div");
   cvHead.className = "agent-tools-head";
   cvHead.textContent = I18n.t("画布修改确认");
@@ -6912,21 +3601,7 @@ function paintAgentToolsChip() {
     at.title = agentToolPresetStatusText();
   }
 }
-/* ── 「模式」chip 菜单：会话级开关的收纳口（与「工具」chip 同款下拉） ──
-   本轮需求：原来平铺在输入区的两枚 chip（纯净模式 / 自动续跑）收进这一只菜单，
-   输入区只留一枚「模式」入口；两个开关的语义与持久化口径一字未改：
-   · 纯净模式 = st.pure（会话态，persistAgentSession 落盘；**缺省关**，「真正的无 prompt」——
-     整段 system prompt 置空、网关强制空预设文本 + 运行时清 sections/contexts）。
-     缺省档（纯净关 + 其它模式也关）= 命中表基线条：只发本轮原话命中的分节，
-     见 app-prompt-sections.js 的 promptTrimSections。
-     **提示词清零 + 只摘 MTNode 工具**：system prompt 全空，工具面只摘画布 / 数据库 /
-     识图子代理 / 浏览器 / 媒体 / 素材这些 MTNode 自有工具，引擎自带的读写 / 命令 / 联网 /
-     read_image 识图照常可用（网关 restrict({ deny: PURE_DROP_TOOLS })，见
-     dsh/gateway/tool-visibility.mjs）。
-     与「先拷问需求 / 快速热修」互斥：采用那两档时纯净模式被写 false（agentPureOffByMode）；
-     反过来开纯净也当场关掉那两档（三档互斥，见下面 toggle）；
-   · 自动续跑 = window.LongRun.autoOn(sid)（app-longrun.js 的会话级开关，缺省关）。
-   状态回显（唯一真源）：chip 摘要看着两个开关算，菜单行「开 / 关」按同一份判据画。 */
+/* ── 「模式」chip 菜单：会话级开关的收纳口（与「工具」chip 同款下拉） */
 /* 会话视图里改的这两枚（纯净 / 先拷问）也是**助手栏那两枚**的同一份字段：
    改的若正是当前助手会话，助手面板的「模式」chip 得当场跟着回显（否则两边各说各的）。 */
 function agentModeSyncAssist(st) {
@@ -6937,14 +3612,7 @@ function agentModeSyncAssist(st) {
     if (typeof renderAssistPanel === "function") renderAssistPanel();
   } catch (_) {}
 }
-/* ── 「简报模式」的粘性默认（用户口径 · 本轮需求）───────────────────────────
-   用户在**任意一条会话**里开过简报，之后新建的会话就默认开着；关过一次，之后新建的会话
-   就默认关。真源 = config.dsh.briefOn（缺位 = 关，与老存档同一口径）。
-   两条边界（就是用户的原话）：
-     · 只播种**新建**会话：真源仍是每条会话自己的 st.brief，这里改全局档时一条老会话都
-       不动 —— 所以「关掉简报」不会把之前已经开着的会话一起关掉；
-     · 反过来也不成立：全局档开不会让一条 st.brief 为 false 的老会话自己跑起来 ——
-       调度器判据（app-brief-sched.js 的 briefSchedOn）只看会话自己那一份，不看这一档。 */
+/* ── 「简报模式」的粘性默认（用户口径 · 本轮需求） */
 function briefDefaultOn() {
   try {
     return !!(S && S.config && S.config.dsh && S.config.dsh.briefOn === true);
@@ -6969,10 +3637,7 @@ function briefDefaultSet(on) {
 }
 function agentModeEntryOf(key) {
   const st = agentSessionState();
-  /* 「先拷问需求（grill-me）」（本次需求 · 会话窗口模式菜单新增的一枚）：
-     会话级开关，**缺省开**（st.grill 不是布尔 = 没点过 → 开；水合见 agentSessions）。
-     开启 = 每一轮由模型自判这轮像不像需求，像就先加载内置技能 mtnode-grill-me、
-     用 ask_user_question 一次问完整轮前沿，直到你确认无歧义才开工（契约见 GRILL_CONTRACT）。 */
+  /* 「先拷问需求（grill-me）」（本次需求 · 会话窗口模式菜单新增的一枚）： */
   if (key === "grill") {
     const on = !(st && st.grill === false);
     return {
@@ -6997,10 +3662,7 @@ function agentModeEntryOf(key) {
       },
     };
   }
-  /* 「快速热修」（本轮需求 · 共识 q6）：与会话的「先拷问需求」**互斥**的一枚 ——
-     真源是会话字段 st.hotfix（缺省关，随会话落盘），与开发节点 devHotfix 同一套语义：
-     走最快路径修完，只在真有歧义时问一句，不写文档、不写不跑 smoke test。
-     契约按轮注入见 HOTFIX_CONTRACT（agentSessionSend / assistSend 各一处）。 */
+  /* 「快速热修」（本轮需求 · 共识 q6）：与会话的「先拷问需求」**互斥**的一枚 —— */
   if (key === "hotfix") {
     const on = !!(st && st.hotfix === true);
     return {
@@ -7086,13 +3748,7 @@ function agentModeEntryOf(key) {
     };
   }
   if (key === "think") {
-    /* 「显示思考」（本次需求：原四档「工作步骤展示」在会话里收回成这一枚开关）：
-       点开 = 这条会话里出现模型的思考段；关闭 = **整条不显示**（不是折叠：思考段
-       根本不建 DOM，见 dshHistSegEl / agentLiveSegsEl 的 showThink===false 早退）。
-       关的只是显示：思考内容照旧随消息存档（msg.reasoning / msg.segments），
-       随时可再打开看回来，绝不删数据。
-       没点过的会话（st.showThink 还不是布尔）= 跟随全局默认档（设置 · 智能能力 的
-       S.config.dsh.transcriptView：简洁档 = 不显示思考）。 */
+    /* 「显示思考」（本次需求：原四档「工作步骤展示」在会话里收回成这一枚开关）： */
     const cur = agentThinkShown(st);
     return {
       key: "think",
@@ -7104,10 +3760,7 @@ function agentModeEntryOf(key) {
       title: cur
         ? "显示思考：开启中，点击隐藏这条会话里的模型思考（整条不显示）"
         : "显示思考：已关闭，点击重新显示这条会话里的模型思考",
-      /* 落点式写入：把**点击那一刻**决定的开关态写进会话并当场重绘。
-         与 toggle 分开是为了菜单行：行是构建时算下的快照，菜单又不关，
-         用户连点第二下时 toggle 里那个旧 on 会再写同一个值（看着像没反应）——
-         所以行那边先按**当前**态重算目标，再用它调 set。 */
+      /* 落点式写入：把**点击那一刻**决定的开关态写进会话并当场重绘。 */
       set(on) {
         const s = agentSessionState() || st;
         s.showThink = !!on;
@@ -7127,14 +3780,7 @@ function agentModeEntryOf(key) {
       },
     };
   }
-  /* 「简报模式」（本任务）：会话级开关，**缺省关** —— 打开后每办完一步（工具结果落地 /
-     思考段定稿）就额外调一次模型，把这一轮的进展写成一版简报（节流 1.5s，见
-     renderer/app-brief-sched.js）；关了就没有任何额外调用。
-     开关只负责写会话字段 st.brief + 重绘：真跑不跑由调度器按同一字段判（briefSchedCancel
-     在这里一并收掉在途请求，回执丢弃，上一版简报原样留着）。
-     **粘性默认**（本轮需求 · 用户口径）：这一下开 / 关同时写进全局档 config.dsh.briefOn
-     （见 briefDefaultSet），于是往后新建的会话跟着走同一条默认；已经存在的会话各记各的
-     st.brief，关掉时一条都不会被连带关掉。 */
+  /* 「简报模式」（本任务）：会话级开关，**缺省关** —— 打开后每办完一步（工具结果落地 / */
   if (key === "brief") {
     const on = !!(st && st.brief === true);
     return {
@@ -7147,17 +3793,7 @@ function agentModeEntryOf(key) {
         ? "简报模式：开启中，点击关闭（关闭后不再为每一步额外调用模型；之后的会话也默认关闭，已经开着的会话不受影响）"
         : "简报模式：点击开启（每完成一步额外调用一次模型，节流 1.5s，消耗计入用量；之后新建的会话也默认开启）",
       on,
-      /* 落点式写入（与「显示思考」同款）：按**点击那一刻**的会话态取反，
-         菜单点完不关，连点第二下必须真的翻回去。
-         开关与「原始 / 简报」的停留位置**彻底解耦**（本任务 · 用户报障「一开简报模式，
-         会话区就从原始跳到简报」）：这一枚只写 st.brief，决定两枚子 Tab 出不出现；
-         停留位置一律归位到「raw」（**绝不写 "brief"**）——
-         ① 开 = 只是让两枚子 Tab 出现，不替用户把正文切走（"raw" 是「用户此刻就在原始」
-            这一档显式值；不写它的话，默认值「开着简报就停在简报」会把正文当场切走 ——
-            正是报障的那一下）；
-         ② 关 = 两片都不存在了，上次停在哪儿这件事一并作废（空串 = 没选过），否则下次
-            开启会直接落回简报（这条就是报障的可复现路径：点过简报 → 关 → 再开 = 跳到简报）。
-         值真的翻转时才归位，重复点同一态不动字段、不白落盘。 */
+      /* 落点式写入（与「显示思考」同款）：按**点击那一刻**的会话态取反， */
       set(next) {
         const s = agentSessionState() || st;
         const was = s.brief === true;
@@ -7266,11 +3902,7 @@ function agentModeEntryOf(key) {
   };
 }
 function agentModeEntries() {
-  /* 顺序 = 菜单里的行序（先拷问需求 / 纯净模式 / 自动续跑 / 显示思考）。
-     本次需求把「先拷问需求（grill-me）」放在第一位：它是这条会话最常改的一枚，
-     默认又是开的（用户一进来看菜单就知道这轮会不会被追问）。
-     「显示思考」是原四档「工作步骤展示」在会话里收回来的：点开 = 会话里出现思考，
-     关闭 = 整条不显示（不是折叠）。全局默认档仍在 设置 · 智能能力 里改。 */
+  /* 顺序 = 菜单里的行序（先拷问需求 / 纯净模式 / 自动续跑 / 显示思考）。 */
   return [
     agentModeEntryOf("grill"),
     agentModeEntryOf("hotfix"),
@@ -7310,11 +3942,7 @@ function agentAutoOnNow() {
   } catch (_) {}
   return false;
 }
-/* 「工具」菜单里的三态按钮构件，这里借来当开关：亮 = .on（同 .agent-tools-row 观感）。
-   本轮需求：① 键面从「✓ / — 两个字符」换成真开关（滑块 + 槽），整块 44×26 都可点 ——
-   原先的字符按钮只有约 20px 高、字符本身才几个像素，用户反馈「不容易点到 hit box」；
-   ② 键面里不再写任何文字（开关态由滑块位置与配色表达），也就不存在「内容顶宽」问题，
-   开 / 关的可读副本仍在 tooltip 与 chip 摘要上。 */
+/* 「工具」菜单里的三态按钮构件，这里借来当开关：亮 = .on（同 .agent-tools-row 观感）。 */
 function agentModeToggleBtn(entry) {
   const b = document.createElement("button");
   b.type = "button";
@@ -7355,10 +3983,7 @@ function buildAgentModeMenu(menuId, entries, chipPainter) {
   for (const entry of rows) {
     const row = document.createElement("div");
     row.className = "agent-tools-row as-btn";
-    /* 整行可点（本次需求 · 用户报障「模式菜单里的开关点不动」）：
-       行里的标签 / 说明那几个字才是用户眼里那一行，而它们历史上没有任何点击处理，
-       只有最右边那枚 44×26 的开关吃点击（命中测试实测：点标签 / 说明时命中的是
-       .agent-tools-meta，什么都不会发生）。所以把点整行与点开关归到同一件事上。 */
+    /* 整行可点（本次需求 · 用户报障「模式菜单里的开关点不动」）： */
     const meta = document.createElement("div");
     meta.className = "agent-tools-meta";
     const lab = document.createElement("div");
@@ -7373,10 +3998,7 @@ function buildAgentModeMenu(menuId, entries, chipPainter) {
     row.appendChild(meta);
     const btn = agentModeToggleBtn(entry);
     row.appendChild(btn);
-    /* 整行与开关共用的提示文案（现算，**不写 data-i18n-title**：那份词条会被
-       I18n.applyDom 在下次切语言时整句覆盖成静态文案，同一行就只剩四个字，
-       连"点完会变成什么"都读不出来；chip 的 title 也是这么处理的）。
-       开关键面里不写字，所以「当前开关态 + 点完会怎样」只有这一处可读 —— 开关与整行都要挂。 */
+    /* 整行与开关共用的提示文案（现算，**不写 data-i18n-title**：那份词条会被 */
     const paintRowTitle = (e) => {
       const tip = I18n.t(e.title || e.hint);
       const rowTip = tip + "\n" + I18n.t("点击整行也可切换");
@@ -7387,18 +4009,10 @@ function buildAgentModeMenu(menuId, entries, chipPainter) {
     /* 点击处置只有一份：点开关、点标签、点说明、按回车 / 空格都走它。
        btn 自己不再单独挂 onclick —— 冒泡上来的那一次就够（挂两处 = 点开关切两档）。 */
     const flip = () => {
-      /* 「点一下」的处置归 entry 自己（点开关、点标签、点说明、按回车 / 空格都走它）：
-         · 「显示思考」= 按**点击那一刻**的开关态取反再落点写入 —— `entry` 是构建
-           菜单时的快照，菜单点完又不关，沿用快照里那个旧 on 的话，用户连点第二下会
-           再写回同一个值，看着就是「点了没变化」（本次报障的另一面）；
-         · 其它开关（纯净模式 / 自动续跑）= 原来的 toggle。
-         entry 上没这一项（老页面 / 外部构件）就退回 toggle，行为与从前一致。 */
+      /* 「点一下」的处置归 entry 自己（点开关、点标签、点说明、按回车 / 空格都走它）： */
       if (typeof entry.onPick === "function") entry.onPick();
       else entry.toggle();
-      /* 重画用的条目必须是**切换后**的：旧快照的 on / title 还停在点击前。
-         这里按 key **现建**一份（agentModeEntryOf 读的是会话字段 / 播种值这些实时量）——
-         以前是从 rows 快照里筛，筛回来的还是同一个对象、同一份旧 on，于是「开关面点完
-         一动不动」，看着就像 toggle 开不起来（与纯净模式被水合按回去那半个 bug 一起报的）。 */
+      /* 重画用的条目必须是**切换后**的：旧快照的 on / title 还停在点击前。 */
       const rebuilt =
         typeof agentModeEntryOf === "function" ? agentModeEntryOf(entry.key) : null;
       const fresh =
@@ -7478,10 +4092,7 @@ function paintAgentModeChip() {
   delete t.dataset.i18nTitle;
   t.title = I18n.t("模式：") + entries.map(mark).join(" / ");
 }
-/* 会话头部的「拷问需求」小字标记**已按本次需求撤掉**（输入区那枚 chip 原位换成了
-   「压缩上下文」）：那一档开关本身与功能一字未动，仍在「模式」菜单里；状态回显改由
-   「模式」chip 的变色 + tooltip 逐项「（开）/（关）」承担（见 paintAgentModeChip）。
-   这里只留压缩那两枚 chip 的回显（见「手动压缩上下文」段的 paintCompactChips）。 */
+/* 会话头部的「拷问需求」小字标记**已按本次需求撤掉**（输入区那枚 chip 原位换成了 */
 /* 助手栏「模式」chip 回显（本次需求）：与会话侧同款 —— 键面只写「模式」两个字，
    开着的开关由 chip 变色（.on）+ tooltip 逐项「（开）/（关）」表达。 */
 function paintAssistModeChip() {
@@ -7496,40 +4107,34 @@ function paintAssistModeChip() {
   t.title = I18n.t("模式：") + entries.map(mark).join(" / ");
 }
 
-/* ── 视图外壳（顶栏三枚视图键高亮 / 三个面板显隐 / body 视图类 / 画布边栏）的唯一写入口 ──
-   为什么必须只有一个写入口（用户报的 bug）：以前这几处**只有 setView 会写**，而启动路径
-   （app-boot.js 的 bootView 那一段）为了「首绘只画一次」跳过了 setView、只补了 body 上的
-   视图类 —— 于是「上次关在会话（或团队）视图」的用户开机后：#wfWrap 仍是 HTML 初值可见、
-   #agentPane 仍是 display:none，画面上是画布、S.view 却写着 agent。此时点画布工具条那枚 ☰，
-   toggleSidebar 按 S.view 判定「会话视图不许开画布边栏」弹警告 —— 边栏明明该能开。
-   所以：视图相关的样式与类一次写齐，启动首帧与运行期切换共用本函数（本函数不重绘任何内容）。 */
+/* ── 视图外壳（顶栏三枚视图键高亮 / 三个面板显隐 / body 视图类 / 画布边栏）的唯一写入口 */
 function applyViewChrome(view) {
   const wf = $("#btnToolWf");
   const ag = $("#btnToolAgent");
   const tm = $("#btnTeam");
   const rs = $("#btnResearch");
+  const dr = $("#btnDirector");
   if (wf) wf.classList.toggle("on", view === "workflow");
   if (ag) ag.classList.toggle("on", view === "agent");
   if (tm) tm.classList.toggle("on", view === "team");
   if (rs) rs.classList.toggle("on", view === "research");
+  if (dr) dr.classList.toggle("on", view === "director");
   const wrap = $("#wfWrap");
   const pane = $("#agentPane");
   const team = $("#teamPane");
   const research = $("#researchPane");
+  const director = $("#directorPane");
   if (wrap) wrap.style.display = view === "workflow" ? "" : "none";
   if (pane) pane.style.display = view === "agent" ? "" : "none";
   if (team) team.style.display = view === "team" ? "" : "none";
   if (research) research.style.display = view === "research" ? "" : "none";
-  /* 视图互斥：画布 / 智能会话 / 团队 / 研究各有自己的左侧栏，彼此不得出现。
-     - 画布视图：可用 #sidebar（节点/绘图/节点层列表），会话与团队列表不可展开
-     - 会话视图：自带 .agent-side（会话列表），画布 #sidebar 强制收起
-     - 团队视图：自带 .team-side（项目 / 专家 / 会话三段列表），画布 #sidebar 强制收起
-     - 研究视图：复用画布 #sidebar，但换成 文件 / 核心 / 资料 三格（节点列表不参与）
-     统一由 applySidebarVisibility() 收口 + body.view-* 类做 CSS 硬闸。 */
+  if (director) director.style.display = view === "director" ? "" : "none";
+  /* 视图互斥：画布 / 智能会话 / 团队 / 研究 / 导演台各有自己的左侧栏，彼此不得出现。 */
   document.body.classList.toggle("view-agent", view === "agent");
   document.body.classList.toggle("view-team", view === "team");
   document.body.classList.toggle("view-workflow", view === "workflow");
   document.body.classList.toggle("view-research", view === "research");
+  document.body.classList.toggle("view-director", view === "director");
   /* 研究视图的左栏 = 同一条「文件」页，但根锁在 <画布工作目录>/research；
      离开研究视图由同一个入口还原用户原来选的那个根（画布 / 项目 / 自定义）。 */
   try {
@@ -7539,6 +4144,10 @@ function applyViewChrome(view) {
   if (typeof applySidebarVisibility === "function") applySidebarVisibility();
 }
 function setView(view) {
+  if (view === "director") {
+    const allowed = !!(window.MTDirector && typeof window.MTDirector.isAllowed === "function" && window.MTDirector.isAllowed());
+    if (!allowed) view = "workflow";
+  }
   S.view = view;
   applyViewChrome(view);
   S.config.view = view;
@@ -7562,6 +4171,14 @@ function setView(view) {
     if (window.MTResearch && typeof window.MTResearch.enter === "function") {
       try {
         window.MTResearch.enter();
+      } catch (_) {}
+    }
+  } else if (view === "director") {
+    /* 导演台视图（第 5 个视图，仅测试管理员 ms2308）：收起右侧画布助手栏。 */
+    setAssistOpen(false, false);
+    if (window.MTDirector && typeof window.MTDirector.enter === "function") {
+      try {
+        window.MTDirector.enter();
       } catch (_) {}
     }
   } else {
@@ -7645,11 +4262,7 @@ function toolResultText(t) {
   return parts.join("\n\n").trim();
 }
 
-/* ── 工具按钮后面那截「这一步到底干了什么」──
- * 会话 / 助手 / 节点绑定会话 / 团队会话 / 计划面板共用同一份（统一出口 dshToolHintEl）：
- *   · shell 工具（pwsh / bash…）→ 命令正文，绿色；
- *   · grep / glob（检索）→「路径 <位置（黄）> · 目标 <绿> · 其余参数（灰，参数名转词条）」。
- * 抽不出（read / edit 这类）就返回 null，调用方什么都不挂。 */
+/* ── 工具按钮后面那截「这一步到底干了什么」 */
 function dshIsShellTool(name) {
   return /^(pwsh|powershell|bash|shell|sh|zsh|cmd)(\.exe)?$/.test(
     String(name || "").trim().toLowerCase(),
@@ -7680,10 +4293,7 @@ function dshToolArgsObj(t) {
   }
   return a && typeof a === "object" ? a : null;
 }
-/* 显示的截断长度 = 100 字：命令正文一超过 100 字就由 JS 直接截断收尾（不再等 CSS 按行宽算），
-   保证工具条那一行绝不出现第二行、也绝不把字符顶出容器；100 字以内的短命令原样整条显示。
-   与 title 同一档（hover 全文也只留这 100 字），别把整页正文塞进一个 DOM 节点 / title 属性。
-   grep / glob 的检索摘要共用这一档预算（dshClampSegs 逐段砍）。 */
+/* 显示的截断长度 = 100 字：命令正文一超过 100 字就由 JS 直接截断收尾（不再等 CSS 按行宽算）， */
 const DSH_TOOL_CMD_MAX = 100;
 function dshToolCmdInfo(t) {
   if (!t || !dshIsShellTool(t.name)) return null;
@@ -7760,14 +4370,7 @@ function dshGrepArgLabel(key) {
   }
 }
 
-/* grep / glob 一行读成「在哪找 · 找什么 · 怎么找」：
- *   · 目标路径（path）黄色、排在最前 = 先定位置（黄 ≠ 文件徽标的青：这段是检索范围，不是「读了某个文件」）；
- *   · 检索目标（pattern）绿色排在路径后面（= 这条检索命令真正要干的活：grep 是「匹配什么正文」，
- *     glob 是「通配哪些文件」），后面不再重复出现路径；
- *   · 其余参数（include 这类）参数名转 i18n 词条，值原样，顺序排在最后；
- *   · 入参可能是对象（网关原样下发）或 JSON 串（计划面板那份被截断过，parse 不到）；
- *     计划面板另有 planLiveFeed 原样留的一份 gargs，两条路都收。
- * 路径在这一行里只出现这一次：同一路径的文件徽标由调用方按 info.path 跳过（dshToolHintSkipPath）。 */
+/* grep / glob 一行读成「在哪找 · 找什么 · 怎么找」： */
 function dshToolGrepInfo(t) {
   if (!t || !dshIsSearchTool(t.name)) return null;
   const isGlob = dshIsGlobTool(t.name);
@@ -7872,25 +4475,7 @@ function dshToolHintSkipPath(hintEl) {
   return p ? [p] : null;
 }
 
-/* ── 工具卡片（本次需求 · 对齐上游 dsh-client-ui-tool 的 ToolRow）─────────────
- * 上游一行读成「<图标> <标题> · <摘要> …」：
- *   · 标题按工具族固定（读取 / 写入 / 编辑 / 运行命令 / 搜索文件内容 / 查找文件 /
- *     网页搜索 / 网页获取 / 读取图片 / 工具调用），文案取自上游 conversation 命名空间的
- *     tool.title.* 词条（dsh-client-ui-conversation/lib/client.js:14773-14789）；
- *   · 摘要复用本仓既有的命令正文（dshToolCmdEl）与检索摘要（dshToolGrepEl）；
- *   · 后面跟 diff 统计（+N / -M，hover 才着色）与失败 / 停止摘要（上游 errorSummary /
- *     stoppedSummary 用 error / warn 语义色）。
- *   · 颜色（本次需求 · 会话-对话里「不同工具不同色，与轨迹一致」）：药丸与工具段的 2px 左轨 /
- *     淡底按**工具族**上色（读取青 / 写入与编辑橙 / 运行命令绿 / 联网黄 / 子代理紫 /
- *     交互与计划橙紫 / 画布与自家工具青紫 / 浏览器青绿 / 后台任务绿黄 / 其它灰），
- *     族表与族色**只有轨迹一处真源**（renderer/app-trajectory.js 的 TOOL_FAMILIES →
- *     css/dsh-tokens.css 的 --dsh-fam-*），本文件按名去问（见 dshToolFamilyId 那一段的说明）。
- * 生命周期状态（上游 ToolRowState = preparing | running | ok | error | stopped）：
- *   · preparing：工具参数还在流进来（网关的 tool-preparing，见 gateway.mjs 的 toolPrepAcc），
- *     标题旁显示「正在准备内容 N KB」（上游 write/edit 准备态同款文案）；
- *   · running：已派发未回结果 —— 只有药丸边框一道低调呼吸灯（上游 TextShimmer 的底色扫光太闪，已撤）；
- *   · ok / error / stopped：静态行，失败与停止各给一句摘要。
- * 图标沿用本仓既有的字符风格（🔧 / ◌）：新增的图标族只在标题里体现，不引外部图集。 */
+/* ── 工具卡片（本次需求 · 对齐上游 dsh-client-ui-tool 的 ToolRow） */
 const DSH_TOOL_TITLE_RULES = [
   [/^(read|read_file|readfile)(\.exe)?$/i, "读取"],
   [/^(read_image|readimage)$/i, "读取图片"],
@@ -7917,28 +4502,11 @@ const DSH_TOOL_TITLE_RULES = [
   [/^audio_transcribe$/i, "转写语音"],
   [/^audio_subtitle$/i, "生成字幕"],
   [/^ffmpeg$/i, "ffmpeg 处理"],
-  /* ── 运行时才算得出来的名字（宿主下发，代码里没有任何静态工具叫这些名字）────────
-     三类，来源与命名规则见 renderer/app-tools.js 与主进程的 backend-registry-store.js：
-       · mtnode_tool_<base>_<hash>：画布工具节点 + 工具库里 always 条目（app-tools.js:812
-         agentToolAsciiName —— base 是人写的工具名转 ASCII 截 24 字符，hash 是 djb2 后 5 位）；
-       · br_admin：重后端注册中心的管理入口（app-tools.js:964 backendAdminDescriptor，
-         key 固定 br:__admin__，与登记表无关，恒存在）；
-       · br_<id>：注册中心里已登记的本机重后端（主进程 backend-registry-store.js:45
-         toolNameOf(id)：br_ = backend registry，id 里的非 ASCII 被压成 _，故名字不可逆推）。
-     顺序即纪律：br_admin 必须排在 ^br_ 之前（否则管理入口被显示成一条普通后端）；
-     ^mtnode_tool_ 排在下面那批 mtnode_ 具体规则之前（宽前缀不许抢在窄名前，后来者加
-     /^mtnode_/ 时必须往下排）。这几个名字只给「这是什么」，原始 ASCII 名留在 hover 与
-     dataset.toolName 上（见 dshToolDetailsEl 的药丸段），排查时仍读得到。 */
+  /* ── 运行时才算得出来的名字（宿主下发，代码里没有任何静态工具叫这些名字） */
   [/^br_admin$/i, "重后端注册中心"],
   [/^mtnode_tool_/i, "用户工具节点"],
   [/^br_/i, "本机后端工具"],
-  /* ── 非 dsh 工具（本次需求）──────────────────────────────────────────────
-     上面那些是 dsh 引擎自带的工具族；下面这批不是引擎自带的 —— MTNode 自有工具
-     （画布 / 应用 / 识图 / 数据库 / 事实库 / 素材库 / 长任务状态 / 会话自己的浏览器，
-     注册在 dsh/gateway/*-plugin.mjs）与被 MTNode 接管的引擎工具（提问 / 目标 / 子代理 /
-     后台任务，见 dsh/DESIGN.md「引擎自带工具」）。它们原来只能回落显示英文原名，
-     现在一并给中文标签，并在卡片上换一个颜色（见 dshToolIsCustom）。
-     顺序仍是从具体到一般：全文匹配的名字不会互相遮挡；兜底「工具调用」照旧。 */
+  /* ── 非 dsh 工具（本次需求） */
   [/^ask_user_question$/i, "询问用户"],
   /* 同一批里此前落兜底的几件（本次热修 · 用户反馈「行为标签没走 i18n」）：
      dsh/gateway 下 dev-plugin / manifest-plugin / mcp-extra-plugin / media-read-plugin /
@@ -7991,12 +4559,7 @@ function dshToolTitleOf(t) {
   for (const [re, label] of DSH_TOOL_TITLE_RULES) if (re.test(nm)) return I18n.t(label);
   return I18n.t("工具调用");
 }
-/* 非 dsh 工具（本次需求）：MTNode 自有工具与被 MTNode 接管的引擎工具 —— 会话里给药丸
-   换一个颜色（工具库紫 .t-custom，见 css/dsh.css），与青色那批 dsh 引擎工具一眼分家。
-   判据与网关侧同源（gateway.mjs 用 /^mtnode_(canvas|app|facts|assets)|^lt_/ 认「自家工具」；
-   design 口径见 dsh/DESIGN.md「MTNode 自有工具 / 引擎自带工具」两段），
-   另加浏览器族（dsh/gateway/browser-plugin.mjs 注册）与被接管的引擎工具那几族。
-   只影响渲染：工具可见性、许可与网关行为一律不动。 */
+/* 非 dsh 工具（本次需求）：MTNode 自有工具与被 MTNode 接管的引擎工具 —— 会话里给药丸 */
 const DSH_CUSTOM_TOOL_RES = [
   /^mtnode_/i,
   /^(audio_transcribe|ffmpeg)$/i,
@@ -8010,16 +4573,7 @@ function dshToolIsCustom(t) {
   for (const re of DSH_CUSTOM_TOOL_RES) if (re.test(nm)) return true;
   return false;
 }
-/* ── 工具族（本次需求 · 会话-对话里「不同工具不同色，与轨迹一致」）────────────────
-   颜色只区分来源（dsh 自带青 / MTNode 工具紫）不够用：一次会话里 read / pwsh / grep /
-   子代理全是一个青，扫一眼分不出这行在干什么。这里把**轨迹视图那套工具族**（9 族 + 兜底
-   「其它」，族表与族色见 renderer/app-trajectory.js 的 TOOL_FAMILIES 与 css/dsh-tokens.css
-   的 --dsh-fam-*）搬到对话里的工具卡上：族标识 → 类名 "dsh-fam-<族>"，挂在
-   `.dsh-tool-chip`（药丸）与 `.dsh-seg-tool`（段的 2px 左轨 + 淡底）两处，
-   一族一色、与轨迹轴上的块 / 图例同源。
-   族表**不在这里抄第二份**：按名去问 window.MTNodeTrajectory.familyOf（本模块加载早于
-   app-trajectory.js，故一律**调用时**取全局）。拿不到那个全局（分块加载 / 切片冒烟 /
-   老壳）→ 回兜底族 "other"，颜色退成灰：绝不抛，也绝不自作主张猜一个族出来。 */
+/* ── 工具族（本次需求 · 会话-对话里「不同工具不同色，与轨迹一致」） */
 function dshToolFamilyId(t) {
   const nm = String((t && t.name) || "").trim();
   if (!nm) return "other";
@@ -8097,20 +4651,9 @@ function dshToolErrSummary(t) {
   const msg = dshOneLine(e.message || e.detail || "");
   return msg ? head + " · " + msg.slice(0, 80) : head;
 }
-/* ── 文件改动 diff（本次需求 · 对齐上游 DiffBlock）───────────────────────────
- * 上游工具卡片的 diff 是**从第一方原始事件字段派生**的（dsh-client-ui-tool/README.zh.md），
- * 而本仓网关已把完整工具入参原样下发（gateway.mjs 的 tool 事件带 args），
- * 所以 write / edit 的「改前 → 改后」在渲染层就能算出来，不需要额外读盘：
- *   · write（新建 / 覆盖）：整篇当作新增；
- *   · edit / str_replace_editor：old_string|oldText → new_string|newText。
- * 行级算法：先剥掉公共前后缀，中间「先删后增」（与上游 coarse replacement 同一读法，
- * 不做 LCS —— 上游对超大片段同样退化成整段替换）。
- * 返回 null = 这次调用看不到文件改动（read / grep / shell 等）。 */
+/* ── 文件改动 diff（本次需求 · 对齐上游 DiffBlock） */
 const DSH_DIFF_MAX_ROWS = 9; /* 上游会话内折叠上限：CHAT_DIFF_MAX_LINES = 9 */
-/* 超大正文不算 diff（上游「文件过大，无法显示改动」那一档）：会话每次重绘都会问一次，
-   把几百 KB 的正文逐行切开再切片，流式刷新期间会明显卡；宁可只显示统计缺省的一行。
-   **这一档只属于对话 / 轨迹**（用户口径）：会话「改动」栏（renderer/app-changes.js）
-   要能回看任意大小的一笔改动，走的是下面不带本上限的 dshToolDiffOfFull。 */
+/* 超大正文不算 diff（上游「文件过大，无法显示改动」那一档）：会话每次重绘都会问一次， */
 const DSH_DIFF_MAX_CHARS = 300000;
 /* 判据只写一处：哪些工具算「看得见文件改动」。两个入口（对话口径 / 改动栏口径）共用 ——
    本函数返回 null 就是「这次调用看不到文件改动」（read / grep / shell 等）。
@@ -8185,10 +4728,7 @@ function dshDiffRowsOf(oldTxt, newTxt, path) {
   const hidden = Math.max(0, head - 3) + Math.max(0, tail - 3);
   return { path, rows, added: add.length, removed: del.length, hidden };
 }
-/* diff 块：逐行 +/- 着色（上游 .del/.add 的 3px 内嵌左色条 + 语义色），
-   超过 9 行折叠，点一下就地展开 / 收起。
-   opts（本次需求 · 会话「改动」栏，缺省 = 上面这条原口径）：
-     { foldCap, rowsLimit, batchRows } —— 折叠阈值 / 首屏行数 / 每批行数。 */
+/* diff 块：逐行 +/- 着色（上游 .del/.add 的 3px 内嵌左色条 + 语义色）， */
 function dshDiffBlockEl(diff, opts) {
   if (!diff || !diff.rows.length) return null;
   const box = document.createElement("div");
@@ -8216,10 +4756,7 @@ function dshDiffBlockEl(diff, opts) {
   const more = document.createElement("button");
   more.type = "button";
   more.className = "dsh-diff-more";
-  /* 折叠阈值与分批渲染（本次需求 · 会话「改动」栏）：
-     · foldCap   —— 超过多少行先折住（缺省 = DSH_DIFF_MAX_ROWS，即对话 / 轨迹原口径）；
-     · rowsLimit —— 首屏最多画多少行，之后点按钮或滚到底自动再续一批（0 / 缺省 = 不限）。
-     两者只由 opts 传进来 —— 对话与轨迹那两处不传 ⟹ 行为与改动前一字不差。 */
+  /* 折叠阈值与分批渲染（本次需求 · 会话「改动」栏）： */
   const o = opts && typeof opts === "object" ? opts : null;
   const foldCap =
     o && Number(o.foldCap) > 0
@@ -8324,13 +4861,7 @@ function dshToolDiffElOpt(diff, opts) {
   if (!diff || !diff.rows.length) return null;
   return dshDiffBlockEl(diff, opts);
 }
-/* 同一份 diff 供**轨迹检查器**复用（本次需求：轨迹里的事件详情也要与对话同款 diff）：
-   会话·运行轨迹视图（renderer/app-trajectory.js）是独立 IIFE，过去只能把这段算法再抄一份。
-   现在由本文件把真函数挂到 window.MTNodeChatDiff 上 —— **就这一处**，改判据 / 改折叠
-   上限只改上面那几个常量与函数，各处同时生效（轨迹那边是薄层，不自己算 diff）。
-   挂法（照 window.MTNodeTeam = API 那份口径）：挂真函数本体，不包一层、不改行为。
-   · of / el / maxRows：对话与轨迹的原口径（含 30 万字符不作 diff 那一档）；
-   · ofFull / elFull：「改动」栏专用 —— 没有字符上限，折叠与分批由 opts 传（见 dshToolDiffElOpt）。 */
+/* 同一份 diff 供**轨迹检查器**复用（本次需求：轨迹里的事件详情也要与对话同款 diff）： */
 window.MTNodeChatDiff = {
   of: dshToolDiffOf, /* (工具记录) → { path, rows, added, removed, hidden } | null */
   el: dshToolDiffEl, /* (diff) → 逐行 +/- 着色的 .dsh-diff 块（含「… 其余 N 行」折叠） */
@@ -8339,11 +4870,7 @@ window.MTNodeChatDiff = {
   elFull: dshToolDiffElOpt, /* (diff, { foldCap, rowsLimit, batchRows }) → 同款 diff 块 */
 };
 
-/* ── 子代理状态（本次需求）──────────────────────────────────────────────────
- * 引擎的 subagent 工具**一调用就返回** `started subagent <id>`，真正的活在后台跑。
- * 所以这张卡「结果已回」不等于「子代理跑完了」：判据交给 window.MTNodeSubagent
- * 那张运行表（帧来自网关的常驻长订阅），卡片只负责显示它的状态与走秒。
- * 取不到（模块没加载 / 老壳 / 不是子代理调用）时一律返回 null，卡片行为与从前一致。 */
+/* ── 子代理状态（本次需求） */
 function dshSubagentRowOf(t) {
   if (!t) return null;
   /* 先按工具名粗筛（subagent / subagent_fork），再按结果文本认领：
@@ -8384,27 +4911,15 @@ function dshToolDetailsEl(t, live, nodeId, opts) {
   }
   const openKey =
     (nodeId || "") + ":" + (t.callId || t.name || "") + (t.at ? ":" + t.at : "");
-  /* 展开态三态（与思考块同一口径）：用户点过就以用户那一次为准（true / false 都记下来），
-     没点过才看档位默认 —— 「完全展开」档的工具卡默认摊开。
-     **默认展开由调用方经 opts.expand 传进来**（会话分段渲染知道自己那条会话的档位），
-     这里不做会话回查：工具卡在节点输出区 / 助手侧栏 / 团队视图等十几处都在用，
-     没有会话归属的那几处就不该去猜档位。 */
+  /* 展开态三态（与思考块同一口径）：用户点过就以用户那一次为准（true / false 都记下来）， */
   const oSt = openKey && S.openDshTools ? S.openDshTools[openKey] : undefined;
   if (oSt === true) det.open = true;
   else if (oSt === undefined && opts && opts.expand === true) det.open = true;
   const sum = document.createElement("summary");
   sum.className = "dsh-tool-sum";
-  /* 那颗青色药丸 = 「工具按钮」本身。上游 ToolRow 是「图标 + 标题 · 摘要」，
-     标题按工具族取中文（读取 / 写入 / 编辑 / 运行命令 / 搜索…，见 dshToolTitleOf）；
-     没有对应标题的工具（既不是 dsh 引擎自带、也不在下面那张非 dsh 表里的）回落显示原名，
-     绝不显示空壳。非 dsh 工具（本次需求）另挂 .t-custom：药丸换工具库紫，
-     与青色那批 dsh 引擎工具一眼分家（判据 = dshToolIsCustom）。
-     文件名同样不塞进药丸里（药丸一撑大就像「工具叫 read/x.js」），而是跟在按钮后方。 */
+  /* 那颗青色药丸 = 「工具按钮」本身。上游 ToolRow 是「图标 + 标题 · 摘要」， */
   const chip = document.createElement("span");
-  /* 药丸的颜色：**工具族**（本次需求 · 与轨迹轴上的块 / 图例同一份族表与族色）——
-     读取青 / 写入编辑橙 / 运行命令绿 / 联网黄 / 子代理紫 / 交互与计划橙紫 / 画布与自家工具
-     青紫 / 浏览器青绿 / 后台任务绿黄 / 其它灰，见 css/dsh.css 的 .dsh-tool-chip.dsh-fam-*。
-     再叠 .t-custom（非 dsh 工具 = 工具库紫）：那是「来源」这一维度，写在族色之后故仍生效。 */
+  /* 药丸的颜色：**工具族**（本次需求 · 与轨迹轴上的块 / 图例同一份族表与族色）—— */
   chip.className =
     "dsh-tool-chip " +
     dshToolFamClassOf(t) +
@@ -8419,10 +4934,7 @@ function dshToolDetailsEl(t, live, nodeId, opts) {
     chip.dataset.subChip = "1";
     chip.dataset.subLabel = String(shown || "");
   }
-  /* 药丸里的标题是「这一步在干什么」，原始工具名留在 hover 与 dataset 上（排查时仍可读）。
-     中文标签与原名不同才补一句，避免 hover 出现「询问用户 · 询问用户」。
-     末尾再补族名（读取 / 运行命令 / 画布与自家工具…）—— 颜色区分之外的第二条线索，
-     颜色对不上号时 hover 一句就能问出「这块色是什么意思」。 */
+  /* 药丸里的标题是「这一步在干什么」，原始工具名留在 hover 与 dataset 上（排查时仍可读）。 */
   const famLabel = dshToolFamilyLabel(t);
   chip.title =
     String(t.name || "") +
@@ -8434,16 +4946,10 @@ function dshToolDetailsEl(t, live, nodeId, opts) {
      这一句就是「有东西在后台跑」的证据 —— 父那一轮 idle 之后卡片也还在，它能继续走秒，
      跑完当场转「已完成 · 用时 1m32s」，不新增消息。 */
   if (subRow) sum.appendChild(dshSubagentStateEl(subRow));
-  /* pwsh / bash：按钮后面直接跟命令正文（绿色，长命令截断）；grep / glob：跟「路径 … · 目标 … · 参数」。
-     一眼读出「这步在跑哪条命令 / 找什么」，不用先展开参数。抽不出就不挂。
-     分隔圆点交给 CSS 的 ::before 画（上游那颗 2×2 点），不额外占一个 DOM 节点 ——
-     DOM 形状保持「药丸 + 摘要 + 徽标」，既有冒烟与文件徽标索引都不动。 */
+  /* pwsh / bash：按钮后面直接跟命令正文（绿色，长命令截断）；grep / glob：跟「路径 … · 目标 … · 参数」。 */
   const cmdEl = dshToolHintEl(t);
   if (cmdEl) sum.appendChild(cmdEl);
-  /* 徽标本体与点击全在 app-fileview.js，与计划面板 planLiveBlock 同源：
-     不展开参数也能看出这步动了哪个文件，点文件名 = 右侧滑出只读查看面板；
-     点击在徽标里 preventDefault + stopPropagation，不会连带展开 / 收起详情。
-     grep / glob 那一行已经带了目标路径（最前的黄色那段）→ 同一路径不再重复挂徽标。 */
+  /* 徽标本体与点击全在 app-fileview.js，与计划面板 planLiveBlock 同源： */
   if (typeof dshToolFileBadges === "function") {
     try {
       const badges = dshToolFileBadges(t, nodeId, dshToolHintSkipPath(cmdEl));
@@ -8560,18 +5066,7 @@ function histMsgKey(scope, idx, m) {
   );
 }
 
-/* ── 两行判定：行高 / 内边距缓存（本次需求 · 残余热点 ②）────────────────────────
-   现场（docs/assist-jank-attribution.md §E3）：整表重建之后紧跟的这趟折叠判定，每一行都要
-   一次 getComputedStyle —— 那是**一次强制样式解析 + 排版**；200 行就是这样付 200 次，
-   Chromium 实测一趟 0.40ms 净成本，其中约一半就是这些读。
-   但行高与内边距只由 CSS 决定，与这一行写的是什么无关：量第一行一次就够，之后每行只读
-   `scrollHeight`（那一读本来就要，用来判「超没超两行」）。
-   失效点：窗口 resize / 缩放 / 转屏 —— 行高只在这几种情况下会变，一次回调把缓存清掉。
-   换会话 / 换档位 / 换语言时行是**新建的**，但缓存不跟着换也没有害处：字号与行高来自同一份
-   CSS，量出来的还是同一个数（真变了也只有 resize 那条路，见上）。
-   缓存挂在函数自己身上（`histBodyExceedsTwoLines._m`）而不是外层变量：这台函数的正文会被
-   test/bench-assist-stream-chromium.cjs 按名字整段切出来单独跑（同一个 vm 里只有它自己），
-   自引用才在两边都成立。 */
+/* ── 两行判定：行高 / 内边距缓存（本次需求 · 残余热点 ②） */
 function histBodyExceedsTwoLines(body) {
   if (!body) return false;
   let m = histBodyExceedsTwoLines._m;
@@ -8660,18 +5155,7 @@ function histRailSignature(marks) {
     .join("|");
 }
 
-/* 竖条（.hist-rail）落点 = 滚动条**外侧**那个 18px 槽里（不压滚动条、不贴窗口右沿）。
-   列在 .hist-scroll-wrap 里是**居中定宽**的（.agent-list 等：max-width:820px + margin:0 auto），
-   窗口宽时它离 wrap 右沿还有一大段空白 —— 竖条若只靠 CSS 的 right:0 就会飘到窗口最右，
-   与滚动条隔开整整一段空白。这里按实测 rect 求这段空余：
-     gap = wrap.right − list.right（含壳自带的 18px 竖条槽 + 居中留下的空白）
-   竖条的**左**边要贴住 list.right（滚动条就在列的最右 10px 上，list.right 就是它的外沿），
-   所以 right = gap − 竖条宽，夹到 ≥ 0：
-     · 窄窗 / 列铺满整行（gap = 壳的 18px 内边距）→ right:0，竖条正好落在那条专用槽里；
-     · 宽窗（gap 里有居中的空白）→ 竖条仍紧贴滚动条外侧，不悬在窗口右沿。
-   **别再把 right 直接写成 gap**：那等于把 18px 槽宽算了两次，竖条会左移压住滚动条、
-   再吃掉 8px 正文边缘（用户报的「竖条跑进会话内容中间」一半就出在这里）。
-   纯读数改写一处内联样式，不动任何布局。 */
+/* 竖条（.hist-rail）落点 = 滚动条**外侧**那个 18px 槽里（不压滚动条、不贴窗口右沿）。 */
 function histRailAlign(list, rail) {
   if (!list || !rail || typeof list.getBoundingClientRect !== "function") return;
   const wrap = list.parentNode;
@@ -8729,10 +5213,7 @@ function rebuildHistRail(list, rail, marks) {
 
 function ensureHistRail(list) {
   if (!list || !list.parentNode) return null;
-  /* 智能任务节点的会话区（.agent-conv）**本轮起不要轮次轨**：
-     节点里只有上下栏（上会话 / 下输入框），不再有那条 18px 的右侧竖条；
-     壳还是照套（.hist-scroll-wrap + is-flex-fill 是会话区的滚动 / 让位口径，
-     节点两态都按它排），只是不给它挂竖条。会话面板 / 助手栏 / 开发页一律不变。 */
+  /* 智能任务节点的会话区（.agent-conv）**本轮起不要轮次轨**： */
   const nodeConv = !!(list.classList && list.classList.contains("agent-conv"));
   let wrap = list.parentNode;
   if (!wrap.classList || !wrap.classList.contains("hist-scroll-wrap")) {
@@ -8748,10 +5229,7 @@ function ensureHistRail(list) {
     }
     list.parentNode.insertBefore(wrap, list);
     wrap.appendChild(list);
-    /* 智能任务节点的会话框（.agent-conv）：高度 = splitter 拖出来的 node.convH，
-       姿势必须落在**壳**上（壳才是列的弹性项，见 app-canvas.js 的
-       agentConvFlexItem / agentConvShellApply）—— 壳刚建好就地接过去，
-       免得会话框按自己的 min-height 撑出壳外压住下方的输入框。 */
+    /* 智能任务节点的会话框（.agent-conv）：高度 = splitter 拖出来的 node.convH， */
     if (
       list.classList.contains("agent-conv") &&
       typeof agentConvShellApply === "function"
@@ -8832,10 +5310,7 @@ function ensureHistRail(list) {
       });
     };
     list.addEventListener("scroll", onScroll, { passive: true });
-    /* 尺寸变化 → 每帧至多重排一次：updateHistRail 会重建 / 重排 .hist-rail 里的标记（改布局），
-       在 ResizeObserver 回调里同步做 = 同帧内又产生一次未派发的尺寸通知，浏览器会抛
-       「ResizeObserver loop completed with undelivered notifications.」
-       （左栏宽 / 开发页三栏一拖就报的就是它）。推到 rAF 后做，回调返回时布局已定。 */
+    /* 尺寸变化 → 每帧至多重排一次：updateHistRail 会重建 / 重排 .hist-rail 里的标记（改布局）， */
     const schedule = () => {
       list._histRailRoPending = true;
       if (list._histRailRoRaf) return;
@@ -8861,11 +5336,7 @@ function ensureHistRail(list) {
   return rail;
 }
 
-/* 观察「会影响竖条落点」的三件：消息列（自身尺寸）、**壳**（窗口 / 拖栏宽带来的空余变化）、
-   竖条（宽度变化时 right 要跟着换）。只盯 list 与 rail 是不够的 —— 宽窗时消息列定宽 820，
-   窗口变宽变窄它一动不动，回调永远不触发，rail.style.right 就停在旧像素值上：
-   窗口一缩窄，竖条被推进消息列中部（用户报的「跳到会话内容中间」）。
-   壳 / 竖条被换掉（DOM 搬家、节点内会话摘条）时把旧的退订、新的补上，始终盯当前这套。 */
+/* 观察「会影响竖条落点」的三件：消息列（自身尺寸）、**壳**（窗口 / 拖栏宽带来的空余变化）、 */
 function histRailObserve(list, wrap, rail) {
   const ro = list && list._histRailRo;
   if (!ro) return;
@@ -8924,23 +5395,9 @@ function updateHistRail(list) {
   }
 }
 
-/* ── 一轮折叠时保留最后的总结回应（本次需求 · 拷问共识）─────────────────────────
-   用户口径：一轮完成折叠时不要把整条消息都折进去 —— **该轮最后一段正文（最终答复）
-   全文保留**，把它的「过程」（思考 / 工具 / 上下文注入 / 更早的中间说明）折成一行可点的
-   摘要条（.hist-proc-bar），摘要条排在最终答复**上方**（过程原位）。
-   落点：对话 / 助手栏 / 节点内联对话三处共用 applyHistoryCollapse（renderer/app.js 的
-   节点会话也走它），判据一份、三处同形。
-   轮的边界 = **一条用户消息 + 它后面连续的 AI 行**（一次发送 = 一轮）；
-   该轮**最后一条 AI 行**就是「结论那一行」（见 histRoundTailSet 上的说明）。
-   其余照旧：同一轮里更早的 AI 回复仍按老口径裁 2 行；**没有过程可折的行整条全显**
-   （不再裁 2 行）；末行 / live 行前一行 / 用户行 / 记过展开的行走老口径直接跳过。
-   回归口径见 test/smoke-hist-fold.js。 */
+/* ── 一轮折叠时保留最后的总结回应（本次需求 · 拷问共识） */
 
-/* 这一段消息的「过程」账（步数 / 工具调用次数 / 思考字数 / 用时）：
-   数从消息自己的段与工具记录里现算（只在渲染层，**不进存档、不进模型上下文**）；
-   拿不到的项就是 0，摘要条上不出现（宁可少写一项，也不给假数）。
-   为什么算在建行时：applyHistoryCollapse 只拿得到 DOM，账在 dshMsgBlock 建行时写进
-   row.dataset（procSteps / procTools / procThink / procMs）。 */
+/* 这一段消息的「过程」账（步数 / 工具调用次数 / 思考字数 / 用时）： */
 function histProcStatsOf(m) {
   const segs = Array.isArray(m && m.segments) ? m.segments : [];
   const tools = Array.isArray(m && m.tools) ? m.tools : [];
@@ -9010,11 +5467,7 @@ function histProcLabelOf(row) {
   parts.unshift(I18n.t("过程"));
   return parts.join(" · ");
 }
-/* 「过程 ⇄ 最终答复」的切分（只在 DOM 上做，两种形状）：
-   ① 分段消息（.dsh-msg-body.dsh-msg-segs）：正文段 = .dsh-seg-say；**最后一个正文段 =
-      该轮最终答复**，它前面的所有子块（思考 / 工具 / 上下文注入 / 更早的中间说明）= 过程。
-   ② 老渲染（无分段）：正文整块（.md）就是最终答复，过程挂在行级 —— 思考摘要条 / 工具 chips。
-   没有过程（找不到切点 / 切点前面什么都没有）→ 返回空数组：这一行不折，整条全显。 */
+/* 「过程 ⇄ 最终答复」的切分（只在 DOM 上做，两种形状）： */
 function histProcSplitOf(row, body) {
   if (!row || !body) return [];
   const kids = Array.from(body.children || []);
@@ -9091,13 +5544,7 @@ function histProcExpandRow(row) {
   histProcUnfold(row);
   if (row.parentNode && typeof updateHistRail === "function") updateHistRail(row.parentNode);
 }
-/* 每轮的「结论那一行」：一轮 = **一条用户消息 + 它后面连续的 AI 行**（用户口径「一轮」=
-   一次发送，与轨迹视图文档里的轮号口径一致），取这一轮里**最后一条 AI 行**。
-   列表开头那一串没有用户消息的 AI 行（「显示更早内容」把窗口起点裁在轮中间时）算作一轮，
-   同样取其中最后一条。
-   ⚠ 别改用 histAssignRounds 的 marks：它给一条用户消息后面**第 2 条起**的 AI 行各自
-   再进一轮号（右侧轮次轨的编号口径），那样一轮里更早的回复也会被当成「结论那一行」，
-   与用户口径「一轮多条 AI 消息时只有最后一条的最终答复全显」不符。 */
+/* 每轮的「结论那一行」：一轮 = **一条用户消息 + 它后面连续的 AI 行**（用户口径「一轮」= */
 function histRoundTailSet(rows) {
   const tail = new Set();
   let lastAi = null;
@@ -9334,22 +5781,9 @@ function sessionLastAt(s) {
   return t;
 }
 
-/* ── 会话视图时间线分段（seg）：消费 app-db.js 的 runTrace 轨迹段模型 ──
-   网关事件由 dshRunTask 统一喂进 S.runTrace[runKey].items（think / say /
-   tool / err，按 turn/step 与 say-end 切段）。会话视图的 live 行按段序渲染；
-   轮次收尾转成 msg.segments（限长）随消息持久化，历史消息按段重绘。 */
+/* ── 会话视图时间线分段（seg）：消费 app-db.js 的 runTrace 轨迹段模型 */
 const AGENT_SEG_TEXT_MAX = 8000; // 落盘单段上限（字）
-/* ── 会话轮号（本次需求 · 用户已确认口径）───────────────────────────────
-   第 N 轮 = 该会话里**用户第几次发送**（开发 / 细化绑定会话的「任务书」kick 同样算一轮）。
-   同一次发送产生的思考 / 正文 / 工具 / 错误全部算这一轮 —— 网关内部的 turn 是「模型往返
-   次数」，一次发送里调几次工具就会 +1，拿它当轮头编号会把正文与工具拆到不同轮里
-   （正是「一个在第一轮、一个在全部」的成因），所以轮头只认这个号。
-   两个来源**取较大者**，保证轮号单调、绝不与已落盘的轮号撞车（撞号 = 两轮并成一个轮头，
-   那正是要修的病）：
-     · 用户消息数：正常情况下它正好是「第几次发送」（开轮那条消息在 agentSessionSend 里先 push）；
-     · 已存段快照里的最大轮号 + 1：会话只留最近 100 条消息，老轮次被裁掉后前者会「封顶」，
-       只靠它会与仍留在列表里的旧轮号重号。
-   拿不到号（非会话运行 / 老数据）回 null = 不编号，展示层回落「全部」，绝不推断。 */
+/* ── 会话轮号（本次需求 · 用户已确认口径） */
 function agentRoundOfRun(st) {
   const msgs = st && Array.isArray(st.messages) ? st.messages : [];
   let n = 0;
@@ -9398,29 +5832,7 @@ function agentChatSegItems(st) {
   if (!S._runCancels || !S._runCancels[rk]) return null;
   return agentTraceItems(rk);
 }
-/* ── 逐项时刻（本次需求 · 用户口径「时间应当在每一项，而不是总项」）───────────
-   会话里**每一项**（思考 / 正文 / 上下文注入 / 工具调用）左侧挂一条**恒显**的时刻，
-   精确到秒；工具项再带上这次调用的耗时（HH:MM:SS · 1.2s）。
-   注意（用户口径）：会话主体**不画竖线 / 时间轴** —— 竖线 + 节点圆点那一套是「轨迹」
-   视图的视觉（renderer/app-trajectory.js），这里只给每一项一枚左侧时刻。
-   时刻的来源只有两处**真实**记录（不插值、不编时刻）：
-     · 工具项：工具记录自带 at / doneAt（网关给的发起与结果回来时刻，见下方 tool 事件分支）；
-     · 其余段：段自己的 at —— app-db.js 的 tracePush 在事件**到达**那一刻记下，
-       并随段快照落盘（app-db.js traceSegmentsOf / app-assist.js agentSegsForDisk）。
-       老存档没有这个字段 → 回落显示所属消息时刻并在前面标「≈」、tooltip 里说明
-       （绝不拿段序 / 轮号推算时刻）。
-    **时刻栏宿主必须自己不上色**（这条别破）：青轨是 border-left、青底是 background，
-    两者都以元素自己的左边框为起点 —— 宿主兼皮肤时，颜色就从时刻栏**左边**起画、把时刻
-    一起裹进去（用户口径：「颜色和左侧竖条被错误地拉伸到了时间的左边，应当与思考一致」）。
-    所以带皮肤的段一律**两层**：外层 .dsh-seg-*-wrap 只当时刻栏宿主（透明），
-    内层才是皮肤盒（思考 = button.dsh-think-row（本次需求：一行可点开弹窗）、
-    工具 = div.dsh-seg-tool）。
-    回归口径：test/smoke-session-markers.js [6]。
-   落法：时刻栏是该项元素的**第一只子节点**（.dsh-seg-time），CSS 按 .dsh-seg-has-time
-   给这一项留出左侧一条定宽栏（--dsh-seg-time-w），因此正文一个字都不会被压住。
-   曾经还有一层「消息级时刻」（.dsh-msg-side，挂在整条消息左侧）：本次需求按用户口径
-   「移除会话中轮次的时间（最左侧的时间，因为占用了会话空间）」已整体移除，
-   会话里**只剩逐项时刻这一层** —— 用户消息没有时刻，AI 消息里每一项各有一枚。 */
+/* ── 逐项时刻（本次需求 · 用户口径「时间应当在每一项，而不是总项」） */
 function dshSegDurText(at, doneAt) {
   const a = Number(at) || 0;
   const b = Number(doneAt) || 0;
@@ -9428,13 +5840,7 @@ function dshSegDurText(at, doneAt) {
   const ms = b - a;
   return ms < 1000 ? ms + "ms" : (ms / 1000).toFixed(1) + "s";
 }
-/* ── 每步 token 那一行（本次需求 · 用户口径「在左侧时间下方写明 token 出入」）──────────
-   行内只有 `↑计费输入 ↓输出`（拷问共识：精简口径 ——「（新增 N）」与「N 次调用」不进行内），
-   数字格式与轨迹同源（dshTokShort）；完整明细（缓存读 / 缓存写 / 输出 / 推理 / 步内调用
-   次数 / 服务商 · 模型）走 tooltip，一行小字不塞第二组数字。
-   形态：它是时刻栏（.dsh-seg-time）**内部的第二个块级子节点** —— 时刻栏本身是绝对定位
-   （不进文档流），所以正文宽度 / 缩进 / 行序一个像素都不动；带 token 的项由 CSS
-   （.dsh-seg-has-tok 的最小高度兜底）保证这一行绝不压到下一项。 */
+/* ── 每步 token 那一行（本次需求 · 用户口径「在左侧时间下方写明 token 出入」） */
 function dshSegTokTitle(tok) {
   if (!tok) return "";
   const short = typeof dshTokShort === "function" ? dshTokShort : (n) => String(Number(n) || 0);
@@ -9527,16 +5933,7 @@ function dshSegTimeAttach(host, own, doneAt, msgAt, tok) {
   host.insertBefore(t, host.firstChild);
   return host;
 }
-/* ── 流式正文的写入口径（本次需求 · 渲染进程原生崩溃）──────────────────────────
-   现场：1.5.5 打包版 `render-process-gone / crashed / exitCode -36861`
-   （logs/crash-reports/MTNode-crash-20261019-122304.txt）；崩溃前 3 秒 dsh 网关正为
-   3 条并行 turn 合成增量帧，单步 frames 达 9359 / 10050 / 5985。
-   原写法是**每一帧把整段正文重新赋一次 textContent**：万字级正文 × 每秒 30 帧 =
-   每秒重写几 MB 字符串，并让同一个超大文本节点反复重排；多条会话并行时叠加成原生层
-   崩溃（报告里没有 JS 栈，只能按时间相关性处置）。这里改两条：
-     ① 追加写：这一帧是上一帧的续写 → 只 appendData 增量（代价 O(增量)），不重写全文；
-     ② 长文降级：按单段长度分档降帧（见下方 DSH_STREAM_TIERS，超过 DSH_STREAM_PLAIN_MAX
-        才挂那行小字提示），定稿（say-end）时照旧整段 renderMarkdown 一次。 */
+/* ── 流式正文的写入口径（本次需求 · 渲染进程原生崩溃） */
 const DSH_STREAM_PLAIN_MAX = 64 * 1024;
 /* 兜底档位常量：分档表 DSH_STREAM_TIERS 的最慢一档就是它，留个名字给测试与阅读对照 */
 const DSH_STREAM_SLOW_GAP_MS = 250;
@@ -9568,10 +5965,7 @@ function dshStreamHintSet(el, on) {
   el.appendChild(hint);
 }
 
-/* 流式正文的就地更新（#agent-stream 那一支）：段上挂着逐项时刻栏时，整块
-   `textContent = 文本` 会把时刻栏一起冲掉 —— 先摘下来、写完再挂回最前，
-   「逐 token 就地更新」与「每一项左侧有时间」两条同时成立。
-   本次需求：续写帧只 appendData 增量；整段重写只留给「换段 / 内容被改写 / 首次写」。 */
+/* 流式正文的就地更新（#agent-stream 那一支）：段上挂着逐项时刻栏时，整块 */
 function dshSegSetStreamText(el, txt) {
   if (!el) return;
   const full = String(txt == null ? "" : txt);
@@ -9594,16 +5988,7 @@ function dshSegSetStreamText(el, txt) {
   if (hint) el.appendChild(hint);
 }
 
-/* 段数取舍：think / say / err / tool 一律不裁 —— 只夹单段字数（见 agentSegsForDisk）。
-   为什么连工具段也不裁（旧口径 = 最多留最近 40 条工具段，其余由「尾部兜底 chips」补）：
-     · think：需求「一轮结束后不要自动隐藏或删除思考」——思考段被顶掉就等于思考从会话里消失；
-     · say：它们是本条消息的正文。say 段一丢，按段重建出来的正文就不再等于 m.content，
-       dshMsgSegsViewable 判「不能按段渲染」，整条消息整块退回旧渲染（长任务常有上百个
-       think 段，旧口径一超 40 段就先「只留 think」，say 全被甩掉 → 必然踩中）；
-     · tool：工具明细虽完整存在 m.tools 里，但段一裁，那颗 chip 就再也配不到自己的时间线
-       位置，只能作为兜底 chips 挂在消息**尾部** —— 于是长任务（工具 >40 次）的最终回复
-       下方压着一堆旧工具调用，用户看到的就是「AI 最终回复未在最底部」。而且被裁的段照样
-       要建一颗 chip 出来，裁段并没有省下任何渲染，只把顺序搞乱了 —— 一律保留。 */
+/* 段数取舍：think / say / err / tool 一律不裁 —— 只夹单段字数（见 agentSegsForDisk）。 */
 /* 收尾 / 落盘共用：只夹单段字数（think 整段不裁 —— 需求「一轮结束后不要自动隐藏或删除
    思考」）；过长的 say / err 单段截到 AGENT_SEG_TEXT_MAX 加省略号（此时正文拼接不再等于
    content，历史渲染自动退回旧版，不丢字）。 */
@@ -9641,12 +6026,7 @@ function agentSegsForDisk(segList) {
   }
   return out.length ? out : null;
 }
-/* 历史消息能否按时间线分段渲染：段里重建出的正文（say + ⚠err 尾部）必须与
-   content 对得上（逐字一致；只差段间空白也算），否则退回旧渲染，保证不丢字。
-   例外的两种「没有正文可丢」的形态（只思考 / 调工具、正文只有占位文案）按段渲染 ——
-   旧口径在这两种形态下一律退回「一整块思考」，重启后整轮思考就塌成一坨。
-   m._segNoBody（app-db.js attachTraceSegments 打的标）= 段里还留着思考，但 say 段
-   拼不回 content（被单段上限截过）→ 正文必须走 m.content，段只用来还原时间线。 */
+/* 历史消息能否按时间线分段渲染：段里重建出的正文（say + ⚠err 尾部）必须与 */
 function dshMsgSegsViewable(m) {
   if (!m || m.role !== "assistant") return false;
   const segs = m.segments;
@@ -9661,11 +6041,7 @@ function dshMsgSegsViewable(m) {
     if (s.k === "say" && t.trim()) says.push(t);
     else if (s.k === "err" && t.trim()) errs.push(t);
   }
-  /* 一段正文都没有（这一轮只在思考 / 调工具，还没成文）时也按段渲染：
-     content 为空 = 没有正文可丢，时间线（思考 + 工具）才是这条消息的全部内容。
-     旧口径在这里直接判「不能按段渲染」—— 重启回来的「只思考没成文」的那一轮
-     整条退成一条消息 + 一整块思考，用户看到的就是所有思考叠在一起。
-     正文只是「无输出」那句占位文案时同理：占位行不是内容，别为它把思考压成一坨。 */
+  /* 一段正文都没有（这一轮只在思考 / 调工具，还没成文）时也按段渲染： */
   if (!says.length && !errs.length) {
     if (!content) return true;
     const isPh = (k) => {
@@ -9687,23 +6063,7 @@ function dshMsgSegsViewable(m) {
   const squash = (s) => String(s || "").replace(/\s+/g, "");
   return !!content.trim() && squash(content) === squash(rebuilt);
 }
-/* ── 过程行展示档位（对齐上游 ChatPresentationPolicy）──────────────────────
-   上游把「过程行怎么显示」收成四个用户档位（settings.transcript.* =
-   简洁 / 标准 / 详细 / 完全展开），派生两个策略位：
-     showThink          思考画不画（简洁档不画；思考仍随消息存档）
-     expandProcess      完全展开：工具卡也默认摊开
-   **本次需求删掉了第三位 expandThink**（原来是「详细 / 完全展开：思考块落地即展开」）：
-   会话里的思考一律收成一行摘要条、点开在弹窗里读（见 dshThinkRowEl），
-   没有「展开 / 收起」这回事了 —— 档位再管「落地即展开」就是管一个不存在的东西。
-   档位本身保留（简洁 / 标准 / 详细 / 完全展开），差异只剩 showThink 与 expandProcess。
-   **不再有「已完成轮次的过程行折成一行」这一位**（历史需求 · 用户口径
-   「不应当进行任何收纳：工具调用被折进折叠条就与它在时间线上的位置分离了」）：
-   工具 / 上下文注入行一律按发生顺序内联渲染，档位只在上面两位上分档。
-   本仓落点：设置 · 智能能力给**新会话的全局默认档**；输入区「模式」菜单那一枚 =
-   会话级开关「显示思考」（点开 = 会话里出现思考条目，关闭 = 整条不显示；
-   见 agentModeEntryOf("think") 与 agentThinkShown）。
-   取值口径：会话上有布尔 st.showThink 就用它，否则用全局档位派生的 showThink；
-   全局档位非法 / 缺失 → "standard"（上游默认档）。 */
+/* ── 过程行展示档位（对齐上游 ChatPresentationPolicy） */
 const DSH_TRANSCRIPT_VIEWS = ["compact", "standard", "detailed", "verbose"];
 /* 四档的默认档（上游 ChatPresentationPolicy 的 standard）：**唯一真源**，
    app-settings.js 也引用它 —— 别在别处再写一份 "standard" 字面量（冒烟钉着）。 */
@@ -9765,17 +6125,7 @@ function dshTranscriptViewLabel(view) {
   }
 }
 
-/* ── 「显示思考」判据（本次需求：会话里一枚开关，点开显示 / 关闭整条不显示）──
-   会话级三态 st.showThink：
-     true  = 显示（思考段照它有折叠条，仍可逐条点开）
-     false = **整条不显示**（不是折叠：思考段根本不建 DOM，见 dshHistSegEl /
-             agentLiveSegsEl 的 showThink===false 早退）
-     未设置（null / undefined）= 跟随全局默认档（设置 · 智能能力 的 transcriptView）
-   关掉只关显示：思考内容照旧随消息存档（msg.reasoning / msg.segments，
-   见 agentRoundMsgTail）—— 随时打开就能看回来，绝不删数据。
-   判据按「这条消息属于哪条会话」取（nodeId = 会话 id）：团队 / 节点会话 / 长任务 /
-   助手栏那些视图拿到的不是会话 id（或不是这条会话），一律按全局默认档 ——
-   开关只作用于会话视图本身。 */
+/* ── 「显示思考」判据（本次需求：会话里一枚开关，点开显示 / 关闭整条不显示） */
 function agentThinkOverrideOf(st) {
   return st && typeof st.showThink === "boolean" ? st.showThink : null;
 }
@@ -9799,10 +6149,7 @@ function agentThinkShown(st) {
   return o === null ? dshThinkShownGlobal() : o;
 }
 
-/* 一轮收尾：把运行中「已展开」的思考块状态带到刚落盘的历史消息上。
-   live 段的展开键是 segthink:<会话 id>:<轨迹段序>，历史是 segthink:<会话 id>:<消息序>:<段序>，
-   两者不同 —— 不搬一次，用户正展开的思考会在重绘后自动缩回（看起来像被藏起来）。
-   think 段不丢不裁（见 agentSegsForDisk），第 k 个 think 段一一对应。 */
+/* 一轮收尾：把运行中「已展开」的思考块状态带到刚落盘的历史消息上。 */
 function agentCarryThinkOpenState(st, msg, runKey) {
   if (!st || !msg || !Array.isArray(msg.segments) || !S.openDshTools) return;
   const tr = S.runTrace && S.runTrace[traceRunKey(runKey)];
@@ -9824,28 +6171,7 @@ function agentCarryThinkOpenState(st, msg, runKey) {
   });
 }
 
-/* ── 每步 usage 明细（本次需求 · 修「轨迹里每步 token 出和入会丢失」）──────────────
-   病根：usage 帧只带 provider/model/at（dsh/gateway/gateway.mjs 的 accountUsage 不发
-   turn/step），轨迹侧只能拿「段时刻」跟 usage 时刻比大小猜归步 —— 猜不准的那几步就
-   永远显示「未记到」，或者被上一步吞掉（错位一步）。
-   修法：**采集点自己带上归步键**（本函数），明细随助手消息落盘（m.usageSteps），
-   轨迹渲染直接按键取数，不再猜：键 = (会话轮号 round, 网关步号 step)。
-     · round = 该会话里用户第几次发送（S.runTrace[runKey].round，app-db.js 落号）——
-       与轨迹轮头同一个号，用户的直觉口径；
-     · step  = 网关内部的步号（轨迹段自己的 step 也是它，两边同源自证对齐）；
-     · round 拿不到（节点运行 / 助手运行等非会话运行，用户口径：不记）→ 返回 false，
-       轨迹侧照旧回落内存时间线（「拿不到轮号就不编号」，绝不编一个号出来）；
-     · **同一步有多次模型调用**（同一步内多轮流式 / 子代理 / 续跑）→ **每次调用各存一条**
-       （本次需求：明细要保留全部，不再把同一步压成一条 —— 压掉的那几条就再也查不到了）。
-       界面上仍只显示该步合计并标「N 次调用」：合计由渲染侧把该步名下全部条目相加
-       （renderer/app-trajectory.js 的 detailOf），读数与旧口径逐字一致；
-     · **一条都不裁**（本次需求：用户口径「保留全部」）：原来这里给明细留了「一步最多 64 条、
-       超了从头裁」的闸，超长轮次最早的几步 token 就此消失 —— 现在整道去掉。内存与单会话
-       落盘大小随步数线性增长，用户侧回收手段仍是会话归档；
-     · **重发不重复计**：整轮重发（runKey 同名的新一轮）由轨迹的 resetAt 判定并整份
-       清掉旧账 —— 失败尝试的用量不再挂在同一步上（用户口径：只记最终成功那次）。
-   invalid 的返回值语义：true = 采集侧已接手（调用方**不要**再往内存时间线里塞这条，
-   免得同一条 usage 被两种口径各算一次）；false = 没接手，时间线照旧。 */
+/* ── 每步 usage 明细（本次需求 · 修「轨迹里每步 token 出和入会丢失」） */
 function tokUsageStepNote(st, runKey, data) {
   if (!st || !data) return false;
   const tr = typeof traceOf === "function" ? traceOf(runKey) : null;
@@ -9862,10 +6188,7 @@ function tokUsageStepNote(st, runKey, data) {
     return Number.isFinite(n) && n > 0 ? n : 0;
   };
   const u = {
-    /* 这条 usage 的真实到达时刻（网关帧自带 at，没有就取本地此刻）：**同一轮里步号会重号**
-       —— 上下文压缩后续跑 / 并发子代理各自从 1 计数，而宿主轮号（用户第几次发送）不变，
-       于是 (轮号, 步号) 这把键在同一条助手消息里会撞上好几条**相隔十几分钟**的不同调用。
-       取数时必须靠 at 把「这一次调用」与同号的另一次分开（见 dshTokPickAt）。 */
+    /* 这条 usage 的真实到达时刻（网关帧自带 at，没有就取本地此刻）：**同一轮里步号会重号** */
     at: Number(data.at) || Date.now(),
     turn: traceNum(tr.turn, 0),
     /* 会话轮号（本次需求 · 老轮次 token 回填）：明细**自己带轮号**才能按 (轮号, 步号)
@@ -9904,19 +6227,7 @@ function tokUsageStepsTake(st, runKey) {
   return list.length ? list : null;
 }
 
-/* ── 每步 token 的取数口径（本次需求 · 「会话 · 对话」也要写 token 出入 + 老轮次不再丢）──
-   真源有两处，这里把它们合成**一份明细表**：
-     · st._usageSteps —— 正在跑的这一轮的明细（运行时内存，见 tokUsageStepNote）；
-     · 每条助手消息的 m.usageSteps —— 已收尾各轮随消息落盘的那一份（agentRoundMsgTail 写）。
-   **过去没人读回 m.usageSteps**（轨迹只认内存那份）：切会话 / 重启后内存是空的，于是
-   「每步 token」只剩当前这一轮 —— 用户看到的就是「只显示最新的几十条」。本次起一并读回，
-   按 (轮号, 步号) 取数，历史轮次照样有 token。
-   轮号（明细表里必须有它，否则同一会话里第 1 轮的 step 3 与第 3 轮的 step 3 会串台）：
-     · 新明细自带（tokUsageStepNote 写 round）；
-     · 改版前落盘的老明细没这一位 → 由 dshUsageStepsStampRound 按**同一条消息的段轮号**补
-       （两者同源，都出自 app-db.js 的 traceReset.round）；补不出轮号的条目保留原样，
-       取数时自然对不上 → 不显示（绝不编一个轮号出来）。
-   数字口径（与轨迹行内、与上游账单一致）：计费输入 = 非缓存输入 + 缓存读 + 缓存写。 */
+/* ── 每步 token 的取数口径（本次需求 · 「会话 · 对话」也要写 token 出入 + 老轮次不再丢） */
 function dshUsageRoundOfMsg(m) {
   if (!m) return 0;
   const segs = Array.isArray(m.segments)
@@ -10052,13 +6363,7 @@ function dshTokStepSigOf(st) {
 function dshTokStepKeyOf(round, step) {
   return String(round) + ":" + String(step);
 }
-/* ── (轮号, 步号) 为什么会重号，以及为什么必须靠 at 分开 ─────────────────────────
-   宿主轮号 = 用户第几次发送；网关步号 = 那一次运行内部的步。同一轮里**可以跑多次网关运行**
-   （上下文压缩后接着跑、并发子代理、续跑），它们的步号各自从 1 起，撞在同一个 (轮, 步) 键上。
-   实测：同一条助手消息里 step166 出现两次，相隔 15 分钟（275k 与 288k 计费输入），
-   相加后行内显示 ↑565.3k —— 用户看到的「一步比上下文大一倍」就是这么来的。
-   所以桶里**保留每一条明细自己的到达时刻**，取数时按段的 at 只取「同一次调用」那一簇；
-   老存档的明细没有 at（那时不记）→ 整桶相加，行为与改动前一致。 */
+/* ── (轮号, 步号) 为什么会重号，以及为什么必须靠 at 分开 */
 const TOK_SAME_CALL_GAP_MS = 30000;
 function dshTokPartOf(d) {
   return {
@@ -10127,10 +6432,7 @@ function dshTokPickAt(bucket, at) {
   }
   return out;
 }
-/* 会话的每步 token 表：Map("轮:步" → {in, out, calls, cacheRead, cacheWrite, reasoning,
-   provider, model, parts:[…]})。in = 计费输入；两个数都是 0 的桶照样留在表里（由展示层判断写不写）。
-   顶层那几个字段是**整桶合计**（老存档 / 没有段时刻时直接用），带时刻的取数走 dshTokPickAt。
-   一次算好挂会话上（签名不变就直接复用）—— 整表重绘时逐条消息问一次也只是读缓存。 */
+/* 会话的每步 token 表：Map("轮:步" → {in, out, calls, cacheRead, cacheWrite, reasoning, */
 function dshTokStepMapOf(st) {
   if (!st) return null;
   const sig = dshTokStepSigOf(st);
@@ -10214,15 +6516,7 @@ function dshTokShort(n) {
   return (v / 1000000).toFixed(2) + "M";
 }
 
-/* 一轮收尾消息的公共尾巴：思考 / 段快照 / 工具清单 ─────────────────────────
-   正常结束、被终止、出错三条收尾路径**共用一份口径**（需求「一轮结束后不要自动隐藏
-   或删除思考」）：think 段拼出的纯思考必须随消息归档（msg.reasoning + msg.segments）。
-   旧口径只有「正常结束」那条挂了这一份尾巴，终止与出错两条各 push 一条只有正文的消息 ——
-   那一轮里已经流式显示过的思考与工具时间线在收尾那一刻被整段丢掉，正是用户报的
-   「会话中的思考内容被错误移除了」。
-   runKey = 该会话这一轮的轨迹键（"agent:<会话id>"）；调用时机：msg.content 已写好。
-   段快照沿用既有落盘口径（agentSegsForDisk 只夹单段字数、段一条不丢；拼不回正文时
-   历史渲染自动退回整段 reasoning，一个字都不丢）。 */
+/* 一轮收尾消息的公共尾巴：思考 / 段快照 / 工具清单 ───────────────────────── */
 function agentRoundMsgTail(st, msg, runKey) {
   if (!msg || !runKey) return msg;
   const rsnLegacy =
@@ -10254,13 +6548,7 @@ function agentRoundMsgTail(st, msg, runKey) {
       usageSegs = segs;
     }
   } catch (_) {}
-  /* 每步 usage 明细（本次需求 · 修「每步 token 丢失」）：带上 (轮号, 步号) 随消息落盘 ——
-     历史轨迹（切走再切回、重启后）直接按键取数，不再靠时刻猜归步。
-     一次模型调用 = 一条，**一条都不裁**（用户口径「保留全部」；同一步多调用各自留一条，
-     界面显示该步合计，见 tokUsageStepNote）。
-     **本次需求起这一段还要被读回来**（dshUsageDetailsOf）：老形态的条目没有轮号，
-     落盘前按同一条消息的段轮号补齐 —— 不补这一位，历史轮次的 token 就永远取不到。
-     三条收尾路径（正常结束 / 终止 / 出错）都走本函数，故**终止与出错那一轮的用量同样留住**。 */
+  /* 每步 usage 明细（本次需求 · 修「每步 token 丢失」）：带上 (轮号, 步号) 随消息落盘 —— */
   try {
     const steps = typeof tokUsageStepsTake === "function" ? tokUsageStepsTake(st, runKey) : null;
     if (steps) msg.usageSteps = dshUsageStepsStampRound(steps, usageSegs);
@@ -10324,28 +6612,7 @@ function assistFinalizeMsg(aidSt, msg, rk) {
   return agentRoundMsgTail(aidSt, msg, rk);
 }
 
-/* ==================== 「思考」翻译（右侧小按钮） ====================
-   需求：会话里的每一段「思考」旁边给一个小按钮，点了就把这段思考翻译出来给用户看。
-   口径（三条，缺一不可）：
-     · 模型 = **该会话自己的模型**（dshTranslateScopeModel：scope 的会话 st.provider /
-       st.model，节点绑定会话按 node.agentSessionId / devSessionIds 找回）——
-       会话选哪家哪只就用哪家哪只，与这一轮推理同一份服务商与配额；
-       会话那一位取不到（老会话没选过模型且这家没有模型）才回落旧口径：
-       默认智能路由（preferredAgentProviderRoute）+ 该路由的 flash 档优先；
-     · 无思考：spec.effort = "off" ⇒ main.js applyTextThinkingEffort 下发
-       thinking:{type:"disabled"}，翻译请求不带推理，快且省；
-     · 译文校验 + 逐档重试：实测 flash 会原样复述英文原文或只回「以下是翻译：」，
-       这类返回一律不通过（dshXlateLooksTranslated），按「同模型常规提示词 → 同模型
-       强化提示词 → 该路由更强模型」逐档重试，全失败才判 error（绝不当成功缓存）；
-     · 按段缓存（S.thinkTrans），同一段只翻一次，命中即显示译文，可重复点开看。
-   思考段有两种渲染（历史消息 dshHistSegEl / 运行中 agentLiveSegsEl）与两种形态
-   （按段的时间线 seg、无段时的整段 m.reasoning），所以按钮 + 译文框拆成两个 builder
-   （dshThinkTranslateBtn / dshThinkTranslateRow），共用同一份状态。
-   **本次需求（用户口径）后它只活在思考弹窗里，而且只往一个地方写**：会话里那一行摘要条
-   （dshThinkRowEl）不挂按钮、也没有译文行；窗里**只有原文框**（翻译按钮挂在它的栏头），
-   点过翻译之后译文框才建出来（未点翻译时不显示译文框），译文本体写在译文框栏头**下方**
-   的框里 —— 翻完由 dshThinkPopPaintXlate 就地刷新那一个框（弹窗可能已被重画，按 DOM 找，
-   不 captured 引用）。原文与译文正文都按 Markdown 渲染（dshThinkMdHtml）。 */
+/* ==================== 「思考」翻译（右侧小按钮） */
 function dshThinkTransKey(scopeId, segKey) {
   return String(scopeId || "") + ":" + String(segKey == null ? "" : segKey);
 }
@@ -10353,10 +6620,7 @@ function dshThinkTransItem(scopeId, segKey) {
   const store = S.thinkTrans || (S.thinkTrans = {});
   return store[dshThinkTransKey(scopeId, segKey)] || null;
 }
-/* 翻译用谁：**该会话自己的模型**（会话 / 智能任务节点 / 开发块绑定会话各自选的
-   供应商 + 模型），会话那一位没选到才回落旧口径（默认智能路由 + flash 优先）。
-   返回 {route, model, prov} —— prov 由 dshTranslateProvider 解析，null = 这家没可用
-   API Key（调用方据此报「未找到可用文本服务商」）。 */
+/* 翻译用谁：**该会话自己的模型**（会话 / 智能任务节点 / 开发块绑定会话各自选的 */
 function dshTranslateModel(scopeId) {
   const own = dshTranslateScopeModel(scopeId);
   if (own && own.route && own.model) {
@@ -10393,10 +6657,7 @@ function dshXlateSessionOf(scopeId) {
   }
   return null;
 }
-/* 「该会话自己的模型」：st.provider / st.model 是运行时就近真源（见 app.js
-   createDevSessionForNode、ensureAgentSessionForNode，节点参数优先同步进会话）；
-   模型没写就取这家第一只（与运行时下发同一口径：provider + model 成对解析，
-   绝不出现「A 家的模型配 B 家路由」）。取不到可用服务商 / 模型 → null。 */
+/* 「该会话自己的模型」：st.provider / st.model 是运行时就近真源（见 app.js */
 function dshTranslateScopeModel(scopeId) {
   let route = "";
   let model = "";
@@ -10477,12 +6738,7 @@ function dshTranslateProvider(route) {
   } catch (_) {}
   return null;
 }
-/* ── 403「not eligible」：服务商 / 套餐没买到这个模型 ──
-   实测阿里云百炼 Token Plan 域名（token-plan.cn-beijing.maas.aliyuncs.com）对**所有**模型回
-   403 {"type":"AccessDenied.Unpurchased","message":"Access to model denied. Please make
-   sure you are eligible for using the model."}；这条错误重发几次都是同一结果，属于
-   「重发也不会有别的结果」的配置类失败（见 app-db.js 的重发闸注释）。
-   判据 = 报文自身（含网关 / 主进程给正文加的 HTTP 状态前缀），不看是哪个服务商。 */
+/* ── 403「not eligible」：服务商 / 套餐没买到这个模型 */
 function dshAccessDeniedText(s) {
   const t = String(s || "");
   return /AccessDenied|Unpurchased|not eligible|not_eligible|ineligible|(^|[^0-9])403([^0-9]|$)/i.test(t);
@@ -10576,12 +6832,7 @@ function dshXlatePick(route, model) {
   };
 }
 
-/* 换一只「另一只模型」来翻：按本机可用路由逐家挑。
-   现场（本次需求）：会话自己那只（deepseek-official · deepseek-v4-flash）与画布助手那只
-   （mtnode_qwen-token-plan-cn · deepseek-v4.1-flash）对同一段思考都原样复述，而候选链里
-   只有这两只同族 flash ⇒ 逐档重试其实是「同一只模型发两遍确定性请求」，第 2 遍必然同结果，
-   用户看到的永远是「翻译质量校验未通过（模型仍在输出原文）｜模型仍返回原文，已重试 2 次」。
-   对策：候选链必须真的换模型（换路由），flash 档优先、其余按原顺序。 */
+/* 换一只「另一只模型」来翻：按本机可用路由逐家挑。 */
 function dshXlateRankModels(models) {
   const list = (models || []).map((m) => String(m || "").trim()).filter(Boolean);
   const flash = list.filter((m) => /flash/i.test(m));
@@ -10626,14 +6877,7 @@ function dshXlateAltCandidates(route, tried) {
   }
   return out;
 }
-/* 翻译候选链：同一条思考按「便宜优先」逐档重试，**每档必须换一只真模型**。
-   实测（DeepSeek 官方 deepseek-v4-flash / v4-pro · thinking disabled）会**原样复述英文原文**
-   或只输出「以下是对这段思考的翻译：」这类元话术 —— 旧实现把这种返回也当成功缓存，
-   于是用户看到「译文」还是英文。对策：提示词收紧（system + user 分离，见下方 spec）+
-   译文校验 + 逐档重试，全部候选都拿不到像样译文才判失败（错误行里可点「重试翻译」）。
-   档序：① 该会话自己的模型 · 常规提示词 → ② 别的可用模型（换路由，flash 优先）· 常规提示词 →
-   ③ 该会话自己的模型 · 强化提示词 → ④ 该路由默认（更强）模型 · 强化提示词。
-   tried 去重键含路由：换了家之后的同名模型（各家都挂 deepseek-v4-flash）才会被当成新档。 */
+/* 翻译候选链：同一条思考按「便宜优先」逐档重试，**每档必须换一只真模型**。 */
 function dshTranslateCandidates(route, model, scopeId) {
   const out = [];
   const tried = [];
@@ -10664,18 +6908,7 @@ function dshTranslateCandidates(route, model, scopeId) {
   push(strong, true);
   return out;
 }
-/* 输出疑似「复述原文 / 元话术」而非译文时判不通过。
-   实测口径（本次需求补齐第 4 条 —— 它就是「翻译质量校验未通过」的真凶）：
-     · 输出与原文**同文**（去空白后逐字相同，或字符级重合度过高）⇒ 复述，不通过。
-       DeepSeek 的思考大多是「英文推理 + 本项目的中文原文 / 路径 / 术语」，这种混合文本
-       仍带中文 ⇒ 旧口径只要见中文就放行（第一条 / 第二条），于是「原样吐回来」被当成译文，
-       用户看到「译文」还是原文；反过来，模型有时把同一段回得一字不差，
-       所以同文判据必须放在语言占比判据**前面**，且与原文语言无关。
-     · 输出没有中文，且原文以中文为主 ⇒ 这是「中文→英文」的译文，通过；
-     · 输出没有中文，原文也以英文为主 ⇒ 模型原样吐回英文（复述），不通过；
-     · 原文以英文为主时，正文（剔掉代码块 / 行内码 / 链接 / 路径后的可读文字）前 400 字
-       英文占比 ≥ 80% ⇒ 仍是复述；代码与路径不算「没翻译」，所以先把它们剔掉再算占比；
-     · 开头就是「以下是这段思考的翻译：」式元话术（回的是任务分析不是译文）⇒ 不通过。 */
+/* 输出疑似「复述原文 / 元话术」而非译文时判不通过。 */
 const DSH_XLATE_CODE_RE = /```[\s\S]*?```|~~~[\s\S]*?~~~/g;
 function dshXlateProse(s) {
   return String(s || "")
@@ -10686,10 +6919,7 @@ function dshXlateProse(s) {
     .replace(/\s+/g, " ")
     .trim();
 }
-/* 同文判据：正常化（只留中日韩文字与字母数字）后的逐字相同，或字符级重合度 ≥ 0.8
-   （阈值 0.8 是实测取的口径：模型对同一段文本的复述常常只多/少一两个标点，
-   而真译文与原文的重合度远低于它）。太短（< 40 字）的返回不判同文，
-   否则「是的」「OK」这类短答也会被算成复述。 */
+/* 同文判据：正常化（只留中日韩文字与字母数字）后的逐字相同，或字符级重合度 ≥ 0.8 */
 function dshXlateEchoes(src, out) {
   const norm = (s) =>
     String(s || "")
@@ -10740,12 +6970,7 @@ function dshXlateLooksTranslated(src, out) {
   }
   return true;
 }
-/* 思考原文 / 译文正文 → HTML（本次需求「内容显示时支持 markdown，翻译也应当注意格式」）。
-   两道底线：
-     · HTML 先转义再交给应用唯一那份 Markdown 渲染入口（app-review.js 的 rvMarkdownHtml，
-       带公式渲染），模型输出因此不会被当 HTML 执行 —— 与旧口径（plainTextToLinkHtml）
-       同一条安全底线；
-     · 渲染入口拿不到（老构建 / 切片冒烟）就退回旧写法，绝不白框。 */
+/* 思考原文 / 译文正文 → HTML（本次需求「内容显示时支持 markdown，翻译也应当注意格式」）。 */
 function dshThinkMdHtml(raw) {
   const s = String(raw || "");
   if (!s.trim()) return "";
@@ -10935,10 +7160,7 @@ async function dshTranslateThinking(btn, scopeId, segKey, text, sig) {
     const cProv =
       cRoute === String(pick.route || "") ? pick.prov : dshTranslateProvider(cRoute);
     if (!cProv) continue; /* 这家没有可用 Key（候选链已过滤，这里只是兜底）*/
-    /* 提示词：**system 与 user 分开**。旧写法把「你是翻译引擎…」的英文指令与中文思考
-       塞在同一条 user 消息里，模型常把整段当成「继续推理的材料」原样复述 ——
-       这次实测（deepseek-v4-flash · thinking disabled）两种提示词都会把混合中英的思考
-       原样吐回，所以卡口放在 system，正文单独一条 user，不留「接着往下写」的余地。 */
+    /* 提示词：**system 与 user 分开**。旧写法把「你是翻译引擎…」的英文指令与中文思考 */
     const sysMsg = c.strict
       ? "You are a translation engine. Translate the user message into Simplified " +
         "Chinese (if it is already Chinese, translate it into English). Output ONLY the " +
@@ -11073,11 +7295,7 @@ function dshThinkTranslateBtn(text, scopeId, segKey, sig) {
   });
   return b;
 }
-/* 译文那一页：译文块（.dsh-seg-xlate 自己就是那个框）写在栏头下方的正文位里。
-   一次只画一页（本次需求）：页由 dshThinkPopPaintXlate 按需建 / 按需收，
-   建完切页由 dshThinkPopApplyTab 收口（用户正在看原文时翻译悄悄翻完也不抢焦点，
-   是用户自己点了「翻译」才切过去 —— 见 dshTranslateThinking）。
-   译文页按 DOM 序排在原文页**之前**（与 tabs 上「译文 · 原文」的排法一致）。 */
+/* 译文那一页：译文块（.dsh-seg-xlate 自己就是那个框）写在栏头下方的正文位里。 */
 function dshThinkPopPaintXlate(scopeId, segKey) {
   const root = document.querySelector(
     '.dsh-think-pop[data-xkey="' + String(dshThinkTransKey(scopeId, segKey)) + '"]',
@@ -11156,26 +7374,7 @@ function dshThinkPopSwitchTab(scopeId, segKey, which) {
   return dshThinkPopApplyTab(root, which);
 }
 
-/* ── 思考弹窗（本次需求 · 拷问共识 + 本轮调整）──────────────────────────────
-   原来会话里的思考段是 <details> 下拉：展开后正文被限高框在自己的小滚动区里，
-   会话本身也跟着被顶长 —— 用户口径「移除思考下拉，改为点击思考条目弹窗，
-   避免文字滚动影响浏览」。
-   现在的形态：会话里只留一行摘要条（思考 · N 字 + 强度进度条），点它开一只**居中弹窗**
-   （应用现有 #overlay：近全屏宽幅、正文区各自独立滚动、✕ / Esc 关；最小化已下线）。
-   本轮调整（用户口径，别再改回去）：
-     · 窗里**上方是一排 tabs：译文 / 原文**，一次只显示一页，两页各自独立滚动 ——
-       不再把译文框叠在原文框下面（用户口径：「出现上方一个 tabs 分别为原文和译文，
-       而不是合并在一起」）；
-     · **「译文」那枚排在左端、「原文」挨着它在右**（本轮用户口径：「译文 tab 放在
-       左侧原文（挨着）」）：两枚标签都常驻（窗一开就是「译文 原文」，用户还没点翻译
-       也看得见译文页在哪）；**译文页**仍按需建 —— 没译文时不建页、标签点了也切不过去
-       （dshThinkPopPaintXlate 按需建 / 按需收），正文写在译文页栏头下方的框里 ——
-       旧写法把译文框插进栏头、又在正文区画一次，用户看到的是多出来的两个框；
-     · 「复制 / 翻译」挂在 tabs 行右侧（两页共用一套操作）；
-     · 翻译仍走该会话自己的模型 + 按段缓存 + 译文校验那套，状态一并留在弹窗里；
-       **点「翻译」翻完即自动切到「译文」页**（本轮用户口径），用户自己挑过页之后
-       不再抢焦点。
-   每次只开一个（#overlay 是全应用独一份的宿主）；不记忆用户拖改的尺寸。 */
+/* ── 思考弹窗（本次需求 · 拷问共识 + 本轮调整） */
 let _dshThinkPop = null;
 function dshThinkPopClose() {
   _dshThinkPop = null;
@@ -11206,11 +7405,7 @@ function dshThinkPopCol(root, which, label) {
   root.appendChild(col);
   return { col, tools, paneEl };
 }
-/* 上方 tabs（本次需求）：译文 / 原文各占一页，不再把译文框叠在原文框下面。
-   结构：.dsh-think-pop-tabs（tabs + 右侧工具位，复制 / 翻译挂这里 —— 两页共用一套操作）
-          └─ button.dsh-think-pop-tab[data-think-tab="xlate|src"]
-   本轮口径（用户口径，别再改回去）：**「译文」那枚在左、「原文」挨着它在右**
-   （两枚都常驻：窗一开就是「译文 原文」的排法，用户点翻译前就看得见译文页在哪）。 */
+/* 上方 tabs（本次需求）：译文 / 原文各占一页，不再把译文框叠在原文框下面。 */
 /* tabs 上那一枚「译文」标签：常驻左端。按钮本身不认「有没有译文」——
    页的建 / 收由 dshThinkPopPaintXlate 管（没译文就不建页，标签点了也只是不出页）。 */
 function dshThinkPopTabBtn(root, which, label) {
@@ -11312,11 +7507,7 @@ function openDshThinkPop(desc) {
   bar.tools.appendChild(btn);
 
   body.appendChild(root);
-  /* 已经翻过（缓存命中 / 正在翻）：译文页照原样建出来；译文已成形就直接停在译文页，
-     否则停在原文页。这一笔必须挂在 **root 进文档之后** —— dshThinkPopPaintXlate 是按
-     `.dsh-think-pop[data-xkey=…]` 从文档里找回这只窗的，root 还捏在手上时它找不到窗
-     （旧写法就在这里白调一次：缓存命中回窗时译文页始终建不出来，定页由这一次 paint
-     末尾的 dshThinkPopApplyTab 收口，见 dshThinkPopPaintXlate）。 */
+  /* 已经翻过（缓存命中 / 正在翻）：译文页照原样建出来；译文已成形就直接停在译文页， */
   dshThinkPopPaintXlate(scopeId, segKey);
   const foot = document.getElementById("ovFoot");
   if (foot) {
@@ -11329,36 +7520,7 @@ function openDshThinkPop(desc) {
   _dshThinkPop = { scopeId: scopeId, segKey: segKey, text: txt };
 }
 
-/* ── 思考强度进度条（本次需求 · 本轮密度减半 + 只有满格到红）────────────────────
-   会话那一行原本写「◉ 思考 · N 字」：符号去掉，字数右侧补一条**小竖格**进度条
-   （像游戏里的电量格），用格数与颜色表达这段思考有多长。
-   格数口径（别再改回去）：按**对数**算 —— 100 字 = 1 格、100000 字 = 满格，
-   log10 在 100..100000 上线性插值后四舍五入。旧写法是「四档各 5 格」的阶梯（用户报
-   「档位错误」：字数差十倍格数却只差 5 格、短思考一上来就亮掉 1/4 条），上一版已改成
-   20 格对数；上一版再 ×10 到 200 格；**本轮用户口径：降低一倍的格子密度 → 100 格**
-   （只动密度，对数分格口径一个字没动），每格 3px 上下，仍比 20 格细 ——
-   相邻档字数看得出差别（脚本 test/smoke-think.js 有实跑断言：格数 ∈ 1..100、随字数单调不减）。
-   颜色口径（本轮用户口径）：**连续渐变 · 绿 → 橙 → 红，且只有满格才到红**。旧口径是四段跳变
-   （1–5 绿 / 6–10 黄 / 11–15 橙 / 16–20 红），段与段是硬边界，看着像「四档」而不是
-   一条刻度；上一版改成「按**亮格在亮段里的位置**插值」—— 用户随即报「变色有误，满格才是
-   红色，而非任何字数都是绿到红」：亮段从绿一直铺到红，几百字也顶着一截红，颜色就不像刻度了。
-   现在的口径：**亮段顶端色由「条有多满」定**（F = count / 格子总数 经**平方**压到三色渐变上：
-   F=0.5 只到 0.25、F=0.9 到 0.81、**只有 F=1 才到端点的红**），
-   亮段内部再按亮格自己的相对位置（i/(count-1) × 顶端比例）从端点绿插到该顶端色 ——
-   ⇒ 第 1 格恒绿、满格时末格正红、不满格时红只可能出现在最后那一点上。
-   三只端点色**只认主题令牌**（--think-bar-done-from/mid/to，真值写在 css/dsh.css 的
-   .dsh-think-meter 上），JS 运行时读回来做 sRGB 插值 —— 深浅两套主题各取自己那一份，
-   JS 里没有一个硬编码色值（fallback 只兜「样式还没上 / 元素不在文档里」这一种情况）。
-   刻度数字不写在条上（那一行只有 10.5px 高，节点内会话更窄），含义放在 tooltip 里。
-   性能口径（用户明确要求「不要因为这个改动占用系统资源」）：
-    · 格子数**恒定 DSH_THINK_BAR_CELLS**、一次建好，宽度交给 flex —— 不挂 ResizeObserver、
-      不算宽度、也不量格子宽度（50 格只是一次 appendChild 循环）；
-    · 流式刷新只在**格数变了**时才动 DOM（dshThinkBarPaint 里先比再写）：一次写亮格的
-      .on 与 background，格数没变就地 return —— 逐字刷新不重建格子、不整表重绘；
-    · 字数文字照旧每次刷新（那本来就要改一个 textContent）。
-   历史（别再踩）：上一版把颜色档类 tb-tN 贴在**行** button 上、填充表却锚在
-   .dsh-think-meter 上，两边错位 ⇒ 填充表一条都没命中，格子全落暗底，用户看到的是
-   「无论多少字都满格且灰」。现在 .on 与渐变色都写在格子自己身上，锚点错位不可能再发生。 */
+/* ── 思考强度进度条（本次需求 · 本轮密度减半 + 只有满格到红） */
 const DSH_THINK_BAR_CELLS = 50;
 /* 渐变三只端点色（绿 → 橙 → 红）的令牌名：真值在 css/dsh.css 的 .dsh-think-meter 上 */
 const DSH_THINK_BAR_DONE = {
@@ -11402,14 +7564,7 @@ function dshThinkRampAt(t, m) {
     ? dshThinkMixRgb(m.from, m.mid, k * 2)
     : dshThinkMixRgb(m.mid, m.to, (k - 0.5) * 2);
 }
-/* 第 i 格（0 基）在**已点亮 count 格**里的颜色 —— 本轮用户口径「满格才是红色」：
-   ① 亮段**顶端**（第 count 格）的颜色 = 三色渐变里「条有多满」对应的那一点，
-      由 dshThinkFillAt(count, 总数) 给出 —— 满格 F=1 → 正好端点红，
-      半满只到渐变的 0.25（绿）、九成满到 0.81（偏橙红），
-      几百字的短思考整段都在绿→橙之间，不会顶着红；
-   ② 亮段内部按亮格自己所在的比例（i/(count-1) × 顶端比例）从绿插到该顶端色 ——
-      不满格时**不可能有哪一格等于端点红**（顶端色本身就不是端点红）。
-   ⇒ 第 1 格恒绿；只有 count 顶满 DSH_THINK_BAR_CELLS 时末格才落到端点红。 */
+/* 第 i 格（0 基）在**已点亮 count 格**里的颜色 —— 本轮用户口径「满格才是红色」： */
 function dshThinkFillAt(count, total) {
   const cnt = count > 0 ? count : 1;
   const tot = total > 0 ? total : cnt;
@@ -11460,11 +7615,7 @@ function dshThinkBarEl() {
   }
   return bar;
 }
-/* 字数 → 对数格数（1..DSH_THINK_BAR_CELLS）：100 字 = 1 格、100000 字 = 满格（50 格）；
-   中间按 log10 在 100..100000（即 log 2..5）上线性插值后四舍五入 —— 本轮 50 格（密度再减半），
-   1 格 ≈ 1.20 倍字数，长思考不会被早早顶满、短思考也不会一上来就亮掉 1/3 条。
-   边界口径：≤100 一律 1 格（有思考就亮一格，不出现空条）、≥100000 直接满格
-   （不引「+」号等新文案）。 */
+/* 字数 → 对数格数（1..DSH_THINK_BAR_CELLS）：100 字 = 1 格、100000 字 = 满格（50 格）； */
 function dshThinkCellsOf(n) {
   const v = Number(n) > 0 ? Number(n) : 0;
   if (v <= 100) return 1;
@@ -11579,11 +7730,7 @@ function dshSegToolAt(pool, seg) {
   }
   return -1;
 }
-/* 上下文注入行（本次需求 · 对齐上游 dsh-client-ui-chat 的 context 行）：
-   上游 Chat 在**所有档位**下都不显示普通上下文注入与系统提示行，只在「上下文里发生了
-   会改变工具集的变化」时留一行（chat-visibility 口径，见 dsh-client-ui-chat/README.zh.md）。
-   文案口径同上游 message.toolAdded / toolRemoved / toolsAdded / toolsChanged：
-   工具少就逐个点名（已添加工具：read），多了只报个数（新增 N 个，移除 M 个）。 */
+/* 上下文注入行（本次需求 · 对齐上游 dsh-client-ui-chat 的 context 行）： */
 function dshContextText(seg) {
   const names = (seg && seg.names) || {};
   const list = (v) =>
@@ -11624,14 +7771,7 @@ function dshContextRowEl(seg) {
   return d;
 }
 
-/* ── 自动压缩段（任务 3/8 · 上下文压缩的轨迹行）────────────────────────────────
-   网关把 compaction/start · summary · end 转成 compaction 帧（app-db.js 的
-   traceFeedEvent → tracePush 落成 k:'compact' 段）。这里按 phase 画三态：
-     · start   —— 一行「正在压缩上文…」（扫光态，见 css/dsh.css 的 .dsh-compact.run）；
-     · summary —— 一行「上下文已自动压缩 · N 条 · 原约 X tok」，点开压缩浮层
-                  （摘要正文 + 这次被带走的工具调用，只读）；
-     · error   —— 一行「自动压缩失败：…」，不进统计、也不写进会话正文。
-   段上的统计只在真有值时才念出来（不拿 0 冒充「压掉了 0 条」）。 */
+/* ── 自动压缩段（任务 3/8 · 上下文压缩的轨迹行） */
 function dshCompactTokText(n) {
   const v = Number(n) || 0;
   if (!v) return "";
@@ -11792,14 +7932,7 @@ function dshCompactRowEl(seg) {
   return btn;
 }
 
-/* ── 时间线里的「⚡插话」项（本次需求）──────────────────────────────────────
-   用户口径：插话应当**插入会话中**，而不是排在整段会话的前面或后面。
-   做法：插话在它发生的那一刻由 app-db.js 的 tracePush(kind='steer') 落成时间线上的一段，
-   段序就是时间序 —— 之前已写出的思考 / 正文就地定稿，之后产生的思考 / 工具 / 正文都排在
-   它下面（历史与运行中两条渲染路径共用本函数，见 dshHistSegEl / agentLiveSegsEl）。
-   形态：琥珀左轨 + 「⚡插话」小标签 + 用户原话（纯文本、保留换行），配色与消息级 ⚡ 气泡
-   （.dsh-msg-steer / .dsh-steer-tag）同一套。
-   注意：它是**用户的发言**，所以不折进历史「过程」折叠里（见 histProcSplitOf）。 */
+/* ── 时间线里的「⚡插话」项（本次需求） */
 function dshSteerSegEl(seg) {
   const txt = String((seg && seg.text) || "");
   if (!txt.trim()) return null;
@@ -11880,11 +8013,7 @@ function dshHistSegEl(seg, pool, nodeId, idx, n, showThink, msgAt, policy, tok) 
   }
   if (seg.k === "tool") {
     const at = dshSegToolAt(pool, seg);
-    /* 配不上记录也**绝不丢这一项**（本轮修复 · 用户报的「重启后 agent 行为整块消失」）：
-       段快照与工具记录是两个来源，老存档 / 轮中快照里存在「有 tool 段、没有记录」的形态，
-       过去这里直接 return null —— 于是那些轮次的工具卡全部消失，只剩思考行。
-       现在按段自己的 callId / step / 时刻补一条占位记录：卡片照常出现在时间线上，
-       名字标「记录缺失」（参数 / 结果本来就没有，不编）。 */
+    /* 配不上记录也**绝不丢这一项**（本轮修复 · 用户报的「重启后 agent 行为整块消失」）： */
     const t =
       at >= 0
         ? pool.splice(at, 1)[0]
@@ -11898,12 +8027,7 @@ function dshHistSegEl(seg, pool, nodeId, idx, n, showThink, msgAt, policy, tok) 
             at: Number(seg.at) || 0,
             _noRec: true,
           };
-    /* 两层（与思考段**同一口径**，见上方 dshSegTimeAttach 的说明）：
-         外层 .dsh-seg-tool-wrap = 时刻栏宿主，**自己不上色**（透明、只让出左侧时刻栏）；
-         内层 .dsh-seg-tool      = 视觉盒（2px 青轨 + 淡青底 + 内边距）。
-       为什么必须分两层（用户口径「颜色和左侧竖条不该被拉伸到时间的左边，应当与思考一致」）：
-       青轨是 border-left、青底是 background，两者都以**元素自己的左边框**为起点 ——
-       宿主兼皮肤时这个起点在时刻栏**左边**，于是颜色把时刻一起裹了进去。 */
+    /* 两层（与思考段**同一口径**，见上方 dshSegTimeAttach 的说明）： */
     const box = document.createElement("div");
     box.className = "dsh-seg dsh-seg-tool";
     /* 段的 2px 左轨与淡底按**工具族**上色（本次需求 · 与轨迹轴上的块同源）：
@@ -11924,15 +8048,7 @@ function dshHistSegEl(seg, pool, nodeId, idx, n, showThink, msgAt, policy, tok) 
   }
   return null;
 }
-/* live 行：按轨迹段序输出（think → details 折叠 / say → 正文 / tool → chips / err → ⚠）
-   opts（可选，只有「次要渲染面」传，见简报区里运行中那一轮）：
-     · secondary === true → 这一面是**同一个会话的第二份**渲染（简报区里运行中那一轮）：
-       不挂 #agent-stream / #agent-think（那两个 id 是「就地更新落点」，全文档只能有一枚、
-       且永远属于原始子 Tab 那一份；次要面照旧写 dataset.segIdx，正文由 dshSegSetStreamText
-       按段序就地写 —— 同一个函数、同一段文本，不重渲 markdown）；
-       不写「本步 token」（次要面只喂 say / err 段，段序与「步」不对齐，算出来的数是错的）；
-       不挂服务端工具块（联网搜索那一条在原始子 Tab 里，搬过来就是第二份）。
-   对账口径一个字不变（row._dshItemsRef / row._dshRound / 未回来的工具卡回退起点）。 */
+/* live 行：按轨迹段序输出（think → details 折叠 / say → 正文 / tool → chips / err → ⚠） */
 function agentLiveSegsEl(row, st, live, items, opts) {
   const secondary = !!(opts && opts.secondary === true);
   const ownIds = !secondary;
@@ -11948,30 +8064,12 @@ function agentLiveSegsEl(row, st, live, items, opts) {
   /* 正在增长的思考段未必是尾段：agent 每步「思考 → 工具」，思考段后面还会挂
      tool 段，所以按 tracePush 打的 open 标记认它，而不是认 items 末尾。 */
   const anyOpenThink = items.some((x) => x && x.k === "think" && x.open === true);
-  /* ── 一轮**不封顶**（本次需求 · 用户口径「移除该计量的最大个数限制」）─────────────
-     原来这里只从最近 AGENT_MAX_VISIBLE_ITEMS（200）条起渲染，前面的段折成一行
-     「已折叠更早的运行条目：N」而且运行中展不开 —— 用户看到的就是「只显示最新的几十条」。
-     现在全量常驻（与「显示更早内容」那条历史窗口不是一回事：那条是用户手点的分页）。
-     不封顶的代价怎么收住：**一段的 DOM 只在它首次出现时建，重绘时复用**（下面的对账口径）
-     —— 否则长任务里「每来一帧就把上千段重建一遍」正是卡死的来源。
-     索引一律用 items 里的绝对序号：流式就地更新按 dataset.segIdx 找尾段，不能错位。 */
+  /* ── 一轮**不封顶**（本次需求 · 用户口径「移除该计量的最大个数限制」） */
   const round = typeof agentTraceRound === "function" ? agentTraceRound("agent:" + st.id) : null;
   const tokMap =
     !secondary && typeof dshTokStepMapOf === "function" ? dshTokStepMapOf(st) : null;
   const built = Array.isArray(row._dshSegEls) ? row._dshSegEls : null;
-  /* 对账（三条全中才敢复用）：
-       · 同一份 items 数组（tracePush 就地追加 = 同一个引用；换轮 = traceReset 换新数组）；
-       · 同一轮号；
-       · 已建段数 ≤ 现在的段数（变少 = 内容换了，整份重建）。
-     复用起点**往前退**：
-       · 尾段一律重画（它可能在两帧之间变了身份：流式正文刚收口 → 要按 markdown 重画；
-         工具卡从「运行中」转「已完成」）；
-       · 再往前退到**最早的「还没回来的工具卡」**：并行调用里先发的那个可能迟迟不回，
-         而它后面早已追加了别的段 —— 只认尾段的话，它就会一直停在「运行中」（改动前
-         每次都整表重绘，所以看不出来）。扫描一次已建段即可（O(段数)，比建 DOM 便宜得多）。
-     于是每帧的构建量是 O(新增段数 + 未定稿的工具卡数)，不是 O(总段数)。
-     还要清掉上一帧挂在尾段上的那几枚 id（#agent-stream / #agent-think + dataset.segIdx）：
-     被复用的段一定不再是尾段，id 留在它身上 = 下一帧的就地更新写错元素（重复 id）。 */
+  /* 对账（三条全中才敢复用）： */
   /* 段 → 工具记录：与下面工具分支**同一份配对口径**（callId 优先，老数据退回落 step） */
   const toolOfSeg = (sg) =>
     !sg || sg.k !== "tool"
@@ -12073,11 +8171,7 @@ function agentLiveSegsEl(row, st, live, items, opts) {
       const d = document.createElement("div");
       d.className =
         "dsh-seg dsh-seg-say" + (seg.k === "err" ? " dsh-seg-err" : "");
-      /* 「流式尾段」= 还在逐 token 增长的那一段：只有它走纯文本（省掉每块重渲 markdown）。
-         已收口的正文段（say-end 已到，段上 open=false）虽然仍是尾段，但它已经定稿 ——
-         必须按 markdown 渲染，否则会话最终答复（按定义就是最后一个正文段）会一直以
-         未渲染原文的形态留在屏上，直到本轮整体重绘才变回来（用户看到的「最终答复
-         没渲染 md」）。err 段不参与该判定（可能被后续同 step 的错误续写）。 */
+      /* 「流式尾段」= 还在逐 token 增长的那一段：只有它走纯文本（省掉每块重渲 markdown）。 */
       const stillStreaming = streaming && !(seg.k === "say" && seg.open === false);
       if (stillStreaming) {
         /* 正在流的正文段：纯文本 + 旧 id（次要面不挂 id，见函数头 opts），
@@ -12100,13 +8194,7 @@ function agentLiveSegsEl(row, st, live, items, opts) {
         );
         d.appendChild(md);
       }
-      /* 这一项自己的时刻（段 at）：**在写完正文之后再挂** —— 时刻栏是元素的第一只子节点，
-         上面的 textContent 赋值会把子节点清空一次（就地更新路径另见 dshSegSetStreamText）。
-         **空白正文段不挂时刻**（用户口径「移除会话新一轮额外的第一个时间显示，会和第一个
-         消息的时间造成重叠」）：模型偶尔先吐一个只有空白的正文增量（"\n" 之类），它成了一段
-         零高的 .dsh-seg-say —— 时刻栏却是绝对定位挂在宿主顶上的，于是与下一个段的时刻叠成
-         重影。历史路径本来就按 !txt.trim() 直接跳过这种段；这里保留元素（流式就地更新要有
-         落点），只是不挂时刻 → 元素回到 :empty（display:none），不占位也不显示时间。 */
+      /* 这一项自己的时刻（段 at）：**在写完正文之后再挂** —— 时刻栏是元素的第一只子节点， */
       if (seg.k === "err" || String(seg.text || "").trim())
         dshSegTimeAttach(d, seg.at, 0, 0, tok);
       segEls[i] = d;
@@ -12167,10 +8255,7 @@ function agentLiveSegsEl(row, st, live, items, opts) {
       }
     }
   }
-  /* 服务端工具块（联网搜索 / 阅读链接）：挂在 live 行**最末尾**（历史消息那一支挂在正文之后）。
-     段对账只认 _dshSegEls 里的元素，这一块不在其中，所以每次走这里都「先摘旧的、再挂新的」，
-     重绘多少次都只有一条（每帧都会重走本函数）。次要渲染面不挂它（见函数头 opts）：
-     那一面只画这一轮的正文，联网搜索那一条留在原始子 Tab 里。 */
+  /* 服务端工具块（联网搜索 / 阅读链接）：挂在 live 行**最末尾**（历史消息那一支挂在正文之后）。 */
   let oldWt = null;
   for (const kid of row.children)
     if (kid && kid.classList && kid.classList.contains("dsh-webtool-live")) oldWt = kid;
@@ -12178,19 +8263,7 @@ function agentLiveSegsEl(row, st, live, items, opts) {
   const wtEl = secondary ? null : agentWebToolLiveEl(st);
   if (wtEl) row.appendChild(wtEl);
 }
-/* ==================== 服务端工具块（联网搜索 / 阅读链接）的渲染 ====================
-   数据源：msg.webTools = 上游扩展块**原样**数组，每项 {kind, choiceIndex, data, at}
-   （onEvent 攒进 st._webTools → agentRoundMsgTail 带进消息 → 随会话落盘 → 下一轮原样回传）。
-   kind 三档，真源是 dsh/gateway/deepseek-web-tools.mjs 的 EXTENSION_KINDS：
-     · server-tool-progress：单条进度事件
-       {type:"call_started"|"call_completed"|"step_reasoning_done", step,
-        call:{type, kind, action, status, sources|page}}；
-     · server-tool-calls：收尾账本（一帧一组）
-       [{index, reasoning_content, calls:[{type, kind, status, action, sources|page, signature?}]}]
-       —— deepseek_read_url 的 call 带 signature：**回传要用，这里只读**；
-     · annotations：行内引用区间
-       [{type:"url_citation", url_citation:{url, title, start_index, end_index}}]。
-   本段只**读**这份数据：摘要、参考来源、逐次调用全部现算，一个字节都不回写（signature 不动）。 */
+/* ==================== 服务端工具块（联网搜索 / 阅读链接）的渲染 */
 function dshWebToolFacts(blocks) {
   const out = {
     searches: 0,
@@ -12240,11 +8313,7 @@ function dshWebToolSummaryText(f) {
   if (!parts.length) parts.push(I18n.t("联网搜索"));
   return I18n.t("联网搜索") + " · " + parts.join(" · ");
 }
-/* 参考来源那一行：最多 8 条，多出来的折成「+N」。外链一律交宿主系统浏览器打开
-   （与应用里其它外链同一口径，见 app-auth.js / app-deepseek.js 的 openExternal）。
-   numOf：url → 编号（行内角标用的同一份编号，见 dshWebToolCiteIndex）。有号就带上
-   「[n]」，让「正文里第 n 条」与「这里第 n 条」对得上；没有号（老会话 / 无 annotations）
-   就照旧只写标题。 */
+/* 参考来源那一行：最多 8 条，多出来的折成「+N」。外链一律交宿主系统浏览器打开 */
 function dshWebToolSourcesEl(f, numOf) {
   const all = Array.isArray(f && f.sources) ? f.sources : [];
   if (!all.length) return null;
@@ -12292,11 +8361,7 @@ function dshWebToolSourcesEl(f, numOf) {
   }
   return row;
 }
-/* ── 搜索 / 抓取卡片 ────────────────────────────────────────────────────────
-   一次服务端工具调用 = 一张卡，全部由 msg.webTools（上游原始扩展块）现算：
-     · 搜索卡：查询词 + 命中结果（站点名 / 标题 / 链接），失败态写出 error_code；
-     · 抓取卡：URL + 页面标题。
-   卡片只是把同一份数据换个读法 —— 一个字段都不写回（signature 还在原处，见上一段注释）。 */
+/* ── 搜索 / 抓取卡片 */
 /* 短串：卡片一行只放得下这么多，余下的进 title（悬停看全） */
 function dshWtClip(s, n) {
   const t = String(s == null ? "" : s);
@@ -12513,12 +8578,7 @@ function dshWtCardEl(card) {
   return card && card.read ? dshWtReadCardEl(card) : dshWtSearchCardEl(card);
 }
 
-/* ── 行内引用角标（url_citation）───────────────────────────────────────────
-   数据：annotations 块 [{type:"url_citation", url_citation:{url,title,start_index,end_index}}]，
-   start/end 是**最终答案正文的字符区间**（不是 token，见 docs/deepseek-web-tools-probe.md §2.2），
-   一段话可以叠多条。同一条 URL 只给一个编号（按起点排序），正文里的角标与「参考来源」
-   那一排用同一份编号；点角标在它旁边弹一张来源卡（标题 / 站点 / URL / 打开）。
-   渲染只读这份数据，一个字节都不改。 */
+/* ── 行内引用角标（url_citation） */
 function dshWebToolCiteIndex(blocks) {
   const out = [];
   const seen = new Map();
@@ -12915,12 +8975,7 @@ function updateAgentLiveThink(st) {
       !rowBtn ||
       Number(rowBtn.dataset.segIdx) !== idx
     ) {
-      /* 新起一段思考（段序变了 / 那一行还没挂上）：**不要整表重建** ——
-         整表重建会把全部历史消息连同 markdown 重新渲一遍，长会话实测 0.5s 级，
-         而这里要的只是「把新出现的这一段挂上来」。agentLiveRepaint 走的是
-         agentLiveSegsEl 的逐段对账：只为新增段建 DOM，历史一段都不碰；
-         拿不到 live 容器时它自己也只会排一次 agentRebuildSoon（400ms 合并闸），
-         不再同步砸一次整表重建。 */
+      /* 新起一段思考（段序变了 / 那一行还没挂上）：**不要整表重建** —— */
       try {
         if (typeof agentLiveRepaint === "function") agentLiveRepaint(st);
         else renderAgentSession();
@@ -12938,11 +8993,7 @@ function updateAgentLiveThink(st) {
       else rowBtn.textContent = dshThinkSumLabel(txt.length);
     }
     dshThinkBarPaint(rowBtn.querySelector(".dsh-think-meter"), txt.length);
-    /* 全文只在弹窗里读：弹窗若正开着这一段，正文跟着长（见 openDshThinkPop 的 live 分支）。
-       正文按 Markdown 渲染（本次需求），所以这里也走 dshThinkMdHtml 这同一个入口。
-       **限到 100ms 一次**（本次需求 · 思考期间不卡）：思考是逐 token 到达的，30fps 合并后
-       仍有每秒 30 次「整段思考文本重渲 markdown」——长思考时这比摘要条那点开销大一个量级。
-       段一收口（open=false）立刻补一次完整渲染，最后几个字不会漏。 */
+    /* 全文只在弹窗里读：弹窗若正开着这一段，正文跟着长（见 openDshThinkPop 的 live 分支）。 */
     const popMd = document.querySelector(
       '.dsh-think-pop [data-think-pop="src"] .dsh-think-pop-md',
     );
@@ -12951,21 +9002,7 @@ function updateAgentLiveThink(st) {
   });
 }
 
-/* ══ 消息「复制 / 保存」动作条（会话 · 画布助手 · 专家团单聊共用）══════
-   模型常把答案写成代码块或 Markdown 文档（标题 / 表格 / 列表 / 引用）：在聊天气泡里
-   手动选中复制会把折行、行号、省略号一起带走，想直接拿去用很别扭。这里在消息**最下方**
-   （正文之后、时间行之前）补两枚按钮：
-     · 复制 ＝ 把这条内容原文写进剪贴板；
-     · 保存 ＝ 另存为文件（走主进程 file:saveDialog + file:writeText，位置由用户选，
-       永不落应用目录 —— 见 AGENTS.md「数据不落应用文件夹」）。
-   取哪一份内容（唯一口径，勿在别处另写一套）：
-     · 「纯代码消息」＝ 整条正文除一个围栏代码块外没有别的实质内容 → 取围栏内的代码，
-       保存按语言给扩展名（```python → .py，认不出 → .txt）——这正是用户要拿去跑的东西；
-     · 其余（正文夹代码 / 夹结构）→ 取整条正文原文（Markdown 源），一个字不丢。
-   出现条件（dshMsgNeedActions）：正文含围栏代码块，或含标题 / 表格 / 引用 / 列表这类
-   块级 Markdown 结构。纯段落（只加粗 / 行内码 / 链接）不出现 —— 那种消息沿用时间行里
-   原有的小「复制」按钮，免得一条消息上挂两枚一模一样的「复制」（见 dshMsgBlock 尾部）。
-   按钮是渲染期产物、随消息重绘重建（重绘＝内容变了，正该重建），不额外持久化。 */
+/* ══ 消息「复制 / 保存」动作条（会话 · 画布助手 · 专家团单聊共用） */
 /* 整条消息就是一个围栏代码块（围栏外除空白无内容）：捕获语种与代码正文 */
 const DSH_MSG_CODE_ONLY_RE =
   /^[ \t]*(`{3,}|~{3,})([^\n]*)\n([\s\S]*?)\n?[ \t]*\1[ \t]*$/;
@@ -13185,10 +9222,7 @@ function dshMsgActionBar(text, role) {
   return bar;
 }
 
-/* 每轮末尾的「重新播放语音播报」按钮（本次需求）：
-   自动播报一轮只念一次（短回复原样念，长回复先摘要），用户想再听一遍就点这里。
-   取的是这一轮**实际播过的**那段话（m._tts，见 app-tts.js onTurnEnd 的回调）；
-   老消息没这一位就按正文重走一遍 summarize，语音开关没开时按开关同一路径启用。 */
+/* 每轮末尾的「重新播放语音播报」按钮（本次需求）： */
 function dshTtsReplayBtn(m) {
   const b = document.createElement("button");
   b.type = "button";
@@ -13244,11 +9278,7 @@ function dshCopyBtn(m, cls) {
   return b;
 }
 
-/* ── 用户消息正文里的内嵌图：整行 `![名称](绝对路径)` 就地渲染成缩略图 ──
-   图行是「那时那张图」的原始记录（正文框插入时的原样），所以历史消息回看时
-   缩略图照旧在（与运行链是否可下发无关）；点缩略图开灯箱看原图。
-   其余行照旧纯文本 + 链接；相对引用的图行没有基准目录 → 保留原文
-   （与输入框胶囊条同一口径：显示不出来的不假装显示）。 */
+/* ── 用户消息正文里的内嵌图：整行 `![名称](绝对路径)` 就地渲染成缩略图 */
 /* 转义：全局 escapeHtml 缺席时（单文件切片冒烟）就地兜一份，与本文件其余守卫同口径 */
 function dshEscHtml(s) {
   if (typeof escapeHtml === "function") return escapeHtml(s);
@@ -13274,19 +9304,7 @@ function dshUserImgHtml(l, m) {
     '">'
   );
 }
-/* ── 用户消息正文：**也走 markdown**（本次需求 · 会话里的用户输入不全是手打的）──────
-   起因：长任务 / 工作流 / 派单模板会把一整段带标题、列表、表格、围栏的正文自动写进输入框
-   （「【任务流程】…」「【系统设定】…」这类整段派单就是），以前一律按纯文本 pre-wrap 贴出来，
-   屏上就是一大坨 `#` / `-` / ``` 原文。
-   现在正文走与 AI 回复**同一条管线**（renderMarkdown = renderer/md-render.js：先转义再解析、
-   公式同源、链接只放行 http(s)），并吃 dshMdCached 的缓存（历史消息整表重建不再逐条重解析）。
-   两条必须保持原样（图照旧能看 · 代码里的图行别被当成图）：
-     ① 整行 `![名称](绝对路径)` 仍是**缩略图 + 灯箱**（MTInlineImg 那条链：src 是 file:/// URL、
-        带 data-dsh-img-path）。做法与公式同一手法 —— 解析前换成 PUA 占位符（marked 原样保留
-        PUA 字符），解析完再换回缩略图 HTML；绝不让 marked 自己出 <img>（反斜杠 / 相对路径
-        会变成裂图，也没有灯箱要的本机路径）。引用显示不出来的图行（相对路径）照旧退成原文。
-     ② 代码围栏里的那行「图行」是代码原文、不是图：围栏状态机里不认它。
-   渲染器缺席时（切片冒烟 / 极端兜底）退回改动前的纯文本 + 链接 + 图行缩略图，绝不白屏。 */
+/* ── 用户消息正文：**也走 markdown**（本次需求 · 会话里的用户输入不全是手打的） */
 const DSH_USER_IMG_TOK_RE = /\uE002(\d+)\uE003/g;
 /* 围栏行（``` / ~~~）：字符用 Unicode 转义写 —— 源码里不出现反引号，
    测试的切片器按引号跳字符串，看见反引号会当成模板串把函数体切坏。 */
@@ -13374,22 +9392,9 @@ function bindDshUserImgOpen(body) {
     openImageLightbox(p, img.getAttribute("alt") || "");
   });
 }
-/* ── 已撤：轮次过程折叠行（原 dshTurnProcessFold）───────────────────────────
-   它把一轮里的工具 / 上下文注入段搬进一行「✓ 已完成 · 用时 X · N 次工具调用」的
-   折叠条（对齐上游 turn-process 行）。**本轮需求（用户口径）撤掉**：
-   「工具调用不应当被收纳，否则会和工具在顺序上分离」—— 段行被搬进折叠体之后，
-   工具卡就不再待在它发生的时间线位置上（思考与答复留在外面，只有工具被搬走）。
-   现在：段一律按段序内联渲染，全局档位只在 showThink / expandThink / expandProcess
-   三位上分档（见 dshPolicyOfView），会话级「显示思考」开关另覆写 showThink 那一位。
-   **不要再把它加回来** ——
-   回归口径见 test/smoke-session-markers.js [6]（钉住模块里没有折叠行、段按序内联）。 */
+/* ── 已撤：轮次过程折叠行（原 dshTurnProcessFold） */
 
-/* ── 手动压缩后的折叠行（本次开发需求 · 拷问共识）──────────────────────────────
-   被压掉的那段历史在**原位**折成一行「已压缩的历史 · N 条」：默认收起（组内消息一条都
-   不渲染），点开按会话其它消息同款的完整时间线回看（正文 + 工具 + 思考按当前「显示思考」
-   档位）；每次压缩各占一行（旧折组不并入新组，见 agentCompactRun）。
-   注意：折叠只影响**渲染**与**下发上下文**（app-db.js 的 agentHistoryEntries 过滤 _fold），
-   会话的轮次 / 时间区间 / 轨迹 / Token 报告 / 导出照旧包含这些消息（用户口径）。 */
+/* ── 手动压缩后的折叠行（本次开发需求 · 拷问共识） */
 function agentFoldCountOf(msgs, gid) {
   let n = 0;
   for (const m of msgs || []) if (m && String(m._fold || "") === String(gid)) n++;
@@ -13459,10 +9464,7 @@ function compactUsageTextOf(rec) {
     o: typeof dshTokShort === "function" ? dshTokShort(out) : String(out),
   });
 }
-/* 一条压缩记录这次带走的工具调用（任务 4/8）：
-   · 手动压缩 —— 按折组 id 从被折消息的 m.tools **实时**取（不另存副本）；
-   · 自动压缩 —— 取记录里网关给的精简清单（只有名称 + 结果首段）。
-   统一成 {name, args, result, error}，渲染侧不必再判来源。 */
+/* 一条压缩记录这次带走的工具调用（任务 4/8）： */
 function compactToolItemsOf(st, rec) {
   const out = [];
   if (!rec) return out;
@@ -13644,10 +9646,7 @@ function initProgressRowEl(m, nodeId, idx) {
   return row;
 }
 
-/* 「用户主动关闭会话」状态行（本次需求 · 消息由 app-db.js 的 userClosedTrace 落盘）：
-   中性一行 —— 不是红字报错、也不套 AI / 你 的气泡头（这一轮既不是模型发言，
-   也不是用户发言）。右侧一枚「详情」按需展开原始工程报文（exit code / stderr tail），
-   默认收起：用户要的是「我自己关的」这一句话，排查时才看报文。 */
+/* 「用户主动关闭会话」状态行（本次需求 · 消息由 app-db.js 的 userClosedTrace 落盘）： */
 function userClosedRowEl(m, nodeId, idx) {
   const row = document.createElement("div");
   row.className = "dsh-msg dsh-msg-bnote dsh-msg-closed";
@@ -13691,16 +9690,7 @@ function userClosedRowEl(m, nodeId, idx) {
   return row;
 }
 
-/* ── 历史消息的 markdown 渲染缓存（本次需求 · 会话运行期间画布卡顿 · 主因之一）────
-   事实：整表重建 202 条带代码块的消息实测 233~256 ms，而流式刷新本身只要 0~1 ms —
-   也就是说「顿一下」几乎全是重建里那一遍 renderMarkdown 解析。消息正文一旦定稿就不再
-   变化，所以按正文原文留一份 HTML 缓存：命中即零解析，重建只剩建 DOM 与贴样式。
-   缓存按「正文原文」留一份 HTML：命中即零解析，重建只剩建 DOM 与贴样式。
-   正文一变（流式尾巴还在长 / 编辑 / 重发）对不上就重算，绝不显示旧内容。
-   同一份缓存也给「分段轨迹里的正文段」用（见 dshSegEl 的 say 分支）：分段消息重建
-   时同样会把每一段重解析一遍，长的多步消息里这一笔比正文本身还大。
-   存在 WeakMap 而不是挂到消息 / 段对象上：段对象会随会话一起落盘（见 agentSegsForDisk），
-   往上面塞一份 HTML 会把会话文件撑大；WeakMap 的键是不可达即回收，不留表。 */
+/* ── 历史消息的 markdown 渲染缓存（本次需求 · 会话运行期间画布卡顿 · 主因之一） */
 const DSH_MD_CACHE = typeof WeakMap === "function" ? new WeakMap() : null;
 function dshMdCached(holder, text) {
   const src = String(text == null ? "" : text);
@@ -13721,12 +9711,7 @@ function dshMsgBlock(m, nodeId, idx, opts) {
   if (m && m._src === "ix-init-progress") return initProgressRowEl(m, nodeId, idx);
   const row = document.createElement("div");
   row.className = "dsh-msg" + (m.role === "user" ? " dsh-user" : " dsh-ai");
-  /* 「这一轮已经结束」痕迹（app-db.js 的 ixRoundEndTrace：轮次收尾时卡片收口后落的
-     一行界面痕迹 —— 落盘、重开可见、不进模型上下文）。自带一枚「重发本轮」出口
-     （落点是 app-db.js 的 ixRoundEndPaint；它在函数末尾才挂 —— 出口要排在正文气泡
-     之后，不能跑到上面去）。
-     老会话里可能还留着「已回应，模型继续中」记录（_src:'ix-browser'，求助卡专属的
-     界面痕迹，本次改版已下线）：那类记录不再有专属样式，按普通用户行渲染即可。 */
+  /* 「这一轮已经结束」痕迹（app-db.js 的 ixRoundEndTrace：轮次收尾时卡片收口后落的 */
   if (m && m._src === "ix-round-end") {
     row.classList.add("dsh-msg-bnote");
     row.dataset.ixRnote = String(Number(m.at) || 0);
@@ -13774,10 +9759,7 @@ function dshMsgBlock(m, nodeId, idx, opts) {
         : I18n.t("已递交给正在跑的这一轮，在下一步边界生效；送不进去时自动改走发送队列");
     head.appendChild(tag);
   }
-  /* 旧渲染（无分段轨迹）的思考：head 之后单独一行摘要条，见下方 row.appendChild
-     （本次需求：不再是 <details> 下拉开合，点开在弹窗里读全文）。
-     m._segNoBody（段里还留着思考、但 say 段拼不回正文）也走这一支：正文退回整段
-     content 渲染，思考照样给一行摘要条 —— 绝不因为它就整条消息什么都不显示。 */
+  /* 旧渲染（无分段轨迹）的思考：head 之后单独一行摘要条，见下方 row.appendChild */
   let thinkBoxEl = null;
   if (
     m.role === "assistant" &&
@@ -13828,10 +9810,7 @@ function dshMsgBlock(m, nodeId, idx, opts) {
       const at = dshSegToolAt(pool, m.segments[n]);
       if (at >= 0) pool.splice(at, 1);
     }
-    /* 段一律**按段序内联**渲染（本次需求 · 用户口径「不应当进行任何收纳」）：
-       思考 / 正文 / 工具 / 上下文注入各自落回它在时间线上的位置，不再有
-       「把工具段搬进一行折叠条」的轮次过程折叠（原 dshTurnProcessFold 已撤，
-       见该函数原址的说明）；段自己的时刻由 dshSegTimeAttach 挂在每项左侧。 */
+    /* 段一律**按段序内联**渲染（本次需求 · 用户口径「不应当进行任何收纳」）： */
     /* 每步 token（本次需求 · 「在左侧时间下方写明 token 出入」）：整条消息**一次算好**
        「哪一段该写 token」（只有该步最后一段），段循环里只按下标取 —— 不在循环里逐段扫
        明细（长会话里那是 O(段数 × 明细数)）。取不到会话 / 明细 → null = 整个不写。 */
@@ -13844,11 +9823,7 @@ function dshMsgBlock(m, nodeId, idx, opts) {
     } catch (_) {
       tokOfIdx = null;
     }
-    /* 行内引用角标（url_citation）按「正文段序号 × 段内字符」落点，所以这里顺手记下每段
-       正文在整份答案里的字符起点。content = 各段非空 say 用 "\n\n" 拼起来（口径见
-       dshMsgSegsViewable），空段不参与、分隔符算进起点 —— 少算这两笔，多段正文的角标
-       就会整体偏前。窗口把更早的段挡掉时起点照样从 0 累加，角标不会因为
-       「显示更早内容」而错位。 */
+    /* 行内引用角标（url_citation）按「正文段序号 × 段内字符」落点，所以这里顺手记下每段 */
     const sayLen = (sg) =>
       sg && sg.k === "say" && String(sg.text || "").trim()
         ? String(sg.text || "").length
@@ -13965,13 +9940,7 @@ function dshMsgBlock(m, nodeId, idx, opts) {
       } catch (_) {}
     }
   }
-  /* 消息级时刻已移除（本次需求 · 用户口径「移除会话中轮次的时间（最左侧的时间），因为占用了
-     会话空间」）：以前这里给每条消息在左侧挂一格 .dsh-msg-side 悬浮时刻（并给 row 打
-     .dsh-has-time，CSS 据此在消息左侧预留 84px 定宽栏）。
-     现在**整条消息不再挂任何时刻**，消息正文从会话列最左缘起排（CSS 侧对应规则已一并删掉，
-     见 css/dsh.css「会话消息不再有『消息级时刻』栏」段）。
-     消息内部**逐项**的时刻（.dsh-seg-time，思考 / 工具 / 正文各自那一条）是另一层、照旧保留；
-     会话列表卡片上的「最后对话：」相对时间（formatMsgStamp）也不受影响。 */
+  /* 消息级时刻已移除（本次需求 · 用户口径「移除会话中轮次的时间（最左侧的时间），因为占用了 */
   /* 消息末尾：AI 回复带「复制本条回复」小按钮（没有按钮就不挂这一行，不留空行）。 */
   if (m.role === "assistant") {
     const tail = document.createElement("div");
@@ -13996,25 +9965,9 @@ function dshMsgBlock(m, nodeId, idx, opts) {
   return row;
 }
 
-/* ═══════════ 简报子 Tab 的历史渲染（按轮渲染 + 行下就地展开原文）══════════════════
-   简报区（#agentBriefPane，骨架见 agentBriefTabsSync）里画什么，全在这一段：
-     · 按轮渲染：一轮 = 一条「真的提问」的用户消息 + 它之后、下一条提问之前的消息。
-       轮标题 = 这一轮的用户提问（markdown 原样，走 dshUserBodyHtml —— 与「原始」子 Tab
-       里同一条消息用同一份实现与同一份缓存，不另起一套）；
-       简报卡 = 现状一行 + 「发现」条目列表 + 可选的「产出 / 改动」「卡点 / 待定」两小节
-       （结论式三段式，见 agentBriefCardEl：卡片只摆结论，不再有「看步骤图」，stale 不上屏）；
-       卡下挂这一轮的最终答复（照常 markdown，走 dshMdCached 的同一份缓存）。
-     · 缺简报的轮**不是空白**（任务 5/8）：摆「原文摘录」—— 思考首句 + 工具结果首句 +
-       答复首句（2–3 行，可点开读完整原文），再摆补写状态；最近的几轮进页就自动补写
-       （串行、复用调度器那条超时与节流），更早的轮挂一枚「补一份」按钮按需补，一次一轮。
-     · 点某一行文字 → 紧邻下方就地展开那一段原文，再点收回；展开内容走现有
-       dshHistSegEl 分支逐段渲染（不写第二套）。
-   「原始」子 Tab 一个字都不改：这一段只在简报区里建 DOM，不碰 #agentList。 */
+/* ═══════════ 简报子 Tab 的历史渲染（按轮渲染 + 行下就地展开原文） */
 
-/* 一条消息算不算「这一轮从这里开始」：真的要提问的用户消息。
-   插话（_kind === "steer"）不是新的一轮 —— 它顺着当前这一轮继续（与 dshMsgBlock 里
-   「⚡插话」气泡的口径一致）；界面痕迹行（_src 有值：user-closed / ix-init-progress /
-   ix-round-end …）也不是提问。 */
+/* 一条消息算不算「这一轮从这里开始」：真的要提问的用户消息。 */
 function agentBriefRoundStartsAt(m) {
   return !!(m && m.role === "user" && !m._src && m._kind !== "steer");
 }
@@ -14061,16 +10014,7 @@ function agentBriefLinesOf(v) {
   }
   return out;
 }
-/* 一份简报的形态归一成**四段**（任务 6/8 的卡片就按这四段画；内核自任务 3/8 起产出的
-   就是这个形状，见 renderer/app-brief.js 的 parse）：
-     { state, points:[{text, stepIds, status}], outputs:[], blockers:[] }
-   · state   = 现状一行（卡的主行）；points = 「发现」条目（每条一句结论）；
-   · outputs = 「产出 / 改动」· blockers = 「卡点 / 待定」（两节都可空，空了整节不画）；
-   · 旧存档 { summary, items } 照样读得懂（summary → state，items → points）；字符串形态
-     也认（走简报内核的 parse，步号对不上就是空 stepIds —— 该行不可点，但不丢这一行）；
-   · 另留 summary / items / stale 三份**旧名镜像**：按轮存档（agentRoundBriefRecordOf）
-     与各处指纹还按旧名取值，形状一个字节都不改，老读者不崩。stale 只留在数据里给上层
-     重算用 —— 卡片不画它（任务 6/8：stale 不再上屏）。 */
+/* 一份简报的形态归一成**四段**（任务 6/8 的卡片就按这四段画；内核自任务 3/8 起产出的 */
 function agentBriefNormShape(b) {
   if (!b) return null;
   if (typeof b === "string") {
@@ -14130,14 +10074,7 @@ function agentBriefSchedRaw(st) {
     return null;
   }
 }
-/* 这一轮的简报从哪来（按优先级）：
-     ① 轮上带的（msg.brief，随那条消息一起落盘的那一份）；
-     ② 按轮存档 st.roundBriefs[该轮末助手消息 at]（T4 落盘的那一份，回填也写进这里）；
-     ③ 调度器手里补好的那一份（state().backfill[key]，刚补完、还没写回存档的那几帧）；
-     ④ 还是**最后那一轮** → 调度器手里这一份（正在跑 / 刚跑完，state()）；
-     ⑤ 这一窗里**已经给用户看过**的那一版（_roundBriefSeen 的内存副本）。
-        ④ 排在 ⑤ 前面是有意的：正在跑的那一轮要读调度器手里最新那版；往前的轮读它自己那份。
-   都没有 = null → 卡片摆原文摘录 + 补写状态（不再是一行空白的「本轮未生成简报」）。 */
+/* 这一轮的简报从哪来（按优先级）： */
 function agentBriefOfRound(st, r, isLast, sched) {
   const sid = String((st && st.id) || "");
   const key = agentBriefRoundKeyOf(r);
@@ -14211,14 +10148,7 @@ function agentBriefBackfillJobOf(st, r) {
     answer: String((r && r.last && r.last.content) || ""),
   };
 }
-/* 进简报页就把**最近 AUTO_ROUNDS 轮**里缺简报的那些排进回填队列（串行、节流、幂等）：
-   调度器那边按 key 记账，同一轮不会被排第二次；更早的轮不在这里补 —— 它们交给
-   卡上的「补一份」按钮，一次一轮，开页不烧几十次调用。
-   两个「别抢」的闸：
-     · 已经在案（queued / running / ok / err）的轮直接跳过 —— 这一句每帧都会被叫到，
-       不能白采一遍原文；
-     · **主链路手里那一轮**（轮末定稿版，S._roundBriefKey 记的就是它）也不碰：那一轮的
-       简报归调度器主链路，同一轮问两遍 = 双倍调用，还可能让存档落到另一版上。 */
+/* 进简报页就把**最近 AUTO_ROUNDS 轮**里缺简报的那些排进回填队列（串行、节流、幂等）： */
 function agentBriefBackfillAuto(st, rounds, briefs, liveR, sched) {
   const S2 = window.MTBriefSched;
   if (!S2 || typeof S2.backfill !== "function") return 0;
@@ -14254,10 +10184,7 @@ function agentBriefBackfillAuto(st, rounds, briefs, liveR, sched) {
     return 0;
   }
 }
-/* 这一轮的「步骤原文」池：简报里的步号 N ↔ 这一轮里第 N 个「思考 / 工具 / 出错」条目
-   （正文 / 上下文注入 / 压缩不算步 —— 与 app-brief-sched.js 的 briefStepsOf 同一个口径）。
-   两个来源：① 答复消息定稿后的分段（重启后也在，池 = m.tools）；
-             ② 这一轮还在跑、答复消息尚未落地 → 轨迹层这一轮的条目（池 = st._liveTools）。 */
+/* 这一轮的「步骤原文」池：简报里的步号 N ↔ 这一轮里第 N 个「思考 / 工具 / 出错」条目 */
 /* 这一轮**自己落地的那条答复消息**留下的原文（段 + 工具账单）；没有 = null。
    旧轮（回填 / 摘录）只认这一份：绝不去读运行中那一轮的轨迹 —— 那会把别的轮的原文
    摆到这一轮头上（张冠李戴比空白糟得多）。 */
@@ -14416,13 +10343,7 @@ function agentBriefStepEl(st, src, it, key) {
   line._dshBriefOpen = () => toggle(true);
   return line;
 }
-/* ═══════════ 缺简报时的原文摘录（任务 5/8：旧会话回填 · 没简报也不许是空白）══════════
-   简报模式是后开的，之前的轮一份简报都没有。这里不再画一行干巴巴的「本轮未生成简报」，
-   而是把这一轮的**三处原文各截首句**摆出来（思考 / 工具结果 / 答复，最多 3 行）：
-   用户当场就能读到「这一轮做了什么、答了什么」，不必等补写，也不必切回「原始」翻。
-   每一行就是简报卡里那一种「一步一行」（agentBriefStepEl）：对得上步号的那两行照样可以
-   点开读**完整原文**（思考段 / 工具结果段，走 dshHistSegEl，与卡里的行同一份实现）；
-   答复整段本来就在下面渲染，所以它那一行不用点。 */
+/* ═══════════ 缺简报时的原文摘录（任务 5/8：旧会话回填 · 没简报也不许是空白） */
 function agentBriefOneSentence(v, cap) {
   const s = String(v == null ? "" : v).replace(/\s+/g, " ").trim();
   if (!s) return "";
@@ -14567,14 +10488,7 @@ function agentBriefSecEl(st, r, body, src, label, lines, tag) {
   body.appendChild(sec);
   return sec;
 }
-/* 简报卡（结论式三段式 · 任务 6/8）：
-     ① 现状一行 —— 卡的主行、字号略大（.dsh-brief-state）：这一轮「现在是什么状态」；
-     ② 「发现」条目列表 —— 每条一句结论；带 refs（= 步号）的那几条可点，点开在**紧邻下方**
-        就地展开那一刻的原文；refs 为空的行不可点，也不留空壳（展开块只在点开时才建）；
-     ③ 可选两条小节 ——「产出 / 改动」与「卡点 / 待定」，只在有内容时出现（空了连标题都不画）。
-   不再有「看步骤图」：结论式简报不需要流程节点图（把结论当流程标签反而增加噪音），
-   同时卸掉本文件里对 renderer/app-pele.js 的那条依赖；stale 也不上屏 ——
-   「这份简报跟当前轨迹对不上」是给上层重算用的判断，不是给用户读的一行。 */
+/* 简报卡（结论式三段式 · 任务 6/8）： */
 function agentBriefCardEl(st, r, brief) {
   const card = document.createElement("div");
   card.className = "dsh-brief-card";
@@ -14636,24 +10550,7 @@ function agentBriefRoundEl(st, r, brief, canBackfill, sched) {
   }
   return box;
 }
-/* ── 运行中的那一轮（live 轮）：简报区里**当场**成为新的一轮 ─────────────────────────
-   以前简报区只画「已经落地的消息」：用户发完一句话，要等整轮跑完、答复消息进
-   st.messages 之后才多出一轮 —— 跑得越久，那一页越像是没反应。现在这一轮当场出现：
-     · 轮标题 = 这一轮的提问（与历史轮同一条 markdown 路径、同一份缓存）；
-     · 简报卡 = 调度器手里那一份（renderer/app-brief-sched.js），每办完一步重建一次卡身，
-       **sig 没变就一个节点都不碰**；
-     · 正文 = 这一轮已经吐出来的 say / err 段（思考与工具不搬过来：它们在「原始」里，
-       简报看的是「到哪儿了」）。尾段还是正在流式输出的正文段时，写它的是 paintAgentStream
-       那一句 dshSegSetStreamText —— 与 #agent-stream 那一支同一段文本、同一个就地增量口径，
-       不重渲 markdown、不重建节点。
-   四条纪律（别破）：
-     ① 正文块交给 agentLiveSegsEl 的对账（row._dshItemsRef / row._dshRound / 未回来的
-        工具卡回退起点原样成立），只喂 say / err 段 —— 每帧建的是「新增段 + 尾段」；
-     ② **不挂 #agent-stream / #agent-think**（opts.secondary = true）：那两个 id 的就地更新落点
-        永远留给原始子 Tab 那一份，两边同时挂着 id 就会写到错的元素上；
-     ③ 简报卡**不进** row._dshSegEls 那份账（它是正文容器外面的兄弟节点）：段对账整份
-        重建时不会把它当段删掉，它自己的重建只看卡身那个 sig；
-     ④ 轮一落地（答复消息进 st.messages）就整份走历史那一支，这一块一个节点都不留。 */
+/* ── 运行中的那一轮（live 轮）：简报区里**当场**成为新的一轮 */
 function agentBriefLiveRoundOf(st, rounds) {
   const last = Array.isArray(rounds) && rounds.length ? rounds[rounds.length - 1] : null;
   if (!st || !last || last.last) return null;
@@ -14934,11 +10831,7 @@ function agentBriefPaneSigOf(st, rounds, briefs, phases) {
   } catch (_) {}
   return parts.join("|");
 }
-/* 简报区整份重画（只在「停在简报这一片」时被调用，见 agentBriefTabsSync 与下面的画笔注册）。
-   运行中那一轮**不参与**整份重画的指纹：它由 agentBriefLiveSync 就地维护（卡身自己的 sig +
-   正文块自己的段对账），所以「一步落地」不会把整页（含前面每一轮的 markdown）重建一遍。
-   进到这一页就先给最近几轮缺简报的排上回填（任务 5/8，幂等）：补写状态变了指纹就变，
-   于是「排队 → 补写中 → 补好」这一路的进度会自己上屏，不用另立一条刷新链。 */
+/* 简报区整份重画（只在「停在简报这一片」时被调用，见 agentBriefTabsSync 与下面的画笔注册）。 */
 function agentBriefPanePaint(st, pane) {
   if (!pane) pane = document.getElementById("agentBriefPane");
   if (!pane || !st) return;
@@ -14958,16 +10851,7 @@ function agentBriefPanePaint(st, pane) {
     return read.phase + (read.ahead ? ":" + read.ahead : "");
   });
   const sig = agentBriefPaneSigOf(st, rounds, briefs, phases);
-  /* 滚动口径（用户报障：简报更新时显示位置会回弹）——
-     整份重画要把容器清空再逐轮重建，而运行中那一轮的正文是**最后**才由 agentBriefLiveSync
-     填回去的（在那之前只剩一块空壳）。所以「清空前记一笔、建完立刻还原」必然是把位置还原到
-     一个**变矮了的**容器上：还原值被浏览器夹小，正文填回来之后位置就停在半路 —— 每次简报
-     刷新都把用户正在看的地方弹走一次。现在的口径：**更新一律不动滚动条**：
-       · 重画前只记两个数：当前位置 keep、当时是不是贴底 wasBottom；
-       · 整份重建（含运行中那一轮的就地同步、尾段正文补写）全部做完之后，才还原一次位置 ——
-         当时贴底就还回底部（否则「贴底却在更新时往上跳」），否则按原像素位置还原；
-       · 之后滚不滚、滚到哪，全交给用户自己（这里不再追底、不做吸附）。
-     指纹没变的那一帧一个字节都不写。 */
+  /* 滚动口径（用户报障：简报更新时显示位置会回弹）—— */
   let rebuilt = false;
   let keepTop = 0;
   let wasBottom = false;
@@ -15029,10 +10913,7 @@ function agentBriefPanePaint(st, pane) {
   /* 位置的唯一还原点：内容（含运行中那一轮的正文）全部就位之后才写，见函数开头的口径 */
   if (rebuilt) agentBriefPaneScrollRestore(pane, keepTop, wasBottom);
 }
-/* 整份重画之后的滚动还原（简报区里唯一写这只容器 scrollTop 的地方）：
-   只把用户重建前那一刻的位置放回去 —— 当时贴底就还回底部（内容在下面长了，不还回去
-   就会被甩在上面），否则按原像素位置还原并夹在合法范围内；值没变就不写，
-   不制造多余的 scroll 事件、也不去动「要不要跟随底部」那个用户意图标记。 */
+/* 整份重画之后的滚动还原（简报区里唯一写这只容器 scrollTop 的地方）： */
 function agentBriefPaneScrollRestore(pane, keep, wasBottom) {
   if (!pane) return;
   const max = Math.max(
@@ -15049,10 +10930,7 @@ function agentBriefPaneScrollRestore(pane, keep, wasBottom) {
   if (typeof setConvScrollTop === "function") setConvScrollTop(pane, want);
   else pane.scrollTop = want;
 }
-/* 调度器把简报刷新好了 → 只重画简报区这一块（不触发整表重建）。注册的是
-   app-brief-sched.js 留给「卡片层」的那一个画笔；别的会话 / 没停在简报这一片时直接返回。
-   加载期先绑一次（index.html 里 app-brief-sched.js 排在 app-assist.js 之前），
-   agentBriefTabsSync 每帧再兜一次 —— 万一调度器是后到的，也照样能绑上（幂等）。 */
+/* 调度器把简报刷新好了 → 只重画简报区这一块（不触发整表重建）。注册的是 */
 let _dshBriefPainterBound = false;
 function agentBriefPainterBind() {
   if (_dshBriefPainterBound) return;
@@ -15060,10 +10938,7 @@ function agentBriefPainterBind() {
     const S2 = window.MTBriefSched;
     if (!S2 || typeof S2.setPainter !== "function") return;
     S2.setPainter((sid, _state) => {
-      /* 定稿版落地 = 「按轮存档」的写时机（任务 4/8 ③）：调度器每次摆好状态都会经这枚画笔，
-         「定稿版落地」正是它最后一次摆状态的那一刻 —— 与下面那块画图**无关地**先跑一遍：
-         落盘不该被「眼前这条会话停在原始子 Tab / 简报区没显示」挡住。
-         只认定稿版、一轮只写一次、写盘失败降级为内存可见，口径见 agentRoundBriefPersist。 */
+      /* 定稿版落地 = 「按轮存档」的写时机（任务 4/8 ③）：调度器每次摆好状态都会经这枚画笔， */
       try {
         agentRoundBriefPersist(sid, _state);
       } catch (e) {
@@ -15080,11 +10955,7 @@ function agentBriefPainterBind() {
           console.error("[brief] 回填存档失败", e);
         } catch (_) {}
       }
-      /* 定稿那一版同时留一份在内存里（按该轮的存档键，见 _roundBriefSeen 的说明）：
-         写盘失败 / 当时停在「原始」那一片没画过 / 下一轮一开始调度器就换成了新版 ——
-         这三种情形下，用户已经看过的那一版都不该消失。
-         只认定稿版：中途版对应的键还没轮到它（S._roundBriefKey 记的是**上一轮末**的答复），
-         照那个键记就会把上一轮的简报盖成这一轮的内容。 */
+      /* 定稿那一版同时留一份在内存里（按该轮的存档键，见 _roundBriefSeen 的说明）： */
       try {
         if (_state && _state.final === true && _state.hasBrief) {
           const key = String(
@@ -15118,26 +10989,14 @@ function agentBriefPainterBind() {
 agentBriefPainterBind();
 
 
-/* ── 历史存档兼容：曾被「会话轮次回滚」回滚过的轮次消息不进上下文 ──────────
- * 会话轮次回滚功能已移除（旧入口挂在用户消息下方，账本 / 对象库 / journal 捕获
- * 四条链路一并删掉），这里只保留最小只读兼容：历史存档里可能还留着当时写下的
- * `_rolledBack` 标记，那些轮的内容已按用户意愿撤销、与实际文件状态不符，
- * 仍照旧摘在上下文之外，避免它们重新回到对话里。不写任何标记、不碰存档。 */
+/* ── 历史存档兼容：曾被「会话轮次回滚」回滚过的轮次消息不进上下文 */
 function activeSessionMessages(list) {
   const arr = Array.isArray(list) ? list : [];
   for (const m of arr) if (m && m._rolledBack) return arr.filter((x) => !(x && x._rolledBack));
   return arr;
 }
 
-/* ── 会话条目窗口：每个会话最多同时渲染 AGENT_MAX_VISIBLE_ITEMS 条，更早的靠手动
-      「显示更早内容」展开（+AGENT_LOAD_MORE_ITEMS / 次）────────────────────
-   为什么按「条目」而不按「轮」：一轮任务可能吐出上百个思考 / 工具段（长任务里很常见），
-   整表重绘时每个段都是一次 DOM 构建（思考段还带 markdown / 译文），内容或思考一多就把
-   窗口卡死 —— 而按轮算时这些段全都算在「最近 10 轮」里，一轮就能塞满整张列表。
-   条目口径 = 真正落进 DOM 的时间线块：
-     · 能按段渲染的消息（dshMsgSegsViewable）→ 每个段一条（思考 / 正文 / 工具）；
-     · 其余消息（用户消息、退回整条渲染的老消息）→ 整条算一条。
-   只影响渲染，不动 st.messages 本身：上下文与存档口径一个字节都不变。 */
+/* ── 会话条目窗口：每个会话最多同时渲染 AGENT_MAX_VISIBLE_ITEMS 条，更早的靠手动 */
 const AGENT_MAX_VISIBLE_ITEMS = 200;
 const AGENT_LOAD_MORE_ITEMS = 200;
 function agentEntryCount(m) {
@@ -15219,26 +11078,11 @@ function agentEntryBudgetFrom(st, idx) {
   for (let i = at; i < msgs.length; i++) n += agentEntryCount(msgs[i]);
   return Math.max(1, n);
 }
-/* 写剪贴板：走全渲染层唯一出口（renderer/app-clipboard.js 的三级链路：
-   ① navigator.clipboard.writeText → ② preload 桥 → ③ execCommand 兜底）。
-   这里保留老名字，是因为本文件与 app-db.js / app-fileview.js 都以 dshClipboardWrite 取它。
-   契约：返回 Promise<{ ok, via, error }>，**任何情况下都不 reject**（失败以 ok:false 表达），
-   所以调用方请读 r.ok，别再指望 catch 到失败。 */
+/* 写剪贴板：走全渲染层唯一出口（renderer/app-clipboard.js 的三级链路： */
 function dshClipboardWrite(txt) {
   return appClipboardWrite(txt);
 }
-/* ═══════════ 消息栏草稿的「视图键」（本轮需求:未输入完毕发送的内容切窗口不许丢） ═══════════
-   同一只输入框（#agentInput）在三种上下文里装的是三份不同的草稿，按视图键存取：
-     · 会话页的当前会话          → 键 = 会话 id（沿用 session._draft，随会话落盘）
-     · 应用开发页显示的那条会话  → 键 = 该会话 id（显示覆盖不改归属，与上一条同源）
-     · 应用开发页首轮态（还没有会话）→ 键 = "\u0000dev-first:<appId>"：
-       那只占位空会话不在会话表里、每次整页重绘都被换掉，草稿挂不到对象上 ——
-       交给 app-apps-dev.js 按应用存（config.appsDevDrafts，落盘口径与 appsDevLastApp 同源）。
-   键里带上 appId 的理由：切应用时框里的字要先退回**上一个**应用、再填新应用的；
-   键跟着变，存与取才各有其主（否则 A 的半截需求会跟着跑到 B 名下）。
-   历史 bug（本轮需求本体）：草稿只在「切换会话那一刻」从 DOM 抄一次，且只认会话表里的
-   对象 —— 开发页首轮态那只框不属于任何会话，一次整页重绘 / 自动选会话 / 关页回收
-   （appsDevViewClear → renderAgentSession）就把用户写了一半的开发需求整段丢掉。 */
+/* ═══════════ 消息栏草稿的「视图键」（本轮需求:未输入完毕发送的内容切窗口不许丢） */
 const AGENT_DEV_FIRST_KEY = "\u0000dev-first:";
 function agentDraftKeyNow() {
   if (agentViewOverrideOn()) {
@@ -15291,16 +11135,7 @@ function agentDraftTick() {
   if (!inp) return;
   agentDraftStash(agentDraftKeyNow(), inp.value);
 }
-/* ── 会话视图的刷新节奏（本次需求 · 会话运行期间画布间歇性卡顿）────────────────
- * 用户口径：会话只是在写文件 / 跑命令、画布一个节点都没动，也周期性顿一下。会话侧的
- * 三处热路径因此收口：
- *   ① 正文 / 思考：每 token 一次 `textContent = 全文` + 贴底滚动 = 每帧都在布局；
- *   ② 工具事件（tool / tool-result / tool-preparing）：原先每次都 `renderAgentSession()`
- *      **整表重建** —— 连几百条历史消息的 markdown 一起重渲，这是最大的整块开销；
- *   ③ 后台会话（用户正看着画布）：一行 DOM 都不该刷，只在本轮结束时落一次。
- * 做法：① 走 30fps 合并器（app-render-perf.js 的 frameFor，尾沿取最新）；
- *      ② 改成就地增量（agentLiveRepaint 只对账运行中那一行）；③ 由 `mine` 闸 + 收尾那一帧负责。
- * 没有 MTNodePerf（老壳 / node 冒烟单测）时全部退回改动前的同步路径，行为不变。 */
+/* ── 会话视图的刷新节奏（本次需求 · 会话运行期间画布间歇性卡顿） */
 function agentUiSoon(key, fn) {
   const P = window.MTNodePerf;
   if (P && typeof P.frameFor === "function") {
@@ -15340,10 +11175,7 @@ function agentFlushUiFrames() {
     } catch (_) {}
   }
 }
-/* 整表重建的第二道闸（本次需求）：一轮任务里每个 step 收尾都会来一次 say-end，
-   3 条会话并行时就是几十次「上千条历史消息 + markdown 全量重渲」，与流式帧一起把渲染
-   主线程顶满。这里把同一拍里的多次请求合并，两次真重建之间至少隔 DSH_REBUILD_MIN_GAP_MS。
-   重建不依赖「这是第几次」，晚一点这次读到的永远是最新状态，所以延后不丢内容。 */
+/* 整表重建的第二道闸（本次需求）：一轮任务里每个 step 收尾都会来一次 say-end， */
 const DSH_REBUILD_MIN_GAP_MS = 400;
 let _dshRebuildTimer = 0;
 let _dshRebuildAt = 0;
@@ -15359,17 +11191,7 @@ function agentRebuildSoon() {
     agentUiSoon("rebuild", () => renderAgentSession());
   }, wait);
 }
-/* ── 流式正文的「排版预算」闸（本次需求 · 会话运行期间画布卡顿）────────────────
- * 真机实测（隔离实例 · 真渲染层 · 202 条历史消息）：每写一次流式正文再做一次贴底
- * （读 clientHeight / scrollHeight → 强制排版），耗时随**这一段正文自身的长度**上涨，
- * 历史条数几乎不影响（10 条 3.4 ms / 200 条 4.2 ms，同一段 8 KB 文本）：
- *     4 KB → 2.4 ms/帧   8 KB → 3.4 ms    16 KB → 7.9 ms
- *    32 KB → 14.7 ms    48 KB → 22.3 ms   64 KB → 32.6 ms
- * 按 30fps 折算 = 7% / 10% / 24% / 44% / 67% / 98% 的主线程占用 —— 一段长回答写到
- * 后半程，光「把这行字排一遍」就能把主线程吃满，用户看到的就是持续卡顿。
- * 这件事搬不到别的 CPU 核（排版只发生在渲染主线程），只能少排几次：按长度分档降帧，
- * 短正文完全不受影响（≤12KB 照旧 30fps），越长越稀；丢掉的那几帧由尾随定时器补上，
- * 定稿仍由 say-end 的 markdown 收口（那份也吃 dshMdCached 的缓存）。 */
+/* ── 流式正文的「排版预算」闸（本次需求 · 会话运行期间画布卡顿） */
 const DSH_STREAM_TIERS = [
   { max: 12 * 1024, gap: 0 },      /* ≤12KB：不降级，跟 30fps 合并器走 */
   { max: 32 * 1024, gap: 83 },     /* ≤32KB：12fps（7.9ms × 12 ≈ 9% 主线程） */
@@ -15439,14 +11261,7 @@ function paintAgentStream(st) {
   const bpane = typeof agentBriefLivePaneShown === "function" ? agentBriefLivePaneShown() : null;
   if (bpane && bpane.clientHeight > 0) scrollElToBottomIfStuck(bpane);
 }
-/* 工具事件的就地增量刷新：只重画「运行中那一行」里还没定稿的段（agentLiveSegsEl 的对账口径
-   —— 尾段 + 最早那张未回来的工具卡），历史消息一条都不重建。
-   拿不到 live 容器（非分段老路径 / 容器已随重绘被摘走）才退回整表重建：
-   宁可多花一次，也不能让工具卡停在「运行中」不动。
-   **但退回也得排队**（本次需求 · 会话运行期间画布卡顿）：整表重建在 200 条消息的列表上
-   实测 114 ms，而工具事件是按「调用 → 结果」成对来的，一次会话里几十次 —— 直接同步重建
-   等于把 114 ms 的块连成一片。改走 agentRebuildSoon 的 400 ms 合并闸：早一次晚一次读到的
-   都是最新状态，两次真重建之间不会再连着砸主线程。 */
+/* 工具事件的就地增量刷新：只重画「运行中那一行」里还没定稿的段（agentLiveSegsEl 的对账口径 */
 function agentLiveRepaint(st) {
   if (!st || !agentViewIs(st)) return;
   /* 接管闸（assist.isolation = on）：运行中那一行也不画（状态仍在 S 里照常长） */
@@ -15483,14 +11298,7 @@ function agentLiveRepaint(st) {
     dshLiveThinkSync(lbRow, st, live, items);
   if (list.clientHeight > 0) scrollElToBottomIfStuck(list);
 }
-/* ── 隔离接管闸（assist.isolation = on 的接管档）──────────────────────────────
- * on 档下这三股流（会话区 / 活动流 / 文件树）的绘制唯一出口是隔离页
- * （renderer/app-assist-isolated.js）：主窗这一侧**只更新状态、不再落 DOM**。
- * 闸的真源在 renderer/app-assist-isolation.js（window.assistIsoHold）：它只在
- * 「on 档 + 宿主在位 + 页面已就绪 + 隔离进程没崩」时回 true；所以 off / window 档、
- * 宿主没起来、页面没加载完、隔离进程刚崩掉这几种情况一律 false —— 主窗照旧自己画，
- * 行为与改动前逐字一致。
- * 纪律：**只加门，不删逻辑**（门后那一行原样留着，闸一落立刻按当下状态重画）。 */
+/* ── 隔离接管闸（assist.isolation = on 的接管档） */
 function agentPaintHeld() {
   try {
     return typeof window.assistIsoHold === "function" ? !!window.assistIsoHold() : false;
@@ -15498,24 +11306,10 @@ function agentPaintHeld() {
     return false;
   }
 }
-/* ── 「对话」视图内的「原始 / 简报」子 Tab ───────────────────────────────────────
-   两枚子 Tab 只在**该会话打开了简报模式**（st.brief === true）时出现：
-     · 原始 = 原来那块对话正文（#agentList，常被 ensureHistRail 包进 .hist-scroll-wrap），
-              一个字都不改；
-     · 简报 = 简报区（#agentBriefPane）。这里只负责**容器**（按会话、按视图撑满剩余高度）；
-              往里画什么在这一段之外，见下面「简报子 Tab 的历史渲染」那一整段
-              （agentBriefPanePaint：按轮渲染 + 卡 + 行下就地展开原文）。
-   切换**只换上方正文区**：输入框 / 附件条 / 发送队列 / 计划清单确认 / 停止按钮 / 权限卡
-   全是 .agent-composer 与它下面那几件面板，这里既不动它们的显隐、也不动它们的 DOM ——
-   只做两件事：给宿主挂一个类（正文区让位，见 css 的 .agent-brief-sub）与翻简报区的
-   hidden。
-   每条会话各记各的停留位置（st.briefTab，随会话落盘，与 st.brief 同一批）。 */
+/* ── 「对话」视图内的「原始 / 简报」子 Tab */
 const AGENT_BRIEF_TAB_BRIEF = "brief";
 const AGENT_BRIEF_TAB_RAW = "raw";
-/* 开门见哪一片（用户口径 · 本任务）：**简报模式开着就默认停在简报**，不用手点一下。
-   字段三档："" = 没选过（默认跟着简报模式走 = 简报）/ "raw" = 用户亲手点了原始 /
-   "brief" = 用户亲手点了简报 —— 后两档是「用户的选择」，不会被默认值盖掉，
-   所以点过原始之后回来还停在原始。模式关着时两枚子 Tab 都不存在，值不参与判断。 */
+/* 开门见哪一片（用户口径 · 本任务）：**简报模式开着就默认停在简报**，不用手点一下。 */
 function agentBriefTabOf(st) {
   const v = String((st && st.briefTab) || "");
   if (v === AGENT_BRIEF_TAB_BRIEF) return AGENT_BRIEF_TAB_BRIEF;
@@ -15545,11 +11339,7 @@ function agentBriefTabBtn(kind) {
   b.onclick = () => agentBriefTabSet(kind);
   return b;
 }
-/* 切子 Tab：**只有用户亲手点这一下**才切（本任务 · briefTab 的唯一写入口）。
-   两道闸：
-     ① 简报模式没开（st.brief 不是 true）→ 这时压根没有子 Tab，任何人调都不许写字段；
-     ② 点的就是当前那一片 → 不写盘、不重绘（切一次落一次盘是白花钱）。
-   值只有两档："raw" = 原始 / "brief" = 简报 —— 别的值按「没选过」处理（见 agentBriefTabOf）。 */
+/* 切子 Tab：**只有用户亲手点这一下**才切（本任务 · briefTab 的唯一写入口）。 */
 function agentBriefTabSet(kind) {
   const st = agentSessionState();
   if (!st || st.brief !== true) return;
@@ -15576,10 +11366,7 @@ function agentBriefTabsSync() {
     if (tabs) tabs.hidden = true;
     if (pane) pane.hidden = true;
     m.host.classList.remove("agent-brief-sub");
-    /* 模式关着 = 两片都不存在，停留位置没有意义（本任务 · 开关与停留位置解耦）：
-       内存里残留的 "brief" 一律归成「没选过」（空串）—— 不然它会在下一次开启时把会话区
-       直接带到简报（用户报障的「一开就跳」）。只归内存，不落盘、不标脏：
-       真正写回是下一次自然保存的事。 */
+    /* 模式关着 = 两片都不存在，停留位置没有意义（本任务 · 开关与停留位置解耦）： */
     if (st && st.briefTab) st.briefTab = "";
     return;
   }
@@ -15605,10 +11392,7 @@ function agentBriefTabsSync() {
   if (pane.parentNode !== m.host || pane.previousSibling !== m.wrap)
     m.host.insertBefore(pane, m.wrap.nextSibling);
   tabs.hidden = false;
-  /* 停留位置 = **这条会话自己的字段**，只有「用户亲手点出来的那一档」与「没选过」三态：
-     "" = 没选过 → 打开会话时按简报模式取默认（开着就停在简报 · 用户口径）；
-     "raw" / "brief" = 用户亲手点过的那一片，一直跟着这条会话。
-     开关本身只让两枚子 Tab 出现，不写这个字段（见 agentModeEntryOf("brief")）。 */
+  /* 停留位置 = **这条会话自己的字段**，只有「用户亲手点出来的那一档」与「没选过」三态： */
   const cur = agentBriefTabOf(st);
   for (const b of Array.from(tabs.children)) {
     const isBrief = b.dataset.briefTab === AGENT_BRIEF_TAB_BRIEF;
@@ -15648,12 +11432,7 @@ function renderAgentSession(opts) {
     return P.span("会话列表整表重建", () => renderAgentSessionRaw(opts));
   return renderAgentSessionRaw(opts);
 }
-/* ═══════════ 行级增量：可见条目的稳定 key → DOM 映射（本次需求）═══════════════
-   为什么：`list.innerHTML = ""` + 逐条重建在 200 条消息上是 100 ms 级的大块，会话运行期间
-   每来一次「必须整份对齐」的重绘就砸一次主线程。改成行级增量之后，一次重绘只做两件事：
-   新建**新增**的那些行（appendChild）与就地更新**尾部正在增长**的那一行，其余行原样复用
-   —— 连同它们已经挂上的交互状态（展开 / 折叠 / 选中）都不会被抹掉。
-   判据（必须同时成立才复用）：key 相同 + 这一行的「内容指纹」相同 + 视图档位没变。 */
+/* ═══════════ 行级增量：可见条目的稳定 key → DOM 映射（本次需求） */
 /* 内容指纹用的便宜滚动哈希（只判断「这一行要不要重画」，不做安全用途） */
 function agentRowHash(str) {
   const s = String(str || "");
@@ -15789,46 +11568,7 @@ function agentRowsCommit(list, entries) {
   walk(list, entries);
   list._agentRowMap = next;
 }
-/* ═══ 运行中指示：一行「相位 + 已等 N 秒」的过程注脚 ═══════════════════════════
-   为什么要有它：live 行在首个 token 到达之前只剩一枚 10.5px 的闪动徽标
-   （.dsh-role.live）；「显示思考」关掉时思考条整块不渲染（见 agentLiveSegsEl 的
-   showThink 早退），于是整个思考阶段屏上除了那枚徽标什么都没有 —— 用户看不出
-   「在跑」还是「卡住」。它与徽标分工、绝不互相重复：徽标答「谁在跑」（AI · 运行中），
-   指示答「跑到哪 + 等了多久」（所以文案里不出现「AI」「运行中」字样）。
-
-   DOM 一次建好、之后永不重建（幂等复用）：
-     <div class="dsh-live-think" data-phase="think|tool|wait">
-       <span class="dsh-live-dot" aria-hidden="true"></span>
-       <span class="dsh-live-text" role="status" aria-live="polite">模型思考中…</span>
-       <span class="dsh-live-elapsed" aria-hidden="true">已等 12 秒</span>
-     </div>
-
-   读屏口径：只有相位文案进无障碍树（role=status + aria-live=polite，且**只在文案真变
-   时**写 textContent → 一轮最多播报 2–3 次，不会变成噪音）；秒数每秒都变，进树就是噪音
-   源，故 aria-hidden；点本身是装饰（伪元素本来就不可读），同样 aria-hidden。
-   容器自身**不设** aria-live / aria-label（否则会把子节点文本整体替换掉）。
-
-   秒数口径：起点 = **本轮**开始时刻（agentSessionSend 开轮记 st._liveThinkAt、收轮清掉），
-   **跨相位不重置** —— 它回答「这一轮我等了多久」，相位一切换就归零会让人以为重新开始等，
-   而首响空白期恰恰是秒数最有用的时候。整数秒显示（与「耗时」的小数口径刻意区分开：
-   那些是 histProcDurText / dshSegDurText 的账，这里是「已等」）。
-
-   样式（字号 / 颜色 / 点内填充呼吸 / 无边框无底色）全部在 dsh.css（任务 3 落地）；
-   本块只管结构与状态，**不写任何内联样式、不写硬编码色**（令牌只在 CSS 里用）。
-
-   ＊ 四条硬约束（读代码得来，实现时别破）：
-     ① 指示元素**绝不进 row._dshSegEls**：那是「段」的账，agentLiveSegsEl 换轮 / 换档时
-        会按它整份 removeChild —— 放进去就会被当段删掉；
-     ② agentLiveSegsEl 的「不复用」分支会执行 row.textContent = ""（把指示一起摘掉），
-        复用分支只 removeChild 段元素 —— 所以每次 sync 都要做「不是行尾就重新挂回」的
-        幂等修复（appendChild 同一节点 = 移到末尾，不重建）；
-     ③ 非分段路径 agentLiveRowPaint 结尾是 appendChild(tools) → appendChild(body)，
-        指示必须在这两句之后挂，否则会被压到思考条下面；
-     ④ 团队视图群聊一轮有 N 行、节点内会话每帧整行重建 —— 秒数起点只能存在状态对象上
-        （st._liveThinkAt），**绝不能从 DOM 上读时间戳**，否则重建即归零。
-
-   显示判据（五条「不显示」）：不在跑 / 尾段是正在流式输出的正文段 / 有属于本会话还没
-   结束的待回应交互卡 / 接管闸为真 / 拿不到行 —— 逐条理由写在各判定函数上。 */
+/* ═══ 运行中指示：一行「相位 + 已等 N 秒」的过程注脚 */
 const DSH_LIVE_PHASE_TEXT = {
   think: "模型思考中…",
   tool: "执行工具中…",
@@ -15846,13 +11586,7 @@ function dshLiveToolOfSeg(tools, sg) {
     ) || null
   );
 }
-/* 相位判定（纯函数、无 DOM）：三档文案、四条判据，按序命中即用。
-   ① 有**未回结果**的工具段 → tool。工具在途一律压过思考：更早那段思考可能还带着
-      open 标记（anyOpenThink 会为真），而此刻真正在等的是这次调用（没结果也没报错）；
-   ② 尾段是还没收口的思考段（open === true）→ think。它明明在思考，说「等待模型响应」
-      是误导读法；
-   ③ 拿不到分段轨迹 / 一条都还没有（首响空白期）→ think；
-   ④ 其它（尾段已收口，等下一段：续跑 / 等下一句 / 等下一步）→ wait。 */
+/* 相位判定（纯函数、无 DOM）：三档文案、四条判据，按序命中即用。 */
 function dshLivePhase(st, items) {
   const list = Array.isArray(items) ? items : [];
   if (!list.length) return "think";
@@ -15896,10 +11630,7 @@ function dshLiveHasPendingAsk(st) {
   const items = (S.activeIx && S.activeIx.items) || [];
   return items.some((x) => !!x && !x.ended && String(x.runKey || "") === rk);
 }
-/* 已等多久的文案（整数秒）：0 秒整段不显示（避免闪一下「已等 0 秒」）；1–59 秒用
-   「已等 N 秒」（与 app-db.js ixWaitStart 的既有词「已等 {n} 秒」同口径，不新造词）；
-   ≥60 秒用「已等 M 分 S 秒」，整分钟省掉「0 秒」。时间不封顶（真实的长调用就该如实
-   显示），宽度上限交给 CSS（任务 3）。 */
+/* 已等多久的文案（整数秒）：0 秒整段不显示（避免闪一下「已等 0 秒」）；1–59 秒用 */
 function dshLiveElapsedText(sec) {
   const n = Math.floor(Number(sec) || 0);
   if (!(n > 0)) return "";
@@ -15945,10 +11676,7 @@ function dshLiveElapsedPaint(el, at) {
   const txt = start ? dshLiveElapsedText((Date.now() - start) / 1000) : "";
   if (eta.textContent !== txt) eta.textContent = txt;
 }
-/* 1Hz 共享 ticker（模块级只**一只**）：登记「该显示秒数」的元素 + 它的起点时刻，
-   每拍只写**已连接**元素的 textContent（写前比较），元素掉出文档即摘掉登记，
-   队列空即自停。**不用「每元素一只 timer」**：团队视图一轮可能有 N 行，几十只
-   interval 同时跑是白烧主线程（纪律同 startAgentSideTimeTicker / ixWaitStart）。 */
+/* 1Hz 共享 ticker（模块级只**一只**）：登记「该显示秒数」的元素 + 它的起点时刻， */
 const _dshLiveTicks = new Map();
 let _dshLiveTickTimer = null;
 function dshLiveTickPaint() {
@@ -15975,10 +11703,7 @@ function dshLiveTickStop() {
   if (_dshLiveTickTimer) clearInterval(_dshLiveTickTimer);
   _dshLiveTickTimer = null;
 }
-/* 运行中指示的同步（幂等：重复调用只改文案 / 显隐，不重建 DOM）。
-   row = live 行（.dsh-msg，行壳跨帧复用）、st = 会话状态、live = 该会话正在跑的节点
-   （可空）、items = 本轮分段轨迹（agentChatSegItems 的结果，可空）。
-   纯展示：拿不到东西就什么都不做，不抛错、不阻塞调用方。 */
+/* 运行中指示的同步（幂等：重复调用只改文案 / 显隐，不重建 DOM）。 */
 function dshLiveThinkSync(row, st, live, items) {
   if (!row || row.nodeType !== 1) return null;
   const el = dshLiveThinkEl(row);
@@ -16027,12 +11752,7 @@ function dshLiveThinkSync(row, st, live, items) {
 function agentLiveRowPaint(row, st, live, segItems) {
   if (segItems) {
     row.dataset.seg = "1";
-    /* 清扫**老路径直接挂在行上**的残留（思考条 / 工具区 / 流式正文），转成分段渲染那一帧用。
-       必须限定「直接子节点」：段盒子里也有同名节点（段自己的思考条 / 工具区 / 流式正文，
-       账在 row._dshSegEls 上），而段对账只重建尾段与没回结果的工具卡 —— 早先这里是
-       `row.querySelector(sel)`（深挖、只取第一个），于是每帧都从段盒子里摘掉**最早那一条**
-       思考条，且永远补不回来：用户看到的就是「第一个思考被隐藏了」，行上只剩一条空壳
-       .dsh-seg-think-wrap。回归口径：test/smoke-session-live-think.js [5]。 */
+    /* 清扫**老路径直接挂在行上**的残留（思考条 / 工具区 / 流式正文），转成分段渲染那一帧用。 */
     for (const sel of [".dsh-tools", "#agent-stream", ".dsh-think-row"]) {
       const found = row.querySelectorAll ? row.querySelectorAll(sel) : [];
       for (const stale of Array.prototype.slice.call(found))
@@ -16100,10 +11820,7 @@ function agentLiveRowPaint(row, st, live, segItems) {
 }
 function renderAgentSessionRaw(opts) {
   const st = agentSessionState();
-  /* 懒加载：这条会话只有索引（正文还在 agent-sessions/ 里）→ 先读回来，等它到位再画。
-     **不能在这里 return**：会话视图的「当前视图键 / 草稿存回」等收尾动作也在本函数末尾，
-     提前返回就会把那一步一起跳过（冒烟 smoke-session-draft-keep 的「切走时把上一只框的
-     字存回它名下」就是这么挂掉的）。所以这一支只跳过「画对话区」，收尾照常走。 */
+  /* 懒加载：这条会话只有索引（正文还在 agent-sessions/ 里）→ 先读回来，等它到位再画。 */
   const bodyPending = !!(st && st.id && !st._lcLoaded && !st._lcMissing && !st.running);
   if (bodyPending) agentEnsureViewSessionBody();
   /* 右边栏（浏览器活动）跟着当前会话走：这一帧渲染的是哪条会话，那栏就显示哪条会话的
@@ -16131,15 +11848,7 @@ function renderAgentSessionRaw(opts) {
   /* 本次需求：会话列表里不再有可滚的思考正文（思考只剩一行摘要条，正文在 #overlay
      的思考弹窗里），所以原来「清空前记住思考滚动位置、重建后再还原」那一步整条撤掉 ——
      再叫一次也只是拿一个永远不存在的 #agent-think-body。 */
-  /* ── 行级增量（本次需求 · 把整表重建换成只动变化的那几行）──────────────────────
-     这里原来是一句 `list.innerHTML = ""` 把 200 行全拆了重建。现在按稳定 key 复用：
-       · 每个可见条目算一个 key（消息 = 它在 st.messages 里的绝对序号；折叠条 / 折组正文
-         容器 /「显示更早内容」/ 空态 / 运行中那一行各有固定键）；
-       · 列表现有的同 key 行 + 内容指纹没变 → 原样留着（连交互状态一起）；
-       · 只有新增条目才新建元素，尾部正在增长的「运行中」那一行就地更新它内部的节点
-         （agentLiveRowPaint → 段容器自己的对账）；
-       · 顺序 / 多余节点由 agentRowsCommit 统一收口（结果与「按序重建一遍」等价）。
-     换会话、换视图档位（显示思考 / 展开口径 / 界面语言）→ 映射整份作废 = 一次整表重建。 */
+  /* ── 行级增量（本次需求 · 把整表重建换成只动变化的那几行） */
   list.style.display = "";
   const rowMap = agentRowsMapOf(list, st);
   const rowEntries = [];
@@ -16185,10 +11894,7 @@ function renderAgentSessionRaw(opts) {
       }),
     );
   }
-  /* 会话消息逐条渲染（仅限可见列表内；回滚入口已随会话轮次回滚功能一并移除）。
-     手动压缩留下的折组在这里收口：组内第一条消息的位置上画那**一行折叠条**（标题里的
-     条数 / 时刻取 st.compacts 的记录），组内其余消息在收起时一条都不渲染；展开时它们
-     按原样接在折叠条下面（同一个 .agent-fold-body 容器里，见 agentFoldRowEl）。 */
+  /* 会话消息逐条渲染（仅限可见列表内；回滚入口已随会话轮次回滚功能一并移除）。 */
   const foldSeen = Object.create(null);
   const foldCollapsed = Object.create(null);
   let foldKids = null;
@@ -16315,10 +12021,7 @@ function renderAgentSessionRaw(opts) {
     requestAnimationFrame(() => restoreConvStick(list, stickCap));
   }
   } /* ← !bodyPending 的收口：正文没读回来时只跳过上面这段「画对话区」 */
-  /* 「原始 / 简报」子 Tab 与简报区的落点（本任务）：正文区这一帧刚被画过 / 重排过，
-     在收尾处按当前会话的 st.brief / st.briefTab 校正一次 —— 简报模式关着时它什么都不建
-     （两件都收起来），所以没开这一档的会话与从前一字不差。放在 !bodyPending 收口**之外**：
-     正文还在读回来时也要把子 Tab 摆对（那是视图骨架，不是正文内容）。 */
+  /* 「原始 / 简报」子 Tab 与简报区的落点（本任务）：正文区这一帧刚被画过 / 重排过， */
   try {
     agentBriefTabsSync();
   } catch (_) {}
@@ -16469,11 +12172,7 @@ function renderAgentSessionRaw(opts) {
   renderSessionFooterStat();
 }
 
-/* 运行中不取消任务：输入框有字就是「加入队列」，没字才是「终止」。
-   「⚡插话」「⏸暂停」是另两枚**轮内实时**键（不是把 ■ 拆三色）：只在当前会话确实
-   有一轮在跑时出现，桥不支持（老网关 / 老运行时）就整枚不显示 / 置灰说明。
-   「有字」= 输入框里有字 **或** 输入区上方有待发批注（用户口径 · 本次需求：
-   输入框可以为空——只要还有批注要说，这一发就是发送/排队，不是终止）。 */
+/* 运行中不取消任务：输入框有字就是「加入队列」，没字才是「终止」。 */
 function paintAgentSendState() {
   const sendBtn = $("#agentSend");
   if (!sendBtn) return;
@@ -16510,12 +12209,7 @@ function paintAgentSendState() {
   } catch (_) {}
 }
 
-/* 两枚轮内实时键的显隐 / 可用性 + 「已暂停」条（三者同源：都看当前会话的在跑状态）
-   降级必须在界面上说得出话：
-     · 桥压根没有这枚方法（老主进程 / 老 preload）→ 整枚不显示（没有可解释的必要）；
-     · 引擎回 unsupported（老网关 / 老运行时）→ 键还在、但改成「按下去也只是排队」：
-       用 .is-unsupported 置灰而**不是** disabled —— disabled 的按钮在 Chromium 里
-       不派发鼠标事件，原生 title 提示也跟着出不来，用户只会觉得点了没反应。 */
+/* 两枚轮内实时键的显隐 / 可用性 + 「已暂停」条（三者同源：都看当前会话的在跑状态） */
 function paintAgentInflightButtons(st, busy) {
   const b = !!busy && !!st;
   const steer = document.getElementById("agentSteer");
@@ -16619,10 +12313,7 @@ function startSessionTitleEdit(s, nameEl) {
         }
       }
       if (touched) scheduleSave();
-      /* 改名 = 这条会话（可能未加载）的**索引元数据**变了：标脏 → 合并窗口里只更新
-         索引条目，主进程不会碰它的会话文件（正文原样留在盘上）。
-         用户亲口改名算「改了会谈本身」→ 连带盖一次它自己的时间戳（回退分支
-         —— 按 Esc 没改 —— 上面那个 if 整段不跑，一个字都不刷新）。 */
+      /* 改名 = 这条会话（可能未加载）的**索引元数据**变了：标脏 → 合并窗口里只更新 */
       s.updatedAt = Date.now();
       agentMarkSessionDirty(s.id);
       /* 标题同时写进会话文件本体：只落索引的话，重启后补读正文会把旧标题盖回来
@@ -16651,10 +12342,7 @@ function renderAgentSessionSidebar() {
      宿主不在 → 逐字走原来的总会话视图，#agentSideList 的渲染一字未改。 */
   const host = typeof appsDevSidebarHost === "function" ? appsDevSidebarHost() : null;
   const hostApps = host && Array.isArray(host.apps) ? host.apps : null;
-  /* 接管闸（assist.isolation = on）：会话列表这一帧连行都不建（逐帧重建就此停下）。
-     状态与发布不断 —— 调用方（app-assist-isolation.js）包在本函数外面的发布钩子照旧跑，
-     它读的是 S.agentSessions，不是这里画出来的 DOM。
-     开发页左栏借本函数（host 在位）时不受闸影响：那一栏不在隔离页的覆盖面上。 */
+  /* 接管闸（assist.isolation = on）：会话列表这一帧连行都不建（逐帧重建就此停下）。 */
   if (!host && agentPaintHeld()) return;
   const all = agentSessions();
   const active = host ? String(host.active || "") : activeAgentId();
@@ -16668,10 +12356,7 @@ function renderAgentSessionSidebar() {
         ? host.sessions
         : all;
   const activeSt = list.find((s) => s.id === active);
-  /* 只写会话视图自己的容器 #agentSideList。
-     历史遗留 bug：以前同时写入画布边栏 #sideTree，会话每次运行 / 每个工具事件
-     都会重绘它 → 用户在画布上会「突然」看到左侧栏变成会话列表。
-     规则：画布边栏只放节点/绘图/节点层；会话列表只在会话视图内。 */
+  /* 只写会话视图自己的容器 #agentSideList。 */
   const targets = [];
   const t2 = host ? host.listEl : $("#agentSideList");
   if (t2)
@@ -16753,10 +12438,7 @@ function renderAgentSessionSidebar() {
     nm.className = "side-sess-name";
     nm.textContent = s.title || I18n.t("新会话");
     nm.title = s.title + sessionWorkspaceTooltipLine(s);
-    /* 行内元信息「▣ 所属画布名」：用户切去别的画布干活时，光扫一眼会话列表就知道
-       这条会话改的是哪张图 —— 不会再冒出「它怎么改到别的画布去了」这种新困惑。
-       开发 / 细化 / 问询 / 建议这类节点绑定会话标题已写着「开发 · 模块名」，
-       行内不再追加（两行元信息挤在一起，噪声盖过信息），归属仍留在悬浮说明里。 */
+    /* 行内元信息「▣ 所属画布名」：用户切去别的画布干活时，光扫一眼会话列表就知道 */
     const canvasShown = sessionIsDevBoundTitle(s) ? "" : sessionCanvasName(s);
     let asEl = null;
     if (s.assist) {
@@ -16787,10 +12469,7 @@ function renderAgentSessionSidebar() {
         "这条助手会话还没有绑定画布：下一次发送时绑定当时的画布，此后固定不变",
       );
     }
-    /* 运行状态指示（与任务清单同一套呼吸标记）：行首一枚方点，框内填充呼吸
-       （.at-dot.m-active，见 dsh.css）。**不写「运行中」字样、不再转圈** ——
-       左栏一行宽度要让给标题，运行态由这枚标记 + 悬浮说明表达；它的形状 / 节奏 /
-       配色与「计划」「任务清单」三处完全同源（同一个 .at-dot）。 */
+    /* 运行状态指示（与任务清单同一套呼吸标记）：行首一枚方点，框内填充呼吸 */
     const stt = document.createElement("span");
     stt.className = "side-sess-status";
     const sp = document.createElement("i");
@@ -16827,10 +12506,7 @@ function renderAgentSessionSidebar() {
       ev.stopPropagation();
       await archiveAgentSession(s.id, !isArchived);
     };
-    /* 删除按钮：不再弹确认框，改成「两下确认」——
-       第一下按钮变成高亮的「确认」并呼吸（armed），第二下才真删；
-       鼠标一移开（mouseleave）立刻收回确认态。这样误点一下不会删掉会话，
-       也不会有弹窗挡在脸上。 */
+    /* 删除按钮：不再弹确认框，改成「两下确认」—— */
     const dl = document.createElement("button");
     dl.className = "side-sess-btn danger";
     const dlIdle = () => {
@@ -16857,10 +12533,7 @@ function renderAgentSessionSidebar() {
       armed = false;
       dlIdle();
     };
-    /* 浏览器被动标记（本轮需求）：这条会话正动浏览器时挂一枚不抢焦点的小标 ——
-       焦点不在该会话时按「静默处理」（不弹右栏 / 不切界面 / 不提示），
-       用户扫一眼左栏就知道哪条会话在用浏览器。判据与右栏显隐同源：
-       BA.browserSessions（事件盖的章）∪ 网关在跑的驱动者；BA 不在（老壳）就不挂。 */
+    /* 浏览器被动标记（本轮需求）：这条会话正动浏览器时挂一枚不抢焦点的小标 —— */
     let baEl = null;
     try {
       const ba = window.BrowserAct;
@@ -16934,11 +12607,7 @@ function renderAgentSessionSidebar() {
     row.onclick = async () => {
       /* 开发页开着时点行 = 切「本页显示的会话」（不动会话页的选中项） */
       agentSelectSession(s.id);
-      /* 切会话 = 用户已确认的 flush 点之一：上一条会话排队的改动立即落盘，
-         再开始读这一条的正文（renderAgentSession 里按懒加载读回）。
-         **点一下不改任何东西**：这里走 quiet flush（不盖 updatedAt），
-         左栏的排序基准（sessionLastAt）与行尾「x 分钟前」都不动 ——
-         原先是 await persistAgentSession()，点谁就把谁顶到最前（用户报的 bug）。 */
+      /* 切会话 = 用户已确认的 flush 点之一：上一条会话排队的改动立即落盘， */
       await agentFlushSessionSaveQuiet();
       renderAgentSession();
       renderAgentSessionSidebar();
@@ -16946,10 +12615,7 @@ function renderAgentSessionSidebar() {
     return row;
   };
 
-  /* 应用行（开发页左栏专用）：箭头 = 展开收起，行身 = 选中该应用（中栏预览 + 右栏会话一起换，
-     动作由宿主 appsDevSidebarHost 给）。作者与库页 / 开发页同一口径（appsAuthorOf）。
-     行右端的「＋」= 在该应用下开一条新开发会话（本轮需求：入口从开发页顶栏挪到这里，
-     每行一枚，点哪一行就是哪个应用 —— 见 app-apps-dev.js 的 appsDevNewSessionFor）。 */
+  /* 应用行（开发页左栏专用）：箭头 = 展开收起，行身 = 选中该应用（中栏预览 + 右栏会话一起换， */
   const mkAppRow = (g) => {
     const row = document.createElement("div");
     row.className = "side-apps-app" + (g.current ? " active" : "");
@@ -16990,10 +12656,7 @@ function renderAgentSessionSidebar() {
     ct.textContent = String(Number(g.count) || 0);
     ct.title = I18n.t("该应用的会话数（不含已归档）");
     row.appendChild(ct);
-    /* 「＋」新开发会话（本轮需求：从开发页顶栏挪到每条应用行右端）。
-       点它 = 切到该应用并回到首轮态，下一次输入就是这条新会话的第一轮；
-       与点行身（选中该应用）不同，所以 stopPropagation —— 别让行身的 onclick 再拨一次。
-       宿主没给回调（老壳）就不挂这颗按钮，行其余部分一字不变。 */
+    /* 「＋」新开发会话（本轮需求：从开发页顶栏挪到每条应用行右端）。 */
     if (typeof g.onNew === "function") {
       const add = document.createElement("button");
       add.type = "button";
@@ -17109,10 +12772,9 @@ function renderAgentSessionSidebar() {
 /* 相对时长会一直变化：定时只刷新文本节点，不重绘列表（避免滚动位置跳动） */
 let _agentSideTimeTimer = null;
 function tickAgentSideTimes() {
-  /* 两个宿主：总会话视图的 #agentSideList 与开发页左栏的 #appsDevSideList
-     （renderer/app-apps-dev.js；同一份行渲染，谁在就刷谁） */
+  if (typeof document !== "undefined" && document.hidden) return;
   for (const box of [$("#agentSideList"), $("#appsDevSideList")]) {
-    if (!box) continue;
+    if (!box || box.offsetParent === null) continue;
     const nodes = box.querySelectorAll(".side-sess-time[data-ts]");
     for (const el of nodes) {
       const txt = formatRelTime(Number(el.dataset.ts) || 0);
@@ -17128,45 +12790,14 @@ function startAgentSideTimeTicker() {
     } catch (_) {}
   }, 30000);
 }
-/* ── 手动压缩上下文（本次开发需求 · 拷问共识）──────────────────────────────────
-   入口从「只有 /compact 斜杠命令」扩到输入区那一枚「压缩上下文」chip —— 它原位替换掉
-   按需求撤走的「拷问需求」回显 chip；两条入口（按钮 / 手敲命令）走**同一条链**：
-   确认卡 → 摘要 → 折叠 → 落盘。
-   口径（用户已确认，别再改回去）：
-     ① 点击先弹一次确认卡（只问一句「确定压缩当前会话的上文？」，配「压缩」/「取消」）；
-     ② 压什么 = 原有 /compact 口径：把「还在上下文里的」会话历史（截最近约 40000 字）
-        交给模型压成一段摘要（dshRunTask，与会话运行同一工作区 / 模型 / 预设）；
-     ③ **压缩后会话保留**：被压掉的消息一条不删 —— 原位折成一行
-        「已压缩的历史 · N 条」（默认收起，点开按原样回看），并从此退出模型上下文
-        （过滤点唯一：app-db.js 的 agentHistoryEntries 看 `_fold` 标记）；
-     ④ **每次压缩各留一行折叠**（旧折组不并入新组）；新一组从**上一次那份摘要消息**开始
-        —— 摘要一起被再压一次，上下文里因此永远只有一份最新摘要；
-     ⑤ 摘要只留最近一份（st.compacts 最后一条带 summary）：「查看压缩摘要」那枚 chip
-        读它，点开浮层看全文 + 元信息 + 复制（见 openCompactSummaryPop）；
-     ⑥ 折叠展开态（st.foldOpen）与压缩记录（st.compacts）随会话落盘，切走 / 重启照旧；
-        撤销不做（折叠行只读回看，不提供「重新放回上下文」）。
-      ⑦ （本次需求）压缩后的大小跟设置走：**最近 N token 的原文不折**（1 token ≈ 2 字符），
-        摘要按上限字数软约束；两个值都读 config.dsh.compact 的 retainTokens /
-        summaryMaxTokens（留空 = 跟随档位默认），见 agentCompactRun。 */
+/* ── 手动压缩上下文（本次开发需求 · 拷问共识） */
 
-/* 压缩落地（纯状态变更，脱离界面也能单测：vm 抠出来真跑，见
-   test/smoke-agent-compact-manual.js [3]）：
-     ① 把「还在上下文里的」每条消息盖上 `_fold = gid`（已经在旧折组里的跳过 —— 它们本来
-        就不进上下文，也不该被并进新组，否则多次压缩就并成一行了）；
-     ② 追加一条「（上文已压缩）+ 摘要」消息（它**不进**折组 —— 压缩后留在上下文里的就是
-        这一条）；
-     ③ 写记录：更早那些摘要就地抹掉（只留条数与时刻给折叠行当标题），新记录带上本次摘要
-        —— 摘要只有最近一份；
-     ④ 新折组默认收起（展开态是用户自己点出来的，随会话落盘）。
-   返回本次折掉的条数。 */
+/* 压缩落地（纯状态变更，脱离界面也能单测：vm 抠出来真跑，见 */
 function agentCompactApply(st, info) {
   const gid = String((info && info.id) || "");
   if (!st || !gid) return 0;
   if (!Array.isArray(st.messages)) st.messages = [];
-  /* 保留的最近原文（本次需求 · 与自动压缩同口径）：从尾部往前数，累计字符数未超过
-     keepChars 的消息**不折叠**（它们留在上下文里），更早的折起来。
-     上一次压缩留下的摘要消息（带 _compact）一律参与折叠 —— 否则上下文里会同时挂着
-     新旧两份摘要（口径 ④：上下文里永远只有一份最新摘要）。 */
+  /* 保留的最近原文（本次需求 · 与自动压缩同口径）：从尾部往前数，累计字符数未超过 */
   const keepChars = Math.max(0, Number(info && info.keepChars) || 0);
   const keep = new Set();
   let acc = 0;
@@ -17187,11 +12818,7 @@ function agentCompactApply(st, info) {
   if (!count) return 0;
   const at = Number(info && info.at) || Date.now();
   const summary = String((info && info.summary) || "");
-  /* 摘要尾部固定带一行「出路」指针（本次需求 · 任务 3/6）：压缩落地的那一刻，模型的上下文
-     里只剩这份摘要，而早期原文其实一条都没删（都在会话存储里，只是盖了 _fold 退出上下文）。
-     这一行只写给模型看（行为指令，不是界面文案 —— 所以不走 I18n.t，也不进 st.compacts 的
-     summary：浮层与 chip 读的是记录，不是这条消息），随摘要一起每轮重发，约 60 字。
-     自动压缩的摘要来自运行时、宿主改不了，那条路径靠会话人设里的 session.recall_hint 覆盖。 */
+  /* 摘要尾部固定带一行「出路」指针（本次需求 · 任务 3/6）：压缩落地的那一刻，模型的上下文 */
   st.messages.push({
     role: "assistant",
     content:
@@ -17252,10 +12879,7 @@ function compactRecOf(st, gid) {
   }
   return null;
 }
-/* 自动压缩的记录（任务 4/8）：网关 compaction/summary 到的那一拍把摘要 + 统计 + 这次
-   带走的精简工具清单记一条 kind:'auto'（app-assist.js 的 onEvent 调它）。它**没有折组**
-   —— 被压掉的消息是运行时的上下文，不是会话正文 —— 所以只给「查看压缩摘要」chip 用。
-   去重口径：同一条摘要 3 秒内重复到达只记一条（重连 / 重发不该记两笔账）。 */
+/* 自动压缩的记录（任务 4/8）：网关 compaction/summary 到的那一拍把摘要 + 统计 + 这次 */
 function agentCompactRecordAuto(st, seg) {
   if (!st || !seg) return null;
   const text = String(seg.text || "");
@@ -17289,19 +12913,7 @@ function agentCompactRecordAuto(st, seg) {
   agentMarkSessionDirty(st.id);
   return rec;
 }
-/* ── 压缩正文的构造（本次需求）：工具调用也要进压缩输入 ─────────────────────────
-   以前只取 m.content，于是模型看这份「待压缩的对话」时一次工具调用都看不到 ——
-   干过什么、拿到了什么全丢了。现在按消息顺序构造：普通消息仍走 app-db.js 的
-   agentHistoryEntries 口径（同文去重 / _fold / _src 过滤一处不改，带 opts.withMsg
-   取回源消息），每条消息的 m.tools 紧跟在它后面拼成
-   「[工具] 名称 / 入参: … / 结果: …（或 错误: …）」，入参 / 结果各截 2000 字并标「已截断」。
-   整段与正文共用同一个 40000 字上限（超出从最早处丢，保留最近内容）。
-   下面三支都是纯函数（无副作用、不碰 DOM），浮层与单测直接复用：
-     · agentCompactToolLinesOf(t, opts)      一条工具记录 → 那段三行文字；
-     · agentCompactTurnsOf(entries, opts)    带 msg 引用的历史条目 → 逐条正文 + 它的工具行；
-     · agentCompactFoldToolLinesOf(messages, gid, opts)
-         按折组 gid 从被折消息的 m.tools **实时**取清单（只列本次被折的那批，
-         不另存副本）——「查看压缩摘要」浮层用它。 */
+/* ── 压缩正文的构造（本次需求）：工具调用也要进压缩输入 */
 const AGENT_COMPACT_MAX_CHARS = 40000;
 const AGENT_COMPACT_FIELD_MAX = 2000;
 const AGENT_COMPACT_CLIP_MARK = I18n.t("…（已截断）");
@@ -17421,10 +13033,7 @@ function agentCompactFoldToolLinesOf(messages, gid, opts) {
   }
   return out;
 }
-/* 有没有可压缩的内容（本次修复）：压缩只吃「还在上下文里的」消息 —— 已经折起来的旧折组
-   不算（它们本来就不进上下文），回滚掉的轮次不算，正文与工具调用都为空的空壳也不算。
-   空会话时「压缩上下文」两枚 chip 一律禁用：以前它们照样能点，点了既压不动也没反应，
-   等于空转（用户口径：没有内容时禁用）。 */
+/* 有没有可压缩的内容（本次修复）：压缩只吃「还在上下文里的」消息 —— 已经折起来的旧折组 */
 function compactHasContent(st) {
   const list = activeSessionMessages((st && st.messages) || []);
   for (const m of list) {
@@ -17434,10 +13043,7 @@ function compactHasContent(st) {
   }
   return false;
 }
-/* 输入区那两枚「压缩」chip 的显隐与状态（每次会话渲染都刷一遍）：
-   · 「压缩上下文」：压缩中显示「压缩中…」并禁用；会话运行中同样禁用（沿用现状口径，
-     tooltip 明说为什么点不动）；**没有可压缩的内容时也禁用**（本次修复，防空转）；
-   · 「查看压缩摘要」：只在压过之后出现（没压过不占位）。 */
+/* 输入区那两枚「压缩」chip 的显隐与状态（每次会话渲染都刷一遍）： */
 function paintCompactChips() {
   const st = agentSessionState();
   const btn = document.getElementById("agentCompactBtn");
@@ -17513,19 +13119,10 @@ async function agentCompact(stOpt) {
   paintCompactChips();
 }
 async function agentCompactRun(st) {
-  /* 历史存档里曾被回滚的轮次消息不参与压缩：它们已不在上下文里，摘要也不该复述它们。
-     正文构造收进 agentCompactBodyOf：普通消息仍走 agentHistoryEntries（同文去重 + 整段
-     限长 + 把只给用户看的界面痕迹 `_src:'dev-node'` / `_src:'ix-browser'`（老会话里求助卡
-     的「已回应」记录）挡在外面），另把每条消息 m.tools 的每次调用按顺序拼进去
-     （「[工具] 名称 / 入参 / 结果」，各段截 2000 字）—— 压缩输入不再丢掉工具调用。 */
+  /* 历史存档里曾被回滚的轮次消息不参与压缩：它们已不在上下文里，摘要也不该复述它们。 */
   const rbSrc = activeSessionMessages(st.messages);
   const hist = agentCompactBodyOf(rbSrc);
-  /* 压缩后的大小（本次需求，与自动压缩同一份设置：config.dsh.compact 的
-     retainTokens / summaryMaxTokens）：
-       · 保留原文 = 最近 N token 的消息不折叠 → 换算成字符（1 token ≈ 2 字符）；
-       · 摘要上限 = 软约束写进提示词（手动这一轮是我们自己的 dshRunTask，不去改网关的
-         maxTokens —— 那是运行时指纹的一部分，改了会让压缩另起一个运行时）。
-     两者都留空时就是档位默认（中档 = 32K 保留 / 256K 摘要上限）。 */
+  /* 压缩后的大小（本次需求，与自动压缩同一份设置：config.dsh.compact 的 */
   const retainChars = compactRetainEffectiveOf(S.config).tokens * COMPACT_CHARS_PER_TOKEN;
   const summaryChars = compactSummaryEffectiveOf(S.config).tokens * COMPACT_CHARS_PER_TOKEN;
   toast(I18n.t("正在压缩上文…"), "ok");
@@ -17699,19 +13296,7 @@ async function agentClearQueue(st) {
   if (agentViewIs(st)) renderAgentQueueBar(st);
 }
 
-/* ══════════════ 轮内「插话」(steer) 与「暂停」(pause) ══════════════
-   两条实时操作都作用在**正在跑的这一轮**上，与「■ 终止」是三条不同的路：
-     · 插话 = 这一轮继续跑，只是把用户新说的一句话塞进它的下一步边界
-       （运行时 InboxTarget='next-step'：当前这一步不剪断，下一步读到它）；
-     · 暂停 = 中止当前请求，但**保留 live 会话与收件箱**（agent.cancel(...,{keepInbox:true})），
-       网关以 done{paused:true} 收尾且绝不发 error（否则宿主会按失败自动重发 5 轮）；
-     · 终止 = 旧语义，整轮作废、上下文按原样留下，不动队列以外的任何东西。
-   链路：渲染层 window.api.dshSteer / dshPause → 主进程 dsh:steer|dsh:pause →
-   网关按在途表（reqId|cancelTag → 那一轮的 runtime）下发 session/steer|session/pause。
-   渲染层拿不到网关的 reqId（事件在 preload 里按 reqId 过滤掉了），所以一律用
-   cancelTag = "agent:"+会话 id 点名自己那一轮，再带上 sessionId 收窄（同一标签并发时不串台）。
-   任一环节送不出去（老网关 / 老运行时 / 这一轮已经结束）都回 {ok:false,reason:'unsupported'}，
-   宿主一律回落既有的「发送队列」，绝不让用户点了没反应。 */
+/* ══════════════ 轮内「插话」(steer) 与「暂停」(pause) */
 
 /* 这一轮当前那条 live dsh 会话 id（app-db.js captureRunSession 登记在 S._runSession[runKey]）。
    暂停收尾时那份登记特意留着（见 app-db.js finish 的 keepRunSession），「继续」正是按它续跑。 */
@@ -17732,13 +13317,7 @@ function agentSteerCapable() {
 function agentPauseCapable() {
   return !!(window.api && typeof window.api.dshPause === "function");
 }
-/* 「引擎没有这枚能力」与「这一枪没赶上」必须分开：
-   · 老运行时没有 session/steer|session/pause → 回的是 unknown method（网关把它压进
-     detail，形如 "unknown DeepSeek Harness SDK runtime method: session/steer"）；
-   · 老网关连 steer / pause 这两枚 stdio 方法都没有 → 错误从 main.js 的 catch 成形，
-     落在 error 字段上（"unknown method: steer"）。
-   认这两处文案即可。其它 unsupported（没有在途这一轮 / 那台 runtime 已回收 / 下达
-   超时）都只是本轮恰好已经结束，绝不能因此把按钮永久焊死 —— 下一轮照样要能插话。 */
+/* 「引擎没有这枚能力」与「这一枪没赶上」必须分开： */
 const DSH_NO_SUCH_METHOD =
   /unknown[ a-z0-9/-]*method|method not found|no such method|is not a function/i;
 function agentCapabilityMissing(r) {
@@ -17748,25 +13327,13 @@ function agentCapabilityMissing(r) {
   );
 }
 
-/* ── 轮内插话：现在按**时间线的一项**落在它发生的那一刻（本次需求）─────────────
-   用户口径：插话应当插入会话中，而不是排在整段会话的前面或后面。
-   做法：agentSteerNow 拿到 ok 就把这句话 push 进本轮轨迹（app-db.js 的 tracePush
-   kind='steer'），历史与运行中两条渲染路径（dshHistSegEl / agentLiveSegsEl）都用
-   dshSteerSegEl 按段序画出它 —— 之前的过程定稿、之后的过程与正文都排在它下面，
-   刷新后位置不变（段随本轮快照落盘）。
-   下面这份轮作用域容器（st._roundSteers）只剩**兜底**用途：轨迹取不到时仍然攒在这里，
-   轮末 append 进消息流末尾，一句话都不会丢。 */
+/* ── 轮内插话：现在按**时间线的一项**落在它发生的那一刻（本次需求） */
 function agentRoundSteers(st) {
   if (!st) return [];
   if (!Array.isArray(st._roundSteers)) st._roundSteers = [];
   return st._roundSteers;
 }
-/* 轨迹那条路没走成时（轨迹还没建 / 已被回收 / 老网关）的兜底落点：
-   把这句话按**它自己的时刻**插进本轮那条助手消息的段快照里（段序 = 时间序，渲染层
-   dshHistSegEl 的 steer 分支照原样画）—— 于是即便没赶上轨迹，它也落在「…过程 →
-   ⚡插话 → 之后的过程与答复」的中段，绝不会被甩到这一轮的末尾。
-   插不进去（这一轮没有段快照：只思考没成文 / 老存档）返回 false，调用方退回旧口径
-   （落成一条消息），一个字都不丢。 */
+/* 轨迹那条路没走成时（轨迹还没建 / 已被回收 / 老网关）的兜底落点： */
 function agentSteerIntoMsgSegs(msgs, steer) {
   if (!Array.isArray(msgs) || !steer) return false;
   const text = String(steer.content || "").trim();
@@ -17799,10 +13366,7 @@ function agentSteerIntoMsgSegs(msgs, steer) {
   else m.segments.splice(at2, 0, seg);
   return true;
 }
-/* 轮末收口：把这一轮攒下的插话按时间序落定，随后清空。
-   落点优先「本轮助手消息的段快照里、按时刻就位」（见 agentSteerIntoMsgSegs），
-   插不进去才退回旧口径 append 到消息流末尾（= 本轮答复之后）。
-   幂等：没有就只把容器复位。开轮处也调它一次（兜住异常收尾留下的那一份，绝不带进下一轮）。 */
+/* 轮末收口：把这一轮攒下的插话按时间序落定，随后清空。 */
 function agentSteerFlushRound(st) {
   if (!st) return 0;
   const mine = Array.isArray(st._roundSteers) ? st._roundSteers.slice() : [];
@@ -17824,14 +13388,7 @@ function agentSteerFlushRound(st) {
   return mine.length;
 }
 
-/* 开轮收口：上一轮遗留的插话一律在这里了结（见 agentRoundSteers）。
-   两个开轮点（agentSessionSend / assistSend）都只调这一句，口径不分叉：
-     · 先**结算**：还挂着 'sent' 的（异常收尾 / 从存档读回的残留）属于**过去**那一轮，本轮
-       没有「下一步」给它生效 —— 不结算的话气泡会一直写着「已插话 · 将在下一步生效」，
-       下一轮一开跑看着就像那句话又回来了一次（用户报的「第二轮开头又闪一下」）；
-     · 再把轮作用域里还没落进消息流的那几句按原序补到末尾（一个字都不丢），绝不带成新开
-       这一轮的「待生效」。
-   放在用户消息 push **之前**：补进来的那几句才排在上一轮末尾、本轮提问之前。 */
+/* 开轮收口：上一轮遗留的插话一律在这里了结（见 agentRoundSteers）。 */
 function agentSteerOpenRound(st) {
   if (!st) return 0;
   try {
@@ -17890,11 +13447,7 @@ async function agentSteerNow(st, text, opts) {
       sessionIsRunning(st) &&
       (!roundAt || (Number(st._liveThinkAt) || 0) === roundAt)
     ) {
-      /* 本轮还在跑：这句插话**按时间线的一项**插进当前这一轮**它发生的这一刻**
-         （见 app-db.js tracePush 的 "steer" 分支与 dshSteerSegEl）—— 之后产生的思考 /
-         工具 / 正文都排在它下面，刷新后位置不变（段随本轮快照落盘）。
-         绝不攒到轮末再 append 进消息流末尾：那正是用户报的「插话跑到整段会话的后面」。
-         轨迹取不到（老路径 / 已被回收）才退回旧口径，一个字都不丢。 */
+      /* 本轮还在跑：这句插话**按时间线的一项**插进当前这一轮**它发生的这一刻** */
       let seg = null;
       try {
         if (typeof tracePush === "function")
@@ -17911,19 +13464,15 @@ async function agentSteerNow(st, text, opts) {
     }
     st.updatedAt = Date.now();
     await agentTouchSession();
-    if (agentViewIs(st)) renderAgentSession();
+    /* 旧口径里渲染是 finally 的最后一句，前面 persist 抛错就轮不到它 */
+      if (agentViewIs(st)) renderAgentSession();
     else renderAgentSessionSidebar();
     try {
       toast(I18n.t("已插话 · 将在下一步生效"), "ok");
     } catch (_) {}
     return true;
   }
-  /* 送不进去 → 回落发送队列（与 Enter 完全同义：本轮结束后自动发出），一句话都不丢。
-     两种失败分开说：
-     · 引擎根本没有这枚方法（老网关 / 老运行时）→ 记一次，按钮从此置灰 + tooltip，
-       免得用户反复点一个永远无效键；
-     · 其它（本轮刚好已经结束 / 那台 runtime 已回收 / 下达超时）→ 什么都不记，
-       下一轮照样还能插话。 */
+  /* 送不进去 → 回落发送队列（与 Enter 完全同义：本轮结束后自动发出），一句话都不丢。 */
   const gap = agentCapabilityMissing(r);
   if (gap) S._steerUnsupported = true;
   /* _quiet：这里自己给一句更准确的说法，不叠第二条泛化 toast */
@@ -17982,12 +13531,7 @@ function agentMarkSteerInjected(st, data) {
   }
 }
 
-/* 轮末结算：插话只对「正在跑的这一轮」有意义 —— 本轮一收尾，任何还挂着 'sent' 的插话
-   都不可能再「下一步生效」（它要么已被本轮读进收件箱，只是那帧 agent/inbox/spliced
-   没到 / 到得比收尾还晚）。不结算的话，输入区上方那条「已插话 · 待本轮下一步生效」
-   会一直挂着 —— 用户看到的就是「明明已经插进去了、回答都出来了，怎么还等我下一步」。
-   **两处都结**（见 agentRoundSteers）：本轮攒着的那一份 + 历史里从存档带回的残留；
-   紧跟它之后由 agentSteerFlushRound 把本轮那一份落进消息流（轮末两件事，缺一不可）。 */
+/* 轮末结算：插话只对「正在跑的这一轮」有意义 —— 本轮一收尾，任何还挂着 'sent' 的插话 */
 function agentSteerSettleRound(st) {
   if (!st) return 0;
   const buckets = [];
@@ -18005,42 +13549,9 @@ function agentSteerSettleRound(st) {
   return n;
 }
 
-/* ══════════════ 忙时发送的裁决：排队，还是即时插话 ══════════════
-   用户口径：会话正在跑的时候按发送，过去是**静默入队**，而想插话必须先把字打进输入框、
-   再自己去点那枚 ⚡ 插话键 —— 等于要求用户先知道「有这枚键」。现在改成一次显式选择：
-   忙时发送先问一句「排队 or 即时插话」，另给两条免询问的快捷路径：
-     · Alt+Enter（回车换行语义下是 Alt+Ctrl+Enter）—— 判位在 renderer/app-boot.js 的
-       #agentInput keydown，doSend 带 {steer:true} 进来，跳过卡片直接插话；
-     · 正文以 /btw 开头 —— 前缀由本文件的 busySendBtw 认，doSend 剥掉后同样直接插话；
-       空闲时它只是一句普通消息（剥前缀在 agentSessionSend 的忙判据之前，见那里）。
+/* ══════════════ 忙时发送的裁决：排队，还是即时插话 */
 
-   ── 分工（改之前先读）─────────────────────────────────────────────
-   · agentBusySendAsk(st, body)  →  **只裁决**，Promise<'queue'|'steer'|null'>
-       'queue' = 排队（旧口径，本轮跑完再发）；'steer' = 塞进本轮下一步；
-       null = 用户取消（正文一个字都不动，仍在输入框里）。
-   · agentBusySendApply(st, body, decision) → 把裁决落成实际发送，**发送链只有这一处**：
-       排队交给 agentSessionSend（它忙时内部就是 agentEnqueueMessage），插话交给 agentSteerNow
-       （它自己会在「这一轮已经结束 / 引擎不支持」时回落成立即发送或排队，一字不丢）。
-   · doSend 的三个入口（Enter / Ctrl+Enter / ↑ 按钮）共用这一对，行为不可能分叉。
-
-   ── 不弹卡的三种情形（一律按旧口径排队，老运行时行为一字不变）──────────
-     ① agentSteerCapable() 为假（老主进程 / preload 没有 dshSteer）；
-     ② S._steerUnsupported（引擎已明确没有 session/steer，见 agentSteerNow）；
-     ③ 设置里记住了「直接排队 / 直接插话」（config.dsh.busySend，缺省 'ask' 才问）。
-
-   ── 卡片纪律 ───────────────────────────────────────────────────
-   · persistent 浮层（AGENTS.md）：没有蒙层，点外部 / 点输入框都不关，关闭只走窗内按钮 / Esc；
-   · 卡片开着期间这一轮自己跑完了 → **不特殊处理**：点插话时 agentSteerNow 自己会回落成
-     「立即发送」（那一句就在它开头），所以按钮下面只用一行灰字把这件事说清楚；
-   · 空框 + 待发批注也算「有话要说」（与发送栏同口径）：插话分支必须先 takeForSend 把批注
-     拼进正文，否则「空框 + 批注」插话会静默丢字（拼块顺序与 agentSessionSend 一致：批注在前）；
-   · 卡片从不碰输入框的 value —— 取消 / 回车之后正文都还在原处。 */
-
-/* 「/btw」= 免询问的插话前缀（用户口径：不想每次都被问一句，就直接说「顺便说一下」）。
-   认法：可选前导空白 + 一枚斜杠（/ 或全角 ／，以及中文输入法的行首顿号「、」—— 与
-   agentSessionSend 里那道「行首顿号视为斜杠命令前缀」同一口径）+ btw（大小写不敏感），
-   要求 btw 后面不是字母数字（`/btwfoo` 不算），随后可带一个分隔符（空白 / 冒号 / 逗号）。
-   返回 { hit, body }：hit = 走的是这条快捷路径；body = 剥掉前缀后的正文（没命中就是原文）。 */
+/* 「/btw」= 免询问的插话前缀（用户口径：不想每次都被问一句，就直接说「顺便说一下」）。 */
 const BTW_PREFIX = /^[\s\u3000]*[/、／][\s\u3000]*btw(?![a-z0-9_])/i;
 function busySendBtw(text) {
   const raw = String(text || "");
@@ -18283,10 +13794,7 @@ function agentSteerBodyWithAnno(st, body) {
   return t ? anno + "\n\n" + t : anno;
 }
 
-/* 把裁决落成实际发送（发送链只有这一处，三个入口共用）：
-     · 'steer' → agentSteerNow（它自己会回落：本轮已结束 = 立即发送、引擎不支持 = 排队）；
-     · 'queue' → agentSessionSend（忙时它内部就是 agentEnqueueMessage，批注在入队那一刻拼）；
-     · null    → 取消：什么都不发，正文留在输入框（本函数从不碰输入框）。 */
+/* 把裁决落成实际发送（发送链只有这一处，三个入口共用）： */
 async function agentBusySendApply(st, body, decision, opts) {
   if (!st || !decision) return false;
   const raw = String(body || "");
@@ -18333,10 +13841,7 @@ async function agentPauseNow(st) {
     r = { ok: false, reason: "error", detail: String((e && e.message) || e) };
   }
   if (r && (r.ok || r.pending)) {
-    /* ok = 运行时明确接住了；pending = 主进程那一跳没赶上回音（main-dsh 的 pause
-       超时口径 {ok:false,reason:'timeout',pending:true}），暂停很可能已经落地。
-       两种都先进「正在暂停」：真正定稿由那一轮的 done{paused:true} 判 ——
-       它要是自己跑完了，收尾处会把 paused 撤回 false，不会留下假的暂停。 */
+    /* ok = 运行时明确接住了；pending = 主进程那一跳没赶上回音（main-dsh 的 pause */
     st._pausePending = true;
     st.paused = true;
     /* 再按一次 ⏸ = 用户又要停：上一句「发新话即撤销暂停」的作废位就地失效，
@@ -18422,14 +13927,7 @@ async function agentResumeInterrupted(st) {
   );
 }
 
-/* 用户用行动撤销暂停（本次需求 · 暂停后直接发新话、暂停提示不消失）：
-   暂停只是停在这里等我，用户在输入区按下发送就是他的回答 —— 不管那一轮还在收尾
-   （这句话先进发送队列）还是已经停稳（直接开新一轮），暂停态都必须当场作废：
-     · paused / _pausePending 清掉 → 输入区上方那条暂停提示立刻下线；
-     · _pauseVacated 记一位 → 那一轮真以 done{paused:true} 收尾时不再把暂停态写回来
-       （否则收尾那一步会把提示重新画上，队列还被 holdQueue 永久压住，消息一条都发不出去）。
-   与「▶ 继续」的区别：继续是接着跑原来那件事（resumeSession，不新发话）；
-   这里是用户换了话头，走普通一轮 + 发送队列，绝不混用续跑通道。 */
+/* 用户用行动撤销暂停（本次需求 · 暂停后直接发新话、暂停提示不消失）： */
 async function agentVacatePauseForSend(st) {
   if (!st || !st.id) return false;
   if (!st.paused && !st._pausePending) return false;
@@ -18529,10 +14027,7 @@ function renderAgentPausedBar(st, root) {
   el.appendChild(head);
 }
 
-/* 队首出队发送：本轮彻底结束后调用（会话空闲才发，避免自己挤自己）。
-   队列里可能混着 /new、/plan 这类不启动运行的命令 —— 它们同步处理完就继续放行下一条。
-   _draining 闩锁：收尾处与 await 返回后可能同时想排水，必须串行，否则两条消息并发抢同一会话。
-   暂停中一律不排水：用户按停就是「停在这里」，排水会把暂停变成继续。 */
+/* 队首出队发送：本轮彻底结束后调用（会话空闲才发，避免自己挤自己）。 */
 async function agentDrainQueue(st) {
   try {
     if (!st || !Array.isArray(st.outbox) || !st.outbox.length) return;
@@ -18596,14 +14091,7 @@ async function agentDrainQueue(st) {
 }
 
 /* 输入区上方的队列条：N 条待发送 + 逐条删除 + 清空 */
-/* 还没生效的插话（本次需求 · 上游的 pending-steering 区）：
-   只认**这一轮**攒下的那几条（见 agentRoundSteers）—— 已递交给正在跑的这一轮、还在等它
-   走到下一步边界；它们与「排队待发」是两件事，故在输入区上方分成两栏显示。
-   为什么不再回扫 st.messages：历史里的 'sent' 属于**过去**的轮次，本轮没有「下一步」可以
-   给它生效；回扫正是用户报的「下一轮一开跑，上一轮那句插话又闪一下」的来源
-   （轮末结算与时序赛跑留下一条 'sent'，下一轮 running=true 一成立就被捡起来）。
-   现在插话运行期只活在轮作用域里，轮末由 agentSteerSettleRound + agentSteerFlushRound
-   一起收口 —— 结构上就不存在「上一轮的残留」。 */
+/* 还没生效的插话（本次需求 · 上游的 pending-steering 区）： */
 function agentPendingSteers(st) {
   const out = [];
   /* 没有在跑的轮次 = 没有「下一步」可等（正常路径轮末已经收口，这里兜住中断 / 重连）。 */
@@ -18706,36 +14194,9 @@ function renderAgentQueueBar(st, root, passedPausedRoot) {
   }
 }
 
-/* ── 「上下文已用 X / Y tok」圆环：整只移除（本次需求）────────────────────────
- * 原落点：输入卡片下方 .agent-composer 里一枚圆环 + 百分比 + 「上下文已用 0 / 1.0M tok」
- * 文字（#agentCtxMeter / #agentCtx），data 取 st.metrics 的 inputTokens+outputTokens 与
- * contextWindow，点一下开 usage 分布面板。
- * 移除理由（用户口径）：它和会话末尾的 Token 报告是同一份 token 数据的另一种说法，
- * 重复；用量一律以报告为准。相关一并撤掉的东西：
- *   · app-boot.js 里 #agentCtx 的点击委托（圆环没了就没有可点的宿主元素）；
- *   · dsh.css 里 .agent-ctx-meter / .acm-ring / .acm-track / .acm-fill / .acm-pct / .acm-text；
- *   · i18n 词条「上下文已用 」。
- * 报告侧一字未动：Token 报告仍然是 tok-badge（app-agent.js 的 renderAgentMetrics /
- * tokBadgeTouch + 本文件的 renderSessionFooterStat），逐轮与逐模型明细全在里面。
- * 别再把它加回来：token 的真源是网关 stats（见 gateway.mjs 的 accountUsage）。 */
+/* ── 「上下文已用 X / Y tok」圆环：整只移除（本次需求） */
 
-/* ============ 新一轮（本次需求）：清掉上一轮已了结的计划与任务清单 ============
- * 用户口径：会话里开启新一轮对话或任务时，自动清掉下方上一轮的「已完成」计划与步骤，
- * 免得被当成本轮要做的事。落地成三条规矩：
- *   ① 时机 = 用户发出的消息**真正开跑**的那一瞬（agentSessionSend 里过了「会话忙」闸、
- *      消息已入消息流之后）；上一轮还在跑时新消息先进发送队列（agentEnqueueMessage），
- *      等它排水开跑时才清 —— 与「开启新一轮」的实际时机完全对齐。
- *   ② 判据 = 两块卡**各自判、各自清**：该卡里没有待执行 / 执行中项（只剩 done / skipped /
- *      failed / unknown）就整份清掉并落盘（刷新 / 切会话 / 重启都不复活）；还有没跑完的
- *      项就整份保留（「▶ 继续执行」入口不丢），并在计划面板头部标一行「上一轮遗留」。
- *      failed / unknown 属于上一轮的账，一并清掉（用户口径：不想被当成本轮待办）。
- *   ③ 豁免 = 不属于「用户开的新一轮」的轮次一律不清：计划执行器的自动续跑轮（_planExec）、
- *      清单同步轮（_todoSync）、计划漏弹纠错轮（_planFix）、暂停恢复轮（resumeSession）；
- *      另外计划正在跑（st._planExec 在）或会话处于暂停态时也跳过（别把在跑的进度与「继续」
- *      入口弄丢），等跑完之后的下一轮再按规矩清。
- * 不做的事：只动两块面板的数据 / 显示与顶部轮次标签；消息历史、轨迹归档、Token 报告、
- * 运行队列、手动「清除」按钮一律不碰。清理**不打** _planDrops（作废计数）—— 那不是用户
- * 终止 / 清除的动作，不能牵连后续新计划与续跑入口的点亮。 */
+/* ============ 新一轮（本次需求）：清掉上一轮已了结的计划与任务清单 */
 
 /* 计划清单是否「全部了结」：没有可用步骤或没有待执行 / 执行中项 → true */
 function agentRoundPlanSettled(plan) {
@@ -18783,10 +14244,7 @@ function agentRoundClearTodos(st) {
   } catch (_) {}
   return true;
 }
-/* ── 会话时间区间（本次需求 · 用户口径）：会话区左上角**不再报轮数** ──
- * 只报**整个会话**的时间区间：第一条消息 → 最后一条消息（跨轮累计）。
- * 区间一律从消息历史现推（重启后自然复原，没有第二个计数器、也没有持久键要搬）；
- * 轮号仍只在轨迹 / 改动两栏按「第 N 轮」分组（那里的号取自 agentRoundOfRun，一行未动）。 */
+/* ── 会话时间区间（本次需求 · 用户口径）：会话区左上角**不再报轮数** */
 function agentRoundHm(d) {
   const p = (n) => (n < 10 ? "0" + n : String(n));
   return p(d.getHours()) + ":" + p(d.getMinutes());
@@ -18853,10 +14311,7 @@ function agentRoundLabelApply(st, root) {
   el.title = span ? I18n.t("本会话时间区间：{range}", { range: span }) : "";
   el.hidden = false;
 }
-/* 新一轮开跑时的统一入口：清掉两块卡里**已了结**的那一份。
- * 返回 { cleared, plan, todos }：cleared = 这次真的清了东西（调用方据此决定要不要落盘）。
- * 轮号不在这里维护（见上面：一律由 agentRoundOfRun 从消息历史推），标签在清理落地后
- * 就地刷新一次。 */
+/* 新一轮开跑时的统一入口：清掉两块卡里**已了结**的那一份。 */
 function agentRoundMarkNew(st) {
   const out = { cleared: false, plan: false, todos: false };
   if (!st) return out;
@@ -18898,13 +14353,7 @@ function agentTodoText(x) {
     (x && (x.content || x.title || x.text || x.name || x.label)) || "",
   ).trim();
 }
-/* 「清单未收口」自动补轮的记账（见 app-longrun.js 的 todosUnknownSet / TODO_SYNC_MAX）：
-   _todoSyncUnknownSet = 上一轮补轮时那批未确认条目的内容；_todoSyncTries = 同一批补了几轮。
-   模型这一轮又写了 todo_write 就把这份记账**整个清掉** —— 它已经回应过那批问号了：
-     · 写清状态的条目不再是 unknown，问号自然消失；
-     · 顺手把清单换了一批新条目（新条目本来没执行过，出问号是正常的）→ 旧记账必须作废，
-       否则新条目的问号会被误判成「模型没回应」，自动续跑当场停住（旧记账的误伤）。
-   清记账不影响配额：新一批问号从 0 开始重新计数，与「同一批最多补 TODO_SYNC_MAX 轮」同口径。 */
+/* 「清单未收口」自动补轮的记账（见 app-longrun.js 的 todosUnknownSet / TODO_SYNC_MAX）： */
 function agentTodoSyncAck(st) {
   if (!st) return;
   st._todoSyncPending = false;
@@ -18973,12 +14422,7 @@ const TODO_LABEL = {
   failed: "失败",
   unknown: "未确认",
 };
-/* 状态标记（本次需求 · 对齐上游 conversation 的 Todo dock「idle / ongoing / done markers」）：
-   上游（dsh-client-ui-primitives 0.2.0-rc.2 的 StateDot）清单行用 appearance="dot" ——
-   待处理空心圆、进行中旋转 loader（唯一非圆点的一档）、已完成实心圆点；
-   带勾的 IconCheck 只出现在 appearance="step"（计划步骤）那一档。
-   本仓的 failed / unknown 两态保留自己的语义色，形状沿用同一套。
-   标记本身是纯 CSS 形状（.at-dot），文字标签只在 title 里给读屏与 hover。 */
+/* 状态标记（本次需求 · 对齐上游 conversation 的 Todo dock「idle / ongoing / done markers」）： */
 const TODO_MARK_CLASS = {
   done: "done",
   active: "active",
@@ -19046,10 +14490,7 @@ function renderAgentTodoPanel(st, root) {
     const row = document.createElement("div");
     row.className = "at-item st-" + (t.status || "pending");
     const ic = document.createElement("span");
-    /* 形状由 CSS 画（见 dsh.css 的 .at-icon.at-dot）；这一格只留无障碍文本。
-       **不叠 .at-icon** —— 那个类的 font-size:12px 与标记的 font-size:0 同特异度、
-       又写在文件后面，会把字形重新放出来（绿点里再叠一枚 ✓，勾还不居中），
-       看着就像标记左侧多出一个绿色块。 */
+    /* 形状由 CSS 画（见 dsh.css 的 .at-icon.at-dot）；这一格只留无障碍文本。 */
     ic.className = "at-dot m-" + (TODO_MARK_CLASS[t.status] || "pending");
     ic.textContent = TODO_ICON[t.status] || TODO_ICON.pending;
     ic.setAttribute("aria-label", I18n.t(TODO_LABEL[t.status] || TODO_LABEL.pending));
@@ -19072,12 +14513,7 @@ function renderAgentTodoPanel(st, root) {
   el.appendChild(ul);
 }
 
-/* 开发任务书每轮随系统提示注入，但里面那句「本次开发需求」是第一轮写死的：
-   追问轮原样注入，系统提示就还在喊「本轮要做的是首轮那件事」——
-   真机现场（开发 · 工作流更新检查与等待Bug修复）：用户把音色那条要求发了两遍，
-   两轮都被答成上一轮的工作流需求（拷问问的也是旧需求）。所以追问轮把首轮那段
-   降级成「历史背景」，另在任务书末尾写死「本轮要求 = 用户最新这条消息」。
-   只换标记、不解析需求正文（正文可能跨行，后面还跟着边界段落）。 */
+/* 开发任务书每轮随系统提示注入，但里面那句「本次开发需求」是第一轮写死的： */
 const DEV_REQ_PREFIXES = [
   "本次开发需求：",
   "This round's requirements: ",
@@ -19108,12 +14544,7 @@ function devContractForRound(contract, reqText) {
   );
 }
 
-/* 「开发 / 细化」绑定会话的判据 —— 只服务「编码准则常驻段」（devnode.coding_guideline）
-   这一个闸，不做别的判断。依据是会话契约的抬头：【开发任务书】由 app.js 的
-   devNodeContractText 唯一产出（细化会话走同一个 builder，再在后面拼细化任务书，所以两者
-   都带这个抬头），而问询 / 函数开发 / 工具开发 / 画布构建 / 长任务建图的任务书抬头各不相同，
-   不会被误判成开发会话。抬头在创建会话时按当时 UI 语言写入，故与 devContractHydrateSession
-   同口径：当前语言与中文原文两种都认。 */
+/* 「开发 / 细化」绑定会话的判据 —— 只服务「编码准则常驻段」（devnode.coding_guideline） */
 function isDevBriefContract(text) {
   const c = String(text || "");
   if (!c) return false;
@@ -19122,24 +14553,7 @@ function isDevBriefContract(text) {
   return false;
 }
 
-/* ── AI 活动登记 · 会话族（一轮 = 一条活动）──────────────────────────────────
- * 面板真源 = window.MTNodeAiActivity（renderer/app-ai-activity.js），契约见
- * docs/ai-activity.md §4（一条活动 / 一条步骤）与 §5.1 / §5.4（会话族、修复族）。
- * 本族只把既有事件点搬进那张表，**不新建任何在途表、不改运行队列的读数**
- * （collectRunQueueAll 一条都没动，所以队列条数 / 完成音 / 托盘计数都不受影响）：
- *   · 轮次开始 / 结束 → 本文件两个 dshRunTask 调用点（会话 agentSessionSend、
- *     助手 assistSend）里各调一次 agentAiSessionBegin / agentAiSessionEnd；
- *   · 逐帧步骤（思考 / 正文 / 工具）→ renderer/app-session-bridge.js 的 onRunEvent 收口
- *     调 agentAiSessionStep。两处**同一把键**（sess:<会话id>，与运行队列的会话键同一个），
- *     且分工不重叠（那边只写 step，这里只写生命周期），所以同一件事不会记两遍。
- * 修复族（自动修复 / 插件安装修复会话）不另开通道：同一个 begin，source 标 repair。
- *
- * **应用界面持有的会话不登记**（2026-11-22 用户纠正 + docs §5.5 / §8）：应用窗口
- * （renderer/app-apphost-bridge.js 的 agentSend）与画布应用节点（renderer/app-appnode.js）
- * 都会 watchHost 把这条会话的帧转给**应用自己的界面**，那条「AI 工作中」由
- * renderer/app-ai-work-app-ui.js 画 —— 主窗口再登记一次就是同一次 AI 两个窗口各亮一次。
- * 判据用既有的 window.MTNodeSession.isHostWatching(sid)，不新增状态。
- */
+/* ── AI 活动登记 · 会话族（一轮 = 一条活动） */
 const AI_STEP_GAP_MS = 2000; /* 思考 / 正文是逐 token 的增量帧：一个阶段内最多 2 秒一条步骤 */
 const aiStepAt = new Map(); /* "sess:<id>|<phase>" → 上一次记步骤的时刻（合并增量帧用） */
 
@@ -19314,11 +14728,7 @@ function agentAiSessionEnd(st, outcome, errText) {
 
 async function agentSessionSend(text, opts) {
   opts = opts || {};
-  /* 「/btw」免询问前缀在这里剥掉（与 doSend 里那条快捷路径同源，见 busySendBtw）。
-     位置有讲究：**必须早于**下面的「会话正忙」判据与斜杠命令解析 ——
-       · 忙：剥完的前缀不会再被当成技能名丢进 resolveSkillSlash（那会报「未知命令」）；
-       · 空闲：剩下的话就是普通一轮消息（doSend 空闲分支把原文交到这里，剥前缀在这里发生）；
-       · 剥完一个字都不剩（"/btw" 后面空着）→ 交给下面的老规矩：有批注发批注，没有就不发。 */
+  /* 「/btw」免询问前缀在这里剥掉（与 doSend 里那条快捷路径同源，见 busySendBtw）。 */
   const btwHit = busySendBtw(text);
   if (btwHit.hit) text = btwHit.body;
   /* 计划执行器的单轮任务消息：不注入「任务流程」指令、不入「最近一次要求」 */
@@ -19328,10 +14738,7 @@ async function agentSessionSend(text, opts) {
   /* 清单同步轮（app-longrun.js 的 todoSyncDirective）：它只让模型把 todo_write 写对，
      所以这一轮同样不注入「任务流程」指令（否则模型会以为该重新交一份计划块）。 */
   const todoSyncMsg = !!opts._todoSync;
-  /* 归属会话：opts.sessionId 有值时严格按 id 取 owner。
-     取不到 → 直接结束本轮并提示，**绝不回退到当前活动会话**
-     （用户切会话后计划续跑挤进别的会话，就是「计划串台」的直接原因）。
-     这样一来 runKey:"agent:"+st.id、发送队列、工作区、服务商 / 模型全部落在 owner 上。 */
+  /* 归属会话：opts.sessionId 有值时严格按 id 取 owner。 */
   let st;
   if (String(opts.sessionId || "").trim()) {
     st = agentSessionById(opts.sessionId);
@@ -19348,12 +14755,7 @@ async function agentSessionSend(text, opts) {
      （离屏 / 重启后接着跑的会话，第 2 处读正文的入口；另两处是渲染与全局搜索）。
      读回来是原地合并，st 引用不变；读不到（坏档 / 手删）按空会话继续开轮。 */
   if (st && !st._lcLoaded && !st._lcMissing) await agentEnsureSessionBody(st);
-  /* ── 助手会话（st.assist）在会话视图里继续聊（本轮需求 · 拷问共识 q8 / q10）──
-     身份与工具档只有一份真源 = 助手栏那条链（assistSend）：这里把指针绑到这条会话，
-     然后整句交给它跑。绝不另造一份系统提示，否则两侧人设会分叉。
-     **这是助手会话唯一的发送入口**（本轮需求 · 单一根源）：助手栏的发送也走这里
-     （见 assistPanelSend），所以两条视图的「忙 / 排队 / 开跑」判定只有一份代码 ——
-     跑着就进同一条发送队列（与其它会话完全一致），空闲才真正开轮。 */
+  /* ── 助手会话（st.assist）在会话视图里继续聊（本轮需求 · 拷问共识 q8 / q10） */
   if (st && st.assist) {
     const at = String(text || "").trim();
     if (sessionIsRunning(st)) {
@@ -19381,11 +14783,7 @@ async function agentSessionSend(text, opts) {
   /* 开轮前把排队的会话改动落盘（与「切会话 / 关窗 / 跑画布」同口径）：本轮的新消息
      之前那几笔改动先落定，重启后若崩在轮中也不会只落半截。 */
   await agentFlushSessionSave();
-  /* 用户亲口发的一轮 = 新任务：把上一条任务留下的「自动续跑」记账清干净 ——
-     清单同步的按批配额（_todoSyncTries / _todoSyncUnknownSet）与跨批总闸（_todoSyncRounds）
-     都只在一次任务内有效，跨任务累计会把新任务的第一次同步轮直接掐掉
-     （用户会看到「已补 N 轮」而这一轮其实一轮都没补过）。
-     判据与 app-longrun.js 同源：自动续跑轮带 _autoContinue（含 _todoSync），其余都是用户轮。 */
+  /* 用户亲口发的一轮 = 新任务：把上一条任务留下的「自动续跑」记账清干净 —— */
   if (!opts._autoContinue) {
     st._todoSyncTries = 0;
     st._todoSyncRounds = 0;
@@ -19402,10 +14800,7 @@ async function agentSessionSend(text, opts) {
   const devContractMsg = !!opts._devContract;
   let t = String(text || "").trim();
   if (devContractMsg && !t) {
-    /* 「按契约跑这条会话里的那条关键输入」（agentContractRound 空文本起轮）：只有
-       这种情况才回落首条 _src:"dev-node" 消息。**非空文本 = 用户追问，必须原样发出去** ——
-       改动前这里无条件用首条 kick 覆盖 t，追问轮实际发给模型的永远是第一轮的开发需求，
-       用户补充的说明与拷问轮里手打的追问都发不出去（「回答未进上下文」的另一条路径）。 */
+    /* 「按契约跑这条会话里的那条关键输入」（agentContractRound 空文本起轮）：只有 */
     const first = (st.messages || []).find(
       (m) => m && m.role === "user" && m._src === "dev-node" && String(m.content || "").trim(),
     );
@@ -19416,10 +14811,7 @@ async function agentSessionSend(text, opts) {
        正文由下面那段 takeForSend 拼出来；一条批注都没有就照旧什么都不发。 */
     if (!annoPendingOf(st)) return;
   }
-  /* 用户亲口发的一轮 = 用行动撤销上一轮的暂停（见 agentVacatePauseForSend）：
-     暂停后直接在输入区发新话，输入区上方那条暂停提示必须当场下线，消息照常往下走
-     （忙就排队、空闲就开新一轮）。自动续跑 / 计划执行 / 清单同步 / 漏弹自愈 /
-     续跑通道都不是用户发话，一律不在此列 —— 它们本来也不会在暂停期间开跑。 */
+  /* 用户亲口发的一轮 = 用行动撤销上一轮的暂停（见 agentVacatePauseForSend）： */
   if (
     !opts._autoContinue &&
     !opts._planExec &&
@@ -19440,14 +14832,7 @@ async function agentSessionSend(text, opts) {
   }
   /* 中文输入法行首顿号视为斜杠命令前缀 */
   if (t.charAt(0) === "\u3001") t = "/" + t.slice(1);
-  /* 本轮要不要带画布工具：本次需求起**自动判定**（输入区那枚「与画布无关」chip 已移除），
-     判据 = agentCanvasTurnRelated（这轮用户消息 + 最近几轮用户消息），拿不准按「有关」。
-     · 开发 / 细化绑定会话（st.noCanvasRead）与契约会话自带一套无画布人设，它们走
-       canvasPersona 的 "noRead" 分支，与这一档互不干扰；
-     · st.canvasFree 这一位只留给**特殊入口的显式声明**（如插件修复会话 app-repair.js
-       建会话时置 true，它就是与画布无关）；用户侧已经没有任何按钮能置它了。
-       判据与下发点同源：人设档位 canvasPersona、下发网关的 noCanvas 标记、技能索引
-       档位三处都读这一个值。 */
+  /* 本轮要不要带画布工具：本次需求起**自动判定**（输入区那枚「与画布无关」chip 已移除）， */
   /* 最近几轮用户原话：画布相关性（turnCanvasFree）与工具族按需注册（roundHistory）共用
      同一份，判据只在这里算一次 —— 接续轮（「继续」「改一下」）不该因为这一轮没复述关键词
      就丢掉画布 / 浏览器 / 音视频工具。 */
@@ -19564,15 +14949,9 @@ async function agentSessionSend(text, opts) {
         planStalePendingOffers(st, "userRound");
     } catch (_) {}
   }
-  /* 这一轮的附件（PDF / Word / 文本 / 表格）：输入区上方附件条里「已就绪」的那几条
-     （renderer/app-attach.js 取走即清空）。这里就取走 —— 早于它的每条返回（排队 / 斜杠命令 /
-     不支持）都还没真正开轮，附件条原样留在输入区，用户不必重选。续跑轮不再重复带
-     （那份会话里附件已经在上下文里，与图像同一条口径）。 */
+  /* 这一轮的附件（PDF / Word / 文本 / 表格）：输入区上方附件条里「已就绪」的那几条 */
   const roundFiles = resumeRound || !window.Attach ? [] : window.Attach.take();
-  /* 局部批注（renderer/app-annotate.js）：输入区上方那几枚胶囊背后的批注，只在**发送这一瞬**
-     拼进这条消息 —— 不往输入框正文里插任何字（用户口径：批注只作为胶囊存在）。
-     拼在用户原话的**前面**（第四轮）：先「批注 #n / > 原文 / 批注：」，再用户这一轮的话；
-     取走即 purgeAnno —— 发出去的批注不再留在左侧边栏占版面。 */
+  /* 局部批注（renderer/app-annotate.js）：输入区上方那几枚胶囊背后的批注，只在**发送这一瞬** */
   try {
     if (window.SessionAnnotate && typeof SessionAnnotate.takeForSend === "function") {
       const annoText = SessionAnnotate.takeForSend(st);
@@ -19602,10 +14981,7 @@ async function agentSessionSend(text, opts) {
       /* 回落命名（首条消息前 20 字 / 非中文 8 词）同样不得覆盖用户亲口改的名 */
       if (!st.titleLocked) {
         st.title = autoSessionTitleOf(t) || t.slice(0, 20) + (t.length > 20 ? "…" : "");
-        /* 回落的这个名字也要直写会话文件本体（不只进索引）：快捷会话建会话时会先落一次
-           盘（文件里写着占位「新会话」），此后日常落盘只走追加段、基线顶层字段不动 ——
-           只写索引的话，重启读回正文时盘上那份占位名就把名字盖回去了（用户报的
-           「快捷会话建的新会话标题回滚成新会话」）。 */
+        /* 回落的这个名字也要直写会话文件本体（不只进索引）：快捷会话建会话时会先落一次 */
         try {
           Promise.resolve(agentPersistSessionTitle(st)).catch(() => {});
         } catch (_) {}
@@ -19613,22 +14989,14 @@ async function agentSessionSend(text, opts) {
     }
   } else {
     /* 开发 / 细化绑定会话：合并模式，不追加消息，只按主题改名。 */
-    /* 绑定会话的首轮也先按关键输入自己改一次名：这一轮的首条消息是整份开发任务书，
-       引擎那条 LLM 主题有 maxInputBytes 闸（见 retitleBoundSessionByTopic 注释），
-       等它不如先把「模块名」换成用户真正要的东西。之后每轮由引擎主题接管
-       （applyAutoSessionTitle 已改成每轮落地，它会置 titleAuto，这里自然让位）。
-       有前缀（细化 / 问询）只换前缀后面那段，没前缀（开发会话就是模块名）整条换成主题；
-       用户手改过（titleLocked）或引擎已定名（titleAuto）的会话不碰。 */
+    /* 绑定会话的首轮也先按关键输入自己改一次名：这一轮的首条消息是整份开发任务书， */
     retitleBoundSessionByTopic(st);
   }
   /* 标题不再有「一次性武装」闸位（用户口径 · 本次需求）：引擎每轮都会给一个新主题，
      由 applyAutoSessionTitle 直接落地 —— 唯一还挡着的是用户亲口改过名（titleLocked）。
      这里不用按轮重置任何标记，也就不再有「round-1 迟到的 title 被丢掉」这类时序问题。 */
   st.updatedAt = Date.now();
-  /* 开轮不再裁消息（本次需求 · 用户口径「保留全部」）：这里历史上先是
-     `length > 100 → splice` 的一刀切，后改成「按轮保留」的裁剪函数 —— 两版都会把最老
-     那一轮的助手消息整条切掉，连带它上面的每步 token 一起消失。
-     现在整道去掉（见本文件「会话消息不做条数裁剪」的口径说明），一条都不裁。 */
+  /* 开轮不再裁消息（本次需求 · 用户口径「保留全部」）：这里历史上先是 */
   /* 新的一轮开始：显示窗口回到默认最近 200 条，更早的可从最前端重新「显示更早内容」 */
   st._visItems = undefined;
   /* 运行中指示（dshLiveThinkSync）的秒数起点：一**轮**一个，跨相位不重置
@@ -19660,12 +15028,7 @@ async function agentSessionSend(text, opts) {
   st._liveBox = null;
   /* 会话开始：开发节点「绑定会话运行中」即时反映到左下角运行队列 */
   updateRunQueuePanel();
-  /* 新一轮（本次需求）：到这里这一轮是真开跑了（上面的「会话忙」闸已经放行、
-     消息已入消息流），先把上一轮**已了结**的「计划」与「任务清单」整份清掉、
-     再把顶部轮次标签刷到本轮（轮号由 agentRoundOfRun 从消息历史推，与本轮轨迹同源）
-     —— 上一轮还有没跑完的项则整份保留（面板头部会标「上一轮遗留」）。
-     计划执行轮 / 清单同步轮 / 漏弹纠错轮 / 恢复轮都不算用户开的新一轮，一律不清；
-     计划正在跑或会话暂停时 agentRoundMarkNew 自己也会跳过。 */
+  /* 新一轮（本次需求）：到这里这一轮是真开跑了（上面的「会话忙」闸已经放行、 */
   try {
     if (
       !planExecMsg &&
@@ -19687,10 +15050,7 @@ async function agentSessionSend(text, opts) {
   st._usageLive = null;
   st._planDelivered = false;
   st._roundOutcome = "ok";
-  /* 计划漏弹自愈的现场：
-     · 用户亲口发起的轮次 → 配额清零（一个用户轮最多自愈 PLAN_FIX_MAX_ROUNDS 次）；
-     · 自愈轮自己 → 只继承计数，绝不重置（否则永远有额度，会来回拉扯）；
-     · 每一轮开跑前都把「待纠错」位清掉，避免上一轮的残留把这一轮也拖去重发。 */
+  /* 计划漏弹自愈的现场： */
   if (!planFixMsg) st._planFixRounds = 0;
   st._planFixAsk = false;
   /* 快速热修的「待自动开跑」标记只属于本轮：上一轮残留（中途被终止 / 出错）不许带进来，
@@ -19702,17 +15062,9 @@ async function agentSessionSend(text, opts) {
   await agentFlushSessionSaveQuiet();
   if (agentViewIs(st)) renderAgentSession({ forceStick: true });
   else renderAgentSessionSidebar();
-  /* 历史存档里曾被回滚的轮次消息不进上下文（activeSessionMessages 无标记时直接复用
-     原数组，不复制）。
-     构造口径收进 app-db.js 的 agentHistoryEntries：同文去重、回答气泡按题 id 取最新、
-     整段设字符上限 —— 询问窗答案因此能随每一轮的 hist 一起进上下文（它只是一条
-     普通用户消息，见 ixCommitAnswerToSession）。 */
+  /* 历史存档里曾被回滚的轮次消息不进上下文（activeSessionMessages 无标记时直接复用 */
   const rbHistSrc = activeSessionMessages(st.messages);
-  /* 历史段 = **前面所有轮**（本次修复）：过去这里写死 maxChars: 4000 —— 多轮会话里
-     一两条长回复就把预算填满，较早的轮次被整段砍掉；用户对前几轮的回复加批注时，
-     批注块里的「> 原文」在模型上下文里根本不存在，模型只能回「找不到那段内容」。
-     预算真源见 app-db.js 的 AGENT_HIST_MAX_CHARS（默认值就是那一份，这里不再写数）。
-     真被砍（几百轮的极端长会话）时在段首写明省略了几条 —— 模型得知道自己没看全。 */
+  /* 历史段 = **前面所有轮**（本次修复）：过去这里写死 maxChars: 4000 —— 多轮会话里 */
   const histStats = {};
   const histBody = agentHistoryEntries({ messages: rbHistSrc }, { stats: histStats })
     .map((r) => (r.role === "user" ? I18n.t("用户：") : I18n.t("助手：")) + r.text)
@@ -19790,12 +15142,7 @@ async function agentSessionSend(text, opts) {
         : "用户(最新)：" + latest;
   let input = resumeRound || rawTurnOk ? latest : fullTurnInputBase;
   let fallbackInput = resumeRound ? fullTurnInputBase : undefined;
-  /* 续跑轮（暂停后点「继续」/ 出错自动重发点名那条 dsh 会话）：正常能续上时上下文
-     就在那份 session 里，一个字都不必重发。但「拿不到那条会话 / 宿主登记里没有它」
-     时续跑会在运行时撞 RESUME_UNAVAILABLE，宿主随即退化成「用原始 input 整轮重发」——
-     那一轮的 input 若只有一句「从中断处接着写」，用户此前确认过的全部问答就凭空没了
-     （正是「中断 / 停止后再次要求继续任务，看不到之前的回答」的现场）。
-     所以判据不足时把它拼在指令后面：真续上了只是一点冗余，续不上则上下文不丢。 */
+  /* 续跑轮（暂停后点「继续」/ 出错自动重发点名那条 dsh 会话）：正常能续上时上下文 */
   const sidForRound = String(opts.resumeSession || "").trim();
   const sidKnown =
     !!sidForRound &&
@@ -19825,14 +15172,7 @@ async function agentSessionSend(text, opts) {
     input = ocDir + input;
     if (fallbackInput != null) fallbackInput = ocDir + fallbackInput;
   }
-  /* 提示词档位（用户口径 · 三档互斥，判据只在这里定一次）：
-     · "none" 纯 净 模 式（st.pure）= **真正的无 prompt**：整段 systemPrompt 置空 —— 人设 /
-       自检 / 反查 / 真机调试 / 开发任务书 / 拷问与热修契约一个都不拼；网关侧按 pure 标记
-       强制空预设文本，运行时 pure-prompt 插件再把 sections / contexts 清空。
-     · "trim" 基 线 档（纯净关、热修关）= 命中表（renderer/app-prompt-sections.js 的
-       promptTrimSections）：只发本轮原话命中的分节，一节都没命中就什么都不发（含普通默认会话；
-       若本轮另判定需拷问，只在尾部追加 GRILL_CONTRACT）。
-     · "full" 全 量 档（快速热修）= 热修契约与全量人设。 */
+  /* 提示词档位（用户口径 · 三档互斥，判据只在这里定一次）： */
   const grillTurn =
     !pureMode &&
     grillTurnOn(st, {
@@ -19848,14 +15188,7 @@ async function agentSessionSend(text, opts) {
     trimMode && typeof promptTrimSections === "function"
       ? promptTrimSections(String(latest || ""), { planMode })
       : null;
-  /* 人设的画布档位（与工具注册同一判据，真源见 app-db.js dshRunOnce）：
-     · ""       全量 —— get / edit / app 三件套都在，照旧要求先读图再动手
-     · "noRead" 开发绑定会话（st.noCanvasRead · Gate A）—— 本轮不注册 mtnode_canvas_get
-                与 mtnode_app；人设要求不读也不改画布，收尾不写回任何节点字段
-                （mtnode_canvas_edit 照常注册但不用于回写）
-     · "none"   本轮被自动判定「与画布无关」（turnCanvasFree · Gate B）—— 三件套全不注册
-   裁掉工具就必须同时裁掉「动手前先 mtnode_canvas_get 看清现状」这句指令和画布类技能名
-   （同档位的技能索引也已经裁了），否则模型会去调不存在的工具、白白浪费一整步。 */
+  /* 人设的画布档位（与工具注册同一判据，真源见 app-db.js dshRunOnce）： */
   const canvasPersona = pureMode || trimMode
     ? ""
     : turnCanvasFree
@@ -19920,24 +15253,13 @@ async function agentSessionSend(text, opts) {
       systemPrompt,
     );
   }
-  /* 自检与长时纪律（用户已确认：分阶段自检 + 交付前全检；发现错误先自行修复并重跑，
-     修不好才告知；关键结论必须带证据；长任务不空转、跨重启的活建议提升为长周期任务图）。
-     纯行为纪律，只写这一处（提示词单一真源：参数机制在工具描述、操作规范在技能，
-     这里只留「把活做对」的纪律）。
-     纯净轮（真·无 prompt）一节都不发；基线条本轮原话命中「自检 / 交付 / 长任务」（principle）
-     才照发；全量档一律发。
-     快速热修轮换变体（见 SELF_CHECK_HOTFIX）：判据与计划层同一个真源 planHotfixRound
-     （会话 st.hotfix / 小窗这一轮 hotfixOverride），不另立第二套判断。 */
+  /* 自检与长时纪律（用户已确认：分阶段自检 + 交付前全检；发现错误先自行修复并重跑， */
   if (!pureMode && (!trimMode || (pureSections && pureSections.has("principle"))))
     systemPrompt +=
       typeof planHotfixRound === "function" && planHotfixRound(st, opts)
         ? PS("session.self_check.hotfix", SELF_CHECK_HOTFIX)
         : PS("session.self_check", SELF_CHECK_DISCIPLINE);
-  /* 早期原文反查（本次需求 · 任务 3/6）：上下文会因手动压缩（_fold）、运行时自动压缩
-     （compacts 一条 kind:'auto'）、或历史段 20 万字上限（AGENT_HIST_MAX_CHARS）而看不全
-     早先内容 —— 但原文一条都没删，都在会话存储里，mtnode_recall 能按轮次 / 关键词 / 索引
-     取回逐字原文。这里只给「有出路 + 不许凭记忆编」这一句，动作与上限在工具描述里，
-     机制在 docs/session-recall.md（提示词单一真源的口径同上）。 */
+  /* 早期原文反查（本次需求 · 任务 3/6）：上下文会因手动压缩（_fold）、运行时自动压缩 */
   if (!pureMode && !trimMode)
     systemPrompt += PS(
       "session.recall_hint",
@@ -19956,10 +15278,7 @@ async function agentSessionSend(text, opts) {
       "· 只在这个应用自己的窗口里操作：不点宿主菜单、不关用户窗口、不在别的应用界面里乱试；动作失败就把它当成失败如实报告，不要假装成功。",
     );
   }
-  /* 开发 / 细化绑定会话：任务书是会话契约，临时写入系统提示（不占用户消息位，
-     会话里只显示用户填写的关键输入；后续追问也持续携带该契约）。
-     基线条与全量档照旧注入（契约是这些会话唯一的工作说明，裁掉它就是「会话不知道该干什么」）；
-     只有真·纯净轮（用户显式要求「一个字都不发」）整份不拼。 */
+  /* 开发 / 细化绑定会话：任务书是会话契约，临时写入系统提示（不占用户消息位， */
   let devContract = pureMode ? "" : String(st._devContract || "").trim();
   if (devContract) {
     /* 追问轮（用户亲口发的新一轮要求）：契约里那句「本次开发需求」是第一轮的，
@@ -19984,37 +15303,20 @@ async function agentSessionSend(text, opts) {
         "\n【任务书结束】",
       { devContract },
     );
-    /* 编码准则常驻段（可选 · **默认关**，id = devnode.coding_guideline）：
-       出厂正文是空串 —— 没有覆盖时一个字符都不追加，开发 / 细化会话的提示词与拆分前
-       逐字一致。用户在「设置 → 内置能力 → 开发节点」里给这一项填了正文（可粘
-       mtnode-agent-skills/coding/ponytail/SKILL.md 的核心原则），才会在这些会话每轮
-       追加这段；「恢复默认」（= 清空覆盖）即关闭。
-       为什么默认关：它会改变所有编码会话的默认风格（最少新代码 / 删优于增 / 收尾交代
-       跳过项与风险），必须由用户显式开启，且随时可被用户改写。
-       闸只放「开发 / 细化」会话：判据见 isDevBriefContract（问询、函数 / 工具开发、
-       长任务建图的任务书抬头不同，不受影响）。纯净模式照旧注入 —— 它是用户显式开启的
-       会话级口径，与上面的开发任务书同待遇。 */
+    /* 编码准则常驻段（可选 · **默认关**，id = devnode.coding_guideline）： */
     if (isDevBriefContract(devContract)) {
       const codingGuideline = String(PS("devnode.coding_guideline", "") || "").trim();
       if (codingGuideline) systemPrompt += "\n\n" + codingGuideline;
     }
   }
-  /* 「先拷问需求（grill-me）」与「快速热修」两段契约（互斥，热修优先）：
-     轮次闸（hotfixTurn / grillTurn）在上面的**档位判定**里已经算过一次 —— 它们决定这一轮
-     是走基线命中表还是全量注入，所以必须在拼人设之前定型；这里只按那两位追加契约正文，
-     绝不重算（同一个判断两处算，迟早会漂）。四种轮次不带契约：纯净模式（真·无 prompt）、
-     自动续跑轮（不该由模型自己追问自己）、断点续跑轮（那份 dsh 会话里 system 已落定，
-     重发只会污染上下文）、开发 / 细化任务书会话（任务书自己那一段【拷问模式】才是它的契约）。 */
+  /* 「先拷问需求（grill-me）」与「快速热修」两段契约（互斥，热修优先）： */
   if (grillTurn) systemPrompt += PS("session.grill_contract", GRILL_CONTRACT);
   if (hotfixTurn) systemPrompt += PS("session.hotfix_contract", HOTFIX_CONTRACT);
   /* IM 精简工具档：把 IM 人设与近期播报放进 systemPrompt，不再塞进用户消息正文
      （既避免 st.messages 滚雪球，也不触发画布/文件分节假阳性）。 */
   const imSys = String(opts.imSystemPrompt || "").trim();
   if (imSys && !pureMode) systemPrompt = imSys + (systemPrompt ? "\n\n" + systemPrompt : "");
-  /* AI 活动登记：这一轮到此**真开跑了**（上面每道闸都放行了、消息已进消息流）——
-     登记表从这一刻起看得见它，收轮在下面的 finally 里一次定稿。自动修复会话走同一条
-     登记（source 由 aiSessIsRepair 标 repair，标题「自动修复 · <插件名>」就是会话
-     自己的标题）。 */
+  /* AI 活动登记：这一轮到此**真开跑了**（上面每道闸都放行了、消息已进消息流）—— */
   const autoResumeSid =
     !resumeRound &&
     prevInterrupted &&
@@ -20102,24 +15404,13 @@ async function agentSessionSend(text, opts) {
       imSlim: imSlimTurn,
       chatSlim: chatSlimTurn,
       chatBare: chatBareTurn,
-      /* 真机调试（mtnode_gui）：这条会话「属于某个应用」（st.appId）就带上这一位 →
-         网关注入 MTNODE_APP_DEBUG，运行时才注册 GUI 工具，会话能在应用自己的窗口里
-         点一遍 / 读文字 / 截图自验。它的用法说明在上面那段人设里，所以只有「真机调试
-         说明真的拼进去了」的档位（全量档）才带上这一位，免得工具在、说明不在。 */
+      /* 真机调试（mtnode_gui）：这条会话「属于某个应用」（st.appId）就带上这一位 → */
       appDebug: !!st.appId && !pureMode && !trimMode,
       onEvent: (type, data) => {
         /* 并行会话:仅当本会话正是当前查看的会话时才更新共享视图,避免后台会话
            重绘/滚动打扰用户正在看的其他会话 */
         const mine = agentViewIs(st);
-        /* 出错自动重发（dshRunTask 触发 retry）：看 resumed 决定清不清残文 ——
-           · resumed=true（续写）：已显示的部分正文 / 工具列表 / 用量保留（同一轮的内容）；
-             **思考也保留** —— 这一轮已经思考过的内容随轨迹留在时间线上（续跑起步只把
-             思考段切开收口，见 app-db.js traceSplitThink，一段都没删），清掉槽 = 把用户
-             刚看过的思考从会话里抹掉（节点侧一直是保留的，两侧口径就此对齐）。
-             新一轮的思考自会另起一段，不会与旧思考混成一段。
-           · resumed=false（整轮重发）：正文 / 工具 / 用量 / 思考槽全清，从零流式不叠字
-             （轨迹同时被 traceReset 清空，槽留着只会是残留旧内容）。
-           resumed 由宿主按「这一次实际怎么发」给出（见 app-db.js notifyRetry）。 */
+        /* 出错自动重发（dshRunTask 触发 retry）：看 resumed 决定清不清残文 —— */
         if (type === "retry") {
           if (data && data.resumed) {
             if (mine) agentUiSoon("think", () => updateAgentLiveThink(st));
@@ -20144,10 +15435,7 @@ async function agentSessionSend(text, opts) {
           st._liveSid = String(data.sessionId);
           return;
         }
-        /* 引擎的会话短标题（网关 mtnode-session-title）：本轮第一次执行任务
-           时按内容主题更新左侧栏这条会话的名字。事件可能在开轮回落标题
-           （首条消息前 20 字 / 非中文 8 词）之后才到，那时它覆盖回落 ——
-           闸位与手改锁定见 applyAutoSessionTitle。 */
+        /* 引擎的会话短标题（网关 mtnode-session-title）：本轮第一次执行任务 */
         if (type === "title") {
           applyAutoSessionTitle(st, (data && data.title) || "", (data && data.source) || "");
           return;
@@ -20158,13 +15446,7 @@ async function agentSessionSend(text, opts) {
              30fps 合并：思考也是逐 token 到达，每帧一次摘要字数 + 正文写入同样是布局开销。 */
           if (mine) agentUiSoon("think", () => updateAgentLiveThink(st));
         } else if (type === "deepseek-web-tool" && data) {
-          /* 服务端工具扩展块（联网搜索 / 阅读链接）：上游 SSE 里旁路出来的**原始块**
-             {kind, choiceIndex, data}（网关 createSseExtensionSplitter → extensionFrame，
-             见 dsh/gateway/deepseek-web-tools.mjs）。这里只做两件事：
-             ① 原样攒进本轮槽位 st._webTools —— 收轮时整份进助手消息的 msg.webTools、
-                随会话落盘，下一轮再原样回传（deepseek_read_url 的 signature 缺一个字节，
-                那次抓取的正文就会被上游静默丢掉，探针文档 §5）；
-             ② 增量刷新 live 行尾那一条状态行（不重建整表）。 */
+          /* 服务端工具扩展块（联网搜索 / 阅读链接）：上游 SSE 里旁路出来的**原始块** */
           st._webTools = Array.isArray(st._webTools) ? st._webTools : [];
           const ext = {
             kind: String((data && data.kind) || ""),
@@ -20180,10 +15462,7 @@ async function agentSessionSend(text, opts) {
             if (mine) agentUiSoon("tools", () => agentLiveRepaint(st));
           }
         } else if (type === "tool-preparing" && data && data.callId) {
-          /* 工具准备态（本次需求 · 对齐上游 preparing 阶段）：参数还在流进来时，
-             先在 st._liveTools 里立一条只带字节数的记录 —— 会话流里那一行卡片随即出现，
-             显示「正在准备内容 N KB」；真 tool 事件到达时就地补上 name / args（同 callId），
-             卡片转入「运行中」扫光态。 */
+          /* 工具准备态（本次需求 · 对齐上游 preparing 阶段）：参数还在流进来时， */
           st._liveTools = st._liveTools || [];
           let pt = st._liveTools.find((x) => x.callId === data.callId);
           if (!pt) {
@@ -20259,12 +15538,7 @@ async function agentSessionSend(text, opts) {
           u.outputTokens += Number(data.outputTokens) || 0;
           u.cacheReadTokens += Number(data.cacheReadTokens) || 0;
           u.reasoningTokens += Number(data.reasoningTokens) || 0;
-          /* 轨迹视图的「每步 token」过去全靠这条内存时间线（renderer/app-trajectory.js
-             的 noteUsage → st._tokUsageTimeline）：usage 事件自带 at 与模型归属，检查器
-             按时刻就近归步 —— 猜不准的那几步就显示「未记到」（用户报的正是这个）。
-             本次需求起：这条 usage 先交给**自带 (轮号, 步号) 的明细**（tokUsageStepNote，
-             随助手消息落盘、渲染时按键取数）；没接手（拿不到会话轮号 = 非会话运行）才
-             照旧进内存时间线。两种口径**互斥**，同一条 usage 绝不算两遍。 */
+          /* 轨迹视图的「每步 token」过去全靠这条内存时间线（renderer/app-trajectory.js */
           try {
             if (typeof tokUsageStepNote !== "function" || !tokUsageStepNote(st, "agent:" + st.id, data)) {
               if (
@@ -20298,20 +15572,12 @@ async function agentSessionSend(text, opts) {
           }
           if (mine) agentUiSoon("compact", () => agentLiveRepaint(st));
         } else if (type === "say-end") {
-          /* 正文块收尾（网关在块末发 say-end，见 dsh/DESIGN.md）：这一段已经定稿，
-             不再是「流式尾段」。它恰好还是尾段时（= 最终答复那一块，后面没有工具 /
-             思考段会顺手带来重绘）本会话又正看着，就地按段重绘一次 —— 最终答复立刻以
-             markdown 呈现，而不是以未渲染原文的形态留在屏上等本轮 finally 那一帧。
-             收口这一拍必须真渲 markdown，所以合并器只负责把它并进同一帧（连发多块时
-             不重复重建），不改变「收口即渲染」的语义。 */
+          /* 正文块收尾（网关在块末发 say-end，见 dsh/DESIGN.md）：这一段已经定稿， */
           if (mine) {
             const items = agentChatSegItems(st) && agentTraceItems("agent:" + st.id);
             const last = items && items.length ? items[items.length - 1] : null;
             if (last && last.k === "say" && last.open === false) {
-              /* 本次需求：这里也要过限频闸 —— 长任务每 step 一次收口，多会话并行时
-                 几十次整表重建叠在一起就是渲染主线程被顶满的另一半原因。
-                 agentRebuildSoon 合并同一拍、两次真重建至少隔 400ms，语义仍是「收口即渲染」，
-                 只是最多晚 400ms（finally 的 flush 会立刻补上最后一帧）。 */
+              /* 本次需求：这里也要过限频闸 —— 长任务每 step 一次收口，多会话并行时 */
               agentRebuildSoon();
             }
           }
@@ -20417,11 +15683,7 @@ async function agentSessionSend(text, opts) {
         if (window.MTNodeSpeakBar && window.MTNodeSpeakBar.setReply)
           window.MTNodeSpeakBar.setReply(msg.content);
       } catch (_) {}
-      /* 一轮正常收口 → 内置 TTS 播报（renderer/app-tts.js）：
-         会话视图这条链路（agentSessionSend → dshRunTask）自己收尾，**不经过** assistSend，
-         所以这里必须自己叫一次 —— 漏了它就会出现「会话一轮跑完没有任何声音」，
-         而画布助手栏（走 assistSend）却有声音。开关没开 / 模块缺席时它自己直接返回。
-         实际播报的那句话记到消息上，供末尾「重播」按原文再念（见 dshTtsReplayBtn）。 */
+      /* 一轮正常收口 → 内置 TTS 播报（renderer/app-tts.js）： */
       try {
         if (window.MTNodeTts && window.MTNodeTts.onTurnEnd)
           window.MTNodeTts.onTurnEnd(String(msg.content || ""), (spoken) => {
@@ -20543,12 +15805,7 @@ async function agentSessionSend(text, opts) {
       toast(I18n.t("智能会话失败：") + errMsg, "err");
     }
   } finally {
-    /* 暂停态在这里一次定稿：只有真的收到 done{paused:true} 才算暂停（暂停请求发出去了
-       但那一轮恰好正常跑完 = 不算）。■ 终止优先于暂停：用户按停之后又点了终止，
-       就不该留下一条「可继续」的暂停态。已写出的正文在上面按现状归档，不重发、不抹字。
-       用户在这一轮收尾前已经发了新话（_pauseVacated，见 agentVacatePauseForSend）同理：
-       他按发送就等于说不接着跑了，收尾绝不能再把暂停态写回来 —— 否则输入区上方那条
-       暂停提示会重新亮起并一直留着，队列被 holdQueue 压住，他刚发的那句话永远发不出去。 */
+    /* 暂停态在这里一次定稿：只有真的收到 done{paused:true} 才算暂停（暂停请求发出去了 */
     const pauseVacated = !!st._pauseVacated;
     st.paused = !!st._roundPaused && !st._cancelled && !pauseVacated;
     st._roundPaused = false;
@@ -20573,11 +15830,7 @@ async function agentSessionSend(text, opts) {
       st.interruptedRun = null;
     }
     st.running = false;
-    /* 插话的轮末结算（见 agentSteerSettleRound）：本轮既然收尾，「待本轮下一步生效」
-       就不可能再成立 —— 必须在下面那次重绘之前收口，队列条与气泡才会一起改口。
-       紧跟其后把本轮攒着的插话**一次性落进消息流末尾**（= 本轮答复之后）：
-       本轮答复已在上面 push 好，所以它们按时间序排在它后面，落在历史上也不会跑到
-       上一段内容中间；随后清空轮作用域，下一次重绘自然把气泡画到历史里的位置。 */
+    /* 插话的轮末结算（见 agentSteerSettleRound）：本轮既然收尾，「待本轮下一步生效」 */
     try {
       agentSteerSettleRound(st);
     } catch (_) {}
@@ -20590,12 +15843,7 @@ async function agentSessionSend(text, opts) {
     st._cancelled = false;
     /* 轮中增量落盘的定时器随之收掉（正本结果在上面已 push 进 messages，下一次落盘就是完整那份） */
     agentLiveWatchEnd(st);
-    /* 简报的轮末定稿（renderer/app-brief-sched.js）：一轮到此定稿，调度器按**这一刻的
-       快照**必发一次定稿版（不受中途节流限制），并且只有定稿版写进存档。
-       必须在下面的 `st._liveTools = []` **之前**：事实采集要读这一轮的工具结果，
-       晚一步就只剩空壳。正常跑完 / 出错 / 用户终止都走这条 finally。
-       存档键（该轮末助手消息的时间戳）也在这里记下来：定稿版落地时（最长 20s 后）
-       messages 末尾可能已经不是这一轮的答复了，见 agentRoundBriefKeyOf 的说明。 */
+    /* 简报的轮末定稿（renderer/app-brief-sched.js）：一轮到此定稿，调度器按**这一刻的 */
     try {
       const rbk = agentRoundBriefKeyOf(st);
       if (rbk) S._roundBriefKey.set(String(st.id), rbk);
@@ -20606,11 +15854,7 @@ async function agentSessionSend(text, opts) {
     st._webTools = [];
     /* 本轮收尾：live 段的 DOM 缓存一并放开（段已随消息进历史，缓存留着只是占用）。 */
     st._liveBox = null;
-    /* 本轮收尾先把界面落定：st.running 一置 false，live 行就不再算「流式尾段」，
-       这里立刻重绘一次 —— 最终答复（消息已在上面 push 好）马上按 markdown 落定，
-       而不是以未渲染原文的形态留在屏上等 finally 末尾那一帧。旧口径里渲染是
-       finally 的最后一句，前面 persist / 侧栏刷新任一步抛错就轮不到它，屏上就停在
-       流式原文（用户报的「会话最终答复偶尔未正常渲染 md」）。 */
+    /* 本轮收尾先把界面落定：st.running 一置 false，live 行就不再算「流式尾段」， */
     try {
       /* 先跑掉排队中的合并帧（否则它会在这一拍之后把旧内容写进新 DOM），再整表重建一次 */
       agentFlushUiFrames();
@@ -20642,11 +15886,7 @@ async function agentSessionSend(text, opts) {
         }
       }
     }
-    /* 被「全部终止」打断 → 排队消息留在队列里等用户，不再自动接管发送。
-       被「⏸暂停」让位的一轮同理，而且更严格：暂停就是「停在这里等我」，
-       排水 / 自愈补发 / 计划续跑全都等用户点「继续」之后再说。
-       唯一例外 = 用户已经在本轮收尾前发了新话（pauseVacated）：那一句就是他要的下一步，
-       暂停已作废、队列必须照常排出去 —— 否则他会看到「暂停提示还在 + 刚发的话永远不发」。 */
+    /* 被「全部终止」打断 → 排队消息留在队列里等用户，不再自动接管发送。 */
     const holdQueue = (outcome === "cancelled" && !pauseVacated) || !!st.paused;
     /* 会话收尾：清单里没跑完的条目按本轮结局定性（红叉 / 问号）。
        队列里还有下一条要发 → 先不定性，等真正空闲的那轮结束再判。
@@ -20703,15 +15943,7 @@ async function agentSessionSend(text, opts) {
         planHotfixAutoStart(st, hotfixPlan);
       }
     } catch (_) {}
-    /* ---------- 计划漏弹自愈（模型生成失误的自动纠错） ----------
-       本轮按要求本该弹「计划确认」，却因为标记写坏 / 漏闭合 / 没包标记而没弹 →
-       自动回发一条纠错指令，让模型按契约重新生成一次。触发条件在这里一次凑齐：
-         · 只认「用户亲口那一轮」（自愈轮与计划执行轮都不参与，结构上不可能连环）；
-         · 本轮正常结束（被终止 / 出错 = 用户已改口，不抢他的下一步）；
-         · 没有排队的用户消息（有就给用户让路，绝不插队）；
-         · 配额 PLAN_FIX_MAX_ROUNDS（默认 1 次，仍失败只提示，见上面的收尾）。
-       必须等 st.running 已经是 false 才发：否则 agentSessionSend 会判成"会话忙"
-       把这条塞进发送队列，用户会看到一条自己没打过的排队消息。 */
+    /* ---------- 计划漏弹自愈（模型生成失误的自动纠错） */
     try {
       if (st._planFixAsk) {
         st._planFixAsk = false;
@@ -20740,11 +15972,7 @@ async function agentSessionSend(text, opts) {
         }
       }
     } catch (_) {}
-    /* ---------- 长时自治 · 自动续跑（renderer/app-longrun.js） ----------
-       用户已确认的口径：会话内自动续跑，以目标达成为准、自检判停；不自动中断、
-       不弹卡（时间 / 轮数 / 开销只做累计小字），只在命中安全上限时停下告知。
-       续跑不抢用户的下一步：只在「本轮正常结束 + 没有排队消息 + 没被暂停/终止」
-       时才追轮；发的是「自检 + 续跑」指令（先对照目标自查，再决定继续还是收工）。 */
+    /* ---------- 长时自治 · 自动续跑（renderer/app-longrun.js） */
     try {
       if (
         window.LongRun &&
@@ -20760,434 +15988,9 @@ async function agentSessionSend(text, opts) {
   }
 }
 
-/* ═══════════ 会话 / 助手输入框的内嵌图像（正文一行 ![名称](绝对路径) + 胶囊条） ═══════════
-   为什么不把输入框换成富文本：这两只 <textarea> 的取值 / 草稿 / 队列 / 斜杠命令 /
-   Enter 发送全挂在 .value 上（app-boot.js），换成 contenteditable 等于把这些链全改一遍。
-   所以「内嵌图」在这里就是正文里的一行 Markdown，能力全部复用共享模块
-   （renderer/app-inline-img.js 的 textarea 版）：粘贴 / 拖入 → 在光标处插一行
-   ![名称](绝对路径)，正文里那一行就是唯一真源 —— 发送、草稿、命令都原样走老路。
-
-   两条来源，两条落盘口径（与画布 / 审阅同一套）：
-     · 资源管理器拖入 / 从浏览器复制图片文件：有本机路径 → 直接引用那个绝对路径（不复制文件）；
-     · 剪贴板截图（window.api.clipboardReadImage）：只有 base64、没有路径 → 先落盘成真文件
-       （优先会话 / 助手的工作目录下的 .mtnode-input/，没有工作目录退回数据目录 chat-input/），
-       再引用落出来的绝对路径 —— 绝不写一行指向不存在文件的引用（模型读不到、图也显示不出来）。
-
-   胶囊条 = 正文里图行的「所见即所得」投影：一枚胶囊对一行（#行号 + 缩略图 + 文件名 + ✕），
-   点胶囊把光标定位并选中正文那一行，✕ 删掉整行。渲染是幂等的（按正文签名比对），
-   所以挂在既有重绘点（paintAgentSendState / renderAssistPanel）上，切会话、
-   恢复草稿、发完清空都能同步，不需要另加监听。 */
-const CHAT_IMG_SPECS = [
-  /* ws：落盘目录的基准（现取 —— 切会话 / 换工作目录后仍然正确） */
-  { id: "agentInput", ws: () => agentRunWorkspace(agentSessionState()) },
-  { id: "assistInput", ws: () => assistDisplayWorkspace() },
-];
-
-function chatImgModule() {
-  return window.MTInlineImg || null;
-}
-function chatImgInput(spec) {
-  const el = document.getElementById(spec.id);
-  return el && /^textarea$/i.test(el.tagName || "") ? el : null;
-}
-/* 落盘目录：工作目录下 .mtnode-input/（相对路径的基准就在旁边，模型也读得到） */
-function chatImgDirFor(ws) {
-  const base = String(ws || "").trim();
-  if (!base) return "";
-  return joinPath(base, ".mtnode-input");
-}
-/* base64 → 字节（file:writeBytes 只认字节，字符串会被当 utf8 写坏）。
-   先归一 data URL 前缀：来源可能是整条 data:image/png;base64,…（FileReader 的形态），
-   直接 atob 会抛 InvalidCharacterError —— 表现就是「图片落盘失败，无法插入」。
-   stripDataUrl 是共享模块的同一份口径（模块没就绪时本地兜一道，绝不写坏字节）。 */
-function chatImgBytes(b64) {
-  const m = chatImgModule();
-  const raw =
-    m && typeof m.stripDataUrl === "function"
-      ? m.stripDataUrl(b64)
-      : String(b64 || "").replace(/^data:[^,]*,/, "");
-  const bin = atob(raw);
-  const out = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
-  return out;
-}
-/* 共享模块的 saveBase64 钩子：把「没有本机路径」的图片来源落成一张真文件。
-   命名 paste-<时间戳36进制>.<ext>；同一毫秒多张也不会重名。失败回 null（模块自己提示）。 */
-async function chatImgWriteBase64(picked, wsGetter) {
-  const ext =
-    String((picked && picked.ext) || ".png").replace(/^\./, "").toLowerCase() || "png";
-  let dir = "";
-  try {
-    dir = chatImgDirFor(wsGetter ? wsGetter() : "");
-  } catch (_) {
-    dir = "";
-  }
-  if (!dir) {
-    /* 没设工作目录：退回应用数据目录（绝不落应用安装目录，见 AGENTS.md 数据纪律） */
-    try {
-      const r = await window.api.dataGetRoot();
-      if (r && r.ok && r.path) dir = joinPath(String(r.path), "chat-input");
-    } catch (_) {
-      dir = "";
-    }
-  }
-  if (!dir) return null;
-  const dest = joinPath(dir, "paste-" + Date.now().toString(36) + "." + ext);
-  try {
-    const w = await window.api.fileWriteBytes(dest, chatImgBytes(picked && picked.base64));
-    if (w && w.ok === false) return null;
-  } catch (_) {
-    return null;
-  }
-  /* 名称 = 图行里的「名称」：剪贴板位图（截图）统一叫「截图」，
-     来源是图片文件时用原文件名（剥掉扩展名） */
-  const nm = String((picked && picked.name) || "")
-    .replace(/\.[^.\\/]+$/, "")
-    .trim();
-  const generic = !nm || /^(screenshot|image|blob|clipboard|untitled)$/i.test(nm);
-  return { path: dest, alt: generic ? I18n.t("截图") : nm };
-}
-/* 输入框上方的胶囊条容器：会话 = .agent-composer-card 之前（chips 之下、卡片之上）；
-   助手 = .assist-input-row 之前。输入区被搬到应用开发页时容器随它一起走，
-   所以复用判据是「容器自己还在文档里」而不是「锚点还在不在」。 */
-function chatImgStripEl(ta) {
-  if (ta._iiStrip && ta._iiStrip.isConnected) return ta._iiStrip;
-  const card = ta.closest(".agent-composer-card") || ta.closest(".assist-input-row");
-  const host = card ? card.parentElement : ta.parentElement;
-  if (!host) return null;
-  const box = document.createElement("div");
-  box.className = "ii-line-chips";
-  box.hidden = true;
-  if (card) host.insertBefore(box, card);
-  else host.appendChild(box);
-  ta._iiStrip = box;
-  return box;
-}
-/* 点 / 删之前按当前正文重算一次：「同一行」的偏移（胶囊是按某一帧正文画的；
-   正文若从别的路径变过，拿旧偏移去选 / 去删就会动到别的行）。找不到 = 那行已经没了。 */
-function chatImgLineNow(ta, l) {
-  const m = chatImgModule();
-  if (!m || !ta || !l) return null;
-  const lines = m.imgLines(ta.value);
-  let hit = lines.find((x) => x.start === l.start && x.ref === l.ref);
-  if (!hit) hit = lines.find((x) => x.n === l.n && x.ref === l.ref);
-  if (!hit) hit = lines.find((x) => x.ref === l.ref);
-  return hit || null;
-}
-/* 点胶囊：光标进正文那一行并整行选中（「一一对应」看得见） */
-function chatImgLineFocus(ta, l) {
-  const now = chatImgLineNow(ta, l);
-  if (!now) return;
-  try {
-    ta.focus();
-    ta.setSelectionRange(now.start, now.end);
-  } catch (_) {}
-}
-/* ✕：删掉整行（连同它独占的那个换行），删完派一次 input 事件让既有监听同步
-   （发送键态 / 斜杠候选 / 胶囊条自己都挂在 input 上，不必到处加钩子） */
-function chatImgLineRemove(ta, l, spec) {
-  const now = chatImgLineNow(ta, l);
-  if (!now) {
-    /* 正文已经不是画胶囊时那一帧了：只把胶囊条按现正文重画，绝不按旧偏移乱删 */
-    if (spec) chatImgStripRender(spec, ta);
-    return;
-  }
-  const v = String(ta.value || "");
-  let s = now.start;
-  let e = now.end;
-  if (v.slice(e, e + 1) === "\n") e++;
-  else if (v.slice(s - 1, s) === "\n") s--;
-  ta.value = v.slice(0, s) + v.slice(e);
-  try {
-    ta.setSelectionRange(s, s);
-  } catch (_) {}
-  try {
-    ta.dispatchEvent(new Event("input", { bubbles: true }));
-  } catch (_) {}
-  /* 「删除图」：这一行没了 → 本功能落的图若别处（会话消息 / 画布节点 / 其它输入框）
-     一处引用都没有，就随这次删除回收（去抖一轮，连着删几张只跑一次）。 */
-  chatImgGcSoon([now.ref]);
-}
-/* 胶囊条渲染（幂等：正文签名没变就不动 DOM，流式重绘期间不会被反复重建） */
-function chatImgStripRender(spec, ta) {
-  const m = chatImgModule();
-  if (!m || !ta || !ta.isConnected) return;
-  const lines = m.imgLines(ta.value);
-  const box = chatImgStripEl(ta);
-  if (!box) return;
-  const sig = spec.id + "|" + lines.map((l) => l.n + ":" + l.ref).join("\n");
-  if (box._iiSig === sig) return;
-  box._iiSig = sig;
-  box.innerHTML = "";
-  box.hidden = !lines.length;
-  if (!lines.length) return;
-  for (const l of lines) {
-    const chip = document.createElement("div");
-    chip.className = "ii-line-chip";
-    chip.title =
-      I18n.t("第 ") +
-      l.n +
-      I18n.t(" 行 · 点击预览大图 · 双击定位到正文里的这一行") +
-      "\n" +
-      l.ref;
-    /* 预览源（本次需求）：本机绝对路径优先（灯箱走 pathToFileURL），
-       其次是已经能直接显示的 url（file:/// / http(s) / data:）—— 相对引用两者都没有。 */
-    const previewPath = m && typeof m.localPathOfRef === "function" ? m.localPathOfRef(l.ref) : "";
-    const previewSrc = previewPath || l.url || "";
-    /* 缩略图：本机绝对路径 / file:/// 直接显示；相对引用没有基准目录 → 退回图标 */
-    const thumb = document.createElement(l.url ? "img" : "span");
-    thumb.className = "ii-line-chip-thumb";
-    if (l.url) {
-      thumb.src = l.url;
-      thumb.alt = l.alt || "";
-      thumb.loading = "lazy";
-      if (typeof openImageLightbox === "function")
-        thumb.onclick = (ev) => {
-          ev.stopPropagation();
-          openImageLightbox(previewSrc, l.alt || m.baseName(l.ref) || I18n.t("预览图像"));
-        };
-    } else {
-      thumb.textContent = "🖼";
-    }
-    chip.appendChild(thumb);
-    const idx = document.createElement("b");
-    idx.className = "ii-line-chip-idx";
-    idx.textContent = "#" + l.n; /* 与正文行号一一对应 */
-    chip.appendChild(idx);
-    const nm = document.createElement("span");
-    nm.className = "ii-line-chip-name";
-    /* 显示正文里那个「名称」（与 ![名称](路径) 逐字对应），没有才退回文件名 */
-    nm.textContent = l.alt || m.baseName(l.ref) || "";
-    chip.appendChild(nm);
-    const x = document.createElement("button");
-    x.type = "button";
-    x.className = "ii-line-chip-x";
-    x.textContent = "✕";
-    x.title = I18n.t("从正文里删掉这一行");
-    x.onclick = (ev) => {
-      ev.stopPropagation();
-      chatImgLineRemove(ta, l, spec);
-    };
-    chip.appendChild(x);
-    /* 整枚胶囊 = 预览大图（本次需求：图小不好点，缩略图太小；定位到正文那一行改双击）。
-       预览口径：本机绝对路径 / http(s) / data: 都交给灯箱；相对引用没有基准目录、
-       也拿不到本机文件 —— 退回「定位正文那一行」并给一句为什么。 */
-    /* 整枚胶囊 = 预览大图（本次需求：缩略图太小不好点）；**双击**才定位到正文那一行。
-       单 / 双击靠一枚短定时器分开：第一次点击不立刻开灯箱（否则灯箱一盖，
-       第二次点击就落在灯箱上，双击永远到不了胶囊）。 */
-    let saClickTimer = 0;
-    chip.onclick = () => {
-      if (saClickTimer) {
-        clearTimeout(saClickTimer);
-        saClickTimer = 0;
-        chatImgLineFocus(ta, l);
-        return;
-      }
-      saClickTimer = setTimeout(() => {
-        saClickTimer = 0;
-        if (previewSrc && typeof openImageLightbox === "function") {
-          openImageLightbox(previewSrc, l.alt || m.baseName(l.ref) || I18n.t("预览图像"));
-          return;
-        }
-        chatImgLineFocus(ta, l);
-        if (typeof toast === "function")
-          toast(I18n.t("这张图是相对引用，没有本机路径，无法预览（双击可定位到正文那一行）"), "warn");
-      }, 220);
-    };
-    box.appendChild(chip);
-  }
-}
-/* 绑定 + 刷新（幂等）：挂在既有重绘点上，每轮只做一次签名比对 */
-function chatInlineImgTick() {
-  const m = chatImgModule();
-  if (!m || typeof m.bindTextarea !== "function") return;
-  for (const spec of CHAT_IMG_SPECS) {
-    const ta = chatImgInput(spec);
-    if (!ta) continue;
-    /* 「清空框」判据用：这一帧正文里有哪几张图（绑定那一刻先按现值定一次） */
-    if (!Array.isArray(ta._iiChipRefs))
-      ta._iiChipRefs = m.imgLines(ta.value).map((l) => l.ref);
-    m.bindTextarea(ta, {
-      /* 目标：直接引用本机绝对路径（没有事实库、也不复制文件；正文写的就是绝对路径） */
-      target: () => ({
-        kind: "path",
-        name: "",
-        saveBase64: (picked) => chatImgWriteBase64(picked, spec.ws),
-      }),
-      /* 插入成功：派一次 input 事件（发送键态 / 胶囊条都随它同步），并直接刷一次胶囊条 */
-      onInserted: () => {
-        try {
-          ta.dispatchEvent(new Event("input", { bubbles: true }));
-        } catch (_) {}
-        chatImgStripRender(spec, ta);
-      },
-      onChanged: () => {
-        chatImgStripRender(spec, ta);
-        /* 「清空框」= 输入框里原本有图，这一次改动把最后一张图也去掉了：
-           记下那几张，交给回收判定（还在会话消息 / 画布里的照旧保留）。 */
-        const before = ta._iiChipRefs || [];
-        const now = m.imgLines(ta.value).map((l) => l.ref);
-        ta._iiChipRefs = now;
-        const lost = before.filter((r) => now.indexOf(r) < 0);
-        if (lost.length && !now.length) chatImgGcSoon(lost);
-      },
-    });
-    chatImgStripRender(spec, ta);
-  }
-}
-
-/* ═══════════ 输入框内嵌图的无引用回收（删图 / 清空框 / 删会话） ═══════════
-   候选 = 本功能自己落盘的那一类图（<工作区>/.mtnode-input/、数据目录 chat-input /
-        devnode-input 下的 paste-<时间戳36进制>.<ext>，见共享模块 isChatInputImage）。
-   引用 = 现存的每一处：全部会话的消息 / 草稿 / 发件箱、画布节点任何字段（登记表不算）、
-        两只输入框与开发草稿框的当前正文、**全部会话的批注正文**（见下面 annosImgRefs）。
-   从资源管理器拖进来的图是用户自己的文件（正文按绝对路径引用那条原文件），
-   目录与命名两条都不合 → 从不进候选集，永不被本功能删。 */
-/* 批注正文里的图（真源 = renderer/app-annotate.js 的 SessionAnnotate.imgRefs）：
-   批注框插图与输入框插图落在同一个目录、同一套命名（app-annotate.js 的 annoImgSaveBase64
-   就复用 chatImgWriteBase64），所以回收判据必须把批注一起算成引用 —— 否则「只有批注里
-   用着」的那张图会被判成无人引用。
-     · sid 省略 = 全部会话批注（引用侧，chatImgRefs 并入它）；
-     · 给 sid    = 这条会话自己的批注（候选侧，删会话时那些图才有机会被回收）。 */
-function annosImgRefs(sid) {
-  const a = typeof window !== "undefined" ? window.SessionAnnotate : null;
-  if (!a || typeof a.imgRefs !== "function") return [];
-  try {
-    const out = sid == null ? a.imgRefs() : a.imgRefs(String(sid || ""));
-    return Array.isArray(out) ? out : [];
-  } catch (_) {
-    return [];
-  }
-}
-/* 批注表按会话懒加载：删盘前先等一轮预取把它读齐（SessionAnnotate.imgRefsReady）。
-   拿不到 / 没读齐 → false，这一轮一律不删 —— 宁可留一张孤儿图，也绝不误删别人还在
-   引用的图（没打开过的会话，它批注里引着的图在内存里还看不见）。 */
-function annosImgRefsReady() {
-  const a = typeof window !== "undefined" ? window.SessionAnnotate : null;
-  if (!a || typeof a.imgRefsReady !== "function") return Promise.resolve(true);
-  return Promise.resolve(a.imgRefsReady()).then(
-    (ok) => ok !== false,
-    () => false,
-  );
-}
-/* 全部会话（含归档）里出现过的内嵌图路径 */
-function chatImgSessionRefs(out) {
-  const m = chatImgModule();
-  const list = (typeof agentSessions === "function" ? agentSessions() : S.agentSessions) || [];
-  if (!m || typeof m.imgRefsIn !== "function") return out;
-  for (const st of list) {
-    if (!st) continue;
-    out.push(
-      ...m.imgRefsIn({
-        messages: st.messages || [],
-        draft: st._draft || st.draft || "",
-        outbox: st.outbox || [],
-      }),
-    );
-  }
-  return out;
-}
-/* 一个会话里的内嵌图（删会话时拿它当候选：消息 + 未发的草稿 + 它的批注正文）。
-   批注那一条必须在会话被摘掉之前取：一删，批注文件与内存里那份表都没了，
-   它引着的图就再也没人替它进候选集（别处还引用 → 由引用判据保命）。 */
-function chatImgSessionCandidates(st) {
-  const m = chatImgModule();
-  if (!st || !m || typeof m.imgRefsIn !== "function") return [];
-  return [
-    ...m.imgRefsIn({
-      messages: st.messages || [],
-      draft: st._draft || st.draft || "",
-      outbox: st.outbox || [],
-    }),
-    ...annosImgRefs(st.id),
-  ];
-}
-/* 现存的每一处引用（画布 + 全部会话 + 输入框 / 草稿框当前正文 + 全部会话的批注正文） */
-function chatImgRefs() {
-  const m = chatImgModule();
-  const out = [];
-  if (!m || typeof m.imgRefsIn !== "function") return out;
-  for (const spec of CHAT_IMG_SPECS) {
-    const ta = chatImgInput(spec);
-    if (ta) out.push(...m.imgRefsIn(String(ta.value || "")));
-  }
-  /* 开发节点草稿框（同一个 mtDialogForm 宿主，正文框是 textarea.mt-form-input）：
-     弹窗里当前草稿写着的图同样算在用（草稿本身随节点落盘，见 node.devDraft） */
-  try {
-    for (const ta of document.querySelectorAll("textarea.mt-form-input"))
-      out.push(...m.imgRefsIn(String(ta.value || "")));
-  } catch (_) {}
-  /* 画布节点（正文框引用同一张图时也算在用；登记表不算引用，与画布侧同一口径） */
-  if (typeof S !== "undefined" && S.wf && Array.isArray(S.wf.nodes))
-    out.push(...m.imgRefsIn({ nodes: S.wf.nodes }, { skipKeys: ["inlineImgs"] }));
-  /* 全部会话的批注正文（批注图与输入框的图同目录、同命名，必须算引用）。
-     这里是同步读的那一份：盘上还没读进内存的会话由 chatImgGc 先用
-     annosImgRefsReady 等齐；画布侧的 collectInlineImgRefs 只是顺手并一份近似集
-     （画布候选集是 assets/<wfId>/ 下的图，与这里的 .mtnode-input / chat-input 不重叠）。 */
-  out.push(...annosImgRefs());
-  return chatImgSessionRefs(out);
-}
-/* 回收一批候选：只留本功能自己的图（目录 + 命名两条），再与全部引用比对，没引用才删盘。
-   删盘由主进程校验（chat-input:deleteImages），目录 / 命名不合规一律 skipped。 */
-async function chatImgGc(paths, opts) {
-  const m = chatImgModule();
-  const api = typeof window !== "undefined" ? window.api : null;
-  const empty = { removed: [], skipped: [] };
-  if (!m || typeof m.isChatInputImage !== "function" || typeof m.orphanImages !== "function")
-    return empty;
-  if (!api || typeof api.chatInputDeleteImages !== "function") return empty;
-  const cands = (paths || []).filter((p) => m.isChatInputImage(p));
-  if (!cands.length) return empty;
-  /* 先等批注表读齐：没打开过的会话在内存里是空表，它批注里引着的图在引用集里还看不见，
-     这时候判「无人引用」就可能删掉别人还在用的图 → 读不齐就这一轮不删。 */
-  const annosOk = await annosImgRefsReady();
-  if (!annosOk) return empty;
-  const orphans = m.orphanImages(cands, chatImgRefs());
-  if (!orphans.length) return empty;
-  let r = null;
-  try {
-    r = await api.chatInputDeleteImages(orphans);
-  } catch (_) {
-    r = null;
-  }
-  const removed = (r && r.removed) || [];
-  if (removed.length && !(opts && opts.quiet))
-    toast(I18n.t("已从磁盘删除 ") + removed.length + I18n.t(" 个无引用图片"), "ok");
-  return { removed, skipped: (r && r.skipped) || [] };
-}
-/* 去抖回收（300ms）：候选先攒着，连删多张 / 清空框只跑一轮 */
-let _chatImgGcTimer = null;
-let _chatImgGcPending = [];
-function chatImgGcSoon(paths) {
-  for (const p of paths || []) if (p) _chatImgGcPending.push(p);
-  if (!_chatImgGcPending.length) return;
-  if (_chatImgGcTimer) clearTimeout(_chatImgGcTimer);
-  _chatImgGcTimer = setTimeout(() => {
-    _chatImgGcTimer = null;
-    const list = _chatImgGcPending;
-    _chatImgGcPending = [];
-    Promise.resolve(chatImgGc(list)).catch(() => {});
-  }, 300);
-}
-/* 删会话（或删节点带走的会话）后回收它的内嵌图：候选来自那条会话自己，
-   而它已从列表摘掉 → 引用集合天然不含它，还剩谁引用就保留给谁。 */
-function chatImgGcForSessions(sessions) {
-  const paths = [];
-  for (const st of sessions || []) paths.push(...chatImgSessionCandidates(st));
-  if (paths.length) chatImgGcSoon(paths);
-}
-
-/* ═══════════ 输入框自适应高度 + 拖上边框（renderer/app-grow-input.js） ═══════════
-   口径（用户已确认的共识，改行为先看模块头注释）：
-     · 默认 = 各自 CSS 里的最低高度（会话 / 助手都是两行），不因上次内容变高；
-     · 文字变多自动增高，封顶 = min(宿主可视高 × 60%, 宿主可视高 − 120px)，再高框内滚动；
-     · 上边框整条可拖（6px 感应区，光标 ns-resize）：下限 = 最低值，
-       上限 = 宿主可视高 − 120px；双击 / Home 回到最低；窗口变小自动夹紧；
-     · 手拖高度 = 基线，自动增高只在文字需要时往上撑，删字回落到基线；
-     · 记忆：会话 #agentInput 按会话记（localStorage，重启仍在），助手不记忆；
-     · 发送清空 → 回落到基线（模块的 250ms 兜底比对能跟上程序化清空）。
-   宿主：会话面板 .agent-body（输入区被搬到应用开发页时是 .apps-dev-conv），
-        助手栏 .assist-pane —— 都选「高度稳定、由内部让位」的容器。 */
+/* ═══════════ 会话 / 助手输入框的内嵌图像（正文一行 ![名称](绝对路径) + 胶囊条） */
+/* chat inline image module moved to renderer/app-assist-chatimg.js */
+/* 输入框自适应高度 + 拖上边框（renderer/app-grow-input.js） */
 function bindGrowInputs() {
   const g = typeof window !== "undefined" ? window.MTGrowInput : null;
   if (!g || typeof g.attach !== "function") return;

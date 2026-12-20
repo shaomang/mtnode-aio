@@ -7,6 +7,7 @@
     "input_video",
     "input_any",
     "input_form",
+    "input_batch",
     "asset",
     "input_file",
     "db_table",
@@ -21,6 +22,7 @@
     "qa_file",
     "yue_gen",
     "breeze_gen",
+    "suno_gen",
     "moss_music",
     "audio_spectrum",
     "deepseek_tts",
@@ -28,6 +30,10 @@
     "video_gen",
     "infinitetalk_gen",
     "soulxflashhead_gen",
+    "flux3_klein_gen",
+    "krea2_gen",
+    "mossimage_gen",
+    "image_upscale",
     "remotion",
     "save",
     "save_text",
@@ -37,6 +43,7 @@
     "merge",
     "global",
     "super",
+    "batch_container",
     "tool",
     "function",
     "agent_task",
@@ -57,5 +64,42 @@
     "net_send",
     "video_upscale",
     "video_interp"
+  ],
+  "categories": [
+    {
+      "id": "input",
+      "title": { "zh": "输入与数据", "en": "Inputs & Data" },
+      "ids": ["input_text", "input_image", "input_audio", "input_video", "input_any", "input_file", "input_form", "input_batch", "asset", "db_table", "db_replica"]
+    },
+    {
+      "id": "ai",
+      "title": { "zh": "AI 文本与云端生成", "en": "AI Text & Cloud Gen" },
+      "ids": ["proc_text", "proc_image", "proc_video", "agent_task", "suno_gen", "deepseek_tts", "deepseek_asr"]
+    },
+    {
+      "id": "media",
+      "title": { "zh": "本地图像 · 音视频与数字人", "en": "Local Media & Avatars" },
+      "ids": ["flux3_klein_gen", "krea2_gen", "mossimage_gen", "image_upscale", "video_gen", "video_upscale", "video_interp", "infinitetalk_gen", "soulxflashhead_gen", "remotion", "yue_gen", "breeze_gen", "moss_music", "audio_spectrum"]
+    },
+    {
+      "id": "qa",
+      "title": { "zh": "质检门禁", "en": "Quality Assurance" },
+      "ids": ["qa_text", "qa_image", "qa_video", "qa_audio", "qa_file"]
+    },
+    {
+      "id": "flow",
+      "title": { "zh": "流程控制与信号", "en": "Flow Control & Signals" },
+      "ids": ["control", "judge", "wait_file", "timer", "delayer", "sequencer", "gate", "splitter", "counter", "mutex", "net_recv", "net_send"]
+    },
+    {
+      "id": "tools",
+      "title": { "zh": "容器 · 工具与代码", "en": "Containers, Tools & Code" },
+      "ids": ["super", "batch_container", "split", "merge", "global", "tool", "function", "appnode", "browser", "execute"]
+    },
+    {
+      "id": "output",
+      "title": { "zh": "保存与输出", "en": "Save & Output" },
+      "ids": ["save", "save_text", "save_image", "save_pdf"]
+    }
   ]
 }

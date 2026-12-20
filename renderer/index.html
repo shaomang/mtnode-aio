@@ -2,87 +2,37 @@
 <html lang="zh-CN">
 <head>
 <meta charset="UTF-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; media-src 'self' file: blob: data:; img-src 'self' file: data: mtnode-thumb: http://mt-agent.com https://mt-agent.com http://www.mt-agent.com https://www.mt-agent.com; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-eval'; frame-src https://open.weixin.qq.com http://mt-agent.com https://mt-agent.com mtnode-preview: https://chat.deepseek.com; connect-src 'self'"><!-- frame-src：微信扫码登录把开放平台 qrconnect 页内嵌在登录对话框里（app-auth.js 的 authQrFrame），
-     扫码确认后该页会自己跳到服务端回调域（默认 http://mt-agent.com，见 main.js 的 MTNODE_STORE_URL），两处都要放行。
-     frame-src 里的 https://chat.deepseek.com：状态栏 DeepSeek 抽屉（renderer/app-deepseek.js 的
-     .ds-webview）装的就是这个官方网页；它是一次跨源子框架导航，与 iframe 同一道 CSP 检查 ——
-     不放行时那一步在 Chromium 里就被拦下，抽屉里只剩一片空白（webview 的 did-fail-load 会报
-     ERR_BLOCKED_BY_CSP）。这条只放行这一个主机名，不放宽 default-src。
-     frame-src 里的 mtnode-preview:：应用中心「开发」页中栏的实时预览 iframe（renderer/app-apps-dev.js 的
-     #appsDevFrame）src 就是这个主进程登记的标准 / 安全协议（apps-store.js 的 PREVIEW_SCHEME / registerPreviewProtocol）。
-     少放行它 = Chromium 在发出 frame 请求之前就拦掉这次导航（协议层根本收不到请求），
-     iframe 停在 about:blank、中栏只剩白底 —— 表现就是「预览未显示默认界面」。
-     img-src 里的 mtnode-thumb: 是画布图片预览的缩略图协议（assets-store.js 的 registerThumbProtocol）：
-     预览位按「显示尺寸」取图（长边 ≤640），别让原图直接进 <img> —— 解出来的位图由 GPU 进程按源分辨率
-     建纹理，而这类纹理只有渲染进程销毁才归还（实测重启前后 3151MB → 265MB）。少放行它 = 所有节点图片预览
-     被 Chromium 在发请求之前就拦掉（控制台报 violates ... img-src），表现是画布上图片位全空白。
-     img-src 里的 mt-agent.com / www.mt-agent.com：应用中心的封面与图标都是云端图，只能靠它显示
-     （renderer/app-apps.js 的 appsIconUrl / appsThumbUrlOf；加载失败一律回落成首字母占位块）。
-     **两个主机名都必须列**：CSP 的 host-source 是精确主机名匹配，**不含子域**（只写 `mt-agent.com`
-     匹配不到 `www.mt-agent.com`），而线上 nginx 把 `http://mt-agent.com` 与裸域一律 301 到
-     `https://www.mt-agent.com` —— 只列裸域时，每一次取图都在**跳转那一跳**被拦掉（控制台报
-     "Loading the image 'https://www.mt-agent.com/…' violates …"），表现就是「截图传上去了、
-     应用商店却拿不到封面」（2026-10-09 用户报的正是这句）。这是本文件唯一一处放行云端图的地方，
-     改动前先想清楚「哪一跳会被检查」。
-     图标 / 封面 URL 由主进程 apps-store.js 按目录**来源**算好：
-     静态目录 = http://mt-agent.com/mtnode/apps/icons/<主干>[__shot].png，云端接口兜底 =
-     …/mtnode/store-api/api/apps/<id>/icon|thumb，
-     两者都在放行的这两个主机之下；目录正文仍由主进程拉取并缓存，渲染层不直连网络。
-     media-src 的 blob:：语音播报（renderer/app-tts.js 的 wavUrlOf）把 worker 在内存里编好的 wav
-     拼成 blob URL 交给 <audio>，不放行 blob: 时 media-src 回落到 default-src 'self'，Chromium 在读源之前
-     就拦掉（audio.error = MEDIA_ELEMENT_ERROR: Media load rejected by URL safety check），
-     表现就是「开关开着、字幕也在走，却一点声音都没有」。file: 留给老宿主给的 file:// 音频。
-     'unsafe-eval' 暂保留：函数节点的用户 JS 已改到主进程独立线程执行（fn-runtime.js，见 renderer/js-exec.js），渲染层不再 new Function —— 本指令只作兼容余量，不再承载函数节点能力 -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; media-src 'self' file: blob: data:; img-src 'self' file: data: mtnode-thumb: http://mt-agent.com https://mt-agent.com http://www.mt-agent.com https://www.mt-agent.com; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-eval'; frame-src https://open.weixin.qq.com http://mt-agent.com https://mt-agent.com mtnode-preview: https://chat.deepseek.com; connect-src 'self'"><!-- frame-src：微信扫码登录把开放平台 qrconnect 页内嵌在登录对话框里（app-auth.js 的 authQrFrame）， -->
 <title>MTNode AI工作站</title>
 <link rel="stylesheet" href="style.css">
-<!-- AI 事实库（renderer/app-ai-facts.js 的查阅弹窗 + 左栏那一行）的样式：
-     style.css 内部按 @import 串起 css/*.css，本文件独立成一份、用 <link> 跟在它后面
-     （晚于 style.css 生效，同优先级时以本文件为准）；配色一律用 base.css 的主题变量，
-     不新造配色体系。 -->
+<!-- AI 事实库（renderer/app-ai-facts.js 的查阅弹窗 + 左栏那一行）的样式： -->
 <link rel="stylesheet" href="css/ai-facts.css">
-<!-- 研究画布（renderer/app-research.js / app-research-graph.js / app-pele.js 的样式）：
-     与上面几份同一写法 —— 独立成一份、用 <link> 跟在 style.css 之后，配色只取 base.css
-     的主题变量（暗色 / 工业 / 亮色三套自动跟随）。 -->
+<!-- 研究画布（renderer/app-research.js / app-research-graph.js / app-pele.js 的样式）： -->
 <link rel="stylesheet" href="css/research.css">
-<!-- 研究视图「演示（PPT）」的样式：编辑器三栏浮层 + 放映 / 导出用的页标记。
-     前缀只有 .rs-slide* / .rs-deck*，变量挂在 --rs-slide-*（取不到才回落 --panel / --ink / --bd），
-     与上面那份 research.css 互不覆盖 —— 它是独立一份，跟在 research.css 之后加载。 -->
+<!-- 研究视图「演示（PPT）」的样式：编辑器三栏浮层 + 放映 / 导出用的页标记。 -->
 <link rel="stylesheet" href="css/research-slides.css">
 <!-- KaTeX 公式排版样式（vendor/katex/，含 fonts/）：字形位置全靠这份 CSS 定位，
      与 vendor/katex/katex.min.js 成对出现；本文件与 pdf-print.html 必须同步挂载。 -->
 <link rel="stylesheet" href="vendor/katex/katex.min.css">
-<!-- 上架应用浮层（renderer/app-publish.js 的 window.openAppPublish）的样式：
-     窗框尺寸走 .overlay-box.app-publish-box（近全屏 / 最小宽 50vw / 右下角拖拽手柄），
-     其余是「上架」窗自己的字段 / 截图 / 版本 / 配额 / 结果块版式；配色一律用 base.css
-     的主题变量（亮色主题自动跟随）。与 ai-facts.css 同一写法：本文件独立成一份、用 <link>
-     跟在 style.css 之后（晚于 style.css 生效，同优先级时以本文件为准）。 -->
+<!-- 上架应用浮层（renderer/app-publish.js 的 window.openAppPublish）的样式： -->
 <link rel="stylesheet" href="css/app-publish.css">
-<!-- 状态栏右下角的点阵小人（renderer/app-footer-mascot.js）：与上面几份同一写法，
-     独立成一份、用 <link> 跟在 style.css 之后；画面取自用户给的像素参考表原图
-     （renderer/img/footer-mascot.png），本文件只管 32×24 的排版。 -->
+<!-- 状态栏右下角的点阵小人（renderer/app-footer-mascot.js）：与上面几份同一写法， -->
 <link rel="stylesheet" href="css/footer-mascot.css">
 <!-- 状态栏「重新编译并重启」按钮（renderer/app-self-rebuild.js）：与上面同一写法，
      独立成一份；只排版那颗 22×22 的图标按钮与它的悬停 / 禁用态。 -->
 <link rel="stylesheet" href="css/self-rebuild.css">
-<!-- 画布录制按钮（renderer/app-take-ui.js）：状态栏左下角四颗按钮之后那颗「● 录制」、
-     录制中的暂停 / 停止两枚小按钮，以及停止后左下角那条带「打开」的提示条。
-     与上面几份同一写法：独立成一份、用 <link> 跟在 style.css 之后，配色只取
-     base.css 的主题变量（亮色主题自动跟随）。 -->
+<!-- 画布录制按钮（renderer/app-take-ui.js）：状态栏左下角四颗按钮之后那颗「● 录制」、 -->
 <link rel="stylesheet" href="css/take-ui.css">
 <link rel="stylesheet" href="css/tts.css">
 <!-- 微信 / QQ 通道（renderer/app-im-bridge.js）：状态栏那颗微信+QQ 叠层图标与它的 persistent 面板。
      与上面几份同一写法：独立成一份、跟在 style.css 之后，配色只取 base.css 的主题变量。 -->
 <link rel="stylesheet" href="css/im-bridge.css">
-<!-- 输入补全（renderer/app-fim-settings.js）：状态栏最左一颗 #btnFim 与它的补全设置面板
-     （#fimPop）。与上面几份同一写法：独立成一份、用 <link> 跟在 style.css 之后，
-     配色只取 base.css 的主题变量（亮色那一条在 theme-daylight-skin.css）。 -->
+<!-- 输入补全（renderer/app-fim-settings.js）：状态栏最左一颗 #btnFim 与它的补全设置面板 -->
 <link rel="stylesheet" href="css/fim.css">
 <!-- 任务完成的应用内卡片（renderer/app-notify.js）：右下角浮层，兜底系统通知
      （系统勿扰 / 开发态通知不弹时仍然看得见）。独立成一份，配色走 base.css 的变量。 -->
 <link rel="stylesheet" href="css/notify.css">
-<!-- DeepSeek 对话抽屉（renderer/app-deepseek.js 的右侧浮层 + 状态栏入口 #btnDeepSeek）：
-     与上面几份同一写法 —— 独立成一份、用 <link> 跟在 style.css 之后（晚于 style.css 生效，
-     同优先级时以本文件为准）；配色一律用 base.css 的主题变量（亮色主题自动跟随）。 -->
+<!-- DeepSeek 对话抽屉（renderer/app-deepseek.js 的右侧浮层 + 状态栏入口 #btnDeepSeek）： -->
 <link rel="stylesheet" href="css/deepseek.css">
 <!-- 点公式放大预览的浮层样式（renderer/math-render.js 的 openMathZoom）：放在最后一份，
      才盖得住审阅编辑器 / 阅读器里给 .rv-math 的 cursor 规则。 -->
@@ -93,15 +43,12 @@
 <link rel="stylesheet" href="css/compute.css">
 <link rel="stylesheet" href="css/batch.css">
 <link rel="stylesheet" href="css/showcase.css">
+<link rel="stylesheet" href="css/director.css">
+<link rel="stylesheet" href="css/docs.css">
 </head>
 <body>
 
-<!-- 主题首绘（renderer/theme-boot.js）：**必须是 <body> 的第一个子元素**、同步执行 ——
-     把主题类（body.ef-skin / theme-*）、<html data-theme> 与强调色 #themeStyle 在首帧之前
-     就落定，开机不再先闪一秒「没挂皮肤」的旧样式。取值：主进程 additionalArguments 注入的
-     --mtnode-theme（preload 暴露成 window.__MTNODE_BOOT_THEME__）→ localStorage 镜像 →
-     industrial。这份脚本同时定义全局 THEMES（设置页主题下拉与 app-db 的 applyTheme 都取它），
-     所以别挪到 body 末尾、也别挪进异步分支。 -->
+<!-- 主题首绘（renderer/theme-boot.js）：**必须是 <body> 的第一个子元素**、同步执行 —— -->
 <script src="theme-boot.js"></script>
 
 <header class="topbar">
@@ -110,12 +57,7 @@
       <div class="logo-mark"></div>
       <span class="logo-txt"><span data-i18n="MTNode AI工作站">MTNode AI工作站</span><span class="logo-sub" id="logoSub"></span></span>
     </div>
-    <!-- 「数据不落应用文件夹」警示：紧跟在 Logo 右侧（第一行中段，自动边距居中于 Logo 与右端
-         按钮之间，太窄只截断不遮挡）。**默认 hidden**：只有主进程只读体检（app:dataAudit，
-         与启动体检 auditAppDirData 同口径）真的查到有数据落在应用文件夹内才由
-         renderer/app-boot.js 的 paintAppDirWarn() 显示并填 tooltip；文案与 tooltip 一律
-         由 JS 按 I18n.t 现算（故不挂 data-i18n，避免切语言时被 applyDom 写掉明细）。
-         点击 = 打开设置并滚到「配置数据目录」小节（数据文件夹位置在那里改）。 -->
+    <!-- 「数据不落应用文件夹」警示：紧跟在 Logo 右侧（第一行中段，自动边距居中于 Logo 与右端 -->
     <button type="button" id="logoWarn" class="logo-warn" hidden aria-hidden="true" tabindex="-1" aria-label="">
       <svg class="logo-warn-ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.6L14.4 13.4H1.6L8 2.6z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M8 6.6v3.2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/><circle cx="8" cy="11.6" r=".85" fill="currentColor"/></svg>
       <span class="logo-warn-txt" id="logoWarnTxt"></span>
@@ -125,11 +67,7 @@
         <svg class="btn-stack-ico" viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2.4" width="5.2" height="4.8" rx="1" fill="none" stroke="currentColor" stroke-width="1.25"/><rect x="8.8" y="2.4" width="5.2" height="6.8" rx="1" fill="none" stroke="currentColor" stroke-width="1.25"/><rect x="2" y="8.8" width="5.2" height="4.8" rx="1" fill="none" stroke="currentColor" stroke-width="1.25"/><rect x="8.8" y="10.8" width="5.2" height="2.8" rx=".9" fill="none" stroke="currentColor" stroke-width="1.25"/></svg>
         <span class="btn-stack-txt" data-i18n="展示区">展示区</span>
       </button>
-      <!-- 「应用」= 应用中心（renderer/app-apps.js 的 openAppsHub）：主窗口内整屏浮层页，
-           左导航「应用 / 库 / 开发」，云端目录下载 zip（sha256 校验）解包到应用根目录，
-           已下载的应用开独立窗口运行。**只对白名单账号露出**（app-apps.js 的
-           APPS_USER_WHITELIST，当前 ms2308）：默认 hidden，登录态变化时由它同步显隐。
-           不挂 data-shortcut —— 它是白名单入口，不占全局单键。 -->
+      <!-- 「应用」= 应用中心（renderer/app-apps.js 的 openAppsHub）：主窗口内整屏浮层页， -->
       <button type="button" id="btnApps" class="corner mini btn-stack btn-apps" hidden aria-hidden="true" data-i18n-title="应用：浏览云端应用目录，下载到本机后用独立窗口运行（已下载的应用在「库」里管理）" title="应用：浏览云端应用目录，下载到本机后用独立窗口运行（已下载的应用在「库」里管理）" aria-label="应用">
         <svg class="btn-stack-ico" viewBox="0 0 16 16" aria-hidden="true"><rect x="2.2" y="2.2" width="4.8" height="4.8" rx="1.1" fill="none" stroke="currentColor" stroke-width="1.25"/><rect x="8.8" y="2.2" width="4.8" height="4.8" rx="1.1" fill="none" stroke="currentColor" stroke-width="1.25"/><rect x="2.2" y="8.8" width="4.8" height="4.8" rx="1.1" fill="none" stroke="currentColor" stroke-width="1.25"/><path d="M11.2 8.6v5.2M8.8 11.4l2.4 2.4 2.4-2.4" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/></svg>
         <span class="btn-stack-txt" data-i18n="应用">应用</span>
@@ -142,11 +80,7 @@
         <svg class="btn-stack-ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.4 2.6h7.4A1.4 1.4 0 0 1 12.2 4v9.2H4.6A1.2 1.2 0 0 1 3.4 12V2.6z" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linejoin="round"/><path d="M12.2 13.2h.8V4.4A1.4 1.4 0 0 0 11.6 3" fill="none" stroke="currentColor" stroke-width="1.15" stroke-linecap="round"/><path d="M5.6 5.2h4.2M5.6 7.4h4.2M5.6 9.6h2.6" fill="none" stroke="currentColor" stroke-width="1.15" stroke-linecap="round"/></svg>
         <span class="btn-stack-txt" data-i18n="文档">文档</span>
       </button>
-      <!-- 讨论区入口：**已隐藏**（讨论区后续可能废除，按钮与界面暂不再暴露）。
-           按钮保留在 DOM 里便于恢复：renderer/app-auth.js 的 paintEntry 现在恒置 hidden，
-           要恢复就改回按登录态切 hidden（原口径：只在已登录时显示）。
-           hidden 要真收得起来：css/layout.css 的 .topbar .btn-forum[hidden] 必须压回 display:none
-           （.btn-stack 的 display:flex 会盖掉浏览器默认 [hidden]，同 .btn-apps / .btn-account）。 -->
+      <!-- 讨论区入口：**已隐藏**（讨论区后续可能废除，按钮与界面暂不再暴露）。 -->
       <button type="button" id="btnForum" class="corner mini btn-stack btn-forum" hidden data-i18n-title="MTNode 讨论区：登录后可浏览话题与回复、发话题、回帖并改状态（与创意工坊同一账户）" title="MTNode 讨论区：登录后可浏览话题与回复、发话题、回帖并改状态（与创意工坊同一账户）" aria-label="讨论区">
         <svg class="btn-stack-ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.2 3.4h7.2c.8 0 1.4.6 1.4 1.4v4c0 .8-.6 1.4-1.4 1.4H7.2L4.6 12.6V10.2H3.2c-.8 0-1.4-.6-1.4-1.4v-4c0-.8.6-1.4 1.4-1.4z" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linejoin="round"/><path d="M9.4 6.8h3.4c.6 0 1.1.5 1.1 1.1v3.2c0 .6-.5 1.1-1.1 1.1h-.8v1.6L10.4 12.2H9.4" fill="none" stroke="currentColor" stroke-width="1.15" stroke-linejoin="round" opacity=".85"/></svg>
         <span class="btn-stack-txt" data-i18n="讨论">讨论</span>
@@ -155,9 +89,7 @@
         <svg class="btn-stack-ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.4l5.2 2.2v3.6c0 3.2-2.2 5.2-5.2 6.2-3-1-5.2-3-5.2-6.2V4.6L8 2.4z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M5.6 8.1l1.7 1.7 3.2-3.4" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/></svg>
         <span class="btn-stack-txt" data-i18n="审批">审批</span>
       </button>
-      <!-- 顶栏账户入口已启用：当前开「微信扫码登录 / 绑定微信」与「账号密码登录」，
-           手机验证码登录 / 绑定手机暂时隐藏；开放哪几种方式由 renderer/app-auth.js 的
-           METHOD_ON 单一真源决定（全关时 init 会把 hidden 设回来） -->
+      <!-- 顶栏账户入口已启用：当前开「微信扫码登录 / 绑定微信」与「账号密码登录」， -->
       <button type="button" id="btnAccount" class="corner mini btn-stack btn-account" data-i18n-title="账户：登录 / 绑定 / 退出" title="账户：登录 / 绑定 / 退出" aria-label="账户">
         <span class="btn-stack-txt" id="acctName" data-i18n="登录">登录</span>
       </button>
@@ -168,9 +100,7 @@
         </svg>
         <span class="btn-update-txt" data-i18n="更新">更新</span>
       </button>
-      <!-- 本轮提示去重：语言键的静态 title 与 aria-label 逐字相同（都是「切换为英文」），
-           静态文案已删 —— 真正的悬停提示由 app-boot.js 的 paintLangBtn() 现算
-           （「切换为英文 / 智能会话与节点的回复语言会跟随此设置」），随语言与状态更新。 -->
+      <!-- 本轮提示去重：语言键的静态 title 与 aria-label 逐字相同（都是「切换为英文」）， -->
       <button type="button" id="btnLang" class="corner mini btn-lang" aria-label="切换为英文">
         <svg class="btn-lang-globe" viewBox="0 0 16 16" aria-hidden="true">
           <circle cx="8" cy="8" r="6.2" fill="none" stroke="currentColor" stroke-width="1.35"/>
@@ -182,12 +112,7 @@
     </div>
   </div>
   <div class="tb-row tb-row-2 actions">
-    <!-- 画布 / 会话 / 专家团：与顶栏其它入口同风格「图标在上 · 文字在下」。
-         文字必须留在 span[data-i18n] 上，不能挂在 button[data-i18n] —— I18n.applyDom 对
-         [data-i18n] 是 el.textContent = t(key)，挂按钮上会在切语言时把图标一起抹掉。
-         图标 14px 比两字标题（25px）窄，所以按钮外框尺寸不变（高度仍 32px、内边距不变）。
-         这三颗**不挂 data-shortcut**：原先的 1 / 2 / 3 单键会在打字或盲按时把整个视图切走，
-         已按要求移除；切视图只走鼠标点击（renderer/app-boot.js 的 setView）。 -->
+    <!-- 画布 / 会话 / 专家团：与顶栏其它入口同风格「图标在上 · 文字在下」。 -->
     <button id="btnToolWf" class="corner on tb-view" data-i18n-title="AI 画布编排：画布式节点编排" title="AI 画布编排：画布式节点编排">
       <svg class="tb-view-ico" viewBox="0 0 16 16" aria-hidden="true"><rect x="1.9" y="2.4" width="4.8" height="3.8" rx="1.1" fill="none" stroke="currentColor" stroke-width="1.25"/><rect x="9.3" y="9.8" width="4.8" height="3.8" rx="1.1" fill="none" stroke="currentColor" stroke-width="1.25"/><path d="M6.7 4.3h3.1a1.5 1.5 0 0 1 1.5 1.5v3.9" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/></svg>
       <span class="tb-view-txt" data-i18n="画布">画布</span>
@@ -206,6 +131,11 @@
       <svg class="tb-view-ico" viewBox="0 0 16 16" aria-hidden="true"><circle cx="4" cy="4" r="1.9" fill="none" stroke="currentColor" stroke-width="1.25"/><circle cx="12" cy="5.6" r="1.7" fill="none" stroke="currentColor" stroke-width="1.25"/><circle cx="7.4" cy="12" r="1.7" fill="none" stroke="currentColor" stroke-width="1.25"/><path d="M5.6 4.7l4.6.6M4.9 5.7l1.9 4.7M10.9 7l-2.6 3.6" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>
       <span class="tb-view-txt" data-i18n="研究">研究</span>
     </button>
+    <!-- 导演台（第 5 个视图 · 仅测试管理员 ms2308 可见，显隐由 app-director.js 的 directorSyncEntry 同步） -->
+    <button id="btnDirector" class="corner tb-view btn-director" hidden aria-hidden="true" data-i18n-title="导演台：剧本、资产、分镜、选片、音频与交付全链路工作台" title="导演台：剧本、资产、分镜、选片、音频与交付全链路工作台">
+      <svg class="tb-view-ico" viewBox="0 0 16 16" aria-hidden="true"><rect x="1.8" y="5.6" width="12.4" height="8" rx="1.2" fill="none" stroke="currentColor" stroke-width="1.25"/><path d="M2.2 5.6l1.8-2.8h9.2l-1.4 2.8M6.6 2.8L5.2 5.6M9.8 2.8L8.4 5.6" fill="none" stroke="currentColor" stroke-width="1.15" stroke-linejoin="round"/></svg>
+      <span class="tb-view-txt" data-i18n="导演台">导演台</span>
+    </button>
     <span class="sep"></span>
     <button id="btnUndo" class="corner mini btn-ico" aria-label="撤销">
       <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.2 6.2h6.2a3.4 3.4 0 1 1 0 6.8H7.2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/><path d="M5.6 3.6L3 6.2l2.6 2.6" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
@@ -215,10 +145,8 @@
       <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M12.8 6.2H6.6a3.4 3.4 0 1 0 0 6.8H8.8" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/><path d="M10.4 3.6L13 6.2l-2.6 2.6" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
       <span class="btn-ico-txt" data-i18n="重做">重做</span>
     </button>
-    <!-- 复制：就地完整克隆选中节点（Ctrl+D）—— 等同复制 + 粘贴，落点在源节点右下各一格；
-         内容 / 参数 / 子节点 / 集内连线照带，运行结果清空（口径同 Ctrl+C → Ctrl+V）。
-         快捷键是组合键，不进 app-keys.js 的单键表（也不挂 data-shortcut，避免与「隐藏线」
-         的 D 单键冲突）；动作与 Ctrl+D 同源，都走 app.js 的 duplicateNodesBeside()。 -->
+    <!-- 复制：就地完整克隆选中节点（Ctrl+D）—— 等同复制 + 粘贴，落点在源节点右下各一格； -->
+    <!-- duplicateNodesBeside() -->
     <button id="btnDupNode" class="corner mini btn-ico" aria-label="复制">
       <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="5.8" y="2.4" width="7.8" height="8.8" rx="1.2" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M10.2 13.6H3.6a1.2 1.2 0 0 1-1.2-1.2V5.4" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>
       <span class="btn-ico-txt" data-i18n="复制">复制</span>
@@ -248,9 +176,7 @@
       <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.4 12.4c3.6 0 3.2-8.8 6.8-8.8h4.4" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><path d="M3 2.8l10.2 10.4" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
       <span class="btn-ico-txt" data-i18n="隐藏线">隐藏线</span>
     </button>
-    <!-- 简略：画布不再加载任何图像 / 视频预览、不铺节点层封面 —— 本地视频模型（H3 等）
-         跑之前按一下，把 GPU 进程里那批图像纹理解放出来（纯渲染开关，不落画布、不进撤销栈）。
-         与「隐藏线」并列放在连线开关后面。 -->
+    <!-- 简略：画布不再加载任何图像 / 视频预览、不铺节点层封面 —— 本地视频模型（H3 等） -->
     <button id="btnLean" class="corner mini btn-ico" aria-label="简略" aria-pressed="false">
       <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2.4" y="3.4" width="11.2" height="9.2" rx="1.4" fill="none" stroke="currentColor" stroke-width="1.25"/><path d="M3 12.6L13 3.4" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/><path d="M5.2 6.6h1.6M8.6 6.6h2.2M5.2 9.2h4.4" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linecap="round"/></svg>
       <span class="btn-ico-txt" data-i18n="简略">简略</span>
@@ -361,16 +287,9 @@
         <button id="btnAssist" class="corner mini btn-sq" data-i18n-title="画布助手（右侧栏）" title="画布助手（右侧栏）">✦</button>
       </div>
       <div id="canvas" class="fn-canvas">
-        <!-- 画布面包屑（#taskCrumb）：本轮需求把它从上面那一行 tabs 工具条（.fn-toolbar）
-             搬进画布，挂成画布内容区左上角的悬浮层（.task-crumb，绝对定位 + 半透明底）。
-             搬走的理由：它和画布标签挤在同一行，被压到 min(38%,380px)，层级一多就窄成一团。
-             内容与显隐逻辑不变，仍由 app.js 的 renderTaskCrumb 画（只在进入任务 / 节点层
-             时才出现）；容器本身 pointer-events:none，只有条目与「← 返回」能点，画布拖拽不受影响。 -->
+        <!-- 画布面包屑（#taskCrumb）：本轮需求把它从上面那一行 tabs 工具条（.fn-toolbar） -->
         <div id="taskCrumb" class="task-crumb" hidden></div>
-        <!-- 画布坐标轴（本轮需求）：横轴 / 纵轴边缘的灰色小数字，纯提示世界坐标用。
-             覆盖层挂在 #stage 外面（stage 被相机 translate+scale 变换，挂进去数字会跟着缩放）。
-             pointer-events:none，画布拖拽 / 框选 / 滚轮一概不受影响；刻度由 app.js 的
-             syncCanvasAxis 在 applyTransform 里按相机与缩放重排。 -->
+        <!-- 画布坐标轴（本轮需求）：横轴 / 纵轴边缘的灰色小数字，纯提示世界坐标用。 -->
         <div id="canvasAxis" class="canvas-axis" aria-hidden="true">
           <div id="canvasAxisX" class="ca-x"></div>
           <div id="canvasAxisY" class="ca-y"></div>
@@ -384,29 +303,21 @@
 <div class="agent-pane" id="agentPane" style="display:none">
       <aside class="agent-side">
         <div class="agent-side-head">
-          <!-- 左栏标题带上 dsh 内核版本：版本号由启动时 app:version 的 dsh
-               字段填进 #agentDshVer（主进程读 @deepseek-ai/dsh 的 manifest，读不到就留空、
-               整枚标签不占位）。这一行是**纯文字**，点了不新建会话（新建只走旁边的 ＋ 按钮）。 -->
+          <!-- 左栏标题带上 dsh 内核版本：版本号由启动时 app:version 的 dsh -->
           <span class="agent-side-logo" id="agentLogo"><span class="agent-side-name">DeepSeek Harness</span><span class="agent-side-ver" id="agentDshVer" data-i18n-title="dsh 内核版本" title="dsh 内核版本" hidden></span></span>
           <button id="agentNew" class="agent-side-new" data-i18n-title="新建会话(工作目录=当前画布)" title="新建会话(工作目录=当前画布)">＋ <span data-i18n="新会话">新会话</span></button>
         </div>
         <div class="agent-side-search">
           <input id="agentSideFilter" type="text" data-i18n-placeholder="搜索会话…" placeholder="搜索会话…">
         </div>
-        <!-- 会话列表独占左栏：原先那两枚「会话 / 浏览器活动」页签已去掉 ——
-             浏览器活动搬到会话主内容右边栏（见本文件 .agent-pane 末尾的 #baPanel），
-             不被调用或启动时整条不显示，左栏与旧界面一字不差。 -->
+        <!-- 会话列表独占左栏：原先那两枚「会话 / 浏览器活动」页签已去掉 —— -->
         <div class="agent-side-list" id="agentSideList"></div>
         <div class="agent-side-resize" id="agentSideResize" data-i18n-title="拖动分界线调整会话列表宽度（整条边界都可拖，双击复位）" title="拖动分界线调整会话列表宽度（整条边界都可拖，双击复位）"></div>
       </aside>
       <div class="agent-main">
         <input id="agentWsInput" type="text" style="display:none" aria-hidden="true">
         <div class="agent-body">
-          <!-- 会话时间区间标签（本次需求）：会话区左上角只报**时间区间**「起点 – 终点」——
-               整个会话第一条消息到最后一条消息，**不显示轮号**；文案与显隐由 app-assist.js
-               的 agentRoundLabelApply 从消息历史现推（空会话 / 从未开跑 → 整行不占位）。
-               轮次推进的那一瞬同时清掉上一轮已了结的「计划」与「任务清单」（见 app-assist.js
-               的会话任务清单段），避免上一轮的记录被当成本轮的。 -->
+          <!-- 会话时间区间标签（本次需求）：会话区左上角只报**时间区间**「起点 – 终点」—— -->
           <div class="agent-round" id="agentRound" hidden><b></b><i></i></div>
           <div class="agent-list" id="agentList"></div>
           <div class="agent-queue agent-paused" id="agentPaused" hidden></div>
@@ -425,65 +336,29 @@
               <!-- 会话不再有「规划 / 压缩」chip：规划模式与压缩上文仍可手敲 /plan、/compact
                    （见 app-assist.js 斜杠命令），按钮入口按需求移除。 -->
               <button type="button" class="agent-chip run-plan" id="agentRunPlanBtn" hidden data-i18n-title="关闭规划模式并按上一条计划开始实施" title="关闭规划模式并按上一条计划开始实施"><span data-i18n="▶ 执行计划">▶ 执行计划</span></button>
-              <!-- 「压缩上下文」/「查看压缩摘要」（本次开发需求）：原先那一枚只做回显的
-                   「拷问需求」chip 已按需求撤掉（开关本身仍在「模式」菜单里，状态由「模式」
-                   chip 变色 + tooltip 逐项表达）—— 原位换成**手动压缩**入口：
-                   点一下先弹确认卡，压完把被压掉的历史在原位折成一行「已压缩的历史 · N 条」
-                   （默认收起、点开可回看原文），会话照旧保留。
-                   右侧那枚只在压过之后出现（见 app-assist.js 的 paintCompactChips）。 -->
+              <!-- 「压缩上下文」/「查看压缩摘要」（本次开发需求）：原先那一枚只做回显的 -->
               <button type="button" class="agent-chip agent-chip-compact" id="agentCompactBtn" data-i18n-title="压缩上下文：把较早的对话收成一段摘要（会话保留，原文折起来仍可回看）" title="压缩上下文：把较早的对话收成一段摘要（会话保留，原文折起来仍可回看）"><span data-i18n="压缩上下文">压缩上下文</span></button>
               <button type="button" class="agent-chip agent-chip-compact-view" id="agentCompactViewBtn" hidden data-i18n-title="查看压缩摘要：看最近一次压缩产出的摘要全文" title="查看压缩摘要：看最近一次压缩产出的摘要全文"><span data-i18n="查看压缩摘要">查看压缩摘要</span></button>
               <button type="button" class="agent-chip" id="agentToolsTrigger" data-i18n-title="工具" title="工具"><span data-i18n="工具">工具</span><span class="agent-tool-val" id="agentToolsTriggerVal"></span></button>
-              <!-- 会话不再显示「本画布 / 工具库可调用工具」清单 chip：清单每轮重收集，
-                   展示它要额外打 IPC（toolsList 读盘）且对用户没有决策价值；
-                   工具照常随 run 下发给模型 func call（见 app-db.js → agentUserToolsSnapshot）。 -->
-              <!-- 「模式」chip：会话级开关收纳口（与「工具」chip 同款下拉）。
-                   本轮把原来平铺的两枚 chip（纯净模式 / 自动续跑）收进这一只菜单，
-                   输入区只留一枚入口，状态仍逐项回显（chip 摘要 + 菜单行 开/关）。
-                   纯净模式：移除全部 system prompt 与运行时上下文，工具只摘 MTNode 自己注入的那些（画布 / 数据库 / 识图子代理 / 浏览器 / 媒体 / 素材，见 dsh/gateway/tool-visibility.mjs 的 PURE_DROP_TOOLS），引擎自带的读写 / 命令 / 联网 / read_image 识图照常可用；与「先拷问需求 / 快速热修」互斥：采用那两档时纯净模式自动失效；
-                   自动续跑：本轮完成且目标未达成、还有下一步时自动接着跑（默认关，自己打开）。 -->
-              <!-- 本轮需求：chip 键面**只有「模式」两个字**，不再往里写「纯净模式 · 自动续跑」
-                   摘要（那会把这一枚顶宽，把右边几枚挤出界）。开着的开关只由 chip 变色
-                   （.on）+ tooltip 逐项「（开）/（关）」表达，见 app-assist.js paintAgentModeChip；
-                   下面这枚 span 只作为兼容留位（恒 hidden），不再承载摘要。 -->
+              <!-- 会话不再显示「本画布 / 工具库可调用工具」清单 chip：清单每轮重收集， -->
+              <!-- 「模式」chip：会话级开关收纳口（与「工具」chip 同款下拉）。 -->
+              <!-- 本轮需求：chip 键面**只有「模式」两个字**，不再往里写「纯净模式 · 自动续跑」 -->
               <button type="button" class="agent-chip agent-chip-mode" id="agentModeTrigger" data-i18n-title="模式" title="模式"><span data-i18n="模式">模式</span><span class="agent-tool-val" id="agentModeTriggerVal" hidden></span></button>
               <!-- 浏览器活动入口：这一枚只切「会话主内容右边栏」的显隐（renderer/app-browser.js
                    的 BA.toggle）；面板关着 = 不占宽度、不显示，界面与未接入时一字不差。 -->
               <button type="button" class="agent-chip" id="agentBrowserChip" data-i18n-title="浏览器活动（会话右边栏）：看它开了哪些网页、跑了哪些命令；跟随当前会话，这条会话没有浏览器时不显示" title="浏览器活动（会话右边栏）：看它开了哪些网页、跑了哪些命令；跟随当前会话，这条会话没有浏览器时不显示"><span data-i18n="浏览器活动">浏览器活动</span></button>
-              <!-- 会话不再有「与画布无关」chip（本次开发需求）：这一档改为**自动判定** ——
-                   发送时由 app-assist.js 的 agentCanvasTurnRelated 读这轮用户消息，判定本轮
-                   与画布无关就自动走 app-db.js 的 MTNODE_NO_CANVAS 整档闸（读图 / 改图 /
-                   应用操作三件套整个不注册，每步省约 26K 字符）；判定拿不准一律按「有关」
-                   处理（宁可多发一次画布工具，也不让模型撞上不存在的工具）。 -->
-              <!-- 长时自治：自动续跑开关已收进上面的「模式」菜单（renderer/app-longrun.js
-                   负责状态与回执的 paintModeChip —— 菜单行与 chip 摘要都由它刷新）。
-                   默认关：一轮正常跑完就停下等你；要它自己接着跑，在「模式」菜单里打开
-                   （打开后：一轮正常跑完且目标未达成、还有下一步时自动接着跑；全部完成 /
-                   无事可做 / 你按终止 / 命中安全上限就停。不自动中断、不弹卡 —— 阀值只累
-                   计给你看（用户已确认「自己盯」）。 -->
+              <!-- 会话不再有「与画布无关」chip（本次开发需求）：这一档改为**自动判定** —— -->
+              <!-- 长时自治：自动续跑开关已收进上面的「模式」菜单（renderer/app-longrun.js -->
             </div>
             <div class="agent-composer-card">
-              <!-- 忙时发送的裁决卡（renderer/app-assist.js 的「忙时发送裁决」段全权接管）：
-                   会话正在跑时按发送，不再静默入队，而是先问一句「排队 or 即时插话」。
-                   两条免询问的快捷路径（都跳过这张卡）：Alt+Enter（回车换行语义下是
-                   Alt+Ctrl+Enter）→ 直接插话；正文以 /btw 开头 → 剥掉前缀后直接插话。
-                   卡片占一整行（与下面的附件条同款落点），内容由 JS 现建（文案随语言变），
-                   所以这里只有一只空容器；hidden = 不在问，界面与从前一字不差。
-                   卡片照 AGENTS.md「带设置的浮层一律 persistent」：点外部 / 点输入框都不关，
-                   关闭只走窗内两枚按钮或 Esc；Esc 取消时正文原样留在输入框里。 -->
+              <!-- 忙时发送的裁决卡（renderer/app-assist.js 的「忙时发送裁决」段全权接管）： -->
               <div class="agent-ask-send" id="agentAskSend" hidden></div>
               <!-- 这一轮的附件条（PDF / Word / 文本 / 表格）：选文件或拖入后出现在这里，
                    发送时随这一轮下发（见 renderer/app-attach.js）。空 = 隐藏。 -->
               <div class="agent-attach" id="agentAttach" hidden></div>
               <textarea id="agentInput" class="chat-input" rows="2" data-i18n-placeholder="选择一个工作区开始" placeholder="选择一个工作区开始"></textarea>
               <div class="agent-composer-actions">
-                <!-- 运行中的两枚实时键（app-assist.js paintAgentInflightButtons 全权接管键面与提示）：
-                     ⚡插话 = 趁本轮还在跑，把这句话塞进下一步边界（steer）；
-                     ⏸暂停 = 让本轮停在当前步并保留上下文，之后可「继续」。
-                     桥没有这枚方法（老主进程 / preload）一律不显示；老网关 / 老运行时
-                     回 unsupported 则置灰留在原地，tooltip 说清楚为什么按不动。
-                     这两枚不挂 data-i18n* —— 键面与 tooltip 都随运行态变（置灰 / 正在暂停），
-                     与 #agentSend 同属「JS 说话」的活控件，静态文案只兜住 JS 来不及画的第一帧。 -->
+                <!-- 运行中的两枚实时键（app-assist.js paintAgentInflightButtons 全权接管键面与提示）： -->
                 <button type="button" class="agent-send agent-steer" id="agentSteer" style="display:none" title="插话：本轮下一步就听见（不打断当前这一步）">⚡ 插话</button>
                 <button type="button" class="agent-send agent-pause" id="agentPause" style="display:none" title="暂停本轮（保留上下文，可继续）">⏸ 暂停</button>
                 <button type="button" class="agent-send agent-attach-btn" id="agentAttachBtn" data-i18n-title="添加文件（PDF / Word / 文本 / 表格，随这条消息发给模型）" title="添加文件（PDF / Word / 文本 / 表格，随这条消息发给模型）">＋</button>
@@ -499,37 +374,22 @@
           </div>
         </div>
       </div>
-      <!-- 浏览器活动 · 会话主内容的右边栏（第三栏：左栏会话列表 / 中栏对话 / 本栏活动流）。
-           面板自带完整 DOM（原来挂在左栏的同一份搬过来），启动即建但 hidden —— 没被
-           「浏览器活动」调用或会话没启动浏览器时，整条不显示、不占宽度，#agentPane 仍是
-           原来那套两栏网格，旧界面一字不差。活动流只进面板 / 落库，不进模型上下文。 -->
+      <!-- 浏览器活动 · 会话主内容的右边栏（第三栏：左栏会话列表 / 中栏对话 / 本栏活动流）。 -->
       <aside class="ba-col" id="baPanel" hidden aria-label="浏览器活动">
         <div class="ba-resize" id="baResize" data-i18n-title="拖动分界线调整活动栏宽度（整条边界都可拖）" title="拖动分界线调整活动栏宽度（整条边界都可拖）"></div>
         <div class="ba-head">
           <b data-i18n="浏览器活动">浏览器活动</b>
           <button type="button" id="baClose" class="mini btn-sq" data-i18n-title="收起浏览器活动栏" title="收起浏览器活动栏">✕</button>
         </div>
-        <!-- 本次需求：原来这一排「打开浏览器 / 停止 / 接管 / 名单 / ↻」整行下架（含 .ba-bar
-             容器与样式、app-browser.js 的接线、名单浮层与网关的域名名单机制）。状态行
-             .ba-status 照旧：跑没跑、端口多少、谁在驱动仍看得见。
-             真窗口走下方实况区那枚「用真窗口打开 / 收回」小键（#baLiveWin，见 app-browser.js
-             的 BA.liveWindowToggle）；接管不再有界面按钮 —— 登录类求助由网关自动接管、
-             答完那一问自动交还（见 dsh/gateway/gateway.mjs 的 help 分支）。 -->
+        <!-- 本次需求：原来这一排「打开浏览器 / 停止 / 接管 / 名单 / ↻」整行下架（含 .ba-bar -->
         <div class="ba-status" id="baStatus"></div>
-        <!-- 实况区：浏览器默认 dock 在这里（帧来自网关 screencast，只走内存不进模型上下文）。
-             本次需求：真窗口的去程与回程合成**一枚常态小键**「用真窗口打开 / 收回」
-             （#baLiveWin）—— 求助卡改成与询问模式同一张卡之后，卡上不再有窗口按钮，
-             这里就是真窗口在界面上的唯一入口。键面随形态切、只要浏览器在跑就露出
-             （app-browser.js 的 livePaintStatus / BA.liveWindowToggle）；无窗口那只
-             点它是「温和关掉、重开一只带窗口的」（网关自己交代）。 -->
+        <!-- 实况区：浏览器默认 dock 在这里（帧来自网关 screencast，只走内存不进模型上下文）。 -->
         <div class="ba-live" id="baLive">
           <div class="ba-live-head">
             <span data-i18n="实况">实况</span>
             <span class="ba-live-mode" id="baLiveMode"></span>
             <button type="button" class="mini" id="baLiveWin" hidden data-i18n-title="用一只真实的浏览器窗口打开它（当前无窗口那只会被温和重开成带窗口的）：登录 / 验证码你自己输，密码不进对话" title="用一只真实的浏览器窗口打开它（当前无窗口那只会被温和重开成带窗口的）：登录 / 验证码你自己输，密码不进对话">用真窗口打开</button>
-            <!-- 「重新连接」（本次需求）：不自愈口径下唯一的手动恢复键 —— 画面停在遮罩上 /
-                 一直「连接中…」时按它（停掉当前那条实况流再开一条，不动真实窗口）。
-                 常态露出（浏览器在跑就有意义），重连进行中自锁。 -->
+            <!-- 「重新连接」（本次需求）：不自愈口径下唯一的手动恢复键 —— 画面停在遮罩上 / -->
             <button type="button" class="mini" id="baLiveRetry" hidden data-i18n="重新连接" data-i18n-title="重新连接：停掉当前这条实况流再开一条（画面停在遮罩上 / 一直「连接中…」时按它；不动真实窗口）" title="重新连接：停掉当前这条实况流再开一条（画面停在遮罩上 / 一直「连接中…」时按它；不动真实窗口）">重新连接</button>
             <button type="button" class="mini" id="baLivePause" data-i18n="暂停观察" data-i18n-title="暂停画面更新（重新打开即恢复）" title="暂停画面更新（重新打开即恢复）">暂停观察</button>
           </div>
@@ -539,28 +399,18 @@
           </div>
           <div class="ba-live-note" id="baLiveNote"></div>
         </div>
-        <!-- 横向分界线（本次需求）：上下拖动 = 调整上面浏览器实况区的高度（高度写 CSS 变量
-             --ba-live-h 并落 localStorage，见 app-browser.js 的 BA.applyLiveHeight），活动列表
-             吃剩下的高度。只在活动区展开时有意义 —— 收起态实况本来就铺满右栏，它自己隐藏。 -->
+        <!-- 横向分界线（本次需求）：上下拖动 = 调整上面浏览器实况区的高度（高度写 CSS 变量 -->
         <div class="ba-vresize" id="baVResize" data-i18n-title="拖动调整浏览器画面高度（上下拖动；活动列表占剩下的高度）" title="拖动调整浏览器画面高度（上下拖动；活动列表占剩下的高度）"></div>
         <div class="ba-filter"><input id="baFilter" type="text" data-i18n-placeholder="筛活动…" placeholder="筛活动…"></div>
         <div class="ba-list" id="baList"></div>
         <div class="ba-foot">
           <span id="baCount"></span>
-          <!-- 本次需求：一键「只看浏览器实况」—— 收起下方活动流，**同时停止追踪**
-               （事件照旧收，但不再重画、也不落活动库，见 app-browser.js 的 BA.onEvent），
-               腾出的高度全给上面的实况画面（.ba-col.ba-list-off .ba-live 铺满）。
-               按钮自己留在原处，点回来即恢复列表与追踪；状态落 localStorage（mtnode.baListOn）。
-               默认是**收起态**（本次需求：默认不显示活动跟踪，见 app-browser.js 的 boot）。
-               不挂 data-i18n* —— 文案随状态变，静态词条只兜住 JS 来不及画的第一帧。 -->
+          <!-- 本次需求：一键「只看浏览器实况」—— 收起下方活动流，**同时停止追踪** -->
           <button type="button" class="mini" id="baListOn">只看浏览器</button>
           <!-- 默认只看**当前会话**的活动（app-browser.js 的 BA.reload 按会话查库）：
                勾上才查全库 / 显示别的会话的条目。 -->
           <label class="ba-all" data-i18n-title="含其它会话的活动（勾上＝连其它会话的也一起看；不勾＝只看当前会话）" title="含其它会话的活动（勾上＝连其它会话的也一起看；不勾＝只看当前会话）"><input type="checkbox" id="baAll"> <span data-i18n="含其它会话">含其它会话</span></label>
-          <!-- 「跟随最新」开关（app-browser.js 的 BA.setFollow 全权接管键面与 tooltip）：
-               开着时每次重画都把列表停在最新一条；关掉后重画只保持当前位置，往上翻旧记录
-               不被拽回底部。手动往上翻会自动停跟随，滚回底部自动恢复。
-               不挂 data-i18n* —— 文案随状态变，静态词条只兜住 JS 来不及画的第一帧。 -->
+          <!-- 「跟随最新」开关（app-browser.js 的 BA.setFollow 全权接管键面与 tooltip）： -->
           <button type="button" class="mini" id="baFollow">停止跟随</button>
           <button type="button" class="mini danger" id="baClear" data-i18n="清空">清空</button>
         </div>
@@ -572,9 +422,7 @@
           <!-- 标题 = 当前画布名（renderTeamPane 每次进视图刷新，不再写死「AI团队」）；
                右侧「复制」把当前画布团队增量复制到其他画布。 -->
           <span class="team-side-logo" id="teamSideLogo"></span>
-          <!-- 本轮提示去重：气泡文案与 aria-label 逐字相同的（这里与下面 #teamPermAllBtn、
-               #assistWsBrowse、#btnVoiceGlobal、#btnCanvasShot）不再另挂 title / data-i18n-title ——
-               按钮自己的可见文字 / aria-label 已经把用途说完，气泡只是把同一句话再说一遍。 -->
+          <!-- 本轮提示去重：气泡文案与 aria-label 逐字相同的（这里与下面 #teamPermAllBtn、 -->
           <button type="button" id="teamCopyBtn" class="team-side-copy" aria-label="复制团队到其他画布"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 5.5V3.5A1.5 1.5 0 0 0 9 2H3.5A1.5 1.5 0 0 0 2 3.5V9a1.5 1.5 0 0 0 1.5 1.5h2"/></svg></button>
           <!-- 不再有「＋ 新会话」按钮：新建单聊收口到左栏角色行右侧的「＋」（见 app-teamview.js）。 -->
         </div>
@@ -609,20 +457,14 @@
         </div>
       </div>
     </div>
-    <!-- ===== 研究画布（第 4 个顶层视图 · renderer/app-research.js）=====
-         与画布并列、共用同一套顶栏（logo / 原有 tabs / 画布下拉窗都在原位，随时切回去），
-         但内容与画布节点完全不同：以课题为核心的知识图谱 + Markdown 编辑窗 + 会话框。
-         入口按钮 #btnResearch 对所有用户露出（app-research.js 的 researchSyncEntry）；
-         整块由 JS 构建（buildShell），这里只留容器，避免静态结构与动态状态两处维护。 -->
+    <!-- ===== 研究画布（第 4 个顶层视图 · renderer/app-research.js）===== -->
     <div class="research-pane" id="researchPane" style="display:none"></div>
+    <!-- ===== 导演台（第 5 个顶层视图 · 仅测试管理员 ms2308 · renderer/app-director.js）===== -->
+    <div class="director-pane" id="directorPane" style="display:none"></div>
   </section>
   <aside class="assist-pane" id="assistPane" aria-label="画布助手">
     <div class="assist-resize" id="assistResize" data-i18n-title="拖动分界线调整助手栏宽度（整条边界都可拖）" title="拖动分界线调整助手栏宽度（整条边界都可拖）"></div>
-    <!-- 头部＝这条助手会话的身份行（与原生会话一致）：
-         标题 + ▣所属画布 + 最后对话时间；右侧三颗会话操作（改名 / 清空 / 会话视图）
-         直接平铺（原来的「…」浮层已撤，栏宽够摆下这三颗）。
-         「清空」（原名「新建一条」，功能等价）= 结束当前这条助手会话：正文立刻清空、
-         重启也不会再自动绑回，旧会话只留在左栏会话历史里可回看；下一次输入时新建一条。 -->
+    <!-- 头部＝这条助手会话的身份行（与原生会话一致）： -->
     <div class="assist-head">
       <div class="assist-id">
         <span class="assist-id-title" id="assistTitle" data-i18n="画布助手">画布助手</span>
@@ -636,14 +478,7 @@
       </div>
       <button type="button" id="btnAssistClose" class="mini btn-sq" data-i18n-title="关闭右侧助手栏" title="关闭右侧助手栏">✕</button>
     </div>
-    <!-- 输入区上方那排 chip＝与原生会话输入区同一套、同一顺序（本次需求）：
-         工作区 → 模型 → 工具 → 模式。
-         「技能」「压缩上下文 / 查看摘要」「浏览器活动」三枚按需求从界面移除
-         （JS 侧入口与功能仍在，只是不再占位）。
-         原来的「预设 / 供应商 / 模型 / 思考强度 / 上下文压缩」五行平铺下拉全部收进
-         「模型」chip 的菜单里（字段与写入点一字未改，只是搬了家）；「工作目录」收进
-         「工作区」chip 的菜单。栏窄时只留图标，全名走悬停提示（app-assist.js 的
-         paintAssistChips / syncAssistChipsCompact）。 -->
+    <!-- 输入区上方那排 chip＝与原生会话输入区同一套、同一顺序（本次需求）： -->
     <div class="assist-ctrl" id="assistCtrl">
       <div class="assist-chips" id="assistChips">
         <button type="button" class="assist-chip" id="assistWsChip" data-i18n-title="工作区：生效工作目录（跟随所属画布）" title="工作区：生效工作目录（跟随所属画布）"><i class="ach-icon">🗂</i><span class="ach-text" id="assistWsChipText" data-i18n="工作区">工作区</span></button>
@@ -668,9 +503,7 @@
         <select id="assistModelSel"></select>
       </label>
       <label class="assist-ctrl-item"><span data-i18n="思考强度">思考强度</span>
-        <!-- 档位 = app.js 的 AGENT_EFFORT_UI_ORDER（无/轻/标准/强/最强）：
-             medium 未露出（默认 deepseek 路由会把它夹到 low 静默降档）；
-             词汇表与迁移白名单已含 medium，能力查证确认可真实消费后再露出即可。 -->
+        <!-- 档位 = app.js 的 AGENT_EFFORT_UI_ORDER（无/轻/标准/强/最强）： -->
         <select id="assistEffortSel">
           <option value="off" data-i18n="无">无</option>
           <option value="low" data-i18n="轻">轻</option>
@@ -679,23 +512,15 @@
           <option value="max" data-i18n="最强">最强</option>
         </select>
       </label>
-      <!-- 上下文压缩：接在「思考强度」下一行（本次需求）。档位真源 = S.config.dsh.compact
-           （与「设置 · 智能能力 · 上下文压缩」同一份值、同一份落盘），清单与回显由
-           app-assist.js 的 syncAssistCompactOptions 按当前语言现算（故这里不写死 option，
-           也不挂 data-i18n，免得切语言时被 applyDom 写掉）。 -->
+      <!-- 上下文压缩：接在「思考强度」下一行（本次需求）。档位真源 = S.config.dsh.compact -->
       <label class="assist-ctrl-item"><span data-i18n="上下文压缩">上下文压缩</span>
         <select id="assistCompactSel" data-i18n-title="上下文压缩时机：上下文涨到设定的 token 数时，把较早的对话收成摘要，保留最近一段原文；「关闭」= 不自动压缩（仍保留额度报满时的自动恢复）" title="上下文压缩时机：上下文涨到设定的 token 数时，把较早的对话收成摘要，保留最近一段原文；「关闭」= 不自动压缩（仍保留额度报满时的自动恢复）"></select>
       </label>
-      <!-- 自定义档的触发线（本次需求）：只选了「开着 + 自定义」才露出（app-assist.js 的
-           syncCompactSideControls 切换 hidden + disabled，值由 syncCompactCustomInput 回填）。
-           单位 token，界内 100k – 500k，越界由 applyAssistCompactTrigger 拒绝并提示。 -->
+      <!-- 自定义档的触发线（本次需求）：只选了「开着 + 自定义」才露出（app-assist.js 的 -->
       <label class="assist-ctrl-item" id="assistCompactCustom" hidden><span data-i18n="自定义触发线">自定义触发线</span>
         <input id="assistCompactCustomInput" type="number" min="100000" max="500000" step="1000" data-i18n-title="（单位：token，可填 100k – 500k；到这个数就压，与窗口大小无关）" title="（单位：token，可填 100k – 500k；到这个数就压，与窗口大小无关）">
       </label>
-      <!-- 压缩后的大小（本次需求）：保留的最近原文 / 摘要输出上限（单位 token）。留空 = 跟随
-           档位默认（占位符由 app-assist.js 的 syncCompactLimitInputs 写成当前档位默认值），
-           越界由 applyAssistCompactLimit 拒绝并提示。**与自定义触发线同一组**：只有「开着 +
-           自定义」档才露出（app-assist.js 的 syncCompactSideControls 统管 hidden + disabled）。 -->
+      <!-- 压缩后的大小（本次需求）：保留的最近原文 / 摘要输出上限（单位 token）。留空 = 跟随 -->
       <label class="assist-ctrl-item" id="assistCompactRetainRow" hidden><span data-i18n="保留原文">保留原文</span>
         <input id="assistCompactRetainInput" type="number" min="4096" max="131072" step="1024" data-i18n-title="（单位：token；留空 = 跟随档位默认；超过触发线时按触发线夹取）" title="（单位：token；留空 = 跟随档位默认；超过触发线时按触发线夹取）">
       </label>
@@ -716,11 +541,7 @@
     </div>
     <!-- 档位文案只留「档位名 · 上下文阈值」两截（界面不冗余，见 app-dsh-compact.js 的
           ASSIST_COMPACT_OPTIONS）；低档原有的那一行长说明句已按本次要求撤掉。 -->
-    <!-- 助手栏「模式」菜单：与会话窗口「模式」菜单**同一套构件**
-         （app-assist.js 的 buildAgentModeMenu / agentModeEntryOf），行集 = assistModeEntries
-         （先拷问需求 + 纯净模式），真源是会话字段 st.grill / st.pure。
-         入口（#assistModeTrigger）已随本次需求挪进上面的 chip 行，开着的开关由 .on 变色 +
-         tooltip 逐项「（开）/（关）」表达（见 paintAssistModeChip）。 -->
+    <!-- 助手栏「模式」菜单：与会话窗口「模式」菜单**同一套构件** -->
     <div class="agent-menu agent-tools-menu" id="assistModeMenu" hidden></div>
     <!-- 「工作范围」是助手独有概念（原生会话的范围由它的所属画布决定），故保留一行独立下拉；
          右侧那枚小字只回显这一档的当前值（app-assist.js 的 updateAssistScopeChrome）。 -->
@@ -740,10 +561,7 @@
     </div>
     <!-- 会话时间区间（与原生会话 #agentRound 同一口径、同一渲染函数）：整个会话首尾消息区间 -->
     <div class="agent-round assist-round" id="assistRound" hidden><b></b><i></i></div>
-    <!-- 运行区折叠行（本次需求）：计划 / 任务清单 / 发送队列 / 暂停条在助手栏折成一行摘要
-         （「计划 x/y · 待办 n · 排队 n · 已暂停」），点开展开成原生那四块 —— 展开后就是
-         原生那几个渲染函数的产物（容器只是换了 id），交互与原生一字不差。
-         展开态记在会话自己的 assistRunOpen 位上，重启后仍然照旧。 -->
+    <!-- 运行区折叠行（本次需求）：计划 / 任务清单 / 发送队列 / 暂停条在助手栏折成一行摘要 -->
     <div class="assist-runfold" id="assistRunFold" hidden>
       <button type="button" class="assist-runfold-btn" id="assistRunFoldBtn"><i class="arf-arrow" id="assistRunFoldArrow">▸</i><span class="arf-text" id="assistRunFoldText"></span></button>
       <div class="assist-runbody" id="assistRunBody" hidden>
@@ -754,10 +572,7 @@
       </div>
     </div>
     <div class="assist-list" id="assistList"></div>
-    <!-- 子代理状态条（本次需求）：输入框正上方，只说**当前显示的这条**助手会话名下
-         还在后台跑的子代理（子代理 1 运行中 · 1m32s，走秒由 app-subagent.js 就地改）。
-         没有在跑的子代理时整块 hidden —— 不留空壳占位。见 app-assist.js 的
-         paintAssistSubagentStrip / renderer/app-subagent.js。 -->
+    <!-- 子代理状态条（本次需求）：输入框正上方，只说**当前显示的这条**助手会话名下 -->
     <div class="assist-subs" id="assistSubs" hidden></div>
     <div class="assist-input-row">
       <textarea id="assistInput" class="chat-input" rows="2" data-i18n-placeholder="问助手…（Enter 发送，Shift+Enter 换行；输入 / 呼出技能）" placeholder="问助手…（Enter 发送，Shift+Enter 换行；输入 / 呼出技能）"></textarea>
@@ -767,21 +582,9 @@
 </div>
 
 <footer class="statusbar">
-  <!-- 状态栏左下角六颗按钮的左→右次序（CSS order 钉死，DOM 次序不影响结果）：
-       输入补全 -6 · 快捷会话 -5 · DeepSeek -4 · 语音播报 -3 · 语音输入 -2 · AI 增强 -1 ·
-       画布截图 0；
-       四颗都带窗内快捷键（renderer/app-status-keys.js）：F1 快捷会话 · F2 DeepSeek ·
-       F3 语音播报 · F4 语音输入；输入补全的开关是 **Ctrl + Tab**（不在 app-status-keys.js 里，
-       由 renderer/app-fim.js 的键位仲裁接管，因为它在应用窗口 / 小窗里也要生效）；
-       AI 增强没有快捷键，只在语音输入开启时出现在 -1 位。 -->
+  <!-- 状态栏左下角六颗按钮的左→右次序（CSS order 钉死，DOM 次序不影响结果）： -->
 
-  <!-- 输入补全入口（renderer/app-fim-settings.js + css/fim.css）：状态栏最左一颗
-       （CSS order -6，排在快捷会话 -5 之前）。点一下开 / 关「补全设置」面板 ——
-       persistent：点外部不关，只走窗内 ✕ / Esc / 再点一次这颗按钮。
-       总开关是 **Ctrl + Tab**（补全开着时这颗按钮高亮呼吸，样式见 css/fim.css 的 is-on）。
-       面板里有总开关 / 自动补全 · 按 Tab 手动补全两枚子开关 / 服务商 / 模型（全部模型，
-       flash 标「推荐」）/ 触发延迟 / 最大补全长度 / 状态行 / 本次统计 / 隐私提示；
-       设置写 S.config.fim（应用窗口里读的是 preload 注入的 window.__mtnodeFimSettings）。 -->
+  <!-- 输入补全入口（renderer/app-fim-settings.js + css/fim.css）：状态栏最左一颗 -->
   <button type="button" id="btnFim" class="sb-fim" aria-pressed="false"
           data-i18n-title="输入补全（点击开关设置面板）" title="输入补全（点击开关设置面板）"
           aria-label="输入补全设置">
@@ -789,18 +592,9 @@
       <path fill="currentColor" d="M3 5h9v2H3zM3 11h6v2H3zM3 17h9v2H3zM17 5h2v5h5v2h-5v5h-2v-5h-5v-2h5z"/>
     </svg>
   </button>
-  <!-- 全局语音输入（renderer/app-voice.js）：点一下在三态之间循环
-       （关闭 → 持续转录 → 按住 F4 按键转录 → 关闭），识别出的文字实时写进当前 focus 的输入框。
-       CSS order -2（从左数第四颗）；右边的 ✨ AI 增强由模块按「语音输入是否开启」显隐。
-       键面内容（🎤 / ● / F4 / 下载百分比）由模块的 paint() 按状态改写，这里只给初始字。 -->
+  <!-- 全局语音输入（renderer/app-voice.js）：点一下在三态之间循环 -->
   <button type="button" id="btnVoiceGlobal" class="sb-voice" aria-label="全局语音输入（F4 开关；按键转录时按住 F4 说话）">🎤</button>
-  <!-- 快捷会话小窗入口（renderer/app-mini-chat-host.js）：状态栏第二颗（CSS order -5，左边是输入补全 -6），
-       点一下打开 / 聚焦那只唯一的独立小窗；窗内 F1 也是开关（开着再按 = 关上）。
-       小窗只显示「当前会话最后一条 AI 回复」+ 自己刚下发的指令，不显示思考与工具调用。
-       图标 = MTNode 标记：24×24 网格、坐标全落在偶数格（描边 2 居中于 3 ⇒ 覆盖 2~4），
-       按 12px 渲染正好半格对齐、永不发虚；橙框 + 两枚青块与应用图标同构。
-       小窗开着时这颗按钮点亮（is-open / aria-pressed，样式见 css/layout.css，
-       与 DeepSeek 入口、语音播报同一套「亮着的开关」）。 -->
+  <!-- 快捷会话小窗入口（renderer/app-mini-chat-host.js）：状态栏第二颗（CSS order -5，左边是输入补全 -6）， -->
   <button type="button" id="btnMiniChat" class="sb-minichat" aria-pressed="false"
           data-i18n-title="快捷会话（F1）：下发指令、只看最后一条回复" title="快捷会话（F1）：下发指令、只看最后一条回复"
           aria-label="快捷会话（F1）">
@@ -810,35 +604,19 @@
       <rect x="14" y="14" width="4" height="4" fill="#3BC8F5"/>
     </svg>
   </button>
-  <!-- DeepSeek 对话入口（renderer/app-deepseek.js）：状态栏第二颗（CSS order -4）。
-       点一下由窗口右缘滑出**占整个页面右半边**的抽屉（挂在 #layout 上，不改 agentPane /
-       assistPane 的 flex 布局），里面装 DeepSeek 官方网页；再点一次 / ✕ / Esc / 窗内 F2 关闭，
-       点画布不关（反引号键已停用）。抽屉里的 webview 首次打开才创建、之后一直留着（保住登录与对话）。
-       按钮里的 🐋 只是无脚本兜底：app-deepseek.js 在 init 时换成 DeepSeek 官方 logo
-       （SVG 路径唯一真源在 app-whalecoin.js，别在这里写死第二份图）。 -->
+  <!-- DeepSeek 对话入口（renderer/app-deepseek.js）：状态栏第二颗（CSS order -4）。 -->
   <button type="button" id="btnDeepSeek" class="sb-deepseek" aria-pressed="false"
           data-i18n-title="DeepSeek 对话（F2 · 右侧抽屉）" title="DeepSeek 对话（F2 · 右侧抽屉）"
           aria-label="DeepSeek 对话">🐋</button>
-  <!-- 内置 TTS（MOSS-TTS-Nano）：状态栏第三颗（CSS order -3，见 css/tts.css）。
-       左键或窗内 F3 开 / 关（首次开启会确认并下载约 500MB ONNX 权重），右键是音色菜单
-       （上传 prompt 音频 / 引用 Breeze 角色 / 试听 / 打开数据目录）。实现见 app-tts.js。 -->
+  <!-- 内置 TTS（MOSS-TTS-Nano）：状态栏第三颗（CSS order -3，见 css/tts.css）。 -->
   <button type="button" id="btnTts" class="sb-tts" aria-pressed="false"
           data-i18n-title="语音播报（MOSS-TTS-Nano · F3）· 左键开关，右键换音色">🔇</button>
-  <!-- 微信 / QQ 通道（renderer/app-im-bridge.js + im-bridge.js）：**语音播报的右邻**
-       （同一档 order -3，DOM 排在 #btnTts 之后 ⇒ 落在它与语音输入 -2 之间）。
-       图标是自绘的叠层：微信在左上后方、QQ 在右下前方（两只都用 currentColor，跟随按钮的
-       绿 / 红状态，不锁品牌色）。点一下开 / 关 persistent 的面板：QQ AppID/Secret、微信扫码
-       绑定、白名单、指令前缀、最近收发记录。通道本体在主进程（腾讯官方 QQ 机器人 WS +
-       iLink 长轮询），播报与远控的口径见 im-bridge.js 文件头。 -->
+  <!-- 微信 / QQ 通道（renderer/app-im-bridge.js + im-bridge.js）：**语音播报的右邻** -->
   <button type="button" id="btnImBridge" class="sb-im" aria-pressed="false"
           data-i18n-title="微信 / QQ 播报与远控 · 点击开关设置面板" title="微信 / QQ 播报与远控 · 点击开关设置面板"
           aria-label="微信 / QQ 通道设置">
-    <!-- 两只 SVG 直接挂在按钮下（不套 span）：浅色皮肤有一条
-         `body.ef-skin.theme-light .statusbar span { color: var(--muted) }`，中间夹一层 span 会把
-         currentColor 截成灰色，按钮的绿 / 红状态就传不到图标。 -->
-    <!-- 微信：一只带尾巴的对话气泡，眼睛用 evenodd 挖空。
-         **只有一只气泡**：右下角那只小气泡（原来在 22px 下看着像个椭圆）已按用户口径撤掉，
-         那个位置直接由下面的 QQ 企鹅顶替 —— 不再出现「气泡 + 椭圆 + 企鹅」三层。 -->
+    <!-- 两只 SVG 直接挂在按钮下（不套 span）：浅色皮肤有一条 -->
+    <!-- 微信：一只带尾巴的对话气泡，眼睛用 evenodd 挖空。 -->
     <svg class="sb-im-wx" viewBox="0 0 16 16" aria-hidden="true" focusable="false">
       <path fill="currentColor" fill-rule="evenodd" d="M6.4 1.8C3.3 1.8 1 3.75 1 6.15c0 1.4.83 2.65 2.1 3.45l-.55 1.7 1.85-1c.62.2 1.28.3 1.95.3.15 0 .3 0 .45-.02a4.6 4.6 0 0 1-.2-1.33c0-2.5 2.3-4.5 5.15-4.5h.2C11.35 3.1 9.1 1.8 6.4 1.8Zm-1.9 2.3a.75.75 0 1 1 0 1.5.75.75 0 0 1 0-1.5Zm3.75 0a.75.75 0 1 1 0 1.5.75.75 0 0 1 0-1.5Z"/>
     </svg>
@@ -849,48 +627,33 @@
       <path fill="currentColor" fill-rule="evenodd" d="M8 1.05c-2.2 0-3.95 1.55-4.35 3.66-.9 1.32-1.55 2.96-1.55 4.1 0 .58.24.98.62.98.28 0 .57-.2.86-.57.15.9.44 1.72.83 2.36-.62.25-1.02.65-1.02 1.1 0 .8 1.1 1.45 2.45 1.45.74 0 1.4-.22 1.86-.58.46.36 1.12.58 1.86.58 1.35 0 2.45-.65 2.45-1.45 0-.45-.4-.85-1.02-1.1.39-.64.68-1.46.83-2.36.29.37.58.57.86.57.38 0 .62-.4.62-.98 0-1.14-.65-2.78-1.55-4.1C11.95 2.6 10.2 1.05 8 1.05Zm-1.75 3.4a.85.85 0 1 1 0 1.7.85.85 0 0 1 0-1.7Zm3.5 0a.85.85 0 1 1 0 1.7.85.85 0 0 1 0-1.7Z"/>
     </svg>
   </button>
-  <!-- 画布录制入口（renderer/app-take-ui.js + css/take-ui.css）：
-       左下角那四颗按钮之后的「● 录制」，只有登录账号 ms2308 才由脚本显出来
-       （其余账号 / 未登录整颗不出现，与研究视图、自重建同一口径）。里面那颗状态牌与
-       暂停 / 停止两枚小按钮、以及停止后的提示条都由脚本建，这里只留挂载点。
-       位置：order 0（与 .sb-cam 同档）+ DOM 排在它之前 ⇒ 四颗之后、画布截图之前。 -->
+  <!-- 画布录制入口（renderer/app-take-ui.js + css/take-ui.css）： -->
   <div id="takeUi" class="sb-take-wrap" hidden></div>
   <button type="button" id="btnCanvasShot" class="sb-cam" aria-label="生成当前画布的高清总览图">
     <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
       <path fill="currentColor" d="M9 3 7.17 5H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-3.17L15 3H9zm3 14.2A4.2 4.2 0 1 1 12 8.8a4.2 4.2 0 0 1 0 8.4zm0-1.7a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5zM4.8 7.3h1.7V6H4.8z"/>
     </svg>
   </button>
+  <button type="button" id="btnComputeCloud" class="sb-cmp-cloud" hidden aria-label="云端算力状态">
+    <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true" focusable="false">
+      <path fill="currentColor" d="M6.5 19h11a4.5 4.5 0 0 0 .9-8.91A6 6 0 0 0 6.8 8.3 4 4 0 0 0 6.5 19z"/>
+    </svg>
+  </button>
   <button type="button" id="btnRunQueue" class="sb-rq" hidden aria-live="polite">
     <span class="sb-rq-icon" aria-hidden="true">◉</span>
     <span class="sb-rq-txt" id="btnRunQueueTxt"></span>
   </button>
-  <!-- 状态栏统计文字（画布名 / 节点·连线 / 服务商 / 网格）已整块下线（本轮需求）：
-       这一格改为「最新语音播报」——单行省略，点一下向上展开全文（可清空）；
-       没有播报内容时直接显示最新一轮 Agent 答复。实现见 renderer/app-speakbar.js，
-       写入方是 app-tts.js（播报稿）与 app-assist.js（答复正文）；样式在 css/tts.css。 -->
+  <!-- 状态栏统计文字（画布名 / 节点·连线 / 服务商 / 网格）已整块下线（本轮需求）： -->
   <div class="sb-speak is-empty" id="sbSpeak"></div>
   <span class="spacer"></span>
   <div id="sbComputeLedger" class="sb-cmp-ledger" hidden tabindex="0" role="button" aria-label="算力收支遥测统计"></div>
   <span id="statZoom">100%</span>
-  <!-- 本槽位不再显示保存状态（本轮需求：右下角「已保存 + 时间」整块下线，保存中 / 待保存 /
-       失败也一概不上状态栏）。元素本身保留，只做「生成高清总览图」的进度位：默认是空的，
-       CSS 的 #saveState:empty 会把空槽隐藏，所以常态不占任何位置。 -->
+  <!-- 本槽位不再显示保存状态（本轮需求：右下角「已保存 + 时间」整块下线，保存中 / 待保存 / -->
   <span id="saveState"></span>
-  <!-- 状态栏右下角的点阵小人（renderer/app-footer-mascot.js）：紧挨版本号左边，
-       32×24 的透明画布，按「闲时 / 忙碌中 / 长期闲时」自动换帧；只接悬停提示，
-       不可点、不写文字标签。忙碌判定与状态栏「运行队列」同一真源
-       （collectRunQueueAll），所以这里的表情与队列按钮永远一致。 -->
+  <!-- 状态栏右下角的点阵小人（renderer/app-footer-mascot.js）：紧挨版本号左边， -->
   <canvas id="footerMascot" class="sb-mascot" width="32" height="24" role="img"></canvas>
-  <!-- 右下角（本轮需求）：原显示作者 @ms2308，改为显示版本号（如 v1.5.4）；点进去仍是
-       作者详情窗、内容一字不变（app-settings.js 的 openAuthorPopup）。显示值由
-       renderer/app-boot.js 的 applyAuthorVersion 从 S.appVersion 现算 —— 不在 HTML 里
-       写死版本号（版本唯一真源是根目录 version 文件）；悬停提示改成「应用详情」，中英
-       词条走 data-i18n-title。 -->
-  <!-- 「重新编译并重启」（renderer/app-self-rebuild.js + css/self-rebuild.css）：
-       放在版本号左邻，默认 hidden；只有**打包版**且登录账号是 ms2308 才由脚本显出来
-       （开发态杀 electron.exe 会连调试进程一起带走，所以那种环境永不出现）。
-       点一下先弹确认窗，确认后由主进程拉起一只脱离本进程的控制台窗去跑
-       scripts\agent-rebuild.cmd（等应用退出 → 编译 → 重启）。 -->
+  <!-- 右下角（本轮需求）：原显示作者 @ms2308，改为显示版本号（如 v1.5.4）；点进去仍是 -->
+  <!-- 「重新编译并重启」（renderer/app-self-rebuild.js + css/self-rebuild.css）： -->
   <button type="button" id="btnSelfRebuild" class="sb-rebuild" hidden
           aria-label="重新编译并重启"
           data-i18n-title="重新编译并重启（仅本机开发账号）" title="重新编译并重启（仅本机开发账号）">
@@ -917,12 +680,7 @@
 <div id="refMenu" class="fn-ctx ref-menu" style="display:none"></div>
 <div id="portTip" class="port-tip" hidden></div>
 <div id="runQueue" class="run-queue" hidden aria-live="polite"></div>
-<!-- 版本更新进度条（本轮需求：更新不再完全静默）：右下角小卡片，贴在状态栏上方。
-     全自动那条链已下线（主进程下载完就停住，什么都不自动做），这里只把过程显示出来：
-     下载相位走真实百分比 + 速度；下载完停在「已就绪」档，给一颗「重启并更新」——
-     点它才装、才换，退出应用不装也不换。「✕」= 暂不安装（update:cancelAutoInstall）：
-     包留着，下次点按钮继续。绘制见 app-boot.js 的 paintUpdateBanner；
-     样式见 css/layout.css 末尾的 .ub-* 段。 -->
+<!-- 版本更新进度条（本轮需求：更新不再完全静默）：右下角小卡片，贴在状态栏上方。 -->
 <div id="updateBanner" class="ub" hidden aria-live="polite">
   <div class="ub-row">
     <span class="ub-ico" aria-hidden="true">
@@ -937,9 +695,7 @@
   </div>
   <div class="ub-track"><i class="ub-fill" id="ubFill"></i></div>
   <div class="ub-sub" id="ubSub" data-i18n="正在下载更新包…">正在下载更新包…</div>
-  <!-- 已下载 / 已预装那一档才出现的那一颗：点它才装（update:install → 预装 → 交换器），
-       主进程不会再自己装任何东西。其余相位一律 hidden，显隐与文案都由
-       app-boot.js 的 paintUpdateBanner 控制；「✕」在各相位都留着（＝暂不安装）。 -->
+  <!-- 已下载 / 已预装那一档才出现的那一颗：点它才装（update:install → 预装 → 交换器）， -->
   <div class="ub-acts" id="ubActs" hidden>
     <button type="button" class="ub-act" id="ubApply" data-i18n="重启并更新">重启并更新</button>
   </div>
@@ -962,267 +718,109 @@
 <div id="toastBox"></div>
 
 
-<!-- ── preload 别名表（每个窗口一份**专属** preload，各自只暴露一个 global，别名即契约）──────
-     新增 / 改名任何一个内容窗口时，这张表与下面的脚本加载顺序一起同步：
-
-       preload.js                      →  window.api         主窗口（renderer/index.html）本窗口
-       preload-app.js                  →  window.appHost     **应用窗口**：用户自建应用（apps-store.js
-                                                            loadFile 应用自己的 index.html），只有
-                                                            文本/图像生成 + 本机存储 + 账号摘要。
-                                                            ← 无画布、无文件系统、无账号 token；
-                                                            服务商与 API Key 只留主进程。
-       plugins/preload-window.js       →  window.pluginApi  窗口插件 / 讨论区
-                                       →  window.forumApi
-       pet/preload-pet.js              →  window.petApi     桌宠（含 pet-pack 同名副本）
-       asr/preload-asr.js              →  window.asrApi     插件控制台（其余同口径：h3Api /
-       h3/preload-h3.js                →  window.h3Api       yueApi / ttsApi / llamaApi /
-       …（每个 <插件>/preload-<插件>.js）                      remotionApi …）
-
-     每个 preload 一律白名单转发：不暴露 ipcRenderer / Node / 文件系统 / 账号 token。
-     脚本加载顺序 = 模块分层（renderer/*.js 只在调用期按 typeof 取彼此，故顺序只在注释写明依赖时
-     才必须严格；带「必须排在 X 之后」注释的行不要挪动）。
-     新增渲染层模块时按分层插行：应用（apps）主窗口面板走生态 / 商店那一层（排在 app-store.js
-     之后、与 app-plugins.js 相邻），它只经 window.api.apps* 与主进程 apps-store.js 对话。 -->
+<!-- ── preload 别名表（每个窗口一份**专属** preload，各自只暴露一个 global，别名即契约）────── -->
 <script src="vendor/marked.min.js"></script>
 <script src="vendor/katex/katex.min.js"></script>
 <script src="i18n.js"></script>
-<!-- 画布读侧内核（canvas-doc/canvas-doc-core.js → window.MTCanvasDoc）：快照各档位 / 端子推导 /
-     scope 判定 / contentHash / 静态表（imageSizes · defaultImageSize · kinds）的唯一真源，
-     同一份代码主进程也 require（非 UI 进程复用，不许复制第二份）。
-     必须在 app.js 之前：app.js 的 IMAGE_SIZES / DEFAULT_IMAGE_SIZE 取的就是这里的引用；
-     app-nodes.js 的同名函数只是转发到它。 -->
+<!-- 画布读侧内核（canvas-doc/canvas-doc-core.js → window.MTCanvasDoc）：快照各档位 / 端子推导 / -->
 <script src="../canvas-doc/canvas-doc-core.js"></script>
-<!-- 画布写侧编辑引擎（canvas-doc/canvas-doc-edit.js → window.MTCanvasDocEdit）：applyEdit(doc,
-     params, ctx) 是 applyCanvasEdit 里与 DOM 无关的全部判断（建改连删 / marks / 分组 / scope 闸 /
-     回执组装）的唯一真源；app-nodes.js 的 applyCanvasEdit 只剩薄包装（前置闸 + 宿主 + 重绘落盘 +
-     事务）。必须在 app-nodes.js 之前装载；同一份代码 Node 侧也 require（第二轮搬家用）。 -->
+<!-- 画布写侧编辑引擎（canvas-doc/canvas-doc-edit.js → window.MTCanvasDocEdit）：applyEdit(doc, -->
 <script src="../canvas-doc/canvas-doc-edit.js"></script>
-<!-- 画布差量（canvas-doc/canvas-doc-diff.js → window.MTCanvasDocDiff）：diffDocs / applyDocDiff
-     的唯一真源。写侧开关 canvases.docService=write 时，编辑由主进程文档服务执行，渲染层只拿
-     「改了哪些」并用 applyDocDiff 就地合进 S.wf（保对象身份：设置窗 / 选中项抓的还是同一颗）。
-     必须在 app-nodes.js 之前装载；同一份代码主进程也 require（算差量的就是它）。 -->
+<!-- 画布差量（canvas-doc/canvas-doc-diff.js → window.MTCanvasDocDiff）：diffDocs / applyDocDiff -->
 <script src="../canvas-doc/canvas-doc-diff.js"></script>
-<!-- 画布录制账本（canvas-doc/canvas-take.js → window.MTCanvasTake）：take 的契约与纯函数
-     （文档时间轴 keyframe/patch、相机轨道与补间、UI 现场、光标、裁剪、校验、序列化）的唯一真源。
-     录制钩子只在 app.js 里做旁路记账（pushHistory / applyTransform），落盘在主进程 take:append
-     （%APPDATA%\pipeline-console\takes\<wfId>\<takeId>.json），默认不录。同一份代码主进程也
-     require（它才是把轨道写进文件、把 Agent 侧编辑回执记进同一份账的那一侧）。 -->
+<!-- 画布录制账本（canvas-doc/canvas-take.js → window.MTCanvasTake）：take 的契约与纯函数 -->
 <script src="../canvas-doc/canvas-take.js"></script>
-<!-- 画布回放态（canvas-doc/canvas-replay.js → window.MTCanvasReplay）：把一条 take 按帧画成
-     确定性的 SVG（帧号 → 场景 → 图 → 帧 md5）+ 回放态注入（.replay-no-anim 禁动效）。
-     时钟只有 frame / fps、viewport 与 dpr 只从 take 读（缺省 2）、视频统一首帧封面、
-     字体清单写死 —— 同一份 take 连跑两次逐帧 md5 必须相等（test/smoke-canvas-replay-determinism.js）。 -->
+<!-- 画布回放态（canvas-doc/canvas-replay.js → window.MTCanvasReplay）：把一条 take 按帧画成 -->
 <script src="../canvas-doc/canvas-replay.js"></script>
-<!-- 节点标题栏的种类图标（canvas-doc/kind-icons.js → window.MTKindIcons）：**单一真源**。
-     app.js 的 KIND_ICON_SVG 就是这儿的同一个对象（不再自己抄一份），画布读侧内核的
-     nodeTree 也按它画 button.n-drag-handle —— 回放页里没有 app.js，只有这一份。
-     必须排在本文件之前（app.js 与 canvas-doc-render.js 都在加载期取它）。 -->
+<!-- 节点标题栏的种类图标（canvas-doc/kind-icons.js → window.MTKindIcons）：**单一真源**。 -->
 <script src="../canvas-doc/kind-icons.js"></script>
-<!-- 画布渲染内核（canvas-doc/canvas-doc-render.js → window.MTCanvasRender）：路 B 的场景树
-     （doc + cam + viewport → 卡片 / 端子 / 连线 / 标注 / 组框 / 徽标 / 正文摘要的纯数据），
-     DOM 只是它的一个适配器（mountNodeEl = 一棵节点的场景 → 一个元素）。演示态子集，节点内
-     编辑器与播放器不进内核；与 renderer 同源由 test/smoke-canvas-render-parity.js 对账。 -->
+<!-- 画布渲染内核（canvas-doc/canvas-doc-render.js → window.MTCanvasRender）：路 B 的场景树 -->
 <script src="../canvas-doc/canvas-doc-render.js"></script>
+<script src="../canvas-doc/canvas-tile-plan.js"></script>
 <script src="dsh-plugin-copy.js"></script>
-<!-- 内嵌图片共享模块（renderer/app-inline-img.js + css/inline-img.css）：粘贴 / 拖入 /
-     落盘 / 引用登记 / 无引用回收一套 API（出口 window.MTInlineImg），供审阅编辑器
-     （app-review.js）、节点正文框与会话 / 助手输入框共用 —— 富文本侧走 bindEditor（插 <img>），
-     两只 <textarea> 输入框（#agentInput / #assistInput，接线在 app-assist.js 末段）
-     走 bindTextarea（正文里插一行 ![名称](绝对路径) + 输入区上方胶囊条）。
-     无加载期依赖（window.api / I18n / mtDialogForm 全在调用期取），故只要排在用它的
-     app.js 之前即可；审阅侧同样按调用期取用。 -->
+<!-- 内嵌图片共享模块（renderer/app-inline-img.js + css/inline-img.css）：粘贴 / 拖入 / -->
 <script src="app-inline-img.js"></script>
-<!-- 会话附件（renderer/app-attach.js，出口 window.Attach）：输入区上方的附件条 +
-     「＋」/ 拖入两个入口，上传走主进程的 files:plan / files:upload（Files API），
-     发送时由 app-assist.js 取走并随这一轮下发，网关写进消息标记、运行时在 fetch 层
-     还原成服务商原生的附件部分（标记真源 dsh/gateway/llm-attachments.mjs）。
-     与内嵌图同一口径：本文件不碰 <textarea>.value，所以草稿 / 队列 / 斜杠命令全走老路；
-     加载期只取 window.api / I18n / agentSessionState（都在调用期取），排在 app-assist.js
-     之前即可。 -->
+<!-- 会话附件（renderer/app-attach.js，出口 window.Attach）：输入区上方的附件条 + -->
 <script src="app-attach.js"></script>
-<!-- 剪贴板「写」的唯一出口（renderer/app-clipboard.js）：三级链路
-     ① navigator.clipboard.writeText → ② preload 桥 window.api.clipboardWriteText
-     → ③ execCommand 兜底，返回 { ok, via, error }。所有复制按钮都调它，不许裸调原生 API。
-     必须排在最前：它是全渲染层（含 app.js / app-canvas.js / app-nodes.js）的公共出口，
-     虽然彼此都在调用期取，但加载顺序写在这里 = 依赖关系写在这里。 -->
+<!-- 剪贴板「写」的唯一出口（renderer/app-clipboard.js）：三级链路 -->
 <script src="app-clipboard.js"></script>
-<!-- 文本节点「粘贴截图 → 图像路径 / 识图 二选一」（renderer/app-paste-shot.js →
-      window.MTPasteShot）：文本节点板身正文框与 Markdown 编辑器两档共用一套询问窗与
-      插入口径（落盘 / 默认模型识图 / 绝对路径的 Markdown 语法）。
-      无加载期依赖（I18n、MTInlineImg、mtDialogForm、dshDefaultModelPick、wfWorkspace、
-      mediaFileUrlOf 全在调用期取），只要排在使用它的 app-canvas.js / app-textedit.js 之前即可。 -->
+<!-- 文本节点「粘贴截图 → 图像路径 / 识图 二选一」（renderer/app-paste-shot.js → -->
 <script src="app-paste-shot.js"></script>
-<!-- 子代理运行表（renderer/app-subagent.js → window.MTNodeSubagent）：引擎的 subagent
-     工具天生异步（调用立刻回 started subagent <id>，后台跑完再发结算通知），而父那一轮
-     往往在通知到达前就 idle 收尾了 —— 网关为此挂常驻长订阅、帧走 reqId 为空的全局通道
-     （preload 的 dshOnSubagent）。本模块是渲染侧唯一的运行表，四个入口共用：会话工具卡 /
-     左栏会话行徽标 / 左下运行队列 / 画布助手栏状态条。无加载期依赖（调用期取 I18n 与
-     window.api），故排在 app.js 之前即可。 -->
+<!-- 子代理运行表（renderer/app-subagent.js → window.MTNodeSubagent）：引擎的 subagent -->
 <script src="app-subagent.js"></script>
-<!-- Markdown → HTML 的唯一内核（renderer/md-render.js → window.MTRender）：本页 renderMarkdown
-     （app.js，全站预览入口）是它的薄包装；快捷会话小窗（另一只 BrowserWindow，mini-chat.html）
-     也加载同一份内核 —— 两处同源，改渲染口径只改这一个文件。
-     必须排在 app.js 之前（app.js 的 renderMarkdown 在调用期取 window.MTRender），
-     且 math-render.js 也在调用期取，这里的先后只表达依赖关系。 -->
+<!-- Markdown → HTML 的唯一内核（renderer/md-render.js → window.MTRender）：本页 renderMarkdown -->
 <script src="md-render.js"></script>
-<!-- 会话内嵌图「拖选复制保住原路径」（renderer/app-copy-img.js → window.MTCopyImg）：
-     拖选「文字 + 图」再 Ctrl+C，走的是 Chromium 原生序列化，纯文本那一路 <img> 只贡献
-     alt，src / data-dsh-img-path 里的本机路径一个字都不进剪贴板 —— 粘出来图就成了
-     「截图」两个字。本模块挂 document 级 copy 监听（文件末尾自带 install()），只把选区里
-     那几张本机图那一段换成 ![名称](绝对路径)，其余文本照旧沿用浏览器自己排出来的那份
-     （text/html 原样搬运，不写第二套序列化器）；解析不到本机路径的图、纯文本复制、
-     textarea / contenteditable 内的复制一律不碰剪贴板、也不 preventDefault。
-     无加载期依赖（只取 window / document，I18n 之类全在调用期取、本模块实际一个都不用），
-     故只要排在上面 md-render.js 之后、使用它的 app.js 之前即可；快捷会话小窗
-     （mini-chat.html）加载同一份模块，两处同源。 -->
+<!-- 会话内嵌图「拖选复制保住原路径」（renderer/app-copy-img.js → window.MTCopyImg）： -->
 <script src="app-copy-img.js"></script>
 <script src="app.js"></script>
-<!-- 模型形态识别（文本 / 图像生成）：纯函数段，设置页模型徽标、节点服务商 / 模型
-     下拉、运行期兜底、导入导出解析共用同一份判定（见 renderer/app-model-kind.js）。
-     必须排在 app.js 之前：app.js 的 apiProvidersForKind 等在调用期取它。 -->
+<script src="canvas/canvas-snapshot.js"></script>
+<script src="canvas/prompt-capsules.js"></script>
+<script src="canvas/sidebar-tree.js"></script>
+<script src="canvas/wf-builder-dlg.js"></script>
+<script src="canvas/markdown-editor.js"></script>
+<script src="canvas/popup-timer-nodes.js"></script>
+<script src="canvas/mtnodes-io.js"></script>
+<script src="canvas/take-recorder.js"></script>
+<script src="app-docs.js"></script>
+<script src="app-wf-io.js"></script>
+<!-- 模型形态识别（文本 / 图像生成）：纯函数段，设置页模型徽标、节点服务商 / 模型 -->
 <script src="app-model-kind.js"></script>
 <script src="app-codeedit.js"></script>
 <!-- 会话工具条的文件引用识别 + 右侧文件查看面板（纯函数段不碰 DOM，可被 test/ 切片真跑；
      高亮优先复用上面 app-codeedit.js 的词法，所以必须排在它之后、用它的 app-assist.js 之前） -->
 <script src="app-fileview.js"></script>
 <script src="app-devnode.js"></script>
-<!-- 「AI 调用」设定（模型 / 预设 / 思考强度）的统一按钮与弹层：开发节点、工具节点、
-     函数节点共用同一组节点字段与同一套就近继承（见 app-aicall.js 文件头）。
-     放在 app-devnode.js 之后：开发节点沿用它的路由 / 模型 / 预设工具函数；
-     按钮与弹层都在调用期取，app-canvas.js 里按 typeof 判定。 -->
+<!-- 「AI 调用」设定（模型 / 预设 / 思考强度）的统一按钮与弹层：开发节点、工具节点、 -->
 <script src="app-aicall.js"></script>
-<!-- 本地语音转写（官方本地 SenseVoice，跑在 dsh 运行时里）：任意音频 → 解码 / 重采样到
-     16k 单声道 / **按「断句停顿」逐句切（默认 300ms，设置 · 语音输入里的全局项；每句一次
-     识别、文本每句一行，只在后端 ≈131 秒硬顶处切一刀）** → dsh 语音通道 → 文字（renderer/app-speech.js）。
-     排在 app.js 之后：取用 agentRunWorkspace / assistDisplayWorkspace / S 这些调用期全局；
-     被 app-asr.js（节点级转写）、节点转写区块、状态栏话筒（app-voice.js）与应用窗口的听写共用。 -->
+<!-- 本地语音转写（官方本地 SenseVoice，跑在 dsh 运行时里）：任意音频 → 解码 / 重采样到 -->
 <script src="app-speech.js"></script>
-<!-- 画布节点级转写（renderer/app-asr.js + css/asr.css）：转写归音频 / 视频节点自己的
-     「转录」按钮与文本区；接进文字处理节点后，文字节点在运行前取（必要时当场替音频节点转）
-     它的文字，不再自己转写。识别走上面 app-speech.js 那条 SenseVoice 通道。被 app.js
-     （allTextItems / resolveRefs 钩子、旧字段清理）、app-canvas.js（音频 / 视频节点 body）、
-     app-nodes.js（运行前闸门）在调用期按 typeof 取。 -->
+<!-- 画布节点级转写（renderer/app-asr.js + css/asr.css）：转写归音频 / 视频节点自己的 -->
 <script src="app-asr.js"></script>
-<!-- 音频波形预览器（自包含：window.wavePreviewCreate / wavePreviewSetSource /
-     wavePreviewRedraw）。音频节点（音频输入 / 保存音频 / 音乐生成 / 语音合成 /
-     素材音频条目 / 长周期产物）统一用它取代原生 <audio controls>：方角 + 自绘波形 +
-     点波形试听。播放走**全局共享播放引擎**（挂在 body 上的那只 <audio>），因此
-     节点重绘 / 窗口失焦 / 最小化都不会把正在播的那只摘断。
-     排在 app-canvas.js 之前：节点 body 区块与预览同步都在调用期取这几个全局函数。 -->
+<!-- 音频波形预览器（自包含：window.wavePreviewCreate / wavePreviewSetSource / -->
 <script src="app-audioview.js"></script>
-<!-- 媒体预览持久化（renderer/app-mediaview.js）：视频预览的「首帧静图 → 点击原地起播」
-     （mediaViewPoster / mediaViewPosterSet / mediaViewPosterClear，静图走缩略图协议
-     host=video）+ 视频播放器的元素池（重绘复用同一只 <video>，不断播、不闪）+ 全屏托底
-     （<video> 挂在带 transform 的 .fn-stage 下时先临时抬到 body 占位容器再
-     requestFullscreen，原生控件上的全屏键因此可用）。
-     槽位样式在 css/components.css 的 .mv-slot（离屏释放交给 app-preview-lazy.js）。
-     自包含，app-canvas.js 调用期按 typeof 取 mediaViewCreate / mediaViewAttach /
-     mediaViewClear / mediaSetVideoSrc / mediaViewPoster*。 -->
+<!-- 媒体预览持久化（renderer/app-mediaview.js）：视频预览的「首帧静图 → 点击原地起播」 -->
 <script src="app-mediaview.js"></script>
-<!-- PDF 应用内预览（renderer/app-pdfview.js + css/pdf-view.css）：翻页 / 缩放阅读浮层
-     #pdfPreview，页面图走主进程已有的 pdf:render（pdf-read.js 的 pdf.js 隐藏窗），
-     页数走 pdf:probe；不引新依赖、不落盘，位图只做内存缓存（上限 16 页）。
-     出口 window.openPdfPreview(path, opts)。**必须排在 app-db.js 与 app-canvas.js
-     之前**（文件节点里的 PDF 行、PDF 生成节点头部按钮都在调用期按 typeof 取它）。 -->
+<!-- PDF 应用内预览（renderer/app-pdfview.js + css/pdf-view.css）：翻页 / 缩放阅读浮层 -->
 <script src="app-pdfview.js"></script>
-<!-- 音频节点现场录制（renderer/app-recaudio.js + css/recaudio.css）：节点操作行的
-     「录制」按钮 → 居中录音面板（实时声波 + 计时）→ 停止后编码成**真 mp3**
-     （随包的 renderer/vendor/lame.min.js，全局 `lamejs`；本机 MediaRecorder 只出
-     webm/opus、WebCodecs 编不出 mp3，所以必须自带编码器）落进工作目录的 recordings/
-     并就地绑定该节点。自包含，app-canvas.js 在调用期按 typeof 取 recOpsButton /
-     recAppendNodeBadge。必须排在 app-audioview.js 之后、app-canvas.js 之前。 -->
+<!-- 音频节点现场录制（renderer/app-recaudio.js + css/recaudio.css）：节点操作行的 -->
 <script src="vendor/lame.min.js"></script>
 <script src="app-recaudio.js"></script>
 <!-- DeepSeek 单价与费用估算 + 官方余额查询（纯函数段可被 test/ 切片真跑）；
      排在 app-agent.js 之前；运行时才调用它的 tokViewModels / dshProvider -->
 <script src="app-cost.js"></script>
-<!-- 鲸圆币（MTNode 自己的计量单位：1 币 = ¥0.02，只用于账户钱包与 MTNode 中转服务；
-     官方 DeepSeek 余额与官方路由的费用估算仍是 ¥，口径见 app-whalecoin.js 文件头）：
-     换算 + 金币图标 + 金额元件。必须排在 app-wallet.js / app-relay.js / app-settings.js
-     之前 —— 它们都要用 window.MtCoin 画「金币 + 数量」。 -->
+<!-- 鲸圆币（MTNode 自己的计量单位：1 币 = ¥0.02，只用于账户钱包与 MTNode 中转服务； -->
 <script src="app-whalecoin.js"></script>
 <script src="app-agent.js"></script>
-<!-- 任务完成提醒（renderer/app-notify.js）：系统通知 + 右下角完成卡片 + 托盘运行数上报。
-     必须排在 app-db.js 之前 —— 那里是完成判定的唯一收口（dshRunQueueDoneCheck）与
-     提问/审批卡的弹出点（playIxSound 旁边），两处都按名字调本文件的入口。 -->
+<!-- 任务完成提醒（renderer/app-notify.js）：系统通知 + 右下角完成卡片 + 托盘运行数上报。 -->
 <script src="app-notify.js"></script>
 <script src="app-prompt-sections.js"></script>
-<!-- 内置 Agent 指示的取文本口（renderer/agent-prompts-client.js）：
-     暴露 window.PS(id, 默认文本, 变量表) 与 window.AgentPrompts。要排在所有会拼系统提示的
-     脚本（app-assist.js / app-db.js / app-team.js …）之前；文件自身立刻发起一次异步拉取，
-     拉不到就返回默认文本（= 拆分前的行为，绝不因为存储慢而少一段提示）。 -->
+<!-- 内置 Agent 指示的取文本口（renderer/agent-prompts-client.js）： -->
 <script src="agent-prompts-client.js"></script>
 <script src="app-db.js"></script>
-<!-- 项目 manifest 执行桥（renderer/app-manifest.js · 缺口文档 P0-2 / G2+G3）：
-     Agent 工具 mtnode_manifest 的帧在这里落到主进程 manifest:op；顺带给生成节点的
-     requireAsset 闸门（playNode 调用期按 typeof 取 mfAssetGate，故本文件排在
-     app-nodes.js 之前即可，顶层不引用任何后加载绑定）。 -->
+<!-- 项目 manifest 执行桥（renderer/app-manifest.js · 缺口文档 P0-2 / G2+G3）： -->
 <script src="app-manifest.js"></script>
-<!-- 会话反查（renderer/app-session-recall.js · Agent 工具 mtnode_recall）：
-     上下文被手动压缩（_fold）/ 运行时自动压缩（compacts kind:'auto'）/ 200k 字符截断之后，
-     早期原文仍在会话存储里 —— 这里按「本轮绑定会话 > 显式 sessionId」把它取回来
-     （outline / search / read / context，全部只读、上限在宿主夹住），回执经
-     dshInteract kind:'recall' 回网关（dsh/gateway/session-recall-plugin.mjs）。
-     顶层不引用任何后加载绑定（agentSessionById / agentSessionOfRun /
-     agentEnsureSessionBody / agentHistoryEntries 都在调用期按 typeof 取用）。 -->
+<!-- 会话反查（renderer/app-session-recall.js · Agent 工具 mtnode_recall）： -->
 <script src="app-session-recall.js"></script>
-<!-- PDF → Markdown 解析编排（renderer/pdf-markdown.js）：结构化解析（pdf:parse 文本层）→
-     没有文本层则逐页识图 dshRunTask({images}) 还原 Markdown / LaTeX → 再失败给可读错误；
-     一次进度窗 + 可取消。三处消费方共用 window.openPdfParse / pdfIsPdfPath /
-     pdfStructuredMarkdown：拖入 PDF（app.js createNodesFromDroppedFiles）、文本节点
-     「导入」（app.js importFileToText）、数据库文件节点行「解析为 Markdown」
-     （app-db.js dbFileRowEl）。排在 app-db.js 之后：运行期取它的 dshRunTask 与视觉选型。 -->
+<!-- PDF → Markdown 解析编排（renderer/pdf-markdown.js）：结构化解析（pdf:parse 文本层）→ -->
 <script src="pdf-markdown.js"></script>
 <script src="app-nodeview.js"></script>
-<!-- 输入框的 Markdown 预览档（renderer/app-mdpreview.js · 出口 window.MTMdPreview）：
-     ① 框内「源码 / 预览」切换：预览层绝对铺满输入框（框高不变、内容多了框内滚动）
-     —— **只剩文本处理节点（proc_text）提示词框**；文本节点板身正文框那颗开关已按用户
-     要求移除（absolute 按钮压住正文右上角挡字），板身正文只在编辑态写；
-     ② 失焦（浏览态）那一屏的正文渲染：app-canvas.js 的 browseMdPreviewEl 直接调它的
-     previewHtml，渲染走全站唯一入口 renderMarkdown（@ 引用 / @标签 / 内嵌图像胶囊先用
-     PUA 占位符保护再注回高亮）。
-     ⚠ 必须排在 app-canvas.js（以及 app-boot.js 的首遍装载渲染）**之前**：浏览态的 body
-     只在「形态真的变了」时重建（applyNodeForm 见 dataset.nodeForm 相同就直接 return），
-     而启动时第一遍渲染就是浏览态 —— 本模块若晚于那一遍就位，首屏文本节点会永远停在
-     纯文本回落形态上（实测坑：重启应用后未选中的正文仍是原文本，点一下选中再取消才变）。
-     它取 app.js / app-canvas.js 的 renderMarkdown / refCandidates / atMentionsOf /
-     promptCapsule* 全在**调用期**，所以放在它们之前没有装载期依赖。 -->
+<!-- 输入框的 Markdown 预览档（renderer/app-mdpreview.js · 出口 window.MTMdPreview）： -->
 <script src="app-mdpreview.js"></script>
-<!-- ⚠ app-canvas.js 的**顶层执行（装载期）不得引用排在本文件后面的脚本里的绑定**：
-     例如 `summary: helperFn` 这种在顶层就求值的引用，会在装载期抛 ReferenceError，把
-     app-canvas.js 的顶层执行整段中断，其后所有 const / let 停在 TDZ —— 曾经的事故是整张
-     画布画不出节点，报「Cannot access 'NODE_BROWSE_BODY' before initialization」
-     （breeze_gen 设置表单的 summary 引用了后加载的 app-nodes.js 的函数）。要取就写成
-     调用期取：`summary: (node) => helperFn(node)`；同类回归见 test/smoke-canvas-boot-tdz.js。 -->
+<!-- ⚠ app-canvas.js 的**顶层执行（装载期）不得引用排在本文件后面的脚本里的绑定**： -->
+<script src="app-canvas-meta.js"></script>
+<!-- 顶层执行不得引用后加载文件的绑定（回归 test/smoke-canvas-boot-tdz.js） -->
 <script src="app-canvas.js"></script>
-<!-- 画布预览的离屏加载 / 卸载（renderer/app-preview-lazy.js）：在 #stage 上挂一只
-     IntersectionObserver（rootMargin ≈ 一屏）给节点上的预览 <img> / <video> 打点 ——
-     进入那一圈才取图源，离开就把 src 摘掉并记回地址，回来重取；正在播的视频同样按视口
-     处理（不豁免）。与 app-mediaview.js 的视频池协同：全屏占位里的、正压在视口里的宿主
-     一律不摘。**排在 app-canvas.js 之后**：它只观察 canvas 画出来的 DOM，绕开各处的
-     渲染代码（画布重绘会整体重建 DOM，还带按结构签名复用旧 DOM 的通道，所以观察器必须
-     跟着元素生命周期走）；取用 app-mediaview.js 的 mediaRememberPlayback 全在调用期，
-     没有装载期依赖，也不改动上面任何脚本的相对次序。 -->
+<!-- 画布预览的离屏加载 / 卸载（renderer/app-preview-lazy.js）：在 #stage 上挂一只 -->
 <script src="app-preview-lazy.js"></script>
-<!-- 通用 ComfyUI 自定义工作流画布集成核心（renderer/app-comfy-workflow.js）：
-     覆盖 video_gen / flux3klein_gen / qwenimage_gen / infinitetalk_gen 4 款节点；
-     排在对应节点脚本与 app-nodes.js 之前，顶层绝不引用后加载绑定。 -->
+<!-- 通用 ComfyUI 自定义工作流画布集成核心（renderer/app-comfy-workflow.js）： -->
 <script src="app-comfy-workflow.js"></script>
-<!-- InfiniteTalk 数字人节点（infinitetalk_gen）：执行体 + ⚙ 设置表单。
-     放在 app-canvas.js 之后（注册节点设置表单要它先定义 registerNodeSettingsForm），
-     执行体由 app-nodes.js 的 playNodeBody 在调用期取 playInfinitetalkNode。 -->
+<!-- InfiniteTalk 数字人节点（infinitetalk_gen）：执行体 + ⚙ 设置表单。 -->
 <script src="app-infinitetalk.js"></script>
-<!-- SoulX-FlashHead Lite 实时数字人节点（soulxflashhead_gen）：执行体 + ⚙ 设置表单。
-     同样放在 app-canvas.js / app-infinitetalk.js 之后（注册设置表单要 registerNodeSettingsForm
-     先定义），执行体由 app-nodes.js 的 playNodeBody 在调用期取 playSoulxflashheadNode。 -->
+<!-- SoulX-FlashHead Lite 实时数字人节点（soulxflashhead_gen）：执行体 + ⚙ 设置表单。 -->
 <script src="app-soulxflashhead.js"></script>
-<!-- FLUX 3 Image Klein 本地出图节点（flux3klein_gen）：执行体 + ⚙ 设置表单。
-     执行体由 app-nodes.js 的 playNodeBody 在调用期取 playFlux3KleinNode；
-     设置表单在 app-flux3klein.js 末尾注册（registerNodeSettingsForm 已在 app.js 定义）。 -->
+<!-- FLUX 3 Image Klein 本地出图节点（flux3klein_gen）：执行体 + ⚙ 设置表单。 -->
 <script src="app-flux3klein.js"></script>
-<!-- Qwen Image 2.1 本地出图节点（qwenimage_gen）：执行体 + ⚙ 设置表单。
-     执行体由 app-nodes.js 的 playNodeBody 在调用期取 playQwenImageNode；
-     设置表单在 app-qwenimage.js 末尾注册（registerNodeSettingsForm 已在 app.js 定义）。 -->
+<!-- Qwen Image 2.1 本地出图节点（qwenimage_gen）：执行体 + ⚙ 设置表单。 -->
 <script src="app-qwenimage.js"></script>
 <!-- Krea 2 本地出图节点（krea2_gen）：执行体 + LoRA 搭配器 + ⚙ 设置表单。 -->
 <script src="app-krea2.js"></script>
@@ -1230,236 +828,100 @@
 <script src="app-mossimage.js"></script>
 <!-- SeedVR2 图像超分辨率节点（image_upscale）：单图超分至 4K 执行体 + ⚙ 设置表单。 -->
 <script src="app-imageupscale.js"></script>
-<!-- DeepSeek 云端语音（官方 API）：两颗节点（deepseek_tts 合成 / deepseek_asr 识别）+ 状态栏
-     两颗按钮的云端档都在这一个文件里（renderer/app-ds-speech.js）。
-     服务商恒为官方 DeepSeek（从 S.config.providers 取 id=deepseek 那条，没有「换一家」入口）；
-     HTTP / WSS 全部在主进程 ds-speech/main-ds-speech.js（preload 白名单 dsSpeech*），
-     这里只做取值 / 播放 / 摘要。执行体由 app-nodes.js 的 playNodeBody 在调用期取
-     playDsTtsNode / playDsAsrNode；body 由 app-canvas.js 的 buildBody 取
-     dsTtsAppendBody / dsAsrAppendBody；设置表单在文件末尾注册。
-     装载位置：必须在 app-canvas.js 之后（registerNodeSettingsForm / nsSelect 等要先定义），
-     且在 app-node-params.js 之前（「参数」端子靠登记表认节点，先登记才能自动包上覆写面板）。 -->
+<!-- DeepSeek 云端语音（官方 API）：两颗节点（deepseek_tts 合成 / deepseek_asr 识别）+ 状态栏 -->
 <script src="app-ds-speech.js"></script>
-<!-- 音频分析节点（audio_spectrum · MT 音频频谱分析）：一个音频 / 视频入端子 → JSON 分析结果
-     + 频谱 PNG。执行体 / 板身（波形播放器 + 频谱播放头同步）/ ⚙ 设置表单都在
-     renderer/app-audioanalysis.js；服务在主进程 audio/main-audio.js（preload 白名单 audio*）。
-     装载位置与 app-ds-speech.js 同口径：在 app-canvas.js 之后（registerNodeSettingsForm /
-     appendNodeSettingsSummary / nsSelect 要先定义）、app-node-params.js 之前（参数端子靠
-     登记表认节点）。板身波形复用 app-audioview.js 的 wavePreviewCreate（已在更早处装载）。 -->
+<!-- 音频分析节点（audio_spectrum · MT 音频频谱分析）：一个音频 / 视频入端子 → JSON 分析结果 -->
 <script src="app-audioanalysis.js"></script>
-<!-- 质检节点族（qa_text / qa_image / qa_video / qa_audio / qa_file · 缺口文档 P0-4）：
-     执行体 + 门禁（未过只置需干涉并走未过出 · 人工裁决按需打开）+ ⚙ 设置表单（评分标准 JSON 模板 /
-     质检模型）+ body 里可直接改的 JSON 标准（存 qaTemplateJson，入 1 接线即只读）。
-     放在 app-canvas.js 之后（注册设置表单要 registerNodeSettingsForm
-     先定义）；执行体由 app-nodes.js 的 playNodeBody 与 app.js 的 pulseExecFrom 在调用期取
-     playQaNode，板身由 app-canvas.js 的 buildBody 调用期取 qaBuildBody。 -->
+<!-- 质检节点族（qa_text / qa_image / qa_video / qa_audio / qa_file · 缺口文档 P0-4）： -->
 <script src="app-qa.js"></script>
 <!-- 图像生成 · 蒙版局部重绘编辑器（自包含：window.openMaskEditor / maskButtonEl）。
      放在 app-canvas.js 之后：节点头部按钮在 renderCanvas 里按调用期取它。 -->
 <script src="app-mask.js"></script>
-<!-- 保存节点 ·「图像输出」参数面板与重编码（自包含：window.imageOutButtonEl /
-     openImageOutPop / prepareSaveImage）。放在 app-canvas.js 之后：节点头部按钮在
-     renderCanvas 里按调用期取它；保存链（app-nodes.js）在调用期取 prepareSaveImage。 -->
+<!-- 保存节点 ·「图像输出」参数面板与重编码（自包含：window.imageOutButtonEl / -->
 <script src="app-imageout.js"></script>
-<!-- 节点「?」说明按钮 + tooltip 小窗（自包含：window.nodeHelpButtonEl / toggleNodeHelp /
-     hideNodeHelpTip）。放在 app-canvas.js 之后：头部按钮在 renderCanvas 里按调用期取它；
-     开关读 S.config.showNodeHelp（默认打开，设置里可隐藏）。 -->
+<!-- 节点「?」说明按钮 + tooltip 小窗（自包含：window.nodeHelpButtonEl / toggleNodeHelp / -->
 <script src="app-nodehelp.js"></script>
-<!-- 节点层封面（renderer/app-node-cover.js + css/canvas.css 的 .has-cover / .super-stage-cover
-     / .n-super-cover-btn，面板样式在 css/components.css 的 .cover-pop）：
-     给一颗节点层指定一张图当 body 封面 —— 折叠态铺满整个包体（background-size: cover，
-     铺满不拉伸、短边居中裁切），展开态作为舞台底图（默认 20% 不透明度，每壳单独可调）。
-     自包含：对外只暴露 coverHeadButton / applyNodeCoverToBody / applyNodeCoverToStage /
-     openCoverPop / clearNodeCover；app-canvas.js 与右键菜单都在**调用期**按 typeof 取。
-     必须排在 app-canvas.js 之后：头部按钮与 body 装饰都是在 renderCanvas 里现取的。 -->
+<!-- 节点层封面（renderer/app-node-cover.js + css/canvas.css 的 .has-cover / .super-stage-cover -->
 <script src="app-node-cover.js"></script>
 <script src="js-exec.js"></script>
 <script src="app-nodes.js"></script>
-<!-- 节点层「运行本层」（renderer/app-super-run.js）：节点头部 ↪ 左侧那颗 ▶，
-     把层内所有可执行节点按上游→下游严格串行跑一遍（摊平嵌套层、工具节点整体跑、
-     长任务壳不参与），执行本体复用 app-nodes.js 的 runCascadeNode。
-     必须排在 app-nodes.js 之后：它取 runCascadeNode / isNodePending / nodeHasOutputContent；
-     头部按钮与右键菜单都在 renderCanvas / 菜单构建时按 typeof 现取，与加载顺序无关。 -->
+<script src="nodes/net-node.js"></script>
+<script src="nodes/audio-music-nodes.js"></script>
+<script src="nodes/video-postproc.js"></script>
+<script src="nodes/remotion-node.js"></script>
+<!-- 节点层「运行本层」（renderer/app-super-run.js）：节点头部 ↪ 左侧那颗 ▶， -->
 <script src="app-super-run.js"></script>
-<!-- 用户自建插件带来的画布节点（renderer/app-nodeplugins.js）：插件目录里的 mtnode-plugin.json
-     声明出来的节点，启动时注册进 KIND_CLS / NODE_DEFAULTS / KIND_ICON_SVG / 端子表 /
-     右键「插件」菜单与侧栏分类；执行走两条既有通路 —— 模型类 apiCallTextStream、
-     本机 HTTP 类 userPlugins:http（主进程发请求，渲染层不直连 127.0.0.1）。
-     排在这里（app.js / app-canvas.js / app-nodes.js 之后）：注册表要往它们的真源里补键，
-     所以那些真源必须已经就位。 -->
+<!-- 用户自建插件带来的画布节点（renderer/app-nodeplugins.js）：插件目录里的 mtnode-plugin.json -->
 <script src="app-nodeplugins.js"></script>
-<!-- 节点「参数」端子（renderer/app-node-params.js）：所有插件节点与「存在配置」的节点在输入端
-     最末位多一颗独立端子（端子号 = 哨兵值 PARAM_IN_INDEX），接一份 JSON 运行时覆写该节点的
-     配置（含相对路径按工作目录解析）；文本节点识别到纯 JSON 时换成 JSON 表单视图。
-     排在这里（app.js / app-canvas.js / app-nodes.js / app-nodeplugins.js 之后）：
-     它要在启动时把 NODE_SETTINGS_FORMS 里已登记的表单统一包一层「参数覆写」明细，
-     并接住之后由 app-nodeplugins.js 在运行期登记的插件节点表单。 -->
+<!-- 节点「参数」端子（renderer/app-node-params.js）：所有插件节点与「存在配置」的节点在输入端 -->
 <script src="app-node-params.js"></script>
-<!-- 表单输入节点（renderer/app-input-form.js · kind input_form · window.IF）：字段结构 + 值
-     的本体是一份 JSON，供人填写 / 拖入素材；图像与视频带描述、标签与注释（矩形框 / 时间点），
-     描述可点「识图补充」自动生成。板身摘要由 app-canvas.js 挂载，双击开大面板（persistent，
-     只走 ✕ / Esc 关闭）。样式在 css/input-form.css。排在 app-node-params.js 之后：
-     运行期取 S.config / toast / copyImageFromPath / dshRunTask 等既有全局。 -->
+<!-- 表单输入节点（renderer/app-input-form.js · kind input_form · window.IF）：字段结构 + 值 -->
 <script src="app-input-form.js"></script>
 <!-- 显式批量容器与批量清单（renderer/app-batch.js + app-batch-ui.js）：样式在 css/batch.css。
      排在 app.js / app-canvas.js / app-nodes.js 之后，按 window.MTBatch / window.MTBatchUI 在运行期接入。 -->
 <script src="app-batch.js"></script>
 <script src="app-batch-ui.js"></script>
 <script src="app-store.js"></script>
-<!-- 工作流库（renderer/app-workflows.js · 顶栏「工作流库」+ 节点层右键「保存到工作流库 /
-     分享到工坊」）：工作流 = 一颗节点层连同它的整棵子树，没有新节点类型，也没有新执行语义。
-     本机库存 <数据目录>/workflows/<id>.json（主进程 workflow-store.js），插入＝克隆整棵子树
-     到当前画布；分享＝剥掉本机路径/跨画布依赖后打包成 .mtnodes 交 app-store.js 的上传页
-     （openWorkflowUpload 在调用期按 typeof 探测，所以与它的加载顺序无关）。 -->
+<!-- 工作流库（renderer/app-workflows.js · 顶栏「工作流库」+ 节点层右键「保存到工作流库 / -->
 <script src="app-workflows.js"></script>
-<!-- 打赏（自包含：window.MtTips + css/tips.css）：工坊条目 / 应用条目 / 论坛话题与回复
-     四处共用的打赏按钮、档位窗与「打赏名单」窗。金额口径与限额**全部由服务端下发**
-     （GET /api/tips/config），渲染层不做算术决策；金币图标与换算取 window.MtCoin。
-     排在 app-store.js 之后（与商店 / 生态同一分层）：它调用的 toast / openOverlay /
-     storeRequest / MTNodeAuth 全在调用期取，与前后模块的加载顺序无关。 -->
+<!-- 打赏（自包含：window.MtTips + css/tips.css）：工坊条目 / 应用条目 / 论坛话题与回复 -->
 <script src="app-tips.js"></script>
-<!-- 评论（自包含：window.MtComments + css/comments.css）：条目（模板 / Skill / 应用）与
-     论坛话题 / 回复共用的评论区 —— 列表（含互回）、发表（条目评论可带五星）、删除与分页；
-     详情窗的「评论」页签与卡片上的评论按钮都走它。排在打赏之后：卡片上两者常同排出现。 -->
+<!-- 评论（自包含：window.MtComments + css/comments.css）：条目（模板 / Skill / 应用）与 -->
 <script src="app-comments.js"></script>
 <script src="app-plugins.js"></script>
-<!-- 重后端注册中心（renderer/app-backend-registry.js）：插件对话框本页的「第二块」+
-     通用分页器（mkPagedBlock：商店插件 / 注册中心 / 自建插件三块各一套，每块最多 2 行）。
-     必须排在 app-plugins.js **之后** —— 它用那里的 mkPluginActBtn / PLUGIN_ACT_SVG / I18n /
-     toast，并在调用期被 openAppPluginsDialog 取用（加载顺序只在调用期生效，故放这里最稳）。
-     数据全走 window.api.backendRegistry*（主进程 main-backend-registry.js +
-     backend-registry-store.js），渲染层不碰进程、不预置任何后端声明。 -->
+<!-- 重后端注册中心（renderer/app-backend-registry.js）：插件对话框本页的「第二块」+ -->
 <script src="app-backend-registry.js"></script>
-<!-- 应用中心封面的「界面先出、图像一次到位」懒加载（renderer/app-apps-img.js）：
-     先挂 1×1 透明占位建壳，进视口才取图，同一窗口周期的一批图一起换上（CSS 里 .apps-img-in
-     做一次淡入，样见 css/apps.css）。本文件自包含、不依赖 app-apps.js，但必须排在它**之前**
-     加载（app-apps.js 的 appsCoverEl 在调用期探测 appAppsImgDefer / appAppsImgFlush，
-     探测不到就退回原来的「建元素即取图」，功能不缺）。 -->
+<!-- 应用中心封面的「界面先出、图像一次到位」懒加载（renderer/app-apps-img.js）： -->
 <script src="app-apps-img.js"></script>
-<!-- 应用中心（renderer/app-apps.js + css/apps.css · 顶栏「应用」入口）：主窗口内整屏浮层页，
-     左导航「应用 / 库 / 开发」；云端目录 / 下载（zip + sha256 校验 + 解包到应用根目录）/
-     已下载应用（打开 · 更新 · 卸载）全部走 window.api.apps*（主进程 apps-store.js）。
-     入口只对白名单账号露出（APPS_USER_WHITELIST），登录态变化时自己同步显隐，
-     所以它在 app-auth.js（统一账户模块）之前加载也没问题 —— 订阅走调用期探测 + 文档解析完补订一次。 -->
+<!-- 应用中心（renderer/app-apps.js + css/apps.css · 顶栏「应用」入口）：主窗口内整屏浮层页， -->
 <script src="app-apps.js"></script>
-<!-- 列表模式 + 内嵌详情面板（renderer/app-apps-list.js + css/apps.css 的 .apps-list* / .apps-panel*）：
-     应用 / 库 / 我的应用 三页的「左列表 + 右详情」（类似 Steam）与视图切换状态（按页写
-     localStorage）。必须排在 app-apps.js **之后**：它按名字探测那一层的公有出口
-     （appsDetailBodyEl / appsMiniBtn / appsIconEl / MtComments…），本身零依赖、读不到就如实降级。 -->
+<!-- 列表模式 + 内嵌详情面板（renderer/app-apps-list.js + css/apps.css 的 .apps-list* / .apps-panel*）： -->
 <script src="app-apps-list.js"></script>
-<!-- 用户自建应用的新建流程 + 开发页归属（renderer/app-app-flow.js）：库页 / 开发页的
-     「＋ 新建应用」（appsCreateDialog → 主进程 apps:create 建目录与 app.json → 同名画布走既有
-     workflow:save → 画布上建开发节点 → **留在应用界面**：不收浮层、不返回画布，开发页切到
-     这条新应用）、开发页按应用过滤会话（appSessionsOf）、「打开画布」（openAppCanvas）。紧跟应用中心之后加载：入口按钮由 app-apps.js 按
-     typeof 探测着挂；它内部对 openOverlay / addNode / loadWorkflow / agentSessions 也一律在
-     调用期取，与这些模块的加载顺序无关。 -->
+<!-- 用户自建应用的新建流程 + 开发页归属（renderer/app-app-flow.js）：库页 / 开发页的 -->
 <script src="app-app-flow.js"></script>
-<!-- 开发页三栏（renderer/app-apps-dev.js + css/apps.css 的 .apps-dev-*）：左 = 该应用的会话列表
-     （借用 app-assist.js 的 renderAgentSessionSidebar）· 中 = iframe 实时预览应用静态页
-     （mtnode-preview:// 标准协议，主进程 apps-store.js）· 右 = 会话正文 · 下 = 输入框
-     （会话视图那只 .agent-composer 原样搬进来用）。右栏看哪条会话 = 本页自己的**显示覆盖**
-     （app-assist.js 的 agentViewOverrideSet / agentViewIs）：计划 / 任务清单 / 发送队列 /
-     已暂停四块面板一律只按右栏这条会话渲染，会话页的选中项与它自己的内容全程一字不动
-     （首轮态覆盖值 = 空 → 占位空会话，四块面板全空）。三条列标题条等高（--apps-dev-colhead-h）。
-     首轮输入 = 在该应用的开发节点上点「开发」并提交（app-boot.js 的 doSend 在空闲发文本时
-     先问 appsDevComposerSend）；每轮结束后按应用目录内容快照决定要不要重载预览。紧跟应用
-     中心与应用归属之后加载即可 —— 它依赖的 renderAgentSession / createDevSessionForNode /
-     persistWf / agentSessionSend 全在调用期取。 -->
+<!-- 开发页三栏（renderer/app-apps-dev.js + css/apps.css 的 .apps-dev-*）：左 = 该应用的会话列表 -->
 <script src="app-apps-dev.js"></script>
-<!-- 上架应用（renderer/app-publish.js + css/app-publish.css）：开发页顶部菜单条「启动」右边的
-     「上架」按钮 → window.openAppPublish(appId) 开一只 #overlay 浮层（persistent）：
-     AI 起草元信息 → 用户核对编辑 → 截图（拍应用窗口 / 本机选图）→ 勾选声明 → 打包上传到
-     store-saas（POST /api/apps 或 POST /api/apps/<id>/versions，契约见 docs/apps-market.md §七）。
-     紧跟应用开发页之后加载 = 同属应用生态分层；它依赖的 appsMiniBtn / appsRunBtnEl / openOverlay /
-     apiCallTextStream / S / I18n 全在调用期取，桥走 window.api.apps* 与 storeRequest。 -->
+<!-- 上架应用（renderer/app-publish.js + css/app-publish.css）：开发页顶部菜单条「启动」右边的 -->
 <script src="app-publish.js"></script>
-<!-- 插件报错 → 自动修复（自包含：renderer/app-repair.js + css/repair.css）：全局监听主进程
-     推来的插件错误（不等插件对话框打开），用 openOverlay 弹错误报告窗，点「🤖 自动修复」
-     新建一条左侧栏可见会话（工作区 = 该插件 INSTALL_DIR、开「与画布无关」档）把日志与
-     节点上下文交给它修。排在 app-plugins.js 之后 = 与插件生态同一分层；会话能力
-     （newAgentSession / agentSessionSend / setView）与 nodeById 都只在调用期取，
-     所以排在 app-assist.js 之前也没问题。 -->
+<!-- 插件报错 → 自动修复（自包含：renderer/app-repair.js + css/repair.css）：全局监听主进程 -->
 <script src="app-repair.js"></script>
 <script src="app-tools.js"></script>
-<!-- 工具构建（renderer/app-toolbuild.js）：文件支持判定 + 节点级登记（上半）、
-     AI 方案 + 二次确认（中段）、构建链与 UI（下半）。排在 app-tools.js 之后：
-     同属工具生态分层；dshRunTask / openOverlay / 路由与预设工具函数都在调用期取。 -->
+<!-- 工具构建（renderer/app-toolbuild.js）：文件支持判定 + 节点级登记（上半）、 -->
 <script src="app-toolbuild.js"></script>
 <script src="app-assets.js"></script>
-<!-- 本地模型显存释放（renderer/app-vram.js + css/layout.css 的 .vram-*）：
-     vramRenderPanel() 把内容写进 .vram-slot —— 顶栏「性能」面板里就是那个槽；
-     老入口 openVramRelease() 仍可用（单独打开本模块时写整只 #ovBody）+ 画布本地模型节点
-     运行前后的释放钩子（vramPreRunNode / vramPostRunNode）。自包含：只在调用期取
-     toast / I18n / openOverlay / isVideoPostKind，执行真源在主进程 local-model-vram.js。 -->
+<!-- 本地模型显存释放（renderer/app-vram.js + css/layout.css 的 .vram-*）： -->
 <script src="app-vram.js"></script>
-<!-- 系统资源面板（renderer/app-perf.js + css/perf.css）：顶栏「性能」按钮 = openPerfPanel()，
-     性能总览 + 「显存与本地模型」（复用 app-vram.js 的 vramRenderPanel）+ CPU / 内存 /
-     GPU / 磁盘 / 网络明细。读数真源在主进程 perf-probe.js。必须排在 app-vram.js 之后
-     （面板里要调 vramRenderPanel / vramSubscribeReleased），且早于 app-boot.js（入口绑定）。 -->
+<!-- 系统资源面板（renderer/app-perf.js + css/perf.css）：顶栏「性能」按钮 = openPerfPanel()， -->
 <script src="app-perf.js"></script>
-<!-- 帧预算调度器（renderer/app-frame-budget.js）：**会话最忙时画布交互优先** —— 流式正文 /
-     思考 / 工具卡 / 整表重画这些会话侧的活统一走一条 rAF 队列，同一帧里按 8ms 预算依次执行，
-     超预算的留到下一帧（让帧），用户正在拖的节点始终有帧可用；同时给「自动保存」这类纯调度
-     的去抖窗口提供运行期 / 交互期感知（window.MTNodeSched.saveDelay）。
-     只改调度、不改任何一帧的处理内容；没加载它时下游全部退回原来的定时器口径。
-     排在最前（app-render-perf.js / app-db.js 在运行期按名字取它）。 -->
+<!-- 帧预算调度器（renderer/app-frame-budget.js）：**会话最忙时画布交互优先** —— 流式正文 / -->
 <script src="app-frame-budget.js"></script>
-<!-- 渲染卡顿诊断 + 30fps 合并刷新（renderer/app-render-perf.js）：会话运行期间画布间歇性
-     卡顿的定位手段（window.MTNodePerf.trace，默认关，只写 console）与流式刷新的合并器
-     （合并出来的刷新交给 app-frame-budget.js 的帧预算队列执行）。
-     独立小单元、无依赖，所以放在 app-assist.js 之前（会话 / 画布两侧都在运行期取它，
-     缺了它两侧都退回改动前的同步刷新）。 -->
+<!-- 渲染卡顿诊断 + 30fps 合并刷新（renderer/app-render-perf.js）：会话运行期间画布间歇性 -->
 <script src="app-render-perf.js"></script>
-<!-- 上下文压缩策略的渲染层共享小单元（renderer/app-dsh-compact.js）：档位清单 /
-      归一 compactPolicyOf / 档位词条 / 触发线边界。设置面板与助手栏是两个各自独立的
-      加载单元，这一小份必须共用同一份，否则会出现「面板显示中档、组合里是低档」。
-      主进程侧真源是根目录 dsh-compact-policy.js（用户设置 → cordis.yml 的写入点）。 -->
+<!-- 上下文压缩策略的渲染层共享小单元（renderer/app-dsh-compact.js）：档位清单 / -->
 <script src="app-dsh-compact.js"></script>
 <script src="app-settings.js"></script>
-<!-- 设置 →「内置能力」页（renderer/app-builtin.js）：Agent 指示 + 内置 SKILL.md 的统一管理
-     （window.BuiltinCap.settingsSection / open）。app-settings.js 运行时按名字取用，
-     所以排在它之后即可；文件自身不依赖前面的任何绑定，缺了也不影响设置其余部分。 -->
+<!-- 设置 →「内置能力」页（renderer/app-builtin.js）：Agent 指示 + 内置 SKILL.md 的统一管理 -->
 <script src="app-builtin.js"></script>
-<!-- DeepSeek 官方 API Key 首次使用引导（renderer/app-deepseek-onboard.js）：
-     未配置 Key 时任何模型能力开跑前弹图文海报 + Key 输入窗（验证通过才写入供应商）。
-     排在 app-settings.js 之后（用它的 settingsSaveNow / repaintSettingsProvTiles），
-     在 app-db.js（dshRunTask）/ app-nodes.js（apiCallTextStream、出图）运行期按名字取用。 -->
+<!-- DeepSeek 官方 API Key 首次使用引导（renderer/app-deepseek-onboard.js）： -->
 <script src="app-deepseek-onboard.js"></script>
-<!-- 工作目录占用与清理（顶栏工作目录 ⚙ 设置窗里的入口 + 设置里「存储占用与清理」·
-      renderer/app-ws-temp.js，样式 css/ws-temp.css，主进程 workspace-temp.js）：
-      两个入口都按 window.openWorkspaceTempPanel 调用，故排在哪都行。 -->
+<!-- 工作目录占用与清理（顶栏工作目录 ⚙ 设置窗里的入口 + 设置里「存储占用与清理」· -->
 <script src="app-ws-temp.js"></script>
-<!-- 输入框自适应高度 + 拖上边框调高（renderer/app-grow-input.js，出口 window.MTGrowInput）：
-     五只输入框（会话 / 助手 / 团队 / 研究 / 迷你聊天）共用同一份口径；必须排在
-     app-assist.js 之前（它对两只聊天输入框的挂载就写在 app-assist.js 末尾的接线区）。 -->
+<!-- 输入框自适应高度 + 拖上边框调高（renderer/app-grow-input.js，出口 window.MTGrowInput）： -->
 <script src="app-grow-input.js"></script>
-<!-- 会话简报内核（renderer/app-brief.js · 出口 window.MTBrief）：纯函数（提示词组装 /
-     模型输出解析 / 工具中文词表 / 节流签名），不碰 DOM、不碰 window.api。
-     必须排在 app-assist.js 之前：会话侧的简报节流与渲染都在 app-assist.js 里按
-     window.MTBrief 取用（运行期取，缺了只是不显示简报，不报错）。 -->
+<!-- 会话简报内核（renderer/app-brief.js · 出口 window.MTBrief）：纯函数（提示词组装 / -->
 <script src="app-brief.js"></script>
-<!-- 简报模型（renderer/app-brief-model.js）：一次性的简报调用走哪只模型 + 那次调用的用量
-     记账。与 app-brief.js 分开：那一份是纯函数内核（不碰 window.api / 不读盘），
-     这一份才碰通道。排在 app-assist.js 之前 —— 会话「模型」菜单那一格运行期取用。 -->
+<!-- 简报模型（renderer/app-brief-model.js）：一次性的简报调用走哪只模型 + 那次调用的用量 -->
 <script src="app-brief-model.js"></script>
-<!-- 简报的增量调度器（renderer/app-brief-sched.js · 出口 window.MTBriefSched）：
-     每办完一步触发一次增量请求、1.5s 节流 + 在途合并（只保留最新一份事实集）、
-     失败降级（保留上一版简报 + 一句「简报暂不可用」），会话切走 / 关模式时取消在途。
-     不落盘、不弹框、不自动重试、不提供手动重算。排在 app-assist.js 之前 ——
-     会话侧的三个接线点（工具结果落地 / 思考段定稿 / 视图切换）在运行期按 typeof 取它。 -->
+<!-- 简报的增量调度器（renderer/app-brief-sched.js · 出口 window.MTBriefSched）： -->
 <script src="app-brief-sched.js"></script>
+<!-- 画布相关性自动判定见 agentCanvasTurnRelated -->
 <script src="app-assist.js"></script>
-<!-- 会话局部批注（renderer/app-annotate.js · 出口 window.SessionAnnotate，样式 css/annotate.css）：
-     AI 回复正文拖选 / 整块（表格·代码·图片）hover 批注 → 左侧留白批注卡 + 虚线 +
-     发送栏三行注入块 + 胶囊；数据按会话存在主进程 session-annos-store.js。
-     必须排在这里：它调用期取 I18n / agentSessionState / assistBoundSession /
-     openImageLightbox（app.js），并 wrap 两个输入框的胶囊条 —— 全部是运行期取，
-     排在其后就够（app-assist.js 里的三处钩子都用 typeof 兜住，加载顺序不影响首帧）。 -->
+<script src="assist/session-storage.js"></script>
+<script src="assist/composer-ui.js"></script>
+<script src="app-assist-chatimg.js"></script>
+<!-- 会话局部批注（renderer/app-annotate.js · 出口 window.SessionAnnotate，样式 css/annotate.css）： -->
 <script src="app-annotate.js"></script>
-<!-- 会话长时自治：自动续跑开关 + 累计状态小字 + 自检判停（renderer/app-longrun.js）。
-     必须排在 app-assist.js 之后：它在调用期取 agentSessionState / agentSessionSend /
-     toast / I18n，并 wrap renderAgentSession 刷新输入区那枚 chip；轮末钩子由
-     app-assist.js 主动调 window.LongRun.afterRound（同一套「谁拥有轮末谁调用」口径）。 -->
+<!-- 会话长时自治：自动续跑开关 + 累计状态小字 + 自检判停（renderer/app-longrun.js）。 -->
 <script src="app-longrun.js"></script>
 <!-- 专家团图标目录（16×16 空心线条 SVG，唯一真源）；早于 app-team.js，归一化要用它 -->
 <script src="app-team-icons.js"></script>
@@ -1471,274 +933,118 @@
 <!-- 一人公司视图（团队）：项目 / 专家 / 会话三段列表 + 专家聊天区；
      只读 app-team.js 的 getter、只走它的 mutator，气泡与流式复用 app-assist.js 的 .dsh-msg 写法 -->
 <script src="app-teamview.js"></script>
-<!-- 全局搜索（Ctrl+F）：跨画布 / 会话 / 专家团 / 素材 / 工具技能模板文档的居中浮层；
-     自包含（renderer/app-search.js + css/search.css），只在调用期取各模块的全局函数
-     （focusNode / loadWorkflow / setView / openAssetsLibrary / openNodeGuide …）。
-     排在 app-teamview.js 之后：专家团与手册的跳转都要用到它们。 -->
+<!-- 全局搜索（Ctrl+F）：跨画布 / 会话 / 专家团 / 素材 / 工具技能模板文档的居中浮层； -->
 <script src="app-search.js"></script>
-<!-- 输入框内查找（Ctrl+F）：焦点落在 input / textarea 里时，开一只贴右上角的查找条，
-      在**这一个输入框内部**高亮并循环定位命中；焦点不在可编辑区则整只让位给上面的
-      全局搜索浮层（app.js 的 `if (!inField …)` 分支照旧不抢键）。
-      自包含（renderer/app-find.js + css/find.css），只在调用期取 I18n；键盘监听挂
-      document 捕获段，因此不依赖本行的加载顺序（app.js 先加载也能被它消费掉）。 -->
+<!-- 输入框内查找（Ctrl+F）：焦点落在 input / textarea 里时，开一只贴右上角的查找条， -->
 <script src="app-find.js"></script>
 <script src="app-plan.js"></script>
 <!-- 统一账户客户端模块（自包含；IPC 契约见文件头注释）——放在 boot 之前，
      顶栏 #btnAccount 已在上方 DOM 里，init 直接接管点击 -->
 <script src="app-auth.js"></script>
-<!-- MTNode 中转服务（账号托管，自包含新模块，挂 window.MtRelay）：登录成功 / 充值成功 /
-     打开提供商卡（快照 >24h）/ 手动「刷新」时，经主进程带账号 token 拉 GET /api/relay/me，
-     把服务端下发的地址与模型清单合进 config.providers（source=mtnode-relay）与
-     config.modelKinds；只读卡渲染在 app-settings.js。必须排在 app-auth.js 之后
-     （要用登录态）、app-wallet.js 之前（充值成功要立刻回刷）。 -->
+<!-- MTNode 中转服务（账号托管，自包含新模块，挂 window.MtRelay）：登录成功 / 充值成功 / -->
 <script src="app-relay.js"></script>
 <script src="app-relay-auth.js"></script>
-<!-- 账户充值（钱包，自包含新模块，挂 window.MtWallet）：账号菜单里的「余额」行与「充值」入口
-     （app-auth.js 的 paintMenu 按判空调用，模块缺席则整块不显示），以及充值对话框
-     （档位 / 自定义金额 → 服务端下单 → 支付宝付款码 → 轮询入账 → 刷新余额）。
-     必须排在 app-auth.js 之后（要用它的 MTNodeAuth.refresh 同步账号快照）、app.js 之后
-     （要用 openOverlay / closeOverlay）；样式在 css/wallet.css（经 style.css @import）。
-     测试期入口只对白名单账号显示（app-wallet.js 的 VISIBLE_USERS，与云端
-     MTNODE_RECHARGE_USERS 同口径），服务端另有 403 RECHARGE_NOT_OPEN 兜底。 -->
+<!-- 账户充值（钱包，自包含新模块，挂 window.MtWallet）：账号菜单里的「余额」行与「充值」入口 -->
 <script src="app-wallet.js"></script>
-<!-- 画布底部「建造面板」（renderer/app-canvas-dock.js · 样式在 css/canvas-dock.css）：
-     终末地 HUD 风的面板条，内容完全继承画布右键菜单（调用期读 canvasCreateMenuGroups），
-     点条目走全息幽灵放置、右键 / Esc 取消，左下角边栏按钮收纳。
-     必须排在 app.js / app-settings.js 之后、app-boot.js 之前：
-     app-boot.js 的 init() 末尾调 CanvasDock.mount()，app-settings.js 的开关调 CanvasDock.apply()，
-     而它自己要按 typeof 取 $ / S / toStage / NODE_DEFAULTS / canvasCreateMenuGroups 等既有全局。 -->
+<!-- 画布底部「建造面板」（renderer/app-canvas-dock.js · 样式在 css/canvas-dock.css）： -->
 <script src="app-canvas-dock.js"></script>
 <script src="app-boot.js"></script>
-<!-- 顶栏入口的全局快捷键（Space 居中 / D 隐藏线 / J 插件 / K 工具库 / L 素材库；
-     原先切视图的 1 画布 / 2 会话 / 3 专家团 三键已移除，这三颗视图按钮不再挂
-     data-shortcut，切视图只走鼠标点击。自包含，键位单一真源 = index.html 的 data-shortcut）。
-     放在 app-boot.js 之后：动作全部走按钮自己的 onclick（boot 已接线），
-     本文件只在按键时转发一次 .click()，不重复实现入口逻辑。 -->
+<!-- 顶栏入口的全局快捷键（Space 居中 / D 隐藏线 / J 插件 / K 工具库 / L 素材库； -->
 <script src="app-keys.js"></script>
-<!-- LaTeX 公式渲染（出口 window.MTMathRender；调用期取上面已加载的 window.katex，
-     故必须排在 vendor/katex/katex.min.js 之后）。
-     必须排在用它的 renderer/app-review.js 之前；renderer/app.js 的 renderMarkdown
-     （文件预览 / 节点输出 / 会话正文 / 手册 / 搜索的全站 Markdown 预览）在调用期取它，
-     故只要在脚本全部加载完成前就位即可（init 首个 await 之前不渲染正文）。 -->
+<!-- LaTeX 公式渲染（出口 window.MTMathRender；调用期取上面已加载的 window.katex， -->
 <script src="math-render.js"></script>
 <script src="app-review.js"></script>
-<!-- Markdown 编辑手感（renderer/app-mdedit.js · 出口 window.MTMdEdit）：
-     Tab / Shift+Tab 的列表缩进与反缩进、Markdown 即时输入（空块敲 `- ` / `1. ` / `# ` /
-     `> ` / `- [ ] `）、粘贴优先吃剪贴板 HTML、源码档 textarea 的 4 空格缩进。
-     四个编辑面共用这一份实现：文本节点 ✎ 编辑器（app-textedit.js）、✎ AI 审阅窗
-     （app-review.js 的富文本 / 源码档）、内置 Markdown 阅读器编辑态与画布节点板身正文
-     （app.js）。排在 app-review.js 之后：富文本渲染吃的 mdToRichHtml 在调用期取它。 -->
+<!-- Markdown 编辑手感（renderer/app-mdedit.js · 出口 window.MTMdEdit）： -->
 <script src="app-mdedit.js"></script>
 <!-- 团队事实库（左栏专家列表末尾的入口）：路径解析 / 读写 / 建库；
      放在 app-review.js 之后，审阅对话框打开事实库时按调用期取 window.MTNodeFactLib -->
 <script src="app-factlib.js"></script>
-<!-- 文本节点的 Markdown 编辑器（节点头部 ✎ · renderer/app-textedit.js + css/textedit.css）：
-     像 WPS 一样写正文：所见即所得 + 全套 Markdown 工具栏 + 批注 / AI 逐轮修订；
-     版本链与批注**共用 node.review**（与「✎ AI 审阅」同一份记录），保存写回 node.text。
-     排在 app-review.js 之后：正文 ⇄ Markdown 转换（mdToRichHtml / richToMarkdown /
-     buildRevisionPrompt）与互斥判据都在调用期取它；插图走 app-inline-img.js（更早加载）。 -->
+<!-- 文本节点的 Markdown 编辑器（节点头部 ✎ · renderer/app-textedit.js + css/textedit.css）： -->
 <script src="app-textedit.js"></script>
 <!-- 视频生成节点（proc_video / video_gen MiniMax H3）专用提示词编辑器与两段式 Skill 增强工作台 -->
 <script src="app-video-prompt.js"></script>
-<!-- 研究画布（第 4 个顶层视图，对所有用户开放）：
-     三个文件按依赖顺序 ——
-       ① research-core.js  = 纯内核（UMD）：frontmatter / callout / wikilink / [@citekey] 解析，
-          笔记 → 知识图谱，图查询与三套布局，BibTeX ⇄ CSL-JSON。零依赖、不碰 DOM 与网络，
-          同一份实现还被 scripts/research-lit.mjs 用（避免「每次重新做工具」）。
-       ② app-pele.js       = 轻量图 DSL 渲染器（Mermaid 替代）：flowchart / sequence / mindmap → SVG。
-       ③ app-research-graph.js = 图谱视图：SVG 渲染 + 平移缩放 + 网格刻度吸附 + 布局/时间线/聚焦。
-       ④ app-research.js   = 视图外壳：md 编辑窗、批注、框选询问、文献层、会话框、入口显隐。
-     全部排在 app-review.js / app-textedit.js / app-assist.js 之后：正文 ⇄ Markdown 转换、
-     会话发送（agentSessionSend）都在调用期按 typeof 取用，不依赖装载顺序。 -->
+<!-- 研究画布（第 4 个顶层视图，对所有用户开放）： -->
 <script src="research-core.js"></script>
 <script src="app-pele.js"></script>
 <script src="app-research-graph.js"></script>
 <script src="research-reader.js"></script>
-<!-- 索引页仪表盘（索引根那一篇的卡片视图）：window.MTResearchIndex，自包含（UMD，
-     样式在 css/research.css 的「索引页仪表盘」一段）。statistics / 分组 / 筛选 / 计数
-     全在模块里，app-research.js 只做视图状态适配；排在它之前即可按调用期取用。 -->
+<!-- 索引页仪表盘（索引根那一篇的卡片视图）：window.MTResearchIndex，自包含（UMD， -->
 <script src="research-index.js"></script>
-<!-- 研究画布左栏「内容树」（索引根 / 原文 / 衍生物 / 折叠（参考资料））：window.MTResearchTree，
-     自包含（样式由模块自己注入 #rs-tree-css）。必须排在 app-research.js 之前 ——
-     那边的 renderSide 在调用期取 window.MTResearchTree，缺了就只留一行提示。 -->
+<!-- 研究画布左栏「内容树」（索引根 / 原文 / 衍生物 / 折叠（参考资料））：window.MTResearchTree， -->
 <!-- 衍生物（生成 / 批量 / 导入 / 新建）：window.MTResearchDerive，自包含（样式由模块注入 #rs-derive-css）。
      排在 app-research-tree.js / app-research.js 之前 —— 那边在调用期取 window.MTResearchDerive。 -->
 <script src="research-derive.js"></script>
-<!-- 版本组（原文 + 中译/英译/摘要/节选 · 绿色 / 金色）：window.MTResearchVersions。
-     归组口径与 research-derive.js 的 KINDS / targetRel 一致，基线哈希存 research/versions.json；
-     纯函数（buildGroups / stateOf / markBaseline / planSpread）全部导出，node 里可直接 require 复核。
-     排在 app-research-tree.js / app-research.js 之前 —— 那两处在调用期按 typeof 取它。 -->
+<!-- 版本组（原文 + 中译/英译/摘要/节选 · 绿色 / 金色）：window.MTResearchVersions。 -->
 <script src="research-versions.js"></script>
 <script src="app-research-tree.js"></script>
 <script src="research-sync.js"></script>
-<!-- 研究视图「演示（PPT）」五份，按分层排：
-       ① research-slides.js           内核（页模型 / 主题变量 / 风格 token / brief 归一，纯算不碰盘，node 可直接 require）
-       ② research-slides-video.js     视频工程生成器（deck + styleTokens + brief → Remotion 源码树 / 时间轴 / 字幕；
-                                      纯函数、只吃 ① 的归一出口，宿主渲染在 app-research.js）
-       ③ research-slides-view.js      放映 + 单文件导出（零外链）
-       ③.5 research-slides-prose.js  叙事 lint（§15 契约的机判项：第几页 / 第几行 / 超了哪一条；
-                                      纯函数、只吃脚本文本，宿主在编页前调它，命中即走自动返修）
-       ④ app-research-slides.js       三栏编辑器（UI 壳；调用期取 ① ③ 两个全局）
-       ⑤ app-research-slides-init.js  初始化卡（版本 / 风格 / 额外指示；只吃 ① 的 brief / styleTokens，
-                                      写盘与重算交给宿主 app-research.js 的 rsSlidesInitSubmit）
-     内核与放映器必须排在 app-research.js 之前（那边的「演示」入口在调用期取它们）；
-     生成器紧跟内核（只依赖 ①，node 里也是同目录 require ①）；
-     初始化卡排在编辑器之后（同一层壳，宿主按调用期取 window.MTResearchSlidesInit，不依赖装载顺序）。 -->
+<!-- 研究视图「演示（PPT）」五份，按分层排： -->
 <script src="research-slides.js"></script>
 <script src="research-slides-video.js"></script>
 <script src="research-slides-view.js"></script>
-<!-- 叙事 lint（§15 契约的机判项）：window.MTResearchSlidesProse，纯函数、node 可直接 require。
-     宿主在 rsSlidesWatchScript 编页**之前**调一次，命中就把「第几页 / 第几行 / 超了哪一条」回给会话。
-     必须排在 app-research.js 之前（那边在调用期按 typeof 取它；取不到就跳过这一步，不拦编页）。 -->
+<!-- 叙事 lint（§15 契约的机判项）：window.MTResearchSlidesProse，纯函数、node 可直接 require。 -->
 <script src="research-slides-prose.js"></script>
 <script src="app-research.js"></script>
 <script src="app-research-init.js"></script>
 <script src="app-research-slides.js"></script>
 <script src="app-research-slides-init.js"></script>
-<!-- AI 事实库（新增的独立存储，给 AI 读的极简条例）：路径解析 / 读写 / 工具动作 / 查阅弹窗；
-     挂 window.MTNodeAiFacts + 全局 aiFacts* 别名。放在 app-factlib.js 之后（同层相邻，
-     两者之间没有调用关系）；左栏入口在 app-teamview.js，但那个文件的脚本行排在更前面，
-     所以它对本模块的调用一律在调用期按 typeof 取用，不依赖装载顺序。 -->
+<!-- AI 事实库（新增的独立存储，给 AI 读的极简条例）：路径解析 / 读写 / 工具动作 / 查阅弹窗； -->
 <script src="app-ai-facts.js"></script>
-<!-- 截屏标注工具 · Agent 入口（renderer/app-shot.js · window.MTNodeShot）：网关插件
-      mtnode_screenshot 发来 'shot' 帧 → 这里先弹一只对话框（写一句话 + 可选本机图片路径），
-      用户点「开始截图…」才递到主进程（api.shotAgent → shot:agent → screenshot-overlay.js
-      的 request）冻结屏幕；标完 / 用户直接给了图片路径，把结果经 dshInteract kind:'shot'
-      回给运行时。浮层自己的页面是 screenshot.html（独立窗口，不在这份 index.html 里）。 -->
+<!-- 截屏标注工具 · Agent 入口（renderer/app-shot.js · window.MTNodeShot）：网关插件 -->
 <script src="app-shot.js"></script>
-<!-- 画布左侧边栏「文件」页（VSCode explorer 式文件树 / 预览 / 重命名·复制·剪切·删除 / 拖入画布）：
-     自包含（renderer/app-sidebar-files.js + css/sidebar-files.css）。必须排在 app.js 之后——
-     它包装 renderSidebar，并在调用期取 openFilePeek（app-fileview.js）与
-     createNodesFromDroppedFiles / confirmDialog / toast（app.js）。 -->
+<!-- 画布左侧边栏「文件」页（VSCode explorer 式文件树 / 预览 / 重命名·复制·剪切·删除 / 拖入画布）： -->
 <script src="app-sidebar-files.js"></script>
-<!-- 会话主内容右边栏「浏览器活动」（默认不显示）+ 会话自己的浏览器控制面（打开/停止/接管/域名名单）+
-     活动流落库；自包含（renderer/app-browser.js + css/browser.css）。
-     调用期取 app-db.js 的 agentSessions / toast / I18n，故排在最后。 -->
+<!-- 会话主内容右边栏「浏览器活动」（默认不显示）+ 会话自己的浏览器控制面（打开/停止/接管/域名名单）+ -->
 <script src="app-browser.js"></script>
-<!-- 会话右栏「运行轨迹」视图（dsh 桌面版口径：View 标签栏 + 轨迹列表 + 工具调用可展开详情）
-     + 轨迹 ↔ 对话双向定位；自包含（renderer/app-trajectory.js + css/dsh-tokens.css 的
-     .dsh-trace-* / .dsh-view-*）。只读渲染 app-agent.js 已有的轨迹段，不新增会话接口；
-     显隐受设置 · 开发者工具（S.config.dsh.developerTools，默认开）约束。
-     排在 app-browser.js 之后：借它的第三栏显隐口径（.agent-pane.ba-open）与入口按钮。 -->
+<!-- 会话右栏「运行轨迹」视图（dsh 桌面版口径：View 标签栏 + 轨迹列表 + 工具调用可展开详情） -->
 <script src="app-trajectory.js"></script>
-<!-- 会话第三栏「改动」（本次需求：本会话对所有文件进行的所有改动，一项 = 一个被改过的文件，
-     右侧列出该文件的历次 diff 片段）。自包含（renderer/app-changes.js + css/dsh-tokens.css 的
-     .dsh-chg-*），出口 window.MTNodeChanges；数据全取自会话本来就有的工具调用记录
-     （messages[].tools / st._liveTools），diff 复用 app-assist.js 挂在 window.MTNodeChatDiff
-     上的 ofFull / elFull（不看字符上限的那一档）。
-     排在 app-trajectory.js 之后：标签与显隐归轨迹那边（它是「哪一栏」的唯一真源），
-     本文件只负责把这一栏画出来。 -->
+<!-- 会话第三栏「改动」（本次需求：本会话对所有文件进行的所有改动，一项 = 一个被改过的文件， -->
 <script src="app-changes.js"></script>
-<!-- 全局语音输入：自包含模块（renderer/app-voice.js），状态栏最左那枚话筒（静态 DOM 在
-     footer.statusbar，见 #btnVoiceGlobal）＋跟随光标的转写浮窗＋右键快捷菜单，并把
-     「语音输入」设置小节给设置面板（window.VoiceInput.settingsSection，见 app-settings.js）。
-     链路 renderer → preload dshSpeech → main.js dsh:speech → 网关 speech → 运行时 mtnode-speech，
-     识别走 dsh 官方本地 SenseVoice（CPU、离线、不进模型上下文）；样式在 css/voice.css。
-     排在最后：调用期取 window.api / I18n / toast / S / agentRunWorkspace 这些既有全局。 -->
+<!-- 全局语音输入：自包含模块（renderer/app-voice.js），状态栏最左那枚话筒（静态 DOM 在 -->
 <script src="app-voice.js"></script>
-<!-- 内置 TTS（renderer/app-tts.js · MOSS-TTS-Nano）：状态栏那枚 🔊（#btnTts，静态 DOM 在
-     footer.statusbar），左键开关、右键音色菜单；会话一轮结束时用默认文本模型写一条
-     语音摘要（气泡 + 播报），询问窗 / 队列完成 / 报错另有固定文案。
-     链路 renderer → preload mossTts* → moss-tts/main-moss-tts.js → moss-tts-pack/app/serve.py。
-     排在 app-voice.js 之后：调用期取 window.api / I18n / toast / apiCallTextStream 这些既有全局。 -->
+<!-- 内置 TTS（renderer/app-tts.js · MOSS-TTS-Nano）：状态栏那枚 🔊（#btnTts，静态 DOM 在 -->
 <script src="app-tts.js"></script>
-<!-- 状态栏「最新语音播报」格（renderer/app-speakbar.js）：取代原来的画布统计文字。
-     单行省略，点击向上展开全文 + 清空；播报稿由 app-tts.js 写入，没有播报时回落到
-     最新一轮 Agent 答复（app-assist.js 写入）。排在 app-tts.js / app-assist.js 之后。 -->
+<!-- 状态栏「最新语音播报」格（renderer/app-speakbar.js）：取代原来的画布统计文字。 -->
 <script src="app-speakbar.js"></script>
-<!-- 微信 / QQ 通道（renderer/app-im-bridge.js）：footer 那颗微信+QQ 叠层图标的界面 + 模型自检。
-     必须排在 app-tts.js（播报稿）、app-nodes.js（apiCallTextStream）、
-     agent-prompts-client.js（PS）与 app-notify.js（完成收口调 window.MTNodeIm.push）之后。 -->
+<!-- 微信 / QQ 通道（renderer/app-im-bridge.js）：footer 那颗微信+QQ 叠层图标的界面 + 模型自检。 -->
 <script src="app-im-bridge.js"></script>
-<!-- 微信 / QQ 远控的固定 IM 会话内核（renderer/app-im-agent.js）：手机发来的指令由它派活、
-      播报摘要由它注入、结论经 im:answer 交回主进程。必须排在 app-im-bridge.js 之后
-      （它要读 window.MTNodeIm.guard 做「像不像误发」自检），也必须在 app-assist.js 之后
-      （newAgentSession / agentSessionSend / agentCompactRun 都在那里）。 -->
+<!-- 微信 / QQ 远控的固定 IM 会话内核（renderer/app-im-agent.js）：手机发来的指令由它派活、 -->
 <script src="app-im-agent.js"></script>
-<!-- MCP 执行桥（第三方 MCP 客户端 → 主进程 MCP 服务端 → 这里 → 既有宿主执行路径）：
-     自包含（renderer/mcp-bridge.js）。挂在 window.MTNodeMcp，帧由 preload 的 mcpOnEvent
-     推来；落地一律复用 app-nodes.js / app-db.js / app-longtask.js / app-assets.js 的既有
-     处理函数（调用期按 typeof 取），所以必须排在它们之后。真正「哪个 MCP 连接能做什么」
-     由主进程 mcp-server.js 决定（见 docs/mcp-server.md）。 -->
+<!-- MCP 执行桥（第三方 MCP 客户端 → 主进程 MCP 服务端 → 这里 → 既有宿主执行路径）： -->
 <script src="mcp-bridge.js"></script>
-<!-- MCP 自用回环的渲染层执行体（renderer/mcp-extra.js）：跑节点 / 跑整图 / 用户工具节点 /
-      外部会话 / 生成后建节点。挂在 window.MTNodeMcpExtra，帧由 mcp-bridge.js 的 run / tool /
-      sessionTask / mediaNode 四支转来；落地复用 playNode / playControlNode /
-      executeAgentToolCall / agentSessionSend / makeNode —— 与用户在界面上点同一条路。
-      排在 mcp-bridge.js 之后（它是调用方）、既有执行器之后（调用期按 typeof 取）。 -->
+<!-- MCP 自用回环的渲染层执行体（renderer/mcp-extra.js）：跑节点 / 跑整图 / 用户工具节点 / -->
+<script src="mcp/common.js"></script>
+<script src="mcp/exec.js"></script>
+<script src="mcp/handoff.js"></script>
+<script src="mcp/canvas-read.js"></script>
+<script src="mcp/canvas-manage.js"></script>
+<script src="mcp/canvas-edit.js"></script>
 <script src="mcp-extra.js"></script>
-<!-- 会话桥（Paseo 远程接管 MTNode 会话的渲染层那一半）：renderer/app-session-bridge.js。
-     ① 帧执行：sessionCreate / sessionSend / sessionSteer / sessionStop / sessionApproval /
-        sessionModels —— 落地一律复用既有函数（agentSessionSend / agentSteerNow /
-        stopSessionRuns / dshInteract），与用户在界面上点发送、点终止、点确认完全同一套；
-     ② 实时事件旁路：把**已经在跑的那一轮**的 dsh 事件（只转发白名单类型、剥掉大块
-        base64）复制一份经 preload 的 mcpSessionEvent 推给主进程，按 sessionId 分发给
-        SSE 观察者（见 session-bridge.js 与 mcp-server.js 的 GET /session/stream）。
-     必须排在 app-assist.js / app-db.js / app.js 之后（调用期按 typeof 取既有全局）。 -->
+<!-- 会话桥（Paseo 远程接管 MTNode 会话的渲染层那一半）：renderer/app-session-bridge.js。 -->
 <script src="app-session-bridge.js"></script>
 <script src="app-footer-mascot.js"></script>
-<!-- AI 活动登记表（renderer/app-ai-activity.js）：各接入点（会话 / 节点 / 识图 / 变体 /
-     子代理 / 应用）登记过程的数据内核（window.MTNodeAiActivity = begin / step / end / fail /
-     snapshot / subscribe）。
-     状态栏那颗「AI 工作中」呼吸灯与 AI 工作台浮层已整块下线（2026-11 用户需求），
-     本表暂时只剩登记、没有主窗口界面读它（应用窗口那条过程条是另一份
-     renderer/app-ai-work-app-ui.js）。自包含、不碰任何 DOM、不写持久化；只把既有
-     window.MTNodeVisionRuns / MTNodeDeriveRuns 当步骤源只读搬进来，不新建第二套在途表。
-     谁在跑的汇总真源仍是 collectRunQueueAll()（本表只加过程与阶段）。
-     排在 app.js / app-db.js 之后（寄存器由任务 5～7 在既有事件点上调用，调用期取全局）。 -->
+<!-- AI 活动登记表（renderer/app-ai-activity.js）：各接入点（会话 / 节点 / 识图 / 变体 / -->
 <script src="app-ai-activity.js"></script>
-<!-- 状态栏「重新编译并重启」按钮（renderer/app-self-rebuild.js）：自包含，只经
-     window.api.selfRebuildInfo / selfRebuild 与主进程对话；显隐取 MTNodeAuth 的
-     登录用户名（与研究视图同一口径），确认窗复用 app.js 的 confirmDialog。
-     排在 app.js / app-boot.js 之后（调用期按 typeof 取这些既有全局）。 -->
+<!-- 状态栏「重新编译并重启」按钮（renderer/app-self-rebuild.js）：自包含，只经 -->
 <script src="app-self-rebuild.js"></script>
-<!-- 画布录制按钮（renderer/app-take-ui.js）：自包含，只经 window.CanvasTake（app.js 的 take 段）
-     与 window.MTNodeAuth（登录用户名）取用；显隐只看账号是否 ms2308（与自重建同一口径）。
-     排在 app.js / app-self-rebuild.js 之后（录制动作与 toast 都在调用期取）。 -->
+<!-- 画布录制按钮（renderer/app-take-ui.js）：自包含，只经 window.CanvasTake（app.js 的 take 段） -->
 <script src="app-take-ui.js"></script>
-<!-- 应用节点（kind appnode）：画布区里的全屏应用界面 + 页面桥（canvas / agent / fs /
-     tools / net / data 逐类白名单）。必须排在 app.js / app-canvas.js / app-assist.js 之后
-     —— 它要在载入时补 NODE_DEFAULTS / KIND_CLS / KIND_TAGS / KIND_ICON_SVG 那几张表，
-     并向 registerNodeSettingsForm 登记 ⚙ 表单。见 renderer/app-appnode.js 顶部口径。 -->
+<!-- 应用节点（kind appnode）：画布区里的全屏应用界面 + 页面桥（canvas / agent / fs / -->
 <script src="app-appnode.js"></script>
-<!-- 应用中心窗口 / 插件窗口的宿主桥执行端（画布读写 + agent 会话 + 文件 / 工具 / 联网）：
-     主进程 app-host-bridge.js 把调用推成 {id, op, params} 到这里，跑完用 appHostReply 回执。
-     必须排在 app-session-bridge.js（会话族）与 app-appnode.js（APPNODE_ROUTES.canvas）之后。
-     见 renderer/app-apphost-bridge.js 顶部口径。 -->
+<!-- 应用中心窗口 / 插件窗口的宿主桥执行端（画布读写 + agent 会话 + 文件 / 工具 / 联网）： -->
 <script src="app-apphost-bridge.js"></script>
-<!-- 快捷会话小窗的「主窗口一侧」执行端（renderer/app-mini-chat-host.js）：
-     独立小窗（mini-chat-window.js）把 会话列表 / 发指令 / 停止 / 跳转 中继到这里，
-     由本文件用既有的 agentSessionSend / stopSessionRuns / agentSelectSession 执行 ——
-     agent 运行态只在渲染层，小窗与主进程都不另造一套。
-     必须排在 app-assist.js（发送与会话选择）与 app.js（setView / stopSessionRuns）之后。 -->
+<!-- 快捷会话小窗的「主窗口一侧」执行端（renderer/app-mini-chat-host.js）： -->
 <script src="app-mini-chat-host.js"></script>
-<!-- 助手侧三股流（会话流 / 活动流 / 文件树）的进程隔离（任务 8/8）：
-     · app-assist-state.js = 三股流的状态仓（纯数据，隔离页也用同一份）；
-     · app-assist-isolation.js = 主窗一侧的发布/动作中继（assist.isolation = off|on|window，
-       off 时问一次状态就什么都不做）。
-     必须排在 app-assist.js（会话列表重绘）、app-browser.js（活动流）、
-     app-sidebar-files.js（文件树）之后 —— 它包的是这三处已有的渲染函数，不改它们。 -->
+<!-- 助手侧三股流（会话流 / 活动流 / 文件树）的进程隔离（任务 8/8）： -->
 <script src="app-assist-state.js"></script>
 <script src="app-assist-isolation.js"></script>
-<!-- DeepSeek 对话抽屉（renderer/app-deepseek.js）：状态栏入口 #btnDeepSeek + 页面右半边的
-     浮层，里面装 DeepSeek 官方网页（webview 惰性创建、永不销毁）。自包含，只读既有的
-     #layout 与 I18n；排在最后，前面的面板与快捷键都已就位。 -->
+<!-- DeepSeek 对话抽屉（renderer/app-deepseek.js）：状态栏入口 #btnDeepSeek + 页面右半边的 -->
 <script src="app-deepseek.js"></script>
-<!-- 输入补全的内核与内联 ghost 覆盖层（renderer/app-fim.js）：core 段（取光标上下文 / 拼提示词 /
-     走既有 apiCall 发请求 / 清洗结果 / 去抖与单飞）＋ overlay 段（在 document 上只挂 focusin /
-     input / keydown 三层委托 —— 节点参数面板、设置窗、会话 #agentInput、助手、研究、Markdown 源码档、
-     代码编辑器那只透明 textarea 全部自动覆盖；Tab / Esc 仲裁只在 ghost 在场时才生效，其余键一个不碰）。
-     只在调用期取 S / window.api / I18n 这些既有全局，不为它新增任何主进程接口。
-     顺序：排在 app.js 之后（那些函数与 S 都已就位）、app-fim-settings.js 之前（面板读它的统计）。 -->
+<!-- 输入补全的内核与内联 ghost 覆盖层（renderer/app-fim.js）：core 段（取光标上下文 / 拼提示词 / -->
 <script src="app-fim.js"></script>
-<!-- 输入补全的设置面板（renderer/app-fim-settings.js）：状态栏最左那颗 #btnFim（静态 DOM 在
-     footer.statusbar）＋向上展开的 persistent 面板。服务商清单取 agentRouteGroupsNow()，
-     模型只列 flash 档，设置写 S.config.fim 并经 window.api.configSave 落盘。
-     排在最后：调用期取 S / window.api / I18n / closeNodePopsExcept 这些既有全局。 -->
+<!-- 输入补全的设置面板（renderer/app-fim-settings.js）：状态栏最左那颗 #btnFim（静态 DOM 在 -->
 <script src="app-fim-settings.js"></script>
-<!-- 状态栏四颗按钮的窗内快捷键（renderer/app-status-keys.js）：F1 快捷会话 · F2 DeepSeek ·
-     F3 语音播报 · F4 语音输入。排在最后 —— 它按现成的按钮 / window.VoiceInput /
-     window.MTNodeTts 转发，不自己另存一份动作表。 -->
+<!-- 状态栏四颗按钮的窗内快捷键（renderer/app-status-keys.js）：F1 快捷会话 · F2 DeepSeek · -->
 <script src="app-status-keys.js"></script>
 <!-- 本地模型算力共享（Phase 0 私密算力桥控制窗 + H3 / Qwen 2.1 远程执行路由） -->
 <script src="app-compute.js"></script>
@@ -1746,5 +1052,10 @@
 <script src="app-topbar-config.js"></script>
 <!-- 社区作品与参数展示区（全屏持久化 + 混合分级 P2P 静默分享 + 画布双向闭环） -->
 <script src="app-showcase.js"></script>
+<!-- 导演台（Director Console · 镜台，仅测试管理员 ms2308）：内核 / 引擎桥 / 后半程视图 / 主界面 -->
+<script src="director-core.js"></script>
+<script src="app-director-engine.js"></script>
+<script src="app-director-studio.js"></script>
+<script src="app-director.js"></script>
 </body>
 </html>

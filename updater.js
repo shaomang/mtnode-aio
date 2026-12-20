@@ -90,12 +90,7 @@ const {
    （它不 require electron，可以单独驱动）。 */
 const updateSwap = require("./update-swap.js");
 
-/* ── 更新源：HTTPS 优先，HTTP 回退 ─────────────────────────────────────────
-   默认源走 https + www：源站已是 TLS 终结 + OSS/CDN 缓存层（响应带 x-oss-request-id，
-   Range 直接 206），apex 域名 mt-agent.com 会 301 到 www —— 差分的每个 Range 请求都多一跳
-   301 就是白付一次往返，所以默认值直接写 www 的 https。
-   回退：默认源第一次检查失败（老系统没有根证书 / 中间设备拦 TLS）时切到 http 再试一次，
-   只回退一次、进程内记住；MTNODE_UPDATE_URL 显式覆盖时既不拼 www 也不回退，完全按调用方给的那个源。 */
+/* ── 更新源：HTTPS 优先，HTTP 回退 */
 const UPDATE_FEED_HTTPS = "https://www.mt-agent.com/mtnode/updates";
 const UPDATE_FEED_HTTP = "http://www.mt-agent.com/mtnode/updates";
 const UPDATE_FEED_OVERRIDE = String(process.env.MTNODE_UPDATE_URL || "")
@@ -142,17 +137,11 @@ let started = false;
     下载与静默安装链完全复用（见 patchSameVersionGate / update:reinstallSame）。
     只在本条链里短暂置位，常规检查与后台检查一律仍按「版本号更新才可用」判定。 */
 let forceSameVersion = false;
-/* ── 安装相位（只有用户点了才可能为 true）────────────────────────────────────
-   这里曾经有三样自动链的零件：AUTO_INSTALL_DELAY_MS（6 秒倒计时）、autoInstallTimer
-   （排定自动安装）、autoInstallCancelled（「稍后」把自动安装挡一次）。
-   现在下载完就停住、安装只由用户点击触发，三样全部移除 —— 别再对着这个文件找它们。 */
+/* ── 安装相位（只有用户点了才可能为 true） */
 /** 用户刚点了安装、向导 / 就地安装正在起（statusPayload 与进度条都读它） */
 let installing = false;
 
-/* ── 旁路预装（staging）的运行态 ──────────────────────────────────────────────
-   staging / staged 与 downloading / installing 共用同一把闸（installBusy）：
-   同一时刻只允许下载 / 安装 / 预装三者之一在跑，因为 NSIS 安装器自带
-   APP_GUID 互斥量（installer.nsi:69-75），第二个实例会直接 Abort。 */
+/* ── 旁路预装（staging）的运行态 */
 /** 正在把新版本装到旁路目录（应用可继续用，不再 6 秒自动退出） */
 let staging = false;
 /** 已预装好、等交换（旁路目录就绪，正式目录一个字节没动） */
@@ -196,10 +185,7 @@ function installWizardMode() {
   return !installSilentMode();
 }
 
-/* ── 商店包（MSIX）只读版本探测的运行态 ─────────────────────────────────────
-   商店包不能自更新，但用户仍需要知道「商店里可能有新版」：只读更新源 latest.yml
-   里的版本号与当前版本比大小，不下载、不安装、不发 update:available。
-   失败一律静默（离线 / 源站挂了都不该打扰用户），下一轮 6 小时再试。 */
+/* ── 商店包（MSIX）只读版本探测的运行态 */
 let storeLatest = ""; /* 更新源上的最新版本号（探测成功过才有值） */
 let storeProbing = false;
 let storeProbeError = "";
@@ -431,12 +417,7 @@ async function probeFeedLatestVersion() {
   return feedLatest;
 }
 
-/* ── 自动更新链（发现 → 下载 → 后台静默预装；只有「重启」要用户点）────────────────
-   默认**关闭**：这一档只做只读探测，绝不下载、绝不预装（用户口径 —— 开启应用不许自己开始更新）。
-     · 后台只拉 latest.yml 比版本号，用来点亮顶栏按钮；有新版也不检查、不下载、不发事件。
-     · 下载 / 预装 / 重启全部由用户点击驱动：update:confirmAndStart → update:install
-       → update:restartToApply。
-   MTNODE_UPDATE_AUTO=1 才打开全自动老口径（发现即检查 + 下载 + 静默预装，装好提醒重启）。 */
+/* ── 自动更新链（发现 → 下载 → 后台静默预装；只有「重启」要用户点） */
 let autoChainBusy = false;
 /** 失败退避：下一次允许再跑的时间戳（0 = 随时可以跑） */
 let autoChainNextAt = 0;
@@ -754,22 +735,7 @@ function bindInstallDirectory() {
   } catch (_) {}
 }
 
-/* ── 差分基座（cacheDir\installer.exe）可靠性与更新缓存 ─────────────────────
-   electron-updater 的差分下载以「缓存目录根上的 installer.exe」为基座
-   （NsisUpdater.doDownloadUpdate → differentialDownloadInstaller(..., CURRENT_APP_INSTALLER_FILE_NAME)）：
-   它只把新包的变更块叠在这个旧包上，叠完按 latest.yml 的 sha512 校验 —— 基座一旦不是
-   「当前安装的这一版」，组装出来的包必然对不上 sha512，于是整包重下，用户侧表现为
-   「更新卡很久，然后失败」。
-
-   这个 installer.exe 由 NSIS 安装时写入（APP_INSTALLER_STORE_FILE），手动重装覆盖旧版、
-   换机、从商店包迁过来之后都可能停在某个老版本（实测本机：installer.exe 来自 1.5.0，
-   当时已装 1.6.x）。对策分两步：
-     ① 回填：update-downloaded（本次安装包已落盘、即将静默安装）时把它复制回基座位置，
-        并写一份 installer-base.json 版本标记 —— 装完之后基座就等于新装的这一版；
-     ② 校验：downloadUpdate 之前比对「标记里的版本 + 字节数」与当前安装版本，对不上就把
-        disableDifferentialDownload 置 true 直接走全量，不再做注定失败的差分尝试。
-   代价：缓存里多留一份安装包（约 165MB），设置里有「更新缓存」面板可看占用 / 清理
-   （IPC update:cacheInfo / update:clearCache）；清掉后下一次更新走全量下载。 */
+/* ── 差分基座（cacheDir\installer.exe）可靠性与更新缓存 */
 const BASE_INSTALLER_NAME = "installer.exe"; /* 与 builder-util-runtime 的 CURRENT_APP_INSTALLER_FILE_NAME 同值 */
 const BASE_MARKER_NAME = "installer-base.json";
 const BASE_MARKER_VERSION = 1;
@@ -836,19 +802,7 @@ async function resolveUpdaterCacheDir() {
   return baseDirResolved;
 }
 
-/* ── 全量下载：多连接分段 + 断点续传（差分链保持原样）─────────────────────
-   electron-updater 的全量兜底是 ElectronHttpExecutor.download：一条连接、一个
-   Content-Length、失败就整包重来。线上包约 165MB，单连接在弱网 / 抖动下就是
-   「卡很久然后失败」，重试还得从头开始。
-
-   这里把 autoUpdater.httpExecutor.download 包一层，只在「带 sha512 + 目标是 .exe」
-   这一种调用上切到 update-segmented.js 的分段并发下载（4–8 段 Range、断点续传、
-   整包 sha512 校验通过后才交给 electron-updater 的 setDownloadedFile / quitAndInstall）。
-   差分下载走的是 httpExecutor.createRequest，不经这个入口，所以链路保持原样。
-
-   回退：MTNODE_UPDATE_SEGMENTS=1（或 0）→ 不装这层包装，走原来的单连接下载；
-   服务端不给 206（不支持 Range）/ 连不上（代理、证书、DNS）时分段器返回 fallback，
-   当场退回原生单连接，用户侧不会因此更新不了。 */
+/* ── 全量下载：多连接分段 + 断点续传（差分链保持原样） */
 let segmentedInstalled = false;
 /** 最近一次分段下载的结果（排障用：段数、续传字节数、耗时、吞吐、失败原因） */
 let lastSegmentedRun = null;
@@ -959,26 +913,7 @@ function cancelAutoInstall() {
   };
 }
 
-/* ══ 旁路预装（staging）：新版本先装到正式目录的同卷兄弟目录 ══════════════════════
-   口径来自 docs/app-update-install.md §8 —— 那是拿 dist\MTNodeAIO-Setup-1.7.7.exe 在这台机器上
-   真跑了 4 次（全部退出码 0）量出来的，不是推演。三条会决定实现形状的结论：
-
-   ① 单敲 `/S /D=<旁路>` 不可用。不带 `--updated` 时 `customInit`（installer.nsh:18-33）会在
-      initMultiUser 之后用注册表里的 InstallLocation 覆盖 $INSTDIR —— 实测 /D 被丢掉，
-      617.9MB 直接铺进正式目录（不是「装到旁路」，是就地覆盖重装）。
-   ② 带 `--updated` 时 /D 生效，但安装段的第一步是无条件拉起旧卸载器
-      （installSection.nsh:52-53 → installUtil.nsh:142-243），而带 --updated 的卸载器是
-      「逐个 rename 再 RMDir」（uninstaller.nsh:160-188）—— rename 不要求文件不被占用，
-      所以它会成功清空你正在用的那个安装目录。把 HKCU 卸载键的 **UninstallString 一个值**
-      提前删掉，它读不到就提前 Return（installUtil.nsh:155-164），实测正式目录一个字节没被碰。
-   ③ 于是预装固定是三件套：
-        ① 快照 + 摘 UninstallString → ② `/S --updated /D=<旁路>` → ③ 立刻回写
-        注册表 / 快捷方式 / 差分基座（§8.3 的 #1–#6）
-      实测一次 11–17 秒、617.9MB、退出码 0，产出自带卸载器的完整安装；这段全程应用可继续用。
-
-   本节的边界：只负责「把旁路铺出来 + 把机器状态写回原样 + 记住待交换信息（pending-swap.json）」。
-   交换本身（退出瞬间两次目录 rename）不在这里 —— 见 restartToApply 与交换器那一步。
-   ══════════════════════════════════════════════════════════════════════════════ */
+/* ══ 旁路预装（staging）：新版本先装到正式目录的同卷兄弟目录 */
 
 /** 旁路预装总开关：MTNODE_UPDATE_STAGE=0 → 一律走旧路径（quitAndInstall 就地覆盖安装） */
 const STAGE_ENV = "MTNODE_UPDATE_STAGE";
@@ -993,11 +928,7 @@ const PENDING_SWAP_NAME = "pending-swap.json";
 /** 每次预装的副作用快照目录（数据目录下的子目录；保留下来当排障证据） */
 const STAGE_BACKUP_DIR = "update-stage";
 
-/* 安装器写注册表用的 APP_GUID = UUID.v5(appId, ELECTRON_BUILDER_NS_UUID)
-   （app-builder-lib/out/targets/nsis/NsisTarget.js:28 的命名空间、:157 的算法）。
-   build.json 的 appId = com.mtnode.pipeline-console，算出来就是下面这个值 ——
-   与 installer.nsh / multiUser.nsh 的 INSTALL_REGISTRY_KEY / UNINSTALL_REGISTRY_KEY 同源。
-   改了 appId 要重算；算错的后果不是「装错地方」而是前置闸判不出「当前用户级安装」→ 回落旧路径。 */
+/* 安装器写注册表用的 APP_GUID = UUID.v5(appId, ELECTRON_BUILDER_NS_UUID) */
 const INSTALL_APP_GUID = "5b5a6f4f-0946-51d3-a887-4a5488acb989";
 /** 安装登记键（HKCU\Software\<APP_GUID>）：InstallLocation / KeepShortcuts / ShortcutName / MenuDirectory */
 const REG_INSTALL_KEY = "Software\\" + INSTALL_APP_GUID;
@@ -2097,12 +2028,7 @@ function setupAutoUpdater() {
     return;
   }
   autoUpdater.autoDownload = false;
-  /* 退出应用时的安装：**恒 false**。用户没点头，退出应用就不许装、不许换、不许重启 ——
-     这一档曾为 true（退出时静默装上已下载的包），是「自动更新」里最隐形的一条，已删除。
-     唯一允许的例外是用户点过的「重启并更新」触发的旁路交换（update:restartToApply →
-     交换器），那件事由退出钩子 swapOnQuit 单独负责、并自带一道进程内批准闸（swapApproved），
-     退出应用本身不算批准 —— 与本开关无关。
-     写两遍（这里 + syncQuitInstallPolicy）是有意的：electron-updater 内部还会把它改回 true。 */
+  /* 退出应用时的安装：**恒 false**。用户没点头，退出应用就不许装、不许换、不许重启 —— */
   autoUpdater.autoInstallOnAppQuit = false;
   syncQuitInstallPolicy();
   /* 非静默安装时 electron-updater 用的是 autoRunAppAfterInstall（BaseUpdater.quitAndInstall →
@@ -2174,10 +2100,7 @@ function setupAutoUpdater() {
       (info && info.version) || (latestInfo && latestInfo.version) || "";
     send("update:downloaded", { version: ver });
     send("update:status", statusPayload());
-    /* 到这儿**仍然不装、不退出**：接着做的是「后台静默预装」，那一步由 downloadUpdate 在
-       await 之后自己踢（autoInstallInBackground），不挂在这个事件上 —— 事件与 await 两条路
-       同时踢会撞 NSIS 的互斥量。预装完成后由 notifyRestartReady 提醒用户「点重启」。
-       顺手兜一层：这条事件先到、downloadUpdate 的 await 后到，两边都调同一个幂等入口。 */
+    /* 到这儿**仍然不装、不退出**：接着做的是「后台静默预装」，那一步由 downloadUpdate 在 */
     if (autoUpdateEnabled()) {
       autoInstallInBackground("downloaded-event").catch(() => {});
     }
@@ -2310,11 +2233,7 @@ async function downloadUpdate() {
     await autoUpdater.downloadUpdate();
     downloading = false;
     downloaded = true;
-    /* 全自动老口径（MTNODE_UPDATE_AUTO=1）下：下载完**立刻接着后台静默预装**，装好才提醒重启。
-       不 await：这条链可能要跑十几秒（NSIS 装到旁路目录），别让「下载完成」的回执等它；
-       结论经 update:staged / update:readyToRestart 下发。并发重复调用由 afterDownloadInstallInFlight
-       与 stageUpdate 自己的幂等闸挡住。
-       默认档（自动链关着）**只停住**：包落地就等用户点「安装更新」，绝不在后台自己装。 */
+    /* 全自动老口径（MTNODE_UPDATE_AUTO=1）下：下载完**立刻接着后台静默预装**，装好才提醒重启。 */
     if (autoUpdateEnabled()) {
       autoInstallInBackground("download").catch(() => {});
     }
@@ -2327,22 +2246,7 @@ async function downloadUpdate() {
   }
 }
 
-/* ── 更新安装期的进度框（应用已经退出时屏幕上唯一还剩的东西） ────────────────
-   现场：就地静默安装（NSIS /S）与退出瞬间交换这两条路都会先把应用关掉，再从「应用没了」
-   到「新版本起来」之间有 20 秒甚至更久的完全静默 —— 用户看到的就是「点了一下，应用就没了」，
-   于是去手动再点图标，正好撞上正在被覆盖的安装目录（文件损坏的真实现场）。
-   所以退出的那一刻先在屏幕上留一只**不需要用户操作**的进度框：
-   · 执行者必须是**安装目录之外的另一个进程**：Electron 再起一只自己的进程会锁住
-     MTNodeAIO.exe，NSIS 覆盖它就失败了（这是「文件损坏」的另一半来源）。所以这里用的是
-     系统自带的 powershell.exe + WPF 窗口（update-progress.ps1 复制到
-     %LOCALAPPDATA%\MTNodeAIO-update\ 再跑，与退出瞬间交换器同一处，见 update-swap.js）。
-   · 进度口径诚实：静默 NSIS 不吐百分比，窗口走不确定态进度条 + 阶段文案 + 已用秒数，
-     绝不假装一个精确百分比。
-   · 这条链任何一步失败都**只静默跳过**（目录不可写 / 脚本读不到 / 命令拉不起来），
-     绝不挡安装本身：更新比进度框重要。MTNODE_UPDATE_PROGRESS=0 可把整条关掉。
-   · 窗口怎么自己消失（三档都在 update-progress.ps1 里）：见到新版本进程就收；安装器
-     没起来时主进程落 abort 标记让它立刻收（dismissInstallProgress）；超时切成失败态，
-     给一颗「重新打开 MTNode」按钮。 */
+/* ── 更新安装期的进度框（应用已经退出时屏幕上唯一还剩的东西） */
 const UPDATE_PROGRESS_SCRIPT = "update-progress.ps1";
 const UPDATE_PROGRESS_LOG = "update-progress.log";
 const UPDATE_PROGRESS_ABORT = "update-progress.abort";
@@ -2552,10 +2456,7 @@ function registerUpdateIpc(getWin) {
     mainWinRef = typeof getWin === "function" ? getWin() : getWin;
     return downloadUpdate();
   });
-  /* **唯一的就地安装入口**（用户点「安装更新 / 重启并更新」才走到这里；没有定时器 / 事件调它）。
-      自动链在下载完就已经试过后台静默预装（autoInstallInBackground）；点到这里通常是
-      「这台机器做不了旁路预装」的场景，于是这一下会走静默就地安装 → 应用退出 → 装完自动重开。
-      前置条件：downloaded（没下载完就回 { ok:false, error:"update not downloaded" }，不自己补下载）。 */
+  /* *唯一的就地安装入口**（用户点「安装更新 / 重启并更新」才走到这里；没有定时器 / 事件调它）。 */
   ipcMain.handle("update:install", async () => {
     mainWinRef = typeof getWin === "function" ? getWin() : getWin;
     if (isStorePackage()) return storeBlocked();
@@ -2620,12 +2521,7 @@ function registerUpdateIpc(getWin) {
     mainWinRef = typeof getWin === "function" ? getWin() : getWin;
     return stageStatusPayload();
   });
-  /* 用户点「立即重启」：**staged 之后的唯一重启入口**，交交换器（退出瞬间两次目录 rename）→ 退出应用。
-     **这是唯一会给交换置批准闸的用户入口**（restartToApply 里 approveSwap）——
-     没有它，退出应用永远不会换上新版本（见 swapOnQuit 的 not_approved）。
-     前置条件：staged（没预装就回 { ok:false, error:"not_staged" }）；
-     交换器没接上时如实回 { ok:false, error:"swap_unavailable" }（只在 pending-swap.json 里标记
-     swap-requested），不假装重启；抛异常同样回 { ok:false, error } */
+  /* 用户点「立即重启」：**staged 之后的唯一重启入口**，交交换器（退出瞬间两次目录 rename）→ 退出应用。 */
   ipcMain.handle("update:restartToApply", async () => {
     mainWinRef = typeof getWin === "function" ? getWin() : getWin;
     try {
@@ -2711,10 +2607,7 @@ function startBackgroundCheck(getWin) {
   try {
     updateSwap.recoverSwapState().catch(() => {});
   } catch (_) {}
-  /* `.old-<旧版本>` 残留再来一趟**独立**清扫（后台，不 await）：
-     上面那一趟读的是 helper 的结论文件，崩溃 / 被「结束进程」时结论可能压根没写成，
-     残留只能靠扫目录发现。sweepOldDirs 自带三条硬闸（正式目录里要有 exe、交换器不在飞、
-     绝不删正在跑的那一份），删不掉的留到下次启动再试。 */
+  /* `.old-<旧版本>` 残留再来一趟**独立**清扫（后台，不 await）： */
   try {
     updateSwap
       .sweepOldDirs({ installDir: installDirOfApp(), exeName: runningExeName() })
@@ -2734,11 +2627,7 @@ function startBackgroundCheck(getWin) {
   if (!app.isPackaged && process.env.MTNODE_FORCE_UPDATE !== "1") return;
   setupAutoUpdater();
   if (!autoUpdater) return;
-  /* 后台定时器 = 自动链入口 runAutoUpdate。**默认档它只做只读探测**（拉 latest.yml 比版本号，
-     点亮顶栏「线上 vX」），绝不检查 / 下载 / 预装 —— 开启应用不会自己开始更新。
-     下载与预装只由用户点击触发（update:confirmAndStart → update:install），
-     整条链里**没有任何一步会自己重启 / 自己关窗口**（重启只能由用户点 update:restartToApply）。
-     显式 MTNODE_UPDATE_AUTO=1 时这两个定时器才跑全自动老口径（发现即下载 + 后台静默预装）。 */
+  /* 后台定时器 = 自动链入口 runAutoUpdate。**默认档它只做只读探测**（拉 latest.yml 比版本号， */
   setTimeout(() => {
     runAutoUpdate("startup").catch(() => {});
   }, 8000);
@@ -2762,12 +2651,7 @@ module.exports = {
      供冒烟测试直接驱动同一份实现，断言「后台不再查 / 不再下载」 */
   probeStoreLatestVersion,
   probeFeedLatestVersion,
-  /* 自动更新链（**默认关**：只读探测；显式 MTNODE_UPDATE_AUTO=1 才有「发现 → 下载 → 预装」）：
-        runAutoUpdate              后台定时器只调它（默认档只做只读探测就返回）
-        autoUpdateEnabled          默认 false；MTNODE_UPDATE_AUTO=1/true/on 才打开全自动链
-        autoInstallInBackground    下载完的「静默预装」那一步（幂等，几条路径共用）
-        notifyRestartReady         预装完成后的唯一提醒（系统通知 + 渲染层事件；同一版只提一次）
-     供冒烟测试直接驱动同一份实现，断言「默认不点就不下不装；开了自动链也绝不自己重启」 */
+  /* 自动更新链（**默认关**：只读探测；显式 MTNODE_UPDATE_AUTO=1 才有「发现 → 下载 → 预装」）： */
   runAutoUpdate,
   autoUpdateEnabled,
   autoInstallInBackground,
@@ -2788,17 +2672,7 @@ module.exports = {
   },
   /* 段数开关的同一份读法（MTNODE_UPDATE_SEGMENTS；1 = 回退单连接） */
   segmentsFromEnv,
-  /* 旁路预装（「后台预装 → 退出瞬间交换」的后台那一半）：
-       stageUpdate        预装一次（幂等：正在装 / 已装好直接回当前状态）
-       stageStatusPayload 相位 / 版本 / 旁路目录 / 用时 / 失败原因 / 回落原因
-       stagePreflight     只读前置闸（不改任何东西；设置页想解释「为什么没预装」也读它）
-       restartToApply     「立即重启」的同一份实现（IPC update:restartToApply 走它）：
-                          交换器 unsupported 时回落 quitAndInstall（就地覆盖安装，可见向导）
-       recoverStageState  启动时收尾上一次预装留下的状态（幂等；带版本比对：已换成功就清掉，
-                          没换成就留成「已预装」，等用户点「重启并更新」才换）
-       swapOnQuit         退出钩子的唯一入口（有用户批准的 swapApproved + pending-swap.json
-                           且旁路在才拉交换器；退出应用本身不算批准，回 not_approved）
-       setSwapRunner      交换器注册口（默认已在模块加载时接上 update-swap.js；传 null 可摘掉）*/
+  /* 旁路预装（「后台预装 → 退出瞬间交换」的后台那一半）： */
   stageUpdate,
   stageStatusPayload,
   stagePreflight,

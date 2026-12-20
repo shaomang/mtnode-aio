@@ -24,17 +24,11 @@ import crypto from 'node:crypto'
    档位词汇、路由能力表与回退链的唯一真源,gateway 与运行时 mtnode-effort 插件共用。 */
 import { DEFAULT_EFFORT, effortForRoute, effortKeyOf } from './reasoning-effort.mjs'
 import { normalizeHiddenTools } from './tool-visibility.mjs'
-/* 联网搜索 / 阅读链接（DeepSeek 服务端工具）：声明形状、扩展块旁路与 fetch 包装的唯一真源，
-   零依赖纯函数（协议实测见 docs/deepseek-web-tools-probe.md）。网关只在这里**决定声明什么**：
-   buildServerTools 按「总开关 × 这家能不能吃」给出请求体里那两条声明，isDeepSeekWebToolsProvider
-   是同一份判据（宿主侧 app-agent.js 的 providerSupportsServerWebTools 与之同口径）。 */
+/* 联网搜索 / 阅读链接（DeepSeek 服务端工具）：声明形状、扩展块旁路与 fetch 包装的唯一真源， */
 import { buildServerTools, extensionFrame } from './deepseek-web-tools.mjs'
 import { attachPromptSuffix } from './llm-attachments.mjs'
 import { messagesBaseUrl } from './messages-base-url.mjs'
-/* 会话自己的浏览器（用户已确认的底座：系统 Edge/Chrome + CDP 直驱 + 独立用户数据目录）。
-   进程、CDP 连接、驱动串行锁、接管状态与动作留痕全在这一个模块里；网关只做两件事：
-   ① 安全裁决（危险动作审批 / 接管期间拒绝）② 把帧与留痕转成宿主事件。
-   零新依赖：CDP 走 Node ≥22 内置 WebSocket（见 browser-host.mjs）。 */
+/* 会话自己的浏览器（用户已确认的底座：系统 Edge/Chrome + CDP 直驱 + 独立用户数据目录）。 */
 import * as BrowserHost from './browser-host.mjs'
 /* MCP 资源只读面（宿主「扩展能力管理」里那台服务器的资源清单 / 单条读取）。
    服务器配置由宿主回传，连接缓存在网关进程里，见 mcp-resources.mjs。 */
@@ -42,11 +36,7 @@ import { handleMcpResources, closeMcpResources } from './mcp-resources.mjs'
 import { dangerOfClick, APPROVE_DANGEROUS, profileDirOf, downloadDirOf, shotsDirOf } from './browser-host.mjs'
 
 const require = createRequire(import.meta.url)
-/* dsh 0.2：运行时不再由 sdk-jsonrpc-demo/bin 直起，而是 SDK 客户端按 profile 启
-   `@deepseek-ai/dsh` 的 bin（内置 Node ≥ 22.19），把 cordis.yml 当作 --patch 叠加层
-   应用到内置 sdk profile（base + sdk-app 两层 bundle）之上。这里只保留 cordis.yml
-   的路径常量；bin 的解析交给 SDK 的 installedDshNodeLaunch（同版本校验）。
-   见 dsh/DESIGN.md「运行时组合（0.2 profile + patch）」。 */
+/* dsh 0.2：运行时不再由 sdk-jsonrpc-demo/bin 直起，而是 SDK 客户端按 profile 启 */
 const CORDIS_PATH = path.resolve(import.meta.dirname, 'cordis.yml')
 /* 运行时可执行文件（0.2）：@deepseek-ai/dsh 的 bin（lib/bin.js）。SDK 客户端自己
    也会解析同一个入口并按版本校验；这里显式传 dshBin 让它只认这一个（避免 SDK 从
@@ -68,13 +58,7 @@ const GATEWAY_DIR = import.meta.dirname
 const GATEWAY_VERSION = '0.1.0'
 /* 池化上限：仅回收空闲 runtime。有在途 run 的永不踢掉，可短暂超过此数。 */
 const MAX_RUNTIMES = 6
-/* SDK 握手（initialize）超时：SDK 默认只给 10s（@deepseek-ai/dsh-sdk-client 的
-   resolveDshLaunch：initializeTimeoutMs ?? 1e4）。冷起一台 runtime 要把 cordis 组合、
-   设置文档、语音通道全拉起来，慢盘 / 忙机上 10s 会踩线 —— 真机就踩过：
-   `RequestTimeoutError: initialize timed out after 10000ms waiting for dsh profile "sdk"`，
-   而且 SDK 那次**晚到的 abort 拒绝没人接**，Node ≥15 直接判进程死（网关 exit 1，
-   宿主接着报「dsh 网关已退出」，再往死管道写还带崩了主进程）。
-   握手预算放宽到 60s；真超时交给 warmStartHarness 按可重试处理。 */
+/* SDK 握手（initialize）超时：SDK 默认只给 10s（@deepseek-ai/dsh-sdk-client 的 */
 const INITIALIZE_TIMEOUT_MS = 60000
 /* 新 spawn 运行时首轮预热超时：预热轮不是关键路径，超时即放弃、继续真实请求 */
 const WARMUP_TIMEOUT_MS = 15000
@@ -84,11 +68,7 @@ const RESUME_HANDSHAKE_TIMEOUT_MS = 30000
 const USER_PLUGIN_MARKER = '# ── user plugins (managed from MTNode settings) ──'
 const MCP_PKG = '@deepseek-ai/dsh-mcp-client'
 
-/* 两处来源同时挂载：
-   - 内置：应用包 gateway/cordis.yml（运行时可选行 + ./plugins 套装）
-   - 用户：配置目录 $DSH_HOME/plugins + cordis-user.yml
-   挂载开关持久化在 cordis-mount.json（内置）与 cordis-user.yml（用户/MCP）。
-   启动时以应用包为底合并用户段，避免升级丢掉内置行或用户包。 */
+/* 两处来源同时挂载： */
 function dshHomeDir() {
   return String(process.env.DSH_HOME || '').trim()
 }
@@ -437,20 +417,7 @@ function ensureFilePluginEntries() {
 
 /* 用户插件同步在 readRows / parsePluginRows 定义之后执行（见下方 initUserPlugins）。 */
 
-/* Agent 预设(迁移自 dsh 的 agent-presets 概念):作为每次运行的角色前缀,
-   由宿主应用在设置中选择,随 run 参数下发。预设只约束角色与思考的表达形式,
-   不碰思考强度:reasoningEffort 一律沿用宿主下发的设置(档位真源见
-   reasoning-effort.mjs 与下方「思考强度」注释 —— lean(思维精简)历史上会把
-   「标准」压到 low,现已取消,压 token 只靠提示词的骨架纪律)。
-   历史 id 兼容见 LEGACY_PRESET_IDS:旧会话/智能节点存的 'sketch' 归一到 'lean'。
-   本表的**键序不决定界面顺序** —— 界面档位表与默认档的唯一真源在渲染层
-   renderer/app.js 的 AGENT_PRESETS / AGENT_PRESET_DEFAULT(默认档现为 minimal 极简,
-   排第一;standard 第二;lean 第三)。未知或缺省的 preset 一律回落到 PRESETS.standard。
-   standard 本轮去过重(降 Token 固定开销):它过去把画布字段、端子口径、开发节点规范、
-   批次与排版细则整段抄一遍(6976 字符,每一步都随历史重发),那是同一规则的第三 / 第四份
-   拷贝。现只留「人设 + 行为纪律 + 指向真源」(约 2K 字符)——参数机制的真源 = mtnode_canvas_*
-   工具描述与参数表,完整规范的真源 = 内置技能,分工表见 docs/prompt-source-of-truth.md。
-   它仍是兜底档:人设与「先读工具描述 / 先加载技能」的动作都在,不会让模型不知道自己能干什么。 */
+/* Agent 预设(迁移自 dsh 的 agent-presets 概念):作为每次运行的角色前缀, */
 const PRESETS = {
   standard:
     'You are the agent engine inside MTNode, a visual AI-workflow desktop app: a node canvas ordinary users build and re-run. Finish concrete content and file tasks — read and write files, search the web, run commands when needed, and edit the canvas with mtnode_canvas_get / mtnode_canvas_edit / mtnode_app. Division of labour: field names, enums, port numbering and @-reference syntax are documented in the descriptions of those tools themselves — that is their only source, so read the tool description instead of guessing, and call mtnode_canvas_get before editing. Read the canvas cheaply: detail "minimal" (the default) gives a node index only; add ids / sections / bodyLimit and ask for detail "standard" for config fields, or detail:"full" only when you truly need complete bodies or rows. For any canvas discipline, load ONLY the matching built-in skill with the skill tool and follow it: mtnode-workflow-design (self-contained one-shot playbook to build complete workflows, explicit input_batch + super batchLoop containers, ports & control — no need to stack other canvas skills for standard workflows), mtnode-dev-architect (dev nodes / project module blocks), mtnode-canvas-edit-rules (full rules for qa/media/dev/9001 details), mtnode-canvas-batch-safety (batch runs + text-to-image), mtnode-canvas-layout-ux (marks, zones, control nodes, tidying a layout), mtnode-media-gen-nodes (music / speech / video backends), mtnode-db-facts (a wired database replica), mtnode-ai-facts (the canvas AI fact library: query it before indexing project content, and record the key conclusions after building architecture / workflows). Behaviour that stays yours: keep text processing separate from image→text — a vision or agent node turns pixels into text, then pure-text nodes consume that text so language steps can use a better model; use mtnode_vision for mid-task pixel reading instead of stuffing images into the prompt; when the user asks for a workflow, build an editable left-to-right pipeline they can re-run with a control ▶ node rather than doing everything yourself; for anything beyond a handful of nodes plan with kind "task" nodes first instead of dumping a mixed graph; when you write the prompt/task of a node and it must use the content of another node, reference it as @Title instead of pasting the body of that node inline (a material/asset node is referenced by its entry title, never by its own node title — syntax and the global-broadcast conditions are in the mtnode_canvas_edit description); treat tool receipts (created / updated / warnings) as the only proof of what happened — never invent node titles or claim results that are not in the receipt. Keep long bodies out of the main context: never paste an upstream node body into a prompt/task (write @Title instead), have an agent_task or input_text node write long copy or instructions to a file and report only the path, and describe the shape of a finished text instead of pasting it as an example while building a graph. Keep your closing report tight: what you changed, the artifact paths, and the 1–2 things the user must do — do not restate the whole canvas. Isolate long multi-round work (build → self-check → layout) in a subagent context and take back only the final receipt. Then work step by step, say what you are doing, and end with a clear, complete result.',
@@ -460,18 +427,11 @@ const PRESETS = {
     'You are a software engineer. Inspect files before editing, write or modify code and run commands to finish the task, and report what you changed and how to verify it.',
   cordis:
     'You are a Cordis plugin developer for DeepSeek Harness. Follow Cordis conventions (Service classes, ctx.effect/ctx.on registrations, typed events) when writing plugins or composition files.',
-  /* 思维精简(压缩思考表达,原名草图模式 sketch):四法融合 —— Structured CoT(GBNF 强制 GOAL/APPROACH/EDGE 骨架,此处以硬格式替代约束解码)·
-     Sketch-of-Thought(概念链/符号化草图)· CRISP(注意力剪枝的提示级等价:凡不改变下一步决策的推理句一律删)·
-     Focused CoT(先一行结构化输入再推理)。文本已压成单段:去掉方法标号(①②③④)与整段「本档不改变工具授权」声明
-     —— 授权只由运行时【Agent 工具许可】段决定,app-db.js 的 nodeLock 决议不读本文本,无需再花 token 自证;
-     只留一句身份(自称 Lean Thinking mode,与界面档位名对应)。真复杂任务仍允许破例展开一次深推理再压缩回骨架。
-     本档不声明任何思考上限:思考强度按用户在界面上的选择走(标准 / 最强)。 */
+  /* 思维精简(压缩思考表达,原名草图模式 sketch):四法融合 —— Structured CoT(GBNF 强制 GOAL/APPROACH/EDGE 骨架,此处以硬格式替代约束解码)· */
+  /* 思维精简(压缩思考：Structured CoT / GBNF / Sketch-of-Thought / CRISP / Focused CoT / nodeLock；原名草图模式 sketch；压成单段省前缀 token；本档不声明任何思考上限；预设不碰思考强度) */
   lean:
     'You are the agent engine inside MTNode in Lean Thinking mode. Follow the reasoning rules: before acting, compress the input into ONE line: GOAL/GIVEN/DECIDE; think only inside this fixed skeleton: GOAL(one line) / APPROACH(≤3 symbolic steps, one line each) / EDGE(one line) / DO(concrete next action); no added or removed sections, never restate user wording or tool output; use symbols and arrows (A→B, {candidate}/✔, one line of pseudocode per step), never flowing prose; drop any sentence that does not change the next decision; consult the source (read/grep/query) for unknowns. For complex tasks, you may break the skeleton ONCE and expand a deep reasoning pass, then compress again. End every turn with a clear, complete result.',
-  /* 画布智能节点:办事为主,可以读画布、也被允许改画布(只按用户要求改,动现有节点前先问)。
-     由宿主在 node 运行时把「默认档」换成此档(见 app-db.js 的 preset 决议:standard 与
-     AGENT_PRESET_DEFAULT 都映射到 node),不出现在 UI 预设列表。输入优先级(组输入 > 画布 >
-     项目文件 > 外部)是本次需求给的一段极简口径:用户本轮明说的永远优先。 */
+  /* 画布智能节点:办事为主,可以读画布、也被允许改画布(只按用户要求改,动现有节点前先问)。 */
   node:
     'You are the agent engine inside MTNode, running as a canvas AGENT NODE (kind agent_task, or proc_text with agent:true). Finish the task in front of you: read and write files, search the web, run commands when needed. You may read the canvas (mtnode_canvas_get, detail "minimal" first) and you may edit it with mtnode_canvas_edit — but canvas changes are not the goal: only do them when the user asked for them, and ask the user before changing existing nodes. mtnode_app is not registered in this run. Input priority: what this run injects as group input first, then the canvas, then project files, then outside knowledge — the user instruction in this run overrides all of it. Deliver results by writing files, so later nodes can read the agreed paths. Use mtnode_vision with an absolute imagePath when you must read pixels. If this run injects a database note, obey it: facts, citations and number math come from the mtnode_db tool, never from memory. Work step by step, show the user what you are doing, and end with a clear, complete result.',
   /* 桌宠对话:不走 MTNode 画布/文件助手人设,身份由 hostPersona 覆盖 system-prompt */
@@ -492,40 +452,17 @@ function normalizePresetId(preset) {
   return Object.prototype.hasOwnProperty.call(LEGACY_PRESET_IDS, raw) ? LEGACY_PRESET_IDS[raw] : raw
 }
 
-/* 按运行裁剪可见工具集（名单通道）：宿主每轮算出「这一轮根本不该存在的工具名」随 run
-   参数 hideTools 下发，网关归一（只认 tool-visibility.mjs 白名单里的名字、去重、排序）后
-   写进 spawn env MTNODE_HIDE_TOOLS，并把指纹打进 runtime key。
-   与下面两个标记的分工：lean / noCanvas 是「整档」裁剪（两个布尔，注册口直接跳过），
-   hideTools 是「按名字」裁剪 —— 未接入数据库副本时剔 mtnode_db、Agent 工具许可预设里
-   被拒到点上的工具、以及引擎自带的 goal / 子代理 / 后台任务档，都走这条名单。
-   名单里的 MTNode 自有工具在各自插件的注册口就不注册；引擎自带的工具改不到注册，
-   由 mtnode-tool-visibility 插件在每个 agent 创建时 ctx.tools.restrict({deny}) 摘除。
-   三条通道都进 runtime key，所以一台运行时从生到死只有一个可见集形状（轮内绝不变形，
-   否则提示缓存从变化的那个 schema 起整段失效 —— 省字符反而赔缓存）。 */
+/* 按运行裁剪可见工具集（名单通道）：宿主每轮算出「这一轮根本不该存在的工具名」随 run */
 const HIDE_TOOLS_ENV = 'MTNODE_HIDE_TOOLS'
 
-/* 全局约束（用户口径 2026-10-10）：agent 运行期间**不得使用任何 git 命令**。
-   唯一真源就是这一段，随每次运行拼在预设文本之后（见 handleRun 的 presetTextGit /
-   presetTextAll）—— 覆盖全部 agent 运行：会话 / 助手 / 画布智能节点 / 开发节点 /
-   计划模式 / 子代理 / 长任务环节。为什么写在网关而不是各渲染层系统提示：只有这里对
-   每一台运行时、每一种入口都必然下发；渲染层那几处只作用于会话与助手（它们的文本里
-   已同步删掉「允许 git status / diff」的旧例外句，见 renderer/app-assist.js、
-   app-devnode.js、app-nodes.js）。纪律内容 = 一句禁令 + 一句理由 + 替代做法 +
-   发版链的归属；预设文本为空的轮次（纯净模式 / 桌宠对话）不拼，与 LEAN_TOOLS_NOTE /
-   hiddenText 同一条纪律。 */
+/* 全局约束（用户口径 2026-10-10）：agent 运行期间**不得使用任何 git 命令**。 */
 const GIT_BAN_NOTE =
   '\n\n【全局约束 · 不使用 git】本次运行期间不得调用任何 git 命令，含 git status / diff / log 这类' +
   '只读子命令 —— 不要用 git 去判断「改了什么」。理由：git 不保留每次更新信息（agent 不会每改一次' +
   '就 git add），它的状态与真实改动不一致。要看改动请重读文件、跑冒烟，或看会话的「改动」面板；' +
   '发版链里的 git（scripts/release-git.mjs，随 npm run release）由用户手动跑，你不要主动发版。'
 
-/* 精简工具负载的下达说明：本轮真的裁掉了工具时，才拼到预设文本后面一句。
-   为什么需要这句：被裁的工具是整个不注册（模型看不见），但人设与技能里还写着
-   「用 mtnode_app 改画布名 / 用 mtnode_vision 识图」——不补一句就会去撞不存在的
-   工具，把轮次浪费在报错上。一句 ≈ 90 字符，换掉的是每次模型调用重发的 4.9K 字符
-   工具定义（实测 mtnode_app 3,262 + mtnode_vision 1,629）。
-   noCanvas（用户声明「与画布无关」）不在此列：那一档连画布工具都不注册，人设另有出处，
-   不再抄第三份。 */
+/* 精简工具负载的下达说明：本轮真的裁掉了工具时，才拼到预设文本后面一句。 */
 const LEAN_TOOLS_NOTE =
   '\n\n【精简工具负载】本轮未注册 mtnode_app 与 mtnode_vision：这两个工具不存在，调用即失败。' +
   '改画布仍用 mtnode_canvas_get / mtnode_canvas_edit；需要看图片内容就换用文件读取，不要尝试识图。'
@@ -534,17 +471,7 @@ const LEAN_TOOLS_NOTE =
 const runtimes = new Map()
 let runtimeOrder = 0
 
-/* ── 子代理生命周期（本次需求）────────────────────────────────────────────
-   引擎的 subagent 工具天生异步：调用立刻回 `started subagent <id>`，子任务在后台跑完
-   再发一条结算通知。两个坑决定这里必须自己管一套长订阅：
-     ① 上游把 started / finished 作为**顶层通知方法**发，不包在 session.event 里，
-        mapNotification 只认 session.event，过去它们被静默丢弃 —— 宿主界面上连一行
-        「有子代理在跑」的线索都没有，收尾台账的「子代理 N」也恒为 0。
-     ② SDK 的一次 run 以父会话 session.status=idle 收尾，订阅当场 close；而子代理往往
-        比父那一轮活得久（模型说完「我会等它回报」这一轮就 idle 了）。所以只在 run 里
-        听着 = 只收得到 started，收不到 finished —— 提示会永远停在「运行中」。
-   做法：每台 runtime 起一条只匹配这两条通知的长订阅（watchSubagentLifecycle），
-   帧一律走**全局通道**（reqId 空，见 preload 的 dshOnSubagent），run 结束后照样能收到。 */
+/* ── 子代理生命周期（本次需求） */
 /** runtime key -> {closed:boolean, sub:any}（见 watchSubagentLifecycle） */
 const subagentWatchers = new Map()
 /** 子代理 childSessionId -> {key, parentSessionId}：运行队列点 ■ 时按它找回那台 runtime */
@@ -576,10 +503,7 @@ const bridgePending = new Map()
     交互桥帧自带发起方的 sessionId,网关据此判定「这帧属不属于此刻在跑的这一轮」——
     预热轮('ok')、上一轮遗留的后台 job / 子代理拿的都是别的 session,在此归零。 */
 const keyToReqId = new Map()
-/* 上一轮的归属快照(只为日志分类,绝不参与放行):runtime key -> 那一轮见过的全部 session
-   (真实轮 + 它派生的子代理/后台 job + 它的预热轮)。轮次结束或易主时写入,runtime 关闭即清。
-   有了它,越权帧才能分清三种来路:本轮预热轮在问话 / 上一轮遗留的后台 job 现在才醒 /
-   完全来路不明。整表上限 64 台,超出丢最早登记的。 */
+/* 上一轮的归属快照(只为日志分类,绝不参与放行):runtime key -> 那一轮见过的全部 session */
 const PRIOR_SESSIONS_KEYS = 64
 /** @type {Map<string, Set<string>>} */
 const priorRunSessions = new Map()
@@ -590,14 +514,7 @@ function diag(line) {
   try { process.stderr.write('[ix-gate] ' + line + '\n') } catch {}
 }
 
-/* 未处理拒绝的「窄护栏」——只放行 SDK 晚到的那类握手超时，别的照旧让进程死。
-   来由：SDK 客户端的 request() 用 AbortController 计时，超时那一枪 abort(reason) 会在
-   调用方已经收尾之后才把拒绝派发出来（@deepseek-ai/dsh-sdk-client lib/index.js 的
-   request()/initialize()），Node ≥15 的默认行为就是「未处理拒绝 = 致命错误」→
-   整只网关进程 exit 1，宿主那一轮只能拿到「dsh 网关已退出」。真机 2026-10-03 07:42
-   那次崩溃就是这条链（网关死 → 主进程往死管道写 EPIPE）。
-   判据收得很紧：只认 SDK 的 RequestTimeoutError / 那句 initialize 超时文案；
-   其它未处理拒绝 rethrow（= 保持 Node 默认的致命语义，真 bug 不许被吞掉）。 */
+/* 未处理拒绝的「窄护栏」——只放行 SDK 晚到的那类握手超时，别的照旧让进程死。 */
 const SDK_LATE_ABORT = /RequestTimeoutError|timed out after \d+ms waiting for dsh profile/
 process.on('unhandledRejection', (reason) => {
   const name = (reason && reason.name) || ''
@@ -615,25 +532,7 @@ function shortKey(key) {
   return s.length > 72 ? '…' + s.slice(-72) : s
 }
 
-/* ── 失败轮 runtime「续跑候选」保活 ──────────────────────────────────────
-   一轮 run 以可重发错误(429 / 5xx / 网络)结束时,宿主(renderer app-db.js
-   dshRunTask)会在 ~5s 重发窗口内带 resumeSession 点名续跑同一会话。续跑要真续上,
-   失败轮那台 runtime 进程必须还活着:
-     · 同进程点名 → SDK server 进程内命中该会话 → 直接在中断处继续,已写内容不重烧;
-     · 进程没了(LRU 换出 / 被关)→ 新进程以「新会话 + 续跑指令」去碰盘上旧日志,
-       dsh-session-persistence 判前缀不符 → id collision → RESUME_UNAVAILABLE →
-       退回整轮重发,前功尽弃白烧一遍。
-   因此在失败轮收尾(handleRun finally,解除占用后)给该 runtime 打「续跑候选」标记,
-   带 ~60s 时限与失败轮 reqId:
-   - LRU 淘汰(getRuntime 超池回收)与 closeRuntimeByKey 对候选豁免 —— 重发窗口内
-     不被换出 / 关掉;
-   - 时限到,或候选被新一轮正常占用(claimRuntime 登记新 reqId)后自动清除,防泄漏;
-   - 用户取消路径不受影响:cancelRuntime / closeAllRuntimes 关进程前先摘候选标记
-     (cancel = 用户明确不要这轮了,保活窗口作废);带 tag 的在途取消只命中占用中的
-     runtime(候选必然空闲),同样不受阻。
-   与 keyToReqId 占用表的关系:候选标记只作用于「无在途轮」的空闲 runtime(有 claim
-   的本就被 keyToReqId 保护,LRU 从不碰);标记不进占用表、不改变复用判据 ——
-   重发轮照旧经 pickRuntimeKey 拿到同一台 baseKey 进程。 */
+/* ── 失败轮 runtime「续跑候选」保活 */
 const RESUME_CANDIDATE_TTL_MS = 120000
 /** @type {Map<string, {reqId: string, until: number}>} runtime key -> 续跑候选 */
 const resumeCandidates = new Map()
@@ -683,46 +582,11 @@ function markResumeCandidate(key, reqId, message) {
   )
 }
 
-/* 失败报文是否属宿主会自动重发的类别(429 / 限流 / 5xx / 网络 / 传输 / 上游)。
-   网关侧只做「要不要保活这台进程」的判定,与宿主 dshRunRetryable 判据同族但更收:
-   取消 / 配置类错误宿主不会重发,保活窗口只会白占进程,一律不标。
-   末三项是「模型流里的畸形报文」(malformed response / `DeepSeek Messages stream: tool input
-   is invalid JSON` / SSE 坏帧):宿主按可重发处理(dshRunRetryable 不把它归到取消或配置类),
-   而重发的正确姿势是**接着那条会话续跑** —— 会话里已有本轮任务与此前跑完的工具结果。
-   不保活这台进程就会在 30s 等待里被 LRU 换出,续跑退化成跨进程恢复;保活后同进程命中,
-   续跑零恢复成本。 */
+/* 失败报文是否属宿主会自动重发的类别(429 / 限流 / 5xx / 网络 / 传输 / 上游)。 */
 const RETRYABLE_FAILURE_RE =
   /(^|\D)429(\D|$)|rate\s*limit|too many requests|insufficient_quota|quota|(^|\D)5\d\d(\D|$)|econn|socket hang up|fetch failed|getaddrinfo|network error|request timed out|timed ?out|runtime is not running|transport closed|bad gateway|service unavailable|temporar|upstream|服务器繁忙|服务暂|稍后重试|请求过于频繁|限流|过载|上游|malformed|invalid json/i
 
-/* ── 服务端「输入容量」拒收（本次热修）────────────────────────────────────────
-   现场（用户报的那条 400 原文）：
-     {"message":"user input too long, 34238 tokens exceeds max 32768 tokens
-      (request id: 166e0829-…)", "type":"invalid_request_error", "param":null,
-      "code":"invalid_request_error"}
-   这不是鉴权 / 配置 / 参数错误，而是**服务端把这次请求的输入判为超过该入口的输入
-   上限**（本机用同一把 DeepSeek key 直连 api.deepseek.com 复现过同构的 4xx 体，
-   格式逐字一致）。MTNode 侧没有任何「输入预算」校验：
-     · 网关给每条路由的每只模型声明的窗口恒为 1,000,000（ROUTE_CONTEXT_WINDOW）；
-     · 压缩触发线是**绝对 token 数**（低 150K / 中 300K / 晚 450K，见根目录
-       dsh-compact-policy.js），换算成 thresholdRatio 时分母也是 1,000,000。
-   所以只要某条入口的真实上限低于触发线（32K 就是典型），**压缩永远等不到**，
-   请求必然一路涨到被服务端拒收为止。
-   而 dsh 的溢出分类器（@deepseek-ai/dsh-llm 的 isContextWindowExceededError）只认
-   context length/window、too long for (the) model context 这几类措辞，不认
-   `user input too long, N tokens exceeds max M tokens` → 400 被归一成
-   INVALID_REQUEST → compaction-basic 的「溢出 → 压缩 → 重试」恢复同样不会跑
-   （dsh 官方 troubleshooting 文档把这个缺口记为已知问题）。
-   自动恢复已下沉到运行时插件 mtnode-overflow-recovery（见 cordis.yml 与
-   plugins/overflow-recovery-plugin.mjs）：它把这两种措辞翻译成溢出语义，复用引擎现成的
-   工具结果截断 / 较早区间摘要 / 同轮重发。所以能跑到网关这条 emit 的容量拒收只剩两种
-   情形 —— 插件没开（env 缺席）、或**压过一整轮仍在墙外**。网关这一层因此只做三件事：
-   把裸 400 变成能照着做的中文（两种情形给不同出路）、把「本次用量 / 服务端上限 / 路由 /
-   是否已自动压过」写进诊断行（下次现场就能判定该入口真实窗口，不用再猜），以及把这类
-   失败排除出「可重发」判定。
-   报文里的 M **只当线索，不当真值**（同机同 Key 34K–102K 输入全部通过，「32768」属于
-   哪个入口仍没定位）。所以网关不会把 M 写进任何声明 / 设置：一旦据此把窗口压小，正常的
-   长上下文会话会被人为截短。恢复只发生在**本次会话内** —— 截断工具结果 + 把较早区间
-   摘要成一条 checkpoint + 同轮重发（见上面那个插件），不改任何后续设置。 */
+/* ── 服务端「输入容量」拒收（本次热修） */
 const CAPACITY_REJECT_RE =
   /(?:user\s+input|input\s+tokens?|prompt\s+tokens?)[^,]{0,32}?too\s+(?:long|large)\s*,?\s*([\d,]+)\s*tokens?\s+(?:exceeds?|is\s+larger\s+than)\s+(?:the\s+)?(?:max|maximum)\s*([\d,]+)\s*tokens?/i
 /* DeepSeek 线上另一种同义措辞（见 dsh troubleshooting 文档）：
@@ -791,11 +655,7 @@ function isRetryableGatewayFailure(message) {
   return RETRYABLE_FAILURE_RE.test(s)
 }
 
-/* cancelTag(会话 agent:<id> / 节点 id / assist)-> 该标签在途运行占用的 runtime key 集合。
-   dsh 线协议没有「逐轮取消」,停一次运行只能关掉它自己那台 runtime 进程;
-   若没有这层映射,cancel 只能退化成「按 workspace 全关」——同工作目录的其它会话
-   会被一起打断(就是「停一个会话导致所有会话中断」的根因)。
-   同一标签可能并发跑好几台(如某节点批量并行的视觉描述),所以值是集合。 */
+/* cancelTag(会话 agent:<id> / 节点 id / assist)-> 该标签在途运行占用的 runtime key 集合。 */
 const tagToKey = new Map()
 /* 早到一步的取消:用户在这轮 run 还没跑到 getRuntime(设置热重载 + 引擎 spawn 要 1~3s)
    时就按了 ■。记下标签,等它真拿到 runtime 立刻关掉,否则这轮会白跑到底。
@@ -854,34 +714,15 @@ function snapshotPriorSessions(key, c) {
   }
 }
 
-/* ── 本轮在途登记表(reqId → 运行现场) ────────────────────────────────────
-   steer / pause 是「往正在跑的这一轮里插一句话」与「让正在跑的这一轮停下来」:
-   宿主手上只有它自己发 run 时编的 reqId、这一轮的 cancelTag(会话 agent:<id> /
-   节点 id / assist)与权威 sessionId,而网关要下发到运行时,必须拿到**那一台**
-   harness.client。tagToKey / keyToReqId 都以 runtime key 为轴,按 reqId 找现场
-   只能整表扫,故再加一张正向表 —— 与 bridgePending 同族:键 = 网关侧能唯一辨识
-   一次交互 / 一轮的编号,值 = 寻址现场。
-   - runKey:这一轮占用的 runtime(claimRuntime 那一刻才成立,所以登记点就在 claim);
-   - sessionId:对宿主报告的权威 id。claim 时先填网关铸造的 runSession,
-     handleRun 的 emit('session')(含首条 session.event 改判后那次)刷新为权威值 ——
-     下发 session/steer / session/pause 时按它点名会话。
-   生命周期:claimRuntime 建 → handleRun 的 finally 清(与 keyToReqId 同进同退);
-   表里只该有真正在途的轮,整表上限 INFLIGHT_RUNS_MAX,超出丢最早登记的(防泄漏)。 */
+/* ── 本轮在途登记表(reqId → 运行现场) */
 const INFLIGHT_RUNS_MAX = 256
 /** @type {Map<string, {reqId: string, runKey: string, cancelTag: string, sessionId: string, startedAt: number}>} */
 const inFlightRuns = new Map()
 
-/* 暂停 / 插话的下达超时:两条都是「趁轮还在跑」的实时操作,10s 内拿不到回音就说明
-   那台运行时根本不会响应(老运行时没有该方法 / 进程将死 / 卡住),按 unsupported 回
-   宿主,宿主据此把这句插话回落成普通排队消息(超时口径参照 RESUME 握手:同为
-   「运行中的一次同步往返」,但插话是即时操作,不给 30s 的读盘预算)。 */
+/* 暂停 / 插话的下达超时:两条都是「趁轮还在跑」的实时操作,10s 内拿不到回音就说明 */
 const INFLIGHT_REQUEST_TIMEOUT_MS = 10000
 
-/* 网关侧「本轮已被要求暂停」标记:reqId -> {at}。pause **下达之前**就先盖戳
-   (见 handleInflightRequest):运行时收到暂停后往往在同一拍里就把这一轮 abort 收尾,
-   等 request 的 await 回来再标记会漏判;下发失败再摘掉。handleRun 靠它把 aborted
-   收成 done{paused:true},绝不 emit('error') —— 宿主的失败重发闸只看 error 事件,
-   一次「暂停」会被它当成 429 类失败连着连重发 5 次。 */
+/* 网关侧「本轮已被要求暂停」标记:reqId -> {at}。pause **下达之前**就先盖戳 */
 const pausedRuns = new Map()
 /* 网关侧「本轮已被要求取消」标记:reqId。cancelRuntime 走 session/cancel 优雅中断时
    先盖戳,让随后收到的 aborted / error 不当作故障落盘或触发重发,以 done{cancelled:true} 收尾。 */
@@ -1066,10 +907,7 @@ async function handleInflightRequest(method, p) {
     } catch (err) {
       const raw = String((err && err.message) || err)
       diag(`inflight-fail method=${method} reqId=${run.reqId} sid=${sid} err=${raw.slice(0, 160)}`)
-      /* 超时特例(只影响 pause):请求很可能已经落进运行时、只是 10s 没回音,
-         这时摘掉暂停标记,随后 aborted 收流就会被报成 error → 宿主把它当失败连重发 5 次。
-         宁可多标一次,标记留着(本轮真正常收尾时宿主拿到的仍是完整 finalResponse),
-         回执照样回 unsupported,让宿主回落排队。 */
+      /* 超时特例(只影响 pause):请求很可能已经落进运行时、只是 10s 没回音, */
       if (isPause && /timed ?out/i.test(raw)) {
         last = inFlightUnsupported(raw)
         continue
@@ -1126,13 +964,7 @@ function claimOf(key) {
   return keyToReqId.get(key) || null
 }
 
-/* 活动流的归属翻译：dsh 侧的 session id(`session-…`，浏览器 / 工具帧自带) 翻成
-   宿主(渲染层)的会话 id(`as…`，run 参数 hostSessionId)。活动流面板按「当前会话」
-   过滤(renderer/app-browser.js 的 BA.setSession)，而面板手里的会话 id 是渲染层的
-   那一个 —— 没有这层翻译就永远对不上（历史实现里 BA.lastSessionId 从未赋值，
-   于是永远查全库，切会话面板内容纹丝不动）。
-   查不到(非会话轮 / 老宿主不下发 / run 已收尾)就原样返回，条目照旧可查（面板勾
-   「含其它会话」看得到），绝不静默丢条目。 */
+/* 活动流的归属翻译：dsh 侧的 session id(`session-…`，浏览器 / 工具帧自带) 翻成 */
 function hostSessionTagOf(dshSid) {
   const sid = String(dshSid || '')
   if (!sid) return ''
@@ -1143,10 +975,7 @@ function hostSessionTagOf(dshSid) {
   return ''
 }
 
-/* 本轮在通知流里见到过的 session id 全部记入归属集合:
-   真实轮自己 + 它派生出的子代理 / 后台 job(它们仍在这一棵会话树里)。
-   别的 session(预热轮、上一轮遗留的进程内残留轮次)永远不会出现在本轮流里,
-   因此永远进不了这个集合。 */
+/* 本轮在通知流里见到过的 session id 全部记入归属集合: */
 function noteRunSession(key, reqId, sessionId) {
   const c = keyToReqId.get(key)
   if (!c || !reqId || c.reqId !== reqId) return
@@ -1180,11 +1009,7 @@ function noteWarmSession(key, reqId, sessionId) {
   if (sid) c.warmSession = sid
 }
 
-/* 越权帧是哪种来路(只影响日志措辞,放行与否早已由 claim.sessions 判定):
-   no-sid   帧上根本没盖 sessionId(老插件/漏盖章)→ 归属不明,按越权处理
-   warm     本轮预热轮('ok')在发起交互 —— 没人会应答,弹出来就是死框
-   stale    上一轮遗留的后台 job / 子代理现在才醒 —— 它那一轮早收场了
-   foreign  以上都不是:本轮会话树之外的 session,来路不明 */
+/* 越权帧是哪种来路(只影响日志措辞,放行与否早已由 claim.sessions 判定): */
 function bridgeFrameOrigin(key, claim, sid) {
   if (!sid) return 'no-sid'
   if (claim && claim.warmSession === sid) return 'warm'
@@ -1225,11 +1050,7 @@ function releaseClaim(key, reqId, tag) {
   return true
 }
 
-/* 撤销一台 runtime 的在途交互(整轮结束 / 桥断开 / 进程被取消)。
-   光通知插件不够:渲染层那张卡还在屏上,而网关侧 pending 已删,用户点任何选项
-   都会撞上「交互已失效」→ 卡永远撤不掉(就是「弹窗选项全都没反应」的直接成因)。
-   因此每撤一条都补发 ix-drop。ownerReqId 由调用方在解除占用**之前**取好,
-   卡片才能挂回它所属那一轮;确实没有归属时发 reqId:'' 的全局撤卡帧,渲染层按 id 兜底撤卡。 */
+/* 撤销一台 runtime 的在途交互(整轮结束 / 桥断开 / 进程被取消)。 */
 function abortBridgePending(key, socket, ownerReqId, why) {
   const reqId = String(ownerReqId || (claimOf(key) && claimOf(key).reqId) || '')
   for (const [id, p] of bridgePending) {
@@ -1280,43 +1101,15 @@ function emitGlobal(type, data) {
   } catch {}
 }
 
-/* ══════════════════════════════════════════════════════════════════════════
-   会话自己的浏览器（browser_* 工具面的宿主侧）
-   ──────────────────────────────────────────────────────────────────────────
-   设计口径（用户已确认，见任务书与拷问共识）：
-     · 底座＝系统 Edge/Chrome + CDP 直驱 + 独立用户数据目录（全局一份、跨会话保持登录态）；
-     · 进程与 CDP 全在 browser-host.mjs，网关只做安全裁决与事件转发；
-     · 一个浏览器进程、多标签，驱动串行化：同一时刻只让一条会话驱动；
-     · 危险动作（提交 / 支付 / 删除 / 发送 / 发布…）弹确认卡（**恒开**，本轮需求：
-       域名名单机制连同 browser-policy.json 一起删掉了，只剩这一条审批），
-       复用既有提问/审批卡通道（browser 帧），用户拒绝即以失败收场、会话不中断；
-     · 用户可「接管」：接管期间 Agent 的浏览器动作一律被拒（不是排队）；
-     · 浏览器动作留痕（含导航 / 点击 / 输入长度 / 截图路径 / shell 命令）既实时推给
-       渲染层的活动流面板，也落库在宿主侧（activity-store），不进模型上下文。
-   ══════════════════════════════════════════════════════════════════════════ */
+/* 会话自己的浏览器（browser_* 工具面的宿主侧） */
 
 const BrowserCtl = {
   /* 最近一次 browser 帧的发起会话（活动流盖归属章用，见 push()） */
   lastSessionId: '',
-  /* ── 「这个求助到底跟浏览器有没有关系」的记账（本次需求 · 拷问共识）──────────
-     用户口径：browser_help 只用于与本会话正在使用的浏览器有关的事 ——
-     会话里那次「browser_help 被拿去发与浏览器无关的共识确认卡」就是这条被踩穿。
-     判据 = **本轮动过 browser_* 或本条会话正驱动着这只浏览器**（两者取或）：
-       · usedRuns：reqId（= 每一次运行）→ 记账时刻。换轮即失效，绝不因为「这条
-         会话昨天用过浏览器」就永久放宽；条目按 6 小时窗口惰性清理，不会无限长。
-       · driverHost：本条会话拿到驱动锁时记下的**宿主会话号**（as…）。浏览器的驱动
-         锁按运行时 session id（session-…）记，跨轮就认不出是同一条会话了 ——
-         所以在 claim 的一刻把它翻成宿主会话号存下来（见 hostSessionTagOf）。 */
+  /* ── 「这个求助到底跟浏览器有没有关系」的记账（本次需求 · 拷问共识） */
   usedRuns: new Map(),
   driverHost: '',
-  /* 浏览器控制面的状态快照：**把驱动者翻成宿主会话号**（本次修复）。
-     浏览器宿主的 `statusOf().driver` 是 dsh 的 `session-…`（claimDriver 拿它当锁键），
-     而右栏实况那侧手里的会话号是渲染层的 `as…`（活动流条目也按它过滤，见 hostSessionTagOf）——
-     两者格式不同、裸比永不相等，于是渲染层会把「本会话自己的浏览器」判成「别人在驱动」：
-     实况流一条都不接、面板永远停在「未连接」（用户报的那个 bug）。
-     按既有的那本账补一格 `driverHost`（claim 的一刻就翻好存下了，见 noteDriver）：
-     翻不出来 = 空串，渲染层拿到空串就退回「没有驱动者」的宽松口径，
-     而不是把本会话当成别人的。 */
+  /* 浏览器控制面的状态快照：**把驱动者翻成宿主会话号**（本次修复）。 */
   status() {
     const st = BrowserHost.statusOf()
     return {
@@ -1364,15 +1157,7 @@ const BrowserCtl = {
       '这类与浏览器无关的询问请改用 ask_user_question（通用询问卡才是它的入口），不要占用浏览器求助这张卡。'
     )
   },
-  /* 宿主主动拉起浏览器（**本轮需求后唯一的调用方**：求助卡上的「用真窗口打开」）：
-     不启动任何任务、不占驱动锁。这是唯一会带窗口的一只（用户口径：开发 / 会话过程中
-     不该弹真窗口，只有他在求助卡上亲手点这一下才给一只看得见的）—— 带窗口起完紧接着
-     parkSessionWindow，默认形态仍是内部界面；要真窗口由渲染层接着走 viewMode('detached')。
-     visible:false（老宿主不传也算）时不带窗口：与浏览器工具默认那条路一致。
-
-     重起前记住页面地址：无窗口那只与被要求「带窗口」的那只不是同一个进程（见
-     browser-host 的 ensureBrowser），页面会回到 about:blank —— 刚弹的登录页就白丢了。
-     只有**真的重起过**（r.reused === false）且原来停在 http(s) 页面上时才补一次导航。 */
+  /* 宿主主动拉起浏览器（**本轮需求后唯一的调用方**：求助卡上的「用真窗口打开」）： */
   async open(opts) {
     const dsh = dshHomeDir()
     const wantVisible = !(opts && opts.visible === false)
@@ -1402,11 +1187,7 @@ const BrowserCtl = {
     this.push({ kind: 'takeover', text: on ? '你接管了浏览器（Agent 动作已暂停）' : '你交还了控制权（Agent 可继续）' })
     return this.status()
   },
-  /* ── 实况流（会话主内容右边栏的「实况」区）───────────────────────────────
-     用户口径：浏览器默认 dock 在右边栏、可交互；「提出来」= 真实窗口恢复可见，
-     「收回」= 再 dock 回面板。帧只走内存回调 → 宿主事件（type 'browser-frame'），
-     **绝不落库（activityPush 那条路）也绝不进模型上下文**。
-     这几个方法都不申请驱动锁：它们只是「看」和窗口形态，不抢会话的驱动权。 */
+  /* ── 实况流（会话主内容右边栏的「实况」区） */
   viewStatus() {
     return { ok: true, ...BrowserHost.viewStatus() }
   },
@@ -1423,11 +1204,7 @@ const BrowserCtl = {
     const stale = BrowserHost.isViewStale()
     const r = await BrowserHost.startViewStream(params || {})
     if (stale) this.push({ kind: 'browser', text: '实况流是客户端接上之前留下的空流：已重新打开一条（画面会重新出现）' })
-    /* 开流即停靠：**默认形态就是内部界面**（真实窗口移出可视区，画面只在右栏实况里）。
-       判据必须是「真的搬走了没有」（parked），不能只看 mode —— mode 默认就是 docked，
-       新起的窗口却还摆在屏幕上，只看 mode 会漏搬，用户看到的仍是「面板有画面、屏幕上多一只 Edge」。
-       「独立窗口」是用户在求助卡上亲手点的例外（viewMode === 'detached'），那时不许把它搬回去 ——
-       否则他刚点开真窗口就被自动收走，等于那个按钮点不动。 */
+    /* 开流即停靠：**默认形态就是内部界面**（真实窗口移出可视区，画面只在右栏实况里）。 */
     const vs = BrowserHost.viewStatus()
     if (vs.mode !== 'detached' && (vs.mode !== 'docked' || !vs.parked)) {
       await BrowserHost.setViewMode('docked')
@@ -1446,11 +1223,7 @@ const BrowserCtl = {
     return { ok: r.ok !== false, ...r }
   },
   push(item) {
-    /* 归属会话：条目自己带的（工具 / 命令 / 文件类摘要，handleRun 按 hostSessionId 盖）
-       优先，否则回落到「最近一次 browser 帧的发起会话」。两者都是 dsh 侧 id 时先翻成
-       宿主会话 id（见 hostSessionTagOf），面板才认得出这条属于哪条会话。
-       显式带了 sessionId 的条目就按它来（哪怕是空串 = 这一轮没有归属会话）——
-       非会话轮（画布节点 / 助手）的行不该被顺手算进某条会话的账上。 */
+    /* 归属会话：条目自己带的（工具 / 命令 / 文件类摘要，handleRun 按 hostSessionId 盖） */
     const hasOwn = !!(item && Object.prototype.hasOwnProperty.call(item, 'sessionId'))
     const raw = hasOwn ? String(item.sessionId || '') : String(this.lastSessionId || '')
     const data = {
@@ -1488,20 +1261,7 @@ const BrowserCtl = {
     }
     return null
   },
-  /* 问用户一次（浏览器帧通道）：回 'allowed-once' | 'rejected' | 'cancelled'
-     | { outcome, answer, selected }（求助卡答了话时是对象）。
-
-     等待口径（本次需求 · 用户已确认）：**永久等待，不超时、不自动放行**。
-     旧实现有一条 10 分钟硬编码 setTimeout —— 到点就把这一问按「已取消」收场，
-     用户还在页面上登录（或刚点完卡）就被当成「没答过」，看上去就是「答了没反应 /
-     会话自己卡死」。只有三条路能结束这一问：
-       ① 用户在卡上作答（渲染层 interact kind:'browser'）；
-       ② 用户点「稍后 / 中断 / 撤销这张卡」—— 渲染层发同一条 interact（rejected / abort）
-          + 终止本轮，本轮的收尾（handleRun 的 finally → abortBridgePending）会把它清掉；
-       ③ 本轮自己结束（收尾撤卡，同上）。
-     另有一条保命线：渲染层发现这张卡所属的那一轮已经不在了（死卡，例如网关重启后
-     残留）会发一条 outcome:'rejected' 的 abandon 帧，这里照常 resolve，模型因此
-     继续往下走，而不是等一个永远不会来的答案。 */
+  /* 问用户一次（浏览器帧通道）：回 'allowed-once' | 'rejected' | 'cancelled' */
   ask(key, sessionId, askData) {
     return new Promise((resolve) => {
       const id = crypto.randomUUID()
@@ -1577,11 +1337,7 @@ const BrowserCtl = {
 
     if (op === 'status') return { ok: true, result: this.status() }
 
-    /* ── 用途闸（本次需求 · 拷问共识）───────────────────────────────────────
-       browser_help 只用于与浏览器 / 当前页面有关的事：与浏览器无关的求助在这里就拦下。
-       位置很要紧 —— 放在下面「按需自动拉起」之前：一次越界的求助不该顺手把一只浏览器
-       拉起来（白开一个进程），也不该发出任何卡。拒绝时把引导文本作为工具错误回给模型，
-       它随即改用 ask_user_question（用户看到的就是正常的询问卡）。判据见 helpRefusal。 */
+    /* ── 用途闸（本次需求 · 拷问共识） */
     if (op === 'help') {
       const refuseWhy = this.helpRefusal(key, sessionId)
       if (refuseWhy) {
@@ -1604,11 +1360,7 @@ const BrowserCtl = {
          想看真窗口只有一条路：用户在求助卡上亲手点「用真窗口打开」（见 open()）。 */
       const r = await BrowserHost.ensureBrowser({ profileDir: profileDirOf(dsh), dshHome: dsh, visible: !!params.visible })
       await BrowserHost.setDownloadDir(downloadDirOf(dsh)).catch(() => {})
-      /* 会话启用浏览器的默认形态 = **内部界面**：进程照常起（登录态不变），但真实窗口
-         立刻移出可视区 —— 用户口径是「启用时不该另开一个新窗口，画面就来内部的实况区」。
-         不在这里停靠的后果：spawn 出来的窗口戳在屏幕上，只有「渲染层恰好开着右栏去开流」
-         那条路才会搬运它（右栏没开 / 焦点不在该会话时根本不会开流）→ 用户看到多一只 Edge。
-         用户从求助卡点过「用真窗口打开」的那一轮例外：mode === 'detached' 时不搬回去（见 viewStart）。 */
+      /* 会话启用浏览器的默认形态 = **内部界面**：进程照常起（登录态不变），但真实窗口 */
       if (BrowserHost.viewStatus().mode !== 'detached') {
         try { await BrowserHost.parkSessionWindow() } catch { /* 搬不动：实况侧有 fallback 兜底 */ }
       }
@@ -1654,12 +1406,7 @@ const BrowserCtl = {
     }
 
     if (op === 'help') {
-      /* 浏览器求助：登录墙 / 待验证 / 需补充信息 / 卡住 / 危险动作。
-         **与询问模式（ask_user_question 的询问卡）完全同一套**（用户已确认的口径）：
-         参数收 questions[]（旧参数 message + options 折成一道题）、卡片就是那张询问卡、
-         回执就是 answers[]。kind 只作语义与标题，并决定登录类是否自动进入接管。
-         登录类：这一问开始时接管（他的动作优先，Agent 动作一律被拒），用户作答即交还
-         —— 卡上不再有「接管 / 交还」按钮，所以「回答」就是「我处理完了」。 */
+      /* 浏览器求助：登录墙 / 待验证 / 需补充信息 / 卡住 / 危险动作。 */
       /* 用途闸已在 handle() 开头过掉（那里拦是为了不白拉起浏览器），这里直接发问。 */
       const kind = String(params.kind || 'blocked')
       const questions = helpQuestionsOf(params)
@@ -1683,10 +1430,7 @@ const BrowserCtl = {
         takeover: kind === 'login',
       }
       this.push({ kind: 'help', text: `${askData.title}：${(askData.message || questions.map((q) => q.question).join(' / ')).slice(0, 200)}` })
-      /* 登录类求助：接管（他的动作优先，Agent 动作一律被拒），但**形态仍是内部界面**
-         —— 用户口径：接管 / 登录也走右栏实况区，不再为了「看见窗口」把真窗口抬出来
-         （bringToFront 是「又开出一个窗口」的第二条来源）。真窗口改由右栏实况区那枚
-         「用真窗口打开」小键给（见 BrowserCtl.open）。 */
+      /* 登录类求助：接管（他的动作优先，Agent 动作一律被拒），但**形态仍是内部界面** */
       if (kind === 'login') BrowserHost.setTakeover(true, sessionId)
       const outcome = await this.ask(key, sessionId, askData)
       if (kind === 'login') BrowserHost.setTakeover(false, sessionId)
@@ -1710,14 +1454,7 @@ const BrowserCtl = {
   },
 }
 
-/* ── browser_help 的题面 / 答案归一（本次需求：求助卡 = 询问模式那张卡）──────────
-   题面（helpQuestionsOf）：
-     · 新形状 questions[]：逐题裁长、补 id（q1 / q2 …）、选项同时收字符串与
-       {label, description}（询问卡把 description 渲染成选项下的第二行）；
-     · 旧形状 message（+ options）：折成**一道题** —— 老提示词、老会话续跑照旧弹得出卡；
-     · 两者都没有：回空数组，由渲染层按卡上的题面兜底（题面 = 求助说明 + 默认「我已处理，继续」）。
-   答案（helpAnswersOf）：与题面同一顺序回 answers[]（每题 id + selected[]），
-   题面里没列到的答案也不丢 —— 模型拿到的形状与 ask_user_question 一模一样。 */
+/* ── browser_help 的题面 / 答案归一（本次需求：求助卡 = 询问模式那张卡） */
 function helpOptionOf(o) {
   if (o && typeof o === 'object') {
     const label = String(o.label || o.title || '').trim().slice(0, 200)
@@ -1827,23 +1564,7 @@ function normSessionId(sessionId) {
     .slice(0, 120)
 }
 
-/* 续跑可用性判据 —— **第一道闸(必要不充分)**:<DSH_HOME>/sessions 下是否真的存着这个
-   会话的日志。运行时侧 dsh-session-persistence-jsonl 的落盘布局是:
-     - 0.3 起(SESSION_FORMAT_VERSION = 4):
-         <root>/<projectKey(cwd)>/<sid>/session.v4.jsonl.zstd (默认 zstd)
-         <root>/<projectKey(cwd)>/<sid>/session.v4.jsonl      (compression: none)
-     - 历史 v0(0.2 及更早):
-         <root>/<projectKey(cwd)>/<sid>/session.jsonl[.zstd]
-   project 目录名由 workspace 推导、宿主未必拿得准,所以按 sid 扫 sessions 下的一层
-   project 目录,任一命中即「本机存过这个会话」(session id 全局唯一,不会串到别的 workspace)。
-   文件在盘 ≠ 续得上:真续与否还看这台 runtime 有没有该会话的 live 句柄(状态 A 同进程
-   命中)、或能否经续跑轮 run 前的 session/resume 握手从盘上恢复(状态 B 跨进程恢复);
-   只有两者都不成才走 RESUME_UNAVAILABLE(状态 C)。完整三态见 dsh/DESIGN.md「断点续跑契约」。
-   刻意只依赖 node 内置 fs/path、纯只读(不建目录 / 不打日志 / 不起 runtime):测试可以
-   用 vm 把 normSessionId / SESSION_LOG_FILES / resumeSessionExists 抠出来,配假目录
-   夹具直接跑,不需要真实 LLM。
-   注:运行时给 sid 做路径编码时只放行 [A-Za-z0-9._-],其余转成 `~XXXX`;网关自铸与
-   宿主回传的 id 都是 `session-<hex>` 形态,净化即恒等,因此这里直接按净化后的 sid 找目录。 */
+/* 续跑可用性判据 —— **第一道闸(必要不充分)**:<DSH_HOME>/sessions 下是否真的存着这个 */
 const SESSION_LOG_FILES = ['session.v4.jsonl.zstd', 'session.v4.jsonl', 'session.jsonl', 'session.jsonl.zstd']
 
 function resumeSessionExists(dshHome, sessionId) {
@@ -1870,16 +1591,7 @@ function resumeSessionExists(dshHome, sessionId) {
   return false
 }
 
-/* 运行时侧 dsh-session-persistence 的「盘上日志接不上」冲突文案(续跑专属)。接入
-   session/resume 桥(见 plugins/session-resume-server.mjs)后,续跑轮先经握手让运行时从
-   盘上恢复(状态 B 跨进程真续),同进程命中更是零开销(状态 A)—— 故 persistence 的
-   `(id collision)` 只在**真正不可恢复**时出现:老运行时没有 session/resume 而回落原
-   create 语义(新 runtime 以「新会话 + 只有续跑指令的 seed」去碰盘上旧日志,persistence
-   在 session/created 判前缀不符即抛),或恢复被拒后仍落到 create 路径。对宿主的语义与
-   RESUME_UNAVAILABLE 相同:续不上 → 退回整轮重发,绝不能把它当普通错误透传(宿主会拿
-   同一个 dead id 连撞 5 次重发预算)。三态见 dsh/DESIGN.md「断点续跑契约」。
-   命中返回按 RESUME_UNAVAILABLE 契约转译的文案(前缀是宿主识别口径,改契约要同改宿主);
-   未命中返回空串。只应在续跑轮(resumed=true)上调用。 */
+/* 运行时侧 dsh-session-persistence 的「盘上日志接不上」冲突文案(续跑专属)。接入 */
 const RESUME_COLLISION_RE = /\(id collision\)|persisted log on disk|does not match this live session|persisted at a different cwd|bound to a different live session/
 
 function resumeCollisionMessage(message, sid) {
@@ -1892,11 +1604,7 @@ function resumeCollisionMessage(message, sid) {
   )
 }
 
-/* 图像附件:按 dsh-attachment-local 的内容寻址布局,把图像写入
-   DSH_HOME/attachments/v1/objects/<sha 前2位>/<sha256>,
-   返回 harness 用户消息的 image 内容块(引用 attachmentId)。
-   readImageFile 会用 sharp 校验 mediaType/bytes/宽高,故此处用同一
-   sharp 探针取值,保证元数据一致。 */
+/* 图像附件:按 dsh-attachment-local 的内容寻址布局,把图像写入 */
 const ATTACH_MIME = {
   png: 'image/png',
   jpeg: 'image/jpeg',
@@ -1956,24 +1664,14 @@ async function attachImages(home, paths) {
   return out
 }
 
-/* SDK 握手：可重试的失败有两类 ——
-   ① `no adapter registered`：运行时组合的 settings 文档由 chokidar 异步载入，llm-pi-ai
-      的 mtnode/pi-ai 路由在起机约 0.5~1s 后才注册进适配器表（见下）；
-   ② 握手超时（timed out after … waiting for dsh profile …）：冷起偶发慢，SDK 的
-      start() 失败时会 close 掉旧客户端、换一只新的，所以重试 = 换一台新子进程重来。
-   ③ 以外的一律上抛（宿主拿可读错误）。超时重试单独限次：每次最多等
-   INITIALIZE_TIMEOUT_MS（60s），别让一条真挂住的运行时把这一轮拖成几分钟。 */
+/* SDK 握手：可重试的失败有两类 —— */
 function warmHandshakeRetryable(err) {
   const msg = String((err && err.message) || err || '')
   const name = (err && err.name) || ''
   return /no adapter registered/.test(msg) || name === 'RequestTimeoutError' || /waiting for dsh profile/.test(msg)
 }
 
-/* SDK 握手预热:运行时组合的 settings 文档由 chokidar 异步载入,
-   llm-pi-ai 的 mtnode/pi-ai 路由在启动约 0.5~1s 后才注册进适配器表。
-   立即 initialize 会在首个请求报 "no adapter registered for provider ..."
-   (deepseek-official 由 SDK 服务端自挂载,首试即成功)。失败仅重试该握手,
-   运行时进程保持存活。 */
+/* SDK 握手预热:运行时组合的 settings 文档由 chokidar 异步载入, */
 async function warmStartHarness(harness) {
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
   let lastErr
@@ -2004,11 +1702,7 @@ function runtimeKey(workspace, model, maxTokens, provider, apiKey, baseUrl, prov
   return [workspace, model, maxTokens, provider, secret, baseUrl ?? '', provHash, eff].join('|')
 }
 
-/* 组合层指纹:压缩档位 / 子代理策略都写在 cordis.yml 里,而 runtime 只在冷起那一刻读一次
-   组合行(见下方 getRuntime 的 patches: [CORDIS_PATH])。复用空闲 runtime 就会一直沿用
-   旧策略 —— 用户把「上下文压缩」改成自定义档、宿主也把组合行改好了,会话却仍按低档
-   压,看起来就是「自定义没生效」。指纹(改档位时 syncCompactPolicy 才会重写这份文件,
-   字节没变不落盘)并进 runtime key:组合行一变,下一轮必然冷起一台新运行时。 */
+/* 组合层指纹:压缩档位 / 子代理策略都写在 cordis.yml 里,而 runtime 只在冷起那一刻读一次 */
 function cordisStampOf() {
   try {
     const st = statSync(CORDIS_PATH)
@@ -2039,33 +1733,18 @@ async function getRuntime(workspace, model, maxTokens, provider, apiKey, baseUrl
   const searchKey = String(webSearchApiKey || '').trim() || String(apiKey || '').trim()
   const personaHash = crypto.createHash('sha1').update(String(hostPersona || '')).digest('hex').slice(0, 12)
   const pureOn = !!pure
-  /* 按运行裁剪工具负载（两个标记都进 runtime key + spawn env，见下方 lean: / nc:）：
-     · leanOn     —— 设置里的「精简工具负载」：运行时不注册 mtnode_app / mtnode_vision；
-     · noCanvasOn —— 用户声明「与画布无关」的运行：不注册 mtnode_canvas_get /
-                     mtnode_canvas_edit / mtnode_app（这一轮本来就不碰画布）。
-     画布智能节点（agent_task / proc_text 智能模式）不进 noCanvasOn：它可以用画布工具。
-     真正的丢弃动作在 canvas-plugin.mjs 的 register()（唯一判定点），这里只下达标记。 */
+  /* 按运行裁剪工具负载（两个标记都进 runtime key + spawn env，见下方 lean: / nc:）： */
   const leanOn = !!lean
   const noCanvasOn = !!noCanvas
   /* 第四个整档标记：浏览器工具（browser_*）只给会话用。画布智能节点 / 用户声明的
      「与画布无关」会话 / 长任务未授权环节都由宿主打这一位 → 运行时整只不注册
      browser-plugin.mjs（约 12 个工具的 schema 一步都不发）。 */
   const noBrowserOn = !!noBrowser
-  /* 第五个整档标记：真机调试（mtnode_gui）只给**应用开发会话**这一档。
-     宿主在「这条会话属于某个应用」时打这一位 → 运行时才注册 gui-plugin.mjs，会话因此
-     能开应用自己的窗口、点一遍、读文字、截图（GUI 动作在主进程执行，帧走同一条交互桥）。
-     其余会话 / 助手 / 画布智能节点 / 长任务不打这一位：工具定义（约 4.5K 字符/步）
-     与「能点用户窗口」的能力都不该给它们。 */
+  /* 第五个整档标记：真机调试（mtnode_gui）只给**应用开发会话**这一档。 */
   const appDebugOn = !!appDebug
-  /* 第六个整档标记：开发调试（mtnode_dev）。判据 = 「扩展能力管理 → 开发调试」总开关
-     （renderer/app-db.js 的 dshDevToolsOn）随 run 参数下发，默认关。开着的那一轮注册
-     dev-plugin.mjs，会话因此能自己起一只隔离的调试实例、用 CDP 驱动它、改完再复验。
-     与 gui 档不同：它不点用户正在用的那只，只碰自己 spawn 的那只（数据目录硬校验在主进程）。 */
+  /* 第六个整档标记：开发调试（mtnode_dev）。判据 = 「扩展能力管理 → 开发调试」总开关 */
   const devDebugOn = !!devDebug
-  /* 第三通道 hideTools：宿主按运行算出的「这一轮根本不该存在的工具名」清单（数组或
-     逗号串）。归一只认 tool-visibility.mjs 的白名单、去重、字典序排序 —— 同一档会话
-     每轮算出的字符串逐字相同，指纹才稳定，提示缓存才不会被打爆。pure 轮画布 / 数据库
-     等插件已被 cordis 整体禁用，名单无意义 → 归零。 */
+  /* 第三通道 hideTools：宿主按运行算出的「这一轮根本不该存在的工具名」清单（数组或 */
   const hiddenEnv = pureOn ? '' : normalizeHiddenTools(hideTools).join(',')
   const hxHash = hiddenEnv
     ? crypto.createHash('sha1').update(hiddenEnv).digest('hex').slice(0, 12)
@@ -2082,10 +1761,7 @@ async function getRuntime(workspace, model, maxTokens, provider, apiKey, baseUrl
     provider,
     apiKey,
     baseUrl,
-    /* lean: / nc: = 两个可见工具集标记。它们改变的是「运行时里注册了哪些工具」，
-       即固定前缀的 tools 段本身 —— 不进 key 就会出现同一台运行时被两种可见集复用，
-       既打爆提示缓存又让「精简」变成随机行为，所以必须与 pure: / tl: 同级。
-       hx: = 同一件事的第三通道（按名字的隐藏名单，见 hideTools），同一档必得同一台。 */
+    /* lean: / nc: = 两个可见工具集标记。它们改变的是「运行时里注册了哪些工具」， */
     (envPatch ? JSON.stringify(envPatch) : '') + '|ws:' + searchKey.slice(0, 8) + '|hp:' + personaHash + '|pure:' + (pureOn ? '1' : '0') + '|tl:' + tlHash + '|lean:' + (leanOn ? '1' : '0') + '|nc:' + (noCanvasOn ? '1' : '0') + '|nb:' + (noBrowserOn ? '1' : '0') + '|ad:' + (appDebugOn ? '1' : '0') + '|dd:' + (devDebugOn ? '1' : '0') + '|hx:' + hxHash,
     effort,
     /* cc: = 组合行指纹（见 cordisStampOf）。压缩档位只写在 cordis.yml 里、冷起时才读，
@@ -2109,19 +1785,11 @@ async function getRuntime(workspace, model, maxTokens, provider, apiKey, baseUrl
   if (searchKey) env.DEEPSEEK_API_KEY = searchKey
   else if (apiKey) env.DEEPSEEK_API_KEY = apiKey
   else delete env.DEEPSEEK_API_KEY
-  /* dsh 0.2 的 llm-deepseek 把 baseURL 当「Messages 兼容根」，自己拼 /v1/messages；
-     而 MTNode 配置里存的是 OpenAI 兼容根（https://api.deepseek.com）—— 直接下发会打到
-     https://api.deepseek.com/v1/messages（实测 404）。归一规则见 messages-base-url.mjs：
-     只给官方裸根补 /anthropic，其它端点原样透传。 */
+  /* dsh 0.2 的 llm-deepseek 把 baseURL 当「Messages 兼容根」，自己拼 /v1/messages； */
   if (baseUrl) env.DEEPSEEK_BASE_URL = messagesBaseUrl(baseUrl)
   else delete env.DEEPSEEK_BASE_URL
   delete env.DSH_PERMISSION_MODE
-  /* 遥测关断:dsh 基座的组合里自带两行 OTel(dsh-otel / dsh-session-telemetry-otel,
-     FEEDBACK_ONLY 口径),它们在这台机器的运行时里导入失败 —— 每次启动都在 stderr 刷两条
-     `failed to import`(实测:这两个包单独 import 都成功,是运行时导入路径的问题,不是缺依赖)。
-     两行的**稳定**关断在 cordis.yml(按 id 标 disabled);这里再补 dsh 官方退出开关:
-     任何非空值即禁用(含 '0'/'false'),组合里没有遥测行时它无副作用。不参与 runtime key:
-     它不影响模型能力 / 工具集,换档不必多起进程。 */
+  /* 遥测关断:dsh 基座的组合里自带两行 OTel(dsh-otel / dsh-session-telemetry-otel, */
   env.DSH_TELEMETRY_DISABLED = '1'
   /* BongoChat：人设经环境变量注入运行时插件（dsh-system-prompt 不读 settings.yaml） */
   const personaText = hostPersona && String(hostPersona).trim()
@@ -2132,13 +1800,7 @@ async function getRuntime(workspace, model, maxTokens, provider, apiKey, baseUrl
     delete env.MTNODE_CHAT_ISOLATE
     delete env.MTNODE_HOST_PERSONA
   }
-  /* 纯净模式：注入 MTNODE_PURE=1 给运行时。pure-prompt 插件据此在系统提示装配时
-     清空全部 system prompt 段与运行时上下文；MTNODE_PURE_TOOLS 再让
-     mtnode-tool-visibility 按 PURE_DROP_TOOLS 装 restrict({ deny }) —— 只摘 MTNode
-     自己注入的工具（画布 / 数据库 / 识图子代理 / 浏览器 / 媒体 / 素材…）。
-     引擎自带的读 / 写 / 命令 / 联网 / read_image 识图 / 待办 / 子代理一律保留：
-     纯净模式只排除 MTNode 相关的注入，模型自身能力与 dsh 独立运行基本一致
-     （用户口径 · 本轮修正；以前是十一只的 allow 白名单，把识图一起挡掉了）。 */
+  /* 纯净模式：注入 MTNODE_PURE=1 给运行时。pure-prompt 插件据此在系统提示装配时 */
   if (pureOn) env.MTNODE_PURE = '1'
   else delete env.MTNODE_PURE
   if (pureOn) env.MTNODE_PURE_TOOLS = '1'
@@ -2172,12 +1834,7 @@ async function getRuntime(workspace, model, maxTokens, provider, apiKey, baseUrl
      pure 运行由 handleRun 预先裁空（toolsJson === ''），此处无需再判 pure。 */
   if (toolsJson) env.MTNODE_TOOLS_JSON = toolsJson
   else delete env.MTNODE_TOOLS_JSON
-  /* 上下文溢出自动恢复（运行时插件 mtnode-overflow-recovery，见 cordis.yml 该行的契约）：
-     值 = 允许的自动恢复次数，1 = 默认配额（**一次**压缩 + 同轮重发）。
-     为什么必须有这一行：插件的 apply() 首行就是「env 缺席 = 整链 no-op」，缺了它整套恢复
-     等于没装。父进程显式设成 0 / off 时仍然尊重（给排障留一个手动关闸）。
-     恢复只发生在**本次会话内**（截断工具结果 + 把较早区间摘要成 checkpoint + 原 step 重发），
-     不改任何声明窗口或压缩档位 —— 服务端报的那个 32768 只当线索，不当真值。 */
+  /* 上下文溢出自动恢复（运行时插件 mtnode-overflow-recovery，见 cordis.yml 该行的契约）： */
   if (!env.MTNODE_OVERFLOW_RECOVERY) env.MTNODE_OVERFLOW_RECOVERY = '1'
   if (envPatch) Object.assign(env, envPatch)
 
@@ -2224,10 +1881,7 @@ async function getRuntime(workspace, model, maxTokens, provider, apiKey, baseUrl
             continue
           }
           if (isSpeech === null) isSpeech = false
-          /* 逐帧兜底:net socket 的 data 回调里抛出任何异常都没有人接管 —— 整个网关进程当场
-             退出(此前这里引用了一个已被改名删掉的变量,一投交互帧 ReferenceError 掀翻全仓
-             AI,且只在下次请求时才懒重启)。单帧出错只 abort 它自己那一条交互并留痕,
-             桥与其余帧继续。 */
+          /* 逐帧兜底:net socket 的 data 回调里抛出任何异常都没有人接管 —— 整个网关进程当场 */
           try {
             onBridgeFrame(key, m, s)
           } catch (err) {
@@ -2267,10 +1921,7 @@ async function getRuntime(workspace, model, maxTokens, provider, apiKey, baseUrl
   env.MTNODE_SPEECH_PORT = String(bridgePort)
   env.MTNODE_SPEECH_TOKEN = speechToken
   speechRuntimes.set(key, { port: bridgePort, token: speechToken })
-  /* 思考强度生效档:经 env 下达给运行时 mtnode-effort 插件(在 agent/request waterfall
-     上逐步把档位提案进模型请求)。settings.yaml 的 llm-deepseek.reasoningEffort 只留
-     兜底默认(见 applySettings),档位切换只冷起新 runtime(档位在 runtime key 里),
-     不再触发 settings 热重载。effort 参数由 handleRun 传入归一后的 runEffort。 */
+  /* 思考强度生效档:经 env 下达给运行时 mtnode-effort 插件(在 agent/request waterfall */
   if (effort) env.MTNODE_EFFORT = String(effort)
   else delete env.MTNODE_EFFORT
   bridgeServers.set(key, bridgeState)
@@ -2283,12 +1934,7 @@ async function getRuntime(workspace, model, maxTokens, provider, apiKey, baseUrl
   const settingsOverlay = home && existsSync(managedSettingsPatchPath(home)) ? managedSettingsPatchPath(home) : ''
   entry.harness = (async () => {
     const harness = new DeepSeekHarness({
-      /* 0.2 launcher：profile + patch。cordis.yml 是叠加在内置 sdk profile
-         （@deepseek-ai/dsh-base + @deepseek-ai/dsh-sdk-app 两层）之上的 MTNode 补丁层；
-         bin 由 SDK 解析自己同版本的 @deepseek-ai/dsh（版本不一致会显式报错）。
-         patches 的顺序 = 层序：cordis.yml（MTNode 组合）在前，宿主托管设置叠加层在后
-         （applySettings 每次运行前整份重写，见 writeManagedSettingsPatch），
-         用户自己的补丁在 profile 目录里、由运行时自己最后应用。 */
+      /* 0.2 launcher：profile + patch。cordis.yml 是叠加在内置 sdk profile */
       profile: 'sdk',
       ...(RUNTIME_BIN ? { dshBin: RUNTIME_BIN } : {}),
       /* 握手预算（默认只有 10s，见 INITIALIZE_TIMEOUT_MS） */
@@ -2344,13 +1990,7 @@ async function getRuntime(workspace, model, maxTokens, provider, apiKey, baseUrl
 }
 
 /* mtnode-bridge 帧路由:挂起 → 转发给对应 run 的渲染层事件 */
-/* ── 语音通道的实现（mtnode-speech）──────────────────────────────────────
-   三类角色：
-     · 渲染层 → 网关（本地协议方法 `speech`）：state / prepare / cancel / transcribe；
-     · 网关 → 运行时（这条回环 socket）：同样的 action 加一枚 id；
-     · 运行时 → 网关的主动帧（speech-state）：准备状态变化，转成宿主事件 `speech-state`。
-   没有在途 run 时也要能用：speech 方法会按需把这台 workspace 的运行时拉起来
-   （buildRuntime 幂等，key 相同即复用）。 */
+/* ── 语音通道的实现（mtnode-speech） */
 
 /** 语音 socket 连上时登记 */
 function registerSpeechSocket(key, socket) {
@@ -2440,18 +2080,12 @@ async function handleSpeech(params) {
   const action = String(p.action || 'state')
   const workspace = String(p.workspace || p.cwd || '').trim()
   if (!workspace) throw new Error('缺少 workspace：语音输入要绑定一台工作区运行时')
-  /* 语音运行时是一台**专用档**（key 里带 voice 标记）：它与「某一轮 run」无关，也不该
-     被某轮的取消 / 换档带着走 —— 复用同一台的话，一次语音请求可能撞进用户正在跑的会话。
-     key 只由 workspace 决定，同一张画布反复录音始终复用同一台（模型 / 密钥都为空，
-     识别在 CPU 上跑，不碰用户的服务商配置）。 */
+  /* 语音运行时是一台**专用档**（key 里带 voice 标记）：它与「某一轮 run」无关，也不该 */
   let voiceKey = pickRuntimeKey(
     runtimeKey(workspace, '', 0, 'voice', '', '', '|voice', ''),
     'speech'
   )
-  /* 运行时不在池里就先拉起来（幂等）：用户点录音时可能这台画布还没跑过任何一轮。
-     插件建连时是按**被拉起的那台**登记的，所以拉起后用它回报的 key 去找通道
-     （pickRuntimeKey 在「有在途 run 占着同一个 baseKey」时会派生出 ##speech 变体，
-     事先算出的 voiceKey 就不一定是最终那台）。 */
+  /* 运行时不在池里就先拉起来（幂等）：用户点录音时可能这台画布还没跑过任何一轮。 */
   if (!speechSockets.has(voiceKey)) {
     const rt = await getRuntime(
       workspace, undefined, undefined, undefined, undefined, undefined, '', undefined, undefined,
@@ -2500,16 +2134,7 @@ function onBridgeFrame(key, m, socket) {
   }
   if (m.t !== 'question' && m.t !== 'approval' && m.t !== 'canvas' && m.t !== 'db' && m.t !== 'facts' && m.t !== 'recall' && m.t !== 'shot' && m.t !== 'tool' && m.t !== 'asset' && m.t !== 'manifest' && m.t !== 'browser' && m.t !== 'gui' && m.t !== 'dev' && m.t !== 'web-tool') return
   const claim = claimOf(key)
-  /* 归属校验:交互帧一律自带发起轮的 session id(question/approval 来自 bridge-plugin,
-     canvas/db 来自 canvas-plugin/db-plugin、facts 来自 ai-facts-plugin(MTNode AI 事实库)、
-     recall 来自 session-recall-plugin(会话反查 → 宿主按会话存储取早期原文)、
-     tool 来自 tools-plugin 的 exec agent),
-     网关据此判定「这帧属不属于此刻在跑的这一轮」。与本轮对不上 = 预热轮('ok')在问话,
-     或上一轮遗留的后台 job / 子代理现在才醒过来发起交互。这类帧一旦弹进当前会话就是
-     死框(答案送回一个没人听的 session,点了毫无反应),所以直接 abort:运行时侧那个
-     工具以失败收场,模型继续往下走。画布/数据库/工具帧绝不盲目执行 —— 这正是
-     「跑着跑着多出一个确认框、回答后执行无效」的成因,现在同规矩处理。
-     不带 sessionId 的帧同样按越权处理(fail closed)——归属不明的交互不该出现在任何会话里。 */
+  /* 归属校验:交互帧一律自带发起轮的 session id(question/approval 来自 bridge-plugin, */
   const sid = typeof m.sessionId === 'string' ? m.sessionId : ''
   if (!claim || !claim.reqId) {
     rejectBridgeFrame(key, claim, m, socket, sid)
@@ -2519,18 +2144,12 @@ function onBridgeFrame(key, m, socket) {
     rejectBridgeFrame(key, claim, m, socket, sid)
     return
   }
-  /* 浏览器帧（browser_* 工具面）：与 canvas / db 同源 —— 同样要过归属门控（上面两道），
-     同样不进 bridgePending（它自己的问答用 BrowserCtl.ask，不占通用交互 id 空间）。
-     区别只在「谁执行」：画布帧转给渲染层执行，浏览器帧由网关进程内的 browser-host
-     直接驱动本机 Edge/Chrome（CDP），并把结果原路回给运行时插件。 */
+  /* 浏览器帧（browser_* 工具面）：与 canvas / db 同源 —— 同样要过归属门控（上面两道）， */
   if (m.t === 'browser') {
     void handleBrowserFrame(key, m, socket)
     return
   }
-  /* 服务端工具扩展块（联网搜索 / 阅读链接）：上游 SSE 里旁路出来的块由**运行时插件**
-     经这条桥递上来，网关原样转成宿主帧（{event:{reqId,type:'deepseek-web-tool',data:ext}}）。
-     归属门控与其它交互帧一致（上面两道已过），只是不需要回执 —— 它是一个单向事件，
-     所以不进 bridgePending，也不写回 socket。老运行时不会发这类帧：没有它一切照旧。 */
+  /* 服务端工具扩展块（联网搜索 / 阅读链接）：上游 SSE 里旁路出来的块由**运行时插件** */
   if (m.t === 'web-tool') {
     const ext = m.ext && typeof m.ext === 'object' ? m.ext : null
     if (ext) out(extensionFrame(claim.reqId, ext))
@@ -2586,21 +2205,12 @@ async function handleBrowserFrame(key, m, socket) {
   }
 }
 
-/* 工具「准备态」累计器（本次需求 · 会话可视化对齐上游 dsh 0.2.0-rc.2）：
-   上游把 assistant/chunk 的 `tool-call-delta`（工具参数逐块流入的那一段）渲染成
-   「正在准备内容 N KB」的一行不可展开卡片（dsh-client-ui-tool 的 preparing 阶段）。
-   这里按 callId 累计 argumentsDelta 的字符数并限频下发 tool-preparing，
-   真实 tool/call 到达时清账（卡片就此转入「运行中」）。
-   只记两个数字 + 工具名：完整参数一个字符都不在这里攒（那是 tool/call 的事）。 */
+/* 工具「准备态」累计器（本次需求 · 会话可视化对齐上游 dsh 0.2.0-rc.2）： */
 const toolPrepAcc = new Map()
 const TOOL_PREP_MIN_GAP_MS = 120
 const TOOL_PREP_MAX_CALLS = 64
 
-/* 压缩帧（compaction/summary）的工具清单关联表：上游只给出被遮蔽事件的 seq
-   （shadowedSeqs），渲染层无法把 seq 映射回自己的消息 —— 故在同一次运行内按
-   (会话, seq) 记下 tool/call 的工具名，tool/result 再按 callId 把结果补上去；
-   summary 时只取 shadowedSeqs 命中的那几条。条目数 / 每条文本长度都设上限
-   （最多 20 条、结果截 500 字，与落盘口径一致），避免帧大到撑爆桥。 */
+/* 压缩帧（compaction/summary）的工具清单关联表：上游只给出被遮蔽事件的 seq */
 const toolSeqIndex = new Map()
 const TOOL_SEQ_INDEX_MAX = 4000
 const COMPACTION_TOOLS_MAX = 20
@@ -2679,12 +2289,7 @@ function compactionToolsOf(sid, seqs) {
    不再由 stream 合成增量（跨版本不双发）。原生 chunk 一律带 (turn,step)，这里只按它记；
    完整消息那一侧另用带内容指纹的键，就能同时容纳「同一步里多条完整消息」。 */
 const chunkSeen = new Set()
-/* 合成幂等键 = (turn,step) + 这条消息的内容指纹（正文总长 / 思考总长 / stream 条数）。
-   为什么必须带指纹：实测**同一个 (turn,step) 会先后出现不止一条 assistant/message**
-   （工具调用轮次里就是「先一条 reasoning + tool-call、文本为空，再一条 reasoning + 正文」，
-   两条 turn/step 完全相同）—— 只按 (turn,step) 记，第二条的思考与正文就整段不会合成，
-   正好又退回「思考不显示」。指纹让「同一条消息重复到达」判等（幂等），
-   「两条不同消息」判不等（都要发）。 */
+/* 合成幂等键 = (turn,step) + 这条消息的内容指纹（正文总长 / 思考总长 / stream 条数）。 */
 function chunkSeenKey(d) {
   const x = d || {}
   const msg = x.message || {}
@@ -2701,27 +2306,7 @@ function chunkSeenKey(d) {
     ':' + text.length + ':' + rlen + ':' + stream
 }
 
-/* 会话「思考 / 正文」增量的第二来源：完整的 assistant/message 里带的 stream 回放数据。
-   —— 为什么必须有它（本 bug 的真根因，别再当成渲染层问题）：
-   dsh 0.2 的运行时**不再向前端发 `assistant/chunk` 增量帧**（实测：连发 60 个会话日志
-   里 `assistant/chunk` 出现 0 次；每个 step 只有一条完整的 `assistant/message`），
-   而上面 mapNotification 的 assistant/chunk 分支正是 reasoning / text / tool-preparing
-   三类帧的唯一出口 —— 于是运行时明明思考了（message.content 里 reasoning 块有真文本），
-   宿主与渲染层一个字的思考增量都收不到：会话里既没有思考块，正文也不逐字出现
-   （只有 tool / tool-result 帧照常，卡片看起来是好的）。
-   0.2 把流式数据挪进了完整消息的 `stream` 字段：逐块 text 数组 + 每块之间的 dt 毫秒
-   数组，足以按原节奏复现这一次生成。本函数就做这件事：把 stream 还原成与
-   assistant/chunk 分支**完全同形**的帧（reasoning / text / say-end / tool-preparing）。
-   节奏：**默认 instant**（一条不延时地连发）。实测这条 assistant/message 是**生成完毕
-   之后**才到的（同一步里没有更早的同名事件），所以立刻连发就是「轮到就显示」，既不
-   假装逐字、也不白白多等一轮生成时间；想要逐字观感可以开
-   `MTNODE_STREAM_REPLAY=paced`（按 dt 限幅重放，用同步 sleep 保持 emit 顺序）。
-   跨版本兼容：
-     · 老运行时确实发 assistant/chunk → 该 (turn,step) 已登记，这里整步跳过（不双发）；
-     · 没有 stream（老网关 / 非流式生成）→ 不发增量，行为与接入前一致；
-     · 任何异常 → 一条帧都不发，只留一行日志，绝不影响这一轮收尾。
-   开关：env MTNODE_STREAM_REPLAY = `paced`（按 dt 重放）/ `0` / `off` / `false`（整关），
-   其余值 / 缺席 = instant。 */
+/* 会话「思考 / 正文」增量的第二来源：完整的 assistant/message 里带的 stream 回放数据。 */
 const STREAM_REPLAY_MAX_MS = 60
 const STREAM_REPLAY_BUDGET_MS = 20000
 function streamReplayDelay() {
@@ -2840,14 +2425,7 @@ function synthesizeChunksFromStream(p, emit, seen) {
   return emitted
 }
 
-/* 单次模型调用的用量记账（token 累计 + 逐模型台账 + 时间样本 + usage 帧）。
-   为什么必须抽成函数：dsh 0.2 的 usage **不再走 assistant/chunk**（实测 0.2 会话日志里
-   `assistant/chunk` 出现 0 次，usage 挂在完整 `assistant/message` 的 `data.usage` 上，
-   形如 {inputTokens,outputTokens,cacheReadTokens,cacheWriteTokens,totalTokens}），
-   于是 handleRun 的统计分支一条账都记不到：metrics 全是 0 → 会话里「上下文已用 0 / 1.0M tok」、
-   会话末尾的 Token 报告一个数都没有（本次需求要修的就是这个）。
-   两个来源（chunk 的 c.usage / message 的 data.usage）在 0.2 里互斥：原生 chunk 上不再带
-   usage，所以同一次调用只会经过这里一次，不存在双计。老运行时照旧走 chunk 那一支。 */
+/* 单次模型调用的用量记账（token 累计 + 逐模型台账 + 时间样本 + usage 帧）。 */
 function accountUsage(metrics, u, t) {
   const stepStart = Number(metrics.stepStart) || 0
   const stepTtft = Number(metrics.stepTtft) || 0
@@ -2891,11 +2469,7 @@ function mapNotification(n, emit, resumeCtx) {
     if (!ev) return
     switch (ev.type) {
       case 'assistant/message': {
-        /* dsh 0.2：增量帧缺席，流式数据骑在这条完整消息的 stream 字段上 —— 在这里把它
-           还原成 reasoning / text / say-end / tool-preparing 帧（见 synthesizeChunksFromStream
-           的文件头注释：不还原 = 会话里永远看不到思考与逐字输出）。
-           该 (turn,step) 已收到过原生 chunk 时整步跳过（跨版本不双发）。
-           注意用 break 不用 return：本函数末尾还有「原始事件透传」那一帧。 */
+        /* dsh 0.2：增量帧缺席，流式数据骑在这条完整消息的 stream 字段上 —— 在这里把它 */
         try {
           if (!chunkSeen.has(chunkSeenKey(ev.data))) synthesizeChunksFromStream(ev.data, emit, chunkSeen)
         } catch (e) {
@@ -2920,11 +2494,7 @@ function mapNotification(n, emit, resumeCtx) {
         /* 这个 (turn,step) 上真收到了原生增量块 → 该步的 assistant/message 不再由 stream 合成
            （见 synthesizeChunksFromStream），避免同一段文字被发两遍。 */
         chunkSeen.add(chunkSeenKey(ev.data))
-        /* turn/step 实测在 ev.data 这一层(真实 session.jsonl:
-           {type:'assistant/chunk', data:{turn:1, step:6, chunk:{…}}}),不在事件顶层;
-           少数适配器会把它们放到事件顶层或 chunk 上,故 data → 顶层 → chunk 逐级回落。
-           index 是内容块在该步内的序号。带上它们前端才能把一次回答切成段,
-           并让思考流与正文流各自归位。老渲染层忽略新字段即可,语义不变。 */
+        /* turn/step 实测在 ev.data 这一层(真实 session.jsonl: */
         const ed = ev.data || {}
         const meta = {
           turn: ed.turn ?? ev.turn ?? c.turn ?? 0,
@@ -2965,10 +2535,7 @@ function mapNotification(n, emit, resumeCtx) {
           const blk = c.block || (ev.data && ev.data.block) || {}
           if ((blk.type || c.blockType) === 'text') emit('say-end', { ...meta })
         }
-        /* usage 不在此处上报:handleRun 的统计分支会带上 provider/model 归属后再 emit,
-           否则客户端无法按模型分别累计 token。
-           注意这里是 break 而不是 return：本函数末尾还有一帧「原始事件透传」
-           （session-event，见文件末尾），提前 return 会让 assistant/chunk 整帧到不了前端。 */
+        /* usage 不在此处上报:handleRun 的统计分支会带上 provider/model 归属后再 emit, */
         break
       }
       case 'tool/call': {
@@ -3132,12 +2699,7 @@ function mapNotification(n, emit, resumeCtx) {
   }
 }
 
-/* 上一轮的工具账本落到「本轮专属」的一份文件里。为什么用文件：网关与运行时是两个进程，
-   文件是两者之间唯一不用改线协议的信道（运行时的适配器按 env MTNODE_WEB_TOOLS 里的
-   replayDir + 会话 id 取 <replayDir>/<sessionId>.json）。为什么不塞进 env：一份账本能到
-   64KB（单条 signature 约 1904 字符），env 装不下也不该装。空账本 = 删掉本会话那一份 ——
-   留着会让模型反复「看见」上一轮抓过的链接（回放是**本轮**的上下文，不是会话级缓存）。
-   落盘失败只留痕，绝不掐断这一轮。 */
+/* 上一轮的工具账本落到「本轮专属」的一份文件里。为什么用文件：网关与运行时是两个进程， */
 function stageWebToolReplay(home, sessionId, replay) {
   const root = String(home || process.env.DSH_HOME || '').trim()
   const sid = String(sessionId || '').trim()
@@ -3176,20 +2738,9 @@ async function handleRun(params) {
   const runIdKey = String(reqId == null ? '' : reqId).trim()
   const runPaused = () => !!runIdKey && pausedRuns.has(runIdKey)
   const runCancelled = () => !!runIdKey && cancelledRuns.has(runIdKey)
-  /* 失败报文收集:通知流里报过的 error(message,如 turn/end reason error 的 429/5xx)
-     与 catch 的 rawMessage 都收进来,finally 收尾时据此给失败轮 runtime 打
-     「续跑候选」保活标记(见 markResumeCandidate)。只有 error 事件会写它,
-     其余事件原样透传,语义不变。
-     唯一的例外是已暂停的这一轮:pause 之后运行时把 turn 以 aborted 收尾,有的实现
-     会把它报成 turn/end reason error —— 绝不能透给宿主(宿主的失败重发闸只看 error,
-     会把一次「暂停」当 429 类失败连重发 5 次,见 pausedRuns),就地吞掉并留一行日志。 */
+  /* 失败报文收集:通知流里报过的 error(message,如 turn/end reason error 的 429/5xx) */
   let runErrorMsg = ''
-  /* 本轮「运行时自己压过几次」（compaction/start 计数，只数根会话）。
-     容量拒收文案要分两种情形：第一次撞墙（还留着 /compact 的人工出路）与自动压缩
-     重试过仍在墙外（那三条里已经有一条被自动做过）。为什么看压缩帧而不是插件那句
-     诊断行：插件跑在 runtime 子进程里，它的 stderr 被 SDK 客户端收进 stderrTail，
-     只用于进程死亡诊断，网关进程内拿不到；而插件唯一的动作就是调 compactIfNeeded ——
-     压缩会话事件是同一件事在网关这侧的可见形态（见 capacityRejectMessageOf）。 */
+  /* 本轮「运行时自己压过几次」（compaction/start 计数，只数根会话）。 */
   let compactionCycles = 0
   const emit = (type, data) => {
     if (type === 'error' && data && typeof data.message === 'string' && data.message) {
@@ -3211,16 +2762,7 @@ async function handleRun(params) {
   let failForResume = ''
   /* 本次运行的取消标签:结束时只能清自己那条登记,别踩到同标签的下一轮 */
   const runTag = tagOf(cancelTag)
-  /* 本轮「真实轮」的 dsh session id:由网关铸造并显式传给 harness.run,
-     同时登记进 runtime 占用表,交互桥帧(question / approval)按它判归属。
-     形如 SDK 自己铸的 `session-<uuid去横线>`,运行时按未知 id 新建会话,语义与从前一致
-     (每轮一个新 session,预热轮也是各自一个),只是现在网关提前知道真实轮叫什么。
-     断点续跑(宿主带 resumeSession):盘上文件判据(**第一道闸**,见 resumeSessionExists)
-     通过才沿用它,否则照旧新铸 —— 运行时对未知 id 是「新建空会话」,静默续跑会让模型只
-     看到一句「继续」而彻底跑偏,所以第一道闸不过时必须先把 RESUME_UNAVAILABLE 报给宿主
-     (见下方分支),绝不带着假 session 起轮。文件在盘只是必要不充分:续跑轮在起真实轮前
-     另有 session/resume 握手做跨进程盘上恢复(见下方「session/resume 桥」段),两者都
-     不成才按 RESUME_UNAVAILABLE 契约收场(三态见 dsh/DESIGN.md「断点续跑契约」)。 */
+  /* 本轮「真实轮」的 dsh session id:由网关铸造并显式传给 harness.run, */
   const resumeWanted = normSessionId(resumeSession)
   const canResume = !!resumeWanted && resumeSessionExists(dshHome, resumeWanted)
   const resumed = canResume
@@ -3239,11 +2781,7 @@ async function handleRun(params) {
   /* 度量构建器在 try 内装配(需要 route/model 等),catch 里也要能记成本,故先声明 */
   let buildMetrics = null
   try {
-    /* 宿主点名续跑,但该会话在本机不可续跑(id 非法 / 会话文件不存在,例如被设置面板的
-       会话清理删掉、或 id 属于另一 workspace 的归档):立即以固定标记报错并收轮,
-       不起 runtime、不消耗任何 token —— 宿主据此退回「整轮重发」。
-       绝不允许静默降级成新 session:运行时对未知 id 是新建空会话,模型只看到一句
-       「继续」会彻底跑偏,而宿主以为续上了。 */
+    /* 宿主点名续跑,但该会话在本机不可续跑(id 非法 / 会话文件不存在,例如被设置面板的 */
     if (resumeWanted && !canResume) {
       emit('error', {
         message: `RESUME_UNAVAILABLE: 会话 ${resumeWanted} 在本机不可续跑（未找到 <dshHome>/sessions/*/${resumeWanted}/session[.v4].jsonl[.zstd]），请改为整轮重发`,
@@ -3257,24 +2795,13 @@ async function handleRun(params) {
       return
     }
     const hostPersonaText = String(hostPersona || '').trim()
-    /* 纯净模式「双清空」:宿主侧 systemPrompt 置空(app-assist.js / app-db.js 的 pure
-       分支) + 网关侧强制空预设文本 —— 两段都为空,下面的 sys 才为空,用户消息原样
-       直达模型,不拼【系统设定】前缀。引擎人设 / 运行时上下文由 pure-prompt 插件按
-       MTNODE_PURE 标记整段清除(两侧缺一都会让提示词漏进纯净会话)。 */
+    /* 纯净模式「双清空」:宿主侧 systemPrompt 置空(app-assist.js / app-db.js 的 pure */
     const pureFlag = !!pure
     const chatBareFlag = !!chatBare
-    /* 按运行裁剪工具负载（与 getRuntime 的 lean: / nc: 同源，同一轮同一台运行时）：
-       lean = 设置里的「精简工具负载」；noCanvas = 用户声明「与画布无关」的运行，
-       由渲染层按节点类型 / 会话开关决议后随 run 参数下发（见 renderer/app-db.js 的 dshRunOnce）。
-       纯净模式不靠这两个标记：它自己那一档（getRuntime 的 MTNODE_PURE_TOOLS →
-       restrict({ deny: PURE_DROP_TOOLS })）会把 MTNode 自有工具整份摘掉，所以这里
-       照旧把它们压回 0（两处结论一致，免得同一份可见集在宿主与网关两侧算法不同）。 */
+    /* 按运行裁剪工具负载（与 getRuntime 的 lean: / nc: 同源，同一轮同一台运行时）： */
     const leanFlag = !!lean && !pureFlag
     const noCanvasFlag = !!noCanvas && !pureFlag
-    /* 浏览器工具整档闸（与 getRuntime 的 nb: 同源）：仅会话可用 —— 画布智能节点 /
-       用户声明「与画布无关」的会话 / 长任务未授权环节由宿主打这一位，
-       运行时整只不注册 browser-plugin.mjs（含它的 12 个工具 schema）。
-       纯净模式不参与：它的 deny 名单里本来就有 browser_* 整族，整档闸装在不在都一样。 */
+    /* 浏览器工具整档闸（与 getRuntime 的 nb: 同源）：仅会话可用 —— 画布智能节点 / */
     const noBrowserFlag = !!noBrowser && !pureFlag
     /* 真机调试整档闸（与 getRuntime 的 ad: 同源）：只有应用开发会话由宿主打这一位
        （renderer/app-assist.js 按会话的 appId 下发 appDebug）→ 运行时才注册 mtnode_gui。
@@ -3288,23 +2815,10 @@ async function handleRun(params) {
     /* 目录同源服务商(如 opencode-go)映射回目录路由名,与 settings 注册一致 ——
        先定路由:思考档的归一化按路由能力表进行(deepseek-official 固定夹紧)。 */
     const route = routeOfProvider(provider, Array.isArray(mtnodeProviders) ? mtnodeProviders : [])
-    /* 思考档一律沿用宿主设置(预设不压档)。归一化收敛在 reasoning-effort.mjs(codex
-       reasoning_effort_for_request 式):off/none/无 → off(关闭思考)、空串 / 非法 → high;
-       按路由能力夹紧(不支持 → 同侧最近低档 → high 兜底,永不硬失败;off 不支持则退回最近
-       正档)。同一个 runEffort 三处共用:settings 只写兜底默认(见 applySettings)、
-       runtime key(换档冷起新运行时)、env MTNODE_EFFORT(运行时 mtnode-effort 插件按模型
-       能力再夹一次)。 */
+    /* 思考档一律沿用宿主设置(预设不压档)。归一化收敛在 reasoning-effort.mjs(codex */
     const rawEffort = String(effort ?? '').trim().toLowerCase()
     const runEffort = effortForRoute(rawEffort, route)
-    /* 联网搜索（DeepSeek 服务端工具）：宿主那枚全局开关（webTools.enabled）到这里再判一次
-       「这家能不能吃」，最终决定**本轮请求体声明不声明** deepseek_web_search /
-       deepseek_read_url（声明形状的唯一真源 = deepseek-web-tools.mjs；协议实测见
-       docs/deepseek-web-tools-probe.md —— type 写错上游直接 422，所以不支持的这家
-       一条都不加，绝不赌上游容错）。
-       为什么网关重判而不是全信宿主：route 在这一层才定形（deepseek-official /
-       mtnode_<route>），宿主的判据是它自己那份服务商类；两侧不一致时以真正发请求的
-       这一侧为准。思考档不参与声明 —— 开着思考时上游自己走 deep_search
-       （kind 由服务端决定），协议里没有对应的客户端参数。 */
+    /* 联网搜索（DeepSeek 服务端工具）：宿主那枚全局开关（webTools.enabled）到这里再判一次 */
     /* 这一家在中转清单里的原卡（route 是宿主发的 mtnode_<route>，卡上有 source / baseUrl）：
        中转卡的判据是 source，官方路由的判据是 id，自建代理退到 baseUrl —— 三个都交给同一个纯函数判。 */
     const webToolsCard =
@@ -3380,12 +2894,7 @@ async function handleRun(params) {
       const imgBlocks = await attachImages(dshHome || process.env.DSH_HOME || '', params.images)
       blocks.push(...imgBlocks)
     }
-    /* 会话附件（PDF / Word / 文本 / 表格）：照 DeepSeek「文件输入」的口径 —— 宿主上传
-       Files API 拿到 file_id，这里把标记写进正文尾巴，运行时插件在 fetch 层还原成服务商
-       原生附件部分（格式与自我保护的唯一真源在 llm-attachments.mjs）。
-       **file_id 只认创建它的那条通道**：把本轮真正发请求的主机名一并传下去，对不上的那条
-       由 attachPromptSuffix 改成本机路径（否则模型以为有附件、手里却没有 → 反复找文件）。
-       为什么不进 env：附件是每轮数据，写进 spawn env 会让每一轮都冷起一次运行时。 */
+    /* 会话附件（PDF / Word / 文本 / 表格）：照 DeepSeek「文件输入」的口径 —— 宿主上传 */
     const attachHost = (() => {
       if (route === 'deepseek-official') return 'api.deepseek.com'
       const cards = Array.isArray(mtnodeProviders) ? mtnodeProviders : []
@@ -3410,10 +2919,7 @@ async function handleRun(params) {
         （以前靠 allow 白名单顺带挡掉，现在白名单改成 deny 名单就得在这里显式清空）。 */
     const runTools = pureFlag ? [] : normRunTools(tools)
     const toolsJson = !chatBareFlag && runTools.length ? JSON.stringify(runTools) : ''
-    /* 联网搜索（DeepSeek 服务端工具）：上一轮的工具账本（原样，含 deepseek_read_url 的
-       signature）落到本轮专属的一份文件里，再把「声明了哪两条 + 账本目录」交给运行时
-       （spawn env MTNODE_WEB_TOOLS）。没开 / 没账本时 stage 传空数组 —— 顺手删掉本会话
-       那份陈旧文件（见 stageWebToolReplay）。 */
+    /* 联网搜索（DeepSeek 服务端工具）：上一轮的工具账本（原样，含 deepseek_read_url 的 */
     const replayFile = stageWebToolReplay(
       dshHome,
       runSession,
@@ -3439,16 +2945,10 @@ async function handleRun(params) {
           replayDir: replayFile ? path.dirname(replayFile) : undefined,
         })
       : ''
-    /* 走 envPatch 这条既有通道（applySettings 只投影服务商密钥，这里追加一枚）：
-       它既进 spawn env（getRuntime 的 Object.assign(env, envPatch)），又本来就在
-       runtime key 里（JSON.stringify(envPatch)）—— 换开关自动冷起新运行时，
-       不必再给 getRuntime 加位置参数。关掉要显式 delete。 */
+    /* 走 envPatch 这条既有通道（applySettings 只投影服务商密钥，这里追加一枚）： */
     if (webToolsJson) settings.envPatch.MTNODE_WEB_TOOLS = webToolsJson
     else delete settings.envPatch.MTNODE_WEB_TOOLS
-    /* 桌宠 BongoChat：这一档**无论有没有人设**都进对话隔离 —— 人设为空时
-       bongochat-prompt 把人设段与运行时上下文整份清空，该轮就真的不带任何提示词
-       （人设是可选的道具，不再当成隔离开关）。同一份 envPatch 既进 spawn env 又进
-       runtime key，切档自动冷起新运行时。 */
+    /* 桌宠 BongoChat：这一档**无论有没有人设**都进对话隔离 —— 人设为空时 */
     if (presetId === 'bongochat' || chatBareFlag) settings.envPatch.MTNODE_CHAT_ISOLATE = '1'
     else delete settings.envPatch.MTNODE_CHAT_ISOLATE
     if (chatBareFlag) settings.envPatch.MTNODE_CHAT_NO_TOOLS = '1'
@@ -3459,10 +2959,7 @@ async function handleRun(params) {
       leanFlag, noCanvasFlag, hideTools, noBrowserFlag, appDebugFlag, devDebugFlag,
     )
     runKey = rt.key
-    /* 占用成功 = 本轮的 session 归属已经钉死,第一时间报给宿主。
-       宿主只有拿到这个 id 才可能在崩溃/断线后点名续跑(resumeSession),所以必须在
-       起真实轮之前、而不是等 done 才说;resumed 表示这是沿用上一轮的旧会话。
-       运行时若自行另铸 id(版本漂移),首条 session.event 改判权威 id 时会再 emit 一次。 */
+    /* 占用成功 = 本轮的 session 归属已经钉死,第一时间报给宿主。 */
     emit('session', { sessionId: sessionOut, resumed })
     /* 权威 id 同步进在途表:steer / pause 下发给运行时要按它点名会话(见 inFlightRuns) */
     noteInFlightRun(reqId, { sessionId: sessionOut })
@@ -3476,18 +2973,7 @@ async function handleRun(params) {
       await closeRuntimeByKey(runKey)
       throw new Error('已请求终止')
     }
-    /* 新 spawn 的运行时首轮预热:运行时刚起机时插件装载 / 指令基线 / 技能目录加载
-       与首条消息之间存在竞态窗口,偶发把用户消息吞掉 → 模型只按系统提示回欢迎语。
-       先跑一条极短预热(ok)把运行时拉出竞态窗口,真实消息成为同一进程的第二轮,必定送达;
-       已复用的运行时跳过,零开销。
-       session 归属:预热轮显式用自己的 warm session(真实轮用 handleRun 顶部铸的
-       runSession),两轮因此分属两个独立 session —— 'ok' 不进真实轮的上下文,真实轮的
-       宿主提示也不会漏进预热轮;纯净会话(pure)同理只看到自己那条原样用户消息。
-       预热轮不接 onNotification:运行时通知(reasoning/text/tool/usage/status…)不进
-       mapNotification,不外泄任何事件;它若发起交互(提问/审批/画布/数据库),桥帧 sessionId
-       与本轮的归属集合对不上,由 onBridgeFrame 直接 abort —— 预热轮的 ask 没人会答,
-       弹出来就是死卡。noteWarmSession 只把它的 session 记进分类账,让日志说清
-       「这是预热轮越权」而不是「上一轮遗留」。 */
+    /* 新 spawn 的运行时首轮预热:运行时刚起机时插件装载 / 指令基线 / 技能目录加载 */
     if (rt.fresh) {
       const warmSession = 'session-' + crypto.randomUUID().replaceAll('-', '')
       noteWarmSession(runKey, reqId, warmSession)
@@ -3505,16 +2991,7 @@ async function handleRun(params) {
         throw new Error('已请求终止')
       }
     }
-    /* 跨进程真续跑（session/resume 桥 · 见 plugins/session-resume-server.mjs）：宿主
-       点名续跑的会话在这台 runtime 里没有 live 句柄时（失败轮进程已不在 / 复用了他台
-       旧 runtime），SDK server 的 create 路径会在 session/created 撞盘上旧日志抛
-       id collision（转译 RESUME_UNAVAILABLE → 整轮重发白烧已写上下文）。续跑轮先经
-       新 JSON-RPC 方法 session/resume 让运行时用 agents.resume（persistence.prepare
-       恢复）把会话拉成 live 并登记进 server 的 sessions 表，随后的 session/prompt
-       命中同进程 live 会话 → 真续跑。同进程命中返回 {resumed:false} 零开销；
-       恢复失败 → 按 RESUME_UNAVAILABLE 契约收场（宿主退回整轮重发）。
-       老运行时没有该方法 / 握手超时 / 进程将死 = 跳过握手走原 create 语义（同进程
-       续跑照常、跨进程回落既有 collision 转译），与接入前行为一字不变。 */
+    /* 跨进程真续跑（session/resume 桥 · 见 plugins/session-resume-server.mjs）：宿主 */
     if (canResume && harness && harness.client) {
       try {
         const r = await harness.client.request(
@@ -3638,10 +3115,7 @@ async function handleRun(params) {
          预热轮与上一轮遗留轮次的提问因此可被识别并 abort(见 onBridgeFrame) */
       sessionId: runSession,
       onNotification: (n) => {
-        /* 登记本轮会话树里出现过的 session id(真实轮 + 它派生的子代理 / 后台 job)。
-           SDK 只把本轮那棵树的通知送进这个回调,且首条必是真实轮的收件回执,
-           所以首条的 sessionId 就是运行时真正在跑的根 session —— 若与网关铸的不一致
-           (运行时自己另铸 / 版本漂移),以事件里的为准。 */
+        /* 登记本轮会话树里出现过的 session id(真实轮 + 它派生的子代理 / 后台 job)。 */
         const sid = n && n.params ? n.params.sessionId : ''
         if (typeof sid === 'string' && sid) {
           noteRunSession(runKey, reqId, sid)
@@ -3660,10 +3134,7 @@ async function handleRun(params) {
             }
           }
         }
-        /* 子代理生命周期：帧由每台 runtime 的常驻长订阅统一发（见 watchSubagentLifecycle，
-           因为收尾通知常常落在父这一轮结束之后）。这里只做本轮台账的计数 —— 原先在
-           session.event 分支里数 subagent.started 的那一句永远走不到，所以「子代理 N」
-           一直是 0。归属记账（宿主会话 / 中断用）也在长订阅那一侧做。 */
+        /* 子代理生命周期：帧由每台 runtime 的常驻长订阅统一发（见 watchSubagentLifecycle， */
         if (n.method === 'subagent.started') stats.subagents++
         mapNotification(n, emit, { resumed, sid: resumeWanted, host: hostSessionId })
         if (n.method !== 'session.event' || !n.params || !n.params.event) return
@@ -3756,10 +3227,7 @@ async function handleRun(params) {
             if (String(sid || '') === String(sessionOut || '')) compactionCycles++
             break
           default:
-            /* 其余事件(含 steer 的插话回流:agent/inbox/spliced / steering 相关、
-               pause 的 turn/end reason aborted)一律不记账:token 只在上面的 usage 增量块
-               累计、jobs 只数 job/*started —— 插话只是往同一棵树里多塞一条用户消息,
-               它自己的用量会在所属那次调用的 usage 里正常出现,不会双计也不会漏账。 */
+            /* 其余事件(含 steer 的插话回流:agent/inbox/spliced / steering 相关、 */
             if (ev.type.startsWith('job/') && ev.type.endsWith('started')) stats.jobs++
         }
       },
@@ -3778,10 +3246,7 @@ async function handleRun(params) {
       ...(pausedFinish ? { paused: true } : {}),
       ...(cancelledFinish ? { cancelled: true } : {}),
     })
-    /* harness.run 正常收流但通知里报过错(如 turn/end reason error 的 429/5xx):
-       宿主同样判本轮失败,并会在重发窗口点名续跑 —— 留同样的保活标记。
-       (暂停之后报的错已在 emit 里吞掉,runErrorMsg 只剩暂停前就报过的,照旧保活;
-        主动取消的轮次不做续跑候选) */
+    /* harness.run 正常收流但通知里报过错(如 turn/end reason error 的 429/5xx): */
     if (runErrorMsg && !cancelledFinish) failForResume = runErrorMsg
   } catch (err) {
     const rawMessage = String((err && err.message) || err)
@@ -3805,11 +3270,7 @@ async function handleRun(params) {
         } catch {}
       }
     }
-    /* 本轮被宿主暂停:pause 之后 harness.run 的收尾方式不唯一(多数是正常 resolve,
-       运行时可能同时把会话关掉 → 这里抛 TransportClosed / '已请求终止' 一类)。抛到这里
-       的一律**不 emit('error')**,按「暂停完成」收场:宿主的重发闸只看 error 事件,
-       把 aborted 当失败会让一次暂停连烧 5 轮(见 pausedRuns / emit 里的吞错)。
-       放在 collision 转译之前:暂停优先于一切失败语义。 */
+    /* 本轮被宿主暂停:pause 之后 harness.run 的收尾方式不唯一(多数是正常 resolve, */
     if (runPaused()) {
       diag(`pause-finish reqId=${runIdKey || '(无)'} via=catch msg=${message.slice(0, 120)}`)
       emit('done', {
@@ -3832,11 +3293,7 @@ async function handleRun(params) {
       })
       return
     }
-    /* 续跑轮在 harness.run 期间撞运行时侧 id collision —— 走到这里说明会话/resume 握手
-       未拦截住:老运行时没有该方法而回落原 create 语义,新 runtime 以空 seed create 撞盘上
-       旧日志(真正不可恢复的兜底路径,状态 C 第 3 条;握手阶段的恢复失败已在 run 前收场)。
-       按 RESUME_UNAVAILABLE 契约收场(转译文案 + resumeUnavailable:true),宿主据此
-       退回整轮重发;绝不能原样透传 —— 宿主会把同一个 dead id 连撞 5 次重发预算。 */
+    /* 续跑轮在 harness.run 期间撞运行时侧 id collision —— 走到这里说明会话/resume 握手 */
     if (resumed) {
       const conv = resumeCollisionMessage(rawMessage, resumeWanted)
       if (conv) {
@@ -3855,11 +3312,7 @@ async function handleRun(params) {
        (等待宿主 ~5s 后的续跑轮点名复用同进程;取消 / 配置 / 会话不可续跑等
        宿主不会重发的报文在 markResumeCandidate 里被滤掉) */
     failForResume = rawMessage
-    /* 输入容量拒收（`user input too long, N tokens exceeds max M tokens` /
-       `Input token exceed the limit`）在这里换成可操作的中文，并留一行诊断：
-       dsh 的溢出分类器不认这两种措辞（归一成 INVALID_REQUEST），自动压缩恢复已下沉到
-       运行时插件 mtnode-overflow-recovery；能走到这里的容量拒收 = 插件没开，或它压过
-       compactionCycles 趟仍在墙外 —— 两种情形的出路不同，见 capacityRejectMessageOf。 */
+    /* 输入容量拒收（`user input too long, N tokens exceeds max M tokens` / */
     emit('error', { message: capacityRejectMessageOf(message, provider, model, compactionCycles) })
     /* 出错收场也要把本轮权威 session id 交出去:宿主正是靠这一轮失败后的 id 决定
        下轮能否点名续跑(拿不到就退化成整轮重发)。若这一轮在起 runtime 前就炸了,
@@ -3893,11 +3346,7 @@ async function handleRun(params) {
 }
 
 async function closeRuntimeByKey(k) {
-  /* 续跑候选豁免:保活窗口内不随普通关闭流程回收 —— 失败轮进程要留给宿主
-     重发窗口的续跑轮点名复用(同进程才能 SDK server 进程内命中;换进程 = 续不上
-     → 整轮重发白烧)。时限到 / 被新一轮正常占用后标记清除,豁免自然解除。
-     用户取消路径不受影响:cancelRuntime 关进程前先 clearResumeCandidate 再进来,
-     显式的「终止」永远压过保活窗口。 */
+  /* 续跑候选豁免:保活窗口内不随普通关闭流程回收 —— 失败轮进程要留给宿主 */
   if (resumeCandidateOf(k)) return false
   const v = runtimes.get(k)
   if (!v) return false
@@ -4021,10 +3470,7 @@ function watchSubagentLifecycle(key, harnessPromise) {
     })
 }
 
-/* 中断单只子代理（运行队列那枚 ■ 走它）。
-   {parentSessionId, childSessionId} → 找到它所属的那台 runtime → 调运行时侧的
-   session/interrupt-subagent（见 plugins/subagent-control-server.mjs）。
-   任何失败都回 {ok:false, reason}，由宿主提示用户；**不关进程、不动会话**。 */
+/* 中断单只子代理（运行队列那枚 ■ 走它）。 */
 async function handleInterruptSubagent(params) {
   const p = params || {}
   const childId = String(p.childSessionId == null ? '' : p.childSessionId).trim()
@@ -4055,25 +3501,9 @@ async function handleInterruptSubagent(params) {
   }
 }
 
-/* 思考强度:档位与归一化的唯一真源在 ./reasoning-effort.mjs(纯函数,codex
-   reasoning_effort_for_request 式),gateway 与运行时 mtnode-effort 插件共用。
-   要点回顾:
-   - 可选用档 = off/low/medium/high/xhigh/max(对齐 pi-ai 能力集;off = 会话 / 助手
-     「思考强度 · 无」= 关闭思考,只在明确选了 off 时才下发、不参与同侧回退;minimal 无消费方)。
-   - 空串与非法值 → high(兜底默认,与历史 normalizeEffort 一致)。
-   - DeepSeek 官方路由(llm-deepseek 适配器)能力 off/low/high/max → 可选用交集
-     off/low/high/max:off 原样(关思考),medium/xhigh 按「同侧最近低档」回退
-     (medium→low, xhigh→high);目录/pi-ai 等其余路由按全档,模型级精确能力由运行时插件
-     经 ctx.llm 解析后再夹。
-   - 归一化永不硬失败;档位只在 runtime key 与 env MTNODE_EFFORT 里随 run 走,
-     settings.yaml 的 llm-deepseek.reasoningEffort 只保留兜底默认(见 applySettings)。 */
+/* 思考强度:档位与归一化的唯一真源在 ./reasoning-effort.mjs(纯函数,codex */
 
-/* ── 用户工具描述子（工具节点 func call）归一 ───────────────────────────
- * 宿主每次 run 随参数下发工具清单（画布工具节点 + 库中「随时可调用」），
- * 网关只做收口：字段白名单 + 上限裁剪（env 块有 ~32KB 总量约束），产出
- * 稳定的 JSON 供运行时 tools-plugin.mjs 在 spawn 时注册同名函数调用工具。
- * key = "cn:<nodeId>"（画布）/ "lib:<id>"（工具库）；toolName 由宿主预生成
- * ASCII 注册名（模型按它调用）；name 是给模型看的人类工具名。 */
+/* ── 用户工具描述子（工具节点 func call）归一 */
 const MAX_RUN_TOOLS = 24
 const MAX_TOOL_DESC = 300
 function normRunTools(tools) {
@@ -4145,16 +3575,7 @@ function stripYamlSection(text, key) {
 /* 统一写入宿主管理的 settings 段(llm-deepseek / llm-pi-ai.providers /
    permission.defaultPreset / 可选 system-prompt 宿主人设),其余用户内容原样保留;envPatch 始终构建,
    保证同一配置复用同一运行时。 */
-/* 权限档表:键序即「档位清单」,值即 cordis.yml `- id: permission` 的同一张表(唯一真源;
-   实测按 id 打补丁是**整份替换 config**而不是深合并,所以托管叠加层每次都必须带上全表,
-   少一个键 = 那个档在运行时不存在,插件构造时 resolve() 直接抛错、整行不激活)。
-   sandbox/approval 语义:
-     · read-only            只读沙箱 + 逐项审批
-     · workspace-write      工作区读写 + 逐项审批
-     · danger-full-access   不限目录 + 不询问
-     · mtnode-super-ask     沙箱全开 + 越权时询问(智能节点「超级权限 · 询问外部」)
-     · bongochat            只读沙箱 + 逐项审批(桌宠对话,宿主侧再逐项放行/拒绝)
-     · mtnode-unattended    工作区读写 + 沙箱拒绝时询问(默认档:限制不放松,只把拒绝改成询问) */
+/* 权限档表:键序即「档位清单」,值即 cordis.yml `- id: permission` 的同一张表(唯一真源; */
 const PERMISSION_PRESETS = [
   'mtnode-unattended',
   'read-only',
@@ -4172,11 +3593,7 @@ const PERMISSION_PRESET_SPECS = {
   bongochat: { sandbox: 'read-only', approval: 'ask' },
   'mtnode-unattended': { sandbox: 'workspace-write', approval: 'ask' },
 }
-/* 托管 permission 行的完整 config:全表 + 当前选定档。**必须带全表** ——
-   补丁按 id 整份替换 config(applyEntryPatches: target[key] = value,不是深合并),
-   只写 defaultPreset 会把 cordis.yml 的 presets 表连带抹掉,插件回落自带的
-   workspace-write/danger-full-access 两个默认档,构造期 resolve('mtnode-unattended')
-   抛错 → 整行不激活(实测 stderr: permission: unknown preset "mtnode-unattended")。 */
+/* 托管 permission 行的完整 config:全表 + 当前选定档。**必须带全表** —— */
 function permissionPresetsConfig(defaultPreset) {
   const presets = {}
   for (const id of PERMISSION_PRESETS) {
@@ -4188,11 +3605,7 @@ function permissionPresetsConfig(defaultPreset) {
 let lastSettingsHome = ''
 let lastSettingsHash = ''
 
-/* 目录同源判定:沿用 dsh 的目录注册方案 —— 服务商的 baseURL 与全部模型
-   都落在同一 pi-ai 内置目录服务商内时,返回该目录 id(引擎按目录路由名注册,
-   llm-pi-ai 自动合并目录里的模型元数据:reasoning / compat(thinkingFormat、
-   requiresReasoningContentOnAssistantMessages、thinkingLevelMap)/ 上下文 /
-   输出上限 / 成本)。否则返回空串,走通用 mtnode 路由(保持原行为)。 */
+/* 目录同源判定:沿用 dsh 的目录注册方案 —— 服务商的 baseURL 与全部模型 */
 function catalogIdOf(p) {
   const base = String(p.baseUrl || '').trim().toLowerCase().replace(/\/+$/, '')
   const ids = new Set((Array.isArray(p.models) ? p.models : []).map((m) => String(m)))
@@ -4224,13 +3637,7 @@ function catalogIdOf(p) {
   return best
 }
 
-/* 通用路由(baseURL + 模型集不完全是某家目录,见 catalogIdOf)在运行时只拿到
-   defaultInput(text):目录里明确声明可识图的模型(opencode 的 deepseek-v4.1-flash)
-   于是被 pi-ai 按纯文本对待,节点下发的图片整块被拒。这里按「同一端点 + 模型重合
-   最多」找到它的目录来源,把每只模型**目录里本来就有**的输入模态带过去 ——
-   目录没声明可识图的模型(deepseek-v4-pro)保持默认 text,绝不替它猜。
-   渲染层 app.js 的 catalogSourceOf / modelReadsImages 是同一套「同端点 + 重合最多」
-   判据,两边据此永远同一口径。 */
+/* 通用路由(baseURL + 模型集不完全是某家目录,见 catalogIdOf)在运行时只拿到 */
 function catalogInputsOf(p) {
   const out = new Map()
   const base = String((p && p.baseUrl) || '').trim().toLowerCase().replace(/\/+$/, '')
@@ -4274,13 +3681,7 @@ function catalogInputsOf(p) {
   return out
 }
 
-/* OpenCode(含 Go 套餐)的推理端点:客户端不带会话 id 时直接回
-   400 MissingSessionID("Request is missing x-opencode-session ...")。实测同一端点
-   无头 400、带头 401 —— 这个头是准入条件,不是可选提示。
-   目录同源路由(opencode-go)由 pi-ai 自带的目录包逐请求按运行时 sessionId 补头;
-   但服务商卡里只要混进一个目录之外的模型 id,catalogIdOf 就不成立、退回通用
-   mtnode_ 路由,那一层也跟着没了。所以通用路由在这里兜一层:按服务商卡给一个
-   恒定 id(不随请求变化),先保证请求能被上游正常路由。 */
+/* OpenCode(含 Go 套餐)的推理端点:客户端不带会话 id 时直接回 */
 function opencodeSessionHeaders(p) {
   const base = String((p && p.baseUrl) || '').trim()
   if (!base) return null
@@ -4321,38 +3722,23 @@ function yamlHostPersonaSection(text) {
   )
 }
 
-/* ── DeepSeek 官方模型清单(宿主 run 参数 → settings.yaml 的 llm-deepseek.models)──
-   宿主按「官方模型」勾选把清单随 run 参数下发(params.officialModels);这里只做归一
-   (白名单 id 字符 / 去重保序 / 条数上限 / 补已知别名),落盘交给 applySettings。
-   清单为空 = 不写 models 键,适配器用自己的 DEFAULT_MODELS —— 行为与接入前一字不差。
-   写在 llm-deepseek 段是契约内行为:该段本来就由宿主托管(与 reasoningEffort 同段),
-   适配器每次操作重读 settings(catalog 在首次使用时的快照上校验),故不进 runtime key。 */
+/* ── DeepSeek 官方模型清单(宿主 run 参数 → settings.yaml 的 llm-deepseek.models) */
 const OFFICIAL_MODELS_MAX = 24
 /* id 直接进 YAML 标量:只放行字母数字开头的安全字符(冒号 / 引号 / 空白一律拒),
    既挡 YAML 注入,也挡适配器 catalog 校验会拒的空 id / 重名。 */
 const OFFICIAL_MODEL_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._@/-]{0,63}$/
 const OFFICIAL_MODEL_MODALITIES = ['text', 'image']
-/* 自配路由(pi-ai 那一段)向适配器声明的上下文窗口,也是压缩触发线的分母。
-   压缩插件的触发线 = floor(声明窗口 × thresholdRatio),而 MTNode 的档位是绝对 token 数
-   (见根目录 dsh-compact-policy.js):声明窗口不一致,同一个设置值就会压在不同位置。
-   必须与 dsh-compact-policy.js 的 SELF_ROUTE_WINDOW 同值,改这里要同时改那里
-   (test/smoke-token-budget.js 的 [11] 会对账)。 */
+/* 自配路由(pi-ai 那一段)向适配器声明的上下文窗口,也是压缩触发线的分母。 */
 const ROUTE_CONTEXT_WINDOW = 1000000
 
-/* 已知官方模型的元数据兜底(真源:dsh-llm-deepseek 的 DEFAULT_MODELS 与 gateway 的
-   providerCatalog):宿主只给 id 字符串时用来补 name / 上下文窗口 / 输入模态。
-   网关侧所有官方模型一律声明可识图(text + image):dsh-tool-fs 的读图闸按模态放拦,
-   纯文本档标 [text] 会永不放拦读图;真不支持时由上游 API 原样报错回话。 */
+/* 已知官方模型的元数据兜底(真源:dsh-llm-deepseek 的 DEFAULT_MODELS 与 gateway 的 */
 const OFFICIAL_MODEL_KNOWN = {
   'deepseek-v4-flash': { name: 'DeepSeek-V4-Flash', contextWindow: 1000000, inputModalities: ['text', 'image'] },
   'deepseek-v4-pro': { name: 'DeepSeek-V4-Pro', contextWindow: 1000000, inputModalities: ['text', 'image'] },
   'deepseek-v4-flash-vision-exp': { name: 'DeepSeek-V4-Flash-Vision-Exp', contextWindow: 1000000, inputModalities: ['text', 'image'] },
   'deepseek-flash': { name: 'DeepSeek-V4.1-Flash', contextWindow: 1000000, inputModalities: ['text', 'image'] },
 }
-/* 别名组:组内任一 id 在清单里 → 同组其它名字一并写入(元数据同源、模态取并集)。
-   MTNode 下发的名字与适配器目录名(deepseek-flash ⇄ deepseek-v4-flash /
-   -vision-exp)不一致时 catalog 会落空 —— 而 catalog 落空 = 图片输入在凭据与网络
-   之前就被拒,所以别名必须能互相命中。 */
+/* 别名组:组内任一 id 在清单里 → 同组其它名字一并写入(元数据同源、模态取并集)。 */
 const OFFICIAL_MODEL_ALIAS_GROUPS = [
   ['deepseek-v4-flash', 'deepseek-flash', 'deepseek-v4-flash-vision-exp'],
 ]
@@ -4432,19 +3818,7 @@ function officialModelsYaml(models) {  const lines = ['  models:']
   return lines.join('\n')
 }
 
-/* ── 宿主托管的设置行 → 0.2 运行时叠加层（--patch）──────────────────────────────
-   0.2 运行时删掉了 settings-file 行：dsh-settings 在 Loader 结算后把
-   <DSH_HOME>/settings.yaml 改名 .imported 并导入 active profile，此后**不再读该文件** ——
-   继续写它等于写进死信（实测目录里只剩 .imported）。
-   0.2 的真源是**补丁层**，但两处都打不到宿主托管的那几行：
-     · <DSH_HOME>/profiles/sdk/cordis.patch.yml（用户补丁层）：打得到顶层行
-       （permission 实测生效），打不到基座 `insert:` 里插进来的行
-       （llm-deepseek / system-prompt / llm-pi-ai —— 实测补丁被忽略）；
-     · 运行时自己的 ctx.settings.update：直接拒绝 —— 实测回
-       「Configuration for "llm-deepseek" is overridden by a home patch or command-line overlay」。
-   能同时打到全部四行的只有**命令行叠加层**（`--patch <file>`，层序在用户补丁层之后）：
-   把托管段写成 <DSH_HOME>/mtnode-settings.patch.yml，随 cordis.yml 之后一起下发
-   （见 DeepSeekHarness 的 patches）。实测四段全部抵达运行时（config/probe 可复核）。 */
+/* ── 宿主托管的设置行 → 0.2 运行时叠加层（--patch） */
 const MANAGED_PATCH_IDS = ['llm-deepseek', 'llm-pi-ai', 'permission', 'system-prompt']
 /* 标量 → YAML：一律单引号（内部单引号翻倍），数字 / 布尔原样，免掉转义坑。 */
 function yamlScalar(v) {
@@ -4506,22 +3880,7 @@ function writeManagedSettingsPatch(home, rows) {
   return file
 }
 
-/* ── 模型流里的畸形报文：在同一轮里续接（本次热修）────────────────────────────
-   现场：`DeepSeek Messages stream: tool input is invalid JSON` —— 模型把 tool 入参吐成
-   非合法 JSON，DeepSeek 适配器在 message_stop 处抛出 MALFORMED_RESPONSE。
-   旧行为（真机复现，见 dsh/DESIGN.md「断点续跑契约」）：这一整轮直接失败 ——
-   适配器只把这次未完成的流编号成 `assistant/attempt` 落进会话（宿主不显示），已经吐出来的
-   正文一个字都不上报，用户只看到一行 ⚠；宿主再等 30s 带「从断点续跑」指令重发，
-   而会话里根本没有这条 assistant 消息，模型只能从头再写一遍 → 用户看到的正是
-   「整轮内容丢失 / 整轮重跑」。
-   正解是**引擎层同一轮续接**：dsh-llm-retry 挂在 agent/request-error 瀑布上，命中
-   retryableCodes 就在同一个 step（同一份上下文，含此前跑完的工具结果）里重新请求，
-   本轮不失败、不等待、不丢上下文。默认码表只有 EMPTY_RESPONSE / RATE_LIMIT / SERVER /
-   TIMEOUT / TRANSPORT，畸形报文（MALFORMED_RESPONSE）与截断流（STREAM_CLOSED）不在其中 ——
-   这就是「整轮丢失」的根因，故在此为两条路由（官方 llm-deepseek 与 pi-ai 各家）
-   显式下发同一份重试策略。
-   只放这两条码：它们都发生在 assistant 消息提交**之前**（无副作用、无工具执行），
-   重采样一次即可续上；工具执行 / 权限 / 上下文超限类错误一律不进这张表。 */
+/* ── 模型流里的畸形报文：在同一轮里续接（本次热修） */
 const MODEL_STREAM_RETRYABLE_CODES = Object.freeze([
   'EMPTY_RESPONSE',
   'RATE_LIMIT',
@@ -4555,11 +3914,7 @@ function applySettings(dshHome, effort, mtnodeProviders, permissionPreset, hostP
     envPatch['MTNODE_KEY_' + (i + 1)] = String(p.apiKey || '')
   })
   if (!home) return { envPatch, changed: false }
-  /* llm-deepseek.reasoningEffort 只保留兜底默认(DEFAULT_EFFORT = high):
-     思考档已改经 env MTNODE_EFFORT + 运行时 mtnode-effort 插件逐步下发(见上方
-     EFFORTS 注释段)——档位切换不再写设置、不再触发热重载与多余 450ms 等待,
-     runtime 隔离由 runtime key(含档位)承担。llm-deepseek 适配器省略 reasoningEffort
-     时本身也回退 high,与本默认一致,插件缺席时行为与接入前一字不变。 */
+  /* llm-deepseek.reasoningEffort 只保留兜底默认(DEFAULT_EFFORT = high): */
   const eff = DEFAULT_EFFORT
   /* 权限预设:dsh permission-presets 的 defaultPreset,热重载后对新会话生效 */
   const perm = PERMISSION_PRESETS.includes(permissionPreset) ? permissionPreset : 'mtnode-unattended'
@@ -4593,25 +3948,9 @@ function applySettings(dshHome, effort, mtnodeProviders, permissionPreset, hostP
          opencode-go 同时含 openai-completions 与 anthropic-messages);
          通用路由保留 api 声明(默认 openai-completions) */
       if (!cat) entry.api = String(p.api || 'openai-completions')
-      /* 每只自配模型都显式声明 1,000,000 窗口。这不是「猜真实容量」，而是上下文压缩
-         触发线的分母：压缩插件算的是 floor(窗口 × thresholdRatio)，而 MTNode 的档位
-         是**绝对 token 数**（低 150K / 中 300K / 晚 450K，见根目录
-         dsh-compact-policy.js）。不声明时 pi-ai 落回 DEFAULT_CONTEXT_WINDOW 262,144,
-         「中 · 300k」会变成 262,144 × 0.3 = 78,643 —— 界面写 300k、实际不到 100k 就压
-         （本机会话 session-c7db7d7f 实测）。声明窗口必须与官方路由一致、也必须与
-         dsh-compact-policy.js 的 SELF_ROUTE_WINDOW 一致，两边同时改才成立。
-         模型级 contextWindow 是适配器真正读的那个键（模型级 ?? provider defaultContextWindow
-         ?? 目录元数据 ?? 插件默认）；provider 级 defaultContextWindow 一起写，只为兜住
-         「模型不在 models 清单里、走目录元数据」那条路径。 */
+      /* 每只自配模型都显式声明 1,000,000 窗口。这不是「猜真实容量」，而是上下文压缩 */
       entry.defaultContextWindow = ROUTE_CONTEXT_WINDOW
-      /* 输入模态：目录同源路由不写 input —— 适配器按 entry.input ?? base.input 落到
-         目录声明（opencode-go 的 deepseek-v4.1-flash 是 text+image，deepseek-v4-pro
-         只有 text）。**退回通用路由**的卡（模型集混了目录外的 id，见 catalogIdOf）
-         拿不到 base.input，运行时只落 defaultInput(text)，可识图的模型也会被当成
-         纯文本、把节点下发的图片整块拒掉 —— 这类卡按「同端点 + 重合最多」的目录源
-         逐模型带上目录声明；目录没说可识图的模型保持 text，绝不替它猜（把图片发给
-         不吃图的 v4-pro 只会换来上游 400）。渲染层 app.js 的 catalogSourceOf /
-         modelReadsImages 是同一套判据，两边永远同一口径。 */
+      /* 输入模态：目录同源路由不写 input —— 适配器按 entry.input ?? base.input 落到 */
       const catInputs = cat ? null : catalogInputsOf(p)
       entry.models = (p.models || []).map((m) => {
         const id = String(typeof m === 'string' ? m : (m && m.id) || '')
@@ -4669,10 +4008,7 @@ function applySettings(dshHome, effort, mtnodeProviders, permissionPreset, hostP
   }
 }
 
-/* pi-ai 目录(dsh 同源):走 pi-ai 自带的注册表 API(providers/all),
-   而非裸读 data/*.json(那是以 api 种类为顶层键的模型表,不是服务商表)。
-   输入模态原样透传目录声明（不补 image，理由见 applySettings 里那段）；
-   渲染层按这份目录判「该模型能不能识图」，与运行时那份 entry.input 同源。 */
+/* pi-ai 目录(dsh 同源):走 pi-ai 自带的注册表 API(providers/all), */
 function piAiCatalog() {
   const out = []
   try {
@@ -4717,14 +4053,7 @@ function applyCordisPreset(preset) {
   }
 }
 
-/* Windows console-flash workaround: 平台的默认 runner(windows-acl,
-   CreateProcessAsUserW 受限 token)会为每条受限命令新开一个 console 窗口——
-   受限 token 下隐藏 console 会 STATUS_DLL_INIT_FAILED(0xC0000142),所以 SDK
-   故意不用 CREATE_NO_WINDOW,而 runner 自身被 windowsHide 启动没有 console,
-   子进程继承不到就在 Windows 里新建窗口闪一下。
-   解决:win32 上把 sandbox 段注入 runnerCommand 指向 noop-runner.cjs(直接
-   windowsHide spawn 命令,不建受限 token);文件写权限仍由进程内
-   dsh-fs-sandbox 约束。其他平台保持默认链。幂等:已注入则跳过。 */
+/* Windows console-flash workaround: 平台的默认 runner(windows-acl, */
 let lastSandboxWorkaround = false
 function applySandboxWorkaround() {
   if (process.platform !== 'win32') return false
@@ -4805,11 +4134,7 @@ async function gracefulCancelRuntimeKey(k) {
   return true
 }
 
-/* 中断一次运行。
-   - 带 cancelTag（会话 agent:<id> / 节点 id / assist）：只关这一次运行占用的那台运行时；
-     查不到就什么都不关。绝不能按 workspace 扫，否则同工作目录的其它会话会被一起打断
-     （「停一个会话 → 所有会话全断」就是这么来的）。
-   - 只有不带 tag 的兜底调用（旧语义 / 未登记 handle）才按 workspace 关闭。 */
+/* 中断一次运行。 */
 async function cancelRuntime(workspace, cancelTag) {
   const tag = cancelTag == null ? '' : String(cancelTag)
   if (tag) {
@@ -5353,12 +4678,7 @@ function mcpList() {
   return out
 }
 
-/* dsh-mcp-client 的 transport 是**枚举**（该包 lib/index.js 里
-   Config = z.union([z.const('stdio'), z.const('streamable-http')])）。
-   写成 'http' 这类不在枚举里的名字，整行会被 schema 判非法 → 这个 MCP 服务器根本不加载
-   → 它的工具一个都不注册（应用内 Agent 的表现就是「没有 MCP 工具」，而且看不到任何
-   连接错误，因为压根没连）。2026-11-01 真机就是这条：MTNode 自用回环那行写着 'http'。
-   这里既归一入参，也在启动同步时改写已落盘的行（自愈，用户不必手改 YAML）。 */
+/* dsh-mcp-client 的 transport 是**枚举**（该包 lib/index.js 里 */
 function normalizeMcpTransport(v) {
   const t = String(v == null ? '' : v).trim().replace(/^['"]|['"]$/g, '')
   if (!t) return ''
@@ -5419,11 +4739,7 @@ function mcpAdd(cfg) {
 
 function mcpRemove(serverName) {
   const { shipped, userPart, marker } = readRows()
-  /* 两处坑（都会把 cordis.yml 的逐行结构写坏，见 test/smoke-mcp-transport-enum.js 的 [4]）：
-     ① 切块用的 \n 不能被吃掉 —— split(/\n- id: /) + join('') 每卸载一次就把 marker 与
-        下一行粘成一行；
-     ② 切块前要先剥掉 marker —— kept[0] 本身就带着 marker，再前置一次就多出一个，
-        反复卸载会累积成一行几十个 marker。 */
+  /* 两处坑（都会把 cordis.yml 的逐行结构写坏，见 test/smoke-mcp-transport-enum.js 的 [4]）： */
   const rest = userPart.startsWith(marker) ? userPart.slice(marker.length) : userPart
   const blocks = rest.split(/\n- id: /)
   const kept = blocks
@@ -5466,13 +4782,7 @@ rl.on('line', (line) => {
           break
         case 'providerCatalog':
           reply({
-            /* DeepSeek 官方目录与「官方模型」清单(officialModels → 适配器
-               llm-deepseek.models)同源:条目一律由 OFFICIAL_MODEL_KNOWN 生成,
-               不再手写模型名(表内顺序即目录顺序,现行 id 在前)。
-               运行时真下发/落盘的 id 是 deepseek-v4-flash,目录照此列出;能吃图的档
-               照实标 input 含 image —— 目录说能吃图、运行时却按自身表把它判成纯文本
-               (在凭据与网络之前就拒掉图片),正是这条目录必须消灭的分歧。
-               旧别名 deepseek-flash 仍被运行时按别名组接受,故一并列出,不单独手写。 */
+            /* DeepSeek 官方目录与「官方模型」清单(officialModels → 适配器 */
             deepseek: Object.entries(OFFICIAL_MODEL_KNOWN).map(([id, k]) => ({
               id,
               name: k.name || id,
@@ -5548,51 +4858,30 @@ rl.on('line', (line) => {
           break
         }
         case 'interruptSubagent': {
-          /* 运行队列里点子代理那一行 ■：params = { parentSessionId?, childSessionId }
-             → 找到它所在的那台 runtime，调运行时侧的 session/interrupt-subagent
-             （见 plugins/subagent-control-server.mjs，用的是 ctx.subagents.interrupt
-             的人类父级授权口径）。只停这一只子代理 —— 不关进程、不动会话其它活。
-             失败一律回 {ok:false, reason}，由宿主提示；不抛出、不影响任何在途轮次。 */
+          /* 运行队列里点子代理那一行 ■：params = { parentSessionId?, childSessionId } */
           reply(await handleInterruptSubagent(msg.params ?? {}))
           break
         }
         case 'configProbe': {
-          /* 只读自检：把某台 live runtime 的**生效装配**回给宿主/冒烟（行 id + config）。
-             用途：0.2 把设置真源搬到 profile 补丁层后，「宿主写了文件」不等于「运行时读到了
-             配置」；这枚方法让 test/smoke-settings.js 的「已并入：smoke-settings-profile-patch.js」段 对着真实运行时核对。
-             { reqId? | runKey? } 定位 runtime；都不给 = 取最近建立的那台。没有 live
-             runtime 回 { ok:false, reason:'no_runtime' }（绝不为此起新进程）。 */
+          /* 只读自检：把某台 live runtime 的**生效装配**回给宿主/冒烟（行 id + config）。 */
           reply(await handleConfigProbe(msg.params ?? {}))
           break
         }
         case 'steer':
         case 'pause': {
-          /* 运行中插话 / 暂停(宿主只在「本轮还在跑」时发):
-             params = { reqId | cancelTag, sessionId?, text?|contentBlocks?(仅 steer) }
-             → 网关按在途表(reqId → {runKey, cancelTag, sessionId})定位这一轮那台
-             runtime 的 client,同步下发 session/steer / session/pause(10s 超时)。
-             拿不到 runtime / 老运行时没有该方法 → 回 {ok:false, reason:'unsupported'},
-             宿主据此把这句插话回落成排队消息(等本轮 done 再发),绝不因插话失败断会话。
-             pause 成功后本轮以 done{paused:true} 收尾,且不会有 error(见 pausedRuns)。 */
+          /* 运行中插话 / 暂停(宿主只在「本轮还在跑」时发): */
           const p = msg.params ?? {}
           reply(await handleInflightRequest(msg.method === 'pause' ? 'session/pause' : 'session/steer', p))
           break
         }
         case 'mcpResources': {
-          /* MCP 资源面（「扩展能力管理」里每台 MCP 服务器的资源清单 / 单条读取走它）：
-             { action:'list'|'read', serverName, uri?, servers:[{serverName,transport,command,args,url,disabled}] }
-             服务器配置由宿主回传（网关不自己读配置来源），连接按服务器名缓存在网关进程里。
-             只发只读请求；失败一律回 { ok:false, error }，不抛到 stdio 外。见 mcp-resources.mjs。 */
+          /* MCP 资源面（「扩展能力管理」里每台 MCP 服务器的资源清单 / 单条读取走它）： */
           const p = msg.params ?? {}
           reply(await handleMcpResources(p))
           break
         }
         case 'speech': {
-          /* 语音输入宿主面（对话输入框的录音按钮走它）：
-             { workspace, action:'state'|'prepare'|'cancel'|'transcribe', providerId?,
-               downloadSource?, language?, audio?(base64 WAV 16kHz 单声道 PCM16) }
-             与 dsh 的 run 无关，任何时刻都能调：没有在途轮时会按需拉起这台工作区的
-             语音运行时（见 handleSpeech）。失败一律回 error 文本（不抛到 stdio 外）。 */
+          /* 语音输入宿主面（对话输入框的录音按钮走它）： */
           const p = msg.params ?? {}
           try {
             reply(await handleSpeech(p))
@@ -5602,11 +4891,7 @@ rl.on('line', (line) => {
           break
         }
         case 'browser': {
-          /* 浏览器宿主面（活动流面板 / 求助卡的真窗口与接管 / 实况视图全走它）：
-             { action: 'status'|'open'|'stop'|'takeover'|'view', on?, sessionId?, method?, ... }
-             本轮需求：'policy' 这条通道与域名名单机制一起删掉了（危险动作审批恒开，
-             不再有可编辑的策略）。
-             与 dsh 的 run 无关，任何时刻都能调；失败一律回 error 文本（不抛到 stdio 外）。 */
+          /* 浏览器宿主面（活动流面板 / 求助卡的真窗口与接管 / 实况视图全走它）： */
           const p = msg.params ?? {}
           const action = String(p.action || 'status')
           /* 界面触发的浏览器动作（真窗口 / 接管）属于**用户此刻看着的那条会话**：
@@ -5726,11 +5011,7 @@ rl.on('line', (line) => {
               }) + '\n')
             } catch {}
           } else if (p.kind === 'recall') {
-            /* 会话反查工具（mtnode_recall）：宿主按「本轮绑定会话 > 显式 sessionId」读自己
-               的会话存储（早期原文在被压缩 / 被截断之后仍在盘上），四个动作都只读，
-               条数与字节上限由宿主夹住。与 facts / canvas 同一形状：宿主失败＝ok:false +
-               error 文本（例如该会话尚未加载 / 不存在、参数越界），运行时那一次调用以失败
-               收场，会话不中断。 */
+            /* 会话反查工具（mtnode_recall）：宿主按「本轮绑定会话 > 显式 sessionId」读自己 */
             const err = p.error != null ? String(p.error) : ''
             try {
               pending.socket.write(JSON.stringify({
@@ -5756,10 +5037,7 @@ rl.on('line', (line) => {
               }) + '\n')
             } catch {}
           } else if (p.kind === 'manifest') {
-            /* 项目 manifest 工具（mtnode_manifest）：宿主按「显式 root > 画布工作目录」
-               读写 <root>/manifest.json（数据层 manifest-store.js）。与 canvas / db /
-               facts 同形状：宿主失败＝ok:false + error 文本（例如工程未 init），
-               运行时工具以失败收场，会话不中断。 */
+            /* 项目 manifest 工具（mtnode_manifest）：宿主按「显式 root > 画布工作目录」 */
             const err = p.error != null ? String(p.error) : ''
             try {
               pending.socket.write(JSON.stringify({
@@ -5771,21 +5049,7 @@ rl.on('line', (line) => {
               }) + '\n')
             } catch {}
           } else if (p.kind === 'browser') {
-            /* 浏览器确认框 / 求助卡的回应（browser_* 工具面的问答通道）：
-               · 求助卡（本次需求：与询问模式同一套）= answers[] —— 与 ask_user_question
-                 的答案同一形状，逐题 id + selected[]；
-               · 危险动作确认卡仍是一次性闸门：outcome = allowed-once | rejected。
-               注意这里**不能**回 {t:'browser-result'} —— 那是工具调用的结果通道；
-               这条交互只是浏览器动作闸门里的一次问答，结果由 BrowserCtl.handle 自己
-               写回同一枚 id 的 browser-result。
-               ★ 本次需求 · bug 修复：这条分支曾用 bridgePending.get(p.id) **再取一次** ——
-               而上面 p.kind 分派之前那一行已经把这一条从表里删掉了，于是 item 恒为
-               undefined，每一次回执都是 {ok:true, stale:true}：用户点了求助卡上的「回答」，
-               答案被就地丢掉、模型侧那个工具调用一直挂着不动
-               （实证 2026-10-08 08:30:06 dsh.log 的 `interact stale browser id=ea54e4fa…`
-               —— 卡在、pending 也在，模型却白等到 08:39 被暂停，工具回执是
-               `Error: 浏览器操作已取消`）。
-               修法：直接用上面已经取到的那一份（pending），删表只删一次。 */
+            /* 浏览器确认框 / 求助卡的回应（browser_* 工具面的问答通道）： */
             const item = pending
             if (typeof item.resolve !== 'function') {
               reply({ ok: true, stale: true })
@@ -5798,14 +5062,7 @@ rl.on('line', (line) => {
               `interact answered browser id=${String(p.id || '')} runKey=${shortKey(String(item.key || ''))} ` +
               `reqId=${String(item.reqId || '(无)')} sid=${String(item.sessionId || '(无)')}`,
             )
-            /* ★ 本次需求 · bug 修复（「点了求助卡上的「回答」没反应 + 这一等会超时」的根因）：
-               这里过去在 `item.resolve({ answers: p.answers })` 之后紧跟一句 `break` ——
-               它跳出 switch，**跳过了函数末尾那句 `reply({ ok: true })`**。于是宿主那一跳
-               `request('interact', params, 30000)`（dsh/main-dsh.js）永远等不到回执，30 秒后
-               超时：答案其实早就经 item.resolve 交到工具手里了（会话照常往下跑），渲染层却
-               拿到一个失败 —— 卡不撤、浮窗不关，用户看到的就是「点了没反应」，且这一等会超时。
-               提问卡（kind:'question'）不 break、会走到那句 reply，所以它当场关、不超时。
-               修法：成功路径一律**不 break**，和别的 kind 一样落到末尾统一回执一次。 */
+            /* ★ 本次需求 · bug 修复（「点了求助卡上的「回答」没反应 + 这一等会超时」的根因）： */
             if (Array.isArray(p.answers)) {
               item.resolve({ answers: p.answers })
             } else {
@@ -5815,11 +5072,7 @@ rl.on('line', (line) => {
               } else item.resolve(outcome)
             }
           } else if (p.kind === 'shot') {
-            /* 截图标注工具（mtnode_screenshot）：宿主先问一句、再冻结画面让用户框选 + 标注，
-               回执里是成品 PNG 的绝对路径 + 编号清单 Markdown。用户取消 = ok:true +
-               result.canceled:true（这是正常收场，不是工具失败 —— 模型据此换条路走）；
-               真正出错（拍不到屏 / 写不了盘）才 ok:false + error 文本，会话不中断。
-               与 canvas / asset / facts 同一形状。 */
+            /* 截图标注工具（mtnode_screenshot）：宿主先问一句、再冻结画面让用户框选 + 标注， */
             const err = p.error != null ? String(p.error) : ''
             try {
               pending.socket.write(JSON.stringify({
@@ -5847,11 +5100,7 @@ rl.on('line', (line) => {
             reply(undefined, 'kind 非法')
             break
           }
-          /* 不变量（本次需求 · 求助卡「点了没反应」的根因就在这里被踩穿）：
-             interact 的**每一发**都必须走到这句 reply —— 宿主那一跳在等这一帧回执
-             （dsh/main-dsh.js 的 interact；交付「等用户回应」的那一跳已不设上限）。
-             成功路径一律别自己 break（失败路径要先 reply 再 break），
-             回归见 test/smoke-ask-reply.js [2]。 */
+          /* 不变量（本次需求 · 求助卡「点了没反应」的根因就在这里被踩穿）： */
           reply({ ok: true })
           break
         }

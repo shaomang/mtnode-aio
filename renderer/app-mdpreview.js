@@ -432,6 +432,10 @@
       text = v.items.map((it) => String((it && it.content) || "")).join("\n\n");
     if (!imgs.length && !text) return;
 
+    if (peekEl) {
+      peekEl.remove();
+      peekEl = null;
+    }
     const box = document.createElement("div");
     box.className = "at-ref-peek";
     const hd = document.createElement("div");
@@ -488,8 +492,20 @@
       /* 提示词编辑层这一路：到点按**最后一次指针位置**复核一次 —— 几何命中被节流到
          30ms，快速划过时空档里那几次移动不会更新状态，不复核就会在指针早已离开的地方
          弹出浮层（表现成「手已经移开了却还是闪了一下」）。 */
-      if (span.__peekTa && !peekSpanUnderPointer(span.__peekTa, peekPos.x, peekPos.y))
-        return;
+      if (span.__peekTa) {
+        const liveSpan = peekSpanUnderPointer(span.__peekTa, peekPos.x, peekPos.y);
+        if (!liveSpan) return;
+        if (liveSpan !== span) {
+          liveSpan.__peekTa = span.__peekTa;
+          liveSpan.__peekX = peekPos.x;
+          liveSpan.__peekY = peekPos.y;
+          peekSpan = liveSpan;
+          peekShow(liveSpan);
+          return;
+        }
+        span.__peekX = peekPos.x;
+        span.__peekY = peekPos.y;
+      }
       peekShow(span);
     }, PEEK_MS);
   }
@@ -499,6 +515,10 @@
      字符」反而要另做一份度量，且必然与镜像层错位。缓存键带上滚动位置：框一滚，
      矩形就全部作废。 */
   function peekHitItems(hl, ta) {
+    if (ta && typeof ta.scrollTop === "number" && hl.scrollTop !== ta.scrollTop)
+      hl.scrollTop = ta.scrollTop;
+    if (ta && typeof ta.scrollLeft === "number" && hl.scrollLeft !== ta.scrollLeft)
+      hl.scrollLeft = ta.scrollLeft;
     /* 时间桶（500ms）兜住「缓存期间有人改了正文」：悬停时正文几乎不变，
        但上游改写 / 本人一边悬停一边打字都可能让矩形作废 —— 最坏只差半秒。 */
     const sig =
@@ -510,15 +530,25 @@
       "|" +
       (hl.scrollLeft || 0) +
       "|" +
-      (ta && ta.scrollTop ? ta.scrollTop : 0);
-    if (peekHit && peekHit.hl === hl && peekHit.sig === sig) return peekHit.items;
+      (ta && ta.scrollTop ? ta.scrollTop : 0) +
+      "|" +
+      (ta && ta.scrollLeft ? ta.scrollLeft : 0);
+    const fc = hl.firstChild || null;
+    if (
+      peekHit &&
+      peekHit.hl === hl &&
+      peekHit.sig === sig &&
+      peekHit.firstChild === fc &&
+      (!peekHit.items.length || peekHit.items[0].span.isConnected !== false)
+    )
+      return peekHit.items;
     const items = [];
     const spans = hl.querySelectorAll ? hl.querySelectorAll(".at-ref-node") : [];
     for (let i = 0; i < spans.length; i++) {
       const rects = spans[i].getClientRects ? spans[i].getClientRects() : null;
       if (rects && rects.length) items.push({ span: spans[i], rects: rects });
     }
-    peekHit = { hl: hl, sig: sig, items: items };
+    peekHit = { hl: hl, sig: sig, firstChild: fc, items: items };
     return items;
   }
 
@@ -530,16 +560,32 @@
     /* 提示词里没有 @ 时完全没有命中可能：先挡掉，免得每次 mousemove 都白查一遍 DOM */
     if (String(ta.value == null ? "" : ta.value).indexOf("@") < 0) return null;
     const items = peekHitItems(hl, ta);
-    /* 一个 span 折行后有多段矩形：逐段试，命中判定用 union 会把行尾右侧的空白也算进去 */
+    /* 一个 span 折行后有多段矩形：逐段试，命中判定用 union 会把行尾右侧的空白也算进去。
+       精确命中优先返回；相邻 span 紧贴时在 ±1px 容差内取最近距离。 */
+    let bestFuzzy = null;
+    let bestDist = Infinity;
     for (let i = 0; i < items.length; i++) {
       const rects = items[i].rects;
       for (let j = 0; j < rects.length; j++) {
         const r = rects[j];
-        if (x >= r.left - 1 && x <= r.right + 1 && y >= r.top - 1 && y <= r.bottom + 1)
+        if (!r) continue;
+        const w = r.width != null ? r.width : r.right - r.left;
+        const h = r.height != null ? r.height : r.bottom - r.top;
+        if (w <= 0 || h <= 0) continue;
+        if (x >= r.left && x <= r.right && y >= r.top && y <= r.bottom)
           return items[i].span;
+        if (x >= r.left - 1 && x <= r.right + 1 && y >= r.top - 1 && y <= r.bottom + 1) {
+          const dx = x < r.left ? r.left - x : x > r.right ? x - r.right : 0;
+          const dy = y < r.top ? r.top - y : y > r.bottom ? y - r.bottom : 0;
+          const dist = dx * dx + dy * dy;
+          if (dist < bestDist) {
+            bestDist = dist;
+            bestFuzzy = items[i].span;
+          }
+        }
       }
     }
-    return null;
+    return bestFuzzy;
   }
 
   /* 冒烟环境（vm 里的假 document）没有 addEventListener：挂不上就不挂，渲染面照旧 */
@@ -562,7 +608,7 @@
       peekPos.x = ev.clientX;
       peekPos.y = ev.clientY;
       const now = Date.now();
-      if (now - peekMoveAt < 30) return;
+      if (!peekEl && now - peekMoveAt < 30) return;
       peekMoveAt = now;
       const span = peekSpanUnderPointer(t, ev.clientX, ev.clientY);
       if (!span) {

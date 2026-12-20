@@ -46,10 +46,7 @@ function dshEventDispatch(_e, msg) {
 }
 ipcRenderer.on('dsh:event', dshEventDispatch);
 
-/* 首绘主题：主进程建主窗时用 additionalArguments 传 --mtnode-theme=<config.json 的 theme>，
-   这里原样交给渲染层 —— renderer/theme-boot.js 在 <body> 第一个子元素处就读它挂皮肤类，
-   不必等 config:load 回来再换肤（那是开机头一秒「旧样式」的来源）。
-   取不到就交空串，渲染层回落 localStorage 镜像 → industrial。 */
+/* 首绘主题：主进程建主窗时用 additionalArguments 传 --mtnode-theme=<config.json 的 theme>， */
 const bootThemeArg = process.argv.find((a) => a.startsWith('--mtnode-theme='));
 contextBridge.exposeInMainWorld(
   '__MTNODE_BOOT_THEME__',
@@ -61,11 +58,7 @@ contextBridge.exposeInMainWorld('api', {
   getPathForFile: (f) => webUtils.getPathForFile(f),
 
   appVersion: () => ipcRenderer.invoke('app:version'),
-  /* 提醒音的主进程发声通道（soundAlert → sound:alert → sound-alert.js）已整体移除：
-     长任务音效（全局三音上行 / 随包 all-done.wav）下线，完成音与提问/审批提示音只走页面内
-     WebAudio / <audio>。主进程侧只剩「判定心跳」：soundWatch(on) 告诉主进程"现在有活在跑"，
-     主进程每 2 秒回一发 onSoundTick —— 让完成判定不再只依赖渲染层定时器（后台节流会把它
-     推迟到切回窗口才响，见 main.js 的 setSoundWatch）。别再把它改成主进程发声。 */
+  /* 提醒音的主进程发声通道（soundAlert → sound:alert → sound-alert.js）已整体移除： */
   /* ── MOSS-TTS-Nano 内置语音（状态栏那枚 TTS 开关）：见 moss-tts/main-moss-tts.js。
         后端随包、首次启用自动下载，所以这里只有「状态 / 启停 / 合成 / 音色」四类入口。 ── */
   mossTtsState: () => ipcRenderer.invoke('mosstts:getState'),
@@ -106,12 +99,7 @@ contextBridge.exposeInMainWorld('api', {
     ipcRenderer.on('sound:tick', h);
     return () => { try { ipcRenderer.removeListener('sound:tick', h); } catch (_) {} };
   },
-  /* 常驻托盘 + 任务完成提醒（本次需求，主进程侧见 main-tray-notify.js）：
-     · traySetRunning：把运行队列里的在飞条数报给主进程（托盘菜单「运行中任务」与
-       「全部终止运行」的可用性靠它；渲染层自己判重，只在数量变化时才发）；
-     · notifyShow：非前台时弹 Windows 系统通知（silent —— 声音仍由渲染层 WebAudio 发）；
-     · onNotifyClick：点了通知 → 主进程唤起主窗并回传跳转目标（只含 id，不含节点对象）；
-     · onTrayStopAll：托盘菜单「全部终止运行」→ 渲染层走既有 stopAllRuns。 */
+  /* 常驻托盘 + 任务完成提醒（本次需求，主进程侧见 main-tray-notify.js）： */
   traySetRunning: (n) => ipcRenderer.invoke('tray:setRunning', Number(n) || 0),
   trayStatus: () => ipcRenderer.invoke('tray:status'),
   notifyShow: (payload) => ipcRenderer.invoke('notify:show', payload || {}),
@@ -130,16 +118,7 @@ contextBridge.exposeInMainWorld('api', {
   crashOpenLogs: () => ipcRenderer.invoke('crash:openLogs'),
   crashLogRenderer: (payload) => ipcRenderer.invoke('crash:logRenderer', payload || {}),
 
-  /* ── 更新（与 updater.js 的 IPC 契约一一对应，多一条都是错档来源）────────────────
-     · updateStatus    只读状态快照：available / downloading / downloaded / readyToRestart /
-                       staging / staged / installWizard / latestVersion / latestKnown / installing。
-                       latestKnown = 只读探测到的线上版本（只用来点亮按钮）；
-                       installing 只表示「用户刚点了安装、向导正在起」，不是「等自动安装」。
-     · updateCheck / updateDownload  只检查 / 只下载，不安装
-     · updateConfirmAndStart         固定「检查 + 下载」：回执 installing 恒 false，绝不安装
-     · updateInstall                 唯一的安装入口（要求已下载）；失败回 { ok:false, error }
-     · updateRestartToApply          已预装（staged）之后的唯一重启入口；未预装回
-                                     { ok:false, error:"not_staged" }，起不来如实回 { ok:false, error } */
+  /* ── 更新（与 updater.js 的 IPC 契约一一对应，多一条都是错档来源） */
   updateStatus: () => ipcRenderer.invoke('update:status'),
   updateCheck: (opts) => ipcRenderer.invoke('update:check', opts || {}),
   updateDownload: () => ipcRenderer.invoke('update:download'),
@@ -147,10 +126,7 @@ contextBridge.exposeInMainWorld('api', {
   updateConfirmAndStart: () => ipcRenderer.invoke('update:confirmAndStart'),
   /* 进度条「暂不安装」：不取消任何东西、不排定任何安装（包与旁路都留着，退出也不装） */
   updateCancelAutoInstall: () => ipcRenderer.invoke('update:cancelAutoInstall'),
-  /* 进度条上的「重启并更新」（已下载 / 已预装好的那一档）：拉起交换器 → 退出应用，
-     新版本由 helper 带 --updated 拉起来。主进程三种收场都会如实回报：
-     { ok:true, quitting:true } = 正在退出 / { unsupported:true, … } = 这台机器只能就地安装
-     （主进程已回落 quitAndInstall）/ { ok:false, error } = 没起来，应用不退出 */
+  /* 进度条上的「重启并更新」（已下载 / 已预装好的那一档）：拉起交换器 → 退出应用， */
   updateRestartToApply: () => ipcRenderer.invoke('update:restartToApply'),
   /* 设置最底部「手动更新」：同版本号也照装一次（极小更新 / 测试用；安装链与正常更新一致） */
   updateReinstallSame: () => ipcRenderer.invoke('update:reinstallSame'),
@@ -200,13 +176,7 @@ contextBridge.exposeInMainWorld('api', {
   },
   /* 主窗自己的总开关写口（应用窗口走 preload-app 的 __mtnodeFimSetEnabled 那条） */
   fimSetEnabled: (on) => ipcRenderer.invoke('fim:setEnabled', on !== false),
-  /* 输入补全的费用报告（真源在主进程，见 main.js 的 fimUsageTrack 文件头）：
-       fimReport()  → { ok, rows:[{route, model, calls, inTokens, outTokens,
-                      cacheReadTokens, cacheWriteTokens, lastAt, est}], totals, savedAt }
-       fimClear()   → 清空台账并立刻落盘
-       onFimUsage() → 有新账时主进程节流（≤1s）推 fim:usage:changed，面板开着就重读。
-     账在主进程记，是因为应用窗口（mt-tex 等）里的补全在它自己的页面世界发请求，
-     主窗拿不到那份账 —— 主进程是两条路唯一的汇合点。 */
+  /* 输入补全的费用报告（真源在主进程，见 main.js 的 fimUsageTrack 文件头）： */
   fimReport: () => ipcRenderer.invoke('fim:report'),
   fimClear: () => ipcRenderer.invoke('fim:clear'),
   onFimUsage: (cb) => {
@@ -220,24 +190,12 @@ contextBridge.exposeInMainWorld('api', {
     return () => ipcRenderer.removeListener('fim:usage:changed', fn);
   },
 
-  /* 会话转写（agentSessions）从 config.json 拆到 agent-sessions/ 之后的读写口：
-     sessionLoad = 索引（左栏字段，绝不含正文）；sessionSave = 只写脏会话 + 刷索引；
-     正文可以送整份（item.body），也可以只送**追加段**（item.delta = 本窗口新增条目 +
-     尾部增长条目的最新内容；主进程追加到 <id>.jsonl，攒够阈值 / 切换会话 / 收尾 / 退出时
-     再压回基线）；payload.compact = 点名让主进程把这几条会话的追加段压回基线。
-     sessionBody = 按需读正文（懒加载：选中会话 / 轨迹·改动 / 全局搜索 / 续跑时）；
-     sessionPatch = 按 id 改白名单字段（workspace 与标题三键 title / titleAuto / titleLocked，
-     不读正文）—— 工作目录体检修正旧路径、改名后把标题写进会话文件本体用它：
-     既没读回正文、也没标脏的会话会被 sessionSave 整条跳过，改动落不了盘。
-     实现与三条硬口径见主进程 agent-sessions-store.js 文件头。 */
+  /* 会话转写（agentSessions）从 config.json 拆到 agent-sessions/ 之后的读写口： */
   sessionLoad: () => ipcRenderer.invoke('session:load'),
   sessionSave: (payload) => ipcRenderer.invoke('session:save', payload),
   sessionBody: (ids) => ipcRenderer.invoke('session:body', ids),
   sessionPatch: (payload) => ipcRenderer.invoke('session:patch', payload || {}),
-  /* 会话局部批注（批注卡 / 发送栏胶囊的数据源）：按会话 id 整表读写一份小 JSON，
-     不走会话正文（口径见主进程 session-annos-store.js 文件头）。
-     load → { ok, id, annos:[{id,msgKey,aiIdx,quote,occ,body,at,applied,used,usedAt}] }；
-     save({id, annos}) → { ok, count }；remove(id) → { ok, removed }。 */
+  /* 会话局部批注（批注卡 / 发送栏胶囊的数据源）：按会话 id 整表读写一份小 JSON， */
   sessionAnnosLoad: (id) => ipcRenderer.invoke('sessionAnnos:load', String(id || '')),
   sessionAnnosSave: (payload) => ipcRenderer.invoke('sessionAnnos:save', payload || {}),
   sessionAnnosRemove: (id) => ipcRenderer.invoke('sessionAnnos:remove', String(id || '')),
@@ -245,10 +203,7 @@ contextBridge.exposeInMainWorld('api', {
   wfList: () => ipcRenderer.invoke('workflow:list'),
   wfLoad: (id) => ipcRenderer.invoke('workflow:load', id),
   wfSave: (id, data) => ipcRenderer.invoke('workflow:save', { id, data }),
-  /* 画布文档服务（开关 canvases.docService = off|read|write）：读侧 = 快照 / 状态 / 列表 /
-     作废缓存；写侧 = canvasDocEdit（write 档才开：服务改文档并落盘，回 receipt + diff，
-     渲染层把 diff 合进 S.wf）。off 档主进程直接回 { ok:false, error:'off' }，渲染层不会走到
-     这里（它先看自己的 S.config），所以老路行为不变。 */
+  /* 画布文档服务（开关 canvases.docService = off|read|write）：读侧 = 快照 / 状态 / 列表 / */
   canvasDocGet: (id, opts) => ipcRenderer.invoke('canvasdoc:get', { id, opts: opts || {} }),
   canvasDocStatus: () => ipcRenderer.invoke('canvasdoc:status'),
   canvasDocList: () => ipcRenderer.invoke('canvasdoc:list'),
@@ -296,9 +251,11 @@ contextBridge.exposeInMainWorld('api', {
   fileReadText: (p) => ipcRenderer.invoke('file:readText', p),
   guideLoad: (id, locale) => ipcRenderer.invoke('guide:load', { id, locale }),
   docsCatalog: () => ipcRenderer.invoke('docs:catalog'),
+  docsNodeCatalog: (locale) => ipcRenderer.invoke('docs:nodeCatalog', { locale }),
   docsLoad: (id, locale) => ipcRenderer.invoke('docs:load', { id, locale }),
-  docsSearch: (query, locale) => ipcRenderer.invoke('docs:search', { query, locale }),
+  docsSearch: (query, locale, scope) => ipcRenderer.invoke('docs:search', { query, locale, scope }),
   docsBundle: (locale) => ipcRenderer.invoke('docs:bundle', { locale }),
+  docsContext: (query, pageId, locale) => ipcRenderer.invoke('docs:context', { query, pageId, locale }),
   fileWriteText: (p, c) => ipcRenderer.invoke('file:writeText', { path: p, content: c }),
   fileWriteBytes: (p, data) => ipcRenderer.invoke('file:writeBytes', { path: p, data }),
   captureRect: (rect) => ipcRenderer.invoke('view:captureRect', rect),
@@ -321,10 +278,7 @@ contextBridge.exposeInMainWorld('api', {
      同名文件 = 失败（不覆盖），recursive 一次补齐整条路径 */
   fileMkdir: (p) => ipcRenderer.invoke('file:mkdir', p),
   fileStat: (p) => ipcRenderer.invoke('file:stat', p),
-  /* 媒体元信息（画布读取的媒体清册用）：传一批绝对路径，回每个的
-     { path, exists, bytes, mtime, type, width, height, durationSec, fps, … }。
-     只读、不解码内容（图像读文件头，音视频走 ffprobe，主进程按 mtime+size 缓存）。
-     与 MCP 的 mtnode_media probe 同一份实现（main.js 的 mediaMetaOf）。 */
+  /* 媒体元信息（画布读取的媒体清册用）：传一批绝对路径，回每个的 */
   mediaMeta: (paths) => ipcRenderer.invoke('media:meta', paths || []),
   /* 音频字节（波形预览器取峰值用，见 renderer/app-audioview.js）：只读，超上限只回体积 */
   fileReadAudio: (p, maxBytes) => ipcRenderer.invoke('file:readAudio', p, maxBytes),
@@ -332,24 +286,14 @@ contextBridge.exposeInMainWorld('api', {
      （长录音要整段解码成 16k 单声道再切片），仍只读、不落盘 */
   fileReadAudioBytes: (p, maxBytes) => ipcRenderer.invoke('file:readAudioBytes', p, maxBytes),
   fileListDir: (p) => ipcRenderer.invoke('file:listDir', p),
-  /* PDF 解析（见 main.js pdf:probe / pdf:parse / pdf:render，内核 pdf-read.js = pdf.js）：
-     入参为路径字符串或 { path } / { bytes } / { base64 } / { data:[…] }，
-     只在主进程抽取文本 / 渲染页面后回传，绝不落盘；info 轻量探测，
-     parse 出 markdown / pages / formulas / quality / warning，
-     render 按页出 PNG（{ images:[{ page, dataUrl, width, height }] }），供逐页识图兜底 */
+  /* PDF 解析（见 main.js pdf:probe / pdf:parse / pdf:render，内核 pdf-read.js = pdf.js）： */
   filePdfInfo: (arg) => ipcRenderer.invoke('pdf:probe', arg),
   fileParsePdf: (arg) => ipcRenderer.invoke('pdf:parse', arg),
   fileRenderPdfPages: (arg) => ipcRenderer.invoke('pdf:render', arg),
   /* 文本 → PDF（见 main.js pdf:writeText / pdf-write.js）：Markdown 渲染 + 公式排版 +
      分页打印，落盘到 outPath；入参见 pdf-write.js writeTextPdf */
   fileWritePdf: (arg) => ipcRenderer.invoke('pdf:writeText', arg),
-  /* ── 官方 Files API 上传（见 files-upload.js 文件头，IPC 在 main.js 的 files:*）──
-     filesPlan: 一张附件卡片要的类型 / 可选 purpose / 缺省 purpose（规则只在主进程，
-                渲染层照着画下拉，不抄第二份）。
-     filesUpload: { path, name?, purpose?, providerRoute, sessionId? } → { fileId, … }；
-                **apiKey 不在这条通道上**：主进程按 providerRoute 现取，回执里没有 Key。
-                404 回 { code:'files_api_unsupported', fallback:'local' }，调用方转本地解析。
-     filesSessionFiles: 这条会话上传过哪些文件（主进程侧账本，写回来的 file_id 在这里）。 */
+  /* ── 官方 Files API 上传（见 files-upload.js 文件头，IPC 在 main.js 的 files:*） */
   filesPlan: (payload) => ipcRenderer.invoke('files:plan', payload || {}),
   filesUpload: (payload) => ipcRenderer.invoke('files:upload', payload || {}),
   filesSessionFiles: (sessionId) => ipcRenderer.invoke('files:sessionFiles', sessionId || ''),
@@ -430,13 +374,7 @@ contextBridge.exposeInMainWorld('api', {
     ipcRenderer.invoke('research:slidesPresenterPush', { id: String(id || ''), state: state || null }),
   slidesPresenterClose: (id) =>
     ipcRenderer.invoke('research:slidesPresenterClose', { id: String(id || '') }),
-  /* 研究演示「导出视频」：把生成器算好的 Remotion 源码树 + props + 输出路径交给宿主渲染
-     （宿主人是 remotion/main-remotion.js 的 renderProjectTree，不依赖画布节点）。
-     researchSlidesVideo({ jobId, files, props, narrationPath?, outputPath, coverPath,
-                           fps, width, height, durationSeconds, durationInFrames, compositionId, timeoutSec })
-       → { ok, path, cover, durationSec, width, height, fps } | { ok:false, error, message, logPath }
-     进度走 research:slidesVideoProgress（{ jobId, pct, message, done, error, cancelled }），
-     取消走 researchSlidesVideoCancel(jobId)（宿主会结束这次渲染的进程树，不报错总线）。 */
+  /* 研究演示「导出视频」：把生成器算好的 Remotion 源码树 + props + 输出路径交给宿主渲染 */
   researchSlidesVideo: (o) => ipcRenderer.invoke('research:slidesVideo', o || {}),
   researchSlidesVideoCancel: (jobId) => ipcRenderer.invoke('research:slidesVideoCancel', String(jobId || '')),
   onResearchSlidesVideoProgress: (cb) => {
@@ -519,10 +457,7 @@ contextBridge.exposeInMainWorld('api', {
   storeHost: () => ipcRenderer.invoke('store:host'),
   storeImgFpLoad: (opts) => ipcRenderer.invoke('store:imgFpLoad', opts || {}),
   storeImgFpPut: (opts) => ipcRenderer.invoke('store:imgFpPut', opts || {}),
-  /* 上架截图的**本机缓存**（本轮需求：截图本地保存，下次更新自动带上）：
-     存的是压缩后真正传上云的那份字节，按 sha 内容寻址（同图跨应用只存一份）。
-     shotsPut = 上传成功后把这一批存下来；shotsList(带 withData) = 开窗预填时读回；
-     shotsClear({appId}) = 彻底删除该应用时回收只属于它的那些图。 */
+  /* 上架截图的**本机缓存**（本轮需求：截图本地保存，下次更新自动带上）： */
   storeShotsPut: (opts) => ipcRenderer.invoke('store:shotsPut', opts || {}),
   storeShotsList: (opts) => ipcRenderer.invoke('store:shotsList', opts || {}),
   storeShotsClear: (opts) => ipcRenderer.invoke('store:shotsClear', opts || {}),
@@ -616,12 +551,7 @@ contextBridge.exposeInMainWorld('api', {
     return () => ipcRenderer.removeListener('auth:changed', handler);
   },
   forumOpen: () => ipcRenderer.invoke('forum:open'),
-  /* ── 插件安装窗（主进程 plugins/main-install.js）：安装一律在这只窗里逐步骤跑
-       open({id,name?,skill?,installDir?,action?})：开窗（同 id 已开就切过去）
-       close(id) / cancel(id)：关窗 / 请宿主取消正在跑的安装
-       fix(id)：交给 mtnode 会话修复（新建可见会话，工作区 = 安装目录）
-       openConsole(id)：开该插件自己的控制台窗（映射表在渲染层 app-plugins.js）
-       事件：mtnodeInstall:session（请新建修复会话）、mtnodeInstall:openConsole（请开控制台） */
+  /* ── 插件安装窗（主进程 plugins/main-install.js）：安装一律在这只窗里逐步骤跑 */
   mtnodeInstallOpen: (payload) => ipcRenderer.invoke('mtnodeInstall:open', payload || {}),
   mtnodeInstallClose: (id) => ipcRenderer.invoke('mtnodeInstall:close', { id: id || '' }),
   mtnodeInstallCancel: (id) => ipcRenderer.invoke('mtnodeInstall:cancel', { id: id || '' }),
@@ -665,10 +595,7 @@ contextBridge.exposeInMainWorld('api', {
     ipcRenderer.on('plugin-selfcheck:changed', handler);
     return () => ipcRenderer.removeListener('plugin-selfcheck:changed', handler);
   },
-  /* 产出物缓存（插件详情浮层里的「清理产出物」）：长期使用后插件安装目录里的 output /
-     ComfyUI/output 会占掉几十 GB。scan(id) 只读统计；clean(id, { keepDays, dryRun }) 真删
-     （默认保留最近 10 分钟写过的文件，避免删到正在写的产物）。内核在 plugins/plugin-cache-clean.js，
-     只碰 output / ComfyUI/output / ComfyUI/input / ComfyUI/temp，不碰模型与环境。 */
+  /* 产出物缓存（插件详情浮层里的「清理产出物」）：长期使用后插件安装目录里的 output / */
   pluginCacheScan: (id) => ipcRenderer.invoke('pluginCache:scan', { id: id || '' }),
   pluginCacheClean: (id, opts) => ipcRenderer.invoke('pluginCache:clean', Object.assign({}, opts || {}, { id: id || '' })),
   appPluginsCatalog: () => ipcRenderer.invoke('appPlugins:catalog'),
@@ -684,14 +611,7 @@ contextBridge.exposeInMainWorld('api', {
   appPluginsOpen: (id) => ipcRenderer.invoke('appPlugins:open', id),
   appPluginsClose: (id) => ipcRenderer.invoke('appPlugins:closeById', id),
   appPluginsIsOpen: (id) => ipcRenderer.invoke('appPlugins:isOpen', id),
-  /* ── 插件根目录（本轮需求：插件界面一个总的根目录 + 第一次打开时提示设置）──
-     值存 <数据目录>/config.json 的 plugins.installDir（唯一真源 plugins/plugin-root.js）：
-       appPluginsRootStatus()    ：现状（设过的值 / 按已设目录推断出的预填值 / 是否已设）
-       appPluginsRootSet(dir)    ：写回（传空串 = 清掉，回到「未设 → 提示设置」）
-       appPluginsRootPick()      ：系统目录选择框（取消回 { ok:false, cancelled:true }）
-       appPluginsRootOpen()      ：在文件管理器里打开根目录
-       appPluginsInstallDirOf(id)：该插件这次该装到哪（需目录而根目录没设 → need_root）
-       appPluginsPluginInstallDir({ id, default })：读插件自己的目录 / 恢复默认(根目录+子目录名) */
+  /* ── 插件根目录（本轮需求：插件界面一个总的根目录 + 第一次打开时提示设置） */
   appPluginsRootStatus: () => ipcRenderer.invoke('appPlugins:rootStatus'),
   appPluginsRootSet: (dir) => ipcRenderer.invoke('appPlugins:rootSet', dir),
   appPluginsRootPick: () => ipcRenderer.invoke('appPlugins:rootPick'),
@@ -700,16 +620,7 @@ contextBridge.exposeInMainWorld('api', {
   appPluginsPluginInstallDir: (payload) => ipcRenderer.invoke('appPlugins:pluginInstallDir', payload || {}),
   /* 详情面板「打开目录」：只服务插件安装目录这一件事（绝对路径 + 拒收盘符根） */
   appPluginsOpenPath: (dir) => ipcRenderer.invoke('appPlugins:openPath', dir),
-  /* ── 重后端注册中心（主进程 main-backend-registry.js，数据层 backend-registry-store.js）
-     与插件体系并存：插件管官方功能，这里管 Agent 在任务里现场装出来的工具（装完登记 → 之后
-     任何会话 / 画布都能查到并复用）。**不预置任何后端声明**，初版列表是空的。
-       · list()              ：全部登记 + 运行态（state / port / pid / 日志尾段）
-       · upsert({item,actor})：登记 / 更新（字段不全直接拒绝并回原因）
-       · remove({id,deleteFiles})：停服务 + 删记录；deleteFiles=true 才删磁盘（只允许删它自己记录的目录）
-       · start/stop/probe(id)：生命周期与健康
-       · call({id,args})     ：执行一次（http 没起会自动拉起；cli 直接 spawn）
-       · log/audit({id})     ：日志尾段 / 全程留痕（谁、何时、装了什么、从哪装）
-       · admin({action,...}) ：Agent 侧统一入口（list / register / start / stop / call / remove） */
+  /* ── 重后端注册中心（主进程 main-backend-registry.js，数据层 backend-registry-store.js） */
   backendRegistryList: () => ipcRenderer.invoke('backendRegistry:list'),
   /* 装「应用自带的本地后端」（<appDir>/backend/backend.json）：铺盘 → 登记 → 起服务。
      应用页没有 exec 与注册表写权，首次打开应用那条安装链经 appHost.tools.install 走到这里。 */
@@ -729,13 +640,7 @@ contextBridge.exposeInMainWorld('api', {
      op({root, action, params}) —— 资产登记 / 版本 / 依赖图 / stale 计划 / 校验；
      root 由渲染层按「显式 root > 画布工作目录」定好，主进程不猜路径。 */
   manifestOp: (payload) => ipcRenderer.invoke('manifest:op', payload || {}),
-  /* 质检节点（qa_text / qa_image / qa_video / qa_audio / qa_file）· 本机媒体活（main-qa-media.js）：
-       qaProbe({path})                     → ffprobe 硬指标 + 黑帧段数
-       qaFrames({path, times, shotId})     → 按时间点抽帧成 PNG（绝对路径数组）
-       qaFrameTimes({durationSec, count})  → 均匀时间点（默认 7 / 上限 12）
-       qaWriteReport({root, shotId, round, report}) → 落 qa/reports/{shotId}.json（+ .r{n}.json）
-       qaTemplates({root})                 → 模板库（内置 / 数据目录 / 工程 qa/templates 合并后的清单）
-       qaTemplateSave({root, name, json})  → 把节点 body 里改好的 JSON 另存为用户模板 */
+  /* 质检节点（qa_text / qa_image / qa_video / qa_audio / qa_file）· 本机媒体活（main-qa-media.js）： */
   qaProbe: (payload) => ipcRenderer.invoke('qa:probe', payload || {}),
   qaFrames: (payload) => ipcRenderer.invoke('qa:frames', payload || {}),
   qaFrameTimes: (payload) => ipcRenderer.invoke('qa:frametimes', payload || {}),
@@ -749,17 +654,7 @@ contextBridge.exposeInMainWorld('api', {
     ipcRenderer.on('backendRegistry:changed', handler);
     return () => ipcRenderer.removeListener('backendRegistry:changed', handler);
   },
-  /* ── 用户自建插件（声明式 · <数据目录>/user-plugins，主进程 plugins/user-plugins.js）
-     这是「不碰源码加插件」那一条路：目录 + mtnode-plugin.json 即插即用。
-       list(deep)   ：插件清单（deep=true 连节点定义一起回；false 只回摘要 + 节点名）
-       rescan()     ：重扫目录并重建登记（顺带把 MCP / 技能对齐一遍，幂等）
-       nodes()      ：当前可用的插件节点定义（渲染层注册 kind 用）
-       setEnabled(id, disabled)：启停（停用会撤掉它声明的 MCP / 技能）
-       repair(id)   ：一键修复（补缺字段 → 重扫 → 重应用 MCP/技能 → 探后端健康检查）
-       importPlugin(payload)：导入 zip / 目录（不传 path 时主进程弹系统选择框）
-       exportDiag(id)：诊断导出到 <数据目录>/exports/
-       http(payload)：通用本机 HTTP（**只允许 127.0.0.1 / localhost**）
-       openFolder(id) / relaunch()：打开插件目录 / 重启应用以生效 */
+  /* ── 用户自建插件（声明式 · <数据目录>/user-plugins，主进程 plugins/user-plugins.js） */
   userPluginsList: (deep) => ipcRenderer.invoke('userPlugins:list', deep),
   userPluginsRescan: () => ipcRenderer.invoke('userPlugins:rescan'),
   userPluginsNodes: () => ipcRenderer.invoke('userPlugins:nodes'),
@@ -785,18 +680,7 @@ contextBridge.exposeInMainWorld('api', {
     ipcRenderer.on('appPlugins:windowChanged', handler);
     return () => ipcRenderer.removeListener('appPlugins:windowChanged', handler);
   },
-  /* ── 插件运行期报错 → 交给渲染层弹错误报告窗 + 可见会话自动修复
-      （消费方 renderer/app-repair.js，主进程侧推送与 handler 见 main.js / 各插件宿主）
-      · onPluginRepairError(cb)：主进程 send('pluginRepair:error', payload) —— 启动即订阅，
-        不等插件对话框打开。payload 字段全部可选（缺什么界面就不显示什么）：
-        { pluginId|plugin, pluginName|name, kind, installDir|dir, scaffoldRef|scaffold, skill,
-          code|errorCode, message|error, log|logTail, focus, nodeId, nodeTitle, nodeKind,
-          workflowId, workflowName, marker, resultFile, at }
-      · pluginRepairReport(payload)：渲染层回执本窗的处理（event: shown / accepted /
-        ignored / console / fail），插件侧据此少弹自己那套重复提示。
-      · pluginRepairResult(payload)：自动修复会话跑完的结论
-        { pluginId, code, sessionId, workspace, ok, repairOk, outcome, reason }。
-      后两条主进程 handler 缺省时只是 Promise reject，渲染层已吞异常。 */
+  /* ── 插件运行期报错 → 交给渲染层弹错误报告窗 + 可见会话自动修复 */
   onPluginRepairError: (cb) => {
     const handler = (_e, data) => {
       try { cb(data); } catch (e) { console.error('onPluginRepairError', e); }
@@ -835,10 +719,7 @@ contextBridge.exposeInMainWorld('api', {
   },
 
   mediaGenGetLock: () => ipcRenderer.invoke('mediaGen:getLock'),
-  /* ── 本地模型显存释放（主进程 local-model-vram.js）：顶栏按钮 / 画布节点运行前后钩子 ──
-     vramSnapshot  = 现况（各后端在跑没 / 忙没 + nvidia-smi 读数 + 最近释放日志）
-     vramListBackends = 参与释放的后端清单
-     vramRelease   = 真释放：{ except, ids, phase, jobNodeId, triggeredBy } → 回执 steps[] */
+  /* ── 本地模型显存释放（主进程 local-model-vram.js）：顶栏按钮 / 画布节点运行前后钩子 */
   vramSnapshot: () => ipcRenderer.invoke('vram:snapshot'),
   vramListBackends: () => ipcRenderer.invoke('vram:listBackends'),
   vramRelease: (payload) => ipcRenderer.invoke('vram:release', payload || {}),
@@ -849,11 +730,7 @@ contextBridge.exposeInMainWorld('api', {
     ipcRenderer.on('vram:released', handler);
     return () => ipcRenderer.removeListener('vram:released', handler);
   },
-  /* ── 系统资源探针（主进程 perf-probe.js）：顶栏「性能」面板的读数口 ──
-     perfStatics = 静态事实（CPU 型号 / 核心数 / 平台 / 数据目录 / 应用目录，面板开一次采一次）
-     perfSample  = 轻量读数（CPU 总体与每核 / 内存 / GPU：利用率 · 显存 · 温度 · 功耗 · 风扇）
-     perfSystem  = 慢项（数据盘与应用盘剩余 + 网卡名单与累计收发 / 实时网速 + TCP 连接数 + 端口监听）
-     perfPorts   = 只探端口（手动刷新用） */
+  /* ── 系统资源探针（主进程 perf-probe.js）：顶栏「性能」面板的读数口 */
   perfStatics: () => ipcRenderer.invoke('perf:statics'),
   perfSample: () => ipcRenderer.invoke('perf:sample'),
   perfSystem: (payload) => ipcRenderer.invoke('perf:system', payload || {}),
@@ -1102,10 +979,7 @@ contextBridge.exposeInMainWorld('api', {
     ipcRenderer.on('breeze:consoleChanged', handler);
     return () => ipcRenderer.removeListener('breeze:consoleChanged', handler);
   },
-  /* ── 本地语音转写：不再有独立后端 ──
-     识别统一走 dsh 运行时的官方本地 SenseVoice（见上面的 dshSpeech / dshSpeechState /
-     speechCache* 三组）：从前那套 Qwen3-ASR 的 asr:* 通道（起停 / 安装 / 控制台 / ffmpeg）
-     已随插件整块移除，这里也不再暴露任何 asr* 方法。 */
+  /* ── 本地语音转写：不再有独立后端 */
 
   /* ── FLUX 3 Image Klein（本机 ComfyUI）：安装 / 启停 / 出图，见 flux3klein/main-flux3klein.js ── */
   flux3kleinStatus: () => ipcRenderer.invoke('flux3klein:getStatus'),
@@ -1589,6 +1463,33 @@ contextBridge.exposeInMainWorld('api', {
   klingMcpLogin: (p) => ipcRenderer.invoke('klingMcp:login', p || {}),
   klingMcpCancelLogin: (p) => ipcRenderer.invoke('klingMcp:cancelLogin', p || {}),
   klingMcpLogout: (p) => ipcRenderer.invoke('klingMcp:logout', p || {}),
+  /* 定向作用域代理（仅用于 Suno，不影响其他模型或节点） */
+  proxyGet: () => ipcRenderer.invoke('proxy:get'),
+  proxySet: (p) => ipcRenderer.invoke('proxy:set', p || {}),
+  proxyTest: (p) => ipcRenderer.invoke('proxy:test', p || {}),
+  /* Suno 官方远程 MCP（先试听再采纳 + 专用代理） */
+  sunoMcpStatus: () => ipcRenderer.invoke('sunoMcp:status'),
+  sunoMcpLogin: (p) => ipcRenderer.invoke('sunoMcp:login', p || {}),
+  sunoMcpCancelLogin: () => ipcRenderer.invoke('sunoMcp:cancelLogin'),
+  sunoMcpLogout: () => ipcRenderer.invoke('sunoMcp:logout'),
+  sunoMcpGenerate: (p) => ipcRenderer.invoke('sunoMcp:generate', p || {}),
+  sunoMcpDownload: (p) => ipcRenderer.invoke('sunoMcp:download', p || {}),
+  sunoMcpCancel: (p) => ipcRenderer.invoke('sunoMcp:cancel', p || {}),
+  sunoMcpPreviewUrl: (p) => ipcRenderer.invoke('sunoMcp:previewUrl', p || {}),
+  sunoMcpPrepareEmbed: (p) => ipcRenderer.invoke('sunoMcp:prepareEmbed', p || {}),
+  sunoMcpExtend: (p) => ipcRenderer.invoke('sunoMcp:extend', p || {}),
+  sunoMcpLibrary: (p) => ipcRenderer.invoke('sunoMcp:library', p || {}),
+  sunoMcpQuota: (p) => ipcRenderer.invoke('sunoMcp:quota', p || {}),
+  onSunoProgress: (cb) => {
+    const fn = (_e, d) => { if (typeof cb === 'function') cb(d); };
+    ipcRenderer.on('suno:progress', fn);
+    return () => ipcRenderer.removeListener('suno:progress', fn);
+  },
+  /* 统一 AIGC 视频平台 MCP / CLI 认证与状态（可灵 / LibTV / RunningHub / Vidu / 即梦） */
+  videoMcpStatus: (p) => ipcRenderer.invoke('videoMcp:status', p || {}),
+  videoMcpLogin: (p) => ipcRenderer.invoke('videoMcp:login', p || {}),
+  videoMcpCancelLogin: (p) => ipcRenderer.invoke('videoMcp:cancelLogin', p || {}),
+  videoMcpLogout: (p) => ipcRenderer.invoke('videoMcp:logout', p || {}),
 
   /* 流式调用：回调接收 {type:'reasoning'|'delta'|'done'|'error', text?, error?}；
      done/error 后自动移除监听。返回 invoke 的 Promise（{ok}）。 */
@@ -1603,16 +1504,13 @@ contextBridge.exposeInMainWorld('api', {
     return ipcRenderer.invoke('api:callStream', Object.assign({}, spec, { reqId }));
   },
 
-  /* ── dsh agent 网关（见 dsh/DESIGN.md）──
-     run 的事件经 dsh:event 推送：{reqId, type:'reasoning'|'text'|'tool'|'status'|'title'|'usage'|'canvas'|'db'|'question'|'approval'|'ix-drop'|'session-event'|'error'|'done', data}。
-     'session-event' 是运行时原始帧的透传，插话（dshSteer）的注入回执就靠它：
-     data.type === 'agent/inbox/spliced' 表示那句插话真的进了正在跑的这一轮；
-     暂停（dshPause）之后的收尾则以 done{paused:true} 出现（不会有 error）。 */
+  /* ── dsh agent 网关（见 dsh/DESIGN.md） */
   dshConfig: () => ipcRenderer.invoke('dsh:config'),
   dshStatus: () => ipcRenderer.invoke('dsh:status'),
   /* 自愈：显式安装托管 Node（dsh 0.2 的内核不接受 Electron 自带的 Node，
      见 dsh/DESIGN.md「Node 运行时」）。返回 { ok, bin, version } 或 { ok:false, error }。 */
   dshInstallNode: () => ipcRenderer.invoke('dsh:installNode'),
+  /* 事件类型含 'session-event'（插话注入回执 data.type === 'agent/inbox/spliced'；暂停收尾帧 done{paused:true}） */
   dshRun: (params, cb) => {
     const reqId = Date.now().toString(36) + Math.random().toString(36).slice(2);
     const off = dshSubAdd(dshRunSubs, reqId, dshSubEntry(cb, 'dshRun'));
@@ -1622,16 +1520,7 @@ contextBridge.exposeInMainWorld('api', {
     if (p && typeof p.catch === 'function') p.catch(() => off());
     return p;
   },
-  /* 全局撤卡通道：ix-drop 帧按 id 兜底撤卡（渲染层 ixDrop / canvasConfirmDrop 都幂等）。
-     两种帧都要收：
-       ① reqId 为空 —— 不属于任何一次 run（预热轮在问话、上一轮遗留的后台 job 现在才醒
-          过来提问；网关已就地 abort，但那张卡可能已经推到界面）；
-       ② **带 reqId** —— 本轮收尾时网关补发的那批（gateway.mjs 的 abortBridgePending，
-          它排在 done 之后：dshRun 的按 reqId 订阅在收到 done 的同一拍就退订了，帧因此
-          谁都收不到）。这批帧要是丢了，屏上就留下一张网关侧 pending 已删的死卡 ——
-          用户点它任何按钮都只撞 { ok:true, stale:true }，右下角弹「这张卡已失效
-          （发起轮已结束）」。所以这里**不再按 reqId 过滤**（撤卡幂等，run 侧再收一次无害）。
-     返回退订函数（启动时订阅一次即可）。 */
+  /* 全局撤卡通道：ix-drop 帧按 id 兜底撤卡（渲染层 ixDrop / canvasConfirmDrop 都幂等）。 */
   dshOnIxDrop: (cb) => dshSubAdd(dshTypeSubs, 'ix-drop', dshSubEntry(cb, 'dshOnIxDrop')),
   dshPluginList: () => ipcRenderer.invoke('dsh:pluginList'),
   dshPluginAdd: (pkg) => ipcRenderer.invoke('dsh:pluginAdd', pkg),
@@ -1641,38 +1530,18 @@ contextBridge.exposeInMainWorld('api', {
   dshMcpAdd: (cfg) => ipcRenderer.invoke('dsh:mcpAdd', cfg),
   dshMcpRemove: (serverName) => ipcRenderer.invoke('dsh:mcpRemove', serverName),
   dshMcpSetEnabled: (serverName, enabled) => ipcRenderer.invoke('dsh:mcpSetEnabled', { serverName, enabled }),
-  /* ── MCP 资源（只读）──
-     { action:'list'|'read', serverName, uri?, servers:[…] }：servers 是同一份 dshMcpList 的
-     结果（网关不自己找配置来源）。列表只发 resources/list，读取只发 resources/read，
-     绝不调用服务器的任何工具。 */
+  /* ── MCP 资源（只读） */
   dshMcpResources: (params) => ipcRenderer.invoke('dsh:mcpResources', params),
   setLocale: (locale) => ipcRenderer.invoke('i18n:setLocale', locale),
   dshCancel: (params) => ipcRenderer.invoke('dsh:cancel', params),
   dshInteract: (params) => ipcRenderer.invoke('dsh:interact', params),
-  /* ── 会话自己的浏览器（browser_* 工具面的宿主侧控制，见 dsh/gateway/browser-host.mjs）──
-     进程与 CDP 都在网关进程里，这里只透传控制面：
-       { action:'status'|'open'|'stop'|'policy'|'takeover', policy?, on?, sessionId? }
-     事件侧走 dsh:event：type 'browser' 是确认框 / 求助卡（答完经 dshInteract
-     {kind:'browser', id, outcome, answerText} 回传），type 'browser-act' 是活动流条目
-     （只供界面回看与落库，不进模型上下文）。 */
+  /* ── 会话自己的浏览器（browser_* 工具面的宿主侧控制，见 dsh/gateway/browser-host.mjs） */
   dshBrowser: (params) => ipcRenderer.invoke('dsh:browser', params),
-  /* ── 真机调试（应用开发会话的 mtnode_gui）──
-     { action:'windows'|'open-app'|'outline'|'text'|'click'|'type'|'set'|'key'|'scroll'|'wait'|'eval'|'screenshot',
-       params:{…} }。GUI 动作由主进程执行（窗口本体只在那边），渲染层只把运行时那一帧
-      （ctx.type === 'gui'）原样转过去，回执经 dshInteract({kind:'gui'}) 回网关。 */
+  /* ── 真机调试（应用开发会话的 mtnode_gui） */
   dshGuiRun: (action, params) => ipcRenderer.invoke('dsh:gui', { action, params: params || {} }),
-  /* ── 开发调试（mtnode_dev · 「扩展能力管理 → 开发调试」总开关打开的那一轮）──
-     { action:'launch'|'attach'|'status'|'stop'|'reload'|'restart'|'eval'|'screenshot'|
-                'console'|'exceptions'|'net'|'snapshot'|'click'|'type'|'key'|'scroll'|'wait',
-       params:{…} }。它是**另起一只隔离的调试实例**并用 CDP 驱动它（执行体：根目录
-     dev-agent.js）—— 与 dshGuiRun 点用户正在用的那只窗口是两件事。回执同样经
-     dshInteract({kind:'dev'}) 回网关；失败回 {ok:false,error}，不 reject。 */
+  /* ── 开发调试（mtnode_dev · 「扩展能力管理 → 开发调试」总开关打开的那一轮） */
   dshDevRun: (action, params) => ipcRenderer.invoke('dsh:dev', { action, params: params || {} }),
-  /* ── 语音输入（对话输入框的录音按钮）──
-     一条 IPC 全包：{ workspace, action:'state'|'prepare'|'cancel'|'transcribe',
-                      providerId?, downloadSource?, language?, audio?（base64 WAV）}。
-     识别在网关拉起的运行时里用官方本地 SenseVoice 跑（CPU、离线、不进模型上下文）；
-     首次使用要下载权重（约 239MB），进度经 onSpeechState 回流。 */
+  /* ── 语音输入（对话输入框的录音按钮） */
   dshSpeech: (params) => ipcRenderer.invoke('dsh:speech', params),
   /* 语音准备状态的**主动读**（一次性快照：提供者名单 + 各自 preparation + 当前选择）。
      与 onSpeechState 的事件推送互补：刚挂上的界面先读一次才知道该画「未下载 / 下载中 N% / 就绪」。 */
@@ -1694,12 +1563,7 @@ contextBridge.exposeInMainWorld('api', {
   speechCacheList: () => ipcRenderer.invoke('speechCache:list'),
   /* 语音准备状态订阅（下载进度 / 就绪 / 失败；reqId 为空的全局通道）：返回退订函数。 */
   onSpeechState: (cb) => dshSubAdd(dshTypeSubs, 'speech-state', dshSubEntry(cb, 'onSpeechState')),
-  /* ── DeepSeek 云端语音（官方 /v1/tools/tts 与 /v1/tools/asr，见 ds-speech/main-ds-speech.js）──
-     节点 deepseek_tts / deepseek_asr 与状态栏那两颗按钮的云端档共用这三条：
-       dsSpeechTts       整段合成（POST，服务端回 wav 或裸 pcm；主进程直接落盘回绝对路径）
-       dsSpeechTtsStream 流式合成（WSS；PCM 帧经 onDsSpeechTtsChunk 回流，边收边播）
-       dsSpeechAsr       整段识别（multipart，audio 由渲染层给 16k 单声道 WAV 的 base64）
-     提供商对象 {baseUrl, apiKey} 一律由渲染层从**官方 DeepSeek 那条**带下来。 */
+  /* ── DeepSeek 云端语音（官方 /v1/tools/tts 与 /v1/tools/asr，见 ds-speech/main-ds-speech.js） */
   dsSpeechTts: (opts) => ipcRenderer.invoke('dsSpeech:tts', opts || {}),
   /* 节点走这条：整段 / 流式都由主进程合成，并按段落合并成**一份** wav 落盘（回绝对路径） */
   dsSpeechTtsFile: (opts) => ipcRenderer.invoke('dsSpeech:ttsFile', opts || {}),
@@ -1713,12 +1577,7 @@ contextBridge.exposeInMainWorld('api', {
     ipcRenderer.on('dsSpeech:ttsChunk', h);
     return () => ipcRenderer.removeListener('dsSpeech:ttsChunk', h);
   },
-  /* ── 音频分析后端（内置 · 无插件卡，见 audio/main-audio.js）──────────────────
-     节点 audio_spectrum（MT 音频频谱分析）用这三条：
-       audioState    读状态（是否就绪 / 端口 / 首次准备进度 / 日志路径）
-       audioEnsure   按需准备并拉起（同步脚手架 → venv → numpy → 起服务），返回最新状态
-       audioAnalyze  { audioPath, options } → { ok, body } 或 { ok:false, error:{code,message,detail} }
-     端口 / key / 退避重试全在这一层，画布侧只认这三条。 */
+  /* ── 音频分析后端（内置 · 无插件卡，见 audio/main-audio.js） */
   audioState: () => ipcRenderer.invoke('audio:state'),
   audioEnsure: () => ipcRenderer.invoke('audio:ensure'),
   audioAnalyze: (opts) => ipcRenderer.invoke('audio:analyze', opts || {}),
@@ -1735,10 +1594,7 @@ contextBridge.exposeInMainWorld('api', {
     ipcRenderer.on('audio:progress', h);
     return () => ipcRenderer.removeListener('audio:progress', h);
   },
-  /* ── 会话右边栏「实况」区（浏览器默认 dock 在会话主内容右栏，可提出来变独立窗口）──
-     帧通路：网关 → main-dsh.js → main.js（dsh:event）→ 这里 onBrowserFrame。
-     帧只在内存/界面里走：**不落库（activityPush 那条路不经过它）、不进模型上下文**。
-     控制面（start/stop/input/mode）与 dshBrowser 同一条 IPC，method 区分动作。 */
+  /* ── 会话右边栏「实况」区（浏览器默认 dock 在会话主内容右栏，可提出来变独立窗口） */
   dshBrowserViewStart: (params) => ipcRenderer.invoke('dsh:browser', { action: 'view', method: 'start', params: params || {} }),
   dshBrowserViewStop: () => ipcRenderer.invoke('dsh:browser', { action: 'view', method: 'stop' }),
   dshBrowserViewInput: (params) => ipcRenderer.invoke('dsh:browser', { action: 'view', method: 'input', params: params || {} }),
@@ -1749,10 +1605,7 @@ contextBridge.exposeInMainWorld('api', {
   activityPush: (rows) => ipcRenderer.invoke('activity:push', rows),
   activityQuery: (params) => ipcRenderer.invoke('activity:query', params),
   activityClear: (params) => ipcRenderer.invoke('activity:clear', params),
-  /* ── 助手侧三股流（会话流 / 活动流 / 文件树）的进程隔离（任务 8/8）──────────────
-     assist.isolation = off|on|window（config.json 的 assist.isolation，缺省 off）。
-     主窗这边只有六个入口：问状态、切档、发布状态 patch（或整份对齐快照）、报会话区矩形、
-     公布工作区根、收隔离页转回来的动作。旧的内嵌路径不经过这里的任何一条。 */
+  /* ── 助手侧三股流（会话流 / 活动流 / 文件树）的进程隔离（任务 8/8） */
   assistIsoStatus: () => ipcRenderer.invoke('assist:iso:status'),
   assistIsoSet: (mode) => ipcRenderer.invoke('assist:iso:set', String(mode || 'off')),
   assistIsoState: (msg) => ipcRenderer.invoke('assist:iso:state', msg || {}),
@@ -1766,19 +1619,10 @@ contextBridge.exposeInMainWorld('api', {
   /* 活动流事件订阅：reqId 为空的全局通道（与 dshOnIxDrop 同一套路由）。
      返回退订函数。 */
   dshOnActivity: (cb) => dshSubAdd(dshTypeSubs, 'browser-act', dshSubEntry(cb, 'dshOnActivity')),
-  /* 运行中插话 / 暂停（只在「本轮还在跑」时点名那一轮；见 dsh/DESIGN.md）：
-     params {reqId | cancelTag, sessionId?, text?|contentBlocks?（仅插话）}
-     → {ok:true, reqId, sessionId, steered|paused:true}；送不出去时
-     {ok:false, reason:'unsupported'|'timeout', ...}。'unsupported' 是降级口径
-     （老网关 / 老运行时 / 这一轮已经结束），调用方应回落成排队消息，别当发送失败。 */
+  /* 运行中插话 / 暂停（只在「本轮还在跑」时点名那一轮；见 dsh/DESIGN.md）： */
   dshSteer: (params) => ipcRenderer.invoke('dsh:steer', params),
   dshPause: (params) => ipcRenderer.invoke('dsh:pause', params),
-  /* 子代理生命周期的**全局**订阅（本次需求）：{phase:'start'|'end', parentSessionId,
-     childSessionId, hostSessionId, sessionTag, at, status?, stopReason?}。
-     为什么不走 dshRun 的回调：子代理比父那一轮活得久 —— 模型说完「我会等它回报」这一轮
-     就 idle 收尾了，而子代理跑完的通知可能几分钟后才到，那时 run 的按 reqId 订阅早退了。
-     所以网关让每台 runtime 挂一条常驻长订阅、一律发 reqId 为空的全局帧（见 gateway.mjs
-     的 watchSubagentLifecycle），这里只按 type 过滤，不看 reqId，永不退订（进程级）。 */
+  /* 子代理生命周期的**全局**订阅（本次需求）：{phase:'start'|'end', parentSessionId, */
   dshOnSubagent: (cb) => dshSubAdd(dshTypeSubs, 'subagent', dshSubEntry(cb, 'dshOnSubagent')),
   /* 中断一只子代理（运行队列那行的 ■）：{parentSessionId?, childSessionId} →
      {ok:true} | {ok:false, reason:'no_runtime'|'unsupported'|'rejected'|'error'}。
@@ -1789,12 +1633,7 @@ contextBridge.exposeInMainWorld('api', {
   skillGet: (name) => ipcRenderer.invoke('skill:get', name),
   mtnodeAgentSkillIndex: () => ipcRenderer.invoke('mtnodeAgentSkill:index'),
   mtnodeAgentSkillGet: (name) => ipcRenderer.invoke('mtnodeAgentSkill:get', name),
-  /* ── 内置能力（Agent 指示 · 内置技能）：设置 →「内置能力」那一页 ──
-     list     ：清单 + 每项生效正文 / 来源（override / source / default）+ 作者态
-     save/reset：把某一段写进覆盖层（%APPDATA%\pipeline-console\builtin-overrides\）
-     writeSource：作者（ms2308 + 找得到可写源码根）把当前正文写回源码（agent-prompts/<id>.md
-                  / 技能 SKILL.md），写前自动备份；写成功后这一条就成了全应用的默认
-     技能侧：builtinSkill* 是内置 SKILL.md 的覆盖层读写、源码默认正文与写回 */
+  /* ── 内置能力（Agent 指示 · 内置技能）：设置 →「内置能力」那一页 */
   agentPrompts: () => ipcRenderer.invoke('agentPrompts:list'),
   agentPromptsSave: (p) => ipcRenderer.invoke('agentPrompts:save', p || {}),
   agentPromptsReset: (p) => ipcRenderer.invoke('agentPrompts:reset', p || {}),
@@ -1813,13 +1652,7 @@ contextBridge.exposeInMainWorld('api', {
   videoPromptSkillsImport: (p) => ipcRenderer.invoke('videoPromptSkills:import', p || {}),
   videoPromptSkillsResetPrefs: () => ipcRenderer.invoke('videoPromptSkills:resetPrefs'),
   videoPromptDiscoverGlobalDocs: (p) => ipcRenderer.invoke('videoPrompt:discoverGlobalDocs', p || {}),
-  /* ── MCP 服务端（第三方客户端接进来操作 MTNode，见 mcp-server.js / docs/mcp-server.md）──
-     主进程是服务端与执行调度的唯一入口；渲染层只出「执行桥」：
-       mcpStatus / mcpSetEnabled / mcpResetToken / mcpSetClientId：面板读写（开关、令牌、客户端标识）
-       mcpSelfTest：自检探针（自己走一遍 initialize → tools/list → 一次真读数）
-       mcpAudit / mcpCapture：最近调用与原始 JSON-RPC 抓包（抓包需在面板里显式打开）
-       mcpInteract：**执行回执**——渲染层跑完一帧后把结果交回主进程
-    事件侧走 mcp:event：{id, sessionId, clientId, op, params, write}，由 mcp-bridge.js 消费。 */
+  /* ── MCP 服务端（第三方客户端接进来操作 MTNode，见 mcp-server.js / docs/mcp-server.md） */
   mcpStatus: () => ipcRenderer.invoke('mcp:status'),
   mcpSetEnabled: (enabled) => ipcRenderer.invoke('mcp:setEnabled', { enabled }),
   mcpResetToken: () => ipcRenderer.invoke('mcp:resetToken'),
@@ -1855,10 +1688,7 @@ contextBridge.exposeInMainWorld('api', {
     ipcRenderer.on('paseoRemote:consoleChanged', h);
     return () => ipcRenderer.removeListener('paseoRemote:consoleChanged', h);
   },
-  /* ── Blender 本地插件（应用插件 kind blender，id blender-local）────────────────
-     宿主 = blender/main-blender.js。控制台窗自己那份桥在 blender/preload-blender.js；
-     这一组是**主窗口**要的：卡片状态 / 打开关闭控制台 / 启用停用（= 拉起或关掉插件那只 Blender）。
-     安装与卸载都走通用安装窗（mtnodeInstall*），这里不另开安装口。 */
+  /* ── Blender 本地插件（应用插件 kind blender，id blender-local） */
   blenderStatus: () => ipcRenderer.invoke('blender:getStatus'),
   blenderOpen: () => ipcRenderer.invoke('blender:open'),
   blenderClose: () => ipcRenderer.invoke('blender:close'),
@@ -1885,10 +1715,7 @@ contextBridge.exposeInMainWorld('api', {
     return () => ipcRenderer.removeListener('mcp:event', onEv);
   },
 
-  /* ── appHost 宿主桥：应用中心窗口 / 插件窗口 → 主进程 → **渲染层执行** ─────────
-     app-host-bridge.js 把调用推成 {id, op, params}，renderer/app-apphost-bridge.js 执行完
-     用 appHostReply 交回结果（画布真源与会话运行态只在渲染层，主进程不碰它们）。
-     appHostStream：agent 一轮的流式事件 → 主进程 → 发起调用的那只应用窗口。 */
+  /* ── appHost 宿主桥：应用中心窗口 / 插件窗口 → 主进程 → **渲染层执行** */
   appHostReply: (frame) => ipcRenderer.invoke('appHost:reply', frame || {}),
   appHostStream: (ev) => ipcRenderer.send('appHost:stream', ev || {}),
   appHostOnEvent: (cb) => {
@@ -1945,18 +1772,7 @@ contextBridge.exposeInMainWorld('api', {
   aiFactsLoad: (canvasDir, opts) => ipcRenderer.invoke('aifact:load', Object.assign({ canvasDir }, opts || {})),
   aiFactsSave: (canvasDir, data) => ipcRenderer.invoke('aifact:save', { canvasDir, data }),
 
-  /* ── 应用宿主（apps-store.js）：用户自建应用的根目录 / 云端目录 / 安装·更新·卸载 /
-        导出 zip / 变更探测 / 独立窗口。
-        **两套根**（下载的应用与开发的应用严格分开，删一个不误删另一个）：
-          · kind='down' 下载根 → config.json 的 apps.installDir（老键名沿用）
-          · kind='dev'  项目根 → config.json 的 apps.projectDir
-        **路径可在界面上改（本轮需求）**：默认库 = <数据目录>\\apps、开发 = <数据目录>\\apps-dev，
-        目录设置窗里每行有「修改」+「打开」两枚按钮 —— 修改走 appsRootPick（系统选目录框）或
-        appsRootSet（给绝对路径），两者都可带 moveApps:true 表示「把旧目录里那一类应用一起搬过去」。
-        老机器 config.json 里手改过的根**仍生效**（主进程 rootPathOf 优先读配置，行为不变）。
-        不给 kind 一律按下载根（老调用点逐字不变）；解析结果落在应用目录内一律拒绝。
-        应用窗口**内部**的桥另有一份：preload-app.js 的 window.appHost（无画布 / 无文件系统 /
-        无账号 token），与本表互不重叠。 */
+  /* ── 应用宿主（apps-store.js）：用户自建应用的根目录 / 云端目录 / 安装·更新·卸载 / */
   appsRootGet: (kind) => ipcRenderer.invoke('apps:rootGet', { kind: kind || 'down' }),
   /* 目录设置窗的「修改」：弹系统目录框选新根（默认定位到当前根），选完写 config.json；
      opts.moveApps=true 时把旧根里**那一类**应用一起搬过去（同名跳过、别的文件不动，
@@ -1970,10 +1786,7 @@ contextBridge.exposeInMainWorld('api', {
      绝不自动迁移、绝不覆盖已存在的目标；回 { ok, dryRun, moves, conflicts, skipped, note, roots } */
   appsMigrateLayout: (opts) => ipcRenderer.invoke('apps:migrateLayout', opts || {}),
   appsList: () => ipcRenderer.invoke('apps:list'),
-  /* 轻表（首帧）：与 appsList 同形，但**不含**体积 / 文件数 / 核心文件 / zip 哈希这些要递归
-     目录或整读包才算得出的字段（每条带 detailPending:true 标明「还没算」）。
-     opts.cache !== false 时优先回磁盘上的轻表缓存（fromCache:true），渲染层随后再问一次
-     实时的轻表并原地刷新（见 renderer/app-apps.js 的两段绘制）。 */
+  /* 轻表（首帧）：与 appsList 同形，但**不含**体积 / 文件数 / 核心文件 / zip 哈希这些要递归 */
   appsListSlim: (opts) => ipcRenderer.invoke('apps:listSlim', opts || {}),
   /* 单个应用按需补一件（完整摘要）：{ id } → { ok, app } —— 用户点「二次开发」/ 打开发布窗 /
      打开详情时用，不必为一件重跑全库扫描。查不到回 { ok:false, error }。 */
@@ -1990,28 +1803,16 @@ contextBridge.exposeInMainWorld('api', {
      dev = 开发中（新建 / 二次开发）；author = 作者；forkOf = 二次开发来源 { id, ownerId }。
      省略的键保持原样；回 { ok, id, patched, app }。 */
   appsSetMeta: (id, patch) => ipcRenderer.invoke('apps:setMeta', Object.assign({ id }, patch || {})),
-  /* 二次开发 = **复制到开发目录**（本轮口径）：把「库」目录里那一份复制一份到项目根，库里的原件
-     原地不动（两份互不影响）。opts.mode = 'overwrite' 时先整目录备份到 <数据目录>/merge-backups
-     再整份接替；不给 mode 且目标已存在 → { ok:false, code:'exists' }（一个字节都不动），
-     由界面问「覆盖 / 交给 AI 合并」。回 { ok, id, mode, from, dir, backupDir, files, kept }。 */
+  /* 二次开发 = **复制到开发目录**（本轮口径）：把「库」目录里那一份复制一份到项目根，库里的原件 */
   appsCopyToDev: (id, opts) =>
-    ipcRenderer.invoke('apps:copyToDev', Object.assign({ id }, opts || {})),  /* 云端条目元数据 → 本机**所有同 id 副本**（下载根 + 项目根两边都写；与 appsSetMeta 是两条
-     独立通道，语义不重叠）：meta = { title?, description?, tags? } —— 只写传了的键，
-     title 同一个值同时进 app.json 的 title 与 name；icon / dev / forkOf / capabilities / version
-     一律不写（本机自己的事）。回 { ok, id, synced, missing, patched, results:[{ dir, kind, ok, error? }] }
-     —— 单条写失败不抛（记进该条 error），全失败仍 ok:true，由渲染层按 results 提示。 */
+    ipcRenderer.invoke('apps:copyToDev', Object.assign({ id }, opts || {})),  /* 云端条目元数据 → 本机**所有同 id 副本**（下载根 + 项目根两边都写；与 appsSetMeta 是两条 */
   appsSyncCloudMeta: (id, meta) => ipcRenderer.invoke('apps:syncCloudMeta', Object.assign({ id }, meta || {})),
   /* 设计风格（新建时选 / 开发页换）：styles() 回清单（含预览图 data URL）+ 默认项，
      setStyle 按所选风格重写应用目录的入口页（契约见 templates/app-default/STYLES.md）。
      不传 preview:false 时带预览图；渲染层只在真开浮层时才要它。 */
   appsStyles: (opts) => ipcRenderer.invoke('apps:styles', opts || {}),
   appsSetStyle: (id, style) => ipcRenderer.invoke('apps:setStyle', { id, style }),
-  /* 应用能力位（app.json 的 capabilities：textInput 文字输入 / showDictate 显示听写条 /
-     imageGen 图像生成）：get 回 { ok, capabilities, list }；set 只写声明 —— **不碰入口页**，
-     换 `textInput` 会补 / 撤应用目录里的 speech.js + speech.css；关掉 `showDictate` 后听写条
-     由宿主注入闸门按声明决定，下次打开应用窗口生效。
-     kind（'dev' / 'down'，可选）＝**改哪一套根下那一份**：同 id 在下载根与项目根各有一份时，
-     开发页要点名 dev（否则能力位写到下载副本上）。 */
+  /* 应用能力位（app.json 的 capabilities：textInput 文字输入 / showDictate 显示听写条 / */
   appsCapabilitiesGet: (id, kind) =>
     ipcRenderer.invoke('apps:capabilitiesGet', kind ? { id, kind } : { id }),
   appsCapabilitiesSet: (id, capabilities, opts) =>
@@ -2020,44 +1821,19 @@ contextBridge.exposeInMainWorld('api', {
   appsCapabilitiesCleanEntry: (id, kind) =>
     ipcRenderer.invoke('apps:capabilitiesCleanEntry', kind ? { id, kind } : { id }),
   appsCatalog: () => ipcRenderer.invoke('apps:catalog'),
-  /* 安装 / 更新：同名目录已存在且没给 mode 时回三态
-     { ok:false, conflict:true, choices:['overwrite','rename','cancel'], existing }，由界面弹窗；
-     用户选完再带 mode='overwrite' | 'rename' 调一次（'cancel' 只关窗，不调）。
-     version 非空 = 只下那一版（应用中心版本树里点某一版，见 docs/apps-market.md §七）。
-     ownerId 非空 = 只下**那个作者的分支**（同 id 多作者，缺省 = 主干；见 §十）。 */
+  /* 安装 / 更新：同名目录已存在且没给 mode 时回三态 */
   appsInstall: (id, mode, version, ownerId) =>
     ipcRenderer.invoke('apps:install', { id, mode: mode || '', version: version || '', ownerId: ownerId || '' }),
-  /* 删除该应用：**按类型两种语义**（用户口径：删一个绝不误删另一个）——
-     · 下载的（kind='down'）：真删自己在下载根下的子文件夹 + 它自己那一棵数据
-       <数据目录>/apps-data/downloaded/<id>/；项目根与 apps-data/dev/ 一个字节都不动。
-     · 开发的（kind='dev'）：**只移除登记**，必须显式传 force:'dev_remove'，否则回 dev_keep_files；
-       磁盘上的项目文件夹原样保留（要删文件由用户自己在资源管理器里删）。 */
+  /* 删除该应用：**按类型两种语义**（用户口径：删一个绝不误删另一个）—— */
   appsUninstall: (id, force, kind) =>
     ipcRenderer.invoke('apps:uninstall', { id, force: force || '', kind: kind || '' }),
-  /* 删除应用（本轮需求：内容与画布一同进回收站）：**应用目录**整份送系统回收站（开发中的应用
-     也真删，与上面「卸载」的「只移除登记」区分开）；kind 点名删哪一套根那一份，不点名时
-     开发目录优先。画布那一半由渲染层走 wfDelete 一并处理；app 数据 / 会话 / storage 保留。
-     回收站不可用时拒绝（回 code:'trash_failed'），不做物理删。 */
+  /* 删除应用（本轮需求：内容与画布一同进回收站）：**应用目录**整份送系统回收站（开发中的应用 */
   appsDelete: (id, kind) =>
     ipcRenderer.invoke('apps:delete', { id, kind: kind || '' }),
-  /* 本机多版本（docs/apps-market.md §九；应用详情对话窗的「本机版本」块走这两个）：
-     versions = 只读台账 —— 回 { ok, id, installed, dev, version, source, installedAt,
-       versions:[{ version, source, sha256, bytes, slot:'cur'|'prev', current }], canRollback, prev }；
-       载荷不落盘，所以这里只有「哪一版、从哪来」，没有历史包。
-     rollback = 把目标那一版**按台账来源重新下载**并换进来（地址过白名单 + sha256 校验；
-       进度仍走 onAppsProgress 的 apps:progress 事件）。失败如实回 gone（本机自建 / 云端已下架）/
-       bad_source（地址不在允许来源）等码，绝不静默降级成装最新版。 */
+  /* 本机多版本（docs/apps-market.md §九；应用详情对话窗的「本机版本」块走这两个）： */
   appsVersions: (id, kind) => ipcRenderer.invoke('apps:versions', { id, kind: kind || '' }),
   appsRollback: (id, version) => ipcRenderer.invoke('apps:rollback', { id, version: version || '' }),
-  /* 应用版本合并（对方那一版 → 我本机开发中的那一支；口径见 app-branch-merge.js 的文件头）：
-     mergeInfo = 这个 id 在不在本机开发目录 → { ok, dev, dir, version, pending }（入口露不露读它，
-       pending = 上次拉取留下的暂存目录，界面据此提示「会先清掉它」）；
-     mergePull = 拉对方那一版到暂存目录 + 合并前整目录备份 + 文件级差异清单（**不写开发目录**）→
-       { ok, appId, dir, staging, myVersion, their:{ownerId,author,version,note}, files:[{rel,kind,binary,…}],
-         counts, backupDir, backupFiles }；
-     mergeNote = app.json 的唯一写者（补一条 merges 留痕；版本号默认不动）；
-     mergeEnd  = 收尾检查（Agent 写了 .merge-done.json 才落留痕 + 清暂存，否则什么都不做）。
-     四个都只回回执：渲染层不下载、不解包、不碰文件系统。 */
+  /* 应用版本合并（对方那一版 → 我本机开发中的那一支；口径见 app-branch-merge.js 的文件头）： */
   appsMergeInfo: (id) => ipcRenderer.invoke('apps:mergeInfo', { id }),
   appsMergePull: (id, ownerId, version) =>
     ipcRenderer.invoke('apps:mergePull', { id, ownerId: ownerId || '', version: version || '' }),
@@ -2065,14 +1841,7 @@ contextBridge.exposeInMainWorld('api', {
   appsMergeEnd: (id, staging) =>
     ipcRenderer.invoke('apps:mergeEnd', { id: id || '', staging: staging || '' }),
   /* 合并收尾（主进程的看门狗看到 Agent 的结束声明后推）：{ appId, declared, removed, their, files, version } */
-  /* 应用版本「完全替换」（本轮需求 · 与合并并列的第二条路，**不经过 Agent**）：
-     replaceInfo = 本机这一份的现状 + 这次要删什么 / 留什么（界面照它写后果文案）→
-       { ok, dev, dir, myVersion, staging, pending, keeps:["apps-data"], deletes:[...], appWindowOpen }；
-     replaceWithBranch = 真做：先请那个应用的独立窗口退出（关不掉就中止、什么都不动）→
-       备份（旧应用目录 + 旧画布 + 资产）→ 旧画布进本机回收站 → 整目录换成对方那一版 →
-       铺新画布（对方包里的 .mtnodes；缺档 / 坏档则建同名空画布）→ 清合并尾巴 →
-       { ok, version, backupDir, canvas:{kind:"theirs"|"empty"}, purged, … }。
-     两个都只回回执：渲染层不下载、不解包、不碰文件系统。口径见 app-branch-replace.js。 */
+  /* 应用版本「完全替换」（本轮需求 · 与合并并列的第二条路，**不经过 Agent**）： */
   appsReplaceInfo: (id, staging) =>
     ipcRenderer.invoke('apps:replaceInfo', { id, staging: staging || '' }),
   appsReplaceWithBranch: (id, staging, ownerId, version) =>
@@ -2099,18 +1868,11 @@ contextBridge.exposeInMainWorld('api', {
     ipcRenderer.on('apps:mergeDone', handler);
     return () => ipcRenderer.removeListener('apps:mergeDone', handler);
   },
-  /* 上架窗（renderer/app-publish.js）：拍该应用自己的窗口（回 { ok, path, bytes, width, height }）；
-     再把**现打的一份** zip 读回 base64（回 { ok, base64, sha256, bytes, version, name, path, excluded }）。
-     两者都只回回执，渲染层不碰文件系统、不自己拼路径。
-     （appsExportZip 已下线：上架只打这**一趟**包 —— 同一份 buffer 既转 base64 又算 sha256，
-       不会再出现「两趟包 sha256 不一致」的中止；见 apps-store.js 的 readPackBase64。） */
+  /* 上架窗（renderer/app-publish.js）：拍该应用自己的窗口（回 { ok, path, bytes, width, height }）； */
   appsShotWindow: (id) => ipcRenderer.invoke('apps:shotWindow', { id }),
   appsReadZipBase64: (id) => ipcRenderer.invoke('apps:readZipBase64', { id }),
   appsProbeChanges: () => ipcRenderer.invoke('apps:probeChanges'),
-  /* 开发页（renderer/app-apps-dev.js）预览：回 { ok, url, entry, dir, files, bytes, mtimeMs }
-     —— url = mtnode-preview://<appId>/<entry>（主进程注册的标准协议，同源解析相对资源、
-     响应给 HTML 注入页面状态小助手，供重载预览时存 / 恢复页面状态）；
-     快照（文件数 / 字节 / 最新 mtime）供每轮开发结束后判断要不要重载预览。 */
+  /* 开发页（renderer/app-apps-dev.js）预览：回 { ok, url, entry, dir, files, bytes, mtimeMs } */
   appsDevPreview: (id) => ipcRenderer.invoke('apps:devPreview', { id }),
   /* canvasId（可选）：画布应用节点点卡片时传**那颗节点所在的画布**——主进程据此把宿主桥的
      画布绑定钉在这张上，应用调 agent / fs 时直接用，不再弹「选一张画布」。 */
@@ -2129,18 +1891,11 @@ contextBridge.exposeInMainWorld('api', {
   /* 同一时间只允许一个应用打开：把除 keep 以外的应用窗口全部收掉（keep 空 = 一个都不留）。
      画布上的应用节点打开界面时调它，免得同一个应用在窗口与画布里各跑一份实例。 */
   appsCloseOthers: (keep) => ipcRenderer.invoke('apps:closeOthers', { keep: keep || '' }),
-  /* ── 预览态宿主桥（本轮需求：开发页中栏的预览 iframe 也能连入 MTNode）──
-     预览页没有 preload（window.appHost 本来是 undefined），所以那座桥是**三层**：
-     预览页里的注入小助手（apps-store.js 的 PREVIEW_BRIDGE）↔ 开发页中继 ↔ 这里这几条通道。
-     主进程按「预览租约」（appId + 每帧一枚 token）认应用，走**与独立窗口逐字同一条**宿主实现；
-     只有主窗口能登记租约（应用窗口 / 别处一律 not_main）。 */
+  /* ── 预览态宿主桥（本轮需求：开发页中栏的预览 iframe 也能连入 MTNode） */
   appsPreviewRegister: (arg) => ipcRenderer.invoke('apps:previewRegister', arg || {}),
   appsPreviewRelease: (arg) => ipcRenderer.invoke('apps:previewRelease', arg || {}),
   appsPreviewCall: (arg) => ipcRenderer.invoke('apps:previewCall', arg || {}),
-  /* ── 应用节点（画布上的 kind appnode）──
-     节点把某个应用钉在画布上，页面是 mtnode-preview:// 的一只 iframe（没有 preload），
-     所以页面自己拿不到 api：能力经「页面桥 → 渲染层 app-appnode.js → 这里」三层回来。
-     这几条只给应用节点用（可绑清单 / 解析 / 数据根 / 工作目录内文件），见 apps-node-store.js。 */
+  /* ── 应用节点（画布上的 kind appnode） */
   appNodeList: () => ipcRenderer.invoke('appnode:list', {}),
   appNodeResolve: (arg) => ipcRenderer.invoke('appnode:resolve', arg || {}),
   appNodeDataRoot: (arg) => ipcRenderer.invoke('appnode:dataRoot', arg || {}),
@@ -2170,31 +1925,13 @@ contextBridge.exposeInMainWorld('api', {
     dshAnySubs.add(entry);
     return () => { dshAnySubs.delete(entry); };
   },
-  /* 应用数据目录（应用中心库页 / 开发页）：打开这个应用的数据文件夹
-     （默认 <数据目录>/apps-data/<id>/，用户改过数据文件夹则是他选的那个）——
-     库 / 开发页每张卡片右侧那颗 📂 走它；回 { ok, dir } 或一句失败。
-     改数据文件夹位置有两条等价入口：应用窗口里（preload-app.js 的 appHost.dataDirGet /
-     dataDirPick / dataDirOpen / dataDirReset → apps:hostDataDir*）与「应用设置」窗里的
-     「数据目录 · 修改」（appsDataDirPick → apps:dataDirPick，同一条 pickAppDataDir 实现）。 */
+  /* 应用数据目录（应用中心库页 / 开发页）：打开这个应用的数据文件夹 */
   appsDataOpen: (id, kind) => ipcRenderer.invoke('apps:dataOpen', { id, kind: kind || '' }),
-  /* 「应用设置」窗里那两枚「修改」（渲染层只拿回执，选目录框与搬动都在主进程）：
-     appDirPick = 换**应用文件夹**：应用在列表 / 预览 / 数据里一律按 <根>\<应用 id>\ 认
-       （只扫两套根的**直接子目录**），所以可选的落点就是这两套根本身 —— to 传根名
-       （'dev' / 'down'）或那套根的绝对路径；别处回 code:'not_a_root'。一律整份搬过去
-       （旧目录清空），目标已有同名目录回 code:'exists'（不覆盖）；搬之前会先关掉它已打开的
-       独立窗口。回 { ok, id, from, to, kind, sameRoot, closed, leftover }。
-     dataDirPick = 换**数据目录**：与独立窗口里 appHost.dataDirPick 逐字同源（系统选目录框 +
-       只认用户亲自选的那一次 + 写本机配置指针），旧数据原地不动，不给「恢复默认」。
-       回 { ok, id, dir, def:false, root }。 */
+  /* 「应用设置」窗里那两枚「修改」（渲染层只拿回执，选目录框与搬动都在主进程）： */
   appsAppDirPick: (id, kind, to) =>
     ipcRenderer.invoke('apps:appDirPick', { id, kind: kind || '', to: to || '' }),
   appsDataDirPick: (id, kind) => ipcRenderer.invoke('apps:dataDirPick', { id, kind: kind || '' }),
-  /* 改**应用 id**（「应用设置」窗里那一行「应用 id · 修改」）：id 就是应用文件夹名，
-     所以这一步在主进程里一次改到位 —— 目录改名 + app.json 的 id + 数据根（含 data.json）+
-     apps-models.json 的键 + 按 id 的缓存，任何一步失败都回滚，见 apps-store.js 的 changeAppId。
-     回 { ok, from, to, dir, root, kind, dataDir, canvasId, closed, leftover, movedData, warnings[] }；
-     失败按 code 分支：bad_id / exists / running / move_failed / manifest_failed / data_failed。
-     **画布与会话归属**不在主进程：调用方拿到 ok 后自己走 app-app-flow.js 的 appIdChangeFollow。 */
+  /* 改**应用 id**（「应用设置」窗里那一行「应用 id · 修改」）：id 就是应用文件夹名， */
   appsAppIdChange: (from, to, opts) =>
     ipcRenderer.invoke('apps:appIdChange', Object.assign({}, opts || {}, { id: from, to: to })),
   /* Standalone 独立可执行入口（.exe 启动器与桌面快捷方式） */
@@ -2280,15 +2017,7 @@ contextBridge.exposeInMainWorld('api', {
     return () => ipcRenderer.removeListener('files:changed', h);
   },
 
-  /* ── 快捷会话小窗（mini-chat-window.js 那只独立 BrowserWindow，全局唯一）──
-     主窗口这一侧只有「接请求 → 执行 → 回结果」与「把状态推过去」两条：
-       · onMiniChatReq：小窗的 state / select / newSession / send / stop / goto 全交给渲染层执行
-         （agent 运行态只在这里），实现见 renderer/app-mini-chat-host.js 文件头；
-       · miniChatPush：会话列表 / 最后一条 AI 回复 / 运行态变了就推一拍；
-       · miniChatOpen：左下角入口按钮打开（或聚焦）那只唯一的小窗；
-       · miniChatToggle：窗内 F1 用（renderer/app-status-keys.js）—— 开着就关、没开就开到
-         鼠标位置（主进程那条 toggle 是唯一实现，渲染层不自己记开合状态）；
-       · onMiniChatVisibility：小窗开了 / 关了 —— 渲染层据此启停推送循环（关掉即停，不空转）。 */
+  /* ── 快捷会话小窗（mini-chat-window.js 那只独立 BrowserWindow，全局唯一） */
   miniChatOpen: () => ipcRenderer.invoke('minichat:open'),
   miniChatToggle: () => ipcRenderer.invoke('minichat:toggle'),
   /* 小窗此刻是否开着（只读，不会开窗）：渲染层重载后据此把推送循环接回来，
@@ -2323,19 +2052,11 @@ contextBridge.exposeInMainWorld('api', {
     return () => ipcRenderer.removeListener('minichat:visibility', h);
   },
 
-  /* ── 内嵌 webview 的总开关（只两条，不含任何窗口级 API）──
-     真正拦挂载的是主进程 main.js 的 will-attach-webview 白名单（只认
-     chat.deepseek.com + persist:deepseek，并剥掉 guest 的 preload）。
-     这里只让渲染层能把这个开关关掉 / 打开：不需要内嵌页时关掉，之后任何
-     <webview> 挂载都被主进程直接拒掉；默认开（见 main.js 的 webviewAttachAllowed）。 */
+  /* ── 内嵌 webview 的总开关（只两条，不含任何窗口级 API） */
   webviewGetEnabled: () => ipcRenderer.invoke('webview:getEnabled'),
   webviewSetEnabled: (on) => ipcRenderer.invoke('webview:setEnabled', !!on),
 
-  /* ── 应用窗口转发过来的 F2 / F3 / F4 ──
-     在应用窗口（mt-tex 等）里按这几颗键，由 preload-app 注入的 renderer/app-hotkeys.js
-     判键 → 主进程 hostkey:run → 这里（"status:hotkey"）。主窗渲染层收到后走
-     renderer/app-status-keys.js 的同一个 press，动作与「在主窗里自己按一次」完全一致。
-     为什么要绕这一圈：应用窗口是另一只 BrowserWindow，主窗那份判键脚本不在里面。 */
+  /* ── 应用窗口转发过来的 F2 / F3 / F4 */
   onStatusHotkey: (cb) => {
     const h = (_e, key) => {
       try {
@@ -2347,10 +2068,7 @@ contextBridge.exposeInMainWorld('api', {
     ipcRenderer.on('status:hotkey', h);
     return () => ipcRenderer.removeListener('status:hotkey', h);
   },
-  /* ── 内嵌页里的窗内热键（只一条：F2）──
-     焦点在 chat.deepseek.com 那只 guest 里时，F1–F4 的判键拿不到键 ——
-     主进程在 guest 的 before-input-event 上截下 F2 并从 'deepseek:hotkey' 转过来，
-     渲染层据此开 / 合 DeepSeek 抽屉（与状态栏那颗按钮、主窗窗内 F2 同一份 toggle）。 */
+  /* ── 内嵌页里的窗内热键（只一条：F2） */
   onDeepSeekHotkey: (cb) => {
     const h = (_e, key) => {
       try {
@@ -2362,4 +2080,21 @@ contextBridge.exposeInMainWorld('api', {
     ipcRenderer.on('deepseek:hotkey', h);
     return () => ipcRenderer.removeListener('deepseek:hotkey', h);
   },
+
+  /* ── 导演台（Director Console · 镜台，仅测试管理员 ms2308）─────────────────── */
+  directorAccess: () => ipcRenderer.invoke('director:access'),
+  directorListProjects: () => ipcRenderer.invoke('director:listProjects'),
+  directorGetProject: (id) => ipcRenderer.invoke('director:getProject', String(id || '')),
+  directorCreateProject: (payload) => ipcRenderer.invoke('director:createProject', payload || {}),
+  directorSaveProject: (project) => ipcRenderer.invoke('director:saveProject', project || {}),
+  directorDeleteProject: (id) => ipcRenderer.invoke('director:deleteProject', String(id || '')),
+  directorImportMedia: (payload) => ipcRenderer.invoke('director:importMedia', payload || {}),
+  directorSaveBase64: (payload) => ipcRenderer.invoke('director:saveBase64', payload || {}),
+  directorPickFile: (opts) => ipcRenderer.invoke('director:pickFile', opts || {}),
+  directorPickDir: (opts) => ipcRenderer.invoke('director:pickDir', opts || {}),
+  directorExtractLastFrame: (payload) => ipcRenderer.invoke('director:extractLastFrame', payload || {}),
+  directorContactSheet: (payload) => ipcRenderer.invoke('director:contactSheet', payload || {}),
+  directorRenderTimeline: (payload) => ipcRenderer.invoke('director:renderTimeline', payload || {}),
+  directorExportNle: (payload) => ipcRenderer.invoke('director:exportNle', payload || {}),
+  directorFfmpegStatus: () => ipcRenderer.invoke('director:ffmpegStatus'),
 });

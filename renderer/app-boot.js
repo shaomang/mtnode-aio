@@ -1445,6 +1445,19 @@ async function init() {
      正文按需读回（懒加载），标记 _lcLoaded = false；只在真要读 messages 的三处加载
      —— 选中会话、全局搜索接会话内容、续跑 / 轨迹·改动栏。见 app-assist.js 的
      agentEnsureSessionBody / agentEnsureAllSessionBodies。 */
+  /* 并发预取彼此独立的启动 IPC（dshConfig / appVersion / loadPluginNodes），避免串行瀑布等待 */
+  const _bootDshProm = (window.api && window.api.dshConfig
+    ? window.api.dshConfig()
+    : Promise.resolve(null)
+  ).catch(() => null);
+  const _bootVerProm = (window.api && window.api.appVersion
+    ? window.api.appVersion()
+    : Promise.resolve(null)
+  ).catch(() => null);
+  const _bootPluginNodesProm =
+    typeof loadPluginNodes === "function"
+      ? Promise.resolve().then(() => loadPluginNodes()).catch(() => null)
+      : Promise.resolve(null);
   let sessIndex = null;
   try {
     sessIndex = window.api && window.api.sessionLoad ? await window.api.sessionLoad() : null;
@@ -1688,26 +1701,13 @@ async function init() {
       persistAssistUi();
     } catch (_) {}
   }
-  try {
-    const dc = await window.api.dshConfig();
-    if (dc && dc.workspaceFallback) S.dshWorkspaceFallback = dc.workspaceFallback;
-  } catch {}
-  const vr = await window.api.appVersion();
+  const [dc, vr] = await Promise.all([_bootDshProm, _bootVerProm, _bootPluginNodesProm]);
+  if (dc && dc.workspaceFallback) S.dshWorkspaceFallback = dc.workspaceFallback;
   if (vr && vr.ok) S.appVersion = vr.version || "0.0.0";
   applyAgentDshVersion(vr && vr.ok ? vr.dsh : "");
   applyLogoSub();
-  /* 状态栏右下角的版本号（本轮需求：作者名 → 版本号）：等 app:version 回来再画，
-     拿不到 S.appVersion 时按钮上就是空串，绝不写死一个版本。 */
   applyAuthorVersion();
   ensureDefaultProviders();
-  /* 用户自建插件（<数据目录>/user-plugins）声明的画布节点：必须在首绘之前注册，
-     否则画布上已有的插件节点会被当成未知 kind（拿不到端子 / 配色 / body）。
-     它只是读一份 JSON，失败也不拦启动（loadPluginNodes 内部自己吞异常）。 */
-  if (typeof loadPluginNodes === "function") {
-    try {
-      await loadPluginNodes();
-    } catch (_) {}
-  }
   await ensureWorkflow();
   renderWfTabs();
   /* 供应商目录懒加载(pi-ai + DeepSeek 官方)：目录只补「模型可选清单」，不给画布内容 ——
@@ -1773,6 +1773,11 @@ async function init() {
   if ($("#btnResearch"))
     $("#btnResearch").onclick = () => {
       setView("research");
+    };
+  /* 导演台（第 5 个视图，仅测试管理员 ms2308）：显隐与权限由 app-director.js 控制。 */
+  if ($("#btnDirector"))
+    $("#btnDirector").onclick = () => {
+      setView("director");
     };
   /* 顶栏画布下拉（自绘菜单，见 app.js 的 wfPickToggle）：点按钮开合，点外部 / Esc 收起 */
   if ($("#wfPickBtn")) {
@@ -2423,7 +2428,12 @@ async function init() {
     renderAssistPanel();
   }
   /* 视图与左侧栏互斥：先把整套视图外壳落定，让 CSS 硬闸从首帧起生效 */
-  const bootView = (S.config && S.config.view) || "workflow";
+  const rawBootView = (S.config && S.config.view) || "workflow";
+  const bootView =
+    rawBootView === "director" &&
+    !(window.MTDirector && typeof window.MTDirector.isAllowed === "function" && window.MTDirector.isAllowed())
+      ? "workflow"
+      : rawBootView;
   /* S.view = 「现在是哪个视图」的唯一真源，必须在这儿就落定：下面那句 setView 只给
      agent / team 调（启动期视图外壳由 applyViewChrome 落定，不再多跑一遍 renderCanvas），
      于是一路 boot 进画布的用户 S.view 一直是 undefined —— 而 canvasPasteFromClipboard 开头的
@@ -2443,7 +2453,7 @@ async function init() {
   }
   const bootToAgentOrTeam = bootView === "agent" || bootView === "team";
   /* 会话 / 团队视图把右侧画布助手栏收掉（与 setView 同口径；不持久化，回画布仍按用户偏好） */
-  if ((bootToAgentOrTeam || bootView === "research") && typeof setAssistOpen === "function")
+  if ((bootToAgentOrTeam || bootView === "research" || bootView === "director") && typeof setAssistOpen === "function")
     setAssistOpen(false, false);
   /* 启动期先把视图切过去，但**别**在这里拆建 DOM：setView 对 agent / team 会各画一遍
      （renderAgentSession / renderTeamPane），紧接着下面那句首绘还要整屏再画一遍 ——
@@ -2472,6 +2482,11 @@ async function init() {
     try {
       if (window.MTResearch && typeof window.MTResearch.enter === "function")
         window.MTResearch.enter();
+    } catch (_) {}
+  } else if (bootView === "director") {
+    try {
+      if (window.MTDirector && typeof window.MTDirector.enter === "function")
+        window.MTDirector.enter();
     } catch (_) {}
   }
   /* 首次使用引导：本机一个「带 Key 的文本服务商」都没有（新装 / 刚清掉 DeepSeek Key）

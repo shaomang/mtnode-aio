@@ -378,6 +378,10 @@ button:disabled:active {
   padding: 0 1px
 }
 
+.topbar .tb-view[hidden] {
+  display: none !important;
+}
+
 .topbar .btn-ico {
   box-sizing: border-box;
   width: auto;
@@ -2691,8 +2695,17 @@ button.mini.btn-sq.ws-browse svg {
 .fn-canvas.is-snapshot .n-out-resize,
 .fn-canvas.is-snapshot .wg-resize,
 .fn-canvas.is-snapshot .wg-del,
-.fn-canvas.is-snapshot .box-sel {
+.fn-canvas.is-snapshot .box-sel,
+.fn-canvas.is-snapshot .node-pop,
+.fn-canvas.is-snapshot #nodeHelpTip,
+.fn-canvas.is-snapshot .toast {
   visibility: hidden !important
+}
+
+.fn-canvas.is-snapshot,
+.fn-canvas.is-snapshot * {
+  transition: none !important;
+  animation: none !important
 }
 
 /* 快捷会话小窗入口（renderer/app-mini-chat-host.js）：状态栏第二颗。

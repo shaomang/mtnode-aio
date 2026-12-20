@@ -391,6 +391,12 @@ body.vpe-open #overlay {
   color: #e0a0ff !important;
   font-weight: 500;
 }
+.vpe-prompt-wrap .n-prompt-hl .at-ref-node,
+.vpe-prompt-wrap .n-prompt-hl .at-ref-tag,
+.vpe-note-wrap .n-prompt-hl .at-ref-node,
+.vpe-note-wrap .n-prompt-hl .at-ref-tag {
+  font-weight: inherit;
+}
 
 .vpe-prompt-wrap {
   position: relative;

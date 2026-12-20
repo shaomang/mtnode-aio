@@ -44,16 +44,121 @@ const fs = require("fs");
 const { StringDecoder } = require("string_decoder");
 const { launchDetached } = require("./main-exec-launch.js");
 const videoApi = require("./video-api.js");
-const klingMcpMod = require("./kling-mcp.js");
+/* 可灵与各 AIGC 平台 MCP 客户端均按需懒加载：启动 0 ms / 未配置用户 0 KB 内存 */
+let _klingMcpInst = null;
+function getKlingMcp() {
+  if (!_klingMcpInst) {
+    const mod = require("./kling-mcp.js");
+    _klingMcpInst = mod.createKlingMcpClient({
+      dataDir: () => APP_DATA_ROOT,
+      openExternal: (u) => shell.openExternal(u),
+      onWarn: (msg) => errLog("[kling-mcp] " + msg),
+    });
+  }
+  return _klingMcpInst;
+}
+let _scopedProxyMod = null;
+function getScopedProxy() {
+  if (!_scopedProxyMod) _scopedProxyMod = require("./scoped-proxy.js");
+  return _scopedProxyMod;
+}
+let _sunoMcpInst = null;
+function getSunoMcp() {
+  if (!_sunoMcpInst) {
+    const mod = require("./suno-mcp.js");
+    _sunoMcpInst = mod.createSunoMcpClient({
+      dataDir: () => APP_DATA_ROOT,
+      getConfig: () => {
+        try {
+          const c = loadConfigText(join(DATA(), "config.json"));
+          return (c && c.obj) || {};
+        } catch {
+          return {};
+        }
+      },
+      openExternal: (u) => shell.openExternal(u),
+      onWarn: (msg) => errLog("[suno-mcp] " + msg),
+    });
+  }
+  return _sunoMcpInst;
+}
+const SUNO_PREVIEW_PARTITION = "persist:suno-preview";
+function isSunoPreviewHost(u) {
+  try {
+    const url = new URL(String(u || ""));
+    if (url.protocol !== "https:") return false;
+    const h = url.hostname.toLowerCase();
+    if (h !== "suno.com" && !h.endsWith(".suno.com")) return false;
+    return url.pathname.startsWith("/embed/") || url.pathname.startsWith("/song/");
+  } catch {
+    return false;
+  }
+}
+let _lastSunoPreviewProxyRule = null;
+async function syncSunoPreviewProxy(force) {
+  try {
+    const sp = getScopedProxy();
+    const c = loadConfigText(join(DATA(), "config.json"));
+    const cfgObj = (c && c.obj) || {};
+    const proxy = sp.proxyForScope(cfgObj, "suno");
+    const ruleKey = proxy && proxy.normalized ? proxy.normalized : "__direct__";
+    if (!force && _lastSunoPreviewProxyRule === ruleKey) {
+      return { ok: true, proxied: ruleKey !== "__direct__", cached: true };
+    }
+    const ses = session.fromPartition(SUNO_PREVIEW_PARTITION);
+    if (proxy && proxy.normalized) {
+      await ses.setProxy({
+        proxyRules: proxy.normalized,
+        proxyBypassRules: "localhost,127.0.0.1",
+      });
+    } else {
+      await ses.setProxy({ mode: "direct" });
+    }
+    _lastSunoPreviewProxyRule = ruleKey;
+    return { ok: true, proxied: ruleKey !== "__direct__" };
+  } catch (err) {
+    errLog("[suno-preview] setProxy 失败：" + ((err && err.message) || err));
+    return { ok: false, error: (err && err.message) || String(err) };
+  }
+}
+let _aigcMcpHubInst = null;
+function getAigcMcpHub() {
+  if (!_aigcMcpHubInst) {
+    const mod = require("./aigc-mcp-platforms.js");
+    _aigcMcpHubInst = mod.createAigcMcpHub({
+      dataDir: () => APP_DATA_ROOT,
+      openExternal: (u) => shell.openExternal(u),
+      onWarn: (msg) => errLog("[aigc-mcp] " + msg),
+    });
+  }
+  return _aigcMcpHubInst;
+}
+function videoMcpClientFor(providerOrType) {
+  const t =
+    typeof providerOrType === "string"
+      ? providerOrType
+      : String((providerOrType && providerOrType.type) || "");
+  if (t === "video_kling_mcp") return getKlingMcp();
+  return getAigcMcpHub().get(t);
+}
 /* 常驻托盘 + 关闭收托盘 + 任务完成系统通知（本次需求）：主进程侧状态都在这个小模块里，
    见 main-tray-notify.js 文件头。这里只做接线：close / window-all-closed / before-quit
    与托盘、通知 IPC 的挂点；渲染层只负责判定「什么时候该提醒」。 */
 const { createTrayNotify } = require("./main-tray-notify.js");
-/* 快捷会话小窗（独立窗口 · 全局唯一 · 左下角入口 + 全局 F1）：
-   窗口唯一性 / 位置记忆 / 全局热键 / 与主窗渲染层的中继都在这只模块里，见文件头。
-   agent 逻辑不在这里 —— 会话列表 / 发指令 / 最后回复 / 停止全部中继给主窗渲染层
-   （renderer/app-mini-chat-host.js），主进程只做一个转接头。 */
+/* 快捷会话小窗（独立窗口 · 全局唯一 · 左下角入口 + 全局 F1）： */
 const { createMiniChat } = require("./mini-chat-window.js");
+/* 导演台（Director Console · 镜台，仅测试管理员 ms2308）：存储层与 FFmpeg 导出层 */
+const { createDirectorStore } = require("./director-store.js");
+let _directorMediaMod = null;
+const directorMedia = {
+  get: () => (_directorMediaMod || (_directorMediaMod = require("./director-media.js"))),
+  ffmpegStatus: (...a) => directorMedia.get().ffmpegStatus(...a),
+  importMediaFile: (...a) => directorMedia.get().importMediaFile(...a),
+  extractLastFrame: (...a) => directorMedia.get().extractLastFrame(...a),
+  buildContactSheet: (...a) => directorMedia.get().buildContactSheet(...a),
+  renderTimeline: (...a) => directorMedia.get().renderTimeline(...a),
+  exportNleBundle: (...a) => directorMedia.get().exportNleBundle(...a),
+};
 let miniChat = null;
 const trayNotify = createTrayNotify({
   app,
@@ -62,10 +167,7 @@ const trayNotify = createTrayNotify({
   Notification,
   nativeImage,
   ipcMain,
-  /* 托盘 / 通知图标用 renderer/img/tray.png（= build/icon.png 的副本，256×256）：
-     build/ 是 electron-builder 的 buildResources 目录，**不进 asar**，打包后
-     join(__dirname,"build","icon.png") 取不到文件（窗口图标一直是静默回落）。
-     renderer/** 在 build.json 的 files 白名单里，托盘与通知图标必须走这条可靠的路径。 */
+  /* 托盘 / 通知图标用 renderer/img/tray.png（= build/icon.png 的副本，256×256）： */
   iconPath: path.join(__dirname, "renderer", "img", "tray.png"),
   getMainWin: () => mainWin,
   log: (msg) => {
@@ -100,19 +202,11 @@ function gifenc() {
 
 /* dsh agent 适配器（网关侧车）：全部 dsh 能力经此模块，契约见 dsh/DESIGN.md。
    本文件与渲染层不 import 任何 dsh 代码，dsh 升级只触及 dsh/gateway/。 */
-const { createDshAdapter, gatewayPath: dshGatewayPath, dshKernelVersion } = require("./dsh/main-dsh.js");
-/* 微信 / QQ 通道（footer 那颗「IM 播报」）：官方长连接（QQ 开放平台 WS + 腾讯 iLink 长轮询），
-   零依赖、不走中转。本文件只做通道与转发；手机发来的话交给渲染层的**固定 IM 会话**派活
-   （renderer/app-im-agent.js），主进程不自己起一轮无状态运行 —— 那样既没有上下文，也会把
-   全局模型值原样发给网关（`deepseek-v4.1-flash` 那类 400 就是这么来的）。
-   契约见 im-bridge.js 文件头。 */
+const { createDshAdapter, gatewayPath: dshGatewayPath, dshKernelVersion } = require("./dsh/main-dsh.js"); /* 语音权重（约 239MB）的**国内镜像默认源**在 dsh/main-dsh.js */
+/* 微信 / QQ 通道（footer 那颗「IM 播报」）：官方长连接（QQ 开放平台 WS + 腾讯 iLink 长轮询）， */
 const { createImBridge } = require("./im-bridge.js");
-/* 「一站式获取凭据」的校验 / 脱敏 / 真校验内核（im-guide.js）：面板上引 Agent 建机器人、
-   扫码、粘贴都只是「把值递过来」，校验与落盘在这里，主进程不读任何 DOM。 */
-const { createImGuide } = require("./im-guide.js");
-/* 手机 IM 头像图（im-avatar.js）：把应用图标做成圆形裁切安全的 512×512 PNG，
-   面板要「换成这个头像」时直接用产物路径，自己不做图。 */
-const { createImAvatar } = require("./im-avatar.js");
+const createImGuide = (...a) => require("./im-guide.js").createImGuide(...a);
+const createImAvatar = (...a) => require("./im-avatar.js").createImAvatar(...a);
 const { createMcpHost } = require("./mcp-server.js");
 /* 子代理策略（嵌套深度 / 后台并行委派 / fork / 总开关）→ 只改写 cordis.yml 里
    subagent* 这 8 行的配置值与 disabled 取值；dsh 三层契约一字未动。
@@ -123,10 +217,7 @@ const { applySubagentPolicy, policyFromConfig } = require("./dsh-agent-policy.js
  * 与子代理策略同一口径：启动时与每次保存配置后写入，下一个新会话生效。 */
 const { applyCompactPolicy, compactPolicyFromConfig } = require("./dsh-compact-policy.js");
 const I18n = require("./renderer/i18n.js");
-/* 画布文档服务（读侧 + 写档）：Agent 读写画布这件事从渲染层搬到主进程 —— 开关
- * canvases.docService = off|read|write，缺省 off（off 时一行都不走这里，IPC 也直接回 off，
- * 行为与今天完全一致）。服务本体跑在 utilityProcess 里（任务 7/8），主进程只转发 + 落盘 +
- * 管生命周期；起不来 / 崩了就回落 read。单处 require：渲染层只经 preload 白名单拿结果。 */
+/* 画布文档服务（读侧 + 写档）：Agent 读写画布这件事从渲染层搬到主进程 —— 开关 */
 const { createCanvasDocService } = require("./canvas-doc/canvas-doc-service.js");
 /* 服务进程客户端（任务 7/8）：服务本体跑在 utilityProcess 里，主进程只转发 + 落盘 + 管生命周期 */
 const { createCanvasDocClient } = require("./canvas-doc/canvas-doc-client.js");
@@ -152,10 +243,7 @@ const { registerAppPluginsIpc, shutdownAppPlugins, openWindowPlugin, pluginBacke
 /* 用户自建插件（声明式 · <数据目录>/user-plugins + mtnode-plugin.json）：扫目录即出画布节点 /
    MCP / 技能，不碰源码、升级不失效；一键修复与诊断导出也在这里（见 plugins/user-plugins.js） */
 const { registerUserPluginsIpc, runStartupHealth: runUserPluginsHealth, backendSnapshot: userPluginBackendSnapshot } = require("./plugins/user-plugins.js");
-/* 重后端注册中心（与插件体系并存）：Agent 在任务里现场装出来的工具装完登记 → 之后任何会话 /
-   画布都能查到并复用；生命周期（进程 / 端口 / 健康）在这里管，**不做互斥**（注册表里的重后端
-   一般不吃显存，可多个同时常驻；吃显存的插件后端另走 media-gen-global-lock），
-   数据层在 backend-registry-store.js。退出时由 before-quit 统一停掉它拉起的进程。 */
+/* 重后端注册中心（与插件体系并存）：Agent 在任务里现场装出来的工具装完登记 → 之后任何会话 / */
 const { registerBackendRegistryIpc, shutdownBackendRegistry } = require("./main-backend-registry.js");
 /* 项目 manifest（<工程根>/manifest.json）：资产登记 / 版本 / 依赖图 / 增量重建。
    root 由渲染层定好传进来（显式 root > 画布工作目录），主进程不猜路径。 */
@@ -201,11 +289,7 @@ const blenderPlugin = require("./blender/main-blender.js");
 /* 本地语音转写（官方本地 SenseVoice，跑在 dsh 运行时里）：主进程只留「转写缓存 +
    音频读盘」这条小内核，识别本身走 dsh:speech 通道（见 speech-store.js 头部口径） */
 const { registerSpeechIpc } = require("./speech-store.js");
-/* 音频 / 视频 → 字幕（每条字幕的起止秒 + SRT/VTT 文本）：画布内置工具「音频转字幕」
-   经 fn-runtime 的 mtnode.subtitle 桥调到这里；识别仍走 dsh 语音通道（同一份 SenseVoice
-   权重），切句用 ffmpeg，字幕排版与 Agent 工具 audio_subtitle 共用
-   dsh/gateway/subtitle-cues.mjs。 */
-const { subtitleFromMedia } = require("./media-subtitle.js");
+const subtitleFromMedia = (...a) => require("./media-subtitle.js").subtitleFromMedia(...a);
 /* InfiniteTalk 数字人（Wan2.1 I2V 14B）：独立 ComfyUI 后端 + 分块续写宿主，
    见 infinitetalk/main-infinitetalk.js。与 H3 同口径：退出收尾一并结束。 */
 const {
@@ -248,11 +332,12 @@ const {
   shutdownImageUpscaleUiOnly,
 } = require("./imageupscale/main-imageupscale.js");
 const { patchProviders } = require("./config-providers.js");
-/* 文本 → PDF 落盘内核（隐藏窗口 + printToPDF，公式排版与画布预览同源，见 pdf-write.js） */
-const pdfWrite = require("./pdf-write.js");
-/* 演讲者第二屏窗口（主窗禁止 window.open），见 slides-export.js
-   （渲染层的 research:slidesPresenter 走它） */
-const slidesExport = require("./slides-export.js");
+let _pdfWriteMod = null;
+const pdfWrite = {
+  writeTextPdf: (...a) => (_pdfWriteMod || (_pdfWriteMod = require("./pdf-write.js"))).writeTextPdf(...a),
+};
+let _slidesExportMod = null;
+const getSlidesExport = () => (_slidesExportMod || (_slidesExportMod = require("./slides-export.js")));
 const { registerToolsIpc } = require("./tools-store.js");
 /* 工作流库（跨画布复用「一颗节点层」= 封装好的工作流，见 workflow-store.js） */
 const { registerWorkflowsIpc } = require("./workflow-store.js");
@@ -308,23 +393,30 @@ const activityStore = require("./activity-store.js");
    assist.isolation = off|on|window；off = 今天的内嵌路径，本模块一次都不起进程。
    见 assist-isolation.js 顶部口径与 docs/assist-isolation.md。 */
 const assistIso = require("./assist-isolation.js");
-/* 本机微信 PC 版检测 / 启动：纯主进程、零新依赖，不做注入与本地数据读取 */
-const wechatPc = require("./wechat-pc.js");
-/* 剪贴板里「被复制的图片文件」列表解析（CF_HDROP / FileNameW 的纯函数口径，见该文件顶部） */
-const clipImages = require("./clipboard-images.js");
-/* 系统剪贴板 ↔ 文件列表（Windows CF_HDROP）读写：文件页与资源管理器双向复制/剪切/粘贴。
-   Electron 自带的 clipboard API 拿不到完整文件列表（只给第一项）、也写不出真正的
-   CF_HDROP，所以读写都走 PowerShell + System.Windows.Forms，见该文件顶部口径。 */
-const fsClipboard = require("./fs-clipboard.js");
+let _wechatPcMod = null;
+const wechatPc = {
+  get: () => (_wechatPcMod || (_wechatPcMod = require("./wechat-pc.js"))),
+  detect: (...a) => wechatPc.get().detect(...a),
+  launch: (...a) => wechatPc.get().launch(...a),
+};
+let _clipImagesMod = null;
+const clipImages = {
+  get: () => (_clipImagesMod || (_clipImagesMod = require("./clipboard-images.js"))),
+  clipParseFileList: (...a) => clipImages.get().clipParseFileList(...a),
+};
+let _fsClipboardMod = null;
+const fsClipboard = {
+  get: () => (_fsClipboardMod || (_fsClipboardMod = require("./fs-clipboard.js"))),
+  fsClipRead: (...a) => fsClipboard.get().fsClipRead(...a),
+  fsClipParseList: (...a) => fsClipboard.get().fsClipParseList(...a),
+  fsClipWrite: (...a) => fsClipboard.get().fsClipWrite(...a),
+};
 /* 主进程侧只剩「完成音心跳」（sound:watch / sound:tick，见下面 setSoundWatch）：
    声音仍由渲染层 WebAudio 发出；主进程提醒音通道（sound-alert.js / sound:alert）早已移除，
    长任务音效与随包 all-done.wav 也一并下线（见 renderer/app-db.js）。 */
 let dshAdapter = null;
 function dshConfig() {
-  /* 只为取 cfg.dsh 下 6 个标量，原本却把整份 config.json（当时本机 75.8 MB，其中
-     agentSessions 转写 56.1 MB）读进来 parse 一遍。改走与 config:load 同一份缓存：
-     启动链上 dsh:config / config:load / localeFromDisk 三次全量读合并成一次；
-     会话拆到 agent-sessions/ 之后这份文件常态只有几百 KB。 */
+  /* 只为取 cfg.dsh 下 6 个标量，原本却把整份 config.json（当时本机 75.8 MB，其中 */
   const c = loadConfigText(join(DATA(), "config.json"));
   const cfg = (c && c.obj) || {};
   const d = cfg.dsh || {};
@@ -345,11 +437,7 @@ function dshLog(p) {
     fs.appendFileSync(join(DATA(), "dsh.log"), "[" + new Date().toISOString() + "] " + p + "\n");
   } catch {}
 }
-/* 把用户设置的子代理策略写进 dsh 组合（cordis.yml）。
-   写入点：应用启动时（起网关之前）+ 每次 config:save 之后。
-   字节真的变了才落盘（同 config.json 的「相同就不碰磁盘」口径），落盘走 tmp+rename 原子替换，
-   免得与网关自己的改写（权限预设 / win32 sandbox 补丁）撞成半截文件。
-   失败只记日志：组合改不动不该把应用启动或配置保存带崩。 */
+/* 把用户设置的子代理策略写进 dsh 组合（cordis.yml）。 */
 function subagentPolicyPath() {
   try {
     /* 网关目录在打包态是「随包归档解到数据目录」的结果（见 dsh-node.js 的
@@ -377,10 +465,7 @@ function syncSubagentPolicy(cfg) {
     return { ok: false, reason: (e && e.message) || String(e) };
   }
 }
-/* 上下文压缩策略：与 syncSubagentPolicy 完全同构（同一份文件、同一套原子改写、
- * 同一个调用时机）。默认「开 · 中档」—— config.json 里没写过这一节时，
- * compactPolicyFromConfig 回落默认，而默认档的落地值与出货 cordis.yml 里那一行一致，
- * 所以首次启动不会产生任何字节变化（幂等）。 */
+/* 上下文压缩策略：与 syncSubagentPolicy 完全同构（同一份文件、同一套原子改写、 */
 function syncCompactPolicy(cfg) {
   const fp = subagentPolicyPath();
   if (!fp) return { ok: false, reason: "网关路径不可用" };
@@ -399,12 +484,7 @@ function syncCompactPolicy(cfg) {
     return { ok: false, reason: (e && e.message) || String(e) };
   }
 }
-/* ── 「简报模型」：会话简报那次一次性调用用哪只模型（真源 config.dsh.brief）────────
- * 与 compact 同一个位置、同一个时机同步一份到主进程（配置落盘时 + 启动时），因为**手选**
- * 那一档的解析在主进程做：渲染层只下发 { brief:true }，提供商与模型由这里按快照补
- * （见 applyBriefSpec）。缺省（provider 空）= 跟随该会话当前的 provider / model —— 那是
- * 渲染层的会话状态，主进程不碰它，所以快照为空时原样放行，由渲染层显式带上会话那只。
- * 字段口径：provider 是 route（"deepseek-official" / "mtnode_<卡 id>"），model 是模型 id。 */
+/* ── 「简报模型」：会话简报那次一次性调用用哪只模型（真源 config.dsh.brief） */
 let briefModelSel = { provider: "", model: "" };
 function syncBriefModel(cfg) {
   const b = (cfg && cfg.dsh && cfg.dsh.brief) || {};
@@ -434,18 +514,7 @@ function applyBriefSpec(spec) {
   return { spec: out };
 }
 
-/* ── dsh 事件合批（16ms 一拍）───────────────────────────────────────────────
-   网关把一次长回答拆成增量块下发（text / reasoning 各自逐块一帧，20k token ≈ 数千帧）。
-   逐帧 webContents.send 的代价是每帧一次结构化克隆 + 渲染层一次 IPC 派发，
-   几千帧下来这条单进程成本很可观（第 13 步要把会话流搬进独立进程，先把它削掉）。
-   合批口径（严格保序、不改帧内结构）：
-     · 只合 text / reasoning 且带非空 data.text 的增量帧；
-     · 只与**紧邻的队尾帧**合并，且必须同 reqId + 同 turn/step/index —— 换块 / 换轮 /
-       换流一律另起一帧，渲染层按这些字段归位的逻辑不受影响；
-     · 其余任何帧（tool / tool-run / usage / question / approval / ix-drop / browser /
-       session-event / error / done …）先把攒着的增量按序发出，再直发自己 ——
-       渲染层看到的事件顺序与逐帧直发完全一致（done 一定排在它前面所有增量之后）；
-     · data.text 直接拼接：渲染层本来就是往同一块里追加 data.text，语义不变。 */
+/* ── dsh 事件合批（16ms 一拍） */
 const DSH_EVENT_BATCH_MS = 16;
 let dshBatchFrames = [];   // 攒着待发的增量帧（已就地合并）
 let dshBatchTimer = null;
@@ -529,18 +598,12 @@ function dsh() {
   return dshAdapter;
 }
 
-/* ── MCP 服务端（第三方客户端接进来操作 MTNode，见 mcp-server.js / docs/mcp-server.md）──
-   随应用启动即开监听（127.0.0.1 随机端口 + Bearer token，共识口径），面板里可关。
-   执行不在这里：本进程只做协议与服务端，工具调用推给渲染层同一条执行路径
-   （mcp:event → renderer/mcp-bridge.js → 既有宿主处理函数 → mcp:interact 回执）。 */
+/* ── MCP 服务端（第三方客户端接进来操作 MTNode，见 mcp-server.js / docs/mcp-server.md） */
 /* 自用回环：把自家 MCP 服务端挂进引擎的 MCP 客户端清单（只挂 generate / run / tools / session
    四项），让应用内 Agent 走**与第三方客户端完全相同**的入口 —— 同一套鉴权、审计、作业语义，
    不另开一条只有 agent 能走的后门。开关与端口由 mcp-server.js 决定（它调下面这个函数）。 */
 const SELF_LOOP_NAME = "mtnode-self";
-/* dsh-mcp-client 的传输名是**枚举**，不是自由字符串：
-   node_modules/@deepseek-ai/dsh-mcp-client 的 Config = z.union([z.const('stdio'), z.const('streamable-http')])。
-   早期这里写 'http' —— schema 直接判非法，那一行 MCP 服务器整条不加载，于是应用内 Agent
-   拿不到任何 MCP 工具（2026-11-01 真机踩到：会话工具表里 0 个 MCP 工具）。 */
+/* dsh-mcp-client 的传输名是**枚举**，不是自由字符串： */
 const MCP_TRANSPORT_HTTP = "streamable-http";
 async function applySelfLoop(cfg) {
   const want = !!(cfg && cfg.enabled && cfg.url);
@@ -548,10 +611,7 @@ async function applySelfLoop(cfg) {
   let rows = [];
   try {
     const list = await dsh().mcpList();
-    /* 网关回的是 { servers: [...] }（gateway.mjs 的 case 'mcpList'，渲染层也按 r.servers 读）。
-       早期这里错读成 list / list.list → 永远算成「列表里没有 mtnode-self」→ 每次启动都走
-       mcpAdd → 撞「同名 MCP 服务器已存在」→ 静默失败，于是那行 url 一直停在旧端口：
-       引擎连不上，应用内 Agent 就拿不到 mtnode_run / mtnode_generate。 */
+    /* 网关回的是 { servers: [...] }（gateway.mjs 的 case 'mcpList'，渲染层也按 r.servers 读）。 */
     rows = Array.isArray(list)
       ? list
       : (list && Array.isArray(list.servers) && list.servers) || (list && list.list) || [];
@@ -567,10 +627,7 @@ async function applySelfLoop(cfg) {
       return { ok: true, enabled: false };
     }
     if (cur) {
-      /* 端口每次启动都变：url 不一致就重写那一行（remove + add，引擎自己会重连）。
-         也要比 transport：dsh-mcp-client 的枚举只认 stdio | streamable-http，早期这里
-         写过 'http'（不在枚举里 → 整行非法 → 一个工具都不注册），只比 url 会让那行
-         永远修不好。 */
+      /* 端口每次启动都变：url 不一致就重写那一行（remove + add，引擎自己会重连）。 */
       if (
         String(cur.url || "") === url &&
         String(cur.transport || "") === MCP_TRANSPORT_HTTP &&
@@ -658,13 +715,7 @@ function mcp() {
   return mcpHost;
 }
 
-/* ── appHost 重能力桥（画布 / agent / 文件 / 工具 / 联网）────────────────────────
- * 应用中心窗口（preload-app.js）与插件窗口（plugins/preload-window.js）共用这一份实例：
- *   ① 认发送方窗口（应用 id / 插件 id 由各自主进程模块的窗口表给出，页面自报的一律不认）；
- *   ② 认能力位声明（勾上即永久允许，没有首次授权弹窗；清单缺这一位就回 not_declared）；
- *   ③ 画布与会话的活儿一律推给主窗口渲染层（renderer/app-apphost-bridge.js）——
- *      画布真源与 agent 运行态只在渲染层，主进程不另写一套执行器。
- * 主窗口不在线时回结构化 not_ready（不装成功、不悬挂）。 */
+/* ── appHost 重能力桥（画布 / agent / 文件 / 工具 / 联网） */
 let appHostBridgeInst = null;
 function appHostBridge() {
   if (!appHostBridgeInst) {
@@ -757,10 +808,7 @@ function win() {
   return mainWin;
 }
 
-/* ── 内嵌 webview 的总开关（who：主窗里的 guest 页；哪一只：只有 DeepSeek 官网会话页）───
-   默认开：渲染层要内嵌 chat.deepseek.com 时不必先握手。关掉 = 之后任何一次挂载都被
-   will-attach-webview 拒掉（已经在跑的 guest 不主动杀，渲染层自己销毁节点即可）。
-   开关本身只是一颗布尔，没有窗口级 API —— 见 preload.js 的 webviewSetEnabled 两条桥。 */
+/* ── 内嵌 webview 的总开关（who：主窗里的 guest 页；哪一只：只有 DeepSeek 官网会话页） */
 let webviewAttachAllowed = true;
 ipcMain.handle("webview:getEnabled", () => ({ ok: true, enabled: webviewAttachAllowed }));
 ipcMain.handle("webview:setEnabled", (_e, on) => {
@@ -803,29 +851,7 @@ function writeJson(p, v) {
   fs.renameSync(tmp, p);
 }
 
-/* ── config.json 的读取缓存 + 「内容没变就不落盘」（性能，不改语义）────────────
-   历史：config.json 曾是「一切设置 + agentSessions 全量转写」的单一文件，本机实测
-   75.8 MB（其中 agentSessions 56.1 MB / 74%）。一次 config:save 就要走「copyFileSync
-   整份备份 + 读整份 + JSON.parse 整份 + JSON.stringify 整份 + 写整份」≈ 5 趟全量 I/O，
-   全在主进程（它同时还在服务别的 IPC 与 dsh stdio）：探针实测单次同步 775 ms、
-   窗口侧被拖住 p95 821 ms；启动链上 localeFromDisk / dsh:config / config:load 又把同一份
-   文件整读 + parse 多次。
-
-   现在 agentSessions 已拆到 agent-sessions/（见 agent-sessions-store.js），这份文件
-   常态只有几百 KB —— 下面两档里的「小文件」那一档成为常驻路径（命中缓存 = 保存时
-   不读盘、不 parse），超大档保留着给「用户从旧版本升上来、还没来得及迁移」的中间态兜底。
-
-   两档处理，都不改变任何返回值：
-   · 小文件（≤ CFG_CACHE_MAX_BYTES）：按 (mtimeMs, size) 记住「我们上一次写进去的那一份」
-     的对象与文本 → 后续读全盘命中，合并时不再读盘 + parse，写前还能直接比对新旧文本。
-   · 超大文件：不常驻（一份 55 MB 的 config 常驻 = 文本 ~101 MB + 对象图 ~83 MB 堆，
-     拿内存换 CPU 不划算），但仍在这一次调用里读到文本并比对：**无变化的保存**
-     不再 copyFileSync 一份几十 MB 的备份、也不再重写（同仓 config-providers.js
-     的 `if (changed) { backup; write }` 早就是这个口径）。
-
-   失效口径与渲染层 app-search.js 的 GS.wfCache 同一套（stat 变了就重读）：任何别的
-   写入方（config-providers 的 patchProviders / 启动迁移 / 用户手工恢复备份）都会动
-   mtime 或 size 而命中重读，坏档 / 读不到一律返回 null 交给调用方按旧路径兜底。 */
+/* ── config.json 的读取缓存 + 「内容没变就不落盘」（性能，不改语义） */
 const CFG_CACHE_MAX_BYTES = 8 * 1024 * 1024;
 let cfgCache = null; /* { mtimeMs, size, obj, text } | null */
 function statOf(p) {
@@ -873,12 +899,7 @@ function loadConfigText(p) {
   const got = parseConfigText(p);
   return got ? { obj: got.obj, text: got.text } : null;
 }
-/* 异步读盘版（config:load 专用）：命中缓存（小文件）直接交对象；未命中就异步读 + parse。
-   会话拆出后 config.json 常态只有几百 KB（命中缓存即零 I/O）；这一路仍然保留异步读 ——
-   它兜的是「用户从旧版本升上来、会话还没迁移」的那一次大文件读（本机曾 75 MB，
-   一次 readFileSync 约占 150ms，是主进程事件循环上的硬阻塞）。JSON.parse 仍在主线程，
-   这是 JS 的边界。返回值与同步路径同口径：读不到 / 坏档 / 非对象一律 null，交调用方
-   按原路径（readJson 兜底）处理。 */
+/* 异步读盘版（config:load 专用）：命中缓存（小文件）直接交对象；未命中就异步读 + parse。 */
 async function loadConfigTextAsync(p) {
   const st = statOf(p);
   if (!st) return null;
@@ -912,13 +933,7 @@ function rememberConfigWritten(p, obj, text) {
       : null;
 }
 
-/* ── config.json 的主进程写盘串行闸门 ────────────────────────────────────────
-   同一份 config.json 有三个主进程写入方：config:save（渲染层全量）、
-   config:patchProviders（插件同步）、写中转真票的 writeRelayKeyToConfig；
-   启动链上还有一次性迁移。它们原本各写各的：A 读到旧内容 → B 写盘 → A 拿旧内容
-   写回，B 那次改动就静默没了（现在靠「深合并 + 内容比对」尽量避，但没有真正串行）。
-   这里给所有写入点一条 promise 链：任一时刻只有一次「读 → 合并 → 写」在跑，
-   排队顺序即调用顺序。所有写盘本身都是同步的，链上不会有真正的等待。 */
+/* ── config.json 的主进程写盘串行闸门 */
 let cfgWriteChain = Promise.resolve();
 function queueCfgWrite(fn) {
   const run = cfgWriteChain.then(
@@ -963,10 +978,7 @@ function mutateConfigFile(fp, fn) {
   return true;
 }
 
-/* ── 关闭主窗的行为（config.json 的 window.closeAction）────────────────────
-   "ask" = 还没选过（点 ✕ 问一次，选完记住）；"minimize" = 缩回任务栏；
-   "quit" = 直接退出。设置 · 窗口里可随时改（渲染层经 config:save 整份写回，
-   window 已进 CONFIG_DEEP_MERGE_KEYS，不会被别处的旧副本抹掉）。 */
+/* ── 关闭主窗的行为（config.json 的 window.closeAction） */
 const CLOSE_ACTIONS = new Set(["ask", "minimize", "quit"]);
 function closeActionFromDisk() {
   try {
@@ -1034,10 +1046,7 @@ function backupConfigFile(configPath) {
 }
 const wfIdOk = (id) => /^[A-Za-z0-9_-]{4,120}$/.test(String(id || ""));
 const wfPath = (id) => join(DATA(), "save", String(id) + ".json");
-/* 当前画布的工作目录（前台画布口径）：
-   真源 = config.json 的 activeWorkflowId（切画布时渲染层写回）+ save/<id>.json 的 workspace。
-   文件对话框没显式给 defaultPath 时用它当默认落点（Breeze 选参考音频、选本机素材等都走这里）；
-   没设工作目录 / 目录已被删 → 返回空串，让系统对话框保持原来的默认行为。 */
+/* 当前画布的工作目录（前台画布口径）： */
 function foregroundCanvasWorkspace() {
   try {
     const cfgFile = join(DATA(), "config.json");
@@ -1097,80 +1106,11 @@ function shotCapture() {
   return _shotCapture;
 }
 
-/* ── 画布备份：每 5 分钟把 save/ 里各工作流 JSON 快照到独立的 save-backups/ 文件夹 ──
-   与自动保存链路完全解耦：只做只读复制，绝不写 save/。copyFileSync 保留源文件
-   mtime，因此「源 mtime ≤ 最新备份 mtime」即表示上次备份后无改动，直接跳过；
-   每条工作流保留最近 72 份（≈6 小时），误删/改坏可从备份文件夹手工找回。 */
-const WF_BACKUP_DIR = () => join(DATA(), "save-backups");
-const WF_BACKUP_MS = 5 * 60 * 1000;
-const WF_BACKUP_KEEP = 72;
-
-function workflowBackupTick() {
-  try {
-    const srcDir = mk(join(DATA(), "save"));
-    const bakRoot = mk(WF_BACKUP_DIR());
-    for (const f of fs.readdirSync(srcDir)) {
-      if (!f.endsWith(".json")) continue;
-      const id = f.slice(0, -5);
-      if (!wfIdOk(id)) continue;
-      const src = join(srcDir, f);
-      let st;
-      try {
-        st = fs.statSync(src);
-      } catch {
-        continue;
-      }
-      const dir = mk(join(bakRoot, id));
-      let files = [];
-      try {
-        files = fs
-          .readdirSync(dir)
-          .filter((b) => b.startsWith(id + "-") && b.endsWith(".json"))
-          .map((b) => ({ b, t: fs.statSync(join(dir, b)).mtimeMs }))
-          .sort((a, b) => b.t - a.t);
-      } catch {}
-      if (files.length && st.mtimeMs <= files[0].t) continue;
-      const name = id + "-" + new Date().toISOString().replace(/[:.]/g, "-") + ".json";
-      try {
-        fs.copyFileSync(src, join(dir, name));
-      } catch {
-        continue;
-      }
-      files = [{ b: name, t: st.mtimeMs }].concat(files);
-      for (const old of files.slice(WF_BACKUP_KEEP)) {
-        try {
-          fs.unlinkSync(join(dir, old.b));
-        } catch {}
-      }
-    }
-  } catch {
-    /* 备份失败绝不影响应用 */
-  }
-}
-
-function workflowBackupStatus() {
-  try {
-    const dir = mk(WF_BACKUP_DIR());
-    let count = 0;
-    let latest = 0;
-    for (const id of fs.readdirSync(dir)) {
-      try {
-        const d = join(dir, id);
-        if (!fs.statSync(d).isDirectory()) continue;
-        for (const b of fs.readdirSync(d)) {
-          if (!b.endsWith(".json")) continue;
-          count++;
-          const s = fs.statSync(join(d, b));
-          const born = s.birthtimeMs || s.mtimeMs;
-          if (born > latest) latest = born;
-        }
-      } catch {}
-    }
-    return { ok: true, dir, count, latest };
-  } catch (err) {
-    return { ok: false, error: (err && err.message) || String(err) };
-  }
-}
+const { createWorkflowBackup } = require("./main/workflow-backup.js");
+const wfBackup = createWorkflowBackup({ getDataDir: DATA, wfIdOk, mk });
+const WF_BACKUP_MS = wfBackup.WF_BACKUP_MS;
+const workflowBackupTick = () => wfBackup.tick();
+const workflowBackupStatus = () => wfBackup.status();
 
 /* 一次性迁移：旧版本工作流在 workflows/ 下，新版本统一存到 save/ */
 function migrateLegacyWorkflows() {
@@ -1204,17 +1144,7 @@ function appVersion() {
 /* dsh 内核版本随应用版本一起回给渲染层：会话左栏「DeepSeek Harness」后面那枚版本号
    （版本号真源与读法见 dsh/main-dsh.js 的 dshKernelVersion）。读不到就是空串，界面不显示。 */
 ipcMain.handle("app:version", () => ({ ok: true, version: appVersion(), dsh: dshKernelVersion(DATA()) }));
-/* ── 完成音的心跳（主进程驱动，不是"主进程发声"）─────────────────────────────
-   声音本身仍然只由渲染层 WebAudio 发出（见 renderer/app-db.js 的 playTaskDoneSound）；
-   这里补的是**判定时机**：完成音由「运行队列面板刷新 → dshRunQueueDoneCheck」判定，
-   而那一拍原先只靠渲染层的 setInterval。Chromium 的后台节流（定时器降频 / 页面挂起）
-   会把这一拍推迟到用户切回窗口 —— 用户报的「后台跑完了没声音，切回来才响」。
-   现在渲染层一有活在跑就打开这只心跳（ipc 的 sound:watch），主进程每 2 秒发一次
-   sound:tick 让渲染层当场跑一次判定：IPC 走消息循环，不受定时器节流影响。
-   实测（开发态 + 独立数据目录、本机）：最小化 150 秒 / 全屏遮挡 90 秒时面板心跳仍 2 秒
-   一跳、AudioContext 时钟 1:1 前进、队列清空后 21ms~2s 内响；对照组（去掉
-   backgroundThrottling:false 与那四个命令行开关）同样场景下定时器与音频时钟都会被挂起。
-   所以这条心跳与下面窗口那几个开关是同一件事的两道保险，别只留一道。 */
+/* ── 完成音的心跳（主进程驱动，不是"主进程发声"） */
 const SOUND_TICK_MS = 2000;
 let soundWatchTimer = null;
 function setSoundWatch(on) {
@@ -1241,229 +1171,9 @@ ipcMain.handle("crash:openLogs", () => crashReport.openLogsFolder());
 ipcMain.handle("crash:logRenderer", (e, payload) =>
   crashReport.logRendererError(payload || {}),
 );
-function loadMarkdownPack(root, id, locale) {
-  const safe = String(id || "").replace(/[^a-z0-9_-]/gi, "");
-  if (!safe) return { ok: false, error: "bad id" };
-  const loc = String(locale || "").toLowerCase().startsWith("en") ? "en" : "zh";
-  const candidates = [];
-  if (loc === "en") candidates.push(join(root, "en", safe + ".md"));
-  candidates.push(join(root, safe + ".md"));
-  let mdPath = "";
-  for (const p of candidates) {
-    if (fs.existsSync(p)) {
-      mdPath = p;
-      break;
-    }
-  }
-  if (!mdPath) return { ok: false, error: "missing", id: safe };
-  let markdown = "";
-  try {
-    markdown = fs.readFileSync(mdPath, "utf8");
-  } catch (err) {
-    return { ok: false, error: (err && err.message) || String(err) };
-  }
-  /* 节点指南的约定是每篇配一张 img/<id>.svg（见 guides/nodes/README.md）。少数几篇正文
-     历史上没写图片行，指南面板就成了纯文字 —— 这里按约定补一行；正文里已有图的不动。
-     图不存在时不插（guides/manual 的图按主题命名，不走这条）。 */
-  if (markdown.indexOf("![") < 0) {
-    const thumb = join(root, "img", safe + ".svg");
-    if (fs.existsSync(thumb)) {
-      const line = "![diagram](img/" + safe + ".svg)";
-      const lines = markdown.split(/\r?\n/);
-      let at = 0;
-      while (at < lines.length && !lines[at].trim()) at++;
-      if (at < lines.length && /^#{1,6}\s/.test(lines[at])) {
-        const add = ["", line];
-        if (at + 1 < lines.length && lines[at + 1].trim()) add.push("");
-        lines.splice(at + 1, 0, ...add);
-      } else lines.unshift(line, "");
-      markdown = lines.join("\n");
-    }
-  }
-  const assets = {};
-  const re = /!\[[^\]]*\]\(([^)]+)\)/g;
-  let m;
-  while ((m = re.exec(markdown))) {
-    const rel = String(m[1] || "").trim().replace(/\\/g, "/");
-    if (!rel || rel.indexOf("..") >= 0 || /^[a-z]+:/i.test(rel)) continue;
-    const abs = join(root, rel);
-    const normRoot = root.replace(/\\/g, "/").toLowerCase();
-    const normAbs = abs.replace(/\\/g, "/").toLowerCase();
-    if (normAbs !== normRoot && !normAbs.startsWith(normRoot + "/")) continue;
-    if (!fs.existsSync(abs)) continue;
-    try {
-      const buf = fs.readFileSync(abs);
-      const ext = path.extname(abs).toLowerCase();
-      const mime =
-        ext === ".svg"
-          ? "image/svg+xml"
-          : ext === ".png"
-            ? "image/png"
-            : ext === ".webp"
-              ? "image/webp"
-              : ext === ".gif"
-                ? "image/gif"
-                : ext === ".jpg" || ext === ".jpeg"
-                  ? "image/jpeg"
-                  : "application/octet-stream";
-      assets[rel] = "data:" + mime + ";base64," + buf.toString("base64");
-    } catch (_) {}
-  }
-  return { ok: true, id: safe, markdown, assets };
-}
-
-function docsManualRoot() {
-  return join(__dirname, "guides", "manual");
-}
-
-function loadDocsCatalog() {
-  const p = join(docsManualRoot(), "index.json");
-  try {
-    const raw = JSON.parse(fs.readFileSync(p, "utf8"));
-    if (!raw || !Array.isArray(raw.sections))
-      return { ok: false, error: "bad catalog" };
-    return { ok: true, catalog: raw };
-  } catch (err) {
-    return { ok: false, error: (err && err.message) || String(err) };
-  }
-}
-
-const MANUAL_PAGE_ALIASES = {
-  "marks-groups": "nodes-wires",
-  rollback: "nodes-wires",
-  "quick-build": "workflows",
-  approvals: "dsh",
-  "md-editing": "ai-review",
-  "moss-music": "media-gen",
-  "blender-local": "mcp-server",
-  "windows-run": "faq",
-  glossary: "faq",
-  manifest: "dev-nodes",
-};
-
-function resolveManualPageId(id) {
-  const safe = String(id || "").replace(/[^a-z0-9_-]/gi, "");
-  return MANUAL_PAGE_ALIASES[safe] || safe;
-}
-
-ipcMain.handle("guide:load", (e, opts) => {
-  opts = opts || {};
-  return loadMarkdownPack(
-    join(__dirname, "guides", "nodes"),
-    opts.id,
-    opts.locale,
-  );
-});
-ipcMain.handle("docs:catalog", () => loadDocsCatalog());
-ipcMain.handle("docs:load", (e, opts) => {
-  opts = opts || {};
-  return loadMarkdownPack(
-    docsManualRoot(),
-    resolveManualPageId(opts.id),
-    opts.locale,
-  );
-});
-ipcMain.handle("docs:search", (e, opts) => {
-  opts = opts || {};
-  const q = String(opts.query || "").trim().toLowerCase();
-  if (!q) return { ok: true, hits: [] };
-  const cat = loadDocsCatalog();
-  if (!cat.ok) return cat;
-  const locale = String(opts.locale || "").toLowerCase().startsWith("en")
-    ? "en"
-    : "zh";
-  const locKey = locale === "en" ? "en" : "zh";
-  const terms = q.split(/\s+/).filter(Boolean);
-  const hits = [];
-  for (const sec of (cat.catalog && cat.catalog.sections) || []) {
-    const secTitle =
-      (sec.title && (sec.title[locKey] || sec.title.zh || sec.title.en)) ||
-      sec.id ||
-      "";
-    for (const page of sec.pages || []) {
-      const pid = page && page.id;
-      if (!pid) continue;
-      const pageTitle =
-        (page.title && (page.title[locKey] || page.title.zh || page.title.en)) ||
-        pid;
-      const titleLow = (pageTitle + " " + secTitle + " " + pid).toLowerCase();
-      const titleMatch = terms.every((t) => titleLow.indexOf(t) >= 0);
-      const pack = loadMarkdownPack(docsManualRoot(), pid, locale);
-      const plain = pack && pack.ok
-        ? String(pack.markdown || "")
-            .replace(/!\[[^\]]*\]\([^)]+\)/g, " ")
-            .replace(/```[\s\S]*?```/g, " ")
-            .replace(/[#>*`|_\[\]]/g, " ")
-            .replace(/\s+/g, " ")
-            .trim()
-        : "";
-      const plainLow = plain.toLowerCase();
-      const bodyMatch = plainLow && terms.every((t) => plainLow.indexOf(t) >= 0);
-      if (!titleMatch && !bodyMatch) continue;
-      let snippet = "";
-      if (bodyMatch) {
-        const idx = plainLow.indexOf(terms[0]);
-        if (idx >= 0) {
-          const s = Math.max(0, idx - 26);
-          const end = Math.min(plain.length, idx + 76);
-          snippet = (s > 0 ? "…" : "") + plain.slice(s, end).trim() + (end < plain.length ? "…" : "");
-        }
-      }
-      hits.push({
-        id: pid,
-        title: pageTitle,
-        section: secTitle,
-        snippet,
-        score: titleMatch ? (bodyMatch ? 3 : 2) : 1,
-      });
-    }
-  }
-  hits.sort((a, b) => b.score - a.score);
-  return { ok: true, hits };
-});
-ipcMain.handle("docs:bundle", (e, opts) => {
-  opts = opts || {};
-  const cat = loadDocsCatalog();
-  if (!cat.ok) return cat;
-  const locale = String(opts.locale || "").toLowerCase().startsWith("en")
-    ? "en"
-    : "zh";
-  const locKey = locale === "en" ? "en" : "zh";
-  const parts = [];
-  let total = 0;
-  const MAX = 120000;
-  const PAGE_MAX = 6000;
-  const sections = (cat.catalog && cat.catalog.sections) || [];
-  for (const sec of sections) {
-    const secTitle =
-      (sec.title && (sec.title[locKey] || sec.title.zh || sec.title.en)) ||
-      sec.id ||
-      "";
-    for (const page of sec.pages || []) {
-      if (total >= MAX) break;
-      const pid = page && page.id;
-      const pack = loadMarkdownPack(docsManualRoot(), pid, locale);
-      if (!pack.ok) continue;
-      const pageTitle =
-        (page.title && (page.title[locKey] || page.title.zh || page.title.en)) ||
-        pid;
-      let body = String(pack.markdown || "")
-        .replace(/!\[[^\]]*\]\([^)]+\)/g, "")
-        .trim();
-      if (body.length > PAGE_MAX) body = body.slice(0, PAGE_MAX) + "\n…";
-      const chunk =
-        "\n\n## " + secTitle + " / " + pageTitle + "\n\n" + body;
-      if (total + chunk.length > MAX) {
-        parts.push(chunk.slice(0, Math.max(0, MAX - total)));
-        total = MAX;
-        break;
-      }
-      parts.push(chunk);
-      total += chunk.length;
-    }
-  }
-  return { ok: true, text: parts.join(""), bytes: total };
-});
+const { createDocsService } = require("./main/docs-ipc.js");
+const docsService = createDocsService({ appRoot: __dirname, ipcMain });
+docsService.register();
 ipcMain.handle("i18n:setLocale", (e, locale) => {
   applyMainLocale(locale);
   return { ok: true, locale: I18n.getLocale() };
@@ -1472,10 +1182,7 @@ ipcMain.handle("i18n:setLocale", (e, locale) => {
 ipcMain.handle("config:load", () =>
   (async () => {
     const fp = join(DATA(), "config.json");
-    /* 命中缓存 = 直接交出与磁盘上那一份同源的对象（IPC 会克隆给渲染层，不共享引用）；
-       未命中（首次 / 文件被别处改过 / 坏档）行为与原来的 readJson 逐字一致。
-       读盘走异步（loadConfigTextAsync）：一份 36MB 的 config 用 readFileSync 会占住主进程
-       ~80ms —— 「点设置」这条路径上读盘不再阻塞事件循环。 */
+    /* 命中缓存 = 直接交出与磁盘上那一份同源的对象（IPC 会克隆给渲染层，不共享引用）； */
     const c = await loadConfigTextAsync(fp);
     if (c) return c.obj;
     return readJson(fp, {
@@ -1510,21 +1217,9 @@ ipcMain.handle("config:load", () =>
 function cfgPlainObj(v) {
   return !!v && typeof v === "object" && !Array.isArray(v);
 }
-/* 渲染层整份写回 config 时的合并口径：顶层浅合并（老行为）+ **主进程也会写的那几段做深合并**。
- *
- * 为什么必须有这一段（真事故）：应用根目录（config.json 的 apps.installDir / apps.projectDir）
- * 只由主进程写（apps-store.js 的 setRoot），而渲染层手里那份 S.config 是**启动时读的旧副本**
- * —— 用户改完根目录后，任何一次 configSave(S.config)（点开发页左栏的应用条目、拖三栏宽度、
- * 存会话……几十处调用点）都会用旧副本里那个 apps 对象把主进程刚写进去的键盖掉。
- * 本机现场：config-backups 里 23:34 那份快照还有 "projectDir": "<项目根>"，下一份起就没了，
- * 于是 rootPathOf("dev") 回退到下载根（空目录），应用开发页预览报「该应用不在本机」。
- * 深合并只针对 apps 与 window（window.closeAction 由主进程在关窗时写，渲染层设置页也写；
- * providers 数组另有专门保护，见下面那段），其它顶层键维持原语义。 */
+/* 渲染层整份写回 config 时的合并口径：顶层浅合并（老行为）+ **主进程也会写的那几段做深合并**。 */
 const CONFIG_DEEP_MERGE_KEYS = ["apps", "window"];
-/* 已废弃、只该从盘上消失的顶层键：顶层浅合并是「incoming 没有 = 沿用盘上那份」，
- * 于是渲染层启动时 delete 掉的这些键永远删不掉。旧版助手栏的正文/台账/两枚开关正好
- * 全是这种键（真源早已挪进会话），残留会让启动把旧正文当成「老历史」再迁一条助手会话
- * （用户现场：清空助手后重启，旧对话又回来）。它们已无任何写入方，incoming 缺席即删除。 */
+/* 已废弃、只该从盘上消失的顶层键：顶层浅合并是「incoming 没有 = 沿用盘上那份」， */
 const CONFIG_DROP_KEYS = ["assistMessages", "assistTokenReport", "assistGrill", "assistPure"];
 function mergeConfigForSave(existing, incoming) {
   const next = Object.assign({}, existing, incoming);
@@ -1536,11 +1231,7 @@ function mergeConfigForSave(existing, incoming) {
     const b = incoming ? incoming[key] : null;
     if (cfgPlainObj(a) && cfgPlainObj(b)) next[key] = Object.assign({}, a, b);
   }
-  /* agentSessions 现在是 agent-sessions/ 里的独立文件，config.json 只留一个空壳。
-     老渲染层（还没升级的那一份）手里是「启动时读到的会话数组」，它整份写回时会拿旧
-     会话把盘上那份空壳又填回来 —— 那份会话没经过 session:save，等于凭空多出一堆
-     「只有配置里有、目录里没有」的会话。这里只认「盘上本来就是空壳」时的空数组覆盖，
-     其它情况（迁移前的真实会话）一律沿用盘上那份，与 providers 的保护同一口径。 */
+  /* agentSessions 现在是 agent-sessions/ 里的独立文件，config.json 只留一个空壳。 */
   if (Array.isArray(incoming.agentSessions)) {
     const diskHas =
       Array.isArray(existing && existing.agentSessions) && existing.agentSessions.length > 0;
@@ -1585,12 +1276,7 @@ ipcMain.handle("config:save", (e, cfg) =>
         }
       }
     }
-    /* 官方 DeepSeek 供应商不允许删除（需求）：渲染层整表写回时若把它整条弄丢了
-       （老配置 / 手工改档 / 别处写盘），按盘上那一份补回来 —— 只补「整条消失」，
-       同一条里的模型增删 / 排序 / Key 改动一律照 incoming 走（手动加模型是允许的）。
-       盘上也没有时（全新安装里插件卡先落盘、config 里从来没播过种子）用默认那条补，
-       否则「默认提供商 = 官方 DeepSeek」在整表写回后永远补不回来；用户点过删除的
-       （removedProviders 里有 deepseek）不补。 */
+    /* 官方 DeepSeek 供应商不允许删除（需求）：渲染层整表写回时若把它整条弄丢了 */
     const diskDs = (existing.providers || []).find((p) => isOfficialDeepseekProvider(p));
     const removedIds = new Set(
       (Array.isArray(incoming.removedProviders) ? incoming.removedProviders : []).map(String),
@@ -1600,16 +1286,9 @@ ipcMain.handle("config:save", (e, cfg) =>
     if (dsSeed && !saved.some((p) => isOfficialDeepseekProvider(p))) saved.unshift(dsSeed);
     next.providers = saved;
   }
-  /* 紧凑 JSON（原为 stringify(next, null, 2)）：这份文件是本机设置（几百 KB 级），
-     缩进只是给人看的，而它每次保存都要整份重新序列化 + 写盘 —— 实测缩进比紧凑多花
-     约 70 ms、多写约三成字节（见 test/_perf-probe/cfg-save-cost.cjs）。会话正文另有
-     独立文件，这里不再需要「肉眼可读」这个性质；要看得舒服用编辑器格式化即可。 */
+  /* 紧凑 JSON（原为 stringify(next, null, 2)）：这份文件是本机设置（几百 KB 级）， */
   const text = JSON.stringify(next);
-  /* 与同仓 config-providers.js 的 `if (changed) { backup; write }` 同一口径：
-     落盘字节逐字没变（这类「事件顺手存一下 config」的调用不少）就一次磁盘都不碰 ——
-     再复制一份与现网完全相同的快照没有任何恢复价值，只把 config-backups
-     撑成 GB（本机实测 30 份 = 1.65 GB）。文件读不到 / 坏档时 c 为空，被别处改过时
-     读到的就是那一份新内容、比对必然不等：两种情况都照旧备份 + 落盘。 */
+  /* 与同仓 config-providers.js 的 `if (changed) { backup; write }` 同一口径： */
   if (!(c && c.text === text)) {
     backupConfigFile(fp);
     mk(path.dirname(fp));
@@ -1636,16 +1315,7 @@ ipcMain.handle("config:save", (e, cfg) =>
   }),
 );
 
-/* ── 输入补全总开关的跨窗同步（用户 2026-11 需求）────────────────────────────
- * 现场：在应用窗口（mt-tex 等）里按 Ctrl+Tab，补全其实翻了，但**主窗左下角那颗 #btnFim
- * 的勾选态与呼吸灯一动不动** —— 应用窗口只有 apps:* 白名单（没有配置写口），
- * 而主窗内存里那份补全配置也只能由主窗自己写。两条路都收口到这里：
- *   · fim:setEnabled(on)：应用窗口的 Ctrl+Tab 走过来，改 config.json 的 fim.on
- *     （与「输入补全」面板同一份、同一套字段），落盘后广播；
- *   · config:save（面板里勾 / 主窗按 Ctrl+Tab）：写盘那一段末尾同一条广播。
- * 广播 = 通道 "fim:changed" { on }：主窗 preload 的 onFimChanged 重画按钮（is-on 呼吸灯 +
- * 勾选态），应用窗 preload 更新 __mtnodeFimOn()（页面里的补全内核按它判开关）
- * 与 window.__mtnodeFimSettings 的活读值，于是两边永远同一个状态。 */
+/* ── 输入补全总开关的跨窗同步（用户 2026-11 需求） */
 let lastFimOnSent = null;
 function broadcastFimOn(cfgObj) {
   let on = null;
@@ -1692,23 +1362,7 @@ function setFimEnabled(on) {
 }
 ipcMain.handle("fim:setEnabled", (e, on) => setFimEnabled(on));
 
-/* ── 输入补全（FIM）用量台账 —— 面板「费用报告」的真源 ────────────────────────
- * 为什么账记在主进程、不记在渲染层：mt-tex 这类应用窗口里的补全在**它自己的页面世界**
- * 发请求（preload-app 的 appHost.textGenStream → appsAiCallStream），主窗那份面板读不到
- * 那份账；主窗自己的补全走 api:call → apiCall。两条路在这里汇合，所以记账点恰好两处：
- *   · apiCall 的文本分支：j.usage 在就用真值（prompt_tokens / completion_tokens，缓存命中取
- *     prompt_tokens_details.cached_tokens 或 prompt_cache_hit_tokens，缺就当全未命中）；
- *   · appsAiCallStream 的流式成功分支：SSE 一般不带 usage 帧（streamTextChat 的返回值里
- *     只有 text / reasoning / finishReason），按字符估算（1 token ≈ 2 字符，与
- *     renderer/app-brief-model.js 的 BRIEF_CHARS_PER_TOKEN 同口径），该行标 est:true。
- * 只认 spec.purpose === "fim"（补全自己在 spec / appHost arg 上打这一位，见
- * renderer/app-fim.js 的 request()）。键 = route + NUL + model：route 口径同
- * renderer/app-agent.js 的 providerForAgentRoute（"deepseek-official" / "mtnode_<卡 id>"），
- * 面板拿它反查服务商后交给 renderer/app-cost.js 的 costOfBucket 折价。
- * token 三项与 costOfBucket 对齐：hit = cacheReadTokens，miss = inputTokens + cacheWriteTokens
- * （所以 inputTokens 存**未命中**那部分，两者相加 = 上游的 prompt_tokens）。
- * 落盘 userData/fim-usage.json：防抖 2s 写、上限 64 条按 lastAt 淘汰；有新账时节流 ≤1s
- * 广播 "fim:usage:changed"（面板开着就重读）。savedAt = 最近一次落盘时间。 */
+/* ── 输入补全（FIM）用量台账 —— 面板「费用报告」的真源 */
 const FIM_USAGE_MAX_ROWS = 64;
 const FIM_USAGE_SAVE_MS = 2000;
 const FIM_USAGE_BC_MS = 1000;
@@ -1965,18 +1619,8 @@ ipcMain.handle("config:patchProviders", (e, opts) =>
   queueCfgWrite(() => patchProviders(join(DATA(), "config.json"), opts || {})),
 );
 
-/* ── 会话通道（agentSessions 从 config.json 拆出后的读写口）──────────────────
-   session:load = 索引（左栏字段，绝不含正文）；session:save = 只写脏会话 + 刷索引；
-   session:body = 按需读正文（懒加载）；session:patch = 按 id 改白名单字段（workspace 与
-   标题三键 title / titleAuto / titleLocked，不读正文）—— 工作目录体检修正旧路径、改名后把
-   标题同步进会话文件本体用它：这类会话既没读回正文、也没被标脏，session:save 会整条跳过，
-   改动就落不了盘（弹窗每次启动重现 / 改名重启后回退的根因）。四条都由
-   agent-sessions-store.js 实现。 */
-/* ── 会话桥（session-bridge.js）：Paseo 远程接管 MTNode 会话的主进程回路 ────────
-   读路径走文件层（列会话 / 读历史，窗口不在也能读），写路径仍推帧给渲染层执行
-   （与用户在界面上点发送同一套执行器）。渲染层把在跑那一轮的事件复制一份经
-   mcp:stream 送上来，这里转给观察者（SSE，见 mcp-server.js 的 /session/stream）。
-   这一族工具不进 tools/list，只给 Paseo 桥用（共识）。 */
+/* ── 会话通道（agentSessions 从 config.json 拆出后的读写口） */
+/* ── 会话桥（session-bridge.js）：Paseo 远程接管 MTNode 会话的主进程回路 */
 let _sessionBridge = null;
 function sessionBridge() {
   if (!_sessionBridge) {
@@ -1998,12 +1642,7 @@ ipcMain.handle("session:patch", (e, payload) =>
   ),
 );
 
-/* ── 会话局部批注（session-annos-store.js）：按会话 id 单独存一份小 JSON ──────────
-   为什么不塞进会话正文：会话正文走「基线 + 追加段」，appendDelta 只追加 messages，
-   基线顶层字段一个字节都不动 —— 只改顶层字段的编辑（批注就是这一类）走 session:save
-   落不了盘（见 agent-sessions-store.js 的追加段说明）。批注按会话一份小文件更稳：
-      sessionAnnos:load = 读该会话全部批注（文件不在 = 空表）；
-      sessionAnnos:save = 整表覆盖（空表 = 删文件）；remove = 会话删掉时回收。 */
+/* ── 会话局部批注（session-annos-store.js）：按会话 id 单独存一份小 JSON */
 const { createSessionAnnosStore } = require("./session-annos-store.js");
 let _annosStore = null;
 function annosStore() {
@@ -2021,14 +1660,7 @@ ipcMain.handle("sessionAnnos:save", (e, payload) =>
 );
 ipcMain.handle("sessionAnnos:remove", (e, id) => annosStore().remove(id || ""));
 
-/* ── 官方 Files API 上传通道（files:plan / files:upload / files:sessionFiles）─────
-   规则、字段顺序、超时与降级码全部在 files-upload.js 的文件头里（单一真源），
-   这里只做三件事：
-     ① **服务商解析**：渲染层只传 route（不传 Key）→ 按 config.json 里那张卡现取
-        baseUrl，中转服务走 providerAuthKey 的同一份真票（含缺票自愈）；
-     ② 复用聊天那条 preflight（checkProvider）：没 Key / 中转余额耗尽与发消息同一句错；
-     ③ 把 file_id 交回去，并写进主进程侧的会话附件账本。
-   密钥只在本进程里过一手：渲染层拿到的回执里没有任何 Key 字段，日志里也没有。 */
+/* ── 官方 Files API 上传通道（files:plan / files:upload / files:sessionFiles） */
 const { createFilesUpload } = require("./files-upload.js");
 let _filesUpload = null;
 function filesUpload() {
@@ -2040,10 +1672,7 @@ function filesUpload() {
   }
   return _filesUpload;
 }
-/* 服务商解析：会话里存的是 route（renderer/app-agent.js 的 providerForAgentRoute 口径）——
-   "deepseek-official" = 官方 DeepSeek 那条，"mtnode_<id>" = 设置里某张卡。
-   认不出来**不回落到别家**：把用户的文件悄悄传到另一条通道比报错糟得多，
-   所以只有 route 为空（老版本 / 没选服务商）时才按官方 DeepSeek 兜底。 */
+/* 服务商解析：会话里存的是 route（renderer/app-agent.js 的 providerForAgentRoute 口径）—— */
 function filesProviderOf(ref) {
   const raw = String(ref || "").trim();
   const want = raw === "deepseek-official" ? "" : raw.replace(/^mtnode_/, "");
@@ -2101,13 +1730,7 @@ ipcMain.handle("files:sessionFiles", (e, sessionId) => ({
 }));
 
 
-/* save/<id>.json 的「列表元数据」缓存：workflow:list 只需要 id / name / 节点数三个字段，
-   原本每次调用都把每张画布整读 + JSON.parse 一遍（本机实测 32 张 / 6.3 MB，最大一张
-   2.3 MB → 一次 29 ms）。渲染层切画布、左栏刷新、全局搜索、团队视图、跨画布定位都要调
-   它（18 处），是点一下就卡一次的主进程热路径。
-   失效口径同渲染层 app-search.js 的 GS.wfCache：按 (size, mtimeMs) 判定，stat 变了就重读
-   那一个文件；stat 拿不到（文件正被删）时行为与旧的 readJson 兜底完全一致。
-   返回结构、排序、mtime 取值都逐字不变（已用真实数据比对过输出字节）。 */
+/* save/<id>.json 的「列表元数据」缓存：workflow:list 只需要 id / name / 节点数三个字段， */
 /* 研究画布标记：工作目录下已有 research/research.json（研究初始化落地那一刻起算）。
    目录可能被中途创建 / 整个删掉，而画布 json 一字未改 —— 所以这条**不进**上面那份
    缓存，每次 list 现查一次目录（一次 existsSync，可忽略）。 */
@@ -2164,15 +1787,7 @@ ipcMain.handle("workflow:load", async (e, id) => {
   return j ? { ok: true, data: j } : { ok: false, error: I18n.t("工作流不存在") };
 });
 
-/* ── 画布文档服务（开关 canvases.docService = off|read|write） ─────────────────────
-   Agent 读写画布的计算跑在 **utilityProcess** 里（canvas-doc/canvas-doc-worker.js）：文档
-   按 id 惰性装载后常驻（rev / 脏节点集合一起留着），读的全档位由共享内核算、写由共享编辑
-   引擎执行，渲染层那条老路整体保留。主进程这里只剩三件事 —— **转发**请求、**替它落盘**
-   （唯一出口是下面那条画布落盘异步串行队列）、**管生命周期**（惰性拉起 / 收尾 / 故障回落）。
-   默认 off：off 时下面这几个 IPC 一律直接回 { ok:false, error:"off" }，一个进程都不起。
-   read 只开读；write = read + 写（编辑帧由服务执行，渲染层降级为视图，随时可退回 read / off）。
-   服务进程起不来 / 崩了 → 记日志 + onFault，写档自动降级为 read（写回渲染层老路；读改用
-   进程内那台兜底，见 canvasDocFallbackService），本会话不再反复拉起。 */
+/* ── 画布文档服务（开关 canvases.docService = off|read|write） */
 let canvasDocCli = null;
 let canvasDocFault = "";
 function canvasDocClient() {
@@ -2245,10 +1860,7 @@ ipcMain.handle("canvasdoc:list", async () => {
   if (canvasDocDown()) return { ok: true, rows: canvasDocFallbackService().list() };
   return canvasDocClient().call("list", {}, 15000);
 });
-/* 写侧唯一入口（write 档）：服务改文档 → 请主进程落盘 → 回 receipt + diff。
-   params 与 canvas_edit 工具的入参完全一致；snap = 渲染层的排版网格（服务侧的 S 是中性现场），
-   runKey 只用于回执文案里的许可作用域，不改任何判断。这一笔**不设超时**：一次编辑跟一次
-   同步调用一样，等它自己给答案 —— 半路改判成失败会让渲染层把同一笔改两遍。 */
+/* 写侧唯一入口（write 档）：服务改文档 → 请主进程落盘 → 回 receipt + diff。 */
 ipcMain.handle("canvasdoc:edit", async (e, { id, params, runKey, snap } = {}) => {
   if ((await canvasDocMode()) !== "write") return { ok: false, error: "off", mode: "off" };
   if (!wfIdOk(id)) return { ok: false, error: I18n.t("非法工作流 id") };
@@ -2268,18 +1880,7 @@ ipcMain.handle("canvasdoc:invalidate", (e, { id } = {}) => {
   return canvasDocCli.call("invalidate", { id }, 8000);
 });
 
-/* ── 画布落盘：异步串行队列（手法照 agent-sessions-store.js 的 enqueueWrite）──────────
-   为什么：一次画布落盘 = parse（渲染层送来的是字符串）+ 两空格 stringify + writeFileSync +
-   renameSync，全是**同步**在主进程上做的 —— 大画布一次就是几十 ms 的整段心跳型长帧，
-   而主进程同时还服务着全部 IPC 与 dsh stdio。这是「agent 再忙也不卡 UI」必须拔掉的一颗钉子。
-   现在：
-     · 所有画布落盘（用户保存 / 服务进程改完要落 / 新建·重命名）统一进这条队列，**串行**执行：
-       同一张画布连续两次保存，落盘顺序就是调用顺序，后到的不会先落；
-     · parse 与 stringify 都在队列里做（不占 IPC 那一段事件循环），写盘走 fs.promises
-       （writeFile + rename，仍是「临时文件 + rename」的原子口径，字节格式一字不变：
-       2 空格缩进）；
-     · 返回结构与老路一致：成功 { ok:true, mtime }；写盘失败照老路**抛**（渲染层 persist 的
-       catch 接住并弹「保存失败」）。 */
+/* ── 画布落盘：异步串行队列（手法照 agent-sessions-store.js 的 enqueueWrite） */
 let wfWriteChain = Promise.resolve();
 let wfWritePending = 0;
 function enqueueWfWrite(fn) {
@@ -2380,13 +1981,7 @@ async function flushCanvasPersistenceForQuit(totalMs) {
 }
 ipcMain.handle("workflow:save", (e, { id, data }) => {
   if (!wfIdOk(id)) return { ok: false, error: I18n.t("非法工作流 id") };
-  /* data 允许是「渲染层已经 JSON.stringify 过的字符串」：persist / persistWf /
-     flushCurrentWf 原本为了剥掉 Promise / 函数这类不可克隆字段，先做一遍
-     JSON.parse(JSON.stringify(wf)) —— 那是在 **UI 线程**上对整张画布（大画布实测
-     几 MB）多跑一趟 parse，之后 IPC 还要再把整棵对象树克隆一次。现在只 stringify
-     一次并以字符串过桥：落盘字节完全不变（仍是 2 空格缩进格式），省掉的是渲染线程上的
-     parse + 对象图克隆；主进程这一侧的 parse 也在落盘队列里做（见上面那条队列）。
-     旧式直接传对象的调用（smoke.js、新建 / 重命名画布等）行为一字不变。 */
+  /* data 允许是「渲染层已经 JSON.stringify 过的字符串」：persist / persistWf / */
   /* 自动保存 250ms 就一次：只在「新建画布、存档文件第一次出现」时广播一次 ——
      覆写既有存档不改文件名 / 目录结构，逐次刷边栏只会让文件树空转。 */
   const file = wfPath(id);
@@ -2402,15 +1997,7 @@ ipcMain.handle("workflow:save", (e, { id, data }) => {
     });
 });
 
-/* ── 画布 take（录制账本）──────────────────────────────────────────────────────────
-   一次画布操作 = 一条可重放的 take（文档时间轴 + 相机轨道 + UI 现场 + 光标）。契约与全部纯函数
-   在 canvas-doc/canvas-take.js，这里只做三件事：收渲染层的攒批、按「一条 take 一条串行队列」落盘、
-   把 Agent 侧编辑的回执记进**同一份账**。一份 take 两个写者（渲染层记 UI 那半、服务侧记 agent 那半），
-   但**只有主进程碰文件**：渲染层一个字节都不自己写。
-   落盘位置：<数据目录>\takes\<wfId>\<takeId>.json（DATA() 之下，进不了应用目录；默认数据目录是
-   %APPDATA%\pipeline-console\pipeline-console，用户改过数据文件夹时 take 跟着走）。
-   默认不录（渲染层 window.CanvasTake.start() 才开），没在录时这两个入口都不做事。
-   帧号只在这里换算（MTCanvasTake.frameOf）：两路时钟各自报 ms，落帧只有一个口径。 */
+/* ── 画布 take（录制账本） */
 const MTCanvasTake = require("./canvas-doc/canvas-take.js");
 /* 回放页（take:append 收尾时生成、take:openHtml 用系统浏览器打开）：页 + 复用库，纯生成器，不碰状态 */
 const TakeHtml = require("./canvas-doc/take-html.js");
@@ -2644,10 +2231,7 @@ function diskFootprint(p) {
   return { files, bytes };
 }
 
-/* 把 src 搬进回收站 dest：首选同盘 rename（原子、零拷贝）；
-   rename 失败（被占用 EPERM/EBUSY、跨卷 EXDEV）退化为同盘 copy + 指纹校验，
-   校验通过才尽力移除源文件。任何一步不如预期都如实返回 { ok:false, code }，
-   绝不静默物理删。 */
+/* 把 src 搬进回收站 dest：首选同盘 rename（原子、零拷贝）； */
 function trashMove(src, dest) {
   const errors = [];
   let renamedTo = null;
@@ -2705,11 +2289,7 @@ function trashMove(src, dest) {
   }
 }
 
-/* ── 删画布时「连项目文件夹一起删」的只读判断 ────────────────────────────
-   项目文件夹 = 画布 json 里的 workspace（用户自选的任意目录），所以逐条守：
-   必须是已存在的绝对路径目录，不许是盘符根，不许是受保护位置本身、它的上级或它的内部
-   （数据目录 / 应用目录 / 用户目录 / 系统目录 —— 删了会连带带走它们）。
-   比较一律 path.resolve 后按平台口径（Windows 大小写不敏感）。拿不准就拒绝。 */
+/* ── 删画布时「连项目文件夹一起删」的只读判断 */
 function wsPathEq(a, b) {
   const pa = path.resolve(String(a || ""));
   const pb = path.resolve(String(b || ""));
@@ -2794,20 +2374,7 @@ function projectFolderDeleteGuard(wsRaw) {
 }
 
 ipcMain.handle("workflow:delete", async (e, arg) => {
-  /* ── 删除画布：双重校验 + 回收站软删 ─────────────────────────────
-     兼容旧调用：arg 可以是 id 字符串；新调用传 { id, expectId, expectName }。
-     1) wfIdOk 校验 id；
-     2) path.resolve 断言目标严格位于 save/ 与 assets/ 之下，越界一律拒绝；
-     3) 读磁盘 json 比对 expectId / expectName，不一致直接拒绝（fail closed，
-        返回 code 供 UI 提示），不猜、不只按文件名删；
-     4) 不再 rmSync：把 <id>.json 与 assets/<id> 整体 move 进
-        trash/<时间戳>__<id>/；rename 失败退化为同盘 copy + 校验，任何失败都
-        如实返回，绝不静默物理删；
-     5) 成功返回被删画布名与节点数 + 回收站路径，供 UI 显示「可在回收站恢复」；
-      6) deleteWorkspace:true = 连画布的**项目文件夹（workspace）一起删**（可选项，默认不删）：
-         先过 projectFolderDeleteGuard 的只读守卫，再走 shell.trashItem（系统回收站，可在
-         资源管理器还原）；守卫不过或搬不动就**整笔拒绝**，画布保持完好 —— 绝不「文件夹没
-         删成却把画布删了」，也不静默物理删目录。 */
+  /* ── 删除画布：双重校验 + 回收站软删 */
   const opts = arg && typeof arg === "object" ? arg : { id: arg };
   const id = String(opts.id == null ? "" : opts.id);
   const expectId = opts.expectId == null ? "" : String(opts.expectId);
@@ -2935,10 +2502,7 @@ ipcMain.handle("workflow:delete", async (e, arg) => {
     };
   }
 
-  /* 项目文件夹先删（与「删除应用 / 删素材 / 删分类」同一口径：shell.trashItem → 系统回收站，
-     可在资源管理器还原；回收站不可用就如实拒绝，绝不用 rmSync 顶上）。
-     放在前面是为了「失败即整笔不发生」：搬不动（被占用 / 网络盘）就返回错误、画布保持完好；
-     反过来先删画布再删文件夹，就会留下「画布没了、目录还在」的半截现场。 */
+  /* 项目文件夹先删（与「删除应用 / 删素材 / 删分类」同一口径：shell.trashItem → 系统回收站， */
   let wsTrashed = false;
   let wsTrashError = "";
   if (wsTarget) {
@@ -3152,226 +2716,26 @@ ipcMain.handle("db:log", (e, { dir, entry }) => {
   }
 });
 
-/* ---------------- 网络节点：节点级独立端口 + 通道(16bit) 分流 ---------------- */
-/* 接收节点在各自端口上监听（同端口同协议的多个接收节点共享监听 socket，按通道号分流）；
-   发送节点向 host:port 发起（默认本机，可填远程 IP）。监听端口与发送目标端口相互独立，
-   默认 接收 40999 / 发送 41000。TCP/UDP 各自独立、异步互不干涉。 */
-const NET_DEFAULT_PORT = 40999;
-
-const netListeners = new Map(); // key "tcp:40999" -> {proto,port,ref,tcp,udp,err}
-
-function netBroadcast(obj) {
-  for (const w of BrowserWindow.getAllWindows()) {
-    if (w && !w.isDestroyed()) {
-      try {
-        w.webContents.send("net:message", obj);
-      } catch {}
-    }
-  }
-}
-
-/* 帧结构：2字节通道(BE) + 4字节负载长度(BE) + UTF-8 负载 */
-function netEncodeFrame(channel, payload) {
-  const body = Buffer.from(String(payload == null ? "" : payload), "utf8");
-  const buf = Buffer.alloc(6 + body.length);
-  buf.writeUInt16BE((Number(channel) || 0) & 0xffff, 0);
-  buf.writeUInt32BE(body.length, 2);
-  body.copy(buf, 6);
-  return buf;
-}
-
-function netOpen(L) {
-  try {
-    if (L.proto === "tcp" && !L.tcp) {
-      const net = require("net");
-      L.tcp = net.createServer((sock) => {
-        let acc = Buffer.alloc(0);
-        sock.on("data", (d) => {
-          acc = Buffer.concat([acc, d]);
-          let idx = 0;
-          while (idx + 6 <= acc.length) {
-            const ch = acc.readUInt16BE(idx);
-            const len = acc.readUInt32BE(idx + 2);
-            const total = 6 + len;
-            if (idx + total > acc.length) break;
-            const body = acc.slice(idx + 6, idx + total).toString("utf8");
-            idx += total;
-            netBroadcast({ channel: ch, proto: "tcp", data: body, at: Date.now() });
-          }
-          acc = acc.slice(idx);
-        });
-      });
-      L.tcp.on("error", (e) => (L.err = (e && e.message) || String(e)));
-      L.tcp.listen(L.port, "0.0.0.0");
-    } else if (L.proto === "udp" && !L.udp) {
-      const dgram = require("dgram");
-      L.udp = dgram.createSocket({ type: "udp4", reuseAddr: true });
-      L.udp.on("message", (msg) => {
-        if (msg.length < 6) return;
-        const ch = msg.readUInt16BE(0);
-        const len = msg.readUInt32BE(2);
-        const body = msg.slice(6, Math.min(6 + len, msg.length)).toString("utf8");
-        netBroadcast({ channel: ch, proto: "udp", data: body, at: Date.now() });
-      });
-      L.udp.on("error", (e) => (L.err = (e && e.message) || String(e)));
-      L.udp.bind(L.port, "0.0.0.0");
-    }
-  } catch (e) {
-    L.err = (e && e.message) || String(e);
-  }
-}
-
-function netClose(L) {
-  try {
-    if (L.tcp) {
-      L.tcp.close();
-      L.tcp = null;
-    }
-    if (L.udp) {
-      L.udp.close();
-      L.udp = null;
-    }
-  } catch {}
-}
-
-let netUdpSender = null;
-ipcMain.handle("net:listen", (e, { port, channel, proto }) => {
-  const p = Math.max(1, Math.min(65535, Number(port) || NET_DEFAULT_PORT));
-  const key = (proto === "udp" ? "udp" : "tcp") + ":" + p;
-  let L = netListeners.get(key);
-  if (!L) {
-    L = { proto: proto === "udp" ? "udp" : "tcp", port: p, ref: 0, tcp: null, udp: null, err: null };
-    netListeners.set(key, L);
-  }
-  L.ref++;
-  netOpen(L);
-  return { ok: true, listenErr: L.err, port: p };
-});
-ipcMain.handle("net:unlisten", (e, { port, channel, proto }) => {
-  const p = Math.max(1, Math.min(65535, Number(port) || NET_DEFAULT_PORT));
-  const key = (proto === "udp" ? "udp" : "tcp") + ":" + p;
-  const L = netListeners.get(key);
-  if (!L) return { ok: true };
-  L.ref = Math.max(0, L.ref - 1);
-  if (L.ref <= 0) {
-    netClose(L);
-    netListeners.delete(key);
-  }
-  return { ok: true };
-});
-ipcMain.handle("net:send", (e, { host, port, channel, proto, data }) => {
-  const h = String(host || "127.0.0.1");
-  const p = Math.max(1, Math.min(65535, Number(port) || NET_DEFAULT_PORT));
-  const ch = (Number(channel) || 0) & 0xffff;
-  const frame = netEncodeFrame(ch, data);
-  try {
-    if (proto === "udp") {
-      const dgram = require("dgram");
-      if (!netUdpSender) netUdpSender = dgram.createSocket("udp4");
-      netUdpSender.send(frame, 0, frame.length, p, h, (err) => {
-        if (err) return;
-      });
-      return { ok: true };
-    }
-    const net = require("net");
-    return new Promise((resolve) => {
-      let done = false;
-      const finish = (r) => {
-        if (!done) {
-          done = true;
-          resolve(r);
-        }
-      };
-      const sock = net.createConnection({ host: h, port: p }, () => {
-        try {
-          sock.write(frame);
-        } catch (err) {
-          finish({ ok: false, error: (err && err.message) || String(err) });
-        }
-      });
-      sock.setTimeout(4000, () => {
-        sock.destroy();
-        finish({ ok: false, error: I18n.t("发送超时") });
-      });
-      sock.on("error", (err) => finish({ ok: false, error: (err && err.message) || String(err) }));
-      sock.on("close", () => finish({ ok: true }));
-      sock.on("data", () => {}); /* 忽略响应，保持单向 */
-    });
-  } catch (err) {
-    return { ok: false, error: (err && err.message) || String(err) };
-  }
-});
-
-/* 打开 netdebug 调试工具（独立 Electron 工具，位于 ../netdebug），
-   按网络节点参数（协议/目标/端口/通道）预填，实现画布 ↔ netdebug 打通。 */
-ipcMain.handle("net:open-debug", (e, o = {}) => {
-  try {
-    const { spawn } = require("child_process");
-    const cands = [
-      process.env.NETDEBUG_DIR,
-      path.join(__dirname, "..", "netdebug"),
-      "E:\\dev\\tools\\netdebug",
-    ].filter(Boolean);
-    let dir = null;
-    for (const c of cands) {
-      try {
-        if (c && fs.existsSync(path.join(c, "src", "main.js"))) {
-          dir = c;
-          break;
-        }
-      } catch (_) {}
-    }
-    if (!dir)
-      return { ok: false, error: "未找到 netdebug 工具目录（可设环境变量 NETDEBUG_DIR）" };
-    const args = [path.join(dir, "start.js")];
-    const push = (k, v) => {
-      if (v !== undefined && v !== null && v !== "") args.push("--" + k, String(v));
-    };
-    push("proto", o.proto);
-    push("host", o.host);
-    push("port", o.port);
-    push("target-host", o.targetHost);
-    push("target-port", o.targetPort);
-    push("channel", o.channel);
-    push("role", o.role);
-    push("framed", o.framed === false ? "0" : "1");
-    const child = spawn("node", args, {
-      cwd: dir,
-      detached: true,
-      stdio: "ignore",
-      windowsHide: true,
-      env: { ...process.env },
-    });
-    child.unref();
-    return { ok: true, dir, args };
-  } catch (err) {
-    return { ok: false, error: (err && err.message) || String(err) };
-  }
+const { registerNetNodesIpc } = require("./main/net-nodes.js");
+const netNodes = registerNetNodesIpc({
+  ipcMain,
+  BrowserWindow,
+  appRoot: __dirname,
+  t: (s) => I18n.t(s),
 });
 
 /* ---------------- IPC：资产 / 文件 ---------------- */
 
-/* 资产落盘口径（asset:copy、asset:writeBase64、画布包导入同源）：
-   长边上限 1280px —— 长宽任一超过即等比缩小；**幂等**：已达标（长边 ≤1280px）时字节原样落盘，
-   不重编码、不改尺寸，且目标文件已存在且字节一致时直接跳过写盘（重复落盘同一张图零副作用）。
-   单张上限 4MB —— 超限一律拒绝并回明确错误，绝不悄悄写下一张撑爆磁盘 / 撑爆下游接口的图。
-   asset:copy 带 native=true 时**原样复制**（不改尺寸、不重编码）—— 泛用「文件节点」载入图像
-   走的就是这一档：把用户给的文件按原样收下，节点上看到的就是原图的真实像素尺寸（单张 4MB 上限同样生效）。 */
+/* 资产落盘口径（asset:copy、asset:writeBase64、画布包导入同源）： */
 const ASSET_IMAGE_MAX_DIM = 1280;
 const ASSET_IMAGE_MAX_BYTES = 4 * 1024 * 1024;
-/* native 档（原样保存，不缩小不重编码）的硬上限：剪贴板截图 / 复制的图片文件按用户口径
-   原样收下，不再受 4MB 资产口径约束，但仍要一条防呆线 —— 一张 100MB+ 的图不该把内存与
-   画布资产目录撑爆（渲染层另有一条 32MB 的「先提醒再确认」口径，见 app.js 的
-   CLIP_IMAGE_ASK_BYTES：提醒过线，硬上限才拒绝）。 */
+/* native 档（原样保存，不缩小不重编码）的硬上限：剪贴板截图 / 复制的图片文件按用户口径 */
 const ASSET_IMAGE_NATIVE_MAX_BYTES = 64 * 1024 * 1024;
 /* 画布包导入沿用同一长边口径（原名保留，调用点不散落） */
 const REF_IMAGE_MAX_DIM = ASSET_IMAGE_MAX_DIM;
 /* 发往 API 的参考图（vision / 图生图 edits）同样上限 1080p */
 const API_REF_IMAGE_MAX_DIM = 1080;
-/* 透明图差分抠图的锚定参考图（第 1 通道基准）：**不缩放**原尺寸下发。
-   压到 1080 再要求模型按 2048 输出，等于让它把整张图放大重绘 —— 主体尺度必漂，
-   两通道差分就在不一致处给出中间 Alpha，画面上是一整片虚影。
-   只有体积大到可能撑爆接口时才兜底压一档，且像素上限仍远高于普通参考图。 */
+/* 透明图差分抠图的锚定参考图（第 1 通道基准）：**不缩放**原尺寸下发。 */
 const API_MATTE_REF_MAX_DIM = 2048;
 const API_MATTE_REF_NATIVE_MAX_BYTES = 20 * 1024 * 1024;
 
@@ -3545,10 +2909,7 @@ ipcMain.handle("asset:meta", (e, p) => {
   }
 });
 
-/* ---------------- 资产图像删除（目录白名单校验） ----------------
-   只删**工作流资产目录** <数据目录>/assets/<wfId>/ 下的直属图像文件；白名单按数据目录现算
-   （不持久化、不认渲染层传来的任意路径），应用目录内一律拒绝 —— 守卫写法与 fact:deleteImages 同源：
-   不在白名单 = skipped，删失败 = failed，逐条处理绝不整体中断，回执自足（removed / skipped / failed）。 */
+/* ---------------- 资产图像删除（目录白名单校验） */
 const ASSET_IMAGE_EXTS = new Set([".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"]);
 /* 返回可删的规范化绝对路径；不合格一律返回 ""（调用方记 skipped）。 */
 function assetImageGuard(file) {
@@ -3591,18 +2952,7 @@ ipcMain.handle("asset:deleteImages", (e, opts) => {
   return { ok: true, removed, skipped, failed };
 });
 
-/* ---------------- 输入框 / 草稿框内嵌图删除（目录 + 命名双白名单） ----------------
-   这两类图是「本功能自己落的临时图」：renderer/app-assist.js 的 chatImgWriteBase64 与
-   renderer/app-devnode.js 的 devEmbedWriteBase64 把剪贴板截图 / 内存 Blob 落成
-   <工作区>/.mtnode-input/、<数据目录>/chat-input|devnode-input/ 下的
-   paste-<时间戳36进制>.<ext>，正文（消息 / 草稿）按绝对路径引用它。
-   渲染层只在「这一行已从框里删掉 / 框被清空 / 会话被删除」且别处一处引用都没有时才来删。
-   两道判据同时满足才可删（与 renderer/app-inline-img.js 的 isChatInputImage 同源）：
-     ① 父目录名 ∈ {.mtnode-input, chat-input, devnode-input}；
-     ② 文件名 = paste-<36进制时间戳>.<图像扩展名>。
-   用户手动放进这些目录的图（名字不合规）、从资源管理器拖入被正文引用的本机图片
-   （目录不合规）一律 skipped —— 用户自己的文件绝不被本功能删。
-   回执与 asset:deleteImages 同形：逐条处理绝不整体中断，{ ok, removed, skipped, failed }。 */
+/* ---------------- 输入框 / 草稿框内嵌图删除（目录 + 命名双白名单） */
 const CHAT_IMG_DIR_NAMES = new Set([".mtnode-input", "chat-input", "devnode-input"]);
 const CHAT_IMG_NAME_RE = /^paste-[0-9a-z]+\.(png|jpe?g|webp|gif|bmp)$/i;
 function chatInputImageGuard(file) {
@@ -3703,23 +3053,10 @@ ipcMain.handle("file:writeBytes", (e, { path: p, data }) => {
   broadcastFilesChanged(dest);
   return { ok: true };
 });
-ipcMain.handle("view:captureRect", async (e, rect) => {
-  const w = win();
-  if (!w || w.isDestroyed()) return { ok: false, error: I18n.t("未知错误") };
-  const x = Math.round(Number(rect && rect.x) || 0);
-  const y = Math.round(Number(rect && rect.y) || 0);
-  const width = Math.max(1, Math.round(Number(rect && rect.width) || 0));
-  const height = Math.max(1, Math.round(Number(rect && rect.height) || 0));
-  try {
-    const image = await w.webContents.capturePage({ x, y, width, height });
-    const size = image.getSize();
-    if (!size || !size.width || !size.height) {
-      return { ok: false, error: I18n.t("生成总览图失败：") + "empty" };
-    }
-    return { ok: true, dataUrl: image.toDataURL() };
-  } catch (err) {
-    return { ok: false, error: String((err && err.message) || err) };
-  }
+require("./main/canvas-capture.js").registerCanvasCaptureIpc({
+  ipcMain,
+  getMainWin: win,
+  translate: (s) => I18n.t(s),
 });
 /* ── 桌面 / 窗口截图（renderer/app-desktop-capture.js 的宿主；函数节点桥见 fnScreenCapture）──
    :list 列屏幕 / 列窗口（只读，给用户挑「拍哪个」），:shot 拍一张 PNG 落盘并回路径。 */
@@ -3813,13 +3150,15 @@ ipcMain.handle("file:readAudio", (e, p, maxBytes) => {
     return { ok: false, error: String((err && err.message) || err) };
   }
 });
-/* ═══════════ PDF 解析（pdf:probe / pdf:parse / pdf:render）═══════════════
-   内核只有一份：pdf-read.js（pdf.js，Mozilla 同一个引擎）。以前这里是自写的
-   零依赖解析器（正则扫对象 + 只认 ToUnicode），遇到数学论文这类「字体编码走
-   /Differences、没有 ToUnicode」的 PDF 会整篇乱码却仍回 ok:true —— 现在文本层
-   与页面位图都交给 pdf.js，字体编码 / 对象流 / CMap / 空口令加密由它处理。
-   三个通道都**只读用户本机文件或传入字节、只回传结果，绝不落盘**。 */
-const pdfRead = require("./pdf-read.js");
+/* ═══════════ PDF 解析（pdf:probe / pdf:parse / pdf:render） */
+let _pdfReadMod = null;
+const pdfRead = {
+  get: () => (_pdfReadMod || (_pdfReadMod = require("./pdf-read.js"))),
+  loadBuffer: (...a) => pdfRead.get().loadBuffer(...a),
+  probeInfo: (...a) => pdfRead.get().probeInfo(...a),
+  parsePdf: (...a) => pdfRead.get().parsePdf(...a),
+  renderPages: (...a) => pdfRead.get().renderPages(...a),
+};
 
 /* pdf:probe：是否是可解析的 PDF（页数 / 加密 / 能否解析） */
 ipcMain.handle("pdf:probe", async (e, arg) => {
@@ -3838,10 +3177,7 @@ ipcMain.handle("pdf:probe", async (e, arg) => {
     };
   }
 });
-/* pdf:parse：路径 / 字节 → { ok, markdown, pages, formulas, figures, figurePages, quality, warning }
-   （pageImages:true 是旧渲染层的探路口径，这里忽略即可 —— 页面图走 pdf:render）
-   arg 同时当 opts 传：figures / maxFigures 这类选项跟着入参一起进来，
-   parsePdf 自己只挑认得的键，多传的（path / base64 / 字节）不影响解析。 */
+/* pdf:parse：路径 / 字节 → { ok, markdown, pages, formulas, figures, figurePages, quality, warning } */
 ipcMain.handle("pdf:parse", async (e, arg) => {
   try {
     return await pdfRead.parsePdf(arg, arg);
@@ -3873,21 +3209,21 @@ ipcMain.handle("pdf:writeText", async (e, arg) => {
    开窗给 id，之后每翻一页把状态推进去（executeJavaScript → window.__rrApply）。 */
 ipcMain.handle("research:slidesPresenter", (e, arg) => {
   try {
-    return slidesExport.openPresenter(arg && arg.html);
+    return getSlidesExport().openPresenter(arg && arg.html);
   } catch (err) {
     return { ok: false, error: String((err && err.message) || err) };
   }
 });
 ipcMain.handle("research:slidesPresenterPush", async (e, arg) => {
   try {
-    return await slidesExport.pushPresenter(arg && arg.id, arg && arg.state);
+    return await getSlidesExport().pushPresenter(arg && arg.id, arg && arg.state);
   } catch (err) {
     return { ok: false, error: String((err && err.message) || err) };
   }
 });
 ipcMain.handle("research:slidesPresenterClose", (e, arg) => {
   try {
-    return slidesExport.closePresenter(arg && arg.id);
+    return getSlidesExport().closePresenter(arg && arg.id);
   } catch (err) {
     return { ok: false, error: String((err && err.message) || err) };
   }
@@ -3932,375 +3268,13 @@ ipcMain.handle("file:listDir", (e, p) => {
     return { ok: false, error: (err && err.message) || String(err) };
   }
 });
-/* ── 左侧边栏「文件」页（renderer/app-sidebar-files.js）的文件系统能力 ──
-   与 file:listDir（数据库编译用的递归索引）刻意分开：这里只读**一层**，且不跳过隐藏项
-   —— 隐藏文件的显示与折叠交给渲染层。写操作只服务用户在文件页里的显式动作，
-   删除一律走系统回收站（shell.trashItem），不做物理删除。 */
-const APP_ROOT_DIR = path.resolve(__dirname);
-/* 目标就是应用根目录、或是它的上级目录时拒绝（误删 / 误改名安装目录不可恢复）；
-   应用目录**里面**的普通文件不在此列 —— 用户完全可以把工作目录设成项目根。 */
-function sfAppRootGuard(p) {
-  const abs = path.resolve(String(p || ""));
-  if (!abs) return false;
-  if (abs === APP_ROOT_DIR) return true;
-  const rel = path.relative(abs, APP_ROOT_DIR);
-  return !!rel && !rel.startsWith("..") && !path.isAbsolute(rel);
-}
-function sfNeedPath(p) {
-  const s = String(p || "").trim();
-  if (!s) return "";
-  return path.resolve(s);
-}
-/* 目录一层列举：{name, isDir, size, mtime, hidden}（不排序，排序在渲染层）。
-   两处共用同一份实现：file:readDir（渲染层文件页）与 assist:iso:readDir（隔离进程里的
-   文件树）—— 口径必须逐字一致，否则「同一层目录两个界面看着不一样」。 */
-function sfReadDirOne(p) {
-  try {
-    const dir = sfNeedPath(p);
-    if (!dir) return { ok: true, exists: false, entries: [] };
-    let ents;
-    try {
-      ents = fs.readdirSync(dir, { withFileTypes: true });
-    } catch {
-      return { ok: true, exists: false, entries: [] };
-    }
-    const entries = [];
-    for (const ent of ents) {
-      let isDir = false;
-      let size = 0;
-      let mtime = 0;
-      try {
-        const st = fs.statSync(join(dir, ent.name));
-        isDir = st.isDirectory();
-        size = isDir ? 0 : st.size;
-        mtime = Math.floor(st.mtimeMs);
-      } catch {
-        isDir = ent.isDirectory();
-      }
-      entries.push({
-        name: ent.name,
-        isDir,
-        size,
-        mtime,
-        hidden: ent.name.startsWith("."),
-      });
-    }
-    return { ok: true, exists: true, entries };
-  } catch (err) {
-    return { ok: false, error: (err && err.message) || String(err) };
-  }
-}
-ipcMain.handle("file:readDir", (e, p) => sfReadDirOne(p));
-/* 重命名：path = 原绝对路径，name = 新文件名（同目录内改名，不含路径分隔符） */
-ipcMain.handle("file:rename", async (e, { path: p, name }) => {
-  try {
-    const src = sfNeedPath(p);
-    const to = String(name || "").trim();
-    if (!src) return { ok: false, error: I18n.t("未选择") };
-    if (!to) return { ok: false, error: I18n.t("文件名不能为空") };
-    if (/[\\/]/.test(to) || to === "." || to === "..")
-      return { ok: false, error: I18n.t("文件名不能包含路径分隔符") };
-    const dest = join(path.dirname(src), to);
-    if (path.resolve(dest) === src) return { ok: true, path: dest, unchanged: true };
-    if (sfAppRootGuard(src) || sfAppRootGuard(dest))
-      return { ok: false, error: I18n.t("不能改动应用目录本身") };
-    if (fs.existsSync(dest)) return { ok: false, error: I18n.t("同名文件已存在") };
-    await fs.promises.rename(src, dest);
-    return { ok: true, path: dest };
-  } catch (err) {
-    return { ok: false, error: (err && err.message) || String(err) };
-  }
-});
-/* 复制：文件 copyFile，目录递归 cp（dest 是完整目标路径） */
-ipcMain.handle("file:copy", async (e, { src, dest }) => {
-  try {
-    const from = sfNeedPath(src);
-    const to = sfNeedPath(dest);
-    if (!from || !to) return { ok: false, error: I18n.t("未选择") };
-    if (sfAppRootGuard(to)) return { ok: false, error: I18n.t("不能改动应用目录本身") };
-    if (fs.existsSync(to)) return { ok: false, error: I18n.t("同名文件已存在") };
-    mk(path.dirname(to));
-    const st = fs.statSync(from);
-    if (st.isDirectory()) await fs.promises.cp(from, to, { recursive: true });
-    else await fs.promises.copyFile(from, to);
-    return { ok: true, path: to };
-  } catch (err) {
-    return { ok: false, error: (err && err.message) || String(err) };
-  }
-});
-/* 移动 / 剪切粘贴：先 rename，跨卷（EXDEV / EPERM）退化为 copy + 校验 + 删源 */
-ipcMain.handle("file:move", async (e, { src, dest }) => {
-  try {
-    const from = sfNeedPath(src);
-    const to = sfNeedPath(dest);
-    if (!from || !to) return { ok: false, error: I18n.t("未选择") };
-    if (from === to) return { ok: true, path: to, unchanged: true };
-    if (sfAppRootGuard(from) || sfAppRootGuard(to))
-      return { ok: false, error: I18n.t("不能改动应用目录本身") };
-    if (fs.existsSync(to)) return { ok: false, error: I18n.t("同名文件已存在") };
-    mk(path.dirname(to));
-    try {
-      await fs.promises.rename(from, to);
-      return { ok: true, path: to };
-    } catch (_) {
-      const st = fs.statSync(from);
-      if (st.isDirectory()) {
-        await fs.promises.cp(from, to, { recursive: true });
-        await fs.promises.rm(from, { recursive: true, force: true });
-      } else {
-        await fs.promises.copyFile(from, to);
-        await fs.promises.rm(from, { force: true });
-      }
-      return { ok: true, path: to };
-    }
-  } catch (err) {
-    return { ok: false, error: (err && err.message) || String(err) };
-  }
-});
-/* 删除：一律进系统回收站；不支持回收站的位置（网络盘 / 特殊卷）直接报错，
-   由渲染层提示并中止 —— 绝不静默物理删除。 */
-ipcMain.handle("file:trash", async (e, p) => {
-  try {
-    const abs = sfNeedPath(p);
-    if (!abs) return { ok: false, error: I18n.t("未选择") };
-    if (sfAppRootGuard(abs)) return { ok: false, error: I18n.t("不能改动应用目录本身") };
-    if (!fs.existsSync(abs)) return { ok: false, error: I18n.t("路径不存在") };
-    await shell.trashItem(abs);
-    return { ok: true };
-  } catch (err) {
-    return { ok: false, error: (err && err.message) || String(err) };
-  }
-});
-/* ── 系统剪贴板 ↔ 文件列表：左侧「文件」页与 Windows 资源管理器互通 ──
-   读：PowerShell 枚举 FileDrop 的全部条目 + Preferred DropEffect（2 = 剪切 → 粘贴按移动）；
-       失败时退回 Electron 的 FileNameW（只拿得到第一项，兜住单文件场景）。
-   写：PowerShell 构造 DataObject(FileDropList + Preferred DropEffect)。
-   与 clipboard:readImages（画布粘贴图片）刻意分开：那条只认图片、只服务画布。 */
-ipcMain.handle("fsclip:readFiles", async () => {
-  const out = { ok: true, effect: "copy", paths: [], error: "" };
-  let r = null;
-  try {
-    r = await fsClipboard.fsClipRead();
-  } catch (err) {
-    r = { ok: false, error: String((err && err.message) || err) };
-  }
-  out.error = (r && r.error) || "";
-  let list = r && r.ok && Array.isArray(r.paths) ? r.paths : [];
-  if (r && r.ok) out.effect = r.effect === "cut" ? "cut" : "copy";
-  if (!list.length) {
-    /* 退回 Electron：CF_HDROP 在 Chromium 里只映射成 FileNameW 的第一项 */
-    try {
-      const buf = clipboard.readBuffer("FileNameW");
-      if (buf && buf.length) list = fsClipboard.fsClipParseList(buf.toString("ucs2"));
-    } catch (_) {}
-    if (!list.length) {
-      try {
-        list = fsClipboard.fsClipParseList(String(clipboard.read("text/uri-list") || ""));
-      } catch (_) {}
-    }
-    out.effect = "copy";
-  }
-  for (const p of list) {
-    try {
-      const st = fs.statSync(p);
-      out.paths.push({
-        path: p,
-        name: path.basename(p),
-        isDir: st.isDirectory(),
-        size: st.size,
-      });
-    } catch (_) {
-      /* 已被移走 / 已删除的条目直接跳过：宁可少粘一项，也不把过期路径交出去 */
-    }
-  }
-  if (!out.paths.length) out.effect = "copy";
-  return out;
-});
-ipcMain.handle("fsclip:writeFiles", async (e, opts) => {
-  try {
-    const o = opts && typeof opts === "object" ? opts : {};
-    const raw = Array.isArray(o.paths) ? o.paths : [];
-    const list = [];
-    let skipped = 0;
-    for (const p of raw) {
-      const abs = sfNeedPath(p);
-      if (!abs) continue;
-      try {
-        fs.statSync(abs);
-        list.push(abs);
-      } catch (_) {
-        /* 已经不存在的路径不往剪贴板里放：粘过去也只会立刻失败 */
-        skipped++;
-      }
-    }
-    if (!list.length) return { ok: false, count: 0, skipped, error: I18n.t("未选择") };
-    const mode = o.mode === "cut" ? "cut" : "copy";
-    const r = await fsClipboard.fsClipWrite(list, mode);
-    if (!r || r.ok === false) {
-      return { ok: false, count: 0, skipped, error: (r && r.error) || "" };
-    }
-    return { ok: true, count: r.count, mode: r.mode, skipped };
-  } catch (err) {
-    return { ok: false, count: 0, error: String((err && err.message) || err) };
-  }
-});
-ipcMain.handle(
-  "file:saveDialog",
-  async (e, { title, defaultName, filters }) => {
-    const r = await dialog.showSaveDialog(win(), {
-      title: title || I18n.t("选择保存位置"),
-      defaultPath: defaultName || "output.yaml",
-      filters: filters || [{ name: I18n.t("全部文件"), extensions: ["*"] }],
-    });
-    return r.canceled ? { path: null } : { path: r.filePath };
-  },
-);
-/* 导出文本:保存对话框 + 直接写盘(智能会话 /export 命令) */
-ipcMain.handle("file:saveText", async (e, { name, content }) => {
-  const r = await dialog.showSaveDialog(win(), {
-    title: I18n.t("导出会话"),
-    defaultPath: name || "session.txt",
-    filters: [{ name: I18n.t("文本文件"), extensions: ["txt", "md"] }],
-  });
-  if (r.canceled || !r.filePath) return { ok: false, error: I18n.t("已取消") };
-  try {
-    fs.writeFileSync(r.filePath, String(content || ""), "utf8");
-    broadcastFilesChanged(r.filePath);
-    return { ok: true, path: r.filePath };
-  } catch (err) {
-    return { ok: false, error: String((err && err.message) || err) };
-  }
-});
-ipcMain.handle("file:openDialog", async (e, { title, filters, multi, directory, defaultPath }) => {
-  /* 文件夹选择器允许用户当场新建文件夹（Windows / Linux 的系统对话框本来就有「新建文件夹」，
-     createDirectory 是 macOS 上等价的那个开关 —— 显式传上，三平台口径一致）。 */
-  const props = directory
-    ? multi
-      ? ["openDirectory", "multiSelections", "createDirectory"]
-      : ["openDirectory", "createDirectory"]
-    : multi
-      ? ["openFile", "multiSelections"]
-      : ["openFile"];
-  /* 默认落点：调用方显式给的 defaultPath 优先，否则用当前画布的工作目录
-     （选参考音频 / 素材这类「跟画布一起走」的文件，默认就该从项目目录开始翻）。 */
-  const start = String(defaultPath || "").trim() || foregroundCanvasWorkspace();
-  const r = await dialog.showOpenDialog(win(), {
-    title: title || (directory ? I18n.t("选择文件夹") : I18n.t("选择文件")),
-    properties: props,
-    filters: filters || [{ name: I18n.t("全部文件"), extensions: ["*"] }],
-    ...(start ? { defaultPath: start } : {}),
-  });
-  return r.canceled
-    ? { path: null, paths: [] }
-    : { path: r.filePaths[0] || null, paths: r.filePaths };
-});
-/* 「位置 / 在文件夹中显示」的唯一出口：Markdown 阅读器、YAML 阅读器、文件预览、
-   开发节点核心文件列表、素材库、左栏文件树全都打到这里。
-   原来是 shell.showItemInFolder(p) 一行裸转发：路径带引号 / 空白 / 正斜杠，或目标已被
-   删除时，Windows 不报错、直接把资源管理器开在「此电脑」—— 用户看到的就是「没跳到目标
-   文件夹，只打开了文件管理器」。这里先规范化再校验：目标在就照旧选中；目标没了就退一步
-   打开它所在的父目录（静默，不弹提示），实在连父目录都没有才回 ok:false。 */
-function normalizeRevealPath(p) {
-  let s = String(p == null ? "" : p).trim();
-  if (!s) return "";
-  /* 从命令行 / 属性框 / 聊天里复制来的路径常带成对引号 */
-  while (s.length >= 2) {
-    const a = s[0];
-    const b = s[s.length - 1];
-    if ((a === '"' && b === '"') || (a === "'" && b === "'")) s = s.slice(1, -1).trim();
-    else break;
-  }
-  if (!s) return "";
-  /* 媒体节点 / 音频视频输入给的是 file:/// 这条 URL（不是路径）：
-     shell 接口认不得，会直接把资源管理器开在默认目录 —— 先解回本机路径 */
-  if (/^file:\/\//i.test(s)) {
-    try {
-      s = fileURLToPath(s);
-    } catch (_) {
-      try {
-        s = decodeURIComponent(s.replace(/^file:\/*/i, "/")).replace(/^\/([A-Za-z]:)/, "$1");
-      } catch (_) {}
-    }
-  }
-  /* ~ / ~/xxx 是用户主目录简写 */
-  if (s === "~" || /^~[\\/]/.test(s)) {
-    try {
-      s = path.join(app.getPath("home"), s.replace(/^~[\\/]?/, ""));
-    } catch (_) {}
-  }
-  /* Windows 的 shell 接口只认反斜杠；正斜杠会让它静默落到默认目录 */
-  if (process.platform === "win32") s = s.replace(/\//g, "\\");
-  return s;
-}
-ipcMain.handle("shell:showItem", (e, p) => revealInFolder(p));
-/* 上面那条 IPC 的实体：截图浮层的「打开文件夹」也走同一份（新增一条出口 = 多一处行为分叉，
-   路径规范化 / 目标没了退父目录这两件事只写一遍）。 */
-async function revealInFolder(p) {
-  const target = normalizeRevealPath(p);
-  if (!target) return { ok: false, error: "empty path" };
-  let st = null;
-  try {
-    st = fs.statSync(target);
-  } catch (_) {
-    st = null;
-  }
-  if (st) {
-    /* 文件 → 在资源管理器里选中它；目录 → 在父目录里选中该文件夹（沿用既有语义） */
-    shell.showItemInFolder(target);
-    return { ok: true, path: target, opened: "select" };
-  }
-  /* 目标不在（改名 / 删除 / 盘符不在）：退到父目录，总好过落到「此电脑」 */
-  const parent = path.dirname(target);
-  if (parent && parent !== target) {
-    try {
-      if (fs.statSync(parent).isDirectory()) {
-        const err = await shell.openPath(parent);
-        if (err) return { ok: false, error: err, path: parent };
-        return { ok: true, path: parent, opened: "parent" };
-      }
-    } catch (_) {}
-  }
-  return { ok: false, error: "not found", path: target };
-}
-ipcMain.handle("shell:openPath", async (e, p) => {
-  try {
-    const dir = String(p || "").trim();
-    if (!dir) return { ok: false, error: "empty path" };
-    const err = await shell.openPath(dir);
-    if (err) return { ok: false, error: err };
-    return { ok: true };
-  } catch (err) {
-    return { ok: false, error: (err && err.message) || String(err) };
-  }
-});
-/* 执行节点专用：独立进程启动绑定文件（win32: cmd /c start → 新控制台 + 新进程组，
-   不随 MTNode 主程序退出而关闭；编译脚本的 console 不再被主程序退出带走）。
-   仅执行节点使用；其它 shell:openPath 调用保持不变。 */
-ipcMain.handle("shell:openPathDetached", async (e, p) => {
-  try {
-    const r = launchDetached(p);
-    if (r && r.fallback === "shell-open") {
-      const err = await shell.openPath(String(p || "").trim());
-      return err ? { ok: false, error: err } : { ok: true };
-    }
-    return r;
-  } catch (err) {
-    return { ok: false, error: (err && err.message) || String(err) };
-  }
-});
-/* 用系统默认浏览器打开外部链接（shell.openExternal → 系统默认浏览器），
-   这里只做协议白名单（http/https/mailto），不加域名白名单、不做额外拦截；
-   微信登录地址的域名口径（https + open.weixin.qq.com）在微信登录入口单独校验。 */
-ipcMain.handle("shell:openExternal", (e, url) => {
-  if (typeof url === "string" && /^(https?:\/\/|mailto:)/i.test(url))
-    shell.openExternal(url);
+const { sfNeedPath, sfReadDirOne, revealInFolder } = require("./main/sidebar-files-ipc.js").registerSidebarFilesIpc({
+  ipcMain, fs, path, join, app, shell, dialog, clipboard, nativeImage,
+  fileURLToPath, win, mk, I18n, fsClipboard, broadcastFilesChanged,
+  foregroundCanvasWorkspace, launchDetached, appRootDir: __dirname,
 });
 
-/* ── 隐藏进程宿主（函数节点等运行期使用；执行节点不走这里，仍按自己的语义开新控制台）──
-   与 shell:openPath / shell:openPathDetached 的区别：
-   1) 一律 windowsHide + 非 detached + 管道 stdio —— 不弹控制台窗口、不共享 MTNode 的 console；
-   2) 进程按 runId 记账，runId 与「函数节点的一次运行」一一对应 —— 运行结束/被停止即整棵进程树回收；
-   3) 主窗销毁与应用退出两条兜底路径同样 killAll()，不留脱离运行的残留进程。 */
+/* ── 隐藏进程宿主（函数节点等运行期使用；执行节点不走这里，仍按自己的语义开新控制台） */
 ipcMain.handle("proc:run", async (e, o = {}) => {
   try {
     return await procHost.startHidden(
@@ -4356,26 +3330,14 @@ ipcMain.handle("proc:killAll", async () => {
   }
 });
 
-/* ── 函数节点运行时（函数节点 JS 的真正执行处）────────────────────────────
-   一次函数节点运行 = 一个 worker 线程 + 一个 runId：
-   1) 用户 JS 在主进程的独立线程里跑 —— 渲染进程主线程不再被同步代码占住，
-      界面照常重绘可点、「运行中」刷得出来，也随时能硬终止；
-   2) 代码里的 mtnode.exec / mtnode.spawn 一律走上面的隐藏进程宿主：隐藏启动、
-      不弹控制台窗口，并绑到本次 runId；
-   3) 运行结束 / 被停止 / 超时：立刻 worker.terminate() + 按 runId 回收整棵进程树，
-      返回结果的 killedProcs 就是本次回收掉的外部进程数
-      —— 节点不在运行态 ⇒ 它绑定的线程与进程不存在。
-   事件帧（log / progress / end）经 fn:event 推回发起的渲染进程。 */
+/* ── 函数节点运行时（函数节点 JS 的真正执行处） */
 let fnRuntime = null;
 function fnRuntimeOf() {
   if (!fnRuntime)
     fnRuntime = createFnRuntime({
       appRoot: __dirname,
       procHost,
-      /* 函数节点的「AI 调用」后端：mtnode.ai(...) 走这里真正发一次文本请求。
-         spec = { provider, model, prompt, system, temperature, effort, images, … }
-         （provider 是渲染层按节点「AI 调用」选定路由解析出的服务商配置，
-          含 baseUrl / apiKey / type；调用级显式传的 provider / model 只覆盖这一次）。 */
+      /* 函数节点的「AI 调用」后端：mtnode.ai(...) 走这里真正发一次文本请求。 */
       aiCall: (spec) => fnAiCall(spec),
       /* 函数节点的「图像后端」：mtnode.image(...) 走这里真正出一张图（文生图 / 图生图）。
          spec = { prompt, images?, strength?, size?, ratio?, width?, height?, model?, img?, nodeId, wfId }
@@ -4388,10 +3350,7 @@ function fnRuntimeOf() {
          直接复用 pdf:parse / pdf:probe 的同一份内核（pdf-read.js 的 loadBuffer /
          probeInfo / parsePdf），只读用户本机文件、只回传结果，绝不落盘。 */
       pdfConvert: (action, params) => fnPdfRead(action, params),
-      /* 函数节点的 PDF 写出后端：mtnode.writePdf(...) 走这里（worker 线程没有
-         Electron 能力，建不了隐藏打印窗）。直接复用 pdf-write.js 的 writeTextPdf ——
-         也就是「PDF生成」节点经 pdf:writeText 用的同一份内核，排版 / 公式完全同源。
-         只写用户显式给出的本机路径，落在应用目录内一律拒绝（数据不落应用文件夹）。 */
+      /* 函数节点的 PDF 写出后端：mtnode.writePdf(...) 走这里（worker 线程没有 */
       pdfWrite: (params) => fnPdfWrite(params),
       /* 函数节点的「音频 / 视频 → 字幕」后端：mtnode.subtitle(...) 走这里。
          与 Agent 工具 audio_subtitle 同一套切句 / 排版口径，见 media-subtitle.js。 */
@@ -4455,14 +3414,7 @@ async function fnAiCall(spec) {
     return out;
   }
 }
-/* 函数节点 jscode 里 mtnode.image(...) 的执行体（出图 / 图生图）。
-   与应用通道 appHost.imageGen 共用 apps-store 的同一份图像内核（hostImageGenerate）：
-   同一份后端清单与选择解析、同一份参考图读盘 / 缩放、同一把全局音视频互斥锁、同一套错误码。
-   两处只属于函数节点的差别：
-     ① 产物统一落**画布资产目录**（<数据目录>/assets/<wfId>，与画布出图同一处）——
-        函数节点的图像输出端子 / save_image / mtnode_vision 直接吃这个绝对路径；
-      ② 云端回的是 base64，这里替它落盘（同一目录、同名规则）。
-   失败一律 { ok:false, error, code }（不抛），与 mtnode.ai 同一口径 —— 用户代码自己决定要不要 throw。 */
+/* 函数节点 jscode 里 mtnode.image(...) 的执行体（出图 / 图生图）。 */
 async function fnImageCall(params) {
   const p = params && typeof params === "object" ? params : {};
   const prompt = String(p.prompt == null ? "" : p.prompt);
@@ -4532,12 +3484,7 @@ async function fnScreenCapture(action, params) {
     return { ok: false, error: (err && err.message) || String(err) };
   }
 }
-/* 函数节点 jscode 里 mtnode.readPdf(...) / pdfInfo(...) 的执行体（PDF 解析）。
-   action：read 抽文本层（回 markdown，与 pdf:parse 同形）· info 轻量探测（与 pdf:probe 同形）。
-   入参直接交给 pdf-read.js 的 loadBuffer（认路径 / Buffer / ArrayBuffer / TypedArray /
-   {path} / {bytes} / {base64} / {data:[…]} / data:application/pdf;base64,…）；
-   **只读本机文件，绝不落盘**，且与 pdf:parse 走**同一个 pdf.js 内核**。
-   失败一律 { ok:false, error:{ code, message } }（不抛），与 mtnode.ai / screenShot 同一口径。 */
+/* 函数节点 jscode 里 mtnode.readPdf(...) / pdfInfo(...) 的执行体（PDF 解析）。 */
 async function fnPdfRead(action, params) {
   const act = String(action || "").trim() || "read";
   const arg = params && typeof params === "object" ? params : {};
@@ -4571,13 +3518,7 @@ async function fnPdfRead(action, params) {
     return { ok: false, error: { code, message } };
   }
 }
-/* 函数节点 jscode 里 mtnode.writePdf(...) 的执行体（文本 / Markdown → PDF 落盘）。
-   与 fnPdfRead 互为反向：那边借主进程读 PDF，这边借主进程**写** PDF —— 走的正是
-   pdf:writeText 的同一份内核（pdf-write.js 的 writeTextPdf：隐藏打印窗 + printToPDF，
-   公式复用 renderer/math-render.js，数据不落应用目录）。**不另写第二套排版器**。
-   参数（与 writeTextPdf 同口径）：{ text, outPath, title, docTitle, baseDir, pageSize,
-   landscape, margin, fontScale, pageNumbers } —— text / outPath 由桥侧先校验过。
-   失败一律 { ok:false, error }（不抛），与 mtnode.ai / screenShot / readPdf 同一口径。 */
+/* 函数节点 jscode 里 mtnode.writePdf(...) 的执行体（文本 / Markdown → PDF 落盘）。 */
 async function fnPdfWrite(params) {
   const arg = params && typeof params === "object" ? params : {};
   try {
@@ -4586,12 +3527,7 @@ async function fnPdfWrite(params) {
     return { ok: false, error: String((err && err.message) || err) };
   }
 }
-/* 函数节点 jscode 里 mtnode.subtitle(...) 的执行体（音频 / 视频 → 字幕时间轴）。
-   真源是 media-subtitle.js 的 subtitleFromMedia：ffmpeg 静音切句 + dsh 语音通道逐句
-   识别（同一份 SenseVoice 权重）+ 与 Agent 工具 audio_subtitle 共用的字幕排版模块。
-   workspace 用数据目录兜底（与渲染层 spWorkspaceAsync 的最后一档一致）：语音运行时
-   按它记账，同一台机器上不会另拉一份模型。
-   失败一律 { ok:false, error }（不抛），与 mtnode.ai / readPdf / writePdf 同一口径。 */
+/* 函数节点 jscode 里 mtnode.subtitle(...) 的执行体（音频 / 视频 → 字幕时间轴）。 */
 async function fnSubtitle(params) {
   const arg = params && typeof params === "object" ? params : {};
   try {
@@ -4605,132 +3541,21 @@ async function fnSubtitle(params) {
     return { ok: false, error: String((err && err.message) || err) };
   }
 }
-/* ═════ 媒体元信息 / 只读媒体通道 ═════════════════════════════════════════════
-   为什么需要（实测缺口）：画布上的媒体节点（图像 / 音频 / 视频输入、素材条目、生成与
-   保存节点的落盘目标）对外只露「名字」，外部 Agent 连文件在哪都不知道；知道了也读不到
-   内容（渲染层没有任何可读内容，音频 / 视频更得靠本机 ffmpeg 与语音运行时）。
-   这里只补两件，都不写任何文件：
-     ① mediaMetaOf(path) —— 存在性 / 字节数 / 像素尺寸 / 时长，按 mtime+size 缓存；
-        renderer 的画布读取（媒体清册）与 MCP 的 mtnode_media probe 共用这一份。
-     ② mcpMediaRead(action, params) —— MCP 的 mtnode_media：probe / audio（转写）/
-        frames（抽帧出 PNG 路径）。三个动作全复用既有内核（main-qa-media.js 的探针与
-        抽帧、media-subtitle.js 的 SenseVoice 转写），不另写一套解码 / 识别。
-   图像不在这里读像素：客户端拿路径调 mtnode_vision 即可（同机、同一台识图路由）。 */
-
-let mediaMetaCache = new Map(); /* path|mtime|bytes -> {width,height,durationSec,…} */
-async function mediaMetaOf(rawPath) {
-  const file = String(rawPath || "").trim();
-  if (!file) return { ok: false, path: "", exists: false, error: "缺少媒体路径" };
-  let st = null;
-  try {
-    st = fs.statSync(file);
-  } catch (_) {
-    st = null;
-  }
-  const base = {
-    ok: true,
-    path: file,
-    exists: !!st,
-    bytes: st ? st.size : 0,
-    mtime: st ? Math.floor(st.mtimeMs) : 0,
-  };
-  if (!st || !st.isFile()) return base;
-  const key = file + "|" + base.mtime + "|" + base.bytes;
-  const hit = mediaMetaCache.get(key);
-  if (hit) return Object.assign(base, hit, { cached: true });
-  let extra = {};
-  /* 图像先试 nativeImage（读文件头，不解码整张）；不是图像再交 ffprobe。 */
-  let isImage = false;
-  try {
-    const img = nativeImage.createFromPath(file);
-    if (img && !img.isEmpty()) {
-      const sz = img.getSize();
-      extra = { type: "image", width: sz.width || 0, height: sz.height || 0 };
-      isImage = true;
-    }
-  } catch (_) {}
-  if (!isImage) {
-    let r = null;
-    try {
-      r = await require("./main-qa-media.js").probeMedia(file, { light: true });
-    } catch (err) {
-      r = { ok: false, error: String((err && err.message) || err) };
-    }
-    if (r && r.ok) {
-      extra = {
-        type: r.hasVideo ? "video" : r.hasAudio ? "audio" : "other",
-        durationSec: r.durationSec || 0,
-        width: r.width || 0,
-        height: r.height || 0,
-        fps: r.fps || 0,
-        hasAudio: !!r.hasAudio,
-        hasVideo: !!r.hasVideo,
-        ffmpegSource: r.ffmpegSource || "",
-      };
-    } else {
-      extra = { type: "other", probeError: String((r && r.error) || "探测失败") };
-    }
-  }
-  if (mediaMetaCache.size > 500) mediaMetaCache = new Map();
-  mediaMetaCache.set(key, extra);
-  return Object.assign(base, extra);
+const _mediaReadSvc = require("./main/media-read.js").createMediaReadService({
+  fs, nativeImage, fnSubtitle,
+});
+function mediaMetaOf(rawPath) {
+  return _mediaReadSvc.mediaMetaOf(rawPath);
 }
-/* 画布读取的媒体清册（renderer 一次问一批；只读、只回元信息） */
 ipcMain.handle("media:meta", async (_e, payload) => {
-  const list = Array.isArray(payload) ? payload : (payload && payload.paths) || [];
+  const list = Array.isArray(payload && payload.paths) ? payload.paths : [];
   const out = [];
   for (const p of list.slice(0, 64)) out.push(await mediaMetaOf(p));
-  return out;
+  return { ok: true, items: out };
 });
-/* MCP 的 mtnode_media（参数表真源：dsh/gateway/media-read-plugin.mjs）。
-   probe = 元信息；audio = SenseVoice 本地转写（带 cues / srt / vtt）；
-   frames = 按时间点抽 PNG，回绝对路径（要看画面就把路径交给 mtnode_vision）。
-   失败一律 { ok:false, error }（不抛），与 fnSubtitle / mtnode_generate 同一口径。 */
 async function mcpMediaRead(action, params) {
-  const p = params && typeof params === "object" ? params : {};
-  const pathIn = String(p.path || "").trim();
-  const act = String(action || "probe").trim();
-  try {
-    if (!pathIn) return { ok: false, error: "缺少 path（本机媒体文件绝对路径；画布上的路径见 canvas_get 的 media.files）" };
-    if (act === "probe") return await mediaMetaOf(pathIn);
-    if (act === "audio") {
-      const r = await fnSubtitle({
-        file: pathIn,
-        language: p.language,
-        maxChars: p.maxChars,
-        maxDurationSec: p.maxDurationSec,
-        allowLarge: p.allowLarge === true,
-      });
-      if (!r || r.ok === false) return { ok: false, error: String((r && r.error) || "转写失败"), file: pathIn };
-      const cues = Array.isArray(r.cues) ? r.cues : [];
-      return Object.assign({}, r, { text: cues.map((c) => String(c.text || "")).join("\n") });
-    }
-    if (act === "frames") {
-      const qa = require("./main-qa-media.js");
-      const meta = await mediaMetaOf(pathIn);
-      if (!meta.exists) return { ok: false, error: "文件不存在：" + pathIn };
-      const times = Array.isArray(p.times) && p.times.length
-        ? p.times.map((x) => Number(x)).filter((t) => t >= 0)
-        : qa.timePoints(Number(meta.durationSec) || 0, p.count).times;
-      const r = await qa.extractFrames({ path: pathIn, times: times, shotId: "mcp-media" });
-      if (!r || r.ok === false) return { ok: false, error: String((r && r.error) || "抽帧失败"), file: pathIn };
-      return {
-        ok: true,
-        file: pathIn,
-        durationSec: meta.durationSec || 0,
-        dir: r.dir,
-        frames: r.frames,
-        hint: "每帧都是一个本机 PNG 绝对路径：要看画面内容就把路径交给 mtnode_vision（question 写你要看什么）。",
-      };
-    }
-    return { ok: false, error: "未知 action：" + act + "（probe / audio / frames）" };
-  } catch (err) {
-    return { ok: false, error: String((err && err.message) || err) };
-  }
+  return _mediaReadSvc.mcpMediaRead(action, params);
 }
-
-/* 图像后端清单（主窗口渲染层用）：函数节点头部「图像后端」按钮列候选 / 把参考图能力写清楚。
-    与应用窗口的 apps:hostImageModels 同一份清单，只是没有「该应用选的是哪只」这一层。 */
 ipcMain.handle("image:backends", () => {
   try {
     return imageBackendsForUi();
@@ -4941,12 +3766,7 @@ ipcMain.handle("shell:openInAppDialog", async (e, opts) => {
 });
 ipcMain.handle("clipboard:readText", () => clipboard.readText());
 
-/* ---------------- 画布导出/导入（.mtnodes 二进制包） ----------------
-   .mtnodes 容器 = 7 字节魔数 "MTNODES" + 1 字节版本 + 4 字节清单长度 +
-   gzip(清单 JSON) + 4 字节资产数 + 逐资产 [4 字节名长 + 名 + 4 字节数据长 + 数据]。
-   清单 JSON = { format, version, app, exportedAt, workflowName, workflow, assets }；
-   workflow 内所有指向应用数据目录的资产绝对路径被替换为 "@asset/<i>" 占位，
-   导入时按 assets 顺序写回并重映射为新工作流下的绝对路径。 */
+/* ---------------- 画布导出/导入（.mtnodes 二进制包） */
 
 const MTNODES_MAGIC = "MTNODES";
 const MTNODES_VERSION = 1;
@@ -5008,11 +3828,7 @@ function sanitizeBase(name) {
   return s || "asset";
 }
 
-/* 用户可见的默认文件名（导出画布）：与画布名保持一致，中文 / emoji / 西里尔等一律原样保留
-   —— 不能用 sanitizeBase（它按 ASCII 白名单洗，中文会被逐个换成 "_"，画布名「我的画布」
-   就变成了「____」）。这里只按 Windows / macOS / Linux 共同的文件名禁区处理：
-   路径分隔符与 *?"<>| 换成 "_"、去掉控制字符、去掉结尾的点与空格、避开 Windows 设备名，
-   超长按字符截断（不是字节，避免切坏中文）。 */
+/* 用户可见的默认文件名（导出画布）：与画布名保持一致，中文 / emoji / 西里尔等一律原样保留 */
 function fileNameBase(name, fallback) {
   const fb = fallback || "workflow";
   let s = String(name == null ? "" : name).normalize("NFC");
@@ -5066,10 +3882,7 @@ function packMtNodes(wf) {
   return { buf: Buffer.concat(chunks), assetCount: files.length };
 }
 
-/* 导入落盘：把容器里的资产写回新工作流目录，并把 "@asset/<i>" 占位重映射为新绝对路径。
-   idPrefix 缺省 "imp_"（用户导入的画布）；需要与新建画布同形（wf_<ts>）时可在 opts.id
-   里直接给 id —— id 与资产目录必须**同一次**定下来：资产路径是按 id 算出来的，
-   写盘后再改 id 会让路径指向一个不存在的目录。 */
+/* 导入落盘：把容器里的资产写回新工作流目录，并把 "@asset/<i>" 占位重映射为新绝对路径。 */
 function materializeImport(manifest, files, idPrefix, opts) {
   const wf = manifest.workflow || {};
   const wantId = String((opts && opts.id) || "").trim();
@@ -5138,16 +3951,7 @@ function unpackMtNodes(buf) {
   return { manifest, files };
 }
 
-/* ── 应用版本「完全替换」的画布层（本轮需求）─────────────────────────────
-   主进程侧实现，口径见 app-branch-replace.js 的文件头（用户共识）：
-     · canvasInfo  = 备份前先看清「旧画布长什么样」（画布 json 与它的资产目录在哪）；
-     · wipeCanvas  = 旧画布与它的资产**进本机回收站**（与 workflow:delete 同一口径，
-                     不物理删）+ 清掉画布列表缓存；
-     · prepareCanvas = 把对方包里的 .mtnodes 物化成 assets/<appId>/ 下的资产 + 重映射后
-                     的绝对路径 + 画布元信息改写（id / appId / workspace）—— **必须在删本机
-                     应用目录之前做**（资产目录此刻还在，失败也还没动本机）；
-     · writeCanvas = 新画布落盘（数据目录那份是真源）+ 顺手写 <AppName>.mtnodes 镜像。
-   缺 .mtnodes（或坏档）都由调用方退回 emptyCanvas，绝不因此让整次替换失败。 */
+/* ── 应用版本「完全替换」的画布层（本轮需求） */
 
 /* 画布层要用的画布 id 白名单（与 workflow:* 同一口径，见 wfIdOk） */
 function replaceCanvasIdOk(id) {
@@ -5253,14 +4057,7 @@ function replaceWipeCanvas(id) {
   };
 }
 
-/* 把对方包里的 .mtnodes 物化成这台机器上「这个应用的画布」：
-     · 资产写进 assets/<appId>/、画布里的 "@asset/<i>" 占位重映射成绝对路径
-       （与用户手动导入一次同一口径）；
-     · 画布 id / appId = 应用 id，workspace = 应用目录（顶栏「工作目录」口径）；
-     · name 只在这一版没名字时兜底（有名字就用他自己的）。
-   包里有多个 .mtnodes（含应用目录里那份镜像）时**只认根目录里唯一那个**：多于一个就
-   只认与包内清单 name 同名的那份，仍认不出就按「没有画布」处理（宁可让调用方建空画布，
-   也不猜哪一份是他的开发画布）。 */
+/* 把对方包里的 .mtnodes 物化成这台机器上「这个应用的画布」： */
 function replacePrepareCanvas(id, srcDir, appName) {
   const sid = String(id || "");
   if (!replaceCanvasIdOk(sid)) return { ok: false, error: I18n.t("非法工作流 id"), code: "wf_bad_id" };
@@ -5496,10 +4293,7 @@ ipcMain.handle("mtnodes:importBase64", (e, base64) => {
   }
 });
 
-/* 首启不放任何示例画布：数据目录里一张画布都没有时，渲染层 ensureWorkflow 会
-   按原有兜底新建一张空白「默认画布」—— 这就是新用户进来看到的起点。
-   （此前的「快速开始」示例画布已下线：templates/starter-canvas.mtnodes 与首启注入
-   一并移除，已有画布的用户不受影响。） */
+/* 首启不放任何示例画布：数据目录里一张画布都没有时，渲染层 ensureWorkflow 会 */
 
 /* 只解析清单中的工作流结构（不落盘资产），供模板商店节点预览 */
 ipcMain.handle("mtnodes:peekBase64", (e, base64) => {
@@ -5530,11 +4324,7 @@ ipcMain.handle("clipboard:writeText", (e, text) => {
   }
 });
 
-/* ---------------- 团队事实库：插图与无引用图片回收 ----------------
-   事实库正文是磁盘上的 Markdown，插图复制进它的 assets 目录、正文用相对路径引用。
-   fact:saveImage 支持「本机文件路径」或「base64（剪贴板 / 截图）」，文件名做安全化 + 唯一化；
-   被写过的目录登记进白名单（持久化到 userData），fact:deleteImages 只删白名单目录内的文件，
-   渲染层即使传入任意路径也删不掉目录外的东西（防越权）。 */
+/* ---------------- 团队事实库：插图与无引用图片回收 */
 /* 应用目录（asar 根 + 安装目录）：事实库**绝不允许**落在这里 —— 升级 / 卸载会带走或覆盖。
    app.getAppPath() = 打包态的 resources/app.asar（开发态 = 项目根）；
    path.dirname(app.getPath("exe")) = 安装目录（NSIS 卸载会清空）。两者都交给渲染层做同口径守卫。 */
@@ -5562,11 +4352,7 @@ function isInsideAppDir(p) {
   });
 }
 
-/* ---------------- 应用目录零数据：启动体检（只读） ----------------
-   「任何数据都不允许保存在应用文件夹」。启动时体检一次：数据目录、事实库、
-   save / save-backups、日志、素材库等解析结果若**等于或位于** app.getAppPath()
-   （打包后 = resources/app.asar，开发态 = 项目根）或 exe 同目录之下，就记日志并
-   弹窗报警 —— 绝不静默写入，也绝不自动搬迁（数据搬家必须由用户显式执行）。 */
+/* ---------------- 应用目录零数据：启动体检（只读） */
 function appDirDataCandidates() {
   const out = [];
   const add = (label, p) => {
@@ -5638,10 +4424,7 @@ function auditAppDirData() {
       );
     }
   } catch {}
-  /* 启动**不再弹窗**（用户口径：数据落在应用目录内这件事不要再拦在开机路径上）。
-     结论没丢：① 上面已 console.warn 逐条打印；② 数据目录不在应用目录内时写进 logs/error.log；
-     ③ 渲染层顶栏那条红色警示按需调 ipc "app:dataAudit"（每次调用都重新体检）拿同一份清单。
-     别把 showMessageBox 加回来 —— 它会让每次启动都卡一个模态框。 */
+  /* 启动**不再弹窗**（用户口径：数据落在应用目录内这件事不要再拦在开机路径上）。 */
 }
 
 /* 只读查询：当前有哪些用户数据落在应用文件夹内（给顶栏那条红色警示用）。
@@ -5737,12 +4520,7 @@ ipcMain.handle("clipboard:readImage", () => {
   }
 });
 
-/* 剪贴板里的「图像」两态一次读完（画布 Ctrl+V 询问窗取材口）：
-     · files  = 被复制的图片文件（资源管理器 Ctrl+C 一个 / 多个 png）—— 有本机路径，
-                走 asset:copy(native) 原样收进画布资产，节点标题可用原文件名；
-     · bitmap = 位图截图（Win+Shift+S / 截屏工具）—— 只有内存 PNG base64，**本 IPC 绝不落盘**，
-                渲染层只拿它做询问窗里的预览，用户点「创建」后才由 asset:writeBase64(native) 落盘。
-   两态可以并存（剪贴板工具各写各的格式时），渲染层一次问清「用哪种」。 */
+/* 剪贴板里的「图像」两态一次读完（画布 Ctrl+V 询问窗取材口）： */
 ipcMain.handle("clipboard:readImages", () => {
   const out = { ok: true, files: [], bitmap: null };
   /* ① 被复制的图片文件：CF_HDROP 在 Electron 里以 FileNameW / FileName 暴露，
@@ -5760,10 +4538,7 @@ ipcMain.handle("clipboard:readImages", () => {
     rawList += "\u0000" + read("FileNameW");
     rawList += "\u0000" + read("FileName");
     rawList += "\u0000" + read("text/uri-list");
-    /* FileNameW 的 read() 形态是「原始 UTF-16 字节逐字节当字符」（探针实测：'C\0:\0\\0U\0…'，
-       直接当路径用会得到一串单字符段），**可用的 Unicode 路径只能从 readBuffer 按 ucs2 解**。
-       这里无条件补上：中文 / 空格路径下 ANSI 那份会变成乱码，全靠这一条兜住；
-       乱码与重份由扩展名过滤 + 去重 + 下面的存在性校验一起把关，不会误收。 */
+    /* FileNameW 的 read() 形态是「原始 UTF-16 字节逐字节当字符」（探针实测：'C\0:\0\\0U\0…'， */
     try {
       const buf = clipboard.readBuffer("FileNameW");
       if (buf && buf.length) rawList += "\u0000" + buf.toString("ucs2");
@@ -5839,11 +4614,7 @@ ipcMain.handle("fact:deleteImages", (e, opts) => {
   return { ok: true, removed, skipped, failed };
 });
 
-/* 事实库重命名 / 删除：**按单篇文档**作用（<doc>.md 正文 + <doc>.review.json sidecar），
-   同一库目录内的其它文档与共享 assets/ 不受影响。路径守卫与 fact:deleteImages 同源：
-   只认绝对路径、非磁盘根，且目录必须长得像事实库（名为「团队事实库」或已登记进
-   FACT_ASSET_DIRS），**且不在应用目录内**，防越权动任意文件、也防库落在会被升级覆盖的地方。
-   注：旧口径里的 `facts/<id>/`（应用数据目录回退）已取消，不再算合法库目录。 */
+/* 事实库重命名 / 删除：**按单篇文档**作用（<doc>.md 正文 + <doc>.review.json sidecar）， */
 function factLibDirGuard(dirRaw) {
   const dir = path.resolve(String(dirRaw || "").trim());
   if (!dir || dir === path.parse(dir).root) return "";
@@ -5893,13 +4664,7 @@ ipcMain.handle("fact:renameLibrary", (e, opts) => {
   }
 });
 
-/* 删单篇文档 / 整库：**一律进系统回收站（shell.trashItem），不做物理删除**
-   （用户可在资源管理器里还原；不支持回收站的位置直接报错，绝不静默硬删）。
-   两种入参形态：
-     · { file }  —— 删这一篇的 md + sidecar；库内还有别的文档时只搬这两件，
-        删完就空了则把整个库目录（含共享 assets/）一起搬进回收站；
-     · { dir }   —— 删整库：整个「团队事实库」目录搬进回收站。
-   路径守卫见 factLibDirGuard / factLibDirOf（防越权动应用目录以外的任意文件）。 */
+/* 删单篇文档 / 整库：**一律进系统回收站（shell.trashItem），不做物理删除** */
 ipcMain.handle("fact:removeLibrary", async (e, opts) => {
   try {
     const o = opts && typeof opts === "object" ? opts : {};
@@ -5946,12 +4711,7 @@ ipcMain.handle("fact:removeLibrary", async (e, opts) => {
   }
 });
 
-/* 整库搬迁（历史错位修复）：把整个「团队事实库」目录从 from 搬到 to —— 用于把旧版跟着
-   开发画布项目根、误建在应用文件夹里的库迁回画布文件夹（渲染层 relocateLibrary 发起，用户已确认）。
-   守卫与建库同口径但**方向相反**：from 只认「目录名 = 团队事实库」的绝对路径（它可能正位于
-   应用目录内 —— 那正是要搬出去的原因，所以这里不做应用目录拒绝）；to 必须同名、绝对、
-   **不在应用目录内**、且**不存在**（不合并、不覆盖，避免误伤别的库）。
-   优先 rename（原子零拷贝）；跨卷 EXDEV 退化 copy + 指纹校验通过后再删源。 */
+/* 整库搬迁（历史错位修复）：把整个「团队事实库」目录从 from 搬到 to —— 用于把旧版跟着 */
 ipcMain.handle("fact:relocateLibrary", (e, opts) => {
   try {
     const o = opts && typeof opts === "object" ? opts : {};
@@ -6034,12 +4794,7 @@ const authStore = createAuthStore({
   onWarn: (msg) => errLog("[auth] " + msg),
 });
 
-/* 可灵 AI 官方远程 MCP 客户端（OAuth 2.1 + AES-256-GCM 凭据加密存于 APP_DATA_ROOT） */
-const klingMcp = klingMcpMod.createKlingMcpClient({
-  dataDir: () => APP_DATA_ROOT,
-  openExternal: (u) => shell.openExternal(u),
-  onWarn: (msg) => errLog("[kling-mcp] " + msg),
-});
+/* 远程 AIGC 平台 MCP（可灵 / LibTV / RunningHub / Vidu / 即梦）已改为按需懒加载，见 getKlingMcp() / getAigcMcpHub() */
 
 function notifyAuthChanged() {
   const st = authStore.state();
@@ -6120,30 +4875,16 @@ async function storeRequest(opts) {
       if (cur) token = cur.token;
     }
     if (token) headers.Authorization = "Bearer " + token;
-    /* 本机设备标识（只发给中转发放口 /api/relay/me，不外发给别的接口）：
-       服务端靠它判断「换账号」—— 一台机器换了账号才轮换中转票，
-       同一账号多开客户端 / 多台设备彼此不顶掉（见 store-saas/server.mjs 的 ensureRelayKey）。
-       随机串只落本机数据目录，不含任何账号信息。 */
+    /* 本机设备标识（只发给中转发放口 /api/relay/me，不外发给别的接口）： */
     if (p === "/api/relay/me") headers["X-MTNode-Device"] = relayDeviceId();
     let body;
     if (o.json != null) {
       headers["Content-Type"] = "application/json";
       body = JSON.stringify(o.json);
     }
-    /* 手动跟随重定向（redirect:"manual"）：API 客户端语义要求原样保留
-       method / headers / body，而 undici 默认跟随会把 301/302/303 的 POST
-       降级成 GET —— nginx 上线 SSL 后 http→https 301，服务端就只剩 GET
-       路由缺失，返回 404 not found（短信/密码登录、auth:bind/unbind、
-       论坛发帖等所有 POST 全部受影响）。 */
+    /* 手动跟随重定向（redirect:"manual"）：API 客户端语义要求原样保留 */
     let url = STORE_BASE + p;
-    /* 超时默认 120s；上架应用（约 32MB base64 的 POST）这类大请求由调用方给更长的 timeoutMs
-       （renderer/app-publish.js 传 600000）—— clamp 到 10s–600s，别让渲染层写个 0 就变成永不超时。
-       空闲口径（本轮需求，用户报「上传中卡住」）：超时按**数据流动**重置 ——
-       只要响应体还在往外吐字节就不算超时；连续 timeoutMs 没有任何新字节才自断。
-       为什么改成这样：原来的 `AbortSignal.timeout(timeoutMs)` 是**整个请求**的硬上限，
-       慢网下传一个几十 MB 的包很容易顶到它，客户端表现为「上传中」然后莫名失败，
-       而真正的病根（服务端没回 / nginx 提前断了）被这个笼统的错误盖掉。
-       现在断开一定回一条说清「等了多少毫秒没等到数据」的错误文本，界面据此复位并给重试。 */
+    /* 超时默认 120s；上架应用（约 32MB base64 的 POST）这类大请求由调用方给更长的 timeoutMs */
     const timeoutMs = Math.min(600000, Math.max(10000, Number(o.timeoutMs) || 120000));
     let res;
     for (let hop = 0; hop <= 3; hop++) {
@@ -6255,17 +4996,7 @@ async function storeRequest(opts) {
 
 ipcMain.handle("store:request", (e, opts) => storeRequest(opts));
 
-/* ---------------- MTNode 中转服务（账号托管 · 契约见 docs/relay-admin.md） ----------------
-   客户端「设置 · 提供商」里那张「MTNode 中转服务」卡靠这里同步：
-     · 拉取：主进程带着账号登录 token 打 GET /api/relay/me —— 渲染层拿不到登录 token，
-       也不硬编码中转站地址（地址由服务端下发）；
-     · 凭据：真票（3650 天独立票）**就落在这张卡的 apiKey 上并写进磁盘 config.json** ——
-       设置卡显示完整 Key、可一键复制给 Codex 等 OpenAI 兼容客户端（Base URL = 卡上那行），
-       桌宠 / 插件宿主这些独立进程读同一份配置即可用，不必各领一张票；
-       RELAY_KEY_PLACEHOLDER 只作「这张卡还没拿到真票」的识别标记，**绝不下发给上游**；
-     · 换票：卡上的「更换 Key」按钮走 POST /api/relay/me { rotate: true }
-       （服务端按账号自然日限 5 次，见 relay:rotateKey）。
-   渲染层负责把快照合进 config.providers 并持久化（renderer/app-relay.js）。 */
+/* ---------------- MTNode 中转服务（账号托管 · 契约见 docs/relay-admin.md） */
 const RELAY_PROVIDER_SOURCE = "mtnode-relay";
 const RELAY_KEY_PLACEHOLDER = "mtnode-account-token";
 /* 中转 Key 续期提前量：**真源在 auth-store.js**（RELAY_KEY_MS / 6，有效期 3650 天时约 608 天，
@@ -6289,15 +5020,7 @@ function relayModelKindsOf(doc) {
   return out;
 }
 
-/* 本机磁盘配置里那张中转卡（source=mtnode-relay）：**真票就存在它的 apiKey 上**。
-   读的是当前落盘的那一份（config.json 可能几十 MB，所以只在需要时读一次，不做常驻缓存）。
-   为什么凭据要落在配置卡上（本轮口径，见 docs/relay-admin.md）：
-     · 「设置 · 提供商」要显示完整 Key 并给出复制按钮，用户直接拿去给 Codex 等
-       OpenAI 兼容客户端用（Base URL 就是卡上那行）；
-     · 桌宠 / 插件宿主是**独立进程**，各自的 auth-store 解密上下文未必可用，
-       它们读同一份 config.json 就能拿到票（不再各领一张、也不再互相顶掉）；
-     · 本机 safeStorage 反复解不开（现场 error.log 里成片的 decryptString 失败）时，
-       配置文件里这一份是唯一能读回来的凭据。 */
+/* 本机磁盘配置里那张中转卡（source=mtnode-relay）：**真票就存在它的 apiKey 上**。 */
 function relayCardOfDisk() {
   try {
     const file = join(DATA(), "config.json");
@@ -6394,10 +5117,7 @@ function saveRelayKeyEverywhere(key, expiresAt, rotate) {
   return { storeOk, configOk };
 }
 
-/* 本机中转票的现状（**含明文** —— 「卡上要显示完整 Key、可复制」是本轮的口径）：
-   盘上那张卡的 apiKey 优先（它就是 Codex / 桌宠读的那一份），没有才退回本机凭据档里的票。
-   口径：has/fromRelayKey = 本机有没有那张独立票；due = 剩余不足续期窗口
-   （窗口见 authStore.relayRenewBeforeMs，与 setRelayKey 同一份常量）。 */
+/* 本机中转票的现状（**含明文** —— 「卡上要显示完整 Key、可复制」是本轮的口径）： */
 function relayKeyStateNow() {
   const card = relayCardOfDisk();
   const cardKey = String((card && card.apiKey) || "").trim();
@@ -6456,10 +5176,7 @@ ipcMain.handle("relay:me", async () => {
     };
   }
   const doc = (r && r.data) || {};
-  /* 服务端在这个入口**发/回**独立的中转 Key（3650 天票）：拿到就存进本机凭据档，
-     **同时写进 config.json 那张中转卡**（卡上显示完整 Key、桌宠与外部客户端读同一份）。
-     服务端幂发（已有现役票就原样返回同一张，见 store-saas/server.mjs 的 ensureRelayKey），
-     所以「沿用上一张」的分支只用于老服务端（回包里没有 relayKey 字段时把新有效期记上）。 */
+  /* 服务端在这个入口**发/回**独立的中转 Key（3650 天票）：拿到就存进本机凭据档， */
   let keyState = {
     has: false,
     fromConfig: false,
@@ -6538,10 +5255,7 @@ ipcMain.handle("relay:me", async () => {
   };
 });
 
-/* 手动更换中转 Key（「设置 · 提供商」中转卡上的那个按钮）：
-   POST /api/relay/me { rotate: true } —— 幂发口径下 GET 只会拿回同一张票，
-   想换一张必须走这个显式入口；服务端按账号自然日限 5 次，超限回 429。
-   换到的票照旧落两处（本机凭据档 + config.json 那张卡），旧票由服务端立即作废。 */
+/* 手动更换中转 Key（「设置 · 提供商」中转卡上的那个按钮）： */
 ipcMain.handle("relay:rotateKey", async () => {
   const r = await storeRequest({
     path: "/api/relay/me",
@@ -6608,11 +5322,7 @@ ipcMain.handle("relay:rotateKey", async () => {
   };
 });
 
-/* 设置 · 提供商的「MTNode 中转服务」卡要**显示完整 Key**（用户要把它复制给
-   Codex 等 OpenAI 兼容客户端，Base URL 就是卡上那行），所以这里回明文 ——
-   它同时已经落在本机 config.json 的那张卡上，回渲染层不新增暴露面。
-   未登录 / 没票时 key 为空串，卡片据此提示「点刷新中转清单 / 先登录」，
-   绝不把占位串当 Key 显示或下发（见 providerAuthKey）。 */
+/* 设置 · 提供商的「MTNode 中转服务」卡要**显示完整 Key**（用户要把它复制给 */
 ipcMain.handle("relay:keyInfo", () => {
   let readIssue = null;
   try {
@@ -6647,12 +5357,7 @@ ipcMain.handle("relay:keyInfo", () => {
   };
 });
 
-/* 丢掉那张已作废的中转票 —— **两处一起丢**，否则下一次请求还会从配置卡里把废票读出来
-   （那正是「按提示重登了、还是恒 401」的机器上会发生的事）：
-     · 本机凭据档：authStore.clearRelayKey()（只清票，登录态一律不动）；
-     · 配置卡：apiKey 退回占位标记 RELAY_KEY_PLACEHOLDER（=「这张卡还没拿到真票」，
-       它绝不下发给上游，见 providerAuthKey）。
-   紧接着由 ensureRelayCredential 补一张新票，补到就两处一起写回（saveRelayKeyEverywhere）。 */
+/* 丢掉那张已作废的中转票 —— **两处一起丢**，否则下一次请求还会从配置卡里把废票读出来 */
 function clearRelayCredentialEverywhere() {
   try {
     authStore.clearRelayKey();
@@ -6666,18 +5371,7 @@ function clearRelayCredentialEverywhere() {
   }
 }
 
-/* 中转站 401 的**唯一处理点**（只认中转链路，别的服务商 401 一律不动登录态）：
-   识别靠错误文案最前面的 MTNODE_RELAY_AUTH 标记（store-saas/relay.mjs 写在最前面），
-   或「请求确实打到了那张中转卡」+ 401/403 这一组合。命中即：
-     · **只丢掉那张作废的中转票**（凭据档 + 配置卡两处，见 clearRelayCredentialEverywhere）——
-       留着只会一直撞 401，但**账号登录态必须保住**：老写法整份 clear() 等于逼用户重新登录，
-       而登录后再领票失败就是死循环（上报症状 =「登录了还是恒 401」）；
-     · 调用方接着用 ensureRelayCredential 补一张新票并重试这一次请求；
-     · 渲染层只在「补领也失败」时才提示重新登录（见 renderer/app-relay-auth.js）。
-   返回 true = 这次确实是「中转凭据失效」（调用方可以补票后重试一次）。
-
-   **只有真正的认证失败才算**（status 401/403，或标记 + 4xx）：带标记的响应在
-   5xx / 网络错误下也会出现，那种情况是服务端抖了一下，把本机凭据清掉等于让用户白重登一次。 */
+/* 中转站 401 的**唯一处理点**（只认中转链路，别的服务商 401 一律不动登录态）： */
 function relayAuthFailed(info) {
   const i = info || {};
   const body = String(i.body || "");
@@ -6706,14 +5400,7 @@ function relayAuthFailed(info) {
   return true;
 }
 
-/* 下发凭据：中转服务用**配置卡上的真票**（config.json 里那张卡的 apiKey），
-   别的服务商用各自配置里的 API Key。
-   为什么读卡而不是读本机凭据档（本轮口径）：卡上那份就是用户看见、复制、给 Codex 用
-   以及桌宠 / 插件宿主读的那一份 —— 三处同源才不会出现「界面显示一张、请求发另一张」。
-   只有两种情形才回退到本机凭据档里的票：
-     · 老配置迁移态：卡上还是空 / 还是占位串（RELAY_KEY_PLACEHOLDER）；
-     · 本机刚因 401 把票清掉（relayAuthFailed → clearRelayKey）。
-   绝不回退到登录 token —— 中转数据面只认 kind=relay 的独立票，拿登录 token 打过去必然 401。 */
+/* 下发凭据：中转服务用**配置卡上的真票**（config.json 里那张卡的 apiKey）， */
 function providerAuthKey(provider) {
   const p = provider || {};
   if (String(p.source || "") === RELAY_PROVIDER_SOURCE) {
@@ -6726,10 +5413,7 @@ function providerAuthKey(provider) {
     } catch {
       /* 凭据档解不开：接着看盘上那张卡（下面那条兜底） */
     }
-    /* 最后一道兜底：盘上 config.json 那张卡里的真票。
-       走渲染层传下来的 provider 对象时，它可能还带着占位串（老配置 / 刚换过票的旧对象），
-       而本机凭据档在这台机器上又可能写不进 / 读不回（safeStorage 反复 decrypt_failed）——
-       配置卡是三者里唯一「写下去一定读得回来」的那一份。 */
+    /* 最后一道兜底：盘上 config.json 那张卡里的真票。 */
     const card = relayCardOfDisk();
     const ck = String((card && card.apiKey) || "").trim();
     return ck && ck !== RELAY_KEY_PLACEHOLDER ? ck : "";
@@ -6737,20 +5421,7 @@ function providerAuthKey(provider) {
   return String(p.apiKey == null ? "" : p.apiKey).trim();
 }
 
-/* ── 中转票的自动补领（本 bug 的正解）────────────────────────────────────────
-   上报症状：登录成功、界面显示已登录，用中转模型仍然恒 401「中转 Key 已失效，请重新登录」。
-   根因：领票只有「登录那一刻 / 打开设置」两个时机（renderer/app-relay.js 的 syncIfStale），
-   而它判「要不要领」看的是**本机快照**在不在 —— 本机有卡（快照）但票丢了 / 被顶掉时，
-   这条链一个请求都不发；而中转数据面只认 kind=relay 的独立票 ⇒ 恒 401，
-   提示却让用户重登（用户照做多少遍都没用）。这里补上主进程侧的兜底：
-   缺票就补、撞 401 也补，补完调用方重试一次，用户零操作。
-
-   口径：
-     · 认登录会话（authStore.load().token）；没登录 / 凭据解不开一律不发请求（不白撞服务端，
-       也符合「未登录不允许使用」）；
-     · 领票与 relay:me 同一条路（storeRequest /api/relay/me + setRelayKey），明文只在本进程内过一手；
-     · 并发去重（同一个 in-flight 复用）+ 冷却（RELAY_MINT_GAP_MS），避免 401 风暴打成洪峰；
-     · 服务端一票制：补领会顶掉该账号旧票（多设备互顶是既定口径，本轮未改）。 */
+/* ── 中转票的自动补领（本 bug 的正解） */
 const RELAY_MINT_GAP_MS = 30 * 1000;
 let relayMintInflight = null;
 let lastRelayMintAt = 0;
@@ -6926,10 +5597,7 @@ ipcMain.handle("auth:smsLogin", async (e, payload) => {
 });
 
 ipcMain.handle("auth:wechatStart", async (e, payload) => {
-  /* scene=bind（当前账号绑定微信）：必须带上本机会话 token，服务端据此把
-     bindUserId 写进 device，扫码后 poll 才会「绑定到当前账号」并回 user。
-     登录场景必须匿名：带 token 会被服务端当成「绑定」意图（绑定走 auth:bind + ticket）。
-     且 STORE_BASE 必须直达 https，避免 http→https 301 被客户端降级成 GET。 */
+  /* scene=bind（当前账号绑定微信）：必须带上本机会话 token，服务端据此把 */
   const b = payload || {};
   const bind = String(b.scene || "") === "bind";
   const r = await storeRequest({ method: "POST", path: "/api/auth/wechat/start", anon: !bind });
@@ -7360,12 +6028,7 @@ ipcMain.handle("store:cacheHas", (e, id) => {
   }
 });
 
-/* ---------------- 云端图片内容指纹（上架省流量）----------------
-   客户端上架窗在提交截图前要知道「这张图云端有没有」：命中就只发 { sha256 } 引用、不推字节。
-   服务端会下发每个应用条目的 shotsSha，但那只覆盖「我的应用」，所以本机再留一份**自己见过的**
-   指纹索引 —— 跨会话复用（重开上传窗也知道），下次上架同一张图不必再问一遍服务端。
-   位置：<数据目录>/store-imgfp.json，**按云端主机分桶**（换自建站 / 测试站不互相污染）。
-   只影响「省不省流量」：指纹判断错了有服务端的 OBJ_NOT_FOUND 兜住（那一轮会自动改成发字节）。 */
+/* ---------------- 云端图片内容指纹（上架省流量） */
 const STORE_IMGFP_FILE = () => join(DATA(), "store-imgfp.json");
 const STORE_IMGFP_PER_HOST = 500;
 const STORE_IMGFP_HOSTS_MAX = 20;
@@ -7454,19 +6117,7 @@ ipcMain.handle("store:imgFpPut", (e, opts) => {
   }
 });
 
-/* ---------------- 上架截图的**本机缓存**（本轮需求：截图本地保存，下次更新自动带上）-------
-   背景：上架窗原来只在本机留「云端已有这张图」的指纹索引（store-imgfp.json，只有 sha、
-   没有字节）。于是云端对象一旦被别人清掉（服务端回 OBJ_NOT_FOUND），本机根本重传不了 ——
-   只能报错；而作者每次更新都得重新拍 / 重新选图。
-   口径（与用户确认过）：
-     · 存**压缩后那一份**（长边 2560 / 单张 ≤5MB，即真正传上云的那批字节），
-       与服务端落盘字节完全一致 → 重传时 sha 一致、直接命中云端对象库，不重复占空间；
-     · **按内容寻址**：文件名就是 sha256（<数据目录>/shots-cache/<sha>.<ext>），
-       同一张图在多个应用之间只存一份；
-     · 只有作者的图片会进来（上传成功后由渲染层把这一批交上来），不主动抓任何东西。
-   索引（<数据目录>/store-shots.json）记「哪些 sha 有本地字节 + 归属哪些应用」：
-   删除应用时按应用引用回收（被别的应用共用的那些留着 —— 与云端对象库同一口径）。
-   本机数据一律落 <数据目录>（%APPDATA%），绝不落应用文件夹（AGENTS.md 的硬约定）。 */
+/* ---------------- 上架截图的**本机缓存**（本轮需求：截图本地保存，下次更新自动带上） */
 /* 截图缓存的内核抽在根目录 shots-cache.js（内容寻址 + 引用回收 + 淘汰）：那套行为是本需求的
    核心，独立成模块才能在 test/smoke-app-shots-cache.js 里**真跑**（两个应用共用一张图、
    删一个留一个、清空、淘汰），不必为它起 Electron。这里只把三个动作挂到 IPC 上。 */
@@ -7631,16 +6282,7 @@ ipcMain.handle("app:relaunch", () => {
   return { ok: true };
 });
 
-/* ── 「重新编译并重启」自更新按钮（状态栏右下角，仅打包版 + 账号 ms2308）────────────
-   为什么不能在本进程里编译：electron-builder 打包前会清空并重写 dist\win-unpacked，
-   而应用此刻正跑在那份产物里 —— 必须先把应用关掉，编译才能进行。
-   所以整条链交给一只**脱离本进程**的控制台窗里的 scripts\agent-rebuild.cmd：
-   它先等本进程（--wait-pid）真的退出，再杀残留 / 编译 / 拉起新 exe。
-   进程脱离用 `cmd /c start ...`：Node 的 detached 只给 DETACHED_PROCESS（没有控制台、
-   也就没有窗口），而用户要求能看见编译输出，`start` 才会新开一只可见控制台窗；
-   窗口的父进程是那只一次性 cmd，不是本进程，所以 app.quit() 不会把它带走。
-   编译失败时脚本自己 pause 留窗（日志在 <数据目录>\logs\rebuild-*.log），
-   旧 exe 还在就把旧版拉起来，人不会剩下一片黑屏。 */
+/* ── 「重新编译并重启」自更新按钮（状态栏右下角，仅打包版 + 账号 ms2308） */
 function selfRebuildDirs() {
   const out = [];
   const push = (p) => {
@@ -7819,13 +6461,7 @@ function relayAuthFailure(provider, status, j, text) {
   if (String(raw).indexOf(RELAY_AUTH_MARK) < 0) return false;
   return relayAuthFailed({ provider, status, body: String(raw) });
 }
-/* 给用户看的错误文案（**所有抛错路径的唯一出口**）：
-   中转凭据失效的那一支收敛成一句「无效的 API Key」——用户口径：中转 Key 由客户端自己领、
-   撞 401 自己换票重发（见 ensureRelayCredential），真救不回来只该看到这一句人话，
-   而不是上游那一大段 `401: {"message":"MTNODE_RELAY_AUTH 中转 Key 已失效…","code":"invalid_api_key"}`。
-   relayAuth 可以是 relayAuthFailure 的返回值：true = 凭据失效（已清票、调用方会补票重试）、
-   "marked" = 服务端 5xx 也带了这个内部标记（凭据没动，但标记不该给用户看）。
-   别的错误（上游限流、模型不存在、断网…）照旧原样透出，不掩盖真实原因。 */
+/* 给用户看的错误文案（**所有抛错路径的唯一出口**）： */
 function apiErrUser(status, j, text, relayAuth) {
   const raw = String(
     (j && j.error && (j.error.message || String(j.error))) || text || "",
@@ -7866,22 +6502,13 @@ ipcMain.handle("api:abort", (e, key) => {
   return { ok: true };
 });
 
-/* 使用 http/https 直接发请求：每次新建连接（Connection: close），
-   避免 keep-alive 池中半开连接导致的下一次请求长时间挂起；
-   超时覆盖整个请求（含响应体读取）。
-   timeoutMs 传 0 = 不设时限：生图这类耗时不定的长任务用它，
-   要停可点节点上的 ■ 停止（走 activeRequests 中止），不靠超时兜底。 */
+/* 使用 http/https 直接发请求：每次新建连接（Connection: close）， */
 function effectiveTimeout(timeoutMs) {
   const t = Number(timeoutMs);
   return Number.isFinite(t) && t > 0 ? t : 0;
 }
 
-/* ═══════════════ 请求三档超时（连接 / 首字节 / 分块空闲） ═══════════════
-   对标 OpenCode 的 provider 配置：服务商记录可带 timeoutConnect / timeoutHeader /
-   timeoutChunk（毫秒），分别管「建立连接」「首个响应字节」「响应数据分块之间的空闲」。
-   数值来源优先级：渲染层随 spec 显式下发的字段 > 服务商对象上的字段 > 缺省 300000。
-   缺省值与老行为对齐（文本请求过去是整档 180000，现在三档各自 300000）；
-   timeoutMs 传 0 的调用（生图 / 取回生成结果）仍是不设时限，一个定时器都不挂。 */
+/* ═══════════════ 请求三档超时（连接 / 首字节 / 分块空闲） */
 const TIMEOUT_DEFAULT_MS = 300000;
 /* 三档的名字（报错用；与渲染层 app-model-kind.js 的同名常量各自独立） */
 const TIMEOUT_TIER_LABEL = {
@@ -7909,11 +6536,7 @@ function timeoutTiersOf() {
     chunk: pick("timeoutChunk"),
   };
 }
-/* 三档看门狗：挂在 http/https 的 ClientRequest 上，任一档到点就回调 onTimeout(档位名)。
-   阶段推进：建连 → 收到 socket connect ⇒ 首字节档；收到响应体第一块 ⇒ 分块空闲档
-   （此后每来一块都重置，块与块之间超时才算超时）。
-   返回 { noteData, stop } —— 调用方在 resolve / reject / 出错 / 中止的**每一条出口**都要
-   stop()，否则定时器会泄漏（也可能是进程退出前的最后一次请求被挂着）。 */
+/* 三档看门狗：挂在 http/https 的 ClientRequest 上，任一档到点就回调 onTimeout(档位名)。 */
 function attachRequestWatchdog(req, tiers, onTimeout) {
   let timer = null;
   let phase = "connect";
@@ -8164,10 +6787,7 @@ function imagePixelDims(p) {
   }
 }
 
-/* 把「第 1 通道实际返回的像素尺寸」钉成 size 档位：两通道同宽同高是差分的前提。
-   auto（以及接口偷偷换了分辨率的情况）会让两通道各自挑尺寸，
-   下游对齐只能把图非等比铺满 → 又糊又错位。先要精确命中档位，否则取
-   「长宽比最接近、其次面积最接近」的档位（长宽比权重高于面积权重）。 */
+/* 把「第 1 通道实际返回的像素尺寸」钉成 size 档位：两通道同宽同高是差分的前提。 */
 function gptImageSizeForDims(w, h) {
   if (!(w > 0 && h > 0)) return "";
   const tiers = GPT_IMAGE_SIZES.filter((s) => s !== "auto");
@@ -8205,10 +6825,7 @@ function textThinkingHeadroom(effort) {
   return 8192;
 }
 
-/* 文本模型思考强度 → Chat Completions 字段（映射方式参考 dsh-llm-deepseek）：
-   - off / 无 → thinking.type = disabled，且不发送 reasoning_effort（关闭思考）
-   - low / high / max → thinking.type = enabled + reasoning_effort
-   - medium / xhigh → high；legacy none / minimal → low（旧数据兼容） */
+/* 文本模型思考强度 → Chat Completions 字段（映射方式参考 dsh-llm-deepseek）： */
 function applyTextThinkingEffort(body, effort) {
   const raw = String(effort == null ? "" : effort)
     .trim()
@@ -8228,14 +6845,7 @@ function applyTextThinkingEffort(body, effort) {
   else body.reasoning_effort = "high";
 }
 
-/* ── gpt-image-2 图像参数：quality / background / mask（蒙版局部重绘）────────
-   quality    只接受官方六个枚举值。旧版 DALL·E 的 standard / hd 不要传：不同渠道下
-              有时 400（invalid_value）、有时被静默忽略按 auto 计费（费用不可控）。
-   background transparent / opaque / auto；传 transparent 时 output_format 必须是
-              png（配 jpeg 会 400）。编辑接口的透明是「重绘去背」，不是精确抠像。
-   mask       仅对第 1 张 image 生效，须与原图同尺寸、带 alpha 通道的 PNG（<4MB）。
-              语义：**透明区域 = 允许模型编辑**，不透明区域 = 尽量保留原图。
-   参考：OpenAI 兼容图像服务的 gpt-image 系列文档（编辑 / 蒙版局部重绘两节）        */
+/* ── gpt-image-2 图像参数：quality / background / mask（蒙版局部重绘） */
 const GPT_IMAGE_QUALITIES = ["low", "medium", "high", "xhigh", "max", "auto"];
 const GPT_IMAGE_BACKGROUNDS = ["transparent", "opaque", "auto"];
 function apiQualityOf(v) {
@@ -8287,23 +6897,9 @@ function apiSentImageDims(p, native) {
   const s = Math.min(maxDim / d.w, maxDim / d.h);
   return { w: Math.max(1, Math.round(d.w * s)), h: Math.max(1, Math.round(d.h * s)) };
 }
-/* ── 蒙版通路：下发前把 image[0] 与 mask 归一（像素 + RGBA PNG 口径）────────
-   接口侧两条硬口径：① 原图与蒙版必须同尺寸 —— 差 1 像素即报错或错位；
-   ② gpt-image-2 的 size / 输入图受「16 倍数、最长边 ≤3840、长宽比 ≤3:1、
-   总像素 655,360–8,294,400」约束，原图不达标时服务端会自己重排输入图，
-   蒙版按原图像素描出来的空间对应关系随之失效（表现为整张被重绘、蒙版形同没开）。
-   所以带蒙版时：先把 image[0] 归一成合法尺寸，再把蒙版按最近邻重采样到同尺寸，
-   两者一起重编码成 RGBA PNG 下发，size 再钉成归一后的像素（见 apiMaskSizeFor）。
-   ⚠ nativeImage 的 toBitmap / createFromBitmap 在同一平台上互为逆运算（Windows 两端
-   通道顺序一致）；蒙版语义只看 alpha 通道，通道序即便有差异也不影响「透明区=可编辑」。 */
+/* ── 蒙版通路：下发前把 image[0] 与 mask 归一（像素 + RGBA PNG 口径） */
 
-/* gpt-image-2 自定义尺寸约束内最接近 w×h 的档位：16 倍数 / 最长边 ≤3840 / 长宽比 ≤3:1 /
-   总像素 655,360–8,294,400。原图不达标时服务端会自己重排输入图，蒙版随之错位，
-   所以带蒙版时必须由我们把 image[0] 与 mask 一起改到某个合法尺寸。
-   做法是遍历所有合法的 16 倍数尺寸（每档长边 240 个候选），按「长宽比偏差权重远高于面积偏差」
-   挑最近的 —— 比先缩放再取整稳：取整会把已经贴边的长宽比顶出 3:1
-   （5000×1000 → 3024×1008 就是这种），直接被 gptImageSizeOk 判死。
-   找不到合法候选返回 null（调用方退回原尺寸 / auto，不硬改）。 */
+/* gpt-image-2 自定义尺寸约束内最接近 w×h 的档位：16 倍数 / 最长边 ≤3840 / 长宽比 ≤3:1 / */
 const gptMaskDimCache = new Map();
 function gptImageLegalDims(w, h) {
   if (!(w > 0 && h > 0)) return null;
@@ -8445,12 +7041,7 @@ function normalizeMaskRgba(srcPath, w, h) {
   }
 }
 
-/* 带蒙版时的 size：**必须等于归一后 image[0] 的像素尺寸**。
-   服务端是按 size 出图的：size 一旦与原图像素不同，它会先把输入图重排缩放再编辑，
-   蒙版按原图像素画出来的空间对应关系就失效了 —— 实测表现为整张主体被重绘、蒙版形同没开
-   （原图 1280×848 + 蒙版 1280×848 + size=1280x544：蒙版内/外主体的改动量一样大）。
-   归一尺寸本身就是合法尺寸（见 gptImageLegalDims），所以这里不再退回 auto：
-   宁可不要「非等比铺满」，也不要蒙版错位。读不出尺寸（null）才退回 auto。 */
+/* 带蒙版时的 size：**必须等于归一后 image[0] 的像素尺寸**。 */
 function apiMaskSizeFor(p) {
   let path = "";
   try {
@@ -8464,15 +7055,7 @@ function apiMaskSizeFor(p) {
   return gptImageSizeOk(d.w, d.h) ? d.w + "x" + d.h : "auto";
 }
 
-/* ── 请求形态 vs 服务商类型 ──
-   spec.kind 才是「这次要干什么」（节点 / 应用宿主自己声明），provider.type 是**服务商级**的
-   配置字段：同一个 OpenAI 兼容端点常常同时挂文本与图像模型，最常见的配置就是 text_openai
-   （MTNode 中转服务卡也恒为 text_openai，模型形态由渲染层逐模型给出，见 app-model-kind.js）。
-   所以图像请求只认「接口族」：显式 image_stability / image_mj 走各自专用端点，其余一律按
-   OpenAI 兼容图像端点（/images/generations · /images/edits）发。
-   以前这里直接按 provider.type 分派，配成 text_openai 的图像请求会抛
-   「未知服务商类型：text_openai」—— 图像处理节点明明选好了图像模型，却因为这个服务商级
-   字段名而失败。渲染层已按所选模型纠偏（providerForRequest），这里是最后一道兜底。 */
+/* ── 请求形态 vs 服务商类型 */
 function effectiveProviderType(provider, kind) {
   const t = String((provider && provider.type) || "");
   if (kind === "video") {
@@ -8498,10 +7081,7 @@ function isOpencodeEndpoint(provider) {
   return host === "opencode.ai" || host.endsWith(".opencode.ai");
 }
 
-/* 构建完整请求描述（预览与真实调用共用，保证一致）
-   matteAnchor：透明图差分抠图的**第 2 通道**（images[0] / refImage 就是第 1 通道基准图）。
-   该通路两条口径：① 参考图不缩放、原尺寸下发；② size 钉成基准图实际像素对应的档位，
-   保证两通道同宽同高（差分不接受「非等比铺满」）。 */
+/* 构建完整请求描述（预览与真实调用共用，保证一致） */
 function buildRequestSpec(
   provider,
   kind,
@@ -8564,12 +7144,7 @@ function buildRequestSpec(
       messages,
       temperature: temperature == null ? 0.7 : temperature,
     };
-    /* 可选输出上限（翻译等长文改写请求 / 应用宿主显式给的上限）：只在调用方显式给值时下发，
-       且夹在合理区间，避免小值把译文截半句、大值把费用顶飞。
-       **显式开思考时先给思考留预算**：max_tokens 是「思考 + 正文」共用的一个池子，
-       调用方按「正文要多少」给的值（应用常给 1200 这种）会被思考吃光，正文只剩半截 JSON
-       （应用侧就报「模型回复被输出上限截断，JSON 不完整」）。所以开思考时在调用方给的
-       正文预算上再加一份思考预留，总上限仍夹 32768。 */
+    /* 可选输出上限（翻译等长文改写请求 / 应用宿主显式给的上限）：只在调用方显式给值时下发， */
     const cap = Number(maxTokens);
     if (Number.isFinite(cap) && cap > 0) {
       const budget = Math.round(cap) + textThinkingHeadroom(effort);
@@ -8690,12 +7265,7 @@ function bufferPixelDims(buf) {
   }
 }
 
-/* multipart 表单 → 逐字段的分片列表。**sendMultipart（真正发请求）与 api:preview（请求预览）
-   共用同一份实现**：预览里看到的就是真正下发的输入 —— 同一字段顺序、同一文件名、同一份字节。
-   每片：{ name, buf, filename, path }（文件字段）或 { name, value }（普通字段）。
-   soft=true（预览用）：文件读不出时不抛错，退化成 { name, path, error }，别让整个预览报错。
-   带蒙版（form.mask 是对象 { path, base }）时走蒙版分支：image[0] 与 mask 一起归一
-   （同尺寸 + RGBA PNG），保证接口要求的「原图与蒙版同尺寸」不靠运气。 */
+/* multipart 表单 → 逐字段的分片列表。**sendMultipart（真正发请求）与 api:preview（请求预览） */
 function multipartParts(form, nativeRefImage, soft) {
   const parts = [];
   const maskOpt =
@@ -8892,11 +7462,18 @@ function checkProvider(provider) {
   /* HappyWan 的接口地址有内置通道兜底（按量付费 / Token Plan / 百炼公网，见 video-api.js
      的 HAPPYWAN_CHANNELS）：用户不需要手填，所以这里不再拿「没填 Base URL」挡人；
      真连不上时由上游给出 401/404 这类可读的错，比一句「未配置接口地址」有用得多。 */
-  const isHappywan = String(provider.type || "") === "video_happywan";
-  const isKlingMcp = String(provider.type || "") === "video_kling_mcp";
-  if (!isHappywan && !isKlingMcp && !String(provider.baseUrl || "").trim())
+  const pType = String(provider.type || "");
+  const isHappywan = pType === "video_happywan";
+  const isMcpVideo =
+    pType === "video_kling_mcp" ||
+    pType === "video_libtv_mcp" ||
+    pType === "video_runninghub_mcp" ||
+    pType === "video_vidu_mcp" ||
+    pType === "video_jimeng_mcp";
+  const isMcpMusic = pType === "music_suno_mcp";
+  if (!isHappywan && !isMcpVideo && !isMcpMusic && !String(provider.baseUrl || "").trim())
     throw new Error(I18n.t("未配置接口地址（设置 · API/配置）"));
-  if (isKlingMcp) return;
+  if (isMcpVideo || isMcpMusic) return;
   /* 中转服务（账号托管）：配置里只有占位串，真凭据是账号登录 token。
      余额耗尽（relay.blocked）在这里就给出可执行的错，别等上游回 402。 */
   if (String(provider.source || "") === RELAY_PROVIDER_SOURCE) {
@@ -9011,7 +7588,8 @@ async function apiCall({
       {
         assetsDirForWf: (id) => assetDir(id || "default"),
         apiKeyOf: providerAuthKey,
-        klingMcp,
+        getKlingMcp,
+        getAigcMcpHub,
         emitProgress: (d) => {
           try {
             if (mainWin && !mainWin.isDestroyed())
@@ -9194,11 +7772,7 @@ async function apiCall({
   throw new Error(I18n.t("未知服务商类型：") + provider.type);
   };
 
-  /* 中转票失效（401）的自动兜底：补一张新票 —— ensureRelayCredential 走 /api/relay/me 现领，
-     并用 setRelayKey 落本机 —— 补到了就**原样重发这一次请求**。
-     补不到（未登录 / 凭据解不开 / 服务端发的还是空票 / 在冷却窗口内）就把原错误抛出去，
-     渲染层才提示「重新登录一次」：用户不会再因为「本机有卡但票没了」白重登。
-     重试只一次，再失败就是真失败（余额、模型、上游等），交给调用方报错。 */
+  /* 中转票失效（401）的自动兜底：补一张新票 —— ensureRelayCredential 走 /api/relay/me 现领， */
   let first = null;
   try {
     return await attempt();
@@ -9214,8 +7788,25 @@ async function apiCall({
    Stability 走账户信息；均不触发计费推理/生图。 */
 async function validateApiKey(provider) {
   checkProvider(provider);
+  if (String(provider.type || "") === "music_suno_mcp") {
+    const r = await getSunoMcp().listModels();
+    if (!r || !r.ok) {
+      return { ok: false, error: (r && r.error) || I18n.t("Suno MCP 验证失败") };
+    }
+    const plan = r.account && r.account.plan && r.account.plan.name ? ` · ${r.account.plan.name}` : "";
+    return {
+      ok: true,
+      message: I18n.t("Suno MCP 已连接（可用模型 {n} 个{plan}）", {
+        n: String((r.models || []).length),
+        plan,
+      }),
+    };
+  }
   if (videoApi.VIDEO_PROVIDER_TYPES.has(String(provider.type || ""))) {
-    return await videoApi.validateVideoProviderKey(provider, providerAuthKey(provider), { klingMcp });
+    return await videoApi.validateVideoProviderKey(provider, providerAuthKey(provider), {
+    getKlingMcp,
+    getAigcMcpHub,
+  });
   }
   const base = String(provider.baseUrl).trim().replace(/\/+$/, "");
   const headers = {
@@ -9321,9 +7912,20 @@ function modelMetaRows(pool) {
    engines（两档都拿不到时再退回本地已配模型）。全程只读、不发起推理。 */
 async function listProviderModels(provider) {
   const p = provider || {};
-  if (p.type === "video_happywan" || p.type === "video_magi2" || p.type === "video_kling_mcp") {
+  if (p.type === "music_suno_mcp") {
+    return await getSunoMcp().listModels();
+  }
+  if (
+    p.type === "video_happywan" ||
+    p.type === "video_magi2" ||
+    p.type === "video_kling_mcp" ||
+    p.type === "video_libtv_mcp" ||
+    p.type === "video_runninghub_mcp" ||
+    p.type === "video_vidu_mcp" ||
+    p.type === "video_jimeng_mcp"
+  ) {
     const k = String(providerAuthKey(p) || "").trim();
-    const res = await videoApi.listVideoProviderModels(p, k, { klingMcp });
+    const res = await videoApi.listVideoProviderModels(p, k, { getKlingMcp, getAigcMcpHub });
     if (res) return res;
   }
   const base = String(p.baseUrl || "").trim().replace(/\/+$/, "");
@@ -9485,19 +8087,20 @@ ipcMain.handle("api:call", async (e, spec) => {
   }
 });
 
-/* ---------------- 云端视频任务列表（断点续联） ----------------
-   应用意外退出后本地轮询状态没了，但云端任务还在跑（task_id 24 小时内可查）。
-   这里按账号列出最近的任务，渲染层弹窗让用户挑一条，再带着 task_id 走同一个 api:call
-   接着轮询（见 video-api.js 的 resumeTaskId 分支）。目前只支持 HappyWan。 */
+/* ---------------- 云端视频任务列表（断点续联） */
 ipcMain.handle("video:tasks", async (e, p) => {
   try {
     const prov = (p && p.provider) || {};
     const pType = String(prov.type || "");
     if (pType === "video_kling_mcp") {
-      return await klingMcp.listKlingTasks(prov, p || {});
+      return await getKlingMcp().listKlingTasks(prov, p || {});
+    }
+    const mcpAdapter = getAigcMcpHub().get(pType);
+    if (mcpAdapter && typeof mcpAdapter.listTasks === "function") {
+      return await mcpAdapter.listTasks(prov, p || {});
     }
     if (pType !== "video_happywan") {
-      return { ok: false, error: "断点续联目前只支持 HappyWan 与可灵 AI（MCP）服务商" };
+      return { ok: false, error: "断点续联支持 HappyWan、可灵 AI、LibTV、RunningHub、Vidu 与即梦 AI 服务商" };
     }
     checkProvider(prov);
     return await videoApi.listHappywanTasks(prov, providerAuthKey(prov), p || {});
@@ -9508,7 +8111,7 @@ ipcMain.handle("video:tasks", async (e, p) => {
 
 ipcMain.handle("klingMcp:status", async (_e, p) => {
   try {
-    return await klingMcp.getStatus(p || {});
+    return await getKlingMcp().getStatus(p || {});
   } catch (err) {
     return { ok: false, error: (err && err.message) || String(err) };
   }
@@ -9516,7 +8119,7 @@ ipcMain.handle("klingMcp:status", async (_e, p) => {
 
 ipcMain.handle("klingMcp:login", async (_e, p) => {
   try {
-    return await klingMcp.login(p || {});
+    return await getKlingMcp().login(p || {});
   } catch (err) {
     return { ok: false, error: (err && err.message) || String(err) };
   }
@@ -9524,7 +8127,7 @@ ipcMain.handle("klingMcp:login", async (_e, p) => {
 
 ipcMain.handle("klingMcp:cancelLogin", async (_e, p) => {
   try {
-    return klingMcp.cancelLogin(p || {});
+    return getKlingMcp().cancelLogin(p || {});
   } catch (err) {
     return { ok: false, error: (err && err.message) || String(err) };
   }
@@ -9532,7 +8135,289 @@ ipcMain.handle("klingMcp:cancelLogin", async (_e, p) => {
 
 ipcMain.handle("klingMcp:logout", async (_e, p) => {
   try {
-    return await klingMcp.logout(p || {});
+    return await getKlingMcp().logout(p || {});
+  } catch (err) {
+    return { ok: false, error: (err && err.message) || String(err) };
+  }
+});
+
+/* 定向作用域代理 IPC（仅用于 Suno，绝不修改全局 HTTP_PROXY / Electron defaultSession） */
+ipcMain.handle("proxy:get", async () => {
+  try {
+    const sp = getScopedProxy();
+    const cfgPath = join(DATA(), "config.json");
+    const c = loadConfigText(cfgPath);
+    const cfg = sp.normalizeScopedProxyConfig(c && c.obj && c.obj.scopedProxy);
+    const detected = typeof sp.detectActiveLocalProxies === "function"
+      ? await sp.detectActiveLocalProxies(200)
+      : sp.detectSystemProxy();
+    return {
+      ok: true,
+      config: cfg,
+      maskedUrl: sp.maskProxyUrl(cfg.url),
+      detected,
+    };
+  } catch (err) {
+    return { ok: false, error: (err && err.message) || String(err) };
+  }
+});
+
+ipcMain.handle("proxy:set", async (_e, patch) => {
+  try {
+    const sp = getScopedProxy();
+    const p = patch && typeof patch === "object" ? patch : {};
+    const cfgPath = join(DATA(), "config.json");
+    const c = loadConfigText(cfgPath);
+    const cur = sp.normalizeScopedProxyConfig(c && c.obj && c.obj.scopedProxy);
+    const nextUrl = p.url !== undefined ? String(p.url == null ? "" : p.url).trim() : cur.url;
+    if (nextUrl) {
+      const parsed = sp.parseProxyUrl(nextUrl);
+      if (!parsed.ok) {
+        return { ok: false, error: parsed.error || "代理地址无效" };
+      }
+    }
+    const next = sp.normalizeScopedProxyConfig({
+      enabled: p.enabled !== undefined ? !!p.enabled : cur.enabled,
+      url: nextUrl,
+      scopes: p.scopes !== undefined ? p.scopes : cur.scopes,
+    });
+    mutateConfigFile(cfgPath, (obj) => {
+      obj.scopedProxy = next;
+    });
+    void syncSunoPreviewProxy(true);
+    return {
+      ok: true,
+      config: next,
+      maskedUrl: sp.maskProxyUrl(next.url),
+    };
+  } catch (err) {
+    return { ok: false, error: (err && err.message) || String(err) };
+  }
+});
+
+ipcMain.handle("proxy:test", async (_e, opts) => {
+  try {
+    const sp = getScopedProxy();
+    const o = opts && typeof opts === "object" ? opts : {};
+    let testUrl = o.url !== undefined ? String(o.url == null ? "" : o.url).trim() : "";
+    if (!testUrl) {
+      const c = loadConfigText(join(DATA(), "config.json"));
+      const cur = sp.normalizeScopedProxyConfig(c && c.obj && c.obj.scopedProxy);
+      testUrl = cur.url;
+    }
+    const targetUrl = String(o.targetUrl || sp.DEFAULT_TEST_URL).trim() || sp.DEFAULT_TEST_URL;
+    const timeoutMs = Number(o.timeoutMs) > 0 ? Number(o.timeoutMs) : 10000;
+    return await sp.testProxy(testUrl, targetUrl, timeoutMs);
+  } catch (err) {
+    return { ok: false, error: (err && err.message) || String(err) };
+  }
+});
+
+/* Suno 官方远程 MCP IPC（所有请求经 scoped-proxy.js 仅对 Suno 走代理，按需懒加载） */
+ipcMain.handle("sunoMcp:status", async () => {
+  try {
+    return await getSunoMcp().getStatus();
+  } catch (err) {
+    return { ok: false, error: (err && err.message) || String(err) };
+  }
+});
+ipcMain.handle("sunoMcp:login", async (_e, p) => {
+  try {
+    return await getSunoMcp().login(p || {});
+  } catch (err) {
+    return { ok: false, error: (err && err.message) || String(err) };
+  }
+});
+ipcMain.handle("sunoMcp:cancelLogin", async () => {
+  try {
+    return getSunoMcp().cancelLogin();
+  } catch (err) {
+    return { ok: false, error: (err && err.message) || String(err) };
+  }
+});
+ipcMain.handle("sunoMcp:logout", async () => {
+  try {
+    return await getSunoMcp().logout();
+  } catch (err) {
+    return { ok: false, error: (err && err.message) || String(err) };
+  }
+});
+ipcMain.handle("sunoMcp:generate", async (e, p) => {
+  try {
+    const o = p && typeof p === "object" ? p : {};
+    const destDir = assetDir(o.wfId || "default");
+    const nodeId = String(o.nodeId || "");
+    const res = await getSunoMcp().generateTracks(
+      Object.assign({}, o, {
+        destDir,
+        nodeId,
+        onProgress: (ev) => {
+          try {
+            if (e && e.sender && !e.sender.isDestroyed()) {
+              e.sender.send("suno:progress", Object.assign({ nodeId }, ev || {}));
+            }
+          } catch {}
+        },
+      }),
+    );
+    if (res && res.stage === "downloaded" && res.path) {
+      res.asset = {
+        name: path.basename(res.path),
+        ext: res.ext || "mp3",
+        path: res.path,
+        bytes: res.bytes || 0,
+      };
+    }
+    return res;
+  } catch (err) {
+    return { ok: false, error: (err && err.message) || String(err) };
+  }
+});
+ipcMain.handle("sunoMcp:download", async (e, p) => {
+  try {
+    const o = p && typeof p === "object" ? p : {};
+    const destDir = assetDir(o.wfId || "default");
+    const nodeId = String(o.nodeId || "");
+    const res = await getSunoMcp().downloadTrack(
+      Object.assign({}, o, {
+        destDir,
+        nodeId,
+        onProgress: (ev) => {
+          try {
+            if (e && e.sender && !e.sender.isDestroyed()) {
+              e.sender.send("suno:progress", Object.assign({ nodeId }, ev || {}));
+            }
+          } catch {}
+        },
+      }),
+    );
+    if (res && res.path) {
+      res.asset = {
+        name: path.basename(res.path),
+        ext: res.ext || "mp3",
+        path: res.path,
+        bytes: res.bytes || 0,
+      };
+    }
+    return res;
+  } catch (err) {
+    return { ok: false, error: (err && err.message) || String(err) };
+  }
+});
+ipcMain.handle("sunoMcp:cancel", async (_e, p) => {
+  try {
+    return getSunoMcp().cancel(p || {});
+  } catch (err) {
+    return { ok: false, error: (err && err.message) || String(err) };
+  }
+});
+ipcMain.handle("sunoMcp:previewUrl", async (_e, p) => {
+  try {
+    const url = String((p && p.url) || "").trim();
+    const previewUrl = await getSunoMcp().mintPreviewUrl(url);
+    return { ok: true, previewUrl };
+  } catch (err) {
+    return { ok: false, error: (err && err.message) || String(err) };
+  }
+});
+ipcMain.handle("sunoMcp:prepareEmbed", async (_e, p) => {
+  try {
+    const rawId = String((p && (p.trackId || p.id)) || "").trim();
+    if (!/^[a-zA-Z0-9_-]{6,128}$/.test(rawId)) {
+      return { ok: false, error: "无效的 Suno 曲目 ID" };
+    }
+    await syncSunoPreviewProxy();
+    return {
+      ok: true,
+      partition: SUNO_PREVIEW_PARTITION,
+      embedUrl: "https://suno.com/embed/" + encodeURIComponent(rawId),
+    };
+  } catch (err) {
+    return { ok: false, error: (err && err.message) || String(err) };
+  }
+});
+ipcMain.handle("sunoMcp:extend", async (e, p) => {
+  try {
+    const o = p && typeof p === "object" ? p : {};
+    const destDir = assetDir(o.wfId || "default");
+    const nodeId = String(o.nodeId || "");
+    const res = await getSunoMcp().extendTrack(
+      Object.assign({}, o, {
+        destDir,
+        nodeId,
+        onProgress: (ev) => {
+          try {
+            if (e && e.sender && !e.sender.isDestroyed()) {
+              e.sender.send("suno:progress", Object.assign({ nodeId }, ev || {}));
+            }
+          } catch {}
+        },
+      }),
+    );
+    if (res && res.stage === "downloaded" && res.path) {
+      res.asset = {
+        name: path.basename(res.path),
+        ext: res.ext || "mp3",
+        path: res.path,
+        bytes: res.bytes || 0,
+      };
+    }
+    return res;
+  } catch (err) {
+    return { ok: false, error: (err && err.message) || String(err) };
+  }
+});
+ipcMain.handle("sunoMcp:library", async (_e, p) => {
+  try {
+    return await getSunoMcp().listLibrary(p || {});
+  } catch (err) {
+    return { ok: false, error: (err && err.message) || String(err) };
+  }
+});
+ipcMain.handle("sunoMcp:quota", async (_e, p) => {
+  try {
+    return await getSunoMcp().getQuota(p || {});
+  } catch (err) {
+    return { ok: false, error: (err && err.message) || String(err) };
+  }
+});
+
+/* 统一视频平台 MCP / CLI 认证与状态 IPC（可灵 / LibTV / RunningHub / Vidu / 即梦） */
+ipcMain.handle("videoMcp:status", async (_e, p) => {
+  try {
+    const c = videoMcpClientFor(p && p.type);
+    if (!c) return { ok: false, error: "不支持的 MCP 平台类型" };
+    return await c.getStatus(p || {});
+  } catch (err) {
+    return { ok: false, error: (err && err.message) || String(err) };
+  }
+});
+
+ipcMain.handle("videoMcp:login", async (_e, p) => {
+  try {
+    const c = videoMcpClientFor(p && p.type);
+    if (!c) return { ok: false, error: "不支持的 MCP 平台类型" };
+    return await c.login(p || {});
+  } catch (err) {
+    return { ok: false, error: (err && err.message) || String(err) };
+  }
+});
+
+ipcMain.handle("videoMcp:cancelLogin", async (_e, p) => {
+  try {
+    const c = videoMcpClientFor(p && p.type);
+    if (!c) return { ok: false, error: "不支持的 MCP 平台类型" };
+    return c.cancelLogin(p || {});
+  } catch (err) {
+    return { ok: false, error: (err && err.message) || String(err) };
+  }
+});
+
+ipcMain.handle("videoMcp:logout", async (_e, p) => {
+  try {
+    const c = videoMcpClientFor(p && p.type);
+    if (!c) return { ok: false, error: "不支持的 MCP 平台类型" };
+    return await c.logout(p || {});
   } catch (err) {
     return { ok: false, error: (err && err.message) || String(err) };
   }
@@ -9551,18 +8436,7 @@ function extractChatContent(j) {
   };
 }
 
-/* 发起流式 chat/completions 请求：
-   - body 自动加 stream:true；
-   - 服务端按 SSE（data: 行）返回 → 逐行解析 delta：
-       delta.reasoning_content / delta.reasoning → 思考内容（emit('reasoning')）
-       delta.content → 正文（emit('delta')）
-     [DONE] 或流结束 → resolve({text, reasoning})；
-   - 服务端忽略 stream 参数返回普通 JSON → 单次解析 message.content / reasoning_content；
-   - HTTP ≥400 → reject（带 httpStatus，由调用方回退非流式）；
-   - 超时是三档看门狗（连接 / 首字节 / 分块之间的空闲，见 attachRequestWatchdog）：
-     数值取 req.timeouts（渲染层随 spec 下发）> req.provider.timeout* > 缺省 300000，
-     任一档到点 destroy 该请求并抛「请求超时（连接超时 / 首字节超时 / 分块超时）」；
-     结束 / 出错 / 被中止的每一条出口都 stop() 看门狗（定时器不泄漏）。 */
+/* 发起流式 chat/completions 请求： */
 function streamTextChat(req, emit) {
   const u = new URL(req.url);
   const lib = u.protocol === "https:" ? https : http;
@@ -9581,10 +8455,7 @@ function streamTextChat(req, emit) {
       { method: req.method || "POST", headers },
       (res) => {
         let buf = "";
-        /* 流式正文必须走 StringDecoder 增量解码：一片 Buffer 的结尾可能只截到某个
-           汉字的 1~2 个字节，直接 toString("utf8") 会把它变成 U+FFFD（替换字符，
-           存进笔记就是「作为附???好处」这种差字乱码）；StringDecoder 会把
-           没凑满的字节留到下一片再拼，只有真正非法的字节才给替换字符。 */
+        /* 流式正文必须走 StringDecoder 增量解码：一片 Buffer 的结尾可能只截到某个 */
         const dec = new StringDecoder("utf8");
         let sse = false;
         let text = "";
@@ -9694,12 +8565,7 @@ function streamTextChat(req, emit) {
   });
 }
 
-/* 应用宿主（apps-store.js 的 appHost.textGenStream）模型调用：与下面 api:callStream 同一份内核
-   （buildRequestSpec + streamTextChat），差别只在「服务商 / Key / 模型由 apps-store 从本机配置解析、
-   应用窗口只能给 prompt / messages / 温度等白名单字段」，事件也推给发起调用那个应用窗口自己。
-   接口不支持 stream（HTTP 4xx）时回退非流式单次请求，口径与节点调用一致。
-   返回里多带 finishReason / truncated：应用要能把「正文被输出上限截断」与「模型就是没给 JSON」
-   分开（实测 deepseek-v4 开思考 + max_tokens 1200 时 6 次里 4 次被截断成半截 JSON）。 */
+/* 应用宿主（apps-store.js 的 appHost.textGenStream）模型调用：与下面 api:callStream 同一份内核 */
 
 async function appsAiCallStream(spec, emit) {
   checkProvider(spec.provider);
@@ -9860,13 +8726,7 @@ ipcMain.handle("api:preview", async (e, spec) => {
         maskPath: spec.maskPath,
       },
     );
-    /* 预览 = **真正下发的输入**：
-       - JSON 请求（文本 / 文生图 / MJ）照实回显 body。
-       - multipart 请求（/images/edits、Stability）不回显内部的 { __multipart: {…} }：
-         那份伪 JSON 里的 image / mask 只是本地路径数组，与线上的字段名、文件名、字节都对不上，
-         用户会据此误判「路径不对 / 蒙版没传」。改为把 sendMultipart 真正会拼出的分片逐条列出 ——
-         同一份 multipartParts 实现、同一字段顺序、同一文件名、同一份字节（含实际像素尺寸）。
-       路径仍是纯路径：不再给 image / mask 套「参考图 / 蒙版」这类可读标签前缀。 */
+    /* 预览 = **真正下发的输入**： */
     const mp = req.body && req.body.__multipart ? req.body.__multipart : null;
     const multipart = mp
       ? multipartParts(mp, !!req.nativeRefImage, true).map((p) =>
@@ -9888,10 +8748,7 @@ ipcMain.handle("api:preview", async (e, spec) => {
       request: {
         method: req.method,
         url: req.url,
-        /* 预览里的 Authorization 一律**照原样回显**（本轮口径）：
-           中转卡上的 Key 就是用户在「设置 · 提供商」里看得见、复制得走的那一串
-           （见 providerAuthKey / relay:keyInfo），预览没必要再打码 ——
-           而打码串反而让人核对不出「这次到底带的是哪张票」（旧口径的坑之一）。 */
+        /* 预览里的 Authorization 一律**照原样回显**（本轮口径）： */
         headers: Object.assign({}, req.headers || {}),
         multipart,
         body: mp ? null : JSON.parse(JSON.stringify(req.body)),
@@ -9927,16 +8784,7 @@ ipcMain.handle("dsh:installNode", () =>
     .catch((e) => ({ ok: false, error: e.message || String(e) }))
 );
 
-/* 中转服务的凭据对智体会话同样适用：配置卡上那串真票（老配置里可能还是占位串）
-   在交给网关前统一解析一次（网关把它写进运行时的 MTNODE_KEY_i）。
-
-   **为什么不能只看 source**：渲染层各处拼这张服务商表时（renderer/app-agent.js 的
-   mtnodePiProviders → app-db.js 的 runParams.mtnodeProviders）历来只带
-   route / name / baseUrl / apiKey / api / models，**不带 source**。于是会话选「MTNode
-   中转服务」那条路由时，网关拿到的是占位串 mtnode-account-token，写进 settings.yaml 的
-   apiKeyEnv，请求打到中转站就是 401「缺少或已失效的中转 Key」—— 充值用户反复撞的正是这条。
-   现在渲染层已补回 source（两道），这里同时按「占位串 / 卡 id / 地址」三个可核对的证据兜底，
-   老渲染层或将来再漏一处的入口也能被收住。判据只用**非机密**信息。 */
+/* 中转服务的凭据对智体会话同样适用：配置卡上那串真票（老配置里可能还是占位串） */
 function relayProviderCardBase() {
   /* 只读一次 config.json 里那张中转卡的地址（服务端下发的那一份）。
      config.json 可能很大（内嵌工作流），所以走 readJson 直接解析、不用 8MB 上限的缓存。 */
@@ -9989,11 +8837,7 @@ function dshParamsWithRelayKey(params) {
   return out;
 }
 
-/* ── llama.cpp 本地模型的「运行前闸门」（本轮共识 q8 / q9 / q10）──────────────
-   本地大模型是有意的人工加载动作：模型可能没部署、也可能上次加载失败。运行前先问一句
-   llama 宿主（它按 /api/status 与安装目录的注册表判状态、必要时自动部署），失败就把原因
-   原样返回给调用方 —— **不自动换模型、不静默回退**，用户看到的是一次明确的失败。
-   返回值：null = 不需要处理（不是 llama 的模型 / 已经就绪）；否则 { ok:false, message }。 */
+/* ── llama.cpp 本地模型的「运行前闸门」（本轮共识 q8 / q9 / q10） */
 async function llamaPreflightFor(provider, model) {
   try {
     if (typeof isLlamaProvider !== "function" || !isLlamaProvider(provider)) return null;
@@ -10071,185 +8915,10 @@ ipcMain.handle("dsh:cancel", (event, params) => dsh().cancel(params));
 
 ipcMain.handle("dsh:interact", (event, params) => dsh().interact(params));
 
-/* ── 微信 / QQ 通道（footer 那颗「IM 播报」）─────────────────────────────────────
-   通道本体在 im-bridge.js（官方长连接、零依赖）；这里只做三件事：
-   ① IPC 面板读写 / 扫码 / 审计；② 播报出口（渲染层的任务完成收口调 im:push）；
-   ③ 远控入口（手机发来的文字 → 渲染层**固定的 IM 会话**派活 → 结论回手机）。
-   主进程不自己跑无状态运行：那条路没有上下文、也没校验模型是否属于当前路由
-   （`deepseek-v4.1-flash` 那类上游 400 就是它），所以只留三个秒回命令与确认卡，
-   其余一律 imBroadcast("im:incoming") 交给渲染层，等 im:answer 交回正文。 */
-let imBridgeInst = null;
-const imGuardWaiters = new Map(); /* id → resolve({verdict, reason}) */
-const imPendingConfirm = new Map(); /* sender → {channel, text, at} */
-
-function imBroadcast(channel, payload) {
-  for (const w of BrowserWindow.getAllWindows()) {
-    try {
-      w.webContents.send(channel, payload);
-    } catch (_) {}
-  }
-}
-
-function im() {
-  if (!imBridgeInst) {
-    imBridgeInst = createImBridge({
-      dataDir: DATA(),
-      log: (m) => dshLog("[im] " + m),
-      errLog: (m) => errLog("[im] " + m),
-      onStatus: (st) => imBroadcast("im:status", st),
-      onAudit: (row) => imBroadcast("im:audit", row),
-      onCommand: (cmd) => imHandleCommand(cmd),
-    });
-  }
-  return imBridgeInst;
-}
-
-/* 模型自检：把指令丢给渲染层，等它回一个结论（拿不到渲染层就当「没自检」，直接跑）。 */
-function imGuard(text) {
-  return new Promise((resolve) => {
-    const wins = BrowserWindow.getAllWindows();
-    if (!wins.length) {
-      resolve({ verdict: "ok", reason: "" });
-      return;
-    }
-    const id = "g" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
-    const t = setTimeout(() => {
-      imGuardWaiters.delete(id);
-      resolve({ verdict: "ok", reason: "" });
-    }, 15000);
-    imGuardWaiters.set(id, (v) => {
-      clearTimeout(t);
-      imGuardWaiters.delete(id);
-      resolve(v || { verdict: "ok", reason: "" });
-    });
-    imBroadcast("im:guard", { id, text });
-  });
-}
-
-/* 把一条手机指令交给渲染层的固定 IM 会话去派活，等它经 im:answer 把结论交回来。
-   为什么不在主进程跑：那条路没有会话上下文、也不校验模型是否属于当前路由
-   （`deepseek-v4.1-flash` 那类上游 400 就是它发的），更没有自动压缩，长命 IM 会话会撑爆。
-   超时只回一句人话（绝不静默当成功）：15 分钟都没有结论就收手，别让手机那头无限等。 */
-const imAnswerWaiters = new Map(); /* id → {resolve, sender, timer} */
-
-function imAskRenderer(cmd, text) {
-  return new Promise((resolve) => {
-    const sender = String((cmd && cmd.sender) || "");
-    if (!BrowserWindow.getAllWindows().length) {
-      resolve({ text: "没跑成：MTNode 界面没有开着，手机指令没人接。" });
-      return;
-    }
-    const id = "a" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
-    const timer = setTimeout(() => {
-      imAnswerWaiters.delete(id);
-      const msg = "没跑成：MTNode 界面 15 分钟没有回应（这条指令可能卡住了，可在面板里清空 IM 会话）。";
-      imLastResult.set(sender, msg);
-      resolve({ text: msg });
-    }, 15 * 60 * 1000);
-    const reply = cmd && typeof cmd.reply === "function" ? cmd.reply : null;
-    imAnswerWaiters.set(id, { resolve, sender, timer, reply });
-    imBroadcast("im:incoming", {
-      id,
-      channel: String((cmd && cmd.channel) || ""),
-      sender,
-      text: String(text || ""),
-    });
-  });
-}
-
-async function imHandleCommand(cmd) {
-  const raw = String((cmd && cmd.text) || "").trim();
-  if (!raw) return { text: "" };
-  const prefix = (im().status().prefix || "/").trim() || "/";
-  const low = raw.toLowerCase();
-  const hasWin = BrowserWindow.getAllWindows().length > 0;
-  /* /last 秒回（直接读主进程缓存）；/help 与 /status 在界面开着时交渲染层直出完整信息，
-     界面没开时由这里兜底，避免两处指令表分裂，也绝不对斜杠命令触发多余模型自检。 */
-  if (low === prefix + "last" || low === "/last") {
-    const last = imLastResult.get(String(cmd.sender || "")) || "";
-    return { text: last ? clipImText(last) : "还没有最近一条运行结果。" };
-  }
-  if (!hasWin && (low === prefix + "help" || low === "/help")) {
-    return {
-      text:
-        "MTNode 微信 / QQ 指令（当前桌面界面未打开）：\n" +
-        prefix + "status 查看运行状态\n" +
-        prefix + "last 查看最近一条结果\n" +
-        "打开 MTNode 桌面端后即可轻聊，或用 /do 任务 调用桌面工具。",
-    };
-  }
-  if (!hasWin && (low === prefix + "status" || low === "/status")) {
-    try {
-      const st = await dsh().status();
-      const runs = Number((st && st.running) || 0);
-      return { text: `MTNode 后台在线（界面未开）· 运行中 ${runs} 项 · 通道 ${cmd.channel === "qq" ? "QQ" : "微信"}` };
-    } catch (e) {
-      return { text: "查状态失败：" + ((e && e.message) || String(e)) };
-    }
-  }
-
-  /* 确认卡与安全自检统一收敛在渲染层 app-im-agent.js（先解斜杠命令、轻聊免检、
-     高危工具指令单次模型精检），此处不再重复调 imGuard，避免每条消息跑两遍模型。 */
-  return imAskRenderer(cmd, raw);
-}
-
-function clipImText(s) {
-  const t = String(s || "").replace(/\s+/g, " ").trim();
-  return t.length > 300 ? t.slice(0, 300) + "…" : t;
-}
-
-/* 每个发送者最近一条结论（/last 用）：由 im:answer 与超时分支写入，都是已截断的可读文本。 */
-const imLastResult = new Map();
-
-ipcMain.handle("im:status", () => im().status());
-ipcMain.handle("im:config", (event, patch) => im().setConfig(patch));
-ipcMain.handle("im:whitelistAdd", (event, { channel, id } = {}) => im().addToWhitelist(channel, id));
-ipcMain.handle("im:audit", () => im().auditList());
-ipcMain.handle("im:auditClear", () => im().clearAudit());
-ipcMain.handle("im:qrStart", () => im().qrStart().catch((e) => ({ error: (e && e.message) || String(e) })));
-ipcMain.handle("im:qrPoll", (event, id) =>
-  im().qrPoll(id).catch((e) => ({ error: (e && e.message) || String(e) })),
-);
-ipcMain.handle("im:push", (event, payload) => im().push(payload));
-ipcMain.handle("im:guardResult", (event, payload) => {
-  const id = String((payload && payload.id) || "");
-  const w = imGuardWaiters.get(id);
-  if (w) w({ verdict: (payload && payload.verdict) || "ok", reason: (payload && payload.reason) || "" });
-  return { ok: !!w };
+const { imBroadcast, im } = require("./main/im-channel-ipc.js").registerImChannelIpc({
+  ipcMain, BrowserWindow, createImBridge, DATA, dshLog, errLog, dsh,
 });
-/* 渲染层固定 IM 会话跑完一轮后，把结论交回这里（imAskRenderer 在等它）。
-   迟到的回执（已超时 / 已被下一次覆盖）只回一行说明，不抛错、不假装成功。 */
-ipcMain.handle("im:progress", (event, payload) => {
-  const id = String((payload && payload.id) || "");
-  const text = String((payload && payload.text) || "").trim();
-  const w = imAnswerWaiters.get(id);
-  if (!w || !text || typeof w.reply !== "function") return { ok: false };
-  try {
-    const p = w.reply(text);
-    if (p && typeof p.catch === "function") p.catch(() => {});
-    return { ok: true };
-  } catch (_) {
-    return { ok: false };
-  }
-});
-ipcMain.handle("im:answer", (event, payload) => {
-  const id = String((payload && payload.id) || "");
-  const w = imAnswerWaiters.get(id);
-  if (!w) return { ok: false, error: "这一轮已经结束或超时了" };
-  clearTimeout(w.timer);
-  imAnswerWaiters.delete(id);
-  const body = String((payload && payload.text) || "").trim() || "（这一轮没有文字输出）";
-  imLastResult.set(String(w.sender || ""), clipImText(body));
-  w.resolve({ text: body });
-  return { ok: true };
-});
-
-/* ── 一站式凭据引导（面板「一键获取」背后的 IPC）─────────────────────────────
-   分工：校验 / 脱敏 / 真校验全在 im-guide.js（它不读 DOM、不落中间明文文件）；
-   这里只做转运 —— 值从渲染层递进来、结论回渲染层，一句判断都不做。
-   begin / cancel 只是「这一轮引导起在哪条会话上」的一行内存记录：渲染层要等那条会话
-   跑完才去取末条正文里的凭据块，所以它得知道「现在是哪一轮」。不落盘，进程退出即消失。
-   全部兜底成 {ok:false,error}、绝不 reject（与 dsh:browser 同口径，面板只判 ok）。 */
+/* ── 一站式凭据引导（面板「一键获取」背后的 IPC） */
 let imGuideInst = null;
 let imGuideRun = null; /* { sessionId, channel, at } */
 
@@ -10294,10 +8963,7 @@ ipcMain.handle("im:guideCancel", () => {
   return imGuideGuard(() => ({ ok: true, run: null }));
 });
 
-/* IM 头像图（im-avatar.js）：把应用图标做成圆形裁切安全的 512×512 PNG，产物落
-   数据目录（im-avatar/mtnode-avatar.png），按源文件 mtime+size 幂等复用。
-   判断全在 im-avatar.js；这里只给路径与数据目录，兜底 {ok:false,error}、绝不 reject
-   （与上面 im:guide* 同口径，面板只判 ok）。 */
+/* IM 头像图（im-avatar.js）：把应用图标做成圆形裁切安全的 512×512 PNG，产物落 */
 let imAvatarInst = null;
 
 function imAvatar() {
@@ -10359,10 +9025,7 @@ ipcMain.handle("mcp:selfTest", () =>
 /* 渲染层执行回执（mcp-bridge.js 跑完一帧后回传） */
 ipcMain.handle("mcp:interact", (event, params) => mcp().settle(params || {}));
 
-/* ── appHost 宿主桥的回执与流式旁路（应用窗口 / 插件窗口那一侧，见 app-host-bridge.js）──
- *   appHost:reply   主窗口渲染层跑完一帧后交回结果
- *   appHost:stream  agent 一轮的中间事件：渲染层 → 主进程 → 发起调用的那只应用 / 插件窗口
- * 两者都不认任何「客户端自报」的身份：回执只认 id，转发只认 callerKey（发起调用时登记的推送口）。 */
+/* ── appHost 宿主桥的回执与流式旁路（应用窗口 / 插件窗口那一侧，见 app-host-bridge.js） */
 ipcMain.handle("appHost:reply", (event, frame) => appHostBridge().settle(frame || {}));
 ipcMain.on("appHost:stream", (event, ev) => {
   try {
@@ -10393,10 +9056,7 @@ ipcMain.on("mcp:stream", (event, ev) => {
   }
 });
 
-/* ── 「Paseo 桥」面板（扩展能力管理 → 服务端 页里那一块）────────────────────────
-   面板要的是「桥脚本在哪、用哪个 Node 拉起、数据目录是哪个、provider 片段长什么样」，
-   这些都是**纯路径计算**（paseo/bridge-info.js，与桥自己的 --config / --check 同一份），
-   不需要拉起桥进程。真探活由面板上的「自检」按钮跑 --check（主进程 spawn，超时兜底）。 */
+/* ── 「Paseo 桥」面板（扩展能力管理 → 服务端 页里那一块） */
 ipcMain.handle("paseo:status", () => {
   try {
     const st = paseoInfo.bridgeStatus({
@@ -10484,25 +9144,14 @@ ipcMain.handle("paseo:check", async () => {
   });
 });
 
-/* ── 会话自己的浏览器（browser_* 工具面的宿主侧控制）────────────────────────
-   进程与 CDP 都在网关进程里（dsh/gateway/browser-host.mjs）；主进程只透传并
-   兜底成 {ok:false,error}。助手求助卡的「用真窗口打开 / 接管」与右栏实况
-   （view start/stop/input/mode）全走这一条。事件侧走既有的 dsh:event
-   （type:'browser-act' / 'browser' / 'browser-frame'）。
-   （本轮需求：右栏那排「打开浏览器 / 停止 / 名单」按钮与 'policy' 通道已下架。） */
+/* ── 会话自己的浏览器（browser_* 工具面的宿主侧控制） */
 ipcMain.handle("dsh:browser", (event, params) =>
   dsh()
     .browser(params)
     .catch((e) => ({ ok: false, error: (e && e.message) || String(e) })),
 );
 
-/* ── 真机调试（应用开发会话的 mtnode_gui）────────────────────────────────
-   工具面在运行时里（dsh/gateway/gui-plugin.mjs，只对「应用开发会话」这一档注册），
-   但 GUI 动作只有主进程能执行：BrowserWindow / webContents 注入脚本 / capturePage 截图
-   都在这里（见 mcp-gui-agent.js）。帧的路线与画布 / 数据库工具同一条桥：
-   运行时插件 → 网关 → 渲染层（renderer/app-nodes.js 的 handleGuiToolEvent）→ 这条 IPC
-   → 主进程执行 → kind:'gui' 原路回网关。与 dsh:browser 同一口径：兜底成 {ok:false,error}，
-   不 reject（模型拿到的是「这次 GUI 动作失败」而不是会话中断）。 */
+/* ── 真机调试（应用开发会话的 mtnode_gui） */
 ipcMain.handle("dsh:gui", (event, params) => {
   const p = params && typeof params === "object" ? params : {};
   return Promise.resolve()
@@ -10510,13 +9159,7 @@ ipcMain.handle("dsh:gui", (event, params) => {
     .catch((e) => ({ ok: false, error: (e && e.message) || String(e) }));
 });
 
-/* ── 开发调试（mtnode_dev · 「扩展能力管理 → 开发调试」总开关打开的那一轮）──────────
-   工具面在运行时里（dsh/gateway/dev-plugin.mjs，env MTNODE_DEV_DEBUG=1 才注册），
-   动作全在主进程执行（根目录 dev-agent.js）：起 `electron .` 要用 electron 二进制与
-   app.getAppPath()，CDP 截图 / 控制台也只有主进程能连。帧的路线与 mtnode_gui 同一条：
-   运行时插件 → 网关 → 渲染层（renderer/app-nodes.js 的 handleDevToolEvent）→ 这条 IPC
-   → 主进程执行 → kind:'dev' 原路回网关。兜底成 {ok:false,error}，不 reject。
-   现场（数据目录 / 仓库根 / 是否打包态 / electron 路径）由这里注入，dev-agent 不自己猜。 */
+/* ── 开发调试（mtnode_dev · 「扩展能力管理 → 开发调试」总开关打开的那一轮） */
 function devAgentOpts() {
   return {
     dataDir: DATA(),
@@ -10534,11 +9177,7 @@ ipcMain.handle("dsh:dev", (event, params) => {
     .catch((e) => ({ ok: false, error: (e && e.message) || String(e) }));
 });
 
-/* ── 语音输入（对话输入框的录音按钮）────────────────────────────────────────   透传到网关的 `speech` 方法：识别在网关拉起的运行时里用官方本地 SenseVoice 跑
-   （CPU、离线），主进程只搬运 WAV 字节与结果，不落盘、不进任何模型上下文。
-   与 dsh:browser 同一口径：兜底成 {ok:false,error}，不 reject。
-   注：语音权重（约 239MB）的**国内镜像默认源**在 dsh/main-dsh.js 的 speech() 收口处注入
-   （那才是主窗口与应用窗口 appHost 的公共入口），这里不重复一份。 */
+/* ── 语音输入（对话输入框的录音按钮）────────────────────────────────────────   透传到网关的 `speech` 方法：识别在网关拉起的运行时里用官方本地 SenseVoice 跑 */
 ipcMain.handle("dsh:speech", (event, params) =>
   dsh()
     .speech(params)
@@ -10553,20 +9192,7 @@ ipcMain.handle("dsh:speechState", (event, params) =>
     .catch((e) => ({ ok: false, error: (e && e.message) || String(e) })),
 );
 
-/* ── 活动流留痕（浏览器动作 / shell 命令 / 文件读写摘要）────────────────────
-   只写本机数据目录，只供界面回看与核对；**不进模型上下文**（用户已确认）。
-   push 由渲染层在收到 dsh 事件时调用（批量），query/clear 供面板使用。
-
-   ── 落盘与转发合批（本次需求 · 残余热点 ④）───────────────────────────────────
-   现场：渲染层已经把同一拍的活动攒成一批（renderer/app-browser.js 的 400ms 缓冲），
-   但主进程这侧仍是「一次 IPC = 一次开库 + 一次插入 + 一次清理」；而清理在长任务里
-   （库长到几千行）实测一条 push 要 26 ms @3000 行 / 126 ms @8000 行，长回答期间
-   每 400ms 就砸主线程一次（清理本身已按索引重写，见 activity-store.js 的 prune）。
-   这里再把**入口**合批：一个短窗口内的多批并成一次写盘、一次转发给隔离页。
-   对外口径不变（只改了「什么时候落」）：
-     · activity:query / activity:clear 先冲一次 → 读的人绝不会看到「刚推的还没落」；
-     · 退出（will-quit）再冲一次 → 不留尾巴；
-     · 窗口内没有新行就是空操作，不空转。 */
+/* ── 活动流留痕（浏览器动作 / shell 命令 / 文件读写摘要） */
 const ACTIVITY_PUSH_BATCH_MS = 150;
 let activityPushBuf = [];
 let activityPushTimer = 0;
@@ -10619,15 +9245,7 @@ ipcMain.handle("activity:clear", (event, params) => {
   return activityStore.clear(params, DATA());
 });
 
-/* ── 助手侧三股流（会话流 / 活动流 / 文件树）的进程隔离 ───────────────────────
-   任务 8/8：这三股流由一只**独立渲染进程**承载（assist-isolation.js 是宿主）。
-   主窗这一侧只做四件事，且全部是「转发 + 生命周期」：
-     ① 发布状态 patch（assist:iso:state）—— 真源仍是 S / BA / SF，旧的内嵌渲染路径一字未改；
-     ② 报矩形（assist:iso:bounds）—— WebContentsView 贴在会话区那一块上；
-     ③ 切档（assist:iso:set）—— 写 config.json 的 assist.isolation = off|on|window；
-     ④ 执行隔离页转回来的用户动作（assist:iso:act → 主窗 assist-iso:action）。
-   默认 off：一次 assistIso.open 都不会发生，界面与今天完全一样。
-   开关档位与回退口径写进 docs/assist-isolation.md §2、AGENTS.md 的目录约定。 */
+/* ── 助手侧三股流（会话流 / 活动流 / 文件树）的进程隔离 */
 const ASSIST_ISO_PAGE = join(__dirname, "renderer", "assist-isolated.html");
 const ASSIST_ISO_PRELOAD = join(__dirname, "preload-assist.js");
 /* 隔离页允许读的目录根：只认主窗公布过的那几个工作区（画布工作目录 / 会话工作区），
@@ -10770,10 +9388,7 @@ ipcMain.handle("assist:iso:readDir", (e, p) => {
   return sfReadDirOne(dir);
 });
 
-/* 运行中插话 / 暂停（dshSteer / dshPause → 网关 steer / pause）。
-   params = { reqId | cancelTag, sessionId?, text?|contentBlocks?(仅插话) }。
-   两条都是「趁本轮还在跑」的实时操作：任何异常一律 resolve 成 {ok:false,error}，
-   不 reject —— 渲染层拿到失败就当普通错误，不该在控制台里炸出 unhandled rejection。 */
+/* 运行中插话 / 暂停（dshSteer / dshPause → 网关 steer / pause）。 */
 ipcMain.handle("dsh:steer", (event, params) =>
   dsh()
     .steer(params)
@@ -10811,14 +9426,7 @@ ipcMain.handle("skill:add", (event, skill) => dsh().skillAdd(skill));
 
 ipcMain.handle("skill:remove", (event, name) => dsh().skillRemove(name));
 
-/* --------- 内置能力（Agent 指示 · 内置技能）：统一管理与「覆盖到源码」 ---------
-   真源内核在 agent-prompts-lib.js（三层取值：覆盖层 > agent-prompts/<id>.md > 代码内联默认）。
-   这里只做三件事：把运行环境（appRoot / exe 路径 / 数据目录 / 打包态 / 登录账号）交给内核、
-   暴露 IPC、把作者的写回限制在「ms2308 + 找得到可写源码根」。
-   · 源码根不能只看 app.getAppPath()：打包态它在 app.asar 里（不可写），而本机开发账号
-     ms2308 跑的就是 dist\win-unpacked 里的 exe —— 所以 exe 路径一起给内核，
-     由它按「含 main.js + mtnode-agent-skills/ 且可写」判定（见 agent-prompts-lib 的 candidateRoots）。
-   · 账号取自 authStore.state().user.username，和状态栏那套身份同源。 */
+/* --------- 内置能力（Agent 指示 · 内置技能）：统一管理与「覆盖到源码」 */
 const agentPromptsLib = require("./agent-prompts-lib.js");
 
 /* 当前登录账号（与状态栏 / 内置能力同一份 authStore，不新起来源）。
@@ -10856,6 +9464,148 @@ function builtinCapsCatalog() {
     texts: t.texts || {},
     skillOverrides: skills.names || [],
   });
+}
+
+function isDirectorAdmin() {
+  return String(currentAccount() || "").trim().toLowerCase() === "ms2308";
+}
+
+let _directorStore = null;
+function directorStore() {
+  if (!_directorStore) {
+    _directorStore = createDirectorStore({
+      getDataDir: DATA,
+      isAllowed: isDirectorAdmin,
+      log: (line) => console.log(line),
+    });
+  }
+  return _directorStore;
+}
+
+function registerDirectorIpc() {
+  const denied = () => ({
+    ok: false,
+    error: "仅测试管理员账号 ms2308 可使用导演台",
+    code: "E_ADMIN_ONLY",
+  });
+  const guard = (fn) => async (_e, arg) => {
+    if (!isDirectorAdmin()) return denied();
+    try {
+      return await fn(arg);
+    } catch (e) {
+      return { ok: false, error: String((e && e.message) || e) };
+    }
+  };
+  ipcMain.handle("director:access", () => ({
+    ok: true,
+    allowed: isDirectorAdmin(),
+    account: currentAccount(),
+  }));
+  ipcMain.handle("director:listProjects", guard(() => directorStore().listProjects()));
+  ipcMain.handle("director:getProject", guard((id) => directorStore().getProject(id)));
+  ipcMain.handle("director:createProject", guard((p) => directorStore().createProject(p)));
+  ipcMain.handle("director:saveProject", guard((p) => directorStore().saveProject(p)));
+  ipcMain.handle("director:deleteProject", guard((id) => directorStore().deleteProject(id)));
+  ipcMain.handle("director:ffmpegStatus", guard(() => directorMedia.ffmpegStatus(DATA())));
+  ipcMain.handle(
+    "director:importMedia",
+    guard((p) => {
+      const payload = p && typeof p === "object" ? p : {};
+      const pDir = directorStore().projectDir(payload.projectId);
+      return directorMedia.importMediaFile({
+        projectDir: pDir,
+        srcPath: payload.srcPath,
+        category: payload.category,
+      });
+    }),
+  );
+  ipcMain.handle(
+    "director:saveBase64",
+    guard((p) => {
+      const payload = p && typeof p === "object" ? p : {};
+      const pDir = directorStore().projectDir(payload.projectId);
+      return directorMedia.saveBase64Media({
+        projectDir: pDir,
+        base64: payload.base64,
+        ext: payload.ext,
+        category: payload.category,
+        prefix: payload.prefix,
+      });
+    }),
+  );
+  ipcMain.handle(
+    "director:pickFile",
+    guard(async (opts) => {
+      const o = opts && typeof opts === "object" ? opts : {};
+      const r = await dialog.showOpenDialog(mainWin || undefined, {
+        title: String(o.title || "选择文件"),
+        properties: o.multi ? ["openFile", "multiSelections"] : ["openFile"],
+        filters: Array.isArray(o.filters) ? o.filters : undefined,
+      });
+      if (r.canceled || !r.filePaths || !r.filePaths.length) return { ok: true, canceled: true, paths: [] };
+      return { ok: true, canceled: false, path: r.filePaths[0], paths: r.filePaths };
+    }),
+  );
+  ipcMain.handle(
+    "director:pickDir",
+    guard(async (opts) => {
+      const o = opts && typeof opts === "object" ? opts : {};
+      const r = await dialog.showOpenDialog(mainWin || undefined, {
+        title: String(o.title || "选择目录"),
+        properties: ["openDirectory", "createDirectory"],
+      });
+      if (r.canceled || !r.filePaths || !r.filePaths.length) return { ok: true, canceled: true, path: "" };
+      return { ok: true, canceled: false, path: r.filePaths[0] };
+    }),
+  );
+  ipcMain.handle(
+    "director:extractLastFrame",
+    guard((p) => {
+      const o = p && typeof p === "object" ? p : {};
+      let out = o.outputPath || "";
+      if (!out && o.projectId) {
+        const pDir = directorStore().projectDir(o.projectId);
+        out = path.join(pDir, "media", "frames", "tail_" + Date.now().toString(36) + ".png");
+      }
+      return directorMedia.extractLastFrame({
+        dataDir: DATA(),
+        videoPath: o.videoPath,
+        outputPath: out,
+      });
+    }),
+  );
+  ipcMain.handle(
+    "director:contactSheet",
+    guard((p) => {
+      const o = p && typeof p === "object" ? p : {};
+      let out = o.outputPath || "";
+      if (!out && o.projectId) {
+        const pDir = directorStore().projectDir(o.projectId);
+        out = path.join(pDir, "media", "sheets", "sheet_" + Date.now().toString(36) + ".png");
+      }
+      return directorMedia.buildContactSheet({
+        dataDir: DATA(),
+        videoPath: o.videoPath,
+        outputPath: out,
+        cols: o.cols,
+        rows: o.rows,
+        tileWidth: o.tileWidth,
+      });
+    }),
+  );
+  ipcMain.handle(
+    "director:renderTimeline",
+    guard((p) => {
+      const o = p && typeof p === "object" ? p : {};
+      return directorMedia.renderTimeline(
+        Object.assign({}, o, { dataDir: DATA() }),
+      );
+    }),
+  );
+  ipcMain.handle(
+    "director:exportNle",
+    guard((p) => directorMedia.exportNleBundle(p || {})),
+  );
 }
 
 ipcMain.handle("agentPrompts:list", () => builtinCapsCatalog());
@@ -10915,254 +9665,13 @@ ipcMain.handle("videoPrompt:discoverGlobalDocs", (event, p) =>
 );
 
 /* ---------------- MTNode 讨论区（UI 为可下载窗口插件，宿主 IPC 仍在此） ---------------- */
-const FORUM_IMG_MAX = 1080;
-const FORUM_IMG_BYTES = 3 * 1024 * 1024;
-
-function forumDir() {
-  return mk(join(DATA(), "forum"));
-}
-function forumLocalPath() {
-  return join(forumDir(), "messages.json");
-}
-function forumCachePath(id) {
-  const sid = String(id || "").replace(/[^\w.-]/g, "_");
-  return join(mk(join(forumDir(), "img")), sid + ".jpg");
-}
-function compressForumJpeg(raw) {
-  if (!raw || !raw.length) return { ok: false, error: I18n.t("无法读取该文件路径") };
-  if (raw.length > 20 * 1024 * 1024) return { ok: false, error: I18n.t("图片过大") };
-  let img;
-  try {
-    img = nativeImage.createFromBuffer(raw);
-  } catch {
-    return { ok: false, error: I18n.t("无法读取该文件路径") };
-  }
-  if (!img || img.isEmpty()) return { ok: false, error: I18n.t("无法读取该文件路径") };
-  const sz = img.getSize();
-  const maxSide = Math.max(sz.width || 0, sz.height || 0);
-  if (maxSide > FORUM_IMG_MAX) {
-    const scale = FORUM_IMG_MAX / maxSide;
-    img = img.resize({
-      width: Math.max(1, Math.round((sz.width || 1) * scale)),
-      height: Math.max(1, Math.round((sz.height || 1) * scale)),
-    });
-  }
-  let jpg = img.toJPEG(82);
-  if (jpg.length > FORUM_IMG_BYTES) jpg = img.toJPEG(70);
-  if (jpg.length > FORUM_IMG_BYTES) jpg = img.toJPEG(55);
-  if (jpg.length > FORUM_IMG_BYTES) return { ok: false, error: I18n.t("图片过大") };
-  const out = nativeImage.createFromBuffer(jpg);
-  const osz = out && !out.isEmpty() ? out.getSize() : sz;
-  return {
-    ok: true,
-    base64: jpg.toString("base64"),
-    mime: "image/jpeg",
-    bytes: jpg.length,
-    width: osz.width,
-    height: osz.height,
-  };
-}
-ipcMain.handle("forum:open", () => openWindowPlugin("forum"));
-ipcMain.handle("forum:close", (e) => {
-  const w = BrowserWindow.fromWebContents(e.sender);
-  if (w && !w.isDestroyed()) {
-    try { w.close(); } catch {}
-  }
-  return { ok: true };
-});
-ipcMain.handle("forum:mainFocus", () => {
-  /* 插件窗（内置讨论区）请求把主窗口亮出来：讨论区已不再自带登录入口（全 MTNode 唯一
-     登录入口是顶栏右上角 #btnAccount 的账户对话框），所以登录态失效时它关掉自己之后，
-     得由主进程把主窗口还原 / 前置 / 聚焦，用户才看得到那个唯一的登录按钮。
-     只做窗口层级的事：不打开任何对话框、不碰登录态，也不回传窗口内部信息。 */
-  try {
-    const mw = mainWin;
-    if (!mw || mw.isDestroyed()) return { ok: false, error: "no_main_window" };
-    if (mw.isMinimized()) mw.restore();
-    if (!mw.isVisible()) mw.show();
-    mw.focus();
-    return { ok: true };
-  } catch (err) {
-    return { ok: false, error: String((err && err.message) || err) };
-  }
-});
-ipcMain.handle("forum:getAuth", () => {
-  /* 登录态统一来自 auth-store（与顶栏 / 商店同源）；config.storeAuth 已废弃。 */
-  /* 只为拿一个 locale 字段，没必要再整份读 + parse 几十 MB：走 config 缓存 */
-  const c = loadConfigText(join(DATA(), "config.json"));
-  const cfg = (c && c.obj) || {};
-  const st = authStore.state();
-  return {
-    ok: true,
-    signedIn: !!st.loggedIn,
-    user: st.user || null,
-    locale: cfg.locale === "en" ? "en" : "zh",
-  };
-});
-ipcMain.handle("forum:setAuth", () => {
-  /* 兼容旧调用：会话不再写 config.json（避免两份 token 打架），登录态走 auth:* 通道。 */
-  return { ok: true, deprecated: true };
-});
-/* 论坛本地缓存结构：{ topics:[仅元数据], details:{[topicId]:{...}}, ui:{status,sort,q,lastReadAt} }。
-   旧版三房间（rooms{general,bug,improve}）文件视为过期缓存，读到即忽略并覆盖为新结构。 */
-const FORUM_TOPICS_MAX = 500;
-const FORUM_DETAILS_MAX = 200;
-const FORUM_TEXT_MAX = 20000;
-const FORUM_IMG_CACHE_MAX = 200;
-const FORUM_META_TEXT_MAX = 300;
-const FORUM_BODY_KEYS = ["text", "body", "content", "html", "messages", "posts", "replies"];
-
-function forumLocalDefault() {
-  return { topics: [], details: {}, ui: { status: "", sort: "", q: "", lastReadAt: 0 } };
-}
-function forumTopicMeta(t) {
-  if (!t || typeof t !== "object") return null;
-  const id = String(t.id || t.topicId || "");
-  if (!id) return null;
-  const meta = { id };
-  for (const k of Object.keys(t)) {
-    if (k === "id" || FORUM_BODY_KEYS.includes(k)) continue;
-    const v = t[k];
-    if (v === undefined || typeof v === "function") continue;
-    meta[k] = typeof v === "string" ? v.slice(0, FORUM_META_TEXT_MAX) : v;
-  }
-  return meta;
-}
-function forumDetailObj(d) {
-  if (!d || typeof d !== "object" || Array.isArray(d)) return null;
-  try {
-    const out = JSON.parse(JSON.stringify(d, (k, v) =>
-      typeof v === "string" && v.length > FORUM_TEXT_MAX ? v.slice(0, FORUM_TEXT_MAX) : v));
-    return out && typeof out === "object" && !Array.isArray(out) ? out : null;
-  } catch {
-    return null;
-  }
-}
-function forumNormalizeLocal(data) {
-  const out = forumLocalDefault();
-  const src = data && typeof data === "object" ? data : {};
-  const topics = Array.isArray(src.topics) ? src.topics : [];
-  out.topics = topics.map(forumTopicMeta).filter(Boolean).slice(0, FORUM_TOPICS_MAX);
-  const details = src.details && typeof src.details === "object" ? src.details : {};
-  for (const key of Object.keys(details)) {
-    const d = forumDetailObj(details[key]);
-    if (d) out.details[String(key)] = d;
-  }
-  const ui = src.ui && typeof src.ui === "object" ? src.ui : {};
-  out.ui = {
-    status: String(ui.status || "").slice(0, 32),
-    sort: String(ui.sort || "").slice(0, 32),
-    q: String(ui.q || "").slice(0, 200),
-    lastReadAt: Number(ui.lastReadAt || 0) || 0,
-  };
-  return out;
-}
-function forumPruneImageCache() {
-  /* 图片缓存按 imageId 存 forum/img/*.jpg；只保留最近 FORUM_IMG_CACHE_MAX 张（按 mtime） */
-  try {
-    const dir = join(forumDir(), "img");
-    if (!fs.existsSync(dir)) return;
-    const files = [];
-    for (const name of fs.readdirSync(dir)) {
-      if (!/\.jpg$/i.test(name)) continue;
-      const fp = join(dir, name);
-      let mtime = 0;
-      try { mtime = fs.statSync(fp).mtimeMs || 0; } catch {}
-      files.push({ fp, mtime });
-    }
-    if (files.length <= FORUM_IMG_CACHE_MAX) return;
-    files.sort((a, b) => b.mtime - a.mtime);
-    for (const f of files.slice(FORUM_IMG_CACHE_MAX)) {
-      try { fs.unlinkSync(f.fp); } catch {}
-    }
-  } catch {}
-}
-ipcMain.handle("forum:localLoad", () => {
-  try {
-    const p = forumLocalPath();
-    const data = readJson(p, null);
-    /* 旧结构（带 rooms）或损坏文件：忽略内容并覆盖为新结构 */
-    const isCurrent = data && typeof data === "object" && Array.isArray(data.topics) && !data.rooms;
-    if (!isCurrent) {
-      const empty = forumLocalDefault();
-      try { writeJson(p, empty); } catch {}
-      return { ok: true, data: empty };
-    }
-    return { ok: true, data: forumNormalizeLocal(data) };
-  } catch (err) {
-    return { ok: false, error: String((err && err.message) || err) };
-  }
-});
-ipcMain.handle("forum:localSave", (e, data) => {
-  try {
-    const clean = forumNormalizeLocal(data);
-    const ids = Object.keys(clean.details);
-    if (ids.length > FORUM_DETAILS_MAX) {
-      const keep = new Set(ids.slice(-FORUM_DETAILS_MAX));
-      for (const k of ids) if (!keep.has(k)) delete clean.details[k];
-    }
-    writeJson(forumLocalPath(), clean);
-    return { ok: true };
-  } catch (err) {
-    return { ok: false, error: String((err && err.message) || err) };
-  }
-});
-ipcMain.handle("forum:cacheImage", (e, opts) => {
-  try {
-    const id = String((opts && opts.id) || "");
-    const b64 = String((opts && opts.base64) || "");
-    if (!id || !b64) return { ok: false };
-    fs.writeFileSync(forumCachePath(id), Buffer.from(b64, "base64"));
-    forumPruneImageCache();
-    return { ok: true };
-  } catch (err) {
-    return { ok: false, error: String((err && err.message) || err) };
-  }
-});
-ipcMain.handle("forum:readCachedImage", (e, id) => {
-  try {
-    const fp = forumCachePath(id);
-    if (!fs.existsSync(fp)) return { ok: false };
-    const buf = fs.readFileSync(fp);
-    return { ok: true, dataUrl: "data:image/jpeg;base64," + buf.toString("base64") };
-  } catch (err) {
-    return { ok: false, error: String((err && err.message) || err) };
-  }
-});
-ipcMain.handle("forum:compressImage", (e, opts) => {
-  try {
-    const raw = Buffer.from(String((opts && opts.base64) || ""), "base64");
-    return compressForumJpeg(raw);
-  } catch (err) {
-    return { ok: false, error: String((err && err.message) || err) };
-  }
-});
-ipcMain.handle("forum:pickImage", async (e) => {
-  try {
-    const parent = BrowserWindow.fromWebContents(e.sender) || win();
-    const r = await dialog.showOpenDialog(parent, {
-      title: I18n.t("选择图像"),
-      properties: ["openFile"],
-      filters: [{ name: I18n.t("图像"), extensions: ["png", "jpg", "jpeg", "webp", "gif"] }],
-    });
-    if (r.canceled || !r.filePaths[0]) return { ok: false, error: "cancelled" };
-    const raw = fs.readFileSync(r.filePaths[0]);
-    return compressForumJpeg(raw);
-  } catch (err) {
-    return { ok: false, error: String((err && err.message) || err) };
-  }
+require("./main/forum-ipc.js").registerForumIpc({
+  ipcMain, BrowserWindow, dialog, nativeImage, fs, join, DATA, mk, readJson, writeJson,
+  loadConfigText, authStore, openWindowPlugin, getMainWin: () => mainWin, win, I18n,
 });
 
 /* ---------------- 插件报错 → 弹窗确认 → 可见会话自动修复：渲染层回执（消费方 renderer/app-repair.js） ---------------- */
-/* 报错总线只负责把错误推成弹窗（pluginRepair:error），「修没修好」只有渲染层那条新建的会话知道，
-   于是收尾两条回执都落在这里：
-   · `pluginRepair:report` —— 用户在那只窗里点了什么（shown / accepted / ignored / console / fail），
-     一律落主日志（error.log），事后能按插件复盘「报错 → 弹窗 → 修没修」整条链；
-   · `pluginRepair:result` —— 那轮修复会话的结论：判成真修好了才清掉该插件该错误码的去抖窗口
-     （同类错误再犯要能重新弹报告，而不是被 60s 窗口吞掉），并把「修完了」广播给所有还开着的窗
-     （主窗的插件卡片由 app-repair.js 自己刷，`pluginRepair:done` 是给各插件控制台窗预留的通知，
-     谁订阅谁刷、没人订阅也无副作用）。
-   两条都只回 { ok }，异常一律不外抛 —— 渲染层本来就吞异常，主进程更不该成为新的报错源。 */
+/* 报错总线只负责把错误推成弹窗（pluginRepair:error），「修没修好」只有渲染层那条新建的会话知道， */
 ipcMain.handle("pluginRepair:report", async (e, payload) => {
   try {
     const p = payload && typeof payload === "object" ? payload : {};
@@ -11212,29 +9721,14 @@ ipcMain.handle("pluginRepair:result", async (e, payload) => {
 
 /* ---------------- 窗口 ---------------- */
 
-/* 后台不降频（常驻编排器：用户切走是常态，定时器降频 / 渲染停摆都会让界面「看着不动」，
-   完成音 / 提问音那一拍也会被推迟到用户切回窗口 —— 用户报的「后台跑完没声音、切回来才响」）。
-   实测口径（2026-10，本机开发态 + 独立数据目录、单独探针复核）：
-     · 有这几项：最小化 150 秒 / 全屏遮挡 90 秒时，页面 document.hidden 恒为 false，
-       渲染层 2 秒心跳照跳（150 秒里 75 次）、AudioContext 时钟 1:1 前进（54.6s → 204.6s）、
-       队列清空后 21ms~2s 内就响；
-     · 去掉 backgroundThrottling:false 与这四条（对照组）：同样的最小化场景里定时器被降到
-       一分钟一跳、AudioContext 时钟停走 —— 那一拍就只能等切回窗口。
-   四个开关各管一段：renderer-backgrounding（后台进程降级）、background-timer-throttling
-   （定时器降频）、backgrounding-occluded-windows（被别的窗口盖住也当后台）、
-   CalculateNativeWinOcclusion（Windows 原生遮挡判定，会把"被整片盖住"当不可见并挂起页面）。
-   除此之外还有一道保险：主进程的完成音心跳（sound:watch → sound:tick，见 setSoundWatch），
-   让判定不 depend 渲染层定时器。改动前先看这两处的实测结论，别凭猜测删。 */
+/* 后台不降频（常驻编排器：用户切走是常态，定时器降频 / 渲染停摆都会让界面「看着不动」， */
 app.commandLine.appendSwitch("disable-renderer-backgrounding");
 app.commandLine.appendSwitch("disable-background-timer-throttling");
 app.commandLine.appendSwitch("disable-backgrounding-occluded-windows");
 app.commandLine.appendSwitch("disable-features", "CalculateNativeWinOcclusion");
 
 app.whenReady().then(() => {
-  /* Windows 系统通知（任务完成提醒）要求有 AppUserModelID，否则 new Notification 静默
-     不显示 / 显示成 electron.app.Electron。值必须与 build.json 的 appId 一致（NSIS 生成的
-     开始菜单快捷方式用的就是它）。开发态没有快捷方式，通知可能不弹 —— 渲染层还有
-     应用内完成卡片兜底（见 renderer/app-notify.js）。 */
+  /* Windows 系统通知（任务完成提醒）要求有 AppUserModelID，否则 new Notification 静默 */
   try {
     app.setAppUserModelId("com.mtnode.pipeline-console");
   } catch (e) {
@@ -11242,10 +9736,7 @@ app.whenReady().then(() => {
   }
   /* 隐藏原生窗口菜单栏（File/Edit/View/Window/Help），按键快捷方式由渲染层自行处理 */
   Menu.setApplicationMenu(null);
-  /* 全局音视频锁：上一个进程留下的残留锁文件，会让节点白白报「已有任务进行中」。
-     启动时清一次，但只清「写下这把锁的进程已经不在了」的那种（另一个还没退干净的实例
-     可能真的在跑任务，那种锁交给取锁时的活性判定，不在这里硬清）。
-     判定口径见 media-gen-global-lock.js 头部。 */
+  /* 全局音视频锁：上一个进程留下的残留锁文件，会让节点白白报「已有任务进行中」。 */
   try {
     const staleLock = loadMediaGenLock();
     let ownerAlive = false;
@@ -11270,12 +9761,7 @@ app.whenReady().then(() => {
   } catch (e) {
     errLog("[im] 通道初始化失败：" + ((e && e.message) || e));
   }
-  /* 会话转写（agentSessions）从 config.json 拆到 agent-sessions/：首次进入时迁移
-     （config.json 那种几十 MB 的会话已确认拆出后，dshConfig / localeFromDisk /
-     config:load 读的都只剩设置），迁移失败什么都保留原样（见 store 文件头）。
-     对账也在这一步：一次把索引与磁盘对齐，之后靠 .reconciled.json 跳过重扫。
-     全同步 —— 迁移要读那份旧 config.json（本机 75 MB），放这里才能保证渲染层第一次
-     config:load 拿到的就已经是拆完的形态（与 migrateLegacyStoreAuth 同口径）。 */
+  /* 会话转写（agentSessions）从 config.json 拆到 agent-sessions/：首次进入时迁移 */
   try {
     const sr = sessionStore().ensureReady(true);
     if (sr && sr.migrated) errLog("[sessions] 启动迁移完成");
@@ -11317,10 +9803,7 @@ app.whenReady().then(() => {
   mcp()
     .start()
     .catch(() => {});
-  /* 首绘主题：把 config.json 里的 theme 提前交给渲染层（additionalArguments → preload 暴露成
-     window.__MTNODE_BOOT_THEME__ → renderer/theme-boot.js 在 <body> 第一个子元素处就挂上
-     皮肤类），窗口底色也按它取 —— 否则亮色档开机先是主窗 backgroundColor 那屏深石墨，
-     一秒后才翻成浅灰（「旧样式残留」的另一半）。读盘走与 config:load 同一份缓存，零额外 I/O。 */
+  /* 首绘主题：把 config.json 里的 theme 提前交给渲染层（additionalArguments → preload 暴露成 */
   const bootThemeName = (() => {
     try {
       const c = loadConfigText(join(DATA(), "config.json"));
@@ -11356,29 +9839,12 @@ app.whenReady().then(() => {
       preload: join(__dirname, "preload.js"),
       /* 首绘主题（见上面 bootThemeName；preload.js 与 renderer/theme-boot.js 认这个前缀） */
       additionalArguments: ["--mtnode-theme=" + bootThemeName],
-      /* 主窗永不按「后台」对待：后台节流会把「任务跑完该响的那一拍」推迟到用户切回来。
-         （实测见上面四个命令行开关那段注释：有这一条时最小化 / 被盖住都照响）。
-         完成音与提问音只走渲染层 WebAudio，故「判定时机」另有一条主进程心跳兜底
-         （setSoundWatch）；命令行那四个开关是同一目的的全局兜底。 */
+      /* 主窗永不按「后台」对待：后台节流会把「任务跑完该响的那一拍」推迟到用户切回来。 */
       backgroundThrottling: false,
     },
   });
   mainWin.loadFile(join(__dirname, "renderer", "index.html"));
-  /* 放行三类权限，都只认本机页面（file: / 自定义协议）：
-       ① **媒体权限**（media / audioCapture / videoCapture）：Electron 默认拒绝一切权限请求，
-          语音输入（对话输入框的录音按钮，走 dsh 官方本地 SenseVoice）会直接拿不到 getUserMedia；
-       ② **剪贴板写入**（clipboard-sanitized-write）：渲染层自己的复制按钮走异步剪贴板 API 时
-          Chromium 要复查这条权限，此前它不是「被拒就是成功」，而是**一律拒** —— 用户看到的就是
-          「点复制按钮报错 / 复制失败」（设置页 API Key、画布节点 OUTPUT 面板都撞过）。
-          只放「写」，**不放 clipboard-read**（读剪贴板是另一件事，别顺手放开）。
-       ③ **全屏**（fullscreen）：Electron 39 里点击 `<video controls>` 原生全屏键或调
-          `requestFullscreen()` 会先向 session 申请 `fullscreen` 权限，未放行时点按钮静默无反应
-          （外部 `http(s):` 页面仍由 `isLocalPage(url)` 拒绝）。
-     其余权限（通知 / 定位 / 摄像头以外的…）仍走 Electron 默认拒绝 —— 要新增就显式加进下面三个
-     集合之一，不要整放开。两个 handler 都装：request 管「请求时批准」，check 管「已授权状态下
-     复查」。装在 loadFile 之后、用户点录音或全屏之前，时序上稳（handler 生效与页面加载无关）。
-     注：剪贴板这条路渲染层仍保留 preload 桥兜底（renderer/app-clipboard.js 的三级链路），
-     放行只是让最标准的 ① 也能直接用。 */
+  /* 放行三类权限，都只认本机页面（file: / 自定义协议）： */
   {
     const MEDIA_PERMISSIONS = new Set(["media", "audioCapture", "videoCapture"]);
     const CLIPBOARD_PERMISSIONS = new Set(["clipboard-sanitized-write"]);
@@ -11428,15 +9894,7 @@ app.whenReady().then(() => {
     }
     return { action: "deny" };
   });
-  /* ── 内嵌 webview 白名单（主窗只认一只 guest：DeepSeek 官网会话页）───────────────
-     页面侧用 <webview src="https://chat.deepseek.com/…" partition="persist:deepseek">
-     内嵌官网；主进程这一侧是唯一收口处，条件不满足就整笔拒挂（ev.preventDefault）：
-       · 总开关 webviewAttachAllowed（默认开，渲染层可经 api.webviewSetEnabled 关）；
-       · partition 必须正好是 persist:deepseek（guest 只能用这只专用会话，不碰主窗 session）；
-       · src 必须是 https 且 host 是 chat.deepseek.com（含子域），别的站一律不进。
-     放行后还把 webPreferences 改写成死值：guest 无 Node、开 contextIsolation 与沙箱、
-     同源策略不许关、不许再挂 webview，并且**剥掉渲染层传进来的 preload**（任何人写
-     preload= 都不生效）—— 内嵌官网不需要宿主桥，给了就等于把桥开到外网站上。 */
+  /* ── 内嵌 webview 白名单（主窗只认一只 guest：DeepSeek 官网会话页） */
   const DEEPSEEK_WEBVIEW_PARTITION = "persist:deepseek";
   /* 已挂上来的 guest 登记簿：只用于主窗关闭时一次性销毁（见下面的 closed 处理）。
      窗口最小化、切画布、切视图都**不**碰它 —— guest 的存活期就是主窗的存活期。 */
@@ -11454,7 +9912,9 @@ app.whenReady().then(() => {
   mainWin.webContents.on("will-attach-webview", (ev, webPreferences, params) => {
     const src = String((params && params.src) || "");
     const part = String((webPreferences && webPreferences.partition) || "");
-    if (!webviewAttachAllowed || part !== DEEPSEEK_WEBVIEW_PARTITION || !isDeepseekHost(src)) {
+    const isDeepseekGuest = webviewAttachAllowed && part === DEEPSEEK_WEBVIEW_PARTITION && isDeepseekHost(src);
+    const isSunoPreviewGuest = part === SUNO_PREVIEW_PARTITION && isSunoPreviewHost(src);
+    if (!isDeepseekGuest && !isSunoPreviewGuest) {
       ev.preventDefault();
       errLog(
         "[webview] 拒绝挂载 guest：" + (src || "(空 src)") + " partition=" + (part || "(空)") + " enabled=" + webviewAttachAllowed
@@ -11479,14 +9939,34 @@ app.whenReady().then(() => {
      外链（OAuth / 文档 / 帮助 …）一律交系统浏览器 —— 应用里不长第二张外网站。
      顺带登记这只 guest（主窗关掉时统一销毁），退出时自己摘掉自己。 */
   mainWin.webContents.on("did-attach-webview", (_e, guest) => {
+    const isSunoGuest = (() => {
+      try {
+        return guest.session === session.fromPartition(SUNO_PREVIEW_PARTITION);
+      } catch {
+        return false;
+      }
+    })();
+    if (isSunoGuest) {
+      guest.on("will-navigate", (navEv, navUrl) => {
+        if (!isSunoPreviewHost(navUrl)) {
+          navEv.preventDefault();
+          if (/^https?:\/\//i.test(String(navUrl || ""))) {
+            try { shell.openExternal(navUrl); } catch {}
+          }
+        }
+      });
+      guest.setWindowOpenHandler(({ url }) => {
+        const u = String(url || "");
+        if (/^https?:\/\//i.test(u)) {
+          try { shell.openExternal(u); } catch {}
+        }
+        return { action: "deny" };
+      });
+      return;
+    }
     deepseekGuests.add(guest);
     guest.once("destroyed", () => deepseekGuests.delete(guest));
-    /* guest 里按 F2 = 收回抽屉（用户口径：呼出后再按一次要收掉）。
-       F1–F4 的判键在主窗渲染层（renderer/app-status-keys.js），但焦点一旦落进这只
-       内嵌的 chat.deepseek.com，按键就只在 guest 里走，冒不到主窗 —— 于是「再按一次
-       收不回」的现场就是这么来的。这里在 guest 的 before-input-event 上把 F2 截下来
-       （不再传给网页），转给主窗渲染层走同一份 toggle。修饰键组合一律放行（Alt+F2 等
-       是系统 / DevTools 的键，不抢）。 */
+    /* guest 里按 F2 = 收回抽屉（用户口径：呼出后再按一次要收掉）。 */
     guest.on("before-input-event", (ev, input) => {
       const inp = input || {};
       if (inp.type !== "keyDown" || inp.key !== "F2") return;
@@ -11513,13 +9993,7 @@ app.whenReady().then(() => {
       return { action: "deny" };
     });
   });
-  /* 关闭主窗 = 按用户选过的口径处理：最小化到任务栏，还是退出程序。
-     口径存 config.json 的 window.closeAction（"ask" = 还没选过）：
-       · 第一次点 ✕ → 问一次，并把这次的选择记下来，以后直接按它执行；
-       · 设置里（设置 · 窗口）可随时改成 每次询问 / 最小化 / 直接退出。
-     最小化：不退出、不销毁渲染层，任务继续在后台跑（完成时仍由渲染层弹系统通知 + 应用内卡片）；
-     退出：markQuitting 后 app.quit，走 before-quit 那套收尾。
-     另外托盘菜单「退出」仍是直接退出（不弹这个询问）。 */
+  /* 关闭主窗 = 按用户选过的口径处理：最小化到任务栏，还是退出程序。 */
   let closeAsking = false;
   const minimizeMainWin = () => {
     try {
@@ -11700,17 +10174,7 @@ app.whenReady().then(() => {
     errLog("[minichat] 初始化失败：" + ((e && e.message) || e));
     miniChat = null;
   }
-  /* ── 应用窗口里的宿主快捷键（F1–F4 / Ctrl+Tab）────────────────────────────
-     现场（用户报的 bug）：应用窗口（mt-tex 等）里按这几颗键毫无反应 —— 判键那两份脚本
-     （renderer/app-status-keys.js、renderer/app-fim.js）只加载在主窗 index.html，
-     而应用窗口是另一只 BrowserWindow，页面还是应用自己的 index.html。
-     preload-app.js 现在给每个应用窗口无条件注入 renderer/app-hotkeys.js（只判键、只转发），
-     键经 "__mtnodeHostKey" 走到这里，按**主窗同一套语义**执行：
-       · "fim"     → 翻输入补全总开关（与 fim:setEnabled 同一条写盘 + 广播，主窗那颗
-                     #btnFim 与别的应用窗口一起跟上）
-       · "F1"      → 快捷会话小窗开 / 关（mini-chat-window.js 的 toggle，主进程是唯一实现）
-       · "F2/3/4"  → 主窗亮出来 + 聚焦，再经 "status:hotkey" 交给主窗渲染层走
-                     renderer/app-status-keys.js 的同一个 press（动作不另抄一份） */
+  /* ── 应用窗口里的宿主快捷键（F1–F4 / Ctrl+Tab） */
   ipcMain.handle("hostkey:run", async (e, key) => {
     const k = String(key || "");
     if (k === "fim") {
@@ -11749,11 +10213,7 @@ app.whenReady().then(() => {
     }
     return { ok: false, key: k, error: "unknown" };
   });
-  /* ── 截图标注工具（Ctrl + Alt + A）────────────────────────────────────────
-     拍屏 → 全屏置顶浮层里「像微信那样」框选关键区域 → 裁剪图上标注 + 写备注 →
-     成品 PNG 落 captures/、带编号清单的 Markdown 写进剪贴板（粘进 Agent 输入框即可）。
-     这几件事只有主进程能做：全局热键、置顶全屏窗、跨窗口抓屏、系统剪贴板。
-     注册失败（被别的程序占了）如实说明一次，绝不静默失效 —— 用户按了没反应最难查。 */
+  /* ── 截图标注工具（Ctrl + Alt + A） */
   try {
     screenshotTool = createScreenshotTool({
       BrowserWindow,
@@ -11769,10 +10229,7 @@ app.whenReady().then(() => {
       /* 「保存」= 系统另存为对话框；「打开文件夹」= 与文件树 / Markdown 阅读器同一条兜底出口 */
       dialog: dialog,
       reveal: (p) => revealInFolder(p),
-      /* Agent 要截屏时的询问窗（**兜底层**）：渲染层那只对话框（renderer/app-shot.js 的
-         askWhat：写一句话 + 可选本机图片路径）先问过用户，它点头点「开始截图…」才走到这里，
-         那时 payload 带 confirmed:true，这只原生窗就不再弹（见 shot:agent）。
-         只有老渲染层 / 没有对话框能力时才会落到这里 —— 抢屏之前仍然必须由用户点头。 */
+      /* Agent 要截屏时的询问窗（**兜底层**）：渲染层那只对话框（renderer/app-shot.js 的 */
       confirm: async (reason) => {
         const why = String(reason || "").trim();
         try {
@@ -11822,10 +10279,7 @@ app.whenReady().then(() => {
          用户口径是开机路径上不要这种拦截；状态仍可从 screenshotTool.hotkey() 读到。 */
       errLog("[shot] " + ((hk && hk.error) || I18n.t("全局快捷键不可用")));
     } else {
-      /* 热进程预热：这台机上「裸起一只 PowerShell」就要 158ms，加载截图那段 C# 再加 246ms ——
-         用户按快捷键的第一下会白等这四百来毫秒（实测串起来 1.1~1.3s 才见画面）。
-         启动后先把常驻解释器拉起来并编译一次（约 380ms，一次性），之后每次抓屏就只剩
-         130~180ms。放后台跑，不挡启动；失败也不影响一次性路径（runScript 自己会退回）。 */
+      /* 热进程预热：这台机上「裸起一只 PowerShell」就要 158ms，加载截图那段 C# 再加 246ms —— */
       setTimeout(() => {
         try {
           if (_shotCapture && typeof _shotCapture.warm === "function")
@@ -11857,10 +10311,7 @@ app.whenReady().then(() => {
     errLog("[shot] 初始化失败：" + ((e && e.message) || e));
     screenshotTool = null;
   }
-  /* 快捷会话小窗：应用重新拿到前台就把它抬回最上层（本次修复 —— 用户报「微信 Alt+A 截图
-     回来小窗整只不见了」）。为什么挂在「应用获得焦点」上：截图浮层在前台时去抢 Z 序会把
-     小窗糊到浮层上面（截出来的图里带着小窗），等用户回到 MTNode 任一窗口才说明这一趟结束了。
-     只抬 Z 序 / 静默显示，不抢焦点（revealTop 内部判断 wantOpen，关掉时什么都不做）。 */
+  /* 快捷会话小窗：应用重新拿到前台就把它抬回最上层（本次修复 —— 用户报「微信 Alt+A 截图 */
   app.on("browser-window-focus", () => {
     try {
       if (miniChat) miniChat.revealTop();
@@ -11870,10 +10321,7 @@ app.whenReady().then(() => {
     getDataDir: DATA,
     getMainWin: () => mainWin,
     appRoot: __dirname,
-    /* 桌宠独立进程的数据目录是 <数据目录>/pet，看不到主程序装在数据根 <数据目录>/node-runtime
-       的那份托管 Node —— 客户端没装 Node ≥22.19 时它只能退到 Electron 自带的 Node，被 dsh 0.2
-       拒绝（界面表现 =「dsh 运行时需要本机 Node ≥22.19」，只在 BongoChat 出现）。
-       把本进程已解析出的 dsh node 现状交给桌宠宿主，由 startPet 只挑「真 Node」下发。 */
+    /* 桌宠独立进程的数据目录是 <数据目录>/pet，看不到主程序装在数据根 <数据目录>/node-runtime */
     getDshNode: () => {
       try { return dsh().nodeInfo(); } catch { return null; }
     },
@@ -11897,10 +10345,7 @@ app.whenReady().then(() => {
     appRoot: __dirname,
     getAppVersion: () => app.getVersion(),
   });
-  /* 重后端注册中心：与上面两块同一段注册（数据目录同样原样传 DATA，别包箭头）。
-     不预置任何后端声明 —— 列表由 Agent 登记或人手动新增；插件里的本机后端
-     （视频 / 音乐 / 语音 / 渲染 / 数字人 / 出图 + 用户自建插件声明的后端）经
-     listPluginBackends 一起进「可查询」范围，Agent 查一处即可（见 br_admin list）。 */
+  /* 重后端注册中心：与上面两块同一段注册（数据目录同样原样传 DATA，别包箭头）。 */
   registerBackendRegistryIpc({
     getDataDir: DATA,
     getMainWin: () => mainWin,
@@ -11922,9 +10367,9 @@ app.whenReady().then(() => {
   registerManifestIpc();
   /* 质检节点的 IPC：qa:probe / qa:frames / qa:frametimes / qa:report / qa:templates（ffmpeg 只在本机跑，不联网） */
   registerQaMediaIpc();
-  /* 用户自建插件的启动体检（只读扫目录）：哪些插件没被加载、为什么，写进日志；
-     有问题的插件同时上报插件报错总线（弹窗 + 会话修复）—— 见 plugins/user-plugins.js */
-  try { runUserPluginsHealth(); } catch (e) { console.log("[user-plugins] health failed:", (e && e.message) || e); }
+  /* 导演台 IPC（仅测试管理员 ms2308，双重门禁：主进程 + 渲染层） */
+  registerDirectorIpc();
+  /* 后台任务延后至窗口首帧完成 */
   /* H3 等本地后端：此处只注册 IPC / 控制台窗；后端进程由退出收尾统一结束（见 before-quit） */
   /* 报错总线先 init：宿主模块在各自 register 里 registerPluginHost，之后失败即上报主窗 */
   initPluginErrorBus({ getMainWin: () => mainWin });
@@ -11932,10 +10377,7 @@ app.whenReady().then(() => {
      主窗口渲染层收到 mtnodeInstall:session / mtnodeInstall:openConsole 后新建修复会话 / 开控制台 */
   installHost.initInstallHost({
     getMainWin: () => mainWin,
-    /* DATA **本身就是**取数据目录的函数（const DATA = () => RESOLVED_DATA_DIR），这里必须原样传它。
-       真事故：写成 `getDataDir: () => DATA` 时，主进程拿到的「数据目录」是那个函数的**源码字符串**
-       （"() => RESOLVED_DATA_DIR"），于是 plugins/plugin-root.js 去读一个不存在的相对路径
-       config.json → 插件根目录一律读成「没设」→ 安装时宿主报一句 empty_dir。别再加那一层箭头。 */
+    /* DATA **本身就是**取数据目录的函数（const DATA = () => RESOLVED_DATA_DIR），这里必须原样传它。 */
     getDataDir: DATA,
     appRoot: __dirname,
     log: (line) => console.log(line),
@@ -12129,11 +10571,7 @@ app.whenReady().then(() => {
     getP2pManager: () => require("./compute/main-compute.js").getP2pManager(),
     log: (line) => errLog(String(line || "")),
   });
-  /* ── 本地模型显存释放（local-model-vram.js）─────────────────────────────
-     把各后端宿主登记的释放回调收进**一张表**：画布本地模型节点 / 应用出图入口走
-     「运行前先释放别人的、收尾再释放自己的」，顶栏那枚按钮也走同一张表。
-     宿主只 export vramHooks（自己认识自己的 stopBackend / POST /free），编排与
-     日志口径只在本模块一处 —— 宿主之间不互相 require（避免循环依赖）。 */
+  /* ── 本地模型显存释放（local-model-vram.js） */
   vramRelease.setVramContext({
     getDataDir: DATA,
     log: (line) => console.log(line),
@@ -12169,10 +10607,7 @@ app.whenReady().then(() => {
       } catch {}
     },
   });
-  /* ── 系统资源探针（perf-probe.js）：顶栏「性能」面板的读数口 ────────────────
-     perf:statics（静态事实）/ perf:sample（轻量：CPU + 内存 + GPU）/ perf:system
-     （慢项：磁盘剩余 + 网卡与实时网速 + TCP 连接数 + 后端端口监听）/ perf:ports。
-     端口表取各本地后端登记时填的 port（拿不到就不探，不编造端口号）。 */
+  /* ── 系统资源探针（perf-probe.js）：顶栏「性能」面板的读数口 */
   perfProbe.registerPerfIpc({
     getDataDir: DATA,
     getAppDir: () => APP_DIRS[0] || "",
@@ -12202,10 +10637,7 @@ app.whenReady().then(() => {
   /* 应用节点（画布上的 kind appnode）：清单 / 解析 / 数据根 / 工作目录内文件。
      数据根落在**画布工作目录**的 apps-data/<appId> 里（与应用中心窗口那份互不相干）。 */
   registerAppsNodeIpc({ getMainWin: () => mainWin, t: (s) => I18n.t(s) });
-  /* 应用宿主（用户自建应用）：根目录（config.json 的 apps.installDir，默认 <数据目录>/apps）/
-     云端目录拉取与缓存 / 安装·更新（同名冲突三态）· 卸载 / 导出 zip / 变更探测 / 独立窗口。
-     模型与图像生成只借这里的 apiCall / streamTextChat 内核，服务商与 Key 由 apps-store 自己
-     从本机配置解析 —— 应用窗口（window.appHost）见不到 Key、画布与文件系统。 */
+  /* 应用宿主（用户自建应用）：根目录（config.json 的 apps.installDir，默认 <数据目录>/apps）/ */
   registerAppsIpc({
     getDataDir: DATA,
     getMainWin: () => mainWin,
@@ -12290,7 +10722,7 @@ app.whenReady().then(() => {
         try { errLog(line); } catch {}
       },
     });
-    standaloneHostBridge.start().catch(() => {});
+    /* deferred until did-finish-load to speed up first paint */
   } catch (err) {
     try { errLog("[standalone] 启动桥接服务失败：" + ((err && err.message) || err)); } catch {}
   }
@@ -12299,6 +10731,12 @@ app.whenReady().then(() => {
   setQuitHandler(() => app.quit());
   mainWin.webContents.once("did-finish-load", () => {
     startBackgroundCheck(() => mainWin);
+    setImmediate(() => {
+      try { if (standaloneHostBridge) standaloneHostBridge.start().catch(() => {}); } catch {}
+    });
+    setTimeout(() => {
+      try { runUserPluginsHealth(); } catch (e) { console.log("[user-plugins] health failed:", (e && e.message) || e); }
+    }, 300);
   });
 });
 
@@ -12310,12 +10748,7 @@ app.on("window-all-closed", () => {
   app.quit();
 });
 
-  /* 退出时关闭 dsh 网关与全部运行时子进程，避免遗留孤儿进程。
-   插件后端（python / ComfyUI / Gradio / 管理服务……）也跟着一起收：MTNode 完全关闭之后，
-   它们没有理由继续占显存与端口（插件卡死 / 生成不响应时尤其明显）。
-     ① 下面这段同步收尾照旧（窗口、会话、dsh、MCP……）；
-     ② 再给「停插件后台进程」一个有上限的异步窗口（每个后端 / 整体都有上限），做完才真的退出。
-   两阶段靠 quitCleanupState 拦住重入：第一趟 preventDefault，收完自己再 app.quit()。 */
+  /* 退出时关闭 dsh 网关与全部运行时子进程，避免遗留孤儿进程。 */
 let quitCleanupState = "idle"; /* idle → running → done */
 app.on("before-quit", (ev) => {
   /* 从这里开始「真的要退出」：主窗的 close 拦截必须放行，否则退出会被自己藏进托盘。
@@ -12331,6 +10764,11 @@ app.on("before-quit", (ev) => {
   /* 快捷会话小窗：退出时收掉那只窗口（F1 已改窗内快捷键，没有全局热键需要注销了）。 */
   try {
     if (miniChat) miniChat.shutdown();
+  } catch (_) {}
+  try {
+    if (_sunoMcpInst && typeof _sunoMcpInst.closePreviewServer === "function") {
+      _sunoMcpInst.closePreviewServer();
+    }
   } catch (_) {}
   /* 函数节点运行线程：先终止 worker 再扫进程树 —— 节点不在运行态就不该有线程/进程。
      两步都要真的收干净（不是只点火），所以把 promise 拿在手上，和后面的插件收尾一起等。 */
@@ -12402,17 +10840,7 @@ app.on("before-quit", (ev) => {
   /* 截图抓屏的常驻 PowerShell（热进程）：退出时连它的子进程一起收干净，别留 300MB 的
      powershell.exe 挂在那儿等空闲超时。失败不拦退出。 */
   try { if (_shotCapture && typeof _shotCapture.dispose === "function") _shotCapture.dispose(); } catch {}
-  /* 退出瞬间交换（唯一的钩子）：托盘「退出 MTNode」/ 主窗 ✕ 选「退出程序」/ window-all-closed /
-     app:relaunch / 应用窗口的 appHost.quit() / 更新里的「立即重启」，最后都是 app.quit()，
-     所以只会走到这里一次。**但它不是无条件交换**：updater.js 里有一道进程内批准闸（swapApproved），
-     只有用户点过「重启并更新」（update:restartToApply → 交换器）才置位 —— 没置位时这里一个进程
-     都不起，回 not_approved，退出就只是退出（pending-swap.json 与旁路目录原样留给下次启动 /
-     用户点击）。批准之后才按磁盘判据拉交换器（有 pending-swap.json 且旁路目录还在）。
-     为什么**尽早**拉：helper 自己会等本进程真的退出才做那两次 rename，所以它跟下面的后端收尾
-     可以并行、不抢退出预算；而下面那批进程收干净 = 本进程退出时它们都不在了 = rename 的时候
-     没人占着安装目录里的文件（Windows 上只要有一个进程还开着那里面的 exe / dll，rename 就会被
-     顶回去）。三档结论（拉起来了 / 这台机器做不了 / 没起来）在 quitCleanup 末尾如实写日志。
-     唯一的例外是「重启应用」（app:relaunch）：新实例会在本进程退出前就起来，这一轮不交换。 */
+  /* 退出瞬间交换（唯一的钩子）：托盘「退出 MTNode」/ 主窗 ✕ 选「退出程序」/ window-all-closed / */
   const swapLaunch = swapOnQuit({ skip: quitForRelaunch ? "relaunch" : "" }).catch(() => null);
   /* ② 插件后台进程：本地后端进程树（vramShutdownAll 逐个走宿主的 hard()）+ 还在跑的安装进程树
      + 宿主持有的 Paseo daemon。都有上限，任何一项失败 / 超时都不拦退出，做完自己再 app.quit()。 */

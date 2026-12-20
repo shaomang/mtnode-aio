@@ -12,6 +12,173 @@
 
      本文件结构：EN 的键 = 中文原文（zh 界面直接回显键本身，不报错也不缺字），值 = 英文译文。 */
   var EN = {
+    /* ── 代理、音乐模型与 Suno 官方远程 MCP（suno_gen）── */
+    "代理": "Proxy",
+    "启用代理（SOCKS5 / HTTP）": "Enable proxy (SOCKS5 / HTTP)",
+    "仅对需要代理的海外服务（如 Suno）生效，不影响国内模型与其他直连节点。":
+      "Applies only to overseas services that require a proxy (such as Suno); never affects direct providers or nodes.",
+    "已保存（代理已启用）：": "Saved (proxy enabled): ",
+    "已保存（代理已关闭）": "Saved (proxy disabled)",
+    "配置代理": "Configure proxy",
+    "未启用代理": "Proxy disabled",
+    "未启用代理（可在「设置 → 网络 → 代理」中配置）": "Proxy disabled (configure in Settings → Network → Proxy)",
+    "音乐模型": "Music Models",
+    "音乐生成": "Music Gen",
+    "音乐": "Music",
+    "暂无音乐模型服务商，可点击上方内置预设或「＋ 添加」新建":
+      "No music model providers yet. Click the preset above or + Add to create one.",
+    "添加服务商 · 音乐模型": "Add Provider · Music Models",
+    "音乐模型 · 内置预设": "Music Models · Built-in Presets",
+    "（音乐模型）": " (music model)",
+    "已加入音乐预设：": "Added music preset: ",
+    "（请点击登录 Suno 账号完成授权）": " (click Sign in to Suno to authorize)",
+    "Suno 账号登录（OAuth 2.1 MCP）": "Suno Account Sign-in (OAuth 2.1 MCP)",
+    "已登录 Suno 官方 MCP": "Signed in to Suno official MCP",
+    "未登录 Suno 官方 MCP": "Not signed in to Suno official MCP",
+    "音乐生成（Suno MCP · 类 Suno Web 体验）": "Music Gen (Suno MCP · Suno Web experience)",
+    "音乐模型 / 风格 / 创意度 / 排除风格 / 人声 / 代理": "Music Model / Style / Weirdness / Exclude / Vocal / Proxy",
+    "音乐模型与账号": "Music Model & Account",
+    "音乐模型设置": "Music Model Settings",
+    "高级创作参数": "Advanced Creation Parameters",
+    "高级创作": "Advanced",
+    "曲库": "Library",
+    "灵感": "Simple",
+    "自定义": "Custom",
+    "纯音乐": "Instrumental",
+    "描述你想创作的歌曲灵感…（端口 0 连线优先）": "Describe the song you want to create… (port 0 overrides)",
+    "输入歌词，可用 [Verse] [Chorus] 结构标签（端口 0 连线优先）": "Enter lyrics with [Verse] [Chorus] tags (port 0 overrides)",
+    "风格标签，如 indie folk, warm guitar（端口 1 连线优先）": "Style tags, e.g. indie folk, warm guitar (port 1 overrides)",
+    "先试听再采纳 · 在「设置 → 音乐模型」添加并登录 Suno": "Preview before download · add & sign in to Suno under Settings → Music Models",
+    "▶ 试听": "▶ Preview",
+    "详情/歌词": "Details/Lyrics",
+    "详情": "Details",
+    "已加入风格：": "Added style: ",
+    "排除风格（Negative Tags）": "Exclude Styles (Negative Tags)",
+    "人声性别": "Vocal Gender",
+    "自动": "Auto",
+    "男声": "Male",
+    "女声": "Female",
+    "创意度（Weirdness）": "Weirdness",
+    "风格权重（Style Influence）": "Style Influence",
+    "Suno 曲目详情": "Suno Track Details",
+    "Suno 曲目": "Suno Track",
+    "▶ 加载在线试听（Range 流式 · 零落盘）": "▶ Stream preview (Range · zero disk write)",
+    "歌词 / 提示词": "Lyrics / Prompt",
+    "续写（Extend）": "Extend",
+    "起始时间（秒）": "Start time (sec)",
+    "输入续写歌词或段落描述（可选）": "Enter continuation lyrics or description (optional)",
+    "续写生成": "Extend Track",
+    "复用提示词与风格": "Reuse prompt & style",
+    "已填充到当前节点": "Applied to current node",
+    "网页打开": "Open on Web",
+    "Suno 曲库": "Suno Library",
+    "搜索歌名、风格或任务 ID…": "Search title, style, or task ID…",
+    "搜索 / 刷新": "Search / Refresh",
+    "Suno 曲库接口不可用": "Suno library API unavailable",
+    "正在读取曲库…": "Loading library…",
+    "读取曲库失败": "Failed to load library",
+    "来源：Suno 账号曲库（共 {n} 首）": "Source: Suno account library ({n} tracks)",
+    "来源：本机任务记录（共 {n} 条）": "Source: local task history ({n} items)",
+    "暂无匹配曲目": "No matching tracks",
+    "Suno 续写接口不可用": "Suno extend API unavailable",
+    "正在提交 Suno 续写任务…": "Submitting Suno extend task…",
+    "Suno 续写失败": "Suno extend failed",
+    "续写候选已就绪，请试听并采纳": "Extended candidates ready — preview and adopt",
+    "已续写并下载：": "Extended & downloaded: ",
+    "Suno 续写失败：": "Suno extend failed: ",
+    "Suno 专用代理（仅作用于 Suno，不影响其他模型与节点）":
+      "Suno-Only Proxy (applies only to Suno; never affects other models or nodes)",
+    "启用 Suno 专用代理（SOCKS5 / HTTP）":
+      "Enable Suno-only proxy (SOCKS5 / HTTP)",
+    "检测本机代理": "Detect local proxy",
+    "测试连通性 (Google)": "Test connectivity (Google)",
+    "仅 Suno 官方 MCP 与 Suno 音频试听/下载走此代理；DeepSeek、可灵、HappyWan 等所有其他节点始终直连。":
+      "Only Suno official MCP and Suno preview/download traffic use this proxy. DeepSeek, Kling, HappyWan, and all other nodes always connect directly.",
+    "保存代理配置失败": "Failed to save proxy settings",
+    "已保存（仅 Suno 走代理）：": "Saved (Suno only): ",
+    "已保存（Suno 代理已关闭，全部直连）": "Saved (Suno proxy disabled; all direct)",
+    "未检测到本机代理端口，请手动填写 socks5://host:port 或 http://host:port":
+      "No local proxy port detected. Enter socks5://host:port or http://host:port manually.",
+    "检测到候选代理：": "Detected candidate proxies: ",
+    "正在通过代理访问 Google 测试连通性…": "Testing proxy connectivity via Google…",
+    "代理连通成功：": "Proxy test succeeded: ",
+    "代理测试失败：": "Proxy test failed: ",
+    "无法连接到目标": "Could not reach target",
+    "代理接口不可用": "Proxy API unavailable",
+    "读取代理配置失败": "Failed to read proxy settings",
+    "代理测试失败": "Proxy test failed",
+    "Suno 官方 MCP 登录授权": "Suno Official MCP Authorization",
+    "正在检查 Suno 登录状态…": "Checking Suno sign-in status…",
+    "登录 Suno 账号": "Sign in to Suno",
+    "取消登录": "Cancel sign-in",
+    "刷新状态": "Refresh status",
+    "无法获取 Suno 状态": "Unable to read Suno status",
+    "代理已就绪：": "Proxy ready: ",
+    "未启用 Suno 专用代理（中国大陆直连可能超时）": "Suno-only proxy disabled (direct access may time out in mainland China)",
+    "已登录 Suno 官方 MCP · ": "Signed in to Suno MCP · ",
+    "未登录 Suno 官方 MCP · ": "Not signed in to Suno MCP · ",
+    "重新授权": "Re-authorize",
+    "Suno MCP 接口不可用": "Suno MCP API unavailable",
+    "已在浏览器打开 Suno 授权页，请完成登录…": "Suno authorization page opened in your browser…",
+    "Suno 音乐生成": "Suno Music Gen",
+    "Suno 音乐生成（官方远程 MCP · OAuth 2.1 + Suno 专用代理 · 支持先试听再采纳 MP3/WAV）":
+      "Suno Music Gen (official remote MCP · OAuth 2.1 + Suno-only proxy · preview before downloading MP3/WAV)",
+    "Suno 音乐生成（官方 MCP · 先试听再采纳 · 专用代理）":
+      "Suno Music Gen (official MCP · preview then adopt · scoped proxy)",
+    "Suno 登录 / 代理 / 模式 / 风格 / 先试听再采纳":
+      "Suno Sign-in / Proxy / Mode / Style / Preview before download",
+    "先试听": "Preview first",
+    "直下": "Auto download",
+    "账号与专用代理": "Account & Scoped Proxy",
+    "正在检查 Suno 状态…": "Checking Suno status…",
+    "登录 Suno": "Sign in to Suno",
+    "打开网络设置": "Open Network Settings",
+    "无法读取 Suno 状态": "Unable to read Suno status",
+    "代理：": "Proxy: ",
+    "未设专用代理": "No scoped proxy",
+    "已登录 · ": "Signed in · ",
+    "未登录 · ": "Signed out · ",
+    "浏览器已打开 Suno 授权页…": "Suno authorization opened in browser…",
+    "生成参数": "Generation Settings",
+    "创作模式": "Mode",
+    "灵感描述（simple）": "Simple prompt",
+    "自定义歌词与风格（custom）": "Custom lyrics & style",
+    "纯器乐（无人声）": "Instrumental (no vocals)",
+    "风格标签（端口 1 未接时生效）": "Style tags (used when port 1 is disconnected)",
+    "歌曲标题（可选）": "Song title (optional)",
+    "默认下载格式": "Default download format",
+    "先试听再采纳（免落盘 / 省下载积分）": "Preview before downloading (no disk write / saves download calls)",
+    "Suno 官方远程 MCP · 0=提示词/歌词 · 1=风格 · 2=控制 · 支持先试听再采纳":
+      "Suno official remote MCP · 0=Prompt/Lyrics · 1=Style · 2=Control · preview before download",
+    "取消 Suno 生成": "Cancel Suno generation",
+    "调用 Suno MCP 生成音乐": "Generate music via Suno MCP",
+    "输入灵感描述或歌词（或连接端口 0）": "Enter prompt or lyrics (or wire port 0)",
+    "先试听再采纳 · 点 ⚙ 登录 Suno 或配置代理": "Preview before download · click ⚙ to sign in or configure proxy",
+    "生成后自动下载首条曲目 · 点 ⚙ 配置": "Auto-download first track · click ⚙ to configure",
+    "试听": "Preview",
+    "试听流创建失败": "Failed to create preview stream",
+    "网页试听": "Web Preview",
+    "采纳 MP3": "Adopt MP3",
+    "采纳 WAV": "Adopt WAV",
+    "已采纳：": "Adopted: ",
+    "Suno 音乐节点需要文本来源（提示词 / 歌词 / 风格）": "Suno node requires a text source (prompt / lyrics / style)",
+    "Suno 音乐节点控制输入端子为端口 2": "Suno node control input is port 2",
+    "提示词 / 歌词": "Prompt / Lyrics",
+    "请输入提示词或歌词（或连接端口 0）": "Enter prompt or lyrics (or wire port 0)",
+    "正在调用 Suno MCP 生成音乐…": "Generating music via Suno MCP…",
+    "Suno 生成失败": "Suno generation failed",
+    "候选已就绪，请试听并采纳": "Candidates ready — preview and adopt",
+    "Suno 候选曲目已就绪，请在卡片中试听并采纳": "Suno candidates are ready — preview and adopt on the card",
+    "已生成并下载：": "Generated & downloaded: ",
+    "Suno 生成失败：": "Suno generation failed: ",
+    "正在下载采纳曲目": "Downloading adopted track",
+    "下载 Suno 音频失败": "Failed to download Suno audio",
+    "采纳下载失败：": "Adoption download failed: ",
+    /* ── 导演台（Director Console · 镜台 · 仅测试管理员 ms2308）── */
+    "导演台": "Director",
+    "导演台：剧本、资产、分镜、选片、音频与交付全链路工作台":
+      "Director Console: integrated script, assets, storyboard, review, audio & delivery workspace",
+    "导演台（测试管理员）": "Director (Test Admin)",
     /* ── 质检节点（qa_text / qa_image / qa_video / qa_audio / qa_file ·
        缺口文档 P0-4：按 JSON 评分标准打分 + 自动过关 / 失败上人工）── */
     "质检": "QA",
@@ -119,7 +286,6 @@
     "质检报告写不进去：": "Could not write the QA report: ",
     "读评分标准失败：": "Could not read the criteria: ",
     "工程目录不可用：": "Project folder is unavailable: ",
-    "已手动停止": "Stopped manually",
     "没有选质检模型：请在节点 ⚙ 设置里指定服务商与模型（要能看图就选视觉模型）":
       "No QA model selected: pick a provider and model in the node's ⚙ settings (choose a vision model if it must see images)",
     "服务商「{name}」在本机没有可用的文本模型：请在设置 · 模型服务里补上模型，或换一家服务商（要能看图就选视觉模型）":
@@ -129,7 +295,6 @@
     "服务商「{name}」还没填接口地址：请在「设置 · API/配置」里补上，再运行质检":
       "Provider \"{name}\" has no endpoint URL yet: fill it in under Settings · API/Config, then run QA",
     "思考强度（质检默认「无」）": "Thinking effort (QA defaults to Off)",
-    "思考": "Thinking",
     "这家服务商没有开启视觉（vision）：图片不会随请求下发，质检只能靠工具取证 —— 请在设置 · 模型服务里为它开启视觉，或换一家能看图的模型。":
       "This provider has vision turned off: images are not sent with the request, so QA can only gather evidence with tools. Turn on vision for it in Settings · Model services, or switch to a model that can see images.",
     "质检执行体未加载": "QA runtime not loaded",
@@ -237,9 +402,6 @@
     "已写入草稿：": "Inserted into the draft: ",
     "无法开始下载语音模型": "Cannot start downloading the speech model",
     "语音模型已就绪，再按一下录音": "Speech model is ready — press the mic again to record",
-    "正在下载语音模型（首次使用，约 239MB）":
-      "Downloading the speech model (first use, about 239 MB)",
-    "正在准备语音模型…": "Preparing the speech model…",
     "语音模型正在准备中…": "The speech model is still being prepared…",
     "语音模型准备失败：": "Speech model preparation failed: ",
     /* ── 全局语音输入（renderer/app-voice.js：状态栏最左那枚话筒，三态循环）──
@@ -313,7 +475,6 @@
     /* 浮窗标签与右键菜单的分组标题（都是短语，不是整句）：与上面两条「已开启」文案同源 */
     "持续转录": "Continuous dictation",
     "断句停顿": "Pause cutoff",
-    "语音输入已关闭": "Voice input is off",
     "语音输入（全局）": "Voice input (global)",
     /* ── AI 增强（话筒右侧那枚 ✨ 开关，renderer/app-voice.js）──
        文案出现在：开关 tooltip、右键快捷菜单那一行、设置 · 语音输入小节、浮窗说明与 toast。 */
@@ -335,8 +496,6 @@
     "用什么：": "Using: ",
     "（默认文本模型，可在「设置 · 语音输入」里关掉）":
       " (default text model; turn it off in Settings > Voice input)",
-    "开": "On",
-    "关": "Off",
     "正在 AI 增强…": "AI enhancing…",
     "已 AI 增强": "AI enhanced",
     "AI 增强：这一句无需修改": "AI enhance: nothing to fix in this sentence",
@@ -376,10 +535,8 @@
     "语音模型没能准备好：右键话筒 →「下载 / 检查语音模型」可以再来一次":
       "The speech model could not be prepared: right-click the mic and pick “Download / check the speech model” to try again",
     "正在检查语音服务…": "Checking the speech service…",
-    "上次失败：": "Last failure: ",
     "上次下载失败：": "Last download failed: ",
     "下载失败：": "Download failed: ",
-    "下载源": "Download source",
     "自动（国内优先）": "Auto (China mirrors first)",
     "用这个源重试": "Retry with this source",
     "语音模型尚未下载（首次使用约 239MB，本机识别，不上传）":
@@ -405,7 +562,6 @@
       "The speech model download failed (check your network and retry; if it keeps failing, pick another download source in settings)",
     "网络连不上下载源": "the download source is unreachable",
     "域名解析失败（可能被网络环境拦了）": "the domain could not be resolved (possibly blocked by the network)",
-    "下载超时": "the download timed out",
     "HTTPS 证书校验没过": "the HTTPS certificate check failed",
     "下载源返回了错误状态": "the download source returned an error status",
     "下到的文件校验不通过（可能被代理改坏了）":
@@ -427,7 +583,6 @@
     "分段（全局）：一整句说完（连续安静到「断句停顿」）才交一次识别，识别拿到的是完整一句；不再按时长切片、也没有句长封顶——只剩后端单次请求约 131 秒的硬顶。画布上的音频 / 视频节点转写同样按这一项逐句切分、每句一行。":
       "Segmentation (global): a sentence is sent for recognition once you stop (that much continuous silence = the pause cutoff), so the engine gets the whole sentence. Nothing is cut by length any more and there is no sentence-length cap — the only hard edge is the backend's ~131 s per request. Audio / video node transcription on the canvas segments by the same setting and outputs one line per sentence.",
     "最近一次失败：": "Last failure: ",
-    "识别语言": "Recognition language",
     "切片长度": "Chunk length",
     "切片长度（毫秒）": "Chunk length (ms)",
     "断句停顿（毫秒）": "Pause cutoff (ms)",
@@ -436,13 +591,10 @@
     "下载 / 检查语音模型": "Download / check the speech model",
     "正在检查语音模型…": "Checking the speech model…",
     "语音设置…": "Voice settings…",
-    "语音模型已就绪": "The speech model is ready",
     "先选好工作目录（或打开一张画布）再用语音输入":
       "Pick a working folder (or open a canvas) before using voice input",
     /* 转写 / 采集失败一律走这几句：原始英文错误（网关、DOMException 的 message）只用来判类型，
        不进 tooltip、浮窗与 toast；「服务未就绪」那一类另有上面成对的 tri 条文案。 */
-    "连不上语音服务（检查网络，或确认本地语音服务在运行）":
-      "Cannot reach the speech service (check your network, or make sure the local speech service is running)",
     "语音识别没能完成（稍后再试，或右键话筒 → 下载 / 检查语音模型）":
       "Speech recognition did not finish (try again, or right-click the mic → Download / check the speech model)",
     "麦克风权限被拒绝（到系统设置里允许本应用使用麦克风）":
@@ -452,7 +604,6 @@
       "The microphone is held by another program (close it and try again)",
     "麦克风没能启动（检查系统输入设备与权限）":
       "The microphone could not start (check your input device and permissions)",
-    "自动": "Auto",
     "中文": "Chinese",
     "粤语": "Cantonese",
     "日本語": "Japanese",
@@ -463,16 +614,9 @@
       "Read-only: sends resources/list and resources/read to this server; never calls its tools. stdio servers get a temporary process.",
     "正在连接服务器…": "Connecting to the server…",
     "资源 ": "Resources: ",
-    " 条": "",
     " · 模板 ": " · templates: ",
-    "读取失败": "Read failed",
-    "读取失败：": "Read failed: ",
-    "查看": "View",
-    "收起": "Collapse",
-    "读取中…": "Reading…",
     "复制 URI": "Copy URI",
     "已复制资源 URI": "Resource URI copied",
-    "复制失败：": "Copy failed: ",
     "（二进制内容，": "(binary content, ",
     " 字节，不在界面里展开）": " bytes — not expanded here)",
     "模板：": "Template: ",
@@ -511,9 +655,7 @@
     " 个（连入即视为已交，上传后该端子消失）": " (a wire counts as delivered; the terminal disappears after upload)",
     "已交 · ": "Delivered · ",
     " 件（撤回可把端子放回来，文件不删）": " (revoke brings the terminal back; files are kept)",
-    "上传": "Upload",
     "上传这个端子对应的文件（文件名要对得上）": "Upload the file for this terminal (the file name must match)",
-    "删除": "Delete",
     "撤回": "Revoke",
     "把该端子放回来重新交（交付目录里的文件不删）":
       "Bring this terminal back to deliver again (files in the delivery folder are kept)",
@@ -566,7 +708,6 @@
     "必填项都交齐了：确认后任务继续往下跑": "All required items are delivered: confirming lets the task carry on",
     "没定下文件名（含后缀）": "no file name (extension included)",
     "没交": "not delivered",
-    "（未命名）": "(unnamed)",
     "这一轮不交齐也放行：写清为什么没交、哪些需要额外交付 —— 下游 Agent 会读到这段说明（缺件影响后续时它该把本环节标为需人工）。说明可以留空，但空说明在交付目录里只会记成「（未填说明）」。":
       "This round is released even though not everything was delivered: write down why and what else must be delivered — the downstream agent reads this note (if the missing pieces affect it, it should mark its own step as needing a human). The note may be empty, but an empty note is recorded as “(no note given)” in the delivery folder.",
     "交付说明（为什么有些未交付 / 哪些需要额外交付）":
@@ -575,7 +716,6 @@
       "e.g. the third asset has no source file yet, so a placeholder moves things along; extra delivery: a vertical crop of the final cut, to be handed in next round",
     "本环节已放行 ": "This step has been released ",
     " 轮（逐轮留痕，可在交付目录回看）": " time(s) (each round is logged; see the delivery folder)",
-    "第 ": "Round ",
     "（未填说明）": "(no note given)",
     "返回补齐": "Back to fill in",
     "继续任务": "Continue task",
@@ -594,15 +734,12 @@
       "(every round is logged in the “undelivered notes” section of 交付清单.md in the delivery folder)",
     "已在未交齐的情况下放行 ": "Released with items missing ",
     " 轮：最近一轮（第 ": " time(s); latest round (round ",
-    " 轮）": ")",
     "（交付环节）": " (delivery step)",
     " 轮（": " (round ",
     "这些必填项是人工放行未交付的，不是交齐了：先评估缺件会不会影响本环节的产出 —— 会影响，就把本环节标为「需人工」并写清缺什么、要谁补，别硬跑；不影响，就照常做完并在正文里说明你是带着哪些缺件做的。":
       "These required items were released by a human, not delivered: first judge whether the missing pieces affect this step's output — if they do, mark this step as “needs a human” and state what is missing and who must supply it instead of running blind; if not, finish as usual and say in your reply which missing pieces you worked with.",
     "待交付端子都交齐了：在条带上点「确认交付完成」再往下跑（没交齐也能继续，只是会先弹确认窗要你说清原因）":
       "All pending terminals are delivered: click “Confirm delivery complete” on the ribbon to carry on (you may also continue with items missing — a dialog just asks you to explain why)",
-    "取消": "Cancel",
-    "添加": "Add",
     "文件名不能空：它就是这个端子的标签": "File name cannot be empty: it is this terminal's label",
     /* 交付以文件为单位（本轮需求本体）：条目名一旦不是「带后缀的文件名」就显式标「文件名待补」，
        交付必填判据也要挡住 —— 一句话类别描述不能冒充文件名。 */
@@ -640,11 +777,9 @@
     "已从清单删掉：": "Removed from the list: ",
     "（磁盘文件不动）": " (files on disk are untouched)",
     "待交付": "Pending",
-    "已交付": "Delivered",
     "选填": "Optional",
     "必填": "Required",
     "必填·Agent 已产出": "Required · produced by agent",
-    "文件": "File",
     /* 长任务「归属画布」（本轮需求：run 绑定的那张画布才是写入口，用户切画布不漂）：
        这一笔没写时的警告句 + 句尾那件东西的名字（交付节点 / 产出节点 / 长任务壳 …）。 */
     "归属画布已不在（或还没打开），这一笔没有写：": "The canvas this run belongs to is gone (or not open yet); nothing was written: ",
@@ -789,7 +924,6 @@
     "删除选中的节点 / 连线（也可以直接按 Delete 键）": "Delete the selected node / wire (or just press Delete)",
     "先点选一个节点或一条连线": "Select a node or a wire first",
     "在图里加一个": "Add a ",
-    "节点": " node",
     "这张画布没有可删除的长任务": "This canvas has no long-running task to delete",
     "没有找到这张长任务（可能已被删除）": "That long-running task was not found (it may already be deleted)",
     "任务已删除": "Task deleted",
@@ -801,7 +935,6 @@
     /* 条带右端的「▶ 启用并绑定」提为常驻主按钮后，「⋯ 更多」里那颗同名重复项收敛成
        「按当前图重跑」——它是 run 还活着时唯一能开新 run 的入口，名字与主按钮区分开。 */
     "按当前图重跑": "Re-run with the current graph",
-    "停用解绑": "Disable & unbind",
     "等你处理": "Waiting for you",
     "待确认记忆": "Memories to confirm",
     "图有问题": "Graph has problems",
@@ -975,7 +1108,6 @@
     "读不到这张任务（可能已被删除）。": "Cannot read this task (it may already be deleted).",
     "图版本 v": "Graph v",
     "运行中：": "Running: ",
-    " 步": " steps",
     "没有在跑的 run": "No run in progress",
     "当前 run 仍按启用那刻的 v": "The current run still follows v",
     " 在跑：重新启用才用新图": " — re-enable to run the new graph",
@@ -1090,7 +1222,6 @@
       "That model belongs to “{route}”: set the provider / route above to it first, then pick the model",
     "模型选型控件未就绪": "The model picker control is not ready",
     "重试次数": "Retries",
-    "{n} 次": "{n}×",
     "跟随全局默认 {n}": "Follow global default {n}",
     "留空 = 用全局默认 {n}": "Empty = use global default {n}",
     "驳回回跳到": "On reject, jump back to",
@@ -1283,7 +1414,6 @@
     "已存档": "Archived",
     "已录用 ": "Hired ",
     "，并录入模板库": " — also saved to the template library",
-    "已采纳": "Adopted",
     "已采纳为决策记录": "Adopted as a decision record",
     "已采纳为待办": "Adopted as a to-do",
     "并且**只输出一个 ```json 围栏**，字段：title, question, conclusion, rationale, evidence（数组）, dissent（数组，每项 {role, point, reason}，被否决的反对意见原文保留）, unresolved（数组）, assumptions（数组）, nextActions（数组，每项 {action, owner, due}）, confidence（高 / 中 / 低）。":
@@ -1377,7 +1507,6 @@
     "采纳为决策记录": "Adopt as decision record",
     "采纳并生成待办": "Adopt and create to-dos",
     "重发上一条消息": "Resend the last message",
-    "重新生成": "Regenerate",
     "长度预算": "Length budget",
     "需用户确认：": "Needs user approval: ",
     "项目没有可用工作区，无法写入建议文件":
@@ -1448,7 +1577,6 @@
       "No categories yet — click \"+ New category\" at the bottom left to add one.",
     "新的分类名称（≤12 字）": "New category name (≤12 chars)",
     /* 图标目录（app-team-icons.js）：分组名 + 图标标签 */
-    "角色": "Role",
     "角色扮演": "Role-play",
     "研发": "Engineering",
     "数据": "Data",
@@ -1476,11 +1604,9 @@
     "部署": "Deploy",
     "柱状图": "Bar chart",
     "趋势": "Trend",
-    "表格": "Table",
     "筛选": "Filter",
     "统计": "Statistics",
     "分析": "Analysis",
-    "配置": "Config",
     "监控": "Monitoring",
     "网络": "Network",
     "密钥": "Key",
@@ -1538,7 +1664,6 @@
     "已复制到「": "Copied to \"",
     "：专家 ": ": experts ",
     " 位、会话 ": " experts, ",
-    " 个会话": " chats",
     /* ── 团队：删除专家（保留会话）/ 删除会话 / 孤儿会话（本轮新增） ── */
     "删除该专家（保留其会话）": "Delete this expert (keep its chats)",
     "删除专家": "Delete expert",
@@ -1582,9 +1707,7 @@
     "④ 权限": "④ Permissions",
     "（未填岗位）": "(no title)",
     "基本信息": "Basic info",
-    "图标": "Icon",
     "人设": "Persona",
-    "简介": "Summary",
     "背景": "Background",
     "专长": "Expertise",
     "提示词": "Prompt",
@@ -1659,9 +1782,7 @@
     "已绑定局部批注": "Local annotation attached",
     "已生成修订版，可继续批注下一轮": "New revision generated — annotate the next round",
     "修订失败：": "Revision failed: ",
-    "全文批注": "Full-text annotation",
     "局部": "Local",
-    "局部批注": "Local annotation",
     "原文 / 全文批注": "Full",
     "输入批注内容…": "Type your annotation…",
     "批注内容": "Annotation content",
@@ -1693,10 +1814,8 @@
     "暂无批注":
       "No annotations yet",
     "删除批注": "Delete annotation",
-    "点击修改这条批注": "Click to edit this annotation",
     "点这里修改这条批注": "Edit this annotation",
     "只读回看，无法修改批注": "Read-only view — annotations cannot be edited",
-    "保存修改": "Save changes",
     "批注已更新": "Annotation updated",
     "批注内容不能为空": "Annotation content cannot be empty",
     "批注锚点文字已变更，可能已失效": "Anchor text changed — the annotation may be stale",
@@ -1710,7 +1829,6 @@
     "已回滚，该版现在是当前可编辑版":
       "Rolled back — this version is now the current editable one",
     /* 版本删除（两个批注窗共用同一套文案）与批注栏顶部的「修订模型设置」⚙ */
-    "删除版本": "Delete version",
     "删除此版": "Delete this version",
     "删除当前查看的版本；删的是最新版时自动回滚到上一个版本":
       "Delete the version you are viewing; deleting the latest one rolls back to the previous version",
@@ -1739,8 +1857,6 @@
       "Markdown editor is not ready (app-textedit.js)",
     "该文本节点内容只读（来自上游 / 拆分），不能编辑":
       "This text node's content is read-only (inherited from upstream or split) and cannot be edited",
-    "编辑": "Edit",
-    "保存": "Save",
     "文本节点 · 正文实时保存（改动自动落盘）":
       "Text node · body saves live (edits are persisted automatically)",
     "正文随节点保存持久化；批注与历史版本与「✎ 审阅」共用同一份记录":
@@ -1794,7 +1910,6 @@
       "This fact library body is empty — write something before reviewing",
     "（无可用文本服务商）": "(no text provider available)",
     "（自定义）": " (custom)",
-    "锚点文字已变更，批注可能失效": "Anchor text changed — annotation may be stale",
     /* ── 团队事实库（app-factlib.js / app-team.js / app-teamview.js / app-review.js） ── */
     "团队事实库": "Team fact library",
     "> 本文件是团队共享的事实库，可手动编辑；团队成员在回答事实性问题前会先查阅这里。":
@@ -2005,8 +2120,6 @@
     "图片落盘失败，无法插入":
       "Failed to write the image to disk — cannot insert it",
     /* ── 会话 / 助手输入框：正文里的内嵌图行 + 输入区上方那排胶囊（app-assist.js） ── */
-    "截图": "Screenshot",
-    "第 ": "Line ",
     " 行 · 点击定位到正文里的这一行":
       " · click to jump to this line in the message",
     "从正文里删掉这一行": "Delete this line from the message",
@@ -2066,7 +2179,6 @@
     "拖拽左边缘调整宽度": "Drag the left edge to resize",
     "已复制文件内容": "File content copied",
     "已复制文件路径": "File path copied",
-    "没有可复制的内容": "Nothing to copy",
     "没有可预览的内容": "Nothing to preview",
     "无法定位该文件的完整路径，只给你看文件名":
       "Cannot resolve the full path of this file — showing the name only",
@@ -2286,10 +2398,8 @@
     "向上拖拽加高计划清单 · 可拖到此刻放得下的最大值 · 双击回到默认最小高度":
       "Drag up to grow the plan list · it stops at the tallest height that actually fits right now · double-click to reset to its default minimum height",
     "当前最多": "max",
-    "执行中…": "Running…",
     "执行中": "In progress",
     "待执行": "Pending",
-    "已跳过": "Skipped",
     "继续执行": "Continue",
     "从第一条未完成的任务接着跑（剩余 ":
       "Resume from the first unfinished task (",
@@ -2334,7 +2444,6 @@
     "字": " chars",
     "最近": "last",
     "token": "tokens",
-    "思考": "reasoning",
     "状态：执行中": "Status: running",
     "状态：出错": "Status: error",
     "状态：已取消": "Status: cancelled",
@@ -2394,7 +2503,6 @@
     " 图": " Img",
     " 字": " chars",
     "安装": "Install",
-    "标准": "Standard",
     "参数": "Params",
     "插件": "Plugins",
     "存图": "Save img",
@@ -2423,7 +2531,6 @@
     "当前会话本轮 token 消耗（运行会话后显示）": "Current session round token usage (shown after a run)",
     "居中": "Fit",
     "结果": "Result",
-    "拒绝": "Deny",
     "聚合": "Aggregate",
     "类型": "Type",
     "浏览": "Browse",
@@ -2436,32 +2543,23 @@
     "隐藏线": "Hide wires",
     "简略": "Lite",
     "查找": "Find",
-    "启用": "Enable",
     "清除": "Clear",
-    "清空": "Clear all",
     "确定": "OK",
     "删除": "Delete",
     "试听": "Preview",
-    "条目": "Entry",
-    "停用": "Disable",
     "讨论": "Forum",
     "图像": "Image",
     "位置": "Location",
     "文本": "Text",
-    "卸载": "Uninstall",
     "移除": "Remove",
     "音频": "Audio",
-    "重做": "Redo",
-    "撤销": "Undo",
     "只读": "Read-only",
     "智能": "Agent",
     "逐条": "Per item",
     "助手": "Assistant",
     "最强": "Max",
-    "作者": "Author",
     " 副本": " copy",
     " 条线": " wires",
-    " 项）": " items)",
     " 字符": " chars",
     "版本 ": "Version ",
     "不使用": "Don't use",
@@ -2557,7 +2655,6 @@
       "Not set: this node follows the default model provider when it needs AI.",
     "来源:": "Source:",
     "来源：": "Source: ",
-    "连接 ": "Connected ",
     "另存为": "Save as",
     "筛选…": "Filter…",
     "删除 ": "Deleted ",
@@ -2572,10 +2669,7 @@
     "dsh 内核版本": "dsh kernel version",
     "已安装": "Installed",
     "已撤销": "Undone",
-    "已复制": "Copied",
     "已排版": "Laid out",
-    "已启用": "Enabled",
-    "已停用": "Disabled",
     "已重做": "Redone",
     "用户：": "User: ",
     "助手：": "Assistant: ",
@@ -2655,7 +2749,6 @@
     "服务商 ": "Providers ",
     "服务商：": "Provider: ",
     "复制请求": "Copy request",
-    "复制失败": "Copy failed",
     "复制文本": "Copy text",
     "复制摘要": "Copy summary",
     "工具调用": "Tool calls",
@@ -2751,7 +2844,6 @@
        这里不重复登记（撞键会被 smoke-filepeek 判红） */
     "轮次性能": "Round performance",
     "该轮按模型": "This round by model",
-    "LLM 用时": "LLM time",
     "墙钟用时": "Wall-clock time",
     /* 峰谷可见性（用户口径 · app-agent.js 的 tokPeakMark / tokPeakHoverText / tokPeakTip / tokPriceBrief）：
        「峰 / 谷」两个字的文字标记已下线，改成给左侧模型名 / 轮次标题**整段文字**上色 ——
@@ -2814,7 +2906,6 @@
     "移除该源": "Remove this source",
     "已安装 ": "Installed ",
     "已保存 ": "Saved ",
-    "已保存：": "Saved: ",
     "已处理 ": "Processed ",
     "已导入 ": "Imported ",
     "已启用 ": "Enabled ",
@@ -2878,7 +2969,6 @@
     "[图像] ": "[Image] ",
     "＋ 添加源": "+ Add source",
     "◉ 处理中": "◉ Processing",
-    "思考中": "Thinking",
     "✓ 批量 ": "✓ Batch ",
     "🐋 智能": "🐋 Agent",
     "操作失败：": "Operation failed: ",
@@ -2893,7 +2983,6 @@
     "等待结果…": "Waiting for result…",
     "对话失败：": "Chat failed: ",
     "服务商名称": "Provider name",
-    "复制失败：": "Copy failed: ",
     "画布名称": "Canvas name",
     "画布说明": "Canvas notes",
     "轨迹 · ": "Trace · ",
@@ -3219,7 +3308,6 @@
     "批量模式已开启（": "Batch mode on (",
     "请填写服务商名称": "Enter a provider name",
     "如「团队插件源」": "e.g. \"Team plugin source\"",
-    "输出 token": "Output token",
     "输入 token": "Input token",
     "思考强度：当前「": "Thinking effort: currently \"",
     "推理 token": "Reasoning token",
@@ -3338,7 +3426,6 @@
     "点击改为另一种（并记住）": "Click to switch to the other type (remembered)",
     "已手工指定为": "Manually set to ",
     "自动识别为": "Auto-detected as ",
-    "图像模型": "image model",
     "图像生成模型": "image generation model",
     "文本模型": "text model",
     "原服务商没有": "The previous provider has no ",
@@ -3426,7 +3513,6 @@
     "relay 已开": "relay on",
     "relay 未开": "relay off",
     "远程已开 · 接管 ": "remote on · taking over ",
-    " 条": " session(s)",
     "远程未开": "remote off",
     "正在远程接管 ": "Remote takeover: ",
     " 条会话": " session(s)",
@@ -3439,7 +3525,6 @@
     "脚本状态": "Script state",
     "文件不存在（打包白名单少了 paseo/？）": "File missing (is paseo/ missing from the packaging whitelist?)",
     "拉起用的 Node": "Node used to launch it",
-    "数据目录": "Data directory",
     "协议 / 最低 Paseo 版本": "Protocol / minimum Paseo version",
     "会话族工具": "Session-family tools",
     " 个（只给桥内部用，不进 MCP 的 tools/list）": " (bridge-internal only, never listed in MCP tools/list)",
@@ -3464,16 +3549,13 @@
     "开启服务端": "Start server",
     "关闭服务端": "Stop server",
     "已监听": "Listening",
-    "已关闭": "Stopped",
     "未监听（总开关已关）": "Not listening (master switch is off)",
     "地址（HTTP）": "Address (HTTP)",
     "令牌（Bearer）": "Token (Bearer)",
     "工具 / 资源 / 提示词": "Tools / resources / prompts",
     "监听信息": "Listener",
-    "已运行 ": "up ",
     " 分钟": " min",
     "本会话调用 ": "calls ",
-    " 次": " calls",
     "连接 ": "sessions ",
     "客户端标识": "Client id",
     "（未设置，仅用于审计归类）": "(unset; only used to group audit entries)",
@@ -3495,13 +3577,11 @@
     " · 放行的工具：": " · allowed tools: ",
     "关 · 应用内 Agent 只用手上的内置工具，不经 MCP 调生成": "Off · in-app agents use only their built-in tools, no MCP generation",
     "作业（本次运行内 · ": "Jobs (this run · ",
-    " 个）": ")",
     "（只在内存里：应用一关就清空）": "(memory only: cleared when the app closes)",
     "关闭自用回环": "Disable self loop",
     "开启自用回环": "Enable self loop",
     "自用回环已关闭": "Self loop disabled",
     "自用回环已开启（引擎重连后生效）": "Self loop enabled (takes effect when the engine reconnects)",
-    "进行中": "running",
     "复制配置片段": "Copy config snippet",
     "重置令牌": "Reset token",
     "重置 MCP 令牌": "Reset MCP token",
@@ -3537,8 +3617,6 @@
     "最近调用（审计 · 数据目录 mcp-audit/）": "Recent calls (audit · data folder mcp-audit/)",
     "暂无调用记录（第三方客户端调一次就会出现在这里）": "No calls yet (they appear here as soon as a third-party client calls once)",
     "原始 JSON-RPC 抓包（最近 ": "Raw JSON-RPC capture (last ",
-    " 条）": ")",
-    "（暂无）": "(none)",
     "MCP 服务端 ": "MCP server ",
     "本页没有可筛选的清单": "Nothing to filter on this page",
     "MTNode 作为 MCP 服务端：第三方客户端（Claude Code / Cursor / 自研 Agent）连进来操作本机 MTNode。开关、地址与令牌在右侧面板。": "MTNode as an MCP server: third-party clients (Claude Code / Cursor / your own agent) connect in and drive this machine's MTNode. The switch, address and token are in the panel on the right.",
@@ -3683,7 +3761,6 @@
       "Quality (applies to lossy JPG / WebP only)",
     "质量 ": "Quality ",
     "尺寸 ": "Size ",
-    "缩放 ": "Scale ",
     "居中裁剪": "center crop",
     "裁剪 ": "Crop ",
     "裁剪自源图 ": "cropped from ",
@@ -4049,10 +4126,8 @@
     "换行": "Wrap",
     "取消自动换行": "Disable wrap",
     "自动换行": "Wrap lines",
-    "刷新": "Reload",
     "重新加载文件": "Reload file",
     "复制全文": "Copy all",
-    "在文件夹中显示": "Show in folder",
     "拖拽调整大小": "Drag to resize",
     "用 YAML 阅读器打开": "Open in YAML reader",
     "点击用 YAML 阅读器打开": "Click to open in YAML reader",
@@ -4100,7 +4175,6 @@
     "低 · 150k": "Low · 150k",
     "中 · 300k": "Medium · 300k",
     "晚 · 450k": "Late · 450k",
-    "自定义": "Custom",
     "自定义触发线": "Custom trigger",
     "（单位：token，可填 100k – 500k；到这个数就压，与窗口大小无关）": "(tokens; 100k – 500k; compaction happens at this count, whatever the window size)",
     "自定义触发线要填 100k – 500k 之间的整数。": "The custom trigger must be an integer between 100k and 500k.",
@@ -4125,7 +4199,6 @@
     /* 设置 · 智能能力：联网搜索（DeepSeek 服务端工具，见 docs/deepseek-web-tools-probe.md） */
     "联网搜索（DeepSeek 服务端工具）": "Web search (DeepSeek server-side tools)",
     "当前服务商「{name}」不走 DeepSeek 官方协议，声明这两条工具会被上游拒绝，所以这里不可用；换成 DeepSeek 官方或 MTNode 中转即恢复。": "\"{name}\" does not speak the official DeepSeek protocol and would reject these two tool declarations, so this is unavailable here; switch back to DeepSeek official or the MTNode relay to enable it.",
-    "（未选择）": "(none selected)",
     /* 会话 · 助手消息的服务端工具扩展块（联网搜索 / 阅读链接的执行账本与引用来源） */
     "联网搜索": "Web search",
     "搜索 {n} 次": "{n} searches",
@@ -4190,7 +4263,6 @@
     "上游还没有可固化的内容：等它出值后再试": "Upstream has no content to freeze yet: wait until it produces a value and try again",
     "上游内容与本节点类型不符，无法固化（可换成对应的输入节点）": "The upstream content does not match this node type and cannot be frozen (switch to the matching input node)",
     "入参没取到值（": "Input parameter(s) got no value (",
-    " 个）：": "): ",
     "参数「{p}」没取到值：来源文本节点「{s}」挂着上游连线（继承态），它自己写的正文不参与取值 —— 请断开这根入线用正文，或先让上游出值": "Parameter \"{p}\" got no value: the source text node \"{s}\" has an inbound wire (inherit mode), so the text written in it does not take part in value resolution — disconnect that wire to use the text, or let the upstream produce a value first",
     "参数「{p}」没取到值：来源「{s}」暂时没有输出（上游还没跑或结果为空）": "Parameter \"{p}\" got no value: the source \"{s}\" has no output yet (upstream not run, or its result is empty)",
     "参数「{p}」没取到值：来源{kl}「{s}」自己还没有内容（没有上游可等，先给它填上内容 / 选好文件）": "Parameter \"{p}\" got no value: the source {kl} \"{s}\" has no content yet (there is no upstream to wait for — give it content / pick a file first)",
@@ -4346,7 +4418,6 @@
        的数据（或主进程回显），原样显示，不翻译 —— 别把 it.name 之类的值也塞进 I18n.t。
        状态标签的取值见 BR_STATE_TXT / brStateLabel()（切语言后跟着变）。 */
     "启动中": "Starting",
-    "异常": "Error",
     "接管": "Adopted",
     "免启动": "No launch needed",
     "＋ 登记工具": "+ Register tool",
@@ -4519,15 +4590,10 @@
     "未记到": "not recorded",
     /* 横轴缩放（本轮需求 · 轴身上滚轮做横向拉伸）：读数末尾那枚缩放倍数 + 它的 tooltip。
        未缩放时一个像素都不出现（读数的其余部分与上一版逐字相同）。 */
-    "缩放 ": "zoom ",
     "横轴已横向拉近 ": "Timeline stretched to ",
     "缩放 ": "zoom ",
     /* 工具族名（app-trajectory.js 的 TOOL_FAMILIES.label → familyLabel）：
        「联网」那一条表内别处已有（本文件上方，别重复登记：撞键会让后写的悄悄覆盖前一条）。 */
-    "写入与编辑": "Write & edit",
-    "交互与计划": "Interaction & planning",
-    "画布与自家工具": "Canvas & built-in tools",
-    "其它": "Other",
     "×（在轴上滚轮可继续拉近 / 拉远，双击轴或按 Esc 回全轴）":
       "× (wheel over the axis to stretch further in / out; double-click the axis or press Esc to go back to the full session)",
     /* 滑窗带拖动（本轮需求 · renderer/app-trajectory.js [23]）：带自己的 tooltip 加一句
@@ -4573,7 +4639,6 @@
     "这活看着要跑很久：可以把它提升为「长周期任务图」，重启后也能接着跑（会话里说一句我就给你搭）。": "This looks like hours of work: it can be promoted to a Long-running task graph that survives a restart (say the word in the chat and I will build it).",
     /* 「模式」chip 菜单（先拷问需求 / 纯净模式 / 自动续跑 / 显示思考 收进一只下拉，
        见 app-assist.js buildAgentModeMenu；助手栏那只 #assistModeMenu 同一套构件） */
-    "模式": "Modes",
     "以上开关都只作用于当前会话，随时可改": "All of these apply to this session only and can be changed at any time",
     "以上开关都只作用于右侧助手栏，随时可改": "All of these apply to the right-side assistant panel only and can be changed at any time",
     /* 「先拷问需求（grill-me）」（本次需求 · 会话窗口与助手栏模式菜单的第一枚，默认开） */
@@ -4617,7 +4682,6 @@
     "拖动调整浏览器画面高度（上下拖动；活动列表占剩下的高度）": "Drag to resize the browser view (up/down; the activity list takes the rest)",
     "筛活动…": "Filter activity…",
     "含其它会话": "Include other chats",
-    "清空": "Clear",
     "停止跟随": "Stop following",
     "跟随最新": "Follow latest",
     "正在跟随最新：有新活动就停在最新一条；点一下停止跟随（往上翻旧记录不被拽回底部）": "Following the latest: every new activity keeps the list at the newest row. Click to stop following (scrolling back through older rows will no longer pull you down).",
@@ -4632,7 +4696,6 @@
     "点击打开思考弹窗（上方为译文 / 原文两个标签页，原文按 Markdown 阅读模式显示）":
       "Click to open the thinking dialog (top tabs: translation / original, both shown in Markdown reading mode)",
     "思考原文": "Thinking (original)",
-    "原文": "Original",
     "重发失败：": "Resend failed: ",
     "这条会话已经不在，无法重发": "This session no longer exists, cannot resend",
     "已终止本轮": "This round has been stopped",
@@ -4676,7 +4739,6 @@
       "The live stream is empty (a stream nobody is receiving is still open): reconnecting…",
     "连接中…": "connecting…",
     "实况中": "live",
-    "未连接": "not connected",
     "已在独立窗口": "in its own window",
     /* 无窗口（headless）那只：会话自动拉起的默认形态（开发 / 会话过程中不弹真窗口） */
     "无窗口运行": "running windowless",
@@ -4684,7 +4746,6 @@
     "暂停画面更新（重新打开即恢复）": "Pause the picture (resume by clicking again)",
     "已收回：画面回到会话右边栏。": "Docked back: the picture is in the session's right panel again.",
     "浏览器": "Browser",
-    "运行中": "running",
     "未启动": "not started",
     "驱动中：": "driven by ",
     "你已接管": "you are driving",
@@ -4728,7 +4789,6 @@
     "撤掉这张卡": "Dismiss this card",
     "【我对上面审批的回答】": "[My answer to the approval above]",
     " · 已收口 ": " · settled ",
-    " 项": " item(s)",
     "提交失败：": "Submit failed: ",
     "点一下看大图": "Click to enlarge",
     "与画布无关：助手本轮不注册任何画布与应用工具，也不再注入整张画布快照，省 token；需要改画布时先关掉它": "Canvas-free: the assistant registers no canvas or app tools and no longer injects the full canvas snapshot, saving tokens; turn it off first when you do need canvas edits",
@@ -4944,7 +5004,6 @@
     /* 微信 / QQ 通道（renderer/app-im-bridge.js + im-bridge.js）：状态栏那颗 💬 与它的面板 */
     "微信 / QQ 播报与远控": "WeChat / QQ broadcast & remote control",
     "关闭面板（Esc）": "Close panel (Esc)",
-    "启用": "Enable",
     "我的 openid": "My openid",
     "先给机器人发一条消息，再从下方审计里「设为本人」":
       "Message the bot once, then use “This is me” in the log below",
@@ -5298,20 +5357,16 @@
     "语音识别没能完成（稍后再试）": "Speech recognition did not complete (try again later)",
     "语音转写需要工作目录：先打开一张画布（或选好工作目录）再试":
       "Speech-to-text needs a working directory: open a canvas (or pick a working directory) first",
-    "状态": "Status",
     "检查中…": "Checking…",
     "预计占用": "Estimated size",
     "识别模型约 239MB（首次使用自动下载到本机，离线可用）":
       "≈239MB model (downloaded to this machine on first use; works offline afterwards)",
     "识别语言": "Language",
-    "自动": "Auto",
     "下载源": "Download source",
     "自动（按官方顺序探测）": "Automatic (probe the official order)",
     "下载语音模型": "Download speech model",
     "重新检查": "Check again",
-    "下载中…": "Downloading…",
     "正在准备语音模型…": "Preparing the speech model…",
-    "关闭": "Close",
     "语音状态未知": "Speech status unknown",
     "状态与设置": "Status & settings",
     "安装失败：": "Install failed: "
@@ -5350,7 +5405,6 @@
       "Reference audio comes in on port 1 (an audio/video input node wired to port 2 counts as reference audio too); with the ports empty the voice picked in settings is used",
     "参考音频必须与参考文本成对提供（请在节点的「参考文本」框里填写，或把音频节点的「转写输出」接到端口 2）":
       "Reference audio and reference text must be provided as a pair (fill in the node’s “Reference text” box, or wire the audio node’s “transcript output” into port 2)",
-    "参考音频端子（端口 2 的音频）": "Reference audio port (audio from port 2)",
     "参考文稿口接的是音频 / 视频节点：先在它上面点「转录」，把它的转写输出接到本口就是参考文本（本节点不做转录）":
       "Port 2 is wired to an audio/video node: click “Transcribe” on that node first, then wire its transcript output here to become the reference text (this node never transcribes by itself)",
     "这个口上给的是音频 / 视频（不是文字，这里不会显示那串路径）：它会当本节点的参考音频用；参考文本请在框里填，或把音频节点的「转写输出」接到本口":
@@ -5378,7 +5432,6 @@
     "官方 Skill": "Official skill",
     "技能标题…": "Skill title…",
     "介绍这个技能能做什么…": "Describe what this skill does…",
-    "版本": "Version",
     "技能名（不可改）：": "Skill name (immutable): ",
     "标记为官方 Skill（ms2308）": "Mark as official skill (ms2308)",
     "选择 SKILL.md / 附件…": "Choose SKILL.md / extras…",
@@ -5476,7 +5529,6 @@
     "技能文件不能超过 1MB": "Skill file must be ≤ 1MB",
     "技能不能超过 1MB（当前 ": "Skill must be ≤ 1MB (now ",
     "文件为空": "File is empty",
-    "上传": "Upload",
     "我的": "Mine",
     "登录": "Sign in",
     "注册": "Register",
@@ -5503,9 +5555,7 @@
     "被下载 ": "Downloads ",
     "下载量": "Downloads",
     "点赞量": "Likes",
-    "最新": "Newest",
     "搜索模板或标签…": "Search templates or tags…",
-    "全部": "All",
     "暂无模板": "No templates yet",
     "没有匹配的模板": "No matching templates",
     "工坊加载中…": "Loading workshop…",
@@ -5546,7 +5596,6 @@
       " (pick a provider and model in each node's settings)",
     "（无可用模型）": "(No models available)",
     "工作目录无效，已改用默认目录": "Working directory was invalid; using the default directory",
-    "下载": "Download",
     "点赞": "Like",
     "已点赞": "Liked",
     "编辑": "Edit",
@@ -5556,10 +5605,7 @@
     "只读（内容来自上游，改就在上游改）": "Read-only (content comes from upstream; edit it there)",
     "切回 JSON 表单（逐键查看这份只读内容）": "Switch back to the JSON form (read this read-only content key by key)",
     "（只读内容：源码可看，改要在上游改）": " (read-only content: the source is viewable, edit it upstream)",
-    "确认删除": "Confirm delete",
-    "标题": "Title",
     "功能描述": "Description",
-    "标签": "Tags",
     "预览图像（可选，最长边 640）": "Preview image (optional, max side 640)",
     "选择预览图像": "Choose preview image",
     "清除预览": "Clear preview",
@@ -5588,7 +5634,6 @@
     "添加标签…": "Add a tag…",
     "最多 8 个标签": "Up to 8 tags",
     "无预览": "No preview",
-    "共 ": "Total ",
     " 个模板": " templates",
     "已登录": "Signed in",
     "未登录": "Not signed in",
@@ -5600,13 +5645,10 @@
     "已退出": "Signed out",
     "上一页": "Prev",
     "下一页": "Next",
-    "第 ": "Page ",
-    " 页": "",
     "将打开为新画布": "Will open as a new canvas",
     "粘贴 .mtnodes 的 Base64 内容：": "Paste Base64 of a .mtnodes file:",
     "模板标题…": "Template title…",
     "介绍这个模板能做什么…": "What this template does…",
-    "获赞": "Likes received",
     "被下载": "Downloads received",
     "图像尺寸与文件大小（用于评估视觉输入 token）":
       "Image size and file size (for estimating vision input tokens)",
@@ -5624,7 +5666,6 @@
     /* 运行队列汇总计数后缀（同 " running" / " waiting" 的用法：数量 + 后缀） */
     " 会话": " sessions",
     " 后端生成中": " backend generating",
-    "处理中": "Running",
     "等待中": "Waiting",
     "点击定位到节点": "Click to focus node",
     "节点不在当前画布": "Node is not on this canvas",
@@ -5665,7 +5706,6 @@
     "视频预览": "Video preview",
     "铺满 / 还原": "Fill the window / restore",
     "拖右下角调整大小": "Drag the bottom-right corner to resize",
-    "关闭（Esc）": "Close (Esc)",
     "加载中…": "Loading…",
     "加载模板中…": "Loading template…",
     "已从本地缓存导入": "Imported from local cache",
@@ -5841,7 +5881,6 @@
     " 天": "d",
     " 时": "h",
     " 分": "m",
-    " 秒": "s",
     "抽卡次数": "Roll count",
     "连续生成次数（1–10）；多次时输出命名为 #1、#2 …":
       "Sequential generations (1–10); multiple runs save as #1, #2 …",
@@ -5905,7 +5944,6 @@
       "Validation diffs node classes against the backend /object_info (skipped while the backend is down; never blocks generation)",
     "校验节点包": "Validate nodes",
     "正在按后端 /object_info 校验…": "Validating against the backend /object_info…",
-    "校验失败：": "Validation failed: ",
     "校验通过": "Validated",
     "缺节点包": "Missing node packs",
     "跳过校验（后端未运行）": "Skipped (backend not running)",
@@ -5968,7 +6006,6 @@
     "（左侧连线优先于直填；9001 参数端子也可覆写）":
       " (left port wire takes priority; also overridable via 9001 params port)",
     "（可在 9001 参数端子按此键名覆写）": " (overridable via 9001 params port using this key)",
-    " 张（连线优先）": " image(s) (wired port takes priority)",
     "留空 = 用工作流默认值": "Blank = workflow default",
     "端口没接数据时用这里的值": "Used when no wire feeds this port",
     "选择素材文件": "Choose media file",
@@ -6010,7 +6047,6 @@
     "立即延时并启用输出端目标": "Delay now and enable output targets",
     "已请求取消延时…": "Canceling delay…",
     "延时中… ": "Delaying… ",
-    "已取消": "Canceled",
     "已延时 ": "Delayed ",
     "延时已取消": "Delay canceled",
     "延时结束：": "Delay done: ",
@@ -6123,7 +6159,6 @@
     "创建 / 修改 / 删除绘制标记": "Create / update / remove marks",
     "排版与成组": "Layout & groups",
     "自动排版、创建组": "Auto-layout and create groups",
-    "应用": "App",
     /* 应用节点（kind appnode · renderer/app-appnode.js）*/
     "应用节点": "App node",
     "应用节点（钉一个应用 · 点开弹出独立窗口）": "App node (pin an app · opens its own window)",
@@ -6159,7 +6194,6 @@
     "正在读取本机应用…": "Reading local apps…",
     "本机还没有应用：先去「应用」页新建或下载一个，再回来绑到画布上。":
       "No apps on this machine yet: create or download one in the Apps page, then bind it here.",
-    "开发中": "in development",
     "已绑定应用：": "Bound app: ",
     "这张画布还没有工作目录": "This canvas has no working folder yet",
     "这张画布还没有工作目录：先在顶栏选一个文件夹":
@@ -6268,7 +6302,6 @@
     "识图：本会话已拒绝（不再提示）": "Vision: denied this session (no more prompts)",
     "识图：每次询问": "Vision: ask every time",
     "本会话允许": "Allow this session",
-    "每次询问": "Ask every time",
     "本会话拒绝": "Deny this session",
     "若智能任务报 mtnode_vision 失败 / 审批被禁用：点「始终允许」或「本会话允许」即可恢复识图。无人值守预设不会弹工具审批；需要逐项确认时请改用「工作区读写 · 逐项审批」。":
       "If mtnode_vision fails or approvals seem disabled: click Always allow or Allow this session. Unattended preset never prompts for tools; switch to Workspace write · approve each when you want prompts.",
@@ -6333,7 +6366,6 @@
     "共 {n} 个模型 · 新发现 {m} 个": "{n} models · {m} new",
     "加入所选模型": "Add selected models",
     "已加入 {n} 个模型（新发现 {m} 个）": "Added {n} models ({m} new)",
-    "添加": "Add",
     "提高供应商优先级": "Higher provider priority",
     "降低供应商优先级": "Lower provider priority",
     "供应商使用优先级（越小越优先）": "Provider priority (lower # = higher)",
@@ -6427,7 +6459,6 @@
     "，本次只交付第 1 通道（纯黑背景）原图。可改用 OpenAI 兼容 / Stability 生图，或关掉透明背景。":
       " — delivering only pass 1 (pure black background) this time. Switch to an OpenAI-compatible / Stability image provider, or turn transparent background off.",
     "透明背景完成（双通道差分抠图，耗时 ": "Transparent background done (two-pass matting, ",
-    " 秒）": " s)",
     "透明背景抠图未完成，已交付第 1 通道（纯黑背景）原图：":
       "Transparent matting incomplete; delivering the pass-1 (pure black background) image: ",
     "透明背景已开启：每次生成会出 2 张图（纯黑基准 + 严格对齐的纯白复刻），Token 与耗时约 2 倍":
@@ -6873,8 +6904,6 @@
     "清除自定义路径，回到应用默认数据目录":
       "Clear custom path and return to the app default data directory",
     "打开目录": "Open folder",
-    "在资源管理器中打开当前配置数据目录":
-      "Open the current config data folder in the file manager",
     "错误与崩溃日志": "Error & crash logs",
     /* 设置里的说明提示：无障碍短名（浮层的 aria-label），文案本身是上面那些原文 */
     "存储占用与清理说明": "Storage usage & cleanup — help",
@@ -6941,7 +6970,6 @@
     "打开日志文件夹": "Open logs folder",
     "在资源管理器中打开自动保存的日志目录":
       "Open the auto-saved logs folder in the file manager",
-    "日志目录：": "Logs folder: ",
     "error.log：": "error.log: ",
     "尚无 error.log": "No error.log yet",
     "最近崩溃报告：": "Latest crash report: ",
@@ -7001,11 +7029,9 @@
     "全部清理": "Clean all",
     "对所有有冗余的分类执行清理（逐类确认一次）":
       "Clean every category that has redundant data (one confirmation for all)",
-    "打开数据目录": "Open data folder",
     "在资源管理器中打开当前配置数据目录":
       "Open the current config data folder in the file manager",
     "即将清理：": "About to clean: ",
-    " 个文件": " files",
     "永久删除，不进回收站": "permanently deleted, not sent to the recycle bin",
     "非永久删除的项会先搬进系统回收站（失败时回退数据目录下的 .storage-clean 清理暂存区）；可在资源管理器里还原。":
       "Items that are not permanent are moved to the system recycle bin first (falling back to the .storage-clean staging folder in the data folder); restore them from the file manager.",
@@ -7013,14 +7039,12 @@
     "正在清理：": "Cleaning: ",
     "清理完成：释放 ": "Cleanup finished: freed ",
     "处理 ": "processed ",
-    " 项": " items",
     " 项失败（文件可能被占用）": " item(s) failed (files may be in use)",
     "已清理冗余文件，释放 ": "Redundant files cleaned, freed ",
     "统计失败：": "Measurement failed: ",
     "数据目录：": "Data folder: ",
     "合计 ": "Total ",
     " 个文件，其中可清理 ": " files, of which cleanable: ",
-    " 个文件）": " files)",
     "其中可清理 ": "cleanable ",
     " 个会话": " sessions",
     "清理这一类里没被引用的部分": "Clean the unreferenced part of this category",
@@ -7204,7 +7228,6 @@
     "我能看到当前画布、节点与配置，也可参考其他画布列表。\n可以说「总结画布」或「搭一个 xxx 工作流」。\n改节点图或删除画布前会请你确认。":
       "I can see the canvas, nodes, and settings, and can list other canvases.\nTry \"summarize the canvas\" or \"build a xxx workflow\".\nGraph edits or deleting a canvas will ask for confirmation.",
     "第{n}张参考图": "reference image {n}",
-    "内置": "Built-in",
     "内置技能": "Built-in skill",
     "不可卸载": "Locked",
     "内置技能不可卸载": "Built-in skills cannot be uninstalled",
@@ -7225,7 +7248,6 @@
     "运行中": "Running",
     "下载安装": "Download & install",
     "运行": "Run",
-    "停止": "Stop",
     "准备下载…": "Preparing download…",
     "读取清单…": "Reading manifest…",
     "下载中…": "Downloading…",
@@ -7235,7 +7257,6 @@
     "桌宠已安装": "Desktop pet installed",
     "（本地包）": " (local pack)",
     "桌宠安装失败：": "Desktop pet install failed: ",
-    "启动桌宠失败：": "Failed to start desktop pet: ",
     "卸载桌宠？将删除已下载的运行时文件。":
       "Uninstall the desktop pet? This deletes the downloaded runtime files.",
     "桌宠已卸载": "Desktop pet uninstalled",
@@ -7266,7 +7287,6 @@
       "Filter DSH plugins (by package name / row id)…",
     "筛选 DSH 插件（按包名 / 行 id / 描述）…":
       "Filter DSH plugins (by package, row id, or description)…",
-    "描述": "Description",
     "用途": "Purpose",
     "选择左侧插件查看说明": "Select a plugin on the left to see its description",
     "暂无描述": "No description",
@@ -7367,12 +7387,9 @@
     "更新运行时": "Update runtime",
     "任务节点": "Task Node",
     "任务": "Task",
-    "节点层": "Node layer",
     "节点层（收纳 · 展开子画布）": "Node layer (pack · expand sub-canvas)",
     "说明：此节点层收纳的内容与用途…":
       "Describe what this node layer packs and why…",
-    "展开": "Expand",
-    "收起": "Collapse",
     "进入内部画布": "Enter inner canvas",
     "展开后可将节点移入；或进入内部画布编辑":
       "After expand, move nodes in — or enter the inner canvas to edit",
@@ -7733,7 +7750,6 @@
     "开发架构": "Dev architecture",
     "小说写作": "Novel writing",
     "文本生成": "Text generation",
-    "视频生成": "Video generation",
     "音频生成": "Audio generation",
     /* 一级子菜单「视频生成 / 音频生成」成员名与新建节点默认标题（后端名） */
     "Minimax H3": "Minimax H3",
@@ -8159,7 +8175,6 @@
       "Increment the seed by +1 on every run. Off by default: voice keeps a fixed seed, so the same text yields the same audio every time; when on, each run reads it slightly differently",
     "输出目录": "Output folder",
     "文件名（可选）": "Filename (optional)",
-    "随机种子": "Randomize seed",
     "auto CPU offload（24G 推荐）": "auto CPU offload (recommended on 24G)",
     "提示词 · 歌词 · 节点内改时长/种子/输出路径":
       "Prompt · Lyrics · edit duration/seed/output on the node",
@@ -8290,7 +8305,6 @@
     "初始化是一整块资料库：上面写课题，左边放核心文件，右边放参考资料（都能直接贴 arXiv / DOI / 网页链接、写笔记或检索式）。点「开始处理」才会创建 research/ 目录并交给 agent 处理；以后加了新资料，这颗按钮变成「补充处理」，只处理新内容。":
       "Setup is one full-canvas library board: the topic on top, core files left, references right (both accept arXiv / DOI / web links, free notes and search queries). The research/ folder is only created — and handed to the agent — after you press “Start”; once new material arrives the button becomes “Supplement”, which only processes the new items.",
     "初始化": "Setup",
-    "初始化中…": "Setting up…",
     "课题": "Topic",
     "课题名称": "Topic name",
     "这张画布在研究什么": "What this canvas is researching",
@@ -8338,7 +8352,6 @@
     " 条（可改类型 / 可删）": " items (change type or remove)",
     "这条不要了": "Drop this one",
     "加入 ": "Add ",
-    " 条": " items",
     "网页链接": "Web link",
     "文字笔记": "Text note",
     "条目标题": "Item title",
@@ -8359,7 +8372,6 @@
     "已转 md": "converted",
     "仅摘要（存疑）": "abstract only (doubt)",
     "重试此条": "Retry this",
-    "剔除": "Drop",
     "把这一项改回待处理并让 agent 重跑": "Set this item back to pending and have the agent retry it",
     "这条不相关：从队列里去掉，并记进 literature/queries.jsonl":
       "Not relevant: remove it from the queue and log it to literature/queries.jsonl",
@@ -8370,7 +8382,6 @@
     " ｜ ": "  |  ",
     "完成 ": "done ",
     "开始处理（": "Start (",
-    " 条）": ")",
     "先写一个课题名（只要有课题名就能开始，资料以后再补）。":
       "Name the topic first (a topic is all you need to start; material can come later).",
     "这一轮没有新改动：先加文件 / 链接 / 笔记 / 检索式，或改课题与指示，再点「补充处理」。":
@@ -8385,8 +8396,6 @@
       "No changes yet: add a file / link / note / query, or edit the topic or instruction",
     "关掉这块初始化画布，回研究视图（进度在顶栏照常看得到）":
       "Close this setup board and return to the research view (progress stays visible in the top bar)",
-    "（已复制进 research/ 的文件会留着，重试可继续）":
-      " (files already copied into research/ are kept; retrying continues)",
     "先贴点什么：链接 / DOI / arXiv 编号 / 一段文字 / 检索式。":
       "Paste something first: a link / DOI / arXiv id / text / query.",
     "没认出任何条目。": "No item recognised.",
@@ -8411,7 +8420,6 @@
     "agent 在专用会话里逐篇处理；这一页可以关掉，进度会自己刷新":
       "The agent works through items in a dedicated session; you can close this and the progress keeps refreshing.",
     "重试失败的 ": "Retry ",
-    " 项": " failed",
     "待处理": "pending",
     "处理中": "running",
     "跳过": "skipped",
@@ -8479,7 +8487,6 @@
     /* 节级三档（与三层折叠并存：一个全篇档 + 每节可单独钉住） */
     "一句话": "One sentence",
     "一段话": "One paragraph",
-    "原文": "Original",
     "跟随全篇": "Follow the article",
     "每节右上角可单独钉住": "Pin any section from its own menu",
     "缺这一档，显示原文": "This level is missing; showing the original",
@@ -8846,7 +8853,6 @@
     "存档": "Archives",
     "新建": "New",
     "计划": "Plan",
-    "取消": "Cancel",
     "输入": "Input",
     "提交": "Submit",
     "选择": "Select",
@@ -8956,7 +8962,6 @@
     "执行节点": "Execute Node",
     "节点层/开发节点": "Node layer / Dev Nodes",
     /* ===== 开发节点（功能块 · 项目架构 · 绑定开发会话） ===== */
-    "开发": "Dev",
     "开发节点": "Dev node",
     "开发节点（项目架构 · 功能块）":
       "Dev Nodes (project architecture · module blocks)",
@@ -9234,7 +9239,6 @@
     /* ===== 开发节点 Agent 模型（本功能块 + 未自行选择的子功能块共用） ===== */
     "Agent 模型": "Agent model",
     "Agent 模型：": "Agent model: ",
-    "自动": "Auto",
     "自动（跟随默认）": "Auto (follow default)",
     "本轮：": "This round: ",
     "」）": ")",
@@ -9304,7 +9308,6 @@
     "更早会话": "Earlier session",
     "要求：": "Asked: ",
     "汇报：": "Reported: ",
-    "（另有 ": "(plus ",
     " 个更早会话未列出）": " older sessions not listed)",
     "（该功能块还没有开发 / 细化会话 · 说明还没真正动过手）":
       "(this block has no dev / refine session yet · it has never really been worked on)",
@@ -9504,7 +9507,6 @@
     "只隐藏对话框，问询继续在后台跑，完成后自动弹出":
       "Only hides the dialog; the ask keeps running in the background and pops up when done",
     "取消本轮问询": "Cancel this ask round",
-    "重试": "Retry",
     "【问询任务】请依据项目真实代码与该模块的开发进度，只读地回答下面的问题。":
       "[Ask task] Answer the following question read-only, based on the real project code and this module's progress.",
     "用户的问题：": "User's question: ",
@@ -9555,7 +9557,6 @@
     "文件不存在：": "File not found: ",
     "正在启动…": "Launching…",
     "已启动：": "Launched: ",
-    "启动失败：": "Launch failed: ",
     "启动失败": "Launch failed",
     "选择图标 · ": "Pick an icon · ",
     "选择颜色 · ": "Pick a color · ",
@@ -9701,7 +9702,6 @@
     "分支会话「": "Fork session ",
     "」？\n\n将复制该会话的全部消息与设置到新会话，原会话保持不变。": "? This copies all messages and settings to a new session; the original session stays unchanged.",
     "分支会话": "Fork Session",
-    "分支": "Fork",
     "归档会话「": "Archive session ",
     "」？\n\n会话将收起到底部「已归档」区，可随时恢复。": "? The session will be collapsed into the Archived section at the bottom; you can restore it anytime.",
     "归档会话": "Archive Session",
@@ -9713,7 +9713,6 @@
       "Pick the tool (a workflow-generation skill) and describe what you need. On confirm, a new standalone session bound to this canvas will run it (the canvas assistant stays untouched).",
     "工具（工作流生成技能）": "Tool (workflow-generation skill)",
     "构建要求": "Requirements",
-    "开始构建": "Build",
     "目标画布": "Target canvas",
     "仅显示工作流生成类技能": "Only workflow-generation skills",
     " 个可选工具": " tools available",
@@ -10396,11 +10395,6 @@
       "The default model from Settings · Default model — this node uses it while nothing is picked.",
     "不指定：本节点与未自行选择的内部节点跟随默认预设。":
       "Unset: this node and its inner nodes without their own pick follow the default preset.",
-    "本节点已选择：": "This node has picked: ",
-    "；其下未自行选择的内部节点一并使用它。":
-      " ; its inner nodes without their own pick use it too.",
-    "当前继承自「": "Currently inherited from \"",
-    "」：": "\": ",
     "；在此单独选择后，本节点改用它。":
       " ; pick one here to make this node use that instead.",
     "已按本工具节点的「AI 调用」设定运行内部 ":
@@ -10841,7 +10835,6 @@
     "已回收 ": "Reclaimed ",
     "回收 ": "reclaimed ",
     " · 回收 ": " · reclaimed ",
-    "执行失败": "Execution failed",
     "函数运行没有返回结果（主进程 fn:run）":
       "Function run returned no result (main-process fn:run)",
     "函数运行时未就绪（主进程未暴露 fn:run）——请重启 MTNode 后再试":
@@ -10856,7 +10849,6 @@
      中文为真源，以下为英文档译文。文案出现在顶栏面板与运行前后的提示上。 */
   Object.assign(EN, {
     "本地模型显存": "Local model VRAM",
-    "显存": "VRAM",
     "显存与本地模型": "VRAM & local models",
     "本地模型显存（释放其他后端的显存 / 查看谁占着卡）":
       "Local model VRAM (free other backends / see what holds the GPU)",
@@ -11152,7 +11144,6 @@
     "复制失败：无法创建画布节点": "Copy failed: cannot create the canvas node",
     "已复制为独立节点：": "Copied as a standalone node: ",
     /* ── 素材节点（kind asset）：内容条目即端子 · body 内容列表 ── */
-    "视频": "Video",
     "无效的输入端子": "Invalid input port",
     "内容 ": "Item ",
     "内容端子 ": "Content port ",
@@ -11653,7 +11644,6 @@
     "1x（仅重编码）": "1x (re-encode only)",
     "控制输入（触发后处理）": "Control input (trigger post-process)",
     "源视频（待处理的视频）": "Source video (to process)",
-    "源视频": "Source",
     "可选素材 ": "Optional asset ",
     "素材 ": "Asset ",
     "后处理节点控制输入端子为端口 0":
@@ -11876,7 +11866,6 @@
     "启用中…（首次加载模型可能几分钟，按钮已置灰）":
       "Enabling… (the first model load can take minutes; the button is disabled)",
     "停用中…": "Disabling…",
-    "控制台": "Console",
     "重装": "Reinstall",
     /* 本轮需求：插件卡片的入口 —— 卡片本体不再可点，信息走封面右上角那颗 ⓘ */
     "插件信息": "Plugin info",
@@ -12288,37 +12277,49 @@
       agentCtx: 1,
       logoSub: 1,
     };
-    doc.querySelectorAll("[data-i18n]").forEach(function (el) {
-      if (skipLive[el.id]) return;
-      var key = el.getAttribute("data-i18n");
-      if (key) el.textContent = t(key);
-    });
-    doc.querySelectorAll("[data-i18n-title]").forEach(function (el) {
-      var key = el.getAttribute("data-i18n-title");
-      if (!key) return;
-      var val = t(key);
-      /* 键位不再并进 hover 提示：顶栏图标按钮的可见文字已说明自身，键位只由
-         renderer/app-keys.js 读 index.html 的 data-shortcut 生效。 */
-      /* 顶栏入口用 data-tip 做即时 hover 提示（原生 title 有延迟）：
-         .btn-ico = 图标按钮，.tb-view = 画布 / 会话 / 专家团三颗视图按钮。 */
-      if (
-        el.classList &&
-        (el.classList.contains("btn-ico") || el.classList.contains("tb-view"))
-      ) {
-        el.setAttribute("data-tip", val);
-        el.removeAttribute("title");
-      } else {
-        el.title = val;
+    var els = doc.querySelectorAll(
+      "[data-i18n],[data-i18n-title],[data-i18n-placeholder],[data-i18n-html]",
+    );
+    for (var i = 0; i < els.length; i++) {
+      var el = els[i];
+      var key;
+      if (!skipLive[el.id] && el.hasAttribute("data-i18n")) {
+        key = el.getAttribute("data-i18n");
+        if (key) {
+          var nextTxt = t(key);
+          if (el.textContent !== nextTxt) el.textContent = nextTxt;
+        }
       }
-    });
-    doc.querySelectorAll("[data-i18n-placeholder]").forEach(function (el) {
-      var key = el.getAttribute("data-i18n-placeholder");
-      if (key) el.placeholder = t(key);
-    });
-    doc.querySelectorAll("[data-i18n-html]").forEach(function (el) {
-      var key = el.getAttribute("data-i18n-html");
-      if (key) el.innerHTML = t(key);
-    });
+      if (el.hasAttribute("data-i18n-title")) {
+        key = el.getAttribute("data-i18n-title");
+        if (key) {
+          var val = t(key);
+          if (
+            el.classList &&
+            (el.classList.contains("btn-ico") || el.classList.contains("tb-view"))
+          ) {
+            if (el.getAttribute("data-tip") !== val) el.setAttribute("data-tip", val);
+            if (el.hasAttribute("title")) el.removeAttribute("title");
+          } else if (el.title !== val) {
+            el.title = val;
+          }
+        }
+      }
+      if (el.hasAttribute("data-i18n-placeholder")) {
+        key = el.getAttribute("data-i18n-placeholder");
+        if (key) {
+          var nextPh = t(key);
+          if (el.placeholder !== nextPh) el.placeholder = nextPh;
+        }
+      }
+      if (el.hasAttribute("data-i18n-html")) {
+        key = el.getAttribute("data-i18n-html");
+        if (key) {
+          var nextHtml = t(key);
+          if (el.innerHTML !== nextHtml) el.innerHTML = nextHtml;
+        }
+      }
+    }
   }
 
   /* ── 素材库 T6：端子连入同步 ＋ 库内容随撤销回滚（中英成对） ── */
@@ -12547,7 +12548,6 @@
     "账户：登录 / 绑定 / 退出": "Account: sign in / bind / sign out",
     "登录 / 注册": "Sign in / Sign up",
     "登录 MTNode 账户": "Sign in to your MTNode account",
-    "退出登录": "Sign out",
     "确定要退出登录吗？": "Sign out now?",
     "已退出登录": "Signed out",
     "未绑定手机": "No phone bound",
@@ -12707,7 +12707,6 @@
       "Delete the {n} selected item(s)? They will be moved to the system recycle bin.",
     "删除失败（未删除，可能该位置不支持回收站）：":
       "Delete failed (nothing was deleted — this location may not support the recycle bin): ",
-    "已删除 ": "Deleted ",
     " 项（在系统回收站）": " item(s) (in the system recycle bin)",
     "这里没有可建节点的文件": "There are no files here to turn into nodes",
     "拖入画布": "Drop onto the canvas",
@@ -12957,11 +12956,8 @@
     "获赞": "Likes",
     "评分": "Rating",
     "体积": "Size",
-    "标签": "Tags",
     "条目": "Item",
     "简介": "Description",
-    "未知": "Unknown",
-    "应用": "App",
   });
 
   /* ── 消息（renderer/app-messages.js + css/messages.css · 顶栏「消息」入口与消息窗）──
@@ -14793,7 +14789,6 @@
     "点这一支：下方出现它的版本与下载 / 覆盖入口":
       "Click a branch: its versions and download / overwrite entries appear below",
     "下载这一支并装到本机": "Download this branch and install it",
-    "覆盖安装 v": "Overwrite with v",
     "本机现在装的是别一支：会替换本机的应用文件（storage / 数据文件夹 / 画布不受影响）":
       "A different branch is installed: this replaces the app files (storage, the data folder and the canvas are untouched)",
     "本机已装：": "Installed locally: ",
@@ -14999,20 +14994,16 @@
       "These files only exist during development (AI notes / dev scripts and probes / temp leftovers / canvas and long-task graphs / the paste-image temp folder / local debugging data). They are not packed or sent to anyone, and the originals in the app folder are left untouched.",
     "（清单过长，这里不列）": "(the list is very long — not shown here)",
     "…只列前 ": "…showing the first ",
-    " 条（共 ": " entry/entries (of ",
-    " 条）": ")",
     /* 应用商店侧：同版本号但判出**内容变了** → 「覆盖安装」（本轮用户需求：
        作者就地重传同一版时，用户在商店也要能把新包覆盖装回本机） */
     "覆盖安装 v": "Overwrite-install v",
     /* 「分支 / 版本」跳窗（renderer/app-apps.js 的 openAppsVersionDlg，本轮需求 4）：
        版本相关的内容整体单独一只窗，外面只留一行「作者 X · vY」+ 主按钮 + 「选择版本…」。 */
-    "作者 ": "by ",
     "选择版本": "Choose a version",
     "选择版本…": "Choose a version…",
     "暂无可下载的版本": "No downloadable version",
     "云端目录里没有这个应用的分支信息，暂时没有可选版本":
       "The cloud catalog has no branch information for this app, so there is no version to pick right now",
-    "已选": "Selected",
     "打开「分支 / 版本」窗口：切作者分支、挑版本、本机回滚都在里面":
       "Open the branch / version window: switch author branches, pick a version, and see local rollback",
     "打开「分支 / 版本」窗口（默认原作者最新版），选好后在窗里下载":
@@ -15133,8 +15124,6 @@
     "已进入二次开发：": "Opened for development: ",
     "二次开发失败：": "Could not open it for development: ",
     "打开数据目录": "Open data folder",
-    "打开这个应用的数据目录（默认在 MTNode 数据目录下按应用 id 建）":
-      "Open this app's data folder (by default created under the MTNode data directory, keyed by app id)",
     "已打开数据目录：": "Data folder opened: ",
     "打开数据目录失败：": "Could not open the data folder: ",
     "先在列表里选一个应用": "Pick an app from the list first",
@@ -16729,7 +16718,6 @@
     "正在从稳定镜像拉取社区依赖模型…": "Downloading community dependency models from verified mirrors…",
     "模型拉取失败：": "Model download failed: ",
     "社区依赖模型已就绪": "Community dependency models ready",
-    "面板": "Panel",
     "在节点面板中直接调节，不占用左侧连线端子": "Edited directly in the node panel (does not take a left wire port)",
     "可选：接左侧端子或选择本地文件": "Optional: wire left port or browse local file",
     "输出端子名称": "Output port label",
@@ -16841,7 +16829,6 @@
     "选择导出文件夹": "Choose Export Folder",
     "已导出 {n} 个产物 → {dir}": "Exported {n} files → {dir}",
     "没有可导出的已采纳产物": "No accepted outputs to export",
-    "全部": "All",
     "已采纳": "Accepted",
     "已剔除": "Rejected",
     "待重跑": "Stale",
@@ -16865,7 +16852,6 @@
     "指定 Seed（留空按模板）": "Override Seed (blank = template)",
     "应用并重跑此条": "Apply & Rerun Item",
     "清除微调": "Clear Tuning",
-    "收起": "Collapse",
     "检视": "Inspect",
     "微调": "Tune",
     "拆出": "Detach",
@@ -17023,6 +17009,71 @@
     "自动判断（按连线数量与类型）": "Auto (infer from wires)",
     "多参考素材（图像 / 视频 / 音频联合参考）": "Multi-Reference (images / videos / audios)",
     "首尾帧控制（第 1 张图=首帧，第 2 张图=尾帧）": "First/Last Frames (img 1 = first, img 2 = last)",
+    "首尾帧控制（固定首帧 / 尾帧图像端子）": "First/Last Frames (fixed first/last image ports)",
+    "切换为首尾帧模式后已自动断开 {n} 条多余或非图像连线": "Switched to first/last frame mode and disconnected {n} extra or non-image wire(s)",
+    "首帧端子仅接受图像来源": "First Frame port only accepts image sources",
+    "尾帧端子仅接受图像来源": "Last Frame port only accepts image sources",
+    "首尾帧模式仅接受提示词（文本）与首尾帧（图像）输入，不支持接入视频或音频参考": "First/last frame mode only accepts prompt (text) and first/last frame (image) inputs; video/audio references are not allowed",
+    "首尾帧端子均已占用（最多接入首帧、尾帧 2 张图像，如需替换请拖到对应端子上）": "Both first and last frame ports are occupied (at most 2 images; drag directly onto a port to replace)",
+    "提示词端子需要文本来源": "Prompt port requires a text source",
+    "提示词输入端子已被占用": "Prompt input port is already occupied",
+    "首尾帧视频节点控制输入端子为端口 3": "Control input port for first/last frame video node is port 3",
+    "（可选 · 文本提示词）": "(optional · text prompt)",
+    "（首帧图像 · 仅接受单张图像）": "(first frame · single image only)",
+    "（尾帧图像 · 仅接受单张图像）": "(last frame · single image only)",
+    "（触发生成）": "(trigger generation)",
+    "尾帧": "Last Frame",
+    "LibTV 官方（国内）": "LibTV Official (China)",
+    "RunningHub 国内站": "RunningHub China",
+    "RunningHub 国际站": "RunningHub Global",
+    "Vidu 中国站": "Vidu China",
+    "Vidu 国际站": "Vidu Global",
+    "火山方舟官方 API（推荐）": "Volcengine Ark Official API (Recommended)",
+    "远程 MCP URL（火山 MCP 广场 / 自建）": "Remote MCP URL (Volcengine Plaza / Custom)",
+    "本机即梦官方 CLI（dreamina）": "Local Jimeng Official CLI (dreamina)",
+    "LibTV（哩布哩布 MCP）": "LibTV (LiblibAI MCP)",
+    "LibTV（MCP）": "LibTV (MCP)",
+    "即梦 AI（火山方舟 / MCP / CLI）": "Jimeng AI (Ark / MCP / CLI)",
+    "即梦 AI": "Jimeng AI",
+    "RunningHub（rhTV MCP）": "RunningHub (rhTV MCP)",
+    "RunningHub（MCP）": "RunningHub (MCP)",
+    "Vidu（生数科技官方 MCP）": "Vidu (Official MCP)",
+    "Vidu（MCP）": "Vidu (MCP)",
+    "（请点击登录 LibTV 账号完成授权）": " (click Sign in to LibTV to authorize)",
+    "（可点击 OAuth 登录或填入 API Key）": " (sign in via OAuth or enter an API Key)",
+    "（请填入 Vidu Token）": " (please enter your Vidu Token)",
+    "（请选择通道并填写火山方舟 Key 或登录 CLI）": " (select a channel and enter Ark API Key or sign in to CLI)",
+    "（请点击登录完成授权或填写密钥）": " (click Sign in to authorize or enter a key)",
+    "登录账号（OAuth）": "Sign in (OAuth)",
+    "LibTV 账号登录（OAuth 2.1 MCP）": "LibTV Sign-in (OAuth 2.1 MCP)",
+    "RunningHub 认证（OAuth 2.1 或上方 API Key）": "RunningHub Auth (OAuth 2.1 or API Key above)",
+    "即梦账号授权 / CLI 登录": "Jimeng Auth / CLI Sign-in",
+    "留空自动查找本机 dreamina，也可填可执行文件路径": "Leave blank to auto-detect local dreamina, or specify executable path",
+    "登录即梦 CLI": "Sign in to Jimeng CLI",
+    "登录 LibTV 账号": "Sign in to LibTV",
+    "登录 RunningHub 账号": "Sign in to RunningHub",
+    "未登录或未配置密钥": "Not signed in or API key missing",
+    "Windows 官方安装：irm https://jimeng.jianying.com/canvas-cli/install.ps1 | iex": "Official Windows install: irm https://jimeng.jianying.com/canvas-cli/install.ps1 | iex",
+    "点击登录在浏览器完成 OAuth 2.1 授权，凭据仅加密保存在本机应用数据目录。": "Sign in via browser OAuth 2.1; credentials are stored encrypted in the local app data directory.",
+    "已连接 / 已登录": "Connected / Signed in",
+    "余额/积分：": "Balance/Credits: ",
+    "可用模型：": "Available models: ",
+    "未检测到本机 dreamina CLI": "Local dreamina CLI not detected",
+    "尚未登录（点击下方按钮完成授权）": "Not signed in (click below to authorize)",
+    "授权凭据仅加密保存在本机应用数据目录。": "Credentials are stored encrypted in the local app data directory.",
+    "正在等待浏览器授权登录…": "Waiting for browser OAuth authorization…",
+    "登录授权成功": "Signed in successfully",
+    "登录失败：": "Sign-in failed: ",
+    "LibTV 通道": "LibTV Channel",
+    "RunningHub 区域": "RunningHub Region",
+    "Vidu 区域（国内 / 国际）": "Vidu Region (CN / Global)",
+    "即梦接入通道": "Jimeng Channel",
+    "Vidu Token（自动加 Token 前缀）": "Vidu Token (Token prefix added automatically)",
+    "API Key（可选，留空走 OAuth）": "API Key (optional, leave blank for OAuth)",
+    "平台参数": "Platform Options",
+    "应用意外退出后，云端任务仍在跑：列出本机记录的最近任务或粘贴任务 ID，选一条接着轮询并取回成片，不重新提交、不重复计费": "If the app exited unexpectedly while the cloud task is still running, pick a recent task or paste its ID to resume polling without re-submitting or double billing",
+    "列出最近记录的视频任务，或粘贴任务 ID 接着轮询": "List recent recorded video tasks or paste a task ID to resume polling",
+    "断点续联支持 HappyWan、可灵 AI、LibTV、RunningHub、Vidu 与即梦 AI 服务商": "Resume supports HappyWan, Kling AI, LibTV, RunningHub, Vidu, and Jimeng AI providers",
     "素材作用模式（不可混用首尾帧与多参考）": "Media Role Mode (do not mix first/last & reference)",
     "视频时长（秒 · MAGI-2 为 4–30）": "Duration (sec · MAGI-2: 4–30)",
     "视频时长（秒 · HappyWan 为 -1 自动或 2–45）": "Duration (sec · HappyWan: -1 auto or 2–45)",
@@ -17082,7 +17133,6 @@
     "返回尾帧图": "Return Last Frame",
     "参考任务类型": "Reference Task Type",
     "镜头类型": "Shot Type",
-    "提示词增强": "Enhance Prompt",
     "随机种子": "Seed",
     "附加 JSON 参数": "Extra JSON Params",
     " 参数": " Params",
@@ -17208,6 +17258,26 @@
     "将鼠标移到左侧红色/绿色修改文本块上，即可只看该块对应的审批理由；点击文本块可钉选。": "Hover any red/green diff block on the left to inspect its approval reason; click to pin.",
     "当前版本暂无记录的逐条审批理由（可能为手动编辑或旧版本）。": "No recorded per-item approval reasons on this version (manual edit or legacy version).",
     "用户批注": "User Annotation",
+    "超分辨率节点（SeedVR2 单图超分 · 支持 2× / 4× / 2K / 4K 3840×2160 原生输出）": "Image Upscale node (SeedVR2 single-image upscale · native 2× / 4× / 2K / 4K 3840×2160 output)",
+    "文档中心": "Docs Center",
+    "节点速查": "Nodes",
+    "在文档中心打开": "Open in Docs",
+    "完整指南 →": "Full guide →",
+    "后退 (Alt+←)": "Back (Alt+←)",
+    "前进 (Alt+→)": "Forward (Alt+→)",
+    "清空搜索": "Clear search",
+    "搜索手册与全部节点… (Ctrl+K)": "Search manual & all nodes… (Ctrl+K)",
+    "文档答疑：仅根据内置手册与节点指南回答，不会操作画布": "Docs Q&A: answers only from built-in manual and node guides; never edits the canvas",
+    "基于内置手册与节点指南作答，不会改画布": "Grounded in built-in docs; never edits the canvas",
+    "问手册或某个节点…（Enter 发送，Shift+Enter 换行）": "Ask about docs or any node… (Enter to send, Shift+Enter for newline)",
+    "可以问手册内容或任意节点用法。回答只依据内置文档，不会操作画布。": "Ask about any manual topic or node. Answers are grounded strictly in the built-in docs.",
+    "节点": "Node",
+    "手册": "Manual",
+    "复制": "Copy",
+    "已复制": "Copied",
+    "已复制代码": "Code copied",
+    "点击放大查看": "Click to zoom",
+    "清空": "Clear",
   });
 
   function listJoin(arr) {

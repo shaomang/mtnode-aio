@@ -93,11 +93,7 @@ const { spawn } = require("child_process");
 const { app, BrowserWindow, ipcMain, dialog, shell, screen, protocol, session, nativeImage } = require("electron");
 const standaloneLauncher = require("./app-standalone-launcher.js");
 const standaloneBridge = require("./app-standalone-bridge.js");
-/* 真 ipcMain 的模块级别名：registerAppsIpc 里会用**同名局部代理**包住它 —— 该函数 67 处
-   ipcMain.handle 注册调用点（通道名一律 apps: 开头）一个字不改（多处冒烟按那个字面量静态
-   扫通道名），但任何一条注册抛错只记日志、后面的照常注册。2026-10-10 的事故：注入段一处
-   TDZ（引用未初始化的 const canvasOps）让 registerAppsIpc 一进门就抛，整块应用 IPC 全没
-   注册，界面表现 =「应用中心 / 开发页 / 应用会话全空」。 */
+/* 真 ipcMain 的模块级别名：registerAppsIpc 里会用**同名局部代理**包住它 —— 该函数 67 处 */
 const ipcMainReal = ipcMain;
 const { readJson, writeJson } = require("./config-providers.js");
 /* 应用能力清单（app.json 的 capabilities）：纯计算模块，见文件头 */
@@ -139,10 +135,7 @@ const WIN_RESERVED = new Set([
   "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9",
 ]);
 const FEED = (process.env.MTNODE_APPS_URL || "http://mt-agent.com/mtnode/apps").replace(/\/+$/, "");
-/* 云端接口目录（与 main.js 的 MTNODE_STORE_URL 同值同义）：
-   静态目录是客户端首选入口，但它是一份**服务端落盘的文件** —— 一旦部署链把它刷空、
-   或包/图标没同步，整个应用库就等于断线（「应用库未连入云端」）。
-   所以静态目录为空 / 拉不到时回退到这个接口（同源、同一份 appCatalogEntry 字段口径）。 */
+/* 云端接口目录（与 main.js 的 MTNODE_STORE_URL 同值同义）： */
 const STORE_BASE = (
   process.env.MTNODE_STORE_URL || "https://www.mt-agent.com/mtnode/store-api"
 ).replace(/\/+$/, "");
@@ -186,127 +179,21 @@ const CANVAS_EXT = ".mtnodes";
 const ZIP_EXT = ".zip";
 const DEFAULT_WINDOW = { width: 1200, height: 820, minWidth: 640, minHeight: 480 };
 
-/* ---------------- 应用设计风格（新建时选 / 开发页换） ----------------
- *
- * 一套风格 = 一份「语义变量赋值 + 少量质感覆盖」，落在 templates/app-default/styles/<id>.css；
- * 结构与排版在 templates/app-default/base.css；页面 DOM 与正文在 index.html（与风格无关）。
- * 这里做三件事：
- *   ① APP_STYLES 是**风格清单的唯一真源**（渲染层用 apps:styles 取它，不再各写一份）；
- *   ② 注入入口页时把 base.css + styles/<id>.css 内联进模板的 <style>（写完仍是单文件）；
- *   ③ 选中的风格写进 app.json 的 style 字段；没有该字段（老应用 / 云端包）一律按默认风格看待。
- * 契约与新增风格的步骤见 templates/app-default/STYLES.md。 */
-const APP_STYLE_FALLBACK = "minimal";
-const APP_STYLES = [
-  {
-    id: "minimal",
-    zh: "极简",
-    en: "Minimal",
-    why: "工程笔记本：深墨底、一根竖线，材料只有线、留白与一个紫点",
-    swatch: ["#0a0c12", "#1d2230", "#c792ea"],
-  },
-  {
-    id: "tech",
-    zh: "科技",
-    en: "Tech",
-    why: "石墨底 + 冷青强调 + 等宽标记，编号做成刻度盘",
-    swatch: ["#070b12", "#16232e", "#5ad9e0"],
-  },
-  {
-    id: "warm",
-    zh: "暖读",
-    en: "Warm",
-    why: "纸白底、暖棕墨、大字号衬线，读五分钟也不累",
-    swatch: ["#faf7f1", "#e2dacb", "#2f6b4a"],
-  },
-  {
-    id: "editorial",
-    zh: "编辑",
-    en: "Editorial",
-    why: "杂志内页：超大衬线标题、首字下沉、细横线分栏",
-    swatch: ["#ffffff", "#12100e", "#b32c1f"],
-  },
-  {
-    id: "terminal",
-    zh: "终端",
-    en: "Terminal",
-    why: "磷光绿单色屏：等宽字、扫描线、提示符光标",
-    swatch: ["#05100a", "#1d4530", "#4fe08a"],
-  },
-  {
-    id: "glass",
-    zh: "玻璃拟态",
-    en: "Glass",
-    why: "夜空光斑 + 磨砂面板 + 大圆角，正文坐在有边的玻璃里",
-    swatch: ["#0a0a12", "#5a78ff", "#a9a0ff"],
-  },
-  {
-    id: "retro",
-    zh: "复古印刷",
-    en: "Retro print",
-    why: "棉纸底、粗线条、网点编号，一处红色错版",
-    swatch: ["#f7f4ec", "#1a1713", "#c0322b"],
-  },
-  {
-    /* 「自定义」不是一套预设风格，而是**一条询问入口**：选中它不写死外观，而是让开发会话
-       先问用户「你要什么风格」——用户描述了自己的品味，或让 AI 按应用用途提几套方案，
-       再按答案把这个应用的入口页做出来（详见 renderer/app-app-flow.js 的自定义那一段）。
-       所以它没有 styles/<id>.css、也没有 previews/<id>.png：卡片用占位视觉，
-       入口页生成时落 minimal 那套（页面绝不花），真正的长相由开发会话按答案改写。 */
-    id: "custom",
-    zh: "自定义",
-    en: "Custom",
-    why: "先问你要什么风格：你提要求，或让 AI 按应用用途先提几套方案",
-    swatch: ["#0a0c12", "#5b6cff", "#c792ea"],
-    custom: true,
-  },
-];
-const APP_STYLE_IDS = APP_STYLES.map((s) => s.id);
-/* 7 套预设风格（可注入的模板）：custom 不在其中 —— 它没有模板文件，入口页落默认那套 */
-const APP_PRESET_STYLE_IDS = APP_STYLES.filter((s) => s.custom !== true).map((s) => s.id);
-const APP_CUSTOM_STYLE = "custom";
-const APP_DEFAULT_STYLE = APP_STYLE_FALLBACK;
-/* 风格 id 合法化：认不出一律回落默认（老 app.json / 云端包 / 手改坏了一样能打开） */
-function normAppStyle(v) {
-  const id = String(v == null ? "" : v)
-    .trim()
-    .toLowerCase();
-  return APP_PRESET_STYLE_IDS.indexOf(id) >= 0 ? id : APP_DEFAULT_STYLE;
-}
-/* 写盘 / 回显口径：**多留一个 custom** —— app.json 要记住「用户选的是自定义」，
-   否则开发页与换风格那条链会把它当成极简，问风格的这一轮就再也回不来了。
-   认不出的值仍旧回落默认（与 normAppStyle 同一口径）。 */
-function normStoredAppStyle(v) {
-  const id = String(v == null ? "" : v)
-    .trim()
-    .toLowerCase();
-  if (id === APP_CUSTOM_STYLE) return APP_CUSTOM_STYLE;
-  return normAppStyle(id);
-}
-/* 这套风格是不是「自定义」（要先去问用户风格要求的那一套） */
-function appStyleIsCustom(style) {
-  return String(style == null ? "" : style)
-    .trim()
-    .toLowerCase() === APP_CUSTOM_STYLE;
-}
-function appStyleIds() {
-  return APP_STYLE_IDS.slice();
-}
-/* 可注入模板的预设风格 id（生成入口页 / 预览图只看这一份） */
-function appPresetStyleIds() {
-  return APP_PRESET_STYLE_IDS.slice();
-}
+const {
+  APP_STYLE_FALLBACK,
+  APP_STYLES,
+  APP_STYLE_IDS,
+  APP_PRESET_STYLE_IDS,
+  APP_CUSTOM_STYLE,
+  APP_DEFAULT_STYLE,
+  normAppStyle,
+  normStoredAppStyle,
+  appStyleIsCustom,
+  appStyleIds,
+  appPresetStyleIds,
+} = require("./apps/app-styles.js");
 
-/* ---------------- 应用数据（默认数据根 + 每应用可改的数据文件夹） ----------------
- *
- * 应用窗口里的内容落盘不再写死进应用安装目录（<应用安装目录>/<id>/storage/store.json）：
- *   · 默认数据根 = <数据目录>/apps-data/<id>/           ← 与 config.json / save 同一层
- *   · 该应用的数据文件夹可改：指针存 <数据目录>/apps-data/<id>/dataDir.json
- *   · 写入白名单 = 默认数据根 + 用户**亲自选过**的那个文件夹；文件名取相对名，
- *     只允许落在白名单目录内的一层（相对名不得含分隔符与 ..），一律原子写（tmp+rename）。
- *   · 老数据首次读取时自动迁移（旧文件保留，不删）。
- *
- * 与「数据不落应用文件夹」同一口径：默认数据根、指针、data.json 全在数据目录下
- * （见 AGENTS.md 协作约定）；用户另选文件夹时是用户自己的选择，不在这里替他决定。 */
+/* ---------------- 应用数据（默认数据根 + 每应用可改的数据文件夹） */
 const DATA_ROOT_DIR = "apps-data";
 /* 类型 → 那棵数据根的子目录名（见 apps-data/<dev|downloaded>/<id>） */
 const DATA_SUB = { dev: "dev", down: "downloaded" };
@@ -324,14 +211,7 @@ const DATA_FILE_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 /* 写入白名单：本次进程内用户选过的数据文件夹与会话应用数据根（小写比较，Windows 不敏感） */
 const dataWriteAllow = new Set();
 
-/* ---------------- 开发页预览（renderer/app-apps-dev.js） ----------------
-   开发页用 iframe 实时预览应用目录里的静态页：url = mtnode-preview://<appId>/<entry>，
-   相对资源同源解析（标准协议），所以应用页里的 ./app.js、assets/x.png 照常加载。
-   响应里给 HTML 注入一段「页面状态小助手」，供开发页在重载预览前存、加载后写回
-   （界面上的「维持状态」开关）；注入只发生在预览协议这一路，应用独立窗口
-   （loadFile loadFile 的 apps:openWindow）逐字不变。
-   协议必须在 app ready 之前登记为标准 / 安全协议 —— main.js 在本模块 require 期即完成，
-   早于 whenReady。 */
+/* ---------------- 开发页预览（renderer/app-apps-dev.js） */
 const PREVIEW_SCHEME = "mtnode-preview";
 /* 预览缩略图协议（assets-store.js 的 registerThumbProtocol）：画布图片预览走它取
    「长边 ≤640」的图。Electron 的 registerSchemesAsPrivileged 只能整体调一次，所以
@@ -414,24 +294,7 @@ function injectPreviewAgent(html) {
   return src + tag;
 }
 
-/* ── 预览页的宿主桥小助手（本轮需求：预览状态下也能连入 MTNode）──────────────────
- *
- * 预览页是**一只 iframe**，没有 preload，所以 window.appHost 本来是 undefined，应用只能退回
- * localStorage。这一段在页面**最前面**跑，拼出与 preload-app.js **同形状**的 window.appHost：
- *   · 每个能力都是薄壳：调用 → postMessage 给开发页（父窗口）→ 开发页按来源帧校验后调
- *     主窗口 preload 的 apps:previewHost* 通道 → 主进程按「预览租约」认应用 →
- *     走**与独立窗口逐字同一条**宿主实现；
- *   · 同步判据（cap / hostName / id / readOnly）是本地布尔量，所以应用里
- *     `if (AppHost.cap.host)`、`AppHost.cap.text` 这类写法照常成立；
- *   · 只读（应用已被开在独立窗口里）时，写类能力**同步拒**（回 readonly_preview），
- *     不让应用白等一趟往返；
- *   · localStorage / sessionStorage 在「宿主可用 + 只读」时换成内存态：
- *     应用照旧读写不报错，但绝不悄悄写进浏览器存档（换窗口 / 清缓存会丢的那种）。
- *
- * 与页面里既有的 AppHost 门面（templates/app-scaffold/apphost.js）的关系：
- * 本文件必须**先跑**（它是 inline 脚本里最靠前的一段），门面再读到的就是这座桥，
- * 于是「预览里也有宿主」这件事对应用是透明的：三件基础设施（落盘 / 数据文件夹 / 正确关闭）
- * 一处都不用改。 */
+/* ── 预览页的宿主桥小助手（本轮需求：预览状态下也能连入 MTNode） */
 const PREVIEW_BRIDGE = [
   "(function(){",
   "if (window.__mtnodePreviewHost) return;",
@@ -443,10 +306,7 @@ const PREVIEW_BRIDGE = [
   "function mkErr(o){ var e=new Error(String((o&&o.error)||'preview bridge error')); e.code=String((o&&o.code)||''); if(o&&o.previewReadOnly) e.previewReadOnly=true; return e; }",
   "function post(msg){ try{ window.parent.postMessage(msg,'*'); }catch(e){} }",
   "var CALL_MS=20000; /* 中继没了（切走 / 关页 / 宿主重绘）时别让应用的 await 永远挂着 */",
-  /* 但有些方法**天生要人 / 后端花时间**：弹系统选图框（用户还在资源管理器里挑图）、语音合成、
-     长文本与出图流、转写、首次下载识别权重。它们一律套 20 秒的话，人还没挑完就先被判定「宿主没有回应」——
-     用户看到的就是「选图失败：预览宿主没有回应」，而结果其实几秒后才回来（那时 pending 已被删，直接丢弃）。
-     这一批给一条长得多的上限：只防「中继真的没了」，不催人、不催后端。 */
+  /* 但有些方法**天生要人 / 后端花时间**：弹系统选图框（用户还在资源管理器里挑图）、语音合成、 */
   "var LONG_MS=600000;",
   "var SLOW={pickImage:1,pickAudio:1,dataDirPick:1,transcribe:1,transcribeWav:1,asrPrepare:1,asrMic:1,textGenStream:1,imageGen:1,imageEdit:1,audioSynth:1,assetsImportFile:1,assetsImportFiles:1,assetsScan:1};",
   "function call(method,arg){",
@@ -536,10 +396,7 @@ const PREVIEW_BRIDGE = [
   /* 作者 / 版本清单（appHost.authorTag）：与独立窗口同一份 authorTagOf —— 能力位只管
      宿主注不注入 footer 里那枚按钮，这条接口与语音 / 图像一样随时可调 */
   "  authorTag:function(){ return call('authorTag'); },",
-  /* 文件只读两项（exists / 图片读成 dataURL）：与独立窗口走**同一个**宿主实现
-     （apps:previewCall → previewHostCall → app-host-bridge 的 fs.*），不另开一条读图通道。
-     有它，预览 iframe 里也能把磁盘上的图交给应用页（此前这里整类 fs 缺席，应用只能报
-     「宿主没有读图通道」）。 */
+  /* 文件只读两项（exists / 图片读成 dataURL）：与独立窗口走**同一个**宿主实现 */
   "  fs:{",
   "    exists:function(rel){ return call('fsExists',{rel:rel}); },",
   "    imageDataUrl:function(p){ return call('fsImageDataUrl',{path:p}); }",
@@ -550,11 +407,7 @@ const PREVIEW_BRIDGE = [
   "    search:function(url,opts){ var o=opts||{}; return call('netSearch',{url:String(url==null?'':url),headers:o.headers||{},timeoutMs:o.timeoutMs}); },",
   "    download:function(url,rel,opts){ var o=opts||{}; return call('netDownload',{url:String(url==null?'':url),rel:String(rel==null?'':rel),headers:o.headers||{},maxBytes:o.maxBytes,timeoutMs:o.timeoutMs}); }",
   "  },",
-  /* 素材库（app.json 要声明 capabilities.assetHost）：与独立窗口 preload-app.js 同形状。
-     预览以前整类缺席，应用侧只能报「宿主没开素材库通道：缺 assets.root / scan / …」，
-     建不了库目录也入不了册 —— 这里把七条主力方法补齐（另加 readItem / updateMeta /
-     removeItem / deleteAsset，与主进程 app-host-bridge 的白名单逐条对齐）。
-     写类调用在只读态（应用已在独立窗口运行）同步拒，见上面的 WRITE 清单。 */
+  /* 素材库（app.json 要声明 capabilities.assetHost）：与独立窗口 preload-app.js 同形状。 */
   "  assets:{",
   "    root:function(){ return call('assetsRoot'); },",
   "    scan:function(){ return call('assetsScan'); },",
@@ -620,20 +473,7 @@ const PREVIEW_BRIDGE = [
   "})();",
 ].join("\n");
 
-/* ── 应用节点（画布上的 kind appnode）────────────────────────────────────────
- *
- * 应用节点把某个应用钉在画布上：点节点 = 在画布区里开一只 iframe 全屏界面。
- * 界面页同样是 mtnode-preview:// 的一路（`_host=1&_anode=1`），所以宿主桥还是
- * PREVIEW_BRIDGE 那一座；本段**追加**在它后面（同一个 <script> 里、顺序不能反），
- * 只做两件事：
- *   ① 把 appHost 的**数据**改到节点自己的落点：`<画布工作目录>/apps-data/<appId>/`
- *      （appHost.dataRead / dataWrite / storage* / dataDirGet 全部改道，走渲染层的
- *      「节点调用」而不是应用中心那条 apps-data）；别的入口（开发页预览 / 独立窗口）
- *      一个字节都不变。
- *   ② 加上节点专属命名空间：canvas / agent / fs / tools / net（逐类白名单，
- *      见 renderer/app-appnode.js 的 APPNODE_METHODS —— 这里只做薄壳，方法名保持一致）。
- *
- * 与父窗口（主窗口渲染层）之间用另一把键（`__mtnodeAppNode`），与预览桥的消息互不打扰。 */
+/* ── 应用节点（画布上的 kind appnode） */
 const APPNODE_K = "__mtnodeAppNode";
 const APPNODE_BRIDGE = [
   "(function(){",
@@ -689,42 +529,7 @@ const APPNODE_BRIDGE = [
   "post({[K]:1,op:'node-ping'});",
   "})();",
 ].join("\n");
-/* ── 宿主注入的应用底部 UI（iframe 形态：开发页预览 / 画布应用节点）───────────────
- *
- * 需求（用户原话）：「画布中开启应用节点（覆盖画布）的模式下没有 footer，undock 之后才有」。
- * 为什么会缺：宿主注入的那几条应用 UI（听写条 / 播放条 / 作者标签 / AI 过程条）一直是
- * preload-app.js 往**独立应用窗口**里插 <script src> 的；而画布内嵌的应用是
- * mtnode-preview:// 的一只 iframe —— 没有 preload、也没有 window.api，那几条 UI 在这里从来
- * 不存在（undock 成独立窗口才出现，正是用户看到的那条差异）。
- *
- * 这里按预览 HTML 的**内联**注入把 footer 那一条补上：与 PREVIEW_BRIDGE 同一个 <script>、
- * 同一处注入点（<head> 最前面，早于应用自己的 CSP meta，所以 inline 脚本不会被应用的
- * script-src 'self' 挡掉 —— 与 preview-media.js 注入播放条同一条纪律）。主进程读文件内容再
- * 拼进去：预览协议不服务 renderer/ 下的文件，所以不能用 file:// 的 <script src>。
- *
- * 逐份核对「这份脚本依赖的 appHost 方法在这座桥上齐不齐」，缺哪份就跳过那一份 ——
- * 宁可不出现，也绝不留半截 UI：
- *   · app-speech-ui.js（听写条）：asrStatus / asrPrepare / asrMic / transcribeWav /
- *     onSpeechState / textGenStream / storageGet / storageSet —— 两座桥都齐；闸门与独立窗口
- *     同一条：app.json 的 capabilities.showDictate（内嵌不该比独立窗口多出一条 UI）。
- *     iframe 里录音还要宿主两处配合，缺一处就会「条子出现但录不了音」（那才叫半截 UI）：
- *     主窗口那条权限闸已放行 media（main.js 的 setPermissionRequestHandler），iframe 的
- *     allow="microphone" 由 renderer/app-appnode.js 与 renderer/app-apps-dev.js 补上 ——
- *     少了它，Chromium 的 Permissions-Policy 会先于权限闸把 getUserMedia 拒掉。
- *   · app-ai-work-app-ui.js（AI 工作过程条）：要 agent.onEvent 或 aiActivityOn —— 只有**应用
- *     节点**那一座桥（APPNODE_BRIDGE 的 host.agent.onEvent）有；开发页预览那座既没有 agent、
- *     也没有 aiActivityOn（宿主代理的模型调用帧按窗口 webContents 推，iframe 没有
- *     webContents），注进去也只会自己判定「没通道」而整块不出现 —— 按「缺就跳过」不注。
- *   · app-media-ui.js（播放条）：preview-media.js 已经把它注进同一只 iframe（同一份实现），
- *     这里再注一次就是两条播放条 —— 明确跳过。
- *   · app-author-ui.js（footer 里的作者 / 版本按钮）：要 authorTagOf 那份数据（名字 / 版本 /
- *     图标）—— 桥上现在补了 authorTag（见 PREVIEW_BRIDGE），而且拼装时还会把那一份**纯值**
- *     直接写成 window.__mtnodeAuthorTag（与独立窗口 preload-app.js 同一形状），所以不依赖任何
- *     往返就能自挂。闸门与独立窗口同一条：app.json 的 capabilities.showAuthor。
- *     为什么必须有这条：用户报的现场（2026-02）「应用在画布中打开（dock）应当与独立窗口一致，
- *     现在左下角的作者按钮丢了」—— 内嵌形态此前整块不注，两套宿主就不一致。
- *
- * 注入失败（文件读不到 / 拼装出错）只 console.error，绝不让预览页因此打不开。 */
+/* ── 宿主注入的应用底部 UI（iframe 形态：开发页预览 / 画布应用节点） */
 const APP_UI_SRC_CACHE = new Map();
 /* 读一份 renderer/ 下的 UI 源码（读一次就缓存）：`</script` 一律转义，免得把注入的 <script>
    提前闭合（与 preview-media.js 的 playerSource 同一条纪律） */
@@ -747,10 +552,7 @@ function appUiInlineSource(fileName) {
   APP_UI_SRC_CACHE.set(key, out);
   return out;
 }
-/* 这次预览要内联哪几份宿主 UI 源码（顺序：听写条在前 —— 作者按钮要跟着它落进同一个 footer，
-   所以排在它后面；播放条由 preview-media.js 注在更前面）。
-   isAppNode = 画布应用节点那一形态（APPNODE_BRIDGE 在场，才有 agent.onEvent）；
-   dir = 应用源码目录（作者清单要按它算，见 appUiAuthorPrelude）。 */
+/* 这次预览要内联哪几份宿主 UI 源码（顺序：听写条在前 —— 作者按钮要跟着它落进同一个 footer， */
 function iframeAppUiSource(man, isAppNode, dir) {
   const parts = [];
   let caps = {};
@@ -759,10 +561,7 @@ function iframeAppUiSource(man, isAppNode, dir) {
   } catch {
     caps = {};
   }
-  /* 宿主 footer 的让位（renderer/app-foot.js，与独立窗口同一条实现）：底部那几条宿主 UI 都是
-     position:fixed 浮层，会压住应用最后那几十像素 —— 由它把浮层高度写进 --mtnode-foot-h 并给
-     body 补 padding-bottom。**不设闸、一律注**：它只在真出现宿主 fixed 底栏时才动作，
-     没有浮层时页面一个字节都不改（所以不必按能力位逐个对齐）。 */
+  /* 宿主 footer 的让位（renderer/app-foot.js，与独立窗口同一条实现）：底部那几条宿主 UI 都是 */
   parts.push(appUiInlineSource("app-foot.js"));
   if (caps.showDictate === true) parts.push(appUiInlineSource("app-speech-ui.js"));
   /* 输入补全（2026-11 本轮）：声明了 showComplete 才注 —— 闸门与独立窗口同一条
@@ -781,11 +580,7 @@ function iframeAppUiSource(man, isAppNode, dir) {
   }
   return parts.filter(Boolean).join("\n");
 }
-/* 作者清单的纯值前奏：iframe 里没有 preload，作者 UI 读不到 window.__mtnodeAuthorTag，
-   桥上那条 authorTag 是异步的（首帧会闪过一次「没有作者」）—— 直接把主进程算好的那一份
-   写进页面世界，与 preload-app.js 的 `window.__mtnodeAuthorTag = ans.auth` 同一形状、
-   同一份 authorTagOf，所以两套宿主显示的名字与版号必然一致。
-   清单凑不齐（回 null）回空串 = 连脚本一起不注。 */
+/* 作者清单的纯值前奏：iframe 里没有 preload，作者 UI 读不到 window.__mtnodeAuthorTag， */
 function appUiAuthorPrelude(dir, man) {
   let info = null;
   try {
@@ -843,12 +638,7 @@ function injectAppNodeBridge(html, man, dir) {
   return tag + src;
 }
 
-/* 注入宿主桥小助手：**必须插在页面最前面**（在其他 <script> 之前），
-   这样应用里的 window.AppHost 门面一跑就读到这座桥。
-   播放条与媒体路由同批注入（preview-media.js）：iframe 的 origin 读不了 file://，
-   播放 URL 要走 mtnode-preview:// 的媒体路由。
-   宿主注入的底部 UI（听写条）排在最后：它读 window.appHost，必须等桥先建好
-   （这一形态没有 agent 命名空间，所以 AI 过程条不注，见 iframeAppUiSource 的注释）。 */
+/* 注入宿主桥小助手：**必须插在页面最前面**（在其他 <script> 之前）， */
 function injectPreviewBridge(html, man, dir) {
   const src = String(html || "");
   const tag =
@@ -911,15 +701,7 @@ function previewNotFoundText(rel) {
     t("在应用中心「开发」页的会话里说一句话让它建起来，或在应用目录里补上这个文件。"),
   ].join("\n");
 }
-/* 读一条预览响应（registerPreviewProtocol 与导航兜底共用）。命中链只在「导航请求」上走：
-   请求的文件 → app.json 声明的入口页 → 默认 index.html ——
-   app.json 缺 entry 或入口页被删，预览也始终落到应用的默认界面。
-   资源请求（app.js / x.png）只认它自己那一个文件，缺了照常 404 ——
-   绝不能把一份 HTML 塞给 <script src> 或 <img src>（页面会悄悄变成另一份 HTML）。
-   HTML 一律注入页面状态小助手（点「刷新」时的「维持状态」靠它）。
-   带 _host=1 的那条路（开发页中栏那只 iframe）**额外**在最前面注入宿主桥小助手
-   （PREVIEW_BRIDGE）：预览里也就有了 window.appHost。别的入口（直接开这个 url、
-   上架前的静态预览截图之类）不带这个参数 → 逐字还是老的纯静态预览。 */
+/* 读一条预览响应（registerPreviewProtocol 与导航兜底共用）。命中链只在「导航请求」上走： */
 function previewFileResponse(dir, rel, req, injectHost, injectNode) {
   const man = manifestOf(dir, path.basename(dir));
   const entry = safeEntry(man && man.entry) || SUB.index;
@@ -982,10 +764,7 @@ function registerPreviewProtocol() {
       /* 带 _host=1 = 开发页中栏那只 iframe（见 previewWantsHost）：**开发页预览的永远是项目根
          那一份**（用户在改的就是它）—— 同 id 在下载根也有一份时，按 id 猜会预览到下载副本。 */
       const withHost = previewWantsHost(u);
-      /* 应用节点那一路（_anode=1，见 renderer/app-appnode.js）：**开发中那一份优先**
-          （用户口径：应用节点直接用开发中的应用，同一个 id 库里有副本时也用开发那份）；
-          dev 根没有这份时 previewDirOf 自己会回落到库里那一份，并把节点桥与宿主桥一起注入
-          （injectAppNodeBridge）。 */
+      /* 应用节点那一路（_anode=1，见 renderer/app-appnode.js）：**开发中那一份优先** */
       /* _anode 里放的是应用 id（应用节点自己写的）；老形态 _anode=1 只当开关，id 退回 host */
       const anodeRaw = String(u.searchParams.get("_anode") || "").trim();
       const appNodeId = anodeRaw
@@ -1224,20 +1003,7 @@ function isInsideAppDir(p) {
   });
 }
 
-/* ---------------- 根目录（config.json 的 apps.installDir / apps.projectDir） ----------------
- *
- * **两套根，互不重叠**（用户口径：下载的应用与开发的应用严格分开，删一个不能误删另一个）：
- *   · 下载根（kind="down"）：云端目录下来的应用，配置键沿用老名字 `apps.installDir`
- *     （老配置一个字都不用改），默认 <数据目录>/apps。
- *   · 项目根（kind="dev"）：自己开发 / 二次开发的应用（app.json 里 dev:true），
- *     配置键 `apps.projectDir`，默认 <数据目录>/apps-dev。
- * 「这个应用算哪一类」只由 app.json 的 dev 标记决定（见 kindOfManifest），根目录也按类型取：
- * rootPathOf(kind) / appDirOf(kind, id) / appDataRootPath(id)。
- *
- * **不再要求用户手动指定（本轮口径）**：默认根就在**画布所在的数据目录**下，没人配过时
- * 直接用默认，不再弹系统选目录框、不再打「未设置」。真正要用到这个根时由 ensureRootPersisted
- * 把默认路径固化进 config.json（见它那段注释）；已手选的根一律保留。
- * 旧布局搬家见 migrateAppsLayout()（显式入口，绝不自动搬）。 */
+/* ---------------- 根目录（config.json 的 apps.installDir / apps.projectDir） */
 
 const configPath = () => path.join(String(getDataDir() || ""), "config.json");
 const cacheDir = () => mk(path.join(String(getDataDir() || ""), "apps-cache"));
@@ -1265,15 +1031,7 @@ function defaultRoot(kind) {
 }
 /* 老写法（手改过配置 / 迁移中途）：下载根的老键名们，按老顺序认 */
 const LEGACY_DOWN_ROOT_KEYS = ["appsInstallDir", "appInstallDir", "appsRoot"];
-/* 只读：某一类应用的根目录（没配就回**默认根**，见 defaultRoot）。
-   **dev 根没配时不再回落下载根**（用户口径：老写法在项目根未配置时把开发的应用当成躺在
-   下载根里，本意是兼容升级，实际制造了一个隐蔽的坑 —— 项目根一旦丢配置（历史上渲染层整份
-   回写 config 会抹掉主进程写的 apps.projectDir，见 main.js 的 mergeConfigForSave），界面上
-   什么都看不出来，只是「开发中的应用」整列消失、预览报「该应用不在本机」）。
-   现在：没配 = 用**默认根**（<数据目录>/apps-dev），不再回退下载根，也**不再要求用户手选**；
-   真正要用到根的地方（list / install / create）走 ensureRootPersisted 把默认路径固化下来。
-   注意：下载根的老键名（appsInstallDir / appInstallDir / appsRoot）仍然认 —— 那是**同一个
-   根的旧键名**，不是跨目录回落，删了才会让老配置丢下载根。 */
+/* 只读：某一类应用的根目录（没配就回**默认根**，见 defaultRoot）。 */
 function rootPathOf(kind) {
   const k = kindOfRoot(kind);
   const cfg = readJson(configPath(), {}) || {};
@@ -1296,23 +1054,7 @@ function rootPathOf(kind) {
 function rootPath() {
   return rootPathOf(APP_KIND_DOWN);
 }
-/* ── 默认根的固化（本轮需求：不再要求用户手动指定文件夹） ─────────────────────
- *
- * 用户口径：不再让用户手选文件夹 —— 默认就用**画布所在的数据目录**（画布存档
- * <数据目录>/save/<id>.json，config.json / 会话 / 素材也都在那儿）下的三个子目录：
- *   apps（下载根）/ apps-dev（项目根）/ apps-data（应用数据，见 appDataRootPath）。
- * 其中应用数据本来就不需要手选（默认就在数据目录下），只有两套根以前会拦人。
- *
- * **什么时候写进 config.json**（用户口径「首次真正要用到它时」）：只有下面三处会调它 ——
- *   · listApps（库页 / 开发页「列本机应用」）
- *   · installApp（下载 / 更新 / 回滚）
- *   · createApp（新建应用）
- * 不用到就不写，config.json 保持干净；光启动应用不改用户的配置。
- *
- * 已经手选过的根一律保留（own 键在就直接返回，绝不覆盖）——老机器行为一个字都不变。
- * 写盘失败（目录只读 / 配置被占）**照样把默认根当可用**返回：本轮口径是「不再拦人」，
- * 没固化成配置只是下次再试一次，绝不能因此让用户又回到「先选个文件夹」。
- * 返回与 rootPathOf 同形，另带 persisted（本次是否真写了盘）/ writeFailed。 */
+/* ── 默认根的固化（本轮需求：不再要求用户手动指定文件夹） */
 function ensureRootPersisted(kind) {
   const k = kindOfRoot(kind);
   const cur = rootPathOf(k);
@@ -1436,21 +1178,7 @@ async function pickRoot(kind, opts0) {
   return setRootAndMaybeMove({ kind: k, path: r.filePaths[0], moveApps: o.moveApps === true });
 }
 
-/* ── 换根时把旧目录里的应用一起搬过去（本轮需求 · 「目录设置」里的「修改」按钮）────────────
- *
- * 用户口径（共识）：点「修改」选完新文件夹后，先问一句「要不要把旧目录里的应用一起搬过去」；
- * 选搬就搬，不选就只换根（旧目录里的应用留在原处、不再列出来）。
- *
- * 只搬两类之一（**与哪一行对应**）：
- *   · 开发目录那一行 → app.json 里 dev:true 的应用；
- *   · 库目录那一行   → 没有 dev 标记的应用（kindOfManifest 判 down）。
- * 旧目录下**其它文件与文件夹一概不动** —— 用户完全可能把一个公共文件夹当根用，
- * 我们不能顺手搬走他别的东西。
- *
- * 冲突 / 失败一律**跳过并如实回报**，绝不覆盖：新目录里已有同 id 目录 = 那是另一份东西，
- * 覆盖了就没法回头（与 migrateAppsLayout 同一条纪律）。单个失败不影响其它（rename 失败
- * —— 跨盘 —— 退回「复制后删源」）。
- * 返回 { scanned, moved:[{id,from,to}], skipped:[{id,from,to,reason}] }。 */
+/* ── 换根时把旧目录里的应用一起搬过去（本轮需求 · 「目录设置」里的「修改」按钮） */
 function moveAppsToRoot(fromRoot, toRoot, kind) {
   const k = kindOfRoot(kind);
   const from = String(fromRoot == null ? "" : fromRoot).trim();
@@ -1528,20 +1256,7 @@ function setRootAndMaybeMove(arg) {
   return out;
 }
 
-/* ── 应用文件夹「修改」（「应用设置」窗里那一枚）：把这个应用搬到**另一套根的根目录**下 ──
- * 为什么落点只有这两套根（本轮**真跑出来的硬事实**）：应用在列表 / 预览 / 数据 / 打开窗口里
- * 一律按 `<根>\<应用 id>\` 认（appDirOf / listApps / previewDirOf 都只扫根的**直接子目录**）——
- * 放进根内的某个子文件夹，它就当场从列表里消失。所以「改到哪儿」实际就是「住哪一套根」。
- * 口径（用户共识 + 上述事实）：
- *   · 目标必须是这两套根之一的根目录本身：别处一律拦下并如实说（code=not_a_root）；
- *   · 落点是 <目标根>\<应用 id>\：目录名必须等于应用 id（同 id 两套根的仲裁都按 id 认）；
- *   · **一律搬过去**，不多问一句：rename 成功即旧目录清空；rename 失败（跨盘 / 被占用）退回复制 +
- *     删源（与换根那条 moveAppsToRoot 同一套写法），删不干净的残留会如实回在 leftover 上；
- *   · 目标位置已经有同名目录 = **拦下不覆盖**（那是另一份东西，覆盖了没法回头）；
- *   · 搬之前先把它的独立窗口关掉：窗口里跑的是旧目录那份代码，还开着只会让人误会搬没搬成；
- *   · 搬到另一套根下**不改归页**：归「库」还是归「开发」由 app.json 的 dev 标记说了算。
- * 返回 { ok, id, from, to, fromKind, kind, sameRoot, closed, leftover }；失败回结构化 code：
- *   bad_id / missing / not_a_root / exists / move_failed。 */
+/* ── 应用文件夹「修改」（「应用设置」窗里那一枚）：把这个应用搬到**另一套根的根目录**下 */
 function pathWithin(child, parent) {
   const c = cmpPath(String(child || ""));
   const p = cmpPath(String(parent || ""));
@@ -1651,10 +1366,7 @@ async function moveAppDirInto(sid, parentDir, fromDir) {
     leftover: leftover,
   };
 }
-/* 「应用文件夹 · 修改」的唯一出口（渲染层那枚「修改」调它）：把应用搬到 `to` 指定的那一套根。
- * to 两种写法都认：根的名字（"dev" / "down"）或那套根的绝对路径；解析不出这两套根 = 拦下。
- * 不弹系统选目录框：可选的落点本来就只有这两套根（见上面那段硬事实），让用户在文件树里
- * 挑一个注定会被拒的文件夹是骗人 —— 界面上给的是「放到库目录 / 放到开发目录」两枚按钮。 */
+/* 「应用文件夹 · 修改」的唯一出口（渲染层那枚「修改」调它）：把应用搬到 `to` 指定的那一套根。 */
 async function appDirMoveTo(arg) {
   const a = isObj(arg) ? arg : {};
   const id = safeAppId(a.id);
@@ -1685,33 +1397,7 @@ async function appDataDirPickFromMain(arg) {
   return Object.assign({}, r, { exists: fs.existsSync(r.dir) });
 }
 
-/* ── 「应用 id · 修改」的唯一写入口（开发页「应用设置」窗里那一行「修改」调它）──────────────
- *
- * 为什么不是「改个文件夹名」：应用 id 是贯穿各层的主键 —
- *   目录名 <根>\<id>\、app.json 的 id、画布 id（<数据目录>/save/<id>.json）、
- *   数据根 <数据目录>/apps-data/<dev|downloaded>/<id>/、apps-models.json 的 <id> 与 image.<id>、
- *   以及按 id 记的缓存（轻表 / 变更快照 / 上架截图归属）。
- * 所以改名必须一次把这几处一起改到位，否则界面表现是「应用消失了 / 数据空了 / 画布打不开」。
- *
- * 口径（与「应用文件夹 · 修改」moveAppDirInto 一脉相承，能复用就复用）：
- *   · 新 id 走 appIdForCanvas（与新建应用同一口径：4–64 位字母数字下划线连字符，同时是画布 id），
- *     旧 id 走 safeAppId（老应用的目录名只要合法就认）；同名 = 什么都不做；
- *   · 新 id 不能和**两套根里任意一处**已有目录撞（不覆盖、不自动改名 —— 用户填的那个才是他想要的）；
- *   · 改名会撞文件句柄：先请那只独立窗口退出（closeAppWindow + waitAppWindowClosed），
- *     关不干净就中止并如实回 running，一个字节都不动；
- *   · 物理改名优先 renameSync（同盘瞬间完成），跨盘 / 被占则整目录复制再删源（与 moveAppDirInto 同一搬法）；
- *   · **任何一步失败都倒着回滚已经做过的步骤**（清单写回旧 id / 目录搬回去 / 数据根搬回去），
- *     回执里写清哪一步没做成（code = move_failed / manifest_failed / data_failed）；
- *   · app.json 只改 id 一位，name / version / dev / author / capabilities / cloud 等一字不动
- *     （cloud 是「我上架过的那条」，仍记旧 id —— 回执里用 warning 说清，不替用户去动云端）；
- *   · 数据根只搬**默认数据根下的那一份**（含 data.json 与 dataDir.json）；用户自己选过的数据文件夹
- *     文件一个字节都不搬（指针里的绝对路径改名后照样指着它）；
- *   · 缓存只为「先出字」，清不掉只记 warning，不影响改名结果。
- *
- * 回执：{ ok, from, to, dir, root, kind, dataDir, canvasId, closed, leftover, movedData, warnings[] }。
- * 渲染层那一半（画布 / 会话归属 / 开发节点）不在这里 —— 画布与画布内节点归渲染层，
- * 见 renderer/app-app-flow.js 的 appIdChangeFollow。
- */
+/* ── 「应用 id · 修改」的唯一写入口（开发页「应用设置」窗里那一行「修改」调它） */
 async function changeAppId(arg) {
   const a = isObj(arg) ? arg : {};
   const from = safeAppId(a.id);
@@ -2000,10 +1686,7 @@ function appDirOf(root, id) {
   if (path.dirname(dir) !== path.resolve(root)) return "";
   return dir;
 }
-/* ── 应用类型（down = 下载的 / dev = 开发的）：**只认 app.json 的 dev 标记** ─────────
- * 为什么是 app.json 而不是安装账本：用户口径是「我开发的应用 / 我下载的应用」，
- * 而 dev:true 正是新建应用与「二次开发」写下的那一位（库页 / 开发页也按它分栏）。
- * 安装账本只用来给「没写过 dev 的老应用」兜底分类：有 installed.json = 从云端下来的。 */
+/* ── 应用类型（down = 下载的 / dev = 开发的）：**只认 app.json 的 dev 标记** */
 function rawManifestOf(dir) {
   try {
     return dir ? readJson(manifestPath(dir), null) : null;
@@ -2022,10 +1705,7 @@ function kindOfManifest(raw, dir) {
   } catch (_) {}
   return APP_KIND_DEV;
 }
-/* 该 id 在本机算哪一类（两套根都看一眼；都不在 = 下载那一类，调用方多半会报 missing）。
-   kind 给了就**只看那一套根**（开发页那几条通道要的就是项目根那一份，见 dirOfApp）。
-   **两边各有一份时算「下载的」**（清单里那份 dev:true 是上架包两边共用的字段，不能当判据 ——
-   否则缺省口径会飘到项目根那份上，库页 / 台账 / 安装那条链全跟着乱）。 */
+/* 该 id 在本机算哪一类（两套根都看一眼；都不在 = 下载那一类，调用方多半会报 missing）。 */
 function diskKindOf(id, kind) {
   const sid = safeAppId(id);
   if (!sid) return kind ? kindOfRoot(kind) : APP_KIND_DOWN;
@@ -2039,10 +1719,7 @@ function diskKindOf(id, kind) {
       dir = "";
     }
     if (!dir || !fs.existsSync(dir)) continue;
-    /* 两套根分开时，**先扫到的那一套根说了算**（下载根优先 = 与 listApps 的排序、渲染层
-       「取第一条」同口径）：清单里那份 dev:true 是上架包两边共用的字段，只看它会让缺省口径
-       飘到项目根那份上（库页 / 台账 / 安装那条链跟着乱）。kind 显式给了时 order 只有一项，
-       自然就是那一套根说了算。 */
+    /* 两套根分开时，**先扫到的那一套根说了算**（下载根优先 = 与 listApps 的排序、渲染层 */
     first = k;
     break;
   }
@@ -2073,16 +1750,7 @@ function arbitratedDirOf(id, want) {
     return "";
   }
 }
-/* 该应用在本机的目录：**先按类型取（新布局两边各一份），取不到再两套根都找一遍** ——
-   老布局 / 手放进来的应用（文件与类型不一致）也要能打开，绝不因为「哪一边」猜错就打不开。
-   两处都没有时回「按类型算出的那一个」（调用方多半会如实报 missing）。
-   **kind 给了就只看那一套根**（缺省 = 两套根都看，逐字不变）：同一个 id 在两边各有一份时，
-   缺省会先拿下载根那一份 —— 开发页（项目根那份才是用户在改的）必须显式传 dev，
-   否则「打开 / 预览 / 数据目录 / 台账」全指到下载副本上。
-   **点名 kind ≠ 必须在那一套根下**（本轮修的 bug 的配套）：app.json 已写 dev:true、但「归位到
-   项目根」没成功的应用还躺在下载根里（历史安装 + 跨盘失败 / 项目根里已有同名目录）—— 开发页
-   现在会把它列出来，若这里只认项目根那条路径，点「启动 / 打开 / 移除登记」就一律报
-   「该应用不在本机」。所以那一套根下没有这一份时，回落到 listApps 仲裁为同一类的那一份。 */
+/* 该应用在本机的目录：**先按类型取（新布局两边各一份），取不到再两套根都找一遍** —— */
 function dirOfApp(id, kind) {
   const sid = safeAppId(id);
   if (!sid) return "";
@@ -2102,12 +1770,7 @@ function dirOfApp(id, kind) {
   }
   return byKind;
 }
-/* ── 二次开发（fork）来源声明 ────────────────────────────────────────────────
- * 契约见 docs/apps-market.md §八：应用身份 = **应用 id + 作者 uid**（uid 以账号 id 为准，
- * 界面显示 username）。同一应用被不同作者二次开发后各自上架成**不同 id** 的条目，
- * 条目上用 forkOf = { id, ownerId } 指回源应用（id = 源应用 id，ownerId = 源作者 uid）；
- * owner（username）只为显示，判定一律看 ownerId。
- * 空 / 非法一律当「没有声明」，绝不因此让条目读不出来。 */
+/* ── 二次开发（fork）来源声明 */
 function normForkOf(v) {
   if (!isObj(v)) return null;
   const id = safeAppId(v.id);
@@ -2125,14 +1788,7 @@ function forkKeyOf(f) {
   if (!x) return "";
   return x.id + "|" + (x.ownerId || x.owner || "");
 }
-/* ── 上架留痕（本机状态字段，本轮需求）──────────────────────────────────────
- * 应用上架成功之后，把「云端 id / 上架账号 / 时间 / 版本」写进 app.json 的 cloud 字段：
- * 上架窗据此在离线时也知道这次是对着同一条提交，并定下次开窗的默认锁定 id。
- * 判定一律用 ownerId（uid）比对当前登录账号，与 forkOf 同一口径：uid 是身份，username 只作显示。
- * 为什么写在 app.json：与 author / forkOf 同一先例（它们就是本机状态字段、随包走）；
- * 下载者拿到这一份也不会被误判成「我上架的」—— 渲染层还要比账号（见 renderer/app-apps.js 的
- * appsPublishTraceOf）。
- * 空 / 非法一律当「没有留痕」，绝不因此让条目读不出来。 */
+/* ── 上架留痕（本机状态字段，本轮需求） */
 function normCloudPub(v) {
   if (!isObj(v)) return null;
   const id = safeAppId(v.id);
@@ -2183,11 +1839,7 @@ function legacyDataRoot(id) {
   if (!sid || !d) return "";
   return path.join(d, DATA_ROOT_DIR, sid);
 }
-/* 数据文件夹指针：<那棵数据根>/dataDir.json
- *   { dir, relative, updatedAt } —— 用户选在默认数据根里面时记相对名（换机器 / 换数据目录仍认），
- *   选在外面时记绝对路径（只在本进程内有效，绝不因此把应用目录当数据目录用）。
- *   读的时候新位置优先、**老位置（apps-data/<id>/）回落**：升级后老数据一条都不丢，
- *   真正搬家交给 migrateAppsLayout()（显式入口，不自动动用户的盘）。 */
+/* 数据文件夹指针：<那棵数据根>/dataDir.json */
 function dataDirPointerFile(id, kind) {
   return path.join(appDataRootPath(id, kind), DATA_DIR_POINTER);
 }
@@ -2388,11 +2040,7 @@ function readInstalled(dir) {
   return isObj(j) ? j : null;
 }
 
-/* ── 本机多版本台账（台账只记「当前 + 上一版」两个槽，**不存历史载荷**） ──────────
- * 口径（docs/apps-market.md §九）：应用目录永远只有一份活动副本（就是 app.json 那一份），
- * 回滚 = 按台账里记的下载地址 + sha256 **重新下载**那一版再换进来 —— 所以台账只需要
- * 「这一版从哪来」，不需要任何包体。上一版记不下来的情形：本机自建（从没下载过）、
- * 只装过一次、或这一版就是上一版时 —— 一律记 null，回滚入口跟着消失（不编造来源）。 */
+/* ── 本机多版本台账（台账只记「当前 + 上一版」两个槽，**不存历史载荷**） */
 function verRecord(version, src, sha256, bytes, uploadedAt) {
   const v = String(version == null ? "" : version).trim();
   const from = String(src == null ? "" : src).trim();
@@ -2456,10 +2104,7 @@ function manifestOf(dir, id) {
     style: normStoredAppStyle(j.style),
     styleSet: String(j.style == null ? "" : j.style).trim() !== "",
     tags: Array.isArray(j.tags) ? j.tags.map(String) : [],
-    /* 应用能力位（textInput / imageGen）：清单白名单里**必须**带上它 ——
-       漏掉的话卡片小标、「应用设置」窗里的能力位读出来永远是 false（见 apps-capabilities.js）。
-       走读口径（effectiveCapabilities）而不是纯归一：归一会把没写过的 voiceGen 补成 false，
-       于是「老应用没声明 voiceGen」这条信息当场丢掉，后面的历史兼容就再也没机会生效。 */
+    /* 应用能力位（textInput / imageGen）：清单白名单里**必须**带上它 —— */
     capabilities: effectiveCapabilities(j.capabilities),
     createdAt: Number(j.createdAt) || 0,
     updatedAt: Number(j.updatedAt) || 0,
@@ -2535,21 +2180,11 @@ function ensureStructure(dir, man) {
   if (!fs.existsSync(entryAbs)) fs.writeFileSync(entryAbs, defaultPageHtml(man), "utf8");
   return entryAbs;
 }
-/* 新应用的默认页（「Hello world」欢迎页）：随包模板 templates/app-default/index.html ——
-   一个自包含的 Markdown 欢迎页（页内极小渲染器 + 中/英双块 + 自绘标题栏），
-   只讲一件事：在应用中心「开发」页的会话栏里说一句话，这个页面就会变成你要的样子。
-   模板里 {{APP_NAME}} = 应用标题（转义后替换）、{{STYLE}} = 设计风格 id；
-   样式（base.css + styles/<id>.css）在注入时内联进模板的 <style> 位置，
-   所以写进应用目录的入口页仍是单文件、离线可用。模板读不到（老包 / 被裁剪）时退回
-   下面那份最简占位页 —— 新建应用绝不能没有入口页。 */
+/* 新应用的默认页（「Hello world」欢迎页）：随包模板 templates/app-default/index.html —— */
 const DEFAULT_PAGE_TPL = path.join(__dirname, "templates", "app-default", "index.html");
 const BASE_CSS_TPL = path.join(__dirname, "templates", "app-default", "base.css");
 const STYLES_CSS_DIR = path.join(__dirname, "templates", "app-default", "styles");
-/* 存量入口页里那份「内联听写条」的成对标记（本轮起不再生成，见 appCapabilitiesSet）：
-   旧版本勾了「显示听写条」时宿主写过这样一段 —— 一行说明注释 + 一段内联 dict.js 的 <script>。
-   现在听写条只由宿主按 app.json 的 showDictate 注入，页面里那一份成了孤儿脚本（不受任何
-   能力位控制、会与宿主注入的那条打架），所以给存量页面提供一次幂等清理（clearLegacyDictInline）。
-   只认下面这一对标记：用户自己写的 HTML / 注释一个字都不动。 */
+/* 存量入口页里那份「内联听写条」的成对标记（本轮起不再生成，见 appCapabilitiesSet）： */
 const DICT_INLINE_MARK = "<!-- MTNode:dictate-inline -->";
 function pageEsc(s) {
   return String(s == null ? "" : s).replace(/[<>&"]/g, (c) => {
@@ -2569,12 +2204,7 @@ function appStyleCss(style) {
     return "";
   }
 }
-/* 入口页**不再内联**任何听写 UI（本轮共识）：听写条只由宿主按 app.json 的 showDictate 注入
-   （preload-app.js 的闸门 → renderer/app-speech-ui.js）。旧版本注入时写的「说明注释 + 内联
-   dict.js 的那一段 <script>」在存量页面里成了孤儿脚本（不受任何能力位控制、还会与宿主注入
-   的那一条打架），所以给存量页面提供一次幂等清理（clearLegacyDictInline）。
-   清理只认我们自己的标记，且必须「标记 + 紧随其后的一段 <script>」成对存在：
-   缺一个就一个字都不动 —— 用户手写的 HTML / 注释绝不被猜着删。 */
+/* 入口页**不再内联**任何听写 UI（本轮共识）：听写条只由宿主按 app.json 的 showDictate 注入 */
 function clearLegacyDictInline(dir, entry) {
   const out = { abs: "", removed: false, bytes: 0 };
   const abs = resolveInside(dir, entry);
@@ -2678,11 +2308,7 @@ function dirStatOf(dir) {
   }
   return { files: files.length, bytes: bytes, mtimeMs: mtimeMs };
 }
-/* 「轻表」口径的目录快照（应用中心首帧用）：**只 stat 目录本身一次**，不递归、不逐文件 stat。
- * 为什么另开一份而不是 dirStatOf 加参数：两者语义不同 —— dirStatOf 是「这份目录里到底有多少
- * 字节 / 文件」（详情页、变更探测、占用统计要它，必须真走一遍），dirStatLite 只是「给个 mtime
- * 用于排序与占位」。files / bytes 一律回 0 = 「还没算」，渲染层把它们当「没有这一项」不显示，
- * 等第二次（完整的 apps:list）回填。绝不用 -1 / null 这类哨兵值骗过 `Number(x) || 0` 的判断。 */
+/* 「轻表」口径的目录快照（应用中心首帧用）：**只 stat 目录本身一次**，不递归、不逐文件 stat。 */
 function dirStatLite(dir) {
   let mtimeMs = 0;
   try {
@@ -2690,12 +2316,7 @@ function dirStatLite(dir) {
   } catch (_) {}
   return { files: 0, bytes: 0, mtimeMs: mtimeMs };
 }
-/* 目录 → 渲染层用的摘要（列表 / 冲突提示 / 变更探测共用同一份口径）。
- * 这里**只看 app.json 的 dev 标记**（唯一真源）：同一个 id 在下载根与项目根各有一份时，
- * 两份常常写着同一份清单字段（用户看对方那一版时把同 id 的装进下载根），于是两边都算「开发中」
- * —— 库页过滤不掉、开发页又会先拿到下载那份（它新、排序在前），用户报的「合并分支后开发项目
- * 在开发会话里消失」就是这么来的。**那一处的裁决在 listApps 的第二遍**（只有同 id 出现两份时
- * 才按「根即身份」改判 kind / dev），这里保持单份口径逐字不变，别把裁决抄第二份。 */
+/* 目录 → 渲染层用的摘要（列表 / 冲突提示 / 变更探测共用同一份口径）。 */
 function appSummary(root, id, kindHint, opts) {
   /* slim = 「轻表」：只读清单 / 账本 / 指针与两枚 existsSync，**不做**递归遍历、不整读 zip、
    * 不拿核心文件列表（用户已确认这三项可以挪到渲染之后）。首帧渲染用；完整的那一份随后由
@@ -2779,10 +2400,7 @@ function appSummary(root, id, kindHint, opts) {
       if (!cur && !prev) return null;
       return { cur: cur, prev: prev, canRollback: !!(prev && cur && prev.version !== cur.version) };
     })(),
-    /* 目录里的核心文件（相对路径，≤10 条，已去掉 storage/ 运行期数据）：
-       「二次开发」建开发节点时用它填 devFiles，与「新建应用」同一口径、不靠猜扩展名。
-       轻表这一趟**不拿**（要走第二遍目录树）—— 调用方拿到 coreFiles=[] + detailPending=true
-       时应当走 apps:detail 补一件（见 renderer 的 appsLocalDetailEnsure）。 */
+    /* 目录里的核心文件（相对路径，≤10 条，已去掉 storage/ 运行期数据）： */
     coreFiles: slim
       ? []
       : (() => {
@@ -2798,12 +2416,7 @@ function appSummary(root, id, kindHint, opts) {
     /* 这份摘要是「轻表」口径（体积 / 文件数 / 核心文件 / zip 哈希**还没算**）：
        渲染层据此决定要不要按需补一件、以及详情页别把 0 B 当成真的空目录。 */
     detailPending: slim,
-    /* 应用目录里那个打包 zip（<名称>.zip）的 sha256：同版本号「作者重传了同一版」要靠它判
-       「本机这份到底是不是云端那份」（渲染层 appsVersionContentDiffers）。
-       台账（installed.json）记着 sha256 的应用用台账那份；**没有台账**的应用（自己新建 / 二次开发）
-       从来没有 sha256 可比 —— 这时包就在自己目录里，算一次即可（包不大，且只在渲染层问到时算）。
-       算不出来（没有 zip / 读不动）回空串：宁可少一个更新入口，也绝不拿猜的判据说话。
-       轻表这一趟同样不算（整读包最贵）：detailPending=true 时这里恒为空串。 */
+    /* 应用目录里那个打包 zip（<名称>.zip）的 sha256：同版本号「作者重传了同一版」要靠它判 */
     zipSha256: slim
       ? ""
       : (() => {
@@ -2818,10 +2431,7 @@ function appSummary(root, id, kindHint, opts) {
         })(),
   };
 }
-/* 存量回填（一次性 · 幂等）：本机**没有 installed.json 安装账本**的应用 = 自己新建的
-   （不是从云端下来的），补一个 dev:true —— 否则它们既不在「库」（新口径把它过滤掉）也不在
-   「开发」（新口径只列开发中的），等于凭空消失。已经显式写过 dev（true / false）的一律不动，
-   写完就不再写第二次（每次 list 只做一次 fs.existsSync 判定）。 */
+/* 存量回填（一次性 · 幂等）：本机**没有 installed.json 安装账本**的应用 = 自己新建的 */
 function devBackfillOnce(root, id) {
   try {
     const dir = appDirOf(root, id);
@@ -2840,13 +2450,7 @@ function setAppMeta(arg) {
   const a = isObj(arg) ? arg : {};
   const id = safeAppId(a.id);
   if (!id) return bad(t("应用 id 不合法"), "bad_id");
-  /* 类型：显式传了就用它，没传按本机实际所在的那一边（两套根都看一眼）。
-     目录一律走 dirOfApp（按类型 + 两套根兜底）：**改 dev 标记本身不改目录**，
-     物理搬家由 apps:migrateLayout 那一处显式入口负责（见「二次开发」流程）。
-     **这个 kind 必须一路传给 dirOfApp**：同一个 id 在库根与项目根各有一份时，缺省口径先拿
-     下载根那一份（见 dirOfApp 注释），于是「从开发页上架」写回来的是**库里那份的** app.json，
-     开发那一份的版本 / 留痕永远不动 —— 那正是「应用窗口左下角的版本跟应用版本对不上」的来路
-     （2026-11-22 用户报：应用中心里是 v1.0.3，窗口左下角还写着 v1.0.0）。 */
+  /* 类型：显式传了就用它，没传按本机实际所在的那一边（两套根都看一眼）。 */
   const kind = a.kind ? kindOfRoot(a.kind) : diskKindOf(id);
   const dir = dirOfApp(id, kind);
   if (!dir || !fs.existsSync(dir))
@@ -2859,13 +2463,7 @@ function setAppMeta(arg) {
   if (a.forkOf !== undefined) patch.forkOf = normForkOf(a.forkOf);
   /* 上架留痕（本轮需求）：传 null / 空对象 = 抹掉（留痕可以被清掉，绝不留半条脏数据） */
   if (a.cloud !== undefined) patch.cloud = normCloudPub(a.cloud);
-  /* 上架回流（本轮修的 bug）：上架成功后渲染层把**上架版本**写回 app.json。
-     为什么要有这一条：app.json 的 version 就是「本机这一份的版本」，而应用窗口左下角的
-     作者标签 / 应用详情 / 列表里的「本机版本」全读它；上架窗的版本号是按线上最新版自动 +1
-     的（pubLoadOnline → pubBumpPatch），从前不回流，于是同一份应用在应用中心写着 v1.0.3、
-     窗口左下角还停在 v1.0.0。写回之后两边永远同一个数。
-     只收 x.y.z（与根目录 version 文件 / appVersion() 同一口径）：带后缀的版本号写进 app.json
-     会让标签直接不显示（authorTagOf 视 0.0.0 之类为无效），所以那种一律不动。 */
+  /* 上架回流（本轮修的 bug）：上架成功后渲染层把**上架版本**写回 app.json。 */
   if (a.version !== undefined) {
     const ver = String(a.version == null ? "" : a.version).trim();
     if (!/^[0-9]+\.[0-9]+\.[0-9]+$/.test(ver))
@@ -2889,21 +2487,7 @@ function setAppMeta(arg) {
     app: appSummary(path.dirname(dir), id, nowKind),
   };
 }
-/* ── 二次开发 = **复制**到开发目录（apps:copyToDev 的唯一实现）────────────────────
- * 用户共识（本轮，别在别处再抄一份）：
- *   · 「二次开发」不再搬动库目录里那一份，而是把它**复制**一份到项目根（<项目根>/<id>/）：
- *     库里的原件原地不动、仍列在「库」，两份互不影响、互不绑定（库页点「更新」不动开发那份）。
- *   · 只复制**应用本体**（代码 / assets 等应用文件）；不带 storage/ 数据、installed.json 账本、
- *     随目录的 <名字>.mtnodes 画布、<名字>.zip 源包与 merge.json（判据见 copySkipOf；
- *     与「完全替换」的 replaceSkipOf 同一套口径，见 app-branch-replace.js）。
- *   · 副本的 app.json：dev:true（= 本机开发中）+ **保留来源那一份的原作者与来源版本**
- *     （用户口径：便于上架时选分支点）+ 一条内部来源记录 forkOf；上架留痕 cloud 清掉
- *     （那是「我在云端的那条」，复制出来的这份还没上架过）。
- *   · 项目根里已经有同 id 时**默认拒绝**（拒绝 = 一个字节都不动），由渲染层问
- *     「覆盖 / 交给 AI 合并」；mode="overwrite" = 先把旧那份整目录备份到
- *     <数据目录>/merge-backups/<id>-<时间戳>/（与「完全替换」同一处退路）再整份接替。
- * 回执：{ ok, id, mode, from, dir, backupDir, files, kept:{author,version,forkOf}, previous }；
- *   失败给结构化 code：bad_id / not_in_library / same_root / exists / backup_failed / copy_failed。 */
+/* ── 二次开发 = **复制**到开发目录（apps:copyToDev 的唯一实现） */
 function copySkipOf(rel, man) {
   const r = String(rel || "").replace(/\\/g, "/").replace(/^\/+/, "");
   if (!r) return true;
@@ -3036,31 +2620,7 @@ function copyAppToDev(arg) {
   }
 }
 
-/* ── 云端条目元数据 → 本机副本（apps:syncCloudMeta 的唯一实现）────────────────────
- * 用途：应用中心里改过的**云端条目**（标题 / 简介 / 标签）要落到本机所有同 id 副本上，
- * 免得本机列表还显示老标题、搜索还按老标签命中。
- *
- * 与 setAppMeta 的分工（**语义不重叠，绝不合流**）：
- *   · setAppMeta  = 本机状态字段（dev / author / forkOf），只写 dirOfApp 那**一处**；
- *   · 本函数     = 云端条目字段（title / description / tags），写**两套根下的每一份同 id 副本**。
- *
- * 可写字段白名单（只写传进来的那几个键，缺省的键一律不动）：
- *   title       字符串（同一个值**同时**写进 app.json 的 title 与 name —— 本机列表、窗口标题、
- *               画布文件名都读 name，只改 title 会出现「界面新标题、文件名还是老的」）；
- *   description 字符串（原样，不 trim —— 简介里的换行与缩进由作者自己定）；
- *   tags        字符串数组（逐项去空白、丢空项、去重且保持原顺序；传 [] = 清空）。
- * 明确**不写**（这些是本机自己的事，云端条目说了不算）：icon / dev / forkOf / cloud / capabilities /
- * style / entry / version / createdAt / updatedAt —— 冒烟按这份清单逐键比对面（见 [2]）。
- *
- * 两套根**都扫**：同一个 id 完全可能在下载根与项目根各有一份（用户口径：两边都要跟上），
- * 所以绝不能只写 dirOfApp(id) 那一处；rootsInfo() 里两套根配成同一个目录时只扫一次。
- *
- * 回执形状（**单条失败不抛**，写不动的副本记进该条 error 后继续写其余副本；
- * 全失败仍然 ok:true —— 由渲染层按 results 里的 error 单独提示）：
- *   { ok:true, id, synced:<写成功条数>, missing:<本机一份都没有时为 true>,
- *     results:[{ dir, kind, ok, error? }] }
- * 本机没有该应用不是错误：{ ok:true, id, synced:0, missing:true, results:[] }。
- * kind 口径：app.json 显式写过 dev 标记就用它；没写过按「扫到它的那一套根」归位。 */
+/* ── 云端条目元数据 → 本机副本（apps:syncCloudMeta 的唯一实现） */
 function syncArrayOfTags(v) {
   const out = [];
   const seen = new Set();
@@ -3144,15 +2704,7 @@ function syncCloudMetaToLocal(arg) {
     results: results,
   };
 }
-/* 本机应用列表：**两套根都扫**（下载的 + 开发的），每条带自己的 kind / 根 / 数据目录。
- * 两套根配成同一个目录时（用户还没分开）只扫一次，按各应用自己的 dev 标记归位。
- * **按「根」去重，绝不按 id 去重**（用户报的 bug：同 id 在下载根与项目根各有一份时，
- * 先扫的下载根把项目根那一份吞掉，而那条 `dev:true` 清单字段两边共用 —— 结果是**两边都不像**
- * 开发中的应用：库页过滤不掉它，开发页又只看得到下载那份 → 开发会话里「合并分支后项目消失」。
- * 判据：同一个 id 出现在**两套不同的根**下 = 两份互不相同的应用（下载的那份 + 我开发的那份），
- * 两份都列；只有两套根指向同一个目录时才按 id 去重（那就是同一份文件，列两次纯属重复）。
- * **列应用 = 「真正要用到根」的第一处**：没配过时在这里把默认根固化进 config.json
- * （见 ensureRootPersisted），所以库页 / 开发页一打开，两个根就是明确可用的路径。 */
+/* 本机应用列表：**两套根都扫**（下载的 + 开发的），每条带自己的 kind / 根 / 数据目录。 */
 function listApps(opts) {
   /* opts.slim = 「轻表」：只读清单 / 账本 / 指针，不递归目录、不整读 zip（见 appSummary 的 slim）。
      应用中心首帧走它（apps:listSlim），完整那一份仍由缺省的 apps:list 给。 */
@@ -3195,12 +2747,7 @@ function listApps(opts) {
     return out;
   });
   const apps = [].concat(...perRoot);
-  /* 第二遍：**只有「同一个 id 在另一套根里也有一份」时才让根说话**（本轮修的 bug）——
-     两份文件的 app.json 常常是同一份（用户看别人那一版时把同 id 的装进下载根），只看清单的话
-     两边都算「开发中」：库页过滤不掉、开发页又会先拿到下载那份（它新、排序在前）→ 用户报的
-     「合并分支后开发项目在开发会话里消失」。这时按「根即身份」把下载根那份改判成 down
-     （清单与根不一致的事实由 kindMismatch 如实标出），项目根那份留作 dev。
-     **只有一份的应用一律不动**（老口径逐字不变：清单说开发就是开发，哪怕它躺在下载根里）。 */
+  /* 第二遍：**只有「同一个 id 在另一套根里也有一份」时才让根说话**（本轮修的 bug）—— */
   if (!sameRoot) {
     const cnt = Object.create(null);
     for (const s of apps) {
@@ -3240,19 +2787,7 @@ function listApps(opts) {
   return payload;
 }
 
-/* ---------------- 应用中心「轻表」（首帧）+ 按需补一件 ----------------
- *
- * 用户口径（本轮）：商店与库先拿一份体积很小的表（只有标题等必要文字）把界面画出来，
- * 图像与重字段随后补，使常规打开「瞬间完成」。
- *
- * 主进程这一侧的落地：
- *   · apps:listSlim  → 轻表（listApps({slim:true})；有缓存可先回缓存，见 opts.cache）
- *   · apps:detail    → 单个应用的**完整**摘要（用户点「二次开发」/ 打开发布窗 / 详情窗要
- *                      体积与核心文件时按需补一件，不必为一件重跑全库扫描）
- *   · 轻表缓存落 <数据目录>/apps-cache/library-slim.json（**只存文字**，不存任何图像字节；
- *     与 catalog 缓存同一处目录）。缓存只为「先出字」：渲染层拿到缓存后立刻再问一次实时轻表
- *     并原地刷新，所以过期判定不靠 TTL 猜，而以「实时那一趟」为准。
- */
+/* ---------------- 应用中心「轻表」（首帧）+ 按需补一件 */
 const SLIM_CACHE_VER = 1;
 const slimCachePath = () => path.join(cacheDir(), "library-slim.json");
 /* 缓存能不能用：版本对得上、条目是数组、**两套根与当前配置一致**（换过目录就不能拿旧的骗人）。
@@ -3332,18 +2867,7 @@ function appDetailSummary(id) {
   return appSummary(root, sid, kind, {});
 }
 
-/* ---------------- 本机新建应用（库页 / 开发页的「新建应用」入口） ----------------
- *
- * 「新建应用」= 用户填「标题 + 文件夹名」→ 本文件建目录与 app.json（ensureStructure 补
- * assets/ storage/ 与缺失的入口页）→ 渲染层用**既有 workflow:save** 建同名画布
- * （画布 id = 文件夹名，画布 json 里写 appId）→ 画布里建一个开发节点（画布在后台建好并
- * 居中）→ **创建后留在应用界面**：应用中心不收浮层、不返回画布，开发页切到这条新应用。
- *
- * 画布落在数据目录（<数据目录>/save/<id>.json，用户数据不落应用目录）；应用目录内那份
- * <AppName>.mtnodes 只是镜像 —— workflow:save 由主进程按画布上的 appId 记脏，空闲（3s）与
- * 退出前统一刷一次（main.js 的 writeWorkflowJson → markAppCanvasMirror → flushAppCanvasMirror
- * → 本文件的 mirrorAppCanvas），供整目录迁移使用。导出 zip 不含它（见 exportZip）。
- */
+/* ---------------- 本机新建应用（库页 / 开发页的「新建应用」入口） */
 
 /* 画布 id 规则（与 main.js 的 wfIdOk 同一口径：/^[A-Za-z0-9_-]{4,120}$/）。
    「文件夹名 = 画布 id」是新建应用的前提：带点 / 空格 / 中文的名字过不了 workflow:save，
@@ -3417,12 +2941,7 @@ function createApp(arg) {
     return fail(err);
   }
 }
-/* ---------------- 设计风格：换风格 + 给界面的清单 / 预览 ----------------
- *
- * 「换风格」（开发页 ⋯ 菜单那一项）＝ 按所选风格**重写应用目录的入口页**。
- * 入口页是当时从模板生成的一份独立文件，模板升级不会自动跟过去，所以这里显式重生成；
- * 用户后来在入口页里手改过的内容会被覆盖 —— 界面在确认框里已写明（契约见 STYLES.md）。
- * 只写探明在目录内的入口页，不碰 assets/ storage/、不碰画布镜像、不备份。 */
+/* ---------------- 设计风格：换风格 + 给界面的清单 / 预览 */
 function setAppStyle(arg) {
   const a = isObj(arg) ? arg : {};
   const id = safeAppId(a.id);
@@ -3480,10 +2999,7 @@ function stylePreviewDataUrl(style, capBytes) {
     return "";
   }
 }
-/* 给渲染层的风格清单（apps:styles）：id / 中英名 / 一句说明 / 色板 / 预览图 + 默认项。
-   预览图按需带上（首次打开浮层才请求，之后渲染层自己缓存）。
-   custom 那条带 custom:true（卡片据此走占位视觉 + 由选择器去问风格要求），
-   它没有 preview 文件，preview 回空串、界面回落色板。 */
+/* 给渲染层的风格清单（apps:styles）：id / 中英名 / 一句说明 / 色板 / 预览图 + 默认项。 */
 function appStylesPayload(withPreview) {
   return {
     ok: true,
@@ -3508,10 +3024,7 @@ function mirrorAppCanvas(id, obj) {
   if (!sid) return bad(t("应用 id 不合法"), "bad_id");
   let dir = "";
   try {
-    /* 画布镜像跟着应用自己的那一类走：开发的应用镜像进项目根，下载的进下载根。
-       **同 id 两边各有一份时开发那份优先**（本轮「二次开发 = 复制到开发目录」之后这是常态）：
-       画布（id = 应用 id）本来就是开发侧的东西 —— 镜像进库那份只会往用户的库目录里塞一个
-       他用不着的快照文件，而真正在开发的那一份反而没有镜像（整目录迁移要靠它）。 */
+    /* 画布镜像跟着应用自己的那一类走：开发的应用镜像进项目根，下载的进下载根。 */
     const devDir = dirOfKind(APP_KIND_DEV, sid);
     dir = devDir && fs.existsSync(devDir) ? devDir : dirOfApp(sid);
   } catch (err) {
@@ -3527,12 +3040,7 @@ function mirrorAppCanvas(id, obj) {
   }
 }
 
-/* ── 画布镜像的脏标记 + 空闲刷（任务 7/8：保存链上不再每次同步镜像一份）───────────────
-   以前每次画布落盘（用户拖一下节点就是一次自动保存）都在主进程同步写一份镜像：整份
-   JSON.stringify + writeFileSync，而镜像只服务「整目录搬走时不丢画布」这一件事 —— 保存
-   路径上没必要每次都做。现在只记脏（同 id 后到的覆盖先到的：镜像天然就是「最后一份」），
-   由空闲定时器批量刷一次；退出前 main.js 的 before-quit 调 flushAppCanvasMirror 兜底。
-   失败照旧只记日志：镜像失败绝不能打扰画布保存（回执与磁盘真源都不受影响）。 */
+/* ── 画布镜像的脏标记 + 空闲刷（任务 7/8：保存链上不再每次同步镜像一份） */
 const APP_MIRROR_IDLE_MS = 3000;
 const appMirrorDirty = new Map(); /* id → 最新一份 obj（深引用即可：它是刚写完盘的那份） */
 let appMirrorTimer = null;
@@ -3685,11 +3193,7 @@ function resolveZipUrl(zipUrl, base) {
   }
 }
 
-/* 一条目录条目的下载地址：多版本目录优先取 versions[] 里对应那一版 ——
-   **接口目录**的 versions[].zipUrl 是静态写法（<id>/<作者>/<ver>.zip），静态目录里并不存在那个文件，
-   必须换成接口的 /api/apps/<id>/file?owner=<作者uid>&version=<ver>&format=raw；静态目录则原样用。
-   同 id 多分支（docs/apps-market.md §十）：**owner 参数必须带上**（同一 id 下每个作者一份包），
-   条目没有 ownerId 时（老静态目录）退回不带 owner 的老写法，行为与以前一致。 */
+/* 一条目录条目的下载地址：多版本目录优先取 versions[] 里对应那一版 —— */
 function zipUrlsOf(spec) {
   const id = String((spec && spec.id) || "");
   const base = specBaseOf(spec);
@@ -3728,15 +3232,7 @@ function zipUrlsOf(spec) {
           : resolveZipUrl(rel, base);
     } else out.icon = resolveZipUrl(raw, base);
   }
-  /* 封面缩略图（卡片 16:9 背景图）：服务端条目下发 `thumb`（相对静态目录 icons/<主干>[__shot].png，
-     源 = 上架截图第 1 张，见 store-saas/server.mjs 的 appCatalogEntry）。**服务端两种来源下发的是
-     同一个字段**（同一份 appCatalogEntry），文件名后缀代表封面源（截图 / 图标），所以：
-       · 静态目录：原样解析成 FEED + 它；
-       · 接口目录：本地写法在接口侧**不存在**（icons/ 属于静态目录），接口只有
-         /api/apps/<id>/thumb 一条路由（它自己知道封面源）—— 与 icon 完全同一套写法。
-         以前这里按 base 直拼（…/store-api/icons/<主干>__shot.png），线上是 404：
-         封面先白跑两次请求，再一路退到「原图 → 图标」，卡片上就等于拿不到封面。
-     老目录没有这个字段时留空，渲染层仍会退回 icon（appsThumbUrlOf 那条既有链路）。 */
+  /* 封面缩略图（卡片 16:9 背景图）：服务端条目下发 `thumb`（相对静态目录 icons/<主干>[__shot].png， */
   const rawThumb = String((spec && spec.thumb) || "").trim();
   if (rawThumb) {
     if (/^data:image\//i.test(rawThumb)) out.thumb = rawThumb;
@@ -3777,10 +3273,7 @@ function loc(v) {
   const s = String(v == null ? "" : v).trim();
   return { zh: s, en: s };
 }
-/* ── 多版本目录（docs/apps-market.md §七）──────────────────────────────────
- * 云端「一个应用收纳多个版本」时，条目带 versions[]（每项 = 一版：版本号 / 父版 / 自己的
- * zipUrl + sha256 + 字节 / 上传者 / 时间 / 版本说明）。老目录（手写清单 / 缓存 / 开关关闭的
- * 服务端）没有这个字段 —— 这里统一补成「就一个版本」，渲染层因此只有一条读路径。 */
+/* ── 多版本目录（docs/apps-market.md §七） */
 function normVersionItem(raw, fallback) {
   const v = isObj(raw) ? raw : {};
   const fb = isObj(fallback) ? fallback : {};
@@ -3848,13 +3341,7 @@ function normSpec(raw) {
     zipUrl: String(s.zipUrl || "").trim(),
     sha256: String(s.sha256 || "").trim().toLowerCase(),
     icon: String(s.icon || "").trim(),
-    /* 上架截图（多图）：目录条目下发的相对静态目录写法数组（shots/<主干>/<n>.<ext>）。
-       渲染层拿它画详情窗的多图画廊；老目录没有这个字段 = 空数组（画廊不出现，其余一切照旧）。
-       shotsThumb[] = **同一批图的列表小图**（长边 1280，服务端懒生成）：列表页只下它，
-       详情才下 shots[] —— 图片放宽到 5MB 之后，这条是列表页不把带宽吃光的关键。
-       位置对不上 / 老目录没有 → 空串，渲染层退回原图地址（绝不 404）。
-       shotsSha[] = 每张图的内容哈希（服务端内容寻址图片库的对象名）：客户端据此判断
-       「云端已经有这张图」，重复提交时只发引用不发字节。 */
+    /* 上架截图（多图）：目录条目下发的相对静态目录写法数组（shots/<主干>/<n>.<ext>）。 */
     shots: (Array.isArray(s.shots) ? s.shots : [])
       .map((x) => String(x == null ? "" : x).trim())
       .filter(Boolean),
@@ -3864,11 +3351,7 @@ function normSpec(raw) {
     shotsSha: (Array.isArray(s.shotsSha) ? s.shotsSha : [])
       .map((x) => String(x == null ? "" : x).trim().toLowerCase())
       .filter((x) => /^[0-9a-f]{64}$/.test(x)),
-    /* 封面（卡片 16:9 背景图，本轮需求）：服务端下发**封面源就是上架截图第 1 张**——
-       thumb = 缩略图相对地址（icons/<主干>__shot.png / 没有截图才 icons/<主干>.png）；
-       coverSource = "shot" | "icon"（没有封面图 = 空串）；coverVer = 封面源文件 mtime（秒），
-       换图后立刻换地址、绕开 HTTP 缓存（作者在「编辑」里换截图不产生新版本号，版本号当令牌不够用）。
-       老目录没有这三项：thumb 空 → 渲染层退回按 icon 推导，行为与以前完全一致。 */
+    /* 封面（卡片 16:9 背景图，本轮需求）：服务端下发**封面源就是上架截图第 1 张**—— */
     thumb: String(s.thumb || "").trim(),
     coverSource: coverSource,
     coverVer: String(s.coverVer || "").trim(),
@@ -3884,26 +3367,15 @@ function normSpec(raw) {
     ownerId: String(s.ownerId || (isObj(s.ownerUser) && s.ownerUser.id) || "").trim(),
     /* 二次开发来源（可选）：{ id, ownerId, owner } —— 同一源应用的不同作者分支按它归组 */
     forkOf: normForkOf(s.forkOf),
-    /* 应用家族（本轮需求：分支树统一 · 打赏 / 评论按根应用统一）——
-       服务端在目录条目与 branches[] 里下发这三项，客户端据此把「同一个应用族」的条目
-       合并成一张卡、画多层分支树（父挂在 parentOwnerId 那条下面）：
-         familyRootId = 家族归组 id（= 根条目的 id）；trunk = 这条是不是根；
-         parentOwnerId = 它基于哪条分支开发。老目录没有这三项 → 客户端退回按 id 归组。 */
+    /* 应用家族（本轮需求：分支树统一 · 打赏 / 评论按根应用统一）—— */
     familyRootId: String(s.familyRootId || "").trim(),
     trunk: s.trunk === true,
     parentOwnerId: String(s.parentOwnerId || "").trim(),
     latestVersion: String(s.latestVersion || version).trim() || version,
     versions: normVersionsOf(s, single),
-    /* 条目最后更新时间（本轮需求：应用详情右列要显示「更新时间」）：
-       服务端目录条目本来就下发 updatedAt（store-saas/server.mjs 的 appCatalogEntry），
-       但这里过去没有透传 → 渲染层的目录条目根本没有这个字段（只有「我的应用」那条
-       路径靠 appsSpecFromMine 留着）。**数字串 / ISO 串都收**（手写静态目录常写 ISO），
-       认不出来就是 0 = 「没有这个字段」，由渲染层决定退不退版本时间、画不画这一行。 */
+    /* 条目最后更新时间（本轮需求：应用详情右列要显示「更新时间」）： */
     updatedAt: normStamp(s.updatedAt),
-    /* createdAt（本轮补透传，服务端 appCatalogEntry 一直有它）：渲染层按「createdAt 最早」
-       挑家族主干（原作者那条，见 renderer/app-apps.js 的 appsFamilyRootOf），过去这里没透传 →
-       客户端所有条目的 createdAt 都是「没有」＝ MAX_SAFE_INTEGER，择优退化成「取列表第一个」，
-       原作者就可能指到别人那条分支；分支行上的时间也跟着永远空着。 */
+    /* createdAt（本轮补透传，服务端 appCatalogEntry 一直有它）：渲染层按「createdAt 最早」 */
     createdAt: normStamp(s.createdAt),
   };
 }
@@ -3922,11 +3394,7 @@ function normStamp(v) {
   const t = Date.parse(s);
   return isFinite(t) && t >= NORM_STAMP_MIN ? t : 0;
 }
-/* 精简清单（catalog.slim.json）的条目落到渲染层用的形状：normSpec 会按「老目录」口径把
-   缺失字段补成空串 / 空数组（甚至连版本都合成一条），这在完整目录里是对的，但精简清单里
-   **没有**这些字段是「还没拉完整」，不是「云端没有」—— 合成出来的空版本会让详情窗画出
-   一条点不动的版本、让「下载」拿到空 zipUrl。所以这里把重字段显式清掉并打上 slim 标记，
-   等完整 catalog.json 回来时整份替换（见 renderer/app-apps.js 的 appsCatalogLoad）。 */
+/* 精简清单（catalog.slim.json）的条目落到渲染层用的形状：normSpec 会按「老目录」口径把 */
 function stripHeavySpecFields(spec) {
   spec.zipUrl = "";
   spec.sha256 = "";
@@ -4012,10 +3480,7 @@ function catalogFromCache(c, remoteError) {
     remoteError: remoteError,
   };
 }
-/* 「云端**答了**、只是 0 条」与「连不上」必须分得开：前者不是错误 —— 客户端不该拿它说
-   「请检查网络」（用户实际白查一遍网络，2026-10-09 报的那句就是这么来的）。
-   空目录本身仍按失败处理（见 fetchRemoteCatalog 的注释：要回退下一层），
-   但失败码认得出（EMPTY_CATALOG），loadCatalog 据此在结果里记一个 answered 交给渲染层。 */
+/* 「云端**答了**、只是 0 条」与「连不上」必须分得开：前者不是错误 —— 客户端不该拿它说 */
 function emptyCatalogErr(what) {
   const e = new Error("empty_catalog（" + what + " 0 条）");
   e.code = "EMPTY_CATALOG";
@@ -4024,10 +3489,7 @@ function emptyCatalogErr(what) {
 function isEmptyCatalogErr(err) {
   return !!(err && err.code === "EMPTY_CATALOG");
 }
-/* 「一层都没成」时的结果对象（纯函数，冒烟直接真跑）：
-   errors = 各层失败原文（只进日志 / 排查），answered = 云端真答过（哪怕 0 条）。
-   渲染层只认 source + answered 两个字段：answered=true 时它一个字都不说（0 条不是错误），
-   false 才说一句「无法连接」（见 renderer/app-apps.js 的 appsCatalogDown）。 */
+/* 「一层都没成」时的结果对象（纯函数，冒烟直接真跑）： */
 function emptyCatalogResult(errors, answered) {
   return {
     ok: true,
@@ -4061,11 +3523,7 @@ async function fetchApiCatalog() {
   writeCatalogCache(storeCatalogUrl(), doc, STORE_BASE, "api");
   return parsed;
 }
-/* 云端目录：静态 → 接口 → 本机缓存 → 空列表。
-   每一层都记进日志（source / remoteError），排查「应用库没连上云端」时一眼能看出断在哪一层。
-   结果里的 answered = 「云端确实回了一份目录（哪怕 0 条）」——渲染层只对 answered=false 的
-   那种空目录说「无法连接」，云端就是没应用时不再误导用户去查网络（见 app-apps.js 的
-   appsCatalogDown）。 */
+/* 云端目录：静态 → 接口 → 本机缓存 → 空列表。 */
 async function loadCatalog() {
   const errors = [];
   let answered = false;
@@ -4118,18 +3576,7 @@ async function loadCatalog() {
   return emptyCatalogResult(errors, answered);
 }
 
-/* ── 精简目录（catalog.slim.json · 首帧路径） ─────────────────────────────────────
- * 用户口径（本轮）：商店先拉一份**体积很小**的表（只有标题等必要文字）把界面画出来，
- * 图像与其余内容随后补。落地分两头：
- *   · 云端：静态目录发布时与 catalog.json **同源同批**多写一份 catalog.slim.json（+.gz，
- *     见 store-saas/server.mjs 的 catalogSlimDoc / publishStaticApps）——完整目录的字段与
- *     语义一个字没动，老客户端继续读它。
- *   · 本机：这里优先拉那份小的；拉不到（线上还没部署 / 404 / 坏文件）就**照旧走完整那条链**
- *     （静态完整 → 接口 → 本机缓存），行为与改动前完全一致 —— 也就是说这条路径在最坏情况下
- *     不比以前慢，最好情况下首帧只等一份小文件。
- * 缓存放**另一个文件**（catalog-slim.json），绝不写进 catalogCachePath()：那份缓存是安装 /
- * 回滚路径的目录来源，塞进一份没有 zipUrl 的精简条目会把下载打断。
- */
+/* ── 精简目录（catalog.slim.json · 首帧路径） */
 const catalogSlimUrl = () => FEED + "/catalog.slim.json";
 const catalogSlimCachePath = () => path.join(cacheDir(), "catalog-slim.json");
 function readCatalogSlimCache() {
@@ -4208,12 +3655,7 @@ async function loadCatalogSlim() {
     ? Object.assign({}, full, { remoteError: errors.concat(full.remoteError).filter(Boolean).join(" · ") })
     : full;
 }
-/* 找一个目录条目：先缓存、再远端（安装时云端刚更新过也能装上）。
-   同 id 多分支（docs/apps-market.md §十）：同一个 id 下每个作者一条，**必须按 ownerId 区分** ——
-   传了 ownerId 就只认那一条；不传则回主干（目录里同 id 的第一条，服务端也是这个缺省语义）。
-   返回 { spec, reachable }：spec = 命中的条目（没有 = null）；reachable =「云端目录这次到过」。
-   安装路径靠 reachable 把「云端确实没有它（下架 / 已删）」与「这次没连上云端」分开报，
-   两者的出路完全不同（见 apps-store.js 的 installCatalogMiss 与 renderer 的 appsErrText）。 */
+/* 找一个目录条目：先缓存、再远端（安装时云端刚更新过也能装上）。 */
 async function findSpecHit(id, ownerId) {
   const want = String(ownerId || "").trim();
   const pick = (list) => {
@@ -4221,12 +3663,7 @@ async function findSpecHit(id, ownerId) {
     if (want) return arr.find((a) => a && a.id === id && String(a.ownerId || "") === want) || null;
     return arr.find((a) => a && a.id === id) || null;
   };
-  /* ① 本机缓存的最快路径（命中就直接用，不走网络 —— 老行为不变）。
-     只认**当前目录地址**下的那一份缓存：缓存可能是上一次会话 / 另一台实例 / 另一个目录基址
-     留下的（catalogCachePath 只有一份），照它解析出来的下载地址是那个旧基址的，
-     拿到今天的客户端上就是连不上旧实例 / 打到别人的包 —— 那类缓存在这里直接不用。
-     命中的条目按**当前**来源基址重新解析地址（tagSourceBase 就是这么挂的）：
-     缓存里存的相对路径（<id>__<作者uid>.zip、<id>/<版本>.zip）今天还按同一个基址取。 */
+  /* ① 本机缓存的最快路径（命中就直接用，不走网络 —— 老行为不变）。 */
   const cached = readCatalogCache();
   const cachedFresh =
     !!cached &&
@@ -4295,19 +3732,9 @@ function crc32(buf) {
   for (let i = 0; i < buf.length; i++) c = CRC_TABLE[(c ^ buf[i]) & 0xff] ^ (c >>> 8);
   return (c ^ -1) >>> 0;
 }
-/* 包内条目的时间戳**固定**（1980-01-01 00:00:00，DOS 时间戳下界）——本轮需求：
-   「同一个应用打两次包 = 字节完全一样」（目录内容不变时）。
-   以前每个条目写的是**打包那一刻**（`new Date()`，DOS 时间戳 2 秒粒度），于是同一份目录、
-   同一个口径连打两次也会换 sha256：客户端「打包 → 读回」比对随机失败（用户报的那个错的一半），
-   服务端「这次带的包与线上那一版内容一模一样」判定（store-saas/server.mjs 的
-   `zipSha === a.sha256`）也永远不成立。
-   代价只有一处、且无害：解压出来的文件时间显示为这个固定值 —— 安装解压实现（unzipBuffer）
-   根本不读包内时间字段，应用运行也不依赖它。 */
+/* 包内条目的时间戳**固定**（1980-01-01 00:00:00，DOS 时间戳下界）——本轮需求： */
 const ZIP_FIXED_STAMP = { time: 0, date: (1 << 5) | 1 };
-/* 最小 zip 打包器（deflateRaw 优先，压不动就 store）：只打我们自己挑好的文件，
-   不引第三方依赖。UTF-8 名字置 flag 0x0800（中文 <AppName> 也能被解压工具认。）
-   **字节可复现**：条目顺序由调用方固定（packEntriesOf 按相对路径字典序），时间戳走
-   ZIP_FIXED_STAMP，deflate 对同一份输入确定 —— 同内容 ⇒ 同字节 ⇒ 同 sha256。 */
+/* 最小 zip 打包器（deflateRaw 优先，压不动就 store）：只打我们自己挑好的文件， */
 function zipBuffer(entries) {
   const now = ZIP_FIXED_STAMP;
   const locals = [];
@@ -4392,11 +3819,7 @@ function installFailHint(code) {
   if (/^too_large/.test(s)) return "安装包超过允许体积上限";
   if (/^ECONN|^ENOTFOUND|^EAI|^EHOST/.test(s)) return "连接应用目录失败（" + s + "）";
   if (/^bad_zip_url/.test(s)) return "云端目录里该应用的下载地址不合法（只允许同源 http/https）";
-  /* 这一条必须在 ^not_in_catalog 之前（否则被那条前缀先接走）：云端目录里没有它
-     （作者已删除），拿不到要装的那一版的下载地址（见 installCatalogMiss）。
-     措辞对两种人都要成立：本机装过的（重下没了来源）与**从没装过的**（别人分享的 id /
-     本机缓存里的旧卡片）—— 原来那句「本机这一份没法再重新下载」在后一种人那儿是句
-     没头没脑的话，他本机根本没有这一份。 */
+  /* 这一条必须在 ^not_in_catalog 之前（否则被那条前缀先接走）：云端目录里没有它 */
   if (/^not_in_catalog_removed/.test(s)) return "云端目录里已经找不到这个应用（作者已删除），没法再从云端下载";
   if (/^catalog_unreachable/.test(s)) return "这次没能连上云端目录：检查网络后重试；离线时只有本机已有的版本能在本机切换";
   if (/^not_in_catalog/.test(s)) return "云端目录里找不到这个应用";
@@ -4496,15 +3919,7 @@ async function installApp(arg) {
       const hit = await findSpecHit(id, a.ownerId);
       spec = hit.spec;
       catReachable = hit.reachable;
-      /* 目录里没有它：**分两种情形说**，别混着报（现场：用户看到的那句话与真实原因对不上）——
-         ① 目录这次到过（云端确实没有它：已下架 / 已删除）→ not_in_catalog_removed；
-         ② 目录这次没到过（离线 / 弱网）→ catalog_unreachable —— 「作者下架」与「你没连上网」
-            是两件事，报错了用户按哪句话修都不一样。
-         两种情形都先看本机台账：installed.json 里记着这一版**那次真正的下载地址**
-         （versions.cur，回滚那条路维护）→ 按台账直连重下，离线时的版本切换 / 重装照样走得通。
-         **不拿本机 app.json（keepMan）当下载依据**：它没有 zipUrl / sha256（writeManifest 只写
-         展示与状态字段），照它拼出来的地址必然是空的 —— 那就是「云端目录里该应用的下载地址
-         不合法」那句错报的来路。 */
+      /* 目录里没有它：**分两种情形说**，别混着报（现场：用户看到的那句话与真实原因对不上）—— */
       if (!spec && (catReachable || String(oldLedger.source || "").trim())) {
         const ledCur = ledgerSlot(isObj(oldLedger.versions) ? oldLedger.versions.cur : null);
         const src = String(oldLedger.source || (ledCur && ledCur.source) || "").trim();
@@ -4628,12 +4043,7 @@ async function installApp(arg) {
       const oldVer = String((keepMan && keepMan.version) || "").trim();
       const prevSlot = ledgerSlot(isObj(oldLedger.versions) ? oldLedger.versions.cur : null);
       const nextVer = String(man.version || "").trim();
-      /* 上一版这一槽怎么定：
-         ① 台账的「当前」= 这次要装的版本（同版重装 / 从版本表重下同一版）→ 上一版照旧不动
-            （上一版 = 上一版，绝不是自己）；
-         ② 换了版：台账当前正对得上 app.json 的旧版本号 → 就用它（含它那次真正的下载地址）；
-         ③ 换了版但台账当前对不上（老账本 / 从版本表直接下某一版）→ 记下旧版本号 + 这次用的地址 ——
-            地址不一定是最贴切的那一个，但比「没有上一版」强；sha256 留空则不校验，填了就必须对上。 */
+      /* 上一版这一槽怎么定： */
       const oldPrev = ledgerSlot(isObj(oldLedger.versions) ? oldLedger.versions.prev : null);
       let keepPrev = oldPrev;
       if (oldVer && oldVer !== nextVer) {
@@ -4656,10 +4066,7 @@ async function installApp(arg) {
         installedAt: now,
         versions: { cur: curSlot || null, prev: keepPrev || null },
       }));
-      /* 应用自带的后端（backend/backend.json）：装完就把源码铺到 <数据目录>/backends/<id>。
-         只铺源码、不登记不起服务 —— 首次打开应用点「安装编译后端」才登记起服务
-         （见 main-backend-registry.js 的 installFromApp）。铺失败不影响应用本身：
-         应用照旧能开，缺后端时它自己会报出来并给安装入口。 */
+      /* 应用自带的后端（backend/backend.json）：装完就把源码铺到 <数据目录>/backends/<id>。 */
       let backendPack = null;
       try {
         /* 绝大多数应用不带后端：没有这份清单就静默跳过（别给每次安装都刷一行日志） */
@@ -4699,10 +4106,7 @@ async function installApp(arg) {
   }
 }
 
-/* ── 本机多版本（台账查询 + 回滚；口径见 docs/apps-market.md §九） ──────────────
- * 载荷不落盘：应用目录里只有一份活动副本，回滚 = 按台账里那一版的下载地址 + sha256
- * **重新下载**再换进来。所以源不可达（离线 / 云端已下架那一版）时必须如实报错，
- * 绝不静默降级成「装最新版」。 */
+/* ── 本机多版本（台账查询 + 回滚；口径见 docs/apps-market.md §九） */
 
 /* 台账（本机装过的那一版从哪来）—— 渲染层据此画「本机版本」块。
    kind（"dev" / "down"，可选）：点名了就看那一套根下的那一份 —— 同 id 在下载根与项目根各有一份时，
@@ -4742,10 +4146,7 @@ function appsVersionPick(id, kind) {
   };
 }
 
-/* 回滚：把目标那一版重新下载并换进来。目标版本的地址只认两处（都以本机台账为准）：
- *   ① 台账「上一版」那一槽（记着它那次真正的下载地址）；
- *   ② 本机账本 / 云端目录里同版本号的地址（从版本表点某一版时用）。
- * 都不认识 → gone；地址过不了白名单 → bad_source；重下必过 sha256 校验（对不上即失败）。 */
+/* 回滚：把目标那一版重新下载并换进来。目标版本的地址只认两处（都以本机台账为准）： */
 async function rollbackApp(arg) {
   const a = isObj(arg) ? arg : { id: arg, version: "" };
   const id = safeAppId(a.id);
@@ -4799,15 +4200,7 @@ async function rollbackApp(arg) {
   });
 }
 
-/* 删除该应用（**按类型分两种语义**，用户口径：删一个绝不误删另一个）：
- *   · 下载的（kind="down"）：真删 —— 只删它自己在**下载根**下的子文件夹
- *     （守卫：必须严格等于 <下载根>/<id>；优先送系统回收站）+ 它自己那一棵数据
- *     <数据目录>/apps-data/downloaded/<id>/（且只在「就是默认那一棵」时才删，
- *     用户自己选过的数据文件夹一律不动）；**绝不碰项目根、绝不碰 apps-data/dev/**。
- *   · 开发的（kind="dev"）：**只移除登记**（unregisterApp）—— 源码就在项目根里，
- *     删目录等于删用户的工程；要删文件由用户在资源管理器里自己删。
- * opts = { force: "dev_remove" } —— 开发中的应用必须显式带这个标记，
- * 免得调用方拿老签名误删自己的工程。 */
+/* 删除该应用（**按类型分两种语义**，用户口径：删一个绝不误删另一个）： */
 async function uninstallApp(id, opts) {
   const sid = safeAppId(id);
   if (!sid) return bad(t("应用 id 不合法"), "bad_id");
@@ -4874,19 +4267,7 @@ async function uninstallApp(id, opts) {
   };
 }
 
-/* ── 删除应用（本轮需求：内容与画布一同移入回收站）────────────────────────────
- *
- * 与卸载（uninstallApp）**语义不同，两条都在**：
- *   · 卸载（uninstallApp）：下载的应用 → 真删自己的子文件夹 + downloaded 那棵数据；开发的 →
- *     只「移除登记」。用户口径是「删一个绝不误删另一个」，所以它不动开发目录里的源码。
- *   · 删除应用（本函数）：**开发中的应用也真删** —— 把 <项目根>/<id> 整目录送进系统回收站
- *     （shell.trashItem，可在资源管理器还原；回收站不可用时**拒绝**，绝不静默物理删）。
- *     画布那一半由渲染层走既有的 workflow:delete（save/<id>.json + assets/<id> 进回收站），
- *     本函数只管应用目录，两条都做完才算真的删干净。
- *   · 数据（apps-data / storage / 会话 / 导出包）一律保留 —— 与用户共识一致：只删「内容与画布」。
- *
- * 类型由调用方点名（opts.kind）或按本机实际所在的那一套根判定：**开发目录优先**（同一个 id
- * 两边各有一份时，用户从开发页点删除，删的该是他在开发的那一份）。 */
+/* ── 删除应用（本轮需求：内容与画布一同移入回收站） */
 async function deleteApp(id, opts) {
   const sid = safeAppId(id);
   if (!sid) return bad(t("应用 id 不合法"), "bad_id");
@@ -4905,10 +4286,7 @@ async function deleteApp(id, opts) {
   /* 守卫：目标必须严格等于 <该套根>/<id>（与 uninstallApp 同一条口径）——不猜、不批量删 */
   if (path.resolve(dir) !== path.resolve(path.join(root, sid)))
     return bad(t("删除目标不是这个应用自己的目录，已拒绝"), "path_escape");
-  /* 关窗：与「替换」（apps:replace）同一条口径 —— 先请那只独立窗口退出，**等它真关掉**
-     再动目录。只发不等的话，删除回执到界面时窗口还在跑（用户看到的就是「删了窗口没关」），
-     而且目录里文件正被它占着，shell.trashItem 还可能失败。等不到（应用卡在收尾里）就
-     直接销毁：删除是用户已在确认框里点过的动作，窗口没理由留着。 */
+  /* 关窗：与「替换」（apps:replace）同一条口径 —— 先请那只独立窗口退出，**等它真关掉** */
   if (isAppWindowOpen(sid)) {
     closeAppWindow(sid);
     const gone = await waitAppWindowClosed(sid);
@@ -4949,10 +4327,7 @@ async function deleteApp(id, opts) {
   };
 }
 
-/* 「移除登记」= 开发中的应用**唯一**的「不删文件」退出方式：只摘掉应用中心里的登记
- * （app.json 的 dev → false + removed:true），**磁盘上的项目文件夹一个字节都不动**
- * （源码 / 画布镜像 / 数据目录全保留）。界面上的「移除登记」按钮本轮已下线（改成「删除应用」），
- * 本函数仍保留：它是「只想不再列出、又不想删文件」的唯一语义出口，老调用方与测试都还认它。 */
+/* 「移除登记」= 开发中的应用**唯一**的「不删文件」退出方式：只摘掉应用中心里的登记 */
 async function unregisterApp(id, opts) {
   const sid = safeAppId(id);
   if (!sid) return bad(t("应用 id 不合法"), "bad_id");
@@ -4983,20 +4358,7 @@ async function unregisterApp(id, opts) {
   };
 }
 
-/* ---------------- 旧布局显式迁移（下载的与开发的分开） ----------------
- *
- * 用户口径（本次需求）：
- *   · 下载的应用与开发的应用要**严格分开**：目录、数据、删除范围三样都分；
- *   · 但**绝不自动搬用户的盘** —— 只给显式入口，先 dry-run 列出会动哪些目录，用户点了才动。
- *
- * 迁移动作（只搬两类东西，业务文件一律不动）：
- *   A. 应用目录：下载根里那些 app.json 写着 dev:true 的目录 → 项目根（<devRoot>/<id>）。
- *      项目根与下载根配成同一个目录时什么都不用搬（里面本来就各就各位）。
- *   B. 数据目录：<数据目录>/apps-data/<id>/ → apps-data/<dev|downloaded>/<id>/
- *      （按该应用的类型；目标已存在则跳过并如实报出，绝不覆盖）。
- *
- * 冲突处理：目标目录已存在 → 跳过（conflicts 里给出原因），绝不覆盖、绝不合并半份。
- * 返回 { ok, dryRun, devRoot, downRoot, moves:[{kind, what, from, to, action, reason}], ... }。 */
+/* ---------------- 旧布局显式迁移（下载的与开发的分开） */
 function migrateAppsLayout(arg) {
   const a = isObj(arg) ? arg : {};
   const dryRun = a.dryRun !== false; /* 缺省 = 只看不动（安全默认） */
@@ -5067,10 +4429,7 @@ function migrateAppsLayout(arg) {
   const kindById = new Map();
   for (const app of listApps().apps || []) {
     const sid = String(app.id);
-    /* 归位按 **app.json 的 dev 标记**（唯一真源，与上面「开发中的应用搬进项目根」同源）：
-       listApps 的 kind 是「哪一套根扫到它」，对旧布局里还没搬家的开发应用（清单 dev:true、
-       却还躺在下载根）会算成 down —— 它的老数据该归 apps-data/dev/<id>，所以这里看清单的 dev 位
-       （app.dev 已被「根即身份」覆盖过，不能当清单真源用）。同一个 id 两边各有一份时开发优先。 */
+    /* 归位按 **app.json 的 dev 标记**（唯一真源，与上面「开发中的应用搬进项目根」同源）： */
     let manDev = false;
     try {
       const d = dirOfApp(sid, app.kind);
@@ -5175,442 +4534,20 @@ function migrateAppsLayout(arg) {
   };
 }
 
-/* ---------------- 导出 zip（应用目录里的应用文件全部随包，不含画布 / 本机态） ---------------- *
- *
- * 打包范围：**整目录**（子目录递归）—— 应用怎么写都行（根目录多份 js / css、lib/、media/…）。
- * 排除分两半（见 packExcludedFiles）：
- *   ① **应用目录里的中途产物**（开发期才存在的那些东西 / 本机生成物，见 APP_PACK_EXCLUDE 段，
- *      上架包与本机导出 zip **同一套规则**）；
- *   ② **app 自己的本机存档**（storage/，只有 opts.forUpload = true = 上架包才剔）。
- * 包里那份 app.json 去掉本机的「开发中」标记 dev（本机状态，跟包跑出去会让下载者把这个
- * 应用当成「正在开发」而不列进「库」）；author 与 forkOf 照常随包走 —— 契约见 docs/apps-market.md §八。
- * 回执带 excluded / excludedCount（排除清单与条数，封顶 APP_PACK_EXCLUDE_REPORT_MAX），
- * 上架窗据此显示「已排除 N 个开发文件」—— 作者能自己核对，不必猜文件为什么没上去。
- *
- * 调用方（本轮需求后）：**上架不再调它** —— 上架链路只走 readPackBase64（一趟 = 上架口径 +
- * base64 + sha256）。本函数仍是打包唯一实现（readPackBase64 与冒烟直接调它），并保留
- * 默认口径（保留 storage/）=「本机导出 zip」那一套语义，只是那条界面入口早已下线。 */
+/* ---------------- 导出 zip（应用目录里的应用文件全部随包，不含画布 / 本机态） ---------------- * */
 
-/* ── 打包排除规则（本轮需求：应用开发过程中在应用目录里产生的中途内容与数据，
-      不再随包（上架包 + 本机导出 zip 同一套）发给别人）─────────────────────────────
- *
- * 现场（真机开发根实测，`<apps.projectDir>/<id>`）：AI 开发会话把工作区就设成应用目录，
- * 于是 AGENTS.md / DELIVERY.md、dev-server.mjs / dev-verify.mjs / smoke-out.txt、*.orig 备份、
- * tools/*.cjs 探针与截图、.mtnode-input/ 粘贴图、改了名的第二份 *.mtnodes、storage/.dbg-profile/
- * （整套 Edge 调试 profile）都躺在应用目录里；旧实现是**整目录打包**，它们全都随上架包上去了。
- *
- * 口径（用户共识，逐条对应）：
- *   · 只做**打包过滤**，开发目录一个文件都不动（不删、不移、不新增目录约定）；
- *   · 规则是**代码里的固定表**（就是下面这几行），没有配置文件、没有逐项勾选；
- *   · 只排**应用根目录那一层**的脚本与残留 —— 子目录一律豁免，避免误伤 assets/ 下的
- *     运行期数据（如 assets/gen/manifest.js 是 sprite.js 要读的名单、assets/fonts/OFL.txt
- *     是随包许可文件）；**不排 tools/ 整目录**（assets/tools 之类可能被运行期读）；
- *   · **不排任意 *.md**：只排下面那几个开发笔记名；应用写给用户的 README.md 照旧随包；
- *   · *.mtnodes 排**任意层级**（第二份 / 改了名的画布同样是开发期产物：里面有 devPath 绝对
- *     路径、会话 id 与开发笔记）；storage/.dbg-profile/ 排**任意层级**（Edge 调试 profile）；
- *   · storage/ 其余内容保留（数据表 / 构建脚本 / 存档照常随包，作者换机拿到的是完整工程）。
- *
- * 入口页优先：万一某条规则碰到 app.json 声明的入口页，**保留它**并在 warnings 里报一句 ——
- * 包缺入口页会整包打不出来（服务端校验会拒），这比多带一个文件严重得多。 */
-const APP_PACK_EXCLUDE = {
-  /* 任意层级：后缀（小写比较） */
-  extAny: [".mtnodes", ".orig", ".bak", ".tmp", ".log"],
-  /* 任意层级：相对路径前缀（目录） */
-  dirAny: [".mtnode-input/"],
-  /* 任意层级：路径里出现任一段即排（调试 / 中转目录） */
-  segAny: [SUB.staging, ".dbg-profile"],
-  /* 仅应用根目录那一层：精确文件名（小写比较） */
-  rootNames: ["agents.md", "delivery.md", "product.md", "notes.md", "todo.md"],
-  /* 仅应用根目录那一层：通配（* = 除 "/" 外任意串；匹配小写化后的名字） */
-  rootGlobs: [
-    "dev-*.js",
-    "dev-*.mjs",
-    "dev-*.cjs",
-    "verify-*.mjs",
-    "*-audit.*",
-    "smoke*.*",
-    "*-probe.*",
-    "*-notes.md",
-    "*-out.txt",
-    "longtask-*.json",
-    /* 独立应用可执行入口与快捷方式（本机按需生成，绝不随上架 zip / 导出包分发） */
-    "*.exe",
-    "*.lnk",
-  ],
-  /* 仅在 storage/ 之下：通配（Windows 下 storage 名大小写不敏感，命中判断先小写化） */
-  storageGlobs: ["probe-*.txt"],
-  /* 上架包另剔：app 自己的本机存档（本地导出 zip 保留 —— 换机搬家连存档一起走） */
-  uploadOnlyDirs: [SUB.storage],
-};
-/* excluded 清单回执的条数上限：上架是 IPC 传 JSON，几百条路径会把回执撑大；
-   条数另给 excludedCount（永远是真值），界面上写清「只列前 N 条」。 */
-const APP_PACK_EXCLUDE_REPORT_MAX = 200;
-
-/* 应用根目录那一层的通配匹配（整串匹配，大小写不敏感；只吃单段名字，不含 "/"） */
-function packNameGlobHit(name, glob) {
-  const g = String(glob || "").toLowerCase();
-  if (!g) return false;
-  const rx = g.replace(/[.+^${}()|[\]\\?]/g, "\\$&").replace(/\*/g, "[^/]*");
-  return new RegExp("^" + rx + "$").test(String(name || "").toLowerCase());
-}
-/* 名字只在 storage/ 之下才判的通配（同上，只是作用域不同；storage 段大小写不敏感） */
-function packStorageGlobHit(rel, name) {
-  return APP_PACK_EXCLUDE.storageGlobs.some((g) => {
-    if (!packNameGlobHit(name, g)) return false;
-    const parts = rel.split("/");
-    return parts.length >= 2 && String(parts[0] || "").toLowerCase() === SUB.storage;
-  });
-}
-/* 这一条相对路径是不是「打包不该带的中途产物」（相对应用目录，"/" 分隔）。
-   o.forUpload = true 时另剔 app 自己的本机存档（storage/）。 */
-function packExcludedRel(rel, opts) {
-  const r = String(rel == null ? "" : rel).replace(/\\/g, "/").replace(/^\/+/, "");
-  if (!r) return false;
-  const o = isObj(opts) ? opts : {};
-  const lower = r.toLowerCase();
-  const slash = r.lastIndexOf("/");
-  const inRoot = slash < 0;
-  const name = inRoot ? r : r.slice(slash + 1);
-  const nameLower = name.toLowerCase();
-  const segs = r.split("/").map((x) => x.toLowerCase());
-  /* 上架包另剔：app 自己的本机存档（见 uploadOnlyDirs） */
-  if (o.forUpload === true) {
-    for (const d of APP_PACK_EXCLUDE.uploadOnlyDirs) {
-      const dl = String(d).toLowerCase();
-      if (lower === dl || lower.indexOf(dl + "/") === 0) return true;
-    }
-  }
-  for (const d of APP_PACK_EXCLUDE.dirAny) if (lower.indexOf(String(d).toLowerCase()) === 0) return true;
-  /* 路径里出现任一段即排（Windows 下 storage / .staging 等大小写不敏感，比较先小写化） */
-  for (const d of APP_PACK_EXCLUDE.segAny) if (segs.indexOf(String(d).toLowerCase()) >= 0) return true;
-  for (const e of APP_PACK_EXCLUDE.extAny) if (nameLower.endsWith(e)) return true;
-  if (inRoot) {
-    if (APP_PACK_EXCLUDE.rootNames.indexOf(nameLower) >= 0) return true;
-    if (APP_PACK_EXCLUDE.rootGlobs.some((g) => packNameGlobHit(name, g))) return true;
-  }
-  if (packStorageGlobHit(r, name)) return true;
-  return false;
-}
-/* 本机自己生成 / 与包无关的文件：打包一律不带它们（名字口径跟着清单走：画布与导出包分别是
-   <AppName>.mtnodes / <AppName>.zip）。**app.json 不在这里**：包里那份是 packEntriesOf
-   现读现写的（去掉 dev 标记），列进来会让包缺清单（下载方认不出应用）。
-   尾参 opts.excludeExtra 是「打包口径」的显式注入点：正常路径不传；冒烟用它模拟
-   「打包实现漏了一类应用文件」，验证包内清单真的少那一条（而不是只看自己那份名单）。 */
-function packExcludedFiles(dir, man, opts) {
-  const name = safeBaseName((man && man.name) || path.basename(dir), "app");
-  const out = [SUB.installed, name + CANVAS_EXT, name + ZIP_EXT];
-  const extra = isObj(opts) && Array.isArray(opts.excludeExtra) ? opts.excludeExtra : [];
-  for (const rel of extra) out.push(String(rel || ""));
-  return out.filter((v, i) => v && out.indexOf(v) === i);
-}
-/* 应用目录 → 包里的文件清单（顺序稳定：按相对路径字典序；唯一读取实现，导出与上架包共用）。
-   回 [{ name, data }] + excluded（被排除的中途产物，见 APP_PACK_EXCLUDE）+ excludedCount。 */
-function packEntriesOf(dir, sid, opts) {
-  const o = isObj(opts) ? opts : {};
-  const man = manifestOf(dir, sid);
-  const entry = safeEntry(man.entry) || SUB.index;
-  const skip = packExcludedFiles(dir, man, o);
-  const excluded = [];
-  const warnings = [];
-  /* 中途产物（规则表）命中即排；命中入口页则**保留**（宁可不排，也不让包因为缺入口页整包打不出来） */
-  const devLeftover = (rel) => {
-    if (!packExcludedRel(rel, o)) return false;
-    if (rel === entry) {
-      warnings.push(t("这个文件看起来是开发期产物，但它是 app.json 声明的入口页，已保留：") + rel);
-      return false;
-    }
-    excluded.push(rel);
-    return true;
-  };
-  const files = walkFiles(dir, "", [])
-    .filter((rel) => {
-      /* excludeExtra 是显式注入点：它说了就排（连入口页也不豁免）—— 冒烟靠它验「真少了一条」 */
-      if (skip.indexOf(rel) >= 0) return false;
-      if (devLeftover(rel)) return false;
-      return true;
-    })
-    .sort();
-  const entries = [];
-  for (const rel of files) {
-    const abs = resolveInside(dir, rel);
-    if (!abs || !fs.existsSync(abs)) continue;
-    let data = null;
-    if (rel === SUB.manifest) {
-      const packMan = Object.assign({}, readManifest(dir) || {});
-      delete packMan.dev;
-      data = Buffer.from(JSON.stringify(packMan, null, 2), "utf8");
-    } else {
-      data = fs.readFileSync(abs);
-    }
-    entries.push({ name: rel, data: data });
-  }
-  if (!entries.some((e) => e.name === entry)) return { ok: false, error: t("应用缺少入口页"), reason: "missing_entry" };
-  /* 排除清单按相对路径字典序（与包内清单同序，界面上读起来稳），条数封顶、另给真值计数 */
-  excluded.sort();
-  return {
-    ok: true,
-    entries: entries,
-    man: man,
-    entry: entry,
-    excluded: excluded.slice(0, APP_PACK_EXCLUDE_REPORT_MAX),
-    excludedCount: excluded.length,
-    warnings: warnings,
-  };
-}
-
-function exportZip(id, opts) {
-  const sid = safeAppId(id);
-  if (!sid) return bad(t("应用 id 不合法"), "bad_id");
-  const dir = dirOfApp(sid);
-  if (!dir || !fs.existsSync(dir)) return Object.assign(bad(t("该应用不在本机"), "missing"), { missing: true, id: sid });
-  try {
-    const built = packEntriesOf(dir, sid, opts);
-    if (built.ok === false) return bad(built.error, built.reason);
-    const man = built.man;
-    const entries = built.entries;
-    const buf = zipBuffer(entries);
-    if (buf.length > MAX_APP_PACK) {
-      return Object.assign(
-        bad(t("应用整包超过 2MB：应用目录只放源码，运行时 / 依赖 / 权重请改成首次启动时自装"), "too_large"),
-        { bytes: buf.length, limit: MAX_APP_PACK }
-      );
-    }
-    const out = zipPathOf(dir, man.name);
-    const tmp = out + ".tmp" + process.pid;
-    fs.writeFileSync(tmp, buf);
-    fs.renameSync(tmp, out);
-    return {
-      ok: true,
-      id: sid,
-      name: man.name,
-      path: out,
-      file: path.basename(out),
-      bytes: buf.length,
-      sha256: sha256(buf),
-      files: entries.length,
-      version: man.version,
-      /* 被排除的中途产物（开发期产物 / 本机生成物，见 APP_PACK_EXCLUDE）：
-         上架窗拿它显示「已排除 N 个开发文件」并可展开清单（本条需求 · 可核对）。 */
-      excluded: built.excluded || [],
-      excludedCount: Number(built.excludedCount) || 0,
-      warnings: built.warnings || [],
-    };
-  } catch (err) {
-    return fail(err);
-  }
-}
-
-/* ---------------- 上架辅助：拍应用窗口 + 现打包读回 base64（§七） ----------------
- *
- * 上架窗（renderer/app-publish.js）默认要一张「应用窗口截图」，而渲染层拿不到别的窗口的像素 ——
- * 只能由主进程抓。两者都守同一条纪律：**渲染层不碰文件系统、不自己拼路径**，只拿回执里的绝对路径 /
- * base64。截图落 <数据目录>/captures/（与 main.js 桌面截图同目录），绝不落应用文件夹。
- */
-
-/* 拍该应用**自己**的窗口（不是整屏）。窗口没开 / 最小化时如实报错让用户先点「启动」，
-   绝不偷偷把窗口打开或还原 —— 用户没让你动他的窗口。
-   默认截图会被上架窗当**图标**上传（服务端图标上限 500KB，只收 png/jpeg/webp）：整窗原图动辄
-   超过这个数，所以这里按图标口径收一版 —— 先缩到 512 宽出 PNG，仍超 500KB 再转 JPEG(85)。 */
-async function shotAppWindow(id) {
-  const sid = safeAppId(id);
-  if (!sid) return bad(t("应用 id 不合法"), "bad_id");
-  const w = appWins.get(sid);
-  if (!w || w.isDestroyed()) {
-    /* 若该应用正以独立进程（standalone）运行，经本地控制口请求截图（与内嵌窗口同口径） */
-    const rec = standaloneBridge.readAppControlRecord(String(getDataDir() || ""), sid);
-    if (rec) {
-      try {
-        const sr = await standaloneBridge.sendAppControl(rec, "/ctl/shot", {}, 15000);
-        if (!sr || sr.ok !== true || !sr.base64) {
-          return bad(
-            (sr && sr.error) || t("拍应用窗口失败：独立应用未返回截图"),
-            (sr && sr.code) || "shot_failed",
-          );
-        }
-        const buf = Buffer.from(String(sr.base64), "base64");
-        const ext = String(sr.ext || "png") === "jpg" ? "jpg" : "png";
-        const out = path.join(
-          mk(path.join(String(getDataDir() || ""), "captures")),
-          "app-" + sid + "-" + Date.now().toString(36) + "." + ext,
-        );
-        fs.writeFileSync(out, buf);
-        return {
-          ok: true,
-          id: sid,
-          path: out,
-          file: path.basename(out),
-          bytes: buf.length,
-          ext: ext,
-          width: Number(sr.width) || 0,
-          height: Number(sr.height) || 0,
-          scaled: false,
-        };
-      } catch (err) {
-        return bad(t("拍应用窗口失败：") + ((err && err.message) || err), "shot_failed");
-      }
-    }
-    return bad(t("这个应用的窗口还没打开：先点「启动」，再回来拍图"), "not_open");
-  }
-  if (w.isMinimized()) return bad(t("应用窗口已最小化：先还原窗口，再回来拍图"), "minimized");
-  try {
-    const img = await w.webContents.capturePage();
-    if (!img || img.isEmpty()) return bad(t("截图为空：应用窗口可能还没画出来，稍等一下再拍"), "empty_shot");
-    const full = img.toPNG();
-    if (!full || !full.length) return bad(t("截图为空：应用窗口可能还没画出来，稍等一下再拍"), "empty_shot");
-    const size = img.getSize ? img.getSize() : { width: 0, height: 0 };
-    /* 版本 ①：原图（够小就用它，最清晰） */
-    let buf = full;
-    let ext = "png";
-    if (buf.length > ICON_SHOT_MAX_BYTES) {
-      /* 版本 ②：缩到 512 宽（等比）的 PNG */
-      let small = null;
-      try {
-        const sw = Math.max(1, Math.min(512, Number(size.width) || 512));
-        small = img.resize({ width: sw, quality: "good" }).toPNG();
-      } catch (_) {
-        small = null;
-      }
-      if (small && small.length) {
-        buf = small;
-      }
-      /* 版本 ③：仍超上限 → JPEG(85)，图标口径允许 jpeg */
-      if (buf.length > ICON_SHOT_MAX_BYTES) {
-        try {
-          const jpg = (small ? img.resize({ width: Math.max(1, Math.min(512, Number(size.width) || 512)), quality: "good" }) : img).toJPEG(85);
-          if (jpg && jpg.length && jpg.length < buf.length) {
-            buf = jpg;
-            ext = "jpg";
-          }
-        } catch (_) {}
-      }
-    }
-    const out = path.join(mk(path.join(String(getDataDir() || ""), "captures")),
-      "app-" + sid + "-" + Date.now().toString(36) + "." + ext);
-    fs.writeFileSync(out, buf);
-    return {
-      ok: true, id: sid, path: out, file: path.basename(out), bytes: buf.length, ext: ext,
-      width: Number(size.width) || 0, height: Number(size.height) || 0,
-      scaled: buf.length !== full.length,
-    };
-  } catch (err) {
-    return bad(t("拍应用窗口失败：") + ((err && err.message) || err), "shot_failed");
-  }
-}
-
-/* 上架用：**现打一份** zip 再读回 base64（与 exportZip 同一份打包实现：应用目录里的应用文件
-   全部随包，不含画布、本机存档与开发期产物）。现打现读 = 绝不会把上一轮导出的旧包传上去。
-   回执把 exportZip 的排除清单（excluded / excludedCount）原样带出来 —— 与 zip 同一趟打包算的，
-   不会出现「界面说排了 5 个、实际排了 7 个」。
-   **这是上架链路的唯一一趟打包**（本轮需求）：同一次调用既给要上传的 base64，也给这份字节的
-   sha256 —— 两者出自同一份 buffer，天生自洽，不存在「两趟包 sha 对不上」的失败模式
-   （旧实现先 exportZip 打一份默认口径的包、再在这里打一份上架口径的包，两趟文件集必然不同）。 */
-function readPackBase64(id) {
-  const r = exportZip(id, { forUpload: true });
-  if (!r || r.ok === false) return r || bad(t("打包失败"), "pack_failed");
-  try {
-    const buf = fs.readFileSync(r.path);
-    return {
-      ok: true,
-      id: r.id,
-      name: r.name,
-      version: r.version,
-      path: r.path,
-      file: r.file,
-      files: r.files,
-      bytes: buf.length,
-      sha256: sha256(buf),
-      base64: buf.toString("base64"),
-      excluded: r.excluded || [],
-      excludedCount: Number(r.excludedCount) || 0,
-      warnings: r.warnings || [],
-    };
-  } catch (err) {
-    return fail(err);
-  }
-}
-
-/* ---------------- 变更探测（mtime 快照比对：预览刷新 + 重打包） ---------------- */
-
-const snapshotPath = () => path.join(cacheDir(), "snapshot.json");
-
-function snapshotOf(root) {
-  const apps = Object.create(null);
-  if (fs.existsSync(root)) {
-    let ents = [];
-    try {
-      ents = fs.readdirSync(root, { withFileTypes: true });
-    } catch {}
-    for (const ent of ents) {
-      if (!ent.isDirectory() || ent.name.startsWith(".")) continue;
-      const id = safeAppId(ent.name);
-      if (!id) continue;
-      const s = appSummary(root, id);
-      if (s) apps[id] = { files: s.files, bytes: s.bytes, mtimeMs: s.mtimeMs, version: s.version };
-    }
-  }
-  return { at: Date.now(), root: root, apps: apps };
-}
-/* 与上一份快照比对：新增 / 内容变更 / 移除。首次调用（没有上一份）不算「全都变了」，
-   只落一份基线并回 changed=[]。 */
-function probeChanges() {
-  /* 两套根各自快照（下载的 + 开发的），合并成一份按 id 的变更表 */
-  const roots = rootsInfo();
-  const root = String((roots[APP_KIND_DOWN] || {}).path || "");
-  const configured =
-    !!(roots[APP_KIND_DOWN] || {}).configured || !!(roots[APP_KIND_DEV] || {}).configured;
-  const prev = readJson(snapshotPath(), null);
-  const next = (() => {
-    const merged = { at: Date.now(), root: root, apps: Object.create(null) };
-    for (const k of APP_KINDS) {
-      const r = String((roots[k] || {}).path || "");
-      if (!r) continue;
-      const snap = snapshotOf(r);
-      for (const id of Object.keys(snap.apps)) merged.apps[id] = snap.apps[id];
-    }
-    return merged;
-  })();
-  let changed = [];
-  let added = [];
-  let removed = [];
-  let unchanged = 0;
-  if (!prev || !isObj(prev.apps) || path.resolve(String(prev.root || "")) !== path.resolve(root)) {
-    writeJson(snapshotPath(), next);
-    return {
-      ok: true,
-      baseline: true,
-      root: root,
-      configured: configured,
-      at: next.at,
-      changed: [],
-      added: Object.keys(next.apps),
-      removed: [],
-      unchanged: 0,
-    };
-  }
-  for (const id of Object.keys(next.apps)) {
-    const a = next.apps[id];
-    const b = prev.apps[id];
-    if (!b) added.push(id);
-    else if (b.mtimeMs !== a.mtimeMs || b.files !== a.files || b.bytes !== a.bytes || b.version !== a.version)
-      changed.push({ id: id, from: b, to: a });
-    else unchanged++;
-  }
-  for (const id of Object.keys(prev.apps)) if (!next.apps[id]) removed.push(id);
-  writeJson(snapshotPath(), next);
-  return {
-    ok: true,
-    baseline: false,
-    root: root,
-    configured: configured,
-    at: next.at,
-    previousAt: Number(prev.at) || 0,
-    changed: changed,
-    added: added,
-    removed: removed,
-    unchanged: unchanged,
-    any: !!(changed.length || added.length || removed.length),
-  };
-}
+const _appZip = require("./apps/app-zip.js").createAppZipHelpers({
+  mk, bad, fail, sha256, isObj, walkFiles, resolveInside, safeBaseName, safeAppId, safeEntry,
+  rootsInfo, dirOfApp, readManifest, manifestOf, zipPathOf, appSummary, zipBuffer, fs, path,
+  MAX_APP_PACK, SUB, CANVAS_EXT, ZIP_EXT, ICON_SHOT_MAX_BYTES, getDataDir,
+  t, cacheDir, APP_KIND_DOWN, APP_KIND_DEV, APP_KINDS, readJson, writeJson,
+  getAppWins: () => appWins,
+  get standaloneBridge() { return standaloneBridge; },
+});
+const {
+  APP_PACK_EXCLUDE, packExcludedFiles, packEntriesOf, exportZip, shotAppWindow,
+  readPackBase64, probeChanges, snapshotPath,
+} = _appZip;
 
 /* ---------------- 开发页预览：目录定位 + 预览 info（url / 内容快照） ---------------- */
 
@@ -5626,10 +4563,7 @@ function previewDirOf(id, kind) {
     const d = dirOfApp(sid, want);
     if (d && fs.existsSync(d)) return d;
   }
-  /* **按 listApps 的回执取**（不是重新按目录猜）：同一个 id 在下载根与项目根各有一份时
-     （用户在「选择版本…」里看对方那一版时装了一份同 id 的进下载根），老写法先扫下载根 =
-     开发页预览的一直是**下载副本**、代码改完预览纹丝不动 —— 与「开发会话里项目不对」
-     同一根源。listApps 已按根去重且每条带 kind，取第一条就是「下载优先」的稳定口径。 */
+  /* *按 listApps 的回执取**（不是重新按目录猜）：同一个 id 在下载根与项目根各有一份时 */
   let list = null;
   try {
     list = listApps();
@@ -5706,11 +4640,7 @@ function devPreview(id) {
 
 const appWins = new Map();
 const wcToAppId = new WeakMap();
-/* 发送方窗口**实际加载的是哪一套根的那一份**（openAppWindow 开窗时按解析出来的目录记下）。
- * 为什么必须有它：同一个 id 完全可能在库根与开发根各有一份，而磁盘上的"本机仲裁"（diskKindOf）
- * 是**库根优先**的 —— 宿主要是按 id 猜根，开发页启动的应用窗口会读到库里那份旧 app.json
- * （用户报障：勾了「显示听写条」却永远没有听写条，根因就在这）。窗口自己知道它跑的是哪一份，
- * 一切"这个应用声明了什么 / 它的目录在哪"都按它认。 */
+/* 发送方窗口**实际加载的是哪一套根的那一份**（openAppWindow 开窗时按解析出来的目录记下）。 */
 const wcToAppKind = new WeakMap();
 /* 关窗收尾（r1 共识）：每个应用窗口一份「等应用回包」的现场 */
 const appCloseWait = new Map();
@@ -5763,10 +4693,7 @@ function closeAppWindow(id) {
   });
   return true;
 }
-/* 同一时间只允许一个应用打开（用户口径：几个应用同时活着会各自抢后端 / 抢同一份数据，
- * 出问题时也说不清是谁的锅）。开窗（含复用）与画布应用节点打开界面前都先收拢：
- * 把**其它**应用窗口按正常关闭链（先请应用收尾、再关）收掉。
- * 返回被关掉的应用 id 列表 —— 回执带给渲染层，好给用户一句人话而不是悄悄关窗。 */
+/* 同一时间只允许一个应用打开（用户口径：几个应用同时活着会各自抢后端 / 抢同一份数据， */
 function closeOtherAppWindows(keepId) {
   const kept = String(keepId || "");
   const closed = [];
@@ -5819,29 +4746,7 @@ function notifyWindowChanged(id, open) {
   } catch {}
 }
 
-/* ---------------- 预览态宿主桥（开发页中栏 iframe 也能连入 MTNode） ----------------
- *
- * 为什么有这一段：开发页中栏的实时预览是 renderer 里的一只 iframe（url = mtnode-preview://…），
- * **没有 preload**，所以页面里 window.appHost 是 undefined —— 应用只能退回 localStorage，
- * 并在界面上弹「未接入 MTNode 数据桥」。用户口径（本轮共识）：预览里也要连入 MTNode，
- * 能力与独立窗口一致。
- *
- * 机制（三层，不改任何既有白名单）：
- *   ① 预览协议给 HTML 多注入一段「宿主桥小助手」（PREVIEW_BRIDGE）：它在 iframe 里
- *      拼出 **与 preload-app.js 同形状**的 window.appHost（薄壳，全部走 postMessage）；
- *   ② 开发页（renderer/app-apps-dev.js）当**中继**：按来源帧校验 → 调主窗口 preload 上
- *      新开的那一组 apps:previewHost* 通道；
- *   ③ 主进程这一层：**复用与独立窗口完全相同的宿主函数**，只换「认应用」的方式 ——
- *      独立窗口按发送方窗口认（wcToAppId），预览按**租约**认（appId + 每帧一枚 token，
- *      由主窗口登记，见 registerPreviewLease）。
- *
- * 纪律（都不许放宽）：
- *   · 只有主窗口（MTNode 自己的 renderer）能登记租约：应用窗口 / 别处一律拒（not_main）；
- *   · 租约只认**本机真实存在的应用目录**，且同时只允许一条（登记新的 = 上一帧作废）；
- *   · 预览里 close() / quit() 一律禁用（没有「自己的窗口」可关）：回 preview_no_window；
- *   · 应用已在独立窗口开着时，预览**只读**（拒绝一切写：数据 / 存储 / 模型与图像后端选择 /
- *     出图与图像编辑），回 readonly_preview —— 两处同时写同一份存档会互相覆盖；
- *   · 其余能力（读、文本生成、转写、账号、选图）与独立窗口逐字同一条实现。 */
+/* ---------------- 预览态宿主桥（开发页中栏 iframe 也能连入 MTNode） */
 const previewLeases = { active: null, byToken: new Map() };
 /* 登记的租约是不是属于这个发送方（主窗口校验）：认 webContents 本身 */
 function previewLeaseOf(e, token) {
@@ -5878,11 +4783,7 @@ function previewNoWindowError() {
     preview: true,
   });
 }
-/* 预览页的「重能力」调用（audio / canvas / tools…）：与独立窗口走**同一个** app-host-bridge，
-   只换认应用的方式（主进程这边的预览租约 → app id）。push 是空转：预览没有独立的流式回推，
-   事件走开发页那条 postMessage 中继。查不到 hostBridge 时如实回 not_ready，不装成功。
-   send 同样空转（回 false）：预览 / 应用节点内嵌 iframe 没有自己的窗口，
-   应用自报的 AI 活动帧在这两种形态下无处可推 —— 桥那边回 pushed:false，不报错。 */
+/* 预览页的「重能力」调用（audio / canvas / tools…）：与独立窗口走**同一个** app-host-bridge， */
 function previewHostCall(id, ns, method, args) {
   if (!hostBridge || typeof hostBridge.call !== "function")
     return bad(t("宿主桥未就绪（主进程组件没起来）"), "not_ready");
@@ -5897,10 +4798,7 @@ function previewHostCall(id, ns, method, args) {
   };
   return hostBridge.call(caller, String(ns || ""), String(method || ""), isObj(args) ? args : {});
 }
-/* 预览页的素材库调用（预览桥方法名 → app-host-bridge 的 assets.*）：与独立窗口**逐条同源**。
-   预览里此前整类缺席（应用侧报「宿主没开素材库通道：缺 assets.root / scan / mkdir / create /
-   importFiles / addItem / updateText」），补齐后应用在开发页预览里也能建库目录、入册、写文本。
-   写类先过只读闸（应用已在独立窗口运行时预览只读）。 */
+/* 预览页的素材库调用（预览桥方法名 → app-host-bridge 的 assets.*）：与独立窗口**逐条同源**。 */
 const PREVIEW_ASSET_METHODS = {
   assetsRoot: "root",
   assetsScan: "scan",
@@ -5949,10 +4847,7 @@ function emitPreviewNotice(appId, code, error) {
     });
   } catch {}
 }
-/* 登记一条预览租约（dev page 调；旧帧作废）。id 必须是本机真实存在的应用目录。
- * kind（"dev" / "down"，可选）：开发页知道自己在预览**哪一份**（同 id 两份时开发页要的是
- * 项目根那份），登记时带上 —— 租约里带着它，宿主回答「这个应用声明了什么 / 目录在哪」才与
- * 预览里真正跑的那一份对得上（见 senderAppDir）。不带 = 老口径（previewDirOf 按 id 取）。 */
+/* 登记一条预览租约（dev page 调；旧帧作废）。id 必须是本机真实存在的应用目录。 */
 function registerPreviewLease(e, arg) {
   const a = isObj(arg) ? arg : {};
   const sid = safeAppId(a.appId);
@@ -6374,14 +5269,7 @@ function launchStandaloneApp(sid, kind, hostCanvasId) {
   }
 }
 
-/* 应用窗口：preload-app.js（window.appHost）· loadFile 应用 index.html ·
-   will-navigate 一律 preventDefault（外链交 shell.openExternal）· 新窗口一律 deny。
-   kind（"dev" / "down"，可选）＝**开哪一套根下的那一份**：同 id 两边各有一份时，
-   开发页点「启动 / 打开」要的是项目根那份（源码在改的那份），不能按 id 猜。
-   canvasId（可选）＝**这张窗口属于哪张画布**：画布上的应用节点点卡片时由渲染层传进来，
-   开窗这一刻就写进宿主桥的画布绑定（app-host-bridge 的 bindCanvas），应用随后调 agent /
-   fs / audio / net 时直接用这张画布 —— 不再弹「选择这个应用对应的画布」。
-   应用中心（没有画布语境）那条路径不传，口径不变。 */
+/* 应用窗口：preload-app.js（window.appHost）· loadFile 应用 index.html · */
 function openAppWindow(id, kind, canvasId, opts) {
   const sid = safeAppId(id);
   if (!sid) return bad(t("应用 id 不合法"), "bad_id");
@@ -6402,11 +5290,7 @@ function openAppWindow(id, kind, canvasId, opts) {
   }
   const existing = appWins.get(sid);
   if (existing && !existing.isDestroyed()) {
-    /* 复用已开的那只窗口（不叠窗口），但**先重载一次**：用户报障「改完代码点启动还是旧版本」
-       的一半就出在这里 —— 老写法只 show/focus，窗口里跑的仍是上一次 loadFile 时那份代码，
-       得自己关窗重开才看得见改动。重载强制跳过缓存（file:// 也会吃资源缓存），
-       口径与开发页预览的 no-store 一致：看代码就该看磁盘上刚写下的那一版。
-       reload 失败（窗口正在关 / 替身窗口没有这个方法）绝不影响把窗口调到前台。 */
+    /* 复用已开的那只窗口（不叠窗口），但**先重载一次**：用户报障「改完代码点启动还是旧版本」 */
     /* 同一时间只允许一个应用打开：把**别的**应用窗口按正常关闭链收掉（同一个应用不动） */
     const closedOthers = closeOtherAppWindows(sid);
     let reloaded = false;
@@ -6474,11 +5358,7 @@ function openAppWindow(id, kind, canvasId, opts) {
     if (hit && isObj(hit.window)) winSpec = Object.assign({}, DEFAULT_WINDOW, hit.window);
   } catch {}
   const pos = winBounds(winSpec);
-  /* 窗口标题取 app.json 的 title（缺了退回 name）；图标一律用内置默认图标 ——
-     应用不能自带图标文件指定给窗口（icon 字段只进卡片封面，不喂 BrowserWindow）。
-     **开发根那一份加一个可辨认的尾巴**（用户报障：开发中启动看到的却是下载根那份旧代码，
-     两边窗口长得一模一样、看不出看的是哪一份）：标题带上「(开发目录 v版本号)」——
-     启动留痕的可见那一半，另一半是同一次开窗写进主进程日志的「实际加载目录 + 版本」。 */
+  /* 窗口标题取 app.json 的 title（缺了退回 name）；图标一律用内置默认图标 —— */
   const winTitle =
     String(man.title || man.name || sid) +
     (dirKind === APP_KIND_DEV ? " (开发目录 v" + String(man.version || "0.0.0") + ")" : "");
@@ -6556,19 +5436,13 @@ function openAppWindow(id, kind, canvasId, opts) {
      （同 id 两份时按 id 猜根会读到另一份，见 wcToAppKind 的注释） */
   wcToAppKind.set(w.webContents, dirKind);
   appWins.set(sid, w);
-  /* 窗口上记下**这一次真正加载的是哪一份**（目录 + 来自哪套根）：复用分支与回执都读它，
-     免得同 id 两边各有一份时按 id 重算成下载根、说错自己跑的是哪份代码。
-     顺带记下**这一次开窗用的 frame 事实**（上面的 const frame）：preload 问「要不要注入顶栏」时
-     宿主只看这一份，不再重读目录条目 / 重算 winSpec。 */
+  /* 窗口上记下**这一次真正加载的是哪一份**（目录 + 来自哪套根）：复用分支与回执都读它， */
   try {
     w.__mtnodeAppDir = dir;
     w.__mtnodeAppKind = dirKind;
     w.__mtnodeAppFrame = frame;
   } catch (_) {}
-  /* 权限闸（与 main.js 的 defaultSession 口径保持一致）：应用窗口与主窗口共享 defaultSession，
-     若这里只放行 media，一旦打开独立应用窗口就会覆盖主窗口之前装的 handler，把
-     clipboard-sanitized-write 与 fullscreen 一起顶掉；因此这里同步放行本机页的
-     media / clipboard-sanitized-write / fullscreen（外部 http(s): 仍拒，clipboard-read 仍拒）。 */
+  /* 权限闸（与 main.js 的 defaultSession 口径保持一致）：应用窗口与主窗口共享 defaultSession， */
   {
     const MEDIA_PERMISSIONS = new Set(["media", "audioCapture", "videoCapture"]);
     const CLIPBOARD_PERMISSIONS = new Set(["clipboard-sanitized-write"]);
@@ -6648,14 +5522,7 @@ function openAppWindow(id, kind, canvasId, opts) {
   };
 }
 
-/* 记一笔「这个应用刚被运行」（本轮需求：库页列表按最后一次运行时间倒序）。
- * 落在该应用的安装账本 installed.json 里（与 installedAt / sha256 同一份文件，随应用目录走）。
- * 纪律：
- *   · **失败绝不能影响开窗** —— 账本读不动 / 写不动就静默跳过（这只是排序用的时间戳）；
- *   · 本机自建（没有 installed.json）的应用也照写一份最小账本？不 —— 那种应用的可运行副本
- *     本来就不是「下载来的」，给它凭空造一份账本会让 kindOfManifest 的兜底分类误判成
- *     「从云端下载的」（apps-store.js:1056 的口径）。所以只在账本已存在时更新它。
- *   · 写进的是绝对时间毫秒；老账本没有这个字段 = 0（界面按「还没运行过」排到末尾）。 */
+/* 记一笔「这个应用刚被运行」（本轮需求：库页列表按最后一次运行时间倒序）。 */
 function noteAppRun(id, kind) {
   const sid = safeAppId(id);
   if (!sid) return 0;
@@ -6675,10 +5542,7 @@ function noteAppRun(id, kind) {
     return 0;
   }
 }
-/* ── 窗口自身的三颗按钮（本轮需求：应用独立窗口要能最小化 / 最大化）──────────────
- * 与 closeSenderAppWindow 同一条口径：**按发送方窗口认**（e.sender → 那只 BrowserWindow），
- * 认不出 / 已销毁就回 no_window，绝不拿主窗口或别的窗口开刀。frame:false 的无框应用窗口
- * 本来没有系统按钮，宿主顶栏（renderer/app-chrome-ui.js）那两颗调的就是这里。 */
+/* ── 窗口自身的三颗按钮（本轮需求：应用独立窗口要能最小化 / 最大化） */
 function senderAppWindowOf(e) {
   try {
     if (!e || !e.sender) return null;
@@ -6768,12 +5632,7 @@ function appIdOfSender(e) {
 function appKindOfSender(e) {
   return wcToAppKind.get(e.sender) || "";
 }
-/* 发送方窗口所属应用的目录。**认 id 不认目录**：数据落盘与关窗收尾都不依赖
- * 「应用安装根目录已设置 / 应用还在本机」——那两样只影响装载与静态文件（见 openAppWindow）。
- * dir 取得到时顺手回一份（老调用方 hostSpec 等不用改）。
- * 预览态（本轮需求）：调用方是**主窗口**时，按 arg.token 认那条预览租约 →
- * 回同一个 { id, dir } 形状。于是独立窗口那二三十个宿主函数一行都不用改，
- * 预览与独立窗口走**逐字同一条实现**（白名单、上限、错误码全同源）。 */
+/* 发送方窗口所属应用的目录。**认 id 不认目录**：数据落盘与关窗收尾都不依赖 */
 function senderAppDir(e, arg) {
   const ownId = appIdOfSender(e);
   const ownKind = ownId ? appKindOfSender(e) : "";
@@ -6781,11 +5640,7 @@ function senderAppDir(e, arg) {
   const pvKind = pvId ? previewAppKindOf(e, arg) : "";
   const id = ownId || pvId;
   if (!id) return null;
-  /* 哪一套根（**本轮修的 bug**）：① 这个窗口实际加载的那一份 —— 独立窗口开窗时记下，
-     预览租约里带着；② 两条都认不出才回落到按 id 猜根（diskKindOf，库根优先）。
-     为什么必须优先 ①：同一个 id 在库根与开发根各有一份时，按 id 猜根会读到**另一份**的
-     app.json —— 开发页启动的应用窗口跑的是开发根那份，宿主却按库根那份回答「这个应用声明了
-     什么」（听写条注入闸门读的就是它），用户看到的就是「勾了显示听写条却永远没有那条条」。 */
+  /* 哪一套根（**本轮修的 bug**）：① 这个窗口实际加载的那一份 —— 独立窗口开窗时记下， */
   const rawKind = String(ownKind || pvKind || "").trim();
   const k = rawKind ? kindOfRoot(rawKind) : diskKindOf(id);
   /* 认得出哪一份就用哪一份的目录；预览态下 dirOfApp 认不出（应用刚被二次开发、根目录指向变了）
@@ -6794,19 +5649,7 @@ function senderAppDir(e, arg) {
   return { id: id, kind: k, dir: dir && fs.existsSync(dir) ? dir : "" };
 }
 
-/* ---------------- appHost：语音转写（官方本地 SenseVoice，跑在 dsh 运行时里） ----------------
- *
- * 应用窗口侧的三个能力（需求：该 asr 能力也要允许被应用直接调用）：
- *   pickAudio()                 → 系统选音频框，只回路径（用户亲自选的那一次才生效）
- *   transcribe({ path|url, … }) → 读盘 → base64 WAV → dsh 语音通道 → { ok, text }
- *   mic()                       → 只是**能力探测**：应用窗口的麦克风权限由宿主按会话
- *                                 （见 main.js 的 APP 窗口 permission handler）放行，
- *                                 真正的采集在应用页里用 getUserMedia + AudioContext 做
- *   status() / prepare()        → 模型现况与首次下载权重（进度经 apps:hostSpeechState 推）
- *
- * 路径纪律：transcribe 只认「本机存在 + 用户在本应用里亲自选过（pickAudio）或应用数据文件夹里」
- * 的音频；应用传别的路径一律拒绝。**不给任意路径读盘能力**（那等于把文件系统开给应用页）。
- */
+/* ---------------- appHost：语音转写（官方本地 SenseVoice，跑在 dsh 运行时里） */
 let getDshForSpeech = null;
 let getAppDataDirForSpeech = null;
 /** 每个应用 id 记住用户在系统框里亲选过的音频路径（规范化小写） */
@@ -7033,12 +5876,7 @@ function usableTextProviders() {
   const usable = (p) => !!String(p.apiKey || "").trim() && !!String(p.baseUrl || "").trim();
   return providersFromConfig().filter((p) => String(p.type || "") === "text_openai" && usable(p));
 }
-/* 默认服务商：文本优先 DeepSeek 官方（本机配置里 host 含 deepseek 的那条），否则第一条可用文本；
-   图像优先第一条 image_* 服务商。应用窗口**不能**指定服务商 / Key —— 只能给提示词与模型 id。
-   注：图像那一支只在 imageSpec 里当兜底（选中的图像模型没带 providerId 时用）；
-   「哪些服务商算图像后端」已按**模型形态**判（见 usableImageProviders / listCloudImageModels），
-   不再只看 type 是否以 image_ 开头 —— 否则把图像模型挂在 text_openai 卡上（本机最常见）的应用
-   永远出不了图。 */
+/* 默认服务商：文本优先 DeepSeek 官方（本机配置里 host 含 deepseek 的那条），否则第一条可用文本； */
 function providerFor(kind) {
   const list = providersFromConfig();
   const usable = (p) => !!String(p.apiKey || "").trim() && !!String(p.baseUrl || "").trim();
@@ -7056,15 +5894,7 @@ function normRole(v) {
   return r === "system" || r === "assistant" || r === "user" ? r : "";
 }
 
-/* ---------------- appHost：模型清单与「继承 MTNode 的模型选择」 ----------------
- *
- * 应用窗口不能碰服务商与 Key（那是主进程的事），但**可以**在 MTNode 已配置的模型里挑一个：
- *   hostModels()  列出全部已配置文本模型（按设置里的优先级，跨服务商）+ 首项「跟随默认」；
- *                每项带 vision（目录 input:image ∩ 服务商 vision 开关，拿不到目录时不误报）；
- *   hostModel()   当前生效的选择（auto / 具体模型 id）
- *   hostSetModel()改选择（只认清单里的 id 或 "auto"），**按应用 id 持久化**，关窗重启还记得。
- * 选择存在 <数据目录>/apps-models.json（宿主侧文件，不是应用数据 —— 应用重写代码 / 清数据都不丢）。
- * ─────────────────────────────────────────────────────────────────────────── */
+/* ---------------- appHost：模型清单与「继承 MTNode 的模型选择」 */
 
 const modelsFilePath = () => path.join(String(getDataDir() || ""), "apps-models.json");
 function readModelSelections() {
@@ -7177,17 +6007,7 @@ function senderWindowFrameless(e) {
     return false;
   }
 }
-/* 应用自报能力位（读 app.json 的 capabilities）：preload 的**注入闸门**用它 ——
- * 只有声明了 showDictate / showAuthor 才注入对应的宿主 UI（能力位缺省 false = 不注入；声明为真则
- * 注入进来即生效）。
- * **不是权限闸**：桥上的语音 / 图像接口始终可调，这里只回答「这个应用声明的界面能力里有没有
- * 让他把听写条 / 作者标签 / 顶栏显示出来」。
- * author（本机清单摘要，见 authorTagOf）：作者标签要显示的就是那几个字段 —— 一次 IPC 全给它，
- * 免得注入脚本再问一趟；声明了 showAuthor 才带（没声明的应用连读盘都省了）。
- * chrome（顶栏，见 renderer/app-chrome-ui.js）：真 = **这只窗口没有系统边框**（开窗时 winSpec.frame
- * 的结果，串在窗口的 __mtnodeAppFrame 上）**且**应用没在 app.json 的 capabilities.windowChrome 里
- * 显式关掉（这一位缺省 true = 允许注入）。preload 只认这一项，老版主进程不带它就是「不注入」。
- * 认不出应用回 ok:false。 */
+/* 应用自报能力位（读 app.json 的 capabilities）：preload 的**注入闸门**用它 —— */
 function hostCapabilities(e, arg) {
   const own = senderAppDir(e, arg);
   if (!own) return bad(t("不是应用窗口"), "not_app");
@@ -7196,20 +6016,14 @@ function hostCapabilities(e, arg) {
   const out = { ok: true, id: own.id, capabilities: caps };
   out.chrome = senderWindowFrameless(e) && caps.windowChrome === true;
   if (caps.showAuthor === true) out.author = authorTagOf(own.dir || "", own.id, man);
-  /* 输入补全（2026-11 本轮）：声明了 showComplete 才把「补全设置」这一份**纯值**带回去 ——
-     preload 把它写成应用页的 window.__mtnodeFimSettings，注入的 renderer/app-fim.js 直接读它。
-     为什么走这条路而不是让应用页来问：补全在每个 input 上都要用，一次 IPC 换一份常驻配置最省；
-     而且配置里没有任何密钥（服务商 / Key 全在主进程），给页面也无妨。 */
+  /* 输入补全（2026-11 本轮）：声明了 showComplete 才把「补全设置」这一份**纯值**带回去 —— */
   if (caps.showComplete === true) {
     out.complete = true;
     out.fim = fimSettingsOf();
   }
   return out;
 }
-/* 应用窗口里的补全设置：读的是用户自己的 config.json `fim` 段（与主窗口「输入补全」面板同一份）。
-   缺字段按主窗口同一套缺省补（2026-11 复议后：总开关**关**、自动**关**、Tab 手动留开），
-   **绝不写盘** —— 应用只是读者。
-   maxTokens / delayMs 也带过去，免得应用里另立一套手感。 */
+/* 应用窗口里的补全设置：读的是用户自己的 config.json `fim` 段（与主窗口「输入补全」面板同一份）。 */
 function fimSettingsOf() {
   let c = {};
   try {
@@ -7231,18 +6045,7 @@ function fimSettingsOf() {
     model: String(o.model == null ? "" : o.model),
   };
 }
-/* ═══════════ 作者标签（应用窗口左下角那枚宿主注入的小标签 · 本轮需求）═══════════
- * 口径（用户共识，逐条落在这里，别再在别处各算一套）：
- *   · 名字 = app.json 的 author → **当前登录账号昵称**（两级；昵称空才回落账号名，系统自动占位名
- *     `u_xxxxxxxx` 不算名字 —— 与 renderer/app-apps.js 的 appsAuthorOf 同一口径，那边是云端三级，
- *     本机这份刻意不联网）；两级都空 = 这枚标签**整枚不出现**（不写「未知作者」）。
- *   · 版本 = app.json 的 version；名字与版本**缺任一个就整枚不出现**。
- *   · 图标：目录里那张（app.json 的 icon，≤ MAX_AUTHOR_ICON_BYTES）读成 data URL —— 标签与详情
- *     面板是注入进应用页的，file:// 页面里的相对路径不一定能加载，宿主直接给字节最稳（纯内存读，
- *     不落盘）。读不到 / 过大 / 越界一律空串（详情面板跳过图标那一格，
- *     **绝不因为图标读不到就不给标签**）。
- *   · 数据目录：与 AppHost.dataDirGet() 同一处（appDataDirOf），给详情面板那一行用。
- * 本函数只在闸门放行（showAuthor === true）时被调，所以读盘这步不会给没声明的应用添负担。 */
+/* ═══════════ 作者标签（应用窗口左下角那枚宿主注入的小标签 · 本轮需求） */
 const MAX_AUTHOR_ICON_BYTES = 512 * 1024;
 /* 系统自动占位账号名（`u_` + 4 字节十六进制）：与 renderer/app-apps.js 的 APPS_PLACEHOLDER_NAME_RE
    同一条口径（那边另有服务端的 accountDisplayNameOf；这里只判本机看得到的那一份）。 */
@@ -7278,15 +6081,7 @@ function authorIconDataUrl(dir, name) {
     return "";
   }
 }
-/* 上架版本（= 应用中心里写着的那一个版号），**只读本机缓存、不联网**：
- * 开发副本（app.json dev:true）又上架过（有 cloud 留痕）时，标签上该显示的是「它上架到的版本」——
- * 用户口径（2026-11-22 报的 bug）：窗口左下角的版本要和应用版本 / 上架版本一致。
- * 为什么只查开发副本：下载到本机的那一份就是「跑在窗口里的那一版」，线上即便已经出了新版，
- * 标签也该说这一份是 v1.0.2（不是 v1.0.3）；只有开发副本没有「自己这一版的编号」，
- * 它的版号由上架决定（上架窗的默认版本也是按线上最新 +1 生成的）。
- * 取数顺序：本机缓存里的云端目录（<数据目录>/apps-cache/catalog.json，与应用中心同一份数据）
- * 里**我这支**（id + 上架账号 uid）的 latestVersion → 留痕里记的那一版（cloud.version）。
- * 一条都取不到回空串，调用方退回 app.json 的 version（绝不编一个版本号出来）。 */
+/* 上架版本（= 应用中心里写着的那一个版号），**只读本机缓存、不联网**： */
 function publishedVersionOf(m) {
   const man = m || {};
   /* 下载件不参与（见上）：它自己的 app.json 就是真版本 */
@@ -7349,21 +6144,7 @@ function hostAuthorTag(e, arg) {
   if (!info) return { ok: false, code: "no_author_tag", error: "no_author_tag" };
   return Object.assign({ ok: true }, info);
 }
-/* ═══════════ 应用窗口 · 底部播放条的宿主侧（renderer/app-media-ui.js）═══════════
- * 需求：应用窗口里的音频 / 视频统一走**宿主注入**的那一条播放条（播放 / 暂停 / 点波形定位 /
- * 时间 / 音量 / 倍速 / 全屏都由宿主那一份实现），应用只调 appHost.media.*。
- *
- * 为什么波形要主进程算：应用窗口没有文件系统，也没有 window.api —— 它拿不到音频字节，
- * 更没法 decodeAudioData。所以这条通道只做两件事：
- *   · **文件事实**：在不在、多大、mtime（播放条据此判断「文件不在」并照实报；mtime 只是回给调用方的
- *     事实，不改 URL —— 播放条每次播放都新建 <audio>/<video> 元素，不靠 URL 变体躲缓存）；
- *   · **波形峰值**：读字节按固定桶数抽 max|sample|（0..1，最多 900 个）回给播放条去画；
- *     只回峰值、**不回原始字节**（应用窗口拿不到任意文件内容）。
- * 认不出编码 / 太大 / 空文件 → peaks:[] + code，播放条退化成方角进度条（与主窗口那台同口径，
- * 不猜、不假装有波形）；文件不在 → missing（播放条照实报，不假装播过）。
- * 播放本身仍在应用页里（renderer/app-media-ui.js 造的 <audio>/<video> + file://，受该应用自己的
- * CSP media-src 约束）——
- * 这条通道**不搬音频**，只给波形与文件事实。 */
+/* ═══════════ 应用窗口 · 底部播放条的宿主侧（renderer/app-media-ui.js） */
 const MEDIA_WAVE_BUCKETS = 900;
 /* 上限比主窗口那台（256MB）小：这里是**主进程同步**读 + 逐采样扫描，越界就退化成进度条。
    64MB 的 16bit 单声道 ≈ 33 分钟、48k 立体声 ≈ 5.5 分钟，覆盖应用产物绰绰有余；
@@ -7496,13 +6277,7 @@ function hostModelSet(e, arg) {
   return hostModelGet(e, arg);
 }
 
-/* ---------------- appHost：多模态消息（文本 + 图像） ----------------
- *
- * content 白名单：字符串，或 [{type:"text"},{type:"image_url",image_url:{url:<路径|dataURL>}}]。
- * 图像交给主进程读盘 / 解码 / 缩放（与画布节点同一份 shrinkImage 内核，长边上限 1080），
- * 页面拿不到任意文件内容 —— 只能通过它自己给的路径或 dataURL 要求「把这张图发给模型」。
- * 上限：单条消息 8 张、单次请求原始字节合计 10MB；超限 / 非图 / 读不出回结构化错误码。
- * ─────────────────────────────────────────────────────────────────── */
+/* ---------------- appHost：多模态消息（文本 + 图像） */
 
 /* 把 dataURL 变成 {buf, ext}（校验 mime 属于支持的图像类型） */
 function decodeImageDataUrl(s) {
@@ -7601,13 +6376,7 @@ function buildMessages(opts) {
   out.push({ role: "user", content: prompt.slice(0, MAX_PROMPT) });
   return { messages: out, hasImages: false, images: 0 };
 }
-/* 应用侧思考档白名单（appHost.textGenStream / hostText 的 opts.thinking）：
- *   不传 = off —— 应用通道**默认关思考**。理由不是省 token，而是别把应用要的正文吃掉：
- *   DeepSeek V4 默认开思考，而 max_tokens（应用自己给的上限）是「思考 + 正文」共用的预算，
- *   实测同一请求（deepseek-v4-flash · max_tokens 1200 · 要一段 JSON）开思考时 6 次里 4 次
- *   finish_reason=length —— 正文为空或只出半截 JSON，应用只能报「回复不是可用 JSON」；
- *   关思考后同一请求 108~116 token 就出完整 JSON（回归见 test/smoke-apps.js）。
- *   认 off / on（= high）/ low / high / max；其它值回结构化错误码 bad_thinking，不猜也不静默降级。 */
+/* 应用侧思考档白名单（appHost.textGenStream / hostText 的 opts.thinking）： */
 const APP_THINKING = { off: "off", on: "high", low: "low", high: "high", max: "max" };
 function normThinkingEffort(v) {
   const s = String(v == null ? "" : v)
@@ -7687,10 +6456,7 @@ function hostSpec(id, kind, opts) {
       /* 输出上限：应用显式给值才下发（不传 = 不限；不给应用设默认上限 —— 上限会把正文截断，
          而应用多半只会把它当成「模型不会用 JSON」）。 */
       maxTokens: Number(o.maxTokens) > 0 ? Math.round(Number(o.maxTokens)) : 0,
-      /* 用途标记（应用侧 opts.purpose 原样透传）：只认 "fim" = 输入补全 —— 主进程的
-         apiCall 据此给「输入补全 · 费用报告」记账（见 main.js 的 fimUsageTrack）。
-         注意 aiCall → main.js 的 apiCall 是**同一份内核**，所以这里透传一次就够了，
-         不需要第二套记账。 */
+      /* 用途标记（应用侧 opts.purpose 原样透传）：只认 "fim" = 输入补全 —— 主进程的 */
       purpose: String(o.purpose || ""),
     },
   };
@@ -7720,21 +6486,7 @@ function textResult(r, model) {
     model: model,
   };
 }
-/* ---------------- appHost：图像生成（云端图像服务商） ----------------
- *
- * 需求（用户共识）：应用默认就能用 MTNode 已配好的图像生成能力 ——
- *   · 云端：任何**有图像形态模型**的服务商卡（显式 image_* 类型，或 text_openai 卡上被
- *     config.modelKinds / 模型家族特征词判成 image 的那个模型，如 gpt-image-2-vip）；
- *   · 选择方式与文字模型同构：默认 auto（用清单第一只），另给 hostImageModels()
- *     清单 + 按应用 id 持久化选择（存 apps-models.json 的 image.<appId>）；
- *   · 参数：应用只传 prompt + 尺寸语义（size）；参考图（本机路径或 dataURL）由主进程
- *     读盘 / 缩放到长边 ≤1080；
- *   · 进度与取消：事件走 apps:hostStream（type:"progress"），取消走 apps:hostImageCancel；
- *     总遵守全局音视频互斥锁（忙时回 code:"busy_media"）。
- *
- * 回执：{ ok, base64, dataUrl, bytes, mime, model, via, size }。
- *   取消回 { ok:false, code:"cancelled" }，不是错误。
- * ─────────────────────────────────────────────────────────────────────────── */
+/* ---------------- appHost：图像生成（云端图像服务商） */
 
 
 /* 云端「可用图像服务商」：按**模型形态**认（与渲染层同一判据），不再只看服务商 type */
@@ -7747,817 +6499,32 @@ function usableImageProviders() {
 }
 /* 云端图像模型清单（顺序 = 设置里的优先级，同一 id 只留第一个）：
    只回 id 与来源名 —— 服务商与 Key 一律不出主进程（与 hostModels 同一纪律）。 */
-function listCloudImageModels() {
-  const cfg = readJson(configPath(), {}) || {};
-  const out = [];
-  const seen = new Set();
-  for (const p of usableImageProviders()) {
-    for (const m of Array.isArray(p.models) ? p.models : []) {
-      const id = String(typeof m === "string" ? m : (m && m.id) || "").trim();
-      if (!id || seen.has(id)) continue;
-      /* 两条判据取或：① 服务商 type 显式声明是图像端点（image_*，卡上的模型名不必带图像特征词）；
-         ② 模型形态被判成 image（人工覆盖 config.modelKinds > 模型家族特征词）—— 这是
-         「把图像模型挂在 text_openai 卡上」那种最常见的错配能被认出来的那一半。 */
-      const byType = /^image_/.test(String(p.type || ""));
-      if (!byType && modelKindOf(cfg, p.id, id) !== "image") continue;
-      seen.add(id);
-      out.push(
-        Object.assign(
-          {
-            id: id,
-            label: id,
-            providerId: String(p.id || ""),
-            providerName: String(p.name || p.id || ""),
-            local: false,
-          },
-          cloudImageCaps(cfg, p, id),
-        ),
-      );
-    }
-  }
-  return out;
-}
-/* ── 本机出图后端（插件）────────────────────────────────────────────────────
- * 应用侧不能只看云端：MTNode 还装了本机出图插件（Qwen Image 2.1 / FLUX 3 Klein），
- * 画布节点能用，应用窗口 / 应用节点 / 函数节点同样要用得上。
- *   · 清单：与云端同一份形状（id / label / providerName / local:true + 参考图能力），
- *     是否安装以插件目录快照为准（与「插件」界面同源），没装的不进清单；
- *   · 选中后 imageGen 走**本机后端自己的 generate()**（与画布节点同一条出口），
- *     产物读盘转 base64 / dataUrl 回给应用（应用拿不到文件系统）；
- *   · id 用插件 id（qwen-image-local / flux3-klein-local），与注册中心 plugins 镜像同名。 */
-const LOCAL_IMAGE_BACKENDS = [
-  {
-    id: "qwen-image-local",
-    label: "Qwen Image 2.1（本机）",
-    mod: "./qwenimage/main-qwenimage.js",
-    maxRefImages: 10,
-  },
-  {
-    id: "flux3-klein-local",
-    label: "FLUX 3 Klein（本机）",
-    mod: "./flux3klein/main-flux3klein.js",
-    maxRefImages: 10,
-  },
-];
-const localImageModCache = new Map();
-/* 本机出图模块：懒加载（主进程早已 require 过，这里是同一份缓存实例） */
-function localImageModule(id) {
-  const key = String(id || "");
-  if (localImageModCache.has(key)) return localImageModCache.get(key);
-  const def = LOCAL_IMAGE_BACKENDS.find((b) => b.id === key);
-  let mod = null;
-  if (def) {
-    try {
-      mod = require(def.mod);
-    } catch (err) {
-      console.warn("[apps] 本机出图后端加载失败（" + key + "）：" + ((err && err.message) || err));
-      mod = null;
-    }
-  }
-  localImageModCache.set(key, mod);
-  return mod;
-}
-/* 已安装的插件后端（同步只读快照；失败就当没装，不让应用清单因它整页报错） */
-function installedPluginBackends() {
-  try {
-    const host = require("./plugins/main-app-plugins.js");
-    if (host && typeof host.pluginBackendSnapshot === "function") return host.pluginBackendSnapshot() || [];
-  } catch {}
-  return [];
-}
-/* 本机图像模型清单：只列**已安装**的插件后端（没装的不假装有一条后端） */
-function listLocalImageModels() {
-  const installed = installedPluginBackends();
-  const out = [];
-  for (const b of LOCAL_IMAGE_BACKENDS) {
-    const hit = installed.find((p) => p && String(p.id) === b.id);
-    if (!hit || !hit.installed) continue;
-    out.push({
-      id: b.id,
-      label: b.label,
-      providerId: "local",
-      providerName: hit.name || t("本机插件"),
-      local: true,
-      installed: true,
-      refImages: true,
-      maxRefImages: b.maxRefImages,
-      strength: true,
-    });
-  }
-  return out;
-}
-/* 应用的「全部图像模型」= 云端（设置里的优先级）在前，本机后端在后 */
-function allImageModels() {
-  return listCloudImageModels().concat(listLocalImageModels());
-}
-/* "1024x1024" / "1024*768" 都收；认不出回 0（交给后端自己的默认） */
-function sizePair(size) {
-  const m = /^\s*(\d{2,5})\s*[x×*]\s*(\d{2,5})\s*$/i.exec(String(size || ""));
-  if (!m) return { width: 0, height: 0 };
-  return { width: Number(m[1]) || 0, height: Number(m[2]) || 0 };
-}
-/* 应用给的参考图（dataURL 或本机绝对路径）→ 本机后端要的文件路径列表。
-   dataURL 落 <数据目录>/apps-data/<appId>/refs/（应用拿不到 fs，只能由宿主解码落盘）。 */
-function localRefPaths(appId, opts) {
-  const o = isObj(opts) ? opts : {};
-  const src = [].concat(
-    Array.isArray(o.images) ? o.images : [],
-    o.image == null || o.image === "" ? [] : [o.image],
-    Array.isArray(o.refImages) ? o.refImages : [],
-    o.refImage == null || o.refImage === "" ? [] : [o.refImage],
-  );
-  const out = [];
-  const warnings = [];
-  let n = 0;
-  for (const raw of src) {
-    n += 1;
-    const one = String(raw || "").trim();
-    if (!one) continue;
-    if (/^data:image\//i.test(one)) {
-      const m = /^data:image\/([a-z0-9.+-]+);base64,(.*)$/i.exec(one);
-      if (!m) {
-        warnings.push("ref_image_skipped: 参考图不是合法 dataURL");
-        continue;
-      }
-      try {
-        const ext = /^jpe?g$/i.test(m[1]) ? ".jpg" : "." + m[1].replace(/[^a-z0-9]/gi, "").slice(0, 5);
-        const dir = path.join(
-          String(getDataDir() || require("os").tmpdir()),
-          "apps-data",
-          String(appId || "app"),
-          "refs",
-        );
-        mk(dir);
-        const file = path.join(dir, "ref-" + Date.now().toString(36) + "-" + n + ext);
-        fs.writeFileSync(file, Buffer.from(m[2], "base64"));
-        out.push(file);
-      } catch (err) {
-        warnings.push("ref_image_skipped: " + ((err && err.message) || err));
-      }
-      continue;
-    }
-    if (fs.existsSync(one)) out.push(one);
-    else warnings.push("ref_image_skipped: 本机找不到这张参考图");
-  }
-  return { paths: out, warnings: warnings };
-}
-/* 本机出图：调插件后端自己的 generate()，产物读盘转 base64 / dataUrl（回执形状与云端一致） */
-async function generateLocalImage(appId, pick, opts, emit) {
-  const o = isObj(opts) ? opts : {};
-  const mod = localImageModule(pick.id);
-  if (!mod || typeof mod.generate !== "function")
-    return bad(t("本机出图后端不可用（插件未加载）"), "no_local_backend");
-  const refs = localRefPaths(appId, o);
-  const wh = sizePair(o.size);
-  const outputDir =
-    String(o.outputDir || "").trim() ||
-    path.join(String(getDataDir() || require("os").tmpdir()), "apps-data", String(appId || "app"), "gen");
-  emit("progress", { stage: "request", message: t("正在请求本机图像后端…"), pct: 1 });
-  const started = Date.now();
-  let r = null;
-  try {
-    r = await mod.generate({
-      prompt: String(o.prompt || "").slice(0, MAX_PROMPT),
-      negative: String(o.negative || ""),
-      width: wh.width || undefined,
-      height: wh.height || undefined,
-      steps: o.steps,
-      cfg: o.cfg,
-      seed: o.seed,
-      precision: o.precision || o.variant,
-      refs: refs.paths,
-      maskPath: String(o.maskPath || "") || undefined,
-      outputDir: outputDir,
-      nodeId: "app:" + String(appId || ""),
-    });
-  } catch (err) {
-    r = { ok: false, error: "generate_failed", message: String((err && err.message) || err) };
-  }
-  if (!r || r.ok !== true) {
-    const code = String((r && r.error) || "local_failed");
-    const msg = String((r && r.message) || (r && r.error) || t("本机出图失败"));
-    emit("error", { error: msg, code: code });
-    return { ok: false, error: msg, code: code };
-  }
-  const file = String(r.path || "");
-  let buf = null;
-  try {
-    buf = fs.readFileSync(file);
-  } catch (err) {
-    return bad(t("本机出图产物读不到：") + ((err && err.message) || err), "no_image");
-  }
-  if (!buf || !buf.length) return bad(t("本机出图产物是空文件"), "no_image");
-  const ext = String(path.extname(file) || ".png").toLowerCase();
-  const mime = ext === ".jpg" || ext === ".jpeg" ? "image/jpeg" : ext === ".webp" ? "image/webp" : "image/png";
-  const b64 = buf.toString("base64");
-  emit("progress", { stage: "done", message: t("出图完成"), pct: 100 });
-  return {
-    ok: true,
-    via: "local",
-    model: String(pick.id || ""),
-    providerName: String(pick.providerName || ""),
-    mime: mime,
-    base64: b64,
-    dataUrl: "data:" + mime + ";base64," + b64,
-    bytes: buf.length,
-    path: file,
-    size: String(o.size || ""),
-    elapsedSec: Math.round((Date.now() - started) / 100) / 10,
-    warnings: refs.warnings,
-  };
-}
-/* 云端图像后端的参考图能力（图生图 / 图像编辑）—— 按**这个后端真正会走的那条接口族**声明，
- * 应用界面据此把不行的路置灰、把上限写清楚，不让它点下去才知道不行：
- *   · OpenAI 兼容图像端点（/images/edits）：多图按顺序对应提示词里的「图1 / 图2…」，
- *     但**没有**参考强度参数（strength 对云端永远为 false）；
- *   · Stability（/v2beta/stable-image/generate/core）：只吃 1 张参考图；
- *   · MJ 自定义接口：不吃参考图（界面应置灰）。
- * 上限统一按「一条消息 8 张图」的既有多模态配额（MAX_MSG_IMAGES），不另造一个数。 */
-function cloudImageCaps(cfg, prov, modelId) {
-  /* 判据取**服务商自己的 type**（不是 providerForRequest 纠偏后的那份）：能力由接口族决定，
-     而接口族正是 type 写的；纠偏只把「混合端点上的图像模型」按形态路由，不改变这家端点
-     的接口族（text_openai 的混合卡走的就是 OpenAI 兼容图像端点 = 多图 / 无强度）。 */
-  const raw = String((prov || {}).type || "");
-  const type = raw || String((providerForRequest(cfg, prov, modelId) || {}).type || "");
-  if (type === "image_stability")
-    return { refImages: true, maxRefImages: 1, strength: false };
-  if (type === "image_mj")
-    return { refImages: false, maxRefImages: 0, strength: false };
-  return { refImages: true, maxRefImages: MAX_MSG_IMAGES, strength: false };
-}
-/* 主窗口渲染层的图像后端清单（函数节点的「图像后端」按钮用它列候选）：与应用窗口的
-   hostImageModels 同一份清单（云端图像服务商），每项带参考图能力三字段。
-   不含「谁选了哪只」—— 应用窗口那份按应用 id 存，函数节点那份存节点自身字段。 */
-function imageBackendsForUi() {
-  const cloud = listCloudImageModels();
-  const local = listLocalImageModels();
-  const models = cloud.concat(local);
-  return {
-    ok: true,
-    models: models,
-    hasAny: models.length > 0,
-    hasCloud: cloud.length > 0,
-    hasLocal: local.length > 0,
-    localReady: local.length > 0,
-    defaultModel: models.length ? models[0].id : "",
-  };
-}
-function readImageSelection(appId) {
-  const v = (readModelSelections() || {}).image;
-  const per = isObj(v) ? v : {};
-  const raw = per[String(appId || "")];
-  return typeof raw === "string" ? raw.trim() : "";
-}
-function writeImageSelection(appId, model) {
-  const aid = String(appId || "");
-  if (!aid) return;
-  try {
-    const all = readModelSelections();
-    const per = isObj(all.image) ? all.image : {};
-    const next = String(model || "").trim();
-    if (!next || next === MODEL_AUTO) delete per[aid];
-    else per[aid] = next;
-    all.image = per;
-    writeJson(modelsFilePath(), all);
-  } catch (err) {
-    console.warn("[apps-models] 写入失败：" + ((err && err.message) || err));
-  }
-}
-/* 本次要用的图像后端：显式给的清单内 id > 该应用存过的选择 > auto（清单第一只）
-   越界 / 后端不存在回 { error }（错误码即契约，绝不静默换一个后端出图）。 */
-function resolveImagePick(appId, modelId) {
-  /* 云端 + 本机插件后端同一份清单：选中哪个真正能出图就派哪一个 */
-  const all = allImageModels();
-  if (!all.length) return { error: "no_provider" };
-  const want = String(modelId == null ? "" : modelId).trim() || readImageSelection(appId);
-  if (!want || want === MODEL_AUTO) return { auto: true, ...all[0] };
-  const hit = all.find((m) => m.id === want);
-  if (!hit) return { error: "bad_model" };
-  return Object.assign({ auto: false }, hit);
-}
-function imageModelsPayload(e, arg) {
-  const own = senderAppDir(e, arg);
-  if (!own) return bad(t("不是应用窗口"), "not_app");
-  const cloud = listCloudImageModels();
-  const local = listLocalImageModels();
-  const models = cloud.concat(local);
-  const saved = readImageSelection(own.id);
-  const ids = models.map((m) => m.id);
-  return {
-    ok: true,
-    models: models,
-    selected: saved && ids.indexOf(saved) >= 0 ? saved : MODEL_AUTO,
-    hasAny: ids.length > 0,
-    hasCloud: cloud.length > 0,
-    hasLocal: local.length > 0,
-    localReady: local.length > 0,
-    defaultModel: models.length ? models[0].id : "",
-    /* 全局音视频互斥锁被别的任务占着时先告诉应用，别让它点了才发现忙 */
-    busy: !!(readMediaLock() || {}).nodeId,
-  };
-}
-function hostImageModelGet(e, arg) {
-  const p = imageModelsPayload(e, arg);
-  if (p.ok !== true) return p;
-  delete p.models;
-  return p;
-}
-function hostImageModelSet(e, arg) {
-  const own = senderAppDir(e, arg);
-  if (!own) return bad(t("不是应用窗口"), "not_app");
-  const blocked = previewWriteBlock(e, arg, "hostImageSetModel");
-  if (blocked) return blocked;
-  const want = String((isObj(arg) && arg.model) || "").trim();
-  if (!want) return bad(t("缺少模型 id"), "bad_model");
-  if (want !== MODEL_AUTO && resolveImagePick(own.id, want).error)
-    return bad(t("该图像模型不在 MTNode 已配置的清单里"), "bad_model");
-  writeImageSelection(own.id, want);
-  return hostImageModelGet(e, arg);
-}
-/* 参考图（图生图 / 图像编辑）：dataURL 或本机绝对路径，逐张读盘 / 解码 / 缩放到长边 ≤1080，
-   页面拿不到任何文件内容（与多模态消息同一条纪律）。回 { images:[dataURL], warnings:[] }。 */
-function imageRefDataUrls(opts) {
-  const o = isObj(opts) ? opts : {};
-  const src = [].concat(
-    Array.isArray(o.images) ? o.images : [],
-    o.image == null || o.image === "" ? [] : [o.image],
-    Array.isArray(o.refImages) ? o.refImages : [],
-    o.refImage == null || o.refImage === "" ? [] : [o.refImage],
-  );
-  const images = [];
-  const warnings = [];
-  const quota = { bytes: 0 };
-  for (const raw of src) {
-    if (images.length >= MAX_MSG_IMAGES) {
-      warnings.push("ref_image_too_many: 参考图超过 " + MAX_MSG_IMAGES + " 张上限，已忽略多余的");
-      break;
-    }
-    const one = imagePartUrl(raw, quota);
-    if (one.error) {
-      warnings.push("ref_image_skipped: " + one.error);
-      continue;
-    }
-    images.push(one.url);
-  }
-  return { images: images, warnings: warnings };
-}
-/* 应用侧参考强度（strength）：0–1 归一，越界夹紧，空 / 非数 = 不传（null）。
- * 别名 imgStrength / refStrength / imgCfgScale 一并认（老写法与后端原生名都收），
- * 但**语义只有一种**：0 = 参考图只作前缀条件，1 = 最强。云端图像端点没有这个参数，
- * 传了在 imageSpec 里如实说明并忽略。 */
-function strengthOf(opts) {
-  const o = isObj(opts) ? opts : {};
-  let raw = o.strength;
-  if (raw == null || raw === "") raw = o.refStrength;
-  if (raw == null || raw === "") raw = o.imgStrength;
-  if (raw == null || raw === "") raw = o.imgCfgScale;
-  if (raw == null || raw === "") return null;
-  const n = Number(raw);
-  if (!Number.isFinite(n)) return null;
-  return Math.max(0, Math.min(1, n));
-}
-/* 本次图像请求的 spec：云端走 aiCall 内核（与画布 proc_image 同一份 buildRequestSpec，
-   于是「配成 text_openai 的混合端点」也照旧按 OpenAI 兼容图像端点发）。 */
-function imageSpec(id, pick, opts) {
-  const o = isObj(opts) ? opts : {};
-  let provider = pick.providerId
-    ? providersFromConfig().find((p) => String(p.id || "") === String(pick.providerId)) || null
-    : null;
-  if (!provider) provider = providerFor("image");
-  if (!provider) return { error: "no_provider" };
-  /* 模型形态与服务商类型不符时用「改过 type 的副本」（原对象一字不动）—— 与画布节点同一口径 */
-  const cfg = readJson(configPath(), {}) || {};
-  const refs = imageRefDataUrls(o);
-  const warnings = refs.warnings.slice();
-  /* 参考强度（strength）只在**本机后端**有意义：云端 OpenAI 兼容图像端点没有这个参数，
-     绝不假装支持 —— 传了就在回执里如实说明并忽略（与「不降级、明确提示」同一口径）。 */
-  if (strengthOf(o) != null)
-    warnings.push(
-      "strength_unsupported: " +
-        t("当前图像后端不支持参考强度（strength），本次已忽略"),
-    );
-  return {
-    spec: {
-      provider: providerForRequest(cfg, provider, pick.id) || provider,
-      kind: "image",
-      model: String(pick.id || ""),
-      prompt: String(o.prompt || "").slice(0, MAX_PROMPT),
-      size: String(o.size || ""),
-      quality: String(o.quality || ""),
-      background: String(o.background || ""),
-      /* 参考图（图生图 / 图像编辑）：**整组**下发。这里曾经只给第 1 张（refImage），
-         而 buildRequestSpec 的 OpenAI 兼容分支只在 images 非空时才走 /images/edits，
-         于是云端应用侧的参考图根本没发出去（回落成纯文生图）—— 该 bug 的回归见
-         test/smoke-apps-image-capabilities.js 的 [4] 段。refImage 仍保留：Stability
-         那条路（image_stability）吃的就是它。 */
-      refImage: refs.images[0] || "",
-      images: refs.images.slice(),
-    },
-    warnings: warnings,
-  };
-}
-/* 云端出图（每次一张）：回 base64 + dataUrl（与旧行为一致）+ 尺寸与耗时旁证。
-   给了 outputDir 就**把同一份二进制写进那个目录**并在回执里补 path —— 与
-   generateLocalImage 的 outputDir 语义逐字一致：应用窗口没有二进制写口，
-   只回 base64 等于没给文件（应用拿不到可 fs.exists 复核的产物）。 */
-async function generateCloudImage(pick, built, emit, outputDir) {
-  if (typeof aiCall !== "function") return bad(t("模型调用内核不可用"), "no_kernel");
-  emit("progress", { stage: "request", message: t("正在请求图像服务商…"), pct: 1 });
-  const started = Date.now();
-  const r = await aiCall(built.spec);
-  const b64 = String((r && r.base64) || "");
-  const ext = String((r && r.ext) || "png");
-  if (!b64) return bad(t("响应无图像数据"), "no_image");
-  const mime = ext === "jpeg" || ext === "jpg" ? "image/jpeg" : ext === "webp" ? "image/webp" : "image/png";
-  const buf = Buffer.from(b64, "base64");
-  /* 落盘：写不成就**明确报错**，不静默回落到「只有 base64」（应用那边会当成功却没文件） */
-  let file = "";
-  const dir = String(outputDir || "").trim();
-  if (dir) {
-    try {
-      fs.mkdirSync(dir, { recursive: true });
-      file = path.join(
-        dir,
-        "cloud-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 8) + "." + (ext || "png"),
-      );
-      fs.writeFileSync(file, buf);
-    } catch (err) {
-      return bad(t("云端出图产物落盘失败：") + ((err && err.message) || err), "image_write_failed");
-    }
-  }
-  emit("progress", { stage: "done", message: t("出图完成"), pct: 100 });
-  return {
-    ok: true,
-    via: "cloud",
-    model: String(pick.id || ""),
-    providerName: String(pick.providerName || ""),
-    mime: mime,
-    base64: b64,
-    dataUrl: "data:" + mime + ";base64," + b64,
-    bytes: buf.length,
-    path: file,
-    size: String(built.spec.size || ""),
-    elapsedSec: Math.round((Date.now() - started) / 100) / 10,
-    warnings: built.warnings,
-  };
-}
-/* 在飞的出图请求：reqId → { appId, local }。
-   用途只有一个：**取消必须是自己的那条** —— reqId 由应用自己生成，别的应用随手编一个就能把
-   别人的活停掉（本机后端是全局单任务，停错了就是白等一轮）。顺手也修了「空闲时取消也回
-   cancelled:true」：没在飞的请求一律 cancelled:false。 */
-const imageInflight = new Map();
-async function hostImageStream(e, opts) {
-  const own = senderAppDir(e, opts);
-  if (!own) return bad(t("不是应用窗口"), "not_app");
-  const blockedIn = previewWriteBlock(e, opts, "imageGen");
-  if (blockedIn) return blockedIn;
-  const o = isObj(opts) ? opts : {};
-  const reqId = String(o.reqId || "");
-  const ownerId = String(own.id || "");
-  /* 应用内 AI 活动（出图）：真开始跑（本地 / 云端定了后端）之后才 begin，参数错误一条都不推。
-     model 要等 resolveImagePick 之后才知道，所以句柄先占位、begin 前补上。 */
-  let act = null;
-  const emit = (type, data) => {
-    emitHostStreamFor(e, opts, Object.assign({ reqId: reqId, type: type }, data || {}));
-    if (!act) return;
-    try {
-      const d = isObj(data) ? data : {};
-      if (type === "progress") act.step("media", String(d.message || d.stage || ""));
-      else if (type === "done") act.end("ok");
-      else if (type === "error") act.end("error", d.error);
-    } catch (_) {}
-  };
-  /* 登记在飞（reqId 为空就不登记：老调用方没有 reqId 也就没法取消） */
-  const inflight = reqId ? { appId: ownerId, local: false } : null;
-  if (inflight) imageInflight.set(reqId, inflight);
-  try {
-    if (!String(o.prompt || "").trim()) return bad(t("缺少提示词"), "no_prompt");
-    const pick = resolveImagePick(own.id, o.model || o.imageModel);
-    if (pick.error === "no_provider")
-      return bad(
-        t("未配置可用的图像后端（请在「设置 · API/配置」里配图像服务商）"),
-        "no_provider",
-      );
-    if (pick.error) return bad(t("该图像模型不在 MTNode 已配置的清单里"), "bad_model");
-    if (inflight && pick.local) inflight.local = true;
-    act = aiActivityTrack(own.id, opts, "app-image", String(pick.id || ""), aiActivityTargetOf(e));
-    /* 本机出图后端（Qwen Image / FLUX 3 Klein…）：与画布节点同一条出口，
-       产物读盘转 base64 / dataUrl 回给应用 —— 应用侧拿不到文件系统。 */
-    if (pick.local) {
-      act.begin("media", t("提交本机出图"));
-      const r = await generateLocalImage(own.id, pick, o, emit);
-      act.end(r && r.ok === false ? "error" : "ok", (r && r.error) || "");
-      return r;
-    }
-    const img = imageRefDataUrls(o);
-    const built = imageSpec(own.id, pick, o);
-    if (built.error) return bad(t("未配置可用的图像服务商（请在「设置 · API/配置」中填写）"), built.error);
-    /* outputDir 与本机出图同一语义：给了就把产物写进去并回 path（应用窗口没有二进制写口） */
-    act.begin("media", t("提交出图"));
-    const r = await generateCloudImage(pick, built, emit, o.outputDir);
-    act.end(r && r.ok === false ? "error" : "ok", (r && r.error) || "");
-    return r;
-  } catch (err) {
-    const msg = String((err && err.message) || err);
-    const code = callErrCode(err);
-    emit("error", { error: msg, code: code });
-    if (act) act.end("error", msg);
-    return { ok: false, error: msg, code: code };
-  } finally {
-    if (inflight && imageInflight.get(reqId) === inflight) imageInflight.delete(reqId);
-  }
-}
-/* 显式图生图 / 图像编辑（appHost.imageEdit）：参考图**必填**，其余与 hostImageStream 同一份实现。
-   没有参考图不是「降级成文生图」，而是明确回错 —— 与产品「宁可报错也不偷偷换路」的口径一致。 */
-async function hostImageEdit(e, opts) {
-  const own = senderAppDir(e, opts);
-  if (!own) return bad(t("不是应用窗口"), "not_app");
-  const blockedIn = previewWriteBlock(e, opts, "imageEdit");
-  if (blockedIn) return blockedIn;
-  const o = isObj(opts) ? opts : {};
-  const refs = []
-    .concat(
-      Array.isArray(o.images) ? o.images : [],
-      o.image == null || o.image === "" ? [] : [o.image],
-      Array.isArray(o.refImages) ? o.refImages : [],
-      o.refImage == null || o.refImage === "" ? [] : [o.refImage],
-    )
-    .filter((x) => x != null && x !== "");
-  if (!refs.length)
-    return bad(t("图像编辑需要至少一张参考图（opts.images）"), "no_ref_image");
-  return hostImageStream(e, o);
-}
-/* 宿主内部出图（函数节点的 mtnode.image(...) 走这里，main.js 的 fnImageCall 调用）：
-   与 appHost.imageGen 同一份内核 —— 同一份后端清单与选择解析、同一份参考图读盘 / 缩放、
-   同一把全局音视频互斥锁、同一套错误码与 warning。差别只有两处：
-     · 调用方不是应用窗口（没有 sender 可校验），appId 由调用方给（函数节点用它自己的 id）；
-     · 产物目录可由调用方指定（函数节点落画布资产目录），不给就落 <数据目录>/apps-data/<id>/gen。
-   回执形状与 imageGen 完全一致（ok / base64 / dataUrl / bytes / mime / via / model / warnings）。 */
-async function hostImageGenerate(arg) {
-  const a = isObj(arg) ? arg : {};
-  const appId = String(a.appId || a.nodeId || "fn-node");
-  const o = isObj(a.opts) ? a.opts : {};
-  const outDir = String(o.outputDir || "");
-  if (!String(o.prompt || "").trim()) return bad(t("缺少提示词"), "no_prompt");
-  const pick = resolveImagePick(appId, o.model || o.imageModel);
-  if (pick.error === "no_provider")
-    return bad(
-      t("未配置可用的图像后端（请在「设置 · API/配置」里配图像服务商）"),
-      "no_provider",
-    );
-  if (pick.error) return bad(t("该图像模型不在 MTNode 已配置的清单里"), "bad_model");
-  /* 本机出图后端（函数节点与应用同一份清单）：走插件自己的 generate() */
-  if (pick.local) return await generateLocalImage(appId, pick, o, () => {});
-  const img = imageRefDataUrls(o);
-  const emit = () => {};
-  try {
-    const built = imageSpec(appId, pick, o);
-    if (built.error)
-      return bad(t("未配置可用的图像服务商（请在「设置 · API/配置」中填写）"), built.error);
-    return await generateCloudImage(pick, built, emit, outDir);
-  } catch (err) {
-    return fail(err);
-  }
-}
-/* 取消：应用侧按 reqId 请求取消（云端请求不中断，结果由调用方自己忽略）。
-   ★ 只认**自己那条在飞请求**：别的应用拿同一个 reqId 撤不了别人的活（本机后端是全局单任务，
-     错停一次就白等一轮）；没有在飞的请求（reqId 不存在 / 已经跑完了）一律 cancelled:false ——
-     原来那版对空闲取消也回 true，会让应用以为「停成功了」而实际上什么都没发生。 */
-async function hostImageCancel(e, arg) {
-  const own = senderAppDir(e, arg);
-  if (!own) return bad(t("不是应用窗口"), "not_app");
-  const reqId = String((isObj(arg) && arg.reqId) || "");
-  const hit = reqId ? imageInflight.get(reqId) : null;
-  if (!hit || String(hit.appId) !== String(own.id || "")) return { ok: true, cancelled: false };
-  let cancelled = false;
-  for (const b of LOCAL_IMAGE_BACKENDS) {
-    const mod = localImageModule(b.id);
-    if (mod && typeof mod.cancelGenerate === "function") {
-      try {
-        const r = await mod.cancelGenerate();
-        if (r && r.ok) cancelled = true;
-      } catch {}
-    }
-  }
-  /* 云端请求不中断（也没有 abort 口）：受理即算「取消」——回执说清楚，调用方自己忽略结果 */
-  imageInflight.delete(reqId);
-  return { ok: true, cancelled: true, local: hit.local === true, aborted: cancelled };
-}
-/* ---------------- AI 活动上报（应用内 AI → **发起调用的那只应用窗口**的「AI 工作中」条） --------
- *
- * 现场：mt-tex 这类窗口应用的「AI 编辑」走的是**宿主应用通道的模型代理**
- * （apps:hostTextStream / apps:hostImageStream），既不进 agentHost 会话、也不建画布节点 ——
- * 它跑起来时宿主的运行队列里什么都没有，用户得不到任何反馈。
- *
- * 口径（docs/ai-activity.md §5.5 / §8）：一次模型代理调用 = 一条活动，键 app:<appId>:<reqId>；
- * 主进程只往**发起这次调用的那只应用窗口**推一条**只读帧**（"ai:activity"），
- * 由 renderer/app-ai-work-app-ui.js 画成应用界面自己那条「AI 工作中」。
- * **不再推主窗口**：用户看的「AI 工作」属于他正盯着的那只应用窗口，不是 MTNode 的画布窗口
- * （主窗口那套 AI 工作台只收会话 / 节点 / 识图 / 变体 / 修复，见 renderer/app-ai-activity.js）。
- * 这里不建第二套运行态、不改这次调用的任何行为：目标窗口不在 / 页面上没看这条通道，推帧直接失败，生成照旧。
- *
- * 帧形状（应用自报也用同一个，见 app-host-bridge.js 的 ai.report）：
- *   { op:"begin"|"step"|"end", key, appId, appName, kind, title, model, phase, detail, status, error }
- * 文本流没有取消通道（通道清单里只有 apps:hostImageCancel），所以这条活动在渲染层不带 stop()，
- * 面板照实写「没有取消入口」——不画一颗点了没反应的 ■。
- */
-const AI_ACTIVITY_CHANNEL = "ai:activity";
-const AI_ACTIVITY_STEP_MS = 300; /* 步骤节流：delta 比面板刷新还密（契约 §7 的 APP_STEP_THROTTLE_MS） */
-const AI_ACTIVITY_CLIP = 160; /* detail 预览：面板本来就单行省略，不必整段搬过去 */
+const _appImageBridge = require("./apps/app-image-bridge.js").createAppImageBridge({
+  mk, bad, callErrCode, fail, isObj, previewWriteBlock, emitHostStreamFor, appIdOfSender,
+  senderAppDir, providersFromConfig, providerFor, readModelSelections, imagePartUrl, hostSpec,
+  textResult, usableImageProviders, appHostSummaryOf, fs, path, MAX_PROMPT, MAX_MSG_IMAGES,
+  MODEL_AUTO, getDataDir, t, readJson, writeJson, configPath, modelsFilePath,
+  modelKindOf: typeof modelKindOf === "function" ? modelKindOf : undefined,
+  providerForRequest: typeof providerForRequest === "function" ? providerForRequest : undefined,
+  get aiCall() { return aiCall; },
+  get aiCallStream() { return aiCallStream; },
+  get readMediaLock() { return readMediaLock; },
+});
+const {
+  listCloudImageModels, listLocalImageModels, allImageModels, cloudImageCaps,
+  imageBackendsForUi, readImageSelection, writeImageSelection, resolveImagePick,
+  imageModelsPayload, hostImageModelGet, hostImageModelSet, imageRefDataUrls,
+  strengthOf, imageSpec, hostImageStream, hostImageEdit, hostImageGenerate,
+  hostImageCancel, hostText, hostTextStream, hostImage,
+} = _appImageBridge;
 
-/** 这一帧该推给谁：**发起调用的那只应用窗口**的 webContents。
- *  预览 / 应用节点内嵌 iframe 的调用都由主窗口代发（appIdOfSender 认不出窗口），
- *  它们没有自己的 webContents → 回 null = 静默不推（内嵌形态的过程走 iframe 内 agent 那一路）。 */
-function aiActivityTargetOf(e) {
-  if (!e || !e.sender) return null;
-  try {
-    if (!appIdOfSender(e)) return null;
-    if (typeof e.sender.isDestroyed === "function" && e.sender.isDestroyed()) return null;
-  } catch (_) {
-    return null;
-  }
-  return e.sender;
-}
-
-/** 目标窗口在 → 推一帧；不在（没有目标 / 已销毁）就什么都不做（上报是旁路，绝不影响这次调用） */
-function aiActivityPush(frame, target) {
-  const wc = target && typeof target.send === "function" ? target : null;
-  if (!wc) return false;
-  try {
-    if (typeof wc.isDestroyed === "function" && wc.isDestroyed()) return false;
-  } catch (_) {
-    return false;
-  }
-  try {
-    wc.send(AI_ACTIVITY_CHANNEL, frame);
-    return true;
-  } catch (_) {
-    return false;
-  }
-}
-
-/** 一次模型代理调用的活动句柄：begin / step / end 只推帧，且都是幂等的
- *  （同一 reqId 从开始到结束只有一条；晚到的 end 覆盖不了早到的，重复 end 不再发帧）。
- *  target = 发起这次调用的那只应用窗口的 webContents（见 aiActivityTargetOf）。 */
-function aiActivityTrack(appId, opts, kind, model, target) {
-  const o = isObj(opts) ? opts : {};
-  const owner = String(appId || "");
-  const reqId = String(o.reqId || "");
-  const appName = String((appHostSummaryOf(owner) || {}).name || owner);
-  const what = kind === "app-image" ? t("AI 出图") : t("AI 文本生成");
-  const key = "app:" + owner + ":" + (reqId || "auto-" + Date.now().toString(36));
-  const title = String(o.title || "") || (appName ? appName + " · " + what : what);
-  let started = false;
-  let ended = false;
-  let lastStepAt = 0;
-
-  function frame(op, phase, detail, extra) {
-    return Object.assign(
-      {
-        op: op,
-        key: key,
-        appId: owner,
-        appName: appName,
-        kind: kind,
-        title: title,
-        model: String(model || ""),
-        phase: String(phase || "queued"),
-        detail: String(detail || "").slice(0, AI_ACTIVITY_CLIP),
-      },
-      extra || {},
-    );
-  }
-
-  return {
-    key: key,
-    /** 真的开始跑了才推第一帧（参数错误的调用一条活动都不该进面板） */
-    begin(phase, detail) {
-      if (started || ended) return;
-      started = true;
-      lastStepAt = Date.now();
-      aiActivityPush(frame("begin", phase || "connect", detail), target);
-    },
-    step(phase, detail) {
-      if (!started || ended) return;
-      const now = Date.now();
-      if (now - lastStepAt < AI_ACTIVITY_STEP_MS) return;
-      lastStepAt = now;
-      aiActivityPush(frame("step", phase, detail), target);
-    },
-    end(status, error) {
-      if (ended) return;
-      ended = true;
-      if (!started) return;
-      const st = status === "error" ? "error" : status === "cancelled" ? "cancelled" : "ok";
-      aiActivityPush(
-        frame("end", st === "ok" ? "done" : st, "", { status: st, error: String(error || "").slice(0, 500) }),
-        target,
-      );
-    },
-  };
-}
-
-async function hostText(e, opts) {
-  const own = senderAppDir(e);
-  if (!own) return bad(t("不是应用窗口"), "not_app");
-  const built = hostSpec(own.id, "text", opts);
-  if (built.error) return bad(built.error, built.code || "no_provider");
-  if (typeof aiCall !== "function") return bad(t("模型调用内核不可用"), "no_kernel");
-  try {
-    const r = await aiCall(built.spec);
-    return textResult(r, built.spec.model || "");
-  } catch (err) {
-    return fail(err);
-  }
-}
-async function hostTextStream(e, opts) {
-  const own = senderAppDir(e, opts);
-  if (!own) return bad(t("不是应用窗口"), "not_app");
-  const built = hostSpec(own.id, "text", opts);
-  if (built.error) return bad(built.error, built.code || "no_provider");
-  const wc = e.sender;
-  const reqId = String((isObj(opts) && opts.reqId) || "");
-  const model = String((built.spec && built.spec.model) || "");
-  /* 应用内 AI 活动：这次调用在**它自己那只应用窗口**的「AI 工作中」里显示成一条（只推帧，不改调用本身） */
-  const act = aiActivityTrack(own.id, opts, "app-text", model, aiActivityTargetOf(e));
-  let thought = "";
-  let wrote = "";
-  const actNote = (type, data) => {
-    const d = isObj(data) ? data : {};
-    if (type === "reasoning") {
-      thought += String(d.text || "");
-      act.step("thinking", thought);
-    } else if (type === "delta" || type === "text") {
-      wrote += String(d.text || "");
-      act.step("writing", wrote);
-    } else if (type === "done") act.end("ok");
-    else if (type === "error") act.end("error", d.error);
-  };
-  const emit = (type, data) => {
-    emitHostStreamFor(e, opts, Object.assign({ reqId: reqId, type: type }, data || {}));
-    try {
-      actNote(type, data);
-    } catch (_) {}
-  };
-  act.begin("connect", t("已发出请求"));
-  if (typeof aiCallStream !== "function") {
-    const r = await hostText(e, opts);
-    emit(r.ok ? "done" : "error", r.ok ? { text: r.text, model: model } : { error: r.error, code: r.code || "" });
-    return r;
-  }
-  try {
-    const r = await aiCallStream(built.spec, emit);
-    const out = textResult(r, model);
-    act.end(out && out.ok === false ? "error" : "ok", (out && out.error) || "");
-    return out;
-  } catch (err) {
-    const msg = String((err && err.message) || err);
-    const code = callErrCode(err);
-    emit("error", { error: msg, code: code });
-    act.end("error", msg);
-    return { ok: false, error: msg, code: code };
-  }
-}
-/* 图像生成（旧签名，一次调用一张）：实现统一走 hostImageStream —— 云端 / 本机两条路、
-   参考图、进度与取消都在那儿。这里只保证**老调用的行为与回执不变**（ok/base64/dataUrl/bytes/mime），
-   额外多回 via / model / size 等旁证字段（只增不改）。 */
-async function hostImage(e, opts) {
-  return hostImageStream(e, Object.assign({}, isObj(opts) ? opts : {}, { legacy: true }));
-}
-
-/* ---------------- appHost：数据落盘（默认数据根 / 可改的数据文件夹） ----------------
- *
- * 应用侧的三档落盘都在这一层，参数一律是「本应用」的东西（id 从发送方窗口认）：
- *   dataDirGet()                → 当前数据文件夹（默认数据根 or 用户选过的那个）
- *   dataDirPick()               → 弹系统目录选择框，用户亲自选完写指针（agent 不能代选）
- *   dataDirOpen()               → 在资源管理器中打开数据文件夹
- *   dataRead({ file? })         → data.json 整份对象（没有 = {}；缺了先迁老 storage/store.json）
- *   dataWrite({ data, file? })  → 整份替换写盘（原子 tmp+rename；超 2MB 拒绝）
- * 外加老通道 storageGet / Set / All / Remove：走同一个 data.json 的内部 kv，
- * 老的便签式应用照旧能用，且数据与 data.json 落在同一处。 */
+/* ---------------- appHost：数据落盘（默认数据根 / 可改的数据文件夹） */
 
 function readDataFile(target) {
   const j = readJson(target.file, null);
   return isObj(j) ? j : {};
 }
-/* ── 合并写（本次修复：应用「启动后卡顿、预览却顺」的真差异）────────────────────────
- *
- * 现场：应用在**独立窗口**里每次操作都会 store.set(整份 state) → 防抖 400ms → dataWrite；
- * 预览帧那条路在「同一应用已开在独立窗口」时是**只读**的（写类能力同步拒），
- * 所以预览一条盘都不写 —— 这就是「预览顺、启动后卡」的来源，不是渲染也不是画布。
- *
- * 代价的实测口径（test/_perf-probe/disk-write-cost.cjs，本机）：
- *   · 主进程 writeJson 一发：3KB ≈ 0.8ms · 0.5MB ≈ 12ms · 2MB ≈ 45ms · 8MB ≈ 240ms
- *   · 走完整链路（渲染层 invoke → 主进程写盘 → 回包，含结构化克隆）：
- *     3KB ≈ 1.8ms · 0.5MB ≈ 94ms · 2MB ≈ 372ms      ← 每次操作都付这一笔
- *   应用存档常见的是「已探索格子的整盘快照」，玩得越久越大，于是越玩越卡。
- *
- * 对策（不动应用、不改协议、不丢数据）：
- *   · 同一次「写风暴」里只把**最后一次**落盘（新状态全量覆盖旧状态，中间态没有价值）；
- *   · 合并窗口 120ms + 上限 1.5s（连续写不停也不会把数据无限期压着不落）；
- *   · 越过 20 发就**当场落盘**并把窗口顺延 —— 上一次卡 2MB 同步写的教训：宁可少写，
- *     也不能让主进程一发接一发地同步写盘（那会把整个应用窗口的输入一起拖住）。
- *   · 同时开着的**不同文件**各自独立，互不合并；读盘仍以盘上为准（读之前先把在飞的落下）。 */
+/* ── 合并写（本次修复：应用「启动后卡顿、预览却顺」的真差异） */
 const DATA_WRITE_COALESCE_MS = 120; /* 合并窗口：同文件这段时间内的多次写只落最后一次 */
 const DATA_WRITE_MAX_DELAY_MS = 1500; /* 上限：连续写不停时，最多压这么久就必须落一次 */
 const DATA_WRITE_BURST = 20; /* 连发上限：跨过去就当场落一次并把窗口顺延 */
@@ -8632,11 +6599,7 @@ function queueDataWrite(target, data) {
   dataWritePending.set(target.file, rec);
   return { ok: true, file: target.file, dir: target.dir, bytes: body.length, coalesced: true };
 }
-/* 读之前先把「这个应用名下所有在飞的合并写」落到盘上：
-   dataWrite 是整份替换，若读到的还是旧的那一份，应用会以为自己的写丢了。
-   顺带把关窗 / 退出也走这里（关窗前必须把最后一发落下）。
-   认「这个应用的文件」走**目录精确比对**（默认数据文件夹 + 用户选过的那个），
-   不用写白名单反查 —— 两个应用把数据文件夹指到同一处时，白名单会互相串。 */
+/* 读之前先把「这个应用名下所有在飞的合并写」落到盘上： */
 function dataWriteFlushApp(id) {
   const sid = safeAppId(id);
   if (!sid || !dataWritePending.size) return;
@@ -8671,29 +6634,7 @@ function readKvOf(id) {
   return { data: data, kv: isObj(data.kv) ? data.kv : {}, file: r.file, migrated: !!r.migrated };
 }
 
-/* ---------------- appHost：应用能力位（capabilities） ----------------
- *
- * 需求（用户共识，本轮改口径）：默认应用**不再携带语音转文字** —— 「这个应用要不要文字输入 /
- * 要不要在窗口底部显示听写条 / 要不要图像生成」写在 app.json 的 capabilities 里
- * （见 apps-capabilities.js）：
- *   · textInput   决定脚手架那两份语音模块（speech.js / speech.css）补不补进应用目录；
- *   · showDictate 决定宿主注不注入听写条（preload-app.js 的闸门 → renderer/app-speech-ui.js）；
- *   · imageGen    只是静态声明（卡片小标），不改任何文件。
- * 两者都缺省 false（新应用浮层里也不勾）。能力位是**静态声明**，不是权限闸
- * （桥上的接口始终在，旧应用不会突然报错）。
- *
- * **能力位改动一律不写入口页**（本轮共识）：旧实现任何一位变化都按模板整份重写 index.html，
- * 用户（或开发会话）在页面里做的改动会全没了；而现在宿主侧的听写条与语音模块都不需要页面配合，
- * 所以改成「只写 app.json 的声明 + 按需补撤 speech.js / speech.css + 顺手清掉旧版内联的听写段」。
- * 手写页面的应用与模板生成的应用走**同一条路**：不判断页面来历、不校验、页面一概不动。
- *
- * 三条主进程入口（应用中心 / 开发页渲染层用）：
- *   appCapabilitiesGet({ id, kind })              → { ok, capabilities, list:[{id,label,hint,on}] }
- *   appCapabilitiesSet({ id, kind, capabilities }) → 写声明；textInput 打开 / 关掉时同步
- *        speech.js / speech.css（speechFiles）；每次调用都会幂等清一次存量页面里的旧内联听写段
- *        （legacyInline，没痕迹就不产生任何写入）。**不再重生成入口页**。
- *   appCapabilitiesCleanEntry({ id, kind })       → 只做那次存量清理（打开「应用设置」窗时调）。
- * ─────────────────────────────────────────────────────────────────────── */
+/* ---------------- appHost：应用能力位（capabilities） */
 function appCapById(id, kind) {
   const sid = safeAppId(id);
   if (!sid) return { error: bad(t("应用 id 不合法"), "bad_id") };
@@ -8966,10 +6907,7 @@ function hostAccount(e, arg) {
     return fail(err);
   }
 }
-/* 账号摘要里允许出主进程的那几个字段（其余一律丢掉）：
-   口径 = auth-store.js 的 USER_FIELDS / sanitizeUser（PublicUser 白名单，见 docs/auth-design.md）。
-   这里不 require 那份实现（apps-store 不该反向依赖 auth-store），照抄同一张表并在这里说明同源；
-   表变了要一起改（两处都写着这一句）。 */
+/* 账号摘要里允许出主进程的那几个字段（其余一律丢掉）： */
 const PUBLIC_USER_FIELDS = [
   "id",
   "username",
@@ -8995,10 +6933,7 @@ function publicUserOf(u) {
 
 function registerAppsIpc(opts) {
   opts = opts || {};
-  /* 参数注入段整段自带护栏：这一段里任何一句抛错（历史上是 references-before-init 的 TDZ）
-     都不该让下面 67 条 IPC 注册整块消失 —— 失败按安全缺省继续注册，并把原因写进日志。
-     为什么段级而不是函数级：注册在下面逐条注册，函数级 try/catch 会从抛错处直接跳出，
-     照样丢掉后面全部通道（2026-10-10 事故就是这个形态）。 */
+  /* 参数注入段整段自带护栏：这一段里任何一句抛错（历史上是 references-before-init 的 TDZ） */
   try {
     if (typeof opts.getDataDir === "function") getDataDir = opts.getDataDir;
     if (typeof opts.getMainWin === "function") getMainWin = opts.getMainWin;
@@ -9042,10 +6977,7 @@ function registerAppsIpc(opts) {
     }
   };
 
-  /* ── 注册护栏（每条通道相互隔离）───────────────────────────────────────────────
-     本函数里 67 处 ipcMain.handle 注册调用点（通道名一律 apps: 开头）保持原样 —— 多处冒烟
-     按那个字面量静态扫通道名，这里用一层同名局部代理包住真 ipcMain：某一条注册抛错只记
-     日志，后面的照常注册。事故复盘见模块顶部 ipcMainReal 的注释。 */
+  /* ── 注册护栏（每条通道相互隔离） */
   const ipcMain = {
     handle(channel, fn) {
       try {
@@ -9059,13 +6991,7 @@ function registerAppsIpc(opts) {
   /* 根目录：get / set / pick（set 与 pick 都是主进程写 config.json，渲染层不管路径）。
      **两套根**：kind = "down"（下载根，老键名 apps.installDir）/ "dev"（项目根，apps.projectDir）；
      不给 kind 一律按下载根走（老调用点 / 老渲染层逐字不变）。 */
-  /* ── 应用版本合并（对方那一版 → 我本机开发中的那一支）────────────────────────────
-     口径与产物见 app-branch-merge.js 的文件头（用户本轮共识）：合并不再是脚本式 / 类 git 的
-     行级合并 —— 主进程只**拉取那一版到暂存目录 + 合并前整目录备份 + 比一份文件级差异清单**，
-     然后把差异交给 Agent（新建一条会话、内置技能 mtnode-app-merge + mtnode-grill-me 拷问，
-     由 Agent 直接改开发目录）；合并**不修改版本号**（每位作者各算各的），app.json 只由
-     mergeNote 补一条 merges 留痕；Agent 用 .merge-done.json 宣布结束后主进程才清暂存。
-     **绝不自动上架**。依赖在这里注入（这些实现都定义在本文件里）。 */
+  /* ── 应用版本合并（对方那一版 → 我本机开发中的那一支） */
   const branchMerge = createBranchMerge({
     t: (s) => t(s),
     appRootOf: (kind) => String(rootPathOf(kind).root || ""),
@@ -9099,20 +7025,13 @@ function registerAppsIpc(opts) {
     emptyCanvas: () => null,
     writeCanvas: noCanvasOps,
   };
-  /* 画布层四件事（完全替换用）的注入覆盖：由 main.js 注入（回收站 / 画布落盘 / .mtnodes
-     物化都要 DATA() 与资产目录，只有主进程知道那些落点）。**必须排在 const canvasOps
-     之后**：2026-10-10 的事故就是这一段写在声明之前（TDZ 引用未初始化变量），
-     registerAppsIpc 一进门抛错、67 条 IPC 全没注册。只覆盖表里已有的键 —— 调用方笔误
-     不会悄悄多出字段。 */
+  /* 画布层四件事（完全替换用）的注入覆盖：由 main.js 注入（回收站 / 画布落盘 / .mtnodes */
   if (isObj(opts.canvasOps)) {
     for (const k of Object.keys(canvasOps)) {
       if (typeof opts.canvasOps[k] === "function") canvasOps[k] = opts.canvasOps[k];
     }
   }
-  /* ── 应用版本「完全替换」（本轮需求 · 用户共识）─────────────────────────────────
-     与合并并列的第二条路，区别只有一处：**不经过 Agent**。口径见 app-branch-replace.js
-     文件头（删什么 / 留什么 / 退路 / 新画布 / 登记）。这里只注入本文件的实现 + main.js
-     注入的画布层四件事（canvasInfo / wipeCanvas / prepareCanvas / emptyCanvas / writeCanvas）。 */
+  /* ── 应用版本「完全替换」（本轮需求 · 用户共识） */
   const branchReplace = createBranchReplace({
     t: (s) => t(s),
     dataDir: () => String(getDataDir() || ""),
@@ -9254,12 +7173,7 @@ function registerAppsIpc(opts) {
     const one = roots[k] || {};
     return Object.assign({}, one, { roots: roots });
   }));
-  /* apps:rootSet / apps:rootPick（手改根目录）**本轮恢复注册**（用户口径：目录设置窗里每行
-     都要有「修改」+「打开」两枚按钮，路径要能改）。两条通道都走 setRootAndMaybeMove：
-      先写 config.json，再按调用方给的 moveApps 决定要不要把旧根里那一类应用一起搬过去
-     （搬动口径见 moveAppsToRoot —— 只搬这一行那一类、认不出的目录与其它文件一概不动、
-     同名一律跳过不覆盖）。
-     老机器 config.json 里手改过的根照旧生效（rootPathOf 的兼容读没动过）。 */
+  /* apps:rootSet / apps:rootPick（手改根目录）**本轮恢复注册**（用户口径：目录设置窗里每行 */
   ipcMain.handle("apps:rootSet", guard((e, arg) => setRootAndMaybeMove(arg)));
   ipcMain.handle("apps:rootPick", async (e, arg) => {
     try {
@@ -9558,10 +7472,7 @@ function registerAppsIpc(opts) {
     return { ok: true, mic: true, note: "getUserMedia 在应用页里直接调用（宿主已放行 media 权限）" };
   }));
 
-  /* ── appHost 重能力桥（画布 / agent / 文件 / 工具 / 联网）────────────────────────
-     一条总入口：{ ns, method, args } → app-host-bridge.js（认发送方窗口 → 认能力位声明 →
-     认能力位 → 中继到主窗口渲染层执行）。应用 id 只认**发送方窗口**（appIdOfSender 那张表），
-     页面自己传的 id 一律不认；认不出不是应用窗口就直接拒绝。 */
+  /* ── appHost 重能力桥（画布 / agent / 文件 / 工具 / 联网） */
   ipcMain.handle("apps:hostBridge", async (e, arg) => {
     try {
       const own = senderAppDir(e, arg);
@@ -9598,10 +7509,7 @@ function registerAppsIpc(opts) {
     }
   });
 
-  /* ── 预览态宿主桥（本轮需求：预览里也连入 MTNode）─────────────────────────────
-     三条通道：登记 / 撤销预览租约、以及**一条总入口** apps:previewCall 把预览页的调用
-     分派到与独立窗口**逐字同一条**宿主实现上。认应用靠租约（主窗口 + token），
-     所以这里只做三件事：查表、白名单分派、把结果 / 流式帧 / 被拒通知送回主窗口。 */
+  /* ── 预览态宿主桥（本轮需求：预览里也连入 MTNode） */
   ipcMain.handle("apps:previewRegister", guard((e, arg) => registerPreviewLease(e, arg)));
   ipcMain.handle("apps:previewRelease", guard((e, arg) => releasePreviewLease(e, arg)));
   /* 预览桥的现况（开发页状态行：当前租约 + 是不是只读） */
@@ -9722,10 +7630,7 @@ function registerAppsIpc(opts) {
     }
   });
 
-  /* ── 应用数据（主窗口 / 应用中心侧）：只留「打开数据目录」这一件事 ──
-     数据目录用 app id 管理（默认数据根 <数据目录>/apps-data/<id>/，用户改过则是他选的那个），
-     入口是库 / 开发页每张卡片右侧那颗 📂；路径只由主进程解析，渲染层不拼路径、不写路径。
-     改数据文件夹位置仍只在应用窗口里（preload-app.js 的 appHost.dataDir* → apps:hostDataDir*）。 */
+  /* ── 应用数据（主窗口 / 应用中心侧）：只留「打开数据目录」这一件事 */
   ipcMain.handle("apps:dataOpen", async (e, arg) => {
     try {
       const o = isObj(arg) ? arg : { id: arg };
@@ -9752,11 +7657,7 @@ function registerAppsIpc(opts) {
       return fail(err);
     }
   });
-  /* 「应用 id · 修改」（「应用设置」窗里新增的那一行）：改 id = 改应用文件夹名 + 数据根 +
-     app.json 的 id + apps-models 的键 + 按 id 的缓存，全在主进程一次做完（见 changeAppId）。
-     渲染层只拿回执；画布 / 会话归属那一半由 app-app-flow.js 的 appIdChangeFollow 接着做。
-     注：这条通道注册在 apps-store.js（本文件是 apps:* 通道的唯一注册处，main.js 只调
-     registerAppsIpc），不另在 main.js 重复注册。 */
+  /* 「应用 id · 修改」（「应用设置」窗里新增的那一行）：改 id = 改应用文件夹名 + 数据根 + */
   ipcMain.handle("apps:appIdChange", async (e, arg) => {
     try {
       return await changeAppId(arg);

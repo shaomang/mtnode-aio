@@ -362,7 +362,8 @@ async function main() {
   log("桥已就绪 → " + info.url + "（来源 " + info.from + "，client=" + CLIENT + "）");
 
   let buf = "";
-  let queue = Promise.resolve();
+  let initChain = Promise.resolve();
+  const inFlight = new Set();
   process.stdin.setEncoding("utf8");
   process.stdin.on("data", (chunk) => {
     buf += chunk;
@@ -371,11 +372,28 @@ async function main() {
       const line = buf.slice(0, idx).trim();
       buf = buf.slice(idx + 1);
       if (!line) continue;
-      queue = queue.then(() => handleLine(line)).catch((e) => log("处理失败：" + ((e && e.message) || e)));
+      let isInit = false;
+      try {
+        const parsed = JSON.parse(line);
+        isInit = parsed && (parsed.method === "initialize" || parsed.method === "notifications/initialized");
+      } catch {}
+      if (isInit) {
+        initChain = initChain.then(() => handleLine(line)).catch((e) => log("处理失败：" + ((e && e.message) || e)));
+        const tracked = initChain;
+        inFlight.add(tracked);
+        tracked.finally(() => inFlight.delete(tracked));
+      } else {
+        // 初始化完成后并发转发，防止长耗时 wait:true 调用阻塞 ping / tools/list / 只读查询
+        const p = initChain
+          .then(() => handleLine(line))
+          .catch((e) => log("处理失败：" + ((e && e.message) || e)));
+        inFlight.add(p);
+        p.finally(() => inFlight.delete(p));
+      }
     }
   });
   process.stdin.on("end", () => {
-    queue.finally(() => process.exit(0));
+    Promise.allSettled([...inFlight]).finally(() => process.exit(0));
   });
 }
 

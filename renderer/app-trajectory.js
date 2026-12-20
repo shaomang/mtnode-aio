@@ -184,13 +184,7 @@
 
   const $ = (s) => document.querySelector(s);
 
-  /* 会话对象的取用口径（**这里踩过坑，别再改回去**）：
-     `S` 是 app.js 顶层的 `const S = {…}`（全局词法环境里的绑定），**不是 window 的属性** ——
-     老写法 `window.S && …` 恒为假：activeSession() 永远返回 null → 标签栏恒 hidden、
-     主区恒 hidden，「对话 / 轨迹」两枚标签一次都出不来（用户报的「轨迹无法显示」）。
-     一律直读 `S` 并做 typeof 守卫（同源模块里凡直读 S 的都照这个口径）。
-     拿哪条会话：activeAgentId()（app-assist.js 的唯一口径：覆盖态 / 选中项都算进去，
-     取不到就回落列表首条）—— 别再自己写 S.agentActive（那是另一个不存在的字段）。 */
+  /* 会话对象的取用口径（**这里踩过坑，别再改回去**）： */
   function sessionsList() {
     try {
       return typeof S !== "undefined" && S && Array.isArray(S.agentSessions)
@@ -244,21 +238,9 @@
     }
   }
 
-  /* 历史轮次段与本轮 live 段的合并（本次需求的唯一一处判据；抽成独立函数是为了让
-     test/smoke-think.js 能按函数名抓到它，与 collectSegments 一起在沙箱里真跑）。
-     返回「该保留的历史段」（本轮 live 段由调用方接在后面），三条规则：
-       ① 历史段的 round 与本轮不同 → 保留（这就是旧轮不再消失的那一步）；
-       ② round 相同 → 由 live 段代表本轮（同一轮刚跑完还没归档时 live 更全），
-          不整轮丢历史 —— 先去掉与 live 段完全同一份（k+text+step+callId）的重复项，
-          再只丢「对齐到尾部、内容也一致」的那一段（老存档段上常没有 round，
-          只能按这个弱判据认；对不上的一律当旧轮留着）；
-       ③ 段上没有 round（老存档 / 非会话运行）→ 只有当它确实是尾部那一段的重复时才丢，
-          其余一律保留 —— 宁可多留一份，也绝不凭空丢掉旧轮。 */
+  /* 历史轮次段与本轮 live 段的合并（本次需求的唯一一处判据；抽成独立函数是为了让 */
   function agentSegsMergeRounds(hist, live, liveRound) {
-    /* 尾部对位用的弱签名：只比「段类 + 正文 + 步号」，**不比 callId** ——
-       落盘的 tool 段在 app-db.js 的 traceSegmentsOf 里就不带 callId（它由展示层按
-       m.tools 的 callId ↔ step 配对补回来），live 段却带着；拿 callId 一起比会让
-       「同一份段的两种形态」永远配不上，于是老存档段被重复显示一遍。 */
+    /* 尾部对位用的弱签名：只比「段类 + 正文 + 步号」，**不比 callId** —— */
     const tailSigOf = (s) =>
       [String(s && s.k), String((s && s.text) || ""), s && s.step == null ? "" : s.step].join(
         "\u0000",
@@ -273,11 +255,7 @@
         continue;
       kept.push(s);
     }
-    /* 尾部对位：i of kept ←→ i of live（都从最后一段往前比）。只有「对齐到尾部、且段类 /
-       正文 / 步号都同一份」的才算本轮 live 的同一份 —— 老存档的 tool 段不带 callId
-       （见上面的弱签名），拿 callId 比就永远配不上；而**尾部对位 + 步号相等**这三点
-       同时撞上的概率只可能是「同一份段的两种形态」（相邻两轮的步号会递增、不会相等）。
-       对不上的一律当旧轮留着，绝不整段丢。 */
+    /* 尾部对位：i of kept ←→ i of live（都从最后一段往前比）。只有「对齐到尾部、且段类 / */
     const hi = kept.length;
     const li = Array.isArray(live) ? live.length : 0;
     let pair = 0;
@@ -291,25 +269,8 @@
     return pair > 0 ? kept.slice(0, hi - pair) : kept;
   }
 
-  /* 段列表 = **已归档的历史轮次段快照 + 本轮实时轨迹（agentTraceItems）**，两者**合并**
-     （本次需求 · 用户口径「本会话每一轮都长期保留，按第 N 轮回看」）。
-     过去这里是「live 非空就直接 return」的三段回落：旧轮次的段只活在每条助手消息的
-     m.segments 里，一开第二轮（app-db.js 的 traceReset 把 items 清成新轮）旧轮就整段
-     从轨迹里消失 —— 用户报的「连发第二轮后切到轨迹 / 改动就只剩最后一轮」正是它。
-     合并口径：历史段一律保留（按轮号分组，见 buildRows），本轮 live 段**覆盖同轮**的
-     历史段 —— 同一轮刚跑完还没归档时，live 是更全的那一份，两边都在时不能一份显示两遍。
-     回落到「会话已渲染的段」（agentChatSegItems）只在**没有任何已归档历史**时兜底
-     （节点绑定运行等 live 段尚未落盘的形态）。
-     三者都归一成 [{k,text,step,callId,round,at}]（round = 会话轮号，见文件头 [1]）。
+  /* 段列表 = **已归档的历史轮次段快照 + 本轮实时轨迹（agentTraceItems）**，两者**合并** */  /* 这条是硬不变量：collectSegments 不许按显示思考过滤 */
 
-     ⚠ 不许在这里按「显示思考」过滤（本次需求 · 用户口径，这条是硬不变量）：
-     会话输入区「模式」菜单里那枚「显示思考」**只是会话视图的渲染开关** —— 关闭 =
-     对话里思考段根本不建 DOM（renderer/app-assist.js 的 dshHistSegEl / agentLiveSegsEl
-     提前早退）。轨迹是**完整过程记录**，与那个开关无关：关掉之后思考行照旧按行出现
-     （默认收起，点行 / 看检查器看全文），工具调用行、时间轴、检查器明细一个都不少。
-     数据侧本来就不受开关影响（app-db.js 的 tracePush / traceSegmentsOf 不问 showThink），
-     所以这里一旦哪天顺手加一句 `if (!agentThinkShown(st)) …`，用户看到的就是
-     「轨迹跟着思考一起空了」——那正是本次要修掉的错。判据只许落在会话渲染侧。 */
   function collectSegments(sid) {
     const rk = "agent:" + sid;
     const norm = (items, defRound) => {
@@ -346,10 +307,7 @@
         const liveRound = traceRoundOf(rk);
         const live = norm(agentTraceItems(rk), liveRound);
         if (live.length) {
-          /* 已完成的历史轮次（每条助手消息的 m.segments）与本轮 live 段合并：
-             live 段的轮号就是本轮，所以按轮号剔掉历史里**属于本轮**的那一份
-             （同一轮刚跑完、归档还没落地时 live 更全，两边都在时不能一份显示两遍），
-             其余轮次一条不丢 —— 这就是「连发第二轮后旧轮不再消失」的那一步。 */
+          /* 已完成的历史轮次（每条助手消息的 m.segments）与本轮 live 段合并： */
           const st =
             typeof agentSessionById === "function" ? agentSessionById(sid) : activeSession();
           const hist = histSegmentsOf(st);
@@ -378,14 +336,7 @@
     return [];
   }
 
-  /* 已跑完的历史会话：段快照在**每条助手消息的 m.segments 里**（app-assist.js 的
-     agentRoundMsgTail 落盘），这是历史轨迹的唯一来源 —— live 轨迹（agentTraceItems）只在
-     本轮运行期间存在，agentChatSegItems 也要求会话正在跑（st.running + 有取消句柄）。
-     缺了这条回落，切到轨迹视图只会看到「还没有可看的轨迹」空态（老数据用的是 `_segs`
-     字段，一并兼容读取）。
-     工具段补 callId：落盘的工具清单（m.tools）里存着 callId，段里若没写，按 app-assist.js
-     dshSegToolAt 的同一口径（callId → step）配对补上 —— 检查器的参数 / 结果、行内耗时
-     全靠它对齐，配不上就只显示段自身的内容，不编。 */
+  /* 已跑完的历史会话：段快照在**每条助手消息的 m.segments 里**（app-assist.js 的 */
   function histSegmentsOf(st) {
     const out = [];
     if (!st) return out;
@@ -474,30 +425,8 @@
     return map;
   }
 
-  /* ── 每步 token（本轮修复 · 用户报「轨迹里每步的 ↑入/↓出 在部分步上查不到」）──────
-     真源（本次需求）：**采集点自带 (轮号, 步号) 的明细** —— app-assist.js 的
-     tokUsageStepNote 在 usage 到达那一刻写下 {turn, step, calls, input, output,
-     cacheRead, cacheWrite, reasoning, provider, model}，随助手消息落盘（m.usageSteps）。
-     渲染直接按键取数：段的 (round, step) → 明细里同一步那几条**相加**。**不再猜**。
-     **一次模型调用 = 一条明细，一条都不裁**（本次需求 · 用户口径「保留全部」）：
-     原来采集侧每轮只留最新 64 条，超长轮次最早的几步 token 就此消失；现在同一步里的
-     多次调用各自留一条，取数时相加成该步合计 —— 显示口径不变（行内仍是该步合计 +
-     「N 次调用」），但每一条明细都能查到、也能算（见 detailOf 的合并口径）。
-     为什么必须换掉旧判据：usage 帧本身不带 turn/step（网关的 accountUsage 只发
-     provider/model/at），旧口径只能拿「段自己的到达时刻」与 usage 时刻比大小来推断
-     （TOK_JITTER_MS / TOK_TOOL_FOLLOW_MS + p/q 邻段关系）—— 当 usage 之后、下一步的
-     任何段之前悄悄隔了一段时间（真实会话里很常见），它就整条被归给**上一步**，
-     于是「这一步」永远显示未记到（用户看到的正是这个）。
-     兜底（老数据 / 非会话运行）：st._tokUsageTimeline 的内存时间线照旧按时刻就近归步
-     （老轮次不回填，用户口径：只从改版后的新会话开始记；这条时间线同样**不裁**）；
-     两边都没有 → 不显示数字。
-     显示位（用户口径不变）：一步的 token 只显示在该步**最后一段**那一行（一般是工具行；
-     末尾没有工具调用的步落在正文行），同一 (轮, 步) 的其它行在 tooltip 里写清归属。 */
-  /* 归步的两个时间窗（见 tokenPlan 里的说明）：
-     · TOK_TOOL_FOLLOW_MS = 「这一次模型调用请求的工具」随后就到 —— 实测会话日志里只差
-       2ms；给到 2s 是为了容下渲染层的排队，而下一步的工具调用至少隔着下一次模型调用
-       （秒级），不会被误收；
-     · TOK_JITTER_MS = 同一帧里合成的思考 / 正文与 usage 的前后抖动（实测 1–3ms）。 */
+  /* ── 每步 token（本轮修复 · 用户报「轨迹里每步的 ↑入/↓出 在部分步上查不到」） */
+  /* 归步的两个时间窗（见 tokenPlan 里的说明）： */
   const TOK_TOOL_FOLLOW_MS = 2000;
   const TOK_JITTER_MS = 25;
   function tokLineOf(st) {
@@ -532,11 +461,7 @@
     });
     return groups;
   }
-  /* 明细归属的那一轮（明细只归给「当前正在跑的这一轮」）：
-     · 明细自带 round（app-assist.js 的 tokUsageStepNote 与 step 一起写下来）→ 直接认它，
-       一行数据自证，不依赖任何外部状态 —— 测试沙箱与真壳走同一条路；
-     · 老形态（没带 round）→ 退回会话轨迹上的轮号（st.runTrace 里最大的 tr.round，
-       同一会话同时只有一轮在跑）；再拿不到 → null = 不归给任何一轮，绝不硬顶一个值。 */
+  /* 明细归属的那一轮（明细只归给「当前正在跑的这一轮」）： */
   function curRoundOf(st, details) {
     let best = 0;
     let mixed = false;
@@ -562,12 +487,7 @@
     } catch (_) {}
     return null;
   }
-  /* 一次算清归步与显示位：
-       giOfSeg   = 段下标 → 步序号（组的顺序 = 段顺序）；
-       byGi      = 步序号 → 这一步的 token 累计（可能没有：这一步没记到 usage）；
-       lastGiSeg = 步序号 → 这一步**最后一段**的段下标（token 就显示在那一行）；
-       hasLine   = 该会话有没有「记到过 usage」的凭据（明细或内存时间线）——
-                   行内与检查器只在这条件下才提 token（老会话整句不提，不写误导）。 */
+  /* 一次算清归步与显示位： */
   function tokenPlan(st, segs) {
     const groups = stepGroupsOf(st, segs);
     const giOfSeg = new Map();
@@ -611,12 +531,7 @@
     };
     /* ① 明细优先：按 (轮号, 步号) 取数 —— 采集点写下的键与段自己的键同源
        （段的 round = 轨迹轮号、step = 网关步号），所以这里只做等值匹配，不做任何推断。 */
-    /* 明细来源 = app-assist.js 的 dshUsageDetailsOf：**本轮内存那份 + 各条助手消息落盘那份**
-       （本次需求 · 老轮次回填）。过去这里只读 st._usageSteps，切会话 / 重启后内存是空的，
-       于是轨迹里「每步 token」只剩当前这一轮 —— 用户看到的就是「只显示最新的几十条」。
-       明细自带 (轮号, 步号)，所以下面的取数是等值匹配，不做任何推断；合并表里同一步的
-       多条明细（并发子代理 / 续跑）照样各自保留，由 detailOf 相加成该步合计。
-       老壳 / 冒烟沙箱里没有这个全局时退回旧口径（只读内存那份），行为与改动前一致。 */
+    /* 明细来源 = app-assist.js 的 dshUsageDetailsOf：**本轮内存那份 + 各条助手消息落盘那份** */
     const details =
       typeof dshUsageDetailsOf === "function"
         ? dshUsageDetailsOf(st)
@@ -629,27 +544,14 @@
     const anyDetailHasRound = details.some((d) => Number(d && d.round) > 0);
     function detailOf(round, step, roundFilter, at) {
       if (step == null || !details.length) return null;
-      /* 轮号那一半的键怎么认（明细自带 round 时最准，采集点就是这么写的）：
-         · 明细带了 round → 用段自己的 round 与它**等值匹配**（同一会话里第 1 轮的 step 1
-           与第 3 轮的 step 1 不能串台）；
-         · 明细没带（老形态）→ 只有明细确实属于「当前在跑的这一轮」时才认它
-           （curRoundOf 取会话轨迹上的轮号；取不到就整条不认 —— 老轮次不回填，用户口径）。 */
+      /* 轮号那一半的键怎么认（明细自带 round 时最准，采集点就是这么写的）： */
       const wantRound = roundFilter != null ? Number(roundFilter) : Number(round);
       if (!anyDetailHasRound) {
         const curRound = curRoundOf(st, details);
         if (curRound == null || !Number.isFinite(wantRound) || wantRound !== Number(curRound))
           return null;
       }
-      /* **同一步的多条明细合并成一条**（本次需求 · 保留全部：一次模型调用 = 一条明细，
-         同一步里可以有 N 条 —— 并发子代理 / 续跑 / 同一步内多轮流式）：入/出/缓存/
-         思考各自相加，calls 相加 —— 用户口径「行内显示该步合计并标 N 次调用」。
-         采集侧（tokUsageStepNote）现在**不再**把同一步压成一条（那时后到的调用会被抹掉），
-         所以这里的合并是显示口径的唯一收敛点，一条明细都不会因此消失。
-         但同一条助手消息里**步号会重号**（上下文压缩后续跑 / 并发子代理各自从 1 数步，
-         而宿主轮号不变）：那时两条明细相隔十几分钟、各是独立一次调用，整桶相加会把
-         ↑ 做成两次调用之和（实测 275k + 288k = 565.3k，用户报的就是这个）。
-         所以有段时刻（at）时按它只取「同一次调用」那一簇（dshTokPickAt，30s 窗口）；
-         老存档明细没有 at → 整桶相加，与改动前一致。 */
+      /* *同一步的多条明细合并成一条**（本次需求 · 保留全部：一次模型调用 = 一条明细， */
       const hit = {
         turn: 0,
         round: Number(round) || 0,
@@ -768,12 +670,7 @@
           }
         }
         let gi = p >= 0 ? p : q;
-        /* q 比 p 晚才谈得上「这一条 usage 结束的是谁」：
-             · q 那个锚点是**工具调用**、且紧跟其后（几毫秒 —— 模型这一次调用请求的工具
-               马上就到）→ 归 q（那一步没有思考 / 正文，或思考 / 正文还没落段）；
-             · 或 q 那个锚点几乎同刻（同一帧里合成的思考 / 正文，实测 1–3ms）→ 也归 q；
-             · 否则（q 已经是下几步的段了）→ 归 p：usage 落在 p 这一步的跨度之内
-               （末尾没有工具调用的那几步就是这一种）。 */
+        /* q 比 p 晚才谈得上「这一条 usage 结束的是谁」： */
         if (q >= 0 && qa && q > p) {
           const gap = qa.at - at;
           if ((qa.tool && gap <= TOK_TOOL_FOLLOW_MS) || gap <= TOK_JITTER_MS) gi = q;
@@ -831,12 +728,7 @@
     if (!foundBase) return 0;
     return prev && end ? Math.max(0, end - prev) : 0;
   }
-  /* 内存时间线（兜底口径 · 本次需求起**不再是主口径**）：
-     采集侧（app-assist.js 的 usage 分支）只在这条 usage 没被明细接手时才调它 ——
-     明细接手 = 采集点拿到了 (轮号, 步号)（tokUsageStepNote 返回 true）。两种口径
-     **互斥**，同一条 usage 不会被算两遍。
-     **不裁**（本次需求 · 用户口径「保留全部」）：原来这里留了「最多 400 条、超了从头裁」
-     的闸，长会话最早的每步 token 就此消失 —— 现在整道去掉。 */
+  /* 内存时间线（兜底口径 · 本次需求起**不再是主口径**）： */
   function pushTokLine(st, data) {
     if (!st || !data) return;
     const l = (st._tokUsageTimeline = Array.isArray(st._tokUsageTimeline)
@@ -863,11 +755,7 @@
     /* 自动压缩（任务 3/8）：上下文压缩的过程行 */
     compact: "压缩",
   };
-  /* 记录表的行高（虚拟滚动按它算占位高度）：统一固定 —— 长内容默认折成一行，
-     展开态会脱离虚拟窗口（见 renderRows）。
-     本次需求：26px → 32px —— 行内要并排放「序号刻度 | 时刻 · 耗时 · 每步 token | 正文摘要」，
-     26px 装不下；**仍是固定行高**，虚拟滚动的算法与占位公式一行未改（同步改的是
-     css/dsh-tokens.css 的 --dsh-trace-row-h 与 test/smoke-trajectory-view.js 的行高断言）。 */
+  /* 记录表的行高（虚拟滚动按它算占位高度）：统一固定 —— 长内容默认折成一行， */
   const TRACE_ROW_H = 32;
   const TRACE_BUFFER = 8;
   /* 一页挂多少段（「更早的历史」按需加载的口径）：初次进表先挂尾部这一页，
@@ -883,14 +771,7 @@
     return String(name || "");
   }
 
-  /* ── 工具族（本次需求 · 轴上色块按族上色 / 图例 / 子代理分轨的唯一口径）────────────
-     轴上的块此前一律 t-tool（工具橙），一眼分不出是哪一类工具。这里按**工具名**粗分
-     9 族 + 兜底「其它」，族色见 css/dsh-tokens.css 的 --dsh-fam-*（一族一色；轴块、
-     列表行的工具名、图例三处取同一份令牌，永远不会对不上号）。
-     族名沿用会话里已有的中文工具标题词汇 —— 「工具名 → 中文标签」的唯一真源是
-     app-assist.js 的 DSH_TOOL_TITLE_RULES / dshToolTitleOf，这里只做**粗分**，
-     不另抄一份逐工具清单：新工具落进哪条正则就自动归于哪族，落不进就是「其它」灰。
-     顺序即图例顺序（固定顺序 = 图例不随会话与滚动跳动）。 */
+  /* ── 工具族（本次需求 · 轴上色块按族上色 / 图例 / 子代理分轨的唯一口径） */
   const TOOL_FAMILIES = [
     {
       id: "read",
@@ -913,12 +794,7 @@
         /^skill$/i,
       ],
     },
-    /* 「画布与自家工具」= 凡是 MTNode 自己造出来的工具：mtnode_ 内置工具、lt_ 长任务、
-       br_ 重后端注册中心（br_admin 管理入口 + br_<id> 已登记的本机后端）。
-       动态名 br_* / mtnode_tool_* 都是运行时生成的（见 docs/tool-names.md §4），
-       与 mtnode_ 同归这一族：它们都是「本机 / 自家」的工具，不另开一族
-       （另开一族要把 css/dsh-tokens.css、css/dsh.css 与两份主题里那几串族类选择器
-       全列一遍，收益还不如把色位留给真正的引擎族）。 */
+    /* 「画布与自家工具」= 凡是 MTNode 自己造出来的工具：mtnode_ 内置工具、lt_ 长任务、 */
     { id: "own", label: "画布与自家工具", res: [/^mtnode_/i, /^lt_/i, /^br_/i] },
     { id: "browser", label: "浏览器", res: [/^browser_/i] },
     { id: "job", label: "后台任务", res: [/^(job_list|job_output|job_kill)$/i] },
@@ -942,10 +818,7 @@
   /* 带前缀的族类名备忘（"前缀\u0000族标识" → 类名）：一次会话里同族工具成百上千次渲染，
      每次都重新拼串不值当；轨迹自己用空前缀、会话用 "dsh-fam-"，两份各存各的键，互不串台。 */
   const famClassCache = Object.create(null);
-  /* 「族标识 → 带前缀的类名」（"read" → prefix + "read"）：**本模块仍是族与族色的唯一真源**，
-     会话那侧不另抄族表 —— 对话里的工具色与轨迹轴上的块 / 图例因此永远同族同色。
-     前缀可选（缺省空串）：轨迹自己用空串（既有 fam-* 类一字不改），会话用 "dsh-fam-"。
-     拿不到表 / 传空名一律回兜底族「其它」，绝不抛。 */
+  /* 「族标识 → 带前缀的类名」（"read" → prefix + "read"）：**本模块仍是族与族色的唯一真源**， */
   function famClassOf(id, prefix) {
     const pre = prefix == null ? "" : String(prefix);
     const fam = String(id || FAM_OTHER.id);
@@ -986,24 +859,14 @@
     if (v < 1000000) return (v / 1000).toFixed(1) + "k";
     return (v / 1000000).toFixed(2) + "M";
   }
-  /* 每步 token 的紧凑写法（轴侧刻度栏只有一格宽）：`↑in（新增 N）↓out`。
-     两个数都是 0 时不写 0/0，返回 null —— 调用方据此按「没记到」处理。
-     本次需求：行内与检查器里都是**两段 DOM**（.dsh-tok-in / .dsh-tok-out，输入蓝 /
-     输出绿 --cyan / --green）+ 一段「（新增 N）」小字，故数字口径只有 fmtTokParts 一处，
-     DOM 口径只有 tokSpans / tokStepNode 一处；纯文本读法走 fmtInText（tooltip 用）。 */
+  /* 每步 token 的紧凑写法（轴侧刻度栏只有一格宽）：`↑in（新增 N）↓out`。 */
   function fmtTokParts(input, output) {
     const a = Number(input) || 0;
     const b = Number(output) || 0;
     if (!a && !b) return null;
     return { in: a, out: b };
   }
-  /* 两步口径（本次需求 · 用户口径「计费输入 + 小字（新增 N）」）：
-     · 入 = 计费输入 = 非缓存输入 + 缓存读 + 缓存写（与 scripts/audit-token-usage.mjs
-       的 promptTokens 同一口径，能与上游账单对上）；
-     · 新增 = 非缓存输入那一份（这一步真正新进入历史、没吃到缓存的部分）——
-       「每一步都在重发整份历史」与「这一步真加了东西」一眼分清。
-     newOf 传 null/undefined = 明细里没有它（老时间线只有 inputTokens 口径）→
-     只显示旧的「↑计费输入」，绝不拿 0 冒充「这一步没新增」。 */
+  /* 两步口径（本次需求 · 用户口径「计费输入 + 小字（新增 N）」）： */
   function fmtInText(total, newOf) {
     const t = Number(total) || 0;
     const n = Number(newOf);
@@ -1124,18 +987,7 @@
   let viewportH = 0; /* 0 = 量不到可视高度（无布局，如冒烟环境）→ 全量挂 */
   /* 轴宿主的宽度（量不到就 0）：刻度数量按它分档（2 / 3 / 4 个）——窄窗口不让刻度挤成一团。 */
   let hostW = 0;
-  /* ── 详情栏宽度（本次需求 · 检查器可拖宽）──────────────────────────────────
-     轨迹右侧那栏明细（.dsh-trace-insp）过去写死 flex:0 0 340px：参数 / 结果一长就只能
-     在窄栏里滚。现在在它**左边缘**加一条可拖动分隔条（.dsh-trace-divider），按住左右拖
-     = 改详情栏宽（向左拖变宽，与右栏那条分界线同一读法），松手才落盘一次。
-     口径（拷问已确认）：默认 340 / 最小 220 / 最大 = 宿主 60% / 双击复位 340 /
-     宽度存本机 localStorage 一条（与文件预览栏 mtnode.baW、浏览器栏 mtnode.baOpen 同口径）。
-     实现三件事（少一件就会「拖不动」或「拖出界」）：
-       · 宽度只写 .dsh-trace-cols 上的 --dsh-trace-insp-w（检查器读它），不直接改 inspEl.style
-         —— 一处写、一处夹，DOM 里看得见；
-       · 宿主宽用 .dsh-trace-cols.getBoundingClientRect().width（它铺满主区，不受详情栏宽度
-         反向影响），量不到就沿用上一次（换会话归零后由 resize / 下一次拖重新量）；
-       · 起止值分开算（startW + dx）：夹到边界后仍能原路拖回，不会「拖不动了」。 */
+  /* ── 详情栏宽度（本次需求 · 检查器可拖宽） */
   const INSP_W_DEFAULT = 340; /* 与旧写死的 flex:0 0 340px 同一个数：默认观感不变 */
   const INSP_W_MIN = 220; /* 与 CSS 里那条 min-width:220px 同一个数（两处一起改） */
   const INSP_W_FRACTION = 0.6; /* 上限：宿主宽的 60%（列表至少留 40%） */
@@ -1151,15 +1003,7 @@
      （避免滚动时空转重画）。它在**列表外**（视图最上方），列表自己滚动、它常驻其上。 */
   let rulerEl = null;
   let rulerSig = "";
-  /* ── 横轴缩放（本轮需求：滚轮横向拉伸）──────────────────────────────────────
-     横轴在轴身上滚轮 = 以**指针下的那个时刻**为锚做横向拉伸 / 压缩（刻度、色块、
-     滑窗带三者同源一起缩，锚点时刻不动），因此拉近时看得见的是**指针附近那一段**的
-     细分时间（局部拉伸），离指针越远拉伸越少。
-     量记在**本会话**的轴域上：[zoomLo, zoomHi] = 本会话全轴 [min, max] 之内当前画出的
-     时间窗（null = 未缩放，照全轴画 —— 1 倍时一个像素的算法都与上一版逐位相同）。
-     zoomFollow = 「缩放是跟着用户滚轮走的」：屏幕外的视窗就不去硬拽它，一旦滚动视窗
-     的时间段整体滑出这个窗，本帧就把窗平移回去（见 domainOf）—— 拉伸只改尺度，不把
-     视窗弄丢。换会话 / 双击轴 / Esc 一起归零（见 render 与 ensureMain）。 */
+  /* ── 横轴缩放（本轮需求：滚轮横向拉伸） */
   let zoomLo = null;
   let zoomHi = null;
   let zoomSession = "";
@@ -1168,11 +1012,7 @@
   /* 拉伸上限（相对本会话全轴跨度）：最细到全跨度的 1/40 —— 再细就只剩一两个块在轴上 */
   const ZOOM_MAX = 40;
 
-  /* ── 滑窗带拖动（本轮需求 [23]：拖动平移 + 列表跟随）────────────────────────
-     带自身在 CSS 里是 pointer-events:none（未按下时绝不挡块的点击与 hover），拖动入口因此
-     挂在轴身上（见 ensureMain 的三个指针监听）：按下点落在**带自己的矩形**里才算「可能的
-     拖动」，位移过阈值才真的进拖动态（那时才 setPointerCapture + 带改吃指针 + 光标 grabbing）。
-     拖动只改「画出哪一段时间」与列表滚动位置，任何记录都不动；实现细节见文件头 [23]。 */
+  /* ── 滑窗带拖动（本轮需求 [23]：拖动平移 + 列表跟随） */
   const DRAG_SLOP = 4; /* 位移阈值（px）：小于它算点击 → 块照常可点、可双击 */
   const DRAG_SWALLOW_MS = 350; /* 拖动收尾后吞掉 click / dblclick 的时间窗（防误触双击归零） */
   let dragPend = null; /* 按下但还没定：{ id, x0, perPx, base, len, full, canPan } */
@@ -1306,10 +1146,7 @@
     return out;
   }
 
-  /* 依当前折叠态重建行模型，并只把「尾部一页」挂进窗口。
-     本次需求把顶部搜索条整条移除，随之撤掉的是搜索命中这条链路
-     （原 rowSearchText / applySearch / recomputeHits / hits / hitAt 与命中环 .hit
-     —— 一整条一起走，别只删输入框留下一堆永远为空的命中状态）。 */
+  /* 依当前折叠态重建行模型，并只把「尾部一页」挂进窗口。 */
   function rebuildRows(st, segs, resetWindow) {
     allRows = buildRows(segs, st);
     /* winStart = 0 是「已经翻到最早」，**不是**该重置的信号（老判据 winStart <= 0
@@ -1340,10 +1177,7 @@
     return out;
   }
 
-  /* ── 会话头部的「对话 / 轨迹 / 改动」标签栏（上游 conversation.view 环）─────────
-     宿主：主区顶部（.agent-main 的第一个孩子）。三个标签，纯按钮，不引框架。
-     第三枚「改动」= 本次需求（renderer/app-changes.js：本会话改过哪些文件 + 逐笔 diff）：
-     它常显、不受「设置 · 开发者工具」开关约束（那一位只管轨迹的检查器 / 参数明细）。 */
+  /* ── 会话头部的「对话 / 轨迹 / 改动」标签栏（上游 conversation.view 环） */
   function ensureTabs() {
     if (tabsEl && tabsEl.isConnected) return tabsEl;
     const main = $(".agent-main");
@@ -1557,30 +1391,14 @@
     viewportH = 0;
     scrollTop = 0;
 
-    /* 顶部**不再有工具栏**（本次需求 · 用户口径「移除上方整个搜索条这一栏，腾出更多空间」）：
-       原先那一行 .dsh-trace-bar（搜索框 + 命中计数 + 回车导航）整条撤掉，
-       连带 rowSearchText / applySearch / reSearch / stepHit / hits / hitAt / 命中环 .hit
-       一整条命中链路一起走 —— 只删输入框会留下一堆永远为空的命中状态。
-       视图最上方现在就是那条总轴（全轴 + 滑窗带），列表在它下面自己滚动。 */
+    /* 顶部**不再有工具栏**（本次需求 · 用户口径「移除上方整个搜索条这一栏，腾出更多空间」）： */
 
-    /* 顶部横轴（本次需求 · 横轴窗口化）：挂在**原总时间轴的位置** ——
-       mainEl 的第一只子件（列表**之外**），列表在它下面自己滚动、轴常驻其上（不 sticky，
-       也不再随滚动跑掉）。横坐标范围 = **整个会话**（最早一次调用的 at … 最晚一次的 end），
-       当前滚动视窗对应的时间段用一条半透明滑窗带叠在轴上、随滚动实时移动。
-       轴内从上到下四行：时刻刻度 / 3 条轨的色块 / 本视窗读数 / 工具族图例；
-       轨数**固定 3 条**（不足补空轨、超出并轨叠画），轴高因此恒定 —— 不再与虚拟滚动
-       的「本屏可见行数」互相推高，也不必再封顶轴内滚动。
-       常驻件（本轴）不在滚动容器里，故 clearRows 不必跳它；
-       滚动容器里仍有两只常驻节点要跳：loadEl / spacerEl（外加尾部浮标 tailEl）。 */
+    /* 顶部横轴（本次需求 · 横轴窗口化）：挂在**原总时间轴的位置** —— */
     rulerEl = document.createElement("div");
     rulerEl.className = "dsh-trace-ruler";
     rulerEl.id = "agentTraceRuler";
     rulerEl.addEventListener("mousedown", (ev) => ev.stopPropagation());
-    /* 轴上的滚轮 = **横向拉伸**（本轮需求）：以指针下的那个时刻为锚拉近 / 拉远 ——
-       锚点时刻在轴上不动，离指针越远拉伸越少（指针附近那一段变化最大）。
-       滚轮本来在这条轴上没有别的活（列表的纵向滚动归 .dsh-trace-list 自己），
-       所以不必要求修饰键：轴身上直接滚就是缩放，双击轴 / Esc 回全轴。
-       缩放只改「画出哪一段时间」，不改任何记录 —— 色块、刻度、滑窗带一起缩。 */
+    /* 轴上的滚轮 = **横向拉伸**（本轮需求）：以指针下的那个时刻为锚拉近 / 拉远 —— */
     rulerEl.addEventListener(
       "wheel",
       (ev) => {
@@ -1607,10 +1425,7 @@
           /* 没有布局（冒烟里的迷你 DOM）：锚取左缘 */
         }
         const anchorT = lo + len * f;
-        /* 滚上 = 拉近（窗变短）、滚下 = 拉远；每 100px 一档 25%。
-           先按比例把窗变长，再把锚点**钉回**原位（锚点时刻不动 = 指针下那一段不动），
-           最后把窗夹进全轴：左缘越界收左缘、右缘越界收右缘 —— 顺序不能换
-           （先夹左缘再夹右缘会把刚钉好的锚点又推走，本轮第一版就错在这）。 */
+        /* 滚上 = 拉近（窗变短）、滚下 = 拉远；每 100px 一档 25%。 */
         const k = Math.max(0.2, Math.min(20, 1 + ZOOM_STEP * (d / 100)));
         let nLen = Math.max(full / ZOOM_MAX, Math.min(full, len * k));
         let nLo = anchorT - (anchorT - lo) * (nLen / len);
@@ -1648,16 +1463,7 @@
       updateRuler();
     });
 
-    /* 滑窗带拖动（本轮需求 [23]）：带在 CSS 里不吃指针（未按下时照旧不挡块的点击与 hover），
-       所以拖动入口挂在轴身上，按 pointerdown 的**落点**判定「是不是抓在带上」：
-         · 落在带上 → 只记一条候选（不捕获、不 preventDefault —— 此刻它还只是一次可能的点击，
-           点带里那些块仍必须能选行）；
-         · 位移过阈值才真的进拖动态（startDrag）：setPointerCapture 抓住指针（此后事件一律回到
-           轴上，手滑到轴外也不丢）、光标 grabbing、轴与带挂 .dragging、并暂停跟随；
-         · 每帧 panWindowBy：按本帧 domain 的尺度把 Δx 折成 Δ时间平移窗（窗长不变），
-           窗中点交给列表跟随那条通路；
-        pointerup / pointercancel 收尾（document 上另挂一条捕获兜底：还没进拖动态、也就没捕获
-       指针时，指针在轴外抬起同样要把这条候选清掉）。 */
+    /* 滑窗带拖动（本轮需求 [23]）：带在 CSS 里不吃指针（未按下时照旧不挡块的点击与 hover）， */
     rulerEl.addEventListener("pointerdown", (ev) => {
       if (!ev) return;
       /* 只认主键（鼠标左键 / 触摸 / 笔）：右键与中键不参与拖动 */
@@ -1781,10 +1587,7 @@
         0,
         (Number(listEl.scrollHeight) || 0) - (Number(listEl.clientHeight) || viewportH || 0),
       );
-      /* 用户上滚（离开底部一段）即暂停跟随；回到接近底部自动恢复。
-         拖动滑窗带期间例外（本轮需求 [23]）：那时列表是被拖动**按着窗中点**牵着滚的，
-         滚到尾部一带也不许把跟随接回来（接回来会当场把列表抢回底部、窗又被拽走）——
-         拖动期间一律 false，松手后这条判据自然恢复。 */
+      /* 用户上滚（离开底部一段）即暂停跟随；回到接近底部自动恢复。 */
       followTail = dragOn ? false : maxTop - top <= 24;
       scrollTop = top;
       /* 滚到已挂窗口的顶端（不是整个列表的顶端）就先补一页更早的 */
@@ -1808,12 +1611,7 @@
       if (Number.isFinite(segIdx)) select(segIdx, !!(ev.detail >= 2));
     });
 
-    /* 拖动收尾后的那一小段（DRAG_SWALLOW_MS）里把落在这条轴上的 click / dblclick 吞掉
-       （本轮需求 [23]）：拖动绝不能被读成「点块选行」，也绝不能让轴上的 dblclick 把手刚
-       拖到的窗归零（见 onDragEnd）。按**时间窗**吞（不在吞掉一个之后就把窗关掉）：
-       click 与 dblclick 是先后两只事件，关早了第二只就漏进去、正好把手拖到的窗打成全轴。
-       挂在 document 的**捕获**阶段、且注册在下面「点块选行」那条捕获监听之前 ——
-       同阶段按注册顺序跑，它先跑就把这一对事件整条截住，块上的选中与轴上的双击都收不到。 */
+    /* 拖动收尾后的那一小段（DRAG_SWALLOW_MS）里把落在这条轴上的 click / dblclick 吞掉 */
     const swallowAfterDrag = (ev) => {
       if (Date.now() > dragSwallowUntil) return;
       const t = ev && ev.target;
@@ -1827,12 +1625,7 @@
       document.addEventListener("dblclick", swallowAfterDrag, true);
     }
 
-    /* ── 点上轴跳窗 + hover 绿线（本轮需求 [25]）─────────────────────────────
-       两条监听都挂在轴身上（带自身仍然不吃指针，见 [23]）：
-         · click = 把滑窗移到点到的那个时刻（窗长不变、点击处对齐窗中点）。点块那一下
-           仍会走 document 捕获阶段那条既有监听选中该行 —— 本监听只负责移窗，两件事互不
-           抢；刚拖完的那一下由 swallowAfterDrag 在捕获阶段整条截住（拖动 ≠ 点击跳窗）。
-         · pointermove / pointerleave = hover 绿线（只在轴里出现，移出即收）。 */
+    /* ── 点上轴跳窗 + hover 绿线（本轮需求 [25]） */
     rulerEl.addEventListener("click", (ev) => {
       if (!ev) return;
       if (ev.button != null && ev.button !== 0) return;
@@ -1887,25 +1680,7 @@
       true,
     );
 
-    /* 挂到消息区**后面** —— 位置取「消息列在宿主里的顶层那一块」的下一个，不能直接拿
-       `list.nextSibling` 当 insertBefore 的参照点。用户报的渲染错误就是这里抛的：
-         `渲染错误：Uncaught NotFoundError: Failed to execute 'insertBefore' on 'Node':
-          The node before which the new node is to be inserted is not a child of this node.
-          @ app-trajectory.js:1696`
-       成因：#agentList 不一定是 .agent-body 的直接子节点 ——
-         · app-assist.js 的 ensureHistRail()（轮次轨的滚动壳）会把它包进 .hist-scroll-wrap、
-           并把轮次轨（.hist-rail）**追加在消息列之后**：此时 list.nextSibling 是壳里的那条轨，
-           它不是 .agent-body 的孩子 → insertBefore 当场抛 NotFoundError；
-         · 开发页 / 助手栏借走会话正文时，它的父级又是 .apps-dev-conv / .assist-pane。
-       抛一次就毁掉整块视图（mainEl 挂不上、hidden 也没人翻），而且**不是一次性的**：
-       mainEl 因此永远 isConnected=false，之后每次重绘（renderAgentSession → sync）与
-       boot 里那条 1.5s 轮询都会重建一次再抛一次。
-       所以先上溯到「父级就是 .agent-body」的那一层再插：
-         · 有壳 → 插在壳之后（仍在消息区之后，与旧行为一字不差）；
-         · 没壳（老形态）→ 插在消息列之后，与旧行为一字不差；
-         · 上溯不到（消息列被借到别处 / 已摘出文档）→ 退回 body 末尾：宁可位置略偏一次，
-           也绝不让「挂一块视图」把整条 sync 抛出去 —— 这条兜底只在「消息列不在会话主体里
-           且主区要重挂」的窄缝里生效，正常进出（会话视图 / 开发页借用）都走上面两条。 */
+    /* 挂到消息区**后面** —— 位置取「消息列在宿主里的顶层那一块」的下一个，不能直接拿 */
     let anchor = list;
     while (anchor.parentNode && anchor.parentNode !== body) anchor = anchor.parentNode;
     if (anchor.parentNode === body) body.insertBefore(mainEl, anchor.nextSibling);
@@ -1989,13 +1764,7 @@
     }
     return out;
   }
-  /* 清空已挂的行（分组头 / 段行 / 空态提示）。
-     children 是**活的 HTMLCollection**（没有 slice / filter 这些数组方法）——
-     边遍历边删会漏行，必须先拷成数组：真窗口里 `children.slice()` 直接抛 TypeError，
-     轨迹视图一进去就整块画不出来（见 render 里同一处）。分两层清：
-       ① 行流容器（占位块）里的行；② 列表里的一次性节点（空态提示等）。
-     三只常驻节点（加载行 / 占位块 / 回到底部浮标）一律跳过；顶部横轴已在滚动容器之外
-     （本轮窗口化 · mainEl 的直接子件），不再需要在这里豁免。 */
+  /* 清空已挂的行（分组头 / 段行 / 空态提示）。 */
   function clearRows() {
     const host = rowsHost();
     if (host && host.children) {
@@ -2053,11 +1822,7 @@
     syncHostWidth();
   }
 
-  /* ── 虚拟滚动：只挂可视行 + 上下缓冲，用占位块撑总高 ──────────────────────
-     行高统一固定（TRACE_ROW_H）；展开行脱离虚拟窗口，此时整表全高列出（用户就一行要看全，
-     再省 DOM 没意义，而且行高会变、滚动锚定不可控）。
-     无布局环境（量不到 clientHeight，例如冒烟里的迷你 DOM）同样全量挂：不假装有视口，
-     否则诊断与断言看到的就是一个被窗口裁过的假现场。 */
+  /* ── 虚拟滚动：只挂可视行 + 上下缓冲，用占位块撑总高 */
   function renderRows() {
     if (!listEl) return;
     /* 没有行可画（空会话 / 空态）：直接收工 —— 下面的「清掉旧行」只认行节点，
@@ -2080,22 +1845,11 @@
        这里量到的就是真视口。量不到（无布局环境，如冒烟里的迷你 DOM）才全量挂 ——
        别拿「量到 0」当无布局：真窗口首帧也可能还没布局完。 */
     syncViewport();
-    /* 全局行号坐标系：占位高度、行号、行的 top、滚动位置全部按 allRows 下标来。
-       （rows 是「通过折叠 / 分页过滤后的行集」，只决定哪些行该挂，不参与坐标换算。）
-       行的 top 从**行流容器（占位块）顶**算起，而滚动位置从列表内边距盒顶算起 ——
-       两者差 streamTop()（占位块相对列表内边距盒的偏移），换算时减掉它。 */
+    /* 全局行号坐标系：占位高度、行号、行的 top、滚动位置全部按 allRows 下标来。 */
     const total = allRows.length;
     const shown = new Set(rows.map((r) => r.key));
     if (spacerEl) spacerEl.style.height = total * TRACE_ROW_H + "px";
-    /* ── 先定滚动位置，再定挂行窗口（本次需求 · 不许出现「整帧的行都在可视区之外」）──
-       跟随尾部时，本帧的滚动位置就是要贴到底（列表内容刚变、还没滚动过的那一帧，
-       listEl.scrollTop 停在旧值 / 0 上）。这一步必须在窗口算式**之前**做完：
-       否则窗口按旧 scrollTop 算，挂出来的行整段落在可视区之外 —— 首帧一片空，
-       要等 followTail 的二次滚动再重画一次才补上，中间那一帧用户看到的就是空屏。
-       口径不变：跟随态才自动贴底（用户上滚即暂停跟随，见 scroll 监听里的 maxTop-top<=24），
-       贴底值由**占位块**（行模型总量 × 行高，本帧刚写死）算出，不读列表的 scrollHeight：
-       后者在内容刚变、浏览器还没重排时仍是上一份内容的值，拿它做判据会让「该不该贴底」
-       跟着上一份内容的长短摇摆（这也是「同一次渲染两种结果」的来源之一）。 */
+    /* ── 先定滚动位置，再定挂行窗口（本次需求 · 不许出现「整帧的行都在可视区之外」） */
     let followFloor = -1;
     if (followTail) {
       try {
@@ -2106,12 +1860,7 @@
         followFloor = spacerH > 0
           ? Math.max(0, spacerH + streamTop() - ch)
           : Math.max(0, (Number(listEl.scrollHeight) || 0) - ch);
-        /* 该不该贴底：跟随态下「已经在列表顶端那一带（换会话 / 首次进表留下的 0）」
-           或「离尾部 200px 以内」都贴。上半句是**首帧**的关键 —— 换会话时滚动位置归零，
-           若无条件只看「离尾部多远」，38k 高的长会话首帧会判成「不贴」，
-           于是窗口按 0 算：挂出来的行整段在可视区之外，列表一片空。
-           用户自己上滚过就会先被 scroll 监听标成不跟随（followTail=false），所以这里
-           不会把用户的滚动位置抢回底部。 */
+        /* 该不该贴底：跟随态下「已经在列表顶端那一带（换会话 / 首次进表留下的 0）」 */
         if (followFloor - (Number(listEl.scrollTop) || 0) < 200 || (Number(listEl.scrollTop) || 0) <= 8) {
           listEl.scrollTop = followFloor;
           scrollTop = Number(listEl.scrollTop) || 0;
@@ -2130,29 +1879,11 @@
       first = Math.max(0, Math.floor(windowTop / TRACE_ROW_H) - TRACE_BUFFER);
       last = Math.min(total, Math.ceil((windowTop + viewportH) / TRACE_ROW_H) + TRACE_BUFFER);
     }
-    /* 可视区间落在已挂窗口**之前**（分页还没补到那一带）时，把切片下移到窗口起点：
-       那是这段内容里能显示的最早位置。**注意别在这里改 winStart** —— 渲染只读分页窗口，
-       一改就等于把「往上翻页」的效果当帧抹掉（点加载行看着没反应）。
-       下界同样不下探到 winStart 之前（未挂的行没有 DOM，挂了也是空白）。
-       切片取的是**本帧滚动位置**（跟随尾部时上面刚把滚动位置定到底）对应的那一带窗口，
-       不再是无脑取窗口起点那几行 —— 后者在长会话首帧（scrollTop=0、winStart=尾部）时
-       挂出来的行整段落在可视区之外，正是首帧空屏的来源。未挂页没有 DOM，下界仍不下探。
-
-       但「切片下移到窗口起点」只解决半程：**窗口起点本身就落在可视区之外**（恢复的滚动
-       位置在中间、winStart 还停在尾部一页）时，无论怎么切，挂出来的行都在屏幕外 ——
-       用户看到的是空列表、且不滚动就永远不触发补页（scroll 监听只在真有滚动事件时才跑）。
-       所以这里补一条**只针对「错得很远」**的自愈：可视区间整段落在已挂窗口之前、
-       且离窗口起点超过一屏缓冲（TRACE_BUFFER × TRACE_ROW_H）时，把窗口下界挪到可视区
-       那几行所在的位置（与 loadEarlier 同一口径：只挪 winStart，行模型不动）。
-       拖到「超过一屏缓冲」是为了不打断正常的往上翻页 —— 用户自己滚到顶端时可视区
-       与 winStart 只差几行，走上面那条老路（切片下移），窗口起点照旧单调前移。 */
+    /* 可视区间落在已挂窗口**之前**（分页还没补到那一带）时，把切片下移到窗口起点： */
     if (last <= winStart) {
       const bandStart = Math.max(0, Math.floor(windowTop / TRACE_ROW_H) - TRACE_BUFFER);
       const bandLast = Math.min(total, Math.ceil((windowTop + viewportH) / TRACE_ROW_H) + TRACE_BUFFER);
-      /* 自愈只在**可视区整段落在已挂窗口之前、且离窗口起点超过一屏缓冲**时动手；
-         可视区若已经伸进窗口（bandLast > winStart）就不动窗口、只下移切片 —— 那正是
-         「往上翻页」的正常态：用户自己滚到顶端时可视区刚挨着 winStart，
-         窗口起点照旧单调前移（分页语义不变）。 */
+      /* 自愈只在**可视区整段落在已挂窗口之前、且离窗口起点超过一屏缓冲**时动手； */
       if (viewportH > 0 && bandStart > 0 && winStart - bandStart > TRACE_BUFFER) {
         winStart = Math.max(0, Math.min(bandStart, Math.max(0, bandLast - TRACE_BUFFER * 2)));
         /* 窗口下界一挪，`rows`（按 winStart 过滤出来的行集）当帧就得跟着重算 ——
@@ -2182,10 +1913,7 @@
        放在行挂完之后：轴的数据来自 allRows（行模型）与 scrollTop / viewportH（当前视口），
        两者此刻都是最新的。签名没变时它自己收工，不重建 DOM（滚动时每帧实时跟随）。 */
     updateRuler();
-    /* 贴底这一帧已在**窗口算式之前**用掉（followFloor，见上）：这里只做收尾 ——
-       浏览器把 scrollTop 夹回 maxTop 时（列表高出来的那一帧会夹），把夹回来的真值同步回
-       模块的 scrollTop，下一次窗口换算才不会按旧值算。绝不再动一次滚动位置：
-       本帧挂的行就是按上面那个位置算的，再滚一次就又和已挂行错位一帧。 */
+    /* 贴底这一帧已在**窗口算式之前**用掉（followFloor，见上）：这里只做收尾 —— */
     if (followFloor >= 0) {
       try {
         const top = Number(listEl.scrollTop) || 0;
@@ -2196,13 +1924,7 @@
     }
   }
 
-  /* 行内刻度栏（本次需求 · 时间上横轴之后的形态）：时刻 · 耗时 · 每步 token 缩成一小条
-     定宽读数，紧贴正文之前 —— 行首不再有轴栏 / 序号 / 节点圆点（竖线整条撤掉），
-     时间的主体（刻度与色块）搬到列表上方那条窗口横轴上（rulerFrame / updateRuler）。
-     口径不变：序号是行内的「第几步」，**绝对时刻只在有真实值时才标** ——
-     工具段取 rec.at（网关给的发起时刻），正文 / 思考段没有自己的时刻就整格写「—」，
-     绝不插值、不编时间；token 只在该步**最后一段**那一行给（行 tooltip 里说明本步的
-     token 值，历史会话没有内存 token 时间线就整句不提，见 tokenPlan）。 */
+  /* 行内刻度栏（本次需求 · 时间上横轴之后的形态）：时刻 · 耗时 · 每步 token 缩成一小条 */
   function tickEl(row) {
     const seg = row && row.seg;
     if (!seg) return null;
@@ -2396,10 +2118,7 @@
       det.appendChild(pre);
       body.appendChild(det);
     } else {
-      /* 固定行高口径（本次需求 · 撤掉「展开全文」）：正文 / 思考一律折成一行、
-         超出用省略号截断 —— 完整内容在右侧检查器与对话视图里看。
-         展开态随之整条撤掉（expandedKey / toggleExpand / .dsh-trace-full 都不再存在），
-         行的 top 与占位高因此永远只有「行号 × 固定行高」一种算法。 */
+      /* 固定行高口径（本次需求 · 撤掉「展开全文」）：正文 / 思考一律折成一行、 */
       const txt = document.createElement("div");
       txt.className = "dsh-trace-oneline";
       txt.textContent = firstLineOf(seg.text);
@@ -2643,14 +2362,7 @@
     return host;
   }
 
-  /* ── 文件改动 diff（本次需求）：薄层，只取对话侧那份实现 ─────────────────────
-     对话（renderer/app-assist.js 的工具卡）先算好 diff、再画 .dsh-diff 块，两个真函数由
-     该文件挂到 window.MTNodeChatDiff（唯一一处）。轨迹这边**不复制算法**：
-       · 挂上了 → 直接拿来用（同一份行级 diff、同一套皮肤、同一个折叠上限）；
-       · 没挂上（老壳 / 名字改了 / 顺带被删）→ 返回 null = 检查器只是不显示 diff，
-         参数与结果照常给（绝不因此抛错，也绝不偷偷自己算一份）。
-     判据（哪些工具算编辑类）完全在对手那边：write|write_file|create_file 与
-     edit|edit_file|str_replace_editor|apply_patch，本文件不重写这份名单。 */
+  /* ── 文件改动 diff（本次需求）：薄层，只取对话侧那份实现 */
   function chatDiffOf(rec) {
     if (!rec || !rec.name) return null;
     try {
@@ -2814,12 +2526,7 @@
       box.appendChild(node);
       inspEl.appendChild(box);
     };
-    /* 文件改动 diff（本次需求 · 用户口径「所有代码编辑也应当实现与对话中代码 diff 一致的样式」）：
-       与对话工具卡同一读法 —— **差异在最前**、逐行 +/- 着色、超过折叠上限给「… 其余 N 行」。
-       算法与皮肤都不在本题重写：走的还是 app-assist.js 挂出来的 window.MTNodeChatDiff
-       （of = 认编辑类工具 + 算 diff，el = 画 .dsh-diff 块），轨迹这边只负责摆位置。
-       拿不到那份全局（将来改名 / 被删）就**只是不显示 diff**，检查器照常给参数 / 结果 ——
-       不在轨迹里再写一份算法，那正是「两份实现早晚走神」的老路。 */
+    /* 文件改动 diff（本次需求 · 用户口径「所有代码编辑也应当实现与对话中代码 diff 一致的样式」）： */
     const diff = chatDiffOf(rec);
     if (diff) {
       const host = document.createElement("div");
@@ -2863,28 +2570,7 @@
     syncInspDivider();
   }
 
-  /* ── 顶部横轴（本轮需求 · 整个会话的总时间轴 + 当前视窗的滑窗带）───────────────
-     用户口径（拷问已确认，取代上一版「只剩窗口轴」）：
-       · 这一条轴画的是**整个会话**：横坐标范围 = 全会话最早一次调用的 at …
-         最晚一次的 end；刻度是这段跨度内等距的绝对时刻（数量按宿主宽度分档 2/3/4 个）；
-       · **当前滚动视窗**对应的时间段用一条半透明「滑窗带」叠在轴上（左 = 视窗内最早
-         那条调用的 at，右 = 视窗内最晚那条的 end），随滚动每帧实时移动；
-         视窗内一条带真实时刻的调用都没有时，**只是不画那条带**（轴照常显示）——
-         不插值、不按行号比例估算窗口边界；
-       · 只给**工具调用段**标点（思考 / 正文 / 上下文段没有自己的时刻，不推算、不编时刻）；
-       · 轴内**固定 3 条轨**（不足补空轨 → 轴高恒定），同一时刻超过 3 个调用时并回已有轨
-         叠画（轨上给一枚「叠 N」计数，不藏数据）；色块 = 一次工具调用，长度 = 真实耗时；
-       · 图例按**整个会话**累计计数（不随滚动变）；读数行报**本视窗**的步数 / 跨度 / 起止；
-       · 点块 = 选中并滚到那行（块带 data-seg-idx，行走列表自己的 click 处理）。
-
-     数据事实（不许编）：目前只有工具调用记录带真实时刻（rec.at 发起 / rec.doneAt 结果回来，
-     见 app-assist.js 的工具分支）—— 思考 / 正文 / 上下文段没有自己的时刻，因此轴上不给它们标点。
-     刻度值 = **整个会话跨度内**等距取的绝对时刻（不是真实事件时刻，只作尺度参照）。
-
-     布局与虚拟滚动的关系：轴是列表**之外**的固定一行（mainEl 的直接子件），
-     不进滚动流、不占行号坐标 —— 行流（所有段行 / 分组头）挂在占位块里，占位块是列表的第一只
-     节点，行号坐标系与滚动位置同原点（streamTop() 量占位块的 offsetTop，滚动位置换算时减掉）。
-     轴高固定（3 轨 + 脚下两行）：它不随并行度长高，也就不会与虚拟滚动的「本屏可见行数」互相推高。 */
+  /* ── 顶部横轴（本轮需求 · 整个会话的总时间轴 + 当前视窗的滑窗带） */
   /* 轴内固定轨数：不足补空轨、超出并轨叠画 —— 轴高恒定、绝不无限长。 */
   const RULER_TRACKS = 3;
 
@@ -2944,13 +2630,7 @@
     return { at, end: doneAt > at ? doneAt : at, run: !rec.result && !rec.error };
   }
 
-  /* 缩放态的读法（本轮需求 · 滚轮横向拉伸）：
-     把 [zoomLo, zoomHi] 收进本会话全轴 [min, max]，并在**本视窗那一段跑偏到窗外**时
-     把窗平移回去 —— 拉伸只改尺度，绝不把「你在看的那一段」关在窗外。
-     跑偏的判据是「视窗时间段的**中点**落在窗内 15%–85% 之外」（不是「带整体出窗」）：
-     真实会话里一屏常常装着大半条带，用「出窗」当判据会让兜底**每一帧都触发**，
-     缩放窗被一路推回全轴 —— 用户滚轮拉近的效果当场消失（本轮第一版就是这样）。
-     缩放归零 / 窗已贴住全轴 → 回 null（照全轴画，一个像素都不差）。 */
+  /* 缩放态的读法（本轮需求 · 滚轮横向拉伸）： */
   function domainOf(min, max, band) {
     const full = Math.max(1, max - min);
     if (zoomLo == null || zoomHi == null || activeSessionId() !== zoomSession) return null;
@@ -3031,12 +2711,7 @@
     if (rr && rr.width > 12) return rr.width - 12;
     return hostW > 0 ? hostW : 0;
   }
-  /* 按下点是不是落在滑窗带上（带的横向范围就是可抓范围）：
-     真 DOM 直接用带自己的矩形 —— 带是 top:0;bottom:0 铺满绘图区的，纵向也一并判掉
-     （按在脚下的读数行 / 图例上不算抓带）；
-     量不到布局（老引擎）就退回「绘图区 + 带的 left / width 百分比」；两者都量不到
-     （冒烟里的迷你 DOM / 合成事件没带坐标）时按「按在带上」处理 —— 那种环境里无从判定，
-     而按下后不动仍只是一次点击，不会误伤块的选中。 */
+  /* 按下点是不是落在滑窗带上（带的横向范围就是可抓范围）： */
   function bandHitAt(ev) {
     const band = rulerBandEl();
     if (!band) return null;
@@ -3107,12 +2782,7 @@
     if (wasOn) setDragCursor(false);
     return true;
   }
-  /* 平移这一步（本轮需求 [23] 的核心）：
-     Δx → Δ时间（尺度 = 本帧 domain，缩放后就是拉近的那一段）→ 窗整体平移（**窗长不变**）
-     → 夹进本会话全轴 [min,max] → 窗中点交给列表跟随。两种态各有一份「窗」：
-       · 缩放态：平移的就是缩放窗本身（写回 zoomLo / zoomHi；贴住全轴即归零，与滚轮同一条夹法）；
-       · 未缩放：全轴装得下整个会话、没有可平移的缩放窗，平移的是**滑窗带本身**
-         （本视窗那段真实时刻区间，窗长 = 这段跨度），中点照样交给列表跟随。 */
+  /* 平移这一步（本轮需求 [23] 的核心）： */
   function panWindowBy(dx, p) {
     if (!p || p.lastDx === dx) return; /* 指针没动（同一位置重复到达）：本帧无事可做 */
     p.lastDx = dx;
@@ -3142,16 +2812,7 @@
     updateRuler();
   }
 
-  /* ── 点上轴跳窗 + hover 绿线（本轮需求 [25]）───────────────────────────────
-     用户口径两条：
-       · **点轴上任何时间点都让滑窗过去**：点空白处 = 只移窗（不改选中）；点事件方块 =
-         选中该行 + 同时移窗（选中那条通路一个字没动 —— 块上的 data-seg-idx 走 document
-         捕获阶段那条既有监听，本段只负责移窗）；
-       · **hover 时一条绿色呼吸灯线**跟着指针走（只在轴里出现），线上挂一枚时刻读数。
-     移窗口径与拖动平移**同一套**（别改回去）：窗**长不变**，点击处对齐**窗中点**；
-     缩放态平移的就是缩放窗本身（贴住全轴即归零，与滚轮同一条夹法），未缩放时全轴装得下
-     整个会话、平移的是**滑窗带本身**（本视窗那段真实时刻区间），中点照样交给列表跟随。
-     缩放态点一下**不回全轴**（用户口径）：拉近的那一段是用户自己拉的，与跳窗互不干扰。 */
+  /* ── 点上轴跳窗 + hover 绿线（本轮需求 [25]） */
   function timeAtClientX(ev) {
     if (!lastDom) return null;
     const w = axisWidthPx();
@@ -3256,11 +2917,7 @@
     }
     return true;
   }
-  /* 列表跟随（「滚到某一行」那条既有通路，本轮需求 [23]）：把窗**中点时刻**交给它 ——
-     按时刻找最近的那一个段行（段行里只有工具调用带真实时刻，见 rowTimeOf），
-     按行号算出滚动位置滚过去，再 renderRows 把那一带挂出来（虚拟滚动下目标行多半没挂，
-     所以不能靠 DOM 反查）。列表一滚，滑窗带由可见行的真实时刻重算 → 带随动，闭环。
-     拖动只滚列表、**不改选中**：选中仍归「点块 / 点行」那条既有通路（轴上点块 = select）。 */
+  /* 列表跟随（「滚到某一行」那条既有通路，本轮需求 [23]）：把窗**中点时刻**交给它 —— */
   function followMid(t) {
     let best = -1;
     let bestD = Infinity;
@@ -3297,13 +2954,7 @@
     return true;
   }
 
-  /* 一帧要画的轴的几何（本轮需求 · 全轴 + 滑窗带）：
-       · marks / ticks = **整个会话**：横坐标范围 = 全会话最早一次调用的 at … 最晚一次的 end，
-         刻度是这段跨度内等距的绝对时刻（数量按宿主宽度分档 2/3/4 个）；
-       · band = **本视窗**（当前滚动位置 + 可视高度）内那些调用的真实时刻范围，画成一条
-         半透明滑窗带叠在轴上、随滚动每帧移动；视窗内一条带时刻的调用都没有 → band = null
-         （只不画那条带，轴照常显示；绝不按行号比例估算窗口边界）；
-       · 轨分配与图例次数都按**整个会话**算（图例不随滚动变）。 */
+  /* 一帧要画的轴的几何（本轮需求 · 全轴 + 滑窗带）： */
   function rulerFrame() {
     const win = visibleRowRange();
     const all = [];
@@ -3342,10 +2993,7 @@
       if (m.at < min) min = m.at;
       if (m.end > max) max = m.end;
     }
-    /* 全会话只有一个时刻（或全挤在同一毫秒）时给一个最小跨度，让它在轴上有个可读的位置 ——
-       跨度取「真实耗时的两倍」且不小于 0.4s：整个块因此**居中**占轴宽的一半
-       （前后留白等宽）。刻度只是尺度参照，不冒充真实区间；真实耗时本来就够长时
-       不必补，因为下面 clamp 出来的跨度（2×耗时）天然不小于它。 */
+    /* 全会话只有一个时刻（或全挤在同一毫秒）时给一个最小跨度，让它在轴上有个可读的位置 —— */
     if (max - min < 1000) {
       const mid = (min + max) / 2;
       const span0 = Math.max(400, (max - min) * 2);
@@ -3385,15 +3033,7 @@
     const seen = new Map();
     for (const m of all) seen.set(m.fam.id, (seen.get(m.fam.id) || 0) + 1);
     const legend = legendOf(seen);
-    /* 固定 3 轨分配（本次需求 · 轨数不再按需长）：
-       · **主流固定第 1 轨**：非子代理调用取第一条空闲的非子代理轨（第 1 轨空着就一定是它）；
-       · **子代理调用**（sub 族）各占一条专属轨（第 2 轨起，轨左标一枚「子代理」小字），
-         其时间跨度内到达的其它调用优先并进它那条轨 —— 严格归属要网关在工具事件里带
-         会话 id，现在只有 callId / turn / step，故按**时间跨度**做启发式（见文件头 [10]），
-         不改网关。子代理那条横条本就横跨整条轨，本轨里的其它块叠在它上面：描边块套着看，
-         正好是「这一段时间里子代理自己干了什么」；
-       · **3 条轨都占着**就把这一块并回已有轨叠画（同一时刻 >3 个调用时）—— 轴不长高、
-         也不藏数据，轨上另有「叠 N」计数（stackN 按同轨重叠峰值扫出来）。 */
+    /* 固定 3 轨分配（本次需求 · 轨数不再按需长）： */
     const tracks = [];
     for (let k = 0; k < RULER_TRACKS; k++) tracks.push({ last: 0, sub: null });
     for (const m of marks) {
@@ -3577,10 +3217,7 @@
     rulerSig = sig;
     rulerEl.hidden = false;
     clearRuler();
-    /* 固定 3 轨写进自定义属性（轨区高度由 CSS 用 calc(轨数 × 轨高) 算出来，轴高因此恒定）。
-       写法用 setProperty（带 typeof 守卫）：直接 `style["--x"] = v` 在真 CSSStyleDeclaration 上
-       是**无效**的（实测只有空 inline 文本），冒烟里的迷你 DOM 又没有 setProperty ——
-       两条路都留，取交集语义。 */
+    /* 固定 3 轨写进自定义属性（轨区高度由 CSS 用 calc(轨数 × 轨高) 算出来，轴高因此恒定）。 */
     const setVar = (el, k, v) => {
       if (!el || !el.style) return;
       if (typeof el.style.setProperty === "function") el.style.setProperty(k, v);
@@ -3615,10 +3252,7 @@
     });
     plot.appendChild(ticks);
 
-    /* 色块时间带：一次工具调用 = 一个块，横坐标 = 绝对时刻，宽度 = 真实耗时，固定 3 轨。
-       块上带 data-seg-idx（与段行同源）—— 点块经列表的既有 click 处理选中并滚到那一行。
-       轨左可有一枚「子代理」小字、轨右可有一枚「叠 N」（同轨叠画峰值 >1 时）——
-       两者都绝对定位、不占横向时间坐标。 */
+    /* 色块时间带：一次工具调用 = 一个块，横坐标 = 绝对时刻，宽度 = 真实耗时，固定 3 轨。 */
     const bands = document.createElement("div");
     bands.className = "dsh-trace-ruler-tracks";
     for (let k = 0; k < fr.trackN; k++) {
@@ -3670,21 +3304,14 @@
       const dur = fmtMs(m.end - m.at);
       if (dur) bits.push(dur);
       bar.title = bits.join(" · ");
-      /* 描边直角块：行内只落 left / width 两条几何，**不写**底色与圆角（实心填充 +
-        3px 圆角那套写法一律不许回来，静态口径见 test/smoke-trajectory-view.js 的 [9]）。
-        setAttribute 是给「行内写法可复核」留的可读副本：真 DOM 里与 style 同步，
-        迷你 DOM（冒烟）里 style 是普通对象、只有这一份能被检查到。 */
+      /* 描边直角块：行内只落 left / width 两条几何，**不写**底色与圆角（实心填充 + */
       bar.setAttribute("style", "left:" + bar.style.left + ";width:" + bar.style.width);
       const tr = bands.children[m.track] || bands.children[0];
       if (tr) tr.appendChild(bar);
     }
     plot.appendChild(bands);
 
-    /* 滑窗带（本轮需求 [23] 起还可拖动）：把**当前滚动视窗**对应的时间段标在这条全轴上 ——
-       半透明色块 + 两侧竖边，随滚动每帧移动。**未按下时**带按 CSS 口径不吃指针事件
-       （绝不挡住块的点击与 hover），拖动入口挂在轴身上、按落点判命中（见 bandHitAt）；
-       **进拖动态之后**才把带自己设成吃指针 + cursor:grabbing（拖动中光标落得到带上，
-       且拖动期间不再与块抢 hover），并挂 .dragging —— 见文件头 [23]。 */
+    /* 滑窗带（本轮需求 [23] 起还可拖动）：把**当前滚动视窗**对应的时间段标在这条全轴上 —— */
     if (fr.band) {
       const band = document.createElement("div");
       band.className = "dsh-trace-window";
@@ -3713,12 +3340,7 @@
     }
     rulerEl.appendChild(plot);
 
-    /* 脚下第一行：读数 —— **本视窗**可见步数、跨度与起止时刻（窗口边界与滑窗带同源）。
-       视窗内没有任何带真实时刻的调用时只报步数并点明（不编一个假跨度）。
-       滚轮拉近过就在末尾挂一枚缩放读数（+ tooltip 讲清怎么拉、怎么回全轴）——
-       缩放是**看得见的状态**，不许变成「用户不知道为什么轴变小了」的暗态。
-       拖动中（本轮需求 [23]）在**最前面**加一段「拖动中 · 窗 起–止」：拖出来的那只窗
-       （缩放态 = 平移后的缩放窗，未缩放 = 平移后的滑窗带）当场可读，松手即回到常规读数。 */
+    /* 脚下第一行：读数 —— **本视窗**可见步数、跨度与起止时刻（窗口边界与滑窗带同源）。 */
     const scale = document.createElement("span");
     scale.className = "dsh-trace-scale";
     scale.textContent =
@@ -3850,19 +3472,7 @@
     if (followTail) scrollToTail();
   }
 
-  /* ── 轨迹视图 = 会话主区里的「整块」视图（本次需求）────────────────────────
-     轨迹视图期间，会话主体那些「属于对话视图」的件必须**一并让位**：消息区（#agentList
-     或包它的 .hist-scroll-wrap 轮次轨壳）、清单面板（#agentQueue / #agentPlan / #agentTodo）、
-     输入区（.agent-composer）、以及脚部的 token 报告
-     （.agent-body > .tok-badge）。三件事一起做，缺一条就会被看见：
-       · CSS：.agent-body.dsh-trace-on 下这些件 display:none（dsh-tokens.css 里那份规则）；
-       · 标记类：dsh-trace-on 挂在 .agent-body 上（切回对话即摘，不留给下一次渲染）；
-       · 行内：hidden 属性 + style.display 两处一起设 —— renderAgentSession 每次重绘都会把
-         #agentList 的 style.display 抹回 ""，并在 .agent-body 末尾**重新挂一枚 token 报告**
-         （app-assist.js 的 tokBadgeTailMount → app-agent.js 的 tokAgentTailHost），所以
-         光靠 CSS 不够稳；重绘之后由 sync()（renderAgentSession 的收尾会调它）统一再收一次口。
-     复原口径：hidden 回原值、style.display 归 ""，一个字都不留 —— 报告栏自身的折叠 / 展开
-     逻辑与数据一行都不改，切回对话就是原样（含 renderAgentSession 自己的 display 写法）。 */
+  /* ── 轨迹视图 = 会话主区里的「整块」视图（本次需求） */
   function hideForTrace(el) {
     if (!el || el.nodeType !== 1) return null;
     if (el._trcHidden === undefined) el._trcHidden = !!el.hidden;
@@ -3998,10 +3608,7 @@
     /* 改动栏每次切进来都重挂一次（mount 是幂等的：换会话才重置选中态）——它跟着会话走，
        会话里的改动随时在长（正在跑的这一轮也照收），所以不做「画过就跳过」的优化。 */
     if (changes) renderChanges(sid);
-    /* 轨迹视图下要跟着会话走：切会话 = 换内容（collectSegments 结果不同）。
-       lastRendered 只在 render() 真的把内容画出来之后才记 —— 用它而不是用「切过视图」
-       当判据：老写法（sid !== lastSid 才算换会话）在「本条会话第一次切进轨迹视图」时会
-       把这一帧整个跳过，主区显形了却什么都没画（用户看到的就是「轨迹无法显示」）。 */
+    /* 轨迹视图下要跟着会话走：切会话 = 换内容（collectSegments 结果不同）。 */
     if (trace && (sid !== lastRendered || !listEl.children.length)) {
       /* 先量视口再渲染：虚拟窗口要按真实可视高度裁行，量晚了这一帧会整表全挂
          （renderRows 自己量不到就不裁 —— 那条兜底是给无布局环境用的）。 */
@@ -4010,11 +3617,7 @@
     } else if (trace) renderRows();
   }
 
-  /* ── 「改动」主区（本次需求 · 会话改过哪些文件 + 逐笔 diff）───────────────────
-     与轨迹主区**并列**的第二块主区：两块各自铺满 .agent-body 剩高，同一时刻只显一块。
-     渲染整块交给 renderer/app-changes.js（它自包含，只读窗口上的 window.MTNodeChanges）：
-     本文件不碰它的内部 —— 每次切进来 / 换会话时调一次 mount(sid)，它自己收、自己画。
-     缺模块（老构建 / 切片冒烟）时给一句明确空态，绝不静默白屏。 */
+  /* ── 「改动」主区（本次需求 · 会话改过哪些文件 + 逐笔 diff） */
   function ensureChangesMain() {
     if (changesEl && changesEl.isConnected) return changesEl;
     const body = $(".agent-body");
@@ -4057,10 +3660,7 @@
     }
   }
 
-  /* 出口：sync / render 是外部驱动入口（renderAgentSession 与标签点击都调 sync），
-     devOn / viewOf / setView 供会话壳与冒烟用；noteUsage 给 app-assist.js 的 usage 分支
-     投喂每步 token 的时间线；`_debug()` 只回内部计数与视图状态 —— 纯只读诊断，
-     给 test/smoke-trajectory-view.js 核对用，不进任何 UI、不落盘。 */
+  /* 出口：sync / render 是外部驱动入口（renderAgentSession 与标签点击都调 sync）， */
   window.MTNodeTrajectory = {
     sync,
     render,
@@ -4173,10 +3773,7 @@
     },
   };
 
-  /* Esc = 放弃横轴缩放、回全轴（本轮需求 · 缩放的第二个出口，见 [22]）。
-     挂在 document 上（不在轴身上）：鼠标早就不在轴上了也按得回全轴 —— 只认这一件事，
-     没有任何输入待提交，故不与「对话框 persistent」那条口径冲突。
-     回全轴那一帧顺带**结束在拖的那一次**（本轮需求 [23]）：一边拖一边被归零只会互相打架。 */
+  /* Esc = 放弃横轴缩放、回全轴（本轮需求 · 缩放的第二个出口，见 [22]）。 */
   if (typeof document.addEventListener === "function") {
     document.addEventListener("keydown", (ev) => {
       if (!ev || ev.key !== "Escape") return;

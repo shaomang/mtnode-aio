@@ -27,6 +27,7 @@
         { id: "btnToolAgent", label: "会话", defaultVisible: true },
         { id: "btnTeam", label: "专家团", defaultVisible: true },
         { id: "btnResearch", label: "研究", defaultVisible: true },
+        { id: "btnDirector", label: "导演台（测试管理员）", defaultVisible: true },
       ],
     },
     {
@@ -264,6 +265,12 @@
       const grid = document.createElement("div");
       grid.className = "tb-cfg-grid";
       for (const it of grp.items) {
+        if (
+          it.id === "btnDirector" &&
+          !(window.MTDirector && typeof window.MTDirector.isAllowed === "function" && window.MTDirector.isAllowed())
+        ) {
+          continue;
+        }
         const lbl = document.createElement("label");
         lbl.className = "tb-cfg-item";
         const cb = document.createElement("input");

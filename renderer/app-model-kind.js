@@ -137,6 +137,15 @@ const TEXT_MODEL_MARKERS = [
 const KIND_TEXT = "text";
 const KIND_IMAGE = "image";
 const KIND_VIDEO = "video";
+const KIND_MUSIC = "music";
+
+const MUSIC_MODEL_MARKERS = [
+  "suno",
+  "chirp-v",
+  "chirp-auk",
+  "chirp-bluejay",
+  "chirp-crow",
+];
 
 /* ── 视频模型家族特征词（小写子串匹配） ──
    优先于 IMAGE_MODEL_MARKERS / TEXT_MODEL_MARKERS 检查：
@@ -153,8 +162,13 @@ const VIDEO_MODEL_MARKERS = [
   "veo2",
   "veo3",
   "kling",
+  "libtv",
+  "runninghub",
+  "rhtv",
   "vidu",
+  "viduq",
   "seedance",
+  "dreamina",
   "hailuo",
   "minimax-video",
   "video-01",
@@ -194,6 +208,7 @@ function inferModelKind(modelId) {
   const id = lower(modelId);
   if (!id) return KIND_TEXT;
   if (VIDEO_MODEL_MARKERS.some((m) => id.includes(m))) return KIND_VIDEO;
+  if (MUSIC_MODEL_MARKERS.some((m) => id.includes(m))) return KIND_MUSIC;
   if (!IMAGE_MODEL_MARKERS.some((m) => id.includes(m))) return KIND_TEXT;
   /* 同时含明确文本家族词（如 deepseek 渠道里的 gpt-image 别名夹带文本词）——
      图像词更具体，仍然判图像；只有「图像词是泛词、文本词是明确家族」时才回文本。
@@ -220,12 +235,18 @@ function modelKindOverride(cfg, providerId, modelId) {
   const per = all[String(providerId || "")];
   if (!per) return "";
   const v = lower(per[String(modelId || "")]);
-  return v === KIND_TEXT || v === KIND_IMAGE || v === KIND_VIDEO ? v : "";
+  return v === KIND_TEXT || v === KIND_IMAGE || v === KIND_VIDEO || v === KIND_MUSIC ? v : "";
 }
 
-/* 单个模型形态的唯一入口：手工覆盖 > 自动识别 */
+/* 单个模型形态的唯一入口：手工覆盖 > music_* 服务商归类 > 自动识别 */
 function modelKindOf(cfg, providerId, modelId) {
-  return modelKindOverride(cfg, providerId, modelId) || inferModelKind(modelId);
+  const ov = modelKindOverride(cfg, providerId, modelId);
+  if (ov) return ov;
+  if (cfg && Array.isArray(cfg.providers) && providerId != null && providerId !== "") {
+    const p = cfg.providers.find((x) => x && String(x.id) === String(providerId));
+    if (p && lower(p.type).startsWith("music_")) return KIND_MUSIC;
+  }
+  return inferModelKind(modelId);
 }
 
 /* 服务商「形态」：显式 video_* 类型 ⇒ video；显式 image_* 类型 ⇒ image；显式 text_openai ⇒ text
@@ -234,20 +255,22 @@ function providerKinds(cfg, prov) {
   const p = prov || {};
   const t = lower(p.type);
   if (t.startsWith("video_")) return [KIND_VIDEO];
+  if (t.startsWith("music_")) return [KIND_MUSIC];
   if (t.startsWith("image_")) return [KIND_IMAGE];
   const models = Array.isArray(p.models) ? p.models : [];
   const kinds = new Set();
   for (const m of models) kinds.add(modelKindOf(cfg, p.id, m));
   if (t === "text_openai") {
-    /* 配成文本、但里面混挂图像或视频模型 ⇒ 多种形态都算，
-       这样图像 / 视频节点的服务商下拉能列出它、模型下拉再按形态过滤。 */
+    /* 配成文本、但里面混挂图像 / 视频 / 音乐模型 ⇒ 多种形态都算，
+       这样节点的服务商下拉能列出它、模型下拉再按形态过滤。 */
     const out = [KIND_TEXT];
     if (kinds.has(KIND_IMAGE)) out.push(KIND_IMAGE);
     if (kinds.has(KIND_VIDEO)) out.push(KIND_VIDEO);
+    if (kinds.has(KIND_MUSIC)) out.push(KIND_MUSIC);
     return out;
   }
   if (!kinds.size) return [KIND_TEXT];
-  return [KIND_TEXT, KIND_IMAGE, KIND_VIDEO].filter((k) => kinds.has(k));
+  return [KIND_TEXT, KIND_IMAGE, KIND_VIDEO, KIND_MUSIC].filter((k) => kinds.has(k));
 }
 
 /* 服务商是否含指定形态的模型 */
@@ -261,7 +284,14 @@ function providerHasKind(cfg, prov, kind) {
    注意**停用只影响可见性、不影响这里**：disabled 的服务商不进制选择器，但画布上早就绑着它的
    节点照旧能跑（停用是「把它收起来」，不是「把已有画布打断」）。 */
 function modelsOfKind(cfg, prov, kind) {
-  return providerModelFilter(prov, prov && prov.models).filter(
+  const list = providerModelFilter(prov, prov && prov.models);
+  if (prov && lower(prov.type).startsWith("music_")) {
+    return list.filter((m) => {
+      const ov = modelKindOverride(cfg, prov.id, m);
+      return kind === KIND_MUSIC ? !ov || ov === KIND_MUSIC : ov === kind;
+    });
+  }
+  return list.filter(
     (m) => modelKindOf(cfg, prov && prov.id, m) === kind,
   );
 }
@@ -282,6 +312,7 @@ function defaultKindOfProvider(cfg, prov) {
 function primaryKindOfProvider(cfg, prov) {
   const t = lower(prov && prov.type);
   if (t.startsWith("video_")) return KIND_VIDEO;
+  if (t.startsWith("music_")) return KIND_MUSIC;
   if (t.startsWith("image_")) return KIND_IMAGE;
   if (t === "text_openai") return KIND_TEXT;
   return defaultKindOfProvider(cfg, prov);
@@ -500,23 +531,28 @@ function modelKindForNode(node) {
   if (!node) return KIND_TEXT;
   if (node.kind === "proc_image") return KIND_IMAGE;
   if (node.kind === "proc_video") return KIND_VIDEO;
+  if (node.kind === "suno_gen") return KIND_MUSIC;
   return KIND_TEXT;
 }
 
 /* 主进程 buildRequestSpec 的服务商类型名：形态 + 原类型族。
    OpenAI 兼容的图像请求（/images/generations · /images/edits）由 image_openai 承担，
-   Stability / Midjourney / 视频服务商保持各自类型不动。 */
+   Stability / Midjourney / 视频 / 音乐服务商保持各自类型不动。 */
 function providerTypeForKind(prevType, kind) {
   const t = lower(prevType);
   if (kind === KIND_VIDEO) {
     if (t.startsWith("video_")) return prevType;
     return "video_custom";
   }
+  if (kind === KIND_MUSIC) {
+    if (t.startsWith("music_")) return prevType;
+    return "music_suno_mcp";
+  }
   if (kind === KIND_IMAGE) {
     if (t.startsWith("image_")) return prevType;
     return "image_openai";
   }
-  if (t.startsWith("image_") || t.startsWith("video_")) return "text_openai";
+  if (t.startsWith("image_") || t.startsWith("video_") || t.startsWith("music_")) return "text_openai";
   return prevType || "text_openai";
 }
 
@@ -550,9 +586,11 @@ if (typeof module !== "undefined" && module.exports) {
     KIND_TEXT,
     KIND_IMAGE,
     KIND_VIDEO,
+    KIND_MUSIC,
     IMAGE_MODEL_MARKERS,
     TEXT_MODEL_MARKERS,
     VIDEO_MODEL_MARKERS,
+    MUSIC_MODEL_MARKERS,
     TIMEOUT_DEFAULT_MS,
     inferModelKind,
     modelKindOverride,

@@ -285,6 +285,7 @@
   let modalEl = null;
   let hostHudEl = null;
   let hostHudTimer = null;
+  let hostHudMinimized = false;
   let pickerEl = null;
   let pickerResolve = null;
   let pickerQueue = Promise.resolve();
@@ -616,6 +617,61 @@
     return T("云端算力推理中…");
   }
 
+  function paintComputeCloudBtn(isProviding, job, qLen) {
+    const btn = document.getElementById("btnComputeCloud");
+    if (!btn) return;
+    const rentCount = activeCloudJobs.size;
+    const isRenting = rentCount > 0;
+    const showProvideTray = !!(isProviding && hostHudMinimized);
+
+    if (!showProvideTray && !isRenting) {
+      btn.hidden = true;
+      btn.classList.remove("is-provide", "is-rent");
+      btn.onclick = null;
+      return;
+    }
+
+    btn.hidden = false;
+    if (showProvideTray) {
+      btn.classList.add("is-provide");
+      btn.classList.remove("is-rent");
+      let tip = "";
+      if (job) {
+        const meta = MODEL_META[job.modelId] || { shortName: job.modelId };
+        const pct = Math.max(0, Math.min(100, Number(job.pct) || 0));
+        tip = `${T("正在为远端提供算力")} · ${meta.shortName} (${pct}%)`;
+        if (qLen > 0) tip += ` · ${T("排队")} ${qLen}`;
+      } else {
+        tip = `${T("算力分发队列待命")} · ${T("排队")} ${qLen}`;
+      }
+      if (isRenting) {
+        tip += `\n${T("同时正在借用远端算力")} (${rentCount})`;
+      }
+      tip += `\n${T("点击展开提供算力提示框")}`;
+      btn.title = tip;
+      btn.setAttribute("aria-label", T("展开提供算力提示框"));
+      btn.onclick = () => {
+        hostHudMinimized = false;
+        paintHostHud();
+      };
+    } else {
+      btn.classList.add("is-rent");
+      btn.classList.remove("is-provide");
+      const first = activeCloudJobs.values().next().value;
+      const meta = (first && MODEL_META[first.modelId]) || { shortName: (first && first.modelId) || "" };
+      let tip = T("正在借用远端算力");
+      if (meta.shortName) tip += ` · ${meta.shortName}`;
+      if (first && Number.isFinite(Number(first.pct))) {
+        tip += ` (${Math.max(0, Math.min(100, Math.round(Number(first.pct))))}%)`;
+      }
+      if (rentCount > 1) tip += ` · ${rentCount} ${T("个任务")}`;
+      tip += `\n${T("点击打开算力中心")}`;
+      btn.title = tip;
+      btn.setAttribute("aria-label", T("打开算力中心查看借用算力任务"));
+      btn.onclick = () => openModal("rent");
+    }
+  }
+
   function paintHostHud() {
     const prov = state.provider || {};
     const job = prov.activeJob || null;
@@ -624,6 +680,7 @@
     const shouldShow = !!(prov.running && (job || qLen > 0));
 
     if (!shouldShow) {
+      hostHudMinimized = false;
       if (hostHudEl) {
         hostHudEl.hidden = true;
         hostHudEl.innerHTML = "";
@@ -632,6 +689,19 @@
         clearInterval(hostHudTimer);
         hostHudTimer = null;
       }
+      paintComputeCloudBtn(false, null, 0);
+      return;
+    }
+
+    if (hostHudMinimized) {
+      if (hostHudEl) {
+        hostHudEl.hidden = true;
+      }
+      if (hostHudTimer) {
+        clearInterval(hostHudTimer);
+        hostHudTimer = null;
+      }
+      paintComputeCloudBtn(true, job, qLen);
       return;
     }
 
@@ -654,6 +724,10 @@
       hostHudTimer = setInterval(() => paintHostHud(), 1000);
     }
 
+    const minBtnHtml =
+      `<button type="button" class="compute-hud-min-btn" id="computeHudMinBtn" title="${escHtml(T("最小化至左下角状态栏"))}" aria-label="${escHtml(T("最小化"))}">` +
+      `<svg viewBox="0 0 24 24" width="12" height="12" aria-hidden="true"><path fill="currentColor" d="M5 11h14v2H5z"/></svg>` +
+      `</button>`;
     const isDrainingStop = !!(prov.draining && prov.stopAfterCurrent);
     const activeHtml = job
       ? (() => {
@@ -665,7 +739,7 @@
           return (
             `<div class="compute-hud-hd">` +
             `  <span class="compute-hud-title"><span class="compute-hud-pulse"></span>${escHtml(isDrainingStop ? T("收尾中 · 跑完本单自动停") : T("正在为远端提供算力"))}</span>` +
-            `  <span class="cmp-pill cyan">${meta.icon} ${escHtml(meta.shortName)}</span>` +
+            `  <span class="compute-hud-hd-right"><span class="cmp-pill cyan">${meta.icon} ${escHtml(meta.shortName)}</span>${minBtnHtml}</span>` +
             `</div>` +
             `<div class="compute-hud-meta">` +
             `  <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escHtml(T("调用方"))}: <strong>${escHtml(caller)}</strong>${job.reqUserId ? ` (${escHtml(job.reqUserId)})` : ""}</span>` +
@@ -687,6 +761,7 @@
         })()
       : `<div class="compute-hud-hd">` +
         `  <span class="compute-hud-title"><span class="compute-hud-pulse"></span>${escHtml(T("算力分发队列待命"))}</span>` +
+        `  <span class="compute-hud-hd-right">${minBtnHtml}</span>` +
         `</div>`;
 
     const qItems = Array.isArray(qInfo.queuedItems) ? qInfo.queuedItems : [];
@@ -714,6 +789,15 @@
         : "";
 
     hostHudEl.innerHTML = activeHtml + queueHtml;
+    paintComputeCloudBtn(true, job, qLen);
+    const hudMinBtn = hostHudEl.querySelector("#computeHudMinBtn");
+    if (hudMinBtn) {
+      hudMinBtn.onclick = (ev) => {
+        ev.stopPropagation();
+        hostHudMinimized = true;
+        paintHostHud();
+      };
+    }
     const hudCancelBtn = hostHudEl.querySelector("#computeHudCancelJob");
     if (hudCancelBtn && job) {
       hudCancelBtn.onclick = async (ev) => {
@@ -1154,11 +1238,6 @@
         } else if (typeof appClipboardWrite === "function") {
           const r = await appClipboardWrite(text);
           if (r && r.ok && typeof toast === "function") toast(okMsg, "ok");
-        } else if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
-          try {
-            await navigator.clipboard.writeText(text);
-            if (typeof toast === "function") toast(okMsg, "ok");
-          } catch {}
         }
       };
     }
@@ -2934,19 +3013,20 @@
 
     const chosenNick = chosen.ownerNickname || chosen.ownerUsername || chosen.ownerId;
     const chosenCoins = chosen.pricing ? Number(chosen.pricing.totalCoins) || 0 : 0;
-    if (nodeId) {
-      activeCloudJobs.set(nodeId, {
-        jobId: "",
-        modelId,
-        totalCoins: chosenCoins,
-        stage: chosen.state !== "idle" ? "queued" : "dispatching",
-        startedAt: Date.now(),
-        acceptedAt: 0,
-        timeoutLosslessMs: DEFAULT_TIMEOUT_LOSSLESS_MS,
-        peerNickname: chosenNick,
-        peerUserId: chosen.ownerId || "",
-      });
-    }
+    const trackKey = nodeId || ("rent_" + Date.now() + "_" + Math.random().toString(36).slice(2, 6));
+    activeCloudJobs.set(trackKey, {
+      jobId: "",
+      modelId,
+      totalCoins: chosenCoins,
+      stage: chosen.state !== "idle" ? "queued" : "dispatching",
+      pct: chosen.state !== "idle" ? 2 : 8,
+      startedAt: Date.now(),
+      acceptedAt: 0,
+      timeoutLosslessMs: DEFAULT_TIMEOUT_LOSSLESS_MS,
+      peerNickname: chosenNick,
+      peerUserId: chosen.ownerId || "",
+    });
+    paintHostHud();
     if (typeof onProgress === "function") {
       onProgress({
         stage: chosen.state !== "idle" ? "queued" : "dispatching",
@@ -3011,8 +3091,9 @@
     } finally {
       if (nodeId) {
         progressListeners.delete(nodeId);
-        activeCloudJobs.delete(nodeId);
       }
+      activeCloudJobs.delete(trackKey);
+      paintHostHud();
     }
   }
 
@@ -4240,11 +4321,13 @@
         if (cur) {
           if (ev.jobId) cur.jobId = String(ev.jobId);
           if (ev.stage) cur.stage = String(ev.stage);
+          if (ev.pct != null && Number.isFinite(Number(ev.pct))) cur.pct = Number(ev.pct);
           if (ev.acceptedAt) cur.acceptedAt = Number(ev.acceptedAt);
           if (ev.timeoutLosslessMs) cur.timeoutLosslessMs = Number(ev.timeoutLosslessMs);
           if (ev.pricing && Number.isFinite(Number(ev.pricing.totalCoins))) {
             cur.totalCoins = Number(ev.pricing.totalCoins);
           }
+          paintHostHud();
         }
         const fn = progressListeners.get(ev.nodeId);
         if (fn) {

@@ -15,24 +15,106 @@ const http = require("http");
 const https = require("https");
 const { fileURLToPath } = require("url");
 
-const {
-  KLING_MCP_CHANNELS,
-  KLING_MCP_CHANNEL_CUSTOM,
-  KLING_MCP_DEFAULT_CHANNEL,
-  KLING_MCP_DEFAULT_BASE_URL,
-  klingMcpChannelById,
-  normalizeKlingMcpBaseUrl,
-  klingMcpChannelOf,
-  resolveKlingMcpEndpoint,
-  buildKlingPreview,
-} = require("./kling-mcp.js");
+/* 轻量通道常量内联导出，避免启动期强制加载远程 MCP 协议实现（真正执行时懒 require） */
+const KLING_MCP_CHANNELS = [
+  {
+    id: "cn",
+    name: "可灵 AI · 国内版",
+    host: "klingai.com",
+    baseUrl: "https://klingai.com/mcp/plugin",
+    webUrl: "https://klingai.com/app",
+    membershipUrl: "https://klingai.com/app/membership/membership-plan?r=26",
+  },
+  {
+    id: "global",
+    name: "Kling AI · 国际版",
+    host: "kling.ai",
+    baseUrl: "https://kling.ai/mcp/plugin",
+    webUrl: "https://kling.ai/app",
+    membershipUrl: "https://kling.ai/app/membership/membership-plan",
+  },
+];
+const KLING_MCP_CHANNEL_CUSTOM = "custom";
+const KLING_MCP_DEFAULT_CHANNEL = "cn";
+const KLING_MCP_DEFAULT_BASE_URL = KLING_MCP_CHANNELS[0].baseUrl;
+
+function loadKlingMcpMod() {
+  return require("./kling-mcp.js");
+}
+
+function klingMcpChannelById(id) {
+  const v = String(id || "").trim().toLowerCase();
+  return KLING_MCP_CHANNELS.find((c) => c.id === v) || null;
+}
+function normalizeKlingMcpBaseUrl(raw) {
+  let base = String(raw == null ? "" : raw).trim().replace(/\s+/g, "");
+  if (!base || !/^https?:\/\/[^\s/]+/i.test(base)) return "";
+  base = base.replace(/\/+$/, "");
+  try {
+    const parsed = new URL(base);
+    if (!parsed.pathname || parsed.pathname === "/") return parsed.origin + "/mcp/plugin";
+    return parsed.origin + parsed.pathname.replace(/\/+$/, "");
+  } catch {
+    return "";
+  }
+}
+function klingMcpChannelOf(provider) {
+  const p = provider || {};
+  const picked = klingMcpChannelById(p.videoChannel);
+  if (picked) return picked.id;
+  const base = normalizeKlingMcpBaseUrl(p.baseUrl);
+  if (!base) return "";
+  for (const c of KLING_MCP_CHANNELS) {
+    if (base === normalizeKlingMcpBaseUrl(c.baseUrl)) return c.id;
+    try {
+      const u = new URL(base);
+      if (u.hostname.toLowerCase() === c.host && /^\/mcp(\/plugin)?$/i.test(u.pathname)) return c.id;
+    } catch {}
+  }
+  return KLING_MCP_CHANNEL_CUSTOM;
+}
+function resolveKlingMcpEndpoint(provider) {
+  const p = provider || {};
+  const picked = klingMcpChannelById(p.videoChannel);
+  if (picked) return picked.baseUrl;
+  return normalizeKlingMcpBaseUrl(p.baseUrl) || KLING_MCP_DEFAULT_BASE_URL;
+}
 
 const VIDEO_PROVIDER_TYPES = new Set([
   "video_happywan",
   "video_kling_mcp",
+  "video_libtv_mcp",
+  "video_runninghub_mcp",
+  "video_vidu_mcp",
+  "video_jimeng_mcp",
   "video_magi2",
   "video_custom",
 ]);
+
+const AIGC_MCP_STRATEGY_BY_TYPE = {
+  video_libtv_mcp: "libtv_mcp",
+  video_runninghub_mcp: "runninghub_mcp",
+  video_vidu_mcp: "vidu_mcp",
+  video_jimeng_mcp: "jimeng_mcp",
+};
+
+const AIGC_MCP_STRATEGIES = new Set(Object.values(AIGC_MCP_STRATEGY_BY_TYPE));
+
+function resolveKlingMcpInstance(deps) {
+  if (!deps) return null;
+  if (deps.klingMcp) return deps.klingMcp;
+  if (typeof deps.getKlingMcp === "function") return deps.getKlingMcp();
+  return null;
+}
+
+function resolveAigcAdapter(provider, deps) {
+  if (!deps) return null;
+  const hub =
+    deps.aigcMcpHub ||
+    (typeof deps.getAigcMcpHub === "function" ? deps.getAigcMcpHub() : null);
+  if (!hub || typeof hub.get !== "function") return null;
+  return hub.get(provider);
+}
 
 const HAPPYWAN_REGIONS = [
   "cn-beijing",
@@ -655,8 +737,10 @@ function classifyVideoMedia(spec) {
   const refAudios = auds.slice();
 
   if (mode === "frames" || mode === "first_last") {
-    if (!firstFrame && imgs[0]) firstFrame = imgs[0];
-    if (!lastFrame && imgs[1]) lastFrame = imgs[1];
+    if (!firstFrame && !lastFrame) {
+      if (imgs[0]) firstFrame = imgs[0];
+      if (imgs[1]) lastFrame = imgs[1];
+    }
   } else if (mode === "first_only") {
     if (!firstFrame && imgs[0]) firstFrame = imgs[0];
   } else if (mode === "last_only") {
@@ -1073,6 +1157,7 @@ function providerStrategyOf(provider, model) {
   const t = String((provider && provider.type) || "").toLowerCase();
   if (t === "video_happywan") return "happywan";
   if (t === "video_kling_mcp") return "kling_mcp";
+  if (AIGC_MCP_STRATEGY_BY_TYPE[t]) return AIGC_MCP_STRATEGY_BY_TYPE[t];
   if (t === "video_magi2") return "magi2";
   if (t === "video_custom") return "custom";
   const m = String(model || "").toLowerCase();
@@ -1180,10 +1265,11 @@ async function callVideoApi(spec, deps) {
   if (strategy === "kling_mcp") {
     const abKey = String((spec && spec.abKey) || "");
     try {
-      if (!deps || !deps.klingMcp || typeof deps.klingMcp.callKlingMcpVideo !== "function") {
+      const km = resolveKlingMcpInstance(deps);
+      if (!km || typeof km.callKlingMcpVideo !== "function") {
         throw new Error("未初始化可灵 MCP 客户端");
       }
-      return await deps.klingMcp.callKlingMcpVideo(spec, deps, {
+      return await km.callKlingMcpVideo(spec, deps, {
         ensureTaskEntry,
         checkAborted,
         sleepAbortable,
@@ -1194,6 +1280,31 @@ async function callVideoApi(spec, deps) {
         inferVideoExt,
         normalizeMediaSource,
         mimeFromPath,
+        classifyVideoMedia,
+      });
+    } finally {
+      cleanupTaskEntry(abKey);
+    }
+  }
+  if (AIGC_MCP_STRATEGIES.has(strategy)) {
+    const abKey = String((spec && spec.abKey) || "");
+    try {
+      const adapter = resolveAigcAdapter(provider, deps);
+      if (!adapter || typeof adapter.callVideo !== "function") {
+        throw new Error("未初始化平台 MCP 适配器：" + String(provider.type || strategy));
+      }
+      return await adapter.callVideo(spec, deps, {
+        ensureTaskEntry,
+        checkAborted,
+        sleepAbortable,
+        isTransientNetError,
+        tagTaskId,
+        recordVideoTask,
+        downloadToFile,
+        inferVideoExt,
+        normalizeMediaSource,
+        mimeFromPath,
+        fileToDataUri,
         classifyVideoMedia,
       });
     } finally {
@@ -1503,7 +1614,23 @@ function buildVideoPreview(spec, deps) {
   const provider = (spec && spec.provider) || {};
   const strategy = providerStrategyOf(provider, spec && spec.model);
   if (strategy === "kling_mcp") {
-    return buildKlingPreview(spec, { classifyVideoMedia });
+    return loadKlingMcpMod().buildKlingPreview(spec, { classifyVideoMedia });
+  }
+  if (AIGC_MCP_STRATEGIES.has(strategy)) {
+    const adapter = resolveAigcAdapter(provider, deps);
+    if (adapter && typeof adapter.buildPreview === "function") {
+      return adapter.buildPreview(spec, { classifyVideoMedia });
+    }
+    return {
+      ok: true,
+      request: {
+        method: "POST (MCP Streamable HTTP)",
+        url: String(provider.baseUrl || ""),
+        headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream" },
+        multipart: null,
+        body: { model: spec && spec.model, prompt: spec && spec.prompt, videoOpts: spec && spec.videoOpts },
+      },
+    };
   }
   const apiKey = String(
     (deps && typeof deps.apiKeyOf === "function" ? deps.apiKeyOf(provider) : provider.apiKey) || "",
@@ -1587,10 +1714,18 @@ function buildVideoPreview(spec, deps) {
 async function validateVideoProviderKey(provider, apiKey, deps) {
   const t = String((provider && provider.type) || "").toLowerCase();
   if (t === "video_kling_mcp") {
-    if (!deps || !deps.klingMcp || typeof deps.klingMcp.validateSession !== "function") {
+    const km = resolveKlingMcpInstance(deps);
+    if (!km || typeof km.validateSession !== "function") {
       return { ok: false, error: "未初始化可灵 MCP 客户端" };
     }
-    return await deps.klingMcp.validateSession(provider);
+    return await km.validateSession(provider);
+  }
+  if (AIGC_MCP_STRATEGY_BY_TYPE[t]) {
+    const adapter = resolveAigcAdapter(provider, deps);
+    if (!adapter || typeof adapter.validateSession !== "function") {
+      return { ok: false, error: "未初始化平台 MCP 适配器：" + t };
+    }
+    return await adapter.validateSession(provider, apiKey);
   }
   const key = String(apiKey || "").trim();
   if (!key) return { ok: false, error: "未配置 API Key" };
@@ -1622,10 +1757,18 @@ async function validateVideoProviderKey(provider, apiKey, deps) {
 async function listVideoProviderModels(provider, apiKey, deps) {
   const t = String((provider && provider.type) || "").toLowerCase();
   if (t === "video_kling_mcp") {
-    if (!deps || !deps.klingMcp || typeof deps.klingMcp.listModels !== "function") {
+    const km = resolveKlingMcpInstance(deps);
+    if (!km || typeof km.listModels !== "function") {
       return { ok: false, error: "未初始化可灵 MCP 客户端" };
     }
-    return await deps.klingMcp.listModels(provider);
+    return await km.listModels(provider);
+  }
+  if (AIGC_MCP_STRATEGY_BY_TYPE[t]) {
+    const adapter = resolveAigcAdapter(provider, deps);
+    if (!adapter || typeof adapter.listModels !== "function") {
+      return { ok: false, error: "未初始化平台 MCP 适配器：" + t };
+    }
+    return await adapter.listModels(provider, apiKey);
   }
   if (t === "video_happywan") {
     const check = await validateVideoProviderKey(provider, apiKey);

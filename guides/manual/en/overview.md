@@ -38,3 +38,4 @@ MTNode is local-first. **Every canvas, chat, asset, and setting stays on your co
 - Connect your first model → [Models & API keys](#providers)
 - Learn the bottom-bar tools & hotkeys → [Quick tools, voice & hotkeys](#quick-tools)
 - Build flows by hand → [Canvas basics: nodes, wires & layout](#nodes-wires)
+- Look up any node's ports & parameters → Switch to the **Nodes** tab on the left rail, or search directly (e.g. [Minimax H3](#node:video_gen), [Krea 2](#node:krea2_gen), [MOSS Image](#node:mossimage_gen))

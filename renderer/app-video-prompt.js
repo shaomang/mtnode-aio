@@ -885,15 +885,23 @@ function vpeResolveAtPreview(node, tokenText) {
   if (!cand) return null;
 
   let val = null;
+  const owner =
+    cand.__assetItem && cand.parent
+      ? typeof cand.parent === "string"
+        ? typeof nodeById === "function"
+          ? nodeById(cand.parent) || cand
+          : cand
+        : cand.parent
+      : cand;
+  const portIdx = cand.__assetItem ? Number(cand.itemIdx || 0) : 0;
   if (typeof valueForInput === "function") {
     try {
-      const owner =
-        cand.__assetItem && cand.parent
-          ? typeof nodeById === "function"
-            ? nodeById(cand.parent) || cand
-            : cand
-          : cand;
-      val = valueForInput(owner, cand.__assetItem ? Number(cand.itemIdx || 0) : 0, node);
+      val = valueForInput(owner, portIdx, node);
+    } catch (_) {}
+  }
+  if (!val && cand.__assetItem && typeof assetDisplayValueOfPort === "function") {
+    try {
+      val = assetDisplayValueOfPort(owner, portIdx);
     } catch (_) {}
   }
   const kindHint = cand.__assetItem ? String(cand.type || "") : String(cand.kind || "");
@@ -1023,27 +1031,59 @@ function vpeShowAtHoverCard(info, clientX, clientY) {
   card.hidden = false;
 }
 
+function vpeHitAtSpan(hl, ta, clientX, clientY) {
+  if (!hl) return null;
+  if (ta && typeof ta.scrollTop === "number" && hl.scrollTop !== ta.scrollTop) {
+    hl.scrollTop = ta.scrollTop;
+  }
+  if (ta && typeof ta.scrollLeft === "number" && hl.scrollLeft !== ta.scrollLeft) {
+    hl.scrollLeft = ta.scrollLeft;
+  }
+  const spans = hl.querySelectorAll ? hl.querySelectorAll(".at-ref-node") : [];
+  let bestFuzzy = null;
+  let bestDist = Infinity;
+  for (const sp of spans) {
+    if (!sp) continue;
+    let rects = [];
+    if (typeof sp.getClientRects === "function") {
+      rects = Array.from(sp.getClientRects());
+    } else if (typeof sp.getBoundingClientRect === "function") {
+      rects = [sp.getBoundingClientRect()];
+    }
+    for (const r of rects) {
+      if (!r) continue;
+      const w = r.width != null ? r.width : r.right - r.left;
+      const h = r.height != null ? r.height : r.bottom - r.top;
+      if (w <= 0 || h <= 0) continue;
+      if (clientX >= r.left && clientX <= r.right && clientY >= r.top && clientY <= r.bottom) {
+        return sp;
+      }
+      if (
+        clientX >= r.left - 2 &&
+        clientX <= r.right + 2 &&
+        clientY >= r.top - 2 &&
+        clientY <= r.bottom + 2
+      ) {
+        const dx = clientX < r.left ? r.left - clientX : clientX > r.right ? clientX - r.right : 0;
+        const dy = clientY < r.top ? r.top - clientY : clientY > r.bottom ? clientY - r.bottom : 0;
+        const dist = dx * dx + dy * dy;
+        if (dist < bestDist) {
+          bestDist = dist;
+          bestFuzzy = sp;
+        }
+      }
+    }
+  }
+  return bestFuzzy;
+}
+
 function vpeBindTextareaAtHover(ta, node) {
   if (!ta || !node) return;
   ta.addEventListener("mousemove", (ev) => {
     const wrap = ta.closest && ta.closest(".n-prompt-wrap");
     const hl = wrap && wrap.querySelector(".n-prompt-hl");
     if (!hl) return;
-    const spans = hl.querySelectorAll(".at-ref-node");
-    let hitSpan = null;
-    for (const sp of spans) {
-      if (typeof sp.getBoundingClientRect !== "function") continue;
-      const r = sp.getBoundingClientRect();
-      if (
-        ev.clientX >= r.left - 2 &&
-        ev.clientX <= r.right + 2 &&
-        ev.clientY >= r.top - 2 &&
-        ev.clientY <= r.bottom + 2
-      ) {
-        hitSpan = sp;
-        break;
-      }
-    }
+    const hitSpan = vpeHitAtSpan(hl, ta, ev.clientX, ev.clientY);
     if (!hitSpan) {
       vpeHideAtHoverCard();
       return;
@@ -4419,6 +4459,7 @@ const MTVideoPromptEditor = {
   toggleModelSkill: vpeToggleModelSkill,
   selectedSkillsForRun: vpeSelectedSkillsForRun,
   resolveAtPreview: vpeResolveAtPreview,
+  hitAtSpan: vpeHitAtSpan,
   renderAtHtml: vpeRenderAtHtml,
   paintAnnoOverlay: vpePaintAnnoOverlay,
   state: () => _vpe,

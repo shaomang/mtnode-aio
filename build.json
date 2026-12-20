@@ -6,6 +6,8 @@
   },
   "files": [
     "main.js",
+    "main/**",
+    "apps/**",
     /* 微信 / QQ 通道（footer 那颗 💬）：main.js 顶层 require ./im-bridge.js，
        漏进白名单 = 打包后启动即 Cannot find module './im-bridge.js'（窗口都出不来）。 */
     "im-bridge.js",
@@ -19,40 +21,25 @@
     /* 常驻托盘 + 关闭收托盘 + 任务完成系统通知（本次需求）：main.js 顶层 require 它，
        漏进白名单 = 打包后启动即 Cannot find module './main-tray-notify.js'（窗口都出不来）。 */
     "main-tray-notify.js",
-    /* 快捷会话小窗（左下角入口 + 全局 F1 的独立窗口 · 全局唯一）：main.js 顶层 require
-       mini-chat-window.js，它的 preload 是 preload-mini-chat.js（两只都漏进白名单 =
-       打包后启动即 Cannot find module './mini-chat-window.js'）。页面与脚本走 renderer/** 通配。 */
+    /* 快捷会话小窗（左下角入口 + 全局 F1 的独立窗口 · 全局唯一）：main.js 顶层 require */
     "mini-chat-window.js",
     "preload-mini-chat.js",
-    /* 截图标注工具（Ctrl+Alt+A）：main.js 顶层 require screenshot-overlay.js，浮层页面走
-       renderer/** 通配，但它那只专用 preload 在根目录、必须单列 —— 漏了就 `Cannot find module`
-       （表现为浮层起来了一片黑，标注完也交不回去）。 */
+    /* 截图标注工具（Ctrl+Alt+A）：main.js 顶层 require screenshot-overlay.js，浮层页面走 */
     "screenshot-overlay.js",
     "preload-screenshot.js",
     "main-proc-host.js",
     "fn-runtime.js",
     "desktop-capture.js",
-    /* PDF 读取内核（pdf.js）：main.js 顶层的 pdf:probe / pdf:parse / pdf:render 与
-       fnPdfRead 都走它，漏进白名单 = 打包后 Cannot find module './pdf-read.js'
-       （PDF 解析、逐页识图、扫描件兜底整块失效）。旧的 pdf-doc.js / pdf-math.js
-       已随自写解析器一并删除（无任何 require）。 */
+    /* PDF 读取内核（pdf.js）：main.js 顶层的 pdf:probe / pdf:parse / pdf:render 与 */
     "pdf-read.js",
     "pdf-write.js",
-    /* 本地文档解析内核（PDF / docx / pptx / xlsx / 纯文本 → Markdown）：主进程 require 它
-       （PDF 复用 pdf-read.js，docx 走 mammoth，pptx / xlsx 自写 zip+xml）。漏进白名单 =
-       打包后 Cannot find module './doc-parse.js'（文档进上下文整块失效）。 */
+    /* 本地文档解析内核（PDF / docx / pptx / xlsx / 纯文本 → Markdown）：主进程 require 它 */
     "doc-parse.js",
     /* 演讲者第二屏窗口（主窗禁止 window.open）：main.js 顶层 require 它，
        漏进白名单 = 打包后演示的「讲者视图」整块失效（Cannot find module）。 */
     "slides-export.js",
     "preload.js",
-    /* 助手侧三股流（会话流 / 活动流 / 文件树）的进程隔离（任务 8/8）：
-       · assist-isolation.js = 隔离渲染进程的宿主（main.js 顶层 require）；
-       · preload-assist.js   = 那只进程的专用窄口桥（宿主 loadFile 时挂上去）。
-       页面与脚本走 renderer/** 通配（assist-isolated.html / app-assist-isolated.js /
-       app-assist-state.js / css/assist-isolated.css 都在里面）。
-       漏掉这两条 = 打包后要么启动即 Cannot find module './assist-isolation.js'
-       （窗口都出不来），要么 assist.isolation 一开就白屏（页面起不来 = 隔离档失效）。 */
+    /* 助手侧三股流（会话流 / 活动流 / 文件树）的进程隔离（任务 8/8）： */
     "assist-isolation.js",
     "preload-assist.js",
     "preload-app.js",
@@ -60,9 +47,18 @@
     /* 云端视频生成 API 引擎（HappyWan / MAGI-2 / 自定义视频 API）：main.js 顶层 require 它，
        漏进白名单 = 打包后 Cannot find module './video-api.js'。 */
     "video-api.js",
-    /* 可灵 AI 官方远程 MCP 客户端与 OAuth 2.1 凭据存储：main.js 与 video-api.js 依赖它，
-       漏进白名单 = 打包后 Cannot find module './kling-mcp.js'。 */
+    /* 远程 Streamable HTTP MCP 公共核心（AES-256-GCM 凭据 / OAuth 2.1 / 真流式上传）：
+       kling-mcp.js 与 aigc-mcp-platforms.js 依赖它，漏进白名单 = 打包后报错缺模块。 */
+    "remote-mcp-core.js",
+    /* 定向作用域代理（零依赖 SOCKS5 / HTTP CONNECT，仅服务 Suno，严禁全局污染）： */
+    "scoped-proxy.js",
+    /* 可灵 AI 官方远程 MCP 适配器：main.js 与 video-api.js 按需懒加载它。 */
     "kling-mcp.js",
+    /* Suno 官方远程 MCP 适配器（先试听再下载 + 代理注入）：main.js 按需懒加载它。 */
+    "suno-mcp.js",
+    /* 中国主流 AIGC 视频平台 MCP 统一适配层（LibTV / RunningHub / Vidu / 即梦）：
+       main.js 与 video-api.js 按需懒加载它。 */
+    "aigc-mcp-platforms.js",
     /* 会话转写（agentSessions）从 config.json 拆出后的独立存储：main.js 会 require 它，
        漏进白名单就是打包后 Cannot find module './agent-sessions-store.js'。 */
     "agent-sessions-store.js",
@@ -74,14 +70,15 @@
     "dsh-node.js",
     "auth-store.js",
     "tools-store.js",
-    /* 官方 Files API 上传通道（会话附件 → {baseUrl}/files，见 files-upload.js 文件头）：
-       main.js 顶层 require 它，漏进白名单 = 打包后 Cannot find module
-       './files-upload.js'（附件上传整块失效，且窗口起不来）。 */
+    /* 官方 Files API 上传通道（会话附件 → {baseUrl}/files，见 files-upload.js 文件头）： */
     "files-upload.js",
     /* 工作流库（一颗节点层的封装）：main.js require 它，漏进白名单就是打包后
        Cannot find module './workflow-store.js'（「工作流库」按钮与工坊工作流下载全失效）。 */
     "workflow-store.js",
     "assets-store.js",
+    /* 导演台（Director Console · 镜台，仅测试管理员 ms2308）：main.js 顶层 require。 */
+    "director-store.js",
+    "director-media.js",
     "shots-cache.js",
     "apps-store.js",
     /* Standalone 独立应用体系：原生 .exe 启动器生成 / 宿主桥接 / 独立 AI 内核 / 独立 Electron 进程入口。
@@ -97,24 +94,16 @@
        Cannot find module './apps-node-store.js' */
     "apps-node-store.js",
     "apps-capabilities.js",
-    /* 应用 / 插件窗口的重能力桥（画布 / agent / 文件 / 工具 / 联网）：main.js require 它，
-       漏进白名单 = 打包后 Cannot find module './app-host-bridge.js'
-       （应用窗口的 appHost.canvas / agent 一族全部 not_ready）。 */
+    /* 应用 / 插件窗口的重能力桥（画布 / agent / 文件 / 工具 / 联网）：main.js require 它， */
     "app-host-bridge.js",
     /* 联网抓取 / 下载（代理、超时、重定向）：app-host-bridge.js 顶层 require 它，
        漏进白名单 = 打包后 Cannot find module './net-download.js'。 */
     "net-download.js",
-    /* 应用自带的本地后端（<appDir>/backend/backend.json + 源码）：apps-store.js（装应用时铺盘）
-       与 main-backend-registry.js（tools.install 时补铺）都 require 它，漏进白名单 =
-       打包后 Cannot find module './app-backend-pack.js'（新用户装应用那条链直接断）。 */
+    /* 应用自带的本地后端（<appDir>/backend/backend.json + 源码）：apps-store.js（装应用时铺盘） */
     "app-backend-pack.js",
-    /* 应用分支合并（他人分支 → 我本机开发中的那一支）：apps-store.js require 它，
-       漏进白名单 = 打包后 Cannot find module './app-branch-merge.js'
-       （应用中心「选择版本…」里的「合并到我的分支」直接报错）。 */
+    /* 应用分支合并（他人分支 → 我本机开发中的那一支）：apps-store.js require 它， */
     "app-branch-merge.js",
-    /* 应用版本「完全替换」（对方那一版整份接替本机开发分支，不经过 Agent）：apps-store.js
-       require 它，漏进白名单 = 打包后 Cannot find module './app-branch-replace.js'
-       （应用中心那条「怎么用别人这一版？」→「直接完全替换」会直接报错）。 */
+    /* 应用版本「完全替换」（对方那一版整份接替本机开发分支，不经过 Agent）：apps-store.js */
     "app-branch-replace.js",
     "wechat-pc.js",
     "wechat-fastlogin.js",
@@ -130,21 +119,14 @@
     /* 自动质检（proc_qa）：main.js require 它 —— ffprobe 硬指标、抽帧给 VLM、
        报告落 qa/reports/。漏进白名单 = 打包后 Cannot find module './main-qa-media.js'。 */
     "main-qa-media.js",
-    /* 工作目录临时文件占用与清理（顶栏「工作目录占用与清理」+ 设置里的同名入口）：
-       main.js require 它，漏进白名单就是打包后 Cannot find module './workspace-temp.js'
-       （面板一点就报错，统计与清理整块失效）。 */
+    /* 工作目录临时文件占用与清理（顶栏「工作目录占用与清理」+ 设置里的同名入口）： */
     "workspace-temp.js",
     /* 本地模型显存释放编排器：main.js require 它，漏进白名单 = 打包后
        Cannot find module './local-model-vram.js'（画布本地模型节点与顶栏释放按钮都会失效）。 */
     "local-model-vram.js",
-    /* 系统资源探针（顶栏「性能」面板：CPU / 内存 / GPU / 磁盘 / 网速 / 连接数 / 端口监听）：
-       main.js require 它，漏进白名单 = 打包后 Cannot find module './perf-probe.js'
-       （面板只剩显存区块，资源检测整块失效）。 */
+    /* 系统资源探针（顶栏「性能」面板：CPU / 内存 / GPU / 磁盘 / 网速 / 连接数 / 端口监听）： */
     "perf-probe.js",
-    /* 显存读数统一出口（六个插件宿主的 nvidia-smi 轮询去重 + 搬到工作线程）：宿主用
-       require("../gpu-poll.js") 取它，worker 由它按需拉起；两个文件漏进白名单就是
-       打包后 Cannot find module '../gpu-poll.js' —— 宿主的显存读数整块没了，
-       而且会退回「每次轮询都在主线程起子进程」的老路（每 2 秒一次 50-70ms 卡顿）。 */
+    /* 显存读数统一出口（六个插件宿主的 nvidia-smi 轮询去重 + 搬到工作线程）：宿主用 */
     "gpu-poll.js",
     "gpu-poll-worker.js",
     /* 本地模型算力共享（Phase 0 私密算力桥：E2EE / 打包 / H3 与 Qwen 2.1 适配器 / WebRTC P2P 桥 / 提供方与客户端）：
@@ -155,20 +137,14 @@
     /* 本地后端解释器口径（pythonw 不弹控制台）：llama / breeze / yue / h3 四个插件宿主
        都 require 它，漏进白名单就是打包后 Cannot find module '../backend-python.js'。 */
     "backend-python.js",
-    /* 国内镜像源单一真源：5 个插件宿主（breeze / llama / h3 / yue /
-       remotion）与网关都 require 它，漏进白名单就是打包后
-       Cannot find module '../cn-mirrors.js' —— 安装链会退回官方源。 */
+    /* 国内镜像源单一真源：5 个插件宿主（breeze / llama / h3 / yue / */
     "cn-mirrors.js",
     "clipboard-images.js",
-    /* 系统剪贴板 ↔ 文件列表（Windows CF_HDROP）：main.js require 它，文件页与资源管理器
-       双向复制 / 剪切 / 粘贴全靠它；漏进白名单 = 打包后 Cannot find module
-       './fs-clipboard.js'，复制 / 粘贴直接报错。 */
+    /* 系统剪贴板 ↔ 文件列表（Windows CF_HDROP）：main.js require 它，文件页与资源管理器 */
     "fs-clipboard.js",
     "plugin-error-repair.js",
     "mtnode-agent-skills-lib.js",
-    /* 内置能力库（Agent 指示 · 内置 SKILL.md 的统一管理：覆盖层 / 源码写回 / 备份）：
-       main.js 顶层 require 它，漏进白名单 = 打包后 Cannot find module
-       './agent-prompts-lib.js'（设置里「内置能力」整页打不开）。 */
+    /* 内置能力库（Agent 指示 · 内置 SKILL.md 的统一管理：覆盖层 / 源码写回 / 备份）： */
     "agent-prompts-lib.js",
     /* 视频提示词增强 Skill 持久化存储（内置 10 项 + mtnode 内置 + 用户自定义）：
        main.js 直接 require 它；漏进白名单 = 打包后打开视频提示词增强报缺模块。 */
@@ -178,22 +154,13 @@
     "agent-prompts/**",
     /* MCP 服务端（第三方客户端接进来操作 MTNode）：主进程服务端 + 生成的契约与校验表 +
        stdio 桥脚本。mcp-tools.json 是运行时真源（tools/list 的描述正文），必须随包。 */
+    "mcp/**",
     "mcp-server.js",
     "mcp-canvas-codec.js",
-    /* 会话桥（Paseo 远程接管 MTNode 会话）：主进程走文件层读会话 + 按会话分发实时事件，
-       工具族的参数表手写（不在 mcp-tools.json 那份生成契约里），渲染层那一半在
-       renderer/app-session-bridge.js（走 renderer/** 通配，无需单列）。
-       漏进白名单 = 打包后 Cannot find module './session-bridge.js'（会话族整体不可用）。 */
+    /* 会话桥（Paseo 远程接管 MTNode 会话）：主进程走文件层读会话 + 按会话分发实时事件， */
     "session-bridge.js",
     "session-tools.js",
-    /* Paseo 手机接管（应用插件 kind paseo）：整目录进白名单 ——
-       · bridge-info.js 是 main.js **顶层** require 的纯函数真源（CJS，asar 内解析）；
-       · main-paseo.js / preload-paseo.js 是插件主进程宿主与控制台桥，main.js require 它们；
-       · ui/ 是控制台窗（loadFile 走 asar 虚拟路径）、qr.js 是自研二维码编码器（ui 以 ../qr.js 引用）。
-       extraResources 也带了一份 paseo/（resources/paseo）：那是给**外部 Node** 跑桥脚本
-       （acp-bridge.mjs）用的 —— 外部进程读不了 asar 内路径，两条链缺一不可。
-       漏掉本条的真实后果（2026-10-14 实发过一次）：打包后启动即
-       main-uncaughtException: Cannot find module './paseo/bridge-info.js'，窗口都出不来。 */
+    /* Paseo 手机接管（应用插件 kind paseo）：整目录进白名单 —— */
     "paseo/**",
     /* Blender 本地插件（kind blender）：主进程宿主 + 控制台窗（ui/）+ 预加载桥 + 步骤表。
        漏掉本条 = 打包后 require("./blender/main-blender.js") 直接 Cannot find module，应用起不来。 */
@@ -205,9 +172,7 @@
     /* MCP 的 GUI 动作执行器（mtnode_gui）：主进程直接操作窗口（注入脚本 + capturePage 截图）。
        mcp-server.js 经 main.js 注入调用，漏进白名单 = 打包后 gui 族报「执行器不可用」。 */
     "mcp-gui-agent.js",
-    /* 开发调试执行器（mtnode_dev）：起一只隔离的调试实例并用 CDP 驱动它（起进程 / 截图 /
-       控制台 / reload / restart）。main.js 的 dsh:dev 与 mcp() 都 require 它，
-       漏进白名单 = 打包后 Cannot find module './dev-agent.js'。 */
+    /* 开发调试执行器（mtnode_dev）：起一只隔离的调试实例并用 CDP 驱动它（起进程 / 截图 / */
     "dev-agent.js",
     /* MCP 的媒体生成执行体（mtnode_generate）：主进程调四路后端（图像 / 语音 / 音乐 / 视频）。
        同样由 main.js 的 mcp() 注入，漏进白名单 = 打包后生成类调用报「执行器不可用」。 */
@@ -216,19 +181,13 @@
     "storage-clean.js",
     "storage-scan-worker.js",
     "speech-store.js",
-    /* 音频 / 视频 → 字幕（内置工具「音频转字幕」）：main.js 与 fn-runtime 的
-       mtnode.subtitle 桥会 require 它，漏进白名单 = 打包后 Cannot find module
-       './media-subtitle.js'（工具一点就报「字幕后端未接线」）。 */
+    /* 音频 / 视频 → 字幕（内置工具「音频转字幕」）：main.js 与 fn-runtime 的 */
     "media-subtitle.js",
     "ai-facts-store.js",
     "activity-store.js",
     "mtnode-agent-skills/**",
     "renderer/**",
-    /* 画布读侧计算内核（canvas-doc/canvas-doc-core.js）：渲染层由 renderer/index.html 以
-       <script src="../canvas-doc/canvas-doc-core.js"> 加载（web 资源，不走 require），主进程 /
-       MCP / 脚本侧 require("canvas-doc/canvas-doc-core.js") 是同一份文件 —— 它不在 renderer/**
-       通配里，漏了这条 = 打包后 require('./canvas-doc/canvas-doc-core.js') 直接
-       Cannot find module（画布读取 / 写入的版本闸整块失效）。 */
+    /* 画布读侧计算内核（canvas-doc/canvas-doc-core.js）：渲染层由 renderer/index.html 以 */
     "canvas-doc/**",
     /* 插件安装窗（独立 BrowserWindow，plugins/main-install.js 加载 install/index.html）：
        漏进白名单 = 打包后点「安装」打不开窗（loadFile ENOENT）。 */
@@ -240,23 +199,13 @@
     "pet/chat-ui/**",
     "yue/**",
     "h3/**",
-    /* MOSS-Music 本地音乐理解（kind mossmusic）：主进程宿主 + 控制台窗 + 预加载桥。
-       漏掉本条 = 打包后 require("./moss-music/main-moss-music.js") 直接
-       Cannot find module，应用起不来。 */
+    /* MOSS-Music 本地音乐理解（kind mossmusic）：主进程宿主 + 控制台窗 + 预加载桥。 */
     "moss-music/**",
-    /* MOSS-TTS-Nano 内置语音（状态栏 TTS 开关）：主进程宿主随包；随包脚手架
-       （推理代码 + 内置 Deepseek 音色 + requirements）走下面的 extraResources。
-       漏掉本条 = 打包后 require("./moss-tts/main-moss-tts.js") 直接
-       Cannot find module，应用起不来。 */
+    /* MOSS-TTS-Nano 内置语音（状态栏 TTS 开关）：主进程宿主随包；随包脚手架 */
     "moss-tts/**",
-    /* DeepSeek 云端语音（节点 deepseek_tts / deepseek_asr + 状态栏两颗按钮的云端档）：
-       主进程宿主 ds-speech/main-ds-speech.js（HTTPS 与 WSS 全在里面，无脚手架、无端口）。
-       漏掉本条 = 打包后 require("./ds-speech/main-ds-speech.js") 直接 Cannot find module。 */
+    /* DeepSeek 云端语音（节点 deepseek_tts / deepseek_asr + 状态栏两颗按钮的云端档）： */
     "ds-speech/**",
-    /* 音频分析后端（节点 audio_spectrum · MT 音频频谱分析）：主进程宿主 audio/main-audio.js
-       （脚手架同步 / venv + numpy / 本机服务起停 / POST /analyze）。随包脚手架
-       audio-pack/app 走下面的 extraResources。
-       漏掉本条 = 打包后 require("./audio/main-audio.js") 直接 Cannot find module，应用起不来。 */
+    /* 音频分析后端（节点 audio_spectrum · MT 音频频谱分析）：主进程宿主 audio/main-audio.js */
     "audio/**",
     "llama/**",
     "breeze/**",
@@ -272,30 +221,18 @@
     "comfy/**",
     "forum/**",
     "dsh/main-dsh.js",
-    /* 网关单文件归档格式（打包侧 dsh/after-pack.cjs 写、运行期 dsh-node.js 读，共用这一份）：
-       主进程 require 它，漏进白名单 = 打包后 Cannot find module './dsh/gateway-archive.cjs'
-       （启动即崩，网关目录根本解析不出来）。 */
+    /* 网关单文件归档格式（打包侧 dsh/after-pack.cjs 写、运行期 dsh-node.js 读，共用这一份）： */
     "dsh/gateway-archive.cjs",
     "dsh/mtnode-llm-creds.js",
-    /* 仓库内部设计 / 说明文档**不随包**（原先是白名单里的两条正选，本轮改成取反）：
-       · dsh/DESIGN.md（约 147KB）是网关与宿主的实现契约，全仓只有**注释**在引用它，
-         运行期没有任何 require / readFile 打开它；
-       · dsh/README.md 是仓库这一层的说明，应用内没有任何入口去打开它（用户看的是 guides/**）。
-       两份都给逆向者提供实现细节（打包方式、归档格式、能力裁剪口径），对终端用户零价值。
-       要改回随包：删掉下面两条 `!` 即可（electron-builder 的 files 取反对显式条目同样生效）。 */
+    /* 仓库内部设计 / 说明文档**不随包**（原先是白名单里的两条正选，本轮改成取反）： */
     "!dsh/DESIGN.md",
     "!dsh/README.md",
     "guides/**",
+    "!guides/manual/_write.mjs",
     /* 安装类技能随包：整目录同步到 DSH_HOME/skills，模型按名 skill 加载（见 dsh/main-dsh.js
        的 INSTALL_SKILL_SOURCES）。下一行是唯一的例外。 */
     "skills/**",
-    /* gateway-capability-install **不随包**（只留在仓库里）：
-       它的正文教的是「按精确版本把剪掉的网关依赖 npm add 回网关树」，属于仓库维护动作
-       （docs/app-size-audit.md §8 与 docs/app-deps-capability.json 才是这条链的真源，而那两份
-       docs 本来就不随包 —— 随包只会给模型一条断链）。做成终端用户手上的现成提示词，等于
-       多一条「往运行时的 node_modules 装代码」的配方，且与 mtnode_app 的插件装卸面互相放大。
-       不随包的实际效果：dsh/main-dsh.js 的 syncInstallSkills 按 existsSync 自然跳过它；
-       老版本已经装进 DSH_HOME/skills 的那一份由同一文件的 RETIRED_INSTALL_SKILLS 在升级后回收。 */
+    /* gateway-capability-install **不随包**（只留在仓库里）： */
     "!skills/gateway-capability-install/**",
     /* 质检模板库（随包内置：文本质检 / 图像质检 / 视频质检 / 音频质检 / 文件质检）：
        节点下拉读的是 <appPath>/qa-templates/*.json，漏进白名单 = 打包后模板下拉是空的。 */
@@ -304,47 +241,25 @@
     "package.json",
     "version",
     "updater.js",
-    /* 全量更新包的分段并发下载器（多连接 Range + 断点续传 + sha512 校验）：updater.js
-       顶层 require 它，漏进白名单 = 打包后 Cannot find module './update-segmented.js'
-       （自更新链整条失效，用户只能手动重装）。 */
+    /* 全量更新包的分段并发下载器（多连接 Range + 断点续传 + sha512 校验）：updater.js */
     "update-segmented.js",
-    /* 退出瞬间交换器（旁路目录 → 正式目录）：updater.js 顶层 require 它，漏进白名单 =
-       打包后 Cannot find module './update-swap.js'（应用起不来）。
-       配套的 helper 正文 update-swap-helper.ps1 也必须带上 —— 主进程退出前把它复制到
-       %LOCALAPPDATA%\MTNodeAIO-update\ 再用 `cmd /c powershell -File` 执行；缺了它前置闸判
-       helper_source_missing，更新只能退回就地覆盖安装（不再有「重启才生效」那一档）。 */
+    /* 退出瞬间交换器（旁路目录 → 正式目录）：updater.js 顶层 require 它，漏进白名单 = */
     "update-swap.js",
     "update-swap-helper.ps1",
-    /* 更新安装期的进度框正文（updater.js 的 showInstallProgress 读它并复制到
-       %LOCALAPPDATA%\MTNodeAIO-update\）：漏进白名单 = 应用退出后依然全静默 20 秒以上，
-       用户以为更新失败去手动点图标（撞上正在被覆盖的安装目录）。 */
+    /* 更新安装期的进度框正文（updater.js 的 showInstallProgress 读它并复制到 */
     "update-progress.ps1",
     "crash-report.js",
     "!pet-pack/**",
     "!smoke.js",
 
-    /* ── 依赖减重（体检工具 scripts/app-deps-usage.mjs 度量；electron-builder 的
-       files 取反规则同样作用于自动收集的 node_modules，见
-       app-builder-lib/out/util/appFileCopier.js computeNodeModuleFileSets）──
-       只剪「本机运行期一定加载不到」的东西：异平台原生二进制、编译中间产物、
-       sourcemap、node-gyp 输入。任何可能被 require 的代码与懒加载分支都不动。
-
-       能力组（@opentelemetry/* · @aws-sdk/* · @smithy/* · @aws-crypto/* ·
-       @mistralai/mistralai · @deepseek-ai/dsh-web-app/-frontend 及其独占下游）
-       实测只存在于 dsh/gateway/node_modules，摘除由 dsh/after-pack.cjs 按
-       docs/app-deps-capability.json 生效，这里**不加**对应取反：根 node_modules
-       里同名的那几个（commander · picomatch · picocolors · escape-string-regexp ·
-       @types/debug）在 app 树入口闭包里仍可达（docs/app-deps-prune.json 的
-       trees.app：live=440.95MB / dead=0），网关树判定不适用于这棵树。 */
+    /* ── 依赖减重（体检工具 scripts/app-deps-usage.mjs 度量；electron-builder 的 */
     "!node_modules/**/prebuilds/{darwin,linux,linuxmusl,freebsd}{,-*}",
     "!node_modules/**/prebuilds/{darwin,linux,linuxmusl,freebsd}*/**",
     "!node_modules/**/prebuilds/win32-arm64{,.node}",
     "!node_modules/**/prebuilds/win32-arm64/**",
     "!node_modules/**/prebuilds/*-arm64*",
     "!node_modules/**/prebuilds/*-arm64*/**",
-    /* sharp 的无原生回退包（8.9MB）：sharp/dist/sharp.cjs 只在拿不到平台原生二进制时才
-       require 它，桌面 win32-x64 上必命中 @img/sharp-win32-x64（18.9MB，保留）→ 永不加载。
-       按包名精确剪，不动 @img/sharp-win32-x64 / sharp 本体。 */
+    /* sharp 的无原生回退包（8.9MB）：sharp/dist/sharp.cjs 只在拿不到平台原生二进制时才 */
     "!node_modules/@img/sharp-wasm32/**",
     "!node_modules/better-sqlite3/deps/**",
     "!node_modules/better-sqlite3/src/**",
@@ -352,9 +267,7 @@
     "!node_modules/uiohook-napi/src/**",
     "!node_modules/**/*.{map,lib,iobj,ipdb,tlog,exp,recipe,vcxproj,vcxproj.filters,sln,gyp,gypi,Makefile2,lastbuildstate}",
     "!node_modules/**/*.d.{ts,cts,mts}",
-    /* pdf.js（pdf-read.js 的唯一内核）：只用 legacy ESM 构建 + 中日韩 CMap + 标准字体 +
-       WASM 解码器，其余（非 legacy 构建 / 给浏览器打包的 web/ / 类型声明 / 演示图）全剪。
-       web/ 与 build/ 是同一份代码的另一套产物，主进程只 import legacy/build/pdf.mjs。 */
+    /* pdf.js（pdf-read.js 的唯一内核）：只用 legacy ESM 构建 + 中日韩 CMap + 标准字体 + */
     "!node_modules/pdfjs-dist/{build,web,types,image_decoders}/**",
     "!node_modules/pdfjs-dist/legacy/{web,types}/**"
   ],
@@ -368,20 +281,12 @@
   ],
   "extraResources": [
     {
-      /* MCP · stdio 桥脚本：外部 MCP 客户端（Claude Code / Cursor）用**系统 Node** 拉起它，
-         而 asar 内路径外部 Node 读不了 —— 所以必须放在 asar 外的 resources/ 根。
-         脚本只 import node 内置模块（fs/os/path + 全局 fetch），随包零依赖。
-         主进程侧路径解析见 mcp-server.js 的 stdioCommand（优先 resourcesDir）。 */
+      /* MCP · stdio 桥脚本：外部 MCP 客户端（Claude Code / Cursor）用**系统 Node** 拉起它， */
       "from": "mcp-stdio.js",
       "to": "mcp-stdio.js"
     },
     {
-      /* Paseo 手机接管（手机端远程接管会话）：Paseo daemon 按 ~/.paseo/config.json 把
-         acp-bridge.mjs 当 ACP provider 子进程拉起 —— 同样是**外部 Node**，asar 内路径
-         读不了。整目录带过去（bridge-info.js 是面板与桥共用的同一份纯函数真源；
-         本轮加上的 ui/ 与 qr.js 也一起带，resources/paseo 是一份**完整**的插件目录，
-         便于从 resources 侧直接排障）。
-         路径解析见 paseo/bridge-info.js 的 bridgePaths（优先 resourcesDir/paseo）。 */
+      /* Paseo 手机接管（手机端远程接管会话）：Paseo daemon 按 ~/.paseo/config.json 把 */
       "from": "paseo",
       "to": "paseo",
       "filter": ["**/*.mjs", "**/*.js", "**/*.html", "**/*.css", "!**/node_modules/**"]
@@ -436,9 +341,7 @@
         "README.md",
         "start_backend.cmd",
         ".gitignore",
-        /* 静默垫片（真源 pack-shims/sitecustomize.py）：后端 spawn 时挂在 PYTHONPATH 最前，
-           进程级给 subprocess / os.system 补 CREATE_NO_WINDOW；漏进白名单 = 打包后装出来的
-           目录里没有它，推理 / 切片里的 ffmpeg 之类又会逐个弹终端窗。 */
+        /* 静默垫片（真源 pack-shims/sitecustomize.py）：后端 spawn 时挂在 PYTHONPATH 最前， */
         "shims/**",
         /* 开发机上跑过一次 python 就会留下 __pycache__：别打进安装包（宿主拷贝侧 copyDirRecursive
            本来就跳过它，这里把打包侧也对齐）。 */
@@ -526,24 +429,14 @@
         "src/**",
         "render.mjs",
         "install.cmd",
-        /* 安装脚本必须随包：宿主（remotion/main-remotion.js）spawn 的就是
-           <pack>/scripts/install.ps1，安装窗的步骤行（node / copy / npm / check）
-           全靠它逐条上报。漏掉 scripts/** 的后果是真实事故：装箱后脚本不存在，
-           宿主复制完脚手架就 spawn 失败，安装窗一条步骤行、一条日志都没有
-           （用户看到的就是「安装失败且没有日志」）。step.ps1 是它的步骤协议库。 */
+        /* 安装脚本必须随包：宿主（remotion/main-remotion.js）spawn 的就是 */
         "scripts/**",
-        /* 渲染脚本的随脚本目录（pack/park-media.mjs）：render.mjs 用静态 import 引它
-           （媒体落地：data URL → <projectDir>/public/<prop>.<ext>）。漏掉 pack/** 的后果是
-           真实事故：装箱后的脚手架没有这一层，宿主复制到安装目录后 `node render.mjs`
-           直接 ERR_MODULE_NOT_FOUND: Cannot find module '<installDir>/pack/park-media.mjs'
-           —— 自检的最低档渲染整块失败。 */
+        /* 渲染脚本的随脚本目录（pack/park-media.mjs）：render.mjs 用静态 import 引它 */
         "pack/**",
         "steps.json",
         "README.md",
         ".gitignore",
-        /* 内置合成模板：主进程 readBuiltinComposition 优先读 <resources>/remotion-pack/
-           portrait-dialogue.tsx（打包态的第一候选）。漏带它的后果是「内置台词卡版面悄悄
-           退回脚手架里那份旧 src/Composition.tsx」—— 画布链路的版式与循环修复因此失效。 */
+        /* 内置合成模板：主进程 readBuiltinComposition 优先读 <resources>/remotion-pack/ */
         "portrait-dialogue.tsx"
       ]
     },
@@ -653,12 +546,7 @@
       ]
     },
     {
-      /* MOSS-Music（OpenMOSS 两个 8B 音乐理解模型，本地 HTTP 8790）：
-         安装窗步骤表（steps.json，供 plugins/main-install.js 通用安装窗）、安装编排
-         （scripts/install.ps1 + step.ps1）、标准库 HTTP 服务（app/server.py）与启动器。
-         venv / source / models / tools（uv、ffmpeg、权重，合计约 48GB）一律不随包：
-         它们只在安装时落到用户选定的安装目录；filter 是正向白名单，漏带 app/** 或
-         scripts/** 的后果就是安装窗一条步骤行都没有、宿主 spawn 直接失败。 */
+      /* MOSS-Music（OpenMOSS 两个 8B 音乐理解模型，本地 HTTP 8790）： */
       "from": "moss-music-pack",
       "to": "moss-music-pack",
       "filter": [
@@ -672,10 +560,7 @@
       ]
     },
     {
-      /* MOSS-TTS-Nano 内置 TTS 脚手架：serve.py 工作进程 + 上游 ONNX 推理代码（已打
-         「不装 torch」补丁）+ 内置 Deepseek 参考音色 + requirements.txt。
-         权重（约 500MB）不随包，首次启用时由主进程从 hf-mirror 下到数据目录。
-         filter 是正向白名单，漏带 app/** 的后果是宿主找不到 serve.py、安装链直接失败。 */
+      /* MOSS-TTS-Nano 内置 TTS 脚手架：serve.py 工作进程 + 上游 ONNX 推理代码（已打 */
       "from": "moss-tts-pack",
       "to": "moss-tts-pack",
       "filter": [
@@ -687,9 +572,7 @@
       ]
     },
     {
-      /* 音频分析脚手架（节点 audio_spectrum）：纯 Python + 只依赖 numpy，无权重、无 GPU。
-         首次点 ▶ 时由主进程整包同步到 <数据目录>/audio-analysis/app 再起服务，
-         filter 是正向白名单，漏带 app/** 的后果是宿主找不到 __main__.py、准备链直接失败。 */
+      /* 音频分析脚手架（节点 audio_spectrum）：纯 Python + 只依赖 numpy，无权重、无 GPU。 */
       "from": "audio-pack",
       "to": "audio-pack",
       "filter": [
@@ -701,9 +584,7 @@
     }
   ],
   "afterPack": "dsh/after-pack.cjs",
-  /* maximum：最高档压缩（nsis 的 LZMA / solid 参数全开），体积比 normal 再小 5–10%，
-     代价只是打包时间更长。differentialPackage 保持 true：差分下载依赖 .blockmap，
-     与压缩档位无关，但两者同时存在时 blockmap 索引会按新压缩产物重算。 */
+  /* maximum：最高档压缩（nsis 的 LZMA / solid 参数全开），体积比 normal 再小 5–10%， */
   "compression": "maximum",
   "electronVersion": "39.8.10",
   "publish": [
