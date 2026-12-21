@@ -91,6 +91,9 @@ desktop.ini
 registry.json
 *.local.json
 sftp.json
+*-mcp-auth.json
+*-mcp-auth.key
+*-mcp-tasks.json
 
 # 桌宠可选包源（入库；勿打进安装包，见 build.json !pet-pack/**）
 # pet-pack/ 保留在仓库，供开发回退安装与 release:pet 打包

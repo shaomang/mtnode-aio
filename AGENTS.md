@@ -5,7 +5,7 @@
 
 ## 运行时硬约束
 
-* **禁止执行任何 `git` 命令**。
+* **常规开发禁止执行 `git` 命令**；仅在执行发版（Release）时，由发版脚本（`E:\dev\tools\release.js` / `scripts/release.mjs`）自动执行 `git add`、`git commit` 与 `git push` 同步 GitHub（不再跳过 `--no-git`）。
 * **不要修改以下路径**：
 
   * 依赖与产物：`node\_modules/`、`dist/`、`dist\_check/`、`.dsh-probe/`、`dsh/gateway/node\_modules/`、`dsh/gateway/pnpm-lock.yaml`
