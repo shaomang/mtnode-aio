@@ -47,10 +47,17 @@ function resolveSnapshotBgColor(canvasEl) {
     }
   } catch (_) {}
   const isLight =
-    typeof document !== "undefined" &&
-    document.body &&
-    document.body.classList &&
-    document.body.classList.contains("theme-light");
+    (typeof window !== "undefined" &&
+      window.MTTheme &&
+      typeof window.MTTheme.isLight === "function" &&
+      window.MTTheme.isLight()) ||
+    (typeof document !== "undefined" &&
+      ((document.documentElement &&
+        document.documentElement.dataset &&
+        document.documentElement.dataset.themeMode === "light") ||
+        (document.body &&
+          document.body.classList &&
+          document.body.classList.contains("theme-light"))));
   return isLight ? "#f4f6f9" : "#0a0e13";
 }
 

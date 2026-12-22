@@ -593,7 +593,8 @@
                   "description": "已下线：只接受 false（关闭旧画布的文本智能模式）；true 会被忽略。"
                 },
                 "bgRmOn": {
-                  "type": "boolean"
+                  "type": "boolean",
+                  "description": "qwenimage_gen：开启原生 RGBA 透明背景直出。"
                 },
                 "globalRefs": {
                   "type": "boolean"

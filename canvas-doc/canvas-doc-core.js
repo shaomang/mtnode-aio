@@ -896,8 +896,6 @@
               ? n.size
               : DEFAULT_IMAGE_SIZE
             : undefined,
-        bgRmOn:
-          n.kind === "proc_image" ? !!n.bgRmOn : undefined,
         imgQuality:
           n.kind === "proc_image" ? String(n.imgQuality || "") : undefined,
         imgBackground:

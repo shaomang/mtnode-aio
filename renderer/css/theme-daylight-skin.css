@@ -2113,6 +2113,32 @@ body.ef-skin.theme-light .prov-group, html[data-theme-mode="light"] :where(body:
   background: rgba(29, 42, 68, 0.02);
   border-color: var(--line);
 }
+body.ef-skin.theme-light .prov-sub-divider, html[data-theme-mode="light"] :where(body:not(.ef-skin)) .prov-sub-divider {
+  background: var(--line);
+}
+body.ef-skin.theme-light .prov-acct-row, html[data-theme-mode="light"] :where(body:not(.ef-skin)) .prov-acct-row,
+body.ef-skin.theme-light .vplat-card, html[data-theme-mode="light"] :where(body:not(.ef-skin)) .vplat-card,
+body.ef-skin.theme-light .vacct-kv, html[data-theme-mode="light"] :where(body:not(.ef-skin)) .vacct-kv {
+  background: rgba(29, 42, 68, 0.025);
+  border-color: var(--line);
+}
+body.ef-skin.theme-light .prov-quota-pill.daily, html[data-theme-mode="light"] :where(body:not(.ef-skin)) .prov-quota-pill.daily,
+body.ef-skin.theme-light .vplat-badge.is-on, html[data-theme-mode="light"] :where(body:not(.ef-skin)) .vplat-badge.is-on {
+  color: #1e7a3d;
+  background: rgba(39, 119, 63, 0.1);
+  border-color: rgba(39, 119, 63, 0.32);
+}
+body.ef-skin.theme-light .prov-quota-pill.main, html[data-theme-mode="light"] :where(body:not(.ef-skin)) .prov-quota-pill.main {
+  color: #0b69a3;
+  background: rgba(11, 105, 163, 0.1);
+  border-color: rgba(11, 105, 163, 0.3);
+}
+body.ef-skin.theme-light .prov-quota-pill.promo, html[data-theme-mode="light"] :where(body:not(.ef-skin)) .prov-quota-pill.promo,
+body.ef-skin.theme-light .vplat-badge.is-warn, html[data-theme-mode="light"] :where(body:not(.ef-skin)) .vplat-badge.is-warn {
+  color: #985918;
+  background: rgba(195, 115, 31, 0.12);
+  border-color: rgba(195, 115, 31, 0.32);
+}
 body.ef-skin.theme-light .pk-badge.pk-mix, html[data-theme-mode="light"] :where(body:not(.ef-skin)) .pk-badge.pk-mix {
   color: #985918;
   border-color: #c3731f;
@@ -2277,12 +2303,6 @@ body.ef-skin.theme-light .n-bgrm-ico, html[data-theme-mode="light"] :where(body:
 }
 body.ef-skin.theme-light .n-matte-toggle.on, html[data-theme-mode="light"] :where(body:not(.ef-skin)) .n-matte-toggle.on {
   box-shadow: 0 0 7px rgba(225, 230, 239, 0.5), 0 0 3px rgba(74, 214, 255, .55);
-}
-body.ef-skin.theme-light .n-bgrm-btn.off, html[data-theme-mode="light"] :where(body:not(.ef-skin)) .n-bgrm-btn.off, body.ef-skin.theme-light .n-bgrm-btn.off:hover, html[data-theme-mode="light"] :where(body:not(.ef-skin)) .n-bgrm-btn.off:hover {
-  background: rgba(225, 230, 239, 0.35);
-}
-body.ef-skin.theme-light .bg-rm-pop, html[data-theme-mode="light"] :where(body:not(.ef-skin)) .bg-rm-pop {
-  box-shadow: 0 12px 36px rgba(29, 42, 68, 0.2);
 }
 body.ef-skin.theme-light .cover-pop, html[data-theme-mode="light"] :where(body:not(.ef-skin)) .cover-pop {
   box-shadow: 0 12px 36px rgba(29, 42, 68, 0.2);

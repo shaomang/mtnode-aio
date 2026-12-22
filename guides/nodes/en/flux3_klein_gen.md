@@ -18,8 +18,7 @@ Feature parity with cloud **Image Generation** (`proc_image`): **text-to-image �
 - **Aspect Ratio**: `1:1` (1024²), `16:9` (1344×768), `3:2` (1248×832), `4:3` (1152×896), `2:3` (832×1248), `3:4` (896×1152), `9:16` (768×1344).
 - **Precision**: `INT8 distilled` (5.6GB diffusion + 4.9GB text encoder, works on 8GB VRAM) · `BF16` (11.1GB + 8.9GB, 24GB VRAM recommended for finer detail).
 - **Steps**: Default **16**, CFG **1.0**, sampler `euler` + `simple`.
-- **Seed / Rolls**: Increments seed by +1 per roll; produces `N` images (or `2N` images when transparent background is enabled).
-- **Transparent Background**: Uses a two-pass difference matte (black background baseline -> white background reference pass -> pixel-difference alpha) with controls for noise floor, edge feathering, and auto-alignment. Best for crisp subjects on clean backgrounds.
+- **Seed / Rolls**: Increments seed by +1 per roll; produces `N` images.
 
 ## Runtime & Troubleshooting
 - Shares the global single-job media lock with local music, speech, video, and avatar nodes.

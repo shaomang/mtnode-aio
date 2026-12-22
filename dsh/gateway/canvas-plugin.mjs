@@ -318,7 +318,7 @@ const NODE_PROPS = {
   outputs: { type: 'array', items: PARAM_ENTRY_SPEC, description: '输出端子表（末位控制出不在表内）。' },
   /* 「文本处理节点转智能节点」已移除：不再暴露 agent 键（只能传 false 关闭旧节点） */
   agent: { type: 'boolean', description: '已下线：只接受 false（关闭旧画布的文本智能模式）；true 会被忽略。' },
-  bgRmOn: { type: 'boolean' },
+  bgRmOn: { type: 'boolean', description: 'qwenimage_gen：开启原生 RGBA 透明背景直出。' },
   globalRefs: { type: 'boolean' },
   auto: { type: 'boolean', description: 'save：上游运行即自动保存。' },
   batch: { type: 'boolean' },

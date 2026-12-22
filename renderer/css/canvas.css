@@ -8362,7 +8362,7 @@
 /* ══ 文本节点（input_text）字号浮层 ══════════════════════════════════════════
    节点头部那颗「A」（renderer/app-canvas.js 的 textNodeFontButton）开这块：
    一根竖着拖的滑杆，按档吸附（往上拖 = 变大），最低一档就是默认 12.5px。
-   外壳口径与 bg-rm-pop 同一套；persistent —— 只走窗内 ✕ / 再点「A」收起，
+   外壳口径与浮层参数面板同一套；persistent —— 只走窗内 ✕ / 再点「A」收起，
    点外部不关（见 AGENTS.md「协作约定」）。 落位与跟随由 app.js 的
    nodePopAnchor / placeNodePop / repositionNodePops 负责（那里有 textFsPop 登记项）。 */
 .text-fs-pop {

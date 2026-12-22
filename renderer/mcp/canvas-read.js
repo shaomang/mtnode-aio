@@ -45,7 +45,7 @@
     "savedPath", "savedPaths", "savedAt", "savedDir", "autoSavePath", "saveAt",
     "boundFromId", "boundSaveId", "portOutputs", "outputPaths", "outputText",
     "messages", "artifacts", "agentSessionId", "refSource", "remotionPct", "promptReview",
-    "wfMeta", "wfParams", "bgRmPairs", "qa", "qaVerdict", "building", "builtAt",
+    "wfMeta", "wfParams", "qa", "qaVerdict", "building", "builtAt",
     "asrText", "aaSummary", "aaDurationSec", "aaSpectrogram", "aaOverlay", "aaJsonPath",
     "judgeResult", "waitReady", "timerNextAt", "formMtime", "formStamp", "appMissing", "appSessionId",
     "videoPortV2", "videoPortV3", "videoPortV4", "videoPortV5", "remotionPortsV2", "qaOutV3",
@@ -99,7 +99,7 @@
       "videoMode", "duration", "outputRes", "outputPath", "execPath",
       "dbNodeId", "dbName", "subFolder", "devPath", "sourceName", "formName",
       "assetId", "assetRel", "assetName", "assetDesc", "popupTitle", "appId", "appTitle",
-      "bgRmTol", "bgRmSoft", "bgRmAlign", "postEnabled", "postInterp",
+      "postEnabled", "postInterp",
     ]);
     if (defaults) {
       for (const k of Object.keys(defaults)) keys.add(k);

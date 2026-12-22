@@ -3223,22 +3223,26 @@ function nsProviderModelFields(ctx, node) {
       /* 状态后缀分两种叫法（已停用 / 余额不足）：与设置页角标同一口径 */
       const st =
         typeof providerStateText === "function" ? providerStateText(p) : "";
+      const isMcpPlat =
+        typeof isMcpVideoType === "function" && isMcpVideoType(String((p && p.type) || ""));
       o.textContent =
         p.name +
         (st
           ? " · " + st
-          : providerKinds(S.config, p).length > 1
-            ? " · " +
-              I18n.t(
-                kind === "music"
-                  ? "音乐模型"
-                  : kind === "video"
-                    ? "视频模型"
-                    : kind === "image"
-                      ? "图像模型"
-                      : "文本模型",
-              )
-            : "");
+          : kind === "image" && isMcpPlat
+            ? " · " + I18n.t("MCP 平台")
+            : providerKinds(S.config, p).length > 1
+              ? " · " +
+                I18n.t(
+                  kind === "music"
+                    ? "音乐模型"
+                    : kind === "video"
+                      ? "视频模型"
+                      : kind === "image"
+                        ? "图像模型"
+                        : "文本模型",
+                )
+              : "");
       if (p.id === node.providerId) o.selected = true;
       provSel.appendChild(o);
     }
@@ -3357,6 +3361,14 @@ function nsApiSummary(node) {
     );
   } else {
     parts.push((p && p.name) || I18n.t("（未选择服务商）"));
+    if (
+      node.kind === "proc_image" &&
+      p &&
+      typeof isMcpVideoType === "function" &&
+      isMcpVideoType(String(p.type || ""))
+    ) {
+      parts.push(I18n.t("MCP 平台"));
+    }
     if (node.model) parts.push(String(node.model));
   }
   if (node.kind === "proc_image") {
@@ -3610,6 +3622,20 @@ registerNodeSettingsForm("proc_image", {
   build: (ctx) => {
     const node = ctx.node;
     nsProviderModelFields(ctx, node);
+    const imgProv = ((S.config && S.config.providers) || []).find(
+      (p) => p && p.id === node.providerId,
+    );
+    if (
+      imgProv &&
+      typeof isMcpVideoType === "function" &&
+      isMcpVideoType(String(imgProv.type || ""))
+    ) {
+      ctx.hint(
+        I18n.t(
+          "MCP 平台模型（账号额度计费 · 经平台 MCP 异步出图，区别于纯 API 模型；尺寸将自动映射为平台支持的比例/分辨率，暂不支持 OpenAI 蒙版局部重绘与直出透明背景）",
+        ),
+      );
+    }
     /* 尺寸表真源 IMAGE_SIZES（gpt-image-2-vip · auto 或 30 档） */
     const selS = document.createElement("select");
     for (const s of IMAGE_SIZES) {
@@ -3668,13 +3694,12 @@ registerNodeSettingsForm("proc_image", {
     selB.value = node.imgBackground || "";
     selB.addEventListener("change", () => {
       node.imgBackground = selB.value;
-      /* 选「透明」= 直出 Alpha：顺手关掉差分抠图（其按钮同时被禁用） */
       if (typeof normalizeImgParams === "function") normalizeImgParams(node);
       ctx.commit({ rerender: true });
     });
     ctx.field(I18n.t("背景 Background"), selB, {
       tip: I18n.t(
-        "背景选「透明」时，运行会在提示词末尾自动补上「背景必须为真透明通道」的要求，并禁用头部的差分透明算法按钮（接口已直出 Alpha，双通道抠图纯属多花 2 倍 Token）。注意编辑接口的透明是「重绘去背」，不是精确抠像。",
+        "背景选「透明」时，运行会在提示词末尾自动补上「背景必须为真透明通道」的要求（接口直出 Alpha PNG）。注意编辑接口的透明是「重绘去背」，不是精确抠像。",
       ),
     });
     ctx.field(I18n.t("蒙版局部重绘"), null, {
@@ -3703,7 +3728,9 @@ registerNodeSettingsForm("proc_video", {
       pType === "video_libtv_mcp" ||
       pType === "video_runninghub_mcp" ||
       pType === "video_vidu_mcp" ||
-      pType === "video_jimeng_mcp";
+      pType === "video_jimeng_mcp" ||
+      pType === "video_tapnow_mcp" ||
+      pType === "video_updream_mcp";
     const isMagi2 = pType === "video_magi2";
 
     /* 素材角色模式 */
@@ -4854,6 +4881,193 @@ async function refreshSunoQuota(force) {
   return S._sunoQuota.data;
 }
 
+/* ── 节点 Body 顶端平台额度条（所有支持查额度的 MCP 平台共用） ── */
+const _nodePlatQuotaInFlight = new Map();
+function platformSupportsNodeQuota(prov) {
+  if (!prov || typeof prov !== "object") return false;
+  const t = String(prov.type || "").trim();
+  const isMcp =
+    typeof isMcpVideoType === "function"
+      ? isMcpVideoType(t)
+      : t === "video_kling_mcp" ||
+        t === "video_libtv_mcp" ||
+        t === "video_runninghub_mcp" ||
+        t === "video_vidu_mcp" ||
+        t === "video_jimeng_mcp" ||
+        t === "video_tapnow_mcp" ||
+        t === "video_updream_mcp";
+  if (!isMcp) return false;
+  // 确认官方 MCP 暂不支持查额的平台，以及无余额接口的火山方舟 API 通道不显示
+  if (t === "video_libtv_mcp" || t === "video_vidu_mcp") return false;
+  if (t === "video_jimeng_mcp" && (!prov.videoChannel || prov.videoChannel === "ark")) return false;
+  return true;
+}
+function getSharedPlatformQuotaCache() {
+  if (typeof _videoPlatformStatusCache !== "undefined" && _videoPlatformStatusCache) {
+    return _videoPlatformStatusCache;
+  }
+  if (typeof S === "object" && S) {
+    if (!S._platformQuotaCache) S._platformQuotaCache = new Map();
+    return S._platformQuotaCache;
+  }
+  return new Map();
+}
+function formatNodePlatformQuotaText(prov, st) {
+  if (!st) return { text: I18n.t("额度加载中…"), title: "" };
+  if (st.fallbackNoIpc) return { text: I18n.t("额度暂不可用"), title: "" };
+  if (st.ok === false && !st.loggedIn) return { text: I18n.t("额度暂不可用"), title: String(st.error || "") };
+  if (st.expired) return { text: I18n.t("授权已过期"), title: String(st.error || "") };
+  if (!st.loggedIn) return { text: I18n.t("未登录 ") + String((prov && prov.name) || ""), title: "" };
+  if (typeof formatVideoPlatformQuotaSummary === "function") {
+    const sum = formatVideoPlatformQuotaSummary(prov, st);
+    const nonMuted = (sum.pills || []).filter((x) => x && x.kind !== "muted");
+    if (nonMuted.length) {
+      const tip = (sum.detailRows || []).map((r) => r.label + ": " + r.value).join("\n");
+      const tier = (st.account && st.account.tier) || (st.credits && st.credits.membershipTypeDescription) || "";
+      const parts = nonMuted.map((x) => x.text);
+      if (tier) parts.push(String(tier));
+      return { text: parts.join(" · "), title: tip || parts.join(" · ") };
+    }
+  }
+  const cr = st.credits && typeof st.credits === "object" ? st.credits : null;
+  if (cr) {
+    const val =
+      cr.availableRemainCredits ??
+      cr.balance ??
+      cr.balance_credits ??
+      cr.remainingCredits ??
+      cr.creditBalance ??
+      cr.remaining_tapies ??
+      cr.credits;
+    if (val !== undefined && val !== null && String(val).trim() !== "") {
+      const unit = cr.unit || I18n.t("积分");
+      return { text: unit + " " + String(val), title: unit + ": " + String(val) };
+    }
+  }
+  return { text: I18n.t("暂未返回额度"), title: String((prov && prov.name) || "") };
+}
+function paintNodePlatformQuotaEl(el) {
+  if (!el) return;
+  const pid = String((el.dataset && el.dataset.providerId) || "");
+  if (!pid) return;
+  const prov = ((typeof S === "object" && S && S.config && S.config.providers) || []).find(
+    (p) => p && String(p.id) === pid,
+  );
+  const cache = getSharedPlatformQuotaCache();
+  const entry = cache.get(pid);
+  const fallbackCache =
+    prov && prov.acctCache && (prov.acctCache.loggedIn || prov.acctCache.expired) ? prov.acctCache : null;
+  const formatted = formatNodePlatformQuotaText(prov, (entry && entry.st) || fallbackCache);
+  el.textContent = formatted.text;
+  el.title = formatted.title || formatted.text;
+}
+async function refreshNodePlatformQuota(prov, force) {
+  if (!prov || !prov.id || !platformSupportsNodeQuota(prov)) return null;
+  const cache = getSharedPlatformQuotaCache();
+  const cur = cache.get(prov.id);
+  if (!force && cur && cur.st && Date.now() - cur.fetchedAt < 60000) return cur.st;
+  if (_nodePlatQuotaInFlight.has(prov.id)) return await _nodePlatQuotaInFlight.get(prov.id);
+  const isKling = prov.type === "video_kling_mcp";
+  const hasApi = isKling
+    ? !!(typeof window !== "undefined" && window.api && window.api.klingMcpStatus)
+    : !!(typeof window !== "undefined" && window.api && window.api.videoMcpStatus);
+  if (!hasApi) return null;
+  const task = (async () => {
+    try {
+      const payload = isKling
+        ? {
+            providerId: prov.id,
+            baseUrl: prov.baseUrl,
+            videoChannel: prov.videoChannel,
+            refresh: !!force,
+          }
+        : {
+            type: prov.type,
+            providerId: prov.id,
+            baseUrl: prov.baseUrl,
+            videoChannel: prov.videoChannel,
+            apiKey: prov.apiKey || "",
+            refresh: !!force,
+          };
+      const st = isKling
+        ? await window.api.klingMcpStatus(payload)
+        : await window.api.videoMcpStatus(payload);
+      const norm = st || { ok: false, loggedIn: false };
+      if (
+        norm.ok === false &&
+        !norm.loggedIn &&
+        !norm.expired &&
+        prov.acctCache &&
+        (prov.acctCache.loggedIn || prov.acctCache.expired)
+      ) {
+        const kept = Object.assign(
+          { ok: true, fromCache: true, stale: true, lastError: norm.error || "" },
+          prov.acctCache,
+        );
+        cache.set(prov.id, { st: kept, fetchedAt: Date.now() });
+        return kept;
+      }
+      cache.set(prov.id, { st: norm, fetchedAt: Date.now() });
+      if (typeof persistVideoPlatformAcctCache === "function") {
+        persistVideoPlatformAcctCache(prov, norm);
+      }
+      return norm;
+    } catch (e) {
+      const errMsg = String((e && e.message) || e);
+      if (prov.acctCache && (prov.acctCache.loggedIn || prov.acctCache.expired)) {
+        const kept = Object.assign(
+          { ok: true, fromCache: true, stale: true, lastError: errMsg },
+          prov.acctCache,
+        );
+        cache.set(prov.id, { st: kept, fetchedAt: Date.now() });
+        return kept;
+      }
+      const failSt = { ok: false, loggedIn: false, error: errMsg };
+      cache.set(prov.id, { st: failSt, fetchedAt: Date.now() });
+      return failSt;
+    } finally {
+      _nodePlatQuotaInFlight.delete(prov.id);
+      try {
+        document.querySelectorAll(".n-plat-quota-text").forEach((el) => {
+          if (String((el.dataset && el.dataset.providerId) || "") === String(prov.id)) {
+            paintNodePlatformQuotaEl(el);
+          }
+        });
+      } catch {}
+    }
+  })();
+  _nodePlatQuotaInFlight.set(prov.id, task);
+  return await task;
+}
+function buildNodePlatformQuotaBar(node) {
+  if (!node || (node.kind !== "proc_video" && node.kind !== "proc_image")) return null;
+  const prov = ((typeof S === "object" && S && S.config && S.config.providers) || []).find(
+    (p) => p && String(p.id) === String(node.providerId || ""),
+  );
+  if (!platformSupportsNodeQuota(prov)) return null;
+  const bar = document.createElement("div");
+  bar.className = "n-plat-quota-bar";
+  const txt = document.createElement("span");
+  txt.className = "hint n-plat-quota-text";
+  txt.dataset.providerId = String(prov.id);
+  paintNodePlatformQuotaEl(txt);
+  const refBtn = document.createElement("button");
+  refBtn.type = "button";
+  refBtn.className = "mini n-plat-quota-ref";
+  refBtn.textContent = "↻";
+  refBtn.title = I18n.t("刷新平台额度");
+  refBtn.addEventListener("mousedown", (ev) => ev.stopPropagation());
+  refBtn.onclick = (ev) => {
+    ev.stopPropagation();
+    txt.textContent = I18n.t("刷新中…");
+    void refreshNodePlatformQuota(prov, true);
+  };
+  bar.appendChild(txt);
+  bar.appendChild(refBtn);
+  void refreshNodePlatformQuota(prov, false);
+  return bar;
+}
+
 function openSunoTrackDetailDialog(node, track, opts) {
   if (!track) return;
   const o = opts && typeof opts === "object" ? opts : {};
@@ -5352,7 +5566,7 @@ registerNodeSettingsForm("suno_gen", {
       stArea.className = "n-text";
       stArea.placeholder = "indie folk, warm acoustic guitar, soft vocals";
       stArea.value = String(node.sunoStyle || "");
-      stArea.style.cssText = "width:100%;min-height:72px;max-height:260px;resize:vertical;font-size:12px;line-height:1.45";
+      stArea.style.cssText = "width:100%;flex:0 0 auto;box-sizing:border-box;min-height:72px;max-height:260px;resize:vertical;overflow-y:auto;font-size:12px;line-height:1.45";
       stArea.oninput = () => {
         node.sunoStyle = stArea.value;
         ctx.commit({ rerender: true });
@@ -11224,7 +11438,6 @@ function nodeElement(node) {
       head.appendChild(makeVideoPromptEditorBtn(node));
     }
     if (node.kind === "proc_image") {
-      head.appendChild(bgRmButtonEl(node));
       /* 画幅锁定：菜单栏小按钮，与首参考图保持一致长宽比（补边生图 → 出图裁回） */
       head.appendChild(ratioLockButtonEl(node));
       /* 蒙版局部重绘：单击开 / 关（首次开启先开编辑器画蒙版），右键打开蒙版编辑器。
@@ -14527,7 +14740,7 @@ function procOutPanelEl(node, r, liveDsh, opts) {
           img.dataset.path,
           ((r && r.ranAt) || node.ranAt || 0) + ":" + idx + ":" + img.dataset.path,
         );
-        if (node.bgRmOn) img.classList.add("bg-rm-preview");
+        if ((node.kind === "qwenimage_gen" && node.bgRmOn) || (typeof imgAlphaBgOn === "function" && imgAlphaBgOn(node))) img.classList.add("bg-rm-preview");
         bindImgSaveAs(img);
         bindImagePreview(img, img.dataset.path, x.title);
         rr.appendChild(img);
@@ -14570,7 +14783,7 @@ function procOutPanelEl(node, r, liveDsh, opts) {
       img.dataset.path,
       (r.ranAt || node.ranAt || 0) + ":" + img.dataset.path,
     );
-    if (node.bgRmOn) img.classList.add("bg-rm-preview");
+    if ((node.kind === "qwenimage_gen" && node.bgRmOn) || (typeof imgAlphaBgOn === "function" && imgAlphaBgOn(node))) img.classList.add("bg-rm-preview");
     bindImgSaveAs(img);
     bindImagePreview(img, img.dataset.path, node.title || I18n.t("输出图像"));
     out.appendChild(img);
@@ -15152,6 +15365,8 @@ function browsePromptViewEl(node) {
 function browseProcBody(node, body) {
   const pv = browsePromptViewEl(node);
   if (!pv) return false;
+  const qBar = buildNodePlatformQuotaBar(node);
+  if (qBar) body.appendChild(qBar);
   const row = document.createElement("div");
   row.className = "n-proc-row";
   const left = document.createElement("div");
@@ -18680,6 +18895,8 @@ function buildBody(node, body) {
     node.kind === "proc_video" ||
     node.kind === "agent_task"
   ) {
+    const qBar = buildNodePlatformQuotaBar(node);
+    if (qBar) body.appendChild(qBar);
     const row = document.createElement("div");
     row.className = "n-proc-row";
     const left = document.createElement("div");
@@ -20066,6 +20283,73 @@ function buildBody(node, body) {
       }
     };
 
+    // 显式关闭 .n-text 的 flex:1（flex-basis:0% 会盖掉 height 导致纵向拖拽无效），并补缩放感知底边拖条 + ResizeObserver
+    const wireSunoResizableTextarea = (ta, heightKey, minH, maxH, fontSize, lineHeight) => {
+      const savedH = Number(node[heightKey]);
+      const initH = Number.isFinite(savedH) && savedH >= minH ? Math.min(maxH, Math.round(savedH)) : minH;
+      ta.style.cssText =
+        "width:100%;flex:0 0 auto;box-sizing:border-box;" +
+        "min-height:" + minH + "px;max-height:" + maxH + "px;height:" + initH + "px;" +
+        "resize:vertical;overflow-y:auto;font-size:" + fontSize + ";line-height:" + lineHeight;
+      ta.addEventListener("mousedown", (ev) => ev.stopPropagation());
+      ta.addEventListener("wheel", (ev) => {
+        if (ta.scrollHeight > ta.clientHeight + 1) ev.stopPropagation();
+      }, { passive: true });
+      const persistH = (h) => {
+        const clamped = Math.max(minH, Math.min(maxH, Math.round(Number(h) || 0)));
+        if (clamped >= minH && node[heightKey] !== clamped) {
+          node[heightKey] = clamped;
+          if (typeof scheduleSave === "function") scheduleSave();
+        }
+      };
+      if (typeof ResizeObserver === "function") {
+        let roMounted = false;
+        let roTimer = null;
+        const ro = new ResizeObserver(() => {
+          const h = ta.offsetHeight;
+          if (!h) return;
+          if (!roMounted) {
+            roMounted = true;
+            return;
+          }
+          if (roTimer) clearTimeout(roTimer);
+          roTimer = setTimeout(() => {
+            roTimer = null;
+            if (ta.isConnected && ta.offsetHeight >= minH) persistH(ta.offsetHeight);
+          }, 80);
+        });
+        ro.observe(ta);
+      }
+      const wrap = document.createElement("div");
+      wrap.className = "suno-ta-wrap";
+      wrap.style.flexShrink = "0";
+      wrap.appendChild(ta);
+      const handle = document.createElement("div");
+      handle.className = "suno-ta-resize";
+      handle.title = I18n.t("上下拖拽调整高度");
+      handle.addEventListener("mousedown", (ev) => {
+        ev.stopPropagation();
+        ev.preventDefault();
+        const startY = ev.clientY;
+        const startH = Math.max(minH, ta.offsetHeight || initH);
+        const onMove = (mv) => {
+          const zoom =
+            typeof S === "object" && S && S.cam && Number(S.cam.z) > 0 ? Number(S.cam.z) : 1;
+          const nextH = Math.max(minH, Math.min(maxH, Math.round(startH + (mv.clientY - startY) / zoom)));
+          ta.style.height = nextH + "px";
+        };
+        const onUp = () => {
+          window.removeEventListener("mousemove", onMove);
+          window.removeEventListener("mouseup", onUp);
+          persistH(ta.offsetHeight || startH);
+        };
+        window.addEventListener("mousemove", onMove);
+        window.addEventListener("mouseup", onUp);
+      });
+      wrap.appendChild(handle);
+      return wrap;
+    };
+
     // 1. Lyrics (Port 0)
     sunoScroll.appendChild(mkFieldHead(I18n.t("歌词（Lyrics）"), wLyrics));
     const promptInp = document.createElement("textarea");
@@ -20073,46 +20357,30 @@ function buildBody(node, body) {
     promptInp.placeholder = isInstr
       ? I18n.t("纯音乐模式：可留空，或写段落/编曲结构提示…")
       : I18n.t("输入歌词或段落结构提示…");
-    promptInp.style.cssText = "width:100%;min-height:72px;max-height:360px;resize:vertical;font-size:11.5px;line-height:1.45";
-    if (Number(node._sunoPromptH) >= 56) promptInp.style.height = Math.round(Number(node._sunoPromptH)) + "px";
+    const promptWrap = wireSunoResizableTextarea(promptInp, "_sunoPromptH", 72, 360, "11.5px", "1.45");
     applyWiredFieldStyle(promptInp, wLyrics, node.prompt);
-    promptInp.addEventListener("mousedown", (ev) => ev.stopPropagation());
-    promptInp.addEventListener("mouseup", () => {
-      if (promptInp.offsetHeight >= 56 && node._sunoPromptH !== promptInp.offsetHeight) {
-        node._sunoPromptH = promptInp.offsetHeight;
-        if (typeof scheduleSave === "function") scheduleSave();
-      }
-    });
     if (!wLyrics.wired) {
       promptInp.oninput = () => {
         node.prompt = promptInp.value;
         if (typeof scheduleSave === "function") scheduleSave();
       };
     }
-    sunoScroll.appendChild(promptInp);
+    sunoScroll.appendChild(promptWrap);
 
     // 2. Styles (Port 1) — resizable textarea
     sunoScroll.appendChild(mkFieldHead(I18n.t("风格（Styles）"), wStyle));
     const styleInp = document.createElement("textarea");
     styleInp.className = "n-text";
     styleInp.placeholder = I18n.t("风格标签与音色描述，如 indie folk, warm nylon guitar, 76 BPM");
-    styleInp.style.cssText = "width:100%;min-height:68px;max-height:360px;resize:vertical;font-size:11.5px;line-height:1.45";
-    if (Number(node._sunoStyleH) >= 56) styleInp.style.height = Math.round(Number(node._sunoStyleH)) + "px";
+    const styleWrap = wireSunoResizableTextarea(styleInp, "_sunoStyleH", 68, 360, "11.5px", "1.45");
     applyWiredFieldStyle(styleInp, wStyle, node.sunoStyle);
-    styleInp.addEventListener("mousedown", (ev) => ev.stopPropagation());
-    styleInp.addEventListener("mouseup", () => {
-      if (styleInp.offsetHeight >= 56 && node._sunoStyleH !== styleInp.offsetHeight) {
-        node._sunoStyleH = styleInp.offsetHeight;
-        if (typeof scheduleSave === "function") scheduleSave();
-      }
-    });
     if (!wStyle.wired) {
       styleInp.oninput = () => {
         node.sunoStyle = styleInp.value;
         if (typeof scheduleSave === "function") scheduleSave();
       };
     }
-    sunoScroll.appendChild(styleInp);
+    sunoScroll.appendChild(styleWrap);
 
     // 3. Collapsible Advanced section (default collapsed, matching Suno Web)
     const advOpen = !!node._sunoAdvOpen;
@@ -20170,16 +20438,15 @@ function buildBody(node, body) {
       const negInp = document.createElement("textarea");
       negInp.className = "n-text";
       negInp.placeholder = I18n.t("要排除的元素，如 vocals, drums, distortion");
-      negInp.style.cssText = "width:100%;min-height:42px;max-height:140px;resize:vertical;font-size:11px;line-height:1.4";
+      const negWrap = wireSunoResizableTextarea(negInp, "_sunoNegH", 42, 180, "11px", "1.4");
       applyWiredFieldStyle(negInp, wNeg, node.sunoNegativeTags);
-      negInp.addEventListener("mousedown", (ev) => ev.stopPropagation());
       if (!wNeg.wired) {
         negInp.oninput = () => {
           node.sunoNegativeTags = negInp.value;
           if (typeof scheduleSave === "function") scheduleSave();
         };
       }
-      negBox.appendChild(negInp);
+      negBox.appendChild(negWrap);
       advPanel.appendChild(negBox);
 
       // Title (Port 3)

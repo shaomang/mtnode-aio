@@ -5,7 +5,7 @@
  *   · 端子 0 = 提示词入口（接线即提示词，支持 @ 引用 / Tag / 全局广播图）；
  *     端子 1 = 参考图（可接多张，最多 10 张，接了就是图像编辑）；端子 2 = 控制入。
  *   · 输出 0 = 图像（{kind:"image", path}），输出 1 = 控制出（出图完成后触发）。
- *   · 抽卡 1–10 次、种子 +1 摇数、蒙版局部重绘、透明背景双通道差分抠图，
+ *   · 抽卡 1–10 次、种子 +1 摇数、蒙版局部重绘、原生 RGBA 透明背景直出，
  *     这四项与云端文生图是同一套语义（同一批共享函数），只是把请求换成宿主。
  *
  * 与云端不同的地方（本机后端决定的）：
@@ -14,8 +14,7 @@
  *     不再有服务商 size 列表 / 画幅锁定 / 质量与背景直传参数。
  *   · 蒙版重绘由 ComfyUI 原生做（VAEEncode + SetLatentNoiseMask），出图后仍按蒙版把
  *     未涂抹区域的像素换回底图（官方口径的后处理，见 qwenimageRestickMask）。
- *   · 透明背景 = 两通道（先黑底基准、再拿基准当唯一参考图换纯白），2N 张图；
- *     Flux 没有「直出 Alpha」的参数，所以只有差分这一条路。
+ *   · 透明背景 = 原生单遍 RGBA 直出（PNG 自带真实 Alpha）。
  */
 
 /** 比例桶 → 像素（32 的倍数；与宿主 buildGraph 的 align32 一致）。
@@ -98,7 +97,6 @@ function qwenimageNormalize(node) {
   if (node.maskOn == null) node.maskOn = false;
   if (node.bgRmOn == null) node.bgRmOn = false;
 
-  if (!Array.isArray(node.bgRmPairs)) node.bgRmPairs = [];
   return node;
 }
 
@@ -527,7 +525,7 @@ async function playQwenImageNode(node, quiet) {
       }
       renderCanvas();
 
-      /* 第 1 次：黑底基准（或普通出图 / 蒙版重绘） */
+      /* 单遍出图（可选原生 RGBA 透明背景 / 蒙版重绘） */
       const prompt1 =
         (matteOn ? qwenimageMatteWrap(basePrompt) : basePrompt) + (maskOn ? qwenimageMaskSuffix(node) : "");
       const r1 = await call(prompt1, refs, seed, maskOn);

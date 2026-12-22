@@ -147,6 +147,93 @@ const MUSIC_MODEL_MARKERS = [
   "chirp-crow",
 ];
 
+const MCP_VIDEO_TYPES = new Set([
+  "video_kling_mcp",
+  "video_libtv_mcp",
+  "video_runninghub_mcp",
+  "video_vidu_mcp",
+  "video_jimeng_mcp",
+  "video_tapnow_mcp",
+  "video_updream_mcp",
+]);
+
+function isMcpVideoType(t) {
+  return MCP_VIDEO_TYPES.has(lower(t));
+}
+
+/* 明确的图像生成模型特征词：用来把「平台名 + image」的模型（如 kling-image-v4_0、
+   tapnow-image-auto、doubao-seedream-3-0）归入 image，避免被平台视频前缀（kling/tapnow）吞掉。
+   注意排除 image-to-video / i2v / *-video-*。 */
+const EXPLICIT_IMAGE_MODEL_MARKERS = [
+  "-image",
+  "_image",
+  "image-",
+  "image_",
+  "image-gen",
+  "text-to-image",
+  "image-to-image",
+  "txt2img",
+  "img2img",
+  "t2i",
+  "i2i",
+  "seedream",
+  "seededit",
+  "kolors",
+  "flux",
+  "sdxl",
+  "midjourney",
+  "imagen",
+  "gpt-image",
+  "gpt_image",
+  "qwen-image",
+  "qwen_image",
+  "hidream",
+  "ideogram",
+  "recraft",
+  "nano-banana",
+  "imagemax",
+  "anycook",
+  "image_n_",
+  "image_2",
+  "image_v8",
+  "nebula-",
+  "lib-prism",
+  "lib-image",
+  "rhart-image",
+  "text-image-",
+  "mj-niji",
+  "minimax-h3-image",
+  "tap-nano",
+  "tap-image",
+];
+
+function isExplicitImageModel(modelId) {
+  const id = lower(modelId);
+  if (!id) return false;
+  if (
+    id.includes("image-to-video") ||
+    id.includes("image_to_video") ||
+    id.includes("i2v") ||
+    id.includes("t2v") ||
+    id.includes("v2v") ||
+    id.includes("r2v") ||
+    id.includes("-video") ||
+    id.includes("_video") ||
+    id.includes("video-") ||
+    id.includes("video_") ||
+    id.includes("seedance") ||
+    id.includes("sora") ||
+    id.includes("veo") ||
+    id.includes("happywan") ||
+    id.includes("magi-2") ||
+    id.includes("hailuo") ||
+    id.includes("runway")
+  ) {
+    return false;
+  }
+  return EXPLICIT_IMAGE_MODEL_MARKERS.some((m) => id.includes(m));
+}
+
 /* ── 视频模型家族特征词（小写子串匹配） ──
    优先于 IMAGE_MODEL_MARKERS / TEXT_MODEL_MARKERS 检查：
    像 happywan / magi-2 / wan2.6-t2v / sora / veo 等明确属于视频生成的模型，
@@ -169,6 +256,8 @@ const VIDEO_MODEL_MARKERS = [
   "viduq",
   "seedance",
   "dreamina",
+  "tapnow",
+  "updream",
   "hailuo",
   "minimax-video",
   "video-01",
@@ -195,6 +284,13 @@ const VIDEO_MODEL_MARKERS = [
   "wanx2.1",
   "wan-video",
   "wanx-video",
+  "happyhorse",
+  "wan_3",
+  "wan3",
+  "star-video",
+  "text-video-",
+  "image-video-",
+  "sparkvideo",
 ];
 
 function lower(v) {
@@ -207,6 +303,7 @@ function lower(v) {
 function inferModelKind(modelId) {
   const id = lower(modelId);
   if (!id) return KIND_TEXT;
+  if (isExplicitImageModel(id)) return KIND_IMAGE;
   if (VIDEO_MODEL_MARKERS.some((m) => id.includes(m))) return KIND_VIDEO;
   if (MUSIC_MODEL_MARKERS.some((m) => id.includes(m))) return KIND_MUSIC;
   if (!IMAGE_MODEL_MARKERS.some((m) => id.includes(m))) return KIND_TEXT;
@@ -228,33 +325,52 @@ function inferModelKind(modelId) {
   return TEXT_MODEL_MARKERS.some((m) => id.includes(m)) ? KIND_TEXT : KIND_IMAGE;
 }
 
-/* 手工覆盖表读取：S.config.modelKinds = { [providerId]: { [modelId]: "text"|"image"|"video" } } */
+/* 手工覆盖表读取：优先 config.modelKinds[providerId][modelId]，其次回落服务商自带 prov.modelKinds[modelId] */
 function modelKindOverride(cfg, providerId, modelId) {
+  const mid = String(modelId || "");
+  const pid = String(providerId || "");
   const all = (cfg && cfg.modelKinds) || null;
-  if (!all) return "";
-  const per = all[String(providerId || "")];
-  if (!per) return "";
-  const v = lower(per[String(modelId || "")]);
-  return v === KIND_TEXT || v === KIND_IMAGE || v === KIND_VIDEO || v === KIND_MUSIC ? v : "";
+  if (all) {
+    const per = all[pid];
+    if (per) {
+      const v = lower(per[mid]);
+      if (v === KIND_TEXT || v === KIND_IMAGE || v === KIND_VIDEO || v === KIND_MUSIC) return v;
+    }
+  }
+  if (cfg && Array.isArray(cfg.providers) && pid) {
+    const p = cfg.providers.find((x) => x && String(x.id) === pid);
+    if (p && p.modelKinds && typeof p.modelKinds === "object") {
+      const pv = lower(p.modelKinds[mid]);
+      if (pv === KIND_TEXT || pv === KIND_IMAGE || pv === KIND_VIDEO || pv === KIND_MUSIC) return pv;
+    }
+  }
+  return "";
 }
 
-/* 单个模型形态的唯一入口：手工覆盖 > music_* 服务商归类 > 自动识别 */
+/* 单个模型形态的唯一入口：手工/平台元数据覆盖 > music_* / video_* 服务商归类 > 自动识别 */
 function modelKindOf(cfg, providerId, modelId) {
   const ov = modelKindOverride(cfg, providerId, modelId);
   if (ov) return ov;
   if (cfg && Array.isArray(cfg.providers) && providerId != null && providerId !== "") {
     const p = cfg.providers.find((x) => x && String(x.id) === String(providerId));
     if (p && lower(p.type).startsWith("music_")) return KIND_MUSIC;
+    if (p && lower(p.type).startsWith("video_")) {
+      return isExplicitImageModel(modelId) ? KIND_IMAGE : KIND_VIDEO;
+    }
   }
   return inferModelKind(modelId);
 }
 
-/* 服务商「形态」：显式 video_* 类型 ⇒ video；显式 image_* 类型 ⇒ image；显式 text_openai ⇒ text
-   （若混挂图像或视频模型则一并包含）；其余未设 type 的自定义服务商按模型识别结果判定。 */
+/* 服务商「形态」：video_* 服务商始终含 video，若其中含图像模型（如 MCP 平台的 image 工具）则一并含 image；
+   显式 image_* 类型 ⇒ image；显式 text_openai ⇒ text（若混挂其它形态一并包含）。 */
 function providerKinds(cfg, prov) {
   const p = prov || {};
   const t = lower(p.type);
-  if (t.startsWith("video_")) return [KIND_VIDEO];
+  if (t.startsWith("video_")) {
+    const models = providerModelFilter(p, p.models);
+    const hasImg = models.some((m) => modelKindOf(cfg, p.id, m) === KIND_IMAGE);
+    return hasImg ? [KIND_VIDEO, KIND_IMAGE] : [KIND_VIDEO];
+  }
   if (t.startsWith("music_")) return [KIND_MUSIC];
   if (t.startsWith("image_")) return [KIND_IMAGE];
   const models = Array.isArray(p.models) ? p.models : [];
@@ -290,6 +406,9 @@ function modelsOfKind(cfg, prov, kind) {
       const ov = modelKindOverride(cfg, prov.id, m);
       return kind === KIND_MUSIC ? !ov || ov === KIND_MUSIC : ov === kind;
     });
+  }
+  if (prov && lower(prov.type).startsWith("video_")) {
+    return list.filter((m) => modelKindOf(cfg, prov.id, m) === kind);
   }
   return list.filter(
     (m) => modelKindOf(cfg, prov && prov.id, m) === kind,
@@ -591,6 +710,9 @@ if (typeof module !== "undefined" && module.exports) {
     TEXT_MODEL_MARKERS,
     VIDEO_MODEL_MARKERS,
     MUSIC_MODEL_MARKERS,
+    EXPLICIT_IMAGE_MODEL_MARKERS,
+    isMcpVideoType,
+    isExplicitImageModel,
     TIMEOUT_DEFAULT_MS,
     inferModelKind,
     modelKindOverride,

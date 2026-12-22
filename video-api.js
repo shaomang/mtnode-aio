@@ -25,14 +25,6 @@ const KLING_MCP_CHANNELS = [
     webUrl: "https://klingai.com/app",
     membershipUrl: "https://klingai.com/app/membership/membership-plan?r=26",
   },
-  {
-    id: "global",
-    name: "Kling AI · 国际版",
-    host: "kling.ai",
-    baseUrl: "https://kling.ai/mcp/plugin",
-    webUrl: "https://kling.ai/app",
-    membershipUrl: "https://kling.ai/app/membership/membership-plan",
-  },
 ];
 const KLING_MCP_CHANNEL_CUSTOM = "custom";
 const KLING_MCP_DEFAULT_CHANNEL = "cn";
@@ -87,15 +79,33 @@ const VIDEO_PROVIDER_TYPES = new Set([
   "video_runninghub_mcp",
   "video_vidu_mcp",
   "video_jimeng_mcp",
+  "video_tapnow_mcp",
+  "video_updream_mcp",
   "video_magi2",
   "video_custom",
 ]);
+
+const MCP_VIDEO_PROVIDER_TYPES = new Set([
+  "video_kling_mcp",
+  "video_libtv_mcp",
+  "video_runninghub_mcp",
+  "video_vidu_mcp",
+  "video_jimeng_mcp",
+  "video_tapnow_mcp",
+  "video_updream_mcp",
+]);
+
+function isMcpVideoProviderType(t) {
+  return MCP_VIDEO_PROVIDER_TYPES.has(String(t || "").trim());
+}
 
 const AIGC_MCP_STRATEGY_BY_TYPE = {
   video_libtv_mcp: "libtv_mcp",
   video_runninghub_mcp: "runninghub_mcp",
   video_vidu_mcp: "vidu_mcp",
   video_jimeng_mcp: "jimeng_mcp",
+  video_tapnow_mcp: "tapnow_mcp",
+  video_updream_mcp: "updream_mcp",
 };
 
 const AIGC_MCP_STRATEGIES = new Set(Object.values(AIGC_MCP_STRATEGY_BY_TYPE));
@@ -1907,8 +1917,141 @@ async function listHappywanTasks(provider, apiKey, opts) {
   };
 }
 
+function inferImageExtFromTypeOrUrl(contentType, urlStr) {
+  const ct = String(contentType || "").toLowerCase();
+  if (ct.includes("jpeg") || ct.includes("jpg")) return "jpg";
+  if (ct.includes("webp")) return "webp";
+  if (ct.includes("gif")) return "gif";
+  if (ct.includes("png")) return "png";
+  const u = String(urlStr || "").split("?")[0].toLowerCase();
+  if (u.endsWith(".jpg") || u.endsWith(".jpeg")) return "jpg";
+  if (u.endsWith(".webp")) return "webp";
+  if (u.endsWith(".gif")) return "gif";
+  return "png";
+}
+
+function fetchBuffer(urlStr, abKey, redirects = 0) {
+  checkAborted(abKey);
+  return new Promise((resolve, reject) => {
+    let u;
+    try {
+      u = new URL(String(urlStr || ""));
+    } catch (e) {
+      reject(new Error("无效的图片 URL：" + String(urlStr || "")));
+      return;
+    }
+    const mod = u.protocol === "http:" ? http : https;
+    const req = mod.get(
+      u,
+      { headers: { "User-Agent": "MTNode/1.0" }, timeout: 120000 },
+      (res) => {
+        const code = res.statusCode || 0;
+        if (code >= 300 && code < 400 && res.headers.location && redirects < 5) {
+          res.resume();
+          const next = new URL(res.headers.location, u).toString();
+          fetchBuffer(next, abKey, redirects + 1).then(resolve, reject);
+          return;
+        }
+        if (code < 200 || code >= 300) {
+          res.resume();
+          reject(new Error(`下载图像失败 HTTP ${code}`));
+          return;
+        }
+        const chunks = [];
+        res.on("data", (c) => chunks.push(c));
+        res.on("end", () => {
+          const buf = Buffer.concat(chunks);
+          if (!buf.length) {
+            reject(new Error("下载的图像为空"));
+            return;
+          }
+          resolve({
+            buf,
+            contentType: String(res.headers["content-type"] || ""),
+            ext: inferImageExtFromTypeOrUrl(res.headers["content-type"], urlStr),
+          });
+        });
+        res.on("error", reject);
+      },
+    );
+    const ent = ensureTaskEntry(abKey);
+    const ac = new AbortController();
+    if (ent) ent.controllers.add(ac);
+    const onAbort = () => req.destroy(new Error("请求已中止"));
+    ac.signal.addEventListener("abort", onAbort, { once: true });
+    req.on("close", () => {
+      ac.signal.removeEventListener("abort", onAbort);
+      if (ent) ent.controllers.delete(ac);
+    });
+    req.on("error", reject);
+    req.on("timeout", () => req.destroy(new Error("下载图像超时")));
+  });
+}
+
+async function callMcpImageApi(spec, deps) {
+  const provider = (spec && spec.provider) || {};
+  const abKey = String((spec && spec.abKey) || "");
+  const t = String(provider.type || "").trim();
+  const helpers = {
+    fetchBuffer,
+    normalizeMediaSource,
+    mimeFromPath,
+    fileToDataUri,
+    checkAborted,
+    sleepAbortable,
+    isTransientNetError,
+    ensureTaskEntry,
+    tagTaskId,
+  };
+  try {
+    if (t === "video_kling_mcp") {
+      const km = resolveKlingMcpInstance(deps);
+      if (!km || typeof km.callKlingMcpImage !== "function") {
+        throw new Error("未初始化可灵 MCP 图像客户端");
+      }
+      return await km.callKlingMcpImage(spec, deps, helpers);
+    }
+    if (AIGC_MCP_STRATEGY_BY_TYPE[t]) {
+      const adapter = resolveAigcAdapter(provider, deps);
+      if (!adapter || typeof adapter.callImage !== "function") {
+        throw new Error(`该 MCP 平台（${t}）暂不支持图像生成调用`);
+      }
+      return await adapter.callImage(spec, deps, helpers);
+    }
+    throw new Error("未知的 MCP 平台类型：" + t);
+  } finally {
+    cleanupTaskEntry(abKey);
+  }
+}
+
+function buildMcpImagePreview(spec, deps) {
+  const provider = (spec && spec.provider) || {};
+  const t = String(provider.type || "").trim();
+  if (t === "video_kling_mcp") {
+    return loadKlingMcpMod().buildKlingImagePreview(spec);
+  }
+  if (AIGC_MCP_STRATEGY_BY_TYPE[t]) {
+    const adapter = resolveAigcAdapter(provider, deps);
+    if (adapter && typeof adapter.buildImagePreview === "function") {
+      return adapter.buildImagePreview(spec);
+    }
+  }
+  return {
+    ok: true,
+    request: {
+      method: "POST (MCP Streamable HTTP · 图像)",
+      url: String(provider.baseUrl || ""),
+      headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream" },
+      multipart: null,
+      body: { model: spec && spec.model, prompt: spec && spec.prompt, size: spec && spec.size },
+    },
+  };
+}
+
 module.exports = {
   VIDEO_PROVIDER_TYPES,
+  MCP_VIDEO_PROVIDER_TYPES,
+  isMcpVideoProviderType,
   HAPPYWAN_REGIONS,
   HAPPYWAN_CHANNELS,
   HAPPYWAN_CHANNEL_CUSTOM,
@@ -1930,6 +2073,9 @@ module.exports = {
   buildCustomVideoRequest,
   callVideoApi,
   buildVideoPreview,
+  callMcpImageApi,
+  buildMcpImagePreview,
+  fetchBuffer,
   abortVideoTask,
   validateVideoProviderKey,
   listVideoProviderModels,

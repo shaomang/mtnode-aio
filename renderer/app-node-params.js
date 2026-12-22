@@ -93,7 +93,7 @@ const NP_DENY_KEYS = {
   messages: 1, convH: 1, inputH: 1, agentSessionId: 1, artifacts: 1, refSource: 1,
   remotionPct: 1, tsx: 1, tsxTsx: 1, boundSaveId: 1, promptReview: 1,
   videoPortV2: 1, videoPortV3: 1, videoPortV4: 1, videoPortV5: 1, remotionPortsV2: 1,
-  wfMeta: 1, wfParamValues: 1, wfPortMap: 1, bgRmPairs: 1,
+  wfMeta: 1, wfParamValues: 1, wfPortMap: 1,
   /* 「文本处理节点转智能节点」已移除：这条不再是可覆写配置 */
   agent: 1,
 };
@@ -381,11 +381,7 @@ const NP_KEY_DOC = {
   /* ── 图像 ── */
   imgQuality: "图像质量：low / medium / high / xhigh / max / auto",
   imgBackground: "图像背景：transparent / opaque / auto",
-  bgRmOn: "透明背景：双通道差分抠图",
-  bgRmKey: "旧色键抠图遗留字段（已不参与算法）",
-  bgRmTol: "差分抠图噪点地板（tol）",
-  bgRmSoft: "差分抠图边缘羽化（soft）",
-  bgRmAlign: "差分抠图第二通道自动对齐",
+  bgRmOn: "透明背景（Qwen Image 2.1 原生 RGBA）",
   ratioLockOn: "画幅锁定：与首参考图保持一致长宽比",
   ratioLockMode: "锁定档：auto 自动挑 / size 跟随节点尺寸",
   ratioPadFill: "补边填充：edge / mirror / white / black / custom",

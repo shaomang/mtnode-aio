@@ -8,10 +8,19 @@
   const initialTheme = qs.get("theme") || api.initialTheme || "industrial";
 
   function applyTheme(name) {
-    const valid = new Set(["industrial", "dsh", "endfield", "light", "skeuo-dark", "skeuo-light"]);
+    const valid = new Set([
+      "industrial", "dsh", "endfield", "light", "skeuo-dark", "skeuo-light",
+      "glass-dark", "glass-light", "ink-dark", "ink-light",
+      "brutal-dark", "brutal-light", "prism",
+    ]);
     const t = valid.has(String(name || "")) ? String(name) : "industrial";
-    const mode = t === "light" || t === "skeuo-light" ? "light" : "dark";
-    const skin = t === "skeuo-dark" || t === "skeuo-light" ? "skeuo" : "ef";
+    const mode = t === "light" || t.endsWith("-light") ? "light" : "dark";
+    const skin = t.startsWith("skeuo-") ? "skeuo"
+      : t.startsWith("glass-") ? "glass"
+      : t.startsWith("ink-") ? "ink"
+      : t.startsWith("brutal-") ? "brutal"
+      : t === "prism" ? "prism"
+      : "ef";
     document.documentElement.dataset.theme = t;
     document.documentElement.dataset.themeMode = mode;
     document.documentElement.dataset.themeSkin = skin;

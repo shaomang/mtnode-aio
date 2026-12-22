@@ -1490,6 +1490,7 @@ contextBridge.exposeInMainWorld('api', {
   videoMcpLogin: (p) => ipcRenderer.invoke('videoMcp:login', p || {}),
   videoMcpCancelLogin: (p) => ipcRenderer.invoke('videoMcp:cancelLogin', p || {}),
   videoMcpLogout: (p) => ipcRenderer.invoke('videoMcp:logout', p || {}),
+  videoMcpInstallCli: (p) => ipcRenderer.invoke('videoMcp:installCli', p || {}),
 
   /* 流式调用：回调接收 {type:'reasoning'|'delta'|'done'|'error', text?, error?}；
      done/error 后自动移除监听。返回 invoke 的 Promise（{ok}）。 */

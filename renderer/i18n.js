@@ -2934,6 +2934,17 @@
     "新拟真 · 暗色": "New Skeuomorphism · Dark",
     "新拟真 · 亮色": "New Skeuomorphism · Light",
     "新拟真风格": "New Skeuomorphism",
+    "液态玻璃 · 暗色": "Liquid Glass · Dark",
+    "液态玻璃 · 亮色": "Liquid Glass · Light",
+    "液态玻璃风格": "Liquid Glass",
+    "松烟纸墨 · 暗色": "Washi & Ink · Dark",
+    "宣纸松烟 · 亮色": "Washi & Ink · Light",
+    "东方纸墨风格": "Washi & Ink",
+    "包豪斯粗野 · 暗色": "Swiss Brutalism · Dark",
+    "包豪斯粗野 · 亮色": "Swiss Brutalism · Light",
+    "包豪斯粗野风格": "Swiss Neo-Brutalism",
+    "奇点棱镜 · 实验": "Singularity Prism · Experimental",
+    "实验前卫风格": "Experimental Avant-Garde",
     "工业 HUD 风格": "Industrial HUD",
     "子代理 ": "Sub-agent ",
     "自定义源": "Custom source",
@@ -6427,55 +6438,9 @@
       "Click empty area or “Choose image” to replace; click the image to preview",
     "预览图像": "Preview image",
     "去背": "Cutout",
-    /* ── 图像生成 · 透明背景（双通道差分抠图 Two-Pass Difference Matting）── */
+    /* ── 图像生成 · 透明背景（Qwen Image 2.1 原生 RGBA）── */
     "透明背景": "Transparent background",
-    "透明背景 · 双通道差分抠图": "Transparent bg · two-pass difference matting",
-    "背景移除": "Background remove",
-    "启用（自动生成黑底基准 + 白底复刻两张图后差分抠图，2 倍 Token）":
-      "Enable (auto-generate the pure-black baseline pass + the white replica pass, then difference-matte them; 2× tokens)",
-    "自动对齐修正（按前景包围盒与边缘吻合度对齐第 2 通道）":
-      "Auto alignment fix (match pass 2 to pass 1 by foreground box and edge agreement)",
-    "噪点地板（越低越保留半透明，越高越敢判为全透明，0-128）":
-      "Noise floor (lower keeps more semi-transparency, higher punches to fully clear, 0–128)",
-    "边缘羽化（只平滑 Alpha 通道，0-128）":
-      "Edge feather (smooths the alpha channel only, 0–128)",
-    "第 1 通道（基准）注入纯黑背景要求；第 2 通道把第 1 张原图当唯一参考图下发，注入完全一致的纯白背景要求，两图按 α=(bgRange-白+黑)/bgRange 逐像素求出 Alpha —— bgRange 是两张图实际测到的背景色差（模型交的常常是 250 / 8 这种伪黑白，按理想 255 / 0 硬算就会给整幅画蒙上一层薄雾）。只有能把基准图下发的服务商（OpenAI 兼容 / Stability 生图）才会抠图，其余自动跳过并提示。提示词正文由你正常书写，注入段不会显示在你的输入里。":
-      "Pass 1 (the baseline) injects a pure-black background request; pass 2 receives that exact image as its only reference and injects the identical request with a pure-white background. Alpha is solved per pixel as α=(bgRange−white+black)/bgRange, where bgRange is the background level actually measured on the two images (models usually deliver a fake 250/8 rather than a perfect 255/0 — hard-coding the ideal value fogs the whole picture). Only providers that can send the baseline image as a reference (OpenAI-compatible / Stability) get matted — the rest are skipped with a notice. Your own prompt stays untouched; the injected block is appended separately.",
-    "用已存的两通道重算抠图": "Re-matte from the stored two passes",
-    "请先开启透明背景": "Turn on transparent background first",
-    "没有可复用的两通道记录：请点 ▶ 重新生成一次":
-      "No stored pass pair to reuse: press ▶ to generate once more",
-    "重算失败：": "Re-matte failed: ",
-    "已按新参数重算 ": "Re-matted ",
-    " 张透明背景图像": " transparent image(s) with the new settings",
-    "透明背景写入失败": "Failed to write matted image",
-    "第 2 通道（纯白背景）调用失败": "Pass 2 (pure white background) call failed",
-    "第 2 通道响应无图像数据": "Pass 2 response has no image data",
-    "第 2 通道写入失败": "Failed to write pass 2 image",
-    "缺少第 1 通道基准图，无法生成第 2 通道": "Missing the pass-1 baseline image, cannot generate pass 2",
-    "本服务商无法严格锚定第 2 通道（接口收不到第 1 通道原图）":
-      "This provider cannot strictly anchor pass 2 (its API receives no image from pass 1)",
-    "透明背景已跳过：": "Transparent background skipped: ",
-    "，本次只交付第 1 通道（纯黑背景）原图。可改用 OpenAI 兼容 / Stability 生图，或关掉透明背景。":
-      " — delivering only pass 1 (pure black background) this time. Switch to an OpenAI-compatible / Stability image provider, or turn transparent background off.",
-    "透明背景完成（双通道差分抠图，耗时 ": "Transparent background done (two-pass matting, ",
-    "透明背景抠图未完成，已交付第 1 通道（纯黑背景）原图：":
-      "Transparent matting incomplete; delivering the pass-1 (pure black background) image: ",
-    "透明背景已开启：每次生成会出 2 张图（纯黑基准 + 严格对齐的纯白复刻），Token 与耗时约 2 倍":
-      "Transparent background on: every run now generates 2 images (pure-black baseline + strictly aligned white replica), about 2× tokens and time",
     "透明背景已关闭": "Transparent background off",
-    "透明背景（双通道差分抠图）已开启：以下是第 1 通道（纯黑背景 · 唯一基准）请求。运行时会把那张原图当唯一参考图，自动补发第 2 通道（严格复刻、只换纯白背景）并差分出 Alpha —— 共 2 次生成，约 2 倍 Token。\n\n":
-      "Transparent background (two-pass difference matting) is on: below is pass 1 (pure black · the sole baseline). At run time that exact image is sent as the only reference, so pass 2 (an identical replica on pure white) is auto-generated and differenced into alpha — 2 generations, about 2× tokens.\n\n",
-    "透明背景（双通道差分抠图）已开启，但本服务商无法严格锚定第 2 通道（接口收不到第 1 通道原图）：运行时将跳过抠图，只交付第 1 通道（纯黑背景）这一张，不会另画一张凑数。\n\n":
-      "Transparent background (two-pass difference matting) is on, but this provider cannot strictly anchor pass 2 (its API receives no image from pass 1): matting will be skipped at run time and only pass 1 (pure black background) is delivered — no second image will be painted from scratch.\n\n",
-    "【透明背景 · 双通道差分抠图｜第 1 通道（基准）：纯黑背景】请把画面中除主体以外的全部背景区域（含天空、地面、投影、环境细节）绘制成完全均匀的纯黑 #000000：无渐变、无纹理、无阴影、无反射、无暗角、无地面投影。主体保持完整清晰，边缘锐利干净，构图居中稳定、四周留出一圈空白边距，主体不得触碰或超出画面边缘。这一张是本次抠图的唯一基准：随后会严格复刻它、只替换背景色来求 Alpha，因此请按最终成品的标准画好主体。":
-      "[Transparent background · two-pass difference matting | Pass 1 (baseline): pure black] Paint every area outside the subject (sky, ground, shadows, environment) as perfectly uniform pure black #000000: no gradient, texture, shading, reflection, vignette or cast shadow. Keep the subject complete and crisp with clean edges, centred and stable, with empty margin on all sides and nothing touching the frame edge. This image is the sole baseline for the matte — a second pass will replicate it pixel-for-pixel and only swap the background colour, so draw the subject to final quality.",
-    "【透明背景 · 双通道差分抠图｜第 2 通道：纯白背景】请把参考图的背景整体替换为完全均匀的纯白 #FFFFFF：无渐变、无纹理、无光晕、无投影。参考图是本次任务的唯一基准，除背景颜色以外，画面的一切内容必须与它逐像素完全一致——主体的位置、大小、比例、朝向、姿态、轮廓、颜色、纹理、细节、光照、构图与画幅都不得有任何变化；不要重绘主体，不要移动，不要缩放，不要裁切，不要加边框。":
-      "[Transparent background · two-pass difference matting | Pass 2: pure white] Replace the reference image's background entirely with perfectly uniform pure white #FFFFFF: no gradient, texture, glow or cast shadow. The reference is the sole baseline for this job: apart from the background colour, every pixel must match it exactly — subject position, size, scale, orientation, pose, silhouette, colours, texture, detail, lighting, composition and canvas bounds must not change at all. Do not repaint, move, scale, crop or add a border.",
-    "透明背景 · 双通道差分抠图：已开启\n\n开启后本节点生成的图像会自动变为透明背景（带 Alpha 的 PNG）。\n算法：第 1 次生成纯黑背景，作为整套抠图的唯一基准；随后自动补生成一张以它为唯一参考图、严格对齐的纯白背景图，两图逐像素差分出真实 Alpha（半透明边缘也能保留）。\n\n⚠ 整个过程在内部完成，你只需正常写提示词；但每次出图实际要生成 2 张，Token 与耗时约为 2 倍，请慎用。\n⚠ 只有能把基准图当参考图下发的服务商（OpenAI 兼容 / Stability 生图）才会抠图；其余自动跳过并提示，不会退化成另画一张（两张独立生成的图必然错位，结果就是满屏虚影）。\n\n单击 = 关闭 · 右键 = 调整抠图参数":
-      "Transparent background · two-pass difference matting: ON\n\nGenerated images automatically come out with a transparent background (PNG with alpha).\nHow: pass 1 renders on pure black and becomes the sole baseline; pass 2 then receives exactly that image as its only reference and renders an identical, strictly aligned pure-white version, and the two are differenced into real alpha per pixel (semi-transparent edges survive).\n\n⚠ This all happens internally — just write your prompt as usual; but every output costs 2 generations, so tokens and wait are roughly 2×. Use with care.\n⚠ Only providers that can receive the baseline as a reference (OpenAI-compatible / Stability) get matted; the rest are skipped with a notice instead of falling back to a second fresh render (two independent images never line up — that is what produced the ghosting).\n\nClick = off · right-click = matte settings",
-    "透明背景 · 双通道差分抠图：已关闭（单击开启）\n\n开启后生成的图像会变为透明背景：先出纯黑背景作为基准，再自动出以它为唯一参考图、严格对齐的纯白背景，两图差分抠出 Alpha。\n\n⚠ 需要生成 2 次图像，因此耗费 2 倍 Token，请慎用。\n⚠ 需要服务商能把基准图当参考图下发（OpenAI 兼容 / Stability 生图），否则自动跳过抠图。\n\n右键 = 调整抠图参数":
-      "Transparent background · two-pass difference matting: OFF (click to turn on)\n\nWhen on, output comes with a transparent background: pass 1 renders on pure black as the baseline, then pass 2 renders a strictly aligned pure-white replica that receives exactly that baseline as its only reference, and the two are differenced into an alpha matte.\n\n⚠ It generates the image twice, so it costs 2× tokens — use with care.\n⚠ Requires a provider that can take the baseline as a reference image (OpenAI-compatible / Stability); otherwise matting is skipped.\n\nRight-click = matte settings",
     /* ── 图像生成 · quality / background / 蒙版局部重绘（app.js · app-mask.js ·
           app-canvas.js · app-nodes.js）── */
     "服务商 / 模型 / 尺寸 / 质量 / 背景": "Provider / model / size / quality / background",
@@ -6486,16 +6451,14 @@
     "不透明 opaque": "Opaque",
     "透明 transparent（直出 Alpha PNG）": "Transparent (direct alpha PNG)",
     "蒙版重绘": "Mask inpaint",
-    "背景选「透明」时，运行会在提示词末尾自动补上「背景必须为真透明通道」的要求，并禁用头部的差分透明算法按钮（接口已直出 Alpha，双通道抠图纯属多花 2 倍 Token）。注意编辑接口的透明是「重绘去背」，不是精确抠像。":
-      "With background = transparent, the run appends a “the background must be a real alpha channel” requirement to the prompt and disables the two-pass difference matting button (the API already returns alpha, so diff matting would just cost 2× tokens for nothing). Note: the edit endpoint’s transparency is “repaint and cut out”, not precise matting.",
+    "背景选「透明」时，运行会在提示词末尾自动补上「背景必须为真透明通道」的要求（接口直出 Alpha PNG）。注意编辑接口的透明是「重绘去背」，不是精确抠像。":
+      "With background = transparent, the run appends a “the background must be a real alpha channel” requirement to the prompt (the API returns an alpha PNG directly). Note: the edit endpoint’s transparency is “repaint and cut out”, not precise matting.",
     "蒙版局部重绘：节点头部的蒙版小按钮，单击开 / 关（首次开启会打开蒙版编辑器），右键随时重新编辑。编辑器里用透明绿涂抹要重绘的区域，程序把它转成「透明=可编辑」的 Alpha 蒙版，与原图、提示词一起发给 gpt-image-2。":
       "Masked inpainting: the mask button in the node header. Click to toggle on/off (the first time it opens the mask editor); right-click re-opens the editor. Paint the region to repaint in transparent green; the app turns it into an alpha mask where “transparent = editable” and sends it with the image and prompt to gpt-image-2.",
     "【透明背景 · 直出 Alpha】请把主体以外的全部背景生成为真正的透明通道（PNG Alpha）：不要任何底色、不要棋盘格、不要白边或黑边、不要地面投影与光晕；主体边缘干净利落、不留背景残渣。不要把「透明」画成灰色或白色背景，也不要用纯色填充去模拟透明。":
       "[Transparent background · direct alpha] Render everything outside the subject as a real transparent channel (PNG alpha): no base color, no checkerboard, no white or black fringes, no ground shadow, no glow; the subject edges must be clean with no background residue. Do not paint “transparency” as a grey or white background, and do not simulate it with a flat fill.",
     "【蒙版局部重绘 · 只编辑蒙版透明区域】本次请求带有蒙版（mask），蒙版的透明区域就是唯一允许编辑的区域，不透明区域不在本次编辑范围内。\n1）编辑任务：只把蒙版透明区域内的内容按下面的用户要求修改（把透明区域内的对象改为 / 替换为 / 生成为用户提示词所描述的内容），透明区域之外一律不动。\n2）必须保持：蒙版不透明区域内的构图、相机视角与透视、物体位置与大小、轮廓与边缘、光线方向与色温、景深与虚化、整体色调、材质细节与真实摄影质感完全不变；不裁切、不缩放、不旋转、不平移、不加边框、不重新排版画面。\n3）融合要求：新内容自然位于原来的位置，其阴影、反射、遮挡与接触关系必须符合现场光照与透视，边缘过渡干净自然，不新增任何其他物体，不出现蒙版边界痕迹、色块或接缝。\n除蒙版透明区域内的上述修改外，输出图像必须与输入图像逐像素一致。":
       "[Masked inpainting · edit only the mask's transparent area] This request carries a mask; the mask's transparent area is the only editable region, and the opaque area is out of scope for this edit.\n1) Edit task: change only the content inside the mask's transparent area according to the user request below (turn / replace / generate the objects inside the transparent area into what the user prompt describes); leave everything outside the transparent area untouched.\n2) Must stay unchanged: within the mask's opaque area, the composition, camera angle and perspective, object position and size, silhouette and edges, light direction and colour temperature, depth of field and blur, overall tonality, material detail and true photographic quality must remain exactly the same; no cropping, scaling, rotation, shifting, border or re-layout of the frame.\n3) Blending: the new content sits naturally in its original place, its shadows, reflections, occlusion and contact relationships must match the scene's lighting and perspective, edges transition cleanly, no extra objects are added, and no mask boundary lines, patches or seams appear.\nApart from the changes inside the mask's transparent area described above, the output image must be pixel-for-pixel identical to the input image.",
-    "差分透明算法已禁用：背景已设为「透明」，接口会直出带 Alpha 的 PNG，不必再花 2 倍 Token 做双通道差分。\n如需差分抠图，请把「背景」改回「默认」或「不透明」。":
-      "Difference matting is disabled: background is set to “transparent”, so the API returns an alpha PNG directly — no need to spend 2× tokens on two-pass diffing.\nTo use diff matting, set Background back to “default” or “opaque”.",
     "蒙版局部重绘只支持 OpenAI 兼容的图像服务商（gpt-image-2 的 /images/edits）：当前服务商类型为 ":
       "Masked inpainting only supports OpenAI-compatible image providers (gpt-image-2 /images/edits): the current provider type is ",
     "蒙版局部重绘需要至少一张图像输入：请把要重绘的底图接到本节点（首张图即蒙版背景，蒙版按它的原尺寸绘制）":
@@ -6547,8 +6510,8 @@
       "Invalid quality (must be low/medium/high/xhigh/max/auto or empty): ",
     "无效的 background（须为 transparent/opaque/auto 或空）：":
       "Invalid background (must be transparent/opaque/auto or empty): ",
-    "背景已设为「透明」：请求带 background=transparent（强制 output_format=png），接口直出带 Alpha 通道的 PNG。提示词末尾已自动追加「背景必须是真透明通道」的要求，差分透明算法按钮已禁用（接口已经给透明了，不必再花 2 倍 Token）。注意这是「重绘去背」，不是精确抠像；要像素级抠图请把背景改回默认再用差分抠图。\n\n":
-      "Background is set to “transparent”: the request carries background=transparent (forcing output_format=png) and the API returns an alpha-channel PNG. A “background must be a real transparent channel” requirement is appended to the prompt, and the difference-matting button is disabled (the API already gives transparency; no need to spend 2× tokens). Note this is “repaint and cut out”, not precise matting — for pixel-level cut-outs set Background back to default and use difference matting.\n\n",
+    "背景已设为「透明」：请求带 background=transparent（强制 output_format=png），接口直出带 Alpha 通道的 PNG。提示词末尾已自动追加「背景必须是真透明通道」的要求。注意这是「重绘去背」，不是精确抠像。\n\n":
+      "Background is set to “transparent”: the request carries background=transparent (forcing output_format=png) and the API returns an alpha-channel PNG. A “background must be a real transparent channel” requirement is appended to the prompt. Note this is “repaint and cut out”, not precise matting.\n\n",
     "蒙版局部重绘已开启：请求里带 mask（透明区域 = 允许模型重绘，不透明区域 = 尽量保留原图），只对第 1 张 image 生效；蒙版与原图同尺寸原样下发。提示词末尾已自动追加内置的蒙版要求段（只编辑蒙版透明区域 / 编辑任务 / 必须保持 / 融合要求），节点正文只需写「要改成什么」。\n":
       "Masked inpainting is enabled: the request carries a mask (transparent area = the model may repaint it; opaque area = keep as close to the original as possible), applied to the first image only; the mask is sent at the image’s native size. The built-in mask requirement block (edit only the mask's transparent area / edit task / must stay unchanged / blending) is automatically appended to the prompt, so the node body only needs to say what should change.\n",
     "本次以蒙版为准：画幅锁定已跳过（补边会改写第 1 张参考图，蒙版就与原图错位了）。\n":

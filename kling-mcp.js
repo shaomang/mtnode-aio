@@ -3,9 +3,8 @@
 /**
  * 可灵 AI（Kling AI）官方远程 MCP 适配器（基于 remote-mcp-core.js，零外部依赖）
  * -----------------------------------------------------------------------------
- * 1. 区域通道：
+ * 1. 区域通道（面向中国境内直连）：
  *    - cn     : https://klingai.com/mcp/plugin（国内版）
- *    - global : https://kling.ai/mcp/plugin（国际版）
  *    - custom : 用户自填 MCP 端点
  * 2. 鉴权 / 传输 / 凭据加密 / 任务台账 / 流式上传均由 remote-mcp-core.js 提供：
  *    - OAuth 2.1（AES-256-GCM 加密存 kling-mcp-auth.json，兼容旧档）；
@@ -31,14 +30,6 @@ const KLING_MCP_CHANNELS = [
     webUrl: "https://klingai.com/app",
     membershipUrl: "https://klingai.com/app/membership/membership-plan?r=26",
   },
-  {
-    id: "global",
-    name: "Kling AI · 国际版",
-    host: "kling.ai",
-    baseUrl: "https://kling.ai/mcp/plugin",
-    webUrl: "https://kling.ai/app",
-    membershipUrl: "https://kling.ai/app/membership/membership-plan",
-  },
 ];
 const KLING_MCP_CHANNEL_CUSTOM = "custom";
 const KLING_MCP_DEFAULT_CHANNEL = "cn";
@@ -56,10 +47,29 @@ const VIDEO_TOOLS_ORDER = [
   "draft_to_final_video",
 ];
 
+const IMAGE_TOOLS_ORDER = [
+  "text_to_image",
+  "image_to_image",
+];
+
 const MODEL_PRIORITY = [
   "kling-video-v4_5_preview",
   "kling-video-v4_0",
   "kling-video-v4_0_flash",
+  "kling-video-v3_0_omni",
+  "kling-video-v3_0",
+  "kling-video-v3_0_turbo",
+  "kling-video-o1",
+  "kling-video-v2_6",
+  "kling-video-v2_5",
+];
+
+const IMAGE_MODEL_PRIORITY = [
+  "kling-image-v4_0",
+  "kling-image-v3_0_omni",
+  "kling-image-o1",
+  "kling-image-v3_0",
+  "kling-image-v2_1",
 ];
 
 function klingMcpChannelById(id) {
@@ -169,11 +179,171 @@ function extractVideoModelsFromWhoAmI(whoAmI) {
     meta: list.map((m) => ({
       id: m.id,
       name: m.name,
+      kind: "video",
       video: true,
       tools: m.tools,
       defaults: m.defaults,
       description: m.description,
     })),
+  };
+}
+
+function extractImageModelsFromWhoAmI(whoAmI) {
+  const avail = (whoAmI && whoAmI.availableModels) || {};
+  const byId = new Map();
+  for (const [toolName, toolInfo] of Object.entries(avail)) {
+    if (!IMAGE_TOOLS_ORDER.includes(toolName)) continue;
+    const models = Array.isArray(toolInfo && toolInfo.models) ? toolInfo.models : [];
+    for (const m of models) {
+      const id = String((m && (m.model || m.id)) || "").trim();
+      if (!id) continue;
+      if (!byId.has(id)) {
+        byId.set(id, {
+          id,
+          name: String((m && m.name) || id),
+          kind: "image",
+          image: true,
+          tools: [],
+          description: String((m && m.description) || ""),
+          defaults: {},
+        });
+      }
+      const ent = byId.get(id);
+      if (!ent.tools.includes(toolName)) ent.tools.push(toolName);
+      if (Array.isArray(m && m.arguments)) {
+        for (const a of m.arguments) {
+          if (a && a.name && a.default !== undefined && ent.defaults[a.name] === undefined) {
+            ent.defaults[a.name] = a.default;
+          }
+        }
+      }
+    }
+  }
+  const list = Array.from(byId.values());
+  list.sort((a, b) => {
+    const ia = IMAGE_MODEL_PRIORITY.indexOf(a.id);
+    const ib = IMAGE_MODEL_PRIORITY.indexOf(b.id);
+    if (ia >= 0 && ib >= 0) return ia - ib;
+    if (ia >= 0) return -1;
+    if (ib >= 0) return 1;
+    return a.id.localeCompare(b.id);
+  });
+  return {
+    models: list.map((m) => m.id),
+    meta: list.map((m) => ({
+      id: m.id,
+      name: m.name,
+      kind: "image",
+      image: true,
+      tools: m.tools,
+      defaults: m.defaults,
+      description: m.description,
+    })),
+  };
+}
+
+function extractAllModelsFromWhoAmI(whoAmI) {
+  const vid = extractVideoModelsFromWhoAmI(whoAmI);
+  const img = extractImageModelsFromWhoAmI(whoAmI);
+  const seen = new Set();
+  const models = [];
+  const meta = [];
+  for (const m of vid.meta.concat(img.meta)) {
+    if (!m || !m.id || seen.has(m.id)) continue;
+    seen.add(m.id);
+    models.push(m.id);
+    meta.push(m);
+  }
+  return { models, meta, video: vid, image: img };
+}
+
+function mapSizeToAspectAndRes(sizeStr, aspectAllowed, resAllowed) {
+  const raw = String(sizeStr || "").trim().toLowerCase();
+  const m = raw.match(/^(\d{2,5})\s*[x×*]\s*(\d{2,5})$/);
+  let aspect = "auto";
+  let res = "2k";
+  if (m) {
+    const w = Number(m[1]);
+    const h = Number(m[2]);
+    if (w > 0 && h > 0) {
+      const ratio = w / h;
+      const presets = [
+        ["1:1", 1],
+        ["4:3", 4 / 3],
+        ["3:4", 3 / 4],
+        ["3:2", 3 / 2],
+        ["2:3", 2 / 3],
+        ["16:9", 16 / 9],
+        ["9:16", 9 / 16],
+        ["21:9", 21 / 9],
+      ];
+      let best = presets[0][0];
+      let bestDiff = Infinity;
+      for (const [label, r] of presets) {
+        const diff = Math.abs(Math.log(ratio / r));
+        if (diff < bestDiff) {
+          bestDiff = diff;
+          best = label;
+        }
+      }
+      aspect = best;
+      const maxEdge = Math.max(w, h);
+      if (maxEdge >= 5000) res = "8k";
+      else if (maxEdge >= 3000) res = "4k";
+      else if (maxEdge >= 1500) res = "2k";
+      else res = "1k";
+    }
+  }
+  if (Array.isArray(aspectAllowed) && aspectAllowed.length) {
+    const hit = matchEnumCaseInsensitive(aspectAllowed, aspect);
+    if (hit) aspect = hit;
+    else if (matchEnumCaseInsensitive(aspectAllowed, "auto")) aspect = matchEnumCaseInsensitive(aspectAllowed, "auto");
+    else aspect = aspectAllowed[0];
+  }
+  if (Array.isArray(resAllowed) && resAllowed.length) {
+    const hit = matchEnumCaseInsensitive(resAllowed, res);
+    if (hit) res = hit;
+    else {
+      const pref = ["2k", "1k", "4k", "8k"].find((cand) => matchEnumCaseInsensitive(resAllowed, cand));
+      res = pref ? matchEnumCaseInsensitive(resAllowed, pref) : resAllowed[0];
+    }
+  }
+  return { aspect, res };
+}
+
+function extractKlingWorkImage(raw) {
+  const obj = (raw && raw.data && typeof raw.data === "object" && !raw.status ? raw.data : raw) || {};
+  const status = String(obj.status || obj.taskStatus || obj.task_status || obj.state || "").toUpperCase();
+  const errMsg = String(obj.errorMessage || obj.errMsg || obj.message || obj.failReason || "").trim();
+  const candidates = [];
+  const pushUrl = (v) => {
+    const s = String(v || "").trim();
+    if (/^https?:\/\//i.test(s) && !/\.(mp4|mov|webm|mkv)(\?|$)/i.test(s)) candidates.push(s);
+  };
+  if (Array.isArray(obj.works)) {
+    for (const w of obj.works) {
+      if (!w || typeof w !== "object") continue;
+      pushUrl(w.resource && (w.resource.imageUrl || w.resource.url || w.resource.resource));
+      pushUrl(w.imageUrl || w.image_url || w.url || w.coverUrl);
+    }
+  }
+  if (Array.isArray(obj.images)) {
+    for (const img of obj.images) {
+      if (typeof img === "string") pushUrl(img);
+      else if (img && typeof img === "object") pushUrl(img.url || img.imageUrl || img.image_url);
+    }
+  }
+  if (Array.isArray(obj.outputs)) {
+    for (const o of obj.outputs) {
+      if (typeof o === "string") pushUrl(o);
+      else if (o && typeof o === "object") pushUrl(o.url || o.imageUrl || o.image_url);
+    }
+  }
+  pushUrl(obj.imageUrl || obj.image_url || obj.url);
+  return {
+    status,
+    imageUrl: candidates[0] || "",
+    errMsg,
   };
 }
 
@@ -634,8 +804,8 @@ function createKlingMcpClient(opts) {
     let whoArgs = {};
     const whoTool = toolsByName.get("who_am_i");
     if (whoTool && whoTool.inputSchema && whoTool.inputSchema.properties && whoTool.inputSchema.properties.tools) {
-      const availVideoTools = VIDEO_TOOLS_ORDER.filter((t) => toolsByName.has(t));
-      if (availVideoTools.length) whoArgs = { tools: availVideoTools };
+      const availGenTools = VIDEO_TOOLS_ORDER.concat(IMAGE_TOOLS_ORDER).filter((t) => toolsByName.has(t));
+      if (availGenTools.length) whoArgs = { tools: availGenTools };
     }
     let whoAmI = {};
     if (whoTool) {
@@ -658,19 +828,49 @@ function createKlingMcpClient(opts) {
     }
   }
 
+  function normalizeKlingAccount(rawAccount, whoAmI, credits) {
+    const a = rawAccount && typeof rawAccount === "object" ? rawAccount : {};
+    const w = whoAmI && typeof whoAmI === "object" ? whoAmI : {};
+    const c = credits && typeof credits === "object" ? credits : {};
+    const userId = a.userId ?? w.userId ?? c.userId ?? "";
+    const rawName = String(
+      a.nickname || a.userName || a.username || a.name || w.nickname || w.userName || w.username || "",
+    ).trim();
+    const name = rawName || (userId !== "" && userId !== null ? "ID " + String(userId) : "");
+    const tier = String(
+      c.membershipTypeDescription ||
+        c.membershipType ||
+        a.tier ||
+        a.membershipTypeDescription ||
+        w.membershipTier ||
+        w.tier ||
+        "",
+    ).trim();
+    const tierCode = String(c.membershipType || a.tierCode || "").trim();
+    if (!name && !tier && userId === "") return null;
+    const out = {};
+    if (name) out.name = name;
+    if (tier) out.tier = tier;
+    if (tierCode) out.tierCode = tierCode;
+    if (userId !== "" && userId !== null) out.userId = userId;
+    return out;
+  }
+
   async function refreshAccountAndCapabilities(provider, opt) {
     const o = opt || {};
     const cap = await discoverCapabilities(provider, { force: !!o.force });
-    const extracted = extractVideoModelsFromWhoAmI(cap.whoAmI);
+    const extracted = extractAllModelsFromWhoAmI(cap.whoAmI);
     const credits = await queryCredits(provider);
-    const account =
+    const rawAccount =
       (cap.whoAmI && (cap.whoAmI.user || cap.whoAmI.account || cap.whoAmI.profile)) ||
       (cap.whoAmI && (cap.whoAmI.nickname || cap.whoAmI.userName || cap.whoAmI.userId)
         ? {
-            name: cap.whoAmI.nickname || cap.whoAmI.userName || cap.whoAmI.userId,
+            name: cap.whoAmI.nickname || cap.whoAmI.userName || "",
+            userId: cap.whoAmI.userId,
             tier: cap.whoAmI.membershipTier || cap.whoAmI.tier || "",
           }
         : null);
+    const account = normalizeKlingAccount(rawAccount, cap.whoAmI, credits);
     const rec = core.getAuthRecord(provider);
     if (rec) {
       rec.accountSummary = {
@@ -697,13 +897,25 @@ function createKlingMcpClient(opts) {
         await core.ensureValidAccessToken(provider, { forceRefresh: false });
         return await refreshAccountAndCapabilities(provider, { force: true });
       } catch (err) {
-        return Object.assign(core.sanitizeStatus(provider, core.getAuthRecord(provider)), {
-          ok: false,
-          error: String((err && err.message) || err),
-        });
+        const curRec = core.getAuthRecord(provider);
+        const curSum = (curRec && curRec.accountSummary) || {};
+        return Object.assign(
+          core.sanitizeStatus(provider, curRec, {
+            account: normalizeKlingAccount(curSum.account, null, curSum.credits),
+            credits: curSum.credits || null,
+          }),
+          {
+            ok: false,
+            error: String((err && err.message) || err),
+          },
+        );
       }
     }
-    return core.sanitizeStatus(provider, rec);
+    const sum = rec.accountSummary || {};
+    return core.sanitizeStatus(provider, rec, {
+      account: normalizeKlingAccount(sum.account, null, sum.credits),
+      credits: sum.credits || null,
+    });
   }
 
   async function login(params) {
@@ -725,7 +937,7 @@ function createKlingMcpClient(opts) {
   async function listModels(provider) {
     await core.ensureValidAccessToken(provider, { forceRefresh: false });
     const cap = await discoverCapabilities(provider, { force: true });
-    const extracted = extractVideoModelsFromWhoAmI(cap.whoAmI);
+    const extracted = extractAllModelsFromWhoAmI(cap.whoAmI);
     const rec = core.getAuthRecord(provider);
     if (rec) {
       rec.accountSummary = Object.assign({}, rec.accountSummary || {}, {
@@ -1147,6 +1359,166 @@ function createKlingMcpClient(opts) {
     }
   }
 
+  async function callKlingMcpImage(spec, deps, helpers) {
+    const provider = (spec && spec.provider) || {};
+    const abKey = String((spec && spec.abKey) || "");
+    const rpcAbort = { abKey, ensureTaskEntry: helpers.ensureTaskEntry };
+
+    await core.ensureValidAccessToken(provider, { forceRefresh: false });
+    const cap = await discoverCapabilities(provider, { force: false, abKey, ensureTaskEntry: helpers.ensureTaskEntry });
+    const toolsByName = cap.toolsByName;
+    const whoAmI = cap.whoAmI;
+    const rawImages = Array.isArray(spec && spec.images) ? spec.images.filter(Boolean) : [];
+    const wantRef = rawImages.length > 0;
+
+    const imgExtracted = extractImageModelsFromWhoAmI(whoAmI);
+    const chosenModel = String((spec && spec.model) || imgExtracted.models[0] || "kling-image-v4_0").trim();
+    const canI2I = toolsByName.has("image_to_image") && !!findModelDecl(whoAmI, "image_to_image", chosenModel);
+    const canT2I = toolsByName.has("text_to_image") && !!findModelDecl(whoAmI, "text_to_image", chosenModel);
+
+    let chosenTool = "";
+    if (wantRef && canI2I) chosenTool = "image_to_image";
+    else if (!wantRef && canT2I) chosenTool = "text_to_image";
+    else if (canI2I && wantRef) chosenTool = "image_to_image";
+    else if (canT2I) chosenTool = "text_to_image";
+    else if (canI2I) chosenTool = "image_to_image";
+    else {
+      throw new Error(`当前可灵账号未开放图像模型「${chosenModel}」（可用图像模型：${imgExtracted.models.join(", ") || "无"}）`);
+    }
+
+    const modelDecl = findModelDecl(whoAmI, chosenTool, chosenModel);
+    const toolSchema = (toolsByName.get(chosenTool) && toolsByName.get(chosenTool).inputSchema) || {};
+    const traceId = uuidv7();
+    const declArgs = Array.isArray(modelDecl && modelDecl.arguments) ? modelDecl.arguments : [];
+    const declMap = new Map(declArgs.filter((a) => a && a.name).map((a) => [String(a.name), a]));
+    const outArgs = [];
+    const setArg = (name, value) => {
+      if (!declMap.size || declMap.has(name)) {
+        const idx = outArgs.findIndex((x) => x.name === name);
+        const item = { name, value: String(value) };
+        if (idx >= 0) outArgs[idx] = item;
+        else outArgs.push(item);
+      }
+    };
+
+    const prompt = String((spec && spec.prompt) || "").trim();
+    if (prompt) setArg("prompt", prompt);
+    else if (declMap.get("prompt") && declMap.get("prompt").required) {
+      throw new Error("请填写图像提示词（Prompt）");
+    }
+
+    const aspectDecl = declMap.get("aspect_ratio");
+    const resDecl = declMap.get("img_resolution") || declMap.get("resolution");
+    const mapped = mapSizeToAspectAndRes(spec && spec.size, argAllowedValues(aspectDecl), argAllowedValues(resDecl));
+    if (aspectDecl) setArg("aspect_ratio", mapped.aspect);
+    if (resDecl) setArg(resDecl.name, mapped.res);
+    if (declMap.has("imageCount")) setArg("imageCount", "1");
+
+    for (const a of declArgs) {
+      if (!a || !a.name || outArgs.some((x) => x.name === a.name)) continue;
+      if (a.required) {
+        const allowed = argAllowedValues(a);
+        if (a.default !== undefined) setArg(a.name, String(a.default));
+        else if (allowed && allowed.length) setArg(a.name, allowed[0]);
+      }
+    }
+
+    const outInputs = [];
+    if (chosenTool === "image_to_image" && rawImages.length) {
+      const declInputs = Array.isArray(modelDecl && modelDecl.inputs) ? modelDecl.inputs : [];
+      const slotNames = declInputs.map((i) => String((i && i.name) || "")).filter(Boolean);
+      const maxSlots = slotNames.length || 10;
+      const toUpload = rawImages.slice(0, maxSlots);
+      for (let i = 0; i < toUpload.length; i++) {
+        helpers.checkAborted(abKey);
+        const url = await uploadKlingFile(provider, toUpload[i], traceId, toolsByName, helpers, abKey);
+        const slotName = slotNames[i] || `image_${i + 1}`;
+        outInputs.push({ name: slotName, inputType: "URL", url: String(url) });
+      }
+    }
+
+    const callArgs = {
+      model: String((modelDecl && (modelDecl.model || modelDecl.id)) || chosenModel),
+      arguments: outArgs,
+    };
+    if (outInputs.length) callArgs.inputs = outInputs;
+    if (toolSchema && toolSchema.properties && toolSchema.properties.taskTraceId) {
+      callArgs.taskTraceId = traceId;
+    }
+
+    const submitRes = await core.callTool(provider, chosenTool, callArgs, 120000, rpcAbort);
+    const subData =
+      (submitRes && submitRes.data && typeof submitRes.data === "object" && !submitRes.generationId
+        ? submitRes.data
+        : submitRes) || {};
+    const taskId = String(subData.generationId || subData.taskId || subData.task_id || subData.id || "").trim();
+    let imgInfo = extractKlingWorkImage(subData);
+
+    if (taskId) {
+      core.recordLocalTask(provider, {
+        taskId,
+        model: chosenModel,
+        tool: chosenTool,
+        endpoint: resolveKlingMcpEndpoint(provider),
+        promptHead: prompt.slice(0, 120),
+        status: imgInfo.status || "SUBMITTED",
+      });
+    }
+
+    if (!imgInfo.imageUrl) {
+      if (!taskId) throw new Error("可灵 MCP 图像任务未返回 generationId 且无图片 URL");
+      const pollIntervalMs = Math.max(100, Number(provider.imagePollIntervalMs || provider.videoPollIntervalMs) || 3000);
+      while (true) {
+        helpers.checkAborted(abKey);
+        await helpers.sleepAbortable(pollIntervalMs, abKey);
+        let qRes = null;
+        for (let netFails = 1; ; netFails++) {
+          try {
+            qRes = await core.callTool(provider, "query_tasks", { generationId: taskId }, 60000, rpcAbort);
+            break;
+          } catch (e) {
+            if (!helpers.isTransientNetError(e) || netFails >= 10) throw helpers.tagTaskId(e, taskId);
+            await helpers.sleepAbortable(Math.min(30000, 3000 * netFails), abKey);
+          }
+        }
+        imgInfo = extractKlingWorkImage(qRes);
+        const st = imgInfo.status;
+        if (st === "FAILED" || st === "FAIL" || st === "ERROR" || st === "CANCELED" || st === "CANCELLED") {
+          core.recordLocalTask(provider, { taskId, status: st });
+          throw helpers.tagTaskId(
+            new Error("可灵图像生成失败（" + st + "）：" + (imgInfo.errMsg || "上游未返回具体原因")),
+            taskId,
+          );
+        }
+        if (
+          st === "SUCCEED" ||
+          st === "SUCCEEDED" ||
+          st === "COMPLETED" ||
+          st === "SUCCESS" ||
+          st === "DONE" ||
+          imgInfo.imageUrl
+        ) {
+          if (!imgInfo.imageUrl) {
+            throw helpers.tagTaskId(new Error("可灵图像任务已完成但响应中缺少图片 URL"), taskId);
+          }
+          break;
+        }
+      }
+    }
+
+    const got = await helpers.fetchBuffer(imgInfo.imageUrl, abKey);
+    if (taskId) {
+      core.recordLocalTask(provider, { taskId, status: "SUCCEEDED", model: chosenModel });
+    }
+    return {
+      ok: true,
+      base64: got.buf.toString("base64"),
+      ext: got.ext || "png",
+      imageUrl: imgInfo.imageUrl,
+      taskId,
+    };
+  }
+
   return {
     getStatus,
     login,
@@ -1157,6 +1529,7 @@ function createKlingMcpClient(opts) {
     listKlingTasks,
     discoverCapabilities,
     callKlingMcpVideo,
+    callKlingMcpImage,
     discoverOAuthMetadata: core.discoverOAuthMetadata,
     ensureValidAccessToken: core.ensureValidAccessToken,
   };
@@ -1246,21 +1619,74 @@ function buildKlingPreview(spec, helpers) {
   };
 }
 
+function buildKlingImagePreview(spec) {
+  const provider = (spec && spec.provider) || {};
+  const endpoint = resolveKlingMcpEndpoint(provider);
+  const rawImages = Array.isArray(spec && spec.images) ? spec.images.filter(Boolean) : [];
+  const guessedTool = rawImages.length ? "image_to_image" : "text_to_image";
+  const mapped = mapSizeToAspectAndRes(spec && spec.size);
+  const args = [];
+  const prompt = String((spec && spec.prompt) || "").trim();
+  if (prompt) args.push({ name: "prompt", value: prompt });
+  args.push({ name: "aspect_ratio", value: mapped.aspect });
+  args.push({ name: "img_resolution", value: mapped.res });
+  args.push({ name: "imageCount", value: "1" });
+  const inputs = rawImages.map((src, i) => ({
+    name: `image_${i + 1}`,
+    inputType: "URL",
+    url: /^https?:\/\//i.test(src) ? src : `kling-upload://<待上传:${path.basename(src)}>`,
+  }));
+  return {
+    ok: true,
+    request: {
+      method: "POST (MCP Streamable HTTP · 图像)",
+      url: endpoint,
+      pollTemplate: "MCP tools/call: query_tasks({ generationId })",
+      headers: {
+        Authorization: "Bearer <OAuth 2.1 Token (Encrypted in Main Process)>",
+        "Content-Type": "application/json",
+        Accept: "application/json, text/event-stream",
+      },
+      multipart: rawImages
+        .filter((s) => !/^https?:\/\//i.test(s))
+        .map((s, i) => ({ name: `image_${i + 1}`, value: `[file_upload] ${s}` }))
+        .concat([]),
+      body: {
+        jsonrpc: "2.0",
+        method: "tools/call",
+        params: {
+          name: guessedTool,
+          arguments: {
+            model: String((spec && spec.model) || "kling-image-v4_0"),
+            arguments: args,
+            inputs: inputs.length ? inputs : undefined,
+          },
+        },
+      },
+    },
+  };
+}
+
 module.exports = {
   KLING_MCP_CHANNELS,
   KLING_MCP_CHANNEL_CUSTOM,
   KLING_MCP_DEFAULT_CHANNEL,
   KLING_MCP_DEFAULT_BASE_URL,
+  IMAGE_TOOLS_ORDER,
   klingMcpChannelById,
   normalizeKlingMcpBaseUrl,
   klingMcpChannelOf,
   resolveKlingMcpEndpoint,
   extractVideoModelsFromWhoAmI,
+  extractImageModelsFromWhoAmI,
+  extractAllModelsFromWhoAmI,
+  mapSizeToAspectAndRes,
   selectKlingToolAndModel,
   buildKlingToolCallArgs,
   parseSseFrames,
   extractMcpToolPayload,
   uuidv7,
   buildKlingPreview,
+  buildKlingImagePreview,
   createKlingMcpClient,
 };

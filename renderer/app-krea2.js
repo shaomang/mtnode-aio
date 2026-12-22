@@ -38,8 +38,6 @@ const KREA2_DEFAULT_TIER = "1mp";
 const KREA2_MAX_REFS = 3;
 const KREA2_MAX_LORAS = 8;
 
-const KREA2_MATTE_HEAD = "\n\n[[MTNODE-MATTE-PASS]]";
-const KREA2_MATTE_TAIL = "[[/MTNODE-MATTE-PASS]]";
 const KREA2_MASK_HEAD = "\n\n[[MTNODE-MASK-PASS]]";
 const KREA2_MASK_TAIL = "[[/MTNODE-MASK-PASS]]";
 
@@ -285,13 +283,6 @@ function krea2Normalize(node) {
   node.rolls = Math.max(1, Math.min(10, Math.round(Number(node.rolls) || 1)));
   if (node.rerollSeed == null) node.rerollSeed = true;
   if (node.maskOn == null) node.maskOn = false;
-  if (node.bgRmOn == null) node.bgRmOn = false;
-  const tol = Number(node.bgRmTol);
-  node.bgRmTol = Number.isFinite(tol) ? Math.max(0, Math.min(128, Math.round(tol))) : 10;
-  const soft = Number(node.bgRmSoft);
-  node.bgRmSoft = Number.isFinite(soft) ? Math.max(0, Math.min(128, Math.round(soft))) : 32;
-  if (node.bgRmAlign == null) node.bgRmAlign = true;
-  if (!Array.isArray(node.bgRmPairs)) node.bgRmPairs = [];
   return node;
 }
 
@@ -378,36 +369,6 @@ function krea2RefPaths(node) {
 
 function krea2MaskActive(node) {
   return !!(node && node.maskOn && String(node.maskPath || "").trim());
-}
-
-function krea2MatteActive(node) {
-  return !!(node && node.bgRmOn) && !krea2MaskActive(node);
-}
-
-function krea2MatteSuffix1(node) {
-  if (!krea2MatteActive(node)) return "";
-  return (
-    KREA2_MATTE_HEAD +
-    "\n" +
-    I18n.t(
-      "【透明背景 · 双通道差分抠图｜第 1 通道（基准）：纯黑背景】请把画面中除主体以外的全部背景区域绘制成完全均匀的纯黑 #000000：无渐变、无纹理、无阴影、无暗角。主体保持完整清晰，边缘锐利干净。",
-    ) +
-    "\n" +
-    KREA2_MATTE_TAIL
-  );
-}
-
-function krea2MatteSuffix2(node) {
-  if (!krea2MatteActive(node)) return "";
-  return (
-    KREA2_MATTE_HEAD +
-    "\n" +
-    I18n.t(
-      "【透明背景 · 双通道差分抠图｜第 2 通道：纯白背景】请把参考图的背景整体替换为完全均匀的纯白 #FFFFFF：无渐变、无纹理、无投影。除背景颜色外，主体位置、大小、姿态、轮廓、颜色、光照与构图必须与参考图完全一致。",
-    ) +
-    "\n" +
-    KREA2_MATTE_TAIL
-  );
 }
 
 function krea2MaskSuffix(node) {
@@ -619,7 +580,6 @@ async function playKrea2Node(node, quiet) {
 
   const refs = krea2RefPaths(node);
   const maskOn = krea2MaskActive(node);
-  const matteOn = krea2MatteActive(node);
   let width = Number(node.width) || KREA2_TIERS[krea2TierOf(node)][krea2RatioOf(node)][0];
   let height = Number(node.height) || KREA2_TIERS[krea2TierOf(node)][krea2RatioOf(node)][1];
 
@@ -714,7 +674,7 @@ async function playKrea2Node(node, quiet) {
       }
       renderCanvas();
 
-      const prompt1 = basePrompt + (matteOn ? krea2MatteSuffix1(node) : "") + (maskOn ? krea2MaskSuffix(node) : "");
+      const prompt1 = basePrompt + (maskOn ? krea2MaskSuffix(node) : "");
       const r1 = await call(prompt1, refs, seed, maskOn);
       if (node._aborted || (r1 && (r1.error === "cancelled" || r1.cancelled))) {
         node.error = null;
@@ -747,22 +707,6 @@ async function playKrea2Node(node, quiet) {
 
       if (maskOn) outPath = await krea2RestickMask(node, outPath, refs[0]);
 
-      if (matteOn) {
-        try {
-          const r2 = await call(basePrompt + krea2MatteSuffix2(node), [outPath], seed, false);
-          if (!r2 || !r2.ok) throw new Error(String((r2 && (r2.message || r2.error)) || "second_pass_failed"));
-          const white = String(r2.path || "");
-          if (!white) throw new Error("second_pass_no_path");
-          const alphaName = baseName + "_" + roll + "_alpha_" + Date.now().toString(36);
-          const alphaPath = await differenceMatteAssetPath(node, white, outPath, alphaName);
-          if (typeof rememberMattePair === "function") rememberMattePair(node, white, outPath, alphaPath);
-          node.genPaths.push(white);
-          outPath = alphaPath;
-        } catch (e) {
-          warnings.push(I18n.t("透明背景抠图未完成，已交付黑底基准图：") + ((e && e.message) || String(e)));
-        }
-      }
-
       okCount++;
       lastPath = outPath;
       node.genPaths.push(outPath);
@@ -782,7 +726,6 @@ async function playKrea2Node(node, quiet) {
       typeof mediaGenDoneMsg === "function"
         ? mediaGenDoneMsg(Date.now() - t0)
         : (Date.now() - t0) / 1000 + "s";
-    if (matteOn) done += " · " + I18n.t("透明背景（双通道差分）");
     if (warnings.length) done += " · " + warnings[0];
     krea2Status(node, done);
     const ui = typeof ensureBackendUiState === "function" ? ensureBackendUiState(node) : null;
@@ -881,7 +824,6 @@ function krea2ParamSummary(node) {
   const activeLoras = (node.loras || []).filter((l) => l && l.enabled);
   if (activeLoras.length) bits.push(`LoRA×${activeLoras.length}`);
   if (krea2MaskActive(node)) bits.push(I18n.t("蒙版重绘"));
-  if (node.bgRmOn) bits.push(I18n.t("透明背景"));
   if (Number(node.rolls) > 1) bits.push(I18n.t("抽卡 ") + String(node.rolls));
   return bits.join(" · ");
 }
@@ -923,41 +865,6 @@ function appendKrea2SummaryBody(node, body) {
     ],
     cls: "mg-sum",
   });
-}
-
-function krea2MattePanel(ctx, node) {
-  ctx.section(I18n.t("透明背景（双通道差分）"));
-  nsCheck(
-    ctx,
-    I18n.t("开启透明背景"),
-    !!node.bgRmOn,
-    (v) => { node.bgRmOn = !!v; },
-    null,
-  );
-  ctx.hint(
-    I18n.t("开启后每张图跑两遍（纯黑基准 → 纯白替换），差分提取 Alpha 通道；抽卡 N 次出 2N 张图。"),
-  );
-  nsNumber(
-    ctx,
-    I18n.t("抠图噪点地板"),
-    Number(node.bgRmTol),
-    { min: 0, max: 128, step: 1, fallback: 10 },
-    (v) => { node.bgRmTol = Math.max(0, Math.min(128, Math.round(v))); },
-  );
-  nsNumber(
-    ctx,
-    I18n.t("边缘羽化"),
-    Number(node.bgRmSoft),
-    { min: 0, max: 128, step: 1, fallback: 32 },
-    (v) => { node.bgRmSoft = Math.max(0, Math.min(128, Math.round(v))); },
-  );
-  nsCheck(
-    ctx,
-    I18n.t("自动对齐两通道"),
-    node.bgRmAlign !== false,
-    (v) => { node.bgRmAlign = !!v; },
-    null,
-  );
 }
 
 function appendKrea2LoraAndPresetBuilder(ctx, node) {
@@ -1517,7 +1424,6 @@ if (typeof registerNodeSettingsForm === "function") {
 
       ctx.section(I18n.t("蒙版"));
       ctx.hint(I18n.t("蒙版在节点头部小按钮里画；只重绘透明区域，未涂抹区域像素原样回贴。"));
-      krea2MattePanel(ctx, node);
     },
   });
 }

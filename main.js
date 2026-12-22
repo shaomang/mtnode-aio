@@ -2591,10 +2591,11 @@ ipcMain.handle("workflow:delete", async (e, arg) => {
 });
 /* 画布备份：状态查询与打开备份文件夹（备份文件本身只在定时任务里只读复制） */
 ipcMain.handle("workflow:backupStatus", () => workflowBackupStatus());
-ipcMain.handle("workflow:backupOpen", () => {
+ipcMain.handle("workflow:backupOpen", async () => {
   try {
-    const dir = mk(WF_BACKUP_DIR());
-    shell.openPath(dir);
+    const dir = mk(wfBackup.backupDir());
+    const openErr = await shell.openPath(dir);
+    if (openErr) return { ok: false, error: openErr };
     return { ok: true, path: dir };
   } catch (err) {
     return { ok: false, error: (err && err.message) || String(err) };
@@ -2735,9 +2736,9 @@ const ASSET_IMAGE_NATIVE_MAX_BYTES = 64 * 1024 * 1024;
 const REF_IMAGE_MAX_DIM = ASSET_IMAGE_MAX_DIM;
 /* 发往 API 的参考图（vision / 图生图 edits）同样上限 1080p */
 const API_REF_IMAGE_MAX_DIM = 1080;
-/* 透明图差分抠图的锚定参考图（第 1 通道基准）：**不缩放**原尺寸下发。 */
-const API_MATTE_REF_MAX_DIM = 2048;
-const API_MATTE_REF_NATIVE_MAX_BYTES = 20 * 1024 * 1024;
+/* 蒙版局部重绘的基准参考图：**不缩放**原尺寸下发，仅超体积上限时兜底缩小。 */
+const API_NATIVE_REF_MAX_DIM = 2048;
+const API_NATIVE_REF_NATIVE_MAX_BYTES = 20 * 1024 * 1024;
 
 /* 等比缩小图像缓冲；无法解码或已达标时原样返回。
    重编码：jpg/jpeg → JPEG(85)，其余超限时 → PNG。 */
@@ -6760,17 +6761,17 @@ function normB64(v) {
 }
 
 /* 读取参考图并缩放到不超过 API_REF_IMAGE_MAX_DIM（等比）后再发 API。无法解码或已达标时原样返回。
-   native=true：透明图差分抠图的锚定参考图（第 1 通道基准），按原尺寸下发，
-   仅在体积超过上限时兜底压到 API_MATTE_REF_MAX_DIM。 */
+   native=true：蒙版通路的基准参考图，按原尺寸下发，
+   仅在体积超过上限时兜底压到 API_NATIVE_REF_MAX_DIM。 */
 function shrinkImageForApi(p, native) {
   const raw = fs.readFileSync(p);
   const ext = String(path.extname(p)).slice(1).toLowerCase() || "png";
-  if (native && raw.length <= API_MATTE_REF_NATIVE_MAX_BYTES)
+  if (native && raw.length <= API_NATIVE_REF_NATIVE_MAX_BYTES)
     return { buf: raw, ext };
   return shrinkImageBuffer(
     raw,
     ext,
-    native ? API_MATTE_REF_MAX_DIM : API_REF_IMAGE_MAX_DIM,
+    native ? API_NATIVE_REF_MAX_DIM : API_REF_IMAGE_MAX_DIM,
   );
 }
 
@@ -6785,30 +6786,6 @@ function imagePixelDims(p) {
   } catch {
     return null;
   }
-}
-
-/* 把「第 1 通道实际返回的像素尺寸」钉成 size 档位：两通道同宽同高是差分的前提。 */
-function gptImageSizeForDims(w, h) {
-  if (!(w > 0 && h > 0)) return "";
-  const tiers = GPT_IMAGE_SIZES.filter((s) => s !== "auto");
-  const exact = w + "x" + h;
-  if (tiers.includes(exact)) return exact;
-  let best = "";
-  let bestScore = Infinity;
-  for (const s of tiers) {
-    const m = /^(\d+)x(\d+)$/.exec(s);
-    if (!m) continue;
-    const tw = Number(m[1]);
-    const th = Number(m[2]);
-    const score =
-      Math.abs(Math.log(tw / th / (w / h))) * 10 +
-      Math.abs(Math.log((tw * th) / (w * h)));
-    if (score < bestScore) {
-      bestScore = score;
-      best = s;
-    }
-  }
-  return best;
 }
 
 /* 思考预留（token）：显式开思考时，「思考 + 正文」共用池子里留给思考的那一份。
@@ -6890,9 +6867,9 @@ function apiSentImageDims(p, native) {
     } catch {
       return d;
     }
-    if (bytes <= API_MATTE_REF_NATIVE_MAX_BYTES) return d;
+    if (bytes <= API_NATIVE_REF_NATIVE_MAX_BYTES) return d;
   }
-  const maxDim = native ? API_MATTE_REF_MAX_DIM : API_REF_IMAGE_MAX_DIM;
+  const maxDim = native ? API_NATIVE_REF_MAX_DIM : API_REF_IMAGE_MAX_DIM;
   if (!(d.w > maxDim || d.h > maxDim)) return d;
   const s = Math.min(maxDim / d.w, maxDim / d.h);
   return { w: Math.max(1, Math.round(d.w * s)), h: Math.max(1, Math.round(d.h * s)) };
@@ -7094,7 +7071,6 @@ function buildRequestSpec(
   size,
   chatMessages,
   effort,
-  matteAnchor,
   imgOpts,
   maxTokens,
 ) {
@@ -7161,15 +7137,6 @@ function buildRequestSpec(
   }
   if (reqType === "image_openai") {
     let sz = GPT_IMAGE_SIZES.includes(size) ? size : "2048x1360";
-    /* 差分抠图第 2 通道：size 以第 1 通道基准图的**实际像素**为准。
-       auto 是合法档位且会被原样复制进第 2 请求 —— 两通道各自挑分辨率，
-       下游只能非等比铺满对齐；接口偷改分辨率时同理。 */
-    const anchored = !!matteAnchor && !!(images && images.length);
-    if (anchored) {
-      const d = imagePixelDims(images[0]);
-      const pin = d ? gptImageSizeForDims(d.w, d.h) : "";
-      if (pin) sz = pin;
-    }
     /* 质量 / 背景：只在节点显式选过时才下发（空 = 不传，交给服务商默认 auto） */
     const quality = apiQualityOf(imgOpts && imgOpts.quality);
     const background = apiBackgroundOf(imgOpts && imgOpts.background);
@@ -7205,7 +7172,7 @@ function buildRequestSpec(
         body: { __multipart: form },
         /* multipart 里的参考图不缩放（见 sendMultipart）。
            带蒙版时**必须**原尺寸：蒙版按原图像素画，原图被缩过就与原图对不上。 */
-        nativeRefImage: anchored || !!mask,
+        nativeRefImage: !!mask,
       };
     }
     /* 文生图：/images/generations */
@@ -7237,9 +7204,6 @@ function buildRequestSpec(
         Accept: "application/json",
       },
       body: { __multipart: form },
-      /* 抠图第 2 通道：core 的 image 字段就是第 1 通道基准图，原尺寸下发。
-         两通道走同一份 aspect_ratio（固定 1:1）→ 出图必然同宽同高，无需另钉档位。 */
-      nativeRefImage: !!matteAnchor && !!refImage,
     };
   }
   if (reqType === "image_mj") {
@@ -7383,7 +7347,7 @@ function multipartParts(form, nativeRefImage, soft) {
 
 /* multipart 表单请求：image 字段支持字符串（单张）或数组（多张参考图，顺序=图1/图2/…）
    timeoutMs 传 0 = 不设时限（生图走这条）
-   nativeRefImage：参考图不缩放原尺寸下发（透明图差分抠图的锚定通路，见 buildRequestSpec） */
+   nativeRefImage：参考图不缩放原尺寸下发（蒙版局部重绘的基准图通路，见 buildRequestSpec） */
 async function sendMultipart(
   url,
   headers,
@@ -7469,7 +7433,9 @@ function checkProvider(provider) {
     pType === "video_libtv_mcp" ||
     pType === "video_runninghub_mcp" ||
     pType === "video_vidu_mcp" ||
-    pType === "video_jimeng_mcp";
+    pType === "video_jimeng_mcp" ||
+    pType === "video_tapnow_mcp" ||
+    pType === "video_updream_mcp";
   const isMcpMusic = pType === "music_suno_mcp";
   if (!isHappywan && !isMcpVideo && !isMcpMusic && !String(provider.baseUrl || "").trim())
     throw new Error(I18n.t("未配置接口地址（设置 · API/配置）"));
@@ -7545,7 +7511,6 @@ async function apiCall({
   chatMessages,
   effort,
   abKey,
-  matteAnchor,
   quality,
   background,
   maskPath,
@@ -7599,6 +7564,31 @@ async function apiCall({
       },
     );
   }
+  if (kind === "image" && videoApi.isMcpVideoProviderType(provider && provider.type)) {
+    return await videoApi.callMcpImageApi(
+      {
+        provider,
+        kind,
+        model,
+        prompt,
+        images,
+        refImage,
+        size,
+        quality,
+        background,
+        wfId,
+        outName,
+        nodeId,
+        abKey,
+      },
+      {
+        assetsDirForWf: (id) => assetDir(id || "default"),
+        apiKeyOf: providerAuthKey,
+        getKlingMcp,
+        getAigcMcpHub,
+      },
+    );
+  }
   /* 本次请求要走的接口族（与 buildRequestSpec 同一判据，见 effectiveProviderType）：
      图像请求不被服务商级 type 拦住 —— text_openai 的混合端点照旧按 OpenAI 兼容图像端点发。 */
   const reqType = effectiveProviderType(provider, kind);
@@ -7619,8 +7609,6 @@ async function apiCall({
     size,
     chatMessages,
     effort,
-    /* 抠图第 2 通道口径（参考图原尺寸下发 + size 钉死）由 spec 上的标记带入 */
-    matteAnchor,
     /* gpt-image-2 图像参数：quality / background / mask 蒙版局部重绘 */
     { quality, background, maskPath },
   );
@@ -7922,7 +7910,9 @@ async function listProviderModels(provider) {
     p.type === "video_libtv_mcp" ||
     p.type === "video_runninghub_mcp" ||
     p.type === "video_vidu_mcp" ||
-    p.type === "video_jimeng_mcp"
+    p.type === "video_jimeng_mcp" ||
+    p.type === "video_tapnow_mcp" ||
+    p.type === "video_updream_mcp"
   ) {
     const k = String(providerAuthKey(p) || "").trim();
     const res = await videoApi.listVideoProviderModels(p, k, { getKlingMcp, getAigcMcpHub });
@@ -8100,7 +8090,7 @@ ipcMain.handle("video:tasks", async (e, p) => {
       return await mcpAdapter.listTasks(prov, p || {});
     }
     if (pType !== "video_happywan") {
-      return { ok: false, error: "断点续联支持 HappyWan、可灵 AI、LibTV、RunningHub、Vidu 与即梦 AI 服务商" };
+      return { ok: false, error: "断点续联支持 HappyWan、可灵 AI、LibTV、RunningHub、Vidu、即梦 AI、TapNow 与 Updream 服务商" };
     }
     checkProvider(prov);
     return await videoApi.listHappywanTasks(prov, providerAuthKey(prov), p || {});
@@ -8423,6 +8413,18 @@ ipcMain.handle("videoMcp:logout", async (_e, p) => {
   }
 });
 
+ipcMain.handle("videoMcp:installCli", async (_e, p) => {
+  try {
+    const c = videoMcpClientFor(p && p.type);
+    if (!c || typeof c.installCli !== "function") {
+      return { ok: false, error: "该平台无需安装本机 CLI（直接登录即可）" };
+    }
+    return await c.installCli(p || {});
+  } catch (err) {
+    return { ok: false, error: (err && err.message) || String(err) };
+  }
+});
+
 /* ---------------- 文本流式调用（SSE，支持思考内容 reasoning_content） ---------------- */
 
 /* 普通 JSON 响应中提取内容（非流式回退 / 服务端忽略 stream 参数时用） */
@@ -8705,6 +8707,13 @@ ipcMain.handle("api:preview", async (e, spec) => {
     if (spec && spec.kind === "video") {
       return videoApi.buildVideoPreview(spec, { apiKeyOf: providerAuthKey });
     }
+    if (spec && spec.kind === "image" && videoApi.isMcpVideoProviderType(spec.provider && spec.provider.type)) {
+      return videoApi.buildMcpImagePreview(spec, {
+        apiKeyOf: providerAuthKey,
+        getKlingMcp,
+        getAigcMcpHub,
+      });
+    }
     /* 图像预览同样受「余额够不够一张图」约束（文本预览照旧） */
     checkRelayImageQuota(spec.provider, spec.kind);
     const req = buildRequestSpec(
@@ -8719,7 +8728,6 @@ ipcMain.handle("api:preview", async (e, spec) => {
       spec.size,
       spec.chatMessages,
       spec.effort,
-      spec.matteAnchor,
       {
         quality: spec.quality,
         background: spec.background,

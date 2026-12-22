@@ -539,6 +539,13 @@
       background: var(--pk-key-grad);
       box-shadow: var(--pk-shadow-btn);
     }
+    :is(html[data-theme-skin="glass"], html[data-theme-skin="ink"], html[data-theme-skin="brutal"], html[data-theme-skin="prism"]) :is(.brand-mark, .detail-head, .modal, .cb-welcome) {
+      clip-path: none;
+      border-radius: var(--r-md);
+    }
+    html[data-theme-mode="light"] .tag.bad,
+    html[data-theme-mode="light"] .notice-box.bad { color: var(--red); }
+    html[data-theme-mode="light"] .bs-btn.active { color: var(--orange2); }
   </style>
 </head>
 <body>

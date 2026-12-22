@@ -283,7 +283,9 @@ function videoResumeSupported(node) {
     t === "video_libtv_mcp" ||
     t === "video_runninghub_mcp" ||
     t === "video_vidu_mcp" ||
-    t === "video_jimeng_mcp"
+    t === "video_jimeng_mcp" ||
+    t === "video_tapnow_mcp" ||
+    t === "video_updream_mcp"
   );
 }
 
@@ -312,7 +314,7 @@ async function videoResumeRun(node, taskId) {
 async function videoResumeDialog(node) {
   if (!node) return;
   if (!videoResumeSupported(node)) {
-    toast(I18n.t("断点续联支持 HappyWan、可灵 AI、LibTV、RunningHub、Vidu 与即梦 AI 服务商"), "warn");
+    toast(I18n.t("断点续联支持 HappyWan、可灵 AI、LibTV、RunningHub、Vidu、即梦 AI、TapNow 与 Updream 服务商"), "warn");
     return;
   }
   if (typeof openOverlay !== "function") return;
@@ -576,6 +578,14 @@ function buildSpec(node, prov, idx, skillWrap) {
     }
     /* 断点续联（见 videoResumeRun）：临时挂在运行态上，跑完就摘，不落画布 */
     if (node._resumeTaskId) out.resumeTaskId = String(node._resumeTaskId);
+  } else if (
+    node.kind === "proc_image" &&
+    typeof isMcpVideoType === "function" &&
+    isMcpVideoType(String((prov && prov.type) || ""))
+  ) {
+    out.wfId = (S.wf && S.wf.id) || "";
+    out.nodeId = node.id;
+    out.outName = assetName(node, "", 0, "img");
   }
   return out;
 }
@@ -1116,11 +1126,10 @@ async function runOnce(node, prov, idx, itemTitle, attemptT) {
     rr.base64,
     rr.ext || "png",
   );
-  /* 透明背景开启时：这里把第 1 通道（纯黑基准）原图当唯一参考图，内部补发第 2 通道（纯白复刻）并差分抠图（用户无感知） */
+  /* 画幅锁定裁回与蒙版外像素回贴 */
   const path = await finishProcImageOutput(node, spec, res.path, itemTitle, attemptT);
   /* 中转图像计费：出图成功 = 一次调用 = 一张（与尺寸无关，见 store-saas/relay.mjs
-     的 imageCostYuan）。批量模式下每个条目各走一次 runOnce，所以这里记 1 张即可；
-     透明背景的差分补发是同一节点内部的第二次调用，那一次由补发路径自己记。 */
+     的 imageCostYuan）。批量模式下每个条目各走一次 runOnce，所以这里记 1 张即可。 */
   if (path) tokNoteImageCall(node, spec, 1);
   return { kind: "image", path };
 }
@@ -1354,6 +1363,14 @@ function buildSpecAgg(node, prov, skillWrap) {
       out.audios = [];
     }
     if (node._resumeTaskId) out.resumeTaskId = String(node._resumeTaskId);
+  } else if (
+    node.kind === "proc_image" &&
+    typeof isMcpVideoType === "function" &&
+    isMcpVideoType(String((prov && prov.type) || ""))
+  ) {
+    out.wfId = (S.wf && S.wf.id) || "";
+    out.nodeId = node.id;
+    out.outName = assetName(node, "", 0, "agg_img");
   }
   return out;
 }
@@ -1532,7 +1549,12 @@ async function previewNode(node) {
     toast(I18n.t("未配置服务商（设置 · API/配置）"), "warn");
     return;
   }
-  if (!String(prov.apiKey || "").trim() && String(prov.type || "") !== "video_kling_mcp") {
+  if (
+    !String(prov.apiKey || "").trim() &&
+    !(typeof isMcpVideoType === "function"
+      ? isMcpVideoType(String(prov.type || ""))
+      : String(prov.type || "").endsWith("_mcp"))
+  ) {
     /* 官方 DeepSeek 没 Key：不再只丢一句 toast，直接弹那张图文引导窗 */
     if (
       typeof dsEnsureModelReady === "function" &&
@@ -1592,25 +1614,12 @@ async function previewNode(node) {
   ) {
     txt = "⚠ " + I18n.t(VISION_HINT) + I18n.t("\n（以下请求将忽略图像输入）\n\n") + txt;
   }
-  if (node.kind === "proc_image" && node.bgRmOn && !imgAlphaBgOn(node)) {
-    /* 透明背景：让「其实要出两张图」与「本服务商能否严格锚定第 2 通道」在预览里就看得见 */
-    txt =
-      "⚠ " +
-      (matteAnchorSupport(prov)
-        ? I18n.t(
-            "透明背景（双通道差分抠图）已开启：以下是第 1 通道（纯黑背景 · 唯一基准）请求。运行时会把那张原图当唯一参考图，自动补发第 2 通道（严格复刻、只换纯白背景）并差分出 Alpha —— 共 2 次生成，约 2 倍 Token。\n\n",
-          )
-        : I18n.t(
-            "透明背景（双通道差分抠图）已开启，但本服务商无法严格锚定第 2 通道（接口收不到第 1 通道原图）：运行时将跳过抠图，只交付第 1 通道（纯黑背景）这一张，不会另画一张凑数。\n\n",
-          )) +
-      txt;
-  }
   if (node.kind === "proc_image" && imgAlphaBgOn(node)) {
     /* 背景选了「透明」：接口直出 Alpha，提示词也会自动补一段「背景必须真透明」 */
     txt =
       "⚠ " +
       I18n.t(
-        "背景已设为「透明」：请求带 background=transparent（强制 output_format=png），接口直出带 Alpha 通道的 PNG。提示词末尾已自动追加「背景必须是真透明通道」的要求，差分透明算法按钮已禁用（接口已经给透明了，不必再花 2 倍 Token）。注意这是「重绘去背」，不是精确抠像；要像素级抠图请把背景改回默认再用差分抠图。\n\n",
+        "背景已设为「透明」：请求带 background=transparent（强制 output_format=png），接口直出带 Alpha 通道的 PNG。提示词末尾已自动追加「背景必须是真透明通道」的要求。注意这是「重绘去背」，不是精确抠像。\n\n",
       ) +
       txt;
   }
@@ -7478,7 +7487,12 @@ async function playNodeBody(node, quiet, opts) {
     renderCanvas();
     return;
   }
-  if (!String(prov.apiKey || "").trim() && String(prov.type || "") !== "video_kling_mcp") {
+  if (
+    !String(prov.apiKey || "").trim() &&
+    !(typeof isMcpVideoType === "function"
+      ? isMcpVideoType(String(prov.type || ""))
+      : String(prov.type || "").endsWith("_mcp"))
+  ) {
     clearPendingEarly();
     /* 选中的就是官方 DeepSeek 而它没 Key → 弹图文引导窗（renderer/app-deepseek-onboard.js）。
        这里以前只写一条节点红字就 return，请求根本发不出去，所以上层那些「调用前闸门」的
@@ -10436,7 +10450,7 @@ function browseOutput(node) {
           const img = document.createElement("img");
           img.className =
         "browse-img" +
-        (node.bgRmOn ||
+        ((node.kind === "qwenimage_gen" && node.bgRmOn) ||
         (typeof imgAlphaBgOn === "function" && imgAlphaBgOn(node))
           ? " bg-rm-preview"
           : "");
@@ -10463,7 +10477,7 @@ function browseOutput(node) {
       const img = document.createElement("img");
       img.className =
         "browse-img" +
-        (node.bgRmOn ||
+        ((node.kind === "qwenimage_gen" && node.bgRmOn) ||
         (typeof imgAlphaBgOn === "function" && imgAlphaBgOn(node))
           ? " bg-rm-preview"
           : "");
@@ -18029,10 +18043,6 @@ const IMG_GEN_PATCH_SPECS = [
   ["maskPath", "trim"],
   ["maskBrush", "int", 1, 500],
   ["maskFeather", "int", 0, 200],
-  ["bgRmOn", "bool"],
-  ["bgRmTol", "int", 0, 128],
-  ["bgRmSoft", "int", 0, 128],
-  ["bgRmAlign", "bool"],
 ];
 
 const QA_PATCH_SPECS = [
@@ -18092,7 +18102,7 @@ const NODE_PATCH_DENY_KEYS = new Set([
   "savedPath", "savedPaths", "savedAt", "savedDir", "autoSavePath", "saveAt",
   "boundFromId", "boundSaveId", "portOutputs", "outputPaths", "outputText",
   "messages", "artifacts", "agentSessionId", "refSource", "remotionPct", "promptReview",
-  "wfMeta", "bgRmPairs", "qa", "qaVerdict", "building", "builtAt", "asrText",
+  "wfMeta", "qa", "qaVerdict", "building", "builtAt", "asrText",
   "aaSummary", "aaDurationSec", "aaSpectrogram", "aaOverlay", "aaJsonPath",
   "judgeResult", "waitReady", "timerNextAt", "formMtime", "formStamp",
   "appMissing", "appSessionId",
@@ -18604,7 +18614,7 @@ function applyNodePatch(node, patch, warnings) {
           "…",
       );
   }
-  if (typeof patch.bgRmOn === "boolean" && node.kind === "proc_image")
+  if (typeof patch.bgRmOn === "boolean" && node.kind === "qwenimage_gen")
     node.bgRmOn = patch.bgRmOn;
   /* gpt-image-2 直传参数：非法值丢弃并告警，别把脏枚举发给接口 */
   if (patch.imgQuality != null && node.kind === "proc_image") {

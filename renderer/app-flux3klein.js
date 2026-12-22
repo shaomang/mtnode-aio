@@ -5,16 +5,14 @@
  *   · 端子 0 = 提示词入口（接线即提示词，支持 @ 引用 / Tag / 全局广播图）；
  *     端子 1 = 参考图（可接多张，最多 10 张，接了就是图像编辑）；端子 2 = 控制入。
  *   · 输出 0 = 图像（{kind:"image", path}），输出 1 = 控制出（出图完成后触发）。
- *   · 抽卡 1–10 次、种子 +1 摇数、蒙版局部重绘、透明背景双通道差分抠图，
- *     这四项与云端文生图是同一套语义（同一批共享函数），只是把请求换成宿主。
+ *   · 抽卡 1–10 次、种子 +1 摇数、蒙版局部重绘，
+ *     这三项与云端文生图是同一套语义（同一批共享函数），只是把请求换成宿主。
  *
  * 与云端不同的地方（本机后端决定的）：
  *   · 画幅只走比例桶（1:1 / 16:9 / 3:2 / 4:3 / 2:3 / 3:4 / 9:16，默认长边 1024、上限 2048），
  *     不再有服务商 size 列表 / 画幅锁定 / 质量与背景直传参数。
  *   · 蒙版重绘由 ComfyUI 原生做（VAEEncode + SetLatentNoiseMask），出图后仍按蒙版把
  *     未涂抹区域的像素换回底图（官方口径的后处理，见 flux3kleinRestickMask）。
- *   · 透明背景 = 两通道（先黑底基准、再拿基准当唯一参考图换纯白），2N 张图；
- *     Flux 没有「直出 Alpha」的参数，所以只有差分这一条路。
  */
 
 /** 比例桶 → 像素（长边 1024 档，16 的倍数；与宿主 buildGraph 的 align16 一致） */
@@ -28,8 +26,6 @@ const FLUX3KLEIN_RATIOS = {
   "9:16": [768, 1344],
 };
 const FLUX3KLEIN_MAX_REFS = 10;
-const FLUX3KLEIN_MATTE_HEAD = "\n\n[[MTNODE-MATTE-PASS]]";
-const FLUX3KLEIN_MATTE_TAIL = "[[/MTNODE-MATTE-PASS]]";
 const FLUX3KLEIN_MASK_HEAD = "\n\n[[MTNODE-MASK-PASS]]";
 const FLUX3KLEIN_MASK_TAIL = "[[/MTNODE-MASK-PASS]]";
 
@@ -67,13 +63,6 @@ function flux3kleinNormalize(node) {
   node.rolls = Math.max(1, Math.min(10, Math.round(Number(node.rolls) || 1)));
   if (node.rerollSeed == null) node.rerollSeed = true;
   if (node.maskOn == null) node.maskOn = false;
-  if (node.bgRmOn == null) node.bgRmOn = false;
-  const tol = Number(node.bgRmTol);
-  node.bgRmTol = Number.isFinite(tol) ? Math.max(0, Math.min(128, Math.round(tol))) : 10;
-  const soft = Number(node.bgRmSoft);
-  node.bgRmSoft = Number.isFinite(soft) ? Math.max(0, Math.min(128, Math.round(soft))) : 32;
-  if (node.bgRmAlign == null) node.bgRmAlign = true;
-  if (!Array.isArray(node.bgRmPairs)) node.bgRmPairs = [];
   return node;
 }
 
@@ -172,35 +161,6 @@ function flux3kleinMaskActive(node) {
   return !!(node && node.maskOn && String(node.maskPath || "").trim());
 }
 
-function flux3kleinMatteActive(node) {
-  return !!(node && node.bgRmOn) && !flux3kleinMaskActive(node);
-}
-
-/** 透明背景第 1 通道（纯黑基准）注入段：文案与云端文生图同一段，只换节点类型判定 */
-function flux3kleinMatteSuffix1(node) {
-  if (!flux3kleinMatteActive(node)) return "";
-  return (
-    FLUX3KLEIN_MATTE_HEAD +
-    "\n" +
-    I18n.t(
-      "【透明背景 · 双通道差分抠图｜第 1 通道（基准）：纯黑背景】请把画面中除主体以外的全部背景区域（含天空、地面、投影、环境细节）绘制成完全均匀的纯黑 #000000：无渐变、无纹理、无阴影、无反射、无暗角、无地面投影。主体保持完整清晰，边缘锐利干净，构图居中稳定、四周留出一圈空白边距，主体不得触碰或超出画面边缘。这一张是本次抠图的唯一基准：随后会严格复刻它、只替换背景色来求 Alpha，因此请按最终成品的标准画好主体。",
-    ) +
-    "\n" +
-    FLUX3KLEIN_MATTE_TAIL
-  );
-}
-function flux3kleinMatteSuffix2(node) {
-  if (!flux3kleinMatteActive(node)) return "";
-  return (
-    FLUX3KLEIN_MATTE_HEAD +
-    "\n" +
-    I18n.t(
-      "【透明背景 · 双通道差分抠图｜第 2 通道：纯白背景】请把参考图的背景整体替换为完全均匀的纯白 #FFFFFF：无渐变、无纹理、无光晕、无投影。参考图是本次任务的唯一基准，除背景颜色以外，画面的一切内容必须与它逐像素完全一致——主体的位置、大小、比例、朝向、姿态、轮廓、颜色、纹理、细节、光照、构图与画幅都不得有任何变化；不要重绘主体，不要移动，不要缩放，不要裁切，不要加边框。",
-    ) +
-    "\n" +
-    FLUX3KLEIN_MATTE_TAIL
-  );
-}
 function flux3kleinMaskSuffix(node) {
   if (!flux3kleinMaskActive(node)) return "";
   return (
@@ -427,7 +387,6 @@ async function playFlux3KleinNode(node, quiet) {
       );
   }
   const maskOn = flux3kleinMaskActive(node);
-  const matteOn = flux3kleinMatteActive(node);
   let width = Number(node.width) || FLUX3KLEIN_RATIOS[flux3kleinRatioOf(node)][0];
   let height = Number(node.height) || FLUX3KLEIN_RATIOS[flux3kleinRatioOf(node)][1];
 
@@ -510,8 +469,7 @@ async function playFlux3KleinNode(node, quiet) {
       }
       renderCanvas();
 
-      /* 第 1 次：黑底基准（或普通出图 / 蒙版重绘） */
-      const prompt1 = basePrompt + (matteOn ? flux3kleinMatteSuffix1(node) : "") + (maskOn ? flux3kleinMaskSuffix(node) : "");
+      const prompt1 = basePrompt + (maskOn ? flux3kleinMaskSuffix(node) : "");
       const r1 = await call(prompt1, refs, seed, maskOn);
       if (node._aborted || (r1 && (r1.error === "cancelled" || r1.cancelled))) {
         node.error = null;
@@ -545,23 +503,6 @@ async function playFlux3KleinNode(node, quiet) {
       /* 蒙版：把未涂抹区域换回底图（官方口径的后处理） */
       if (maskOn) outPath = await flux3kleinRestickMask(node, outPath, refs[0]);
 
-      /* 透明背景：第 2 通道（纯白），以第 1 通道为唯一参考图，然后差分出 Alpha */
-      if (matteOn) {
-        try {
-          const r2 = await call(basePrompt + flux3kleinMatteSuffix2(node), [outPath], seed, false);
-          if (!r2 || !r2.ok) throw new Error(String((r2 && (r2.message || r2.error)) || "second_pass_failed"));
-          const white = String(r2.path || "");
-          if (!white) throw new Error("second_pass_no_path");
-          const alphaName = baseName + "_" + roll + "_alpha_" + Date.now().toString(36);
-          const alphaPath = await differenceMatteAssetPath(node, white, outPath, alphaName);
-          if (typeof rememberMattePair === "function") rememberMattePair(node, white, outPath, alphaPath);
-          node.genPaths.push(white);
-          outPath = alphaPath;
-        } catch (e) {
-          warnings.push(I18n.t("透明背景抠图未完成，已交付黑底基准图：") + ((e && e.message) || String(e)));
-        }
-      }
-
       okCount++;
       lastPath = outPath;
       node.genPaths.push(outPath);
@@ -581,7 +522,6 @@ async function playFlux3KleinNode(node, quiet) {
       typeof mediaGenDoneMsg === "function"
         ? mediaGenDoneMsg(Date.now() - t0)
         : (Date.now() - t0) / 1000 + "s";
-    if (matteOn) done += " · " + I18n.t("透明背景（双通道差分）");
     if (warnings.length) done += " · " + warnings[0];
     flux3kleinStatus(node, done);
     const ui = typeof ensureBackendUiState === "function" ? ensureBackendUiState(node) : null;
@@ -675,7 +615,6 @@ function flux3kleinParamSummary(node) {
   bits.push(String(Number(node.steps) || 16) + I18n.t(" 步"));
   bits.push(node.precision === "bf16" ? "BF16" : "INT8");
   if (flux3kleinMaskActive(node)) bits.push(I18n.t("蒙版重绘"));
-  if (node.bgRmOn) bits.push(I18n.t("透明背景"));
   if (Number(node.rolls) > 1) bits.push(I18n.t("抽卡 ") + String(node.rolls));
   return bits.join(" · ");
 }
@@ -715,56 +654,10 @@ function appendFlux3KleinSummaryBody(node, body) {
   appendNodeSettingsSummary(node, body, {
     slots: [
       { label: I18n.t("蒙版重绘"), value: flux3kleinMaskActive(node) ? "on" : "off" },
-      { label: I18n.t("透明背景"), value: node.bgRmOn ? "on" : "off" },
       { label: I18n.t("参考图"), value: String(flux3kleinRefPaths(node).length) },
     ],
     cls: "mg-sum",
   });
-}
-
-function flux3kleinMattePanel(ctx, node) {
-  ctx.section(I18n.t("透明背景（双通道差分）"));
-  nsCheck(
-    ctx,
-    I18n.t("开启透明背景"),
-    !!node.bgRmOn,
-    (v) => {
-      node.bgRmOn = !!v;
-    },
-    null,
-  );
-  ctx.hint(
-    I18n.t(
-      "Flux 没有「直出 Alpha」参数：开启后每张图会跑两遍（先黑底基准，再拿基准当唯一参考图换纯白），两图逐像素差分出透明通道；抽卡 N 次就是 2N 张图。",
-    ),
-  );
-  nsNumber(
-    ctx,
-    I18n.t("抠图噪点地板"),
-    Number(node.bgRmTol),
-    { min: 0, max: 128, step: 1, fallback: 10, title: I18n.t("越大越敢把半透明像素判成完全透明；默认 10") },
-    (v) => {
-      node.bgRmTol = Math.max(0, Math.min(128, Math.round(v)));
-    },
-  );
-  nsNumber(
-    ctx,
-    I18n.t("边缘羽化"),
-    Number(node.bgRmSoft),
-    { min: 0, max: 128, step: 1, fallback: 32, title: I18n.t("只糊 Alpha 通道，不动颜色") },
-    (v) => {
-      node.bgRmSoft = Math.max(0, Math.min(128, Math.round(v)));
-    },
-  );
-  nsCheck(
-    ctx,
-    I18n.t("自动对齐两通道"),
-    node.bgRmAlign !== false,
-    (v) => {
-      node.bgRmAlign = !!v;
-    },
-    null,
-  );
 }
 
 if (typeof registerNodeSettingsForm === "function") {
@@ -922,7 +815,6 @@ if (typeof registerNodeSettingsForm === "function") {
           "蒙版在节点头部那颗小按钮里画（与「图像生成」同一套编辑器）：涂抹要改的区域，运行时只重绘那里，未涂抹区域的像素在出图后按蒙版换回底图。",
         ),
       );
-      flux3kleinMattePanel(ctx, node);
     },
   });
 }

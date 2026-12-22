@@ -13,7 +13,7 @@
  *   · BF16 蒸馏 `flux3-image-klein-bf16.safetensors`（可选，约 11.2GB）
  *   · 文本编码器 `qwen3vl_4b_*`、VAE `flux2-vae.safetensors`
  * - 能力对齐云端「图像生成」节点：提示词 / 多参考图编辑 / 比例桶 / 抽卡 / 种子 /
- *   蒙版局部重绘 / 透明背景（双通道差分由渲染层做，宿主只出图）；
+ *   蒙版局部重绘；
  * - 产物落画布资产目录（`assetDirFor(wfId)`），回传绝对路径；输出端口 0 = 图像。
  * - 与音乐 / 语音 / 视频 / 其它出图共用全局媒体互斥锁（media-gen-global-lock.js）。
  *

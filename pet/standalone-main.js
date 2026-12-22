@@ -31,16 +31,32 @@ try {
 } catch {}
 const normalizeTheme = (_themeApi && _themeApi.normalizeTheme) || ((t) => {
   const s = String(t || "").trim();
-  return ["dsh", "industrial", "endfield", "light", "skeuo-dark", "skeuo-light"].includes(s) ? s : "industrial";
+  return [
+    "dsh", "industrial", "endfield", "light", "skeuo-dark", "skeuo-light",
+    "glass-dark", "glass-light", "ink-dark", "ink-light",
+    "brutal-dark", "brutal-light", "prism",
+  ].includes(s) ? s : "industrial";
 });
-const getThemeMeta = (_themeApi && _themeApi.getThemeMeta) || ((t) => ({
-  id: normalizeTheme(t),
-  mode: t === "light" || t === "skeuo-light" ? "light" : "dark",
-  skin: t === "skeuo-dark" || t === "skeuo-light" ? "skeuo" : "ef",
-}));
-const windowBgForTheme = (_themeApi && _themeApi.windowBgForTheme) || ((t) => (
-  t === "light" ? "#e8ecf3" : t === "skeuo-light" ? "#dde2ea" : t === "skeuo-dark" ? "#181b21" : "#101010"
-));
+const getThemeMeta = (_themeApi && _themeApi.getThemeMeta) || ((t) => {
+  const id = normalizeTheme(t);
+  return {
+    id,
+    mode: id === "light" || id.endsWith("-light") ? "light" : "dark",
+    skin: id.startsWith("skeuo-") ? "skeuo"
+      : id.startsWith("glass-") ? "glass"
+      : id.startsWith("ink-") ? "ink"
+      : id.startsWith("brutal-") ? "brutal"
+      : id === "prism" ? "prism"
+      : "ef",
+  };
+});
+const windowBgForTheme = (_themeApi && _themeApi.windowBgForTheme) || ((t) => ({
+  light: "#e8ecf3", "skeuo-light": "#dde2ea", "skeuo-dark": "#181b21",
+  "glass-dark": "#0b101d", "glass-light": "#e4ecf7",
+  "ink-dark": "#171513", "ink-light": "#f0e9dc",
+  "brutal-dark": "#111214", "brutal-light": "#f3efe4",
+  prism: "#06070d",
+}[t] || "#101010"));
 
 /* 中转卡（source="mtnode-relay"）的凭据**就在配置里**（本轮口径，见 docs/relay-admin.md）：
    主进程把账号托管的中转 Key 写进 DATA/config.json 那张卡的 apiKey，桌宠读同一份配置即可用 ——

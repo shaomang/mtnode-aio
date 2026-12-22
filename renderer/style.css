@@ -99,6 +99,14 @@
 /* 新拟真主题（New Skeuomorphism · skeuo-dark / skeuo-light）：所有规则以 body.skeuo-skin
    起头，与 ef-skin 皮肤完全隔离，且排在 theme-daylight.css 之前以守住亮色收尾规则。 */
 @import url("./css/theme-skeuo.css");
+/* 液态玻璃主题（Liquid Glass · glass-dark / glass-light） */
+@import url("./css/theme-glass.css");
+/* 东方纸墨主题（Washi & Ink · ink-dark / ink-light） */
+@import url("./css/theme-ink.css");
+/* 包豪斯粗野主题（Swiss Neo-Brutalism · brutal-dark / brutal-light） */
+@import url("./css/theme-brutal.css");
+/* 实验前卫主题：奇点棱镜（Singularity Prism · prism） */
+@import url("./css/theme-prism.css");
 /* 亮色主题（Daylight）：令牌层 + 逐部件覆盖层，唯一定义处。
    必须放在**最后一个** —— 它要压掉 css/theme-endfield.css 那份三档共用的
    body.ef-skin 皮肤里写死的石墨色（同权重时按导入顺序定胜负），

@@ -890,7 +890,12 @@ function createRemoteMcpClient(opts) {
   async function buildAuthHeader(provider, forceRefresh) {
     const mode = effectiveAuthMode(provider);
     const tok = await ensureValidAccessToken(provider, { forceRefresh: !!forceRefresh });
-    return mode === "token" ? "Token " + tok : "Bearer " + tok;
+    const clean = String(tok || "")
+      .trim()
+      .replace(/^["']|["']$/g, "")
+      .replace(/^(?:Token|Bearer)\s+/i, "")
+      .trim();
+    return mode === "token" ? "Token " + clean : "Bearer " + clean;
   }
 
   async function mcpRpcRaw(provider, method, params, rpcOpts) {

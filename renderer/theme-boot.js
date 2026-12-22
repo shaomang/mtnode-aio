@@ -66,9 +66,68 @@ const THEMES = {
     cyan: "#1455ad", cyan2: "#0f4288", orange: "#9e410c", orange2: "#7c3107",
     green: "#146c43", red: "#b42318",
   },
+  "glass-dark": {
+    name: "液态玻璃 · 暗色",
+    mode: "dark",
+    skin: "glass",
+    windowBg: "#0b101d",
+    cyan: "#5ce1ff", cyan2: "#99eeff", orange: "#ff8d63", orange2: "#ffb396",
+    green: "#4ee8a8", red: "#ff6b81",
+  },
+  "glass-light": {
+    name: "液态玻璃 · 亮色",
+    mode: "light",
+    skin: "glass",
+    windowBg: "#e4ecf7",
+    cyan: "#0a58ca", cyan2: "#084298", orange: "#b33d0e", orange2: "#8f2e08",
+    green: "#0c6e46", red: "#bd1e3c",
+  },
+  "ink-dark": {
+    name: "松烟纸墨 · 暗色",
+    mode: "dark",
+    skin: "ink",
+    windowBg: "#171513",
+    cyan: "#66c9a8", cyan2: "#93dec4", orange: "#f27452", orange2: "#f89c82",
+    green: "#7ed17d", red: "#f56b64",
+  },
+  "ink-light": {
+    name: "宣纸松烟 · 亮色",
+    mode: "light",
+    skin: "ink",
+    windowBg: "#f0e9dc",
+    cyan: "#136657", cyan2: "#0d4f43", orange: "#b5331d", orange2: "#8e2513",
+    green: "#1f6934", red: "#ad2222",
+  },
+  "brutal-dark": {
+    name: "包豪斯粗野 · 暗色",
+    mode: "dark",
+    skin: "brutal",
+    windowBg: "#111214",
+    cyan: "#2ee6d6", cyan2: "#7af5ea", orange: "#ff703d", orange2: "#ff9b75",
+    green: "#a6f040", red: "#ff5c67",
+  },
+  "brutal-light": {
+    name: "包豪斯粗野 · 亮色",
+    mode: "light",
+    skin: "brutal",
+    windowBg: "#f3efe4",
+    cyan: "#1548c7", cyan2: "#0e3599", orange: "#c2350a", orange2: "#992806",
+    green: "#0d6e3a", red: "#bd1b28",
+  },
+  prism: {
+    name: "奇点棱镜 · 实验",
+    mode: "dark",
+    skin: "prism",
+    windowBg: "#06070d",
+    cyan: "#3bf4ff", cyan2: "#8cf8ff", orange: "#ff5eb8", orange2: "#ff94cf",
+    green: "#3ef2a8", red: "#ff5277",
+    swatches: ["#06070d", "#3bf4ff", "#d946ef", "#ffbe3b"],
+  },
 };
 
-const VALID_THEMES = new Set(Object.keys(THEMES));
+const ALL_THEME_KEYS = Object.keys(THEMES);
+const ALL_SKINS = Array.from(new Set(Object.values(THEMES).map((t) => t.skin)));
+const VALID_THEMES = new Set(ALL_THEME_KEYS);
 const THEME_WINDOW_BG = Object.fromEntries(
   Object.entries(THEMES).map(([k, v]) => [k, v.windowBg])
 );
@@ -120,15 +179,13 @@ function mtThemeApply(name) {
   root.dataset.themeSkin = t.skin;
   const b = document.body;
   if (b) {
-    /* 皮肤解耦：ef 族四档只挂 ef-skin；skeuo 族两档只挂 skeuo-skin，互不污染 */
-    b.classList.toggle("ef-skin", t.skin === "ef");
-    b.classList.toggle("skeuo-skin", t.skin === "skeuo");
-    b.classList.toggle("theme-industrial", theme === "industrial");
-    b.classList.toggle("theme-dsh", theme === "dsh");
-    b.classList.toggle("theme-light", theme === "light");
-    b.classList.toggle("theme-endfield", theme === "endfield");
-    b.classList.toggle("theme-skeuo-dark", theme === "skeuo-dark");
-    b.classList.toggle("theme-skeuo-light", theme === "skeuo-light");
+    /* 皮肤解耦：按 THEMES 中注册的 skin / key 动态切换，互不污染 */
+    for (const sk of ALL_SKINS) {
+      b.classList.toggle(sk + "-skin", t.skin === sk);
+    }
+    for (const k of ALL_THEME_KEYS) {
+      b.classList.toggle("theme-" + k, theme === k);
+    }
   }
   let el = document.getElementById("themeStyle");
   if (!el) {

@@ -464,3 +464,43 @@ html[data-theme-mode="light"] .iso-row:hover {
 html[data-theme-mode="light"] .iso-msg.err {
   color: #b42318;
 }
+
+/* ── 液态玻璃 / 东方纸墨 / 包豪斯粗野 / 奇点棱镜 ─────────────────────────── */
+body.glass-skin.theme-glass-dark { background: #0b101d; color: #f0f5ff; }
+body.glass-skin.theme-glass-dark .iso-head,
+body.glass-skin.theme-glass-dark .iso-tabs,
+body.glass-skin.theme-glass-dark .iso-treehead { background: rgba(20, 29, 49, 0.85); border-color: #2b3b5c; }
+body.glass-skin.theme-glass-light { background: #e4ecf7; color: #0e1a2e; }
+body.glass-skin.theme-glass-light .iso-head,
+body.glass-skin.theme-glass-light .iso-tabs,
+body.glass-skin.theme-glass-light .iso-filter,
+body.glass-skin.theme-glass-light .iso-treehead { background: rgba(241, 245, 252, 0.9); border-color: #bfd0e6; color: #0e1a2e; }
+body.glass-skin .iso-btn { border-radius: 999px; }
+
+body.ink-skin.theme-ink-dark { background: #171513; color: #f0e9dd; }
+body.ink-skin.theme-ink-dark .iso-head,
+body.ink-skin.theme-ink-dark .iso-tabs,
+body.ink-skin.theme-ink-dark .iso-treehead { background: #201d1a; border-color: #36302a; }
+body.ink-skin.theme-ink-light { background: #f0e9dc; color: #1f1a15; }
+body.ink-skin.theme-ink-light .iso-head,
+body.ink-skin.theme-ink-light .iso-tabs,
+body.ink-skin.theme-ink-light .iso-filter,
+body.ink-skin.theme-ink-light .iso-treehead { background: #f8f3e9; border-color: #d4c9b6; color: #1f1a15; }
+body.ink-skin.theme-ink-light .iso-btn.on { border-color: #b5331d; color: #8e2513; background: rgba(181, 51, 29, 0.1); }
+
+body.brutal-skin.theme-brutal-dark { background: #111214; color: #f7f7f2; }
+body.brutal-skin.theme-brutal-dark .iso-head,
+body.brutal-skin.theme-brutal-dark .iso-tabs,
+body.brutal-skin.theme-brutal-dark .iso-treehead { background: #1a1c20; border-color: #5a6170; }
+body.brutal-skin.theme-brutal-light { background: #f3efe4; color: #111111; }
+body.brutal-skin.theme-brutal-light .iso-head,
+body.brutal-skin.theme-brutal-light .iso-tabs,
+body.brutal-skin.theme-brutal-light .iso-filter,
+body.brutal-skin.theme-brutal-light .iso-treehead { background: #fffdf7; border-color: #111111; color: #111111; }
+body.brutal-skin .iso-btn { border-width: 2px; border-radius: 2px; font-weight: 700; }
+
+body.prism-skin { background: #06070d; color: #f2f5ff; }
+body.prism-skin .iso-head,
+body.prism-skin .iso-tabs,
+body.prism-skin .iso-treehead { background: #0e1120; border-color: #2a3052; }
+body.prism-skin .iso-btn.on { border-color: #3bf4ff; color: #8cf8ff; background: rgba(59, 244, 255, 0.12); }

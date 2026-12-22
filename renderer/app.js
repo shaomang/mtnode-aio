@@ -31,7 +31,6 @@ const S = {
   slashMenu: null,
   /* uiOpenNode 已废除：节点「设置」不再就地展开在 body 里，统一走 ⚙ 跳窗
      （见 app-canvas.js openNodeSettingsDialog / NODE_SETTINGS_FORMS）。 */
-  uiBgRmNode: null,
   /* 画幅锁定（与首参考图同长宽比）参数面板当前挂在哪颗按钮上 */
   uiRatioLockNode: null,
   undoStack: [],
@@ -787,14 +786,6 @@ const NODE_DEFAULTS = {
     model: "",
     size: DEFAULT_IMAGE_SIZE,
     batchMode: "batch",
-    bgRmOn: false,
-    /* 透明背景 = 双通道差分抠图：tol 噪点地板 / soft 边缘羽化 / align 第 2 通道自动对齐
-       bgRmKey 是旧「色键抠图」遗留字段，现已不再参与算法，仅保留以兼容旧画布 */
-    bgRmKey: "#FF00FF",
-    bgRmTol: 10,
-    bgRmSoft: 32,
-    bgRmAlign: true,
-    bgRmPairs: [],
     /* 与首参考图保持一致长宽比（画幅锁定）：先把首参考图补边到目标画幅再生图， */
     ratioLockOn: false,
     ratioLockMode: "auto",
@@ -803,7 +794,7 @@ const NODE_DEFAULTS = {
     ratioLockExact: false,
     /* gpt-image-2 直传参数（空 = 不传，服务商默认 auto）：
        imgQuality = low/medium/high/xhigh/max/auto；imgBackground = transparent/opaque/auto。
-       background=transparent 时提示词自动补「背景透明」要求，并禁用差分抠图按钮。 */
+       background=transparent 时提示词自动补「背景透明」要求。 */
     imgQuality: "",
     imgBackground: "",
     /* 蒙版局部重绘：maskOn 开关 + maskPath 为编辑器导出的 Alpha 蒙版（透明区=重绘区），
@@ -1365,8 +1356,6 @@ const NODE_DEFAULTS = {
     precision: "int8",
     maskOn: false,
     maskPath: "",
-    bgRmOn: false,
-    bgRmPairs: [],
   },
   /* SeedVR2 图像超分辨率（超分辨率节点）：
      端口 0 = 源图像（单图输入）· 端口 1 = 控制输入；
@@ -1406,7 +1395,6 @@ const NODE_DEFAULTS = {
     maskOn: false,
     maskPath: "",
     bgRmOn: false,
-    bgRmPairs: [],
   },
   /* SeedVR2 图像超分辨率（超分辨率节点）：
      端口 0 = 源图像（单图输入）· 端口 1 = 控制输入；
@@ -1452,8 +1440,6 @@ const NODE_DEFAULTS = {
     rolls: 1,
     maskOn: false,
     maskPath: "",
-    bgRmOn: false,
-    bgRmPairs: [],
   },
   /* SeedVR2 图像超分辨率（超分辨率节点）：
      端口 0 = 源图像（单图输入）· 端口 1 = 控制输入；
@@ -1499,8 +1485,6 @@ const NODE_DEFAULTS = {
     rolls: 1,
     maskOn: false,
     maskPath: "",
-    bgRmOn: false,
-    bgRmPairs: [],
   },
   /* SeedVR2 图像超分辨率（超分辨率节点）：
      端口 0 = 源图像（单图输入）· 端口 1 = 控制输入；
@@ -6393,6 +6377,8 @@ const PROVIDER_TYPE_LABELS = [
   ["video_jimeng_mcp", "视频 · 即梦 AI（火山方舟 / 远程 MCP / 官方 CLI）"],
   ["video_runninghub_mcp", "视频 · RunningHub（rhTV MCP · OAuth / API Key）"],
   ["video_vidu_mcp", "视频 · Vidu（生数科技官方 MCP · Token）"],
+  ["video_tapnow_mcp", "视频 · TapNow（官方 MCP · OAuth 登录）"],
+  ["video_updream_mcp", "视频 · Updream（B站官方 CLI / 远程 MCP）"],
   ["video_magi2", "视频 · MAGI-2（Sand.ai 音视频生成）"],
   ["video_custom", "视频 · 自定义视频 API（异步 / 同步 JSON）"],
   ["music_suno_mcp", "音乐 · Suno（官方 MCP · OAuth 登录）"],
@@ -23617,7 +23603,7 @@ function bindCanvas() {
       }
       /* 节点「设置」已改为跳窗（#overlay · persistent），不再有点外部就地收起的内联面板；
          关窗只走「完成并关闭」/ ✕ / 切画布 / 撤销 / 删节点（见 closeNodeSettingsDialog）。 */
-      /* 节点上的参数面板（抠图 bgRmPop / 画幅锁定 ratioLockPop / Agent 设定 devModelPop / */
+      /* 节点上的参数面板（画幅锁定 ratioLockPop / Agent 设定 devModelPop / */
     },
     true,
   );
@@ -26003,67 +25989,6 @@ function parseHexColor(h) {
   return { r: (n >> 16) & 255, g: (n >> 8) & 255, b: n & 255 };
 }
 
-/* 图像生成 · 透明背景（双通道差分抠图 Two-Pass Difference Matting） */
-/* 双通道差分抠图的算法参数： */
-function normalizeBgRm(node) {
-  if (!node || node.kind !== "proc_image") return;
-  if (node.bgRmOn == null) node.bgRmOn = false;
-  if (!parseHexColor(node.bgRmKey)) node.bgRmKey = "#FF00FF";
-  else node.bgRmKey = "#" + node.bgRmKey.trim().replace(/^#/, "").toUpperCase();
-  const tol = Number(node.bgRmTol);
-  node.bgRmTol = Number.isFinite(tol) ? Math.max(0, Math.min(128, Math.round(tol))) : 10;
-  const soft = Number(node.bgRmSoft);
-  node.bgRmSoft = Number.isFinite(soft)
-    ? Math.max(0, Math.min(128, Math.round(soft)))
-    : 32;
-  if (node.bgRmAlign == null) node.bgRmAlign = true;
-  if (!Array.isArray(node.bgRmPairs)) node.bgRmPairs = [];
-}
-/* 注入段用 ASCII 标记包裹：中英文界面下都能被精确剥离，用户正文永不污染第 2 通道 */
-const MATTE_BLOCK_HEAD = "\n\n[[MTNODE-MATTE-PASS]]";
-const MATTE_BLOCK_TAIL = "[[/MTNODE-MATTE-PASS]]";
-const MATTE_BLOCK_RE = /\n\n\[\[MTNODE-MATTE-PASS\]\][\s\S]*?\[\[\/MTNODE-MATTE-PASS\]\]/g;
-function stripMatteBlocks(prompt) {
-  return String(prompt || "").replace(MATTE_BLOCK_RE, "");
-}
-function matteBlock(text) {
-  return MATTE_BLOCK_HEAD + "\n" + text + "\n" + MATTE_BLOCK_TAIL;
-}
-/* 工序（顺序不可颠倒）： */
-/* 第 1 通道：纯黑背景（基准） */
-function bgRmPromptSuffix(node) {
-  if (!bgRmActive(node)) return "";
-  return matteBlock(
-    I18n.t(
-      "【透明背景 · 双通道差分抠图｜第 1 通道（基准）：纯黑背景】请把画面中除主体以外的全部背景区域（含天空、地面、投影、环境细节）绘制成完全均匀的纯黑 #000000：无渐变、无纹理、无阴影、无反射、无暗角、无地面投影。主体保持完整清晰，边缘锐利干净，构图居中稳定、四周留出一圈空白边距，主体不得触碰或超出画面边缘。这一张是本次抠图的唯一基准：随后会严格复刻它、只替换背景色来求 Alpha，因此请按最终成品的标准画好主体。",
-    ),
-  );
-}
-/* 第 2 通道：纯白背景。只有「能把第 1 通道当参考图下发」的通路才允许发这一张
-   （见 matteAnchorSupport）；不存在「锚不上就另画一张」的分支 —— 那种退化正是虚影的来源。 */
-function bgRmSecondSuffix(node) {
-  if (!bgRmActive(node)) return "";
-  return matteBlock(
-    I18n.t(
-      "【透明背景 · 双通道差分抠图｜第 2 通道：纯白背景】请把参考图的背景整体替换为完全均匀的纯白 #FFFFFF：无渐变、无纹理、无光晕、无投影。参考图是本次任务的唯一基准，除背景颜色以外，画面的一切内容必须与它逐像素完全一致——主体的位置、大小、比例、朝向、姿态、轮廓、颜色、纹理、细节、光照、构图与画幅都不得有任何变化；不要重绘主体，不要移动，不要缩放，不要裁切，不要加边框。",
-    ),
-  );
-}
-/* 生图服务商里能「把第 1 通道原图发给模型」的通路：
-   image_openai → /images/edits 的 multipart image[]；image_stability → core 的 image 字段。
-   其余（image_mj 等自定义接口，请求体里只有 prompt）收不到任何图，无法严格锚定第 2 通道。 */
-function matteAnchorSupport(provider) {
-  const t = (provider && provider.type) || "";
-  return t === "image_openai" || t === "image_stability";
-}
-function withBgRmPrompt(node, prompt) {
-  return String(prompt || "") + bgRmPromptSuffix(node);
-}
-/* 由第 1 通道请求规格派生第 2 通道请求：剥掉黑底注入段，换上白底注入段 */
-function bgRmSecondPrompt(node, prompt) {
-  return stripMatteBlocks(prompt) + bgRmSecondSuffix(node);
-}
-
 /* 图像生成 · 接口参数（quality / background）与「蒙版局部重绘」 */
 const IMG_QUALITY_VALUES = ["", "auto", "low", "medium", "high", "xhigh", "max"];
 const IMG_BACKGROUND_VALUES = ["", "auto", "opaque", "transparent"];
@@ -26106,21 +26031,12 @@ function normalizeImgParams(node) {
   node.maskFeather = Number.isFinite(fe)
     ? Math.max(0, Math.min(64, Math.round(fe)))
     : 0;
-  /* 透明背景直出 Alpha：差分抠图没有存在意义，顺手关掉（按钮也一并禁用） */
-  if (node.imgBackground === "transparent" && node.bgRmOn) node.bgRmOn = false;
 }
 /* 背景透明（接口直出 Alpha）是否开启 */
 function imgAlphaBgOn(node) {
   if (!node || node.kind !== "proc_image") return false;
   normalizeImgParams(node);
   return node.imgBackground === "transparent";
-}
-/* 差分透明算法是否真的在跑：背景选透明时它被禁用（没必要再花 2 倍 Token） */
-function bgRmActive(node) {
-  if (!node || node.kind !== "proc_image") return false;
-  normalizeBgRm(node);
-  normalizeImgParams(node);
-  return !!node.bgRmOn && node.imgBackground !== "transparent";
 }
 /* 蒙版局部重绘是否生效（开关开着且已画出蒙版） */
 function maskActive(node) {
@@ -26159,12 +26075,11 @@ function maskPromptSuffix(node) {
     MASK_BLOCK_TAIL
   );
 }
-/* 图像生成节点的提示词收尾：透明背景要求 + 差分抠图注入段 + 蒙版重绘要求（互斥场景不会重复） */
+/* 图像生成节点的提示词收尾：透明背景要求 + 蒙版重绘要求（互斥场景不会重复） */
 function withImageParamsPrompt(node, prompt) {
   return (
     String(prompt || "") +
     alphaBgPromptSuffix(node) +
-    bgRmPromptSuffix(node) +
     maskPromptSuffix(node)
   );
 }
@@ -26229,530 +26144,10 @@ async function readImageRGBA(path) {
   ctx.drawImage(img, 0, 0, w, h);
   return { img, c, ctx, id: ctx.getImageData(0, 0, w, h), w, h };
 }
-/* 前景包围盒：与「实测背景色」足够不同的像素才算主体 */
-const MATTE_BBOX_THR = 40;
-/* 两通道前景色分歧超过这个电平（0-255），就认定该像素两次生成没对上，只认基准那一张 */
-const MATTE_COLOR_DISAGREE = 40;
-/* 半透明像素离实心主体的最大容忍距离（切比雪夫像素数）；再远就是重影，直接归零。
-   实际阈值 = 该值 + 2 × 羽化半径（羽化会把边缘往外抹开一圈） */
-const MATTE_PRUNE_GROW = 3;
-/* 一条通道里「中位数背景色」怎么量出来的：
-   生图提示词硬性要求主体四周留一圈空白边距，所以四边那一圈几乎必然是背景。
-   取中位数而不是均值：个别边的噪点 / 投影拽不动它。 */
-function matteMedian8(vals) {
-  if (!vals || !vals.length) return 0;
-  vals.sort((x, y) => x - y);
-  return vals[vals.length >> 1];
-}
-function matteBorderMedian(id, w, h) {
-  if (!id || !id.data || !(w > 0) || !(h > 0)) return null;
-  const d = id.data;
-  const t = Math.max(1, Math.min(8, Math.round(Math.min(w, h) * 0.02)));
-  const rs = [], gs = [], bs = [];
-  for (let y = 0; y < h; y++) {
-    const rowEdge = y < t || y >= h - t;
-    const row = y * w;
-    for (let x = 0; x < w; x++) {
-      if (!rowEdge && x >= t && x < w - t) continue;
-      const i = (row + x) << 2;
-      rs.push(d[i]);
-      gs.push(d[i + 1]);
-      bs.push(d[i + 2]);
-    }
-  }
-  return [matteMedian8(rs), matteMedian8(gs), matteMedian8(bs)];
-}
-/* 实测两通道的背景电平 → { w: 白底, b: 黑底, rng: 差分可用量程 }
-   测出来的东西不可信时（四边根本不是背景 / 两张背景一个色）退回理想值 255 / 0：
-   宁可沿用旧口径，也不拿一个可疑测量去把误差放大到整幅画。 */
-function matteBgLevels(aId, bId) {
-  const ideal = { w: [255, 255, 255], b: [0, 0, 0], rng: [255, 255, 255] };
-  const aw = aId && aId.width, ah = aId && aId.height;
-  const bw = (bId && bId.width) || aw, bh = (bId && bId.height) || ah;
-  const wm = matteBorderMedian(aId, aw, ah);
-  const bm = matteBorderMedian(bId, bw, bh);
-  if (!wm || !bm) return ideal;
-  const luma = (v) => (v[0] * 299 + v[1] * 587 + v[2] * 114) / 1000;
-  if (luma(wm) < 140 || luma(bm) > 115) return ideal;
-  const rng = [wm[0] - bm[0], wm[1] - bm[1], wm[2] - bm[2]];
-  if (Math.min(rng[0], rng[1], rng[2]) < 48) return ideal;
-  return { w: wm, b: bm, rng };
-}
-function matteFgBBox(id, w, h, bg, thr) {
-  const d = id.data;
-  let x0 = w,
-    y0 = h,
-    x1 = -1,
-    y1 = -1,
-    n = 0;
-  for (let y = 0; y < h; y++) {
-    const row = y * w;
-    for (let x = 0; x < w; x++) {
-      const i = (row + x) << 2;
-      const dr = Math.abs(d[i] - bg[0]);
-      const dg = Math.abs(d[i + 1] - bg[1]);
-      const db = Math.abs(d[i + 2] - bg[2]);
-      if (Math.max(dr, dg, db) <= thr) continue;
-      n++;
-      if (x < x0) x0 = x;
-      if (x > x1) x1 = x;
-      if (y < y0) y0 = y;
-      if (y > y1) y1 = y;
-    }
-  }
-  if (x1 < x0 || y1 < y0) return null;
-  /* 主体过小说明这一通道几乎被背景吃掉（模型没按指令出图）或是噪点，不做仿射对齐 */
-  const bw = x1 - x0 + 1;
-  const bh = y1 - y0 + 1;
-  if (n < Math.max(8, w * h * 0.0015) || bw < 4 || bh < 4) return null;
-  return { x: x0, y: y0, w: bw, h: bh, n };
-}
-/* Alpha 逐通道估计：α = (bgRange - 白底值 + 黑底值) / bgRange，bgRange = 白底背景 - 黑底背景
-   （lv 省略即理想背景 255 / 0，退化成旧口径 α = (255 - A + B) / 255） */
-function matteAlphaOf(ar, ag, ab, br, bg, bb, lv) {
-  const r = lv && lv.rng ? lv.rng : null;
-  const r0 = r && r[0] > 0 ? r[0] : 255;
-  const r1 = r && r[1] > 0 ? r[1] : 255;
-  const r2 = r && r[2] > 0 ? r[2] : 255;
-  let r_ = (r0 - ar + br) / r0;
-  let g_ = (r1 - ag + bg) / r1;
-  let b_ = (r2 - ab + bb) / r2;
-  r_ = r_ < 0 ? 0 : r_ > 1 ? 1 : r_;
-  g_ = g_ < 0 ? 0 : g_ > 1 ? 1 : g_;
-  b_ = b_ < 0 ? 0 : b_ > 1 ? 1 : b_;
-  return (r_ + g_ + b_) / 3;
-}
-/* 对齐质量评分：过渡带上「三通道 Alpha 是否互相吻合」，越吻合说明两通道对得越准。
-   roi / stride 是给全分辨率精修用的：整幅 2048×1360 每档都全扫太慢，把取样框在主体附近即可。 */
-function matteShiftScore(a, b, w, h, dx, dy, lv, roi, stride) {
-  let sum = 0,
-    cnt = 0;
-  const st = stride > 0 ? stride : 3;
-  const rg = lv && lv.rng ? lv.rng : null;
-  const r0 = rg && rg[0] > 0 ? rg[0] : 255;
-  const r1 = rg && rg[1] > 0 ? rg[1] : 255;
-  const r2 = rg && rg[2] > 0 ? rg[2] : 255;
-  /* 取 B 的 (x+dx, y+dy) 与 A 的 (x,y) 比对：源坐标必须留在画面内，否则会跨行取样 */
-  const x0 = Math.max(roi ? roi.x0 : 0, dx < 0 ? -dx : 0);
-  const x1 = Math.min(roi ? roi.x1 : w, w - (dx > 0 ? dx : 0));
-  const y0 = Math.max(roi ? roi.y0 : 0, dy < 0 ? -dy : 0);
-  const y1 = Math.min(roi ? roi.y1 : h, h - (dy > 0 ? dy : 0));
-  for (let y = y0; y < y1; y += st) {
-    const row = y * w;
-    for (let x = x0; x < x1; x += st) {
-      const i = (row + x) << 2;
-      const j = ((y + dy) * w + (x + dx)) << 2;
-      const al = matteAlphaOf(
-        a[i],
-        a[i + 1],
-        a[i + 2],
-        b[j],
-        b[j + 1],
-        b[j + 2],
-        lv,
-      );
-      if (al < 0.08 || al > 0.92) continue; // 只看边缘过渡像素
-      const p = (r0 - a[i] + b[j]) / r0;
-      const q = (r1 - a[i + 1] + b[j + 1]) / r1;
-      const s = (r2 - a[i + 2] + b[j + 2]) / r2;
-      const mx = p > q ? (p > s ? p : s) : q > s ? q : s;
-      const mn = p < q ? (p < s ? p : s) : q < s ? q : s;
-      sum += mx - mn;
-      cnt++;
-    }
-  }
-  return cnt < 24 ? Infinity : sum / cnt;
-}
-/* 半分辨率小图（对齐搜索用，省掉数倍像素遍历） */
-function downscaleRGBA(src, sw, sh, scale) {
-  const w = Math.max(8, Math.round(sw * scale));
-  const h = Math.max(8, Math.round(sh * scale));
-  const { c, ctx } = makeRgbaCanvas(w, h);
-  ctx.drawImage(src, 0, 0, w, h);
-  return { id: ctx.getImageData(0, 0, w, h), w, h };
-}
-/* 对齐两通道（a = 白底 · 第 2 通道，b = 黑底 · 第 1 通道基准）：把 b 贴到 a 上，返回与 a 同尺寸的 b。 */
-function alignMatteSecond(aFull, bFull, node, lv) {
-  const w = aFull.w,
-    h = aFull.h;
-  const sameSize = bFull.w === w && bFull.h === h;
-  const { c, ctx } = makeRgbaCanvas(w, h);
-  ctx.imageSmoothingEnabled = true;
-  ctx.imageSmoothingQuality = "high";
-  const bbA = matteFgBBox(
-    aFull.id,
-    w,
-    h,
-    (lv && lv.w) || [255, 255, 255],
-    MATTE_BBOX_THR,
-  );
-  const bbB = matteFgBBox(
-    bFull.id,
-    bFull.w,
-    bFull.h,
-    (lv && lv.b) || [0, 0, 0],
-    MATTE_BBOX_THR,
-  );
-  let s = 1,
-    ox = 0,
-    oy = 0;
-  if (!sameSize) {
-    /* 出图尺寸不一致（服务商按自己的档位取整等）：只能**等比**缩进 a 的画幅并居中。
-       旧口径是 drawImage(b, 0, 0, w, h) 非等比铺满，还直接跳过一切微调 —— 主体尺度被硬拉歪，
-       又糊又错位。第 2 通道尺寸已在主进程钉死，走到这里属于兜底。 */
-    s = Math.min(w / bFull.w, h / bFull.h);
-    ox = (w - bFull.w * s) / 2;
-    oy = (h - bFull.h * s) / 2;
-  } else if (node.bgRmAlign && bbA && bbB) {
-    /* 只取一个等比系数。旧代码 sx / sy 各按两通道的包围盒独立拉伸，可「主体框」本来就不是
-       同一个东西（白底通道里主体的浅色部分被判成背景，黑底通道里深色部分被判成背景），
-       两轴独立拉伸等于把图拉歪。两框长宽比差得远说明第 2 张是重画的，缩放救不了 → 不缩放。 */
-    const rx = bbA.w / bbB.w,
-      ry = bbA.h / bbB.h;
-    s =
-      Math.abs(rx - ry) > 0.08
-        ? 1
-        : Math.max(0.9, Math.min(1.1, Math.sqrt(rx * ry)));
-    /* 包围盒**中心**对齐：左上角最容易被一圈噪点 / 地面投影拽偏 */
-    ox = bbA.x + bbA.w / 2 - s * (bbB.x + bbB.w / 2);
-    oy = bbA.y + bbA.h / 2 - s * (bbB.y + bbB.h / 2);
-  }
-  ctx.save();
-  ctx.setTransform(s, 0, 0, s, ox, oy);
-  ctx.drawImage(bFull.c, 0, 0);
-  ctx.restore();
-  const placed = ctx.getImageData(0, 0, w, h);
-  if (!node.bgRmAlign) return placed;
-  /* ② 粗搜：半分辨率上找整数偏移（省掉数倍像素遍历） */
-  const sa = downscaleRGBA(aFull.c, w, h, 0.5);
-  const sb = downscaleRGBA(c, w, h, 0.5);
-  const range = 6;
-  let bestDx = 0,
-    bestDy = 0,
-    best = matteShiftScore(sa.id.data, sb.id.data, sa.w, sa.h, 0, 0, lv);
-  if (!Number.isFinite(best)) return placed;
-  for (let dy = -range; dy <= range; dy++) {
-    for (let dx = -range; dx <= range; dx++) {
-      if (!dx && !dy) continue;
-      const sc = matteShiftScore(sa.id.data, sb.id.data, sa.w, sa.h, dx, dy, lv);
-      if (sc < best) {
-        best = sc;
-        bestDx = dx;
-        bestDy = dy;
-      }
-    }
-  }
-  /* ③ 精修：全分辨率上围绕粗解再走一档，把半分辨率步长（=2px）漏掉的奇数偏移找回来。 */
-  let fx = bestDx * 2,
-    fy = bestDy * 2;
-  /* 精修的取样范围框在主体附近（外扩一档最大位移）；两通道尺寸不一致时基准框在别人的
-     像素空间里，不能拿来当 a 空间的范围，只认 bbA */
-  const ref = bbA || (sameSize ? bbB : null);
-  const pad = range * 2 + 8;
-  const roi = ref
-    ? {
-        x0: Math.max(0, ref.x - pad),
-        y0: Math.max(0, ref.y - pad),
-        x1: Math.min(w, ref.x + ref.w + pad),
-        y1: Math.min(h, ref.y + ref.h + pad),
-      }
-    : null;
-  const area = roi ? (roi.x1 - roi.x0) * (roi.y1 - roi.y0) : w * h;
-  const stride = area > 900000 ? 3 : 2;
-  const ad = aFull.id.data,
-    pd = placed.data;
-  let fbest = matteShiftScore(ad, pd, w, h, fx, fy, lv, roi, stride);
-  if (Number.isFinite(fbest)) {
-    let bx = fx,
-      by = fy;
-    for (let ky = -2; ky <= 2; ky++) {
-      for (let kx = -2; kx <= 2; kx++) {
-        if (!kx && !ky) continue;
-        const sc = matteShiftScore(
-          ad,
-          pd,
-          w,
-          h,
-          fx + kx,
-          fy + ky,
-          lv,
-          roi,
-          stride,
-        );
-        if (sc < fbest) {
-          fbest = sc;
-          bx = fx + kx;
-          by = fy + ky;
-        }
-      }
-    }
-    fx = bx;
-    fy = by;
-  }
-  if (!fx && !fy) return placed;
-  const c2 = makeRgbaCanvas(w, h);
-  c2.ctx.drawImage(c, -fx, -fy);
-  return c2.ctx.getImageData(0, 0, w, h);
-}
-/* Alpha 通道单独羽化（只糊透明度，不动颜色） */
-function featherMatteAlpha(out, w, h, radius) {
-  if (radius < 1) return;
-  const n = w * h;
-  const tmp = new Float32Array(n);
-  const a = new Float32Array(n);
-  for (let i = 0; i < n; i++) a[i] = out[i << 2 | 3];
-  for (let y = 0; y < h; y++) {
-    for (let x = 0; x < w; x++) {
-      let s = 0,
-        c = 0;
-      for (let k = -radius; k <= radius; k++) {
-        const xx = x + k;
-        if (xx < 0 || xx >= w) continue;
-        s += a[y * w + xx];
-        c++;
-      }
-      tmp[y * w + x] = s / (c || 1);
-    }
-  }
-  for (let x = 0; x < w; x++) {
-    for (let y = 0; y < h; y++) {
-      let s = 0,
-        c = 0;
-      for (let k = -radius; k <= radius; k++) {
-        const yy = y + k;
-        if (yy < 0 || yy >= h) continue;
-        s += tmp[yy * w + x];
-        c++;
-      }
-      out[(y * w + x) << 2 | 3] = Math.round(s / (c || 1));
-    }
-  }
-}
-/* 残余重影清理：半透明像素只允许出现在「实心主体」（α ≥ 0.5）外扩 grow 像素的范围内。 */
-function mattePruneStrayAlpha(out, w, h, grow) {
-  const n = w * h;
-  const BIG = 0x7fff;
-  const dist = new Int32Array(n);
-  let nCore = 0;
-  for (let p = 0; p < n; p++) {
-    if (out[(p << 2) + 3] >= 128) {
-      dist[p] = 0;
-      nCore++;
-    } else dist[p] = BIG;
-  }
-  /* 一个实心像素都没有 = 这两张根本没有可锚定的主体。此时全清零只会输出一张空图，
-     宁可交给噪点地板处理，也不在这里把成品悄悄变没。 */
-  if (!nCore) return 0;
-  for (let y = 0; y < h; y++) {
-    const row = y * w;
-    for (let x = 0; x < w; x++) {
-      const p = row + x;
-      if (dist[p] === 0) continue;
-      let d = dist[p];
-      if (y > 0) {
-        if (x > 0 && dist[p - w - 1] + 1 < d) d = dist[p - w - 1] + 1;
-        if (dist[p - w] + 1 < d) d = dist[p - w] + 1;
-        if (x + 1 < w && dist[p - w + 1] + 1 < d) d = dist[p - w + 1] + 1;
-      }
-      if (x > 0 && dist[p - 1] + 1 < d) d = dist[p - 1] + 1;
-      dist[p] = d;
-    }
-  }
-  for (let y = h - 1; y >= 0; y--) {
-    const row = y * w;
-    for (let x = w - 1; x >= 0; x--) {
-      const p = row + x;
-      if (dist[p] === 0) continue;
-      let d = dist[p];
-      if (y + 1 < h) {
-        if (x > 0 && dist[p + w - 1] + 1 < d) d = dist[p + w - 1] + 1;
-        if (dist[p + w] + 1 < d) d = dist[p + w] + 1;
-        if (x + 1 < w && dist[p + w + 1] + 1 < d) d = dist[p + w + 1] + 1;
-      }
-      if (x + 1 < w && dist[p + 1] + 1 < d) d = dist[p + 1] + 1;
-      dist[p] = d;
-    }
-  }
-  let removed = 0;
-  for (let p = 0; p < n; p++) {
-    const al = out[(p << 2) + 3];
-    if (!al || al >= 255 || dist[p] <= grow) continue;
-    out[p << 2] = 0;
-    out[(p << 2) + 1] = 0;
-    out[(p << 2) + 2] = 0;
-    out[(p << 2) + 3] = 0;
-    removed++;
-  }
-  return removed;
-}
-/* 核心：两通道差分 → 透明 PNG 像素（a = 白底 · 第 2 通道，b = 对齐后的黑底 · 第 1 通道基准） */
-function differenceMattePixels(aId, bId, node, lv) {
-  normalizeBgRm(node);
-  const a = aId.data,
-    b = bId.data;
-  const out = new Uint8ClampedArray(a.length);
-  const lvv = lv || matteBgLevels(aId, bId);
-  const wBg = lvv.w,
-    bBg = lvv.b;
-  const floor = (node.bgRmTol / 128) * 0.5;
-  for (let i = 0; i < a.length; i += 4) {
-    const ar = a[i], ag = a[i + 1], ab = a[i + 2];
-    const br = b[i], bg = b[i + 1], bb = b[i + 2];
-    let al = matteAlphaOf(ar, ag, ab, br, bg, bb, lvv);
-    if (floor > 0) al = al <= floor ? 0 : (al - floor) / (1 - floor);
-    if (al > 0.985) al = 1;
-    if (al <= 0) {
-      out[i + 3] = 0;
-      continue;
-    }
-    /* 两条互相独立的前景色估计（未除 α，各自 = α·F）：白底那条 wr/wg/wb、基准那条 kr/kg/kb */
-    const q = 1 - al;
-    const wr = ar - q * wBg[0],
-      wg = ag - q * wBg[1],
-      wb = ab - q * wBg[2];
-    const kr = br - q * bBg[0],
-      kg = bg - q * bBg[1],
-      kb = bb - q * bBg[2];
-    /* 前景色以第 1 通道（基准）为权威：两通道对不上的地方（第 2 张局部被重画 / 还差几个像素） */
-    const dd = Math.max(
-      Math.abs(wr - kr),
-      Math.abs(wg - kg),
-      Math.abs(wb - kb),
-    );
-    const avg = al < 0.98 && dd <= MATTE_COLOR_DISAGREE;
-    const inv = 1 / al;
-    const pr = (avg ? (wr + kr) * 0.5 : kr) * inv;
-    const pg = (avg ? (wg + kg) * 0.5 : kg) * inv;
-    const pb = (avg ? (wb + kb) * 0.5 : kb) * inv;
-    out[i] = pr < 0 ? 0 : pr > 255 ? 255 : pr;
-    out[i + 1] = pg < 0 ? 0 : pg > 255 ? 255 : pg;
-    out[i + 2] = pb < 0 ? 0 : pb > 255 ? 255 : pb;
-    out[i + 3] = Math.round(al * 255);
-  }
-  const w = aId.width,
-    h = aId.height;
-  const radius = Math.max(0, Math.min(4, Math.round(node.bgRmSoft / 32)));
-  mattePruneStrayAlpha(out, w, h, MATTE_PRUNE_GROW + 2 * radius);
-  featherMatteAlpha(out, w, h, radius);
-  const { c, ctx } = makeRgbaCanvas(w, h);
-  ctx.putImageData(new ImageData(out, w, h), 0, 0);
-  return c;
-}
-/* 两通道 → 透明 PNG：whitePath = 第 2 通道（白底复刻），blackPath = 第 1 通道（纯黑基准）。
-   差分公式 α = (bgRange − 白 + 黑)/bgRange，故白底当 a、黑底当 b 传下去。 */
-async function differenceMatteAssetPath(node, whitePath, blackPath, outName) {
-  const a = await readImageRGBA(whitePath);
-  const b = await readImageRGBA(blackPath);
-  /* 背景电平只量一次，对齐评分与差分共用：两处口径必须一致，否则「对齐认为最吻合」
-     和「差分认为最干净」会互相打架 */
-  const lv = matteBgLevels(a.id, b.id);
-  const aligned = alignMatteSecond(a, b, node, lv);
-  const canvas = differenceMattePixels(a.id, aligned, node, lv);
-  const b64 = canvas.toDataURL("image/png").split(",")[1];
-  const res = await window.api.assetWriteBase64(S.wf.id, outName, b64, "png");
-  if (!res || !res.ok || !res.path)
-    throw new Error((res && res.error) || I18n.t("透明背景写入失败"));
-  return res.path;
-}
-/* 记录两通道配对（黑底基准 / 白底复刻 / 透明结果），改参数后可「立即重算」而不必再次消耗 Token。
-   字段名 white / black 沿用旧存档口径：white = 第 2 通道，black = 第 1 通道基准。 */
-function rememberMattePair(node, whitePath, blackPath, outPath) {
-  if (!Array.isArray(node.bgRmPairs)) node.bgRmPairs = [];
-  node.bgRmPairs = node.bgRmPairs.filter(
-    (p) => p && p.white !== whitePath && p.out !== outPath,
-  );
-  node.bgRmPairs.push({ white: whitePath, black: blackPath, out: outPath });
-  if (node.bgRmPairs.length > 12) node.bgRmPairs.shift();
-}
-/* 第 2 通道请求：把第 1 通道（纯黑基准）当**唯一**参考图下发，要求逐像素复刻只换背景色。
-   用户的原参考图一律不再混进来 —— edits 同时收到两张语义冲突的图时，模型会照原参考图重画，
-   第 2 通道就跟基准对不上了。锚定不了的直接抛错（上层退回单张交付并提示），绝不另画一张。 */
-async function runBgRmSecondPass(node, spec, basePath, itemTitle, attemptT) {
-  if (!matteAnchorSupport(spec.provider))
-    throw new Error(
-      I18n.t("本服务商无法严格锚定第 2 通道（接口收不到第 1 通道原图）"),
-    );
-  if (!basePath) throw new Error(I18n.t("缺少第 1 通道基准图，无法生成第 2 通道"));
-  const spec2 = Object.assign({}, spec, {
-    prompt: bgRmSecondPrompt(node, spec.prompt),
-    /* 基准图是这一趟**唯一**的图像输入（用户原参考图不再混进来） */
-    images: [basePath],
-    refImage: basePath,
-    /* 主进程口径标记（buildRequestSpec / sendMultipart）：
-       ① 这张基准图按原尺寸下发，不走 1080 参考图缩放（压小再让模型放大 = 尺度必漂）；
-       ② size 钉成基准图实际像素对应的档位，保证两通道同宽同高。 */
-    matteAnchor: true,
-    /* 第 2 通道只做「严格复刻 + 换纯白背景」，因此：
-       · 不带蒙版（蒙版只对用户那张原图有意义，套在复刻上会限制白色背景的重绘范围）；
-       · 不带 background（这一张必须是**不透明**的纯白底，才差分得出 Alpha） */
-    maskPath: "",
-    background: "",
-  });
-  const rr = await window.api.apiCall(spec2);
-  if (node._aborted) throw new Error(I18n.t("已手动停止"));
-  if (!rr || !rr.ok)
-    throw new Error((rr && rr.error) || I18n.t("第 2 通道（纯白背景）调用失败"));
-  if (!rr.base64) throw new Error(I18n.t("第 2 通道响应无图像数据"));
-  const res = await window.api.assetWriteBase64(
-    S.wf.id,
-    assetName(node, itemTitle, attemptT, "matteW"),
-    rr.base64,
-    rr.ext || "png",
-  );
-  if (!res || !res.ok || !res.path)
-    throw new Error((res && res.error) || I18n.t("第 2 通道写入失败"));
-  /* 中转图像计费「按张」：第 2 通道是一次**真实调用**（中转服务端按 2 次计费），得跟第 1 通道 */
-  tokNoteImageCall(node, spec, 1);
-  return res.path;
-}
-/* 图像生成节点出图后的收尾：① 透明背景开启时内部自动补第 2 通道并抠图； */
+/* 图像生成节点出图后的收尾：① 画幅锁定裁回；② 蒙版外像素回贴。 */
 async function finishProcImageOutput(node, spec, path, itemTitle, attemptT) {
   if (!node || node.kind !== "proc_image" || !path) return path;
-  normalizeBgRm(node);
-  let out = path;
-  if (bgRmActive(node)) {
-    if (node._aborted) throw new Error(I18n.t("已手动停止"));
-    const t0 = Date.now();
-    /* path 就是第 1 通道（纯黑基准）；锚定不了的服务商从一开始就不该花第二次 Token，
-       这里只交付基准图并说明原因（旧逻辑会退化成独立重画一张，两张必然错位 → 虚影） */
-    if (!matteAnchorSupport(spec.provider)) {
-      toast(
-        I18n.t("透明背景已跳过：") +
-          I18n.t("本服务商无法严格锚定第 2 通道（接口收不到第 1 通道原图）") +
-          I18n.t("，本次只交付第 1 通道（纯黑背景）原图。可改用 OpenAI 兼容 / Stability 生图，或关掉透明背景。"),
-        "warn",
-      );
-    } else {
-      try {
-        const whitePath = await runBgRmSecondPass(node, spec, path, itemTitle, attemptT);
-        out = await differenceMatteAssetPath(
-          node,
-          whitePath,
-          path,
-          assetName(node, itemTitle, attemptT, "alpha"),
-        );
-        rememberMattePair(node, whitePath, path, out);
-        scheduleSave(true);
-        /* 只在单张出图时提示，批量 × 多次尝试时不打扰（每条都弹一次会变成刷屏） */
-        const single = !node.batchOutputs && (typeof attemptCount !== "function" || attemptCount(node) <= 1);
-        if (single)
-          toast(
-            I18n.t("透明背景完成（双通道差分抠图，耗时 ") +
-              Math.max(1, Math.round((Date.now() - t0) / 1000)) +
-              I18n.t(" 秒）"),
-            "ok",
-          );
-      } catch (e) {
-        if (node._aborted) throw e;
-        toast(
-          I18n.t("透明背景抠图未完成，已交付第 1 通道（纯黑背景）原图：") + (e.message || e),
-          "warn",
-        );
-        out = path;
-      }
-    }
-  }
-  out = await cropRatioLockOutput(node, spec, out, itemTitle, attemptT);
+  let out = await cropRatioLockOutput(node, spec, path, itemTitle, attemptT);
   return maskRestickOutput(node, spec, out, itemTitle, attemptT);
 }
 /* ══ 蒙版外像素回贴（让蒙版硬生效） */
@@ -26895,59 +26290,6 @@ async function maskRestickOutput(node, spec, path, itemTitle, attemptT) {
     return path;
   }
 }
-async function reprocessProcImageBgRm(node) {
-  if (!node || node.kind !== "proc_image") return 0;
-  normalizeBgRm(node);
-  if (!bgRmActive(node)) {
-    toast(I18n.t("请先开启透明背景"), "warn");
-    return 0;
-  }
-  /* 只复用本节点已生成的两通道记录重算：不再调用 API，因此不额外耗 Token */
-  const pairs = (node.bgRmPairs || []).filter((p) => p && p.white && p.black);
-  if (!pairs.length) {
-    toast(I18n.t("没有可复用的两通道记录：请点 ▶ 重新生成一次"), "warn");
-    return 0;
-  }
-  const map = new Map();
-  for (const p of pairs) {
-    try {
-      const out = await differenceMatteAssetPath(
-        node,
-        p.white,
-        p.black,
-        assetName(node, "", 0, "alpha"),
-      );
-      map.set(p.out, out);
-      map.set(p.white, out);
-      p.out = out;
-    } catch (e) {
-      toast(I18n.t("重算失败：") + (e.message || e), "warn");
-    }
-  }
-  const rewrite = (obj) => {
-    if (!obj || !obj.path || !map.has(obj.path)) return;
-    obj.path = map.get(obj.path);
-  };
-  if (node.output) rewrite(node.output);
-  if (node.batchOutputs) {
-    for (const x of node.batchOutputs) if (x && x.output) rewrite(x.output);
-  }
-  if (Array.isArray(node.attemptOutputs)) {
-    for (const a of node.attemptOutputs) {
-      if (!a) continue;
-      if (a.output) rewrite(a.output);
-      if (a.batchOutputs) {
-        for (const x of a.batchOutputs) if (x && x.output) rewrite(x.output);
-      }
-    }
-  }
-  scheduleSave(true);
-  renderCanvas();
-  const done = new Set([...map.values()]).size;
-  if (done)
-    toast(I18n.t("已按新参数重算 ") + done + I18n.t(" 张透明背景图像"), "ok");
-  return done;
-}
 /* ══ 节点头部小按钮的 fixed 弹层：落位 / 互斥 / 跟画布走 */
 function placeNodePop(el, anchorEl, opt) {
   opt = opt || {};
@@ -26970,8 +26312,7 @@ function nodePopAnchor(el, selector, opt, nid) {
   el._popNode = nid || "";
 }
 function closeNodePopById(id) {
-  if (id === "bgRmPop") closeBgRmPop();
-  else if (id === "ratioLockPop" && typeof closeRatioLockPop === "function")
+  if (id === "ratioLockPop" && typeof closeRatioLockPop === "function")
     closeRatioLockPop();
   else if (id === "devModelPop" && typeof closeDevModelPicker === "function")
     closeDevModelPicker();
@@ -26995,10 +26336,9 @@ function closeNodePopById(id) {
   else if (id === "textFsPop" && typeof closeTextFsPop === "function")
     closeTextFsPop();
 }
-/* keep = "bgRm" | "ratioLock" | "devModel" | "aiCall" | "imgBackend" | "devColor" | "imgOut" | "cover" | "ifItem" | "textFs" | ""（全收） */
+/* keep = "ratioLock" | "devModel" | "aiCall" | "imgBackend" | "devColor" | "imgOut" | "cover" | "ifItem" | "textFs" | ""（全收） */
 function closeNodePopsExcept(keep) {
   const pairs = [
-    ["bgRm", "bgRmPop", closeBgRmPop],
     ["ratioLock", "ratioLockPop", closeRatioLockPop],
     ["devModel", "devModelPop", closeDevModelPicker],
     /* AI 调用弹层（工具 / 函数节点）在 renderer/app-aicall.js，晚于本文件加载 */
@@ -27028,7 +26368,6 @@ function repositionNodePops() {
      （自包含模块 renderer/app-nodehelp.js，晚于本文件加载，按调用期取） */
   if (typeof window.hideNodeHelpTip === "function") window.hideNodeHelpTip();
   for (const id of [
-    "bgRmPop",
     "ratioLockPop",
     "devModelPop",
     "aiCallPop",
@@ -27051,193 +26390,6 @@ function repositionNodePops() {
     if (btn) placeNodePop(el, btn, el._popOpt);
   }
 }
-function closeBgRmPop() {
-  S.uiBgRmNode = null;
-  const el = $("#bgRmPop");
-  if (el) el.classList.remove("on");
-}
-/* Hover 提示：开关两态各一条，把「2 张图 / 2 倍 Token」的代价说在前面 */
-function bgRmTipOn() {
-  return I18n.t(
-    "透明背景 · 双通道差分抠图：已开启\n\n开启后本节点生成的图像会自动变为透明背景（带 Alpha 的 PNG）。\n算法：第 1 次生成纯黑背景，作为整套抠图的唯一基准；随后自动补生成一张以它为唯一参考图、严格对齐的纯白背景图，两图逐像素差分出真实 Alpha（半透明边缘也能保留）。\n\n⚠ 整个过程在内部完成，你只需正常写提示词；但每次出图实际要生成 2 张，Token 与耗时约为 2 倍，请慎用。\n⚠ 只有能把基准图当参考图下发的服务商（OpenAI 兼容 / Stability 生图）才会抠图；其余自动跳过并提示，不会退化成另画一张（两张独立生成的图必然错位，结果就是满屏虚影）。\n\n单击 = 关闭 · 右键 = 调整抠图参数",
-  );
-}
-function bgRmTipOff() {
-  return I18n.t(
-    "透明背景 · 双通道差分抠图：已关闭（单击开启）\n\n开启后生成的图像会变为透明背景：先出纯黑背景作为基准，再自动出以它为唯一参考图、严格对齐的纯白背景，两图差分抠出 Alpha。\n\n⚠ 需要生成 2 次图像，因此耗费 2 倍 Token，请慎用。\n⚠ 需要服务商能把基准图当参考图下发（OpenAI 兼容 / Stability 生图），否则自动跳过抠图。\n\n右键 = 调整抠图参数",
-  );
-}
-/* 抠图参数面板：开关已上移到节点头部 Toggle，这里只放算法微调（右键 Toggle 打开） */
-function openBgRmPop(node, anchorEl) {
-  if (!node || node.kind !== "proc_image") return;
-  normalizeBgRm(node);
-  /* persistent 面板之间互斥：开这块就把别块收掉（点外部收起已整体废除） */
-  closeNodePopsExcept("bgRm");
-  S.uiBgRmNode = node.id;
-  let el = $("#bgRmPop");
-  if (!el) {
-    el = document.createElement("div");
-    el.id = "bgRmPop";
-    el.className = "bg-rm-pop";
-    el.innerHTML =
-      '<div class="bg-rm-head"><b></b><button type="button" class="mini" data-act="close">✕</button></div>' +
-      '<label class="bg-rm-row"><input type="checkbox" data-f="on"/> <span></span></label>' +
-      '<label class="bg-rm-row"><input type="checkbox" data-f="align"/> <span></span></label>' +
-      '<label class="bg-rm-field"><span data-l="tol"></span>' +
-      '<input type="number" data-f="tol" min="0" max="128" step="1"/></label>' +
-      '<label class="bg-rm-field"><span data-l="soft"></span>' +
-      '<input type="number" data-f="soft" min="0" max="128" step="1"/></label>' +
-      '<p class="bg-rm-hint" data-f="hint"></p>' +
-      '<div class="bg-rm-actions">' +
-      '<button type="button" class="mini" data-act="apply">' +
-      "</button></div>";
-    document.body.appendChild(el);
-    el.addEventListener("mousedown", (ev) => ev.stopPropagation());
-    el.querySelector('[data-act="close"]').onclick = () => closeBgRmPop();
-  }
-  el.querySelector(".bg-rm-head b").textContent = I18n.t(
-    "透明背景 · 双通道差分抠图",
-  );
-  el.querySelector('[data-f="on"]').nextElementSibling.textContent = I18n.t(
-    "启用（自动生成黑底基准 + 白底复刻两张图后差分抠图，2 倍 Token）",
-  );
-  el.querySelector('[data-f="align"]').nextElementSibling.textContent = I18n.t(
-    "自动对齐修正（按前景包围盒与边缘吻合度对齐第 2 通道）",
-  );
-  el.querySelector('[data-l="tol"]').textContent = I18n.t(
-    "噪点地板（越低越保留半透明，越高越敢判为全透明，0-128）",
-  );
-  el.querySelector('[data-l="soft"]').textContent = I18n.t(
-    "边缘羽化（只平滑 Alpha 通道，0-128）",
-  );
-  el.querySelector('[data-f="hint"]').textContent = I18n.t(
-    "第 1 通道（基准）注入纯黑背景要求；第 2 通道把第 1 张原图当唯一参考图下发，注入完全一致的纯白背景要求，两图按 α=(bgRange-白+黑)/bgRange 逐像素求出 Alpha —— bgRange 是两张图实际测到的背景色差（模型交的常常是 250 / 8 这种伪黑白，按理想 255 / 0 硬算就会给整幅画蒙上一层薄雾）。只有能把基准图下发的服务商（OpenAI 兼容 / Stability 生图）才会抠图，其余自动跳过并提示。提示词正文由你正常书写，注入段不会显示在你的输入里。",
-  );
-  el.querySelector('[data-act="apply"]').textContent = I18n.t(
-    "用已存的两通道重算抠图",
-  );
-
-  const onBox = el.querySelector('[data-f="on"]');
-  const alignBox = el.querySelector('[data-f="align"]');
-  const tolIn = el.querySelector('[data-f="tol"]');
-  const softIn = el.querySelector('[data-f="soft"]');
-  const syncFromNode = () => {
-    normalizeBgRm(node);
-    onBox.checked = !!node.bgRmOn;
-    alignBox.checked = !!node.bgRmAlign;
-    tolIn.value = String(node.bgRmTol);
-    softIn.value = String(node.bgRmSoft);
-  };
-  syncFromNode();
-  onBox.onchange = () => {
-    pushHistory();
-    node.bgRmOn = !!onBox.checked;
-    scheduleSave();
-    renderCanvas();
-    const btn = document.querySelector(
-      '.wf-node[data-nid="' + node.id + '"] .n-bgrm-btn',
-    );
-    openBgRmPop(node, btn);
-  };
-  alignBox.onchange = () => {
-    pushHistory();
-    node.bgRmAlign = !!alignBox.checked;
-    scheduleSave();
-  };
-  tolIn.onchange = () => {
-    pushHistory();
-    node.bgRmTol = Math.max(0, Math.min(128, Math.round(Number(tolIn.value) || 0)));
-    tolIn.value = String(node.bgRmTol);
-    scheduleSave();
-  };
-  softIn.onchange = () => {
-    pushHistory();
-    node.bgRmSoft = Math.max(
-      0,
-      Math.min(128, Math.round(Number(softIn.value) || 0)),
-    );
-    softIn.value = String(node.bgRmSoft);
-    scheduleSave();
-  };
-  el.querySelector('[data-act="apply"]').onclick = async () => {
-    try {
-      await reprocessProcImageBgRm(node);
-    } catch (e) {
-      toast(I18n.t("重算失败：") + (e.message || e), "err");
-    }
-  };
-
-  el.classList.add("on");
-  nodePopAnchor(
-    el,
-    '.wf-node[data-nid="' + node.id + '"] .n-bgrm-btn',
-    { w: 300, h: 320 },
-    node.id,
-  );
-  placeNodePop(el, anchorEl || document.body, el._popOpt);
-}
-/* 节点头部的「透明背景」Toggle：
-   关 = 灰白格图标；开 = 图标内容隐去，整颗按钮只剩一圈旋转的彩虹边缘动效。
-   background 选了「透明」时禁用：接口已直出 Alpha，双通道差分纯属浪费（2 倍 Token）。 */
-function bgRmButtonEl(node) {
-  normalizeBgRm(node);
-  normalizeImgParams(node);
-  const locked = node.imgBackground === "transparent";
-  const on = !locked && !!node.bgRmOn;
-  const btn = document.createElement("button");
-  btn.type = "button";
-  btn.className =
-    "n-play n-bgrm-btn n-matte-toggle" + (on ? " on" : "") + (locked ? " off" : "");
-  btn.setAttribute("role", "switch");
-  btn.setAttribute("aria-checked", on ? "true" : "false");
-  btn.setAttribute("aria-label", I18n.t("透明背景"));
-  btn.dataset.on = on ? "1" : "0";
-  btn.innerHTML = '<span class="n-bgrm-ico" aria-hidden="true"></span>';
-  if (locked) {
-    /* 背景已选「透明」：禁用（不自动关掉用户的其它设置，只在需要时提示怎么恢复） */
-    btn.disabled = true;
-    btn.title = I18n.t(
-      "差分透明算法已禁用：背景已设为「透明」，接口会直出带 Alpha 的 PNG，不必再花 2 倍 Token 做双通道差分。\n如需差分抠图，请把「背景」改回「默认」或「不透明」。",
-    );
-    btn.onclick = (ev) => {
-      ev.stopPropagation();
-      toast(btn.title, "warn");
-    };
-    btn.oncontextmenu = (ev) => {
-      ev.preventDefault();
-      ev.stopPropagation();
-    };
-    return btn;
-  }
-  btn.title = on ? bgRmTipOn() : bgRmTipOff();
-  btn.onclick = (ev) => {
-    ev.stopPropagation();
-    closeBgRmPop();
-    pushHistory();
-    node.bgRmOn = !node.bgRmOn;
-    scheduleSave(true);
-    renderCanvas();
-    toast(
-      node.bgRmOn
-        ? I18n.t(
-            "透明背景已开启：每次生成会出 2 张图（纯黑基准 + 严格对齐的纯白复刻），Token 与耗时约 2 倍",
-          )
-        : I18n.t("透明背景已关闭"),
-      node.bgRmOn ? "warn" : "ok",
-    );
-  };
-  btn.oncontextmenu = (ev) => {
-    ev.preventDefault();
-    ev.stopPropagation();
-    if (S.uiBgRmNode === node.id) {
-      closeBgRmPop();
-      return;
-    }
-    openBgRmPop(node, btn);
-  };
-  return btn;
-}
-
 /* 图像生成 · 画幅锁定（与首参考图保持一致长宽比） */
 /* 补边说明段：ASCII 标记包裹，中英文界面下都能精确剥离，不与抠图段互相污染 */
 const PAD_BLOCK_HEAD = "\n\n[[MTNODE-PAD-LOCK]]";
@@ -30180,7 +29332,6 @@ function migrateWf(wf) {
       if (n.videoExtraParams == null) n.videoExtraParams = "";
     }
     if (n.kind === "proc_image") {
-      normalizeBgRm(n);
       normalizeRatioLock(n);
       normalizeImgParams(n);
     }

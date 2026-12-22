@@ -7,9 +7,8 @@
 - **连参考图即图生图**：且 prompt 中**必须写 `@图像标题`**，否则节点看不到图；一次只出 `1` 张图。
 - **高级参数**：
   - `maskOn: true`：蒙版局部重绘（透明区重绘，只认第 1 张参考图；`maskPath` 须用户在节点编辑器涂画；需图像输入 + OpenAI 兼容服务商；与 `ratioLockOn` 同开时以蒙版为准，size 钉成首张参考图尺寸）。
-  - `bgRmOn: true`：差分抠图输出透明 PNG（先纯黑再纯白差分，约 2 倍 Token，仅支持参考图下发的服务商生效）。
   - `imgQuality`：`low | medium | high | xhigh | max`（空 = auto；勿传旧版 `standard`/`hd`）。
-  - `imgBackground`: `"transparent"` 直出 Alpha PNG（自动补「背景透明」并禁用 `bgRmOn`）。
+  - `imgBackground`: `"transparent"` 直出 Alpha PNG（自动补「背景透明」）。
   - `size`：合法值通过 `canvas_get` 传 `sections:["refs"]` 取，缺省 `2048x1360`。
 
 ## 2. flux3klein_gen / qwenimage_gen（本机图像生成 / 编辑）

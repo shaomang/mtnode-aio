@@ -392,3 +392,56 @@ html[data-theme="skeuo-light"] .ins-foot {
 :is(html[data-theme="skeuo-dark"], html[data-theme="skeuo-light"], html[data-theme-skin="skeuo"]) .ins-bar {
   box-shadow: var(--ins-shadow-inset);
 }
+
+html[data-theme="glass-dark"] {
+  color-scheme: dark;
+  --ins-bg: #0b101d; --ins-panel: #141d31; --ins-panel2: #1b2742; --ins-code: #0e1526;
+  --ins-line: #2b3b5c; --ins-line2: #4d6185; --ins-fg: #f0f5ff; --ins-dim: #9cb0cf;
+  --ins-acc: #5ce1ff; --ins-acc2: #99eeff; --ins-ok: #4ee8a8; --ins-fail: #ff6b81; --ins-run: #ffd666;
+  --ins-r-sm: 9px; --ins-r-md: 14px;
+}
+html[data-theme="glass-light"] {
+  color-scheme: light;
+  --ins-bg: #e4ecf7; --ins-panel: #f1f5fc; --ins-panel2: #f8faff; --ins-code: #e9eff9;
+  --ins-line: #bfd0e6; --ins-line2: #6c7f9e; --ins-fg: #0e1a2e; --ins-dim: #445570;
+  --ins-acc: #0a58ca; --ins-acc2: #084298; --ins-ok: #0c6e46; --ins-fail: #bd1e3c; --ins-run: #7d5100;
+  --ins-r-sm: 9px; --ins-r-md: 14px;
+}
+html[data-theme="ink-dark"] {
+  color-scheme: dark;
+  --ins-bg: #171513; --ins-panel: #201d1a; --ins-panel2: #292521; --ins-code: #141210;
+  --ins-line: #36302a; --ins-line2: #595046; --ins-fg: #f0e9dd; --ins-dim: #a89d8e;
+  --ins-acc: #f27452; --ins-acc2: #f89c82; --ins-ok: #7ed17d; --ins-fail: #f56b64; --ins-run: #e8bc5e;
+  --ins-r-sm: 4px; --ins-r-md: 6px;
+}
+html[data-theme="ink-light"] {
+  color-scheme: light;
+  --ins-bg: #f0e9dc; --ins-panel: #f8f3e9; --ins-panel2: #fcf9f2; --ins-code: #ece4d4;
+  --ins-line: #d4c9b6; --ins-line2: #786c5c; --ins-fg: #1f1a15; --ins-dim: #594f43;
+  --ins-acc: #b5331d; --ins-acc2: #8e2513; --ins-ok: #1f6934; --ins-fail: #ad2222; --ins-run: #7c5406;
+  --ins-r-sm: 4px; --ins-r-md: 6px;
+}
+html[data-theme="brutal-dark"] {
+  color-scheme: dark;
+  --ins-bg: #111214; --ins-panel: #1a1c20; --ins-panel2: #23262c; --ins-code: #0d0e11;
+  --ins-line: #3a3f4a; --ins-line2: #f7f7f2; --ins-fg: #f7f7f2; --ins-dim: #a8aeb8;
+  --ins-acc: #ff703d; --ins-acc2: #ff9b75; --ins-ok: #a6f040; --ins-fail: #ff5c67; --ins-run: #ffe033;
+  --ins-r-sm: 2px; --ins-r-md: 3px;
+}
+html[data-theme="brutal-light"] {
+  color-scheme: light;
+  --ins-bg: #f3efe4; --ins-panel: #fffdf7; --ins-panel2: #faf6eb; --ins-code: #ece6d6;
+  --ins-line: #111111; --ins-line2: #111111; --ins-fg: #111111; --ins-dim: #47463f;
+  --ins-acc: #c2350a; --ins-acc2: #992806; --ins-ok: #0d6e3a; --ins-fail: #bd1b28; --ins-run: #7a5400;
+  --ins-r-sm: 2px; --ins-r-md: 3px;
+}
+html[data-theme="prism"] {
+  color-scheme: dark;
+  --ins-bg: #06070d; --ins-panel: #0e1120; --ins-panel2: #151931; --ins-code: #090b16;
+  --ins-line: #2a3052; --ins-line2: #4d5685; --ins-fg: #f2f5ff; --ins-dim: #9da9cb;
+  --ins-acc: #3bf4ff; --ins-acc2: #ff5eb8; --ins-ok: #3ef2a8; --ins-fail: #ff5277; --ins-run: #ffd452;
+  --ins-r-sm: 6px; --ins-r-md: 10px;
+}
+html[data-theme-mode="light"] .ins-toast.is-err { color: var(--ins-fail); }
+html[data-theme-skin="brutal"] .ins-btn { border-width: 2px; box-shadow: 2px 2px 0 var(--ins-line2); font-weight: 700; }
+html[data-theme-skin="glass"] .ins-btn { border-radius: 999px; }

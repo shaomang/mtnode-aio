@@ -746,8 +746,7 @@ function openSettingsBody() {
       {
         kind: "video",
         title: I18n.t("视频模型"),
-        empty: I18n.t("暂无视频模型服务商，可点击上方内置预设或「＋ 添加」新建"),
-        presets: BUILTIN_VIDEO_PRESETS,
+        empty: I18n.t("暂无视频 API 服务商，点右上「＋ 添加 API」新建"),
       },
       {
         kind: "music",
@@ -801,7 +800,11 @@ function openSettingsBody() {
                       ? "（请填入 Vidu Token）"
                       : created.type === "video_jimeng_mcp"
                         ? "（请选择通道并填写火山方舟 Key 或登录 CLI）"
-                        : "（请填入 API Key）",
+                        : created.type === "video_tapnow_mcp"
+                          ? "（请点击登录 TapNow 账号完成授权）"
+                          : created.type === "video_updream_mcp"
+                            ? "（请安装 updream CLI 并填写 sk- API Key）"
+                            : "（请填入 API Key）",
           ),
         "ok",
       );
@@ -823,6 +826,235 @@ function openSettingsBody() {
         const items = all
           .map((p, idx) => ({ p, idx }))
           .filter(({ p }) => kindOfProvForGroup(p) === cat.kind);
+        if (cat.kind === "video") {
+          const apiItems = items.filter(({ p }) => !isMcpVideoType(p.type));
+          const platformItems = items.filter(({ p }) => isMcpVideoType(p.type));
+          const gCount = document.createElement("span");
+          gCount.className = "prov-group-count";
+          gCount.textContent = apiItems.length + " API";
+          gHead.appendChild(gCount);
+
+          const actions = document.createElement("div");
+          actions.className = "prov-group-actions";
+          const gAddApi = document.createElement("button");
+          gAddApi.type = "button";
+          gAddApi.className = "mini prov-add-api-btn";
+          gAddApi.textContent = I18n.t("＋ 添加 API");
+          gAddApi.title = I18n.t("添加视频 API 服务商（按量 / 密钥接口）");
+          gAddApi.onclick = () =>
+            addProviderDialog({
+              kind: "video",
+              mode: "catalog",
+              defaultType: "video_happywan",
+              videoScope: "api",
+            });
+          const gAddPlat = document.createElement("button");
+          gAddPlat.type = "button";
+          gAddPlat.className = "mini primary prov-add-platform-btn";
+          gAddPlat.textContent = I18n.t("＋ 添加平台");
+          gAddPlat.title = I18n.t("绑定可灵 / LibTV / 即梦 / RunningHub / Vidu / TapNow / Updream 等平台账号");
+          gAddPlat.onclick = () => openVideoPlatformHubDialog();
+          actions.appendChild(gAddApi);
+          actions.appendChild(gAddPlat);
+          gHead.appendChild(actions);
+          sec.appendChild(gHead);
+
+          /* 上区：API 服务商网格 */
+          const apiSubHead = document.createElement("div");
+          apiSubHead.className = "prov-sub-head";
+          const apiSubTitle = document.createElement("span");
+          apiSubTitle.className = "prov-sub-title";
+          apiSubTitle.textContent = I18n.t("API");
+          const apiSubCount = document.createElement("span");
+          apiSubCount.className = "prov-sub-count";
+          apiSubCount.textContent = apiItems.length + I18n.t(" 家");
+          apiSubHead.appendChild(apiSubTitle);
+          apiSubHead.appendChild(apiSubCount);
+          sec.appendChild(apiSubHead);
+
+          const grid = document.createElement("div");
+          grid.className = "prov-tiles";
+          apiItems.forEach(({ p, idx }) => grid.appendChild(provTile(p, idx)));
+          if (!apiItems.length) {
+            const empty = document.createElement("div");
+            empty.className = "settings-hint";
+            empty.style.margin = "0";
+            empty.textContent = cat.empty;
+            grid.appendChild(empty);
+          }
+          sec.appendChild(grid);
+
+          /* 分界线 */
+          const divider = document.createElement("div");
+          divider.className = "prov-sub-divider";
+          sec.appendChild(divider);
+
+          /* 下区：账号绑定（仅展示已登录 / 授权过期的平台账号） */
+          const acctSubHead = document.createElement("div");
+          acctSubHead.className = "prov-sub-head";
+          const acctSubTitle = document.createElement("span");
+          acctSubTitle.className = "prov-sub-title";
+          acctSubTitle.textContent = I18n.t("账号绑定");
+          const acctSubCount = document.createElement("span");
+          acctSubCount.className = "prov-sub-count";
+          acctSubCount.textContent = "0 " + I18n.t("个已登录");
+          const acctRefreshBtn = document.createElement("button");
+          acctRefreshBtn.type = "button";
+          acctRefreshBtn.className = "mini prov-acct-refresh-btn";
+          acctRefreshBtn.textContent = "↻ " + I18n.t("刷新额度");
+          acctRefreshBtn.title = I18n.t("重新查询已绑定平台的余额与每日额度");
+          acctSubHead.appendChild(acctSubTitle);
+          acctSubHead.appendChild(acctSubCount);
+          acctSubHead.appendChild(acctRefreshBtn);
+          sec.appendChild(acctSubHead);
+
+          const acctList = document.createElement("div");
+          acctList.className = "prov-acct-list";
+          sec.appendChild(acctList);
+
+          let probingCount = 0;
+          const drawBoundAccounts = () => {
+            acctList.innerHTML = "";
+            const bound = [];
+            for (const { p } of platformItems) {
+              const cached = _videoPlatformStatusCache.get(p.id);
+              const st = cached && cached.st;
+              if (st && (st.loggedIn || st.expired)) bound.push({ p, st });
+            }
+            if (!bound.length && probingCount > 0) {
+              acctSubCount.textContent = I18n.t("检测中…");
+              gCount.textContent = apiItems.length + " API · " + I18n.t("检测中…");
+              const emptyAcct = document.createElement("div");
+              emptyAcct.className = "settings-hint prov-acct-empty";
+              emptyAcct.textContent = I18n.t("正在检测已登录的视频平台账号…");
+              acctList.appendChild(emptyAcct);
+              return;
+            }
+            acctSubCount.textContent = bound.length + " " + I18n.t("个已登录");
+            gCount.textContent =
+              apiItems.length + " API · " + bound.length + " " + I18n.t("账号");
+            if (!bound.length) {
+              const emptyAcct = document.createElement("div");
+              emptyAcct.className = "settings-hint prov-acct-empty";
+              emptyAcct.textContent = I18n.t(
+                "暂无已登录的视频平台账号，点右上「＋ 添加平台」登录绑定 MCP / CLI 并查看余额与每日额度",
+              );
+              acctList.appendChild(emptyAcct);
+              return;
+            }
+            for (const { p, st } of bound) {
+              const row = document.createElement("div");
+              row.className =
+                "prov-acct-row" +
+                (st.expired ? " is-warn" : "") +
+                (p.disabled ? " is-off" : "");
+              row.dataset.providerId = p.id || "";
+
+              const dot = document.createElement("span");
+              dot.className = "prov-acct-dot " + (st.expired ? "is-warn" : "is-on");
+              row.appendChild(dot);
+
+              const info = document.createElement("div");
+              info.className = "prov-acct-info";
+              const nameEl = document.createElement("div");
+              nameEl.className = "prov-acct-name";
+              nameEl.textContent = p.name || p.type;
+              info.appendChild(nameEl);
+
+              const metaParts = [];
+              const acctName =
+                (st.account && st.account.name) ||
+                (st.account && st.account.userId != null ? "ID " + String(st.account.userId) : "") ||
+                (st.credits && st.credits.userId != null ? "ID " + String(st.credits.userId) : "");
+              const acctTier =
+                (st.account && st.account.tier) ||
+                (st.credits && (st.credits.membershipTypeDescription || st.credits.membershipType)) ||
+                "";
+              if (acctName) metaParts.push(String(acctName));
+              if (acctTier) metaParts.push(String(acctTier));
+              const pMeta = VIDEO_PLATFORM_META[p.type] || {};
+              metaParts.push(
+                p.videoChannel === "cli"
+                  ? "CLI"
+                  : p.videoChannel === "ark"
+                    ? "API"
+                    : pMeta.modeTag || "MCP",
+              );
+              if (st.expired) metaParts.push(I18n.t("授权已过期"));
+              if (p.disabled) metaParts.push(I18n.t("已停用"));
+              const metaEl = document.createElement("div");
+              metaEl.className = "prov-acct-meta";
+              metaEl.textContent = metaParts.join(" · ");
+              info.appendChild(metaEl);
+              row.appendChild(info);
+
+              const quotasWrap = document.createElement("div");
+              quotasWrap.className = "prov-acct-quotas";
+              appendVideoQuotaPills(quotasWrap, p, st);
+              row.appendChild(quotasWrap);
+
+              const setBtn = document.createElement("button");
+              setBtn.type = "button";
+              setBtn.className = "mini prov-acct-set-btn";
+              setBtn.textContent = I18n.t("设置");
+              setBtn.title = I18n.t("查看账号详情、额度明细或退出登录");
+              setBtn.onclick = () => openVideoAccountDetailDialog(p);
+              row.appendChild(setBtn);
+
+              acctList.appendChild(row);
+            }
+          };
+
+          const probeBoundAccounts = async (forceRefresh) => {
+            if (!platformItems.length) {
+              drawBoundAccounts();
+              return;
+            }
+            const toProbe = [];
+            for (const { p } of platformItems) {
+              const cached = _videoPlatformStatusCache.get(p.id);
+              if (!forceRefresh && cached && Date.now() - cached.fetchedAt < 30000) continue;
+              toProbe.push(p);
+            }
+            if (!toProbe.length) {
+              drawBoundAccounts();
+              return;
+            }
+            probingCount = toProbe.length;
+            if (forceRefresh) {
+              acctRefreshBtn.disabled = true;
+              acctRefreshBtn.textContent = I18n.t("刷新中…");
+            } else {
+              acctRefreshBtn.disabled = false;
+              acctRefreshBtn.textContent = I18n.t("同步中…");
+            }
+            drawBoundAccounts();
+            try {
+              const jobs = toProbe.map((p) =>
+                fetchVideoPlatformStatus(p, !!forceRefresh).finally(() => {
+                  probingCount = Math.max(0, probingCount - 1);
+                  drawBoundAccounts();
+                }),
+              );
+              await Promise.allSettled(jobs);
+              if (forceRefresh) toast(I18n.t("平台账号额度已刷新"), "ok");
+            } finally {
+              probingCount = 0;
+              acctRefreshBtn.disabled = false;
+              acctRefreshBtn.textContent = "↻ " + I18n.t("刷新额度");
+              drawBoundAccounts();
+            }
+          };
+          acctRefreshBtn.onclick = () => {
+            void probeBoundAccounts(true);
+          };
+          hydrateVideoPlatformCacheFromConfig(platformItems);
+          drawBoundAccounts();
+          if (platformItems.length) void probeBoundAccounts(false);
+
+          groupsWrap.appendChild(sec);
+          continue;
+        }
         const gCount = document.createElement("span");
         gCount.className = "prov-group-count";
         gCount.textContent = items.length + I18n.t(" 家");
@@ -883,6 +1115,136 @@ function openSettingsBody() {
           grid.appendChild(empty);
         }
         sec.appendChild(grid);
+        if (cat.kind === "music" && items.some(({ p }) => p && p.type === "music_suno_mcp")) {
+          const sunoProv = items.find(({ p }) => p && p.type === "music_suno_mcp").p;
+          const mDiv = document.createElement("div");
+          mDiv.className = "prov-sub-divider";
+          sec.appendChild(mDiv);
+          const mSubHead = document.createElement("div");
+          mSubHead.className = "prov-sub-head";
+          const mSubTitle = document.createElement("span");
+          mSubTitle.className = "prov-sub-title";
+          mSubTitle.textContent = I18n.t("账号额度");
+          const mRefBtn = document.createElement("button");
+          mRefBtn.type = "button";
+          mRefBtn.className = "mini prov-acct-refresh-btn";
+          mRefBtn.textContent = "↻ " + I18n.t("刷新额度");
+          mSubHead.appendChild(mSubTitle);
+          mSubHead.appendChild(mRefBtn);
+          sec.appendChild(mSubHead);
+
+          const mAcctList = document.createElement("div");
+          mAcctList.className = "prov-acct-list";
+          const mRow = document.createElement("div");
+          mRow.className = "prov-acct-row";
+          const mDot = document.createElement("span");
+          mDot.className = "prov-acct-dot";
+          const mInfo = document.createElement("div");
+          mInfo.className = "prov-acct-info";
+          const mName = document.createElement("div");
+          mName.className = "prov-acct-name";
+          mName.textContent = sunoProv.name || "Suno（MCP）";
+          const mMeta = document.createElement("div");
+          mMeta.className = "prov-acct-meta";
+          mInfo.appendChild(mName);
+          mInfo.appendChild(mMeta);
+          const mQuotas = document.createElement("div");
+          mQuotas.className = "prov-acct-quotas";
+          mRow.appendChild(mDot);
+          mRow.appendChild(mInfo);
+          mRow.appendChild(mQuotas);
+          mAcctList.appendChild(mRow);
+          sec.appendChild(mAcctList);
+
+          const paintSunoSettingsQuota = () => {
+            mQuotas.innerHTML = "";
+            const st = (typeof S === "object" && S && S._sunoQuota) || null;
+            const d = st && st.data;
+            if (!st || (st.loading && !d)) {
+              mDot.className = "prov-acct-dot";
+              mMeta.textContent = I18n.t("额度加载中…");
+              return;
+            }
+            if (!d || d.ok === false) {
+              mDot.className = "prov-acct-dot is-warn";
+              mMeta.textContent = I18n.t("额度暂不可用");
+              return;
+            }
+            if (!d.loggedIn) {
+              mDot.className = "prov-acct-dot";
+              mMeta.textContent = I18n.t("未登录 Suno");
+              return;
+            }
+            mDot.className = "prov-acct-dot is-on";
+            mMeta.textContent = (d.planName ? String(d.planName) + " · " : "") + "OAuth MCP";
+            if (d.downloadCreditsRemaining != null) {
+              const p1 = document.createElement("span");
+              p1.className = "prov-quota-pill is-daily";
+              p1.textContent = I18n.t("下载额度 ") + fmtQuotaNum(d.downloadCreditsRemaining);
+              p1.title = I18n.t("剩余下载解锁额度");
+              mQuotas.appendChild(p1);
+            }
+            if (d.creditsRemaining != null) {
+              const p2 = document.createElement("span");
+              p2.className = "prov-quota-pill is-main";
+              p2.textContent = I18n.t("积分 ") + fmtQuotaNum(d.creditsRemaining);
+              p2.title = I18n.t("当前可用生成积分");
+              mQuotas.appendChild(p2);
+            }
+            if (!mQuotas.children.length) {
+              const p0 = document.createElement("span");
+              p0.className = "prov-quota-pill is-muted";
+              p0.textContent = I18n.t("已登录");
+              mQuotas.appendChild(p0);
+            }
+          };
+
+          const probeSunoQuota = async (force) => {
+            if (!window.api || !window.api.sunoMcpQuota) {
+              paintSunoSettingsQuota();
+              return;
+            }
+            if (force) {
+              mRefBtn.disabled = true;
+              mRefBtn.textContent = I18n.t("刷新中…");
+            }
+            try {
+              const cur = (S && S._sunoQuota) || null;
+              if (!force && cur && cur.data && Date.now() - cur.fetchedAt < 60000) {
+                paintSunoSettingsQuota();
+                return;
+              }
+              if (typeof S === "object" && S) {
+                S._sunoQuota = { data: cur ? cur.data : null, loading: true, fetchedAt: cur ? cur.fetchedAt : 0 };
+              }
+              paintSunoSettingsQuota();
+              const r = await window.api.sunoMcpQuota({ force: !!force });
+              if (typeof S === "object" && S) {
+                S._sunoQuota = { data: r, loading: false, fetchedAt: Date.now() };
+              }
+              paintSunoSettingsQuota();
+              try {
+                if (typeof paintSunoQuotaEl === "function") {
+                  document.querySelectorAll(".suno-quota-text").forEach(paintSunoQuotaEl);
+                }
+              } catch {}
+              if (force && r && r.ok !== false) toast(I18n.t("Suno 额度已刷新"), "ok");
+            } catch (e) {
+              if (typeof S === "object" && S) {
+                S._sunoQuota = { data: { ok: false, error: String(e) }, loading: false, fetchedAt: Date.now() };
+              }
+              paintSunoSettingsQuota();
+            } finally {
+              mRefBtn.disabled = false;
+              mRefBtn.textContent = "↻ " + I18n.t("刷新额度");
+            }
+          };
+          mRefBtn.onclick = () => {
+            void probeSunoQuota(true);
+          };
+          paintSunoSettingsQuota();
+          void probeSunoQuota(false);
+        }
         groupsWrap.appendChild(sec);
       }
     };
@@ -1047,6 +1409,10 @@ function openSettingsBody() {
   if (hasMultipleSkins) {
     const groups = [
       { skin: "skeuo", label: I18n.t("新拟真风格") },
+      { skin: "glass", label: I18n.t("液态玻璃风格") },
+      { skin: "ink", label: I18n.t("东方纸墨风格") },
+      { skin: "brutal", label: I18n.t("包豪斯粗野风格") },
+      { skin: "prism", label: I18n.t("实验前卫风格") },
       { skin: "ef", label: I18n.t("工业 HUD 风格") },
     ];
     for (const g of groups) {
@@ -1078,7 +1444,11 @@ function openSettingsBody() {
     const t = THEMES[key] || THEMES["skeuo-dark"] || themeEntries[0]?.[1];
     themeSwatches.innerHTML = "";
     if (!t) return;
-    for (const hex of [t.windowBg, t.cyan, t.orange].filter(Boolean)) {
+    const colors =
+      Array.isArray(t.swatches) && t.swatches.length
+        ? t.swatches
+        : [t.windowBg, t.cyan, t.orange].filter(Boolean);
+    for (const hex of colors) {
       const dot = document.createElement("i");
       dot.className = "settings-theme-dot";
       dot.style.background = hex;
@@ -1530,21 +1900,30 @@ function openSettingsBody() {
     secTitle.textContent = I18n.t("画布备份");
     sec.appendChild(secTitle);
 
+    const row = document.createElement("div");
+    row.className = "n-field";
+    row.style.display = "flex";
+    row.style.flexDirection = "row";
+    row.style.alignItems = "center";
+    row.style.justifyContent = "space-between";
+    row.style.gap = "8px";
+    row.style.flexWrap = "nowrap";
+
     const statusEl = document.createElement("div");
-    statusEl.className = "n-field";
+    statusEl.style.flex = "1";
+    statusEl.style.minWidth = "0";
     statusEl.style.fontSize = "12px";
     statusEl.style.opacity = "0.9";
+    statusEl.style.overflow = "hidden";
+    statusEl.style.textOverflow = "ellipsis";
+    statusEl.style.whiteSpace = "nowrap";
     statusEl.textContent = I18n.t("正在读取备份状态…");
-    sec.appendChild(statusEl);
-
-    const btnRow = document.createElement("div");
-    btnRow.className = "n-field";
-    btnRow.style.flexDirection = "row";
-    btnRow.style.gap = "8px";
-    btnRow.style.flexWrap = "wrap";
+    row.appendChild(statusEl);
 
     const openBakBtn = document.createElement("button");
     openBakBtn.className = "mini";
+    openBakBtn.style.flexShrink = "0";
+    openBakBtn.style.whiteSpace = "nowrap";
     openBakBtn.textContent = I18n.t("打开备份文件夹");
     openBakBtn.title = I18n.t("在资源管理器中打开工作流备份目录");
     openBakBtn.onclick = async () => {
@@ -1557,8 +1936,8 @@ function openSettingsBody() {
         );
       refreshBak();
     };
-    btnRow.appendChild(openBakBtn);
-    sec.appendChild(btnRow);
+    row.appendChild(openBakBtn);
+    sec.appendChild(row);
 
     const refreshBak = async () => {
       try {
@@ -1566,6 +1945,7 @@ function openSettingsBody() {
         if (!st || !st.ok) {
           statusEl.textContent =
             I18n.t("无法读取：") + ((st && st.error) || I18n.t("未知错误"));
+          statusEl.title = statusEl.textContent;
           return;
         }
         const bits = [
@@ -1577,8 +1957,10 @@ function openSettingsBody() {
             I18n.t("最近更新：") + new Date(st.latest).toLocaleString(),
           );
         statusEl.textContent = bits.join(" · ");
+        statusEl.title = statusEl.textContent;
       } catch (e) {
         statusEl.textContent = I18n.t("无法读取：") + (e.message || String(e));
+        statusEl.title = statusEl.textContent;
       }
     };
     refreshBak();
@@ -3121,19 +3503,13 @@ function happywanChannelOf(prov) {
   return HAPPYWAN_CHANNEL_CUSTOM;
 }
 
-/* 可灵 AI 官方远程 MCP 通道（与 kling-mcp.js 的 KLING_MCP_CHANNELS 同一份口径） */
+/* 可灵 AI 官方远程 MCP 通道（仅国内直连，与 kling-mcp.js 的 KLING_MCP_CHANNELS 同一份口径） */
 const KLING_MCP_CHANNELS = [
   {
     id: "cn",
     name: "可灵 AI · 国内版",
     host: "klingai.com",
     baseUrl: "https://klingai.com/mcp/plugin",
-  },
-  {
-    id: "global",
-    name: "Kling AI · 国际版",
-    host: "kling.ai",
-    baseUrl: "https://kling.ai/mcp/plugin",
   },
 ];
 const KLING_MCP_CHANNEL_CUSTOM = "custom";
@@ -3187,28 +3563,34 @@ function klingMcpChannelOf(prov) {
   return KLING_MCP_CHANNEL_CUSTOM;
 }
 
-/* 中国主流 AIGC 视频平台 MCP 通道定义（与 aigc-mcp-platforms.js 同步） */
+/* 中国主流 AIGC 视频平台 MCP 通道定义（全部面向中国境内直连，与 aigc-mcp-platforms.js 同步） */
 const AIGC_MCP_CHANNEL_MAP = {
   video_libtv_mcp: [
     { id: "cn", name: "LibTV 官方（国内）", host: "mcp.liblib.tv", baseUrl: "https://mcp.liblib.tv/mcp" },
   ],
   video_runninghub_mcp: [
     { id: "cn", name: "RunningHub 国内站", host: "www.runninghub.cn", baseUrl: "https://www.runninghub.cn/canvas-api/v1/mcp" },
-    { id: "global", name: "RunningHub 国际站", host: "www.runninghub.ai", baseUrl: "https://www.runninghub.ai/canvas-api/v1/mcp" },
   ],
   video_vidu_mcp: [
     { id: "cn", name: "Vidu 中国站", host: "service.vidu.cn", baseUrl: "https://service.vidu.cn/vidu/mcp" },
-    { id: "global", name: "Vidu 国际站", host: "service.vidu.com", baseUrl: "https://service.vidu.com/vidu/mcp" },
   ],
   video_jimeng_mcp: [
     { id: "ark", name: "火山方舟官方 API（推荐）", host: "ark.cn-beijing.volces.com", baseUrl: "https://ark.cn-beijing.volces.com/api/v3" },
     { id: "remote_mcp", name: "远程 MCP URL（火山 MCP 广场 / 自建）", host: "custom-mcp", baseUrl: "" },
-    { id: "cli", name: "本机即梦官方 CLI（dreamina）", host: "local-cli", baseUrl: "" },
+    { id: "cli", name: "本机即梦画布 CLI（dreamina-canvas）", host: "local-cli", baseUrl: "" },
+  ],
+  video_tapnow_mcp: [
+    { id: "general", name: "TapNow 官方 MCP（国内直连）", host: "mcp.tapnow.media", baseUrl: "https://mcp.tapnow.media/api/agent-gateway/mcp/general/mcp" },
+    { id: "claude", name: "TapNow 官方 MCP（Claude 网关 · 国内直连）", host: "mcp.tapnow.media", baseUrl: "https://mcp.tapnow.media/api/agent-gateway/mcp/claude/mcp" },
+  ],
+  video_updream_mcp: [
+    { id: "cli", name: "Updream 官方 CLI（updream · 推荐）", host: "local-cli", baseUrl: "" },
+    { id: "remote_mcp", name: "远程 MCP URL（官方 / 自建）", host: "custom-mcp", baseUrl: "" },
   ],
 };
 
 function isOAuthOnlyVideoType(t) {
-  return t === "video_kling_mcp" || t === "video_libtv_mcp";
+  return t === "video_kling_mcp" || t === "video_libtv_mcp" || t === "video_tapnow_mcp";
 }
 function isOAuthOnlyMusicType(t) {
   return t === "music_suno_mcp";
@@ -3222,7 +3604,9 @@ function isMcpVideoType(t) {
     t === "video_libtv_mcp" ||
     t === "video_runninghub_mcp" ||
     t === "video_vidu_mcp" ||
-    t === "video_jimeng_mcp"
+    t === "video_jimeng_mcp" ||
+    t === "video_tapnow_mcp" ||
+    t === "video_updream_mcp"
   );
 }
 function aigcChannelsFor(type) {
@@ -3285,15 +3669,17 @@ const BUILTIN_VIDEO_PRESETS = [
     baseUrl: "https://mcp.liblib.tv/mcp",
     videoChannel: "cn",
     models: [
-      { id: "libtv-auto", api: "libtv-mcp" },
-      { id: "wan2.6", api: "libtv-mcp" },
-      { id: "seedance", api: "libtv-mcp" },
-      { id: "kling", api: "libtv-mcp" },
+      { id: "star-video2.6", api: "libtv-mcp" },
+      { id: "star-video2.6-flash", api: "libtv-mcp" },
+      { id: "star-video2.5", api: "libtv-mcp" },
+      { id: "kling-v4-5", api: "libtv-mcp" },
+      { id: "happywan", api: "libtv-mcp" },
+      { id: "magi-2", api: "libtv-mcp" },
     ],
   },
   {
     id: "preset-jimeng-mcp",
-    name: "即梦 AI（火山方舟 / MCP / CLI）",
+    name: "即梦 AI（火山方舟 / 画布 CLI / MCP）",
     shortName: "即梦 AI",
     type: "video_jimeng_mcp",
     api: "jimeng-mcp",
@@ -3303,6 +3689,7 @@ const BUILTIN_VIDEO_PRESETS = [
       { id: "doubao-seedance-2-0-260128", api: "jimeng-mcp" },
       { id: "doubao-seedance-1-5-pro-251215", api: "jimeng-mcp" },
       { id: "doubao-seedance-1-0-pro-250528", api: "jimeng-mcp" },
+      { id: "doubao-seedream-4-5-251128", api: "jimeng-mcp" },
     ],
   },
   {
@@ -3314,9 +3701,10 @@ const BUILTIN_VIDEO_PRESETS = [
     baseUrl: "https://www.runninghub.cn/canvas-api/v1/mcp",
     videoChannel: "cn",
     models: [
-      { id: "rhtv-auto", api: "runninghub-mcp" },
-      { id: "wan2.2-i2v", api: "runninghub-mcp" },
-      { id: "seedance-2.0", api: "runninghub-mcp" },
+      { id: "text-video-bytedance-seedance-2.6-token", api: "runninghub-mcp" },
+      { id: "text-video-seedance-2.5-token", api: "runninghub-mcp" },
+      { id: "text-video-alibaba-wan-3.0-prime-reference-to-video", api: "runninghub-mcp" },
+      { id: "text-video-kling-v4", api: "runninghub-mcp" },
     ],
   },
   {
@@ -3328,10 +3716,45 @@ const BUILTIN_VIDEO_PRESETS = [
     baseUrl: "https://service.vidu.cn/vidu/mcp",
     videoChannel: "cn",
     models: [
+      { id: "viduq3-pro", api: "vidu-mcp" },
+      { id: "viduq3-turbo", api: "vidu-mcp" },
       { id: "viduq2-pro", api: "vidu-mcp" },
       { id: "viduq2-turbo", api: "vidu-mcp" },
+      { id: "viduq2", api: "vidu-mcp" },
       { id: "viduq1", api: "vidu-mcp" },
       { id: "vidu2.0", api: "vidu-mcp" },
+    ],
+  },
+  {
+    id: "preset-tapnow-mcp",
+    name: "TapNow（官方 MCP）",
+    shortName: "TapNow（MCP）",
+    type: "video_tapnow_mcp",
+    api: "tapnow-mcp",
+    baseUrl: "https://mcp.tapnow.media/api/agent-gateway/mcp/general/mcp",
+    videoChannel: "general",
+    models: [
+      { id: "tapnow-auto", api: "tapnow-mcp" },
+      { id: "kling", api: "tapnow-mcp" },
+      { id: "seedance", api: "tapnow-mcp" },
+      { id: "veo", api: "tapnow-mcp" },
+      { id: "sora", api: "tapnow-mcp" },
+    ],
+  },
+  {
+    id: "preset-updream-mcp",
+    name: "Updream（B站官方 CLI / MCP）",
+    shortName: "Updream",
+    type: "video_updream_mcp",
+    api: "updream-mcp",
+    baseUrl: "",
+    videoChannel: "cli",
+    models: [
+      { id: "updream-auto", api: "updream-mcp" },
+      { id: "seedance-2.6", api: "updream-mcp" },
+      { id: "kling-4.5", api: "updream-mcp" },
+      { id: "vidu", api: "updream-mcp" },
+      { id: "hailuo", api: "updream-mcp" },
     ],
   },
   {
@@ -3388,6 +3811,1307 @@ function materializeBuiltinVideoPreset(preset, opts) {
     prov.videoEndpointMode = String(o.videoEndpointMode || preset.videoEndpointMode || "auto");
   }
   return prov;
+}
+
+/* ── 视频平台账号绑定元数据、状态缓存与额度解析 ── */
+const VIDEO_PLATFORM_META = {
+  video_kling_mcp: {
+    unit: "灵感值",
+    modeTag: "OAuth MCP",
+    creditsUrl: "https://klingai.com/app/membership/membership-plan?r=26",
+    desc: "快手可灵官方远程 MCP，支持浏览器 OAuth 授权登录并实时查询灵感值与每日额度。",
+    keyPlaceholder: "",
+  },
+  video_libtv_mcp: {
+    unit: "积分",
+    modeTag: "OAuth MCP",
+    creditsUrl: "https://www.liblib.tv",
+    supportsBalance: false,
+    desc: "哩布哩布 LibTV 官方 MCP（mcp.liblib.tv），支持浏览器 OAuth 授权接入（MCP 暂未开放余额查询）。",
+    keyPlaceholder: "",
+  },
+  video_jimeng_mcp: {
+    unit: "积分",
+    modeTag: "API / CLI / MCP",
+    creditsUrl: "https://jimeng.jianying.com",
+    apiKeyUrl: "https://console.volcengine.com/ark/region:ark+cn-beijing/apiKey",
+    apiKeyLabel: "获取方舟 Key ↗",
+    desc: "即梦 AI 三通道融合：火山方舟 API、即梦画布 CLI（dreamina-canvas，一键安装并动态同步全量图像/视频模型）或远程 MCP URL。",
+    keyPlaceholder: "输入火山方舟 API Key 或留空使用 CLI",
+  },
+  video_runninghub_mcp: {
+    unit: "RH币",
+    modeTag: "OAuth / Key MCP",
+    creditsUrl: "https://www.runninghub.cn",
+    apiKeyUrl: "https://www.runninghub.cn",
+    apiKeyUrlGlobal: "https://www.runninghub.ai",
+    apiKeyLabel: "获取 API Key ↗",
+    desc: "RunningHub（rhTV）官方 MCP，支持浏览器 OAuth 登录或直接填 API Key。",
+    keyPlaceholder: "可选：API Key（留空走 OAuth 登录）",
+  },
+  video_vidu_mcp: {
+    unit: "积分",
+    modeTag: "Token MCP",
+    creditsUrl: "https://www.vidu.cn",
+    apiKeyUrl: "https://platform.vidu.cn",
+    apiKeyUrlGlobal: "https://platform.vidu.com",
+    apiKeyLabel: "获取 Vidu Token ↗",
+    supportsBalance: true,
+    desc: "生数科技 Vidu，自动兼容开放平台 API Key（vda_ 开头，支持查余额与直接生成）与创作平台 MCP Token。",
+    keyPlaceholder: "粘贴 Vidu API Key（vda_ 开头）或创作平台 MCP Token",
+  },
+  video_tapnow_mcp: {
+    unit: "Tapies",
+    modeTag: "OAuth MCP",
+    creditsUrl: "https://app.tapnow.media",
+    desc: "TapNow 官方国内直连 MCP（mcp.tapnow.media），浏览器 OAuth 授权后同步 Tapies 余额。",
+    keyPlaceholder: "",
+  },
+  video_updream_mcp: {
+    unit: "积分",
+    modeTag: "CLI / MCP",
+    creditsUrl: "https://www.updream.cn",
+    apiKeyUrl: "https://www.updream.cn/settings?tab=apikeys",
+    apiKeyLabel: "获取 Updream Key ↗",
+    desc: "B 站 Updream 官方 updream CLI（支持一键自动安装），粘贴 sk- API Key 即可接入。",
+    keyPlaceholder: "输入 sk- API Key（留空复用 ~/.updream/cli.json）",
+  },
+};
+
+const VIDEO_PLATFORM_PRESETS = BUILTIN_VIDEO_PRESETS.filter((p) => isMcpVideoType(p.type));
+const _videoPlatformStatusCache = new Map();
+let settingsVideoHubRepaint = null;
+
+function findVideoPlatformProvider(preset) {
+  if (!preset) return null;
+  const list = (S.config && Array.isArray(S.config.providers) && S.config.providers) || [];
+  return (
+    list.find((x) => x && (x.source === preset.id || x.type === preset.type)) || null
+  );
+}
+
+function ensureVideoPlatformProvider(preset, overrides) {
+  const ov = overrides || {};
+  let prov = findVideoPlatformProvider(preset);
+  if (!prov) {
+    prov = materializeBuiltinVideoPreset(preset, ov);
+    if (!S.config) S.config = {};
+    if (!Array.isArray(S.config.providers)) S.config.providers = [];
+    S.config.providers.push(prov);
+    settingsSaved(0);
+    return prov;
+  }
+  let changed = false;
+  if (ov.videoChannel !== undefined && ov.videoChannel !== prov.videoChannel) {
+    prov.videoChannel = ov.videoChannel;
+    changed = true;
+  }
+  if (ov.baseUrl !== undefined && ov.baseUrl !== prov.baseUrl) {
+    prov.baseUrl = ov.baseUrl;
+    changed = true;
+  }
+  if (
+    prov.type === "video_tapnow_mcp" &&
+    /^https?:\/\/mcp\.tapnow\.ai(\/|$)/i.test(String(prov.baseUrl || ""))
+  ) {
+    prov.baseUrl = String(prov.baseUrl).replace(/^https?:\/\/mcp\.tapnow\.ai/i, "https://mcp.tapnow.media");
+    changed = true;
+  }
+  if (ov.apiKey !== undefined && ov.apiKey !== prov.apiKey) {
+    prov.apiKey = ov.apiKey;
+    changed = true;
+  }
+  if (changed) settingsSaved(0);
+  return prov;
+}
+
+function syncModelsIntoVideoProvider(prov, models, meta, opts) {
+  if (opts && opts.isFallback && Array.isArray(prov && prov.models) && prov.models.length > 0) {
+    return false;
+  }
+  const live = Array.isArray(models)
+    ? models.map((m) => String(m || "").trim()).filter(Boolean)
+    : [];
+  if (!live.length || !prov) return false;
+  const cur = Array.isArray(prov.models) ? prov.models.map(String) : [];
+  const liveSet = new Set(live);
+  const kept = cur.filter((m) => liveSet.has(m));
+  const added = live.filter((m) => !kept.includes(m));
+  const next = kept.concat(added);
+  let changed = JSON.stringify(cur) !== JSON.stringify(next);
+  if (changed) prov.models = next;
+  if (Array.isArray(meta) && meta.length) {
+    const prevKinds = prov.modelKinds && typeof prov.modelKinds === "object" ? prov.modelKinds : {};
+    const nextKinds = {};
+    for (const m of meta) {
+      if (!m || !m.id) continue;
+      const id = String(m.id).trim();
+      if (!liveSet.has(id)) continue;
+      if (m.kind === "image" || m.image === true) nextKinds[id] = "image";
+      else if (m.kind === "video" || m.video === true) nextKinds[id] = "video";
+    }
+    if (JSON.stringify(prevKinds) !== JSON.stringify(nextKinds)) {
+      if (Object.keys(nextKinds).length) prov.modelKinds = nextKinds;
+      else delete prov.modelKinds;
+      changed = true;
+    }
+  }
+  if (changed) {
+    settingsSaved(0);
+    return true;
+  }
+  return false;
+}
+
+const VIDEO_ACCT_SECRET_KEY_RE = /token|secret|apikey|api_key|password|cookie|authorization/i;
+
+function sanitizeAcctPlainObj(obj, maxDepth = 2) {
+  if (!obj || typeof obj !== "object" || Array.isArray(obj) || maxDepth < 0) return null;
+  const out = {};
+  for (const [k, v] of Object.entries(obj)) {
+    if (VIDEO_ACCT_SECRET_KEY_RE.test(k)) continue;
+    if (v === undefined || v === null || typeof v === "function") continue;
+    if (typeof v === "string" || typeof v === "number" || typeof v === "boolean") {
+      out[k] = v;
+    } else if (typeof v === "object" && !Array.isArray(v) && maxDepth > 0) {
+      const sub = sanitizeAcctPlainObj(v, maxDepth - 1);
+      if (sub && Object.keys(sub).length) out[k] = sub;
+    }
+  }
+  return Object.keys(out).length ? out : null;
+}
+
+function sanitizeVideoAcctCache(st) {
+  if (!st || (!st.loggedIn && !st.expired)) return null;
+  const out = {
+    ok: true,
+    loggedIn: !!st.loggedIn,
+  };
+  if (st.expired) out.expired = true;
+  if (st.authMode) out.authMode = String(st.authMode);
+  if (st.channel) out.channel = String(st.channel);
+  if (st.endpoint) out.endpoint = String(st.endpoint);
+  if (typeof st.cliInstalled === "boolean") out.cliInstalled = st.cliInstalled;
+  const acct = sanitizeAcctPlainObj(st.account, 2);
+  if (acct) out.account = acct;
+  const credits = sanitizeAcctPlainObj(st.credits, 2);
+  if (credits) out.credits = credits;
+  out.cachedAt = Date.now();
+  return out;
+}
+
+function acctCacheSemanticJson(obj) {
+  if (!obj || typeof obj !== "object") return "";
+  const clone = Object.assign({}, obj);
+  delete clone.cachedAt;
+  return JSON.stringify(clone);
+}
+
+function persistVideoPlatformAcctCache(prov, st) {
+  if (!prov || !st) return false;
+  if (st.loggedIn || st.expired) {
+    const next = sanitizeVideoAcctCache(st);
+    if (!next) return false;
+    if (acctCacheSemanticJson(prov.acctCache) === acctCacheSemanticJson(next)) return false;
+    prov.acctCache = next;
+    settingsSaved(0);
+    return true;
+  }
+  if (st.ok !== false && !st.loggedIn && !st.expired && !st.fallbackNoIpc) {
+    if (prov.acctCache) {
+      delete prov.acctCache;
+      settingsSaved(0);
+      return true;
+    }
+  }
+  return false;
+}
+
+function hydrateVideoPlatformCacheFromConfig(providers) {
+  if (!Array.isArray(providers)) return;
+  for (const item of providers) {
+    const prov = item && item.p ? item.p : item;
+    if (!prov || !prov.id) continue;
+    if (_videoPlatformStatusCache.has(prov.id)) continue;
+    const ac = prov.acctCache;
+    if (ac && typeof ac === "object" && (ac.loggedIn || ac.expired)) {
+      _videoPlatformStatusCache.set(prov.id, {
+        st: Object.assign({ ok: true, fromCache: true }, ac),
+        fetchedAt: 0,
+      });
+    }
+  }
+}
+
+async function fetchVideoPlatformStatus(prov, forceRefresh) {
+  if (!prov) return null;
+  if (
+    prov.type === "video_tapnow_mcp" &&
+    /^https?:\/\/mcp\.tapnow\.ai(\/|$)/i.test(String(prov.baseUrl || ""))
+  ) {
+    prov.baseUrl = String(prov.baseUrl).replace(/^https?:\/\/mcp\.tapnow\.ai/i, "https://mcp.tapnow.media");
+    settingsSaved(0);
+  }
+  const isKling = prov.type === "video_kling_mcp";
+  const hasApi = isKling
+    ? !!(window.api && window.api.klingMcpStatus)
+    : !!(window.api && window.api.videoMcpStatus);
+  if (!hasApi) {
+    const fallback = {
+      ok: true,
+      loggedIn: false,
+      fallbackNoIpc: true,
+      endpoint: prov.baseUrl || prov.videoChannel || "",
+      models: Array.isArray(prov.models) ? prov.models.slice() : [],
+    };
+    _videoPlatformStatusCache.set(prov.id, { st: fallback, fetchedAt: Date.now() });
+    return fallback;
+  }
+  try {
+    const payload = isKling
+      ? {
+          providerId: prov.id,
+          baseUrl: prov.baseUrl,
+          videoChannel: prov.videoChannel,
+          refresh: !!forceRefresh,
+        }
+      : {
+          type: prov.type,
+          providerId: prov.id,
+          baseUrl: prov.baseUrl,
+          videoChannel: prov.videoChannel,
+          apiKey: prov.apiKey || "",
+          refresh: !!forceRefresh,
+        };
+    const st = isKling
+      ? await window.api.klingMcpStatus(payload)
+      : await window.api.videoMcpStatus(payload);
+    const norm = st || { ok: false, loggedIn: false };
+    if (
+      norm.ok === false &&
+      !norm.loggedIn &&
+      !norm.expired &&
+      prov.acctCache &&
+      (prov.acctCache.loggedIn || prov.acctCache.expired)
+    ) {
+      const kept = Object.assign(
+        { ok: true, fromCache: true, stale: true, lastError: norm.error || "" },
+        prov.acctCache,
+      );
+      _videoPlatformStatusCache.set(prov.id, { st: kept, fetchedAt: Date.now() });
+      return kept;
+    }
+    _videoPlatformStatusCache.set(prov.id, { st: norm, fetchedAt: Date.now() });
+    persistVideoPlatformAcctCache(prov, norm);
+    if (norm.loggedIn && Array.isArray(norm.models) && norm.models.length) {
+      syncModelsIntoVideoProvider(prov, norm.models, norm.meta, {
+        isFallback: !!norm.modelsFromFallback,
+      });
+    }
+    return norm;
+  } catch (err) {
+    const errMsg = String((err && err.message) || err);
+    if (prov.acctCache && (prov.acctCache.loggedIn || prov.acctCache.expired)) {
+      const kept = Object.assign(
+        { ok: true, fromCache: true, stale: true, lastError: errMsg },
+        prov.acctCache,
+      );
+      _videoPlatformStatusCache.set(prov.id, { st: kept, fetchedAt: Date.now() });
+      return kept;
+    }
+    const failSt = {
+      ok: false,
+      loggedIn: false,
+      error: errMsg,
+    };
+    _videoPlatformStatusCache.set(prov.id, { st: failSt, fetchedAt: Date.now() });
+    return failSt;
+  }
+}
+
+async function logoutVideoPlatformProvider(prov) {
+  if (!prov) return;
+  const isKling = prov.type === "video_kling_mcp";
+  try {
+    if (isKling && window.api && window.api.klingMcpLogout) {
+      await window.api.klingMcpLogout({
+        providerId: prov.id,
+        baseUrl: prov.baseUrl,
+        videoChannel: prov.videoChannel,
+      });
+    } else if (!isKling && window.api && window.api.videoMcpLogout) {
+      await window.api.videoMcpLogout({
+        type: prov.type,
+        providerId: prov.id,
+        baseUrl: prov.baseUrl,
+        videoChannel: prov.videoChannel,
+      });
+    }
+  } catch {}
+  let changed = false;
+  if (!isOAuthOnlyVideoType(prov.type) && prov.apiKey) {
+    prov.apiKey = "";
+    changed = true;
+  }
+  if (prov.acctCache) {
+    delete prov.acctCache;
+    changed = true;
+  }
+  if (changed) settingsSaved(0);
+  _videoPlatformStatusCache.set(prov.id, {
+    st: { ok: true, loggedIn: false },
+    fetchedAt: Date.now(),
+  });
+  repaintSettingsProvTiles();
+  if (typeof settingsVideoHubRepaint === "function") {
+    try {
+      settingsVideoHubRepaint();
+    } catch {}
+  }
+}
+
+function fmtQuotaNum(v) {
+  if (v === undefined || v === null || v === "") return "";
+  const s = String(v).trim();
+  const n = Number(s);
+  if (Number.isFinite(n) && /^-?\d+(\.\d+)?$/.test(s)) {
+    return Number.isInteger(n) ? n.toLocaleString() : String(n);
+  }
+  return s;
+}
+
+function findCreditValDeep(obj, keys, maxDepth = 3) {
+  if (!obj || typeof obj !== "object" || maxDepth < 0) return "";
+  for (const k of keys) {
+    if (obj[k] !== undefined && obj[k] !== null && String(obj[k]).trim() !== "") {
+      if (typeof obj[k] === "number" || typeof obj[k] === "string") return String(obj[k]).trim();
+    }
+  }
+  for (const [k, v] of Object.entries(obj)) {
+    if (/token|secret|apikey|api_key|password|cookie|authorization/i.test(k)) continue;
+    if (v && typeof v === "object" && !Array.isArray(v)) {
+      const hit = findCreditValDeep(v, keys, maxDepth - 1);
+      if (hit !== "") return hit;
+    }
+  }
+  return "";
+}
+
+function findCreditNumByRegex(obj, re, maxDepth = 3) {
+  if (!obj || typeof obj !== "object" || maxDepth < 0) return "";
+  const skipMeta = /^(?:user_?id|id|code|status|version|limit|count|port|time|timestamp|at|max|min|membership.*|tier.*)$/i;
+  for (const [k, v] of Object.entries(obj)) {
+    if (/token|secret|apikey|api_key|password|cookie|authorization/i.test(k) || skipMeta.test(k)) continue;
+    if (re.test(k) && (typeof v === "number" || (typeof v === "string" && /^-?\d+(?:\.\d+)?$/.test(v.trim())))) {
+      return String(v).trim();
+    }
+  }
+  for (const [k, v] of Object.entries(obj)) {
+    if (/token|secret|apikey|api_key|password|cookie|authorization/i.test(k)) continue;
+    if (v && typeof v === "object" && !Array.isArray(v)) {
+      const hit = findCreditNumByRegex(v, re, maxDepth - 1);
+      if (hit !== "") return hit;
+    }
+  }
+  return "";
+}
+
+function formatVideoPlatformQuotaSummary(prov, st) {
+  const meta = (prov && VIDEO_PLATFORM_META[prov.type]) || {};
+  const cr = st && st.credits && typeof st.credits === "object" ? st.credits : null;
+  const unit = (cr && cr.unit) || meta.unit || I18n.t("积分");
+  const pills = [];
+  const detailRows = [];
+  const extraPairs = [];
+
+  if (cr) {
+    let dailyVal = findCreditValDeep(cr, [
+      "daily",
+      "dailyRemainCredits",
+      "daily_remain_credits",
+      "dailyFreeCredits",
+      "daily_free_credits",
+      "dailyCredits",
+      "daily_credits",
+      "todayCredits",
+      "today_credits",
+      "dailyRemaining",
+      "daily_remaining",
+      "freeDaily",
+      "dailyTapies",
+      "daily_tapies",
+    ]);
+    const freeVal = findCreditValDeep(cr, [
+      "free",
+      "freeQuotaRemaining",
+      "free_quota_remaining",
+      "freeRemainCredits",
+      "free_remain_credits",
+      "giftRemainCredits",
+      "gift_remain_credits",
+      "freeCredits",
+      "free_credits",
+      "freeCredit",
+      "giftCredits",
+      "gift_credits",
+      "bonusCredits",
+      "bonus_credits",
+      "exclusiveCredits",
+      "exclusive_credits",
+      "promoCredits",
+      "promo_credits",
+      "activityCredits",
+      "activity_credits",
+      "freeTapies",
+      "free_tapies",
+      "freeQuota",
+      "free_quota",
+    ]);
+    let mainVal = findCreditValDeep(cr, [
+      "availableRemainCredits",
+      "available_remain_credits",
+      "availableCredits",
+      "available_credits",
+      "remainCredits",
+      "remain_credits",
+      "remainingCredits",
+      "remaining_credits",
+      "balanceCredits",
+      "balance_credits",
+      "permanentCredits",
+      "permanent_credits",
+      "creditBalance",
+      "credit_balance",
+      "creditsBalance",
+      "credits_balance",
+      "tapiesBalance",
+      "tapies_balance",
+      "remainingTapies",
+      "remaining_tapies",
+      "availableTapies",
+      "available_tapies",
+      "totalTapies",
+      "total_tapies",
+      "tapies",
+      "rhCoin",
+      "rh_coin",
+      "coinBalance",
+      "coin_balance",
+      "totalCredits",
+      "total_credits",
+      "generalCredits",
+      "general_credits",
+      "credits",
+      "balance",
+      "points",
+      "quota",
+    ]);
+    if (!dailyVal) {
+      dailyVal = findCreditNumByRegex(cr, /(?:daily|today).*(?:credit|point|coin|tapie|quota|free)/i, 3);
+    }
+    if (!mainVal) {
+      mainVal = findCreditNumByRegex(
+        cr,
+        /(?:remain|avail|left|curr|total|usable|wallet|balance).*(?:credit|point|coin|tapie|balance|quota)|(?:credit|point|coin|tapie|balance|quota).*(?:remain|avail|left|balance)/i,
+        3,
+      );
+    }
+    const frozenVal = findCreditValDeep(cr, ["frozen", "frozenCredits", "frozen_credits"]);
+    const monthlyVal = findCreditValDeep(cr, ["monthly", "monthlyCredits", "monthly_credits", "monthlyRemaining", "monthly_remaining"]);
+    const monthlyLimit = findCreditValDeep(cr, ["monthlyLimit", "monthly_limit"]);
+    const promoVal = findCreditValDeep(cr, ["promo", "promotion", "discount", "benefit", "coupon", "vipBenefit"]);
+    const expiresVal = findCreditValDeep(cr, ["expiresAt", "expireAt", "expires_at", "expireTime", "resetAt", "reset_at"]);
+
+    if (dailyVal !== "") {
+      const f = fmtQuotaNum(dailyVal);
+      pills.push({ text: I18n.t("每日 ") + f, kind: "daily", title: I18n.t("每日免费 / 赠送额度") });
+      detailRows.push({ label: I18n.t("每日额度"), value: f + " " + unit, accent: "daily" });
+    }
+    if (freeVal !== "") {
+      const f = fmtQuotaNum(freeVal);
+      pills.push({ text: I18n.t("赠送 ") + f, kind: "daily", title: I18n.t("赠送 / 专属额度") });
+      detailRows.push({ label: I18n.t("赠送/专属额度"), value: f + " " + unit, accent: "daily" });
+    }
+    if (promoVal !== "") {
+      pills.push({ text: String(promoVal), kind: "promo", title: I18n.t("优惠 / 活动信息") });
+      detailRows.push({ label: I18n.t("优惠/权益"), value: String(promoVal), accent: "promo" });
+    }
+    if (mainVal !== "") {
+      const f = fmtQuotaNum(mainVal);
+      pills.push({ text: unit + " " + f, kind: "main", title: I18n.t("当前可用总余额") });
+      detailRows.push({ label: I18n.t("可用余额"), value: f + " " + unit, accent: "main" });
+    }
+    if (frozenVal !== "" && Number(frozenVal) > 0) {
+      detailRows.push({ label: I18n.t("冻结额度"), value: fmtQuotaNum(frozenVal) + " " + unit });
+    }
+    if (monthlyVal !== "") {
+      const mTxt = monthlyLimit
+        ? fmtQuotaNum(monthlyVal) + " / " + fmtQuotaNum(monthlyLimit)
+        : fmtQuotaNum(monthlyVal);
+      detailRows.push({ label: I18n.t("月度额度"), value: mTxt + " " + unit });
+    }
+    if (expiresVal !== "") {
+      detailRows.push({ label: I18n.t("重置/过期时间"), value: String(expiresVal) });
+    }
+
+    const packs = cr.resourcePacks || cr.creditPacks || cr.packages || cr.items;
+    if (Array.isArray(packs)) {
+      packs.slice(0, 8).forEach((pk, idx) => {
+        if (!pk || typeof pk !== "object") return;
+        const pkName = String(pk.name || pk.title || pk.type || I18n.t("资源包 ") + (idx + 1));
+        const pkVal = pk.remaining ?? pk.balance ?? pk.credits ?? pk.amount ?? pk.available;
+        const pkExp = pk.expireAt || pk.expireTime || pk.expires_at || "";
+        const valText =
+          pkVal !== undefined && pkVal !== null
+            ? fmtQuotaNum(pkVal) + " " + unit + (pkExp ? "（" + pkExp + "）" : "")
+            : JSON.stringify(pk).slice(0, 80);
+        detailRows.push({ label: pkName, value: valText, accent: /daily|free|gift|每日|赠送/i.test(pkName) ? "daily" : "" });
+      });
+    }
+
+    const rawObj = cr.raw && typeof cr.raw === "object" && !Array.isArray(cr.raw) ? cr.raw : cr;
+    const skipKeys = new Set([
+      "unit",
+      "raw",
+      "balance",
+      "daily",
+      "free",
+      "monthly",
+      "monthlyLimit",
+      "promo",
+      "expiresAt",
+      "availableCredits",
+      "availableRemainCredits",
+      "available_remain_credits",
+      "balanceCredits",
+      "balance_credits",
+      "frozenCredits",
+      "frozen_credits",
+      "creditBalance",
+      "credit_balance",
+      "creditsBalance",
+      "freeQuotaRemaining",
+      "dailyFreeCredits",
+      "daily_free_credits",
+      "dailyCredits",
+      "membershipType",
+      "membershipTypeDescription",
+      "userId",
+      "user_id",
+      "resourcePacks",
+      "creditPacks",
+      "packages",
+      "items",
+    ]);
+    for (const [k, v] of Object.entries(rawObj)) {
+      if (skipKeys.has(k) || /token|secret|apikey|api_key|password|cookie|authorization/i.test(k)) continue;
+      if (v === null || v === undefined || v === "") continue;
+      const valStr = typeof v === "object" ? JSON.stringify(v).slice(0, 100) : String(v);
+      extraPairs.push({ key: k, value: valStr });
+      if (extraPairs.length >= 10) break;
+    }
+  }
+
+  if (!pills.length) {
+    if (meta.supportsBalance === false) {
+      pills.push({
+        text: I18n.t("MCP 暂不支持查额"),
+        kind: "muted",
+        title: I18n.t("该平台官方 MCP 暂未开放实时余额查询，可在详情弹窗中直达官网查看"),
+      });
+    } else {
+      const modelCnt =
+        (st && Array.isArray(st.models) && st.models.length) ||
+        (prov && Array.isArray(prov.models) && prov.models.length) ||
+        0;
+      pills.push({
+        text: modelCnt ? I18n.t("已接入 · ") + modelCnt + I18n.t(" 模型") : I18n.t("已绑定"),
+        kind: "muted",
+      });
+    }
+  }
+  return { pills, detailRows, extraPairs };
+}
+
+function appendVideoQuotaPills(container, prov, st) {
+  const { pills } = formatVideoPlatformQuotaSummary(prov, st);
+  for (const pill of pills) {
+    const el = document.createElement("span");
+    el.className = "prov-quota-pill " + (pill.kind || "muted");
+    el.textContent = pill.text;
+    if (pill.title) el.title = pill.title;
+    container.appendChild(el);
+  }
+}
+
+/* ── 视频平台接入中心（#videoPlatformDlg · persistent） ── */
+function ensureVideoPlatformDlg() {
+  let host = document.getElementById("videoPlatformDlg");
+  if (host) return host;
+  host = document.createElement("div");
+  host.id = "videoPlatformDlg";
+  host.className = "mt-dialog video-platform-dlg";
+  host.tabIndex = -1;
+  host.innerHTML =
+    '<div class="mt-dialog-box video-platform-box" role="dialog" aria-modal="true">' +
+    '<div class="mt-dialog-head"><b id="videoPlatTitle"></b>' +
+    '<button type="button" class="ov-close-btn" id="videoPlatCloseX" aria-label="关闭">✕</button>' +
+    "</div>" +
+    '<div class="mt-dialog-body" id="videoPlatBody"></div>' +
+    '<div class="mt-dialog-foot" id="videoPlatFoot"></div>' +
+    "</div>";
+  document.body.appendChild(host);
+  const cx = host.querySelector("#videoPlatCloseX");
+  if (cx) cx.onclick = () => closeVideoPlatformHubDialog();
+  host.addEventListener("keydown", (ev) => {
+    if (ev.key !== "Escape") return;
+    ev.preventDefault();
+    closeVideoPlatformHubDialog();
+  });
+  return host;
+}
+
+function closeVideoPlatformHubDialog() {
+  const host = document.getElementById("videoPlatformDlg");
+  if (host) host.classList.remove("on");
+  settingsVideoHubRepaint = null;
+  repaintSettingsProvTiles();
+}
+
+function openVideoPlatformHubDialog() {
+  const host = ensureVideoPlatformDlg();
+  const titleEl = host.querySelector("#videoPlatTitle");
+  const bodyEl = host.querySelector("#videoPlatBody");
+  const footEl = host.querySelector("#videoPlatFoot");
+  titleEl.textContent = I18n.t("视频平台接入与账号绑定（MCP / CLI）");
+
+  const paintHub = () => {
+    hydrateVideoPlatformCacheFromConfig((S.config && S.config.providers) || []);
+    bodyEl.innerHTML = "";
+    const intro = document.createElement("div");
+    intro.className = "settings-hint";
+    intro.style.margin = "0 0 10px";
+    intro.textContent = I18n.t(
+      "已登录的平台会自动显示在外部「账号绑定」列表中，并透出余额与每日额度。未登录的平台可在此直接接入 MCP 或 CLI。",
+    );
+    bodyEl.appendChild(intro);
+
+    const list = document.createElement("div");
+    list.className = "vplat-list";
+
+    for (const preset of VIDEO_PLATFORM_PRESETS) {
+      const meta = VIDEO_PLATFORM_META[preset.type] || {};
+      const existing = findVideoPlatformProvider(preset);
+      const cached = existing ? _videoPlatformStatusCache.get(existing.id) : null;
+      const st = cached ? cached.st : null;
+      const isLoggedIn = !!(st && st.loggedIn);
+      const isExpired = !!(st && st.expired);
+
+      const card = document.createElement("div");
+      card.className = "vplat-card" + (isLoggedIn ? " is-on" : "");
+      card.dataset.platformType = preset.type;
+
+      const head = document.createElement("div");
+      head.className = "vplat-head";
+      const nameWrap = document.createElement("div");
+      nameWrap.className = "vplat-title-wrap";
+      const nameEl = document.createElement("b");
+      nameEl.className = "vplat-name";
+      nameEl.textContent = I18n.t(preset.shortName || preset.name);
+      const modeTag = document.createElement("span");
+      modeTag.className = "vplat-mode-tag";
+      modeTag.textContent = meta.modeTag || "MCP";
+      nameWrap.appendChild(nameEl);
+      nameWrap.appendChild(modeTag);
+      head.appendChild(nameWrap);
+
+      const badge = document.createElement("span");
+      badge.className = "vplat-badge " + (isLoggedIn ? "is-on" : isExpired ? "is-warn" : "is-off");
+      badge.textContent = isLoggedIn
+        ? "✓ " + I18n.t("已登录")
+        : isExpired
+          ? I18n.t("授权已过期")
+          : st && st.cliInstalled === false
+            ? I18n.t("可自动安装")
+            : I18n.t("未登录");
+      head.appendChild(badge);
+      card.appendChild(head);
+
+      const desc = document.createElement("div");
+      desc.className = "vplat-desc";
+      desc.textContent = I18n.t(meta.desc || preset.name);
+      card.appendChild(desc);
+
+      if (isLoggedIn && existing) {
+        const acctRow = document.createElement("div");
+        acctRow.className = "vplat-logged-row";
+        const acctText = document.createElement("span");
+        acctText.className = "vplat-acct-text";
+        const aParts = [];
+        if (st.account && st.account.name) aParts.push(String(st.account.name));
+        if (st.account && st.account.tier) aParts.push(String(st.account.tier));
+        acctText.textContent = aParts.join(" · ") || I18n.t("账号已授权");
+        acctRow.appendChild(acctText);
+
+        const qWrap = document.createElement("div");
+        qWrap.className = "prov-acct-quotas";
+        appendVideoQuotaPills(qWrap, existing, st);
+        acctRow.appendChild(qWrap);
+        card.appendChild(acctRow);
+
+        const btnRow = document.createElement("div");
+        btnRow.className = "vplat-controls";
+        const detailBtn = document.createElement("button");
+        detailBtn.type = "button";
+        detailBtn.className = "mini primary";
+        detailBtn.textContent = I18n.t("查看详情");
+        detailBtn.onclick = () => openVideoAccountDetailDialog(existing);
+        const logoutBtn = document.createElement("button");
+        logoutBtn.type = "button";
+        logoutBtn.className = "mini";
+        logoutBtn.textContent = I18n.t("退出登录");
+        logoutBtn.onclick = async () => {
+          logoutBtn.disabled = true;
+          try {
+            await logoutVideoPlatformProvider(existing);
+            toast(I18n.t("已退出登录：") + (existing.name || preset.shortName), "ok");
+          } finally {
+            logoutBtn.disabled = false;
+          }
+        };
+        btnRow.appendChild(detailBtn);
+        btnRow.appendChild(logoutBtn);
+        card.appendChild(btnRow);
+      } else {
+        const ctrlRow = document.createElement("div");
+        ctrlRow.className = "vplat-controls";
+        const chList =
+          preset.type === "video_kling_mcp"
+            ? KLING_MCP_CHANNELS
+            : aigcChannelsFor(preset.type);
+        let chSel = null;
+        if (chList && chList.length > 1) {
+          chSel = document.createElement("select");
+          chSel.className = "vplat-ch-sel";
+          for (const c of chList) {
+            const o = document.createElement("option");
+            o.value = c.id;
+            o.textContent = I18n.t(c.name || c.id);
+            chSel.appendChild(o);
+          }
+          chSel.value =
+            (existing && existing.videoChannel) ||
+            preset.videoChannel ||
+            (chList[0] && chList[0].id) ||
+            "";
+          ctrlRow.appendChild(chSel);
+        }
+
+        const keyInp = document.createElement("input");
+        keyInp.type = "password";
+        keyInp.className = "vplat-key-inp";
+        keyInp.placeholder = I18n.t(meta.keyPlaceholder || "API Key / Token");
+        keyInp.value = (existing && existing.apiKey) || "";
+        ctrlRow.appendChild(keyInp);
+
+        const keyLinkBtn = document.createElement("button");
+        keyLinkBtn.type = "button";
+        keyLinkBtn.className = "mini vplat-key-link";
+        keyLinkBtn.textContent = I18n.t(meta.apiKeyLabel || "获取 Key ↗");
+        keyLinkBtn.style.display = "none";
+        ctrlRow.appendChild(keyLinkBtn);
+
+        const loginBtn = document.createElement("button");
+        loginBtn.type = "button";
+        loginBtn.className = "mini primary vplat-login-btn";
+        const cancelBtn = document.createElement("button");
+        cancelBtn.type = "button";
+        cancelBtn.className = "mini";
+        cancelBtn.textContent = I18n.t("取消");
+        cancelBtn.style.display = "none";
+        const advBtn = document.createElement("button");
+        advBtn.type = "button";
+        advBtn.className = "mini";
+        advBtn.textContent = I18n.t("高级配置");
+        advBtn.onclick = () => {
+          const p = ensureVideoPlatformProvider(preset);
+          openProviderConfigDialog(p);
+        };
+
+        const curChVal = () => (chSel ? chSel.value : preset.videoChannel || "");
+        const resolveKeyUrl = (chId) => {
+          if (!meta.apiKeyUrl) return "";
+          if (chId === "global" && meta.apiKeyUrlGlobal) return meta.apiKeyUrlGlobal;
+          return meta.apiKeyUrl;
+        };
+        const syncCardInputs = () => {
+          const chId = curChVal();
+          const showKey =
+            preset.type === "video_vidu_mcp" ||
+            preset.type === "video_runninghub_mcp" ||
+            (preset.type === "video_jimeng_mcp" && (chId === "ark" || chId === "remote_mcp")) ||
+            preset.type === "video_updream_mcp";
+          keyInp.style.display = showKey ? "" : "none";
+          const kUrl = showKey ? resolveKeyUrl(chId) : "";
+          keyLinkBtn.style.display = kUrl ? "" : "none";
+          if (kUrl) {
+            keyLinkBtn.title = kUrl;
+            keyLinkBtn.onclick = () => {
+              try {
+                if (window.api && window.api.openExternal) window.api.openExternal(kUrl);
+              } catch {}
+            };
+          }
+          const needsInstall = !!(st && st.cliInstalled === false);
+          if (preset.type === "video_vidu_mcp" || (preset.type === "video_jimeng_mcp" && chId === "ark")) {
+            loginBtn.textContent = I18n.t("保存并接入");
+          } else if (preset.type === "video_jimeng_mcp" && chId === "cli") {
+            loginBtn.textContent = needsInstall ? I18n.t("自动安装并登录") : I18n.t("登录并接入");
+          } else if (preset.type === "video_updream_mcp" && chId === "cli") {
+            loginBtn.textContent = needsInstall ? I18n.t("自动安装并接入") : I18n.t("校验并接入");
+          } else {
+            loginBtn.textContent = I18n.t("登录并接入");
+          }
+        };
+        if (chSel) chSel.onchange = syncCardInputs;
+        syncCardInputs();
+
+        const hintLine = document.createElement("div");
+        hintLine.className = "settings-hint";
+        hintLine.style.margin = "0";
+        const errLine = document.createElement("div");
+        errLine.className = "vplat-err";
+        errLine.textContent = (st && st.error) || "";
+        errLine.style.display = errLine.textContent ? "" : "none";
+        hintLine.textContent = st && st.hint && !errLine.textContent ? String(st.hint) : "";
+        hintLine.style.display = hintLine.textContent ? "" : "none";
+
+        loginBtn.onclick = async () => {
+          const chId = curChVal();
+          const chHit = (chList || []).find((c) => c.id === chId);
+          const ov = {};
+          if (chId) ov.videoChannel = chId;
+          if (chHit && chHit.baseUrl) ov.baseUrl = chHit.baseUrl;
+          else if (preset.type === "video_updream_mcp" && chId === "cli") ov.baseUrl = "";
+          if (keyInp.style.display !== "none" && keyInp.value.trim()) {
+            ov.apiKey = keyInp.value.trim();
+          }
+          const prov = ensureVideoPlatformProvider(preset, ov);
+          loginBtn.disabled = true;
+          const prevLabel = loginBtn.textContent;
+          loginBtn.textContent =
+            st && st.cliInstalled === false ? I18n.t("正在自动安装并接入…") : I18n.t("接入中…");
+          cancelBtn.style.display = isOAuthOnlyVideoType(preset.type) ? "" : "none";
+          errLine.style.display = "none";
+          hintLine.style.display = "none";
+          try {
+            let nextSt = null;
+            if (preset.type === "video_kling_mcp") {
+              if (!window.api || !window.api.klingMcpLogin) {
+                throw new Error(I18n.t("当前版本不支持可灵 OAuth 登录"));
+              }
+              nextSt = await window.api.klingMcpLogin({
+                providerId: prov.id,
+                baseUrl: prov.baseUrl,
+                videoChannel: prov.videoChannel,
+              });
+            } else if (
+              preset.type === "video_vidu_mcp" ||
+              (preset.type === "video_jimeng_mcp" && chId === "ark") ||
+              (preset.type === "video_runninghub_mcp" && ov.apiKey)
+            ) {
+              if (!ov.apiKey && !prov.apiKey) {
+                throw new Error(I18n.t("请先点击「获取」复制 API Key / Token 并粘贴"));
+              }
+              nextSt = await fetchVideoPlatformStatus(prov, true);
+              if (nextSt && nextSt.ok === false && nextSt.error) {
+                throw new Error(nextSt.error);
+              }
+            } else {
+              if (!window.api || !window.api.videoMcpLogin) {
+                throw new Error(I18n.t("当前版本不支持该平台 MCP / CLI 登录"));
+              }
+              nextSt = await window.api.videoMcpLogin({
+                type: prov.type,
+                providerId: prov.id,
+                baseUrl: prov.baseUrl,
+                videoChannel: prov.videoChannel,
+                apiKey: prov.apiKey || "",
+              });
+            }
+            if (nextSt && nextSt.loggedIn) {
+              _videoPlatformStatusCache.set(prov.id, { st: nextSt, fetchedAt: Date.now() });
+              persistVideoPlatformAcctCache(prov, nextSt);
+              if (Array.isArray(nextSt.models) && nextSt.models.length) {
+                syncModelsIntoVideoProvider(prov, nextSt.models, nextSt.meta);
+              }
+              repaintSettingsProvTiles();
+              paintHub();
+              toast(I18n.t("已接入平台：") + (prov.name || preset.shortName), "ok");
+            } else if (nextSt && nextSt.needsApiKey) {
+              _videoPlatformStatusCache.set(prov.id, {
+                st: Object.assign({ ok: true, cliInstalled: true, loggedIn: false }, nextSt),
+                fetchedAt: Date.now(),
+              });
+              paintHub();
+              toast(String(nextSt.error || I18n.t("请填写 API Key 后再接入")), "warn");
+            } else {
+              const msg = (nextSt && nextSt.error) || I18n.t("登录未完成");
+              _videoPlatformStatusCache.set(prov.id, {
+                st: Object.assign({ ok: false, loggedIn: false }, nextSt || {}, { error: msg }),
+                fetchedAt: Date.now(),
+              });
+              errLine.textContent = msg;
+              errLine.style.display = "";
+              toast(I18n.t("接入失败：") + msg, "err");
+            }
+          } catch (e) {
+            const msg = String((e && e.message) || e);
+            errLine.textContent = msg;
+            errLine.style.display = "";
+            toast(I18n.t("接入失败：") + msg, "err");
+          } finally {
+            loginBtn.disabled = false;
+            loginBtn.textContent = prevLabel;
+            cancelBtn.style.display = "none";
+          }
+        };
+
+        cancelBtn.onclick = async () => {
+          const prov = findVideoPlatformProvider(preset);
+          if (!prov) return;
+          try {
+            if (preset.type === "video_kling_mcp" && window.api && window.api.klingMcpCancelLogin) {
+              await window.api.klingMcpCancelLogin({ providerId: prov.id });
+            } else if (window.api && window.api.videoMcpCancelLogin) {
+              await window.api.videoMcpCancelLogin({ type: prov.type, providerId: prov.id });
+            }
+          } catch {}
+          cancelBtn.style.display = "none";
+          loginBtn.disabled = false;
+        };
+
+        ctrlRow.appendChild(loginBtn);
+        ctrlRow.appendChild(cancelBtn);
+        ctrlRow.appendChild(advBtn);
+        card.appendChild(ctrlRow);
+        card.appendChild(hintLine);
+        card.appendChild(errLine);
+      }
+
+      list.appendChild(card);
+    }
+
+    bodyEl.appendChild(list);
+  };
+
+  footEl.innerHTML = "";
+  const refreshAllBtn = document.createElement("button");
+  refreshAllBtn.type = "button";
+  refreshAllBtn.className = "mini";
+  refreshAllBtn.textContent = "↻ " + I18n.t("刷新全部");
+  refreshAllBtn.onclick = async () => {
+    refreshAllBtn.disabled = true;
+    try {
+      const jobs = [];
+      for (const pr of VIDEO_PLATFORM_PRESETS) {
+        const ex = findVideoPlatformProvider(pr);
+        if (ex) jobs.push(fetchVideoPlatformStatus(ex, true));
+      }
+      if (jobs.length) await Promise.allSettled(jobs);
+      paintHub();
+      repaintSettingsProvTiles();
+      toast(I18n.t("已刷新全部平台状态"), "ok");
+    } finally {
+      refreshAllBtn.disabled = false;
+    }
+  };
+  const doneBtn = document.createElement("button");
+  doneBtn.type = "button";
+  doneBtn.className = "mini primary";
+  doneBtn.textContent = I18n.t("完成");
+  doneBtn.onclick = () => closeVideoPlatformHubDialog();
+  footEl.appendChild(refreshAllBtn);
+  footEl.appendChild(doneBtn);
+
+  settingsVideoHubRepaint = paintHub;
+  paintHub();
+  host.classList.add("on");
+  try {
+    host.focus();
+  } catch {}
+
+  const initJobs = [];
+  for (const pr of VIDEO_PLATFORM_PRESETS) {
+    const ex = findVideoPlatformProvider(pr);
+    if (ex) initJobs.push(fetchVideoPlatformStatus(ex, false));
+  }
+  if (initJobs.length) {
+    Promise.allSettled(initJobs).then(() => {
+      if (host.classList.contains("on") && settingsVideoHubRepaint === paintHub) {
+        paintHub();
+        repaintSettingsProvTiles();
+      }
+    });
+  }
+}
+
+/* ── 视频平台账号详情弹窗（#videoAcctDlg · persistent） ── */
+function ensureVideoAcctDlg() {
+  let host = document.getElementById("videoAcctDlg");
+  if (host) return host;
+  host = document.createElement("div");
+  host.id = "videoAcctDlg";
+  host.className = "mt-dialog video-acct-dlg";
+  host.tabIndex = -1;
+  host.innerHTML =
+    '<div class="mt-dialog-box video-acct-box" role="dialog" aria-modal="true">' +
+    '<div class="mt-dialog-head"><b id="videoAcctTitle"></b>' +
+    '<button type="button" class="ov-close-btn" id="videoAcctCloseX" aria-label="关闭">✕</button>' +
+    "</div>" +
+    '<div class="mt-dialog-body" id="videoAcctBody"></div>' +
+    '<div class="mt-dialog-foot" id="videoAcctFoot"></div>' +
+    "</div>";
+  document.body.appendChild(host);
+  const cx = host.querySelector("#videoAcctCloseX");
+  if (cx) cx.onclick = () => closeVideoAccountDetailDialog();
+  host.addEventListener("keydown", (ev) => {
+    if (ev.key !== "Escape") return;
+    ev.preventDefault();
+    closeVideoAccountDetailDialog();
+  });
+  return host;
+}
+
+function closeVideoAccountDetailDialog() {
+  const host = document.getElementById("videoAcctDlg");
+  if (host) host.classList.remove("on");
+}
+
+function openVideoAccountDetailDialog(prov) {
+  if (!prov) return;
+  const host = ensureVideoAcctDlg();
+  const titleEl = host.querySelector("#videoAcctTitle");
+  const bodyEl = host.querySelector("#videoAcctBody");
+  const footEl = host.querySelector("#videoAcctFoot");
+  const meta = VIDEO_PLATFORM_META[prov.type] || {};
+  titleEl.textContent = (prov.name || prov.type) + " · " + I18n.t("账号详情");
+
+  const paintDetail = (st) => {
+    bodyEl.innerHTML = "";
+    const statusOk = !!(st && st.loggedIn);
+    const { detailRows, extraPairs } = formatVideoPlatformQuotaSummary(prov, st);
+
+    const addKv = (grid, label, value, accent) => {
+      const box = document.createElement("div");
+      box.className = "vacct-kv" + (accent ? " is-" + accent : "");
+      const k = document.createElement("div");
+      k.className = "vacct-k";
+      k.textContent = label;
+      const v = document.createElement("div");
+      v.className = "vacct-v";
+      v.textContent = value;
+      box.appendChild(k);
+      box.appendChild(v);
+      grid.appendChild(box);
+    };
+
+    /* 1. 账号信息 */
+    const sec1 = document.createElement("div");
+    sec1.className = "vacct-sec";
+    const s1Title = document.createElement("div");
+    s1Title.className = "vacct-sec-title";
+    s1Title.textContent = I18n.t("账号信息");
+    sec1.appendChild(s1Title);
+    const g1 = document.createElement("div");
+    g1.className = "vacct-grid";
+    addKv(g1, I18n.t("登录状态"), statusOk ? "✓ " + I18n.t("已登录") : st && st.expired ? I18n.t("授权已过期") : I18n.t("未登录"), statusOk ? "daily" : "promo");
+    const acctDispName =
+      (st && st.account && st.account.name) ||
+      (st && st.account && st.account.userId != null ? "ID " + String(st.account.userId) : "") ||
+      (st && st.credits && st.credits.userId != null ? "ID " + String(st.credits.userId) : "");
+    const acctDispTier =
+      (st && st.account && st.account.tier) ||
+      (st && st.credits && (st.credits.membershipTypeDescription || st.credits.membershipType)) ||
+      "";
+    addKv(g1, I18n.t("账号昵称/ID"), acctDispName || I18n.t("（未返回）"));
+    addKv(g1, I18n.t("会员等级"), acctDispTier || I18n.t("标准"));
+    addKv(g1, I18n.t("接入方式"), prov.videoChannel === "cli" ? "CLI" : prov.videoChannel === "ark" ? "API" : meta.modeTag || "MCP");
+    addKv(g1, I18n.t("当前端点"), (st && st.endpoint) || prov.baseUrl || "—");
+    addKv(
+      g1,
+      I18n.t("上次刷新"),
+      st && st.updatedAt ? new Date(st.updatedAt).toLocaleString() : I18n.t("刚刚"),
+    );
+    sec1.appendChild(g1);
+    bodyEl.appendChild(sec1);
+
+    /* 2. 额度与优惠明细 */
+    const sec2 = document.createElement("div");
+    sec2.className = "vacct-sec";
+    const s2Head = document.createElement("div");
+    s2Head.className = "vacct-sec-head";
+    const s2Title = document.createElement("div");
+    s2Title.className = "vacct-sec-title";
+    s2Title.textContent = I18n.t("额度与优惠明细");
+    const refreshBtn = document.createElement("button");
+    refreshBtn.type = "button";
+    refreshBtn.className = "mini";
+    refreshBtn.textContent = "↻ " + I18n.t("刷新账号与额度");
+    refreshBtn.onclick = async () => {
+      refreshBtn.disabled = true;
+      try {
+        const nextSt = await fetchVideoPlatformStatus(prov, true);
+        paintDetail(nextSt);
+        repaintSettingsProvTiles();
+        if (typeof settingsVideoHubRepaint === "function") settingsVideoHubRepaint();
+        toast(I18n.t("账号与额度已刷新"), "ok");
+      } finally {
+        refreshBtn.disabled = false;
+      }
+    };
+    s2Head.appendChild(s2Title);
+    const s2Actions = document.createElement("div");
+    s2Actions.style.cssText = "display:flex;gap:6px;align-items:center";
+    if (meta.creditsUrl) {
+      const siteBtn = document.createElement("button");
+      siteBtn.type = "button";
+      siteBtn.className = "mini";
+      siteBtn.textContent = I18n.t("官网查看额度 ↗");
+      siteBtn.onclick = () => {
+        try {
+          if (window.api && window.api.openExternal) window.api.openExternal(meta.creditsUrl);
+        } catch {}
+      };
+      s2Actions.appendChild(siteBtn);
+    }
+    s2Actions.appendChild(refreshBtn);
+    s2Head.appendChild(s2Actions);
+    sec2.appendChild(s2Head);
+
+    const g2 = document.createElement("div");
+    g2.className = "vacct-grid";
+    if (detailRows.length) {
+      for (const r of detailRows) addKv(g2, r.label, r.value, r.accent || "");
+    } else if (meta.supportsBalance === false) {
+      addKv(
+        g2,
+        I18n.t("额度查询"),
+        I18n.t("该平台 MCP 接口暂未开放余额查询，可点击右侧按钮前往官网查看"),
+      );
+    } else {
+      addKv(g2, I18n.t("额度信息"), I18n.t("当前平台未返回可解析的余额字段"));
+    }
+    for (const pair of extraPairs) {
+      addKv(g2, pair.key, pair.value);
+    }
+    sec2.appendChild(g2);
+    bodyEl.appendChild(sec2);
+
+    /* 3. 模型与控制 */
+    const sec3 = document.createElement("div");
+    sec3.className = "vacct-sec";
+    const s3Title = document.createElement("div");
+    s3Title.className = "vacct-sec-title";
+    s3Title.textContent = I18n.t("模型与快捷操作");
+    sec3.appendChild(s3Title);
+    const models = (st && Array.isArray(st.models) && st.models.length ? st.models : prov.models) || [];
+    const mWrap = document.createElement("div");
+    mWrap.className = "vacct-models";
+    if (models.length) {
+      for (const m of models) {
+        const chip = document.createElement("span");
+        chip.className = "vacct-model-chip";
+        chip.textContent = String(m);
+        mWrap.appendChild(chip);
+      }
+    } else {
+      mWrap.textContent = I18n.t("暂未同步到模型列表");
+    }
+    sec3.appendChild(mWrap);
+
+    const opsRow = document.createElement("div");
+    opsRow.className = "vacct-ops";
+    const enLbl = document.createElement("label");
+    enLbl.style.cssText = "display:inline-flex;align-items:center;gap:6px;font-size:12px;cursor:pointer";
+    const enCb = document.createElement("input");
+    enCb.type = "checkbox";
+    enCb.checked = !prov.disabled;
+    enCb.onchange = () => {
+      prov.disabled = !enCb.checked;
+      settingsSaved(0);
+      repaintSettingsProvTiles();
+    };
+    enLbl.appendChild(enCb);
+    enLbl.appendChild(document.createTextNode(I18n.t("在模型选择器中启用")));
+    opsRow.appendChild(enLbl);
+
+    const priBtn = document.createElement("button");
+    priBtn.type = "button";
+    priBtn.className = "mini";
+    priBtn.textContent = I18n.t("设为优先");
+    priBtn.onclick = () => {
+      const list = S.config && S.config.providers;
+      if (!Array.isArray(list)) return;
+      const idx = list.indexOf(prov);
+      if (idx > 0) {
+        list.splice(idx, 1);
+        list.unshift(prov);
+        settingsSaved(0);
+        repaintSettingsProvTiles();
+        toast(I18n.t("已设为优先使用：") + (prov.name || prov.type), "ok");
+      }
+    };
+    const advBtn = document.createElement("button");
+    advBtn.type = "button";
+    advBtn.className = "mini";
+    advBtn.textContent = I18n.t("高级配置（模型 / 通道 / URL）");
+    advBtn.onclick = () => openProviderConfigDialog(prov);
+    opsRow.appendChild(priBtn);
+    opsRow.appendChild(advBtn);
+    sec3.appendChild(opsRow);
+    bodyEl.appendChild(sec3);
+  };
+
+  footEl.innerHTML = "";
+  const logoutBtn = document.createElement("button");
+  logoutBtn.type = "button";
+  logoutBtn.className = "mini danger";
+  logoutBtn.style.marginRight = "auto";
+  logoutBtn.textContent = I18n.t("退出登录");
+  logoutBtn.onclick = async () => {
+    logoutBtn.disabled = true;
+    try {
+      await logoutVideoPlatformProvider(prov);
+      closeVideoAccountDetailDialog();
+      toast(I18n.t("已退出登录：") + (prov.name || prov.type), "ok");
+    } finally {
+      logoutBtn.disabled = false;
+    }
+  };
+  const closeBtn = document.createElement("button");
+  closeBtn.type = "button";
+  closeBtn.className = "mini primary";
+  closeBtn.textContent = I18n.t("关闭");
+  closeBtn.onclick = () => closeVideoAccountDetailDialog();
+  footEl.appendChild(logoutBtn);
+  footEl.appendChild(closeBtn);
+
+  const cached = _videoPlatformStatusCache.get(prov.id);
+  paintDetail(cached ? cached.st : null);
+  host.classList.add("on");
+  try {
+    host.focus();
+  } catch {}
+
+  if (!cached || !cached.st || !cached.st.credits) {
+    fetchVideoPlatformStatus(prov, !cached).then((nextSt) => {
+      if (host.classList.contains("on")) {
+        paintDetail(nextSt);
+        repaintSettingsProvTiles();
+      }
+    });
+  }
 }
 
 /* 目录中可添加的服务商(与 dsh 一致的全部内置服务商 + 内置视频预设):
@@ -3632,16 +5356,20 @@ function addProviderDialog(opts) {
     dlgOpts.kind === "music" || dlgOpts.kind === "video" || dlgOpts.kind === "image" || dlgOpts.kind === "text"
       ? dlgOpts.kind
       : "";
+  const videoScope = String(dlgOpts.videoScope || "").trim();
+  const isVideoApiOnly = filterKind === "video" && videoScope === "api";
   openOverlay(
     filterKind === "music"
       ? I18n.t("添加服务商 · 音乐模型")
-      : filterKind === "video"
-        ? I18n.t("添加服务商 · 视频模型")
-        : filterKind === "image"
-          ? I18n.t("添加服务商 · 图像模型")
-          : filterKind === "text"
-            ? I18n.t("添加服务商 · 大语言模型")
-            : I18n.t("添加服务商"),
+      : isVideoApiOnly
+        ? I18n.t("添加视频 API")
+        : filterKind === "video"
+          ? I18n.t("添加服务商 · 视频模型")
+          : filterKind === "image"
+            ? I18n.t("添加服务商 · 图像模型")
+            : filterKind === "text"
+              ? I18n.t("添加服务商 · 大语言模型")
+              : I18n.t("添加服务商"),
   );
   overlayPersistent = true;
   const body = $("#ovBody");
@@ -3749,6 +5477,7 @@ function addProviderDialog(opts) {
   const mTypeSel = document.createElement("select");
   for (const [v, l] of PROVIDER_TYPE_LABELS) {
     if (!providerTypeMatchesKind(v, filterKind)) continue;
+    if (isVideoApiOnly && isMcpVideoType(v)) continue;
     const o = document.createElement("option");
     o.value = v;
     o.textContent = I18n.t(l);
@@ -4038,8 +5767,8 @@ function addProviderDialog(opts) {
   }
 
   const renderCatalog = () => {
-    const provs = catalogAddableProviders().filter((p) =>
-      catalogProviderMatchesKind(p, filterKind),
+    const provs = catalogAddableProviders().filter(
+      (p) => catalogProviderMatchesKind(p, filterKind) && !(isVideoApiOnly && isMcpVideoType(p.type)),
     );
     provSel.innerHTML = "";
     if (!provs.length) {
@@ -4160,7 +5889,7 @@ function addProviderDialog(opts) {
         toast("请先选择服务商", "warn");
         return;
       }
-      if (!keyInp.value.trim() && !isOAuthOnlyVideoType(p.type) && !isOAuthOnlyMusicType(p.type) && p.type !== "video_runninghub_mcp") {
+      if (!keyInp.value.trim() && !isOAuthOnlyVideoType(p.type) && !isOAuthOnlyMusicType(p.type) && p.type !== "video_runninghub_mcp" && p.type !== "video_updream_mcp") {
         toast("请填写 API Key", "warn");
         return;
       }
@@ -4173,7 +5902,7 @@ function addProviderDialog(opts) {
         settingsSaved(0);
         closeOverlay();
         openSettings();
-        if (isOAuthOnlyVideoType(created.type) || isOAuthOnlyMusicType(created.type) || created.type === "video_runninghub_mcp") {
+        if (isOAuthOnlyVideoType(created.type) || isOAuthOnlyMusicType(created.type) || created.type === "video_runninghub_mcp" || created.type === "video_updream_mcp") {
           openProviderConfigDialog(created);
           toast(
             I18n.t(p.builtinMusic ? "已加入音乐预设：" : "已加入视频预设：") +
@@ -4183,7 +5912,11 @@ function addProviderDialog(opts) {
                   ? "（请点击登录 Suno 账号完成授权）"
                   : created.type === "video_kling_mcp"
                     ? "（请点击登录可灵账号完成授权）"
-                    : "（请点击登录完成授权或填写密钥）",
+                    : created.type === "video_tapnow_mcp"
+                      ? "（请点击登录 TapNow 账号完成授权）"
+                      : created.type === "video_updream_mcp"
+                        ? "（请安装 updream CLI 并填写 sk- API Key）"
+                        : "（请点击登录完成授权或填写密钥）",
               ),
             "ok",
           );
@@ -4878,6 +6611,62 @@ function openAddStoreSource() {
    结果落进一个多选对话框：已配的自动勾上（取消勾选 = 只保留不删），新增的默认勾上，
    一键批量加入模型列表；同时按模型元信息标出「能吃图 / 画图」。
    拿不到（老网关没有 /models、Key 无权限）就如实报错，退回手工填写。 */
+/* 获取模型选择对话框宿主（#modelPickDlg）：独立于 #overlay 与 #provCfgDlg 的持久浮层。
+   z-index 高于 #provCfgDlg (2425)，避免被服务商配置窗遮挡；persistent：仅走取消 / 加入 / ✕ / Esc 关闭。 */
+function ensureModelPickDlg() {
+  let host = document.getElementById("modelPickDlg");
+  if (host) return host;
+  host = document.createElement("div");
+  host.id = "modelPickDlg";
+  host.className = "mt-dialog model-pick-dlg";
+  host.tabIndex = -1;
+  const box = document.createElement("div");
+  box.className = "mt-dialog-box model-pick-box";
+  box.setAttribute("role", "dialog");
+  box.setAttribute("aria-modal", "true");
+  const head = document.createElement("div");
+  head.className = "mt-dialog-head";
+  const ttl = document.createElement("b");
+  ttl.id = "modelPickTitle";
+  const xBtn = document.createElement("button");
+  xBtn.type = "button";
+  xBtn.className = "mini";
+  xBtn.id = "modelPickClose";
+  xBtn.textContent = "✕";
+  xBtn.title = I18n.t("关闭");
+  xBtn.onclick = () => closeModelPickDlg();
+  head.appendChild(ttl);
+  head.appendChild(xBtn);
+  const body = document.createElement("div");
+  body.className = "mt-dialog-body";
+  body.id = "modelPickBody";
+  const foot = document.createElement("div");
+  foot.className = "mt-dialog-foot";
+  foot.id = "modelPickFoot";
+  box.appendChild(head);
+  box.appendChild(body);
+  box.appendChild(foot);
+  host.appendChild(box);
+  document.body.appendChild(host);
+  host.addEventListener("keydown", (ev) => {
+    if (ev.key !== "Escape") return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    closeModelPickDlg();
+  });
+  return host;
+}
+
+function closeModelPickDlg() {
+  const host = document.getElementById("modelPickDlg");
+  if (!host) return;
+  host.classList.remove("on");
+  const body = host.querySelector("#modelPickBody") || document.getElementById("modelPickBody");
+  const foot = host.querySelector("#modelPickFoot") || document.getElementById("modelPickFoot");
+  if (body) body.innerHTML = "";
+  if (foot) foot.innerHTML = "";
+}
+
 async function fetchModelsToProvider(prov, btn) {
   if (!prov) return;
   const apiKey = String(prov.apiKey || "").trim();
@@ -4935,18 +6724,21 @@ async function fetchModelsToProvider(prov, btn) {
   );
   const added = live.filter((m) => !have.has(m));
   if (!live.length) return;
-  openOverlay(I18n.t("获取模型列表"));
-  overlayPersistent = true;
-  const body = $("#ovBody");
-  /* 口径说明挂到窗标题本身（这一屏没有字段标签可挂；悬停标题即出） */
-  const ovTtl = $("#ovTitle");
-  if (ovTtl) {
+  const host = ensureModelPickDlg();
+  const titleEl = host.querySelector("#modelPickTitle") || document.getElementById("modelPickTitle");
+  const body = host.querySelector("#modelPickBody") || document.getElementById("modelPickBody");
+  const foot = host.querySelector("#modelPickFoot") || document.getElementById("modelPickFoot");
+  if (titleEl) {
+    titleEl.textContent = I18n.t("获取模型列表");
+    /* 口径说明挂到窗标题本身（这一屏没有字段标签可挂；悬停标题即出） */
     settingsTipBeside(
-      ovTtl,
+      titleEl,
       "已从服务商接口读取到可用模型（只读元信息，未消耗任何 Token）。勾选要加入下方模型列表的条目：已配置的默认勾上（取消勾选只是不重复添加，不会删除已有项）。",
       "获取模型列表说明",
     );
   }
+  if (body) body.innerHTML = "";
+  if (foot) foot.innerHTML = "";
   const list = document.createElement("div");
   list.className = "model-pick-list";
   const boxes = [];
@@ -4964,7 +6756,15 @@ async function fetchModelsToProvider(prov, btn) {
     row.appendChild(cb);
     row.appendChild(name);
     const mt = meta.get(id);
-    const kind = modelKindOf(S.config, prov.id, id);
+    const metaKind =
+      mt && (mt.kind === "video" || mt.kind === "image" || mt.kind === "text")
+        ? mt.kind
+        : mt && mt.image === true
+          ? "image"
+          : mt && mt.video === true
+            ? "video"
+            : "";
+    const kind = metaKind || modelKindOf(S.config, prov.id, id);
     const tag = document.createElement("span");
     tag.className =
       "pk-badge pk-" + (kind === "video" ? "video" : kind === "image" ? "image" : "text");
@@ -4994,12 +6794,11 @@ async function fetchModelsToProvider(prov, btn) {
     .replace("{n}", String(live.length))
     .replace("{m}", String(added.length));
   body.appendChild(state);
-  const foot = $("#ovFoot");
   const cancel = document.createElement("button");
   cancel.type = "button";
   cancel.className = "mini";
   cancel.textContent = I18n.t("取消");
-  cancel.onclick = closeOverlay;
+  cancel.onclick = closeModelPickDlg;
   const okBtn = document.createElement("button");
   okBtn.type = "button";
   okBtn.className = "mini primary";
@@ -5011,15 +6810,45 @@ async function fetchModelsToProvider(prov, btn) {
       have.has(String(m)),
     );
     if (picked.length) prov.models = Array.from(new Set(kept.concat(picked)));
-    closeOverlay();
+    if (picked.length && meta.size) {
+      const nextKinds =
+        prov.modelKinds && typeof prov.modelKinds === "object"
+          ? Object.assign({}, prov.modelKinds)
+          : {};
+      let kindsChanged = false;
+      for (const id of picked) {
+        const mt = meta.get(id);
+        if (!mt) continue;
+        const mk =
+          mt.kind === "image" || mt.image === true
+            ? "image"
+            : mt.kind === "video" || mt.video === true
+              ? "video"
+              : "";
+        if (mk && nextKinds[id] !== mk) {
+          nextKinds[id] = mk;
+          kindsChanged = true;
+        }
+      }
+      if (kindsChanged) prov.modelKinds = nextKinds;
+    }
+    closeModelPickDlg();
     settingsSaved(0);
-    /* 回刷设置页（模型列表 / 形态标签）与画布节点的服务商下拉。
-       服务商配置对话框是设置窗之上的一层独立浮层（#provCfgDlg 压着 #overlay），
-       先把子浮层收掉再原地重画设置正文：不叠第二层设置窗，也不重读磁盘把刚写进去的
-       改动顶掉（内存 S.config 就是刚保存的那一份）。 */
-    closeProvCfgDlg();
-    openSettingsBody();
+    if (typeof settingsSaveNow === "function") settingsSaveNow();
+    /* 就地重画 #provCfgDlg（不再关闭配置窗或重建 #overlay），同时回刷瓷砖与画布下拉 */
+    const cfgHost = document.getElementById("provCfgDlg");
+    if (cfgHost && cfgHost.classList.contains("on") && typeof openProviderConfigDialog === "function") {
+      try {
+        openProviderConfigDialog(prov);
+      } catch {}
+    }
+    if (typeof repaintSettingsProvTiles === "function") repaintSettingsProvTiles();
     if (typeof settingsProvTilesRepaint === "function") settingsProvTilesRepaint();
+    if (typeof settingsVideoHubRepaint === "function") {
+      try {
+        settingsVideoHubRepaint();
+      } catch {}
+    }
     if (typeof renderCanvas === "function") {
       try {
         renderCanvas();
@@ -5034,6 +6863,8 @@ async function fetchModelsToProvider(prov, btn) {
   };
   foot.appendChild(cancel);
   foot.appendChild(okBtn);
+  host.classList.add("on");
+  host.focus();
 }
 
 /* 设置页：无 Token 消耗校验 API Key（主进程 GET /models 等） */
@@ -5199,6 +7030,11 @@ function closeProvCfgDlg() {
      设置页没有「保存设置」兜底，这里不 flush 就会丢掉最后一次编辑 */
   settingsSaveNow();
   repaintSettingsProvTiles();
+  if (typeof settingsVideoHubRepaint === "function") {
+    try {
+      settingsVideoHubRepaint();
+    } catch {}
+  }
   /* 节点上的服务商 / 模型下拉读的是 S.config.providers：改完顺手重绘一次画布，
      让「加了一家服务商」在画布上立刻可见，而不是等设置窗关掉 */
   if (typeof renderCanvas === "function") {
@@ -6063,22 +7899,7 @@ function provCard(prov, i, onChange) {
     authBox.appendChild(subLine);
     authBox.appendChild(btnRow);
 
-    const applyKlingModelsSync = (models) => {
-      const live = Array.isArray(models) ? models.map((m) => String(m || "").trim()).filter(Boolean) : [];
-      if (!live.length) return false;
-      const cur = Array.isArray(prov.models) ? prov.models.map(String) : [];
-      /* 保留用户已排序且仍在实时列表中的优先级，补齐新发现模型 */
-      const liveSet = new Set(live);
-      const kept = cur.filter((m) => liveSet.has(m));
-      const added = live.filter((m) => !kept.includes(m));
-      const next = kept.concat(added);
-      if (JSON.stringify(cur) !== JSON.stringify(next)) {
-        prov.models = next;
-        settingsSaved(0);
-        return true;
-      }
-      return false;
-    };
+    const applyKlingModelsSync = (models, meta) => syncModelsIntoVideoProvider(prov, models, meta);
 
     const renderKlingStatus = (st) => {
       if (!st) {
@@ -6090,11 +7911,24 @@ function provCard(prov, i, onChange) {
       }
       if (st.loggedIn) {
         const parts = [I18n.t("已登录可灵 AI（MCP）")];
-        if (st.account && st.account.name) parts.push(String(st.account.name));
-        if (st.account && st.account.tier) parts.push(String(st.account.tier));
         const cr = st.credits;
+        const kName =
+          (st.account && st.account.name) ||
+          (st.account && st.account.userId != null ? "ID " + String(st.account.userId) : "") ||
+          (cr && cr.userId != null ? "ID " + String(cr.userId) : "");
+        const kTier =
+          (st.account && st.account.tier) ||
+          (cr && (cr.membershipTypeDescription || cr.membershipType)) ||
+          "";
+        if (kName) parts.push(String(kName));
+        if (kTier) parts.push(String(kTier));
         if (cr && typeof cr === "object") {
-          const val = cr.availableCredits ?? cr.credits ?? cr.balance ?? cr.totalCredits;
+          const val =
+            cr.availableRemainCredits ??
+            cr.availableCredits ??
+            cr.credits ??
+            cr.balance ??
+            cr.totalCredits;
           if (val !== undefined && val !== null) parts.push(I18n.t("灵感值：") + String(val));
         }
         statusLine.textContent = parts.join(" · ");
@@ -6136,7 +7970,7 @@ function provCard(prov, i, onChange) {
         });
         renderKlingStatus(st);
         if (st && st.loggedIn && Array.isArray(st.models) && st.models.length) {
-          if (applyKlingModelsSync(st.models)) {
+          if (applyKlingModelsSync(st.models, st.meta)) {
             rerender();
             return;
           }
@@ -6170,7 +8004,9 @@ function provCard(prov, i, onChange) {
           videoChannel: prov.videoChannel,
         });
         if (r && r.ok && r.loggedIn) {
-          applyKlingModelsSync(r.models);
+          _videoPlatformStatusCache.set(prov.id, { st: r, fetchedAt: Date.now() });
+          persistVideoPlatformAcctCache(prov, r);
+          applyKlingModelsSync(r.models, r.meta);
           renderKlingStatus(r);
           toast(
             I18n.t("可灵 AI 登录成功") +
@@ -6218,6 +8054,14 @@ function provCard(prov, i, onChange) {
           providerId: prov.id,
           baseUrl: prov.baseUrl,
           videoChannel: prov.videoChannel,
+        });
+        if (prov.acctCache) {
+          delete prov.acctCache;
+          settingsSaved(0);
+        }
+        _videoPlatformStatusCache.set(prov.id, {
+          st: st || { ok: true, loggedIn: false },
+          fetchedAt: Date.now(),
         });
         renderKlingStatus(st);
         toast(I18n.t("已退出可灵 AI 登录"), "ok");
@@ -6380,6 +8224,8 @@ function provCard(prov, i, onChange) {
     const isVidu = prov.type === "video_vidu_mcp";
     const isRunningHub = prov.type === "video_runninghub_mcp";
     const isLibtv = prov.type === "video_libtv_mcp";
+    const isTapnow = prov.type === "video_tapnow_mcp";
+    const isUpdream = prov.type === "video_updream_mcp";
 
     let curCh = String(prov.videoChannel || "").trim();
     if (!curCh || (!chList.some((c) => c.id === curCh) && curCh !== "custom")) {
@@ -6399,7 +8245,7 @@ function provCard(prov, i, onChange) {
       o.textContent = I18n.t(c.name) + (c.host && c.host !== "custom-mcp" && c.host !== "local-cli" ? "（" + c.host + "）" : "");
       chSel.appendChild(o);
     }
-    if (!isJimeng) {
+    if (!isJimeng && !isUpdream) {
       const o = document.createElement("option");
       o.value = "custom";
       o.textContent = I18n.t("自定义 MCP 地址（自行填写 Base URL）");
@@ -6420,6 +8266,11 @@ function provCard(prov, i, onChange) {
     loginBtn.type = "button";
     loginBtn.className = "mini primary";
     loginBtn.textContent = I18n.t("登录账号（OAuth）");
+    const installCliBtn = document.createElement("button");
+    installCliBtn.type = "button";
+    installCliBtn.className = "mini";
+    installCliBtn.textContent = I18n.t("一键自动安装 CLI");
+    installCliBtn.style.display = "none";
     const cancelBtn = document.createElement("button");
     cancelBtn.type = "button";
     cancelBtn.className = "mini";
@@ -6435,6 +8286,7 @@ function provCard(prov, i, onChange) {
     logoutBtn.textContent = I18n.t("退出登录");
     logoutBtn.style.display = "none";
     btnRow.appendChild(loginBtn);
+    btnRow.appendChild(installCliBtn);
     btnRow.appendChild(cancelBtn);
     btnRow.appendChild(refreshBtn);
     btnRow.appendChild(logoutBtn);
@@ -6444,27 +8296,37 @@ function provCard(prov, i, onChange) {
 
     const authFieldLabel = isLibtv
       ? I18n.t("LibTV 账号登录（OAuth 2.1 MCP）")
-      : isRunningHub
-        ? I18n.t("RunningHub 认证（OAuth 2.1 或上方 API Key）")
-        : I18n.t("即梦账号授权 / CLI 登录");
+      : isTapnow
+        ? I18n.t("TapNow 账号登录（OAuth 2.1 MCP）")
+        : isUpdream
+          ? I18n.t("Updream CLI 密钥校验 / 远程 MCP 授权")
+          : isRunningHub
+            ? I18n.t("RunningHub 认证（OAuth 2.1 或上方 API Key）")
+            : I18n.t("即梦账号授权 / CLI 登录");
     const authField = mkField(authFieldLabel, authBox, true);
 
     const syncPlatformUi = () => {
       const id = chSel.value;
       const hit = chList.find((c) => c.id === id);
-      const isCli = isJimeng && id === "cli";
+      const isCli = (isJimeng || isUpdream) && id === "cli";
       const isArk = isJimeng && id === "ark";
       const showFixedUrl = !!(hit && hit.baseUrl);
       urlInp.readOnly = showFixedUrl;
       urlInp.style.opacity = showFixedUrl ? "0.7" : "";
       urlInp.placeholder = isCli
-        ? I18n.t("留空自动查找本机 dreamina，也可填可执行文件路径")
+        ? isUpdream
+          ? I18n.t("留空自动查找本机 updream，也可填可执行文件路径")
+          : I18n.t("留空自动查找本机 dreamina，也可填可执行文件路径")
         : I18n.t("https://.../mcp");
       authField.style.display = isVidu || isArk ? "none" : "";
       if (isCli) {
-        loginBtn.textContent = I18n.t("登录即梦 CLI");
+        loginBtn.textContent = isUpdream
+          ? I18n.t("写入并校验 Updream CLI")
+          : I18n.t("登录即梦 CLI");
       } else if (isLibtv) {
         loginBtn.textContent = I18n.t("登录 LibTV 账号");
+      } else if (isTapnow) {
+        loginBtn.textContent = I18n.t("登录 TapNow 账号");
       } else if (isRunningHub) {
         loginBtn.textContent = I18n.t("登录 RunningHub 账号");
       } else {
@@ -6473,10 +8335,12 @@ function provCard(prov, i, onChange) {
     };
 
     const renderMcpStatus = (st) => {
+      const isCliMode = (isJimeng || isUpdream) && chSel.value === "cli";
+      installCliBtn.style.display = isCliMode && st && st.cliInstalled === false ? "" : "none";
       if (!st) {
         statusLine.textContent = I18n.t("未登录或未配置密钥");
-        subLine.textContent = isJimeng && chSel.value === "cli"
-          ? I18n.t("Windows 官方安装：irm https://jimeng.jianying.com/canvas-cli/install.ps1 | iex")
+        subLine.textContent = isCliMode
+          ? I18n.t("点击下方按钮即可自动安装官方 CLI 并登录，无需手动运行终端命令。")
           : I18n.t("点击登录在浏览器完成 OAuth 2.1 授权，凭据仅加密保存在本机应用数据目录。");
         logoutBtn.style.display = "none";
         return;
@@ -6490,15 +8354,43 @@ function provCard(prov, i, onChange) {
           I18n.t("当前端点：") +
           String(st.endpoint || prov.baseUrl || "") +
           (Array.isArray(st.models) && st.models.length ? " · " + I18n.t("可用模型：") + st.models.join(", ") : "");
-        logoutBtn.style.display = st.authMode === "bearer" ? "none" : "";
+        logoutBtn.style.display = st.authMode === "bearer" || (isUpdream && chSel.value === "cli") ? "none" : "";
       } else {
         statusLine.textContent = st.cliInstalled === false
-          ? I18n.t("未检测到本机 dreamina CLI")
+          ? I18n.t("可自动安装官方 CLI（点击下方按钮一键完成）")
           : I18n.t("尚未登录（点击下方按钮完成授权）");
         subLine.textContent = st.error
           ? String(st.error)
-          : I18n.t("授权凭据仅加密保存在本机应用数据目录。");
+          : st.hint
+            ? String(st.hint)
+            : I18n.t("授权凭据仅加密保存在本机应用数据目录。");
         logoutBtn.style.display = "none";
+      }
+    };
+
+    installCliBtn.onclick = async (ev) => {
+      ev.preventDefault();
+      if (!window.api || !window.api.videoMcpInstallCli) return;
+      installCliBtn.disabled = true;
+      installCliBtn.textContent = I18n.t("正在自动安装…");
+      try {
+        const r = await window.api.videoMcpInstallCli({
+          type: prov.type,
+          providerId: prov.id,
+          baseUrl: prov.baseUrl,
+          videoChannel: prov.videoChannel,
+        });
+        if (r && r.ok) {
+          toast(I18n.t("官方 CLI 自动安装完成"), "ok");
+          await refreshMcpUi(false);
+        } else {
+          toast(I18n.t("自动安装失败：") + ((r && r.error) || I18n.t("未知错误")), "err");
+        }
+      } catch (e) {
+        toast(I18n.t("自动安装失败：") + ((e && e.message) || String(e)), "err");
+      } finally {
+        installCliBtn.disabled = false;
+        installCliBtn.textContent = I18n.t("一键自动安装 CLI");
       }
     };
 
@@ -6519,8 +8411,7 @@ function provCard(prov, i, onChange) {
         });
         renderMcpStatus(st);
         if (forceRefresh && st && Array.isArray(st.models) && st.models.length) {
-          prov.models = st.models.slice();
-          settingsSaved(0);
+          syncModelsIntoVideoProvider(prov, st.models, st.meta);
         }
       } catch (e) {
         renderMcpStatus({ loggedIn: false, error: String((e && e.message) || e) });
@@ -6557,10 +8448,13 @@ function provCard(prov, i, onChange) {
           videoChannel: prov.videoChannel,
           apiKey: prov.apiKey || "",
         });
+        if (st && st.loggedIn) {
+          _videoPlatformStatusCache.set(prov.id, { st, fetchedAt: Date.now() });
+          persistVideoPlatformAcctCache(prov, st);
+        }
         renderMcpStatus(st);
         if (st && Array.isArray(st.models) && st.models.length) {
-          prov.models = st.models.slice();
-          settingsSaved(0);
+          syncModelsIntoVideoProvider(prov, st.models, st.meta);
         }
         toast(I18n.t("登录授权成功"), "ok");
       } catch (e) {
@@ -6600,6 +8494,14 @@ function provCard(prov, i, onChange) {
           baseUrl: prov.baseUrl,
           videoChannel: prov.videoChannel,
         });
+        if (prov.acctCache) {
+          delete prov.acctCache;
+          settingsSaved(0);
+        }
+        _videoPlatformStatusCache.set(prov.id, {
+          st: st || { ok: true, loggedIn: false },
+          fetchedAt: Date.now(),
+        });
         renderMcpStatus(st);
         toast(I18n.t("已退出登录"), "ok");
       } finally {
@@ -6609,11 +8511,15 @@ function provCard(prov, i, onChange) {
 
     const chLabel = isLibtv
       ? I18n.t("LibTV 通道")
-      : isRunningHub
-        ? I18n.t("RunningHub 区域")
-        : isVidu
-          ? I18n.t("Vidu 区域（国内 / 国际）")
-          : I18n.t("即梦接入通道");
+      : isTapnow
+        ? I18n.t("TapNow MCP 网关")
+        : isUpdream
+          ? I18n.t("Updream 接入通道")
+          : isRunningHub
+            ? I18n.t("RunningHub 区域")
+            : isVidu
+              ? I18n.t("Vidu 区域（国内 / 国际）")
+              : I18n.t("即梦接入通道");
     const chField = mkField(chLabel, chSel, true);
     if (isVidu) {
       settingsTipBeside(
@@ -6626,6 +8532,18 @@ function provCard(prov, i, onChange) {
         chField,
         "默认推荐「火山方舟官方 API」（纯 HTTP 零子进程，填方舟 API Key 即可调用 Seedance）；也可切到「远程 MCP URL」对接云部署 MCP，或切到「本机即梦官方 CLI」调用个人账号。",
         "即梦三通道说明",
+      );
+    } else if (isTapnow) {
+      settingsTipBeside(
+        chField,
+        "TapNow 官方国内直连 Streamable HTTP MCP（mcp.tapnow.media），通过浏览器 OAuth 2.1 + PKCE 授权登录，无需填写 API Key，凭据仅加密保存在本机。",
+        "TapNow 鉴权说明",
+      );
+    } else if (isUpdream) {
+      settingsTipBeside(
+        chField,
+        "默认使用 B 站 Updream 官方 updream CLI（v0.2.0，短命子进程零常驻），在 https://www.updream.cn/settings?tab=apikeys 创建 sk- API Key 填入下方即可；留空可复用本机 ~/.updream/cli.json。也可切到「远程 MCP URL」对接自建或未来官方 MCP 服务。",
+        "Updream 接入说明",
       );
     } else if (isRunningHub) {
       settingsTipBeside(
@@ -6776,7 +8694,9 @@ function provCard(prov, i, onChange) {
             ? I18n.t("Vidu Token（自动加 Token 前缀）")
             : prov.type === "video_runninghub_mcp"
               ? I18n.t("API Key（可选，留空走 OAuth）")
-              : "API Key",
+              : prov.type === "video_updream_mcp"
+                ? I18n.t("Updream API Key（sk- 开头，留空则复用本机 ~/.updream/cli.json）")
+                : "API Key",
           (() => {
     const wrap = document.createElement("div");
     wrap.style.display = "flex";
@@ -6821,6 +8741,28 @@ function provCard(prov, i, onChange) {
       validateProviderApiKey(prov, testBtn);
     };
     wrap.appendChild(inp);
+    const pMetaKey = VIDEO_PLATFORM_META[prov.type];
+    if (pMetaKey && pMetaKey.apiKeyUrl) {
+      const getKeyBtn = document.createElement("button");
+      getKeyBtn.className = "mini";
+      getKeyBtn.type = "button";
+      getKeyBtn.textContent = I18n.t("获取 ↗");
+      getKeyBtn.title =
+        prov.videoChannel === "global" && pMetaKey.apiKeyUrlGlobal
+          ? pMetaKey.apiKeyUrlGlobal
+          : pMetaKey.apiKeyUrl;
+      getKeyBtn.onclick = (ev) => {
+        ev.preventDefault();
+        const url =
+          prov.videoChannel === "global" && pMetaKey.apiKeyUrlGlobal
+            ? pMetaKey.apiKeyUrlGlobal
+            : pMetaKey.apiKeyUrl;
+        try {
+          if (window.api && window.api.openExternal) window.api.openExternal(url);
+        } catch {}
+      };
+      wrap.appendChild(getKeyBtn);
+    }
     wrap.appendChild(testBtn);
     wrap.appendChild(cp);
     return wrap;

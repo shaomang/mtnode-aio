@@ -367,7 +367,7 @@ const COMMON_SAFE_KEYS = [
 ];
 
 const KIND_EXTRA_SAFE_KEYS = {
-  proc_image: ["imgQuality", "imgBackground", "ratioLockOn", "ratioLockMode", "ratioPadFill", "ratioPadColor", "ratioLockExact", "bgRmOn", "bgRmTol", "bgRmSoft", "maskOn"],
+  proc_image: ["imgQuality", "imgBackground", "ratioLockOn", "ratioLockMode", "ratioPadFill", "ratioPadColor", "ratioLockExact", "maskOn"],
   qwenimage_gen: ["precision", "int8Mode", "maskOn"],
   flux3klein_gen: ["precision", "bf16", "maskOn"],
   krea2_gen: ["hiresScale", "hiresSteps", "hiresDenoise", "loras", "styleWeight", "maskOn"],

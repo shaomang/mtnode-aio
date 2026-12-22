@@ -170,7 +170,7 @@
   accent-color: var(--cyan2, #38d6ff)
 }
 
-/* 服务商 / 模型合并成一格（本次需求）+ 两个数字格：与 bg-rm-pop 的字段同一口径 */
+/* 服务商 / 模型合并成一格（本次需求）+ 两个数字格：与浮层参数面板的字段同一口径 */
 .fim-field {
   display: flex;
   flex-direction: column;

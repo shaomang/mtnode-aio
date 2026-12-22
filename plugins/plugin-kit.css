@@ -512,7 +512,7 @@ html[data-theme="skeuo-light"] :where(.pk-btn:disabled, .pk-btn[aria-disabled="t
   50% { border-color: var(--pk-frame-hi, var(--cyan)); }
 }
 
-html:not([data-theme="light"]):not([data-theme="skeuo-dark"]):not([data-theme="skeuo-light"]):not([data-theme-skin="skeuo"]) :where(.pk-card) {
+html:not([data-theme-skin="glass"]):not([data-theme-skin="ink"]):not([data-theme-skin="brutal"]):not([data-theme-skin="prism"]):not([data-theme="light"]):not([data-theme="skeuo-dark"]):not([data-theme="skeuo-light"]):not([data-theme-skin="skeuo"]) :where(.pk-card) {
   background:
     linear-gradient(to top right,
       transparent calc(50% - 1px),
@@ -927,3 +927,111 @@ html[data-theme="skeuo-light"] :where(.pk-log-line.is-info) {
 :where(html[data-theme-skin="skeuo"] textarea) {
   box-shadow: var(--pk-shadow-inset);
 }
+
+/* ── 液态玻璃主题（glass-dark / glass-light）────────────────────────────────── */
+html[data-theme="glass-dark"] {
+  color-scheme: dark;
+  --bg: #0b101d; --bg2: #080c17; --panel: #141d31; --panel2: #1b2742; --code: #0e1526;
+  --line-hair: rgba(186, 214, 255, 0.09); --line: #2b3b5c; --line-strong: #4d6185;
+  --bd: var(--line); --bd2: var(--line-strong);
+  --ink: #f0f5ff; --muted: #9cb0cf;
+  --orange: #ff8d63; --orange2: #ffb396; --cyan: #5ce1ff; --cyan2: #99eeff;
+  --blue: #6aa8ff; --green: #4ee8a8; --red: #ff6b81; --yellow: #ffd666;
+  --field-bg: #0e1526; --field-ink: #f0f5ff; --field-line: #3b4f73; --field-ph: #8297b8;
+  --pop-bg: #141d31; --pop-head: #1b2742; --pop-scrim: rgba(4, 8, 18, 0.58);
+  --hover-bg: rgba(186, 214, 255, 0.09); --sel-bg: rgba(92, 225, 255, 0.16);
+  --r-sm: 9px; --r-md: 14px; --r-lg: 18px;
+}
+html[data-theme="glass-light"] {
+  color-scheme: light;
+  --bg: #e4ecf7; --bg2: #dae4f2; --panel: #f1f5fc; --panel2: #f8faff; --code: #e9eff9;
+  --line-hair: rgba(14, 26, 46, 0.08); --line: #bfd0e6; --line-strong: #6c7f9e;
+  --bd: var(--line); --bd2: var(--line-strong);
+  --ink: #0e1a2e; --muted: #445570;
+  --orange: #b33d0e; --orange2: #8f2e08; --cyan: #0a58ca; --cyan2: #084298;
+  --blue: #0a58ca; --green: #0c6e46; --red: #bd1e3c; --yellow: #7d5100;
+  --field-bg: #e9eff9; --field-ink: #0e1a2e; --field-line: #6c7f9e; --field-ph: #4f617d;
+  --pop-bg: #f1f5fc; --pop-head: #e6eef9; --pop-scrim: rgba(18, 30, 52, 0.28);
+  --hover-bg: rgba(10, 88, 202, 0.08); --sel-bg: rgba(10, 88, 202, 0.13);
+  --r-sm: 9px; --r-md: 14px; --r-lg: 18px;
+}
+
+/* ── 东方纸墨主题（ink-dark / ink-light）────────────────────────────────────── */
+html[data-theme="ink-dark"] {
+  color-scheme: dark;
+  --bg: #171513; --bg2: #13110f; --panel: #201d1a; --panel2: #292521; --code: #141210;
+  --line-hair: rgba(240, 233, 221, 0.08); --line: #36302a; --line-strong: #595046;
+  --bd: var(--line); --bd2: var(--line-strong);
+  --ink: #f0e9dd; --muted: #a89d8e;
+  --orange: #f27452; --orange2: #f89c82; --cyan: #66c9a8; --cyan2: #93dec4;
+  --blue: #7ab0d8; --green: #7ed17d; --red: #f56b64; --yellow: #e8bc5e;
+  --field-bg: #141210; --field-ink: #f0e9dd; --field-line: #4d453c; --field-ph: #8f8476;
+  --pop-bg: #201d1a; --pop-head: #26221e; --pop-scrim: rgba(12, 10, 8, 0.66);
+  --hover-bg: rgba(240, 233, 221, 0.06); --sel-bg: rgba(102, 201, 168, 0.14);
+  --r-sm: 4px; --r-md: 6px; --r-lg: 8px;
+}
+html[data-theme="ink-light"] {
+  color-scheme: light;
+  --bg: #f0e9dc; --bg2: #e7decb; --panel: #f8f3e9; --panel2: #fcf9f2; --code: #ece4d4;
+  --line-hair: rgba(31, 26, 21, 0.09); --line: #d4c9b6; --line-strong: #786c5c;
+  --bd: var(--line); --bd2: var(--line-strong);
+  --ink: #1f1a15; --muted: #594f43;
+  --orange: #b5331d; --orange2: #8e2513; --cyan: #136657; --cyan2: #0d4f43;
+  --blue: #235789; --green: #1f6934; --red: #ad2222; --yellow: #7c5406;
+  --field-bg: #ece4d4; --field-ink: #1f1a15; --field-line: #786c5c; --field-ph: #5f5448;
+  --pop-bg: #fcf9f2; --pop-head: #f2ebde; --pop-scrim: rgba(31, 26, 21, 0.34);
+  --hover-bg: rgba(181, 51, 29, 0.06); --sel-bg: rgba(19, 102, 87, 0.10);
+  --r-sm: 4px; --r-md: 6px; --r-lg: 8px;
+}
+
+/* ── 包豪斯粗野主题（brutal-dark / brutal-light）────────────────────────────── */
+html[data-theme="brutal-dark"] {
+  color-scheme: dark;
+  --bg: #111214; --bg2: #0d0e11; --panel: #1a1c20; --panel2: #23262c; --code: #0d0e11;
+  --line-hair: rgba(247, 247, 242, 0.14); --line: #3a3f4a; --line-strong: #5a6170;
+  --bd: var(--line); --bd2: #f7f7f2;
+  --ink: #f7f7f2; --muted: #a8aeb8;
+  --orange: #ff703d; --orange2: #ff9b75; --cyan: #2ee6d6; --cyan2: #7af5ea;
+  --blue: #58a6ff; --green: #a6f040; --red: #ff5c67; --yellow: #ffe033;
+  --field-bg: #0d0e11; --field-ink: #f7f7f2; --field-line: #5a6170; --field-ph: #8d94a0;
+  --pop-bg: #1a1c20; --pop-head: #23262c; --pop-scrim: rgba(0, 0, 0, 0.72);
+  --hover-bg: rgba(255, 224, 51, 0.14); --sel-bg: rgba(46, 230, 214, 0.20);
+  --r-sm: 2px; --r-md: 3px; --r-lg: 4px;
+}
+html[data-theme="brutal-light"] {
+  color-scheme: light;
+  --bg: #f3efe4; --bg2: #e7e1d1; --panel: #fffdf7; --panel2: #faf6eb; --code: #ece6d6;
+  --line-hair: rgba(17, 17, 17, 0.14); --line: #b8b19e; --line-strong: #111111;
+  --bd: #111111; --bd2: #111111;
+  --ink: #111111; --muted: #47463f;
+  --orange: #c2350a; --orange2: #992806; --cyan: #1548c7; --cyan2: #0e3599;
+  --blue: #1548c7; --green: #0d6e3a; --red: #bd1b28; --yellow: #7a5400;
+  --field-bg: #ece6d6; --field-ink: #111111; --field-line: #111111; --field-ph: #525049;
+  --pop-bg: #fffdf7; --pop-head: #f3efe4; --pop-scrim: rgba(17, 17, 17, 0.42);
+  --hover-bg: #ffe96e; --sel-bg: #dbe6ff;
+  --r-sm: 2px; --r-md: 3px; --r-lg: 4px;
+}
+
+/* ── 实验前卫主题：奇点棱镜（prism）─────────────────────────────────────────── */
+html[data-theme="prism"] {
+  color-scheme: dark;
+  --bg: #06070d; --bg2: #04050a; --panel: #0e1120; --panel2: #151931; --code: #090b16;
+  --line-hair: rgba(140, 168, 255, 0.11); --line: #2a3052; --line-strong: #4d5685;
+  --bd: var(--line); --bd2: var(--line-strong);
+  --ink: #f2f5ff; --muted: #9da9cb;
+  --orange: #ff5eb8; --orange2: #ff94cf; --cyan: #3bf4ff; --cyan2: #8cf8ff;
+  --blue: #7094ff; --green: #3ef2a8; --red: #ff5277; --yellow: #ffd452;
+  --field-bg: #090b16; --field-ink: #f2f5ff; --field-line: #3b4470; --field-ph: #8491b6;
+  --pop-bg: #0e1120; --pop-head: #151931; --pop-scrim: rgba(3, 4, 10, 0.74);
+  --hover-bg: rgba(59, 244, 255, 0.09); --sel-bg: rgba(139, 92, 246, 0.18);
+  --r-sm: 6px; --r-md: 10px; --r-lg: 14px;
+}
+
+/* 新皮肤统一几何与亮色语义色 */
+html[data-theme-skin="brutal"] :where(.pk-card, .pk-btn) { border-width: 2px; box-shadow: 3px 3px 0 var(--bd2); }
+html[data-theme-skin="glass"] :where(.pk-card) { border-radius: 14px; box-shadow: 0 8px 24px -8px rgba(0, 0, 0, 0.25), inset 0 1px 0 rgba(255, 255, 255, 0.18); }
+html[data-theme-skin="glass"] :where(.pk-btn) { border-radius: 999px; }
+html[data-theme-skin="prism"] :where(.pk-card) { border-color: rgba(139, 92, 246, 0.45); box-shadow: 0 0 24px -8px rgba(59, 244, 255, 0.22); }
+html[data-theme-mode="light"] :where(.pk-btn-danger, .pk-danger-box > b, .pk-pill.is-fail, .pk-log-line.is-fail) { color: var(--red); }
+html[data-theme-mode="light"] :where(.pk-pill.is-warn, .pk-log-line.is-warn) { color: var(--yellow); }
+html[data-theme-mode="light"] :where(.pk-pill.is-info, .pk-log-line.is-info) { color: var(--cyan2); }

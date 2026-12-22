@@ -658,6 +658,379 @@
   padding: 2px 8px;
 }
 
+.prov-group-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.prov-sub-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.prov-sub-title {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--ink);
+  opacity: 0.9;
+}
+
+.prov-sub-count {
+  font-size: 11px;
+  color: var(--muted);
+  margin-right: auto;
+}
+
+.prov-sub-divider {
+  height: 1px;
+  background: var(--bd, rgba(255, 255, 255, .1));
+  margin: 12px 0 4px;
+}
+
+.prov-acct-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.prov-acct-empty {
+  margin: 0;
+}
+
+.prov-acct-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--bd, rgba(255, 255, 255, .1));
+  border-radius: 6px;
+  background: rgba(255, 255, 255, .025);
+  transition: border-color 0.15s ease;
+}
+
+.prov-acct-row:hover {
+  border-color: var(--cyan);
+}
+
+.prov-acct-row.is-off {
+  opacity: 0.65;
+}
+
+.prov-acct-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.prov-acct-dot.is-on {
+  background: #2ecc71;
+  box-shadow: 0 0 0 2px rgba(46, 204, 113, .22);
+}
+
+.prov-acct-dot.is-warn {
+  background: #f39c12;
+  box-shadow: 0 0 0 2px rgba(243, 156, 18, .22);
+}
+
+.prov-acct-info {
+  flex: 1;
+  min-width: 0;
+}
+
+.prov-acct-name {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.prov-acct-meta {
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  margin-top: 1px;
+}
+
+.prov-acct-quotas {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 5px;
+}
+
+.prov-quota-pill {
+  font-size: 11px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  white-space: nowrap;
+  line-height: 1.35;
+  border: 1px solid transparent;
+}
+
+.prov-quota-pill.main {
+  color: var(--cyan, #5bd5ff);
+  background: rgba(91, 213, 255, .12);
+  border-color: rgba(91, 213, 255, .28);
+  font-weight: 600;
+}
+
+.prov-quota-pill.daily {
+  color: #4ade80;
+  background: rgba(46, 204, 113, .14);
+  border-color: rgba(46, 204, 113, .32);
+  font-weight: 600;
+}
+
+.prov-quota-pill.promo {
+  color: #fbbf24;
+  background: rgba(251, 191, 36, .14);
+  border-color: rgba(251, 191, 36, .32);
+}
+
+.prov-quota-pill.muted {
+  color: var(--muted);
+  background: rgba(255, 255, 255, .05);
+  border-color: var(--bd, rgba(255, 255, 255, .1));
+}
+
+.prov-acct-set-btn {
+  flex-shrink: 0;
+}
+
+/* ── 视频平台接入中心 (#videoPlatformDlg) & 账号详情 (#videoAcctDlg) ── */
+.mt-dialog.video-platform-dlg {
+  z-index: 2405;
+}
+
+.mt-dialog-box.video-platform-box {
+  width: min(760px, 95vw);
+  max-height: min(86vh, 740px);
+}
+
+.vplat-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.vplat-card {
+  border: 1px solid var(--bd, rgba(255, 255, 255, .12));
+  border-radius: 6px;
+  padding: 10px 12px;
+  background: rgba(255, 255, 255, .02);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.vplat-card.is-on {
+  border-color: rgba(46, 204, 113, .4);
+  background: rgba(46, 204, 113, .04);
+}
+
+.vplat-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.vplat-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.vplat-name {
+  font-size: 13px;
+  color: var(--ink);
+}
+
+.vplat-mode-tag {
+  font-size: 10.5px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  color: var(--muted);
+  border: 1px solid var(--bd, rgba(255, 255, 255, .12));
+}
+
+.vplat-badge {
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.vplat-badge.is-on {
+  color: #4ade80;
+  background: rgba(46, 204, 113, .14);
+  border: 1px solid rgba(46, 204, 113, .35);
+}
+
+.vplat-badge.is-warn {
+  color: #fbbf24;
+  background: rgba(251, 191, 36, .14);
+  border: 1px solid rgba(251, 191, 36, .35);
+}
+
+.vplat-badge.is-off {
+  color: var(--muted);
+  background: rgba(255, 255, 255, .05);
+  border: 1px solid var(--bd, rgba(255, 255, 255, .12));
+}
+
+.vplat-desc {
+  font-size: 11.5px;
+  color: var(--muted);
+  line-height: 1.45;
+}
+
+.vplat-logged-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.vplat-acct-text {
+  font-size: 12px;
+  color: var(--ink);
+}
+
+.vplat-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.vplat-ch-sel {
+  max-width: 210px;
+}
+
+.vplat-key-inp {
+  flex: 1;
+  min-width: 170px;
+}
+
+.vplat-err {
+  font-size: 11.5px;
+  color: #f87171;
+  line-height: 1.4;
+}
+
+.mt-dialog.video-acct-dlg {
+  z-index: 2415;
+}
+
+.mt-dialog-box.video-acct-box {
+  width: min(620px, 94vw);
+  max-height: min(86vh, 720px);
+}
+
+.vacct-sec {
+  margin-bottom: 14px;
+}
+
+.vacct-sec:last-child {
+  margin-bottom: 0;
+}
+
+.vacct-sec-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 6px;
+}
+
+.vacct-sec-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink);
+  margin-bottom: 6px;
+}
+
+.vacct-sec-head .vacct-sec-title {
+  margin-bottom: 0;
+}
+
+.vacct-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.vacct-kv {
+  border: 1px solid var(--bd, rgba(255, 255, 255, .09));
+  border-radius: 5px;
+  padding: 6px 9px;
+  background: rgba(255, 255, 255, .02);
+  min-width: 0;
+}
+
+.vacct-kv.is-daily {
+  border-color: rgba(46, 204, 113, .38);
+  background: rgba(46, 204, 113, .06);
+}
+
+.vacct-kv.is-main {
+  border-color: rgba(91, 213, 255, .36);
+  background: rgba(91, 213, 255, .06);
+}
+
+.vacct-kv.is-promo {
+  border-color: rgba(251, 191, 36, .36);
+  background: rgba(251, 191, 36, .06);
+}
+
+.vacct-k {
+  font-size: 10.5px;
+  color: var(--muted);
+}
+
+.vacct-v {
+  font-size: 12.5px;
+  color: var(--ink);
+  margin-top: 2px;
+  word-break: break-all;
+}
+
+.vacct-models {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.vacct-model-chip {
+  padding: 2px 7px;
+  border-radius: 4px;
+  border: 1px solid var(--bd, rgba(255, 255, 255, .12));
+  background: rgba(255, 255, 255, .04);
+  color: var(--ink);
+}
+
+.vacct-ops {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+}
+
 /* ── MTNode 中转服务（账号托管 · renderer/app-relay.js）────────────────────
    只有充值过的账号才有这张卡：接入信息与模型清单全部由云端下发，卡上只有只读展示 +
    启用开关 / 本机优先级。角标两种状态分开着色：已停用（用户自己关的，灰）与
@@ -806,9 +1179,23 @@
 }
 
 /* 服务商配置对话框宿主（#provCfgDlg）：宽身，装得下三列字段 + 模型优先级列表 */
+.mt-dialog.prov-cfg-dlg {
+  z-index: 2425;
+}
+
 .mt-dialog-box.prov-cfg-box {
   width: min(780px, 96vw);
   max-height: min(88vh, 760px);
+}
+
+/* 获取模型选择对话框宿主（#modelPickDlg）：位于 #provCfgDlg (2425) 之上 */
+.mt-dialog.model-pick-dlg {
+  z-index: 2440;
+}
+
+.mt-dialog-box.model-pick-box {
+  width: min(560px, 94vw);
+  max-height: min(82vh, 660px);
 }
 
 .prov-cfg-box .prov-card {
@@ -1787,9 +2174,8 @@ button.pk-badge.pk-btn:hover {
   background: rgba(255, 143, 46, .14)
 }
 
-/* ===== 图像生成 · 透明背景 Toggle（双通道差分抠图）=====
-   关闭 = 灰白格「透明」图标；开启 = 图标内容隐去，整颗按钮只剩一圈旋转的彩虹边缘。
-   单击切换开关，右键打开抠图参数面板（hover 有 2 倍 Token 的警示）。 */
+/* ===== 透明背景 Toggle（Qwen Image 2.1 原生 RGBA 直出）=====
+   关闭 = 灰白格「透明」图标；开启 = 图标内容隐去，整颗按钮只剩一圈旋转的彩虹边缘。 */
 .n-bgrm-btn {
   position: relative;
   width: 26px;
@@ -1838,26 +2224,9 @@ button.pk-badge.pk-btn:hover {
   display: none
 }
 
-/* 开启态再叠一层彩虹辉光，让「这一张图会出两次」在远处也看得出来 */
+/* 开启态再叠一层彩虹辉光 */
 .n-matte-toggle.on {
   box-shadow: 0 0 7px rgba(138, 107, 255, .5), 0 0 3px rgba(74, 214, 255, .55)
-}
-
-/* 禁用态：背景已选「透明」（接口直出 Alpha），差分抠图没必要再跑 —— 按钮置灰不可点，
-   且不再有彩虹动效，避免和「已开启」混淆 */
-.n-bgrm-btn.off,
-.n-bgrm-btn.off:hover {
-  color: var(--muted);
-  border-color: var(--bd);
-  background: rgba(154, 160, 168, .05);
-  animation: none;
-  filter: none;
-  cursor: not-allowed;
-}
-
-.n-bgrm-btn.off .n-bgrm-ico {
-  display: block;
-  opacity: .45;
 }
 
 .n-bgrm-btn.on:hover {
@@ -1869,22 +2238,6 @@ button.pk-badge.pk-btn:hover {
     conic-gradient(from var(--g-ang), #ff4d6d, #ffc14a, #5dff8a, #4ad6ff, #8a6bff, #ff4d6d) border-box;
   background-origin: border-box;
   background-clip: padding-box, border-box;
-}
-
-.bg-rm-pop {
-  display: none;
-  position: fixed;
-  z-index: 1500;
-  width: 300px;
-  background: linear-gradient(180deg, var(--panel2), var(--panel));
-  border: 2px solid var(--bd2);
-  border-radius: 4px;
-  box-shadow: 0 12px 36px rgba(0, 0, 0, .55);
-  padding: 0 0 10px;
-}
-
-.bg-rm-pop.on {
-  display: block
 }
 
 .bg-rm-head {
@@ -1958,7 +2311,7 @@ button.pk-badge.pk-btn:hover {
 /* ===== 节点层「封面」面板（renderer/app-node-cover.js）=====
    给一颗节点层（super）指定一张图作为 body 封面（铺满、不拉伸、居中裁切），
    折叠态 / 展开态的透明度就在这块面板里用滑杆调（默认 50% / 10%）。
-   persistent 面板，与 bg-rm-pop 同一套外壳口径，只走窗内 ✕ / 再点开关收起。 */
+   persistent 面板，与浮层参数面板同一套外壳口径，只走窗内 ✕ / 再点开关收起。 */
 .cover-pop {
   display: none;
   position: fixed;
@@ -6449,4 +6802,68 @@ textarea.asset-form-input {
   .aa-rep-hero { grid-template-columns: minmax(0, 1fr); }
   .aa-cols { grid-template-columns: minmax(0, 1fr); }
   .aa-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+.suno-ta-wrap {
+  display: flex;
+  flex-direction: column;
+  flex: 0 0 auto;
+  width: 100%;
+  min-width: 0;
+}
+
+.suno-ta-resize {
+  height: 6px;
+  width: 100%;
+  flex: 0 0 6px;
+  cursor: ns-resize;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 0 0 3px 3px;
+  user-select: none;
+}
+
+.suno-ta-resize::before {
+  content: "";
+  width: 28px;
+  height: 2px;
+  border-radius: 999px;
+  background: var(--bd2, rgba(128, 128, 128, 0.35));
+  transition: background 0.12s ease, width 0.12s ease;
+}
+
+.suno-ta-resize:hover::before {
+  width: 44px;
+  background: var(--cyan, #38d6ff);
+}
+
+/* ── 节点 Body 顶端平台额度条（proc_video / proc_image 选择支持查额的 MCP 平台时显示） ── */
+.n-plat-quota-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: rgba(128, 128, 128, 0.09);
+  font-size: 10px;
+  line-height: 1.4;
+  flex-shrink: 0;
+  min-width: 0;
+}
+
+.n-plat-quota-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+  min-width: 0;
+}
+
+.n-plat-quota-ref {
+  padding: 0 5px;
+  font-size: 10px;
+  line-height: 1.4;
+  flex-shrink: 0;
 }

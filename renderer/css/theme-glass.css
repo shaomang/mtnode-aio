@@ -1,0 +1,1159 @@
+/* ══════════════════════════════════════════════════════════════════════════════
+   液态玻璃主题（Liquid Glass · 暗色 glass-dark / 亮色 glass-light）
+   ──────────────────────────────────────────────────────────────────────────────
+   设计语言（Spatial Optics × Translucent Crystal × Aurora Mesh）：
+     · 极光微光底幕 + 晶透折射内高光（inset 0 1px 0 镜面边缘）。
+     · 大圆角超椭圆（squircle 9–22px）与胶囊式页签 / 芯片。
+     · backdrop-filter 仅用于顶栏、浮层、弹窗、建造台与菜单，画布节点使用
+       多层透明渐变 + 折射描边，保障平移 / 缩放满帧。
+     · 暗色：深海蓝宝石玻璃 + 光学青 / 珊瑚琥珀；
+       亮色：珍珠虹彩冰透玻璃 + 钴蓝 / 暖赤橙（全链路 WCAG ≥ 4.5:1）。
+   ══════════════════════════════════════════════════════════════════════════════ */
+
+/* ── 一、主题令牌层（暗色：深海蓝宝石晶玻璃）────────────────────────────────── */
+body.glass-skin,
+body.glass-skin.theme-glass-dark {
+  --bg: #0b101d;
+  --bg2: #080c17;
+  --panel: #141d31;
+  --panel2: #1b2742;
+  --code: #0e1526;
+
+  --line-hair: rgba(186, 214, 255, 0.09);
+  --line: #2b3b5c;
+  --line-strong: #4d6185;
+  --bd: var(--line);
+  --bd2: var(--line-strong);
+
+  --ink: #f0f5ff;
+  --fg: var(--ink);
+  --muted: #9cb0cf;
+
+  --cyan: #5ce1ff;
+  --cyan2: #99eeff;
+  --orange: #ff8d63;
+  --orange2: #ffb396;
+  --blue: #6aa8ff;
+  --green: #4ee8a8;
+  --red: #ff6b81;
+  --yellow: #ffd666;
+
+  --cyan-rgb: 92, 225, 255;
+  --orange-rgb: 255, 141, 99;
+  --blue-rgb: 106, 168, 255;
+  --green-rgb: 78, 232, 168;
+  --red-rgb: 255, 107, 129;
+
+  --field-bg: #0e1526;
+  --field-ink: #f0f5ff;
+  --field-line: #3b4f73;
+  --field-ph: #8297b8;
+  --field-sel: rgba(92, 225, 255, 0.24);
+  --field-disabled-bg: #131b2e;
+  --field-disabled-ink: #6d81a3;
+
+  --pop-bg: #141d31;
+  --pop-ink: #f0f5ff;
+  --pop-line: rgba(186, 214, 255, 0.26);
+  --pop-head: #1b2742;
+  --pop-muted: #9cb0cf;
+  --pop-scrim: rgba(4, 8, 18, 0.58);
+
+  --row-alt: rgba(255, 255, 255, 0.028);
+  --row-head: rgba(186, 214, 255, 0.07);
+  --hover-bg: rgba(186, 214, 255, 0.09);
+  --sel-bg: rgba(92, 225, 255, 0.16);
+  --glass-base: #11192b;
+
+  --focus-ring: color-mix(in srgb, var(--cyan) 82%, #ffffff);
+  --focus-halo: rgba(92, 225, 255, 0.26);
+
+  /* 液态玻璃专属折射与极光栈 */
+  --gl-rim: rgba(255, 255, 255, 0.22);
+  --gl-rim-soft: rgba(255, 255, 255, 0.10);
+  --gl-mesh:
+    radial-gradient(64% 58% at 12% 8%, rgba(56, 189, 248, 0.14), transparent 62%),
+    radial-gradient(56% 52% at 88% 12%, rgba(167, 139, 250, 0.13), transparent 60%),
+    radial-gradient(54% 48% at 50% 100%, rgba(78, 232, 168, 0.08), transparent 62%);
+  --gl-shell-bg: rgba(18, 26, 46, 0.72);
+  --gl-panel-grad: linear-gradient(155deg, rgba(32, 46, 78, 0.68) 0%, rgba(16, 24, 42, 0.84) 100%);
+  --gl-ctl-grad: linear-gradient(180deg, rgba(255, 255, 255, 0.11) 0%, rgba(255, 255, 255, 0.04) 100%);
+  --gl-ctl-hover: linear-gradient(180deg, rgba(255, 255, 255, 0.17) 0%, rgba(255, 255, 255, 0.08) 100%);
+  --gl-ctl-active: linear-gradient(180deg, rgba(255, 255, 255, 0.04) 0%, rgba(255, 255, 255, 0.09) 100%);
+  --gl-glass-pop: rgba(18, 26, 46, 0.80);
+  --gl-accent-grad: linear-gradient(135deg, #5ce1ff 0%, #3b82f6 100%);
+  --gl-accent-ink: #071324;
+  --gl-primary-grad: linear-gradient(135deg, #ff9d78 0%, #f26b3d 100%);
+  --gl-primary-ink: #1a0b05;
+  --gl-canvas-dot: rgba(156, 186, 235, 0.22);
+
+  --gl-inset:
+    inset 0 1px 4px rgba(0, 0, 0, 0.42),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.08);
+  --gl-shadow-ctl:
+    0 4px 12px rgba(3, 7, 18, 0.28),
+    inset 0 1px 0 var(--gl-rim),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.18);
+  --gl-shadow-ctl-hover:
+    0 8px 20px rgba(3, 7, 18, 0.36),
+    inset 0 1px 0 rgba(255, 255, 255, 0.32);
+  --gl-shadow-card:
+    0 10px 30px -8px rgba(2, 6, 18, 0.50),
+    inset 0 1px 0 var(--gl-rim),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.05);
+  --gl-shadow-pop:
+    0 0 0 1px rgba(186, 214, 255, 0.16),
+    0 18px 48px -8px rgba(2, 6, 18, 0.68),
+    inset 0 1px 0 rgba(255, 255, 255, 0.26);
+
+  --shadow-pop: var(--gl-shadow-pop);
+  --nfloat:
+    0 8px 24px -6px rgba(2, 6, 18, 0.52),
+    inset 0 1px 0 rgba(255, 255, 255, 0.20),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.04);
+
+  --ui-bg-well: var(--code);
+  --ui-bg-base: var(--bg);
+  --ui-bg-surface: var(--bg2);
+  --ui-bg-panel: var(--panel);
+  --ui-bg-raised: var(--panel2);
+  --ui-bg-overlay: var(--pop-bg);
+  --ui-bg-glass: var(--gl-glass-pop);
+  --ui-border-hair: var(--line-hair);
+  --ui-border: var(--line);
+  --ui-border-strong: var(--line-strong);
+  --ui-bevel-hi: var(--gl-rim);
+  --ui-bevel-lo: rgba(0, 0, 0, 0.32);
+  --ui-shadow-inset: var(--gl-inset);
+  --ui-shadow-card: var(--gl-shadow-card);
+  --ui-shadow-control: var(--gl-shadow-ctl);
+  --ui-shadow-control-hover: var(--gl-shadow-ctl-hover);
+  --ui-shadow-control-active: var(--gl-inset);
+  --ui-shadow-pop: var(--gl-shadow-pop);
+  --ui-r-xs: 6px;
+  --ui-r-sm: 9px;
+  --ui-r-md: 14px;
+  --ui-r-lg: 18px;
+  --ui-r-xl: 22px;
+  --ui-hover-bg: var(--hover-bg);
+  --ui-sel-bg: var(--sel-bg);
+  --ui-accent-glow: rgba(var(--cyan-rgb), 0.32);
+
+  --dsh-pane-bg: var(--bg);
+  --dsh-pane-head: var(--panel);
+  --dsh-card-bg: var(--panel);
+  --dsh-card-bg-2: var(--panel2);
+  --dsh-bd: var(--line);
+  --dsh-bd-strong: var(--line-strong);
+  --dsh-ink: var(--ink);
+  --dsh-ink-dim: var(--muted);
+  --dsh-r-sm: 9px;
+  --dsh-r-md: 13px;
+  --dsh-r-lg: 18px;
+}
+
+/* ── 一·二、主题令牌层（亮色：珍珠虹彩冰透玻璃）────────────────────────────── */
+body.glass-skin.theme-glass-light {
+  --bg: #e4ecf7;
+  --bg2: #dae4f2;
+  --panel: #f1f5fc;
+  --panel2: #f8faff;
+  --code: #e9eff9;
+
+  --line-hair: rgba(14, 26, 46, 0.08);
+  --line: #bfd0e6;
+  --line-strong: #6c7f9e;
+  --bd: var(--line);
+  --bd2: var(--line-strong);
+
+  --ink: #0e1a2e;
+  --fg: var(--ink);
+  --muted: #445570;
+
+  --cyan: #0a58ca;
+  --cyan2: #084298;
+  --orange: #b33d0e;
+  --orange2: #8f2e08;
+  --blue: #0a58ca;
+  --green: #0c6e46;
+  --red: #bd1e3c;
+  --yellow: #7d5100;
+
+  --cyan-rgb: 10, 88, 202;
+  --orange-rgb: 179, 61, 14;
+  --blue-rgb: 10, 88, 202;
+  --green-rgb: 12, 110, 70;
+  --red-rgb: 189, 30, 60;
+
+  --field-bg: #e9eff9;
+  --field-ink: #0e1a2e;
+  --field-line: #6c7f9e;
+  --field-ph: #4f617d;
+  --field-sel: rgba(10, 88, 202, 0.16);
+  --field-disabled-bg: #dee7f4;
+  --field-disabled-ink: #5a6c88;
+
+  --pop-bg: #f1f5fc;
+  --pop-ink: #0e1a2e;
+  --pop-line: rgba(108, 127, 158, 0.45);
+  --pop-head: #e6eef9;
+  --pop-muted: #445570;
+  --pop-scrim: rgba(18, 30, 52, 0.28);
+
+  --row-alt: rgba(10, 88, 202, 0.035);
+  --row-head: rgba(10, 88, 202, 0.07);
+  --hover-bg: rgba(10, 88, 202, 0.08);
+  --sel-bg: rgba(10, 88, 202, 0.13);
+  --glass-base: #e7eef8;
+
+  --focus-ring: #0a58ca;
+  --focus-halo: rgba(10, 88, 202, 0.20);
+
+  --gl-rim: rgba(255, 255, 255, 0.96);
+  --gl-rim-soft: rgba(255, 255, 255, 0.65);
+  --gl-mesh:
+    radial-gradient(62% 56% at 8% 6%, rgba(56, 189, 248, 0.20), transparent 62%),
+    radial-gradient(54% 52% at 92% 10%, rgba(167, 139, 250, 0.18), transparent 60%),
+    radial-gradient(58% 48% at 50% 98%, rgba(45, 212, 191, 0.14), transparent 60%);
+  --gl-shell-bg: rgba(244, 248, 255, 0.72);
+  --gl-panel-grad: linear-gradient(155deg, rgba(255, 255, 255, 0.86) 0%, rgba(235, 242, 252, 0.90) 100%);
+  --gl-ctl-grad: linear-gradient(180deg, rgba(255, 255, 255, 0.92) 0%, rgba(235, 242, 252, 0.78) 100%);
+  --gl-ctl-hover: linear-gradient(180deg, #ffffff 0%, rgba(241, 246, 255, 0.94) 100%);
+  --gl-ctl-active: linear-gradient(180deg, rgba(218, 228, 242, 0.90) 0%, rgba(236, 242, 252, 0.92) 100%);
+  --gl-glass-pop: rgba(246, 249, 255, 0.84);
+  --gl-accent-grad: linear-gradient(135deg, #1b6fe0 0%, #0a58ca 100%);
+  --gl-accent-ink: #ffffff;
+  --gl-primary-grad: linear-gradient(135deg, #d14e19 0%, #b33d0e 100%);
+  --gl-primary-ink: #ffffff;
+  --gl-canvas-dot: rgba(44, 70, 114, 0.22);
+
+  --gl-inset:
+    inset 0 1px 3px rgba(14, 26, 46, 0.12),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.9);
+  --gl-shadow-ctl:
+    0 2px 8px rgba(14, 26, 46, 0.08),
+    inset 0 1px 0 var(--gl-rim);
+  --gl-shadow-ctl-hover:
+    0 6px 16px rgba(14, 26, 46, 0.13),
+    inset 0 1px 0 #ffffff;
+  --gl-shadow-card:
+    0 8px 24px -8px rgba(14, 26, 46, 0.12),
+    inset 0 1px 0 var(--gl-rim);
+  --gl-shadow-pop:
+    0 0 0 1px rgba(255, 255, 255, 0.78),
+    0 16px 42px -10px rgba(14, 26, 46, 0.20),
+    inset 0 1px 0 #ffffff;
+
+  --shadow-pop: var(--gl-shadow-pop);
+  --nfloat:
+    0 6px 20px -6px rgba(14, 26, 46, 0.14),
+    inset 0 1px 0 rgba(255, 255, 255, 0.95);
+}
+
+/* ── 二、空间光学动效关键帧（gl-*）─────────────────────────────────────────── */
+@keyframes gl-float-in {
+  0% { opacity: 0; transform: translateY(10px) scale(0.96); }
+  100% { opacity: 1; transform: translateY(0) scale(1); }
+}
+@keyframes gl-pop-in {
+  0% { opacity: 0; transform: translateY(5px) scale(0.95); }
+  100% { opacity: 1; transform: translateY(0) scale(1); }
+}
+@keyframes gl-aura-run {
+  0%, 100% {
+    box-shadow: var(--nfloat), 0 0 0 2px rgba(var(--cyan-rgb), 0.45), 0 0 22px rgba(var(--cyan-rgb), 0.22);
+  }
+  50% {
+    box-shadow: var(--nfloat), 0 0 0 2.5px rgba(var(--cyan-rgb), 0.9), 0 0 34px rgba(var(--cyan-rgb), 0.42);
+  }
+}
+@keyframes gl-led-pulse {
+  0%, 100% { opacity: 0.55; transform: scale(0.9); }
+  50% { opacity: 1; transform: scale(1.12); }
+}
+@keyframes gl-msg-in {
+  0% { opacity: 0; transform: translateY(7px); }
+  100% { opacity: 1; transform: translateY(0); }
+}
+@keyframes gl-boot {
+  0% { opacity: 0; transform: translateY(-5px); }
+  100% { opacity: 1; transform: translateY(0); }
+}
+
+/* ── 三、全局底座、选区与滚动条 ────────────────────────────────────────────── */
+body.glass-skin {
+  background: var(--gl-mesh), var(--bg);
+  color: var(--ink);
+  caret-color: var(--cyan);
+  accent-color: var(--cyan);
+}
+body.glass-skin ::selection {
+  background: rgba(var(--cyan-rgb), 0.26);
+  color: var(--ink);
+}
+body.glass-skin ::-webkit-scrollbar { width: 9px; height: 9px; }
+body.glass-skin ::-webkit-scrollbar-track { background: transparent; }
+body.glass-skin ::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--line-strong) 72%, transparent);
+  border: 2px solid transparent;
+  background-clip: padding-box;
+  border-radius: 999px;
+}
+body.glass-skin ::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--cyan) 55%, var(--line-strong));
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+
+/* ── 四、顶栏：晶透玻璃浮桥 + 胶囊控件 ─────────────────────────────────────── */
+body.glass-skin .topbar {
+  background: var(--gl-shell-bg);
+  backdrop-filter: blur(22px) saturate(1.55);
+  -webkit-backdrop-filter: blur(22px) saturate(1.55);
+  border-bottom: 1px solid var(--line);
+  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.12), inset 0 1px 0 var(--gl-rim);
+  animation: gl-boot var(--ui-dur-med) var(--ui-ease-out) both;
+}
+body.glass-skin .logo-mark {
+  border-radius: 12px;
+  background: var(--gl-ctl-grad);
+  border: 1px solid rgba(var(--cyan-rgb), 0.45);
+  box-shadow: var(--gl-shadow-ctl), 0 0 16px rgba(var(--cyan-rgb), 0.24);
+}
+body.glass-skin .logo-mark::before {
+  border-radius: 4px;
+  background: var(--cyan);
+  box-shadow: 0 0 8px rgba(var(--cyan-rgb), 0.78);
+}
+body.glass-skin .logo-mark::after {
+  border-radius: 4px;
+  background: var(--orange);
+  box-shadow: 0 0 8px rgba(var(--orange-rgb), 0.72);
+}
+body.glass-skin .logo-txt > span:first-child { font-weight: 600; color: var(--ink); }
+body.glass-skin .logo-sub { color: var(--muted); }
+
+body.glass-skin .topbar .corner,
+body.glass-skin .topbar .btn-ico,
+body.glass-skin .topbar .tb-view,
+body.glass-skin .topbar .btn-stack,
+body.glass-skin .topbar .btn-lang,
+body.glass-skin .topbar .wf-pick-btn,
+body.glass-skin button.mini,
+body.glass-skin .statusbar .sb-btn {
+  border-radius: var(--ui-r-pill);
+  background: var(--gl-ctl-grad);
+  border: 1px solid var(--line);
+  color: var(--ink);
+  box-shadow: var(--gl-shadow-ctl);
+  transition: transform var(--ui-dur-fast) var(--ui-ease-out), box-shadow var(--ui-dur-fast) ease, background var(--ui-dur-fast) ease, border-color var(--ui-dur-fast) ease;
+}
+body.glass-skin .topbar .corner:hover:not(:disabled):not(.on):not(.primary):not(.btn-update):not([aria-pressed="true"]),
+body.glass-skin .topbar .btn-ico:hover:not(:disabled):not(.on):not(.primary):not(.btn-update):not([aria-pressed="true"]),
+body.glass-skin .topbar .tb-view:hover:not(:disabled):not(.on):not(.primary):not(.btn-update):not([aria-pressed="true"]),
+body.glass-skin .topbar .btn-stack:hover:not(:disabled):not(.on):not(.primary):not(.btn-update):not([aria-pressed="true"]),
+body.glass-skin .topbar .btn-lang:hover:not(:disabled):not(.on):not(.primary):not(.btn-update):not([aria-pressed="true"]),
+body.glass-skin .topbar .wf-pick-btn:hover:not(:disabled):not(.on):not(.primary):not(.btn-update):not([aria-pressed="true"]),
+body.glass-skin button.mini:hover:not(:disabled):not(.on):not(.primary):not(.btn-update):not([aria-pressed="true"]),
+body.glass-skin .statusbar .sb-btn:hover:not(:disabled):not(.on):not(.primary):not(.btn-update):not([aria-pressed="true"]) {
+  background: var(--gl-ctl-hover);
+  border-color: rgba(var(--cyan-rgb), 0.55);
+  box-shadow: var(--gl-shadow-ctl-hover);
+  color: var(--ink);
+  transform: translateY(-1px);
+}
+body.glass-skin .topbar .corner:active:not(:disabled):not(.on),
+body.glass-skin button.mini:active:not(:disabled):not(.on),
+body.glass-skin .statusbar .sb-btn:active:not(:disabled):not(.on) {
+  background: var(--gl-ctl-active);
+  box-shadow: var(--gl-inset);
+  transform: translateY(0.5px);
+}
+
+body.glass-skin .topbar .tb-view.on,
+body.glass-skin .topbar .corner.on,
+body.glass-skin .topbar .btn-ico.on,
+body.glass-skin .topbar .btn-stack.on,
+body.glass-skin .topbar .btn-compute.on,
+body.glass-skin .topbar .btn-plugins.on,
+body.glass-skin .topbar .btn-tools.on,
+body.glass-skin .topbar .btn-assets.on,
+body.glass-skin .topbar .btn-perf.on,
+body.glass-skin .topbar .btn-apps.on,
+body.glass-skin .topbar .corner[aria-pressed="true"] {
+  background: var(--gl-accent-grad);
+  border-color: rgba(255, 255, 255, 0.36);
+  color: var(--gl-accent-ink);
+  box-shadow: 0 4px 16px rgba(var(--cyan-rgb), 0.38), inset 0 1px 0 rgba(255, 255, 255, 0.45);
+}
+body.glass-skin .topbar .tb-view.on *,
+body.glass-skin .topbar .corner.on *,
+body.glass-skin .topbar .btn-ico.on *,
+body.glass-skin .topbar .btn-stack.on *,
+body.glass-skin .topbar .corner[aria-pressed="true"] * {
+  color: var(--gl-accent-ink);
+}
+
+body.glass-skin button.mini.primary,
+body.glass-skin .btn-primary,
+body.glass-skin .topbar .corner.btn-update {
+  background: var(--gl-primary-grad);
+  border-color: rgba(255, 255, 255, 0.35);
+  color: var(--gl-primary-ink);
+  font-weight: 600;
+  box-shadow: 0 4px 16px rgba(var(--orange-rgb), 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.42);
+}
+body.glass-skin button.mini.primary:hover:not(:disabled),
+body.glass-skin .btn-primary:hover:not(:disabled),
+body.glass-skin .topbar .corner.btn-update:hover:not(:disabled) {
+  filter: brightness(1.06);
+  transform: translateY(-1px);
+  color: var(--gl-primary-ink);
+}
+body.glass-skin .topbar .btn-ico:disabled,
+body.glass-skin .topbar .tb-view:disabled,
+body.glass-skin .topbar .btn-stack:disabled,
+body.glass-skin .topbar .corner:disabled,
+body.glass-skin button.mini:disabled {
+  opacity: 0.72;
+  background: var(--field-disabled-bg);
+  border-color: var(--line);
+  color: var(--field-disabled-ink);
+  box-shadow: none;
+  transform: none;
+}
+body.glass-skin .topbar .sep {
+  width: 1px;
+  height: 20px;
+  background: var(--line);
+}
+
+/* ── 五、表单控件：冰晶输入槽 ────────────────────────────────────────────── */
+body.glass-skin input[type="text"],
+body.glass-skin input[type="number"],
+body.glass-skin input[type="password"],
+body.glass-skin input[type="datetime-local"],
+body.glass-skin input[type="date"],
+body.glass-skin input[type="time"],
+body.glass-skin input[type="search"],
+body.glass-skin input:not([type]),
+body.glass-skin textarea,
+body.glass-skin .fn-search,
+body.glass-skin .side-search input,
+body.glass-skin #sideFilter,
+body.glass-skin #sideFilesSearch,
+body.glass-skin .agent-side-search input {
+  background: var(--field-bg);
+  color: var(--field-ink);
+  border: 1px solid var(--field-line);
+  border-radius: var(--ui-r-sm);
+  box-shadow: var(--gl-inset);
+}
+body.glass-skin input:focus,
+body.glass-skin textarea:focus,
+body.glass-skin .fn-search:focus,
+body.glass-skin #sideFilter:focus {
+  border-color: var(--cyan);
+  box-shadow: var(--gl-inset), 0 0 0 3px var(--focus-halo);
+}
+body.glass-skin .rs-deck-win input.rs-deck-input,
+body.glass-skin .rs-deck-win textarea.rs-deck-input,
+body.glass-skin .rs-deck-init-win input.rs-deck-init-input,
+body.glass-skin .rs-deck-init-win input.rs-deck-init-num,
+body.glass-skin .rs-deck-init-win textarea.rs-deck-init-extra,
+body.glass-skin .rs-deck-win input.rs-deck-input:focus,
+body.glass-skin .rs-deck-win textarea.rs-deck-input:focus,
+body.glass-skin .rs-deck-init-win input.rs-deck-init-input:focus,
+body.glass-skin .rs-deck-init-win input.rs-deck-init-num:focus,
+body.glass-skin .rs-deck-init-win textarea.rs-deck-init-extra:focus {
+  background: var(--rs-slide-paper, var(--panel));
+  color: var(--rs-slide-ink, var(--ink));
+}
+body.glass-skin select {
+  background: var(--gl-ctl-grad) !important;
+  color: var(--field-ink) !important;
+  border: 1px solid var(--field-line);
+  border-radius: var(--ui-r-sm);
+  box-shadow: var(--gl-shadow-ctl);
+}
+body.glass-skin select:focus {
+  border-color: var(--cyan);
+  box-shadow: var(--gl-shadow-ctl), 0 0 0 3px var(--focus-halo);
+}
+
+/* ── 六、左侧栏 & 分隔手柄 ────────────────────────────────────────────────── */
+body.glass-skin .sidebar {
+  background: var(--gl-shell-bg);
+  border-right: 1px solid var(--line);
+  box-shadow: inset -1px 0 0 var(--gl-rim-soft);
+}
+body.glass-skin .side-tabs {
+  margin: 8px 8px 4px;
+  padding: 3px;
+  border-radius: var(--ui-r-pill);
+  background: color-mix(in srgb, var(--code) 82%, transparent);
+  border: 1px solid var(--line);
+  box-shadow: var(--gl-inset);
+  gap: 4px;
+}
+body.glass-skin .side-tab {
+  border-radius: var(--ui-r-pill);
+  border: 1px solid transparent;
+  color: var(--muted);
+}
+body.glass-skin .side-tab:hover:not(.on) {
+  color: var(--ink);
+  background: var(--hover-bg);
+}
+body.glass-skin .side-tab.on {
+  background: var(--gl-ctl-grad);
+  border-color: rgba(var(--cyan-rgb), 0.45);
+  color: var(--cyan);
+  box-shadow: var(--gl-shadow-ctl);
+  font-weight: 600;
+}
+body.glass-skin .side-item {
+  border-radius: var(--ui-r-md);
+  background: var(--gl-panel-grad);
+  border: 1px solid var(--line);
+  color: var(--ink);
+  box-shadow: var(--gl-shadow-card);
+  transition: transform var(--ui-dur-fast) var(--ui-ease-out), border-color var(--ui-dur-fast) ease;
+}
+body.glass-skin .side-item:hover {
+  border-color: rgba(var(--cyan-rgb), 0.55);
+  transform: translateY(-1px);
+}
+body.glass-skin .side-item-desc,
+body.glass-skin .side-group-title,
+body.glass-skin .side-cat-title { color: var(--muted); }
+body.glass-skin .sf-head,
+body.glass-skin .sf-row { color: var(--ink); }
+body.glass-skin .sf-row:hover { background: var(--hover-bg); border-radius: var(--ui-r-xs); }
+body.glass-skin .sf-row.sel,
+body.glass-skin .sf-row.cur {
+  background: var(--sel-bg);
+  box-shadow: inset 2px 0 0 var(--cyan);
+}
+body.glass-skin .side-resizer:hover,
+body.glass-skin .agent-side-resize:hover,
+body.glass-skin .assist-resize:hover {
+  background: rgba(var(--cyan-rgb), 0.42);
+}
+
+/* ── 七、画布工作台、页签条与底部建造台 ───────────────────────────────────── */
+body.glass-skin .wf-wrap { background: var(--gl-mesh), var(--bg); }
+body.glass-skin .fn-toolbar {
+  height: 44px;
+  min-height: 44px;
+  padding: 5px 10px;
+  gap: 6px;
+  background: var(--gl-shell-bg);
+  border: 1px solid var(--line);
+  border-bottom: none;
+  border-radius: var(--ui-r-lg) var(--ui-r-lg) 0 0;
+  box-shadow: inset 0 1px 0 var(--gl-rim);
+}
+body.glass-skin .wf-tabs { gap: 6px; align-items: center; }
+body.glass-skin .wf-tab {
+  clip-path: none;
+  height: 30px;
+  border-radius: var(--ui-r-pill);
+  border: 1px solid transparent;
+  background-image: none;
+  background: transparent;
+  color: var(--muted);
+}
+body.glass-skin .wf-tab:hover { background: var(--hover-bg); color: var(--ink); }
+body.glass-skin .wf-tab.active {
+  height: 30px;
+  margin-bottom: 0;
+  background: var(--gl-ctl-grad);
+  border-color: rgba(var(--cyan-rgb), 0.55);
+  color: var(--ink);
+  font-weight: 600;
+  box-shadow: var(--gl-shadow-ctl), 0 0 14px rgba(var(--cyan-rgb), 0.16);
+}
+body.glass-skin .wf-tab-close { border-radius: 50%; color: var(--muted); }
+body.glass-skin .wf-tab-close:hover { background: rgba(var(--red-rgb), 0.18); color: var(--red); }
+body.glass-skin .wf-ws-chip {
+  background: var(--gl-ctl-grad);
+  border: 1px solid var(--line);
+  border-radius: var(--ui-r-pill);
+  color: var(--ink);
+  box-shadow: var(--gl-shadow-ctl);
+}
+body.glass-skin .fn-canvas {
+  background: transparent;
+  border: 1px solid var(--line);
+  border-radius: 0 0 var(--ui-r-lg) var(--ui-r-lg);
+  box-shadow: var(--gl-inset);
+}
+body.glass-skin .fn-canvas::before {
+  background:
+    radial-gradient(circle at 1px 1px, var(--gl-canvas-dot) var(--grid-dot-r), transparent var(--grid-dot-end))
+    var(--grid-x) var(--grid-y) / var(--grid-size) var(--grid-size);
+}
+body.glass-skin .task-crumb-bar {
+  background: var(--gl-glass-pop);
+  border: 1px solid var(--pop-line);
+  border-radius: var(--ui-r-pill);
+  box-shadow: var(--gl-shadow-card);
+}
+body.glass-skin .cdock {
+  --cdock-panel: var(--panel);
+  --cdock-panel-2: var(--bg2);
+  --cdock-line: var(--line);
+  --cdock-line-2: var(--line-strong);
+  --cdock-accent: var(--cyan);
+  --cdock-olive: var(--orange);
+  --cdock-txt: var(--ink);
+  --cdock-mute: var(--muted);
+}
+body.glass-skin .cdock-bar::before {
+  background: var(--gl-shell-bg);
+  backdrop-filter: blur(22px) saturate(1.55);
+  -webkit-backdrop-filter: blur(22px) saturate(1.55);
+  border-top: 1px solid var(--pop-line);
+  box-shadow: 0 -6px 24px rgba(0, 0, 0, 0.14), inset 0 1px 0 var(--gl-rim);
+}
+body.glass-skin .cdock-btn {
+  border-radius: var(--ui-r-md);
+  margin: 4px 2px;
+  height: calc(var(--cdock-btn) - 8px);
+  border: 1px solid transparent;
+  color: var(--ink);
+}
+body.glass-skin .cdock-btn:hover:not(.on) {
+  background: var(--gl-ctl-grad);
+  border-color: var(--line);
+  box-shadow: var(--gl-shadow-ctl);
+  color: var(--cyan);
+}
+body.glass-skin .cdock-btn.on,
+body.glass-skin .cdock-btn.on:hover {
+  background: var(--gl-accent-grad);
+  border-color: rgba(255, 255, 255, 0.36);
+  color: var(--gl-accent-ink);
+  box-shadow: 0 4px 16px rgba(var(--cyan-rgb), 0.35);
+}
+body.glass-skin .cdock-pop {
+  background: var(--gl-glass-pop);
+  backdrop-filter: blur(22px) saturate(1.55);
+  -webkit-backdrop-filter: blur(22px) saturate(1.55);
+  border: 1px solid var(--pop-line);
+  border-radius: var(--ui-r-lg);
+  box-shadow: var(--gl-shadow-pop);
+  animation: gl-pop-in var(--ui-dur-fast) var(--ui-ease-out) both;
+}
+body.glass-skin .cdock-it {
+  border-radius: var(--ui-r-md);
+  background: var(--gl-panel-grad);
+  border: 1px solid var(--line);
+  color: var(--ink);
+  box-shadow: var(--gl-shadow-ctl);
+}
+body.glass-skin .cdock-it:hover {
+  border-color: var(--cyan);
+  transform: translateY(-1px);
+}
+body.glass-skin .run-queue {
+  clip-path: none;
+  background: var(--gl-glass-pop);
+  border: 1px solid var(--pop-line);
+  border-radius: var(--ui-r-lg);
+  box-shadow: var(--gl-shadow-pop);
+}
+body.glass-skin .rq-head {
+  background: color-mix(in srgb, var(--panel2) 85%, transparent);
+  border-bottom: 1px solid var(--line);
+  color: var(--ink);
+}
+
+/* ── 八、画布节点模块（无 blur 晶透梯度，保障平移满帧）────────────────────── */
+body.glass-skin .wf-node {
+  border-radius: 16px;
+  border: 1px solid var(--line-strong);
+  background: var(--gl-panel-grad);
+  color: var(--ink);
+  box-shadow: var(--nfloat);
+  overflow-clip-margin: 96px;
+  contain: layout style;
+  transition: box-shadow var(--ui-dur-fast) var(--ui-ease-out), border-color var(--ui-dur-fast) ease;
+}
+body.glass-skin .wf-node.sel,
+body.glass-skin .wf-node:hover,
+body.glass-skin .wf-node.dup-flash { overflow-clip-margin: 400px; }
+body.glass-skin .wf-node .n-head {
+  border-radius: 15px 15px 0 0;
+  border-bottom: 1px solid var(--line-hair);
+  background: linear-gradient(180deg, rgba(var(--nk-rgb, 110, 160, 235), 0.18), rgba(var(--nk-rgb, 110, 160, 235), 0.04));
+  box-shadow: inset 0 1px 0 var(--gl-rim);
+}
+body.glass-skin .wf-node .n-title { color: var(--ink); font-weight: 600; }
+body.glass-skin .wf-node .n-body { background: transparent; color: var(--ink); }
+body.glass-skin .wf-node .n-foot {
+  border-top: 1px solid var(--line-hair);
+  background: color-mix(in srgb, var(--bg2) 38%, transparent);
+  color: var(--muted);
+}
+body.glass-skin .wf-node .n-out {
+  background: var(--code);
+  border: 1px solid var(--line);
+  border-radius: var(--ui-r-sm);
+  color: var(--ink);
+  box-shadow: var(--gl-inset);
+}
+body.glass-skin .wf-node .n-play,
+body.glass-skin .wf-node .n-drag-handle,
+body.glass-skin .wf-node .n-chip,
+body.glass-skin .wf-node .n-super-expand {
+  border-radius: var(--ui-r-pill);
+  background: var(--gl-ctl-grad);
+  border: 1px solid var(--line);
+  color: var(--ink);
+  box-shadow: var(--gl-shadow-ctl);
+}
+body.glass-skin .wf-node .n-play:hover,
+body.glass-skin .wf-node .n-drag-handle:hover,
+body.glass-skin .wf-node .n-chip:hover {
+  border-color: var(--cyan);
+  color: var(--cyan);
+}
+
+body.glass-skin .wf-node.in { --nk-rgb: 92, 225, 255; }
+body.glass-skin .wf-node.proc,
+body.glass-skin .wf-node.tool-node:not(.super-open) { --nk-rgb: 255, 141, 99; }
+body.glass-skin .wf-node.proc-img { --nk-rgb: 244, 114, 182; }
+body.glass-skin .wf-node.music { --nk-rgb: 129, 140, 248; }
+body.glass-skin .wf-node.video { --nk-rgb: 78, 232, 168; }
+body.glass-skin .wf-node.tts { --nk-rgb: 192, 132, 252; }
+body.glass-skin .wf-node.net { --nk-rgb: 167, 139, 250; }
+body.glass-skin .wf-node.agent,
+body.glass-skin .wf-node.agent-super { --nk-rgb: 96, 165, 250; }
+body.glass-skin .wf-node.db-tbl { --nk-rgb: 45, 212, 191; }
+body.glass-skin .wf-node.sv { --nk-rgb: 74, 222, 128; }
+body.glass-skin .wf-node.exec { --nk-rgb: 251, 191, 36; }
+body.glass-skin .wf-node.ctrl,
+body.glass-skin .wf-node.gate { --nk-rgb: 250, 204, 21; }
+body.glass-skin .wf-node.judge,
+body.glass-skin .wf-node.sequencer { --nk-rgb: 192, 132, 252; }
+body.glass-skin .wf-node.wait,
+body.glass-skin .wf-node.delayer { --nk-rgb: 52, 211, 153; }
+body.glass-skin .wf-node.timer,
+body.glass-skin .wf-node.splitter { --nk-rgb: 96, 165, 250; }
+body.glass-skin .wf-node.counter { --nk-rgb: 251, 146, 60; }
+body.glass-skin .wf-node.mutex { --nk-rgb: 232, 121, 249; }
+body.glass-skin .wf-node.appnode { --nk-rgb: 56, 189, 248; }
+body.glass-skin .wf-node.global { --nk-rgb: 148, 163, 184; }
+
+body.glass-skin.theme-glass-dark .wf-node:not(.super-open) {
+  background: linear-gradient(155deg, color-mix(in srgb, rgb(var(--nk-rgb, 110, 160, 235)) 14%, rgba(26, 38, 66, 0.90)), rgba(13, 20, 36, 0.94));
+  border-color: color-mix(in srgb, rgb(var(--nk-rgb, 110, 160, 235)) 42%, var(--line));
+}
+body.glass-skin.theme-glass-light .wf-node:not(.super-open) {
+  background: linear-gradient(155deg, color-mix(in srgb, rgb(var(--nk-rgb, 60, 110, 190)) 10%, rgba(255, 255, 255, 0.94)), rgba(235, 242, 252, 0.96));
+  border-color: color-mix(in srgb, rgb(var(--nk-rgb, 60, 110, 190)) 38%, var(--line-strong));
+}
+body.glass-skin.theme-glass-light .wf-node.global,
+body.glass-skin.theme-glass-light .wf-node.agent-super {
+  background:
+    linear-gradient(155deg, #f8fbff, #eaf1fb) padding-box,
+    conic-gradient(from var(--g-ang), #0a58ca, #0c8599, #7048e8, #c2255c, #0a58ca) border-box;
+  background-origin: border-box;
+  background-clip: padding-box, border-box;
+}
+body.glass-skin .wf-node.sel {
+  border-color: var(--cyan);
+  box-shadow: var(--nfloat), 0 0 0 2px rgba(var(--cyan-rgb), 0.7), 0 0 26px rgba(var(--cyan-rgb), 0.28);
+}
+body.glass-skin .wf-node.is-ctrl.sel {
+  border-color: var(--orange);
+  box-shadow: var(--nfloat), 0 0 0 2px rgba(var(--orange-rgb), 0.74), 0 0 26px rgba(var(--orange-rgb), 0.28);
+}
+body.glass-skin .wf-node.dev-running,
+body.glass-skin .wf-node.is-running { animation: gl-aura-run 2.2s ease-in-out infinite; }
+body.glass-skin .n-status.run::before,
+body.glass-skin .dsh-live-dot,
+body.glass-skin .sb-cmp-ledger-led { border-radius: 50%; animation: gl-led-pulse 1.8s ease-in-out infinite; }
+body.glass-skin .wf-node.super { background: var(--gl-panel-grad); }
+body.glass-skin .super-stage { background-color: var(--code); border-top: 1px solid var(--line); box-shadow: var(--gl-inset); }
+body.glass-skin .port { box-shadow: 0 2px 6px rgba(0, 0, 0, 0.2), inset 0 1px 1px rgba(255, 255, 255, 0.35); }
+body.glass-skin .port:hover { transform: scale(1.16); box-shadow: 0 0 0 3px rgba(var(--cyan-rgb), 0.28); }
+body.glass-skin .port-badge,
+body.glass-skin .port > .port-badge,
+body.glass-skin .wf-node > .port.in.np-port .np-port-badge {
+  background: var(--pop-bg);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--ui-r-pill);
+  color: var(--ink);
+  text-shadow: none;
+  padding: 1px 6px;
+}
+body.glass-skin.theme-glass-light .port.grp-port > .port-badge,
+body.glass-skin.theme-glass-light .port.out.grp-out > .port-badge { color: #5b21b6; border-color: #a78bfa; }
+body.glass-skin.theme-glass-light .port.img > .port-badge { color: #9d174d; border-color: #f472b6; }
+body.glass-skin.theme-glass-light .port.aud > .port-badge { color: #0a58ca; border-color: #60a5fa; }
+body.glass-skin.theme-glass-light .port.vid > .port-badge { color: #0c6e46; border-color: #34d399; }
+body.glass-skin.theme-glass-light .wf-node > .port.in.np-port .np-port-badge { color: #7d5100; border-color: #d97706; }
+body.glass-skin .port-tip {
+  background: var(--gl-glass-pop);
+  border: 1px solid var(--pop-line);
+  border-radius: var(--ui-r-md);
+  color: var(--pop-ink);
+  box-shadow: var(--gl-shadow-pop);
+}
+body.glass-skin .agent-conv {
+  background: var(--code);
+  border: 1px solid var(--line);
+  border-radius: var(--ui-r-md);
+  color: var(--ink);
+  box-shadow: var(--gl-inset);
+}
+body.glass-skin .agent-conv .agent-empty { color: var(--muted); }
+body.glass-skin .n-agent-perm {
+  background: var(--gl-ctl-grad);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--ui-r-pill);
+  color: var(--ink);
+}
+body.glass-skin .n-agent-perm.on,
+body.glass-skin .n-agent-perm.on:hover {
+  color: #ffffff;
+  border-color: transparent;
+  background:
+    linear-gradient(180deg, #16182c, #0f1020) padding-box,
+    conic-gradient(from var(--g-ang), #5ce1ff, #a78bfa, #ff6b81, #ffd666, #4ee8a8, #5ce1ff) border-box;
+  background-origin: border-box;
+  background-clip: padding-box, border-box;
+}
+body.glass-skin .wf-group {
+  border-radius: var(--ui-r-xl);
+  border: 1px solid var(--line-strong);
+  background: color-mix(in srgb, var(--panel) 36%, transparent);
+}
+body.glass-skin.theme-glass-light .js-edit-gutter { background: #dbe5f4; }
+body.glass-skin.theme-glass-light .js-ln { color: #526480; opacity: 1; }
+body.glass-skin.theme-glass-light .js-ln.cur { color: var(--cyan); font-weight: 700; }
+body.glass-skin.theme-glass-light .jsl-com { color: #536580; }
+body.glass-skin.theme-glass-light .jsl-str { color: #0c6e46; }
+body.glass-skin.theme-glass-light .jsl-num { color: #9a3412; }
+body.glass-skin.theme-glass-light .jsl-punc { color: #334155; }
+body.glass-skin.theme-glass-light .jsl-kw { color: #6d28d9; }
+body.glass-skin.theme-glass-light .jsl-bool { color: #9a3412; }
+body.glass-skin.theme-glass-light .jsl-con { color: #7d5100; }
+body.glass-skin.theme-glass-light .jsl-fn { color: #0a58ca; }
+body.glass-skin.theme-glass-light .jsl-prop { color: #0369a1; }
+
+/* ── 九、会话 / 助手 / 轨迹 / #ixPanel ────────────────────────────────────── */
+body.glass-skin .agent-pane,
+body.glass-skin .agent-main { background: transparent; color: var(--ink); }
+body.glass-skin .agent-side,
+body.glass-skin .assist-pane {
+  background: var(--gl-shell-bg);
+  border-color: var(--line);
+  color: var(--ink);
+}
+body.glass-skin .agent-head,
+body.glass-skin .assist-head {
+  background: var(--gl-shell-bg);
+  border-bottom: 1px solid var(--line);
+  box-shadow: inset 0 1px 0 var(--gl-rim-soft);
+}
+body.glass-skin .agent-side-new,
+body.glass-skin .side-sess-btn,
+body.glass-skin .side-apps-new {
+  background: var(--gl-ctl-grad);
+  border: 1px solid var(--line);
+  border-radius: var(--ui-r-pill);
+  color: var(--ink);
+  box-shadow: var(--gl-shadow-ctl);
+}
+body.glass-skin .side-sess { border-radius: var(--ui-r-md); border: 1px solid transparent; color: var(--ink); }
+body.glass-skin .side-sess:hover { background: var(--hover-bg); }
+body.glass-skin .side-sess.active {
+  background: var(--sel-bg);
+  border-color: rgba(var(--cyan-rgb), 0.45);
+  box-shadow: var(--gl-shadow-ctl);
+}
+body.glass-skin .dsh-view-tabs { background: var(--gl-shell-bg); border-bottom: 1px solid var(--line); }
+body.glass-skin .dsh-view-tab { color: var(--muted); }
+body.glass-skin .dsh-view-tab.on { color: var(--cyan); font-weight: 600; }
+body.glass-skin .dsh-msg { animation: gl-msg-in var(--ui-dur-fast) var(--ui-ease-out) both; }
+body.glass-skin .dsh-msg.me .dsh-msg-body,
+body.glass-skin .dsh-user-bubble {
+  background: var(--gl-panel-grad);
+  border: 1px solid var(--line);
+  border-radius: var(--ui-r-lg);
+  color: var(--ink);
+  box-shadow: var(--gl-shadow-card);
+}
+body.glass-skin .dsh-tool-chip,
+body.glass-skin .agent-chip,
+body.glass-skin .assist-chip {
+  background: var(--gl-ctl-grad);
+  border: 1px solid var(--line);
+  border-radius: var(--ui-r-pill);
+  color: var(--ink);
+  box-shadow: var(--gl-shadow-ctl);
+}
+body.glass-skin .agent-chip.on,
+body.glass-skin .assist-chip.on {
+  background: var(--sel-bg);
+  border-color: var(--cyan);
+  color: var(--cyan);
+}
+body.glass-skin .agent-composer-card,
+body.glass-skin .assist-input-row {
+  background: var(--gl-panel-grad);
+  border: 1px solid var(--pop-line);
+  border-radius: var(--ui-r-xl);
+  box-shadow: var(--gl-shadow-card);
+}
+body.glass-skin .agent-composer-card textarea,
+body.glass-skin .assist-input-row textarea {
+  background: var(--field-bg);
+  color: var(--field-ink);
+  border: 1px solid var(--line);
+  border-radius: var(--ui-r-md);
+  box-shadow: var(--gl-inset);
+}
+body.glass-skin .agent-send,
+body.glass-skin .assist-send {
+  border-radius: var(--ui-r-pill);
+  background: var(--gl-accent-grad);
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  color: var(--gl-accent-ink);
+  box-shadow: 0 4px 16px rgba(var(--cyan-rgb), 0.36);
+}
+body.glass-skin .agent-send.stop,
+body.glass-skin .assist-send.stop {
+  background: linear-gradient(135deg, color-mix(in srgb, var(--red) 90%, #fff), var(--red));
+  border-color: var(--red);
+  color: #ffffff;
+}
+body.glass-skin .dsh-trace-ruler { background: var(--code); border-bottom: 1px solid var(--line); }
+body.glass-skin .dsh-trace-window {
+  background: rgba(var(--cyan-rgb), 0.14);
+  border: 1px solid var(--cyan);
+  border-radius: var(--ui-r-xs);
+}
+body.glass-skin #ixPanel {
+  background: var(--gl-glass-pop);
+  backdrop-filter: blur(24px) saturate(1.6);
+  -webkit-backdrop-filter: blur(24px) saturate(1.6);
+  border: 1px solid var(--pop-line);
+  border-radius: var(--ui-r-xl);
+  box-shadow: var(--gl-shadow-pop);
+  color: var(--ink);
+}
+
+/* ── 十、弹窗、对话框、菜单、复选与开关 ───────────────────────────────────── */
+body.glass-skin #overlay,
+body.glass-skin .mt-dialog {
+  background: var(--pop-scrim);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+}
+body.glass-skin .overlay-box,
+body.glass-skin .mt-dialog-box,
+body.glass-skin .apps-modal-box {
+  clip-path: none;
+  border-radius: var(--ui-r-xl);
+  background: var(--gl-glass-pop);
+  backdrop-filter: blur(24px) saturate(1.6);
+  -webkit-backdrop-filter: blur(24px) saturate(1.6);
+  color: var(--pop-ink);
+  border: 1px solid var(--pop-line);
+  box-shadow: var(--gl-shadow-pop);
+  animation: gl-float-in var(--ui-dur-med) var(--ui-ease-out) both;
+}
+body.glass-skin .overlay-head,
+body.glass-skin .mt-dialog-head {
+  background: transparent;
+  border-bottom: 1px solid var(--line);
+  border-radius: var(--ui-r-xl) var(--ui-r-xl) 0 0;
+  color: var(--ink);
+}
+body.glass-skin .overlay-foot,
+body.glass-skin .mt-dialog-foot {
+  background: transparent;
+  border-top: 1px solid var(--line);
+  border-radius: 0 0 var(--ui-r-xl) var(--ui-r-xl);
+}
+body.glass-skin .fn-ctx,
+body.glass-skin .wf-menu,
+body.glass-skin .gs-box,
+body.glass-skin .fd-bar,
+body.glass-skin .node-help-tip,
+body.glass-skin .agent-tools-menu,
+body.glass-skin .agent-menu,
+body.glass-skin .mt-plan-model-pop,
+body.glass-skin .mt-pop {
+  background: var(--gl-glass-pop);
+  backdrop-filter: blur(20px) saturate(1.55);
+  -webkit-backdrop-filter: blur(20px) saturate(1.55);
+  border: 1px solid var(--pop-line);
+  border-radius: var(--ui-r-lg);
+  color: var(--pop-ink);
+  box-shadow: var(--gl-shadow-pop);
+  animation: gl-pop-in var(--ui-dur-fast) var(--ui-ease-out) both;
+}
+body.glass-skin .agent-tools-toggle .agent-mode-track { background: var(--code); border: 1px solid var(--line-strong); }
+body.glass-skin .agent-tools-toggle.on .agent-mode-track { background: rgba(var(--green-rgb), 0.36); border-color: var(--green); }
+body.glass-skin .ds-topup {
+  background: rgba(var(--cyan-rgb), 0.10);
+  border: 1px solid rgba(var(--cyan-rgb), 0.38);
+  border-left: 3px solid var(--cyan);
+  border-radius: var(--ui-r-md);
+}
+body.glass-skin .ds-topup-text { color: var(--muted); }
+body.glass-skin .ds-topup-text b { color: var(--ink); }
+body.glass-skin .ds-topup-link { color: var(--orange); }
+
+/* ── 十一、算力中心（compute.css）──────────────────────────────────────────── */
+body.glass-skin .compute-modal,
+body.glass-skin .compute-picker-modal,
+body.glass-skin .cmp-sub-dialog,
+body.glass-skin .cmp-ledger-hover {
+  clip-path: none;
+  border-radius: var(--ui-r-xl);
+  background: var(--gl-glass-pop);
+  backdrop-filter: blur(24px) saturate(1.55);
+  -webkit-backdrop-filter: blur(24px) saturate(1.55);
+  border: 1px solid var(--pop-line);
+  color: var(--ink);
+  box-shadow: var(--gl-shadow-pop);
+}
+body.glass-skin .compute-tabs {
+  background: var(--code);
+  border: 1px solid var(--line);
+  border-radius: var(--ui-r-pill);
+  padding: 3px;
+}
+body.glass-skin .compute-tab-btn { border-radius: var(--ui-r-pill); color: var(--muted); }
+body.glass-skin .compute-tab-btn.active {
+  background: var(--gl-ctl-grad);
+  color: var(--ink);
+  box-shadow: var(--gl-shadow-ctl);
+}
+body.glass-skin .cmp-card,
+body.glass-skin .cmp-card-soft,
+body.glass-skin .cmp-svc-card,
+body.glass-skin .cmp-mode-card,
+body.glass-skin .cmp-budget-card,
+body.glass-skin .cmp-provider-card,
+body.glass-skin .cmp-pick-item {
+  border-radius: var(--ui-r-md);
+  background: var(--gl-panel-grad);
+  border: 1px solid var(--line);
+  color: var(--ink);
+  box-shadow: var(--gl-shadow-card);
+}
+body.glass-skin .cmp-btn,
+body.glass-skin .compute-icon-btn,
+body.glass-skin .sb-cmp-ledger {
+  clip-path: none;
+  border-radius: var(--ui-r-pill);
+  background: var(--gl-ctl-grad);
+  border: 1px solid var(--line);
+  color: var(--ink);
+  box-shadow: var(--gl-shadow-ctl);
+}
+body.glass-skin .cmp-btn.primary {
+  background: var(--gl-accent-grad);
+  border-color: rgba(255, 255, 255, 0.35);
+  color: var(--gl-accent-ink);
+}
+
+/* ── 十二、全业务模块卡片与浮层 ───────────────────────────────────────────── */
+body.glass-skin .apps-card,
+body.glass-skin .plugin-card,
+body.glass-skin .dsh-plugin-card,
+body.glass-skin .dsh-plugin-info,
+body.glass-skin .wl-card,
+body.glass-skin .wl-tier,
+body.glass-skin .team-card,
+body.glass-skin .acct-card,
+body.glass-skin .breeze-preset-item,
+body.glass-skin .breeze-group-card,
+body.glass-skin .breeze-cand-card {
+  background: var(--gl-panel-grad);
+  border: 1px solid var(--line);
+  border-radius: var(--ui-r-lg);
+  color: var(--ink);
+  box-shadow: var(--gl-shadow-card);
+}
+body.glass-skin .ba-col,
+body.glass-skin .ba-filter,
+body.glass-skin .ba-list,
+body.glass-skin .fp-box,
+body.glass-skin .gv-note,
+body.glass-skin .gv-menu,
+body.glass-skin .tts-confirm,
+body.glass-skin .tts-caption,
+body.glass-skin .ds-drawer,
+body.glass-skin .nt-card,
+body.glass-skin .fim-pop {
+  background: var(--gl-glass-pop);
+  border-color: var(--pop-line);
+  color: var(--pop-ink);
+  box-shadow: var(--gl-shadow-pop);
+}
+body.glass-skin #researchPane .rs-top,
+body.glass-skin #researchPane .rs-subbar,
+body.glass-skin .rv-head,
+body.glass-skin .rv-foot {
+  background: var(--gl-shell-bg);
+  border-color: var(--line);
+  color: var(--ink);
+}
+
+/* ── 十三、状态栏 ──────────────────────────────────────────────────────────── */
+body.glass-skin .statusbar {
+  background: var(--gl-shell-bg);
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  box-shadow: inset 0 1px 0 var(--gl-rim-soft);
+  font-variant-numeric: tabular-nums;
+}
+body.glass-skin .ver-tag {
+  background: var(--code);
+  border: 1px solid var(--line);
+  border-radius: var(--ui-r-pill);
+  color: var(--ink);
+}
+
+/* ── 十四、画布性能护栏 + 动效关闭与无障碍 / 打印降级 ─────────────────────── */
+body.glass-skin .fn-canvas.is-panning .wf-node,
+body.glass-skin .fn-canvas.is-panning .wf-group,
+body.glass-skin .fn-canvas.is-panning .port-dot,
+body.glass-skin .fn-canvas.is-zooming .wf-node,
+body.glass-skin .fn-canvas.is-zooming .wf-group,
+body.glass-skin .fn-canvas.is-zooming .port-dot {
+  transition: none !important;
+}
+body.glass-skin.ef-motion-off *,
+body.glass-skin.ef-motion-off *::before,
+body.glass-skin.ef-motion-off *::after {
+  animation: none !important;
+  transition: none !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  body.glass-skin *,
+  body.glass-skin *::before,
+  body.glass-skin *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+@media print {
+  body.glass-skin *,
+  body.glass-skin *::before,
+  body.glass-skin *::after {
+    box-shadow: none !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
+}

@@ -1,0 +1,852 @@
+/* ══════════════════════════════════════════════════════════════════════════════
+   包豪斯粗野主题（Swiss Neo-Brutalism · 暗色 brutal-dark / 亮色 brutal-light）
+   ──────────────────────────────────────────────────────────────────────────────
+   设计语言（International Typographic Style × Bauhaus × Hard Print Offset）：
+     · 2px 高对比结构粗描边 + 零模糊硬偏移投影（2px / 4px / 7px）。
+     · 机械压印交互：hover 上浮 -1px / 影加厚，active 按入投影槽位。
+     · 大胆包豪斯撞色块（青绿 / 钴蓝 / 朱橙 / 亮黄），高字重粗体排印。
+     · 亮色如瑞士海报印在暖米白厚卡纸上；暗色如丝印荧光油墨落于石墨黑。
+   ══════════════════════════════════════════════════════════════════════════════ */
+
+/* ── 一、主题令牌层（暗色：丝印荧光石墨）──────────────────────────────────── */
+body.brutal-skin,
+body.brutal-skin.theme-brutal-dark {
+  --bg: #111214;
+  --bg2: #0d0e11;
+  --panel: #1a1c20;
+  --panel2: #23262c;
+  --code: #0d0e11;
+
+  --line-hair: rgba(247, 247, 242, 0.14);
+  --line: #3a3f4a;
+  --line-strong: #5a6170;
+  --bd: var(--line);
+  --bd2: var(--line-strong);
+
+  --ink: #f7f7f2;
+  --fg: var(--ink);
+  --muted: #a8aeb8;
+
+  --cyan: #2ee6d6;
+  --cyan2: #7af5ea;
+  --orange: #ff703d;
+  --orange2: #ff9b75;
+  --blue: #58a6ff;
+  --green: #a6f040;
+  --red: #ff5c67;
+  --yellow: #ffe033;
+
+  --cyan-rgb: 46, 230, 214;
+  --orange-rgb: 255, 112, 61;
+  --blue-rgb: 88, 166, 255;
+  --green-rgb: 166, 240, 64;
+  --red-rgb: 255, 92, 103;
+
+  --field-bg: #0d0e11;
+  --field-ink: #f7f7f2;
+  --field-line: #5a6170;
+  --field-ph: #8d94a0;
+  --field-sel: rgba(46, 230, 214, 0.28);
+  --field-disabled-bg: #181a1f;
+  --field-disabled-ink: #727885;
+
+  --pop-bg: #1a1c20;
+  --pop-ink: #f7f7f2;
+  --pop-line: #f7f7f2;
+  --pop-head: #23262c;
+  --pop-muted: #a8aeb8;
+  --pop-scrim: rgba(0, 0, 0, 0.72);
+
+  --row-alt: #16181c;
+  --row-head: #23262c;
+  --hover-bg: rgba(255, 224, 51, 0.14);
+  --sel-bg: rgba(46, 230, 214, 0.20);
+  --glass-base: #15171b;
+
+  --focus-ring: #ffe033;
+  --focus-halo: rgba(255, 224, 51, 0.30);
+
+  /* 粗野硬阴影令牌 */
+  --br-stroke: #5a6170;
+  --br-stroke-hi: #f7f7f2;
+  --br-shadow: #000000;
+  --br-sh-sm: 2px 2px 0 var(--br-shadow);
+  --br-sh-md: 4px 4px 0 var(--br-shadow);
+  --br-sh-lg: 7px 7px 0 var(--br-shadow);
+  --br-accent-ink: #0a1211;
+  --br-primary-ink: #111214;
+  --br-grid-dot: rgba(247, 247, 242, 0.20);
+
+  --shadow-pop: var(--br-sh-lg);
+  --nfloat: var(--br-sh-md);
+
+  --ui-bg-well: var(--code);
+  --ui-bg-base: var(--bg);
+  --ui-bg-surface: var(--bg2);
+  --ui-bg-panel: var(--panel);
+  --ui-bg-raised: var(--panel2);
+  --ui-bg-overlay: var(--pop-bg);
+  --ui-bg-glass: var(--pop-bg);
+  --ui-border-hair: var(--line-hair);
+  --ui-border: var(--line);
+  --ui-border-strong: var(--br-stroke-hi);
+  --ui-bevel-hi: transparent;
+  --ui-bevel-lo: transparent;
+  --ui-shadow-inset: none;
+  --ui-shadow-card: var(--br-sh-md);
+  --ui-shadow-control: var(--br-sh-sm);
+  --ui-shadow-control-hover: 3px 3px 0 var(--br-shadow);
+  --ui-shadow-control-active: 1px 1px 0 var(--br-shadow);
+  --ui-shadow-pop: var(--br-sh-lg);
+  --ui-r-xs: 0px;
+  --ui-r-sm: 2px;
+  --ui-r-md: 3px;
+  --ui-r-lg: 4px;
+  --ui-r-xl: 4px;
+  --ui-hover-bg: var(--hover-bg);
+  --ui-sel-bg: var(--sel-bg);
+  --ui-accent-glow: transparent;
+
+  --dsh-pane-bg: var(--bg);
+  --dsh-pane-head: var(--panel);
+  --dsh-card-bg: var(--panel);
+  --dsh-card-bg-2: var(--panel2);
+  --dsh-bd: var(--br-stroke);
+  --dsh-bd-strong: var(--br-stroke-hi);
+  --dsh-ink: var(--ink);
+  --dsh-ink-dim: var(--muted);
+  --dsh-r-sm: 2px;
+  --dsh-r-md: 3px;
+  --dsh-r-lg: 4px;
+}
+
+/* ── 一·二、主题令牌层（亮色：瑞士海报暖米白与油墨黑）────────────────────── */
+body.brutal-skin.theme-brutal-light {
+  --bg: #f3efe4;
+  --bg2: #e7e1d1;
+  --panel: #fffdf7;
+  --panel2: #faf6eb;
+  --code: #ece6d6;
+
+  --line-hair: rgba(17, 17, 17, 0.14);
+  --line: #b8b19e;
+  --line-strong: #111111;
+  --bd: var(--line);
+  --bd2: var(--line-strong);
+
+  --ink: #111111;
+  --fg: var(--ink);
+  --muted: #47463f;
+
+  --cyan: #1548c7;
+  --cyan2: #0e3599;
+  --orange: #c2350a;
+  --orange2: #992806;
+  --blue: #1548c7;
+  --green: #0d6e3a;
+  --red: #bd1b28;
+  --yellow: #7a5400;
+
+  --cyan-rgb: 21, 72, 199;
+  --orange-rgb: 194, 53, 10;
+  --blue-rgb: 21, 72, 199;
+  --green-rgb: 13, 110, 58;
+  --red-rgb: 189, 27, 40;
+
+  --field-bg: #ece6d6;
+  --field-ink: #111111;
+  --field-line: #111111;
+  --field-ph: #525049;
+  --field-sel: rgba(255, 224, 51, 0.55);
+  --field-disabled-bg: #e2dccb;
+  --field-disabled-ink: #5a574f;
+
+  --pop-bg: #fffdf7;
+  --pop-ink: #111111;
+  --pop-line: #111111;
+  --pop-head: #f3efe4;
+  --pop-muted: #47463f;
+  --pop-scrim: rgba(17, 17, 17, 0.42);
+
+  --row-alt: #f7f3e8;
+  --row-head: #ebe5d5;
+  --hover-bg: #ffe96e;
+  --sel-bg: #dbe6ff;
+  --glass-base: #f3efe4;
+
+  --focus-ring: #1548c7;
+  --focus-halo: rgba(21, 72, 199, 0.24);
+
+  --br-stroke: #111111;
+  --br-stroke-hi: #111111;
+  --br-shadow: #111111;
+  --br-sh-sm: 2px 2px 0 #111111;
+  --br-sh-md: 4px 4px 0 #111111;
+  --br-sh-lg: 7px 7px 0 #111111;
+  --br-accent-ink: #ffffff;
+  --br-primary-ink: #ffffff;
+  --br-grid-dot: rgba(17, 17, 17, 0.28);
+
+  --shadow-pop: var(--br-sh-lg);
+  --nfloat: var(--br-sh-md);
+}
+
+/* ── 二、机械压印动效（br-*）──────────────────────────────────────────────── */
+@keyframes br-snap-in {
+  0% { opacity: 0; transform: translate(-4px, -4px); }
+  100% { opacity: 1; transform: translate(0, 0); }
+}
+@keyframes br-pop-in {
+  0% { opacity: 0; transform: translate(-2px, -2px); }
+  100% { opacity: 1; transform: translate(0, 0); }
+}
+@keyframes br-run-pulse {
+  0%, 100% { box-shadow: 4px 4px 0 var(--cyan); }
+  50% { box-shadow: 6px 6px 0 var(--orange); }
+}
+@keyframes br-led-blink {
+  0%, 49% { opacity: 1; }
+  50%, 100% { opacity: 0.35; }
+}
+@keyframes br-msg-in {
+  0% { opacity: 0; transform: translateX(-4px); }
+  100% { opacity: 1; transform: translateX(0); }
+}
+@keyframes br-boot {
+  0% { opacity: 0; }
+  100% { opacity: 1; }
+}
+
+/* ── 三、全局底座、选区与滚动条 ────────────────────────────────────────────── */
+body.brutal-skin {
+  background: var(--bg);
+  color: var(--ink);
+  caret-color: var(--orange);
+  accent-color: var(--cyan);
+}
+body.brutal-skin ::selection {
+  background: #ffe033;
+  color: #111111;
+}
+body.brutal-skin ::-webkit-scrollbar { width: 10px; height: 10px; }
+body.brutal-skin ::-webkit-scrollbar-track { background: var(--bg2); border-left: 1px solid var(--br-stroke); }
+body.brutal-skin ::-webkit-scrollbar-thumb { background: var(--br-stroke-hi); border-radius: 0; }
+
+/* ── 四、顶栏：印刷级粗框工具带 ────────────────────────────────────────────── */
+body.brutal-skin .topbar {
+  background: var(--panel);
+  border-bottom: 2px solid var(--br-stroke-hi);
+  animation: br-boot var(--ui-dur-fast) ease both;
+}
+body.brutal-skin .logo-mark {
+  border-radius: 2px;
+  background: var(--orange);
+  border: 2px solid var(--br-stroke-hi);
+  box-shadow: var(--br-sh-sm);
+}
+body.brutal-skin .logo-mark::before { background: var(--yellow); border-radius: 0; }
+body.brutal-skin .logo-mark::after { background: var(--ink); border-radius: 0; }
+body.brutal-skin .logo-txt > span:first-child { font-weight: 800; letter-spacing: 0.2px; color: var(--ink); }
+body.brutal-skin .logo-sub { color: var(--muted); font-weight: 600; }
+
+body.brutal-skin .topbar .corner,
+body.brutal-skin .topbar .btn-ico,
+body.brutal-skin .topbar .tb-view,
+body.brutal-skin .topbar .btn-stack,
+body.brutal-skin .topbar .btn-lang,
+body.brutal-skin .topbar .wf-pick-btn,
+body.brutal-skin button.mini,
+body.brutal-skin .statusbar .sb-btn {
+  border-radius: var(--ui-r-sm);
+  background: var(--panel2);
+  border: 2px solid var(--br-stroke);
+  color: var(--ink);
+  font-weight: 700;
+  box-shadow: var(--br-sh-sm);
+  transition: transform 0.08s ease, box-shadow 0.08s ease, background 0.08s ease;
+}
+body.brutal-skin .topbar .corner:hover:not(:disabled):not(.on):not(.primary):not(.btn-update):not([aria-pressed="true"]),
+body.brutal-skin .topbar .btn-ico:hover:not(:disabled):not(.on):not(.primary):not(.btn-update):not([aria-pressed="true"]),
+body.brutal-skin .topbar .tb-view:hover:not(:disabled):not(.on):not(.primary):not(.btn-update):not([aria-pressed="true"]),
+body.brutal-skin .topbar .btn-stack:hover:not(:disabled):not(.on):not(.primary):not(.btn-update):not([aria-pressed="true"]),
+body.brutal-skin .topbar .btn-lang:hover:not(:disabled):not(.on):not(.primary):not(.btn-update):not([aria-pressed="true"]),
+body.brutal-skin .topbar .wf-pick-btn:hover:not(:disabled):not(.on):not(.primary):not(.btn-update):not([aria-pressed="true"]),
+body.brutal-skin button.mini:hover:not(:disabled):not(.on):not(.primary):not(.btn-update):not([aria-pressed="true"]),
+body.brutal-skin .statusbar .sb-btn:hover:not(:disabled):not(.on):not(.primary):not(.btn-update):not([aria-pressed="true"]) {
+  border-color: var(--br-stroke-hi);
+  background: var(--hover-bg);
+  color: var(--ink);
+  transform: translate(-1px, -1px);
+  box-shadow: 3px 3px 0 var(--br-shadow);
+}
+body.brutal-skin .topbar .corner:active:not(:disabled),
+body.brutal-skin button.mini:active:not(:disabled),
+body.brutal-skin .statusbar .sb-btn:active:not(:disabled) {
+  transform: translate(1px, 1px);
+  box-shadow: 1px 1px 0 var(--br-shadow);
+}
+body.brutal-skin .topbar .tb-view.on,
+body.brutal-skin .topbar .corner.on,
+body.brutal-skin .topbar .btn-ico.on,
+body.brutal-skin .topbar .btn-stack.on,
+body.brutal-skin .topbar .btn-compute.on,
+body.brutal-skin .topbar .btn-plugins.on,
+body.brutal-skin .topbar .btn-tools.on,
+body.brutal-skin .topbar .btn-assets.on,
+body.brutal-skin .topbar .btn-perf.on,
+body.brutal-skin .topbar .btn-apps.on,
+body.brutal-skin .topbar .corner[aria-pressed="true"] {
+  background: var(--cyan);
+  border-color: var(--br-stroke-hi);
+  color: var(--br-accent-ink);
+  box-shadow: var(--br-sh-sm);
+}
+body.brutal-skin .topbar .tb-view.on *,
+body.brutal-skin .topbar .corner.on *,
+body.brutal-skin .topbar .btn-ico.on *,
+body.brutal-skin .topbar .btn-stack.on *,
+body.brutal-skin .topbar .corner[aria-pressed="true"] * { color: var(--br-accent-ink); }
+
+body.brutal-skin button.mini.primary,
+body.brutal-skin .btn-primary,
+body.brutal-skin .topbar .corner.btn-update {
+  background: var(--orange);
+  border: 2px solid var(--br-stroke-hi);
+  color: var(--br-primary-ink);
+  font-weight: 800;
+  box-shadow: var(--br-sh-sm);
+}
+body.brutal-skin button.mini.primary:hover:not(:disabled),
+body.brutal-skin .btn-primary:hover:not(:disabled),
+body.brutal-skin .topbar .corner.btn-update:hover:not(:disabled) {
+  transform: translate(-1px, -1px);
+  box-shadow: 3px 3px 0 var(--br-shadow);
+  color: var(--br-primary-ink);
+}
+body.brutal-skin .topbar .btn-ico:disabled,
+body.brutal-skin .topbar .tb-view:disabled,
+body.brutal-skin .topbar .btn-stack:disabled,
+body.brutal-skin .topbar .corner:disabled,
+body.brutal-skin button.mini:disabled {
+  background: var(--field-disabled-bg);
+  border-color: var(--line);
+  color: var(--field-disabled-ink);
+  box-shadow: none;
+  transform: none;
+}
+body.brutal-skin .topbar .sep { width: 2px; height: 22px; background: var(--br-stroke-hi); }
+
+/* ── 五、表单控件：硬边印刷输入框 ─────────────────────────────────────────── */
+body.brutal-skin input[type="text"],
+body.brutal-skin input[type="number"],
+body.brutal-skin input[type="password"],
+body.brutal-skin input[type="datetime-local"],
+body.brutal-skin input[type="date"],
+body.brutal-skin input[type="time"],
+body.brutal-skin input[type="search"],
+body.brutal-skin input:not([type]),
+body.brutal-skin textarea,
+body.brutal-skin .fn-search,
+body.brutal-skin .side-search input,
+body.brutal-skin #sideFilter,
+body.brutal-skin #sideFilesSearch,
+body.brutal-skin .agent-side-search input {
+  background: var(--field-bg);
+  color: var(--field-ink);
+  border: 2px solid var(--field-line);
+  border-radius: var(--ui-r-sm);
+}
+body.brutal-skin input:focus,
+body.brutal-skin textarea:focus,
+body.brutal-skin .fn-search:focus,
+body.brutal-skin #sideFilter:focus {
+  border-color: var(--cyan);
+  box-shadow: 2px 2px 0 var(--cyan);
+}
+body.brutal-skin .rs-deck-win input.rs-deck-input,
+body.brutal-skin .rs-deck-win textarea.rs-deck-input,
+body.brutal-skin .rs-deck-init-win input.rs-deck-init-input,
+body.brutal-skin .rs-deck-init-win input.rs-deck-init-num,
+body.brutal-skin .rs-deck-init-win textarea.rs-deck-init-extra,
+body.brutal-skin .rs-deck-win input.rs-deck-input:focus,
+body.brutal-skin .rs-deck-win textarea.rs-deck-input:focus,
+body.brutal-skin .rs-deck-init-win input.rs-deck-init-input:focus,
+body.brutal-skin .rs-deck-init-win input.rs-deck-init-num:focus,
+body.brutal-skin .rs-deck-init-win textarea.rs-deck-init-extra:focus {
+  background: var(--rs-slide-paper, var(--panel));
+  color: var(--rs-slide-ink, var(--ink));
+}
+body.brutal-skin select {
+  background: var(--panel2) !important;
+  color: var(--field-ink) !important;
+  border: 2px solid var(--field-line);
+  border-radius: var(--ui-r-sm);
+  font-weight: 700;
+  box-shadow: var(--br-sh-sm);
+}
+
+/* ── 六、左侧栏 ───────────────────────────────────────────────────────────── */
+body.brutal-skin .sidebar { background: var(--panel); border-right: 2px solid var(--br-stroke-hi); }
+body.brutal-skin .side-tabs { margin: 8px 8px 4px; gap: 4px; }
+body.brutal-skin .side-tab {
+  border-radius: var(--ui-r-sm);
+  border: 2px solid var(--br-stroke);
+  background: var(--panel2);
+  color: var(--muted);
+  font-weight: 700;
+}
+body.brutal-skin .side-tab.on {
+  background: var(--cyan);
+  border-color: var(--br-stroke-hi);
+  color: var(--br-accent-ink);
+  box-shadow: var(--br-sh-sm);
+}
+body.brutal-skin .side-item {
+  border-radius: var(--ui-r-sm);
+  background: var(--panel2);
+  border: 2px solid var(--br-stroke);
+  color: var(--ink);
+  box-shadow: var(--br-sh-sm);
+}
+body.brutal-skin .side-item:hover {
+  border-color: var(--br-stroke-hi);
+  background: var(--hover-bg);
+  transform: translate(-1px, -1px);
+  box-shadow: 3px 3px 0 var(--br-shadow);
+}
+body.brutal-skin .side-item-desc,
+body.brutal-skin .side-group-title,
+body.brutal-skin .side-cat-title { color: var(--muted); }
+body.brutal-skin .sf-head,
+body.brutal-skin .sf-row { color: var(--ink); }
+body.brutal-skin .sf-row:hover { background: var(--hover-bg); }
+body.brutal-skin .sf-row.sel,
+body.brutal-skin .sf-row.cur { background: var(--sel-bg); box-shadow: inset 3px 0 0 var(--cyan); }
+
+/* ── 七、画布工作台（制图定位点阵）────────────────────────────────────────── */
+body.brutal-skin .wf-wrap { background: var(--bg); }
+body.brutal-skin .fn-toolbar {
+  height: 46px;
+  min-height: 46px;
+  padding: 6px 8px 0;
+  gap: 6px;
+  background: var(--panel);
+  border: 2px solid var(--br-stroke-hi);
+  border-bottom: none;
+  border-radius: 0;
+}
+body.brutal-skin .wf-tabs { gap: 4px; align-items: flex-end; }
+body.brutal-skin .wf-tab {
+  clip-path: none;
+  height: 32px;
+  border-radius: 2px 2px 0 0;
+  border: 2px solid var(--br-stroke);
+  border-bottom: none;
+  background-image: none;
+  background: var(--bg2);
+  color: var(--muted);
+  font-weight: 700;
+}
+body.brutal-skin .wf-tab.active {
+  height: 36px;
+  margin-bottom: -2px;
+  background: var(--cyan);
+  border-color: var(--br-stroke-hi);
+  color: var(--br-accent-ink);
+}
+body.brutal-skin .wf-ws-chip {
+  background: var(--panel2);
+  border: 2px solid var(--br-stroke-hi);
+  border-radius: var(--ui-r-sm);
+  color: var(--ink);
+  font-weight: 700;
+  box-shadow: var(--br-sh-sm);
+}
+body.brutal-skin .fn-canvas {
+  background: var(--bg);
+  border: 2px solid var(--br-stroke-hi);
+  border-radius: 0;
+}
+body.brutal-skin .fn-canvas::before {
+  background:
+    radial-gradient(circle at 1px 1px, var(--br-grid-dot) 1.25px, transparent 1.6px)
+    var(--grid-x) var(--grid-y) / var(--grid-size) var(--grid-size);
+}
+body.brutal-skin .task-crumb-bar {
+  background: var(--panel);
+  border: 2px solid var(--br-stroke-hi);
+  border-radius: var(--ui-r-sm);
+  box-shadow: var(--br-sh-md);
+}
+body.brutal-skin .cdock {
+  --cdock-panel: var(--panel);
+  --cdock-panel-2: var(--bg2);
+  --cdock-line: var(--br-stroke);
+  --cdock-line-2: var(--br-stroke-hi);
+  --cdock-accent: var(--cyan);
+  --cdock-olive: var(--orange);
+  --cdock-txt: var(--ink);
+  --cdock-mute: var(--muted);
+}
+body.brutal-skin .cdock-bar::before { background: var(--panel); border-top: 2px solid var(--br-stroke-hi); }
+body.brutal-skin .cdock-btn { border-radius: var(--ui-r-sm); margin: 4px 2px; height: calc(var(--cdock-btn) - 8px); font-weight: 700; color: var(--ink); border: 2px solid transparent; }
+body.brutal-skin .cdock-btn:hover:not(.on) { border-color: var(--br-stroke-hi); background: var(--hover-bg); }
+body.brutal-skin .cdock-btn.on,
+body.brutal-skin .cdock-btn.on:hover { background: var(--cyan); border-color: var(--br-stroke-hi); color: var(--br-accent-ink); box-shadow: var(--br-sh-sm); }
+body.brutal-skin .cdock-pop {
+  background: var(--pop-bg);
+  border: 2px solid var(--br-stroke-hi);
+  border-radius: var(--ui-r-sm);
+  box-shadow: var(--br-sh-lg);
+  animation: br-pop-in 0.1s ease both;
+}
+body.brutal-skin .cdock-it {
+  border-radius: var(--ui-r-sm);
+  background: var(--panel2);
+  border: 2px solid var(--br-stroke-hi);
+  color: var(--ink);
+  box-shadow: var(--br-sh-sm);
+}
+body.brutal-skin .run-queue {
+  clip-path: none;
+  background: var(--pop-bg);
+  border: 2px solid var(--br-stroke-hi);
+  border-radius: var(--ui-r-sm);
+  box-shadow: var(--br-sh-lg);
+}
+body.brutal-skin .rq-head { background: var(--orange); color: var(--br-primary-ink); font-weight: 800; border-bottom: 2px solid var(--br-stroke-hi); }
+
+/* ── 八、画布节点模块（2px 粗框海报卡 + 硬阴影）───────────────────────────── */
+body.brutal-skin .wf-node {
+  border-radius: 3px;
+  border: 2px solid var(--br-stroke-hi);
+  background: var(--panel);
+  color: var(--ink);
+  box-shadow: var(--nfloat);
+  overflow-clip-margin: 96px;
+  contain: layout style;
+}
+body.brutal-skin .wf-node.sel,
+body.brutal-skin .wf-node:hover,
+body.brutal-skin .wf-node.dup-flash { overflow-clip-margin: 400px; }
+body.brutal-skin .wf-node .n-head {
+  border-radius: 0;
+  border-bottom: 2px solid var(--br-stroke-hi);
+  background: color-mix(in srgb, rgb(var(--nk-rgb, 80, 120, 200)) 22%, var(--panel));
+}
+body.brutal-skin .wf-node .n-title { color: var(--ink); font-weight: 800; }
+body.brutal-skin .wf-node .n-body { background: transparent; color: var(--ink); }
+body.brutal-skin .wf-node .n-foot { border-top: 2px solid var(--br-stroke); color: var(--muted); font-weight: 600; }
+body.brutal-skin .wf-node .n-out { background: var(--code); border: 2px solid var(--br-stroke); border-radius: var(--ui-r-xs); color: var(--ink); }
+body.brutal-skin .wf-node .n-play,
+body.brutal-skin .wf-node .n-drag-handle,
+body.brutal-skin .wf-node .n-chip,
+body.brutal-skin .wf-node .n-super-expand {
+  border-radius: var(--ui-r-sm);
+  background: var(--panel2);
+  border: 2px solid var(--br-stroke-hi);
+  color: var(--ink);
+  font-weight: 700;
+  box-shadow: var(--br-sh-sm);
+}
+body.brutal-skin .wf-node.in { --nk-rgb: 46, 230, 214; }
+body.brutal-skin .wf-node.proc,
+body.brutal-skin .wf-node.tool-node:not(.super-open) { --nk-rgb: 255, 112, 61; }
+body.brutal-skin .wf-node.proc-img { --nk-rgb: 255, 92, 168; }
+body.brutal-skin .wf-node.music { --nk-rgb: 88, 166, 255; }
+body.brutal-skin .wf-node.video { --nk-rgb: 166, 240, 64; }
+body.brutal-skin .wf-node.tts { --nk-rgb: 186, 130, 255; }
+body.brutal-skin .wf-node.net { --nk-rgb: 158, 112, 255; }
+body.brutal-skin .wf-node.agent,
+body.brutal-skin .wf-node.agent-super { --nk-rgb: 56, 130, 255; }
+body.brutal-skin .wf-node.db-tbl { --nk-rgb: 38, 212, 180; }
+body.brutal-skin .wf-node.sv { --nk-rgb: 112, 224, 96; }
+body.brutal-skin .wf-node.exec,
+body.brutal-skin .wf-node.ctrl,
+body.brutal-skin .wf-node.gate { --nk-rgb: 255, 224, 51; }
+body.brutal-skin .wf-node.judge,
+body.brutal-skin .wf-node.sequencer { --nk-rgb: 196, 130, 255; }
+body.brutal-skin .wf-node.wait,
+body.brutal-skin .wf-node.delayer { --nk-rgb: 64, 216, 178; }
+body.brutal-skin .wf-node.timer,
+body.brutal-skin .wf-node.splitter { --nk-rgb: 92, 166, 255; }
+body.brutal-skin .wf-node.counter { --nk-rgb: 255, 148, 72; }
+body.brutal-skin .wf-node.mutex { --nk-rgb: 255, 112, 186; }
+body.brutal-skin .wf-node.appnode { --nk-rgb: 58, 176, 255; }
+body.brutal-skin .wf-node.global { --nk-rgb: 168, 174, 184; }
+
+body.brutal-skin.theme-brutal-light .wf-node.global,
+body.brutal-skin.theme-brutal-light .wf-node.agent-super {
+  background: var(--panel);
+  border: 2px solid #111111;
+  box-shadow: 5px 5px 0 var(--orange);
+}
+body.brutal-skin .wf-node.sel {
+  border-color: var(--cyan);
+  box-shadow: 5px 5px 0 var(--cyan);
+}
+body.brutal-skin .wf-node.is-ctrl.sel {
+  border-color: var(--orange);
+  box-shadow: 5px 5px 0 var(--orange);
+}
+body.brutal-skin .wf-node.dev-running,
+body.brutal-skin .wf-node.is-running { animation: br-run-pulse 1.2s steps(2, end) infinite; }
+body.brutal-skin .n-status.run::before,
+body.brutal-skin .dsh-live-dot,
+body.brutal-skin .sb-cmp-ledger-led { border-radius: 0; animation: br-led-blink 1s steps(1, end) infinite; }
+body.brutal-skin .wf-node.super { background: var(--panel); }
+body.brutal-skin .super-stage { background-color: var(--code); border-top: 2px solid var(--br-stroke-hi); }
+body.brutal-skin .port-badge,
+body.brutal-skin .port > .port-badge,
+body.brutal-skin .wf-node > .port.in.np-port .np-port-badge {
+  background: var(--panel2);
+  border: 2px solid var(--br-stroke-hi);
+  border-radius: 0;
+  color: var(--ink);
+  font-weight: 700;
+  text-shadow: none;
+}
+body.brutal-skin.theme-brutal-light .port.grp-port > .port-badge,
+body.brutal-skin.theme-brutal-light .port.out.grp-out > .port-badge { color: #4c1d95; }
+body.brutal-skin.theme-brutal-light .port.img > .port-badge { color: #9d174d; }
+body.brutal-skin.theme-brutal-light .port.aud > .port-badge { color: #1548c7; }
+body.brutal-skin.theme-brutal-light .port.vid > .port-badge { color: #0d6e3a; }
+body.brutal-skin.theme-brutal-light .wf-node > .port.in.np-port .np-port-badge { color: #7a5400; }
+body.brutal-skin .port-tip { background: var(--pop-bg); border: 2px solid var(--br-stroke-hi); border-radius: 0; color: var(--pop-ink); box-shadow: var(--br-sh-md); }
+body.brutal-skin .agent-conv { background: var(--code); border: 2px solid var(--br-stroke); border-radius: 0; color: var(--ink); }
+body.brutal-skin .agent-conv .agent-empty { color: var(--muted); }
+body.brutal-skin .n-agent-perm { background: var(--panel2); border: 2px solid var(--br-stroke-hi); border-radius: 0; color: var(--ink); font-weight: 700; }
+body.brutal-skin .n-agent-perm.on,
+body.brutal-skin .n-agent-perm.on:hover { background: var(--orange); border-color: var(--br-stroke-hi); color: var(--br-primary-ink); }
+body.brutal-skin .wf-group { border-radius: 0; border: 2px dashed var(--br-stroke-hi); background: color-mix(in srgb, var(--panel) 32%, transparent); }
+
+body.brutal-skin.theme-brutal-light .js-edit-gutter { background: #e2dccb; }
+body.brutal-skin.theme-brutal-light .js-ln { color: #4d4a42; opacity: 1; }
+body.brutal-skin.theme-brutal-light .js-ln.cur { color: var(--orange); font-weight: 800; }
+body.brutal-skin.theme-brutal-light .jsl-com { color: #525049; }
+body.brutal-skin.theme-brutal-light .jsl-str { color: #0d6e3a; }
+body.brutal-skin.theme-brutal-light .jsl-num { color: #c2350a; }
+body.brutal-skin.theme-brutal-light .jsl-punc { color: #111111; }
+body.brutal-skin.theme-brutal-light .jsl-kw { color: #6d28d9; }
+body.brutal-skin.theme-brutal-light .jsl-bool { color: #c2350a; }
+body.brutal-skin.theme-brutal-light .jsl-con { color: #7a5400; }
+body.brutal-skin.theme-brutal-light .jsl-fn { color: #1548c7; }
+body.brutal-skin.theme-brutal-light .jsl-prop { color: #0e4a8a; }
+
+/* ── 九、会话 / 助手 / #ixPanel ────────────────────────────────────────────── */
+body.brutal-skin .agent-pane,
+body.brutal-skin .agent-main { background: var(--bg); color: var(--ink); }
+body.brutal-skin .agent-side,
+body.brutal-skin .assist-pane { background: var(--panel); border-color: var(--br-stroke-hi); color: var(--ink); }
+body.brutal-skin .agent-head,
+body.brutal-skin .assist-head { background: var(--panel); border-bottom: 2px solid var(--br-stroke-hi); }
+body.brutal-skin .agent-side-new,
+body.brutal-skin .side-sess-btn,
+body.brutal-skin .side-apps-new { background: var(--panel2); border: 2px solid var(--br-stroke-hi); border-radius: var(--ui-r-sm); color: var(--ink); font-weight: 700; box-shadow: var(--br-sh-sm); }
+body.brutal-skin .side-sess { border-radius: var(--ui-r-sm); border: 2px solid transparent; color: var(--ink); }
+body.brutal-skin .side-sess:hover { background: var(--hover-bg); border-color: var(--br-stroke); }
+body.brutal-skin .side-sess.active { background: var(--sel-bg); border-color: var(--br-stroke-hi); box-shadow: var(--br-sh-sm); }
+body.brutal-skin .dsh-view-tabs { background: var(--panel); border-bottom: 2px solid var(--br-stroke-hi); }
+body.brutal-skin .dsh-view-tab { color: var(--muted); font-weight: 700; }
+body.brutal-skin .dsh-view-tab.on { color: var(--cyan); }
+body.brutal-skin .dsh-msg { animation: br-msg-in 0.1s ease both; }
+body.brutal-skin .dsh-msg.me .dsh-msg-body,
+body.brutal-skin .dsh-user-bubble {
+  background: var(--panel2);
+  border: 2px solid var(--br-stroke-hi);
+  border-radius: var(--ui-r-sm);
+  color: var(--ink);
+  box-shadow: var(--br-sh-sm);
+}
+body.brutal-skin .dsh-tool-chip,
+body.brutal-skin .agent-chip,
+body.brutal-skin .assist-chip {
+  background: var(--panel2);
+  border: 2px solid var(--br-stroke);
+  border-radius: var(--ui-r-sm);
+  color: var(--ink);
+  font-weight: 700;
+  box-shadow: var(--br-sh-sm);
+}
+body.brutal-skin .agent-chip.on,
+body.brutal-skin .assist-chip.on { background: var(--cyan); border-color: var(--br-stroke-hi); color: var(--br-accent-ink); }
+body.brutal-skin .agent-composer-card,
+body.brutal-skin .assist-input-row { background: var(--panel); border: 2px solid var(--br-stroke-hi); border-radius: var(--ui-r-sm); box-shadow: var(--br-sh-md); }
+body.brutal-skin .agent-composer-card textarea,
+body.brutal-skin .assist-input-row textarea { background: var(--field-bg); color: var(--field-ink); border: 2px solid var(--br-stroke); border-radius: var(--ui-r-xs); }
+body.brutal-skin .agent-send,
+body.brutal-skin .assist-send { background: var(--orange); border: 2px solid var(--br-stroke-hi); border-radius: var(--ui-r-sm); color: var(--br-primary-ink); font-weight: 800; box-shadow: var(--br-sh-sm); }
+body.brutal-skin .agent-send.stop,
+body.brutal-skin .assist-send.stop { background: var(--red); border-color: var(--br-stroke-hi); color: #ffffff; }
+body.brutal-skin #ixPanel { background: var(--pop-bg); border: 2px solid var(--br-stroke-hi); border-radius: var(--ui-r-sm); box-shadow: var(--br-sh-lg); color: var(--ink); }
+
+/* ── 十、弹窗、对话框、菜单 ───────────────────────────────────────────────── */
+body.brutal-skin #overlay,
+body.brutal-skin .mt-dialog { background: var(--pop-scrim); }
+body.brutal-skin .overlay-box,
+body.brutal-skin .mt-dialog-box,
+body.brutal-skin .apps-modal-box {
+  clip-path: none;
+  border-radius: var(--ui-r-sm);
+  background: var(--pop-bg);
+  color: var(--pop-ink);
+  border: 2px solid var(--br-stroke-hi);
+  box-shadow: var(--br-sh-lg);
+  animation: br-snap-in 0.12s ease both;
+}
+body.brutal-skin .mt-dialog-box { border-top: 6px solid var(--orange); }
+body.brutal-skin .overlay-head,
+body.brutal-skin .mt-dialog-head { background: var(--pop-head); border-bottom: 2px solid var(--br-stroke-hi); font-weight: 800; color: var(--ink); }
+body.brutal-skin .overlay-foot,
+body.brutal-skin .mt-dialog-foot { background: var(--pop-head); border-top: 2px solid var(--br-stroke-hi); }
+body.brutal-skin .fn-ctx,
+body.brutal-skin .wf-menu,
+body.brutal-skin .gs-box,
+body.brutal-skin .fd-bar,
+body.brutal-skin .node-help-tip,
+body.brutal-skin .agent-tools-menu,
+body.brutal-skin .agent-menu,
+body.brutal-skin .mt-plan-model-pop,
+body.brutal-skin .mt-pop {
+  background: var(--pop-bg);
+  border: 2px solid var(--br-stroke-hi);
+  border-radius: var(--ui-r-sm);
+  color: var(--pop-ink);
+  box-shadow: var(--br-sh-md);
+  animation: br-pop-in 0.1s ease both;
+}
+body.brutal-skin .ds-topup {
+  background: var(--panel2);
+  border: 2px solid var(--br-stroke-hi);
+  border-left: 6px solid var(--orange);
+  border-radius: 0;
+  box-shadow: var(--br-sh-sm);
+}
+body.brutal-skin .ds-topup-text { color: var(--muted); }
+body.brutal-skin .ds-topup-text b { color: var(--ink); }
+body.brutal-skin .ds-topup-link { color: var(--cyan); font-weight: 800; }
+
+/* ── 十一、算力中心（compute.css）──────────────────────────────────────────── */
+body.brutal-skin .compute-modal,
+body.brutal-skin .compute-picker-modal,
+body.brutal-skin .cmp-sub-dialog,
+body.brutal-skin .cmp-ledger-hover {
+  clip-path: none;
+  border-radius: var(--ui-r-sm);
+  background: var(--pop-bg);
+  border: 2px solid var(--br-stroke-hi);
+  color: var(--ink);
+  box-shadow: var(--br-sh-lg);
+}
+body.brutal-skin .cmp-card,
+body.brutal-skin .cmp-card-soft,
+body.brutal-skin .cmp-svc-card,
+body.brutal-skin .cmp-mode-card,
+body.brutal-skin .cmp-budget-card,
+body.brutal-skin .cmp-provider-card,
+body.brutal-skin .cmp-pick-item {
+  border-radius: var(--ui-r-sm);
+  background: var(--panel2);
+  border: 2px solid var(--br-stroke-hi);
+  color: var(--ink);
+  box-shadow: var(--br-sh-sm);
+}
+body.brutal-skin .cmp-btn,
+body.brutal-skin .compute-icon-btn,
+body.brutal-skin .sb-cmp-ledger {
+  clip-path: none;
+  border-radius: var(--ui-r-sm);
+  background: var(--panel2);
+  border: 2px solid var(--br-stroke-hi);
+  color: var(--ink);
+  font-weight: 700;
+  box-shadow: var(--br-sh-sm);
+}
+body.brutal-skin .cmp-btn.primary { background: var(--orange); color: var(--br-primary-ink); }
+
+/* ── 十二、全业务模块卡片与浮层 ───────────────────────────────────────────── */
+body.brutal-skin .apps-card,
+body.brutal-skin .plugin-card,
+body.brutal-skin .dsh-plugin-card,
+body.brutal-skin .dsh-plugin-info,
+body.brutal-skin .wl-card,
+body.brutal-skin .wl-tier,
+body.brutal-skin .team-card,
+body.brutal-skin .acct-card,
+body.brutal-skin .breeze-preset-item,
+body.brutal-skin .breeze-group-card,
+body.brutal-skin .breeze-cand-card {
+  background: var(--panel2);
+  border: 2px solid var(--br-stroke-hi);
+  border-radius: var(--ui-r-sm);
+  color: var(--ink);
+  box-shadow: var(--br-sh-md);
+}
+body.brutal-skin .ba-col,
+body.brutal-skin .ba-filter,
+body.brutal-skin .ba-list,
+body.brutal-skin .fp-box,
+body.brutal-skin .gv-note,
+body.brutal-skin .gv-menu,
+body.brutal-skin .tts-confirm,
+body.brutal-skin .tts-caption,
+body.brutal-skin .ds-drawer,
+body.brutal-skin .nt-card,
+body.brutal-skin .fim-pop {
+  background: var(--pop-bg);
+  border: 2px solid var(--br-stroke-hi);
+  color: var(--pop-ink);
+  box-shadow: var(--br-sh-md);
+}
+body.brutal-skin #researchPane .rs-top,
+body.brutal-skin #researchPane .rs-subbar,
+body.brutal-skin .rv-head,
+body.brutal-skin .rv-foot { background: var(--panel); border-color: var(--br-stroke-hi); color: var(--ink); }
+
+/* ── 十三、状态栏 ──────────────────────────────────────────────────────────── */
+body.brutal-skin .statusbar {
+  background: var(--panel);
+  border-top: 2px solid var(--br-stroke-hi);
+  color: var(--muted);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+body.brutal-skin .ver-tag {
+  background: var(--yellow);
+  border: 2px solid #111111;
+  border-radius: 0;
+  color: #111111;
+  font-weight: 800;
+}
+
+/* ── 十四、画布性能护栏 + 动效关闭与无障碍 / 打印降级 ─────────────────────── */
+body.brutal-skin .fn-canvas.is-panning .wf-node,
+body.brutal-skin .fn-canvas.is-panning .wf-group,
+body.brutal-skin .fn-canvas.is-panning .port-dot,
+body.brutal-skin .fn-canvas.is-zooming .wf-node,
+body.brutal-skin .fn-canvas.is-zooming .wf-group,
+body.brutal-skin .fn-canvas.is-zooming .port-dot {
+  transition: none !important;
+}
+body.brutal-skin.ef-motion-off *,
+body.brutal-skin.ef-motion-off *::before,
+body.brutal-skin.ef-motion-off *::after {
+  animation: none !important;
+  transition: none !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  body.brutal-skin *,
+  body.brutal-skin *::before,
+  body.brutal-skin *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+@media print {
+  body.brutal-skin *,
+  body.brutal-skin *::before,
+  body.brutal-skin *::after {
+    box-shadow: none !important;
+  }
+}

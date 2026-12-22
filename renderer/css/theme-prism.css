@@ -1,0 +1,874 @@
+/* ══════════════════════════════════════════════════════════════════════════════
+   实验前卫主题：奇点棱镜（Singularity Prism · prism）
+   ──────────────────────────────────────────────────────────────────────────────
+   设计语言（2035 Holographic Optics × Iridescent Dispersion × Deep Void）：
+     · @property --pr-angle 驱动丝滑 GPU 旋转棱镜光谱描边（选中节点、主按钮、
+       浮层框与激活态）。
+     · 深空黑曜底（#06070d）+ 双频量子坐标场（微点阵 + 宏十字星格）。
+     · 品牌标题与遥测数值带亚像素色散微晕；正文严守零模糊锐利高对比（18.5:1）。
+     · 平移 / 缩放画布、ef-motion-off、prefers-reduced-motion 与打印自动停帧降级。
+   ══════════════════════════════════════════════════════════════════════════════ */
+
+@property --pr-angle {
+  syntax: "<angle>";
+  initial-value: 0deg;
+  inherits: false;
+}
+
+/* ── 一、主题令牌层（单色签名暗空模式）────────────────────────────────────── */
+body.prism-skin,
+body.prism-skin.theme-prism {
+  --bg: #06070d;
+  --bg2: #04050a;
+  --panel: #0e1120;
+  --panel2: #151931;
+  --code: #090b16;
+
+  --line-hair: rgba(140, 168, 255, 0.11);
+  --line: #2a3052;
+  --line-strong: #4d5685;
+  --bd: var(--line);
+  --bd2: var(--line-strong);
+
+  --ink: #f2f5ff;
+  --fg: var(--ink);
+  --muted: #9da9cb;
+
+  --cyan: #3bf4ff;
+  --cyan2: #8cf8ff;
+  --orange: #ff5eb8;
+  --orange2: #ff94cf;
+  --blue: #7094ff;
+  --green: #3ef2a8;
+  --red: #ff5277;
+  --yellow: #ffd452;
+
+  --cyan-rgb: 59, 244, 255;
+  --orange-rgb: 255, 94, 184;
+  --blue-rgb: 112, 148, 255;
+  --green-rgb: 62, 242, 168;
+  --red-rgb: 255, 82, 119;
+
+  --field-bg: #090b16;
+  --field-ink: #f2f5ff;
+  --field-line: #3b4470;
+  --field-ph: #8491b6;
+  --field-sel: rgba(59, 244, 255, 0.24);
+  --field-disabled-bg: #0d101d;
+  --field-disabled-ink: #6a759c;
+
+  --pop-bg: #0e1120;
+  --pop-ink: #f2f5ff;
+  --pop-line: rgba(139, 92, 246, 0.45);
+  --pop-head: #151931;
+  --pop-muted: #9da9cb;
+  --pop-scrim: rgba(3, 4, 10, 0.74);
+
+  --row-alt: rgba(139, 92, 246, 0.04);
+  --row-head: rgba(59, 244, 255, 0.07);
+  --hover-bg: rgba(59, 244, 255, 0.09);
+  --sel-bg: rgba(139, 92, 246, 0.18);
+  --glass-base: #0b0e1c;
+
+  --focus-ring: #3bf4ff;
+  --focus-halo: rgba(59, 244, 255, 0.28);
+
+  /* 奇点棱镜专属光谱栈 */
+  --pr-grad: conic-gradient(from var(--pr-angle), #3bf4ff, #8b5cf6, #ff5eb8, #ffd452, #3ef2a8, #3bf4ff);
+  --pr-grad-static: linear-gradient(125deg, #3bf4ff 0%, #8b5cf6 36%, #ff5eb8 72%, #ffd452 100%);
+  --pr-panel-grad: linear-gradient(165deg, rgba(22, 27, 52, 0.94) 0%, rgba(10, 12, 24, 0.98) 100%);
+  --pr-ctl-grad: linear-gradient(180deg, rgba(28, 34, 66, 0.92) 0%, rgba(15, 19, 38, 0.96) 100%);
+  --pr-void-mesh:
+    radial-gradient(58% 50% at 15% 0%, rgba(59, 244, 255, 0.10), transparent 62%),
+    radial-gradient(52% 48% at 86% 6%, rgba(139, 92, 246, 0.14), transparent 62%),
+    radial-gradient(48% 42% at 52% 100%, rgba(255, 94, 184, 0.09), transparent 62%);
+  --pr-shadow-card:
+    0 10px 30px -10px rgba(0, 0, 0, 0.8),
+    inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  --pr-shadow-pop:
+    0 0 0 1px rgba(59, 244, 255, 0.24),
+    0 0 36px -8px rgba(139, 92, 246, 0.45),
+    0 24px 60px -12px rgba(0, 0, 0, 0.86);
+
+  --shadow-pop: var(--pr-shadow-pop);
+  --nfloat:
+    0 10px 26px -8px rgba(0, 0, 0, 0.78),
+    inset 0 1px 0 rgba(140, 248, 255, 0.18);
+
+  --ui-bg-well: var(--code);
+  --ui-bg-base: var(--bg);
+  --ui-bg-surface: var(--bg2);
+  --ui-bg-panel: var(--panel);
+  --ui-bg-raised: var(--panel2);
+  --ui-bg-overlay: var(--pop-bg);
+  --ui-bg-glass: rgba(12, 15, 30, 0.84);
+  --ui-border-hair: var(--line-hair);
+  --ui-border: var(--line);
+  --ui-border-strong: var(--line-strong);
+  --ui-bevel-hi: rgba(140, 248, 255, 0.18);
+  --ui-bevel-lo: rgba(0, 0, 0, 0.6);
+  --ui-shadow-inset: inset 0 1px 4px rgba(0, 0, 0, 0.62);
+  --ui-shadow-card: var(--pr-shadow-card);
+  --ui-shadow-control: 0 2px 10px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.1);
+  --ui-shadow-control-hover: 0 0 16px rgba(59, 244, 255, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.2);
+  --ui-shadow-control-active: inset 0 2px 5px rgba(0, 0, 0, 0.7);
+  --ui-shadow-pop: var(--pr-shadow-pop);
+  --ui-r-xs: 3px;
+  --ui-r-sm: 6px;
+  --ui-r-md: 10px;
+  --ui-r-lg: 14px;
+  --ui-r-xl: 16px;
+  --ui-hover-bg: var(--hover-bg);
+  --ui-sel-bg: var(--sel-bg);
+  --ui-accent-glow: rgba(59, 244, 255, 0.34);
+
+  --dsh-pane-bg: var(--bg);
+  --dsh-pane-head: var(--panel);
+  --dsh-card-bg: var(--panel);
+  --dsh-card-bg-2: var(--panel2);
+  --dsh-bd: var(--line);
+  --dsh-bd-strong: var(--line-strong);
+  --dsh-ink: var(--ink);
+  --dsh-ink-dim: var(--muted);
+  --dsh-r-sm: 6px;
+  --dsh-r-md: 10px;
+  --dsh-r-lg: 14px;
+}
+
+/* ── 二、实验棱镜动效关键帧（pr-*）────────────────────────────────────────── */
+@keyframes pr-spin-hue {
+  from { --pr-angle: 0deg; }
+  to { --pr-angle: 360deg; }
+}
+@keyframes pr-panel-in {
+  0% { opacity: 0; transform: translateY(8px) scale(0.97); }
+  100% { opacity: 1; transform: translateY(0) scale(1); }
+}
+@keyframes pr-pop-in {
+  0% { opacity: 0; transform: translateY(4px) scale(0.96); }
+  100% { opacity: 1; transform: translateY(0) scale(1); }
+}
+@keyframes pr-node-run {
+  0%, 100% {
+    --pr-angle: 0deg;
+    box-shadow: var(--nfloat), 0 0 20px rgba(59, 244, 255, 0.28), 0 0 42px -12px rgba(255, 94, 184, 0.36);
+  }
+  50% {
+    --pr-angle: 180deg;
+    box-shadow: var(--nfloat), 0 0 28px rgba(139, 92, 246, 0.42), 0 0 46px -10px rgba(59, 244, 255, 0.46);
+  }
+}
+@keyframes pr-led-pulse {
+  0%, 100% { opacity: 0.6; transform: scale(0.92); filter: hue-rotate(0deg); }
+  50% { opacity: 1; transform: scale(1.14); filter: hue-rotate(60deg); }
+}
+@keyframes pr-msg-in {
+  0% { opacity: 0; transform: translateY(6px); }
+  100% { opacity: 1; transform: translateY(0); }
+}
+@keyframes pr-boot {
+  0% { opacity: 0; transform: translateY(-4px); }
+  100% { opacity: 1; transform: translateY(0); }
+}
+
+/* ── 三、深空底座与色散滚动条 ─────────────────────────────────────────────── */
+body.prism-skin {
+  background: var(--pr-void-mesh), var(--bg);
+  color: var(--ink);
+  caret-color: var(--cyan);
+  accent-color: var(--cyan);
+}
+body.prism-skin ::selection {
+  background: rgba(139, 92, 246, 0.42);
+  color: #ffffff;
+}
+body.prism-skin ::-webkit-scrollbar { width: 8px; height: 8px; }
+body.prism-skin ::-webkit-scrollbar-track { background: #070911; }
+body.prism-skin ::-webkit-scrollbar-thumb {
+  background: linear-gradient(180deg, rgba(59, 244, 255, 0.52), rgba(139, 92, 246, 0.58), rgba(255, 94, 184, 0.48));
+  border-radius: 999px;
+}
+
+/* ── 四、顶栏：全息光学控制台 ─────────────────────────────────────────────── */
+body.prism-skin .topbar {
+  background: rgba(10, 13, 26, 0.84);
+  backdrop-filter: blur(20px) saturate(1.4);
+  -webkit-backdrop-filter: blur(20px) saturate(1.4);
+  border-bottom: 1px solid transparent;
+  border-image: var(--pr-grad-static) 1;
+  box-shadow: 0 6px 28px rgba(0, 0, 0, 0.55);
+  animation: pr-boot var(--ui-dur-med) var(--ui-ease-out) both;
+}
+body.prism-skin .logo-mark {
+  border-radius: 9px;
+  border: 1.5px solid transparent;
+  background:
+    linear-gradient(160deg, #131833, #090b16) padding-box,
+    var(--pr-grad) border-box;
+  background-origin: border-box;
+  background-clip: padding-box, border-box;
+  box-shadow: 0 0 18px rgba(59, 244, 255, 0.30);
+  animation: pr-spin-hue 9s linear infinite;
+}
+body.prism-skin .logo-mark::before { background: var(--cyan); box-shadow: 0 0 8px var(--cyan); border-radius: 2px; }
+body.prism-skin .logo-mark::after { background: var(--orange); box-shadow: 0 0 8px var(--orange); border-radius: 2px; }
+body.prism-skin .logo-txt > span:first-child {
+  font-weight: 700;
+  letter-spacing: 0.7px;
+  color: var(--ink);
+  text-shadow: -0.6px 0 rgba(59, 244, 255, 0.55), 0.6px 0 rgba(255, 94, 184, 0.55);
+}
+body.prism-skin .logo-sub { color: var(--muted); }
+
+body.prism-skin .topbar .corner,
+body.prism-skin .topbar .btn-ico,
+body.prism-skin .topbar .tb-view,
+body.prism-skin .topbar .btn-stack,
+body.prism-skin .topbar .btn-lang,
+body.prism-skin .topbar .wf-pick-btn,
+body.prism-skin button.mini,
+body.prism-skin .statusbar .sb-btn {
+  border-radius: var(--ui-r-sm);
+  background: var(--pr-ctl-grad);
+  border: 1px solid var(--line-strong);
+  color: var(--ink);
+  box-shadow: var(--ui-shadow-control);
+  transition: transform var(--ui-dur-fast) var(--ui-ease-out), border-color var(--ui-dur-fast) ease, box-shadow var(--ui-dur-fast) ease;
+}
+body.prism-skin .topbar .corner:hover:not(:disabled):not(.on):not(.primary):not(.btn-update):not([aria-pressed="true"]),
+body.prism-skin .topbar .btn-ico:hover:not(:disabled):not(.on):not(.primary):not(.btn-update):not([aria-pressed="true"]),
+body.prism-skin .topbar .tb-view:hover:not(:disabled):not(.on):not(.primary):not(.btn-update):not([aria-pressed="true"]),
+body.prism-skin .topbar .btn-stack:hover:not(:disabled):not(.on):not(.primary):not(.btn-update):not([aria-pressed="true"]),
+body.prism-skin .topbar .btn-lang:hover:not(:disabled):not(.on):not(.primary):not(.btn-update):not([aria-pressed="true"]),
+body.prism-skin .topbar .wf-pick-btn:hover:not(:disabled):not(.on):not(.primary):not(.btn-update):not([aria-pressed="true"]),
+body.prism-skin button.mini:hover:not(:disabled):not(.on):not(.primary):not(.btn-update):not([aria-pressed="true"]),
+body.prism-skin .statusbar .sb-btn:hover:not(:disabled):not(.on):not(.primary):not(.btn-update):not([aria-pressed="true"]) {
+  border-color: var(--cyan);
+  box-shadow: var(--ui-shadow-control-hover);
+  color: #ffffff;
+  transform: translateY(-1px);
+}
+body.prism-skin .topbar .tb-view.on,
+body.prism-skin .topbar .corner.on,
+body.prism-skin .topbar .btn-ico.on,
+body.prism-skin .topbar .btn-stack.on,
+body.prism-skin .topbar .btn-compute.on,
+body.prism-skin .topbar .btn-plugins.on,
+body.prism-skin .topbar .btn-tools.on,
+body.prism-skin .topbar .btn-assets.on,
+body.prism-skin .topbar .btn-perf.on,
+body.prism-skin .topbar .btn-apps.on,
+body.prism-skin .topbar .corner[aria-pressed="true"] {
+  border-color: transparent;
+  background:
+    linear-gradient(135deg, #13213e, #241338) padding-box,
+    var(--pr-grad) border-box;
+  background-origin: border-box;
+  background-clip: padding-box, border-box;
+  color: #ffffff;
+  box-shadow: 0 0 18px rgba(59, 244, 255, 0.28);
+  animation: pr-spin-hue 6s linear infinite;
+}
+body.prism-skin .topbar .tb-view.on *,
+body.prism-skin .topbar .corner.on *,
+body.prism-skin .topbar .btn-ico.on *,
+body.prism-skin .topbar .btn-stack.on *,
+body.prism-skin .topbar .corner[aria-pressed="true"] * { color: #ffffff; }
+
+body.prism-skin button.mini.primary,
+body.prism-skin .btn-primary,
+body.prism-skin .topbar .corner.btn-update {
+  background: var(--pr-grad-static);
+  border-color: transparent;
+  color: #06070d;
+  font-weight: 800;
+  box-shadow: 0 0 18px rgba(139, 92, 246, 0.42), 0 0 8px rgba(59, 244, 255, 0.28);
+}
+body.prism-skin button.mini.primary:hover:not(:disabled),
+body.prism-skin .btn-primary:hover:not(:disabled),
+body.prism-skin .topbar .corner.btn-update:hover:not(:disabled) {
+  filter: brightness(1.1);
+  transform: translateY(-1px);
+  color: #06070d;
+}
+body.prism-skin .topbar .btn-ico:disabled,
+body.prism-skin .topbar .tb-view:disabled,
+body.prism-skin .topbar .btn-stack:disabled,
+body.prism-skin .topbar .corner:disabled,
+body.prism-skin button.mini:disabled {
+  background: var(--field-disabled-bg);
+  border-color: var(--line);
+  color: var(--field-disabled-ink);
+  box-shadow: none;
+  opacity: 0.72;
+}
+body.prism-skin .topbar .sep {
+  width: 1px;
+  height: 20px;
+  background: linear-gradient(180deg, transparent, var(--cyan), var(--orange), transparent);
+}
+
+/* ── 五、表单控件：光学裂隙输入框 ────────────────────────────────────────── */
+body.prism-skin input[type="text"],
+body.prism-skin input[type="number"],
+body.prism-skin input[type="password"],
+body.prism-skin input[type="datetime-local"],
+body.prism-skin input[type="date"],
+body.prism-skin input[type="time"],
+body.prism-skin input[type="search"],
+body.prism-skin input:not([type]),
+body.prism-skin textarea,
+body.prism-skin .fn-search,
+body.prism-skin .side-search input,
+body.prism-skin #sideFilter,
+body.prism-skin #sideFilesSearch,
+body.prism-skin .agent-side-search input {
+  background: var(--field-bg);
+  color: var(--field-ink);
+  border: 1px solid var(--field-line);
+  border-radius: var(--ui-r-sm);
+  box-shadow: var(--ui-shadow-inset);
+}
+body.prism-skin input:focus,
+body.prism-skin textarea:focus,
+body.prism-skin .fn-search:focus,
+body.prism-skin #sideFilter:focus {
+  border-color: var(--cyan);
+  box-shadow: var(--ui-shadow-inset), 0 0 0 2px rgba(59, 244, 255, 0.25), 0 0 16px rgba(139, 92, 246, 0.28);
+}
+body.prism-skin .rs-deck-win input.rs-deck-input,
+body.prism-skin .rs-deck-win textarea.rs-deck-input,
+body.prism-skin .rs-deck-init-win input.rs-deck-init-input,
+body.prism-skin .rs-deck-init-win input.rs-deck-init-num,
+body.prism-skin .rs-deck-init-win textarea.rs-deck-init-extra,
+body.prism-skin .rs-deck-win input.rs-deck-input:focus,
+body.prism-skin .rs-deck-win textarea.rs-deck-input:focus,
+body.prism-skin .rs-deck-init-win input.rs-deck-init-input:focus,
+body.prism-skin .rs-deck-init-win input.rs-deck-init-num:focus,
+body.prism-skin .rs-deck-init-win textarea.rs-deck-init-extra:focus {
+  background: var(--rs-slide-paper, var(--panel));
+  color: var(--rs-slide-ink, var(--ink));
+}
+body.prism-skin select {
+  background: var(--pr-ctl-grad) !important;
+  color: var(--field-ink) !important;
+  border: 1px solid var(--field-line);
+  border-radius: var(--ui-r-sm);
+}
+
+/* ── 六、左侧栏 ───────────────────────────────────────────────────────────── */
+body.prism-skin .sidebar { background: rgba(11, 14, 27, 0.92); border-right: 1px solid var(--line); }
+body.prism-skin .side-tabs {
+  margin: 8px 8px 4px;
+  padding: 3px;
+  border-radius: var(--ui-r-sm);
+  background: var(--code);
+  border: 1px solid var(--line);
+  gap: 4px;
+}
+body.prism-skin .side-tab { border-radius: var(--ui-r-xs); color: var(--muted); border: 1px solid transparent; }
+body.prism-skin .side-tab.on {
+  background:
+    linear-gradient(135deg, #13213e, #241338) padding-box,
+    var(--pr-grad-static) border-box;
+  border-color: transparent;
+  color: #ffffff;
+  font-weight: 600;
+}
+body.prism-skin .side-item {
+  border-radius: var(--ui-r-sm);
+  background: var(--pr-panel-grad);
+  border: 1px solid var(--line);
+  color: var(--ink);
+  box-shadow: var(--pr-shadow-card);
+}
+body.prism-skin .side-item:hover {
+  border-color: var(--cyan);
+  box-shadow: 0 0 18px rgba(59, 244, 255, 0.22);
+}
+body.prism-skin .side-item-desc,
+body.prism-skin .side-group-title,
+body.prism-skin .side-cat-title { color: var(--muted); }
+body.prism-skin .sf-head,
+body.prism-skin .sf-row { color: var(--ink); }
+body.prism-skin .sf-row:hover { background: var(--hover-bg); }
+body.prism-skin .sf-row.sel,
+body.prism-skin .sf-row.cur { background: var(--sel-bg); box-shadow: inset 2px 0 0 var(--cyan); }
+
+/* ── 七、画布工作台（双频量子坐标场）──────────────────────────────────────── */
+body.prism-skin .wf-wrap { background: var(--pr-void-mesh), var(--bg); }
+body.prism-skin .fn-toolbar {
+  height: 44px;
+  min-height: 44px;
+  padding: 5px 8px 0;
+  gap: 6px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-bottom: none;
+  border-radius: var(--ui-r-md) var(--ui-r-md) 0 0;
+}
+body.prism-skin .wf-tabs { gap: 4px; align-items: flex-end; }
+body.prism-skin .wf-tab {
+  clip-path: none;
+  height: 32px;
+  border-radius: 8px 8px 0 0;
+  border: 1px solid var(--line);
+  border-bottom: none;
+  background-image: none;
+  background: var(--bg2);
+  color: var(--muted);
+}
+body.prism-skin .wf-tab.active {
+  height: 35px;
+  margin-bottom: -1px;
+  background: var(--panel2);
+  color: #ffffff;
+  font-weight: 600;
+  border-color: var(--cyan);
+  box-shadow: inset 0 2px 0 var(--cyan), 0 -4px 16px rgba(59, 244, 255, 0.16);
+}
+body.prism-skin .wf-ws-chip {
+  background: var(--pr-ctl-grad);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--ui-r-sm);
+  color: var(--ink);
+}
+body.prism-skin .fn-canvas {
+  background: transparent;
+  border: 1px solid var(--line);
+  border-radius: 0 0 var(--ui-r-md) var(--ui-r-md);
+}
+body.prism-skin .fn-canvas::before {
+  background:
+    radial-gradient(circle at 1px 1px, rgba(139, 92, 246, 0.28) var(--grid-dot-r), transparent var(--grid-dot-end))
+      var(--grid-x) var(--grid-y) / var(--grid-size) var(--grid-size),
+    linear-gradient(to right, rgba(59, 244, 255, 0.06) 1px, transparent 1px)
+      var(--grid-x) var(--grid-y) / calc(var(--grid-size) * 4) calc(var(--grid-size) * 4),
+    linear-gradient(to bottom, rgba(255, 94, 184, 0.05) 1px, transparent 1px)
+      var(--grid-x) var(--grid-y) / calc(var(--grid-size) * 4) calc(var(--grid-size) * 4);
+}
+body.prism-skin .task-crumb-bar {
+  background: var(--pop-bg);
+  border: 1px solid var(--pop-line);
+  border-radius: var(--ui-r-md);
+  box-shadow: var(--pr-shadow-card);
+}
+body.prism-skin .cdock {
+  --cdock-panel: var(--panel);
+  --cdock-panel-2: var(--bg2);
+  --cdock-line: var(--line);
+  --cdock-line-2: var(--line-strong);
+  --cdock-accent: var(--cyan);
+  --cdock-olive: var(--orange);
+  --cdock-txt: var(--ink);
+  --cdock-mute: var(--muted);
+}
+body.prism-skin .cdock-bar::before {
+  background: rgba(10, 13, 26, 0.86);
+  backdrop-filter: blur(20px) saturate(1.4);
+  -webkit-backdrop-filter: blur(20px) saturate(1.4);
+  border-top: 1px solid transparent;
+  border-image: var(--pr-grad-static) 1;
+}
+body.prism-skin .cdock-btn { border-radius: var(--ui-r-sm); margin: 4px 2px; height: calc(var(--cdock-btn) - 8px); color: var(--ink); }
+body.prism-skin .cdock-btn:hover:not(.on) { background: var(--hover-bg); color: var(--cyan); }
+body.prism-skin .cdock-btn.on,
+body.prism-skin .cdock-btn.on:hover {
+  background: var(--pr-grad-static);
+  color: #06070d;
+  font-weight: 700;
+  box-shadow: 0 0 18px rgba(59, 244, 255, 0.34);
+}
+body.prism-skin .cdock-pop {
+  background: rgba(12, 15, 30, 0.90);
+  backdrop-filter: blur(22px);
+  -webkit-backdrop-filter: blur(22px);
+  border: 1px solid var(--pop-line);
+  border-radius: var(--ui-r-md);
+  box-shadow: var(--pr-shadow-pop);
+  animation: pr-pop-in var(--ui-dur-fast) var(--ui-ease-out) both;
+}
+body.prism-skin .cdock-it { background: var(--panel2); border: 1px solid var(--line); border-radius: var(--ui-r-sm); color: var(--ink); }
+body.prism-skin .cdock-it:hover { border-color: var(--cyan); box-shadow: 0 0 14px rgba(59, 244, 255, 0.24); }
+body.prism-skin .run-queue {
+  clip-path: none;
+  background: var(--pop-bg);
+  border: 1px solid var(--pop-line);
+  border-radius: var(--ui-r-md);
+  box-shadow: var(--pr-shadow-pop);
+}
+body.prism-skin .rq-head { background: var(--pop-head); border-bottom: 1px solid var(--line); color: var(--cyan); }
+
+/* ── 八、画布节点模块（黑曜光学容器 + 旋转棱镜选中态）────────────────────── */
+body.prism-skin .wf-node {
+  border-radius: 12px;
+  border: 1px solid var(--line-strong);
+  background: var(--pr-panel-grad);
+  color: var(--ink);
+  box-shadow: var(--nfloat);
+  overflow-clip-margin: 96px;
+  contain: layout style;
+}
+body.prism-skin .wf-node.sel,
+body.prism-skin .wf-node:hover,
+body.prism-skin .wf-node.dup-flash { overflow-clip-margin: 400px; }
+body.prism-skin .wf-node .n-head {
+  border-radius: 11px 11px 0 0;
+  border-bottom: 1px solid var(--line-hair);
+  background: linear-gradient(90deg, rgba(var(--nk-rgb, 59, 244, 255), 0.18), rgba(139, 92, 246, 0.08));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
+}
+body.prism-skin .wf-node .n-title { color: #ffffff; font-weight: 600; }
+body.prism-skin .wf-node .n-body { background: transparent; color: var(--ink); }
+body.prism-skin .wf-node .n-foot { border-top: 1px solid var(--line-hair); color: var(--muted); }
+body.prism-skin .wf-node .n-out { background: var(--code); border: 1px solid var(--line); border-radius: var(--ui-r-sm); color: var(--ink); }
+body.prism-skin .wf-node .n-play,
+body.prism-skin .wf-node .n-drag-handle,
+body.prism-skin .wf-node .n-chip,
+body.prism-skin .wf-node .n-super-expand {
+  border-radius: var(--ui-r-sm);
+  background: var(--pr-ctl-grad);
+  border: 1px solid var(--line-strong);
+  color: var(--ink);
+}
+body.prism-skin .wf-node .n-play:hover,
+body.prism-skin .wf-node .n-drag-handle:hover,
+body.prism-skin .wf-node .n-chip:hover { border-color: var(--cyan); color: var(--cyan); }
+
+body.prism-skin .wf-node.in { --nk-rgb: 59, 244, 255; }
+body.prism-skin .wf-node.proc,
+body.prism-skin .wf-node.tool-node:not(.super-open) { --nk-rgb: 255, 94, 184; }
+body.prism-skin .wf-node.proc-img { --nk-rgb: 255, 110, 199; }
+body.prism-skin .wf-node.music { --nk-rgb: 112, 148, 255; }
+body.prism-skin .wf-node.video { --nk-rgb: 62, 242, 168; }
+body.prism-skin .wf-node.tts { --nk-rgb: 190, 130, 255; }
+body.prism-skin .wf-node.net { --nk-rgb: 139, 92, 246; }
+body.prism-skin .wf-node.agent,
+body.prism-skin .wf-node.agent-super { --nk-rgb: 59, 244, 255; }
+body.prism-skin .wf-node.db-tbl { --nk-rgb: 62, 242, 168; }
+body.prism-skin .wf-node.sv { --nk-rgb: 100, 255, 160; }
+body.prism-skin .wf-node.exec,
+body.prism-skin .wf-node.ctrl,
+body.prism-skin .wf-node.gate { --nk-rgb: 255, 212, 82; }
+body.prism-skin .wf-node.judge,
+body.prism-skin .wf-node.sequencer { --nk-rgb: 184, 122, 255; }
+body.prism-skin .wf-node.wait,
+body.prism-skin .wf-node.delayer { --nk-rgb: 59, 244, 200; }
+body.prism-skin .wf-node.timer,
+body.prism-skin .wf-node.splitter { --nk-rgb: 112, 148, 255; }
+body.prism-skin .wf-node.counter { --nk-rgb: 255, 154, 82; }
+body.prism-skin .wf-node.mutex { --nk-rgb: 255, 94, 184; }
+body.prism-skin .wf-node.appnode { --nk-rgb: 59, 244, 255; }
+body.prism-skin .wf-node.global { --nk-rgb: 157, 169, 203; }
+
+body.prism-skin .wf-node.sel {
+  border: 1.5px solid transparent;
+  background:
+    var(--pr-panel-grad) padding-box,
+    var(--pr-grad) border-box;
+  background-origin: border-box;
+  background-clip: padding-box, border-box;
+  box-shadow: var(--nfloat), 0 0 24px rgba(59, 244, 255, 0.28), 0 0 42px -12px rgba(255, 94, 184, 0.34);
+  animation: pr-spin-hue 5s linear infinite;
+}
+body.prism-skin .wf-node.is-ctrl.sel {
+  box-shadow: var(--nfloat), 0 0 26px rgba(255, 94, 184, 0.34), 0 0 42px -12px rgba(255, 212, 82, 0.32);
+}
+body.prism-skin .wf-node.dev-running,
+body.prism-skin .wf-node.is-running {
+  border: 1.5px solid transparent;
+  background:
+    var(--pr-panel-grad) padding-box,
+    var(--pr-grad) border-box;
+  background-origin: border-box;
+  background-clip: padding-box, border-box;
+  animation: pr-node-run 2.4s linear infinite;
+}
+body.prism-skin .n-status.run::before,
+body.prism-skin .dsh-live-dot,
+body.prism-skin .sb-cmp-ledger-led { border-radius: 50%; animation: pr-led-pulse 1.8s ease-in-out infinite; }
+body.prism-skin .wf-node.super { background: var(--panel); }
+body.prism-skin .super-stage { background-color: var(--code); border-top: 1px solid var(--line); }
+body.prism-skin .port:hover { transform: scale(1.2); box-shadow: 0 0 12px var(--cyan); }
+body.prism-skin .port-badge,
+body.prism-skin .port > .port-badge,
+body.prism-skin .wf-node > .port.in.np-port .np-port-badge {
+  background: #101427;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--ui-r-sm);
+  color: var(--ink);
+  text-shadow: none;
+}
+body.prism-skin .port-tip { background: var(--pop-bg); border: 1px solid var(--pop-line); border-radius: var(--ui-r-md); color: var(--pop-ink); box-shadow: var(--pr-shadow-pop); }
+body.prism-skin .agent-conv { background: var(--code); border: 1px solid var(--line); border-radius: var(--ui-r-sm); color: var(--ink); }
+body.prism-skin .agent-conv .agent-empty { color: var(--muted); }
+body.prism-skin .n-agent-perm { background: var(--panel2); border: 1px solid var(--line-strong); border-radius: var(--ui-r-xs); color: var(--ink); }
+body.prism-skin .n-agent-perm.on,
+body.prism-skin .n-agent-perm.on:hover {
+  color: #ffffff;
+  border-color: transparent;
+  background:
+    linear-gradient(180deg, #131833, #0b0e1e) padding-box,
+    var(--pr-grad) border-box;
+  background-origin: border-box;
+  background-clip: padding-box, border-box;
+  animation: pr-spin-hue 4s linear infinite;
+}
+body.prism-skin .wf-group { border-radius: var(--ui-r-lg); border: 1px solid rgba(139, 92, 246, 0.42); background: rgba(16, 20, 42, 0.34); }
+
+/* ── 九、会话 / 助手 / #ixPanel ────────────────────────────────────────────── */
+body.prism-skin .agent-pane,
+body.prism-skin .agent-main { background: transparent; color: var(--ink); }
+body.prism-skin .agent-side,
+body.prism-skin .assist-pane { background: rgba(11, 14, 27, 0.92); border-color: var(--line); color: var(--ink); }
+body.prism-skin .agent-head,
+body.prism-skin .assist-head { background: var(--panel); border-bottom: 1px solid var(--line); }
+body.prism-skin .agent-side-new,
+body.prism-skin .side-sess-btn,
+body.prism-skin .side-apps-new { background: var(--pr-ctl-grad); border: 1px solid var(--line-strong); border-radius: var(--ui-r-sm); color: var(--ink); }
+body.prism-skin .side-sess { border-radius: var(--ui-r-sm); color: var(--ink); border: 1px solid transparent; }
+body.prism-skin .side-sess:hover { background: var(--hover-bg); }
+body.prism-skin .side-sess.active {
+  background: linear-gradient(90deg, rgba(59, 244, 255, 0.14), rgba(139, 92, 246, 0.12));
+  border-color: rgba(59, 244, 255, 0.45);
+}
+body.prism-skin .dsh-view-tabs { background: var(--panel); border-bottom: 1px solid var(--line); }
+body.prism-skin .dsh-view-tab { color: var(--muted); }
+body.prism-skin .dsh-view-tab.on { color: var(--cyan); font-weight: 600; }
+body.prism-skin .dsh-msg { animation: pr-msg-in var(--ui-dur-fast) var(--ui-ease-out) both; }
+body.prism-skin .dsh-msg.me .dsh-msg-body,
+body.prism-skin .dsh-user-bubble {
+  background: var(--pr-panel-grad);
+  border: 1px solid rgba(139, 92, 246, 0.45);
+  border-radius: var(--ui-r-md);
+  color: var(--ink);
+  box-shadow: var(--pr-shadow-card);
+}
+body.prism-skin .dsh-tool-chip,
+body.prism-skin .agent-chip,
+body.prism-skin .assist-chip {
+  background: var(--pr-ctl-grad);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--ui-r-pill);
+  color: var(--ink);
+}
+body.prism-skin .agent-chip.on,
+body.prism-skin .assist-chip.on { background: var(--sel-bg); border-color: var(--cyan); color: var(--cyan2); }
+body.prism-skin .agent-composer-card,
+body.prism-skin .assist-input-row {
+  background: var(--pr-panel-grad);
+  border: 1px solid rgba(59, 244, 255, 0.34);
+  border-radius: var(--ui-r-lg);
+  box-shadow: var(--pr-shadow-card);
+}
+body.prism-skin .agent-composer-card textarea,
+body.prism-skin .assist-input-row textarea { background: var(--field-bg); color: var(--field-ink); border: 1px solid var(--line); border-radius: var(--ui-r-sm); }
+body.prism-skin .agent-send,
+body.prism-skin .assist-send {
+  border-radius: var(--ui-r-sm);
+  background: var(--pr-grad-static);
+  border-color: transparent;
+  color: #06070d;
+  font-weight: 800;
+  box-shadow: 0 0 18px rgba(59, 244, 255, 0.32);
+}
+body.prism-skin .agent-send.stop,
+body.prism-skin .assist-send.stop { background: var(--red); border-color: var(--red); color: #ffffff; }
+body.prism-skin #ixPanel {
+  border-radius: var(--ui-r-lg);
+  border: 1.5px solid transparent;
+  background:
+    rgba(12, 15, 30, 0.92) padding-box,
+    var(--pr-grad) border-box;
+  background-origin: border-box;
+  background-clip: padding-box, border-box;
+  box-shadow: var(--pr-shadow-pop);
+  color: var(--ink);
+  animation: pr-spin-hue 10s linear infinite;
+}
+
+/* ── 十、弹窗、对话框、菜单 ───────────────────────────────────────────────── */
+body.prism-skin #overlay,
+body.prism-skin .mt-dialog { background: var(--pop-scrim); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
+body.prism-skin .overlay-box,
+body.prism-skin .mt-dialog-box,
+body.prism-skin .apps-modal-box {
+  clip-path: none;
+  border-radius: var(--ui-r-xl);
+  border: 1.5px solid transparent;
+  background:
+    var(--pop-bg) padding-box,
+    var(--pr-grad-static) border-box;
+  background-origin: border-box;
+  background-clip: padding-box, border-box;
+  color: var(--pop-ink);
+  box-shadow: var(--pr-shadow-pop);
+  animation: pr-panel-in var(--ui-dur-med) var(--ui-ease-out) both;
+}
+body.prism-skin .overlay-head,
+body.prism-skin .mt-dialog-head {
+  background: var(--pop-head);
+  border-bottom: 1px solid var(--line);
+  border-radius: var(--ui-r-xl) var(--ui-r-xl) 0 0;
+  color: var(--ink);
+}
+body.prism-skin .overlay-foot,
+body.prism-skin .mt-dialog-foot {
+  background: var(--pop-head);
+  border-top: 1px solid var(--line);
+  border-radius: 0 0 var(--ui-r-xl) var(--ui-r-xl);
+}
+body.prism-skin .fn-ctx,
+body.prism-skin .wf-menu,
+body.prism-skin .gs-box,
+body.prism-skin .fd-bar,
+body.prism-skin .node-help-tip,
+body.prism-skin .agent-tools-menu,
+body.prism-skin .agent-menu,
+body.prism-skin .mt-plan-model-pop,
+body.prism-skin .mt-pop {
+  background: rgba(12, 15, 30, 0.92);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border: 1px solid var(--pop-line);
+  border-radius: var(--ui-r-md);
+  color: var(--pop-ink);
+  box-shadow: var(--pr-shadow-pop);
+  animation: pr-pop-in var(--ui-dur-fast) var(--ui-ease-out) both;
+}
+body.prism-skin .ds-topup {
+  background: rgba(139, 92, 246, 0.14);
+  border: 1px solid rgba(139, 92, 246, 0.45);
+  border-left: 3px solid var(--cyan);
+  border-radius: var(--ui-r-md);
+}
+body.prism-skin .ds-topup-text { color: var(--muted); }
+body.prism-skin .ds-topup-text b { color: var(--ink); }
+body.prism-skin .ds-topup-link { color: var(--orange2); }
+
+/* ── 十一、算力中心（compute.css）──────────────────────────────────────────── */
+body.prism-skin .compute-modal,
+body.prism-skin .compute-picker-modal,
+body.prism-skin .cmp-sub-dialog,
+body.prism-skin .cmp-ledger-hover {
+  clip-path: none;
+  border-radius: var(--ui-r-xl);
+  background: var(--pop-bg);
+  border: 1px solid var(--pop-line);
+  color: var(--ink);
+  box-shadow: var(--pr-shadow-pop);
+}
+body.prism-skin .cmp-card,
+body.prism-skin .cmp-card-soft,
+body.prism-skin .cmp-svc-card,
+body.prism-skin .cmp-mode-card,
+body.prism-skin .cmp-budget-card,
+body.prism-skin .cmp-provider-card,
+body.prism-skin .cmp-pick-item {
+  border-radius: var(--ui-r-md);
+  background: var(--pr-panel-grad);
+  border: 1px solid var(--line);
+  color: var(--ink);
+  box-shadow: var(--pr-shadow-card);
+}
+body.prism-skin .cmp-btn,
+body.prism-skin .compute-icon-btn,
+body.prism-skin .sb-cmp-ledger {
+  clip-path: none;
+  border-radius: var(--ui-r-sm);
+  background: var(--pr-ctl-grad);
+  border: 1px solid var(--line-strong);
+  color: var(--ink);
+}
+body.prism-skin .cmp-btn.primary { background: var(--pr-grad-static); border-color: transparent; color: #06070d; font-weight: 800; }
+
+/* ── 十二、全业务模块卡片与浮层 ───────────────────────────────────────────── */
+body.prism-skin .apps-card,
+body.prism-skin .plugin-card,
+body.prism-skin .dsh-plugin-card,
+body.prism-skin .dsh-plugin-info,
+body.prism-skin .wl-card,
+body.prism-skin .wl-tier,
+body.prism-skin .team-card,
+body.prism-skin .acct-card,
+body.prism-skin .breeze-preset-item,
+body.prism-skin .breeze-group-card,
+body.prism-skin .breeze-cand-card {
+  background: var(--pr-panel-grad);
+  border: 1px solid var(--line);
+  border-radius: var(--ui-r-md);
+  color: var(--ink);
+  box-shadow: var(--pr-shadow-card);
+}
+body.prism-skin .ba-col,
+body.prism-skin .ba-filter,
+body.prism-skin .ba-list,
+body.prism-skin .fp-box,
+body.prism-skin .gv-note,
+body.prism-skin .gv-menu,
+body.prism-skin .tts-confirm,
+body.prism-skin .tts-caption,
+body.prism-skin .ds-drawer,
+body.prism-skin .nt-card,
+body.prism-skin .fim-pop {
+  background: var(--pop-bg);
+  border-color: var(--pop-line);
+  color: var(--pop-ink);
+  box-shadow: var(--pr-shadow-pop);
+}
+body.prism-skin #researchPane .rs-top,
+body.prism-skin #researchPane .rs-subbar,
+body.prism-skin .rv-head,
+body.prism-skin .rv-foot { background: var(--panel); border-color: var(--line); color: var(--ink); }
+
+/* ── 十三、状态栏 ──────────────────────────────────────────────────────────── */
+body.prism-skin .statusbar {
+  background: rgba(10, 13, 26, 0.90);
+  border-top: 1px solid transparent;
+  border-image: var(--pr-grad-static) 1;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+body.prism-skin .ver-tag {
+  background: var(--code);
+  border: 1px solid rgba(59, 244, 255, 0.45);
+  border-radius: var(--ui-r-sm);
+  color: var(--cyan2);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── 十四、画布性能护栏 + 动效关闭与无障碍 / 打印降级 ─────────────────────── */
+body.prism-skin .fn-canvas.is-panning .wf-node,
+body.prism-skin .fn-canvas.is-panning .wf-group,
+body.prism-skin .fn-canvas.is-panning .port-dot,
+body.prism-skin .fn-canvas.is-zooming .wf-node,
+body.prism-skin .fn-canvas.is-zooming .wf-group,
+body.prism-skin .fn-canvas.is-zooming .port-dot {
+  transition: none !important;
+  animation-play-state: paused !important;
+}
+body.prism-skin.ef-motion-off *,
+body.prism-skin.ef-motion-off *::before,
+body.prism-skin.ef-motion-off *::after {
+  animation: none !important;
+  transition: none !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  body.prism-skin *,
+  body.prism-skin *::before,
+  body.prism-skin *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+@media print {
+  body.prism-skin *,
+  body.prism-skin *::before,
+  body.prism-skin *::after {
+    box-shadow: none !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    text-shadow: none !important;
+  }
+}
