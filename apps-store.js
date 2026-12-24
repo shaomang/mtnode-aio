@@ -149,7 +149,7 @@ const MAX_ZIP = 200 * 1024 * 1024;
 const MAX_STORAGE = 2 * 1024 * 1024;
 /* 应用整包（上架 / 导出 zip）硬上限：应用目录只放源码，云服务器空间与流量有限。
    运行时 / venv / node_modules / 模型权重 / 预编译二进制一律不随包，改由首次启动时自装到数据目录。 */
-const MAX_APP_PACK = 2 * 1024 * 1024;
+const MAX_APP_PACK = 10 * 1024 * 1024;
 const STORAGE_KEY_MAX = 200;
 const MAX_PROMPT = 100 * 1024;
 const MAX_MESSAGES = 60;

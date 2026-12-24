@@ -216,6 +216,7 @@ function sfDropSummary(counts, dirInfo) {
   if (counts.audio) parts.push(T("音频") + " " + counts.audio);
   if (counts.video) parts.push(T("视频") + " " + counts.video);
   if (counts.pdf) parts.push("PDF " + counts.pdf);
+  if (counts.midi) parts.push("MIDI " + counts.midi);
   if (counts.other) parts.push(T("执行节点") + " " + counts.other);
   let s =
     T("将创建 {n} 个节点：", { n: counts.total || 0 }) + (parts.join(" / ") || "—");
@@ -269,7 +270,11 @@ const SF = {
   renameInput: null,
   /* 研究视图的根覆盖（<画布工作目录>/research）；只在研究视图里非空 */
   overrideDir: "",
-  prevTab: "", /* 进研究视图前用户停在哪一格（离开时还回去） */
+  /* 导演台视图复用文件页时的当前作品目录 */
+  inDirector: false,
+  directorDir: "",
+  directorLabel: "",
+  prevTab: "", /* 进研究/导演台视图前用户停在哪一格（离开时还回去） */
   researchTab: "", /* 研究视图里用户停在哪一格：files / core / refs */
   wfId: "", /* 当前画布 id：切画布时重解析目录选择 */
 };
@@ -337,10 +342,32 @@ function sfSaveRoot(kind, dir) {
    不写进 wf.sideFiles —— 那是「画布」的选择，不该被研究视图改掉。 */
 function sfResolveRoot() {
   if (SF.overrideDir) return { kind: "research", dir: SF.overrideDir };
+  if (sfInDirector() && SF.directorDir) return { kind: "director", dir: SF.directorDir };
   const st = sfStoredRoot();
   if (st && st.kind === "project" && st.dir) return { kind: "project", dir: st.dir };
   if (st && st.kind === "custom" && st.dir) return { kind: "custom", dir: st.dir };
   return { kind: "canvas", dir: sfCanvasWs() };
+}
+function sfInDirector() {
+  try {
+    if (SF.inDirector) return true;
+    return !!document.body && document.body.classList.contains("view-director");
+  } catch (_) {
+    return !!SF.inDirector;
+  }
+}
+function sfSetDirectorRoot(dir, label) {
+  const d = String(dir || "").trim();
+  SF.directorDir = d;
+  SF.directorLabel = String(label || "").trim();
+  if (!sfInDirector()) return;
+  if (d && (SF.rootKind === "director" || !SF.root)) {
+    sfEnterRoot({ kind: "director", dir: d });
+  } else if (!d && SF.rootKind === "director") {
+    sfEnterRoot({ kind: "canvas", dir: sfCanvasWs() });
+  } else {
+    sfSyncRootSelect();
+  }
 }
 /* 研究视图用：根锁定在 research/（目录可能还不存在 —— 初始化之后才有） */
 function sfSetRootOverride(dir) {
@@ -379,12 +406,36 @@ function sfRepaintCurrent() {
   sfRefresh();
 }
 
-/* 进 / 出研究视图的唯一入口（由视图外壳 applyViewChrome 调） */
+/* 进 / 出研究与导演台视图的唯一入口（由视图外壳 applyViewChrome 调） */
 function sfOnViewChange(view) {
   if (view === "research") {
-    if (!SF.overrideDir && SF.tab) SF.prevTab = SF.tab;
+    SF.inDirector = false;
+    if (!SF.overrideDir && SF.tab && SF.tab !== "core" && SF.tab !== "refs") SF.prevTab = SF.tab;
     const ws = sfCanvasWs();
     sfSetRootOverride(ws ? sfJoin(ws, "research") : "");
+    return;
+  }
+  if (view === "director") {
+    if (!SF.overrideDir && !SF.inDirector && SF.tab && SF.tab !== "core" && SF.tab !== "refs") {
+      SF.prevTab = SF.tab;
+    }
+    SF.overrideDir = "";
+    const sb = sf$("sidebar");
+    if (sb) sb.classList.remove("sf-research");
+    SF.inDirector = true;
+    sfSetTab("files");
+    if (SF.directorDir) sfEnterRoot({ kind: "director", dir: SF.directorDir });
+    else sfEnterRoot({ kind: "canvas", dir: sfCanvasWs() });
+    return;
+  }
+  const wasDirector = SF.inDirector;
+  SF.inDirector = false;
+  if (wasDirector) {
+    if (SF.rootKind === "director") sfEnterRoot({ kind: "canvas", dir: sfCanvasWs() });
+    else sfSyncRootSelect();
+    if (SF.prevTab) sfSetTab(SF.prevTab);
+    else sfSetTab("nodes");
+    SF.prevTab = "";
     return;
   }
   sfClearRootOverride();
@@ -453,6 +504,10 @@ function sfBuildTabs() {
         }
         sfSaveRoot("custom", p);
         sfEnterRoot({ kind: "custom", dir: p });
+        return;
+      }
+      if (v === "__director__") {
+        sfEnterRoot({ kind: "director", dir: SF.directorDir });
         return;
       }
       if (v === "__canvas__") {
@@ -534,8 +589,18 @@ function sfSyncRootSelect() {
     return;
   }
   sel.disabled = false;
-  const cur = SF.rootKind === "project" ? "__proj__" + SF.root : SF.rootKind === "custom" ? "__custom__" : "__canvas__";
+  const cur =
+    SF.rootKind === "director"
+      ? "__director__"
+      : SF.rootKind === "project"
+        ? "__proj__" + SF.root
+        : SF.rootKind === "custom"
+          ? "__custom__"
+          : "__canvas__";
   const opts = [];
+  if (sfInDirector() && SF.directorDir) {
+    opts.push({ v: "__director__", label: I18n.t("作品目录：") + (SF.directorLabel || sfBaseName(SF.directorDir)) });
+  }
   const ws = sfCanvasWs();
   opts.push({ v: "__canvas__", label: I18n.t("画布工作目录") + (ws ? "" : I18n.t("（未设置）")) });
   for (const p of sfDevRoots()) opts.push({ v: "__proj__" + p, label: I18n.t("项目根：") + sfBaseName(p) });
@@ -566,7 +631,9 @@ function sfSetTab(tab) {
      （节点列表属于画布）。判据 = 根覆盖生效，或视图外壳已把 body 挂成 view-research
      —— 没有工作目录时 overrideDir 是空的，左栏照样是三格，不能退回节点页。 */
   const inRs = sfInResearch();
+  const inDir = !inRs && sfInDirector();
   if (inRs) SF.tab = want === "files" || want === "refs" ? want : "core";
+  else if (inDir) SF.tab = "files";
   else SF.tab = want === "files" ? "files" : "nodes";
   if (inRs) SF.researchTab = SF.tab;
   const sb = sf$("sidebar");
@@ -1451,16 +1518,19 @@ async function sidebarFilesDropToCanvas(paths, pt) {
     toast(I18n.t("这里没有可建节点的文件"), "warn");
     return true;
   }
-  const counts = { image: 0, text: 0, audio: 0, video: 0, pdf: 0, other: 0, total: all.length };
+  const counts = { image: 0, text: 0, audio: 0, video: 0, pdf: 0, midi: 0, other: 0, total: all.length };
   for (const p of all) {
-    /* PDF 拖入会建成普通「文件节点」（保留原文件，不解析成文本），摘要里单独算「PDF」；
+    /* PDF / MIDI 拖入会建成普通「文件节点」（保留原文件，不解析成文本），摘要里单独计数；
        其余认不出 / 可执行的文件建成执行节点，摘要里算「执行」 */
     const isPdf = typeof pdfIsPdfPath === "function" && pdfIsPdfPath(p);
+    const isMidi = typeof isMidiPath === "function" && isMidiPath(p);
     const k = isPdf
       ? "pdf"
-      : typeof classifyDropFile === "function"
-        ? classifyDropFile(p)
-        : "other";
+      : isMidi
+        ? "midi"
+        : typeof classifyDropFile === "function"
+          ? classifyDropFile(p)
+          : "other";
     if (counts[k] === undefined) counts.other++;
     else counts[k]++;
   }
@@ -1538,6 +1608,8 @@ window.MTNodeSideFiles = {
   /* 研究视图专用：根锁到 <画布工作目录>/research，离开自动还回去 */
   setRootOverride: sfSetRootOverride,
   clearRootOverride: sfClearRootOverride,
+  /* 导演台视图专用：同步当前作品目录到文件栏根选择器 */
+  setDirectorRoot: sfSetDirectorRoot,
   onViewChange: sfOnViewChange,
   repaintCurrent: sfRepaintCurrent,
 };

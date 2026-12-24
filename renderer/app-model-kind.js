@@ -138,6 +138,33 @@ const KIND_TEXT = "text";
 const KIND_IMAGE = "image";
 const KIND_VIDEO = "video";
 const KIND_MUSIC = "music";
+const KIND_TTS = "tts";
+
+const TTS_MODEL_MARKERS = [
+  "seed-tts",
+  "seed-audio",
+  "speech-2.8",
+  "speech-2.6",
+  "speech-02",
+  "minimax-speech",
+  "qwen-audio-",
+  "qwen3-tts",
+  "qwen-tts",
+  "cosyvoice",
+  "sambert",
+  "tencent-tts",
+  "spark-super-tts",
+  "xfyun-tts",
+  "step-tts",
+  "tts-1",
+  "tts-",
+];
+
+const MCP_TTS_TYPES = new Set(["tts_minimax_mcp"]);
+
+function isMcpTtsType(t) {
+  return MCP_TTS_TYPES.has(lower(t));
+}
 
 const MUSIC_MODEL_MARKERS = [
   "suno",
@@ -306,6 +333,7 @@ function inferModelKind(modelId) {
   if (isExplicitImageModel(id)) return KIND_IMAGE;
   if (VIDEO_MODEL_MARKERS.some((m) => id.includes(m))) return KIND_VIDEO;
   if (MUSIC_MODEL_MARKERS.some((m) => id.includes(m))) return KIND_MUSIC;
+  if (TTS_MODEL_MARKERS.some((m) => id.includes(m))) return KIND_TTS;
   if (!IMAGE_MODEL_MARKERS.some((m) => id.includes(m))) return KIND_TEXT;
   /* 同时含明确文本家族词（如 deepseek 渠道里的 gpt-image 别名夹带文本词）——
      图像词更具体，仍然判图像；只有「图像词是泛词、文本词是明确家族」时才回文本。
@@ -334,14 +362,14 @@ function modelKindOverride(cfg, providerId, modelId) {
     const per = all[pid];
     if (per) {
       const v = lower(per[mid]);
-      if (v === KIND_TEXT || v === KIND_IMAGE || v === KIND_VIDEO || v === KIND_MUSIC) return v;
+      if (v === KIND_TEXT || v === KIND_IMAGE || v === KIND_VIDEO || v === KIND_MUSIC || v === KIND_TTS) return v;
     }
   }
   if (cfg && Array.isArray(cfg.providers) && pid) {
     const p = cfg.providers.find((x) => x && String(x.id) === pid);
     if (p && p.modelKinds && typeof p.modelKinds === "object") {
       const pv = lower(p.modelKinds[mid]);
-      if (pv === KIND_TEXT || pv === KIND_IMAGE || pv === KIND_VIDEO || pv === KIND_MUSIC) return pv;
+      if (pv === KIND_TEXT || pv === KIND_IMAGE || pv === KIND_VIDEO || pv === KIND_MUSIC || pv === KIND_TTS) return pv;
     }
   }
   return "";
@@ -354,8 +382,12 @@ function modelKindOf(cfg, providerId, modelId) {
   if (cfg && Array.isArray(cfg.providers) && providerId != null && providerId !== "") {
     const p = cfg.providers.find((x) => x && String(x.id) === String(providerId));
     if (p && lower(p.type).startsWith("music_")) return KIND_MUSIC;
+    if (p && lower(p.type).startsWith("tts_")) return KIND_TTS;
     if (p && lower(p.type).startsWith("video_")) {
-      return isExplicitImageModel(modelId) ? KIND_IMAGE : KIND_VIDEO;
+      if (isExplicitImageModel(modelId)) return KIND_IMAGE;
+      const midLow = lower(modelId);
+      if (midLow && TTS_MODEL_MARKERS.some((m) => midLow.includes(m))) return KIND_TTS;
+      return KIND_VIDEO;
     }
   }
   return inferModelKind(modelId);
@@ -369,9 +401,14 @@ function providerKinds(cfg, prov) {
   if (t.startsWith("video_")) {
     const models = providerModelFilter(p, p.models);
     const hasImg = models.some((m) => modelKindOf(cfg, p.id, m) === KIND_IMAGE);
-    return hasImg ? [KIND_VIDEO, KIND_IMAGE] : [KIND_VIDEO];
+    const hasTts = models.some((m) => modelKindOf(cfg, p.id, m) === KIND_TTS);
+    const out = [KIND_VIDEO];
+    if (hasImg) out.push(KIND_IMAGE);
+    if (hasTts) out.push(KIND_TTS);
+    return out;
   }
   if (t.startsWith("music_")) return [KIND_MUSIC];
+  if (t.startsWith("tts_")) return [KIND_TTS];
   if (t.startsWith("image_")) return [KIND_IMAGE];
   const models = Array.isArray(p.models) ? p.models : [];
   const kinds = new Set();
@@ -407,6 +444,12 @@ function modelsOfKind(cfg, prov, kind) {
       return kind === KIND_MUSIC ? !ov || ov === KIND_MUSIC : ov === kind;
     });
   }
+  if (prov && lower(prov.type).startsWith("tts_")) {
+    return list.filter((m) => {
+      const ov = modelKindOverride(cfg, prov.id, m);
+      return kind === KIND_TTS ? !ov || ov === KIND_TTS : ov === kind;
+    });
+  }
   if (prov && lower(prov.type).startsWith("video_")) {
     return list.filter((m) => modelKindOf(cfg, prov.id, m) === kind);
   }
@@ -432,6 +475,7 @@ function primaryKindOfProvider(cfg, prov) {
   const t = lower(prov && prov.type);
   if (t.startsWith("video_")) return KIND_VIDEO;
   if (t.startsWith("music_")) return KIND_MUSIC;
+  if (t.startsWith("tts_")) return KIND_TTS;
   if (t.startsWith("image_")) return KIND_IMAGE;
   if (t === "text_openai") return KIND_TEXT;
   return defaultKindOfProvider(cfg, prov);
@@ -650,15 +694,20 @@ function modelKindForNode(node) {
   if (!node) return KIND_TEXT;
   if (node.kind === "proc_image") return KIND_IMAGE;
   if (node.kind === "proc_video") return KIND_VIDEO;
+  if (node.kind === "proc_tts") return KIND_TTS;
   if (node.kind === "suno_gen") return KIND_MUSIC;
   return KIND_TEXT;
 }
 
 /* 主进程 buildRequestSpec 的服务商类型名：形态 + 原类型族。
    OpenAI 兼容的图像请求（/images/generations · /images/edits）由 image_openai 承担，
-   Stability / Midjourney / 视频 / 音乐服务商保持各自类型不动。 */
+   Stability / Midjourney / 视频 / 音乐 / 语音服务商保持各自类型不动。 */
 function providerTypeForKind(prevType, kind) {
   const t = lower(prevType);
+  if (kind === KIND_TTS) {
+    if (t.startsWith("tts_")) return prevType;
+    return "tts_custom";
+  }
   if (kind === KIND_VIDEO) {
     if (t.startsWith("video_")) return prevType;
     return "video_custom";
@@ -671,7 +720,7 @@ function providerTypeForKind(prevType, kind) {
     if (t.startsWith("image_")) return prevType;
     return "image_openai";
   }
-  if (t.startsWith("image_") || t.startsWith("video_") || t.startsWith("music_")) return "text_openai";
+  if (t.startsWith("image_") || t.startsWith("video_") || t.startsWith("music_") || t.startsWith("tts_")) return "text_openai";
   return prevType || "text_openai";
 }
 
@@ -706,12 +755,15 @@ if (typeof module !== "undefined" && module.exports) {
     KIND_IMAGE,
     KIND_VIDEO,
     KIND_MUSIC,
+    KIND_TTS,
     IMAGE_MODEL_MARKERS,
     TEXT_MODEL_MARKERS,
     VIDEO_MODEL_MARKERS,
     MUSIC_MODEL_MARKERS,
+    TTS_MODEL_MARKERS,
     EXPLICIT_IMAGE_MODEL_MARKERS,
     isMcpVideoType,
+    isMcpTtsType,
     isExplicitImageModel,
     TIMEOUT_DEFAULT_MS,
     inferModelKind,

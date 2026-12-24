@@ -328,8 +328,18 @@ function cdockFillPop(pop, items, parentKey) {
   const inner = document.createElement("div");
   inner.className = "cdock-pop-in";
   pop.appendChild(inner);
+  let prevGroup = "";
   (items || []).forEach((it, si) => {
     if (!it) return;
+    const g = String(it.subGroup || "");
+    if (prevGroup && g && g !== prevGroup) {
+      const sep = document.createElement("span");
+      sep.className = "cdock-pop-sep";
+      sep.setAttribute("aria-hidden", "true");
+      sep.title = I18n.t(g);
+      inner.appendChild(sep);
+    }
+    if (g) prevGroup = g;
     const key = parentKey + "." + si;
     const tile = document.createElement("button");
     tile.type = "button";

@@ -11,13 +11,15 @@
     {
       group: "顶栏右上功能",
       items: [
+        { id: "btnPlugins", label: "插件", defaultVisible: true },
+        { id: "btnAssets", label: "素材库", defaultVisible: true },
+        { id: "btnPerf", label: "性能", defaultVisible: true },
         { id: "btnShowcase", label: "展示区", defaultVisible: true },
         { id: "btnApps", label: "应用（登录后可见）", defaultVisible: true },
         { id: "btnCompute", label: "算力", defaultVisible: true },
         { id: "btnDocs", label: "文档", defaultVisible: true },
         { id: "btnApprovals", label: "审批", defaultVisible: true },
         { id: "btnAccount", label: "账户 / 登录", defaultVisible: true },
-        { id: "btnLang", label: "语言切换", defaultVisible: true },
       ],
     },
     {
@@ -57,13 +59,10 @@
       ],
     },
     {
-      group: "扩展与库",
+      group: "画布扩展与库",
       items: [
-        { id: "btnPlugins", label: "插件", defaultVisible: true },
         { id: "btnTools", label: "工具库", defaultVisible: false },
         { id: "btnWorkflows", label: "工作流", defaultVisible: true },
-        { id: "btnAssets", label: "素材库", defaultVisible: true },
-        { id: "btnPerf", label: "性能", defaultVisible: true },
         { id: "btnStore", label: "工坊", defaultVisible: true },
       ],
     },
@@ -75,7 +74,16 @@
   }
 
   function T(s, vars) {
-    return window.I18n && typeof window.I18n.t === "function" ? window.I18n.t(s, vars) : s;
+    if (window.I18n && typeof window.I18n.t === "function") {
+      return window.I18n.t(s, vars);
+    }
+    let out = String(s == null ? "" : s);
+    if (vars && typeof vars === "object") {
+      for (const k of Object.keys(vars)) {
+        out = out.split("{" + k + "}").join(String(vars[k]));
+      }
+    }
+    return out;
   }
 
   function ensureMap() {
@@ -143,10 +151,65 @@
     } catch (_) {}
   }
 
+  const SHORT_LABEL_BY_ID = {
+    btnApps: "应用",
+    btnAccount: "账户",
+    btnDirector: "导演台",
+    wfPick: "画布切换下拉",
+  };
+
+  let revealAll = false;
+  let ctxMenuEl = null;
+  let ctxBindTimer = null;
+
+  function isRevealAll() {
+    return revealAll;
+  }
+
+  function setRevealAll(on) {
+    revealAll = !!on;
+    apply();
+    return revealAll;
+  }
+
+  function toggleRevealAll() {
+    return setRevealAll(!revealAll);
+  }
+
+  function getButtonDisplayName(id) {
+    if (Object.prototype.hasOwnProperty.call(SHORT_LABEL_BY_ID, id)) {
+      return T(SHORT_LABEL_BY_ID[id]);
+    }
+    const def = ITEM_BY_ID.get(id);
+    return def ? T(def.label) : id;
+  }
+
+  function findTargetItemId(target, topbar) {
+    let cur = target;
+    while (cur && cur !== topbar) {
+      const id = cur.id || "";
+      if (id === "btnSettings" || ITEM_BY_ID.has(id)) return id;
+      cur = cur.parentElement || cur.parentNode || null;
+    }
+    return "";
+  }
+
   function syncSeparators() {
     if (typeof document === "undefined") return;
     const row = document.querySelector(".topbar .tb-row-2");
     if (!row) return;
+    const bc = document.body && document.body.classList ? document.body.classList : null;
+    const isWf = !bc || bc.contains("view-workflow");
+    const isRs = !!(bc && bc.contains("view-research"));
+    const isDr = !!(bc && bc.contains("view-director"));
+    const isViewScopedHidden = (el) => {
+      if (!el || !el.classList) return false;
+      if (el.classList.contains("tb-wf-only") && !isWf) return true;
+      if (el.classList.contains("tb-wf-rs-only") && !isWf && !isRs) return true;
+      if (el.classList.contains("tb-rs-only") && !isRs) return true;
+      if (el.classList.contains("tb-dr-only") && !isDr) return true;
+      return false;
+    };
     const children = Array.from(row.children);
     let hasVisibleBefore = false;
     const seps = [];
@@ -156,7 +219,8 @@
         ch.removeAttribute("data-tb-user-hidden");
       } else {
         const isInputHidden = ch.tagName === "INPUT" && ch.style && ch.style.display === "none";
-        const isHidden = ch.hidden || ch.getAttribute("data-tb-user-hidden") === "1" || isInputHidden;
+        const isUserHidden = ch.getAttribute("data-tb-user-hidden") === "1";
+        const isHidden = ch.hidden || (!revealAll && isUserHidden) || isInputHidden || isViewScopedHidden(ch);
         if (!isHidden) hasVisibleBefore = true;
       }
     }
@@ -166,13 +230,14 @@
       const ch = children[i];
       if (ch.classList.contains("sep")) {
         const info = seps.find((s) => s.el === ch);
-        const show = !!(info && info.hasBefore && hasVisibleAfter);
+        const show = !!(info && info.hasBefore && hasVisibleAfter && !isViewScopedHidden(ch));
         if (!show) ch.setAttribute("data-tb-user-hidden", "1");
         else ch.removeAttribute("data-tb-user-hidden");
         hasVisibleAfter = false;
       } else {
         const isInputHidden = ch.tagName === "INPUT" && ch.style && ch.style.display === "none";
-        const isHidden = ch.hidden || ch.getAttribute("data-tb-user-hidden") === "1" || isInputHidden;
+        const isUserHidden = ch.getAttribute("data-tb-user-hidden") === "1";
+        const isHidden = ch.hidden || (!revealAll && isUserHidden) || isInputHidden || isViewScopedHidden(ch);
         if (!isHidden) hasVisibleAfter = true;
       }
     }
@@ -180,6 +245,11 @@
 
   function apply() {
     if (typeof document === "undefined") return;
+    const topbar = typeof document.querySelector === "function" ? document.querySelector(".topbar") : null;
+    if (topbar) {
+      if (revealAll) topbar.setAttribute("data-tb-reveal-all", "1");
+      else topbar.removeAttribute("data-tb-reveal-all");
+    }
     for (const id of ITEM_BY_ID.keys()) {
       const el = document.getElementById(id);
       if (!el) continue;
@@ -190,6 +260,171 @@
     const settingsBtn = document.getElementById("btnSettings");
     if (settingsBtn) settingsBtn.removeAttribute("data-tb-user-hidden");
     syncSeparators();
+  }
+
+  /* ── 顶栏右键快捷菜单（瞬时菜单：点外部 / 右键外部 / Esc / 失焦 / resize 即收） ── */
+  function onCtxOutside(ev) {
+    if (!ctxMenuEl) return;
+    if (ev && ev.target && typeof ctxMenuEl.contains === "function" && ctxMenuEl.contains(ev.target)) {
+      return;
+    }
+    closeCtxMenu();
+  }
+
+  function onCtxKey(ev) {
+    if (ev && ev.key === "Escape" && ctxMenuEl) {
+      ev.stopPropagation();
+      ev.preventDefault();
+      closeCtxMenu();
+    }
+  }
+
+  function closeCtxMenu() {
+    if (ctxBindTimer) {
+      clearTimeout(ctxBindTimer);
+      ctxBindTimer = null;
+    }
+    if (ctxMenuEl && ctxMenuEl.parentNode) {
+      ctxMenuEl.parentNode.removeChild(ctxMenuEl);
+    }
+    ctxMenuEl = null;
+    if (typeof document !== "undefined" && typeof document.removeEventListener === "function") {
+      document.removeEventListener("mousedown", onCtxOutside, true);
+      document.removeEventListener("contextmenu", onCtxOutside, true);
+      document.removeEventListener("keydown", onCtxKey, true);
+    }
+    if (typeof window !== "undefined" && typeof window.removeEventListener === "function") {
+      window.removeEventListener("blur", closeCtxMenu);
+      window.removeEventListener("resize", closeCtxMenu);
+    }
+  }
+
+  function appendCtxSep(menu) {
+    const sep = document.createElement("div");
+    sep.className = "tb-ctx-sep";
+    sep.setAttribute("role", "separator");
+    menu.appendChild(sep);
+  }
+
+  function openCtxMenu(x, y, targetId) {
+    closeCtxMenu();
+    if (typeof hideCtx === "function") {
+      try { hideCtx(); } catch (_) {}
+    }
+    if (typeof document === "undefined" || !document.body) return null;
+
+    const menu = document.createElement("div");
+    menu.id = "tbCtxMenu";
+    menu.className = "tb-ctx-menu";
+    menu.setAttribute("role", "menu");
+
+    if (targetId === "btnSettings") {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "tb-ctx-item";
+      btn.setAttribute("role", "menuitem");
+      btn.disabled = true;
+      const lbl = document.createElement("span");
+      lbl.className = "tb-ctx-label";
+      lbl.textContent = T("「设置」不可隐藏");
+      btn.appendChild(lbl);
+      menu.appendChild(btn);
+      appendCtxSep(menu);
+    } else if (targetId && ITEM_BY_ID.has(targetId)) {
+      const vis = isVisible(targetId);
+      const name = getButtonDisplayName(targetId);
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "tb-ctx-item";
+      btn.setAttribute("role", "menuitem");
+      const lbl = document.createElement("span");
+      lbl.className = "tb-ctx-label";
+      lbl.textContent = vis
+        ? T("隐藏「{name}」", { name })
+        : T("重新显示「{name}」", { name });
+      btn.appendChild(lbl);
+      btn.onclick = () => {
+        closeCtxMenu();
+        setVisible(targetId, !vis);
+      };
+      menu.appendChild(btn);
+      appendCtxSep(menu);
+    }
+
+    const hCount = hiddenCount();
+    const toggleBtn = document.createElement("button");
+    toggleBtn.type = "button";
+    toggleBtn.className = "tb-ctx-item" + (revealAll ? " is-active" : "");
+    toggleBtn.setAttribute("role", "menuitemcheckbox");
+    toggleBtn.setAttribute("aria-checked", revealAll ? "true" : "false");
+
+    const chk = document.createElement("span");
+    chk.className = "tb-ctx-check";
+    chk.textContent = revealAll ? "✓" : "";
+    toggleBtn.appendChild(chk);
+
+    const tLbl = document.createElement("span");
+    tLbl.className = "tb-ctx-label";
+    tLbl.textContent = T("显示全部");
+    toggleBtn.appendChild(tLbl);
+
+    if (hCount > 0) {
+      const badge = document.createElement("span");
+      badge.className = "tb-ctx-badge";
+      badge.textContent = "(" + hCount + ")";
+      toggleBtn.appendChild(badge);
+    }
+
+    toggleBtn.onclick = () => {
+      closeCtxMenu();
+      toggleRevealAll();
+    };
+    menu.appendChild(toggleBtn);
+
+    document.body.appendChild(menu);
+    if (menu.style) {
+      const r =
+        typeof menu.getBoundingClientRect === "function"
+          ? menu.getBoundingClientRect()
+          : { width: 180, height: 80 };
+      const vw = (typeof window !== "undefined" && window.innerWidth) || 1280;
+      const vh = (typeof window !== "undefined" && window.innerHeight) || 720;
+      const px = Math.max(4, Math.min(Number(x) || 0, vw - (r.width || 180) - 8));
+      const py = Math.max(4, Math.min(Number(y) || 0, vh - (r.height || 80) - 8));
+      menu.style.left = px + "px";
+      menu.style.top = py + "px";
+    }
+    ctxMenuEl = menu;
+
+    ctxBindTimer = setTimeout(() => {
+      ctxBindTimer = null;
+      if (!ctxMenuEl) return;
+      if (typeof document.addEventListener === "function") {
+        document.addEventListener("mousedown", onCtxOutside, true);
+        document.addEventListener("contextmenu", onCtxOutside, true);
+        document.addEventListener("keydown", onCtxKey, true);
+      }
+      if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+        window.addEventListener("blur", closeCtxMenu);
+        window.addEventListener("resize", closeCtxMenu);
+      }
+    }, 0);
+    return menu;
+  }
+
+  function onTopbarContextMenu(ev) {
+    if (!ev || !ev.target || typeof ev.target.closest !== "function") return;
+    const topbar = ev.target.closest(".topbar");
+    if (!topbar) return;
+    if (ev.target.closest("#wfName, #wfPickMenu")) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    const targetId = findTargetItemId(ev.target, topbar);
+    openCtxMenu(ev.clientX, ev.clientY, targetId);
+  }
+
+  if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
+    document.addEventListener("contextmenu", onTopbarContextMenu, false);
   }
 
   let popEl = null;
@@ -351,11 +586,17 @@
   window.MTTopbarConfig = {
     GROUPS: TOPBAR_BUTTON_GROUPS,
     apply,
+    syncSeparators,
     isVisible,
     setVisible,
     setAllVisible,
     resetDefault,
     hiddenCount,
+    isRevealAll,
+    setRevealAll,
+    toggleRevealAll,
+    openCtxMenu,
+    closeCtxMenu,
     openDialog,
     closeDialog,
   };

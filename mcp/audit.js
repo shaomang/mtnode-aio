@@ -5,10 +5,13 @@ const fs = require("fs");
 const path = require("path");
 const { nowIso } = require("./constants.js");
 
+const DAY_MS = 86400000;
+
 function createAuditStore({ auditDir, keepDays = 7, onError = () => {} }) {
   const recent = [];
   let auditSeq = 0;
   let dirReady = false;
+  let lastPruneDay = "";
   let writeChain = Promise.resolve();
 
   function auditFile(day) {
@@ -23,10 +26,17 @@ function createAuditStore({ auditDir, keepDays = 7, onError = () => {} }) {
   }
 
   function prune() {
+    const today = new Date().toISOString().slice(0, 10);
+    lastPruneDay = today;
+    const cutoffMs = Date.now() - keepDays * DAY_MS;
+    for (let i = recent.length - 1; i >= 0; i--) {
+      const t = Date.parse(recent[i] && recent[i].ts);
+      if (Number.isFinite(t) && t < cutoffMs) recent.splice(i, 1);
+    }
     try {
       const keep = new Set();
       for (let i = 0; i < keepDays; i++) {
-        const d = new Date(Date.now() - i * 86400000);
+        const d = new Date(Date.now() - i * DAY_MS);
         keep.add(d.toISOString().slice(0, 10));
       }
       for (const f of fs.readdirSync(auditDir)) {
@@ -40,8 +50,10 @@ function createAuditStore({ auditDir, keepDays = 7, onError = () => {} }) {
 
   function record(entry) {
     const day = new Date().toISOString().slice(0, 10);
+    if (day !== lastPruneDay) prune();
     auditSeq += 1;
-    const line = Object.assign({ ts: nowIso(), seq: auditSeq }, entry);
+    const ts = entry && entry.ts ? entry.ts : nowIso();
+    const line = Object.assign({ ts, seq: auditSeq }, entry);
     recent.unshift(line);
     if (recent.length > 200) recent.pop();
     const payload = JSON.stringify(line) + "\n";
@@ -57,10 +69,13 @@ function createAuditStore({ auditDir, keepDays = 7, onError = () => {} }) {
 
   function read(limit) {
     const n = Math.max(1, Math.min(500, Number(limit) || 50));
+    const today = new Date().toISOString().slice(0, 10);
+    if (today !== lastPruneDay) prune();
+    const cutoffMs = Date.now() - keepDays * DAY_MS;
     const out = [];
     const days = [];
     for (let i = 0; i < keepDays; i++) {
-      days.push(new Date(Date.now() - i * 86400000).toISOString().slice(0, 10));
+      days.push(new Date(Date.now() - i * DAY_MS).toISOString().slice(0, 10));
     }
     for (const d of days) {
       let txt = "";
@@ -72,7 +87,10 @@ function createAuditStore({ auditDir, keepDays = 7, onError = () => {} }) {
       const lines = txt.split("\n").filter(Boolean);
       for (let i = lines.length - 1; i >= 0 && out.length < n; i--) {
         try {
-          out.push(JSON.parse(lines[i]));
+          const parsed = JSON.parse(lines[i]);
+          const t = Date.parse(parsed && parsed.ts);
+          if (Number.isFinite(t) && t < cutoffMs) continue;
+          out.push(parsed);
         } catch {
           /* 半截行忽略 */
         }
@@ -82,6 +100,8 @@ function createAuditStore({ auditDir, keepDays = 7, onError = () => {} }) {
     const have = new Set(out.map((x) => x.seq).filter((x) => x !== undefined));
     for (const r of recent) {
       if (out.length >= n) break;
+      const t = Date.parse(r && r.ts);
+      if (Number.isFinite(t) && t < cutoffMs) continue;
       if (r.seq !== undefined && have.has(r.seq)) continue;
       out.push(r);
     }

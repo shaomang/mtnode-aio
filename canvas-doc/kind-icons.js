@@ -232,6 +232,9 @@ SVG.qwenimage_gen = SVG.proc_image;
 SVG.krea2_gen = SVG.proc_image;
 SVG.mossimage_gen = SVG.proc_image;
 SVG.image_upscale = SVG.video_upscale;
+/* 语音生成（云端多厂商 API + MCP）：麦克风 + 右侧两道声波弧 */
+SVG.proc_tts =
+  '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="4.3" y="1.8" width="3.6" height="7.4" rx="1.8" fill="none" stroke="currentColor" stroke-width="1.25"/><path d="M2 7v.6a4.1 4.1 0 0 0 8.2 0V7M6.1 11.7v1.8M4.1 13.5h4" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/><path d="M11.6 5.2c1 .95 1 2.85 0 3.8M13.4 3.5c1.6 1.65 1.6 5.55 0 7.2" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>';
 /* DeepSeek 云端语音合成：麦克风 + 云端小云朵（与本地 Breeze 语音区分「云端」） */
 SVG.deepseek_tts =
   '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="4.2" y="1.7" width="3.4" height="7" rx="1.7" fill="none" stroke="currentColor" stroke-width="1.25"/><path d="M2 6.8v.6a4 4 0 0 0 8 0v-.6" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"/><path d="M6 10.4v1.5M4.2 11.9h3.6" fill="none" stroke="currentColor" stroke-width="1.15" stroke-linecap="round"/><path d="M10.2 12.6a2.1 2.1 0 0 1 .4-4.15 2.7 2.7 0 0 1 5.1.75 1.85 1.85 0 0 1-.5 3.4z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/></svg>';
@@ -244,6 +247,18 @@ SVG.deepseek_asr =
 /* MT 音频频谱分析：频谱柱（高低不一的竖条）+ 底部时间轴，一眼看出是「看声音」而不是「出声」 */
 SVG.audio_spectrum =
   '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 10.4V6.2M4.4 12.4V3.2M6.8 9.2V5.6M9.2 13V2.6M11.6 10V4.4M14 8.2V6.6" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/><path d="M1.4 14.6h13.2" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" opacity=".65"/></svg>';
+/* 本地音乐生成（ACE Flash / ACE-Step 1.5 / YuE2）：双梁音符 + 右上 AI 星芒 */
+SVG.music_studio_gen =
+  '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5.2 11.4V4.5l5.4-1.1v6.2" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/><circle cx="3.7" cy="11.6" r="1.5" fill="none" stroke="currentColor" stroke-width="1.2"/><circle cx="9.1" cy="9.9" r="1.5" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M13 2l.45 1.1 1.1.45-1.1.45L13 5.1l-.45-1.1-1.1-.45 1.1-.45z" fill="currentColor"/></svg>';
+/* 音频分轨分离（HT-Demucs / DeFormer / BS-RoFormer）：单轨分叉为 3 条并行音轨 */
+SVG.audio_stem_sep =
+  '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="2.5" cy="8" r="1.1" fill="currentColor"/><path d="M3.6 8h2.2M5.8 8L8 4h5.6M5.8 8h7.8M5.8 8L8 12h5.6" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/><circle cx="13.8" cy="4" r=".95" fill="currentColor"/><circle cx="13.8" cy="8" r=".95" fill="currentColor"/><circle cx="13.8" cy="12" r=".95" fill="currentColor"/></svg>';
+/* 音质修复 · Apollo：均衡声波条 + 右上修复星芒 */
+SVG.audio_restore =
+  '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.4 9.6V6.4M5 12V4M7.6 10.6V5.4M10.2 12.2V6.6" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><path d="M12.8 1.9l.5 1.25 1.25.5-1.25.5-.5 1.25-.5-1.25-1.25-.5 1.25-.5z" fill="currentColor"/><path d="M12.6 11.4h.01" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>';
+/* 音频转 MIDI · MuScriptor：钢琴键盘格 + 右上音符标记 */
+SVG.audio_to_midi =
+  '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="1.8" y="3.2" width="12.4" height="9.6" rx="1.2" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M5.9 3.2v9.6M10.1 3.2v9.6" fill="none" stroke="currentColor" stroke-width="1.05" opacity=".75"/><rect x="4.5" y="3.2" width="2.2" height="5.2" rx=".4" fill="currentColor"/><rect x="9.1" y="3.2" width="2.2" height="5.2" rx=".4" fill="currentColor"/></svg>';
 /* 批量清单：项目符号 + 多行条目 */
 SVG.input_batch =
   '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="3.2" cy="4.4" r="1" fill="currentColor"/><circle cx="3.2" cy="8" r="1" fill="currentColor"/><circle cx="3.2" cy="11.6" r="1" fill="currentColor"/><path d="M5.6 4.4h7.8M5.6 8h7.8M5.6 11.6h5.8" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>';

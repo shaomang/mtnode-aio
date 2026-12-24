@@ -257,6 +257,91 @@
       }
     },
     {
+      "id": "ace-flash-local",
+      "kind": "aceflash",
+      "handler": "aceflash",
+      "order": 36,
+      "version": "1.0.0",
+      "minAppVersion": "1.6.2",
+      "icon": "ace-flash-local.png",
+      "title": {
+        "zh": "ACE Music V1 Flash",
+        "en": "ACE Music V1 Flash"
+      },
+      "subtitle": {
+        "zh": "原生 C++ 极速整曲生成（acemusic.cpp · 免 Python，支持 CUDA 13 / CUDA 12 / Vulkan / CPU）：默认 Q8_0（约 6GB），支持 ABC 乐谱引导与 Low VRAM。配套画布「AI 音乐生成」节点（端口 8791）。权重走 hf-mirror 回退并校验 SHA-256。建议预留 ≥12GB 磁盘。",
+        "en": "Native C++ fast song generation (acemusic.cpp · no Python, CUDA 13 / CUDA 12 / Vulkan / CPU): default Q8_0 (~6GB), ABC score guidance & Low VRAM. Powers the canvas AI Music Generation node (port 8791). Reserve ≥12GB disk."
+      }
+    },
+    {
+      "id": "ace-step-local",
+      "kind": "acestep",
+      "handler": "acestep",
+      "order": 37,
+      "version": "1.0.0",
+      "minAppVersion": "1.6.2",
+      "icon": "ace-step-local.png",
+      "title": {
+        "zh": "ACE-Step 1.5",
+        "en": "ACE-Step 1.5"
+      },
+      "subtitle": {
+        "zh": "原生 C++ 全能音乐引擎（acestep.cpp · 免 Python）：支持文生音乐、翻唱（Cover）、混音（Remix）、局部重绘（Repaint）、提轨（Extract）与续写（Complete），内置 5Hz LM + Qwen3-Embedding + XL-Turbo GGUF 多档量化。配套画布「AI 音乐生成」节点（端口 8792）。建议预留 ≥16GB 磁盘。",
+        "en": "Native C++ versatile music engine (acestep.cpp · no Python): text2music, cover, remix, repaint, extract & complete with 5Hz LM + Qwen3-Embedding + XL-Turbo GGUF presets. Powers the canvas AI Music Generation node (port 8792). Reserve ≥16GB disk."
+      }
+    },
+    {
+      "id": "stem-sep-local",
+      "kind": "stemsep",
+      "handler": "stemsep",
+      "order": 38,
+      "version": "1.0.0",
+      "minAppVersion": "1.6.2",
+      "icon": "stem-sep-local.png",
+      "title": {
+        "zh": "音频分轨分离",
+        "en": "Audio Stem Separation"
+      },
+      "subtitle": {
+        "zh": "原生 C++ 音频分轨引擎（audio.cpp · 免 Python，支持 CUDA / Vulkan / CPU）：默认 HT-Demucs 6 轨（55MB），可选装 DeFormer S/M 与 BS-RoFormer SW。配套画布「音频分轨分离」节点，输出人声/伴奏/鼓/贝斯/吉他/钢琴/其他（端口 8793）。建议预留 ≥3GB 磁盘。",
+        "en": "Native C++ stem separation (audio.cpp · no Python, CUDA / Vulkan / CPU): HT-Demucs 6-stem default (55MB), optional DeFormer S/M & BS-RoFormer SW. Powers the canvas Audio Stem Separation node (port 8793). Reserve ≥3GB disk."
+      }
+    },
+    {
+      "id": "audio-restore-local",
+      "kind": "audiorestore",
+      "handler": "audiorestore",
+      "order": 39,
+      "version": "1.0.0",
+      "minAppVersion": "1.6.2",
+      "icon": "audio-restore-local.png",
+      "title": {
+        "zh": "Apollo 音质修复",
+        "en": "Apollo Audio Restoration"
+      },
+      "subtitle": {
+        "zh": "原生 C++ 44.1kHz 音质修复（audio.cpp · 免 Python，约 66MB 权重）：针对 MP3 压缩失真进行分窗重建（6s 窗 + 1s 重叠），长音频低显存。配套画布「音质修复 · Apollo」节点（端口 8794）。建议预留 ≥2GB 磁盘。",
+        "en": "Native C++ 44.1kHz music restoration (audio.cpp · no Python, ~66MB model): restores compressed MP3 artifacts using 6s overlapping windows. Powers the canvas Audio Restore node (port 8794). Reserve ≥2GB disk."
+      }
+    },
+    {
+      "id": "audio-midi-local",
+      "kind": "audiomidi",
+      "handler": "audiomidi",
+      "order": 40,
+      "version": "1.0.0",
+      "minAppVersion": "1.6.2",
+      "icon": "audio-midi-local.png",
+      "title": {
+        "zh": "MuScriptor 音频转 MIDI",
+        "en": "MuScriptor Audio to MIDI"
+      },
+      "subtitle": {
+        "zh": "原生 C++ 多乐器扒谱转 MIDI（audio.cpp · 免 Python）：支持 Small (0.4GB) / Medium (1.2GB 默认) / Large (5.5GB)，输出标准 .mid 与音轨/音符摘要。配套画布「音频转 MIDI」节点（端口 8795）。权重许可 CC BY-NC 4.0。建议预留 ≥8GB 磁盘。",
+        "en": "Native C++ multi-instrument audio-to-MIDI transcription (audio.cpp · no Python): Small / Medium (default) / Large models outputting .mid and track summary JSON. Powers the canvas Audio to MIDI node (port 8795). Reserve ≥8GB disk."
+      }
+    },
+    {
       "id": "image-upscale-local",
       "kind": "imageupscale",
       "handler": "imageupscale",

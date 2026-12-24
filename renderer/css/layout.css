@@ -40,9 +40,67 @@
 .tb-end {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   flex: none;
   margin-left: auto
+}
+
+.tb-end .tb-end-sep {
+  height: 18px;
+  width: 1px;
+  background: var(--bd2);
+  margin: 0 2px;
+  flex: none;
+  opacity: .75;
+}
+
+.tb-end .btn-ico {
+  min-height: 32px;
+}
+
+/* 顶栏第二排按大区互斥显示上下文按钮 */
+body:not(.view-workflow) .topbar .tb-wf-only {
+  display: none !important;
+}
+
+body:not(.view-workflow):not(.view-research) .topbar .tb-wf-rs-only {
+  display: none !important;
+}
+
+body:not(.view-research) .topbar .tb-rs-only {
+  display: none !important;
+}
+
+body:not(.view-director) .topbar .tb-dr-only {
+  display: none !important;
+}
+
+body.view-agent .topbar .tb-view-sep,
+body.view-team .topbar .tb-view-sep {
+  display: none !important;
+}
+
+.topbar .tb-rs-label {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--muted);
+  padding: 0 4px 0 6px;
+  white-space: nowrap;
+}
+
+.topbar .dr-tb-slot {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+
+.topbar .dr-tb-slot::-webkit-scrollbar {
+  display: none;
 }
 
 .logo {
@@ -849,9 +907,21 @@ button:disabled:active {
   color: var(--orange2)
 }
 
-/* 顶栏按钮用户自定义隐藏（与系统/白名单 [hidden] 解耦，互不覆盖） */
-.topbar [data-tb-user-hidden="1"] {
+/* 顶栏按钮用户自定义隐藏（与系统/白名单 [hidden] 解耦，互不覆盖）；
+   开启「显示全部」预览态（data-tb-reveal-all="1"）时被隐藏的按钮临时灰显，方便右键恢复 */
+.topbar:not([data-tb-reveal-all="1"]) [data-tb-user-hidden="1"] {
   display: none !important;
+}
+.topbar[data-tb-reveal-all="1"] [data-tb-user-hidden="1"]:not(.sep) {
+  opacity: 0.42;
+  filter: grayscale(1);
+  border-style: dashed !important;
+}
+.topbar[data-tb-reveal-all="1"] [data-tb-user-hidden="1"]:not(.sep):hover {
+  opacity: 0.72;
+}
+.topbar[data-tb-reveal-all="1"] #wfPick[data-tb-user-hidden="1"] .wf-pick-btn {
+  border-style: dashed !important;
 }
 
 /* 顶栏「展示区」＝社区节点参数、提示词与成果画廊（全屏浮层）：暖紫高亮，与右侧「应用」蓝区分 */

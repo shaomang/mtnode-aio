@@ -177,11 +177,17 @@ function busyMessage(lock) {
   const label =
     kind === "video_gen"
       ? "视频"
-      : kind === "yue_gen"
+      : kind === "yue_gen" || kind === "music_studio_gen"
         ? "音乐"
-        : kind === "breeze_gen"
-          ? "语音"
-            : "音视频";
+        : kind === "audio_stem_sep"
+          ? "音频分轨"
+          : kind === "audio_restore"
+            ? "音质修复"
+            : kind === "audio_to_midi"
+              ? "音频转 MIDI"
+              : kind === "breeze_gen"
+                ? "语音"
+                : "音视频";
   return (
     "已有" +
     label +

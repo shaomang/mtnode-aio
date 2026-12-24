@@ -289,6 +289,16 @@
   width: 0;
 }
 
+/* 横向子面板内的子分类竖向分割线（由 subGroup 切换自动插入，与 .cdock-sep 同源） */
+.cdock-pop-sep {
+  flex: 0 0 auto;
+  align-self: center;
+  width: 1px;
+  height: 44px;
+  margin: 0 3px;
+  background: linear-gradient(180deg, transparent, var(--cdock-line-2) 18%, var(--cdock-line-2) 82%, transparent);
+}
+
 /* 小面板里的条目：图标 + 名称（说明走 tooltip） */
 .cdock-it {
   position: relative;

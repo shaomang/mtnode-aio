@@ -1045,6 +1045,11 @@ const BACKEND_PLUGIN_SPECS = {
   /* MOSS-Music 本地音乐理解（kind mossmusic，id moss-music）：权重只发一版，不做
      「检查更新」—— 卡片 = 安装 / 重装 + 启用 / 停用 + 控制台（后端 8790）。 */
   mossmusic: { key: "mossmusic", api: "mossmusic", hasService: true, update: false },
+  aceflash: { key: "aceflash", api: "aceflash", hasService: true, update: false },
+  acestep: { key: "acestep", api: "acestep", hasService: true, update: false },
+  stemsep: { key: "stemsep", api: "stemsep", hasService: true, update: false },
+  audiorestore: { key: "audiorestore", api: "audiorestore", hasService: true, update: false },
+  audiomidi: { key: "audiomidi", api: "audiomidi", hasService: true, update: false },
   remotion: { key: "remotion", api: "remotion", hasService: false },
   /* Blender 本地插件：卡片 = 安装 / 重装 + 启用 / 停用 + 控制台。宿主 blender/main-blender.js。
      「启用」= 插件自己拉起那只 Blender（用户手开的实例不做启停对象）；没有常驻后端要更新，
@@ -1107,6 +1112,11 @@ const BACKEND_INSTALL_IDS = {
   imageupscale: "image-upscale-local",
   /* MOSS-Music：安装窗里的插件 id 就是它的目录 id */
   mossmusic: "moss-music",
+  aceflash: "ace-flash-local",
+  acestep: "ace-step-local",
+  stemsep: "stem-sep-local",
+  audiorestore: "audio-restore-local",
+  audiomidi: "audio-midi-local",
   remotion: "remotion",
   /* Paseo 手机接管：安装窗里的插件 id 就是它的目录 id */
   paseo: "paseo-remote",
@@ -1521,6 +1531,11 @@ const PLUGIN_VRAM_KNOWN_KINDS = {
   h3: "minimax-h3",
   /* MOSS-Music（本地音乐理解）：门槛 24G（真源 plugins/vram-gate.js） */
   mossmusic: "moss-music",
+  aceflash: "ace-flash-local",
+  acestep: "ace-step-local",
+  stemsep: "stem-sep-local",
+  audiorestore: "audio-restore-local",
+  audiomidi: "audio-midi-local",
 };
 /** 本次运行的「显示不支持的插件」开关（默认关；不落盘，重启即回默认） */
 let _showUnsupportedPlugins = false;
@@ -2057,6 +2072,11 @@ function repaintPluginCard(card, item) {
     mossimage: refreshMossImagePluginCard,
     imageupscale: refreshImageUpscalePluginCard,
     mossmusic: refreshMossMusicPluginCard,
+    aceflash: (root) => refreshBackendPluginCard(root, BACKEND_PLUGIN_SPECS.aceflash),
+    acestep: (root) => refreshBackendPluginCard(root, BACKEND_PLUGIN_SPECS.acestep),
+    stemsep: (root) => refreshBackendPluginCard(root, BACKEND_PLUGIN_SPECS.stemsep),
+    audiorestore: (root) => refreshBackendPluginCard(root, BACKEND_PLUGIN_SPECS.audiorestore),
+    audiomidi: (root) => refreshBackendPluginCard(root, BACKEND_PLUGIN_SPECS.audiomidi),
     paseo: refreshPaseoPluginCard,
     blender: refreshBlenderPluginCard,
   };
@@ -2476,6 +2496,13 @@ async function openAppPluginsDialog() {
       /* MOSS-Music：控制台开 / 关、启停后端都会广播 consoleChanged，卡片据它重画 */
       offs.push(...bindMossMusicProgress(card));
       refreshMossMusicPluginCard(card);
+    } else if (["aceflash", "acestep", "stemsep", "audiorestore", "audiomidi"].includes(item.kind || item.handler)) {
+      const k = item.kind || item.handler;
+      const cap = k.charAt(0).toUpperCase() + k.slice(1);
+      if (window.api && typeof window.api["on" + cap + "ConsoleChanged"] === "function") {
+        offs.push(window.api["on" + cap + "ConsoleChanged"](() => refreshBackendPluginCard(card, BACKEND_PLUGIN_SPECS[k])));
+      }
+      refreshBackendPluginCard(card, BACKEND_PLUGIN_SPECS[k]);
     } else if (item.kind === "paseo" || item.handler === "paseo") {
       /* Paseo 手机接管：控制台窗开/关都会广播 consoleChanged，卡片据它重画状态行 */
       if (window.api && window.api.paseoRemoteOnConsoleChanged) {

@@ -749,6 +749,11 @@ function openSettingsBody() {
         empty: I18n.t("暂无视频 API 服务商，点右上「＋ 添加 API」新建"),
       },
       {
+        kind: "tts",
+        title: I18n.t("语音模型"),
+        empty: I18n.t("暂无语音 API 服务商，点右上「＋ 添加 API」或「＋ 添加平台」接入"),
+      },
+      {
         kind: "music",
         title: I18n.t("音乐模型"),
         empty: I18n.t("暂无音乐模型服务商，可点击上方内置预设或「＋ 添加」新建"),
@@ -759,6 +764,7 @@ function openSettingsBody() {
       if (typeof primaryKindOfProvider === "function") return primaryKindOfProvider(S.config, p);
       const t = String((p && p.type) || "").toLowerCase();
       if (t.startsWith("video_")) return "video";
+      if (t.startsWith("tts_")) return "tts";
       if (t.startsWith("music_")) return "music";
       if (t.startsWith("image_")) return "image";
       return "text";
@@ -1051,6 +1057,221 @@ function openSettingsBody() {
           hydrateVideoPlatformCacheFromConfig(platformItems);
           drawBoundAccounts();
           if (platformItems.length) void probeBoundAccounts(false);
+
+          groupsWrap.appendChild(sec);
+          continue;
+        }
+        if (cat.kind === "tts") {
+          const ttsApiItems = items.filter(({ p }) => !isTtsPlatformType(p.type));
+          const ttsPlatformItems = items.filter(({ p }) => isTtsPlatformType(p.type));
+          const gCount = document.createElement("span");
+          gCount.className = "prov-group-count";
+          gCount.textContent = ttsApiItems.length + " API";
+          gHead.appendChild(gCount);
+
+          const actions = document.createElement("div");
+          actions.className = "prov-group-actions";
+          const gAddApi = document.createElement("button");
+          gAddApi.type = "button";
+          gAddApi.className = "mini prov-add-api-btn";
+          gAddApi.textContent = I18n.t("＋ 添加 API");
+          gAddApi.title = I18n.t("添加自定义 OpenAI 兼容语音 API 服务商");
+          gAddApi.onclick = () =>
+            addProviderDialog({
+              kind: "tts",
+              mode: "manual",
+              defaultType: "tts_custom",
+              ttsScope: "api",
+            });
+          const gAddPlat = document.createElement("button");
+          gAddPlat.type = "button";
+          gAddPlat.className = "mini primary prov-add-platform-btn";
+          gAddPlat.textContent = I18n.t("＋ 添加平台");
+          gAddPlat.title = I18n.t("绑定火山豆包 / MiniMax（API & MCP） / 阿里云百炼 / 腾讯云 / 科大讯飞 / 阶跃星辰等语音平台账号");
+          gAddPlat.onclick = () => openTtsPlatformHubDialog();
+          actions.appendChild(gAddApi);
+          actions.appendChild(gAddPlat);
+          gHead.appendChild(actions);
+          sec.appendChild(gHead);
+
+          /* 上区：API 服务商网格（自定义 OpenAI 兼容 TTS API） */
+          const apiSubHead = document.createElement("div");
+          apiSubHead.className = "prov-sub-head";
+          const apiSubTitle = document.createElement("span");
+          apiSubTitle.className = "prov-sub-title";
+          apiSubTitle.textContent = I18n.t("API");
+          const apiSubCount = document.createElement("span");
+          apiSubCount.className = "prov-sub-count";
+          apiSubCount.textContent = ttsApiItems.length + I18n.t(" 家");
+          apiSubHead.appendChild(apiSubTitle);
+          apiSubHead.appendChild(apiSubCount);
+          sec.appendChild(apiSubHead);
+
+          const grid = document.createElement("div");
+          grid.className = "prov-tiles";
+          ttsApiItems.forEach(({ p, idx }) => grid.appendChild(provTile(p, idx)));
+          if (!ttsApiItems.length) {
+            const empty = document.createElement("div");
+            empty.className = "settings-hint";
+            empty.style.margin = "0";
+            empty.textContent = cat.empty;
+            grid.appendChild(empty);
+          }
+          sec.appendChild(grid);
+
+          /* 分界线 */
+          const divider = document.createElement("div");
+          divider.className = "prov-sub-divider";
+          sec.appendChild(divider);
+
+          /* 下区：账号绑定（对齐视频标准，展示已绑定的语音平台账号） */
+          const acctSubHead = document.createElement("div");
+          acctSubHead.className = "prov-sub-head";
+          const acctSubTitle = document.createElement("span");
+          acctSubTitle.className = "prov-sub-title";
+          acctSubTitle.textContent = I18n.t("账号绑定");
+          const acctSubCount = document.createElement("span");
+          acctSubCount.className = "prov-sub-count";
+          acctSubCount.textContent = "0 " + I18n.t("个已绑定");
+          const acctRefreshBtn = document.createElement("button");
+          acctRefreshBtn.type = "button";
+          acctRefreshBtn.className = "mini prov-acct-refresh-btn";
+          acctRefreshBtn.textContent = "↻ " + I18n.t("刷新状态");
+          acctRefreshBtn.title = I18n.t("重新校验已绑定的语音平台账号状态");
+          acctSubHead.appendChild(acctSubTitle);
+          acctSubHead.appendChild(acctSubCount);
+          acctSubHead.appendChild(acctRefreshBtn);
+          sec.appendChild(acctSubHead);
+
+          const acctList = document.createElement("div");
+          acctList.className = "prov-acct-list";
+          sec.appendChild(acctList);
+
+          let probingCount = 0;
+          const drawBoundAccounts = () => {
+            acctList.innerHTML = "";
+            const bound = [];
+            for (const { p } of ttsPlatformItems) {
+              const cached = _ttsPlatformStatusCache.get(p.id);
+              const st = cached && cached.st;
+              if (st && (st.loggedIn || st.expired)) bound.push({ p, st });
+            }
+            if (!bound.length && probingCount > 0) {
+              acctSubCount.textContent = I18n.t("检测中…");
+              gCount.textContent = ttsApiItems.length + " API · " + I18n.t("检测中…");
+              const emptyAcct = document.createElement("div");
+              emptyAcct.className = "settings-hint prov-acct-empty";
+              emptyAcct.textContent = I18n.t("正在检测已绑定的语音平台账号…");
+              acctList.appendChild(emptyAcct);
+              return;
+            }
+            acctSubCount.textContent = bound.length + " " + I18n.t("个已绑定");
+            gCount.textContent =
+              ttsApiItems.length + " API · " + bound.length + " " + I18n.t("账号");
+            if (!bound.length) {
+              const emptyAcct = document.createElement("div");
+              emptyAcct.className = "settings-hint prov-acct-empty";
+              emptyAcct.textContent = I18n.t(
+                "暂无已绑定的语音平台账号，点右上「＋ 添加平台」绑定豆包 / MiniMax / 百炼 / 腾讯 / 讯飞 / 阶跃等语音平台",
+              );
+              acctList.appendChild(emptyAcct);
+              return;
+            }
+            for (const { p, st } of bound) {
+              const row = document.createElement("div");
+              row.className =
+                "prov-acct-row" +
+                (st.expired ? " is-warn" : "") +
+                (p.disabled ? " is-off" : "");
+              row.dataset.providerId = p.id || "";
+
+              const dot = document.createElement("span");
+              dot.className = "prov-acct-dot " + (st.expired ? "is-warn" : "is-on");
+              row.appendChild(dot);
+
+              const info = document.createElement("div");
+              info.className = "prov-acct-info";
+              const nameEl = document.createElement("div");
+              nameEl.className = "prov-acct-name";
+              nameEl.textContent = p.name || p.type;
+              info.appendChild(nameEl);
+
+              const tMeta = TTS_PLATFORM_META[p.type] || {};
+              const metaParts = [];
+              if (st.account && st.account.name) metaParts.push(String(st.account.name));
+              if (st.account && st.account.tier) metaParts.push(String(st.account.tier));
+              metaParts.push(st.authMode === "mcp" ? "MCP" : tMeta.modeTag || "API");
+              if (st.expired) metaParts.push(I18n.t("授权已过期"));
+              if (p.disabled) metaParts.push(I18n.t("已停用"));
+              const metaEl = document.createElement("div");
+              metaEl.className = "prov-acct-meta";
+              metaEl.textContent = metaParts.join(" · ");
+              info.appendChild(metaEl);
+              row.appendChild(info);
+
+              const pillsWrap = document.createElement("div");
+              pillsWrap.className = "prov-acct-quotas";
+              appendTtsStatusPills(pillsWrap, p, st);
+              row.appendChild(pillsWrap);
+
+              const setBtn = document.createElement("button");
+              setBtn.type = "button";
+              setBtn.className = "mini prov-acct-set-btn";
+              setBtn.textContent = I18n.t("设置");
+              setBtn.title = I18n.t("查看账号详情、状态校验或解除绑定");
+              setBtn.onclick = () => openTtsAccountDetailDialog(p);
+              row.appendChild(setBtn);
+
+              acctList.appendChild(row);
+            }
+          };
+
+          const probeBoundAccounts = async (forceRefresh) => {
+            if (!ttsPlatformItems.length) {
+              drawBoundAccounts();
+              return;
+            }
+            const toProbe = [];
+            for (const { p } of ttsPlatformItems) {
+              const cached = _ttsPlatformStatusCache.get(p.id);
+              if (!forceRefresh && cached && Date.now() - cached.fetchedAt < 30000) continue;
+              toProbe.push(p);
+            }
+            if (!toProbe.length) {
+              drawBoundAccounts();
+              return;
+            }
+            probingCount = toProbe.length;
+            if (forceRefresh) {
+              acctRefreshBtn.disabled = true;
+              acctRefreshBtn.textContent = I18n.t("刷新中…");
+            } else {
+              acctRefreshBtn.disabled = false;
+              acctRefreshBtn.textContent = I18n.t("同步中…");
+            }
+            drawBoundAccounts();
+            try {
+              const jobs = toProbe.map((p) =>
+                fetchTtsPlatformStatus(p, !!forceRefresh).finally(() => {
+                  probingCount = Math.max(0, probingCount - 1);
+                  drawBoundAccounts();
+                }),
+              );
+              await Promise.allSettled(jobs);
+              if (forceRefresh) toast(I18n.t("语音平台账号状态已刷新"), "ok");
+            } finally {
+              probingCount = 0;
+              acctRefreshBtn.disabled = false;
+              acctRefreshBtn.textContent = "↻ " + I18n.t("刷新状态");
+              drawBoundAccounts();
+            }
+          };
+          acctRefreshBtn.onclick = () => {
+            void probeBoundAccounts(true);
+          };
+          hydrateTtsPlatformCacheFromConfig(ttsPlatformItems);
+          drawBoundAccounts();
+          if (ttsPlatformItems.length) void probeBoundAccounts(false);
 
           groupsWrap.appendChild(sec);
           continue;
@@ -3070,73 +3291,54 @@ function openSettingsBody() {
     }
   }
 
-  /* ── H3 视频参考端子默认数量（作用于内置 R2V 与自建 R2V 工作流） ── */
-  {
-    const sec = document.createElement("div");
-    sec.className = "settings-sec";
-    const secTitle = document.createElement("div");
-    secTitle.className = "settings-sec-title";
-    secTitle.textContent = I18n.t("H3 视频参考端子默认数量");
-    settingsTipBeside(
-      secTitle,
-      I18n.t("调整画布上「视频生成（H3）」R2V 多参考与兼容自建工作流默认展示的参考图 / 视频 / 音频输入端子数（如需要一次接入 10 张参考图可调高此处；未单独覆盖的节点会实时跟随生效）。"),
-      "H3 参考端子设置",
-    );
-    sec.appendChild(secTitle);
-
-    const clampNum = (raw, hi, def) => {
-      const n = Number(raw);
-      return raw !== "" && raw != null && Number.isFinite(n) ? Math.max(0, Math.min(hi, Math.round(n))) : def;
-    };
-    const mkSlotRow = (label, cfgKey, hi, def) => {
-      const row = document.createElement("div");
-      row.className = "n-field";
-      row.style.flexDirection = "row";
-      row.style.alignItems = "center";
-      row.style.gap = "8px";
-      row.appendChild(document.createTextNode(I18n.t(label)));
-      const inp = document.createElement("input");
-      inp.type = "number";
-      inp.min = "0";
-      inp.max = String(hi);
-      inp.step = "1";
-      inp.style.width = "96px";
-      inp.value = String(clampNum(S.config && S.config[cfgKey], hi, def));
-      const commit = (repaint) => {
-        if (!S.config) S.config = {};
-        S.config[cfgKey] = clampNum(inp.value, hi, def);
-        if (repaint) inp.value = String(S.config[cfgKey]);
-        if (S.wf && Array.isArray(S.wf.nodes)) {
-          let dirtyCanvas = false;
-          for (const n of S.wf.nodes) {
-            if (!n || n.kind !== "video_gen") continue;
-            if (typeof isCustomVideoGen === "function" && isCustomVideoGen(n)) {
-              if (typeof syncVideoGenCustomRefSlots === "function" && syncVideoGenCustomRefSlots(n)) dirtyCanvas = true;
-            } else {
-              if (typeof pruneVideoGenBuiltinWires === "function") pruneVideoGenBuiltinWires(n);
-              if (typeof ensureVideoGenHeightFitsPorts === "function") ensureVideoGenHeightFitsPorts(n);
-              dirtyCanvas = true;
-            }
-          }
-          if (dirtyCanvas && typeof scheduleSave === "function") scheduleSave();
-        }
-        settingsSaved(repaint ? 0 : 400);
-        if (repaint && typeof renderCanvas === "function") renderCanvas();
-      };
-      inp.oninput = () => commit(false);
-      inp.onchange = () => commit(true);
-      row.appendChild(inp);
-      sec.appendChild(row);
-    };
-    mkSlotRow("默认参考图端子数（0–20）：", "h3RefImgSlots", 20, 9);
-    mkSlotRow("默认参考视频端子数（0–6）：", "h3RefVidSlots", 6, 3);
-    mkSlotRow("默认参考音频端子数（0–6）：", "h3RefAudSlots", 6, 3);
-    body.appendChild(sec);
-  }
-
   /* 很少用的小节沉底：配置数据目录 → 画布备份 → 网络 → 错误与崩溃日志 */
   for (const k of tailOrder) {
     if (tailSecs[k]) body.appendChild(tailSecs[k]);
+  }
+
+  /* ── 界面语言（从顶栏移至设置倒数第二项，手动更新之前）── */
+  {
+    const sec = document.createElement("div");
+    sec.className = "settings-sec";
+    sec.id = "setLocaleSec";
+    const secTitle = document.createElement("div");
+    secTitle.className = "settings-sec-title";
+    secTitle.textContent = I18n.t("界面语言");
+    sec.appendChild(secTitle);
+
+    const f = document.createElement("label");
+    f.className = "n-field";
+    const sel = document.createElement("select");
+    sel.id = "setLocaleSelect";
+    const curLoc =
+      (typeof I18n !== "undefined" && typeof I18n.getLocale === "function"
+        ? I18n.getLocale()
+        : (S.config && S.config.locale)) === "en"
+        ? "en"
+        : "zh";
+    [
+      ["zh", "简体中文"],
+      ["en", "English"],
+    ].forEach(([val, label]) => {
+      const opt = document.createElement("option");
+      opt.value = val;
+      opt.textContent = label;
+      if (curLoc === val) opt.selected = true;
+      sel.appendChild(opt);
+    });
+    sel.onchange = () => {
+      const next = sel.value === "en" ? "en" : "zh";
+      if (typeof applyLocale === "function") applyLocale(next, true);
+    };
+    f.appendChild(sel);
+    sec.appendChild(f);
+
+    const hint = document.createElement("div");
+    hint.className = "n-hint";
+    hint.textContent = I18n.t("智能会话与节点的回复语言会跟随此设置");
+    sec.appendChild(hint);
+
+    body.appendChild(sec);
   }
 
   /* ── 手动更新（设置最底部，整页最后一项）──
@@ -3565,6 +3767,14 @@ function klingMcpChannelOf(prov) {
 
 /* 中国主流 AIGC 视频平台 MCP 通道定义（全部面向中国境内直连，与 aigc-mcp-platforms.js 同步） */
 const AIGC_MCP_CHANNEL_MAP = {
+  video_bailian_mcp: [
+    { id: "cn", name: "国内站（bailian-cli · OAuth 免 Key）", host: "bailian.console.aliyun.com", baseUrl: "" },
+    { id: "global", name: "国际站（bailian-cli · OAuth 免 Key）", host: "modelstudio.console.alibabacloud.com", baseUrl: "" },
+  ],
+  video_minimax_mcp: [
+    { id: "cn", name: "国内站（mmx-cli · OAuth 免 Key）", host: "account.minimaxi.com", baseUrl: "" },
+    { id: "global", name: "国际站（mmx-cli · OAuth 免 Key）", host: "account.minimax.io", baseUrl: "" },
+  ],
   video_libtv_mcp: [
     { id: "cn", name: "LibTV 官方（国内）", host: "mcp.liblib.tv", baseUrl: "https://mcp.liblib.tv/mcp" },
   ],
@@ -3575,7 +3785,8 @@ const AIGC_MCP_CHANNEL_MAP = {
     { id: "cn", name: "Vidu 中国站", host: "service.vidu.cn", baseUrl: "https://service.vidu.cn/vidu/mcp" },
   ],
   video_jimeng_mcp: [
-    { id: "ark", name: "火山方舟官方 API（推荐）", host: "ark.cn-beijing.volces.com", baseUrl: "https://ark.cn-beijing.volces.com/api/v3" },
+    { id: "ark_cli", name: "火山方舟官方 CLI（arkcli · SSO 免 Key）", host: "local-cli", baseUrl: "" },
+    { id: "ark", name: "火山方舟官方 API", host: "ark.cn-beijing.volces.com", baseUrl: "https://ark.cn-beijing.volces.com/api/v3" },
     { id: "remote_mcp", name: "远程 MCP URL（火山 MCP 广场 / 自建）", host: "custom-mcp", baseUrl: "" },
     { id: "cli", name: "本机即梦画布 CLI（dreamina-canvas）", host: "local-cli", baseUrl: "" },
   ],
@@ -3590,16 +3801,49 @@ const AIGC_MCP_CHANNEL_MAP = {
 };
 
 function isOAuthOnlyVideoType(t) {
-  return t === "video_kling_mcp" || t === "video_libtv_mcp" || t === "video_tapnow_mcp";
+  return (
+    t === "video_bailian_mcp" ||
+    t === "video_minimax_mcp" ||
+    t === "video_kling_mcp" ||
+    t === "video_libtv_mcp" ||
+    t === "video_tapnow_mcp"
+  );
 }
 function isOAuthOnlyMusicType(t) {
   return t === "music_suno_mcp";
+}
+function isMcpTtsType(t) {
+  return String(t || "").trim().toLowerCase() === "tts_minimax_mcp";
+}
+function isCliTtsType(t) {
+  const s = String(t || "").trim().toLowerCase();
+  return (
+    s === "tts_bailian" ||
+    s === "tts_volc" ||
+    s === "tts_minimax_mcp" ||
+    s === "tts_minimax" ||
+    s === "tts_tencent"
+  );
+}
+function isTtsPlatformType(t) {
+  const s = String(t || "").trim().toLowerCase();
+  return (
+    s === "tts_volc" ||
+    s === "tts_minimax" ||
+    s === "tts_minimax_mcp" ||
+    s === "tts_bailian" ||
+    s === "tts_tencent" ||
+    s === "tts_iflytek" ||
+    s === "tts_stepfun"
+  );
 }
 function isMcpMusicType(t) {
   return t === "music_suno_mcp";
 }
 function isMcpVideoType(t) {
   return (
+    t === "video_bailian_mcp" ||
+    t === "video_minimax_mcp" ||
     t === "video_kling_mcp" ||
     t === "video_libtv_mcp" ||
     t === "video_runninghub_mcp" ||
@@ -3758,6 +4002,51 @@ const BUILTIN_VIDEO_PRESETS = [
     ],
   },
   {
+    id: "preset-bailian-mcp",
+    name: "阿里云百炼 · HappyWan（官方 CLI）",
+    shortName: "阿里云百炼 CLI",
+    type: "video_bailian_mcp",
+    api: "bailian-cli",
+    baseUrl: "",
+    videoChannel: "cn",
+    models: [
+      { id: "happywan", api: "bailian-cli" },
+      { id: "happywan-prime", api: "bailian-cli" },
+      { id: "wan3.0-video", api: "bailian-cli" },
+      { id: "qwen-image-3.0", api: "bailian-cli" },
+      { id: "qwen-audio-3.1-tts-flash", api: "bailian-cli" },
+      { id: "qwen-audio-3.1-tts-plus", api: "bailian-cli" },
+      { id: "qwen-audio-3.1-tts-next", api: "bailian-cli" },
+      { id: "qwen-audio-3.0-tts-plus", api: "bailian-cli" },
+      { id: "qwen-audio-3.0-tts-flash", api: "bailian-cli" },
+      { id: "qwen3-tts-flash", api: "bailian-cli" },
+      { id: "cosyvoice-v3.5-plus", api: "bailian-cli" },
+      { id: "cosyvoice-v3.5-flash", api: "bailian-cli" },
+      { id: "cosyvoice-v3-plus", api: "bailian-cli" },
+      { id: "cosyvoice-v3-flash", api: "bailian-cli" },
+      { id: "cosyvoice-v2", api: "bailian-cli" },
+    ],
+  },
+  {
+    id: "preset-minimax-mcp",
+    name: "MiniMax · 海螺视频（官方 CLI）",
+    shortName: "MiniMax CLI",
+    type: "video_minimax_mcp",
+    api: "mmx-cli",
+    baseUrl: "",
+    videoChannel: "cn",
+    models: [
+      { id: "MiniMax-H3", api: "mmx-cli" },
+      { id: "MiniMax-Hailuo-2.3", api: "mmx-cli" },
+      { id: "MiniMax-H3-Image", api: "mmx-cli" },
+      { id: "speech-2.8-hd", api: "mmx-cli" },
+      { id: "speech-2.8-turbo", api: "mmx-cli" },
+      { id: "speech-2.6-hd", api: "mmx-cli" },
+      { id: "speech-2.6-turbo", api: "mmx-cli" },
+      { id: "speech-02-hd", api: "mmx-cli" },
+    ],
+  },
+  {
     id: "preset-magi2-cn",
     name: "MAGI-2（Sand.ai 国内）",
     shortName: "MAGI-2（国内）",
@@ -3768,6 +4057,1223 @@ const BUILTIN_VIDEO_PRESETS = [
     models: [{ id: "magi-2", api: "sandai-v2" }],
   },
 ];
+
+/* ── 中国境内 6 大云端配音（TTS）服务商内置预设（官方 CLI 免 Key 优先） ── */
+const BUILTIN_TTS_PRESETS = [
+  {
+    id: "preset-tts-volc",
+    name: "火山引擎 · 豆包语音（arkcli）",
+    shortName: "火山豆包语音",
+    type: "tts_volc",
+    api: "ark-cli",
+    baseUrl: "https://openspeech.bytedance.com",
+    ttsChannel: "cli",
+    ttsResourceId: "seed-tts-2.0",
+    models: [
+      { id: "doubao-seed-tts-2.0", api: "ark-cli" },
+      { id: "seed-tts-2.0", api: "ark-cli" },
+      { id: "doubao-seed-audio-1-5-261128", api: "ark-cli" },
+    ],
+  },
+  {
+    id: "preset-tts-minimax",
+    name: "MiniMax · 海螺语音 API",
+    shortName: "MiniMax 语音",
+    type: "tts_minimax",
+    api: "mmx-cli",
+    baseUrl: "https://api.minimaxi.com",
+    ttsChannel: "cli",
+    models: [
+      { id: "speech-2.8-hd", api: "mmx-cli" },
+      { id: "speech-2.8-turbo", api: "mmx-cli" },
+      { id: "speech-2.6-hd", api: "mmx-cli" },
+      { id: "speech-2.6-turbo", api: "mmx-cli" },
+      { id: "speech-02-hd", api: "mmx-cli" },
+    ],
+  },
+  {
+    id: "preset-tts-minimax-mcp",
+    name: "MiniMax · 海螺语音（mmx CLI）",
+    shortName: "MiniMax 语音",
+    type: "tts_minimax_mcp",
+    api: "mmx-cli",
+    baseUrl: "https://api.minimaxi.com",
+    ttsChannel: "cli",
+    models: [
+      { id: "speech-2.8-hd", api: "mmx-cli" },
+      { id: "speech-2.8-turbo", api: "mmx-cli" },
+      { id: "speech-2.6-hd", api: "mmx-cli" },
+      { id: "speech-2.6-turbo", api: "mmx-cli" },
+    ],
+  },
+  {
+    id: "preset-tts-bailian",
+    name: "阿里云百炼 · CosyVoice / Qwen-TTS（bl CLI）",
+    shortName: "阿里云百炼 TTS",
+    type: "tts_bailian",
+    api: "bailian-cli",
+    baseUrl: "https://dashscope.aliyuncs.com",
+    ttsChannel: "cli",
+    models: [
+      { id: "qwen-audio-3.1-tts-flash", api: "bailian-cli" },
+      { id: "qwen-audio-3.1-tts-plus", api: "bailian-cli" },
+      { id: "qwen-audio-3.1-tts-next", api: "bailian-cli" },
+      { id: "qwen-audio-3.0-tts-plus", api: "bailian-cli" },
+      { id: "qwen-audio-3.0-tts-flash", api: "bailian-cli" },
+      { id: "qwen3-tts-flash", api: "bailian-cli" },
+      { id: "cosyvoice-v3.5-plus", api: "bailian-cli" },
+      { id: "cosyvoice-v3.5-flash", api: "bailian-cli" },
+      { id: "cosyvoice-v3-plus", api: "bailian-cli" },
+      { id: "cosyvoice-v3-flash", api: "bailian-cli" },
+      { id: "cosyvoice-v2", api: "bailian-cli" },
+    ],
+  },
+  {
+    id: "preset-tts-tencent",
+    name: "腾讯云 · 语音合成（tccli）",
+    shortName: "腾讯云 TTS",
+    type: "tts_tencent",
+    api: "tccli",
+    baseUrl: "https://tts.tencentcloudapi.com",
+    ttsChannel: "cli",
+    ttsRegion: "ap-beijing",
+    models: [
+      { id: "tencent-tts-llm", api: "tccli" },
+      { id: "tencent-tts-standard", api: "tccli" },
+    ],
+  },
+  {
+    id: "preset-tts-iflytek",
+    name: "科大讯飞 · 星火超拟人语音",
+    shortName: "讯飞星火 TTS",
+    type: "tts_iflytek",
+    api: "iflytek-tts",
+    baseUrl: "wss://cbm01.cn-huabei-1.xf-yun.com/v1/private/mcd9m97e6",
+    models: [
+      { id: "spark-super-tts", api: "iflytek-tts" },
+      { id: "xfyun-tts-v2", api: "iflytek-tts" },
+    ],
+  },
+  {
+    id: "preset-tts-stepfun",
+    name: "阶跃星辰 · Step-TTS",
+    shortName: "阶跃星辰 TTS",
+    type: "tts_stepfun",
+    api: "stepfun-tts",
+    baseUrl: "https://api.stepfun.com/v1",
+    models: [
+      { id: "step-tts-2", api: "stepfun-tts" },
+      { id: "step-tts-mini", api: "stepfun-tts" },
+      { id: "step-tts-vivid", api: "stepfun-tts" },
+    ],
+  },
+];
+
+const TTS_PLATFORM_META = {
+  tts_volc: {
+    unit: "额度",
+    cliTool: "arkcli",
+    modeTag: "官方 CLI (arkcli)",
+    apiKeyUrl: "https://console.volcengine.com/speech/app",
+    consoleUrl: "https://console.volcengine.com/ark",
+    keyUrl: "https://console.volcengine.com/speech/app",
+    apiKeyLabel: "打开控制台 ↗",
+    desc: "通过火山方舟官方 arkcli 浏览器 SSO 登录（免 API Key，可自动借用 ve login），支持实时查询套餐额度与免费 Token 余额。",
+    keyPlaceholder: "",
+  },
+  tts_minimax: {
+    unit: "额度",
+    cliTool: "mmx",
+    modeTag: "官方 CLI (mmx)",
+    apiKeyUrl: "https://platform.minimaxi.com/user-center/basic-information/interface-key",
+    apiKeyUrlGlobal: "https://platform.minimax.io/user-center/basic-information/interface-key",
+    consoleUrl: "https://platform.minimaxi.com",
+    keyUrl: "https://platform.minimaxi.com/user-center/basic-information/interface-key",
+    apiKeyLabel: "打开控制台 ↗",
+    desc: "通过 MiniMax 官方 mmx-cli 设备码 OAuth 登录（免 API Key），支持实时查询 Token Plan 额度与余额。",
+    keyPlaceholder: "",
+  },
+  tts_minimax_mcp: {
+    unit: "额度",
+    cliTool: "mmx",
+    modeTag: "官方 CLI (mmx)",
+    apiKeyUrl: "https://platform.minimaxi.com/user-center/basic-information/interface-key",
+    apiKeyUrlGlobal: "https://platform.minimax.io/user-center/basic-information/interface-key",
+    consoleUrl: "https://platform.minimaxi.com",
+    keyUrl: "https://platform.minimaxi.com/user-center/basic-information/interface-key",
+    apiKeyLabel: "打开控制台 ↗",
+    desc: "通过 MiniMax 官方 mmx-cli 浏览器 OAuth 设备码授权（免 API Key），直连国内/国际站并实时同步 Token Plan 额度。",
+    keyPlaceholder: "",
+  },
+  tts_bailian: {
+    unit: "额度",
+    cliTool: "bl",
+    modeTag: "官方 CLI (bl)",
+    apiKeyUrl: "https://bailian.console.aliyun.com/?tab=model#/api-key",
+    consoleUrl: "https://bailian.console.aliyun.com",
+    keyUrl: "https://bailian.console.aliyun.com/?tab=model#/api-key",
+    apiKeyLabel: "打开控制台 ↗",
+    desc: "通过阿里云百炼官方 bailian-cli (bl) 浏览器 OAuth 登录（免 API Key），支持实时查询免费额度与近 7 天账单用量。",
+    keyPlaceholder: "",
+  },
+  tts_tencent: {
+    unit: "元",
+    cliTool: "tccli",
+    modeTag: "官方 CLI (tccli)",
+    apiKeyUrl: "https://console.cloud.tencent.com/cam/capi",
+    consoleUrl: "https://console.cloud.tencent.com/expense/overview",
+    keyUrl: "https://console.cloud.tencent.com/cam/capi",
+    apiKeyLabel: "打开控制台 ↗",
+    desc: "通过腾讯云官方 tccli 浏览器 OAuth 登录（免 API Key，自动拉起浏览器授权），实时查询账户现金余额与赠送金（元）。",
+    keyPlaceholder: "可选：留空走浏览器 OAuth，企业账号可填 CAM SSO URL",
+  },
+  tts_iflytek: {
+    modeTag: "官方 API（暂无 CLI）",
+    apiKeyUrl: "https://console.xfyun.cn/app/myapp",
+    consoleUrl: "https://console.xfyun.cn/app/myapp",
+    keyUrl: "https://console.xfyun.cn/app/myapp",
+    apiKeyLabel: "获取讯飞凭据 ↗",
+    desc: "科大讯飞官方暂未发布 TTS/账单 CLI，保留官方 WebSocket HMAC API 接入。需 AppID + API Key + API Secret。",
+    keyPlaceholder: "输入 API Key",
+  },
+  tts_stepfun: {
+    modeTag: "官方 API（暂无 CLI）",
+    apiKeyUrl: "https://platform.stepfun.com/interface-key",
+    consoleUrl: "https://platform.stepfun.com/interface-key",
+    keyUrl: "https://platform.stepfun.com/interface-key",
+    apiKeyLabel: "获取阶跃 Key ↗",
+    desc: "阶跃星辰官方暂未发布语音/账单 CLI，保留官方 OpenAI 兼容 API 接入。",
+    keyPlaceholder: "输入 StepFun API Key",
+  },
+};
+
+function resolveProviderApiKeyUrl(type, channelOrBaseUrl) {
+  const t = String(type || "").trim();
+  const hint = String(channelOrBaseUrl || "").trim().toLowerCase();
+  const isGlobal = hint === "global" || hint.includes("minimax.io");
+  const tMeta = TTS_PLATFORM_META[t];
+  if (tMeta && (tMeta.apiKeyUrl || tMeta.keyUrl)) {
+    const url = isGlobal && tMeta.apiKeyUrlGlobal ? tMeta.apiKeyUrlGlobal : (tMeta.apiKeyUrl || tMeta.keyUrl);
+    return { url, label: tMeta.apiKeyLabel || "获取凭据 ↗" };
+  }
+  const vMeta = VIDEO_PLATFORM_META[t];
+  if (vMeta && vMeta.apiKeyUrl) {
+    const url = isGlobal && vMeta.apiKeyUrlGlobal ? vMeta.apiKeyUrlGlobal : vMeta.apiKeyUrl;
+    return { url, label: vMeta.apiKeyLabel || "获取 Key ↗" };
+  }
+  if (t === "video_happywan") {
+    return { url: "https://bailian.console.aliyun.com/?tab=model#/api-key", label: "获取百炼 Key ↗" };
+  }
+  if (t === "video_magi2") {
+    return { url: "https://platform.sandai.cn", label: "获取 MAGI-2 Key ↗" };
+  }
+  return null;
+}
+
+const TTS_PLATFORM_PRESETS = [
+  "preset-tts-volc",
+  "preset-tts-minimax-mcp",
+  "preset-tts-bailian",
+  "preset-tts-tencent",
+  "preset-tts-iflytek",
+  "preset-tts-stepfun",
+]
+  .map((id) => BUILTIN_TTS_PRESETS.find((p) => p.id === id))
+  .filter(Boolean);
+
+const _ttsPlatformStatusCache = new Map();
+let settingsTtsHubRepaint = null;
+
+function findTtsPlatformProvider(preset) {
+  if (!preset) return null;
+  const list = (S.config && Array.isArray(S.config.providers) && S.config.providers) || [];
+  const exact = list.find((x) => x && (x.source === preset.id || x.type === preset.type));
+  if (exact) return exact;
+  if (preset.type === "tts_minimax_mcp") {
+    const mmRest = list.find((x) => x && x.type === "tts_minimax");
+    if (mmRest) return mmRest;
+    return list.find((x) => x && x.type === "video_minimax_mcp") || null;
+  }
+  if (preset.type === "tts_bailian") {
+    return list.find((x) => x && x.type === "video_bailian_mcp") || null;
+  }
+  if (preset.type === "tts_volc") {
+    return list.find((x) => x && x.type === "video_jimeng_mcp" && String(x.videoChannel || "").toLowerCase() === "ark_cli") || null;
+  }
+  return null;
+}
+
+function materializeBuiltinTtsPreset(preset, opts) {
+  const o = opts || {};
+  const name = String(o.name || I18n.t(preset.name)).trim() || preset.name;
+  const prov = {
+    id: typeof uid === "function" ? uid("p") : "p_" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+    name,
+    type: preset.type,
+    baseUrl: String(o.baseUrl || preset.baseUrl || ""),
+    api: preset.api || "tts",
+    source: preset.id,
+    apiKey: String(o.apiKey || "").trim(),
+    models: Array.isArray(preset.models) ? preset.models.map((m) => (typeof m === "string" ? m : m.id)) : [],
+  };
+  if (preset.ttsChannel) prov.ttsChannel = preset.ttsChannel;
+  if (preset.ttsResourceId) prov.ttsResourceId = preset.ttsResourceId;
+  if (preset.ttsRegion) prov.ttsRegion = preset.ttsRegion;
+  for (const k of ["ttsChannel", "ttsAppId", "ttsResourceId", "ttsGroupId", "mcpUrl", "ttsWorkspaceId", "ttsSecretId", "ttsRegion", "ttsApiSecret"]) {
+    if (o[k] !== undefined) prov[k] = String(o[k]).trim();
+  }
+  return prov;
+}
+
+function ensureTtsPlatformProvider(preset, overrides) {
+  const ov = overrides || {};
+  let prov = findTtsPlatformProvider(preset);
+  if (!prov) {
+    prov = materializeBuiltinTtsPreset(preset, ov);
+    if (!S.config) S.config = {};
+    if (!Array.isArray(S.config.providers)) S.config.providers = [];
+    S.config.providers.push(prov);
+    settingsSaved(0);
+    return prov;
+  }
+  let changed = false;
+  for (const k of ["apiKey", "baseUrl", "ttsChannel", "ttsAppId", "ttsResourceId", "ttsGroupId", "mcpUrl", "ttsWorkspaceId", "ttsSecretId", "ttsRegion", "ttsApiSecret"]) {
+    if (ov[k] !== undefined && String(ov[k]) !== String(prov[k] || "")) {
+      prov[k] = String(ov[k]);
+      changed = true;
+    }
+  }
+  if (changed) settingsSaved(0);
+  return prov;
+}
+
+function mergeMissingDefaultTtsModels(prov, extraModels) {
+  if (!prov || typeof prov !== "object") return false;
+  const t = String(prov.type || "").trim().toLowerCase();
+  let presetType = "";
+  if (t.startsWith("tts_")) {
+    presetType = t;
+  } else if (t === "video_bailian_mcp") {
+    presetType = "tts_bailian";
+  } else if (t === "video_minimax_mcp") {
+    presetType = "tts_minimax_mcp";
+  } else if (t === "video_jimeng_mcp" && String(prov.videoChannel || "").trim().toLowerCase() === "ark_cli") {
+    presetType = "tts_volc";
+  } else {
+    return false;
+  }
+  const preset = BUILTIN_TTS_PRESETS.find((x) => x.type === presetType);
+  const defaults = [];
+  if (preset && Array.isArray(preset.models)) {
+    for (const m of preset.models) defaults.push(typeof m === "string" ? m : m.id);
+  }
+  if (Array.isArray(extraModels)) {
+    for (const m of extraModels) {
+      const id = typeof m === "string" ? m : (m && m.id);
+      if (id) defaults.push(String(id));
+    }
+  }
+  if (!defaults.length) return false;
+  if (!Array.isArray(prov.models)) prov.models = [];
+  const existing = new Set(
+    prov.models
+      .map((m) => (typeof m === "string" ? m : (m && m.id) || ""))
+      .filter(Boolean)
+      .map((s) => String(s).trim()),
+  );
+  const useObj = prov.models.length > 0 && typeof prov.models[0] === "object" && prov.models[0] !== null;
+  let changed = false;
+  for (const id of defaults) {
+    const clean = String(id || "").trim();
+    if (!clean || existing.has(clean)) continue;
+    existing.add(clean);
+    prov.models.push(useObj ? { id: clean, api: prov.api || (preset && preset.api) || "tts" } : clean);
+    changed = true;
+  }
+  return changed;
+}
+
+function hydrateTtsPlatformCacheFromConfig(providers) {
+  if (!Array.isArray(providers)) return;
+  let mergedAny = false;
+  for (const item of providers) {
+    const prov = item && item.p ? item.p : item;
+    if (!prov || !prov.id) continue;
+    if (mergeMissingDefaultTtsModels(prov)) mergedAny = true;
+    if (_ttsPlatformStatusCache.has(prov.id)) continue;
+    const ac = prov.acctCache;
+    if (ac && typeof ac === "object" && (ac.loggedIn || ac.expired)) {
+      _ttsPlatformStatusCache.set(prov.id, {
+        st: Object.assign({ ok: true, fromCache: true }, ac),
+        fetchedAt: 0,
+      });
+    }
+  }
+  if (mergedAny && typeof settingsSaved === "function") settingsSaved(0);
+}
+
+function persistTtsPlatformAcctCache(prov, st) {
+  if (prov && st && Array.isArray(st.models) && mergeMissingDefaultTtsModels(prov, st.models)) {
+    if (typeof settingsSaved === "function") settingsSaved(0);
+  }
+  return persistVideoPlatformAcctCache(prov, st);
+}
+
+async function fetchTtsPlatformStatus(prov, forceRefresh) {
+  if (!prov) return null;
+  if (!window.api || typeof window.api.ttsMcpStatus !== "function") {
+    const fallback = {
+      ok: true,
+      loggedIn: false,
+      fallbackNoIpc: true,
+      endpoint: prov.baseUrl || "",
+      models: Array.isArray(prov.models) ? prov.models.slice() : [],
+    };
+    _ttsPlatformStatusCache.set(prov.id, { st: fallback, fetchedAt: Date.now() });
+    return fallback;
+  }
+  try {
+    const st = await window.api.ttsMcpStatus({
+      provider: prov,
+      refresh: !!forceRefresh,
+    });
+    const norm = st || { ok: false, loggedIn: false };
+    _ttsPlatformStatusCache.set(prov.id, { st: norm, fetchedAt: Date.now() });
+    persistTtsPlatformAcctCache(prov, norm);
+    if (norm.loggedIn && Array.isArray(norm.models) && norm.models.length && (!Array.isArray(prov.models) || !prov.models.length)) {
+      prov.models = norm.models.slice();
+      settingsSaved(0);
+    }
+    return norm;
+  } catch (err) {
+    const errMsg = String((err && err.message) || err);
+    const failSt = { ok: false, loggedIn: false, error: errMsg };
+    _ttsPlatformStatusCache.set(prov.id, { st: failSt, fetchedAt: Date.now() });
+    return failSt;
+  }
+}
+
+async function logoutTtsPlatformProvider(prov) {
+  if (!prov) return;
+  if (isCliTtsType(prov.type) && prov.ttsChannel !== "api" && window.api && typeof window.api.ttsCliLogout === "function") {
+    try {
+      await window.api.ttsCliLogout({ provider: prov });
+    } catch {}
+  }
+  let changed = false;
+  for (const k of ["apiKey", "ttsAppId", "ttsSecretId", "ttsApiSecret", "mcpUrl"]) {
+    if (prov[k]) {
+      prov[k] = "";
+      changed = true;
+    }
+  }
+  if (prov.acctCache) {
+    delete prov.acctCache;
+    changed = true;
+  }
+  if (changed) settingsSaved(0);
+  _ttsPlatformStatusCache.set(prov.id, {
+    st: { ok: true, loggedIn: false },
+    fetchedAt: Date.now(),
+  });
+  repaintSettingsProvTiles();
+  if (typeof settingsTtsHubRepaint === "function") {
+    try {
+      settingsTtsHubRepaint();
+    } catch {}
+  }
+}
+
+function appendTtsStatusPills(container, prov, st) {
+  if (st && st.credits && typeof formatVideoPlatformQuotaSummary === "function") {
+    const { pills } = formatVideoPlatformQuotaSummary(prov, st);
+    if (pills && pills.length) {
+      for (const pill of pills) {
+        if (pill.kind === "muted" && !st.credits.balance && !st.credits.free && !st.credits.promo) continue;
+        const el = document.createElement("span");
+        el.className = "prov-quota-pill " + (pill.kind || "muted");
+        el.textContent = pill.text;
+        if (pill.title) el.title = pill.title;
+        container.appendChild(el);
+      }
+    }
+  }
+  const modePill = document.createElement("span");
+  modePill.className = "prov-quota-pill main";
+  modePill.textContent = st && st.authMode === "cli" ? "CLI" : st && st.authMode === "mcp" ? "MCP" : st && st.authMode === "api_fallback" ? "API/MCP" : "API";
+  container.appendChild(modePill);
+
+  const modelCnt = (st && Array.isArray(st.models) && st.models.length) || (prov && Array.isArray(prov.models) && prov.models.length) || 0;
+  if (modelCnt > 0) {
+    const mPill = document.createElement("span");
+    mPill.className = "prov-quota-pill muted";
+    mPill.textContent = modelCnt + I18n.t(" 模型");
+    container.appendChild(mPill);
+  }
+  if (st && st.voiceCount > 0) {
+    const vPill = document.createElement("span");
+    vPill.className = "prov-quota-pill daily";
+    vPill.textContent = st.voiceCount + I18n.t(" 音色");
+    container.appendChild(vPill);
+  }
+}
+
+/* ── 语音平台接入中心（#ttsPlatformDlg · persistent） ── */
+function ensureTtsPlatformDlg() {
+  let host = document.getElementById("ttsPlatformDlg");
+  if (host) return host;
+  host = document.createElement("div");
+  host.id = "ttsPlatformDlg";
+  host.className = "mt-dialog video-platform-dlg";
+  host.tabIndex = -1;
+  host.innerHTML =
+    '<div class="mt-dialog-box video-platform-box" role="dialog" aria-modal="true">' +
+    '<div class="mt-dialog-head"><b id="ttsPlatTitle"></b>' +
+    '<button type="button" class="ov-close-btn" id="ttsPlatCloseX" aria-label="关闭">✕</button>' +
+    "</div>" +
+    '<div class="mt-dialog-body" id="ttsPlatBody"></div>' +
+    '<div class="mt-dialog-foot" id="ttsPlatFoot"></div>' +
+    "</div>";
+  document.body.appendChild(host);
+  const cx = host.querySelector("#ttsPlatCloseX");
+  if (cx) cx.onclick = () => closeTtsPlatformHubDialog();
+  host.addEventListener("keydown", (ev) => {
+    if (ev.key !== "Escape") return;
+    ev.preventDefault();
+    closeTtsPlatformHubDialog();
+  });
+  return host;
+}
+
+function closeTtsPlatformHubDialog() {
+  const host = document.getElementById("ttsPlatformDlg");
+  if (host) host.classList.remove("on");
+  settingsTtsHubRepaint = null;
+  repaintSettingsProvTiles();
+}
+
+function openTtsPlatformHubDialog() {
+  const host = ensureTtsPlatformDlg();
+  const titleEl = host.querySelector("#ttsPlatTitle");
+  const bodyEl = host.querySelector("#ttsPlatBody");
+  const footEl = host.querySelector("#ttsPlatFoot");
+  titleEl.textContent = I18n.t("语音平台接入与账号绑定（API / MCP）");
+
+  const paintHub = () => {
+    hydrateTtsPlatformCacheFromConfig((S.config && S.config.providers) || []);
+    bodyEl.innerHTML = "";
+    const intro = document.createElement("div");
+    intro.className = "settings-hint";
+    intro.style.margin = "0 0 10px";
+    intro.textContent = I18n.t(
+      "已绑定的语音平台会自动显示在外部「账号绑定」列表中。未绑定的平台可在此一键跳转官网获取凭据并直接完成绑定。",
+    );
+    bodyEl.appendChild(intro);
+
+    const list = document.createElement("div");
+    list.className = "vplat-list";
+
+    for (const preset of TTS_PLATFORM_PRESETS) {
+      const meta = TTS_PLATFORM_META[preset.type] || {};
+      const existing = findTtsPlatformProvider(preset);
+      const cached = existing ? _ttsPlatformStatusCache.get(existing.id) : null;
+      const st = cached ? cached.st : null;
+      const isBound = !!(st && st.loggedIn);
+      const isExpired = !!(st && st.expired);
+
+      const card = document.createElement("div");
+      card.className = "vplat-card" + (isBound ? " is-on" : "");
+      card.dataset.platformType = preset.type;
+
+      const head = document.createElement("div");
+      head.className = "vplat-head";
+      const nameWrap = document.createElement("div");
+      nameWrap.className = "vplat-title-wrap";
+      const nameEl = document.createElement("b");
+      nameEl.className = "vplat-name";
+      nameEl.textContent = I18n.t(preset.shortName || preset.name);
+      const modeTag = document.createElement("span");
+      modeTag.className = "vplat-mode-tag";
+      modeTag.textContent = meta.modeTag || "API";
+      nameWrap.append(nameEl, modeTag);
+      head.appendChild(nameWrap);
+
+      const badge = document.createElement("span");
+      badge.className = "vplat-badge " + (isBound ? "is-on" : isExpired ? "is-warn" : "is-off");
+      badge.textContent = isBound
+        ? "✓ " + I18n.t("已绑定")
+        : isExpired
+          ? I18n.t("授权已过期")
+          : I18n.t("未绑定");
+      head.appendChild(badge);
+      card.appendChild(head);
+
+      const desc = document.createElement("div");
+      desc.className = "vplat-desc";
+      desc.textContent = I18n.t(meta.desc || preset.name);
+      card.appendChild(desc);
+
+      if (isBound && existing) {
+        const acctRow = document.createElement("div");
+        acctRow.className = "vplat-logged-row";
+        const acctText = document.createElement("span");
+        acctText.className = "vplat-acct-text";
+        const aParts = [];
+        if (st.account && st.account.name) aParts.push(String(st.account.name));
+        if (st.account && st.account.tier) aParts.push(String(st.account.tier));
+        acctText.textContent = aParts.join(" · ") || I18n.t("账号已绑定");
+        acctRow.appendChild(acctText);
+
+        const qWrap = document.createElement("div");
+        qWrap.className = "prov-acct-quotas";
+        appendTtsStatusPills(qWrap, existing, st);
+        acctRow.appendChild(qWrap);
+        card.appendChild(acctRow);
+
+        const btnRow = document.createElement("div");
+        btnRow.className = "vplat-controls";
+        const detailBtn = document.createElement("button");
+        detailBtn.type = "button";
+        detailBtn.className = "mini primary";
+        detailBtn.textContent = I18n.t("查看详情");
+        detailBtn.onclick = () => openTtsAccountDetailDialog(existing);
+        btnRow.appendChild(detailBtn);
+
+        const linkInfo = resolveProviderApiKeyUrl(existing.type, existing.baseUrl);
+        if (linkInfo) {
+          const consoleBtn = document.createElement("button");
+          consoleBtn.type = "button";
+          consoleBtn.className = "mini";
+          consoleBtn.textContent = I18n.t("官网控制台 ↗");
+          consoleBtn.title = linkInfo.url;
+          consoleBtn.onclick = () => {
+            try {
+              if (window.api && window.api.openExternal) window.api.openExternal(linkInfo.url);
+            } catch {}
+          };
+          btnRow.appendChild(consoleBtn);
+        }
+
+        const logoutBtn = document.createElement("button");
+        logoutBtn.type = "button";
+        logoutBtn.className = "mini";
+        logoutBtn.textContent = I18n.t("解除绑定");
+        logoutBtn.onclick = async () => {
+          logoutBtn.disabled = true;
+          try {
+            await logoutTtsPlatformProvider(existing);
+            toast(I18n.t("已解除绑定：") + (existing.name || preset.shortName), "ok");
+          } finally {
+            logoutBtn.disabled = false;
+          }
+        };
+        btnRow.appendChild(logoutBtn);
+        card.appendChild(btnRow);
+      } else if (isCliTtsType(preset.type)) {
+        const ctrlRow = document.createElement("div");
+        ctrlRow.className = "vplat-controls";
+        ctrlRow.style.flexWrap = "wrap";
+
+        let siteSel = null;
+        if (preset.type === "tts_bailian" || preset.type === "tts_minimax_mcp") {
+          siteSel = document.createElement("select");
+          siteSel.className = "vplat-ch-sel";
+          for (const [v, l] of [["cn", "国内站（OAuth 免 Key）"], ["global", "国际站（OAuth 免 Key）"]]) {
+            const o = document.createElement("option");
+            o.value = v;
+            o.textContent = I18n.t(l);
+            siteSel.appendChild(o);
+          }
+          siteSel.value = existing && (existing.ttsSite === "global" || /minimax\.io|alibabacloud/i.test(String(existing.baseUrl || ""))) ? "global" : "cn";
+          ctrlRow.appendChild(siteSel);
+        }
+
+        let ssoInp = null;
+        if (preset.type === "tts_tencent") {
+          ssoInp = document.createElement("input");
+          ssoInp.type = "text";
+          ssoInp.className = "vplat-key-inp";
+          ssoInp.placeholder = I18n.t("可选：留空走浏览器 OAuth，企业账号可填 CAM SSO URL");
+          ssoInp.value = (existing && existing.ssoUrl) || "";
+          ctrlRow.appendChild(ssoInp);
+        }
+
+        const loginBtn = document.createElement("button");
+        loginBtn.type = "button";
+        loginBtn.className = "mini primary vplat-login-btn";
+        const needsInstall = !!(st && st.cliInstalled === false);
+        loginBtn.textContent = needsInstall ? I18n.t("自动安装并登录") : I18n.t("浏览器登录并接入");
+        ctrlRow.appendChild(loginBtn);
+
+        const cancelBtn = document.createElement("button");
+        cancelBtn.type = "button";
+        cancelBtn.className = "mini";
+        cancelBtn.textContent = I18n.t("取消");
+        cancelBtn.style.display = "none";
+        ctrlRow.appendChild(cancelBtn);
+
+        const linkInfo = resolveProviderApiKeyUrl(preset.type, siteSel ? siteSel.value : "");
+        if (linkInfo) {
+          const consoleBtn = document.createElement("button");
+          consoleBtn.type = "button";
+          consoleBtn.className = "mini vplat-key-link";
+          consoleBtn.textContent = I18n.t("官网控制台 ↗");
+          consoleBtn.title = meta.consoleUrl || linkInfo.url;
+          consoleBtn.onclick = () => {
+            try {
+              if (window.api && window.api.openExternal) window.api.openExternal(meta.consoleUrl || linkInfo.url);
+            } catch {}
+          };
+          ctrlRow.appendChild(consoleBtn);
+        }
+
+        const advBtn = document.createElement("button");
+        advBtn.type = "button";
+        advBtn.className = "mini";
+        advBtn.textContent = I18n.t("高级配置");
+        advBtn.onclick = () => {
+          const p = ensureTtsPlatformProvider(preset, { ttsChannel: "cli" });
+          openProviderConfigDialog(p);
+        };
+        ctrlRow.appendChild(advBtn);
+        card.appendChild(ctrlRow);
+
+        const hintLine = document.createElement("div");
+        hintLine.className = "settings-hint";
+        hintLine.style.margin = "0";
+        hintLine.textContent = (st && st.hint) || "";
+        hintLine.style.display = hintLine.textContent ? "" : "none";
+        card.appendChild(hintLine);
+
+        const errLine = document.createElement("div");
+        errLine.className = "vplat-err";
+        errLine.textContent = (st && st.error) || "";
+        errLine.style.display = errLine.textContent ? "" : "none";
+        card.appendChild(errLine);
+
+        loginBtn.onclick = async () => {
+          const ov = { ttsChannel: "cli" };
+          if (siteSel) ov.ttsSite = siteSel.value;
+          if (ssoInp && ssoInp.value.trim()) ov.ssoUrl = ssoInp.value.trim();
+          const prov = ensureTtsPlatformProvider(preset, ov);
+          loginBtn.disabled = true;
+          const prevLabel = loginBtn.textContent;
+          loginBtn.textContent = needsInstall ? I18n.t("正在安装官方 CLI 并登录…") : I18n.t("等待浏览器授权…");
+          cancelBtn.style.display = "";
+          errLine.style.display = "none";
+          try {
+            if (!window.api || typeof window.api.ttsCliLogin !== "function") {
+              throw new Error(I18n.t("当前版本不支持 CLI OAuth 登录"));
+            }
+            const nextSt = await window.api.ttsCliLogin({
+              provider: prov,
+              ssoUrl: ov.ssoUrl || "",
+            });
+            if (nextSt && nextSt.loggedIn) {
+              _ttsPlatformStatusCache.set(prov.id, { st: nextSt, fetchedAt: Date.now() });
+              persistTtsPlatformAcctCache(prov, nextSt);
+              repaintSettingsProvTiles();
+              paintHub();
+              toast(I18n.t("已通过官方 CLI 接入：") + (prov.name || preset.shortName), "ok");
+            } else {
+              const msg = (nextSt && (nextSt.error || nextSt.message)) || I18n.t("授权未完成");
+              errLine.textContent = msg;
+              errLine.style.display = "";
+              toast(I18n.t("登录失败：") + msg, "err");
+            }
+          } catch (e) {
+            const msg = String((e && e.message) || e);
+            errLine.textContent = msg;
+            errLine.style.display = "";
+            toast(I18n.t("登录失败：") + msg, "err");
+          } finally {
+            loginBtn.disabled = false;
+            loginBtn.textContent = prevLabel;
+            cancelBtn.style.display = "none";
+          }
+        };
+        cancelBtn.onclick = async () => {
+          const prov = findTtsPlatformProvider(preset);
+          if (prov && window.api && typeof window.api.ttsCliCancelLogin === "function") {
+            try { await window.api.ttsCliCancelLogin({ provider: prov }); } catch {}
+          }
+          cancelBtn.style.display = "none";
+          loginBtn.disabled = false;
+        };
+      } else {
+        const ctrlRow = document.createElement("div");
+        ctrlRow.className = "vplat-controls";
+        ctrlRow.style.flexWrap = "wrap";
+
+        let chSel = null;
+        if (preset.type === "tts_volc") {
+          chSel = document.createElement("select");
+          chSel.className = "vplat-ch-sel";
+          for (const [v, l] of [["v3", "v3 单向流式（推荐）"], ["v1", "v1 HTTP"]]) {
+            const o = document.createElement("option");
+            o.value = v;
+            o.textContent = I18n.t(l);
+            chSel.appendChild(o);
+          }
+          chSel.value = (existing && existing.ttsChannel) || preset.ttsChannel || "v3";
+          ctrlRow.appendChild(chSel);
+        } else if (preset.type === "tts_minimax_mcp") {
+          chSel = document.createElement("select");
+          chSel.className = "vplat-ch-sel";
+          for (const [v, l] of [
+            ["cn", "国内站 API（minimaxi.com）"],
+            ["global", "国际站 API（minimax.io）"],
+            ["remote_mcp", "远程 MCP 网关"],
+          ]) {
+            const o = document.createElement("option");
+            o.value = v;
+            o.textContent = I18n.t(l);
+            chSel.appendChild(o);
+          }
+          chSel.value =
+            existing && existing.mcpUrl
+              ? "remote_mcp"
+              : existing && /minimax\.io/i.test(String(existing.baseUrl || ""))
+                ? "global"
+                : "cn";
+          ctrlRow.appendChild(chSel);
+        }
+
+        const mkInp = (type, placeholder, val) => {
+          const inp = document.createElement("input");
+          inp.type = type;
+          inp.className = "vplat-key-inp";
+          inp.placeholder = I18n.t(placeholder);
+          inp.value = String(val || "");
+          ctrlRow.appendChild(inp);
+          return inp;
+        };
+
+        let appIdInp = null;
+        let secretIdInp = null;
+        let apiSecretInp = null;
+        let mcpUrlInp = null;
+        let keyInp = null;
+
+        if (preset.type === "tts_volc") {
+          appIdInp = mkInp("text", "火山 AppID", existing && existing.ttsAppId);
+          keyInp = mkInp("password", "Access Token / API Key", existing && existing.apiKey);
+        } else if (preset.type === "tts_minimax_mcp") {
+          keyInp = mkInp("password", "MiniMax API Key", existing && existing.apiKey);
+          mcpUrlInp = mkInp("text", "远程 MCP URL（https://.../mcp）", existing && existing.mcpUrl);
+        } else if (preset.type === "tts_tencent") {
+          secretIdInp = mkInp("text", "腾讯云 SecretId", existing && existing.ttsSecretId);
+          keyInp = mkInp("password", "腾讯云 SecretKey", existing && existing.apiKey);
+        } else if (preset.type === "tts_iflytek") {
+          appIdInp = mkInp("text", "讯飞 AppID", existing && existing.ttsAppId);
+          keyInp = mkInp("password", "讯飞 API Key", existing && existing.apiKey);
+          apiSecretInp = mkInp("password", "讯飞 API Secret", existing && existing.ttsApiSecret);
+        } else {
+          keyInp = mkInp("password", meta.keyPlaceholder || "API Key", existing && existing.apiKey);
+        }
+
+        const curChVal = () => (chSel ? chSel.value : "");
+        const keyLinkBtn = document.createElement("button");
+        keyLinkBtn.type = "button";
+        keyLinkBtn.className = "mini vplat-key-link";
+        const syncCardInputs = () => {
+          const chId = curChVal();
+          if (mcpUrlInp) mcpUrlInp.style.display = chId === "remote_mcp" ? "" : "none";
+          const linkInfo = resolveProviderApiKeyUrl(preset.type, chId || (existing && existing.baseUrl));
+          if (linkInfo) {
+            keyLinkBtn.style.display = "";
+            keyLinkBtn.textContent = I18n.t(linkInfo.label || "获取凭据 ↗");
+            keyLinkBtn.title = linkInfo.url;
+            keyLinkBtn.onclick = () => {
+              try {
+                if (window.api && window.api.openExternal) window.api.openExternal(linkInfo.url);
+              } catch {}
+            };
+          } else {
+            keyLinkBtn.style.display = "none";
+          }
+        };
+        if (chSel) chSel.onchange = syncCardInputs;
+        syncCardInputs();
+        ctrlRow.appendChild(keyLinkBtn);
+
+        const bindBtn = document.createElement("button");
+        bindBtn.type = "button";
+        bindBtn.className = "mini primary vplat-login-btn";
+        bindBtn.textContent = I18n.t("保存并绑定");
+        ctrlRow.appendChild(bindBtn);
+
+        const advBtn = document.createElement("button");
+        advBtn.type = "button";
+        advBtn.className = "mini";
+        advBtn.textContent = I18n.t("高级配置");
+        advBtn.onclick = () => {
+          const p = ensureTtsPlatformProvider(preset);
+          openProviderConfigDialog(p);
+        };
+        ctrlRow.appendChild(advBtn);
+        card.appendChild(ctrlRow);
+
+        const errLine = document.createElement("div");
+        errLine.className = "vplat-err";
+        errLine.textContent = (st && st.error) || "";
+        errLine.style.display = errLine.textContent ? "" : "none";
+        card.appendChild(errLine);
+
+        bindBtn.onclick = async () => {
+          const chId = curChVal();
+          const ov = {};
+          if (keyInp) ov.apiKey = keyInp.value.trim();
+          if (appIdInp) ov.ttsAppId = appIdInp.value.trim();
+          if (secretIdInp) ov.ttsSecretId = secretIdInp.value.trim();
+          if (apiSecretInp) ov.ttsApiSecret = apiSecretInp.value.trim();
+          if (preset.type === "tts_volc") ov.ttsChannel = chId || "v3";
+          if (preset.type === "tts_minimax_mcp") {
+            if (chId === "remote_mcp") {
+              ov.mcpUrl = mcpUrlInp ? mcpUrlInp.value.trim() : "";
+            } else {
+              ov.mcpUrl = "";
+              ov.baseUrl = chId === "global" ? "https://api.minimax.io" : "https://api.minimaxi.com";
+            }
+          }
+          let missingMsg = "";
+          if (preset.type === "tts_volc" && (!ov.ttsAppId || !ov.apiKey)) {
+            missingMsg = "请先填写火山引擎 AppID 和 Access Token / API Key";
+          } else if (preset.type === "tts_tencent" && (!ov.ttsSecretId || !ov.apiKey)) {
+            missingMsg = "请先填写腾讯云 SecretId 和 SecretKey";
+          } else if (preset.type === "tts_iflytek" && (!ov.ttsAppId || !ov.apiKey || !ov.ttsApiSecret)) {
+            missingMsg = "请先填写完整的讯飞 AppID、API Key 与 API Secret";
+          } else if (preset.type === "tts_minimax_mcp" && !ov.mcpUrl && !ov.apiKey) {
+            missingMsg = chId === "remote_mcp" ? "请填写远程 MCP URL" : "请先填写 MiniMax API Key";
+          } else if (preset.type !== "tts_minimax_mcp" && !ov.apiKey) {
+            missingMsg = "请先点击「获取凭据 ↗」获取 API Key 并粘贴";
+          }
+          if (missingMsg) {
+            errLine.textContent = I18n.t(missingMsg);
+            errLine.style.display = "";
+            toast(I18n.t(missingMsg), "warn");
+            return;
+          }
+
+          const prov = ensureTtsPlatformProvider(preset, ov);
+          bindBtn.disabled = true;
+          const prevLabel = bindBtn.textContent;
+          bindBtn.textContent = I18n.t("校验绑定中…");
+          errLine.style.display = "none";
+          try {
+            const nextSt = await fetchTtsPlatformStatus(prov, true);
+            if (nextSt && nextSt.loggedIn) {
+              repaintSettingsProvTiles();
+              paintHub();
+              toast(I18n.t("已绑定语音平台：") + (prov.name || preset.shortName), "ok");
+            } else {
+              const msg = (nextSt && (nextSt.error || nextSt.message)) || I18n.t("绑定校验未通过");
+              errLine.textContent = msg;
+              errLine.style.display = "";
+              toast(I18n.t("绑定失败：") + msg, "err");
+            }
+          } catch (e) {
+            const msg = String((e && e.message) || e);
+            errLine.textContent = msg;
+            errLine.style.display = "";
+            toast(I18n.t("绑定失败：") + msg, "err");
+          } finally {
+            bindBtn.disabled = false;
+            bindBtn.textContent = prevLabel;
+          }
+        };
+      }
+
+      list.appendChild(card);
+    }
+
+    bodyEl.appendChild(list);
+  };
+
+  footEl.innerHTML = "";
+  const refreshAllBtn = document.createElement("button");
+  refreshAllBtn.type = "button";
+  refreshAllBtn.className = "mini";
+  refreshAllBtn.textContent = "↻ " + I18n.t("刷新全部");
+  refreshAllBtn.onclick = async () => {
+    refreshAllBtn.disabled = true;
+    try {
+      const jobs = [];
+      for (const pr of TTS_PLATFORM_PRESETS) {
+        const ex = findTtsPlatformProvider(pr);
+        if (ex) jobs.push(fetchTtsPlatformStatus(ex, true));
+      }
+      if (jobs.length) await Promise.allSettled(jobs);
+      paintHub();
+      repaintSettingsProvTiles();
+      toast(I18n.t("已刷新全部语音平台状态"), "ok");
+    } finally {
+      refreshAllBtn.disabled = false;
+    }
+  };
+  const doneBtn = document.createElement("button");
+  doneBtn.type = "button";
+  doneBtn.className = "mini primary";
+  doneBtn.textContent = I18n.t("完成");
+  doneBtn.onclick = () => closeTtsPlatformHubDialog();
+  footEl.appendChild(refreshAllBtn);
+  footEl.appendChild(doneBtn);
+
+  settingsTtsHubRepaint = paintHub;
+  paintHub();
+  host.classList.add("on");
+  try {
+    host.focus();
+  } catch {}
+
+  const initJobs = [];
+  for (const pr of TTS_PLATFORM_PRESETS) {
+    const ex = findTtsPlatformProvider(pr);
+    if (ex) initJobs.push(fetchTtsPlatformStatus(ex, false));
+  }
+  if (initJobs.length) {
+    Promise.allSettled(initJobs).then(() => {
+      if (host.classList.contains("on") && settingsTtsHubRepaint === paintHub) {
+        paintHub();
+        repaintSettingsProvTiles();
+      }
+    });
+  }
+}
+
+/* ── 语音平台账号详情弹窗（#ttsAcctDlg · persistent） ── */
+function ensureTtsAcctDlg() {
+  let host = document.getElementById("ttsAcctDlg");
+  if (host) return host;
+  host = document.createElement("div");
+  host.id = "ttsAcctDlg";
+  host.className = "mt-dialog video-acct-dlg";
+  host.tabIndex = -1;
+  host.innerHTML =
+    '<div class="mt-dialog-box video-acct-box" role="dialog" aria-modal="true">' +
+    '<div class="mt-dialog-head"><b id="ttsAcctTitle"></b>' +
+    '<button type="button" class="ov-close-btn" id="ttsAcctCloseX" aria-label="关闭">✕</button>' +
+    "</div>" +
+    '<div class="mt-dialog-body" id="ttsAcctBody"></div>' +
+    '<div class="mt-dialog-foot" id="ttsAcctFoot"></div>' +
+    "</div>";
+  document.body.appendChild(host);
+  const cx = host.querySelector("#ttsAcctCloseX");
+  if (cx) cx.onclick = () => closeTtsAccountDetailDialog();
+  host.addEventListener("keydown", (ev) => {
+    if (ev.key !== "Escape") return;
+    ev.preventDefault();
+    closeTtsAccountDetailDialog();
+  });
+  return host;
+}
+
+function closeTtsAccountDetailDialog() {
+  const host = document.getElementById("ttsAcctDlg");
+  if (host) host.classList.remove("on");
+}
+
+function openTtsAccountDetailDialog(prov) {
+  if (!prov) return;
+  const host = ensureTtsAcctDlg();
+  const titleEl = host.querySelector("#ttsAcctTitle");
+  const bodyEl = host.querySelector("#ttsAcctBody");
+  const footEl = host.querySelector("#ttsAcctFoot");
+  const meta = TTS_PLATFORM_META[prov.type] || {};
+  titleEl.textContent = (prov.name || prov.type) + " · " + I18n.t("账号详情");
+
+  const paintDetail = (st) => {
+    bodyEl.innerHTML = "";
+    const statusOk = !!(st && st.loggedIn);
+
+    const addKv = (grid, label, value, accent) => {
+      const box = document.createElement("div");
+      box.className = "vacct-kv" + (accent ? " is-" + accent : "");
+      const k = document.createElement("div");
+      k.className = "vacct-k";
+      k.textContent = label;
+      const v = document.createElement("div");
+      v.className = "vacct-v";
+      v.textContent = value;
+      box.append(k, v);
+      grid.appendChild(box);
+    };
+
+    const sec1 = document.createElement("div");
+    sec1.className = "vacct-sec";
+    const s1Title = document.createElement("div");
+    s1Title.className = "vacct-sec-title";
+    s1Title.textContent = I18n.t("账号与接入信息");
+    sec1.appendChild(s1Title);
+    const g1 = document.createElement("div");
+    g1.className = "vacct-grid";
+    addKv(g1, I18n.t("绑定状态"), statusOk ? "✓ " + I18n.t("已绑定") : I18n.t("未绑定"), statusOk ? "daily" : "promo");
+    addKv(g1, I18n.t("账号/凭据标识"), (st && st.account && st.account.name) || I18n.t("（未返回）"));
+    addKv(g1, I18n.t("接入模式/通道"), (st && st.account && st.account.tier) || meta.modeTag || "API");
+    addKv(g1, I18n.t("当前端点"), (st && st.endpoint) || prov.mcpUrl || prov.baseUrl || "—");
+    addKv(g1, I18n.t("上次校验"), st && st.updatedAt ? new Date(st.updatedAt).toLocaleString() : I18n.t("刚刚"));
+    sec1.appendChild(g1);
+    bodyEl.appendChild(sec1);
+
+    const sec2 = document.createElement("div");
+    sec2.className = "vacct-sec";
+    const s2Head = document.createElement("div");
+    s2Head.className = "vacct-sec-head";
+    const s2Title = document.createElement("div");
+    s2Title.className = "vacct-sec-title";
+    s2Title.textContent = I18n.t("连接状态与控制台");
+    const s2Actions = document.createElement("div");
+    s2Actions.style.cssText = "display:flex;gap:6px;align-items:center";
+    const linkInfo = resolveProviderApiKeyUrl(prov.type, prov.baseUrl);
+    if (linkInfo) {
+      const siteBtn = document.createElement("button");
+      siteBtn.type = "button";
+      siteBtn.className = "mini";
+      siteBtn.textContent = I18n.t("前往控制台 / 获取凭据 ↗");
+      siteBtn.title = linkInfo.url;
+      siteBtn.onclick = () => {
+        try {
+          if (window.api && window.api.openExternal) window.api.openExternal(linkInfo.url);
+        } catch {}
+      };
+      s2Actions.appendChild(siteBtn);
+    }
+    const refreshBtn = document.createElement("button");
+    refreshBtn.type = "button";
+    refreshBtn.className = "mini";
+    refreshBtn.textContent = "↻ " + I18n.t("刷新状态与余额");
+    refreshBtn.onclick = async () => {
+      refreshBtn.disabled = true;
+      try {
+        const nextSt = await fetchTtsPlatformStatus(prov, true);
+        paintDetail(nextSt);
+        repaintSettingsProvTiles();
+        if (typeof settingsTtsHubRepaint === "function") settingsTtsHubRepaint();
+        toast(I18n.t("账号状态与余额已刷新"), "ok");
+      } finally {
+        refreshBtn.disabled = false;
+      }
+    };
+    s2Actions.appendChild(refreshBtn);
+    s2Head.append(s2Title, s2Actions);
+    sec2.appendChild(s2Head);
+
+    const g2 = document.createElement("div");
+    g2.className = "vacct-grid";
+    addKv(g2, I18n.t("状态说明"), (st && (st.message || st.error)) || I18n.t("未检测"));
+    addKv(g2, I18n.t("鉴权通道"), (st && st.authMode) || "cli");
+    addKv(g2, I18n.t("预置音色数"), st && st.voiceCount ? String(st.voiceCount) : "—");
+    if (st && st.toolCount != null) addKv(g2, I18n.t("远程 MCP 工具数"), String(st.toolCount));
+    if (st && st.credits && typeof formatVideoPlatformQuotaSummary === "function") {
+      const { detailRows } = formatVideoPlatformQuotaSummary(prov, st);
+      for (const r of detailRows || []) {
+        addKv(g2, r.label, r.value, r.accent || "");
+      }
+    }
+    sec2.appendChild(g2);
+    bodyEl.appendChild(sec2);
+
+    const sec3 = document.createElement("div");
+    sec3.className = "vacct-sec";
+    const s3Title = document.createElement("div");
+    s3Title.className = "vacct-sec-title";
+    s3Title.textContent = I18n.t("模型与快捷操作");
+    sec3.appendChild(s3Title);
+    const models = (st && Array.isArray(st.models) && st.models.length ? st.models : prov.models) || [];
+    const mWrap = document.createElement("div");
+    mWrap.className = "vacct-models";
+    if (models.length) {
+      for (const m of models) {
+        const chip = document.createElement("span");
+        chip.className = "vacct-model-chip";
+        chip.textContent = String(m);
+        mWrap.appendChild(chip);
+      }
+    } else {
+      mWrap.textContent = I18n.t("暂未同步到模型列表");
+    }
+    sec3.appendChild(mWrap);
+
+    const opsRow = document.createElement("div");
+    opsRow.className = "vacct-ops";
+    const enLbl = document.createElement("label");
+    enLbl.style.cssText = "display:inline-flex;align-items:center;gap:6px;font-size:12px;cursor:pointer";
+    const enCb = document.createElement("input");
+    enCb.type = "checkbox";
+    enCb.checked = !prov.disabled;
+    enCb.onchange = () => {
+      prov.disabled = !enCb.checked;
+      settingsSaved(0);
+      repaintSettingsProvTiles();
+    };
+    enLbl.append(enCb, document.createTextNode(I18n.t("在模型选择器中启用")));
+    opsRow.appendChild(enLbl);
+
+    const priBtn = document.createElement("button");
+    priBtn.type = "button";
+    priBtn.className = "mini";
+    priBtn.textContent = I18n.t("设为优先");
+    priBtn.onclick = () => {
+      const list = S.config && S.config.providers;
+      if (!Array.isArray(list)) return;
+      const idx = list.indexOf(prov);
+      if (idx > 0) {
+        list.splice(idx, 1);
+        list.unshift(prov);
+        settingsSaved(0);
+        repaintSettingsProvTiles();
+        toast(I18n.t("已设为优先使用：") + (prov.name || prov.type), "ok");
+      }
+    };
+    const advBtn = document.createElement("button");
+    advBtn.type = "button";
+    advBtn.className = "mini";
+    advBtn.textContent = I18n.t("高级配置（模型 / 通道 / URL）");
+    advBtn.onclick = () => openProviderConfigDialog(prov);
+    opsRow.append(priBtn, advBtn);
+    sec3.appendChild(opsRow);
+    bodyEl.appendChild(sec3);
+  };
+
+  footEl.innerHTML = "";
+  const logoutBtn = document.createElement("button");
+  logoutBtn.type = "button";
+  logoutBtn.className = "mini danger";
+  logoutBtn.style.marginRight = "auto";
+  logoutBtn.textContent = I18n.t("解除绑定");
+  logoutBtn.onclick = async () => {
+    logoutBtn.disabled = true;
+    try {
+      await logoutTtsPlatformProvider(prov);
+      closeTtsAccountDetailDialog();
+      toast(I18n.t("已解除绑定：") + (prov.name || prov.type), "ok");
+    } finally {
+      logoutBtn.disabled = false;
+    }
+  };
+  const closeBtn = document.createElement("button");
+  closeBtn.type = "button";
+  closeBtn.className = "mini primary";
+  closeBtn.textContent = I18n.t("关闭");
+  closeBtn.onclick = () => closeTtsAccountDetailDialog();
+  footEl.append(logoutBtn, closeBtn);
+
+  const cached = _ttsPlatformStatusCache.get(prov.id);
+  paintDetail(cached ? cached.st : null);
+  host.classList.add("on");
+  try {
+    host.focus();
+  } catch {}
+
+  if (!cached || !cached.st) {
+    fetchTtsPlatformStatus(prov, false).then((nextSt) => {
+      if (host.classList.contains("on")) {
+        paintDetail(nextSt);
+        repaintSettingsProvTiles();
+      }
+    });
+  }
+}
 
 function materializeBuiltinVideoPreset(preset, opts) {
   const o = opts || {};
@@ -3815,6 +5321,20 @@ function materializeBuiltinVideoPreset(preset, opts) {
 
 /* ── 视频平台账号绑定元数据、状态缓存与额度解析 ── */
 const VIDEO_PLATFORM_META = {
+  video_bailian_mcp: {
+    unit: "额度",
+    modeTag: "官方 CLI (bl)",
+    creditsUrl: "https://bailian.console.aliyun.com",
+    desc: "阿里云百炼官方 bailian-cli (bl) 全模态共用入口（视频 / 图像 / 语音），浏览器 OAuth 免 Key 登录，支持 HappyWan / Wan 3.0 / Qwen-Image / Qwen-Audio TTS / CosyVoice。",
+    keyPlaceholder: "",
+  },
+  video_minimax_mcp: {
+    unit: "额度",
+    modeTag: "官方 CLI (mmx)",
+    creditsUrl: "https://platform.minimaxi.com",
+    desc: "MiniMax 官方 mmx-cli 全模态共用入口（视频 / 图像 / 语音），设备码 OAuth 免 Key 登录，支持 MiniMax-H3 / Hailuo-2.3 / Speech-2.8 与实时 Token Plan 额度查询。",
+    keyPlaceholder: "",
+  },
   video_kling_mcp: {
     unit: "灵感值",
     modeTag: "OAuth MCP",
@@ -3836,7 +5356,7 @@ const VIDEO_PLATFORM_META = {
     creditsUrl: "https://jimeng.jianying.com",
     apiKeyUrl: "https://console.volcengine.com/ark/region:ark+cn-beijing/apiKey",
     apiKeyLabel: "获取方舟 Key ↗",
-    desc: "即梦 AI 三通道融合：火山方舟 API、即梦画布 CLI（dreamina-canvas，一键安装并动态同步全量图像/视频模型）或远程 MCP URL。",
+    desc: "即梦 AI 三通道融合：火山方舟 CLI（ark_cli，视频/图像/语音全模态共用，含 Seed Audio 1.5 / Seed-TTS 2.0）、火山方舟 API、即梦画布 CLI（dreamina-canvas，仅视频/图像）或远程 MCP URL。",
     keyPlaceholder: "输入火山方舟 API Key 或留空使用 CLI",
   },
   video_runninghub_mcp: {
@@ -4665,10 +6185,12 @@ function openVideoPlatformHubDialog() {
           const needsInstall = !!(st && st.cliInstalled === false);
           if (preset.type === "video_vidu_mcp" || (preset.type === "video_jimeng_mcp" && chId === "ark")) {
             loginBtn.textContent = I18n.t("保存并接入");
-          } else if (preset.type === "video_jimeng_mcp" && chId === "cli") {
-            loginBtn.textContent = needsInstall ? I18n.t("自动安装并登录") : I18n.t("登录并接入");
+          } else if (preset.type === "video_jimeng_mcp" && (chId === "cli" || chId === "ark_cli")) {
+            loginBtn.textContent = needsInstall ? I18n.t("自动安装并登录") : I18n.t("浏览器登录并接入");
           } else if (preset.type === "video_updream_mcp" && chId === "cli") {
             loginBtn.textContent = needsInstall ? I18n.t("自动安装并接入") : I18n.t("校验并接入");
+          } else if (isOAuthOnlyVideoType(preset.type) && needsInstall) {
+            loginBtn.textContent = I18n.t("自动安装并登录");
           } else {
             loginBtn.textContent = I18n.t("登录并接入");
           }
@@ -5153,6 +6675,9 @@ function catalogAddableProviders() {
   for (const vp of BUILTIN_VIDEO_PRESETS) {
     out.push(Object.assign({}, vp, { name: I18n.t(vp.name), builtinVideo: true }));
   }
+  for (const tp of BUILTIN_TTS_PRESETS) {
+    out.push(Object.assign({}, tp, { name: I18n.t(tp.name), builtinTts: true }));
+  }
   for (const mp of BUILTIN_MUSIC_PRESETS) {
     out.push(Object.assign({}, mp, { name: I18n.t(mp.name), builtinMusic: true }));
   }
@@ -5307,6 +6832,14 @@ function parseProviderText(text) {
 function normalizeProviderType(t) {
   const v = String(t || "").trim().toLowerCase();
   if (!v) return "text_openai";
+  if (v === "tts_volc" || v.includes("volc-tts")) return "tts_volc";
+  if (v === "tts_minimax_mcp") return "tts_minimax_mcp";
+  if (v === "tts_minimax" || v.includes("minimax-tts")) return "tts_minimax";
+  if (v === "tts_bailian" || v.includes("cosyvoice") || v.includes("qwen-tts")) return "tts_bailian";
+  if (v === "tts_tencent") return "tts_tencent";
+  if (v === "tts_iflytek" || v.includes("iflytek") || v.includes("xfyun")) return "tts_iflytek";
+  if (v === "tts_stepfun" || v.includes("step-tts")) return "tts_stepfun";
+  if (v === "tts_custom" || v === "tts") return "tts_custom";
   if (v === "video_happywan" || v.includes("happywan")) return "video_happywan";
   if (v === "video_kling_mcp" || v.includes("kling")) return "video_kling_mcp";
   if (v === "video_magi2" || v.includes("magi-2") || v.includes("magi2") || v.includes("sandai"))
@@ -5324,6 +6857,7 @@ function providerTypeMatchesKind(type, kind) {
   if (!kind) return true;
   const t = String(type || "").toLowerCase();
   if (kind === "music") return t.startsWith("music_");
+  if (kind === "tts") return t.startsWith("tts_");
   if (kind === "video") return t.startsWith("video_");
   if (kind === "image") return t.startsWith("image_");
   if (kind === "text") return t.startsWith("text_");
@@ -5335,17 +6869,19 @@ function catalogProviderMatchesKind(p, kind) {
   if (!p) return false;
   const t = String(p.type || "").toLowerCase();
   if (kind === "music") return !!(p.builtinMusic || t.startsWith("music_"));
+  if (kind === "tts") return !!(p.builtinTts || t.startsWith("tts_"));
   if (kind === "video") return !!(p.builtinVideo || t.startsWith("video_"));
   if (kind === "image") {
     return !!(
       t.startsWith("image_") ||
       (!p.builtinVideo &&
+        !p.builtinTts &&
         !p.builtinMusic &&
         Array.isArray(p.models) &&
         p.models.some((m) => inferModelKind(typeof m === "string" ? m : m.id) === "image"))
     );
   }
-  if (kind === "text") return !p.builtinVideo && !p.builtinMusic && !t.startsWith("video_") && !t.startsWith("music_") && !t.startsWith("image_");
+  if (kind === "text") return !p.builtinVideo && !p.builtinTts && !p.builtinMusic && !t.startsWith("video_") && !t.startsWith("tts_") && !t.startsWith("music_") && !t.startsWith("image_");
   return true;
 }
 
@@ -5353,23 +6889,29 @@ function catalogProviderMatchesKind(p, kind) {
 function addProviderDialog(opts) {
   const dlgOpts = opts || {};
   const filterKind =
-    dlgOpts.kind === "music" || dlgOpts.kind === "video" || dlgOpts.kind === "image" || dlgOpts.kind === "text"
+    dlgOpts.kind === "music" || dlgOpts.kind === "tts" || dlgOpts.kind === "video" || dlgOpts.kind === "image" || dlgOpts.kind === "text"
       ? dlgOpts.kind
       : "";
   const videoScope = String(dlgOpts.videoScope || "").trim();
+  const ttsScope = String(dlgOpts.ttsScope || "").trim();
   const isVideoApiOnly = filterKind === "video" && videoScope === "api";
+  const isTtsApiOnly = filterKind === "tts" && ttsScope === "api";
   openOverlay(
     filterKind === "music"
       ? I18n.t("添加服务商 · 音乐模型")
-      : isVideoApiOnly
-        ? I18n.t("添加视频 API")
-        : filterKind === "video"
-          ? I18n.t("添加服务商 · 视频模型")
-          : filterKind === "image"
-            ? I18n.t("添加服务商 · 图像模型")
-            : filterKind === "text"
-              ? I18n.t("添加服务商 · 大语言模型")
-              : I18n.t("添加服务商"),
+      : isTtsApiOnly
+        ? I18n.t("添加语音 API")
+        : filterKind === "tts"
+          ? I18n.t("添加服务商 · 语音模型")
+          : isVideoApiOnly
+            ? I18n.t("添加视频 API")
+            : filterKind === "video"
+              ? I18n.t("添加服务商 · 视频模型")
+              : filterKind === "image"
+                ? I18n.t("添加服务商 · 图像模型")
+                : filterKind === "text"
+                  ? I18n.t("添加服务商 · 大语言模型")
+                  : I18n.t("添加服务商"),
   );
   overlayPersistent = true;
   const body = $("#ovBody");
@@ -5454,7 +6996,13 @@ function addProviderDialog(opts) {
       keyTest,
     );
   };
+  const keyLinkBtn = document.createElement("button");
+  keyLinkBtn.type = "button";
+  keyLinkBtn.className = "mini";
+  keyLinkBtn.textContent = I18n.t("获取凭据 ↗");
+  keyLinkBtn.style.display = "none";
   keyWrap.appendChild(keyInp);
+  keyWrap.appendChild(keyLinkBtn);
   keyWrap.appendChild(keyTest);
   keyRow.appendChild(keyWrap);
   catBox.appendChild(keyRow);
@@ -5589,7 +7137,13 @@ function addProviderDialog(opts) {
       mKeyTest,
     );
   };
+  const mKeyLinkBtn = document.createElement("button");
+  mKeyLinkBtn.type = "button";
+  mKeyLinkBtn.className = "mini";
+  mKeyLinkBtn.textContent = I18n.t("获取凭据 ↗");
+  mKeyLinkBtn.style.display = "none";
   mKeyWrap.appendChild(mKeyInp);
+  mKeyWrap.appendChild(mKeyLinkBtn);
   mKeyWrap.appendChild(mKeyTest);
   mKey.appendChild(mKeyWrap);
   manBox.appendChild(mKey);
@@ -5641,13 +7195,27 @@ function addProviderDialog(opts) {
     } else {
       mUrlInp.readOnly = false;
       mUrlInp.style.opacity = "";
-      const preset = BUILTIN_VIDEO_PRESETS.find((x) => x.type === t);
+      const preset = BUILTIN_VIDEO_PRESETS.find((x) => x.type === t) || BUILTIN_TTS_PRESETS.find((x) => x.type === t);
       if (preset) {
         if (!mUrlInp.value.trim() && preset.baseUrl) mUrlInp.value = preset.baseUrl;
         if (!mModelsInp.value.trim() && Array.isArray(preset.models)) {
           mModelsInp.value = preset.models.map((m) => (typeof m === "string" ? m : m.id)).join(", ");
         }
       }
+    }
+    const mLinkInfo = resolveProviderApiKeyUrl(t, mUrlInp.value);
+    if (mLinkInfo) {
+      mKeyLinkBtn.style.display = "";
+      mKeyLinkBtn.textContent = I18n.t(mLinkInfo.label || "获取凭据 ↗");
+      mKeyLinkBtn.title = mLinkInfo.url;
+      mKeyLinkBtn.onclick = (ev) => {
+        ev.preventDefault();
+        try {
+          if (window.api && window.api.openExternal) window.api.openExternal(mLinkInfo.url);
+        } catch {}
+      };
+    } else {
+      mKeyLinkBtn.style.display = "none";
     }
   };
   mTypeSel.addEventListener("change", syncManualTypeFields);
@@ -5768,7 +7336,10 @@ function addProviderDialog(opts) {
 
   const renderCatalog = () => {
     const provs = catalogAddableProviders().filter(
-      (p) => catalogProviderMatchesKind(p, filterKind) && !(isVideoApiOnly && isMcpVideoType(p.type)),
+      (p) =>
+        catalogProviderMatchesKind(p, filterKind) &&
+        !(isVideoApiOnly && isMcpVideoType(p.type)) &&
+        !(isTtsApiOnly && isTtsPlatformType(p.type)),
     );
     provSel.innerHTML = "";
     if (!provs.length) {
@@ -5787,6 +7358,8 @@ function addProviderDialog(opts) {
     og1.label = I18n.t("DeepSeek 官方");
     const ogVid = document.createElement("optgroup");
     ogVid.label = I18n.t("视频模型 · 内置预设");
+    const ogTts = document.createElement("optgroup");
+    ogTts.label = I18n.t("语音模型 · 内置预设");
     const ogMus = document.createElement("optgroup");
     ogMus.label = I18n.t("音乐模型 · 内置预设");
     const og2 = document.createElement("optgroup");
@@ -5803,11 +7376,13 @@ function addProviderDialog(opts) {
         I18n.t(" 个模型）");
       if (p.id === "deepseek-official") og1.appendChild(o);
       else if (p.builtinVideo) ogVid.appendChild(o);
+      else if (p.builtinTts) ogTts.appendChild(o);
       else if (p.builtinMusic) ogMus.appendChild(o);
       else og2.appendChild(o);
     }
     if (og1.children.length) provSel.appendChild(og1);
     if (ogVid.children.length) provSel.appendChild(ogVid);
+    if (ogTts.children.length) provSel.appendChild(ogTts);
     if (ogMus.children.length) provSel.appendChild(ogMus);
     if (og2.children.length) provSel.appendChild(og2);
     if (dlgOpts.presetId && provs.some((x) => x.id === dlgOpts.presetId)) {
@@ -5825,31 +7400,51 @@ function addProviderDialog(opts) {
     keyRow.style.display = p && (isOAuthOnlyVideoType(p.type) || isOAuthOnlyMusicType(p.type)) ? "none" : "";
     if (!p) {
       infoRow.textContent = "";
+      keyLinkBtn.style.display = "none";
       return;
+    }
+    const cLinkInfo = resolveProviderApiKeyUrl(p.type, p.baseUrl);
+    if (cLinkInfo) {
+      keyLinkBtn.style.display = "";
+      keyLinkBtn.textContent = I18n.t(cLinkInfo.label || "获取凭据 ↗");
+      keyLinkBtn.title = cLinkInfo.url;
+      keyLinkBtn.onclick = (ev) => {
+        ev.preventDefault();
+        try {
+          if (window.api && window.api.openExternal) window.api.openExternal(cLinkInfo.url);
+        } catch {}
+      };
+    } else {
+      keyLinkBtn.style.display = "none";
     }
     /* 目录里同一服务商可能同时有文本 / 图像 / 视频 / 音乐模型（如 openai 兼容网关）：
        保存时会按模型形态拆成对应服务商条目，各自类型正确，
        各类节点才都选得到。 */
     const kinds = (p.models || []).map((m) =>
-      String(p.type || "").startsWith("video_")
-        ? "video"
-        : String(p.type || "").startsWith("music_")
-          ? "music"
-          : inferModelKind(typeof m === "string" ? m : m.id),
+      String(p.type || "").startsWith("tts_")
+        ? "tts"
+        : String(p.type || "").startsWith("video_")
+          ? "video"
+          : String(p.type || "").startsWith("music_")
+            ? "music"
+            : inferModelKind(typeof m === "string" ? m : m.id),
     );
+    const nTts = kinds.filter((k) => k === "tts").length;
     const nImg = kinds.filter((k) => k === "image").length;
     const nVid = kinds.filter((k) => k === "video").length;
     const nMus = kinds.filter((k) => k === "music").length;
     const kindTxt =
-      nMus === kinds.length
-        ? I18n.t("（音乐模型）")
-        : nVid === kinds.length
-          ? I18n.t("（视频模型）")
-          : nImg && nImg < kinds.length
-            ? I18n.t("（文本 + 图像混挂，保存时自动拆成两条服务商）")
-            : nImg
-              ? I18n.t("（图像模型）")
-              : I18n.t("（文本模型）");
+      nTts === kinds.length
+        ? I18n.t("（语音模型）")
+        : nMus === kinds.length
+          ? I18n.t("（音乐模型）")
+          : nVid === kinds.length
+            ? I18n.t("（视频模型）")
+            : nImg && nImg < kinds.length
+              ? I18n.t("（文本 + 图像混挂，保存时自动拆成两条服务商）")
+              : nImg
+                ? I18n.t("（图像模型）")
+                : I18n.t("（文本模型）");
     infoRow.textContent =
       I18n.t("已载入 ") +
       p.models.length +
@@ -5891,6 +7486,23 @@ function addProviderDialog(opts) {
       }
       if (!keyInp.value.trim() && !isOAuthOnlyVideoType(p.type) && !isOAuthOnlyMusicType(p.type) && p.type !== "video_runninghub_mcp" && p.type !== "video_updream_mcp") {
         toast("请填写 API Key", "warn");
+        return;
+      }
+      if (p.builtinTts) {
+        const created = materializeBuiltinTtsPreset(p, {
+          name: (nameInp.value || p.name).trim(),
+          apiKey: keyInp.value.trim(),
+        });
+        S.config.providers.push(created);
+        settingsSaved(0);
+        closeOverlay();
+        openSettings();
+        if (created.type === "tts_volc" || created.type === "tts_tencent" || created.type === "tts_iflytek" || created.type === "tts_minimax_mcp") {
+          openProviderConfigDialog(created);
+          toast(I18n.t("已加入语音预设：") + created.name + I18n.t("（请补齐平台专属凭据字段）"), "ok");
+        } else {
+          toast(I18n.t("语音服务商已添加：") + created.name, "ok");
+        }
         return;
       }
       if (p.builtinVideo || p.builtinMusic) {
@@ -6767,9 +8379,9 @@ async function fetchModelsToProvider(prov, btn) {
     const kind = metaKind || modelKindOf(S.config, prov.id, id);
     const tag = document.createElement("span");
     tag.className =
-      "pk-badge pk-" + (kind === "video" ? "video" : kind === "image" ? "image" : "text");
+      "pk-badge pk-" + (kind === "video" ? "video" : kind === "tts" ? "music" : kind === "image" ? "image" : "text");
     tag.textContent =
-      kind === "video" ? I18n.t("视频") : kind === "image" ? I18n.t("图像") : I18n.t("文本");
+      kind === "video" ? I18n.t("视频") : kind === "tts" ? I18n.t("语音") : kind === "image" ? I18n.t("图像") : I18n.t("文本");
     row.appendChild(tag);
     if (mt && mt.input) {
       const vis = document.createElement("span");
@@ -6847,6 +8459,11 @@ async function fetchModelsToProvider(prov, btn) {
     if (typeof settingsVideoHubRepaint === "function") {
       try {
         settingsVideoHubRepaint();
+      } catch {}
+    }
+    if (typeof settingsTtsHubRepaint === "function") {
+      try {
+        settingsTtsHubRepaint();
       } catch {}
     }
     if (typeof renderCanvas === "function") {
@@ -7033,6 +8650,11 @@ function closeProvCfgDlg() {
   if (typeof settingsVideoHubRepaint === "function") {
     try {
       settingsVideoHubRepaint();
+    } catch {}
+  }
+  if (typeof settingsTtsHubRepaint === "function") {
+    try {
+      settingsTtsHubRepaint();
     } catch {}
   }
   /* 节点上的服务商 / 模型下拉读的是 S.config.providers：改完顺手重绘一次画布，
@@ -7711,6 +9333,7 @@ function provCard(prov, i, onChange) {
       prov.videoChannel = HAPPYWAN_CHANNEL_CUSTOM;
     if (prov.type === "video_kling_mcp" && klingMcpChannelOf(prov) === KLING_MCP_CHANNEL_CUSTOM)
       prov.videoChannel = KLING_MCP_CHANNEL_CUSTOM;
+    if (isTtsPlatformType(prov.type)) _ttsPlatformStatusCache.delete(prov.id);
     settingsSaved(600);
   };
   const urlField = mkField(I18n.t("接口地址 Base URL"), urlInp, true);
@@ -8652,6 +10275,151 @@ function provCard(prov, i, onChange) {
       settingsSaved(600);
     };
     mkField(I18n.t("额外请求体 JSON（可选）"), extraTa, true);
+  } else if (String(prov.type || "").startsWith("tts_")) {
+    const tType = String(prov.type || "");
+    const tMeta = TTS_PLATFORM_META[tType] || {};
+    const touchTtsStatus = () => {
+      if (isTtsPlatformType(tType)) _ttsPlatformStatusCache.delete(prov.id);
+    };
+    if (tMeta.desc) {
+      const tip = document.createElement("div");
+      tip.className = "settings-hint";
+      tip.style.marginBottom = "8px";
+      tip.textContent = I18n.t(tMeta.desc);
+      mkField(I18n.t("平台说明"), tip, true);
+    }
+    if (isCliTtsType(tType)) {
+      const modeSel = document.createElement("select");
+      for (const [v, l] of [["cli", "官方 CLI（浏览器 OAuth 免 Key · 推荐）"], ["api", "兼容 API Key 模式（旧）"]]) {
+        const o = document.createElement("option");
+        o.value = v;
+        o.textContent = I18n.t(l);
+        modeSel.appendChild(o);
+      }
+      modeSel.value = String(prov.ttsChannel || "").toLowerCase() === "api" ? "api" : "cli";
+      modeSel.onchange = () => {
+        prov.ttsChannel = modeSel.value;
+        touchTtsStatus();
+        settingsSaved(0);
+        openProviderConfigDialog(prov);
+      };
+      mkField(I18n.t("鉴权方式"), modeSel, true);
+      if (modeSel.value === "cli") {
+        const cliBar = document.createElement("div");
+        cliBar.style.cssText = "display:flex;gap:6px;flex-wrap:wrap;align-items:center";
+        const cliLoginBtn = document.createElement("button");
+        cliLoginBtn.type = "button";
+        cliLoginBtn.className = "mini primary";
+        cliLoginBtn.textContent = I18n.t("自动安装 / 浏览器登录");
+        cliLoginBtn.onclick = async () => {
+          cliLoginBtn.disabled = true;
+          try {
+            const st = window.api && typeof window.api.ttsCliLogin === "function"
+              ? await window.api.ttsCliLogin({ provider: prov, ssoUrl: prov.ssoUrl || "" })
+              : null;
+            if (st && st.loggedIn) {
+              _ttsPlatformStatusCache.set(prov.id, { st, fetchedAt: Date.now() });
+              persistTtsPlatformAcctCache(prov, st);
+              repaintSettingsProvTiles();
+              toast(I18n.t("官方 CLI 登录成功"), "ok");
+            } else {
+              toast((st && (st.error || st.message)) || I18n.t("登录未完成"), "warn");
+            }
+          } catch (e) {
+            toast(I18n.t("登录失败：") + ((e && e.message) || e), "err");
+          } finally {
+            cliLoginBtn.disabled = false;
+          }
+        };
+        const cliRefreshBtn = document.createElement("button");
+        cliRefreshBtn.type = "button";
+        cliRefreshBtn.className = "mini";
+        cliRefreshBtn.textContent = "↻ " + I18n.t("刷新状态与余额");
+        cliRefreshBtn.onclick = async () => {
+          const st = await fetchTtsPlatformStatus(prov, true);
+          toast((st && st.message) || I18n.t("状态已刷新"), st && st.loggedIn ? "ok" : "warn");
+        };
+        const cliOutBtn = document.createElement("button");
+        cliOutBtn.type = "button";
+        cliOutBtn.className = "mini";
+        cliOutBtn.textContent = I18n.t("退出登录");
+        cliOutBtn.onclick = async () => {
+          await logoutTtsPlatformProvider(prov);
+          toast(I18n.t("已退出官方 CLI 登录"), "ok");
+        };
+        cliBar.append(cliLoginBtn, cliRefreshBtn, cliOutBtn);
+        mkField(I18n.t("CLI 登录"), cliBar, true);
+      }
+    }
+    if (tType === "tts_volc") {
+      const chSel = document.createElement("select");
+      for (const [v, l] of [["v3", "v3 单向流式 HTTP（推荐 · 大模型）"], ["v1", "v1 传统 HTTP 合成"]]) {
+        const o = document.createElement("option"); o.value = v; o.textContent = I18n.t(l); chSel.appendChild(o);
+      }
+      chSel.value = prov.ttsChannel || "v3";
+      chSel.onchange = () => { prov.ttsChannel = chSel.value; touchTtsStatus(); settingsSaved(0); };
+      mkField(I18n.t("协议通道"), chSel);
+
+      const appIdInp = document.createElement("input");
+      appIdInp.type = "text"; appIdInp.value = prov.ttsAppId || ""; appIdInp.placeholder = I18n.t("火山引擎语音 AppID");
+      appIdInp.oninput = () => { prov.ttsAppId = appIdInp.value.trim(); touchTtsStatus(); settingsSaved(400); };
+      mkField("AppID", appIdInp);
+
+      const resInp = document.createElement("input");
+      resInp.type = "text"; resInp.value = prov.ttsResourceId || "seed-tts-2.0"; resInp.placeholder = "seed-tts-2.0";
+      resInp.oninput = () => { prov.ttsResourceId = resInp.value.trim(); touchTtsStatus(); settingsSaved(400); };
+      mkField("Resource ID", resInp);
+    } else if (tType === "tts_minimax" || tType === "tts_minimax_mcp") {
+      const regSel = document.createElement("select");
+      for (const [u, l] of [["https://api.minimaxi.com", "国内站（api.minimaxi.com）"], ["https://api.minimax.io", "国际站（api.minimax.io）"]]) {
+        const o = document.createElement("option"); o.value = u; o.textContent = I18n.t(l); regSel.appendChild(o);
+      }
+      regSel.value = String(prov.baseUrl || "").includes("minimax.io") ? "https://api.minimax.io" : "https://api.minimaxi.com";
+      regSel.onchange = () => { prov.baseUrl = regSel.value; urlInp.value = regSel.value; touchTtsStatus(); settingsSaved(0); };
+      mkField(I18n.t("官方站点"), regSel);
+
+      const grpInp = document.createElement("input");
+      grpInp.type = "text"; grpInp.value = prov.ttsGroupId || ""; grpInp.placeholder = I18n.t("GroupId（可选）");
+      grpInp.oninput = () => { prov.ttsGroupId = grpInp.value.trim(); touchTtsStatus(); settingsSaved(400); };
+      mkField("GroupId", grpInp);
+
+      if (tType === "tts_minimax_mcp") {
+        const mcpInp = document.createElement("input");
+        mcpInp.type = "text"; mcpInp.value = prov.mcpUrl || ""; mcpInp.placeholder = I18n.t("可选：远程 Streamable HTTP MCP URL（留空自动直连官方 t2a_v2 API）");
+        mcpInp.oninput = () => { prov.mcpUrl = mcpInp.value.trim(); touchTtsStatus(); settingsSaved(400); };
+        mkField(I18n.t("远程 MCP URL"), mcpInp, true);
+      }
+    } else if (tType === "tts_bailian") {
+      const wsInp = document.createElement("input");
+      wsInp.type = "text"; wsInp.value = prov.ttsWorkspaceId || ""; wsInp.placeholder = I18n.t("可选：百炼业务空间 Workspace ID");
+      wsInp.oninput = () => { prov.ttsWorkspaceId = wsInp.value.trim(); touchTtsStatus(); settingsSaved(400); };
+      mkField("Workspace ID", wsInp);
+    } else if (tType === "tts_tencent") {
+      const sidInp = document.createElement("input");
+      sidInp.type = "text"; sidInp.value = prov.ttsSecretId || ""; sidInp.placeholder = I18n.t("腾讯云 SecretId（API Key 框填写 SecretKey）");
+      sidInp.oninput = () => { prov.ttsSecretId = sidInp.value.trim(); touchTtsStatus(); settingsSaved(400); };
+      mkField("SecretId", sidInp, true);
+
+      const regInp = document.createElement("input");
+      regInp.type = "text"; regInp.value = prov.ttsRegion || "ap-beijing"; regInp.placeholder = "ap-beijing";
+      regInp.oninput = () => { prov.ttsRegion = regInp.value.trim(); touchTtsStatus(); settingsSaved(400); };
+      mkField(I18n.t("地域 Region"), regInp);
+    } else if (tType === "tts_iflytek") {
+      const appIdInp = document.createElement("input");
+      appIdInp.type = "text"; appIdInp.value = prov.ttsAppId || ""; appIdInp.placeholder = I18n.t("科大讯飞 AppID");
+      appIdInp.oninput = () => { prov.ttsAppId = appIdInp.value.trim(); touchTtsStatus(); settingsSaved(400); };
+      mkField("AppID", appIdInp);
+
+      const secInp = document.createElement("input");
+      secInp.type = "password"; secInp.value = prov.ttsApiSecret || ""; secInp.placeholder = I18n.t("科大讯飞 API Secret");
+      secInp.oninput = () => { prov.ttsApiSecret = secInp.value.trim(); touchTtsStatus(); settingsSaved(400); };
+      mkField("API Secret", secInp);
+    } else if (tType === "tts_custom") {
+      const epInp = document.createElement("input");
+      epInp.type = "text"; epInp.value = prov.ttsPath || "/audio/speech"; epInp.placeholder = "/audio/speech";
+      epInp.oninput = () => { prov.ttsPath = epInp.value.trim(); settingsSaved(400); };
+      mkField(I18n.t("接口路径"), epInp);
+    }
   }
 
   /* DeepSeek 官方服务商卡：没填 Key 时在 API Key 上方给一行官方充值通道，
@@ -8686,8 +10454,9 @@ function provCard(prov, i, onChange) {
     gridEl.appendChild(hint);
   }
 
+  const isCliTtsActive = isCliTtsType(prov.type) && String(prov.ttsChannel || "").toLowerCase() !== "api";
   const keyRow =
-    isOAuthOnlyVideoType(prov.type) || isOAuthOnlyMusicType(prov.type)
+    isOAuthOnlyVideoType(prov.type) || isOAuthOnlyMusicType(prov.type) || isCliTtsActive
       ? null
       : mkField(
           prov.type === "video_vidu_mcp"
@@ -8696,7 +10465,11 @@ function provCard(prov, i, onChange) {
               ? I18n.t("API Key（可选，留空走 OAuth）")
               : prov.type === "video_updream_mcp"
                 ? I18n.t("Updream API Key（sk- 开头，留空则复用本机 ~/.updream/cli.json）")
-                : "API Key",
+                : prov.type === "tts_tencent"
+                  ? I18n.t("SecretKey（对应上方 SecretId）")
+                  : prov.type === "tts_volc"
+                    ? I18n.t("Access Token / API Key")
+                    : "API Key",
           (() => {
     const wrap = document.createElement("div");
     wrap.style.display = "flex";
@@ -8709,6 +10482,7 @@ function provCard(prov, i, onChange) {
     inp.style.flex = "1";
     inp.oninput = () => {
       prov.apiKey = inp.value;
+      if (isTtsPlatformType(prov.type)) _ttsPlatformStatusCache.delete(prov.id);
       settingsSaved(800);
       /* DeepSeek 官方这条：清空 Key 横幅立刻回来、填上立刻收起（关窗时还会再对齐一次） */
       if (isDsOfficial) repaintSettingsTopup();
@@ -8741,24 +10515,17 @@ function provCard(prov, i, onChange) {
       validateProviderApiKey(prov, testBtn);
     };
     wrap.appendChild(inp);
-    const pMetaKey = VIDEO_PLATFORM_META[prov.type];
-    if (pMetaKey && pMetaKey.apiKeyUrl) {
+    const keyLinkInfo = resolveProviderApiKeyUrl(prov.type, prov.videoChannel || prov.baseUrl);
+    if (keyLinkInfo && keyLinkInfo.url) {
       const getKeyBtn = document.createElement("button");
       getKeyBtn.className = "mini";
       getKeyBtn.type = "button";
       getKeyBtn.textContent = I18n.t("获取 ↗");
-      getKeyBtn.title =
-        prov.videoChannel === "global" && pMetaKey.apiKeyUrlGlobal
-          ? pMetaKey.apiKeyUrlGlobal
-          : pMetaKey.apiKeyUrl;
+      getKeyBtn.title = keyLinkInfo.url;
       getKeyBtn.onclick = (ev) => {
         ev.preventDefault();
-        const url =
-          prov.videoChannel === "global" && pMetaKey.apiKeyUrlGlobal
-            ? pMetaKey.apiKeyUrlGlobal
-            : pMetaKey.apiKeyUrl;
         try {
-          if (window.api && window.api.openExternal) window.api.openExternal(url);
+          if (window.api && window.api.openExternal) window.api.openExternal(keyLinkInfo.url);
         } catch {}
       };
       wrap.appendChild(getKeyBtn);

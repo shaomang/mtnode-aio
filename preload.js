@@ -1321,6 +1321,39 @@ contextBridge.exposeInMainWorld('api', {
     return () => ipcRenderer.removeListener('mossmusic:consoleChanged', handler);
   },
 
+  /* ── UMS 系列 5 个原生 C++ 音频插件（aceflash / acestep / stemsep / audiorestore / audiomidi） ── */
+  ...Object.fromEntries(
+    ['aceflash', 'acestep', 'stemsep', 'audiorestore', 'audiomidi'].flatMap((p) => {
+      const cap = p.charAt(0).toUpperCase() + p.slice(1);
+      const makeOn = (ev) => (cb) => {
+        const handler = (_e, data) => {
+          try { cb(data); } catch (_) {}
+        };
+        ipcRenderer.on(`${p}:${ev}`, handler);
+        return () => ipcRenderer.removeListener(`${p}:${ev}`, handler);
+      };
+      return [
+        [`${p}Status`, () => ipcRenderer.invoke(`${p}:getStatus`)],
+        [`${p}Open`, () => ipcRenderer.invoke(`${p}:open`)],
+        [`${p}Close`, () => ipcRenderer.invoke(`${p}:close`)],
+        [`${p}Install`, (opts) => ipcRenderer.invoke(`${p}:install`, opts || {})],
+        [`${p}CancelInstall`, () => ipcRenderer.invoke(`${p}:cancelInstall`)],
+        [`${p}Start`, () => ipcRenderer.invoke(`${p}:start`)],
+        [`${p}Stop`, () => ipcRenderer.invoke(`${p}:stop`)],
+        [`${p}PickInstallDir`, () => ipcRenderer.invoke(`${p}:pickInstallDir`)],
+        [`${p}SetOption`, (patch) => ipcRenderer.invoke(`${p}:setOption`, patch || {})],
+        [`${p}Run`, (params) => ipcRenderer.invoke(`${p}:run`, params || {})],
+        [`${p}CancelRun`, (nodeId) => ipcRenderer.invoke(`${p}:cancelRun`, nodeId || '')],
+        [`${p}ConsoleTail`, (n) => ipcRenderer.invoke(`${p}:consoleTail`, n)],
+        [`${p}ConsoleClear`, () => ipcRenderer.invoke(`${p}:consoleClear`)],
+        [`on${cap}Console`, makeOn('console')],
+        [`on${cap}Gpu`, makeOn('gpu')],
+        [`on${cap}Progress`, makeOn('progress')],
+        [`on${cap}ConsoleChanged`, makeOn('consoleChanged')],
+      ];
+    }),
+  ),
+
   /* ── InfiniteTalk 数字人（Wan2.1 I2V 14B · 独立 ComfyUI）：安装 / 启停 / 出片，
         见 infinitetalk/main-infinitetalk.js 与控制台窗 infinitetalk/preload-infinitetalk.js ── */
   infinitetalkStatus: () => ipcRenderer.invoke('infinitetalk:getStatus'),
@@ -1565,6 +1598,14 @@ contextBridge.exposeInMainWorld('api', {
   /* 语音准备状态订阅（下载进度 / 就绪 / 失败；reqId 为空的全局通道）：返回退订函数。 */
   onSpeechState: (cb) => dshSubAdd(dshTypeSubs, 'speech-state', dshSubEntry(cb, 'onSpeechState')),
   /* ── DeepSeek 云端语音（官方 /v1/tools/tts 与 /v1/tools/asr，见 ds-speech/main-ds-speech.js） */
+  ttsVoices: (p) => ipcRenderer.invoke('tts:voices', p || {}),
+  ttsMcpStatus: (p) => ipcRenderer.invoke('ttsMcp:status', p || {}),
+  ttsCliInstall: (p) => ipcRenderer.invoke('ttsCli:install', p || {}),
+  ttsCliLogin: (p) => ipcRenderer.invoke('ttsCli:login', p || {}),
+  ttsCliCancelLogin: (p) => ipcRenderer.invoke('ttsCli:cancelLogin', p || {}),
+  ttsCliLogout: (p) => ipcRenderer.invoke('ttsCli:logout', p || {}),
+  ttsCliVoiceClone: (p) => ipcRenderer.invoke('ttsCli:voiceClone', p || {}),
+  ttsCliVoiceDesign: (p) => ipcRenderer.invoke('ttsCli:voiceDesign', p || {}),
   dsSpeechTts: (opts) => ipcRenderer.invoke('dsSpeech:tts', opts || {}),
   /* 节点走这条：整段 / 流式都由主进程合成，并按段落合并成**一份** wav 落盘（回绝对路径） */
   dsSpeechTtsFile: (opts) => ipcRenderer.invoke('dsSpeech:ttsFile', opts || {}),
@@ -2084,11 +2125,21 @@ contextBridge.exposeInMainWorld('api', {
 
   /* ── 导演台（Director Console · 镜台，仅测试管理员 ms2308）─────────────────── */
   directorAccess: () => ipcRenderer.invoke('director:access'),
+  directorGetPrefs: () => ipcRenderer.invoke('director:getPrefs'),
+  directorSavePrefs: (patch) => ipcRenderer.invoke('director:savePrefs', patch || {}),
+  directorScultaSpec: (opts) => ipcRenderer.invoke('director:scultaSpec', opts || {}),
+  directorScultaBuild: (payload) => ipcRenderer.invoke('director:scultaBuild', payload || {}),
+  directorReadBinary: (payload) => ipcRenderer.invoke('director:readBinary', payload || {}),
+  directorSavePrevizVideo: (payload) => ipcRenderer.invoke('director:savePrevizVideo', payload || {}),
   directorListProjects: () => ipcRenderer.invoke('director:listProjects'),
   directorGetProject: (id) => ipcRenderer.invoke('director:getProject', String(id || '')),
   directorCreateProject: (payload) => ipcRenderer.invoke('director:createProject', payload || {}),
   directorSaveProject: (project) => ipcRenderer.invoke('director:saveProject', project || {}),
-  directorDeleteProject: (id) => ipcRenderer.invoke('director:deleteProject', String(id || '')),
+  directorDeleteProject: (arg) => ipcRenderer.invoke('director:deleteProject', (arg && typeof arg === 'object') ? arg : { id: String(arg || ''), deleteFiles: false }),
+  directorOpenFolder: (arg) => ipcRenderer.invoke('director:openFolder', (arg && typeof arg === 'object') ? arg : { workId: String(arg || '') }),
+  directorResolveFile: (payload) => ipcRenderer.invoke('director:resolveFile', payload || {}),
+  directorInspectFolder: (arg) => ipcRenderer.invoke('director:inspectFolder', (arg && typeof arg === 'object') ? arg : { dir: String(arg || '') }),
+  directorImportFolder: (payload) => ipcRenderer.invoke('director:importFolder', payload || {}),
   directorImportMedia: (payload) => ipcRenderer.invoke('director:importMedia', payload || {}),
   directorSaveBase64: (payload) => ipcRenderer.invoke('director:saveBase64', payload || {}),
   directorPickFile: (opts) => ipcRenderer.invoke('director:pickFile', opts || {}),
@@ -2098,4 +2149,12 @@ contextBridge.exposeInMainWorld('api', {
   directorRenderTimeline: (payload) => ipcRenderer.invoke('director:renderTimeline', payload || {}),
   directorExportNle: (payload) => ipcRenderer.invoke('director:exportNle', payload || {}),
   directorFfmpegStatus: () => ipcRenderer.invoke('director:ffmpegStatus'),
+  directorAgentOp: (payload) => ipcRenderer.invoke('director:agentOp', payload || {}),
+  onDirectorChanged: (cb) => {
+    const handler = (_e, data) => {
+      try { cb(data); } catch (_) {}
+    };
+    ipcRenderer.on('director:changed', handler);
+    return () => ipcRenderer.removeListener('director:changed', handler);
+  },
 });

@@ -138,11 +138,22 @@ function ffmpegStatus(dataDir) {
 function runBin(bin, args, timeoutMs) {
   return new Promise((resolve) => {
     let done = false;
+    const MAX_BUF = 512 * 1024;
+    let outLen = 0;
+    let errLen = 0;
     const out = [];
     const err = [];
+    const pushCap = (arr, lenRef, b) => {
+      arr.push(b);
+      let next = lenRef + b.length;
+      while (next > MAX_BUF && arr.length > 1) {
+        next -= arr.shift().length;
+      }
+      return next;
+    };
     let child;
     try {
-      child = spawn(bin, args, { windowsHide: true });
+      child = spawn(bin, args, { windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
     } catch (e) {
       resolve({ ok: false, error: String((e && e.message) || e), stdout: "", stderr: "" });
       return;
@@ -160,8 +171,8 @@ function runBin(bin, args, timeoutMs) {
         stderr: Buffer.concat(err).toString("utf8"),
       });
     }, timeoutMs || 120000);
-    child.stdout.on("data", (b) => out.push(b));
-    child.stderr.on("data", (b) => err.push(b));
+    child.stdout.on("data", (b) => { outLen = pushCap(out, outLen, b); });
+    child.stderr.on("data", (b) => { errLen = pushCap(err, errLen, b); });
     child.on("error", (e) => {
       if (done) return;
       done = true;
@@ -358,16 +369,202 @@ function isImagePath(p) {
   return /\.(png|jpe?g|webp|bmp|gif)$/i.test(String(p || ""));
 }
 
-async function renderTimeline({
-  dataDir,
-  outputPath,
-  clips,
-  dialogueClips,
-  sfxClips,
-  bgmClips,
-  srtText,
-  options,
-}) {
+function buildAtempoChain(speed) {
+  let s = Math.max(0.25, Math.min(4.0, Number(speed) || 1));
+  if (Math.abs(s - 1) < 0.01) return "";
+  const parts = [];
+  while (s > 2.0) { parts.push("atempo=2.0"); s /= 2.0; }
+  while (s < 0.5) { parts.push("atempo=0.5"); s /= 0.5; }
+  parts.push(`atempo=${s.toFixed(3)}`);
+  return parts.join(",");
+}
+
+async function renderMultiTrackTimeline({ dataDir, outputPath, timeline, resolution, srtText }) {
+  const bins = resolveFfmpeg(dataDir);
+  if (!bins) return { ok: false, error: NOT_FOUND_HINT, code: "E_NO_FFMPEG" };
+  const tl = timeline && typeof timeline === "object" ? timeline : {};
+  const tracks = Array.isArray(tl.tracks) ? tl.tracks : [];
+  const allClips = Array.isArray(tl.clips) ? tl.clips : [];
+  if (!allClips.length) return { ok: false, error: "时间轴为空，没有可导出的片段" };
+
+  const trackById = new Map(tracks.map((t) => [t.id, t]));
+  const isTrackActive = (tr) => !tr || (tr.visible !== false && !tr.muted);
+
+  const out = path.resolve(outputPath);
+  fs.mkdirSync(path.dirname(out), { recursive: true });
+  const [W, H] = sizeOfAspect(tl.aspectRatio || "16:9", resolution || "720p");
+  const fps = Math.max(12, Math.min(60, Number(tl.fps) || 24));
+  const mix = tl.audioMix || {};
+  const comp = tl.compliance || {};
+
+  const v1Clips = allClips
+    .filter((c) => c && c.trackId === "v1" && !c.muted && isTrackActive(trackById.get("v1")))
+    .sort((a, b) => (Number(a.timelineStartSec) || 0) - (Number(b.timelineStartSec) || 0));
+
+  let totalDur = 0;
+  for (const c of allClips) {
+    if (!c) continue;
+    const tr = trackById.get(c.trackId);
+    if (tr && (tr.visible === false || (tr.kind === "audio" && tr.muted))) continue;
+    if (c.muted) continue;
+    const end = (Number(c.timelineStartSec) || 0) + Math.max(0.1, Number(c.durationSec) || 0);
+    if (end > totalDur) totalDur = end;
+  }
+  totalDur = Math.max(0.5, totalDur);
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "mtnode-director-nle-"));
+  try {
+    // 1. 构建 V1 视频主轨（片段间空隙补黑场）
+    const segPaths = [];
+    let cursor = 0;
+    let segIdx = 0;
+    const makeGap = async (gapDur) => {
+      const seg = path.join(tmpDir, `seg_${String(segIdx++).padStart(4, "0")}.mp4`);
+      const r = await runBin(
+        bins.ffmpeg,
+        ["-y", "-f", "lavfi", "-i", `color=c=#0f1116:s=${W}x${H}:r=${fps}:d=${gapDur.toFixed(3)}`, "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", seg],
+        60000,
+      );
+      if (r.ok && exists(seg)) segPaths.push(seg);
+    };
+
+    for (const c of v1Clips) {
+      const st = Math.max(0, Number(c.timelineStartSec) || 0);
+      const dur = Math.max(0.2, Number(c.durationSec) || 2);
+      if (st > cursor + 0.04) await makeGap(st - cursor);
+      const seg = path.join(tmpDir, `seg_${String(segIdx++).padStart(4, "0")}.mp4`);
+      const src = String(c.path || "").trim();
+      const speed = Math.max(0.25, Math.min(4, Number(c.speed) || 1));
+      const srcIn = Math.max(0, Number(c.sourceInSec) || 0);
+      const srcSpan = dur * speed;
+      let args;
+      if (src && exists(src) && !isImagePath(src)) {
+        const ptsFilter = Math.abs(speed - 1) > 0.01 ? `setpts=PTS/${speed.toFixed(3)},` : "";
+        args = [
+          "-y", "-ss", srcIn.toFixed(3), "-i", src, "-t", srcSpan.toFixed(3),
+          "-vf", `${ptsFilter}scale=${W}:${H}:force_original_aspect_ratio=increase,crop=${W}:${H},fps=${fps},format=yuv420p`,
+          "-t", dur.toFixed(3), "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "22", seg,
+        ];
+      } else if (src && exists(src) && isImagePath(src)) {
+        args = [
+          "-y", "-loop", "1", "-i", src, "-t", dur.toFixed(3),
+          "-vf", `scale=${W}:${H}:force_original_aspect_ratio=increase,crop=${W}:${H},fps=${fps},format=yuv420p`,
+          "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "22", seg,
+        ];
+      } else {
+        args = [
+          "-y", "-f", "lavfi", "-i", `color=c=#141822:s=${W}x${H}:r=${fps}:d=${dur.toFixed(3)}`,
+          "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", seg,
+        ];
+      }
+      const r = await runBin(bins.ffmpeg, args, 120000);
+      if (!r.ok || !exists(seg)) return { ok: false, error: `片段 ${c.label || segIdx} 渲染失败：${r.error || r.stderr.slice(-200)}` };
+      segPaths.push(seg);
+      cursor = Math.max(cursor, st + dur);
+    }
+    if (cursor < totalDur - 0.04) await makeGap(totalDur - cursor);
+
+    const concatTxt = path.join(tmpDir, "concat.txt");
+    fs.writeFileSync(concatTxt, segPaths.map((p) => `file '${p.replace(/\\/g, "/").replace(/'/g, "'\\''")}'`).join("\n"), "utf8");
+    const silentVideo = path.join(tmpDir, "video_base.mp4");
+    const rCat = await runBin(bins.ffmpeg, ["-y", "-f", "concat", "-safe", "0", "-i", concatTxt, "-c", "copy", silentVideo], 180000);
+    if (!rCat.ok || !exists(silentVideo)) return { ok: false, error: "视频主轨拼接失败：" + (rCat.error || rCat.stderr.slice(-200)) };
+
+    // 2. 收集全部有效音轨片段（a1/a2/a3...）
+    const audioItems = [];
+    for (const c of allClips) {
+      if (!c || c.muted || !c.path || !exists(c.path)) continue;
+      const tr = trackById.get(c.trackId);
+      if (!tr || tr.kind !== "audio" || tr.muted) continue;
+      const trVol = Number.isFinite(Number(tr.volume)) ? Number(tr.volume) : 1;
+      const clVol = Number.isFinite(Number(c.volume)) ? Number(c.volume) : 1;
+      audioItems.push({
+        path: c.path,
+        trackId: tr.id,
+        startSec: Math.max(0, Number(c.timelineStartSec) || 0),
+        sourceInSec: Math.max(0, Number(c.sourceInSec) || 0),
+        sourceOutSec: Math.max(0.1, Number(c.sourceOutSec) || ((Number(c.sourceInSec) || 0) + (Number(c.durationSec) || 1) * (Number(c.speed) || 1))),
+        speed: Number(c.speed) || 1,
+        vol: trVol * clVol,
+        isDialogue: tr.id === "a1",
+      });
+    }
+
+    const metaComment = comp.implicitMeta !== false ? "AIGC-Generated;MTNode-Director" + (comp.c2paNote ? ";C2PA-Ready" : "") : "";
+    if (!audioItems.length) {
+      const fArgs = ["-y", "-i", silentVideo, "-c", "copy"];
+      if (metaComment) fArgs.push("-metadata", `comment=${metaComment}`);
+      fArgs.push(out);
+      const rFin = await runBin(bins.ffmpeg, fArgs, 120000);
+      if (!rFin.ok) return { ok: false, error: "封装成片失败：" + rFin.error };
+    } else {
+      const inputs = ["-i", silentVideo];
+      const filters = [];
+      const dlgLabels = [];
+      const bgLabels = [];
+      let idx = 1;
+      for (const a of audioItems) {
+        inputs.push("-i", a.path);
+        const delayMs = Math.max(0, Math.round(a.startSec * 1000));
+        const atempo = buildAtempoChain(a.speed);
+        const lbl = `a${idx}`;
+        const chain = [
+          `atrim=start=${a.sourceInSec.toFixed(3)}:end=${a.sourceOutSec.toFixed(3)}`,
+          "asetpts=PTS-STARTPTS",
+          atempo,
+          `volume=${a.vol.toFixed(3)}`,
+          `adelay=${delayMs}|${delayMs}`,
+          "aresample=48000",
+        ].filter(Boolean).join(",");
+        filters.push(`[${idx}:a]${chain}[${lbl}]`);
+        if (a.isDialogue) dlgLabels.push(`[${lbl}]`);
+        else bgLabels.push(`[${lbl}]`);
+        idx++;
+      }
+      if (mix.ducking && dlgLabels.length && bgLabels.length) {
+        filters.push(dlgLabels.length > 1 ? `${dlgLabels.join("")}amix=inputs=${dlgLabels.length}:normalize=0[vo]` : `${dlgLabels[0]}anull[vo]`);
+        filters.push(bgLabels.length > 1 ? `${bgLabels.join("")}amix=inputs=${bgLabels.length}:normalize=0[bg]` : `${bgLabels[0]}anull[bg]`);
+        filters.push(`[bg][vo]sidechaincompress=threshold=0.05:ratio=4:attack=20:release=300[bgd]`);
+        filters.push(`[vo][bgd]amix=inputs=2:normalize=0[mixraw]`);
+      } else {
+        const all = dlgLabels.concat(bgLabels);
+        filters.push(all.length > 1 ? `${all.join("")}amix=inputs=${all.length}:normalize=0[mixraw]` : `${all[0]}anull[mixraw]`);
+      }
+      const lufs = Number(mix.targetLufs) || -14;
+      const mixExpr = filters.concat([`[mixraw]loudnorm=I=${lufs}:TP=-1.5:LRA=11[aout]`]).join(";");
+      const mArgs = ["-y", ...inputs, "-filter_complex", mixExpr, "-map", "0:v", "-map", "[aout]", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-t", totalDur.toFixed(3)];
+      if (metaComment) mArgs.push("-metadata", `comment=${metaComment}`);
+      mArgs.push(out);
+      let rMix = await runBin(bins.ffmpeg, mArgs, 240000);
+      if (!rMix.ok || !exists(out)) {
+        const sLabels = [];
+        for (let k = 1; k < idx; k++) sLabels.push(`[${k}:a]`);
+        const sExpr = sLabels.length > 1 ? `${sLabels.join("")}amix=inputs=${sLabels.length}:normalize=0[aout]` : `${sLabels[0]}anull[aout]`;
+        const fArgs = ["-y", ...inputs, "-filter_complex", sExpr, "-map", "0:v", "-map", "[aout]", "-c:v", "copy", "-c:a", "aac", "-t", totalDur.toFixed(3)];
+        if (metaComment) fArgs.push("-metadata", `comment=${metaComment}`);
+        fArgs.push(out);
+        rMix = await runBin(bins.ffmpeg, fArgs, 240000);
+        if (!rMix.ok || !exists(out)) return { ok: false, error: "混音合成失败：" + (rMix.error || rMix.stderr.slice(-200)) };
+      }
+    }
+
+    let srtPath = "";
+    if (srtText && String(srtText).trim()) {
+      srtPath = out.replace(/\.[^.]+$/, "") + ".srt";
+      fs.writeFileSync(srtPath, String(srtText), "utf8");
+    }
+    const st = fs.statSync(out);
+    return { ok: true, path: out, srtPath, bytes: st.size, durationSec: totalDur, width: W, height: H, fps };
+  } finally {
+    try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch (_) {}
+  }
+}
+
+async function renderTimeline(payload) {
+  if (payload && payload.timeline && Array.isArray(payload.timeline.tracks)) {
+    return renderMultiTrackTimeline(payload);
+  }
+  const { dataDir, outputPath, clips, dialogueClips, sfxClips, bgmClips, srtText, options } = payload || {};
   const bins = resolveFfmpeg(dataDir);
   if (!bins) return { ok: false, error: NOT_FOUND_HINT, code: "E_NO_FFMPEG" };
   const opts = options && typeof options === "object" ? options : {};
@@ -612,6 +809,40 @@ function exportNleBundle({ exportDir, files, stemPaths, copyStems }) {
   }
 }
 
+async function transcodeWebmToMp4({ dataDir, inputPath, outputPath, fps }) {
+  const src = String(inputPath || "").trim();
+  if (!src || !exists(src)) return { ok: false, error: "输入视频文件不存在：" + src };
+  const bins = resolveFfmpeg(dataDir);
+  if (!bins) {
+    return { ok: true, path: src, transcoded: false, format: path.extname(src).replace(/^\./, "") || "webm" };
+  }
+  const out = outputPath
+    ? path.resolve(outputPath)
+    : src.replace(/\.[^.]+$/, "") + ".mp4";
+  fs.mkdirSync(path.dirname(out), { recursive: true });
+  const rate = Math.max(12, Math.min(60, Math.round(Number(fps) || 24)));
+  const args = [
+    "-y",
+    "-i", src,
+    "-r", String(rate),
+    "-c:v", "libx264",
+    "-preset", "fast",
+    "-crf", "20",
+    "-pix_fmt", "yuv420p",
+    "-movflags", "+faststart",
+    "-an",
+    out,
+  ];
+  const r = await runBin(bins.ffmpeg, args, 180000);
+  if (!r.ok || !exists(out)) {
+    return { ok: true, path: src, transcoded: false, format: path.extname(src).replace(/^\./, "") || "webm", warn: r.error || "转码失败，保留原始格式" };
+  }
+  try {
+    if (path.resolve(src) !== path.resolve(out)) fs.rmSync(src, { force: true });
+  } catch (_) {}
+  return { ok: true, path: out, transcoded: true, format: "mp4" };
+}
+
 module.exports = {
   resolveFfmpeg,
   ffmpegStatus,
@@ -622,5 +853,6 @@ module.exports = {
   buildContactSheet,
   renderTimeline,
   exportNleBundle,
+  transcodeWebmToMp4,
   sizeOfAspect,
 };

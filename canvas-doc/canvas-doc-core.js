@@ -435,18 +435,128 @@
      数据口 0..N-1 的编号一个都不动，控制出恒挂在数据口之后那一位 —— 与 video_gen
      端口 1 同一语义（处理完毕 = 该口激活，驱动下游控制目标；控制线永不参与数据取值）。
      值 = 控制出的端子号（= 数据口数），只读投影自 app.js procNodeDataOutCount /
-     procNodeControlOutPort（改那边要同步这张表）。
-     为什么必须进 ports：这颗口以前只写在 portRule.output 的文字里（「末位 = 控制输出」），
-     ports 数组里没有它 —— Agent 读图只看得见数据口，接控制线只能试连一次再看 warnings 反推。 */
+     procNodeControlOutPort（改那边要同步这张表）。 */
+  function procTtsPortSchema(node) {
+    const n = node && typeof node === "object" ? node : {};
+    const model = String(n.model || "").trim();
+    if (/tts-next/i.test(model)) {
+      return {
+        mode: "bailian_next",
+        inputs: [
+          { name: "台词提示词", kind: "text", role: "text", title: "生成多角色播客/对话的 text_prompt（可用 @voice1..3 引用参考音频）" },
+          { name: "参考音频1(@voice1)", kind: "audio", role: "ref_audio_1", title: "第 1 路参考音频（WAV / MP3 / OGG Opus）" },
+          { name: "参考音频2(@voice2)", kind: "audio", role: "ref_audio_2", title: "第 2 路参考音频（WAV / MP3 / OGG Opus）" },
+          { name: "参考音频3(@voice3)", kind: "audio", role: "ref_audio_3", title: "第 3 路参考音频（WAV / MP3 / OGG Opus）" },
+          { name: "控制", kind: "control", role: "control", title: "触发生成" },
+        ],
+        outputs: [
+          { name: "音频", kind: "audio", role: "audio", title: "生成的播客/对话音频" },
+          { name: "控制", kind: "control", role: "control", title: "生成完成触发" },
+        ],
+      };
+    }
+    if (/seed-audio/i.test(model)) {
+      const rawTask = String(n.ttsAudioTask || "").trim().toLowerCase();
+      const task = ["t2a", "reference", "separate", "dubbing"].indexOf(rawTask) >= 0
+        ? rawTask
+        : (n.ttsRefVideo && !String(n.prompt || "").trim())
+          ? "dubbing"
+          : (n.ttsRefAudio || n.ttsRefAudios || n.ttsRefImage || n.ttsRefVideo)
+            ? "reference"
+            : "t2a";
+      if (task === "reference") {
+        return {
+          mode: "seed_audio_reference",
+          inputs: [
+            { name: "台词提示词", kind: "text", role: "text", title: "必填：写出台词原文，可用 @音频1 / @音频2 绑定" },
+            { name: "参考音频(≤6)", kind: "audio", role: "ref_audio", multiWire: true, title: "可多接：与音色 ID 共享 6 个槽位" },
+            { name: "参考图(单图)", kind: "image", role: "ref_image", title: "TI2A 严格单图通道，不可与音频/视频或音色混用" },
+            { name: "参考视频", kind: "video", role: "ref_video", title: "TV2A 视频参考（≤1 个，≥4 秒）" },
+            { name: "控制", kind: "control", role: "control", title: "触发生成" },
+          ],
+          outputs: [
+            { name: "音频", kind: "audio", role: "audio", title: "主音频产物" },
+            { name: "合成视频", kind: "video", role: "video", title: "可选：TV2A 返回的合成视频（video_url）" },
+            { name: "字幕", kind: "text", role: "subtitles", title: "可选：SRT/JSON 字幕时间戳" },
+            { name: "控制", kind: "control", role: "control", title: "生成完成触发" },
+          ],
+        };
+      }
+      if (task === "separate") {
+        return {
+          mode: "seed_audio_separate",
+          inputs: [
+            { name: "分离指令", kind: "text", role: "text", title: "必填：如「分离人声与伴奏」" },
+            { name: "待分离音频", kind: "audio", role: "sep_audio", title: "恰好 1 个音频素材" },
+            { name: "控制", kind: "control", role: "control", title: "触发分离" },
+          ],
+          outputs: [
+            { name: "人声轨", kind: "audio", role: "track_0", title: "分轨 1（通常为 speaker_1 / 人声）" },
+            { name: "伴奏/分轨2", kind: "audio", role: "track_1", title: "分轨 2（通常为 bgm / sfx / speaker_2）" },
+            { name: "扩展分轨3", kind: "audio", role: "track_2", title: "分轨 3（存在多轨分离时输出）" },
+            { name: "控制", kind: "control", role: "control", title: "分离完成触发" },
+          ],
+        };
+      }
+      if (task === "dubbing") {
+        return {
+          mode: "seed_audio_dubbing",
+          inputs: [
+            { name: "待配音视频", kind: "video", role: "dub_video", title: "恰好 1 个视频（≥4 秒）；接入后覆盖设置项" },
+            { name: "术语表", kind: "text", role: "glossary", title: "可选：每行 src=target（≤20 条，与自定义字幕互斥）；接入后覆盖设置项" },
+            { name: "自定义字幕", kind: "text", role: "custom_subtitle", title: "可选：目标语言 SRT URL（与术语表互斥）；接入后覆盖设置项" },
+            { name: "控制", kind: "control", role: "control", title: "触发视频翻配" },
+          ],
+          outputs: [
+            { name: "配音视频", kind: "video", role: "video", title: "翻配后的视频（video_url）" },
+            { name: "配音音频", kind: "audio", role: "audio", title: "翻配人声音轨" },
+            { name: "译配字幕", kind: "text", role: "subtitles", title: "目标语言 SRT 字幕" },
+            { name: "源语言字幕", kind: "text", role: "source_subtitles", title: "自动识别的源语言 SRT 字幕" },
+            { name: "控制", kind: "control", role: "control", title: "翻配完成触发" },
+          ],
+        };
+      }
+      return {
+        mode: "seed_audio_t2a",
+        inputs: [
+          { name: "台词提示词", kind: "text", role: "text", title: "必填：写出台词原文与声音/场景描述" },
+          { name: "控制", kind: "control", role: "control", title: "触发生成" },
+        ],
+        outputs: [
+          { name: "音频", kind: "audio", role: "audio", title: "主音频产物" },
+          { name: "字幕", kind: "text", role: "subtitles", title: "可选：SRT/JSON 字幕时间戳" },
+          { name: "控制", kind: "control", role: "control", title: "生成完成触发" },
+        ],
+      };
+    }
+    return {
+      mode: "standard",
+      inputs: [
+        { name: "文本", kind: "text", role: "text", title: "待合成文本（为空时读取节点正文框）" },
+        { name: "控制", kind: "control", role: "control", title: "触发合成" },
+      ],
+      outputs: [
+        { name: "音频", kind: "audio", role: "audio", title: "合成后的音频" },
+        { name: "控制", kind: "control", role: "control", title: "合成完成触发" },
+      ],
+    };
+  }
+
   const PROC_CONTROL_OUT_PORT = {
     proc_text: 1,
     proc_image: 1,
     proc_video: 2,
+    proc_tts: 1,
     agent_task: 1,
     moss_music: 3,
+    music_studio_gen: 1,
+    audio_stem_sep: 7,
+    audio_restore: 1,
+    audio_to_midi: 2,
   };
   function snapshotProcControlOutPort(node) {
     if (!node) return -1;
+    if (node.kind === "proc_tts") return procTtsPortSchema(node).outputs.length - 1;
     const v = PROC_CONTROL_OUT_PORT[node.kind];
     return typeof v === "number" ? v : -1;
   }
@@ -501,7 +611,7 @@
      「几号端子、什么类型、被谁占了」，不必等 connect 报错再改 —— 运行期才发现端子冲突
      是实测里最贵的一类往返。minimal 档不带（app_state 每轮重发，必须最轻）。 */
   const SNAPSHOT_PORT_KINDS = [
-    "proc_image", "proc_video", "image_upscale", "video_gen", "video_upscale", "video_interp", "remotion", "judge", "super", "suno_gen",
+    "proc_image", "proc_video", "proc_tts", "image_upscale", "video_gen", "video_upscale", "video_interp", "remotion", "judge", "super", "suno_gen",
     /* 质检节点（五种同构）：3 进 4 出全由结构钉死，且入 1「质检要求」同时收文字口径与参考样例、
        出 2/3 是门禁分流 —— 接线前必须一次读全。 */
     "qa_text", "qa_image", "qa_video", "qa_audio", "qa_file",
@@ -875,6 +985,7 @@
           n.kind === "proc_text" ||
           n.kind === "proc_image" ||
           n.kind === "proc_video" ||
+          n.kind === "proc_tts" ||
           n.kind === "judge"
             ? n.providerId || undefined
             : undefined,
@@ -886,6 +997,7 @@
           n.kind === "proc_text" ||
           n.kind === "proc_image" ||
           n.kind === "proc_video" ||
+          n.kind === "proc_tts" ||
           n.kind === "agent_task" ||
           n.kind === "judge"
             ? n.model || undefined
@@ -929,6 +1041,115 @@
           n.kind === "proc_video" ? n.videoSeed : undefined,
         videoExtraParams:
           n.kind === "proc_video" ? String(n.videoExtraParams || "") : undefined,
+        ttsVoice: n.kind === "proc_tts" ? String(n.ttsVoice || "") : undefined,
+        ttsSpeed: n.kind === "proc_tts" ? n.ttsSpeed : undefined,
+        ttsVolume: n.kind === "proc_tts" ? n.ttsVolume : undefined,
+        ttsPitch: n.kind === "proc_tts" ? n.ttsPitch : undefined,
+        ttsEmotion: n.kind === "proc_tts" ? String(n.ttsEmotion || "") : undefined,
+        ttsFormat: n.kind === "proc_tts" ? String(n.ttsFormat || "mp3") : undefined,
+        ttsSampleRate:
+          n.kind === "proc_tts" && Number(n.ttsSampleRate) > 0
+            ? Number(n.ttsSampleRate)
+            : undefined,
+        ttsLanguage:
+          n.kind === "proc_tts" && n.ttsLanguage
+            ? String(n.ttsLanguage)
+            : undefined,
+        ttsInstruction:
+          n.kind === "proc_tts" && n.ttsInstruction
+            ? String(n.ttsInstruction)
+            : undefined,
+        ttsEmotionScale:
+          n.kind === "proc_tts" && Number(n.ttsEmotionScale) > 0
+            ? Number(n.ttsEmotionScale)
+            : undefined,
+        ttsDialect:
+          n.kind === "proc_tts" && n.ttsDialect
+            ? String(n.ttsDialect)
+            : undefined,
+        ttsSeed:
+          n.kind === "proc_tts" && n.ttsSeed != null && Number(n.ttsSeed) >= 0
+            ? Math.round(Number(n.ttsSeed))
+            : undefined,
+        ttsBitrate:
+          n.kind === "proc_tts" && Number(n.ttsBitrate) > 0
+            ? Number(n.ttsBitrate)
+            : undefined,
+        ttsSilenceMs:
+          n.kind === "proc_tts" && Number(n.ttsSilenceMs) > 0
+            ? Number(n.ttsSilenceMs)
+            : undefined,
+        ttsEnableSsml:
+          n.kind === "proc_tts" && n.ttsEnableSsml ? true : undefined,
+        ttsTextNorm:
+          n.kind === "proc_tts" && n.ttsTextNorm ? true : undefined,
+        ttsEnableSubtitle:
+          n.kind === "proc_tts" && n.ttsEnableSubtitle ? true : undefined,
+        ttsRefAudio:
+          n.kind === "proc_tts" && n.ttsRefAudio
+            ? String(n.ttsRefAudio)
+            : undefined,
+        ttsAudioTask:
+          n.kind === "proc_tts" && n.ttsAudioTask
+            ? String(n.ttsAudioTask)
+            : undefined,
+        ttsRefAudios:
+          n.kind === "proc_tts" && n.ttsRefAudios
+            ? String(n.ttsRefAudios)
+            : undefined,
+        ttsRefImage:
+          n.kind === "proc_tts" && n.ttsRefImage
+            ? String(n.ttsRefImage)
+            : undefined,
+        ttsRefVideo:
+          n.kind === "proc_tts" && n.ttsRefVideo
+            ? String(n.ttsRefVideo)
+            : undefined,
+        ttsTargetLanguage:
+          n.kind === "proc_tts" && n.ttsTargetLanguage
+            ? String(n.ttsTargetLanguage)
+            : undefined,
+        ttsGlossary:
+          n.kind === "proc_tts" && n.ttsGlossary
+            ? String(n.ttsGlossary)
+            : undefined,
+        ttsCustomSubtitle:
+          n.kind === "proc_tts" && n.ttsCustomSubtitle
+            ? String(n.ttsCustomSubtitle)
+            : undefined,
+        ttsIncludeVideo:
+          n.kind === "proc_tts" && n.ttsIncludeVideo === false
+            ? false
+            : undefined,
+        ttsIncludeSourceSub:
+          n.kind === "proc_tts" && n.ttsIncludeSourceSub ? true : undefined,
+        ttsChannels:
+          n.kind === "proc_tts" && Number(n.ttsChannels) > 0
+            ? Number(n.ttsChannels)
+            : undefined,
+        ttsWatermark:
+          n.kind === "proc_tts" && n.ttsWatermark ? true : undefined,
+        ttsLatexRead:
+          n.kind === "proc_tts" && n.ttsLatexRead ? true : undefined,
+        ttsPronunciation:
+          n.kind === "proc_tts" && n.ttsPronunciation
+            ? String(n.ttsPronunciation)
+            : undefined,
+        ttsFastVoiceType:
+          n.kind === "proc_tts" && n.ttsFastVoiceType
+            ? String(n.ttsFastVoiceType)
+            : undefined,
+        ttsSegmentRate:
+          n.kind === "proc_tts" && Number(n.ttsSegmentRate) > 0
+            ? Number(n.ttsSegmentRate)
+            : undefined,
+        ttsDialogueEnhancement:
+          n.kind === "proc_tts" &&
+          n.ttsDialogueEnhancement &&
+          n.ttsDialogueEnhancement !== "off"
+            ? String(n.ttsDialogueEnhancement)
+            : undefined,
+        ttsExtraParams: n.kind === "proc_tts" ? String(n.ttsExtraParams || "") : undefined,
         hasImage:
           n.kind === "input_image"
             ? !!(
@@ -1289,6 +1510,19 @@
           n.kind === "breeze_gen"
             ? String(n.refSource || "").slice(0, 120) || undefined
             : undefined,
+        /* UMS 4 个任务型音乐制作节点（music_studio_gen / audio_stem_sep / audio_restore / audio_to_midi） */
+        engine: n.kind === "music_studio_gen" ? String(n.engine || "ace_flash") : undefined,
+        taskType: n.kind === "music_studio_gen" ? String(n.taskType || "text2music") : undefined,
+        enableAbc: n.kind === "music_studio_gen" ? !!n.enableAbc : undefined,
+        lowVram: n.kind === "music_studio_gen" ? String(n.lowVram || "auto") : undefined,
+        sepModel: n.kind === "audio_stem_sep" ? String(n.sepModel || "htdemucs") : undefined,
+        overlapSeconds: n.kind === "audio_stem_sep" && Number.isFinite(Number(n.overlapSeconds)) ? Number(n.overlapSeconds) : undefined,
+        numOverlap: n.kind === "audio_stem_sep" && Number.isFinite(Number(n.numOverlap)) ? Number(n.numOverlap) : undefined,
+        chunkSec: n.kind === "audio_restore" && Number.isFinite(Number(n.chunkSec)) ? Number(n.chunkSec) : undefined,
+        overlapSec: n.kind === "audio_restore" && Number.isFinite(Number(n.overlapSec)) ? Number(n.overlapSec) : undefined,
+        midiModel: n.kind === "audio_to_midi" ? String(n.midiModel || "medium") : undefined,
+        instruments: n.kind === "audio_to_midi" ? String(n.instruments || "") : undefined,
+        numBeams: n.kind === "audio_to_midi" && Number.isFinite(Number(n.numBeams)) ? Number(n.numBeams) : undefined,
         breezeOutput:
           n.kind === "breeze_gen" && n.output && n.output.path
             ? {
@@ -1536,6 +1770,7 @@
     snapshotScopeOf,
     scopeInfoBlock,
     /* 端子 / 素材 / 色卡 */
+    procTtsPortSchema,
     nodePortList,
     snapshotHasFixedPorts,
     snapshotInputGrowsWithWires,

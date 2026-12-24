@@ -1,0 +1,97 @@
+{
+  "id": "ace-step-local",
+  "name": "ACE-Step 1.5 (acestep.cpp)",
+  "version": "1.0.0",
+  "minAppVersion": "1.6.2",
+  "engine": "acestep.cpp",
+  "exe": "ace-server.exe",
+  "apiPort": 8792,
+  "diskHintGb": 16,
+  "runtime": {
+    "url": "https://github.com/timoncool/acestep.cpp/releases/download/studio-runtime-3be8a3595cdc/ace-runtime-3be8a35-windows-universal-x64.zip",
+    "sha256": "b172dd2466d442d07db92f2cb7e561d79ea544d9309844e07d666d7f43764da2",
+    "bytes": 619998216
+  },
+  "shared": [
+    {
+      "name": "Qwen3-Embedding-0.6B-Q8_0.gguf",
+      "url": "https://huggingface.co/Serveurperso/ACE-Step-1.5-GGUF/resolve/666ac70204440867d8c01ba4b119cc79c95b370a/Qwen3-Embedding-0.6B-Q8_0.gguf",
+      "modelscopeUrl": "https://www.modelscope.cn/models/ICodingFE/ACE-Step-1.5-GGUF/resolve/master/Qwen3-Embedding-0.6B-Q8_0.gguf",
+      "sha256": "972f23255e46adfe744a0eb9a0039f3c63988f65753b0968d776e8b27168c321",
+      "bytes": 784144960
+    },
+    {
+      "name": "vae-BF16.gguf",
+      "url": "https://huggingface.co/Serveurperso/ACE-Step-1.5-GGUF/resolve/666ac70204440867d8c01ba4b119cc79c95b370a/vae-BF16.gguf",
+      "modelscopeUrl": "https://www.modelscope.cn/models/ICodingFE/ACE-Step-1.5-GGUF/resolve/master/vae-BF16.gguf",
+      "sha256": "0599862ac5d15cd308e1d2e368373aea6c02e25ebd1737ad4a4562a0901b0ef8",
+      "bytes": 337420928
+    }
+  ],
+  "variants": {
+    "minimal": [
+      {
+        "name": "acestep-v15-turbo-Q4_K_M.gguf",
+        "url": "https://huggingface.co/Serveurperso/ACE-Step-1.5-GGUF/resolve/666ac70204440867d8c01ba4b119cc79c95b370a/acestep-v15-turbo-Q4_K_M.gguf",
+        "modelscopeUrl": "https://www.modelscope.cn/models/ICodingFE/ACE-Step-1.5-GGUF/resolve/master/acestep-v15-turbo-Q4_K_M.gguf",
+        "sha256": "55b4d8514850f3d0f82536f37e99673aaf48df802b5ae5b153eea32a2e2daa5e",
+        "bytes": 1445710272
+      },
+      {
+        "name": "acestep-5Hz-lm-0.6B-Q8_0.gguf",
+        "url": "https://huggingface.co/Serveurperso/ACE-Step-1.5-GGUF/resolve/666ac70204440867d8c01ba4b119cc79c95b370a/acestep-5Hz-lm-0.6B-Q8_0.gguf",
+        "modelscopeUrl": "https://www.modelscope.cn/models/ICodingFE/ACE-Step-1.5-GGUF/resolve/master/acestep-5Hz-lm-0.6B-Q8_0.gguf",
+        "sha256": "bdaf9e292d4470f31c19cafeaca1b74936a114667e3a85e5d33b65247e9908ec",
+        "bytes": 709846656
+      }
+    ],
+    "recommended-light": [
+      {
+        "name": "acestep-v15-xl-turbo-Q4_K_M.gguf",
+        "url": "https://huggingface.co/Serveurperso/ACE-Step-1.5-GGUF/resolve/666ac70204440867d8c01ba4b119cc79c95b370a/acestep-v15-xl-turbo-Q4_K_M.gguf",
+        "modelscopeUrl": "https://www.modelscope.cn/models/ICodingFE/ACE-Step-1.5-GGUF/resolve/master/acestep-v15-xl-turbo-Q4_K_M.gguf",
+        "sha256": "475e60e8644b1f91eebc0cd25f24c060bed06e64a862b4e60ffafe634c740478",
+        "bytes": 2989922688
+      },
+      {
+        "name": "acestep-5Hz-lm-1.7B-Q8_0.gguf",
+        "url": "https://huggingface.co/Serveurperso/ACE-Step-1.5-GGUF/resolve/666ac70204440867d8c01ba4b119cc79c95b370a/acestep-5Hz-lm-1.7B-Q8_0.gguf",
+        "modelscopeUrl": "https://www.modelscope.cn/models/ICodingFE/ACE-Step-1.5-GGUF/resolve/master/acestep-5Hz-lm-1.7B-Q8_0.gguf",
+        "sha256": "726f99a82f050b32ebc5c5e36acaa9d7acd06bfe5e579a62b00e0d0d6d0b7ec6",
+        "bytes": 1975837568
+      }
+    ],
+    "balanced": [
+      {
+        "name": "acestep-v15-xl-turbo-Q6_K.gguf",
+        "url": "https://huggingface.co/Serveurperso/ACE-Step-1.5-GGUF/resolve/666ac70204440867d8c01ba4b119cc79c95b370a/acestep-v15-xl-turbo-Q6_K.gguf",
+        "modelscopeUrl": "https://www.modelscope.cn/models/ICodingFE/ACE-Step-1.5-GGUF/resolve/master/acestep-v15-xl-turbo-Q6_K.gguf",
+        "sha256": "e1f6665567e9bc0331b8dfd95c2b43a84e8bf114075c9b16abdd25ae97dc58fe",
+        "bytes": 4098812992
+      },
+      {
+        "name": "acestep-5Hz-lm-1.7B-Q8_0.gguf",
+        "url": "https://huggingface.co/Serveurperso/ACE-Step-1.5-GGUF/resolve/666ac70204440867d8c01ba4b119cc79c95b370a/acestep-5Hz-lm-1.7B-Q8_0.gguf",
+        "modelscopeUrl": "https://www.modelscope.cn/models/ICodingFE/ACE-Step-1.5-GGUF/resolve/master/acestep-5Hz-lm-1.7B-Q8_0.gguf",
+        "sha256": "726f99a82f050b32ebc5c5e36acaa9d7acd06bfe5e579a62b00e0d0d6d0b7ec6",
+        "bytes": 1975837568
+      }
+    ],
+    "quality-q8": [
+      {
+        "name": "acestep-v15-xl-turbo-Q8_0.gguf",
+        "url": "https://huggingface.co/Serveurperso/ACE-Step-1.5-GGUF/resolve/666ac70204440867d8c01ba4b119cc79c95b370a/acestep-v15-xl-turbo-Q8_0.gguf",
+        "modelscopeUrl": "https://www.modelscope.cn/models/ICodingFE/ACE-Step-1.5-GGUF/resolve/master/acestep-v15-xl-turbo-Q8_0.gguf",
+        "sha256": "4f1044fb646374fb5730e10f64325766883eb2fc02a643c1b403f2d61f39dc19",
+        "bytes": 5305828736
+      },
+      {
+        "name": "acestep-5Hz-lm-4B-Q8_0.gguf",
+        "url": "https://huggingface.co/Serveurperso/ACE-Step-1.5-GGUF/resolve/666ac70204440867d8c01ba4b119cc79c95b370a/acestep-5Hz-lm-4B-Q8_0.gguf",
+        "modelscopeUrl": "https://www.modelscope.cn/models/ICodingFE/ACE-Step-1.5-GGUF/resolve/master/acestep-5Hz-lm-4B-Q8_0.gguf",
+        "sha256": "972f91147a167f0c041f1b158d67985a82c0f6a852e68cdf70e46030cf08b1bc",
+        "bytes": 4457323648
+      }
+    ]
+  }
+}

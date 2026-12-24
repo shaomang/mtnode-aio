@@ -10,20 +10,20 @@
  * ============================================================================ */
 
 const VPE_STAGE1_DEFAULT =
-  "你是资深 AI 视频导演与提示词工程师。请基于下方信息对视频提示词做【第一段诊断与建议清单】。\n" +
+  "你是资深 AI 视频导演与提示词自检顾问。请基于下方信息对视频提示词做【第一段自检诊断与建议清单】。\n" +
+  "核心原则：下方勾选的 Skill 仅是值得留意的「关注点提醒」，并非僵化模板；请充分尊重原作者的创意风格与当代前沿视频模型的理解能力。**不要强行套模板或硬凑修改项**；如果某方面已经表达清楚，请跳过不提。\n\n" +
   "节点参数与上下文：\n{{nodeInfo}}\n\n" +
-  "项目全局设定集 / 画布当前目录及父目录规则文档（请谨慎核对人物造型、世界观、时间线、画风与禁区规则，若提示词与之脱节或矛盾须标出 P0/P1 并给出对齐建议）：\n{{globalDocsSection}}\n\n" +
-  "本次勾选启用的提示词增强 Skill（请严格依据这些规范分析，并在 usedSkills 列出参考的 id）：\n{{skillsSection}}\n\n" +
+  "本次勾选启用的自检关注点（在 usedSkills 列出实际参考的 id）：\n{{skillsSection}}\n\n" +
   "用户当前批注（可能含 @引用 节点）：\n{{notesSection}}\n\n" +
   "用户额外聚焦要求：\n{{focusSection}}\n\n" +
-  "当前待分析视频提示词（保留 @引用 标记，勿擅自删改有效的 @名称）：\n\"\"\"\n{{prompt}}\n\"\"\"\n" +
+  "当前待自检视频提示词（保留 @引用 标记，勿擅自删改有效的 @名称）：\n\"\"\"\n{{prompt}}\n\"\"\"\n" +
   "{{negativeSection}}\n\n" +
   "输出硬规则：\n" +
   "1. 严格只输出一个合法 JSON 对象，不要夹带前后解释文字。\n" +
   "2. 字段格式：\n" +
   "{\n" +
-  "  \"usedSkills\": [\"skill-id-1\", \"skill-id-2\"],\n" +
-  "  \"summary\": \"一句话总评当前提示词核心短板、全局设定一致情况与优化方向\",\n" +
+  "  \"usedSkills\": [\"skill-id-1\"],\n" +
+  "  \"summary\": \"一句话总评当前提示词清晰度与最值得留意的问题（若无明显问题可直说已很完整）\",\n" +
   "  \"items\": [\n" +
   "    {\n" +
   "      \"id\": \"p1\",\n" +
@@ -31,29 +31,28 @@ const VPE_STAGE1_DEFAULT =
   "      \"severity\": \"critical\",\n" +
   "      \"category\": \"logic\",\n" +
   "      \"skillId\": \"对应的skillId\",\n" +
-  "      \"skillTitle\": \"对应的Skill名\",\n" +
-  "      \"title\": \"简短问题/优化标题（12-24字）\",\n" +
+  "      \"skillTitle\": \"对应的关注点名\",\n" +
+  "      \"title\": \"简短提醒标题（12-24字）\",\n" +
   "      \"targetQuote\": \"需要修改或定位的原句片段（无则空串）\",\n" +
-  "      \"reason\": \"为什么需要改（逻辑矛盾/违背全局设定/缺少物理反馈/超出时长预算/不符合目标模型等）\",\n" +
-  "      \"proposedChange\": \"具体修改方案或建议补充的视觉/运镜/光影/声景描述\"\n" +
+  "      \"reason\": \"为什么值得留意（逻辑冲突/指代不清/动作过满/声音约束缺失/模型关注点等）\",\n" +
+  "      \"proposedChange\": \"轻量具体的调整建议\"\n" +
   "    }\n" +
   "  ]\n" +
   "}\n" +
-  "3. 优先级：P0=逻辑错误/时空光影冲突/与总设定集矛盾/必然崩坏项，P1=关键细节补充/运镜布光/节奏与模型适配，P2=细腻氛围与质感润色。\n" +
-  "4. 每条建议尽量具体可执行，避免空洞套话；原有 @节点引用 标记需尽量尊重保留。";
+  "3. 优先级：P0=逻辑冲突/指代错乱/必然影响出片的硬伤，P1=节奏时长/声音制约/模型特性提醒，P2=轻量清晰度优化。\n" +
+  "4. 若当前提示词质量已很好、没有值得提醒的问题，items 允许返回空数组 []。";
 
 const VPE_STAGE2_DEFAULT =
-  "你是资深 AI 视频提示词改写专家。用户已在第一段建议表单里审阅并确认（或补充了意见）以下修改项，请执行【第二段真实改写】。\n" +
+  "你是资深 AI 视频提示词修订助手。用户已在第一段自检清单里审阅并确认（或补充了意见）以下修改项，请执行【第二段真实改写】。\n" +
   "节点参数与上下文：\n{{nodeInfo}}\n\n" +
-  "项目全局设定集 / 全局规则参考：\n{{globalDocsSection}}\n\n" +
-  "参考 Skill 规则：\n{{skillsSection}}\n\n" +
+  "参考关注点：\n{{skillsSection}}\n\n" +
   "用户批注：\n{{notesSection}}\n\n" +
   "【用户已确认执行的修改项（含每条用户补充文本；未勾选的不要采纳）】：\n{{acceptedSection}}\n\n" +
-  "原始初始提示词（参考保留核心创意、@引用与主体设定）：\n\"\"\"\n{{originalPrompt}}\n\"\"\"\n\n" +
+  "原始初始提示词（参考保留核心创意与 @引用）：\n\"\"\"\n{{originalPrompt}}\n\"\"\"\n\n" +
   "当前编辑版提示词：\n\"\"\"\n{{currentPrompt}}\n\"\"\"\n" +
   "{{negativeSection}}\n\n" +
   "输出硬规则：\n" +
-  "1. 只落实用勾选的修改项和用户批注，并与项目总设定集保持一致；保留原有主体、有效的 @节点引用（如 `@标题`）与约束，不要引入被用户关闭的修改。\n" +
+  "1. 只落实已勾选的修改项和用户批注，保留原作者文风、主体与有效的 @引用（如 `@标题`），不要引入被用户关闭的修改，也不要强行套用僵化模板。\n" +
   "2. 如有用户在条目中补充了额外说明，必须完整贯彻该补充意图。\n" +
   "3. 严格输出一个合法 JSON 对象：\n" +
   "{\n" +
@@ -82,62 +81,122 @@ function vpeInterpolate(tpl, vars) {
 
 const VPE_FALLBACK_SKILLS = [
   {
-    id: "vp-detail-enrichment",
-    name: "vp-detail-enrichment",
-    title: "画面细节与物理质感补充",
-    category: "detail",
-    targetModels: [],
-    priorityHint: "P1",
-    description: "补充主体动作、材质肌理、环境微动与前景/中景/背景层次，替换空洞热词。",
-    content: "剔除空洞热词，补充可观测的动作、光影来源、材质反光与环境微动（尘埃/风动/水波）。",
-    source: "builtin",
-    enabled: true,
-  },
-  {
     id: "vp-logic-consistency-check",
     name: "vp-logic-consistency-check",
-    title: "物理与时空逻辑纠错",
+    title: "时空物理与逻辑自洽",
     category: "logic",
     targetModels: [],
     priorityHint: "P0",
-    description: "排查光照冲突、运镜打架、动作塞爆时长、图生视频与首尾帧矛盾。",
-    content: "一镜只留一个主运镜，保证光源时间自洽，按4–6秒单拍控制动作容量，动作有明确完成态。",
+    description: "留意是否存在时段/光源矛盾、相互打架的运镜意图，或违背物理常识的动作跳跃。",
+    content: "检查光照与时段是否自洽、运镜是否互斥、与参考图或首尾帧是否冲突。",
     source: "builtin",
     enabled: true,
   },
   {
-    id: "vp-cinematography-camera",
-    name: "vp-cinematography-camera",
-    title: "电影运镜与布光词表",
-    category: "camera",
+    id: "vp-consistency-anchor",
+    name: "vp-consistency-anchor",
+    title: "主体与参考素材对齐",
+    category: "consistency",
+    targetModels: [],
+    priorityHint: "P0",
+    description: "留意多参考图/视频/音频的指代是否清晰，避免角色或场景要素归属混淆。",
+    content: "确认 @引用 职责清晰、多主体归属明确，保留有效 @引用 标记。",
+    source: "builtin",
+    enabled: true,
+  },
+  {
+    id: "vp-timeline-pacing",
+    name: "vp-timeline-pacing",
+    title: "时长容量与节奏留白",
+    category: "structure",
     targetModels: [],
     priorityHint: "P1",
-    description: "规范景别、机位高度、焦段景深、真实光源与 Kelvin 色温。",
-    content: "区分 Pan/Tilt/Zoom 与 Dolly/Tracking，使用 screen-left/right 与明确 Kelvin 色温。",
+    description: "对照目标时长，留意动作密度是否过满导致赶拍或截断。",
+    content: "留意目标时长能否容纳描述动作，关键动作起止清楚。",
+    source: "builtin",
+    enabled: true,
+  },
+  {
+    id: "vp-audio-foley-sync",
+    name: "vp-audio-foley-sync",
+    title: "声音意图与负面制约",
+    category: "audio",
+    targetModels: [],
+    priorityHint: "P1",
+    description: "原生有声默认开启；留意无需旁白/配乐时的制约。",
+    content: "原生声音默认开启，无需人声/配乐时留意是否已做明确制约。",
+    source: "builtin",
+    enabled: true,
+  },
+  {
+    id: "vp-visual-clarity",
+    name: "vp-visual-clarity",
+    title: "视觉可感知性与焦点",
+    category: "detail",
+    targetModels: [],
+    priorityHint: "P2",
+    description: "留意过于抽象或堆砌分散焦点的表述。",
+    content: "核心情绪宜有可观测视觉线索承载，保持焦点清晰。",
+    source: "builtin",
+    enabled: true,
+  },
+  {
+    id: "vp-model-kling",
+    name: "vp-model-kling",
+    title: "可灵 Kling 关注点",
+    category: "model",
+    targetModels: ["kling", "kling-video", "proc_video"],
+    priorityHint: "P0",
+    description: "留意主运镜清晰度、首尾帧过渡与原声保留冲突。",
+    content: "主运镜清晰、首尾帧聚焦帧间变化、留意原声保留意图。",
+    source: "builtin",
+    enabled: true,
+  },
+  {
+    id: "vp-model-happywan",
+    name: "vp-model-happywan",
+    title: "千问 HappyWan / Wan 关注点",
+    category: "model",
+    targetModels: ["happywan", "wan", "proc_video"],
+    priorityHint: "P0",
+    description: "留意任务模式对齐、轻微环境动态与 negativePrompt 归位。",
+    content: "对齐任务模式，静图留意微动，排除项放 negativePrompt。",
+    source: "builtin",
+    enabled: true,
+  },
+  {
+    id: "vp-model-seedance",
+    name: "vp-model-seedance",
+    title: "即梦 Seedance / MAGI-2 关注点",
+    category: "model",
+    targetModels: ["seedance", "magi-2", "jimeng", "proc_video"],
+    priorityHint: "P0",
+    description: "留意单镜/多镜意图声明与长时长叙事推进。",
+    content: "长时长明确一镜到底或多镜切换，音画意图配合清晰。",
     source: "builtin",
     enabled: true,
   },
   {
     id: "vp-model-minimax-h3",
     name: "vp-model-minimax-h3",
-    title: "MiniMax H3 / Hailuo 专属适配",
+    title: "MiniMax H3 / Hailuo 关注点",
     category: "model",
     targetModels: ["video_gen", "minimax-h3"],
     priorityHint: "P0",
-    description: "动态动词、括号镜头标记 [Dolly in]、FL2VA 首尾帧过渡与动态静图闭合。",
-    content: "使用强动作动词与括号运镜指令；FL2VA 专注两帧间变化，循环微动保持恒定曝光与回到原位。",
+    description: "留意 FL2VA 首尾帧衔接、R2V 参考边界与动作自然闭合。",
+    content: "FL2VA 聚焦两帧间变化，循环微动保持恒定曝光与闭合。",
     source: "builtin",
     enabled: true,
   },
 ];
 
 const VPE_GENERAL_GROUP_ORDER = [
-  { id: "logic", label: "逻辑纠错与质检", cats: ["logic", "qc"] },
-  { id: "detail", label: "画面细节与质感", cats: ["detail"] },
-  { id: "camera", label: "电影运镜与布光", cats: ["camera"] },
-  { id: "structure", label: "分镜与时间节奏", cats: ["structure"] },
-  { id: "consistency", label: "音画与跨镜一致", cats: ["audio", "consistency"] },
-  { id: "mtnode", label: "MTNode 影视与通用技能", cats: ["prompt", "custom"] },
+  { id: "logic", label: "逻辑自洽", cats: ["logic", "qc"] },
+  { id: "consistency", label: "参考对齐", cats: ["consistency"] },
+  { id: "structure", label: "节奏时长", cats: ["structure"] },
+  { id: "audio", label: "声音制约", cats: ["audio"] },
+  { id: "detail", label: "视觉焦点", cats: ["detail", "camera"] },
+  { id: "custom", label: "自定义关注点", cats: ["prompt", "custom"] },
 ];
 
 let _vpe = {
@@ -327,9 +386,19 @@ function vpeToast(msg, lvl) {
   if (typeof toast === "function") toast(msg, lvl);
 }
 
-function vpeNode() {
-  if (!_vpe.nodeId) return null;
-  return typeof nodeById === "function" ? nodeById(_vpe.nodeId) : null;
+const _vpeVirtualHosts = new Map();
+
+function vpeHostOf(nodeOrId) {
+  const id = typeof nodeOrId === "string" ? nodeOrId : (nodeOrId && nodeOrId.id);
+  return id ? (_vpeVirtualHosts.get(id) || null) : null;
+}
+
+function vpeNode(idOpt) {
+  const id = idOpt || _vpe.nodeId;
+  if (!id) return null;
+  const vh = _vpeVirtualHosts.get(id);
+  if (vh && vh.node) return vh.node;
+  return typeof nodeById === "function" ? nodeById(id) : null;
 }
 
 function vpeIsVideoNode(node) {
@@ -761,8 +830,8 @@ function vpeDefaultModelSkillId(node, skillsList) {
     const kl = pool.find((s) => s.id === "vp-model-kling");
     if (kl) return kl.id;
   }
-  if (m.includes("magi") || m.includes("seedance")) {
-    const m2 = pool.find((s) => s.id === "vp-model-magi2-seedance");
+  if (m.includes("magi") || m.includes("seedance") || m.includes("jimeng")) {
+    const m2 = pool.find((s) => s.id === "vp-model-seedance" || s.id === "vp-model-magi2-seedance");
     if (m2) return m2.id;
   }
   return "";
@@ -776,7 +845,7 @@ function vpeGroupGeneralSkills(skillsList) {
   for (const g of VPE_GENERAL_GROUP_ORDER) buckets.set(g.id, { id: g.id, label: g.label, items: [] });
   for (const sk of enabledGeneral) {
     const cat = String(sk.category || "custom").toLowerCase();
-    let targetGroup = "mtnode";
+    let targetGroup = "custom";
     for (const g of VPE_GENERAL_GROUP_ORDER) {
       if (g.cats.includes(cat)) {
         targetGroup = g.id;
@@ -830,7 +899,12 @@ function vpeSelectedSkillsForRun(skillsList, generalIds, modelSkillId) {
 
 /* ── @ 引用着色、自动补全与悬停预览（不注入/展示全局标签）── */
 function vpeGetRefCandidates(node) {
-  if (!node || typeof refCandidates !== "function") return [];
+  if (!node) return [];
+  const vh = vpeHostOf(node);
+  if (vh && vh.adapter && typeof vh.adapter.getRefCandidates === "function") {
+    try { return vh.adapter.getRefCandidates() || []; } catch (_) { return []; }
+  }
+  if (typeof refCandidates !== "function") return [];
   try {
     return refCandidates(node) || [];
   } catch (_) {
@@ -870,6 +944,10 @@ function vpeResolveMediaUrl(p) {
 
 function vpeResolveAtPreview(node, tokenText) {
   if (!node || !tokenText) return null;
+  const vh = vpeHostOf(node);
+  if (vh && vh.adapter && typeof vh.adapter.resolveAtPreview === "function") {
+    try { return vh.adapter.resolveAtPreview(tokenText) || null; } catch (_) { return null; }
+  }
   const rawKey = String(tokenText || "").trim().replace(/^@+/, "");
   if (!rawKey) return null;
   const cands = vpeGetRefCandidates(node);
@@ -1466,30 +1544,45 @@ async function vpeLoadSkills(force, node) {
 }
 
 async function vpeLoadGlobalDocs(force) {
+  const vh = vpeHostOf(_vpe.nodeId);
+  const hostDocs = vh && vh.adapter && typeof vh.adapter.getGlobalDocs === "function"
+    ? (vh.adapter.getGlobalDocs() || [])
+    : [];
   const ws =
-    typeof wfWorkspace === "function"
-      ? String(wfWorkspace() || "").trim()
-      : (typeof S === "object" && S && S.wf && S.wf.workspace ? String(S.wf.workspace).trim() : "");
-  if (!ws) {
+    vh && vh.adapter && vh.adapter.workspaceDir
+      ? String(vh.adapter.workspaceDir).trim()
+      : typeof wfWorkspace === "function"
+        ? String(wfWorkspace() || "").trim()
+        : (typeof S === "object" && S && S.wf && S.wf.workspace ? String(S.wf.workspace).trim() : "");
+  if (!ws && !hostDocs.length) {
     _vpe.globalDocs = [];
     _vpe.globalDocsWorkspace = "";
     return [];
   }
-  if (!force && _vpe.globalDocsWorkspace === ws && _vpe.globalDocs.length) {
+  const cacheKey = (ws || "__host__") + (hostDocs.length ? ":" + hostDocs.map((d) => d.relPath || d.title).join(",") : "");
+  if (!force && _vpe.globalDocsWorkspace === cacheKey && _vpe.globalDocs.length) {
     return _vpe.globalDocs;
   }
-  let docs = [];
-  try {
-    if (
-      typeof window !== "undefined" &&
-      window.api &&
-      typeof window.api.videoPromptDiscoverGlobalDocs === "function"
-    ) {
-      const r = await window.api.videoPromptDiscoverGlobalDocs({ workspaceDir: ws });
-      if (r && r.ok && Array.isArray(r.docs)) docs = r.docs;
-    }
-  } catch (_) {}
-  _vpe.globalDocsWorkspace = ws;
+  let docs = hostDocs.slice();
+  if (ws) {
+    try {
+      if (
+        typeof window !== "undefined" &&
+        window.api &&
+        typeof window.api.videoPromptDiscoverGlobalDocs === "function"
+      ) {
+        const r = await window.api.videoPromptDiscoverGlobalDocs({ workspaceDir: ws });
+        if (r && r.ok && Array.isArray(r.docs)) {
+          const seen = new Set(docs.map((d) => String(d.relPath || d.title || "").toLowerCase()));
+          r.docs.forEach((d) => {
+            const k = String(d.relPath || d.title || "").toLowerCase();
+            if (!seen.has(k)) { seen.add(k); docs.push(d); }
+          });
+        }
+      }
+    } catch (_) {}
+  }
+  _vpe.globalDocsWorkspace = cacheKey;
   _vpe.globalDocs = docs;
   return docs;
 }
@@ -1577,13 +1670,9 @@ function vpeBuildStage1Prompt(opts) {
       );
   const vars = {
     nodeInfo: vpeNodePromptContext(node),
-    globalDocsSection: vpeFormatGlobalDocsBlock(
-      o.globalDocs || _vpe.globalDocs,
-      o.disabledGlobalDocIds || _vpe.disabledGlobalDocIds,
-    ),
     skillsSection: vpeFormatSkillsBlock(skills, false),
     notesSection: vpeFormatNotesBlock(o.notes),
-    focusSection: String(o.focusText || "").trim() || "（无特定聚焦，请结合已勾选 Skill 与总设定集全面诊断）",
+    focusSection: String(o.focusText || "").trim() || "（无特定聚焦，请按已勾选关注点做轻量提示词自检）",
     prompt: String(o.prompt || ""),
     negativeSection: vpeSupportsNegativePrompt(node)
       ? "当前反向提示词 negativePrompt：\n\"\"\"\n" + String(o.negativePrompt || "") + "\n\"\"\""
@@ -1633,12 +1722,6 @@ function vpeBuildStage2Prompt(opts) {
 
   const vars = {
     nodeInfo: vpeNodePromptContext(node),
-    globalDocsSection: notesOnly
-      ? "（纯批注修订：不使用右侧全局自检规范，仅按用户批注修订）"
-      : vpeFormatGlobalDocsBlock(
-          o.globalDocs || _vpe.globalDocs,
-          o.disabledGlobalDocIds || _vpe.disabledGlobalDocIds,
-        ),
     skillsSection: notesOnly
       ? "（纯批注修订：不执行任何提示词检查 Skill）"
       : vpeFormatSkillsBlock(skillPool, true),
@@ -2036,15 +2119,21 @@ function vpeFlushSave(opts) {
     clearTimeout(_vpe.saveTimer);
   } catch (_) {}
   _vpe.saveTimer = 0;
-  if (typeof pushHistory === "function" && o.history) {
-    pushHistory(o.history);
-  }
+  const vh = vpeHostOf(node);
   node.prompt = String(cur.text || "");
   if (vpeSupportsNegativePrompt(node) && cur.negativePrompt != null) {
     vpeSetNegativePrompt(node, cur.negativePrompt);
   }
   _vpe.saveState = "ok";
   _vpe.saveErr = "";
+  if (vh && vh.adapter && typeof vh.adapter.onSave === "function") {
+    try { vh.adapter.onSave(node); } catch (e) { _vpe.saveState = "err"; _vpe.saveErr = String((e && e.message) || e); }
+    vpeRenderFoot();
+    return;
+  }
+  if (typeof pushHistory === "function" && o.history) {
+    pushHistory(o.history);
+  }
   if (typeof clearDownstream === "function" && o.clearDown) {
     clearDownstream(node.id);
   }
@@ -2118,7 +2207,6 @@ async function vpeRunStage1(targetNode, opts) {
     return;
   }
   await vpeLoadSkills(false, node);
-  await vpeLoadGlobalDocs(false);
   const selectedSkills = vpeSelectedSkillsForRun(
     _vpe.skills,
     _vpe.selectedSkillIds,
@@ -2137,8 +2225,6 @@ async function vpeRunStage1(targetNode, opts) {
   }
   const specSnap = vpeResolveAgentSpec();
   const skillsSnap = _vpe.skills.slice();
-  const globalDocsSnap = _vpe.globalDocs.slice();
-  const disabledDocsSnap = new Set(_vpe.disabledGlobalDocIds);
   const notesSnap = skillsOnly ? [] : (ver.notes || []).map((x) => Object.assign({}, x));
   const focusSnap = _vpe.focusText;
   const negSnap =
@@ -2152,8 +2238,6 @@ async function vpeRunStage1(targetNode, opts) {
       node,
       skills: skillsSnap,
       explicitSkills: selectedSkills,
-      globalDocs: globalDocsSnap,
-      disabledGlobalDocIds: disabledDocsSnap,
       notes: notesSnap,
       focusText: focusSnap,
       prompt: promptText,
@@ -2270,8 +2354,6 @@ async function vpeRunStage2(targetNode) {
   }
   const specSnap = vpeResolveAgentSpec();
   const skillsSnap = _vpe.skills.slice();
-  const globalDocsSnap = _vpe.globalDocs.slice();
-  const disabledDocsSnap = new Set(_vpe.disabledGlobalDocIds);
   const originalPrompt = String((doc.versions[0] && doc.versions[0].text) || cur.text || "");
   const curPromptSnap = String(cur.text || "");
   const negSnap =
@@ -2286,8 +2368,6 @@ async function vpeRunStage2(targetNode) {
       node,
       skills: skillsSnap,
       usedSkills: s1.usedSkills || [],
-      globalDocs: globalDocsSnap,
-      disabledGlobalDocIds: disabledDocsSnap,
       notes: notesSnap,
       items: accepted,
       originalPrompt,
@@ -3215,53 +3295,13 @@ function vpeRender() {
         );
       }
       ctrl.append(focusIn);
-
-      if (_vpe.globalDocsWorkspace || _vpe.globalDocs.length) {
-        const gDocBar = vpeEl("div", "vpe-gdoc-bar");
-        const gHead = vpeEl("div", "vpe-gdoc-head");
-        const activeDocCnt = _vpe.globalDocs.filter((d) => !_vpe.disabledGlobalDocIds.has(d.id)).length;
-        gHead.appendChild(
-          vpeEl(
-            "span",
-            "",
-            vpeT("已扫描全局设定（当前目录及父目录）：") +
-              activeDocCnt +
-              " / " +
-              _vpe.globalDocs.length,
-          ),
-        );
-        const rescanBtn = vpeEl("button", "vpe-btn sm", "🔄 " + vpeT("重扫设定"));
-        rescanBtn.onclick = async () => {
-          await vpeLoadGlobalDocs(true);
-          vpeRender();
-        };
-        gHead.appendChild(rescanBtn);
-        gDocBar.appendChild(gHead);
-        if (_vpe.globalDocs.length) {
-          const gChips = vpeEl("div", "vpe-gdoc-chips");
-          for (const d of _vpe.globalDocs) {
-            const isOff = _vpe.disabledGlobalDocIds.has(d.id);
-            const gc = vpeEl(
-              "button",
-              "vpe-gdoc-chip" + (isOff ? " is-off" : ""),
-              "[" + d.scopeLabel + "] " + d.relPath,
-            );
-            gc.title = d.absPath + "\n\n" + String(d.excerpt || "").slice(0, 200);
-            gc.onclick = () => {
-              if (_vpe.disabledGlobalDocIds.has(d.id)) _vpe.disabledGlobalDocIds.delete(d.id);
-              else _vpe.disabledGlobalDocIds.add(d.id);
-              vpeRender();
-            };
-            gChips.appendChild(gc);
-          }
-          gDocBar.appendChild(gChips);
-        } else {
-          gDocBar.appendChild(
-            vpeEl("div", "vpe-skill-group-title", vpeT("当前及父目录暂未命总设定/世界观/风格圣经等文档")),
-          );
-        }
-        ctrl.appendChild(gDocBar);
-      }
+      ctrl.appendChild(
+        vpeEl(
+          "div",
+          "vpe-skill-group-title",
+          vpeT("仅做提示词自检提醒（不注入作品设定，不限制模型发挥）"),
+        ),
+      );
 
       const groups = vpeGroupGeneralSkills(_vpe.skills);
       for (const g of groups) {
@@ -4373,8 +4413,17 @@ function vpePaintDiffReasonContent(pane, node, diffBlocks, diffCtx) {
   }
 }
 
-async function openVideoPromptEditor(node) {
+async function openVideoPromptEditor(node, opts) {
   if (!vpeIsVideoNode(node)) return;
+  const o = opts && typeof opts === "object" ? opts : {};
+  if (o.hostAdapter && node.id) {
+    _vpeVirtualHosts.set(node.id, { node, adapter: o.hostAdapter });
+    if (typeof o.hostAdapter.getRefCandidates === "function") {
+      node.__mtGetRefCandidates = () => {
+        try { return o.hostAdapter.getRefCandidates() || []; } catch (_) { return []; }
+      };
+    }
+  }
   vpeBindKeysAndResize();
   _vpe.open = true;
   _vpe.nodeId = node.id;
@@ -4397,7 +4446,8 @@ async function openVideoPromptEditor(node) {
   const host = vpeEnsureDialogDom();
   if (host) host.hidden = false;
   await vpeLoadSkills(false, node);
-  await vpeLoadGlobalDocs(true);
+  _vpe.globalDocs = [];
+  _vpe.globalDocsWorkspace = "";
   vpeRender();
 }
 

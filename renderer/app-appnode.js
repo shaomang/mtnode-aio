@@ -214,35 +214,91 @@ function appNodeNewId(prefix) {
 }
 
 /* ── 卡片正文（buildBody 分流到这里，见 app-canvas.js） ───────────────── */
+const APPNODE_SURFACE_ICONS = {
+  add: '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2" width="5" height="5" rx="1.1" fill="none" stroke="currentColor" stroke-width="1.3"/><rect x="9" y="2" width="5" height="5" rx="1.1" fill="none" stroke="currentColor" stroke-width="1.3"/><rect x="2" y="9" width="5" height="5" rx="1.1" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M11.5 9v5M9 11.5h5" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/></svg>',
+  launch: '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="3" width="12" height="10" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.25"/><path d="M2 6h12" fill="none" stroke="currentColor" stroke-width="1.1" opacity=".75"/><path d="M6.4 8.2h3.6v3.6M10 8.2l-3.6 3.6" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  warn: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.4 14.2 13H1.8L8 2.4z" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linejoin="round"/><path d="M8 6.4v3.2" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/><circle cx="8" cy="11.4" r=".75" fill="currentColor"/></svg>',
+};
+
+function appNodeJustDragged() {
+  try {
+    return typeof S !== "undefined" && S && Date.now() - (Number(S._lastNodeDragMovedAt) || 0) <= 250;
+  } catch (_) {
+    return false;
+  }
+}
+
+function appNodeSyncHostFlags(body, flags) {
+  try {
+    const host = body && (body.closest ? body.closest(".wf-node") : body.parentNode);
+    if (!host || !host.classList) return;
+    host.classList.toggle("is-btn-unbound", !!flags.unbound);
+    host.classList.toggle("is-btn-running", !!flags.running);
+    host.classList.toggle("is-btn-error", !!flags.error);
+    const tag = host.querySelector ? host.querySelector(".btn-node-corner-tag") : null;
+    if (tag) {
+      tag.textContent = flags.running ? appNodeT("运行中") : appNodeT("应用");
+    }
+  } catch (_) {}
+}
+
 function appNodeBuildBody(node, body) {
   if (!node || !body) return;
   if (typeof node.appId !== "string") node.appId = "";
   body.textContent = "";
-  const card = appNodeEl("div", "appnode-card");
+  const card = appNodeEl("div", "btn-node-surface appnode-card");
+  if (typeof card.setAttribute === "function") {
+    card.setAttribute("role", "button");
+    card.setAttribute("tabindex", "0");
+  }
+
+  const iconEl = appNodeEl("div", "btn-node-icon");
+  const nameEl = appNodeEl("div", "btn-node-title appnode-name");
+  const stateEl = appNodeEl("div", "btn-node-desc appnode-state");
+
   if (!node.appId) {
-    const btn = appNodeEl("button", "appnode-pick-btn");
-    btn.type = "button";
-    btn.textContent = appNodeT("选择应用");
-    btn.onclick = (ev) => {
-      ev.stopPropagation();
-      ev.preventDefault();
+    iconEl.innerHTML = APPNODE_SURFACE_ICONS.add;
+    const customTitle = String(node.title || "").trim();
+    nameEl.textContent =
+      customTitle && customTitle !== "应用" && customTitle !== "App"
+        ? customTitle
+        : appNodeT("选择应用");
+    stateEl.textContent =
+      String(node.desc || "").trim() || appNodeT("点击选择要绑定的本机应用");
+    card.title = appNodeT("点击选择要绑定的本机应用");
+    card.appendChild(iconEl);
+    card.appendChild(nameEl);
+    card.appendChild(stateEl);
+    const triggerPick = (ev) => {
+      if (ev && (ev.ctrlKey || ev.metaKey || ev.shiftKey)) return;
+      if (appNodeJustDragged()) return;
+      if (ev && ev.stopPropagation) ev.stopPropagation();
+      if (ev && ev.preventDefault) ev.preventDefault();
       appNodeOpenPicker(node);
     };
-    card.appendChild(btn);
-    const hint = appNodeEl("div", "appnode-hint");
-    hint.textContent = appNodeT("选一次即固定：之后点卡片弹出独立窗口");
-    card.appendChild(hint);
+    card.onclick = triggerPick;
+    card.onkeydown = (ev) => {
+      if (ev && (ev.key === "Enter" || ev.key === " ")) triggerPick(ev);
+    };
+    appNodeSyncHostFlags(body, { unbound: true, running: false, error: false });
     body.appendChild(card);
     return;
   }
-  const nameEl = appNodeEl("div", "appnode-name");
-  nameEl.textContent = node.appTitle || node.appId;
-  card.appendChild(nameEl);
-  const stateEl = appNodeEl("div", "appnode-state");
+
+  const displayTitle =
+    String(node.title || "").trim() || node.appTitle || node.appId;
+  nameEl.textContent = displayTitle;
+
   if (node.appMissing) {
+    iconEl.innerHTML = APPNODE_SURFACE_ICONS.warn;
     stateEl.textContent = appNodeT("应用不可用（目录已不在本机）");
     stateEl.classList.add("bad");
-    const rebind = appNodeEl("button", "appnode-pick-btn");
+    card.appendChild(iconEl);
+    card.appendChild(nameEl);
+    card.appendChild(stateEl);
+
+    const actions = appNodeEl("div", "btn-node-actions");
+    const rebind = appNodeEl("button", "btn-node-sub-btn appnode-pick-btn");
     rebind.type = "button";
     rebind.textContent = appNodeT("重新绑定");
     rebind.onclick = (ev) => {
@@ -250,10 +306,9 @@ function appNodeBuildBody(node, body) {
       ev.preventDefault();
       appNodeToggleRebind(node);
     };
-    card.appendChild(stateEl);
-    card.appendChild(rebind);
+    actions.appendChild(rebind);
     if (appNodeToggleRebind.armed === node.id || appNodeOpenPicker.armed === node.id) {
-      const btn = appNodeEl("button", "appnode-pick-btn");
+      const btn = appNodeEl("button", "btn-node-sub-btn appnode-pick-btn");
       btn.type = "button";
       btn.textContent = appNodeT("确实要重新选择");
       btn.onclick = (ev) => {
@@ -262,31 +317,41 @@ function appNodeBuildBody(node, body) {
         appNodeOpenPicker.armed = "";
         appNodeOpenPicker(node, { rebind: true });
       };
-      card.appendChild(btn);
+      actions.appendChild(btn);
     }
+    card.appendChild(actions);
+    appNodeSyncHostFlags(body, { unbound: false, running: false, error: true });
     body.appendChild(card);
     return;
   }
+
   const running = APPNODE.nodeId === node.id;
   const isOpen = running && APPNODE.host && !APPNODE.host.hidden;
+  iconEl.innerHTML = APPNODE_SURFACE_ICONS.launch;
+  const customDesc =
+    String(node.desc || "").trim() || String(node.appDesc || "").trim();
   /* 应用**不再嵌在画布里**（用户口径，改之前先看这里）：卡片点下去直接弹独立窗口，
-     画布区不再挂 iframe 浮层。appUndocked 只留作「上一次是弹出去的」这句文案。 */
+     画布区不再挂 iframe 浮层。 */
   stateEl.textContent = isOpen
-    ? appNodeT("界面已打开（右上角可收起或停止）")
+    ? appNodeT("界面已打开 · 点击回到窗口")
     : running
-      ? appNodeT("后台运行中 · 点这里回到界面")
-      : appNodeT("点击弹出独立窗口");
+      ? appNodeT("后台运行中 · 点击回到界面")
+      : customDesc || appNodeT("点击弹出独立窗口");
+  if (running) stateEl.classList.add("run");
+  card.title =
+    displayTitle +
+    (node.appDataDir ? "\n" + node.appDataDir : "") +
+    "\n" +
+    appNodeT("点击弹出独立窗口");
+
+  card.appendChild(iconEl);
+  card.appendChild(nameEl);
   card.appendChild(stateEl);
-  if (node.appDataDir) {
-    const dirEl = appNodeEl("div", "appnode-dir");
-    dirEl.textContent = node.appDataDir;
-    dirEl.title = node.appDataDir;
-    card.appendChild(dirEl);
-  }
-  /* 收起后（后台运行中）界面上没有工具条了，卡片上必须留一颗「完全停止」，
-     否则只能先回到界面再停。点它只停止，不打开界面。 */
+
+  /* 收起后（后台运行中）界面上没有工具条了，卡片上留一颗极简「完全停止」胶囊 */
   if (running) {
-    const stop = appNodeEl("button", "appnode-pick-btn appnode-stop-btn");
+    const actions = appNodeEl("div", "btn-node-actions");
+    const stop = appNodeEl("button", "btn-node-sub-btn appnode-pick-btn appnode-stop-btn");
     stop.type = "button";
     stop.textContent = appNodeT("完全停止应用");
     stop.title = appNodeT("结束这个应用的运行（释放内存，数据已保存）；下次点卡片重新启动");
@@ -295,17 +360,24 @@ function appNodeBuildBody(node, body) {
       ev.preventDefault();
       appNodeStop();
     };
-    card.appendChild(stop);
+    actions.appendChild(stop);
+    card.appendChild(actions);
   }
-  /* 绑定后整块卡片就是「进入应用」的按钮：加个类让 CSS 给出按钮底 + hover / 按下动效，
-     用户一眼能看出这里可点（整块可点，不只是那行状态文字）。 */
-  card.classList.add("appnode-card--cta");
-  /* 点卡片 = 弹出**独立窗口**（应用不再嵌在画布里）。窗口那条链与应用中心「打开」同一条：
-     主进程 apps:openWindow → BrowserWindow + preload-app.js。开新的前会把旧窗口收掉。 */
-  card.onclick = (ev) => {
-    ev.stopPropagation();
+
+  const triggerLaunch = (ev) => {
+    if (ev && (ev.ctrlKey || ev.metaKey || ev.shiftKey)) return;
+    if (appNodeJustDragged()) return;
+    if (ev && ev.stopPropagation) ev.stopPropagation();
     appNodeUndock(node);
   };
+  card.onclick = triggerLaunch;
+  card.onkeydown = (ev) => {
+    if (ev && (ev.key === "Enter" || ev.key === " ")) {
+      if (ev.preventDefault) ev.preventDefault();
+      triggerLaunch(ev);
+    }
+  };
+  appNodeSyncHostFlags(body, { unbound: false, running: running, error: false });
   body.appendChild(card);
 }
 /* 「重新绑定」要按两下（第一下只是把第二个按钮亮出来）：绑错一次就回不去了，
@@ -417,6 +489,7 @@ async function appNodeBind(node, app) {
   if (typeof pushHistory === "function") pushHistory();
   node.appId = String(app.id || "");
   node.appTitle = String(app.title || app.id || "");
+  node.appDesc = String(app.description || "").trim();
   node.appEntry = String(app.entry || "index.html");
   node.appDir = String(app.dir || "");
   /* dev / down：这一份躺在哪套根下（清单里开发中的排在前面，优先绑的就是它） */

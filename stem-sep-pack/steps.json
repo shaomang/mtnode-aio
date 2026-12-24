@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "plugin": "stem-sep-local",
+  "title": { "zh": "音频分轨分离", "en": "Audio Stem Separation" },
+  "steps": [
+    { "id": "device", "title": "探测显卡与计算后端", "hint": "驱动 ≥580 自动选 CUDA 13，旧 N 卡选 CUDA 12，AMD/Intel 选 Vulkan，无 GPU 选 CPU。" },
+    { "id": "runtime", "title": "下载并解压 audio.cpp 运行时", "hint": "CUDA 13 档会自动补齐 cufft64_12.dll。" },
+    { "id": "weights", "title": "下载分轨模型权重（默认 HT-Demucs 6 轨）", "hint": "可在控制台切换选装 DeFormer S/M 或 BS-RoFormer SW。" },
+    { "id": "verify", "title": "校验运行时与权重完整性", "hint": "确认 audiocpp_server.exe 及分轨 GGUF 就绪。" },
+    { "id": "smoke", "title": "安装收尾检查", "hint": "确认运行时可执行文件存在。" }
+  ]
+}

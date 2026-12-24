@@ -1697,6 +1697,11 @@ function isAutoProcKind(n) {
       n.kind === "proc_video" ||
       n.kind === "agent_task" ||
       n.kind === "yue_gen" ||
+      n.kind === "music_studio_gen" ||
+      n.kind === "audio_stem_sep" ||
+      n.kind === "audio_restore" ||
+      n.kind === "audio_to_midi" ||
+      n.kind === "suno_gen" ||
       /* MOSS-Music 音乐理解：跑完自动级联下游（结果文本 / JSON / 产物路径） */
       n.kind === "moss_music" ||
       /* FLUX 3 Image Klein：本机 ComfyUI 出图，跑完同样自动级联下游 */
@@ -2419,6 +2424,193 @@ function ensureRunWorkspace(node) {
   return p;
 }
 
+async function playProcTtsNode(node, quiet) {
+  if (!node || node.running) return;
+  const gate = typeof nodeModelGate === "function" ? nodeModelGate(node) : { ok: true };
+  if (!gate.ok) {
+    node.error = gate.reason;
+    if (!quiet && typeof toast === "function") toast(gate.reason, "warn");
+    renderCanvas();
+    return;
+  }
+  const prov = gate.provider || ((S.config && S.config.providers) || []).find((p) => p && p.id === node.providerId);
+  if (!prov) {
+    const msg = I18n.t("请先在「⚙ 节点设置」中选择语音服务商");
+    node.error = msg;
+    if (!quiet && typeof toast === "function") toast(msg, "warn");
+    renderCanvas();
+    return;
+  }
+  const schema = typeof ttsPortSchemaOf === "function" ? ttsPortSchemaOf(node) : null;
+  const inDefs = (schema && schema.inputs) || [
+    { name: "文本", kind: "text", role: "text" },
+    { name: "控制", kind: "control", role: "control" },
+  ];
+  const wiredText = [];
+  const wiredRefAudiosBySlot = {};
+  const wiredRefAudiosList = [];
+  let wiredSepAudio = "";
+  let wiredRefImage = "";
+  let wiredRefVideo = "";
+  let wiredGlossary = "";
+  let wiredCustomSubtitle = "";
+  if (typeof wiresTo === "function" && typeof valueForInput === "function") {
+    for (const w of wiresTo(node.id)) {
+      if (!w || w.rel || w.ctrl) continue;
+      const ti = Number(w.toIndex || 0);
+      const pDef = inDefs[ti];
+      if (!pDef || pDef.kind === "control") continue;
+      const from = nodeById(w.from);
+      const val = from ? valueForInput(from, w.fromIndex || 0, node) : null;
+      if (!val) continue;
+      const mediaPath = String(val.path || val.url || val.text || "").trim();
+      if (pDef.role === "text") {
+        if (val.text) wiredText.push(String(val.text).trim());
+      } else if (pDef.role === "ref_audio_1" || pDef.role === "ref_audio_2" || pDef.role === "ref_audio_3") {
+        if (mediaPath) wiredRefAudiosBySlot[pDef.role] = mediaPath;
+      } else if (pDef.role === "ref_audio") {
+        if (mediaPath) wiredRefAudiosList.push(mediaPath);
+      } else if (pDef.role === "sep_audio") {
+        if (mediaPath && !wiredSepAudio) wiredSepAudio = mediaPath;
+      } else if (pDef.role === "ref_image") {
+        if (mediaPath && !wiredRefImage) wiredRefImage = mediaPath;
+      } else if (pDef.role === "ref_video" || pDef.role === "dub_video") {
+        if (mediaPath && !wiredRefVideo) wiredRefVideo = mediaPath;
+      } else if (pDef.role === "glossary") {
+        if (val.text && !wiredGlossary) wiredGlossary = String(val.text).trim();
+      } else if (pDef.role === "custom_subtitle") {
+        if (mediaPath && !wiredCustomSubtitle) wiredCustomSubtitle = mediaPath;
+      }
+    }
+  }
+  let text = String(node.prompt || "").trim();
+  const isDubbing = /seed-audio/i.test(String(gate.model || node.model || "")) && String(node.ttsAudioTask || "").trim().toLowerCase() === "dubbing";
+  if (!isDubbing && !text && wiredText.length) {
+    text = wiredText.filter(Boolean).join("\n").trim();
+  }
+  const slotRefs = ["ref_audio_1", "ref_audio_2", "ref_audio_3"].map((k) => wiredRefAudiosBySlot[k]).filter(Boolean);
+  const manualRefAudios = String(node.ttsRefAudios || "").split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
+  const mergedRefAudios = slotRefs.length
+    ? slotRefs
+    : (wiredRefAudiosList.length ? wiredRefAudiosList.concat(manualRefAudios) : manualRefAudios);
+  const resolvedRefAudio = wiredSepAudio || String(node.ttsRefAudio || "").trim();
+  const resolvedRefImage = wiredRefImage || String(node.ttsRefImage || "").trim();
+  const resolvedRefVideo = wiredRefVideo || String(node.ttsRefVideo || "").trim();
+  const resolvedGlossary = wiredGlossary || String(node.ttsGlossary || "").trim();
+  const resolvedCustomSubtitle = wiredCustomSubtitle || String(node.ttsCustomSubtitle || "").trim();
+  if (isDubbing) {
+    text = "";
+  } else if (text && typeof resolveAtRefs === "function") {
+    try { text = String(resolveAtRefs(text, node) || text).trim(); } catch (_) {}
+  }
+  if (!text && !isDubbing) {
+    const msg = I18n.t("没有可合成的文本：请在节点内填写台词或连接上游文本节点");
+    node.error = msg;
+    if (!quiet && typeof toast === "function") toast(msg, "warn");
+    renderCanvas();
+    return;
+  }
+  node.running = true;
+  node.error = null;
+  renderCanvas();
+  try {
+    const r = await window.api.apiCall({
+      provider: prov,
+      kind: "tts",
+      model: gate.model || node.model || "",
+      prompt: text,
+      wfId: (S.wf && S.wf.id) || "default",
+      nodeId: node.id,
+      outName: typeof assetName === "function" ? assetName(node, "", 0, "tts") : ("tts_" + node.id),
+      ttsOpts: {
+        voice: String(node.ttsVoice || "").trim(),
+        speed: Number(node.ttsSpeed) || 1.0,
+        volume: Number(node.ttsVolume) || 1.0,
+        pitch: Number(node.ttsPitch) || 0,
+        emotion: String(node.ttsEmotion || "").trim(),
+        format: String(node.ttsFormat || "mp3").trim().toLowerCase() || "mp3",
+        sampleRate: Number(node.ttsSampleRate) || 0,
+        language: String(node.ttsLanguage || "").trim(),
+        instruction: String(node.ttsInstruction || "").trim(),
+        emotionScale: Number(node.ttsEmotionScale) || 0,
+        dialect: String(node.ttsDialect || "").trim(),
+        seed: node.ttsSeed != null && Number.isFinite(Number(node.ttsSeed)) ? Math.round(Number(node.ttsSeed)) : -1,
+        bitrate: Number(node.ttsBitrate) || 0,
+        silenceMs: Number(node.ttsSilenceMs) || 0,
+        enableSsml: !!node.ttsEnableSsml,
+        textNorm: !!node.ttsTextNorm,
+        enableSubtitle: !!node.ttsEnableSubtitle,
+        refAudio: resolvedRefAudio,
+        audioTask: String(node.ttsAudioTask || "").trim(),
+        refAudios: mergedRefAudios.join("\n"),
+        refImage: resolvedRefImage,
+        refVideo: resolvedRefVideo,
+        targetLanguage: String(node.ttsTargetLanguage || "").trim(),
+        glossary: resolvedGlossary,
+        customSubtitle: resolvedCustomSubtitle,
+        includeVideo: node.ttsIncludeVideo !== false,
+        includeSourceSub: !!node.ttsIncludeSourceSub,
+        channels: Number(node.ttsChannels) || 0,
+        watermark: !!node.ttsWatermark,
+        latexRead: !!node.ttsLatexRead,
+        pronunciation: String(node.ttsPronunciation || "").trim(),
+        fastVoiceType: String(node.ttsFastVoiceType || "").trim(),
+        segmentRate: Number(node.ttsSegmentRate) || 0,
+        dialogueEnhancement: String(node.ttsDialogueEnhancement || "off").trim(),
+        extraParams: String(node.ttsExtraParams || "").trim(),
+      },
+    });
+    if (!r || !r.ok || (!r.path && !r.videoPath)) {
+      const errMsg = (r && r.error) || I18n.t("语音合成失败");
+      node.error = errMsg;
+      if (!quiet && typeof toast === "function") toast(errMsg, "err");
+      return;
+    }
+    const primaryPath = r.path || r.videoPath;
+    node.output = {
+      kind: "audio",
+      path: primaryPath,
+      audio: r.path || "",
+      bytes: r.bytes || 0,
+      ext: r.ext || node.ttsFormat || "mp3",
+      model: r.model || node.model || "",
+      voice: r.voice || node.ttsVoice || "",
+    };
+    if (Array.isArray(r.tracks) && r.tracks.length) node.output.tracks = r.tracks;
+    if (r.videoPath) node.output.videoPath = r.videoPath;
+    if (r.subtitles) node.output.subtitles = r.subtitles;
+    if (r.sourceSubtitles) node.output.sourceSubtitles = r.sourceSubtitles;
+    if (r.taskType) node.output.taskType = r.taskType;
+    if (r.usage) node.output.usage = r.usage;
+    const allPaths = [primaryPath];
+    if (Array.isArray(r.tracks)) {
+      for (const tk of r.tracks) {
+        if (tk && tk.path && !allPaths.includes(tk.path)) allPaths.push(tk.path);
+      }
+    }
+    if (r.videoPath && !allPaths.includes(r.videoPath)) allPaths.push(r.videoPath);
+    node.genPaths = allPaths;
+    node.ranAt = Date.now();
+    if (typeof scheduleSave === "function") scheduleSave();
+    if (typeof clearDownstream === "function") clearDownstream(node.id);
+    if (typeof autoSaveSaves === "function") {
+      try { await autoSaveSaves(true); } catch (_) {}
+    }
+    if (!quiet && typeof toast === "function") toast(I18n.t("语音生成完成"), "ok");
+    const ctrlOutIdx = schema && Array.isArray(schema.outputs)
+      ? schema.outputs.findIndex((p) => p && p.kind === "control")
+      : 1;
+    if (typeof fireControlFrom === "function") fireControlFrom(node, ctrlOutIdx >= 0 ? ctrlOutIdx : 1);
+  } catch (e) {
+    const errMsg = (e && e.message) || String(e);
+    node.error = errMsg;
+    if (!quiet && typeof toast === "function") toast(errMsg, "err");
+  } finally {
+    node.running = false;
+    renderCanvas();
+  }
+}
+
 /* 判断节点是否已有可被覆盖的缓存产物（仅用于用户手动 ▶ 的替换确认，控制/级联/超级运行各有自己的策略） */
 function nodeHasCachedArtifactForOverwrite(node) {
   if (!node || node.running) return false;
@@ -2426,6 +2618,7 @@ function nodeHasCachedArtifactForOverwrite(node) {
   const isMediaOrPlugin =
     (typeof isMediaGenNode === "function" && isMediaGenNode(node)) ||
     node.kind === "deepseek_tts" ||
+    node.kind === "proc_tts" ||
     node.kind === "deepseek_asr" ||
     node.kind === "suno_gen" ||
     node.kind === "audio_spectrum";
@@ -2766,6 +2959,10 @@ function isMediaGenNode(node) {
     (node.kind === "yue_gen" ||
       /* MOSS-Music 音乐理解（moss_music）：本机常驻后端分析音频 / 视频，探活 / 排队 / 终止同待遇 */
       node.kind === "moss_music" ||
+      node.kind === "music_studio_gen" ||
+      node.kind === "audio_stem_sep" ||
+      node.kind === "audio_restore" ||
+      node.kind === "audio_to_midi" ||
       /* FLUX 3 Image Klein（flux3klein_gen）：本机 ComfyUI 出图，探活 / 排队 / 终止同待遇 */
       node.kind === "flux3klein_gen" ||
       /* Qwen Image 2.1（qwenimage_gen）：本机 ComfyUI 出图，探活 / 排队 / 终止同待遇 */
@@ -3006,7 +3203,7 @@ function summarizeMediaBackendStatus(node, st) {
   const apiUp =
     node.kind === "yue_gen"
       ? !!st.gradioUp
-      : node.kind === "moss_music"
+      : node.kind === "moss_music" || node.kind === "music_studio_gen" || node.kind === "audio_stem_sep" || node.kind === "audio_restore" || node.kind === "audio_to_midi"
         ? !!(st.ready || (st.health && st.health.ok))
         : st.apiUp != null
           ? !!st.apiUp
@@ -3104,6 +3301,21 @@ async function fetchMediaBackendStatus(node) {
     return window.api.yue2Status ? await window.api.yue2Status() : null;
   if (node.kind === "moss_music")
     return window.api.mossmusicStatus ? await window.api.mossmusicStatus() : null;
+  if (node.kind === "music_studio_gen") {
+    const fn =
+      node.engine === "yue2"
+        ? window.api.yue2Status
+        : node.engine === "ace_step"
+          ? window.api.acestepStatus
+          : window.api.aceflashStatus;
+    return fn ? await fn() : null;
+  }
+  if (node.kind === "audio_stem_sep")
+    return window.api.stemsepStatus ? await window.api.stemsepStatus() : null;
+  if (node.kind === "audio_restore")
+    return window.api.audiorestoreStatus ? await window.api.audiorestoreStatus() : null;
+  if (node.kind === "audio_to_midi")
+    return window.api.audiomidiStatus ? await window.api.audiomidiStatus() : null;
   if (node.kind === "flux3klein_gen")
     return window.api.flux3kleinStatus ? await window.api.flux3kleinStatus() : null;
   if (node.kind === "qwenimage_gen")
@@ -3573,6 +3785,14 @@ function appendMediaConsoleBtn(head, node) {
             ? I18n.t("打开 SeedVR2 图像超分辨率控制台")
           : node.kind === "moss_music"
             ? I18n.t("打开 MOSS-Music 控制台")
+          : node.kind === "music_studio_gen"
+            ? I18n.t("打开音乐引擎控制台")
+          : node.kind === "audio_stem_sep"
+            ? I18n.t("打开音频分轨控制台")
+          : node.kind === "audio_restore"
+            ? I18n.t("打开 Apollo 音质修复控制台")
+          : node.kind === "audio_to_midi"
+            ? I18n.t("打开 MuScriptor 控制台")
           : node.kind === "breeze_gen"
             ? I18n.t("打开 Breeze TTS 2 控制台")
             : I18n.t("打开后端控制台日志");
@@ -3620,6 +3840,22 @@ function appendMediaConsoleBtn(head, node) {
                 : node.kind === "moss_music"
                   ? window.api.mossmusicOpen
                     ? await window.api.mossmusicOpen()
+                    : null
+                : node.kind === "music_studio_gen"
+                  ? (node.engine === "yue2" ? window.api.yue2Open : node.engine === "ace_step" ? window.api.acestepOpen : window.api.aceflashOpen)
+                    ? await (node.engine === "yue2" ? window.api.yue2Open : node.engine === "ace_step" ? window.api.acestepOpen : window.api.aceflashOpen)()
+                    : null
+                : node.kind === "audio_stem_sep"
+                  ? window.api.stemsepOpen
+                    ? await window.api.stemsepOpen()
+                    : null
+                : node.kind === "audio_restore"
+                  ? window.api.audiorestoreOpen
+                    ? await window.api.audiorestoreOpen()
+                    : null
+                : node.kind === "audio_to_midi"
+                  ? window.api.audiomidiOpen
+                    ? await window.api.audiomidiOpen()
                     : null
                 : node.kind === "breeze_gen"
                   ? window.api.breezeOpen
@@ -5085,16 +5321,7 @@ async function refreshVideoGenWorkflow(node, opts) {
 }
 
 function h3GlobalRefSlotDefaults() {
-  const cfg = typeof S !== "undefined" && S && S.config ? S.config : {};
-  const clamp = (v, hi, def) => {
-    const n = Number(v);
-    return v != null && Number.isFinite(n) ? Math.max(0, Math.min(hi, Math.round(n))) : def;
-  };
-  return {
-    img: clamp(cfg.h3RefImgSlots, 20, 9),
-    vid: clamp(cfg.h3RefVidSlots, 6, 3),
-    aud: clamp(cfg.h3RefAudSlots, 6, 3),
-  };
+  return { img: 9, vid: 3, aud: 3 };
 }
 
 function getVideoGenRefSlotTargets(node) {
@@ -5817,6 +6044,20 @@ function mediaGenCancelRemote(node) {
     else if (node.kind === "moss_music" && window.api.mossmusicCancelGenerate)
       /* MOSS-Music：主进程 /cancel（分块边界退出）→ 3s → taskkill → /unload，显存一定还回来 */
       window.api.mossmusicCancelGenerate(node.id);
+    else if (node.kind === "music_studio_gen") {
+      const fn =
+        node.engine === "yue2"
+          ? window.api.yue2CancelGenerate
+          : node.engine === "ace_step"
+            ? window.api.acestepCancelRun
+            : window.api.aceflashCancelRun;
+      if (fn) return fn(node.id);
+    } else if (node.kind === "audio_stem_sep" && window.api.stemsepCancelRun)
+      return window.api.stemsepCancelRun(node.id);
+    else if (node.kind === "audio_restore" && window.api.audiorestoreCancelRun)
+      return window.api.audiorestoreCancelRun(node.id);
+    else if (node.kind === "audio_to_midi" && window.api.audiomidiCancelRun)
+      return window.api.audiomidiCancelRun(node.id);
   } catch (_) {}
 }
 function findMediaGenNodeById(id) {
@@ -5838,6 +6079,10 @@ function mediaGenMarkDropped(node, wasRunning) {
   node.running = false;
   node.error = null;
   if (node.kind === "yue_gen") node.yueStatus = msg;
+  else if (node.kind === "music_studio_gen") node.musicStudioStatus = msg;
+  else if (node.kind === "audio_stem_sep") node.stemSepStatus = msg;
+  else if (node.kind === "audio_restore") node.restoreStatus = msg;
+  else if (node.kind === "audio_to_midi") node.midiStatus = msg;
   else if (node.kind === "breeze_gen") node.breezeStatus = msg;
   else if (node.kind === "flux3klein_gen") node.flux3kleinStatus = msg;
   else if (node.kind === "qwenimage_gen") node.qwenimageStatus = msg;
@@ -7212,6 +7457,9 @@ async function playNodeBody(node, quiet, opts) {
   if (node.kind === "suno_gen") {
     return playSunoGenNode(node, quiet);
   }
+  if (node.kind === "proc_tts") {
+    return playProcTtsNode(node, quiet);
+  }
   if (node.kind === "deepseek_tts") {
     if (typeof playDsTtsNode === "function") return playDsTtsNode(node, quiet);
     if (typeof toast === "function") toast(I18n.t("语音模块未加载（renderer/app-ds-speech.js）"), "err");
@@ -7232,6 +7480,18 @@ async function playNodeBody(node, quiet, opts) {
   }
   if (node.kind === "moss_music") {
     return runMediaGenSerial(node, () => playMossMusicNode(node, quiet));
+  }
+  if (node.kind === "music_studio_gen") {
+    return runMediaGenSerial(node, () => playMusicStudioGenNode(node, quiet));
+  }
+  if (node.kind === "audio_stem_sep") {
+    return runMediaGenSerial(node, () => playAudioStemSepNode(node, quiet));
+  }
+  if (node.kind === "audio_restore") {
+    return runMediaGenSerial(node, () => playAudioRestoreNode(node, quiet));
+  }
+  if (node.kind === "audio_to_midi") {
+    return runMediaGenSerial(node, () => playAudioToMidiNode(node, quiet));
   }
   if (node.kind === "yue_gen") {
     return runMediaGenSerial(node, () => playYueGenNode(node, quiet));
@@ -8746,7 +9006,9 @@ async function saveTextOnce(node, quiet) {
           nodeById(w.from);
         if (!src || isControlKind(src)) continue;
         const fromIdx =
-          src.kind === "super" ? Number(w.fromIndex || 0) : idx;
+          src.kind === "super" || (typeof isMultiOutMediaSource === "function" && isMultiOutMediaSource(src))
+            ? Number(w.fromIndex || 0)
+            : idx;
         const v = valueForInput(src, fromIdx, node);
         if (v && (v.kind === "text" || (v.kind === "record" && v.text != null)))
           entries.push({
@@ -8793,7 +9055,10 @@ async function saveTextOnce(node, quiet) {
         (node && node._batchRuntimeMap && node._batchRuntimeMap.get(w.from)) ||
         nodeById(w.from);
       if (!src || isControlKind(src)) continue;
-      const fromIdx = src.kind === "super" ? Number(w.fromIndex || 0) : 0;
+      const fromIdx =
+        src.kind === "super" || (typeof isMultiOutMediaSource === "function" && isMultiOutMediaSource(src))
+          ? Number(w.fromIndex || 0)
+          : 0;
       const v = valueForInput(src, fromIdx, node);
       if (v && v.kind === "batch" && Array.isArray(v.items)) {
         batchVal = v;
@@ -8848,7 +9113,10 @@ async function saveTextOnce(node, quiet) {
       (node && node._batchRuntimeMap && node._batchRuntimeMap.get(w.from)) ||
       nodeById(w.from);
     if (!src || isControlKind(src)) continue;
-    const fromIdx = src.kind === "super" ? Number(w.fromIndex || 0) : 0;
+    const fromIdx =
+      src.kind === "super" || (typeof isMultiOutMediaSource === "function" && isMultiOutMediaSource(src))
+        ? Number(w.fromIndex || 0)
+        : 0;
     const v = valueForInput(src, fromIdx, node);
     if (!v || (v.kind !== "text" && !(v.kind === "record" && v.text != null))) {
       missing = true;
@@ -9174,7 +9442,7 @@ async function saveImageOnce(node, quiet) {
 async function saveMediaFileOnce(node, quiet, media) {
   const destBase0 = absSaveDest(node, quiet);
   if (!destBase0) return false;
-  const ext = saveExtForMedia(media);
+  let ext = saveExtForMedia(media);
   const ins = inputValuesFor(node, 0);
   const v = ins[0] && ins[0].value;
   if (v && v.kind === "batch" && Array.isArray(v.items) && typeof window !== "undefined" && window.MTBatch) {
@@ -9183,13 +9451,15 @@ async function saveMediaFileOnce(node, quiet, media) {
     for (let idx = 0; idx < enabledItems.length; idx++) {
       const it = enabledItems[idx];
       const sp = pathFromMediaValue(it.value);
+      const srcExt = media === "audio" ? extOf(sp) : "";
+      const itemExt = media === "audio" && /^\.(mp3|flac|ogg|m4a|wav)$/i.test(srcExt) ? srcExt.toLowerCase() : ext;
       const ctx = {
         index: String(idx + 1),
         index0: window.MTBatch.padIndex(idx, enabledItems.length),
         title: it.title || "item_" + (idx + 1),
         total: String(enabledItems.length),
       };
-      const outDest = window.MTBatch.resolveBatchOutputPath(destBase0, ctx, ext);
+      const outDest = window.MTBatch.resolveBatchOutputPath(destBase0, ctx, itemExt);
       const r = await window.api.fileCopyAssetTo(sp, outDest);
       if (r && r.ok) paths.push(outDest);
       else if (!quiet) toast(I18n.t("保存失败：") + outDest, "err");
@@ -9199,7 +9469,9 @@ async function saveMediaFileOnce(node, quiet, media) {
         toast(
           media === "audio"
             ? I18n.t("保存节点需要一个音频输入")
-            : I18n.t("保存节点需要一个视频输入"),
+            : media === "midi"
+              ? I18n.t("保存节点需要一个 MIDI 输入")
+              : I18n.t("保存节点需要一个视频输入"),
           "warn",
         );
       return false;
@@ -9218,10 +9490,18 @@ async function saveMediaFileOnce(node, quiet, media) {
       toast(
         media === "audio"
           ? I18n.t("保存节点需要一个音频输入")
-          : I18n.t("保存节点需要一个视频输入"),
+          : media === "midi"
+            ? I18n.t("保存节点需要一个 MIDI 输入")
+            : I18n.t("保存节点需要一个视频输入"),
         "warn",
       );
     return false;
+  }
+  if (media === "audio") {
+    const srcExt = extOf(srcPath);
+    if (/^\.(mp3|wav|flac|ogg|opus|m4a|pcm|aac)$/i.test(srcExt)) {
+      ext = srcExt.toLowerCase();
+    }
   }
   const destBase = forcePathExt(destBase0, ext);
   const r = await window.api.fileCopyAssetTo(srcPath, destBase);
@@ -9234,8 +9514,11 @@ async function saveMediaFileOnce(node, quiet, media) {
   node.savedAt = Date.now();
   if (!quiet)
     toast(
-      (media === "audio" ? I18n.t("已保存音频 → ") : I18n.t("已保存视频 → ")) +
-        destBase,
+      (media === "audio"
+        ? I18n.t("已保存音频 → ")
+        : media === "midi"
+          ? I18n.t("已保存 MIDI → ")
+          : I18n.t("已保存视频 → ")) + destBase,
       "ok",
     );
   return true;
@@ -9404,8 +9687,15 @@ async function saveNodeAction(node, opts) {
       (src.kind !== "proc_text" &&
         src.kind !== "proc_image" &&
         src.kind !== "proc_video" &&
+        src.kind !== "proc_tts" &&
         src.kind !== "agent_task" &&
         src.kind !== "yue_gen" &&
+        src.kind !== "music_studio_gen" &&
+        src.kind !== "audio_stem_sep" &&
+        src.kind !== "audio_restore" &&
+        src.kind !== "audio_to_midi" &&
+        src.kind !== "moss_music" &&
+        src.kind !== "suno_gen" &&
         src.kind !== "breeze_gen" &&
         src.kind !== "video_gen" &&
         /* 后处理（视频超分 / 补帧）与 Remotion 动效视频同样是「自己会出片」的上游：
@@ -9584,6 +9874,7 @@ function invalidateControlRunTargets(nodes) {
       n.kind === "proc_text" ||
       n.kind === "proc_image" ||
       n.kind === "proc_video" ||
+      n.kind === "proc_tts" ||
       n.kind === "agent_task" ||
       n.kind === "wait_file" ||
       n.kind === "task"
@@ -9604,6 +9895,7 @@ function invalidateControlRunTargets(nodes) {
     if (
       (typeof isMediaGenNode === "function" && isMediaGenNode(n)) ||
       n.kind === "deepseek_tts" ||
+      n.kind === "proc_tts" ||
       n.kind === "deepseek_asr" ||
       n.kind === "suno_gen" ||
       n.kind === "audio_spectrum"
@@ -11183,7 +11475,7 @@ function connectError(fromId, toId, toIndex, fromIndex) {
     const media = wireSourceMediaType(from, fi, to);
     if (incoming.length) {
       const em = saveMediaKind(to);
-      if (em === "image" || em === "audio" || em === "video") {
+      if (em === "image" || em === "audio" || em === "video" || em === "midi") {
         /* 已定型媒体保存：同类线可以顶掉旧线（替换语义），不同类仍是错接 */
         if (em !== media) return I18n.t("图像 / 音频 / 视频保存仅接受 1 个输入");
       } else if (media !== "text") {
@@ -11235,11 +11527,14 @@ function connectError(fromId, toId, toIndex, fromIndex) {
     )
       return I18n.t("控制输入端子已被数据线占用");
   } else if (!fromCtrl && to.kind === "yue_gen") {
-    /* YuE2：端口0=风格提示词 · 端口1=歌词 · 端口2=ABC 谱（可选），只接受文本来源；
+    /* YuE2：端口0=风格提示词 · 端口1=歌词 · 端口2=ABC 谱（文本或 .mid 直连）；
        端口3=控制输入不进数据槽 */
-    if (!wireActsAsText(from, fi, to))
-      return I18n.t("YuE2 音乐节点需要文本来源（风格提示词 / 歌词 / ABC 谱）");
+    const isMidi = wireSourceMediaType(from, fi, to) === "midi";
     const slot = toIndex == null ? null : Number(toIndex);
+    if (isMidi && slot != null && slot !== 2)
+      return I18n.t("MIDI 文件请连到 ABC 谱端口（端口 2）");
+    if (!isMidi && !wireActsAsText(from, fi, to))
+      return I18n.t("YuE2 音乐节点需要文本来源（风格提示词 / 歌词 / ABC 谱）");
     if (slot != null && (slot < 0 || slot > 2)) return I18n.t("无效的输入端子");
     if (slot != null) {
       if (
@@ -11263,6 +11558,21 @@ function connectError(fromId, toId, toIndex, fromIndex) {
       )
     )
       return I18n.t("控制输入端子已被数据线占用");
+  } else if (!fromCtrl && to.kind === "music_studio_gen") {
+    const isMidi = wireSourceMediaType(from, fi, to) === "midi";
+    const slot = toIndex == null ? null : Number(toIndex);
+    if (slot != null && (slot < 0 || slot > 3)) return I18n.t("无效的输入端子");
+    if (isMidi && slot != null && slot !== 3)
+      return I18n.t("MIDI 文件请连到 ABC 谱端口（端口 3）");
+  } else if (fromCtrl && to.kind === "music_studio_gen") {
+    const slot = toIndex == null ? 4 : Number(toIndex);
+    if (slot !== 4) return I18n.t("本地音乐生成节点控制输入端子为端口 4");
+  } else if (!fromCtrl && (to.kind === "audio_stem_sep" || to.kind === "audio_restore" || to.kind === "audio_to_midi")) {
+    const slot = toIndex == null ? 0 : Number(toIndex);
+    if (slot !== 0) return I18n.t("音频输入端子为端口 0");
+  } else if (fromCtrl && (to.kind === "audio_stem_sep" || to.kind === "audio_restore" || to.kind === "audio_to_midi")) {
+    const slot = toIndex == null ? 1 : Number(toIndex);
+    if (slot !== 1) return I18n.t("控制输入端子为端口 1");
   } else if (!fromCtrl && to.kind === "moss_music") {
     /* MOSS-Music：端口0=音频 / 视频 · 1=自由提问（文本）· 2=控制输入。
        0 号端子收媒体来源（也容忍「路径文本」），1 号只收文本。 */
@@ -11769,8 +12079,18 @@ function nextFreeMediaDataSlot(node, from, fromIndex) {
     return null;
   }
   if (node.kind === "yue_gen") {
-    /* 端口0=风格提示词 · 端口1=歌词 · 端口2=ABC 谱（可选）；端口3=控制输入不占数据槽 */
+    /* 端口0=风格提示词 · 端口1=歌词 · 端口2=ABC 谱（文本或 .mid）；端口3=控制输入不占数据槽 */
+    if (wireSourceMediaType(from, fromIndex, node) === "midi")
+      return !occupied(2) ? 2 : null;
     for (let i = 0; i < 3; i++) if (!occupied(i)) return i;
+    return null;
+  }
+  if (node.kind === "music_studio_gen") {
+    /* 端口0=风格 · 1=歌词 · 2=源音频 · 3=ABC/MIDI · 4=控制 */
+    const mt = wireSourceMediaType(from, fromIndex, node);
+    if (mt === "midi") return !occupied(3) ? 3 : null;
+    if (mt === "audio" || mt === "video") return !occupied(2) ? 2 : null;
+    for (const i of [0, 1, 3]) if (!occupied(i)) return i;
     return null;
   }
   if (node.kind === "moss_music") {
@@ -12947,7 +13267,12 @@ async function snapshotMediaOf(snap, opts, wfIn) {
   try {
     const paths = [];
     for (const f of files) if (paths.indexOf(f.path) < 0) paths.push(f.path);
-    meta = (await window.api.mediaMeta(paths)) || [];
+    const rawMeta = await window.api.mediaMeta(paths);
+    meta = Array.isArray(rawMeta)
+      ? rawMeta
+      : rawMeta && Array.isArray(rawMeta.items)
+        ? rawMeta.items
+        : [];
   } catch (_) {
     meta = [];
   }
@@ -17817,10 +18142,11 @@ function warnIfProcImageMultiPrompt(node, warnings) {
 function saveMediaClassOfExt(p) {
   const e = extOf(String(p || ""));
   if (!e) return "";
-  if (/^\.(md|markdown|ya?ml|txt)$/i.test(e)) return "text";
+  if (/^\.(md|markdown|ya?ml|txt|json)$/i.test(e)) return "text";
   if (/^\.pdf$/i.test(e)) return "pdf";
   if (/^\.(png|jpe?g|webp|bmp|gif)$/i.test(e)) return "image";
-  if (/^\.(wav|flac|mp3)$/i.test(e)) return "audio";
+  if (/^\.(wav|flac|mp3|ogg|opus|m4a|pcm|aac)$/i.test(e)) return "audio";
+  if (/^\.(mid|midi)$/i.test(e)) return "midi";
   if (/^\.(mp4|webm|mov)$/i.test(e)) return "video";
   return "";
 }
@@ -17923,6 +18249,12 @@ const KIND_PATCH_SPECS = {
   appnode: [
     ["appId", "trim"],
     ["appTitle", "str"],
+    ["appDesc", "str"],
+    ["desc", "str"],
+  ],
+  execute: [
+    ["execPath", "trim"],
+    ["desc", "str"],
   ],
   suno_gen: [
     ["providerId", "trim"],
@@ -17939,6 +18271,46 @@ const KIND_PATCH_SPECS = {
     ["sunoStyleWeight", "int", 0, 100],
     ["sunoTitle", "str"],
     ["sunoModel", "trim"],
+  ],
+  proc_tts: [
+    ["providerId", "trim"],
+    ["model", "trim"],
+    ["prompt", "str"],
+    ["ttsVoice", "trim"],
+    ["ttsSpeed", "num", 0.5, 2],
+    ["ttsVolume", "num", 0.1, 2],
+    ["ttsPitch", "int", -12, 12],
+    ["ttsEmotion", "trim"],
+    ["ttsFormat", "trim"],
+    ["ttsSampleRate", "int", 0, 96000],
+    ["ttsLanguage", "trim"],
+    ["ttsInstruction", "str"],
+    ["ttsEmotionScale", "int", 0, 200],
+    ["ttsDialect", "trim"],
+    ["ttsSeed", "int", -1, 4294967295],
+    ["ttsBitrate", "int", 0, 512000],
+    ["ttsSilenceMs", "int", 0, 30000],
+    ["ttsEnableSsml", "bool"],
+    ["ttsTextNorm", "bool"],
+    ["ttsEnableSubtitle", "bool"],
+    ["ttsRefAudio", "trim"],
+    ["ttsAudioTask", "trim"],
+    ["ttsRefAudios", "str"],
+    ["ttsRefImage", "trim"],
+    ["ttsRefVideo", "trim"],
+    ["ttsTargetLanguage", "trim"],
+    ["ttsGlossary", "str"],
+    ["ttsCustomSubtitle", "trim"],
+    ["ttsIncludeVideo", "bool"],
+    ["ttsIncludeSourceSub", "bool"],
+    ["ttsChannels", "int", 0, 2],
+    ["ttsWatermark", "bool"],
+    ["ttsLatexRead", "bool"],
+    ["ttsPronunciation", "str"],
+    ["ttsFastVoiceType", "trim"],
+    ["ttsSegmentRate", "int", 0, 2],
+    ["ttsDialogueEnhancement", "trim"],
+    ["ttsExtraParams", "str"],
   ],
   deepseek_tts: [
     ["text", "str"],
@@ -17961,6 +18333,40 @@ const KIND_PATCH_SPECS = {
     ["model", "trim"],
     ["quant", "trim"],
     ["maxNewTokens", "int", 64, 16384],
+  ],
+  music_studio_gen: [
+    ["engine", "trim"],
+    ["variant", "trim"],
+    ["taskType", "trim"],
+    ["style", "str"],
+    ["lyrics", "str"],
+    ["abc", "str"],
+    ["enableAbc", "bool"],
+    ["lowVram", "trim"],
+    ["audioDuration", "int", 0, 600],
+    ["steps", "int", 0, 200],
+    ["cfgScale", "num", 0, 30],
+    ["seed", "int", 0, 2147483647],
+    ["rerollSeed", "bool"],
+    ["outputPath", "str"],
+  ],
+  audio_stem_sep: [
+    ["sepModel", "trim"],
+    ["overlapSeconds", "num", 0, 3.9],
+    ["numOverlap", "int", 1, 8],
+    ["outputDir", "str"],
+  ],
+  audio_restore: [
+    ["chunkSec", "num", 2, 20],
+    ["overlapSec", "num", 0.2, 4],
+    ["outputPath", "str"],
+  ],
+  audio_to_midi: [
+    ["midiModel", "trim"],
+    ["instruments", "str"],
+    ["numBeams", "int", 1, 8],
+    ["temperature", "num", 0, 2],
+    ["outputPath", "str"],
   ],
   audio_spectrum: [
     ["aaDetail", "trim"],
@@ -19720,6 +20126,13 @@ function editPortNameOf(node, dir, i, isFnT) {
       i === dynCtrlInPortIndex(node)
     )
       return I18n.t("控制");
+    if (k === "proc_tts") {
+      if (typeof ttsPortSchemaOf === "function") {
+        const p = ttsPortSchemaOf(node).inputs[i];
+        if (p) return I18n.t(p.name);
+      }
+      return i === 0 ? I18n.t("文本") : I18n.t("控制");
+    }
     if (k === "suno_gen")
       return (
         [I18n.t("歌词"), I18n.t("风格"), I18n.t("排除风格"), I18n.t("曲名"), I18n.t("控制")][i] ||
@@ -19836,6 +20249,13 @@ function editPortNameOf(node, dir, i, isFnT) {
   if (k === "infinitetalk_gen") return i === 0 ? I18n.t("视频") : I18n.t("控制");
   /* SoulX-FlashHead Lite：输出 0 = 数字人视频 mp4（含原音轨）· 输出 1 = 控制 */
   if (k === "soulxflashhead_gen") return i === 0 ? I18n.t("视频") : I18n.t("控制");
+  if (k === "proc_tts") {
+    if (typeof ttsPortSchemaOf === "function") {
+      const p = ttsPortSchemaOf(node).outputs[i];
+      if (p) return I18n.t(p.name);
+    }
+    return i === 0 ? I18n.t("音频") : I18n.t("控制");
+  }
   if (k === "suno_gen") return i === 0 ? I18n.t("音频") : I18n.t("控制");
   if (
     k === "yue_gen" ||
@@ -19910,6 +20330,13 @@ function editPortKindOf(node, dir, i, isFnT) {
   if (k === "input_batch") return "any";
   if (dir === "in") {
     if (k === "net_send") return i === 1 ? "control" : "text";
+    if (k === "proc_tts") {
+      if (typeof ttsPortSchemaOf === "function") {
+        const p = ttsPortSchemaOf(node).inputs[i];
+        if (p) return p.kind;
+      }
+      return i === 1 ? "control" : "text";
+    }
     if (k === "suno_gen") return i === 4 ? "control" : "text";
     if (k === "yue_gen") return i === 3 ? "control" : "text";
     /* Breeze 语音：端口1=参考音频（audio 文件 URL）· 端口4=控制；其余数据口是文本 */
@@ -20010,7 +20437,14 @@ function editPortKindOf(node, dir, i, isFnT) {
   }
   /* MOSS-Music：0 / 1 / 2 是文本数据口 · 3 = 控制出 */
   if (k === "moss_music") return i === 3 ? "control" : "text";
-  if (k === "suno_gen" || k === "yue_gen" || k === "breeze_gen")
+  if (k === "proc_tts") {
+    if (typeof ttsPortSchemaOf === "function") {
+      const p = ttsPortSchemaOf(node).outputs[i];
+      if (p) return p.kind;
+    }
+    return i === 0 ? "audio" : "control";
+  }
+  if (k === "suno_gen" || k === "yue_gen" || k === "breeze_gen" || k === "deepseek_tts")
     return i === 0 ? "audio" : "control";
   if (k === "flux3klein_gen") return i === 0 ? "image" : "control";
   if (k === "qwenimage_gen") return i === 0 ? "image" : "control";

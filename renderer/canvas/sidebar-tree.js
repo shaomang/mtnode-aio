@@ -53,6 +53,7 @@ const KIND_TAGS = {
   audio_spectrum: "频谱分析",
   breeze_gen: "语音",
   /* DeepSeek 云端语音：合成 / 识别分开打标签，侧栏筛选一眼能挑出来 */
+  proc_tts: "语音生成",
   deepseek_tts: "语音合成",
   deepseek_asr: "语音识别",
   video_gen: "视频",
@@ -270,7 +271,8 @@ function renderSuperSidebarTree(tree, filter) {
  *  用户偏好仍记在 S.sidebarOpen，切回画布自动恢复。
  *  研究视图复用同一条边栏（文件页，根 = research/），它的显隐单独记在 S.researchSide。 */
 function sidebarOpenForView() {
-  if (S.view === "agent" || S.view === "director") return false;
+  if (S.view === "agent") return false;
+  if (S.view === "director") return !!S.directorSide;
   if (S.view === "research") return S.researchSide !== false;
   return !!S.sidebarOpen;
 }
@@ -280,13 +282,25 @@ function applySidebarVisibility() {
   if (layout) layout.classList.toggle("sidebar-open", open);
   const btn = $("#btnSidebar");
   if (btn) btn.classList.toggle("on", open);
+  const dirBtn = $("#btnDirectorSidebar");
+  if (dirBtn) dirBtn.classList.toggle("on", S.view === "director" && open);
   return open;
 }
 function toggleSidebar() {
-  /* 会话 / 导演台视图不允许展开画布边栏（两套左侧栏互斥，避免运行时串场误弹） */
-  if (S.view === "agent" || S.view === "director") {
+  /* 会话视图不允许展开画布边栏（两套左侧栏互斥，避免运行时串场误弹） */
+  if (S.view === "agent") {
     applySidebarVisibility();
     toast(I18n.t("会话视图不使用画布边栏：请在「画布」视图中查看节点列表"), "warn");
+    return;
+  }
+  if (S.view === "director") {
+    S.directorSide = !S.directorSide;
+    applySidebarVisibility();
+    if (S.directorSide && window.MTNodeSideFiles) {
+      if (typeof window.MTNodeSideFiles.setTab === "function") window.MTNodeSideFiles.setTab("files");
+      if (typeof window.MTNodeSideFiles.repaintCurrent === "function") window.MTNodeSideFiles.repaintCurrent();
+    }
+    renderStatus();
     return;
   }
   if (S.view === "research") {
@@ -308,7 +322,12 @@ function renderSidebar() {
     renderAgentSessionSidebar();
     return;
   }
-  if (S.view === "director") return;
+  if (S.view === "director") {
+    if (S.directorSide && window.MTNodeSideFiles && typeof window.MTNodeSideFiles.repaintCurrent === "function") {
+      window.MTNodeSideFiles.repaintCurrent();
+    }
+    return;
+  }
   /* 研究视图：同一条边栏 = 文件 / 核心 / 资料 三格（文件页根 = research/），节点树不参与；
      这里不硬切页码，只把用户当前停的那一格按新画布重画 */
   if (S.view === "research") {

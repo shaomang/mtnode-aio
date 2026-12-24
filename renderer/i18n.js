@@ -35,6 +35,7 @@
     "Suno 账号登录（OAuth 2.1 MCP）": "Suno Account Sign-in (OAuth 2.1 MCP)",
     "已登录 Suno 官方 MCP": "Signed in to Suno official MCP",
     "未登录 Suno 官方 MCP": "Not signed in to Suno official MCP",
+    "Suno 音乐生成（Suno MCP · 类 Suno Web 体验）": "Suno Music Gen (Suno MCP · Suno Web experience)",
     "音乐生成（Suno MCP · 类 Suno Web 体验）": "Music Gen (Suno MCP · Suno Web experience)",
     "音乐模型 / 风格 / 创意度 / 排除风格 / 人声 / 代理": "Music Model / Style / Weirdness / Exclude / Vocal / Proxy",
     "音乐模型与账号": "Music Model & Account",
@@ -5773,6 +5774,8 @@
     "已选择稍后；退出应用时将后台静默安装并自动重新打开":
       "Will silently install and reopen when you quit the app",
     "更新失败：": "Update failed: ",
+    /* 设置倒数第二项「界面语言」（从顶栏移至设置，手动更新之前） */
+    "界面语言": "Language",
     /* 设置最底部的「手动更新（同版本号重装）」：不比对版本号，直接重装更新源里那份包 */
     "手动更新（同版本号重装）": "Manual update (reinstall same version)",
     "普通更新只在线上版本号更高时才可用。这里不比对版本号：直接用更新源里那份安装包重装一遍，适合极小更新与测试。下载与静默安装过程与正常更新完全一致，安装时应用会短暂重启。":
@@ -7749,6 +7752,10 @@
        ASR：POST /v1/tools/asr（16 位 PCM WAV / Ogg Opus · ≤8MiB · ≤120 秒，逐句上传）
        两颗节点的 ⚙ 设置窗、节点体、执行回执与错误码，以及状态栏「播报 / 听写」两个引擎开关的文案。
        服务商恒为官方 DeepSeek（id = deepseek），窗里没有服务商行 —— 这是刻意的。 */
+    "语音生成（云端服务商 · 火山豆包 / MiniMax API&MCP / 百炼 CosyVoice / 腾讯云 / 科大讯飞 / 阶跃星辰 / 自定义）":
+      "Speech generation (cloud providers · Volcengine Doubao / MiniMax API & MCP / Bailian CosyVoice / Tencent Cloud / iFlytek / StepFun / Custom)",
+    "语音生成（云端 · 火山豆包 / MiniMax / 百炼 / 腾讯 / 讯飞 / 阶跃）":
+      "Speech generation (cloud · Volcengine / MiniMax / Bailian / Tencent / iFlytek / StepFun)",
     "DeepSeek 语音合成（云端 · 官方 TTS · stella / tide 双音色 · 整段或流式 · 10000 计费字符上限自动分段）":
       "DeepSeek speech synthesis (cloud · official TTS · stella / tide voices · whole or streaming · auto-splits above 10000 billed characters)",
     "DeepSeek 语音识别（云端 · 官方 ASR · 语种自动 · 逐句上传 · 单段 ≤8MiB / ≤120 秒自动切段）":
@@ -8145,6 +8152,13 @@
       "Prompt · Lyrics · edit duration/seed/output on the node",
     "音乐已生成：": "Music saved: ",
     "已取消音乐生成": "Music generation cancelled",
+    "显存管理由 YuE2 后端按空闲显存自动适配（24G 显存下峰值约 16.5 GiB）。":
+      "VRAM is auto-managed by the YuE2 backend based on free memory (~16.5 GiB peak on 24 GB GPUs).",
+    "端口 3 支持接入 ABC 乐谱文本或 .mid 文件（自动转为 ABC 引导生成）；留空则由模型自动规划编曲。":
+      "Port 3 accepts ABC notation text or a .mid file (auto-converted to ABC to guide generation); leave empty for automatic arrangement.",
+    "关闭（默认 · 模型常驻显存，~11GB）": "Off (default · keep models resident in VRAM, ~11 GB)",
+    "开启（低显存逐阶段卸载，~7.5GB）": "On (unload between stages for low VRAM, ~7.5 GB)",
+    "上下拖拽调整高度（双击恢复默认）": "Drag up/down to resize height (double-click to reset)",
     /* ── YuE2 音乐生成（yue_gen · 本机 YuE2 后端 · 插件 yue2-local） ── */
     /* 节点名 / 菜单项 / 新建默认标题 */
     "YuE2": "YuE2",
@@ -12481,6 +12495,84 @@
     "FLUX 3 Image Klein（本地图像生成 · INT8 / BF16）": "FLUX 3 Image Klein (local image generation · INT8 / BF16)",
     "MOSS-Music 音乐理解（本地音乐理解 · 音频 / 视频 → 时间戳歌词 / 曲式与和弦 / 情绪标签 / 自由提问）":
       "MOSS-Music understanding (local audio understanding · audio / video → timestamped lyrics / form & chords / mood tags / free-form questions)",
+    "本地音乐生成": "Local Music Gen",
+    "MIDI 文件 · 可直连本地音乐生成 / YuE2 的 ABC 端口或保存节点":
+      "MIDI file · wire directly to ABC port on Local Music Gen / YuE2 or a Save node",
+    "已载入 MIDI 文件：{name}（可直连本地音乐生成 / YuE2 的 ABC 端口）":
+      "Loaded MIDI file: {name} (wire directly to ABC port on Local Music Gen / YuE2)",
+    "点击打开 MIDI 文件": "Click to open MIDI file",
+    "MIDI 文件请连到 ABC 谱端口（端口 2）": "Connect MIDI files to the ABC score port (port 2)",
+    "MIDI 文件请连到 ABC 谱端口（端口 3）": "Connect MIDI files to the ABC score port (port 3)",
+    "（ABC 乐谱文本或 .mid 文件，直连自动转 ABC）": " (ABC score text or .mid file, auto-converted to ABC)",
+    "ACE-Step 1.5 不支持 ABC/MIDI 乐谱引导（请切换 ACE Flash / YuE2，或将音频接入端口 2 源音频）":
+      "ACE-Step 1.5 does not support ABC/MIDI score conditioning (switch to ACE Flash / YuE2, or wire audio to port 2 Source Audio)",
+    "ACE-Step 1.5：支持 风格 / 歌词 / 源音频（翻唱/混音/重绘/续写）":
+      "ACE-Step 1.5: supports Style / Lyrics / Source Audio (cover/remix/repaint/complete)",
+    "YuE2：支持 风格 / 歌词 / ABC 谱或 .mid 直连 · 思维链 CoT":
+      "YuE2: supports Style / Lyrics / ABC score or direct .mid · CoT",
+    "ACE Flash：支持 风格 / 歌词 / ABC 谱或 .mid 直连":
+      "ACE Flash: supports Style / Lyrics / ABC score or direct .mid",
+    "YuE2：思维链 / 抽卡 / 采样 / 种子 / 输出路径 / offload":
+      "YuE2: CoT / Rolls / Sampling / Seed / Output / Offload",
+    "ACE-Step 1.5：任务模式 / 5Hz LM / 步数 / CFG / 种子 / 输出路径":
+      "ACE-Step 1.5: Task / 5Hz LM / Steps / CFG / Seed / Output",
+    "ACE Flash：ABC·MIDI 乐谱规划 / 低显存 / 时长 / 步数 / 种子 / 输出路径":
+      "ACE Flash: ABC/MIDI Planning / Low VRAM / Duration / Steps / Seed / Output",
+    "ACE Flash 参数": "ACE Flash Parameters",
+    "ACE-Step 1.5 参数": "ACE-Step 1.5 Parameters",
+    "YuE2 参数": "YuE2 Parameters",
+    "启用 ABC 乐谱规划（端口 3 支持 ABC 文本或 .mid 直连）":
+      "Enable ABC score planning (port 3 accepts ABC text or direct .mid)",
+    "低显存模式（Low VRAM）": "Low VRAM Mode",
+    "开启（默认 · 推荐）": "On (default · recommended)",
+    "关闭（全模型常驻显存）": "Off (keep all models in VRAM)",
+    "任务模式": "Task Mode",
+    "启用 5Hz LM 规划（think）": "Enable 5Hz LM planning (think)",
+    "当前任务模式需将参考音频/视频接入端口 2「源音频」；ACE-Step 不支持 ABC/MIDI 乐谱引导。":
+      "This task requires reference audio/video on port 2 (Source Audio); ACE-Step does not support ABC/MIDI score conditioning.",
+    "重绘起始（秒）": "Repaint Start (s)",
+    "重绘结束（秒）": "Repaint End (s)",
+    "推理步数（0=默认）": "Inference Steps (0=default)",
+    "引导强度 CFG（0=默认）": "CFG Scale (0=default)",
+    "端口 3 支持 ABC 乐谱文本或 .mid 文件直连（自动转换为 ABC，需思维链 ≠ off）。":
+      "Port 3 accepts ABC text or direct .mid files (auto-converted to ABC when CoT ≠ off).",
+    "种子（0=随机）": "Seed (0=random)",
+    "每次重新摇数": "Reroll seed each run",
+    "打开目录": "Open Folder",
+    "保存节点需要一个 MIDI 输入": "Save node requires a MIDI input",
+    "已保存 MIDI → ": "Saved MIDI → ",
+    "按输入类型自动决定": "Auto by input type",
+    "还没连上输入，内容类型未定：先写文件名（不带后缀），接入输入后将按类型自动补后缀。":
+      "No input connected yet: enter a filename without extension; it will be added automatically once an input is connected.",
+    "相对工作目录或绝对路径（按输入类型自动补后缀）…":
+      "Relative to workspace or absolute path (extension auto-filled by input type)…",
+    "保存路径（按输入类型自动补后缀）…": "Save path (extension auto-filled by input type)…",
+    "输出文件路径（图像 .png / 音频 .wav / 视频 .mp4 / MIDI .mid / 文本 .md）":
+      "Output file path (image .png / audio .wav / video .mp4 / MIDI .mid / text .md)",
+    "选择保存位置": "Choose save location",
+    "选择文本保存位置": "Choose text save location",
+    "选择 MIDI 保存位置": "Choose MIDI save location",
+    "尚未连接输入（接入后将按类型自动决定文件格式）":
+      "No input connected yet (format is determined automatically once connected)",
+    "待保存 MIDI（.mid）": "Pending MIDI (.mid)",
+    "点击打开 MIDI 文件：": "Click to open MIDI file: ",
+    "还没有保存 MIDI——点节点上的 ▶ 保存": "MIDI not saved yet — click ▶ to save",
+    "本地音乐生成（ACE Flash / ACE-Step 1.5 / YuE2 · 本地引擎）":
+      "Local Music Gen (ACE Flash / ACE-Step 1.5 / YuE2 · local engines)",
+    "本地音乐生成（ACE Music V1 Flash / ACE-Step 1.5 / YuE2 · 本地引擎）":
+      "Local Music Gen (ACE Music V1 Flash / ACE-Step 1.5 / YuE2 · local engines)",
+    "本地音乐已生成：": "Local music generated: ",
+    "本地音乐生成节点控制输入端子为端口 4": "Local Music Gen control input port is port 4",
+    "思维链（YuE2）": "Chain of Thought (YuE2)",
+    "auto CPU offload（YuE2 24G 推荐）": "auto CPU offload (YuE2 24G recommended)",
+    "AI 音乐生成（ACE Music V1 Flash / ACE-Step 1.5 · 原生 C++ 免 Python）":
+      "AI Music Generation (ACE Music V1 Flash / ACE-Step 1.5 · native C++, no Python)",
+    "音频分轨分离（HT-Demucs 6 轨 / DeFormer / BS-RoFormer SW · 输出人声/伴奏/鼓/贝斯/吉他/钢琴/其他）":
+      "Audio Stem Separation (HT-Demucs 6-stem / DeFormer / BS-RoFormer SW · vocals/accompaniment/drums/bass/guitar/piano/other)",
+    "音质修复 · Apollo（44.1kHz 去除 MP3 压缩失真 · 低显存分窗修复）":
+      "Audio Restoration · Apollo (44.1kHz MP3 artifact removal · low-VRAM windowed restoration)",
+    "音频转 MIDI · MuScriptor（多乐器扒谱 · 输出 .mid 与摘要 JSON）":
+      "Audio to MIDI · MuScriptor (multi-instrument transcription · outputs .mid and summary JSON)",
     "Qwen Image 2.1（本地图像生成 · 7B DiT · INT8 / Turbo INT8 双量化 · 提示词 / 多参考图编辑 / 蒙版重绘 / 原生透明背景）":
       "Qwen Image 2.1 (local image generation · 7B DiT · INT8 / Turbo INT8 dual-quant · prompt / multi-reference edit / mask repaint / native transparent background)",
     "Qwen Image 2.1（本地图像生成 · INT8 / Turbo INT8）": "Qwen Image 2.1 (local image generation · INT8 / Turbo INT8)",
@@ -17241,6 +17333,22 @@
     "已复制代码": "Code copied",
     "点击放大查看": "Click to zoom",
     "清空": "Clear",
+    "显示全部": "Show all",
+    "隐藏「{name}」": "Hide “{name}”",
+    "重新显示「{name}」": "Show “{name}”",
+    "「设置」不可隐藏": "“Settings” cannot be hidden",
+    "语言切换": "Language",
+    "画布切换下拉": "Canvas switcher",
+    "账户": "Account",
+    "编辑标题与描述": "Edit title & description",
+    "编辑标题与描述…": "Edit title & description…",
+    "标题": "Title",
+    "简要描述": "Short description",
+    "点击一键启动": "Click to launch",
+    "点击绑定可执行文件": "Click to bind an executable",
+    "点击选择要绑定的本机应用": "Click to pick a local app",
+    "界面已打开 · 点击回到窗口": "Open · click to focus window",
+    "运行中": "Running",
   });
 
   function listJoin(arr) {

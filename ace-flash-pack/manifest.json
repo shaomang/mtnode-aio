@@ -1,0 +1,126 @@
+{
+  "id": "ace-flash-local",
+  "name": "ACE Music V1 Flash (acemusic.cpp)",
+  "version": "1.0.0",
+  "minAppVersion": "1.6.2",
+  "engine": "acemusic.cpp",
+  "exe": "am-server.exe",
+  "apiPort": 8791,
+  "diskHintGb": 12,
+  "runtimes": {
+    "cuda13": {
+      "url": "https://github.com/timoncool/YuE2-Studio/releases/download/music-runtime-bec15d1a/acemusic-server-bec15d1a-windows-x64-cuda13.zip",
+      "sha256": "8f4d335b6d64ee6d6097a20e2d9face47689f85025ec3f02da1c3b72939c1254",
+      "bytes": 150817153
+    },
+    "cuda12": {
+      "url": "https://github.com/timoncool/YuE2-Studio/releases/download/music-runtime-bec15d1a/acemusic-server-bec15d1a-windows-x64-cuda12.zip",
+      "sha256": "ba27cb357147beb504e48f57dd8f3c67b71dea88f92afb41bd83facdfd7a24b9",
+      "bytes": 208392372
+    },
+    "vulkan": {
+      "url": "https://github.com/timoncool/YuE2-Studio/releases/download/music-runtime-bec15d1a/acemusic-server-bec15d1a-windows-x64-vulkan.zip",
+      "sha256": "06954cc142bdcb090e4f1eb54532469102cfe8af71af58135604ff29b591ea75",
+      "bytes": 18151723
+    },
+    "cpu": {
+      "url": "https://github.com/timoncool/YuE2-Studio/releases/download/music-runtime-bec15d1a/acemusic-server-bec15d1a-windows-x64-cpu.zip",
+      "sha256": "73f24f6c0aa6861dac3fd47f4df29c40f421141c74d51e0e0922d4d1ab6d3a0e",
+      "bytes": 5110729
+    }
+  },
+  "cudaLibs": {
+    "cuda13": [
+      {
+        "name": "cublas64_13.dll",
+        "url": "https://www.modelscope.cn/models/BeePlug/LittleHornet-Windows-Runtime-CUDA13.0-cuDNN9.13.0-x64/resolve/master/cublas64_13.dll"
+      },
+      {
+        "name": "cublasLt64_13.dll",
+        "url": "https://www.modelscope.cn/models/BeePlug/LittleHornet-Windows-Runtime-CUDA13.0-cuDNN9.13.0-x64/resolve/master/cublasLt64_13.dll"
+      },
+      {
+        "name": "cudart64_13.dll",
+        "url": "https://www.modelscope.cn/models/BeePlug/LittleHornet-Windows-Runtime-CUDA13.0-cuDNN9.13.0-x64/resolve/master/cudart64_13.dll"
+      }
+    ],
+    "cuda12": {
+      "zipUrl": "https://www.modelscope.cn/models/wujian262/engine-audiocpp/resolve/master/v0.9.6/audio-v0.9.6-cudart-windows-x64-cuda12.4.zip",
+      "zipSha256": "283fbf6927021b8e73cd22e6c3c300c2d12adb66361bc1d392401e1ca2759297",
+      "required": ["cublas64_12.dll", "cublasLt64_12.dll", "cudart64_12.dll"]
+    }
+  },
+  "decoder": {
+    "name": "ACE-Music-V1-Flash-decoder-F32.gguf",
+    "url": "https://huggingface.co/Serveurperso/ACE-Music-V1-Flash-GGUF/resolve/3111866cc086cd8cf3d1f5df56210709a49bece0/ACE-Music-V1-Flash-decoder-F32.gguf",
+    "modelscopeUrl": "https://www.modelscope.cn/models/catterda/ACE-Music-V1-Flash-GGUF/resolve/master/decoder/ACE-Music-V1-Flash-decoder-F32.gguf",
+    "sha256": "1cf44fe9b25ac5c0e077fabd1a98318120237b4c59566a4c83d34cc71a700a05",
+    "bytes": 724339840
+  },
+  "variants": {
+    "q8_0": [
+      {
+        "name": "ACE-Music-V1-Flash-lm-Q8_0.gguf",
+        "url": "https://huggingface.co/Serveurperso/ACE-Music-V1-Flash-GGUF/resolve/3111866cc086cd8cf3d1f5df56210709a49bece0/ACE-Music-V1-Flash-lm-Q8_0.gguf",
+        "modelscopeUrl": "https://www.modelscope.cn/models/catterda/ACE-Music-V1-Flash-GGUF/resolve/master/lm/ACE-Music-V1-Flash-lm-Q8_0.gguf",
+        "sha256": "1d8fedee9a141795eabfea791eddfc0d6dead336fa368bc1a4a62ccdbe9de437",
+        "bytes": 2088167040
+      },
+      {
+        "name": "ACE-Music-V1-Flash-dit-Q8_0.gguf",
+        "url": "https://huggingface.co/Serveurperso/ACE-Music-V1-Flash-GGUF/resolve/3111866cc086cd8cf3d1f5df56210709a49bece0/ACE-Music-V1-Flash-dit-Q8_0.gguf",
+        "modelscopeUrl": "https://www.modelscope.cn/models/catterda/ACE-Music-V1-Flash-GGUF/resolve/master/dit/ACE-Music-V1-Flash-dit-Q8_0.gguf",
+        "sha256": "aee4b1d7563513e9a8486324fcfbcd0dcae105fa698b9fcbfad76fc7061c6f67",
+        "bytes": 3195109792
+      }
+    ],
+    "q6_k": [
+      {
+        "name": "ACE-Music-V1-Flash-lm-Q6_K.gguf",
+        "url": "https://huggingface.co/Serveurperso/ACE-Music-V1-Flash-GGUF/resolve/3111866cc086cd8cf3d1f5df56210709a49bece0/ACE-Music-V1-Flash-lm-Q6_K.gguf",
+        "modelscopeUrl": "https://www.modelscope.cn/models/catterda/ACE-Music-V1-Flash-GGUF/resolve/master/lm/ACE-Music-V1-Flash-lm-Q6_K.gguf",
+        "sha256": "a831df9178c2b1a49073b5230360d5f40082676475f983b25263794e77bd1cab",
+        "bytes": 1615682912
+      },
+      {
+        "name": "ACE-Music-V1-Flash-dit-Q6_K.gguf",
+        "url": "https://huggingface.co/Serveurperso/ACE-Music-V1-Flash-GGUF/resolve/3111866cc086cd8cf3d1f5df56210709a49bece0/ACE-Music-V1-Flash-dit-Q6_K.gguf",
+        "modelscopeUrl": "https://www.modelscope.cn/models/catterda/ACE-Music-V1-Flash-GGUF/resolve/master/dit/ACE-Music-V1-Flash-dit-Q6_K.gguf",
+        "sha256": "3ce6d57474ecf19f8cba0c386d47433230b3a8491da49321d7b0d582d666cf11",
+        "bytes": 2498011552
+      }
+    ],
+    "q5_k_m": [
+      {
+        "name": "ACE-Music-V1-Flash-lm-Q5_K_M.gguf",
+        "url": "https://huggingface.co/Serveurperso/ACE-Music-V1-Flash-GGUF/resolve/3111866cc086cd8cf3d1f5df56210709a49bece0/ACE-Music-V1-Flash-lm-Q5_K_M.gguf",
+        "modelscopeUrl": "https://www.modelscope.cn/models/catterda/ACE-Music-V1-Flash-GGUF/resolve/master/lm/ACE-Music-V1-Flash-lm-Q5_K_M.gguf",
+        "sha256": "c66b8259e5576e0b042c898b5fcea1476e3109a46bb484b75d599c6cf46e6803",
+        "bytes": 1451769184
+      },
+      {
+        "name": "ACE-Music-V1-Flash-dit-Q5_K_M.gguf",
+        "url": "https://huggingface.co/Serveurperso/ACE-Music-V1-Flash-GGUF/resolve/3111866cc086cd8cf3d1f5df56210709a49bece0/ACE-Music-V1-Flash-dit-Q5_K_M.gguf",
+        "modelscopeUrl": "https://www.modelscope.cn/models/catterda/ACE-Music-V1-Flash-GGUF/resolve/master/dit/ACE-Music-V1-Flash-dit-Q5_K_M.gguf",
+        "sha256": "727f0f7019ae35883a17fe82d66a802d4d311035804e266b3c86e2217c590e3a",
+        "bytes": 2213216672
+      }
+    ],
+    "bf16": [
+      {
+        "name": "ACE-Music-V1-Flash-lm-BF16.gguf",
+        "url": "https://huggingface.co/Serveurperso/ACE-Music-V1-Flash-GGUF/resolve/3111866cc086cd8cf3d1f5df56210709a49bece0/ACE-Music-V1-Flash-lm-BF16.gguf",
+        "modelscopeUrl": "https://www.modelscope.cn/models/catterda/ACE-Music-V1-Flash-GGUF/resolve/master/lm/ACE-Music-V1-Flash-lm-BF16.gguf",
+        "sha256": "5aeb682a7b78622c11852c083cc24672bd1a9c54ff18347b0287b671b1a64f52",
+        "bytes": 3916917024
+      },
+      {
+        "name": "ACE-Music-V1-Flash-dit-BF16.gguf",
+        "url": "https://huggingface.co/Serveurperso/ACE-Music-V1-Flash-GGUF/resolve/3111866cc086cd8cf3d1f5df56210709a49bece0/ACE-Music-V1-Flash-dit-BF16.gguf",
+        "modelscopeUrl": "https://www.modelscope.cn/models/catterda/ACE-Music-V1-Flash-GGUF/resolve/master/dit/ACE-Music-V1-Flash-dit-BF16.gguf",
+        "sha256": "c599c3fe4ee997700e8b2d6dcc2c47a2b4011789dee6ff66442fbfec0ac891e1",
+        "bytes": 5893076224
+      }
+    ]
+  }
+}

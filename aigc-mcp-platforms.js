@@ -152,6 +152,12 @@ const VIDU_MCP_DEFAULT_BASE_URL = VIDU_MCP_CHANNELS[0].baseUrl;
 
 const JIMENG_CHANNELS = [
   {
+    id: "ark_cli",
+    name: "火山方舟官方 CLI（arkcli · SSO 免 Key）",
+    host: "local-cli",
+    baseUrl: "",
+  },
+  {
     id: "ark",
     name: "火山方舟官方 API（推荐 · 纯 HTTP）",
     host: "ark.cn-beijing.volces.com",
@@ -171,7 +177,7 @@ const JIMENG_CHANNELS = [
   },
 ];
 const JIMENG_DEFAULT_CHANNEL = "ark";
-const JIMENG_DEFAULT_BASE_URL = JIMENG_CHANNELS[0].baseUrl;
+const JIMENG_DEFAULT_BASE_URL = JIMENG_CHANNELS[1].baseUrl;
 
 const LIBTV_FALLBACK_MODELS = [
   { id: "star-video2.6", name: "Seedance 2.6", kind: "video", video: true },
@@ -1470,7 +1476,7 @@ function buildGenericMcpVideoAdapter(cfg) {
         [["images", "reference_images", "referenceImages", "image_urls", "imageUrls"], allImages.length ? allImages : undefined],
         [["videos", "reference_videos", "referenceVideos"], refVideos.length ? refVideos : undefined],
         [["audios", "reference_audios", "referenceAudios"], refAudios.length ? refAudios : undefined],
-        [["seed"], vo.seed != null && vo.seed !== "" ? Number(vo.seed) : undefined],
+        [["seed"], vo.seed != null && vo.seed !== "" && Number.isFinite(Number(vo.seed)) && Number(vo.seed) >= 0 ? Math.round(Number(vo.seed)) : undefined],
         [["watermark"], typeof vo.watermark === "boolean" ? vo.watermark : undefined],
       ]);
 
@@ -1991,7 +1997,7 @@ function runShortCli(bin, args, opts) {
 }
 
 function buildJimengAdapter(opts) {
-  const { dataDir, openExternal, onWarn } = opts;
+  const { dataDir, openExternal, onWarn, cloudCliHub } = opts;
   const taskStore = createTaskHistoryStore({
     dataDir,
     tasksFileName: "jimeng-tasks.json",
@@ -2225,7 +2231,7 @@ function buildJimengAdapter(opts) {
 
   function channelOf(provider) {
     const ch = String((provider && provider.videoChannel) || "").trim().toLowerCase();
-    if (ch === "remote_mcp" || ch === "cli" || ch === "ark") return ch;
+    if (ch === "ark_cli" || ch === "remote_mcp" || ch === "cli" || ch === "ark") return ch;
     return JIMENG_DEFAULT_CHANNEL;
   }
 
@@ -2255,6 +2261,7 @@ function buildJimengAdapter(opts) {
 
   async function getStatus(provider) {
     const ch = channelOf(provider);
+    if (ch === "ark_cli" && cloudCliHub && cloudCliHub.ark) return await cloudCliHub.ark.getStatus(provider, "video");
     if (ch === "remote_mcp") return await remoteMcp.getStatus(provider);
     if (ch === "ark") {
       const key = String((provider && provider.apiKey) || "").trim();
@@ -2483,6 +2490,9 @@ function buildJimengAdapter(opts) {
   }
 
   async function installCli(params) {
+    if (channelOf(params) === "ark_cli" && cloudCliHub && cloudCliHub.ark) {
+      return await cloudCliHub.ark.installCli(params);
+    }
     const existing = !(params && params.force) ? findDreaminaCliBinary(params, dataDir) : "";
     if (existing) {
       return { ok: true, installed: true, alreadyInstalled: true, bin: existing };
@@ -2537,6 +2547,9 @@ function buildJimengAdapter(opts) {
 
   async function login(params) {
     const ch = channelOf(params);
+    if (ch === "ark_cli" && cloudCliHub && cloudCliHub.ark) {
+      return await cloudCliHub.ark.login(Object.assign({}, params, { kindHint: "video" }));
+    }
     if (ch === "remote_mcp") return await remoteMcp.login(params);
     if (ch === "ark") {
       return await getStatus(params);
@@ -2604,6 +2617,9 @@ function buildJimengAdapter(opts) {
   }
 
   function cancelLogin(p) {
+    if (channelOf(p) === "ark_cli" && cloudCliHub && cloudCliHub.ark) {
+      return cloudCliHub.ark.cancelLogin(p);
+    }
     const pid = String((p && (p.providerId || p.id)) || "").trim();
     const hit = pendingCliLogins.get(pid);
     if (hit) {
@@ -2618,6 +2634,9 @@ function buildJimengAdapter(opts) {
 
   async function logout(params) {
     const ch = channelOf(params);
+    if (ch === "ark_cli" && cloudCliHub && cloudCliHub.ark) {
+      return await cloudCliHub.ark.logout(Object.assign({}, params, { kindHint: "video" }));
+    }
     if (ch === "remote_mcp") return await remoteMcp.logout(params);
     if (ch === "cli") {
       const cliKey = String((params && (params.providerId || params.id)) || "default") + "::cli";
@@ -2639,6 +2658,10 @@ function buildJimengAdapter(opts) {
 
   async function validateSession(provider, apiKey) {
     const ch = channelOf(provider);
+    if (ch === "ark_cli" && cloudCliHub && cloudCliHub.ark) {
+      const st = await cloudCliHub.ark.getStatus(provider, "video");
+      return { ok: !!st.loggedIn, error: st.loggedIn ? "" : (st.message || "未登录"), status: st };
+    }
     if (ch === "remote_mcp") {
       const p = Object.assign({}, provider, apiKey ? { apiKey } : {});
       return await remoteMcp.validateSession(p);
@@ -2661,6 +2684,10 @@ function buildJimengAdapter(opts) {
 
   async function listModels(provider, apiKey) {
     const ch = channelOf(provider);
+    if (ch === "ark_cli" && cloudCliHub && cloudCliHub.ark) {
+      const st = await cloudCliHub.ark.getStatus(provider, "video");
+      return { ok: true, models: st.models || [], meta: st.meta || [], endpoint: st.endpoint || "arkcli" };
+    }
     if (ch === "remote_mcp") {
       const p = Object.assign({}, provider, apiKey ? { apiKey } : {});
       return await remoteMcp.listModels(p);
@@ -2803,7 +2830,7 @@ function buildJimengAdapter(opts) {
       if (vo.resolution) flags.push(`--rs ${String(vo.resolution).toLowerCase()}`);
       if (vo.ratio && vo.ratio !== "adaptive") flags.push(`--rt ${String(vo.ratio)}`);
       if (vo.duration != null && Number(vo.duration) > 0) flags.push(`--dur ${Math.round(Number(vo.duration))}`);
-      if (vo.seed != null && vo.seed !== "" && Number.isFinite(Number(vo.seed))) {
+      if (vo.seed != null && vo.seed !== "" && Number.isFinite(Number(vo.seed)) && Number(vo.seed) >= 0) {
         flags.push(`--seed ${Math.round(Number(vo.seed))}`);
       }
       if (typeof vo.watermark === "boolean") flags.push(`--wm ${vo.watermark}`);
@@ -3087,6 +3114,9 @@ function buildJimengAdapter(opts) {
 
   async function callVideo(spec, deps, helpers) {
     const ch = channelOf(spec && spec.provider);
+    if (ch === "ark_cli" && cloudCliHub && cloudCliHub.ark) {
+      return await cloudCliHub.ark.callVideo(spec, deps, helpers);
+    }
     if (ch === "remote_mcp") return await remoteMcp.callVideo(spec, deps, helpers);
     if (ch === "cli") return await callCliVideo(spec, deps, helpers);
     return await callArkVideo(spec, deps, helpers);
@@ -3134,6 +3164,9 @@ function buildJimengAdapter(opts) {
   async function callImage(spec, deps, helpers) {
     const provider = (spec && spec.provider) || {};
     const ch = channelOf(provider);
+    if (ch === "ark_cli" && cloudCliHub && cloudCliHub.ark) {
+      return await cloudCliHub.ark.callImage(spec, deps);
+    }
     if (ch === "remote_mcp") return await remoteMcp.callImage(spec, deps, helpers);
     const abKey = String((spec && spec.abKey) || "");
     if (ch === "cli") {
@@ -4769,10 +4802,16 @@ function buildViduAdapter(common) {
 
 function createAigcMcpHub(opts) {
   const o = opts || {};
+  const cloudCliHub = o.cloudCliHub || require("./cloud-cli-platforms.js").createCloudCliHub({
+    dataDir: o.dataDir,
+    openExternal: o.openExternal,
+    onWarn: o.onWarn,
+  });
   const common = {
     dataDir: o.dataDir,
     openExternal: o.openExternal,
     onWarn: o.onWarn,
+    cloudCliHub,
   };
 
   const libtv = buildGenericMcpVideoAdapter(
@@ -4894,7 +4933,12 @@ function createAigcMcpHub(opts) {
 
   const updream = buildUpdreamAdapter(common);
 
+  const bailianCli = cloudCliHub.getVideoAdapter("video_bailian_mcp");
+  const minimaxCli = cloudCliHub.getVideoAdapter("video_minimax_mcp");
+
   const byType = {
+    video_bailian_mcp: bailianCli,
+    video_minimax_mcp: minimaxCli,
     video_libtv_mcp: libtv,
     video_runninghub_mcp: runninghub,
     video_vidu_mcp: vidu,

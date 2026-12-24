@@ -44,6 +44,7 @@
     qwen_image_gen: "Qwen Image 本地生图：在你自己显卡上画图或改图，支持多参考图、蒙版和透明背景。",
     breeze_gen:
       "Breeze 语音：用 Breeze TTS 2 朗读文字（音色可克隆 / 设计 / 导演）；卡片上可直接填要念的文本与参考文本。",
+    proc_tts: "语音生成：调用火山豆包 / MiniMax / 百炼 / 腾讯 / 讯飞 / 阶跃等云端语音服务把文字合成为高质量配音。",
     deepseek_tts: "DeepSeek 云端语音合成：直接用官方云端接口把文字读成语音，不用装本地插件。",
     deepseek_asr: "DeepSeek 云端语音识别：直接用官方云端接口把音频或视频转成文字，不用装本地插件。",
     remotion: "动效视频：用代码模板渲染出一段 mp4。",

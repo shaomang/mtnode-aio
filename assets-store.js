@@ -805,7 +805,13 @@ async function assetActorCall(actor, method, args) {
   const who = { createdBy: actorOwner(actor), createdByName: actorDisplayName(actor) };
   const rootOf = () => {
     const { root, configured } = rootPath();
-    if (!configured) throw new Error(t("尚未指定素材库根目录"));
+    if (!configured) {
+      if (a.allowDefaultRoot) {
+        const ens = ensureRoot();
+        return { root: ens, configured: true };
+      }
+      throw new Error(t("尚未指定素材库根目录"));
+    }
     return { root: root, configured: configured };
   };
   try {

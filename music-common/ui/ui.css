@@ -1,0 +1,73 @@
+.app {
+  max-width: 820px;
+  margin: 0 auto;
+  padding: 16px 18px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.spacer {
+  flex: 1;
+}
+.sub {
+  font-size: 12px;
+  opacity: 0.85;
+  margin-top: 4px;
+}
+.faint {
+  font-size: 12px;
+  opacity: 0.68;
+}
+.row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.row.tight {
+  margin-top: 6px;
+}
+.path {
+  flex: 1;
+  font-family: Consolas, monospace;
+  font-size: 12px;
+  opacity: 0.9;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dev-sel {
+  width: 170px;
+}
+.notice {
+  padding: 8px 12px;
+  border-radius: 6px;
+  background: rgba(235, 160, 60, 0.16);
+  border: 1px solid rgba(235, 160, 60, 0.45);
+  font-size: 12px;
+}
+.hidden {
+  display: none !important;
+}
+.log {
+  margin: 8px 0 0;
+  padding: 10px;
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.35);
+  font-family: Consolas, monospace;
+  font-size: 11px;
+  line-height: 1.45;
+  height: 250px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+.chip.is-active {
+  border-color: var(--pk-accent, #5b8cff);
+  background: rgba(91, 140, 255, 0.22);
+}

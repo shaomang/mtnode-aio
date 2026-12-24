@@ -1577,6 +1577,7 @@ function renderCanvas() {
         n.kind === "proc_text" ||
         n.kind === "proc_image" ||
         n.kind === "proc_video" ||
+        n.kind === "proc_tts" ||
         n.kind === "agent_task"
       ) {
         const rr = selResult(n);
@@ -3189,7 +3190,11 @@ function nsProviderModelFields(ctx, node) {
       ? String((p && p.type) || "").toLowerCase().startsWith("video_")
       : kind === "music"
         ? String((p && p.type) || "").toLowerCase().startsWith("music_")
-        : providerHasKind(S.config, p, kind));
+        : kind === "tts"
+          ? String((p && p.type) || "").toLowerCase().startsWith("tts_") ||
+            (String((p && p.type) || "").toLowerCase().startsWith("video_") &&
+              providerHasKind(S.config, p, "tts"))
+          : providerHasKind(S.config, p, kind));
   const provs = allProvs.filter(hasKind);
   /* 节点已经绑着这家、而用户把它停用了：不能因为「收起来」就静默把节点改到别家 ——
      把当前这家（标「已停用」）留在表里回显，用户在设置里取消勾选后原样生效。 */
@@ -3202,7 +3207,11 @@ function nsProviderModelFields(ctx, node) {
       ? String((bound && bound.type) || "").toLowerCase().startsWith("video_")
       : kind === "music"
         ? String((bound && bound.type) || "").toLowerCase().startsWith("music_")
-        : providerHasKind(S.config, bound, kind))
+        : kind === "tts"
+          ? String((bound && bound.type) || "").toLowerCase().startsWith("tts_") ||
+            (String((bound && bound.type) || "").toLowerCase().startsWith("video_") &&
+              providerHasKind(S.config, bound, "tts"))
+          : providerHasKind(S.config, bound, kind))
   );
   if (boundOff && !provs.some((p) => p.id === bound.id)) provs.unshift(bound);
   const switchedAway = !provs.some((p) => p.id === node.providerId);
@@ -3236,11 +3245,13 @@ function nsProviderModelFields(ctx, node) {
                 I18n.t(
                   kind === "music"
                     ? "音乐模型"
-                    : kind === "video"
-                      ? "视频模型"
-                      : kind === "image"
-                        ? "图像模型"
-                        : "文本模型",
+                    : kind === "tts"
+                      ? "语音模型"
+                      : kind === "video"
+                        ? "视频模型"
+                        : kind === "image"
+                          ? "图像模型"
+                          : "文本模型",
                 )
               : "");
       if (p.id === node.providerId) o.selected = true;
@@ -3278,9 +3289,11 @@ function nsProviderModelFields(ctx, node) {
         I18n.t(
           kind === "video"
             ? "视频模型"
-            : kind === "image"
-              ? "图像生成模型"
-              : "文本模型",
+            : kind === "tts"
+              ? "语音生成模型"
+              : kind === "image"
+                ? "图像生成模型"
+                : "文本模型",
         ) +
         I18n.t("，已切到可选的服务商；可在设置 · 模型服务里为它补模型或改模型类型。"),
     );
@@ -3316,15 +3329,17 @@ function nsProviderModelFields(ctx, node) {
   }
   mod.addEventListener("change", () => {
     node.model = mod.value;
-    ctx.commit({ history: true });
+    ctx.commit(kind === "tts" ? { history: true, rerender: true, rebuild: true } : { history: true });
   });
   ctx.field(
     I18n.t(
       kind === "video"
         ? "模型（视频生成）"
-        : kind === "image"
-          ? "模型（图像生成）"
-          : "模型（文本）",
+        : kind === "tts"
+          ? "模型（语音生成）"
+          : kind === "image"
+            ? "模型（图像生成）"
+            : "模型（文本）",
     ),
     mod,
   );
@@ -3390,6 +3405,13 @@ function nsApiSummary(node) {
     if (node.videoResolution) parts.push(String(node.videoResolution));
     if (node.videoRatio) parts.push(String(node.videoRatio));
     parts.push(node.videoAudio === false ? I18n.t("无声") : I18n.t("有声"));
+  } else if (node.kind === "proc_tts") {
+    if (node.ttsVoice) parts.push(String(node.ttsVoice));
+    if (node.ttsSpeed && Number(node.ttsSpeed) !== 1) parts.push(Number(node.ttsSpeed) + "x");
+    if (node.ttsEmotion) parts.push(String(node.ttsEmotion));
+    else if (node.ttsInstruction) parts.push(I18n.t("指令"));
+    parts.push(String(node.ttsFormat || "mp3").toUpperCase());
+    if (Number(node.ttsSampleRate) > 0) parts.push(Math.round(Number(node.ttsSampleRate) / 1000) + "kHz");
   } else if (node.kind === "suno_gen") {
     parts.push(node.sunoMode === "custom" ? I18n.t("自定义") : I18n.t("灵感"));
     if (node.sunoInstrumental) parts.push(I18n.t("纯音乐"));
@@ -4166,6 +4188,1083 @@ registerNodeSettingsForm("proc_video", {
 
     ctx.section(I18n.t("资产锚定"));
     nsAssetGateFields(ctx, node);
+  },
+});
+
+registerNodeSettingsForm("proc_tts", {
+  gearTitle: () => I18n.t("服务商 / 模型 / 音色 / 语速 / 情绪 / 指令 / 采样率 / 格式"),
+  summary: nsApiSummary,
+  build: (ctx) => {
+    const node = ctx.node;
+    if (typeof mergeMissingDefaultTtsModels === "function" && S.config && Array.isArray(S.config.providers)) {
+      let mergedAny = false;
+      for (const p of S.config.providers) {
+        if (mergeMissingDefaultTtsModels(p)) mergedAny = true;
+      }
+      if (mergedAny && typeof settingsSaved === "function") settingsSaved(0);
+    }
+    nsProviderModelFields(ctx, node);
+    const prov = ((S.config && S.config.providers) || []).find((p) => p.id === node.providerId);
+    const pType = String((prov && prov.type) || "").toLowerCase();
+    const curModel = String(node.model || "").trim();
+    const isVolc = pType === "tts_volc" || pType === "video_jimeng_mcp";
+    const isSeedAudio = isVolc && /seed-audio/i.test(curModel);
+    const isBailian = pType === "tts_bailian" || pType === "video_bailian_mcp";
+    const isBailianNext = isBailian && /tts-next/i.test(curModel);
+    const isMiniMax = pType === "tts_minimax" || pType === "tts_minimax_mcp" || pType === "video_minimax_mcp";
+    const isTencent = pType === "tts_tencent";
+    const isIflytek = pType === "tts_iflytek";
+    const isStepfun = pType === "tts_stepfun";
+    const isCustom = pType === "tts_custom" || !pType;
+    const seedTask = isSeedAudio
+      ? (["t2a", "reference", "separate", "dubbing"].includes(String(node.ttsAudioTask || "").toLowerCase())
+          ? String(node.ttsAudioTask).toLowerCase()
+          : (node.ttsRefVideo && !String(node.prompt || "").trim())
+            ? "dubbing"
+            : (node.ttsRefAudio || node.ttsRefAudios || node.ttsRefImage || node.ttsRefVideo)
+              ? "reference"
+              : "t2a")
+      : "";
+    const hideVoiceAndProsody = (isSeedAudio && (seedTask === "dubbing" || seedTask === "separate")) || isBailianNext;
+    const supportsPitch = (isVolc || (isBailian && !isBailianNext) || isMiniMax || isIflytek) && !hideVoiceAndProsody;
+
+    const pickLocalFile = async (title, exts) => {
+      if (window.api && typeof window.api.fileOpenDialog === "function") {
+        try {
+          const r = await window.api.fileOpenDialog({
+            title,
+            filters: exts ? [{ name: title, extensions: exts }, { name: I18n.t("全部文件"), extensions: ["*"] }] : undefined,
+          });
+          if (r && r.path) return String(r.path);
+        } catch {}
+      }
+      if (window.api && typeof window.api.mossTtsPickAudio === "function" && (!exts || exts.includes("wav") || exts.includes("mp3"))) {
+        try {
+          const r = await window.api.mossTtsPickAudio();
+          if (r && r.ok && r.path) return String(r.path);
+        } catch {}
+      }
+      return "";
+    };
+
+    const addSelectField = (label, val, options, onChange, opts) => {
+      const sel = document.createElement("select");
+      for (const [v, text] of options) {
+        const o = document.createElement("option");
+        o.value = String(v);
+        o.textContent = text;
+        sel.appendChild(o);
+      }
+      sel.value = options.some(([v]) => String(v) === String(val)) ? String(val) : String(options[0][0]);
+      sel.addEventListener("change", () => {
+        onChange(sel.value);
+        ctx.commit(opts && opts.rebuild ? { history: true, rerender: !!(opts && opts.rerender), rebuild: true } : undefined);
+      });
+      ctx.field(label, sel, opts);
+      return sel;
+    };
+
+    const procTtsWiredRoleMap = () => {
+      const map = {};
+      if (!node || typeof wiresTo !== "function" || typeof ttsPortSchemaOf !== "function") return map;
+      const inDefs = (ttsPortSchemaOf(node) && ttsPortSchemaOf(node).inputs) || [];
+      for (const w of wiresTo(node.id) || []) {
+        if (!w || w.rel || w.ctrl) continue;
+        const ti = Number(w.toIndex || 0);
+        const pDef = inDefs[ti];
+        if (!pDef || pDef.kind === "control" || !pDef.role) continue;
+        const fromNode = typeof nodeById === "function" ? nodeById(w.from) : null;
+        if (!map[pDef.role]) {
+          map[pDef.role] = {
+            portIdx: ti,
+            portName: I18n.t(pDef.name || ""),
+            fromTitle: fromNode ? String(fromNode.title || fromNode.kind || "") : "",
+          };
+        }
+      }
+      return map;
+    };
+    const wiredMap = procTtsWiredRoleMap();
+    const findWiredInfo = (roles) => {
+      if (!Array.isArray(roles) || !roles.length) return null;
+      for (const r of roles) {
+        if (wiredMap[r]) return wiredMap[r];
+      }
+      return null;
+    };
+    const makeWiredNote = (info) => {
+      const note = document.createElement("div");
+      note.className = "settings-hint";
+      note.style.cssText = "font-size:10.5px;margin-top:2px;color:var(--cyan, #5cc8ff);opacity:.95";
+      note.textContent = I18n.t("已由输入端子「") + info.portName + I18n.t("」接入覆盖") + (info.fromTitle ? "（" + info.fromTitle + "）" : "");
+      return note;
+    };
+
+    const addFilePickerField = (label, fieldKey, placeholder, exts, opts) => {
+      const wInfo = findWiredInfo(opts && opts.wiredRoles);
+      const wrap = document.createElement("div");
+      wrap.style.cssText = "display:flex;flex-direction:column;gap:2px;width:100%";
+      const row = document.createElement("div");
+      row.style.cssText = "display:flex;gap:6px;align-items:center;width:100%" + (wInfo ? ";opacity:.52" : "");
+      const inp = document.createElement("input");
+      inp.type = "text";
+      inp.style.cssText = "flex:1;min-width:0";
+      inp.placeholder = placeholder;
+      inp.value = String(node[fieldKey] || "");
+      inp.disabled = !!wInfo;
+      inp.addEventListener("change", () => {
+        node[fieldKey] = inp.value.trim();
+        ctx.commit();
+      });
+      row.appendChild(inp);
+      const pickBtn = document.createElement("button");
+      pickBtn.type = "button";
+      pickBtn.className = "btn";
+      pickBtn.style.cssText = "flex:none;padding:2px 8px;font-size:11px";
+      pickBtn.textContent = I18n.t("选择");
+      pickBtn.disabled = !!wInfo;
+      pickBtn.addEventListener("click", async () => {
+        if (wInfo) return;
+        const p = await pickLocalFile(label, exts);
+        if (p) {
+          node[fieldKey] = p;
+          inp.value = p;
+          ctx.commit();
+        }
+      });
+      row.appendChild(pickBtn);
+      const clrBtn = document.createElement("button");
+      clrBtn.type = "button";
+      clrBtn.className = "btn";
+      clrBtn.style.cssText = "flex:none;padding:2px 6px;font-size:11px";
+      clrBtn.textContent = "×";
+      clrBtn.title = I18n.t("清空");
+      clrBtn.disabled = !!wInfo;
+      clrBtn.addEventListener("click", () => {
+        if (wInfo) return;
+        node[fieldKey] = "";
+        inp.value = "";
+        ctx.commit();
+      });
+      row.appendChild(clrBtn);
+      wrap.appendChild(row);
+      if (wInfo) wrap.appendChild(makeWiredNote(wInfo));
+      ctx.field(label, wrap, Object.assign({ span: true }, opts || {}));
+    };
+
+    const addMultiAudioField = (label, placeholder, maxCount, opts) => {
+      const wInfo = findWiredInfo(opts && opts.wiredRoles);
+      const wrap = document.createElement("div");
+      wrap.style.cssText = "display:flex;flex-direction:column;gap:4px;width:100%";
+      const ta = document.createElement("textarea");
+      ta.rows = 3;
+      ta.style.cssText = "width:100%;font-size:11px;resize:vertical" + (wInfo ? ";opacity:.52" : "");
+      ta.placeholder = placeholder;
+      ta.value = String(node.ttsRefAudios || node.ttsRefAudio || "");
+      ta.disabled = !!wInfo;
+      ta.addEventListener("change", () => {
+        node.ttsRefAudios = ta.value.trim();
+        if (node.ttsRefAudios) node.ttsRefAudio = "";
+        ctx.commit();
+      });
+      const btnRow = document.createElement("div");
+      btnRow.style.cssText = "display:flex;gap:6px;align-items:center" + (wInfo ? ";opacity:.52" : "");
+      const addBtn = document.createElement("button");
+      addBtn.type = "button";
+      addBtn.className = "btn";
+      addBtn.style.cssText = "padding:2px 8px;font-size:11px";
+      addBtn.textContent = "+ " + I18n.t("添加参考音频");
+      addBtn.disabled = !!wInfo;
+      addBtn.addEventListener("click", async () => {
+        if (wInfo) return;
+        const p = await pickLocalFile(I18n.t("选择参考音频"), ["wav", "mp3", "ogg", "opus", "flac", "m4a"]);
+        if (!p) return;
+        const lines = String(ta.value || "").split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
+        if (maxCount && lines.length >= maxCount) {
+          if (typeof toast === "function") toast(I18n.t("最多支持 ") + maxCount + I18n.t(" 个参考音频"), "warn");
+          return;
+        }
+        lines.push(p);
+        ta.value = lines.join("\n");
+        node.ttsRefAudios = ta.value;
+        node.ttsRefAudio = "";
+        ctx.commit();
+      });
+      const clrBtn = document.createElement("button");
+      clrBtn.type = "button";
+      clrBtn.className = "btn";
+      clrBtn.style.cssText = "padding:2px 8px;font-size:11px";
+      clrBtn.textContent = I18n.t("清空");
+      clrBtn.disabled = !!wInfo;
+      clrBtn.addEventListener("click", () => {
+        if (wInfo) return;
+        ta.value = "";
+        node.ttsRefAudios = "";
+        node.ttsRefAudio = "";
+        ctx.commit();
+      });
+      btnRow.appendChild(addBtn);
+      btnRow.appendChild(clrBtn);
+      wrap.appendChild(ta);
+      wrap.appendChild(btnRow);
+      if (wInfo) wrap.appendChild(makeWiredNote(wInfo));
+      ctx.field(label, wrap, { span: true });
+    };
+
+    const addTextAreaField = (label, fieldKey, placeholder, rows, opts) => {
+      const wInfo = findWiredInfo(opts && opts.wiredRoles);
+      const wrap = document.createElement("div");
+      wrap.style.cssText = "display:flex;flex-direction:column;gap:2px;width:100%";
+      const ta = document.createElement("textarea");
+      ta.rows = rows || 3;
+      ta.style.cssText = "width:100%;font-size:11px;resize:vertical" + (wInfo ? ";opacity:.52" : "");
+      ta.placeholder = placeholder;
+      ta.value = String(node[fieldKey] || "");
+      ta.disabled = !!wInfo;
+      ta.addEventListener("change", () => {
+        node[fieldKey] = ta.value.trim();
+        ctx.commit();
+      });
+      wrap.appendChild(ta);
+      if (wInfo) wrap.appendChild(makeWiredNote(wInfo));
+      ctx.field(label, wrap, { span: true });
+    };
+
+    ctx.section(I18n.t("基础语音参数"));
+
+    let refreshVoicesFn = null;
+    if (!hideVoiceAndProsody) {
+      const voiceInp = document.createElement("input");
+      voiceInp.type = "text";
+      voiceInp.placeholder = I18n.t("留空使用默认音色，或填写克隆/自定义音色 ID");
+      voiceInp.value = String(node.ttsVoice || "");
+      voiceInp.addEventListener("change", () => {
+        node.ttsVoice = voiceInp.value.trim();
+        ctx.commit();
+      });
+
+      const voiceRow = document.createElement("div");
+      voiceRow.style.cssText = "display:flex;gap:6px;align-items:center;width:100%";
+      const voiceSel = document.createElement("select");
+      voiceSel.style.cssText = "flex:1;min-width:0";
+      const defOpt = document.createElement("option");
+      defOpt.value = "";
+      defOpt.textContent = I18n.t("（默认音色 / 或在下方自填 ID）");
+      voiceSel.appendChild(defOpt);
+      const fillVoices = (list) => {
+        while (voiceSel.options.length > 1) voiceSel.remove(1);
+        for (const v of list || []) {
+          const o = document.createElement("option");
+          o.value = v.id;
+          o.textContent = v.label || v.id;
+          voiceSel.appendChild(o);
+        }
+        if (node.ttsVoice && Array.from(voiceSel.options).some((o) => o.value === node.ttsVoice)) {
+          voiceSel.value = node.ttsVoice;
+        }
+      };
+      voiceSel.addEventListener("change", () => {
+        if (voiceSel.value) {
+          node.ttsVoice = voiceSel.value;
+          voiceInp.value = voiceSel.value;
+          ctx.commit();
+        }
+      });
+      const refreshVoicesBtn = document.createElement("button");
+      refreshVoicesBtn.type = "button";
+      refreshVoicesBtn.className = "btn";
+      refreshVoicesBtn.style.cssText = "flex:none;padding:2px 8px;font-size:11px";
+      refreshVoicesBtn.textContent = "↻ " + I18n.t("刷新音色");
+      refreshVoicesFn = () => {
+        if (!(window.api && typeof window.api.ttsVoices === "function" && pType)) return;
+        refreshVoicesBtn.disabled = true;
+        window.api
+          .ttsVoices({ provider: prov, type: pType, model: curModel })
+          .then((r) => {
+            if (r && r.ok && Array.isArray(r.voices)) fillVoices(r.voices);
+          })
+          .catch(() => {})
+          .finally(() => {
+            refreshVoicesBtn.disabled = false;
+          });
+      };
+      refreshVoicesBtn.addEventListener("click", refreshVoicesFn);
+      refreshVoicesFn();
+      voiceRow.appendChild(voiceSel);
+      voiceRow.appendChild(refreshVoicesBtn);
+      ctx.field(I18n.t("预设音色"), voiceRow, { span: true });
+      ctx.field(I18n.t("音色 ID（支持声音复刻）"), voiceInp, { span: true });
+
+      const spdInp = document.createElement("input");
+      spdInp.type = "number"; spdInp.min = "0.5"; spdInp.max = "2"; spdInp.step = "0.1";
+      spdInp.value = String(node.ttsSpeed == null ? 1 : node.ttsSpeed);
+      spdInp.addEventListener("change", () => {
+        const v = Number(spdInp.value);
+        node.ttsSpeed = Number.isFinite(v) ? Math.max(0.5, Math.min(2, v)) : 1;
+        spdInp.value = String(node.ttsSpeed);
+        ctx.commit();
+      });
+      ctx.field(I18n.t("语速 Speed (0.5–2.0)"), spdInp);
+
+      const volInp = document.createElement("input");
+      volInp.type = "number"; volInp.min = "0.1"; volInp.max = "2"; volInp.step = "0.1";
+      volInp.value = String(node.ttsVolume == null ? 1 : node.ttsVolume);
+      volInp.addEventListener("change", () => {
+        const v = Number(volInp.value);
+        node.ttsVolume = Number.isFinite(v) ? Math.max(0.1, Math.min(2, v)) : 1;
+        volInp.value = String(node.ttsVolume);
+        ctx.commit();
+      });
+      ctx.field(I18n.t("音量 Volume (0.1–2.0)"), volInp);
+    } else if (isBailianNext) {
+      const spdInp = document.createElement("input");
+      spdInp.type = "number"; spdInp.min = "0.5"; spdInp.max = "2"; spdInp.step = "0.1";
+      spdInp.value = String(node.ttsSpeed == null ? 1 : node.ttsSpeed);
+      spdInp.addEventListener("change", () => {
+        const v = Number(spdInp.value);
+        node.ttsSpeed = Number.isFinite(v) ? Math.max(0.5, Math.min(2, v)) : 1;
+        spdInp.value = String(node.ttsSpeed);
+        ctx.commit();
+      });
+      ctx.field(I18n.t("语速 Speed (0.5–2.0)"), spdInp);
+
+      const volInp = document.createElement("input");
+      volInp.type = "number"; volInp.min = "0.1"; volInp.max = "2"; volInp.step = "0.1";
+      volInp.value = String(node.ttsVolume == null ? 1 : node.ttsVolume);
+      volInp.addEventListener("change", () => {
+        const v = Number(volInp.value);
+        node.ttsVolume = Number.isFinite(v) ? Math.max(0.1, Math.min(2, v)) : 1;
+        volInp.value = String(node.ttsVolume);
+        ctx.commit();
+      });
+      ctx.field(I18n.t("音量 Volume (0.1–2.0)"), volInp);
+    }
+
+    if (supportsPitch) {
+      const pitchInp = document.createElement("input");
+      pitchInp.type = "number"; pitchInp.min = "-12"; pitchInp.max = "12"; pitchInp.step = "1";
+      pitchInp.value = String(node.ttsPitch == null ? 0 : node.ttsPitch);
+      pitchInp.addEventListener("change", () => {
+        const v = Number(pitchInp.value);
+        node.ttsPitch = Number.isFinite(v) ? Math.max(-12, Math.min(12, Math.round(v))) : 0;
+        pitchInp.value = String(node.ttsPitch);
+        ctx.commit();
+      });
+      ctx.field(I18n.t("音调 Pitch (-12–12)"), pitchInp);
+    }
+
+    const fmtChoices = isSeedAudio
+      ? ["wav", "mp3", "pcm", "ogg_opus"]
+      : isVolc
+        ? ["mp3", "pcm", "ogg_opus"]
+        : isBailianNext
+          ? ["wav", "mp3", "pcm"]
+          : isBailian
+            ? ["mp3", "wav", "pcm", "opus"]
+            : isMiniMax
+              ? ["mp3", "wav", "flac", "pcm", "opus"]
+              : isTencent
+                ? ["mp3", "wav"]
+                : isIflytek
+                  ? ["mp3"]
+                  : isStepfun
+                    ? ["mp3", "wav", "flac", "opus", "pcm"]
+                    : ["mp3", "wav", "flac", "opus", "pcm", "aac"];
+    const fmtSel = document.createElement("select");
+    for (const f of fmtChoices) {
+      const o = document.createElement("option");
+      o.value = f;
+      o.textContent = f.toUpperCase();
+      fmtSel.appendChild(o);
+    }
+    const curFmt = String(node.ttsFormat || "").toLowerCase();
+    fmtSel.value = fmtChoices.includes(curFmt) ? curFmt : fmtChoices[0];
+    if (curFmt !== fmtSel.value) node.ttsFormat = fmtSel.value;
+    fmtSel.addEventListener("change", () => {
+      node.ttsFormat = fmtSel.value;
+      ctx.commit();
+    });
+    ctx.field(I18n.t("输出格式"), fmtSel);
+
+    const srChoices = isSeedAudio
+      ? [0, 8000, 16000, 24000, 32000, 44100, 48000]
+      : isVolc
+        ? [0, 8000, 16000, 22050, 24000, 32000, 44100, 48000]
+        : isBailianNext
+          ? [0, 8000, 16000, 24000, 44100, 48000]
+          : isBailian
+            ? [0, 16000, 22050, 24000, 48000]
+            : isMiniMax
+              ? [0, 16000, 24000, 32000, 44100]
+              : isTencent
+                ? [0, 8000, 16000, 24000]
+                : isIflytek
+                  ? [0, 24000, 16000]
+                  : [];
+    if (srChoices.length) {
+      const srSel = document.createElement("select");
+      for (const sr of srChoices) {
+        const o = document.createElement("option");
+        o.value = String(sr);
+        o.textContent = sr === 0 ? I18n.t("默认") : sr + " Hz";
+        srSel.appendChild(o);
+      }
+      const curSr = Number(node.ttsSampleRate) || 0;
+      srSel.value = srChoices.includes(curSr) ? String(curSr) : "0";
+      srSel.addEventListener("change", () => {
+        node.ttsSampleRate = Number(srSel.value) || 0;
+        ctx.commit();
+      });
+      ctx.field(I18n.t("采样率 Sample Rate"), srSel);
+    }
+
+    const addEmotionCombo = (presetList, placeholder) => {
+      const wrap = document.createElement("div");
+      wrap.style.cssText = "display:flex;gap:6px;width:100%";
+      const sel = document.createElement("select");
+      sel.style.cssText = "flex:0 0 46%";
+      const empty = document.createElement("option");
+      empty.value = "";
+      empty.textContent = I18n.t("（不指定）");
+      sel.appendChild(empty);
+      for (const [v, label] of presetList) {
+        const o = document.createElement("option");
+        o.value = v;
+        o.textContent = label;
+        sel.appendChild(o);
+      }
+      const inp = document.createElement("input");
+      inp.type = "text";
+      inp.style.cssText = "flex:1;min-width:0";
+      inp.placeholder = placeholder || I18n.t("或自定义情绪值");
+      inp.value = String(node.ttsEmotion || "");
+      if (node.ttsEmotion && presetList.some(([v]) => v === node.ttsEmotion)) sel.value = node.ttsEmotion;
+      sel.addEventListener("change", () => {
+        node.ttsEmotion = sel.value;
+        inp.value = sel.value;
+        ctx.commit();
+      });
+      inp.addEventListener("change", () => {
+        node.ttsEmotion = inp.value.trim();
+        sel.value = presetList.some(([v]) => v === node.ttsEmotion) ? node.ttsEmotion : "";
+        ctx.commit();
+      });
+      wrap.appendChild(sel);
+      wrap.appendChild(inp);
+      ctx.field(I18n.t("情绪 Emotion"), wrap, { span: true });
+    };
+
+    if (isVolc && isSeedAudio) {
+      ctx.section(I18n.t("火山 Seed Audio 1.5 多模态音频参数"));
+      addSelectField(
+        I18n.t("任务模式"),
+        seedTask,
+        [
+          ["t2a", I18n.t("文生语音 (T2A)")],
+          ["reference", I18n.t("参考生成 (TA2A / TI2A / TV2A)")],
+          ["separate", I18n.t("人声 / 伴奏分离 (Separate)")],
+          ["dubbing", I18n.t("视频多语翻配 (Dubbing)")],
+        ],
+        (v) => { node.ttsAudioTask = v; },
+        { rebuild: true, rerender: true, span: true },
+      );
+
+      if (seedTask === "reference") {
+        addMultiAudioField(
+          I18n.t("参考音频（每行一条，与音色共享 ≤6 槽）"),
+          I18n.t("支持本地路径 / URL；prompt 中用 @音频1 / @音频2 绑定说话人"),
+          6,
+          { wiredRoles: ["ref_audio"] },
+        );
+        addFilePickerField(
+          I18n.t("参考图片（TI2A 严格单图）"),
+          "ttsRefImage",
+          I18n.t("不能与音频/视频参考或音色 ID 混用"),
+          ["png", "jpg", "jpeg", "webp"],
+          { wiredRoles: ["ref_image"] },
+        );
+        addFilePickerField(
+          I18n.t("参考视频（TV2A，≤1 个，≥4 秒）"),
+          "ttsRefVideo",
+          I18n.t("mp4 / mov，prompt 须与画面语音对齐"),
+          ["mp4", "mov"],
+          { wiredRoles: ["ref_video"] },
+        );
+        if (node.ttsRefVideo || wiredMap.ref_video) {
+          nsCheck(ctx, I18n.t("同时返回合成视频（video_url）"), !!node.ttsIncludeVideo, (v) => { node.ttsIncludeVideo = !!v; });
+        }
+        nsCheck(ctx, I18n.t("添加听感水印（--watermark）"), !!node.ttsWatermark, (v) => { node.ttsWatermark = !!v; });
+        nsCheck(ctx, I18n.t("返回 SRT 字幕（subtitles.srt）"), !!node.ttsEnableSubtitle, (v) => { node.ttsEnableSubtitle = !!v; });
+        ctx.hint(I18n.t("T2A / 参考生成须在 prompt 中写出台词原文；图生音（TI2A）不可与音频/视频或音色混用。"));
+      } else if (seedTask === "separate") {
+        addFilePickerField(
+          I18n.t("待分离音频（恰好 1 个）"),
+          "ttsRefAudio",
+          I18n.t("本地路径或 https/tos/file URL"),
+          ["wav", "mp3", "flac", "ogg", "opus", "m4a"],
+          { wiredRoles: ["sep_audio"] },
+        );
+        ctx.hint(I18n.t("分离任务需在 prompt 填写指令（如「分离人声与伴奏」），禁用语速/音调/音色/字幕。"));
+      } else if (seedTask === "dubbing") {
+        addFilePickerField(
+          I18n.t("待配音视频（恰好 1 个，≥4 秒）"),
+          "ttsRefVideo",
+          I18n.t("mp4 / mov 本地路径或 https/tos URL"),
+          ["mp4", "mov"],
+          { wiredRoles: ["dub_video"] },
+        );
+        const seedLangOpts = [
+          ["", I18n.t("（必选目标语言）")],
+          ["zh", "中文 zh"], ["en", "英文 en"], ["ja", "日文 ja"], ["ko", "韩文 ko"],
+          ["de", "德文 de"], ["fr", "法文 fr"], ["pt-BR", "葡萄牙文 pt-BR"], ["th", "泰文 th"],
+          ["id", "印尼文 id"], ["vi", "越南文 vi"], ["ms", "马来文 ms"], ["fil", "菲律宾文 fil"],
+          ["it", "意大利文 it"], ["ru", "俄文 ru"], ["nl", "荷兰文 nl"], ["pl", "波兰文 pl"],
+          ["tr", "土耳其文 tr"], ["sv", "瑞典文 sv"], ["es-ES", "西班牙文 es-ES"], ["es-MX", "拉美西语 es-MX"],
+          ["ar", "阿拉伯文 ar"], ["pt-PT", "欧葡 pt-PT"], ["fi", "芬兰文 fi"], ["da", "丹麦文 da"],
+          ["no", "挪威文 no"], ["cs", "捷克文 cs"], ["hu", "匈牙利文 hu"], ["el", "希腊文 el"],
+          ["ro", "罗马尼亚文 ro"], ["hi", "印地文 hi"],
+        ];
+        addSelectField(
+          I18n.t("目标语言（30 种）"),
+          node.ttsTargetLanguage || "",
+          seedLangOpts,
+          (v) => { node.ttsTargetLanguage = v; },
+        );
+        addSelectField(
+          I18n.t("人声增强"),
+          node.ttsDialogueEnhancement || "off",
+          [
+            ["off", I18n.t("关闭")],
+            ["low", I18n.t("低")],
+            ["medium", I18n.t("中")],
+            ["high", I18n.t("高")],
+          ],
+          (v) => { node.ttsDialogueEnhancement = v; },
+        );
+        addTextAreaField(
+          I18n.t("术语表 Glossary（每行 src=target，≤20 条）"),
+          "ttsGlossary",
+          I18n.t("如：\n方舟=Ark\n豆包=豆包\n（热词写 term=term；与自定义字幕互斥）"),
+          3,
+          { wiredRoles: ["glossary"] },
+        );
+        const subWired = findWiredInfo(["custom_subtitle"]);
+        const subWrap = document.createElement("div");
+        subWrap.style.cssText = "display:flex;flex-direction:column;gap:2px;width:100%";
+        const subInp = document.createElement("input");
+        subInp.type = "text";
+        subInp.style.cssText = "width:100%" + (subWired ? ";opacity:.52" : "");
+        subInp.placeholder = "https://... 或 tos://...";
+        subInp.value = String(node.ttsCustomSubtitle || "");
+        subInp.disabled = !!subWired;
+        subInp.addEventListener("change", () => {
+          node.ttsCustomSubtitle = subInp.value.trim();
+          ctx.commit();
+        });
+        subWrap.appendChild(subInp);
+        if (subWired) subWrap.appendChild(makeWiredNote(subWired));
+        ctx.field(I18n.t("自定义 SRT 字幕 URL（与术语表互斥）"), subWrap, { span: true });
+        nsCheck(ctx, I18n.t("返回配音后视频（video_url）"), node.ttsIncludeVideo !== false, (v) => { node.ttsIncludeVideo = !!v; });
+        nsCheck(ctx, I18n.t("返回译配字幕（subtitles.srt）"), !!node.ttsEnableSubtitle, (v) => { node.ttsEnableSubtitle = !!v; });
+        nsCheck(ctx, I18n.t("返回源语言字幕（subtitles_source.srt）"), !!node.ttsIncludeSourceSub, (v) => { node.ttsIncludeSourceSub = !!v; });
+        ctx.hint(I18n.t("视频翻配自动检测源语言且禁止传入 prompt（可留空直接运行）；接入端子的参数将自动覆盖设置项。"));
+      } else {
+        nsCheck(ctx, I18n.t("添加听感水印（--watermark）"), !!node.ttsWatermark, (v) => { node.ttsWatermark = !!v; });
+        nsCheck(ctx, I18n.t("返回 SRT 字幕（subtitles.srt）"), !!node.ttsEnableSubtitle, (v) => { node.ttsEnableSubtitle = !!v; });
+        ctx.hint(I18n.t("Seed Audio 1.5 默认 WAV，不支持 22050Hz；OGG_OPUS 仅支持 48000Hz。"));
+      }
+    } else if (isVolc) {
+      ctx.section(I18n.t("火山豆包 Seed-TTS 2.0 专属参数"));
+      addEmotionCombo(
+        [
+          ["happy", I18n.t("开心 happy")],
+          ["sad", I18n.t("悲伤 sad")],
+          ["angry", I18n.t("愤怒 angry")],
+          ["surprised", I18n.t("惊讶 surprised")],
+          ["fear", I18n.t("恐惧 fear")],
+          ["hate", I18n.t("厌恶 hate")],
+          ["excited", I18n.t("激动 excited")],
+          ["coldness", I18n.t("冷漠 coldness")],
+          ["neutral", I18n.t("中性 neutral")],
+          ["depressed", I18n.t("沮丧 depressed")],
+          ["lovey-dovey", I18n.t("撒娇 lovey-dovey")],
+          ["shy", I18n.t("害羞 shy")],
+          ["comfort", I18n.t("安慰 comfort")],
+          ["tension", I18n.t("紧张 tension")],
+          ["tender", I18n.t("温柔 tender")],
+          ["storytelling", I18n.t("讲故事 storytelling")],
+          ["radio", I18n.t("电台 radio")],
+          ["magnetic", I18n.t("磁性 magnetic")],
+          ["advertising", I18n.t("广告 advertising")],
+          ["chat", I18n.t("闲聊 chat")],
+        ],
+        I18n.t("仅对支持该情绪的音色生效"),
+      );
+      nsNumber(
+        ctx,
+        I18n.t("情绪强度 (1–5，0=默认)"),
+        node.ttsEmotionScale == null ? 0 : node.ttsEmotionScale,
+        { min: 0, max: 5, step: 1, fallback: 0, int: true },
+        (v) => { node.ttsEmotionScale = v; },
+      );
+      addSelectField(
+        I18n.t("方言（Vivi 音色支持）"),
+        node.ttsDialect || "",
+        [
+          ["", I18n.t("标准普通话")],
+          ["dongbei", I18n.t("东北话 dongbei")],
+          ["shaanxi", I18n.t("陕西话 shaanxi")],
+          ["sichuan", I18n.t("四川话 sichuan")],
+        ],
+        (v) => { node.ttsDialect = v; },
+      );
+      addSelectField(
+        I18n.t("明确语种"),
+        node.ttsLanguage || "",
+        [
+          ["", I18n.t("自动识别")],
+          ["zh-cn", I18n.t("中文 zh-cn")],
+          ["en", I18n.t("英文 en")],
+          ["ja", I18n.t("日文 ja")],
+          ["ko", I18n.t("韩文 ko")],
+          ["de", I18n.t("德文 de")],
+          ["fr", I18n.t("法文 fr")],
+          ["es-mx", I18n.t("西班牙文 es-mx")],
+          ["pt-br", I18n.t("葡萄牙文 pt-br")],
+          ["id", I18n.t("印尼文 id")],
+          ["crosslingual", I18n.t("跨语种 crosslingual")],
+        ],
+        (v) => { node.ttsLanguage = v; },
+      );
+      addSelectField(
+        I18n.t("比特率 Bitrate"),
+        node.ttsBitrate || 0,
+        [
+          [0, I18n.t("默认")],
+          [16000, "16 kbps"],
+          [32000, "32 kbps"],
+          [64000, "64 kbps"],
+          [128000, "128 kbps"],
+        ],
+        (v) => { node.ttsBitrate = Number(v) || 0; },
+      );
+      nsNumber(
+        ctx,
+        I18n.t("句尾静音 ms (0–30000)"),
+        node.ttsSilenceMs == null ? 0 : node.ttsSilenceMs,
+        { min: 0, max: 30000, step: 100, fallback: 0, int: true },
+        (v) => { node.ttsSilenceMs = v; },
+      );
+      nsNumber(
+        ctx,
+        I18n.t("随机种子 Seed (-1=随机)"),
+        node.ttsSeed == null ? -1 : node.ttsSeed,
+        { min: -1, max: 4294967295, step: 1, fallback: -1, int: true },
+        (v) => { node.ttsSeed = v; },
+      );
+      nsText(
+        ctx,
+        I18n.t("自然语言语气指令（context_texts）"),
+        node.ttsInstruction || "",
+        { span: true, placeholder: I18n.t("如：用平静温柔的语气朗读，适当放慢节奏") },
+        (v) => { node.ttsInstruction = v; },
+      );
+      nsCheck(ctx, I18n.t("启用 SSML 标记解析"), !!node.ttsEnableSsml, (v) => { node.ttsEnableSsml = !!v; });
+      nsCheck(ctx, I18n.t("LaTeX 公式朗读 & 过滤 Markdown"), !!node.ttsTextNorm, (v) => { node.ttsTextNorm = !!v; });
+      nsCheck(ctx, I18n.t("同步生成词/句级字幕时间戳"), !!node.ttsEnableSubtitle, (v) => { node.ttsEnableSubtitle = !!v; });
+      ctx.hint(I18n.t("提示：HTTP 流式 TTS 不支持 WAV，已自动限定为 MP3 / PCM / OGG_OPUS。"));
+    } else if (isBailian && isBailianNext) {
+      ctx.section(I18n.t("阿里云百炼播客 / 对话音频（speech generate）"));
+      addMultiAudioField(
+        I18n.t("参考音频（最多 3 个，按序引用为 @voice1..@voice3）"),
+        I18n.t("支持本地 WAV / MP3 / OGG Opus 或 URL（每行一条）"),
+        3,
+        { wiredRoles: ["ref_audio_1", "ref_audio_2", "ref_audio_3"] },
+      );
+      addSelectField(
+        I18n.t("声道 Channels"),
+        node.ttsChannels || 0,
+        [
+          [0, I18n.t("默认")],
+          [1, I18n.t("单声道 (1)")],
+          [2, I18n.t("双声道立体声 (2)")],
+        ],
+        (v) => { node.ttsChannels = Number(v) || 0; },
+      );
+      addSelectField(
+        I18n.t("MP3 CBR 比特率"),
+        node.ttsBitrate || 0,
+        [
+          [0, I18n.t("默认 VBR")],
+          [64000, "64 kbps"],
+          [128000, "128 kbps"],
+          [192000, "192 kbps"],
+          [256000, "256 kbps"],
+        ],
+        (v) => { node.ttsBitrate = Number(v) || 0; },
+      );
+      nsNumber(
+        ctx,
+        I18n.t("随机种子 Seed (-1=随机)"),
+        node.ttsSeed == null ? -1 : node.ttsSeed,
+        { min: -1, max: 2147483647, step: 1, fallback: -1, int: true },
+        (v) => { node.ttsSeed = v; },
+      );
+      nsCheck(ctx, I18n.t("启用 AIGC 标识（--aigc-tag）"), !!node.ttsWatermark, (v) => { node.ttsWatermark = !!v; });
+      ctx.hint(I18n.t("qwen-audio-3.1-tts-next 通过 text_prompt 生成多角色播客/对白音频，不接受系统或克隆音色 ID。"));
+    } else if (isBailian) {
+      ctx.section(I18n.t("阿里云百炼 TTS 专属参数"));
+      nsText(
+        ctx,
+        I18n.t("自然语言语气指令（--instruction）"),
+        node.ttsInstruction || "",
+        { span: true, placeholder: I18n.t("如：用温柔舒缓的旁白语气朗读，句尾轻落") },
+        (v) => { node.ttsInstruction = v; },
+      );
+      addSelectField(
+        I18n.t("语种提示"),
+        node.ttsLanguage || "",
+        [
+          ["", I18n.t("自动识别")],
+          ["zh", I18n.t("中文 zh")],
+          ["en", I18n.t("英文 en")],
+          ["ja", I18n.t("日文 ja")],
+          ["ko", I18n.t("韩文 ko")],
+          ["fr", I18n.t("法文 fr")],
+          ["de", I18n.t("德文 de")],
+        ],
+        (v) => { node.ttsLanguage = v; },
+      );
+      nsNumber(
+        ctx,
+        I18n.t("随机种子 Seed (-1=随机，0–65535)"),
+        node.ttsSeed == null ? -1 : node.ttsSeed,
+        { min: -1, max: 65535, step: 1, fallback: -1, int: true },
+        (v) => { node.ttsSeed = v; },
+      );
+      nsCheck(ctx, I18n.t("启用 SSML 标记解析（--enable-ssml）"), !!node.ttsEnableSsml, (v) => { node.ttsEnableSsml = !!v; });
+      if (window.api && (typeof window.api.ttsCliVoiceClone === "function" || typeof window.api.ttsCliVoiceDesign === "function")) {
+        const vdWrap = document.createElement("div");
+        vdWrap.style.cssText = "display:flex;flex-direction:column;gap:6px;width:100%";
+        const btnBar = document.createElement("div");
+        btnBar.style.cssText = "display:flex;gap:6px;flex-wrap:wrap";
+        const cloneToggle = document.createElement("button");
+        cloneToggle.type = "button";
+        cloneToggle.className = "btn";
+        cloneToggle.style.cssText = "padding:3px 10px;font-size:11px";
+        cloneToggle.textContent = I18n.t("声音复刻（Clone）");
+        const designToggle = document.createElement("button");
+        designToggle.type = "button";
+        designToggle.className = "btn";
+        designToggle.style.cssText = "padding:3px 10px;font-size:11px";
+        designToggle.textContent = I18n.t("声音设计（Design）");
+        const panel = document.createElement("div");
+        panel.style.cssText = "display:none;flex-direction:column;gap:6px;padding:8px;border:1px solid var(--border);border-radius:6px;background:var(--bg-soft, rgba(255,255,255,.03))";
+        let openMode = "";
+        const renderPanel = (mode) => {
+          if (openMode === mode) {
+            openMode = "";
+            panel.style.display = "none";
+            panel.innerHTML = "";
+            return;
+          }
+          openMode = mode;
+          panel.style.display = "flex";
+          panel.innerHTML = "";
+          const prefixInp = document.createElement("input");
+          prefixInp.type = "text";
+          prefixInp.placeholder = I18n.t("名称前缀（1–10 位字母/数字，如 hero01）");
+          prefixInp.value = mode === "clone" ? "clone1" : "design1";
+          const statusEl = document.createElement("div");
+          statusEl.style.cssText = "font-size:11px;opacity:.85";
+          panel.appendChild(prefixInp);
+          if (mode === "clone") {
+            const refRow = document.createElement("div");
+            refRow.style.cssText = "display:flex;gap:6px";
+            const audioInp = document.createElement("input");
+            audioInp.type = "text";
+            audioInp.style.cssText = "flex:1;min-width:0";
+            audioInp.placeholder = I18n.t("参考音频路径或 URL（3–30s）");
+            const pickB = document.createElement("button");
+            pickB.type = "button";
+            pickB.className = "btn";
+            pickB.textContent = I18n.t("选择");
+            pickB.onclick = async () => {
+              const p = await pickLocalFile(I18n.t("选择复刻参考音频"), ["wav", "mp3", "m4a", "flac", "ogg"]);
+              if (p) audioInp.value = p;
+            };
+            refRow.appendChild(audioInp);
+            refRow.appendChild(pickB);
+            panel.appendChild(refRow);
+            const actRow = document.createElement("div");
+            actRow.style.cssText = "display:flex;gap:6px";
+            const goB = document.createElement("button");
+            goB.type = "button";
+            goB.className = "btn primary";
+            goB.textContent = I18n.t("创建复刻音色");
+            goB.onclick = async () => {
+              if (!audioInp.value.trim()) { statusEl.textContent = I18n.t("请先选择参考音频"); return; }
+              goB.disabled = true;
+              statusEl.textContent = I18n.t("正在提交声音复刻…");
+              try {
+                const r = await window.api.ttsCliVoiceClone({
+                  provider: prov,
+                  audio: audioInp.value.trim(),
+                  prefix: prefixInp.value.trim() || "clone1",
+                  targetModel: curModel || "cosyvoice-v3.5-flash",
+                });
+                if (!r || !r.ok) throw new Error((r && r.error) || I18n.t("复刻失败"));
+                if (r.voiceId) {
+                  node.ttsVoice = r.voiceId;
+                  ctx.commit({ history: true, rebuild: true });
+                }
+                statusEl.textContent = I18n.t("已创建：") + (r.voiceId || "") + " (" + (r.status || "") + ")";
+                if (refreshVoicesFn) refreshVoicesFn();
+              } catch (err) {
+                statusEl.textContent = String((err && err.message) || err);
+              } finally { goB.disabled = false; }
+            };
+            const closeB = document.createElement("button");
+            closeB.type = "button";
+            closeB.className = "btn";
+            closeB.textContent = I18n.t("取消");
+            closeB.onclick = () => renderPanel(mode);
+            actRow.appendChild(goB);
+            actRow.appendChild(closeB);
+            panel.appendChild(actRow);
+          } else {
+            const pTa = document.createElement("textarea");
+            pTa.rows = 2;
+            pTa.placeholder = I18n.t("音色描述（≤500 字，如：温柔知性女声，语速平稳）");
+            const pvTa = document.createElement("textarea");
+            pvTa.rows = 2;
+            pvTa.placeholder = I18n.t("试听文本（15–200 字，必填）");
+            panel.appendChild(pTa);
+            panel.appendChild(pvTa);
+            const actRow = document.createElement("div");
+            actRow.style.cssText = "display:flex;gap:6px";
+            const goB = document.createElement("button");
+            goB.type = "button";
+            goB.className = "btn primary";
+            goB.textContent = I18n.t("创建设计音色");
+            goB.onclick = async () => {
+              if (!pTa.value.trim() || pvTa.value.trim().length < 15) {
+                statusEl.textContent = I18n.t("请填写音色描述，且试听文本需 15–200 字");
+                return;
+              }
+              goB.disabled = true;
+              statusEl.textContent = I18n.t("正在提交声音设计…");
+              try {
+                const r = await window.api.ttsCliVoiceDesign({
+                  provider: prov,
+                  prompt: pTa.value.trim(),
+                  previewText: pvTa.value.trim(),
+                  prefix: prefixInp.value.trim() || "design1",
+                  targetModel: curModel || "cosyvoice-v3.5-plus",
+                });
+                if (!r || !r.ok) throw new Error((r && r.error) || I18n.t("设计失败"));
+                if (r.voiceId) {
+                  node.ttsVoice = r.voiceId;
+                  ctx.commit({ history: true, rebuild: true });
+                }
+                statusEl.textContent = I18n.t("已创建：") + (r.voiceId || "");
+                if (refreshVoicesFn) refreshVoicesFn();
+              } catch (err) {
+                statusEl.textContent = String((err && err.message) || err);
+              } finally { goB.disabled = false; }
+            };
+            const closeB = document.createElement("button");
+            closeB.type = "button";
+            closeB.className = "btn";
+            closeB.textContent = I18n.t("取消");
+            closeB.onclick = () => renderPanel(mode);
+            actRow.appendChild(goB);
+            actRow.appendChild(closeB);
+            panel.appendChild(actRow);
+          }
+          panel.appendChild(statusEl);
+        };
+        cloneToggle.addEventListener("click", () => renderPanel("clone"));
+        designToggle.addEventListener("click", () => renderPanel("design"));
+        btnBar.appendChild(cloneToggle);
+        btnBar.appendChild(designToggle);
+        vdWrap.appendChild(btnBar);
+        vdWrap.appendChild(panel);
+        const vdField = document.createElement("div");
+        vdField.className = "n-field nsf-span";
+        vdField.appendChild(nsFieldHead(I18n.t("自定义音色管理"), {}));
+        vdField.appendChild(vdWrap);
+        ctx.append(vdField);
+      }
+      ctx.hint(I18n.t("音色随模型变化（自定义音色须与 target_model 匹配），切换模型后自动拉取。"));
+    } else if (isMiniMax) {
+      ctx.section(I18n.t("MiniMax 海螺语音专属参数"));
+      addEmotionCombo(
+        [
+          ["happy", I18n.t("开心 happy")],
+          ["sad", I18n.t("悲伤 sad")],
+          ["angry", I18n.t("愤怒 angry")],
+          ["fearful", I18n.t("恐惧 fearful")],
+          ["disgusted", I18n.t("厌恶 disgusted")],
+          ["surprised", I18n.t("惊讶 surprised")],
+          ["calm", I18n.t("平静 calm")],
+          ["fluent", I18n.t("流畅 fluent")],
+          ["whisper", I18n.t("耳语 whisper")],
+        ],
+        I18n.t("或填写新版支持的情绪值"),
+      );
+      addSelectField(
+        I18n.t("语种增强（language_boost）"),
+        node.ttsLanguage || "",
+        [
+          ["", I18n.t("自动识别")],
+          ["Chinese", I18n.t("中文 Chinese")],
+          ["Chinese,Yue", I18n.t("粤语 Chinese,Yue")],
+          ["English", I18n.t("英文 English")],
+          ["Japanese", I18n.t("日文 Japanese")],
+          ["Korean", I18n.t("韩文 Korean")],
+          ["French", I18n.t("法文 French")],
+          ["German", I18n.t("德文 German")],
+          ["Spanish", I18n.t("西班牙文 Spanish")],
+          ["Russian", I18n.t("俄文 Russian")],
+        ],
+        (v) => { node.ttsLanguage = v; },
+      );
+      addSelectField(
+        I18n.t("比特率 Bitrate"),
+        node.ttsBitrate || 0,
+        [
+          [0, I18n.t("默认 (128 kbps)")],
+          [32000, "32 kbps"],
+          [64000, "64 kbps"],
+          [128000, "128 kbps"],
+          [256000, "256 kbps"],
+        ],
+        (v) => { node.ttsBitrate = Number(v) || 0; },
+      );
+      addSelectField(
+        I18n.t("声道 Channels"),
+        node.ttsChannels || 0,
+        [
+          [0, I18n.t("默认 (单声道)")],
+          [1, I18n.t("单声道 (1)")],
+          [2, I18n.t("双声道 (2)")],
+        ],
+        (v) => { node.ttsChannels = Number(v) || 0; },
+      );
+      addTextAreaField(
+        I18n.t("自定义读音 Pronunciation（每行 from/to）"),
+        "ttsPronunciation",
+        I18n.t("如：\nOMG/oh my god\n处理/(chu3)(li3)"),
+        2,
+      );
+      nsCheck(ctx, I18n.t("中英文文本规范化（--text-normalization）"), !!node.ttsTextNorm, (v) => { node.ttsTextNorm = !!v; });
+      nsCheck(ctx, I18n.t("LaTeX 公式朗读（--latex-read，仅中文）"), !!node.ttsLatexRead, (v) => { node.ttsLatexRead = !!v; });
+      nsCheck(ctx, I18n.t("同步生成字幕时间戳（--subtitles）"), !!node.ttsEnableSubtitle, (v) => { node.ttsEnableSubtitle = !!v; });
+    } else if (isTencent) {
+      ctx.section(I18n.t("腾讯云语音合成专属参数"));
+      addEmotionCombo(
+        [
+          ["neutral", I18n.t("中性 neutral")],
+          ["happy", I18n.t("开心 happy")],
+          ["sad", I18n.t("悲伤 sad")],
+          ["angry", I18n.t("愤怒 angry")],
+          ["fear", I18n.t("恐惧 fear")],
+          ["news", I18n.t("新闻 news")],
+          ["story", I18n.t("故事 story")],
+          ["radio", I18n.t("电台 radio")],
+          ["poetry", I18n.t("古诗 poetry")],
+          ["call", I18n.t("客服 call")],
+          ["sajiao", I18n.t("撒娇 sajiao")],
+          ["disgusted", I18n.t("厌恶 disgusted")],
+          ["amaze", I18n.t("惊讶 amaze")],
+          ["peaceful", I18n.t("平静 peaceful")],
+          ["exciting", I18n.t("兴奋 exciting")],
+          ["aojiao", I18n.t("傲娇 aojiao")],
+          ["jieshuo", I18n.t("解说 jieshuo")],
+        ],
+        I18n.t("仅多情感音色支持"),
+      );
+      nsNumber(
+        ctx,
+        I18n.t("情绪强度 (50–200，0=默认)"),
+        node.ttsEmotionScale == null ? 0 : node.ttsEmotionScale,
+        { min: 0, max: 200, step: 10, fallback: 0, int: true },
+        (v) => { node.ttsEmotionScale = v; },
+      );
+      addSelectField(
+        I18n.t("主语种 PrimaryLanguage"),
+        node.ttsLanguage || "",
+        [
+          ["", I18n.t("默认")],
+          ["1", I18n.t("中文（支持中英混合）")],
+          ["2", I18n.t("英文")],
+          ["3", I18n.t("日文")],
+        ],
+        (v) => { node.ttsLanguage = v; },
+      );
+      nsText(
+        ctx,
+        I18n.t("一句话复刻音色 ID（--FastVoiceType）"),
+        node.ttsFastVoiceType || "",
+        { span: true, placeholder: I18n.t("可选：腾讯云 FastVoiceType 复刻音色 ID") },
+        (v) => { node.ttsFastVoiceType = v; },
+      );
+      addSelectField(
+        I18n.t("分段合成速率（--SegmentRate）"),
+        node.ttsSegmentRate || 0,
+        [
+          [0, I18n.t("默认")],
+          [1, I18n.t("整段合成 (1)")],
+          [2, I18n.t("按句分段 (2)")],
+        ],
+        (v) => { node.ttsSegmentRate = Number(v) || 0; },
+      );
+      nsCheck(ctx, I18n.t("同步返回字幕时间戳（--EnableSubtitle）"), !!node.ttsEnableSubtitle, (v) => { node.ttsEnableSubtitle = !!v; });
+      nsCheck(ctx, I18n.t("LaTeX 公式朗读（--EnableLatex）"), !!node.ttsTextNorm, (v) => { node.ttsTextNorm = !!v; });
+    } else if (isIflytek) {
+      ctx.section(I18n.t("科大讯飞语音说明"));
+      ctx.hint(I18n.t("星火超拟人模型（spark-super-tts）默认 24kHz；经典 v2 模型默认 16kHz，输出固定 MP3。"));
+    } else if (isStepfun) {
+      ctx.section(I18n.t("阶跃星辰 Step-TTS 专属参数"));
+      nsText(
+        ctx,
+        I18n.t("情绪标签（voice_label.emotion）"),
+        node.ttsEmotion || "",
+        { span: true, placeholder: I18n.t("如：开心 / 悲伤 / 生气 / 温柔 / 平静") },
+        (v) => { node.ttsEmotion = v; },
+      );
+      nsText(
+        ctx,
+        I18n.t("风格标签（voice_label.style）"),
+        node.ttsInstruction || "",
+        { span: true, placeholder: I18n.t("如：慢速 / 低沉 / 播音腔 / 撒娇") },
+        (v) => { node.ttsInstruction = v; },
+      );
+      nsText(
+        ctx,
+        I18n.t("语种标签（voice_label.language）"),
+        node.ttsLanguage || "",
+        { span: true, placeholder: I18n.t("如：粤语 / 四川话 / 日语") },
+        (v) => { node.ttsLanguage = v; },
+      );
+    } else if (isCustom) {
+      ctx.section(I18n.t("自定义 API 扩展参数"));
+      nsText(
+        ctx,
+        I18n.t("语气指令（instructions）"),
+        node.ttsInstruction || "",
+        { span: true, placeholder: I18n.t("OpenAI 兼容 instructions 字段（可选）") },
+        (v) => { node.ttsInstruction = v; },
+      );
+      nsText(
+        ctx,
+        I18n.t("附加 JSON 参数"),
+        node.ttsExtraParams || "",
+        { span: true, placeholder: '{"instructions": "..."}' },
+        (v) => { node.ttsExtraParams = v; },
+      );
+    }
   },
 });
 
@@ -5691,6 +6790,277 @@ registerNodeSettingsForm("yue_gen", {
   },
 });
 
+registerNodeSettingsForm("music_studio_gen", {
+  gearTitle: (node) => {
+    const eng = String((node && node.engine) || "ace_flash");
+    if (eng === "yue2") return I18n.t("YuE2：思维链 / 抽卡 / 采样 / 种子 / 输出路径 / offload");
+    if (eng === "ace_step") return I18n.t("ACE-Step 1.5：任务模式 / 5Hz LM / 步数 / CFG / 种子 / 输出路径");
+    return I18n.t("ACE Flash：ABC·MIDI 乐谱规划 / 低显存 / 时长 / 步数 / 种子 / 输出路径");
+  },
+  signature: (node) =>
+    "ms:" +
+    String((node && node.engine) || "ace_flash") +
+    ":" +
+    String((node && node.taskType) || "text2music"),
+  summary: (node) => {
+    const eng = String((node && node.engine) || "ace_flash");
+    if (eng === "yue2") {
+      return (
+        "yue2 · " +
+        yueGenParamSummaryText(node) +
+        " · " +
+        (node && node.offload === false ? I18n.t("offload：关") : I18n.t("offload：开"))
+      );
+    }
+    if (eng === "ace_step") {
+      const task = String((node && node.taskType) || "text2music");
+      return (
+        "ace_step · " +
+        task +
+        (task === "text2music" && node && node.think ? " · LM" : "") +
+        (Number(node && node.audioDuration) > 0 ? " · " + node.audioDuration + "s" : " · auto")
+      );
+    }
+    return (
+      "ace_flash · " +
+      (node && node.enableAbc ? "ABC/MIDI" : "auto") +
+      (Number(node && node.audioDuration) > 0 ? " · " + node.audioDuration + "s" : " · auto")
+    );
+  },
+  build: (ctx) => {
+    const node = ctx.node;
+    const eng = String(node.engine || "ace_flash");
+    nsSelect(
+      ctx,
+      I18n.t("引擎"),
+      [
+        ["ace_flash", "ACE Music V1 Flash（极速 · ABC/MIDI）"],
+        ["ace_step", "ACE-Step 1.5（全能 · 翻唱/混音/重绘）"],
+        ["yue2", "YuE2（歌词→整曲 · ABC/MIDI · CoT）"],
+      ],
+      eng,
+      (v) => {
+        node.engine = v;
+      },
+      { commit: { history: true, rerender: true, rebuild: true } },
+    );
+
+    if (eng === "ace_flash") {
+      ctx.section(I18n.t("ACE Flash 参数"));
+      ctx.hint(I18n.t("端口 3 支持接入 ABC 乐谱文本或 .mid 文件（自动转为 ABC 引导生成）；留空则由模型自动规划编曲。"));
+      nsSelect(
+        ctx,
+        I18n.t("低显存模式（Low VRAM）"),
+        [
+          ["off", "关闭（默认 · 模型常驻显存，~11GB）"],
+          ["on", "开启（低显存逐阶段卸载，~7.5GB）"],
+        ],
+        node.lowVram === "on" ? "on" : "off",
+        (v) => {
+          node.lowVram = v;
+        },
+      );
+      nsNumber(
+        ctx,
+        I18n.t("时长（秒，0=自动）"),
+        Number(node.audioDuration) || 0,
+        { min: 0, max: 600, step: 1 },
+        (v) => {
+          node.audioDuration = Math.max(0, Math.round(Number(v) || 0));
+        },
+      );
+      nsNumber(
+        ctx,
+        I18n.t("采样步数（0=默认）"),
+        Number(node.steps) || 0,
+        { min: 0, max: 200, step: 1 },
+        (v) => {
+          node.steps = Math.max(0, Math.round(Number(v) || 0));
+        },
+      );
+      nsNumber(
+        ctx,
+        I18n.t("种子（0=随机）"),
+        Number(node.seed) || 0,
+        { min: 0, max: 2147483647, step: 1 },
+        (v) => {
+          node.seed = Math.max(0, Math.round(Number(v) || 0));
+        },
+      );
+      nsCheck(ctx, I18n.t("每次重新摇数"), node.rerollSeed !== false, (v) => {
+        node.rerollSeed = !!v;
+      });
+      nsMediaGenPathField(ctx, node, "audio");
+    } else if (eng === "ace_step") {
+      const task = String(node.taskType || "text2music");
+      ctx.section(I18n.t("ACE-Step 1.5 参数"));
+      nsSelect(
+        ctx,
+        I18n.t("任务模式"),
+        [
+          ["text2music", "文生音乐（text2music）"],
+          ["cover", "翻唱（cover）"],
+          ["remix", "混音（remix）"],
+          ["repaint", "局部重绘（repaint）"],
+          ["extract", "提轨（extract）"],
+          ["complete", "续写（complete）"],
+        ],
+        task,
+        (v) => {
+          node.taskType = v;
+        },
+        { commit: { history: true, rerender: true, rebuild: true } },
+      );
+      if (task === "text2music") {
+        nsCheck(ctx, I18n.t("启用 5Hz LM 规划（think）"), !!node.think, (v) => {
+          node.think = !!v;
+        });
+      } else {
+        ctx.hint(I18n.t("当前任务模式需将参考音频/视频接入端口 2「源音频」；ACE-Step 不支持 ABC/MIDI 乐谱引导。"));
+      }
+      if (task === "repaint") {
+        nsNumber(
+          ctx,
+          I18n.t("重绘起始（秒）"),
+          Number(node.repaintStart) || 0,
+          { min: 0, max: 600, step: 0.5 },
+          (v) => {
+            node.repaintStart = Math.max(0, Number(v) || 0);
+          },
+        );
+        nsNumber(
+          ctx,
+          I18n.t("重绘结束（秒）"),
+          Number(node.repaintEnd) || 0,
+          { min: 0, max: 600, step: 0.5 },
+          (v) => {
+            node.repaintEnd = Math.max(0, Number(v) || 0);
+          },
+        );
+      }
+      nsNumber(
+        ctx,
+        I18n.t("时长（秒，0=自动）"),
+        Number(node.audioDuration) || 0,
+        { min: 0, max: 600, step: 1 },
+        (v) => {
+          node.audioDuration = Math.max(0, Math.round(Number(v) || 0));
+        },
+      );
+      nsNumber(
+        ctx,
+        I18n.t("推理步数（0=默认）"),
+        Number(node.steps) || 0,
+        { min: 0, max: 200, step: 1 },
+        (v) => {
+          node.steps = Math.max(0, Math.round(Number(v) || 0));
+        },
+      );
+      nsNumber(
+        ctx,
+        I18n.t("引导强度 CFG（0=默认）"),
+        Number(node.cfgScale) || 0,
+        { min: 0, max: 30, step: 0.1 },
+        (v) => {
+          node.cfgScale = Math.max(0, Number(v) || 0);
+        },
+      );
+      nsNumber(
+        ctx,
+        I18n.t("种子（0=随机）"),
+        Number(node.seed) || 0,
+        { min: 0, max: 2147483647, step: 1 },
+        (v) => {
+          node.seed = Math.max(0, Math.round(Number(v) || 0));
+        },
+      );
+      nsCheck(ctx, I18n.t("每次重新摇数"), node.rerollSeed !== false, (v) => {
+        node.rerollSeed = !!v;
+      });
+      nsMediaGenPathField(ctx, node, "audio");
+    } else if (eng === "yue2") {
+      ctx.section(I18n.t("YuE2 参数"));
+      ctx.hint(I18n.t("端口 3 支持 ABC 乐谱文本或 .mid 文件直连（自动转换为 ABC，需思维链 ≠ off）。"));
+      nsYueGenParamFields(ctx, node);
+      nsMediaGenPathField(ctx, node, "audio");
+      ctx.section(I18n.t("显存"));
+      ctx.hint(I18n.t("显存管理由 YuE2 后端按空闲显存自动适配（24G 显存下峰值约 16.5 GiB）。"));
+    }
+  },
+});
+
+registerNodeSettingsForm("audio_stem_sep", {
+  gearTitle: () => I18n.t("分轨模型与重叠参数"),
+  signature: (node) => "stem:" + String((node && node.sepModel) || "htdemucs"),
+  summary: (node) => String((node && node.sepModel) || "htdemucs"),
+  build: (ctx) => {
+    const node = ctx.node;
+    const m = String(node.sepModel || "htdemucs");
+    nsSelect(
+      ctx,
+      I18n.t("分轨模型"),
+      [
+        ["htdemucs", "HT-Demucs 6 轨"],
+        ["deformer_s", "DeFormer S"],
+        ["deformer_m", "DeFormer M"],
+        ["bs_roformer_sw", "BS-RoFormer SW"],
+      ],
+      m,
+      (v) => {
+        node.sepModel = v;
+      },
+      { commit: { history: true, rerender: true, rebuild: true } },
+    );
+    if (m === "deformer_s" || m === "deformer_m") {
+      nsNumber(
+        ctx,
+        I18n.t("DeFormer 重叠秒数"),
+        Number(node.overlapSeconds) || 2.0,
+        { min: 0, max: 3.9, step: 0.1 },
+        (v) => {
+          node.overlapSeconds = Number(v) || 0;
+        },
+      );
+    } else if (m === "bs_roformer_sw") {
+      nsSelect(
+        ctx,
+        I18n.t("BS-RoFormer 重叠档"),
+        [
+          ["1", "1"],
+          ["2", "2"],
+          ["4", "4"],
+          ["8", "8"],
+        ],
+        String(node.numOverlap || 2),
+        (v) => {
+          node.numOverlap = Number(v) || 2;
+        },
+      );
+    }
+  },
+});
+
+registerNodeSettingsForm("audio_restore", {
+  gearTitle: () => I18n.t("Apollo 分窗修复参数"),
+  summary: (node) => (Number(node && node.chunkSec) || 6) + "s / " + (Number(node && node.overlapSec) || 1) + "s",
+  build: (ctx) => {
+    const node = ctx.node;
+    nsNumber(ctx, I18n.t("分窗时长（秒）"), Number(node.chunkSec) || 6, { min: 2, max: 20, step: 1 }, (v) => { node.chunkSec = Number(v) || 6; });
+    nsNumber(ctx, I18n.t("分窗重叠（秒）"), Number(node.overlapSec) || 1, { min: 0.2, max: 4, step: 0.2 }, (v) => { node.overlapSec = Number(v) || 1; });
+  },
+});
+
+registerNodeSettingsForm("audio_to_midi", {
+  gearTitle: () => I18n.t("MuScriptor 模型档位与乐器过滤"),
+  summary: (node) => String((node && node.midiModel) || "medium"),
+  build: (ctx) => {
+    const node = ctx.node;
+    nsSelect(ctx, I18n.t("模型档位"), [["small", "Small (0.4GB)"], ["medium", "Medium (1.2GB)"], ["large", "Large (5.5GB)"]], node.midiModel || "medium", (v) => { node.midiModel = v; });
+    nsNumber(ctx, I18n.t("Beam 宽度"), Number(node.numBeams) || 1, { min: 1, max: 8, step: 1 }, (v) => { node.numBeams = Math.max(1, Math.round(Number(v) || 1)); });
+    nsText(ctx, I18n.t("乐器白名单（逗号分隔）"), String(node.instruments || ""), { placeholder: "drums,electric_bass,acoustic_piano" }, (v) => { node.instruments = String(v || ""); });
+  },
+});
+
 registerNodeSettingsForm("moss_music", {
   gearTitle: () => I18n.t("任务预设 / 量化档 / 长音频 / 输出上限"),
   summary: (node) => {
@@ -5852,7 +7222,10 @@ registerNodeSettingsForm("video_gen", {
       );
     const hasSize = hasField("width") || hasField("height");
     const hasSteps = hasField("steps");
-    if (!custom || hasSize || hasSteps) {
+    const showRefSlots =
+      (!custom && (node.videoMode || "fl2va") === "r2v") ||
+      (custom && typeof isVideoGenR2vWorkflow === "function" && !!isVideoGenR2vWorkflow(node));
+    if (!custom || hasSize || hasSteps || showRefSlots) {
       ctx.section(I18n.t("生成"));
       if (!custom) {
         nsSelect(
@@ -5867,11 +7240,8 @@ registerNodeSettingsForm("video_gen", {
           { commit: { rerender: true } },
         );
       }
-      const showRefSlots =
-        (!custom && (node.videoMode || "fl2va") === "r2v") ||
-        (custom && typeof isVideoGenR2vWorkflow === "function" && !!isVideoGenR2vWorkflow(node));
       if (showRefSlots) {
-        const defs = typeof h3GlobalRefSlotDefaults === "function" ? h3GlobalRefSlotDefaults() : { img: 9, vid: 3, aud: 3 };
+        const defs = { img: 9, vid: 3, aud: 3 };
         const onSlotChanged = () => {
           if (custom && typeof syncVideoGenCustomRefSlots === "function") syncVideoGenCustomRefSlots(node);
           else {
@@ -6588,20 +7958,20 @@ registerNodeSettingsForm("save", {
   signature: (node) =>
     "sv:" +
     saveMediaKind(node) +
+    ":" +
+    (saveMediaCertain(node) ? "1" : "0") +
     (typeof imageOutSummary === "function" ? ":" + imageOutSummary(node) : ""),
   build: (ctx) => {
     const node = ctx.node;
+    const certain = saveMediaCertain(node);
     const media = saveMediaKind(node);
-    const ext = saveExtForMedia(media);
-    const extHint =
-      media === "text" ? "*.md" : media === "image" ? "*.png" : media === "audio" ? "*.wav" : "*.mp4";
+    const ext = certain ? (typeof saveFilenameExtOf === "function" ? saveFilenameExtOf(node) : "") || saveExtForMedia(media) : "";
+    const extHint = certain ? "*" + ext : I18n.t("按输入类型自动决定");
     const hasWs = !!String(wfWorkspace() || "").trim();
     /* 后缀口径收进「保存路径」标题右侧的「?」（不再单独铺一行灰字） */
-    const extTip = saveMediaCertain(node)
+    const extTip = certain
       ? I18n.t("后缀由连进来的数据类型固定为 ") + extHint + I18n.t("，写错会自动纠正。")
-      : I18n.t("还没连上输入，内容类型未定：先写文件名（可不带后缀），落盘时按输入类型补 ") +
-        extHint +
-        I18n.t("。");
+      : I18n.t("还没连上输入，内容类型未定：先写文件名（不带后缀），接入输入后将按类型自动补后缀。");
     const hintEl = ctx.hint(nsPathModeHint(node.savePath, node));
     nsText(
       ctx,
@@ -6616,18 +7986,22 @@ registerNodeSettingsForm("save", {
             ? I18n.t("聚合：全部条目合并保存为 {路径}") + ext
             : I18n.t("批量：保存为 {路径}_{输入节点标题}") + ext
           : hasWs
-            ? I18n.t("相对工作目录或绝对路径（") + extHint + I18n.t("）…")
-            : I18n.t("保存路径（") + extHint + I18n.t("）…"),
+            ? certain
+              ? I18n.t("相对工作目录或绝对路径（") + extHint + I18n.t("）…")
+              : I18n.t("相对工作目录或绝对路径（按输入类型自动补后缀）…")
+            : certain
+              ? I18n.t("保存路径（") + extHint + I18n.t("）…")
+              : I18n.t("保存路径（按输入类型自动补后缀）…"),
         title:
           (hasWs
             ? I18n.t("有工作目录时可用相对路径；改顶栏工作目录后统一落盘到新目录。也可填绝对路径。后缀由输入类型固定。")
-            : I18n.t("输出文件路径（图像 .png / 音频 .wav / 视频 .mp4 / 文本 .md）")) +
+            : I18n.t("输出文件路径（图像 .png / 音频 .wav / 视频 .mp4 / MIDI .mid / 文本 .md）")) +
           "\n\n" +
           extTip,
         normalize: (v) => {
           const s = String(v || "").trim();
           /* 输入类型未定 → 不补后缀（与节点卡上的「文件名」同一口径） */
-          const next = saveMediaCertain(node) ? forcePathExt(s, ext) : s;
+          const next = certain ? forcePathExt(s, ext) : s;
           return applySuperRelToPath(node, preferRelativeSavePath(next));
         },
         commit: { history: true, rerender: true },
@@ -6916,10 +8290,12 @@ function savePathActionButtons(node) {
     } else if (ws) {
       defaultName = joinPath(ws, applySuperRelToPath(node, defaultName));
     }
-    const filters =
-      media === "text"
+    const certain = saveMediaCertain(node);
+    const filters = !certain
+      ? [{ name: I18n.t("全部文件"), extensions: ["*"] }]
+      : media === "text"
         ? [
-            { name: "YAML", extensions: ["yaml", "yml"] },
+            { name: "Markdown / Text", extensions: ["md", "txt", "json", "yaml", "yml"] },
             { name: I18n.t("全部文件"), extensions: ["*"] },
           ]
         : media === "image"
@@ -6929,28 +8305,36 @@ function savePathActionButtons(node) {
             ]
           : media === "audio"
             ? [
-                { name: I18n.t("音频"), extensions: ["wav"] },
+                { name: I18n.t("音频"), extensions: ["wav", "mp3", "flac"] },
                 { name: I18n.t("全部文件"), extensions: ["*"] },
               ]
-            : media === "pdf"
+            : media === "midi"
               ? [
-                  { name: "PDF", extensions: ["pdf"] },
+                  { name: "MIDI", extensions: ["mid", "midi"] },
                   { name: I18n.t("全部文件"), extensions: ["*"] },
                 ]
-              : [
-                  { name: I18n.t("视频"), extensions: ["mp4"] },
-                  { name: I18n.t("全部文件"), extensions: ["*"] },
-                ];
-    const title =
-      media === "text"
-        ? I18n.t("选择 YAML 保存位置")
+              : media === "pdf"
+                ? [
+                    { name: "PDF", extensions: ["pdf"] },
+                    { name: I18n.t("全部文件"), extensions: ["*"] },
+                  ]
+                : [
+                    { name: I18n.t("视频"), extensions: ["mp4"] },
+                    { name: I18n.t("全部文件"), extensions: ["*"] },
+                  ];
+    const title = !certain
+      ? I18n.t("选择保存位置")
+      : media === "text"
+        ? I18n.t("选择文本保存位置")
         : media === "image"
           ? I18n.t("选择图像保存位置")
           : media === "audio"
             ? I18n.t("选择音频保存位置")
-            : media === "pdf"
-              ? I18n.t("选择 PDF 保存位置")
-              : I18n.t("选择视频保存位置");
+            : media === "midi"
+              ? I18n.t("选择 MIDI 保存位置")
+              : media === "pdf"
+                ? I18n.t("选择 PDF 保存位置")
+                : I18n.t("选择视频保存位置");
     const r = await window.api.fileSaveDialog({ title, defaultName, filters });
     if (r.path) {
       /* 用户手选的路径：输入类型已定才补后缀，未定则保持原样（与其他入口同一口径） */
@@ -10563,6 +11947,15 @@ function portBadgeText(node, dir, idx, opt) {
         return { badge: I18n.t("输入") + (i + 1), title: I18n.t("（需全部到达）"), zh: true };
       case "mutex":
         return { badge: I18n.t("输入") + (i + 1), title: I18n.t("（互斥）"), zh: true };
+      case "proc_tts": {
+        const sc = typeof ttsPortSchemaOf === "function" ? ttsPortSchemaOf(node) : null;
+        const p = sc && sc.inputs ? sc.inputs[i] : null;
+        return {
+          badge: p ? I18n.t(p.name) : I18n.t("输入") + (i + 1),
+          title: p && p.title ? I18n.t(p.title) : "",
+          zh: true,
+        };
+      }
       case "suno_gen":
         return {
           badge:
@@ -10590,9 +11983,19 @@ function portBadgeText(node, dir, idx, opt) {
                 : i === 2
                   ? I18n.t("ABC")
                   : I18n.t("控制"),
-          title: "",
+          title: i === 2 ? I18n.t("（ABC 乐谱文本或 .mid 文件，直连自动转 ABC）") : "",
           zh: true,
         };
+      case "music_studio_gen":
+        return {
+          badge: i === 0 ? I18n.t("风格") : i === 1 ? I18n.t("歌词") : i === 2 ? I18n.t("源音频") : i === 3 ? I18n.t("ABC") : I18n.t("控制"),
+          title: i === 3 ? I18n.t("（ABC 乐谱文本或 .mid 文件，直连自动转 ABC）") : "",
+          zh: true,
+        };
+      case "audio_stem_sep":
+      case "audio_restore":
+      case "audio_to_midi":
+        return { badge: i === 0 ? I18n.t("音频 / 视频") : I18n.t("控制"), title: "", zh: true };
       case "moss_music":
         /* 固定 3 颗：0=音频/视频路径 · 1=自由提问 · 2=控制输入 */
         return {
@@ -10870,6 +12273,16 @@ function portBadgeText(node, dir, idx, opt) {
       return { badge: I18n.t("分发") + (i + 1), title: "", zh: true };
     case "net_recv":
       return { badge: i === 0 ? I18n.t("信息") : I18n.t("控制"), title: "", zh: true };
+    case "music_studio_gen":
+      return { badge: i === 0 ? I18n.t("音频") : I18n.t("控制"), title: "", zh: true };
+    case "audio_stem_sep": {
+      const names = ["人声", "伴奏", "鼓", "贝斯", "吉他", "钢琴", "其他", "控制"];
+      return { badge: I18n.t(names[i] || "控制"), title: "", zh: true };
+    }
+    case "audio_restore":
+      return { badge: i === 0 ? I18n.t("修复音频") : I18n.t("控制"), title: "", zh: true };
+    case "audio_to_midi":
+      return { badge: i === 0 ? I18n.t("MIDI") : i === 1 ? I18n.t("摘要") : I18n.t("控制"), title: "", zh: true };
     case "moss_music":
       /* 0=结果文本 · 1=JSON 文本 · 2=md 产物路径 · 末位=控制出（处理完毕激活下游） */
       return {
@@ -10919,6 +12332,15 @@ function portBadgeText(node, dir, idx, opt) {
         title: "",
         zh: true,
       };
+    case "proc_tts": {
+      const sc = typeof ttsPortSchemaOf === "function" ? ttsPortSchemaOf(node) : null;
+      const p = sc && sc.outputs ? sc.outputs[i] : null;
+      return {
+        badge: p ? I18n.t(p.name) : I18n.t("输出") + (i + 1),
+        title: p && p.title ? I18n.t(p.title) : "",
+        zh: true,
+      };
+    }
     case "suno_gen":
       /* 0 号出的是采纳后的音频 · 1 号是控制出 */
       return { badge: i === 0 ? I18n.t("音频") : I18n.t("控制"), title: "", zh: true };
@@ -11043,6 +12465,10 @@ function portBadgeOutIsCtrlPort(node, idx) {
     return typeof superOutPortIsControl === "function"
       ? !!superOutPortIsControl(node, i)
       : false;
+  if (node.kind === "proc_tts" && typeof ttsPortSchemaOf === "function") {
+    const p = ttsPortSchemaOf(node).outputs[i];
+    return !!(p && p.kind === "control");
+  }
   return false;
 }
 
@@ -11071,6 +12497,11 @@ function portBadgeInIsCtrlPort(node, idx) {
     case "qa_audio":
     case "qa_file":
       return i === 2;
+    case "proc_tts": {
+      if (typeof ttsPortSchemaOf !== "function") return i === 1;
+      const p = ttsPortSchemaOf(node).inputs[i];
+      return !!(p && p.kind === "control");
+    }
     case "suno_gen":
       return i === 4;
     case "yue_gen":
@@ -11221,12 +12652,31 @@ function nodeElement(node) {
         : null;
     if (devRun) el.classList.add("dev-running", "dev-running-" + devRun);
   }
-  /* 执行节点：自定义 body 颜色（--exec-color）便于快速定位 */
+  /* 按钮型节点（应用节点 appnode + 执行节点 execute）：整节点即大号可点击实体按钮 */
   if (node.kind === "execute") {
-    el.classList.add("exec-node");
+    el.classList.add("exec-node", "is-btn-node");
     const ec = execColorOf(node);
-    if (ec) el.style.setProperty("--exec-color", ec);
-    else el.style.removeProperty("--exec-color");
+    if (ec) {
+      el.classList.add("exec-custom-color");
+      el.style.setProperty("--exec-color", ec);
+      const rgb = typeof hexToRgbTriplet === "function" ? hexToRgbTriplet(ec) : null;
+      if (rgb) el.style.setProperty("--exec-rgb", rgb);
+      else el.style.removeProperty("--exec-rgb");
+    } else {
+      el.style.removeProperty("--exec-color");
+      el.style.removeProperty("--exec-rgb");
+    }
+    if (!String(node.execPath || "").trim()) el.classList.add("is-btn-unbound");
+    if (node.running) el.classList.add("is-btn-running");
+    if (node.error) el.classList.add("is-btn-error");
+  }
+  if (node.kind === "appnode") {
+    el.classList.add("is-btn-node");
+    if (!String(node.appId || "").trim()) el.classList.add("is-btn-unbound");
+    if (node.appMissing) el.classList.add("is-btn-error");
+    if (typeof APPNODE !== "undefined" && APPNODE && APPNODE.nodeId === node.id) {
+      el.classList.add("is-btn-running");
+    }
   }
   if (isControlKind(node)) el.classList.add("is-ctrl");
   /* 「运行本层」正在跑的那一颗：绿色描边（renderer/app-super-run.js 现场加减这个类；
@@ -11336,6 +12786,18 @@ function nodeElement(node) {
     window.addEventListener("mouseup", onUp, true);
   });
   head.appendChild(title);
+  if (node.kind === "appnode" || node.kind === "execute") {
+    const cornerTag = document.createElement("span");
+    cornerTag.className = "btn-node-corner-tag";
+    if (node.kind === "appnode") {
+      const appRunning =
+        typeof APPNODE !== "undefined" && APPNODE && APPNODE.nodeId === node.id;
+      cornerTag.textContent = appRunning ? I18n.t("运行中") : I18n.t("应用");
+    } else {
+      cornerTag.textContent = node.running ? I18n.t("启动中…") : I18n.t("执行");
+    }
+    head.appendChild(cornerTag);
+  }
   if (node.ro) {
     const chip = document.createElement("span");
     chip.className = "n-chip on";
@@ -12067,6 +13529,15 @@ function nodeElement(node) {
     appendMediaPlayBtns(head, node, "调用 YuE2 本地后端生成音乐");
   }
   /* MOSS-Music 音乐理解：本地常驻后端（8790）· 端子 0=音频/视频 · 1=自由提问 · 2=控制 */
+  if (node.kind === "music_studio_gen" || node.kind === "audio_stem_sep" || node.kind === "audio_restore" || node.kind === "audio_to_midi") {
+    const chip = document.createElement("span");
+    chip.className = "n-chip" + (node.running ? " on" : "");
+    chip.textContent = I18n.t(node.kind === "music_studio_gen" ? "音乐" : node.kind === "audio_stem_sep" ? "分轨" : node.kind === "audio_restore" ? "修复" : "MIDI");
+    head.appendChild(chip);
+    appendBackendProbeBtn(head, node);
+    appendMediaConsoleBtn(head, node);
+    appendMediaPlayBtns(head, node, "运行节点");
+  }
   if (node.kind === "moss_music") {
     const chip = document.createElement("span");
     chip.className = "n-chip" + (node.running ? " on" : "");
@@ -12230,6 +13701,29 @@ function nodeElement(node) {
       }
       if (typeof playSunoGenNode === "function") void playSunoGenNode(node, false);
     };
+    head.appendChild(b);
+  }
+  /* 云端语音生成（proc_tts）：chip + ⚙ + ▶ */
+  if (node.kind === "proc_tts") {
+    const chip = document.createElement("span");
+    chip.className = "n-chip" + (node.running ? " on" : "");
+    chip.textContent = I18n.t("语音");
+    chip.title = I18n.t("云端语音生成 · 火山豆包 / MiniMax / 百炼 / 腾讯 / 讯飞 / 阶跃 / 自定义");
+    head.appendChild(chip);
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "n-play" + (node.running ? " running" : node.error ? " error" : "");
+    b.textContent = node.running ? "…" : "▶";
+    b.title = I18n.t("运行语音生成");
+    b.onclick = async (ev) => {
+      ev.stopPropagation();
+      if (node.running) return;
+      if (typeof confirmOverwriteNodeCacheIfNeeded === "function" && !(await confirmOverwriteNodeCacheIfNeeded(node))) {
+        return;
+      }
+      if (typeof playProcTtsNode === "function") void playProcTtsNode(node, false);
+    };
+    b.disabled = !!node.running;
     head.appendChild(b);
   }
   /* DeepSeek 云端语音（官方 API 固定）：chip + ▶。 */
@@ -12645,6 +14139,7 @@ function nodeElement(node) {
   body.className = "n-body";
   buildBody(node, body);
   appendToolBuildBody(node, body);
+  enhanceNodeTextareas(body, node);
   if (
     typeof window !== "undefined" &&
     window.MTBatch &&
@@ -13206,7 +14701,11 @@ function nodeElement(node) {
       node.kind === "proc_text" ||
       node.kind === "proc_image" ||
       node.kind === "agent_task" ||
-      node.kind === "moss_music"
+      node.kind === "moss_music" ||
+      node.kind === "music_studio_gen" ||
+      node.kind === "audio_stem_sep" ||
+      node.kind === "audio_restore" ||
+      node.kind === "audio_to_midi"
     )
       /* 处理类节点：数据口 0..N-1 = 内容（编号不变）· 末位 = 控制输出（处理完毕激活） */
       outTitle =
@@ -13759,13 +15258,29 @@ function nodeElement(node) {
         );
       }
     }
-    /* 执行节点：执行 / 绑定文件 / 图标 / 颜色 */
+    /* 应用节点：编辑标题与描述 */
+    if (node.kind === "appnode") {
+      items.unshift(
+        ctxAction(
+          I18n.t("编辑标题与描述…"),
+          () => editBtnNodeMetaDialog(node),
+          "edit",
+        ),
+      );
+    }
+    /* 执行节点：执行 / 编辑标题与描述 / 绑定文件 / 图标 / 颜色 */
     if (node.kind === "execute") {
       items.unshift(
         ctxAction(
           I18n.t("执行"),
           () => runExecuteNode(node),
           "execute",
+          { iconCls: "exec" },
+        ),
+        ctxAction(
+          I18n.t("编辑标题与描述…"),
+          () => editBtnNodeMetaDialog(node),
+          "edit",
           { iconCls: "exec" },
         ),
         ctxAction(
@@ -13824,24 +15339,6 @@ function nodeElement(node) {
     );
     showCtx(ev.clientX, ev.clientY, [[I18n.t("节点操作"), items]]);
   });
-  /* 执行节点：双击 body 直接执行（标题 / 按钮 / 输入框除外） */
-  if (node.kind === "execute") {
-    el.addEventListener("dblclick", (ev) => {
-      if (
-        ev.target.closest("input") ||
-        ev.target.closest("textarea") ||
-        ev.target.closest("select") ||
-        ev.target.closest("button") ||
-        ev.target.closest(".n-title") ||
-        ev.target.closest(".n-drag-handle") ||
-        ev.target.closest(".port")
-      )
-        return;
-      ev.stopPropagation();
-      ev.preventDefault();
-      runExecuteNode(node);
-    });
-  }
   return el;
 }
 
@@ -14236,6 +15733,7 @@ function rebuildNodeBody(node, bodyEl) {
   try {
     while (bodyEl.firstChild) bodyEl.removeChild(bodyEl.firstChild);
     buildBody(node, bodyEl);
+    enhanceNodeTextareas(bodyEl, node);
     if (
       typeof window !== "undefined" &&
       window.MTBatch &&
@@ -15385,6 +16883,7 @@ function browseProcBody(node, body) {
 NODE_BROWSE_BODY.proc_text = browseProcBody;
 NODE_BROWSE_BODY.proc_image = browseProcBody;
 NODE_BROWSE_BODY.proc_video = browseProcBody;
+NODE_BROWSE_BODY.proc_tts = browseProcBody;
 
 /* 智能任务节点：会话框（上框）在列里的那只**弹性项** —— app-assist.js 的轮次轨壳 */
 function agentConvFlexItem(conv) {
@@ -15509,7 +17008,48 @@ NODE_BROWSE_BODY.save = function (node, body) {
   };
   const prev = document.createElement("div");
   prev.className = "sv-prev";
-  if (media === "text") {
+  if (!saveMediaCertain(node) && !node.savedPath) {
+    prev.appendChild(
+      emptyEl(I18n.t("尚未连接输入（接入后将按类型自动决定文件格式）")),
+    );
+  } else if (media === "midi") {
+    const dm = document.createElement("button");
+    dm.type = "button";
+    dm.className = "sv-pdf" + (node.savedPath ? "" : " is-empty");
+    dm.id = "svmidi-" + node.id;
+    const ico = document.createElement("span");
+    ico.className = "sv-pdf-ico";
+    ico.innerHTML =
+      (typeof MTKindIcons !== "undefined" &&
+        MTKindIcons &&
+        MTKindIcons.SVG &&
+        MTKindIcons.SVG.audio_to_midi) ||
+      "";
+    const cap = document.createElement("span");
+    cap.className = "sv-pdf-name";
+    cap.id = "svmidiname-" + node.id;
+    const shown = node.savedPath
+      ? fileName(node.savedPath)
+      : savePathDisplay(node)
+        ? fileName(savePathDisplay(node))
+        : I18n.t("待保存 MIDI（.mid）");
+    cap.textContent = shown;
+    dm.title = node.savedPath
+      ? I18n.t("点击打开 MIDI 文件：") + node.savedPath
+      : I18n.t("还没有保存 MIDI——点节点上的 ▶ 保存");
+    dm.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      if (!node.savedPath) {
+        toast(I18n.t("还没有保存 MIDI——点节点上的 ▶ 保存"), "warn");
+        return;
+      }
+      if (window.api && window.api.shellOpenPath)
+        window.api.shellOpenPath(String(node.savedPath));
+    });
+    dm.appendChild(ico);
+    dm.appendChild(cap);
+    prev.appendChild(dm);
+  } else if (media === "text") {
     const pre = document.createElement("pre");
     pre.id = "svpre-" + node.id;
     pre.textContent = I18n.t("尚未保存");
@@ -15547,7 +17087,7 @@ NODE_BROWSE_BODY.save = function (node, body) {
             : I18n.t("尚未保存（指定路径后点击 ▶，预览显示视频）"),
         ),
       );
-  } else if (isBatch(node) && node.savedPaths && node.savedPaths.length) {
+  } else if (media === "image" && isBatch(node) && node.savedPaths && node.savedPaths.length) {
     const thumbs = document.createElement("div");
     thumbs.className = "sv-thumbs";
     thumbs.id = "svthumbs-" + node.id;
@@ -15570,7 +17110,7 @@ NODE_BROWSE_BODY.save = function (node, body) {
         I18n.t("… 共 ") + node.savedPaths.length + I18n.t(" 个文件");
       prev.appendChild(note);
     }
-  } else {
+  } else if (media === "image") {
     const img = document.createElement("img");
     img.id = "svimg-" + node.id;
     img.style.display = node.savedPath ? "" : "none";
@@ -15584,6 +17124,12 @@ NODE_BROWSE_BODY.save = function (node, body) {
       prev.appendChild(
         emptyEl(I18n.t("尚未保存（指定路径后点击 ▶，预览显示所保存的图像）")),
       );
+  } else {
+    prev.appendChild(
+      emptyEl(
+        node.savedPath ? fileName(node.savedPath) : I18n.t("尚未保存"),
+      ),
+    );
   }
   body.appendChild(prev);
 };
@@ -18200,7 +19746,35 @@ function buildInputAnyBody(node, body) {
     body.appendChild(card);
     return;
   }
-  if (keptPath) {
+  if (keptPath && typeof isMidiPath === "function" && isMidiPath(keptPath)) {
+    const name = fileName(keptPath);
+    const card = document.createElement("button");
+    card.type = "button";
+    card.className = "n-any-pdf";
+    card.innerHTML =
+      (typeof MTKindIcons !== "undefined" &&
+        MTKindIcons &&
+        MTKindIcons.SVG &&
+        MTKindIcons.SVG.audio_to_midi) ||
+      "";
+    const nameEl = document.createElement("span");
+    nameEl.className = "n-any-pdf-name";
+    nameEl.textContent = name;
+    card.appendChild(nameEl);
+    card.title = I18n.t("点击打开 MIDI 文件") + "\n" + keptPath;
+    card.setAttribute("aria-label", I18n.t("点击打开 MIDI 文件"));
+    card.onclick = (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      if (window.api && window.api.shellOpenPath)
+        window.api.shellOpenPath(keptPath);
+    };
+    body.appendChild(card);
+    const midiNote = document.createElement("div");
+    midiNote.className = "n-any-note";
+    midiNote.textContent = I18n.t("MIDI 文件 · 可直连本地音乐生成 / YuE2 的 ABC 端口或保存节点");
+    body.appendChild(midiNote);
+  } else if (keptPath) {
     /* 解析不出来 → 仅保留路径：正文块就是这条路径（可选中复制），文案说清它是什么。
        不提供正文编辑 —— 本节点对外给的正是这段路径，改了就不是那个文件了。 */
     const pathEl = document.createElement("div");
@@ -18262,6 +19836,146 @@ function buildRemovedPluginBody(node, body) {
     deleteNode(node.id);
   };
   body.appendChild(btn);
+}
+
+/* 所有节点板身多行文本框统一允许纵向拉高（含原生右下角拖拽 + 缩放感知底边拖条 + 高度持久化）。
+ * 跳过代码编辑叠加层 (.js-edit-input)、已有专属拖条 (.suno-ta-wrap / .n-asset-textwrap / .ta-grow)
+ * 与浏览态只读预览框；不改动 .n-text 字体/内边距度量，以免破坏镜像层对齐。 */
+function enhanceNodeTextareas(body, node) {
+  if (!body || !node || typeof body.querySelectorAll !== "function") return;
+  const tas = body.querySelectorAll("textarea");
+  if (!tas || !tas.length) return;
+  const isBrowse = !!(
+    body.parentElement &&
+    body.parentElement.classList &&
+    body.parentElement.classList.contains("browse")
+  );
+  let idx = 0;
+  for (const ta of tas) {
+    if (!ta || ta.dataset.mtTaEnhanced === "1") continue;
+    if (ta.classList.contains("js-edit-input")) continue;
+    if (ta.classList.contains("ta-grow")) continue;
+    if (
+      ta.closest(".suno-ta-wrap") ||
+      ta.closest(".n-asset-textwrap") ||
+      ta.closest(".ta-grow-host")
+    )
+      continue;
+    if (isBrowse && ta.readOnly) continue;
+
+    ta.dataset.mtTaEnhanced = "1";
+    ta.classList.add("n-ta-vresizable");
+
+    const key = ta.dataset.taKey || "ta_" + idx++;
+    const minH = Math.max(44, parseInt(ta.style.minHeight, 10) || 48);
+    const maxH = 720;
+    const promptWrap = ta.closest(".n-prompt-wrap");
+    const promptField = promptWrap ? promptWrap.closest(".n-prompt") : null;
+
+    const releaseFlex = () => {
+      ta.style.flex = "0 0 auto";
+      ta.style.maxHeight = "none";
+      if (promptWrap) promptWrap.style.flex = "0 0 auto";
+      if (promptField) promptField.style.flex = "0 0 auto";
+    };
+    const applyHeight = (h) => {
+      const clamped = Math.max(minH, Math.min(maxH, Math.round(Number(h) || minH)));
+      releaseFlex();
+      ta.style.height = clamped + "px";
+      ta.dataset.mtUserHeight = String(clamped);
+    };
+    const persistHeight = (h) => {
+      const clamped = Math.max(minH, Math.min(maxH, Math.round(Number(h) || 0)));
+      if (clamped < minH) return;
+      if (!node._taHeights || typeof node._taHeights !== "object") node._taHeights = {};
+      if (node._taHeights[key] !== clamped) {
+        node._taHeights[key] = clamped;
+        if (typeof scheduleSave === "function") scheduleSave();
+      }
+    };
+    const resetHeight = () => {
+      ta.style.height = "";
+      ta.style.flex = "";
+      ta.style.maxHeight = "";
+      delete ta.dataset.mtUserHeight;
+      if (promptWrap) promptWrap.style.flex = "";
+      if (promptField) promptField.style.flex = "";
+      if (node._taHeights && key in node._taHeights) {
+        delete node._taHeights[key];
+        if (typeof scheduleSave === "function") scheduleSave();
+      }
+    };
+
+    const saved = node._taHeights && Number(node._taHeights[key]);
+    if (Number.isFinite(saved) && saved >= minH) applyHeight(saved);
+
+    ta.addEventListener("mousedown", (ev) => {
+      ev.stopPropagation();
+      const cw = ta.clientWidth || 0;
+      const ch = ta.clientHeight || 0;
+      if (cw > 24 && ch > 24 && ev.offsetX >= cw - 18 && ev.offsetY >= ch - 18) {
+        releaseFlex();
+        ta.dataset.mtNativeResizing = "1";
+        const onUp = () => {
+          window.removeEventListener("mouseup", onUp, true);
+          delete ta.dataset.mtNativeResizing;
+          if (ta.isConnected && ta.style.height) {
+            const h = ta.offsetHeight;
+            if (h >= minH) {
+              applyHeight(h);
+              persistHeight(h);
+            }
+          }
+        };
+        window.addEventListener("mouseup", onUp, true);
+      }
+    });
+
+    const anchor = promptWrap || ta;
+    if (!anchor.parentElement) continue;
+    const handle = document.createElement("div");
+    handle.className = "n-ta-resize";
+    handle.title = I18n.t("上下拖拽调整高度（双击恢复默认）");
+    handle.addEventListener("mousedown", (ev) => {
+      ev.stopPropagation();
+      ev.preventDefault();
+      const startY = ev.clientY;
+      const startH = Math.max(minH, ta.offsetHeight || minH);
+      let nextH = startH;
+      let moved = false;
+      handle.classList.add("dragging");
+      const onMove = (mv) => {
+        const zoom =
+          typeof S === "object" && S && S.cam && Number(S.cam.z) > 0
+            ? Number(S.cam.z)
+            : 1;
+        const dy = (mv.clientY - startY) / zoom;
+        if (Math.abs(dy) > 1) moved = true;
+        nextH = Math.max(minH, Math.min(maxH, Math.round(startH + dy)));
+        applyHeight(nextH);
+      };
+      const onUp = () => {
+        window.removeEventListener("mousemove", onMove, true);
+        window.removeEventListener("mouseup", onUp, true);
+        handle.classList.remove("dragging");
+        if (moved) persistHeight(nextH);
+      };
+      window.addEventListener("mousemove", onMove, true);
+      window.addEventListener("mouseup", onUp, true);
+    });
+    handle.addEventListener("dblclick", (ev) => {
+      ev.stopPropagation();
+      ev.preventDefault();
+      resetHeight();
+    });
+    if (typeof anchor.insertAdjacentElement === "function") {
+      anchor.insertAdjacentElement("afterend", handle);
+    } else if (anchor.nextSibling) {
+      anchor.parentElement.insertBefore(handle, anchor.nextSibling);
+    } else {
+      anchor.parentElement.appendChild(handle);
+    }
+  }
 }
 
 function buildBody(node, body) {
@@ -19931,6 +21645,14 @@ function buildBody(node, body) {
       node.mutexStatus ||
       I18n.t("多入选一 · ") + mutexModeLabel(node.mutexMode);
     body.appendChild(st);
+  } else if (node.kind === "music_studio_gen") {
+    if (typeof musicStudioGenAppendNodeBody === "function") musicStudioGenAppendNodeBody(node, body);
+  } else if (node.kind === "audio_stem_sep") {
+    if (typeof audioStemSepAppendNodeBody === "function") audioStemSepAppendNodeBody(node, body);
+  } else if (node.kind === "audio_restore") {
+    if (typeof audioRestoreAppendNodeBody === "function") audioRestoreAppendNodeBody(node, body);
+  } else if (node.kind === "audio_to_midi") {
+    if (typeof audioToMidiAppendNodeBody === "function") audioToMidiAppendNodeBody(node, body);
   } else if (node.kind === "moss_music") {
     /* MOSS-Music：预设 / 自由提问 / 长音频 / 模型档位 + 后端面板 + 结果预览 + 状态行。
        具体布局写在 app-nodes.js（运行期 / 状态都在那边，避免两处各写一套口径）。 */
@@ -20357,7 +22079,7 @@ function buildBody(node, body) {
     promptInp.placeholder = isInstr
       ? I18n.t("纯音乐模式：可留空，或写段落/编曲结构提示…")
       : I18n.t("输入歌词或段落结构提示…");
-    const promptWrap = wireSunoResizableTextarea(promptInp, "_sunoPromptH", 72, 360, "11.5px", "1.45");
+    const promptWrap = wireSunoResizableTextarea(promptInp, "_sunoPromptH", 72, 720, "11.5px", "1.45");
     applyWiredFieldStyle(promptInp, wLyrics, node.prompt);
     if (!wLyrics.wired) {
       promptInp.oninput = () => {
@@ -20372,7 +22094,7 @@ function buildBody(node, body) {
     const styleInp = document.createElement("textarea");
     styleInp.className = "n-text";
     styleInp.placeholder = I18n.t("风格标签与音色描述，如 indie folk, warm nylon guitar, 76 BPM");
-    const styleWrap = wireSunoResizableTextarea(styleInp, "_sunoStyleH", 68, 360, "11.5px", "1.45");
+    const styleWrap = wireSunoResizableTextarea(styleInp, "_sunoStyleH", 68, 720, "11.5px", "1.45");
     applyWiredFieldStyle(styleInp, wStyle, node.sunoStyle);
     if (!wStyle.wired) {
       styleInp.oninput = () => {
@@ -20736,6 +22458,122 @@ function buildBody(node, body) {
       }
       sunoScroll.appendChild(doneBox);
     }
+  } else if (node.kind === "proc_tts") {
+    const wrap = document.createElement("div");
+    wrap.style.cssText = "display:flex;flex-direction:column;gap:6px;width:100%";
+    const ta = document.createElement("textarea");
+    ta.className = "n-text";
+    ta.rows = 4;
+    ta.placeholder = I18n.t("输入待合成的台词或旁白（为空时读取端口 0 上游文本，支持 @引用）…");
+    ta.value = String(node.prompt || "");
+    if (typeof mountPromptTextarea === "function") {
+      mountPromptTextarea(wrap, ta, node, (v) => {
+        node.prompt = v;
+        if (typeof scheduleSave === "function") scheduleSave();
+      });
+    } else {
+      ta.oninput = () => {
+        node.prompt = ta.value;
+        if (typeof scheduleSave === "function") scheduleSave();
+      };
+      wrap.appendChild(ta);
+    }
+    const meta = document.createElement("div");
+    meta.className = "n-empty";
+    meta.style.cssText = "text-align:left;padding:2px 4px;font-size:11px";
+    meta.textContent = nsApiSummary(node);
+    wrap.appendChild(meta);
+    const outPath = (node.output && (node.output.path || node.output.audio)) || "";
+    const outTracks = node.output && Array.isArray(node.output.tracks)
+      ? node.output.tracks.filter((t) => t && (t.path || t.url))
+      : [];
+    const outVideo = (node.output && node.output.videoPath) || "";
+    if (outVideo) {
+      const vid = document.createElement("video");
+      vid.controls = true;
+      vid.preload = "metadata";
+      vid.style.cssText = "width:100%;max-height:160px;border-radius:6px;background:#000";
+      vid.src = typeof mediaFileUrlOf === "function" ? mediaFileUrlOf(outVideo) : outVideo;
+      wrap.appendChild(vid);
+    }
+    if (outTracks.length > 1) {
+      for (let i = 0; i < outTracks.length; i++) {
+        const tk = outTracks[i];
+        const tLabel = document.createElement("div");
+        tLabel.className = "n-empty";
+        tLabel.style.cssText = "text-align:left;padding:2px 4px 0;font-size:10px;opacity:.9";
+        tLabel.textContent = [tk.name || ("Track " + (i + 1)), tk.type].filter(Boolean).join(" · ");
+        wrap.appendChild(tLabel);
+        const srcRaw = tk.path || tk.url;
+        const aud = document.createElement("audio");
+        aud.controls = true;
+        aud.preload = "metadata";
+        aud.style.cssText = "width:100%;height:28px";
+        aud.src = tk.path && typeof mediaFileUrlOf === "function" ? mediaFileUrlOf(tk.path) : srcRaw;
+        wrap.appendChild(aud);
+      }
+    } else if (outPath && outPath !== outVideo) {
+      const aud = document.createElement("audio");
+      aud.controls = true;
+      aud.preload = "metadata";
+      aud.style.cssText = "width:100%;height:30px";
+      aud.src = typeof mediaFileUrlOf === "function" ? mediaFileUrlOf(outPath) : outPath;
+      wrap.appendChild(aud);
+    }
+    if (outPath || outVideo || outTracks.length) {
+      const infoParts = [];
+      if (node.output.taskType) infoParts.push(String(node.output.taskType));
+      if (node.output.model) infoParts.push(String(node.output.model));
+      if (node.output.voice) infoParts.push(String(node.output.voice));
+      if (Number(node.output.bytes) > 0) {
+        const kb = Number(node.output.bytes) / 1024;
+        infoParts.push(kb >= 1024 ? (kb / 1024).toFixed(2) + " MB" : Math.round(kb) + " KB");
+      }
+      if (infoParts.length) {
+        const infoEl = document.createElement("div");
+        infoEl.className = "n-empty";
+        infoEl.style.cssText = "text-align:left;padding:0 4px;font-size:10px;opacity:.85";
+        infoEl.textContent = infoParts.join(" · ");
+        wrap.appendChild(infoEl);
+      }
+      if (node.output.subtitles) {
+        const subDet = document.createElement("details");
+        subDet.style.cssText = "font-size:10px;padding:2px 4px;opacity:.9";
+        const subSum = document.createElement("summary");
+        subSum.style.cursor = "pointer";
+        subSum.textContent = I18n.t("字幕时间戳");
+        const subPre = document.createElement("pre");
+        subPre.style.cssText = "margin:4px 0 0;max-height:110px;overflow:auto;white-space:pre-wrap;word-break:break-all;font-size:10px";
+        subPre.textContent = typeof node.output.subtitles === "string"
+          ? node.output.subtitles
+          : JSON.stringify(node.output.subtitles, null, 2).slice(0, 4000);
+        subDet.appendChild(subSum);
+        subDet.appendChild(subPre);
+        wrap.appendChild(subDet);
+      }
+      if (node.output.sourceSubtitles) {
+        const srcSubDet = document.createElement("details");
+        srcSubDet.style.cssText = "font-size:10px;padding:2px 4px;opacity:.9";
+        const srcSubSum = document.createElement("summary");
+        srcSubSum.style.cursor = "pointer";
+        srcSubSum.textContent = I18n.t("源语言字幕");
+        const srcSubPre = document.createElement("pre");
+        srcSubPre.style.cssText = "margin:4px 0 0;max-height:110px;overflow:auto;white-space:pre-wrap;word-break:break-all;font-size:10px";
+        srcSubPre.textContent = typeof node.output.sourceSubtitles === "string"
+          ? node.output.sourceSubtitles
+          : JSON.stringify(node.output.sourceSubtitles, null, 2).slice(0, 4000);
+        srcSubDet.appendChild(srcSubSum);
+        srcSubDet.appendChild(srcSubPre);
+        wrap.appendChild(srcSubDet);
+      }
+    }
+    if (node.error) {
+      const errEl = document.createElement("div");
+      errEl.className = "n-err";
+      errEl.textContent = String(node.error);
+      wrap.appendChild(errEl);
+    }
+    body.appendChild(wrap);
   } else if (node.kind === "deepseek_tts" || node.kind === "deepseek_asr") {
     /* DeepSeek 云端语音（renderer/app-ds-speech.js）：body = 正文框 / 转写预览 + 摘要行（⚙）
        + 状态行；参数全在 ⚙ 设置窗（音色 / 格式 / 通道 / 去 Markdown / 路径 / 超时）。
@@ -21179,7 +23017,40 @@ function buildBody(node, body) {
     }
     const prev = document.createElement("div");
     prev.className = "sv-prev";
-    if (media === "text") {
+    if (!saveMediaCertain(node) && !node.savedPath) {
+      const e = document.createElement("div");
+      e.className = "sv-empty";
+      e.id = "svempty-" + node.id;
+      e.textContent = I18n.t("尚未连接输入（接入后将按类型自动决定文件格式）");
+      prev.appendChild(e);
+    } else if (media === "midi") {
+      const dm = document.createElement("button");
+      dm.type = "button";
+      dm.className = "sv-pdf" + (node.savedPath ? "" : " is-empty");
+      dm.id = "svmidi-" + node.id;
+      const ico = document.createElement("span");
+      ico.className = "sv-pdf-ico";
+      ico.innerHTML = (typeof MTKindIcons !== "undefined" && MTKindIcons && MTKindIcons.SVG && MTKindIcons.SVG.audio_to_midi) || "";
+      const cap = document.createElement("span");
+      cap.className = "sv-pdf-name";
+      cap.id = "svmidiname-" + node.id;
+      const shown = node.savedPath ? fileName(node.savedPath) : (savePathDisplay(node) ? fileName(savePathDisplay(node)) : I18n.t("待保存 MIDI（.mid）"));
+      cap.textContent = shown;
+      dm.title = node.savedPath
+        ? I18n.t("点击打开 MIDI 文件：") + node.savedPath
+        : I18n.t("还没有保存 MIDI——点节点上的 ▶ 保存");
+      dm.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        if (!node.savedPath) {
+          toast(I18n.t("还没有保存 MIDI——点节点上的 ▶ 保存"), "warn");
+          return;
+        }
+        if (window.api && window.api.shellOpenPath) window.api.shellOpenPath(String(node.savedPath));
+      });
+      dm.appendChild(ico);
+      dm.appendChild(cap);
+      prev.appendChild(dm);
+    } else if (media === "text") {
       const pre = document.createElement("pre");
       pre.id = "svpre-" + node.id;
       pre.textContent = I18n.t("尚未保存");
@@ -21292,83 +23163,94 @@ function buildBody(node, body) {
     }
     body.appendChild(prev);
   } else if (node.kind === "execute") {
-    /* 执行节点 body 两态： */
-    const bound = !!String(node.execPath || "").trim();
+    /* 执行节点：整节点本身即大号可点击实体按钮，Body 正中居中显示图标徽章 + 标题 + 简要描述 */
     const p = String(node.execPath || "").trim();
+    const bound = !!p;
     body.classList.add(bound ? "exec-bound" : "exec-unbound");
-    if (!bound) {
-      const tRow = document.createElement("div");
-      tRow.className = "exec-title-row";
-      const ic = document.createElement("span");
-      ic.className = "exec-body-icon";
-      ic.innerHTML = execIconSvg(execIconKeyOf(node));
-      ic.title = I18n.t("右键节点可更换图标");
-      tRow.appendChild(ic);
-      body.appendChild(tRow);
-    }
 
-    const play = document.createElement("button");
-    play.type = "button";
-    play.className =
-      "exec-play" + (node.running ? " running" : "") + (bound ? "" : " disabled");
-    play.innerHTML = node.running
-      ? "…"
-      : '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5.5 3.2l6.5 4.8-6.5 4.8V3.2z" fill="currentColor"/></svg>';
-    const statusTip =
-      node.execStatus || (node.error ? String(node.error) : "");
-    play.title = !bound
-      ? I18n.t("先绑定可执行文件")
+    const surface = document.createElement("div");
+    surface.className = "btn-node-surface exec-btn-surface";
+    surface.setAttribute("role", "button");
+    surface.setAttribute("tabindex", "0");
+
+    const ic = document.createElement("div");
+    ic.className = "btn-node-icon exec-body-icon" + (node.running ? " running" : "");
+    ic.innerHTML = execIconSvg(execIconKeyOf(node));
+    surface.appendChild(ic);
+
+    const baseName =
+      p && typeof fileName === "function"
+        ? fileName(p)
+        : p.split(/[\\/]/).pop() || "";
+    const titleEl = document.createElement("div");
+    titleEl.className = "btn-node-title";
+    titleEl.textContent =
+      String(node.title || "").trim() || (bound ? baseName : I18n.t("执行"));
+    surface.appendChild(titleEl);
+
+    const customDesc = String(node.desc || "").trim();
+    const descEl = document.createElement("div");
+    descEl.className =
+      "btn-node-desc n-status" +
+      (node.running ? " run" : node.error ? " err" : node.execStatus ? " done" : "");
+    if (!bound) {
+      descEl.textContent = customDesc || I18n.t("点击绑定可执行文件");
+    } else if (node.running) {
+      descEl.textContent = node.execStatus || I18n.t("正在启动…");
+    } else if (node.error) {
+      descEl.textContent = node.execStatus || String(node.error);
+    } else if (customDesc) {
+      descEl.textContent = customDesc;
+    } else if (node.execStatus) {
+      descEl.textContent = node.execStatus;
+    } else {
+      descEl.textContent = baseName || I18n.t("点击一键启动");
+    }
+    if (node.error) descEl.title = String(node.error);
+    surface.appendChild(descEl);
+
+    const statusTip = node.execStatus || (node.error ? String(node.error) : "");
+    surface.title = !bound
+      ? I18n.t("点击绑定可执行文件")
       : (p ? I18n.t("执行：") + p + "\n" : "") +
         (statusTip ? statusTip + "\n" : "") +
         (node.running
           ? I18n.t("正在启动…（按钮可继续点，启动过程不会中断）")
-          : I18n.t("点击执行（或双击节点直接执行）"));
-    play.setAttribute("aria-label", play.title);
-    if (!bound) play.disabled = true;
-    play.onclick = (ev) => {
-      ev.stopPropagation();
-      if (!bound) {
-        toast(I18n.t("尚未绑定可执行文件：请先右键节点「绑定可执行文件」"), "warn");
+          : I18n.t("点击一键启动"));
+    surface.setAttribute("aria-label", surface.title);
+
+    const triggerExec = (ev) => {
+      if (ev && (ev.ctrlKey || ev.metaKey || ev.shiftKey)) return;
+      if (
+        typeof S !== "undefined" &&
+        S &&
+        Date.now() - (Number(S._lastNodeDragMovedAt) || 0) <= 250
+      ) {
         return;
       }
-      /* 一次点击 = 一次执行：不再有「第一下只预备」的中间态（见本分支顶部注释）。 */
+      if (ev && ev.stopPropagation) ev.stopPropagation();
+      if (ev && ev.preventDefault) ev.preventDefault();
+      if (!bound) {
+        pickExecForNode(node);
+        return;
+      }
       runExecuteNode(node);
     };
-    body.appendChild(play);
+    surface.onclick = triggerExec;
+    surface.onkeydown = (ev) => {
+      if (ev && (ev.key === "Enter" || ev.key === " ")) triggerExec(ev);
+    };
 
-    if (!bound) {
-      const pRow = document.createElement("div");
-      pRow.className = "exec-path-row";
-      const pathEl = document.createElement("div");
-      pathEl.className = "exec-path empty";
-      pathEl.textContent = I18n.t("未绑定可执行文件（点「绑定…」或右键）");
-      pRow.appendChild(pathEl);
-      const bindBtn = document.createElement("button");
-      bindBtn.type = "button";
-      bindBtn.className = "mini";
-      bindBtn.textContent = I18n.t("绑定…");
-      bindBtn.title = I18n.t(
-        "选择要绑定的可执行文件（.exe / .bat / .cmd / .lnk 或任意系统可打开的文件）",
-      );
-      bindBtn.onclick = (ev) => {
-        ev.stopPropagation();
-        pickExecForNode(node);
-      };
-      pRow.appendChild(bindBtn);
-      body.appendChild(pRow);
-    }
+    try {
+      const host = body.closest ? body.closest(".wf-node") : body.parentNode;
+      if (host && host.classList && typeof host.classList.toggle === "function") {
+        host.classList.toggle("is-btn-unbound", !bound);
+        host.classList.toggle("is-btn-running", !!node.running);
+        host.classList.toggle("is-btn-error", !!node.error);
+      }
+    } catch (_) {}
 
-    const st = document.createElement("div");
-    st.className =
-      "n-status" +
-      (node.running ? " run" : node.error ? " err" : node.execStatus ? " done" : "");
-    st.textContent = node.execStatus
-      ? node.execStatus
-      : bound
-        ? I18n.t("点击执行 · 双击节点也可执行")
-        : I18n.t("先绑定可执行文件");
-    if (node.error) st.title = node.error;
-    body.appendChild(st);
+    body.appendChild(surface);
   } else if (typeof isPluginKind === "function" && isPluginKind(node)) {
     buildPluginNodeBody(node, body);
   }
@@ -21685,6 +23567,7 @@ function savePreviewExtMedia(p) {
   if (/\.(wav|flac|mp3|m4a|ogg|aac)$/i.test(s)) return "audio";
   if (/\.(mp4|webm|mov|mkv|avi)$/i.test(s)) return "video";
   if (/\.pdf$/i.test(s)) return "pdf";
+  if (/\.(mid|midi)$/i.test(s)) return "midi";
   return "";
 }
 
@@ -21942,6 +23825,19 @@ async function fillPreviews() {
         nm.textContent = savePdfNameText(n);
         nm.title = n.savedPath || "";
         nm.classList.toggle("is-empty", !n.savedPath);
+      }
+    }
+    if (isSaveNode(n) && savePreviewMedia(n) === "midi") {
+      const btn = document.querySelector("#svmidi-" + n.id);
+      const nm = document.querySelector("#svmidiname-" + n.id);
+      if (btn) btn.classList.toggle("is-empty", !n.savedPath);
+      if (nm) {
+        nm.textContent = n.savedPath
+          ? fileName(n.savedPath)
+          : savePathDisplay(n)
+            ? fileName(savePathDisplay(n))
+            : I18n.t("待保存 MIDI（.mid）");
+        nm.title = n.savedPath || "";
       }
     }
     if (isSaveNode(n) && savePreviewMedia(n) === "image") {

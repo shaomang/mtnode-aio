@@ -74,6 +74,13 @@ body.view-research #sideTree {
   display: none;
 }
 
+/* 导演台视图复用同一条左栏，但只显示「文件」页：节点 Tab、搜索框与节点树一律隐藏 */
+body.view-director #sideTabNodes,
+body.view-director .sidebar-search,
+body.view-director #sideTree {
+  display: none;
+}
+
 #sidebar:not(.sf-on) .side-files {
   display: none;
 }

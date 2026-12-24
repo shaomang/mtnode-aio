@@ -182,6 +182,7 @@
                     "proc_text",
                     "proc_image",
                     "proc_video",
+                    "proc_tts",
                     "flux3klein_gen",
                     "qwenimage_gen",
                     "krea2_gen",
@@ -193,6 +194,10 @@
                     "deepseek_tts",
                     "deepseek_asr",
                     "moss_music",
+                    "music_studio_gen",
+                    "audio_stem_sep",
+                    "audio_restore",
+                    "audio_to_midi",
                     "infinitetalk_gen",
                     "video_gen",
                     "video_upscale",
@@ -796,6 +801,168 @@
                   "type": "string",
                   "description": "proc_video 附加 JSON 参数（仅自定义视频 API 合并到请求体）。"
                 },
+                "ttsVoice": {
+                  "type": "string",
+                  "description": "proc_tts 音色 ID（留空用默认；支持声音复刻自定义 ID）。"
+                },
+                "ttsSpeed": {
+                  "type": "number",
+                  "description": "proc_tts 语速（0.5–2.0，默认 1.0）。"
+                },
+                "ttsVolume": {
+                  "type": "number",
+                  "description": "proc_tts 音量（0.1–2.0，默认 1.0）。"
+                },
+                "ttsPitch": {
+                  "type": "number",
+                  "description": "proc_tts 音调偏移（-12–12，默认 0）。"
+                },
+                "ttsEmotion": {
+                  "type": "string",
+                  "description": "proc_tts 情绪标签（按厂商支持的枚举或字符串传入）。"
+                },
+                "ttsFormat": {
+                  "type": "string",
+                  "description": "proc_tts 输出音频格式（不同模型支持子集见厂商设置）。",
+                  "enum": [
+                    "mp3",
+                    "wav",
+                    "pcm",
+                    "opus",
+                    "flac",
+                    "ogg_opus",
+                    "aac"
+                  ]
+                },
+                "ttsSampleRate": {
+                  "type": "number",
+                  "description": "proc_tts 输出采样率 Hz（0=服务端默认；可选如 8000/16000/22050/24000/32000/44100/48000）。"
+                },
+                "ttsLanguage": {
+                  "type": "string",
+                  "description": "proc_tts 语种 / 语种增强提示（留空自动识别）。"
+                },
+                "ttsInstruction": {
+                  "type": "string",
+                  "description": "proc_tts 自然语言语气/导演指令（百炼 --instruction / 火山 --context-texts / 阶跃 voice_label.style / 自定义 instructions）。"
+                },
+                "ttsEmotionScale": {
+                  "type": "number",
+                  "description": "proc_tts 情绪强度（0=默认；火山 1–5 / 腾讯云 50–200，需同时设置 ttsEmotion）。"
+                },
+                "ttsDialect": {
+                  "type": "string",
+                  "description": "proc_tts 方言（火山 Seed-TTS 2.0：dongbei / shaanxi / sichuan）。"
+                },
+                "ttsSeed": {
+                  "type": "number",
+                  "description": "proc_tts 随机种子（-1=随机；百炼 0–65535 / 火山 seed）。"
+                },
+                "ttsBitrate": {
+                  "type": "number",
+                  "description": "proc_tts 音频比特率 bps（0=默认；如 16000/32000/64000/128000/256000）。"
+                },
+                "ttsSilenceMs": {
+                  "type": "number",
+                  "description": "proc_tts 句尾静音时长 ms（火山 Seed-TTS 2.0：0–30000）。"
+                },
+                "ttsEnableSsml": {
+                  "type": "boolean",
+                  "description": "proc_tts 启用 SSML 标记解析（百炼 / 火山 Seed-TTS 2.0）。"
+                },
+                "ttsTextNorm": {
+                  "type": "boolean",
+                  "description": "proc_tts 启用文本规范化 / LaTeX 公式朗读（MiniMax / 火山 / 腾讯云）。"
+                },
+                "ttsEnableSubtitle": {
+                  "type": "boolean",
+                  "description": "proc_tts 同步返回字/句级字幕时间戳（火山 / MiniMax / 腾讯云）。"
+                },
+                "ttsRefAudio": {
+                  "type": "string",
+                  "description": "proc_tts 参考音频路径（Seed Audio/分离）。"
+                },
+                "ttsAudioTask": {
+                  "type": "string",
+                  "description": "Seed Audio 1.5 任务模式。",
+                  "enum": [
+                    "",
+                    "t2a",
+                    "reference",
+                    "separate",
+                    "dubbing"
+                  ]
+                },
+                "ttsRefAudios": {
+                  "type": "string",
+                  "description": "proc_tts 多参考音频（每行一条）。"
+                },
+                "ttsRefImage": {
+                  "type": "string",
+                  "description": "Seed Audio TI2A 单图参考。"
+                },
+                "ttsRefVideo": {
+                  "type": "string",
+                  "description": "Seed Audio TV2A/配音视频。"
+                },
+                "ttsTargetLanguage": {
+                  "type": "string",
+                  "description": "Seed Audio 翻配目标语种（30种）。"
+                },
+                "ttsGlossary": {
+                  "type": "string",
+                  "description": "翻配术语表（每行 src=target，≤20）。"
+                },
+                "ttsCustomSubtitle": {
+                  "type": "string",
+                  "description": "翻配 SRT URL（与术语表互斥）。"
+                },
+                "ttsIncludeVideo": {
+                  "type": "boolean",
+                  "description": "Seed Audio 返回 video_url。"
+                },
+                "ttsIncludeSourceSub": {
+                  "type": "boolean",
+                  "description": "翻配返回源语言字幕。"
+                },
+                "ttsChannels": {
+                  "type": "number",
+                  "description": "声道数（0默认/1/2）。"
+                },
+                "ttsWatermark": {
+                  "type": "boolean",
+                  "description": "听感水印 / AIGC 标识。"
+                },
+                "ttsLatexRead": {
+                  "type": "boolean",
+                  "description": "MiniMax LaTeX 朗读。"
+                },
+                "ttsPronunciation": {
+                  "type": "string",
+                  "description": "MiniMax 读音字典（每行 from/to）。"
+                },
+                "ttsFastVoiceType": {
+                  "type": "string",
+                  "description": "腾讯云 FastVoiceType 复刻音色。"
+                },
+                "ttsSegmentRate": {
+                  "type": "number",
+                  "description": "腾讯云 SegmentRate（0/1/2）。"
+                },
+                "ttsDialogueEnhancement": {
+                  "type": "string",
+                  "description": "Seed Audio 人声增强档位。",
+                  "enum": [
+                    "off",
+                    "low",
+                    "medium",
+                    "high"
+                  ]
+                },
+                "ttsExtraParams": {
+                  "type": "string",
+                  "description": "proc_tts 附加 JSON 参数（仅自定义语音 API 合并到请求体）。"
+                },
                 "remotionSize": {
                   "type": "string"
                 },
@@ -943,6 +1110,86 @@
                   "type": "number",
                   "description": "yue_gen 重复惩罚（0=默认1.2；1.0-2.0）。"
                 },
+                "engine": {
+                  "type": "string",
+                  "description": "music_studio_gen（本地音乐生成）引擎（ace_flash / ace_step / yue2）。",
+                  "enum": [
+                    "ace_flash",
+                    "ace_step",
+                    "yue2"
+                  ]
+                },
+                "taskType": {
+                  "type": "string",
+                  "description": "music_studio_gen 任务模式（ACE-Step 生效）。",
+                  "enum": [
+                    "text2music",
+                    "cover",
+                    "remix",
+                    "repaint",
+                    "extract",
+                    "complete"
+                  ]
+                },
+                "enableAbc": {
+                  "type": "boolean",
+                  "description": "music_studio_gen 是否启用 ABC 乐谱规划（ACE Flash）。"
+                },
+                "lowVram": {
+                  "type": "string",
+                  "description": "music_studio_gen 低显存模式（ACE Flash）。",
+                  "enum": [
+                    "auto",
+                    "on",
+                    "off"
+                  ]
+                },
+                "steps": {
+                  "type": "number"
+                },
+                "sepModel": {
+                  "type": "string",
+                  "description": "audio_stem_sep 分轨模型。",
+                  "enum": [
+                    "htdemucs",
+                    "deformer_s",
+                    "deformer_m",
+                    "bs_roformer_sw"
+                  ]
+                },
+                "overlapSeconds": {
+                  "type": "number",
+                  "description": "audio_stem_sep DeFormer 重叠秒数（0-3.9）。"
+                },
+                "numOverlap": {
+                  "type": "number",
+                  "description": "audio_stem_sep BS-RoFormer SW 重叠档（1/2/4/8）。"
+                },
+                "chunkSec": {
+                  "type": "number",
+                  "description": "audio_restore Apollo 分窗时长秒数（2-20）。"
+                },
+                "overlapSec": {
+                  "type": "number",
+                  "description": "audio_restore Apollo 分窗重叠秒数（0.2-4）。"
+                },
+                "midiModel": {
+                  "type": "string",
+                  "description": "audio_to_midi MuScriptor 模型档位。",
+                  "enum": [
+                    "small",
+                    "medium",
+                    "large"
+                  ]
+                },
+                "instruments": {
+                  "type": "string",
+                  "description": "audio_to_midi 可选乐器白名单（逗号分隔）。"
+                },
+                "numBeams": {
+                  "type": "number",
+                  "description": "audio_to_midi beam 宽度（默认 1）。"
+                },
                 "videoMode": {
                   "type": "string",
                   "description": "首末帧 / 多参考；端口见技能。",
@@ -1010,9 +1257,6 @@
                   "type": "number"
                 },
                 "height": {
-                  "type": "number"
-                },
-                "steps": {
                   "type": "number"
                 },
                 "cfg": {
@@ -1646,6 +1890,145 @@
           "project": {
             "type": "string",
             "description": "init: project name written into manifest.json."
+          }
+        },
+        "required": [
+          "action"
+        ]
+      }
+    },
+    {
+      "name": "mtnode_director",
+      "description": "Full-lifecycle MTNode Director Console tool (Work → Dashboard/Global Docs/Assets → Chapter → Activation → Segments & Sub-Shots → 3D Clay Previz → Brand Prompts → Video/Image/Audio Gen → NLE Timeline → MP4/NLE Export).\nNote: Admin account (ms2308) only.\nTip: Start with get_work_brief (or resource mtnode://director/work/{workId}/brief / <workDir>/WORK.md) to read global info ordered by the Dashboard grid layout with minimal tokens.\n\nHierarchy:\n- Work (create_work / inspect_work_folder / import_work_folder / work_dashboard_update / sync_work_files / open_work_folder / delete_work): top-level project with a 12-column snap-grid Dashboard (local cover, show/hide modules, resizable {x,y,w,h} cards), global.docs (free custom CRUD) & global.assets.\n  - import_work_folder requires separate sourceDir and targetDir (rejects same/nested paths to avoid polluting source), copies all files into targetDir without referencing source, and imports directly if source is MTNode Director format.\n  - delete_work defaults to removing the index entry only; pass options.deleteFiles:true to also move project files (and workspace mirror) to OS Recycle Bin.\n  - open_work_folder opens OS file explorer directly at <workDir>.\n- Cross-Work Global Vocabulary (prefs_get / prefs_update): manages customizable cameraAngles, focalLengths, and lightingPresets shared across all works (persisted in <DATA_DIR>/director/prefs.json; supports full arrays, add/remove patches, or reset:true).\n- Chapter (chapter_create): has own docs/assets, activatedGlobalDocIds/activatedGlobalAssetIds (chapter_activate_global), segments (shots), and 6-track NLE timeline.\n- Segments (片段) & Sub-Shots (分镜):\n  - Each segment (shot_upsert / shot_batch_upsert) is one video generation unit and holds an ordered subShots array ([{id, order, title, durationSec, shotSize, cameraMove, cameraAngle, focalLength, lighting, description, dialogue, previz}]) plus an optional shared previzStage.\n  - Prompts are organized by **brand** (not version) via prompt_target_upsert / prompt_target_delete / generate_target_prompt: video brands (kling, wan, minimax, jimeng, vidu, veo, sora, runway, luma, generic, custom) and image brands (midjourney, openai, google, flux, qwen, jimeng_img, sd, custom). Same-family brands share prompts (e.g. jimeng↔vidu, veo↔sora↔runway↔luma, openai↔google, qwen↔jimeng_img); incompatible families must regenerate. Agents author real prompt text directly (no script-generated boilerplate drafts).\n- 3D Clay Previz (Sculta WASM + Three.js, Segment-Level):\n  - sculta_spec: retrieve the Sculta-Pipe declarative 3D modeling spec (optional data.topic: deform|curves|uv|remesh|scene).\n  - previz_build: compile Sculta-Pipe code into one unified Y-up GLB (+ studio preview PNG) for the entire segment (shot.previzStage, covering all subShots). Automatically initializes a default camera framing track across 0..totalDurationSec if empty.\n  - previz_update: edit segment cameraTrack keyframes ([{t, pos:[x,y,z], target:[x,y,z], focalMm, rollDeg, ease}] — use ease:\"step\" for hard cuts at sub-shot boundaries), actorTracks ({[partName]: [{t, visible, offset:[dx,dy,dz], pos:[x,y,z], rotDeg:[rx,ry,rz], scale, ease:\"step\"|\"smooth\"|\"linear\"}]}), shadeMode (clay|shaded|depth|wire), lightingPreset, lightAzimuth, lightElevation, lightIntensity, showGrid, or record renders (data.addRender, setAsFirstFrame, attachAsRef).\n  - previz_render: render the segment's 3D previz headlessly via Three.js to PNG (data.mode:\"image\", data.style:clay|shaded|depth|wire, data.timeSec) or full-segment MP4/WebM animatic video (data.mode:\"video\"), persist under media/previz/, and optionally attach as reference / first frame.\n- Multi-ref Asset Gallery, 3 Media Libraries & Placeholder Assets (global_asset_upsert / chapter_asset_upsert / generate_asset_audio):\n  - Assets are organized into 3 media libraries: **image** (character/scene/prop/style/image), **audio** (audioProfile.role: voice|bgm|sfx), and **video** (videoRole: ref_clip|motion_ref|vfx_plate|generated).\n  - Audio assets carry structured audioProfile (role, provider: auto|breeze|deepseek_tts|mosstts|suno|yue2|manual, durationSec, loopable, useCloud; voice: characterId/voicePresetId/voiceMode/refAudioPath/instruction/sampleLine/speed/deepseekVoice; bgm: styleTags/negativeTags/lyrics/title/bpm/instrumental/vocalGender/format; sfx: sfxCategory), audio prompt targets (category:\"audio\": suno, yue2, udio, breeze_tts, deepseek_tts, elevenlabs_voice, elevenlabs_sfx, stable_audio, custom_audio), and multi-version audio refGallery (master/voice_sample/take/dry/mix/stem/ref).\n  - generate_asset_audio: generate audio directly into a global or chapter audio asset using Breeze TTS 2 (local/cloud), DeepSeek official TTS (cloud), MOSS-TTS-Nano, Suno MCP (cloud), or YuE2 (local/cloud).\n  - Supports refGallery + incremental addRefs/removeRefPaths. Creating an asset WITHOUT mediaPath/importSrcPath creates a placeholder asset waiting for media (response includes isPlaceholder:true); agents can fill it later via importSrcPath / addRefs / generate_asset_image / generate_asset_audio.\n- Cross-Work MTNode Asset Library Sync (asset_library_list / sync_to_asset_library / import_from_asset_library):\n  - sync_to_asset_library: idempotently syncs work assets (global + chapter, optional data.includeGenerated:true) into MTNode's shared Asset Library under 导演台作品/<workName>/<全局素材|第XX幕 ...>/<类型>/.\n  - asset_library_list: browse/search MTNode's shared Asset Library (data.filter, data.category, data.type).\n  - import_from_asset_library: copy library asset(s) (data.libraryAssetId / libraryAssetIds / libraryRel) into a work's global or chapter asset list (true self-contained file copy; optional data.activateInAllChapters).\n- Segment Takes & Post-Processing (shot_add_take / shot_update_take / postprocess_take): tracks pipeline stage (raw|upscaled|interpolated|upscaled_interp|alt|final), auto suffixes (1#, 2#, 2x, 2x_2#, 2x_interp), parentTakeId, and runs real video_upscale/video_interp locally or via cloud compute (data.useCloud:true).\n- Audio Studio (audio_studio_get / voice_list / voice_bind / voice_clone / voice_design / music_suno_action / generate_asset_audio / generate_bgm):\n  - Unified Voice Studio (Breeze TTS 2, MOSS-TTS-Nano, DeepSeek TTS, cloud TTS, shared Bailian/MiniMax/Ark Seed Audio 1.5) & Music Studio (Suno MCP with quota/library/adopt/extend/weirdness/styleWeight/previewFirst, ACE-Flash, ACE-Step 1.5, YuE2).\n  - voice_bind binds voice fields onto a character/audio asset; voice_clone & voice_design invoke Bailian CLI; music_suno_action runs data.op: quota|library|adopt|extend.\n  - Note: Cost-incurring cloud/credit MCP actions (paid video/image/TTS/Suno/adopt/extend/cloud-compute/voice_clone/voice_design/LLM) require confirmation via a persistent dialog inside MTNode; rejecting returns rejectedByUser:true.\n- UI Sync (refresh_ui): reload Director work list & active work from disk and re-render the UI; supports workId, chapterId, shotId, data.tab (global|chapter|nle|info), data.chapterSubTab (storyboard|audio|nle), data.audioStudioTab (voice|music), data.globalMode (dashboard|docs|assets|settings), data.switchView:true, data.refreshBackends:true.\n\nAutonomous zero-human pipeline:\n1. list_engines → inspect available video/image/TTS/BGM backends & models.\n2. create_work → global_doc_upsert (master_plan + iron_rules) → global_asset_upsert (importSrcPath or generate_asset_image).\n3. chapter_create (activateAllGlobal:true) → shot_batch_upsert (segments with subShots) → shot_validate_prompt → shot_set_refs.\n4. (Optional) sculta_spec → previz_build → previz_update (camera keyframes) → previz_render (clay/depth PNG or camera video).\n5. generate_shot_image / generate_shot_video / generate_shot_tts / generate_bgm → qa_take / extract_last_frame → shot_select_take.\n6. timeline_sync_shots → timeline_edit (ops: add_clip|update_clip|move_clip|trim_clip|split_clip|delete_clip|ripple_delete|add_track|update_track|set_mix).\n7. render_final (MP4+SRT via FFmpeg) and/or export_nle (jianying/fcpxml/otio/edl/srt).",
+      "family": "director",
+      "source": "dsh/gateway/director-plugin.mjs",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "description": "Director op.",
+            "enum": [
+              "list_works",
+              "get_work",
+              "get_work_brief",
+              "create_work",
+              "update_work",
+              "delete_work",
+              "open_work_folder",
+              "inspect_work_folder",
+              "import_work_folder",
+              "work_dashboard_update",
+              "sync_work_files",
+              "prefs_get",
+              "prefs_update",
+              "global_doc_upsert",
+              "global_doc_delete",
+              "global_asset_upsert",
+              "global_asset_delete",
+              "asset_library_list",
+              "sync_to_asset_library",
+              "import_from_asset_library",
+              "chapter_create",
+              "chapter_update",
+              "chapter_delete",
+              "chapter_doc_upsert",
+              "chapter_doc_delete",
+              "chapter_asset_upsert",
+              "chapter_asset_delete",
+              "chapter_activate_global",
+              "chapter_effective_context",
+              "shot_upsert",
+              "shot_batch_upsert",
+              "shot_delete",
+              "shot_set_refs",
+              "shot_validate_prompt",
+              "shot_add_take",
+              "shot_update_take",
+              "shot_select_take",
+              "postprocess_take",
+              "sculta_spec",
+              "previz_build",
+              "previz_update",
+              "previz_render",
+              "spec_update",
+              "prompt_target_upsert",
+              "prompt_target_delete",
+              "generate_target_prompt",
+              "timeline_get",
+              "timeline_sync_shots",
+              "timeline_edit",
+              "extract_last_frame",
+              "render_final",
+              "export_nle",
+              "list_engines",
+              "audio_studio_get",
+              "voice_list",
+              "voice_bind",
+              "voice_clone",
+              "voice_design",
+              "music_suno_action",
+              "generate_asset_image",
+              "generate_asset_audio",
+              "generate_shot_image",
+              "generate_shot_video",
+              "generate_shot_tts",
+              "generate_bgm",
+              "qa_take",
+              "canvas_sync",
+              "refresh_ui"
+            ]
+          },
+          "workId": {
+            "type": "string",
+            "description": "Work ID."
+          },
+          "chapterId": {
+            "type": "string",
+            "description": "Chapter ID."
+          },
+          "shotId": {
+            "type": "string",
+            "description": "Shot ID."
+          },
+          "docId": {
+            "type": "string",
+            "description": "Doc ID."
+          },
+          "assetId": {
+            "type": "string",
+            "description": "Asset ID."
+          },
+          "takeId": {
+            "type": "string",
+            "description": "Take ID."
+          },
+          "detail": {
+            "type": "string",
+            "description": "Detail.",
+            "enum": [
+              "summary",
+              "standard",
+              "full"
+            ]
+          },
+          "data": {
+            "type": "object",
+            "description": "Payload.",
+            "additionalProperties": true
+          },
+          "ops": {
+            "type": "array",
+            "description": "Batch ops.",
+            "items": {
+              "type": "object",
+              "additionalProperties": true
+            }
+          },
+          "options": {
+            "type": "object",
+            "description": "Options.",
+            "additionalProperties": true
           }
         },
         "required": [
@@ -2702,6 +3085,22 @@
       "kind": "skill-list",
       "mimeType": "application/json",
       "description": "本机内置技能（名称 / 标题 / 描述 / 路径），供 mtnode://skill/{name} 使用。"
+    },
+    {
+      "uri": "mtnode://director/works",
+      "name": "director-works",
+      "title": "导演台作品列表",
+      "kind": "director-works",
+      "mimeType": "application/json",
+      "description": "列出全部导演台作品摘要、封面、统计与 WORK.md 路径（仅测试管理员 ms2308）。"
+    },
+    {
+      "uriTemplate": "mtnode://director/work/{workId}/brief",
+      "name": "director-work-brief",
+      "title": "导演台作品全局简报",
+      "kind": "director-work-brief",
+      "mimeType": "text/markdown",
+      "description": "按 P0→P1→P2 重要程度输出作品 WORK.md 总览与全局文件索引，低 Token 直取（仅测试管理员 ms2308）。"
     }
   ],
   "prompts": [

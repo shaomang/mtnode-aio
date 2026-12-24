@@ -3,13 +3,10 @@
 /**
  * video-prompt-skills-store.js
  * ─────────────────────────────────────────────────────────────────────────────
- * 视频提示词增强 Skill 持久化存储与内置/社区/用户三层汇总：
- *   1) 内置核心 + 社区精选 10 项视频提示词工程 Skill（细节补充 / 逻辑纠错 /
- *      电影运镜 / 分秒时间轴 / 音画同步 / 跨镜锚定 / MiniMax H3 / HappyWan /
- *      MAGI-2 & Seedance / 去 AI 味正向约束）；
- *   2) 自动扫描 MTNode 内置 mtnode-agent-skills/{video,film/prompt,film/storyboard}
- *      下的 SKILL.md（随版本自动更新，只读真源）；
- *   3) 用户自定义 Skill 与启停偏好永久落盘到 `%APPDATA%/pipeline-console/video-prompt-skills/`
+ * 视频提示词自检 Skill 持久化存储与精选/用户两层汇总：
+ *   1) 内置精简 9 项高信号「关注点提醒」Skill（5 通用 + 4 特定模型），
+ *      不教条、不设模板、不限制前沿模型发挥，只提醒容易忽略的盲点；
+ *   2) 用户自定义 Skill 与启停偏好永久落盘到 `%APPDATA%/pipeline-console/video-prompt-skills/`
  *      （user-skills.json + prefs.json，严禁写进应用安装目录，原子写盘）。
  */
 
@@ -36,207 +33,149 @@ const VALID_CATEGORIES = new Set([
   "custom",
 ]);
 
-/* ── 内置 + 社区精选视频提示词工程 Skill ───────────────────────────────────── */
+/* ── 内置高信号「关注点提醒」自检 Skill（5 通用 + 4 特定模型）────────────────── */
 const BUILTIN_VIDEO_PROMPT_SKILLS = [
-  {
-    id: "vp-detail-enrichment",
-    name: "vp-detail-enrichment",
-    title: "画面细节与物理质感补充",
-    category: "detail",
-    targetModels: [],
-    priorityHint: "P1",
-    description:
-      "把空洞形容词（电影感/大片感/8K）替换为可渲染的主体动作、材质肌理、环境微动与前景/中景/背景纵深分层。",
-    content: [
-      "目标：将抽象概念转成摄影机可直接捕捉的物理视觉细节。",
-      "1. 剔除空洞热词：禁用或替换「电影感、8K、超高清、大片感、大师级、氛围拉满、epic、cinematic masterpiece」。",
-      "2. 主体微细节与物理接触：补充人物年龄/肤质毛孔/眼神光、衣料材质与风动褶皱、金属拉丝/水渍反光、手物接触的真实形变与重量反馈。",
-      "3. 空间纵深三层分工：明确前景遮挡物/虚化元素、中景核心主体与动作、远景空间结构及背景微动（浮尘、树叶微摇、车流散景、霓虹水影），避免静止背景导致模型漂移。",
-      "4. 数值化与可观测表现：用具体表现代替情绪词（不用「很紧张」，改写「下颌微绷、呼吸短促、指尖轻敲杯沿」）。",
-    ].join("\n"),
-    source: "builtin",
-  },
   {
     id: "vp-logic-consistency-check",
     name: "vp-logic-consistency-check",
-    title: "物理与时空逻辑纠错",
+    title: "时空物理与逻辑自洽",
     category: "logic",
     targetModels: [],
     priorityHint: "P0",
-    description:
-      "排查光照时间冲突、多运镜打架、动作塞爆时长、动作未闭合截断、穿模与图生视频参考冲突等硬伤。",
+    description: "留意是否存在时段/光源矛盾、相互打架的运镜意图，或违背物理常识的动作跳跃。",
     content: [
-      "目标：消除物理、时空与叙事逻辑矛盾（高严重度问题优先标 P0）。",
-      "1. 时段与光源自洽：检查是否存在「正午烈日却写柔和月光」「全黑室内却出现无来源太阳光斑」等矛盾。",
-      "2. 运镜互斥检查：禁止同一镜头叠加冲突运镜（如同时 handheld 剧烈晃动 + 慢速 Dolly In + Whip Pan + Zoom In）；一镜只保留一个主运动，或拆成带明确秒段的顺序阶段。",
-      "3. 动作密度 vs 时长预算：对照节点时长（如 5s 仅适合 1–2 个干净动作拍；多镜约 2.5s/镜）。若塞入过多连环剧情，建议精简或拆分时间轴。",
-      "4. 动作完成态：避免动作写到一半戛然而止，明确结果态（如「推门走入屋内并回身关门停稳」）。",
-      "5. 图生视频/首尾帧矛盾：若已接参考图或首尾帧，提醒删除提示词中凭空要求首帧不存在的物体或与底图冲突的风格更改。",
-      "6. 高崩坏风险预警：多人近身缠斗、手部特写快速穿插、长距离连续正面行走（易滑行）需给出降风险改写。",
-    ].join("\n"),
-    source: "builtin",
-  },
-  {
-    id: "vp-cinematography-camera",
-    name: "vp-cinematography-camera",
-    title: "电影运镜与布光词表",
-    category: "camera",
-    targetModels: [],
-    priorityHint: "P1",
-    description:
-      "用专业摄影语言规范景别（ECU/CU/MS/Wide）、机位高度、单主运镜轨迹、焦段景深、真实光源与 Kelvin 色温。",
-    content: [
-      "目标：用精准摄影语法取代模糊机位描写。",
-      "1. 景别与机位：明确起始景别（ECU / CU / MCU / MS / Wide）与高度（low angle / eye-level / high angle / overhead），区分 screen-left 与 screen-right（禁止写「人物左手边」）。",
-      "2. 机位移动 vs 光学变焦严格区分：Pan/Tilt/Zoom 机位固定仅转动或变焦；Dolly/Truck/Tracking/Crane 是摄影机物理位移，写明起止构图、方向与速度。",
-      "3. 焦段与景深：按意图配焦段与光圈（24mm 广角环境张力、35mm 纪实、50mm 自然人眼、85mm 人像浅景深 f/1.8 虚化）。",
-      "4. 真实布光与色温：写明场景内可见主光源 + 照射方向 + 光质（硬光/柔光/逆光轮廓 rim light/体积光）+ 色温 K 值（3200K 暖灯 / 5600K 日光 / 8500K 冷夜）。",
-    ].join("\n"),
-    source: "builtin",
-  },
-  {
-    id: "vp-timeline-pacing",
-    name: "vp-timeline-pacing",
-    title: "分秒时间轴与节奏编排",
-    category: "structure",
-    targetModels: [],
-    priorityHint: "P1",
-    description:
-      "按目标视频时长规划清晰的时间轴节拍（0–2s / 2–5s / Hard cut），保证起承转合完整收束。",
-    content: [
-      "目标：让时间推进可预测，避免前松后赶或中途突变。",
-      "1. 时长适配节拍：读取节点当前时长（duration / videoDuration）；4–6 秒推荐单镜一气呵成或两段微推进；8–15 秒用 `0–3s: … 3–6s: …` 编排清晰节拍；多镜头每镜约 2.5 秒。",
-      "2. 每拍写全四要素：景别/位置 + 主体动作 + 物理反馈/特效 + 镜头运动或切点（Hard cut / Match cut）。",
-      "3. 起止状态闭合：开场初始姿态明确，收尾留 0.5–1 秒稳定落幅，不把关键动作卡在最后一帧。",
-    ].join("\n"),
-    source: "builtin",
-  },
-  {
-    id: "vp-audio-foley-sync",
-    name: "vp-audio-foley-sync",
-    title: "原生音画同步与拟音设计",
-    category: "audio",
-    targetModels: [],
-    priorityHint: "P2",
-    description:
-      "为支持原生有声的模型补充环境声底、动作拟音与简短带引号台词，无声需求时显式关闭杂音。",
-    content: [
-      "目标：依据节点 audio 开关与题材配置清晰的声景指令。",
-      "1. 声画分层：1 条环境底噪（如雨声/风洞/咖啡馆低语）+ 1–2 条关键动作拟音（靴底踩碎积雪、玻璃轻碰、金属机械咔哒锁死）。",
-      "2. 对白与口型：仅在需要说话时写台词，必须用引号标明说话人与短句（约 2.5s 说完 1 句，≤6–10 字），前后留白；不需要对话时明确写 `no dialogue, no background music` 防幻觉。",
-      "3. 若节点关闭了音频生成（audio=false），不要堆砌纯音效词占用视觉权重。",
+      "关注点（仅在发现真实冲突时提醒，勿强行改写正常创意）：",
+      "- 光照与时段、室内外环境是否前后自洽（例如夜景无来由出现正午日光斑）。",
+      "- 同一镜内是否存在明显互斥的运动要求（如同时要求绝对静止与剧烈甩镜）。",
+      "- 若已提供首帧/尾帧或参考图，文字是否提出了与其构图或外观明显冲突的要求。",
     ].join("\n"),
     source: "builtin",
   },
   {
     id: "vp-consistency-anchor",
     name: "vp-consistency-anchor",
-    title: "跨镜角色与参考图锚定",
+    title: "主体与参考素材对齐",
     category: "consistency",
     targetModels: [],
     priorityHint: "P0",
-    description:
-      "规范多图/视频/音频参考映射（@Image1 / Picture 1）与「锁什么、不继承什么」边界，固定角色五官服饰与空间拓扑。",
+    description: "留意多参考图/视频/音频的指代是否清晰，避免角色或场景要素归属混淆。",
     content: [
-      "目标：防止换脸、服装变形、走廊方向翻转与参考图元素污染。",
-      "1. 身份锁（Identity Lock）：核心角色的脸型、发型、年龄感、关键服装饰品须固定表述，避免飘忽同义词。",
-      "2. 显式参考分工：有参考图或首尾帧时，明确标注各自职责（例如「图片1仅锁定人物面部与外套；图片2仅锁定室内布局；视频1仅参考步伐节奏，不继承其人物与光线」）。",
-      "3. 空间拓扑锁：写清门、窗、桌椅、光源相对画面的左右与前后位置，防止镜头微转后空间穿帮。",
-      "4. 排除不在场元素：参考图中出现但本镜不应入画的物体，显式写出避免出现。",
+      "关注点：",
+      "- 文中 `@引用` 与实际连入的参考素材职责是否清晰、没有张冠李戴。",
+      "- 多主体同框时，动作、表情与服饰描述能否让模型明确区分各自分属谁。",
+      "- 保留所有有效的 `@引用` 标记，不要无故删改。",
     ].join("\n"),
     source: "builtin",
   },
   {
-    id: "vp-model-minimax-h3",
-    name: "vp-model-minimax-h3",
-    title: "MiniMax H3 / Hailuo 专属适配",
-    category: "model",
-    targetModels: ["video_gen", "minimax-h3"],
-    priorityHint: "P0",
-    description:
-      "适配 MiniMax H3 / Hailuo 的高动态动词、括号运镜指令（[Dolly in] / [Pan left]）、FL2VA 首尾帧与动态静图闭合规则。",
+    id: "vp-timeline-pacing",
+    name: "vp-timeline-pacing",
+    title: "时长容量与节奏留白",
+    category: "structure",
+    targetModels: [],
+    priorityHint: "P1",
+    description: "对照目标时长，留意动作密度是否过满导致赶拍或截断，以及结尾是否有落幅空间。",
     content: [
-      "目标：针对 MiniMax H3（video_gen，支持 fl2va / r2v）最大化出片稳定性与运动表现。",
-      "1. 动能与括号指令：Hailuo / H3 对强动词及括号镜头标记响应极佳（如 `[Slow dolly in]`、`[Pan left]`、`[Tracking shot]`），主体动作宜紧凑有力，避免拖沓静态描写。",
-      "2. FL2VA（首尾帧）模式：两端已由图像锚定外观与构图时，正文重点写「两帧之间的运动路径与变化过程」，禁止重复改写与首尾帧矛盾的服装或景别。",
-      "3. 动态静图/无缝循环场景：若意图让静图微动循环，只让风、发丝、水流、光斑、衣角等介质小幅运动并强调「曝光恒定、主体五官手指锁死、结尾顺滑回到起始位置」。",
-      "4. R2V 多参考模式：严格只描述已连入参考槽位的主体/动作，语言凝练直给，减少多余抽象修饰。",
+      "关注点：",
+      "- 对照节点/片段目标时长：是否塞入了过多连环动作或转场，容易导致动作匆忙或中途截断。",
+      "- 关键动作的起止状态是否交代清楚，避免悬空戛然而止。",
+      "- 若用户偏好自然叙述而非时间戳，尊重其写法，不必强行套用分秒格式。",
     ].join("\n"),
     source: "builtin",
   },
   {
-    id: "vp-model-happywan",
-    name: "vp-model-happywan",
-    title: "千问 HappyWan / Wan 专属适配",
-    category: "model",
-    targetModels: ["happywan", "wan", "proc_video"],
-    priorityHint: "P0",
-    description:
-      "按 Wan / HappyWan 口径前置摄影标签（≤4个）、强化连续空间几何运镜与背景微动，适配 reference / edit / extend 模式。",
+    id: "vp-audio-foley-sync",
+    name: "vp-audio-foley-sync",
+    title: "声音意图与负面制约",
+    category: "audio",
+    targetModels: [],
+    priorityHint: "P1",
+    description: "原生有声默认开启；留意是否表达清楚了所需的声音氛围，以及无需旁白/配乐时的制约。",
     content: [
-      "目标：适配阿里千问 HappyWan（Wan 系 MoE 架构）与云端 proc_video 节点。",
-      "1. 前置摄影标签：开头优先放 2–4 个核心技术标签（如「低角度、中近景、50mm 浅景深、3200K 暖侧逆光」），随后按时间顺序展开单一清晰主动作。",
-      "2. 连续物理与环境微动：Wan 对物理光影与空间连续性敏感，必须补一处轻微环境动态（雨丝、尘埃、树影或反射光波），抑制纯静态背景的纹理漂移。",
-      "3. 模式匹配：",
-      "   - `reference` 多参考：明确多路图/音/视频各自控制维度；",
-      "   - `edit` 编辑模式：聚焦需要修改的局部，并声明「保持原视频其余构图、光影与节奏不变」；",
-      "   - `extend` 续写模式：从上一镜末尾动态自然延续动作与镜头；",
-      "   - `shot_type=multi` 多镜分镜：按镜号或 `0–3s / 3–6s` 给出硬切点与每镜画面。",
-      "4. Avoid 反向词移入 node.negativePrompt（若适用），不在正文中堆砌模糊形容词。",
+      "关注点：",
+      "- 当前视频生成默认开启原生声音。",
+      "- 如果本镜需要静谧感或不能出现解说/背景配乐，留意提示词或反向提示词中是否已明确制约（如无旁白、无BGM）。",
+      "- 如果有台词或标志性拟音，留意是否简短清晰、与当前时长匹配。",
+    ].join("\n"),
+    source: "builtin",
+  },
+  {
+    id: "vp-visual-clarity",
+    name: "vp-visual-clarity",
+    title: "视觉可感知性与焦点",
+    category: "detail",
+    targetModels: [],
+    priorityHint: "P2",
+    description: "留意是否存在过于抽象、难以被镜头观察到的表述，帮助聚焦最关键的画面变化。",
+    content: [
+      "关注点：",
+      "- 核心情绪或氛围是否至少有一处可感知的视觉/动作/光影线索承载，而非纯抽象概念。",
+      "- 是否有堆叠过多无关元素分散画面焦点的情况。",
+      "- 不要用生硬词表替换用户的自然文风，只在确实歧义或空洞时做轻量提醒。",
     ].join("\n"),
     source: "builtin",
   },
   {
     id: "vp-model-kling",
     name: "vp-model-kling",
-    title: "可灵 AI（Kling 4.5 / 4.0）专属适配",
+    title: "可灵 Kling 关注点",
     category: "model",
     targetModels: ["kling", "kling-video", "proc_video"],
     priorityHint: "P0",
-    description:
-      "按可灵 Kling 4.5 / 4.0 口径强化主运镜控制、首尾帧平滑衔接、多模态参考一致性与原生音画提示词。",
+    description: "针对可灵系列，留意主运镜是否清晰、首尾帧过渡是否合理、原声保留意图是否冲突。",
     content: [
-      "目标：适配可灵 AI（Kling 4.5 Preview / Kling 4.0 / Kling 4.0 Flash）与云端 proc_video 节点。",
-      "1. 单一清晰主运镜与时序：5 秒短镜聚焦一个主要镜头运动（推/拉/摇/移/环绕），10–30 秒长镜按 `0–3s / 3–8s / …` 分拍组织，保证动作完整落幅。",
-      "2. 图生视频与首尾帧：已接首帧/尾帧图时，不要重复描写首帧已有静态外观，重点描写从首帧到尾帧之间的物理运动轨迹、微表情、衣料/光影动态。",
-      "3. 多模态全能参考（omni_ref_video）：清晰指代主体与参考角色，保持各参考图/视频间色调、透视与运动节奏一致。",
-      "4. 音画协同：需要原生声效或对白时，直接在提示词中用精确声音/语气描写驱动（避免同时要求相互矛盾的保留原声与全新配音）。",
+      "关注点（可灵 Kling）：",
+      "- 主运动意图清晰度：一镜内尽量有清晰主轴，避免互搏的复合运镜描述。",
+      "- 图生/首尾帧模式：重点聚焦帧间运动变化与物理衔接，避免重复改写首帧已有的静态外观。",
+      "- 声音策略：留意「保留参考视频原声」与正文新配音/音效要求之间是否存在冲突。",
     ].join("\n"),
     source: "builtin",
   },
   {
-    id: "vp-model-magi2-seedance",
-    name: "vp-model-magi2-seedance",
-    title: "MAGI-2 / Seedance 电影分镜适配",
+    id: "vp-model-happywan",
+    name: "vp-model-happywan",
+    title: "千问 HappyWan / Wan 关注点",
     category: "model",
-    targetModels: ["magi-2", "seedance", "proc_video"],
+    targetModels: ["happywan", "wan", "proc_video"],
     priorityHint: "P0",
-    description:
-      "用结构化开场形态声明 + 模块化 SCELA 分块 + 正向硬锁（POSITIVE LOCKS）发挥 MAGI-2（最高30s/原生音画）的电影叙事力。",
+    description: "针对 HappyWan / Wan，留意任务模式对齐、空间连续性微动与反向词归位。",
     content: [
-      "目标：适配 MAGI-2（Native V2 / Ark 首尾帧，4–30s，固定 1080p）与 Seedance 风格叙事。",
-      "1. 首句形态声明：开头第一句必须明确镜头形态，例如「连续一镜到底（Single continuous shot），不切镜」或「多镜头电影蒙太奇（Multi-shot cinematic sequence），快节奏硬切」，防止模型误判剪碎或死板不切。",
-      "2. SCELA 结构化分块：按「[主体与动作] + [镜头语言] + [光影色彩] + [物理反馈/氛围] + [原生声音]」分段组织，30 秒内按约 2.5–4 秒一个动作 beat 写时间轴。",
-      "3. 正向约束替代否定：少写「不要出现」，改用正面锁定语句（例如「画面中仅此两人，无路人入画」「写实皮肤纹理与真实胶片颗粒，绝非 3D CG 质感」）。",
-      "4. 充分利用原生音频（videoAudio）：在音轨意图句中明确环境音、拟音与短对白。",
+      "关注点（HappyWan / Wan）：",
+      "- 若处于 edit / extend / reference 等不同任务模式，提示词是否与该模式语义一致。",
+      "- 纯静态画面易产生纹理微漂，留意是否需要一处自然的轻微环境动态。",
+      "- 明确不想出现的元素（含声音制约）更适合放进 negativePrompt，减少正文负向堆叠。",
     ].join("\n"),
     source: "builtin",
   },
   {
-    id: "vp-negative-guardrails",
-    name: "vp-negative-guardrails",
-    title: "去 AI 味与正向防崩约束",
-    category: "qc",
-    targetModels: [],
-    priorityHint: "P1",
-    description:
-      "清理空洞 AI 套话、多指/五官融化/频闪风险句式，把无效否定词转写为可控的正向物理约束。",
+    id: "vp-model-seedance",
+    name: "vp-model-seedance",
+    title: "即梦 Seedance / MAGI-2 关注点",
+    category: "model",
+    targetModels: ["seedance", "magi-2", "jimeng", "proc_video"],
+    priorityHint: "P0",
+    description: "针对 Seedance / MAGI-2，留意单镜/多镜意图声明与长时长内的叙事节奏推进。",
     content: [
-      "目标：消除「塑料感 CG 味」与常见生成崩坏诱因。",
-      "1. 清洗空泛词汇：删改「完美双手 perfect hands」「绝美惊艳」「极致细腻」等无效安慰词。",
-      "2. 风险动作收敛：如涉及快速手部细活或远景群像，建议调整景别或让手部有明确握持支点（插兜、握杯、扶栏杆）以防六指畸变。",
-      "3. 抑制亮度泵动与塑料皮肤：需要写实人像时建议补写真实光源衰减、轻微皮肤纹理与自然暗部噪点；防闪烁用「恒定光照与稳定影调」。",
-      "4. 过载瘦身：若单镜塞入超过 6 个互相抢注意力的背景物体，建议删繁就简保留视觉焦点。",
+      "关注点（Seedance / MAGI-2）：",
+      "- 涉及长时长（10–30s）时，留意是希望「一镜到底」还是「多镜切换」，避免歧义导致误切或死板。",
+      "- 留意画面、动作与原生声音意图是否相互配合。",
+      "- 少用冗长禁止清单，关键约束尽量正面表达清晰。",
+    ].join("\n"),
+    source: "builtin",
+  },
+  {
+    id: "vp-model-minimax-h3",
+    name: "vp-model-minimax-h3",
+    title: "MiniMax H3 / Hailuo 关注点",
+    category: "model",
+    targetModels: ["video_gen", "minimax-h3"],
+    priorityHint: "P0",
+    description: "针对 MiniMax H3 / Hailuo，留意 FL2VA 首尾帧衔接、R2V 参考边界与动作自然闭合。",
+    content: [
+      "关注点（MiniMax H3 / Hailuo）：",
+      "- FL2VA（首尾帧）模式下，重点描述两帧间的变化路径，避免与两端图像外观冲突。",
+      "- 若目标为微动循环/动态静图，留意是否保持曝光稳定并在结尾自然回归起始状态。",
+      "- R2V 模式下，确认正文只依赖实际接入的参考槽位，避免悬空指代。",
     ].join("\n"),
     source: "builtin",
   },
@@ -469,15 +408,14 @@ function writePrefs(dataDir, prefs) {
 function listSkills(opts) {
   const o = opts && typeof opts === "object" ? opts : {};
   const dataDir = String(o.dataDir || "");
-  const appRoot = String(o.appRoot || __dirname);
   const prefs = dataDir ? readPrefs(dataDir) : { disabled: {} };
   const disabledMap = prefs.disabled || {};
 
+  // 右侧自检 Skill 列表仅保留精选高信号关注点 + 用户自定义，不再注入冗余通用教程
   const builtins = BUILTIN_VIDEO_PROMPT_SKILLS.map((s) => Object.assign({}, s));
-  const mtnodeBuiltins = scanMtnodeBuiltinSkills(appRoot);
   const users = readUserSkills(dataDir);
 
-  const combined = [...builtins, ...mtnodeBuiltins, ...users].map((s) =>
+  const combined = [...builtins, ...users].map((s) =>
     Object.assign({}, s, {
       enabled: !disabledMap[s.id],
     }),

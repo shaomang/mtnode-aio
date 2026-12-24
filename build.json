@@ -47,6 +47,10 @@
     /* 云端视频生成 API 引擎（HappyWan / MAGI-2 / 自定义视频 API）：main.js 顶层 require 它，
        漏进白名单 = 打包后 Cannot find module './video-api.js'。 */
     "video-api.js",
+    /* 中国境内 6 大云端语音（TTS）提供商 + MiniMax 官方 MCP 统一适配层：main.js 顶层 require 它。 */
+    "tts-api.js",
+    /* 官方云平台 CLI 统一适配层（百炼 bl / 火山方舟 arkcli / MiniMax mmx / 腾讯云 tccli）： */
+    "cloud-cli-platforms.js",
     /* 远程 Streamable HTTP MCP 公共核心（AES-256-GCM 凭据 / OAuth 2.1 / 真流式上传）：
        kling-mcp.js 与 aigc-mcp-platforms.js 依赖它，漏进白名单 = 打包后报错缺模块。 */
     "remote-mcp-core.js",
@@ -79,6 +83,9 @@
     /* 导演台（Director Console · 镜台，仅测试管理员 ms2308）：main.js 顶层 require。 */
     "director-store.js",
     "director-media.js",
+    "director-agent.js",
+    "director-sculta.js",
+    "vendor/sculta/**",
     "shots-cache.js",
     "apps-store.js",
     /* Standalone 独立应用体系：原生 .exe 启动器生成 / 宿主桥接 / 独立 AI 内核 / 独立 Electron 进程入口。
@@ -201,6 +208,13 @@
     "h3/**",
     /* MOSS-Music 本地音乐理解（kind mossmusic）：主进程宿主 + 控制台窗 + 预加载桥。 */
     "moss-music/**",
+    /* UMS 系列 5 个原生 C++ 音频插件及共享宿主 / 控制台 UI */
+    "music-common/**",
+    "ace-flash/**",
+    "ace-step/**",
+    "stem-sep/**",
+    "audio-restore/**",
+    "audio-midi/**",
     /* MOSS-TTS-Nano 内置语音（状态栏 TTS 开关）：主进程宿主随包；随包脚手架 */
     "moss-tts/**",
     /* DeepSeek 云端语音（节点 deepseek_tts / deepseek_asr + 状态栏两颗按钮的云端档）： */
@@ -558,6 +572,31 @@
         "manifest.json",
         "!**/__pycache__/**"
       ]
+    },
+    {
+      "from": "ace-flash-pack",
+      "to": "ace-flash-pack",
+      "filter": ["scripts/**", "steps.json", "manifest.json"]
+    },
+    {
+      "from": "ace-step-pack",
+      "to": "ace-step-pack",
+      "filter": ["scripts/**", "steps.json", "manifest.json"]
+    },
+    {
+      "from": "stem-sep-pack",
+      "to": "stem-sep-pack",
+      "filter": ["scripts/**", "steps.json", "manifest.json"]
+    },
+    {
+      "from": "audio-restore-pack",
+      "to": "audio-restore-pack",
+      "filter": ["scripts/**", "steps.json", "manifest.json"]
+    },
+    {
+      "from": "audio-midi-pack",
+      "to": "audio-midi-pack",
+      "filter": ["scripts/**", "steps.json", "manifest.json"]
     },
     {
       /* MOSS-TTS-Nano 内置 TTS 脚手架：serve.py 工作进程 + 上游 ONNX 推理代码（已打 */

@@ -74,6 +74,8 @@ function resolveKlingMcpEndpoint(provider) {
 
 const VIDEO_PROVIDER_TYPES = new Set([
   "video_happywan",
+  "video_bailian_mcp",
+  "video_minimax_mcp",
   "video_kling_mcp",
   "video_libtv_mcp",
   "video_runninghub_mcp",
@@ -86,6 +88,8 @@ const VIDEO_PROVIDER_TYPES = new Set([
 ]);
 
 const MCP_VIDEO_PROVIDER_TYPES = new Set([
+  "video_bailian_mcp",
+  "video_minimax_mcp",
   "video_kling_mcp",
   "video_libtv_mcp",
   "video_runninghub_mcp",
@@ -100,6 +104,8 @@ function isMcpVideoProviderType(t) {
 }
 
 const AIGC_MCP_STRATEGY_BY_TYPE = {
+  video_bailian_mcp: "bailian_mcp",
+  video_minimax_mcp: "minimax_mcp",
   video_libtv_mcp: "libtv_mcp",
   video_runninghub_mcp: "runninghub_mcp",
   video_vidu_mcp: "vidu_mcp",

@@ -80,6 +80,16 @@ const PLUGIN_REPAIR_SKILLS = {
   mossmusic: "moss-music-install",
   "moss-music": "moss-music-install",
   moss_music: "moss-music-install",
+  aceflash: "ace-flash-local-install",
+  "ace-flash-local": "ace-flash-local-install",
+  acestep: "ace-step-local-install",
+  "ace-step-local": "ace-step-local-install",
+  stemsep: "stem-sep-local-install",
+  "stem-sep-local": "stem-sep-local-install",
+  audiorestore: "audio-restore-local-install",
+  "audio-restore-local": "audio-restore-local-install",
+  audiomidi: "audio-midi-local-install",
+  "audio-midi-local": "audio-midi-local-install",
 };
 
 /* 插件 id / kind → 打开它自己控制台窗的 preload 桥方法名（「打开控制台看日志」用） */
@@ -112,6 +122,16 @@ const PLUGIN_REPAIR_CONSOLE = {
   mossmusic: "mossmusicOpen",
   "moss-music": "mossmusicOpen",
   moss_music: "mossmusicOpen",
+  aceflash: "aceflashOpen",
+  "ace-flash-local": "aceflashOpen",
+  acestep: "acestepOpen",
+  "ace-step-local": "acestepOpen",
+  stemsep: "stemsepOpen",
+  "stem-sep-local": "stemsepOpen",
+  audiorestore: "audiorestoreOpen",
+  "audio-restore-local": "audiorestoreOpen",
+  audiomidi: "audiomidiOpen",
+  "audio-midi-local": "audiomidiOpen",
 };
 
 /* 插件 id / kind → 修完之后该调的「该服务自己的重启入口」与卡片刷新口。
@@ -292,6 +312,46 @@ const PLUGIN_REPAIR_SERVICE_BASE = {
     card: "refreshMossMusicPluginCard",
     cards: ["moss-music"],
   },
+  aceflash: {
+    label: "ACE Music V1 Flash",
+    resident: true,
+    start: "aceflashStart",
+    stop: "aceflashStop",
+    status: "aceflashStatus",
+    cards: ["ace-flash-local"],
+  },
+  acestep: {
+    label: "ACE-Step 1.5",
+    resident: true,
+    start: "acestepStart",
+    stop: "acestepStop",
+    status: "acestepStatus",
+    cards: ["ace-step-local"],
+  },
+  stemsep: {
+    label: "音频分轨分离",
+    resident: true,
+    start: "stemsepStart",
+    stop: "stemsepStop",
+    status: "stemsepStatus",
+    cards: ["stem-sep-local"],
+  },
+  audiorestore: {
+    label: "Apollo 音质修复",
+    resident: true,
+    start: "audiorestoreStart",
+    stop: "audiorestoreStop",
+    status: "audiorestoreStatus",
+    cards: ["audio-restore-local"],
+  },
+  audiomidi: {
+    label: "MuScriptor 音频转 MIDI",
+    resident: true,
+    start: "audiomidiStart",
+    stop: "audiomidiStop",
+    status: "audiomidiStatus",
+    cards: ["audio-midi-local"],
+  },
 };
 
 /* 与 PLUGIN_REPAIR_SKILLS 同一套别名口径：主进程报 id 还是报 kind 都接得住 */
@@ -313,6 +373,11 @@ const PLUGIN_REPAIR_SERVICE = (function expandPluginRepairService() {
     blender: ["blender", "blender-local", "blender-mcp"],
     pet: ["pet", "bongochat", "bongo-cat", "deskpet"],
     mossmusic: ["mossmusic", "moss-music", "moss_music", "moss-music-local"],
+    aceflash: ["aceflash", "ace-flash", "ace-flash-local"],
+    acestep: ["acestep", "ace-step", "ace-step-local"],
+    stemsep: ["stemsep", "stem-sep", "stem-sep-local", "audio_stem_sep"],
+    audiorestore: ["audiorestore", "audio-restore", "audio-restore-local", "audio_restore"],
+    audiomidi: ["audiomidi", "audio-midi", "audio-midi-local", "audio_to_midi"],
   };
   const out = {};
   for (const key of Object.keys(alias)) {

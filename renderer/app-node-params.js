@@ -447,6 +447,14 @@ const NP_KEY_DOC = {
   videoEnhancePrompt: "提示词增强（true / false，原生 V2 模式生效）",
   videoSeed: "随机种子（-1 为随机）",
   videoExtraParams: "附加 JSON 参数（合并入自定义视频请求体）",
+  /* ── 云端语音生成（proc_tts） ── */
+  ttsVoice: "音色 ID（预设或声音复刻自定义 ID）",
+  ttsSpeed: "语速（0.5–2.0，默认 1.0）",
+  ttsVolume: "音量（0.1–2.0，默认 1.0）",
+  ttsPitch: "音调（-12–12，默认 0）",
+  ttsEmotion: "情绪 / 语气指令（可选）",
+  ttsFormat: "音频输出格式：mp3 | wav",
+  ttsExtraParams: "附加 JSON 参数（自定义语音 API 合并到请求体）",
   /* ── 视频后处理 ── */
   scale: "超分倍率：2 / 4",
   targetLongSide: "目标长边像素 1280–7680",

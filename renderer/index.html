@@ -63,6 +63,19 @@
       <span class="logo-warn-txt" id="logoWarnTxt"></span>
     </button>
     <div class="tb-end">
+      <button id="btnPlugins" class="corner mini btn-ico btn-plugins" data-shortcut="J" aria-label="插件">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6.2 2.6v2.2H4.4A1.4 1.4 0 0 0 3 6.2v1.6h2.2v2.4H3v1.6A1.4 1.4 0 0 0 4.4 13.2h1.8v2.2h2.4v-2.2h1.6A1.4 1.4 0 0 0 11.6 11.8V10.2H9.4V7.8h2.2V6.2A1.4 1.4 0 0 0 10.2 4.8H8.6V2.6H6.2z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/></svg>
+        <span class="btn-ico-txt" data-i18n="插件">插件</span>
+      </button>
+      <button type="button" id="btnAssets" class="corner mini btn-ico btn-assets" data-shortcut="L" aria-label="素材库">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.4l5.4 2.8L8 8 2.6 5.2 8 2.4z" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linejoin="round"/><path d="M2.6 8.2L8 11l5.4-2.8" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/><path d="M2.6 11L8 13.8 13.4 11" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" opacity=".8"/></svg>
+        <span class="btn-ico-txt" data-i18n="素材库">素材库</span>
+      </button>
+      <button type="button" id="btnPerf" class="corner mini btn-ico btn-perf" aria-label="性能">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.2 12.6a6.4 6.4 0 1 1 11.6 0" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><path d="M8 8.6l3.2-3.1" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/><path d="M8 12.6h3.4" fill="none" stroke="currentColor" stroke-width="1.15" stroke-linecap="round" opacity=".7"/><path d="M8 12.6H4.6" fill="none" stroke="currentColor" stroke-width="1.15" stroke-linecap="round" opacity=".7"/></svg>
+        <span class="btn-ico-txt" data-i18n="性能">性能</span>
+      </button>
+      <span class="tb-end-sep" aria-hidden="true"></span>
       <button type="button" id="btnShowcase" class="corner mini btn-stack btn-showcase" data-i18n-title="展示区：浏览社区节点参数、提示词与作品成果（P2P 分享）" title="展示区：浏览社区节点参数、提示词与作品成果（P2P 分享）" aria-label="展示区">
         <svg class="btn-stack-ico" viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2.4" width="5.2" height="4.8" rx="1" fill="none" stroke="currentColor" stroke-width="1.25"/><rect x="8.8" y="2.4" width="5.2" height="6.8" rx="1" fill="none" stroke="currentColor" stroke-width="1.25"/><rect x="2" y="8.8" width="5.2" height="4.8" rx="1" fill="none" stroke="currentColor" stroke-width="1.25"/><rect x="8.8" y="10.8" width="5.2" height="2.8" rx=".9" fill="none" stroke="currentColor" stroke-width="1.25"/></svg>
         <span class="btn-stack-txt" data-i18n="展示区">展示区</span>
@@ -100,14 +113,10 @@
         </svg>
         <span class="btn-update-txt" data-i18n="更新">更新</span>
       </button>
-      <!-- 本轮提示去重：语言键的静态 title 与 aria-label 逐字相同（都是「切换为英文」）， -->
-      <button type="button" id="btnLang" class="corner mini btn-lang" aria-label="切换为英文">
-        <svg class="btn-lang-globe" viewBox="0 0 16 16" aria-hidden="true">
-          <circle cx="8" cy="8" r="6.2" fill="none" stroke="currentColor" stroke-width="1.35"/>
-          <ellipse cx="8" cy="8" rx="2.55" ry="6.2" fill="none" stroke="currentColor" stroke-width="1.2"/>
-          <path d="M1.8 8h12.4M3.1 4.8h9.8M3.1 11.2h9.8" fill="none" stroke="currentColor" stroke-width="1.2"/>
-        </svg>
-        <span class="btn-lang-badge" id="btnLangBadge">中</span>
+      <span class="tb-end-sep" aria-hidden="true"></span>
+      <button id="btnSettings" class="corner mini btn-ico btn-settings" aria-label="设置">
+        <svg class="btn-settings-ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M6.4 2.6h3.2l.4 1.5 1.4.8 1.5-.3 1.6 2.8-1.1 1.1v1.6l1.1 1.1-1.6 2.8-1.5-.3-1.4.8-.4 1.5H6.4l-.4-1.5-1.4-.8-1.5.3L1.5 10.2l1.1-1.1V7.5L1.5 6.4l1.6-2.8 1.5.3 1.4-.8.4-1.5z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/><circle cx="8" cy="8" r="2" fill="none" stroke="currentColor" stroke-width="1.25"/></svg>
+        <span class="btn-ico-txt" data-i18n="设置">设置</span>
       </button>
     </div>
   </div>
@@ -136,60 +145,61 @@
       <svg class="tb-view-ico" viewBox="0 0 16 16" aria-hidden="true"><rect x="1.8" y="5.6" width="12.4" height="8" rx="1.2" fill="none" stroke="currentColor" stroke-width="1.25"/><path d="M2.2 5.6l1.8-2.8h9.2l-1.4 2.8M6.6 2.8L5.2 5.6M9.8 2.8L8.4 5.6" fill="none" stroke="currentColor" stroke-width="1.15" stroke-linejoin="round"/></svg>
       <span class="tb-view-txt" data-i18n="导演台">导演台</span>
     </button>
-    <span class="sep"></span>
-    <button id="btnUndo" class="corner mini btn-ico" aria-label="撤销">
+    <span class="sep tb-view-sep"></span>
+    <button id="btnUndo" class="corner mini btn-ico tb-wf-only" aria-label="撤销">
       <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.2 6.2h6.2a3.4 3.4 0 1 1 0 6.8H7.2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/><path d="M5.6 3.6L3 6.2l2.6 2.6" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
       <span class="btn-ico-txt" data-i18n="撤销">撤销</span>
     </button>
-    <button id="btnRedo" class="corner mini btn-ico" aria-label="重做">
+    <button id="btnRedo" class="corner mini btn-ico tb-wf-only" aria-label="重做">
       <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M12.8 6.2H6.6a3.4 3.4 0 1 0 0 6.8H8.8" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/><path d="M10.4 3.6L13 6.2l-2.6 2.6" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
       <span class="btn-ico-txt" data-i18n="重做">重做</span>
     </button>
     <!-- 复制：就地完整克隆选中节点（Ctrl+D）—— 等同复制 + 粘贴，落点在源节点右下各一格； -->
     <!-- duplicateNodesBeside() -->
-    <button id="btnDupNode" class="corner mini btn-ico" aria-label="复制">
+    <button id="btnDupNode" class="corner mini btn-ico tb-wf-only" aria-label="复制">
       <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="5.8" y="2.4" width="7.8" height="8.8" rx="1.2" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M10.2 13.6H3.6a1.2 1.2 0 0 1-1.2-1.2V5.4" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>
       <span class="btn-ico-txt" data-i18n="复制">复制</span>
     </button>
-    <button id="btnFit" class="corner mini btn-ico" data-shortcut="Space" aria-label="居中">
+    <button id="btnFit" class="corner mini btn-ico tb-wf-only" data-shortcut="Space" aria-label="居中">
       <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 5.2V2.5H5.2M10.8 2.5h2.7V5.2M13.5 10.8v2.7H10.8M5.2 13.5H2.5V10.8" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/><rect x="5.2" y="5.2" width="5.6" height="5.6" rx="1" fill="none" stroke="currentColor" stroke-width="1.25"/></svg>
       <span class="btn-ico-txt" data-i18n="居中">居中</span>
     </button>
-    <button id="btnGroup" class="corner mini btn-ico" aria-label="组">
+    <button id="btnGroup" class="corner mini btn-ico tb-wf-only" aria-label="组">
       <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2.4" y="3.2" width="7.2" height="5.6" rx="1" fill="none" stroke="currentColor" stroke-width="1.25" stroke-dasharray="2 1.4"/><rect x="6.4" y="7" width="7.2" height="5.6" rx="1" fill="none" stroke="currentColor" stroke-width="1.3"/></svg>
       <span class="btn-ico-txt" data-i18n="组">组</span>
     </button>
-    <button id="btnWrapSuper" class="corner mini btn-ico" aria-label="节点层">
+    <button id="btnWrapSuper" class="corner mini btn-ico tb-wf-only" aria-label="节点层">
       <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2.2" y="2.2" width="11.6" height="11.6" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.25"/><rect x="4.2" y="4.2" width="7.6" height="7.6" rx="1" fill="none" stroke="currentColor" stroke-width="1.15" opacity=".85"/><path d="M5.6 8h4.8M8 5.6v4.8" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>
       <span class="btn-ico-txt" data-i18n="节点层">节点层</span>
     </button>
-    <button id="btnAutoLayout" class="corner mini btn-ico" aria-label="排版">
+    <button id="btnAutoLayout" class="corner mini btn-ico tb-wf-only" aria-label="排版">
       <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2.4" y="2.4" width="4.4" height="4.4" rx=".8" fill="none" stroke="currentColor" stroke-width="1.25"/><rect x="9.2" y="2.4" width="4.4" height="4.4" rx=".8" fill="none" stroke="currentColor" stroke-width="1.25"/><rect x="2.4" y="9.2" width="4.4" height="4.4" rx=".8" fill="none" stroke="currentColor" stroke-width="1.25"/><rect x="9.2" y="9.2" width="4.4" height="4.4" rx=".8" fill="none" stroke="currentColor" stroke-width="1.25"/></svg>
       <span class="btn-ico-txt" data-i18n="排版">排版</span>
     </button>
     <!-- 查找：等价于 Ctrl+F 的全局搜索浮层（renderer/app-search.js），放在「排版」与「隐藏线」之间 -->
-    <button id="btnFind" class="corner mini btn-ico" aria-label="查找">
+    <button id="btnFind" class="corner mini btn-ico tb-wf-only" aria-label="查找">
       <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.4" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M10.3 10.3l3.3 3.3" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
       <span class="btn-ico-txt" data-i18n="查找">查找</span>
     </button>
-    <button id="btnHideWires" class="corner mini btn-ico" data-shortcut="D" aria-label="隐藏线" aria-pressed="false">
+    <button id="btnHideWires" class="corner mini btn-ico tb-wf-only" data-shortcut="D" aria-label="隐藏线" aria-pressed="false">
       <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.4 12.4c3.6 0 3.2-8.8 6.8-8.8h4.4" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><path d="M3 2.8l10.2 10.4" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
       <span class="btn-ico-txt" data-i18n="隐藏线">隐藏线</span>
     </button>
     <!-- 简略：画布不再加载任何图像 / 视频预览、不铺节点层封面 —— 本地视频模型（H3 等） -->
-    <button id="btnLean" class="corner mini btn-ico" aria-label="简略" aria-pressed="false">
+    <button id="btnLean" class="corner mini btn-ico tb-wf-only" aria-label="简略" aria-pressed="false">
       <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2.4" y="3.4" width="11.2" height="9.2" rx="1.4" fill="none" stroke="currentColor" stroke-width="1.25"/><path d="M3 12.6L13 3.4" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/><path d="M5.2 6.6h1.6M8.6 6.6h2.2M5.2 9.2h4.4" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linecap="round"/></svg>
       <span class="btn-ico-txt" data-i18n="简略">简略</span>
     </button>
-    <input id="wfName" class="fn-search tb-wfname" type="text" data-i18n-placeholder="画布名称…" placeholder="画布名称…" style="display:none">
-    <span class="sep"></span>
-    <button id="btnNewWf" class="corner mini btn-ico" aria-label="新建">
+    <input id="wfName" class="fn-search tb-wfname tb-wf-only" type="text" data-i18n-placeholder="画布名称…" placeholder="画布名称…" style="display:none">
+    <span class="sep tb-wf-only"></span>
+    <button id="btnNewWf" class="corner mini btn-ico tb-wf-only" aria-label="新建">
       <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3.2v9.6M3.2 8h9.6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
       <span class="btn-ico-txt" data-i18n="新建">新建</span>
     </button>
     <!-- 画布下拉：原生 <select> 的 option 里塞不进图标，而研究类画布要带一枚橙色研究图标，
          所以整颗下拉改成自绘（按钮 + 列表），外观与旧的 .wf-select 保持一致。 -->
-    <div class="wf-pick" id="wfPick">
+    <span class="tb-rs-label tb-rs-only" data-i18n="项目">项目</span>
+    <div class="wf-pick tb-wf-rs-only" id="wfPick">
       <button type="button" id="wfPickBtn" class="wf-select wf-pick-btn" aria-haspopup="listbox" aria-expanded="false" data-i18n-title="打开画布" title="打开画布">
         <span class="wf-pick-ico" id="wfPickIco" hidden></span>
         <span class="wf-pick-name" id="wfPickName"></span>
@@ -197,52 +207,36 @@
       </button>
       <div class="wf-pick-menu" id="wfPickMenu" role="listbox" hidden></div>
     </div>
-    <button id="btnRenameWf" class="corner mini btn-ico" aria-label="改名">
+    <button id="btnRenameWf" class="corner mini btn-ico tb-wf-only" aria-label="改名">
       <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M9.4 3.4l3.2 3.2L5.6 13.6H2.4v-3.2L9.4 3.4z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M8.2 4.6l3.2 3.2" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"/></svg>
       <span class="btn-ico-txt" data-i18n="改名">改名</span>
     </button>
-    <button id="btnImport" class="corner mini btn-ico" aria-label="导入">
+    <button id="btnImport" class="corner mini btn-ico tb-wf-only" aria-label="导入">
       <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.8v8M5.2 8.2L8 11l2.8-2.8" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/><path d="M3 11.2v1.6c0 .7.6 1.2 1.2 1.2h7.6c.7 0 1.2-.5 1.2-1.2v-1.6" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
       <span class="btn-ico-txt" data-i18n="导入">导入</span>
     </button>
-    <button id="btnExport" class="corner mini btn-ico" aria-label="导出">
+    <button id="btnExport" class="corner mini btn-ico tb-wf-only" aria-label="导出">
       <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 10.8V2.8M5.2 5.4L8 2.6l2.8 2.8" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/><path d="M3 11.2v1.6c0 .7.6 1.2 1.2 1.2h7.6c.7 0 1.2-.5 1.2-1.2v-1.6" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
       <span class="btn-ico-txt" data-i18n="导出">导出</span>
     </button>
-    <button id="btnDelWf" class="corner mini btn-ico btn-del-wf" aria-label="删除">
+    <button id="btnDelWf" class="corner mini btn-ico btn-del-wf tb-wf-only" aria-label="删除">
       <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.4 4.6h9.2M6.2 4.6V3.5h3.6v1.1M5.2 4.6l.6 8h4.4l.6-8" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>
       <span class="btn-ico-txt" data-i18n="删除">删除</span>
     </button>
-    <span class="sep"></span>
-    <button id="btnPlugins" class="corner mini btn-ico btn-plugins" data-shortcut="J" aria-label="插件">
-      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6.2 2.6v2.2H4.4A1.4 1.4 0 0 0 3 6.2v1.6h2.2v2.4H3v1.6A1.4 1.4 0 0 0 4.4 13.2h1.8v2.2h2.4v-2.2h1.6A1.4 1.4 0 0 0 11.6 11.8V10.2H9.4V7.8h2.2V6.2A1.4 1.4 0 0 0 10.2 4.8H8.6V2.6H6.2z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/></svg>
-      <span class="btn-ico-txt" data-i18n="插件">插件</span>
-    </button>
-    <button type="button" id="btnTools" class="corner mini btn-ico btn-tools" data-shortcut="K" aria-label="工具库">
+    <span class="sep tb-wf-only"></span>
+    <button type="button" id="btnTools" class="corner mini btn-ico btn-tools tb-wf-only" data-shortcut="K" aria-label="工具库">
       <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6.1 6.2V4.7c0-.7.5-1.2 1.2-1.2h1.4c.7 0 1.2.5 1.2 1.2v1.5" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/><path d="M2.5 6.2h11c.8 0 1.4.6 1.4 1.4v5.1c0 .8-.6 1.4-1.4 1.4h-11c-.8 0-1.4-.6-1.4-1.4V7.6c0-.8.6-1.4 1.4-1.4z" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linejoin="round"/><path d="M1.1 9.1h13.8" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M6.7 8.2h2.6v1.9H6.7z" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linejoin="round"/></svg>
       <span class="btn-ico-txt" data-i18n="工具库">工具库</span>
     </button>
-    <button type="button" id="btnWorkflows" class="corner mini btn-ico btn-workflows" aria-label="工作流">
+    <button type="button" id="btnWorkflows" class="corner mini btn-ico btn-workflows tb-wf-only" aria-label="工作流">
       <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2.4" y="2.6" width="11.2" height="7.4" rx="1.2" fill="none" stroke="currentColor" stroke-width="1.25"/><rect x="4.6" y="4.8" width="2.6" height="2.2" rx=".5" fill="none" stroke="currentColor" stroke-width="1.1"/><rect x="8.8" y="4.8" width="2.6" height="2.2" rx=".5" fill="none" stroke="currentColor" stroke-width="1.1"/><path d="M5.9 7v1.4h4.2V7" fill="none" stroke="currentColor" stroke-width="1.05" stroke-linecap="round"/><path d="M4.4 12.2h7.2" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
       <span class="btn-ico-txt" data-i18n="工作流">工作流</span>
     </button>
-    <button type="button" id="btnAssets" class="corner mini btn-ico btn-assets" data-shortcut="L" aria-label="素材库">
-      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.4l5.4 2.8L8 8 2.6 5.2 8 2.4z" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linejoin="round"/><path d="M2.6 8.2L8 11l5.4-2.8" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/><path d="M2.6 11L8 13.8 13.4 11" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" opacity=".8"/></svg>
-      <span class="btn-ico-txt" data-i18n="素材库">素材库</span>
-    </button>
-    <button type="button" id="btnPerf" class="corner mini btn-ico btn-perf" aria-label="性能">
-      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.2 12.6a6.4 6.4 0 1 1 11.6 0" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><path d="M8 8.6l3.2-3.1" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/><path d="M8 12.6h3.4" fill="none" stroke="currentColor" stroke-width="1.15" stroke-linecap="round" opacity=".7"/><path d="M8 12.6H4.6" fill="none" stroke="currentColor" stroke-width="1.15" stroke-linecap="round" opacity=".7"/></svg>
-      <span class="btn-ico-txt" data-i18n="性能">性能</span>
-    </button>
-    <button id="btnStore" class="corner mini btn-ico btn-store" aria-label="工坊">
+    <button id="btnStore" class="corner mini btn-ico btn-store tb-wf-only" aria-label="工坊">
       <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.6 6.2L4 3.2h8l1.4 3" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M3 6.2h10v6.2c0 .6-.5 1.1-1.1 1.1H4.1c-.6 0-1.1-.5-1.1-1.1V6.2z" fill="none" stroke="currentColor" stroke-width="1.25"/><path d="M6.2 9.2h3.6" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"/></svg>
       <span class="btn-ico-txt" data-i18n="工坊">工坊</span>
     </button>
-    <span class="sep"></span>
-    <button id="btnSettings" class="corner mini btn-ico btn-settings" aria-label="设置">
-      <svg class="btn-settings-ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M6.4 2.6h3.2l.4 1.5 1.4.8 1.5-.3 1.6 2.8-1.1 1.1v1.6l1.1 1.1-1.6 2.8-1.5-.3-1.4.8-.4 1.5H6.4l-.4-1.5-1.4-.8-1.5.3L1.5 10.2l1.1-1.1V7.5L1.5 6.4l1.6-2.8 1.5.3 1.4-.8.4-1.5z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/><circle cx="8" cy="8" r="2" fill="none" stroke="currentColor" stroke-width="1.25"/></svg>
-      <span class="btn-ico-txt" data-i18n="设置">设置</span>
-    </button>
+    <div id="directorTopbarSlot" class="dr-tb-slot tb-dr-only"></div>
   </div>
 </header>
 
@@ -847,6 +841,7 @@
 <script src="app-nodes.js"></script>
 <script src="nodes/net-node.js"></script>
 <script src="nodes/audio-music-nodes.js"></script>
+<script src="nodes/music-studio-nodes.js"></script>
 <script src="nodes/video-postproc.js"></script>
 <script src="nodes/remotion-node.js"></script>
 <!-- 节点层「运行本层」（renderer/app-super-run.js）：节点头部 ↪ 左侧那颗 ▶， -->
@@ -1055,7 +1050,12 @@
 <!-- 导演台（Director Console · 镜台，仅测试管理员 ms2308）：内核 / 引擎桥 / 后半程视图 / 主界面 -->
 <script src="director-core.js"></script>
 <script src="app-director-engine.js"></script>
+<script src="app-director-nle.js"></script>
+<script src="app-director-mcp.js"></script>
 <script src="app-director-studio.js"></script>
+<script src="app-director-audio.js"></script>
+<script type="module" src="vendor/three/three-bridge.mjs"></script>
+<script src="app-director-previz.js"></script>
 <script src="app-director.js"></script>
 </body>
 </html>

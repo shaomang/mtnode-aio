@@ -247,26 +247,31 @@
     const pad = 28;
     const gapMain = 120;
     const gapCross = 58;
+    const splitNodeLines = (lbl) => String(lbl || "").split(/<br\s*\/?>|\\n|\n/i);
     const size = new Map();
     for (const n of g.nodes) {
-      const w = Math.max(84, Math.min(300, textWidth(n.label, 14) + 28));
-      const h = n.shape === "diamond" ? 62 : 44;
+      const lines = splitNodeLines(n.label);
+      const maxLineW = Math.max(...lines.map((ln) => textWidth(ln, 13.5)), 60);
+      const w = Math.max(88, Math.min(360, maxLineW + 30));
+      const h = n.shape === "diamond"
+        ? Math.max(62, lines.length * 18 + 28)
+        : Math.max(44, lines.length * 18 + 20);
       size.set(n.id, { w, h });
     }
     const crossTotal = (arr) =>
-      arr.reduce((s, n) => s + size.get(n.id).h, 0) + gapCross * Math.max(0, arr.length - 1);
+      arr.reduce((s, n) => s + (horizontal ? size.get(n.id).h : size.get(n.id).w), 0) + gapCross * Math.max(0, arr.length - 1);
     const maxCross = Math.max(...[...groups.values()].map(crossTotal), 0);
     const pos = new Map();
     let mainCursor = pad;
     for (const [l, arr] of [...groups.entries()].sort((a, b) => a[0] - b[0])) {
-      const mainSize = Math.max(...arr.map((n) => size.get(n.id).w));
+      const mainSize = Math.max(...arr.map((n) => (horizontal ? size.get(n.id).w : size.get(n.id).h)));
       const total = crossTotal(arr);
       let start = pad + (maxCross - total) / 2;
       for (const n of arr) {
         const s = size.get(n.id);
         if (horizontal) pos.set(n.id, { x: mainCursor, y: start, w: s.w, h: s.h });
         else pos.set(n.id, { x: start, y: mainCursor, w: s.w, h: s.h });
-        start += s.h + gapCross;
+        start += (horizontal ? s.h : s.w) + gapCross;
       }
       mainCursor += mainSize + gapMain;
     }
@@ -353,12 +358,12 @@
           .map(([k, v]) => `${k}="${v}"`)
           .join(" ")} fill="${esc(th.node)}" stroke="${esc(th.nodeStroke)}" stroke-width="1.3"/>`,
       );
-      const lines = String(n.label).split(/\\n|\n/);
-      const lh = 17;
+      const lines = String(n.label).split(/<br\s*\/?>|\\n|\n/i);
+      const lh = 18;
       const startY = p.y + p.h / 2 - ((lines.length - 1) * lh) / 2 + 5;
       lines.forEach((ln, i) => {
         boxes.push(
-          `<text x="${p.x + p.w / 2}" y="${startY + i * lh}" font-size="14" text-anchor="middle" fill="${esc(
+          `<text x="${p.x + p.w / 2}" y="${startY + i * lh}" font-size="13.5" text-anchor="middle" fill="${esc(
             th.ink,
           )}" font-family="var(--ui-font, system-ui)">${esc(ln)}</text>`,
         );

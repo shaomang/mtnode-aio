@@ -758,6 +758,22 @@
           "description": "低成本 One-Shot 搭建可运行画布工作流、显式批量容器与可复用节点层（含端口速查、标准 JSON 模板与验收协议）。",
           "path": "mtnode/workflow-design/SKILL.md",
           "version": ""
+        },
+        {
+          "id": "director",
+          "name": "mtnode-director",
+          "title": "MTNode 导演台全流程自主制作",
+          "description": "通过 mtnode_director MCP 工具从零完成作品创建、全局文档与铁律撰写、素材库构建、章节激活、结构化分镜提示词校验、真实图/视/音生成、Take 质检、多轨时间轴剪辑到成片 MP4 与 NLE 工程导出的全自动闭环。",
+          "path": "mtnode/director/SKILL.md",
+          "version": "1.0.0",
+          "tags": [
+            "导演台",
+            "MCP",
+            "分镜",
+            "剪辑",
+            "自动化"
+          ],
+          "menu": "user"
         }
       ]
     },

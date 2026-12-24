@@ -2420,6 +2420,25 @@ function filePeekStopAudio() {
       waveStopPlayback(el);
     } catch (_) {}
   }
+  /* 同步停止并释放 <video>/<audio> 原生媒体元素，避免关闭预览窗或切换文件后仍在后台播放 */
+  if (host && typeof host.querySelectorAll === "function") {
+    const mediaEls = host.querySelectorAll("video, audio");
+    for (let i = 0; i < mediaEls.length; i++) {
+      const m = mediaEls[i];
+      if (!m) continue;
+      try { if (typeof m.pause === "function") m.pause(); } catch (_) {}
+      try {
+        if (typeof m.querySelectorAll === "function") {
+          const srcs = m.querySelectorAll("source");
+          for (let j = 0; j < srcs.length; j++) {
+            try { srcs[j].remove(); } catch (_) {}
+          }
+        }
+        if (typeof m.removeAttribute === "function") m.removeAttribute("src");
+        if (typeof m.load === "function") m.load();
+      } catch (_) {}
+    }
+  }
 }
 
 /* 空态（不存在 / 太大 / 二进制 / 空文件）：原因直接写进卡片，提示条不重复一遍 */

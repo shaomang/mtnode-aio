@@ -374,6 +374,18 @@
        backend_plugin_route:mossmusic。 */
     "moss-music": "mossmusicInstall",
     mossmusic: "mossmusicInstall",
+    /* UMS 系列 5 个原生 C++ 音频插件（aceflash / acestep / stemsep / audiorestore / audiomidi）：
+       漏了会掉进窗口插件 appPluginsInstall 并报 backend_plugin_route:<kind>。 */
+    "ace-flash-local": "aceflashInstall",
+    aceflash: "aceflashInstall",
+    "ace-step-local": "acestepInstall",
+    acestep: "acestepInstall",
+    "stem-sep-local": "stemsepInstall",
+    stemsep: "stemsepInstall",
+    "audio-restore-local": "audiorestoreInstall",
+    audiorestore: "audiorestoreInstall",
+    "audio-midi-local": "audiomidiInstall",
+    audiomidi: "audiomidiInstall",
   };
   /* id → 选安装目录的桥 / 启动安装的桥（窗口插件与桌宠用它们自己的那两条） */
   function installApiOf(id) {

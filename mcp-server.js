@@ -68,6 +68,7 @@ const TOOL_OPS = {
   mtnode_vision: { op: "vision", family: "canvas", write: false },
   mtnode_db: { op: "db", family: "db", write: true },
   mtnode_manifest: { op: "manifest", family: "manifest", write: true },
+  mtnode_director: { op: "director", family: "director", write: true },
   mtnode_facts: { op: "facts", family: "facts", write: true },
   mtnode_assets: { op: "asset", family: "asset", write: true },
   mtnode_screenshot: { op: "shot", family: "shot", write: true },
@@ -117,6 +118,7 @@ function createMcpHost(o) {
   const devRun = typeof o.dev === "function" ? o.dev : null;
   const media = o.media && typeof o.media.run === "function" ? o.media : null;
   const mediaRead = typeof o.mediaRead === "function" ? o.mediaRead : null;
+  const directorRead = typeof o.directorRead === "function" ? o.directorRead : null;
   const sessionBridge = o.sessionBridge || null;
   const sessionGate = typeof o.sessionGate === "function" ? o.sessionGate : null;
   const log = typeof o.log === "function" ? o.log : () => {};
@@ -511,6 +513,10 @@ function createMcpHost(o) {
         if (baseHash) params.baseHash = baseHash;
         return jobs.call(op, name, params, meta);
       }
+      if (op.family === "director") {
+        const dirMeta = Object.assign({}, meta, { timeoutMs: 600000 });
+        return callRenderer(op.op, params, dirMeta);
+      }
       if (op.family === "tool") {
         if (target) params.canvas = target;
         return callRenderer(op.op, params, meta);
@@ -766,6 +772,19 @@ function createMcpHost(o) {
       const body = await callRenderer("skillBody", { name: decodeURIComponent(m[1]) }, meta);
       const text = typeof body === "string" ? body : safeJson(body);
       return { uri: u, mimeType: "text/markdown", text };
+    }
+    if (u === "mtnode://director/works") {
+      if (!directorRead) throw mcpFail(-32603, "导演台只读桥不可用");
+      const data = await directorRead("works");
+      if (data && data.ok === false) throw mcpFail(-32001, data.error || "无权访问导演台");
+      return { uri: u, mimeType: "application/json", text: local(data) };
+    }
+    m = /^mtnode:\/\/director\/work\/([^/]+)\/brief$/.exec(u);
+    if (m) {
+      if (!directorRead) throw mcpFail(-32603, "导演台只读桥不可用");
+      const data = await directorRead("brief", decodeURIComponent(m[1]));
+      if (data && data.ok === false) throw mcpFail(-32001, data.error || "无权访问作品简报");
+      return { uri: u, mimeType: "text/markdown", text: String((data && data.markdown) || "") };
     }
     throw mcpFail(-32602, "未知资源 URI：" + u);
   }

@@ -272,6 +272,17 @@
     return handleManifestToolEvent({ id: frame.id, action: p.action, params: p }, null, wf, replyToMcp);
   }
 
+  async function mcpHandleDirector(frame) {
+    const p = Object.assign({}, frame.params || {});
+    if (typeof handleDirectorToolEvent !== "function") {
+      const err = "导演台 MCP 执行桥未加载（renderer/app-director-mcp.js）";
+      reply(frame.id, { ok: false, error: err }, err);
+      return;
+    }
+    const replyToMcp = (result, error) => reply(frame.id, result, error);
+    return handleDirectorToolEvent({ id: frame.id, action: p.action, params: p }, null, null, replyToMcp);
+  }
+
   async function mcpHandleFacts(frame) {
     const p = Object.assign({}, frame.params || {});
     const ref = String(p.canvas || "").trim();
@@ -441,6 +452,8 @@
             return mcpHandleDb(frame, runKey);
           case "manifest":
             return mcpHandleManifest(frame);
+          case "director":
+            return mcpHandleDirector(frame);
           case "facts":
             return mcpHandleFacts(frame);
           case "asset":

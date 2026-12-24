@@ -44,6 +44,7 @@ const fs = require("fs");
 const { StringDecoder } = require("string_decoder");
 const { launchDetached } = require("./main-exec-launch.js");
 const videoApi = require("./video-api.js");
+const ttsApi = require("./tts-api.js");
 /* 可灵与各 AIGC 平台 MCP 客户端均按需懒加载：启动 0 ms / 未配置用户 0 KB 内存 */
 let _klingMcpInst = null;
 function getKlingMcp() {
@@ -121,6 +122,18 @@ async function syncSunoPreviewProxy(force) {
     return { ok: false, error: (err && err.message) || String(err) };
   }
 }
+let _cloudCliHubInst = null;
+function getCloudCliHub() {
+  if (!_cloudCliHubInst) {
+    const mod = require("./cloud-cli-platforms.js");
+    _cloudCliHubInst = mod.createCloudCliHub({
+      dataDir: () => APP_DATA_ROOT,
+      openExternal: (u) => shell.openExternal(u),
+      onWarn: (msg) => errLog("[cloud-cli] " + msg),
+    });
+  }
+  return _cloudCliHubInst;
+}
 let _aigcMcpHubInst = null;
 function getAigcMcpHub() {
   if (!_aigcMcpHubInst) {
@@ -129,6 +142,7 @@ function getAigcMcpHub() {
       dataDir: () => APP_DATA_ROOT,
       openExternal: (u) => shell.openExternal(u),
       onWarn: (msg) => errLog("[aigc-mcp] " + msg),
+      cloudCliHub: getCloudCliHub(),
     });
   }
   return _aigcMcpHubInst;
@@ -149,15 +163,23 @@ const { createTrayNotify } = require("./main-tray-notify.js");
 const { createMiniChat } = require("./mini-chat-window.js");
 /* 导演台（Director Console · 镜台，仅测试管理员 ms2308）：存储层与 FFmpeg 导出层 */
 const { createDirectorStore } = require("./director-store.js");
+const { createDirectorAgent } = require("./director-agent.js");
+const directorCore = require("./renderer/director-core.js");
+const directorSculta = require("./director-sculta.js");
 let _directorMediaMod = null;
 const directorMedia = {
   get: () => (_directorMediaMod || (_directorMediaMod = require("./director-media.js"))),
+  resolveFfmpeg: (...a) => directorMedia.get().resolveFfmpeg(...a),
   ffmpegStatus: (...a) => directorMedia.get().ffmpegStatus(...a),
+  probeDurationSec: (...a) => directorMedia.get().probeDurationSec(...a),
   importMediaFile: (...a) => directorMedia.get().importMediaFile(...a),
+  saveBase64Media: (...a) => directorMedia.get().saveBase64Media(...a),
   extractLastFrame: (...a) => directorMedia.get().extractLastFrame(...a),
   buildContactSheet: (...a) => directorMedia.get().buildContactSheet(...a),
   renderTimeline: (...a) => directorMedia.get().renderTimeline(...a),
   exportNleBundle: (...a) => directorMedia.get().exportNleBundle(...a),
+  transcodeWebmToMp4: (...a) => directorMedia.get().transcodeWebmToMp4(...a),
+  sizeOfAspect: (...a) => directorMedia.get().sizeOfAspect(...a),
 };
 let miniChat = null;
 const trayNotify = createTrayNotify({
@@ -255,6 +277,12 @@ const { registerQaMediaIpc } = require("./main-qa-media.js");
 const { registerMossMusicIpc, shutdownMossMusicUiOnly } = require("./moss-music/main-moss-music.js");
 /* 本地音乐生成后端（YuE2）：退出时由 before-quit 收尾一并结束 */
 const { registerYueIpc, shutdownYueUiOnly } = require("./yue/main-yue.js");
+/* UMS 系列 5 个原生 C++ 音频插件（免 Python：CUDA 13 / CUDA 12 / Vulkan / CPU） */
+const { registerAceFlashIpc, shutdownAceFlashUiOnly } = require("./ace-flash/main-ace-flash.js");
+const { registerAceStepIpc, shutdownAceStepUiOnly } = require("./ace-step/main-ace-step.js");
+const { registerStemSepIpc, shutdownStemSepUiOnly } = require("./stem-sep/main-stem-sep.js");
+const { registerAudioRestoreIpc, shutdownAudioRestoreUiOnly } = require("./audio-restore/main-audio-restore.js");
+const { registerAudioMidiIpc, shutdownAudioMidiUiOnly } = require("./audio-midi/main-audio-midi.js");
 const { registerH3Ipc, shutdownH3UiOnly } = require("./h3/main-h3.js");
 const {
   refreshStaleLock: refreshMediaGenLock,
@@ -708,6 +736,17 @@ function mcp() {
       /* 只读媒体通道（mtnode_media）：ffprobe / ffmpeg / 语音运行时都在主进程，
          执行体就是上面那只 mcpMediaRead（与画布读取的媒体清册共用同一份探测缓存）。 */
       mediaRead: (action, params) => mcpMediaRead(action, params),
+      directorRead: (kind, id) => {
+        const st = directorStore();
+        if (kind === "works") return st.listProjects();
+        if (kind === "brief") {
+          const got = st.getProject(id);
+          if (!got.ok) return got;
+          const brief = directorCore.buildWorkBrief(got.project, got.projectDir, { includeContent: false });
+          return { ok: true, markdown: brief.markdown, brief: brief.index };
+        }
+        return { ok: false, error: "未知导演台资源：" + kind };
+      },
       /* 自用回环（见 applySelfLoop）：自己调自己走的是同一套 MCP 契约 */
       selfLoop: (cfg) => applySelfLoop(cfg),
     });
@@ -7429,6 +7468,8 @@ function checkProvider(provider) {
   const pType = String(provider.type || "");
   const isHappywan = pType === "video_happywan";
   const isMcpVideo =
+    pType === "video_bailian_mcp" ||
+    pType === "video_minimax_mcp" ||
     pType === "video_kling_mcp" ||
     pType === "video_libtv_mcp" ||
     pType === "video_runninghub_mcp" ||
@@ -7437,9 +7478,36 @@ function checkProvider(provider) {
     pType === "video_tapnow_mcp" ||
     pType === "video_updream_mcp";
   const isMcpMusic = pType === "music_suno_mcp";
-  if (!isHappywan && !isMcpVideo && !isMcpMusic && !String(provider.baseUrl || "").trim())
+  const isTtsProv = ttsApi.TTS_PROVIDER_TYPES.has(pType);
+  if (!isHappywan && !isMcpVideo && !isMcpMusic && !isTtsProv && !String(provider.baseUrl || "").trim())
     throw new Error(I18n.t("未配置接口地址（设置 · API/配置）"));
   if (isMcpVideo || isMcpMusic) return;
+  if (isTtsProv) {
+    if (typeof ttsApi.isCliFirstTtsMode === "function" && ttsApi.isCliFirstTtsMode(provider)) return;
+    if (pType === "tts_minimax_mcp") return;
+    if (pType === "tts_tencent") {
+      if (!String(provider.ttsSecretId || provider.secretId || "").trim() || !String(provider.apiKey || "").trim())
+        throw new Error(I18n.t("请先在「设置 · 语音模型」中填写腾讯云 SecretId 与 SecretKey"));
+      return;
+    }
+    if (pType === "tts_iflytek") {
+      if (!String(provider.ttsAppId || provider.appId || "").trim() || !String(provider.apiKey || "").trim() || !String(provider.ttsApiSecret || provider.apiSecret || "").trim())
+        throw new Error(I18n.t("请先在「设置 · 语音模型」中填写讯飞 AppID、API Key 与 API Secret"));
+      return;
+    }
+    if (pType === "tts_volc") {
+      if (!String(provider.ttsAppId || provider.appId || "").trim() || !String(provider.apiKey || "").trim())
+        throw new Error(I18n.t("请先在「设置 · 语音模型」中填写火山引擎 AppID 与 Access Key"));
+      return;
+    }
+    if (pType === "tts_custom" && !String(provider.baseUrl || "").trim()) {
+      throw new Error(I18n.t("未配置自定义语音接口地址 Base URL"));
+    }
+    if (pType !== "tts_custom" && !String(provider.apiKey || "").trim()) {
+      throw new Error(I18n.t("未配置 API Key（请在「设置 · 语音模型」中填写）"));
+    }
+    return;
+  }
   /* 中转服务（账号托管）：配置里只有占位串，真凭据是账号登录 token。
      余额耗尽（relay.blocked）在这里就给出可执行的错，别等上游回 402。 */
   if (String(provider.source || "") === RELAY_PROVIDER_SOURCE) {
@@ -7503,6 +7571,7 @@ async function apiCall({
   videos,
   audios,
   videoOpts,
+  ttsOpts,
   wfId,
   outName,
   nodeId,
@@ -7533,6 +7602,25 @@ async function apiCall({
   checkProvider(provider);
   /* 图像请求多一道余额闸（余额 > 0 但不够一张图）：只拦图像，文本照旧 */
   checkRelayImageQuota(provider, kind);
+  if (kind === "tts") {
+    return await ttsApi.callTtsApi(
+      {
+        provider,
+        kind,
+        model,
+        prompt,
+        ttsOpts,
+        wfId,
+        outName,
+        nodeId,
+      },
+      {
+        assetsDirForWf: (id) => assetDir(id || "default"),
+        apiKeyOf: providerAuthKey,
+        getCloudCliHub,
+      },
+    );
+  }
   if (kind === "video") {
     return await videoApi.callVideoApi(
       {
@@ -7790,6 +7878,9 @@ async function validateApiKey(provider) {
       }),
     };
   }
+  if (ttsApi.TTS_PROVIDER_TYPES.has(String(provider.type || ""))) {
+    return await ttsApi.validateTtsProviderKey(provider, providerAuthKey(provider), { getCloudCliHub });
+  }
   if (videoApi.VIDEO_PROVIDER_TYPES.has(String(provider.type || ""))) {
     return await videoApi.validateVideoProviderKey(provider, providerAuthKey(provider), {
     getKlingMcp,
@@ -7902,6 +7993,10 @@ async function listProviderModels(provider) {
   const p = provider || {};
   if (p.type === "music_suno_mcp") {
     return await getSunoMcp().listModels();
+  }
+  if (ttsApi.TTS_PROVIDER_TYPES.has(String(p.type || ""))) {
+    const res = ttsApi.listTtsProviderModels(p);
+    if (res) return res;
   }
   if (
     p.type === "video_happywan" ||
@@ -8094,6 +8189,78 @@ ipcMain.handle("video:tasks", async (e, p) => {
     }
     checkProvider(prov);
     return await videoApi.listHappywanTasks(prov, providerAuthKey(prov), p || {});
+  } catch (err) {
+    return { ok: false, error: (err && err.message) || String(err) };
+  }
+});
+
+ipcMain.handle("tts:voices", async (_e, p) => {
+  try {
+    const o = p && typeof p === "object" ? p : {};
+    const prov = o.provider || o.type || "tts_custom";
+    if (prov && typeof prov === "object" && typeof ttsApi.isCliFirstTtsMode === "function" && ttsApi.isCliFirstTtsMode(prov)) {
+      const cliVoices = await getCloudCliHub().listTtsVoices(prov, o.model).catch(() => null);
+      if (Array.isArray(cliVoices) && cliVoices.length) return { ok: true, voices: cliVoices, fromCli: true };
+    }
+    return { ok: true, voices: ttsApi.getVoicesForProvider(prov) };
+  } catch (err) {
+    return { ok: false, error: (err && err.message) || String(err) };
+  }
+});
+
+ipcMain.handle("ttsMcp:status", async (_e, p) => {
+  try {
+    const o = p && typeof p === "object" ? p : {};
+    const prov = o.provider || o || {};
+    return await ttsApi.getTtsMcpStatus(prov, providerAuthKey(prov), { getCloudCliHub });
+  } catch (err) {
+    return { ok: false, error: (err && err.message) || String(err) };
+  }
+});
+
+ipcMain.handle("ttsCli:install", async (_e, p) => {
+  try {
+    return await getCloudCliHub().installTtsCli(p || {});
+  } catch (err) {
+    return { ok: false, error: (err && err.message) || String(err) };
+  }
+});
+
+ipcMain.handle("ttsCli:login", async (_e, p) => {
+  try {
+    return await getCloudCliHub().loginTts(p || {});
+  } catch (err) {
+    return { ok: false, error: (err && err.message) || String(err) };
+  }
+});
+
+ipcMain.handle("ttsCli:cancelLogin", async (_e, p) => {
+  try {
+    return getCloudCliHub().cancelTtsLogin(p || {});
+  } catch (err) {
+    return { ok: false, error: (err && err.message) || String(err) };
+  }
+});
+
+ipcMain.handle("ttsCli:logout", async (_e, p) => {
+  try {
+    return await getCloudCliHub().logoutTts(p || {});
+  } catch (err) {
+    return { ok: false, error: (err && err.message) || String(err) };
+  }
+});
+
+ipcMain.handle("ttsCli:voiceClone", async (_e, p) => {
+  try {
+    return await getCloudCliHub().cloneTtsVoice(p || {});
+  } catch (err) {
+    return { ok: false, error: (err && err.message) || String(err) };
+  }
+});
+
+ipcMain.handle("ttsCli:voiceDesign", async (_e, p) => {
+  try {
+    return await getCloudCliHub().designTtsVoice(p || {});
   } catch (err) {
     return { ok: false, error: (err && err.message) || String(err) };
   }
@@ -9484,10 +9651,115 @@ function directorStore() {
     _directorStore = createDirectorStore({
       getDataDir: DATA,
       isAllowed: isDirectorAdmin,
+      trashItem: (p) => shell.trashItem(p),
       log: (line) => console.log(line),
     });
   }
   return _directorStore;
+}
+
+let _directorWatcher = null;
+let _directorWatchTimer = 0;
+let _directorWatchPendingWorkId = "";
+let _directorSelfWriteAt = 0;
+
+function markDirectorSelfWrite() {
+  _directorSelfWriteAt = Date.now();
+}
+
+function stopDirectorWatcher() {
+  if (_directorWatchTimer) {
+    clearTimeout(_directorWatchTimer);
+    _directorWatchTimer = 0;
+  }
+  if (_directorWatcher) {
+    try { _directorWatcher.close(); } catch (_) {}
+    _directorWatcher = null;
+  }
+  _directorWatchPendingWorkId = "";
+}
+
+function startDirectorWatcher() {
+  stopDirectorWatcher();
+  let dir = "";
+  try {
+    dir = path.join(DATA(), "director");
+    fs.mkdirSync(dir, { recursive: true });
+  } catch (_) {
+    return;
+  }
+  const onFsEvent = (_eventType, fname) => {
+    if (!fname) return;
+    const rel = String(fname).replace(/\\/g, "/");
+    if (rel.includes(".tmp.")) return;
+    const isIndex = rel === "index.json" || /(^|\/)index\.json$/i.test(rel);
+    const isProject = /(^|\/)project\.json$/i.test(rel);
+    if (!isIndex && !isProject) return;
+    const m = /(?:^|\/)projects\/([^/]+)\/project\.json$/i.exec(rel);
+    if (m && m[1]) _directorWatchPendingWorkId = m[1];
+    if (_directorWatchTimer) clearTimeout(_directorWatchTimer);
+    _directorWatchTimer = setTimeout(() => {
+      _directorWatchTimer = 0;
+      const workId = _directorWatchPendingWorkId;
+      _directorWatchPendingWorkId = "";
+      if (Date.now() - _directorSelfWriteAt < 650) return;
+      if (!isDirectorAdmin()) return;
+      try {
+        if (mainWin && !mainWin.isDestroyed()) {
+          mainWin.webContents.send("director:changed", {
+            workId: workId || "",
+            action: "fs_sync",
+            external: true,
+          });
+        }
+      } catch (_) {}
+    }, 250);
+  };
+  try {
+    _directorWatcher = fs.watch(dir, { recursive: true }, onFsEvent);
+  } catch (_) {
+    try {
+      _directorWatcher = fs.watch(dir, onFsEvent);
+    } catch (_) {
+      _directorWatcher = null;
+    }
+  }
+  if (_directorWatcher && typeof _directorWatcher.on === "function") {
+    _directorWatcher.on("error", () => {});
+  }
+}
+
+let _directorAgent = null;
+function directorAgent() {
+  if (!_directorAgent) {
+    _directorAgent = createDirectorAgent({
+      store: directorStore(),
+      media: directorMedia,
+      core: directorCore,
+      sculta: directorSculta,
+      assetLib: (method, args) => require("./assets-store.js").assetActorCall(
+        { kind: "mcp", name: "导演台" },
+        method,
+        Object.assign({ allowDefaultRoot: true }, args || {}),
+      ),
+      getDataDir: DATA,
+      appRoot: __dirname,
+      openFolder: async (dir) => {
+        if (!dir || !fs.existsSync(dir)) return { ok: false, error: "项目文件夹不存在：" + dir };
+        const err = await shell.openPath(dir);
+        return err ? { ok: false, error: String(err), path: dir } : { ok: true, path: dir };
+      },
+      onMutate: (info) => {
+        markDirectorSelfWrite();
+        try {
+          if (mainWin && !mainWin.isDestroyed()) {
+            mainWin.webContents.send("director:changed", info || {});
+          }
+        } catch {}
+      },
+    });
+  }
+  return _directorAgent;
 }
 
 function registerDirectorIpc() {
@@ -9509,11 +9781,246 @@ function registerDirectorIpc() {
     allowed: isDirectorAdmin(),
     account: currentAccount(),
   }));
+  ipcMain.handle("director:getPrefs", guard(() => directorStore().getPrefs()));
+  ipcMain.handle("director:savePrefs", guard((patch) => directorStore().savePrefs(patch)));
+  ipcMain.handle("director:scultaSpec", guard((opts) => directorSculta.getSpec(opts || {})));
+  ipcMain.handle(
+    "director:scultaBuild",
+    guard((p) => {
+      const o = p && typeof p === "object" ? p : {};
+      const pDir = o.projectId || o.workId ? directorStore().projectDir(o.projectId || o.workId) : "";
+      if (!pDir) return { ok: false, error: "缺少 projectId / workId" };
+      return directorSculta.buildPrevizScene({
+        scultaCode: o.scultaCode,
+        unit: o.unit,
+        strict: o.strict,
+        projectDir: pDir,
+        prefix: o.prefix || "previz",
+        renderPreviewPng: o.renderPreviewPng !== false,
+        previewSize: o.previewSize,
+        previewView: o.previewView,
+      });
+    }),
+  );
+  ipcMain.handle(
+    "director:readBinary",
+    guard((p) => {
+      const o = p && typeof p === "object" ? p : { path: p };
+      const rawPath = String(o.path || "").trim();
+      if (!rawPath) return { ok: false, error: "缺少文件路径" };
+      const abs = path.resolve(rawPath);
+      const isInside = (base, target) => {
+        if (!base) return false;
+        const b = path.resolve(base).toLowerCase();
+        const t = path.resolve(target).toLowerCase();
+        return t === b || t.startsWith(b + path.sep);
+      };
+      const roots = [path.join(DATA(), "director")];
+      if (o.workId || o.projectId) {
+        try {
+          const got = directorStore().getProject(o.workId || o.projectId);
+          if (got && got.ok && got.project && got.project.workspaceDir) roots.push(got.project.workspaceDir);
+          if (got && got.ok && got.projectDir) roots.push(got.projectDir);
+        } catch (_) {}
+      }
+      if (!roots.some((r) => isInside(r, abs))) {
+        return { ok: false, error: "禁止读取项目目录外的二进制文件", code: "E_FORBIDDEN_PATH" };
+      }
+      if (!fs.existsSync(abs) || !fs.statSync(abs).isFile()) {
+        return { ok: false, error: "文件不存在：" + abs };
+      }
+      const buf = fs.readFileSync(abs);
+      return { ok: true, path: abs, bytes: new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength) };
+    }),
+  );
+  ipcMain.handle(
+    "director:savePrevizVideo",
+    guard(async (p) => {
+      const o = p && typeof p === "object" ? p : {};
+      const pDir = directorStore().projectDir(o.projectId || o.workId);
+      const saved = directorMedia.saveBase64Media({
+        projectDir: pDir,
+        base64: o.base64,
+        ext: o.ext || "webm",
+        category: "previz",
+        prefix: o.prefix || "previz",
+      });
+      if (!saved || !saved.ok) return saved;
+      if (o.transcodeMp4 !== false && /\.webm$/i.test(saved.path)) {
+        const tc = await directorMedia.transcodeWebmToMp4({
+          dataDir: DATA(),
+          inputPath: saved.path,
+          fps: o.fps || 24,
+        });
+        if (tc && tc.ok && tc.path) {
+          return Object.assign({}, saved, {
+            path: tc.path,
+            name: path.basename(tc.path),
+            ext: path.extname(tc.path).toLowerCase(),
+            transcoded: !!tc.transcoded,
+            format: tc.format || "webm",
+          });
+        }
+      }
+      return saved;
+    }),
+  );
   ipcMain.handle("director:listProjects", guard(() => directorStore().listProjects()));
   ipcMain.handle("director:getProject", guard((id) => directorStore().getProject(id)));
-  ipcMain.handle("director:createProject", guard((p) => directorStore().createProject(p)));
-  ipcMain.handle("director:saveProject", guard((p) => directorStore().saveProject(p)));
-  ipcMain.handle("director:deleteProject", guard((id) => directorStore().deleteProject(id)));
+  ipcMain.handle("director:createProject", guard((p) => {
+    markDirectorSelfWrite();
+    const r = directorStore().createProject(p);
+    markDirectorSelfWrite();
+    return r;
+  }));
+  ipcMain.handle("director:saveProject", guard((p) => {
+    markDirectorSelfWrite();
+    const r = directorStore().saveProject(p);
+    markDirectorSelfWrite();
+    return r;
+  }));
+  ipcMain.handle("director:deleteProject", guard(async (arg) => {
+    markDirectorSelfWrite();
+    const r = await directorStore().deleteProject(arg);
+    markDirectorSelfWrite();
+    return r;
+  }));
+  ipcMain.handle(
+    "director:openFolder",
+    guard(async (p) => {
+      const o = p && typeof p === "object" ? p : { workId: p };
+      const id = String(o.workId || o.id || "").trim();
+      const dir = directorStore().projectDir(id);
+      if (!dir || !fs.existsSync(dir)) return { ok: false, error: "项目文件夹不存在：" + dir };
+      const err = await shell.openPath(dir);
+      return err ? { ok: false, error: String(err), path: dir } : { ok: true, path: dir };
+    }),
+  );
+  ipcMain.handle(
+    "director:inspectFolder",
+    guard((arg) => directorStore().inspectWorkFolder(typeof arg === "string" ? arg : arg && arg.dir)),
+  );
+  ipcMain.handle(
+    "director:importFolder",
+    guard((arg) => {
+      markDirectorSelfWrite();
+      const r = directorStore().importWorkFolder(Object.assign({}, arg || {}, { appRoot: __dirname }));
+      markDirectorSelfWrite();
+      return r;
+    }),
+  );
+  ipcMain.handle(
+    "director:resolveFile",
+    guard((arg) => {
+      const o = arg && typeof arg === "object" ? arg : { ref: arg };
+      const workId = String(o.workId || o.id || "").trim();
+      let rawRef = String(o.ref || "").trim();
+      if (!rawRef) return { ok: false, error: "缺少文件引用" };
+      rawRef = rawRef.replace(/^["'`]+|["'`]+$/g, "").trim();
+      if (/^file:\/\//i.test(rawRef)) {
+        try { rawRef = fileURLToPath(rawRef); } catch (_) {
+          rawRef = rawRef.replace(/^file:\/\/\/?/i, "");
+          try { rawRef = decodeURIComponent(rawRef); } catch (_) {}
+        }
+      }
+      rawRef = rawRef.split("#")[0].split("?")[0].trim();
+      if (!rawRef) return { ok: false, error: "缺少有效文件路径" };
+      const normRef = rawRef.replace(/\//g, path.sep);
+      const isFile = (pStr) => {
+        try { return !!pStr && fs.existsSync(pStr) && fs.statSync(pStr).isFile(); } catch (_) { return false; }
+      };
+      if (path.isAbsolute(normRef) && isFile(normRef)) {
+        return { ok: true, path: path.resolve(normRef) };
+      }
+
+      const workDir = workId ? directorStore().projectDir(workId) : "";
+      let wsDir = "";
+      let proj = null;
+      if (workId) {
+        const got = directorStore().getProject(workId);
+        if (got && got.ok && got.project) {
+          proj = got.project;
+          wsDir = String(proj.workspaceDir || "").trim();
+        }
+      }
+      const candidates = [];
+      if (wsDir) candidates.push(path.join(wsDir, normRef));
+      if (workDir) candidates.push(path.join(workDir, normRef));
+      if (wsDir) candidates.push(path.join(wsDir, path.basename(normRef)));
+      if (workDir) candidates.push(path.join(workDir, path.basename(normRef)));
+      for (const c of candidates) {
+        if (isFile(c)) return { ok: true, path: path.resolve(c) };
+      }
+
+      const baseLow = path.basename(normRef).toLowerCase();
+      const tailLow = rawRef.replace(/\\/g, "/").replace(/^\.\//, "").toLowerCase();
+      const checkMediaPath = (pStr) => {
+        if (!pStr || typeof pStr !== "string") return "";
+        const normP = pStr.replace(/\\/g, "/").toLowerCase();
+        if ((normP.endsWith("/" + tailLow) || normP === tailLow || path.basename(pStr).toLowerCase() === baseLow) && isFile(pStr)) {
+          return path.resolve(pStr);
+        }
+        return "";
+      };
+      if (proj) {
+        const allAssets = []
+          .concat((proj.global && proj.global.assets) || [])
+          .concat((proj.chapters || []).flatMap((ch) => ch.assets || []));
+        for (const a of allAssets) {
+          const hit = checkMediaPath(a.mediaPath) ||
+            checkMediaPath(a.turnaround && a.turnaround.front) ||
+            checkMediaPath(a.turnaround && a.turnaround.side) ||
+            checkMediaPath(a.turnaround && a.turnaround.back) ||
+            (Array.isArray(a.refGallery) ? a.refGallery.map((g) => checkMediaPath(g && g.path)).find(Boolean) : "");
+          if (hit) return { ok: true, path: hit };
+        }
+        for (const ch of proj.chapters || []) {
+          for (const sh of ch.shots || []) {
+            for (const tk of sh.takes || []) {
+              const hit = checkMediaPath(tk && tk.path);
+              if (hit) return { ok: true, path: hit };
+            }
+          }
+          const clips = (ch.timeline && ch.timeline.clips) || [];
+          for (const cl of clips) {
+            const hit = checkMediaPath(cl && cl.path);
+            if (hit) return { ok: true, path: hit };
+          }
+        }
+        if (!wsDir) {
+          const sample = allAssets.find((a) => a && a.mediaPath && path.isAbsolute(a.mediaPath));
+          if (sample) {
+            const sp = sample.mediaPath.replace(/\\/g, "/");
+            const idx = sp.toLowerCase().indexOf("/assets/");
+            if (idx > 0) wsDir = sp.slice(0, idx).replace(/\//g, path.sep);
+          }
+        }
+      }
+
+      const roots = [wsDir, workDir].filter((d) => d && fs.existsSync(d));
+      const skipDirs = new Set(["node_modules", ".git", "dist", ".dsh-probe", "__pycache__"]);
+      for (const root of roots) {
+        const queue = [{ dir: root, depth: 0 }];
+        let visited = 0;
+        while (queue.length && visited < 800) {
+          const cur = queue.shift();
+          let entries = [];
+          try { entries = fs.readdirSync(cur.dir, { withFileTypes: true }); } catch (_) { continue; }
+          for (const ent of entries) {
+            visited++;
+            if (visited > 800) break;
+            const full = path.join(cur.dir, ent.name);
+            if (ent.isDirectory()) {
+              if (cur.depth < 4 && !skipDirs.has(ent.name)) queue.push({ dir: full, depth: cur.depth + 1 });
+            } else if (ent.isFile() && ent.name.toLowerCase() === baseLow) {
+              return { ok: true, path: path.resolve(full) };
+            }
+          }
+        }
+      }
+      return { ok: false, error: "未找到文件：" + rawRef };
+    }),
+  );
   ipcMain.handle("director:ffmpegStatus", guard(() => directorMedia.ffmpegStatus(DATA())));
   ipcMain.handle(
     "director:importMedia",
@@ -9614,6 +10121,14 @@ function registerDirectorIpc() {
     "director:exportNle",
     guard((p) => directorMedia.exportNleBundle(p || {})),
   );
+  ipcMain.handle(
+    "director:agentOp",
+    guard((p) => {
+      const o = p && typeof p === "object" ? p : {};
+      return directorAgent().execute(o.action, o.params || o);
+    }),
+  );
+  try { if (typeof startDirectorWatcher === "function") startDirectorWatcher(); } catch (_) {}
 }
 
 ipcMain.handle("agentPrompts:list", () => builtinCapsCatalog());
@@ -10081,6 +10596,7 @@ app.whenReady().then(() => {
       if (miniChat) miniChat.destroy();
     } catch (_) {}
     setSoundWatch(false); /* 窗口没了：完成音心跳跟着停（否则往后每 2 秒空转一次） */
+    try { if (typeof stopDirectorWatcher === "function") stopDirectorWatcher(); } catch (_) {}
     mainWin = null;
     try { shutdownAppPlugins(); } catch {}
   });
@@ -10411,6 +10927,20 @@ app.whenReady().then(() => {
     appRoot: __dirname,
     assetDirFor: (wfId) => assetDir(wfId),
   });
+  for (const regFn of [
+    registerAceFlashIpc,
+    registerAceStepIpc,
+    registerStemSepIpc,
+    registerAudioRestoreIpc,
+    registerAudioMidiIpc,
+  ]) {
+    regFn({
+      getDataDir: DATA,
+      getMainWin: () => mainWin,
+      appRoot: __dirname,
+      assetDirFor: (wfId) => assetDir(wfId),
+    });
+  }
   /* 内置 TTS（MOSS-TTS-Nano）：没有插件卡、没有安装窗，状态栏按钮点一下才走安装链 */
   registerMossTtsIpc({
     getDataDir: DATA,
@@ -10598,6 +11128,11 @@ app.whenReady().then(() => {
     Object.assign({ id: "mossimage", label: "MOSS Image（本机出图）", host: "mossimage", subdir: "moss-image-local" }, vramHooksOf("mossimage")),
     Object.assign({ id: "imageupscale", label: "SeedVR2 图像超分辨率（4K）", host: "imageupscale", subdir: "image-upscale-local" }, vramHooksOf("imageupscale")),
     Object.assign({ id: "mossmusic", label: "MOSS-Music 8B（音乐理解）", host: "mossmusic", subdir: "moss-music" }, vramHooksOf("moss-music")),
+    Object.assign({ id: "aceflash", label: "ACE Music V1 Flash（音乐生成）", host: "aceflash", subdir: "ace-flash-local" }, vramHooksOf("ace-flash")),
+    Object.assign({ id: "acestep", label: "ACE-Step 1.5（音乐生成）", host: "acestep", subdir: "ace-step-local" }, vramHooksOf("ace-step")),
+    Object.assign({ id: "stemsep", label: "音频分轨分离（audio.cpp）", host: "stemsep", subdir: "stem-sep-local" }, vramHooksOf("stem-sep")),
+    Object.assign({ id: "audiorestore", label: "Apollo 音质修复（audio.cpp）", host: "audiorestore", subdir: "audio-restore-local" }, vramHooksOf("audio-restore")),
+    Object.assign({ id: "audiomidi", label: "MuScriptor 音频转 MIDI（audio.cpp）", host: "audiomidi", subdir: "audio-midi-local" }, vramHooksOf("audio-midi")),
   ]) {
     if (typeof def.isRunning !== "function") continue; /* 宿主没接这一钩子 = 不参与释放，不影响其余后端 */
     vramRelease.vramRegister(def);
@@ -10773,6 +11308,7 @@ app.on("before-quit", (ev) => {
   try {
     if (miniChat) miniChat.shutdown();
   } catch (_) {}
+  try { if (typeof stopDirectorWatcher === "function") stopDirectorWatcher(); } catch (_) {}
   try {
     if (_sunoMcpInst && typeof _sunoMcpInst.closePreviewServer === "function") {
       _sunoMcpInst.closePreviewServer();
@@ -10804,6 +11340,11 @@ app.on("before-quit", (ev) => {
   /* MOSS-Music：只关控制台窗，**不停 8790 后端** —— 它是有意的常驻单例（不登记 vramShutdownAll），
      用户下次开 MTNode 时 status / start 会探测 /health 直接复用。要停请走控制台「停止服务」。 */
   try { shutdownMossMusicUiOnly(); } catch {}
+  try { shutdownAceFlashUiOnly(); } catch {}
+  try { shutdownAceStepUiOnly(); } catch {}
+  try { shutdownStemSepUiOnly(); } catch {}
+  try { shutdownAudioRestoreUiOnly(); } catch {}
+  try { shutdownAudioMidiUiOnly(); } catch {}
   /* 内置 TTS：渲染层关窗 / 应用退出就把 worker（含已加载的模型）收掉，下次启用再拉起 */
   try { shutdownMossTts(); } catch {}
   /* 音频分析服务：先调 /shutdown 让它自己退，2 s 不退就 kill（绝不残留 python 进程） */

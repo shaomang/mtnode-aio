@@ -111,6 +111,20 @@ function titleOf(man, id) {
   }
   return String(id || "");
 }
+function descOf(man) {
+  if (!man || !isObj(man)) return "";
+  for (const field of ["description", "subtitle"]) {
+    const raw = man[field];
+    if (typeof raw === "string" && raw.trim()) return raw.trim();
+    if (isObj(raw)) {
+      for (const k of ["zh", "en"]) {
+        const v = typeof raw[k] === "string" ? raw[k].trim() : "";
+        if (v) return v;
+      }
+    }
+  }
+  return "";
+}
 /* 本机可绑的应用清单：两套根各扫一遍目录，app.json 缺了也列出（标题回落目录名）。
    **开发根先扫**：同一个 id 两边各有一份时留下开发中那一份（用户口径：开发中优先于库）。 */
 function listLocalApps() {
@@ -144,6 +158,7 @@ function listLocalApps() {
       out.push({
         id: id,
         title: titleOf(man, id),
+        description: descOf(man),
         entry: entryOf(man, dir),
         dir: dir,
         kind: String(kind || ""),

@@ -5122,6 +5122,41 @@
   overflow-y: auto;
   scrollbar-width: thin;
 }
+
+/* 节点板身多行文本框统一允许纵向拉高（不改动 .n-text 字体/内边距度量，避免影响镜像层对齐） */
+.wf-node .n-body textarea.n-ta-vresizable {
+  resize: vertical;
+  overflow-y: auto;
+}
+
+.n-ta-resize {
+  height: 6px;
+  width: 100%;
+  flex: 0 0 6px;
+  cursor: ns-resize;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 0 0 3px 3px;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: none;
+}
+
+.n-ta-resize::before {
+  content: "";
+  width: 28px;
+  height: 2px;
+  border-radius: 999px;
+  background: var(--bd2, rgba(128, 128, 128, 0.35));
+  transition: background 0.12s ease, width 0.12s ease;
+}
+
+.n-ta-resize:hover::before,
+.n-ta-resize.dragging::before {
+  width: 44px;
+  background: var(--cyan, #38d6ff);
+}
 /* 文本节点板身正文框（KIND_CLS.input_text = "in"）：行高比基准放宽到 1.7。
    基准 1.5 是给其它节点的短文本框（提示词 / 判据 / 任务框）用的，它们旁边的只读面
    仍是 1.5（.n-md-prev 等）；文本节点这一面要跟自己的浏览态预览同高 ——

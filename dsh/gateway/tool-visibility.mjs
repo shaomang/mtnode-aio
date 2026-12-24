@@ -56,6 +56,7 @@ export const PURE_DROP_TOOLS = Object.freeze([
   'mtnode_canvas_get',
   'mtnode_db',
   'mtnode_dev',
+  'mtnode_director',
   'mtnode_facts',
   'mtnode_gui',
   'mtnode_manifest',

@@ -661,6 +661,18 @@ const INSTALL_API_CHANNELS = {
      安装窗点「开始安装」会被这张白名单挡成 api_not_allowed。 */
   mossmusicInstall: "mossmusic:install",
   mossmusicPickInstallDir: "mossmusic:pickInstallDir",
+  /* UMS 系列 5 个原生 C++ 音频插件（aceflash / acestep / stemsep / audiorestore / audiomidi）：
+     漏了会被安装窗白名单挡成 api_not_allowed。 */
+  aceflashInstall: "aceflash:install",
+  aceflashPickInstallDir: "aceflash:pickInstallDir",
+  acestepInstall: "acestep:install",
+  acestepPickInstallDir: "acestep:pickInstallDir",
+  stemsepInstall: "stemsep:install",
+  stemsepPickInstallDir: "stemsep:pickInstallDir",
+  audiorestoreInstall: "audiorestore:install",
+  audiorestorePickInstallDir: "audiorestore:pickInstallDir",
+  audiomidiInstall: "audiomidi:install",
+  audiomidiPickInstallDir: "audiomidi:pickInstallDir",
   remotionInstall: "remotion:install",
   remotionPickInstallDir: "remotion:pickInstallDir",
   /* Paseo 手机接管（kind paseo）：安装是纯 JS 驱动（无 PowerShell 脚本），
@@ -1088,6 +1100,31 @@ const UNINSTALL_SPECS = {
     stop: "imageupscale:stop",
     keepHint: "超分结果与安装日志（画布资产目录、<数据目录>/image-upscale-local）保留，不删。",
   },
+  "ace-flash-local": {
+    label: "ACE Music V1 Flash",
+    stop: "aceflash:stop",
+    keepHint: "生成音频与日志（画布资产目录、<数据目录>/ace-flash-local）保留，不删。",
+  },
+  "ace-step-local": {
+    label: "ACE-Step 1.5",
+    stop: "acestep:stop",
+    keepHint: "生成音频与日志（画布资产目录、<数据目录>/ace-step-local）保留，不删。",
+  },
+  "stem-sep-local": {
+    label: "音频分轨分离",
+    stop: "stemsep:stop",
+    keepHint: "分轨产物与日志（画布资产目录、<数据目录>/stem-sep-local）保留，不删。",
+  },
+  "audio-restore-local": {
+    label: "Apollo 音质修复",
+    stop: "audiorestore:stop",
+    keepHint: "修复音频与日志（画布资产目录、<数据目录>/audio-restore-local）保留，不删。",
+  },
+  "audio-midi-local": {
+    label: "MuScriptor 音频转 MIDI",
+    stop: "audiomidi:stop",
+    keepHint: "MIDI 产物与日志（画布资产目录、<数据目录>/audio-midi-local）保留，不删。",
+  },
   "minimax-h3": { label: "MiniMax H3 视频生成", stop: "h3:stop", custom: { preview: "h3:uninstallPreview", run: "h3:uninstall" }, keepHint: "output/ 里的渲染产物保留。" },
   remotion: { label: "Remotion 动效视频" },
   /* Blender 本地插件：按共识「卸载 = 连 Blender 安装目录一起删」，还要撤 MCP 行、删 addon、
@@ -1141,6 +1178,11 @@ const BACKEND_ID_ALIASES = {
   mossimage: "moss-image-local",
   /* SeedVR2 图像超分辨率：卡片 kind（imageupscale）→ 目录 id（image-upscale-local） */
   imageupscale: "image-upscale-local",
+  aceflash: "ace-flash-local",
+  acestep: "ace-step-local",
+  stemsep: "stem-sep-local",
+  audiorestore: "audio-restore-local",
+  audiomidi: "audio-midi-local",
 };
 
 /** 认得出是不是「需目录的本地后端插件」（认不出 = 窗口插件 / 未知 id）。 */

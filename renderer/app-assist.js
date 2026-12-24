@@ -4142,6 +4142,10 @@ function applyViewChrome(view) {
       window.MTNodeSideFiles.onViewChange(view);
   } catch (_) {}
   if (typeof applySidebarVisibility === "function") applySidebarVisibility();
+  try {
+    if (window.MTTopbarConfig && typeof window.MTTopbarConfig.syncSeparators === "function")
+      window.MTTopbarConfig.syncSeparators();
+  } catch (_) {}
 }
 function setView(view) {
   if (view === "director") {
@@ -4513,6 +4517,7 @@ const DSH_TOOL_TITLE_RULES = [
      screenshot-plugin 注册的工具，卡片上原来直接显 ASCII 名。 */
   [/^mtnode_dev$/i, "开发态自验"],
   [/^mtnode_manifest$/i, "项目清单"],
+  [/^mtnode_director$/i, "导演台"],
   [/^mtnode_generate$/i, "媒体生成"],
   [/^mtnode_run$/i, "运行画布"],
   [/^mtnode_tools$/i, "用户工具库"],

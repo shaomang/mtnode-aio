@@ -37,6 +37,7 @@ export const MCP_PLUGIN_FILES = [
   'canvas-plugin.mjs',
   'db-plugin.mjs',
   'manifest-plugin.mjs',
+  'director-plugin.mjs',
   'ai-facts-plugin.mjs',
   'assets-plugin.mjs',
   'screenshot-plugin.mjs',
@@ -61,6 +62,7 @@ export const TOOL_FAMILY = {
   /* 项目 manifest（资产登记 / 版本 / 依赖图 / 增量重建）：渲染层 app-manifest.js 执行，
      文件本身由主进程 manifest-store.js 写 —— 与 db / facts 同一条帧链路。 */
   mtnode_manifest: 'manifest',
+  mtnode_director: 'director',
   mtnode_facts: 'facts',
   mtnode_assets: 'asset',
   /* 截屏标注（mtnode_screenshot）：渲染层 app-shot.js 执行（转手给主进程的浮层），
@@ -226,6 +228,22 @@ export const MCP_RESOURCES = [
     kind: 'skill-list',
     mimeType: 'application/json',
     description: '本机内置技能（名称 / 标题 / 描述 / 路径），供 mtnode://skill/{name} 使用。',
+  },
+  {
+    uri: 'mtnode://director/works',
+    name: 'director-works',
+    title: '导演台作品列表',
+    kind: 'director-works',
+    mimeType: 'application/json',
+    description: '列出全部导演台作品摘要、封面、统计与 WORK.md 路径（仅测试管理员 ms2308）。',
+  },
+  {
+    uriTemplate: 'mtnode://director/work/{workId}/brief',
+    name: 'director-work-brief',
+    title: '导演台作品全局简报',
+    kind: 'director-work-brief',
+    mimeType: 'text/markdown',
+    description: '按 P0→P1→P2 重要程度输出作品 WORK.md 总览与全局文件索引，低 Token 直取（仅测试管理员 ms2308）。',
   },
 ]
 

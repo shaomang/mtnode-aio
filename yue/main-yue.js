@@ -2956,7 +2956,21 @@ async function callGradioGenerate(params, runStartedAt) {
   const cotStr = /^(full|melody|off)$/.test(String(params.cot || "").trim().toLowerCase())
     ? String(params.cot).trim().toLowerCase()
     : "full";
-  const abcStr = cotStr === "off" ? "" : String(params.abc || "");
+  let abcStr = cotStr === "off" ? "" : String(params.abc || "").trim();
+  if (abcStr) {
+    try {
+      const { resolveAbcInput } = require("../music-common/midi-to-abc.js");
+      const resolved = resolveAbcInput(abcStr);
+      if (resolved.fromMidi) {
+        const m = resolved.meta || {};
+        appendConsole(`[job] midi->abc voices=${m.voices || 0} notes=${m.notes || 0} bars=${m.bars || 0} bpm=${m.bpm || 0} skippedDrums=${m.skippedDrums || 0}`);
+      }
+      abcStr = resolved.abc || "";
+    } catch (e) {
+      appendConsole("[job] midi->abc failed: " + ((e && e.message) || e));
+      throw e;
+    }
+  }
   const durRaw = Number(params.audioDuration != null ? params.audioDuration : params.duration);
   const durSec = Number.isFinite(durRaw) && durRaw > 0 ? Math.max(10, Math.min(360, Math.round(durRaw))) : 0;
   const cfgRaw = Number(params.cfgScale);

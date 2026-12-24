@@ -166,7 +166,7 @@ function exportZip(id, opts) {
     const buf = zipBuffer(entries);
     if (buf.length > MAX_APP_PACK) {
       return Object.assign(
-        bad(t("应用整包超过 2MB：应用目录只放源码，运行时 / 依赖 / 权重请改成首次启动时自装"), "too_large"),
+        bad(t("应用整包超过 10MB：应用目录只放源码，运行时 / 依赖 / 权重请改成首次启动时自装"), "too_large"),
         { bytes: buf.length, limit: MAX_APP_PACK }
       );
     }

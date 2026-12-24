@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "plugin": "ace-step-local",
+  "title": { "zh": "ACE-Step 1.5", "en": "ACE-Step 1.5" },
+  "steps": [
+    { "id": "device", "title": "探测显卡与计算后端", "hint": "acestep.cpp 为通用包，内置 CUDA / Vulkan / CPU 后端。" },
+    { "id": "runtime", "title": "下载并解压 acestep.cpp 运行时", "hint": "约 620MB，支持自动校验 SHA-256。" },
+    { "id": "weights", "title": "下载 ACE-Step 1.5 权重（GGUF）", "hint": "包含 DiT、5Hz LM、Qwen3-Embedding 与 VAE；HF 直连失败自动切换 hf-mirror.com。" },
+    { "id": "verify", "title": "校验运行时与权重完整性", "hint": "确认 ace-server.exe 及全部必需 GGUF 存在。" },
+    { "id": "smoke", "title": "安装收尾检查", "hint": "确认 ace-server.exe 可调用。" }
+  ]
+}

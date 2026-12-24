@@ -593,6 +593,12 @@
       name: './manifest-plugin.mjs'
       disabled: !!js process.env.MTNODE_CHAT_ISOLATE === '1'
 
+    # MTNode 导演台工具（mtnode_director · 仅测试管理员 ms2308）：
+    # 作品 → 全局文档/素材 → 章节/激活 → 分镜/结构化提示词/引用 → 生成 → NLE 剪辑/导出全链路。
+    - id: mtnode-director
+      name: './director-plugin.mjs'
+      disabled: !!js process.env.MTNODE_CHAT_ISOLATE === '1'
+
     # MTNode AI 事实库工具:任何 Agent 会话 / 专家 / 节点默认可用 mtnode_facts 索引本画布的
     # AI 事实库（每张画布一份极简条例库,list/query/get/write/delete/pin;宿主按绑定画布放行,
     # 没有绑定画布则回错误文本,会话不中断）。

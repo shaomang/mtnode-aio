@@ -1,71 +1,102 @@
 "use strict";
 /* ============================================================================
- * renderer/app-director.js — MTNode 导演台（原生融合版 · 5 阶段工作台）
+ * renderer/app-director.js — MTNode 导演台 v3 主工作台
  * ----------------------------------------------------------------------------
  * 硬门禁：仅测试管理员账号 ms2308 可见、可进入（主进程 + 渲染层双重校验）。
- * 视觉与能力：100% 遵循 MTNode 主题令牌与既有内核，无假数据、无假定价。
- * 阶段：剧本与分镜 | 角色与素材 | 选片与质检 | 配音与成片 | 画布与中控
+ * 架构：作品 (Work) → 全局资产 (Docs/Assets) → 章节 (Chapter) → 分镜 (Shot) → NLE
+ * 4 大工作区：作品全局 | 章节与分镜（结构化代码高亮+Hover+覆盖率自查+视频节点复用+引用筛选置灰） | 剪辑台 | 画布与中控
  * ========================================================================== */
 (function () {
   const OWNER = "ms2308";
   const C = () => window.MTDirectorCore;
   const E = () => window.MTDirectorEngine;
   const ST = () => window.MTDirectorStudio;
+  const AU = () => window.MTDirectorAudio;
+  const NLE = () => window.MTDirectorNLE;
   const api = () => window.api || {};
 
   const TABS = [
-    ["script_board", "剧本与分镜"],
-    ["assets", "角色与素材"],
-    ["review", "选片与质检"],
-    ["delivery", "配音与成片"],
-    ["hub", "画布与中控"],
+    ["global", "作品首页"],
+    ["chapter", "章节与片段"],
   ];
 
-  const ASSET_CATS = [
-    ["character", "角色"],
-    ["scene", "场景"],
-    ["prop", "道具"],
-    ["style", "风格圣经"],
-    ["media", "音频/素材"],
+  const CHAPTER_SUBTABS = [
+    ["storyboard", "分镜与视频生成"],
+    ["audio", "音频处理台"],
+    ["nle", "剪辑台"],
   ];
+
+  const LS_REF_TILE_SIZE = "mtnode_dr_ref_tile_size";
+  function readRefTileSize() {
+    try {
+      const v = Number(localStorage.getItem(LS_REF_TILE_SIZE));
+      if (Number.isFinite(v)) return Math.max(64, Math.min(180, Math.round(v)));
+    } catch (_) {}
+    return 96;
+  }
+
+  const REF_GROUP_LABELS = {
+    character: "人物参考",
+    scene: "场景参考",
+    prop: "道具参考",
+    style: "风格参考",
+    image: "图片素材",
+    video: "视频素材",
+    audio: "音频素材",
+  };
+  const REF_GROUP_ORDER = ["character", "scene", "prop", "style", "image", "video", "audio"];
 
   const state = {
     entered: false,
     loading: false,
-    tab: "script_board",
-    leftMode: "tree", // tree | script
-    boardMode: "grid", // grid | table
+    tab: "global",
+    chapterSubTab: "storyboard", // storyboard | audio | nle
+    audioStudioTab: "voice", // voice | music
+    prevWorkTab: "global",
     projects: [],
     project: null,
-    episodeId: "",
-    sceneId: "",
+    projectDir: "",
+    chapterId: "",
     selectedShotId: "",
-    statusFilter: "",
-    assetCat: "character",
-    assetSearch: "",
-    selectedAssetId: "",
-    reviewMode: "single", // single | compare | chain
-    safeFrame: false,
-    copilotOpen: false,
-    copilotDraft: "",
-    pendingDiff: null,
+    globalMode: "dashboard", // dashboard | docs | assets | settings
+    dashboardEditMode: false,
+    prefs: null,
+    refTileSize: readRefTileSize(),
+    historyByWork: new Map(),
+    inHistoryApply: false,
+    peekOutsideBound: false,
+    shortcutsBound: false,
+    globalDocCat: "all",
+    globalAssetKind: "all",
+    selectedGlobalDocId: "",
+    selectedGlobalAssetId: "",
+    refFilterMode: "all_dim", // all_dim | only_ref
+    refKindFilter: "all",
+    chapterPanelMode: "shots", // shots | docs
+    selectedChDocId: "",
+    docEditMode: "rich", // rich | source
+    scriptEditMode: "rich", // rich | source
+    showMoreVideoOpts: false,
+    videoProviders: [],
+    h3Workflows: [],
     modelMatrix: [],
     breezePresets: [],
+    audioProviders: { voice: [], bgm: [], sfx: [], breezePresets: [] },
     ffmpegStatus: { available: false },
     mcpLive: { status: {}, audit: [], jobs: [] },
     activeRunText: "",
-    activeRunPct: 0,
-    unsubProgress: null,
-    tlIndex: 0,
-    tlPlaying: false,
-    tlTimer: 0,
-    tlTab: "render",
-    tlAspect: "",
-    exportRes: "720p",
-    exportFormats: { jianying: true, fcpxml: true, otio: true, edl: true, srt: true, stems: false },
-    lastRenderedPath: "",
+    copilotOpen: false,
+    copilotDraft: "",
     saveTimer: 0,
+    changedTimer: 0,
+    pendingChangedEvs: [],
+    unsubProgress: null,
+    unsubChanged: null,
     modalEl: null,
+    hoverEl: null,
+    acEl: null,
+    acIndex: 0,
+    acItems: [],
   };
 
   function qid(id) { return document.getElementById(id); }
@@ -77,27 +108,69 @@
     return n;
   }
 
+  function escHtml(s) {
+    return String(s == null ? "" : s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  }
+
   function notify(msg, kind) {
-    try {
-      if (typeof toast === "function") toast(msg, kind || "ok");
-    } catch (_) {}
+    try { if (typeof toast === "function") toast(msg, kind || "ok"); } catch (_) {}
   }
 
   function mediaUrlOf(p) {
     if (!p) return "";
-    try {
-      if (api().toFileUrl) return api().toFileUrl(p);
-    } catch (_) {}
+    try { if (api().toFileUrl) return api().toFileUrl(p); } catch (_) {}
     return p;
   }
 
-  function thumbUrlOf(p) {
-    if (!p) return "";
-    if (/^mtnode-thumb:|^data:|^https?:/i.test(p)) return p;
-    if (/\.(mp4|mov|webm|mkv)$/i.test(p)) return "mtnode-thumb://video/" + encodeURIComponent(p) + "?e=400";
-    return "mtnode-thumb://img/" + encodeURIComponent(p) + "?e=400";
+  function encodeThumbPathSegs(p) {
+    return String(p || "")
+      .replace(/\\/g, "/")
+      .split("/")
+      .filter((s) => s !== "")
+      .map((s) => encodeURIComponent(s))
+      .join("/");
   }
 
+  function thumbUrlOf(p, edge) {
+    if (!p) return "";
+    const s = String(p).trim();
+    if (!s) return "";
+    if (/^(?:mtnode-thumb:|data:|blob:|https?:|file:)/i.test(s)) return s;
+    const e = Number(edge) > 0 ? Math.round(Number(edge)) : 320;
+    if (/\.(mp4|mov|webm|mkv|avi|m4v)$/i.test(s)) {
+      if (typeof mediaPosterUrl === "function") return mediaPosterUrl(s, "", e);
+      return "mtnode-thumb://video/" + encodeThumbPathSegs(s) + "?e=" + e;
+    }
+    if (typeof thumbUrlWithBust === "function") return thumbUrlWithBust(s, null, e);
+    return "mtnode-thumb://img/" + encodeThumbPathSegs(s) + "?e=" + e;
+  }
+
+  function createThumbImg(p, opts) {
+    const o = opts && typeof opts === "object" ? opts : {};
+    const img = document.createElement("img");
+    img.loading = "lazy";
+    img.decoding = "async";
+    const isVid = /\.(mp4|mov|webm|mkv|avi|m4v)$/i.test(String(p || ""));
+    img.src = thumbUrlOf(p, o.edge || 320);
+    img.onerror = () => {
+      if (!isVid && !img.dataset.fb) {
+        img.dataset.fb = "1";
+        const fbUrl = mediaUrlOf(p);
+        if (fbUrl && fbUrl !== img.src) {
+          img.src = fbUrl;
+          return;
+        }
+      }
+      if (o.container && o.fallbackText !== undefined) {
+        img.replaceWith(el("span", "dr-mu dr-thumb-fb", String(o.fallbackText || "")));
+      } else {
+        img.style.display = "none";
+      }
+    };
+    return img;
+  }
+
+  /* ── 管理员双重门禁 ─────────────────────────────────────────────────────── */
   function directorOwnerOk() {
     try {
       const A = window.MTNodeAuth;
@@ -105,7 +178,7 @@
       const snap = typeof A.state === "function" ? A.state() : A.state;
       const u = snap && snap.user;
       if (!u) return false;
-      return String(u.username || "").trim().toLowerCase() === OWNER;
+      return String(u.username || u.nickname || "").trim().toLowerCase() === OWNER;
     } catch (_) {
       return false;
     }
@@ -119,1754 +192,3824 @@
       btn.setAttribute("aria-hidden", ok ? "false" : "true");
     }
     if (!ok) {
-      stopAnimatic();
+      if (NLE()) NLE().stopPlayback();
       closeModal();
+      hideHoverCard();
+      hideAcPop();
       if (state.unsubProgress) { try { state.unsubProgress(); } catch (_) {} state.unsubProgress = null; }
+      if (state.unsubChanged) { try { state.unsubChanged(); } catch (_) {} state.unsubChanged = null; }
       state.project = null;
       state.projects = [];
       state.entered = false;
       try {
-        if (typeof S !== "undefined" && S && S.view === "director" && typeof setView === "function") {
-          setView("workflow");
-        }
+        if (typeof S !== "undefined" && S && S.view === "director" && typeof setView === "function") setView("workflow");
       } catch (_) {}
     }
     return ok;
   }
 
-  /* ── 数据存取 ───────────────────────────────────────────────────────────── */
-  function curEpisode() {
-    const p = state.project;
-    if (!p || !Array.isArray(p.episodes) || !p.episodes.length) return null;
-    return p.episodes.find((e) => e.id === state.episodeId) || p.episodes[0];
+  /* ── 数据定位与保存 ─────────────────────────────────────────────────────── */
+  function curChapter() {
+    const w = state.project;
+    if (!w || !Array.isArray(w.chapters) || !w.chapters.length) return null;
+    return w.chapters.find((c) => c.id === state.chapterId) || w.chapters[0];
   }
 
-  function curScene() {
-    const ep = curEpisode();
-    if (!ep || !Array.isArray(ep.scenes) || !ep.scenes.length) return null;
-    return ep.scenes.find((s) => s.id === state.sceneId) || ep.scenes[0];
+  function curShot() {
+    const ch = curChapter();
+    if (!ch || !Array.isArray(ch.shots) || !ch.shots.length) return null;
+    return ch.shots.find((s) => s.id === state.selectedShotId) || ch.shots[0];
   }
 
   function ensureSelection() {
-    const ep = curEpisode();
-    if (!ep) return;
-    state.episodeId = ep.id;
-    const sc = curScene();
-    if (sc) {
-      state.sceneId = sc.id;
-      const found = C().findShot(state.project, state.selectedShotId);
-      if (!found && sc.shots && sc.shots.length) state.selectedShotId = sc.shots[0].id;
-    }
-    if (state.project && Array.isArray(state.project.assets) && state.project.assets.length) {
-      if (!state.project.assets.some((a) => a.id === state.selectedAssetId)) {
-        state.selectedAssetId = state.project.assets[0].id;
-      }
+    const ch = curChapter();
+    if (ch) {
+      state.chapterId = ch.id;
+      const sh = curShot();
+      if (sh) state.selectedShotId = sh.id;
+      else state.selectedShotId = "";
     }
   }
 
-  function scheduleSaveProject(immediate) {
+  const HISTORY_MAX = 60;
+
+  function historyOf(workId) {
+    const id = String(workId || "");
+    if (!state.historyByWork.has(id)) {
+      state.historyByWork.set(id, { past: [], future: [], lastSnap: "", lastPushAt: 0, lastDebounced: false });
+    }
+    return state.historyByWork.get(id);
+  }
+
+  function syncHistoryBaseline(work) {
+    if (!work || !work.id) return;
+    const h = historyOf(work.id);
+    try { h.lastSnap = JSON.stringify(work); } catch (_) {}
+    h.lastDebounced = false;
+  }
+
+  function canUndoDirector() {
+    if (!state.project) return false;
+    const h = historyOf(state.project.id);
+    return h.past.length > 0;
+  }
+
+  function canRedoDirector() {
+    if (!state.project) return false;
+    const h = historyOf(state.project.id);
+    return h.future.length > 0;
+  }
+
+  function syncUndoRedoButtons() {
+    const ub = qid("btnDirectorUndo");
+    if (ub) ub.disabled = !canUndoDirector();
+    const rb = qid("btnDirectorRedo");
+    if (rb) rb.disabled = !canRedoDirector();
+  }
+
+  function recordHistoryIfChanged(debounce) {
+    if (!state.project || state.inHistoryApply) return;
+    const h = historyOf(state.project.id);
+    let nextSnap = "";
+    try { nextSnap = JSON.stringify(state.project); } catch (_) { return; }
+    if (!h.lastSnap) {
+      h.lastSnap = nextSnap;
+      return;
+    }
+    if (nextSnap === h.lastSnap) return;
+    const now = Date.now();
+    if (debounce && h.lastDebounced && now - h.lastPushAt < 900) {
+      h.lastSnap = nextSnap;
+      h.lastPushAt = now;
+      return;
+    }
+    h.past.push(h.lastSnap);
+    if (h.past.length > HISTORY_MAX) h.past.shift();
+    h.future = [];
+    h.lastSnap = nextSnap;
+    h.lastDebounced = !!debounce;
+    h.lastPushAt = now;
+    syncUndoRedoButtons();
+  }
+
+  async function undoDirector() {
+    if (!state.project || !directorOwnerOk()) return false;
+    if (state.saveTimer) {
+      clearTimeout(state.saveTimer);
+      state.saveTimer = 0;
+      recordHistoryIfChanged(false);
+    }
+    const h = historyOf(state.project.id);
+    if (!h.past.length) {
+      notify("没有可撤销的操作", "warn");
+      return false;
+    }
+    let curSnap = "";
+    try { curSnap = JSON.stringify(state.project); } catch (_) {}
+    const prevSnap = h.past.pop();
+    if (curSnap) {
+      h.future.push(curSnap);
+      if (h.future.length > HISTORY_MAX) h.future.shift();
+    }
+    state.inHistoryApply = true;
+    try {
+      state.project = C().normalizeWork(JSON.parse(prevSnap));
+      h.lastSnap = prevSnap;
+      h.lastDebounced = false;
+      await saveProjectNow({ skipHistory: true });
+      ensureSelection();
+      render();
+      notify("已撤销", "ok");
+      return true;
+    } finally {
+      state.inHistoryApply = false;
+    }
+  }
+
+  async function redoDirector() {
+    if (!state.project || !directorOwnerOk()) return false;
+    if (state.saveTimer) {
+      clearTimeout(state.saveTimer);
+      state.saveTimer = 0;
+      recordHistoryIfChanged(false);
+    }
+    const h = historyOf(state.project.id);
+    if (!h.future.length) {
+      notify("没有可重做的操作", "warn");
+      return false;
+    }
+    let curSnap = "";
+    try { curSnap = JSON.stringify(state.project); } catch (_) {}
+    const nextSnap = h.future.pop();
+    if (curSnap) {
+      h.past.push(curSnap);
+      if (h.past.length > HISTORY_MAX) h.past.shift();
+    }
+    state.inHistoryApply = true;
+    try {
+      state.project = C().normalizeWork(JSON.parse(nextSnap));
+      h.lastSnap = nextSnap;
+      h.lastDebounced = false;
+      await saveProjectNow({ skipHistory: true });
+      ensureSelection();
+      render();
+      notify("已重做", "ok");
+      return true;
+    } finally {
+      state.inHistoryApply = false;
+    }
+  }
+
+  function ensurePeekOutsideClose() {
+    if (state.peekOutsideBound) return;
+    state.peekOutsideBound = true;
+    document.addEventListener("pointerdown", (ev) => {
+      if (typeof S === "undefined" || !S || S.view !== "director") return;
+      if (typeof filePeekIsOpen !== "function" || !filePeekIsOpen()) return;
+      const t = ev.target;
+      if (!t || !t.closest) return;
+      if (t.closest("#filePeek,#overlay,.mt-dialog,.dr-modal-mask,.dr-file-link,.dr-rg-thumb,.dr-take-media,.dr-video-play-btn,[data-dr-peek-trigger],.sf-peek,.sf-row")) return;
+      if (typeof closeFilePeek === "function") closeFilePeek();
+    }, true);
+  }
+
+  function ensureDirectorShortcuts() {
+    if (state.shortcutsBound) return;
+    state.shortcutsBound = true;
+    document.addEventListener("keydown", (ev) => {
+      if (typeof S === "undefined" || !S || S.view !== "director") return;
+      if (!directorOwnerOk()) return;
+      if (ev.isComposing) return;
+      const mod = ev.ctrlKey || ev.metaKey;
+      if (!mod || ev.altKey) return;
+      const key = String(ev.key || "").toLowerCase();
+      if (key !== "z" && key !== "y") return;
+      const t = ev.target;
+      if (t && t.nodeType === 1) {
+        const tag = String(t.tagName || "").toUpperCase();
+        if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || t.isContentEditable) return;
+        if (t.closest && t.closest('[contenteditable="true"],[contenteditable=""],[role="textbox"]')) return;
+      }
+      if (state.modalEl) return;
+      if (typeof filePeekIsOpen === "function" && filePeekIsOpen()) return;
+      ev.preventDefault();
+      ev.stopImmediatePropagation();
+      if (key === "y" || (key === "z" && ev.shiftKey)) redoDirector();
+      else undoDirector();
+    }, true);
+  }
+
+  async function saveProjectNow(opts) {
     if (!state.project || !directorOwnerOk()) return;
-    clearTimeout(state.saveTimer);
-    const run = async () => {
+    if (state.saveTimer) { clearTimeout(state.saveTimer); state.saveTimer = 0; }
+    if (!(opts && opts.skipHistory)) recordHistoryIfChanged(false);
+    const r = await api().directorSaveProject(state.project);
+    if (r && r.ok && r.summary) {
+      const idx = state.projects.findIndex((x) => x.id === r.summary.id);
+      if (idx >= 0) state.projects[idx] = r.summary;
+    }
+    syncUndoRedoButtons();
+  }
+
+  function saveProject(debounce) {
+    if (state.saveTimer) clearTimeout(state.saveTimer);
+    if (debounce) {
+      recordHistoryIfChanged(true);
+      state.saveTimer = setTimeout(() => { saveProjectNow(); }, 350);
+    } else {
+      saveProjectNow();
+    }
+  }
+
+  function isDirectorViewActive() {
+    return typeof S === "undefined" || !S || S.view === "director";
+  }
+
+  async function reloadCurrentWork() {
+    if (!state.project || !directorOwnerOk()) return;
+    const got = await api().directorGetProject(state.project.id);
+    if (got && got.ok && got.project) {
+      state.project = C().normalizeWork(got.project);
+      state.projectDir = got.projectDir || state.projectDir || "";
+      syncHistoryBaseline(state.project);
       try {
-        const r = await api().directorSaveProject(state.project);
-        if (r && r.ok && r.staleShotIds && r.staleShotIds.length) {
-          notify(`资产设定已更新，${r.staleShotIds.length} 个引用镜头已标为待更新`, "warn");
+        if (window.MTNodeSideFiles && typeof window.MTNodeSideFiles.setDirectorRoot === "function") {
+          window.MTNodeSideFiles.setDirectorRoot(state.projectDir, state.project.name || "");
         }
       } catch (_) {}
-    };
-    if (immediate) run();
-    else state.saveTimer = setTimeout(run, 360);
+      ensureSelection();
+      if (isDirectorViewActive()) render();
+    }
   }
 
-  async function loadProjects(preferId) {
-    if (!directorOwnerOk()) return;
-    state.loading = true;
-    rerender();
-    try {
-      const access = await api().directorAccess();
-      if (!access || !access.allowed) {
-        state.loading = false;
-        directorSyncEntry();
-        return;
-      }
-      const lr = await api().directorListProjects();
-      state.projects = lr && lr.ok && Array.isArray(lr.projects) ? lr.projects : [];
-      if (state.projects.length) {
-        const target = preferId && state.projects.some((p) => p.id === preferId) ? preferId : state.projects[0].id;
-        const gr = await api().directorGetProject(target);
-        if (gr && gr.ok && gr.project) state.project = gr.project;
-      } else {
-        state.project = null;
-      }
-      state.episodeId = "";
-      state.sceneId = "";
-      state.selectedShotId = "";
-      ensureSelection();
-    } finally {
-      state.loading = false;
-      rerender();
+  async function loadProject(id) {
+    if (!id) {
+      state.project = null;
+      state.projectDir = "";
+      try {
+        if (window.MTNodeSideFiles && typeof window.MTNodeSideFiles.setDirectorRoot === "function") {
+          window.MTNodeSideFiles.setDirectorRoot("", "");
+        }
+      } catch (_) {}
+      if (isDirectorViewActive()) render();
+      return;
     }
-    refreshBackends();
-    refreshMcp();
+    const got = await api().directorGetProject(id);
+    if (got && got.ok && got.project) {
+      state.project = C().normalizeWork(got.project);
+      state.projectDir = got.projectDir || "";
+      syncHistoryBaseline(state.project);
+      try {
+        if (window.MTNodeSideFiles && typeof window.MTNodeSideFiles.setDirectorRoot === "function") {
+          window.MTNodeSideFiles.setDirectorRoot(state.projectDir, state.project.name || "");
+        }
+      } catch (_) {}
+      state.chapterId = (state.project.chapters[0] && state.project.chapters[0].id) || "";
+      state.selectedShotId = (state.project.chapters[0] && state.project.chapters[0].shots[0] && state.project.chapters[0].shots[0].id) || "";
+      if (isDirectorViewActive()) render();
+    } else {
+      notify((got && got.error) || "读取作品失败", "err");
+    }
+  }
+
+  async function refreshProjects() {
+    if (!directorOwnerOk()) return;
+    const r = await api().directorListProjects();
+    state.projects = (r && r.ok && Array.isArray(r.projects)) ? r.projects : [];
+    if (state.projects.length) {
+      const keep = state.project && state.projects.some((x) => x.id === state.project.id);
+      if (!keep) await loadProject(state.projects[0].id);
+      else if (isDirectorViewActive()) render();
+    } else {
+      state.project = null;
+      if (isDirectorViewActive()) render();
+    }
+  }
+
+  async function flushChangedEvents() {
+    const evs = state.pendingChangedEvs.slice();
+    state.pendingChangedEvs = [];
+    if (!evs.length || !directorOwnerOk()) return;
+    const listActions = new Set(["create_work", "delete_work", "update_work", "fs_sync", "refresh_ui"]);
+    const prevKey = JSON.stringify(state.projects.map((p) => `${p.id}:${p.name || ""}:${p.updatedAt || ""}`));
+    const hasUnknownWork = evs.some((e) => e && e.workId && !state.projects.some((p) => p.id === e.workId));
+    const needList = !state.project || hasUnknownWork || evs.some((e) => !e || listActions.has(String(e.action || "")));
+    if (needList) {
+      const r = await api().directorListProjects();
+      if (r && r.ok && Array.isArray(r.projects)) state.projects = r.projects;
+    }
+    const nextKey = JSON.stringify(state.projects.map((p) => `${p.id}:${p.name || ""}:${p.updatedAt || ""}`));
+    const listChanged = prevKey !== nextKey;
+
+    if (!state.project && state.projects.length) {
+      const createdEv = evs.find((e) => e && e.workId && state.projects.some((p) => p.id === e.workId));
+      await loadProject(createdEv ? createdEv.workId : state.projects[0].id);
+      return;
+    }
+    if (state.project && !state.projects.some((p) => p.id === state.project.id)) {
+      await loadProject(state.projects[0] ? state.projects[0].id : "");
+      return;
+    }
+    const hitActive = evs.some((e) => {
+      if (!e) return true;
+      const act = String(e.action || "");
+      return !e.workId || e.workId === state.project.id || act === "fs_sync" || act === "refresh_ui";
+    });
+    if (hitActive) {
+      const hasNonExternal = evs.some((e) => !e || !e.external);
+      if (hasNonExternal) {
+        if (state.saveTimer) { clearTimeout(state.saveTimer); state.saveTimer = 0; }
+        await reloadCurrentWork();
+      } else if (!state.saveTimer) {
+        await reloadCurrentWork();
+      }
+      return;
+    }
+    if (listChanged && isDirectorViewActive()) render();
+  }
+
+  function ensureChangedSubscription() {
+    if (!state.unsubChanged && api().onDirectorChanged) {
+      state.unsubChanged = api().onDirectorChanged((ev) => {
+        state.pendingChangedEvs.push(ev && typeof ev === "object" ? ev : {});
+        if (state.changedTimer) clearTimeout(state.changedTimer);
+        state.changedTimer = setTimeout(() => {
+          state.changedTimer = 0;
+          flushChangedEvents();
+        }, 120);
+      });
+    }
+  }
+
+  async function refreshUi(opts) {
+    if (!directorOwnerOk()) {
+      return { ok: false, error: "仅测试管理员账号 ms2308 可使用导演台", code: "E_ADMIN_ONLY" };
+    }
+    const o = opts && typeof opts === "object" ? opts : {};
+    if (o.switchView && typeof setView === "function" && typeof S !== "undefined" && S && S.view !== "director") {
+      setView("director");
+    }
+    const r = await api().directorListProjects();
+    state.projects = (r && r.ok && Array.isArray(r.projects)) ? r.projects : [];
+    const wantWorkId = String(o.workId || "").trim();
+    if (wantWorkId && state.projects.some((x) => x.id === wantWorkId)) {
+      if (!state.project || state.project.id !== wantWorkId) {
+        if (state.saveTimer) { clearTimeout(state.saveTimer); state.saveTimer = 0; }
+        await loadProject(wantWorkId);
+      } else {
+        await reloadCurrentWork();
+      }
+    } else if (state.project && state.projects.some((x) => x.id === state.project.id)) {
+      await reloadCurrentWork();
+    } else if (state.projects.length) {
+      await loadProject(state.projects[0].id);
+    } else {
+      await loadProject("");
+    }
+    const validTabs = ["global", "chapter", "nle", "hub", "info"];
+    if (o.tab && validTabs.includes(String(o.tab))) {
+      const t = String(o.tab);
+      if (t === "nle") {
+        state.tab = "chapter";
+        state.chapterSubTab = "nle";
+      } else if (t === "hub" || t === "info") {
+        if (state.tab !== "info") state.prevWorkTab = state.tab;
+        state.tab = "info";
+      } else {
+        state.tab = t;
+      }
+    }
+    const validSubTabs = ["storyboard", "audio", "nle"];
+    if (o.chapterSubTab && validSubTabs.includes(String(o.chapterSubTab))) {
+      state.tab = "chapter";
+      state.chapterSubTab = String(o.chapterSubTab);
+    }
+    const validAudioTabs = ["voice", "music"];
+    if (o.audioStudioTab && validAudioTabs.includes(String(o.audioStudioTab))) {
+      state.audioStudioTab = String(o.audioStudioTab);
+    }
+    const validModes = ["dashboard", "docs", "assets", "settings"];
+    if (o.globalMode && validModes.includes(String(o.globalMode))) state.globalMode = String(o.globalMode);
+    if (state.project) {
+      const chs = state.project.chapters || [];
+      if (o.chapterId && chs.some((c) => c.id === o.chapterId)) {
+        state.chapterId = o.chapterId;
+      }
+      if (o.shotId) {
+        const curCh = chs.find((c) => c.id === state.chapterId);
+        if (curCh && (curCh.shots || []).some((s) => s.id === o.shotId)) {
+          state.selectedShotId = o.shotId;
+        } else {
+          const hitCh = chs.find((c) => (c.shots || []).some((s) => s.id === o.shotId));
+          if (hitCh) {
+            if (!o.chapterId) state.chapterId = hitCh.id;
+            state.selectedShotId = o.shotId;
+          }
+        }
+      }
+    }
+    ensureSelection();
+    render();
+    if (o.refreshBackends || state.tab === "info" || state.chapterSubTab === "audio") {
+      refreshBackends();
+      refreshMcp();
+    }
+    return {
+      ok: true,
+      view: (typeof S !== "undefined" && S && S.view) || "",
+      workId: (state.project && state.project.id) || "",
+      workName: (state.project && state.project.name) || "",
+      workCount: state.projects.length,
+      tab: state.tab,
+      chapterSubTab: state.chapterSubTab,
+      audioStudioTab: state.audioStudioTab,
+      globalMode: state.globalMode,
+      chapterId: state.chapterId,
+      shotId: state.selectedShotId,
+    };
   }
 
   async function refreshBackends() {
-    if (!directorOwnerOk()) return;
-    try {
-      const info = await E().probeAllBackends();
-      state.modelMatrix = info.matrix || [];
-      state.breezePresets = info.breezePresets || [];
-      state.ffmpegStatus = info.ffmpeg || { available: false };
-      rerender();
-    } catch (_) {}
+    if (!E()) return;
+    const res = await E().probeAllBackends();
+    state.modelMatrix = res.matrix || [];
+    state.breezePresets = res.breezePresets || [];
+    state.audioProviders = typeof E().listAudioProviders === "function"
+      ? E().listAudioProviders(res)
+      : { voice: [], bgm: [], sfx: [], breezePresets: state.breezePresets };
+    state.ffmpegStatus = res.ffmpeg || { available: false };
+    state.videoProviders = typeof E().listVideoProvidersAndModels === "function" ? E().listVideoProvidersAndModels() : [];
+    state.h3Workflows = typeof E().listH3Workflows === "function" ? await E().listH3Workflows() : [];
+    render();
   }
 
   async function refreshMcp() {
-    if (!directorOwnerOk()) return;
+    if (!E()) return;
+    state.mcpLive = await E().readMcpLiveState();
+    render();
+  }
+
+  async function enterDirector() {
+    if (!directorSyncEntry()) {
+      notify("仅测试管理员账号 ms2308 可进入导演台", "err");
+      return false;
+    }
+    const acc = await api().directorAccess();
+    if (!acc || !acc.allowed) {
+      notify("主进程门禁拒绝：仅 ms2308 可使用导演台", "err");
+      return false;
+    }
+    state.entered = true;
+    if (!state.unsubProgress && E()) {
+      state.unsubProgress = E().subscribeProgress((kind, d) => {
+        const msg = (d && (d.message || d.stage || d.status)) || "";
+        if (msg) {
+          state.activeRunText = `[${kind}] ${msg}`;
+          const pill = qid("drRunPill");
+          if (pill) { pill.textContent = state.activeRunText; pill.style.display = "inline-flex"; }
+        }
+      });
+    }
+    ensureChangedSubscription();
+    ensurePeekOutsideClose();
+    ensureDirectorShortcuts();
+    await loadDirectorPrefs();
+    await refreshProjects();
+    refreshBackends();
+    refreshMcp();
+    return true;
+  }
+
+  function currentPrefs() {
+    const def = C().DEFAULT_DIRECTOR_PREFS || {
+      cameraAngles: C().CAMERA_ANGLES || [],
+      focalLengths: C().FOCAL_LENGTHS || [],
+      lightingPresets: C().LIGHTING_PRESETS || [],
+    };
+    return state.prefs ? C().normalizeDirectorPrefs(state.prefs) : C().normalizeDirectorPrefs(def);
+  }
+
+  async function loadDirectorPrefs() {
     try {
-      state.mcpLive = await E().readMcpLiveState();
-      if (state.tab === "hub") rerender();
-    } catch (_) {}
-  }
-
-  function startProgressSub() {
-    if (state.unsubProgress) return;
-    state.unsubProgress = E().subscribeProgress((kind, d) => {
-      if (!d) return;
-      const pct = Number(d.pct || d.progress || 0);
-      const msg = String(d.message || d.stage || d.status || (kind === "h3" ? "H3 视频生成中…" : "云端视频生成中…"));
-      state.activeRunText = msg;
-      state.activeRunPct = pct;
-      const badge = qid("drRunPill");
-      if (badge) {
-        badge.textContent = pct ? `${msg} (${Math.round(pct)}%)` : msg;
-        badge.hidden = false;
+      if (api().directorGetPrefs) {
+        const r = await api().directorGetPrefs();
+        if (r && r.ok && r.prefs) {
+          state.prefs = C().normalizeDirectorPrefs(r.prefs);
+          return state.prefs;
+        }
       }
-    });
+    } catch (_) {}
+    state.prefs = C().normalizeDirectorPrefs(null);
+    return state.prefs;
   }
 
-  /* ── 持久弹窗（严格禁止点外部关闭）─────────────────────────────────────── */
+  function openGlobalVocabModal() {
+    const draft = C().clone(currentPrefs());
+    const SECTIONS = [
+      ["cameraAngles", "视角 (Camera Angles)", "例如：低机位仰拍 / 虫视 / 越肩俯拍"],
+      ["focalLengths", "焦段 (Focal Lengths)", "例如：18mm / 40mm / 70mm / 200mm"],
+      ["lightingPresets", "光影 (Lighting Presets)", "例如：赛博紫青侧光 / 篝火暖光"],
+    ];
+
+    const draw = () => {
+      const bd = el("div", "dr-col");
+      bd.appendChild(el("div", "dr-mu", "以下视角、焦段与光影选项为全局设置，跨全部作品生效，也可同步至 3D 白模预演灯光预设。"));
+
+      SECTIONS.forEach(([key, title, placeholder]) => {
+        const grp = el("div", "dr-vocab-group");
+        grp.appendChild(el("div", "dr-lbl", `${title} (${(draft[key] || []).length})`));
+        const tags = el("div", "dr-vocab-tags");
+        (draft[key] || []).forEach((val, idx) => {
+          const tag = el("span", "dr-vocab-tag");
+          tag.appendChild(el("span", "", val));
+          const rm = el("button", "dr-vocab-x", "×");
+          rm.type = "button";
+          rm.title = `删除「${val}」`;
+          rm.onclick = () => { draft[key].splice(idx, 1); draw(); };
+          tag.appendChild(rm);
+          tags.appendChild(tag);
+        });
+        if (!(draft[key] || []).length) {
+          tags.appendChild(el("span", "dr-mu", "（空）"));
+        }
+        grp.appendChild(tags);
+
+        const addRow = el("div", "dr-row-nw");
+        addRow.style.marginTop = "6px";
+        const inp = el("input", "dr-input sm");
+        inp.style.flex = "1";
+        inp.placeholder = placeholder;
+        const addB = el("button", "dr-btn xs pri", "+ 添加");
+        addB.type = "button";
+        const doAdd = () => {
+          const v = inp.value.trim();
+          if (!v) return;
+          if (!draft[key].includes(v)) draft[key].push(v);
+          draw();
+        };
+        addB.onclick = doAdd;
+        inp.onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); doAdd(); } };
+        addRow.append(inp, addB);
+        grp.appendChild(addRow);
+        bd.appendChild(grp);
+      });
+
+      openModal("全局词库设置（视角 / 焦段 / 光影）", bd, [
+        {
+          label: "恢复默认",
+          onClick: async () => {
+            const r = api().directorSavePrefs ? await api().directorSavePrefs({ reset: true }) : { ok: true, prefs: C().normalizeDirectorPrefs(null) };
+            if (r && r.ok) {
+              state.prefs = C().normalizeDirectorPrefs(r.prefs);
+              closeModal();
+              render();
+              notify("已恢复默认全局词库", "ok");
+            }
+          },
+        },
+        { label: "取消", onClick: closeModal },
+        {
+          label: "保存（跨作品生效）",
+          primary: true,
+          onClick: async () => {
+            const r = api().directorSavePrefs ? await api().directorSavePrefs(draft) : { ok: true, prefs: draft };
+            if (!r || !r.ok) { notify((r && r.error) || "保存全局词库失败", "err"); return; }
+            state.prefs = C().normalizeDirectorPrefs(r.prefs);
+            closeModal();
+            render();
+            notify("全局视角/焦段/光影设置已保存", "ok");
+          },
+        },
+      ], { wide: true });
+    };
+    draw();
+  }
+
+  /* ── Persistent 弹窗（严禁点蒙层关闭）──────────────────────────────────── */
   function closeModal() {
     if (state.modalEl && state.modalEl.parentNode) state.modalEl.parentNode.removeChild(state.modalEl);
     state.modalEl = null;
   }
 
-  function openModal(title, buildBody, buildFooter) {
+  function openModal(title, contentEl, buttons, opts) {
+    let prevScroll = null;
+    let prevWidth = "";
+    let prevHeight = "";
+    let prevMax = false;
+    if (state.modalEl && state.modalEl.dataset && state.modalEl.dataset.drModalTitle === String(title || "")) {
+      const oldBox = state.modalEl.querySelector(".dr-modal");
+      const oldBd = state.modalEl.querySelector(".dr-modal-bd");
+      if (oldBox) {
+        prevWidth = oldBox.style.width || "";
+        prevHeight = oldBox.style.height || "";
+        prevMax = oldBox.classList.contains("is-max");
+      }
+      if (oldBd) {
+        prevScroll = { top: oldBd.scrollTop, left: oldBd.scrollLeft };
+      }
+    }
     closeModal();
+    const o = opts && typeof opts === "object" ? opts : {};
     const mask = el("div", "dr-modal-mask");
-    const box = el("div", "dr-modal");
+    mask.dataset.drModalTitle = String(title || "");
+    const box = el("div", "dr-modal" + (o.wide ? " wide" : "") + (prevMax ? " is-max" : ""));
+    if (o.width) box.style.width = String(o.width);
+    else if (prevWidth) box.style.width = prevWidth;
+    if (o.height) box.style.height = String(o.height);
+    else if (prevHeight) box.style.height = prevHeight;
     const hd = el("div", "dr-modal-hd");
     hd.appendChild(el("span", "", title));
-    const closeB = el("button", "dr-btn sm ghost", "✕");
-    closeB.onclick = closeModal;
-    hd.appendChild(closeB);
+    const hdActs = el("div", "dr-row-nw");
+    const maxBtn = el("button", "dr-btn xs", prevMax ? "❐" : "⛶");
+    maxBtn.type = "button";
+    maxBtn.title = "最大化 / 还原弹窗";
+    maxBtn.onclick = () => {
+      const isMax = box.classList.toggle("is-max");
+      maxBtn.textContent = isMax ? "❐" : "⛶";
+    };
+    const xBtn = el("button", "dr-btn xs", "✕");
+    xBtn.type = "button";
+    xBtn.onclick = closeModal;
+    hdActs.append(maxBtn, xBtn);
+    hd.appendChild(hdActs);
     const bd = el("div", "dr-modal-bd");
-    buildBody(bd);
+    if (contentEl) bd.appendChild(contentEl);
     const ft = el("div", "dr-modal-ft");
-    if (typeof buildFooter === "function") buildFooter(ft);
-    else {
-      const b = el("button", "dr-btn", "关闭");
-      b.onclick = closeModal;
-      ft.appendChild(b);
-    }
+    (buttons || []).forEach((b) => {
+      const btn = el("button", "dr-btn" + (b.primary ? " pri" : "") + (b.danger ? " bad" : ""), b.label);
+      btn.type = "button";
+      btn.onclick = () => b.onClick && b.onClick();
+      ft.appendChild(btn);
+    });
     box.append(hd, bd, ft);
     mask.appendChild(box);
+    const onEsc = (e) => { if (e.key === "Escape") { closeModal(); document.removeEventListener("keydown", onEsc); } };
+    document.addEventListener("keydown", onEsc);
     document.body.appendChild(mask);
     state.modalEl = mask;
+    if (prevScroll) {
+      const restoreModalScroll = () => {
+        bd.scrollTop = prevScroll.top;
+        bd.scrollLeft = prevScroll.left;
+      };
+      restoreModalScroll();
+      requestAnimationFrame(restoreModalScroll);
+    }
   }
 
-  function openNewProjectModal(initialTpl) {
-    let nameVal = "新影片项目";
-    let tplId = initialTpl || "short_drama";
+  function openNewWorkModal(presetTplId, defaultTab) {
+    let tab = defaultTab === "import" ? "import" : "create";
+    let nameVal = "";
+    let loglineVal = "";
+    let tplVal = presetTplId || "short_drama";
     let arVal = "16:9";
-    let resVal = "720p";
     let fpsVal = 24;
-    openModal(
-      "新建导演台项目",
-      (bd) => {
-        bd.appendChild(el("div", "dr-lbl", "项目名称"));
-        const nameInp = el("input", "dr-input");
-        nameInp.style.cssText = "width:100%;margin-bottom:12px;";
-        nameInp.value = nameVal;
-        nameInp.oninput = () => { nameVal = nameInp.value; };
-        bd.appendChild(nameInp);
+    let pendingCoverPath = "";
+    let targetDirVal = "";
+    let sourceDirVal = "";
+    let inspectInfo = null;
+    let busy = false;
 
-        bd.appendChild(el("div", "dr-lbl", "结构骨架（不含任何虚假素材或数据）"));
-        const grid = el("div");
-        grid.style.cssText = "display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:12px;";
-        C().PROJECT_TEMPLATES.forEach((tpl) => {
-          const card = el("div", "dr-card");
-          card.style.cssText = `padding:9px;cursor:pointer;${tpl.id === tplId ? "border-color:var(--orange);" : ""}`;
-          card.appendChild(el("b", "", tpl.name));
-          card.appendChild(el("div", "dr-mu", tpl.desc));
-          card.onclick = () => {
-            tplId = tpl.id;
-            arVal = tpl.aspectRatio;
-            resVal = tpl.resolution;
-            fpsVal = tpl.fps;
-            arSel.value = arVal;
-            resSel.value = resVal;
-            Array.from(grid.children).forEach((ch) => { ch.style.borderColor = ""; });
-            card.style.borderColor = "var(--orange)";
-          };
-          grid.appendChild(card);
+    const buildAgentPromptForCopiedDir = (workId, copiedDir, workName) => [
+      `[MTNode 导演台导入任务]`,
+      `我已将项目素材全量拷贝至独立新文件夹（请勿访问或修改任何旧源目录）：`,
+      `- workId: ${workId}`,
+      `- 作品名称: ${workName}`,
+      `- 项目文件夹（唯一工作区）: ${copiedDir}`,
+      ``,
+      `请使用 mtnode_director 工具完成以下步骤：`,
+      `1. 扫描 ${copiedDir} 内的文档、剧本、设定、素材图、视频/音频与工程文件；`,
+      `2. 写入全局文档（global_doc_upsert，含总方案/设定集/铁律）与素材库（global_asset_upsert，引用 ${copiedDir} 内路径）；`,
+      `3. 创建章节（chapter_create）并编排片段（shot_batch_upsert，含分镜列表 subShots 与按品牌 promptTargets）；`,
+      `4. 完成后调用 refresh_ui（workId="${workId}", switchView:true）刷新 MTNode 界面。`,
+    ].join("\n");
+
+    const activateCreatedWork = async (project) => {
+      closeModal();
+      state.project = C().normalizeWork(project);
+      state.chapterId = (state.project.chapters[0] && state.project.chapters[0].id) || "";
+      state.selectedShotId = (state.project.chapters[0] && state.project.chapters[0].shots[0] && state.project.chapters[0].shots[0].id) || "";
+      state.tab = "global";
+      state.globalMode = "dashboard";
+      await refreshProjects();
+      await loadProject(state.project.id);
+    };
+
+    const draw = () => {
+      const bd = el("div", "dr-col");
+      const seg = el("div", "dr-seg");
+      const bCreate = el("button", tab === "create" ? "on" : "", "新建作品");
+      const bImport = el("button", tab === "import" ? "on" : "", "导入项目文件夹");
+      bCreate.type = bImport.type = "button";
+      bCreate.onclick = () => { tab = "create"; draw(); };
+      bImport.onclick = () => { tab = "import"; draw(); };
+      seg.append(bCreate, bImport);
+      bd.appendChild(seg);
+
+      if (tab === "create") {
+        bd.appendChild(el("div", "dr-lbl", "作品名称"));
+        const nm = el("input", "dr-input");
+        nm.placeholder = "例如：深海迷踪 / 品牌年度短片";
+        nm.value = nameVal;
+        nm.oninput = () => { nameVal = nm.value; };
+        bd.appendChild(nm);
+
+        bd.appendChild(el("div", "dr-lbl", "目标项目文件夹（必填，建议使用独立新目录）"));
+        const tRow = el("div", "dr-row-nw");
+        const tInp = el("input", "dr-input");
+        tInp.style.flex = "1";
+        tInp.placeholder = "选择或新建独立的项目文件夹…";
+        tInp.value = targetDirVal;
+        tInp.oninput = () => { targetDirVal = tInp.value.trim(); };
+        const tBtn = el("button", "dr-btn sm", "选择文件夹");
+        tBtn.type = "button";
+        tBtn.onclick = async () => {
+          const pick = await api().directorPickDir({ title: "指定新建作品的项目文件夹（建议新建空目录）" });
+          if (pick && !pick.canceled && pick.path) { targetDirVal = pick.path; tInp.value = targetDirVal; }
+        };
+        tRow.append(tInp, tBtn);
+        bd.appendChild(tRow);
+        bd.appendChild(el("div", "dr-mu", "作品索引、文档与镜像文件将同步至该目录，避免污染其他原目录。"));
+
+        bd.appendChild(el("div", "dr-lbl", "一句话梗概（可选）"));
+        const lg = ST() && ST().createAutoTextarea
+          ? ST().createAutoTextarea("dr-textarea sm dr-auto-ta", { rows: 2, value: loglineVal, placeholder: "用一句话概括核心故事、卖点或视觉方向…" })
+          : el("textarea", "dr-textarea sm dr-auto-ta");
+        lg.rows = 2;
+        lg.placeholder = "用一句话概括核心故事、卖点或视觉方向…";
+        lg.value = loglineVal;
+        lg.oninput = () => { loglineVal = lg.value; };
+        bd.appendChild(lg);
+
+        bd.appendChild(el("div", "dr-lbl", "作品模板"));
+        const tplSel = el("select", "dr-select");
+        C().PROJECT_TEMPLATES.forEach((t) => {
+          const o = el("option", "", `${t.name} — ${t.desc}`);
+          o.value = t.id;
+          if (tplVal === t.id) o.selected = true;
+          tplSel.appendChild(o);
         });
-        bd.appendChild(grid);
+        tplSel.onchange = () => { tplVal = tplSel.value; };
+        bd.appendChild(tplSel);
 
         const row = el("div", "dr-row");
         const arSel = el("select", "dr-select");
-        ["16:9", "9:16", "1:1"].forEach((r) => { const o = el("option", "", r); o.value = r; arSel.appendChild(o); });
-        arSel.value = arVal;
+        ["16:9", "9:16", "1:1", "21:9"].forEach((r) => { const o = el("option", "", r); o.value = r; if (arVal === r) o.selected = true; arSel.appendChild(o); });
         arSel.onchange = () => { arVal = arSel.value; };
-        const resSel = el("select", "dr-select");
-        ["480p", "720p", "1080p"].forEach((r) => { const o = el("option", "", r.toUpperCase()); o.value = r; resSel.appendChild(o); });
-        resSel.value = resVal;
-        resSel.onchange = () => { resVal = resSel.value; };
-        row.append(el("span", "dr-mu", "画幅"), arSel, el("span", "dr-mu", "默认分辨率"), resSel);
+        const fpsSel = el("select", "dr-select");
+        ["24", "25", "30"].forEach((f) => { const o = el("option", "", f + " fps"); o.value = f; if (String(fpsVal) === f) o.selected = true; fpsSel.appendChild(o); });
+        fpsSel.onchange = () => { fpsVal = Number(fpsSel.value); };
+        const covBtn = el("button", "dr-btn sm", "选择封面图（可选）");
+        covBtn.type = "button";
+        const covLbl = el("span", "dr-mu", pendingCoverPath ? pendingCoverPath.split(/[\\/]/).pop() : "未选择");
+        covBtn.onclick = async () => {
+          const pick = await api().directorPickFile({ title: "选择作品封面", filters: [{ name: "Images", extensions: ["png", "jpg", "jpeg", "webp"] }] });
+          if (pick && !pick.canceled && pick.path) {
+            pendingCoverPath = pick.path;
+            covLbl.textContent = pick.path.split(/[\\/]/).pop();
+          }
+        };
+        row.append(el("span", "dr-mu", "画幅"), arSel, el("span", "dr-mu", "帧率"), fpsSel, covBtn, covLbl);
         bd.appendChild(row);
-      },
-      (ft) => {
-        const cancel = el("button", "dr-btn", "取消");
-        cancel.onclick = closeModal;
-        const ok = el("button", "dr-btn pri", "创建并进入");
-        ok.onclick = async () => {
-          const ws = (typeof S !== "undefined" && S && S.wf && S.wf.workspace) || "";
-          const proj = C().createStarterProject(tplId, nameVal, { aspectRatio: arVal, resolution: resVal, fps: fpsVal, workspaceDir: ws });
-          const r = await api().directorCreateProject(proj);
-          if (r && r.ok && r.project) {
-            closeModal();
-            await loadProjects(r.project.id);
-            state.tab = "script_board";
-            rerender();
-            notify("已创建项目：" + r.project.name, "ok");
-          } else {
-            notify("创建失败：" + ((r && r.error) || "未知错误"), "err");
-          }
-        };
-        ft.append(cancel, ok);
-      },
-    );
-  }
 
-  function openProjectSettingsModal() {
-    if (!state.project) return;
-    const look = state.project.look || (state.project.look = {});
-    openModal(
-      "项目规格与默认引擎",
-      (bd) => {
-        const kv = el("div", "dr-kv");
-        kv.style.gridTemplateColumns = "96px 1fr";
-        kv.appendChild(el("span", "", "项目名称"));
-        const nm = el("input", "dr-input");
-        nm.value = state.project.name || "";
-        nm.onchange = () => { state.project.name = nm.value.trim() || state.project.name; };
-        kv.appendChild(nm);
-
-        kv.appendChild(el("span", "", "画幅"));
-        const ar = el("select", "dr-select");
-        ["16:9", "9:16", "1:1"].forEach((v) => { const o = el("option", "", v); o.value = v; ar.appendChild(o); });
-        ar.value = look.aspectRatio || "16:9";
-        ar.onchange = () => { look.aspectRatio = ar.value; };
-        kv.appendChild(ar);
-
-        kv.appendChild(el("span", "", "分辨率"));
-        const res = el("select", "dr-select");
-        ["480p", "720p", "1080p"].forEach((v) => { const o = el("option", "", v.toUpperCase()); o.value = v; res.appendChild(o); });
-        res.value = look.resolution || "720p";
-        res.onchange = () => { look.resolution = res.value; };
-        kv.appendChild(res);
-
-        kv.appendChild(el("span", "", "默认生图引擎"));
-        const imgSel = buildEngineSelect("image", look.defaultImageEngineId || "");
-        imgSel.onchange = () => { look.defaultImageEngineId = imgSel.value; };
-        kv.appendChild(imgSel);
-
-        kv.appendChild(el("span", "", "默认视频引擎"));
-        const vidSel = buildEngineSelect("video", look.defaultVideoEngineId || "");
-        vidSel.onchange = () => { look.defaultVideoEngineId = vidSel.value; };
-        kv.appendChild(vidSel);
-
-        kv.appendChild(el("span", "", "全局风格词"));
-        const stTa = el("textarea", "dr-textarea");
-        stTa.rows = 2;
-        stTa.value = look.stylePrompt || "";
-        stTa.onchange = () => { look.stylePrompt = stTa.value; };
-        kv.appendChild(stTa);
-
-        kv.appendChild(el("span", "", "全局负面词"));
-        const ngTa = el("textarea", "dr-textarea");
-        ngTa.rows = 2;
-        ngTa.value = look.negativePrompt || "";
-        ngTa.onchange = () => { look.negativePrompt = ngTa.value; };
-        kv.appendChild(ngTa);
-
-        bd.appendChild(kv);
-      },
-      (ft) => {
-        const del = el("button", "dr-btn er", "删除项目");
-        del.style.marginRight = "auto";
-        del.onclick = async () => {
-          const r = await api().directorDeleteProject(state.project.id);
-          if (r && r.ok) {
-            closeModal();
-            await loadProjects();
-            notify("已删除项目", "ok");
-          }
-        };
-        const ok = el("button", "dr-btn pri", "保存并关闭");
-        ok.onclick = () => {
-          scheduleSaveProject(true);
-          closeModal();
-          rerender();
-        };
-        ft.append(del, ok);
-      },
-    );
-  }
-
-  function openCanvasHarvestModal() {
-    const items = E().scanCurrentCanvasMedia();
-    if (!items.length) {
-      notify("当前画布未检测到包含媒体或文本产出的节点", "warn");
-      return;
-    }
-    const picked = new Set(items.map((x) => x.nodeId));
-    openModal(
-      `从当前画布采集素材（发现 ${items.length} 项）`,
-      (bd) => {
-        bd.appendChild(el("div", "dr-mu", "勾选要导入导演台的项目：图片/音频/视频将加入「角色与素材」，文本或视频也可一键生成为分镜。"));
-        const list = el("div");
-        list.style.cssText = "display:flex;flex-direction:column;gap:6px;margin-top:10px;";
-        items.forEach((it) => {
-          const l = el("label", "dr-card dr-row");
-          l.style.cssText = "padding:8px 10px;cursor:pointer;";
-          const c = document.createElement("input");
-          c.type = "checkbox";
-          c.checked = true;
-          c.onchange = () => {
-            if (c.checked) picked.add(it.nodeId);
-            else picked.delete(it.nodeId);
-          };
-          l.append(c, el("span", "dr-bd ok", it.mediaType), el("b", "", it.title), el("span", "dr-mu dr-mono", (it.path || it.prompt || "").slice(0, 44)));
-          list.appendChild(l);
-        });
-        bd.appendChild(list);
-      },
-      (ft) => {
-        const cancel = el("button", "dr-btn", "取消");
-        cancel.onclick = closeModal;
-        const toShots = el("button", "dr-btn cyan", "导入为分镜镜头");
-        toShots.onclick = async () => {
-          await ensureProjectExists();
-          const sc = curScene();
-          if (!sc) return;
-          let added = 0;
-          items.filter((x) => picked.has(x.nodeId)).forEach((it) => {
-            const code = "S" + String((sc.shots || []).length + 1).padStart(2, "0");
-            const sh = C().createEmptyShot({ code, order: (sc.shots || []).length + 1, visualPrompt: it.prompt || it.title });
-            if (it.mediaType === "image" || it.mediaType === "video") {
-              const tk = {
-                id: C().uid("take"), index: 1, kind: it.mediaType, path: it.path,
-                thumbPath: it.path, durationSec: sh.durationSec, model: "画布采集",
-                status: "selected", createdAt: new Date().toISOString(),
-              };
-              sh.takes.push(tk);
-              sh.selectedTakeId = tk.id;
-              sh.status = "review";
-              if (it.mediaType === "image") sh.continuity.startFramePath = it.path;
-            }
-            sc.shots.push(sh);
-            added++;
-          });
-          scheduleSaveProject(true);
-          closeModal();
-          state.tab = "script_board";
-          rerender();
-          notify(`已采集 ${added} 个镜头到当前场次`, "ok");
-        };
-        const toAssets = el("button", "dr-btn pri", "导入为资产");
-        toAssets.onclick = async () => {
-          await ensureProjectExists();
-          let added = 0;
-          items.filter((x) => picked.has(x.nodeId)).forEach((it) => {
-            const kind = it.mediaType === "image" ? "character" : "media";
-            state.project.assets.push({
-              id: C().uid("ast"),
-              handle: it.title,
-              kind,
-              name: it.title,
-              appearancePrompt: it.prompt || "",
-              negativeTags: [],
-              turnaround: { front: it.mediaType === "image" ? it.path : "", side: "", back: "" },
-              refImages: it.path ? [it.path] : [],
-              consent: { required: false, portraitOk: true, voiceOk: true },
-              rev: 1,
-            });
-            added++;
-          });
-          scheduleSaveProject(true);
-          closeModal();
-          state.tab = "assets";
-          rerender();
-          notify(`已采集 ${added} 个资产`, "ok");
-        };
-        ft.append(cancel, toShots, toAssets);
-      },
-    );
-  }
-
-  async function ensureProjectExists() {
-    if (state.project) return state.project;
-    const wfName = (typeof S !== "undefined" && S && S.wf && S.wf.name) || "新影片项目";
-    const ws = (typeof S !== "undefined" && S && S.wf && S.wf.workspace) || "";
-    const proj = C().createStarterProject("blank", wfName, { workspaceDir: ws });
-    const r = await api().directorCreateProject(proj);
-    if (r && r.ok && r.project) {
-      state.project = r.project;
-      state.projects = [r.summary];
-      ensureSelection();
-    }
-    return state.project;
-  }
-
-  function buildEngineSelect(category, selectedId) {
-    const sel = el("select", "dr-select");
-    const autoOp = el("option", "", "自动选择可用引擎");
-    autoOp.value = "";
-    sel.appendChild(autoOp);
-    (state.modelMatrix || [])
-      .filter((m) => m.category === category)
-      .forEach((m) => {
-        const op = el("option", "", `${m.label} · ${m.statusText}`);
-        op.value = m.id;
-        if (m.id === selectedId) op.selected = true;
-        sel.appendChild(op);
-      });
-    return sel;
-  }
-
-  /* ── 真实执行动作（生图 / 生视频 / 配音 / 配乐 / 质检 / 导出）────────────── */
-  async function runShotImage(shot) {
-    if (!state.project || !shot) return;
-    const consent = C().checkConsentForShot(shot, state.project.assets || []);
-    if (state.project.mcpPolicy && state.project.mcpPolicy.enforceConsent !== false && !consent.ok) {
-      notify(consent.message, "err");
-      return;
-    }
-    const engId = (shot.genConfig && shot.genConfig.imageEngineId) || (state.project.look && state.project.look.defaultImageEngineId) || "";
-    const modelEntry = E().resolveEngineById(state.modelMatrix, engId, "image", "t2i");
-    if (!modelEntry) {
-      notify("未检测到可用生图引擎，请先在设置中配置图像 API 或安装 FLUX 3 / Qwen 2.1", "warn");
-      return;
-    }
-    const compiled = C().compileShotPrompt(shot, state.project, "image");
-    const task = { id: C().uid("tsk"), shotId: shot.id, shotCode: shot.code, kind: "生首帧图", model: modelEntry.label, status: "running", statusText: "生成中…" };
-    state.project.tasks.unshift(task);
-    shot.status = "running";
-    state.activeRunText = `${shot.code} 生图中…`;
-    rerender();
-    try {
-      const r = await E().generateImage({
-        project: state.project,
-        modelEntry,
-        prompt: compiled.prompt,
-        negative: compiled.negative,
-        refs: compiled.refImages,
-        seed: Number(shot.genConfig && shot.genConfig.seed),
-        useCloud: !!(shot.genConfig && shot.genConfig.useCloudImage),
-        prefix: shot.code,
-        onProgress: (msg, pct) => { state.activeRunText = `${shot.code} ${msg}`; state.activeRunPct = pct; },
-      });
-      if (!r.ok) throw new Error(r.error);
-      const take = {
-        id: C().uid("take"), index: (shot.takes || []).length + 1, kind: "image",
-        path: r.path, thumbPath: r.path, durationSec: shot.durationSec,
-        model: r.model, promptUsed: compiled.prompt, seed: shot.genConfig.seed,
-        status: "active", qa: null, createdAt: new Date().toISOString(),
-      };
-      shot.takes.push(take);
-      shot.selectedTakeId = take.id;
-      shot.continuity.startFramePath = r.path;
-      shot.status = "review";
-      shot.stale = false;
-      task.status = "completed";
-      task.statusText = "完成";
-      notify(`${shot.code} 首帧图生成完成，已自动设为首帧`, "ok");
-    } catch (e) {
-      task.status = "failed";
-      task.statusText = String((e && e.message) || e).slice(0, 60);
-      shot.status = "redo";
-      notify(`${shot.code} 生图失败：${task.statusText}`, "err");
-    } finally {
-      state.activeRunText = "";
-      state.activeRunPct = 0;
-      scheduleSaveProject(true);
-      rerender();
-    }
-  }
-
-  async function runShotVideo(shot) {
-    if (!state.project || !shot) return;
-    const consent = C().checkConsentForShot(shot, state.project.assets || []);
-    if (state.project.mcpPolicy && state.project.mcpPolicy.enforceConsent !== false && !consent.ok) {
-      notify(consent.message, "err");
-      return;
-    }
-    const engId = (shot.genConfig && shot.genConfig.videoEngineId) || (state.project.look && state.project.look.defaultVideoEngineId) || "";
-    const modelEntry = E().resolveEngineById(state.modelMatrix, engId, "video", (shot.genConfig && shot.genConfig.mode) || "i2v_first");
-    if (!modelEntry) {
-      notify("未检测到可用视频引擎，请先在设置中配置视频 API 或启动 MiniMax H3", "warn");
-      return;
-    }
-    const compiled = C().compileShotPrompt(shot, state.project, modelEntry.local ? "h3" : "kling");
-    const task = { id: C().uid("tsk"), shotId: shot.id, shotCode: shot.code, kind: "生成视频", model: modelEntry.label, status: "running", statusText: "生成中…" };
-    state.project.tasks.unshift(task);
-    shot.status = "running";
-    state.activeRunText = `${shot.code} 视频生成中…`;
-    rerender();
-    try {
-      const r = await E().generateVideo({
-        project: state.project,
-        shot,
-        modelEntry,
-        compiled,
-        seed: Number(shot.genConfig && shot.genConfig.seed),
-        mode: (shot.genConfig && shot.genConfig.mode) || "i2v_first",
-        useCloud: !!(shot.genConfig && shot.genConfig.useCloudVideo),
-        onProgress: (msg, pct) => { state.activeRunText = `${shot.code} ${msg}`; state.activeRunPct = pct; },
-      });
-      if (!r.ok) throw new Error(r.error);
-      let contactSheetPath = "";
-      let tailPath = r.lastFramePath || "";
-      if (r.path) {
-        const shR = await api().directorContactSheet({ projectId: state.project.id, videoPath: r.path });
-        if (shR && shR.ok) contactSheetPath = shR.path;
-        if (!tailPath) {
-          const tlR = await api().directorExtractLastFrame({ projectId: state.project.id, videoPath: r.path });
-          if (tlR && tlR.ok) tailPath = tlR.path;
-        }
-      }
-      const take = {
-        id: C().uid("take"), index: (shot.takes || []).length + 1, kind: "video",
-        path: r.path, thumbPath: tailPath || "", contactSheetPath, tailFramePath: tailPath,
-        durationSec: r.durationSec || shot.durationSec, model: r.model, promptUsed: compiled.prompt,
-        seed: shot.genConfig.seed, status: "active", qa: null, createdAt: new Date().toISOString(),
-      };
-      shot.takes.push(take);
-      shot.selectedTakeId = take.id;
-      shot.status = "review";
-      shot.stale = false;
-      task.status = "completed";
-      task.statusText = "完成";
-      notify(`${shot.code} 视频生成完成（T${take.index}）`, "ok");
-    } catch (e) {
-      task.status = "failed";
-      task.statusText = String((e && e.message) || e).slice(0, 60);
-      shot.status = "redo";
-      notify(`${shot.code} 视频失败：${task.statusText}`, "err");
-    } finally {
-      state.activeRunText = "";
-      state.activeRunPct = 0;
-      scheduleSaveProject(true);
-      rerender();
-    }
-  }
-
-  async function batchRun(kind) {
-    const sc = curScene();
-    if (!sc || !sc.shots || !sc.shots.length) return;
-    const targets = sc.shots.filter((s) => s.status === "todo" || s.status === "redo");
-    if (!targets.length) { notify("本场没有待生成或需重做的镜头", "warn"); return; }
-    const thresh = Number((state.project.mcpPolicy && state.project.mcpPolicy.confirmBatchAbove) || 10);
-    if (targets.length > thresh) {
-      openModal("批量生成确认", (bd) => {
-        bd.appendChild(el("div", "", `即将依次生成 ${targets.length} 个镜头（超过护栏阈值 ${thresh} 镜），是否继续？`));
-      }, (ft) => {
-        const c = el("button", "dr-btn", "取消"); c.onclick = closeModal;
-        const ok = el("button", "dr-btn pri", "继续执行");
-        ok.onclick = async () => { closeModal(); for (const s of targets) await (kind === "image" ? runShotImage(s) : runShotVideo(s)); };
-        ft.append(c, ok);
-      });
-      return;
-    }
-    for (const s of targets) {
-      await (kind === "image" ? runShotImage(s) : runShotVideo(s));
-    }
-  }
-
-  /* ── 阶段 1：剧本与分镜 ─────────────────────────────────────────────────── */
-  function renderScriptBoard(host) {
-    const ep = curEpisode();
-    const sc = curScene();
-    host.style.gridTemplateColumns = "252px minmax(0, 1fr) 360px";
-    host.style.gridTemplateRows = "minmax(0, 1fr)";
-
-    // 左栏：场次树 / 剧本原文
-    const left = el("div", "dr-pn dr-bdr");
-    const lPh = el("div", "dr-ph");
-    const lSeg = el("div", "dr-seg");
-    [["tree", "场次树"], ["script", "剧本原文"]].forEach(([id, lbl]) => {
-      const b = el("button", state.leftMode === id ? "on" : "", lbl);
-      b.onclick = () => { state.leftMode = id; rerender(); };
-      lSeg.appendChild(b);
-    });
-    lPh.appendChild(lSeg);
-    left.appendChild(lPh);
-
-    if (state.leftMode === "script") {
-      const sTools = el("div", "dr-sec dr-row dr-wrap");
-      const impB = el("button", "dr-btn sm", "导入文件");
-      impB.onclick = async () => {
-        const pick = await api().directorPickFile({ title: "导入剧本", filters: [{ name: "Script", extensions: ["txt", "md", "fountain", "json"] }] });
-        if (!pick || pick.canceled || !pick.path) return;
-        const txt = api().fileReadText ? await api().fileReadText(pick.path) : "";
-        if (!txt && txt !== "") { notify("读取文件失败", "err"); return; }
-        ep.scriptText = typeof txt === "object" ? String(txt.content || txt.text || "") : String(txt || "");
-        ep.scriptVersion = (ep.scriptVersion || 1) + 1;
-        scheduleSaveProject(true);
-        rerender();
-        notify("剧本已导入", "ok");
-      };
-      const locB = el("button", "dr-btn sm", "本地拆镜");
-      locB.onclick = () => runBreakdown(false);
-      const aiB = el("button", "dr-btn cyan sm", "AI 拆镜");
-      aiB.onclick = () => runBreakdown(true);
-      sTools.append(impB, locB, aiB);
-      left.appendChild(sTools);
-
-      const ta = el("textarea", "dr-textarea dr-scroll");
-      ta.style.cssText = "flex:1;border:0;border-radius:0;padding:10px;line-height:1.7;";
-      ta.value = ep.scriptText || "";
-      ta.placeholder = "示例格式：\n场 1-1 天台 夜 外\nS01: 城市夜景缓推\nS02: 主角走上天台\n林夏（低声）：终于到了。";
-      ta.oninput = () => { ep.scriptText = ta.value; scheduleSaveProject(); };
-      left.appendChild(ta);
-    } else {
-      const ts = el("div", "dr-scroll dr-sec");
-      ts.style.border = "0";
-      (ep.scenes || []).forEach((sItem) => {
-        const tot = (sItem.shots || []).length;
-        const okCnt = (sItem.shots || []).filter((x) => x.status === "approved").length;
-        const r = el("div", "dr-tree-row" + (sItem.id === state.sceneId ? " on" : ""));
-        r.append(el("span", "", `${sItem.id === state.sceneId ? "▾" : "▸"} ${sItem.code} ${sItem.title}`), el("span", "dr-bd mu", `${okCnt}/${tot}`));
-        r.onclick = () => { state.sceneId = sItem.id; if (sItem.shots && sItem.shots[0]) state.selectedShotId = sItem.shots[0].id; rerender(); };
-        ts.appendChild(r);
-        if (sItem.id === state.sceneId) {
-          (sItem.shots || []).forEach((sh) => {
-            const st = C().statusInfo(sh.status);
-            const li = el("div", "dr-shot-row" + (sh.id === state.selectedShotId ? " on" : ""));
-            li.append(el("i", "dr-dot " + st.tone), el("span", "", `${sh.code} · ${(sh.visualPrompt || C().shotSizeInfo(sh.shotSize).label).slice(0, 12)}`));
-            li.onclick = () => { state.selectedShotId = sh.id; rerender(); };
-            ts.appendChild(li);
-          });
-        }
-      });
-      const addSc = el("button", "dr-btn ghost sm", "＋ 新建场次");
-      addSc.style.cssText = "width:100%;margin-top:8px;";
-      addSc.onclick = () => {
-        const n = (ep.scenes || []).length + 1;
-        const ns = { id: C().uid("scn"), code: `${ep.index}-${n}`, title: "新场次", location: "", timeOfDay: "日", intExt: "外", summary: "", shots: [] };
-        ep.scenes.push(ns);
-        state.sceneId = ns.id;
-        scheduleSaveProject(true);
-        rerender();
-      };
-      ts.appendChild(addSc);
-      left.appendChild(ts);
-    }
-    host.appendChild(left);
-
-    // 中栏：分镜网格/表格 + Diff 确认 + 连播条
-    const mid = el("div", "dr-pn bg");
-    const mPh = el("div", "dr-ph");
-    const mL = el("div", "dr-row");
-    const modeSeg = el("div", "dr-seg");
-    [["grid", "卡片"], ["table", "表格"]].forEach(([id, lbl]) => {
-      const b = el("button", state.boardMode === id ? "on" : "", lbl);
-      b.onclick = () => { state.boardMode = id; rerender(); };
-      modeSeg.appendChild(b);
-    });
-    const addShB = el("button", "dr-btn sm", "＋ 镜头");
-    addShB.onclick = () => {
-      if (!sc) return;
-      const n = (sc.shots || []).length + 1;
-      const ns = C().createEmptyShot({ code: "S" + String(n).padStart(2, "0"), order: n });
-      sc.shots.push(ns);
-      state.selectedShotId = ns.id;
-      scheduleSaveProject(true);
-      rerender();
-    };
-    mL.append(modeSeg, addShB);
-
-    const mR = el("div", "dr-row");
-    const bImg = el("button", "dr-btn sm", "批量生首帧");
-    bImg.onclick = () => batchRun("image");
-    const bVid = el("button", "dr-btn pri sm", "批量生视频");
-    bVid.onclick = () => batchRun("video");
-    mR.append(bImg, bVid);
-    mPh.append(mL, mR);
-    mid.appendChild(mPh);
-
-    const mScroll = el("div", "dr-scroll");
-    if (state.pendingDiff && state.pendingDiff.ops.length) {
-      const df = el("div", "dr-card");
-      df.style.cssText = "margin:10px 12px 0;border-color:var(--cyan);overflow:hidden;";
-      const dh = el("div", "dr-ph");
-      dh.append(el("span", "", `待确认拆镜 Diff（${state.pendingDiff.ops.length} 处）· ${state.pendingDiff.reason}`));
-      const db = el("div", "dr-row");
-      const acc = el("button", "dr-btn ok sm", "全部采纳");
-      acc.onclick = () => {
-        const tgt = (ep.scenes || []).find((s) => s.id === state.pendingDiff.sceneId) || sc;
-        if (tgt) tgt.shots = C().applyShotDiffOps(tgt.shots, state.pendingDiff.ops);
-        state.pendingDiff = null;
-        scheduleSaveProject(true);
-        rerender();
-        notify("已应用分镜修改", "ok");
-      };
-      const rej = el("button", "dr-btn ghost sm", "放弃");
-      rej.onclick = () => { state.pendingDiff = null; rerender(); };
-      db.append(acc, rej);
-      dh.appendChild(db);
-      df.appendChild(dh);
-      const dt = el("table", "dr-tbl");
-      const dtb = el("tbody");
-      state.pendingDiff.ops.forEach((op) => {
-        const tr = el("tr", op.type === "add" ? "add" : op.type === "del" ? "del" : "mod");
-        tr.append(
-          el("td", "dr-mono", op.code),
-          el("td", "", op.type === "add" ? "新增" : op.type === "del" ? "删除" : "修改"),
-          el("td", "", (op.after && op.after.visualPrompt) || (op.before && op.before.visualPrompt) || ""),
-        );
-        dtb.appendChild(tr);
-      });
-      dt.appendChild(dtb);
-      df.appendChild(dt);
-      mScroll.appendChild(df);
-    }
-
-    const shots = sc ? (sc.shots || []) : [];
-    if (!shots.length) {
-      const emp = el("div", "dr-empty");
-      emp.appendChild(el("div", "", "本场次还没有镜头"));
-      const r = el("div", "dr-row");
-      const a1 = el("button", "dr-btn pri sm", "＋ 新建第一个镜头");
-      a1.onclick = addShB.onclick;
-      const a2 = el("button", "dr-btn sm", "从剧本原文拆解");
-      a2.onclick = () => { state.leftMode = "script"; rerender(); };
-      const a3 = el("button", "dr-btn sm", "从当前画布采集");
-      a3.onclick = openCanvasHarvestModal;
-      r.append(a1, a2, a3);
-      emp.appendChild(r);
-      mScroll.appendChild(emp);
-    } else if (state.boardMode === "grid") {
-      const grid = el("div", "dr-grid");
-      shots.forEach((sh) => {
-        const tk = C().selectedTakeOf(sh);
-        const pv = (tk && (tk.thumbPath || tk.path)) || (sh.continuity && sh.continuity.startFramePath) || "";
-        const st = C().statusInfo(sh.status);
-        const card = el("div", "dr-shot-card" + (sh.id === state.selectedShotId ? " sel" : "") + (sh.stale ? " stale" : ""));
-        const box = el("div", "dr-media-box" + (pv ? " has-media" : ""));
-        if (pv) {
-          const img = document.createElement("img");
-          img.src = thumbUrlOf(pv);
-          box.appendChild(img);
-        } else {
-          box.appendChild(el("span", "dr-mu", "暂无画面"));
-          const qRow = el("div", "dr-row");
-          const qi = el("button", "dr-btn sm", "生图");
-          qi.onclick = (ev) => { ev.stopPropagation(); runShotImage(sh); };
-          const qv = el("button", "dr-btn sm", "生视频");
-          qv.onclick = (ev) => { ev.stopPropagation(); runShotVideo(sh); };
-          qRow.append(qi, qv);
-          box.appendChild(qRow);
-        }
-        box.appendChild(el("span", "dr-ov tl dr-mono", sh.code));
-        box.appendChild(el("span", "dr-ov br dr-mono", `${Number(sh.durationSec || 4).toFixed(1)}s`));
-        if (tk) box.appendChild(el("span", "dr-ov tr", `T${tk.index}/${sh.takes.length}`));
-        card.appendChild(box);
-
-        const r1 = el("div", "dr-row dr-between");
-        r1.append(el("b", "", `${C().shotSizeInfo(sh.shotSize).label} · ${C().cameraMoveInfo(sh.cameraMove).label.split(" ")[0]}`), el("span", "dr-bd " + st.tone, st.label));
-        card.appendChild(r1);
-        card.appendChild(el("div", "dr-mu dr-clamp", sh.visualPrompt || "在右侧检查器填写画面描述"));
-        if (sh.stale) card.appendChild(el("span", "dr-bd wa", "上游资产已变更"));
-        card.onclick = () => { state.selectedShotId = sh.id; rerender(); };
-        grid.appendChild(card);
-      });
-      mScroll.appendChild(grid);
-    } else {
-      const tbl = el("table", "dr-tbl");
-      const thead = document.createElement("thead");
-      const hr = document.createElement("tr");
-      ["镜头", "景别", "运镜", "时长", "画面描述", "对白", "状态"].forEach((h) => hr.appendChild(el("th", "", h)));
-      thead.appendChild(hr);
-      tbl.appendChild(thead);
-      const tbody = document.createElement("tbody");
-      shots.forEach((sh) => {
-        const tr = el("tr");
-        if (sh.id === state.selectedShotId) tr.style.background = "color-mix(in srgb, var(--orange) 10%, transparent)";
-        const st = C().statusInfo(sh.status);
-        tr.append(
-          el("td", "dr-mono", sh.code),
-          el("td", "", C().shotSizeInfo(sh.shotSize).label),
-          el("td", "", C().cameraMoveInfo(sh.cameraMove).label),
-          el("td", "dr-mono", sh.durationSec + "s"),
-          el("td", "", sh.visualPrompt || "—"),
-          el("td", "dr-mu", (sh.dialogue && sh.dialogue.text) || "—"),
-        );
-        const sTd = el("td");
-        sTd.appendChild(el("span", "dr-bd " + st.tone, st.label));
-        tr.appendChild(sTd);
-        tr.style.cursor = "pointer";
-        tr.onclick = () => { state.selectedShotId = sh.id; rerender(); };
-        tbody.appendChild(tr);
-      });
-      tbl.appendChild(tbody);
-      mScroll.appendChild(tbl);
-    }
-    mid.appendChild(mScroll);
-
-    // 底部连播条
-    const strip = el("div", "dr-strip");
-    const entries = C().buildTimelineEntries(ep).entries;
-    const totSec = entries.reduce((s, e) => s + e.durationSec, 0);
-    const sTop = el("div", "dr-row dr-between");
-    sTop.append(el("span", "dr-mu", `本集 ${entries.length} 镜 · 总长 ${totSec.toFixed(1)}s`), el("button", "dr-btn sm", "进入配音与成片 →"));
-    sTop.lastChild.onclick = () => { state.tab = "delivery"; rerender(); };
-    strip.appendChild(sTop);
-    if (entries.length) {
-      const bar = el("div", "dr-strip-bar");
-      entries.forEach((e, i) => {
-        const f = C().findShot(state.project, e.shotId);
-        const sh = f && f.shot;
-        const seg = el("div", "dr-strip-seg" + (sh && sh.status === "approved" ? " ok" : e.path ? " has" : "") + (e.shotId === state.selectedShotId ? " on" : ""), e.code);
-        seg.style.flex = String(Math.max(1, e.durationSec));
-        seg.onclick = () => { state.selectedShotId = e.shotId; state.tlIndex = i; rerender(); };
-        bar.appendChild(seg);
-      });
-      strip.appendChild(bar);
-    }
-    mid.appendChild(strip);
-    host.appendChild(mid);
-
-    // 右栏：镜头检查器
-    host.appendChild(renderShotInspector());
-  }
-
-  function renderShotInspector() {
-    const pn = el("div", "dr-pn dr-bdl");
-    const found = C().findShot(state.project, state.selectedShotId);
-    if (!found) {
-      pn.appendChild(el("div", "dr-ph", "镜头检查器"));
-      pn.appendChild(el("div", "dr-empty", "请选择一个镜头"));
-      return pn;
-    }
-    const { scene, shot, index } = found;
-    if (!shot.genConfig) shot.genConfig = { mode: "i2v_first", seed: -1 };
-    const gc = shot.genConfig;
-    const ph = el("div", "dr-ph");
-    ph.append(el("span", "dr-mono", `${shot.code} · ${C().shotSizeInfo(shot.shotSize).label}`));
-    const delB = el("button", "dr-btn ghost sm", "删除");
-    delB.onclick = () => {
-      scene.shots.splice(index, 1);
-      state.selectedShotId = (scene.shots[Math.max(0, index - 1)] || {}).id || "";
-      scheduleSaveProject(true);
-      rerender();
-    };
-    ph.appendChild(delB);
-    pn.appendChild(ph);
-
-    const sc = el("div", "dr-scroll");
-
-    // 1. 镜头语言
-    const s1 = el("div", "dr-sec");
-    const kv = el("div", "dr-kv");
-    kv.appendChild(el("span", "", "景别"));
-    const szSel = el("select", "dr-select");
-    C().SHOT_SIZES.forEach((s) => { const o = el("option", "", s.label); o.value = s.id; if (shot.shotSize === s.id) o.selected = true; szSel.appendChild(o); });
-    szSel.onchange = () => { shot.shotSize = szSel.value; scheduleSaveProject(); rerender(); };
-    kv.appendChild(szSel);
-
-    kv.appendChild(el("span", "", "运镜"));
-    const mvSel = el("select", "dr-select");
-    C().CAMERA_MOVES.forEach((m) => { const o = el("option", "", m.label); o.value = m.id; if (shot.cameraMove === m.id) o.selected = true; mvSel.appendChild(o); });
-    mvSel.onchange = () => { shot.cameraMove = mvSel.value; scheduleSaveProject(); rerender(); };
-    kv.appendChild(mvSel);
-
-    kv.appendChild(el("span", "", "焦段/时长"));
-    const fr = el("div", "dr-row");
-    const flSel = el("select", "dr-select");
-    C().FOCAL_LENGTHS.forEach((f) => { const o = el("option", "", f); o.value = f; if (shot.focalLength === f) o.selected = true; flSel.appendChild(o); });
-    flSel.onchange = () => { shot.focalLength = flSel.value; scheduleSaveProject(); };
-    const durInp = el("input", "dr-input dr-mono");
-    durInp.type = "number"; durInp.min = "1"; durInp.max = "30"; durInp.step = "0.5"; durInp.style.width = "64px";
-    durInp.value = String(shot.durationSec || 4);
-    durInp.onchange = () => { shot.durationSec = Math.max(0.5, Number(durInp.value) || 4); scheduleSaveProject(); rerender(); };
-    fr.append(flSel, durInp, el("span", "dr-mu", "s"));
-    kv.appendChild(fr);
-    s1.appendChild(kv);
-    sc.appendChild(s1);
-
-    // 2. 画面描述 + @资产 + AI 润色
-    const s2 = el("div", "dr-sec");
-    const l2 = el("div", "dr-lbl");
-    l2.appendChild(el("span", "", "画面描述（支持 @资产名）"));
-    const polB = el("button", "dr-btn cyan sm", "AI 润色");
-    polB.onclick = async () => {
-      const r = await E().polishShotPromptWithAi(shot, state.project);
-      if (r.ok && r.text) {
-        shot.visualPrompt = r.text.trim();
-        scheduleSaveProject(true);
-        rerender();
-        notify("已润色提示词", "ok");
-      } else notify(r.error || "润色失败", "warn");
-    };
-    l2.appendChild(polB);
-    s2.appendChild(l2);
-    const ta = el("textarea", "dr-textarea");
-    ta.rows = 3;
-    ta.value = shot.visualPrompt || "";
-    ta.placeholder = "描述画面主体、动作、构图与氛围…";
-    ta.oninput = () => { shot.visualPrompt = ta.value; scheduleSaveProject(); };
-    s2.appendChild(ta);
-
-    const chips = el("div", "dr-row dr-wrap");
-    chips.style.marginTop = "6px";
-    (state.project.assets || []).forEach((a) => {
-      const bound = (shot.assetRefs || []).some((r) => r.assetId === a.id);
-      if (!bound) return;
-      const c = el("span", "dr-chip " + (a.kind === "character" ? "char" : a.kind === "scene" ? "scene" : "prop"), `@${a.name} ×`);
-      c.onclick = () => { shot.assetRefs = shot.assetRefs.filter((r) => r.assetId !== a.id); scheduleSaveProject(); rerender(); };
-      chips.appendChild(c);
-    });
-    const addRef = el("button", "dr-chip", "＋ 绑定资产");
-    addRef.onclick = () => {
-      if (!(state.project.assets || []).length) { notify("请先在「角色与素材」创建或导入资产", "warn"); return; }
-      openModal("绑定资产到 " + shot.code, (bd) => {
-        const w = el("div", "dr-row dr-wrap");
-        state.project.assets.forEach((a) => {
-          const b = el("button", "dr-btn sm", `@${a.name}`);
-          b.onclick = () => {
-            if (!shot.assetRefs.some((r) => r.assetId === a.id)) shot.assetRefs.push({ assetId: a.id, variant: "" });
-            scheduleSaveProject(); closeModal(); rerender();
-          };
-          w.appendChild(b);
-        });
-        bd.appendChild(w);
-      });
-    };
-    chips.appendChild(addRef);
-    s2.appendChild(chips);
-    sc.appendChild(s2);
-
-    // 3. 首尾帧衔接
-    const s3 = el("div", "dr-sec");
-    s3.appendChild(el("div", "dr-lbl", "首帧衔接"));
-    const cfRow = el("div", "dr-row");
-    const th = el("div", "dr-media-box" + (shot.continuity && shot.continuity.startFramePath ? " has-media" : ""));
-    th.style.cssText = "width:96px;flex:none;aspect-ratio:16/9;";
-    if (shot.continuity && shot.continuity.startFramePath) {
-      const img = document.createElement("img");
-      img.src = thumbUrlOf(shot.continuity.startFramePath);
-      th.appendChild(img);
-    } else th.appendChild(el("span", "dr-mu", "空"));
-    const cBtns = el("div");
-    cBtns.style.cssText = "display:flex;flex-direction:column;gap:4px;flex:1;";
-    const pickF = el("button", "dr-btn sm", "选本机首帧图");
-    pickF.onclick = async () => {
-      const p = await api().directorPickFile({ title: "选择首帧图片", filters: [{ name: "Images", extensions: ["png", "jpg", "jpeg", "webp"] }] });
-      if (!p || p.canceled || !p.path) return;
-      const imp = await api().directorImportMedia({ projectId: state.project.id, srcPath: p.path, category: "frames" });
-      if (imp && imp.ok) { shot.continuity.startFramePath = imp.path; scheduleSaveProject(true); rerender(); }
-    };
-    const tailB = el("button", "dr-btn sm", "取上一镜尾帧");
-    tailB.onclick = async () => {
-      if (index <= 0) { notify("本镜已是本场第一镜", "warn"); return; }
-      const prev = scene.shots[index - 1];
-      const pt = C().selectedTakeOf(prev);
-      if (!pt || !pt.path) { notify(`上一镜 ${prev.code} 暂无产物`, "warn"); return; }
-      if (pt.tailFramePath) shot.continuity.startFramePath = pt.tailFramePath;
-      else if (pt.kind === "image") shot.continuity.startFramePath = pt.path;
-      else {
-        const r = await api().directorExtractLastFrame({ projectId: state.project.id, videoPath: pt.path });
-        if (!r || !r.ok) { notify("提取尾帧失败：" + ((r && r.error) || ""), "err"); return; }
-        pt.tailFramePath = r.path;
-        shot.continuity.startFramePath = r.path;
-      }
-      scheduleSaveProject(true); rerender(); notify(`已承接 ${prev.code} 尾帧`, "ok");
-    };
-    cBtns.append(pickF, tailB);
-    cfRow.append(th, cBtns);
-    s3.appendChild(cfRow);
-    sc.appendChild(s3);
-
-    // 4. 真实引擎与生成
-    const s4 = el("div", "dr-sec");
-    s4.appendChild(el("div", "dr-lbl", "生成引擎（真实调用）"));
-    const ekv = el("div", "dr-kv");
-    ekv.appendChild(el("span", "", "生图引擎"));
-    const iSel = buildEngineSelect("image", gc.imageEngineId || (state.project.look && state.project.look.defaultImageEngineId) || "");
-    iSel.onchange = () => { gc.imageEngineId = iSel.value; scheduleSaveProject(); };
-    ekv.appendChild(iSel);
-    ekv.appendChild(el("span", "", "视频引擎"));
-    const vSel = buildEngineSelect("video", gc.videoEngineId || (state.project.look && state.project.look.defaultVideoEngineId) || "");
-    vSel.onchange = () => { gc.videoEngineId = vSel.value; scheduleSaveProject(); };
-    ekv.appendChild(vSel);
-    s4.appendChild(ekv);
-    if (window.MTNodeCompute) {
-      const cRow = el("div", "dr-row");
-      cRow.style.marginTop = "6px";
-      const l1 = el("label", "dr-row");
-      const c1 = document.createElement("input"); c1.type = "checkbox"; c1.checked = !!gc.useCloudImage;
-      c1.onchange = () => { gc.useCloudImage = c1.checked; scheduleSaveProject(); };
-      l1.append(c1, el("span", "dr-mu", "生图走云端算力"));
-      const l2 = el("label", "dr-row");
-      const c2 = document.createElement("input"); c2.type = "checkbox"; c2.checked = !!gc.useCloudVideo;
-      c2.onchange = () => { gc.useCloudVideo = c2.checked; scheduleSaveProject(); };
-      l2.append(c2, el("span", "dr-mu", "视频走云端算力"));
-      cRow.append(l1, l2);
-      s4.appendChild(cRow);
-    }
-    const gBtns = el("div", "dr-row");
-    gBtns.style.marginTop = "8px";
-    const imgBtn = el("button", "dr-btn", "生成首帧图");
-    imgBtn.style.flex = "1";
-    imgBtn.onclick = () => runShotImage(shot);
-    const vidBtn = el("button", "dr-btn pri", "生成视频");
-    vidBtn.style.flex = "1";
-    vidBtn.onclick = () => runShotVideo(shot);
-    gBtns.append(imgBtn, vidBtn);
-    s4.appendChild(gBtns);
-    sc.appendChild(s4);
-
-    // 5. 对白与配音
-    const s5 = el("div", "dr-sec");
-    s5.style.borderBottom = "0";
-    s5.appendChild(el("div", "dr-lbl", "对白与配音"));
-    if (!shot.dialogue) shot.dialogue = { text: "", emotion: "平静", audioPath: "" };
-    const dInp = el("input", "dr-input");
-    dInp.style.width = "100%";
-    dInp.placeholder = "输入对白台词…";
-    dInp.value = shot.dialogue.text || "";
-    dInp.onchange = () => { shot.dialogue.text = dInp.value; scheduleSaveProject(); };
-    s5.appendChild(dInp);
-    const dRow = el("div", "dr-row dr-between");
-    dRow.style.marginTop = "6px";
-    const ttsB = el("button", "dr-btn sm", "生成配音");
-    ttsB.onclick = async () => {
-      const chr = (state.project.assets || []).find((a) => a.id === shot.dialogue.characterId || a.name === shot.dialogue.speakerName);
-      const r = await E().generateDialogueAudio({ shot, asset: chr });
-      if (r.ok) { shot.dialogue.audioPath = r.path; scheduleSaveProject(true); rerender(); notify(`已配音（${r.engine}）`, "ok"); }
-      else notify(r.error, "warn");
-    };
-    dRow.append(ttsB, el("span", "dr-mu", shot.dialogue.audioPath ? "已生成" : "未生成"));
-    s5.appendChild(dRow);
-    if (shot.dialogue.audioPath) {
-      const aud = document.createElement("audio");
-      aud.src = mediaUrlOf(shot.dialogue.audioPath);
-      aud.controls = true;
-      aud.style.cssText = "width:100%;height:28px;margin-top:6px;";
-      s5.appendChild(aud);
-    }
-    sc.appendChild(s5);
-    pn.appendChild(sc);
-    return pn;
-  }
-
-  async function runBreakdown(useAi) {
-    const ep = curEpisode();
-    if (!ep || !String(ep.scriptText || "").trim()) { notify("请先填写或导入剧本", "warn"); return; }
-    const sc = curScene() || ep.scenes[0];
-    if (useAi) {
-      notify("正在调用 AI 拆解剧本…", "ok");
-      const r = await E().directorBreakdownScriptWithAi(ep.scriptText, state.project);
-      if (r.ok && r.data && Array.isArray(r.data.scenes) && r.data.scenes.length) {
-        const first = r.data.scenes[0];
-        const proposed = (first.shots || []).map((s, i) => ({
-          code: s.code || "S" + String(i + 1).padStart(2, "0"),
-          shotSize: s.shotSize || "ms",
-          cameraMove: s.cameraMove || "static",
-          durationSec: Number(s.durationSec) || 4,
-          visualPrompt: s.visualPrompt || "",
-          dialogue: { text: s.dialogueText || "", speakerName: s.speakerName || "", emotion: s.emotion || "平静", audioPath: "", durationSec: 2.5 },
-        }));
-        state.pendingDiff = { sceneId: sc.id, ops: C().computeShotDiff(sc.shots || [], proposed), reason: `AI（${r.model}）` };
-        rerender();
-        notify("AI 拆镜完成，请在右侧确认 Diff", "ok");
+        openModal("新建作品", bd, [
+          { label: "取消", onClick: closeModal },
+          {
+            label: "创建作品",
+            primary: true,
+            onClick: async () => {
+              if (busy) return;
+              const targetDir = targetDirVal.trim();
+              if (!targetDir) { notify("请先指定目标项目文件夹", "warn"); return; }
+              busy = true;
+              try {
+                const name = nameVal.trim() || "未命名作品";
+                const work = C().createStarterWork(tplVal, name, {
+                  logline: loglineVal.trim(),
+                  aspectRatio: arVal,
+                  fps: Number(fpsVal),
+                  workspaceDir: targetDir,
+                });
+                const cr = await api().directorCreateProject(work);
+                if (!cr || !cr.ok) { notify((cr && cr.error) || "创建失败", "err"); return; }
+                if (pendingCoverPath) {
+                  const imp = await api().directorImportMedia({ projectId: cr.project.id, srcPath: pendingCoverPath, category: "cover" });
+                  if (imp && imp.ok) {
+                    cr.project.dashboard = Object.assign(C().createDefaultDashboard(cr.project.dashboard), { coverPath: imp.path, showCover: true });
+                    await api().directorSaveProject(cr.project);
+                  }
+                }
+                await activateCreatedWork(cr.project);
+                notify("已创建作品：" + name, "ok");
+              } finally {
+                busy = false;
+              }
+            },
+          },
+        ], { wide: true });
         return;
       }
-      notify(r.error || "AI 拆镜失败，回落本地解析", "warn");
-    }
-    const local = C().parseScriptLocal(ep.scriptText, state.project.assets || []);
-    if (!local.scenes.length) { notify("未识别出有效场次或镜头", "warn"); return; }
-    state.pendingDiff = { sceneId: sc.id, ops: C().computeShotDiff(sc.shots || [], local.scenes[0].shots || []), reason: "本地拆解" };
-    rerender();
-    notify("本地拆镜完成，请在右侧确认 Diff", "ok");
+
+      // 导入项目文件夹 Tab
+      bd.appendChild(el("div", "dr-lbl", "源项目文件夹（只读读取，不会修改或污染原目录）"));
+      const sRow = el("div", "dr-row-nw");
+      const sInp = el("input", "dr-input");
+      sInp.style.flex = "1";
+      sInp.placeholder = "选择要导入的源项目文件夹…";
+      sInp.value = sourceDirVal;
+      sInp.onchange = async () => {
+        sourceDirVal = sInp.value.trim();
+        if (!sourceDirVal) { inspectInfo = null; draw(); return; }
+        const r = await api().directorInspectFolder({ dir: sourceDirVal });
+        inspectInfo = r && r.ok ? r : { ok: false, error: (r && r.error) || "检查目录失败" };
+        if (inspectInfo.ok && !nameVal.trim()) nameVal = inspectInfo.workName || "";
+        draw();
+      };
+      const sBtn = el("button", "dr-btn sm", "选择源目录");
+      sBtn.type = "button";
+      sBtn.onclick = async () => {
+        const pick = await api().directorPickDir({ title: "选择要导入的源项目文件夹" });
+        if (!pick || pick.canceled || !pick.path) return;
+        sourceDirVal = pick.path;
+        const r = await api().directorInspectFolder({ dir: sourceDirVal });
+        inspectInfo = r && r.ok ? r : { ok: false, error: (r && r.error) || "检查目录失败" };
+        if (inspectInfo.ok && !nameVal.trim()) nameVal = inspectInfo.workName || "";
+        draw();
+      };
+      sRow.append(sInp, sBtn);
+      bd.appendChild(sRow);
+
+      if (inspectInfo) {
+        if (!inspectInfo.ok) {
+          const card = el("div", "dr-import-card is-warn", `⚠ ${inspectInfo.error || "无法识别源目录"}`);
+          bd.appendChild(card);
+        } else if (inspectInfo.isDirectorFormat) {
+          const card = el("div", "dr-import-card is-ok",
+            `✓ 检测到 MTNode 导演台格式作品（${inspectInfo.workName || "未命名"} · ${inspectInfo.chapterCount || 0} 章节 · 共 ${inspectInfo.fileCount || 0} 个文件），全量拷贝后可直接创建。`);
+          bd.appendChild(card);
+        } else {
+          const card = el("div", "dr-import-card is-warn",
+            `⚠ 该目录不是 MTNode 导演台格式（共 ${inspectInfo.fileCount || 0} 个文件）。将全量拷贝到独立新目录后，建议交由本地 Agent 或第三方 Agent 自动整理并创建作品。`);
+          bd.appendChild(card);
+        }
+      }
+
+      bd.appendChild(el("div", "dr-lbl", "新建目标项目文件夹（必填，禁止与源目录相同或嵌套）"));
+      const tRow = el("div", "dr-row-nw");
+      const tInp = el("input", "dr-input");
+      tInp.style.flex = "1";
+      tInp.placeholder = "请选择一个新的独立空文件夹作为拷贝目标…";
+      tInp.value = targetDirVal;
+      tInp.oninput = () => { targetDirVal = tInp.value.trim(); };
+      const tBtn = el("button", "dr-btn sm", "选择目标目录");
+      tBtn.type = "button";
+      tBtn.onclick = async () => {
+        const pick = await api().directorPickDir({ title: "选择独立的新目标项目文件夹（全量拷贝至此）" });
+        if (pick && !pick.canceled && pick.path) { targetDirVal = pick.path; tInp.value = targetDirVal; }
+      };
+      tRow.append(tInp, tBtn);
+      bd.appendChild(tRow);
+      bd.appendChild(el("div", "dr-mu", "安全机制：源文件夹全部内容会被完整拷贝到目标目录，不直接引用原目录文件，避免污染原项目。"));
+
+      bd.appendChild(el("div", "dr-lbl", "作品名称（可选，默认取源目录作品名）"));
+      const nm = el("input", "dr-input");
+      nm.placeholder = (inspectInfo && inspectInfo.workName) || "例如：算力终战";
+      nm.value = nameVal;
+      nm.oninput = () => { nameVal = nm.value; };
+      bd.appendChild(nm);
+
+      const doImport = async (mode, agentDispatch) => {
+        if (busy) return;
+        if (!sourceDirVal.trim()) { notify("请先选择源项目文件夹", "warn"); return; }
+        if (!targetDirVal.trim()) { notify("请先指定独立的新目标项目文件夹", "warn"); return; }
+        busy = true;
+        try {
+          notify("正在全量拷贝项目文件到独立新目录…", "ok");
+          const r = await api().directorImportFolder({
+            sourceDir: sourceDirVal.trim(),
+            targetDir: targetDirVal.trim(),
+            name: nameVal.trim() || undefined,
+            mode,
+            template: tplVal,
+            aspectRatio: arVal,
+            fps: Number(fpsVal),
+          });
+          if (!r || !r.ok) {
+            notify((r && r.error) || "导入项目文件夹失败", "err");
+            return;
+          }
+          await activateCreatedWork(r.project);
+          if (agentDispatch === "local") {
+            const prompt = buildAgentPromptForCopiedDir(r.workId, r.targetDir, r.project.name);
+            if (typeof agentSessionSend === "function") {
+              agentSessionSend(prompt);
+              notify(`已拷贝 ${r.copiedFiles || 0} 个文件并派发给本地 Agent 创建`, "ok");
+            } else if (typeof appClipboardWrite === "function") {
+              appClipboardWrite(prompt);
+              notify(`已拷贝 ${r.copiedFiles || 0} 个文件并复制 Agent 指令`, "ok");
+            }
+          } else if (agentDispatch === "third_party") {
+            const prompt = buildAgentPromptForCopiedDir(r.workId, r.targetDir, r.project.name);
+            if (ST() && ST().showMcpPromptPopover) {
+              ST().showMcpPromptPopover({ title: "导入作品 MCP 创建指令", text: prompt, notify });
+            } else if (typeof appClipboardWrite === "function") {
+              appClipboardWrite(prompt);
+              notify(`已拷贝 ${r.copiedFiles || 0} 个文件至新目录，并复制第三方 Agent 指令`, "ok");
+            }
+          } else {
+            notify(`已全量拷贝 ${r.copiedFiles || 0} 个文件并直接导入作品：${r.project.name}`, "ok");
+          }
+        } finally {
+          busy = false;
+        }
+      };
+
+      const btns = [{ label: "取消", onClick: closeModal }];
+      if (inspectInfo && inspectInfo.ok && inspectInfo.isDirectorFormat) {
+        btns.push({
+          label: "拷贝并直接创建作品",
+          primary: true,
+          onClick: () => doImport("auto", ""),
+        });
+      } else {
+        btns.push({
+          label: "拷贝并复制第三方 Agent 指令",
+          onClick: () => doImport("copy_only", "third_party"),
+        });
+        btns.push({
+          label: "拷贝并由本地 Agent 创建",
+          primary: true,
+          onClick: () => doImport("copy_only", "local"),
+        });
+      }
+      openModal("导入项目文件夹", bd, btns, { wide: true });
+    };
+
+    draw();
   }
 
-  /* ── 阶段 2：角色与素材 ─────────────────────────────────────────────────── */
-  function renderAssetsView(host) {
-    host.style.gridTemplateColumns = "190px minmax(0, 1fr) 380px";
-    host.style.gridTemplateRows = "minmax(0, 1fr)";
+  function openActivateGlobalModal() {
+    const ch = curChapter();
+    const w = state.project;
+    if (!ch || !w) return;
+    const docIds = new Set(ch.activatedGlobalDocIds || []);
+    const astIds = new Set(ch.activatedGlobalAssetIds || []);
 
-    const left = el("div", "dr-pn dr-bdr");
-    left.appendChild(el("div", "dr-ph", "资产分类"));
-    const ls = el("div", "dr-scroll dr-sec");
-    ls.style.border = "0";
-    ASSET_CATS.forEach(([k, lbl]) => {
-      const cnt = (state.project.assets || []).filter((a) => a.kind === k).length;
-      const r = el("div", "dr-tree-row" + (state.assetCat === k ? " on" : ""));
-      r.append(el("span", "", lbl), el("span", "dr-bd mu", String(cnt)));
-      r.onclick = () => { state.assetCat = k; rerender(); };
-      ls.appendChild(r);
+    const bd = el("div", "dr-col");
+    bd.appendChild(el("div", "dr-lbl", "激活全局文档到本章节（铁律文档激活后可自动注入提示词）"));
+    if (!(w.global.docs || []).length) bd.appendChild(el("div", "dr-mu", "全局暂无文档。"));
+    (w.global.docs || []).forEach((d) => {
+      const l = el("label", "dr-row");
+      const cb = document.createElement("input"); cb.type = "checkbox"; cb.checked = docIds.has(d.id);
+      cb.onchange = () => { if (cb.checked) docIds.add(d.id); else docIds.delete(d.id); };
+      l.append(cb, el("span", "", d.title), el("span", d.category === "iron_rules" ? "dr-chip er" : "dr-chip", (C().GLOBAL_DOC_CATS.find((c) => c.id === d.category) || {}).label || d.category));
+      bd.appendChild(l);
     });
-    const impBtn = el("button", "dr-btn sm", "从 MTNode 素材库导入");
-    impBtn.style.cssText = "width:100%;margin-top:10px;";
-    impBtn.onclick = async () => {
-      const r = await E().importFromMtLibrary();
-      if (!r.ok || !r.assets.length) { notify("MTNode 素材库为空", "warn"); return; }
-      openModal("从 MTNode 素材库导入", (bd) => {
-        const list = el("div");
-        list.style.cssText = "display:flex;flex-direction:column;gap:6px;";
-        r.assets.slice(0, 40).forEach((ma) => {
-          const b = el("button", "dr-btn ghost");
-          b.style.justifyContent = "flex-start";
-          b.textContent = `${ma.displayName || ma.id}（${(ma.items || []).length} 项）`;
-          b.onclick = () => {
-            const imgItem = (ma.items || []).find((x) => x.type === "image" && x.absPath);
-            state.project.assets.push({
-              id: C().uid("ast"), handle: ma.displayName || ma.id, kind: state.assetCat,
-              name: ma.displayName || ma.id, appearancePrompt: ma.desc || "", negativeTags: [],
-              turnaround: { front: (imgItem && imgItem.absPath) || "", side: "", back: "" },
-              refImages: imgItem && imgItem.absPath ? [imgItem.absPath] : [],
-              consent: { required: false, portraitOk: true, voiceOk: true }, mtAssetId: ma.id, rev: 1,
-            });
-            scheduleSaveProject(true); closeModal(); rerender(); notify("已导入资产", "ok");
-          };
-          list.appendChild(b);
-        });
-        bd.appendChild(list);
-      });
-    };
-    ls.appendChild(impBtn);
-    left.appendChild(ls);
-    host.appendChild(left);
 
-    const mid = el("div", "dr-pn bg");
-    const mPh = el("div", "dr-ph");
-    const qInp = el("input", "dr-input");
-    qInp.placeholder = "筛选资产…";
-    qInp.value = state.assetSearch || "";
-    qInp.oninput = () => { state.assetSearch = qInp.value; rerender(); };
-    const addA = el("button", "dr-btn pri sm", "＋ 新建资产");
-    addA.onclick = () => {
-      const na = {
-        id: C().uid("ast"), handle: "新资产", kind: state.assetCat, name: "新资产",
-        appearancePrompt: "", negativeTags: [], turnaround: { front: "", side: "", back: "" },
-        refImages: [], voiceBinding: { presetId: "" }, consent: { required: state.assetCat === "character", portraitOk: true, voiceOk: true }, rev: 1,
+    bd.appendChild(el("div", "dr-lbl", "激活全局素材到本章节（激活后即可在右侧筛选并引用到分镜）"));
+    if (!(w.global.assets || []).length) bd.appendChild(el("div", "dr-mu", "全局暂无素材。"));
+    (w.global.assets || []).forEach((a) => {
+      const l = el("label", "dr-row");
+      const cb = document.createElement("input"); cb.type = "checkbox"; cb.checked = astIds.has(a.id);
+      cb.onchange = () => { if (cb.checked) astIds.add(a.id); else astIds.delete(a.id); };
+      l.append(cb, el("span", "", a.name), el("span", "dr-chip", `@${a.handle || a.name}`));
+      bd.appendChild(l);
+    });
+
+    openModal(`激活全局资产 → ${ch.title}`, bd, [
+      {
+        label: "全部激活",
+        onClick: () => {
+          ch.activatedGlobalDocIds = (w.global.docs || []).map((d) => d.id);
+          ch.activatedGlobalAssetIds = (w.global.assets || []).map((a) => a.id);
+          saveProject();
+          closeModal();
+          render();
+          notify("已激活全部全局文档与素材", "ok");
+        },
+      },
+      { label: "取消", onClick: closeModal },
+      {
+        label: "保存激活",
+        primary: true,
+        onClick: () => {
+          ch.activatedGlobalDocIds = Array.from(docIds);
+          ch.activatedGlobalAssetIds = Array.from(astIds);
+          saveProject();
+          closeModal();
+          render();
+          notify("章节激活列表已更新", "ok");
+        },
+      },
+    ]);
+  }
+
+  /* ── Hover 预览卡 & @联想补全 ───────────────────────────────────────────── */
+  function hideHoverCard() {
+    if (state.hoverEl && state.hoverEl.parentNode) state.hoverEl.parentNode.removeChild(state.hoverEl);
+    state.hoverEl = null;
+  }
+
+  function showHoverCard(asset, x, y, isReferenced) {
+    hideHoverCard();
+    if (!asset) return;
+    const card = el("div", "dr-hover-card");
+    const kindMeta = (C().ASSET_KINDS || []).find((k) => k.id === asset.kind) || {};
+    const dom = typeof C().mediaDomainOfAsset === "function" ? C().mediaDomainOfAsset(asset) : "image";
+    const head = el("div", "dr-hover-head");
+    head.appendChild(el("span", "", `@${asset.handle || asset.name}`));
+    const tags = el("div", "dr-hover-head-tags");
+    tags.appendChild(el("span", "dr-chip", kindMeta.label || (dom === "video" ? "视频" : dom === "audio" ? "音频" : asset.kind || "素材")));
+    tags.appendChild(el("span", isReferenced ? "dr-chip ok" : "dr-chip wa", isReferenced ? "已引用" : "未引用"));
+    head.appendChild(tags);
+    card.appendChild(head);
+
+    const tp = C().assetThumbPathOf(asset) || asset.mediaPath || "";
+    const isImg = tp && /\.(png|jpe?g|webp|bmp|gif|avif|svg)$/i.test(tp);
+    const isVid = tp && /\.(mp4|webm|mov|mkv|m4v|avi)$/i.test(tp);
+    const isAud = tp && /\.(mp3|wav|m4a|ogg|flac|aac)$/i.test(tp);
+    if (isImg) {
+      const img = document.createElement("img");
+      img.className = "dr-hover-img";
+      img.alt = asset.name || asset.handle || "";
+      img.src = mediaUrlOf(tp);
+      img.onerror = () => {
+        try { img.replaceWith(createThumbImg(tp, { edge: 320 })); } catch (_) {}
       };
-      state.project.assets.push(na);
-      state.selectedAssetId = na.id;
-      scheduleSaveProject(true);
-      rerender();
-    };
-    mPh.append(qInp, addA);
-    mid.appendChild(mPh);
+      card.appendChild(img);
+    } else if (isVid) {
+      const vid = document.createElement("video");
+      vid.className = "dr-hover-video";
+      vid.src = mediaUrlOf(tp);
+      vid.muted = true;
+      vid.playsInline = true;
+      vid.preload = "metadata";
+      card.appendChild(vid);
+    } else if (isAud) {
+      const ap = asset.audioProfile || {};
+      const roleLbl = ((C().AUDIO_ROLES || []).find((r) => r.id === (typeof C().audioRoleOfAsset === "function" ? C().audioRoleOfAsset(asset) : "")) || {}).label || "音频";
+      const meta = [roleLbl, ap.voiceName || ap.style || ap.category || ""].filter(Boolean).join(" · ");
+      if (meta) card.appendChild(el("div", "dr-mu", meta));
+    }
 
-    const grid = el("div", "dr-scroll dr-grid");
-    grid.style.gridTemplateColumns = "repeat(auto-fill, minmax(170px, 1fr))";
-    const q = (state.assetSearch || "").trim().toLowerCase();
-    const list = (state.project.assets || []).filter((a) => a.kind === state.assetCat && (!q || (a.name || "").toLowerCase().includes(q)));
-    if (!list.length) {
-      grid.appendChild(el("div", "dr-empty", "暂无资产，点击「＋ 新建资产」或从素材库导入。"));
-    } else {
-      list.forEach((a) => {
-        const card = el("div", "dr-shot-card" + (a.id === state.selectedAssetId ? " sel" : ""));
-        const box = el("div", "dr-media-box" + (a.turnaround && a.turnaround.front ? " has-media" : ""));
-        if (a.turnaround && a.turnaround.front) {
-          const img = document.createElement("img"); img.src = thumbUrlOf(a.turnaround.front); box.appendChild(img);
-        } else box.appendChild(el("span", "dr-mu", "未定妆"));
-        if (a.consent && a.consent.required && (!a.consent.portraitOk || !a.consent.voiceOk)) {
-          box.appendChild(el("span", "dr-ov tr", "缺授权"));
+    const scopeText = asset._source === "global" ? "全局素材" : "本章素材";
+    const desc = String(asset.appearancePrompt || asset.description || "").trim();
+    card.appendChild(el("div", "dr-mu", `${scopeText}${desc ? " · " + desc.slice(0, 140) + (desc.length > 140 ? "…" : "") : ""}`));
+    if (tp) card.appendChild(el("div", "dr-hover-path", tp));
+
+    const vw = window.innerWidth || 1280;
+    const vh = window.innerHeight || 800;
+    card.style.left = `${Math.max(8, Math.min((x || 0) + 14, vw - 296))}px`;
+    card.style.top = `${Math.max(8, Math.min((y || 0) + 14, vh - 240))}px`;
+    document.body.appendChild(card);
+    state.hoverEl = card;
+  }
+
+  /* 逐段命中 @引用 token（对齐画布 vpeHitAtSpan：同步滚动 + getClientRects + 2px 容差） */
+  function hitRefSpan(hl, ta, clientX, clientY) {
+    if (!hl) return null;
+    if (ta && typeof ta.scrollTop === "number" && hl.scrollTop !== ta.scrollTop) hl.scrollTop = ta.scrollTop;
+    if (ta && typeof ta.scrollLeft === "number" && hl.scrollLeft !== ta.scrollLeft) hl.scrollLeft = ta.scrollLeft;
+    const spans = hl.querySelectorAll(".dr-tok-ref[data-asset-id]");
+    let bestFuzzy = null;
+    let bestDist = Infinity;
+    for (const sp of spans) {
+      if (!sp || !sp.dataset || !sp.dataset.assetId) continue;
+      const rects = typeof sp.getClientRects === "function" ? Array.from(sp.getClientRects()) : [sp.getBoundingClientRect()];
+      for (const r of rects) {
+        if (!r || r.width <= 0 || r.height <= 0) continue;
+        if (clientX >= r.left && clientX <= r.right && clientY >= r.top && clientY <= r.bottom) return sp;
+        if (clientX >= r.left - 2 && clientX <= r.right + 2 && clientY >= r.top - 2 && clientY <= r.bottom + 2) {
+          const dx = clientX < r.left ? r.left - clientX : clientX > r.right ? clientX - r.right : 0;
+          const dy = clientY < r.top ? r.top - clientY : clientY > r.bottom ? clientY - r.bottom : 0;
+          const dist = dx * dx + dy * dy;
+          if (dist < bestDist) { bestDist = dist; bestFuzzy = sp; }
         }
-        card.appendChild(box);
-        const r = el("div", "dr-row dr-between");
-        r.append(el("b", "", a.name), el("span", "dr-mono dr-mu", "v" + (a.rev || 1)));
-        card.appendChild(r);
-        card.onclick = () => { state.selectedAssetId = a.id; rerender(); };
-        grid.appendChild(card);
+      }
+    }
+    return bestFuzzy;
+  }
+
+  function bindPromptRefHover(ta, hl, effAssets, shot) {
+    if (!ta || !hl) return;
+    ta.addEventListener("mousemove", (e) => {
+      const hit = hitRefSpan(hl, ta, e.clientX, e.clientY);
+      if (hit && hit.dataset.assetId) {
+        const ast = (effAssets || []).find((a) => a && a.id === hit.dataset.assetId);
+        if (ast) {
+          showHoverCard(ast, e.clientX, e.clientY, C().shotIsRefActive(shot, ast.id));
+          return;
+        }
+      }
+      hideHoverCard();
+    });
+    ta.addEventListener("mouseleave", hideHoverCard);
+    ta.addEventListener("scroll", hideHoverCard);
+  }
+
+  function hideAcPop() {
+    if (state.acEl && state.acEl.parentNode) state.acEl.parentNode.removeChild(state.acEl);
+    state.acEl = null;
+    state.acItems = [];
+  }
+
+  function showAcPop(ta, query, effAssets, shot) {
+    const q = String(query || "").toLowerCase();
+    const items = effAssets.filter((a) => !q || String(a.handle || a.name).toLowerCase().includes(q) || String(a.name).toLowerCase().includes(q)).slice(0, 8);
+    if (!items.length) { hideAcPop(); return; }
+    state.acItems = items;
+    state.acIndex = 0;
+    if (!state.acEl) {
+      state.acEl = el("div", "dr-ac-pop");
+      document.body.appendChild(state.acEl);
+    }
+    const r = ta.getBoundingClientRect();
+    state.acEl.style.left = `${Math.min(window.innerWidth - 250, r.left + 14)}px`;
+    state.acEl.style.top = `${Math.min(window.innerHeight - 230, r.top + 38)}px`;
+    state.acEl.innerHTML = "";
+    items.forEach((a, idx) => {
+      const it = el("div", "dr-ac-item" + (idx === state.acIndex ? " on" : ""));
+      it.append(el("span", "dr-chip", a._source === "global" ? "全" : "章"), el("span", "", "@" + (a.handle || a.name)), el("span", "dr-mu", a.name));
+      it.onmousedown = (ev) => {
+        ev.preventDefault();
+        insertAtHandle(ta, shot, a);
+        hideAcPop();
+      };
+      state.acEl.appendChild(it);
+    });
+  }
+
+  function insertAtHandle(ta, shot, asset) {
+    const pos = ta.selectionStart || 0;
+    const before = ta.value.slice(0, pos).replace(/@[^\s@]*$/, "");
+    const after = ta.value.slice(pos);
+    const ins = "@" + (asset.handle || asset.name) + " ";
+    ta.value = before + ins + after;
+    shot.promptText = ta.value;
+    shot.visualPrompt = ta.value;
+    if (!C().shotIsRefActive(shot, asset.id)) {
+      shot.refs.push({ assetId: asset.id, source: asset._source || "global", role: C().defaultRefRoleForAsset(asset), variant: "" });
+    }
+    saveProject(true);
+    ta.focus();
+    ta.selectionStart = ta.selectionEnd = before.length + ins.length;
+    render();
+  }
+
+  /* ── 结构化代码高亮分镜提示词编辑器 ───────────────────────────────────── */
+  function buildHighlightedHtml(text, effAssets, shot) {
+    const tokens = C().tokenizeStructuredPrompt(text, effAssets, shot);
+    let html = "";
+    for (const tok of tokens) {
+      const txt = escHtml(tok.text);
+      if (tok.type === "section_tag") html += `<span class="dr-tok-tag">${txt}</span>`;
+      else if (tok.type === "time_seg") html += `<span class="dr-tok-time">${txt}</span>`;
+      else if (tok.type === "asset_ref") {
+        const cls = !tok.resolved ? "dr-tok-ref missing" : tok.referenced ? "dr-tok-ref" : "dr-tok-ref unlinked";
+        html += `<span class="${cls}" data-handle="${escHtml(tok.handle)}" data-asset-id="${escHtml(tok.assetId)}">${txt}</span>`;
+      } else if (tok.type === "camera_kw") html += `<span class="dr-tok-cam">${txt}</span>`;
+      else if (tok.type === "audio_kw") html += `<span class="dr-tok-aud">${txt}</span>`;
+      else if (tok.type === "rule_kw") html += `<span class="dr-tok-rule">${txt}</span>`;
+      else html += txt;
+    }
+    if (String(text || "").endsWith("\n")) html += " ";
+    return html;
+  }
+
+  function buildPseudoDescHtml(text, effAssets, shot) {
+    const tokens = C().tokenizePseudoShotDesc(text, effAssets, shot);
+    let html = "";
+    for (const tk of tokens) {
+      if (tk.type === "nl") html += "\n";
+      else if (tk.type === "comment") html += `<span class="dr-tok-cmt">${escHtml(tk.text)}</span>`;
+      else if (tk.type === "kw") html += `<span class="dr-tok-kw">${escHtml(tk.text)}</span>`;
+      else if (tk.type === "time") html += `<span class="dr-tok-time">${escHtml(tk.text)}</span>`;
+      else if (tk.type === "camera") html += `<span class="dr-tok-cam">${escHtml(tk.text)}</span>`;
+      else if (tk.type === "str") html += `<span class="dr-tok-str">${escHtml(tk.text)}</span>`;
+      else if (tk.type === "ref") {
+        const cls = tk.resolved ? (tk.referenced ? "dr-tok-ref" : "dr-tok-ref unlinked") : "dr-tok-ref broken";
+        html += `<span class="${cls}" data-asset-id="${escHtml(tk.assetId || "")}">${escHtml(tk.text)}</span>`;
+      } else html += escHtml(tk.text);
+    }
+    return html + "\n";
+  }
+
+  function renderShotDescEditor(shot, _work, _chapter, effAssets) {
+    const wrap = el("div", "dr-pe-wrap");
+    const stage = el("div", "dr-pe-stage");
+    stage.style.minHeight = "110px";
+    const hl = el("div", "dr-pe-hl");
+    const ta = document.createElement("textarea");
+    ta.className = "dr-pe-ta";
+    ta.spellcheck = false;
+    ta.placeholder = "描述画面节奏、主体动作与 @素材引用…";
+    ta.value = shot.storyDesc || "";
+    hl.innerHTML = buildPseudoDescHtml(ta.value, effAssets, shot);
+
+    ta.addEventListener("scroll", () => { hl.scrollTop = ta.scrollTop; hl.scrollLeft = ta.scrollLeft; });
+    ta.addEventListener("input", () => {
+      shot.storyDesc = ta.value;
+      hl.innerHTML = buildPseudoDescHtml(ta.value, effAssets, shot);
+      saveProject(true);
+      const pos = ta.selectionStart || 0;
+      const m = ta.value.slice(0, pos).match(/@([^\s@]{0,24})$/);
+      if (m) showAcPop(ta, m[1], effAssets, shot);
+      else hideAcPop();
+    });
+    ta.addEventListener("blur", () => { setTimeout(hideAcPop, 180); });
+    ta.addEventListener("keydown", (e) => {
+      if (state.acEl && state.acItems.length) {
+        if (e.key === "Escape") { hideAcPop(); e.preventDefault(); }
+        else if (e.key === "Enter" || e.key === "Tab") {
+          e.preventDefault();
+          insertAtHandle(ta, shot, state.acItems[state.acIndex] || state.acItems[0]);
+          hideAcPop();
+        }
+      }
+    });
+    bindPromptRefHover(ta, hl, effAssets, shot);
+    stage.append(hl, ta);
+    wrap.appendChild(stage);
+    return wrap;
+  }
+
+  function renderSubShotCardEditor(subShot, segShot, _work, _chapter, effAssets) {
+    const wrap = el("div", "dr-pe-wrap dr-subshot-pe");
+    const stage = el("div", "dr-pe-stage dr-subshot-stage");
+    const hl = el("div", "dr-pe-hl");
+    const ta = document.createElement("textarea");
+    ta.className = "dr-pe-ta";
+    ta.spellcheck = false;
+    ta.placeholder = "分镜画面动作、构图与 @引用…";
+    ta.value = subShot.description || "";
+    hl.innerHTML = buildPseudoDescHtml(ta.value, effAssets, segShot);
+
+    ta.addEventListener("scroll", () => { hl.scrollTop = ta.scrollTop; hl.scrollLeft = ta.scrollLeft; });
+    ta.addEventListener("input", () => {
+      subShot.description = ta.value;
+      hl.innerHTML = buildPseudoDescHtml(ta.value, effAssets, segShot);
+      saveProject(true);
+      const pos = ta.selectionStart || 0;
+      const m = ta.value.slice(0, pos).match(/@([^\s@]{0,24})$/);
+      if (m) showAcPop(ta, m[1], effAssets, segShot);
+      else hideAcPop();
+    });
+    ta.addEventListener("blur", () => { setTimeout(hideAcPop, 180); });
+    ta.addEventListener("keydown", (e) => {
+      if (state.acEl && state.acItems.length) {
+        if (e.key === "Escape") { hideAcPop(); e.preventDefault(); }
+        else if (e.key === "Enter" || e.key === "Tab") {
+          e.preventDefault();
+          insertAtHandle(ta, segShot, state.acItems[state.acIndex] || state.acItems[0]);
+          hideAcPop();
+        }
+      }
+    });
+    bindPromptRefHover(ta, hl, effAssets, segShot);
+    stage.append(hl, ta);
+    wrap.appendChild(stage);
+    return wrap;
+  }
+
+  function renderPromptEditor(shot, work, chapter, effAssets) {
+    const wrap = el("div", "dr-pe-wrap");
+    const fps = Number(work.look && work.look.fps) || 24;
+    const tb = el("div", "dr-pe-toolbar");
+
+    const fmtSel = el("select", "dr-select sm");
+    C().PROMPT_FORMATS.forEach((f) => {
+      const o = el("option", "", f.label);
+      o.value = f.id;
+      if ((shot.promptFormat || "auto") === f.id) o.selected = true;
+      fmtSel.appendChild(o);
+    });
+    const effFmt = C().resolveEffectivePromptFormat(shot);
+    fmtSel.onchange = () => { shot.promptFormat = fmtSel.value; saveProject(); render(); };
+
+    const covChip = el("span", "dr-chip", "");
+    const alignBtn = el("button", "dr-btn xs", "");
+    alignBtn.type = "button";
+    alignBtn.style.display = "none";
+
+    const polishBtn = el("button", "dr-btn xs cyan", "AI 润色");
+    polishBtn.type = "button";
+    polishBtn.title = "打开视频提示词编辑器（Skill 自检 / @引用预览 / 批注与 Diff）";
+    polishBtn.onclick = async () => {
+      if (typeof window.openVideoPromptEditor === "function") {
+        const activeTarget = Array.isArray(shot.promptTargets)
+          ? shot.promptTargets.find((t) => t.targetId === shot.activePromptTargetId && t.category === "video") || null
+          : null;
+        const vn = shot.videoNode || {};
+        const vNode = {
+          id: "dr_vpe_" + shot.id,
+          kind: "proc_video",
+          title: `${shot.code}${shot.title ? " · " + shot.title : ""}`,
+          prompt: String((activeTarget && activeTarget.prompt) || shot.promptText || ""),
+          negativePrompt: String((activeTarget && activeTarget.negativePrompt) || shot.negativePrompt || ""),
+          providerId: vn.providerId || "",
+          model: vn.model || "",
+          videoDuration: Number(shot.durationSec) || 5,
+          videoRatio: vn.ratio || (work.look && work.look.aspectRatio) || "16:9",
+          videoResolution: vn.resolution || "1080P",
+          videoPromptReview: shot.videoPromptReview && typeof shot.videoPromptReview === "object"
+            ? C().clone(shot.videoPromptReview)
+            : null,
+        };
+        const buildRefCandidates = () => {
+          const out = [];
+          const seen = new Set();
+          const pushCand = (title, ast) => {
+            const t = String(title || "").trim().replace(/^@+/, "");
+            if (!t || seen.has(t.toLowerCase())) return;
+            seen.add(t.toLowerCase());
+            const dom = typeof C().mediaDomainOfAsset === "function" ? C().mediaDomainOfAsset(ast) : "image";
+            out.push({
+              id: ast.id + ":" + t,
+              title: t,
+              kind: dom === "video" ? "input_video" : dom === "audio" ? "input_audio" : "input_image",
+              __directorAsset: ast,
+            });
+          };
+          (effAssets || []).forEach((a) => {
+            if (!a) return;
+            const h = String(a.handle || a.name || "").trim().replace(/^@+/, "");
+            pushCand(h, a);
+            // 同步投放短编号前缀（如 S01_border_forest_calm -> S01）
+            const prefixM = /^([A-Za-z0-9]+)[_·\-\s]/.exec(h);
+            if (prefixM && prefixM[1].length >= 2) pushCand(prefixM[1], a);
+            if (a.name && a.name !== h) pushCand(a.name, a);
+          });
+          return out;
+        };
+        const hostAdapter = {
+          workspaceDir: String(work.workspaceDir || ""),
+          getRefCandidates: buildRefCandidates,
+          resolveAtPreview: (tokenText) => {
+            const key = String(tokenText || "").trim().replace(/^@+/, "");
+            if (!key) return null;
+            const ast = C().findAssetByHandle(key, effAssets, shot);
+            if (!ast) return null;
+            const thumb = C().assetThumbPathOf(ast) || ast.mediaPath || "";
+            const isImg = thumb && /\.(png|jpe?g|webp|bmp|gif|avif|svg)$/i.test(thumb);
+            const isVid = thumb && /\.(mp4|webm|mov|mkv|m4v|avi)$/i.test(thumb);
+            const isAud = thumb && /\.(mp3|wav|m4a|ogg|flac|aac)$/i.test(thumb);
+            const isRef = C().shotIsRefActive(shot, ast.id);
+            const kindMeta = (C().ASSET_KINDS || []).find((k) => k.id === ast.kind) || {};
+            return {
+              kind: isImg ? "image" : isVid ? "video" : isAud ? "audio" : "text",
+              kindLabel: `${kindMeta.label || "素材"} · ${isRef ? "已引用" : "未引用"}`,
+              title: ast.handle || ast.name || key,
+              path: thumb,
+              url: thumb ? mediaUrlOf(thumb) : "",
+              excerpt: String(ast.appearancePrompt || ast.description || "").slice(0, 320),
+            };
+          },
+          onSave: (savedNode) => {
+            const nextText = String(savedNode.prompt || "");
+            const nextNeg = String(savedNode.negativePrompt || "");
+            shot.promptText = nextText;
+            shot.visualPrompt = nextText;
+            shot.negativePrompt = nextNeg;
+            if (savedNode.videoPromptReview && typeof savedNode.videoPromptReview === "object") {
+              shot.videoPromptReview = C().clone(savedNode.videoPromptReview);
+            }
+            if (activeTarget) {
+              activeTarget.prompt = nextText;
+              activeTarget.negativePrompt = nextNeg;
+              activeTarget.source = "local_ai";
+              activeTarget.updatedAt = C().nowIso();
+            }
+            saveProject();
+            render();
+          },
+        };
+        await saveProjectNow();
+        await window.openVideoPromptEditor(vNode, { hostAdapter });
+        return;
+      }
+      notify("正在调用文本模型润色…", "ok");
+      const r = await E().polishShotPromptWithAi(shot, work);
+      if (!r || !r.ok) { notify((r && r.error) || "润色失败", "err"); return; }
+      shot.promptText = r.text;
+      shot.visualPrompt = r.text;
+      saveProject();
+      render();
+    };
+
+    const compBtn = el("button", "dr-btn xs", "预览编译结果");
+    compBtn.onclick = () => {
+      const comp = C().compileShotPrompt(shot, work, chapter, shot.promptFormat);
+      const bd = el("div", "dr-col");
+      bd.appendChild(el("div", "dr-chip or", `适配格式：${comp.dialect} · 参考图 ${comp.refImages.length} 张 · 注入铁律 ${comp.activeIronRules.length} 条`));
+      if (comp.unresolvedHandles.length) bd.appendChild(el("div", "dr-chip er", "未解析引用：@" + comp.unresolvedHandles.join("、@")));
+      const pre = el("textarea", "dr-textarea dr-mono"); pre.rows = 10; pre.readOnly = true; pre.value = comp.prompt;
+      bd.appendChild(pre);
+      openModal(`${shot.code} 编译预览`, bd, [
+        { label: "复制", onClick: () => { if (typeof appClipboardWrite === "function") appClipboardWrite(comp.prompt); notify("已复制编译结果", "ok"); } },
+        { label: "关闭", primary: true, onClick: closeModal },
+      ]);
+    };
+
+    tb.append(el("span", "dr-mu", "提示词格式"), fmtSel, el("span", "dr-chip run", effFmt), covChip, alignBtn, polishBtn, compBtn);
+    wrap.appendChild(tb);
+
+    // 同步双层高亮编辑区
+    const stage = el("div", "dr-pe-stage");
+    const hl = el("div", "dr-pe-hl");
+    const ta = document.createElement("textarea");
+    ta.className = "dr-pe-ta";
+    ta.spellcheck = false;
+    ta.placeholder = "输入结构化分镜提示词：支持 <标签>、【块】、[0s-3s] / 镜头1 · 2.50秒（60帧）、@素材引用 与铁律高亮…";
+    ta.value = shot.promptText || "";
+    hl.innerHTML = buildHighlightedHtml(ta.value, effAssets, shot);
+
+    const updateCoverage = () => {
+      const rep = C().parsePromptSegments(ta.value, shot.durationSec, fps);
+      covChip.className = rep.status === "complete" ? "dr-chip ok" : rep.status === "none" ? "dr-chip" : rep.status === "overflow" ? "dr-chip er" : "dr-chip wa";
+      covChip.textContent =
+        rep.status === "complete"
+          ? `覆盖 100%`
+          : rep.status === "none"
+            ? "未识别时间段"
+            : rep.status === "overflow"
+              ? `溢出 +${rep.overflowSec}s`
+              : `覆盖 ${rep.coveragePct}%`;
+      covChip.title = `${rep.coveredSec.toFixed(1)}s / ${rep.targetDurationSec.toFixed(1)}s (${rep.totalFrames}f @ ${fps}fps)`;
+      if (rep.totalParsedSec > 0 && Math.abs(rep.totalParsedSec - rep.targetDurationSec) > 0.1) {
+        alignBtn.style.display = "";
+        alignBtn.textContent = `对齐 ${rep.totalParsedSec.toFixed(1)}s`;
+        alignBtn.onclick = () => {
+          shot.durationSec = rep.totalParsedSec;
+          if (shot.videoNode) shot.videoNode.duration = rep.totalParsedSec;
+          saveProject();
+          render();
+        };
+      } else {
+        alignBtn.style.display = "none";
+      }
+    };
+    updateCoverage();
+
+    ta.addEventListener("scroll", () => { hl.scrollTop = ta.scrollTop; hl.scrollLeft = ta.scrollLeft; });
+    ta.addEventListener("input", () => {
+      shot.promptText = ta.value;
+      shot.visualPrompt = ta.value;
+      hl.innerHTML = buildHighlightedHtml(ta.value, effAssets, shot);
+      updateCoverage();
+      saveProject(true);
+      const pos = ta.selectionStart || 0;
+      const m = ta.value.slice(0, pos).match(/@([^\s@]{0,24})$/);
+      if (m) showAcPop(ta, m[1], effAssets, shot);
+      else hideAcPop();
+    });
+    ta.addEventListener("blur", () => { setTimeout(hideAcPop, 180); });
+    ta.addEventListener("keydown", (e) => {
+      if (state.acEl && state.acItems.length) {
+        if (e.key === "Escape") { hideAcPop(); e.preventDefault(); }
+        else if (e.key === "Enter" || e.key === "Tab") {
+          e.preventDefault();
+          insertAtHandle(ta, shot, state.acItems[state.acIndex] || state.acItems[0]);
+          hideAcPop();
+        }
+      }
+    });
+    bindPromptRefHover(ta, hl, effAssets, shot);
+
+    stage.append(hl, ta);
+    wrap.append(stage);
+    return wrap;
+  }
+
+  /* ── 视频节点等价配置面板（按实际视频平台/MCP 能力定制参数）──────────── */
+  function renderVideoNodeConfig(shot) {
+    const vn = shot.videoNode || (shot.videoNode = C().createDefaultVideoNode({}, state.project.look));
+    vn.audio = true; // 原生声音默认必开，如需制约请用负向提示词或提示词约束
+    const card = el("div", "dr-card");
+    card.style.marginTop = "10px";
+
+    const engineType = vn.engineType || "cloud";
+    const provs = state.videoProviders || [];
+    const curProv = engineType === "cloud"
+      ? (provs.find((x) => x.id === vn.providerId) || null)
+      : null;
+    const rawCfgProv = curProv && typeof S !== "undefined" && S && S.config && Array.isArray(S.config.providers)
+      ? S.config.providers.find((x) => x && x.id === curProv.id)
+      : null;
+    const pType = String((curProv && curProv.type) || (rawCfgProv && rawCfgProv.type) || "").toLowerCase();
+    const pChannel = String((rawCfgProv && (rawCfgProv.videoChannel || rawCfgProv.channel || rawCfgProv.jimengChannel)) || (curProv && curProv.channel) || "").toLowerCase();
+
+    const isKlingMcp = pType === "video_kling_mcp";
+    const isHappyWan = pType === "video_happywan" || pType === "video_bailian_mcp";
+    const isMiniMaxMcp = pType === "video_minimax_mcp";
+    const isMagi2 = pType === "video_magi2";
+    const isJimengMcp = pType === "video_jimeng_mcp";
+    const isUpdreamMcp = pType === "video_updream_mcp";
+    const isGenericMcp =
+      isMiniMaxMcp ||
+      pType === "video_libtv_mcp" ||
+      pType === "video_runninghub_mcp" ||
+      pType === "video_vidu_mcp" ||
+      pType === "video_tapnow_mcp";
+
+    const advTitle = engineType !== "cloud"
+      ? "H3 参数"
+      : isKlingMcp
+        ? "可灵 MCP 参数"
+        : pType === "video_bailian_mcp"
+          ? "百炼 / HappyWan 参数"
+          : isHappyWan
+            ? "HappyWan 参数"
+            : isMiniMaxMcp
+              ? "MiniMax MCP 参数"
+              : isMagi2
+                ? "MAGI-2 参数"
+                : isJimengMcp
+                  ? (pChannel === "ark" || pChannel === "ark_cli" ? "即梦 · 火山方舟参数" : pChannel === "remote_mcp" ? "即梦 · 远程 MCP 参数" : "即梦 · CLI 说明")
+                  : isUpdreamMcp
+                    ? "Updream CLI 说明"
+                    : isGenericMcp
+                      ? "平台 MCP 参数"
+                      : "厂商参数";
+
+    const hdr = el("div", "dr-row dr-between");
+    hdr.appendChild(el("span", "dr-lbl", "视频生成配置（与画布视频节点等价）"));
+    const moreB = el("button", "dr-btn xs", state.showMoreVideoOpts ? `收起${advTitle}` : advTitle);
+    moreB.onclick = () => { state.showMoreVideoOpts = !state.showMoreVideoOpts; render(); };
+    hdr.appendChild(moreB);
+    card.appendChild(hdr);
+
+    const row = el("div", "dr-row");
+    const engSel = el("select", "dr-select sm");
+    [["cloud", "云端视频模型"], ["local_h3", "本地 MiniMax H3"], ["cloud_compute", "云算力 H3"]].forEach(([v, lbl]) => {
+      const o = el("option", "", lbl); o.value = v; if (engineType === v) o.selected = true; engSel.appendChild(o);
+    });
+    engSel.onchange = () => { vn.engineType = engSel.value; vn.useCloudCompute = engSel.value === "cloud_compute"; saveProject(); render(); };
+    row.appendChild(engSel);
+
+    if (engineType === "cloud") {
+      const pSel = el("select", "dr-select sm");
+      const o0 = el("option", "", "（自动选择服务商）"); o0.value = ""; pSel.appendChild(o0);
+      provs.forEach((p) => {
+        const o = el("option", "", `${p.name}${p.healthy ? "" : ` · ${p.stateText || "未就绪"}`}`);
+        o.value = p.id;
+        if (vn.providerId === p.id) o.selected = true;
+        pSel.appendChild(o);
+      });
+      pSel.onchange = () => {
+        vn.providerId = pSel.value;
+        const hit = provs.find((x) => x.id === vn.providerId);
+        vn.model = (hit && hit.models && hit.models[0]) || "";
+        saveProject();
+        render();
+      };
+      row.appendChild(pSel);
+
+      const mSel = el("select", "dr-select sm");
+      const ms = (curProv && curProv.models) || [];
+      if (!ms.length) { const om = el("option", "", "（默认模型）"); om.value = ""; mSel.appendChild(om); }
+      ms.forEach((m) => { const o = el("option", "", m); o.value = m; if (vn.model === m) o.selected = true; mSel.appendChild(o); });
+      mSel.onchange = () => { vn.model = mSel.value; saveProject(); render(); };
+      row.appendChild(mSel);
+
+      const modeSel = el("select", "dr-select sm");
+      [["auto", "自动模式"], ["reference", "多参考"], ["first_last", "首尾帧"]].forEach(([v, lbl]) => {
+        const o = el("option", "", lbl); o.value = v; if ((vn.mediaMode || "auto") === v) o.selected = true; modeSel.appendChild(o);
+      });
+      modeSel.onchange = () => { vn.mediaMode = modeSel.value; saveProject(); };
+      row.appendChild(modeSel);
+    } else {
+      const hmSel = el("select", "dr-select sm");
+      [["fl2va", "FL2VA 首末帧"], ["r2v", "R2V 多参考"]].forEach(([v, lbl]) => {
+        const o = el("option", "", lbl); o.value = v; if ((vn.h3Mode || "fl2va") === v) o.selected = true; hmSel.appendChild(o);
+      });
+      hmSel.onchange = () => { vn.h3Mode = hmSel.value; saveProject(); };
+      row.appendChild(hmSel);
+      if ((state.h3Workflows || []).length) {
+        const wfSel = el("select", "dr-select sm");
+        const o0 = el("option", "", "内置工作流"); o0.value = ""; wfSel.appendChild(o0);
+        state.h3Workflows.forEach((wf) => {
+          const o = el("option", "", wf.title || wf.name || wf.id);
+          o.value = wf.id;
+          if (vn.customWorkflowId === wf.id) o.selected = true;
+          wfSel.appendChild(o);
+        });
+        wfSel.onchange = () => { vn.customWorkflowId = wfSel.value; saveProject(); };
+        row.appendChild(wfSel);
+      }
+    }
+
+    const resSel = el("select", "dr-select sm");
+    ["480P", "720P", "1080P"].forEach((r) => {
+      const o = el("option", "", r); o.value = r;
+      if ((isMagi2 ? "1080P" : String(vn.resolution || "720P").toUpperCase()) === r) o.selected = true;
+      resSel.appendChild(o);
+    });
+    if (isMagi2) { resSel.disabled = true; resSel.title = "MAGI-2 固定输出 1080P"; vn.resolution = "1080P"; }
+    resSel.onchange = () => { vn.resolution = resSel.value; saveProject(); };
+
+    const ratioSel = el("select", "dr-select sm");
+    const ratios = isMagi2
+      ? ["16:9", "9:16", "1:1", "21:9", "4:3", "3:4"]
+      : ["adaptive", "16:9", "9:16", "1:1", "21:9", "4:3", "3:4"];
+    if (isMagi2 && vn.ratio === "adaptive") vn.ratio = "16:9";
+    ratios.forEach((r) => {
+      const o = el("option", "", r === "adaptive" ? "adaptive（自适应）" : r);
+      o.value = r;
+      if ((vn.ratio || state.project.look.aspectRatio) === r) o.selected = true;
+      ratioSel.appendChild(o);
+    });
+    ratioSel.onchange = () => { vn.ratio = ratioSel.value; saveProject(); };
+
+    const durInpV = el("input", "dr-input sm dr-mono");
+    durInpV.type = "number";
+    durInpV.min = isMagi2 ? "4" : "-1";
+    durInpV.max = isMagi2 ? "30" : "45";
+    durInpV.step = "1";
+    durInpV.style.width = "64px";
+    durInpV.title = isMagi2 ? "视频时长（秒 · 4–30）" : "视频时长（秒 · -1 为模型自动）";
+    durInpV.value = String(vn.duration == null ? (shot.durationSec || 5) : vn.duration);
+    durInpV.onchange = () => {
+      const v = Number(durInpV.value);
+      vn.duration = Number.isFinite(v) ? Math.round(v) : (shot.durationSec || 5);
+      if (vn.duration > 0) shot.durationSec = vn.duration;
+      durInpV.value = String(vn.duration);
+      saveProject();
+    };
+    row.append(resSel, ratioSel, durInpV, el("span", "dr-mu", "s"));
+    card.appendChild(row);
+
+    // 反向提示词（始终显示，双向同步 shot.negativePrompt / vn.negativePrompt / activeVidTarget.negativePrompt）
+    const activeVidTargetAlways = Array.isArray(shot.promptTargets)
+      ? shot.promptTargets.find((t) => t && t.targetId === shot.activePromptTargetId && t.category === "video") || null
+      : null;
+    const negWrapAlways = el("div", "dr-col-xs");
+    negWrapAlways.style.marginTop = "8px";
+    const negLblRow = el("div", "dr-row dr-between");
+    negLblRow.appendChild(el("span", "dr-lbl", "反向提示词（Negative Prompt）"));
+    negLblRow.appendChild(el("span", "dr-mu", "原生声音默认开启，可在此限制旁白/配乐/文字水印/闪烁"));
+    negWrapAlways.appendChild(negLblRow);
+    const curNegVal = String(
+      vn.negativePrompt ||
+      (activeVidTargetAlways && activeVidTargetAlways.negativePrompt) ||
+      shot.negativePrompt ||
+      "",
+    );
+    const negTaAlways = ST() && ST().createAutoTextarea
+      ? ST().createAutoTextarea("dr-textarea sm dr-auto-ta", {
+          rows: 2,
+          value: curNegVal,
+          placeholder: "例如：无旁白、无背景配乐、无文字水印、避免肢体畸变与画面闪烁…",
+        })
+      : el("textarea", "dr-textarea sm dr-auto-ta");
+    negTaAlways.rows = 2;
+    negTaAlways.dataset.drVideoNeg = "1";
+    negTaAlways.value = curNegVal;
+    negTaAlways.placeholder = "例如：无旁白、无背景配乐、无文字水印、避免肢体畸变与画面闪烁…";
+    negTaAlways.oninput = () => {
+      const next = negTaAlways.value;
+      vn.negativePrompt = next;
+      shot.negativePrompt = next;
+      if (activeVidTargetAlways) activeVidTargetAlways.negativePrompt = next;
+      saveProject(true);
+    };
+    negWrapAlways.appendChild(negTaAlways);
+    card.appendChild(negWrapAlways);
+
+    if (state.showMoreVideoOpts) {
+      const adv = el("div", "dr-kv");
+      adv.style.marginTop = "8px";
+      let hasAdvRows = false;
+
+      const addSeedField = () => {
+        hasAdvRows = true;
+        adv.appendChild(el("span", "dr-mu", "Seed (-1随机)"));
+        const sd = el("input", "dr-input sm dr-mono"); sd.type = "number"; sd.min = "-1"; sd.max = "4294967295"; sd.step = "1";
+        sd.value = String(vn.seed ?? -1);
+        sd.onchange = () => { const v = Number(sd.value); vn.seed = Number.isFinite(v) ? Math.round(v) : -1; sd.value = String(vn.seed); saveProject(); };
+        adv.appendChild(sd);
+      };
+      const addCheckField = (label, checked, onChange) => {
+        hasAdvRows = true;
+        adv.appendChild(el("span", "dr-mu", label));
+        const wrapC = el("label", "dr-row-nw");
+        const cb = document.createElement("input"); cb.type = "checkbox"; cb.checked = !!checked;
+        cb.onchange = () => { onChange(cb.checked); saveProject(); };
+        wrapC.append(cb, el("span", "dr-mu", checked ? "已开启" : "未开启"));
+        adv.appendChild(wrapC);
+      };
+      const addSelectField = (label, options, value, onChange) => {
+        hasAdvRows = true;
+        adv.appendChild(el("span", "dr-mu", label));
+        const sel = el("select", "dr-select sm");
+        options.forEach(([v, l]) => { const o = el("option", "", l); o.value = v; if (String(value || "") === v) o.selected = true; sel.appendChild(o); });
+        sel.onchange = () => { onChange(sel.value); saveProject(); };
+        adv.appendChild(sel);
+      };
+
+      if (engineType !== "cloud") {
+        hasAdvRows = true;
+        adv.appendChild(el("span", "dr-mu", "采样步数 Steps"));
+        const stInp = el("input", "dr-input sm dr-mono"); stInp.type = "number"; stInp.min = "1"; stInp.max = "60"; stInp.step = "1";
+        stInp.value = String(vn.steps || 20);
+        stInp.onchange = () => { vn.steps = Math.max(1, Math.min(60, Math.round(Number(stInp.value) || 20))); stInp.value = String(vn.steps); saveProject(); };
+        adv.appendChild(stInp);
+        hasAdvRows = true;
+        adv.appendChild(el("span", "dr-mu", "帧率 FPS"));
+        const fpsInp = el("input", "dr-input sm dr-mono"); fpsInp.type = "number"; fpsInp.min = "8"; fpsInp.max = "60"; fpsInp.step = "1";
+        fpsInp.value = String(vn.fps || (state.project && state.project.look && state.project.look.fps) || 24);
+        fpsInp.onchange = () => { vn.fps = Math.max(8, Math.min(60, Math.round(Number(fpsInp.value) || 24))); fpsInp.value = String(vn.fps); saveProject(); };
+        adv.appendChild(fpsInp);
+        addSeedField();
+      } else if (isKlingMcp) {
+        const curKlingTool = ["auto", "text_to_video", "image_to_video", "omni_ref_video", "motion_control"].includes(vn.klingToolMode)
+          ? vn.klingToolMode
+          : "auto";
+        addSelectField("MCP 工具路由", [
+          ["auto", "auto（自动按素材选择）"],
+          ["text_to_video", "text_to_video（文生视频）"],
+          ["image_to_video", "image_to_video（图生·首尾帧）"],
+          ["omni_ref_video", "omni_ref_video（全能多模态参考）"],
+          ["motion_control", "motion_control（动作控制）"],
+        ], curKlingTool, (v) => { vn.klingToolMode = v; });
+        addSelectField("镜头类型", [
+          ["", "默认（不传）"],
+          ["single", "single（单镜头）"],
+          ["multi", "multi（多镜头分镜）"],
+        ], vn.shotType || "", (v) => { vn.shotType = v; });
+        addSelectField("动态范围 HDR", [
+          ["", "默认（SDR）"],
+          ["hdr", "hdr（高动态范围，需模型支持）"],
+        ], vn.klingHdr || "", (v) => { vn.klingHdr = v; });
+        addCheckField("保留参考视频原声", !!vn.klingKeepOriginalSound, (v) => { vn.klingKeepOriginalSound = v; render(); });
+        addSeedField();
+      } else if (isHappyWan) {
+        addSelectField("参考任务类型", [
+          ["auto", "auto（自动识别）"],
+          ["reference", "reference（多参考）"],
+          ["edit", "edit（编辑）"],
+          ["extend", "extend（续写）"],
+        ], vn.taskType || "auto", (v) => { vn.taskType = v; });
+        addSelectField("镜头类型", [
+          ["", "默认（不传）"],
+          ["single", "single（单镜头）"],
+          ["multi", "multi（多镜头分镜）"],
+        ], vn.shotType || "", (v) => { vn.shotType = v; });
+        addSelectField("输出封装", [["mp4", "mp4"], ["mov", "mov"]], vn.outputFormat || "mp4", (v) => { vn.outputFormat = v; });
+        addCheckField("返回尾帧图", vn.returnLastFrame !== false, (v) => { vn.returnLastFrame = v; render(); });
+        addCheckField("添加 AI 水印", !!vn.watermark, (v) => { vn.watermark = v; render(); });
+        addCheckField("提示词增强", !!vn.enhancePrompt, (v) => { vn.enhancePrompt = v; render(); });
+        addSeedField();
+      } else if (isMagi2) {
+        addCheckField("提示词增强", !!vn.enhancePrompt, (v) => { vn.enhancePrompt = v; render(); });
+        addSeedField();
+        const mTip = el("div", "dr-mu", "分辨率固定 1080P；首尾帧自动路由 Ark（不传 watermark）。");
+        mTip.style.marginTop = "6px";
+        card.appendChild(mTip);
+      } else if (isJimengMcp) {
+        if (pChannel === "ark" || pChannel === "ark_cli") {
+          addSeedField();
+          addCheckField("返回尾帧图", vn.returnLastFrame !== false, (v) => { vn.returnLastFrame = v; render(); });
+          addCheckField("添加 AI 水印", !!vn.watermark, (v) => { vn.watermark = v; render(); });
+          addCheckField("提示词增强", !!vn.enhancePrompt, (v) => { vn.enhancePrompt = v; render(); });
+        } else if (pChannel === "remote_mcp") {
+          addSeedField();
+          addCheckField("添加 AI 水印", !!vn.watermark, (v) => { vn.watermark = v; render(); });
+        } else {
+          const cliTip = el("div", "dr-mu", "即梦本机 CLI 仅使用上方公共参数（画幅 / 分辨率 / 时长）与参考素材，无需额外参数。");
+          cliTip.style.marginTop = "6px";
+          card.appendChild(cliTip);
+        }
+      } else if (isUpdreamMcp) {
+        const upTip = el("div", "dr-mu", "Updream CLI 仅透传公共参数（时长 / 分辨率 / 画幅）与参考素材，无额外参数。");
+        upTip.style.marginTop = "6px";
+        card.appendChild(upTip);
+      } else if (isGenericMcp) {
+        addSeedField();
+        addCheckField("返回尾帧图", vn.returnLastFrame !== false, (v) => { vn.returnLastFrame = v; render(); });
+        addCheckField("添加 AI 水印", !!vn.watermark, (v) => { vn.watermark = v; render(); });
+        addCheckField("提示词增强", !!vn.enhancePrompt, (v) => { vn.enhancePrompt = v; render(); });
+      } else {
+        addSeedField();
+        hasAdvRows = true;
+        adv.appendChild(el("span", "dr-mu", "附加参数 JSON"));
+        const ep = ST() && ST().createAutoTextarea
+          ? ST().createAutoTextarea("dr-textarea sm dr-mono dr-auto-ta", { rows: 2, value: vn.extraParams || "", placeholder: "可选，透传给自定义视频 API" })
+          : el("textarea", "dr-textarea sm dr-mono dr-auto-ta");
+        ep.rows = 2;
+        ep.value = vn.extraParams || "";
+        ep.placeholder = "可选，透传给自定义视频 API";
+        ep.onchange = () => { vn.extraParams = ep.value; saveProject(); };
+        adv.appendChild(ep);
+      }
+
+      if (hasAdvRows) card.appendChild(adv);
+    }
+    return card;
+  }
+
+  /* ── 工作区 2：章节与分镜（三栏）────────────────────────────────────────── */
+  function renderChapterView(host) {
+    const ch = curChapter();
+    const w = state.project;
+    if (!ch) { host.appendChild(el("div", "dr-mu", "暂无章节")); return; }
+    const effAssets = C().getChapterEffectiveAssets(w, ch);
+    const sh = curShot();
+
+    host.style.gridTemplateColumns = "244px minmax(0, 1fr) 334px";
+
+    // 左栏：章节切换 + 片段列表 / 章节文档
+    const left = el("div", "dr-pn dr-bdr");
+    const lPh = el("div", "dr-ph");
+    const seg = el("div", "dr-seg");
+    [["shots", "片段"], ["docs", "章节文档"]].forEach(([id, lbl]) => {
+      const b = el("button", state.chapterPanelMode === id ? "on" : "", lbl);
+      b.onclick = () => { state.chapterPanelMode = id; render(); };
+      seg.appendChild(b);
+    });
+    lPh.appendChild(seg);
+    left.appendChild(lPh);
+
+    const lSc = el("div", "dr-scroll");
+    lSc.dataset.drScroll = "ch-left";
+    if (state.chapterPanelMode === "docs") {
+      const addD = el("button", "dr-btn sm", "+ 新建章节文档");
+      addD.style.cssText = "width:100%;margin-bottom:8px;";
+      addD.onclick = () => {
+        const d = C().createDefaultDoc({ category: "chapter_plan", title: `${ch.title} 文档 ${(ch.docs || []).length + 1}` });
+        ch.docs.push(d);
+        state.selectedChDocId = d.id;
+        saveProject();
+        render();
+      };
+      lSc.appendChild(addD);
+      (ch.docs || []).forEach((d) => {
+        const it = el("div", "dr-nav-item" + (d.id === state.selectedChDocId ? " on" : ""));
+        it.appendChild(el("span", "", d.title));
+        it.onclick = () => { state.selectedChDocId = d.id; render(); };
+        it.addEventListener("contextmenu", (ev) => {
+          ST().openContextMenu(ev, [
+            { header: d.title || "章节文档" },
+            {
+              label: "重命名",
+              onClick: () => ST().openRenameModal({
+                openModal,
+                closeModal,
+                title: "重命名章节文档",
+                label: "输入新的文档标题：",
+                value: d.title || "",
+                onConfirm: (next) => { d.title = next; d.updatedAt = C().nowIso(); saveProject(); render(); notify("已重命名文档", "ok"); },
+              }),
+            },
+            {
+              label: "复制文档",
+              onClick: () => {
+                const cp = C().clone(d);
+                cp.id = C().uid("doc");
+                cp.title = `${d.title || "文档"} 副本`;
+                cp.updatedAt = C().nowIso();
+                const i = ch.docs.indexOf(d);
+                ch.docs.splice(i >= 0 ? i + 1 : ch.docs.length, 0, cp);
+                state.selectedChDocId = cp.id;
+                saveProject();
+                render();
+                notify(`已复制为「${cp.title}」`, "ok");
+              },
+            },
+            { sep: true },
+            {
+              label: "删除文档",
+              danger: true,
+              onClick: () => ST().openConfirmModal({
+                openModal,
+                closeModal,
+                title: "删除章节文档",
+                message: `确定删除章节文档「${d.title}」吗？可通过撤销恢复。`,
+                confirmLabel: "删除",
+                danger: true,
+                onConfirm: () => {
+                  ch.docs = (ch.docs || []).filter((x) => x.id !== d.id);
+                  if (state.selectedChDocId === d.id) state.selectedChDocId = (ch.docs[0] && ch.docs[0].id) || "";
+                  saveProject();
+                  render();
+                  notify("已删除章节文档", "ok");
+                },
+              }),
+            },
+          ], { anchorEl: it });
+        });
+        lSc.appendChild(it);
+      });
+    } else {
+      const addSh = el("button", "dr-btn pri sm", "+ 新建片段");
+      addSh.style.cssText = "width:100%;margin-bottom:8px;";
+      addSh.onclick = () => {
+        const code = "S" + String(ch.shots.length + 1).padStart(2, "0");
+        const ns = C().createEmptyShot({ code, order: ch.shots.length + 1, title: "" }, w.look);
+        ch.shots.push(ns);
+        state.selectedShotId = ns.id;
+        saveProject();
+        render();
+      };
+      lSc.appendChild(addSh);
+      (ch.shots || []).forEach((s, shotIdx) => {
+        const take = C().selectedTakeOf(s);
+        const tp = (take && take.path) || (s.continuity && s.continuity.startFramePath) || "";
+        const subCnt = Array.isArray(s.subShots) ? s.subShots.length : 1;
+        const takeCnt = Array.isArray(s.takes) ? s.takes.length : 0;
+        const item = el("div", "dr-shot-item" + (sh && sh.id === s.id ? " on" : ""));
+        const th = el("div", "dr-shot-thumb");
+        if (tp && /\.(png|jpe?g|webp|bmp|gif|avif|svg|mp4|mov|webm|mkv|avi|m4v)$/i.test(tp)) {
+          th.appendChild(createThumbImg(tp, { edge: 240, container: th, fallbackText: s.code }));
+        } else {
+          th.textContent = s.code;
+        }
+        const meta = el("div");
+        meta.style.cssText = "flex:1;min-width:0;";
+        const r1 = el("div", "dr-row dr-between");
+        r1.append(el("span", "dr-mono", s.code));
+        if (s.title) {
+          const ttl = el("span", "dr-mu dr-ellip", s.title);
+          ttl.style.cssText = "font-size:10.5px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;";
+          r1.appendChild(ttl);
+        }
+        const r2 = el("div", "dr-mu dr-mono");
+        r2.style.cssText = "font-size:10.5px;margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;";
+        r2.textContent = `${s.durationSec}s · ${subCnt} 镜 · ${takeCnt} Take`;
+        meta.append(r1, r2);
+        item.append(th, meta);
+        item.onclick = () => { state.selectedShotId = s.id; render(); };
+        item.addEventListener("contextmenu", (ev) => {
+          const isApproved = s.status === "approved";
+          ST().openContextMenu(ev, [
+            { header: `${s.code}${s.title ? " · " + s.title : ""}` },
+            {
+              label: "重命名标题",
+              onClick: () => ST().openRenameModal({
+                openModal,
+                closeModal,
+                title: "重命名片段标题",
+                label: `为片段 ${s.code} 输入新标题：`,
+                value: s.title || "",
+                allowEmpty: true,
+                onConfirm: (next) => { s.title = next; saveProject(); render(); notify("已更新片段标题", "ok"); },
+              }),
+            },
+            {
+              label: "修改编号",
+              onClick: () => ST().openRenameModal({
+                openModal,
+                closeModal,
+                title: "修改片段编号",
+                label: "输入新的片段编号：",
+                value: s.code || "",
+                onConfirm: (next) => { s.code = next; saveProject(); render(); notify("已更新片段编号", "ok"); },
+              }),
+            },
+            {
+              label: isApproved ? "取消通过标记" : "标记为已通过",
+              onClick: () => { s.status = isApproved ? "draft" : "approved"; saveProject(); render(); },
+            },
+            {
+              label: "复制片段",
+              onClick: () => {
+                const cp = C().clone(s);
+                cp.id = C().uid("shot");
+                cp.code = `${s.code}_COPY`;
+                cp.title = s.title ? `${s.title} 副本` : "副本";
+                cp.status = "draft";
+                if (Array.isArray(cp.subShots)) cp.subShots.forEach((ss) => { if (ss) ss.id = C().uid("sub"); });
+                if (Array.isArray(cp.takes)) cp.takes.forEach((tk) => { if (tk) tk.id = C().uid("take"); });
+                cp.selectedTakeId = (cp.takes && cp.takes[0] && cp.takes[0].id) || "";
+                ch.shots.splice(shotIdx + 1, 0, cp);
+                ch.shots.forEach((x, i) => { if (x) x.order = i + 1; });
+                state.selectedShotId = cp.id;
+                saveProject();
+                render();
+                notify(`已复制为 ${cp.code}`, "ok");
+              },
+            },
+            {
+              label: "上移",
+              disabled: shotIdx === 0,
+              onClick: () => {
+                const tmp = ch.shots[shotIdx - 1];
+                ch.shots[shotIdx - 1] = s;
+                ch.shots[shotIdx] = tmp;
+                ch.shots.forEach((x, i) => { if (x) x.order = i + 1; });
+                saveProject();
+                render();
+              },
+            },
+            {
+              label: "下移",
+              disabled: shotIdx >= ch.shots.length - 1,
+              onClick: () => {
+                const tmp = ch.shots[shotIdx + 1];
+                ch.shots[shotIdx + 1] = s;
+                ch.shots[shotIdx] = tmp;
+                ch.shots.forEach((x, i) => { if (x) x.order = i + 1; });
+                saveProject();
+                render();
+              },
+            },
+            { sep: true },
+            {
+              label: "打开 3D 白模预演",
+              onClick: () => {
+                if (!window.MTDirectorPreviz || typeof window.MTDirectorPreviz.openPrevizModal !== "function") {
+                  notify("3D 白模预演模块未加载", "err");
+                  return;
+                }
+                window.MTDirectorPreviz.openPrevizModal({
+                  work: w, chapter: ch, shot: s, startTimeSec: 0,
+                  saveProject, rerender: render, notify, openModal, closeModal,
+                });
+              },
+            },
+            tp ? { label: "预览主 Take / 首帧", onClick: () => { if (typeof openFilePeek === "function") openFilePeek(tp); } } : null,
+            { sep: true },
+            {
+              label: "删除片段",
+              danger: true,
+              onClick: () => ST().openConfirmModal({
+                openModal,
+                closeModal,
+                title: "删除片段",
+                message: `确定删除片段「${s.code}${s.title ? " · " + s.title : ""}」吗？可通过撤销恢复。`,
+                confirmLabel: "删除片段",
+                danger: true,
+                onConfirm: () => {
+                  ch.shots = ch.shots.filter((x) => x.id !== s.id);
+                  ch.shots.forEach((x, i) => { if (x) x.order = i + 1; });
+                  if (state.selectedShotId === s.id) state.selectedShotId = (ch.shots[0] && ch.shots[0].id) || "";
+                  saveProject();
+                  render();
+                  notify(`已删除片段 ${s.code}`, "ok");
+                },
+              }),
+            },
+          ], { anchorEl: item });
+        });
+        lSc.appendChild(item);
       });
     }
-    mid.appendChild(grid);
+    left.appendChild(lSc);
+    host.appendChild(left);
+
+    // 中栏：章节文档编辑器 OR 分镜详情编辑器
+    const mid = el("div", "dr-pn bg");
+    if (state.chapterPanelMode === "docs") {
+      const mPh = el("div", "dr-ph");
+      mPh.appendChild(el("span", "dr-pt", `${ch.title} · 章节文档与剧本`));
+      mid.appendChild(mPh);
+      const mSc = el("div", "dr-scroll");
+      mSc.dataset.drScroll = "ch-mid";
+      const doc = (ch.docs || []).find((d) => d.id === state.selectedChDocId) || (ch.docs || [])[0] || null;
+      if (doc) {
+        mSc.appendChild(el("div", "dr-lbl", doc.title));
+        const dEd = ST().createMarkdownEditor({
+          value: doc.content || "",
+          minHeight: 220,
+          defaultMode: state.docEditMode || "rich",
+          placeholder: "在此直接编辑章节文档（支持 Markdown，右上角可切换源码）…",
+          project: w,
+          notify,
+          openModal,
+          closeModal,
+          onModeChange: (m) => { state.docEditMode = m; },
+          onChange: (val) => { doc.content = val; doc.updatedAt = C().nowIso(); saveProject(true); },
+        });
+        mSc.appendChild(dEd.el);
+      }
+      const scLbl = el("div", "dr-lbl", "章节剧本（支持 场 1-1 / S01: / 角色：对白 自动拆镜）");
+      scLbl.style.marginTop = "10px";
+      mSc.appendChild(scLbl);
+      const sEd = ST().createMarkdownEditor({
+        value: ch.scriptText || "",
+        minHeight: 260,
+        defaultMode: state.scriptEditMode || "rich",
+        placeholder: "在此编写章节剧本（默认 Markdown 编辑，右上角可切换源码）…",
+        project: w,
+        notify,
+        openModal,
+        closeModal,
+        onModeChange: (m) => { state.scriptEditMode = m; },
+        onChange: (val) => { ch.scriptText = val; saveProject(true); },
+      });
+      mSc.appendChild(sEd.el);
+      mid.appendChild(mSc);
+    } else if (!sh) {
+      mid.appendChild(el("div", "dr-scroll", "请点击左侧「+ 新建片段」开始创作。"));
+    } else {
+      const mPh = el("div", "dr-ph");
+      const codeInp = el("input", "dr-input sm dr-mono"); codeInp.value = sh.code; codeInp.style.width = "64px";
+      codeInp.onchange = () => { sh.code = codeInp.value.trim() || sh.code; saveProject(); render(); };
+      const titleInp = el("input", "dr-input sm"); titleInp.value = sh.title || ""; titleInp.placeholder = "片段标题"; titleInp.style.width = "160px";
+      titleInp.onchange = () => { sh.title = titleInp.value; saveProject(); };
+      const durInp = el("input", "dr-input sm dr-mono"); durInp.type = "number"; durInp.step = "0.5"; durInp.min = "0.5"; durInp.value = String(sh.durationSec); durInp.style.width = "60px";
+      durInp.onchange = () => {
+        sh.durationSec = Math.max(0.5, Number(durInp.value) || 4);
+        if (sh.videoNode) sh.videoNode.duration = sh.durationSec;
+        saveProject();
+        render();
+      };
+
+      const stagePvB = el("button", "dr-btn sm cyan", "3D 白模预演");
+      stagePvB.type = "button";
+      stagePvB.title = "打开当前片段的 3D 白模预演（覆盖全部镜头，Sculta + Three.js）";
+      stagePvB.onclick = () => {
+        if (!window.MTDirectorPreviz || typeof window.MTDirectorPreviz.openPrevizModal !== "function") {
+          notify("3D 白模预演模块未加载", "err");
+          return;
+        }
+        window.MTDirectorPreviz.openPrevizModal({
+          work: w, chapter: ch, shot: sh, startTimeSec: 0,
+          saveProject, rerender: render, notify, openModal, closeModal,
+        });
+      };
+
+      const genImgB = el("button", "dr-btn sm", "生首帧图");
+      genImgB.onclick = async () => {
+        if (!window.MTDirectorMcp || typeof window.MTDirectorMcp.execute !== "function") {
+          notify("导演台执行桥未就绪", "err");
+          return;
+        }
+        notify(`正在为 ${sh.code} 生成首帧图…`, "ok");
+        const r = await window.MTDirectorMcp.execute("generate_shot_image", { workId: w.id, chapterId: ch.id, shotId: sh.id }, { fromUi: true });
+        if (!r || !r.ok) { notify((r && r.error) || "生图失败", "err"); return; }
+        notify(`${sh.code} 首帧图生成完成`, "ok");
+        await reloadCurrentWork();
+      };
+      const genVidB = el("button", "dr-btn pri sm", "生成视频");
+      genVidB.onclick = async () => {
+        if (!window.MTDirectorMcp || typeof window.MTDirectorMcp.execute !== "function") {
+          notify("导演台执行桥未就绪", "err");
+          return;
+        }
+        notify(`正在为 ${sh.code} 生成视频…`, "ok");
+        const r = await window.MTDirectorMcp.execute("generate_shot_video", { workId: w.id, chapterId: ch.id, shotId: sh.id }, { fromUi: true });
+        if (!r || !r.ok) { notify((r && r.error) || "视频生成失败", "err"); return; }
+        notify(`${sh.code} 视频生成完成`, "ok");
+        await reloadCurrentWork();
+      };
+      const delShB = el("button", "dr-btn xs bad", "删");
+      delShB.title = "删除该片段";
+      delShB.onclick = () => {
+        ch.shots = ch.shots.filter((x) => x.id !== sh.id);
+        state.selectedShotId = (ch.shots[0] && ch.shots[0].id) || "";
+        saveProject();
+        render();
+      };
+      mPh.append(codeInp, titleInp, durInp, el("span", "dr-mu", "s"), el("div", "dr-spacer", ""), stagePvB, genImgB, genVidB, delShB);
+      mid.appendChild(mPh);
+
+      const mSc = el("div", "dr-scroll");
+      mSc.dataset.drScroll = "ch-mid";
+      if (!Array.isArray(sh.spec)) sh.spec = C().createDefaultSpecForShot(sh, null);
+      if (!Array.isArray(sh.promptTargets)) sh.promptTargets = [];
+      if (!Array.isArray(sh.subShots) || !sh.subShots.length) {
+        sh.subShots = [C().createDefaultSubShot({ title: "分镜 1", durationSec: sh.durationSec, shotSize: sh.shotSize, cameraMove: sh.cameraMove, cameraAngle: sh.cameraAngle, focalLength: sh.focalLength, lighting: sh.lighting, description: sh.storyDesc || "" }, 0)];
+      }
+      if (!sh.previzStage) sh.previzStage = C().createDefaultPrevizStage({});
+
+      const prefs = currentPrefs();
+      const fillSelect = (sel, opts, curVal) => {
+        const list = Array.isArray(opts) ? opts.slice() : [];
+        const cv = String(curVal || "");
+        if (cv && !list.includes(cv)) list.unshift(cv);
+        list.forEach((v) => { const o = el("option", "", v); o.value = v; if (cv === v) o.selected = true; sel.appendChild(o); });
+      };
+
+      // 片段内多镜头分镜拆解（大卡片 Grid，每个分镜独立时长/视角/焦段/光影/3D白模预演）
+      const sumSubDur = C().round2(sh.subShots.reduce((acc, x) => acc + (Number(x && x.durationSec) || 0), 0));
+      const l1 = el("div", "dr-layer-card");
+      const l1Hd = el("div", "dr-layer-hd");
+      const l1Left = el("div", "dr-row");
+      l1Left.append(
+        el("span", "dr-layer-badge", "分镜拆解"),
+        el("span", "dr-mu dr-mono", `${sh.subShots.length} 镜 · 合计 ${sumSubDur}s / 片段 ${sh.durationSec}s`),
+      );
+      if (Math.abs(sumSubDur - Number(sh.durationSec || 0)) > 0.05) {
+        const syncDurB = el("button", "dr-btn xs", `同步片段为 ${sumSubDur}s`);
+        syncDurB.type = "button";
+        syncDurB.onclick = () => {
+          sh.durationSec = Math.max(0.5, sumSubDur);
+          if (sh.videoNode) sh.videoNode.duration = sh.durationSec;
+          saveProject();
+          render();
+        };
+        l1Left.appendChild(syncDurB);
+      }
+      const l1Right = el("div", "dr-row-nw");
+      const vocabB = el("button", "dr-btn xs", "⚙ 词库");
+      vocabB.type = "button";
+      vocabB.title = "自定义全局视角 / 焦段 / 光影（跨作品生效）";
+      vocabB.onclick = openGlobalVocabModal;
+      const addSubB = el("button", "dr-btn xs pri", "+ 添加分镜");
+      addSubB.type = "button";
+      addSubB.onclick = () => {
+        const nextIdx = sh.subShots.length;
+        sh.subShots.push(C().createDefaultSubShot({
+          order: nextIdx + 1,
+          title: `分镜 ${nextIdx + 1}`,
+          durationSec: 2,
+          cameraAngle: (prefs.cameraAngles && prefs.cameraAngles[0]) || "平视",
+          focalLength: (prefs.focalLengths && prefs.focalLengths[2]) || (prefs.focalLengths && prefs.focalLengths[0]) || "50mm",
+          lighting: (prefs.lightingPresets && prefs.lightingPresets[0]) || "自然柔和日光",
+        }, nextIdx));
+        saveProject();
+        render();
+      };
+      l1Right.append(vocabB, addSubB);
+      l1Hd.append(l1Left, l1Right);
+      l1.appendChild(l1Hd);
+
+      const subTimeline = C().computeSubShotTimeline(sh);
+      const segPv = C().resolveSegmentPreviz(sh);
+      const segPvBar = el("div", "dr-seg-previz-bar");
+      const segPvLeft = el("div", "dr-row-nw");
+      const segPvThumbPath = segPv.lastImagePath || segPv.scultaPngPath || "";
+      if (segPvThumbPath) {
+        const tbBox = el("div", "dr-subshot-pv-thumb");
+        tbBox.title = "点击右侧预览白模图";
+        tbBox.appendChild(createThumbImg(segPvThumbPath, { edge: 160, container: tbBox, fallbackText: "3D" }));
+        tbBox.onclick = () => { if (typeof openFilePeek === "function") openFilePeek(segPvThumbPath); };
+        segPvLeft.appendChild(tbBox);
+      }
+      const segPvParts = Array.isArray(segPv.parts) ? segPv.parts.length : 0;
+      const segPvKfs = Array.isArray(segPv.cameraTrack) ? segPv.cameraTrack.length : 0;
+      const segStatus = [];
+      if (segPvParts) segStatus.push(`已建模 ${segPvParts} 部件`);
+      if (segPvKfs) segStatus.push(`${segPvKfs} 个机位关键帧`);
+      if (segPv.lastImagePath) segStatus.push("已出图");
+      if (segPv.lastVideoPath) segStatus.push("已出视频");
+      segPvLeft.append(
+        el("span", "dr-mu", "片段 3D 白模预演："),
+        el("span", segStatus.length ? "dr-chip ok" : "dr-chip", segStatus.length ? segStatus.join(" · ") : "未建白模"),
+      );
+      const segPvOpenB = el("button", "dr-btn xs cyan", "打开 3D 白模预演");
+      segPvOpenB.type = "button";
+      segPvOpenB.onclick = () => {
+        if (!window.MTDirectorPreviz || typeof window.MTDirectorPreviz.openPrevizModal !== "function") {
+          notify("3D 白模预演模块未加载", "err");
+          return;
+        }
+        window.MTDirectorPreviz.openPrevizModal({
+          work: w, chapter: ch, shot: sh, startTimeSec: 0,
+          saveProject, rerender: render, notify, openModal, closeModal,
+        });
+      };
+      segPvBar.append(segPvLeft, segPvOpenB);
+      l1.appendChild(segPvBar);
+
+      const subGrid = el("div", "dr-subshot-grid");
+      const subCardRefs = [];
+      const subSegRefs = [];
+      const syncSubShotHighlight = (activeId) => {
+        state.highlightedSubShotId = activeId || "";
+        subCardRefs.forEach((cEl, i) => {
+          const sp = subTimeline.spans[i];
+          cEl.classList.toggle("is-selected", !!(sp && sp.subShot && sp.subShot.id === state.highlightedSubShotId));
+        });
+        subSegRefs.forEach((sEl, i) => {
+          const sp = subTimeline.spans[i];
+          sEl.classList.toggle("is-selected", !!(sp && sp.subShot && sp.subShot.id === state.highlightedSubShotId));
+        });
+      };
+
+      const openSubShotCtx = (ev, ss, idx, span, anchorEl) => {
+        ST().openContextMenu(ev, [
+          { header: `分镜 #${idx + 1}${ss.title ? " · " + ss.title : ""}` },
+          {
+            label: "重命名分镜标题",
+            onClick: () => ST().openRenameModal({
+              openModal,
+              closeModal,
+              title: "重命名分镜",
+              label: `输入分镜 #${idx + 1} 的新标题：`,
+              value: ss.title || "",
+              onConfirm: (next) => { ss.title = next; saveProject(); render(); notify("已重命名分镜", "ok"); },
+            }),
+          },
+          {
+            label: "在 3D 预演中定位至此分镜",
+            onClick: () => {
+              if (!window.MTDirectorPreviz || typeof window.MTDirectorPreviz.openPrevizModal !== "function") {
+                notify("3D 白模预演模块未加载", "err");
+                return;
+              }
+              window.MTDirectorPreviz.openPrevizModal({
+                work: w, chapter: ch, shot: sh, startTimeSec: span.startSec,
+                saveProject, rerender: render, notify, openModal, closeModal,
+              });
+            },
+          },
+          {
+            label: "复制分镜",
+            onClick: () => {
+              const cp = C().createDefaultSubShot(Object.assign({}, C().clone(ss), { id: undefined, title: (ss.title || `分镜 ${idx + 1}`) + " 副本" }), sh.subShots.length);
+              sh.subShots.splice(idx + 1, 0, cp);
+              saveProject();
+              render();
+              notify("已复制分镜", "ok");
+            },
+          },
+          {
+            label: "前移",
+            disabled: idx === 0,
+            onClick: () => {
+              const tmp = sh.subShots[idx - 1]; sh.subShots[idx - 1] = ss; sh.subShots[idx] = tmp;
+              saveProject(); render();
+            },
+          },
+          {
+            label: "后移",
+            disabled: idx >= sh.subShots.length - 1,
+            onClick: () => {
+              const tmp = sh.subShots[idx + 1]; sh.subShots[idx + 1] = ss; sh.subShots[idx] = tmp;
+              saveProject(); render();
+            },
+          },
+          { sep: true },
+          {
+            label: "删除分镜",
+            danger: true,
+            disabled: sh.subShots.length <= 1,
+            onClick: () => { sh.subShots.splice(idx, 1); saveProject(); render(); },
+          },
+        ], { anchorEl });
+      };
+
+      sh.subShots.forEach((ss, idx) => {
+        ss.order = idx + 1;
+        const span = subTimeline.spans[idx] || { startSec: 0, endSec: Number(ss.durationSec) || 2, durationSec: Number(ss.durationSec) || 2 };
+        const card = el("div", "dr-subshot-card" + (state.highlightedSubShotId === ss.id ? " is-selected" : ""));
+        card.dataset.subShotId = ss.id;
+        subCardRefs.push(card);
+        card.addEventListener("mouseenter", () => {
+          if (subSegRefs[idx]) subSegRefs[idx].classList.add("is-hover");
+        });
+        card.addEventListener("mouseleave", () => {
+          if (subSegRefs[idx]) subSegRefs[idx].classList.remove("is-hover");
+        });
+        card.addEventListener("click", (ev) => {
+          if (ev.target && ev.target.closest && ev.target.closest("button,input,select,textarea")) return;
+          syncSubShotHighlight(ss.id);
+        });
+        card.addEventListener("contextmenu", (ev) => {
+          openSubShotCtx(ev, ss, idx, span, card);
+        });
+
+        const hd = el("div", "dr-subshot-hd");
+        hd.appendChild(el("span", "dr-chip run dr-mono", `#${idx + 1}`));
+        const tcChip = el("span", "dr-chip dr-mono", `${span.startSec.toFixed(1)}–${span.endSec.toFixed(1)}s`);
+        tcChip.title = "在片段内的累计时间区间";
+        hd.appendChild(tcChip);
+        const stInp = el("input", "dr-input sm");
+        stInp.style.cssText = "flex:1;min-width:80px;";
+        stInp.placeholder = `分镜 ${idx + 1} 标题`;
+        stInp.value = ss.title || "";
+        stInp.onchange = () => { ss.title = stInp.value; saveProject(); };
+        const dInp = el("input", "dr-input sm dr-mono");
+        dInp.type = "number"; dInp.step = "0.5"; dInp.min = "0.5"; dInp.style.width = "52px";
+        dInp.value = String(ss.durationSec || 2);
+        dInp.onchange = () => { ss.durationSec = Math.max(0.5, Number(dInp.value) || 2); saveProject(); render(); };
+
+        const jumpPvB = el("button", "dr-btn xs cyan", "3D");
+        jumpPvB.type = "button";
+        jumpPvB.title = "在片段 3D 预演中跳转至此分镜";
+        jumpPvB.onclick = () => {
+          if (!window.MTDirectorPreviz || typeof window.MTDirectorPreviz.openPrevizModal !== "function") {
+            notify("3D 白模预演模块未加载", "err");
+            return;
+          }
+          window.MTDirectorPreviz.openPrevizModal({
+            work: w, chapter: ch, shot: sh, startTimeSec: span.startSec,
+            saveProject, rerender: render, notify, openModal, closeModal,
+          });
+        };
+        const mvL = el("button", "dr-btn xs", "◀");
+        mvL.type = "button"; mvL.disabled = idx === 0; mvL.title = "前移";
+        mvL.onclick = () => {
+          const tmp = sh.subShots[idx - 1]; sh.subShots[idx - 1] = ss; sh.subShots[idx] = tmp;
+          saveProject(); render();
+        };
+        const mvR = el("button", "dr-btn xs", "▶");
+        mvR.type = "button"; mvR.disabled = idx === sh.subShots.length - 1; mvR.title = "后移";
+        mvR.onclick = () => {
+          const tmp = sh.subShots[idx + 1]; sh.subShots[idx + 1] = ss; sh.subShots[idx] = tmp;
+          saveProject(); render();
+        };
+        const dupB = el("button", "dr-btn xs", "复制");
+        dupB.type = "button";
+        dupB.onclick = () => {
+          const cp = C().createDefaultSubShot(Object.assign({}, C().clone(ss), { id: undefined, title: (ss.title || `分镜 ${idx + 1}`) + " 副本" }), sh.subShots.length);
+          sh.subShots.splice(idx + 1, 0, cp);
+          saveProject(); render();
+        };
+        const rmB = el("button", "dr-btn xs bad", "✕");
+        rmB.type = "button"; rmB.disabled = sh.subShots.length <= 1; rmB.title = "删除该分镜";
+        rmB.onclick = () => { sh.subShots.splice(idx, 1); saveProject(); render(); };
+        hd.append(stInp, dInp, el("span", "dr-mu", "s"), jumpPvB, mvL, mvR, dupB, rmB);
+        card.appendChild(hd);
+
+        // 分镜独立摄影参数（景别 / 运镜 / 视角 / 焦段 / 光影）
+        const attrs = el("div", "dr-subshot-attrs");
+        const mkAttr = (lbl, sel) => {
+          const box = el("label", "dr-subshot-attr");
+          box.append(el("span", "dr-mu", lbl), sel);
+          return box;
+        };
+        const szSel = el("select", "dr-select sm");
+        C().SHOT_SIZES.forEach((s) => { const o = el("option", "", s.label); o.value = s.id; if (ss.shotSize === s.id) o.selected = true; szSel.appendChild(o); });
+        szSel.onchange = () => { ss.shotSize = szSel.value; saveProject(); };
+        const mvSel = el("select", "dr-select sm");
+        C().CAMERA_MOVES.forEach((m) => { const o = el("option", "", m.label); o.value = m.id; if (ss.cameraMove === m.id) o.selected = true; mvSel.appendChild(o); });
+        mvSel.onchange = () => { ss.cameraMove = mvSel.value; saveProject(); };
+        const angSel = el("select", "dr-select sm");
+        fillSelect(angSel, prefs.cameraAngles, ss.cameraAngle || "平视");
+        angSel.onchange = () => { ss.cameraAngle = angSel.value; saveProject(); };
+        const focSel = el("select", "dr-select sm");
+        fillSelect(focSel, prefs.focalLengths, ss.focalLength || "50mm");
+        focSel.onchange = () => { ss.focalLength = focSel.value; saveProject(); };
+        const ltSel = el("select", "dr-select sm");
+        fillSelect(ltSel, prefs.lightingPresets, ss.lighting || "自然柔和日光");
+        ltSel.onchange = () => { ss.lighting = ltSel.value; saveProject(); };
+        attrs.append(
+          mkAttr("景别", szSel),
+          mkAttr("运镜", mvSel),
+          mkAttr("视角", angSel),
+          mkAttr("焦段", focSel),
+          mkAttr("光影", ltSel),
+        );
+        card.appendChild(attrs);
+
+        // 分镜描述编辑（带语法上色、@联想与 Hover）
+        card.appendChild(renderSubShotCardEditor(ss, sh, w, ch, effAssets));
+        subGrid.appendChild(card);
+      });
+      l1.appendChild(subGrid);
+
+      // 分镜时间条（置于分镜拆解区，与上方分镜卡双向 Hover / 点击高亮联动）
+      const tbarWrap = el("div", "dr-subshot-tbar");
+      const fpsVal = Number(w.look && w.look.fps) || 24;
+      const tbarHd = el("div", "dr-row dr-between");
+      tbarHd.append(
+        el("span", "dr-mu", `分镜时间条 · ${subTimeline.spans.length} 镜 · 合计 ${subTimeline.totalDurationSec.toFixed(1)}s (${Math.round(subTimeline.totalDurationSec * fpsVal)}f @ ${fpsVal}fps)`),
+        el("span", "dr-mu", "点击时间段高亮对应分镜，悬停双向联动"),
+      );
+      const tbarTrack = el("div", "dr-subshot-tbar-track");
+      subTimeline.spans.forEach((sp, idx) => {
+        const ss = sp.subShot;
+        const segEl = el("button", "dr-subshot-tseg" + (state.highlightedSubShotId === ss.id ? " is-selected" : ""));
+        segEl.type = "button";
+        segEl.style.flexGrow = String(Math.max(0.5, sp.durationSec));
+        segEl.style.flexBasis = "0";
+        segEl.title = `#${sp.order} ${ss.title || ""} (${sp.startSec.toFixed(1)}–${sp.endSec.toFixed(1)}s / ${sp.durationSec.toFixed(1)}s)`;
+        segEl.textContent = `#${sp.order} ${sp.durationSec.toFixed(1)}s`;
+        subSegRefs.push(segEl);
+        segEl.addEventListener("mouseenter", () => {
+          if (subCardRefs[idx]) subCardRefs[idx].classList.add("is-hover");
+        });
+        segEl.addEventListener("mouseleave", () => {
+          if (subCardRefs[idx]) subCardRefs[idx].classList.remove("is-hover");
+        });
+        segEl.addEventListener("click", () => {
+          syncSubShotHighlight(ss.id);
+          if (subCardRefs[idx] && typeof subCardRefs[idx].scrollIntoView === "function") {
+            subCardRefs[idx].scrollIntoView({ behavior: "smooth", block: "nearest" });
+          }
+        });
+        segEl.addEventListener("contextmenu", (ev) => {
+          openSubShotCtx(ev, ss, idx, sp, segEl);
+        });
+        tbarTrack.appendChild(segEl);
+      });
+      tbarWrap.append(tbarHd, tbarTrack);
+      l1.appendChild(tbarWrap);
+      mSc.appendChild(l1);
+
+      // 模型提示词（按品牌划分，同类型品牌共用，跨类型提示重新生成）
+      const l2 = el("div", "dr-layer-card");
+      const l2Hd = el("div", "dr-layer-hd");
+      l2Hd.append(el("span", "dr-layer-badge l2", "模型提示词（按品牌）"), el("span", "dr-mu", "同类型模型共用 · 跨类型需重生成"));
+      l2.appendChild(l2Hd);
+
+      const engBrandId = typeof C().brandOfModel === "function"
+        ? C().brandOfModel(sh.videoNode && sh.videoNode.model, sh.videoNode && sh.videoNode.providerId, "video")
+        : "generic";
+      const compat = typeof C().resolvePromptForBrand === "function"
+        ? C().resolvePromptForBrand(sh, engBrandId, "video")
+        : null;
+      if (compat && compat.desiredBrand) {
+        const cb = el("div", "dr-brand-compat " + (compat.status === "exact" ? "is-exact" : compat.status === "shared" ? "is-shared" : "is-warn"));
+        const msg = compat.status === "exact"
+          ? `✓ 当前引擎品牌「${compat.desiredBrand.label}」已有专属提示词`
+          : compat.status === "shared"
+            ? `⇄ 当前品牌「${compat.desiredBrand.label}」共用同类型提示词（来自 ${compat.sharedFromBrand.label} · ${compat.familyLabel}）`
+            : `⚠ 当前品牌「${compat.desiredBrand.label}」与已有提示词类型不兼容，需由 Agent 或本地 AI 重新生成`;
+        cb.appendChild(el("span", "", msg));
+        if (compat.status !== "exact") {
+          const addBrandB = el("button", "dr-btn xs" + (compat.status === "needs_regen" ? " pri" : ""), compat.status === "shared" ? "单独定制" : `添加「${compat.desiredBrand.label}」品牌`);
+          addBrandB.type = "button";
+          addBrandB.onclick = () => {
+            const hit = {
+              id: "pt_" + compat.desiredBrand.id + "_" + Date.now().toString(36).slice(-3),
+              targetId: compat.desiredBrand.id,
+              label: compat.desiredBrand.label,
+              category: "video",
+              prompt: "",
+              negativePrompt: "",
+              params: "",
+              source: "manual",
+              updatedAt: C().nowIso(),
+            };
+            sh.promptTargets.push(hit);
+            sh.activePromptTargetId = hit.targetId;
+            saveProject();
+            render();
+            notify(`已添加品牌「${compat.desiredBrand.label}」，可派发 Agent 或调用本地 AI 编写`, "ok");
+          };
+          cb.appendChild(addBrandB);
+        }
+        l2.appendChild(cb);
+      }
+
+      const activeShotTarget = sh.promptTargets.find((t) => t.targetId === sh.activePromptTargetId) || null;
+      l2.appendChild(ST().renderPromptTargetsBar({
+        targets: sh.promptTargets,
+        catalog: C().SHOT_PROMPT_TARGETS,
+        activeTargetId: sh.activePromptTargetId,
+        entityLabel: "视频生成模型",
+        notify,
+        openModal,
+        closeModal,
+        onSelect: (tid) => {
+          const hit = sh.promptTargets.find((t) => t.targetId === tid);
+          sh.activePromptTargetId = tid;
+          if (hit && hit.category === "video") {
+            sh.promptText = hit.prompt;
+            sh.visualPrompt = hit.prompt;
+            if (["kling45", "h3", "seedance", "veo", "generic"].includes(hit.targetId)) sh.promptFormat = hit.targetId;
+          }
+          saveProject(true);
+          render();
+        },
+        onRename: (t, nextLabel) => {
+          t.label = nextLabel;
+          t.updatedAt = C().nowIso();
+          saveProject();
+          render();
+          notify("已重命名模型", "ok");
+        },
+        onAdd: ({ targetId, label, category }) => {
+          let hit = sh.promptTargets.find((t) => t.targetId === targetId);
+          if (!hit) {
+            hit = { id: "pt_" + targetId + "_" + Date.now().toString(36).slice(-3), targetId, label, category, prompt: "", negativePrompt: "", params: "", source: "manual", updatedAt: C().nowIso() };
+            sh.promptTargets.push(hit);
+          }
+          sh.activePromptTargetId = hit.targetId;
+          if (hit.category === "video") {
+            sh.promptText = hit.prompt;
+            sh.visualPrompt = hit.prompt;
+            if (["kling45", "h3", "seedance", "veo", "generic"].includes(hit.targetId)) sh.promptFormat = hit.targetId;
+          }
+          saveProject();
+          render();
+        },
+        onDelete: (t) => {
+          sh.promptTargets = sh.promptTargets.filter((x) => x.targetId !== t.targetId);
+          sh.activePromptTargetId = (sh.promptTargets[0] && sh.promptTargets[0].targetId) || "";
+          saveProject();
+          render();
+        },
+        onLocalAgent: (t) => {
+          const msg = C().buildTargetPromptMcpPrompt({ entityType: "shot", work: w, chapter: ch, shot: sh, target: t, effAssets });
+          if (typeof agentSessionSend === "function") { agentSessionSend(msg); notify(`已派发给本地 Agent 生成 ${t.label} 提示词`, "ok"); }
+          else if (ST() && ST().showMcpPromptPopover) ST().showMcpPromptPopover({ title: `${t.label} MCP 指令`, text: msg, badge: "未检测到活跃本地会话 · 已自动复制", notify });
+          else if (typeof appClipboardWrite === "function") { appClipboardWrite(msg); notify(`未检测到活跃本地会话，已复制 ${t.label} MCP 指令`, "warn"); }
+        },
+        onMcpGenerate: (t) => {
+          const msg = C().buildTargetPromptMcpPrompt({ entityType: "shot", work: w, chapter: ch, shot: sh, target: t, effAssets });
+          if (ST() && ST().showMcpPromptPopover) ST().showMcpPromptPopover({ title: `${t.label} · MCP 提示词`, text: msg, notify });
+          else if (typeof appClipboardWrite === "function") { appClipboardWrite(msg); notify(`已生成并复制 ${t.label} 的第三方 Agent MCP 提示词`, "ok"); }
+          else { notify("剪贴板不可用，未能复制提示词", "warn"); }
+        },
+      }));
+
+      if (activeShotTarget && activeShotTarget.category === "image") {
+        const imgPeWrap = el("div", "dr-pe-wrap");
+        const imgStage = el("div", "dr-pe-stage");
+        imgStage.style.minHeight = "120px";
+        const imgHl = el("div", "dr-pe-hl");
+        const pta = document.createElement("textarea");
+        pta.className = "dr-pe-ta";
+        pta.spellcheck = false;
+        pta.value = activeShotTarget.prompt || "";
+        pta.placeholder = `输入针对 ${activeShotTarget.label} 的首帧提示词（支持 @引用 高亮与预览）…`;
+        imgHl.innerHTML = buildHighlightedHtml(pta.value, effAssets, sh);
+        pta.addEventListener("scroll", () => { imgHl.scrollTop = pta.scrollTop; imgHl.scrollLeft = pta.scrollLeft; });
+        pta.addEventListener("input", () => {
+          activeShotTarget.prompt = pta.value;
+          activeShotTarget.source = "manual";
+          imgHl.innerHTML = buildHighlightedHtml(pta.value, effAssets, sh);
+          saveProject(true);
+          const pos = pta.selectionStart || 0;
+          const m = pta.value.slice(0, pos).match(/@([^\s@]{0,24})$/);
+          if (m) showAcPop(pta, m[1], effAssets, sh);
+          else hideAcPop();
+        });
+        pta.addEventListener("blur", () => { setTimeout(hideAcPop, 180); });
+        pta.addEventListener("keydown", (e) => {
+          if (state.acEl && state.acItems.length) {
+            if (e.key === "Escape") { hideAcPop(); e.preventDefault(); }
+            else if (e.key === "Enter" || e.key === "Tab") {
+              e.preventDefault();
+              insertAtHandle(pta, sh, state.acItems[state.acIndex] || state.acItems[0]);
+              hideAcPop();
+            }
+          }
+        });
+        bindPromptRefHover(pta, imgHl, effAssets, sh);
+        imgStage.append(imgHl, pta);
+        imgPeWrap.appendChild(imgStage);
+        const nta = ST() && ST().createAutoTextarea
+          ? ST().createAutoTextarea("dr-textarea sm dr-auto-ta", { rows: 2, value: activeShotTarget.negativePrompt || "", placeholder: "反向提示词（可选）" })
+          : el("textarea", "dr-textarea sm dr-auto-ta");
+        nta.rows = 2;
+        nta.value = activeShotTarget.negativePrompt || "";
+        nta.placeholder = "反向提示词（可选）";
+        nta.oninput = () => { activeShotTarget.negativePrompt = nta.value; saveProject(true); };
+        const parInp = ST() && ST().createAutoTextarea
+          ? ST().createAutoTextarea("dr-textarea sm dr-mono dr-auto-ta", { rows: 2, value: activeShotTarget.params || "", placeholder: "模型参数（如 --ar 16:9）" })
+          : el("textarea", "dr-textarea sm dr-mono dr-auto-ta");
+        parInp.rows = 2;
+        parInp.value = activeShotTarget.params || "";
+        parInp.placeholder = "模型参数（如 --ar 16:9）";
+        parInp.oninput = () => { activeShotTarget.params = parInp.value; saveProject(true); };
+        l2.append(imgPeWrap, nta, parInp);
+      } else {
+        const pe = renderPromptEditor(sh, w, ch, effAssets);
+        if (activeShotTarget) {
+          const taInside = pe.querySelector(".dr-pe-ta");
+          if (taInside) {
+            taInside.addEventListener("input", () => {
+              activeShotTarget.prompt = taInside.value;
+              activeShotTarget.source = "manual";
+              activeShotTarget.updatedAt = C().nowIso();
+            });
+          }
+        }
+        l2.appendChild(pe);
+      }
+      mSc.appendChild(l2);
+      mSc.appendChild(renderVideoNodeConfig(sh));
+
+      // Take 选片与后处理管线区（超分 / 补帧，本地节点或云算力）
+      const tkSec = el("div", "dr-sec");
+      tkSec.style.marginTop = "12px";
+      if (!sh.postProcess || typeof sh.postProcess !== "object") {
+        sh.postProcess = { upscaleScale: 2, upscaleTargetLongSide: 1920, upscaleModel: "", interpMultiplier: 2, useCloudCompute: false };
+      }
+      tkSec.appendChild(el("div", "dr-lbl", `候选 Takes (${(sh.takes || []).length})`));
+
+      const postBar = el("div", "dr-post-bar");
+      const scSel = el("select", "dr-select sm");
+      [[2, "超分 2x"], [4, "超分 4x"]].forEach(([v, l]) => {
+        const o = el("option", "", l); o.value = String(v); if (Number(sh.postProcess.upscaleScale || 2) === v) o.selected = true; scSel.appendChild(o);
+      });
+      scSel.onchange = () => { sh.postProcess.upscaleScale = Number(scSel.value); saveProject(); };
+      const resSel = el("select", "dr-select sm");
+      [[1920, "目标 1080p"], [2560, "目标 2K"], [3840, "目标 4K"]].forEach(([v, l]) => {
+        const o = el("option", "", l); o.value = String(v); if (Number(sh.postProcess.upscaleTargetLongSide || 1920) === v) o.selected = true; resSel.appendChild(o);
+      });
+      resSel.onchange = () => { sh.postProcess.upscaleTargetLongSide = Number(resSel.value); saveProject(); };
+      const ipSel = el("select", "dr-select sm");
+      [[2, "补帧 2x"], [4, "补帧 4x"]].forEach(([v, l]) => {
+        const o = el("option", "", l); o.value = String(v); if (Number(sh.postProcess.interpMultiplier || 2) === v) o.selected = true; ipSel.appendChild(o);
+      });
+      ipSel.onchange = () => { sh.postProcess.interpMultiplier = Number(ipSel.value); saveProject(); };
+      const cloudLbl = el("label", "dr-row-nw");
+      const cloudCb = document.createElement("input");
+      cloudCb.type = "checkbox";
+      cloudCb.checked = !!sh.postProcess.useCloudCompute;
+      cloudCb.onchange = () => { sh.postProcess.useCloudCompute = cloudCb.checked; saveProject(); };
+      cloudLbl.append(cloudCb, el("span", "", "☁ 后处理走云算力"));
+      postBar.append(el("span", "dr-mu", "后处理默认"), scSel, resSel, ipSel, cloudLbl);
+      tkSec.appendChild(postBar);
+
+      if (!(sh.takes || []).length) {
+        tkSec.appendChild(el("div", "dr-mu", "暂无生成结果，点击上方「生首帧图」或「生成视频」。"));
+      } else {
+        const strip = el("div", "dr-take-strip");
+        strip.dataset.drScroll = "shot-takes";
+        const takeById = new Map((sh.takes || []).map((t) => [t.id, t]));
+        sh.takes.forEach((tk) => {
+          const isSel = tk.id === sh.selectedTakeId;
+          const card = el("div", "dr-take-card" + (isSel ? " selected" : ""));
+          const med = el("div", "dr-take-media");
+          if (tk.path) {
+            const isVid = /\.(mp4|mov|webm|mkv|avi|m4v)$/i.test(tk.path);
+            med.dataset.drPeekTrigger = "1";
+            med.style.cursor = "pointer";
+            med.title = "点击打开右侧预览";
+            med.appendChild(createThumbImg(tk.path, { edge: 360, container: med, fallbackText: tk.suffix || (isVid ? "视频" : "图") }));
+            if (isVid) med.appendChild(el("span", "dr-take-play-badge", "▶"));
+            med.onclick = () => {
+              if (ST() && typeof ST().peekMediaFile === "function") ST().peekMediaFile(tk.path, w, notify);
+              else if (typeof openFilePeek === "function") openFilePeek(tk.path);
+            };
+          }
+          const ft = el("div");
+          ft.style.padding = "5px 6px";
+
+          const r1 = el("div", "dr-take-badges");
+          r1.append(
+            el("span", "dr-chip run dr-mono", tk.suffix || "1#"),
+            el("span", isSel ? "dr-chip ok" : "dr-chip", isSel ? "已采用" : "候选"),
+          );
+          if (tk.useCloud) r1.appendChild(el("span", "dr-chip or", "☁云"));
+
+          const stRow = el("div", "dr-row dr-between");
+          stRow.style.marginTop = "4px";
+          const stSel = el("select", "dr-select sm");
+          stSel.style.cssText = "height:20px;font-size:10px;padding:0 4px;flex:1;";
+          (C().TAKE_STAGES || []).forEach((st) => {
+            const o = el("option", "", st.label); o.value = st.id;
+            if ((tk.stage || "raw") === st.id) o.selected = true;
+            stSel.appendChild(o);
+          });
+          stSel.onchange = () => { tk.stage = stSel.value; saveProject(); render(); };
+          stRow.appendChild(stSel);
+
+          if (tk.parentTakeId && takeById.has(tk.parentTakeId)) {
+            const par = takeById.get(tk.parentTakeId);
+            stRow.appendChild(el("span", "dr-mu dr-mono", `←${par.suffix || ""}`));
+          }
+
+          const actR = el("div", "dr-row");
+          actR.style.marginTop = "4px";
+          if (!isSel) {
+            const selB = el("button", "dr-btn xs pri", "采用");
+            selB.onclick = () => { sh.selectedTakeId = tk.id; sh.takes.forEach((x) => { x.status = x.id === tk.id ? "selected" : "candidate"; }); saveProject(); render(); };
+            actR.appendChild(selB);
+          }
+          if (tk.kind === "video" && tk.path) {
+            const runPost = async (opKind, label) => {
+              if (!window.MTDirectorMcp || typeof window.MTDirectorMcp.execute !== "function") { notify("导演台执行桥未就绪", "err"); return; }
+              await saveProjectNow();
+              const useCloud = !!sh.postProcess.useCloudCompute;
+              notify(`正在${useCloud ? "云端" : "本地"}执行${label}（${tk.suffix || "Take"}）…`, "ok");
+              const r = await window.MTDirectorMcp.execute("postprocess_take", {
+                workId: w.id,
+                chapterId: ch.id,
+                shotId: sh.id,
+                takeId: tk.id,
+                data: {
+                  opKind,
+                  scale: Number(sh.postProcess.upscaleScale) || 2,
+                  targetLongSide: Number(sh.postProcess.upscaleTargetLongSide) || 1920,
+                  multiplier: Number(sh.postProcess.interpMultiplier) || 2,
+                  useCloud,
+                },
+              }, { fromUi: true });
+              if (!r || !r.ok) { notify((r && r.error) || `${label}失败`, "err"); return; }
+              notify(`${label}完成，已生成新 Take`, "ok");
+              await reloadCurrentWork();
+            };
+            const upB = el("button", "dr-btn xs cyan", "超分");
+            upB.onclick = () => runPost("upscale", "视频超分");
+            const ipB = el("button", "dr-btn xs cyan", "补帧");
+            ipB.onclick = () => runPost("interp", "视频补帧");
+            const bothB = el("button", "dr-btn xs", "超分+补帧");
+            bothB.onclick = () => runPost("upscale_and_interp", "超分+补帧");
+            const tailB = el("button", "dr-btn xs", "尾帧接下镜");
+            tailB.onclick = async () => {
+              const curIdx = ch.shots.findIndex((x) => x.id === sh.id);
+              const nextSh = ch.shots[curIdx + 1];
+              const r = await api().directorAgentOp({
+                action: "extract_last_frame",
+                params: { workId: w.id, shotId: sh.id, data: { videoPath: tk.path, applyToNextShotId: nextSh ? nextSh.id : "" } },
+              });
+              if (!r || !r.ok) { notify((r && r.error) || "抽帧失败", "err"); return; }
+              notify(nextSh ? `已抽取尾帧并设为 ${nextSh.code} 首帧` : `尾帧已保存：${r.path}`, "ok");
+              await reloadCurrentWork();
+            };
+            const openB = el("button", "dr-btn xs", "预览");
+            openB.onclick = () => { if (typeof openFilePeek === "function") openFilePeek(tk.path); };
+            actR.append(upB, ipB, bothB, tailB, openB);
+          }
+          card.addEventListener("contextmenu", (ev) => {
+            const runPostCtx = async (opKind, label) => {
+              if (!window.MTDirectorMcp || typeof window.MTDirectorMcp.execute !== "function") { notify("导演台执行桥未就绪", "err"); return; }
+              await saveProjectNow();
+              const useCloud = !!sh.postProcess.useCloudCompute;
+              notify(`正在${useCloud ? "云端" : "本地"}执行${label}（${tk.suffix || "Take"}）…`, "ok");
+              const r = await window.MTDirectorMcp.execute("postprocess_take", {
+                workId: w.id,
+                chapterId: ch.id,
+                shotId: sh.id,
+                takeId: tk.id,
+                data: {
+                  opKind,
+                  scale: Number(sh.postProcess.upscaleScale) || 2,
+                  targetLongSide: Number(sh.postProcess.upscaleTargetLongSide) || 1920,
+                  multiplier: Number(sh.postProcess.interpMultiplier) || 2,
+                  useCloud,
+                },
+              }, { fromUi: true });
+              if (!r || !r.ok) { notify((r && r.error) || `${label}失败`, "err"); return; }
+              notify(`${label}完成，已生成新 Take`, "ok");
+              await reloadCurrentWork();
+            };
+            ST().openContextMenu(ev, [
+              { header: `Take ${tk.suffix || "1#"}${isSel ? " · 已采用" : ""}` },
+              tk.path ? { label: "预览", onClick: () => { if (typeof openFilePeek === "function") openFilePeek(tk.path); } } : null,
+              !isSel ? {
+                label: "设为采用",
+                onClick: () => {
+                  sh.selectedTakeId = tk.id;
+                  sh.takes.forEach((x) => { x.status = x.id === tk.id ? "selected" : "candidate"; });
+                  saveProject();
+                  render();
+                },
+              } : null,
+              {
+                label: "重命名后缀",
+                onClick: () => ST().openRenameModal({
+                  openModal,
+                  closeModal,
+                  title: "重命名 Take 后缀",
+                  label: "输入新的 Take 后缀标记（如 1#、2#精修）：",
+                  value: tk.suffix || "1#",
+                  onConfirm: (next) => { tk.suffix = next; saveProject(); render(); notify("已更新 Take 后缀", "ok"); },
+                }),
+              },
+              (tk.kind === "video" && tk.path) ? { sep: true } : null,
+              (tk.kind === "video" && tk.path) ? { label: "超分", onClick: () => runPostCtx("upscale", "视频超分") } : null,
+              (tk.kind === "video" && tk.path) ? { label: "补帧", onClick: () => runPostCtx("interp", "视频补帧") } : null,
+              (tk.kind === "video" && tk.path) ? {
+                label: "尾帧接下一镜",
+                onClick: async () => {
+                  const curIdx = ch.shots.findIndex((x) => x.id === sh.id);
+                  const nextSh = ch.shots[curIdx + 1];
+                  const r = await api().directorAgentOp({
+                    action: "extract_last_frame",
+                    params: { workId: w.id, shotId: sh.id, data: { videoPath: tk.path, applyToNextShotId: nextSh ? nextSh.id : "" } },
+                  });
+                  if (!r || !r.ok) { notify((r && r.error) || "抽帧失败", "err"); return; }
+                  notify(nextSh ? `已抽取尾帧并设为 ${nextSh.code} 首帧` : `尾帧已保存：${r.path}`, "ok");
+                  await reloadCurrentWork();
+                },
+              } : null,
+              tk.path ? { sep: true } : null,
+              tk.path ? { label: "在资源管理器中显示", onClick: () => ST().revealFileInExplorer(tk.path, notify) } : null,
+              tk.path ? {
+                label: "复制文件路径",
+                onClick: () => {
+                  if (typeof appClipboardWrite === "function") { appClipboardWrite(tk.path); notify("已复制文件路径", "ok"); }
+                },
+              } : null,
+              { sep: true },
+              {
+                label: "删除此 Take",
+                danger: true,
+                onClick: () => {
+                  sh.takes = (sh.takes || []).filter((x) => x.id !== tk.id);
+                  if (sh.selectedTakeId === tk.id) {
+                    const nextTk = sh.takes[0] || null;
+                    sh.selectedTakeId = nextTk ? nextTk.id : "";
+                    if (nextTk) nextTk.status = "selected";
+                  }
+                  saveProject();
+                  render();
+                  notify("已删除该 Take", "ok");
+                },
+              },
+            ], { anchorEl: card });
+          });
+          ft.append(r1, stRow, actR);
+          card.append(med, ft);
+          strip.appendChild(card);
+        });
+        tkSec.appendChild(strip);
+      }
+      mSc.appendChild(tkSec);
+      mid.appendChild(mSc);
+    }
     host.appendChild(mid);
 
-    // 右栏：资产档案（支持真实 AI 一键生成定妆图 & Breeze 预设音色绑定）
-    const det = el("div", "dr-pn dr-bdl");
-    const asset = (state.project.assets || []).find((a) => a.id === state.selectedAssetId);
-    if (!asset) {
-      det.appendChild(el("div", "dr-ph", "资产档案"));
-      det.appendChild(el("div", "dr-empty", "请选择一个资产"));
-      host.appendChild(det);
-      return;
-    }
-    const dPh = el("div", "dr-ph");
-    dPh.append(el("span", "", `${asset.name} · v${asset.rev || 1}`));
-    const cpB = el("button", "dr-btn sm", "复制 @引用");
-    cpB.onclick = async () => {
-      if (typeof appClipboardWrite === "function") {
-        const r = await appClipboardWrite("@" + asset.name);
-        if (r && r.ok) notify("已复制 @" + asset.name, "ok");
-        else notify("复制失败：" + ((r && r.error) || ""), "err");
-      }
-    };
-    dPh.appendChild(cpB);
-    det.appendChild(dPh);
-
-    const ds = el("div", "dr-scroll");
-    const s1 = el("div", "dr-sec");
-    s1.appendChild(el("div", "dr-lbl", "三视图参考图（点击选本机图，或 AI 一键出图）"));
-    const tri = el("div");
-    tri.style.cssText = "display:grid;grid-template-columns:repeat(3,1fr);gap:6px;";
-    if (!asset.turnaround) asset.turnaround = { front: "", side: "", back: "" };
-    [["front", "正面"], ["side", "侧面"], ["back", "背面"]].forEach(([slot, lbl]) => {
-      const col = el("div");
-      const box = el("div", "dr-media-box" + (asset.turnaround[slot] ? " has-media" : ""));
-      box.style.cssText = "aspect-ratio:3/4;cursor:pointer;";
-      if (asset.turnaround[slot]) {
-        const img = document.createElement("img"); img.src = thumbUrlOf(asset.turnaround[slot]); box.appendChild(img);
-      } else box.appendChild(el("span", "dr-mu", lbl));
-      box.onclick = async () => {
-        const p = await api().directorPickFile({ title: `选择${lbl}图`, filters: [{ name: "Images", extensions: ["png", "jpg", "jpeg", "webp"] }] });
-        if (!p || p.canceled || !p.path) return;
-        const imp = await api().directorImportMedia({ projectId: state.project.id, srcPath: p.path, category: "assets" });
-        if (imp && imp.ok) { asset.turnaround[slot] = imp.path; scheduleSaveProject(true); rerender(); }
-      };
-      const genSlot = el("button", "dr-btn sm", "AI 生成");
-      genSlot.style.cssText = "width:100%;margin-top:4px;";
-      genSlot.onclick = async () => {
-        const eng = E().resolveEngineById(state.modelMatrix, state.project.look && state.project.look.defaultImageEngineId, "image", "t2i");
-        if (!eng) { notify("请先配置可用生图引擎", "warn"); return; }
-        const pmt = `${asset.name}，${asset.appearancePrompt || ""}，${lbl}视角定妆照，干净纯色背景，高细节`;
-        const r = await E().generateImage({ project: state.project, modelEntry: eng, prompt: pmt, refs: asset.turnaround.front ? [asset.turnaround.front] : [], prefix: asset.name + "_" + slot });
-        if (r.ok) { asset.turnaround[slot] = r.path; scheduleSaveProject(true); rerender(); notify(`已生成${lbl}图`, "ok"); }
-        else notify(r.error, "err");
-      };
-      col.append(box, genSlot);
-      tri.appendChild(col);
-    });
-    s1.appendChild(tri);
-    ds.appendChild(s1);
-
-    const s2 = el("div", "dr-sec");
-    s2.appendChild(el("div", "dr-lbl", "设定（改动后自动递增 rev 并标脏下游镜头）"));
-    const nm = el("input", "dr-input"); nm.style.cssText = "width:100%;margin-bottom:6px;"; nm.value = asset.name || "";
-    nm.onchange = () => { asset.name = nm.value; asset.handle = nm.value; scheduleSaveProject(); rerender(); };
-    const ap = el("textarea", "dr-textarea"); ap.rows = 3; ap.placeholder = "外貌 / 材质 / 场景描述"; ap.value = asset.appearancePrompt || "";
-    ap.onchange = () => { asset.appearancePrompt = ap.value; scheduleSaveProject(true); };
-    s2.append(el("div", "dr-mu", "名称"), nm, el("div", "dr-mu", "视觉描述"), ap);
-    ds.appendChild(s2);
-
-    if (asset.kind === "character") {
-      const sV = el("div", "dr-sec");
-      sV.appendChild(el("div", "dr-lbl", "绑定音色（Breeze 预设）"));
-      if (!asset.voiceBinding) asset.voiceBinding = { presetId: "" };
-      const vSel = el("select", "dr-select"); vSel.style.width = "100%";
-      vSel.appendChild(el("option", "", "（未绑定）")); vSel.firstChild.value = "";
-      (state.breezePresets || []).forEach((pr) => {
-        const o = el("option", "", pr.name || pr.label || pr.id); o.value = pr.id;
-        if (asset.voiceBinding.presetId === pr.id) o.selected = true;
-        vSel.appendChild(o);
-      });
-      vSel.onchange = () => { asset.voiceBinding.presetId = vSel.value; scheduleSaveProject(); };
-      sV.appendChild(vSel);
-      ds.appendChild(sV);
-    }
-
-    const s3 = el("div", "dr-sec");
-    s3.style.borderBottom = "0";
-    s3.appendChild(el("div", "dr-lbl", "授权与同步"));
-    if (!asset.consent) asset.consent = { required: false, portraitOk: true, voiceOk: true };
-    [["required", "启用肖像/音色授权校验"], ["portraitOk", "肖像已授权"], ["voiceOk", "音色已授权"]].forEach(([k, lbl]) => {
-      const l = el("label", "dr-row"); l.style.marginBottom = "4px";
-      const c = document.createElement("input"); c.type = "checkbox"; c.checked = !!asset.consent[k];
-      c.onchange = () => { asset.consent[k] = c.checked; scheduleSaveProject(true); rerender(); };
-      l.append(c, el("span", "", lbl));
-      s3.appendChild(l);
-    });
-    const syncB = el("button", "dr-btn sm", "同步到 MTNode 素材库");
-    syncB.style.marginTop = "8px";
-    syncB.onclick = async () => {
-      const r = await E().syncAssetToMtLibrary(asset);
-      if (r.ok) { asset.mtAssetId = r.mtAssetId; scheduleSaveProject(true); notify("已同步到素材库", "ok"); }
-      else notify("同步失败：" + r.error, "err");
-    };
-    s3.appendChild(syncB);
-    ds.appendChild(s3);
-    det.appendChild(ds);
-    host.appendChild(det);
-  }
-
-  /* ── 阶段 3：选片与质检 ─────────────────────────────────────────────────── */
-  function renderReviewView(host) {
-    const found = C().findShot(state.project, state.selectedShotId);
-    host.style.gridTemplateColumns = "minmax(0, 1fr) 340px";
-    host.style.gridTemplateRows = "minmax(0, 1fr)";
-
-    const left = el("div", "dr-pn bg");
-    if (!found) {
-      left.appendChild(el("div", "dr-empty", "请先在「剧本与分镜」选择一个镜头。"));
-      host.appendChild(left); host.appendChild(el("div", "dr-pn dr-bdl"));
-      return;
-    }
-    const { scene, shot, index } = found;
-    const takes = Array.isArray(shot.takes) ? shot.takes : [];
-    const selTake = C().selectedTakeOf(shot);
-
-    const ph = el("div", "dr-ph");
-    const nav = el("div", "dr-row");
-    const pB = el("button", "dr-btn sm ghost", "◀ 上一镜"); pB.disabled = index <= 0;
-    pB.onclick = () => { state.selectedShotId = scene.shots[index - 1].id; rerender(); };
-    const nB = el("button", "dr-btn sm ghost", "下一镜 ▶"); nB.disabled = index >= scene.shots.length - 1;
-    nB.onclick = () => { state.selectedShotId = scene.shots[index + 1].id; rerender(); };
-    nav.append(pB, el("b", "", `${shot.code} · ${C().shotSizeInfo(shot.shotSize).label} · ${shot.durationSec}s`), nB);
-    const mSeg = el("div", "dr-seg");
-    [["single", "单看"], ["compare", "并排对比"], ["chain", "衔接检查"]].forEach(([id, lbl]) => {
-      const b = el("button", state.reviewMode === id ? "on" : "", lbl);
-      b.onclick = () => { state.reviewMode = id; rerender(); };
-      mSeg.appendChild(b);
-    });
-    ph.append(nav, mSeg);
-    left.appendChild(ph);
-
-    const body = el("div", "dr-scroll");
-    body.style.cssText = "padding:14px;display:flex;flex-direction:column;gap:12px;";
-    const renderMediaBox = (tk, label) => {
-      const b = el("div", "dr-media-box" + (tk && tk.path ? " has-media" : ""));
-      if (tk && tk.path && /\.(mp4|mov|webm|mkv)$/i.test(tk.path)) {
-        const v = document.createElement("video"); v.src = mediaUrlOf(tk.path); v.controls = true; b.appendChild(v);
-      } else if (tk && tk.path && /\.(png|jpe?g|webp|bmp)$/i.test(tk.path)) {
-        const i = document.createElement("img"); i.src = mediaUrlOf(tk.path); b.appendChild(i);
-      } else b.appendChild(el("span", "dr-mu", "暂无媒体"));
-      if (label) b.appendChild(el("span", "dr-ov tl", label));
-      return b;
-    };
-
-    if (state.reviewMode === "compare") {
-      const g = el("div"); g.style.cssText = "display:grid;grid-template-columns:1fr 1fr;gap:10px;";
-      (takes.length ? takes.slice(0, 4) : [null, null]).forEach((tk, i) => g.appendChild(renderMediaBox(tk, tk ? `T${tk.index} · ${tk.model || ""}` : `空位 ${i + 1}`)));
-      body.appendChild(g);
-    } else if (state.reviewMode === "chain") {
-      const g = el("div"); g.style.cssText = "display:grid;grid-template-columns:repeat(3,1fr);gap:10px;";
-      [scene.shots[index - 1], shot, scene.shots[index + 1]].forEach((sh) => g.appendChild(renderMediaBox(sh ? C().selectedTakeOf(sh) : null, sh ? sh.code : "无")));
-      body.appendChild(g);
-    } else {
-      const stage = renderMediaBox(selTake, selTake ? `T${selTake.index} · ${selTake.model || ""}` : "");
-      stage.style.cssText = "width:min(720px,96%);max-height:380px;margin:0 auto;";
-      body.appendChild(stage);
-    }
-
-    body.appendChild(el("div", "dr-lbl", `Take 胶片条（${takes.length}）`));
-    const tGrid = el("div");
-    tGrid.style.cssText = "display:grid;grid-template-columns:repeat(auto-fill,minmax(128px,1fr));gap:8px;";
-    takes.forEach((tk) => {
-      const c = el("div", "dr-shot-card" + (tk.id === shot.selectedTakeId ? " sel" : ""));
-      const th = el("div", "dr-media-box" + (tk.thumbPath || tk.path ? " has-media" : ""));
-      if (tk.thumbPath || tk.path) { const img = document.createElement("img"); img.src = thumbUrlOf(tk.thumbPath || tk.path); th.appendChild(img); }
-      th.appendChild(el("span", "dr-ov tl dr-mono", "T" + tk.index));
-      if (tk.id === shot.selectedTakeId) th.appendChild(el("span", "dr-ov tr", "主选"));
-      c.appendChild(th);
-      c.appendChild(el("div", "dr-mu", tk.model || tk.kind));
-      c.onclick = () => { shot.selectedTakeId = tk.id; scheduleSaveProject(); rerender(); };
-      tGrid.appendChild(c);
-    });
-    body.appendChild(tGrid);
-    left.appendChild(body);
-
-    const foot = el("div", "dr-sec dr-row dr-between dr-bdt");
-    foot.style.borderBottom = "0";
-    const fl = el("div", "dr-row dr-wrap");
-    const vlmB = el("button", "dr-btn cyan sm", "VLM 自动质检");
-    vlmB.onclick = async () => {
-      if (!selTake) { notify("暂无 Take", "warn"); return; }
-      const r = await E().directorRunVlmQa(selTake, shot, state.project);
-      if (r.ok) { selTake.qa = r.report; scheduleSaveProject(true); rerender(); notify(`质检完成：${r.report.overall.toFixed(2)}`, "ok"); }
-      else notify(r.error, "warn");
-    };
-    const prbB = el("button", "dr-btn sm", "FFprobe 体检");
-    prbB.onclick = async () => {
-      if (!selTake || !selTake.path) { notify("需要本地文件", "warn"); return; }
-      const r = await E().probeMediaFile(selTake.path);
-      if (r && r.ok !== false) { selTake.probe = r; scheduleSaveProject(true); rerender(); notify("FFprobe 体检完成", "ok"); }
-      else notify((r && r.error) || "体检失败", "warn");
-    };
-    const upB = el("button", "dr-btn sm", "4K 超分");
-    upB.onclick = async () => {
-      if (!selTake || !selTake.path) { notify("需要本地文件", "warn"); return; }
-      const r = await E().runUpscale({ path: selTake.path, mode: "4k" });
-      if (r && r.ok) notify("超分完成", "ok"); else notify((r && r.error) || "超分插件不可用", "warn");
-    };
-    const openF = el("button", "dr-btn sm", "打开文件");
-    openF.onclick = () => selTake && selTake.path && api().shellOpenPath && api().shellOpenPath(selTake.path);
-    fl.append(vlmB, prbB, upB, openF);
-    const passB = el("button", "dr-btn pri sm", "选定并通过");
-    passB.onclick = () => { shot.status = "approved"; scheduleSaveProject(true); rerender(); notify(`${shot.code} 已通过`, "ok"); };
-    foot.append(fl, passB);
-    left.appendChild(foot);
-    host.appendChild(left);
-
-    // 右栏
+    // 右栏：章节素材与分镜引用筛选（未引用自动置灰 + 快捷引用）
     const right = el("div", "dr-pn dr-bdl");
-    right.appendChild(el("div", "dr-ph", "质检与批注"));
-    const rs = el("div", "dr-scroll");
-    const s1 = el("div", "dr-sec");
-    s1.appendChild(el("div", "dr-lbl", "VLM 评分"));
-    const qa = selTake && selTake.qa;
-    if (qa) {
-      [["总分", qa.overall], ["角色一致", qa.identity], ["肢体手部", qa.hands], ["描述符合", qa.promptMatch], ["运镜", qa.camera], ["闪烁", qa.flicker]].forEach(([lbl, v]) => {
-        const r = el("div");
-        r.style.cssText = "display:grid;grid-template-columns:68px 1fr 34px;gap:6px;align-items:center;margin-bottom:4px;";
-        const pg = el("div", "dr-prog"); const bar = document.createElement("i");
-        bar.style.width = Math.round((v || 0) * 100) + "%";
-        pg.appendChild(bar);
-        r.append(el("span", "dr-mu", lbl), pg, el("span", "dr-mono", (v || 0).toFixed(2)));
-        s1.appendChild(r);
-      });
-    } else s1.appendChild(el("div", "dr-mu", "尚未执行 VLM 质检"));
-    rs.appendChild(s1);
-
-    if (selTake && selTake.probe) {
-      const sp = el("div", "dr-sec");
-      sp.appendChild(el("div", "dr-lbl", "FFprobe 硬指标"));
-      const pr = el("pre", "dr-mono dr-mu");
-      pr.style.cssText = "margin:0;white-space:pre-wrap;font-size:11px;";
-      pr.textContent = JSON.stringify(selTake.probe, null, 2).slice(0, 420);
-      sp.appendChild(pr);
-      rs.appendChild(sp);
-    }
-
-    const s2 = el("div", "dr-sec");
-    s2.style.borderBottom = "0";
-    s2.appendChild(el("div", "dr-lbl", "批注"));
-    (shot.comments || []).forEach((cm) => {
-      const c = el("div", "dr-card"); c.style.cssText = "padding:6px 8px;margin-bottom:6px;";
-      c.append(el("b", "", cm.author), el("div", "dr-mu", cm.text));
-      rs.appendChild(c);
-    });
-    const ci = el("input", "dr-input"); ci.style.width = "100%"; ci.placeholder = "输入批注并按回车…";
-    ci.onkeydown = (e) => {
-      if (e.key === "Enter" && ci.value.trim()) {
-        if (!Array.isArray(shot.comments)) shot.comments = [];
-        shot.comments.push({ id: C().uid("cm"), author: OWNER, text: ci.value.trim(), createdAt: new Date().toISOString() });
-        ci.value = ""; scheduleSaveProject(true); rerender();
-      }
+    const rPh = el("div", "dr-ph dr-between");
+    const refCount = sh ? effAssets.filter((a) => C().shotIsRefActive(sh, a.id)).length : 0;
+    const rTitleWrap = el("div", "dr-row-nw");
+    rTitleWrap.append(
+      el("span", "dr-pt", "章节素材 / 引用"),
+      el("span", sh && refCount ? "dr-chip run" : "dr-chip", sh ? `已引 ${refCount} / 共 ${effAssets.length}` : `${effAssets.length}`),
+    );
+    rPh.appendChild(rTitleWrap);
+    const actBtn = el("button", "dr-btn xs cyan", "激活全局");
+    actBtn.onclick = openActivateGlobalModal;
+    const addChAst = el("button", "dr-btn xs", "+ 本章");
+    addChAst.onclick = () => {
+      const a = C().createDefaultAsset({ kind: "image", name: `本章素材${(ch.assets || []).length + 1}` });
+      ch.assets.push(a);
+      saveProject();
+      openChapterAssetModal(ch, a);
     };
-    s2.appendChild(ci);
-    rs.appendChild(s2);
-    right.appendChild(rs);
+    const rBtns = el("div", "dr-row-nw");
+    rBtns.append(actBtn, addChAst);
+    rPh.appendChild(rBtns);
+    right.appendChild(rPh);
+
+    const fBar = el("div", "dr-bdb dr-ref-toolbar");
+    const fRow1 = el("div", "dr-row-nw dr-between");
+    const modeSeg = el("div", "dr-seg");
+    [["all_dim", "全部(未引置灰)"], ["only_ref", "仅已引用"]].forEach(([id, lbl]) => {
+      const b = el("button", state.refFilterMode === id ? "on" : "", lbl);
+      b.style.cssText = "padding:2px 6px;font-size:10.5px;";
+      b.onclick = () => { state.refFilterMode = id; render(); };
+      modeSeg.appendChild(b);
+    });
+    const kSel = el("select", "dr-select sm");
+    [["all", "全部"], ...C().ASSET_KINDS.map((k) => [k.id, REF_GROUP_LABELS[k.id] || k.label])].forEach(([id, lbl]) => {
+      const o = el("option", "", lbl); o.value = id; if (state.refKindFilter === id) o.selected = true; kSel.appendChild(o);
+    });
+    kSel.onchange = () => { state.refKindFilter = kSel.value; render(); };
+    fRow1.append(modeSeg, kSel);
+
+    const fRow2 = el("div", "dr-row-nw");
+    const szSlider = document.createElement("input");
+    szSlider.type = "range";
+    szSlider.min = "64";
+    szSlider.max = "180";
+    szSlider.step = "8";
+    szSlider.value = String(state.refTileSize);
+    szSlider.className = "dr-ref-size-slider";
+    szSlider.title = "调整素材网格缩略图大小";
+    const szVal = el("span", "dr-mono dr-mu", `${state.refTileSize}px`);
+    szVal.style.minWidth = "34px";
+    szVal.style.textAlign = "right";
+    fRow2.append(el("span", "dr-mu", "网格"), szSlider, szVal);
+    fBar.append(fRow1, fRow2);
+    right.appendChild(fBar);
+
+    const rSc = el("div", "dr-scroll");
+    rSc.dataset.drScroll = "ch-right";
+    const groupsWrap = el("div", "dr-ref-groups");
+    groupsWrap.style.setProperty("--ref-tile-w", `${state.refTileSize}px`);
+    szSlider.oninput = () => {
+      const v = Math.max(64, Math.min(180, Number(szSlider.value) || 96));
+      state.refTileSize = v;
+      groupsWrap.style.setProperty("--ref-tile-w", `${v}px`);
+      szVal.textContent = `${v}px`;
+      try { localStorage.setItem(LS_REF_TILE_SIZE, String(v)); } catch (_) {}
+    };
+
+    if (!effAssets.length) {
+      groupsWrap.appendChild(el("div", "dr-mu", "当前章节尚无激活的全局素材或章节素材。点击右上「激活全局」或「+ 本章」。"));
+    } else {
+      const filtered = effAssets
+        .filter((a) => state.refKindFilter === "all" || a.kind === state.refKindFilter)
+        .filter((a) => state.refFilterMode !== "only_ref" || (sh && C().shotIsRefActive(sh, a.id)));
+
+      const bucketMap = new Map();
+      filtered.forEach((a) => {
+        const k = String(a.kind || "image");
+        if (!bucketMap.has(k)) bucketMap.set(k, []);
+        bucketMap.get(k).push(a);
+      });
+      const orderedKeys = REF_GROUP_ORDER.filter((k) => bucketMap.has(k))
+        .concat(Array.from(bucketMap.keys()).filter((k) => !REF_GROUP_ORDER.includes(k)));
+
+      if (!orderedKeys.length) {
+        groupsWrap.appendChild(el("div", "dr-mu", "当前筛选条件下暂无素材。"));
+      }
+
+      const usageMap = C().collectAssetUsageMap(w);
+      orderedKeys.forEach((kindKey) => {
+        const items = (bucketMap.get(kindKey) || []).sort((a, b) => {
+          const ra = sh && C().shotIsRefActive(sh, a.id) ? 1 : 0;
+          const rb = sh && C().shotIsRefActive(sh, b.id) ? 1 : 0;
+          return rb - ra;
+        });
+        const grpRefCnt = sh ? items.filter((a) => C().shotIsRefActive(sh, a.id)).length : 0;
+        const grp = el("div", "dr-ref-group");
+        const gHd = el("div", "dr-ref-group-hd");
+        const gLabel = REF_GROUP_LABELS[kindKey] || ((C().ASSET_KINDS.find((k) => k.id === kindKey) || {}).label) || kindKey;
+        gHd.append(
+          el("span", "dr-ref-group-title", gLabel),
+          el("span", grpRefCnt ? "dr-chip run dr-mono" : "dr-chip dr-mono", sh ? `${grpRefCnt}/${items.length}` : String(items.length)),
+        );
+        grp.appendChild(gHd);
+
+        const grid = el("div", "dr-ref-grid");
+        items.forEach((a) => {
+          const refEntry = sh ? (sh.refs || []).find((r) => r.assetId === a.id) : null;
+          const isRef = !!refEntry;
+          const tile = el("div", "dr-ref-tile " + (isRef ? "is-referenced" : "is-unreferenced"));
+          const th = el("div", "dr-ref-tile-thumb");
+          const tp = C().assetThumbPathOf(a);
+          const kindShort = (C().ASSET_KINDS.find((k) => k.id === a.kind) || {}).label || a.kind;
+          if (tp && /\.(png|jpe?g|webp|bmp|gif|avif|svg|mp4|mov|webm|mkv|avi|m4v)$/i.test(tp)) {
+            th.appendChild(createThumbImg(tp, { edge: 280, container: th, fallbackText: kindShort }));
+            if (a.kind === "video" || /\.(mp4|mov|webm|mkv|avi|m4v)$/i.test(tp)) {
+              const vPlay = el("button", "dr-video-play-btn is-sm", "▶");
+              vPlay.type = "button";
+              vPlay.dataset.drPeekTrigger = "1";
+              vPlay.title = "点击预览视频";
+              vPlay.onclick = (ev) => {
+                ev.stopPropagation();
+                if (ST() && typeof ST().peekMediaFile === "function") ST().peekMediaFile(tp, w, notify);
+                else if (typeof openFilePeek === "function") openFilePeek(tp);
+              };
+              th.appendChild(vPlay);
+            }
+          } else if (C().isAssetPlaceholder(a)) {
+            th.textContent = `${kindShort}·占位`;
+          } else {
+            th.textContent = kindShort;
+          }
+          th.appendChild(el("span", "dr-ref-tile-src", a._source === "global" ? "全" : "章"));
+
+          if (sh) {
+            const tog = el("button", "dr-ref-tile-tog" + (isRef ? " on" : ""), isRef ? "✓" : "+");
+            tog.type = "button";
+            tog.title = isRef ? "取消引用" : "快速引用到当前片段";
+            tog.onclick = (ev) => {
+              ev.stopPropagation();
+              if (isRef) {
+                sh.refs = (sh.refs || []).filter((r) => r.assetId !== a.id);
+              } else {
+                sh.refs.push({ assetId: a.id, source: a._source || "global", role: C().defaultRefRoleForAsset(a), variant: "" });
+              }
+              saveProject();
+              render();
+            };
+            th.appendChild(tog);
+          }
+
+          const ov = el("div", "dr-ref-tile-ov");
+          if (tp) {
+            const peekB = el("button", "dr-btn xs", "👁");
+            peekB.type = "button";
+            peekB.dataset.drPeekTrigger = "1";
+            peekB.title = "预览素材";
+            peekB.onclick = (ev) => {
+              ev.stopPropagation();
+              if (ST() && typeof ST().peekMediaFile === "function") ST().peekMediaFile(tp, w, notify);
+              else if (typeof openFilePeek === "function") openFilePeek(tp);
+            };
+            ov.appendChild(peekB);
+          }
+          if (sh) {
+            const insB = el("button", "dr-btn xs cyan", "@");
+            insB.type = "button";
+            insB.title = "插入 @引用到提示词";
+            insB.onclick = (ev) => {
+              ev.stopPropagation();
+              if (!isRef) sh.refs.push({ assetId: a.id, source: a._source || "global", role: C().defaultRefRoleForAsset(a), variant: "" });
+              sh.promptText = (sh.promptText || "") + ` @${a.handle || a.name}`;
+              sh.visualPrompt = sh.promptText;
+              saveProject();
+              render();
+            };
+            ov.appendChild(insB);
+            if (!isRef && a.kind !== "audio" && a.kind !== "video") {
+              const ffB = el("button", "dr-btn xs", "首");
+              ffB.type = "button";
+              ffB.title = "设为首帧";
+              ffB.onclick = (ev) => {
+                ev.stopPropagation();
+                sh.refs = sh.refs.filter((r) => r.role !== "first_frame");
+                sh.refs.push({ assetId: a.id, source: a._source || "global", role: "first_frame", variant: "" });
+                if (tp) sh.continuity.startFramePath = tp;
+                saveProject();
+                render();
+              };
+              ov.appendChild(ffB);
+            }
+          }
+          if (a._source === "chapter") {
+            const edB = el("button", "dr-btn xs", "✎");
+            edB.type = "button";
+            edB.title = "编辑本章素材";
+            edB.onclick = (ev) => { ev.stopPropagation(); openChapterAssetModal(ch, a); };
+            ov.appendChild(edB);
+          }
+          th.appendChild(ov);
+          th.onclick = () => {
+            if (!sh) return;
+            if (isRef) {
+              sh.refs = (sh.refs || []).filter((r) => r.assetId !== a.id);
+            } else {
+              sh.refs.push({ assetId: a.id, source: a._source || "global", role: C().defaultRefRoleForAsset(a), variant: "" });
+            }
+            saveProject();
+            render();
+          };
+
+          const nameEl = el("div", "dr-ref-tile-name", a.name);
+          nameEl.title = `${a.name} (@${a.handle || a.name})`;
+          const usage = C().formatAssetUsageLine(usageMap.get(a.id) || [], 2);
+          const refEl = el("div", "dr-ref-tile-refs", usage.text);
+          refEl.title = usage.title;
+          tile.append(th, nameEl, refEl);
+          tile.addEventListener("contextmenu", (ev) => {
+            const isChSrc = a._source === "chapter";
+            ST().openContextMenu(ev, [
+              { header: a.name || "素材" },
+              sh ? {
+                label: isRef ? "取消引用" : "引用到当前片段",
+                onClick: () => {
+                  if (isRef) sh.refs = (sh.refs || []).filter((r) => r.assetId !== a.id);
+                  else sh.refs.push({ assetId: a.id, source: a._source || "global", role: C().defaultRefRoleForAsset(a), variant: "" });
+                  saveProject();
+                  render();
+                },
+              } : null,
+              sh ? {
+                label: `插入 @${a.handle || a.name} 到提示词`,
+                onClick: () => {
+                  if (!isRef) sh.refs.push({ assetId: a.id, source: a._source || "global", role: C().defaultRefRoleForAsset(a), variant: "" });
+                  sh.promptText = (sh.promptText || "") + ` @${a.handle || a.name}`;
+                  sh.visualPrompt = sh.promptText;
+                  saveProject();
+                  render();
+                },
+              } : null,
+              (sh && a.kind !== "audio" && a.kind !== "video") ? {
+                label: "设为当前片段首帧",
+                onClick: () => {
+                  sh.refs = sh.refs.filter((r) => r.role !== "first_frame");
+                  sh.refs.push({ assetId: a.id, source: a._source || "global", role: "first_frame", variant: "" });
+                  if (tp) sh.continuity.startFramePath = tp;
+                  saveProject();
+                  render();
+                },
+              } : null,
+              tp ? { label: "预览素材", onClick: () => { if (typeof openFilePeek === "function") openFilePeek(tp); } } : null,
+              { sep: true },
+              {
+                label: isChSrc ? "编辑本章素材" : "在素材库中查看",
+                onClick: () => {
+                  if (isChSrc) {
+                    openChapterAssetModal(ch, a);
+                  } else {
+                    state.tab = "global";
+                    state.globalMode = "assets";
+                    state.globalAssetDomain = C().mediaDomainOfAsset(a);
+                    state.selectedGlobalAssetKey = "global:" + a.id;
+                    state.selectedGlobalAssetId = a.id;
+                    render();
+                  }
+                },
+              },
+              {
+                label: "重命名",
+                onClick: () => ST().openRenameModal({
+                  openModal,
+                  closeModal,
+                  title: "重命名素材",
+                  label: "输入新的素材名称：",
+                  value: a.name || "",
+                  onConfirm: (next) => {
+                    const prev = a.name;
+                    a.name = next;
+                    if (!a.handle || a.handle === prev) a.handle = next;
+                    saveProject();
+                    render();
+                    notify("已重命名素材", "ok");
+                  },
+                }),
+              },
+              {
+                label: "复制 @引用名",
+                onClick: () => {
+                  if (typeof appClipboardWrite === "function") { appClipboardWrite(`@${a.handle || a.name}`); notify(`已复制 @${a.handle || a.name}`, "ok"); }
+                },
+              },
+              tp ? { label: "在资源管理器中显示", onClick: () => ST().revealFileInExplorer(tp, notify) } : null,
+              { sep: true },
+              isChSrc ? {
+                label: "提升为全局素材",
+                onClick: () => {
+                  ch.assets = (ch.assets || []).filter((x) => x.id !== a.id);
+                  w.global.assets.push(a);
+                  (w.chapters || []).forEach((c) => {
+                    if (!c.activatedGlobalAssetIds.includes(a.id)) c.activatedGlobalAssetIds.push(a.id);
+                  });
+                  saveProject();
+                  render();
+                  notify("已提升为全局素材", "ok");
+                },
+              } : {
+                label: "在本章取消激活",
+                onClick: () => {
+                  ch.activatedGlobalAssetIds = (ch.activatedGlobalAssetIds || []).filter((x) => x !== a.id);
+                  (ch.shots || []).forEach((s) => { s.refs = (s.refs || []).filter((r) => r.assetId !== a.id); });
+                  saveProject();
+                  render();
+                  notify(`已在本章取消激活 @${a.handle || a.name}`, "ok");
+                },
+              },
+              isChSrc ? {
+                label: "删除本章素材",
+                danger: true,
+                onClick: () => ST().openConfirmModal({
+                  openModal,
+                  closeModal,
+                  title: "删除本章素材",
+                  message: `确定删除本章素材「${a.name}」吗？`,
+                  confirmLabel: "删除",
+                  danger: true,
+                  onConfirm: () => {
+                    ch.assets = (ch.assets || []).filter((x) => x.id !== a.id);
+                    (ch.shots || []).forEach((s) => { s.refs = (s.refs || []).filter((r) => r.assetId !== a.id); });
+                    saveProject();
+                    render();
+                    notify("已删除本章素材", "ok");
+                  },
+                }),
+              } : null,
+            ], { anchorEl: tile });
+          });
+          grid.appendChild(tile);
+        });
+        grp.appendChild(grid);
+        groupsWrap.appendChild(grp);
+      });
+    }
+    rSc.appendChild(groupsWrap);
+    right.appendChild(rSc);
     host.appendChild(right);
   }
 
-  /* ── 真实 DSH 会话助手侧栏 ─────────────────────────────────────────────── */
-  function renderCopilotPanel() {
-    const pn = el("aside", "dr-copilot");
-    const ph = el("div", "dr-ph");
-    ph.append(el("span", "", "AI 导演助手（DSH 会话）"), el("button", "dr-btn ghost sm", "✕"));
-    ph.lastChild.onclick = () => { state.copilotOpen = false; rerender(); };
-    pn.appendChild(ph);
+  function openChapterAssetModal(ch, assetObj) {
+    const w = state.project;
+    if (!ch || !w || !assetObj) return;
+    const target = (ch.assets || []).find((x) => x && x.id === assetObj.id);
+    if (!target) return;
+    if (!Array.isArray(target.spec)) {
+      target.spec = C().createDefaultSpecForAsset(target.kind, null, target.appearancePrompt || target.description, target.kind === "audio" ? C().audioRoleOfAsset(target) : "");
+    }
+    if (!Array.isArray(target.promptTargets)) target.promptTargets = [];
 
-    const st = typeof agentSessionState === "function" ? agentSessionState() : null;
-    const info = el("div", "dr-sec dr-mu");
-    info.textContent = st ? `绑定会话：${st.title || st.id}` : "发送消息即绑定/新建 MTNode 会话";
-    pn.appendChild(info);
+    const draw = () => {
+      const bd = el("div", "dr-col");
+      const kv = el("div", "dr-kv");
 
-    const list = el("div", "dr-scroll dr-sec");
-    list.style.border = "0";
-    const msgs = (st && Array.isArray(st.messages) ? st.messages : []).slice(-10);
-    if (!msgs.length) {
-      list.appendChild(el("div", "dr-mu", "直接给 MTNode Agent 下达任务（如拆解分镜、检查一致性、操作当前画布）。"));
-    } else {
-      msgs.forEach((m) => {
-        const txt = typeof m.content === "string" ? m.content : Array.isArray(m.content) ? m.content.map((x) => (x && x.text) || "").join("") : "";
-        if (!txt.trim()) return;
-        list.appendChild(el("div", "dr-msg" + (m.role === "user" ? " u" : ""), txt.slice(0, 600)));
+      kv.appendChild(el("span", "dr-mu", "名称"));
+      const nm = el("input", "dr-input sm");
+      nm.value = target.name || "";
+      nm.oninput = () => { target.name = nm.value; };
+      kv.appendChild(nm);
+
+      kv.appendChild(el("span", "dr-mu", "@引用名"));
+      const hd = el("input", "dr-input sm dr-mono");
+      hd.value = target.handle || target.name || "";
+      hd.oninput = () => { target.handle = hd.value.replace(/^@+/, ""); };
+      kv.appendChild(hd);
+
+      kv.appendChild(el("span", "dr-mu", "类型"));
+      const kd = el("select", "dr-select sm");
+      C().ASSET_KINDS.forEach((k) => {
+        const o = el("option", "", k.label);
+        o.value = k.id;
+        if (target.kind === k.id) o.selected = true;
+        kd.appendChild(o);
       });
-    }
-    pn.appendChild(list);
-
-    const foot = el("div", "dr-sec dr-bdt");
-    foot.style.borderBottom = "0";
-    const ta = el("textarea", "dr-textarea");
-    ta.rows = 3;
-    ta.placeholder = "向 MTNode DSH 会话发送导演指令…";
-    ta.value = state.copilotDraft || "";
-    ta.oninput = () => { state.copilotDraft = ta.value; };
-    const send = el("button", "dr-btn pri sm", "发送到会话");
-    send.style.cssText = "width:100%;margin-top:6px;";
-    send.onclick = () => {
-      const raw = String(ta.value || "").trim();
-      if (!raw) return;
-      if (typeof agentSessionSend !== "function") { notify("会话入口不可用", "err"); return; }
-      const sc = curScene();
-      const sh = (C().findShot(state.project, state.selectedShotId) || {}).shot;
-      const ctxText = `[导演台上下文] 项目：${state.project ? state.project.name : "无"} · 场次：${sc ? sc.code : "无"} · 当前镜头：${sh ? sh.code : "无"}`;
-      agentSessionSend(`${ctxText}\n\n${raw}`);
-      state.copilotDraft = "";
-      ta.value = "";
-      notify("已发送到 MTNode 会话", "ok");
-      rerender();
-    };
-    foot.append(ta, send);
-    pn.appendChild(foot);
-    return pn;
-  }
-
-  /* ── 动画连播 & 导出动作 ────────────────────────────────────────────────── */
-  function stopAnimatic() {
-    state.tlPlaying = false;
-    if (state.tlTimer) { clearInterval(state.tlTimer); state.tlTimer = 0; }
-  }
-
-  function toggleAnimatic() {
-    if (state.tlPlaying) { stopAnimatic(); rerender(); return; }
-    const ep = curEpisode();
-    const entries = C().buildTimelineEntries(ep).entries;
-    if (!entries.length) return;
-    state.tlPlaying = true;
-    rerender();
-    state.tlTimer = setInterval(() => {
-      if (!state.tlPlaying) return;
-      state.tlIndex = (state.tlIndex + 1) % entries.length;
-      state.selectedShotId = entries[state.tlIndex].shotId;
-      rerender();
-    }, 2400);
-  }
-
-  async function exportMp4Now() {
-    const ep = curEpisode();
-    if (!ep) return;
-    const pick = await api().directorPickDir({ title: "选择成片导出目录" });
-    if (!pick || pick.canceled || !pick.path) return;
-    const { entries } = C().buildTimelineEntries(ep);
-    const outPath = pick.path.replace(/[\\/]+$/, "") + `/${state.project.name}_${ep.title}.mp4`.replace(/[\\/:*?"<>|]/g, "_");
-    notify("正在使用 FFmpeg 渲染 MP4…", "ok");
-    const extra = ep.timelineExtra || {};
-    const r = await api().directorRenderTimeline({
-      outputPath: outPath,
-      clips: entries.map((e) => ({ code: e.code, path: e.path, durationSec: e.durationSec })),
-      dialogueClips: entries.filter((e) => e.dialogue && e.dialogue.audioPath).map((e) => ({ path: e.dialogue.audioPath, startSec: e.startSec })),
-      sfxClips: extra.sfxClips || [],
-      bgmClips: extra.bgmClips || [],
-      srtText: C().buildSrt(ep),
-      options: Object.assign({ aspectRatio: state.tlAspect || state.project.look.aspectRatio, resolution: state.exportRes || "720p", fps: state.project.look.fps || 24 }, ep.audioMix || {}, ep.compliance || {}),
-    });
-    if (r && r.ok) { state.lastRenderedPath = r.path; rerender(); notify("成片已导出：" + r.path, "ok"); }
-    else notify("导出失败：" + ((r && r.error) || "请确认本机已安装 ffmpeg"), "err");
-  }
-
-  async function exportNleBundleNow() {
-    const ep = curEpisode();
-    if (!ep) return;
-    const pick = await api().directorPickDir({ title: "选择工程导出目录" });
-    if (!pick || pick.canceled || !pick.path) return;
-    const fmts = state.exportFormats || {};
-    const files = {};
-    if (fmts.fcpxml) files["timeline.fcpxml"] = C().buildFcpxml(state.project, ep);
-    if (fmts.otio) files["timeline.otio"] = C().buildOtio(state.project, ep);
-    if (fmts.edl) files["timeline.edl"] = C().buildEdl(state.project, ep);
-    if (fmts.srt) files["subtitles.srt"] = C().buildSrt(ep);
-    if (fmts.jianying) {
-      const jy = C().buildJianyingDraft(state.project, ep);
-      files["jianying_draft/draft_content.json"] = jy.draft_content;
-      files["jianying_draft/draft_meta_info.json"] = jy.draft_meta_info;
-    }
-    const stems = [];
-    if (fmts.stems) {
-      C().buildTimelineEntries(ep).entries.forEach((e) => {
-        if (e.path) stems.push({ path: e.path, name: `${e.code}_${e.path.split(/[\\/]/).pop()}` });
-      });
-    }
-    const r = await api().directorExportNle({ exportDir: pick.path, files, stemPaths: stems, copyStems: !!fmts.stems });
-    if (r && r.ok) notify(`已导出 ${r.written.length} 个工程文件`, "ok");
-    else notify("导出失败：" + ((r && r.error) || ""), "err");
-  }
-
-  async function generateEpisodeBgm() {
-    const ep = curEpisode();
-    if (!ep) return;
-    notify("正在调用 YuE2 生成背景配乐…", "ok");
-    const r = await E().generateBgmAudio({ prompt: `${state.project.name} cinematic instrumental background music`, durationSec: 25, projectId: state.project.id });
-    if (!r.ok) { notify(r.error, "warn"); return; }
-    if (!ep.timelineExtra) ep.timelineExtra = { sfxClips: [], bgmClips: [] };
-    ep.timelineExtra.bgmClips.push({ id: C().uid("bgm"), label: "YuE2 配乐", startSec: 0, durationSec: 25, path: r.path });
-    scheduleSaveProject(true); rerender(); notify("配乐已加入 A3 轨", "ok");
-  }
-
-  async function importAudioClip(kind) {
-    const ep = curEpisode();
-    if (!ep) return;
-    const pick = await api().directorPickFile({ title: "导入音频素材", filters: [{ name: "Audio", extensions: ["wav", "mp3", "m4a", "ogg", "flac"] }] });
-    if (!pick || pick.canceled || !pick.path) return;
-    const imp = await api().directorImportMedia({ projectId: state.project.id, srcPath: pick.path, category: kind });
-    if (!imp || !imp.ok) { notify("导入失败", "err"); return; }
-    if (!ep.timelineExtra) ep.timelineExtra = { sfxClips: [], bgmClips: [] };
-    ep.timelineExtra[kind === "bgm" ? "bgmClips" : "sfxClips"].push({ id: C().uid(kind), label: imp.name, startSec: 0, durationSec: 6, path: imp.path });
-    scheduleSaveProject(true); rerender(); notify("音频已加入时间线", "ok");
-  }
-
-  /* ── 主渲染 ─────────────────────────────────────────────────────────────── */
-  function rerender() {
-    const root = qid("directorPane");
-    if (!root) return;
-    if (!directorOwnerOk()) { root.innerHTML = ""; return; }
-    root.innerHTML = "";
-
-    // 顶栏（始终渲染）
-    const top = el("div", "dr-top");
-    const tL = el("div", "dr-top-left");
-    tL.appendChild(el("span", "dr-admin-tag", "测试管理员"));
-    if (state.projects.length || state.project) {
-      const sel = el("select", "dr-select");
-      state.projects.forEach((p) => {
-        const o = el("option", "", p.name); o.value = p.id;
-        if (state.project && p.id === state.project.id) o.selected = true;
-        sel.appendChild(o);
-      });
-      sel.onchange = () => loadProjects(sel.value);
-      tL.appendChild(sel);
-    }
-    const newB = el("button", "dr-btn sm", "＋ 新建");
-    newB.onclick = () => openNewProjectModal();
-    tL.appendChild(newB);
-    if (state.project) {
-      const look = state.project.look || {};
-      const specB = el("button", "dr-btn ghost sm dr-mono", `${look.aspectRatio || "16:9"} · ${(look.resolution || "720p").toUpperCase()}`);
-      specB.onclick = openProjectSettingsModal;
-      tL.appendChild(specB);
-    }
-    top.appendChild(tL);
-
-    const tabs = el("div", "dr-top-tabs");
-    TABS.forEach(([id, lbl]) => {
-      const b = el("button", "dr-tab" + (state.tab === id ? " on" : ""), lbl);
-      b.onclick = () => {
-        state.tab = id;
-        if (id === "hub") { refreshBackends(); refreshMcp(); }
-        rerender();
+      kd.onchange = () => {
+        target.kind = kd.value;
+        if (target.kind === "audio" && !target.audioProfile) target.audioProfile = C().createDefaultAudioProfile({ role: "voice" }, target.voiceBinding);
+        draw();
       };
-      tabs.appendChild(b);
-    });
-    top.appendChild(tabs);
+      kv.appendChild(kd);
+      if (target.kind === "audio") {
+        if (!target.audioProfile) target.audioProfile = C().createDefaultAudioProfile({ role: C().audioRoleOfAsset(target) }, target.voiceBinding);
+        kv.appendChild(el("span", "dr-mu", "音频定位"));
+        const arSel = el("select", "dr-select sm");
+        (C().AUDIO_ROLES || []).forEach((r) => {
+          const o = el("option", "", `${r.icon} ${r.label}`);
+          o.value = r.id;
+          if (target.audioProfile.role === r.id) o.selected = true;
+          arSel.appendChild(o);
+        });
+        arSel.onchange = () => { target.audioProfile.role = arSel.value; saveProject(); draw(); };
+        kv.appendChild(arSel);
+      }
+      bd.appendChild(kv);
 
-    const tR = el("div", "dr-top-right");
-    const runPill = el("span", "dr-bd run", state.activeRunText || "");
-    runPill.id = "drRunPill";
-    runPill.hidden = !state.activeRunText;
-    tR.appendChild(runPill);
-    const harvB = el("button", "dr-btn sm", "从画布采集");
-    harvB.onclick = openCanvasHarvestModal;
-    const copB = el("button", "dr-btn sm" + (state.copilotOpen ? " on" : ""), "AI 助手");
-    copB.onclick = () => { state.copilotOpen = !state.copilotOpen; rerender(); };
-    tR.append(harvB, copB);
-    top.appendChild(tR);
-    root.appendChild(top);
+      // 多版本画廊（音频走音频版本列表，其余走图片画廊）
+      if (target.kind === "audio" && ST() && typeof ST().renderAudioRefGallery === "function") {
+        bd.appendChild(ST().renderAudioRefGallery({
+          asset: target,
+          project: w,
+          saveProject,
+          rerender: draw,
+          notify,
+          openModal,
+          closeModal,
+          isChapterAsset: true,
+        }));
+      } else {
+        bd.appendChild(ST().renderAssetRefGallery({
+          asset: target,
+          project: w,
+          saveProject,
+          rerender: draw,
+          notify,
+          openModal,
+          closeModal,
+        }));
+      }
 
-    // 干净引导页（无假数据）
-    if (state.loading) {
-      root.appendChild(el("div", "dr-empty", "正在加载导演台项目…"));
-      return;
+      // 基础设定
+      const l1 = el("div", "dr-layer-card");
+      l1.appendChild(el("div", "dr-layer-hd")).append(el("span", "dr-layer-badge", "基础设定"), el("span", "dr-mu", "标准表单 + 自定义键值"));
+      l1.appendChild(ST().renderSpecForm({
+        spec: target.spec,
+        onChange: (nextSpec, flush, needRedraw) => {
+          target.spec = nextSpec;
+          const plain = C().specToPlainText(nextSpec);
+          if (plain) { target.appearancePrompt = plain; target.description = plain; }
+          saveProject(!flush);
+          if (needRedraw) draw();
+        },
+      }));
+      bd.appendChild(l1);
+
+      // 模型提示词（按品牌）
+      const isAudModal = target.kind === "audio";
+      const modalCatalog = isAudModal
+        ? C().audioPromptTargetsForRole((target.audioProfile && target.audioProfile.role) || "all")
+        : C().IMAGE_PROMPT_TARGETS;
+      const l2 = el("div", "dr-layer-card");
+      l2.appendChild(el("div", "dr-layer-hd")).append(el("span", "dr-layer-badge l2", isAudModal ? "音频模型提示词" : "模型提示词（按品牌）"), el("span", "dr-mu", isAudModal ? "Suno / YuE2 / Breeze / DeepSeek" : "MJ / GPT / FLUX / 自定义"));
+      const activeT = target.promptTargets.find((t) => t.targetId === target.activePromptTargetId) || target.promptTargets[0] || null;
+      if (activeT) target.activePromptTargetId = activeT.targetId;
+      l2.appendChild(ST().renderPromptTargetsBar({
+        targets: target.promptTargets,
+        catalog: modalCatalog,
+        activeTargetId: target.activePromptTargetId,
+        entityLabel: isAudModal ? "音频生成模型" : target.kind === "video" ? "视频生成模型" : "生图模型",
+        notify,
+        openModal,
+        closeModal,
+        onSelect: (tid) => { target.activePromptTargetId = tid; draw(); },
+        onRename: (t, nextLabel) => { t.label = nextLabel; t.updatedAt = C().nowIso(); saveProject(); draw(); notify("已重命名模型", "ok"); },
+        onAdd: ({ targetId, label, category }) => {
+          let hit = target.promptTargets.find((t) => t.targetId === targetId);
+          if (!hit) {
+            hit = { id: "pt_" + targetId + "_" + Date.now().toString(36).slice(-3), targetId, label, category, prompt: "", negativePrompt: "", params: "", source: "manual", updatedAt: C().nowIso() };
+            target.promptTargets.push(hit);
+          }
+          target.activePromptTargetId = hit.targetId;
+          saveProject();
+          draw();
+        },
+        onDelete: (t) => {
+          target.promptTargets = target.promptTargets.filter((x) => x.targetId !== t.targetId);
+          target.activePromptTargetId = (target.promptTargets[0] && target.promptTargets[0].targetId) || "";
+          saveProject();
+          draw();
+        },
+        onLocalAgent: (t) => {
+          const msg = C().buildTargetPromptMcpPrompt({ entityType: "chapter_asset", work: w, chapter: ch, asset: target, target: t });
+          if (typeof agentSessionSend === "function") { agentSessionSend(msg); notify(`已派发给本地 Agent 生成 ${t.label} 提示词`, "ok"); }
+          else if (ST() && ST().showMcpPromptPopover) ST().showMcpPromptPopover({ title: `${t.label} MCP 指令`, text: msg, badge: "未检测到活跃本地会话 · 已自动复制", notify });
+          else if (typeof appClipboardWrite === "function") { appClipboardWrite(msg); notify(`未检测到活跃本地会话，已复制 ${t.label} MCP 指令`, "warn"); }
+        },
+        onMcpGenerate: (t) => {
+          const msg = C().buildTargetPromptMcpPrompt({ entityType: "chapter_asset", work: w, chapter: ch, asset: target, target: t });
+          if (ST() && ST().showMcpPromptPopover) ST().showMcpPromptPopover({ title: `${t.label} · MCP 提示词`, text: msg, notify });
+          else if (typeof appClipboardWrite === "function") { appClipboardWrite(msg); notify(`已生成并复制 ${t.label} 的第三方 Agent MCP 提示词`, "ok"); }
+          else { notify("剪贴板不可用，未能复制提示词", "warn"); }
+        },
+      }));
+      if (activeT) {
+        const pta = el("textarea", "dr-textarea dr-mono"); pta.rows = 4; pta.value = activeT.prompt || "";
+        pta.oninput = () => { activeT.prompt = pta.value; activeT.source = "manual"; saveProject(true); };
+        const nta = ST() && ST().createAutoTextarea
+          ? ST().createAutoTextarea("dr-textarea sm dr-auto-ta", { rows: 2, value: activeT.negativePrompt || "", placeholder: "反向提示词（可选）" })
+          : el("textarea", "dr-textarea sm dr-auto-ta");
+        nta.rows = 2; nta.value = activeT.negativePrompt || ""; nta.placeholder = "反向提示词（可选）";
+        nta.oninput = () => { activeT.negativePrompt = nta.value; saveProject(true); };
+        const parInp = ST() && ST().createAutoTextarea
+          ? ST().createAutoTextarea("dr-textarea sm dr-mono dr-auto-ta", { rows: 2, value: activeT.params || "", placeholder: "模型参数（如 --ar 16:9）" })
+          : el("textarea", "dr-textarea sm dr-mono dr-auto-ta");
+        parInp.rows = 2; parInp.value = activeT.params || ""; parInp.placeholder = "模型参数（如 --ar 16:9）";
+        parInp.oninput = () => { activeT.params = parInp.value; saveProject(true); };
+        l2.append(pta, nta, parInp);
+      }
+      bd.appendChild(l2);
+
+      const fileInfo = el("div", "dr-mu dr-mono", target.mediaPath ? `当前文件：${target.mediaPath}` : "尚未绑定本地文件");
+      bd.appendChild(fileInfo);
+
+      const actRow = el("div", "dr-row");
+      const impB = el("button", "dr-btn sm", "导入本地文件");
+      impB.onclick = async () => {
+        const pick = await api().directorPickFile({ title: "导入本章素材文件" });
+        if (!pick || pick.canceled || !pick.path) return;
+        const imp = await api().directorImportMedia({ projectId: w.id, srcPath: pick.path, category: "chapter_assets" });
+        if (!imp.ok) { notify(imp.error, "err"); return; }
+        target.mediaPath = imp.path;
+        if (/\.(png|jpe?g|webp|bmp|gif)$/i.test(imp.path)) {
+          target.turnaround = Object.assign({}, target.turnaround || {}, { front: imp.path });
+          if (!target.refImages.includes(imp.path)) target.refImages.unshift(imp.path);
+        }
+        fileInfo.textContent = `当前文件：${imp.path}`;
+        saveProject();
+        notify("本章素材文件已导入", "ok");
+      };
+      const aiB = el("button", "dr-btn cyan sm", "AI 生成参考图");
+      aiB.onclick = async () => {
+        if (!window.MTDirectorMcp || typeof window.MTDirectorMcp.execute !== "function") { notify("导演台执行桥未就绪", "err"); return; }
+        await saveProjectNow();
+        notify("正在生成本章素材参考图…", "ok");
+        const r = await window.MTDirectorMcp.execute("generate_asset_image", {
+          workId: w.id, chapterId: ch.id, assetId: target.id,
+          data: { scope: "chapter", targetId: activeT ? activeT.targetId : "", prompt: (activeT && activeT.prompt) || target.appearancePrompt || target.name },
+        }, { fromUi: true });
+        if (!r || !r.ok) { notify((r && r.error) || "生成失败", "err"); return; }
+        closeModal();
+        notify("本章素材参考图已生成", "ok");
+        await reloadCurrentWork();
+      };
+      actRow.append(impB, aiB);
+      bd.appendChild(actRow);
+
+      openModal(`编辑本章素材 · ${target.name}`, bd, [
+        {
+          label: "删除素材",
+          danger: true,
+          onClick: () => {
+            ch.assets = (ch.assets || []).filter((x) => x.id !== target.id);
+            for (const s of ch.shots || []) s.refs = (s.refs || []).filter((r) => r.assetId !== target.id);
+            saveProject();
+            closeModal();
+            render();
+            notify("已删除本章素材", "ok");
+          },
+        },
+        { label: "取消", onClick: closeModal },
+        {
+          label: "保存",
+          primary: true,
+          onClick: () => {
+            target.name = nm.value.trim() || target.name;
+            target.handle = hd.value.replace(/^@+/, "").trim() || target.name;
+            target.kind = kd.value;
+            const plain = C().specToPlainText(target.spec);
+            if (plain) { target.appearancePrompt = plain; target.description = plain; }
+            target.updatedAt = C().nowIso();
+            saveProject();
+            closeModal();
+            render();
+            notify("本章素材已更新", "ok");
+          },
+        },
+      ], { wide: true });
+    };
+    draw();
+  }
+
+  /* ── Agent 导演助手抽屉（真实 DSH 会话）──────────────────────────────────── */
+  function renderCopilotDrawer(container) {
+    if (!state.copilotOpen) return;
+    const dr = el("div", "dr-drawer");
+    const hd = el("div", "dr-ph dr-between");
+    hd.appendChild(el("span", "dr-pt", "Agent 导演助手（mtnode_director）"));
+    const x = el("button", "dr-btn xs", "✕");
+    x.onclick = () => { state.copilotOpen = false; render(); };
+    hd.appendChild(x);
+    dr.appendChild(hd);
+
+    const bd = el("div", "dr-scroll");
+    bd.dataset.drScroll = "copilot-body";
+    bd.appendChild(el("div", "dr-mu", "直接下达自然语言导演指令，将通过 MTNode 真实 Agent 会话调用 mtnode_director 完成作品/分镜/提示词/生成/剪辑/导出全流程。"));
+    const ta = el("textarea", "dr-textarea");
+    ta.rows = 5;
+    ta.style.marginTop = "8px";
+    ta.placeholder = "例如：为当前章节补齐 3 个可灵 4.5 风格分镜并检查时间段覆盖率，然后同步到时间轴导出 NLE 工程包…";
+    ta.value = state.copilotDraft;
+    ta.oninput = () => { state.copilotDraft = ta.value; };
+    bd.appendChild(ta);
+
+    const sendB = el("button", "dr-btn pri", "发送给 Agent 执行");
+    sendB.style.cssText = "width:100%;margin-top:8px;";
+    sendB.onclick = async () => {
+      const text = ta.value.trim();
+      if (!text) return;
+      const w = state.project;
+      const ch = curChapter();
+      const ctxPrefix = w ? `[导演台上下文] workId=${w.id} (${w.name}), chapterId=${ch ? ch.id : ""} (${ch ? ch.title : ""}), 请使用 mtnode_director 工具操作。\n` : "";
+      try {
+        if (typeof agentSessionSend === "function") {
+          agentSessionSend(ctxPrefix + text);
+          notify("已派发至 Agent 会话执行", "ok");
+          state.copilotDraft = "";
+          ta.value = "";
+        } else {
+          notify("请在顶部切换到「会话」使用 mtnode_director 工具", "warn");
+        }
+      } catch (e) {
+        notify("发送失败：" + ((e && e.message) || e), "err");
+      }
+    };
+    bd.appendChild(sendB);
+    dr.appendChild(bd);
+    container.appendChild(dr);
+  }
+
+  /* ── 主渲染入口 ─────────────────────────────────────────────────────────── */
+  function render() {
+    const pane = qid("directorPane");
+    if (!pane) return;
+    if (ST() && typeof ST().closeContextMenu === "function") ST().closeContextMenu();
+    if (ST() && typeof ST().stopCardAudio === "function") ST().stopCardAudio();
+    if (!directorOwnerOk()) { pane.innerHTML = ""; return; }
+    if (state.tab === "nle") {
+      state.tab = "chapter";
+      state.chapterSubTab = "nle";
+    } else if (state.tab === "hub") {
+      state.tab = "info";
     }
+    const isNleActive = state.tab === "chapter" && state.chapterSubTab === "nle";
+    if (!isNleActive && NLE()) NLE().stopPlayback();
+    ensureSelection();
+
+    const SCROLL_SEL = ".dr-scroll, .dr-nle-lanes, .dr-nle-heads, .dr-take-strip, .dr-grid-body, .dr-md-rich, .dr-md-src, .dr-pe-ta, [data-dr-scroll]";
+    const scrollKeyOf = (n, idx) => n.dataset.drScroll || `${String(n.className || "").split(/\s+/)[0] || n.tagName}:${idx}`;
+    const scrollSnap = new Map();
+    pane.querySelectorAll(SCROLL_SEL).forEach((n, idx) => {
+      scrollSnap.set(scrollKeyOf(n, idx), { top: n.scrollTop, left: n.scrollLeft });
+    });
+
+    pane.innerHTML = "";
+
+    // 顶栏控件：优先挂载到 MTNode 全局第二排 #directorTopbarSlot，缺省回退至 #directorPane 顶部
+    const hostSlot = qid("directorTopbarSlot");
+    const tb = hostSlot || el("div", "dr-topbar");
+    if (hostSlot) hostSlot.innerHTML = "";
+    const sideOpen = !!(typeof S !== "undefined" && S && S.directorSide);
+    const sideBtn = el("button", "dr-btn sm" + (sideOpen ? " on" : ""), "☰");
+    sideBtn.id = "btnDirectorSidebar";
+    sideBtn.type = "button";
+    sideBtn.title = "文件边栏（查看与预览项目文件）";
+    sideBtn.style.cssText = "padding:0 8px;min-width:30px;font-size:14px;";
+    if (sideOpen) {
+      sideBtn.style.borderColor = "var(--orange)";
+      sideBtn.style.color = "var(--orange)";
+    }
+    sideBtn.onclick = () => {
+      if (typeof toggleSidebar === "function") toggleSidebar();
+      const nowOpen = !!(typeof S !== "undefined" && S && S.directorSide);
+      sideBtn.classList.toggle("on", nowOpen);
+      sideBtn.style.borderColor = nowOpen ? "var(--orange)" : "";
+      sideBtn.style.color = nowOpen ? "var(--orange)" : "";
+    };
+    tb.appendChild(sideBtn);
+    if (!hostSlot) {
+      const brand = el("div", "dr-brand");
+      brand.append(el("span", "dr-brand-dot"), el("span", "", "导演台"));
+      tb.appendChild(brand);
+    }
+
+    const wSel = el("select", "dr-select sm");
+    wSel.style.maxWidth = "180px";
+    if (!state.projects.length) {
+      const o = el("option", "", "暂无作品"); o.value = ""; wSel.appendChild(o);
+    } else {
+      state.projects.forEach((p) => {
+        const o = el("option", "", p.name);
+        o.value = p.id;
+        if (state.project && state.project.id === p.id) o.selected = true;
+        wSel.appendChild(o);
+      });
+    }
+    wSel.onchange = () => loadProject(wSel.value);
+    const refBtn = el("button", "dr-btn sm", "↻");
+    refBtn.id = "btnDirectorRefresh";
+    refBtn.type = "button";
+    refBtn.title = "刷新作品列表与当前作品";
+    refBtn.style.cssText = "padding:0 7px;min-width:28px;";
+    refBtn.onclick = async () => {
+      await refreshUi({ refreshBackends: state.tab === "info" || state.chapterSubTab === "audio" });
+      notify("导演台已刷新", "ok");
+    };
+    const undoBtn = el("button", "dr-btn sm dr-icon-btn", "↶");
+    undoBtn.id = "btnDirectorUndo";
+    undoBtn.type = "button";
+    undoBtn.title = "撤销（Ctrl+Z · 仅导演台）";
+    undoBtn.disabled = !canUndoDirector();
+    undoBtn.onclick = () => { undoDirector(); };
+
+    const redoBtn = el("button", "dr-btn sm dr-icon-btn", "↷");
+    redoBtn.id = "btnDirectorRedo";
+    redoBtn.type = "button";
+    redoBtn.title = "重做（Ctrl+Y / Ctrl+Shift+Z · 仅导演台）";
+    redoBtn.disabled = !canRedoDirector();
+    redoBtn.onclick = () => { redoDirector(); };
+
+    const newW = el("button", "dr-btn pri sm", "+ 新建作品");
+    newW.onclick = () => openNewWorkModal("short_drama");
+    tb.append(wSel, refBtn, undoBtn, redoBtn, newW);
+
+    if (state.project) {
+      const seg = el("div", "dr-seg");
+      TABS.forEach(([id, lbl]) => {
+        const b = el("button", state.tab === id ? "on" : "", lbl);
+        b.onclick = () => {
+          state.tab = id;
+          render();
+        };
+        seg.appendChild(b);
+      });
+      tb.appendChild(seg);
+
+      if (state.tab === "chapter") {
+        const chSel = el("select", "dr-select sm");
+        chSel.style.maxWidth = "140px";
+        (state.project.chapters || []).forEach((c) => {
+          const o = el("option", "", c.title);
+          o.value = c.id;
+          if (state.chapterId === c.id) o.selected = true;
+          chSel.appendChild(o);
+        });
+        chSel.onchange = () => { state.chapterId = chSel.value; state.selectedShotId = ""; render(); };
+        const addCh = el("button", "dr-btn xs", "+ 章节");
+        addCh.onclick = () => {
+          const idx = state.project.chapters.length + 1;
+          const nc = C().createDefaultChapter(idx, `第 ${idx} 章`, {
+            look: state.project.look,
+            activatedGlobalDocIds: (state.project.global.docs || []).map((d) => d.id),
+            activatedGlobalAssetIds: (state.project.global.assets || []).map((a) => a.id),
+          });
+          state.project.chapters.push(nc);
+          state.chapterId = nc.id;
+          state.selectedShotId = "";
+          saveProject();
+          render();
+        };
+        tb.append(chSel, addCh);
+      }
+    }
+
+    tb.appendChild(el("div", "dr-spacer", ""));
+    const pill = el("span", "dr-run-pill", state.activeRunText || "");
+    pill.id = "drRunPill";
+    pill.style.display = state.activeRunText ? "inline-flex" : "none";
+    const copBtn = el("button", "dr-btn sm" + (state.copilotOpen ? " on" : ""), "Agent 助手");
+    copBtn.onclick = () => { state.copilotOpen = !state.copilotOpen; render(); };
+    const vocabTopB = el("button", "dr-btn sm", "⚙ 词库");
+    vocabTopB.id = "btnDirectorVocab";
+    vocabTopB.type = "button";
+    vocabTopB.title = "全局词库设置（视角 / 焦段 / 光影，跨作品生效）";
+    vocabTopB.onclick = openGlobalVocabModal;
+    const infoBtn = el("button", "dr-btn sm" + (state.tab === "info" ? " on" : ""), "信息");
+    infoBtn.id = "btnDirectorInfo";
+    infoBtn.type = "button";
+    infoBtn.title = "画布同步、后端状态与 MCP 审计信息";
+    infoBtn.onclick = () => {
+      if (state.tab === "info") {
+        state.tab = state.prevWorkTab && state.prevWorkTab !== "info" ? state.prevWorkTab : "global";
+      } else {
+        state.prevWorkTab = state.tab;
+        state.tab = "info";
+        refreshBackends();
+        refreshMcp();
+      }
+      render();
+    };
+    tb.append(pill, vocabTopB, copBtn, infoBtn);
+    if (!hostSlot) pane.appendChild(tb);
+
+    // 「章节与片段」子页签条（分镜与视频生成 | 音频处理台 | 剪辑台）
+    if (state.project && state.tab === "chapter") {
+      const subBar = el("div", "dr-subtabs");
+      const sSeg = el("div", "dr-seg");
+      CHAPTER_SUBTABS.forEach(([id, lbl]) => {
+        const b = el("button", state.chapterSubTab === id ? "on" : "", lbl);
+        b.type = "button";
+        b.onclick = () => {
+          state.chapterSubTab = id;
+          if (id === "audio") refreshBackends();
+          render();
+        };
+        sSeg.appendChild(b);
+      });
+      subBar.appendChild(sSeg);
+      const ch = curChapter();
+      if (ch) {
+        subBar.appendChild(el("span", "dr-mu", `${ch.title} · ${(ch.shots || []).length} 个片段`));
+      }
+      pane.appendChild(subBar);
+    }
+
+    // 主体区
+    const body = el("div", "dr-body" + (state.project && state.tab === "chapter" ? " has-subtabs" : ""));
     if (!state.project) {
       const ob = el("div", "dr-onboard");
-      const h = el("h2", "", "MTNode 导演台");
-      h.style.cssText = "font-size:20px;font-weight:700;";
-      const sub = el("div", "dr-mu", "统一整合剧本、资产、生图、生视频、配音、选片与画布工作流。请选择开始方式：");
-      const grid = el("div", "dr-onboard-grid");
-      const addCard = (title, desc, onClick) => {
-        const c = el("button", "dr-ob-card");
-        c.append(el("b", "", title), el("span", "dr-mu", desc));
-        c.onclick = onClick;
+      ob.appendChild(el("div", "", "创建你的第一部导演台作品"));
+      ob.appendChild(el("div", "dr-mu", "以「作品」为顶层容器，统一管理全局文档（总方案/设定集/铁律）、素材库、多章节分镜、结构化提示词与轻量 NLE 剪辑。"));
+      const grid = el("div", "dr-tpl-grid");
+      C().PROJECT_TEMPLATES.forEach((t) => {
+        const c = el("div", "dr-tpl-card");
+        c.append(el("strong", "", t.name), el("span", "dr-mu", t.desc));
+        c.onclick = () => openNewWorkModal(t.id);
         grid.appendChild(c);
-      };
-      addCard("＋ 新建空白 / 模板项目", "选择短剧、广告、MV 或空白骨架，不写入任何假数据。", () => openNewProjectModal("short_drama"));
-      addCard("↙ 从当前画布创建", "直接扫描当前 MTNode 画布里已有的图像/视频/音频节点。", openCanvasHarvestModal);
-      addCard("▤ 查看后端与画布中控", "先检查本地/云端生图、视频、配音、YuE2 与 FFmpeg 状态。", async () => {
-        await ensureProjectExists();
-        state.tab = "hub";
-        rerender();
       });
-      ob.append(h, sub, grid);
-      root.appendChild(ob);
-      return;
-    }
-
-    ensureSelection();
-    const shell = el("div", "dr-shell");
-    const stage = el("div", "dr-stage");
-    const ctx = {
-      state,
-      project: state.project,
-      episode: curEpisode(),
-      scene: curScene(),
-      saveProject: () => scheduleSaveProject(),
-      rerender,
-      notify,
-      toggleAnimatic,
-      exportMp4Now,
-      exportNleBundleNow,
-      generateEpisodeBgm,
-      importAudioClip,
-      openCanvasHarvestModal,
-      refreshBackends,
-      refreshMcp,
-    };
-
-    if (state.tab === "script_board") renderScriptBoard(stage);
-    else if (state.tab === "assets") renderAssetsView(stage);
-    else if (state.tab === "review") renderReviewView(stage);
-    else if (state.tab === "delivery") ST().renderDeliveryView(stage, ctx);
-    else if (state.tab === "hub") ST().renderHubView(stage, ctx);
-
-    shell.appendChild(stage);
-    if (state.copilotOpen) shell.appendChild(renderCopilotPanel());
-    root.appendChild(shell);
-  }
-
-  function enter() {
-    if (!directorSyncEntry()) return;
-    startProgressSub();
-    if (!state.entered) {
-      state.entered = true;
-      loadProjects();
+      ob.appendChild(grid);
+      body.appendChild(ob);
     } else {
-      rerender();
+      const ctx = {
+        state,
+        project: state.project,
+        chapter: curChapter(),
+        saveProject,
+        saveProjectNow,
+        rerender: render,
+        notify,
+        openModal,
+        closeModal,
+        refreshProjects,
+        reloadCurrentWork,
+        refreshBackends,
+        refreshMcp,
+        isActive: () => typeof S !== "undefined" && S && S.view === "director" && state.tab === "chapter" && state.chapterSubTab === "nle",
+      };
+      if (state.tab === "global") ST().renderGlobalView(body, ctx);
+      else if (state.tab === "chapter") {
+        if (state.chapterSubTab === "audio" && AU() && typeof AU().renderAudioStudioView === "function") {
+          AU().renderAudioStudioView(body, ctx);
+        } else if (state.chapterSubTab === "nle") {
+          NLE().renderNleView(body, ctx);
+        } else {
+          renderChapterView(body);
+        }
+      } else {
+        ST().renderHubView(body, ctx);
+      }
+    }
+    pane.appendChild(body);
+    renderCopilotDrawer(pane);
+
+    const restoreScroll = (clearTarget) => {
+      pane.querySelectorAll(SCROLL_SEL).forEach((n, idx) => {
+        const k = scrollKeyOf(n, idx);
+        const snap = scrollSnap.get(k);
+        if (n.dataset.drScrollTargetTop !== undefined) {
+          n.scrollTop = Number(n.dataset.drScrollTargetTop) || 0;
+          if (clearTarget) delete n.dataset.drScrollTargetTop;
+        } else if (snap) {
+          n.scrollTop = snap.top;
+        }
+        if (n.dataset.drScrollTargetLeft !== undefined) {
+          n.scrollLeft = Number(n.dataset.drScrollTargetLeft) || 0;
+          if (clearTarget) delete n.dataset.drScrollTargetLeft;
+        } else if (snap) {
+          n.scrollLeft = snap.left;
+        }
+      });
+    };
+    restoreScroll(false);
+    requestAnimationFrame(() => restoreScroll(true));
+  }
+
+  // 导出宿主钩子
+  window.directorOwnerOk = directorOwnerOk;
+  window.directorSyncEntry = directorSyncEntry;
+  window.enterDirector = enterDirector;
+  window.renderDirector = render;
+  window.MTDirector = {
+    isAllowed: directorOwnerOk,
+    ownerOk: directorOwnerOk,
+    enter: enterDirector,
+    sync: directorSyncEntry,
+    reload: reloadCurrentWork,
+    refreshProjects,
+    refreshUi,
+    undo: undoDirector,
+    redo: redoDirector,
+    canUndo: canUndoDirector,
+    canRedo: canRedoDirector,
+  };
+
+  // 初始同步并监听登录态变化（立即执行一次，若 MTNodeAuth 稍后挂载则 50ms 后兜底订阅）
+  let authSubscribed = false;
+  function bindAuthOnce() {
+    directorSyncEntry();
+    ensureChangedSubscription();
+    ensurePeekOutsideClose();
+    ensureDirectorShortcuts();
+    if (!authSubscribed && window.MTNodeAuth && typeof window.MTNodeAuth.onChange === "function") {
+      authSubscribed = true;
+      window.MTNodeAuth.onChange(() => directorSyncEntry());
     }
   }
-
-  window.addEventListener("keydown", (e) => {
-    if (!directorOwnerOk()) return;
-    if (e.key === "Escape" && state.modalEl) closeModal();
-  });
-
-  function bindAuth() {
-    directorSyncEntry();
-    try {
-      if (window.MTNodeAuth && typeof window.MTNodeAuth.onChange === "function") {
-        window.MTNodeAuth.onChange(() => directorSyncEntry());
-      }
-    } catch (_) {}
-    setTimeout(directorSyncEntry, 800);
-    setTimeout(directorSyncEntry, 2500);
-  }
-
-  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", bindAuth);
-  else bindAuth();
-
-  window.MTDirector = {
-    OWNER,
-    isAllowed: directorOwnerOk,
-    syncEntry: directorSyncEntry,
-    enter,
-    rerender,
-  };
-  window.directorSyncEntry = directorSyncEntry;
+  bindAuthOnce();
+  setTimeout(bindAuthOnce, 50);
 })();

@@ -42,6 +42,16 @@ const PLUGIN_CFG = {
   /* MOSS-Music 本地音乐理解（kind mossmusic）：宿主把配置落在 <数据目录>/app-plugins/moss-music/config.json
      （见 moss-music/main-moss-music.js 的 pluginRoot），这里必须指向同一份，安装卡片才读得到用户选的目录。 */
   "moss-music": "app-plugins/moss-music/config.json",
+  "ace-flash-local": "ace-flash-local/config.json",
+  aceflash: "ace-flash-local/config.json",
+  "ace-step-local": "ace-step-local/config.json",
+  acestep: "ace-step-local/config.json",
+  "stem-sep-local": "stem-sep-local/config.json",
+  stemsep: "stem-sep-local/config.json",
+  "audio-restore-local": "audio-restore-local/config.json",
+  audiorestore: "audio-restore-local/config.json",
+  "audio-midi-local": "audio-midi-local/config.json",
+  audiomidi: "audio-midi-local/config.json",
   /* InfiniteTalk 数字人（应用插件 kind infinitetalk）：配置落 <数据目录>/infinitetalk-local/config.json */
   "infinitetalk-local": "infinitetalk-local/config.json",
   infinitetalk: "infinitetalk-local/config.json",
@@ -104,6 +114,16 @@ const PLUGIN_SUBDIR = {
   /* MOSS-Music：默认装到 <插件根目录>/moss-music（内含 venv / 模型 / 产物目录）。
      插件 id 与宿主常量一致，不需要短名别名。 */
   "moss-music": "moss-music",
+  "ace-flash-local": "ace-flash",
+  aceflash: "ace-flash",
+  "ace-step-local": "ace-step",
+  acestep: "ace-step",
+  "stem-sep-local": "stem-sep",
+  stemsep: "stem-sep",
+  "audio-restore-local": "audio-restore",
+  audiorestore: "audio-restore",
+  "audio-midi-local": "audio-midi",
+  audiomidi: "audio-midi",
   /* InfiniteTalk 数字人：默认装到 <插件根目录>/infinitetalk-local（内含 ComfyUI / venv / models） */
   "infinitetalk-local": "infinitetalk-local",
   infinitetalk: "infinitetalk-local",

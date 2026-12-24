@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>MTNode 音频插件控制台</title>
+  <link rel="stylesheet" href="../../plugins/plugin-kit.css" />
+  <link rel="stylesheet" href="ui.css" />
+</head>
+<body>
+  <div class="app">
+    <header>
+      <div class="title-row">
+        <h1 class="pk-h1" id="titleEl">音频引擎</h1>
+        <span id="svcBadge" class="pk-pill">未启动</span>
+        <span id="instBadge" class="pk-pill">未安装</span>
+        <span class="spacer"></span>
+        <span id="portBadge" class="faint"></span>
+      </div>
+      <div id="subEl" class="sub"></div>
+      <div id="dirText" class="faint">安装目录：未选择</div>
+    </header>
+
+    <div id="notice" class="notice hidden"></div>
+
+    <section class="card pk-card">
+      <h2 class="pk-h2">安装与目录</h2>
+      <div class="row">
+        <span id="installDirText" class="path">未选择安装目录</span>
+        <button class="pk-btn pk-btn-sm" id="btnPickDir">选择目录</button>
+      </div>
+      <div class="row">
+        <button class="pk-btn pk-btn-primary" id="btnInstall">安装 / 补齐权重</button>
+        <button class="pk-btn pk-btn-danger hidden" id="btnCancelInstall">取消安装</button>
+        <span id="diskHint" class="faint"></span>
+      </div>
+      <div id="variantRow" class="row tight hidden"></div>
+    </section>
+
+    <section class="card pk-card">
+      <h2 class="pk-h2">服务与设备</h2>
+      <div class="row">
+        <button class="pk-btn pk-btn-primary" id="btnStart">启动后端</button>
+        <button class="pk-btn" id="btnStop">停止后端</button>
+        <span class="spacer"></span>
+        <span class="faint">计算设备：</span>
+        <select id="deviceSel" class="pk-input dev-sel">
+          <option value="auto">Auto（自动）</option>
+          <option value="cuda">CUDA（NVIDIA）</option>
+          <option value="vulkan">Vulkan（AMD / Intel）</option>
+          <option value="cpu">CPU</option>
+        </select>
+      </div>
+      <div id="gpuRow" class="row tight faint">显卡：等待读数…</div>
+    </section>
+
+    <section class="card pk-card">
+      <h2 class="pk-h2">日志</h2>
+      <div class="row tight">
+        <button class="pk-btn pk-btn-sm" id="btnRefresh">刷新状态</button>
+        <button class="pk-btn pk-btn-sm" id="btnClearLog">清空日志</button>
+        <span class="spacer"></span>
+        <span id="logHint" class="faint"></span>
+      </div>
+      <pre id="logEl" class="log"></pre>
+    </section>
+  </div>
+  <script src="ui.js"></script>
+</body>
+</html>

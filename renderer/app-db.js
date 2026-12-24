@@ -3964,6 +3964,11 @@ function dshRunOnce(input, opts) {
               handleDevToolEvent(msg.data || {}, { runKey });
             return;
           }
+          if (msg.type === "director") {
+            if (typeof handleDirectorToolEvent === "function")
+              handleDirectorToolEvent(msg.data || {}, opts.node, boundWf);
+            return;
+          }
           if (msg.type === "manifest") {
             /* 项目 manifest 工具（mtnode_manifest）：宿主按「显式 root > 画布工作目录」 */
             if (typeof handleManifestToolEvent === "function")

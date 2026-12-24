@@ -1,0 +1,136 @@
+{
+  "id": "audio-midi-local",
+  "name": "MuScriptor Audio to MIDI (audio.cpp)",
+  "version": "1.0.0",
+  "minAppVersion": "1.6.2",
+  "engine": "audio.cpp",
+  "exe": "audiocpp_server.exe",
+  "apiPort": 8795,
+  "diskHintGb": 8,
+  "runtimes": {
+    "cuda13": {
+      "url": "https://github.com/timoncool/audio.cpp/releases/download/server-31cb1a4a/audiocpp-server-win-cuda13-x64.zip",
+      "sha256": "db5bb5240a3ec80578cf3d91b0f2c3da93008f8cac66bafffed9f7feb1f0ddf3",
+      "bytes": 137633045
+    },
+    "cuda12": {
+      "url": "https://github.com/timoncool/audio.cpp/releases/download/server-31cb1a4a/audiocpp-server-win-cuda12-x64.zip",
+      "sha256": "a0659d7f589ce1b21bd245a0e94787ae5fc7041b673b9767c2413c06bcb0d5ab",
+      "bytes": 185474302
+    },
+    "vulkan": {
+      "url": "https://github.com/timoncool/audio.cpp/releases/download/server-31cb1a4a/audiocpp-server-win-vulkan-x64.zip",
+      "sha256": "6f662c73c20c7b589f2dddcd372e90b5bca57fbd7a83203e7cfeb1ec0b9349b1",
+      "bytes": 37463668
+    },
+    "cpu": {
+      "url": "https://github.com/timoncool/audio.cpp/releases/download/server-31cb1a4a/audiocpp-server-win-cpu-x64.zip",
+      "sha256": "8d9cc7e562f7a80d0fdaaf17c6e556f369ac066b9cf56377d77ece6b2a3cc44d",
+      "bytes": 20170525
+    }
+  },
+  "modelscopeRuntimes": {
+    "cuda13": {
+      "url": "https://www.modelscope.cn/models/wujian262/engine-audiocpp/resolve/master/v0.9.6/audio-v0.9.6-bin-windows-x64-cuda12.4.zip",
+      "sha256": "ff7783e29b02e9006fa4304b9cdeffa030cd5a184998090f769f0a1d221b2698",
+      "bytes": 471249296,
+      "cudartUrl": "https://www.modelscope.cn/models/wujian262/engine-audiocpp/resolve/master/v0.9.6/audio-v0.9.6-cudart-windows-x64-cuda12.4.zip",
+      "cudartSha256": "283fbf6927021b8e73cd22e6c3c300c2d12adb66361bc1d392401e1ca2759297",
+      "cudartBytes": 607273675
+    },
+    "cuda12": {
+      "url": "https://www.modelscope.cn/models/wujian262/engine-audiocpp/resolve/master/v0.9.6/audio-v0.9.6-bin-windows-x64-cuda12.4.zip",
+      "sha256": "ff7783e29b02e9006fa4304b9cdeffa030cd5a184998090f769f0a1d221b2698",
+      "bytes": 471249296,
+      "cudartUrl": "https://www.modelscope.cn/models/wujian262/engine-audiocpp/resolve/master/v0.9.6/audio-v0.9.6-cudart-windows-x64-cuda12.4.zip",
+      "cudartSha256": "283fbf6927021b8e73cd22e6c3c300c2d12adb66361bc1d392401e1ca2759297",
+      "cudartBytes": 607273675
+    },
+    "vulkan": {
+      "url": "https://www.modelscope.cn/models/wujian262/engine-audiocpp/resolve/master/v0.9.6/audio-v0.9.6-bin-windows-x64-vulkan.zip",
+      "sha256": "94c6e1df6d98176eb5f0e3ad6c16e419f548bce3c65ccd8da97abf4c3966a7aa",
+      "bytes": 87148788
+    },
+    "cpu": {
+      "url": "https://www.modelscope.cn/models/wujian262/engine-audiocpp/resolve/master/v0.9.6/audio-v0.9.6-bin-windows-x64-cpu.zip",
+      "sha256": "9f4d9956400e9510b0ca48ce4fe576c887673ad6f6feeadc82ee679f27d794f7",
+      "bytes": 35341052
+    }
+  },
+  "cudaLibs": {
+    "cuda13": [
+      {
+        "name": "cublas64_13.dll",
+        "url": "https://www.modelscope.cn/models/BeePlug/LittleHornet-Windows-Runtime-CUDA13.0-cuDNN9.13.0-x64/resolve/master/cublas64_13.dll"
+      },
+      {
+        "name": "cublasLt64_13.dll",
+        "url": "https://www.modelscope.cn/models/BeePlug/LittleHornet-Windows-Runtime-CUDA13.0-cuDNN9.13.0-x64/resolve/master/cublasLt64_13.dll"
+      },
+      {
+        "name": "cudart64_13.dll",
+        "url": "https://www.modelscope.cn/models/BeePlug/LittleHornet-Windows-Runtime-CUDA13.0-cuDNN9.13.0-x64/resolve/master/cudart64_13.dll"
+      }
+    ],
+    "cuda12": {
+      "zipUrl": "https://www.modelscope.cn/models/wujian262/engine-audiocpp/resolve/master/v0.9.6/audio-v0.9.6-cudart-windows-x64-cuda12.4.zip",
+      "zipSha256": "283fbf6927021b8e73cd22e6c3c300c2d12adb66361bc1d392401e1ca2759297",
+      "required": ["cublas64_12.dll", "cublasLt64_12.dll", "cudart64_12.dll"]
+    }
+  },
+  "cufft": {
+    "url": "https://developer.download.nvidia.com/compute/cuda/redist/libcufft/windows-x86_64/libcufft-windows-x86_64-12.4.0.43-archive.zip",
+    "modelscopeDllUrl": "https://www.modelscope.cn/models/BeePlug/LittleHornet-Windows-Runtime-CUDA13.0-cuDNN9.13.0-x64/resolve/master/cufft64_12.dll",
+    "bytes": 160000000
+  },
+  "variants": {
+    "small": [
+      {
+        "name": "config.json",
+        "url": "https://huggingface.co/cocktailpeanut/muscriptor-small/resolve/31a8f75d6a8b5383fd71ad1371dc1620389ab722/config.json",
+        "modelscopeUrl": "https://www.modelscope.cn/models/MuScriptor/muscriptor-small/resolve/master/config.json",
+        "sha256": "3008fc481e4a1cd978e337eb3759260c270892204db5039235ac939e1f42aeb2",
+        "bytes": 124
+      },
+      {
+        "name": "model.safetensors",
+        "url": "https://huggingface.co/cocktailpeanut/muscriptor-small/resolve/31a8f75d6a8b5383fd71ad1371dc1620389ab722/model.safetensors",
+        "modelscopeUrl": "https://www.modelscope.cn/models/MuScriptor/muscriptor-small/resolve/master/model.safetensors",
+        "sha256": "bbd482c786b895cf7d8f44185073d951adae2ebb8a66f82ca84cd1f84569549c",
+        "bytes": 411888600
+      }
+    ],
+    "medium": [
+      {
+        "name": "config.json",
+        "url": "https://huggingface.co/cocktailpeanut/muscriptor-medium/resolve/27246ba68bd4d8f98bdec10a6edf8d7cf42a8826/config.json",
+        "modelscopeUrl": "https://www.modelscope.cn/models/MuScriptor/muscriptor-medium/resolve/master/config.json",
+        "sha256": "43e13a70fc9ae0af36b7447c06f3eac2282daeb69d79c1ff840ede7fdaa26a3b",
+        "bytes": 126
+      },
+      {
+        "name": "model.safetensors",
+        "url": "https://huggingface.co/cocktailpeanut/muscriptor-medium/resolve/27246ba68bd4d8f98bdec10a6edf8d7cf42a8826/model.safetensors",
+        "modelscopeUrl": "https://www.modelscope.cn/models/MuScriptor/muscriptor-medium/resolve/master/model.safetensors",
+        "sha256": "ac80adbdf85d87231735fd948af7013441c0afced316c4e9067fd5d8a7fb97ec",
+        "bytes": 1228144472
+      }
+    ],
+    "large": [
+      {
+        "name": "config.json",
+        "url": "https://huggingface.co/cocktailpeanut/muscriptor-large/resolve/87f4bf981f56f90fb5043153b3f54af3c3053da9/config.json",
+        "modelscopeUrl": "https://www.modelscope.cn/models/MuScriptor/muscriptor-large/resolve/master/config.json",
+        "sha256": "16bedd02b18770e43740419b0d5777f231047e96e8987f498e8a1123c39c9852",
+        "bytes": 125
+      },
+      {
+        "name": "model.safetensors",
+        "url": "https://huggingface.co/cocktailpeanut/muscriptor-large/resolve/87f4bf981f56f90fb5043153b3f54af3c3053da9/model.safetensors",
+        "modelscopeUrl": "https://www.modelscope.cn/models/MuScriptor/muscriptor-large/resolve/master/model.safetensors",
+        "sha256": "ac4eb6ea87dfc26b6ca6b954c6b967ab87ad4c7d08e078b25214f13ed051f397",
+        "bytes": 5465642136
+      }
+    ]
+  }
+}

@@ -257,6 +257,10 @@ const NODE_KIND_PLUGIN = {
   video_interp: "minimax-h3",
   /* MOSS-Music 本地音乐理解（门槛 24G，真源 plugins/vram-gate.js） */
   moss_music: "moss-music",
+  music_studio_gen: "ace-flash-local",
+  audio_stem_sep: "stem-sep-local",
+  audio_restore: "audio-restore-local",
+  audio_to_midi: "audio-midi-local",
 };
 function nodeKindPluginId(kind) {
   return NODE_KIND_PLUGIN[String(kind || "")] || "";
@@ -435,6 +439,10 @@ const KIND_CLS = {
   yue_gen: "music",
   /* MOSS-Music 音乐理解：复用音乐族配色（产物是分析文本，不是音频） */
   moss_music: "music",
+  music_studio_gen: "music",
+  audio_stem_sep: "music",
+  audio_restore: "music",
+  audio_to_midi: "music",
   /* MT 音频频谱分析（audio_spectrum）：产物是结构化分析 JSON + 频谱图，复用音乐族配色 */
   audio_spectrum: "music",
   flux3klein_gen: "proc-img",
@@ -447,6 +455,7 @@ const KIND_CLS = {
   breeze_gen: "tts",
   /* DeepSeek 云端语音（官方 API）：合成与识别同属语音族配色，一眼能看出是「声音」节点 */
   deepseek_tts: "tts",
+  proc_tts: "tts",
   deepseek_asr: "tts",
   suno_gen: "music",
   video_gen: "video",
@@ -1124,11 +1133,13 @@ const NODE_DEFAULTS = {
   },
   /* 应用节点（kind appnode）：一颗节点钉一个应用。**纯启动器** —— 无端子、不参与运行， */
   appnode: {
-    w: 340,
-    h: 190,
+    w: 280,
+    h: 148,
     title: "应用",
+    desc: "",
     appId: "",
     appTitle: "",
+    appDesc: "",
     appEntry: "index.html",
     appDir: "",
     appDataDir: "",
@@ -1245,6 +1256,54 @@ const NODE_DEFAULTS = {
     ranAt: 0,
     running: false,
   },
+  /* 云端语音生成（中国境内 6 大提供商 API + MiniMax MCP + 自定义 OpenAI 兼容） */
+  proc_tts: {
+    w: 340,
+    h: 260,
+    title: "语音生成",
+    providerId: "",
+    model: "",
+    prompt: "",
+    ttsVoice: "",
+    ttsSpeed: 1.0,
+    ttsVolume: 1.0,
+    ttsPitch: 0,
+    ttsEmotion: "",
+    ttsFormat: "mp3",
+    ttsSampleRate: 0,
+    ttsLanguage: "",
+    ttsInstruction: "",
+    ttsEmotionScale: 0,
+    ttsDialect: "",
+    ttsSeed: -1,
+    ttsBitrate: 0,
+    ttsSilenceMs: 0,
+    ttsEnableSsml: false,
+    ttsTextNorm: false,
+    ttsEnableSubtitle: false,
+    ttsRefAudio: "",
+    ttsAudioTask: "",
+    ttsRefAudios: "",
+    ttsRefImage: "",
+    ttsRefVideo: "",
+    ttsTargetLanguage: "",
+    ttsGlossary: "",
+    ttsCustomSubtitle: "",
+    ttsIncludeVideo: true,
+    ttsIncludeSourceSub: false,
+    ttsChannels: 0,
+    ttsWatermark: false,
+    ttsLatexRead: false,
+    ttsPronunciation: "",
+    ttsFastVoiceType: "",
+    ttsSegmentRate: 0,
+    ttsDialogueEnhancement: "off",
+    ttsExtraParams: "",
+    output: null,
+    error: null,
+    ranAt: 0,
+    running: false,
+  },
   /* DeepSeek 云端语音识别（官方 API · POST /v1/tools/asr）：
      输入 端口0=音频 · 端口1=控制输入；输出 端口0=文本 · 端口1=控制输出。 */
   deepseek_asr: {
@@ -1276,6 +1335,83 @@ const NODE_DEFAULTS = {
     /* 单段输出上限（token）：默认 4096（官方 1024 会把歌词掐半句）；撞上限后端会自动对半切 */
     maxNewTokens: 4096,
     mossStatus: "",
+    output: null,
+    error: null,
+    ranAt: 0,
+    running: false,
+  },
+  music_studio_gen: {
+    w: 390,
+    h: 370,
+    title: "本地音乐生成",
+    engine: "ace_flash",
+    variant: "q8_0",
+    taskType: "text2music",
+    style: "",
+    lyrics: "",
+    abc: "",
+    cot: "full",
+    odeSteps: 0,
+    offload: true,
+    think: false,
+    repaintStart: 0,
+    repaintEnd: 0,
+    temperature: 0,
+    topP: 0,
+    topK: 0,
+    repetitionPenalty: 0,
+    attempts: 1,
+    enableAbc: false,
+    lowVram: "off",
+    audioDuration: 0,
+    steps: 0,
+    cfgScale: 0,
+    seed: 0,
+    rerollSeed: true,
+    outputPath: "",
+    musicStudioStatus: "",
+    output: null,
+    error: null,
+    ranAt: 0,
+    running: false,
+  },
+  audio_stem_sep: {
+    w: 360,
+    h: 280,
+    title: "音频分轨分离",
+    sepModel: "htdemucs",
+    overlapSeconds: 2.0,
+    numOverlap: 2,
+    outputDir: "",
+    stemSepStatus: "",
+    output: null,
+    error: null,
+    ranAt: 0,
+    running: false,
+  },
+  audio_restore: {
+    w: 350,
+    h: 250,
+    title: "音质修复 · Apollo",
+    chunkSec: 6,
+    overlapSec: 1,
+    outputPath: "",
+    restoreStatus: "",
+    output: null,
+    error: null,
+    ranAt: 0,
+    running: false,
+  },
+  audio_to_midi: {
+    w: 360,
+    h: 260,
+    title: "音频转 MIDI",
+    midiModel: "medium",
+    instruments: "",
+    numBeams: 1,
+    temperature: 0,
+    outputPath: "",
+    midiStatus: "",
     output: null,
     error: null,
     ranAt: 0,
@@ -1754,9 +1890,10 @@ const NODE_DEFAULTS = {
   },
   /* 执行节点：绑定可执行文件（.exe/.bat/.cmd 或任何系统可打开的文件）· 一键启动 */
   execute: {
-    w: 230,
-    h: 170,
+    w: 240,
+    h: 140,
     title: "执行",
+    desc: "",
     execPath: "",
     execIcon: "auto",
     execColor: "",
@@ -2089,6 +2226,10 @@ function procNodeDataOutCount(node) {
   if (!node) return 0;
   /* MOSS-Music：0=结果文本 · 1=JSON 文本 · 2=md 产物路径（三颗数据口原样保留） */
   if (node.kind === "moss_music") return 3;
+  if (node.kind === "music_studio_gen") return 1;
+  if (node.kind === "audio_stem_sep") return 7;
+  if (node.kind === "audio_restore") return 1;
+  if (node.kind === "audio_to_midi") return 2;
   /* 视频生成（云端服务商）：0=视频 · 1=尾帧图（可选）· 2=控制出 */
   if (node.kind === "proc_video") return 2;
   /* 处理文本 / 处理图像 / 智能任务：0 = 内容 */
@@ -2101,7 +2242,25 @@ function procNodeDataOutCount(node) {
   return 0;
 }
 /** 处理类节点的控制出端子号（= 数据口数，数据口 0..n-1 不变）；不是这一类回 -1 */
+function ttsPortSchemaOf(node) {
+  if (typeof MTCanvasDoc !== "undefined" && MTCanvasDoc && typeof MTCanvasDoc.procTtsPortSchema === "function") {
+    return MTCanvasDoc.procTtsPortSchema(node);
+  }
+  return {
+    mode: "standard",
+    inputs: [
+      { name: "文本", kind: "text", role: "text" },
+      { name: "控制", kind: "control", role: "control" },
+    ],
+    outputs: [
+      { name: "音频", kind: "audio", role: "audio" },
+      { name: "控制", kind: "control", role: "control" },
+    ],
+  };
+}
+
 function procNodeControlOutPort(node) {
+  if (node && node.kind === "proc_tts") return ttsPortSchemaOf(node).outputs.length - 1;
   const n = procNodeDataOutCount(node);
   return n > 0 ? n : -1;
 }
@@ -2126,6 +2285,10 @@ function nodeEmitsControlOnPort(node, portIndex, wf, seen) {
   )
     return Number(portIndex || 0) >= comfyCustomOutputSpecs(node).length;
   /* 音乐 / 视频 / 语音 / Remotion：端口1 为控制输出（生成完成后触发下游控制目标） */
+  if (node.kind === "proc_tts") {
+    const out = ttsPortSchemaOf(node).outputs;
+    return Number(portIndex || 0) >= out.length - 1;
+  }
   if (
     node.kind === "suno_gen" ||
     node.kind === "yue_gen" ||
@@ -3859,7 +4022,7 @@ function nodeFeedsSaveNode(node, wf) {
   return false;
 }
 const BOUND_SAVE_GAP = 48;
-const SAVE_EXT = { text: ".md", image: ".png", audio: ".wav", video: ".mp4", pdf: ".pdf" };
+const SAVE_EXT = { text: ".md", image: ".png", audio: ".wav", video: ".mp4", midi: ".mid", pdf: ".pdf" };
 function saveExtForMedia(media) {
   return SAVE_EXT[media] || SAVE_EXT.text;
 }
@@ -3875,7 +4038,7 @@ function forcePathExt(p, ext) {
 function stemOfFilename(name) {
   return String(name || "")
     .trim()
-    .replace(/\.(ya?ml|png|jpe?g|webp|gif|wav|flac|mp3|mp4|webm|mov|pdf)$/i, "");
+    .replace(/\.(ya?ml|md|markdown|txt|json|png|jpe?g|webp|gif|wav|flac|mp3|mp4|webm|mov|mid|midi|pdf)$/i, "");
 }
 /* ── 产物「take」编号：同一个保存路径反复产出时固定用 #1、#2 … 标第几个 take */
 function takeStemParts(stem) {
@@ -4432,7 +4595,22 @@ function inferMediaFromSource(from, fromIndex, consumer) {
     const cm = comfyCustomOutputMeta(from, Number(fromIndex || 0));
     if (cm && (cm.kind === "image" || cm.kind === "video" || cm.kind === "audio")) return cm.kind;
   }
-  if (from.kind === "yue_gen" || from.kind === "breeze_gen" || from.kind === "suno_gen")
+  if (from.kind === "audio_to_midi")
+    return Number(fromIndex || 0) === 1 ? "text" : "midi";
+  if (from.kind === "proc_tts") {
+    const p = ttsPortSchemaOf(from).outputs[Number(fromIndex || 0)];
+    if (p && (p.kind === "video" || p.kind === "text" || p.kind === "audio")) return p.kind;
+    return "audio";
+  }
+  if (
+    from.kind === "yue_gen" ||
+    from.kind === "breeze_gen" ||
+    from.kind === "deepseek_tts" ||
+    from.kind === "suno_gen" ||
+    from.kind === "music_studio_gen" ||
+    from.kind === "audio_stem_sep" ||
+    from.kind === "audio_restore"
+  )
     return "audio";
   if (
     from.kind === "video_gen" ||
@@ -4462,12 +4640,13 @@ function inferMediaFromSource(from, fromIndex, consumer) {
     if (from.kind === "save_pdf") return "text";
     const m =
       typeof saveMediaKind === "function" ? saveMediaKind(from) : "text";
-    if (m === "image" || m === "audio" || m === "video") return m;
+    if (m === "image" || m === "audio" || m === "video" || m === "midi") return m;
     /* 文本保存：落盘路径上写死过可辨认后缀时也认（与 saveMediaCertain 同一口径） */
     const p = String(from.savedPath || from.savePath || "");
     if (/\.(png|jpe?g|webp|gif|bmp)$/i.test(p)) return "image";
     if (/\.(wav|flac|mp3)$/i.test(p)) return "audio";
     if (/\.mp4$/i.test(p)) return "video";
+    if (/\.(mid|midi)$/i.test(p)) return "midi";
     return "text";
   }
   if (from.kind === "split" || from.kind === "merge") {
@@ -4475,12 +4654,14 @@ function inferMediaFromSource(from, fromIndex, consumer) {
     if (v && v.kind === "image") return "image";
     if (v && v.kind === "audio") return "audio";
     if (v && v.kind === "video") return "video";
+    if (v && v.kind === "midi") return "midi";
   }
   /* 工具 / 函数节点与节点层（super 壳）：按真正接出来的那个端子取值 ——
      壳的每一颗对外输出端子对应壳内一条汇入线，取 0 号端子会把「壳的第 2 个输出是图」
      判成壳的第 1 个输出（下游图像端子因此收到文本）。普通节点仍只看 0 号端子（行为逐字不变）。 */
   const perPort =
     isFnToolNode(from) ||
+    isMultiOutMediaSource(from) ||
     (typeof isSuperLikeNode === "function" && isSuperLikeNode(from));
   const v = valueForInput(
     from,
@@ -4490,11 +4671,13 @@ function inferMediaFromSource(from, fromIndex, consumer) {
   if (v && v.kind === "image") return "image";
   if (v && v.kind === "audio") return "audio";
   if (v && v.kind === "video") return "video";
+  if (v && v.kind === "midi") return "midi";
   if (v && (v.kind === "text" || v.text)) {
     const t = String((v.path || v.text) || "").trim();
     if (/\.(mp4|webm|mov)$/i.test(t)) return "video";
     if (/\.(wav|flac|mp3)$/i.test(t)) return "audio";
     if (/\.(png|jpe?g|webp|gif|bmp)$/i.test(t)) return "image";
+    if (/\.(mid|midi)$/i.test(t)) return "midi";
   }
   return "text";
 }
@@ -4534,7 +4717,8 @@ function saveMediaKind(node) {
   if (node.kind === "save_pdf") return "pdf";
   if (node.boundFromId) {
     const g = nodeById(node.boundFromId);
-    if (g && g.kind === "yue_gen") return "audio";
+    if (g && (g.kind === "yue_gen" || g.kind === "music_studio_gen" || g.kind === "audio_stem_sep" || g.kind === "audio_restore")) return "audio";
+    if (g && g.kind === "audio_to_midi") return "midi";
     if (g && g.kind === "flux3klein_gen") return "image";
     if (g && g.kind === "qwenimage_gen") return "image";
     if (g && g.kind === "krea2_gen") return "image";
@@ -4558,6 +4742,7 @@ function saveMediaKind(node) {
     const p = String(node.savePath || node.savedPath || "");
     if (/\.png$/i.test(p)) return "image";
     if (/\.(wav|flac|mp3)$/i.test(p)) return "audio";
+    if (/\.(mid|midi)$/i.test(p)) return "midi";
     if (/\.mp4$/i.test(p)) return "video";
     return "text";
   }
@@ -4593,7 +4778,7 @@ function saveMediaCertain(node) {
   if (node.kind === "save_text" || node.kind === "save_image") return true;
   if (saveDataLinks(node).length > 0) return true;
   const p = String(node.savePath || node.savedPath || "").trim();
-  return /\.(ya?ml|md|markdown|txt|png|jpe?g|webp|bmp|gif|wav|flac|mp3|mp4|webm|mov)$/i.test(p);
+  return /\.(ya?ml|md|markdown|txt|json|png|jpe?g|webp|bmp|gif|wav|flac|mp3|mp4|webm|mov|mid|midi)$/i.test(p);
 }
 /** 节点卡「文件名」的读写口径（单一真源）：
     读 = savePath 的文件名部分去掉后缀（默认不带后缀）；写 = 只换文件名，目录沿用原路径。
@@ -5098,6 +5283,7 @@ function outputCount(n) {
   if (n.kind === "net_recv") return 2; /* 端口0=信息输出(数据) · 端口1=控制输出 */
   if (n.kind === "net_send") return 0; /* 发送无输出（末端） */
   /* DeepSeek 云端语音：端口0=内容输出(数据) · 端口1=控制输出（跑完触发下游控制目标） */
+  if (n.kind === "proc_tts") return ttsPortSchemaOf(n).outputs.length;
   if (n.kind === "deepseek_tts" || n.kind === "deepseek_asr" || n.kind === "suno_gen") return 2;
   /* MT 音频频谱分析：0=分析结果 JSON · 1=频谱图 PNG · 2=控制输出（分析完成后触发下游） */
   if (n.kind === "audio_spectrum") return 3;
@@ -5282,6 +5468,15 @@ function valueForSuperOutput(superNode, index, seen) {
 }
 /** 沿连线取值：源为节点层 / 素材节点时用该线真正接住的输出端子号，
  *  并以 consumer 区分内外通道；其余节点仍按批量条目下标（行为逐字不变） */
+function isMultiOutMediaSource(src) {
+  return !!(
+    src &&
+    (src.kind === "audio_stem_sep" ||
+      src.kind === "audio_to_midi" ||
+      src.kind === "moss_music" ||
+      src.kind === "audio_spectrum")
+  );
+}
 function valueFromWire(w, consumer, batchIdx, seen) {
   if (!w) return null;
   const src =
@@ -5293,6 +5488,7 @@ function valueFromWire(w, consumer, batchIdx, seen) {
     isSuperLikeNode(src) ||
     isItemPortSource(src) ||
     isFnToolNode(src) ||
+    isMultiOutMediaSource(src) ||
     /* 质检节点：0 号是报告（数据出），1 / 2 是控制出 —— 一律按线的 fromIndex 取，
        否则接在控制出上的线也会被当成 0 号口读回整份报告 JSON。 */
     (typeof isQaKindNode === "function" && isQaKindNode(src))
@@ -6372,6 +6568,8 @@ const PROVIDER_TYPE_LABELS = [
   ["image_stability", "图像 · Stability AI（v2beta core）"],
   ["image_mj", "图像 · Midjourney（自定义接口）"],
   ["video_happywan", "视频 · 千问 HappyWan（DashScope 原生接口）"],
+  ["video_bailian_mcp", "视频 · 阿里云百炼（官方 bl CLI · OAuth 免 Key）"],
+  ["video_minimax_mcp", "视频 · MiniMax 海螺（官方 mmx CLI · OAuth 免 Key）"],
   ["video_kling_mcp", "视频 · 可灵 AI（官方 MCP · OAuth 登录）"],
   ["video_libtv_mcp", "视频 · LibTV（哩布哩布 MCP · OAuth 登录）"],
   ["video_jimeng_mcp", "视频 · 即梦 AI（火山方舟 / 远程 MCP / 官方 CLI）"],
@@ -6381,6 +6579,14 @@ const PROVIDER_TYPE_LABELS = [
   ["video_updream_mcp", "视频 · Updream（B站官方 CLI / 远程 MCP）"],
   ["video_magi2", "视频 · MAGI-2（Sand.ai 音视频生成）"],
   ["video_custom", "视频 · 自定义视频 API（异步 / 同步 JSON）"],
+  ["tts_volc", "语音 · 火山引擎豆包语音大模型（Seed-TTS 2.0）"],
+  ["tts_minimax", "语音 · MiniMax 海螺语音 API（Speech-2.8）"],
+  ["tts_minimax_mcp", "语音 · MiniMax 海螺语音（MCP / 官方 t2a_v2）"],
+  ["tts_bailian", "语音 · 阿里云百炼（Qwen-TTS / CosyVoice）"],
+  ["tts_tencent", "语音 · 腾讯云语音合成大模型（TC3-HMAC）"],
+  ["tts_iflytek", "语音 · 科大讯飞星火超拟人语音（WebSocket）"],
+  ["tts_stepfun", "语音 · 阶跃星辰 Step-TTS（OpenAI 兼容）"],
+  ["tts_custom", "语音 · 自定义语音 API（/audio/speech）"],
   ["music_suno_mcp", "音乐 · Suno（官方 MCP · OAuth 登录）"],
 ];
 
@@ -7930,7 +8136,14 @@ function inPortIsControl(node, idx) {
   if (node.kind === "yue_gen") return i === 3;
   /* MOSS-Music：0=音频/视频 · 1=自由提问 · 2=控制输入 */
   if (node.kind === "moss_music") return i === 2;
+  if (node.kind === "music_studio_gen") return i === 4;
+  if (node.kind === "audio_stem_sep" || node.kind === "audio_restore" || node.kind === "audio_to_midi") return i === 1;
   if (node.kind === "breeze_gen") return i === 4; /* 端口4=控制输入 */
+  /* 云端语音生成：按当前模型/任务固定端子表动态决定控制口 */
+  if (node.kind === "proc_tts") {
+    const p = ttsPortSchemaOf(node).inputs[i];
+    return !!(p && p.kind === "control");
+  }
   /* DeepSeek 云端语音：0=内容输入（文本 / 音频）· 1=控制输入 */
   if (node.kind === "deepseek_tts" || node.kind === "deepseek_asr") return i === 1;
   /* Suno 音乐生成：0=歌词 · 1=风格 · 2=排除风格 · 3=曲名 · 4=控制输入 */
@@ -7986,11 +8199,16 @@ function remotionPortIsControl(node, idx) {
 }
 const IN_PORT_DATA_KINDS = {
   net_send: ["text", "control"],
-  yue_gen: ["text", "text", "text", "control"],
+  yue_gen: ["text", "text", null, "control"],
   /* MOSS-Music：0=音频/视频（任意路径）· 1=自由提问 · 2=控制输入 */
   moss_music: [null, "text", "control"],
+  music_studio_gen: ["text", "text", null, null, "control"],
+  audio_stem_sep: [null, "control"],
+  audio_restore: [null, "control"],
+  audio_to_midi: [null, "control"],
   /* DeepSeek 云端语音：合成 0=文本 · 1=控制；识别 0=音频 · 1=控制 */
   deepseek_tts: ["text", "control"],
+  proc_tts: ["text", "control"],
   deepseek_asr: ["audio", "control"],
   /* Suno 音乐生成：0=歌词 · 1=风格 · 2=排除风格 · 3=曲名 · 4=控制 */
   suno_gen: ["text", "text", "text", "text", "control"],
@@ -8067,6 +8285,10 @@ function inPortKindOf(node, idx) {
     const cm = comfyCustomInputMeta(node, i);
     return cm ? (cm.kind === "ctrl" ? "control" : cm.kind) : null;
   }
+  if (node.kind === "proc_tts") {
+    const p = ttsPortSchemaOf(node).inputs[i];
+    return p ? p.kind : null;
+  }
   const table = IN_PORT_DATA_KINDS[node.kind];
   if (table) return i < table.length ? table[i] : null;
   if (isVideoPostKind(node)) return i === 0 ? "control" : null;
@@ -8088,6 +8310,13 @@ function inPortMultiWireIndexes(node) {
       if (p && p.type === "image_list") out.push(idx + 1);
     });
     if (node.kind !== "video_gen") return out;
+  }
+  if (node.kind === "proc_tts") {
+    const idxs = [];
+    ttsPortSchemaOf(node).inputs.forEach((p, idx) => {
+      if (p && p.multiWire) idxs.push(idx);
+    });
+    return idxs;
   }
   if (node.kind === "flux3klein_gen") return [1];
   if (node.kind === "qwenimage_gen") return [1];
@@ -8112,10 +8341,15 @@ function hasFixedInPorts(n) {
     n.kind === "gate" ||
       /* 表单输入：固定 1 颗「引用」入端子 —— 断线不重排、端子号恒为 0 */
       n.kind === "input_form" ||
+      n.kind === "proc_tts" ||
       n.kind === "mutex" ||
       n.kind === "suno_gen" ||
       n.kind === "yue_gen" ||
       n.kind === "moss_music" ||
+      n.kind === "music_studio_gen" ||
+      n.kind === "audio_stem_sep" ||
+      n.kind === "audio_restore" ||
+      n.kind === "audio_to_midi" ||
       n.kind === "breeze_gen" ||
       n.kind === "infinitetalk_gen" ||
       n.kind === "soulxflashhead_gen" ||
@@ -8320,6 +8554,10 @@ function isTextSource(n) {
     n.kind === "suno_gen" ||
     n.kind === "yue_gen" ||
     n.kind === "moss_music" ||
+    n.kind === "music_studio_gen" ||
+    n.kind === "audio_stem_sep" ||
+    n.kind === "audio_restore" ||
+    n.kind === "audio_to_midi" ||
     n.kind === "breeze_gen" ||
     n.kind === "video_gen" ||
     n.kind === "proc_video" ||
@@ -9388,10 +9626,14 @@ function inputCount(node) {
   if (node.kind === "yue_gen") return 4;
   /* MOSS-Music：端口0=音频/视频 · 端口1=自由提问 · 端口2=控制输入（固定 3 颗） */
   if (node.kind === "moss_music") return 3;
+  if (node.kind === "music_studio_gen") return 5;
+  if (node.kind === "audio_stem_sep" || node.kind === "audio_restore" || node.kind === "audio_to_midi") return 2;
   if (node.kind === "breeze_gen") return 5;
   /* MT 音频频谱分析：**只有一颗**数据端子（音频或视频，视频只取音轨），不随连线增量；
      没有控制输入 —— 触发靠 ▶ / 上游数据流 / Agent 调用，避免第二颗端子破坏「单个输入」 */
   if (node.kind === "audio_spectrum") return 1;
+  /* 云端语音生成：按当前模型与任务模式固定输入端子数（断线不重排） */
+  if (node.kind === "proc_tts") return ttsPortSchemaOf(node).inputs.length;
   /* DeepSeek 云端语音：0=文本 / 音频 · 1=控制输入（固定 2 颗，不随连线增量） */
   if (node.kind === "deepseek_tts" || node.kind === "deepseek_asr") return 2;
   /* Suno 音乐生成：0=歌词 · 1=风格 · 2=排除风格 · 3=曲名 · 4=控制输入（固定 5 颗） */
@@ -9449,34 +9691,19 @@ function videoGenMode(node) {
 }
 function videoGenMaxImages(node) {
   if (videoGenMode(node) === "fl2va") return 2;
-  const raw =
-    node && node.refImgSlots != null
-      ? node.refImgSlots
-      : typeof S !== "undefined" && S && S.config && S.config.h3RefImgSlots != null
-        ? S.config.h3RefImgSlots
-        : 9;
+  const raw = node && node.refImgSlots != null ? node.refImgSlots : 9;
   const n = Number(raw);
   return Number.isFinite(n) ? Math.max(0, Math.min(20, Math.round(n))) : 9;
 }
 function videoGenMaxVideos(node) {
   if (videoGenMode(node) !== "r2v") return 0;
-  const raw =
-    node && node.refVidSlots != null
-      ? node.refVidSlots
-      : typeof S !== "undefined" && S && S.config && S.config.h3RefVidSlots != null
-        ? S.config.h3RefVidSlots
-        : 3;
+  const raw = node && node.refVidSlots != null ? node.refVidSlots : 3;
   const n = Number(raw);
   return Number.isFinite(n) ? Math.max(0, Math.min(6, Math.round(n))) : 3;
 }
 function videoGenMaxAudios(node) {
   if (videoGenMode(node) !== "r2v") return 0;
-  const raw =
-    node && node.refAudSlots != null
-      ? node.refAudSlots
-      : typeof S !== "undefined" && S && S.config && S.config.h3RefAudSlots != null
-        ? S.config.h3RefAudSlots
-        : 3;
+  const raw = node && node.refAudSlots != null ? node.refAudSlots : 3;
   const n = Number(raw);
   return Number.isFinite(n) ? Math.max(0, Math.min(6, Math.round(n))) : 3;
 }
@@ -9515,15 +9742,13 @@ function videoGenWfTextParam(node) {
 }
 function customWfInputCount(node) {
   const files = videoGenWfFileParams(node);
-  const clampCap = (nodeVal, cfgVal, hi, def) => {
-    const raw = nodeVal != null ? nodeVal : cfgVal;
-    const n = Number(raw);
-    return raw != null && Number.isFinite(n) ? Math.max(0, Math.min(hi, Math.round(n))) : def;
+  const clampCap = (nodeVal, hi, def) => {
+    const n = Number(nodeVal);
+    return nodeVal != null && Number.isFinite(n) ? Math.max(0, Math.min(hi, Math.round(n))) : def;
   };
-  const cfg = typeof S !== "undefined" && S && S.config ? S.config : null;
-  const capImg = clampCap(node && node.refImgSlots, cfg && cfg.h3RefImgSlots, 20, 9);
-  const capVid = clampCap(node && node.refVidSlots, cfg && cfg.h3RefVidSlots, 6, 3);
-  const capAud = clampCap(node && node.refAudSlots, cfg && cfg.h3RefAudSlots, 6, 3);
+  const capImg = clampCap(node && node.refImgSlots, 20, 9);
+  const capVid = clampCap(node && node.refVidSlots, 6, 3);
+  const capAud = clampCap(node && node.refAudSlots, 6, 3);
   const nImg = Math.min(capImg, files.filter((p) => p.type === "image").length);
   const nVid = Math.min(capVid, files.filter((p) => p.type === "video").length);
   const nAud = Math.min(capAud, files.filter((p) => p.type === "audio").length);
@@ -9712,6 +9937,12 @@ function minWFor(n) {
     /* MOSS-Music 音乐理解：预设 + 提问 + 长音频开关 + 后端面板 + 结果预览 */
     case "moss_music":
       return 360;
+    case "music_studio_gen":
+      return 380;
+    case "audio_stem_sep":
+    case "audio_restore":
+    case "audio_to_midi":
+      return 340;
     /* FLUX 3 Klein 图像生成：与音乐 / 语音节点同尺寸族（body 里有参数摘要 + 预览） */
     case "flux3klein_gen":
       return 340;
@@ -9732,6 +9963,7 @@ function minWFor(n) {
       return 340;
     /* DeepSeek 云端语音：正文框 / 转写预览 + 摘要 + 状态行 */
     case "deepseek_tts":
+    case "proc_tts":
     case "deepseek_asr":
       return 340;
     case "suno_gen":
@@ -9787,6 +10019,13 @@ function minHFor(n) {
     /* MOSS-Music：预设下拉 + 提问框 + 长音频 + 后端面板 + 结果预览 */
     case "moss_music":
       return 300;
+    case "music_studio_gen":
+      return 320;
+    case "audio_stem_sep":
+      return 260;
+    case "audio_restore":
+    case "audio_to_midi":
+      return 220;
     /* FLUX 3 Klein 图像生成：参数摘要 + 后端面板 + 图像预览，留够高度 */
     case "flux3klein_gen":
       return 240;
@@ -9805,6 +10044,7 @@ function minHFor(n) {
     case "breeze_gen":
       return 250;
     case "deepseek_tts":
+    case "proc_tts":
       return 260;
     case "suno_gen":
       return 280;
@@ -10021,6 +10261,10 @@ function nodeKindLabel(node) {
     global: "全局",
     yue_gen: "YuE2",
     moss_music: "MOSS-Music 音乐理解",
+    music_studio_gen: "本地音乐生成",
+    audio_stem_sep: "音频分轨分离",
+    audio_restore: "音质修复 · Apollo",
+    audio_to_midi: "音频转 MIDI",
     flux3klein_gen: "FLUX 3 Klein",
     qwenimage_gen: "Qwen Image 2.1",
     krea2_gen: "Krea 2",
@@ -10037,6 +10281,7 @@ function nodeKindLabel(node) {
     breeze_gen: "Breeze 语音",
     /* DeepSeek 云端语音（官方 API · 官方提供商固化，不可切换） */
     deepseek_tts: "DeepSeek 语音合成",
+    proc_tts: "语音生成",
     deepseek_asr: "DeepSeek 语音识别",
     suno_gen: "Suno 音乐生成",
     /* MT 音频频谱分析（本机 · 拍点 / 小节 / 频谱） */
@@ -10090,6 +10335,14 @@ function nodeKindPurposeKey(node) {
     yue_gen: "YuE2（音乐生成 · 风格提示词 + 歌词 → 整曲 · 可编辑 ABC 谱面）",
     moss_music:
       "MOSS-Music 音乐理解（本地音乐理解 · 音频 / 视频 → 时间戳歌词 / 曲式与和弦 / 情绪标签 / 自由提问）",
+    music_studio_gen:
+      "本地音乐生成（ACE Music V1 Flash / ACE-Step 1.5 / YuE2 · 本地引擎）",
+    audio_stem_sep:
+      "音频分轨分离（HT-Demucs 6 轨 / DeFormer / BS-RoFormer SW · 输出人声/伴奏/鼓/贝斯/吉他/钢琴/其他）",
+    audio_restore:
+      "音质修复 · Apollo（44.1kHz 去除 MP3 压缩失真 · 低显存分窗修复）",
+    audio_to_midi:
+      "音频转 MIDI · MuScriptor（多乐器扒谱 · 输出 .mid 与摘要 JSON）",
     flux3klein_gen:
       "FLUX 3 Image Klein（本地图像生成 · 5.6B 蒸馏 · INT8 / BF16 · 提示词 / 多参考图编辑 / 蒙版重绘 / 透明背景）",
     qwenimage_gen:
@@ -10111,6 +10364,8 @@ function nodeKindPurposeKey(node) {
       "Breeze 语音生成（文本转语音 · Breeze TTS 2 · 音色克隆 / 设计 / 导演）",
     deepseek_tts:
       "DeepSeek 语音合成（云端 · 官方 TTS · stella / tide 双音色 · 整段或流式 · 10000 计费字符上限自动分段）",
+    proc_tts:
+      "语音生成（云端服务商 · 火山豆包 / MiniMax API&MCP / 百炼 CosyVoice / 腾讯云 / 科大讯飞 / 阶跃星辰 / 自定义）",
     suno_gen:
       "Suno 音乐生成（官方远程 MCP · OAuth 2.1 + Suno 专用代理 · 支持先试听再采纳 MP3/WAV）",
     deepseek_asr:
@@ -12943,6 +13198,9 @@ function mediaKindOfPath(p) {
   if (VIDEO_FILE_EXTS.indexOf(e) >= 0) return "video";
   return "";
 }
+function isMidiPath(p) {
+  return /\.(mid|midi)$/i.test(String(p || "").trim());
+}
 /* 拖文件进画布时用的图像清单：只列 Chromium <img> 能直接显示的格式
    （tiff / heic 等不进图像节点，落到「其他」→ 执行节点，避免建出一个瞎图） */
 const IMAGE_FILE_EXTS = [
@@ -14124,6 +14382,42 @@ function execIconSvg(key) {
 function execColorOf(node) {
   const c = node && node.execColor;
   return typeof c === "string" && /^#[0-9a-fA-F]{6}$/.test(c) ? c : "";
+}
+/* 编辑按钮型节点（应用节点 / 执行节点）的居中标题与简要描述 */
+async function editBtnNodeMetaDialog(node) {
+  if (!node || (node.kind !== "appnode" && node.kind !== "execute")) return;
+  const fallbackDesc =
+    node.kind === "appnode" ? String(node.appDesc || "").trim() : "";
+  const res = await mtDialogForm({
+    title: I18n.t("编辑标题与描述"),
+    fields: [
+      {
+        key: "title",
+        label: I18n.t("标题"),
+        value: String(node.title || (node.kind === "appnode" ? node.appTitle || "" : "") || ""),
+        placeholder: node.kind === "appnode" ? I18n.t("应用") : I18n.t("执行"),
+      },
+      {
+        key: "desc",
+        label: I18n.t("简要描述"),
+        type: "textarea",
+        rows: 2,
+        value: String(node.desc || ""),
+        placeholder:
+          fallbackDesc ||
+          (node.kind === "appnode"
+            ? I18n.t("点击弹出独立窗口")
+            : I18n.t("点击一键启动")),
+      },
+    ],
+    okText: I18n.t("保存"),
+  });
+  if (!res) return;
+  pushHistory();
+  node.title = String(res.title || "").trim() || (node.kind === "appnode" ? node.appTitle || I18n.t("应用") : I18n.t("执行"));
+  node.desc = String(res.desc || "").trim();
+  scheduleSave(true);
+  renderCanvas();
 }
 /* 执行绑定文件：独立进程启动（win32 走 cmd /c start → 新控制台 + 新进程组，
    不随 MTNode 主程序退出而关闭）；旧版 preload 无 detached 通道时回退 shellOpenPath */
@@ -16393,6 +16687,10 @@ function refInputIdxFor(node, src, batchIdx, viaWire) {
 }
 
 function refCandidates(node) {
+  /* 虚拟宿主扩展点（如导演台打开的视频提示词编辑器，注入素材引用候选） */
+  if (node && typeof node.__mtGetRefCandidates === "function") {
+    try { return node.__mtGetRefCandidates() || []; } catch (_) {}
+  }
   /* 已连接输入 + 全局节点广播的来源（处理节点可 @ 引用） */
   const out = [];
   const seen = new Set();
@@ -16597,7 +16895,9 @@ function valueForInput(src, idx, consumer, seen) {
      （纯文本，不给 file:/// URL —— 下游拿它去调工具 / 读盘）。没有路径 → null。 */
   if (src.kind === "input_any") {
     const p = String(src.anyFile || "").trim();
-    return p ? { kind: "text", text: p } : null;
+    if (!p) return null;
+    if (isMidiPath(p)) return { kind: "midi", path: p, url: mediaFileUrlOf(p), text: p };
+    return { kind: "text", text: p };
   }
   /* 素材节点：同样是静态源，只是「一个端子 = 素材库里的一条内容」——
      第 idx 出 ↔ 第 idx 条，值按条目类型给（见 assetItemValueOf）。 */
@@ -16640,6 +16940,29 @@ function valueForInput(src, idx, consumer, seen) {
       return po[key] || null;
     return r && r.output ? r.output : null;
   }
+  if (src.kind === "audio_stem_sep") {
+    const r = selResult(src);
+    const o = (r && r.output) || src.output || null;
+    if (!o) return null;
+    const keys = typeof STEM_SEP_PORT_KEYS !== "undefined" ? STEM_SEP_PORT_KEYS : ["vocals", "accompaniment", "drums", "bass", "guitar", "piano", "other"];
+    const k = keys[Number(idx) || 0] || "vocals";
+    const p = (o.stems && o.stems[k]) || (Number(idx) === 0 ? o.path : "");
+    return p ? { kind: "audio", path: String(p), url: mediaFileUrlOf(p), text: String(p) } : null;
+  }
+  if (src.kind === "audio_to_midi") {
+    const r = selResult(src);
+    const o = (r && r.output) || src.output || null;
+    if (!o) return null;
+    if (Number(idx) === 1) return { kind: "text", text: String(o.json || "") };
+    const p = String(o.path || o.text || "").trim();
+    return p ? { kind: "midi", path: p, url: mediaFileUrlOf(p), text: p } : null;
+  }
+  if (src.kind === "music_studio_gen" || src.kind === "audio_restore") {
+    const r = selResult(src);
+    const o = (r && r.output) || src.output || null;
+    if (!o || !o.path) return null;
+    return { kind: "audio", path: String(o.path), url: mediaFileUrlOf(o.path), text: String(o.path) };
+  }
   /* MOSS-Music：0=结果文本 · 1=JSON 文本 · 2=md 产物路径（三颗都是文本值） */
   if (src.kind === "moss_music") {
     const r = selResult(src);
@@ -16666,6 +16989,39 @@ function valueForInput(src, idx, consumer, seen) {
     if (Number(idx || 0) > 1) return null;
     return text ? { kind: "text", text } : null;
   }
+  if (src.kind === "proc_tts") {
+    const r = selResult(src);
+    const outObj = (r && r.output) || src.output || {};
+    const oi = Math.max(0, Number(idx) || 0);
+    const pDef = ttsPortSchemaOf(src).outputs[oi];
+    const role = (pDef && pDef.role) || "audio";
+    if (role === "video") {
+      const vp = String(outObj.videoPath || "").trim();
+      return vp ? { kind: "video", path: vp, url: mediaFileUrlOf(vp), text: vp } : null;
+    }
+    if (role === "subtitles" || role === "source_subtitles") {
+      const rawSub = role === "source_subtitles" ? outObj.sourceSubtitles : outObj.subtitles;
+      if (!rawSub) return null;
+      const txt = typeof rawSub === "string" ? rawSub : JSON.stringify(rawSub, null, 2);
+      return txt ? { kind: "text", text: txt } : null;
+    }
+    if (role.startsWith("track_")) {
+      const ti = Number(role.slice(6)) || 0;
+      const tracks = Array.isArray(outObj.tracks) ? outObj.tracks : [];
+      const tk = tracks[ti];
+      const tp = tk && (tk.path || tk.url)
+        ? String(tk.path || tk.url)
+        : (ti === 0 ? String(outObj.path || outObj.audio || mediaGenProducedPath(src) || "") : "");
+      if (!tp) return null;
+      return { kind: "audio", path: tp, url: tk && tk.url && !tk.path ? tk.url : mediaFileUrlOf(tp), text: tp };
+    }
+    const p =
+      String(outObj.audio || outObj.path || "") ||
+      mediaGenProducedPath(src) ||
+      "";
+    if (!p) return null;
+    return { kind: "audio", path: p, url: mediaFileUrlOf(p), text: p };
+  }
   if (
     src.kind === "yue_gen" ||
     src.kind === "breeze_gen" ||
@@ -16677,7 +17033,8 @@ function valueForInput(src, idx, consumer, seen) {
        与卡片预览（能播哪个文件）同一口径，否则复制出来的节点会出现
        「卡片上有音频、端子给空」，层内音频节点就一直等待上游。 */
     const p =
-      (r && r.output && (r.output.path || r.output.text)) ||
+      (r && r.output && (r.output.path || r.output.audio || r.output.text)) ||
+      (src.output && (src.output.path || src.output.audio)) ||
       mediaGenProducedPath(src) ||
       "";
     if (!p) return null;
@@ -16746,7 +17103,8 @@ function valueForInput(src, idx, consumer, seen) {
   ) {
     const r = selResult(src);
     const p =
-      (r && r.output && (r.output.path || r.output.text)) ||
+      (r && r.output && (r.output.path || r.output.audio || r.output.text)) ||
+      (src.output && (src.output.path || src.output.audio)) ||
       mediaGenProducedPath(src) ||
       "";
     if (!p) return null;
@@ -16850,7 +17208,7 @@ function saveNodeOutputValue(node, seen) {
       ? { kind: "text", text: saved || lastSavedFilePath(node) }
       : saveUpstreamValue(node, guard);
   const media = saveMediaKind(node);
-  if (media === "image" || media === "audio" || media === "video") {
+  if (media === "image" || media === "audio" || media === "video" || media === "midi") {
     const p = lastSavedFilePath(node);
     if (!p) return saveUpstreamValue(node, guard);
     if (media === "image") return { kind: "image", path: p };
@@ -16869,7 +17227,7 @@ function inboundWire(n) {
 function wireSourceIndex(w, fallbackIdx) {
   const src = w && nodeById(w.from);
   /* 素材节点的端子号 = 内容条目号：继承链穿过它时也要按端子号取那一条 */
-  if (src && (isSuperLikeNode(src) || isItemPortSource(src)))
+  if (src && (isSuperLikeNode(src) || isItemPortSource(src) || isMultiOutMediaSource(src)))
     return Number(w.fromIndex || 0);
   /* 函数节点（多输出分发）：端子号 = 数据线的 fromIndex —— valueForInput 的 function 分支 */
   if (src && src.kind === "function") return Number(w.fromIndex || 0);
@@ -17446,8 +17804,26 @@ function displayValueOf(src, consumer) {
     return { text: String(v.text || ""), title: src.title };
   }
   /* DeepSeek 云端语音：合成出音频（显示文件路径）· 识别出文本（显示正文） */
-  if (src.kind === "deepseek_tts" || src.kind === "suno_gen") {
+  if (src.kind === "deepseek_tts" || src.kind === "proc_tts" || src.kind === "suno_gen") {
     const v = valueForInput(src, 0, consumer || null);
+    if (!v) return null;
+    const t = String(v.path || v.text || "");
+    return t ? { text: t, title: src.title } : null;
+  }
+  if (
+    src.kind === "music_studio_gen" ||
+    src.kind === "audio_stem_sep" ||
+    src.kind === "audio_restore" ||
+    src.kind === "audio_to_midi"
+  ) {
+    let idx = 0;
+    if (consumer && (src.kind === "audio_stem_sep" || src.kind === "audio_to_midi")) {
+      const link = (S.wf.wires || []).find(
+        (x) => !x.rel && !x.ctrl && x.from === src.id && x.to === consumer.id,
+      );
+      if (link) idx = Math.max(0, Number(link.fromIndex) || 0);
+    }
+    const v = valueForInput(src, idx, consumer || null);
     if (!v) return null;
     const t = String(v.path || v.text || "");
     return t ? { text: t, title: src.title } : null;
@@ -17641,7 +18017,7 @@ function inputValuesFor(node, idx) {
       nodeById(w.from);
     /* 节点层与素材节点：该线接住的端子号 = 条目号（拿批量下标去取会串到别的条目） */
     const fromIdx =
-      src && (isSuperLikeNode(src) || isItemPortSource(src))
+      src && (isSuperLikeNode(src) || isItemPortSource(src) || isMultiOutMediaSource(src))
         ? Number(w.fromIndex || 0)
         : idx;
     return {
@@ -21857,10 +22233,12 @@ function canvasCreateMenuGroups(pt) {
         ctxSubmenu(I18n.t("文本生成"), "proc_text", "proc", [
           ctxKindItem("proc_text", I18n.t("文本处理（LLM）"), () =>
             addNode("proc_text", pt.x, pt.y),
+            { subGroup: "文本" },
           ),
           /* 二级节点：PDF 生成 —— 把上游文本排版成 PDF 落盘（保存节点配色 / 保存族执行口径） */
           ctxKindItem("save_pdf", I18n.t("PDF生成（文本排版成 PDF · 支持公式）"), () =>
             addNode("save_pdf", pt.x, pt.y),
+            { subGroup: "导出" },
           ),
         ]),
         /* 图像生成：云端图像生成（proc_image）与本地图像生成（FLUX 3 Klein）收成二级菜单，
@@ -21868,36 +22246,42 @@ function canvasCreateMenuGroups(pt) {
         ctxSubmenu(I18n.t("图像生成"), "proc_image", "proc-img", ctxDropVramHidden([
           ctxKindItem("proc_image", I18n.t("图像生成（云端服务商）"), () =>
             addNode("proc_image", pt.x, pt.y),
+            { subGroup: "云端" },
           ),
           /* FLUX 3 Image Klein：INT8 起 8G 显存，不做门槛隐藏 */
           ctxKindItem(
             "flux3klein_gen",
             I18n.t("FLUX 3 Image Klein（本地图像生成 · INT8 / BF16）"),
             () => addNode("flux3klein_gen", pt.x, pt.y),
+            { subGroup: "本地" },
           ),
           /* Qwen Image 2.1：INT8 起 8G 显存，不做门槛隐藏 */
           ctxKindItem(
             "qwenimage_gen",
             I18n.t("Qwen Image 2.1（本地图像生成 · INT8 / Turbo INT8）"),
             () => addNode("qwenimage_gen", pt.x, pt.y),
+            { subGroup: "本地" },
           ),
           /* Krea 2：多 LoRA 堆叠 + 四档工作流，12G 显存起（显存不足但算力共享仍留入口） */
           ctxKindItem(
             "krea2_gen",
             I18n.t("Krea 2（本地图像生成 · 多 LoRA / Hires / 参考引导）"),
             () => addNode("krea2_gen", pt.x, pt.y),
+            { subGroup: "本地" },
           ),
           /* MOSS Image：SFT / Hires+TSR / Pro-TSR / 多图 Edit + 多 LoRA，12G 显存起（算力共享仍留入口） */
           ctxKindItem(
             "mossimage_gen",
             I18n.t("MOSS Image（本地图像生成 · SFT / TSR 精修 / 多图编辑）"),
             () => addNode("mossimage_gen", pt.x, pt.y),
+            { subGroup: "本地" },
           ),
           /* SeedVR2 超分辨率节点：单图超分至 4K（3B INT8 默认 / 7B Sharp INT8 可选，支持算力共享） */
           ctxKindItem(
             "image_upscale",
             I18n.t("超分辨率节点（SeedVR2 单图超分 · 支持至 4K）"),
             () => addNode("image_upscale", pt.x, pt.y),
+            { subGroup: "后处理" },
           ),
         ])),
         /* 音频 / 视频生成：各自收进一个一级子菜单，成员按后端命名
@@ -21908,6 +22292,7 @@ function canvasCreateMenuGroups(pt) {
             "proc_video",
             I18n.t("视频生成（云端服务商 · HappyWan / 可灵 AI MCP / MAGI-2）"),
             () => addNode("proc_video", pt.x, pt.y),
+            { subGroup: "生成" },
           ),
           /* Minimax H3 本地视频生成：显存档不够（未装 + <16G）时由 ctxDropVramHidden 收掉；
              超分 / 补帧 / Remotion 不参与显存门槛，过滤器原样放行。 */
@@ -21915,12 +22300,14 @@ function canvasCreateMenuGroups(pt) {
             "video_gen",
             I18n.t("Minimax H3（视频生成 · 文本 / 图像 / 音频 / 视频）"),
             () => addNode("video_gen", pt.x, pt.y),
+            { subGroup: "生成" },
           ),
           /* InfiniteTalk 数字人：人物图 / 源视频 + 语音 → 口型同步 mp4（独立 ComfyUI 后端） */
           ctxKindItem(
             "infinitetalk_gen",
             I18n.t("InfiniteTalk 数字人（人物图或源视频 + 语音 → 口型同步视频）"),
             () => addNode("infinitetalk_gen", pt.x, pt.y),
+            { subGroup: "数字人" },
           ),
           /* SoulX-FlashHead Lite 实时数字人：人物图 + 语音 → 512×512@25fps 口型同步 mp4
              （自带 Python 服务，执行时自动启停；不设显存门槛，与上面的 InfiniteTalk 同口径） */
@@ -21928,17 +22315,20 @@ function canvasCreateMenuGroups(pt) {
             "soulxflashhead_gen",
             I18n.t("SoulX 实时数字人（人物图 + 语音 → 512×512 @25fps 口型同步视频）"),
             () => addNode("soulxflashhead_gen", pt.x, pt.y),
+            { subGroup: "数字人" },
           ),
           /* 独立后处理：超分 / 补帧不再跟着 H3 一起跑，按需单独建节点 */
           ctxKindItem(
             "video_upscale",
             I18n.t("视频超分（Real-ESRGAN x4 / x2 超分 · 独立后处理）"),
             () => addNode("video_upscale", pt.x, pt.y),
+            { subGroup: "后处理" },
           ),
           ctxKindItem(
             "video_interp",
             I18n.t("视频补帧（RIFE 补帧 · 独立后处理）"),
             () => addNode("video_interp", pt.x, pt.y),
+            { subGroup: "后处理" },
           ),
           /* Remotion 插件节点：仅当已安装「remotion」应用插件时显示 */
           ...(appPluginInstalled("remotion")
@@ -21947,50 +22337,74 @@ function canvasCreateMenuGroups(pt) {
                   "remotion",
                   I18n.t("Remotion 视频（React 动效合成）"),
                   () => addNode("remotion", pt.x, pt.y),
+                  { subGroup: "后处理" },
                 ),
               ]
             : []),
         ])),
-        ctxSubmenu(I18n.t("音频生成"), "yue_gen", "music", ctxDropVramHidden([
-          /* YuE2 / MOSS-Music / Breeze / 频谱 / 云端语音：显存档不够（未装 + 低于门槛）时由 ctxDropVramHidden 收掉 */
+        ctxSubmenu(I18n.t("音频生成"), "music_studio_gen", "music", ctxDropVramHidden([
+          /* ── 音乐 ── */
           ctxKindItem(
-            "yue_gen",
-            I18n.t("YuE2（歌词→整曲 · 可编辑谱面）"),
-            () => addNode("yue_gen", pt.x, pt.y),
+            "music_studio_gen",
+            I18n.t("本地音乐生成（ACE Flash / ACE-Step 1.5 / YuE2 · 本地引擎）"),
+            () => addNode("music_studio_gen", pt.x, pt.y),
+            { subGroup: "音乐" },
           ),
-          /* MOSS-Music：音频 / 视频 → 逐句歌词、曲式与和弦、情绪标签、自由提问（本地 24G 后端） */
+          ctxKindItem(
+            "suno_gen",
+            I18n.t("Suno 音乐生成（Suno MCP · 类 Suno Web 体验）"),
+            () => addNode("suno_gen", pt.x, pt.y),
+            { subGroup: "音乐" },
+          ),
+          /* ── 音频处理 ── */
           ctxKindItem(
             "moss_music",
             I18n.t("MOSS-Music 音乐理解（本地 · 歌词 / 曲式 / 情绪 / 提问）"),
             () => addNode("moss_music", pt.x, pt.y),
+            { subGroup: "音频处理" },
           ),
           ctxKindItem(
-            "breeze_gen",
-            I18n.t("Breeze 语音生成（文本转语音 · Breeze TTS 2）"),
-            () => addNode("breeze_gen", pt.x, pt.y),
+            "audio_stem_sep",
+            I18n.t("音频分轨分离（HT-Demucs 6 轨 / DeFormer / BS-RoFormer）"),
+            () => addNode("audio_stem_sep", pt.x, pt.y),
+            { subGroup: "音频处理" },
           ),
-          /* MT 音频频谱分析：音频 / 视频 → 拍点 / BPM / 小节 / 频谱（本机 numpy 后端，首次自动准备） */
           ctxKindItem(
-            "audio_spectrum",
-            I18n.t("MT 音频频谱分析（拍点 / BPM / 小节 / 热力图频谱 · JSON 给 Agent）"),
-            () => addNode("audio_spectrum", pt.x, pt.y),
+            "audio_restore",
+            I18n.t("音质修复 · Apollo（44.1kHz MP3 失真修复）"),
+            () => addNode("audio_restore", pt.x, pt.y),
+            { subGroup: "音频处理" },
           ),
-          /* DeepSeek 云端语音：官方 API（TTS stella / tide 双音色 · ASR 语种自动）。
-             云端节点不参与显存门槛，所以没有 vramKind。 */
           ctxKindItem(
-            "suno_gen",
-            I18n.t("音乐生成（Suno MCP · 类 Suno Web 体验）"),
-            () => addNode("suno_gen", pt.x, pt.y),
+            "audio_to_midi",
+            I18n.t("音频转 MIDI · MuScriptor（多乐器扒谱）"),
+            () => addNode("audio_to_midi", pt.x, pt.y),
+            { subGroup: "音频处理" },
+          ),
+          /* ── 语音 ── */
+          ctxKindItem(
+            "proc_tts",
+            I18n.t("语音生成（云端 · 火山豆包 / MiniMax / 百炼 / 腾讯 / 讯飞 / 阶跃）"),
+            () => addNode("proc_tts", pt.x, pt.y),
+            { subGroup: "语音" },
           ),
           ctxKindItem(
             "deepseek_tts",
             I18n.t("DeepSeek 语音合成（云端 · 官方 API · stella / tide）"),
             () => addNode("deepseek_tts", pt.x, pt.y),
+            { subGroup: "语音" },
+          ),
+          ctxKindItem(
+            "breeze_gen",
+            I18n.t("Breeze 语音生成（文本转语音 · Breeze TTS 2）"),
+            () => addNode("breeze_gen", pt.x, pt.y),
+            { subGroup: "语音" },
           ),
           ctxKindItem(
             "deepseek_asr",
             I18n.t("DeepSeek 语音识别（云端 · 官方 API · 语种自动）"),
             () => addNode("deepseek_asr", pt.x, pt.y),
+            { subGroup: "语音" },
           ),
         ])),
       ],
@@ -22103,7 +22517,7 @@ function canvasCreateMenuGroups(pt) {
                   devStatus: "pending",
                   title: I18n.t("功能块"),
                 }),
-              { iconKey: "dev", iconCls: "dev" },
+              { iconKey: "dev", iconCls: "dev", subGroup: "结构" },
             ),
             ctxKindItem(
               "super",
@@ -22115,7 +22529,7 @@ function canvasCreateMenuGroups(pt) {
                   devStatus: "pending",
                   title: I18n.t("文件"),
                 }),
-              { iconKey: "dev", iconCls: "dk-file" },
+              { iconKey: "dev", iconCls: "dk-file", subGroup: "结构" },
             ),
             ctxKindItem(
               "super",
@@ -22127,7 +22541,7 @@ function canvasCreateMenuGroups(pt) {
                   devStatus: "pending",
                   title: I18n.t("类"),
                 }),
-              { iconKey: "dev", iconCls: "dk-class" },
+              { iconKey: "dev", iconCls: "dk-class", subGroup: "类图" },
             ),
             ctxKindItem(
               "super",
@@ -22139,7 +22553,7 @@ function canvasCreateMenuGroups(pt) {
                   devStatus: "pending",
                   title: I18n.t("接口"),
                 }),
-              { iconKey: "dev", iconCls: "dk-interface" },
+              { iconKey: "dev", iconCls: "dk-interface", subGroup: "类图" },
             ),
             ctxKindItem(
               "super",
@@ -22151,12 +22565,13 @@ function canvasCreateMenuGroups(pt) {
                   devStatus: "pending",
                   title: I18n.t("枚举"),
                 }),
-              { iconKey: "dev", iconCls: "dk-enum" },
+              { iconKey: "dev", iconCls: "dk-enum", subGroup: "类图" },
             ),
             ctxKindItem(
               "execute",
               I18n.t("执行（绑定 .exe / .bat / 任意文件 · 双击运行）"),
               () => addNode("execute", pt.x, pt.y),
+              { subGroup: "运行" },
             ),
           ],
         },
@@ -22167,36 +22582,47 @@ function canvasCreateMenuGroups(pt) {
           submenu: [
             ctxKindItem("control", I18n.t("执行 / 清空"), () =>
               addNode("control", pt.x, pt.y),
+              { subGroup: "触发" },
             ),
             ctxKindItem("wait_file", I18n.t("需求等待（监视文件）"), () =>
               addNode("wait_file", pt.x, pt.y),
+              { subGroup: "触发" },
             ),
             ctxKindItem("timer", I18n.t("定时触发器（计划 / Cron）"), () =>
               addNode("timer", pt.x, pt.y),
+              { subGroup: "触发" },
             ),
             ctxKindItem("delayer", I18n.t("延时器（等待后继续）"), () =>
               addNode("delayer", pt.x, pt.y),
+              { subGroup: "触发" },
             ),
             ctxKindItem("popup", I18n.t("弹窗（触发时弹出 · 可填文字内容）"), () =>
               addNode("popup", pt.x, pt.y),
+              { subGroup: "触发" },
             ),
             ctxKindItem("sequencer", I18n.t("序列器（按序多路）"), () =>
               addNode("sequencer", pt.x, pt.y),
+              { subGroup: "编排" },
             ),
             ctxKindItem("gate", I18n.t("闸门（全部到达才放行）"), () =>
               addNode("gate", pt.x, pt.y),
+              { subGroup: "编排" },
             ),
             ctxKindItem("splitter", I18n.t("分发（并行多路）"), () =>
               addNode("splitter", pt.x, pt.y),
+              { subGroup: "编排" },
             ),
             ctxKindItem("counter", I18n.t("计数（每 N 次放行）"), () =>
               addNode("counter", pt.x, pt.y),
+              { subGroup: "编排" },
             ),
             ctxKindItem("mutex", I18n.t("互斥（多入选一）"), () =>
               addNode("mutex", pt.x, pt.y),
+              { subGroup: "编排" },
             ),
             ctxKindItem("judge", I18n.t("判断（是 / 否）"), () =>
               addNode("judge", pt.x, pt.y),
+              { subGroup: "分支" },
             ),
           ],
         },
@@ -22211,11 +22637,13 @@ function canvasCreateMenuGroups(pt) {
               "tool",
               I18n.t("工具（Agent 可调用 · 入参出参端子）"),
               () => addNode("tool", pt.x, pt.y),
+              { subGroup: "计算" },
             ),
             ctxKindItem(
               "function",
               I18n.t("函数（JS 计算 · 自定义入参出参）"),
               () => addNode("function", pt.x, pt.y),
+              { subGroup: "计算" },
             ),
             ctxKindItem(
               "net_recv",
@@ -22225,6 +22653,7 @@ function canvasCreateMenuGroups(pt) {
                   netChannel: nextNetChannel(),
                   netProto: "tcp",
                 }),
+              { subGroup: "网络" },
             ),
             ctxKindItem(
               "net_send",
@@ -22234,6 +22663,7 @@ function canvasCreateMenuGroups(pt) {
                   netChannel: nextNetChannel(),
                   netProto: "tcp",
                 }),
+              { subGroup: "网络" },
             ),
           ],
         },
@@ -22974,6 +23404,7 @@ function bindCanvas() {
       /* 松手才吸附：拖动中节点 1:1 跟手，落定这一下把自由坐标一次取整到网格
          （壳内子节点的本地坐标由下面的 finalizeNodeDragNest 按取整后的 curWorld 重算） */
       if (wasMoved) {
+        S._lastNodeDragMovedAt = Date.now();
         snapDroppedNodes(dragIds, curWorld);
         for (const id of Object.keys(d.origMarks || {})) {
           const m = markById(id);
@@ -23485,12 +23916,14 @@ function bindCanvas() {
     /* Ctrl+C / Ctrl+V 已在上方（inField 早退之前）判定并消费，这里不再重复处理。
        Ctrl+D 同理也在上面（点选节点后焦点在正文框里时仍要能复制）。 */
     if (mod && key === "z") {
+      if (typeof S !== "undefined" && S && S.view === "director") return;
       ev.preventDefault();
       if (ev.shiftKey) redo();
       else undo();
       return;
     }
     if (mod && key === "y") {
+      if (typeof S !== "undefined" && S && S.view === "director") return;
       ev.preventDefault();
       redo();
       return;
@@ -23643,7 +24076,19 @@ function appendCtxItem(parent, it) {
     b.appendChild(caret);
     const sub = document.createElement("div");
     sub.className = "ctx-sub";
-    for (const child of it.submenu) appendCtxItem(sub, child);
+    let prevGroup = "";
+    for (const child of it.submenu) {
+      if (!child) continue;
+      const g = String(child.subGroup || "");
+      if (prevGroup && g && g !== prevGroup) {
+        const sep = document.createElement("div");
+        sep.className = "ctx-sep";
+        sep.title = I18n.t(g);
+        sub.appendChild(sep);
+      }
+      if (g) prevGroup = g;
+      appendCtxItem(sub, child);
+    }
     const CTX_SUB_LINGER_MS = 320;
     const clearFlyHide = () => {
       if (fly._ctxHideTimer) {
@@ -23763,6 +24208,7 @@ function ctxKindItem(kind, label, run, extra) {
     kind: k,
     iconKey: extra.iconKey || nodeKindIconKey(dummy),
     iconCls: extra.iconCls || nodeKindIconCls(dummy),
+    subGroup: extra.subGroup || "",
     cloudOnly: nodeKindCloudOnlyByVram(k),
     run,
   };
@@ -23820,12 +24266,14 @@ const WIRE_DROP_TARGETS = [
   { kind: "qa_text", g: "质检节点" },
   { kind: "qa_audio", g: "质检节点" },
   { kind: "qa_file", g: "质检节点" },
-  { kind: "yue_gen", g: "处理节点", vramKind: "yue_gen" },
+  { kind: "music_studio_gen", g: "处理节点" },
   { kind: "moss_music", g: "处理节点", vramKind: "moss_music" },
-  /* MT 音频频谱分析：纯 CPU（numpy FFT），不挂 vramKind、不进媒体生成锁 */
-  { kind: "audio_spectrum", g: "处理节点" },
+  { kind: "audio_stem_sep", g: "处理节点" },
+  { kind: "audio_restore", g: "处理节点" },
+  { kind: "audio_to_midi", g: "处理节点" },
   { kind: "breeze_gen", g: "处理节点" },
   /* DeepSeek 云端语音：官方提供商固化，不挂 vramKind（云端不吃显存门槛） */
+  { kind: "proc_tts", g: "处理节点" },
   { kind: "deepseek_tts", g: "处理节点" },
   { kind: "suno_gen", g: "处理节点" },
   { kind: "deepseek_asr", g: "处理节点" },
@@ -24608,6 +25056,12 @@ function assignDefaultProvider(node) {
       node.providerId = prov.id;
       node.model = modelsOfKind(S.config, prov, "video")[0] || "";
     }
+  } else if (node.kind === "proc_tts") {
+    const prov = apiProvidersForKind("proc_tts")[0];
+    if (prov) {
+      node.providerId = prov.id;
+      node.model = modelsOfKind(S.config, prov, "tts")[0] || "";
+    }
   }
 }
 
@@ -24827,9 +25281,10 @@ async function createNodesFromDroppedFiles(files, pt) {
     /* PDF 单独成类：拖入后**不做任何解析**，原样保留原文件，建成普通「文件节点」
        （input_any）—— 纯文本节点会把排版 / 表格 / 图片全丢掉，见下方建节点分支。 */
     const isPdf = typeof pdfIsPdfPath === "function" && pdfIsPdfPath(p);
+    const isMidi = isMidiPath(p);
     items.push({
       path: p,
-      kind: isPdf ? "pdf" : classifyDropFile(p),
+      kind: isPdf ? "pdf" : isMidi ? "midi" : classifyDropFile(p),
       name: fileName(p),
     });
   }
@@ -24865,7 +25320,7 @@ async function createNodesFromDroppedFiles(files, pt) {
     }
   }
   const cols = items.length <= 2 ? items.length : items.length <= 6 ? 3 : 4;
-  const count = { image: 0, text: 0, audio: 0, video: 0, pdf: 0, other: 0 };
+  const count = { image: 0, text: 0, audio: 0, video: 0, pdf: 0, midi: 0, other: 0 };
   let truncated = 0;
   pushHistory();
   const created = [];
@@ -24883,14 +25338,14 @@ async function createNodesFromDroppedFiles(files, pt) {
         node.title = uniqueNodeTitle(dropNodeTitle(it.path, false));
         count.image++;
       }
-    } else if (it.kind === "pdf") {
+    } else if (it.kind === "pdf" || it.kind === "midi") {
       /* 普通「文件节点」（input_any）：只登记这条本机路径，不读正文、不解析 ——
-         版式 / 表格 / 图片都在原文件里；要看文字时由下游 / 引用拿到的就是这段路径。 */
+         PDF / MIDI 原样保留原文件，downstream 拿到的就是这段路径（MIDI 会输出 kind: "midi"）。 */
       node = makeNode("input_any", x, y);
       if (node) {
         node.anyFile = it.path;
         node.title = uniqueNodeTitle(dropNodeTitle(it.path, false));
-        count.pdf++;
+        count[it.kind]++;
       }
     } else if (it.kind === "text") {
       node = makeNode("input_text", x, y);
@@ -24939,6 +25394,7 @@ async function createNodesFromDroppedFiles(files, pt) {
   if (count.image) parts.push(I18n.t("图像") + " " + count.image);
   if (count.text) parts.push(I18n.t("文本") + " " + count.text);
   if (count.pdf) parts.push(I18n.t("PDF") + " " + count.pdf);
+  if (count.midi) parts.push("MIDI " + count.midi);
   if (count.audio) parts.push(I18n.t("音频") + " " + count.audio);
   if (count.video) parts.push(I18n.t("视频") + " " + count.video);
   if (count.other) parts.push(I18n.t("执行节点") + " " + count.other);
@@ -25184,6 +25640,10 @@ async function stopNode(node) {
   if (
     node.kind === "yue_gen" ||
     node.kind === "moss_music" ||
+    node.kind === "music_studio_gen" ||
+    node.kind === "audio_stem_sep" ||
+    node.kind === "audio_restore" ||
+    node.kind === "audio_to_midi" ||
     node.kind === "flux3klein_gen" ||
     node.kind === "qwenimage_gen" ||
     node.kind === "krea2_gen" ||
@@ -25208,12 +25668,25 @@ async function stopNode(node) {
       try {
         if (typeof sweepOrphanPendingRuns === "function") sweepOrphanPendingRuns();
       } catch (_) {}
+      const isNativeMusic =
+        node.kind === "music_studio_gen" ||
+        node.kind === "audio_stem_sep" ||
+        node.kind === "audio_restore" ||
+        node.kind === "audio_to_midi";
+      if (isNativeMusic && !handledCloudCancel) {
+        try {
+          await Promise.race([
+            Promise.resolve(mediaGenCancelRemote(node)).catch(() => {}),
+            new Promise((r) => setTimeout(r, 1500)),
+          ]);
+        } catch (_) {}
+      }
       node.running = false;
       node.error = null;
       renderCanvas();
       renderStatus();
       updateRunQueuePanel();
-      if (!hadPending)
+      if (!hadPending && !isNativeMusic)
         toast(I18n.t("该节点没有正在运行或排队中的任务"), "warn");
       return;
     }
@@ -25226,6 +25699,7 @@ async function stopNode(node) {
     stopMediaBackendRunWatcher(node.id);
     stopMediaGenRestoreWatch(node.id);
     const wasRunning = !!node.running;
+    node._aborted = true;
     node.running = false;
     /* 停止必须真的把「别的节点还在等它」这件事解开：运行体若迟迟不落地
        （宿主回执卡住 / 子进程不退），到点强放串行链槽位，后面的媒体节点照常跑；
@@ -25239,10 +25713,30 @@ async function stopNode(node) {
         releaseMediaChainSlot(node.id, I18n.t("已手动停止"));
       } catch (_) {}
     }
-    if ((wasRunning || holdsSlot) && !handledCloudCancel) mediaGenCancelRemote(node);
+    if ((wasRunning || holdsSlot) && !handledCloudCancel) {
+      const isNativeMusic =
+        node.kind === "music_studio_gen" ||
+        node.kind === "audio_stem_sep" ||
+        node.kind === "audio_restore" ||
+        node.kind === "audio_to_midi";
+      if (isNativeMusic) {
+        try {
+          await Promise.race([
+            Promise.resolve(mediaGenCancelRemote(node)).catch(() => {}),
+            new Promise((r) => setTimeout(r, 2500)),
+          ]);
+        } catch (_) {}
+      } else {
+        mediaGenCancelRemote(node);
+      }
+    }
     if (node.kind === "yue_gen") node.yueStatus = I18n.t("已取消");
     else if (node.kind === "moss_music")
       node.mossStatus = I18n.t("已终止（显存已释放）");
+    else if (node.kind === "music_studio_gen") node.musicStudioStatus = I18n.t("已取消");
+    else if (node.kind === "audio_stem_sep") node.stemSepStatus = I18n.t("已取消");
+    else if (node.kind === "audio_restore") node.restoreStatus = I18n.t("已取消");
+    else if (node.kind === "audio_to_midi") node.midiStatus = I18n.t("已取消");
     else if (node.kind === "mossimage_gen") node.mossimageStatus = I18n.t("已取消");
     else if (node.kind === "krea2_gen") node.krea2Status = I18n.t("已取消");
     else if (node.kind === "breeze_gen") node.breezeStatus = I18n.t("已取消");
@@ -25257,6 +25751,14 @@ async function stopNode(node) {
         I18n.t(
           node.kind === "yue_gen"
             ? "已取消音乐生成"
+            : node.kind === "music_studio_gen"
+              ? "已取消本地音乐生成"
+              : node.kind === "audio_stem_sep"
+                ? "已取消音频分轨"
+                : node.kind === "audio_restore"
+                  ? "已取消音质修复"
+                  : node.kind === "audio_to_midi"
+                    ? "已取消音频转 MIDI"
             : node.kind === "moss_music"
               ? "已终止音乐理解（显存已释放）"
               : node.kind === "flux3klein_gen"
@@ -27440,7 +27942,9 @@ function promptAutoGrowSize(ta) {
 }
 function promptAutoGrowNow(ta) {
   const h = promptAutoGrowSize(ta);
-  if (h) ta.style.height = h + "px";
+  const userH = Number(ta && ta.dataset && ta.dataset.mtUserHeight) || 0;
+  const finalH = userH > 0 ? Math.max(userH, h) : h;
+  if (finalH) ta.style.height = finalH + "px";
 }
 function promptAutoGrowBind(ta) {
   if (!ta || ta._mtAutoGrowBound) return;
@@ -28085,6 +28589,7 @@ async function uploadIntoAnyNode(node, pathOverride) {
         { name: I18n.t("文本"), extensions: TEXT_FILE_EXTS },
         { name: I18n.t("图像"), extensions: IMAGE_FILE_EXTS },
         { name: I18n.t("音频"), extensions: AUDIO_FILE_EXTS },
+        { name: "MIDI", extensions: ["mid", "midi"] },
         { name: I18n.t("视频"), extensions: VIDEO_FILE_EXTS },
       ],
     });
@@ -28097,9 +28602,12 @@ async function uploadIntoAnyNode(node, pathOverride) {
     target.type === "text" &&
     typeof pdfIsPdfPath === "function" &&
     pdfIsPdfPath(p);
+  const isMidi = isMidiPath(p);
   let payload = null; /* 转换后要写进新节点的字段 */
-  let pathOnly = false; /* 仅保留路径（节点不转换，只记 node.anyFile） */
-  if (!target) {
+  let pathOnly = isMidi; /* 仅保留路径（节点不转换，只记 node.anyFile） */
+  if (isMidi) {
+    /* MIDI 原样保留文件路径，输出 kind: "midi"，不走二进制文本探针 */
+  } else if (!target) {
     /* 扩展名认不出来（压缩包 / Office / 无扩展名…）：先小读一次看看是不是纯文本 —— */
     const st = await window.api.fileStat(p).catch(() => null);
     const size = (st && Number(st.size)) || 0;
@@ -28147,9 +28655,13 @@ async function uploadIntoAnyNode(node, pathOverride) {
     scheduleSave(true);
     renderStatus();
     toast(
-      I18n.t("「{name}」解析不出文本，只保留文件路径（下游可引用该路径触发工具）", {
-        name: fileName(p),
-      }),
+      isMidi
+        ? I18n.t("已载入 MIDI 文件：{name}（可直连本地音乐生成 / YuE2 的 ABC 端口）", {
+            name: fileName(p),
+          })
+        : I18n.t("「{name}」解析不出文本，只保留文件路径（下游可引用该路径触发工具）", {
+            name: fileName(p),
+          }),
       "ok",
     );
     return;
@@ -32230,17 +32742,21 @@ function apiProvidersForKind(kind) {
   const want =
     kind === "proc_video" || kind === "video"
       ? "video"
-      : kind === "proc_image" || kind === "image"
-        ? "image"
-        : "text";
+      : kind === "proc_tts" || kind === "tts"
+        ? "tts"
+        : kind === "proc_image" || kind === "image"
+          ? "image"
+          : "text";
   /* 停用的服务商不进模型选择器（设置里仍可见、可编辑、可恢复）；
-     视频节点仅列出 video_* 专属服务商，不列出大语言模型（text_openai）提供商。 */
+     视频/语音节点仅列出专属前缀服务商，不混入大语言模型（text_openai）提供商。 */
   return list.filter(
     (p) =>
       !(typeof providerDisabled === "function" && providerDisabled(p)) &&
       (want === "video"
         ? String((p && p.type) || "").toLowerCase().startsWith("video_")
-        : providerHasKind(S.config, p, want)),
+        : want === "tts"
+          ? String((p && p.type) || "").toLowerCase().startsWith("tts_")
+          : providerHasKind(S.config, p, want)),
   );
 }
 
@@ -32262,11 +32778,16 @@ function apiProviderValid(providerId, kind) {
   const want =
     kind === "proc_video" || kind === "video"
       ? "video"
-      : kind === "proc_image"
-        ? "image"
-        : "text";
+      : kind === "proc_tts" || kind === "tts"
+        ? "tts"
+        : kind === "proc_image"
+          ? "image"
+          : "text";
   if (want === "video") {
     return String((p && p.type) || "").toLowerCase().startsWith("video_");
+  }
+  if (want === "tts") {
+    return String((p && p.type) || "").toLowerCase().startsWith("tts_");
   }
   return providerHasKind(S.config, p, want);
 }
@@ -32309,6 +32830,7 @@ function nodeModelGate(node) {
     node.kind !== "proc_text" &&
     node.kind !== "proc_image" &&
     node.kind !== "proc_video" &&
+    node.kind !== "proc_tts" &&
     node.kind !== "remotion"
   )
     return { ok: true };
@@ -32329,9 +32851,11 @@ function nodeModelGate(node) {
   const want =
     node.kind === "proc_video"
       ? "video"
-      : node.kind === "proc_image"
-        ? "image"
-        : "text";
+      : node.kind === "proc_tts"
+        ? "tts"
+        : node.kind === "proc_image"
+          ? "image"
+          : "text";
   /* 形态判定（apiProviderValid）与模型表都走 app-model-kind.js：服务商级的 type 不算数，
      「这家有没有文本 / 图像模型」按它的模型清单算。 */
   const noKindReason = () =>
@@ -32383,9 +32907,11 @@ function nodeModelStaleLabel(node) {
     const want =
       node.kind === "proc_video"
         ? "video"
-        : node.kind === "proc_image"
-          ? "image"
-          : "text";
+        : node.kind === "proc_tts"
+          ? "tts"
+          : node.kind === "proc_image"
+            ? "image"
+            : "text";
     const models =
       p && !provBad ? modelsOfKind(S.config, p, want).map(String) : [];
     if (provBad || !models.includes(model)) parts.push(model);

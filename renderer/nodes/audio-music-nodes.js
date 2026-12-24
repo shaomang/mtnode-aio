@@ -184,8 +184,7 @@ function mossMusicAppendNodeBody(node, body) {
     : I18n.t("自由提问（留空用 ⚙ 里的任务预设）");
   const ta = document.createElement("textarea");
   ta.className = "n-text";
-  ta.style.minHeight = "42px";
-  ta.style.maxHeight = "72px";
+  ta.style.minHeight = "48px";
   ta.placeholder = I18n.t("例如：副歌的和弦进行是什么？这段适合什么场景？");
   ta.value = wiredQuestion || String(node.question || "");
   ta.readOnly = !!wiredQuestion;
@@ -449,8 +448,19 @@ async function playMossMusicNode(node, quiet) {
 function yueGenSlotText(node, slot) {
   return musicGenSlotText(node, slot);
 }
-/* ABC 谱（可选）：端口 2 有连线取上游，否则用节点字段 */
+/* ABC 谱（可选）：端口 2 有连线取上游（支持 ABC 文本或 .mid 直连），否则用节点字段 */
 function yueGenAbcText(node) {
+  if (!node) return "";
+  try {
+    const w = wiresTo(node.id).find((x) => !x.rel && Number(x.toIndex) === 2);
+    if (w) {
+      const v = valueFromWire(w, node, Number(w.fromIndex) || 0);
+      if (v && (v.kind === "midi" || (typeof pathFromMediaValue === "function" && /\.(mid|midi)$/i.test(String(pathFromMediaValue(v) || ""))))) {
+        const p = typeof pathFromMediaValue === "function" ? String(pathFromMediaValue(v) || "").trim() : String((v && (v.path || v.text)) || "").trim();
+        if (p) return p;
+      }
+    }
+  } catch (_) {}
   const wired = yueGenSlotText(node, 2).trim();
   return wired || String(node.abc || "").trim();
 }

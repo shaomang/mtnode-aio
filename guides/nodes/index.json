@@ -15,6 +15,7 @@
     "proc_text",
     "proc_image",
     "proc_video",
+    "proc_tts",
     "qa_text",
     "qa_image",
     "qa_video",
@@ -24,6 +25,10 @@
     "breeze_gen",
     "suno_gen",
     "moss_music",
+    "music_studio_gen",
+    "audio_stem_sep",
+    "audio_restore",
+    "audio_to_midi",
     "audio_spectrum",
     "deepseek_tts",
     "deepseek_asr",
@@ -74,12 +79,12 @@
     {
       "id": "ai",
       "title": { "zh": "AI 文本与云端生成", "en": "AI Text & Cloud Gen" },
-      "ids": ["proc_text", "proc_image", "proc_video", "agent_task", "suno_gen", "deepseek_tts", "deepseek_asr"]
+      "ids": ["proc_text", "proc_image", "proc_video", "proc_tts", "agent_task", "suno_gen", "deepseek_tts", "deepseek_asr"]
     },
     {
       "id": "media",
       "title": { "zh": "本地图像 · 音视频与数字人", "en": "Local Media & Avatars" },
-      "ids": ["flux3_klein_gen", "krea2_gen", "mossimage_gen", "image_upscale", "video_gen", "video_upscale", "video_interp", "infinitetalk_gen", "soulxflashhead_gen", "remotion", "yue_gen", "breeze_gen", "moss_music", "audio_spectrum"]
+      "ids": ["flux3_klein_gen", "krea2_gen", "mossimage_gen", "image_upscale", "video_gen", "video_upscale", "video_interp", "infinitetalk_gen", "soulxflashhead_gen", "remotion", "yue_gen", "breeze_gen", "moss_music", "music_studio_gen", "audio_stem_sep", "audio_restore", "audio_to_midi", "audio_spectrum"]
     },
     {
       "id": "qa",

@@ -481,17 +481,17 @@
     },
     {
       "id": "video_prompt.stage1_analyze",
-      "title": "视频提示词 · 第一段诊断与建议清单",
+      "title": "视频提示词 · 第一段自检诊断清单",
       "group": "video_prompt",
-      "where": "renderer/app-video-prompt.js · vpeBuildStage1Prompt（按勾选 Skill + 全局设定集两段式第一段）",
-      "desc": "向 Agent 暴露目标视频节点参数、画布目录及父目录全局设定集/规则文档、当前提示词与已勾选 Skill（通用多选+模型单选），产出按 P0/P1/P2 分级、可逐项切换高亮并补充说明的结构化 JSON 修改建议清单。占位符 {{nodeInfo}} {{globalDocsSection}} {{skillsSection}} {{notesSection}} {{focusSection}} {{prompt}} {{negativeSection}} 要留着。"
+      "where": "renderer/app-video-prompt.js · vpeBuildStage1Prompt（按勾选关注点纯提示词自检）",
+      "desc": "向 Agent 暴露目标视频节点参数、当前提示词与已勾选关注点 Skill（5 通用 + 4 模型专属，不再注入作品自身设定），产出按 P0/P1/P2 分级的轻量提示词自检提醒 JSON 清单（无明显问题允许返回空数组）。占位符 {{nodeInfo}} {{skillsSection}} {{notesSection}} {{focusSection}} {{prompt}} {{negativeSection}} 要留着。"
     },
     {
       "id": "video_prompt.stage2_apply",
       "title": "视频提示词 · 第二段确认后改写执行",
       "group": "video_prompt",
       "where": "renderer/app-video-prompt.js · vpeBuildStage2Prompt（用户确认第一段勾选清单后执行改写）",
-      "desc": "依据用户在第一段确认高亮的条目（含每条补充文本）、批注与画布/父目录全局设定集，在保留原有核心创意和有效约束的基础上输出新版视频提示词 JSON（revisedPrompt / negativePrompt / summary）。占位符 {{nodeInfo}} {{globalDocsSection}} {{skillsSection}} {{notesSection}} {{acceptedSection}} {{originalPrompt}} {{currentPrompt}} {{negativeSection}} 要留着。"
+      "desc": "依据用户在第一段确认高亮的条目（含每条补充文本）与批注，在保留原作者文风、核心创意和有效 @引用的基础上输出新版视频提示词 JSON（revisedPrompt / negativePrompt / summary）。占位符 {{nodeInfo}} {{skillsSection}} {{notesSection}} {{acceptedSection}} {{originalPrompt}} {{currentPrompt}} {{negativeSection}} 要留着。"
     },
     {
       "id": "showcase.autofill",
@@ -520,6 +520,13 @@
       "group": "director",
       "where": "renderer/app-director-engine.js · directorSendAgentMessage",
       "desc": "导演台右侧协作 Agent 的系统提示词：结合当前项目与分镜上下文，通过结构化工具动作提出分镜 diff、生成计划、选片建议与成本护栏提醒。"
+    },
+    {
+      "id": "director.prompt.adapt",
+      "title": "导演台 · 结构化描述转目标模型提示词",
+      "group": "director",
+      "where": "renderer/app-director-engine.js · generateTargetPromptWithAi",
+      "desc": "根据角色/场景/道具/分镜的第 1 层结构化描述表单，面向指定目标平台或模型（如 Midjourney、GPT Image、FLUX、可灵 4.5、MiniMax H3、Veo 等）生成第 2 层定制化提示词。"
     }
   ]
 }

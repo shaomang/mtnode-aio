@@ -1,0 +1,467 @@
+/* ═══════════════════════════════════════════════════════════════════════════
+ * 按钮型节点（应用节点 appnode + 执行节点 execute）：
+ *   整个节点外壳本身就是一颗大号可点击实体按钮 —— 取消「节点壳里套内框按钮」与
+ *   「顶部标题栏割裂条」，让标题、图标徽章与简要描述在 Body 正中居中呈现。
+ *   挂载顺序：位于全部主题样式（含 theme-daylight.css）之后，保证立面 / 按压反馈
+ *   在 13 套主题下均清晰一致。
+ * ═══════════════════════════════════════════════════════════════════════════ */
+
+.wf-node.is-btn-node {
+  --btn-rgb: var(--nk-rgb, 108, 134, 255);
+  border-radius: 14px !important;
+  border-width: 1px !important;
+  border-style: solid !important;
+  border-color: rgba(var(--btn-rgb), 0.52) !important;
+  background:
+    radial-gradient(120% 90% at 50% 0%, rgba(var(--btn-rgb), 0.24) 0%, transparent 62%),
+    linear-gradient(180deg, color-mix(in srgb, rgb(var(--btn-rgb)) 16%, var(--panel2, #1e2433)) 0%, color-mix(in srgb, rgb(var(--btn-rgb)) 8%, var(--panel, #141925)) 100%) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+    inset 0 -3px 0 rgba(0, 0, 0, 0.34),
+    0 10px 22px -10px rgba(0, 0, 0, 0.65),
+    0 2px 6px rgba(0, 0, 0, 0.35) !important;
+  cursor: pointer;
+  overflow: visible;
+  transition:
+    transform 0.14s cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 0.16s ease,
+    box-shadow 0.16s ease,
+    background 0.16s ease,
+    filter 0.16s ease;
+}
+
+.wf-node.is-btn-node::before,
+.wf-node.is-btn-node::after {
+  content: none !important;
+  display: none !important;
+}
+
+.wf-node.is-btn-node.appnode {
+  --btn-rgb: var(--nk-rgb, 108, 134, 255);
+}
+
+.wf-node.is-btn-node.exec {
+  --btn-rgb: var(--nk-rgb, 255, 152, 86);
+}
+
+.wf-node.is-btn-node.exec.exec-custom-color {
+  --btn-rgb: var(--exec-rgb, 255, 152, 86);
+  border-color: color-mix(in srgb, var(--exec-color) 62%, rgba(255, 255, 255, 0.14)) !important;
+  background:
+    radial-gradient(120% 90% at 50% 0%, color-mix(in srgb, var(--exec-color) 42%, transparent) 0%, transparent 64%),
+    linear-gradient(180deg, color-mix(in srgb, var(--exec-color) 32%, var(--panel2, #1e2433)) 0%, color-mix(in srgb, var(--exec-color) 18%, var(--panel, #141925)) 100%) !important;
+}
+
+/* ── 悬停浮起与光环 ── */
+.wf-node.is-btn-node:hover:not(.node-dragging) {
+  transform: translateY(-2px);
+  border-color: rgba(var(--btn-rgb), 0.88) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.30),
+    inset 0 -3px 0 rgba(0, 0, 0, 0.30),
+    0 14px 28px -10px rgba(0, 0, 0, 0.72),
+    0 0 0 3px rgba(var(--btn-rgb), 0.22) !important;
+}
+
+.wf-node.is-btn-node:hover:not(.node-dragging) .btn-node-icon {
+  transform: scale(1.06);
+  border-color: rgba(var(--btn-rgb), 0.65);
+  background: rgba(var(--btn-rgb), 0.24);
+}
+
+/* ── 按下回弹（排除拖动角标 / 手柄 / 顶栏按钮 / 次级胶囊 / 端子） ── */
+.wf-node.is-btn-node:active:not(.node-dragging):not(:has(.n-resize:active, .n-drag-handle:active, .n-head button:active, .btn-node-sub-btn:active, .port:active)) {
+  transform: translateY(1px) scale(0.984);
+  border-color: rgba(var(--btn-rgb), 0.96) !important;
+  box-shadow:
+    inset 0 2px 8px rgba(0, 0, 0, 0.42),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.10),
+    0 2px 8px -2px rgba(0, 0, 0, 0.45),
+    0 0 0 2px rgba(var(--btn-rgb), 0.28) !important;
+  transition-duration: 0.06s;
+}
+
+/* ── 选中态保留按钮立面并叠清晰外框 ── */
+.wf-node.is-btn-node.sel {
+  outline: 2px solid var(--cyan, #38d6ff);
+  outline-offset: 2px;
+}
+
+/* ── 未绑定态：虚线边框 + 略柔和表面，但仍整块可点 ── */
+.wf-node.is-btn-node.is-btn-unbound {
+  border-style: dashed !important;
+  border-color: rgba(var(--btn-rgb), 0.44) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.12),
+    inset 0 -2px 0 rgba(0, 0, 0, 0.22),
+    0 6px 16px -8px rgba(0, 0, 0, 0.48) !important;
+}
+
+/* ── 运行态：呼吸光环 + 图标脉冲 ── */
+.wf-node.is-btn-node.is-btn-running {
+  border-color: rgba(76, 212, 133, 0.85) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.26),
+    inset 0 -3px 0 rgba(0, 0, 0, 0.30),
+    0 0 0 2px rgba(76, 212, 133, 0.22),
+    0 10px 24px -8px rgba(76, 212, 133, 0.35) !important;
+}
+
+.wf-node.is-btn-node.is-btn-running .btn-node-icon {
+  color: var(--green, #4cd485);
+  border-color: rgba(76, 212, 133, 0.55);
+  background: rgba(76, 212, 133, 0.18);
+  animation: btnNodeIconPulse 1.15s ease-in-out infinite;
+}
+
+@keyframes btnNodeIconPulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.62; transform: scale(0.95); }
+}
+
+/* ── 报错态 ── */
+.wf-node.is-btn-node.is-btn-error {
+  border-color: rgba(255, 95, 86, 0.72) !important;
+}
+
+.wf-node.is-btn-node.is-btn-error .btn-node-icon {
+  color: var(--red, #ff5f56);
+  border-color: rgba(255, 95, 86, 0.45);
+  background: rgba(255, 95, 86, 0.14);
+}
+
+/* ── 隐形浮动顶栏：去掉「顶栏 + Body」割裂感，只保留拖动手柄、右上角极简角标与 ? / ✕ ── */
+.wf-node.is-btn-node > .n-head {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 28px;
+  min-height: 0;
+  padding: 7px 10px 0;
+  background: transparent !important;
+  border: 0 !important;
+  border-bottom: 0 !important;
+  box-shadow: none !important;
+  pointer-events: none;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 5px;
+}
+
+.wf-node.is-btn-node > .n-head .n-title {
+  display: none !important;
+}
+
+.wf-node.is-btn-node > .n-head button {
+  pointer-events: auto;
+  transition: opacity 0.14s ease, transform 0.14s ease, background 0.14s ease, color 0.14s ease;
+}
+
+.wf-node.is-btn-node > .n-head .n-drag-handle {
+  opacity: 0.48;
+  cursor: grab;
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  background: transparent !important;
+  border-color: transparent !important;
+}
+
+.wf-node.is-btn-node > .n-head .n-help,
+.wf-node.is-btn-node > .n-head .n-del {
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  opacity: 0.55;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.wf-node.is-btn-node:hover > .n-head .n-drag-handle,
+.wf-node.is-btn-node:hover > .n-head .n-help,
+.wf-node.is-btn-node:hover > .n-head .n-del,
+.wf-node.is-btn-node > .n-head button:hover {
+  opacity: 1;
+}
+
+.wf-node.is-btn-node > .n-head .n-help:hover {
+  background: rgba(var(--btn-rgb), 0.16);
+}
+
+.wf-node.is-btn-node > .n-head .n-del:hover {
+  color: var(--red, #ff5f56);
+  background: rgba(255, 95, 86, 0.16);
+}
+
+.wf-node.is-btn-node > .n-head .n-drag-handle:active {
+  cursor: grabbing;
+}
+
+.btn-node-corner-tag {
+  margin-left: auto;
+  pointer-events: none;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  line-height: 1;
+  padding: 3px 7px;
+  border-radius: 999px;
+  color: rgba(var(--btn-rgb), 0.92);
+  background: rgba(var(--btn-rgb), 0.12);
+  border: 1px solid rgba(var(--btn-rgb), 0.28);
+  white-space: nowrap;
+}
+
+.wf-node.is-btn-node.is-btn-running .btn-node-corner-tag {
+  color: var(--green, #4cd485);
+  background: rgba(76, 212, 133, 0.14);
+  border-color: rgba(76, 212, 133, 0.4);
+}
+
+/* ── 全铺 Body：透明背景，无内框，居中显示图标徽章 + 标题 + 简要描述 ── */
+.wf-node.is-btn-node > .n-body {
+  background: transparent !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  padding: 0 !important;
+  gap: 0 !important;
+  height: 100%;
+  flex: 1 1 auto;
+  min-height: 0;
+  border-radius: calc(14px - 1px);
+  overflow: hidden;
+}
+
+.wf-node.is-btn-node.exec > .n-body::after {
+  display: none !important;
+}
+
+.btn-node-surface {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 24px 18px 16px;
+  gap: 6px;
+  box-sizing: border-box;
+  cursor: pointer;
+  user-select: none;
+  outline: none;
+  border-radius: inherit;
+}
+
+.btn-node-surface:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--cyan, #38d6ff);
+}
+
+.btn-node-icon {
+  width: 38px;
+  height: 38px;
+  border-radius: 11px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  color: rgb(var(--btn-rgb));
+  background: rgba(var(--btn-rgb), 0.15);
+  border: 1px solid rgba(var(--btn-rgb), 0.34);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16);
+  transition: transform 0.14s ease, background 0.14s ease, border-color 0.14s ease;
+}
+
+.btn-node-icon svg {
+  width: 20px;
+  height: 20px;
+  display: block;
+}
+
+.btn-node-title {
+  max-width: 100%;
+  font-size: 14.5px;
+  font-weight: 700;
+  line-height: 1.28;
+  color: var(--ink, #e8ecf5);
+  letter-spacing: 0.01em;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  word-break: break-word;
+}
+
+.btn-node-desc {
+  max-width: 100%;
+  font-size: 12px;
+  line-height: 1.42;
+  color: var(--muted, #9aa3b8);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  word-break: break-word;
+}
+
+.btn-node-desc.bad,
+.btn-node-desc.err {
+  color: var(--red, #ff6b6b);
+}
+
+.btn-node-desc.run {
+  color: var(--green, #4cd485);
+}
+
+.btn-node-desc.done {
+  color: color-mix(in srgb, var(--ink, #e8ecf5) 78%, var(--muted, #9aa3b8));
+}
+
+.btn-node-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.btn-node-sub-btn {
+  padding: 3px 10px;
+  font-size: 11px;
+  line-height: 1.35;
+  border-radius: 999px;
+  border: 1px solid rgba(var(--btn-rgb), 0.42);
+  background: rgba(var(--btn-rgb), 0.14);
+  color: var(--ink, #e8ecf5);
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease, transform 0.08s ease;
+}
+
+.btn-node-sub-btn:hover {
+  background: rgba(var(--btn-rgb), 0.24);
+  border-color: rgba(var(--btn-rgb), 0.72);
+}
+
+.btn-node-sub-btn:active {
+  transform: scale(0.96);
+}
+
+.btn-node-sub-btn.appnode-stop-btn {
+  border-color: rgba(255, 95, 86, 0.46);
+  background: rgba(255, 95, 86, 0.12);
+  color: #ffb4ae;
+}
+
+.btn-node-sub-btn.appnode-stop-btn:hover {
+  border-color: rgba(255, 95, 86, 0.8);
+  background: rgba(255, 95, 86, 0.22);
+  color: #ffd6d2;
+}
+
+/* ── 缩放角标微调：贴合大圆角，降低存在感 ── */
+.wf-node.is-btn-node > .n-resize {
+  right: 4px;
+  bottom: 4px;
+  opacity: 0.42;
+}
+
+.wf-node.is-btn-node:hover > .n-resize {
+  opacity: 0.9;
+}
+
+/* ── 亮色主题适配：清晰白卡片立体按键感 ── */
+html[data-theme-mode="light"] .wf-node.is-btn-node {
+  border-color: rgba(var(--btn-rgb), 0.42) !important;
+  background:
+    radial-gradient(120% 90% at 50% 0%, rgba(var(--btn-rgb), 0.16) 0%, transparent 62%),
+    linear-gradient(180deg, color-mix(in srgb, rgb(var(--btn-rgb)) 9%, #ffffff) 0%, color-mix(in srgb, rgb(var(--btn-rgb)) 14%, #eef2f8) 100%) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.92),
+    inset 0 -3px 0 rgba(var(--btn-rgb), 0.18),
+    0 8px 18px -10px rgba(24, 39, 75, 0.28),
+    0 2px 5px rgba(24, 39, 75, 0.10) !important;
+}
+
+html[data-theme-mode="light"] .wf-node.is-btn-node:hover:not(.node-dragging) {
+  border-color: rgba(var(--btn-rgb), 0.72) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.96),
+    inset 0 -3px 0 rgba(var(--btn-rgb), 0.24),
+    0 12px 24px -10px rgba(24, 39, 75, 0.34),
+    0 0 0 3px rgba(var(--btn-rgb), 0.18) !important;
+}
+
+html[data-theme-mode="light"] .wf-node.is-btn-node:active:not(.node-dragging):not(:has(.n-resize:active, .n-drag-handle:active, .n-head button:active, .btn-node-sub-btn:active, .port:active)) {
+  box-shadow:
+    inset 0 2px 6px rgba(24, 39, 75, 0.18),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.6),
+    0 2px 5px rgba(24, 39, 75, 0.12),
+    0 0 0 2px rgba(var(--btn-rgb), 0.22) !important;
+}
+
+html[data-theme-mode="light"] .wf-node.is-btn-node .btn-node-title {
+  color: var(--ink, #172033);
+}
+
+html[data-theme-mode="light"] .wf-node.is-btn-node .btn-node-desc {
+  color: var(--muted, #52607a);
+}
+
+html[data-theme-mode="light"] .wf-node.is-btn-node .btn-node-sub-btn.appnode-stop-btn {
+  color: #b42318;
+  background: rgba(180, 35, 24, 0.08);
+  border-color: rgba(180, 35, 24, 0.36);
+}
+
+html[data-theme-mode="light"] .wf-node.is-btn-node .btn-node-sub-btn.appnode-stop-btn:hover {
+  color: #912018;
+  background: rgba(180, 35, 24, 0.15);
+  border-color: rgba(180, 35, 24, 0.6);
+}
+
+/* ── 粗野主义皮肤：硬边按键投影 ── */
+body.brutal-skin .wf-node.is-btn-node {
+  border-width: 2px !important;
+  border-radius: 6px !important;
+  box-shadow: 4px 4px 0 rgba(var(--btn-rgb), 0.55) !important;
+}
+
+body.brutal-skin .wf-node.is-btn-node > .n-body {
+  border-radius: 4px;
+}
+
+body.brutal-skin .wf-node.is-btn-node:hover:not(.node-dragging) {
+  transform: translate(-1px, -1px);
+  box-shadow: 6px 6px 0 rgba(var(--btn-rgb), 0.72) !important;
+}
+
+body.brutal-skin .wf-node.is-btn-node:active:not(.node-dragging):not(:has(.n-resize:active, .n-drag-handle:active, .n-head button:active, .btn-node-sub-btn:active, .port:active)) {
+  transform: translate(2px, 2px);
+  box-shadow: 1px 1px 0 rgba(var(--btn-rgb), 0.65) !important;
+}
+
+/* ── 液态玻璃皮肤 ── */
+body.glass-skin .wf-node.is-btn-node {
+  backdrop-filter: blur(18px) saturate(1.4);
+  -webkit-backdrop-filter: blur(18px) saturate(1.4);
+}
+
+/* ── 减少动效偏好 ── */
+@media (prefers-reduced-motion: reduce) {
+  .wf-node.is-btn-node,
+  .wf-node.is-btn-node .btn-node-icon,
+  .wf-node.is-btn-node .btn-node-sub-btn {
+    transition: none !important;
+    animation: none !important;
+  }
+}
