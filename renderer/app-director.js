@@ -7,7 +7,8 @@
  * 4 大工作区：作品全局 | 章节与分镜（结构化代码高亮+Hover+覆盖率自查+视频节点复用+引用筛选置灰） | 剪辑台 | 画布与中控
  * ========================================================================== */
 (function () {
-  const OWNER = "ms2308";
+  const DIRECTOR_ALLOWED_ACCOUNTS = new Set(["ms2308", "tester"]);
+  const DIRECTOR_ALLOWED_USER_IDS = new Set(["u_1c3d28284bd8f77a"]); // Nighteen
   const C = () => window.MTDirectorCore;
   const E = () => window.MTDirectorEngine;
   const ST = () => window.MTDirectorStudio;
@@ -178,7 +179,13 @@
       const snap = typeof A.state === "function" ? A.state() : A.state;
       const u = snap && snap.user;
       if (!u) return false;
-      return String(u.username || u.nickname || "").trim().toLowerCase() === OWNER;
+      const uid = String(u.id || "").trim().toLowerCase();
+      if (uid && DIRECTOR_ALLOWED_USER_IDS.has(uid)) return true;
+      const username = String(u.username || "").trim().toLowerCase();
+      if (username && DIRECTOR_ALLOWED_ACCOUNTS.has(username)) return true;
+      const nickname = String(u.nickname || "").trim().toLowerCase();
+      if (nickname && DIRECTOR_ALLOWED_ACCOUNTS.has(nickname)) return true;
+      return false;
     } catch (_) {
       return false;
     }

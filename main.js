@@ -9641,8 +9641,23 @@ function builtinCapsCatalog() {
   });
 }
 
+const DIRECTOR_ALLOWED_ACCOUNTS = new Set(["ms2308", "tester"]);
+const DIRECTOR_ALLOWED_USER_IDS = new Set(["u_1c3d28284bd8f77a"]); // Nighteen
 function isDirectorAdmin() {
-  return String(currentAccount() || "").trim().toLowerCase() === "ms2308";
+  try {
+    const st = authStore.state();
+    const u = (st && st.user) || null;
+    if (!u) return false;
+    const uid = String(u.id || "").trim().toLowerCase();
+    if (uid && DIRECTOR_ALLOWED_USER_IDS.has(uid)) return true;
+    const username = String(u.username || "").trim().toLowerCase();
+    if (username && DIRECTOR_ALLOWED_ACCOUNTS.has(username)) return true;
+    const nickname = String(u.nickname || "").trim().toLowerCase();
+    if (nickname && DIRECTOR_ALLOWED_ACCOUNTS.has(nickname)) return true;
+    return false;
+  } catch {
+    return false;
+  }
 }
 
 let _directorStore = null;
@@ -9765,7 +9780,7 @@ function directorAgent() {
 function registerDirectorIpc() {
   const denied = () => ({
     ok: false,
-    error: "仅测试管理员账号 ms2308 可使用导演台",
+    error: "仅测试管理员及内测白名单账号可使用导演台",
     code: "E_ADMIN_ONLY",
   });
   const guard = (fn) => async (_e, arg) => {
