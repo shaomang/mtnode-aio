@@ -27,9 +27,9 @@
       items: [
         { id: "btnToolWf", label: "画布", defaultVisible: true },
         { id: "btnToolAgent", label: "会话", defaultVisible: true },
-        { id: "btnTeam", label: "专家团", defaultVisible: true },
+        { id: "btnTeam", label: "专家团", defaultVisible: false },
         { id: "btnResearch", label: "研究", defaultVisible: true },
-        { id: "btnDirector", label: "导演台（测试管理员）", defaultVisible: true },
+        { id: "btnDirector", label: "导演台", defaultVisible: true },
       ],
     },
     {
@@ -543,7 +543,7 @@
     const btnDef = document.createElement("button");
     btnDef.type = "button";
     btnDef.className = "mini";
-    btnDef.textContent = T("恢复默认（隐藏工具库）");
+    btnDef.textContent = T("恢复默认（隐藏专家团、工具库）");
     btnDef.onclick = () => {
       resetDefault();
       syncInputs();

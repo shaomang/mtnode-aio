@@ -315,6 +315,10 @@
   --grid-size: 24px;
   --grid-x: 0px;
   --grid-y: 0px;
+  --grid-x2: 0px;
+  --grid-y2: 0px;
+  --grid-x4: 0px;
+  --grid-y4: 0px;
   --grid-dot-r: 1px;
   --grid-dot-end: 1.5px;
   position: relative;
@@ -437,6 +441,10 @@
   --grid-size: 24px;
   --grid-x: 0px;
   --grid-y: 0px;
+  --grid-x2: 0px;
+  --grid-y2: 0px;
+  --grid-x4: 0px;
+  --grid-y4: 0px;
   --grid-dot-r: 1px;
   --grid-dot-end: 1.5px;
   position: absolute;
@@ -3103,7 +3111,7 @@
   --super-grid-y: 0px;
   background-color: rgba(0, 0, 0, .22);
   background-image:
-    radial-gradient(circle, rgba(155, 176, 200, .22) 1px, transparent 1px);
+    radial-gradient(circle at 1px 1px, rgba(155, 176, 200, .22) 1px, transparent 1.5px);
   background-size: var(--super-grid-size) var(--super-grid-size);
   background-position: var(--super-grid-x) var(--super-grid-y);
   overflow: hidden;

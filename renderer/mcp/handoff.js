@@ -143,6 +143,8 @@
   async function handoffPrepare(params) {
     const p = params || {};
     const folder = String(p.projectFolder || "").trim();
+    const wantProvider = String(p.provider || "").trim();
+    const wantModel = String(p.model || "").trim();
     if (!folder) return { ok: false, error: "NO_PROJECT_FOLDER", message: "handoffPrepare 需要 projectFolder" };
     const wantSid = String(p.sessionId || "").trim();
     if (wantSid) {
@@ -154,6 +156,14 @@
           error: "SESSION_BUSY",
           message: "这条会话正在跑（" + String(st0.title || wantSid) + "）：先 status / read 看进度，或等它跑完。",
         };
+      if (wantProvider || wantModel) {
+        if (wantProvider) st0.provider = wantProvider;
+        if (wantModel) st0.model = wantModel;
+        try {
+          if (typeof agentMarkSessionDirty === "function") agentMarkSessionDirty(st0.id);
+          if (typeof agentFlushSessionSave === "function") agentFlushSessionSave();
+        } catch (_) {}
+      }
       return {
         ok: true,
         sessionId: wantSid,
@@ -165,8 +175,22 @@
         model: modelNow(st0),
       };
     }
-    /* 默认模型先解析：不可用就别白建画布 / 会话（也避免「跑起来才发现模型没了」） */
-    const pick = handoffModel();
+    /* 默认模型先解析：显式传入 provider / model 时直接使用；否则跟「设置 · 默认模型提供商」 */
+    let pick;
+    if (wantProvider || wantModel) {
+      const dft = handoffModel();
+      const base = dft && dft.ok && dft.model ? dft.model : { provider: "", model: "", effort: "" };
+      pick = {
+        ok: true,
+        model: {
+          provider: wantProvider || String(base.provider || ""),
+          model: wantModel || String(base.model || ""),
+          effort: String(base.effort || ""),
+        },
+      };
+    } else {
+      pick = handoffModel();
+    }
     if (!pick.ok) return { ok: false, error: pick.error, message: pick.message };
     const res = await resolveCanvasForFolder(folder, String(p.canvas || "").trim());
     if (res.error) return { ok: false, error: "CANVAS_UNRESOLVED", message: res.error };

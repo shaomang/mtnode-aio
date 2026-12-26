@@ -513,9 +513,9 @@ body.ink-skin .fn-canvas::before {
     radial-gradient(circle at 1px 1px, var(--ik-grid-dot) var(--grid-dot-r), transparent var(--grid-dot-end))
       var(--grid-x) var(--grid-y) / var(--grid-size) var(--grid-size),
     linear-gradient(to right, var(--ik-grid-line) 1px, transparent 1px)
-      var(--grid-x) var(--grid-y) / calc(var(--grid-size) * 2) calc(var(--grid-size) * 2),
+      var(--grid-x2, var(--grid-x)) var(--grid-y2, var(--grid-y)) / calc(var(--grid-size) * 2) calc(var(--grid-size) * 2),
     linear-gradient(to bottom, var(--ik-grid-line) 1px, transparent 1px)
-      var(--grid-x) var(--grid-y) / calc(var(--grid-size) * 2) calc(var(--grid-size) * 2);
+      var(--grid-x2, var(--grid-x)) var(--grid-y2, var(--grid-y)) / calc(var(--grid-size) * 2) calc(var(--grid-size) * 2);
 }
 body.ink-skin .task-crumb-bar {
   background: var(--panel2);

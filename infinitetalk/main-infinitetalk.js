@@ -24,6 +24,7 @@ const fs = require("fs");
 const os = require("os");
 const http = require("http");
 const { spawn, execFile } = require("child_process");
+const { gpuExecFile } = require("../gpu-poll.js");
 const crypto = require("crypto");
 
 const lock = require("../media-gen-global-lock.js");
@@ -226,7 +227,7 @@ function gpuSnapshot() {
       "--query-gpu=name,memory.total,memory.used,utilization.gpu",
       "--format=csv,noheader,nounits",
     ];
-    execFile("nvidia-smi", args, { windowsHide: true, timeout: 8000 }, (err, stdout) => {
+    gpuExecFile("nvidia-smi", args, { windowsHide: true, timeout: 8000 }, (err, stdout) => {
       if (err) return resolve({ ok: false, hasNvidia: false, gpus: [] });
       const gpus = String(stdout || "")
         .split(/\r?\n/)

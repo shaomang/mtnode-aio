@@ -8,10 +8,15 @@ menu: user
 
 # MTNode 导演台（`mtnode_director`）全链路自主制作规范
 
-当用户要求在 MTNode 导演台里创作或编辑整部作品（或从零无人工生成最终成片）时，优先使用 `mtnode_director` 工具（仅测试管理员 `ms2308` 可用）。
+当用户要求在 MTNode 导演台里创作或编辑整部作品（或从零无人工生成最终成片）时，优先使用 `mtnode_director` 工具。
 
 ## 一、核心层级、Dashboard 与文件系统一致性
-1. **作品（Work）→ 首页 Dashboard / 全局资产（Global Docs & Assets）→ 章节（Chapter）→ 分镜（Shot）→ 时间轴（Timeline）**
+1. **作品（Work）→ 章节 / 单集（Chapter = 1 条完整独立成片视频）→ 片段（Shot = 1 次视频生成单位）→ 分镜（Sub-Shot）→ 时间轴（Timeline）**
+   - **章节粒度硬规则（极重要，严禁混淆）**：
+     - **1 个章节（Chapter）= 1 条完整独立的成片视频**（独占 1 条 6 轨 NLE 时间轴与 1 次最终成片 MP4 导出）。
+     - **单部完整短片 / 广告 TVC / MV / 纪录片**：整部作品只需要建 **1 个章节**（不要拆成多个章节）。
+     - **多集短剧 / 连续剧 / 系列片**：**1 集 = 1 个章节**（例如「第 1 集」「第 2 集」）。
+     - **严禁把单条视频内部的叙事段落/幕次（如「第一幕 / 第二幕」「Act 1 / Act 2」「场1」「开场 / 高潮 / 尾声」）拆成多个章节！** 单条视频内部的幕次与场景请统一放在同一个章节的 `shots` 数组中，并用 `shot.sceneTag` 标注内部幕次或场景。
    - 每次新建必须是完整**作品**（`create_work`，支持 `logline`、`workspaceDir`、`coverSrcPath`、`dashboard`、`globalDocs`），不要以单集当顶层项目。
    - **安全导入已有文件夹**：先调 `inspect_work_folder` 检测是否为导演台格式，再调 `import_work_folder`（必须指定独立 `targetDir`，禁止与 `sourceDir` 相同或嵌套；全量拷贝所有文件且不引用原目录，避免污染源文件夹）。若源目录为导演台格式则直接导入；否则建议在拷贝后的 `targetDir` 内由 Agent 整理创建。
    - **低 Token 读取（推荐优先）**：接手作品时先调 `get_work_brief`（或读取 MCP 资源 `mtnode://director/work/{workId}/brief` / 磁盘 `<workDir>/WORK.md`、`work.index.json`），所有全局文档已按首页网格布局顺序（从上到下、从左到右）排好，按需再读对应 `.md` 文件。

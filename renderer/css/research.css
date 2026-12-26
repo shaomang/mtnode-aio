@@ -3418,7 +3418,7 @@ body.ef-skin.theme-light .rg-svg .rg-edge {
   color: var(--rs-tone-term);
   margin-bottom: 0.35em;
 }
-.rs-term-name::before {
+.rs-callout-term .rs-term-name::before {
   content: "术语 · ";
   color: var(--muted);
   font-weight: 400;
@@ -3446,7 +3446,7 @@ body.ef-skin.theme-light .rg-svg .rg-edge {
 /* 术语浮层 */
 .rs-termtip {
   position: fixed;
-  z-index: 9999;
+  z-index: 2260;
   display: none;
   max-width: 340px;
   padding: 10px 12px 8px;
@@ -3541,7 +3541,7 @@ body.ef-skin.theme-light .rg-svg .rg-edge {
  * 所以不走 persistent 那一套。亮色纸下由 JS 带上 .rs-light 才吃得到这页的变量。 */
 .rs-ctxmenu {
   position: fixed;
-  z-index: 10000;
+  z-index: 2280;
   display: flex;
   flex-direction: column;
   min-width: 132px;
@@ -3679,7 +3679,7 @@ body.ef-skin.theme-light .rg-svg .rg-edge {
  * 挂在 body 上，亮色页下由 JS 带上 .rs-light 才吃得到这页的变量。 */
 .rs-ncards {
   position: fixed;
-  z-index: 9998;
+  z-index: 2220;
   display: none;
   flex-direction: column;
   gap: 6px;
@@ -3929,7 +3929,7 @@ body.ef-skin.theme-light .rg-svg .rg-edge {
    再点同一元素关闭，不点外关闭。挂在 body 上，亮色页下自己带 .rs-light 才吃得到这页的变量。 */
 .rs-miss {
   position: fixed;
-  z-index: 9997;
+  z-index: 2200;
   width: 420px;
   max-width: calc(100vw - 24px);
   max-height: 64vh;
@@ -4117,7 +4117,7 @@ body.ef-skin.theme-light .rg-svg .rg-edge {
    里层是可滚动的候选清单，底部两颗按钮固定不动（勾选一多也不会把「生成」挤出屏幕）。 */
 .rs-term-pop {
   position: fixed;
-  z-index: 9997;
+  z-index: 2200;
   right: 26px;
   bottom: 84px;
   width: 440px;
@@ -4248,7 +4248,7 @@ body.ef-skin.theme-light .rg-svg .rg-edge {
 .rs-eqmodal {
   position: fixed;
   inset: 0;
-  z-index: 9998;
+  z-index: 2220;
   display: none;
   align-items: center;
   justify-content: center;
@@ -6623,14 +6623,15 @@ body:not(.theme-light) .rs-pane:not(.rs-light) {
 }
 /* 状态 chip：左边一条状态色的竖线。颜色**只是数据**（状态字典里的 color 内联成 --rs-qs），
    这里只给落点，不写死任何颜色；没有状态（未标）就退到 --bd2。 */
-.rs-idx-qs-st {
+.rs-idx-qs-st,
+body select.rs-idx-qs-st {
   margin-top: 1px;
   width: 78px;
   padding: 2px 5px;
   font-size: 11px;
   font-weight: 600;
   border: 1px solid var(--bd);
-  border-left: 3px solid var(--rs-qs, var(--bd2));
+  border-left: 3px solid var(--rs-qs, var(--bd2)) !important;
   border-radius: 999px;
   outline: none;
   cursor: pointer;
@@ -7414,6 +7415,285 @@ body:not(.theme-light) .rs-pane:not(.rs-light) {
 }
 .rs-idx-new {
   margin-top: 4px;
+}
+
+/* ── 阅读选区快捷条（轻浮条，纯快捷动作，不含输入）── */
+.rs-selbar {
+  position: fixed;
+  z-index: 2210;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px 5px;
+  background: var(--panel);
+  border: 1px solid var(--bd2);
+  border-radius: 9px;
+  box-shadow: var(--shadow-pop);
+  font-family: var(--sans);
+}
+.rs-selbar button {
+  padding: 3px 7px;
+  background: transparent;
+  border: 0;
+  border-radius: 6px;
+  color: var(--ink);
+  font-size: 11.5px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.rs-selbar button:hover {
+  background: var(--panel2);
+  color: var(--cyan);
+}
+
+/* ── 源码编辑器 [[ / [@ 内联补全浮层 ── */
+.rs-ac-pop {
+  position: fixed;
+  z-index: 2230;
+  min-width: 240px;
+  max-width: 420px;
+  max-height: 220px;
+  overflow: auto;
+  padding: 4px;
+  background: var(--panel);
+  border: 1px solid var(--bd2);
+  border-radius: 9px;
+  box-shadow: var(--shadow-pop);
+  font-family: var(--sans);
+  font-size: 12px;
+}
+.rs-ac-item {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  padding: 5px 8px;
+  background: transparent;
+  border: 0;
+  border-radius: 6px;
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+}
+.rs-ac-item.on,
+.rs-ac-item:hover {
+  background: var(--panel2);
+  color: var(--cyan);
+}
+.rs-ac-meta {
+  color: var(--muted);
+  font-size: 11px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 180px;
+}
+
+/* ── 阅读区底部：统计 + 反向链接（Backlinks）── */
+.rs-read-foot {
+  margin-top: 28px;
+  padding-top: 14px;
+  border-top: 1px dashed var(--bd);
+  font-family: var(--sans);
+  font-size: 12px;
+  color: var(--muted);
+}
+.rs-read-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+.rs-read-bl-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+.rs-read-bl-btn {
+  padding: 2px 8px;
+  background: var(--panel2);
+  border: 1px solid var(--bd);
+  border-radius: 999px;
+  color: var(--ink);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+.rs-read-bl-btn:hover {
+  border-color: var(--cyan);
+  color: var(--cyan);
+}
+
+/* ── 学术台 / Diff / 检索导入（persistent 弹窗壳）── */
+.rs-acad-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 2240;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.45);
+  font-family: var(--sans);
+}
+.rs-acad-dlg {
+  width: min(1040px, 92vw);
+  height: min(760px, 86vh);
+  display: flex;
+  flex-direction: column;
+  background: var(--panel);
+  border: 1px solid var(--bd2);
+  border-radius: 14px;
+  box-shadow: var(--shadow-pop);
+  color: var(--ink);
+  overflow: hidden;
+}
+.rs-acad-dlg.sm {
+  width: min(680px, 92vw);
+  height: min(600px, 84vh);
+}
+.rs-acad-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--bd);
+}
+.rs-acad-head b {
+  font-size: 14px;
+}
+.rs-acad-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--bd);
+  background: var(--panel2);
+}
+.rs-acad-tab {
+  padding: 4px 10px;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  color: var(--muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+.rs-acad-tab.on,
+.rs-acad-tab:hover {
+  color: var(--ink);
+  background: var(--panel);
+  border-color: var(--bd2);
+}
+.rs-acad-body {
+  flex: 1 1 auto;
+  overflow: auto;
+  padding: 14px 16px;
+}
+.rs-acad-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.rs-acad-in,
+.rs-acad-sel,
+.rs-acad-ta {
+  padding: 6px 9px;
+  background: var(--panel2);
+  border: 1px solid var(--bd);
+  border-radius: 7px;
+  color: var(--ink);
+  font-family: var(--sans);
+  font-size: 12.5px;
+}
+.rs-acad-ta {
+  width: 100%;
+  min-height: 110px;
+  resize: vertical;
+  font-family: var(--mono, monospace);
+}
+.rs-acad-card {
+  padding: 10px 12px;
+  margin-bottom: 8px;
+  background: var(--panel2);
+  border: 1px solid var(--bd);
+  border-radius: 9px;
+}
+.rs-acad-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+.rs-acad-table th,
+.rs-acad-table td {
+  border: 1px solid var(--bd);
+  padding: 6px 8px;
+  text-align: left;
+  vertical-align: top;
+}
+.rs-acad-table th {
+  background: var(--panel2);
+  position: sticky;
+  top: 0;
+}
+.rs-acad-muted {
+  color: var(--muted);
+  font-size: 12px;
+}
+.rs-acad-diff {
+  font-family: var(--mono, monospace);
+  font-size: 12px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  border: 1px solid var(--bd);
+  border-radius: 8px;
+  overflow: auto;
+  max-height: 60vh;
+}
+.rs-acad-diff-line {
+  padding: 1px 8px;
+}
+.rs-acad-diff-line.add {
+  background: color-mix(in srgb, var(--ok, var(--green, var(--cyan))) 14%, transparent);
+}
+.rs-acad-diff-line.del {
+  background: color-mix(in srgb, var(--red) 14%, transparent);
+}
+.rs-acad-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 3px;
+}
+.rs-acad-badge {
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--bd);
+  background: var(--panel2);
+  font-size: 10.5px;
+  color: var(--muted);
+}
+.rs-acad-badge.ok {
+  color: var(--green, var(--cyan));
+  border-color: color-mix(in srgb, var(--green, var(--cyan)) 55%, var(--bd));
+}
+.rs-acad-badge.warn {
+  color: var(--amber, var(--red));
+  border-color: color-mix(in srgb, var(--amber, var(--red)) 55%, var(--bd));
+}
+.rs-acad-pre {
+  margin: 6px 0 0;
+  padding: 8px 10px;
+  background: var(--panel);
+  border: 1px solid var(--bd);
+  border-radius: 7px;
+  font-family: var(--mono, monospace);
+  font-size: 11.5px;
+  white-space: pre-wrap;
+  overflow: auto;
+  max-height: 220px;
 }
 .rs-idx-empty {
   padding: 18px 4px;

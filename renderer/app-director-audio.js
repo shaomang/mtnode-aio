@@ -48,9 +48,12 @@
     workshopDesign: { prompt: "", previewText: "你好，我是这部作品的主角，很高兴认识你。", prefix: "dirdesign", language: "zh", model: "qwen-audio-3.1-tts-next" },
     previewAudioMap: new Map(),
     sunoQuotaState: null, // { status, quota, loading, fetchedAt }
+    sunoQuotaAutoProbed: false,
     sunoCandidates: [],
     sunoPreviewUrlMap: new Map(), // trackId -> url
     sunoPlayingTrackId: "",
+    sunoLibPreview: { audio: null, btn: null, slot: null, trackId: "" },
+    musicTextareaHeights: { style: 0, lyrics: 0, neg: 0 },
     musicDraft: {
       title: "",
       provider: "auto",
@@ -303,12 +306,28 @@
     localState.sunoQuotaState = Object.assign({}, localState.sunoQuotaState || {}, { loading: true });
     ctx.rerender();
     const r = await eng.sunoGetQuota(force);
+    const qData = (r && r.quota) || null;
     localState.sunoQuotaState = {
       loading: false,
-      status: (r && r.status) || { loggedIn: false },
-      quota: (r && r.quota) || null,
+      status: (r && r.status) || { loggedIn: !!(qData && qData.loggedIn) },
+      quota: qData,
       fetchedAt: Date.now(),
     };
+    if (typeof S === "object" && S && qData) {
+      S._sunoQuota = { data: qData, loading: false, fetchedAt: Date.now() };
+    }
+    try {
+      if (typeof paintSunoQuotaEl === "function") {
+        document.querySelectorAll(".suno-quota-text").forEach(paintSunoQuotaEl);
+      }
+    } catch (_) {}
+    if (force && ctx && typeof ctx.notify === "function") {
+      if (qData && qData.ok === false) {
+        ctx.notify("Suno 额度查询失败：" + (qData.error || "未知错误"), "warn");
+      } else if (qData && qData.loggedIn) {
+        ctx.notify("Suno 额度已刷新", "ok");
+      }
+    }
     ctx.rerender();
   }
 
@@ -317,16 +336,66 @@
     if (stObj.loading) return "正在查询 Suno 状态与额度…";
     const st = stObj.status || {};
     const q = stObj.quota || {};
+    const qd = (q && q.data && typeof q.data === "object") ? q.data : q;
+    const loggedIn = !!(st.loggedIn || qd.loggedIn);
     const parts = [];
-    parts.push(st.loggedIn ? "● Suno 已登录" : "○ Suno 未登录");
-    if (st.proxyConfigured) parts.push(`代理 ${st.proxyMaskedUrl || "已启用"}`);
-    if (q && q.ok !== false) {
-      const rem = q.creditsLeft ?? q.remaining ?? q.credits ?? (q.data && (q.data.creditsLeft ?? q.data.remaining ?? q.data.credits));
-      if (rem !== undefined && rem !== null && rem !== "") parts.push(`剩余积分 ${rem}`);
-      const dlLeft = q.downloadsLeft ?? q.downloadRemaining ?? (q.data && (q.data.downloadsLeft ?? q.data.downloadRemaining));
-      if (dlLeft !== undefined && dlLeft !== null && dlLeft !== "") parts.push(`下载额度 ${dlLeft}`);
+    if (!loggedIn) {
+      parts.push("○ 未登录 Suno");
+      if (st.proxyConfigured) parts.push(`代理 ${st.proxyMaskedUrl || "已启用"}`);
+      return parts.join(" · ");
     }
+    parts.push("● Suno 已登录");
+    if (qd.planName) parts.push(String(qd.planName));
+    if (q && q.ok === false) {
+      parts.push(`额度暂不可用${q.error ? "（" + String(q.error).slice(0, 48) + "）" : ""}`);
+    } else {
+      const rem = qd.creditsRemaining ?? qd.creditsLeft ?? qd.remaining ?? qd.credits;
+      if (rem !== undefined && rem !== null && rem !== "") parts.push(`积分 ${rem}`);
+      const dlLeft = qd.downloadCreditsRemaining ?? qd.downloadsLeft ?? qd.downloadRemaining;
+      if (dlLeft !== undefined && dlLeft !== null && dlLeft !== "") parts.push(`下载额度 ${dlLeft}`);
+      if ((rem === undefined || rem === null || rem === "") && qd.monthlyLimit !== undefined && qd.monthlyLimit !== null) {
+        parts.push(`本月 ${qd.monthlyUsage ?? 0}/${qd.monthlyLimit}`);
+      }
+    }
+    if (st.proxyConfigured) parts.push(`代理 ${st.proxyMaskedUrl || "已启用"}`);
     return parts.join(" · ");
+  }
+
+  function createResizableMusicTextarea(key, opts) {
+    const o = opts && typeof opts === "object" ? opts : {};
+    const ta = document.createElement("textarea");
+    ta.className = o.cls || "dr-textarea sm dr-music-ta";
+    ta.rows = Number(o.rows) > 0 ? Number(o.rows) : 3;
+    if (o.placeholder) ta.placeholder = o.placeholder;
+    ta.value = String(o.value == null ? "" : o.value);
+    const minH = Number(o.minHeight) > 0 ? Number(o.minHeight) : 64;
+    ta.style.minHeight = `${minH}px`;
+    const savedH = Number(localState.musicTextareaHeights && localState.musicTextareaHeights[key]) || 0;
+    if (savedH > 0) {
+      ta.style.height = `${Math.max(minH, savedH)}px`;
+    } else if (key === "lyrics" && ta.value) {
+      requestAnimationFrame(() => {
+        if (!ta.isConnected) return;
+        const curSaved = Number(localState.musicTextareaHeights && localState.musicTextareaHeights[key]) || 0;
+        if (curSaved > 0) return;
+        const sh = ta.scrollHeight || 0;
+        if (sh > minH) {
+          ta.style.height = `${Math.min(420, Math.max(minH, sh + 10))}px`;
+        }
+      });
+    }
+    const persistH = () => {
+      if (!ta.style.height) return;
+      const h = Math.round(ta.getBoundingClientRect().height || ta.offsetHeight || 0);
+      if (h >= minH) {
+        if (!localState.musicTextareaHeights) localState.musicTextareaHeights = { style: 0, lyrics: 0, neg: 0 };
+        localState.musicTextareaHeights[key] = h;
+      }
+    };
+    ta.addEventListener("mouseup", persistH);
+    ta.addEventListener("touchend", persistH);
+    if (typeof o.onInput === "function") ta.addEventListener("input", o.onInput);
+    return ta;
   }
 
   async function pushAudioToNle(ctx, { trackId, label, path, durationSec, startSec }) {
@@ -545,40 +614,169 @@
     });
   }
 
-  async function adoptSunoTrack(ctx, selAsset, track, format) {
+  function stopDirectorSunoPreview() {
+    const pv = localState.sunoLibPreview;
+    if (!pv) return;
+    if (pv.audio) {
+      try { pv.audio.pause(); pv.audio.removeAttribute("src"); pv.audio.load(); } catch (_) {}
+    }
+    if (pv.slot) {
+      try { pv.slot.innerHTML = ""; } catch (_) {}
+    }
+    if (pv.btn) {
+      try { pv.btn.textContent = "▶ 试听"; } catch (_) {}
+    }
+    localState.sunoLibPreview = { audio: null, btn: null, slot: null, trackId: "" };
+  }
+
+  async function mountDirectorSunoInlinePlayer(slotEl, track, btnEl, ctx) {
+    if (!slotEl || !track) return;
+    const tid = String(track.id || track.streamUrl || track.audioUrl || "");
+    const cur = localState.sunoLibPreview || {};
+    if (cur.trackId && cur.trackId === tid && cur.slot === slotEl && cur.audio) {
+      stopDirectorSunoPreview();
+      return;
+    }
+    stopDirectorSunoPreview();
+    const raw = track.streamUrl || track.audioUrl || "";
+    let url = raw;
+    if (raw && api().sunoMcpPreviewUrl) {
+      const pr = await api().sunoMcpPreviewUrl({ url: raw }).catch(() => null);
+      if (pr && pr.url) url = pr.url;
+    }
+    if (!url) {
+      if (ctx && typeof ctx.notify === "function") ctx.notify("暂无在线试听链接", "warn");
+      return;
+    }
+    const audioEl = document.createElement("audio");
+    audioEl.controls = true;
+    audioEl.autoplay = true;
+    audioEl.className = "dr-audio-player";
+    audioEl.src = url;
+    slotEl.innerHTML = "";
+    slotEl.appendChild(audioEl);
+    if (btnEl) btnEl.textContent = "⏹ 停止";
+    localState.sunoLibPreview = { audio: audioEl, btn: btnEl || null, slot: slotEl, trackId: tid };
+    const restore = () => {
+      if (localState.sunoLibPreview && localState.sunoLibPreview.audio === audioEl) {
+        if (btnEl) btnEl.textContent = "▶ 试听";
+      }
+    };
+    audioEl.addEventListener("ended", restore);
+    audioEl.addEventListener("error", restore);
+    audioEl.play().catch(() => {});
+  }
+
+  function confirmDirectorSunoDownloadCredit(ctx, track, format) {
+    return new Promise((resolve) => {
+      const fmt = String(format || "mp3").toUpperCase();
+      const qLocal = localState.sunoQuotaState && localState.sunoQuotaState.quota;
+      const qGlobal = typeof S === "object" && S && S._sunoQuota && S._sunoQuota.data;
+      const qData = qLocal || qGlobal || null;
+      const qd = qData && qData.data && typeof qData.data === "object" ? qData.data : qData;
+      const dlLeft = qd && qd.downloadCreditsRemaining != null ? String(qd.downloadCreditsRemaining) : "未知";
+      let settled = false;
+      const finish = (okVal) => {
+        if (settled) return;
+        settled = true;
+        ctx.closeModal();
+        resolve(!!okVal);
+      };
+      const bd = el("div", "dr-col");
+      bd.appendChild(el("div", "", "该曲目尚未解锁下载，继续下载将消耗 1 个 Suno 下载额度。"));
+      bd.appendChild(el("div", "dr-mu", `曲目：${String((track && track.title) || (track && track.id) || "Suno 曲目")} · ${fmt}`));
+      bd.appendChild(el("div", "dr-mu", `当前剩余下载额度：${dlLeft}（解锁后该曲目可免费重复下载）`));
+      ctx.openModal(
+        "确认消耗下载额度",
+        bd,
+        [
+          { label: "取消", onClick: () => finish(false) },
+          { label: "确认消耗 1 额度并下载", primary: true, onClick: () => finish(true) },
+        ],
+        {
+          onClose: () => {
+            if (!settled) {
+              settled = true;
+              resolve(false);
+            }
+          },
+        },
+      );
+    });
+  }
+
+  async function adoptSunoTrack(ctx, selAsset, track, format, opts) {
     if (!track || !E() || typeof E().sunoAdoptCandidate !== "function") {
       ctx.notify("Suno 下载接口不可用", "err");
       return;
     }
+    const o = opts && typeof opts === "object" ? opts : {};
     const fmt = format === "wav" ? "wav" : "mp3";
+    let confirmSpend = false;
+    if (!track.downloaded) {
+      const ok = await confirmDirectorSunoDownloadCredit(ctx, track, fmt);
+      if (!ok) {
+        if (typeof o.onCancel === "function") o.onCancel();
+        return;
+      }
+      confirmSpend = true;
+    }
     const key = `adopt:${track.id}:${fmt}`;
     localState.busyKey = key;
     ctx.rerender();
     try {
-      const r = await window.MTDirectorMcp.execute(
+      let r = await window.MTDirectorMcp.execute(
         "music_suno_action",
         {
           workId: ctx.project.id,
           assetId: selAsset ? selAsset.id : undefined,
-          data: { op: "adopt", track, format: fmt },
+          data: { op: "adopt", track, format: fmt, confirm: confirmSpend },
         },
         { fromUi: true },
       );
+      if (r && r.requiresCredit && !confirmSpend) {
+        localState.busyKey = "";
+        ctx.rerender();
+        const okRetry = await confirmDirectorSunoDownloadCredit(ctx, track, fmt);
+        if (!okRetry) {
+          if (typeof o.onCancel === "function") o.onCancel();
+          return;
+        }
+        localState.busyKey = key;
+        ctx.rerender();
+        r = await window.MTDirectorMcp.execute(
+          "music_suno_action",
+          {
+            workId: ctx.project.id,
+            assetId: selAsset ? selAsset.id : undefined,
+            data: { op: "adopt", track, format: fmt, confirm: true },
+          },
+          { fromUi: true },
+        );
+      }
       if (!r || r.ok === false || !r.path) {
         ctx.notify((r && r.error) || "采纳下载失败", "err");
         return;
       }
       track.downloaded = true;
+      localState.sunoCandidates.forEach((c) => {
+        if (c && track.id && c.id === track.id) c.downloaded = true;
+      });
+      let savedAudioPath = r.path;
+      if (api().directorImportMedia && ctx && ctx.project && ctx.project.id) {
+        const imp = await api().directorImportMedia({ projectId: ctx.project.id, srcPath: r.path, category: "audio" });
+        if (imp && imp.ok && imp.path) savedAudioPath = imp.path;
+      }
       localState.musicTakes.unshift({
-        path: r.path,
+        path: savedAudioPath,
         label: `${track.title || "Suno"} (${fmt.toUpperCase()})`,
         role: "take",
         isPrimary: true,
       });
       if (selAsset) {
-        selAsset.mediaPath = r.path;
+        selAsset.mediaPath = savedAudioPath;
         if (!Array.isArray(selAsset.refGallery)) selAsset.refGallery = [];
-        selAsset.refGallery.unshift({ path: r.path, role: "master", label: `${track.title || "Suno"} (${fmt.toUpperCase()})`, isPrimary: true });
+        selAsset.refGallery.unshift({ path: savedAudioPath, role: "master", label: `${track.title || "Suno"} (${fmt.toUpperCase()})`, isPrimary: true });
         await ctx.saveProjectNow();
       }
       ctx.notify(`已采纳并落盘：${track.title || "Suno"} (${fmt.toUpperCase()})`, "ok");
@@ -587,6 +785,197 @@
       localState.busyKey = "";
       ctx.rerender();
     }
+  }
+
+  function openSunoTrackDetailModal(ctx, selAsset, track, opts) {
+    if (!track) return;
+    const o = opts && typeof opts === "object" ? opts : {};
+    const hasBack = typeof o.onBack === "function";
+    stopDirectorSunoPreview();
+
+    const bd = el("div", "dr-col");
+    const head = el("div", "dr-suno-detail-head");
+    const coverSrc = track.coverProxyUrl || track.imageUrl || "";
+    if (coverSrc) {
+      const img = document.createElement("img");
+      img.className = "dr-suno-detail-cover";
+      img.src = coverSrc;
+      img.loading = "lazy";
+      img.alt = track.title || "";
+      img.onerror = () => { img.style.display = "none"; };
+      head.appendChild(img);
+    }
+    const meta = el("div", "dr-col-xs");
+    meta.style.flex = "1";
+    const tRow = el("div", "dr-row");
+    const tEl = el("strong", "", track.title || "Suno 曲目");
+    tEl.style.fontSize = "14px";
+    tRow.appendChild(tEl);
+    if (track.downloaded) tRow.appendChild(el("span", "dr-suno-unlocked", "✓ 已解锁"));
+    meta.appendChild(tRow);
+    if (track.tags) meta.appendChild(el("div", "dr-mu", track.tags));
+    const bp = [];
+    if (track.model) bp.push(track.model);
+    if (track.duration) bp.push(`${Math.round(Number(track.duration))}s`);
+    if (track.id) bp.push(`ID: ${track.id}`);
+    if (bp.length) meta.appendChild(el("div", "dr-mu", bp.join(" · ")));
+    head.appendChild(meta);
+    bd.appendChild(head);
+
+    const playerSlot = el("div", "");
+    if (track.streamUrl || track.audioUrl || track.id) {
+      const pvBtn = el("button", "dr-btn sm", "▶ 试听");
+      pvBtn.type = "button";
+      pvBtn.title = "在线试听（不消耗下载额度）";
+      pvBtn.onclick = () => { void mountDirectorSunoInlinePlayer(playerSlot, track, pvBtn, ctx); };
+      const pvWrap = el("div", "dr-col-xs");
+      const pvRow = el("div", "dr-row");
+      pvRow.appendChild(pvBtn);
+      pvWrap.append(pvRow, playerSlot);
+      bd.appendChild(pvWrap);
+    }
+
+    if (track.lyrics) {
+      bd.appendChild(el("div", "dr-lbl", "歌词 / 提示词"));
+      const lyrBox = document.createElement("textarea");
+      lyrBox.className = "dr-textarea sm dr-suno-detail-lyrics";
+      lyrBox.readOnly = true;
+      lyrBox.value = track.lyrics;
+      bd.appendChild(lyrBox);
+    }
+
+    const extSec = el("div", "dr-suno-detail-ext");
+    extSec.appendChild(el("strong", "", "续写（Extend）"));
+    const extRow = el("div", "dr-row-nw");
+    extRow.appendChild(el("span", "dr-mu", "起始时间（秒）"));
+    const atInp = document.createElement("input");
+    atInp.className = "dr-input sm";
+    atInp.type = "number";
+    atInp.min = "0";
+    atInp.step = "1";
+    atInp.style.width = "90px";
+    atInp.value = String(Math.max(0, Math.floor((Number(track.duration) || 60) - 5)));
+    extRow.appendChild(atInp);
+    extSec.appendChild(extRow);
+
+    const extPromptInp = document.createElement("textarea");
+    extPromptInp.className = "dr-textarea sm";
+    extPromptInp.rows = 3;
+    extPromptInp.placeholder = "输入续写歌词或段落描述（可选）";
+    extSec.appendChild(extPromptInp);
+
+    const extBtn = el("button", "dr-btn sm pri", "续写生成");
+    extBtn.type = "button";
+    extBtn.style.alignSelf = "flex-start";
+    extBtn.onclick = async () => {
+      const d = localState.musicDraft;
+      stopDirectorSunoPreview();
+      ctx.closeModal();
+      localState.busyKey = "extend:" + track.id;
+      ctx.rerender();
+      try {
+        const r = await window.MTDirectorMcp.execute(
+          "music_suno_action",
+          {
+            workId: ctx.project.id,
+            assetId: selAsset ? selAsset.id : undefined,
+            data: {
+              op: "extend",
+              track,
+              continueAt: Math.max(0, Number(atInp.value) || 0),
+              prompt: extPromptInp.value,
+              style: d.styleTags || track.tags || "",
+              title: d.title || track.title || "",
+              instrumental: !!d.instrumental,
+              model: d.sunoModel || "",
+              previewFirst: d.previewFirst !== false,
+              format: d.format || "mp3",
+            },
+          },
+          { fromUi: true },
+        );
+        if (!r || r.ok === false) {
+          ctx.notify((r && r.error) || "续写失败", "err");
+          return;
+        }
+        if (Array.isArray(r.tracks) && r.tracks.length) {
+          localState.sunoCandidates = r.tracks.concat(localState.sunoCandidates);
+        }
+        if (r.path) {
+          localState.musicTakes.unshift({ path: r.path, label: `${track.title || "Suno"} (续写)`, role: "take", isPrimary: true });
+        }
+        ctx.notify("Suno 续写已就绪", "ok");
+      } finally {
+        localState.busyKey = "";
+        ctx.rerender();
+      }
+    };
+    extSec.appendChild(extBtn);
+    bd.appendChild(extSec);
+
+    const buttons = [
+      {
+        label: "复用提示词与风格",
+        onClick: () => {
+          const d = localState.musicDraft;
+          if (track.lyrics) d.lyrics = track.lyrics;
+          if (track.tags) d.styleTags = track.tags;
+          if (track.title) d.title = track.title;
+          if (selAsset) {
+            pushDraftToMusicAsset(selAsset);
+            ctx.saveProject();
+          }
+          ctx.rerender();
+          ctx.notify("已填充到当前音乐制作台", "ok");
+        },
+      },
+    ];
+    if (track.songUrl) {
+      buttons.push({
+        label: "网页打开",
+        onClick: () => { if (api().openExternal) api().openExternal(track.songUrl); },
+      });
+    }
+    buttons.push({
+      label: "采纳 MP3",
+      primary: !track.downloaded,
+      className: track.downloaded ? "is-unlocked" : "",
+      title: track.downloaded ? "已解锁 · 免费重新下载" : "未解锁 · 下载将消耗 1 个下载额度",
+      onClick: () => {
+        stopDirectorSunoPreview();
+        ctx.closeModal();
+        void adoptSunoTrack(ctx, selAsset, track, "mp3", {
+          onCancel: () => openSunoTrackDetailModal(ctx, selAsset, track, o),
+        });
+      },
+    });
+    buttons.push({
+      label: "采纳 WAV",
+      primary: true,
+      title: track.downloaded ? "已解锁 · 免费重新下载" : "未解锁 · 下载将消耗 1 个下载额度",
+      onClick: () => {
+        stopDirectorSunoPreview();
+        ctx.closeModal();
+        void adoptSunoTrack(ctx, selAsset, track, "wav", {
+          onCancel: () => openSunoTrackDetailModal(ctx, selAsset, track, o),
+        });
+      },
+    });
+    buttons.push({
+      label: hasBack ? "返回曲库" : "关闭",
+      onClick: () => {
+        stopDirectorSunoPreview();
+        if (hasBack) o.onBack();
+        else ctx.closeModal();
+      },
+    });
+
+    ctx.openModal(
+      (track.title || "Suno 曲目详情") + (track.duration ? ` · ${Math.round(Number(track.duration))}s` : ""),
+      bd,
+      buttons,
+      { wide: true, onClose: stopDirectorSunoPreview },
+    );
   }
 
   function openSunoExtendModal(ctx, selAsset, track) {
@@ -657,76 +1046,218 @@
     ]);
   }
 
-  async function openSunoLibraryModal(ctx, selAsset) {
-    let query = "";
-    let mode = "recent";
-    let items = [];
-    let errText = "";
-    let loading = true;
+  function openSunoLibraryModal(ctx, selAsset, opts) {
+    const o = opts && typeof opts === "object" ? opts : {};
+    stopDirectorSunoPreview();
 
-    const load = async (drawFn) => {
-      loading = true;
-      errText = "";
-      drawFn();
-      const r = await window.MTDirectorMcp.execute("music_suno_action", { data: { op: "library", query, mode } }, { fromUi: true });
-      loading = false;
-      if (!r || r.ok === false) {
-        errText = (r && r.error) || "加载 Suno 曲库失败";
-        items = [];
-      } else {
-        items = Array.isArray(r.tracks) ? r.tracks : (Array.isArray(r.items) ? r.items : []);
+    const bd = el("div", "dr-suno-lib-wrap");
+    const bar = el("div", "dr-row-nw");
+    const qInp = document.createElement("input");
+    qInp.type = "text";
+    qInp.className = "dr-input sm";
+    qInp.style.flex = "1";
+    qInp.value = String(o.query || "");
+    qInp.placeholder = "搜索歌名、风格或任务 ID…";
+    const searchBtn = el("button", "dr-btn sm pri", "同步刷新");
+    searchBtn.type = "button";
+    bar.append(qInp, searchBtn);
+    bd.appendChild(bar);
+
+    const hintEl = el("div", "dr-mu", "正在读取曲库…");
+    bd.appendChild(hintEl);
+
+    const listEl = el("div", "dr-suno-lib-list");
+    bd.appendChild(listEl);
+
+    const moreBtn = el("button", "dr-btn sm", "加载更多");
+    moreBtn.type = "button";
+    moreBtn.style.cssText = "align-self:center;display:none;margin-top:2px";
+    bd.appendChild(moreBtn);
+
+    let nextCursor = "";
+    let loading = false;
+
+    const renderTracks = (tracks) => {
+      stopDirectorSunoPreview();
+      listEl.innerHTML = "";
+      if (!tracks.length) {
+        const em = el("div", "dr-mu", "暂无匹配曲目");
+        em.style.padding = "12px 0";
+        listEl.appendChild(em);
+        return;
       }
-      drawFn();
-    };
+      tracks.forEach((tr) => {
+        const card = el("div", "dr-suno-lib-card");
+        const row = el("div", "dr-suno-lib-row");
+        const coverSrc = tr.coverProxyUrl || tr.imageUrl || "";
+        if (coverSrc) {
+          const img = document.createElement("img");
+          img.className = "dr-suno-cover";
+          img.src = coverSrc;
+          img.loading = "lazy";
+          img.alt = tr.title || "";
+          img.onerror = () => { img.style.display = "none"; };
+          row.appendChild(img);
+        }
+        const info = el("div", "dr-suno-lib-info");
+        const nmRow = el("div", "dr-row-nw");
+        nmRow.style.minWidth = "0";
+        const nm = el("div", "dr-suno-lib-title", tr.title || tr.id || "Suno 曲目");
+        nm.style.flex = "1";
+        nm.style.minWidth = "0";
+        nmRow.appendChild(nm);
+        if (tr.downloaded) nmRow.appendChild(el("span", "dr-suno-unlocked", "✓ 已解锁"));
+        const sub = el("div", "dr-suno-lib-sub", [tr.tags, tr.duration ? `${Math.round(Number(tr.duration))}s` : "", tr.model].filter(Boolean).join(" · "));
+        info.append(nmRow, sub);
+        row.appendChild(info);
 
-    const draw = () => {
-      const bd = el("div", "dr-col");
-      const bar = el("div", "dr-row-nw");
-      const qInp = el("input", "dr-input sm");
-      qInp.style.flex = "1";
-      qInp.placeholder = "搜索曲名 / 标签…";
-      qInp.value = query;
-      qInp.oninput = () => { query = qInp.value; };
-      const mSel = el("select", "dr-select sm");
-      [["recent", "最近生成"], ["liked", "已点赞"], ["search", "搜索"]].forEach(([v, lbl]) => {
-        const o = el("option", "", lbl); o.value = v; if (mode === v) o.selected = true; mSel.appendChild(o);
-      });
-      mSel.onchange = () => { mode = mSel.value; };
-      const goB = el("button", "dr-btn sm pri", "查询");
-      goB.type = "button";
-      goB.onclick = () => load(draw);
-      bar.append(qInp, mSel, goB);
-      bd.appendChild(bar);
-
-      if (loading) bd.appendChild(el("div", "dr-mu", "正在加载 Suno 曲库…"));
-      else if (errText) bd.appendChild(el("div", "dr-mu", `⚠ ${errText}`));
-      else if (!items.length) bd.appendChild(el("div", "dr-mu", "暂无曲目"));
-      else {
-        const list = el("div", "dr-lib-pick-list");
-        items.forEach((tr) => {
-          const row = el("div", "dr-lib-pick-row");
-          const col = el("div", "dr-col-xs");
-          col.style.flex = "1";
-          col.appendChild(el("strong", "", tr.title || tr.id || "Suno 曲目"));
-          col.appendChild(el("span", "dr-mu", [tr.duration ? `${Math.round(Number(tr.duration))}s` : "", tr.model || "", tr.tags || ""].filter(Boolean).join(" · ")));
-          const addCand = el("button", "dr-btn xs", "加入候选");
-          addCand.type = "button";
-          addCand.onclick = () => {
-            if (!localState.sunoCandidates.some((x) => x.id === tr.id)) localState.sunoCandidates.unshift(tr);
-            ctx.notify(`已加入右侧候选：${tr.title || tr.id}`, "ok");
-            ctx.rerender();
-          };
-          const dlB = el("button", "dr-btn xs pri", "采纳 MP3");
-          dlB.type = "button";
-          dlB.onclick = () => { ctx.closeModal(); void adoptSunoTrack(ctx, selAsset, tr, "mp3"); };
-          row.append(col, addCand, dlB);
-          list.appendChild(row);
+        const previewSlot = el("div", "");
+        const acts = el("div", "dr-suno-lib-acts");
+        if (tr.streamUrl || tr.audioUrl || tr.id) {
+          const bPlay = el("button", "dr-btn xs", "▶ 试听");
+          bPlay.type = "button";
+          bPlay.title = "在线试听（不消耗下载额度）";
+          bPlay.onclick = () => { void mountDirectorSunoInlinePlayer(previewSlot, tr, bPlay, ctx); };
+          acts.appendChild(bPlay);
+        }
+        const bDet = el("button", "dr-btn xs", "详情");
+        bDet.type = "button";
+        bDet.onclick = () => openSunoTrackDetailModal(ctx, selAsset, tr, {
+          onBack: () => openSunoLibraryModal(ctx, selAsset, { query: qInp.value }),
         });
-        bd.appendChild(list);
-      }
-      ctx.openModal("📚 Suno 云端曲库", bd, [{ label: "关闭", primary: true, onClick: ctx.closeModal }], { wide: true });
+        acts.appendChild(bDet);
+
+        const addCand = el("button", "dr-btn xs", "加入候选");
+        addCand.type = "button";
+        addCand.onclick = () => {
+          if (!localState.sunoCandidates.some((x) => x.id === tr.id)) localState.sunoCandidates.unshift(tr);
+          ctx.notify(`已加入右侧候选：${tr.title || tr.id}`, "ok");
+          ctx.rerender();
+        };
+        acts.appendChild(addCand);
+
+        const bMp3 = el("button", "dr-btn xs" + (tr.downloaded ? " is-unlocked" : " pri"), "MP3");
+        bMp3.type = "button";
+        bMp3.title = tr.downloaded ? "已解锁 · 免费重新下载 MP3" : "未解锁 · 下载将消耗 1 个下载额度";
+        bMp3.onclick = () => {
+          stopDirectorSunoPreview();
+          ctx.closeModal();
+          void adoptSunoTrack(ctx, selAsset, tr, "mp3", {
+            onCancel: () => openSunoLibraryModal(ctx, selAsset, { query: qInp.value }),
+          });
+        };
+        const bWav = el("button", "dr-btn xs", "WAV");
+        bWav.type = "button";
+        bWav.title = tr.downloaded ? "已解锁 · 免费重新下载 WAV" : "未解锁 · 下载将消耗 1 个下载额度";
+        bWav.onclick = () => {
+          stopDirectorSunoPreview();
+          ctx.closeModal();
+          void adoptSunoTrack(ctx, selAsset, tr, "wav", {
+            onCancel: () => openSunoLibraryModal(ctx, selAsset, { query: qInp.value }),
+          });
+        };
+        acts.append(bMp3, bWav);
+        row.appendChild(acts);
+        card.append(row, previewSlot);
+        listEl.appendChild(card);
+      });
     };
-    void load(draw);
+
+    const callLib = async (mode, extra) => {
+      const q = qInp.value.trim();
+      const r = await window.MTDirectorMcp.execute(
+        "music_suno_action",
+        { data: Object.assign({ op: "library", query: q, mode }, extra || {}) },
+        { fromUi: true },
+      );
+      if (!r || r.ok === false) {
+        hintEl.textContent = `⚠ ${(r && r.error) || "读取曲库失败"}`;
+        return null;
+      }
+      nextCursor = r.nextCursor || "";
+      moreBtn.style.display = r.hasMore && !q ? "" : "none";
+      return r;
+    };
+
+    const syncIncremental = async (silentCacheFirst) => {
+      if (loading) return;
+      loading = true;
+      searchBtn.disabled = true;
+      moreBtn.disabled = true;
+      try {
+        const q = qInp.value.trim();
+        if (silentCacheFirst && !q) {
+          const cr = await callLib("cache", { limit: 40 });
+          if (cr && Array.isArray(cr.tracks) && cr.tracks.length) {
+            renderTracks(cr.tracks);
+            hintEl.textContent = `已加载本地缓存 ${cr.tracks.length} 首 · 正在增量同步…`;
+          } else {
+            hintEl.textContent = "正在读取曲库…";
+          }
+        } else {
+          hintEl.textContent = q ? "正在检索曲库…" : "正在增量同步曲库…";
+        }
+        const r = await callLib(q ? "search" : "incremental", { limit: q ? 25 : 20 });
+        if (!r) return;
+        const tracks = Array.isArray(r.tracks) ? r.tracks : (Array.isArray(r.items) ? r.items : []);
+        if (r.source === "remote") {
+          if (q) hintEl.textContent = `搜索结果：共 ${tracks.length} 首`;
+          else if (Number(r.addedCount) > 0) hintEl.textContent = `已增量同步 · 新增 ${r.addedCount} 首 · 共 ${tracks.length} 首`;
+          else hintEl.textContent = `已是最新 · 共 ${tracks.length} 首`;
+        } else if (r.source === "cache") {
+          hintEl.textContent = `本地缓存（共 ${tracks.length} 首）`;
+        } else {
+          hintEl.textContent = `来源：本机任务记录（共 ${tracks.length} 条）`;
+        }
+        if (!silentCacheFirst || Number(r.addedCount) > 0 || !listEl.children.length) {
+          renderTracks(tracks);
+        }
+      } finally {
+        loading = false;
+        searchBtn.disabled = false;
+        moreBtn.disabled = false;
+      }
+    };
+
+    moreBtn.onclick = async () => {
+      if (loading || !nextCursor) return;
+      loading = true;
+      moreBtn.disabled = true;
+      hintEl.textContent = "正在加载更多曲目…";
+      try {
+        const r = await callLib("more", { cursor: nextCursor, limit: 20 });
+        if (!r) return;
+        const tracks = Array.isArray(r.tracks) ? r.tracks : [];
+        renderTracks(tracks);
+        hintEl.textContent = `已加载 ${tracks.length} 首`;
+      } finally {
+        loading = false;
+        moreBtn.disabled = false;
+      }
+    };
+
+    searchBtn.onclick = () => { void syncIncremental(false); };
+    qInp.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") { e.preventDefault(); void syncIncremental(false); }
+    });
+
+    ctx.openModal(
+      "📚 Suno 云端曲库",
+      bd,
+      [
+        {
+          label: "关闭",
+          primary: true,
+          onClick: () => {
+            stopDirectorSunoPreview();
+            ctx.closeModal();
+          },
+        },
+      ],
+      { wide: true, onClose: stopDirectorSunoPreview },
+    );
+
+    void syncIncremental(true);
   }
 
   function renderVoiceStudio(host, ctx) {
@@ -974,7 +1505,16 @@
       pickRefB.type = "button";
       pickRefB.onclick = async () => {
         const pick = await api().directorPickFile({ title: "选择参考音频", filters: [{ name: "Audio", extensions: ["wav", "mp3", "m4a", "flac", "ogg"] }] });
-        if (pick && !pick.canceled && pick.path) { prof.refAudioPath = pick.path; refInp.value = pick.path; ctx.saveProject(); }
+        if (!pick || pick.canceled || !pick.path) return;
+        let finalPath = pick.path;
+        if (api().directorImportMedia && ctx && ctx.project && ctx.project.id) {
+          const imp = await api().directorImportMedia({ projectId: ctx.project.id, srcPath: pick.path, category: "audio" });
+          if (!imp || !imp.ok || !imp.path) { ctx.notify((imp && imp.error) || "导入参考音频失败", "err"); return; }
+          finalPath = imp.path;
+        }
+        prof.refAudioPath = finalPath;
+        refInp.value = finalPath;
+        ctx.saveProject();
       };
       refRow.append(refInp, pickRefB);
       mSc.appendChild(refRow);
@@ -1349,11 +1889,25 @@
     mPh.appendChild(mActs);
     mid.appendChild(mPh);
 
-    const mSc = el("div", "dr-scroll dr-col");
+    const mSc = el("div", "dr-scroll dr-col dr-audio-music-mid");
     mSc.dataset.drScroll = "audio-music-mid";
 
     // Suno 状态 / 额度 / 曲库条
     if (isSunoMode) {
+      if (!localState.sunoQuotaState && !localState.sunoQuotaAutoProbed) {
+        const gq = typeof S === "object" && S && S._sunoQuota;
+        if (gq && gq.data && Date.now() - (gq.fetchedAt || 0) < 60000) {
+          localState.sunoQuotaState = {
+            loading: false,
+            status: { loggedIn: !!gq.data.loggedIn },
+            quota: gq.data,
+            fetchedAt: gq.fetchedAt || Date.now(),
+          };
+        } else {
+          localState.sunoQuotaAutoProbed = true;
+          setTimeout(() => { void refreshSunoQuota(ctx, false); }, 0);
+        }
+      }
       const sBar = el("div", "dr-suno-bar");
       sBar.appendChild(el("span", "", formatSunoQuotaSummary(localState.sunoQuotaState)));
       sBar.appendChild(el("div", "dr-spacer", ""));
@@ -1425,11 +1979,14 @@
 
     // 风格描述 + 快捷风格标签（对齐画布 Suno 节点）
     mSc.appendChild(el("div", "dr-lbl", "风格标签 / 编曲描述（Styles）"));
-    const styleTa = ST() && ST().createAutoTextarea
-      ? ST().createAutoTextarea("dr-textarea sm dr-auto-ta", { rows: 3, value: d.styleTags, placeholder: "例如：cinematic orchestral, tense pulsing strings, deep taiko drums, 110 BPM, dark sci-fi atmosphere" })
-      : el("textarea", "dr-textarea sm dr-auto-ta");
-    styleTa.value = d.styleTags;
-    styleTa.oninput = () => { d.styleTags = styleTa.value; saveDraft(); };
+    const styleTa = createResizableMusicTextarea("style", {
+      cls: "dr-textarea sm dr-music-ta",
+      rows: 3,
+      minHeight: 68,
+      value: d.styleTags,
+      placeholder: "例如：cinematic orchestral, tense pulsing strings, deep taiko drums, 110 BPM, dark sci-fi atmosphere",
+      onInput: () => { d.styleTags = styleTa.value; saveDraft(); },
+    });
     mSc.appendChild(styleTa);
 
     const chipBar = el("div", "dr-style-chips");
@@ -1448,22 +2005,28 @@
     });
     mSc.appendChild(chipBar);
 
-    // 歌词 / 结构提示（纯音乐模式下同样保留，对齐画布 Suno 节点）
+    // 歌词 / 结构提示（独立可下拉增高，不与上方风格框挤压共用空间）
     mSc.appendChild(el("div", "dr-lbl", d.instrumental ? "编曲 / 段落结构提示（Lyrics · 纯音乐模式可选）" : "歌词（Lyrics · 支持 [Verse] / [Chorus]）"));
-    const lyrTa = ST() && ST().createAutoTextarea
-      ? ST().createAutoTextarea("dr-textarea sm dr-auto-ta", { rows: 3, value: d.lyrics, placeholder: d.instrumental ? "例如：[Intro] low drone -> [Build] taiko -> [Drop] full brass" : "[Verse]\n...\n[Chorus]\n..." })
-      : el("textarea", "dr-textarea sm dr-auto-ta");
-    lyrTa.value = d.lyrics;
-    lyrTa.oninput = () => { d.lyrics = lyrTa.value; saveDraft(); };
+    const lyrTa = createResizableMusicTextarea("lyrics", {
+      cls: "dr-textarea sm dr-music-ta dr-lyrics-ta",
+      rows: 7,
+      minHeight: 150,
+      value: d.lyrics,
+      placeholder: d.instrumental ? "例如：[Intro] low drone -> [Build] taiko -> [Drop] full brass" : "[Verse]\n...\n[Chorus]\n...",
+      onInput: () => { d.lyrics = lyrTa.value; saveDraft(); },
+    });
     mSc.appendChild(lyrTa);
 
     // 排除风格（Exclude Styles / Negative Tags，始终可见）
     mSc.appendChild(el("div", "dr-lbl", "排除风格（Exclude Styles / Negative Tags）"));
-    const negTa = ST() && ST().createAutoTextarea
-      ? ST().createAutoTextarea("dr-textarea sm dr-auto-ta", { rows: 2, value: d.negativeTags, placeholder: "例如：heavy metal, screaming, vocals, distortion" })
-      : el("textarea", "dr-textarea sm dr-auto-ta");
-    negTa.value = d.negativeTags;
-    negTa.oninput = () => { d.negativeTags = negTa.value; saveDraft(); };
+    const negTa = createResizableMusicTextarea("neg", {
+      cls: "dr-textarea sm dr-music-ta",
+      rows: 2,
+      minHeight: 48,
+      value: d.negativeTags,
+      placeholder: "例如：heavy metal, screaming, vocals, distortion",
+      onInput: () => { d.negativeTags = negTa.value; saveDraft(); },
+    });
     mSc.appendChild(negTa);
 
     // Suno 高级创作参数
@@ -1557,7 +2120,16 @@
       const pickS = el("button", "dr-btn xs", "选择"); pickS.type = "button";
       pickS.onclick = async () => {
         const pick = await api().directorPickFile({ title: "选择源音频", filters: [{ name: "Audio", extensions: ["wav", "mp3", "m4a", "flac"] }] });
-        if (pick && !pick.canceled && pick.path) { d.sourceAudioPath = pick.path; srcInp.value = pick.path; saveDraft(); }
+        if (!pick || pick.canceled || !pick.path) return;
+        let finalPath = pick.path;
+        if (api().directorImportMedia && ctx && ctx.project && ctx.project.id) {
+          const imp = await api().directorImportMedia({ projectId: ctx.project.id, srcPath: pick.path, category: "audio" });
+          if (!imp || !imp.ok || !imp.path) { ctx.notify((imp && imp.error) || "导入源音频失败", "err"); return; }
+          finalPath = imp.path;
+        }
+        d.sourceAudioPath = finalPath;
+        srcInp.value = finalPath;
+        saveDraft();
       };
       srcRow.append(srcInp, pickS); srcW.appendChild(srcRow);
       taskRow.append(tW, srcW);
@@ -1689,17 +2261,23 @@
           ctx.rerender();
         };
         acts.appendChild(pvBtn);
+        const detB = el("button", "dr-btn xs", "详情");
+        detB.type = "button";
+        detB.onclick = () => openSunoTrackDetailModal(ctx, selAsset, tr);
+        acts.appendChild(detB);
         if (tr.songUrl) {
           const webB = el("button", "dr-btn xs", "网页");
           webB.type = "button";
           webB.onclick = () => { if (api().openExternal) api().openExternal(tr.songUrl); };
           acts.appendChild(webB);
         }
-        const mp3B = el("button", "dr-btn xs pri", localState.busyKey === `adopt:${tr.id}:mp3` ? "下载中…" : "采纳 MP3");
+        const mp3B = el("button", "dr-btn xs" + (tr.downloaded ? " is-unlocked" : " pri"), localState.busyKey === `adopt:${tr.id}:mp3` ? "下载中…" : "采纳 MP3");
         mp3B.type = "button";
+        mp3B.title = tr.downloaded ? "已解锁 · 免费重新下载 MP3" : "未解锁 · 下载将消耗 1 个下载额度";
         mp3B.onclick = () => void adoptSunoTrack(ctx, selAsset, tr, "mp3");
         const wavB = el("button", "dr-btn xs", localState.busyKey === `adopt:${tr.id}:wav` ? "下载中…" : "采纳 WAV");
         wavB.type = "button";
+        wavB.title = tr.downloaded ? "已解锁 · 免费重新下载 WAV" : "未解锁 · 下载将消耗 1 个下载额度";
         wavB.onclick = () => void adoptSunoTrack(ctx, selAsset, tr, "wav");
         const extB = el("button", "dr-btn xs", "↪ 续写");
         extB.type = "button";

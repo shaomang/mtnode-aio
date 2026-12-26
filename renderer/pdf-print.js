@@ -72,7 +72,9 @@
 
   window.__mtPdfRender = function (payload) {
     var p = payload || {};
-    var md = String(p.text == null ? "" : p.text);
+    var md = String(p.text == null ? "" : p.text).replace(/^\uFEFF/, "");
+    /* 剥离 YAML frontmatter，避免打印成 --- 横线 + h2 标题 */
+    md = md.replace(/^---[ \t]*\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)/, "");
     var doc = document.getElementById("doc");
     if (!doc) return { ok: false, error: "no-doc" };
 

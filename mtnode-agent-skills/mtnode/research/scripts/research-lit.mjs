@@ -49,11 +49,11 @@ function walkMd(dir) {
   return out;
 }
 
-/* 笔记真源 = notes/（含一层子目录）+ core/，再按 frontmatter 的 parent / parents 递归补齐。
-   这与渲染层 rsLoadNotes + buildFullGraph 是同一口径：只扫 notes/ 会把 core/ 里的主稿判成
-   悬空 wikilink（真机踩过：主稿明明存在，体检却报「悬空」），也会漏掉 parents 指过去的子笔记。 */
+/* 笔记真源 = notes/（含一层子目录）+ core/ + terms/，再按 frontmatter 的 parent / parents 递归补齐。
+   这与渲染层 rsLoadNotes + buildFullGraph 是同一口径：只扫 notes/ 会把 core/ 里的主稿或 terms/ 术语页
+   判成悬空 wikilink，也会漏掉 parents 指过去的子笔记。 */
 function collectDocs(root) {
-  const dirs = ["notes", "core"];
+  const dirs = ["notes", "core", "terms"];
   try {
     for (const ent of fs.readdirSync(path.join(root, "notes"), { withFileTypes: true })) {
       if (!ent.isDirectory() || ent.name.startsWith(".")) continue;
@@ -242,9 +242,20 @@ async function searchCrossref(q, n) {
   }));
 }
 
+function decodeXmlEntities(s) {
+  return String(s || "")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n)))
+    .replace(/&#x([0-9a-fA-F]+);/g, (_, n) => String.fromCharCode(parseInt(n, 16)))
+    .replace(/&amp;/g, "&");
+}
+
 async function searchArxiv(q, n) {
   const r = await fetch(
-    "http://export.arxiv.org/api/query?search_query=all:" +
+    "https://export.arxiv.org/api/query?search_query=all:" +
       encodeURIComponent(q) +
       "&max_results=" +
       n,
@@ -255,17 +266,71 @@ async function searchArxiv(q, n) {
   const entries = [...xml.matchAll(/<entry>([\s\S]*?)<\/entry>/g)].map((m) => m[1]);
   const tag = (src, t) => {
     const m = new RegExp("<" + t + "[^>]*>([\\s\\S]*?)</" + t + ">").exec(src);
-    return m ? m[1].replace(/\s+/g, " ").trim() : "";
+    return m ? decodeXmlEntities(m[1].replace(/\s+/g, " ").trim()) : "";
   };
   return entries.map((e) => ({
     title: tag(e, "title"),
-    author: [...e.matchAll(/<name>([\s\S]*?)<\/name>/g)].map((m) => m[1].trim()),
-    arxiv: (tag(e, "id").match(/abs\/([^/]+)$/) || [])[1] || "",
+    author: [...e.matchAll(/<name>([\s\S]*?)<\/name>/g)].map((m) => decodeXmlEntities(m[1].trim())),
+    arxiv: (tag(e, "id").match(/abs\/(.+?)(?:v\d+)?$/) || [])[1] || "",
     issued: { "date-parts": [[Number((tag(e, "published") || "").slice(0, 4)) || 0]] },
     URL: tag(e, "id"),
     abstract: tag(e, "summary"),
     type: "article",
   }));
+}
+
+async function searchOpenAlex(q, n) {
+  const j = await getJson(
+    "https://api.openalex.org/works?per-page=" +
+      n +
+      "&mailto=research@mtnode.local&search=" +
+      encodeURIComponent(q),
+  );
+  return (j.results || []).map((w) => ({
+    title: w.display_name || w.title || "",
+    author: (w.authorships || []).map((a) => (a.author && a.author.display_name) || "").filter(Boolean),
+    containerTitle:
+      (w.primary_location && w.primary_location.source && w.primary_location.source.display_name) || "",
+    issued: { "date-parts": [[w.publication_year || 0]] },
+    DOI: w.doi ? String(w.doi).replace(/^https?:\/\/doi\.org\//i, "") : "",
+    URL: w.doi || w.id || "",
+    oaUrl: (w.open_access && w.open_access.oa_url) || "",
+    citationCount: w.cited_by_count || 0,
+    type: w.type === "proceedings-article" ? "paper-conference" : "article-journal",
+  }));
+}
+
+async function searchPubMed(q, n) {
+  const sr = await getJson(
+    "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi?db=pubmed&retmode=json&retmax=" +
+      n +
+      "&term=" +
+      encodeURIComponent(q),
+  );
+  const ids = (sr && sr.esearchresult && sr.esearchresult.idlist) || [];
+  if (!ids.length) return [];
+  const sm = await getJson(
+    "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esummary.fcgi?db=pubmed&retmode=json&id=" +
+      ids.join(","),
+  );
+  const res = (sm && sm.result) || {};
+  return ids
+    .map((id) => res[id])
+    .filter(Boolean)
+    .map((p) => {
+      const doiObj = (p.articleids || []).find((a) => a.idtype === "doi");
+      const yr = (String(p.pubdate || "").match(/\d{4}/) || [])[0];
+      return {
+        title: String(p.title || "").replace(/\.$/, ""),
+        author: (p.authors || []).map((a) => a.name).filter(Boolean),
+        containerTitle: p.fulljournalname || p.source || "",
+        issued: yr ? { "date-parts": [[Number(yr)]] } : undefined,
+        DOI: doiObj ? doiObj.value : "",
+        PMID: String(p.uid || ""),
+        URL: "https://pubmed.ncbi.nlm.nih.gov/" + encodeURIComponent(String(p.uid || "")) + "/",
+        type: "article-journal",
+      };
+    });
 }
 
 async function searchS2(q, n) {
@@ -297,9 +362,13 @@ async function cmdSearch(src, q, n) {
     items =
       kind === "arxiv"
         ? await searchArxiv(q, rows)
-        : kind === "s2" || kind === "semantic"
-          ? await searchS2(q, rows)
-          : await searchCrossref(q, rows);
+        : kind === "openalex" || kind === "oa"
+          ? await searchOpenAlex(q, rows)
+          : kind === "pubmed" || kind === "pm"
+            ? await searchPubMed(q, rows)
+            : kind === "s2" || kind === "semantic"
+              ? await searchS2(q, rows)
+              : await searchCrossref(q, rows);
   } catch (e) {
     die("检索失败（网络不可达或接口限流）：" + e.message);
   }
@@ -438,15 +507,30 @@ try {
   else if (cmd === "search") await cmdSearch(rest[0], rest[1], rest[2]);
   else if (cmd === "doi") await cmdDoi(rest[0]);
   else if (cmd === "lib") await cmdLib(rest[0], rest[1], rest.slice(2));
+  else if (cmd === "cite") {
+    const { library } = loadVault(rest[0]);
+    const style = (rest[1] || "gbt7714").toLowerCase();
+    const citeModPath = path.join(ROOT, "renderer", "research-cite.js");
+    if (style === "bib" || style === "bibtex") {
+      console.log(library.map((it) => CORE.cslToBibtex(it)).join("\n\n"));
+    } else if (fs.existsSync(citeModPath)) {
+      const CITE = require(citeModPath);
+      if (style === "ris") console.log(CITE.cslToRis(library));
+      else console.log(CITE.formatBibliography(library, style).join("\n"));
+    } else {
+      console.log(library.map((it, i) => "[" + (i + 1) + "] " + CORE.citeText(it) + " · " + CORE.itemTitle(it)).join("\n"));
+    }
+  }
   else {
     console.log(
       [
         "研究画布 · 文献与图谱工具",
         "",
-        "  graph  <research目录> [--json] [--write]  整库体检（notes/ + core/ + parents）：计数 / kind / 缺口；--write 落 graph.json",
+        "  graph  <research目录> [--json] [--write]  整库体检（notes/ + core/ + terms/ + parents）：计数 / kind / 缺口；--write 落 graph.json",
         "  note   <research目录> <笔记相对路径>      单篇解析：节点、边、验证状态",
         "  ls     <research目录> [--json]            文献库清单",
-        "  search <crossref|arxiv|s2> <词> [n]       在线检索候选（不入库）",
+        "  cite   <research目录> [gbt7714|gbt7714-ay|apa|ieee|mla|chicago|bib|ris]  导出参考文献表（只读）",
+        "  search <crossref|openalex|arxiv|pubmed|s2> <词> [n]  在线检索候选（不入库）",
         "  doi    <DOI>                              按 DOI 取准元数据 + BibTeX",
         "  lib    <research目录> add '<CSL-JSON>'     文献入库（重键自动补 b/c）",
         "  lib    <research目录> add --doi <DOI>      按 DOI 入库",

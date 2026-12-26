@@ -1156,6 +1156,7 @@ function openConsoleWindow() {
   consoleWin.loadFile(path.join(__dirname, "ui", "index.html"));
   consoleWin.on("closed", () => {
     consoleWin = null;
+    if (!backendRunning()) stopGpuPolling();
   });
   return { ok: true };
 }

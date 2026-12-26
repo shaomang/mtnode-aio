@@ -69,6 +69,7 @@ const TOOL_OPS = {
   mtnode_db: { op: "db", family: "db", write: true },
   mtnode_manifest: { op: "manifest", family: "manifest", write: true },
   mtnode_director: { op: "director", family: "director", write: true },
+  mtnode_research: { op: "research", family: "research", write: true },
   mtnode_facts: { op: "facts", family: "facts", write: true },
   mtnode_assets: { op: "asset", family: "asset", write: true },
   mtnode_screenshot: { op: "shot", family: "shot", write: true },
@@ -517,6 +518,12 @@ function createMcpHost(o) {
         const dirMeta = Object.assign({}, meta, { timeoutMs: 600000 });
         return callRenderer(op.op, params, dirMeta);
       }
+      if (op.family === "research") {
+        const act = String(params.action || "");
+        const heavy = act === "render_remotion_video" || act === "export_document" || act === "parse_document";
+        const rsMeta = heavy ? Object.assign({}, meta, { timeoutMs: 600000 }) : meta;
+        return callRenderer(op.op, params, rsMeta);
+      }
       if (op.family === "tool") {
         if (target) params.canvas = target;
         return callRenderer(op.op, params, meta);
@@ -785,6 +792,18 @@ function createMcpHost(o) {
       const data = await directorRead("brief", decodeURIComponent(m[1]));
       if (data && data.ok === false) throw mcpFail(-32001, data.error || "无权访问作品简报");
       return { uri: u, mimeType: "text/markdown", text: String((data && data.markdown) || "") };
+    }
+    if (u === "mtnode://research/overview") {
+      const data = await callRenderer("research", { action: "status" }, meta);
+      return { uri: u, mimeType: "application/json", text: local(data) };
+    }
+    if (u === "mtnode://research/library") {
+      const data = await callRenderer("research", { action: "list_library" }, meta);
+      return { uri: u, mimeType: "application/json", text: local(data) };
+    }
+    if (u === "mtnode://research/audit") {
+      const data = await callRenderer("research", { action: "audit_evidence" }, meta);
+      return { uri: u, mimeType: "application/json", text: local(data) };
     }
     throw mcpFail(-32602, "未知资源 URI：" + u);
   }

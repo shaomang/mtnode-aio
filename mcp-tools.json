@@ -62,7 +62,7 @@
     },
     {
       "name": "mtnode_app",
-      "description": "Control the MTNode desktop app beyond node graph edits (workflow status, rename, select nodes, undo/redo, canvas PNG, DSH plugin listing).\n\nAvailable actions:\n- status / list_workflows: inspect app + workflow catalog. When the run is locked to its own canvas（会话所属画布：agent_task nodes, agent session, assistant \"current\" scope）, the catalog contains ONLY that canvas — other workflows are omitted.\n- rename_workflow: rename the canvas this run belongs to (or a specified workflow) — other canvases are rejected when locked\n- select_nodes: select nodes by id/title (optional; empty clears selection). Selection highlight only — it acts on the canvas on screen, so it is rejected when this run's own canvas is in the background.\n- undo / redo: undo or redo the last canvas edit — same foreground-only rule (the undo stack belongs to the canvas you see).\n- export_canvas_png: take a high-resolution PNG \"photo\" of the whole canvas this run belongs to — every node, wire and mark, tiled and stitched exactly like the app's footer camera button (生成高清总览图). Read-only: nothing on the canvas changes. Like select_nodes it acts on the canvas on screen, so it is rejected when this run's own canvas is in the background (switch to it first); the host briefly reveals the canvas and restores the view afterwards, so the user sees a short pan. Pass path to choose an absolute .png destination; omit it and the PNG is written into that canvas's asset folder. The receipt returns the file path — hand it to mtnode_vision when you actually need to READ the picture (OCR / layout / verifying what was built), or give it to the user as a deliverable.\n- list_dsh_plugins: list DSH agent plugins (id, package, enabled/disabled, core/user). Read-only; no restart.\n- get_proxy / set_proxy / test_proxy: inspect, configure, and connectivity-test MTNode's proxy (scoped to services requiring a proxy such as suno; never modifies global proxy settings or affects direct providers/nodes). set_proxy accepts proxyUrl (socks5://... or http://...), enabled (boolean), scopes (currently restricted to [\"suno\"]). test_proxy accepts optional proxyUrl and targetUrl (default https://www.google.com/generate_204).\n\nIrreversible / admin actions — only when the user's own request names the action and its target; never as a diagnostic or to \"prepare the runtime\":\n- delete_workflow: permanently delete a workflow + its local assets (a locked run: own canvas only).\n- install_dsh_plugin / remove_dsh_plugin / set_dsh_plugin: change the DSH plugin set (pkg = an installed name, or an npm name / GitHub URL the user gave verbatim — never a path / .tgz they did not hand you; set_dsh_plugin also needs enabled). Install restarts the engine; packages live under the app config data dir, so they survive app updates. The host may confirm, refuse, or (全部允许 / MCP) apply them silently — treat them as needing the user's explicit words.\n\nFor creating/editing/wiring/removing NODES or canvas drawings (marks) on the canvas this run belongs to（会话所属画布，不是用户此刻看到的这张）, use mtnode_canvas_edit instead (confirmed when called from the global assistant or the agent-session view; rejection stops the agent session).",
+      "description": "Control the MTNode desktop app beyond node graph edits (workflow status, rename, select nodes, undo/redo, canvas PNG, DSH plugin listing).\n\nAvailable actions:\n- status / list_workflows: inspect app + workflow catalog. When the run is locked to its own canvas（会话所属画布：agent_task nodes, agent session, assistant \"current\" scope）, the catalog contains ONLY that canvas — other workflows are omitted.\n- rename_workflow: rename the canvas this run belongs to (or a specified workflow) — other canvases are rejected when locked\n- select_nodes: select nodes by id/title (optional; empty clears selection). Selection highlight only — it acts on the canvas on screen, so it is rejected when this run's own canvas is in the background.\n- undo / redo: undo or redo the last canvas edit — same foreground-only rule (the undo stack belongs to the canvas you see).\n- export_canvas_png: take a high-resolution PNG \"photo\" of the whole canvas this run belongs to — every node, wire and mark, tiled and stitched exactly like the app's footer camera button (生成高清总览图). Read-only: nothing on the canvas changes. Like select_nodes it acts on the canvas on screen, so it is rejected when this run's own canvas is in the background (switch to it first); the host briefly reveals the canvas and restores the view afterwards, so the user sees a short pan. Pass path to choose an absolute .png destination; omit it and the PNG is written into that canvas's asset folder. The receipt returns the file path — hand it to mtnode_vision when you actually need to READ the picture (OCR / layout / verifying what was built), or give it to the user as a deliverable.\n- list_dsh_plugins: list DSH agent plugins (id, package, enabled/disabled, core/user). Read-only; no restart.\n- get_proxy / set_proxy / test_proxy: inspect, configure, and connectivity-test MTNode's proxy (scoped to services requiring a proxy such as suno and codex; never modifies global proxy settings or affects direct providers/nodes). set_proxy accepts proxyUrl (socks5://... or http://...), enabled (boolean), scopes (currently restricted to [\"suno\", \"codex\"]). test_proxy accepts optional proxyUrl and targetUrl (default https://www.google.com/generate_204).\n\nIrreversible / admin actions — only when the user's own request names the action and its target; never as a diagnostic or to \"prepare the runtime\":\n- delete_workflow: permanently delete a workflow + its local assets (a locked run: own canvas only).\n- install_dsh_plugin / remove_dsh_plugin / set_dsh_plugin: change the DSH plugin set (pkg = an installed name, or an npm name / GitHub URL the user gave verbatim — never a path / .tgz they did not hand you; set_dsh_plugin also needs enabled). Install restarts the engine; packages live under the app config data dir, so they survive app updates. The host may confirm, refuse, or (全部允许 / MCP) apply them silently — treat them as needing the user's explicit words.\n\nFor creating/editing/wiring/removing NODES or canvas drawings (marks) on the canvas this run belongs to（会话所属画布，不是用户此刻看到的这张）, use mtnode_canvas_edit instead (confirmed when called from the global assistant or the agent-session view; rejection stops the agent session).",
       "family": "canvas",
       "source": "dsh/gateway/canvas-plugin.mjs",
       "inputSchema": {
@@ -134,7 +134,7 @@
           },
           "scopes": {
             "type": "array",
-            "description": "For set_proxy: scoped targets (currently restricted to [\"suno\"]).",
+            "description": "For set_proxy: scoped targets (currently restricted to [\"suno\", \"codex\"]).",
             "items": {
               "type": "string"
             }
@@ -1899,7 +1899,7 @@
     },
     {
       "name": "mtnode_director",
-      "description": "Full-lifecycle MTNode Director Console tool (Work → Dashboard/Global Docs/Assets → Chapter → Activation → Segments & Sub-Shots → 3D Clay Previz → Brand Prompts → Video/Image/Audio Gen → NLE Timeline → MP4/NLE Export).\nNote: Admin account (ms2308) only.\nTip: Start with get_work_brief (or resource mtnode://director/work/{workId}/brief / <workDir>/WORK.md) to read global info ordered by the Dashboard grid layout with minimal tokens.\n\nHierarchy:\n- Work (create_work / inspect_work_folder / import_work_folder / work_dashboard_update / sync_work_files / open_work_folder / delete_work): top-level project with a 12-column snap-grid Dashboard (local cover, show/hide modules, resizable {x,y,w,h} cards), global.docs (free custom CRUD) & global.assets.\n  - import_work_folder requires separate sourceDir and targetDir (rejects same/nested paths to avoid polluting source), copies all files into targetDir without referencing source, and imports directly if source is MTNode Director format.\n  - delete_work defaults to removing the index entry only; pass options.deleteFiles:true to also move project files (and workspace mirror) to OS Recycle Bin.\n  - open_work_folder opens OS file explorer directly at <workDir>.\n- Cross-Work Global Vocabulary (prefs_get / prefs_update): manages customizable cameraAngles, focalLengths, and lightingPresets shared across all works (persisted in <DATA_DIR>/director/prefs.json; supports full arrays, add/remove patches, or reset:true).\n- Chapter (chapter_create): has own docs/assets, activatedGlobalDocIds/activatedGlobalAssetIds (chapter_activate_global), segments (shots), and 6-track NLE timeline.\n- Segments (片段) & Sub-Shots (分镜):\n  - Each segment (shot_upsert / shot_batch_upsert) is one video generation unit and holds an ordered subShots array ([{id, order, title, durationSec, shotSize, cameraMove, cameraAngle, focalLength, lighting, description, dialogue, previz}]) plus an optional shared previzStage.\n  - Prompts are organized by **brand** (not version) via prompt_target_upsert / prompt_target_delete / generate_target_prompt: video brands (kling, wan, minimax, jimeng, vidu, veo, sora, runway, luma, generic, custom) and image brands (midjourney, openai, google, flux, qwen, jimeng_img, sd, custom). Same-family brands share prompts (e.g. jimeng↔vidu, veo↔sora↔runway↔luma, openai↔google, qwen↔jimeng_img); incompatible families must regenerate. Agents author real prompt text directly (no script-generated boilerplate drafts).\n- 3D Clay Previz (Sculta WASM + Three.js, Segment-Level):\n  - sculta_spec: retrieve the Sculta-Pipe declarative 3D modeling spec (optional data.topic: deform|curves|uv|remesh|scene).\n  - previz_build: compile Sculta-Pipe code into one unified Y-up GLB (+ studio preview PNG) for the entire segment (shot.previzStage, covering all subShots). Automatically initializes a default camera framing track across 0..totalDurationSec if empty.\n  - previz_update: edit segment cameraTrack keyframes ([{t, pos:[x,y,z], target:[x,y,z], focalMm, rollDeg, ease}] — use ease:\"step\" for hard cuts at sub-shot boundaries), actorTracks ({[partName]: [{t, visible, offset:[dx,dy,dz], pos:[x,y,z], rotDeg:[rx,ry,rz], scale, ease:\"step\"|\"smooth\"|\"linear\"}]}), shadeMode (clay|shaded|depth|wire), lightingPreset, lightAzimuth, lightElevation, lightIntensity, showGrid, or record renders (data.addRender, setAsFirstFrame, attachAsRef).\n  - previz_render: render the segment's 3D previz headlessly via Three.js to PNG (data.mode:\"image\", data.style:clay|shaded|depth|wire, data.timeSec) or full-segment MP4/WebM animatic video (data.mode:\"video\"), persist under media/previz/, and optionally attach as reference / first frame.\n- Multi-ref Asset Gallery, 3 Media Libraries & Placeholder Assets (global_asset_upsert / chapter_asset_upsert / generate_asset_audio):\n  - Assets are organized into 3 media libraries: **image** (character/scene/prop/style/image), **audio** (audioProfile.role: voice|bgm|sfx), and **video** (videoRole: ref_clip|motion_ref|vfx_plate|generated).\n  - Audio assets carry structured audioProfile (role, provider: auto|breeze|deepseek_tts|mosstts|suno|yue2|manual, durationSec, loopable, useCloud; voice: characterId/voicePresetId/voiceMode/refAudioPath/instruction/sampleLine/speed/deepseekVoice; bgm: styleTags/negativeTags/lyrics/title/bpm/instrumental/vocalGender/format; sfx: sfxCategory), audio prompt targets (category:\"audio\": suno, yue2, udio, breeze_tts, deepseek_tts, elevenlabs_voice, elevenlabs_sfx, stable_audio, custom_audio), and multi-version audio refGallery (master/voice_sample/take/dry/mix/stem/ref).\n  - generate_asset_audio: generate audio directly into a global or chapter audio asset using Breeze TTS 2 (local/cloud), DeepSeek official TTS (cloud), MOSS-TTS-Nano, Suno MCP (cloud), or YuE2 (local/cloud).\n  - Supports refGallery + incremental addRefs/removeRefPaths. Creating an asset WITHOUT mediaPath/importSrcPath creates a placeholder asset waiting for media (response includes isPlaceholder:true); agents can fill it later via importSrcPath / addRefs / generate_asset_image / generate_asset_audio.\n- Cross-Work MTNode Asset Library Sync (asset_library_list / sync_to_asset_library / import_from_asset_library):\n  - sync_to_asset_library: idempotently syncs work assets (global + chapter, optional data.includeGenerated:true) into MTNode's shared Asset Library under 导演台作品/<workName>/<全局素材|第XX幕 ...>/<类型>/.\n  - asset_library_list: browse/search MTNode's shared Asset Library (data.filter, data.category, data.type).\n  - import_from_asset_library: copy library asset(s) (data.libraryAssetId / libraryAssetIds / libraryRel) into a work's global or chapter asset list (true self-contained file copy; optional data.activateInAllChapters).\n- Segment Takes & Post-Processing (shot_add_take / shot_update_take / postprocess_take): tracks pipeline stage (raw|upscaled|interpolated|upscaled_interp|alt|final), auto suffixes (1#, 2#, 2x, 2x_2#, 2x_interp), parentTakeId, and runs real video_upscale/video_interp locally or via cloud compute (data.useCloud:true).\n- Audio Studio (audio_studio_get / voice_list / voice_bind / voice_clone / voice_design / music_suno_action / generate_asset_audio / generate_bgm):\n  - Unified Voice Studio (Breeze TTS 2, MOSS-TTS-Nano, DeepSeek TTS, cloud TTS, shared Bailian/MiniMax/Ark Seed Audio 1.5) & Music Studio (Suno MCP with quota/library/adopt/extend/weirdness/styleWeight/previewFirst, ACE-Flash, ACE-Step 1.5, YuE2).\n  - voice_bind binds voice fields onto a character/audio asset; voice_clone & voice_design invoke Bailian CLI; music_suno_action runs data.op: quota|library|adopt|extend.\n  - Note: Cost-incurring cloud/credit MCP actions (paid video/image/TTS/Suno/adopt/extend/cloud-compute/voice_clone/voice_design/LLM) require confirmation via a persistent dialog inside MTNode; rejecting returns rejectedByUser:true.\n- UI Sync (refresh_ui): reload Director work list & active work from disk and re-render the UI; supports workId, chapterId, shotId, data.tab (global|chapter|nle|info), data.chapterSubTab (storyboard|audio|nle), data.audioStudioTab (voice|music), data.globalMode (dashboard|docs|assets|settings), data.switchView:true, data.refreshBackends:true.\n\nAutonomous zero-human pipeline:\n1. list_engines → inspect available video/image/TTS/BGM backends & models.\n2. create_work → global_doc_upsert (master_plan + iron_rules) → global_asset_upsert (importSrcPath or generate_asset_image).\n3. chapter_create (activateAllGlobal:true) → shot_batch_upsert (segments with subShots) → shot_validate_prompt → shot_set_refs.\n4. (Optional) sculta_spec → previz_build → previz_update (camera keyframes) → previz_render (clay/depth PNG or camera video).\n5. generate_shot_image / generate_shot_video / generate_shot_tts / generate_bgm → qa_take / extract_last_frame → shot_select_take.\n6. timeline_sync_shots → timeline_edit (ops: add_clip|update_clip|move_clip|trim_clip|split_clip|delete_clip|ripple_delete|add_track|update_track|set_mix).\n7. render_final (MP4+SRT via FFmpeg) and/or export_nle (jianying/fcpxml/otio/edl/srt).",
+      "description": "Full-lifecycle MTNode Director Console tool (Work → Dashboard/Global Docs/Assets → Chapter → Activation → Segments & Sub-Shots → 3D Clay Previz → Brand Prompts → Video/Image/Audio Gen → NLE Timeline → MP4/NLE Export).\nTip: Start with get_work_brief (or resource mtnode://director/work/{workId}/brief / <workDir>/WORK.md) to read global info ordered by the Dashboard grid layout with minimal tokens.\n\nHierarchy:\n- Work (create_work / update_work / inspect_work_folder / import_work_folder / work_dashboard_update / sync_work_files / open_work_folder / delete_work): top-level project with a 12-column snap-grid Dashboard (local cover, show/hide modules, resizable {x,y,w,h} cards), default target video model brand (look.defaultVideoBrand / data.defaultVideoBrand), global.docs (free custom CRUD) & global.assets.\n  - import_work_folder requires separate sourceDir and targetDir (rejects same/nested paths to avoid polluting source), copies all files into targetDir without referencing source, and imports directly if source is MTNode Director format.\n  - delete_work defaults to removing the index entry only; pass options.deleteFiles:true to also move project files (and workspace mirror) to OS Recycle Bin.\n  - open_work_folder opens OS file explorer directly at <workDir>.\n- Cross-Work Global Vocabulary (prefs_get / prefs_update): manages customizable cameraAngles, focalLengths, and lightingPresets shared across all works (persisted in <DATA_DIR>/director/prefs.json; supports full arrays, add/remove patches, or reset:true).\n- Chapter (chapter_create): **1 Chapter = 1 complete standalone deliverable video** (e.g., 1 full episode of a short drama, or the single complete film for a standalone short/TVC/MV; each Chapter owns its own independent 6-track NLE timeline and final MP4 export). **NEVER split narrative acts/scenes inside a single video (e.g. 第一幕/第二幕, Act 1/2/3, Opening/Climax) into multiple chapters** — keep all segments of one complete video in ONE chapter's shots and label internal acts/scenes via shot.sceneTag. Has own docs/assets and activatedGlobalDocIds/activatedGlobalAssetIds (chapter_activate_global).\n- Segments (片段) & Sub-Shots (分镜):\n  - Each segment (shot_upsert / shot_batch_upsert) is strictly structured in 3 layers: (1) model-agnostic general plot **storyDesc** (aliases: plot / generalPlot), (2) ordered **subShots** array ([{id, order, title, durationSec, shotSize, cameraMove, cameraAngle, focalLength, lighting, description, dialogue, previz}]) plus an optional shared previzStage, and (3) multi-brand **promptTargets** bound to concrete model brands.\n  - Prompts are organized by **brand** (not version) via prompt_target_upsert / prompt_target_delete / generate_target_prompt: video brands (kling, wan, minimax, jimeng, vidu, veo, sora, runway, luma, generic, custom) and image brands (midjourney, openai, google, flux, qwen, jimeng_img, sd, custom). A work can set a default target brand on the Dashboard (look.defaultVideoBrand), while a single segment plot can bind MULTIPLE brands simultaneously. Same-family brands share prompts (e.g. jimeng↔vidu, veo↔sora↔runway↔luma, openai↔google, qwen↔jimeng_img); incompatible families must regenerate. Agents author real prompt text directly (no script-generated boilerplate drafts).\n- 3D Clay Previz (Sculta WASM + Three.js, Segment-Level):\n  - sculta_spec: retrieve the Sculta-Pipe declarative 3D modeling spec (optional data.topic: deform|curves|uv|remesh|scene).\n  - previz_build: compile Sculta-Pipe code into one unified Y-up GLB (+ studio preview PNG) for the entire segment (shot.previzStage, covering all subShots). Automatically initializes a default camera framing track across 0..totalDurationSec if empty.\n  - previz_update: edit segment cameraTrack keyframes ([{t, pos:[x,y,z], target:[x,y,z], focalMm, rollDeg, ease}] — use ease:\"step\" for hard cuts at sub-shot boundaries), actorTracks ({[partName]: [{t, visible, offset:[dx,dy,dz], pos:[x,y,z], rotDeg:[rx,ry,rz], scale, ease:\"step\"|\"smooth\"|\"linear\"}]}), shadeMode (clay|shaded|depth|wire), lightingPreset, lightAzimuth, lightElevation, lightIntensity, showGrid, or record renders (data.addRender, setAsFirstFrame, attachAsRef).\n  - previz_render: render the segment's 3D previz headlessly via Three.js to PNG (data.mode:\"image\", data.style:clay|shaded|depth|wire, data.timeSec) or full-segment MP4/WebM animatic video (data.mode:\"video\"), persist under media/previz/, and optionally attach as reference / first frame.\n  - Sketch Storyboard Previz (per subShot): previz_sketch_upsert writes sketch images (importSrcPath/base64/path, style: storyboard_bw|manga_ink|marker_rough|watercolor_board, optional data.items batch), previz_sketch_generate calls image engine for one subShot, previz_sketch_batch_generate batch-generates across shot/chapter (skipExisting, useRefs).\n- Multi-ref Asset Gallery, 3 Media Libraries & Placeholder Assets (global_asset_upsert / chapter_asset_upsert / generate_asset_audio):\n  - Assets are organized into 3 media libraries: **image** (character/scene/prop/style/image), **audio** (audioProfile.role: voice|bgm|sfx), and **video** (videoRole: ref_clip|motion_ref|vfx_plate|generated).\n  - Audio assets carry structured audioProfile (role, provider: auto|breeze|deepseek_tts|mosstts|suno|yue2|manual, durationSec, loopable, useCloud; voice: characterId/voicePresetId/voiceMode/refAudioPath/instruction/sampleLine/speed/deepseekVoice; bgm: styleTags/negativeTags/lyrics/title/bpm/instrumental/vocalGender/format; sfx: sfxCategory), audio prompt targets (category:\"audio\": suno, yue2, udio, breeze_tts, deepseek_tts, elevenlabs_voice, elevenlabs_sfx, stable_audio, custom_audio), and multi-version audio refGallery (master/voice_sample/take/dry/mix/stem/ref).\n  - generate_asset_audio: generate audio directly into a global or chapter audio asset using Breeze TTS 2 (local/cloud), DeepSeek official TTS (cloud), MOSS-TTS-Nano, Suno MCP (cloud), or YuE2 (local/cloud).\n  - Supports refGallery + incremental addRefs/removeRefPaths (each gallery item accepts optional unique `handle`). Multi-image assets expose unique sub-reference tokens `@Handle/<subKey>` (e.g. `@Gemini/拘谨工作制服（SEG01/SEG02）` or `@Gemini/he`; primary image keeps `@Handle`). `shot_set_refs` supports binding multiple distinct images of the same asset simultaneously via `{assetId, refId?, variant?, role?}`, and `compileShotPrompt` compiles each bound image to its own `@图1/@图2/...` slot (`shot_validate_prompt` returns `refImageBindings`, `refTagMap`, `unusedRefImages`, and `warnings` when bound images are not referenced in the prompt). Creating an asset WITHOUT mediaPath/importSrcPath creates a placeholder asset waiting for media (response includes isPlaceholder:true); agents can fill it later via importSrcPath / addRefs / generate_asset_image / generate_asset_audio. All external local media files written into a work (assets, gallery refs, audio refs, covers, takes, timeline clips, previz/sketches) are automatically copied into the work's self-contained `media/` directory so moving or deleting source files never breaks the project.\n- Cross-Work MTNode Asset Library Sync (asset_library_list / sync_to_asset_library / import_from_asset_library):\n  - sync_to_asset_library: idempotently syncs work assets (global + chapter, optional data.includeGenerated:true) into MTNode's shared Asset Library under 导演台作品/<workName>/<全局素材|第XX章 ...>/<类型>/.\n  - asset_library_list: browse/search MTNode's shared Asset Library (data.filter, data.category, data.type).\n  - import_from_asset_library: copy library asset(s) (data.libraryAssetId / libraryAssetIds / libraryRel) into a work's global or chapter asset list (true self-contained file copy; optional data.activateInAllChapters).\n- Segment Takes & Post-Processing (shot_add_take / shot_update_take / shot_select_take / postprocess_take / batch_postprocess_videos): tracks pipeline stage (raw|upscaled|interpolated|upscaled_interp|alt|final), auto suffixes (1#, 2#, 2x, 2x_2#, 2x_interp), parentTakeId, and runs real video_upscale/video_interp locally or via cloud compute (data.useCloud:true). Newly generated, resumed, post-processed, or adopted video takes (kind:\"video\") automatically insert into or update the chapter timeline (v1) in-place (returns timelineAction/timelineClip; pass data.addToTimeline:false or data.syncTimeline:false to opt out).\n  - batch_postprocess_videos: runs separate batch upscale (data.opKind:\"upscale\", scale:2|4, targetLongSide, upscaleModel) or batch frame interpolation (data.opKind:\"interp\", multiplier:2|3|4) on Video Asset Library entries (data.entryKeys, data.assetIds, data.shotIds, or all videos). Tracks cumulative upscaleCount & interpCount (skips already-processed entries by default unless force:true / skipAlreadyProcessed:false), returns an order warning if interpolating un-upscaled videos (upscaling high-FPS video later is much slower), preserves originals, and replaces matching clips in chapter timelines (replaceInTimeline !== false).\n- Shot Review & Redo Recommendation (shot_review): rate any shot 0–5 (0=通过/approved, 1=微瑕可用, 2=可选重做, 3=建议重做, 4=高度建议, 5=强烈建议) with comment/reason/takeId/clear. Supports single (shotId + data) or batch (data.reviews:[{shotId|code, redoLevel, shouldRedo?, comment?, reason?}]). Shots at redoLevel >= 3 are automatically checked in Batch Video Generation. Modifying a shot's video prompt (shot_upsert / shot_batch_upsert / prompt_target_upsert) when a video Take already exists automatically raises review.redoLevel >= 3 (promptChanged:true, shouldRedo:true). Generating & selecting a new video Take archives the old review and resets the shot to unreviewed (待审).\n- Audio Studio (audio_studio_get / voice_list / voice_bind / voice_clone / voice_design / music_suno_action / generate_asset_audio / generate_bgm):\n  - Unified Voice Studio (Breeze TTS 2, MOSS-TTS-Nano, DeepSeek TTS, cloud TTS, shared Bailian/MiniMax/Ark Seed Audio 1.5) & Music Studio (Suno MCP with quota/library/adopt/extend/weirdness/styleWeight/previewFirst, ACE-Flash, ACE-Step 1.5, YuE2).\n  - voice_bind binds voice fields onto a character/audio asset; voice_clone & voice_design invoke Bailian CLI; music_suno_action runs data.op: quota|library|adopt|extend.\n  - Note: Cost-incurring cloud/credit MCP actions (paid video/image/TTS/Suno/adopt/extend/cloud-compute/voice_clone/voice_design/LLM) require confirmation via a persistent dialog inside MTNode; rejecting returns rejectedByUser:true.\n- UI Sync (refresh_ui): reload Director work list & active work from disk and re-render the UI; supports workId, chapterId, shotId, data.tab (global|chapter|nle|info), data.chapterSubTab (storyboard|audio|nle), data.audioStudioTab (voice|music), data.globalMode (dashboard|docs|characters|props|scenes|audio|video|settings), data.switchView:true, data.refreshBackends:true.\n\nAutonomous zero-human pipeline:\n1. list_engines → inspect available video/image/TTS/BGM backends & models.\n2. create_work → global_doc_upsert (master_plan + iron_rules) → global_asset_upsert (importSrcPath or generate_asset_image).\n3. chapter_create (activateAllGlobal:true) → shot_batch_upsert (segments with subShots) → shot_validate_prompt → shot_set_refs.\n4. (Optional) sculta_spec → previz_build → previz_update (camera keyframes) → previz_render (clay/depth PNG or camera video).\n5. generate_shot_image / generate_shot_video / generate_shot_tts / generate_bgm → qa_take / extract_last_frame → shot_select_take.\n   - Aligned Audio Reference: shot_upsert and generate_shot_video accept videoNode.useAlignedAudioRef (bool, trim/mix NLE audio clips overlapping this shot as the primary audio reference) and videoNode.alignedAudioTrackIds (string[], optional track filter; empty = mix all unmuted overlapping audio tracks).\n   - Batch Video Config: shot_batch_update_video_config applies a sparse data.patch (engineType/providerId/model/mediaMode/resolution/ratio/duration/useAlignedAudioRef/h3Mode/steps/fps/seed/taskType/shotType/outputFormat/returnLastFrame/watermark/enhancePrompt/klingToolMode/klingHdr/klingKeepOriginalSound/extraParams) plus optional negativePromptMode (keep|replace|append) & negativePrompt across data.shotIds (or entire chapter when omitted).\n   - Video Task Resume: generate_shot_video persists taskId to shot.videoNode.lastVideoTaskId immediately upon submission. Call list_video_tasks (workId/shotId or data.providerId) to fetch recent resumable cloud tasks (HappyWan/Bailian/Kling/LibTV/RunningHub/Vidu/Jimeng/TapNow/Updream), then call generate_shot_video with data.resumeTaskId to continue polling & download without re-submitting or double-billing.\n6. timeline_sync_shots → timeline_edit (default: top slim 注释轨 t1 + V1/A1; t1 holds content-only director annotations, NOT subtitles, no name field; ops: add_clip|update_clip|move_clip|move_clips|trim_clip|split_clip|delete_clip|ripple_delete|delete_clips|ripple_delete_clips|delete_gap|add_track|delete_track|update_track|reorder_tracks|set_mix; update_track supports height (px) and showLyrics (bool); reorder_tracks reorders tracks within same kind via orderedIds or trackId+targetIndex; audio clips support isVocal, lyricsCues ([{id,startSec,endSec,text,section?}]), lyricsAligned; speed 0.1..16; text posX/posY/showInPreview).\n   - **Vocal Lyrics Alignment Spec (v1.0)**: NEVER copy or estimate timing from audio generation prompts (audioProfile.lyrics). Every lyric cue MUST carry explicit, non-overlapping startSec/endSec (seconds, 1ms precision, source-audio 0.000s timebase, 0 <= startSec < endSec <= sourceDurationSec). Use timeline_lyrics_get to inspect the spec & existing cues, and timeline_lyrics_set (data: cues array or srt/vtt/timedText with explicit start+end; optional timebase:\"source\"|\"timeline\", mode:\"replace\"|\"merge\"|\"clear\", syncAsset:true) to write validated cues.\n   - Call timeline_notes_get (or read timeline_get.notes / chapter_effective_context.timelineNotes / CHAPTER.md) to inspect director annotations and their auto-resolved overlappingShots/subShots before modifying plot, segments, sub-shots, or prompts!\n   - postprocess_clip: runs separate video upscale (data.opKind:\"upscale\", data.scale:2|4, data.targetLongSide, data.upscaleModel) or frame interpolation (data.opKind:\"interp\", data.multiplier:2|3|4) on NLE timeline video clips (data.clipId, data.clipIds, or data.allVideoClips:true; data.useCloud:true routes to cloud compute, data.lowVram optional). Preserves originalPath and archives a Take (if shot-backed), replaces the clip in-place on the timeline, allows chained upscaling with cumulative upscaleFactor, and stamps current fps.\n   - detach_clip_audio: extracts audio from video clip(s) (data.clipId or data.clipIds) into work's media/audio/ as WAV, places a 1:1 aligned audio clip on a conflict-free (or newly created) audio track, and automatically mutes the source video clip (Bcut-style). Note on update_track: muted mutes ONLY audio on both video & audio tracks (video picture stays visible), while visible:false hides a video track's picture.\n7. render_final (MP4+SRT via FFmpeg), export_nle (jianying/fcpxml/otio/edl/srt), and/or export_davinci_bundle (writes multi-track timeline.fcpxml, timeline.otio, subtitles.srt, manifest.json, and DaVinci Resolve Python API auto-import script import_to_resolve.py into <workDir>/davinci/<projectName>/; options/data: projectName?, exportDir?, includeAllTakes?:true, copyStems?:false).",
       "family": "director",
       "source": "dsh/gateway/director-plugin.mjs",
       "inputSchema": {
@@ -1940,27 +1940,39 @@
               "chapter_effective_context",
               "shot_upsert",
               "shot_batch_upsert",
+              "shot_batch_update_video_config",
               "shot_delete",
               "shot_set_refs",
               "shot_validate_prompt",
               "shot_add_take",
               "shot_update_take",
               "shot_select_take",
+              "shot_review",
               "postprocess_take",
+              "batch_postprocess_videos",
               "sculta_spec",
               "previz_build",
               "previz_update",
               "previz_render",
+              "previz_sketch_upsert",
+              "previz_sketch_generate",
+              "previz_sketch_batch_generate",
               "spec_update",
               "prompt_target_upsert",
               "prompt_target_delete",
               "generate_target_prompt",
               "timeline_get",
+              "timeline_notes_get",
+              "timeline_lyrics_get",
+              "timeline_lyrics_set",
               "timeline_sync_shots",
               "timeline_edit",
+              "postprocess_clip",
+              "detach_clip_audio",
               "extract_last_frame",
               "render_final",
               "export_nle",
+              "export_davinci_bundle",
               "list_engines",
               "audio_studio_get",
               "voice_list",
@@ -1972,6 +1984,7 @@
               "generate_asset_audio",
               "generate_shot_image",
               "generate_shot_video",
+              "list_video_tasks",
               "generate_shot_tts",
               "generate_bgm",
               "qa_take",
@@ -1985,7 +1998,7 @@
           },
           "chapterId": {
             "type": "string",
-            "description": "Chapter ID."
+            "description": "Chapter (= 1 complete deliverable video / episode) ID."
           },
           "shotId": {
             "type": "string",
@@ -2028,6 +2041,217 @@
           "options": {
             "type": "object",
             "description": "Options.",
+            "additionalProperties": true
+          }
+        },
+        "required": [
+          "action"
+        ]
+      }
+    },
+    {
+      "name": "mtnode_research",
+      "description": "Open MTNode Research Workbench tool for students, teachers, and academic researchers.\nAvailable to ALL users. Supports MCP-first delegation: external Agents perform deep reading, synthesis, verification, and custom Remotion TSX authoring while MTNode provides deterministic local storage, citations, audits, exports, and local Remotion MP4 rendering.\n\nKey action groups:\n- Workspace: status | init_workspace | queue_get | queue_update | refresh_ui\n- Notes & Search (logged to changes.jsonl): list_notes | read_note | write_note | delete_note | search_vault (supports kind:/verify:/tag:/author:/year:/cite:/has:formula) | backlinks\n- Literature & Citations: list_library | add_literature | import_bibliography (BibTeX/RIS/EndNote/CNKI/CSL-JSON auto-detect + dedup) | update_literature | format_citations (gbt7714/gbt7714-ay/apa/ieee/mla/chicago) | export_bibliography (bibtex/ris/csl-json) | lookup_doi | search_academic (source: openalex/crossref/arxiv/pubmed/s2)\n- Graph & Audit: get_graph | audit_evidence (contradictions, ungrounded claims, missing citations, local in-degree/co-citations, dangling links, orphans)\n- Synthesis Matrix & SM-2 Flashcards: get_matrix | upsert_matrix | get_flashcards | upsert_flashcards\n- Documents & Export: parse_document (.pdf/.docx/.pptx/.xlsx/.tex) | export_document (format: pdf/latex/word/markdown/bibtex/ris; template: ctex-gbt7714/ieee/generic)\n- Slides & Open Remotion Renderer: list_slides | get_slide_deck | save_slide_script | export_slides | remotion_status | render_remotion_video\n  - For custom videos, pass files: { \"Composition.tsx\": \"...\", ... } (exports Main & inputs; allowed imports: react, react-dom, remotion, three, @remotion/three, @react-three/fiber, relative paths) plus width, height, fps, durationSeconds/durationInFrames, props, narrationPath, outputPath. MTNode renders locally via Remotion.",
+      "family": "research",
+      "source": "dsh/gateway/research-plugin.mjs",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "description": "Research action.",
+            "enum": [
+              "status",
+              "init_workspace",
+              "queue_get",
+              "queue_update",
+              "refresh_ui",
+              "list_notes",
+              "read_note",
+              "write_note",
+              "delete_note",
+              "search_vault",
+              "backlinks",
+              "list_library",
+              "add_literature",
+              "import_bibliography",
+              "update_literature",
+              "format_citations",
+              "export_bibliography",
+              "lookup_doi",
+              "search_academic",
+              "get_graph",
+              "audit_evidence",
+              "get_matrix",
+              "upsert_matrix",
+              "get_flashcards",
+              "upsert_flashcards",
+              "parse_document",
+              "export_document",
+              "list_slides",
+              "get_slide_deck",
+              "save_slide_script",
+              "export_slides",
+              "remotion_status",
+              "render_remotion_video"
+            ]
+          },
+          "canvas": {
+            "type": "string",
+            "description": "Canvas id or name (omit for current canvas)."
+          },
+          "path": {
+            "type": "string",
+            "description": "Relative path inside research directory."
+          },
+          "content": {
+            "type": "string",
+            "description": "Note/file text content."
+          },
+          "title": {
+            "type": "string",
+            "description": "Title."
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query (supports fielded filters)."
+          },
+          "key": {
+            "type": "string",
+            "description": "Literature citeKey or note target."
+          },
+          "doi": {
+            "type": "string",
+            "description": "DOI identifier."
+          },
+          "source": {
+            "type": "string",
+            "description": "Academic search source.",
+            "enum": [
+              "openalex",
+              "crossref",
+              "arxiv",
+              "pubmed",
+              "s2",
+              "doi"
+            ]
+          },
+          "style": {
+            "type": "string",
+            "description": "Citation style.",
+            "enum": [
+              "gbt7714",
+              "gbt7714-ay",
+              "apa",
+              "ieee",
+              "mla",
+              "chicago"
+            ]
+          },
+          "format": {
+            "type": "string",
+            "description": "Export format (pdf|latex|word|markdown|bibtex|ris|csl-json)."
+          },
+          "template": {
+            "type": "string",
+            "description": "LaTeX template (ctex-gbt7714|ieee|generic)."
+          },
+          "slug": {
+            "type": "string",
+            "description": "Slide deck slug."
+          },
+          "script": {
+            "type": "string",
+            "description": "Slide Markdown script content."
+          },
+          "text": {
+            "type": "string",
+            "description": "Raw bibliography text to parse/import."
+          },
+          "limit": {
+            "type": "number",
+            "description": "Max results."
+          },
+          "items": {
+            "type": "array",
+            "description": "Literature items.",
+            "items": {
+              "type": "object",
+              "additionalProperties": true
+            }
+          },
+          "item": {
+            "type": "object",
+            "description": "Single literature item or patch.",
+            "additionalProperties": true
+          },
+          "matrix": {
+            "type": "object",
+            "description": "Synthesis matrix object.",
+            "additionalProperties": true
+          },
+          "cards": {
+            "type": "array",
+            "description": "Flashcards array.",
+            "items": {
+              "type": "object",
+              "additionalProperties": true
+            }
+          },
+          "files": {
+            "type": "object",
+            "description": "Custom Remotion TSX file tree ({ \"Composition.tsx\": \"...\" }).",
+            "additionalProperties": true
+          },
+          "props": {
+            "type": "object",
+            "description": "Remotion render props.",
+            "additionalProperties": true
+          },
+          "width": {
+            "type": "number",
+            "description": "Video width (default 1920)."
+          },
+          "height": {
+            "type": "number",
+            "description": "Video height (default 1080)."
+          },
+          "fps": {
+            "type": "number",
+            "description": "Video fps (default 30)."
+          },
+          "durationSeconds": {
+            "type": "number",
+            "description": "Video duration in seconds."
+          },
+          "durationInFrames": {
+            "type": "number",
+            "description": "Video duration in frames."
+          },
+          "narrationPath": {
+            "type": "string",
+            "description": "Optional narration audio path."
+          },
+          "outputPath": {
+            "type": "string",
+            "description": "Optional output MP4/export path inside research root."
+          },
+          "crf": {
+            "type": "number",
+            "description": "H.264 CRF quality."
+          },
+          "jpegQuality": {
+            "type": "number",
+            "description": "Frame JPEG quality."
+          },
+          "data": {
+            "type": "object",
+            "description": "Extra action payload.",
+            "additionalProperties": true
+          },
+          "options": {
+            "type": "object",
+            "description": "Extra options.",
             "additionalProperties": true
           }
         },
@@ -2630,6 +2854,14 @@
             "type": "string",
             "description": "run：续用哪条会话（留空 = 该项目文件夹的常驻「外部交接」会话）；read / steer / stop / answer：目标会话 id。"
           },
+          "provider": {
+            "type": "string",
+            "description": "run：可选，指定智能路由（如 deepseek-official 或 mtnode_<服务商id>，例如 Codex CLI）。留空则沿用「设置 · 默认模型」。"
+          },
+          "model": {
+            "type": "string",
+            "description": "run：可选，指定模型 id（例如 gpt-6.3-astra）。留空则沿用该路由默认模型。"
+          },
           "title": {
             "type": "string",
             "description": "run：会话标题（留空 = 「外部交接 · 项目文件夹名」）。"
@@ -3092,7 +3324,7 @@
       "title": "导演台作品列表",
       "kind": "director-works",
       "mimeType": "application/json",
-      "description": "列出全部导演台作品摘要、封面、统计与 WORK.md 路径（仅测试管理员 ms2308）。"
+      "description": "列出全部导演台作品摘要、封面、统计与 WORK.md 路径。"
     },
     {
       "uriTemplate": "mtnode://director/work/{workId}/brief",
@@ -3100,7 +3332,31 @@
       "title": "导演台作品全局简报",
       "kind": "director-work-brief",
       "mimeType": "text/markdown",
-      "description": "按 P0→P1→P2 重要程度输出作品 WORK.md 总览与全局文件索引，低 Token 直取（仅测试管理员 ms2308）。"
+      "description": "按 P0→P1→P2 重要程度输出作品 WORK.md 总览与全局文件索引，低 Token 直取。"
+    },
+    {
+      "uri": "mtnode://research/overview",
+      "name": "research-overview",
+      "title": "研究工作台总览",
+      "kind": "research-overview",
+      "mimeType": "application/json",
+      "description": "当前研究目录的状态、核心入口与笔记/文献数量统计。"
+    },
+    {
+      "uri": "mtnode://research/library",
+      "name": "research-library",
+      "title": "研究文献库",
+      "kind": "research-library",
+      "mimeType": "application/json",
+      "description": "当前研究目录 literature/library.json 的全部文献条目。"
+    },
+    {
+      "uri": "mtnode://research/audit",
+      "name": "research-audit",
+      "title": "研究证据体检",
+      "kind": "research-audit",
+      "mimeType": "application/json",
+      "description": "论断核验覆盖率、反驳冲突、无支撑论断、缺失引用与孤立笔记报告。"
     }
   ],
   "prompts": [
@@ -3147,6 +3403,47 @@
         }
       ],
       "builder": "reviewCanvas"
+    },
+    {
+      "name": "research-lit-review",
+      "title": "研究文献综述",
+      "description": "检索多源文献、去重入库、建文献对比矩阵并生成带引用综述笔记。",
+      "arguments": [
+        {
+          "name": "topic",
+          "description": "研究课题名称",
+          "required": true
+        },
+        {
+          "name": "canvas",
+          "description": "目标画布；省略 = 当前画布",
+          "required": false
+        }
+      ],
+      "builder": "researchLitReview"
+    },
+    {
+      "name": "research-remotion-video",
+      "title": "定制 Remotion 学术视频",
+      "description": "编写自定义 Composition.tsx 工程树并调用 MTNode 本地 Remotion 渲染器导出 MP4。",
+      "arguments": [
+        {
+          "name": "topic",
+          "description": "视频主题",
+          "required": true
+        },
+        {
+          "name": "slug",
+          "description": "演示/成片 slug",
+          "required": false
+        },
+        {
+          "name": "canvas",
+          "description": "目标画布；省略 = 当前画布",
+          "required": false
+        }
+      ],
+      "builder": "researchRemotionVideo"
     }
   ]
 }

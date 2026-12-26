@@ -1050,7 +1050,10 @@
          位置放在原文之后：先读原文，再顺着概念往下钻。 */
       const terms = [];
       for (let i = 0; i < allNotes.length; i++) {
-        if (/^terms\//i.test(normRel(allNotes[i].path))) terms.push(allNotes[i]);
+        const tp = normRel(allNotes[i].path);
+        if (!/^terms\//i.test(tp)) continue;
+        if (groupHiddenBy(tp)) continue;
+        terms.push(allNotes[i]);
       }
       box.appendChild(
         groupHead("grp:term", t("术语页"), terms.length, false, terms.length > 0, {
@@ -1271,7 +1274,10 @@
       while (await fileExists(rel)) {
         rel = "notes/" + slug + "-" + i + ".md";
         i++;
-        if (i > 50) break;
+        if (i > 50) {
+          rel = "notes/" + slug + "-" + Date.now().toString(36) + ".md";
+          break;
+        }
       }
       const meta = {
         title: name,

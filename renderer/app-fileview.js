@@ -998,6 +998,9 @@ const FV_PEEK = {
   dims: "", /* 图片像素尺寸（只进头部那行小字，不占提示条） */
   mdSrc: false, /* md 等可渲染文件默认直接渲染（renderMarkdown），点「源码」才看原文 */
   svgSrc: false, /* svg 同样是可渲染文件：默认出画好的图，点「源码」才看 <svg> 文本 */
+  versions: null, /* 视频多版本列表（高清 / 补帧 / 原版），供 #filePeek 内一键切换对比 */
+  resumeTime: -1, /* 切换视频版本时续接的播放位置（秒） */
+  resumePlay: false, /* 切换视频版本时是否保持播放状态 */
   req: 0, /* 递增请求号：慢请求回来时若已切走文件就丢弃 */
   pdfScroll: null, /* PDF 阅读的滚动监听（挂在复用的 #fpScroll 上，换视图要摘掉） */
   open: false,
@@ -1303,6 +1306,11 @@ function openFilePeek(path, opts) {
   FV_PEEK.count = Number(o.count) || 0;
   FV_PEEK.mdSrc = false; /* 每次打开都回到「渲染」默认，与面板初始态一致 */
   FV_PEEK.svgSrc = false; /* svg 同理：打开先给画好的图 */
+  FV_PEEK.autoPlay = !!o.autoPlay;
+  FV_PEEK.versions = Array.isArray(o.versions) && o.versions.length > 1 ? o.versions.slice() : null;
+  FV_PEEK.resumeTime = Number.isFinite(Number(o.resumeTime)) ? Number(o.resumeTime) : -1;
+  FV_PEEK.resumePlay = !!o.resumePlay;
+  FV_PEEK.promptInfo = o.promptInfo && typeof o.promptInfo === "object" ? o.promptInfo : null;
   FV_PEEK.dirFilter = "";
   FV_PEEK.dirList = null;
   host.classList.add("on");
@@ -2055,13 +2063,79 @@ function renderFilePeekImage() {
   wrap.className = "fp-imgwrap";
   const img = document.createElement("img");
   img.className = "fp-img";
-  img.alt = fileviewBaseName(FV_PEEK.path);
+  const imgName = fileviewBaseName(FV_PEEK.path);
+  img.alt = imgName;
+  img.title = imgName;
   img.src = fvPeekImgUrl(FV_PEEK.path, FV_PEEK.req);
   img.onerror = () => {
     FV_PEEK.note = I18n.t("图片显示不出来（格式不支持或文件读不到）");
     renderFilePeekNote();
   };
   wrap.appendChild(img);
+
+  /* 图片提示词抽屉（优先内嵌 PNG/侧车元数据，其次调用方传入的提示词） */
+  const promptBox = document.createElement("div");
+  promptBox.className = "fp-img-prompt";
+  promptBox.hidden = true;
+  wrap.appendChild(promptBox);
+
+  let promptExpanded = false;
+  let currentPromptInfo = null;
+  const paintPromptPanel = (info) => {
+    if (!info || !String(info.prompt || "").trim()) return;
+    currentPromptInfo = info;
+    promptBox.hidden = false;
+    promptBox.innerHTML = "";
+    const bar = document.createElement("div");
+    bar.className = "fp-img-prompt-bar";
+    const toggleBtn = document.createElement("button");
+    toggleBtn.type = "button";
+    toggleBtn.className = "fp-img-prompt-btn";
+    toggleBtn.textContent = (promptExpanded ? "▾ " : "▸ ") + I18n.t("提示词") + (info.source ? ` · ${info.source}` : "") + (info.model ? ` · ${info.model}` : "");
+    toggleBtn.onclick = () => {
+      promptExpanded = !promptExpanded;
+      paintPromptPanel(currentPromptInfo);
+    };
+    const copyBtn = document.createElement("button");
+    copyBtn.type = "button";
+    copyBtn.className = "fp-img-prompt-btn";
+    copyBtn.textContent = I18n.t("复制提示词");
+    copyBtn.onclick = () => {
+      fvPeekCopy(info.prompt).then((r) =>
+        r && r.ok ? toast(I18n.t("已复制提示词"), "ok") : toast(appClipboardFailureText(r), "err"),
+      );
+    };
+    bar.append(toggleBtn, copyBtn);
+    promptBox.appendChild(bar);
+    if (promptExpanded) {
+      const body = document.createElement("div");
+      body.className = "fp-img-prompt-body";
+      const posEl = document.createElement("pre");
+      posEl.className = "fp-img-prompt-pre";
+      posEl.textContent = String(info.prompt);
+      body.appendChild(posEl);
+      if (info.negativePrompt) {
+        const negEl = document.createElement("div");
+        negEl.className = "fp-img-prompt-neg";
+        negEl.textContent = I18n.t("反向提示词：") + String(info.negativePrompt);
+        body.appendChild(negEl);
+      }
+      promptBox.appendChild(body);
+    }
+  };
+
+  if (FV_PEEK.promptInfo && FV_PEEK.promptInfo.prompt) {
+    paintPromptPanel(FV_PEEK.promptInfo);
+  }
+  const reqId = FV_PEEK.req;
+  const imgPath = FV_PEEK.path;
+  if (window.api && typeof window.api.fileReadImagePrompt === "function") {
+    window.api.fileReadImagePrompt(imgPath).then((meta) => {
+      if (reqId !== FV_PEEK.req || FV_PEEK.view !== "img" || FV_PEEK.path !== imgPath) return;
+      if (meta && meta.hasPrompt) paintPromptPanel(meta);
+    }).catch(() => {});
+  }
+
   scroller.appendChild(wrap);
   renderFilePeekHead();
   renderFilePeekNote();
@@ -2077,7 +2151,8 @@ function renderFilePeekVideo() {
   scroller.innerHTML = "";
   scroller.className = "fp-scroll fp-vimg";
   const wrap = document.createElement("div");
-  wrap.className = "fp-vidwrap";
+  const versions = Array.isArray(FV_PEEK.versions) && FV_PEEK.versions.length > 1 ? FV_PEEK.versions : null;
+  wrap.className = "fp-vidwrap" + (versions ? " has-ver-bar" : "");
   const v = document.createElement("video");
   v.className = "fp-video";
   v.controls = true;
@@ -2101,10 +2176,48 @@ function renderFilePeekVideo() {
       const s = Math.round(dur);
       bits.push(Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0"));
     }
-    if (!bits.length) return;
-    FV_PEEK.dims = bits.join(" · ");
-    renderFilePeekMeta();
+    if (bits.length) {
+      FV_PEEK.dims = bits.join(" · ");
+      renderFilePeekMeta();
+    }
+    if (FV_PEEK.resumeTime >= 0) {
+      const target = FV_PEEK.resumeTime;
+      FV_PEEK.resumeTime = -1;
+      const maxT = isFinite(dur) && dur > 0 ? Math.max(0, dur - 0.05) : target;
+      try { v.currentTime = Math.max(0, Math.min(maxT, target)); } catch (_) {}
+    }
+    if (FV_PEEK.resumePlay) {
+      FV_PEEK.resumePlay = false;
+      v.play().catch(() => {});
+    }
   };
+  if (versions) {
+    const normFp = (p) => String(p || "").replace(/\\/g, "/").toLowerCase().trim();
+    const curN = normFp(FV_PEEK.path);
+    const bar = document.createElement("div");
+    bar.className = "fp-ver-bar";
+    const lbl = document.createElement("span");
+    lbl.className = "fp-ver-lbl";
+    lbl.textContent = I18n.t("版本");
+    bar.appendChild(lbl);
+    versions.forEach((ver) => {
+      if (!ver || !ver.path) return;
+      const isActive = normFp(ver.path) === curN;
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "fp-ver-chip" + (ver.isHd ? " is-hd" : "") + (isActive ? " is-active" : "");
+      btn.textContent = (ver.isHd ? "✨ " : "") + String(ver.label || "版本") + (ver.isLatestHd ? I18n.t(" (最新高清)") : "");
+      btn.title = String(ver.path);
+      btn.onclick = () => {
+        if (isActive) return;
+        const curT = Number(v.currentTime) || 0;
+        const wasPlaying = !v.paused && !v.ended;
+        openFilePeek(ver.path, { versions, resumeTime: curT, resumePlay: wasPlaying });
+      };
+      bar.appendChild(btn);
+    });
+    wrap.appendChild(bar);
+  }
   /* 视频外面再套一层「刚好裹住画面」的定位盒：循环按钮贴在画面右上角，
      而不是飘到整块预览区（比视频宽）的边上去。 */
   const holder = document.createElement("div");
@@ -2133,11 +2246,23 @@ function renderFilePeekAudio() {
   wrap.className = "fp-audiowrap";
   let el = null;
   if (typeof wavePreviewCreate === "function") {
-    el = wavePreviewCreate();
+    el = wavePreviewCreate("", { dockPreview: true });
     wrap.appendChild(el);
     if (typeof wavePreviewSetSource === "function") {
       /* bust 用 mtime：同一个路径被重新生成后，波形与播放源都跟着换新（缓存键本就带 mtime） */
       wavePreviewSetSource(el, FV_PEEK.path, FV_PEEK.mtime ? String(FV_PEEK.mtime) : "");
+    }
+    if (window.MTNodeSpeakBar && typeof window.MTNodeSpeakBar.showAudioPreview === "function") {
+      window.MTNodeSpeakBar.showAudioPreview({
+        path: FV_PEEK.path,
+        title: fileviewBaseName(FV_PEEK.path) || FV_PEEK.path,
+      });
+    }
+    if (FV_PEEK.autoPlay) {
+      FV_PEEK.autoPlay = false;
+      if (typeof wavePlay === "function") {
+        try { wavePlay(el); } catch (_) {}
+      }
     }
   } else {
     const a = document.createElement("audio");
@@ -2412,13 +2537,32 @@ async function renderFilePeekPdf() {
 
 /* 面板离开音频（换文件 / 收起）：先把这台波形播放器停下。
    播放引擎是全局的、外壳只是借用，光把 DOM 摘掉不会停声（见 app-audioview.js）。 */
-function filePeekStopAudio() {
+function filePeekStopAudio(opts) {
   const host = document.getElementById("filePeek");
   const el = host && host.querySelector ? host.querySelector("#fpScroll .n-wave") : null;
-  if (el && typeof waveStopPlayback === "function") {
-    try {
-      waveStopPlayback(el);
-    } catch (_) {}
+  const o = opts && typeof opts === "object" ? opts : {};
+  if (el) {
+    const isDockPreview = !!(el.dataset && el.dataset.mtnodePreviewDock === "1");
+    if (isDockPreview && !o.replacingWithAudio && window.MTWavePreview && typeof window.MTWavePreview.handOffToDock === "function") {
+      const playing = typeof wavePreviewPlayingOf === "function" ? wavePreviewPlayingOf(el) : false;
+      const pending = !!(typeof window.MTWavePreview.isPendingPlay === "function" && window.MTWavePreview.isPendingPlay(el));
+      const curT = typeof wavePreviewTimeOf === "function" ? wavePreviewTimeOf(el) : 0;
+      if (playing || pending || curT > 0.05) {
+        /* 移交给底栏播报槽托管，关闭预览窗不中断播放 */
+        try { window.MTWavePreview.handOffToDock(el); } catch (_) {}
+      } else {
+        if (typeof waveStopPlayback === "function") {
+          try { waveStopPlayback(el); } catch (_) {}
+        }
+        if (window.MTNodeSpeakBar && typeof window.MTNodeSpeakBar.closeAudioPreview === "function") {
+          try { window.MTNodeSpeakBar.closeAudioPreview(); } catch (_) {}
+        }
+      }
+    } else if (typeof waveStopPlayback === "function") {
+      try {
+        waveStopPlayback(el);
+      } catch (_) {}
+    }
   }
   /* 同步停止并释放 <video>/<audio> 原生媒体元素，避免关闭预览窗或切换文件后仍在后台播放 */
   if (host && typeof host.querySelectorAll === "function") {

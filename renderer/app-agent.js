@@ -220,6 +220,17 @@ function dshDefaultModelRoute() {
   return { provider: pick.route, model: pick.model };
 }
 
+/* 是否为 OpenAI Codex CLI Agent 服务商（engine === "codex_cli"） */
+function isCodexCliProvider(p) {
+  return !!(p && String(p.engine || "").trim() === "codex_cli");
+}
+/* 文本服务商是否具备 Agent 调用凭据（Codex CLI 的 cli_login 模式可免填 API Key） */
+function providerHasAgentCreds(p) {
+  if (!p) return false;
+  if (isCodexCliProvider(p) && String(p.authMode || "").trim() === "cli_login") return true;
+  return !!String(p.apiKey || "").trim();
+}
+
 /** 原 API 模式 providerId → 智能路由（DeepSeek 配置走官方路由，其余走 mtnode_） */
 function agentRouteFromProviderId(providerId) {
   const id = String(providerId || "").trim();
@@ -227,13 +238,15 @@ function agentRouteFromProviderId(providerId) {
   const p = (S.config.providers || []).find(
     (x) => x.id === id && x.type === "text_openai",
   );
-  if (!p || !String(p.apiKey || "").trim()) return "";
+  if (!p || !providerHasAgentCreds(p)) return "";
+  const isCodex = isCodexCliProvider(p);
   let host = "";
   try {
     host = new URL(p.baseUrl || "").hostname.toLowerCase();
   } catch {}
-  if (host.includes("deepseek")) return "deepseek-official";
-  if (!String(p.baseUrl || "").trim() || !(p.models || []).length) return "";
+  if (!isCodex && host.includes("deepseek")) return "deepseek-official";
+  const needBase = !(isCodex && String(p.authMode || "").trim() === "cli_login");
+  if ((needBase && !String(p.baseUrl || "").trim()) || !(p.models || []).length) return "";
   return "mtnode_" + (p.id || "");
 }
 
@@ -398,7 +411,7 @@ function dshEnabled() {
 function dshSupported() {
   const provs = (S.config && S.config.providers) || [];
   const hasKey = provs.some(
-    (p) => p.type === "text_openai" && String(p.apiKey || "").trim(),
+    (p) => p.type === "text_openai" && providerHasAgentCreds(p),
   );
   if (!hasKey) {
     /* 一个带 Key 的文本服务商都没有（典型：DeepSeek 官方还没填 Key）→ 就地弹图文引导窗
@@ -1010,25 +1023,33 @@ function mtnodePiProviders() {
     typeof providerSelectableModels === "function" ? providerSelectableModels : null;
   const off = typeof providerDisabled === "function" ? providerDisabled : null;
   provs.forEach((p, i) => {
-    if (p.type !== "text_openai" || !String(p.apiKey || "").trim()) return;
+    if (p.type !== "text_openai" || !providerHasAgentCreds(p)) return;
     if (off && off(p)) return;
+    const isCodex = isCodexCliProvider(p);
     let host = "";
     try { host = new URL(p.baseUrl || "").hostname.toLowerCase(); } catch {}
-    if (host.includes("deepseek")) return; /* DeepSeek 走官方路由 */
-    /* 引擎只注册 baseUrl 与模型齐全的服务商 */
+    if (!isCodex && host.includes("deepseek")) return; /* DeepSeek 走官方路由 */
+    /* 引擎只注册 baseUrl 与模型齐全的服务商（Codex cli_login 可缺省 baseUrl） */
     const models = pf ? pf(p) : p.models || [];
-    if (!String(p.baseUrl || "").trim() || !models.length) return;
+    const baseUrl = String(p.baseUrl || "").trim() || (isCodex ? "https://api.openai.com/v1" : "");
+    if (!baseUrl || !models.length) return;
     out.push({
       route: p.id || "p" + (i + 1),
       name: p.name || p.id,
-      baseUrl: p.baseUrl,
-      apiKey: p.apiKey,
+      baseUrl,
+      apiKey: p.apiKey || "",
       /* source 必须带上：主进程靠它认出中转卡（source="mtnode-relay"）并把配置里的
          占位串换成账号真 token（见 main.js 的 dshParamsWithRelayKey）。丢了它，
          网关会把占位串写进 settings.yaml 的 apiKeyEnv，会话请求就回
          「缺少或已失效的中转 Key」401。 */
       source: String(p.source || ""),
-      api: p.api || "openai-completions",
+      api: p.api || (isCodex ? "openai-responses" : "openai-completions"),
+      engine: String(p.engine || ""),
+      authMode: String(p.authMode || ""),
+      codexBin: String(p.codexBin || ""),
+      codexReasoningSummary: String(p.codexReasoningSummary || ""),
+      codexVerbosity: String(p.codexVerbosity || ""),
+      codexWebSearch: String(p.codexWebSearch || ""),
       models,
     });
   });
@@ -3634,4 +3655,69 @@ async function mtnodeInternalSkillIndexBlock(tier) {
   };
   return text;
 }
+
+/* ── OpenAI Codex CLI 思考强度对齐（7 档完整透传，不改动 app.js 的 AGENT_EFFORT_* 契约）──
+   Codex CLI 0.180.0 原生支持 none / minimal / low / medium / high / xhigh / max。 */
+const CODEX_EFFORT_UI_ORDER = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
+const CODEX_EFFORT_LABELS = {
+  off: "无 (none)",
+  minimal: "极轻 (minimal)",
+  low: "轻 (low)",
+  medium: "中 (medium)",
+  high: "标准 (high)",
+  xhigh: "强 (xhigh)",
+  max: "最强 (max)",
+};
+function isCodexAgentRoute(route) {
+  if (!route) return false;
+  try {
+    const p = typeof providerForAgentRoute === "function" ? providerForAgentRoute(route) : null;
+    return !!(p && typeof isCodexCliProvider === "function" && isCodexCliProvider(p));
+  } catch (_) {
+    return false;
+  }
+}
+function agentEffortOrderForRoute(route) {
+  if (isCodexAgentRoute(route)) return CODEX_EFFORT_UI_ORDER;
+  return typeof AGENT_EFFORT_UI_ORDER !== "undefined" && Array.isArray(AGENT_EFFORT_UI_ORDER)
+    ? AGENT_EFFORT_UI_ORDER
+    : ["off", "low", "high", "xhigh", "max"];
+}
+function normalizeAgentEffortForRoute(v, route) {
+  if (!isCodexAgentRoute(route)) {
+    return typeof normalizeAgentEffort === "function" ? normalizeAgentEffort(v) : String(v || "high");
+  }
+  const raw = String(v == null ? "" : v).trim().toLowerCase();
+  if (raw === "off" || raw === "none" || raw === "无") return "off";
+  if (CODEX_EFFORT_UI_ORDER.includes(raw)) return raw;
+  return "high";
+}
+function agentEffortLabelForRoute(v, route) {
+  if (isCodexAgentRoute(route)) {
+    const norm = normalizeAgentEffortForRoute(v, route);
+    const key = CODEX_EFFORT_LABELS[norm] || CODEX_EFFORT_LABELS.high;
+    return typeof I18n !== "undefined" && I18n.t ? I18n.t(key) : key;
+  }
+  return typeof agentEffortLabelOf === "function" ? agentEffortLabelOf(v) : String(v || "");
+}
+function syncEffortSelectForRoute(sel, route, curVal) {
+  if (!sel) return "high";
+  const order = agentEffortOrderForRoute(route);
+  const norm = normalizeAgentEffortForRoute(curVal, route);
+  const pick = order.includes(norm) ? norm : "high";
+  const sig = order.join(",") + "|" + (isCodexAgentRoute(route) ? "codex" : "std");
+  if (sel.dataset.effortSig !== sig) {
+    sel.innerHTML = "";
+    for (const v of order) {
+      const o = document.createElement("option");
+      o.value = v;
+      o.textContent = agentEffortLabelForRoute(v, route);
+      sel.appendChild(o);
+    }
+    sel.dataset.effortSig = sig;
+  }
+  sel.value = pick;
+  return pick;
+}
+
 

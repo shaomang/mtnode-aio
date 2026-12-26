@@ -1,4 +1,25 @@
 "use strict";
+/* 节点 DOM 视觉盒统一入口（独立沙箱缺 applyNodeDomBox 时回退直接写坐标） */
+function _applyNodeBox(el, x, y, w, h) {
+  if (!el) return;
+  if (typeof applyNodeDomBox === "function") {
+    applyNodeDomBox(el, x, y, w, h);
+    return;
+  }
+  const ins = typeof nodeGridInset === "function" ? nodeGridInset() : 0;
+  if (x != null && Number.isFinite(Number(x))) el.style.left = Number(x) + ins + "px";
+  if (y != null && Number.isFinite(Number(y))) el.style.top = Number(y) + ins + "px";
+  if (w != null && Number.isFinite(Number(w))) {
+    const vw = Math.max(32, Number(w) - ins * 2);
+    el.style.width = vw + "px";
+    el.style.setProperty("--nw", vw + "px");
+  }
+  if (h != null && Number.isFinite(Number(h))) {
+    const vh = Math.max(20, Number(h) - ins * 2);
+    el.style.height = vh + "px";
+    el.style.setProperty("--nh", vh + "px");
+  }
+}
 /* ============ 画布绘制标注（纯展示：仅文本；归类节点请用「组」） ============ */
 
 const MARK_COLORS = [
@@ -1367,8 +1388,7 @@ function syncCanvasNodeDomPos(parts) {
       el.classList.contains("super-drag-lift")
     )
       continue;
-    el.style.left = n.x + "px";
-    el.style.top = n.y + "px";
+    _applyNodeBox(el, n.x, n.y, null, null);
   }
 }
 
@@ -1883,7 +1903,11 @@ function refreshPorts(el, node) {
   /* 节点尺寸变化（resize 等）时同步 --nw/--nh：接线排背景锚定 */
   if (el && node) {
     const sz =
-      node.kind === "super" ? superDisplaySize(node) : { w: node.w, h: node.h };
+      typeof nodeVisualSize === "function"
+        ? nodeVisualSize(node)
+        : node.kind === "super"
+          ? superDisplaySize(node)
+          : { w: node.w, h: node.h };
     if (sz.w > 0) el.style.setProperty("--nw", sz.w + "px");
     if (sz.h > 0) el.style.setProperty("--nh", sz.h + "px");
   }
@@ -12695,16 +12719,9 @@ function nodeElement(node) {
     el.classList.add("super-run-live");
   if (isAgentSuperPerm(node)) el.classList.add("agent-super");
   el.dataset.nid = node.id;
-  el.style.left = node.x + "px";
-  el.style.top = node.y + "px";
   const _nsz =
     node.kind === "super" ? superDisplaySize(node) : { w: node.w, h: node.h };
-  el.style.width = _nsz.w + "px";
-  el.style.height = _nsz.h + "px";
-  /* 板内接线排锚定：--nw/--nh 记录节点整板尺寸（px）供背景无缝连续；
-     接线排 CSS 已固定为从上至下占满（菜单条下方 28px 起到底部），无需 JS 注入带位置 */
-  el.style.setProperty("--nw", _nsz.w + "px");
-  el.style.setProperty("--nh", _nsz.h + "px");
+  _applyNodeBox(el, node.x, node.y, _nsz.w, _nsz.h);
   /* 端子排不再有「输入 / 输出」这一对板外文字（需求：删掉）：
      左右哪一侧是进、哪一侧是出，看端子上的参数名徽标本身就够清楚了，
      那两行字只会占掉板外侧最值钱的空间，还会与最上面一行的端子徽标打架。 */
@@ -14154,8 +14171,7 @@ function nodeElement(node) {
   {
     const sz =
       node.kind === "super" ? superDisplaySize(node) : { w: node.w, h: node.h };
-    el.style.width = sz.w + "px";
-    el.style.height = sz.h + "px";
+    _applyNodeBox(el, null, null, sz.w, sz.h);
   }
   el.appendChild(body);
 
@@ -15750,8 +15766,7 @@ function rebuildNodeBody(node, bodyEl) {
     if (!el) return;
     const sz =
       node.kind === "super" ? superDisplaySize(node) : { w: node.w, h: node.h };
-    el.style.width = sz.w + "px";
-    el.style.height = sz.h + "px";
+    _applyNodeBox(el, null, null, sz.w, sz.h);
     refreshPorts(el, node);
   } finally {
     S._rebuildingNodeBody = false;
@@ -16876,7 +16891,7 @@ function browseProcBody(node, body) {
   if (out) {
     row.appendChild(out);
     /* 与编辑态同口径：OUTPUT 出现就把板身加宽，DOM 宽度由 nodeElement 写回 */
-    node.w = Math.max(node.w, procMinNodeW(node.outW));
+    node.w = snapDim(Math.max(node.w, procMinNodeW(node.outW)), minWFor(node));
   }
   body.appendChild(row);
 }
@@ -20791,7 +20806,7 @@ function buildBody(node, body) {
         out.style.width = node.outW + "px";
         row.appendChild(out);
         /* OUTPUT 出现时同步加宽节点数据；DOM 宽度由 nodeElement 在 buildBody 后写回 */
-        node.w = Math.max(node.w, procMinNodeW(node.outW));
+        node.w = snapDim(Math.max(node.w, procMinNodeW(node.outW)), minWFor(node));
       }
     }
     body.appendChild(row);
@@ -21250,15 +21265,15 @@ function buildBody(node, body) {
       const pan = superInnerPan(node);
       /* 点阵量到整设备像素（口径见 app.js 的 syncCanvasGrid / gridDevPx）：间距与相位
          带小数时，repeat 背景会按亚像素相位重采样，壳里那片点阵会闪 */
-      const gg = Math.max(1, gridDevPx(g * gridDpr()));
+      const gg = Math.max(1, gridDevPx(g));
       stage.style.setProperty("--super-grid-size", gg + "px");
       stage.style.setProperty(
         "--super-grid-x",
-        gridDevPx(gridMod(pan.x, gg)) + "px",
+        gridDevPx(gridMod(pan.x - 1, gg)) + "px",
       );
       stage.style.setProperty(
         "--super-grid-y",
-        gridDevPx(gridMod(pan.y, gg)) + "px",
+        gridDevPx(gridMod(pan.y - 1, gg)) + "px",
       );
       stage.title = I18n.t(
         "左键拖空白处平移 · 右键添加节点 · 滚轮缩放画布 · 端子右键移除连线",

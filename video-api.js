@@ -744,7 +744,7 @@ function classifyVideoMedia(spec) {
     .filter(Boolean);
   const auds = (Array.isArray(spec && spec.audios) ? spec.audios : [])
     .map(normalizeMediaSource)
-    .filter(Boolean);
+    .filter((u) => u && !/^aligned:\/\//i.test(u));
 
   let firstFrame = normalizeMediaSource(vo.firstFrameUrl || "");
   let lastFrame = normalizeMediaSource(vo.lastFrameUrl || "");

@@ -94,6 +94,8 @@ contextBridge.exposeInMainWorld('api', {
     return () => { try { ipcRenderer.removeListener('ds:needKey', h); } catch (_) {} };
   },
   soundWatch: (on) => ipcRenderer.invoke('sound:watch', !!on),
+  powerSetHold: (key, on) => ipcRenderer.invoke('power:setHold', { key: String(key || ''), on: !!on }),
+  deepseekDrawerState: (open) => ipcRenderer.invoke('deepseek:drawerState', !!open),
   onSoundTick: (cb) => {
     const h = () => { try { cb(); } catch (_) {} };
     ipcRenderer.on('sound:tick', h);
@@ -282,6 +284,7 @@ contextBridge.exposeInMainWorld('api', {
   mediaMeta: (paths) => ipcRenderer.invoke('media:meta', paths || []),
   /* 音频字节（波形预览器取峰值用，见 renderer/app-audioview.js）：只读，超上限只回体积 */
   fileReadAudio: (p, maxBytes) => ipcRenderer.invoke('file:readAudio', p, maxBytes),
+  fileReadImagePrompt: (p) => ipcRenderer.invoke('file:readImagePrompt', p),
   /* 音频字节（转写用，见 renderer/app-speech.js）：与 fileReadAudio 同源，但上限更宽
      （长录音要整段解码成 16k 单声道再切片），仍只读、不落盘 */
   fileReadAudioBytes: (p, maxBytes) => ipcRenderer.invoke('file:readAudioBytes', p, maxBytes),
@@ -1544,6 +1547,12 @@ contextBridge.exposeInMainWorld('api', {
   /* 自愈：显式安装托管 Node（dsh 0.2 的内核不接受 Electron 自带的 Node，
      见 dsh/DESIGN.md「Node 运行时」）。返回 { ok, bin, version } 或 { ok:false, error }。 */
   dshInstallNode: () => ipcRenderer.invoke('dsh:installNode'),
+  /* OpenAI Codex CLI 状态探测与托管安装（见 codex-cli-agent.js） */
+  codexCliStatus: (opts) => ipcRenderer.invoke('codex:status', opts),
+  codexCliInstall: () => ipcRenderer.invoke('codex:install'),
+  codexCliLogin: (opts) => ipcRenderer.invoke('codex:login', opts),
+  codexCliCancelLogin: () => ipcRenderer.invoke('codex:cancelLogin'),
+  codexCliLogout: (opts) => ipcRenderer.invoke('codex:logout', opts),
   /* 事件类型含 'session-event'（插话注入回执 data.type === 'agent/inbox/spliced'；暂停收尾帧 done{paused:true}） */
   dshRun: (params, cb) => {
     const reqId = Date.now().toString(36) + Math.random().toString(36).slice(2);
@@ -2123,6 +2132,12 @@ contextBridge.exposeInMainWorld('api', {
     return () => ipcRenderer.removeListener('deepseek:hotkey', h);
   },
 
+  /* ── 运行中云端任务持久化台账（重启自动续接，画布 + 导演台共用）────────── */
+  cloudTasksList: (filter) => ipcRenderer.invoke('cloud-tasks:list', filter || {}),
+  cloudTasksUpsert: (rec) => ipcRenderer.invoke('cloud-tasks:upsert', rec || {}),
+  cloudTasksMarkAttempt: (q) => ipcRenderer.invoke('cloud-tasks:markAttempt', q),
+  cloudTasksRemove: (q) => ipcRenderer.invoke('cloud-tasks:remove', q || {}),
+
   /* ── 导演台（Director Console · 镜台，仅测试管理员 ms2308）─────────────────── */
   directorAccess: () => ipcRenderer.invoke('director:access'),
   directorGetPrefs: () => ipcRenderer.invoke('director:getPrefs'),
@@ -2148,6 +2163,8 @@ contextBridge.exposeInMainWorld('api', {
   directorContactSheet: (payload) => ipcRenderer.invoke('director:contactSheet', payload || {}),
   directorRenderTimeline: (payload) => ipcRenderer.invoke('director:renderTimeline', payload || {}),
   directorExportNle: (payload) => ipcRenderer.invoke('director:exportNle', payload || {}),
+  directorExtractAlignedAudio: (payload) => ipcRenderer.invoke('director:extractAlignedAudio', payload || {}),
+  directorAlignLyrics: (payload) => ipcRenderer.invoke('director:alignLyrics', payload || {}),
   directorFfmpegStatus: () => ipcRenderer.invoke('director:ffmpegStatus'),
   directorAgentOp: (payload) => ipcRenderer.invoke('director:agentOp', payload || {}),
   onDirectorChanged: (cb) => {

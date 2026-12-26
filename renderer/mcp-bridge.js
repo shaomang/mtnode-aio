@@ -283,6 +283,21 @@
     return handleDirectorToolEvent({ id: frame.id, action: p.action, params: p }, null, null, replyToMcp);
   }
 
+  async function mcpHandleResearch(frame) {
+    const p = Object.assign({}, frame.params || {});
+    const ref = String(p.canvas || "").trim();
+    delete p.canvas;
+    const target = ref ? await resolveWf(ref) : null;
+    const wf = target || (typeof currentVisibleWf === "function" ? currentVisibleWf() : S.wf);
+    if (typeof handleResearchToolEvent !== "function") {
+      const err = "研究工作台 MCP 执行桥未加载（renderer/app-research-mcp.js）";
+      reply(frame.id, { ok: false, error: err }, err);
+      return;
+    }
+    const replyToMcp = (result, error) => reply(frame.id, result, error);
+    return handleResearchToolEvent({ id: frame.id, action: p.action, params: p }, null, wf, replyToMcp);
+  }
+
   async function mcpHandleFacts(frame) {
     const p = Object.assign({}, frame.params || {});
     const ref = String(p.canvas || "").trim();
@@ -454,6 +469,8 @@
             return mcpHandleManifest(frame);
           case "director":
             return mcpHandleDirector(frame);
+          case "research":
+            return mcpHandleResearch(frame);
           case "facts":
             return mcpHandleFacts(frame);
           case "asset":

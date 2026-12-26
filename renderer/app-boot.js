@@ -2283,7 +2283,13 @@ async function init() {
     if (effortSel)
       effortSel.onchange = () => {
         /* 思考强度同样跟会话走（共识 q7），同时写「设置 · 默认模型」那一格作新建播种值。 */
-        const ef = normalizeAgentEffort(effortSel.value);
+        const ef =
+          typeof normalizeAgentEffortForRoute === "function"
+            ? normalizeAgentEffortForRoute(
+                effortSel.value,
+                typeof assistOpt === "function" ? assistOpt("provider") : "",
+              )
+            : normalizeAgentEffort(effortSel.value);
         if (typeof assistOptSet === "function") assistOptSet("effort", ef);
         else S.assistEffort = ef;
         S.config.dsh.effort = ef;
@@ -2548,7 +2554,109 @@ async function init() {
       window.MTShowcase.restoreOnBoot();
     }
   } catch (_) {}
+  setTimeout(() => {
+    void autoResumeInflightCloudTasks();
+  }, 1200);
 }
+
+/* ── 重启后自动续接运行中的云端任务（导演台 + 画布，不重新提交、不重复计费）── */
+async function autoResumeInflightCloudTasks(opts) {
+  try {
+    if (!window.api || typeof window.api.cloudTasksList !== "function") return;
+    const o = opts && typeof opts === "object" ? opts : {};
+    const r = await window.api.cloudTasksList();
+    if (!r || !r.ok || !Array.isArray(r.tasks) || !r.tasks.length) return;
+    const resumed = window.__mtAutoResumedTaskIds || (window.__mtAutoResumedTaskIds = new Set());
+    const say = (msg, kind) => {
+      try {
+        if (typeof toast === "function") toast(msg, kind || "ok");
+      } catch (_) {}
+    };
+
+    if (!o.canvasOnly) {
+      const canDir =
+        window.MTDirector &&
+        typeof window.MTDirector.isAllowed === "function" &&
+        window.MTDirector.isAllowed() &&
+        window.MTDirectorMcp &&
+        typeof window.MTDirectorMcp.execute === "function";
+      const dirTasks = canDir
+        ? r.tasks.filter((t) => t && t.scope === "director" && t.taskId && !resumed.has(t.taskId))
+        : [];
+      if (dirTasks.length) {
+        say(
+          I18n.t("检测到 ") + dirTasks.length + I18n.t(" 个重启前未完成的云端视频任务，正在自动续接（不重复计费）…"),
+          "ok",
+        );
+        dirTasks.forEach((t, idx) => {
+          resumed.add(t.taskId);
+          setTimeout(async () => {
+            try {
+              if (typeof window.api.cloudTasksMarkAttempt === "function") {
+                Promise.resolve(window.api.cloudTasksMarkAttempt(t.id)).catch(() => {});
+              }
+              const res = await window.MTDirectorMcp.execute(
+                "generate_shot_video",
+                {
+                  workId: t.workId,
+                  chapterId: t.chapterId,
+                  shotId: t.shotId,
+                  data: { resumeTaskId: t.taskId, startedAt: t.startedAt, autoResumed: true },
+                },
+                { fromUi: true },
+              );
+              if (res && res.ok) {
+                const tkSuf = res.take && res.take.suffix ? `（Take ${res.take.suffix}）` : "";
+                const tlSuf = res.timelineAction ? "，已自动入轨剪辑台" : "";
+                say(`已自动续接取回 ${t.shotCode || "片段"} 视频${tkSuf}${tlSuf}`, "ok");
+                if (window.MTDirector && typeof window.MTDirector.refreshUi === "function") {
+                  void window.MTDirector.refreshUi({ workId: t.workId });
+                }
+              } else if (res && res.error) {
+                if (/找不到目标分镜|作品不存在|找不到作品|E_NOT_FOUND/i.test(String(res.error)) && typeof window.api.cloudTasksRemove === "function") {
+                  Promise.resolve(window.api.cloudTasksRemove({ id: t.id })).catch(() => {});
+                }
+                say(`自动续接 ${t.shotCode || t.taskId} 失败：${res.error}`, "warn");
+              }
+            } catch (err) {
+              say(`自动续接 ${t.shotCode || t.taskId} 异常：${(err && err.message) || err}`, "warn");
+            }
+          }, 120 * idx);
+        });
+      }
+    }
+
+    const curWfId = (typeof S !== "undefined" && S && S.wf && S.wf.id) ? String(S.wf.id) : "";
+    const curNodes = (typeof S !== "undefined" && S && S.wf && Array.isArray(S.wf.nodes)) ? S.wf.nodes : [];
+    const canvasTasks = r.tasks.filter((t) => t && t.scope === "canvas" && t.taskId && !resumed.has(t.taskId));
+    let otherWfCnt = 0;
+    for (const t of canvasTasks) {
+      if (!curWfId || String(t.wfId || "") !== curWfId) {
+        otherWfCnt++;
+        continue;
+      }
+      const nd = curNodes.find((x) => x && x.id === t.nodeId);
+      if (
+        nd &&
+        !nd.running &&
+        typeof videoResumeSupported === "function" &&
+        videoResumeSupported(nd) &&
+        typeof videoResumeRun === "function"
+      ) {
+        resumed.add(t.taskId);
+        if (typeof window.api.cloudTasksMarkAttempt === "function") {
+          Promise.resolve(window.api.cloudTasksMarkAttempt(t.id)).catch(() => {});
+        }
+        say(`正在自动续接画布节点「${nd.title || nd.id}」的云端视频任务…`, "ok");
+        void videoResumeRun(nd, t.taskId);
+      }
+    }
+    if (otherWfCnt > 0 && !o.canvasOnly) {
+      say(`其他画布有 ${otherWfCnt} 个未完成的云端视频任务，切换至对应画布时将自动续接`, "warn");
+    }
+  } catch (_) {}
+}
+window.mtAutoResumeCloudTasks = autoResumeInflightCloudTasks;
 
 init();
 

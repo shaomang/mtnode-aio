@@ -240,7 +240,7 @@ function settingsTipBeside(anchor, text, label) {
 function openSettings(opts) {
   /* opts.section === "data"：打开设置并把「配置数据目录」那一节滚进视野
      （顶栏「数据不落应用文件夹」红色警示的点击入口，见 renderer/app-boot.js）。 */
-  settingsFocusSection = (opts && opts.section) || "";
+  settingsFocusSection = typeof opts === "string" ? opts : (opts && opts.section) || "";
   reloadConfigProvidersFromDisk().then(() => {
     openSettingsBody();
     /* 打开设置 = 用户要看提供商了：本地没有快照时顺手拉一次；快照带着失败原因 /
@@ -445,30 +445,43 @@ function openSettingsBody() {
     effortRow.className = "n-field";
     effortRow.appendChild(document.createTextNode(I18n.t("思考强度")));
     const effortSel = document.createElement("select");
-    const effortOrder =
-      (typeof AGENT_EFFORT_UI_ORDER !== "undefined" && AGENT_EFFORT_UI_ORDER) || [
-        "off",
-        "low",
-        "high",
-        "xhigh",
-        "max",
-      ];
-    for (const v of effortOrder) {
-      const o = document.createElement("option");
-      o.value = v;
-      o.textContent = I18n.t(
-        (typeof AGENT_EFFORT_LABELS === "object" && AGENT_EFFORT_LABELS[v]) || v,
-      );
-      effortSel.appendChild(o);
-    }
-    effortSel.value = normalizeAgentEffort(S.config.dsh.effort || "high");
+    const paintEffortOptions = (route, preferEffort) => {
+      if (typeof syncEffortSelectForRoute === "function") {
+        return syncEffortSelectForRoute(effortSel, route, preferEffort);
+      }
+      const effortOrder =
+        (typeof AGENT_EFFORT_UI_ORDER !== "undefined" && AGENT_EFFORT_UI_ORDER) || [
+          "off",
+          "low",
+          "high",
+          "xhigh",
+          "max",
+        ];
+      effortSel.innerHTML = "";
+      for (const v of effortOrder) {
+        const o = document.createElement("option");
+        o.value = v;
+        o.textContent = I18n.t(
+          (typeof AGENT_EFFORT_LABELS === "object" && AGENT_EFFORT_LABELS[v]) || v,
+        );
+        effortSel.appendChild(o);
+      }
+      const norm = normalizeAgentEffort(preferEffort || "high");
+      effortSel.value = effortOrder.includes(norm) ? norm : "high";
+      return effortSel.value;
+    };
+    paintEffortOptions(dshDefaultProviderRoute(), S.config.dsh.effort || "high");
     effortRow.appendChild(effortSel);
     sec.appendChild(effortRow);
     dshEls.effort = effortSel;
     effortSel.onchange = () => {
       /* 即时生效：写进 config.dsh.effort（新建会话播种 / 助手栏 / 运行入口都读它） */
-      S.config.dsh.effort = normalizeAgentEffort(effortSel.value);
-      S.assistEffort = S.config.dsh.effort;
+      const next =
+        typeof normalizeAgentEffortForRoute === "function"
+          ? normalizeAgentEffortForRoute(effortSel.value, provSel.value)
+          : normalizeAgentEffort(effortSel.value);
+      S.config.dsh.effort = next;
+      S.assistEffort = next;
       settingsSaved(0);
     };
 
@@ -560,6 +573,7 @@ function openSettingsBody() {
       const hit = groups.filter((g) => g.id === cur)[0] ? cur : groups[0].id;
       provSel.value = hit;
       paintModelOptions(hit, dshDefaultModelValue());
+      paintEffortOptions(hit, S.config.dsh.effort || "high");
     };
     paintDefaultModelRows();
 
@@ -571,6 +585,12 @@ function openSettingsBody() {
       S.assistProvider = S.config.dsh.provider;
       S.assistModel = "";
       paintModelOptions(S.config.dsh.provider, "");
+      const nextEffort = paintEffortOptions(
+        S.config.dsh.provider,
+        S.config.dsh.effort || "high",
+      );
+      S.config.dsh.effort = nextEffort;
+      S.assistEffort = nextEffort;
       /* 换服务商 = 换「能不能吃 DeepSeek 服务端工具」：联网搜索那格的置灰与说明立刻重画 */
       paintWebRow();
       settingsSaved(0);
@@ -1295,8 +1315,31 @@ function openSettingsBody() {
                   ? { kind: "image", mode: "manual", defaultType: "image_openai" }
                   : { kind: "text", mode: "catalog", defaultType: "text_openai" },
           );
-        gHead.appendChild(gAdd);
-        sec.appendChild(gHead);
+    gHead.appendChild(gAdd);
+    if (cat.kind === "text") {
+      const gCodex = document.createElement("button");
+      gCodex.type = "button";
+      gCodex.className = "mini";
+      gCodex.textContent = I18n.t("＋ GPT Codex CLI");
+      gCodex.title = I18n.t("接入 OpenAI Codex CLI，支持 API Key（gpt-6.3-astra）或复用本机登录态");
+      gCodex.onclick = () => {
+        const exist = ((S.config && S.config.providers) || []).find(
+          (x) => x && x.type === "text_openai" && String(x.engine || "") === "codex_cli",
+        );
+        if (exist) {
+          openProviderConfigDialog(exist);
+          return;
+        }
+        addProviderDialog({
+          kind: "text",
+          mode: "catalog",
+          defaultType: "text_openai",
+          presetId: "openai-codex-cli",
+        });
+      };
+      gHead.appendChild(gCodex);
+    }
+    sec.appendChild(gHead);
 
         if (cat.presets && cat.presets.length) {
           const pbar = document.createElement("div");
@@ -1775,7 +1818,7 @@ function openSettingsBody() {
       const curProxy =
         S.config && S.config.scopedProxy && typeof S.config.scopedProxy === "object"
           ? S.config.scopedProxy
-          : { enabled: false, url: "", scopes: ["suno"] };
+          : { enabled: false, url: "", scopes: ["suno", "codex"] };
 
       const enRow = document.createElement("label");
       enRow.className = "n-field";
@@ -1828,7 +1871,7 @@ function openSettingsBody() {
       statusEl.className = "hint";
       statusEl.style.marginTop = "4px";
       statusEl.textContent = I18n.t(
-        "仅对需要代理的海外服务（如 Suno）生效，不影响国内模型与其他直连节点。",
+        "仅对需要代理的海外服务（如 Suno、OpenAI Codex 账号登录）生效，不影响国内模型与其他直连节点。",
       );
       pWrap.appendChild(statusEl);
 
@@ -1839,7 +1882,7 @@ function openSettingsBody() {
           const r = await window.api.proxySet({
             enabled: nextEn,
             url: nextUrl,
-            scopes: ["suno"],
+            scopes: ["suno", "codex"],
           });
           if (!r || r.ok === false) {
             statusEl.style.color = "var(--err, #e05252)";
@@ -1855,7 +1898,7 @@ function openSettingsBody() {
           }
           return true;
         }
-        if (S.config) S.config.scopedProxy = { enabled: nextEn, url: nextUrl, scopes: ["suno"] };
+        if (S.config) S.config.scopedProxy = { enabled: nextEn, url: nextUrl, scopes: ["suno", "codex"] };
         settingsSaved(0);
         return true;
       };
@@ -3612,7 +3655,9 @@ function openSettingsBody() {
       ? "setDataRootSec"
       : settingsFocusSection === "storage"
         ? "setStorageSec"
-        : "";
+        : settingsFocusSection === "proxy" || settingsFocusSection === "setProxyBox"
+          ? "setProxyBox"
+          : "";
   if (focusId) {
     settingsFocusSection = "";
     const tgt = $("#" + focusId);
@@ -6651,6 +6696,25 @@ function catalogAddableProviders() {
       baseUrl: (official[0] && official[0].baseUrl) || "https://api.deepseek.com",
       models: official,
     });
+  out.push({
+    id: "openai-codex-cli",
+    name: "GPT · Codex CLI",
+    api: "openai-responses",
+    engine: "codex_cli",
+    authMode: "api",
+    baseUrl: "https://api.openai.com/v1",
+    models: [
+      { id: "gpt-6.3-astra", name: "GPT-6.3 Astra", input: ["text", "image"] },
+      { id: "gpt-6.2-astra", name: "GPT-6.2 Astra", input: ["text", "image"] },
+      { id: "gpt-6-astra", name: "GPT-6 Astra", input: ["text", "image"] },
+      { id: "gpt-6-luna", name: "GPT-6 Luna", input: ["text", "image"] },
+      { id: "gpt-6-sol", name: "GPT-6 Sol", input: ["text", "image"] },
+      { id: "gpt-5.4", name: "GPT-5.4", input: ["text", "image"] },
+      { id: "gpt-5.3-codex", name: "GPT-5.3 Codex", input: ["text", "image"] },
+      { id: "o3", name: "o3", input: ["text", "image"] },
+    ],
+    builtinCodexCli: true,
+  });
   for (const p of c.piai || []) {
     const models = p.models || [];
     if (!models.length) continue;
@@ -7006,6 +7070,52 @@ function addProviderDialog(opts) {
   keyWrap.appendChild(keyTest);
   keyRow.appendChild(keyWrap);
   catBox.appendChild(keyRow);
+  const codexOptsBox = document.createElement("div");
+  codexOptsBox.className = "store-form";
+  codexOptsBox.style.display = "none";
+  const codexAuthRow = document.createElement("label");
+  codexAuthRow.className = "n-field";
+  codexAuthRow.appendChild(document.createTextNode(I18n.t("鉴权模式")));
+  const codexAuthSel = document.createElement("select");
+  {
+    const oApi = document.createElement("option");
+    oApi.value = "api";
+    oApi.textContent = I18n.t("API Key（推荐，支持官方与自定义 Responses API 中转）");
+    const oCli = document.createElement("option");
+    oCli.value = "cli_login";
+    oCli.textContent = I18n.t("OpenAI / ChatGPT 账号登录（订阅 Plan · 需经代理）");
+    codexAuthSel.appendChild(oApi);
+    codexAuthSel.appendChild(oCli);
+  }
+  codexAuthRow.appendChild(codexAuthSel);
+  codexOptsBox.appendChild(codexAuthRow);
+  const codexBaseRow = document.createElement("label");
+  codexBaseRow.className = "n-field";
+  codexBaseRow.appendChild(document.createTextNode(I18n.t("Base URL（兼容 Responses API）")));
+  const codexBaseInp = document.createElement("input");
+  codexBaseInp.type = "text";
+  codexBaseInp.value = "https://api.openai.com/v1";
+  codexBaseInp.placeholder = "https://api.openai.com/v1";
+  codexBaseRow.appendChild(codexBaseInp);
+  codexOptsBox.appendChild(codexBaseRow);
+  const codexAuthHint = document.createElement("div");
+  codexAuthHint.className = "settings-hint";
+  codexAuthHint.style.margin = "0";
+  const updateCodexAuthHint = () => {
+    codexAuthHint.textContent =
+      codexAuthSel.value === "cli_login"
+        ? I18n.t("添加后将打开配置窗完成 OpenAI 账号登录；中国境内无法直连 Codex，需先启用海外代理并注意账号风控风险。")
+        : I18n.t("Codex CLI 使用 OpenAI Responses API（wire_api = responses），API Key 仅经环境变量传递，不写入配置。");
+  };
+  updateCodexAuthHint();
+  codexOptsBox.appendChild(codexAuthHint);
+  catBox.appendChild(codexOptsBox);
+  codexAuthSel.onchange = () => {
+    const isCli = codexAuthSel.value === "cli_login";
+    keyRow.style.display = isCli ? "none" : "";
+    codexBaseRow.style.display = isCli ? "none" : "";
+    updateCodexAuthHint();
+  };
   body.appendChild(catBox);
 
   /* 手动模式容器 */
@@ -7374,7 +7484,7 @@ function addProviderDialog(opts) {
         "（" +
         p.models.length +
         I18n.t(" 个模型）");
-      if (p.id === "deepseek-official") og1.appendChild(o);
+      if (p.id === "deepseek-official" || p.builtinCodexCli) og1.appendChild(o);
       else if (p.builtinVideo) ogVid.appendChild(o);
       else if (p.builtinTts) ogTts.appendChild(o);
       else if (p.builtinMusic) ogMus.appendChild(o);
@@ -7397,7 +7507,15 @@ function addProviderDialog(opts) {
   const updateInfo = () => {
     const p = catalogAddableProviders().find((x) => x.id === provSel.value);
     nameInp.value = p ? p.name : "";
-    keyRow.style.display = p && (isOAuthOnlyVideoType(p.type) || isOAuthOnlyMusicType(p.type)) ? "none" : "";
+    const isCodexPreset = !!(p && p.builtinCodexCli);
+    codexOptsBox.style.display = isCodexPreset ? "" : "none";
+    if (isCodexPreset) {
+      const isCli = codexAuthSel.value === "cli_login";
+      keyRow.style.display = isCli ? "none" : "";
+      codexBaseRow.style.display = isCli ? "none" : "";
+    } else {
+      keyRow.style.display = p && (isOAuthOnlyVideoType(p.type) || isOAuthOnlyMusicType(p.type)) ? "none" : "";
+    }
     if (!p) {
       infoRow.textContent = "";
       keyLinkBtn.style.display = "none";
@@ -7484,8 +7602,37 @@ function addProviderDialog(opts) {
         toast("请先选择服务商", "warn");
         return;
       }
-      if (!keyInp.value.trim() && !isOAuthOnlyVideoType(p.type) && !isOAuthOnlyMusicType(p.type) && p.type !== "video_runninghub_mcp" && p.type !== "video_updream_mcp") {
+      const needKey =
+        !isOAuthOnlyVideoType(p.type) &&
+        !isOAuthOnlyMusicType(p.type) &&
+        p.type !== "video_runninghub_mcp" &&
+        p.type !== "video_updream_mcp" &&
+        !(p.builtinCodexCli && codexAuthSel.value === "cli_login");
+      if (!keyInp.value.trim() && needKey) {
         toast("请填写 API Key", "warn");
+        return;
+      }
+      if (p.builtinCodexCli) {
+        const authMode = codexAuthSel.value === "cli_login" ? "cli_login" : "api";
+        const baseUrl = String(codexBaseInp.value || p.baseUrl || "https://api.openai.com/v1").trim() || "https://api.openai.com/v1";
+        const created = {
+          id: uid("p"),
+          name: (nameInp.value || p.name).trim() || "GPT · Codex CLI",
+          type: "text_openai",
+          baseUrl,
+          api: "openai-responses",
+          source: "openai-codex-cli",
+          engine: "codex_cli",
+          authMode,
+          apiKey: authMode === "cli_login" ? "" : keyInp.value.trim(),
+          models: p.models.map((m) => (typeof m === "string" ? m : m.id)),
+        };
+        S.config.providers.push(created);
+        settingsSaved(0);
+        closeOverlay();
+        openSettings();
+        openProviderConfigDialog(created);
+        toast(I18n.t("已添加 GPT · Codex CLI 服务商"), "ok");
         return;
       }
       if (p.builtinTts) {
@@ -8580,6 +8727,8 @@ function provTile(prov, i) {
   const state =
     typeof providerStateText === "function" ? providerStateText(prov) : "";
   const relay = typeof MtRelay !== "undefined" && MtRelay.isRelay(prov);
+  const isCodexTile = String((prov && prov.engine) || "") === "codex_cli";
+  const tileTag = state || (isCodexTile ? "Codex CLI" : "");
   tile.className =
     "prov-tile" +
     (i === 0 ? " pri" : "") +
@@ -8590,15 +8739,16 @@ function provTile(prov, i) {
     I18n.t("点击配置该服务商") +
     /* 停用只影响「出现在模型选择器里」，卡片照旧留着、可编辑、可恢复 */
     (state ? " · " + state : "") +
+    (isCodexTile ? " · Codex CLI" : "") +
     (relay ? " · " + I18n.t("接入信息由 MTNode 账号托管") : "");
   const name = document.createElement("span");
   name.className = "prov-tile-name";
   name.textContent = prov.name || I18n.t("（未命名）");
   tile.appendChild(name);
-  if (state) {
+  if (tileTag) {
     const tag = document.createElement("span");
     tag.className = "prov-tile-off";
-    tag.textContent = state;
+    tag.textContent = tileTag;
     tile.appendChild(tag);
   }
   tile.onclick = () => openProviderConfigDialog(prov);
@@ -10534,6 +10684,482 @@ function provCard(prov, i, onChange) {
     wrap.appendChild(cp);
     return wrap;
   })(), true);
+
+  /* ── Agent 运行引擎（文本服务商可选接入 OpenAI Codex CLI）── */
+  if (
+    prov.type === "text_openai" &&
+    !(typeof dsIsOfficialProvider === "function" && dsIsOfficialProvider(prov))
+  ) {
+    const engSel = document.createElement("select");
+    {
+      const oDsh = document.createElement("option");
+      oDsh.value = "";
+      oDsh.textContent = I18n.t("默认引擎（DSH）");
+      const oCodex = document.createElement("option");
+      oCodex.value = "codex_cli";
+      oCodex.textContent = I18n.t("GPT Codex CLI（codex）");
+      engSel.appendChild(oDsh);
+      engSel.appendChild(oCodex);
+    }
+    engSel.value = String(prov.engine || "") === "codex_cli" ? "codex_cli" : "";
+    engSel.onchange = () => {
+      if (engSel.value === "codex_cli") {
+        prov.engine = "codex_cli";
+        if (!prov.authMode) prov.authMode = "api";
+        if (!prov.api) prov.api = "openai-responses";
+      } else {
+        delete prov.engine;
+      }
+      rerender();
+    };
+    mkField(I18n.t("Agent 运行引擎"), engSel, true);
+
+    if (String(prov.engine || "") === "codex_cli") {
+      /* 自动自愈历史误填：codexBin 若被误填成 https:// 接口地址，立即清除以免探测与安装失败 */
+      if (/^https?:\/\//i.test(String(prov.codexBin || "").trim())) {
+        delete prov.codexBin;
+        settingsSaved(0);
+      }
+
+      const authSel = document.createElement("select");
+      {
+        const oApi = document.createElement("option");
+        oApi.value = "api";
+        oApi.textContent = I18n.t("API Key（官方 / 自定义 Responses API）");
+        const oCli = document.createElement("option");
+        oCli.value = "cli_login";
+        oCli.textContent = I18n.t("OpenAI / ChatGPT 账号登录（订阅 Plan · 需经代理）");
+        authSel.appendChild(oApi);
+        authSel.appendChild(oCli);
+      }
+      authSel.value = String(prov.authMode || "") === "cli_login" ? "cli_login" : "api";
+      authSel.onchange = () => {
+        prov.authMode = authSel.value;
+        rerender();
+      };
+      mkField(I18n.t("Codex CLI 鉴权模式"), authSel, true);
+
+      const isCliLoginMode = prov.authMode === "cli_login";
+      if (isCliLoginMode) {
+        const riskBox = document.createElement("div");
+        riskBox.className = "pf-wide";
+        riskBox.style.cssText =
+          "display:flex;flex-direction:column;gap:4px;padding:10px 12px;border:1px solid var(--warn, #d9822b);border-radius:8px;background:rgba(217,130,43,0.09);font-size:12px;line-height:1.55";
+        const riskTitle = document.createElement("div");
+        riskTitle.style.cssText = "font-weight:600;color:var(--warn, #d9822b)";
+        riskTitle.textContent = I18n.t("地区限制、代理要求与风险提示");
+        const riskBody1 = document.createElement("div");
+        riskBody1.textContent = I18n.t(
+          "中国境内无法直连 OpenAI / Codex 服务：登录及登录后所有订阅通道会话均强制经由「设置 → 网络 → 代理」的定向代理通道转发（不影响国内模型与直连节点）。浏览器打开授权页时同样需能访问 auth.openai.com。",
+        );
+        const riskBody2 = document.createElement("div");
+        riskBody2.style.opacity = "0.9";
+        riskBody2.textContent = I18n.t(
+          "风险提示：使用 OpenAI / ChatGPT 订阅账号经代理接入存在地区/IP 变动风控、限速降频或账号封禁风险，请自行评估并遵守 OpenAI 服务条款与当地法律法规；稳定生产或高频调用建议使用 API Key 模式。",
+        );
+        riskBox.appendChild(riskTitle);
+        riskBox.appendChild(riskBody1);
+        riskBox.appendChild(riskBody2);
+        gridEl.appendChild(riskBox);
+      } else {
+        const codexTip = document.createElement("div");
+        codexTip.className = "settings-hint pf-wide";
+        codexTip.style.margin = "0";
+        codexTip.textContent = I18n.t(
+          "接口地址请在上方「接口地址 Base URL」一栏填写（默认 https://api.openai.com/v1，支持自定义兼容 Responses API 的中转地址）。",
+        );
+        gridEl.appendChild(codexTip);
+      }
+
+      let lastCliStatus = null;
+      let paintLoginPanel = null;
+      if (isCliLoginMode) {
+        const authBox = document.createElement("div");
+        authBox.style.cssText =
+          "display:flex;flex-direction:column;gap:8px;padding:10px 12px;border:1px solid var(--border, #8884);border-radius:8px;background:var(--bg-soft, rgba(128,128,128,0.06))";
+        const loginStatusLine = document.createElement("div");
+        loginStatusLine.style.cssText = "font-size:12.5px;line-height:1.5";
+        loginStatusLine.textContent = I18n.t("正在检查 OpenAI / ChatGPT 登录状态…");
+        const proxySubLine = document.createElement("div");
+        proxySubLine.style.cssText = "font-size:11.5px;opacity:.85;line-height:1.45";
+        const authBtnRow = document.createElement("div");
+        authBtnRow.style.cssText = "display:flex;gap:8px;flex-wrap:wrap;align-items:center";
+
+        const loginBtn = document.createElement("button");
+        loginBtn.type = "button";
+        loginBtn.className = "mini primary";
+        loginBtn.textContent = I18n.t("登录 OpenAI 账号");
+
+        const cancelLoginBtn = document.createElement("button");
+        cancelLoginBtn.type = "button";
+        cancelLoginBtn.className = "mini";
+        cancelLoginBtn.textContent = I18n.t("取消登录");
+        cancelLoginBtn.style.display = "none";
+
+        const logoutBtn = document.createElement("button");
+        logoutBtn.type = "button";
+        logoutBtn.className = "mini";
+        logoutBtn.textContent = I18n.t("退出登录");
+        logoutBtn.style.display = "none";
+
+        const refreshAuthBtn = document.createElement("button");
+        refreshAuthBtn.type = "button";
+        refreshAuthBtn.className = "mini";
+        refreshAuthBtn.textContent = I18n.t("刷新状态");
+
+        const proxyBtn = document.createElement("button");
+        proxyBtn.type = "button";
+        proxyBtn.className = "mini";
+        proxyBtn.textContent = I18n.t("配置代理");
+        proxyBtn.onclick = () => {
+          closeOverlay();
+          openSettings("setProxyBox");
+        };
+
+        authBtnRow.appendChild(loginBtn);
+        authBtnRow.appendChild(cancelLoginBtn);
+        authBtnRow.appendChild(logoutBtn);
+        authBtnRow.appendChild(refreshAuthBtn);
+        authBtnRow.appendChild(proxyBtn);
+        authBox.appendChild(loginStatusLine);
+        authBox.appendChild(proxySubLine);
+        authBox.appendChild(authBtnRow);
+
+        paintLoginPanel = (st) => {
+          if (!st) return;
+          if (st.proxyConfigured) {
+            proxySubLine.style.color = "";
+            proxySubLine.textContent =
+              I18n.t("代理已就绪：") +
+              (st.proxyMaskedUrl || "") +
+              I18n.t("（登录与订阅会话均通过此代理转发）");
+          } else {
+            proxySubLine.style.color = "var(--err, #e05252)";
+            proxySubLine.textContent = I18n.t(
+              "未启用代理 — 中国境内无法直连 Codex，请先点击「配置代理」启用 SOCKS5 / HTTP 海外代理。",
+            );
+          }
+          if (!st.installed) {
+            loginStatusLine.style.color = "";
+            loginStatusLine.textContent = I18n.t("请先在下方安装 Codex CLI 后再登录 OpenAI 账号。");
+            loginBtn.textContent = I18n.t("登录 OpenAI 账号");
+            logoutBtn.style.display = "none";
+            return;
+          }
+          const kind = st.loginKind || (st.chatgptLoggedIn ? "chatgpt" : st.loggedIn ? "api_key" : "none");
+          if (kind === "chatgpt") {
+            loginStatusLine.style.color = "var(--ok, #3aa66b)";
+            loginStatusLine.textContent = I18n.t("已登录 OpenAI / ChatGPT 订阅账号");
+            loginBtn.textContent = I18n.t("重新登录账号");
+            logoutBtn.style.display = "";
+          } else if (kind === "api_key") {
+            loginStatusLine.style.color = "var(--warn, #d9822b)";
+            loginStatusLine.textContent = I18n.t(
+              "检测到本机 API Key 凭据（非 ChatGPT 订阅登录），请点击「登录 OpenAI 账号」切换。",
+            );
+            loginBtn.textContent = I18n.t("登录 OpenAI 账号");
+            logoutBtn.style.display = "";
+          } else {
+            loginStatusLine.style.color = "";
+            loginStatusLine.textContent = I18n.t("未登录 OpenAI / ChatGPT 账号");
+            loginBtn.textContent = I18n.t("登录 OpenAI 账号");
+            logoutBtn.style.display = "none";
+          }
+        };
+
+        loginBtn.onclick = async () => {
+          if (!window.api || !window.api.codexCliLogin) {
+            toast(I18n.t("当前环境不支持 Codex CLI 登录接口"), "err");
+            return;
+          }
+          if (lastCliStatus && !lastCliStatus.installed) {
+            toast(I18n.t("请先点击「一键安装 Codex CLI」"), "warn");
+            return;
+          }
+          if (lastCliStatus && !lastCliStatus.proxyConfigured) {
+            proxySubLine.style.color = "var(--err, #e05252)";
+            toast(I18n.t("请先配置并启用海外代理后再登录 OpenAI 账号"), "warn");
+            return;
+          }
+          loginBtn.disabled = true;
+          logoutBtn.disabled = true;
+          refreshAuthBtn.disabled = true;
+          cancelLoginBtn.style.display = "";
+          loginStatusLine.style.color = "";
+          loginStatusLine.textContent = I18n.t(
+            "已在浏览器打开 OpenAI 授权页，请完成登录（请确保浏览器也可访问 auth.openai.com）…",
+          );
+          try {
+            const r = await window.api.codexCliLogin({ codexBin: prov.codexBin || "" });
+            if (r) {
+              lastCliStatus = r;
+              paintCliStatus(r);
+            }
+            if (r && r.ok && r.chatgptLoggedIn) {
+              toast(I18n.t("已登录 OpenAI / ChatGPT 账号"), "ok");
+            } else if (r && r.ok) {
+              toast(I18n.t("Codex 登录流程已完成"), "ok");
+            } else if (r && r.cancelled) {
+              toast(I18n.t("已取消 OpenAI 账号登录"), "warn");
+            } else if (r && r.error) {
+              toast(I18n.t("OpenAI 账号登录失败：") + r.error, "err");
+            }
+          } catch (e) {
+            const msg = (e && e.message) || String(e);
+            toast(I18n.t("OpenAI 账号登录失败：") + msg, "err");
+            void probeCodex();
+          } finally {
+            loginBtn.disabled = false;
+            logoutBtn.disabled = false;
+            refreshAuthBtn.disabled = false;
+            cancelLoginBtn.style.display = "none";
+          }
+        };
+
+        cancelLoginBtn.onclick = () => {
+          if (window.api && window.api.codexCliCancelLogin) {
+            void window.api.codexCliCancelLogin();
+          }
+        };
+
+        logoutBtn.onclick = async () => {
+          if (!window.api || !window.api.codexCliLogout) return;
+          logoutBtn.disabled = true;
+          try {
+            const st = await window.api.codexCliLogout({ codexBin: prov.codexBin || "" });
+            if (st) {
+              lastCliStatus = st;
+              paintCliStatus(st);
+            }
+            toast(I18n.t("已退出 OpenAI / ChatGPT 账号登录"), "ok");
+          } catch (e) {
+            toast(I18n.t("退出登录失败：") + ((e && e.message) || String(e)), "err");
+          } finally {
+            logoutBtn.disabled = false;
+          }
+        };
+
+        refreshAuthBtn.onclick = () => { void probeCodex(); };
+
+        mkField(I18n.t("OpenAI / ChatGPT 账号登录（订阅 Plan · 代理通道）"), authBox, true);
+      }
+
+      const cliWrap = document.createElement("div");
+      cliWrap.style.display = "flex";
+      cliWrap.style.flexWrap = "wrap";
+      cliWrap.style.alignItems = "center";
+      cliWrap.style.gap = "6px";
+      const cliText = document.createElement("span");
+      cliText.className = "settings-hint";
+      cliText.style.margin = "0";
+      cliText.textContent = I18n.t("正在检测 Codex CLI…");
+      const recheckBtn = document.createElement("button");
+      recheckBtn.type = "button";
+      recheckBtn.className = "mini";
+      recheckBtn.textContent = I18n.t("重新检测");
+      const installBtn = document.createElement("button");
+      installBtn.type = "button";
+      installBtn.className = "mini primary";
+      installBtn.textContent = I18n.t("一键安装 Codex CLI");
+      installBtn.style.display = "none";
+      const clearBadBtn = document.createElement("button");
+      clearBadBtn.type = "button";
+      clearBadBtn.className = "mini";
+      clearBadBtn.textContent = I18n.t("清除无效路径");
+      clearBadBtn.style.display = "none";
+      cliWrap.appendChild(cliText);
+      cliWrap.appendChild(recheckBtn);
+      cliWrap.appendChild(installBtn);
+      cliWrap.appendChild(clearBadBtn);
+      mkField(I18n.t("CLI 运行时状态"), cliWrap, true);
+
+      const rsSel = document.createElement("select");
+      for (const [val, lbl] of [
+        ["auto", "自动（默认）"],
+        ["detailed", "详细（detailed）"],
+        ["concise", "精简（concise）"],
+        ["none", "关闭（none）"],
+      ]) {
+        const o = document.createElement("option");
+        o.value = val;
+        o.textContent = I18n.t(lbl);
+        rsSel.appendChild(o);
+      }
+      rsSel.value = ["auto", "detailed", "concise", "none"].includes(String(prov.codexReasoningSummary || ""))
+        ? String(prov.codexReasoningSummary)
+        : "auto";
+      rsSel.onchange = () => {
+        prov.codexReasoningSummary = rsSel.value;
+        settingsSaved(0);
+      };
+      mkField(I18n.t("思考摘要（Reasoning Summary）"), rsSel);
+
+      const wsSel = document.createElement("select");
+      for (const [val, lbl] of [
+        ["cached", "缓存检索（cached，默认）"],
+        ["live", "实时联网（live）"],
+        ["disabled", "关闭（disabled）"],
+      ]) {
+        const o = document.createElement("option");
+        o.value = val;
+        o.textContent = I18n.t(lbl);
+        wsSel.appendChild(o);
+      }
+      wsSel.value = ["cached", "live", "disabled"].includes(String(prov.codexWebSearch || ""))
+        ? String(prov.codexWebSearch)
+        : "cached";
+      wsSel.onchange = () => {
+        prov.codexWebSearch = wsSel.value;
+        settingsSaved(0);
+      };
+      mkField(I18n.t("内置联网搜索（Web Search）"), wsSel);
+
+      const vbSel = document.createElement("select");
+      for (const [val, lbl] of [
+        ["", "模型默认"],
+        ["low", "精简（low）"],
+        ["medium", "标准（medium）"],
+        ["high", "详细（high）"],
+      ]) {
+        const o = document.createElement("option");
+        o.value = val;
+        o.textContent = I18n.t(lbl);
+        vbSel.appendChild(o);
+      }
+      vbSel.value = ["", "low", "medium", "high"].includes(String(prov.codexVerbosity || ""))
+        ? String(prov.codexVerbosity || "")
+        : "";
+      vbSel.onchange = () => {
+        if (vbSel.value) prov.codexVerbosity = vbSel.value;
+        else delete prov.codexVerbosity;
+        settingsSaved(0);
+      };
+      mkField(I18n.t("回复详略（Verbosity）"), vbSel);
+
+      const binInp = document.createElement("input");
+      binInp.type = "text";
+      binInp.value = prov.codexBin || "";
+      binInp.placeholder = I18n.t("留空自动检测（填本机 codex.exe / codex.js 路径，勿填 https:// 接口地址）");
+      const applyBinInput = () => {
+        const v = binInp.value.trim();
+        if (/^https?:\/\//i.test(v)) {
+          toast(I18n.t("此处填写的是本机 codex 可执行文件路径，接口地址请填在上方 Base URL 栏"), "warn");
+          binInp.value = prov.codexBin || "";
+          return;
+        }
+        if (v) prov.codexBin = v;
+        else delete prov.codexBin;
+        settingsSaved(600);
+      };
+      binInp.oninput = () => {
+        const v = binInp.value.trim();
+        if (/^https?:\/\//i.test(v)) return;
+        if (v) prov.codexBin = v;
+        else delete prov.codexBin;
+        settingsSaved(600);
+      };
+      binInp.onchange = applyBinInput;
+      mkField(I18n.t("高级 · 自定义 codex 可执行文件路径（可选）"), binInp, true);
+
+      const srcLabelOf = (src) => {
+        if (src === "managed") return I18n.t("托管安装");
+        if (src === "custom") return I18n.t("自定义路径");
+        if (src === "path") return I18n.t("系统 PATH");
+        return "";
+      };
+
+      const paintCliStatus = (st) => {
+        lastCliStatus = st || null;
+        if (paintLoginPanel) paintLoginPanel(st);
+        if (st && st.invalidCodexBin) {
+          clearBadBtn.style.display = "";
+        } else {
+          clearBadBtn.style.display = "none";
+        }
+        if (st && st.installed) {
+          installBtn.style.display = "none";
+          const kind = st.loginKind || (st.chatgptLoggedIn ? "chatgpt" : st.loggedIn ? "api_key" : "none");
+          const loginTxt =
+            kind === "chatgpt"
+              ? I18n.t("ChatGPT 订阅已登录")
+              : kind === "api_key"
+                ? I18n.t("已配 API Key 凭据（非订阅登录）")
+                : I18n.t("未登录本机 ChatGPT");
+          const srcTxt = srcLabelOf(st.source);
+          const warnTxt = st.invalidCodexBin
+            ? I18n.t(" · 自定义路径无效已回退")
+            : "";
+          cliText.style.color = st.invalidCodexBin ? "var(--warn, #d9822b)" : "";
+          cliText.textContent =
+            I18n.t("已安装 ") +
+            (st.version || "codex") +
+            (srcTxt ? " · " + srcTxt : "") +
+            " · " +
+            loginTxt +
+            warnTxt +
+            (st.bin ? "（" + st.bin + "）" : "");
+        } else {
+          installBtn.style.display = "";
+          cliText.style.color = "";
+          cliText.textContent = I18n.t("未检测到 codex CLI，可点击一键安装或全局安装 @openai/codex");
+        }
+      };
+
+      const probeCodex = async () => {
+        if (!window.api || !window.api.codexCliStatus) {
+          cliText.textContent = I18n.t("当前环境不支持 Codex CLI 状态检测");
+          return;
+        }
+        recheckBtn.disabled = true;
+        cliText.style.color = "";
+        cliText.textContent = I18n.t("正在检测 Codex CLI…");
+        try {
+          const st = await window.api.codexCliStatus({ codexBin: prov.codexBin || "" });
+          paintCliStatus(st);
+        } catch (e) {
+          cliText.textContent =
+            I18n.t("检测失败：") + ((e && e.message) || String(e));
+        } finally {
+          recheckBtn.disabled = false;
+        }
+      };
+      clearBadBtn.onclick = () => {
+        delete prov.codexBin;
+        binInp.value = "";
+        settingsSaved(0);
+        void probeCodex();
+      };
+      recheckBtn.onclick = () => { void probeCodex(); };
+      installBtn.onclick = async () => {
+        if (!window.api || !window.api.codexCliInstall) return;
+        installBtn.disabled = true;
+        recheckBtn.disabled = true;
+        cliText.style.color = "";
+        cliText.textContent = I18n.t("正在安装 @openai/codex 到托管目录…");
+        try {
+          const r = await window.api.codexCliInstall();
+          if (r && r.ok && r.installed) {
+            if (prov.codexBin) {
+              delete prov.codexBin;
+              binInp.value = "";
+              settingsSaved(0);
+            }
+            paintCliStatus(r);
+            toast(I18n.t("Codex CLI 安装成功：") + (r.version || ""), "ok");
+          } else {
+            toast(I18n.t("Codex CLI 安装失败：") + ((r && r.error) || ""), "err");
+          }
+        } catch (e) {
+          toast(I18n.t("Codex CLI 安装失败：") + ((e && e.message) || String(e)), "err");
+        } finally {
+          installBtn.disabled = false;
+          recheckBtn.disabled = false;
+          void probeCodex();
+        }
+      };
+      void probeCodex();
+    }
+  }
 
   const modelField = document.createElement("div");
   modelField.className = "pf pf-wide";

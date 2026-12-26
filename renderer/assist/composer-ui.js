@@ -741,7 +741,14 @@ function buildAgentModelMenu() {
     agentMenuItemCell(menu, "模型提供商", agentProviderNameNow(agentSessionProviderRoute(st)), "provider");
     agentMenuItemCell(menu, "预设", agentPresetLabel(st.preset), "preset");
     agentMenuItemCell(menu, "模型", agentModelName(st), "model");
-    agentMenuItemCell(menu, "思考强度", agentEffortDisplayLabel(st), "effort");
+    agentMenuItemCell(
+      menu,
+      "思考强度",
+      typeof agentEffortLabelForRoute === "function"
+        ? agentEffortLabelForRoute(st.effort, agentSessionProviderRoute(st))
+        : agentEffortDisplayLabel(st),
+      "effort",
+    );
     /* 「上下文压缩」一格（本轮需求）：右侧助手栏那一格（#assistCompactSel）的**第二个入口**， */
     agentMenuItemCell(menu, "上下文压缩", agentCompactMenuValue(), "compact");
     /* 「简报模型」一格（本轮需求）：紧挨「上下文压缩」—— 两者都是「智能能力」里的一次性 / */
@@ -792,6 +799,9 @@ function buildAgentModelMenu() {
         if (g.id !== cur) {
           st.provider = g.id;
           st.model = (g.models && g.models[0]) || "";
+          if (typeof normalizeAgentEffortForRoute === "function") {
+            st.effort = normalizeAgentEffortForRoute(st.effort, g.id);
+          }
   agentTouchSession();
           renderAgentSession();
           renderAgentSessionSidebar();
@@ -988,15 +998,25 @@ function buildAgentModelMenu() {
       menu.appendChild(row);
     }
   } else {
-    /* 思考强度五档（无 / 轻 / 标准 / 强 / 最强）：选哪档就按哪档下发，路由能力不足时网关夹到 */
-    const cur = normalizeAgentEffort(st.effort);
-    for (const v of AGENT_EFFORT_UI_ORDER) {
+    const effortRoute = agentSessionProviderRoute(st);
+    const effortOrder =
+      typeof agentEffortOrderForRoute === "function"
+        ? agentEffortOrderForRoute(effortRoute)
+        : AGENT_EFFORT_UI_ORDER;
+    const cur =
+      typeof normalizeAgentEffortForRoute === "function"
+        ? normalizeAgentEffortForRoute(st.effort, effortRoute)
+        : normalizeAgentEffort(st.effort);
+    for (const v of effortOrder) {
       const opt = document.createElement("button");
       opt.className = "agent-menu-option" + (cur === v ? " selected" : "");
       opt.innerHTML =
         '<span class="agent-menu-option-copy"><span class="agent-menu-option-name"></span></span>' +
         '<span class="agent-menu-check">' + (cur === v ? "✓" : "") + "</span>";
-      opt.querySelector(".agent-menu-option-name").textContent = agentEffortLabelOf(v);
+      opt.querySelector(".agent-menu-option-name").textContent =
+        typeof agentEffortLabelForRoute === "function"
+          ? agentEffortLabelForRoute(v, effortRoute)
+          : agentEffortLabelOf(v);
       opt.onclick = () => { st.effort = v; agentFlushSessionSaveQuiet(); closeAgentMenus(); renderAgentSession(); };
       menu.appendChild(opt);
     }

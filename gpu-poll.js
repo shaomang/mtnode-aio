@@ -37,6 +37,9 @@ const TTL_MS = 1800;
 const HARD_TIMEOUT_MS = 15000;
 /* 失败结果也进缓存（否则「本机没有 N 卡」时每个宿主每次轮询都会各起一发子进程） */
 const FAIL_TTL_MS = 3000;
+/* 真实环境确认没有 nvidia-smi（ENOENT / not found / 找不到）时的熔断时长：5 分钟内不再反复起 worker/子进程 */
+const NO_BINARY_TTL_MS = 5 * 60 * 1000;
+let noBinaryUntil = 0;
 
 const cache = new Map(); /* key -> { at, ttl, promise } */
 
@@ -177,6 +180,9 @@ function query(args, opts) {
   const o = opts || {};
   const timeoutMs = Number(o.timeout) || HARD_TIMEOUT_MS;
   if (noPoll()) return Promise.resolve({ out: null, err: "disabled" });
+  if (!_runner && noBinaryUntil > Date.now()) {
+    return Promise.resolve({ out: null, err: "no_nvidia_smi" });
+  }
   const key = JSON.stringify(argv);
   const now = Date.now();
   const hit = cache.get(key);
@@ -186,7 +192,13 @@ function query(args, opts) {
   const p = run.then((r) => {
     const got = r && typeof r === "object" ? r : { out: null, err: "bad-result" };
     /* 失败样本留短一点：下一档再试；成功样本留满一个 TTL；
+       真实 nvidia-smi 缺失（ENOENT / 找不到）则进入 5 分钟熔断，避免核显本每 3 秒反复 CreateProcess；
        读数顺手记下，lastSample() 要能同步取到最后一份 */
+    if (!_runner && got.err && /ENOENT|not found|找不到/i.test(String(got.err))) {
+      noBinaryUntil = Date.now() + NO_BINARY_TTL_MS;
+    } else if (!got.err) {
+      noBinaryUntil = 0;
+    }
     if (rec) {
       rec.ttl = got.err ? FAIL_TTL_MS : TTL_MS;
       rec.out = got.err ? null : got.out;
@@ -231,6 +243,7 @@ function lastSample(args) {
 /** 立即清空缓存（诊断 / 释放显存后要马上看到新读数） */
 function invalidate() {
   cache.clear();
+  noBinaryUntil = 0;
 }
 
 /** 诊断：当前缓存条数与 worker 状态（性能面板 / 冒烟用） */

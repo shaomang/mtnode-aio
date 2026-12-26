@@ -673,3 +673,117 @@
   from { transform: translateX(0) }
   to { transform: translateX(var(--tts-cap-shift, 0)) }
 }
+
+/* ── 临时音频预览条（仅音频预览窗接管时替换播报内容条，关闭即恢复播报） ── */
+.statusbar .sb-speak.is-audio-preview .sb-speak-line {
+  display: none;
+}
+
+.statusbar .sb-speak-audio {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 7px;
+  border: 1px solid color-mix(in srgb, var(--green, #5fd68a) 45%, var(--bd2));
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--green, #5fd68a) 9%, var(--bg2));
+  color: var(--fg, #e6e6e6);
+  font-size: 11px;
+  box-sizing: border-box;
+}
+
+.statusbar .sb-speak-audio[hidden] {
+  display: none !important;
+}
+
+.statusbar .sb-speak-aud-play {
+  flex: none;
+  width: 20px;
+  height: 18px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid color-mix(in srgb, var(--green, #5fd68a) 55%, var(--bd2));
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--green, #5fd68a) 16%, transparent);
+  color: var(--green, #5fd68a);
+  font-size: 10px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.statusbar .sb-speak-aud-play:hover,
+.statusbar .sb-speak-aud-play.on {
+  background: color-mix(in srgb, var(--green, #5fd68a) 30%, transparent);
+}
+
+.statusbar .sb-speak-aud-title {
+  flex: 0 1 180px;
+  min-width: 48px;
+  max-width: 220px;
+  padding: 0 2px;
+  border: 0;
+  background: transparent;
+  color: var(--fg, #e6e6e6);
+  font-size: 11px;
+  font-weight: 600;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.statusbar .sb-speak-aud-title:hover {
+  color: var(--green, #5fd68a);
+  text-decoration: underline;
+}
+
+.statusbar .sb-speak-aud-seek {
+  flex: 1 1 120px;
+  min-width: 60px;
+  height: 16px;
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+  overflow: hidden;
+}
+
+.statusbar .sb-speak-aud-cv {
+  display: block;
+  width: 100%;
+  height: 16px;
+}
+
+.statusbar .sb-speak-aud-time {
+  flex: none;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.statusbar .sb-speak-aud-close {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.statusbar .sb-speak-aud-close:hover {
+  color: var(--fg, #e6e6e6);
+  border-color: var(--bd2);
+  background: rgba(255, 255, 255, 0.08);
+}

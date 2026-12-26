@@ -68,19 +68,56 @@
           return want;
         }
 
+        var docCache = [];
+        var DOC_CACHE_MAX = 2;
+
+        async function getCachedDoc(lib, payload) {
+          var key = payload.path ? payload.path + "|" + (payload.stamp || "") + "|" + (payload.password || "") : "";
+          if (key) {
+            for (var i = 0; i < docCache.length; i++) {
+              if (docCache[i].key === key) {
+                var hit = docCache.splice(i, 1)[0];
+                docCache.push(hit);
+                return { doc: hit.doc, cached: true };
+              }
+            }
+          }
+          var params = {
+            data: bytesOf(payload),
+            isEvalSupported: false,
+            disableFontFace: true,
+            useSystemFonts: false,
+            isOffscreenCanvasSupported: false,
+            verbosity: 0,
+          };
+          if (payload.cMapUrl) {
+            params.cMapUrl = payload.cMapUrl;
+            params.cMapPacked = payload.cMapPacked !== false;
+          }
+          if (payload.standardFontDataUrl) params.standardFontDataUrl = payload.standardFontDataUrl;
+          if (payload.wasmUrl) params.wasmUrl = payload.wasmUrl;
+          if (payload.iccUrl) params.iccUrl = payload.iccUrl;
+          if (payload.password) params.password = payload.password;
+          var doc = await lib.getDocument(params).promise;
+          if (key) {
+            docCache.push({ key: key, doc: doc });
+            while (docCache.length > DOC_CACHE_MAX) {
+              var old = docCache.shift();
+              try {
+                await old.doc.destroy();
+              } catch (_) {}
+            }
+            return { doc: doc, cached: true };
+          }
+          return { doc: doc, cached: false };
+        }
+
         window.__mtPdfRenderPages = async function (payload) {
+          var opened = null;
           try {
             var lib = await loadLib(payload.mainPath, payload.workerPath);
-            var params = {
-              data: bytesOf(payload),
-              isEvalSupported: false,
-              disableFontFace: true,
-              useSystemFonts: false,
-              isOffscreenCanvasSupported: false,
-              verbosity: 0,
-            };
-            if (payload.password) params.password = payload.password;
-            var doc = await lib.getDocument(params).promise;
+            opened = await getCachedDoc(lib, payload);
+            var doc = opened.doc;
             var total = doc.numPages || 0;
             var want = pickPages(payload, total);
             var images = [];
@@ -119,11 +156,18 @@
               } catch (_) {}
             }
             var pages = total;
-            try {
-              await doc.destroy();
-            } catch (_) {}
+            if (!opened.cached) {
+              try {
+                await doc.destroy();
+              } catch (_) {}
+            }
             return { ok: true, pages: pages, images: images };
           } catch (err) {
+            if (opened && !opened.cached && opened.doc) {
+              try {
+                await opened.doc.destroy();
+              } catch (_) {}
+            }
             var name = String((err && err.name) || "");
             var code = name === "PasswordException" ? "password_required" : "render_failed";
             return { ok: false, error: { code: code, message: String((err && err.message) || err) } };

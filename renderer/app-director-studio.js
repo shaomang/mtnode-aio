@@ -67,13 +67,135 @@
     return "mtnode-thumb://img/" + encodeThumbPathSegs(s) + "?e=" + e;
   }
 
+  const imagePromptCache = new Map();
+  const selectedRefByAsset = new Map();
+  const editingRefPromptIds = new Set();
+
+  function imageBaseNameOf(p) {
+    const s = String(p || "").trim();
+    if (!s) return "";
+    const parts = s.replace(/\\/g, "/").split("/");
+    const base = parts[parts.length - 1] || s;
+    return base.replace(/[?#].*$/, "");
+  }
+
+  function attachImageHoverName(containerEl, name) {
+    if (!containerEl) return;
+    const clean = String(name || "").trim();
+    if (!clean) return;
+    containerEl.dataset.imgName = clean;
+    if (!containerEl.title) containerEl.title = clean;
+  }
+
+  function resolveImageBrandLabel(rawModel) {
+    const raw = String(rawModel || "").trim();
+    if (!raw) return "";
+    const catalog = (C() && Array.isArray(C().IMAGE_PROMPT_TARGETS)) ? C().IMAGE_PROMPT_TARGETS : [];
+    const cid = (C() && typeof C().canonicalBrandId === "function") ? C().canonicalBrandId(raw, "image") : "";
+    if (cid) {
+      const hit = catalog.find((b) => b.id === cid);
+      if (hit && hit.label) return String(hit.label);
+    }
+    const low = raw.toLowerCase();
+    if (/midjourney|\bmj\b/.test(low)) return "Midjourney";
+    if (/gpt|openai|dalle/.test(low)) return "OpenAI（GPT Image）";
+    if (/gemini|imagen|google|nano.?banana/.test(low)) return "Google（Gemini / Imagen）";
+    if (/flux|klein/.test(low)) return "FLUX";
+    if (/qwen|通义/.test(low)) return "通义千问（Qwen-Image）";
+    if (/jimeng|seedream|即梦/.test(low)) return "即梦生图";
+    if (/sdxl|\bsd\b|comfyui|stable.?diffusion|pony|illustrious|checkpoint/.test(low)) return "Stable Diffusion / ComfyUI";
+    return raw;
+  }
+
+  function resolveAssetPromptInfo(asset, refItem, opts) {
+    const o = opts && typeof opts === "object" ? opts : {};
+    const includeBaseSpec = o.includeBaseSpec !== false;
+    if (refItem && String(refItem.prompt || "").trim()) {
+      const model = String(refItem.model || "").trim();
+      return {
+        prompt: String(refItem.prompt).trim(),
+        negativePrompt: String(refItem.negativePrompt || "").trim(),
+        model,
+        brand: resolveImageBrandLabel(model),
+        params: String(refItem.params || "").trim(),
+        source: "参考图提示词",
+      };
+    }
+    if (asset && Array.isArray(asset.promptTargets) && asset.promptTargets.length) {
+      const act = asset.promptTargets.find((t) => t && t.targetId === asset.activePromptTargetId && String(t.prompt || "").trim())
+        || asset.promptTargets.find((t) => t && String(t.prompt || "").trim());
+      if (act) {
+        const model = String(act.label || act.targetId || "").trim();
+        return {
+          prompt: String(act.prompt).trim(),
+          negativePrompt: String(act.negativePrompt || "").trim(),
+          model,
+          brand: resolveImageBrandLabel(model),
+          params: String(act.params || "").trim(),
+          source: "资产模型提示词",
+        };
+      }
+    }
+    if (includeBaseSpec) {
+      const baseTxt = String((asset && (asset.appearancePrompt || (C() && C().specToPlainText(asset.spec)))) || "").trim();
+      if (baseTxt) {
+        return { prompt: baseTxt, negativePrompt: "", model: "", brand: "", params: "", source: "基础设定" };
+      }
+    }
+    return null;
+  }
+
+  async function probeImagePrompt(filePath) {
+    const key = String(filePath || "").trim();
+    if (!key) return null;
+    if (imagePromptCache.has(key)) return imagePromptCache.get(key);
+    if (typeof api().fileReadImagePrompt !== "function") return null;
+    try {
+      const r = await api().fileReadImagePrompt(key);
+      if (r && r.ok) {
+        imagePromptCache.set(key, r);
+        return r;
+      }
+    } catch (_) {}
+    return null;
+  }
+
   function createThumbImg(p, opts) {
     const o = opts && typeof opts === "object" ? opts : {};
     const img = document.createElement("img");
-    img.loading = "lazy";
-    img.decoding = "async";
+    const cleanName = String(o.hoverName || imageBaseNameOf(p) || "").trim();
+    if (cleanName) {
+      img.alt = cleanName;
+      if (!img.title) img.title = cleanName;
+    }
+    if (o.container && o.hoverName) attachImageHoverName(o.container, o.hoverName);
     const isVid = /\.(mp4|mov|webm|mkv|avi|m4v)$/i.test(String(p || ""));
-    img.src = thumbUrlOf(p, o.edge || 400);
+    const url = thumbUrlOf(p, o.edge || 400);
+    const loadedSet = window.__drLoadedThumbUrls || (window.__drLoadedThumbUrls = new Set());
+    const markLoaded = (u) => {
+      if (!u) return;
+      if (loadedSet.size > 2000) {
+        const it = loadedSet.values();
+        for (let i = 0; i < 400; i++) {
+          const v = it.next();
+          if (v.done) break;
+          loadedSet.delete(v.value);
+        }
+      }
+      loadedSet.add(u);
+    };
+    if (url && loadedSet.has(url)) {
+      img.decoding = "sync";
+    } else {
+      img.loading = "lazy";
+      img.decoding = "async";
+    }
+    img.addEventListener("load", () => {
+      markLoaded(url);
+      if (img.currentSrc) markLoaded(img.currentSrc);
+      else if (img.src) markLoaded(img.src);
+    });
+    img.src = url;
     img.onerror = () => {
       if (!isVid && !img.dataset.fb) {
         img.dataset.fb = "1";
@@ -98,7 +220,7 @@
     return p;
   }
 
-  async function peekMediaFile(filePath, project, notify) {
+  async function peekMediaFile(filePath, project, notify, opts) {
     const raw = String(filePath || "").trim();
     if (!raw) {
       notify && notify("暂无可预览的本地文件", "warn");
@@ -109,19 +231,47 @@
       return false;
     }
     const baseDir = (project && project.workDir) || "";
+    const peekOpts = Object.assign({}, baseDir ? { base: baseDir } : {}, opts && typeof opts === "object" ? opts : {});
     try {
-      if (openFilePeek(raw, baseDir ? { base: baseDir } : undefined)) return true;
+      if (openFilePeek(raw, Object.keys(peekOpts).length ? peekOpts : undefined)) return true;
     } catch (_) {}
     if (project && project.id && typeof api().directorResolveFile === "function") {
       try {
         const res = await api().directorResolveFile({ projectId: project.id, path: raw });
-        if (res && res.ok && res.path && openFilePeek(res.path, baseDir ? { base: baseDir } : undefined)) {
+        if (res && res.ok && res.path && openFilePeek(res.path, Object.keys(peekOpts).length ? peekOpts : undefined)) {
           return true;
         }
       } catch (_) {}
     }
     notify && notify("无法打开预览：未找到本地文件", "warn");
     return false;
+  }
+
+  function drawMiniWaveCanvas(canvasEl, peaks) {
+    if (!canvasEl || !peaks || !peaks.length) return;
+    const w = Math.max(40, Math.round(canvasEl.clientWidth || 100));
+    const h = Math.max(24, Math.round(canvasEl.clientHeight || 68));
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    canvasEl.width = Math.round(w * dpr);
+    canvasEl.height = Math.round(h * dpr);
+    const g = canvasEl.getContext("2d");
+    if (!g) return;
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    g.clearRect(0, 0, w, h);
+    const cs = getComputedStyle(document.documentElement);
+    const color = (cs.getPropertyValue("--green") || cs.getPropertyValue("--cyan") || "#5fd68a").trim();
+    const bars = Math.max(16, Math.min(48, Math.floor(w / 3)));
+    const bw = w / bars;
+    const barW = Math.max(1.2, bw * 0.58);
+    const step = peaks.length / bars;
+    const mid = h / 2;
+    const maxAmp = Math.max(4, mid - 8);
+    g.fillStyle = color;
+    for (let i = 0; i < bars; i++) {
+      const idx = Math.min(peaks.length - 1, Math.floor(i * step));
+      const amp = Math.max(2, (Number(peaks[idx]) || 0) * maxAmp);
+      g.fillRect(i * bw + (bw - barW) / 2, mid - amp, barW, amp * 2);
+    }
   }
 
   function escHtml(s) {
@@ -1283,7 +1433,7 @@
     showL.append(showC, el("span", "dr-mu", "陈列在首页网格"));
     const injL = el("label", "dr-row-nw");
     const injC = document.createElement("input"); injC.type = "checkbox"; injC.checked = !!d.injectToPrompt;
-    injL.append(injC, el("span", "dr-mu", "自动注入分镜编译"));
+    injL.append(injC, el("span", "dr-mu", "引导 Agent 写词"));
     layRow.append(showL, injL);
     grid.appendChild(layRow);
     bd.appendChild(grid);
@@ -1469,26 +1619,61 @@
     ], { wide: true });
   }
 
-  /* ── 1. 作品首页总入口（4 子视图：首页看板 / 全局文档 / 素材库 / 作品设置）── */
+  function globalModeForAsset(asset) {
+    if (!asset) return "characters";
+    if (asset.kind === "character") return "characters";
+    if (asset.kind === "prop") return "props";
+    if (asset.kind === "scene") return "scenes";
+    const dm = C().mediaDomainOfAsset(asset);
+    if (dm === "audio") return "audio";
+    if (dm === "video") return "video";
+    return "characters";
+  }
+
+  /* ── 1. 作品首页总入口（首页看板 / 全局文档 / 角色库 / 物品库 / 场景库 / 音频素材库 / 视频素材库 / 作品设置）── */
   function renderGlobalView(host, ctx) {
     const { state, project, rerender } = ctx;
     ensureDash(project);
-    const mode = state.globalMode || "dashboard";
+    let mode = state.globalMode || "dashboard";
+    if (mode === "assets") {
+      mode = state.globalAssetDomain === "audio" ? "audio" : state.globalAssetDomain === "video" ? "video" : "characters";
+      state.globalMode = mode;
+    }
 
     host.style.gridTemplateColumns = "minmax(0, 1fr)";
     host.style.gridTemplateRows = "40px minmax(0, 1fr)";
 
     const sub = el("div", "dr-dash-subbar");
     const seg = el("div", "dr-seg");
-    const allWorkAssetCnt = C().collectAllWorkAssets(project).length;
+    const nonGenAssets = C().collectAllWorkAssets(project, { includeGenerated: false });
+    const entityGroups = C().groupAssetLibraryEntries(nonGenAssets);
+    const charCnt = entityGroups.filter((g) => g.primary && g.primary.asset && g.primary.asset.kind === "character").length;
+    const propCnt = entityGroups.filter((g) => g.primary && g.primary.asset && g.primary.asset.kind === "prop").length;
+    const sceneCnt = entityGroups.filter((g) => g.primary && g.primary.asset && g.primary.asset.kind === "scene").length;
+    const allWorkEntries = C().collectAllWorkAssets(project, { includeGenerated: true });
+    const allWorkGroups = C().groupAssetLibraryEntries(allWorkEntries);
+    const audioCnt = allWorkGroups.filter((g) => g.mediaDomain === "audio").length;
+    const videoCnt = allWorkGroups.filter((g) => g.mediaDomain === "video").length;
     [
       ["dashboard", "首页看板"],
       ["docs", `全局文档 (${project.global.docs.length})`],
-      ["assets", `素材库 (${allWorkAssetCnt})`],
+      ["characters", `角色库 (${charCnt})`],
+      ["props", `物品库 (${propCnt})`],
+      ["scenes", `场景库 (${sceneCnt})`],
+      ["audio", `音频素材库 (${audioCnt})`],
+      ["video", `视频素材库 (${videoCnt})`],
       ["settings", "作品设置"],
     ].forEach(([id, lbl]) => {
       const b = el("button", mode === id ? "on" : "", lbl);
-      b.onclick = () => { state.globalMode = id; rerender(); };
+      b.onclick = () => {
+        stopCardAudio();
+        state.globalMode = id;
+        if (id === "audio" || id === "video") {
+          state.globalAssetDomain = id;
+          state.globalAssetKind = "all";
+        }
+        rerender();
+      };
       seg.appendChild(b);
     });
     sub.appendChild(seg);
@@ -1523,7 +1708,11 @@
 
     if (mode === "dashboard") renderDashboardHome(content, ctx);
     else if (mode === "docs") renderGlobalDocsMain(content, ctx);
-    else if (mode === "assets") renderGlobalAssetsMain(content, ctx);
+    else if (mode === "characters") renderEntityLibraryMain(content, ctx, "character");
+    else if (mode === "props") renderEntityLibraryMain(content, ctx, "prop");
+    else if (mode === "scenes") renderEntityLibraryMain(content, ctx, "scene");
+    else if (mode === "audio") renderGlobalAssetsMain(content, ctx, "audio");
+    else if (mode === "video") renderGlobalAssetsMain(content, ctx, "video");
     else renderWorkSettingsMain(content, ctx);
   }
 
@@ -1702,6 +1891,7 @@
     if (dash.showCover !== false) {
       const cov = el("div", "dr-dash-cover" + (!dash.coverPath ? " is-empty" : ""));
       if (dash.coverPath) {
+        attachImageHoverName(cov, project.name || imageBaseNameOf(dash.coverPath));
         cov.appendChild(createThumbImg(dash.coverPath, { edge: 640 }));
       } else {
         cov.appendChild(el("div", "", "作品封面"));
@@ -1712,7 +1902,7 @@
       upB.onclick = async () => {
         const pick = await api().directorPickFile({ title: "选择作品封面图", filters: [{ name: "Images", extensions: ["png", "jpg", "jpeg", "webp"] }] });
         if (!pick || pick.canceled || !pick.path) return;
-        const imp = await api().directorImportMedia({ projectId: project.id, srcPath: pick.path, category: "cover" });
+        const imp = await api().directorImportMedia({ projectId: project.id, srcPath: pick.path, category: "cover", readableName: "cover" });
         if (!imp || !imp.ok) { notify((imp && imp.error) || "导入封面失败", "err"); return; }
         dash.coverPath = imp.path;
         dash.showCover = true;
@@ -1734,10 +1924,17 @@
     const hTop = el("div", "dr-col");
     const titleRow = el("div", "dr-row dr-between");
     const leftT = el("div", "dr-row");
+    const curTargetBrand = C().resolveWorkTargetVideoBrand(project);
     leftT.append(
       el("span", "dr-dash-title", project.name || "未命名作品"),
       el("span", "dr-chip", `${project.look.aspectRatio} · ${project.look.fps}fps · ${project.look.resolution}`),
     );
+    if (curTargetBrand) {
+      const bm = C().brandMetaOf(curTargetBrand, "video");
+      const bChip = el("span", "dr-chip ok", `目标模型：${bm.label}`);
+      bChip.title = "片段默认联动该品牌提示词，同一段剧情仍支持绑定多个品牌";
+      leftT.appendChild(bChip);
+    }
     titleRow.appendChild(leftT);
     const editMeta = el("button", "dr-btn xs", "编辑作品信息");
     editMeta.onclick = () => { state.globalMode = "settings"; rerender(); };
@@ -1777,7 +1974,34 @@
     };
     const openDirB = el("button", "dr-btn sm", "打开项目文件夹");
     openDirB.onclick = () => openProjectFolderAction(project, notify);
-    hActs.append(newChB, openDirB);
+    const brandWrap = el("label", "dr-dash-target-brand");
+    brandWrap.title = "选择本作品的目标视频模型品牌（同一片段剧情仍支持绑定多个品牌）";
+    brandWrap.appendChild(el("span", "dr-mu", "目标视频模型"));
+    const brandSel = el("select", "dr-select sm");
+    const emptyBO = el("option", "", "未指定（按片段自选）");
+    emptyBO.value = "";
+    brandSel.appendChild(emptyBO);
+    (C().SHOT_PROMPT_TARGETS || [])
+      .filter((t) => t && t.category === "video" && t.id !== "custom")
+      .forEach((t) => {
+        const o = el("option", "", t.label);
+        o.value = t.id;
+        if (curTargetBrand === t.id) o.selected = true;
+        brandSel.appendChild(o);
+      });
+    brandSel.onchange = () => {
+      project.look.defaultVideoBrand = brandSel.value;
+      saveProject();
+      rerender();
+      if (brandSel.value) {
+        const bm = C().brandMetaOf(brandSel.value, "video");
+        notify(`已设定作品目标模型为「${bm.label}」（单片段仍支持绑定多个品牌）`, "ok");
+      } else {
+        notify("已清除作品默认目标模型", "ok");
+      }
+    };
+    brandWrap.appendChild(brandSel);
+    hActs.append(newChB, openDirB, brandWrap);
     hMain.appendChild(hActs);
     hero.appendChild(hMain);
     wrap.appendChild(hero);
@@ -1823,6 +2047,7 @@
         const lt = el("div", "dr-row-nw");
         if (isEdit) lt.appendChild(el("span", "dr-grid-grip", "⋮⋮"));
         lt.appendChild(el("span", "dr-pt", `章节一览 (${chapters.length})`));
+        lt.appendChild(el("span", "dr-mu", "每章 = 1 条完整成片 / 单集"));
         const rt = el("div", "dr-row-nw");
         const addC = el("button", "dr-btn xs pri", "+ 新建章节");
         addC.onclick = () => newChB.onclick();
@@ -1987,7 +2212,7 @@
         lt.appendChild(el("span", "dr-pt", `素材精选 (${allEntries.length})`));
         const rt = el("div", "dr-row-nw");
         const mg = el("button", "dr-btn xs", "管理全部");
-        mg.onclick = () => { state.globalMode = "assets"; rerender(); };
+        mg.onclick = () => { state.globalMode = "characters"; rerender(); };
         rt.appendChild(mg);
         if (isEdit) {
           const hideA = el("button", "dr-btn xs", "隐藏");
@@ -2006,15 +2231,70 @@
             const mini = el("div", "dr-dash-ast-mini");
             const cov = el("div", "cov");
             const tp = C().assetThumbPathOf(a);
+            const entDomain = ent.mediaDomain || C().mediaDomainOfAsset(a);
+            const isAud = entDomain === "audio" || (!!tp && /\.(mp3|wav|ogg|flac|aac|m4a)$/i.test(tp));
+            const isVid = entDomain === "video" || (!!tp && /\.(mp4|mov|webm|mkv|avi|m4v)$/i.test(tp));
+            const isImg = !isAud && !isVid && !!tp && /\.(png|jpe?g|webp|bmp|gif|avif|svg)$/i.test(tp);
             const kindLabel = (C().ASSET_KINDS.find((k) => k.id === a.kind) || {}).label || a.kind;
-            if (tp && /\.(png|jpe?g|webp|bmp|gif|avif|svg)$/i.test(tp)) {
+            if (isAud) {
+              cov.classList.add("is-audio");
+              const aRole = ent.audioRole || C().audioRoleOfAsset(a);
+              const rInfo = C().audioRoleInfo(aRole);
+              cov.appendChild(el("span", "dr-dash-role-badge", rInfo.icon || "♪"));
+              if (tp) {
+                const wCv = document.createElement("canvas");
+                wCv.className = "dr-dash-audio-wave";
+                cov.appendChild(wCv);
+                const fallbackBars = el("div", "dr-audio-wave-bars");
+                [24, 52, 38, 76, 44, 62, 30, 84, 48, 66, 28, 56].forEach((bh) => {
+                  const bi = document.createElement("i");
+                  bi.style.height = `${bh}%`;
+                  fallbackBars.appendChild(bi);
+                });
+                cov.appendChild(fallbackBars);
+                cov.appendChild(el("span", "dr-dash-play-badge", "▶"));
+                if (window.MTWavePreview && typeof window.MTWavePreview.decodePeaks === "function") {
+                  window.MTWavePreview.decodePeaks(tp).then((res) => {
+                    if (!wCv.isConnected || !res || !res.peaks) return;
+                    fallbackBars.style.display = "none";
+                    drawMiniWaveCanvas(wCv, res.peaks);
+                    if (res.duration > 0) {
+                      const mm = Math.floor(res.duration / 60);
+                      const ss = Math.floor(res.duration % 60);
+                      cov.appendChild(el("span", "dr-dash-dur-badge", `${mm}:${String(ss).padStart(2, "0")}`));
+                    }
+                  }).catch(() => {});
+                }
+              } else {
+                const phBars = el("div", "dr-audio-wave-bars");
+                [20, 35, 25, 42, 28, 36, 22, 40].forEach((bh) => {
+                  const bi = document.createElement("i");
+                  bi.style.height = `${bh}%`;
+                  phBars.appendChild(bi);
+                });
+                cov.appendChild(phBars);
+              }
+            } else if (isVid && tp) {
+              attachImageHoverName(cov, a.name || a.handle || imageBaseNameOf(tp));
+              cov.appendChild(createThumbImg(tp, { edge: 320, container: cov, fallbackText: kindLabel }));
+              cov.appendChild(el("span", "dr-dash-play-badge", "▶"));
+            } else if (isImg) {
+              attachImageHoverName(cov, a.name || a.handle || imageBaseNameOf(tp));
               cov.appendChild(createThumbImg(tp, { edge: 320, container: cov, fallbackText: kindLabel }));
             } else {
               cov.textContent = ent.isPlaceholder ? `${kindLabel}·占位` : kindLabel;
             }
+            if (tp) {
+              mini.dataset.drPeekTrigger = "1";
+              mini.title = isAud ? `${a.name || a.handle} · 点击打开波形播放器试听` : `${a.name || a.handle} · 点击直接预览`;
+            }
             mini.append(cov, el("div", "nm", `@${a.handle || a.name}`));
             mini.onclick = () => {
-              state.globalMode = "assets";
+              if (tp) {
+                void peekMediaFile(tp, project, notify, { autoPlay: isAud, promptInfo: isImg ? resolveAssetPromptInfo(a) : null });
+                return;
+              }
+              state.globalMode = globalModeForAsset(a);
               state.globalAssetDomain = C().mediaDomainOfAsset(a);
               state.selectedGlobalAssetKey = ent.key;
               state.selectedGlobalAssetId = a.id;
@@ -2026,7 +2306,7 @@
                 {
                   label: "查看 / 编辑详情",
                   onClick: () => {
-                    state.globalMode = "assets";
+                    state.globalMode = globalModeForAsset(a);
                     state.globalAssetDomain = C().mediaDomainOfAsset(a);
                     state.selectedGlobalAssetKey = ent.key;
                     state.selectedGlobalAssetId = a.id;
@@ -2068,7 +2348,7 @@
           if (ev.target && ev.target.closest && ev.target.closest(".dr-dash-ast-mini")) return;
           openContextMenu(ev, [
             { header: "素材精选" },
-            { label: "管理全部素材", onClick: () => { state.globalMode = "assets"; rerender(); } },
+            { label: "管理全部素材", onClick: () => { state.globalMode = "characters"; rerender(); } },
             {
               label: isEdit ? "完成布局编辑" : "编辑首页布局",
               onClick: () => { state.dashboardEditMode = !state.dashboardEditMode; rerender(); },
@@ -2097,7 +2377,7 @@
         el("span", doc.category === "iron_rules" ? "dr-chip er" : "dr-chip", C().docCategoryLabelOf(doc)),
         el("span", "dr-pt", doc.title),
       );
-      if (doc.injectToPrompt) lt.appendChild(el("span", "dr-chip ok", "注入分镜"));
+      if (doc.injectToPrompt) lt.appendChild(el("span", "dr-chip ok", "引导 Agent"));
 
       const rt = el("div", "dr-row-nw");
       const edB = el("button", "dr-btn xs", "编辑");
@@ -2141,7 +2421,7 @@
             }),
           },
           {
-            label: doc.injectToPrompt ? "取消注入分镜" : "开启注入分镜",
+            label: doc.injectToPrompt ? "取消引导 Agent" : "开启引导 Agent",
             onClick: () => { doc.injectToPrompt = !doc.injectToPrompt; saveProject(); rerender(); },
           },
           {
@@ -2266,7 +2546,7 @@
             }),
           },
           {
-            label: d.injectToPrompt ? "取消注入分镜" : "开启注入分镜",
+            label: d.injectToPrompt ? "取消引导 Agent" : "开启引导 Agent",
             onClick: () => { d.injectToPrompt = !d.injectToPrompt; saveProject(); rerender(); },
           },
           {
@@ -2332,7 +2612,7 @@
     const injL = el("label", "dr-row-nw");
     const injC = document.createElement("input"); injC.type = "checkbox"; injC.checked = !!doc.injectToPrompt;
     injC.onchange = () => { doc.injectToPrompt = injC.checked; saveProject(); };
-    injL.append(injC, el("span", "dr-mu", "注入分镜"));
+    injL.append(injC, el("span", "dr-mu", "引导 Agent"));
     const dashL = el("label", "dr-row-nw");
     const dashC = document.createElement("input"); dashC.type = "checkbox"; dashC.checked = doc.showOnDashboard !== false;
     dashC.onchange = () => { doc.showOnDashboard = dashC.checked; saveProject(); };
@@ -2599,7 +2879,7 @@
     const scopeSel = el("select", "dr-select sm");
     const og = el("option", "", "导入至：全局素材"); og.value = "global"; scopeSel.appendChild(og);
     (project.chapters || []).forEach((ch) => {
-      const o = el("option", "", `导入至：第 ${ch.index} 幕 · ${ch.title}`);
+      const o = el("option", "", `导入至：第 ${ch.index} 章 · ${ch.title}`);
       o.value = ch.id;
       scopeSel.appendChild(o);
     });
@@ -2703,9 +2983,14 @@
       if (!pick || pick.canceled) return;
       const paths = Array.isArray(pick.paths) && pick.paths.length ? pick.paths : pick.path ? [pick.path] : [];
       if (!paths.length) return;
+      let added = 0;
       for (const fp of paths) {
         const imp = await api().directorImportMedia({ projectId: project.id, srcPath: fp, category: "audio" });
-        const savedPath = (imp && imp.ok && imp.path) ? imp.path : fp;
+        if (!imp || !imp.ok || !imp.path) {
+          notify((imp && imp.error) || "导入音频失败", "err");
+          continue;
+        }
+        const savedPath = imp.path;
         const norm = String(savedPath).replace(/\\/g, "/").toLowerCase();
         if (asset.refGallery.some((x) => x.path.replace(/\\/g, "/").toLowerCase() === norm)) continue;
         asset.refGallery.push({
@@ -2715,12 +3000,14 @@
           path: savedPath,
           isPrimary: asset.refGallery.length === 0,
         });
+        added++;
       }
+      if (!added) return;
       asset.placeholder = false;
       C().syncAssetRefFields(asset);
       saveProject();
       rerender();
-      notify(`已添加 ${paths.length} 个音频版本`, "ok");
+      notify(`已复制并添加 ${added} 个音频版本`, "ok");
     };
     hd.append(lt, addB);
     card.appendChild(hd);
@@ -2995,7 +3282,8 @@
           const pick = await api().directorPickFile({ title: "选择音色参考音频", filters: [{ name: "Audio", extensions: ["wav", "mp3", "m4a", "flac", "ogg"] }] });
           if (!pick || pick.canceled || !pick.path) return;
           const imp = await api().directorImportMedia({ projectId: project.id, srcPath: pick.path, category: "audio" });
-          ap.refAudioPath = (imp && imp.ok && imp.path) ? imp.path : pick.path;
+          if (!imp || !imp.ok || !imp.path) { notify((imp && imp.error) || "导入参考音频失败", "err"); return; }
+          ap.refAudioPath = imp.path;
           refInp.value = ap.refAudioPath;
           if (!ast.voiceBinding) ast.voiceBinding = {};
           ast.voiceBinding.refAudio = ap.refAudioPath;
@@ -3237,28 +3525,173 @@
     iSc.appendChild(l2);
   }
 
-  function renderVideoAssetInspector({ ast, ownerCh, isChapterAsset, ctx, iSc }) {
+  function normVidVerKey(p) {
+    return String(p || "").replace(/\\/g, "/").toLowerCase().trim();
+  }
+
+  function renderVideoVersionBar({ versions, activePath, onSelect, extraActions }) {
+    const bar = el("div", "dr-vid-ver-bar");
+    bar.appendChild(el("span", "dr-vid-ver-lbl", "版本"));
+    const actN = normVidVerKey(activePath);
+    const chipEls = [];
+    (Array.isArray(versions) ? versions : []).forEach((ver) => {
+      if (!ver || !ver.path) return;
+      const isOn = normVidVerKey(ver.path) === actN;
+      const btn = el(
+        "button",
+        "dr-vid-ver-chip" + (ver.isHd ? " is-hd" : "") + (isOn ? " on" : ""),
+        (ver.isHd ? "✨ " : "") + String(ver.label || "版本") + (ver.isLatestHd ? " · 最新高清" : ""),
+      );
+      btn.type = "button";
+      btn.dataset.verPath = ver.path;
+      btn.title = ver.path;
+      btn.onclick = () => {
+        if (normVidVerKey(ver.path) === normVidVerKey(bar.dataset.activePath || activePath)) return;
+        bar.dataset.activePath = ver.path;
+        chipEls.forEach((c) => c.classList.toggle("on", normVidVerKey(c.dataset.verPath) === normVidVerKey(ver.path)));
+        if (typeof onSelect === "function") onSelect(ver);
+      };
+      chipEls.push(btn);
+      bar.appendChild(btn);
+    });
+    bar.dataset.activePath = activePath || "";
+    if (extraActions) bar.appendChild(extraActions);
+    return bar;
+  }
+
+  function attachInlineVideoVersionSwitcher({ vCard, vid, fileNameEl, versions, initialPath, extraActionsForVer, onActiveChange }) {
+    if (!Array.isArray(versions) || versions.length < 2) return null;
+    let curVer = versions.find((x) => normVidVerKey(x.path) === normVidVerKey(initialPath)) || versions[0];
+    const extraWrap = el("div", "dr-vid-ver-extra");
+    const syncExtra = () => {
+      extraWrap.innerHTML = "";
+      if (typeof extraActionsForVer === "function") {
+        const node = extraActionsForVer(curVer);
+        if (node) extraWrap.appendChild(node);
+      }
+    };
+    const bar = renderVideoVersionBar({
+      versions,
+      activePath: curVer.path,
+      extraActions: extraWrap,
+      onSelect: (ver) => {
+        curVer = ver;
+        const curT = Number(vid.currentTime) || 0;
+        const wasPlaying = !vid.paused && !vid.ended;
+        const onMeta = () => {
+          vid.removeEventListener("loadedmetadata", onMeta);
+          const maxT = Number.isFinite(vid.duration) && vid.duration > 0 ? Math.max(0, vid.duration - 0.05) : curT;
+          try { vid.currentTime = Math.max(0, Math.min(maxT, curT)); } catch (_) {}
+          if (wasPlaying) vid.play().catch(() => {});
+        };
+        vid.addEventListener("loadedmetadata", onMeta);
+        vid.poster = thumbUrlOf(ver.path, 480);
+        vid.src = mediaUrlOf(ver.path);
+        if (fileNameEl) fileNameEl.textContent = ver.path.split(/[\\/]/).pop();
+        syncExtra();
+        if (typeof onActiveChange === "function") onActiveChange(ver);
+      },
+    });
+    syncExtra();
+    vCard.insertBefore(bar, vCard.firstChild);
+    return bar;
+  }
+
+  function renderVideoAssetInspector({ ast, selEntry, ownerCh, isChapterAsset, ctx, iSc }) {
     const { project, saveProject, rerender, notify } = ctx;
-    const vidPath = C().assetThumbPathOf(ast) || ast.mediaPath || "";
-    if (vidPath && /\.(mp4|mov|webm|mkv|avi|m4v)$/i.test(vidPath)) {
+    const rawVidPath = C().assetThumbPathOf(ast) || ast.mediaPath || "";
+    const versions = C().collectVideoVersionsForEntry
+      ? C().collectVideoVersionsForEntry(project, selEntry || { scope: isChapterAsset ? "chapter" : "global", asset: ast })
+      : (rawVidPath ? [{ path: rawVidPath, label: "原版", isHd: false, isOriginal: true }] : []);
+    let curPath = (versions[0] && versions[0].path) || rawVidPath;
+    if (curPath && /\.(mp4|mov|webm|mkv|avi|m4v)$/i.test(curPath)) {
       const vCard = el("div", "dr-audio-player-card");
       const vid = document.createElement("video");
       vid.controls = true;
       vid.preload = "metadata";
       vid.playsInline = true;
-      vid.poster = thumbUrlOf(vidPath, 480);
+      vid.poster = thumbUrlOf(curPath, 480);
       vid.style.cssText = "width:100%;max-height:200px;border-radius:6px;background:#000;";
-      vid.src = mediaUrlOf(vidPath);
+      vid.src = mediaUrlOf(curPath);
       const vMeta = el("div", "dr-row dr-between");
+      const fNameEl = el("span", "dr-mu dr-mono dr-ellip", curPath.split(/[\\/]/).pop());
+      const vActs = el("div", "dr-row");
+      vActs.style.gap = "4px";
       const vPeekB = el("button", "dr-btn xs pri", "右侧大图预览");
       vPeekB.type = "button";
       vPeekB.dataset.drPeekTrigger = "1";
-      vPeekB.onclick = () => peekMediaFile(vidPath, project, notify);
-      vMeta.append(
-        el("span", "dr-mu dr-mono dr-ellip", vidPath.split(/[\\/]/).pop()),
-        vPeekB,
-      );
+      vPeekB.onclick = () => peekMediaFile(curPath, project, notify, versions.length > 1 ? { versions } : undefined);
+      const vDirB = el("button", "dr-btn xs", "📂 打开位置");
+      vDirB.type = "button";
+      vDirB.title = "在资源管理器中显示当前所选版本视频";
+      vDirB.onclick = () => revealFileInExplorer(curPath, notify);
+      vActs.append(vPeekB, vDirB);
+      vMeta.append(fNameEl, vActs);
       vCard.append(vid, vMeta);
+      attachInlineVideoVersionSwitcher({
+        vCard,
+        vid,
+        fileNameEl: fNameEl,
+        versions,
+        initialPath: curPath,
+        extraActionsForVer: (ver) => {
+          if (!ver || normVidVerKey(ver.path) === normVidVerKey(ast.mediaPath)) return null;
+          const setDefB = el("button", "dr-btn xs", "设为默认");
+          setDefB.type = "button";
+          setDefB.title = "将该版本设为素材默认显示文件";
+          setDefB.onclick = () => {
+            if (!Array.isArray(ast.refGallery)) ast.refGallery = [];
+            if (ast.mediaPath && !ast.refGallery.some((g) => g && normVidVerKey(g.path) === normVidVerKey(ast.mediaPath))) {
+              ast.refGallery.push({ id: C().uid("ref"), path: ast.mediaPath, role: "original", label: "原片", isPrimary: false });
+            }
+            ast.refGallery.forEach((g) => { if (g) g.isPrimary = false; });
+            const hit = ast.refGallery.find((g) => g && normVidVerKey(g.path) === normVidVerKey(ver.path));
+            if (hit) hit.isPrimary = true;
+            else {
+              ast.refGallery.push({
+                id: C().uid("ref"),
+                path: ver.path,
+                role: ver.isHd ? (ver.interpCount > 0 && ver.upscaleCount > 0 ? "upscaled_interp" : ver.interpCount > 0 ? "interpolated" : "upscaled") : "original",
+                label: ver.label || (ver.isHd ? "高清" : "原版"),
+                isPrimary: true,
+              });
+            }
+            ast.mediaPath = ver.path;
+            ast.rev = (Number(ast.rev) || 1) + 1;
+            C().syncAssetRefFields(ast);
+            saveProject();
+            rerender();
+            notify(`已将默认版本切换为「${ver.label || "所选版本"}」`, "ok");
+          };
+          return setDefB;
+        },
+        onActiveChange: (ver) => { curPath = ver.path; },
+      });
+      const pm = C().videoPostMetaOfEntry(selEntry || { asset: ast });
+      const hdVer = versions.find((v) => v && v.isLatestHd) || null;
+      const upCnt = Math.max(pm.upscaleCount || 0, (hdVer && hdVer.upscaleCount) || 0);
+      const upFac = Math.max(pm.upscaleFactor || 1, (hdVer && hdVer.upscaleFactor) || 1);
+      const upDone = upCnt > 0 || upFac > 1;
+      const ipCnt = Math.max(pm.interpCount || 0, (hdVer && hdVer.interpCount) || 0);
+      const ipMult = Math.max(pm.interpMultiplier || 1, (hdVer && hdVer.interpMultiplier) || 1);
+      const ipDone = ipCnt > 0 || ipMult > 1;
+      const fpsVal = Math.max(pm.fps || 0, (hdVer && hdVer.fps) || 0);
+      const ppRow = el("div", "dr-row dr-between");
+      ppRow.style.cssText = "gap:6px;margin-top:6px;flex-wrap:wrap;";
+      const ppBtns = el("div", "dr-row");
+      ppBtns.style.gap = "5px";
+      const targetEntry = selEntry || { scope: isChapterAsset ? "chapter" : "global", chapterId: ownerCh ? ownerCh.id : "", mediaDomain: "video", asset: ast };
+      const upB = el("button", "dr-btn xs dr-pp-btn " + (upDone ? "is-done" : "is-idle"), upDone ? `x${upFac > 1 ? upFac : 2}` : "超分");
+      upB.type = "button";
+      upB.title = upDone ? `已超分 x${upFac > 1 ? upFac : 2}（点击配置并继续叠加超分）` : "点击配置并执行视频超分";
+      upB.onclick = () => openVideoLibBatchPostModal(ctx, "upscale", [targetEntry], { singleMode: true, titlePrefix: ast.name || "视频素材" });
+      const ipB = el("button", "dr-btn xs dr-pp-btn " + (ipDone ? "is-done" : "is-idle"), ipDone ? (fpsVal > 0 ? `${fpsVal}fps` : `x${ipMult > 1 ? ipMult : 2}`) : "补帧");
+      ipB.type = "button";
+      ipB.title = ipDone ? `已补帧（点击配置并继续补帧）` : "点击配置并执行视频补帧";
+      ipB.onclick = () => openVideoLibBatchPostModal(ctx, "interp", [targetEntry], { singleMode: true, titlePrefix: ast.name || "视频素材" });
+      ppBtns.append(upB, ipB);
+      ppRow.appendChild(ppBtns);
+      vCard.appendChild(ppRow);
       iSc.appendChild(vCard);
     }
     const kv = el("div", "dr-kv");
@@ -3341,9 +3774,1716 @@
     iSc.appendChild(l2);
   }
 
-  function renderGlobalAssetsMain(container, ctx) {
+  const ENTITY_LIB_META = {
+    character: {
+      title: "角色库",
+      singular: "角色",
+      addLabel: "+ 新建角色",
+      emptyTip: "当前还没有角色设定，点击「+ 新建角色」或「从素材库引入」开始搭建角色库。",
+      detailTitle: "角色详情",
+      specOrder: ["age_gender", "appearance", "hair", "body", "outfit", "accessories", "personality", "palette"],
+    },
+    prop: {
+      title: "物品库",
+      singular: "物品",
+      addLabel: "+ 新建物品",
+      emptyTip: "当前还没有物品 / 道具设定，点击「+ 新建物品」或「从素材库引入」。",
+      detailTitle: "物品详情",
+      specOrder: ["form", "material", "scale", "state", "details"],
+    },
+    scene: {
+      title: "场景库",
+      singular: "场景",
+      addLabel: "+ 新建场景",
+      emptyTip: "当前还没有场景设定，点击「+ 新建场景」或「从素材库引入」。",
+      detailTitle: "场景详情",
+      specOrder: ["layout", "time_weather", "lighting", "props", "palette", "ambience"],
+    },
+  };
+
+  const isVideoFilePath = (p) => /\.(mp4|mov|webm|mkv|avi|m4v)$/i.test(String(p || ""));
+
+  function collectTimelineUsedVideoSet(work) {
+    const paths = new Set();
+    const shotIds = new Set();
+    const normP = (p) => String(p || "").replace(/\\/g, "/").toLowerCase().trim();
+    for (const ch of (work && Array.isArray(work.chapters)) ? work.chapters : []) {
+      const clips = (ch && ch.timeline && Array.isArray(ch.timeline.clips)) ? ch.timeline.clips : [];
+      for (const c of clips) {
+        if (!c || c.kind !== "video") continue;
+        if (c.path) paths.add(normP(c.path));
+        if (c.fromShotId) shotIds.add(c.fromShotId);
+      }
+    }
+    return { paths, shotIds, normP };
+  }
+
+  function openVideoLibBatchPostModal(ctx, opKind, rawEntries, modalOpts) {
+    const { project, notify, openModal, closeModal, saveProject, saveProjectNow, rerender } = ctx;
+    const mo = modalOpts && typeof modalOpts === "object" ? modalOpts : {};
+    const isInterp = opKind === "interp";
+    const srcList = Array.isArray(rawEntries) && rawEntries.length
+      ? rawEntries
+      : C().collectAllWorkAssets(project, { includeGenerated: true }).filter((e) => e && e.mediaDomain === "video");
+    const isSingleMode = !!mo.singleMode || srcList.length === 1;
+
+    // 批量模式下先按同类组聚合（同一镜头的原片与超分 Take 合并为 1 项，防止出现未超分重复行）
+    const candidateEntries = (!isSingleMode && typeof C().groupAssetLibraryEntries === "function")
+      ? C().groupAssetLibraryEntries(srcList).map((g) => g.primary).filter(Boolean)
+      : srcList;
+
+    const seenKeys = new Set();
+    const items = [];
+    for (const ent of candidateEntries) {
+      if (!ent || !ent.asset) continue;
+      if (seenKeys.has(ent.key)) continue;
+      const pth = C().assetThumbPathOf(ent.asset) || ent.asset.mediaPath || "";
+      const aggMeta = C().aggregateVideoPostMetaForEntry
+        ? C().aggregateVideoPostMetaForEntry(project, ent)
+        : C().videoPostMetaOfEntry(ent);
+      const bestPth = (aggMeta && aggMeta.bestPath) || pth;
+      if (!bestPth || !isVideoFilePath(bestPth)) continue;
+      seenKeys.add(ent.key);
+      items.push({
+        ent,
+        key: ent.key,
+        path: bestPth,
+        meta: aggMeta,
+      });
+    }
+    if (!items.length) {
+      notify("视频素材库暂无可处理的真实视频文件", "warn");
+      return;
+    }
+
+    const usedInfo = collectTimelineUsedVideoSet(project);
+    const isOnTimeline = (it) =>
+      usedInfo.paths.has(usedInfo.normP(it.path)) ||
+      (it.meta && it.meta.originalPath && usedInfo.paths.has(usedInfo.normP(it.meta.originalPath))) ||
+      (it.ent.shotId && usedInfo.shotIds.has(it.ent.shotId));
+
+    // 默认防误重复：批量时只勾选尚未执行过该操作（计数为 0）的视频；单条触发时直接勾选并展示提示
+    const selectedKeys = new Set();
+    if (items.length === 1) {
+      selectedKeys.add(items[0].key);
+    } else {
+      items.forEach((it) => {
+        const done = isInterp ? it.meta.interpCount > 0 : it.meta.upscaleCount > 0;
+        if (!done) selectedKeys.add(it.key);
+      });
+    }
+
+    const hasCloud = !!(window.MTNodeCompute && typeof window.MTNodeCompute.runNodeWithCloud === "function");
+    const cfg = {
+      useCloud: false,
+      scale: 2,
+      targetLongSide: 1920,
+      customLongSide: 1920,
+      useCustomRes: false,
+      upscaleModel: "RealESRGAN_x2plus.pth",
+      multiplier: 2,
+      lowVram: isInterp,
+      replaceInTimeline: true,
+    };
+
+    const body = el("div", "dr-col");
+    body.style.gap = "10px";
+
+    const warnHost = el("div", "dr-col");
+    warnHost.style.gap = "6px";
+
+    const form = el("div", "dr-kv");
+    form.style.alignItems = "center";
+    form.appendChild(el("span", "dr-mu", "运行方式"));
+    const engSel = el("select", "dr-select sm");
+    const oLoc = el("option", "", "本地显卡（H3 视频后处理）");
+    oLoc.value = "local";
+    const oCld = el("option", "", hasCloud ? "☁ 云端共享算力（MTNode Cloud）" : "☁ 云端共享算力（当前不可用）");
+    oCld.value = "cloud";
+    if (!hasCloud) oCld.disabled = true;
+    engSel.append(oLoc, oCld);
+    engSel.onchange = () => { cfg.useCloud = engSel.value === "cloud"; };
+    form.appendChild(engSel);
+
+    let scSel = null;
+    let resSel = null;
+    let customResInp = null;
+    let modelSel = null;
+    let multSel = null;
+
+    if (!isInterp) {
+      form.appendChild(el("span", "dr-mu", "超分倍率"));
+      scSel = el("select", "dr-select sm");
+      [[2, "2x（推荐，速度更快）"], [4, "4x（高倍率放大）"]].forEach(([v, l]) => {
+        const o = el("option", "", l); o.value = String(v); if (cfg.scale === v) o.selected = true; scSel.appendChild(o);
+      });
+      form.appendChild(scSel);
+
+      form.appendChild(el("span", "dr-mu", "目标分辨率"));
+      const resWrap = el("div", "dr-row");
+      resWrap.style.gap = "6px";
+      resSel = el("select", "dr-select sm");
+      [
+        ["1920", "1080p（长边 1920）"],
+        ["2560", "2K（长边 2560）"],
+        ["3840", "4K（长边 3840）"],
+        ["7680", "8K（长边 7680）"],
+        ["custom", "自定义长边…"],
+      ].forEach(([v, l]) => {
+        const o = el("option", "", l); o.value = v; if (v === String(cfg.targetLongSide)) o.selected = true; resSel.appendChild(o);
+      });
+      customResInp = document.createElement("input");
+      customResInp.type = "number";
+      customResInp.className = "dr-input sm dr-mono";
+      customResInp.min = "256";
+      customResInp.max = "7680";
+      customResInp.step = "2";
+      customResInp.value = String(cfg.customLongSide);
+      customResInp.style.cssText = "width:88px;display:none;";
+      resWrap.append(resSel, customResInp);
+      form.appendChild(resWrap);
+
+      form.appendChild(el("span", "dr-mu", "超分模型"));
+      modelSel = el("select", "dr-select sm");
+      [
+        ["RealESRGAN_x2plus.pth", "Real-ESRGAN x2plus（原生 x2 推荐）"],
+        ["RealESRGAN_x4plus.pth", "Real-ESRGAN x4plus（通用 x4）"],
+      ].forEach(([v, l]) => {
+        const o = el("option", "", l); o.value = v; if (cfg.upscaleModel === v) o.selected = true; modelSel.appendChild(o);
+      });
+      form.appendChild(modelSel);
+    } else {
+      form.appendChild(el("span", "dr-mu", "补帧倍率"));
+      multSel = el("select", "dr-select sm");
+      [
+        [2, "2x（24→48fps / 30→60fps）"],
+        [3, "3x（24→72fps）"],
+        [4, "4x（24→96fps）"],
+      ].forEach(([v, l]) => {
+        const o = el("option", "", l); o.value = String(v); if (cfg.multiplier === v) o.selected = true; multSel.appendChild(o);
+      });
+      form.appendChild(multSel);
+    }
+
+    form.appendChild(el("span", "dr-mu", "选项"));
+    const optCol = el("div", "dr-col");
+    optCol.style.gap = "5px";
+    const lvLbl = el("label", "dr-row");
+    const lvCb = document.createElement("input");
+    lvCb.type = "checkbox";
+    lvCb.checked = !!cfg.lowVram;
+    lvCb.onchange = () => { cfg.lowVram = lvCb.checked; };
+    lvLbl.append(lvCb, el("span", "", "启用低显存安全模式"));
+    const repLbl = el("label", "dr-row");
+    const repCb = document.createElement("input");
+    repCb.type = "checkbox";
+    repCb.checked = true;
+    repCb.onchange = () => { cfg.replaceInTimeline = repCb.checked; };
+    repLbl.append(repCb, el("span", "", "完成后自动替换剪辑台内对应视频片段（保留原片）"));
+    optCol.append(lvLbl, repLbl);
+    form.appendChild(optCol);
+
+    const selBar = el("div", "dr-row dr-between");
+    selBar.style.flexWrap = "wrap";
+    const selBtns = el("div", "dr-row");
+    selBtns.style.cssText = "gap:4px;flex-wrap:wrap;";
+    const cntChip = el("span", "dr-chip ok dr-mono", "");
+    const listEl = el("div", "dr-vlpp-list");
+
+    const refreshWarningsAndList = () => {
+      const checked = items.filter((it) => selectedKeys.has(it.key));
+      cntChip.textContent = `已选 ${checked.length} / ${items.length}`;
+      warnHost.innerHTML = "";
+      if (isInterp) {
+        const unUp = checked.filter((it) => it.meta.upscaleCount === 0);
+        if (unUp.length > 0) {
+          const wBox = el("div", "dr-vlpp-warn is-order");
+          wBox.appendChild(el(
+            "span",
+            "",
+            `⚠ 顺序提醒：补帧一般应在「超分」之后执行。当前已勾选的 ${unUp.length} 个视频尚未超分，如果先补帧再超分，帧数翻倍会导致后续超分非常慢！`,
+          ));
+          const goUp = el("button", "dr-btn xs cyan", "先去批量超分");
+          goUp.type = "button";
+          goUp.onclick = () => {
+            closeModal();
+            openVideoLibBatchPostModal(ctx, "upscale", rawEntries, modalOpts);
+          };
+          wBox.appendChild(goUp);
+          warnHost.appendChild(wBox);
+        }
+      } else {
+        const doneIp = checked.filter((it) => it.meta.interpCount > 0);
+        if (doneIp.length > 0) {
+          warnHost.appendChild(el(
+            "div",
+            "dr-vlpp-warn is-order",
+            `⚠ 提示：当前勾选的 ${doneIp.length} 个视频已执行过补帧（高帧率），再进行超分耗时将明显增加。`,
+          ));
+        }
+      }
+      const repeats = checked.filter((it) => (isInterp ? it.meta.interpCount > 0 : it.meta.upscaleCount > 0));
+      if (repeats.length > 0) {
+        const maxFac = Math.max(2, ...repeats.map((it) => Number(it.meta.upscaleFactor) || 1));
+        warnHost.appendChild(el(
+          "div",
+          "dr-vlpp-warn is-repeat",
+          isInterp
+            ? `⚠ 重复提醒：已勾选 ${repeats.length} 个曾执行过补帧的视频，继续执行将再次叠加帧率（耗时与体积将增加）。`
+            : `⚠ 重复提醒：已勾选 ${repeats.length} 个存在超分版本的视频（如当前 x${maxFac}），继续执行将在现有高清版本基础上叠加倍率（耗时与体积将增加）。`,
+        ));
+      }
+
+      listEl.innerHTML = "";
+      items.forEach((it) => {
+        const isOn = selectedKeys.has(it.key);
+        const already = isInterp ? it.meta.interpCount > 0 : it.meta.upscaleCount > 0;
+        const row = el("label", "dr-vlpp-row" + (already ? " is-done" : ""));
+        const cb = document.createElement("input");
+        cb.type = "checkbox";
+        cb.checked = isOn;
+        if (items.length === 1) cb.style.display = "none";
+        cb.onchange = () => {
+          if (cb.checked) selectedKeys.add(it.key);
+          else selectedKeys.delete(it.key);
+          refreshWarningsAndList();
+        };
+        const name = el("span", "dr-vlpp-name", (it.ent.asset && it.ent.asset.name) || it.path.split(/[\\/]/).pop());
+        const tags = el("span", "dr-vlpp-card-tags");
+        if (isOnTimeline(it)) tags.appendChild(el("span", "dr-chip ok", "已入剪辑台"));
+        if (it.meta.upscaleCount > 0) {
+          tags.appendChild(el("span", "dr-nle-clip-tag is-upscale", `x${it.meta.upscaleFactor > 1 ? it.meta.upscaleFactor : 2}`));
+        } else {
+          tags.appendChild(el("span", "dr-nle-clip-tag", "未超分"));
+        }
+        if (it.meta.interpCount > 0) {
+          tags.appendChild(el("span", "dr-nle-clip-tag is-fps is-interp", it.meta.fps > 0 ? `${it.meta.fps}fps` : `x${it.meta.interpMultiplier > 1 ? it.meta.interpMultiplier : 2}`));
+        } else {
+          tags.appendChild(el("span", "dr-nle-clip-tag", "未补帧"));
+        }
+        row.append(cb, name, tags);
+        listEl.appendChild(row);
+      });
+    };
+
+    const mkSelBtn = (lbl, fn) => {
+      const b = el("button", "dr-btn xs", lbl);
+      b.type = "button";
+      b.onclick = () => { fn(); refreshWarningsAndList(); };
+      return b;
+    };
+    selBtns.append(
+      mkSelBtn("全选", () => items.forEach((it) => selectedKeys.add(it.key))),
+      mkSelBtn(isInterp ? "仅未补帧" : "仅未超分", () => {
+        selectedKeys.clear();
+        items.forEach((it) => { if (!(isInterp ? it.meta.interpCount > 0 : it.meta.upscaleCount > 0)) selectedKeys.add(it.key); });
+      }),
+      mkSelBtn("仅剪辑台在用", () => {
+        selectedKeys.clear();
+        items.forEach((it) => { if (isOnTimeline(it)) selectedKeys.add(it.key); });
+      }),
+      mkSelBtn("反选", () => {
+        items.forEach((it) => {
+          if (selectedKeys.has(it.key)) selectedKeys.delete(it.key);
+          else selectedKeys.add(it.key);
+        });
+      }),
+      mkSelBtn("全不选", () => selectedKeys.clear()),
+    );
+    selBar.append(selBtns, cntChip);
+    if (isSingleMode && items.length === 1) selBar.style.display = "none";
+
+    if (scSel) {
+      scSel.onchange = () => {
+        cfg.scale = Number(scSel.value) === 4 ? 4 : 2;
+        if (cfg.scale === 2 && modelSel && modelSel.value === "RealESRGAN_x4plus.pth") {
+          modelSel.value = "RealESRGAN_x2plus.pth";
+          cfg.upscaleModel = modelSel.value;
+        } else if (cfg.scale === 4 && modelSel && modelSel.value === "RealESRGAN_x2plus.pth") {
+          modelSel.value = "RealESRGAN_x4plus.pth";
+          cfg.upscaleModel = modelSel.value;
+        }
+      };
+    }
+    if (resSel) {
+      resSel.onchange = () => {
+        if (resSel.value === "custom") {
+          cfg.useCustomRes = true;
+          customResInp.style.display = "inline-block";
+          cfg.targetLongSide = Math.max(256, Math.min(7680, Number(customResInp.value) || 1920));
+        } else {
+          cfg.useCustomRes = false;
+          customResInp.style.display = "none";
+          cfg.targetLongSide = Number(resSel.value) || 1920;
+        }
+      };
+    }
+    if (customResInp) {
+      customResInp.oninput = () => {
+        cfg.customLongSide = Math.max(256, Math.min(7680, Number(customResInp.value) || 1920));
+        if (cfg.useCustomRes) cfg.targetLongSide = cfg.customLongSide;
+      };
+    }
+    if (modelSel) modelSel.onchange = () => { cfg.upscaleModel = modelSel.value; };
+    if (multSel) multSel.onchange = () => { cfg.multiplier = Math.max(2, Math.min(4, Number(multSel.value) || 2)); };
+
+    const progWrap = el("div", "dr-nle-pp-prog");
+    progWrap.style.display = "none";
+    const progTxt = el("div", "dr-mu", "");
+    const progBar = el("div", "dr-nle-pp-bar");
+    const progFill = el("div", "dr-nle-pp-fill");
+    progBar.appendChild(progFill);
+    progWrap.append(progTxt, progBar);
+
+    body.append(warnHost, form, selBar, listEl, progWrap);
+    refreshWarningsAndList();
+
+    let running = false;
+    let canceled = false;
+    let modalDetached = false;
+    let activeHandle = null;
+    let runKey = "";
+
+    const safeRerender = () => {
+      if (typeof window !== "undefined" && window.MTDirectorNLE && typeof window.MTDirectorNLE.isDragging === "function" && window.MTDirectorNLE.isDragging()) return;
+      if (typeof window !== "undefined" && window.MTDirectorNLE && typeof window.MTDirectorNLE.isFullscreen === "function" && window.MTDirectorNLE.isFullscreen()) {
+        const prev = window.__drFlushAfterNleFullscreen;
+        window.__drFlushAfterNleFullscreen = () => {
+          window.__drFlushAfterNleFullscreen = null;
+          if (typeof prev === "function") {
+            try { prev(); } catch (_) {}
+          }
+          try { rerender(); } catch (_) {}
+        };
+        return;
+      }
+      rerender();
+    };
+
+    const getFooterBtns = () => {
+      if (modalDetached) return { cancelBtn: null, startBtn: null };
+      const mask = document.querySelector(".dr-modal-mask");
+      const btns = mask ? mask.querySelectorAll(".dr-modal-ft button") : [];
+      return {
+        cancelBtn: btns[0] || null,
+        startBtn: btns.length > 1 ? btns[btns.length - 1] : null,
+      };
+    };
+
+    const stopJob = () => {
+      if (!running) return;
+      canceled = true;
+      if (activeHandle && typeof activeHandle.cancel === "function") {
+        try { activeHandle.cancel(); } catch (_) {}
+      }
+      if (!modalDetached) {
+        progTxt.textContent = "正在停止当前任务…";
+      }
+    };
+
+    const runBatch = async () => {
+      if (running) {
+        // 运行中点击主按钮 = 转入后台运行
+        closeModal();
+        return;
+      }
+      const targets = items.filter((it) => selectedKeys.has(it.key));
+      if (!targets.length) { notify("请先勾选至少一个视频", "warn"); return; }
+      const eng = window.MTDirectorEngine;
+      if (!eng || typeof eng.runSingleVideoPost !== "function") {
+        notify("视频后处理引擎未就绪", "err");
+        return;
+      }
+      running = true;
+      canceled = false;
+      activeHandle = null;
+      const curModelName = isInterp
+        ? `RIFE ${Math.max(2, Math.min(4, Number(cfg.multiplier) || 2))}x`
+        : String(cfg.upscaleModel || "RealESRGAN_x2plus.pth").replace(/\.pth$/i, "");
+      if (typeof eng.beginDirectorRun === "function") {
+        runKey = eng.beginDirectorRun({
+          title: `${isInterp ? "批量补帧" : "批量超分"} (1/${targets.length})`,
+          kindLabel: (cfg.useCloud ? "☁ " : "") + (isInterp ? "视频补帧" : "视频超分"),
+          sub: "导演台 · 视频素材库",
+          stateText: `${curModelName} · 准备中…`,
+          pct: 2,
+          modelName: curModelName,
+          useCloud: cfg.useCloud,
+          stop: stopJob,
+          onJump: () => {
+            if (ctx.state) {
+              ctx.state.tab = "global";
+              ctx.state.globalMode = "video";
+              ctx.state.globalAssetDomain = "video";
+              ctx.state.globalAssetKind = "all";
+            }
+            if (typeof window.renderDirector === "function") window.renderDirector();
+          },
+        });
+      }
+
+      [engSel, scSel, resSel, customResInp, modelSel, multSel, lvCb, repCb].forEach((x) => { if (x) x.disabled = true; });
+      const { cancelBtn, startBtn } = getFooterBtns();
+      if (startBtn) {
+        startBtn.disabled = false;
+        startBtn.textContent = "后台运行";
+        startBtn.title = "关闭此窗口并在后台继续执行，进度显示在左下角运行队列";
+      }
+      if (cancelBtn) {
+        cancelBtn.textContent = "停止任务";
+        cancelBtn.classList.add("bad");
+      }
+      progWrap.style.display = "flex";
+      if (typeof saveProjectNow === "function") await saveProjectNow();
+
+      let okCnt = 0;
+      let tlReplacedTotal = 0;
+      let errMsg = "";
+      let lastOutPath = "";
+      const workId = project.id;
+      const resolveLiveWork = async () => {
+        if (ctx.state && ctx.state.project && ctx.state.project.id === workId) {
+          return { proj: ctx.state.project, isLive: true };
+        }
+        if (api().directorGetProject) {
+          try {
+            const got = await api().directorGetProject(workId);
+            if (got && got.ok && got.project) {
+              return { proj: C().normalizeWork(got.project), isLive: false };
+            }
+          } catch (_) {}
+        }
+        return { proj: project, isLive: false };
+      };
+      try {
+        for (let i = 0; i < targets.length; i++) {
+          if (canceled) break;
+          const item = targets[i];
+          const basePct = (i / targets.length) * 100;
+          const spanPct = 100 / targets.length;
+          const dispName = (item.ent.asset && item.ent.asset.name) || item.path.split(/[\\/]/).pop();
+          const itemTitle = `${isInterp ? "批量补帧" : "批量超分"} (${i + 1}/${targets.length})`;
+          if (runKey && typeof eng.updateDirectorRun === "function") {
+            eng.updateDirectorRun(runKey, {
+              title: itemTitle,
+              stateText: `${curModelName} · ${isInterp ? "补帧" : "超分"}「${dispName}」`,
+              pct: Math.round(basePct + spanPct * 0.05),
+            });
+          }
+          if (!modalDetached) {
+            progTxt.textContent = `[${i + 1}/${targets.length}] 正在${isInterp ? "补帧" : "超分"}「${dispName}」…`;
+            progFill.style.width = `${Math.round(basePct + spanPct * 0.1)}%`;
+          }
+
+          const r = await eng.runSingleVideoPost({
+            kind: opKind,
+            sourcePath: item.path,
+            options: {
+              useCloud: cfg.useCloud,
+              scale: cfg.scale,
+              targetLongSide: cfg.targetLongSide,
+              upscaleModel: cfg.upscaleModel,
+              multiplier: cfg.multiplier,
+              lowVram: cfg.lowVram,
+              fps: item.meta.fps || (project.look && project.look.fps) || 24,
+              registerRunQueue: false,
+            },
+            onActiveChange: (h) => { activeHandle = h; },
+            onProgress: (msg, pct) => {
+              const totalPct = Math.min(99, Math.round(basePct + (spanPct * (Number(pct) || 50)) / 100));
+              if (runKey && typeof eng.updateDirectorRun === "function") {
+                eng.updateDirectorRun(runKey, {
+                  title: itemTitle,
+                  stateText: `${curModelName} · ${msg || (isInterp ? "补帧中…" : "超分中…")} (${totalPct}%)`,
+                  pct: totalPct,
+                });
+              }
+              if (!modalDetached) {
+                progTxt.textContent = `[${i + 1}/${targets.length}] ${msg || (isInterp ? "补帧中…" : "超分中…")}`;
+                progFill.style.width = `${totalPct}%`;
+              }
+            },
+          });
+          if (canceled || (r && r.cancelled)) {
+            canceled = true;
+            break;
+          }
+          if (!r || !r.ok) {
+            errMsg = (r && r.error) || `视频「${dispName}」${isInterp ? "补帧" : "超分"}失败`;
+            notify(errMsg, "err");
+            break;
+          }
+          let finalPath = r.path;
+          if (api().directorImportMedia) {
+            try {
+              const nextFac = isInterp ? 0 : Math.round((Number(item.meta && item.meta.upscaleFactor) > 1 ? Number(item.meta.upscaleFactor) : 1) * (Number(cfg.scale) === 4 ? 4 : 2));
+              const nextFps = isInterp ? Math.round((Number(item.meta && item.meta.fps) || (project.look && project.look.fps) || 24) * (Number(cfg.multiplier) || 2)) : 0;
+              const tagPart = isInterp ? `interp${nextFps}fps` : `up${nextFac}x`;
+              const isShotEnt = !!(item.ent && item.ent.scope === "generated" && item.ent.shotCode);
+              const astLabel = (item.ent && item.ent.asset && (item.ent.asset.handle || item.ent.asset.name)) || "video";
+              const imp = await api().directorImportMedia({
+                projectId: workId,
+                srcPath: r.path,
+                category: "takes",
+                chapterIndex: Number(item.ent && item.ent.chapterIndex) || 1,
+                segCode: isShotEnt ? String(item.ent.shotCode) : "",
+                assetKind: isShotEnt ? "" : "video",
+                assetName: isShotEnt ? "" : String(astLabel),
+                readableName: isShotEnt ? `${item.ent.shotCode}_${tagPart}` : `${astLabel}_${tagPart}`,
+              });
+              if (imp && imp.ok && imp.path) finalPath = imp.path;
+            } catch (_) {}
+          }
+          lastOutPath = finalPath;
+          let outMeta = { width: 0, height: 0, fps: 0, duration: 0 };
+          if (typeof probeVideoSourceMeta === "function") {
+            try { outMeta = Object.assign(outMeta, await probeVideoSourceMeta(finalPath)); } catch (_) {}
+          }
+          const live = await resolveLiveWork();
+          const liveProj = live.proj;
+          const nextMeta = C().computeVideoPostMeta(item.meta, opKind, {
+            fromPath: item.path,
+            outPath: finalPath,
+            scale: cfg.scale,
+            targetLongSide: cfg.targetLongSide,
+            upscaleModel: cfg.upscaleModel,
+            multiplier: cfg.multiplier,
+            useCloud: !!r.useCloud,
+            srcFps: Number(r.sourceMeta && r.sourceMeta.fps) || 0,
+            outFps: Number(outMeta.fps) || 0,
+            width: Number(outMeta.width) || 0,
+            height: Number(outMeta.height) || 0,
+            defaultFps: (liveProj.look && liveProj.look.fps) || 24,
+          });
+
+          if (item.ent.scope === "generated" && item.ent.shotId) {
+            const found = C().findShot(liveProj, item.ent.shotId);
+            if (found && found.shot) {
+              const sh = found.shot;
+              if (!Array.isArray(sh.takes)) sh.takes = [];
+              const tkObj = C().normalizeTake({
+                kind: "video",
+                path: finalPath,
+                stage: isInterp ? "interpolated" : "upscaled",
+                suffix: C().nextTakeSuffix(sh.takes, isInterp ? `${nextMeta.fps}fps` : `${nextMeta.upscaleFactor}x`),
+                parentTakeId: item.ent.takeId || sh.selectedTakeId || "",
+                postProcess: nextMeta,
+                useCloud: !!r.useCloud,
+                durationSec: Number(outMeta.duration) || Number(sh.durationSec) || 0,
+                status: "selected",
+              }, sh.takes.length);
+              sh.takes.push(tkObj);
+              sh.selectedTakeId = tkObj.id;
+              sh.takes.forEach((t) => { t.status = t.id === tkObj.id ? "selected" : "candidate"; });
+            }
+          } else {
+            const list = item.ent.scope === "chapter"
+              ? ((C().findChapter(liveProj, item.ent.chapterId) || {}).assets || [])
+              : ((liveProj.global && liveProj.global.assets) || []);
+            const targetAst = list.find((a) => a && item.ent.asset && a.id === item.ent.asset.id);
+            if (targetAst) {
+              const prevPath = targetAst.mediaPath || item.path;
+              if (!Array.isArray(targetAst.refGallery)) targetAst.refGallery = [];
+              if (prevPath && !targetAst.refGallery.some((g) => g && g.path === prevPath)) {
+                targetAst.refGallery.push({ id: C().uid("ref"), path: prevPath, role: "original", label: "原片", isPrimary: false });
+              }
+              targetAst.refGallery.forEach((g) => { if (g) g.isPrimary = false; });
+              targetAst.refGallery.push({
+                id: C().uid("ref"),
+                path: finalPath,
+                role: isInterp ? "interpolated" : "upscaled",
+                label: isInterp ? `补帧 ${nextMeta.fps}fps` : `超分 ${nextMeta.upscaleFactor}x`,
+                isPrimary: true,
+              });
+              targetAst.mediaPath = finalPath;
+              targetAst.videoPostMeta = nextMeta;
+              targetAst.rev = (Number(targetAst.rev) || 1) + 1;
+              C().syncAssetRefFields(targetAst);
+            }
+          }
+          if (cfg.replaceInTimeline) {
+            let tr = C().replaceVideoInWorkTimelines(liveProj, {
+              oldPath: item.path,
+              newPath: finalPath,
+              shotId: item.ent.shotId || "",
+              opKind,
+              postMeta: nextMeta,
+              durationSec: Number(outMeta.duration) || 0,
+            });
+            if (tr.replacedClipCount === 0 && item.meta && item.meta.originalPath && item.meta.originalPath !== item.path) {
+              tr = C().replaceVideoInWorkTimelines(liveProj, {
+                oldPath: item.meta.originalPath,
+                newPath: finalPath,
+                shotId: item.ent.shotId || "",
+                opKind,
+                postMeta: nextMeta,
+                durationSec: Number(outMeta.duration) || 0,
+              });
+            }
+            tlReplacedTotal += tr.replacedClipCount;
+          }
+          if (typeof mo.onItemDone === "function") {
+            try { mo.onItemDone({ item, finalPath, nextMeta }); } catch (_) {}
+          }
+          okCnt++;
+          if (live.isLive) {
+            if (typeof saveProjectNow === "function") await saveProjectNow();
+            else saveProject();
+          } else if (api().directorSaveProject) {
+            try { await api().directorSaveProject(liveProj); } catch (_) {}
+          }
+          safeRerender();
+          if (!modalDetached) {
+            progFill.style.width = `${Math.round(basePct + spanPct)}%`;
+          }
+        }
+      } finally {
+        activeHandle = null;
+        running = false;
+        if (runKey && typeof eng.endDirectorRun === "function") {
+          eng.endDirectorRun(runKey, { aborted: canceled });
+          runKey = "";
+        }
+        saveProject();
+        safeRerender();
+      }
+
+      if (okCnt > 0) {
+        const outBase = lastOutPath ? String(lastOutPath).split(/[\\/]/).pop() : "";
+        notify(
+          `已完成 ${okCnt} 个视频的批量${isInterp ? "补帧" : "超分"}${outBase ? `（${outBase}）` : ""}${tlReplacedTotal > 0 ? `，已自动替换剪辑台 ${tlReplacedTotal} 处片段` : ""}${canceled ? "（已停止）" : ""}`,
+          errMsg || canceled ? "warn" : "ok",
+        );
+      } else if (canceled) {
+        notify(`已停止批量${isInterp ? "补帧" : "超分"}任务`, "warn");
+      }
+
+      if (modalDetached) return;
+      const curBtns = getFooterBtns();
+      if (!errMsg || canceled) {
+        closeModal();
+      } else {
+        progTxt.textContent = `处理中止：${errMsg}`;
+        [engSel, scSel, resSel, customResInp, modelSel, multSel, lvCb, repCb].forEach((x) => { if (x) x.disabled = false; });
+        if (curBtns.startBtn) {
+          curBtns.startBtn.disabled = false;
+          curBtns.startBtn.textContent = isInterp ? "重试补帧" : "重试超分";
+          curBtns.startBtn.title = "";
+        }
+        if (curBtns.cancelBtn) {
+          curBtns.cancelBtn.textContent = "关闭";
+          curBtns.cancelBtn.classList.remove("bad");
+        }
+      }
+    };
+
+    openModal(
+      isSingleMode
+        ? (mo.titlePrefix
+            ? (isInterp ? `🎞 视频补帧 · ${mo.titlePrefix}` : `✨ 视频超分 · ${mo.titlePrefix}`)
+            : (isInterp ? "🎞 视频补帧配置" : "✨ 视频超分配置"))
+        : (isInterp ? "🎞 视频素材库 · 批量补帧" : "✨ 视频素材库 · 批量超分"),
+      body,
+      [
+        {
+          label: "取消",
+          onClick: () => {
+            if (running) {
+              stopJob();
+            } else {
+              closeModal();
+            }
+          },
+        },
+        {
+          label: isSingleMode
+            ? (isInterp ? "开始补帧" : "开始超分")
+            : (isInterp ? "开始批量补帧" : "开始批量超分"),
+          primary: true,
+          onClick: runBatch,
+        },
+      ],
+      {
+        wide: !isSingleMode,
+        width: isSingleMode ? "560px" : "680px",
+        onClose: () => {
+          if (running) {
+            modalDetached = true;
+            notify(`批量${isInterp ? "补帧" : "超分"}已转入后台运行，可在左下角运行队列查看进度或停止`, "ok");
+          }
+        },
+      },
+    );
+  }
+
+  function bindAssetContextMenu(card, ent, ctx, opts) {
     const { state, project, saveProject, rerender, notify } = ctx;
-    const domain = state.globalAssetDomain || "image"; // image | audio | video | all
+    const a = ent.asset;
+    const entDomain = (opts && opts.entDomain) || ent.mediaDomain || C().mediaDomainOfAsset(a);
+    const tp = opts && opts.tp !== undefined ? opts.tp : C().assetThumbPathOf(a);
+    card.addEventListener("contextmenu", (ev) => {
+      if (ent.scope === "generated") {
+        openContextMenu(ev, [
+          { header: a.name || "生成产物" },
+          a.mediaPath ? {
+            label: "右侧预览",
+            onClick: () => {
+              if (entDomain === "video" && C().collectVideoVersionsForEntry) {
+                const vers = C().collectVideoVersionsForEntry(project, ent);
+                const defP = (vers[0] && vers[0].path) || a.mediaPath;
+                peekMediaFile(defP, project, notify, vers.length > 1 ? { versions: vers } : undefined);
+                return;
+              }
+              if (typeof openFilePeek === "function") openFilePeek(a.mediaPath);
+            },
+          } : null,
+          (entDomain === "audio" && a.mediaPath) ? { label: "试听 / 停止", onClick: () => toggleCardAudio(a.mediaPath, null, notify) } : null,
+          (entDomain === "video" && a.mediaPath && isVideoFilePath(a.mediaPath)) ? { label: "✨ 超分此视频…", onClick: () => openVideoLibBatchPostModal(ctx, "upscale", [ent]) } : null,
+          (entDomain === "video" && a.mediaPath && isVideoFilePath(a.mediaPath)) ? { label: "🎞 补帧此视频…", onClick: () => openVideoLibBatchPostModal(ctx, "interp", [ent]) } : null,
+          ent.chapterId ? {
+            label: "跳转到所属片段",
+            onClick: () => {
+              state.chapterId = ent.chapterId;
+              if (ent.shotId) state.selectedShotId = ent.shotId;
+              state.tab = "chapter";
+              rerender();
+            },
+          } : null,
+          a.mediaPath ? { label: "在资源管理器中显示", onClick: () => revealFileInExplorer(a.mediaPath, notify) } : null,
+          a.mediaPath ? { label: "复制文件路径", onClick: () => copyText(a.mediaPath, "已复制文件路径", notify) } : null,
+        ], { anchorEl: card });
+        return;
+      }
+      const entOwnerCh = ent.chapterId ? (project.chapters || []).find((c) => c.id === ent.chapterId) : null;
+      const entIsCh = !!(ent.scope === "chapter" && entOwnerCh);
+      openContextMenu(ev, [
+        { header: a.name || "素材" },
+        {
+          label: "查看详情",
+          onClick: () => {
+            if (typeof ctx.onSelectEntry === "function") {
+              ctx.onSelectEntry(ent);
+              return;
+            }
+            state.selectedGlobalAssetKey = ent.key;
+            state.selectedGlobalAssetId = a.id;
+            rerender();
+          },
+        },
+        (entDomain === "audio" && tp) ? { label: "试听 / 停止", onClick: () => toggleCardAudio(tp, null, notify) } : null,
+        (entDomain === "video" && tp && isVideoFilePath(tp)) ? { label: "✨ 超分此视频…", onClick: () => openVideoLibBatchPostModal(ctx, "upscale", [ent]) } : null,
+        (entDomain === "video" && tp && isVideoFilePath(tp)) ? { label: "🎞 补帧此视频…", onClick: () => openVideoLibBatchPostModal(ctx, "interp", [ent]) } : null,
+        tp ? {
+          label: entDomain === "audio" ? "右侧波形预览" : "预览文件",
+          onClick: () => {
+            if (entDomain === "video" && C().collectVideoVersionsForEntry) {
+              const vers = C().collectVideoVersionsForEntry(project, ent);
+              const defP = (vers[0] && vers[0].path) || tp;
+              peekMediaFile(defP, project, notify, vers.length > 1 ? { versions: vers } : undefined);
+              return;
+            }
+            if (typeof openFilePeek === "function") openFilePeek(tp);
+          },
+        } : null,
+        {
+          label: "重命名",
+          onClick: () => openRenameModal({
+            openModal: ctx.openModal,
+            closeModal: ctx.closeModal,
+            title: "重命名素材",
+            label: "输入新的素材名称：",
+            value: a.name || "",
+            onConfirm: (next) => {
+              const prev = a.name;
+              a.name = next;
+              if (!a.handle || a.handle === prev) a.handle = next;
+              saveProject();
+              rerender();
+              notify("已重命名素材", "ok");
+            },
+          }),
+        },
+        {
+          label: "复制 @引用名",
+          onClick: () => copyText(`@${a.handle || a.name}`, `已复制 @${a.handle || a.name}`, notify),
+        },
+        {
+          label: "复制素材",
+          onClick: () => {
+            const cp = C().clone(a);
+            cp.id = C().uid("ast");
+            cp.name = `${a.name || "素材"} 副本`;
+            cp.handle = `${(a.handle || a.name || "asset").replace(/\s+/g, "_")}_copy`;
+            delete cp.libraryRef;
+            if (entIsCh) {
+              entOwnerCh.assets.push(cp);
+              state.selectedGlobalAssetKey = entOwnerCh.id + ":" + cp.id;
+            } else {
+              project.global.assets.push(cp);
+              state.selectedGlobalAssetKey = "global:" + cp.id;
+            }
+            state.selectedGlobalAssetId = cp.id;
+            saveProject();
+            rerender();
+            notify(`已复制为「${cp.name}」`, "ok");
+          },
+        },
+        { sep: true },
+        {
+          label: entDomain === "audio" ? "导入本地音频…" : entDomain === "video" ? "导入本地视频…" : "导入本地文件…",
+          onClick: async () => {
+            const filters = entDomain === "audio"
+              ? [{ name: "Audio", extensions: ["mp3", "wav", "ogg", "flac", "aac", "m4a"] }]
+              : entDomain === "video"
+                ? [{ name: "Video", extensions: ["mp4", "mov", "webm", "mkv", "avi", "m4v"] }]
+                : undefined;
+            const pick = await api().directorPickFile({ title: "导入素材文件", filters });
+            if (!pick || pick.canceled || !pick.path) return;
+            const imp = await api().directorImportMedia({
+              projectId: project.id,
+              srcPath: pick.path,
+              category: entDomain === "audio" ? "audio" : (entIsCh ? "chapter_assets" : "global_assets"),
+              assetKind: a.kind || entDomain,
+              assetName: a.handle || a.name || "",
+              chapterIndex: entIsCh && entOwnerCh ? (Number(entOwnerCh.index) || 1) : 0,
+              isChapter: entIsCh,
+            });
+            if (!imp || !imp.ok) { notify((imp && imp.error) || "导入失败", "err"); return; }
+            a.mediaPath = imp.path;
+            a.placeholder = false;
+            if (!Array.isArray(a.refGallery)) a.refGallery = [];
+            a.refGallery.forEach((g) => { g.isPrimary = false; });
+            a.refGallery.unshift({
+              id: C().uid("rg"),
+              label: entDomain === "audio" ? "主音频" : entDomain === "video" ? "主视频" : "主图",
+              role: entDomain === "audio" ? "master" : entDomain === "video" ? "ref_clip" : "concept",
+              path: imp.path,
+              isPrimary: true,
+            });
+            C().syncAssetRefFields(a);
+            saveProject();
+            rerender();
+            notify("素材文件已导入", "ok");
+          },
+        },
+        entDomain === "audio" ? {
+          label: "AI 生成音频",
+          onClick: async () => {
+            if (!window.MTDirectorMcp || typeof window.MTDirectorMcp.execute !== "function") { notify("导演台执行桥未就绪", "err"); return; }
+            if (ctx.saveProjectNow) await ctx.saveProjectNow();
+            notify("正在生成音频…", "ok");
+            const r = await window.MTDirectorMcp.execute("generate_asset_audio", {
+              workId: project.id,
+              chapterId: entIsCh ? entOwnerCh.id : undefined,
+              assetId: a.id,
+              data: { scope: entIsCh ? "chapter" : "global" },
+            }, { fromUi: true });
+            if (!r || !r.ok) { notify((r && r.error) || "音频生成失败", "err"); return; }
+            notify(`音频生成成功（${r.engine || "AI"}）`, "ok");
+            if (ctx.reloadCurrentWork) await ctx.reloadCurrentWork();
+          },
+        } : entDomain === "image" ? {
+          label: ent.isPlaceholder ? "AI 补充图像" : "AI 生成定妆图",
+          onClick: async () => {
+            if (!window.MTDirectorMcp || typeof window.MTDirectorMcp.execute !== "function") { notify("导演台执行桥未就绪", "err"); return; }
+            if (ctx.saveProjectNow) await ctx.saveProjectNow();
+            notify("正在生成素材参考图…", "ok");
+            const tList = Array.isArray(a.promptTargets) ? a.promptTargets : [];
+            const actT = tList.find((t) => t.targetId === a.activePromptTargetId) || tList[0] || null;
+            const r = await window.MTDirectorMcp.execute("generate_asset_image", {
+              workId: project.id,
+              chapterId: entIsCh ? entOwnerCh.id : undefined,
+              assetId: a.id,
+              data: {
+                scope: entIsCh ? "chapter" : "global",
+                targetId: actT ? actT.targetId : "",
+                prompt: (actT && actT.prompt) || a.appearancePrompt || C().specToPlainText(a.spec) || a.name,
+              },
+            }, { fromUi: true });
+            if (!r || !r.ok) { notify((r && r.error) || "生成失败", "err"); return; }
+            notify("图像已生成并补全", "ok");
+            if (ctx.reloadCurrentWork) await ctx.reloadCurrentWork();
+          },
+        } : null,
+        entIsCh ? {
+          label: "提升为全局素材",
+          onClick: () => {
+            entOwnerCh.assets = (entOwnerCh.assets || []).filter((x) => x.id !== a.id);
+            project.global.assets.push(a);
+            (project.chapters || []).forEach((c) => {
+              if (!c.activatedGlobalAssetIds.includes(a.id)) c.activatedGlobalAssetIds.push(a.id);
+            });
+            state.selectedGlobalAssetKey = "global:" + a.id;
+            saveProject();
+            rerender();
+            notify("已提升为全局素材", "ok");
+          },
+        } : {
+          label: "激活到全部章节",
+          onClick: () => {
+            for (const ch of project.chapters || []) {
+              if (!ch.activatedGlobalAssetIds.includes(a.id)) ch.activatedGlobalAssetIds.push(a.id);
+            }
+            saveProject();
+            notify("已在全部章节激活 @" + (a.handle || a.name), "ok");
+          },
+        },
+        tp ? { label: "在资源管理器中显示", onClick: () => revealFileInExplorer(tp, notify) } : null,
+        { sep: true },
+        {
+          label: "删除素材",
+          danger: true,
+          onClick: () => openConfirmModal({
+            openModal: ctx.openModal,
+            closeModal: ctx.closeModal,
+            title: "删除素材",
+            message: `确定删除素材「${a.name}」吗？相关章节激活与片段引用将同步移除。`,
+            confirmLabel: "删除",
+            danger: true,
+            onConfirm: () => {
+              if (entIsCh) {
+                entOwnerCh.assets = (entOwnerCh.assets || []).filter((x) => x.id !== a.id);
+              } else {
+                project.global.assets = project.global.assets.filter((x) => x.id !== a.id);
+              }
+              for (const ch of project.chapters || []) {
+                ch.activatedGlobalAssetIds = (ch.activatedGlobalAssetIds || []).filter((x) => x !== a.id);
+                for (const sh of ch.shots || []) sh.refs = (sh.refs || []).filter((r) => r.assetId !== a.id);
+              }
+              if (state.selectedGlobalAssetKey === ent.key) state.selectedGlobalAssetKey = "";
+              if (state.selectedGlobalAssetId === a.id) state.selectedGlobalAssetId = "";
+              saveProject();
+              rerender();
+              notify("已删除素材", "ok");
+            },
+          }),
+        },
+      ], { anchorEl: card });
+    });
+  }
+
+  function renderAssetInspectorBody(iSc, ctx, activeGroup, selEntry) {
+    const { state, project, saveProject, rerender, notify } = ctx;
+    if (selEntry) {
+      state.selectedGlobalAssetKey = selEntry.key;
+      state.selectedGlobalAssetId = selEntry.asset.id;
+    }
+    if (activeGroup && activeGroup.members.length > 1) {
+      const sBar = el("div", "dr-stack-bar");
+      const sHd = el("div", "dr-row dr-between");
+      sHd.append(
+        el("span", "dr-lbl", `${activeGroup.isGenGroup ? "同片段版本" : "同类合并"} (${activeGroup.members.length})`),
+        el("span", "dr-mu", "点击切换"),
+      );
+      const chips = el("div", "dr-stack-chips");
+      activeGroup.members.forEach((m) => {
+        const isCur = selEntry && m.key === selEntry.key;
+        const shortLbl = activeGroup.isGenGroup
+          ? (m.genSubType === "take"
+            ? `${m.takeSuffix || "1#"}${m.isSelectedTake ? " ✓" : ""}`
+            : m.genSubType === "start_frame"
+              ? "首帧"
+              : m.genSubType === "previz"
+                ? "3D白模"
+                : m.genSubType === "dialogue"
+                  ? "对白"
+                  : m.asset.name)
+          : (m.scope === "global" ? `${m.asset.name}·全` : `${m.asset.name}·第${m.chapterIndex}章`);
+        const cb = el("button", "dr-stack-chip" + (isCur ? " on" : "") + (m.isSelectedTake ? " is-adopted" : ""), shortLbl);
+        cb.type = "button";
+        cb.title = m.asset.name + (m.isSelectedTake ? "（当前已采用）" : "");
+        cb.onclick = () => {
+          if (isCur) return;
+          if (typeof ctx.onSelectEntry === "function") {
+            ctx.onSelectEntry(m, activeGroup);
+            return;
+          }
+          state.selectedGlobalAssetKey = m.key;
+          state.selectedGlobalAssetId = m.asset.id;
+          rerender();
+        };
+        if (m.scope === "generated" && m.asset.mediaPath) {
+          cb.addEventListener("contextmenu", (ev) => {
+            openContextMenu(ev, [
+              { header: m.asset.name },
+              { label: "右侧预览", onClick: () => peekMediaFile(m.asset.mediaPath, project, notify) },
+              (m.takeId && m.shotId && !m.isSelectedTake) ? {
+                label: "设为该片段采用 Take",
+                onClick: () => {
+                  const chHit = (project.chapters || []).find((c) => c.id === m.chapterId);
+                  const shHit = chHit && (chHit.shots || []).find((s) => s.id === m.shotId);
+                  if (!shHit) return;
+                  shHit.selectedTakeId = m.takeId;
+                  (shHit.takes || []).forEach((t) => { if (t) t.status = t.id === m.takeId ? "selected" : "candidate"; });
+                  saveProject();
+                  rerender();
+                  notify(`已采用 ${shHit.code} · Take ${m.takeSuffix || "1#"}`, "ok");
+                },
+              } : null,
+              { label: "在资源管理器中显示", onClick: () => revealFileInExplorer(m.asset.mediaPath, notify) },
+            ], { anchorEl: cb });
+          });
+        }
+        chips.appendChild(cb);
+      });
+      sBar.append(sHd, chips);
+      iSc.appendChild(sBar);
+    }
+    const ast = selEntry ? selEntry.asset : null;
+    const ownerCh = selEntry && selEntry.chapterId ? (project.chapters || []).find((c) => c.id === selEntry.chapterId) : null;
+    const isChapterAsset = !!(selEntry && selEntry.scope === "chapter" && ownerCh);
+    const isGenerated = !!(selEntry && selEntry.scope === "generated");
+    if (!ast) {
+      iSc.appendChild(el("div", "dr-mu", "选择左侧素材或产物以查看详情。"));
+      return;
+    }
+    if (isGenerated) {
+      const usage = C().formatAssetUsageLine(selEntry.refCodes, 6);
+      const genDom = selEntry.mediaDomain || C().mediaDomainOfAsset(ast);
+      iSc.append(
+        el("div", "dr-row", "").appendChild(el("span", "dr-chip run", `生成产物 · 第${selEntry.chapterIndex}章`)).parentNode,
+        el("div", "dr-lbl", ast.name),
+        el("div", "dr-mu", ast.description || "片段生成结果或 3D 白模产物"),
+        el("div", "dr-mu dr-mono", usage.title),
+      );
+      if (ast.mediaPath) {
+        if (genDom === "audio") {
+          const aud = document.createElement("audio");
+          aud.controls = true; aud.className = "dr-audio-player"; aud.style.marginTop = "10px";
+          aud.src = mediaUrlOf(ast.mediaPath);
+          iSc.appendChild(aud);
+        } else if (genDom === "video") {
+          const versions = C().collectVideoVersionsForEntry
+            ? C().collectVideoVersionsForEntry(project, selEntry)
+            : [{ path: ast.mediaPath, label: "原版", isHd: false, isOriginal: true }];
+          let curPath = (versions[0] && versions[0].path) || ast.mediaPath;
+          const vCard = el("div", "dr-audio-player-card");
+          vCard.style.marginTop = "10px";
+          const vid = document.createElement("video");
+          vid.controls = true;
+          vid.preload = "metadata";
+          vid.playsInline = true;
+          vid.poster = thumbUrlOf(curPath, 480);
+          vid.style.cssText = "width:100%;max-height:220px;border-radius:6px;background:#000;";
+          vid.src = mediaUrlOf(curPath);
+          const fNameEl = el("div", "dr-mu dr-mono dr-ellip", curPath.split(/[\\/]/).pop());
+          fNameEl.style.marginTop = "4px";
+          vCard.append(vid, fNameEl);
+          attachInlineVideoVersionSwitcher({
+            vCard,
+            vid,
+            fileNameEl: fNameEl,
+            versions,
+            initialPath: curPath,
+            extraActionsForVer: (ver) => {
+              if (!ver || !ver.takeId || !selEntry.shotId) return null;
+              const chHit = (project.chapters || []).find((c) => c.id === selEntry.chapterId);
+              const shHit = chHit && (chHit.shots || []).find((s) => s.id === selEntry.shotId);
+              if (!shHit || shHit.selectedTakeId === ver.takeId) return null;
+              const adoptB = el("button", "dr-btn xs", "设为采用 Take");
+              adoptB.type = "button";
+              adoptB.onclick = () => {
+                shHit.selectedTakeId = ver.takeId;
+                (shHit.takes || []).forEach((t) => { if (t) t.status = t.id === ver.takeId ? "selected" : "candidate"; });
+                saveProject();
+                rerender();
+                notify(`已采用 ${shHit.code} · ${ver.label || "所选版本"}`, "ok");
+              };
+              return adoptB;
+            },
+            onActiveChange: (ver) => { curPath = ver.path; },
+          });
+          iSc.appendChild(vCard);
+          const actRow = el("div", "dr-row");
+          actRow.style.cssText = "gap:6px;margin-top:8px;";
+          const openB = el("button", "dr-btn sm pri", "右侧大图预览");
+          openB.type = "button";
+          openB.dataset.drPeekTrigger = "1";
+          openB.onclick = () => peekMediaFile(curPath, project, notify, versions.length > 1 ? { versions } : undefined);
+          const dirB = el("button", "dr-btn sm", "📂 打开位置");
+          dirB.type = "button";
+          dirB.title = "在资源管理器中显示当前所选版本视频";
+          dirB.onclick = () => revealFileInExplorer(curPath, notify);
+          actRow.append(openB, dirB);
+          iSc.appendChild(actRow);
+        } else {
+          const pv = el("div", "dr-asset-cover");
+          pv.dataset.drPeekTrigger = "1";
+          pv.style.marginTop = "10px";
+          pv.style.height = "190px";
+          pv.style.cursor = "pointer";
+          attachImageHoverName(pv, ast.name || imageBaseNameOf(ast.mediaPath));
+          pv.appendChild(createThumbImg(ast.mediaPath, { edge: 480, container: pv, fallbackText: ast.kind }));
+          pv.onclick = () => peekMediaFile(ast.mediaPath, project, notify, { promptInfo: resolveAssetPromptInfo(ast) });
+          iSc.appendChild(pv);
+        }
+        if (genDom !== "video") {
+          const openB = el("button", "dr-btn sm pri", genDom === "audio" ? "右侧波形预览" : "右侧预览");
+          openB.type = "button";
+          openB.dataset.drPeekTrigger = "1";
+          openB.style.marginTop = "8px";
+          openB.onclick = () => peekMediaFile(ast.mediaPath, project, notify);
+          iSc.appendChild(openB);
+        }
+      }
+      return;
+    }
+
+    const astDomain = C().mediaDomainOfAsset(ast);
+    if (!Array.isArray(ast.spec)) {
+      ast.spec = C().createDefaultSpecForAsset(ast.kind, null, ast.appearancePrompt || ast.description, ast.kind === "audio" ? C().audioRoleOfAsset(ast) : "");
+    }
+    if (!Array.isArray(ast.promptTargets)) ast.promptTargets = [];
+
+    const scopeRow = el("div", "dr-row dr-between");
+    scopeRow.style.marginBottom = "8px";
+    const sChips = el("div", "dr-row");
+    sChips.appendChild(el("span", isChapterAsset ? "dr-chip run" : "dr-chip ok", isChapterAsset ? `第${selEntry.chapterIndex}章 · ${selEntry.chapterTitle}` : "全局通用"));
+    if (selEntry.isPlaceholder) sChips.appendChild(el("span", "dr-chip wa", astDomain === "audio" ? "待生成/导入" : astDomain === "video" ? "占位待补视频" : "占位待补图"));
+    if (ast.libraryRef && ast.libraryRef.rel) {
+      const lc = el("span", "dr-chip", "已同步库");
+      lc.title = ast.libraryRef.rel;
+      sChips.appendChild(lc);
+    }
+    scopeRow.appendChild(sChips);
+    if (isChapterAsset) {
+      const promoteB = el("button", "dr-btn xs cyan", "提升为全局");
+      promoteB.onclick = () => {
+        ownerCh.assets = (ownerCh.assets || []).filter((x) => x.id !== ast.id);
+        project.global.assets.push(ast);
+        (project.chapters || []).forEach((c) => {
+          if (!c.activatedGlobalAssetIds.includes(ast.id)) c.activatedGlobalAssetIds.push(ast.id);
+        });
+        state.selectedGlobalAssetKey = "global:" + ast.id;
+        saveProject();
+        rerender();
+        notify("已提升为全局素材", "ok");
+      };
+      scopeRow.appendChild(promoteB);
+    }
+    iSc.appendChild(scopeRow);
+
+    const kv = el("div", "dr-kv");
+    kv.style.marginBottom = "10px";
+    kv.appendChild(el("span", "dr-mu", "名称"));
+    const nm = el("input", "dr-input sm"); nm.value = ast.name || "";
+    nm.onchange = () => { ast.name = nm.value.trim() || ast.name; if (!ast.handle) ast.handle = ast.name; saveProject(); rerender(); };
+    kv.appendChild(nm);
+
+    kv.appendChild(el("span", "dr-mu", "@引用名"));
+    const hd = el("input", "dr-input sm dr-mono"); hd.value = ast.handle || ast.name || "";
+    hd.onchange = () => { ast.handle = hd.value.replace(/^@+/, "").trim() || ast.name; saveProject(); rerender(); };
+    kv.appendChild(hd);
+
+    kv.appendChild(el("span", "dr-mu", "类型"));
+    const kd = el("select", "dr-select sm");
+    C().ASSET_KINDS.forEach((k) => { const o = el("option", "", k.label); o.value = k.id; if (ast.kind === k.id) o.selected = true; kd.appendChild(o); });
+    kd.onchange = () => {
+      ast.kind = kd.value;
+      if (ast.kind === "audio" && !ast.audioProfile) ast.audioProfile = C().createDefaultAudioProfile({ role: "voice" }, ast.voiceBinding);
+      state.globalMode = globalModeForAsset(ast);
+      state.globalAssetDomain = C().mediaDomainOfAsset(ast);
+      saveProject();
+      rerender();
+    };
+    kv.appendChild(kd);
+
+    const usage = C().formatAssetUsageLine(selEntry.refCodes, 8);
+    kv.appendChild(el("span", "dr-mu", "引用片段"));
+    const uVal = el("span", "dr-mu dr-mono dr-ellip", usage.text);
+    uVal.title = usage.title;
+    kv.appendChild(uVal);
+    iSc.appendChild(kv);
+
+    if (astDomain === "audio") {
+      renderAudioAssetInspector({ ast, selEntry, ownerCh, isChapterAsset, ctx, iSc });
+    } else if (astDomain === "video") {
+      renderVideoAssetInspector({ ast, selEntry, ownerCh, isChapterAsset, ctx, iSc });
+    } else {
+      const rgCard = renderAssetRefGallery({
+        asset: ast,
+        project,
+        saveProject,
+        rerender,
+        notify,
+        openModal: ctx.openModal,
+        closeModal: ctx.closeModal,
+      });
+      iSc.appendChild(rgCard);
+      iSc.__syncRefGallerySel = (refId) => {
+        if (rgCard && typeof rgCard.__syncRefGallerySel === "function") rgCard.__syncRefGallerySel(refId);
+      };
+
+      const l1 = el("div", "dr-layer-card");
+      const l1Hd = el("div", "dr-layer-hd");
+      l1Hd.append(el("span", "dr-layer-badge", "基础设定"), el("span", "dr-mu", "可自由增删键值"));
+      l1.appendChild(l1Hd);
+      l1.appendChild(renderSpecForm({
+        spec: ast.spec,
+        addPlaceholder: "字段值（如：银色短发 / 左肩徽章）",
+        onChange: (nextSpec, flush, needRender) => {
+          ast.spec = nextSpec;
+          const plain = C().specToPlainText(nextSpec);
+          if (plain) { ast.appearancePrompt = plain; ast.description = plain; }
+          saveProject(!flush);
+          if (needRender) rerender();
+        },
+      }));
+      iSc.appendChild(l1);
+    }
+
+    const actRow = el("div", "dr-row");
+    actRow.style.marginTop = "6px";
+    const impF = el("button", "dr-btn sm", astDomain === "audio" ? "导入本地音频" : astDomain === "video" ? "导入本地视频" : "导入本地文件");
+    impF.onclick = async () => {
+      const filters = astDomain === "audio"
+        ? [{ name: "Audio", extensions: ["mp3", "wav", "ogg", "flac", "aac", "m4a"] }]
+        : astDomain === "video"
+          ? [{ name: "Video", extensions: ["mp4", "mov", "webm", "mkv", "avi", "m4v"] }]
+          : undefined;
+      const pick = await api().directorPickFile({ title: "导入素材文件", filters });
+      if (!pick || pick.canceled || !pick.path) return;
+      const imp = await api().directorImportMedia({
+        projectId: project.id,
+        srcPath: pick.path,
+        category: astDomain === "audio" ? "audio" : (isChapterAsset ? "chapter_assets" : "global_assets"),
+        assetKind: ast.kind || astDomain,
+        assetName: ast.handle || ast.name || "",
+        chapterIndex: isChapterAsset && ownerCh ? (Number(ownerCh.index) || 1) : 0,
+        isChapter: isChapterAsset,
+      });
+      if (!imp.ok) { notify(imp.error, "err"); return; }
+      ast.mediaPath = imp.path;
+      ast.placeholder = false;
+      if (!Array.isArray(ast.refGallery)) ast.refGallery = [];
+      ast.refGallery.forEach((g) => { g.isPrimary = false; });
+      ast.refGallery.unshift({
+        id: C().uid("rg"),
+        label: astDomain === "audio" ? "主音频" : astDomain === "video" ? "主视频" : "主图",
+        role: astDomain === "audio" ? "master" : astDomain === "video" ? "ref_clip" : "concept",
+        path: imp.path,
+        isPrimary: true,
+      });
+      C().syncAssetRefFields(ast);
+      saveProject();
+      notify("素材文件已导入", "ok");
+      rerender();
+    };
+    actRow.appendChild(impF);
+    if (astDomain === "image") {
+      const aiGen = el("button", "dr-btn cyan sm", selEntry.isPlaceholder ? "AI 补充图像" : "AI 生成定妆图");
+      aiGen.onclick = async () => {
+        if (!window.MTDirectorMcp || typeof window.MTDirectorMcp.execute !== "function") { notify("导演台执行桥未就绪", "err"); return; }
+        await ctx.saveProjectNow();
+        notify("正在生成素材参考图…", "ok");
+        const targets = Array.isArray(ast.promptTargets) ? ast.promptTargets : [];
+        const activeTarget = targets.find((t) => t.targetId === ast.activePromptTargetId) || targets[0] || null;
+        const astKey = ast.id || ast.handle || ast.name || "";
+        const selRefId = selectedRefByAsset.get(astKey) || "";
+        const selRef = (Array.isArray(ast.refGallery) ? ast.refGallery : []).find((x) => x.id === selRefId)
+          || (Array.isArray(ast.refGallery) ? ast.refGallery : []).find((x) => x.isPrimary)
+          || null;
+        const refPromptInfo = resolveAssetPromptInfo(ast, selRef, { includeBaseSpec: false });
+        const r = await window.MTDirectorMcp.execute("generate_asset_image", {
+          workId: project.id,
+          chapterId: isChapterAsset ? ownerCh.id : undefined,
+          assetId: ast.id,
+          data: {
+            scope: isChapterAsset ? "chapter" : "global",
+            targetId: activeTarget ? activeTarget.targetId : "",
+            prompt: (refPromptInfo && refPromptInfo.prompt) || (activeTarget && activeTarget.prompt) || ast.appearancePrompt || C().specToPlainText(ast.spec) || ast.name,
+          },
+        }, { fromUi: true });
+        if (!r || !r.ok) { notify((r && r.error) || "生成失败", "err"); return; }
+        notify("图像已生成并补全", "ok");
+        await ctx.reloadCurrentWork();
+      };
+      actRow.appendChild(aiGen);
+    }
+    if (!isChapterAsset) {
+      const actAll = el("button", "dr-btn sm", "激活到全部章节");
+      actAll.onclick = () => {
+        for (const ch of project.chapters || []) {
+          if (!ch.activatedGlobalAssetIds.includes(ast.id)) ch.activatedGlobalAssetIds.push(ast.id);
+        }
+        saveProject();
+        notify("已在全部章节激活 @" + (ast.handle || ast.name), "ok");
+      };
+      actRow.appendChild(actAll);
+    }
+    const delB = el("button", "dr-btn sm bad", "删除");
+    delB.onclick = () => {
+      if (isChapterAsset && ownerCh) {
+        ownerCh.assets = (ownerCh.assets || []).filter((x) => x.id !== ast.id);
+      } else {
+        project.global.assets = project.global.assets.filter((x) => x.id !== ast.id);
+      }
+      for (const ch of project.chapters || []) {
+        ch.activatedGlobalAssetIds = (ch.activatedGlobalAssetIds || []).filter((x) => x !== ast.id);
+        for (const sh of ch.shots || []) sh.refs = (sh.refs || []).filter((r) => r.assetId !== ast.id);
+      }
+      state.selectedGlobalAssetKey = "";
+      state.selectedGlobalAssetId = "";
+      saveProject();
+      rerender();
+    };
+    actRow.appendChild(delB);
+    iSc.appendChild(actRow);
+  }
+
+  const LIB_DETAIL_W_KEY = "mtnode.director.libDetailW";
+  const LIB_DETAIL_DEFAULT_W = 440;
+
+  function readLibDetailWidth() {
+    try {
+      const n = Number(localStorage.getItem(LIB_DETAIL_W_KEY));
+      if (Number.isFinite(n) && n >= 300 && n <= 960) return Math.round(n);
+    } catch (_) {}
+    return LIB_DETAIL_DEFAULT_W;
+  }
+
+  function saveLibDetailWidth(w) {
+    try { localStorage.setItem(LIB_DETAIL_W_KEY, String(Math.round(w))); } catch (_) {}
+  }
+
+  function attachLibraryDetailSplit(wrap, leftEl, inspEl) {
+    const curW = readLibDetailWidth();
+    wrap.style.cssText = `display:grid;grid-template-columns:minmax(240px,1fr) 5px ${curW}px;height:100%;min-height:0;overflow:hidden;`;
+    const split = el("div", "dr-nle-vsplit");
+    split.title = "左右拖动调整详情栏宽度（双击恢复默认）";
+    split.addEventListener("dblclick", () => {
+      wrap.style.gridTemplateColumns = `minmax(240px,1fr) 5px ${LIB_DETAIL_DEFAULT_W}px`;
+      saveLibDetailWidth(LIB_DETAIL_DEFAULT_W);
+    });
+    split.addEventListener("pointerdown", (ev) => {
+      if (ev.button !== 0) return;
+      ev.preventDefault();
+      split.classList.add("is-dragging");
+      const startX = ev.clientX;
+      const startW = Math.round(inspEl.getBoundingClientRect().width || readLibDetailWidth());
+      const wrapW = Math.round(wrap.getBoundingClientRect().width || 1200);
+      const maxW = Math.min(920, Math.max(360, wrapW - 240));
+      let nextW = startW;
+      const onMove = (e2) => {
+        nextW = Math.round(Math.max(300, Math.min(maxW, startW - (e2.clientX - startX))));
+        wrap.style.gridTemplateColumns = `minmax(240px,1fr) 5px ${nextW}px`;
+      };
+      const onUp = () => {
+        split.classList.remove("is-dragging");
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", onUp);
+        saveLibDetailWidth(nextW);
+      };
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", onUp);
+    });
+    wrap.append(leftEl, split, inspEl);
+  }
+
+  function renderEntityLibraryMain(container, ctx, entityKind) {
+    const { state, project, saveProject, rerender, notify } = ctx;
+    const meta = ENTITY_LIB_META[entityKind] || ENTITY_LIB_META.character;
+    const scopeFilter = state.globalAssetScope || "all";
+    const onlyPh = !!state.globalAssetPlaceholderOnly;
+    const q = String(state.entityLibQuery || "").trim().toLowerCase();
+
+    const allEntries = C().collectAllWorkAssets(project, { includeGenerated: false });
+    const filtered = allEntries
+      .filter((e) => e && e.asset && e.asset.kind === entityKind)
+      .filter((e) => {
+        if (scopeFilter === "all") return true;
+        if (scopeFilter === "global") return e.scope === "global";
+        return e.chapterId === scopeFilter && e.scope === "chapter";
+      })
+      .filter((e) => !onlyPh || e.isPlaceholder)
+      .filter((e) => {
+        if (!q) return true;
+        const a = e.asset;
+        const specTxt = C().specToPlainText(a.spec || "");
+        const hay = `${a.name || ""} ${a.handle || ""} ${a.appearancePrompt || ""} ${a.description || ""} ${specTxt}`.toLowerCase();
+        return hay.includes(q);
+      });
+    const groups = C().groupAssetLibraryEntries(filtered);
+
+    const wrap = el("div");
+    wrap.style.cssText = `display:grid;grid-template-columns:minmax(240px,1fr) 5px ${readLibDetailWidth()}px;height:100%;min-height:0;overflow:hidden;`;
+    container.appendChild(wrap);
+
+    const left = el("div", "dr-pn bg");
+    const bar = el("div", "dr-domain-bar dr-bdb");
+    const sSel = el("select", "dr-select sm");
+    [["all", "全部来源"], ["global", "全局通用"], ...(project.chapters || []).map((c) => [c.id, `第${c.index}章 · ${c.title}`])].forEach(([id, lbl]) => {
+      const o = el("option", "", lbl); o.value = id; if (scopeFilter === id) o.selected = true; sSel.appendChild(o);
+    });
+    sSel.onchange = () => { state.globalAssetScope = sSel.value; rerender(); };
+
+    const qInp = el("input", "dr-input sm");
+    qInp.placeholder = `搜索${meta.singular}名称 / @引用 / 设定…`;
+    qInp.style.cssText = "min-width:160px;max-width:260px;";
+    qInp.value = state.entityLibQuery || "";
+    qInp.oninput = () => {
+      state.entityLibQuery = qInp.value;
+      rerender();
+    };
+
+    const phLbl = el("label", "dr-row-nw");
+    const phCb = document.createElement("input"); phCb.type = "checkbox"; phCb.checked = onlyPh;
+    phCb.onchange = () => { state.globalAssetPlaceholderOnly = phCb.checked; rerender(); };
+    phLbl.append(phCb, el("span", "dr-mu", "仅占位"));
+
+    const addB = el("button", "dr-btn pri sm", meta.addLabel);
+    addB.type = "button";
+    addB.onclick = () => {
+      const ast = C().createDefaultAsset({ kind: entityKind, name: `新${meta.singular}` });
+      const targetCh = (scopeFilter !== "all" && scopeFilter !== "global")
+        ? (project.chapters || []).find((c) => c.id === scopeFilter)
+        : null;
+      if (targetCh) {
+        targetCh.assets.push(ast);
+        state.selectedGlobalAssetKey = targetCh.id + ":" + ast.id;
+      } else {
+        project.global.assets.push(ast);
+        state.selectedGlobalAssetKey = "global:" + ast.id;
+      }
+      state.selectedGlobalAssetId = ast.id;
+      saveProject();
+      rerender();
+    };
+
+    const impLibB = el("button", "dr-btn sm", "从素材库引入");
+    impLibB.type = "button";
+    impLibB.onclick = () => openImportFromAssetLibModal(ctx);
+    const syncLibB = el("button", "dr-btn sm cyan", "同步到素材库");
+    syncLibB.type = "button";
+    syncLibB.onclick = async () => {
+      if (ctx.saveProjectNow) await ctx.saveProjectNow();
+      syncLibB.disabled = true;
+      syncLibB.textContent = "同步中…";
+      try {
+        const r = await api().directorAgentOp({
+          action: "sync_to_asset_library",
+          params: { workId: project.id, data: { includeGenerated: true, includePlaceholders: true } },
+        });
+        if (!r || !r.ok) { notify((r && r.error) || "同步素材库失败", "err"); return; }
+        notify(`已同步至 MTNode 素材库：新增 ${r.created} · 更新 ${r.updated}（共 ${r.total} 项）`, "ok");
+        if (ctx.reloadCurrentWork) await ctx.reloadCurrentWork();
+      } finally {
+        syncLibB.disabled = false;
+        syncLibB.textContent = "同步到素材库";
+      }
+    };
+    bar.append(sSel, qInp, phLbl, el("div", "dr-spacer", ""), addB, impLibB, syncLibB);
+    left.appendChild(bar);
+
+    const insp = el("div", "dr-pn");
+    const iPh = el("div", "dr-ph");
+    iPh.appendChild(el("span", "dr-pt", meta.detailTitle));
+    insp.appendChild(iPh);
+    const iSc = el("div", "dr-scroll");
+    iSc.dataset.drScroll = `entity-detail-${entityKind}`;
+    const cardRefs = [];
+    let scopedCtx = ctx;
+    const selectAssetInPlace = (targetEnt, targetGrp, opts) => {
+      if (!targetEnt || !targetEnt.asset) return;
+      const nextGrp = targetGrp || groups.find((g) => g.members.some((m) => m.key === targetEnt.key)) || null;
+      const prevKey = state.selectedGlobalAssetKey || "";
+      if (targetEnt.key === prevKey) {
+        if (opts && opts.syncGalleryRefId && typeof iSc.__syncRefGallerySel === "function") {
+          iSc.__syncRefGallerySel(opts.syncGalleryRefId);
+        }
+        return;
+      }
+      state.selectedGlobalAssetKey = targetEnt.key;
+      state.selectedGlobalAssetId = targetEnt.asset.id;
+      for (const ref of cardRefs) {
+        const matched = ref.grp === nextGrp || ref.grp.members.some((m) => m.key === targetEnt.key);
+        ref.slot.classList.toggle("on", matched);
+        ref.card.classList.toggle("on", matched);
+      }
+      iSc.innerHTML = "";
+      iSc.scrollTop = 0;
+      iSc.__syncRefGallerySel = null;
+      renderAssetInspectorBody(iSc, scopedCtx, nextGrp, targetEnt);
+    };
+    scopedCtx = Object.assign({}, ctx, {
+      onSelectEntry: (ent, grp, opts) => selectAssetInPlace(ent, grp, opts),
+    });
+
+    const sc = el("div", "dr-scroll");
+    sc.dataset.drScroll = `entity-lib-${entityKind}`;
+    if (!groups.length) {
+      sc.appendChild(el("div", "dr-mu", meta.emptyTip));
+    } else {
+      const grid = el("div", "dr-entity-grid");
+      groups.forEach((grp) => {
+        const selMember = grp.members.find((m) => (state.selectedGlobalAssetKey && state.selectedGlobalAssetKey === m.key)
+          || (!state.selectedGlobalAssetKey && state.selectedGlobalAssetId === m.asset.id)) || null;
+        const isSel = !!selMember;
+        const ent = selMember || grp.primary;
+        const a = ent.asset;
+        const tp = C().assetThumbPathOf(a);
+
+        const slotCls = "dr-asset-slot"
+          + (grp.stackDepth === 2 ? " is-stack-2" : grp.stackDepth === 1 ? " is-stack-1" : "")
+          + (isSel ? " on" : "");
+        const slot = el("div", slotCls);
+        const card = el("div", "dr-entity-card" + (isSel ? " on" : ""));
+        cardRefs.push({ grp, ent, slot, card });
+
+        // 1. Hero 图
+        const hero = el("div", "dr-entity-hero");
+        if (tp && /\.(png|jpe?g|webp|bmp|gif|avif|svg)$/i.test(tp)) {
+          attachImageHoverName(hero, a.name || a.handle || imageBaseNameOf(tp));
+          hero.appendChild(createThumbImg(tp, { edge: 480, container: hero, fallbackText: meta.singular }));
+          hero.dataset.drPeekTrigger = "1";
+          hero.style.cursor = "pointer";
+          hero.title = `${a.name || meta.singular} · 点击右侧放大预览`;
+          hero.onclick = (ev) => {
+            ev.stopPropagation();
+            selectAssetInPlace(ent, grp);
+            peekMediaFile(tp, project, notify, { promptInfo: resolveAssetPromptInfo(a) });
+          };
+        } else if (ent.isPlaceholder) {
+          const ph = el("div", "dr-asset-placeholder");
+          ph.append(el("span", "", meta.singular), el("span", "dr-chip wa", "占位待补图"));
+          hero.appendChild(ph);
+        } else {
+          hero.appendChild(el("span", "dr-mu", `暂无${meta.singular}图`));
+        }
+        const scopeTxt = ent.scope === "global" ? "全局" : `第${ent.chapterIndex}章`;
+        hero.appendChild(el("span", "dr-asset-scope-badge", scopeTxt));
+        const trBadges = el("div", "dr-entity-tr-badges");
+        if (grp.stackCount > 1) trBadges.appendChild(el("span", "dr-stack-count is-inline", `⧉ ${grp.stackCount}`));
+        trBadges.appendChild(el("span", "dr-entity-ver-badge", `v${a.rev || 1}`));
+        hero.appendChild(trBadges);
+        card.appendChild(hero);
+
+        // 2. 多参考图缩略带
+        const refPaths = [];
+        const seenRef = new Set();
+        const pushRefPath = (p) => {
+          const s = String(p || "").trim();
+          if (s && !seenRef.has(s) && /\.(png|jpe?g|webp|bmp|gif|avif|svg)$/i.test(s)) {
+            seenRef.add(s);
+            refPaths.push(s);
+          }
+        };
+        if (Array.isArray(a.refGallery)) a.refGallery.forEach((g) => pushRefPath(g && g.path));
+        if (Array.isArray(a.refImages)) a.refImages.forEach(pushRefPath);
+        if (refPaths.length > 1) {
+          const thumbs = el("div", "dr-entity-thumbs");
+          refPaths.slice(0, 4).forEach((rp) => {
+            const matchedRef = Array.isArray(a.refGallery) ? a.refGallery.find((g) => g && g.path === rp) : null;
+            const refLabel = (matchedRef && matchedRef.label) || imageBaseNameOf(rp).replace(/\.[^.]+$/, "") || a.name || "参考图";
+            const th = el("div", "dr-entity-thumb");
+            th.dataset.drPeekTrigger = "1";
+            attachImageHoverName(th, refLabel);
+            th.title = `${refLabel} · 点击预览与查看提示词`;
+            th.appendChild(createThumbImg(rp, { edge: 160, container: th, fallbackText: "" }));
+            th.onclick = (ev) => {
+              ev.stopPropagation();
+              if (matchedRef && a.id) selectedRefByAsset.set(a.id, matchedRef.id);
+              selectAssetInPlace(ent, grp, { syncGalleryRefId: matchedRef && matchedRef.id });
+              peekMediaFile(rp, project, notify, { promptInfo: resolveAssetPromptInfo(a, matchedRef) });
+            };
+            thumbs.appendChild(th);
+          });
+          if (refPaths.length > 4) thumbs.appendChild(el("div", "dr-entity-thumb-more", `+${refPaths.length - 4}`));
+          card.appendChild(thumbs);
+        }
+
+        // 3. 标题 + @handle + 角色绑定音色
+        const body = el("div", "dr-entity-body");
+        const head = el("div", "dr-entity-head");
+        head.appendChild(el("strong", "dr-entity-name dr-ellip", grp.members.length > 1 ? grp.displayTitle : (a.name || "未命名")));
+        const hChip = el("button", "dr-entity-handle dr-mono", `@${a.handle || a.name}`);
+        hChip.type = "button";
+        hChip.title = "点击复制 @引用名";
+        hChip.onclick = (ev) => { ev.stopPropagation(); copyText(`@${a.handle || a.name}`, `已复制 @${a.handle || a.name}`, notify); };
+        head.appendChild(hChip);
+        body.appendChild(head);
+
+        if (entityKind === "character") {
+          const ap = a.audioProfile || {};
+          const vb = a.voiceBinding || {};
+          const vLabel = String(ap.voicePresetId || vb.presetId || ap.deepseekVoice || "").trim();
+          const vProv = String(ap.provider || vb.engine || "").trim();
+          if (vLabel || (vProv && vProv !== "auto")) {
+            body.appendChild(el("div", "dr-entity-voice-chip", `🎙 ${[vProv && vProv !== "auto" ? vProv : "", vLabel].filter(Boolean).join(" · ")}`));
+          }
+        }
+
+        // 4. 详细结构化设定键值
+        const specsWrap = el("div", "dr-entity-specs");
+        const specArr = Array.isArray(a.spec) ? a.spec : [];
+        const byKey = new Map(specArr.filter((s) => s && String(s.value || "").trim()).map((s) => [s.key, s]));
+        const shownKeys = new Set();
+        const rows = [];
+        meta.specOrder.forEach((k) => {
+          const it = byKey.get(k);
+          if (it) { rows.push([it.label || k, String(it.value).trim()]); shownKeys.add(k); }
+        });
+        specArr.forEach((it) => {
+          if (rows.length >= 5) return;
+          if (it && String(it.value || "").trim() && !shownKeys.has(it.key)) {
+            rows.push([it.label || it.key, String(it.value).trim()]);
+          }
+        });
+        if (rows.length) {
+          rows.slice(0, 5).forEach(([k, v]) => {
+            const rr = el("div", "dr-entity-spec-row");
+            rr.append(el("span", "dr-entity-spec-k", k), el("span", "dr-entity-spec-v", v));
+            specsWrap.appendChild(rr);
+          });
+        } else {
+          const fallbackTxt = String(a.appearancePrompt || a.description || "").trim();
+          specsWrap.appendChild(el("div", "dr-entity-spec-empty", fallbackTxt || "尚未填写详细设定，点击卡片在右侧编辑基础设定。"));
+        }
+        body.appendChild(specsWrap);
+
+        // 5. 底部：提示词品牌 chips + 参考图数 + 单行引用片段
+        const foot = el("div", "dr-entity-foot");
+        const chips = el("div", "dr-entity-chips");
+        (Array.isArray(a.promptTargets) ? a.promptTargets : []).slice(0, 3).forEach((t) => {
+          if (t && t.prompt) chips.appendChild(el("span", "dr-chip", t.label || t.targetId));
+        });
+        if (refPaths.length) chips.appendChild(el("span", "dr-chip run", `🖼 ${refPaths.length}`));
+        foot.appendChild(chips);
+        const usage = C().formatAssetUsageLine(grp.refCodes.length ? grp.refCodes : ent.refCodes, 2);
+        const refLine = el("div", "dr-asset-refs", usage.text);
+        refLine.title = usage.title;
+        foot.appendChild(refLine);
+        body.appendChild(foot);
+
+        card.appendChild(body);
+        card.onclick = () => {
+          selectAssetInPlace(ent, grp);
+        };
+        bindAssetContextMenu(card, ent, scopedCtx, { entDomain: "image", tp });
+        slot.appendChild(card);
+        grid.appendChild(slot);
+      });
+      sc.appendChild(grid);
+    }
+    left.appendChild(sc);
+
+    const activeGroup = groups.find((g) => g.members.some((m) => state.selectedGlobalAssetKey && m.key === state.selectedGlobalAssetKey))
+      || groups.find((g) => g.members.some((m) => state.selectedGlobalAssetId && m.asset.id === state.selectedGlobalAssetId))
+      || groups[0]
+      || null;
+    const selEntry = activeGroup
+      ? (activeGroup.members.find((m) => state.selectedGlobalAssetKey && m.key === state.selectedGlobalAssetKey)
+        || activeGroup.members.find((m) => state.selectedGlobalAssetId && m.asset.id === state.selectedGlobalAssetId)
+        || activeGroup.primary)
+      : null;
+    renderAssetInspectorBody(iSc, scopedCtx, activeGroup, selEntry);
+    insp.appendChild(iSc);
+    attachLibraryDetailSplit(wrap, left, insp);
+  }
+
+  function renderGlobalAssetsMain(container, ctx, fixedDomain) {
+    const { state, project, saveProject, rerender, notify } = ctx;
+    const domain = fixedDomain || state.globalAssetDomain || "audio"; // audio | video | image | all
     const scopeFilter = state.globalAssetScope || "all";
     const kindFilter = state.globalAssetKind || "all";
     const audioRoleFilter = state.globalAudioRole || "all";
@@ -3379,29 +5519,35 @@
     const groups = C().groupAssetLibraryEntries(list);
 
     const wrap = el("div");
-    wrap.style.cssText = "display:grid;grid-template-columns:minmax(0,1fr) 428px;height:100%;min-height:0;overflow:hidden;";
+    wrap.style.cssText = `display:grid;grid-template-columns:minmax(240px,1fr) 5px ${readLibDetailWidth()}px;height:100%;min-height:0;overflow:hidden;`;
     container.appendChild(wrap);
 
     const left = el("div", "dr-pn bg");
-    // 三大媒体子库切换栏
+    // 顶部操作栏（固定音频/视频库时显示精简标题，保留跨作品素材库引入/同步按钮）
     const domBar = el("div", "dr-domain-bar dr-bdb");
-    const domSeg = el("div", "dr-seg");
-    [
-      ["image", `🖼 图像素材库 (${imgCount})`],
-      ["audio", `🎧 音频素材库 (${audCount})`],
-      ["video", `🎬 视频素材库 (${vidCount})`],
-      ["all", `全部 (${allGroups.length})`],
-    ].forEach(([id, lbl]) => {
-      const b = el("button", domain === id ? "on" : "", lbl);
-      b.type = "button";
-      b.onclick = () => {
-        stopCardAudio();
-        state.globalAssetDomain = id;
-        state.globalAssetKind = "all";
-        rerender();
-      };
-      domSeg.appendChild(b);
-    });
+    if (fixedDomain === "audio" || fixedDomain === "video") {
+      const titleEl = el("span", "dr-pt", fixedDomain === "audio" ? `🎧 音频素材库 (${audCount})` : `🎬 视频素材库 (${vidCount})`);
+      domBar.appendChild(titleEl);
+    } else {
+      const domSeg = el("div", "dr-seg");
+      [
+        ["image", `🖼 图像素材库 (${imgCount})`],
+        ["audio", `🎧 音频素材库 (${audCount})`],
+        ["video", `🎬 视频素材库 (${vidCount})`],
+        ["all", `全部 (${allGroups.length})`],
+      ].forEach(([id, lbl]) => {
+        const b = el("button", domain === id ? "on" : "", lbl);
+        b.type = "button";
+        b.onclick = () => {
+          stopCardAudio();
+          state.globalAssetDomain = id;
+          state.globalAssetKind = "all";
+          rerender();
+        };
+        domSeg.appendChild(b);
+      });
+      domBar.appendChild(domSeg);
+    }
     const impLibB = el("button", "dr-btn sm", "从素材库引入");
     impLibB.id = "btnDirectorImportLib";
     impLibB.type = "button";
@@ -3428,12 +5574,12 @@
         syncLibB.textContent = "同步到素材库";
       }
     };
-    domBar.append(domSeg, el("div", "dr-spacer", ""), impLibB, syncLibB);
+    domBar.append(el("div", "dr-spacer", ""), impLibB, syncLibB);
     left.appendChild(domBar);
 
     const lPh = el("div", "dr-ph");
     const sSel = el("select", "dr-select sm");
-    [["all", "全部来源"], ["global", "全局通用"], ...(project.chapters || []).map((c) => [c.id, `第${c.index}幕 · ${c.title}`]), ["generated", "生成产物 / 预演"]].forEach(([id, lbl]) => {
+    [["all", "全部来源"], ["global", "全局通用"], ...(project.chapters || []).map((c) => [c.id, `第${c.index}章 · ${c.title}`]), ["generated", "生成产物 / 预演"]].forEach(([id, lbl]) => {
       const o = el("option", "", lbl); o.value = id; if (scopeFilter === id) o.selected = true; sSel.appendChild(o);
     });
     sSel.onchange = () => { state.globalAssetScope = sSel.value; rerender(); };
@@ -3478,7 +5624,17 @@
       vSel.onchange = () => { state.globalVideoRole = vSel.value; rerender(); };
       const addV = el("button", "dr-btn pri sm", "+ 新建视频素材");
       addV.onclick = () => createAssetInScope({ kind: "video", videoRole: videoRoleFilter !== "all" ? videoRoleFilter : "ref_clip", name: "新视频素材" });
-      lPh.append(vSel, addV);
+      const bBatchUp = el("button", "dr-btn sm cyan", "✨ 批量超分");
+      bBatchUp.id = "btnVideoLibBatchUpscale";
+      bBatchUp.type = "button";
+      bBatchUp.title = "对视频素材库中的视频批量执行超分（自动累计计数防误重复，并自动替换剪辑台对应片段）";
+      bBatchUp.onclick = () => openVideoLibBatchPostModal(ctx, "upscale", list);
+      const bBatchIp = el("button", "dr-btn sm cyan", "🎞 批量补帧");
+      bBatchIp.id = "btnVideoLibBatchInterp";
+      bBatchIp.type = "button";
+      bBatchIp.title = "对视频素材库中的视频批量执行补帧（若尚未超分将提示先超分避免后续变慢，并自动替换剪辑台对应片段）";
+      bBatchIp.onclick = () => openVideoLibBatchPostModal(ctx, "interp", list);
+      lPh.append(vSel, addV, bBatchUp, bBatchIp);
     } else {
       const kSel = el("select", "dr-select sm");
       const kindOpts = domain === "image"
@@ -3513,6 +5669,34 @@
           : "当前筛选下暂无内容，可点击「+ 新建素材」或「从素材库引入」。";
       sc.appendChild(el("div", "dr-mu", emptyTip));
     }
+    const insp = el("div", "dr-pn");
+    const iPh = el("div", "dr-ph");
+    iPh.appendChild(el("span", "dr-pt", domain === "audio" ? "音频素材详情" : domain === "video" ? "视频素材详情" : "素材详情"));
+    insp.appendChild(iPh);
+    const iSc = el("div", "dr-scroll");
+    iSc.dataset.drScroll = "gassets-detail";
+    const cardRefs = [];
+    let scopedCtx = ctx;
+    const selectAssetInPlace = (targetEnt, targetGrp) => {
+      if (!targetEnt || !targetEnt.asset) return;
+      const nextGrp = targetGrp || groups.find((g) => g.members.some((m) => m.key === targetEnt.key)) || null;
+      if (targetEnt.key === (state.selectedGlobalAssetKey || "")) return;
+      state.selectedGlobalAssetKey = targetEnt.key;
+      state.selectedGlobalAssetId = targetEnt.asset.id;
+      for (const ref of cardRefs) {
+        const matched = ref.grp === nextGrp || ref.grp.members.some((m) => m.key === targetEnt.key);
+        ref.slot.classList.toggle("on", matched);
+        ref.card.classList.toggle("on", matched);
+      }
+      iSc.innerHTML = "";
+      iSc.scrollTop = 0;
+      iSc.__syncRefGallerySel = null;
+      renderAssetInspectorBody(iSc, scopedCtx, nextGrp, targetEnt);
+    };
+    scopedCtx = Object.assign({}, ctx, {
+      onSelectEntry: (ent, grp) => selectAssetInPlace(ent, grp),
+    });
+
     const grid = el("div", "dr-asset-grid");
     groups.forEach((grp) => {
       const selMember = grp.members.find((m) => (state.selectedGlobalAssetKey && state.selectedGlobalAssetKey === m.key)
@@ -3529,8 +5713,14 @@
         slot.title = `包含 ${grp.stackCount} 项同类内容` + (grp.members.length > 1 ? `：${grp.members.map((m) => m.asset.name).slice(0, 5).join(" / ")}` : "");
       }
       const card = el("div", "dr-asset-card" + (isSel ? " on" : "") + (entDomain === "audio" ? " is-audio" : entDomain === "video" ? " is-video" : ""));
+      cardRefs.push({ grp, ent, slot, card });
       const cov = el("div", "dr-asset-cover" + (entDomain === "audio" ? " dr-audio-cover" : ""));
       const tp = C().assetThumbPathOf(a);
+      const vidVersions = (entDomain === "video" && C().collectVideoVersionsForEntry)
+        ? C().collectVideoVersionsForEntry(project, ent)
+        : [];
+      const defaultVidPath = entDomain === "video" ? ((vidVersions[0] && vidVersions[0].path) || tp) : tp;
+      const vidPeekOpts = vidVersions.length > 1 ? { versions: vidVersions } : undefined;
       const kindLabel = (C().ASSET_KINDS.find((k) => k.id === a.kind) || {}).label || a.kind;
 
       if (entDomain === "audio") {
@@ -3553,30 +5743,27 @@
         } else if (ent.isPlaceholder) {
           cov.appendChild(el("span", "dr-chip wa dr-audio-ph-chip", "待生成/导入"));
         }
-      } else if (tp && /\.(png|jpe?g|webp|bmp|gif|avif|svg|mp4|mov|webm|mkv|avi|m4v)$/i.test(tp)) {
-        cov.appendChild(createThumbImg(tp, { edge: 400, container: cov, fallbackText: kindLabel }));
+      } else if (defaultVidPath && /\.(png|jpe?g|webp|bmp|gif|avif|svg|mp4|mov|webm|mkv|avi|m4v)$/i.test(defaultVidPath)) {
+        attachImageHoverName(cov, a.name || a.handle || imageBaseNameOf(defaultVidPath));
+        cov.appendChild(createThumbImg(defaultVidPath, { edge: 400, container: cov, fallbackText: kindLabel }));
         if (entDomain === "video") {
           cov.dataset.drPeekTrigger = "1";
           cov.style.cursor = "pointer";
-          cov.title = "点击预览视频";
+          cov.title = vidVersions.length > 1 ? "点击预览（默认打开最新高清，可切换原版）" : "点击预览视频";
           const vPlayBtn = el("button", "dr-video-play-btn", "▶");
           vPlayBtn.type = "button";
           vPlayBtn.dataset.drPeekTrigger = "1";
-          vPlayBtn.title = "点击预览视频";
+          vPlayBtn.title = cov.title;
           vPlayBtn.onclick = (ev) => {
             ev.stopPropagation();
-            state.selectedGlobalAssetKey = ent.key;
-            state.selectedGlobalAssetId = a.id;
-            rerender();
-            peekMediaFile(tp, project, notify);
+            selectAssetInPlace(ent, grp);
+            peekMediaFile(defaultVidPath, project, notify, vidPeekOpts);
           };
           cov.appendChild(vPlayBtn);
           cov.onclick = (ev) => {
             ev.stopPropagation();
-            state.selectedGlobalAssetKey = ent.key;
-            state.selectedGlobalAssetId = a.id;
-            rerender();
-            peekMediaFile(tp, project, notify);
+            selectAssetInPlace(ent, grp);
+            peekMediaFile(defaultVidPath, project, notify, vidPeekOpts);
           };
         }
       } else if (ent.isPlaceholder) {
@@ -3586,7 +5773,7 @@
       } else {
         cov.textContent = kindLabel;
       }
-      const badgeTxt = ent.scope === "global" ? "全局" : ent.scope === "generated" ? `产物·${ent.shotCode || ""}` : `第${ent.chapterIndex}幕`;
+      const badgeTxt = ent.scope === "global" ? "全局" : ent.scope === "generated" ? `产物·${ent.shotCode || ""}` : `第${ent.chapterIndex}章`;
       cov.appendChild(el("span", "dr-asset-scope-badge", badgeTxt));
       if (grp.stackCount > 1) {
         const scBadge = el("span", "dr-stack-count", `⧉ ${grp.stackCount}`);
@@ -3608,225 +5795,38 @@
         el("div", "dr-mu dr-mono dr-ellip", subTxt),
         refLine,
       );
+      if (entDomain === "video") {
+        const pm = C().videoPostMetaOfEntry(ent);
+        const hdVer = vidVersions.find((v) => v && v.isLatestHd) || null;
+        const upCnt = Math.max(pm.upscaleCount || 0, (hdVer && hdVer.upscaleCount) || 0);
+        const upFac = Math.max(pm.upscaleFactor || 1, (hdVer && hdVer.upscaleFactor) || 1);
+        const ipCnt = Math.max(pm.interpCount || 0, (hdVer && hdVer.interpCount) || 0);
+        const fpsVal = Math.max(pm.fps || 0, (hdVer && hdVer.fps) || 0);
+        if (upCnt > 0 || upFac > 1 || ipCnt > 0) {
+          const pTags = el("div", "dr-vlpp-card-tags");
+          if (upCnt > 0 || upFac > 1) {
+            pTags.appendChild(el("span", "dr-nle-clip-tag is-upscale", `超分×${Math.max(1, upCnt)} (${upFac}x)`));
+          }
+          if (ipCnt > 0) {
+            pTags.appendChild(el("span", "dr-nle-clip-tag is-fps is-interp", `补帧×${ipCnt}${fpsVal > 0 ? ` (${fpsVal}fps)` : ""}`));
+          }
+          meta.appendChild(pTags);
+        }
+      }
       card.append(cov, meta);
       card.onclick = () => {
-        state.selectedGlobalAssetKey = ent.key;
-        state.selectedGlobalAssetId = a.id;
-        rerender();
+        selectAssetInPlace(ent, grp);
       };
-      if (entDomain === "video" && tp) {
-        card.addEventListener("dblclick", () => peekMediaFile(tp, project, notify));
+      if (entDomain === "video" && defaultVidPath) {
+        card.addEventListener("dblclick", () => peekMediaFile(defaultVidPath, project, notify, vidPeekOpts));
       }
-      card.addEventListener("contextmenu", (ev) => {
-        if (ent.scope === "generated") {
-          openContextMenu(ev, [
-            { header: a.name || "生成产物" },
-            a.mediaPath ? { label: "右侧预览", onClick: () => { if (typeof openFilePeek === "function") openFilePeek(a.mediaPath); } } : null,
-            (entDomain === "audio" && a.mediaPath) ? { label: "试听 / 停止", onClick: () => toggleCardAudio(a.mediaPath, null, notify) } : null,
-            ent.chapterId ? {
-              label: "跳转到所属片段",
-              onClick: () => {
-                state.chapterId = ent.chapterId;
-                if (ent.shotId) state.selectedShotId = ent.shotId;
-                state.tab = "chapter";
-                rerender();
-              },
-            } : null,
-            a.mediaPath ? { label: "在资源管理器中显示", onClick: () => revealFileInExplorer(a.mediaPath, notify) } : null,
-            a.mediaPath ? { label: "复制文件路径", onClick: () => copyText(a.mediaPath, "已复制文件路径", notify) } : null,
-          ], { anchorEl: card });
-          return;
-        }
-        const entOwnerCh = ent.chapterId ? (project.chapters || []).find((c) => c.id === ent.chapterId) : null;
-        const entIsCh = !!(ent.scope === "chapter" && entOwnerCh);
-        openContextMenu(ev, [
-          { header: a.name || "素材" },
-          {
-            label: "查看详情",
-            onClick: () => { state.selectedGlobalAssetKey = ent.key; state.selectedGlobalAssetId = a.id; rerender(); },
-          },
-          (entDomain === "audio" && tp) ? { label: "试听 / 停止", onClick: () => toggleCardAudio(tp, null, notify) } : null,
-          tp ? { label: entDomain === "audio" ? "右侧波形预览" : "预览文件", onClick: () => { if (typeof openFilePeek === "function") openFilePeek(tp); } } : null,
-          {
-            label: "重命名",
-            onClick: () => openRenameModal({
-              openModal: ctx.openModal,
-              closeModal: ctx.closeModal,
-              title: "重命名素材",
-              label: "输入新的素材名称：",
-              value: a.name || "",
-              onConfirm: (next) => {
-                const prev = a.name;
-                a.name = next;
-                if (!a.handle || a.handle === prev) a.handle = next;
-                saveProject();
-                rerender();
-                notify("已重命名素材", "ok");
-              },
-            }),
-          },
-          {
-            label: "复制 @引用名",
-            onClick: () => copyText(`@${a.handle || a.name}`, `已复制 @${a.handle || a.name}`, notify),
-          },
-          {
-            label: "复制素材",
-            onClick: () => {
-              const cp = C().clone(a);
-              cp.id = C().uid("ast");
-              cp.name = `${a.name || "素材"} 副本`;
-              cp.handle = `${(a.handle || a.name || "asset").replace(/\s+/g, "_")}_copy`;
-              delete cp.libraryRef;
-              if (entIsCh) {
-                entOwnerCh.assets.push(cp);
-                state.selectedGlobalAssetKey = entOwnerCh.id + ":" + cp.id;
-              } else {
-                project.global.assets.push(cp);
-                state.selectedGlobalAssetKey = "global:" + cp.id;
-              }
-              state.selectedGlobalAssetId = cp.id;
-              saveProject();
-              rerender();
-              notify(`已复制为「${cp.name}」`, "ok");
-            },
-          },
-          { sep: true },
-          {
-            label: entDomain === "audio" ? "导入本地音频…" : entDomain === "video" ? "导入本地视频…" : "导入本地文件…",
-            onClick: async () => {
-              const filters = entDomain === "audio"
-                ? [{ name: "Audio", extensions: ["mp3", "wav", "ogg", "flac", "aac", "m4a"] }]
-                : entDomain === "video"
-                  ? [{ name: "Video", extensions: ["mp4", "mov", "webm", "mkv", "avi", "m4v"] }]
-                  : undefined;
-              const pick = await api().directorPickFile({ title: "导入素材文件", filters });
-              if (!pick || pick.canceled || !pick.path) return;
-              const imp = await api().directorImportMedia({ projectId: project.id, srcPath: pick.path, category: entDomain === "audio" ? "audio" : (entIsCh ? "chapter_assets" : "global_assets") });
-              if (!imp || !imp.ok) { notify((imp && imp.error) || "导入失败", "err"); return; }
-              a.mediaPath = imp.path;
-              a.placeholder = false;
-              if (!Array.isArray(a.refGallery)) a.refGallery = [];
-              a.refGallery.forEach((g) => { g.isPrimary = false; });
-              a.refGallery.unshift({
-                id: C().uid("rg"),
-                label: entDomain === "audio" ? "主音频" : entDomain === "video" ? "主视频" : "主图",
-                role: entDomain === "audio" ? "master" : entDomain === "video" ? "ref_clip" : "concept",
-                path: imp.path,
-                isPrimary: true,
-              });
-              C().syncAssetRefFields(a);
-              saveProject();
-              rerender();
-              notify("素材文件已导入", "ok");
-            },
-          },
-          entDomain === "audio" ? {
-            label: "AI 生成音频",
-            onClick: async () => {
-              if (!window.MTDirectorMcp || typeof window.MTDirectorMcp.execute !== "function") { notify("导演台执行桥未就绪", "err"); return; }
-              if (ctx.saveProjectNow) await ctx.saveProjectNow();
-              notify("正在生成音频…", "ok");
-              const r = await window.MTDirectorMcp.execute("generate_asset_audio", {
-                workId: project.id,
-                chapterId: entIsCh ? entOwnerCh.id : undefined,
-                assetId: a.id,
-                data: { scope: entIsCh ? "chapter" : "global" },
-              }, { fromUi: true });
-              if (!r || !r.ok) { notify((r && r.error) || "音频生成失败", "err"); return; }
-              notify(`音频生成成功（${r.engine || "AI"}）`, "ok");
-              if (ctx.reloadCurrentWork) await ctx.reloadCurrentWork();
-            },
-          } : entDomain === "image" ? {
-            label: ent.isPlaceholder ? "AI 补充图像" : "AI 生成定妆图",
-            onClick: async () => {
-              if (!window.MTDirectorMcp || typeof window.MTDirectorMcp.execute !== "function") { notify("导演台执行桥未就绪", "err"); return; }
-              if (ctx.saveProjectNow) await ctx.saveProjectNow();
-              notify("正在生成素材参考图…", "ok");
-              const tList = Array.isArray(a.promptTargets) ? a.promptTargets : [];
-              const actT = tList.find((t) => t.targetId === a.activePromptTargetId) || tList[0] || null;
-              const r = await window.MTDirectorMcp.execute("generate_asset_image", {
-                workId: project.id,
-                chapterId: entIsCh ? entOwnerCh.id : undefined,
-                assetId: a.id,
-                data: {
-                  scope: entIsCh ? "chapter" : "global",
-                  targetId: actT ? actT.targetId : "",
-                  prompt: (actT && actT.prompt) || a.appearancePrompt || C().specToPlainText(a.spec) || a.name,
-                },
-              }, { fromUi: true });
-              if (!r || !r.ok) { notify((r && r.error) || "生成失败", "err"); return; }
-              notify("图像已生成并补全", "ok");
-              if (ctx.reloadCurrentWork) await ctx.reloadCurrentWork();
-            },
-          } : null,
-          entIsCh ? {
-            label: "提升为全局素材",
-            onClick: () => {
-              entOwnerCh.assets = (entOwnerCh.assets || []).filter((x) => x.id !== a.id);
-              project.global.assets.push(a);
-              (project.chapters || []).forEach((c) => {
-                if (!c.activatedGlobalAssetIds.includes(a.id)) c.activatedGlobalAssetIds.push(a.id);
-              });
-              state.selectedGlobalAssetKey = "global:" + a.id;
-              saveProject();
-              rerender();
-              notify("已提升为全局素材", "ok");
-            },
-          } : {
-            label: "激活到全部章节",
-            onClick: () => {
-              for (const ch of project.chapters || []) {
-                if (!ch.activatedGlobalAssetIds.includes(a.id)) ch.activatedGlobalAssetIds.push(a.id);
-              }
-              saveProject();
-              notify("已在全部章节激活 @" + (a.handle || a.name), "ok");
-            },
-          },
-          tp ? { label: "在资源管理器中显示", onClick: () => revealFileInExplorer(tp, notify) } : null,
-          { sep: true },
-          {
-            label: "删除素材",
-            danger: true,
-            onClick: () => openConfirmModal({
-              openModal: ctx.openModal,
-              closeModal: ctx.closeModal,
-              title: "删除素材",
-              message: `确定删除素材「${a.name}」吗？相关章节激活与片段引用将同步移除。`,
-              confirmLabel: "删除",
-              danger: true,
-              onConfirm: () => {
-                if (entIsCh) {
-                  entOwnerCh.assets = (entOwnerCh.assets || []).filter((x) => x.id !== a.id);
-                } else {
-                  project.global.assets = project.global.assets.filter((x) => x.id !== a.id);
-                }
-                for (const ch of project.chapters || []) {
-                  ch.activatedGlobalAssetIds = (ch.activatedGlobalAssetIds || []).filter((x) => x !== a.id);
-                  for (const sh of ch.shots || []) sh.refs = (sh.refs || []).filter((r) => r.assetId !== a.id);
-                }
-                if (state.selectedGlobalAssetKey === ent.key) state.selectedGlobalAssetKey = "";
-                if (state.selectedGlobalAssetId === a.id) state.selectedGlobalAssetId = "";
-                saveProject();
-                rerender();
-                notify("已删除素材", "ok");
-              },
-            }),
-          },
-        ], { anchorEl: card });
-      });
+      bindAssetContextMenu(card, ent, scopedCtx, { entDomain, tp });
       slot.appendChild(card);
       grid.appendChild(slot);
     });
     sc.appendChild(grid);
     left.appendChild(sc);
-    wrap.appendChild(left);
 
-    const insp = el("div", "dr-pn dr-bdl");
-    const iPh = el("div", "dr-ph");
-    iPh.appendChild(el("span", "dr-pt", domain === "audio" ? "音频素材详情" : domain === "video" ? "视频素材详情" : "素材详情"));
-    insp.appendChild(iPh);
-    const iSc = el("div", "dr-scroll");
-    iSc.dataset.drScroll = "gassets-detail";
     const activeGroup = groups.find((g) => g.members.some((m) => state.selectedGlobalAssetKey && m.key === state.selectedGlobalAssetKey))
       || groups.find((g) => g.members.some((m) => state.selectedGlobalAssetId && m.asset.id === state.selectedGlobalAssetId))
       || groups[0]
@@ -3836,371 +5836,9 @@
         || activeGroup.members.find((m) => state.selectedGlobalAssetId && m.asset.id === state.selectedGlobalAssetId)
         || activeGroup.primary)
       : null;
-    if (selEntry) {
-      state.selectedGlobalAssetKey = selEntry.key;
-      state.selectedGlobalAssetId = selEntry.asset.id;
-    }
-    if (activeGroup && activeGroup.members.length > 1) {
-      const sBar = el("div", "dr-stack-bar");
-      const sHd = el("div", "dr-row dr-between");
-      sHd.append(
-        el("span", "dr-lbl", `${activeGroup.isGenGroup ? "同片段版本" : "同类合并"} (${activeGroup.members.length})`),
-        el("span", "dr-mu", "点击切换"),
-      );
-      const chips = el("div", "dr-stack-chips");
-      activeGroup.members.forEach((m) => {
-        const isCur = selEntry && m.key === selEntry.key;
-        const shortLbl = activeGroup.isGenGroup
-          ? (m.genSubType === "take"
-            ? `${m.takeSuffix || "1#"}${m.isSelectedTake ? " ✓" : ""}`
-            : m.genSubType === "start_frame"
-              ? "首帧"
-              : m.genSubType === "previz"
-                ? "3D白模"
-                : m.genSubType === "dialogue"
-                  ? "对白"
-                  : m.asset.name)
-          : (m.scope === "global" ? `${m.asset.name}·全` : `${m.asset.name}·第${m.chapterIndex}幕`);
-        const cb = el("button", "dr-stack-chip" + (isCur ? " on" : "") + (m.isSelectedTake ? " is-adopted" : ""), shortLbl);
-        cb.type = "button";
-        cb.title = m.asset.name + (m.isSelectedTake ? "（当前已采用）" : "");
-        cb.onclick = () => {
-          state.selectedGlobalAssetKey = m.key;
-          state.selectedGlobalAssetId = m.asset.id;
-          rerender();
-        };
-        if (m.scope === "generated" && m.asset.mediaPath) {
-          cb.addEventListener("contextmenu", (ev) => {
-            openContextMenu(ev, [
-              { header: m.asset.name },
-              { label: "右侧预览", onClick: () => peekMediaFile(m.asset.mediaPath, project, notify) },
-              (m.takeId && m.shotId && !m.isSelectedTake) ? {
-                label: "设为该片段采用 Take",
-                onClick: () => {
-                  const chHit = (project.chapters || []).find((c) => c.id === m.chapterId);
-                  const shHit = chHit && (chHit.shots || []).find((s) => s.id === m.shotId);
-                  if (!shHit) return;
-                  shHit.selectedTakeId = m.takeId;
-                  (shHit.takes || []).forEach((t) => { if (t) t.status = t.id === m.takeId ? "selected" : "candidate"; });
-                  saveProject();
-                  rerender();
-                  notify(`已采用 ${shHit.code} · Take ${m.takeSuffix || "1#"}`, "ok");
-                },
-              } : null,
-              { label: "在资源管理器中显示", onClick: () => revealFileInExplorer(m.asset.mediaPath, notify) },
-            ], { anchorEl: cb });
-          });
-        }
-        chips.appendChild(cb);
-      });
-      sBar.append(sHd, chips);
-      iSc.appendChild(sBar);
-    }
-    const ast = selEntry ? selEntry.asset : null;
-    const ownerCh = selEntry && selEntry.chapterId ? (project.chapters || []).find((c) => c.id === selEntry.chapterId) : null;
-    const isChapterAsset = !!(selEntry && selEntry.scope === "chapter" && ownerCh);
-    const isGenerated = !!(selEntry && selEntry.scope === "generated");
-    if (!ast) {
-      iSc.appendChild(el("div", "dr-mu", "选择左侧素材或产物以查看详情。"));
-    } else if (isGenerated) {
-      const usage = C().formatAssetUsageLine(selEntry.refCodes, 6);
-      const genDom = selEntry.mediaDomain || C().mediaDomainOfAsset(ast);
-      iSc.append(
-        el("div", "dr-row", "").appendChild(el("span", "dr-chip run", `生成产物 · 第${selEntry.chapterIndex}幕`)).parentNode,
-        el("div", "dr-lbl", ast.name),
-        el("div", "dr-mu", ast.description || "片段生成结果或 3D 白模产物"),
-        el("div", "dr-mu dr-mono", usage.title),
-      );
-      if (ast.mediaPath) {
-        if (genDom === "audio") {
-          const aud = document.createElement("audio");
-          aud.controls = true; aud.className = "dr-audio-player"; aud.style.marginTop = "10px";
-          aud.src = mediaUrlOf(ast.mediaPath);
-          iSc.appendChild(aud);
-        } else if (genDom === "video") {
-          const vCard = el("div", "dr-audio-player-card");
-          vCard.style.marginTop = "10px";
-          const vid = document.createElement("video");
-          vid.controls = true;
-          vid.preload = "metadata";
-          vid.playsInline = true;
-          vid.poster = thumbUrlOf(ast.mediaPath, 480);
-          vid.style.cssText = "width:100%;max-height:220px;border-radius:6px;background:#000;";
-          vid.src = mediaUrlOf(ast.mediaPath);
-          vCard.appendChild(vid);
-          iSc.appendChild(vCard);
-        } else {
-          const pv = el("div", "dr-asset-cover");
-          pv.dataset.drPeekTrigger = "1";
-          pv.style.marginTop = "10px";
-          pv.style.height = "190px";
-          pv.style.cursor = "pointer";
-          pv.appendChild(createThumbImg(ast.mediaPath, { edge: 480, container: pv, fallbackText: ast.kind }));
-          pv.onclick = () => peekMediaFile(ast.mediaPath, project, notify);
-          iSc.appendChild(pv);
-        }
-        const openB = el("button", "dr-btn sm pri", genDom === "audio" ? "右侧波形预览" : genDom === "video" ? "右侧大图预览" : "右侧预览");
-        openB.type = "button";
-        openB.dataset.drPeekTrigger = "1";
-        openB.style.marginTop = "8px";
-        openB.onclick = () => peekMediaFile(ast.mediaPath, project, notify);
-        iSc.appendChild(openB);
-      }
-    } else {
-      const astDomain = C().mediaDomainOfAsset(ast);
-      if (!Array.isArray(ast.spec)) {
-        ast.spec = C().createDefaultSpecForAsset(ast.kind, null, ast.appearancePrompt || ast.description, ast.kind === "audio" ? C().audioRoleOfAsset(ast) : "");
-      }
-      if (!Array.isArray(ast.promptTargets)) ast.promptTargets = [];
-
-      const scopeRow = el("div", "dr-row dr-between");
-      scopeRow.style.marginBottom = "8px";
-      const sChips = el("div", "dr-row");
-      sChips.appendChild(el("span", isChapterAsset ? "dr-chip run" : "dr-chip ok", isChapterAsset ? `第${selEntry.chapterIndex}幕 · ${selEntry.chapterTitle}` : "全局通用"));
-      if (selEntry.isPlaceholder) sChips.appendChild(el("span", "dr-chip wa", astDomain === "audio" ? "待生成/导入" : astDomain === "video" ? "占位待补视频" : "占位待补图"));
-      if (ast.libraryRef && ast.libraryRef.rel) {
-        const lc = el("span", "dr-chip", "已同步库");
-        lc.title = ast.libraryRef.rel;
-        sChips.appendChild(lc);
-      }
-      scopeRow.appendChild(sChips);
-      if (isChapterAsset) {
-        const promoteB = el("button", "dr-btn xs cyan", "提升为全局");
-        promoteB.onclick = () => {
-          ownerCh.assets = (ownerCh.assets || []).filter((x) => x.id !== ast.id);
-          project.global.assets.push(ast);
-          (project.chapters || []).forEach((c) => {
-            if (!c.activatedGlobalAssetIds.includes(ast.id)) c.activatedGlobalAssetIds.push(ast.id);
-          });
-          state.selectedGlobalAssetKey = "global:" + ast.id;
-          saveProject();
-          rerender();
-          notify("已提升为全局素材", "ok");
-        };
-        scopeRow.appendChild(promoteB);
-      }
-      iSc.appendChild(scopeRow);
-
-      const kv = el("div", "dr-kv");
-      kv.style.marginBottom = "10px";
-      kv.appendChild(el("span", "dr-mu", "名称"));
-      const nm = el("input", "dr-input sm"); nm.value = ast.name || "";
-      nm.onchange = () => { ast.name = nm.value.trim() || ast.name; if (!ast.handle) ast.handle = ast.name; saveProject(); rerender(); };
-      kv.appendChild(nm);
-
-      kv.appendChild(el("span", "dr-mu", "@引用名"));
-      const hd = el("input", "dr-input sm dr-mono"); hd.value = ast.handle || ast.name || "";
-      hd.onchange = () => { ast.handle = hd.value.replace(/^@+/, "").trim() || ast.name; saveProject(); rerender(); };
-      kv.appendChild(hd);
-
-      kv.appendChild(el("span", "dr-mu", "类型"));
-      const kd = el("select", "dr-select sm");
-      C().ASSET_KINDS.forEach((k) => { const o = el("option", "", k.label); o.value = k.id; if (ast.kind === k.id) o.selected = true; kd.appendChild(o); });
-      kd.onchange = () => {
-        ast.kind = kd.value;
-        if (ast.kind === "audio" && !ast.audioProfile) ast.audioProfile = C().createDefaultAudioProfile({ role: "voice" }, ast.voiceBinding);
-        if (state.globalAssetDomain !== "all") state.globalAssetDomain = C().mediaDomainOfAsset(ast);
-        saveProject();
-        rerender();
-      };
-      kv.appendChild(kd);
-
-      const usage = C().formatAssetUsageLine(selEntry.refCodes, 8);
-      kv.appendChild(el("span", "dr-mu", "引用片段"));
-      const uVal = el("span", "dr-mu dr-mono dr-ellip", usage.text);
-      uVal.title = usage.title;
-      kv.appendChild(uVal);
-      iSc.appendChild(kv);
-
-      if (astDomain === "audio") {
-        renderAudioAssetInspector({ ast, selEntry, ownerCh, isChapterAsset, ctx, iSc });
-      } else if (astDomain === "video") {
-        renderVideoAssetInspector({ ast, ownerCh, isChapterAsset, ctx, iSc });
-      } else {
-        // 同实体多参考图画廊（概念图 / 三视图 / Logo修正 / 人脸参考等）
-        iSc.appendChild(renderAssetRefGallery({
-          asset: ast,
-          project,
-          saveProject,
-          rerender,
-          notify,
-          openModal: ctx.openModal,
-          closeModal: ctx.closeModal,
-        }));
-
-        // 基础设定表单
-        const l1 = el("div", "dr-layer-card");
-        const l1Hd = el("div", "dr-layer-hd");
-        l1Hd.append(el("span", "dr-layer-badge", "基础设定"), el("span", "dr-mu", "可自由增删键值"));
-        l1.appendChild(l1Hd);
-        l1.appendChild(renderSpecForm({
-          spec: ast.spec,
-          addPlaceholder: "字段值（如：银色短发 / 左肩徽章）",
-          onChange: (nextSpec, flush, needRender) => {
-            ast.spec = nextSpec;
-            const plain = C().specToPlainText(nextSpec);
-            if (plain) { ast.appearancePrompt = plain; ast.description = plain; }
-            saveProject(!flush);
-            if (needRender) rerender();
-          },
-        }));
-        iSc.appendChild(l1);
-
-        // 按模型品牌划分的提示词（同类型共用）
-        const l2 = el("div", "dr-layer-card");
-        const l2Hd = el("div", "dr-layer-hd");
-        l2Hd.append(el("span", "dr-layer-badge l2", "模型提示词（按品牌）"), el("span", "dr-mu", "按品牌区分 · 同类型共用"));
-        l2.appendChild(l2Hd);
-        const activeTarget = ast.promptTargets.find((t) => t.targetId === ast.activePromptTargetId) || ast.promptTargets[0] || null;
-        if (activeTarget) ast.activePromptTargetId = activeTarget.targetId;
-        l2.appendChild(renderPromptTargetsBar({
-          targets: ast.promptTargets,
-          catalog: C().IMAGE_PROMPT_TARGETS,
-          activeTargetId: ast.activePromptTargetId,
-          entityLabel: "生图模型",
-          notify,
-          openModal: ctx.openModal,
-          closeModal: ctx.closeModal,
-          onSelect: (tid) => { ast.activePromptTargetId = tid; saveProject(true); rerender(); },
-          onRename: (t, nextLabel) => { t.label = nextLabel; t.updatedAt = C().nowIso(); saveProject(); rerender(); notify("已重命名模型", "ok"); },
-          onAdd: ({ targetId, label, category }) => {
-            let hit = ast.promptTargets.find((t) => t.targetId === targetId);
-            if (!hit) {
-              hit = { id: "pt_" + targetId + "_" + Date.now().toString(36).slice(-3), targetId, label, category, prompt: "", negativePrompt: "", params: "", source: "manual", updatedAt: C().nowIso() };
-              ast.promptTargets.push(hit);
-            }
-            ast.activePromptTargetId = hit.targetId;
-            saveProject();
-            rerender();
-          },
-          onDelete: (t) => {
-            ast.promptTargets = ast.promptTargets.filter((x) => x.targetId !== t.targetId);
-            ast.activePromptTargetId = (ast.promptTargets[0] && ast.promptTargets[0].targetId) || "";
-            saveProject();
-            rerender();
-          },
-          onLocalAgent: (t) => {
-            const msg = C().buildTargetPromptMcpPrompt({ entityType: "global_asset", work: project, asset: ast, target: t });
-            if (typeof agentSessionSend === "function") { agentSessionSend(msg); notify(`已派发给本地 Agent 生成 ${t.label} 提示词`, "ok"); }
-            else showMcpPromptPopover({ title: `${t.label} MCP 指令`, text: msg, badge: "未检测到活跃本地会话 · 已自动复制", notify });
-          },
-          onMcpGenerate: (t) => {
-            const msg = C().buildTargetPromptMcpPrompt({ entityType: "global_asset", work: project, asset: ast, target: t });
-            showMcpPromptPopover({ title: `${t.label} · MCP 提示词`, text: msg, notify });
-          },
-        }));
-
-        if (!activeTarget) {
-          l2.appendChild(el("div", "dr-mu", "点击「+ 添加生图模型」创建 Midjourney / GPT Image / FLUX / 自定义提示词。"));
-        } else {
-          const pta = el("textarea", "dr-textarea dr-mono");
-          pta.rows = 5;
-          pta.value = activeTarget.prompt || "";
-          pta.placeholder = `输入针对 ${activeTarget.label} 的提示词…`;
-          pta.oninput = () => { activeTarget.prompt = pta.value; activeTarget.source = "manual"; activeTarget.updatedAt = C().nowIso(); saveProject(true); };
-          const nta = createAutoTextarea("dr-textarea sm dr-auto-ta", {
-            rows: 2,
-            value: activeTarget.negativePrompt || "",
-            placeholder: "反向提示词（可选）",
-          });
-          nta.oninput = () => { activeTarget.negativePrompt = nta.value; saveProject(true); };
-          const parInp = createAutoTextarea("dr-textarea sm dr-mono dr-auto-ta", {
-            rows: 2,
-            value: activeTarget.params || "",
-            placeholder: "模型参数（如 --ar 16:9 --v 6.1）",
-          });
-          parInp.oninput = () => { activeTarget.params = parInp.value; saveProject(true); };
-          l2.append(pta, nta, parInp);
-        }
-        iSc.appendChild(l2);
-      }
-
-      const actRow = el("div", "dr-row");
-      actRow.style.marginTop = "6px";
-      const impF = el("button", "dr-btn sm", astDomain === "audio" ? "导入本地音频" : astDomain === "video" ? "导入本地视频" : "导入本地文件");
-      impF.onclick = async () => {
-        const filters = astDomain === "audio"
-          ? [{ name: "Audio", extensions: ["mp3", "wav", "ogg", "flac", "aac", "m4a"] }]
-          : astDomain === "video"
-            ? [{ name: "Video", extensions: ["mp4", "mov", "webm", "mkv", "avi", "m4v"] }]
-            : undefined;
-        const pick = await api().directorPickFile({ title: "导入素材文件", filters });
-        if (!pick || pick.canceled || !pick.path) return;
-        const imp = await api().directorImportMedia({ projectId: project.id, srcPath: pick.path, category: astDomain === "audio" ? "audio" : (isChapterAsset ? "chapter_assets" : "global_assets") });
-        if (!imp.ok) { notify(imp.error, "err"); return; }
-        ast.mediaPath = imp.path;
-        ast.placeholder = false;
-        if (!Array.isArray(ast.refGallery)) ast.refGallery = [];
-        ast.refGallery.forEach((g) => { g.isPrimary = false; });
-        ast.refGallery.unshift({
-          id: C().uid("rg"),
-          label: astDomain === "audio" ? "主音频" : astDomain === "video" ? "主视频" : "主图",
-          role: astDomain === "audio" ? "master" : astDomain === "video" ? "ref_clip" : "concept",
-          path: imp.path,
-          isPrimary: true,
-        });
-        C().syncAssetRefFields(ast);
-        saveProject();
-        notify("素材文件已导入", "ok");
-        rerender();
-      };
-      actRow.appendChild(impF);
-      if (astDomain === "image") {
-        const aiGen = el("button", "dr-btn cyan sm", selEntry.isPlaceholder ? "AI 补充图像" : "AI 生成定妆图");
-        aiGen.onclick = async () => {
-          if (!window.MTDirectorMcp || typeof window.MTDirectorMcp.execute !== "function") { notify("导演台执行桥未就绪", "err"); return; }
-          await ctx.saveProjectNow();
-          notify("正在生成素材参考图…", "ok");
-          const targets = Array.isArray(ast.promptTargets) ? ast.promptTargets : [];
-          const activeTarget = targets.find((t) => t.targetId === ast.activePromptTargetId) || targets[0] || null;
-          const r = await window.MTDirectorMcp.execute("generate_asset_image", {
-            workId: project.id,
-            chapterId: isChapterAsset ? ownerCh.id : undefined,
-            assetId: ast.id,
-            data: {
-              scope: isChapterAsset ? "chapter" : "global",
-              targetId: activeTarget ? activeTarget.targetId : "",
-              prompt: (activeTarget && activeTarget.prompt) || ast.appearancePrompt || C().specToPlainText(ast.spec) || ast.name,
-            },
-          }, { fromUi: true });
-          if (!r || !r.ok) { notify((r && r.error) || "生成失败", "err"); return; }
-          notify("图像已生成并补全", "ok");
-          await ctx.reloadCurrentWork();
-        };
-        actRow.appendChild(aiGen);
-      }
-      if (!isChapterAsset) {
-        const actAll = el("button", "dr-btn sm", "激活到全部章节");
-        actAll.onclick = () => {
-          for (const ch of project.chapters || []) {
-            if (!ch.activatedGlobalAssetIds.includes(ast.id)) ch.activatedGlobalAssetIds.push(ast.id);
-          }
-          saveProject();
-          notify("已在全部章节激活 @" + (ast.handle || ast.name), "ok");
-        };
-        actRow.appendChild(actAll);
-      }
-      const delB = el("button", "dr-btn sm bad", "删除");
-      delB.onclick = () => {
-        if (isChapterAsset && ownerCh) {
-          ownerCh.assets = (ownerCh.assets || []).filter((x) => x.id !== ast.id);
-        } else {
-          project.global.assets = project.global.assets.filter((x) => x.id !== ast.id);
-        }
-        for (const ch of project.chapters || []) {
-          ch.activatedGlobalAssetIds = (ch.activatedGlobalAssetIds || []).filter((x) => x !== ast.id);
-          for (const sh of ch.shots || []) sh.refs = (sh.refs || []).filter((r) => r.assetId !== ast.id);
-        }
-        state.selectedGlobalAssetKey = "";
-        state.selectedGlobalAssetId = "";
-        saveProject();
-        rerender();
-      };
-      actRow.appendChild(delB);
-      iSc.appendChild(actRow);
-    }
+    renderAssetInspectorBody(iSc, scopedCtx, activeGroup, selEntry);
     insp.appendChild(iSc);
-    wrap.appendChild(insp);
+    attachLibraryDetailSplit(wrap, left, insp);
   }
 
   /* ── 1D. 作品基础设置与文件投影 ─────────────────────────────────────────── */
@@ -4244,6 +5882,25 @@
     ["480p", "720p", "1080p"].forEach((r) => { const o = el("option", "", r); o.value = r; if ((project.look.resolution || "720p").toLowerCase() === r) o.selected = true; res.appendChild(o); });
     res.onchange = () => { project.look.resolution = res.value; saveProject(); };
     kv.appendChild(res);
+
+    kv.appendChild(el("span", "dr-mu", "默认目标视频模型"));
+    const tbWrap = el("div", "dr-row");
+    const tbSel = el("select", "dr-select");
+    const curTb = C().resolveWorkTargetVideoBrand(project);
+    const tbEmpty = el("option", "", "未指定（按片段自选）");
+    tbEmpty.value = "";
+    tbSel.appendChild(tbEmpty);
+    (C().SHOT_PROMPT_TARGETS || [])
+      .filter((t) => t && t.category === "video" && t.id !== "custom")
+      .forEach((t) => {
+        const o = el("option", "", t.label);
+        o.value = t.id;
+        if (curTb === t.id) o.selected = true;
+        tbSel.appendChild(o);
+      });
+    tbSel.onchange = () => { project.look.defaultVideoBrand = tbSel.value; saveProject(); };
+    tbWrap.append(tbSel, el("span", "dr-mu", "片段默认按该品牌匹配提示词，同一片段仍可绑定多个品牌"));
+    kv.appendChild(tbWrap);
 
     kv.appendChild(el("span", "dr-mu", "工作目录镜像"));
     const wsRow = el("div", "dr-row-nw");
@@ -4310,23 +5967,33 @@
       notify(r.ok ? `已创建画布「${r.name}」(${r.nodeCount} 节点)` : r.error, r.ok ? "ok" : "err");
     };
     const scanBtn = el("button", "dr-btn sm", "采集当前画布素材入全局");
-    scanBtn.onclick = () => {
+    scanBtn.onclick = async () => {
       const items = E().scanCurrentCanvasMedia();
       if (!items.length) { notify("当前画布暂无可采集媒体节点", "warn"); return; }
       let add = 0;
-      items.forEach((it) => {
-        if (!it.path || project.global.assets.some((a) => a.mediaPath === it.path)) return;
+      for (const it of items) {
+        if (!it.path) continue;
+        const cat = it.mediaType === "audio" ? "audio" : it.mediaType === "video" ? "video" : "global_assets";
+        const imp = await api().directorImportMedia({
+          projectId: project.id,
+          srcPath: it.path,
+          category: cat,
+          assetKind: it.mediaType || "other",
+          assetName: it.title || "canvas_asset",
+        });
+        if (!imp || !imp.ok || !imp.path) continue;
+        if (project.global.assets.some((a) => a.mediaPath === imp.path)) continue;
         project.global.assets.push(C().createDefaultAsset({
           kind: it.mediaType === "video" ? "video" : it.mediaType === "audio" ? "audio" : "image",
           name: it.title || "画布素材",
-          mediaPath: it.path,
+          mediaPath: imp.path,
           description: it.prompt || "",
-          turnaround: it.mediaType === "image" ? { front: it.path, side: "", back: "" } : { front: "", side: "", back: "" },
+          turnaround: it.mediaType === "image" ? { front: imp.path, side: "", back: "" } : { front: "", side: "", back: "" },
         }));
         add++;
-      });
+      }
       ctx.saveProject();
-      notify(`已采集 ${add} 项素材到作品全局库`, "ok");
+      notify(`已独立复制并采集 ${add} 项素材到作品全局库`, "ok");
       rerender();
     };
     const mfBtn = el("button", "dr-btn sm", "同步 Manifest");
@@ -4436,38 +6103,115 @@
       if (!pick || pick.canceled) return;
       const paths = Array.isArray(pick.paths) && pick.paths.length ? pick.paths : pick.path ? [pick.path] : [];
       if (!paths.length) return;
+      const isChAsset = !!(project && Array.isArray(project.chapters) && project.chapters.some((c) => Array.isArray(c.assets) && c.assets.some((a) => a && a.id === asset.id)));
+      const impCat = isChAsset ? "chapter_assets" : "global_assets";
+      const ownerChRef = isChAsset && project && Array.isArray(project.chapters)
+        ? project.chapters.find((c) => Array.isArray(c.assets) && c.assets.some((a) => a && a.id === asset.id))
+        : null;
+      let added = 0;
       for (const fp of paths) {
-        const norm = String(fp).replace(/\\/g, "/").toLowerCase();
+        const imp = await api().directorImportMedia({
+          projectId: project.id,
+          srcPath: fp,
+          category: impCat,
+          assetKind: asset.kind || "other",
+          assetName: asset.handle || asset.name || "",
+          chapterIndex: ownerChRef ? (Number(ownerChRef.index) || 1) : 0,
+          isChapter: isChAsset,
+        });
+        if (!imp || !imp.ok || !imp.path) {
+          notify((imp && imp.error) || "导入参考图失败", "err");
+          continue;
+        }
+        const savedPath = imp.path;
+        const norm = String(savedPath).replace(/\\/g, "/").toLowerCase();
         if (asset.refGallery.some((x) => x.path.replace(/\\/g, "/").toLowerCase() === norm)) continue;
         asset.refGallery.push({
           id: "rg_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 5),
           label: fp.split(/[\\/]/).pop().replace(/\.[^.]+$/, ""),
           role: "ref",
-          path: fp,
+          path: savedPath,
           isPrimary: asset.refGallery.length === 0,
         });
+        added++;
       }
+      if (!added) return;
+      asset.placeholder = false;
       C().syncAssetRefFields(asset);
       saveProject();
       rerender();
-      notify(`已添加 ${paths.length} 张参考图`, "ok");
+      notify(`已复制并添加 ${added} 张参考图`, "ok");
     };
     hd.append(lt, addB);
     card.appendChild(hd);
 
     if (!asset.refGallery.length) {
       card.appendChild(el("div", "dr-mu", "暂无参考图，可添加概念图、三视图、Logo 修正图或人脸参考图。"));
+      const fallbackInfo = resolveAssetPromptInfo(asset, null, { includeBaseSpec: false });
+      if (fallbackInfo && fallbackInfo.prompt) {
+        const fbBox = el("div", "dr-rg-prompt-box");
+        const fbHd = el("div", "dr-rg-prompt-hd");
+        const fbLt = el("div", "dr-rg-prompt-lt");
+        const fbTitle = el("span", "dr-rg-prompt-title", "提示词");
+        fbLt.append(fbTitle);
+        const fbBrand = resolveImageBrandLabel(fallbackInfo.brand || fallbackInfo.model || "");
+        const fbChip = el("span", fbBrand ? "dr-chip dr-rg-brand" : "dr-chip", fbBrand || "未标注品牌");
+        fbChip.title = fallbackInfo.model ? `来源：${fallbackInfo.source} · ${fallbackInfo.model}` : `来源：${fallbackInfo.source}`;
+        fbLt.appendChild(fbChip);
+        const fbRt = el("div", "dr-rg-prompt-rt");
+        const fbCopy = el("button", "dr-btn xs", "复制提示词");
+        fbCopy.type = "button";
+        fbCopy.onclick = () => copyText(fallbackInfo.prompt, "已复制提示词", notify);
+        fbRt.appendChild(fbCopy);
+        fbHd.append(fbLt, fbRt);
+        fbBox.appendChild(fbHd);
+        fbBox.appendChild(el("div", "dr-rg-prompt-text dr-mono", fallbackInfo.prompt));
+        if (fallbackInfo.negativePrompt) fbBox.appendChild(el("div", "dr-mu dr-mono", `反向：${fallbackInfo.negativePrompt}`));
+        if (fallbackInfo.params) fbBox.appendChild(el("div", "dr-mu dr-mono", `参数：${fallbackInfo.params}`));
+        card.appendChild(fbBox);
+      }
       return card;
     }
 
+    const assetKey = asset.id || asset.handle || asset.name || "";
+    const curSelId = selectedRefByAsset.get(assetKey) || "";
+    const initialSelRef = asset.refGallery.find((x) => x.id === curSelId)
+      || asset.refGallery.find((x) => x.isPrimary)
+      || asset.refGallery[0];
+    let activeRefId = initialSelRef ? initialSelRef.id : "";
+    if (initialSelRef && assetKey) selectedRefByAsset.set(assetKey, initialSelRef.id);
+
     const grid = el("div", "dr-ref-gallery");
+    const itemEls = new Map();
+    const promptHost = el("div", "dr-col-xs");
+    let renderPromptHost = () => {};
+    const selectRefInPlace = (targetItem) => {
+      if (!targetItem) return;
+      if (targetItem.id === activeRefId) return;
+      activeRefId = targetItem.id;
+      if (assetKey) selectedRefByAsset.set(assetKey, targetItem.id);
+      for (const [id, node] of itemEls.entries()) {
+        node.classList.toggle("is-selected", id === targetItem.id);
+      }
+      renderPromptHost(targetItem);
+    };
+
     asset.refGallery.forEach((item) => {
-      const it = el("div", "dr-rg-item" + (item.isPrimary ? " is-primary" : ""));
+      const refName = String(item.label || "").trim() || imageBaseNameOf(item.path).replace(/\.[^.]+$/, "") || "参考图";
+      const isSelected = !!(initialSelRef && initialSelRef.id === item.id);
+      const it = el("div", "dr-rg-item" + (item.isPrimary ? " is-primary" : "") + (isSelected ? " is-selected" : ""));
+      itemEls.set(item.id, it);
+      it.onclick = () => {
+        selectRefInPlace(item);
+      };
       const th = el("div", "dr-rg-thumb");
-      th.title = item.path;
+      attachImageHoverName(th, refName);
+      th.title = `${refName} · 点击放大预览与查看提示词`;
       th.appendChild(createThumbImg(item.path, { edge: 320, container: th, fallbackText: item.label || "图" }));
-      th.onclick = () => {
-        if (typeof openFilePeek === "function") openFilePeek(item.path);
+      th.onclick = (ev) => {
+        ev.stopPropagation();
+        selectRefInPlace(item);
+        if (typeof openFilePeek === "function") openFilePeek(item.path, { promptInfo: resolveAssetPromptInfo(asset, item) });
         else if (typeof showToast === "function") showToast(item.path);
       };
 
@@ -4480,12 +6224,14 @@
         if (item.role === rl.id) o.selected = true;
         rSel.appendChild(o);
       });
+      rSel.onclick = (ev) => ev.stopPropagation();
       rSel.onchange = () => { item.role = rSel.value; C().syncAssetRefFields(asset); saveProject(); };
 
       const btnR = el("div", "dr-row dr-between");
       const pBtn = el("button", "dr-btn xs" + (item.isPrimary ? " pri" : ""), item.isPrimary ? "主图" : "设主图");
       pBtn.style.cssText = "height:18px;font-size:9.5px;padding:0 4px;";
-      pBtn.onclick = () => {
+      pBtn.onclick = (ev) => {
+        ev.stopPropagation();
         asset.refGallery.forEach((g) => { g.isPrimary = g.id === item.id; });
         C().syncAssetRefFields(asset);
         saveProject();
@@ -4508,11 +6254,32 @@
         saveProject();
         rerender();
       };
-      rmBtn.onclick = rmItem;
+      rmBtn.onclick = (ev) => { ev.stopPropagation(); rmItem(); };
+      const refTok = (typeof C().formatAssetRefToken === "function")
+        ? C().formatAssetRefToken(asset, item)
+        : `@${asset.handle || asset.name}`;
       it.addEventListener("contextmenu", (ev) => {
         openContextMenu(ev, [
-          { header: item.label || "参考图" },
-          { label: "预览图片", onClick: () => { if (typeof openFilePeek === "function") openFilePeek(item.path); } },
+          { header: refName },
+          { label: "预览图片与提示词", onClick: () => { if (typeof openFilePeek === "function") openFilePeek(item.path, { promptInfo: resolveAssetPromptInfo(asset, item) }); } },
+          { label: `复制 @引用（${refTok}）`, onClick: () => copyText(refTok, `已复制 ${refTok}`, notify) },
+          typeof openModal === "function" ? {
+            label: "设置 @子引用别名（handle）",
+            onClick: () => openRenameModal({
+              openModal,
+              closeModal,
+              title: "设置子参考图 @引用别名",
+              label: `用于唯一标识该图（如 he → @${asset.handle || asset.name}/he）：`,
+              value: String(item.handle || ""),
+              onConfirm: (next) => {
+                item.handle = String(next || "").trim().replace(/^@+/, "");
+                C().syncAssetRefFields(asset);
+                saveProject();
+                rerender();
+                notify("已更新子参考图 @别名", "ok");
+              },
+            }),
+          } : null,
           typeof openModal === "function" ? {
             label: "重命名标签",
             onClick: () => openRenameModal({
@@ -4520,7 +6287,7 @@
               closeModal,
               title: "重命名参考图标签",
               label: "输入新的标签名：",
-              value: item.label || "",
+              value: refName,
               onConfirm: (next) => { item.label = next; C().syncAssetRefFields(asset); saveProject(); rerender(); notify("已重命名参考图", "ok"); },
             }),
           } : null,
@@ -4538,16 +6305,207 @@
           { label: "移除参考图", danger: true, onClick: rmItem },
         ], { anchorEl: it });
       });
+      const nmEl = el("div", "dr-rg-name", refName);
+      nmEl.title = `${refName}（双击重命名）`;
+      if (typeof openModal === "function") {
+        nmEl.ondblclick = (ev) => {
+          ev.stopPropagation();
+          openRenameModal({
+            openModal,
+            closeModal,
+            title: "重命名参考图标签",
+            label: "输入新的标签名：",
+            value: refName,
+            onConfirm: (next) => { item.label = next; C().syncAssetRefFields(asset); saveProject(); rerender(); notify("已重命名参考图", "ok"); },
+          });
+        };
+      }
+      const handleEl = el("div", "dr-rg-handle", refTok);
+      handleEl.title = `唯一 @引用字段：${refTok}\n点击复制，右键可设置简短别名`;
+      handleEl.onclick = (ev) => {
+        ev.stopPropagation();
+        copyText(refTok, `已复制 ${refTok}`, notify);
+      };
       btnR.append(pBtn, rmBtn);
-      meta.append(rSel, btnR);
+      meta.append(nmEl, handleEl, rSel, btnR);
       it.append(th, meta);
       grid.appendChild(it);
     });
     card.appendChild(grid);
+
+    // 选中参考图的提示词调取栏（优先参考图记录 → 内嵌 PNG/侧车元数据 → 资产模型提示词），直接标注品牌
+    renderPromptHost = (selRef) => {
+      promptHost.innerHTML = "";
+      if (!selRef) return;
+      const selName = String(selRef.label || "").trim() || imageBaseNameOf(selRef.path).replace(/\.[^.]+$/, "") || "参考图";
+      const pBox = el("div", "dr-rg-prompt-box");
+      const pHd = el("div", "dr-rg-prompt-hd");
+      const pLt = el("div", "dr-rg-prompt-lt");
+      const pTitle = el("span", "dr-rg-prompt-title", `选中：${selName}`);
+      pTitle.title = selName;
+      pLt.append(pTitle);
+      const brandChip = el("span", "dr-chip", "检测中…");
+      pLt.appendChild(brandChip);
+      const pRt = el("div", "dr-rg-prompt-rt");
+      const isEditing = editingRefPromptIds.has(selRef.id);
+      const editBtn = el("button", "dr-btn xs", isEditing ? "完成" : "编辑");
+      editBtn.type = "button";
+      editBtn.onclick = () => {
+        if (isEditing) {
+          editingRefPromptIds.delete(selRef.id);
+          C().syncAssetRefFields(asset);
+          saveProject();
+        } else {
+          editingRefPromptIds.add(selRef.id);
+        }
+        renderPromptHost(selRef);
+      };
+      pRt.appendChild(editBtn);
+      pHd.append(pLt, pRt);
+      pBox.appendChild(pHd);
+
+      const contentSlot = el("div", "dr-col-xs");
+      pBox.appendChild(contentSlot);
+
+      const renderPromptContent = (info) => {
+        contentSlot.innerHTML = "";
+        while (pRt.children.length > 1) pRt.removeChild(pRt.firstChild);
+        const brandLabel = resolveImageBrandLabel((info && (info.brand || info.model)) || selRef.model || "");
+        const srcText = (info && info.source) || "";
+        const rawModel = (info && info.model) || selRef.model || "";
+        if (isEditing) {
+          const catalog = (C() && Array.isArray(C().IMAGE_PROMPT_TARGETS)) ? C().IMAGE_PROMPT_TARGETS : [];
+          const presetIds = new Set(catalog.map((b) => b.id));
+          const curRaw = String(selRef.model || (info && info.model) || "").trim();
+          const curCid = (C() && typeof C().canonicalBrandId === "function" && curRaw) ? C().canonicalBrandId(curRaw, "image") : "";
+          const isPresetMatch = !!(curCid && presetIds.has(curCid) && curCid !== "custom");
+
+          const brandRow = el("div", "dr-rg-edit-row");
+          brandRow.appendChild(el("span", "dr-mu", "品牌"));
+          const bSel = el("select", "dr-select sm");
+          const emptyOpt = el("option", "", "未标注品牌");
+          emptyOpt.value = "";
+          bSel.appendChild(emptyOpt);
+          catalog.forEach((b) => {
+            const opt = el("option", "", b.label);
+            opt.value = b.id;
+            if ((isPresetMatch && curCid === b.id) || (!isPresetMatch && curRaw && b.id === "custom")) {
+              opt.selected = true;
+            }
+            bSel.appendChild(opt);
+          });
+          const customInp = el("input", "dr-input sm");
+          customInp.placeholder = "输入自定义品牌/模型名…";
+          customInp.value = (!isPresetMatch && curRaw) ? curRaw : "";
+          customInp.style.display = bSel.value === "custom" ? "" : "none";
+          const syncBrandChip = () => {
+            const nextLbl = resolveImageBrandLabel(selRef.model || "");
+            brandChip.textContent = nextLbl || "未标注品牌";
+            brandChip.className = nextLbl ? "dr-chip dr-rg-brand" : "dr-chip";
+            brandChip.title = selRef.model ? `品牌：${nextLbl}（${selRef.model}）` : "未标注品牌";
+          };
+          bSel.onchange = () => {
+            if (bSel.value === "custom") {
+              customInp.style.display = "";
+              selRef.model = customInp.value.trim();
+              try { customInp.focus(); } catch (_) {}
+            } else {
+              customInp.style.display = "none";
+              selRef.model = bSel.value;
+            }
+            syncBrandChip();
+            C().syncAssetRefFields(asset);
+            saveProject(true);
+          };
+          customInp.oninput = () => {
+            selRef.model = customInp.value.trim();
+            syncBrandChip();
+            saveProject(true);
+          };
+          brandRow.append(bSel, customInp);
+          contentSlot.appendChild(brandRow);
+
+          const ta = document.createElement("textarea");
+          ta.className = "dr-textarea sm dr-mono";
+          ta.rows = 4;
+          ta.value = String(selRef.prompt || (info && info.prompt) || "");
+          ta.placeholder = "记录该参考图的生成提示词…";
+          ta.oninput = () => { selRef.prompt = ta.value; saveProject(true); };
+          ta.onchange = () => { selRef.prompt = ta.value; C().syncAssetRefFields(asset); saveProject(); };
+          contentSlot.appendChild(ta);
+
+          const negInp = el("input", "dr-input sm dr-mono");
+          negInp.value = String(selRef.negativePrompt || (info && info.negativePrompt) || "");
+          negInp.placeholder = "反向提示词（可选）";
+          negInp.oninput = () => { selRef.negativePrompt = negInp.value; saveProject(true); };
+          negInp.onchange = () => { selRef.negativePrompt = negInp.value; C().syncAssetRefFields(asset); saveProject(); };
+          contentSlot.appendChild(negInp);
+
+          const parInp = el("input", "dr-input sm dr-mono");
+          parInp.value = String(selRef.params || (info && info.params) || "");
+          parInp.placeholder = "参数（可选，如 --ar 16:9 --v 6.1）";
+          parInp.oninput = () => { selRef.params = parInp.value; saveProject(true); };
+          parInp.onchange = () => { selRef.params = parInp.value; C().syncAssetRefFields(asset); saveProject(); };
+          contentSlot.appendChild(parInp);
+
+          syncBrandChip();
+          return;
+        }
+        if (info && info.prompt) {
+          brandChip.textContent = brandLabel || "未标注品牌";
+          brandChip.className = brandLabel ? "dr-chip dr-rg-brand" : "dr-chip";
+          brandChip.title = [srcText ? `来源：${srcText}` : "", rawModel ? `原始模型：${rawModel}` : ""].filter(Boolean).join(" · ") || "参考图提示词";
+          const txt = el("div", "dr-rg-prompt-text dr-mono", info.prompt);
+          contentSlot.appendChild(txt);
+          if (info.negativePrompt) {
+            contentSlot.appendChild(el("div", "dr-mu dr-mono", `反向：${info.negativePrompt}`));
+          }
+          if (info.params) {
+            contentSlot.appendChild(el("div", "dr-mu dr-mono", `参数：${info.params}`));
+          }
+          const copyB = el("button", "dr-btn xs", "复制提示词");
+          copyB.type = "button";
+          copyB.onclick = () => copyText(info.prompt, "已复制提示词", notify);
+          pRt.insertBefore(copyB, editBtn);
+        } else {
+          brandChip.textContent = brandLabel || "未标注品牌";
+          brandChip.className = brandLabel ? "dr-chip dr-rg-brand" : "dr-chip";
+          brandChip.title = rawModel ? `原始模型：${rawModel}` : "暂无提示词";
+          contentSlot.appendChild(el("div", "dr-mu", "暂无提示词，点击「编辑」可填写提示词与品牌。"));
+        }
+      };
+
+      const directRefInfo = selRef.prompt ? resolveAssetPromptInfo(asset, selRef, { includeBaseSpec: false }) : null;
+      if (directRefInfo) {
+        renderPromptContent(directRefInfo);
+      } else {
+        const cachedMeta = imagePromptCache.get(selRef.path);
+        if (cachedMeta) {
+          renderPromptContent(cachedMeta.hasPrompt ? cachedMeta : resolveAssetPromptInfo(asset, null, { includeBaseSpec: false }));
+        } else {
+          renderPromptContent(resolveAssetPromptInfo(asset, null, { includeBaseSpec: false }));
+          probeImagePrompt(selRef.path).then((metaRes) => {
+            if (!pBox.isConnected) return;
+            if (metaRes && metaRes.hasPrompt) renderPromptContent(metaRes);
+          });
+        }
+      }
+      promptHost.appendChild(pBox);
+    };
+    renderPromptHost(initialSelRef);
+    card.appendChild(promptHost);
+    card.__syncRefGallerySel = (refId) => {
+      const target = asset.refGallery.find((x) => x.id === refId);
+      if (target) selectRefInPlace(target);
+    };
     return card;
   }
 
   window.MTDirectorStudio = {
+    resolveAssetPromptInfo,
+    probeImagePrompt,
+    attachImageHoverName,
+    globalModeForAsset,
     renderGlobalView,
     renderHubView,
     renderSpecForm,
@@ -4568,6 +6526,7 @@
     closeContextMenu,
     openRenameModal,
     openConfirmModal,
+    openVideoLibBatchPostModal,
     revealFileInExplorer,
     showMcpPromptPopover,
     closeMcpPromptPopover,

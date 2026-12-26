@@ -490,6 +490,10 @@
       panel.classList.toggle("is-open", open);
       panel.setAttribute("aria-hidden", open ? "false" : "true");
     }
+    try {
+      if (window.api && typeof window.api.deepseekDrawerState === "function")
+        window.api.deepseekDrawerState(open);
+    } catch (_) {}
     if (btn) {
       btn.classList.toggle("is-open", open);
       btn.setAttribute("aria-pressed", open ? "true" : "false");

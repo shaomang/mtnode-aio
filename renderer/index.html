@@ -45,6 +45,7 @@
 <link rel="stylesheet" href="css/showcase.css">
 <link rel="stylesheet" href="css/director.css">
 <link rel="stylesheet" href="css/docs.css">
+<link rel="stylesheet" href="css/power-idle.css">
 </head>
 <body>
 
@@ -140,8 +141,8 @@
       <svg class="tb-view-ico" viewBox="0 0 16 16" aria-hidden="true"><circle cx="4" cy="4" r="1.9" fill="none" stroke="currentColor" stroke-width="1.25"/><circle cx="12" cy="5.6" r="1.7" fill="none" stroke="currentColor" stroke-width="1.25"/><circle cx="7.4" cy="12" r="1.7" fill="none" stroke="currentColor" stroke-width="1.25"/><path d="M5.6 4.7l4.6.6M4.9 5.7l1.9 4.7M10.9 7l-2.6 3.6" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>
       <span class="tb-view-txt" data-i18n="研究">研究</span>
     </button>
-    <!-- 导演台（第 5 个视图 · 仅测试管理员 ms2308 可见，显隐由 app-director.js 的 directorSyncEntry 同步） -->
-    <button id="btnDirector" class="corner tb-view btn-director" hidden aria-hidden="true" data-i18n-title="导演台：剧本、资产、分镜、选片、音频与交付全链路工作台" title="导演台：剧本、资产、分镜、选片、音频与交付全链路工作台">
+    <!-- 导演台（第 5 个视图 · 对所有用户开放，显隐由 app-director.js 的 directorSyncEntry 同步） -->
+    <button id="btnDirector" class="corner tb-view btn-director" data-i18n-title="导演台：剧本、资产、分镜、选片、音频与交付全链路工作台" title="导演台：剧本、资产、分镜、选片、音频与交付全链路工作台">
       <svg class="tb-view-ico" viewBox="0 0 16 16" aria-hidden="true"><rect x="1.8" y="5.6" width="12.4" height="8" rx="1.2" fill="none" stroke="currentColor" stroke-width="1.25"/><path d="M2.2 5.6l1.8-2.8h9.2l-1.4 2.8M6.6 2.8L5.2 5.6M9.8 2.8L8.4 5.6" fill="none" stroke="currentColor" stroke-width="1.15" stroke-linejoin="round"/></svg>
       <span class="tb-view-txt" data-i18n="导演台">导演台</span>
     </button>
@@ -979,10 +980,14 @@
 <script src="research-slides-view.js"></script>
 <!-- 叙事 lint（§15 契约的机判项）：window.MTResearchSlidesProse，纯函数、node 可直接 require。 -->
 <script src="research-slides-prose.js"></script>
+<script src="research-cite.js"></script>
+<script src="research-academic.js"></script>
 <script src="app-research.js"></script>
 <script src="app-research-init.js"></script>
 <script src="app-research-slides.js"></script>
 <script src="app-research-slides-init.js"></script>
+<script src="app-research-academic-ui.js"></script>
+<script src="app-research-mcp.js"></script>
 <!-- AI 事实库（新增的独立存储，给 AI 读的极简条例）：路径解析 / 读写 / 工具动作 / 查阅弹窗； -->
 <script src="app-ai-facts.js"></script>
 <!-- 截屏标注工具 · Agent 入口（renderer/app-shot.js · window.MTNodeShot）：网关插件 -->
@@ -1017,6 +1022,7 @@
 <script src="mcp-extra.js"></script>
 <!-- 会话桥（Paseo 远程接管 MTNode 会话的渲染层那一半）：renderer/app-session-bridge.js。 -->
 <script src="app-session-bridge.js"></script>
+<script src="app-power-idle.js"></script>
 <script src="app-footer-mascot.js"></script>
 <!-- AI 活动登记表（renderer/app-ai-activity.js）：各接入点（会话 / 节点 / 识图 / 变体 / -->
 <script src="app-ai-activity.js"></script>

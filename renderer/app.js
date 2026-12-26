@@ -2086,7 +2086,8 @@ function superDisplaySize(n) {
   return { w: n.w || 280, h: n.h || 200 };
 }
 function superInnerOrigin(s) {
-  if (!superIsOpenShell(s)) return { ox: 10, oy: 40 };
+  const ins = nodeGridInset();
+  if (!superIsOpenShell(s)) return { ox: ins + 10, oy: ins + 40 };
   const el = document.querySelector('.wf-node[data-nid="' + s.id + '"]');
   const stage = el && el.querySelector(".super-stage");
   if (el && stage) {
@@ -2095,13 +2096,13 @@ function superInnerOrigin(s) {
     const z = S.cam.z > 0 ? S.cam.z : 1;
     if (nr.width > 0 && sr.width > 0) {
       return {
-        ox: (sr.left - nr.left) / z,
-        oy: (sr.top - nr.top) / z,
+        ox: ins + (sr.left - nr.left) / z,
+        oy: ins + (sr.top - nr.top) / z,
       };
     }
   }
   /* head 28 + border ≈ 29；展开时 body 无上边距，舞台贴齐标题下沿 */
-  return { ox: 0, oy: 29 };
+  return { ox: ins, oy: ins + 29 };
 }
 function superInnerPan(s) {
   return {
@@ -2451,20 +2452,22 @@ function ensureSuperWiresSvg(stage) {
 }
 function superStageLocalOut(n, fromIndex, host, pan) {
   const sz = nodeDrawSize(n);
+  const ins = nodeGridInset();
   const hNode = Object.assign({}, n, { h: sz.h, w: sz.w });
   return {
-    x: (pan.x || 0) + n.x + sz.w - PORT_OFF - NODE_BORDER,
-    y: (pan.y || 0) + n.y + outPortY(hNode, fromIndex || 0) + NODE_BORDER,
+    x: (pan.x || 0) + n.x + sz.w - ins - PORT_OFF - NODE_BORDER,
+    y: (pan.y || 0) + n.y + ins + outPortY(hNode, fromIndex || 0) + NODE_BORDER,
   };
 }
 function superStageLocalIn(n, toIndex, host, pan) {
   const sz = nodeDrawSize(n);
+  const ins = nodeGridInset();
   const hNode = Object.assign({}, n, { h: sz.h, w: sz.w });
   /* 端子 Y 必须走 inPortWireY：参数端子（9001）在这里同样不是顺序号，
      直接喂 inPortY 会把壳内这条线的端点甩到子画布下方十万像素外（线冲出画布）。 */
   return {
-    x: (pan.x || 0) + n.x + PORT_OFF + NODE_BORDER,
-    y: (pan.y || 0) + n.y + inPortWireY(hNode, toIndex, inputCount(n)) + NODE_BORDER,
+    x: (pan.x || 0) + n.x + ins + PORT_OFF + NODE_BORDER,
+    y: (pan.y || 0) + n.y + ins + inPortWireY(hNode, toIndex, inputCount(n)) + NODE_BORDER,
   };
 }
 function superStageHeight(host) {
@@ -6776,6 +6779,17 @@ function dshDefaultModelRoute() {
   return { provider: pick.route, model: pick.model };
 }
 
+/* 是否为 OpenAI Codex CLI Agent 服务商（engine === "codex_cli"） */
+function isCodexCliProvider(p) {
+  return !!(p && String(p.engine || "").trim() === "codex_cli");
+}
+/* 文本服务商是否具备 Agent 调用凭据（Codex CLI 的 cli_login 模式可免填 API Key） */
+function providerHasAgentCreds(p) {
+  if (!p) return false;
+  if (isCodexCliProvider(p) && String(p.authMode || "").trim() === "cli_login") return true;
+  return !!String(p.apiKey || "").trim();
+}
+
 /** 原 API 模式 providerId → 智能路由（DeepSeek 配置走官方路由，其余走 mtnode_） */
 function agentRouteFromProviderId(providerId) {
   const id = String(providerId || "").trim();
@@ -6783,13 +6797,15 @@ function agentRouteFromProviderId(providerId) {
   const p = (S.config.providers || []).find(
     (x) => x.id === id && x.type === "text_openai",
   );
-  if (!p || !String(p.apiKey || "").trim()) return "";
+  if (!p || !providerHasAgentCreds(p)) return "";
+  const isCodex = isCodexCliProvider(p);
   let host = "";
   try {
     host = new URL(p.baseUrl || "").hostname.toLowerCase();
   } catch {}
-  if (host.includes("deepseek")) return "deepseek-official";
-  if (!String(p.baseUrl || "").trim() || !(p.models || []).length) return "";
+  if (!isCodex && host.includes("deepseek")) return "deepseek-official";
+  const needBase = !(isCodex && String(p.authMode || "").trim() === "cli_login");
+  if ((needBase && !String(p.baseUrl || "").trim()) || !(p.models || []).length) return "";
   return "mtnode_" + (p.id || "");
 }
 
@@ -6946,7 +6962,7 @@ function dshEnabled() {
 function dshSupported() {
   const provs = (S.config && S.config.providers) || [];
   const hasKey = provs.some(
-    (p) => p.type === "text_openai" && String(p.apiKey || "").trim(),
+    (p) => p.type === "text_openai" && providerHasAgentCreds(p),
   );
   if (!hasKey) {
     /* 无 Key 的同一口径（与 app-agent.js 的同名函数一致）：就地弹 DeepSeek 图文引导窗，
@@ -7589,22 +7605,30 @@ function mtnodePiProviders() {
     typeof providerSelectableModels === "function" ? providerSelectableModels : null;
   const off = typeof providerDisabled === "function" ? providerDisabled : null;
   provs.forEach((p, i) => {
-    if (p.type !== "text_openai" || !String(p.apiKey || "").trim()) return;
+    if (p.type !== "text_openai" || !providerHasAgentCreds(p)) return;
     if (off && off(p)) return;
+    const isCodex = isCodexCliProvider(p);
     let host = "";
     try { host = new URL(p.baseUrl || "").hostname.toLowerCase(); } catch {}
-    if (host.includes("deepseek")) return; /* DeepSeek 走官方路由 */
-    /* 引擎只注册 baseUrl 与模型齐全的服务商 */
+    if (!isCodex && host.includes("deepseek")) return; /* DeepSeek 走官方路由 */
+    /* 引擎只注册 baseUrl 与模型齐全的服务商（Codex cli_login 可缺省 baseUrl） */
     const models = pf ? pf(p) : p.models || [];
-    if (!String(p.baseUrl || "").trim() || !models.length) return;
+    const baseUrl = String(p.baseUrl || "").trim() || (isCodex ? "https://api.openai.com/v1" : "");
+    if (!baseUrl || !models.length) return;
     out.push({
       route: p.id || "p" + (i + 1),
       name: p.name || p.id,
-      baseUrl: p.baseUrl,
-      apiKey: p.apiKey,
+      baseUrl,
+      apiKey: p.apiKey || "",
       /* source 必须带上：主进程靠它认出中转卡（source="mtnode-relay"）并把配置里的 */
       source: String(p.source || ""),
-      api: p.api || "openai-completions",
+      api: p.api || (isCodex ? "openai-responses" : "openai-completions"),
+      engine: String(p.engine || ""),
+      authMode: String(p.authMode || ""),
+      codexBin: String(p.codexBin || ""),
+      codexReasoningSummary: String(p.codexReasoningSummary || ""),
+      codexVerbosity: String(p.codexVerbosity || ""),
+      codexWebSearch: String(p.codexWebSearch || ""),
       models,
     });
   });
@@ -7874,6 +7898,55 @@ function gridDotMul(cssStep) {
   while (step * m < GRID_MIN_CSS_PX && m < 4096) m *= 2;
   return m;
 }
+function nodeGridInset(gOverride) {
+  const g = gOverride != null ? Number(gOverride) : grid();
+  if (!(g > 0) || !isFinite(g)) return 0;
+  if (g >= 12) return 3;
+  return Math.max(1, Math.floor((g - 2) / 4));
+}
+function nodeVisualSize(n) {
+  const sz = nodeDrawSize(n);
+  const ins = nodeGridInset();
+  return {
+    w: Math.max(32, sz.w - ins * 2),
+    h: Math.max(20, sz.h - ins * 2),
+  };
+}
+function applyNodeDomBox(el, x, y, w, h) {
+  if (!el) return;
+  const ins = nodeGridInset();
+  if (x != null && Number.isFinite(Number(x))) {
+    el.style.left = Number(x) + ins + "px";
+  }
+  if (y != null && Number.isFinite(Number(y))) {
+    el.style.top = Number(y) + ins + "px";
+  }
+  if (w != null && Number.isFinite(Number(w))) {
+    const vw = Math.max(32, Number(w) - ins * 2);
+    el.style.width = vw + "px";
+    el.style.setProperty("--nw", vw + "px");
+  }
+  if (h != null && Number.isFinite(Number(h))) {
+    const vh = Math.max(20, Number(h) - ins * 2);
+    el.style.height = vh + "px";
+    el.style.setProperty("--nh", vh + "px");
+  }
+}
+function quantizeCamZoom(z, dir) {
+  const raw = Math.max(CAM_Z_MIN, Math.min(CAM_Z_MAX, Number(z) || 1));
+  const g = grid();
+  const dpr = gridDpr();
+  const mul = gridDotMul(g * raw);
+  const unitDev = g * mul * dpr;
+  if (!(unitDev > 0) || !isFinite(unitDev)) return raw;
+  let gsDev = Math.max(1, Math.round(raw * unitDev));
+  let qz = gsDev / unitDev;
+  if (dir && S.cam && Math.abs(qz - S.cam.z) < 1e-9) {
+    gsDev = Math.max(1, gsDev + (dir > 0 ? 1 : -1));
+    qz = gsDev / unitDev;
+  }
+  return Math.max(CAM_Z_MIN, Math.min(CAM_Z_MAX, qz));
+}
 /* 背景点阵间距 = snap×zoom×抽稀倍数；点径随 zoom 缩小，拉远时网格点不会显得过大。 */
 function syncCanvasGrid() {
   const canvas = $("#canvas");
@@ -7887,9 +7960,19 @@ function syncCanvasGrid() {
   /* 贴图边长（整设备像素）：先在设备像素里算「格距×抽稀倍数」再取整，极小 zoom 下
      也不会被下限 1px 卡住后又被倍数放大成离谱的格子；至少 1 设备像素，避免除出 0 */
   const gsDev = Math.max(1, Math.round(g * z * mul * dpr));
-  /* 相位同样在设备像素里取模：相机在 ±0.5 设备像素内的抖动不会改变点阵位置 */
-  const xDev = ((Math.round(S.cam.x * dpr) % gsDev) + gsDev) % gsDev;
-  const yDev = ((Math.round(S.cam.y * dpr) % gsDev) + gsDev) % gsDev;
+  /* 相位同样在设备像素里取模，并减去 radial-gradient 圆心 (1px, 1px) 偏移，
+     让每个圆点中心严格落在世界网格交点 (k*g, m*g) 上 */
+  const dotOffDev = Math.round(dpr);
+  const xRawDev = Math.round(S.cam.x * dpr);
+  const yRawDev = Math.round(S.cam.y * dpr);
+  const xDev = (((xRawDev - dotOffDev) % gsDev) + gsDev) % gsDev;
+  const yDev = (((yRawDev - dotOffDev) % gsDev) + gsDev) % gsDev;
+  const gs2 = gsDev * 2;
+  const gs4 = gsDev * 4;
+  const xDev2 = (((xRawDev - dotOffDev) % gs2) + gs2) % gs2;
+  const yDev2 = (((yRawDev - dotOffDev) % gs2) + gs2) % gs2;
+  const xDev4 = (((xRawDev - dotOffDev) % gs4) + gs4) % gs4;
+  const yDev4 = (((yRawDev - dotOffDev) % gs4) + gs4) % gs4;
   /* 点径不量化：它只影响贴图**内部**的画法（同一帧里恒定），贴图不被重采样就不会抖；
      留着原口径（随 zoom 连续变小、下限 0.3px），拉远时网格点不会显得过大。 */
   const dotR = Math.max(0.3, Math.min(1, z));
@@ -7897,13 +7980,22 @@ function syncCanvasGrid() {
   const size = gsDev / dpr + "px";
   const px = xDev / dpr + "px";
   const py = yDev / dpr + "px";
+  const px2 = xDev2 / dpr + "px";
+  const py2 = yDev2 / dpr + "px";
+  const px4 = xDev4 / dpr + "px";
+  const py4 = yDev4 / dpr + "px";
   const ir = dotR + "px";
   const ie = dotEnd + "px";
-  if (canvas._gridSig === size + "|" + px + "|" + py + "|" + ir + "|" + ie) return;
-  canvas._gridSig = size + "|" + px + "|" + py + "|" + ir + "|" + ie;
+  const sig = size + "|" + px + "|" + py + "|" + px2 + "|" + py2 + "|" + px4 + "|" + py4 + "|" + ir + "|" + ie;
+  if (canvas._gridSig === sig) return;
+  canvas._gridSig = sig;
   if (canvas._gSize !== size) { canvas._gSize = size; canvas.style.setProperty("--grid-size", size); }
   if (canvas._gX !== px) { canvas._gX = px; canvas.style.setProperty("--grid-x", px); }
   if (canvas._gY !== py) { canvas._gY = py; canvas.style.setProperty("--grid-y", py); }
+  if (canvas._gX2 !== px2) { canvas._gX2 = px2; canvas.style.setProperty("--grid-x2", px2); }
+  if (canvas._gY2 !== py2) { canvas._gY2 = py2; canvas.style.setProperty("--grid-y2", py2); }
+  if (canvas._gX4 !== px4) { canvas._gX4 = px4; canvas.style.setProperty("--grid-x4", px4); }
+  if (canvas._gY4 !== py4) { canvas._gY4 = py4; canvas.style.setProperty("--grid-y4", py4); }
   if (canvas._gR !== ir) { canvas._gR = ir; canvas.style.setProperty("--grid-dot-r", ir); }
   if (canvas._gE !== ie) { canvas._gE = ie; canvas.style.setProperty("--grid-dot-end", ie); }
 }
@@ -10106,6 +10198,8 @@ function minHFor(n) {
 }
 function clampNodeToMinSize(n) {
   if (!n) return;
+  if (Number.isFinite(Number(n.x))) n.x = snap(Number(n.x));
+  if (Number.isFinite(Number(n.y))) n.y = snap(Number(n.y));
   if (n.kind === "super" && superIsOpenShell(n)) {
     n.expandW = snapDim(Math.max(Number(n.expandW) || 0, 320), 320);
     n.expandH = snapDim(Math.max(Number(n.expandH) || 0, 220), 220);
@@ -10864,6 +10958,35 @@ function collectRunQueueAll() {
       });
     }
   } catch (_) {}
+  /* ②d 导演台后台视频后处理（超分 / 补帧，window.MTNodeDirectorRuns）：与画布媒体节点一致，
+     计入左下角「运行队列」的后端生成中，可点击切回导演台、行内 ■ 中止、纳入全部终止与完成音。 */
+  try {
+    const drRuns = typeof window !== "undefined" ? window.MTNodeDirectorRuns : null;
+    const rows = drRuns && drRuns.rows ? Array.from(drRuns.rows.values()) : [];
+    for (const row of rows) {
+      if (!row) continue;
+      const secs = Math.max(0, Math.round((Date.now() - Number(row.startedAt || 0)) / 1000));
+      addItem({
+        key: "director:" + row.key,
+        type: "media",
+        id: row.key,
+        title: row.title || I18n.t("视频后处理"),
+        kindCls: "media",
+        kindLabel: row.kindLabel || I18n.t("视频超分"),
+        stateText: (row.stateText ? row.stateText + " · " : "") + secs + "s",
+        sub: row.sub || I18n.t("导演台"),
+        state: "run",
+        wfId: "",
+        wfName: "",
+        crossWf: false,
+        node: null,
+        sess: null,
+        directorRun: true,
+        directorKey: row.key,
+        directorRow: row,
+      });
+    }
+  } catch (_) {}
   /* ③ 独立智能会话：被「运行中的宿主智能节点」或「sess 态开发块」代表的，
      折进那一行的状态文案里（带上会话标题），不再单独出条 */
   const sessIsRun = (st) => {
@@ -11182,6 +11305,7 @@ function runQueueJumpHint(it) {
   if (it.type === "session") return I18n.t("点击打开该会话");
   if (it.type === "subagent") return I18n.t("点击打开它所在的那条会话");
   if (it.type === "layer") return I18n.t("点击定位到节点层");
+  if (it.directorRun) return I18n.t("点击切回导演台查看任务");
   if (it.type === "derive") return I18n.t("点击回到研究视图（生成结果就在那篇原文旁边）");
   if (it.type !== "node" && it.type !== "dev" && it.type !== "media") return "";
   /* 开发块的「建议 / 问询」只读调研在跑：点行 = 打开对应的进度窗口（见 jumpRunQueueItem） */
@@ -11203,6 +11327,8 @@ function runQueueStopHint(it) {
   if (it.type === "subagent")
     return I18n.t("中断这只子代理（父会话那一轮已经收尾，停的只是后台子任务）");
   if (it.type === "layer") return I18n.t("停止本层运行（立即中止正在跑的节点）");
+  if (it.directorRun)
+    return I18n.t("停止这次导演台视频后处理任务");
   if (it.type === "derive")
     return I18n.t("停止这次变体生成（停掉队列，并中止正在进行的那次模型调用）");
   if (it.type === "session") {
@@ -11239,6 +11365,8 @@ function runQueueTipOf(it) {
         ? I18n.t("工作目录")
         : it.type === "subagent"
           ? I18n.t("所属会话")
+          : it.directorRun
+            ? I18n.t("来源")
           : it.type === "derive"
             ? I18n.t("范围")
             : I18n.t("画布")) +
@@ -11347,6 +11475,16 @@ function updateRunQueuePanel() {
      setSoundWatch）。完成判定不能只挂在渲染层定时器上 —— 后台节流会把它推迟到窗口被
      重新激活的那一刻，表现就是「后台跑完了没声音、切回界面才响」。 */
   syncSoundWatch(hasQueue);
+  if (window.MTNodePower && typeof window.MTNodePower.setBusy === "function") {
+    try {
+      window.MTNodePower.setBusy(hasQueue);
+    } catch (_) {}
+  }
+  if (window.MTNodeFooterMascot && typeof window.MTNodeFooterMascot.poke === "function") {
+    try {
+      window.MTNodeFooterMascot.poke(hasQueue);
+    } catch (_) {}
+  }
   /* 常驻托盘（本次需求）：把「在飞」条数报给主进程 —— 托盘菜单里的「运行中任务 N」与
      「全部终止运行」的可用性靠它（app-notify.js 自己判重，只在数量变化时才发 IPC）。
      只算 run：排队中 / 已暂停不是「在跑」。 */
@@ -11603,6 +11741,18 @@ try {
    运行中的内存对象，不打断任务）再 focusNode。旧版直接 toast「节点不在当前画布」。 */
 async function jumpRunQueueItem(it) {
   if (!it) return;
+  /* 导演台后台视频后处理：点行 = 切回导演台（及对应子视图） */
+  if (it.directorRun) {
+    try {
+      const drRuns = typeof window !== "undefined" ? window.MTNodeDirectorRuns : null;
+      const row = drRuns && drRuns.rows ? drRuns.rows.get(it.directorKey) : null;
+      if (typeof window.enterDirector === "function") window.enterDirector();
+      else if (typeof setView === "function") setView("director");
+      if (row && typeof row.onJump === "function") row.onJump();
+    } catch (_) {}
+    updateRunQueuePanel();
+    return;
+  }
   /* 研究视图的变体生成：点行 = 回研究视图，定位到那一篇原文（生成结果就在它旁边） */
   if (it.type === "derive") {
     try {
@@ -11755,6 +11905,16 @@ function stopSessionRuns(st, clearRunning) {
 /* 行内 ■ = 只停这一条（语义与各处的单条停止完全一致，不动别的运行项）： */
 async function stopRunQueueItem(it) {
   if (!it) return;
+  /* 导演台后台视频后处理：■ = 立即停止当前模型调用与后续队列 */
+  if (it.directorRun) {
+    try {
+      const drRuns = typeof window !== "undefined" ? window.MTNodeDirectorRuns : null;
+      const row = drRuns && drRuns.rows ? drRuns.rows.get(it.directorKey) : null;
+      if (row && typeof row.stop === "function") row.stop();
+    } catch (_) {}
+    updateRunQueuePanel();
+    return;
+  }
   /* 研究视图的变体生成：■ = 停这一批（停掉队列，并按 abKey 中止此刻在途的那次模型请求）。
      不碰 stopNode —— 研究的生成不是画布节点的运行。 */
   if (it.deriveRun) {
@@ -11896,6 +12056,13 @@ async function stopAllRuns() {
   } catch (_) {
     vpeRows = [];
   }
+  let directorRows = [];
+  try {
+    const drRuns = typeof window !== "undefined" ? window.MTNodeDirectorRuns : null;
+    directorRows = drRuns && drRuns.rows ? Array.from(drRuns.rows.values()) : [];
+  } catch (_) {
+    directorRows = [];
+  }
   if (
     !running.length &&
     !waiting.length &&
@@ -11905,6 +12072,7 @@ async function stopAllRuns() {
     !visionRows.length &&
     !deriveRows.length &&
     !vpeRows.length &&
+    !directorRows.length &&
     !hasAnyMediaGenActivity() &&
     !hasAnyComputeExecActivity() &&
     !(typeof superRunHasActiveLayer === "function" && superRunHasActiveLayer())
@@ -11920,6 +12088,7 @@ async function stopAllRuns() {
     subsToStop.length +
     visionRows.length +
     vpeRows.length +
+    directorRows.length +
     (assistOn ? 1 : 0);
   const brief = [];
   if (nRun) brief.push(nRun + I18n.t(" 个运行中"));
@@ -12004,6 +12173,14 @@ async function stopAllRuns() {
       try {
         if (row && row.abKey && typeof window.api !== "undefined" && window.api.apiAbort)
           window.api.apiAbort(String(row.abKey));
+      } catch (_) {}
+    }
+  }
+  /* ③a2 导演台后台视频后处理在途：同款终止 */
+  if (directorRows.length) {
+    for (const row of directorRows) {
+      try {
+        if (row && typeof row.stop === "function") row.stop();
       } catch (_) {}
     }
   }
@@ -13311,8 +13488,7 @@ function makeImageBatchEntry(path, sourceName, title) {
 /* ============ 端子 / 连线几何（居中分布） ============ */
 
 function nodePortHeight(node) {
-  if (node && node.kind === "super") return superDisplaySize(node).h;
-  return (node && node.h) || 160;
+  return nodeVisualSize(node).h;
 }
 /* 端子 Y：在“从上至下”的接线排内分布（与插排占满高度一致）。 */
 function portBandY(totalH, i, count, opts) {
@@ -13422,6 +13598,7 @@ function superFocusSinkPos(host, toIndex) {
   return toStage(r.right - 10 - PORT_R, y);
 }
 function outPos(n, i, peer, wire) {
+  const ins = nodeGridInset();
   /* 节点层的组输出端子（哨兵号 9003）：位置由 groupOutPortY 一处算（与端子渲染同源）。
      绝不能当普通端子号喂给 outPortY —— 会算出 45 + 9003×15 那种卡片外的坐标，
      线就从节点下方极远处冒出来（与参数端子当年那次「线与端子分家」同一个坑）。 */
@@ -13430,8 +13607,8 @@ function outPos(n, i, peer, wire) {
     const sz0 = nodeDrawSize(n);
     const hN = Object.assign({}, n, { h: sz0.h, w: sz0.w });
     return {
-      x: p0.x + sz0.w - PORT_OFF - NODE_BORDER,
-      y: p0.y + groupOutPortY(hN) + NODE_BORDER,
+      x: p0.x + sz0.w - ins - PORT_OFF - NODE_BORDER,
+      y: p0.y + ins + groupOutPortY(hN) + NODE_BORDER,
     };
   }
   const link = wire ? superWireInnerLink(wire) : null;
@@ -13450,11 +13627,12 @@ function outPos(n, i, peer, wire) {
   const sz = nodeDrawSize(n);
   const hNode = Object.assign({}, n, { h: sz.h, w: sz.w });
   return {
-    x: p.x + sz.w - PORT_OFF - NODE_BORDER,
-    y: p.y + outPortY(hNode, i || 0) + NODE_BORDER,
+    x: p.x + sz.w - ins - PORT_OFF - NODE_BORDER,
+    y: p.y + ins + outPortY(hNode, i || 0) + NODE_BORDER,
   };
 }
 function inPos(n, i, peer, wire) {
+  const ins = nodeGridInset();
   const link = wire ? superWireInnerLink(wire) : null;
   if (link && link.super.id === n.id && link.dir === "in") {
     if (currentSuperFocus() === n.id) {
@@ -13462,8 +13640,7 @@ function inPos(n, i, peer, wire) {
     }
     const p = nodeWorldPos(n);
     const o = superInnerOrigin(n);
-    const sz = superDisplaySize(n);
-    const stageW = Math.max(80, sz.w - o.ox);
+    const stageW = Math.max(80, nodeVisualSize(n).w - (o.ox - ins));
     return {
       x: p.x + o.ox + stageW - 5 - PORT_R,
       y: p.y + o.oy + superSinkLocalY(n, Number(wire.toIndex || 0)),
@@ -13489,8 +13666,8 @@ function inPos(n, i, peer, wire) {
   /* 参数端子（哨兵端子号）与顺序端子的区分只在 inPortWireY 一处做（与端子渲染同源）。 */
   const y = inPortWireY(hNode, i, inputCount(n));
   return {
-    x: p.x + PORT_OFF + NODE_BORDER,
-    y: p.y + y + NODE_BORDER,
+    x: p.x + ins + PORT_OFF + NODE_BORDER,
+    y: p.y + ins + y + NODE_BORDER,
   };
 }
 /* 组线的起点：组框标题栏上那颗 □（.wg-grp）的中心。按 DOM 实测，缩放 / 平移 / 改名
@@ -13517,10 +13694,11 @@ function groupWireSourcePos(w) {
     if (!host || host.kind !== "super") return null;
     const p = nodeWorldPos(host);
     const sz = nodeDrawSize(host);
+    const ins = nodeGridInset();
     const hN = Object.assign({}, host, { h: sz.h, w: sz.w });
     return {
-      x: p.x + sz.w - PORT_OFF - NODE_BORDER,
-      y: p.y + groupOutPortY(hN) + NODE_BORDER,
+      x: p.x + sz.w - ins - PORT_OFF - NODE_BORDER,
+      y: p.y + ins + groupOutPortY(hN) + NODE_BORDER,
     };
   }
   const g = typeof groupById === "function" ? groupById(w.grp) : null;
@@ -15484,7 +15662,15 @@ function applyTransform() {
   const st = $("#stage");
   if (!st) return;
   clampCam();
-  st.style.transform = `translate3d(${S.cam.x}px, ${S.cam.y}px, 0) scale(${S.cam.z})`;
+  let tx = S.cam.x;
+  let ty = S.cam.y;
+  if (!S._capturingCanvas) {
+    S.cam.z = quantizeCamZoom(S.cam.z);
+    const dpr = gridDpr();
+    tx = gridDevPx(S.cam.x, dpr);
+    ty = gridDevPx(S.cam.y, dpr);
+  }
+  st.style.transform = `translate3d(${tx}px, ${ty}px, 0) scale(${S.cam.z})`;
   /* 录制旁路：S.cam 的唯一汇聚点就在这一句之后（不录时是一句布尔判断，零开销） */
   takeRecordCam();
   /* 缩略模式跟着相机走：高清总览图逐块挪相机时也走到这里，所以「拍出来的图跟当前
@@ -18819,7 +19005,7 @@ function caretXY(ta, atIdx) {
   const ky = ta.offsetHeight > 0 ? r.height / ta.offsetHeight : 1;
   const mirror = document.createElement("div");
   mirror.style.cssText =
-    "position:absolute;visibility:hidden;white-space:pre-wrap;" +
+    "position:absolute;visibility:hidden;box-sizing:border-box;white-space:pre-wrap;" +
     "word-break:" +
     cs.wordBreak +
     ";overflow-wrap:" +
@@ -18860,10 +19046,18 @@ function caretXY(ta, atIdx) {
      1px 边框才是 r 的原点；横向滚动原先漏扣，一并补上 */
   const bl = parseFloat(cs.borderLeftWidth) || 0;
   const bt = parseFloat(cs.borderTopWidth) || 0;
+  const lineH = span.offsetHeight || parseFloat(cs.lineHeight) || (parseFloat(cs.fontSize) || 12) * 1.4;
   const lx = span.offsetLeft + bl - (ta.scrollLeft || 0);
-  const ly = span.offsetTop + bt + span.offsetHeight - (ta.scrollTop || 0);
+  const lyTop = span.offsetTop + bt - (ta.scrollTop || 0);
+  const ly = lyTop + lineH;
   mirror.remove();
-  return { x: r.left + lx * kx, y: r.top + ly * ky };
+  return {
+    x: r.left + lx * kx,
+    y: r.top + ly * ky,
+    top: r.top + lyTop * ky,
+    bottom: r.top + ly * ky,
+    lineH: lineH * ky,
+  };
 }
 
 /* 光标前正在输入的 @token（只打了裸 @ 也算）：@ 前必须是行首或分隔符， */
@@ -19037,11 +19231,36 @@ function showRefMenu(ta, node, items, query, at) {
     prev.entriesHash === refEntriesHash(entries);
   const sel = sameSet ? Math.min(prev.sel, entries.length - 1) : 0;
   const pos = caretXY(ta, typeof at === "number" ? at : undefined);
-  const mw = menu.offsetWidth || 240;
-  menu.style.left =
-    Math.max(8, Math.min(pos.x, window.innerWidth - mw - 8)) + "px";
-  menu.style.top = pos.y + 4 + "px";
+  const r = ta.getBoundingClientRect();
+  const GAP = 6;
+  const MARGIN = 8;
+  const vw = window.innerWidth || 1280;
+  const vh = window.innerHeight || 800;
+  const rawTop = typeof pos.top === "number" ? pos.top : (pos.y - (pos.lineH || 20));
+  const rawBottom = typeof pos.bottom === "number" ? pos.bottom : pos.y;
+  const lineTop = Math.max(r.top, Math.min(r.bottom, rawTop));
+  const lineBottom = Math.max(lineTop, Math.min(r.bottom, rawBottom));
+  const spaceBelow = Math.max(0, vh - lineBottom - GAP - MARGIN);
+  const spaceAbove = Math.max(0, lineTop - GAP - MARGIN);
+  list.style.maxHeight = "";
+  menu.style.maxHeight = "";
+  menu.style.visibility = "hidden";
   menu.style.display = "block";
+  const mw = menu.offsetWidth || 240;
+  const mh = menu.offsetHeight || 220;
+  const placeBelow = spaceBelow >= mh || spaceBelow >= spaceAbove;
+  const availH = Math.max(96, placeBelow ? spaceBelow : spaceAbove);
+  if (mh > availH) {
+    const headH = head.offsetHeight || 28;
+    list.style.maxHeight = Math.max(64, availH - headH - 8) + "px";
+  }
+  const actualH = menu.offsetHeight || Math.min(mh, availH);
+  const topPx = placeBelow
+    ? Math.max(lineBottom + GAP, MARGIN)
+    : Math.max(MARGIN, lineTop - GAP - actualH);
+  menu.style.left = Math.max(MARGIN, Math.min(pos.x, vw - mw - MARGIN)) + "px";
+  menu.style.top = topPx + "px";
+  menu.style.visibility = "";
   S.refMenu = {
     ta,
     node,
@@ -19844,10 +20063,10 @@ function syncSuperInnerPanDom(host) {
   if (!stage) return;
   /* 壳内点阵同样量到整设备像素（理由见 syncCanvasGrid 上面那段）：innerPan 是小数，
      直接当 background-position 用会让壳里那片点阵跟着内平移闪 */
-  const gg = Math.max(1, gridDevPx(grid() * gridDpr()));
+  const gg = Math.max(1, gridDevPx(grid()));
   stage.style.setProperty("--super-grid-size", gg + "px");
-  stage.style.setProperty("--super-grid-x", gridDevPx(gridMod(px, gg)) + "px");
-  stage.style.setProperty("--super-grid-y", gridDevPx(gridMod(py, gg)) + "px");
+  stage.style.setProperty("--super-grid-x", gridDevPx(gridMod(px - 1, gg)) + "px");
+  stage.style.setProperty("--super-grid-y", gridDevPx(gridMod(py - 1, gg)) + "px");
 }
 /** 当前的平移参照框：壳内没出界（或拿不到壳）→ null（不平移）；其余 → 画布矩形（主相机）。
     「壳里」按整颗壳的屏幕矩形算（标题栏 / 舞台都算），这样拖着线划过壳的任意位置都不滚。 */
@@ -20025,8 +20244,7 @@ function applyNodeDragVisual(d, dx, dy) {
       el.classList.add("super-drag-lift");
       el.style.zIndex = "65";
     }
-    el.style.left = (nestedShell ? wx : n.x) + "px";
-    el.style.top = (nestedShell ? wy : n.y) + "px";
+    applyNodeDomBox(el, nestedShell ? wx : n.x, nestedShell ? wy : n.y, null, null);
   }
 }
 /* 落定吸附 + 落定手感（拖动中不取整，只有松手这一下吸附网格）： */
@@ -20061,8 +20279,7 @@ function playNodeDropSettle(ids, opts) {
     /* 先挂类再写坐标：transition 才捕得到「跟手位置 → 吸附位置」这一小段位移 */
     el.classList.add("node-settling");
     if (o.lift === false) el.classList.add("node-settling-flat");
-    el.style.left = (Number(n.x) || 0) + "px";
-    el.style.top = (Number(n.y) || 0) + "px";
+    applyNodeDomBox(el, Number(n.x) || 0, Number(n.y) || 0, null, null);
     /* 连续快速起落时只让最后一次的定时器摘类，别把新的落定动画提前掐掉 */
     const token = String(++nodeSettleSeq);
     el.dataset.settleToken = token;
@@ -20081,12 +20298,14 @@ function spawnNodeDropRipple(n, el) {
   if (!parent) return;
   const ring = document.createElement("div");
   ring.className = "node-drop-ripple";
-  const w = Math.max(40, Number(n.w) || 0);
-  const h = Math.max(24, Number(n.h) || 0);
+  const ins = nodeGridInset();
+  const vsz = nodeVisualSize(n);
+  const w = Math.max(32, vsz.w);
+  const h = Math.max(20, vsz.h);
   ring.style.width = w + 26 + "px";
   ring.style.height = h + 26 + "px";
-  ring.style.left = (Number(n.x) || 0) - 13 + "px";
-  ring.style.top = (Number(n.y) || 0) - 13 + "px";
+  ring.style.left = (Number(n.x) || 0) + ins - 13 + "px";
+  ring.style.top = (Number(n.y) || 0) + ins - 13 + "px";
   parent.appendChild(ring);
   const drop = () => ring.remove();
   ring.addEventListener("animationend", drop, { once: true });
@@ -20114,8 +20333,7 @@ function releaseSuperDragLift() {
       if (vp) parent = vp;
     }
     if (el.parentElement !== parent) parent.appendChild(el);
-    el.style.left = (Number(n.x) || 0) + "px";
-    el.style.top = (Number(n.y) || 0) + "px";
+    applyNodeDomBox(el, Number(n.x) || 0, Number(n.y) || 0, null, null);
   }
   return true;
 }
@@ -20403,10 +20621,7 @@ function scaleGroup(g, sx, sy, ax, ay, orig, origMarks) {
     n.h = Math.round(o.h * sy);
     const el = document.querySelector('.wf-node[data-nid="' + id + '"]');
     if (el) {
-      el.style.left = n.x + "px";
-      el.style.top = n.y + "px";
-      el.style.width = n.w + "px";
-      el.style.height = n.h + "px";
+      applyNodeDomBox(el, n.x, n.y, n.w, n.h);
       refreshPorts(el, n);
     }
   }
@@ -22834,10 +23049,11 @@ function bindCanvas() {
           : (canvas._rect = canvas.getBoundingClientRect());
       const mx = ev.clientX - rect.left,
         my = ev.clientY - rect.top;
-      const nz = Math.min(
+      const rawNz = Math.min(
         CAM_Z_MAX,
         Math.max(CAM_Z_MIN, S.cam.z * (ev.deltaY < 0 ? 1.12 : 1 / 1.12)),
       );
+      const nz = quantizeCamZoom(rawNz, ev.deltaY < 0 ? 1 : -1);
       const ratio = nz / S.cam.z;
       S.cam.x = mx - (mx - S.cam.x) * ratio;
       S.cam.y = my - (my - S.cam.y) * ratio;
@@ -22921,8 +23137,7 @@ function bindCanvas() {
         n.y = d.orig[id].y + dy;
         const el = document.querySelector('.wf-node[data-nid="' + id + '"]');
         if (el) {
-          el.style.left = n.x + "px";
-          el.style.top = n.y + "px";
+          applyNodeDomBox(el, n.x, n.y, null, null);
         }
       }
       for (const id of Object.keys(d.origMarks || {})) {
@@ -22986,8 +23201,7 @@ function bindCanvas() {
       const el = document.querySelector('.wf-node[data-nid="' + n.id + '"]');
       if (el) {
         const sz = n.kind === "super" ? superDisplaySize(n) : { w: n.w, h: n.h };
-        el.style.width = sz.w + "px";
-        el.style.height = sz.h + "px";
+        applyNodeDomBox(el, null, null, sz.w, sz.h);
         refreshPorts(el, n);
         /* 拉宽 / 收窄节点层：文件夹标题随可用宽度重新缩字 */
         if (n.kind === "super") fitSuperFolderCard(el);
@@ -23008,10 +23222,10 @@ function bindCanvas() {
         PROC_OUT_MIN,
         Math.min(PROC_OUT_MAX, Math.round(d.ow - dx / S.cam.z)),
       );
-      n.w = Math.max(n.w, procMinNodeW(n.outW));
+      n.w = snapDim(Math.max(n.w, procMinNodeW(n.outW)), minWFor(n));
       const el = document.querySelector('.wf-node[data-nid="' + n.id + '"]');
       if (el) {
-        el.style.width = n.w + "px";
+        applyNodeDomBox(el, null, null, n.w, null);
         const out = el.querySelector(".n-out");
         if (out) out.style.width = n.outW + "px";
         refreshPorts(el, n);
@@ -23092,8 +23306,7 @@ function bindCanvas() {
           n.y = snap(o.y + mdy);
           const el = document.querySelector('.wf-node[data-nid="' + id + '"]');
           if (el) {
-            el.style.left = n.x + "px";
-            el.style.top = n.y + "px";
+            applyNodeDomBox(el, n.x, n.y, null, null);
           }
         }
         updateWires(
@@ -23484,6 +23697,22 @@ function bindCanvas() {
         playNodeDropSettle(gids, { ripple: false, lift: false });
         /* 同上（单颗节点那一条）：整组也只在松手这一拍吸附，拖动中的线是跟手坐标，
            不按取整后的最终坐标重画就会与端子错开半个网格。 */
+        if (gids.length) updateWires(new Set(gids));
+      } else if (d.mode === "groupresize" && d.moved) {
+        const gids = Object.keys(d.orig || {});
+        for (const id of gids) {
+          const n = nodeById(id);
+          if (!n) continue;
+          n.x = snap(n.x);
+          n.y = snap(n.y);
+          n.w = snapDim(n.w, minWFor(n));
+          n.h = snapDim(n.h, minHFor(n));
+          const el = document.querySelector('.wf-node[data-nid="' + id + '"]');
+          if (el) {
+            applyNodeDomBox(el, n.x, n.y, n.w, n.h);
+            refreshPorts(el, n);
+          }
+        }
         if (gids.length) updateWires(new Set(gids));
       }
       updateGroupFrames();
@@ -25110,6 +25339,7 @@ function makeNode(kind, x, y) {
       node.parentSuperId = "";
     }
   }
+  clampNodeToMinSize(node);
   return node;
 }
 
@@ -29515,7 +29745,7 @@ function migrateChatNodeToAgent(n) {
   n.workspace = String(n.agentWorkspace || "");
   n.convH = 200;
   n.inputH = 64;
-  n.w = Math.max(380, Number(n.w) || 380);
+  n.w = snapDim(Math.max(380, Number(n.w) || 380), 380);
   n.effort = normalizeAgentEffort(n.effort);
   n.preset = n.preset || AGENT_PRESET_DEFAULT;
   n.batchMode = "batch";
@@ -29874,8 +30104,8 @@ function migrateWf(wf) {
       n.sourceName = n.sourceName || "";
       n.batch = false;
       if (!Array.isArray(n.entries)) n.entries = [];
-      n.w = NODE_DEFAULTS.input_image.w;
-      n.h = NODE_DEFAULTS.input_image.h;
+      n.w = snapDim(NODE_DEFAULTS.input_image.w, minWFor(n));
+      n.h = snapDim(NODE_DEFAULTS.input_image.h, minHFor(n));
       n.title = n.title || I18n.t("图像节点");
       delete n.animCols;
       delete n.animRows;
@@ -30405,6 +30635,9 @@ async function loadWorkflow(id, opts) {
   renderAll();
   /* 切换到该画布：其中的接收节点（监听模式）自动进入监听状态 */
   autoListenNetRecvNodes(true).catch(() => {});
+  if (typeof window.mtAutoResumeCloudTasks === "function") {
+    setTimeout(() => { void window.mtAutoResumeCloudTasks({ canvasOnly: true }); }, 400);
+  }
   trackWorkflow(id, S.wf.name);
   try { restoreMediaGenLocks(); } catch {}
   try { ensureMediaBackendProbesForWorkflow({ reset: true }); } catch {}

@@ -43,6 +43,7 @@ const fs = require("fs");
    而且这串替换字符会随流式正文一路写进笔记 / 文档。见 streamTextChat。 */
 const { StringDecoder } = require("string_decoder");
 const { launchDetached } = require("./main-exec-launch.js");
+const { createCloudTaskStore } = require("./main/cloud-task-resume.js");
 const videoApi = require("./video-api.js");
 const ttsApi = require("./tts-api.js");
 /* 可灵与各 AIGC 平台 MCP 客户端均按需懒加载：启动 0 ms / 未配置用户 0 KB 内存 */
@@ -176,6 +177,7 @@ const directorMedia = {
   saveBase64Media: (...a) => directorMedia.get().saveBase64Media(...a),
   extractLastFrame: (...a) => directorMedia.get().extractLastFrame(...a),
   buildContactSheet: (...a) => directorMedia.get().buildContactSheet(...a),
+  extractAlignedAudioRef: (...a) => directorMedia.get().extractAlignedAudioRef(...a),
   renderTimeline: (...a) => directorMedia.get().renderTimeline(...a),
   exportNleBundle: (...a) => directorMedia.get().exportNleBundle(...a),
   transcodeWebmToMp4: (...a) => directorMedia.get().transcodeWebmToMp4(...a),
@@ -225,6 +227,7 @@ function gifenc() {
 /* dsh agent 适配器（网关侧车）：全部 dsh 能力经此模块，契约见 dsh/DESIGN.md。
    本文件与渲染层不 import 任何 dsh 代码，dsh 升级只触及 dsh/gateway/。 */
 const { createDshAdapter, gatewayPath: dshGatewayPath, dshKernelVersion } = require("./dsh/main-dsh.js"); /* 语音权重（约 239MB）的**国内镜像默认源**在 dsh/main-dsh.js */
+const { createCodexAgentAdapter, resolveCodexScopedProxy } = require("./codex-cli-agent.js");
 /* 微信 / QQ 通道（footer 那颗「IM 播报」）：官方长连接（QQ 开放平台 WS + 腾讯 iLink 长轮询）， */
 const { createImBridge } = require("./im-bridge.js");
 const createImGuide = (...a) => require("./im-guide.js").createImGuide(...a);
@@ -626,6 +629,53 @@ function dsh() {
   return dshAdapter;
 }
 
+/* ── OpenAI Codex CLI Agent 适配器（与 dsh 并列，复用 dsh:event 协议）──────── */
+let codexAgentAdapter = null;
+function codexAgent() {
+  if (!codexAgentAdapter) {
+    codexAgentAdapter = createCodexAgentAdapter({
+      dataDir: () => DATA(),
+      errLog,
+      log: dshLog,
+      onEvent: (ev) => dshSendEvent(ev),
+      getProxy: () => {
+        try {
+          const c = loadConfigText(join(DATA(), "config.json"));
+          return resolveCodexScopedProxy(c && c.obj);
+        } catch {
+          return null;
+        }
+      },
+      getMcpEndpoint: async () => {
+        const host = mcp();
+        if (!host) return null;
+        let st = host.status();
+        if (!st || !st.running || !st.port) {
+          try { await host.start(); } catch {}
+          st = host.status();
+        }
+        if (!st || !st.running || !st.port || !st.token) return null;
+        return {
+          url: "http://127.0.0.1:" + st.port + "/mcp?surface=full",
+          token: String(st.token),
+        };
+      },
+    });
+  }
+  return codexAgentAdapter;
+}
+function isCodexCliRunParams(params) {
+  if (!params || typeof params !== "object") return false;
+  if (params.codexConfig && String(params.codexConfig.engine || "") === "codex_cli") return true;
+  const prov = String(params.provider || "").trim();
+  const routeId = prov.indexOf("mtnode_") === 0 ? prov.slice(7) : prov;
+  const list = Array.isArray(params.mtnodeProviders) ? params.mtnodeProviders : [];
+  const hit = list.find(
+    (x) => x && (String(x.route || "") === routeId || String(x.route || "") === prov),
+  );
+  return !!(hit && String(hit.engine || "") === "codex_cli");
+}
+
 /* ── MCP 服务端（第三方客户端接进来操作 MTNode，见 mcp-server.js / docs/mcp-server.md） */
 /* 自用回环：把自家 MCP 服务端挂进引擎的 MCP 客户端清单（只挂 generate / run / tools / session
    四项），让应用内 Agent 走**与第三方客户端完全相同**的入口 —— 同一套鉴权、审计、作业语义，
@@ -715,8 +765,10 @@ function mcp() {
         } catch {}
       },
       sendToRenderer: (ev) => {
-        if (mainWin && !mainWin.isDestroyed()) mainWin.webContents.send("mcp:event", ev);
-        else if (mcpHost) mcpHost.settle({ id: ev.id, error: "MTNode 主窗口不可用，无法执行这次调用" });
+        if (mainWin && !mainWin.isDestroyed()) {
+          pulseMainWinAwake(15000);
+          mainWin.webContents.send("mcp:event", ev);
+        } else if (mcpHost) mcpHost.settle({ id: ev.id, error: "MTNode 主窗口不可用，无法执行这次调用" });
       },
       /* 会话桥：会话族（mtnode_session_*）的读路径 + SSE 事件分发 */
       sessionBridge: sessionBridge(),
@@ -1183,11 +1235,46 @@ function appVersion() {
 /* dsh 内核版本随应用版本一起回给渲染层：会话左栏「DeepSeek Harness」后面那枚版本号
    （版本号真源与读法见 dsh/main-dsh.js 的 dshKernelVersion）。读不到就是空串，界面不显示。 */
 ipcMain.handle("app:version", () => ({ ok: true, version: appVersion(), dsh: dshKernelVersion(DATA()) }));
-/* ── 完成音的心跳（主进程驱动，不是"主进程发声"） */
+/* ── 完成音的心跳 & 动态后台保活（闲置允许 Chromium 节流/休眠，有任务/定时/唤醒时全速） */
 const SOUND_TICK_MS = 2000;
+const DEEPSEEK_IDLE_THROTTLE_MS = 3 * 60 * 1000;
+const POWER_HOLD_KEYS = new Set(["timer", "task"]);
+const bgHoldReasons = new Set();
+const deepseekGuests = new Set();
+let bgPulseTimer = null;
+let deepseekThrottleTimer = null;
 let soundWatchTimer = null;
+function syncMainWinThrottling() {
+  if (!mainWin || mainWin.isDestroyed()) return;
+  try {
+    const busy = bgHoldReasons.size > 0;
+    mainWin.webContents.setBackgroundThrottling(!busy);
+  } catch {}
+}
+function pulseMainWinAwake(ms) {
+  const dur = Math.max(1000, Number(ms) || 15000);
+  bgHoldReasons.add("pulse");
+  syncMainWinThrottling();
+  if (bgPulseTimer) clearTimeout(bgPulseTimer);
+  bgPulseTimer = setTimeout(() => {
+    bgPulseTimer = null;
+    bgHoldReasons.delete("pulse");
+    syncMainWinThrottling();
+  }, dur);
+  if (bgPulseTimer.unref) bgPulseTimer.unref();
+}
+function setDeepseekGuestsThrottling(throttle) {
+  for (const g of deepseekGuests) {
+    try {
+      if (g && !g.isDestroyed()) g.setBackgroundThrottling(!!throttle);
+    } catch {}
+  }
+}
 function setSoundWatch(on) {
   const want = !!on;
+  if (want) bgHoldReasons.add("queue");
+  else bgHoldReasons.delete("queue");
+  syncMainWinThrottling();
   if (want && !soundWatchTimer) {
     soundWatchTimer = setInterval(() => {
       try {
@@ -1202,6 +1289,31 @@ function setSoundWatch(on) {
 ipcMain.handle("sound:watch", (e, on) => {
   setSoundWatch(!!on);
   return { ok: true, watching: !!soundWatchTimer, intervalMs: SOUND_TICK_MS };
+});
+ipcMain.handle("power:setHold", (e, payload) => {
+  const p = payload && typeof payload === "object" ? payload : {};
+  const key = String(p.key || "").trim();
+  if (!POWER_HOLD_KEYS.has(key)) return { ok: false, error: "invalid_key" };
+  if (p.on) bgHoldReasons.add(key);
+  else bgHoldReasons.delete(key);
+  syncMainWinThrottling();
+  return { ok: true, busy: bgHoldReasons.size > 0, reasons: Array.from(bgHoldReasons) };
+});
+ipcMain.handle("deepseek:drawerState", (e, open) => {
+  if (deepseekThrottleTimer) {
+    clearTimeout(deepseekThrottleTimer);
+    deepseekThrottleTimer = null;
+  }
+  if (open) {
+    setDeepseekGuestsThrottling(false);
+  } else {
+    deepseekThrottleTimer = setTimeout(() => {
+      deepseekThrottleTimer = null;
+      setDeepseekGuestsThrottling(true);
+    }, DEEPSEEK_IDLE_THROTTLE_MS);
+    if (deepseekThrottleTimer.unref) deepseekThrottleTimer.unref();
+  }
+  return { ok: true, open: !!open };
 });
 ipcMain.handle("mediaGen:getLock", () => ({ ok: true, lock: refreshMediaGenLock() }));
 ipcMain.handle("crash:status", () => crashReport.status());
@@ -3162,6 +3274,13 @@ ipcMain.handle("file:stat", (e, p) => {
 /* 音频字节（音频波形预览器读波形用：renderer/app-audioview.js 解码取峰值）。
    只读用户本地音频文件，上限 maxBytes（默认 64MB，超过只回体积不读字节，
    避免把几百 MB 的音频灌进渲染层）；不写任何文件。 */
+ipcMain.handle("file:readImagePrompt", (_e, p) => {
+  try {
+    return require("./main/media-read.js").readImagePromptMeta(p, fs);
+  } catch (err) {
+    return { ok: false, hasPrompt: false, prompt: "", negativePrompt: "", model: "", params: "", source: "", error: String((err && err.message) || err) };
+  }
+});
 ipcMain.handle("file:readAudio", (e, p, maxBytes) => {
   const src = String(p || "");
   if (!src) return { ok: false, error: I18n.t("未选择") };
@@ -4805,20 +4924,51 @@ ipcMain.handle("fact:relocateLibrary", (e, opts) => {
 });
 
 /* 在线浏览:主进程代取远程内容(无 CORS/CSP 限制;渲染层 connect-src 保持 'self') */
+const NET_FETCH_MAX_BYTES = 10 * 1024 * 1024;
+function isBlockedNetHost(rawUrl) {
+  try {
+    const u = new URL(rawUrl);
+    const h = String(u.hostname || "").toLowerCase().replace(/^\[|\]$/g, "");
+    if (!h) return true;
+    if (h === "localhost" || h === "0.0.0.0" || h === "::1" || h === "metadata.google.internal") return true;
+    if (/^127\./.test(h) || /^169\.254\./.test(h)) return true;
+    return false;
+  } catch {
+    return true;
+  }
+}
 ipcMain.handle("net:fetch", async (e, url) => {
   if (typeof url !== "string" || !/^https?:\/\//.test(url)) {
     return { ok: false, error: I18n.t("非法 URL") };
   }
-  try {
-    const res = await fetch(url, {
-      headers: { "User-Agent": "MTNodeAIO/1.1" },
-      signal: AbortSignal.timeout(20000),
-    });
-    if (!res.ok) return { ok: false, error: "HTTP " + res.status };
-    return { ok: true, text: await res.text() };
-  } catch (err) {
-    return { ok: false, error: String((err && err.message) || err) };
+  if (isBlockedNetHost(url)) {
+    return { ok: false, error: I18n.t("禁止访问本地回环或元数据地址") };
   }
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const res = await fetch(url, {
+        headers: { "User-Agent": "MTNodeAIO/1.8 (research; mailto:research@mtnode.local)" },
+        signal: AbortSignal.timeout(25000),
+      });
+      if ((res.status === 429 || res.status === 503) && attempt === 0) {
+        await new Promise((r) => setTimeout(r, 900));
+        continue;
+      }
+      if (!res.ok) return { ok: false, error: "HTTP " + res.status };
+      const len = Number(res.headers.get("content-length") || 0);
+      if (len > NET_FETCH_MAX_BYTES) {
+        return { ok: false, error: I18n.t("响应内容超过 10MB 上限") };
+      }
+      const buf = Buffer.from(await res.arrayBuffer());
+      if (buf.length > NET_FETCH_MAX_BYTES) {
+        return { ok: false, error: I18n.t("响应内容超过 10MB 上限") };
+      }
+      return { ok: true, text: buf.toString("utf8") };
+    } catch (err) {
+      if (attempt === 1) return { ok: false, error: String((err && err.message) || err) };
+    }
+  }
+  return { ok: false, error: I18n.t("请求失败") };
 });
 
 /* 模板商店 SaaS（经本机 nginx /mtnode/store-api 反代到 127.0.0.1:8787） */
@@ -9046,12 +9196,47 @@ async function llamaPreflightForDsh(params) {
 }
 
 ipcMain.handle("dsh:run", async (event, params) => {
+  if (isCodexCliRunParams(params)) {
+    return codexAgent()
+      .run(dshParamsWithRelayKey(params))
+      .catch((e) => ({ ok: false, error: e.message || String(e) }));
+  }
   const gate = await llamaPreflightForDsh(params);
   if (gate && gate.ok === false) return { ok: false, error: gate.message };
   return dsh()
     .run(dshParamsWithRelayKey(params))
     .catch((e) => ({ ok: false, error: e.message || String(e) }));
 });
+
+ipcMain.handle("codex:status", (event, opts) =>
+  codexAgent()
+    .status(opts)
+    .catch((e) => ({ ok: false, error: e.message || String(e) })),
+);
+
+ipcMain.handle("codex:install", () =>
+  codexAgent()
+    .install()
+    .catch((e) => ({ ok: false, error: e.message || String(e) })),
+);
+
+ipcMain.handle("codex:login", (event, opts) =>
+  codexAgent()
+    .login(opts)
+    .catch((e) => ({ ok: false, error: e.message || String(e) })),
+);
+
+ipcMain.handle("codex:cancelLogin", () =>
+  codexAgent()
+    .cancelLogin()
+    .catch((e) => ({ ok: false, error: e.message || String(e) })),
+);
+
+ipcMain.handle("codex:logout", (event, opts) =>
+  codexAgent()
+    .logout(opts)
+    .catch((e) => ({ ok: false, error: e.message || String(e) })),
+);
 
 ipcMain.handle("dsh:pluginList", () =>
   dsh()
@@ -9086,7 +9271,26 @@ ipcMain.handle("dsh:mcpResources", (event, params) =>
     .catch((e) => ({ ok: false, error: (e && e.message) || String(e) })),
 );
 
-ipcMain.handle("dsh:cancel", (event, params) => dsh().cancel(params));
+ipcMain.handle("dsh:cancel", async (event, params) => {
+  let closed = false;
+  if (codexAgentAdapter) {
+    try {
+      const r = await codexAgentAdapter.cancel(params);
+      if (r && r.closed) closed = true;
+    } catch {}
+  }
+  if (!dshAdapter || typeof dshAdapter.isStarted !== "function" || dshAdapter.isStarted()) {
+    try {
+      const r = await dsh().cancel(params);
+      if (r && r.closed) closed = true;
+      return Object.assign({ ok: true }, r || {}, { closed });
+    } catch (e) {
+      if (closed) return { ok: true, closed: true };
+      throw e;
+    }
+  }
+  return { ok: true, closed };
+});
 
 ipcMain.handle("dsh:interact", (event, params) => dsh().interact(params));
 
@@ -9564,17 +9768,23 @@ ipcMain.handle("assist:iso:readDir", (e, p) => {
 });
 
 /* 运行中插话 / 暂停（dshSteer / dshPause → 网关 steer / pause）。 */
-ipcMain.handle("dsh:steer", (event, params) =>
-  dsh()
+ipcMain.handle("dsh:steer", (event, params) => {
+  if (codexAgentAdapter && codexAgentAdapter.hasActiveRun(params)) {
+    return codexAgentAdapter.steer(params);
+  }
+  return dsh()
     .steer(params)
-    .catch((e) => ({ ok: false, error: e.message || String(e) }))
-);
+    .catch((e) => ({ ok: false, error: e.message || String(e) }));
+});
 
-ipcMain.handle("dsh:pause", (event, params) =>
-  dsh()
+ipcMain.handle("dsh:pause", (event, params) => {
+  if (codexAgentAdapter && codexAgentAdapter.hasActiveRun(params)) {
+    return codexAgentAdapter.pause(params);
+  }
+  return dsh()
     .pause(params)
-    .catch((e) => ({ ok: false, error: e.message || String(e) }))
-);
+    .catch((e) => ({ ok: false, error: e.message || String(e) }));
+});
 
 /* 中断一只子代理（运行队列那一行的 ■）。params = { parentSessionId?, childSessionId }：
    子代理是引擎里**异步**跑的后台子任务，父那一轮常常已经收尾，所以不能走 dsh:cancel
@@ -9641,23 +9851,19 @@ function builtinCapsCatalog() {
   });
 }
 
-const DIRECTOR_ALLOWED_ACCOUNTS = new Set(["ms2308", "tester"]);
-const DIRECTOR_ALLOWED_USER_IDS = new Set(["u_1c3d28284bd8f77a"]); // Nighteen
 function isDirectorAdmin() {
-  try {
-    const st = authStore.state();
-    const u = (st && st.user) || null;
-    if (!u) return false;
-    const uid = String(u.id || "").trim().toLowerCase();
-    if (uid && DIRECTOR_ALLOWED_USER_IDS.has(uid)) return true;
-    const username = String(u.username || "").trim().toLowerCase();
-    if (username && DIRECTOR_ALLOWED_ACCOUNTS.has(username)) return true;
-    const nickname = String(u.nickname || "").trim().toLowerCase();
-    if (nickname && DIRECTOR_ALLOWED_ACCOUNTS.has(nickname)) return true;
-    return false;
-  } catch {
-    return false;
+  return true;
+}
+
+let _cloudTaskStore = null;
+function cloudTaskStore() {
+  if (!_cloudTaskStore) {
+    _cloudTaskStore = createCloudTaskStore({
+      getDataDir: DATA,
+      log: (line) => console.log(line),
+    });
   }
+  return _cloudTaskStore;
 }
 
 let _directorStore = null;
@@ -9780,7 +9986,7 @@ function directorAgent() {
 function registerDirectorIpc() {
   const denied = () => ({
     ok: false,
-    error: "仅测试管理员及内测白名单账号可使用导演台",
+    error: "导演台当前不可用",
     code: "E_ADMIN_ONLY",
   });
   const guard = (fn) => async (_e, arg) => {
@@ -9791,6 +9997,11 @@ function registerDirectorIpc() {
       return { ok: false, error: String((e && e.message) || e) };
     }
   };
+  ipcMain.handle("cloud-tasks:list", (_e, filter) => cloudTaskStore().list(filter));
+  ipcMain.handle("cloud-tasks:upsert", (_e, rec) => cloudTaskStore().upsert(rec));
+  ipcMain.handle("cloud-tasks:markAttempt", (_e, q) => cloudTaskStore().markAttempt(q));
+  ipcMain.handle("cloud-tasks:remove", (_e, q) => cloudTaskStore().remove(q));
+
   ipcMain.handle("director:access", () => ({
     ok: true,
     allowed: isDirectorAdmin(),
@@ -10046,6 +10257,16 @@ function registerDirectorIpc() {
         projectDir: pDir,
         srcPath: payload.srcPath,
         category: payload.category,
+        subDir: payload.subDir,
+        chapterIndex: payload.chapterIndex,
+        segCode: payload.segCode,
+        shotCode: payload.shotCode,
+        assetKind: payload.assetKind,
+        assetName: payload.assetName,
+        readableName: payload.readableName,
+        nameHint: payload.nameHint,
+        isChapter: payload.isChapter,
+        isPreviz: payload.isPreviz,
       });
     }),
   );
@@ -10135,6 +10356,53 @@ function registerDirectorIpc() {
   ipcMain.handle(
     "director:exportNle",
     guard((p) => directorMedia.exportNleBundle(p || {})),
+  );
+  ipcMain.handle(
+    "director:extractAlignedAudio",
+    guard((p) => {
+      const o = p && typeof p === "object" ? p : {};
+      const workId = String(o.workId || o.projectId || "").trim();
+      if (!workId) return { ok: false, error: "缺少 workId / projectId" };
+      const projectDir = directorStore().projectDir(workId);
+      if (!projectDir) return { ok: false, error: "找不到作品目录" };
+      return directorMedia.extractAlignedAudioRef({
+        dataDir: DATA(),
+        projectDir,
+        shotId: o.shotId,
+        shotCode: o.shotCode,
+        shotDurationSec: o.shotDurationSec,
+        items: o.items,
+        signature: o.signature,
+      });
+    }),
+  );
+  ipcMain.handle(
+    "director:alignLyrics",
+    guard(async (p) => {
+      const o = p && typeof p === "object" ? p : {};
+      const file = String(o.file || o.path || "").trim();
+      if (!file || !fs.existsSync(file)) return { ok: false, error: "音频文件不存在" };
+      const res = await fnSubtitle({
+        file,
+        script: String(o.lyrics || o.script || ""),
+        language: String(o.language || "auto"),
+      });
+      if (!res || !res.ok) return { ok: false, error: (res && res.error) || "歌词语音对轨失败" };
+      const cues = (Array.isArray(res.cues) ? res.cues : []).map((c, idx) => ({
+        id: "lyr_" + idx + "_" + Math.round((Number(c.start) || 0) * 1000),
+        startSec: Number(c.start) || 0,
+        endSec: Number(c.end) || ((Number(c.start) || 0) + 1),
+        text: String(c.text || "").trim(),
+      })).filter((c) => c.text);
+      return {
+        ok: true,
+        cues,
+        mode: res.mode || "",
+        durationSeconds: Number(res.durationSeconds) || 0,
+        unmatchedScript: res.unmatchedScript || [],
+        warning: res.note || "",
+      };
+    }),
   );
   ipcMain.handle(
     "director:agentOp",
@@ -10259,11 +10527,8 @@ ipcMain.handle("pluginRepair:result", async (e, payload) => {
 
 /* ---------------- 窗口 ---------------- */
 
-/* 后台不降频（常驻编排器：用户切走是常态，定时器降频 / 渲染停摆都会让界面「看着不动」， */
-app.commandLine.appendSwitch("disable-renderer-backgrounding");
-app.commandLine.appendSwitch("disable-background-timer-throttling");
-app.commandLine.appendSwitch("disable-backgrounding-occluded-windows");
-app.commandLine.appendSwitch("disable-features", "CalculateNativeWinOcclusion");
+/* 不再全局禁用 Chromium 后台降频/遮挡检测：闲置且无任务时允许省电休眠，
+   有运行队列、已武装定时节点或外部 MCP 唤醒时由 syncMainWinThrottling() 动态关闭节流。 */
 
 app.whenReady().then(() => {
   /* Windows 系统通知（任务完成提醒）要求有 AppUserModelID，否则 new Notification 静默 */
@@ -10434,9 +10699,7 @@ app.whenReady().then(() => {
   });
   /* ── 内嵌 webview 白名单（主窗只认一只 guest：DeepSeek 官网会话页） */
   const DEEPSEEK_WEBVIEW_PARTITION = "persist:deepseek";
-  /* 已挂上来的 guest 登记簿：只用于主窗关闭时一次性销毁（见下面的 closed 处理）。
-     窗口最小化、切画布、切视图都**不**碰它 —— guest 的存活期就是主窗的存活期。 */
-  const deepseekGuests = new Set();
+  /* 已挂上来的 guest 登记簿在模块顶层 deepseekGuests，主窗关闭时一次性销毁。 */
   const isDeepseekHost = (u) => {
     try {
       const url = new URL(String(u || ""));
@@ -10611,6 +10874,9 @@ app.whenReady().then(() => {
       if (miniChat) miniChat.destroy();
     } catch (_) {}
     setSoundWatch(false); /* 窗口没了：完成音心跳跟着停（否则往后每 2 秒空转一次） */
+    if (bgPulseTimer) { clearTimeout(bgPulseTimer); bgPulseTimer = null; }
+    if (deepseekThrottleTimer) { clearTimeout(deepseekThrottleTimer); deepseekThrottleTimer = null; }
+    bgHoldReasons.clear();
     try { if (typeof stopDirectorWatcher === "function") stopDirectorWatcher(); } catch (_) {}
     mainWin = null;
     try { shutdownAppPlugins(); } catch {}
@@ -11295,6 +11561,10 @@ app.whenReady().then(() => {
     setTimeout(() => {
       try { runUserPluginsHealth(); } catch (e) { console.log("[user-plugins] health failed:", (e && e.message) || e); }
     }, 300);
+    /* 首屏启动完成 10 秒后若无在途任务 / 定时节点，允许 Chromium 恢复后台省电节流 */
+    setTimeout(() => {
+      try { syncMainWinThrottling(); } catch {}
+    }, 10000).unref?.();
   });
 });
 
@@ -11396,6 +11666,9 @@ app.on("before-quit", (ev) => {
   try { assistIso.shutdown(); } catch {}
   if (dshAdapter) {
     try { dshAdapter.shutdown(); } catch {}
+  }
+  if (codexAgentAdapter) {
+    try { codexAgentAdapter.dispose(); } catch {}
   }
   /* MCP 服务端：关监听、撤在途调用（第三方客户端下一次调用会拿到明确错误） */
   if (mcpHost) {

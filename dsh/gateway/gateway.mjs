@@ -58,6 +58,53 @@ const GATEWAY_DIR = import.meta.dirname
 const GATEWAY_VERSION = '0.1.0'
 /* 池化上限：仅回收空闲 runtime。有在途 run 的永不踢掉，可短暂超过此数。 */
 const MAX_RUNTIMES = 6
+/* 空闲 runtime 回收：10 分钟无人使用且无在途 run / 无续跑候选 / 无活跃子代理即关闭进程，
+   仅在池非空时每 60 秒扫描一次，池清空自动停表（不空转）。 */
+const IDLE_RUNTIME_TTL_MS = 10 * 60 * 1000
+const IDLE_REAP_INTERVAL_MS = 60 * 1000
+let idleReapTimer = null
+
+function hasActiveSubagentForKey(key) {
+  for (const info of subagentOwner.values()) {
+    if (info && info.key === key) return true
+  }
+  return false
+}
+
+function stopIdleReapTimer() {
+  if (idleReapTimer) {
+    clearInterval(idleReapTimer)
+    idleReapTimer = null
+  }
+}
+
+function reapIdleRuntimes() {
+  if (!runtimes.size) {
+    stopIdleReapTimer()
+    return
+  }
+  const now = Date.now()
+  for (const [k, v] of Array.from(runtimes.entries())) {
+    if (keyToReqId.has(k)) continue
+    if (resumeCandidateOf(k)) continue
+    if (hasActiveSubagentForKey(k)) continue
+    const idleFor = now - (Number(v && v.lastUsedAt) || 0)
+    if (idleFor < IDLE_RUNTIME_TTL_MS) continue
+    runtimes.delete(k)
+    resumeCandidates.delete(k)
+    closeBridge(k)
+    forgetKey(k)
+    diag(`idle-reap runtime=${shortKey(k)} idleMs=${idleFor}`)
+    void v.harness.then((h) => h.close()).catch(() => {})
+  }
+  if (!runtimes.size) stopIdleReapTimer()
+}
+
+function ensureIdleReapTimer() {
+  if (idleReapTimer || !runtimes.size) return
+  idleReapTimer = setInterval(reapIdleRuntimes, IDLE_REAP_INTERVAL_MS)
+  if (idleReapTimer && typeof idleReapTimer.unref === 'function') idleReapTimer.unref()
+}
 /* SDK 握手（initialize）超时：SDK 默认只给 10s（@deepseek-ai/dsh-sdk-client 的 */
 const INITIALIZE_TIMEOUT_MS = 60000
 /* 新 spawn 运行时首轮预热超时：预热轮不是关键路径，超时即放弃、继续真实请求 */
@@ -1038,6 +1085,9 @@ function releaseClaim(key, reqId, tag) {
   const owns = !!reqId && !!c && c.reqId === reqId
   if (!owns) return false
   keyToReqId.delete(key)
+  const entry = runtimes.get(key)
+  if (entry) entry.lastUsedAt = Date.now()
+  ensureIdleReapTimer()
   /* 本轮已结束:它的 session 从此变成「上一轮」,之后迟到的交互帧分类为 stale 并 abort */
   snapshotPriorSessions(key, c)
   if (tag) {
@@ -1771,6 +1821,8 @@ async function getRuntime(workspace, model, maxTokens, provider, apiKey, baseUrl
   const existing = runtimes.get(key)
   if (existing) {
     existing.order = ++runtimeOrder
+    existing.lastUsedAt = Date.now()
+    ensureIdleReapTimer()
     /* 复用也要先占住:一旦返回给 handleRun,中间让出事件循环就会被并发 run 抢走 */
     claimRuntime(key, reqId, cancelTag, runSession, hostSessionId)
     return { harness: existing.harness, key, fresh: false }
@@ -1928,7 +1980,7 @@ async function getRuntime(workspace, model, maxTokens, provider, apiKey, baseUrl
 
   try { linkUserPackagesIntoGateway() } catch { /* best-effort */ }
 
-  const entry = { order: ++runtimeOrder }
+  const entry = { order: ++runtimeOrder, lastUsedAt: Date.now() }
   /* 宿主托管设置叠加层（applySettings 每次运行前整份重写；不存在 = 不是本机首跑的
      托管路径，照样能起运行时）。 */
   const settingsOverlay = home && existsSync(managedSettingsPatchPath(home)) ? managedSettingsPatchPath(home) : ''
@@ -1958,6 +2010,7 @@ async function getRuntime(workspace, model, maxTokens, provider, apiKey, baseUrl
     throw err
   })
   runtimes.set(key, entry)
+  ensureIdleReapTimer()
   /* 子代理生命周期长订阅：跟着这台 runtime 活，不随单次 run 结束（见 subagentWatchers
      与 watchSubagentLifecycle 的注释 —— 收尾通知常常落在父那一轮 idle 之后）。 */
   watchSubagentLifecycle(key, entry.harness)
@@ -2132,7 +2185,7 @@ function onBridgeFrame(key, m, socket) {
     out({ event: { reqId: claim ? claim.reqId : '', type: 'ix-drop', data: { id: m.id, reason: 'dropped' } } })
     return
   }
-  if (m.t !== 'question' && m.t !== 'approval' && m.t !== 'canvas' && m.t !== 'db' && m.t !== 'facts' && m.t !== 'recall' && m.t !== 'shot' && m.t !== 'tool' && m.t !== 'asset' && m.t !== 'manifest' && m.t !== 'director' && m.t !== 'browser' && m.t !== 'gui' && m.t !== 'dev' && m.t !== 'web-tool') return
+  if (m.t !== 'question' && m.t !== 'approval' && m.t !== 'canvas' && m.t !== 'db' && m.t !== 'facts' && m.t !== 'recall' && m.t !== 'shot' && m.t !== 'tool' && m.t !== 'asset' && m.t !== 'manifest' && m.t !== 'director' && m.t !== 'research' && m.t !== 'browser' && m.t !== 'gui' && m.t !== 'dev' && m.t !== 'web-tool') return
   const claim = claimOf(key)
   /* 归属校验:交互帧一律自带发起轮的 session id(question/approval 来自 bridge-plugin, */
   const sid = typeof m.sessionId === 'string' ? m.sessionId : ''
@@ -5053,6 +5106,17 @@ rl.on('line', (line) => {
             try {
               pending.socket.write(JSON.stringify({
                 t: 'director-result',
+                id: p.id,
+                ok: !err,
+                result: p.result == null ? null : p.result,
+                ...(err ? { error: err } : {}),
+              }) + '\n')
+            } catch {}
+          } else if (p.kind === 'research') {
+            const err = p.error != null ? String(p.error) : ''
+            try {
+              pending.socket.write(JSON.stringify({
+                t: 'research-result',
                 id: p.id,
                 ok: !err,
                 result: p.result == null ? null : p.result,

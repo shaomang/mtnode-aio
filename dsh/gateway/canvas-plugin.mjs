@@ -171,7 +171,7 @@ Available actions:
 - undo / redo: undo or redo the last canvas edit — same foreground-only rule (the undo stack belongs to the canvas you see).
 - export_canvas_png: take a high-resolution PNG "photo" of the whole canvas this run belongs to — every node, wire and mark, tiled and stitched exactly like the app's footer camera button (生成高清总览图). Read-only: nothing on the canvas changes. Like select_nodes it acts on the canvas on screen, so it is rejected when this run's own canvas is in the background (switch to it first); the host briefly reveals the canvas and restores the view afterwards, so the user sees a short pan. Pass path to choose an absolute .png destination; omit it and the PNG is written into that canvas's asset folder. The receipt returns the file path — hand it to mtnode_vision when you actually need to READ the picture (OCR / layout / verifying what was built), or give it to the user as a deliverable.
 - list_dsh_plugins: list DSH agent plugins (id, package, enabled/disabled, core/user). Read-only; no restart.
-- get_proxy / set_proxy / test_proxy: inspect, configure, and connectivity-test MTNode's proxy (scoped to services requiring a proxy such as suno; never modifies global proxy settings or affects direct providers/nodes). set_proxy accepts proxyUrl (socks5://... or http://...), enabled (boolean), scopes (currently restricted to ["suno"]). test_proxy accepts optional proxyUrl and targetUrl (default https://www.google.com/generate_204).
+- get_proxy / set_proxy / test_proxy: inspect, configure, and connectivity-test MTNode's proxy (scoped to services requiring a proxy such as suno and codex; never modifies global proxy settings or affects direct providers/nodes). set_proxy accepts proxyUrl (socks5://... or http://...), enabled (boolean), scopes (currently restricted to ["suno", "codex"]). test_proxy accepts optional proxyUrl and targetUrl (default https://www.google.com/generate_204).
 
 Irreversible / admin actions — only when the user's own request names the action and its target; never as a diagnostic or to "prepare the runtime":
 - delete_workflow: permanently delete a workflow + its local assets (a locked run: own canvas only).
@@ -941,7 +941,7 @@ export function apply(ctx) {
       scopes: {
         type: 'array',
         items: { type: 'string' },
-        description: 'For set_proxy: scoped targets (currently restricted to ["suno"]).',
+        description: 'For set_proxy: scoped targets (currently restricted to ["suno", "codex"]).',
       },
       id: {
         type: 'string',

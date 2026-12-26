@@ -1,0 +1,61 @@
+/* ============================================================================
+ * 闲置与后台省电样式（renderer/css/power-idle.css）
+ * ----------------------------------------------------------------------------
+ * 由 renderer/app-power-idle.js 维护 <html> 上的状态类：
+ *   · mt-win-hidden  ：窗口最小化 / 被完全遮挡 → 暂停全部动画
+ *   · mt-win-blurred ：窗口失焦（无任务时暂停全部动画 → 0 FPS）
+ *   · mt-user-idle   ：聚焦但 2 分钟无输入且无任务 → 暂停纯装饰性无限动画
+ *   · mt-tasks-busy  ：有运行中任务 / 会话 / 子代理 → 保留任务指示灯与进度动画
+ *
+ * 刻意只用 animation-play-state: paused !important，不改 animation-name，
+ * 因此聚焦恢复瞬间丝滑续播，且不影响针对 animation-name 的布局/主题断言。
+ * ========================================================================== */
+
+html.mt-win-hidden *,
+html.mt-win-hidden *::before,
+html.mt-win-hidden *::after,
+html.mt-win-blurred:not(.mt-tasks-busy) *,
+html.mt-win-blurred:not(.mt-tasks-busy) *::before,
+html.mt-win-blurred:not(.mt-tasks-busy) *::after {
+  animation-play-state: paused !important;
+}
+
+/* 失焦但有后台任务 / 聚焦但长期无操作且无任务：
+   仅暂停纯装饰性无限动画（@property 旋转渐变、边框呼吸、常驻 LED 脉冲等），
+   不碰运行中节点、加载菊花与进度条。 */
+html.mt-win-blurred.mt-tasks-busy .logo-mark,
+html.mt-win-blurred.mt-tasks-busy .topbar .tb-view.on,
+html.mt-win-blurred.mt-tasks-busy .topbar .corner.on,
+html.mt-win-blurred.mt-tasks-busy .topbar .btn-ico.on,
+html.mt-win-blurred.mt-tasks-busy .topbar .btn-stack.on,
+html.mt-win-blurred.mt-tasks-busy .topbar .corner[aria-pressed="true"],
+html.mt-win-blurred.mt-tasks-busy .fn-canvas::after,
+html.mt-win-blurred.mt-tasks-busy .sb-cmp-ledger-led,
+html.mt-win-blurred.mt-tasks-busy .wf-node.global,
+html.mt-win-blurred.mt-tasks-busy .wf-node.agent-super,
+html.mt-win-blurred.mt-tasks-busy .n-agent-perm.on,
+html.mt-win-blurred.mt-tasks-busy .n-bgrm-btn.on,
+html.mt-win-blurred.mt-tasks-busy .n-drag-handle.global-on,
+html.mt-win-blurred.mt-tasks-busy .btn-update,
+html.mt-win-blurred.mt-tasks-busy .apps-modal-box,
+html.mt-win-blurred.mt-tasks-busy .compute-host-hud,
+html.mt-win-blurred.mt-tasks-busy .cdock-holo,
+html.mt-user-idle:not(.mt-tasks-busy) .logo-mark,
+html.mt-user-idle:not(.mt-tasks-busy) .topbar .tb-view.on,
+html.mt-user-idle:not(.mt-tasks-busy) .topbar .corner.on,
+html.mt-user-idle:not(.mt-tasks-busy) .topbar .btn-ico.on,
+html.mt-user-idle:not(.mt-tasks-busy) .topbar .btn-stack.on,
+html.mt-user-idle:not(.mt-tasks-busy) .topbar .corner[aria-pressed="true"],
+html.mt-user-idle:not(.mt-tasks-busy) .fn-canvas::after,
+html.mt-user-idle:not(.mt-tasks-busy) .sb-cmp-ledger-led,
+html.mt-user-idle:not(.mt-tasks-busy) .wf-node.global,
+html.mt-user-idle:not(.mt-tasks-busy) .wf-node.agent-super,
+html.mt-user-idle:not(.mt-tasks-busy) .n-agent-perm.on,
+html.mt-user-idle:not(.mt-tasks-busy) .n-bgrm-btn.on,
+html.mt-user-idle:not(.mt-tasks-busy) .n-drag-handle.global-on,
+html.mt-user-idle:not(.mt-tasks-busy) .btn-update,
+html.mt-user-idle:not(.mt-tasks-busy) .apps-modal-box,
+html.mt-user-idle:not(.mt-tasks-busy) .compute-host-hud,
+html.mt-user-idle:not(.mt-tasks-busy) .cdock-holo {
+  animation-play-state: paused !important;
+}

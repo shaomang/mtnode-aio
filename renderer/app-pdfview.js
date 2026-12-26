@@ -241,10 +241,15 @@
     return el;
   }
 
-  /* ── 页面图（带缓存）────────────────────────────────────────────────── */
+  /* 页面图（带 LRU 缓存）────────────────────────────────────────────────── */
   function cacheGet(p, n) {
     if (!cur || !cur.cache) return "";
-    return cur.cache.get(keyOf(p, n)) || "";
+    var k = keyOf(p, n);
+    var v = cur.cache.get(k);
+    if (!v) return "";
+    cur.cache.delete(k);
+    cur.cache.set(k, v);
+    return v;
   }
   function cachePut(p, n, dataUrl) {
     var s = cur;
@@ -598,6 +603,7 @@
       pagesEl.innerHTML = "";
       setMsg("");
       body.scrollTop = 0;
+      if (footZoom) footZoom.textContent = "100%";
     } else if (opts) {
       cur.opts = opts;
     }
@@ -693,7 +699,7 @@
       body.scrollBy(0, -120);
       ev.preventDefault();
     } else if (ev.key === "PageDown" || ev.key === " ") {
-      body.scrollBy(0, ev.key === " " ? step : step);
+      body.scrollBy(0, ev.key === " " && ev.shiftKey ? -step : step);
       ev.preventDefault();
     } else if (ev.key === "PageUp") {
       body.scrollBy(0, -step);

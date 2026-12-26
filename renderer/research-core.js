@@ -190,34 +190,69 @@
   /* ── frontmatter ──
    * 只认最朴素的 YAML 子集：key: value / key: [a, b] / key: 多行（缩进行）。
    * 故意不引 YAML 库（零依赖），也不吃掉复杂结构 —— 解析不了的行留在正文，绝不丢内容。 */
+  function splitFlowArray(inner) {
+    const out = [];
+    let cur = "";
+    let quote = "";
+    for (let i = 0; i < inner.length; i++) {
+      const ch = inner.charAt(i);
+      if (quote) {
+        cur += ch;
+        if (ch === "\\" && quote === '"' && i + 1 < inner.length) {
+          cur += inner.charAt(++i);
+          continue;
+        }
+        if (ch === quote) quote = "";
+        continue;
+      }
+      if (ch === '"' || ch === "'") {
+        quote = ch;
+        cur += ch;
+        continue;
+      }
+      if (ch === ",") {
+        out.push(cur);
+        cur = "";
+        continue;
+      }
+      cur += ch;
+    }
+    if (cur.trim()) out.push(cur);
+    return out;
+  }
   function parseScalar(raw) {
     let s = str(raw).trim();
     if (!s) return "";
     if (/^\[.*\]$/.test(s)) {
       const inner = s.slice(1, -1).trim();
       if (!inner) return [];
-      return inner
-        .split(",")
+      return splitFlowArray(inner)
         .map((x) => parseScalar(x))
         .filter((x) => x !== "");
     }
-    if (
-      (s.charAt(0) === '"' && s.charAt(s.length - 1) === '"') ||
-      (s.charAt(0) === "'" && s.charAt(s.length - 1) === "'")
-    )
-      s = s.slice(1, -1);
+    if (s.charAt(0) === '"' && s.charAt(s.length - 1) === '"') {
+      try {
+        return JSON.parse(s);
+      } catch (_) {
+        return s.slice(1, -1).replace(/\\"/g, '"').replace(/\\\\/g, "\\");
+      }
+    }
+    if (s.charAt(0) === "'" && s.charAt(s.length - 1) === "'") {
+      return s.slice(1, -1).replace(/''/g, "'");
+    }
     if (s === "true") return true;
     if (s === "false") return false;
     return s;
   }
   function parseFrontmatter(md) {
     const text = str(md).replace(/^\uFEFF/, "");
-    const m = /^---\r?\n([\s\S]*?)\r?\n---[ \t]*(\r?\n|$)/.exec(text);
+    const m = /^---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(\r?\n|$)/.exec(text);
     if (!m) return { meta: {}, body: text, raw: "" };
     const meta = {};
     let lastKey = "";
     for (const line of m[1].split(/\r?\n/)) {
-      if (!line.trim()) continue;
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.charAt(0) === "#") continue;
       const kv = /^([A-Za-z0-9_\u4e00-\u9fa5.-]+):[ \t]*(.*)$/.exec(line);
       if (kv) {
         lastKey = kv[1];
@@ -234,7 +269,7 @@
     if (Array.isArray(v)) return "[" + v.map((x) => fmValue(x)).join(", ") + "]";
     const s = str(v);
     if (!s) return "";
-    if (/[:#[\]{}",]/.test(s) || /^\s|\s$/.test(s)) return JSON.stringify(s);
+    if (/[:#[\]{}",'\r\n]/.test(s) || /^\s|\s$/.test(s)) return JSON.stringify(s);
     return s;
   }
   function stringifyFrontmatter(meta, body) {
@@ -280,7 +315,17 @@
     const key = (firstAuthorKey(item) + yearOf(item) + tail).replace(/[^\w\u4e00-\u9fa5]/g, "");
     return key || "ref" + hashString(JSON.stringify(item.title || ""));
   }
-  /* 同一库里的重键：首条留原名，第 2 条起补 b/c/d（Pandoc / Zotero 的口径） */
+  /* 同一库里的重键：首条留原名，第 2 条起补 b/c/.../z/aa/ab（Pandoc / Zotero 口径） */
+  function alphaSuffix(n) {
+    let x = Math.max(0, n);
+    let out = "";
+    while (x > 0) {
+      x -= 1;
+      out = String.fromCharCode(97 + (x % 26)) + out;
+      x = Math.floor(x / 26);
+    }
+    return out;
+  }
   function assignCiteKeys(items) {
     const used = new Map();
     for (const it of items || []) {
@@ -291,16 +336,66 @@
         continue;
       }
       let n = used.get(base) + 1;
-      while (used.has(base + String.fromCharCode(96 + n))) n++;
+      while (used.has(base + alphaSuffix(n))) n++;
       used.set(base, n);
-      const key = base + String.fromCharCode(96 + n);
+      const key = base + alphaSuffix(n);
       used.set(key, 1);
       it.citeKey = key;
     }
     return items;
   }
 
-  /* ── BibTeX → CSL-JSON（够用的子集：@类型{key, 字段 = {值}}；支持 {}", @string 展开）── */
+  /* ── BibTeX → CSL-JSON（完整词法状态机：支持 @string 展开、# 拼接、圆括号条目、任意嵌套 {}、LaTeX 重音）── */
+  const TEX_ACCENTS = {
+    "'": { a: "á", e: "é", i: "í", o: "ó", u: "ú", y: "ý", c: "ć", n: "ń", s: "ś", z: "ź", A: "Á", E: "É", I: "Í", O: "Ó", U: "Ú", Y: "Ý", C: "Ć", N: "Ń", S: "Ś", Z: "Ź" },
+    "`": { a: "à", e: "è", i: "ì", o: "ò", u: "ù", A: "À", E: "È", I: "Ì", O: "Ò", U: "Ù" },
+    '"': { a: "ä", e: "ë", i: "ï", o: "ö", u: "ü", y: "ÿ", A: "Ä", E: "Ë", I: "Ï", O: "Ö", U: "Ü" },
+    "^": { a: "â", e: "ê", i: "î", o: "ô", u: "û", A: "Â", E: "Ê", I: "Î", O: "Ô", U: "Û" },
+    "~": { a: "ã", n: "ñ", o: "õ", A: "Ã", N: "Ñ", O: "Õ" },
+    "=": { a: "ā", e: "ē", i: "ī", o: "ō", u: "ū", A: "Ā", E: "Ē", I: "Ī", O: "Ō", U: "Ū" },
+    c: { c: "ç", C: "Ç", s: "ş", S: "Ş" },
+    v: { c: "č", s: "š", z: "ž", r: "ř", C: "Č", S: "Š", Z: "Ž", R: "Ř" },
+    u: { a: "ă", g: "ğ", A: "Ă", G: "Ğ" },
+    r: { a: "å", A: "Å" },
+  };
+  function decodeLatexText(raw) {
+    let s = str(raw);
+    if (!s || (s.indexOf("\\") < 0 && s.indexOf("--") < 0 && s.indexOf("~") < 0)) return s;
+    /* 保护 $...$ 数学段不被当成重音改写 */
+    const maths = [];
+    s = s.replace(/\$\$[\s\S]*?\$\$|\$[^$\n]*\$/g, (m) => {
+      maths.push(m);
+      return "\uE010" + (maths.length - 1) + "\uE011";
+    });
+    s = s
+      .replace(/\\(['`^"~=.])\{?([A-Za-z])\}?/g, (all, acc, ch) => {
+        const tbl = TEX_ACCENTS[acc];
+        return (tbl && tbl[ch]) || all;
+      })
+      .replace(/\\([cvur])\{([A-Za-z])\}/g, (all, acc, ch) => {
+        const tbl = TEX_ACCENTS[acc];
+        return (tbl && tbl[ch]) || all;
+      })
+      .replace(/\\([cvur])\s+([A-Za-z])/g, (all, acc, ch) => {
+        const tbl = TEX_ACCENTS[acc];
+        return (tbl && tbl[ch]) || all;
+      })
+      .replace(/\\ss(?:\{\}|\b)/g, "ß")
+      .replace(/\\ae(?:\{\}|\b)/g, "æ")
+      .replace(/\\AE(?:\{\}|\b)/g, "Æ")
+      .replace(/\\oe(?:\{\}|\b)/g, "œ")
+      .replace(/\\OE(?:\{\}|\b)/g, "Œ")
+      .replace(/\\o(?:\{\}|\b)/g, "ø")
+      .replace(/\\O(?:\{\}|\b)/g, "Ø")
+      .replace(/\\l(?:\{\}|\b)/g, "ł")
+      .replace(/\\L(?:\{\}|\b)/g, "Ł")
+      .replace(/\\([&%$#_])/g, "$1")
+      .replace(/---/g, "—")
+      .replace(/--/g, "–")
+      .replace(/~/g, " ");
+    s = s.replace(/\uE010(\d+)\uE011/g, (_, idx) => maths[Number(idx)] || "");
+    return s;
+  }
   function splitBibEntries(text) {
     const src = str(text).replace(/\r\n/g, "\n");
     const out = [];
@@ -308,19 +403,32 @@
     while (i < src.length) {
       const at = src.indexOf("@", i);
       if (at < 0) break;
-      const head = /^@([A-Za-z]+)\s*[{(]/.exec(src.slice(at));
+      const head = /^@([A-Za-z]+)\s*([{(])/.exec(src.slice(at));
       if (!head) {
         i = at + 1;
         continue;
       }
       const type = head[1].toLowerCase();
+      const openCh = head[2];
+      const closeCh = openCh === "{" ? "}" : ")";
       let depth = 0;
       let j = at + head[0].length - 1;
       let end = -1;
+      let inQuote = false;
       for (; j < src.length; j++) {
         const c = src[j];
-        if (c === "{") depth++;
-        else if (c === "}") {
+        if (c === "\\" && j + 1 < src.length) {
+          j++;
+          continue;
+        }
+        if (c === '"') {
+          if (!inQuote && depth === 1) inQuote = true;
+          else if (inQuote) inQuote = false;
+          continue;
+        }
+        if (inQuote && openCh === "(") continue;
+        if (c === openCh) depth++;
+        else if (c === closeCh) {
           depth--;
           if (depth === 0) {
             end = j;
@@ -334,19 +442,82 @@
     }
     return out;
   }
-  function readBibFields(body) {
+  function readBibValuePart(s, start, strings) {
+    let i = start;
+    while (i < s.length && /\s/.test(s[i])) i++;
+    if (i >= s.length) return { val: "", next: i };
+    const ch = s[i];
+    if (ch === "{") {
+      let depth = 1;
+      let j = i + 1;
+      while (j < s.length && depth > 0) {
+        if (s[j] === "\\" && j + 1 < s.length) {
+          j += 2;
+          continue;
+        }
+        if (s[j] === "{") depth++;
+        else if (s[j] === "}") depth--;
+        j++;
+      }
+      return { val: s.slice(i + 1, Math.max(i + 1, j - 1)), next: j };
+    }
+    if (ch === '"') {
+      let depth = 0;
+      let j = i + 1;
+      while (j < s.length) {
+        if (s[j] === "\\" && j + 1 < s.length) {
+          j += 2;
+          continue;
+        }
+        if (s[j] === "{") depth++;
+        else if (s[j] === "}" && depth > 0) depth--;
+        else if (s[j] === '"' && depth === 0) break;
+        j++;
+      }
+      return { val: s.slice(i + 1, j), next: j < s.length ? j + 1 : j };
+    }
+    let j = i;
+    while (j < s.length && s[j] !== "," && s[j] !== "#" && !/\s/.test(s[j])) j++;
+    const token = s.slice(i, j);
+    const low = token.toLowerCase();
+    const val = strings && Object.prototype.hasOwnProperty.call(strings, low) ? strings[low] : token;
+    return { val, next: j };
+  }
+  function readBibFields(body, strings, hasKey) {
     const s = str(body);
-    const comma = s.indexOf(",");
-    const key = comma >= 0 ? s.slice(0, comma).trim() : s.trim();
-    const rest = comma >= 0 ? s.slice(comma + 1) : "";
+    let key = "";
+    let i = 0;
+    if (hasKey !== false) {
+      const comma = s.indexOf(",");
+      key = comma >= 0 ? s.slice(0, comma).trim() : s.trim();
+      i = comma >= 0 ? comma + 1 : s.length;
+    }
     const fields = {};
-    const re = /([A-Za-z][\w-]*)\s*=\s*(\{(?:[^{}]|\{[^{}]*\})*\}|"[^"]*"|[^,\n]+)/g;
-    let m;
-    while ((m = re.exec(rest))) {
-      let v = m[2].trim();
-      if (v.charAt(0) === "{" && v.charAt(v.length - 1) === "}") v = v.slice(1, -1);
-      else if (v.charAt(0) === '"' && v.charAt(v.length - 1) === '"') v = v.slice(1, -1);
-      fields[m[1].toLowerCase()] = v.replace(/\s+/g, " ").trim();
+    while (i < s.length) {
+      while (i < s.length && /[\s,]/.test(s[i])) i++;
+      if (i >= s.length) break;
+      const km = /^([A-Za-z][\w-]*)\s*=\s*/.exec(s.slice(i));
+      if (!km) {
+        const nextComma = s.indexOf(",", i);
+        if (nextComma < 0) break;
+        i = nextComma + 1;
+        continue;
+      }
+      const fname = km[1].toLowerCase();
+      i += km[0].length;
+      const parts = [];
+      while (i < s.length) {
+        const p = readBibValuePart(s, i, strings);
+        parts.push(p.val);
+        i = p.next;
+        while (i < s.length && /\s/.test(s[i])) i++;
+        if (s[i] === "#") {
+          i++;
+          continue;
+        }
+        break;
+      }
+      fields[fname] = parts.join("").replace(/\s+/g, " ").trim();
     }
     return { key, fields };
   }
@@ -354,85 +525,174 @@
     article: "article-journal",
     inproceedings: "paper-conference",
     conference: "paper-conference",
+    proceedings: "book",
     book: "book",
+    inbook: "chapter",
+    incollection: "chapter",
     phdthesis: "thesis",
     mastersthesis: "thesis",
     techreport: "report",
+    report: "report",
     misc: "article",
+    unpublished: "manuscript",
     online: "webpage",
-    incollection: "chapter",
+    electronic: "webpage",
+    webpage: "webpage",
+    dataset: "dataset",
   };
-  function splitNames(raw) {
-    return str(raw)
-      .split(/\s+and\s+/i)
-      .map((s) => s.trim())
-      .filter(Boolean)
-      .map((n) => {
-        if (n.indexOf(",") >= 0) {
-          const [fam, giv] = n.split(",");
-          return { family: fam.trim(), given: str(giv).trim() };
+  function splitBibAuthors(raw) {
+    const s = str(raw).trim();
+    if (!s) return [];
+    const out = [];
+    let depth = 0;
+    let start = 0;
+    for (let i = 0; i < s.length; i++) {
+      const c = s[i];
+      if (c === "\\" && i + 1 < s.length) {
+        i++;
+        continue;
+      }
+      if (c === "{") depth++;
+      else if (c === "}" && depth > 0) depth--;
+      else if (depth === 0 && /\s/.test(c)) {
+        const m = /^\s+and\s+/i.exec(s.slice(i));
+        if (m) {
+          out.push(s.slice(start, i).trim());
+          i += m[0].length - 1;
+          start = i + 1;
         }
-        const parts = n.split(/\s+/);
-        if (parts.length === 1) return { family: parts[0], given: "" };
-        return { family: parts.pop(), given: parts.join(" ") };
-      });
+      }
+    }
+    const tail = s.slice(start).trim();
+    if (tail) out.push(tail);
+    return out.filter(Boolean);
+  }
+  function stripOuterBraces(s) {
+    return str(s).replace(/\{([^{}]*)\}/g, "$1").replace(/[{}]/g, "").trim();
+  }
+  function splitNames(raw) {
+    return splitBibAuthors(raw).map((n) => {
+      const trimmed = n.trim();
+      if (/^\{[\s\S]*\}$/.test(trimmed)) {
+        const lit = decodeLatexText(stripOuterBraces(trimmed));
+        return { literal: lit, family: lit, given: "" };
+      }
+      /* 顶层按逗号拆：支持 "Last, First" 与 "Last, Jr., First" */
+      const segs = [];
+      let depth = 0;
+      let start = 0;
+      for (let i = 0; i < trimmed.length; i++) {
+        if (trimmed[i] === "{") depth++;
+        else if (trimmed[i] === "}" && depth > 0) depth--;
+        else if (trimmed[i] === "," && depth === 0) {
+          segs.push(trimmed.slice(start, i).trim());
+          start = i + 1;
+        }
+      }
+      segs.push(trimmed.slice(start).trim());
+      if (segs.length >= 3) {
+        return {
+          family: decodeLatexText(stripOuterBraces(segs[0])),
+          given: decodeLatexText(stripOuterBraces(segs[2])),
+          suffix: decodeLatexText(stripOuterBraces(segs[1])),
+        };
+      }
+      if (segs.length === 2) {
+        return {
+          family: decodeLatexText(stripOuterBraces(segs[0])),
+          given: decodeLatexText(stripOuterBraces(segs[1])),
+        };
+      }
+      const clean = decodeLatexText(stripOuterBraces(trimmed));
+      /* 纯中文名（含空格的 "张 三"）保持姓前名后，不反转 */
+      if (/^[\u4e00-\u9fa5\s·]+$/.test(clean)) {
+        return { family: clean.replace(/\s+/g, ""), given: "" };
+      }
+      const parts = clean.split(/\s+/).filter(Boolean);
+      if (parts.length === 1) return { family: parts[0], given: "" };
+      return { family: parts.pop(), given: parts.join(" ") };
+    });
   }
   function bibEntryToCsl(type, fields, key) {
     if (type === "string" || type === "preamble" || type === "comment") return null;
     const item = { type: BIB_TYPE_MAP[type] || "article", id: key, citeKey: key };
-    item.title = fields.title || "";
-    item.author = splitNames(fields.author || "");
-    item.containerTitle = fields.journal || fields.booktitle || "";
+    item.title = decodeLatexText(fields.title || "");
+    item.author = splitNames(fields.author || fields.editor || "");
+    const container = decodeLatexText(fields.journal || fields.journaltitle || fields.booktitle || "");
+    item.containerTitle = container;
+    if (container) item["container-title"] = container;
     const year = fields.year || (/\d{4}/.exec(str(fields.date)) || [])[0] || "";
     if (year) item.issued = { "date-parts": [[Number(year)]] };
-    if (fields.doi) item.DOI = String(fields.doi).replace(/^https?:\/\/doi\.org\//i, "");
+    if (fields.doi) item.DOI = String(fields.doi).replace(/^https?:\/\/(?:dx\.)?doi\.org\//i, "").trim();
     if (fields.url) item.URL = fields.url;
     if (fields.volume) item.volume = fields.volume;
-    if (fields.number) item.issue = fields.number;
-    if (fields.pages) item.page = fields.pages.replace(/--/g, "-");
-    if (fields.publisher) item.publisher = fields.publisher;
-    if (fields.abstract) item.abstract = fields.abstract;
+    if (fields.number || fields.issue) item.issue = fields.number || fields.issue;
+    if (fields.pages) item.page = fields.pages.replace(/--+/g, "-");
+    if (fields.publisher) item.publisher = decodeLatexText(fields.publisher);
+    if (fields.school || fields.institution) item.publisher = item.publisher || decodeLatexText(fields.school || fields.institution);
+    if (fields.issn) item.ISSN = fields.issn;
+    if (fields.isbn) item.ISBN = fields.isbn;
+    if (fields.abstract) item.abstract = decodeLatexText(fields.abstract);
     if (fields.eprint || fields.arxiv) item.arxiv = fields.eprint || fields.arxiv;
-    if (fields.keywords) item.keyword = fields.keywords;
-    if (fields.note) item.note = fields.note;
+    if (fields.keywords) item.keyword = decodeLatexText(fields.keywords);
+    if (fields.note) item.note = decodeLatexText(fields.note);
+    if (fields.language) item.language = fields.language;
+    if (type === "mastersthesis") item.genre = "Master's thesis";
+    else if (type === "phdthesis") item.genre = "PhD thesis";
     return item;
   }
   function parseBibtex(text) {
     const items = [];
+    const strings = Object.create(null);
     for (const e of splitBibEntries(text)) {
-      const { key, fields } = readBibFields(e.body);
+      if (e.type === "string") {
+        const { fields } = readBibFields(e.body, strings, false);
+        for (const k of Object.keys(fields)) strings[k.toLowerCase()] = fields[k];
+        continue;
+      }
+      const { key, fields } = readBibFields(e.body, strings, true);
       const item = bibEntryToCsl(e.type, fields, key);
       if (item) items.push(item);
     }
     return items;
   }
   function cslToBibtex(item) {
-    const t =
-      item.type === "paper-conference"
-        ? "inproceedings"
-        : item.type === "book"
-          ? "book"
-          : item.type === "thesis"
-            ? "phdthesis"
-            : "article";
+    const typeMap = {
+      "paper-conference": "inproceedings",
+      book: "book",
+      chapter: "incollection",
+      report: "techreport",
+      webpage: "online",
+      thesis: /master/i.test(str(item.genre)) ? "mastersthesis" : "phdthesis",
+    };
+    const t = typeMap[item.type] || "article";
     const lines = ["@" + t + "{" + (item.citeKey || item.id || "ref") + ","];
     const add = (k, v) => {
       if (v != null && str(v).trim()) lines.push("  " + k + " = {" + str(v).trim() + "},");
     };
     add("title", Array.isArray(item.title) ? item.title.join(" ") : item.title);
     const au = (item.author || [])
-      .map((a) => (a.family ? a.family + (a.given ? ", " + a.given : "") : a.literal || ""))
+      .map((a) => {
+        if (a.literal && (!a.family || a.family === a.literal) && !a.given) return "{" + a.literal + "}";
+        return a.family ? a.family + (a.given ? ", " + a.given : "") : a.literal || "";
+      })
       .filter(Boolean);
     add("author", au.join(" and "));
-    if (item.type === "paper-conference") add("booktitle", item.containerTitle);
-    else add("journal", item.containerTitle);
-    add("year", yearOf(item));
+    const venue = item.containerTitle || item["container-title"] || "";
+    if (item.type === "paper-conference" || item.type === "chapter") add("booktitle", venue);
+    else add("journal", venue);
+    const yr = yearOf(item);
+    if (yr && yr !== "nd") add("year", yr);
     add("volume", item.volume);
     add("number", item.issue);
     add("pages", item.page);
     add("publisher", item.publisher);
     add("doi", item.DOI);
+    add("eprint", item.arxiv);
     add("url", item.URL);
+    add("keywords", item.keyword || (Array.isArray(item.tags) ? item.tags.join(", ") : ""));
+    add("abstract", item.abstract);
+    add("note", item.note);
     return lines.join("\n") + "\n}";
   }
 
@@ -441,11 +701,16 @@
     const t = Array.isArray(item && item.title) ? item.title[0] : (item && item.title) || "";
     /* BibTeX 用 {} 保护大小写（{L}agrange），要摘掉；但 `$…$` 里的花括号是公式语法
        （\frac{1}{2} / \sqrt{x}），一并摘掉就把公式改坏了 —— 只在公式外摘。 */
-    const s = str(t);
+    const s = decodeLatexText(str(t));
     let out = "";
     let math = false;
     for (let i = 0; i < s.length; i++) {
       const ch = s.charAt(i);
+      if (ch === "\\" && s.charAt(i + 1) === "$") {
+        out += "\\$";
+        i++;
+        continue;
+      }
       if (ch === "$") {
         math = !math;
         out += ch;
@@ -471,42 +736,47 @@
 
   /* ── 正文解析：callout / wikilink / 引用 / 公式 ── */
   const RE_WIKI = /\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g;
-  const RE_CITE = /\[(-?)@([A-Za-z0-9_:.#/-]+)([^\]]*)\]/g;
+  const RE_CITE = /\[(-?)@([A-Za-z0-9_\u4e00-\u9fa5:.#/-]+)([^\]]*)\]/g;
+  const RE_CITE_GROUP = /\[([^\]]*@[^\]]*)\]/g;
+  const RE_CITE_PART = /^(-?)@([A-Za-z0-9_\u4e00-\u9fa5:.#/-]+)([\s\S]*)$/;
+  function stripInlineCode(text) {
+    return str(text).replace(/`[^`\r\n]*`/g, (m) => " ".repeat(m.length));
+  }
 
   /* 把 body 切成块：callout 块（连续的 "> " 行）、标题行、段落行、代码块 */
   function scanBlocks(body, lineOffset) {
     const lines = str(body).split(/\r?\n/);
     const blocks = [];
     let i = 0;
-    let fence = null;
     const lineOf = (idx) => idx + 1 + (lineOffset || 0);
     while (i < lines.length) {
       const line = lines[i];
-      const fm = /^\s*```(.*)$/.exec(line);
+      const fm = /^\s*(`{3,}|~{3,})(.*)$/.exec(line);
       if (fm) {
-        if (fence == null) {
-          fence = fm[1].trim();
-          const codeLines = [lines[i]];
-          const start = i;
-          i++;
-          while (i < lines.length) {
-            codeLines.push(lines[i]);
-            if (/^\s*```/.test(lines[i])) {
-              i++;
-              break;
-            }
+        const mark = fm[1];
+        const ch = mark.charAt(0);
+        const minLen = mark.length;
+        const lang = fm[2].trim();
+        const codeLines = [lines[i]];
+        const start = i;
+        i++;
+        while (i < lines.length) {
+          codeLines.push(lines[i]);
+          const closeRe = new RegExp("^\\s*" + (ch === "`" ? "`" : "~") + "{" + minLen + ",}\\s*$");
+          if (closeRe.test(lines[i])) {
             i++;
+            break;
           }
-          blocks.push({
-            type: "code",
-            lang: fence,
-            text: codeLines.join("\n"),
-            body: codeLines.slice(1, -1).join("\n"),
-            line: lineOf(start),
-          });
-          fence = null;
-          continue;
+          i++;
         }
+        blocks.push({
+          type: "code",
+          lang,
+          text: codeLines.join("\n"),
+          body: codeLines.slice(1, -1).join("\n"),
+          line: lineOf(start),
+        });
+        continue;
       }
       const co = /^\s*>\s*\[!([^\]|]+)(?:\|([^\]]*))?\]([^\n]*)$/.exec(line);
       if (co) {
@@ -574,50 +844,70 @@
 
   function collectWiki(text) {
     const out = [];
+    const s = stripInlineCode(text);
     let m;
     RE_WIKI.lastIndex = 0;
-    while ((m = RE_WIKI.exec(str(text)))) out.push({ target: m[1].trim(), alias: m[2] || "" });
+    while ((m = RE_WIKI.exec(s))) out.push({ target: m[1].trim(), alias: m[2] || "" });
     return out;
   }
   function collectCites(text) {
     const out = [];
+    const s = stripInlineCode(text);
     let m;
-    RE_CITE.lastIndex = 0;
-    while ((m = RE_CITE.exec(str(text)))) out.push({ key: m[2], locator: str(m[3]).trim() });
+    RE_CITE_GROUP.lastIndex = 0;
+    while ((m = RE_CITE_GROUP.exec(s))) {
+      const inner = m[1];
+      /* 排除邮箱、Markdown 链接等非 Pandoc 引用形态 */
+      const segs = inner.split(";");
+      for (const seg of segs) {
+        const cleaned = seg.trim().replace(/^(?:see|cf\.|e\.g\.|见|参见)\s+/i, "");
+        const pm = RE_CITE_PART.exec(cleaned);
+        if (!pm) continue;
+        const key = pm[2];
+        const locator = str(pm[3]).replace(/^[,\s]+/, "").trim();
+        out.push({ key, locator, suppressAuthor: pm[1] === "-" });
+      }
+    }
     return out;
   }
-  /* 公式：$$...$$（可跨行）与 $...$（单行内） */
+  /* 公式：$$...$$（可跨行）与 $...$（单行内，屏蔽反引号代码与货币写法） */
   function collectFormulas(text) {
-    const s = str(text);
+    const s = stripInlineCode(text);
     const out = [];
     const disp = /\$\$([\s\S]+?)\$\$/g;
     let m;
     while ((m = disp.exec(s))) out.push({ tex: m[1].trim(), display: true });
-    const inl = /(?<!\$)\$(?!\$)([^$\n]+?)\$(?!\$)/g;
-    while ((m = inl.exec(s))) out.push({ tex: m[1].trim(), display: false });
+    const inl = /(?<!\\)(?<!\$)\$(?!\$)([^$\n]+?)(?<!\\)\$(?!\$)/g;
+    while ((m = inl.exec(s))) {
+      const inner = m[1].trim();
+      /* 过滤明显货币区间（如 "$5M to $10M" / "$5 and $10"） */
+      if (/^\d+(?:[.,]\d+)?\s*(?:[kKmMbB]|美元|元)?\s+(?:to|and|or|至|到|-|–)\s*$/.test(m[1])) continue;
+      if (/^\s|\s$/.test(m[1]) && !/[\\^_=+\-*/<>]/.test(inner)) continue;
+      out.push({ tex: inner, display: false });
+    }
     return out;
   }
   /* 验证态：callout / frontmatter 里写 verify: doubt；也认 "状态: 存疑" */
   function readVerify(text) {
-    const m = /(?:^|\n)\s*(?:verify|验证|state|status)\s*[:：]\s*([A-Za-z\u4e00-\u9fa5]+)/i.exec(
+    const m = /(?:^|\n)\s*(?:verify|验证|state|status|状态)\s*[:：]\s*([A-Za-z\u4e00-\u9fa5]+)/i.exec(
       str(text),
     );
     if (!m) return "";
     const v = m[1].trim().toLowerCase();
-    if (/verify|已验|verified|ok|真/.test(v)) return "verified";
+    /* 必须先判 unverified：否则 "unverified" 里含子串 "verified" 会被误判为已验证！ */
+    if (/\b(?:unverified|unverify)\b|未验|todo|待验/.test(v)) return "unverified";
     if (/doubt|存疑|怀疑|uncertain|maybe/.test(v)) return "doubt";
-    if (/unver|未验|todo|待验/.test(v)) return "unverified";
+    if (/\b(?:verified|verify|ok)\b|已验|^真$/.test(v)) return "verified";
     return "";
   }
 
   /* 单篇笔记 → 节点与边。id 稳定：以「文件相对路径 + 块序号」生成，重排正文只影响序号。 */
   function parseNote(input) {
     const path = normRel(input && input.path);
-    const md = str(input && input.md);
+    const md = str(input && input.md).replace(/^\uFEFF/, "");
     const { meta, body } = parseFrontmatter(md);
     /* 行号偏移 = frontmatter **整块**占掉的行数（含开头那行 `---`）。
-       曾经只数闭合 `---` 附近的两个换行 → 偏移恒为 2，于是「插到选区所在块之后」
-       把批注写进了 frontmatter 里（真机踩过）。 */
+       去 BOM 后再匹配，避免 Windows UTF-8 BOM 文件偏移恒为 0 把批注写进 frontmatter。 */
     const fmMatch = /^---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/.exec(md);
     const lineOffset = fmMatch ? (fmMatch[0].match(/\n/g) || []).length : 0;
     const title = str(meta.title) || stripExt(path);
@@ -719,6 +1009,7 @@
       if (b.type === "callout" && CALLOUT_KINDS.has(b.kind)) {
         seq++;
         const cid = b.kind + ":" + path + "#" + seq;
+        let ownerId = cid;
         const label = b.title || clip(text, 40);
         const isRefute = b.kind === "refute" || b.mod === "refute";
         if (b.kind === "claim" || b.kind === "refute" || b.kind === "question" || isRefute) {
@@ -750,9 +1041,9 @@
           });
           pushEdge(cid, noteId, "annotates", { line: b.line, path });
         } else if (b.kind === "formula") {
-          /* 公式块按**内容**合并：同一道公式在多篇笔记里出现，图上只该有一个节点。
-             早先用 `formula:<路径>#<序号>` 当 id，同一个式子抄两遍就成了两个节点。 */
+          /* 公式块按**内容**合并：同一道公式在多篇笔记里出现，图上只该有一个节点。 */
           const fId = "fx:" + hashString(text || label);
+          ownerId = fId;
           nodes.push({
             id: fId,
             kind: "formula",
@@ -766,8 +1057,10 @@
         } else if (b.kind === "source") {
           const urlM = /https?:\/\/[^\s)）]+/.exec(text);
           const doiM = /10\.\d{4,9}\/[^\s)）]+/.exec(text);
+          const sId = "source:" + hashString(text || label);
+          ownerId = sId;
           nodes.push({
-            id: "source:" + hashString(text || label),
+            id: sId,
             kind: "source",
             label: label || clip(text, 40),
             text,
@@ -777,7 +1070,7 @@
             line: b.line,
             excerpt: clip(text, 160),
           });
-          pushEdge(cid, "source:" + hashString(text || label), "cites", { line: b.line, path });
+          pushEdge(noteId, sId, "cites", { line: b.line, path });
         } else if (b.kind === "method") {
           nodes.push({
             id: cid,
@@ -789,32 +1082,34 @@
             excerpt: clip(text, 160),
           });
           pushEdge(noteId, cid, "part_of", { line: b.line, path });
+        } else if (b.kind === "term") {
+          /* [!term] 不单独建节点，块内引用与双链归属当前笔记节点 */
+          ownerId = noteId;
         }
-        /* callout 内部的 [[链接]]、[@引用]、公式照样成边 */
+        /* callout 内部的 [[链接]]、[@引用] 照样成边（挂在实际存在的 ownerId 上） */
         for (const w of collectWiki(text)) {
           const tid = "concept:" + slugify(w.target);
           nodes.push({
             id: tid,
             kind: "concept",
+            target: w.target,
             label: w.alias || w.target,
             missing: true,
           });
-          pushEdge(cid, tid, "mentions", { line: b.line, path });
+          pushEdge(ownerId, tid, "mentions", { line: b.line, path });
         }
         for (const c of collectCites(text)) {
           const pid = "paper:" + c.key;
           nodes.push({ id: pid, kind: "paper", label: c.key, citeKey: c.key });
-          pushEdge(cid, pid, "cites", { line: b.line, path, locator: c.locator });
+          pushEdge(ownerId, pid, "cites", { line: b.line, path, locator: c.locator });
         }
-        /* 行内 / 块级公式**不入图**：一篇数学论文几百个 `$…$`，每个都成节点就是
-           900 多个公式节点把整张图淹掉。公式只在正文渲染（按小节编号、点击放大）。 */
         continue;
       }
 
-      /* 普通段落：[[链接]] / [@引用] / 公式 */
+      /* 普通段落：[[链接]] / [@引用] */
       for (const w of collectWiki(text)) {
         const tid = "concept:" + slugify(w.target);
-        nodes.push({ id: tid, kind: "concept", label: w.alias || w.target, missing: true });
+        nodes.push({ id: tid, kind: "concept", target: w.target, label: w.alias || w.target, missing: true });
         pushEdge(noteId, tid, "relates", { line: b.line, path });
       }
       for (const c of collectCites(text)) {
@@ -831,8 +1126,16 @@
       pushEdge(noteId, "paper:" + r, "cites", { path, fromMeta: true });
       nodes.push({ id: "paper:" + r, kind: "paper", label: r, citeKey: r });
     }
-    for (const r of asList(meta.supports)) pushEdge(noteId, "concept:" + slugify(r), "supports", { path });
-    for (const r of asList(meta.refutes)) pushEdge(noteId, "concept:" + slugify(r), "refutes", { path });
+    for (const r of asList(meta.supports)) {
+      const tid = "concept:" + slugify(r);
+      nodes.push({ id: tid, kind: "concept", target: r, label: r, missing: true });
+      pushEdge(noteId, tid, "supports", { path, fromMeta: true });
+    }
+    for (const r of asList(meta.refutes)) {
+      const tid = "concept:" + slugify(r);
+      nodes.push({ id: tid, kind: "concept", target: r, label: r, missing: true });
+      pushEdge(noteId, tid, "refutes", { path, fromMeta: true });
+    }
     /* derives: 反记衍生物。**必须把目标节点建出来** —— 只推边不建节点的结果是
        目标 id 不在 nodesById 里，buildGraph 的「丢弃悬空边」把它整条吃掉：
        图上一条 derives 都看不见，统计里也永远是 0（本轮修的就是这个）。
@@ -873,6 +1176,7 @@
       for (const k of Object.keys(n)) {
         const v = n[k];
         if (v == null || v === "") continue;
+        if (k === "missing" && cur.missing === false) continue;
         if (cur[k] == null || cur[k] === "" || cur[k] === false) cur[k] = v;
       }
       if (n.path) cur.path = cur.path || n.path;
@@ -961,6 +1265,8 @@
           if (cur == null || cur === "" || cur === "unverified" || (Array.isArray(cur) && !cur.length)) keep.n[key] = v;
         }
         nodesById.delete(drop.id);
+        for (const [tk, tv] of byTitle) if (tv === drop.id) byTitle.set(tk, keep.id);
+        for (const [ak, av] of byAlias) if (av === drop.id) byAlias.set(ak, keep.id);
         also.push(normRel(drop.n.path));
       }
       if (also.length) keep.n.alsoPaths = also;
@@ -968,8 +1274,15 @@
     /* [[wikilink]] 的 concept 若能对上笔记标题/别名（或归一后同名），合并到那条笔记 */
     for (const [id, n] of nodesById) {
       if (!id.startsWith("concept:")) continue;
-      const hit = byTitle.get(n.label) || byAlias.get(n.label) || byNameKey.get(nameKey(n.label));
-      if (!hit || hit === id) continue;
+      const key = n.target || n.label;
+      const hit =
+        byTitle.get(key) ||
+        byAlias.get(key) ||
+        byNameKey.get(nameKey(key)) ||
+        byTitle.get(n.label) ||
+        byAlias.get(n.label) ||
+        byNameKey.get(nameKey(n.label));
+      if (!hit || hit === id || !nodesById.has(hit)) continue;
       for (const e of edges) {
         if (e.from === id) e.from = hit;
         if (e.to === id) e.to = hit;
@@ -1035,7 +1348,10 @@
       if (!idSet.has(e.from) || !idSet.has(e.to)) continue;
       /* derives 两边都可能声明（父写 derives / 子写 parent），按 端点+种类 去重，
          否则同一条「谁派生谁」会画成两条叠在一起的平行线。 */
-      const ekey = e.kind === "derives" ? "d:" + e.from + "|" + e.to : e.id;
+      const ekey =
+        e.kind === "derives"
+          ? "d:" + e.from + "|" + e.to
+          : e.from + "|" + e.kind + "|" + e.to + "|" + (e.line || "");
       if (seen.has(ekey)) continue;
       seen.add(ekey);
       finalEdges.push(e);
@@ -1170,7 +1486,9 @@
       adj.get(e.from).push({ id: e.to, edge: e });
       adj.get(e.to).push({ id: e.from, edge: e });
     }
-    return { ver: graph.ver, nodes, edges, adj, degrees: graph.degrees, builtAt: graph.builtAt };
+    const degrees = new Map();
+    for (const [id, list] of adj) degrees.set(id, list.length);
+    return { ver: graph.ver, nodes, edges, adj, degrees, builtAt: graph.builtAt };
   }
 
   /* ── 布局：全部确定性（同输入同输出，避免每次重排都跳） ── */
@@ -1286,7 +1604,9 @@
         q.push(nb.id);
       }
     }
-    for (const n of nodes) if (!level.has(n.id)) level.set(n.id, 1);
+    let maxReached = 0;
+    for (const l of level.values()) if (l > maxReached) maxReached = l;
+    for (const n of nodes) if (!level.has(n.id)) level.set(n.id, Math.max(1, maxReached + 1));
     const colW = o.colWidth || 320;
     const rowH = o.rowHeight || 96;
     const groups = new Map();
@@ -1327,7 +1647,9 @@
         }
       }
     }
-    for (const n of nodes) if (!dist.has(n.id)) dist.set(n.id, 1);
+    let maxRing = 0;
+    for (const d of dist.values()) if (d > maxRing) maxRing = d;
+    for (const n of nodes) if (!dist.has(n.id)) dist.set(n.id, Math.max(1, maxRing + 1));
     const rings = new Map();
     for (const n of nodes) {
       const d = dist.get(n.id);
@@ -1366,17 +1688,20 @@
       const p = map.get(n.id);
       return p ? Object.assign({}, n, { x: p.x, y: p.y }) : n;
     });
-    return Object.assign({}, graph, { nodes, layout: kind || "force" });
+    const out = Object.assign({}, graph, { nodes, layout: kind || "force" });
+    delete out._index;
+    return out;
   }
-  /* 时间线排序：按 at（frontmatter date / updated / createdAt）再按 id */
+  /* 时间线排序：按 at（frontmatter date / updated / createdAt）或文献年份 year 再按 id */
   function timeline(graph) {
     const ts = (n) => {
-      const raw = str(n.at || n.date || n.createdAt || "");
-      const m = /(\d{4})-?(\d{2})?-?(\d{2})?/.exec(raw);
+      const raw = str(n.at || n.date || n.createdAt || n.year || "");
+      const m = /(\d{4})(?:-(\d{1,2})(?:-(\d{1,2}))?)?/.exec(raw);
       if (!m) return NaN;
       const y = Number(m[1]);
-      const mo = Number(m[2] || 1) - 1;
-      const d = Number(m[3] || 1);
+      if (y < 1000 || y > 2999) return NaN;
+      const mo = Math.max(0, Math.min(11, Number(m[2] || 1) - 1));
+      const d = Math.max(1, Math.min(31, Number(m[3] || 1)));
       return Date.UTC(y, mo, d);
     };
     return (graph.nodes || [])
@@ -1511,9 +1836,22 @@
       }
       buf = [];
     };
+    let fence = "";
     for (const raw of lines) {
       const line = String(raw);
       const trimmed = line.trim();
+      const fm = /^(`{3,}|~{3,})/.exec(trimmed);
+      if (fm) {
+        const ch = fm[1].charAt(0);
+        if (!fence) fence = fm[1];
+        else if (fence.charAt(0) === ch && fm[1].length >= fence.length) fence = "";
+        buf.push(line);
+        continue;
+      }
+      if (fence) {
+        buf.push(line);
+        continue;
+      }
       if (/^#\s/.test(trimmed) && /主题地图/.test(trimmed)) {
         flush();
         bucket = "";
@@ -1758,12 +2096,25 @@
     const lines = String(fm.body || "").split("\n");
     const out = [];
     let cur = { anchor: "", body: [] };
+    let fence = "";
     const push = () => {
       const body = cur.body.join("\n").replace(/^\s*\n/, "").replace(/\s+$/, "");
       if (!cur.anchor && !body) return;
       out.push({ id: "s" + String(out.length + 1).padStart(4, "0"), anchor: cur.anchor || "开头", body });
     };
     for (const line of lines) {
+      const fmMatch = /^\s*(`{3,}|~{3,})/.exec(line);
+      if (fmMatch) {
+        const ch = fmMatch[1].charAt(0);
+        if (!fence) fence = fmMatch[1];
+        else if (fence.charAt(0) === ch && fmMatch[1].length >= fence.length) fence = "";
+        cur.body.push(line);
+        continue;
+      }
+      if (fence) {
+        cur.body.push(line);
+        continue;
+      }
       const m = /^##\s+(.+?)\s*$/.exec(line);
       if (m) {
         push();
@@ -2158,9 +2509,9 @@
     if (str(o.text)) return "text";
     return "file";
   }
-  const RE_ARXIV_URL = /arxiv\.org\/(?:abs|pdf)\/(\d{4}\.\d{4,5})(v\d+)?/i;
-  const RE_ARXIV_ID = /^(?:arxiv[:\s]*)(\d{4}\.\d{4,5})(v\d+)?$/i;
-  const RE_ARXIV_BARE = /^(\d{4}\.\d{4,5})(v\d+)?$/;
+  const RE_ARXIV_URL = /arxiv\.org\/(?:abs|pdf)\/((?:\d{4}\.\d{4,5})|(?:[a-z-]+(?:\.[A-Z]{2})?\/\d{7}))(v\d+)?/i;
+  const RE_ARXIV_ID = /^(?:arxiv[:\s]*)((?:\d{4}\.\d{4,5})|(?:[a-z-]+(?:\.[A-Z]{2})?\/\d{7}))(v\d+)?$/i;
+  const RE_ARXIV_BARE = /^((?:\d{4}\.\d{4,5})|(?:[a-z-]+(?:\.[A-Z]{2})?\/\d{7}))(v\d+)?$/;
   const RE_DOI = /^(?:doi[:\s]*)?(10\.\d{4,9}\/\S+)$/i;
   /* 一串文字 → 一条投料：链接 / arXiv 编号 / DOI / 其余当笔记；force="query" 一律当检索式 */
   function initClassifyLine(line, force) {
@@ -2211,20 +2562,27 @@
   function initEntryKey(it) {
     const source = initSourceOf(it);
     const u = str(it.url) || str(it.src);
+    const cutKey = (v, fb) =>
+      String(v || "")
+        .replace(/[^\w\u4e00-\u9fa5-]+/g, "-")
+        .replace(/-+/g, "-")
+        .replace(/^-+|-+$/g, "")
+        .slice(0, 48)
+        .replace(/-+$/g, "") || fb;
     if (source === "url") {
       const a = RE_ARXIV_URL.exec(u);
-      if (a) return "arxiv-" + a[1].replace(/\./g, "-") + (a[2] || "");
+      if (a) return "arxiv-" + a[1].replace(/[./]/g, "-") + (a[2] || "");
       const bare = RE_ARXIV_ID.exec(u) || RE_ARXIV_BARE.exec(u);
-      if (bare) return "arxiv-" + bare[1].replace(/\./g, "-") + (bare[2] || "");
+      if (bare) return "arxiv-" + bare[1].replace(/[./]/g, "-") + (bare[2] || "");
       const doi = /(10\.\d{4,9}\/[^\s?#]+)/.exec(u);
-      if (doi && /doi\.org|^10\./i.test(u)) return clip(slugify("doi-" + doi[1]), 48) || "web";
+      if (doi && /doi\.org|^10\./i.test(u)) return cutKey(slugify("doi-" + doi[1]), "web");
       const host = (u.replace(/^https?:\/\//i, "").split("/")[0] || "").replace(/^www\./i, "");
       const clean = u.split(/[?#]/)[0].replace(/\/+$/, "");
       const seg = clean.slice(clean.lastIndexOf("/") + 1);
-      return clip(slugify((host ? host + "-" : "") + seg), 48) || "web";
+      return cutKey(slugify((host ? host + "-" : "") + seg), "web");
     }
-    if (source === "query") return clip(slugify("query-" + (str(it.query) || str(it.title))), 48) || "query";
-    if (source === "text") return clip(slugify(str(it.title) || clip(str(it.text), 40)), 48) || "note";
+    if (source === "query") return cutKey(slugify("query-" + (str(it.query) || str(it.title))), "query");
+    if (source === "text") return cutKey(slugify(str(it.title) || str(it.text).slice(0, 40)), "note");
     return foldKeyOf(str(it.rel) || str(it.src));
   }
   /* input = { topic, question, items:[{role:"core"|"ref", source, src, rel, url, query, text, title, note, main, hitBy}] }
@@ -2363,14 +2721,19 @@
     if (o.fetch === "failed") return "failed";
     return o.source && o.source !== "file" ? "fetch" : "pending";
   }
-  /* 追加上一条 / 一批投料（id 往后排，旧项一个字段都不动） */
+  /* 追加上一条 / 一批投料（id 按现有最大序号递增，避免剔除后撞号；旧项一个字段都不动） */
   function initQueueAppend(q, items) {
     const next = JSON.parse(JSON.stringify(q || { items: [] }));
     const list = next.items || [];
-    const base = list.length;
-    (items || []).forEach((raw, i) => {
+    let maxN = 0;
+    for (const x of list) {
+      const m = /^it(\d+)$/.exec(str(x && x.id));
+      if (m) maxN = Math.max(maxN, Number(m[1]) || 0);
+    }
+    (items || []).forEach((raw) => {
+      maxN++;
       const it = Object.assign({}, raw || {});
-      it.id = "it" + String(base + i + 1).padStart(4, "0");
+      it.id = "it" + String(maxN).padStart(4, "0");
       list.push(it);
     });
     next.items = list;

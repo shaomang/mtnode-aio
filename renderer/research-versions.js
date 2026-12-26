@@ -160,6 +160,7 @@
       .replace(/```[\s\S]*?```/g, " ")
       .replace(/~~~[\s\S]*?~~~/g, " ")
       .replace(/\$\$[\s\S]*?\$\$/g, " ")
+      .replace(/(?<!\\)(?<!\$)\$(?!\$)[^$\n]+\$(?!\$)/g, " ")
       .replace(/`[^`\r\n]*`/g, " ")
       .replace(/<[^>\r\n]{1,200}>/g, " ");
     const cjk = (s.match(CJK_CHAR_RE) || []).length;
@@ -386,9 +387,9 @@
     KNOWN = out;
     return out;
   }
-  /* 显式传表就按那份算（一页一表 / 自检），不传就用「辨认口径」那一份 */
+  /* 显式传表（含显式空数组 []）就按那份算，不传（null/undefined）才用「辨认口径」 */
   function useRules(x) {
-    return Array.isArray(x) && x.length ? normalizeRules(x) : knownRules();
+    return Array.isArray(x) ? normalizeRules(x) : knownRules();
   }
   /* 表里出现过的语言（界面上的语言下拉就用这一份，不再另写一张 LANGS） */
   function languages(list) {
@@ -531,7 +532,7 @@
     return "00000000".slice(s.length) + s;
   }
   function hashText(text) {
-    const bytes = utf8Bytes(str(text));
+    const bytes = utf8Bytes(str(text).replace(/\r\n?/g, "\n"));
     let h1 = 0x811c9dc5;
     let h2 = 0x27d4eb2d;
     for (let i = 0; i < bytes.length; i++) {
@@ -644,7 +645,7 @@
         });
       }
       const g = groups.get(key);
-      const role = d.path === key + ".md" ? ORIGINAL : "variant";
+      const role = d.path.toLowerCase() === (key + ".md").toLowerCase() ? ORIGINAL : "variant";
       const sfx = suffixOf(d.path, rulesArg);
       const kind =
         role === ORIGINAL
@@ -822,8 +823,8 @@
         path: rel,
         exists: !(m && m.exists === false),
         md: m ? m.md : null,
-        /* 规则表认得的后缀 = 那条规则的 kind；没有多余点号的 .md 当原文；其余是「非标准变体」 */
-        kind: sfx ? sfx.kind : baseNoExt(rel).indexOf(".") < 0 ? ORIGINAL : "",
+        /* 规则表认得的后缀 = 那条规则的 kind；否则只要不是已知派生后缀且不含多余点号（或带数字如 arXiv-2305.10601）均视为原文 */
+        kind: sfx ? sfx.kind : /\.\d+(?:\.\d+)*$/.test(baseNoExt(rel)) || baseNoExt(rel).indexOf(".") < 0 ? ORIGINAL : "",
       });
     }
     let hasGold = false;
@@ -1057,11 +1058,7 @@
     }
     function ensureRules() {
       const inj = injectedRules();
-      if (inj) {
-        setRules(inj);
-        R.loaded = true;
-        return Promise.resolve(rules());
-      }
+      if (inj) setRules(inj);
       const r = rootDir();
       if (!r) return Promise.resolve(rules());
       if (R.root !== r) {
@@ -1088,9 +1085,9 @@
           }
           /* 页级表先落地：紧接着那次 setRules 会作废辨认缓存，两张表因此同一步生效 */
           setTables(byPage);
-          return setRules(list);
+          return inj ? rules() : setRules(list);
         })
-        .catch(() => setRules(null))
+        .catch(() => (inj ? rules() : setRules(null)))
         .then((out) => {
           R.loaded = true;
           R.loading = null;
@@ -1232,13 +1229,23 @@
     }
     /* groupStatus(members)：组内四态。members 只给 path / exists，当前字节从 RS.notes 补上，
        判色本身一律交给纯函数 statusOfGroup —— 树、顶栏、平铺条都问这一个口。 */
+    let gsMemo = { notes: null, store: null, map: null };
     function groupStatus(members) {
+      const arr = notes();
+      if (!gsMemo.map || gsMemo.notes !== arr || gsMemo.store !== V.store) {
+        gsMemo = { notes: arr, store: V.store, map: new Map() };
+      }
       const list = (Array.isArray(members) ? members : []).map((m) => ({
         path: m && m.path,
         exists: !!m && m.exists !== false,
         md: m && m.path ? mdOf(m.path) : null,
       }));
-      return statusOfGroup(list, V.store, rules());
+      const key = list.map((x) => normRel(x.path) + ":" + (x.exists ? 1 : 0) + ":" + (x.md ? x.md.length : 0)).join("|");
+      const hit = gsMemo.map.get(key);
+      if (hit) return hit;
+      const res = statusOfGroup(list, V.store, knownRules());
+      gsMemo.map.set(key, res);
+      return res;
     }
     function hashOf(rel) {
       const md = mdOf(rel);

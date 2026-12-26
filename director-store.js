@@ -312,11 +312,12 @@ function projectWorkFiles(work, pDir) {
     });
     atomicWriteJson(path.join(chDir, "shots.json"), shotsLite);
 
+    const chNotes = typeof core.extractTimelineNotes === "function" ? core.extractTimelineNotes(ch) : [];
     const chLines = [
       `# ${String(ch.index || idx + 1).padStart(2, "0")}. ${ch.title}`,
       "",
       ch.summary ? `> ${ch.summary}` : "",
-      `- **章节 ID**: \`${ch.id}\``,
+      `- **章节 ID**: \`${ch.id}\`（1 章 = 1 条完整独立成片视频 / 单集，独占 1 条 6 轨剪辑时间轴）`,
       `- **片段数**: ${shotsLite.length} 段 · 目标时长 ${Number(ch.targetDurationSec) || 60}s`,
       "",
       "## 激活的全局文档",
@@ -327,10 +328,25 @@ function projectWorkFiles(work, pDir) {
       "",
       "## 片段速查",
       shotsLite.length
-        ? shotsLite.map((s) => `- **${s.code}** ${s.title || ""} (${s.durationSec}s · ${Array.isArray(s.subShots) ? s.subShots.length : 0} 镜 · ${s.status})`).join("\n")
+        ? shotsLite.map((s) => {
+            const brands = (Array.isArray(s.promptTargets) ? s.promptTargets : []).map((t) => t.label || t.targetId).filter(Boolean);
+            const brandTag = brands.length ? ` · 品牌: ${brands.join(" / ")}` : "";
+            const plotSum = String(s.storyDesc || "").replace(/\s+/g, " ").trim().slice(0, 120);
+            const head = `- **${s.code}** ${s.title || ""} (${s.durationSec}s · ${Array.isArray(s.subShots) ? s.subShots.length : 0} 镜 · ${s.status}${brandTag})`;
+            return plotSum ? `${head}\n  - 通用剧情：${plotSum}` : head;
+          }).join("\n")
         : "_暂无片段_",
       "",
     ];
+    if (chNotes.length) {
+      chLines.push("## 剪辑台注释轨（导演修改意见）");
+      chNotes.forEach((n) => {
+        const codes = (n.overlappingShots || []).map((s) => s.code || s.title).filter(Boolean);
+        const tag = codes.length ? ` [${codes.join(", ")}]` : "";
+        chLines.push(`- \`${n.timecode}\`${tag} ${n.content || "（空注释）"}`);
+      });
+      chLines.push("");
+    }
     atomicWriteText(path.join(chDir, "CHAPTER.md"), chLines.filter((x, i, a) => !(x === "" && a[i - 1] === "")).join("\n"));
 
     const scriptPath = path.join(chDir, "script.md");
@@ -631,52 +647,611 @@ function rewriteSinglePath(pStr, oldRoots, newRoot) {
   return pStr;
 }
 
-function rewriteWorkPaths(work, oldRoots, newRoot) {
-  if (!work || typeof work !== "object") return work;
-  const rw = (s) => rewriteSinglePath(s, oldRoots, newRoot);
-  if (work.dashboard && typeof work.dashboard === "object" && work.dashboard.coverPath) {
-    work.dashboard.coverPath = rw(work.dashboard.coverPath);
-  }
-  const rewriteAsset = (a) => {
-    if (!a || typeof a !== "object") return;
-    if (a.mediaPath) a.mediaPath = rw(a.mediaPath);
-    if (a.turnaround && typeof a.turnaround === "object") {
-      if (a.turnaround.front) a.turnaround.front = rw(a.turnaround.front);
-      if (a.turnaround.side) a.turnaround.side = rw(a.turnaround.side);
-      if (a.turnaround.back) a.turnaround.back = rw(a.turnaround.back);
-    }
-    if (Array.isArray(a.refImages)) a.refImages = a.refImages.map(rw);
-    if (Array.isArray(a.refGallery)) {
-      a.refGallery.forEach((g) => { if (g && g.path) g.path = rw(g.path); });
+function walkWorkMediaPaths(work, visitor) {
+  if (!work || typeof work !== "object" || typeof visitor !== "function") return work;
+  const visit = (obj, key, cat, ctx) => {
+    if (!obj || typeof obj !== "object") return;
+    const val = obj[key];
+    if (typeof val === "string" && val.trim()) {
+      visitor(val, cat, (nextVal) => { obj[key] = nextVal; }, ctx || null);
     }
   };
-  if (work.global && Array.isArray(work.global.assets)) work.global.assets.forEach(rewriteAsset);
-  if (Array.isArray(work.assets)) work.assets.forEach(rewriteAsset);
-  for (const ch of work.chapters || []) {
+  visit(work.dashboard, "coverPath", "cover", { priority: 2, role: "cover" });
+
+  const visitAsset = (a, isChapter, chapterIndex) => {
+    if (!a || typeof a !== "object") return;
+    const cat = a.kind === "audio"
+      ? "audio"
+      : a.kind === "video"
+        ? "video"
+        : (isChapter ? "chapter_assets" : "global_assets");
+    const baseCtx = {
+      priority: 1,
+      role: "asset",
+      isChapter: !!isChapter,
+      chapterIndex: Number(chapterIndex) || 0,
+      assetKind: a.kind || "other",
+      assetName: a.handle || a.name || a.id || "asset",
+    };
+    visit(a, "mediaPath", cat, baseCtx);
+    if (a.turnaround && typeof a.turnaround === "object") {
+      visit(a.turnaround, "front", cat, Object.assign({}, baseCtx, { role: "front" }));
+      visit(a.turnaround, "side", cat, Object.assign({}, baseCtx, { role: "side" }));
+      visit(a.turnaround, "back", cat, Object.assign({}, baseCtx, { role: "back" }));
+    }
+    if (Array.isArray(a.refImages)) {
+      for (let i = 0; i < a.refImages.length; i++) {
+        const val = a.refImages[i];
+        if (typeof val === "string" && val.trim()) {
+          const idx = i;
+          visitor(val, cat, (nextVal) => { a.refImages[idx] = nextVal; }, Object.assign({}, baseCtx, { role: `ref${idx + 1}` }));
+        }
+      }
+    }
+    if (Array.isArray(a.refGallery)) {
+      for (let gi = 0; gi < a.refGallery.length; gi++) {
+        const g = a.refGallery[gi];
+        if (g && typeof g === "object") {
+          visit(g, "path", cat, Object.assign({}, baseCtx, {
+            role: g.label || g.role || `ref${gi + 1}`,
+          }));
+        }
+      }
+    }
+    if (a.audioProfile && typeof a.audioProfile === "object") {
+      visit(a.audioProfile, "refAudioPath", "audio", Object.assign({}, baseCtx, { role: "ref_audio" }));
+      visit(a.audioProfile, "sourceAudioPath", "audio", Object.assign({}, baseCtx, { role: "src_audio" }));
+    }
+    if (a.voiceBinding && typeof a.voiceBinding === "object") {
+      visit(a.voiceBinding, "refAudio", "audio", Object.assign({}, baseCtx, { role: "voice_ref" }));
+    }
+    if (a.videoPostMeta && typeof a.videoPostMeta === "object") {
+      visit(a.videoPostMeta, "originalPath", "takes", Object.assign({}, baseCtx, { priority: 2, role: "raw" }));
+      if (Array.isArray(a.videoPostMeta.history)) {
+        for (const h of a.videoPostMeta.history) {
+          if (!h || typeof h !== "object") continue;
+          visit(h, "fromPath", "takes", Object.assign({}, baseCtx, { priority: 2, role: "hist_from" }));
+          visit(h, "toPath", "takes", Object.assign({}, baseCtx, { priority: 2, role: h.opKind === "interp" ? "interp" : "up" }));
+          visit(h, "outPath", "takes", Object.assign({}, baseCtx, { priority: 2, role: h.opKind === "interp" ? "interp" : "up" }));
+        }
+      }
+    }
+  };
+
+  if (work.global && Array.isArray(work.global.assets)) {
+    for (const a of work.global.assets) visitAsset(a, false, 0);
+  }
+  if (Array.isArray(work.assets)) {
+    for (const a of work.assets) visitAsset(a, false, 0);
+  }
+  for (let chi = 0; chi < (work.chapters || []).length; chi++) {
+    const ch = work.chapters[chi];
     if (!ch || typeof ch !== "object") continue;
-    if (Array.isArray(ch.assets)) ch.assets.forEach(rewriteAsset);
+    const chIdx = Number(ch.index) || (chi + 1);
+    if (Array.isArray(ch.assets)) {
+      for (const a of ch.assets) visitAsset(a, true, chIdx);
+    }
+    const shotById = new Map();
     for (const sh of ch.shots || []) {
       if (!sh || typeof sh !== "object") continue;
+      if (sh.id) shotById.set(sh.id, sh);
+      const segCode = String(sh.code || sh.id || "SEG");
+      const shCtx = { chapterIndex: chIdx, segCode };
       if (sh.continuity && typeof sh.continuity === "object") {
-        if (sh.continuity.startFramePath) sh.continuity.startFramePath = rw(sh.continuity.startFramePath);
-        if (sh.continuity.endFramePath) sh.continuity.endFramePath = rw(sh.continuity.endFramePath);
+        visit(sh.continuity, "startFramePath", "frames", Object.assign({ priority: 1, role: "startframe" }, shCtx));
+        visit(sh.continuity, "endFramePath", "frames", Object.assign({ priority: 1, role: "endframe" }, shCtx));
       }
-      if (sh.dialogue && typeof sh.dialogue === "object" && sh.dialogue.audioPath) {
-        sh.dialogue.audioPath = rw(sh.dialogue.audioPath);
+      if (sh.dialogue && typeof sh.dialogue === "object") {
+        visit(sh.dialogue, "audioPath", "audio", Object.assign({ priority: 1, role: "dialogue" }, shCtx));
       }
-      for (const tk of sh.takes || []) {
+      const takes = Array.isArray(sh.takes) ? sh.takes : [];
+      const takeById = new Map(takes.filter((t) => t && t.id).map((t) => [t.id, t]));
+      const rawNumByTakeId = new Map();
+      const rawNumByPath = new Map();
+      let rawSeq = 0;
+      const isDerived = (tk) => {
+        const st = String((tk && tk.stage) || "").toLowerCase();
+        if (st.includes("upscaled") || st.includes("interp")) return true;
+        const pp = tk && tk.postProcess;
+        return !!(pp && (Number(pp.upscaleCount) > 0 || Number(pp.upscaleFactor) > 1 || Number(pp.scale) > 1 || Number(pp.interpCount) > 0));
+      };
+      for (const tk of takes) {
         if (!tk || typeof tk !== "object") continue;
-        if (tk.path) tk.path = rw(tk.path);
-        if (tk.lastFramePath) tk.lastFramePath = rw(tk.lastFramePath);
-        if (tk.contactSheetPath) tk.contactSheetPath = rw(tk.contactSheetPath);
+        if (!isDerived(tk)) {
+          rawSeq += 1;
+          if (tk.id) rawNumByTakeId.set(tk.id, rawSeq);
+          const np = String(tk.path || "").replace(/\\/g, "/").toLowerCase().trim();
+          if (np && !rawNumByPath.has(np)) rawNumByPath.set(np, rawSeq);
+        }
+      }
+      const resolveTakeNum = (tk, fallbackIdx) => {
+        if (rawNumByTakeId.has(tk.id)) return rawNumByTakeId.get(tk.id);
+        let cur = tk;
+        const seen = new Set();
+        while (cur && cur.parentTakeId && !seen.has(cur.id)) {
+          seen.add(cur.id);
+          if (rawNumByTakeId.has(cur.parentTakeId)) return rawNumByTakeId.get(cur.parentTakeId);
+          cur = takeById.get(cur.parentTakeId);
+        }
+        const origP = tk && tk.postProcess && tk.postProcess.originalPath
+          ? String(tk.postProcess.originalPath).replace(/\\/g, "/").toLowerCase().trim()
+          : "";
+        if (origP && rawNumByPath.has(origP)) return rawNumByPath.get(origP);
+        return fallbackIdx + 1;
+      };
+      const buildTakeRole = (tk) => {
+        const st = String((tk && tk.stage) || "").toLowerCase();
+        const pp = (tk && tk.postProcess) || {};
+        const normPm = core.normalizeVideoPostMeta(pp);
+        const hasUp = st.includes("upscaled") || normPm.upscaleCount > 0 || normPm.upscaleFactor > 1;
+        const hasIp = st.includes("interp") || normPm.interpCount > 0 || normPm.interpMultiplier > 1;
+        if (hasUp && hasIp) return `up${normPm.upscaleFactor}x_${normPm.fps > 0 ? normPm.fps + "fps" : normPm.interpMultiplier + "x"}`;
+        if (hasUp) return `up${normPm.upscaleFactor}x`;
+        if (hasIp) return `interp${normPm.fps > 0 ? normPm.fps + "fps" : normPm.interpMultiplier + "x"}`;
+        if (st === "alt") return "alt";
+        if (st === "final") return "final";
+        return tk.kind === "image" ? "frame" : "raw";
+      };
+      for (let ti = 0; ti < takes.length; ti++) {
+        const tk = takes[ti];
+        if (!tk || typeof tk !== "object") continue;
+        const tNum = resolveTakeNum(tk, ti);
+        const tRole = buildTakeRole(tk);
+        visit(tk, "path", tk.kind === "image" ? "frames" : "takes", Object.assign({
+          priority: 1,
+          takeNum: tNum,
+          role: tRole,
+          isTake: true,
+        }, shCtx));
+        visit(tk, "lastFramePath", "frames", Object.assign({
+          priority: 1,
+          takeNum: tNum,
+          role: "lastframe",
+          isTake: true,
+        }, shCtx));
+        visit(tk, "contactSheetPath", "frames", Object.assign({
+          priority: 1,
+          takeNum: tNum,
+          role: "contactsheet",
+          isTake: true,
+        }, shCtx));
+        if (tk.postProcess && typeof tk.postProcess === "object") {
+          visit(tk.postProcess, "originalPath", "takes", Object.assign({
+            priority: 2,
+            takeNum: tNum,
+            role: "raw",
+          }, shCtx));
+          if (Array.isArray(tk.postProcess.history)) {
+            for (const h of tk.postProcess.history) {
+              if (!h || typeof h !== "object") continue;
+              visit(h, "fromPath", "takes", Object.assign({ priority: 2, takeNum: tNum, role: "raw" }, shCtx));
+              visit(h, "toPath", "takes", Object.assign({ priority: 2, takeNum: tNum, role: tRole }, shCtx));
+              visit(h, "outPath", "takes", Object.assign({ priority: 2, takeNum: tNum, role: tRole }, shCtx));
+            }
+          }
+        }
+      }
+      if (sh.previzStage && typeof sh.previzStage === "object") {
+        visit(sh.previzStage, "glbPath", "previz", Object.assign({ priority: 1, isPreviz: true, role: "stage" }, shCtx));
+        visit(sh.previzStage, "scultaPngPath", "previz", Object.assign({ priority: 1, isPreviz: true, role: "stage_sculta" }, shCtx));
+      }
+      if (sh.previz && typeof sh.previz === "object") {
+        visit(sh.previz, "glbPath", "previz", Object.assign({ priority: 1, isPreviz: true, role: "stage" }, shCtx));
+        visit(sh.previz, "lastImagePath", "previz", Object.assign({ priority: 1, isPreviz: true, role: "clay" }, shCtx));
+        visit(sh.previz, "lastVideoPath", "previz", Object.assign({ priority: 1, isPreviz: true, role: "previz" }, shCtx));
+      }
+      for (let si = 0; si < (sh.subShots || []).length; si++) {
+        const ss = sh.subShots[si];
+        if (!ss || typeof ss !== "object") continue;
+        const subTag = `sub${si + 1}`;
+        if (ss.previz && typeof ss.previz === "object") {
+          visit(ss.previz, "glbPath", "previz", Object.assign({ priority: 1, isPreviz: true, role: `${subTag}_stage` }, shCtx));
+          visit(ss.previz, "lastImagePath", "previz", Object.assign({ priority: 1, isPreviz: true, role: `${subTag}_clay` }, shCtx));
+          visit(ss.previz, "lastVideoPath", "previz", Object.assign({ priority: 1, isPreviz: true, role: `${subTag}_previz` }, shCtx));
+        }
+        if (ss.sketch && typeof ss.sketch === "object") {
+          visit(ss.sketch, "imagePath", "previz", Object.assign({ priority: 1, isPreviz: true, role: `${subTag}_sketch` }, shCtx));
+          if (Array.isArray(ss.sketch.history)) {
+            for (let hi = 0; hi < ss.sketch.history.length; hi++) {
+              const h = ss.sketch.history[hi];
+              if (h && typeof h === "object") {
+                visit(h, "path", "previz", Object.assign({ priority: 1, isPreviz: true, role: `${subTag}_sketch_v${hi + 1}` }, shCtx));
+              }
+            }
+          }
+        }
       }
     }
     if (ch.timeline && Array.isArray(ch.timeline.clips)) {
       for (const cl of ch.timeline.clips) {
-        if (cl && cl.path) cl.path = rw(cl.path);
+        if (!cl || typeof cl !== "object") continue;
+        const cCat = cl.kind === "audio" ? "audio" : cl.kind === "video" ? "takes" : "timeline";
+        const linkedSh = cl.fromShotId ? shotById.get(cl.fromShotId) : null;
+        const cCtx = linkedSh
+          ? { priority: 2, chapterIndex: chIdx, segCode: String(linkedSh.code || linkedSh.id), role: cl.kind === "video" ? "clip" : "audio" }
+          : { priority: 2, chapterIndex: chIdx, role: cl.kind || "clip" };
+        visit(cl, "path", cCat, cCtx);
+        visit(cl, "originalPath", cCat, Object.assign({}, cCtx, { role: "raw" }));
+        if (Array.isArray(cl.postProcessHistory)) {
+          for (const h of cl.postProcessHistory) {
+            if (!h || typeof h !== "object") continue;
+            visit(h, "fromPath", cCat, Object.assign({}, cCtx, { role: "raw" }));
+            visit(h, "toPath", cCat, Object.assign({}, cCtx, { role: h.opKind === "interp" ? "interp" : "up" }));
+            visit(h, "outPath", cCat, Object.assign({}, cCtx, { role: h.opKind === "interp" ? "interp" : "up" }));
+          }
+        }
       }
     }
   }
+  if (work.cacheIndex && typeof work.cacheIndex === "object") {
+    for (const k of Object.keys(work.cacheIndex)) {
+      const entry = work.cacheIndex[k];
+      if (entry && typeof entry === "object") visit(entry, "path", "takes", { priority: 3, role: "cache" });
+    }
+  }
+  return work;
+}
+
+function normLocalPathKey(p) {
+  const abs = path.resolve(String(p || ""));
+  return process.platform === "win32" ? abs.toLowerCase() : abs;
+}
+
+function safeMediaCategory(cat) {
+  return String(cat || "misc")
+    .replace(/[^a-z0-9_-]/gi, "_")
+    .slice(0, 40) || "misc";
+}
+
+function fingerprintFileFast(filePath, st) {
+  const hash = crypto.createHash("sha256");
+  const size = (st && Number(st.size)) || 0;
+  if (size <= 8 * 1024 * 1024) {
+    hash.update(fs.readFileSync(filePath));
+    return hash.digest("hex").slice(0, 12);
+  }
+  const CHUNK = 128 * 1024;
+  hash.update(String(size) + ":");
+  const fd = fs.openSync(filePath, "r");
+  try {
+    const buf = Buffer.allocUnsafe(CHUNK);
+    const readChunk = (pos) => {
+      const n = fs.readSync(fd, buf, 0, Math.min(CHUNK, Math.max(0, size - pos)), pos);
+      if (n > 0) hash.update(n === buf.length ? buf : buf.subarray(0, n));
+    };
+    readChunk(0);
+    readChunk(Math.max(0, Math.floor((size - CHUNK) / 2)));
+    readChunk(Math.max(0, size - CHUNK));
+  } finally {
+    fs.closeSync(fd);
+  }
+  return hash.digest("hex").slice(0, 12);
+}
+
+function applyPathMapToWork(work, pathMap) {
+  if (!work || !pathMap || typeof pathMap !== "object") return work;
+  walkWorkMediaPaths(work, (rawPath, _cat, setter) => {
+    const trimmed = String(rawPath || "").trim();
+    if (!trimmed || /^(?:https?:|data:|blob:|mtnode-thumb:|aligned:|file:)/i.test(trimmed)) return;
+    const key = normLocalPathKey(trimmed);
+    if (Object.prototype.hasOwnProperty.call(pathMap, key)) {
+      setter(pathMap[key]);
+    }
+  });
+  return work;
+}
+
+const mediaNaming = require("./director-media");
+
+function buildReadableTargetForCtx(pDir, rawPath, category, ctx) {
+  const c = ctx && typeof ctx === "object" ? ctx : {};
+  const ext = (path.extname(rawPath) || ".bin").toLowerCase();
+  const rawBase = path.basename(rawPath, path.extname(rawPath));
+  const cleanedSrc = mediaNaming.stripUidNoise(rawBase);
+
+  const destDir = mediaNaming.resolveReadableDestDir(pDir, {
+    category: safeMediaCategory(category),
+    chapterIndex: c.chapterIndex,
+    segCode: c.segCode,
+    assetKind: c.assetKind,
+    assetName: c.assetName,
+    isChapter: c.isChapter,
+    isPreviz: c.isPreviz,
+  });
+
+  let stem = "";
+  if (c.segCode) {
+    const seg = mediaNaming.sanitizeSegment(c.segCode, "SEG", 24);
+    if (c.isTake || Number(c.takeNum) > 0) {
+      const role = mediaNaming.sanitizeSegment(c.role || "raw", "raw", 24);
+      stem = `${seg}_t${Math.max(1, Number(c.takeNum) || 1)}_${role}`;
+    } else if (c.isPreviz) {
+      stem = cleanedSrc && cleanedSrc.length >= 6 && !/^(?:seg\d+_)?(?:clay|stage|previz)/i.test(cleanedSrc)
+        ? cleanedSrc
+        : `${seg}_${mediaNaming.sanitizeSegment(c.role || "previz", "previz", 28)}`;
+    } else {
+      stem = `${seg}_${mediaNaming.sanitizeSegment(c.role || "media", "media", 28)}`;
+    }
+  } else if (c.role === "cover") {
+    stem = "cover";
+  } else if (c.assetName) {
+    const astSlug = mediaNaming.sanitizeSegment(c.assetName, "asset", 36);
+    const roleRaw = String(c.role || "").trim();
+    const cleanRole = roleRaw && roleRaw !== "asset" && !/^(?:ref\d+)$/i.test(roleRaw)
+      ? mediaNaming.sanitizeSegment(roleRaw, "", 24)
+      : "";
+    const noisyPromptSrc = !cleanedSrc || /^ms\d+_/i.test(cleanedSrc) || cleanedSrc.length > 32;
+    if (cleanRole) {
+      stem = cleanRole.toLowerCase().includes(astSlug.toLowerCase()) ? cleanRole : `${astSlug}_${cleanRole}`;
+    } else if (!noisyPromptSrc && cleanedSrc.length >= 3) {
+      const aLow = astSlug.toLowerCase();
+      const sLow = cleanedSrc.toLowerCase();
+      stem = sLow.includes(aLow) ? cleanedSrc : aLow.includes(sLow) ? astSlug : `${astSlug}_${cleanedSrc}`;
+    } else {
+      stem = astSlug;
+    }
+  } else {
+    stem = cleanedSrc || mediaNaming.sanitizeSegment(c.role || category || "media", "media", 40);
+  }
+  return { destDir, stem: mediaNaming.sanitizeSegment(stem, "media", 56), ext };
+}
+
+function localizeWorkMedia(work, pDir, opts) {
+  const logFn = (opts && typeof opts.log === "function") ? opts.log : () => {};
+  const pathMap = {};
+  let localizedCount = 0;
+  if (!work || typeof work !== "object" || !pDir) {
+    return { localizedCount, pathMap };
+  }
+  const ownedRoots = [path.resolve(String(pDir))];
+  const ws = typeof work.workspaceDir === "string" ? work.workspaceDir.trim() : "";
+  if (ws) {
+    try {
+      const wsAbs = path.resolve(ws);
+      if (fs.existsSync(wsAbs)) ownedRoots.push(wsAbs);
+    } catch (_) {}
+  }
+  const srcToDest = new Map();
+  const reserved = new Set();
+  // 先索引当前 work 已归属在 pDir/media/ 内的文件（按大小 + 快速指纹），同内容跨次保存自动去重复用
+  const ownedByFingerprint = new Map();
+  walkWorkMediaPaths(work, (rawPath) => {
+    const trimmed = String(rawPath || "").trim();
+    if (!trimmed || /^(?:https?:|data:|blob:|mtnode-thumb:|aligned:|file:)/i.test(trimmed)) return;
+    let abs = "";
+    try { abs = path.resolve(trimmed); } catch (_) { return; }
+    if (!ownedRoots.some((r) => isDirInside(r, abs))) return;
+    try {
+      const st = fs.statSync(abs);
+      if (!st || !st.isFile()) return;
+      const fpKey = `${st.size}:${fingerprintFileFast(abs, st)}`;
+      if (!ownedByFingerprint.has(fpKey)) ownedByFingerprint.set(fpKey, abs);
+    } catch (_) {}
+  });
+  walkWorkMediaPaths(work, (rawPath, category, setter, ctx) => {
+    const trimmed = String(rawPath || "").trim();
+    if (!trimmed || /^(?:https?:|data:|blob:|mtnode-thumb:|aligned:|file:)/i.test(trimmed)) return;
+    let abs = "";
+    try { abs = path.resolve(trimmed); } catch (_) { return; }
+    if (ownedRoots.some((r) => isDirInside(r, abs))) return;
+    const key = normLocalPathKey(abs);
+    if (srcToDest.has(key)) {
+      const cached = srcToDest.get(key);
+      if (cached && cached !== rawPath) {
+        setter(cached);
+      }
+      return;
+    }
+    let st = null;
+    try { st = fs.statSync(abs); } catch (_) { return; }
+    if (!st || !st.isFile()) return;
+    try {
+      const fpKey = `${st.size}:${fingerprintFileFast(abs, st)}`;
+      if (ownedByFingerprint.has(fpKey)) {
+        const reusedPath = ownedByFingerprint.get(fpKey);
+        srcToDest.set(key, reusedPath);
+        pathMap[key] = reusedPath;
+        localizedCount++;
+        setter(reusedPath);
+        return;
+      }
+      const tgt = buildReadableTargetForCtx(pDir, abs, category, ctx);
+      fs.mkdirSync(tgt.destDir, { recursive: true });
+      const picked = mediaNaming.uniqueReadableFilePath(tgt.destDir, tgt.stem, tgt.ext, abs, reserved);
+      if (!picked.reused) {
+        fs.copyFileSync(abs, picked.path);
+      }
+      ownedByFingerprint.set(fpKey, picked.path);
+      srcToDest.set(key, picked.path);
+      pathMap[key] = picked.path;
+      localizedCount++;
+      setter(picked.path);
+    } catch (e) {
+      logFn("[director] localizeWorkMedia err: " + abs + " -> " + ((e && e.message) || e));
+    }
+  });
+  return { localizedCount, pathMap };
+}
+
+function moveFileSafeSync(src, dst) {
+  fs.mkdirSync(path.dirname(dst), { recursive: true });
+  const srcNorm = normLocalPathKey(src);
+  const dstNorm = normLocalPathKey(dst);
+  if (src === dst) return;
+  if (srcNorm === dstNorm) {
+    const tmp = src + ".__ren_" + process.pid + "_" + Date.now();
+    fs.renameSync(src, tmp);
+    fs.renameSync(tmp, dst);
+    return;
+  }
+  try {
+    fs.renameSync(src, dst);
+  } catch (_) {
+    fs.copyFileSync(src, dst);
+    fs.rmSync(src, { force: true });
+  }
+}
+
+function removeEmptyDirsBottomUp(rootDir, legacyNames) {
+  for (const name of legacyNames || []) {
+    const dir = path.join(rootDir, name);
+    if (!fs.existsSync(dir)) continue;
+    const walkClean = (d) => {
+      let ents = [];
+      try { ents = fs.readdirSync(d, { withFileTypes: true }); } catch (_) { return; }
+      for (const e of ents) {
+        if (e.isDirectory()) walkClean(path.join(d, e.name));
+      }
+      try {
+        if (fs.readdirSync(d).length === 0) fs.rmdirSync(d);
+      } catch (_) {}
+    };
+    walkClean(dir);
+  }
+}
+
+function reorganizeWorkMedia(work, pDir, opts) {
+  const o = opts && typeof opts === "object" ? opts : {};
+  const dryRun = !!o.dryRun;
+  if (!work || typeof work !== "object" || !pDir) {
+    return { ok: false, error: "缺少作品数据或项目目录" };
+  }
+  const mediaRoot = path.resolve(String(pDir), "media");
+  if (!fs.existsSync(mediaRoot)) {
+    return { ok: true, movedCount: 0, skippedCount: 0, missingCount: 0, orphanCount: 0, mappings: [], pathMap: {} };
+  }
+
+  // 1. 收集所有指向 projectDir/media/ 内的引用，保留最高语义优先级的 ctx
+  const entries = new Map();
+  const missingKeys = new Set();
+  walkWorkMediaPaths(work, (rawPath, category, _setter, ctx) => {
+    const trimmed = String(rawPath || "").trim();
+    if (!trimmed || /^(?:https?:|data:|blob:|mtnode-thumb:|aligned:|file:)/i.test(trimmed)) return;
+    let abs = "";
+    try { abs = path.resolve(trimmed); } catch (_) { return; }
+    if (!isDirInside(mediaRoot, abs)) return;
+    const key = normLocalPathKey(abs);
+    if (!fs.existsSync(abs)) {
+      missingKeys.add(key);
+      return;
+    }
+    const prio = (ctx && Number(ctx.priority)) || 9;
+    const prev = entries.get(key);
+    if (!prev || prio < prev.priority) {
+      entries.set(key, { abs, category, ctx: ctx || {}, priority: prio });
+    }
+  });
+
+  // 2. 规划目标路径（按优先级排序，避免碰撞乱序）
+  const ordered = Array.from(entries.values()).sort((a, b) => a.priority - b.priority);
+  const reserved = new Set();
+  const mappings = [];
+  const pathMap = {};
+  let skippedCount = 0;
+
+  for (const item of ordered) {
+    const key = normLocalPathKey(item.abs);
+    const tgt = buildReadableTargetForCtx(pDir, item.abs, item.category, item.ctx);
+    const desired = path.join(tgt.destDir, `${tgt.stem}${tgt.ext}`);
+    const desiredKey = normLocalPathKey(desired);
+    if (desiredKey === key) {
+      reserved.add(key);
+      skippedCount++;
+      continue;
+    }
+    let finalDest = desired;
+    let reused = false;
+    if (reserved.has(desiredKey) || (fs.existsSync(desired) && normLocalPathKey(desired) !== key)) {
+      const picked = mediaNaming.uniqueReadableFilePath(tgt.destDir, tgt.stem, tgt.ext, item.abs, reserved);
+      finalDest = picked.path;
+      reused = picked.reused;
+    } else {
+      reserved.add(desiredKey);
+    }
+    pathMap[key] = finalDest;
+    mappings.push({ from: item.abs, to: finalDest, reused, segCode: item.ctx.segCode || "" });
+  }
+
+  // 3. 统计 media/ 下未被引用的孤儿文件（绝不自动删除）
+  let orphanCount = 0;
+  const orphanFiles = [];
+  const scanOrphans = (d) => {
+    let ents = [];
+    try { ents = fs.readdirSync(d, { withFileTypes: true }); } catch (_) { return; }
+    for (const e of ents) {
+      const full = path.join(d, e.name);
+      if (e.isDirectory()) scanOrphans(full);
+      else if (e.isFile()) {
+        const k = normLocalPathKey(full);
+        if (!entries.has(k)) {
+          orphanCount++;
+          orphanFiles.push(full);
+        }
+      }
+    }
+  };
+  scanOrphans(mediaRoot);
+
+  if (dryRun) {
+    return {
+      ok: true,
+      dryRun: true,
+      movedCount: mappings.length,
+      skippedCount,
+      missingCount: missingKeys.size,
+      orphanCount,
+      orphanFiles,
+      mappings,
+      pathMap,
+    };
+  }
+
+  // 4. 备份 project.json（若存在）
+  let backupPath = "";
+  const projJsonPath = path.join(pDir, "project.json");
+  if (!o.noBackup && fs.existsSync(projJsonPath)) {
+    backupPath = path.join(pDir, `project.pre-reorg.${Date.now()}.json`);
+    fs.copyFileSync(projJsonPath, backupPath);
+  }
+
+  // 5. 执行文件迁移
+  let movedCount = 0;
+  for (const m of mappings) {
+    if (!fs.existsSync(m.from)) continue;
+    if (m.reused && fs.existsSync(m.to)) {
+      try { fs.rmSync(m.from, { force: true }); } catch (_) {}
+      movedCount++;
+      continue;
+    }
+    moveFileSafeSync(m.from, m.to);
+    movedCount++;
+  }
+
+  // 6. 全量改写 work 内引用
+  applyPathMapToWork(work, pathMap);
+
+  // 7. 仅清理已经空了的旧扁平目录
+  removeEmptyDirsBottomUp(mediaRoot, ["takes", "frames", "previz", "global_assets", "chapter_assets", "audio", "video"]);
+
+  return {
+    ok: true,
+    movedCount,
+    skippedCount,
+    missingCount: missingKeys.size,
+    orphanCount,
+    orphanFiles,
+    backupPath,
+    mappings,
+    pathMap,
+  };
+}
+
+function rewriteWorkPaths(work, oldRoots, newRoot) {
+  if (!work || typeof work !== "object") return work;
+  walkWorkMediaPaths(work, (rawPath, _cat, setter) => {
+    const next = rewriteSinglePath(rawPath, oldRoots, newRoot);
+    if (next !== rawPath) setter(next);
+  });
   return work;
 }
 
@@ -868,7 +1443,17 @@ function createDirectorStore(opts) {
       const raw = readJsonSafe(fp, null);
       if (!raw) return { ok: false, error: "作品文件读取失败", code: "E_READ_FAILED" };
       const project = core.normalizeWork(raw);
-      return { ok: true, project, projectDir: projectDir(id) };
+      const pDir = projectDir(id);
+      const loc = localizeWorkMedia(project, pDir, { log });
+      if (loc.localizedCount > 0) {
+        try {
+          atomicWriteJson(fp, project);
+          projectWorkFiles(project, pDir);
+        } catch (e) {
+          log("[director] getProject localize persist err: " + ((e && e.message) || e));
+        }
+      }
+      return { ok: true, project, projectDir: pDir, localizedCount: loc.localizedCount };
     } catch (e) {
       return { ok: false, error: String((e && e.message) || e) };
     }
@@ -885,6 +1470,7 @@ function createDirectorStore(opts) {
       const pDir = projectDir(project.id);
       fs.mkdirSync(path.join(pDir, "media"), { recursive: true });
       fs.mkdirSync(path.join(pDir, "exports"), { recursive: true });
+      localizeWorkMedia(project, pDir, { log });
       atomicWriteJson(projectPath(project.id), project);
       let files = null;
       try { files = projectWorkFiles(project, pDir); } catch (e) { log("[director] projectWorkFiles err: " + ((e && e.message) || e)); }
@@ -922,13 +1508,16 @@ function createDirectorStore(opts) {
       if (!next.cacheIndex || typeof next.cacheIndex !== "object") next.cacheIndex = (prev && prev.cacheIndex) || {};
       if (!Array.isArray(next.auditLog)) next.auditLog = (prev && Array.isArray(prev.auditLog) ? prev.auditLog : []);
       next.auditLog = pruneAuditLog(next.auditLog);
-      const staleShotIds = propagateAssetRevs(prev, next);
+      const pDir = projectDir(id);
+      const loc = localizeWorkMedia(next, pDir, { log });
+      const prevForRev = (loc.localizedCount > 0 && prev) ? applyPathMapToWork(clone(prev), loc.pathMap) : prev;
+      const staleShotIds = propagateAssetRevs(prevForRev, next);
       atomicWriteJson(fp, next);
       let files = null;
-      try { files = projectWorkFiles(next, projectDir(id)); } catch (e) { log("[director] projectWorkFiles err: " + ((e && e.message) || e)); }
+      try { files = projectWorkFiles(next, pDir); } catch (e) { log("[director] projectWorkFiles err: " + ((e && e.message) || e)); }
       const summary = summarizeProject(next);
       upsertIndexEntry(summary);
-      return { ok: true, summary, staleShotIds, updatedAt: next.updatedAt, project: next, files };
+      return { ok: true, summary, staleShotIds, updatedAt: next.updatedAt, project: next, files, localizedCount: loc.localizedCount, pathMap: loc.pathMap };
     } catch (e) {
       return { ok: false, error: String((e && e.message) || e) };
     }
@@ -1136,6 +1725,20 @@ function createDirectorStore(opts) {
     },
     projectWorkFiles: (work, pDir) => projectWorkFiles(work, pDir),
     syncWorkspaceMirror: (work, pDir) => syncWorkspaceMirror(work, pDir),
+    walkWorkMediaPaths,
+    applyPathMapToWork,
+    localizeWorkMedia: (work, pDir, optsIn) => localizeWorkMedia(work, pDir, Object.assign({ log }, optsIn || {})),
+    reorganizeWorkMedia: (work, pDir, optsIn) => reorganizeWorkMedia(work, pDir, optsIn),
+    reorganizeProject: (id, optsIn) => {
+      const denied = guard();
+      if (denied) return denied;
+      const got = getProject(id);
+      if (!got || !got.ok || !got.project) return got || { ok: false, error: "作品不存在" };
+      const r = reorganizeWorkMedia(got.project, got.projectDir, optsIn);
+      if (!r || !r.ok || r.dryRun) return r;
+      const sv = saveProject(got.project);
+      return Object.assign({}, r, { saveOk: !!(sv && sv.ok), summary: sv && sv.summary });
+    },
     rootDir,
   };
 }
@@ -1150,6 +1753,11 @@ module.exports = {
   syncWorkspaceMirror,
   inspectWorkFolder,
   isSubOrSamePath,
+  walkWorkMediaPaths,
+  applyPathMapToWork,
+  localizeWorkMedia,
+  reorganizeWorkMedia,
+  buildReadableTargetForCtx,
   rewriteWorkPaths,
   stableHash,
   genId,

@@ -1286,26 +1286,30 @@
           ),
         );
         const style = mk("div", "rs-deck-osegline");
-        style.appendChild(
-          seg(
-            [
-              { id: "bold", label: "B", title: "加粗" },
-              { id: "italic", label: "I", title: "斜体" },
-            ],
-            "",
-            (id) => {
-              if (id === "bold") set({ bold: !one.bold }, "obj");
-              else set({ italic: !one.italic }, "obj");
-            },
-          ),
-        );
+        const biWrap = mk("div", "rs-deck-seg");
+        for (const it of [
+          { id: "bold", label: "B", title: "加粗", on: !!one.bold },
+          { id: "italic", label: "I", title: "斜体", on: !!one.italic },
+        ]) {
+          const b = mk("button", "rs-deck-segbtn" + (it.on ? " on" : ""), it.label);
+          b.type = "button";
+          b.title = it.title;
+          b.setAttribute("aria-pressed", it.on ? "true" : "false");
+          b.addEventListener("click", (ev) => {
+            ev.preventDefault();
+            if (it.id === "bold") set({ bold: !one.bold }, "obj");
+            else set({ italic: !one.italic }, "obj");
+          });
+          biWrap.appendChild(b);
+        }
+        style.appendChild(biWrap);
         style.appendChild(
           seg(
             [
               { id: "shrink", label: "自动缩字", title: "文字撑满就逐步缩小，绝不溢出页面" },
             ],
             one.shrink === false ? "" : "shrink",
-            (id) => set({ shrink: id !== "shrink" }, "obj"),
+            () => set({ shrink: one.shrink === false }, "obj"),
           ),
         );
         tsec.appendChild(style);
@@ -2120,8 +2124,8 @@
         hideGuides();
       } else if (ODRAG.mode === "crop") {
         const c = ODRAG.base;
-        const nx = clampNum(c.x + dx * 4, -200, 200);
-        const ny = clampNum(c.y + dy * 4, -200, 200);
+        const nx = clampNum(c.x - dx * 2, -100, 100);
+        const ny = clampNum(c.y - dy * 2, -100, 100);
         one.crop = { x: Math.round(nx), y: Math.round(ny), zoom: c.zoom };
         applyCropLive(one);
       }
@@ -2150,7 +2154,7 @@
       const c = one.crop || {};
       const zoom = clampNum(c.zoom || 1, 1, 4);
       crop.style.transform =
-        "translate(" + (-(c.x || 0) / 2) + "%," + (-(c.y || 0) / 2) + "%) scale(" + zoom + ")";
+        "translate(" + (Number(c.x) || 0) / 2 + "%," + (Number(c.y) || 0) / 2 + "%) scale(" + zoom + ")";
     }
     function startObjSession(ev, one, mode, dir) {
       ODRAG = {
@@ -2501,7 +2505,8 @@
       ta.style.width = Math.max(80, r.width) + "px";
       ta.style.height = Math.max(28, r.height) + "px";
       ta.style.font = window.getComputedStyle(el).font;
-      D.body.appendChild(ta);
+      const mountHost = (typeof rootEl !== "undefined" && rootEl) || D.body;
+      mountHost.appendChild(ta);
       ta.focus();
       ta.select();
       let done = false;
@@ -3051,7 +3056,7 @@
           "rs-deck-hint",
           st.narration
             ? "导出时混进这条音轨；文件不在了就退回纯画面（不判失败）。"
-            : "存档没指定旁白：导出时宿主会认 slides/media/<slug>/narration.* 这个约定位置，有才混、没有就纯画面（也不铺字幕）。",
+            : "存档没指定旁白：导出时宿主会认 slides/media/<slug>/narration.* 这个约定位置，有才混音轨（无音轨也会按讲者备注生成字幕）。",
         ),
       );
 

@@ -1253,9 +1253,11 @@
 /* 双击就地改字：盖在对象上的小编辑框 */
 .rs-deck-inline {
   position: fixed;
-  z-index: 30;
+  z-index: 9999;
   padding: 2px 4px;
   border: 1.5px solid var(--cyan, #4aa);
+  background: var(--rs-slide-paper, var(--panel));
+  color: var(--rs-slide-ink, var(--ink));
   border-radius: 4px;
   background: #fff;
   color: #111;

@@ -495,6 +495,7 @@
     st.device = s.device || null;
     st.fallbackReason = String(s.fallbackReason || "");
     if (s.progress && s.progress.phase !== "idle") st.progress = s.progress;
+    syncQueueWatcher();
   }
 
   /* ── 与主进程同步 ──────────────────────────────────────────────────── */
@@ -506,6 +507,7 @@
     st.loaded = true;
     /* 云端档不看主进程的 enabled（那是本机 worker 的开关） */
     if (engineIsCloud()) st.enabled = cloudOn();
+    syncQueueWatcher();
     paint();
   }
 
@@ -578,6 +580,7 @@
       st.enabled = true;
       st.installed = true;
       if (r.state) applyState(r.state);
+      syncQueueWatcher();
       paint();
       /* 成功不弹 toast（状态栏按钮自己会亮），只在气泡里报一句，避免「右下角只弹错」的偏差 */
       bubble(T("语音播报已开启（" + (st.voice.name || "") + "）"));
@@ -591,6 +594,7 @@
   async function disable() {
     interrupt();
     st.enabled = false;
+    syncQueueWatcher();
     paint();
     try {
       await api.mossTtsDisable();
@@ -611,6 +615,7 @@
   /* 云端档的开 / 关：不装模型、不起 worker，只翻一个偏好位（见 CLOUD_ON_KEY 的注释） */
   function enableCloud() {
     st.enabled = true;
+    syncQueueWatcher();
     try {
       localStorage.setItem(CLOUD_ON_KEY, "1");
     } catch (_) {}
@@ -623,6 +628,7 @@
     } catch (_) {}
     interrupt();
     st.enabled = false;
+    syncQueueWatcher();
     paint();
     bubble(T("语音播报已关 · 左键开启"));
   }
@@ -1179,6 +1185,7 @@
     } catch (_) {}
     /* 两个引擎各有自己的开关：切过去就按那边的值显示（云端 = 偏好位，本机 = 主进程状态） */
     st.enabled = engineIsCloud() ? cloudOn() : !!st.mainEnabled;
+    syncQueueWatcher();
     paint();
   }
   function cloudOn() {
@@ -1864,17 +1871,36 @@
     speak(line);
   }
 
-  /* 队列看门狗：从「有活在跑」变成 0 时开口（不侵入节点内部逻辑） */
+  /* 队列看门狗：仅在 TTS 开启时启动，关着时不空转（不侵入节点内部逻辑） */
   let lastQueueN = 0;
+  let queueTimer = null;
   function watchQueue() {
+    if (!st.enabled) {
+      syncQueueWatcher();
+      return;
+    }
     let n = 0;
     try {
-      if (typeof collectRunQueueAll === "function") n = (collectRunQueueAll() || []).length;
+      if (typeof collectRunQueueAll === "function") {
+        const q = collectRunQueueAll();
+        n = Array.isArray(q) ? q.length : q && Array.isArray(q.items) ? q.items.length : 0;
+      }
     } catch (_) {
       n = 0;
     }
     if (lastQueueN > 0 && n === 0) onRunQueueDone({ done: 0, failed: 0 });
     lastQueueN = n;
+  }
+  function syncQueueWatcher() {
+    if (st.enabled) {
+      if (!queueTimer && typeof setInterval === "function") {
+        queueTimer = setInterval(watchQueue, 1500);
+      }
+    } else if (queueTimer) {
+      clearInterval(queueTimer);
+      queueTimer = null;
+      lastQueueN = 0;
+    }
   }
 
   /* ── 启动 ──────────────────────────────────────────────────────────── */
@@ -1893,7 +1919,7 @@
     if (window.api && api.onMossTtsEvent) api.onMossTtsEvent(onBackendEvent);
     if (window.api && api.onMossTtsProgress) api.onMossTtsProgress(onProgress);
     refresh();
-    setInterval(watchQueue, 1500);
+    syncQueueWatcher();
   }
 
   window.MTNodeTts = {

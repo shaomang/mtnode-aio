@@ -1347,9 +1347,13 @@ body.ef-skin select:focus {
    > body.ef-skin textarea:focus = 0,2,2）—— 别改成 background 简写，否则连扫描光带一起刷掉。 */
 body.ef-skin textarea.n-text-layered,
 body.ef-skin textarea.js-edit-input,
+body.ef-skin textarea.dr-pe-ta,
 body.ef-skin textarea.n-text-layered:focus,
-body.ef-skin textarea.js-edit-input:focus {
+body.ef-skin textarea.js-edit-input:focus,
+body.ef-skin textarea.dr-pe-ta:focus {
   background-color: transparent;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
 }
 
 /* ── 「演示编辑器 / 演示设置卡」例外：上面那条全局深色底**不许**落到这两处的输入框上 ────

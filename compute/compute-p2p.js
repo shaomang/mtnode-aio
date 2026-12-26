@@ -128,12 +128,37 @@ function httpStreamGet(urlStr, outPath, headers, onProgress) {
 /**
  * 创建 WebRTC P2P 桥管理器（按需懒拉起隐藏 BrowserWindow，退出时销毁）。
  */
+const IDLE_BRIDGE_TTL_MS = 3 * 60 * 1000;
+
 function createP2pManager(opts) {
   const o = opts || {};
   let bridgeWin = null;
   let bridgeReady = null;
+  let bridgeIdleTimer = null;
   let ipcBound = false;
   const sessions = new Map(); // sessionId -> handlers
+
+  function cancelBridgeIdleDestroy() {
+    if (bridgeIdleTimer) {
+      clearTimeout(bridgeIdleTimer);
+      bridgeIdleTimer = null;
+    }
+  }
+
+  function scheduleBridgeIdleDestroy() {
+    cancelBridgeIdleDestroy();
+    if (sessions.size > 0 || !bridgeWin || bridgeWin.isDestroyed()) return;
+    bridgeIdleTimer = setTimeout(() => {
+      bridgeIdleTimer = null;
+      if (sessions.size > 0 || !bridgeWin || bridgeWin.isDestroyed()) return;
+      try {
+        bridgeWin.destroy();
+      } catch {}
+      bridgeWin = null;
+      bridgeReady = null;
+    }, IDLE_BRIDGE_TTL_MS);
+    if (bridgeIdleTimer.unref) bridgeIdleTimer.unref();
+  }
 
   function tryElectron() {
     try {
@@ -195,6 +220,7 @@ function createP2pManager(opts) {
       },
     });
     bridgeWin.on("closed", () => {
+      cancelBridgeIdleDestroy();
       bridgeWin = null;
       bridgeReady = null;
       for (const [, s] of sessions) {
@@ -245,6 +271,7 @@ function createP2pManager(opts) {
       onClose: null,
       onError: null,
     };
+    cancelBridgeIdleDestroy();
     sessions.set(sessionId, sess);
 
     let openTimer = null;
@@ -286,6 +313,7 @@ function createP2pManager(opts) {
         rej(new Error("p2p_closed"));
       }
       sessions.delete(sessionId);
+      if (sessions.size === 0) scheduleBridgeIdleDestroy();
       toBridge({ op: "closePeer", sessionId });
       if (!sess.opened && typeof rejectOpen === "function") {
         const rej = rejectOpen;
@@ -474,6 +502,7 @@ function createP2pManager(opts) {
   }
 
   function shutdown() {
+    cancelBridgeIdleDestroy();
     for (const [sid] of sessions) {
       toBridge({ op: "closePeer", sessionId: sid });
     }

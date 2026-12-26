@@ -60,6 +60,7 @@
     portStep: 15, /* app.js: PORT_STEP = PORT_R * 3 */
     portOff: 9,
     border: 1,
+    gridInset: 3, /* app.js: nodeGridInset(24) = 3 */
     groupPad: 16, /* app.js: GROUP_PAD */
     portTop: 45, /* inPortY / outPortY 的 top 与 min */
     portBottom: 5,
@@ -516,7 +517,7 @@
     return Math.max(o.min || 0, start + i * step);
   }
   function inPortY(node, i, ic) {
-    return portBandY(nodeDrawSize(node).h, i, ic, {
+    return portBandY(Math.max(20, nodeDrawSize(node).h - GEOM.gridInset * 2), i, ic, {
       top: GEOM.portTop,
       bottom: GEOM.portBottom,
       min: GEOM.portTop,
@@ -525,7 +526,7 @@
     });
   }
   function outPortY(node, i, oc) {
-    return portBandY(nodeDrawSize(node).h, i, oc, {
+    return portBandY(Math.max(20, nodeDrawSize(node).h - GEOM.gridInset * 2), i, oc, {
       top: GEOM.portTop,
       bottom: GEOM.portBottom,
       min: GEOM.portTop,
@@ -712,7 +713,13 @@
         continue;
       }
       const size = nodeDrawSize(n);
-      const box = { x: num(n.x, 0), y: num(n.y, 0), w: size.w, h: size.h };
+      const ins = GEOM.gridInset;
+      const box = {
+        x: num(n.x, 0) + ins,
+        y: num(n.y, 0) + ins,
+        w: Math.max(32, size.w - ins * 2),
+        h: Math.max(20, size.h - ins * 2),
+      };
       const isSel = sel.has(n.id);
       const browse = inList(BROWSE_KINDS, baseKind(n)) && !isSel;
       const cls = ["wf-node", kindClsOf(n)];

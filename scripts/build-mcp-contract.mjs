@@ -38,6 +38,7 @@ export const MCP_PLUGIN_FILES = [
   'db-plugin.mjs',
   'manifest-plugin.mjs',
   'director-plugin.mjs',
+  'research-plugin.mjs',
   'ai-facts-plugin.mjs',
   'assets-plugin.mjs',
   'screenshot-plugin.mjs',
@@ -63,6 +64,7 @@ export const TOOL_FAMILY = {
      文件本身由主进程 manifest-store.js 写 —— 与 db / facts 同一条帧链路。 */
   mtnode_manifest: 'manifest',
   mtnode_director: 'director',
+  mtnode_research: 'research',
   mtnode_facts: 'facts',
   mtnode_assets: 'asset',
   /* 截屏标注（mtnode_screenshot）：渲染层 app-shot.js 执行（转手给主进程的浮层），
@@ -235,7 +237,7 @@ export const MCP_RESOURCES = [
     title: '导演台作品列表',
     kind: 'director-works',
     mimeType: 'application/json',
-    description: '列出全部导演台作品摘要、封面、统计与 WORK.md 路径（仅测试管理员 ms2308）。',
+    description: '列出全部导演台作品摘要、封面、统计与 WORK.md 路径。',
   },
   {
     uriTemplate: 'mtnode://director/work/{workId}/brief',
@@ -243,7 +245,31 @@ export const MCP_RESOURCES = [
     title: '导演台作品全局简报',
     kind: 'director-work-brief',
     mimeType: 'text/markdown',
-    description: '按 P0→P1→P2 重要程度输出作品 WORK.md 总览与全局文件索引，低 Token 直取（仅测试管理员 ms2308）。',
+    description: '按 P0→P1→P2 重要程度输出作品 WORK.md 总览与全局文件索引，低 Token 直取。',
+  },
+  {
+    uri: 'mtnode://research/overview',
+    name: 'research-overview',
+    title: '研究工作台总览',
+    kind: 'research-overview',
+    mimeType: 'application/json',
+    description: '当前研究目录的状态、核心入口与笔记/文献数量统计。',
+  },
+  {
+    uri: 'mtnode://research/library',
+    name: 'research-library',
+    title: '研究文献库',
+    kind: 'research-library',
+    mimeType: 'application/json',
+    description: '当前研究目录 literature/library.json 的全部文献条目。',
+  },
+  {
+    uri: 'mtnode://research/audit',
+    name: 'research-audit',
+    title: '研究证据体检',
+    kind: 'research-audit',
+    mimeType: 'application/json',
+    description: '论断核验覆盖率、反驳冲突、无支撑论断、缺失引用与孤立笔记报告。',
   },
 ]
 
@@ -272,6 +298,27 @@ export const MCP_PROMPTS = [
     description: '只读审阅：读画布结构、指出断链 / 空参数 / 缺保存等硬问题，给出逐条修改建议（不改图）。',
     args: [{ name: 'canvas', description: '要审阅的画布；省略 = 当前打开的画布', required: false }],
     builder: 'reviewCanvas',
+  },
+  {
+    name: 'research-lit-review',
+    title: '研究文献综述',
+    description: '检索多源文献、去重入库、建文献对比矩阵并生成带引用综述笔记。',
+    args: [
+      { name: 'topic', description: '研究课题名称', required: true },
+      { name: 'canvas', description: '目标画布；省略 = 当前画布', required: false },
+    ],
+    builder: 'researchLitReview',
+  },
+  {
+    name: 'research-remotion-video',
+    title: '定制 Remotion 学术视频',
+    description: '编写自定义 Composition.tsx 工程树并调用 MTNode 本地 Remotion 渲染器导出 MP4。',
+    args: [
+      { name: 'topic', description: '视频主题', required: true },
+      { name: 'slug', description: '演示/成片 slug', required: false },
+      { name: 'canvas', description: '目标画布；省略 = 当前画布', required: false },
+    ],
+    builder: 'researchRemotionVideo',
   },
 ]
 

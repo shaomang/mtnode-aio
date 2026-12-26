@@ -72,6 +72,7 @@
        main.js require，漏进白名单就是打包后 Cannot find module './dsh-compact-policy.js'。 */
     "dsh-compact-policy.js",
     "dsh-node.js",
+    "codex-cli-agent.js",
     "auth-store.js",
     "tools-store.js",
     /* 官方 Files API 上传通道（会话附件 → {baseUrl}/files，见 files-upload.js 文件头）： */

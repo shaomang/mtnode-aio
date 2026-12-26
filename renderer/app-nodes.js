@@ -54,7 +54,30 @@ if (
     nd._videoStatusText = parts.join(" · ");
     /* task_id 从提交那一刻就随进度回来了：断线时它是唯一还能把成片救回来的东西，
        先钉在节点上（会随画布一起存盘），别让它只活在主进程的局部变量里。 */
-    if (info.taskId) nd.lastVideoTaskId = String(info.taskId);
+    if (info.taskId) {
+      nd.lastVideoTaskId = String(info.taskId);
+      if (
+        nd.kind === "proc_video" &&
+        typeof videoResumeSupported === "function" &&
+        videoResumeSupported(nd) &&
+        window.api &&
+        typeof window.api.cloudTasksUpsert === "function"
+      ) {
+        Promise.resolve(
+          window.api.cloudTasksUpsert({
+            scope: "canvas",
+            kind: "video",
+            taskId: String(info.taskId),
+            wfId: String((S.wf && S.wf.id) || ""),
+            nodeId: nd.id,
+            nodeTitle: nd.title || nd.id,
+            providerId: nd.providerId || "",
+            model: nd.model || "",
+            startedAt: Date.now(),
+          }),
+        ).catch(() => {});
+      }
+    }
     const el =
       typeof document !== "undefined"
         ? document.querySelector("#vstat-" + nd.id)
@@ -301,6 +324,17 @@ async function videoResumeRun(node, taskId) {
   } catch (e) {
     node.error = String((e && e.message) || e);
   } finally {
+    const finTid = node.lastVideoTaskId ? String(node.lastVideoTaskId) : "";
+    const isTrans = /fetch failed|econnreset|etimedout|enotfound|eai_again|socket hang up|network|timeout|502|503|504/i.test(String(node.error || ""));
+    if (
+      finTid &&
+      node.kind === "proc_video" &&
+      window.api &&
+      typeof window.api.cloudTasksRemove === "function" &&
+      (!node.error || node._aborted || !isTrans)
+    ) {
+      Promise.resolve(window.api.cloudTasksRemove({ scope: "canvas", taskId: finTid })).catch(() => {});
+    }
     delete node._resumeTaskId;
     if (typeof renderCanvas === "function") renderCanvas();
     if (typeof scheduleSave === "function") scheduleSave();
@@ -605,6 +639,21 @@ function apiCallTextStream(spec, onReasoning, onDelta) {
       typeof dsMissingKeyError === "function"
         ? dsMissingKeyError()
         : new Error(I18n.t("未配置 API Key（请在「设置 · API/配置」中填写）")),
+    );
+  }
+  if (
+    spec &&
+    spec.provider &&
+    String(spec.provider.engine || "") === "codex_cli" &&
+    String(spec.provider.authMode || "") === "cli_login" &&
+    !String(spec.provider.apiKey || "").trim()
+  ) {
+    return Promise.reject(
+      new Error(
+        I18n.t(
+          "该 Codex CLI 服务商当前为「复用本机登录态」模式（无 API Key），仅支持智能模式调用；请开启节点的「智能模式」，或在服务商配置中填写 API Key。",
+        ),
+      ),
     );
   }
   const out =
@@ -7894,6 +7943,17 @@ async function playNodeBody(node, quiet, opts) {
         toast(I18n.t("处理失败：") + node.error, "err");
     } finally {
       node.running = false;
+      if (
+        node.kind === "proc_video" &&
+        node.lastVideoTaskId &&
+        window.api &&
+        typeof window.api.cloudTasksRemove === "function"
+      ) {
+        const isTrans = /fetch failed|econnreset|etimedout|enotfound|eai_again|socket hang up|network|timeout|502|503|504/i.test(String(node.error || ""));
+        if (!node.error || node._aborted || !isTrans) {
+          Promise.resolve(window.api.cloudTasksRemove({ scope: "canvas", taskId: String(node.lastVideoTaskId) })).catch(() => {});
+        }
+      }
       /* AI 活动收尾（起手在 runOnce 的模型调用处；谁 begin 谁 end 落在这一次运行上）：
          没登记过的节点（保存 / 控制 / 定时这类不调模型）在这里是空操作 */
       aiNodeEndByState(node, "");
@@ -8486,6 +8546,17 @@ async function runComputeExecNodeGated(node, quiet, opts, body) {
       }
     } finally {
       node.running = false;
+      if (
+        node.kind === "proc_video" &&
+        node.lastVideoTaskId &&
+        window.api &&
+        typeof window.api.cloudTasksRemove === "function"
+      ) {
+        const isTrans = /fetch failed|econnreset|etimedout|enotfound|eai_again|socket hang up|network|timeout|502|503|504/i.test(String(node.error || ""));
+        if (!node.error || node._aborted || !isTrans) {
+          Promise.resolve(window.api.cloudTasksRemove({ scope: "canvas", taskId: String(node.lastVideoTaskId) })).catch(() => {});
+        }
+      }
       /* 被停止的收尾统一写在这里：工具外壳提前 return 时自己没写过错误， */
       if (!node.error && !node._ghostCleared && runBatchStopped(node))
         node.error = I18n.t("已手动停止");
@@ -14018,7 +14089,7 @@ async function applyAppOp(params, runWf, runKey) {
       enabled: !!(r.config && r.config.enabled),
       url: r.maskedUrl || "",
       maskedUrl: r.maskedUrl || "",
-      scopes: (r.config && r.config.scopes) || ["suno"],
+      scopes: (r.config && r.config.scopes) || ["suno", "codex"],
       detected: r.detected || { candidates: [], primary: "" },
     };
   }
@@ -14049,7 +14120,7 @@ async function applyAppOp(params, runWf, runKey) {
       enabled: !!(r.config && r.config.enabled),
       url: r.maskedUrl || "",
       maskedUrl: r.maskedUrl || "",
-      scopes: (r.config && r.config.scopes) || ["suno"],
+      scopes: (r.config && r.config.scopes) || ["suno", "codex"],
     };
   }
 
@@ -18097,8 +18168,15 @@ function sizeNodeForContent(node) {
   if (!d) return;
   const body = String(node.text || node.prompt || node.task || "");
   const extra = Math.min(160, Math.floor(Math.max(0, body.length - 48) / 72) * 18);
-  node.h = Math.max(d.h, d.h + extra);
-  if (!(node.w >= d.w)) node.w = d.w;
+  const rawH = Math.max(d.h, d.h + extra);
+  const rawW = !(node.w >= d.w) ? d.w : node.w;
+  if (typeof snapDim === "function") {
+    node.h = snapDim(rawH, typeof minHFor === "function" ? minHFor(node) : 0);
+    node.w = snapDim(rawW, typeof minWFor === "function" ? minWFor(node) : 0);
+  } else {
+    node.h = rawH;
+    node.w = rawW;
+  }
 }
 
 /* 文生图每次只出 1 张：检测 agent 写的「多张图」类提示，写入 warnings 反馈 */

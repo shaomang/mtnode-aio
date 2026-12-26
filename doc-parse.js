@@ -62,7 +62,7 @@ const TRUNC_MARK = "> ⚠️ 内容已截断：";
 const TEXT_EXTS = [
   "txt", "text", "md", "markdown", "mdx", "log", "csv", "tsv", "json", "jsonl",
   "yml", "yaml", "xml", "html", "htm", "css", "js", "mjs", "cjs", "ts", "tsx",
-  "jsx", "py", "ini", "toml", "sql", "srt", "vtt",
+  "jsx", "py", "ini", "toml", "sql", "srt", "vtt", "tex", "bib", "ris", "enw",
 ];
 const LEGACY_OFFICE_EXTS = { doc: "Word 97-2003（.doc）", xls: "Excel 97-2003（.xls）", ppt: "PowerPoint 97-2003（.ppt）" };
 
@@ -215,7 +215,7 @@ function zipIndex(buf) {
   return entries;
 }
 /** 解压一个条目 → Buffer（stored / deflate，带解压上限） */
-function zipEntryBuffer(buf, entry) {
+function zipEntryBuffer(buf, entry, budget) {
   const p = entry.localOffset;
   if (p + 30 > buf.length || buf.readUInt32LE(p) !== 0x04034b50) {
     throw zipErr("ZIP 条目头损坏：" + entry.name);
@@ -226,20 +226,27 @@ function zipEntryBuffer(buf, entry) {
   const end = start + entry.compSize;
   if (!(end <= buf.length)) throw zipErr("ZIP 条目越界：" + entry.name);
   const raw = buf.subarray(start, end);
-  if (entry.method === 0) return raw;
-  if (entry.method === 8) {
+  let out = null;
+  if (entry.method === 0) out = raw;
+  else if (entry.method === 8) {
     try {
-      return zlib.inflateRawSync(raw, { maxOutputLength: DOC_PARSE_LIMITS.zipEntryMaxBytes });
+      out = zlib.inflateRawSync(raw, { maxOutputLength: DOC_PARSE_LIMITS.zipEntryMaxBytes });
     } catch (err) {
       throw zipErr("ZIP 解压失败：" + entry.name + "（" + msgOf(err) + "）");
     }
+  } else {
+    throw zipErr("不支持的 ZIP 压缩方式 " + entry.method + "：" + entry.name);
   }
-  throw zipErr("不支持的 ZIP 压缩方式 " + entry.method + "：" + entry.name);
+  if (budget) {
+    budget.used = (budget.used || 0) + out.length;
+    if (budget.used > 256 * 1024 * 1024) throw zipErr("ZIP 累计解压超过 256MB 上限");
+  }
+  return out;
 }
-function zipText(buf, entries, name) {
+function zipText(buf, entries, name, budget) {
   const e = entries.get(name);
   if (!e) return "";
-  return zipEntryBuffer(buf, e).toString("utf8");
+  return zipEntryBuffer(buf, e, budget).toString("utf8");
 }
 
 /* ── XML：只做「取文本 + 实体还原」，不建 DOM ────────────────────────────── */
@@ -262,8 +269,8 @@ function unescapeXml(s) {
     .replace(/_x([0-9a-fA-F]{4})_/g, (m, h) => String.fromCharCode(parseInt(h, 16)));
 }
 function attrOf(tag, name) {
-  const m = new RegExp("\\b" + name + "\\s*=\\s*\"([^\"]*)\"").exec(String(tag || ""));
-  return m ? unescapeXml(m[1]) : "";
+  const m = new RegExp("\\b" + name + "\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)')").exec(String(tag || ""));
+  return m ? unescapeXml(m[1] != null ? m[1] : m[2]) : "";
 }
 /** 取一段 XML 里所有 <t> 文本（<t> / <a:t> 两种都认：xlsx 用前者、pptx 用后者）。
     跳过 rPh 注音 —— Excel 中文表格里那玩意会把日文注音串进正文。 */
@@ -408,13 +415,43 @@ async function parsePptx(source, opts) {
   } catch (err) {
     return { ok: false, error: errOf("bad_zip", "pptx 解析失败：" + msgOf(err)) };
   }
-  const slides = [];
-  for (const name of entries.keys()) {
-    const n = slideNo(name);
-    if (n) slides.push({ n, name });
+  const budget = { used: 0 };
+  /* 按 ppt/presentation.xml 的 <p:sldIdLst> 真实顺序排幻灯片；读不到才退回文件名序号 */
+  let orderedSlides = [];
+  try {
+    const presXml = zipText(buf, entries, "ppt/presentation.xml", budget);
+    const presRels = zipText(buf, entries, "ppt/_rels/presentation.xml.rels", budget);
+    const relMap = new Map();
+    const rRe = /<Relationship\b[^>]*>/g;
+    let rm;
+    while ((rm = rRe.exec(presRels))) {
+      const id = attrOf(rm[0], "Id");
+      let target = attrOf(rm[0], "Target").replace(/\\/g, "/");
+      if (id && target) {
+        if (target.startsWith("/")) target = target.slice(1);
+        else if (!target.startsWith("ppt/")) target = "ppt/" + target.replace(/^\.\//, "");
+        relMap.set(id, target);
+      }
+    }
+    const sRe = /<p:sldId\b[^>]*>/g;
+    let sm;
+    while ((sm = sRe.exec(presXml))) {
+      const rid = attrOf(sm[0], "r:id");
+      const target = rid ? relMap.get(rid) : "";
+      if (target && entries.has(target)) {
+        orderedSlides.push({ n: orderedSlides.length + 1, name: target });
+      }
+    }
+  } catch (_) {}
+  const slides = orderedSlides.length ? orderedSlides : [];
+  if (!slides.length) {
+    for (const name of entries.keys()) {
+      const n = slideNo(name);
+      if (n) slides.push({ n, name });
+    }
+    slides.sort((a, b) => a.n - b.n);
   }
   if (!slides.length) return { ok: false, error: errOf("not_pptx", "不是有效的 pptx（包内没有 ppt/slides/slideN.xml）") };
-  slides.sort((a, b) => a.n - b.n);
   const maxSlides = clampInt(o.maxSlides, 1, 2000, DOC_PARSE_LIMITS.maxSlides);
   const truncations = [];
   const use = slides.slice(0, maxSlides);
@@ -428,15 +465,32 @@ async function parsePptx(source, opts) {
   for (const s of use) {
     let paragraphs = [];
     try {
-      paragraphs = pptParagraphs(zipText(buf, entries, s.name));
+      paragraphs = pptParagraphs(zipText(buf, entries, s.name, budget));
     } catch (err) {
       parts.push("## 幻灯片 " + s.n + "\n\n（本页解析失败：" + msgOf(err) + "）");
       continue;
     }
-    /* 备注页（演讲者备注）也带上：很多 ppt 的实质内容只写在备注里 */
+    /* 备注页：优先按 slideN.xml.rels 的 notesSlide 关系精确关联，找不到才按同号兜底 */
     let notes = [];
     try {
-      notes = pptParagraphs(zipText(buf, entries, "ppt/notesSlides/notesSlide" + s.n + ".xml"));
+      const base = s.name.split("/").pop();
+      const sRels = zipText(buf, entries, "ppt/slides/_rels/" + base + ".rels", budget);
+      let notesPath = "";
+      const nrRe = /<Relationship\b[^>]*>/g;
+      let nm;
+      while ((nm = nrRe.exec(sRels))) {
+        const type = attrOf(nm[0], "Type");
+        const target = attrOf(nm[0], "Target").replace(/\\/g, "/");
+        if (/notesSlide/i.test(type) && target) {
+          notesPath = path.posix.normalize("ppt/slides/" + target).replace(/^\/+/, "");
+          break;
+        }
+      }
+      if (!notesPath || !entries.has(notesPath)) {
+        const fn = slideNo(s.name) || s.n;
+        notesPath = "ppt/notesSlides/notesSlide" + fn + ".xml";
+      }
+      notes = pptParagraphs(zipText(buf, entries, notesPath, budget));
     } catch (_) {}
     const body = paragraphs.length ? paragraphs.map((t) => "- " + t.replace(/\n/g, "\n  ")).join("\n") : "（本页无文本）";
     parts.push("## 幻灯片 " + s.n + "\n\n" + body + (notes.length ? "\n\n> 备注：" + notes.join(" / ") : ""));

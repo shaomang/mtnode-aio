@@ -2825,6 +2825,12 @@ function queryGpu() {
   });
 }
 
+let gpuExternalAlive = false;
+function syncGpuPolling() {
+  const winOpen = !!(consoleWin && !consoleWin.isDestroyed());
+  if (winOpen || gpuExternalAlive || backendRunning()) startGpuPolling();
+  else stopGpuPolling();
+}
 function startGpuPolling() {
   if (gpuTimer) return;
   gpuTimer = setInterval(async () => {
@@ -3656,6 +3662,8 @@ async function stopBackend(opts) {
   clearWarmSlot("后端已停止");
   h3GraphCache.clear();
   comfyRuntime.clearPortCacheTracker(port);
+  gpuExternalAlive = false;
+  syncGpuPolling();
   return { ok: true };
 }
 
@@ -3853,6 +3861,8 @@ async function startBackend() {
       savePidMeta({ pid: 0, port, external: true, startedAt: Date.now() });
     }
     saveConfig({ wantRunning: true });
+    gpuExternalAlive = true;
+    syncGpuPolling();
     appendConsole("comfy already up on :" + port);
     return { ok: true, reused: true, port };
   }
@@ -4000,8 +4010,18 @@ async function startBackend() {
   fs.closeSync(outFd);
   child.unref();
   backendProc = child;
+  gpuExternalAlive = false;
+  child.once("exit", () => {
+    if (backendProc === child) backendProc = null;
+    syncGpuPolling();
+  });
+  child.once("close", () => {
+    if (backendProc === child) backendProc = null;
+    syncGpuPolling();
+  });
   savePidMeta({ pid: child.pid, port, startedAt: Date.now(), installDir });
   saveConfig({ wantRunning: true });
+  syncGpuPolling();
   appendConsole("backend spawned pid=" + child.pid);
 
   const deadline = Date.now() + 300000;
@@ -9881,8 +9901,9 @@ function openConsoleWindow() {
     wfEditorSnapshot = null;
     wfEditorView = { open: false, url: "", id: "", title: "", file: "", loading: false, loaded: false, error: "", hint: "" };
     notifyConsoleChanged(false);
+    syncGpuPolling();
   });
-  startGpuPolling();
+  syncGpuPolling();
   notifyConsoleChanged(true);
   return { ok: true, open: true, reloaded: false };
 }
@@ -10021,7 +10042,7 @@ function registerH3Ipc(opts) {
 
   ensureUiRuntime();
   refreshStaleLock();
-  startGpuPolling();
+  syncGpuPolling();
 
   _comfyReg = comfyConsole.registerComfyPlugin({
     pluginId: PLUGIN_ID,

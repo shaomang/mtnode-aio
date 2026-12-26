@@ -37,3 +37,14 @@
 - **新建演示设置**：首次打开可选择「静态讲义 / 视频版 / 两者都要」，从 6 套明暗主题里挑一套，并可写上受众、场合和目标时长。
 - **三栏演示编辑器**：左边拖页排序或增删单页，中间改文案实时预览，右边换主题、转场和页脚元素显示；还可以点星形图标让 AI 按你的口头意见重写讲稿（严格基于已有稿件，绝不编造新事实），不满意随时一键撤销。
 - **多种导出**：可以直接全屏放映、导出单文件离线 HTML（双击就能播，也能打印成 PDF 讲义），或者配合 Remotion 插件一键导出成 `.mp4` 演示视频。
+
+## 五、学术台与外部 Agent（MCP 优先）
+
+点击研究页顶栏 **🎓 学术台**，即可使用零依赖、确定性的本地学术工具，并把 AI 密集任务无缝交给外部 Agent（Claude Code、Codex、Cursor、Antigravity 等）：
+
+- **证据体检**：自动发现论断反驳冲突、无引用支撑的论断、缺失 `citeKey`、高频被引与共引、悬空双链与孤立笔记。
+- **文献对比矩阵**：维护 `research/matrix.json`，支持增删列、从文献库同步行、导出 Markdown 与 Excel 兼容 CSV（UTF-8 BOM）。
+- **SM-2 记忆卡片**：从 `> [!term]` / `[!theorem]` / `[!claim]` / `[!question]` 自动抽卡，内置间隔重复复习，可导出 Anki TSV 与自测 Markdown。
+- **学术导出与引文格式**：内置 GB/T 7714-2015（顺序编码 / 著者-出版年）、APA 7、IEEE、MLA 9、Chicago 17，支持 RIS / EndNote / 知网（CNKI）/ BibTeX / CSL-JSON 去重导入，并确定性导出 PDF、LaTeX + `.bib`（`ctexart` / `IEEEtran` / `article`）、Word 兼容 `.doc`/HTML 与引文展开 Markdown。
+- **字段检索与反向链接**：按 `Ctrl+Shift+F` 打开字段检索（`kind:` / `verify:` / `tag:` / `author:` / `year:` / `cite:` / `has:formula`）；阅读页底部自动显示字数、预计阅读时长与反向链接；源码框输入 `[[` 或 `[@` 可实时补全。
+- **开放 `mtnode_research` MCP 接口**：外部 Agent 可直接读写笔记（写入 `changes.jsonl` 可撤销）、检索入库、更新矩阵/闪卡、编写演示脚本，甚至**直接提交自定义 Remotion `Composition.tsx` 工程树**，调用 MTNode 本地 Remotion 渲染器导出定制 MP4。

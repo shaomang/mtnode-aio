@@ -325,6 +325,7 @@
   function blocksOf(lines) {
     const out = [];
     let buf = null;
+    let fence = "";
     const flush = () => {
       if (buf && str(buf.text).trim()) out.push(buf);
       buf = null;
@@ -332,12 +333,23 @@
     for (const ln of lines || []) {
       const text = str(ln && ln.text);
       const line = Number(ln && ln.line) || 0;
-      if (!text.trim()) { flush(); continue; }
-      if (/^\s*(?:```|~~~)/.test(text)) {
-        flush();
-        out.push({ kind: "code", text: text.replace(/^\s*(?:```|~~~)\s*/, ""), line: line });
+      const fm = /^\s*(```+|~~~+)/.exec(text);
+      if (fm) {
+        const mark = fm[1].charAt(0);
+        if (!fence) {
+          flush();
+          fence = mark;
+          out.push({ kind: "code", text: text.replace(/^\s*(?:```+|~~~+)\s*/, ""), line: line });
+        } else if (fence === mark) {
+          fence = "";
+        }
         continue;
       }
+      if (fence) {
+        if (out.length && out[out.length - 1].kind === "code") out[out.length - 1].text += "\n" + text;
+        continue;
+      }
+      if (!text.trim()) { flush(); continue; }
       const li = /^\s*(?:[-*+]|\d+[.)])\s+(.*)$/.exec(text);
       if (li) {
         flush();
@@ -394,7 +406,7 @@
      正则是 research-core.js 的同一份写法（RE_WIKI / RE_CITE / collectFormulas），
      此处多给一个行号，供每页的 src.line 与链接卡用。 */
   const RE_WIKI = /\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g;
-  const RE_CITE = /\[(-?)@([A-Za-z0-9_:.#/-]+)([^\]]*)\]/g;
+  const RE_CITE = /\[(-?)@([\p{L}\p{N}_:.#/-]+)([^\]]*)\]/gu;
   function wikilinksOf(text) {
     const out = [];
     const s = str(text);
@@ -1563,6 +1575,8 @@
     top: "⊤", bot: "⊥", limsup: "limsup", liminf: "liminf", argmax: "argmax", argmin: "argmin",
     Re: "Re", Im: "Im", bmod: "mod", mod: "mod",
   };
+  const TEX_BB = { R: "ℝ", N: "ℕ", Z: "ℤ", C: "ℂ", Q: "ℚ", E: "𝔼", P: "ℙ" };
+  const TEX_ACCENT = { hat: "\u0302", bar: "\u0304", vec: "\u20d7", tilde: "\u0303", dot: "\u0307", ddot: "\u0308", widehat: "\u0302", widetilde: "\u0303" };
   /* 取「内部文字」的命令（只留下里面的内容，不硬造修饰） */
   const TEX_GROUP = {
     text: 1, textrm: 1, textit: 1, textbf: 1, textsf: 1, texttt: 1, mbox: 1, hbox: 1,
@@ -1680,6 +1694,20 @@
           i = a.next;
           continue;
         }
+        if (name === "mathbb") {
+          const a = texArg(s, i + len);
+          const inner = str(a.text).trim();
+          out += inner.split("").map((c) => TEX_BB[c] || c).join("");
+          i = a.next;
+          continue;
+        }
+        if (TEX_ACCENT[name]) {
+          const a = texArg(s, i + len);
+          const inner = texToPlain(a.text, inMath);
+          out += inner ? inner + TEX_ACCENT[name] : "";
+          i = a.next;
+          continue;
+        }
         if (TEX_GROUP[name]) {
           const star = s[i + len] === "*" ? 1 : 0;
           const a = texArg(s, i + len + star);
@@ -1733,6 +1761,8 @@
         continue;
       }
       if (ch === "{" || ch === "}") {
+        if (inMath) { i++; continue; }
+        out += ch;
         i++;
         continue;
       }
@@ -1747,13 +1777,16 @@
     if (!src || !TEX_HINT.test(src)) return src;
     let t = src;
     t = t.replace(/\$\$([\s\S]+?)\$\$/g, (m, x) => " " + texToPlain(x, true) + " ");
-    t = t.replace(/\$([^$\n]+?)\$/g, (m, x) => texToPlain(x, true));
+    t = t.replace(/\$(?!\d+(?:\.\d+)?[KMBkmb]?\s+(?:to|and|or|[-–—~])\s+\$?)([^$\n]+?)\$/g, (m, x) => {
+      if (/^\s*\d+(?:\.\d+)?[KMBkmb]?\s/.test(x) && !/[\\^_=+\-*/]/.test(x)) return m;
+      return texToPlain(x, true);
+    });
     t = t.replace(/\\\[([\s\S]+?)\\\]/g, (m, x) => " " + texToPlain(x, true) + " ");
     t = t.replace(/\\\(([\s\S]+?)\\\)/g, (m, x) => texToPlain(x, true));
     t = texToPlain(t);
     return t
-      .replace(/[ \t]*([≤≥≠≈∼≍≪≫∈∉⊂⊆→⇒↦<>])[ \t]*/g, " $1 ")
-      .replace(/[ \t]+(?=[的得地了是在把被和与次方])/g, "")
+      .replace(/[ \t]*([≤≥≠≈∼≍≪≫∈∉⊂⊆→⇒↦])[ \t]*/g, " $1 ")
+      .replace(/[ \t]+(?=[的得地了是在把被和与])/g, "")
       .replace(/[ \t]{2,}/g, " ")
       .replace(/[ \t]+([，。；：、）】」』])/g, "$1")
       .replace(/^[ \t]+|[ \t]+$/g, "");
@@ -1766,7 +1799,7 @@
     const re = /\\[a-zA-Z]+/g;
     while ((m = re.exec(s))) {
       const name = m[0].slice(1);
-      if (TEX_GROUP[name] || TEX_DROP[name] || name === "frac" || name === "dfrac" || name === "sqrt") continue;
+      if (TEX_GROUP[name] || TEX_DROP[name] || TEX_ACCENT[name] || name === "mathbb" || name === "frac" || name === "dfrac" || name === "tfrac" || name === "sqrt") continue;
       if (Object.prototype.hasOwnProperty.call(TEX_SYM, name)) continue;
       if (out.indexOf(m[0]) < 0) out.push(m[0]);
     }
@@ -1787,6 +1820,7 @@
   /* ── 页构造 ───────────────────────────────────────────────────────────── */
   function page(spec) {
     const s = spec || {};
+    const rawFormula = str(s.formula);
     const out = {
       id: str(s.id),
       kind: PAGE_KINDS.indexOf(str(s.kind)) >= 0 ? str(s.kind) : "section",
@@ -1795,7 +1829,7 @@
       bullets: (Array.isArray(s.bullets) ? s.bullets : []).map((x) => str(x)).filter(Boolean),
       quote: str(s.quote),
       term: s.term && typeof s.term === "object" ? s.term : null,
-      formula: str(s.formula),
+      formula: rawFormula,
       note: str(s.note),
       links: Array.isArray(s.links) ? s.links : [],
       layout: LAYOUTS.indexOf(str(s.layout)) >= 0 ? str(s.layout) : "body",
@@ -1811,6 +1845,8 @@
     /* scene 只在真给了才出现：没有 3D 场景的页与老存档的页形状完全一致（导出字节不变） */
     const scene = SCENES.indexOf(str(s.scene)) > 0 ? str(s.scene) : "";
     if (scene) out.scene = scene;
+    /* 可选保留原始 TeX 供 KaTeX/MCP 使用，不改变 pg.formula 的纯文本排版语义 */
+    if (rawFormula && TEX_HINT.test(rawFormula)) out.formulaTex = rawFormula;
     /* 上屏文字一律先排版：LaTeX 抄进页里也在这里被翻成排好的样子（见 typesetMath） */
     return typesetPageText(out);
   }
@@ -2077,8 +2113,8 @@
           title: rec.name,
           kicker: "术语",
           bullets: defLines,
-          note: rec.angle ? "方向：" + rec.angle : "",
-          term: { name: rec.name, def: rec.def, path: rec.path, line: rec.line, uses: rec.uses },
+          note: "",
+          term: { name: rec.name, def: rec.def, path: rec.path, line: rec.line, uses: rec.uses, angle: rec.angle || "" },
           links: [
             linkItem({
               kind: "term",
@@ -2286,6 +2322,19 @@
       if (noteInline) { cur.note = cur.note ? cur.note + " " + noteInline[1] : noteInline[1]; continue; }
       const display = /^\$\$([\s\S]+?)\$\$$/.exec(t);
       if (display) { cur.formula = cur.formula || display[1].trim(); continue; }
+      if (t === "$$" && i + 1 < lines.length) {
+        const bufM = [];
+        let j = i + 1;
+        while (j < lines.length && lines[j].trim() !== "$$") {
+          bufM.push(lines[j]);
+          j++;
+        }
+        if (j < lines.length) {
+          cur.formula = cur.formula || bufM.join(" ").trim();
+          i = j;
+          continue;
+        }
+      }
       const inline = /^\$([^$\n]+)\$$/.exec(t);
       if (inline) { cur.formula = cur.formula || inline[1].trim(); continue; }
       /* H3 及以下：当成该页的一条要点（不丢字，也不新造层级） */

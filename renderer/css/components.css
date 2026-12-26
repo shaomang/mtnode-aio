@@ -1572,7 +1572,7 @@ button.pk-badge.pk-btn:hover {
   position: fixed;
   right: 16px;
   bottom: 34px;
-  z-index: 1200;
+  z-index: 9800;
   display: flex;
   flex-direction: column;
   gap: 6px;

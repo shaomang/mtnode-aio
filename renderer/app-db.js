@@ -2374,6 +2374,7 @@ function dshRunQueueIsShortLived(node) {
    拿不准时按「完成任务」处理（宁可多响一声，也不让一次真正的完成安静地溜走）。 */
 function dshRunItemCancelled(it) {
   try {
+    if (it && it.directorRow && it.directorRow._aborted) return true;
     const n = it && it.node;
     if (n && n._aborted) return true;
     const txt = String((it && it.stateText) || "");
@@ -2436,6 +2437,7 @@ function dshRunQueueDoneCheck() {
         seen[k] = {
           node: (it && it.node) || null,
           sess: (it && it.sess) || null,
+          directorRow: (it && it.directorRow) || null,
           type: String((it && it.type) || ""),
           id: String((it && it.id) || ""),
           stateText: String((it && it.stateText) || ""),
@@ -2452,7 +2454,7 @@ function dshRunQueueDoneCheck() {
       /* 行键没了但这件事还活着（换了一行）：不是完成，不发声 */
       if (dshRunRowStillAlive(rec, live)) continue;
       /* 被手动停止 / 取消：不算「完成」，不发这一声 */
-      if (dshRunItemCancelled({ node: rec.node, stateText: rec.stateText })) continue;
+      if (dshRunItemCancelled({ node: rec.node, directorRow: rec.directorRow, stateText: rec.stateText })) continue;
       doneRecs.push(rec);
       doneCount++;
     }
@@ -3445,7 +3447,46 @@ function dshRunOnce(input, opts) {
   /* 用户工具描述子（func call 单一真源，见 app-tools.js）：本轮绑定画布（= 会话所属画布） */
   const agentTools = await agentUserToolsSnapshot(boundWf);
   /* 分节装配要先有配置指纹（快照的准入条件），而 dshRunSigOf 先读基础七项 */
-  const runModel = opts.model || d.model || "deepseek-flash";
+  const selectedProv =
+    typeof providerForAgentRoute === "function"
+      ? providerForAgentRoute(provider)
+      : null;
+  const codexConfig =
+    selectedProv && String(selectedProv.engine || "").trim() === "codex_cli"
+      ? {
+          engine: "codex_cli",
+          authMode: String(selectedProv.authMode || "api").trim() || "api",
+          baseUrl:
+            String(selectedProv.baseUrl || "https://api.openai.com/v1").trim() ||
+            "https://api.openai.com/v1",
+          apiKey: String(selectedProv.apiKey || "").trim(),
+          codexBin: /^https?:\/\//i.test(String(selectedProv.codexBin || "").trim())
+            ? ""
+            : String(selectedProv.codexBin || "").trim(),
+          reasoningSummary:
+            String(selectedProv.codexReasoningSummary || "auto").trim() || "auto",
+          verbosity: String(selectedProv.codexVerbosity || "").trim(),
+          webSearch:
+            String(selectedProv.codexWebSearch || "cached").trim() || "cached",
+        }
+      : null;
+  const routeFallbackModel = (() => {
+    const ms =
+      typeof agentModelsForRoute === "function"
+        ? agentModelsForRoute(provider) || []
+        : [];
+    if (ms.length) return String(ms[0]);
+    if (codexConfig) return "gpt-6.3-astra";
+    return "deepseek-flash";
+  })();
+  const runModel =
+    opts.model ||
+    (codexConfig &&
+    (!d.model ||
+      (typeof dshModelFitsRouteNow === "function" &&
+        !dshModelFitsRouteNow(provider, d.model)))
+      ? routeFallbackModel
+      : d.model || routeFallbackModel);
   const runMaxTokens = (() => {
     const t = effectiveDshMaxTokens(d.maxTokens);
     return t > 0 ? t : undefined;
@@ -3460,10 +3501,13 @@ function dshRunOnce(input, opts) {
       ? "node"
       : p;
   })();
-  const runEffort = dshEffortOf(
-    opts.effort,
-    !!(opts.node && opts.node.kind === "proc_text"),
-  );
+  const runEffort =
+    codexConfig && typeof normalizeAgentEffortForRoute === "function"
+      ? normalizeAgentEffortForRoute(opts.effort, provider)
+      : dshEffortOf(
+          opts.effort,
+          !!(opts.node && opts.node.kind === "proc_text"),
+        );
   /* 联网搜索（DeepSeek 服务端工具）：设置里那枚全局开关（默认开）× 本路由能不能吃这套 */
   const runWebSearch =
     typeof dshWebSearchOn === "function" &&
@@ -3555,6 +3599,16 @@ function dshRunOnce(input, opts) {
        不把回放内容算进来 —— 那是每轮变化的数据，不是 runtime 配置。 */
     webTools: runWebSearch ? 1 : 0,
     chatBare: !!opts.chatBare,
+    ...(codexConfig
+      ? {
+          engine: "codex_cli",
+          authMode: codexConfig.authMode,
+          codexBin: codexConfig.codexBin,
+          reasoningSummary: codexConfig.reasoningSummary,
+          verbosity: codexConfig.verbosity,
+          webSearch: codexConfig.webSearch,
+        }
+      : {}),
   });
   /* 调用方携带了中断/暂停续跑会话且同时给出预期配置指纹 resumeSessionSig： */
   const rawResumeSid = String(opts.resumeSession || opts.autoResumeSession || "").trim();
@@ -3695,6 +3749,7 @@ function dshRunOnce(input, opts) {
        只在开关打开时带 —— 关掉就没有「回放」这回事。 */
     webToolReplay: runWebToolReplay || undefined,
     mtnodeProviders: piProvs,
+    ...(codexConfig ? { codexConfig } : {}),
     /* 官方可吃图模型清单（仅 deepseek-official 路由带，见 runOfficialModels）：
        网关据它判「本轮这条官方路由有哪些模型能吃图」。纯追加 —— 老网关忽略该字段。 */
     officialModels: runOfficialModels || undefined,
@@ -3967,6 +4022,11 @@ function dshRunOnce(input, opts) {
           if (msg.type === "director") {
             if (typeof handleDirectorToolEvent === "function")
               handleDirectorToolEvent(msg.data || {}, opts.node, boundWf);
+            return;
+          }
+          if (msg.type === "research") {
+            if (typeof handleResearchToolEvent === "function")
+              handleResearchToolEvent(msg.data || {}, opts.node, boundWf);
             return;
           }
           if (msg.type === "manifest") {

@@ -126,6 +126,14 @@ export function apply(ctx) {
           type: 'string',
           description: 'run：续用哪条会话（留空 = 该项目文件夹的常驻「外部交接」会话）；read / steer / stop / answer：目标会话 id。',
         },
+        provider: {
+          type: 'string',
+          description: 'run：可选，指定智能路由（如 deepseek-official 或 mtnode_<服务商id>，例如 Codex CLI）。留空则沿用「设置 · 默认模型」。',
+        },
+        model: {
+          type: 'string',
+          description: 'run：可选，指定模型 id（例如 gpt-6.3-astra）。留空则沿用该路由默认模型。',
+        },
         title: { type: 'string', description: 'run：会话标题（留空 = 「外部交接 · 项目文件夹名」）。' },
         jobId: { type: 'string', description: 'status：run 时回的那个作业 id。' },
         wait: { type: 'boolean', description: 'status：true = 就地等它跑完（最长 30 分钟）；默认立刻回当前状态。' },

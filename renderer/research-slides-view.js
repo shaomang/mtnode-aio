@@ -1033,6 +1033,8 @@
         total: list.length,
         title: String((S.deck && S.deck.title) || ""),
         aspect: String((S.deck && S.deck.aspect) || "16:9"),
+        theme: (S.deck && S.deck.theme && S.deck.theme.preset) || "",
+        mode: (S.deck && S.deck.theme && S.deck.theme.mode) || "",
         html: at(S.i),
         nextHtml: at(S.i + 1),
         notes: String((list[S.i] && list[S.i].note) || ""),
@@ -1040,12 +1042,19 @@
       };
     }
     function presenterHtml(mode) {
+      const baseCss = String((typeof CSS === "string" && CSS) || (typeof R === "object" && R && R.CSS) || "");
       return [
         '<!doctype html><html lang="zh"><head><meta charset="utf-8"><title>演讲者视图</title>',
-        "<style>" + CSS + PRESENTER_CSS + "</style></head>",
+        "<style>" + baseCss + PRESENTER_CSS + "</style></head>",
         '<body class="rs-pp" data-mode="' + (mode === "push" ? "push" : "poll") + '">',
         '<div class="rs-pp-top"><b class="rs-pp-title"></b><span class="rs-pp-grow"></span>',
-        '<span class="rs-pp-no"></span><span class="rs-pp-time">00:00</span></div>',
+        '<button type="button" class="rs-pp-btn" data-act="prev" title="上一页">‹</button>',
+        '<span class="rs-pp-no"></span>',
+        '<button type="button" class="rs-pp-btn" data-act="next" title="下一页">›</button>',
+        '<span class="rs-pp-clock"></span>',
+        '<span class="rs-pp-time">00:00</span>',
+        '<button type="button" class="rs-pp-btn" data-act="tpause" title="暂停/继续计时">⏸</button>',
+        '<button type="button" class="rs-pp-btn" data-act="treset" title="重置计时">↺</button></div>',
         '<div class="rs-pp-grid">',
         '<div class="rs-pp-cell"><div class="rs-pp-label">当前</div><div class="rs-pp-frame rs-slides" data-side="cur"></div></div>',
         '<div class="rs-pp-cell"><div class="rs-pp-label">下一页</div><div class="rs-pp-frame rs-slides" data-side="next"></div></div>',
@@ -1365,6 +1374,10 @@
     }
     if (win) {
       win.__rsPresenterState = presenterState;
+      win.__rsPresenterGo = function (delta) {
+        if (delta < 0) go(S.i - 1);
+        else if (delta > 0) go(S.i + 1);
+      };
       win.addEventListener("resize", onResize);
     }
 
@@ -1544,7 +1557,9 @@
     ".rs-slide-page.l-two .rs-slide-bullets>li{break-inside:avoid;}",
     ".rs-slide-page.l-image .rs-slide-body{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,.85fr);",
     "gap:clamp(16px,2.4vw,36px);align-items:start;}",
-    ".rs-slide-page.l-image .rs-slide-body>.rs-slide-bullets{grid-column:1;}",
+    ".rs-slide-page.l-image .rs-slide-body>.rs-slide-bullets{grid-column:1;min-width:0;position:relative;z-index:2;}",
+    ".rs-slide-page.l-image .rs-slide-media{z-index:1;}",
+    ".rs-slide-page.l-image .rs-slide-inner{position:relative;z-index:2;}",
     ".rs-slide-page.l-image .rs-slide-body>.rs-slide-quote,",
     ".rs-slide-page.l-image .rs-slide-body>.rs-slide-eq,",
     ".rs-slide-page.l-image .rs-slide-body>.rs-slide-term,",
@@ -1678,8 +1693,8 @@
     /* 打印：每页一张（导出的单文件 HTML 直接「打印 → 存成 PDF」就是讲义） */
     "@media print{",
     /* 导出页的 html,body 是 height:100%（屏幕上一屏），打印时必须放开，否则整摞页挤进第一张 */
-    "html,body{height:auto!important;overflow:visible!important;background:#fff;}",
-    ".rs-slides{position:static;display:block;overflow:visible;background:#fff;color:#111;}",
+    "html,body{height:auto!important;overflow:visible!important;background:var(--rs-slide-paper,#fff);}",
+    ".rs-slides{position:static;display:block;overflow:visible;background:var(--rs-slide-paper,#fff);color:var(--rs-slide-ink,#111);}",
     /* 导出页的壳带 .is-screen（屏幕上是 position:fixed 铺满整窗），打印时必须一起放平 */
     ".rs-slides.is-screen{position:static;inset:auto;}",
     ".rs-slide-bar,.rs-slide-top,.rs-slide-toc,.rs-slide-card{display:none!important;}",
@@ -1687,7 +1702,8 @@
     ".rs-slide-frame{width:auto;height:auto;}",
     /* 打印时页自己成为定位上下文：否则媒体层与自由块会全部叠到第一张纸上 */
     ".rs-slide-page{position:relative;inset:auto;display:flex!important;height:100vh;page-break-after:always;",
-    "break-after:page;animation:none!important;}",
+    "break-after:page;animation:none!important;background:var(--rs-slide-paper,#fff)!important;color:var(--rs-slide-ink,#111)!important;",
+    "-webkit-print-color-adjust:exact;print-color-adjust:exact;}",
     ".rs-slide-page:last-child{page-break-after:auto;break-after:auto;}",
     ".rs-slide-inner{overflow:visible;}",
     "}",
@@ -1697,18 +1713,21 @@
   const PRESENTER_CSS = [
     ".rs-pp{margin:0;padding:12px 16px;box-sizing:border-box;height:100vh;display:flex;flex-direction:column;",
     "gap:10px;background:#0b0b10;color:#ececf1;font:14px/1.5 system-ui,-apple-system,\"Segoe UI\",sans-serif;}",
-    ".rs-pp-top{display:flex;align-items:center;gap:14px;flex:0 0 auto;}",
+    ".rs-pp-top{display:flex;align-items:center;gap:10px;flex:0 0 auto;}",
     ".rs-pp-title{font-size:15px;font-weight:600;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}",
     ".rs-pp-grow{flex:1 1 auto;}",
-    ".rs-pp-no{font-variant-numeric:tabular-nums;color:#9b9baa;}",
+    ".rs-pp-no{font-variant-numeric:tabular-nums;color:#9b9baa;min-width:52px;text-align:center;}",
+    ".rs-pp-clock{font-variant-numeric:tabular-nums;font-size:13px;color:#9b9baa;}",
     ".rs-pp-time{font-variant-numeric:tabular-nums;font-size:22px;color:#8fd1ff;letter-spacing:.06em;}",
+    ".rs-pp-btn{padding:3px 9px;border-radius:7px;border:1px solid #303040;background:#1a1a28;color:#ececf1;cursor:pointer;font-size:14px;}",
+    ".rs-pp-btn:hover{border-color:#8fd1ff;color:#8fd1ff;}",
     ".rs-pp-grid{flex:1 1 auto;min-height:0;display:grid;grid-template-columns:1fr 1fr;gap:12px;}",
     ".rs-pp-cell{display:flex;flex-direction:column;gap:6px;min-height:0;}",
     ".rs-pp-cell.wide{grid-column:1 / -1;max-height:26vh;}",
     ".rs-pp-label{flex:0 0 auto;font-size:11.5px;letter-spacing:.12em;color:#9b9baa;}",
     ".rs-pp-frame{position:relative;flex:1 1 auto;min-height:0;background:#000;border-radius:10px;overflow:hidden;",
-    "border:1px solid #23232e;}",
-    ".rs-pp-frame .rs-slide-page{position:absolute;inset:0;display:flex;padding:2.4% 3.6% 1.2%;}",
+    "border:1px solid #23232e;display:flex;align-items:center;justify-content:center;container-type:size;}",
+    ".rs-pp-frame .rs-slide-page{position:relative;width:100%;aspect-ratio:var(--rs-slide-ar,1.7778);max-height:100%;display:flex;padding:2.4% 3.6% 1.2%;box-sizing:border-box;overflow:hidden;}",
     ".rs-pp-frame .rs-slide-foot{display:none;}",
     ".rs-pp-notes{flex:1 1 auto;min-height:0;overflow:auto;white-space:pre-wrap;padding:10px 12px;",
     "border-radius:10px;background:#141420;border:1px solid #23232e;font-size:15px;line-height:1.7;}",
@@ -1717,11 +1736,31 @@
      否则等宿主推进来（window.__rrApply），应用内的第二屏窗口走这条。 */
   const PRESENTER_JS = [
     "(function(){",
-    "  var t0=Date.now();",
+    "  var elapsed=0,lastTick=Date.now(),paused=false;",
     "  var AR={'16:9':1.7778,'4:3':1.3333,'9:16':0.5625};",
     "  function q(s){return document.querySelector(s);}",
-    "  function tick(){var d=Date.now()-t0,m=Math.floor(d/60000),s=Math.floor((d%60000)/1000);",
-    "    var el=q('.rs-pp-time');if(el)el.textContent=(m<10?'0':'')+m+':'+(s<10?'0':'')+s;}",
+    "  function pad(n){return (n<10?'0':'')+n;}",
+    "  function tick(){",
+    "    var now=Date.now();",
+    "    if(!paused)elapsed+=now-lastTick;",
+    "    lastTick=now;",
+    "    var m=Math.floor(elapsed/60000),s=Math.floor((elapsed%60000)/1000);",
+    "    var el=q('.rs-pp-time');if(el)el.textContent=pad(m)+':'+pad(s);",
+    "    var dt=new Date(now);",
+    "    var ck=q('.rs-pp-clock');if(ck)ck.textContent=pad(dt.getHours())+':'+pad(dt.getMinutes());",
+    "  }",
+    "  function goDelta(d){",
+    "    try{if(window.opener&&window.opener.__rsPresenterGo)window.opener.__rsPresenterGo(d);}catch(e){}",
+    "  }",
+    "  var bp=q('[data-act=\"prev\"]'),bn=q('[data-act=\"next\"]'),bt=q('[data-act=\"tpause\"]'),br=q('[data-act=\"treset\"]');",
+    "  if(bp)bp.onclick=function(){goDelta(-1);};",
+    "  if(bn)bn.onclick=function(){goDelta(1);};",
+    "  if(bt)bt.onclick=function(){paused=!paused;lastTick=Date.now();bt.textContent=paused?'▶':'⏸';};",
+    "  if(br)br.onclick=function(){elapsed=0;lastTick=Date.now();tick();};",
+    "  document.addEventListener('keydown',function(ev){",
+    "    if(ev.key==='ArrowLeft'||ev.key==='PageUp'||ev.key==='Backspace'){ev.preventDefault();goDelta(-1);}",
+    "    else if(ev.key==='ArrowRight'||ev.key==='PageDown'||ev.key===' '){ev.preventDefault();goDelta(1);}",
+    "  });",
     "  function apply(st){",
     "    if(!st)return;",
     "    q('.rs-pp-title').textContent=st.title||'';",
@@ -1741,11 +1780,13 @@
     "  setInterval(tick,500);tick();",
     "  var mode=document.body.getAttribute('data-mode')||'';",
     "  if(mode==='poll'){",
-    "    var last=-1;",
+    "    var last=-1,lastMode='',lastTheme='';",
     "    var poll=function(){",
     "      try{",
     "        var st=window.opener&&window.opener.__rsPresenterState?window.opener.__rsPresenterState():null;",
-    "        if(st&&st.i!==last){last=st.i;apply(st);}",
+    "        if(st&&(st.i!==last||st.mode!==lastMode||st.theme!==lastTheme)){",
+    "          last=st.i;lastMode=st.mode||'';lastTheme=st.theme||'';apply(st);",
+    "        }",
     "      }catch(e){}",
     "    };",
     "    window.__rrPoll=poll;",
@@ -1846,7 +1887,7 @@
       '<meta name="generator" content="MTNode · 研究演示">',
       "<title>" + esc(title) + "</title>",
       "<style>",
-      ":root{" + cssTextOf(vars) + "--rs-slide-ar:" + arOf(d.aspect) + "}",
+      ":root{" + cssTextOf(vars) + ";--rs-slide-ar:" + arOf(d.aspect) + "}",
       "html,body{margin:0;height:100%;background:var(--rs-slide-paper);}",
       /* 打印口径：每页一张，纸面尺寸跟着 deck 比例走（浏览器 / 系统打印窗认这条 @page） */
       "@page{size:" + pageSizeOf(d.aspect) + ";margin:0;}",

@@ -125,12 +125,17 @@
   window.MTResearchState = RS;
 
   /* ── 小工具（自给自足，避免与画布层同名函数打架）── */
-  function t(s) {
+  function t(s, vars) {
+    let out = s;
     try {
-      return typeof I18n !== "undefined" && I18n.t ? I18n.t(s) : s;
+      out = typeof I18n !== "undefined" && I18n.t ? I18n.t(s) : s;
     } catch (_) {
-      return s;
+      out = s;
     }
+    if (vars && typeof vars === "object") {
+      out = String(out).replace(/\{(\w+)\}/g, (m, k) => (Object.prototype.hasOwnProperty.call(vars, k) ? String(vars[k]) : m));
+    }
+    return out;
   }
   function el(tag, cls, txt) {
     const e = document.createElement(tag);
@@ -271,8 +276,17 @@
       return null;
     }
   }
+  async function readChangeLinesCached() {
+    if (Array.isArray(RS._changeLines) && RS._changeLinesRoot === RS.root) return RS._changeLines;
+    const lines = changeLines(await readText(joinP(RS.root, CHANGES)));
+    RS._changeLines = lines;
+    RS._changeLinesRoot = RS.root;
+    return lines;
+  }
   async function writeChangeLines(lines) {
-    const keep = lines.slice(-500); /* 只留最近 500 条，避免 jsonl 无限长 */
+    const keep = lines.length > 550 ? lines.slice(-500) : lines; /* 超过 550 条才压到 500 条，避免 jsonl 无限长 */
+    RS._changeLines = keep;
+    RS._changeLinesRoot = RS.root;
     await window.api.fileWriteText(
       joinP(RS.root, CHANGES),
       keep.length ? keep.join("\n") + "\n" : "",
@@ -287,7 +301,7 @@
       before: String(before == null ? "" : before),
       after: String(after == null ? "" : after),
     };
-    const lines = changeLines(await readText(joinP(RS.root, CHANGES)));
+    const lines = (await readChangeLinesCached()).slice();
     const last = lines.length ? parseChange(lines[lines.length - 1]) : null;
     if (
       last &&
@@ -373,8 +387,8 @@
       /* 撤销也是一次写：同组有金色、要退回的却是别的版本 → 先问，拒绝就整笔不动
          （changes.jsonl 不摘、盘上不写，撤销栈原样留着）。 */
       if (!(await rsWriteGate(rec.path))) return false;
-      if (rec.kind === t("新建笔记") && !rec.before) {
-        /* 撤销「新建笔记」= 把刚建的那篇收进回收站（写回空文件只会留一篇空笔记） */
+      if (!rec.before) {
+        /* 撤销任意新建文件（before 为空）：收进回收站，避免留下 0 字节幽灵文件 */
         try {
           await window.api.fileTrash(joinP(RS.root, rec.path));
         } catch (_) {
@@ -673,20 +687,24 @@
     await window.api.fileWriteText(p, body);
   }
   async function rsLoadNotes() {
-    /* 笔记真源 = notes/（自己写的）+ core/（核心文件转出来的正文）+ terms/（术语页）。 */
-    const dirs = ["notes", "core", "terms"];
-    const sub = await window.api.fileReadDir(joinP(RS.root, "notes")).catch(() => null);
-    for (const e of (sub && sub.entries) || []) {
-      if (!e || !e.isDir || !e.name || e.hidden || e.name.startsWith(".")) continue;
-      if (dirs.indexOf("notes/" + e.name) < 0) dirs.push("notes/" + e.name);
-    }
+    /* 笔记真源 = notes/（自己写的）+ core/（核心文件转出来的正文）+ terms/（术语页），递归扫描最多 4 层。 */
     const list = [];
-    for (const relDir of dirs) {
+    const seen = new Set();
+    const walkNotes = async (relDir, rootGroup, depth) => {
+      if (depth > 4) return;
       const r = await window.api.fileReadDir(joinP(RS.root, relDir)).catch(() => null);
       const entries = (r && r.entries) || [];
       for (const e of entries) {
-        if (e.isDir || !/\.md$/i.test(e.name)) continue;
+        if (!e || !e.name || e.hidden || e.name.startsWith(".")) continue;
+        if (e.isDir) {
+          if (/^assets$/i.test(e.name)) continue;
+          await walkNotes(relDir + "/" + e.name, rootGroup, depth + 1);
+          continue;
+        }
+        if (!/\.md$/i.test(e.name)) continue;
         const rel = relDir + "/" + e.name;
+        if (seen.has(rel)) continue;
+        seen.add(rel);
         const md = await readText(joinP(RS.root, rel));
         const parsed = C().parseNote({ path: rel, md });
         list.push({
@@ -695,9 +713,13 @@
           md,
           meta: parsed.meta,
           parsed,
-          core: relDir === "core",
+          core: rootGroup === "core",
         });
       }
+    };
+    const dirs = ["notes", "core", "terms"];
+    for (const rootDir of dirs) {
+      await walkNotes(rootDir, rootDir, 0);
     }
     list.sort((a, b) => a.path.localeCompare(b.path));
     RS.notes = list;
@@ -761,16 +783,32 @@
     if (!r || !r.ok) throw new Error((r && r.error) || t("网络请求失败"));
     return r.text;
   }
+  function decodeXmlEntities(s) {
+    return String(s || "")
+      .replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCodePoint(parseInt(h, 16)))
+      .replace(/&#(\d+);/g, (_, d) => String.fromCodePoint(parseInt(d, 10)))
+      .replace(/&lt;/g, "<")
+      .replace(/&gt;/g, ">")
+      .replace(/&quot;/g, '"')
+      .replace(/&apos;/g, "'")
+      .replace(/&amp;/g, "&");
+  }
+  function splitAuthorName(full) {
+    const parts = String(full || "").trim().split(/\s+/).filter(Boolean);
+    if (!parts.length) return { family: "", given: "" };
+    if (parts.length === 1) return { family: parts[0], given: "" };
+    return { family: parts.pop(), given: parts.join(" ") };
+  }
   function crossrefToCsl(msg) {
     if (!msg) return null;
     const issued = msg.issued || msg.published || msg.created;
     const authors = (msg.author || []).map((a) => ({ family: a.family || a.name || "", given: a.given || "" }));
     return {
       id: msg.DOI || "",
-      title: Array.isArray(msg.title) ? msg.title[0] : msg.title || "",
+      title: decodeXmlEntities(Array.isArray(msg.title) ? msg.title[0] : msg.title || ""),
       author: authors,
       issued: issued || undefined,
-      containerTitle: Array.isArray(msg["container-title"]) ? msg["container-title"][0] : msg["container-title"] || "",
+      containerTitle: decodeXmlEntities(Array.isArray(msg["container-title"]) ? msg["container-title"][0] : msg["container-title"] || ""),
       DOI: msg.DOI || "",
       URL: msg.URL || (msg.DOI ? "https://doi.org/" + msg.DOI : ""),
       type: msg.type === "posted-content" ? "article" : msg.type || "article",
@@ -778,21 +816,22 @@
       issue: msg.issue || "",
       page: msg.page || "",
       publisher: msg.publisher || "",
-      abstract: String(msg.abstract || "").replace(/<[^>]+>/g, "").trim(),
+      citationCount: typeof msg["is-referenced-by-count"] === "number" ? msg["is-referenced-by-count"] : undefined,
+      abstract: decodeXmlEntities(String(msg.abstract || "").replace(/<[^>]+>/g, "")).trim(),
       keyword: Array.isArray(msg.subject) ? msg.subject.join(", ") : "",
     };
   }
   async function litLookupDoi(doi) {
     const d = String(doi || "").replace(/^https?:\/\/(dx\.)?doi\.org\//i, "").trim();
     if (!d) throw new Error(t("请输入 DOI"));
-    const j = await httpJson("https://api.crossref.org/works/" + encodeURIComponent(d));
+    const j = await httpJson("https://api.crossref.org/works/" + encodeURIComponent(d) + "?mailto=mtnode@local");
     return crossrefToCsl(j && j.message);
   }
   async function litSearchCrossref(q, rows) {
     const j = await httpJson(
       "https://api.crossref.org/works?rows=" +
         (rows || 8) +
-        "&query.bibliographic=" +
+        "&mailto=mtnode@local&query.bibliographic=" +
         encodeURIComponent(String(q || "")),
     );
     const items = (j && j.message && j.message.items) || [];
@@ -800,33 +839,40 @@
   }
   async function litSearchArxiv(q, rows) {
     const xml = await httpText(
-      "http://export.arxiv.org/api/query?search_query=all:" +
+      "https://export.arxiv.org/api/query?search_query=all:" +
         encodeURIComponent(String(q || "")) +
         "&start=0&max_results=" +
         (rows || 8),
     );
     const doc = new DOMParser().parseFromString(xml, "text/xml");
     const out = [];
-    for (const e of doc.querySelectorAll("entry")) {
-      const get = (tag) => {
-        const n = e.querySelector(tag);
-        return n ? n.textContent.trim() : "";
+    for (const e of doc.getElementsByTagName("entry")) {
+      const get = (local) => {
+        for (let i = 0; i < e.childNodes.length; i++) {
+          const ch = e.childNodes[i];
+          if (ch.nodeType === 1 && (ch.localName === local || ch.nodeName === local || ch.nodeName.endsWith(":" + local))) {
+            return decodeXmlEntities(ch.textContent || "").trim();
+          }
+        }
+        return "";
       };
       const idUrl = get("id");
-      const arxivId = (idUrl.split("/abs/")[1] || "").trim();
-      const names = [...e.querySelectorAll("author > name")].map((n) => {
-        const parts = n.textContent.trim().split(/\s+/);
-        return { family: parts.pop() || "", given: parts.join(" ") };
-      });
+      const rawId = (idUrl.split("/abs/")[1] || "").trim().replace(/v\d+$/i, "");
+      const names = [];
+      for (const a of e.getElementsByTagName("author")) {
+        const nmEl = a.getElementsByTagName("name")[0];
+        if (nmEl && nmEl.textContent) names.push(splitAuthorName(decodeXmlEntities(nmEl.textContent)));
+      }
       const year = (/(\d{4})/.exec(get("published")) || [])[1];
       out.push({
-        id: arxivId,
-        arxiv: arxivId,
+        id: rawId,
+        arxiv: rawId,
         title: get("title").replace(/\s+/g, " "),
         author: names,
         issued: year ? { "date-parts": [[Number(year)]] } : undefined,
-        DOI: (/(10\.\d{4,9}\/[^\s<]+)/.exec(get("arxiv:doi")) || [])[1] || "",
+        DOI: (/(10\.\d{4,9}\/[^\s<]+)/.exec(get("doi")) || [])[1] || "",
         URL: idUrl,
+        oaUrl: rawId ? "https://arxiv.org/pdf/" + rawId + ".pdf" : "",
         type: "article",
         abstract: get("summary").replace(/\s+/g, " "),
         containerTitle: "arXiv",
@@ -836,7 +882,7 @@
   }
   async function litSearchS2(q, rows) {
     const j = await httpJson(
-      "https://api.semanticscholar.org/graph/v1/paper/search?fields=title,authors,year,externalIds,abstract,venue&limit=" +
+      "https://api.semanticscholar.org/graph/v1/paper/search?fields=title,authors,year,externalIds,abstract,venue,citationCount,openAccessPdf,tldr,url&limit=" +
         (rows || 8) +
         "&query=" +
         encodeURIComponent(String(q || "")),
@@ -844,14 +890,100 @@
     return ((j && j.data) || []).map((p) => ({
       id: (p.externalIds && p.externalIds.DOI) || p.paperId || "",
       title: p.title || "",
-      author: (p.authors || []).map((a) => ({ family: a.name || "" })),
+      author: (p.authors || []).map((a) => splitAuthorName(a.name || "")),
       issued: p.year ? { "date-parts": [[p.year]] } : undefined,
       DOI: (p.externalIds && p.externalIds.DOI) || "",
-      URL: p.externalIds && p.externalIds.DOI ? "https://doi.org/" + p.externalIds.DOI : "",
+      arxiv: (p.externalIds && p.externalIds.ArXiv) || "",
+      URL: (p.externalIds && p.externalIds.DOI ? "https://doi.org/" + p.externalIds.DOI : "") || p.url || "",
+      oaUrl: (p.openAccessPdf && p.openAccessPdf.url) || "",
+      citationCount: typeof p.citationCount === "number" ? p.citationCount : undefined,
+      tldr: (p.tldr && p.tldr.text) || "",
       type: "article",
       abstract: p.abstract || "",
       containerTitle: p.venue || "",
     }));
+  }
+  function openAlexAbstract(inv) {
+    if (!inv || typeof inv !== "object") return "";
+    const words = [];
+    for (const w of Object.keys(inv)) {
+      for (const idx of inv[w] || []) words[idx] = w;
+    }
+    return words.filter(Boolean).join(" ").trim();
+  }
+  async function litSearchOpenAlex(q, rows) {
+    const j = await httpJson(
+      "https://api.openalex.org/works?per-page=" +
+        (rows || 8) +
+        "&mailto=mtnode@local&search=" +
+        encodeURIComponent(String(q || "")),
+    );
+    return ((j && j.results) || []).map((w) => {
+      const doi = String(w.doi || "").replace(/^https?:\/\/(dx\.)?doi\.org\//i, "").trim();
+      const src = (w.primary_location && w.primary_location.source) || {};
+      const oa = (w.open_access && w.open_access.oa_url) || "";
+      return {
+        id: doi || w.id || "",
+        title: w.display_name || w.title || "",
+        author: (w.authorships || []).map((a) => splitAuthorName((a.author && a.author.display_name) || "")),
+        issued: w.publication_year ? { "date-parts": [[w.publication_year]] } : undefined,
+        DOI: doi,
+        URL: doi ? "https://doi.org/" + doi : w.id || "",
+        oaUrl: oa,
+        citationCount: typeof w.cited_by_count === "number" ? w.cited_by_count : undefined,
+        type: w.type === "proceedings-article" ? "paper-conference" : "article",
+        abstract: openAlexAbstract(w.abstract_inverted_index),
+        containerTitle: src.display_name || "",
+      };
+    });
+  }
+  async function litSearchPubMed(q, rows) {
+    const s = await httpJson(
+      "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi?db=pubmed&retmode=json&retmax=" +
+        (rows || 8) +
+        "&term=" +
+        encodeURIComponent(String(q || "")),
+    );
+    const ids = ((s && s.esearchresult && s.esearchresult.idlist) || []).filter(Boolean);
+    if (!ids.length) return [];
+    const sum = await httpJson(
+      "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esummary.fcgi?db=pubmed&retmode=json&id=" + ids.join(","),
+    );
+    const res = (sum && sum.result) || {};
+    const out = [];
+    for (const id of ids) {
+      const p = res[id];
+      if (!p) continue;
+      const doiObj = (p.articleids || []).find((a) => a.idtype === "doi");
+      const doi = doiObj ? String(doiObj.value || "").trim() : "";
+      const yr = (/(\d{4})/.exec(p.pubdate || "") || [])[1];
+      out.push({
+        id: doi || "PMID:" + id,
+        PMID: String(id),
+        title: String(p.title || "").replace(/\.$/, ""),
+        author: (p.authors || []).map((a) => splitAuthorName(a.name || "")),
+        issued: yr ? { "date-parts": [[Number(yr)]] } : undefined,
+        DOI: doi,
+        URL: "https://pubmed.ncbi.nlm.nih.gov/" + id + "/",
+        type: "article",
+        containerTitle: p.fulljournalname || p.source || "",
+        volume: p.volume || "",
+        issue: p.issue || "",
+        page: p.pages || "",
+      });
+    }
+    return out;
+  }
+  async function litLookupUnpaywall(doi) {
+    const d = String(doi || "").replace(/^https?:\/\/(dx\.)?doi\.org\//i, "").trim();
+    if (!d) return null;
+    try {
+      const j = await httpJson("https://api.unpaywall.org/v2/" + encodeURIComponent(d) + "?email=mtnode@local");
+      const loc = (j && j.best_oa_location) || {};
+      return { isOa: !!(j && j.is_oa), pdfUrl: loc.url_for_pdf || "", url: loc.url || "" };
+    } catch (_) {
+      return null;
+    }
   }
 
   /* ── 视图骨架 ── */
@@ -995,6 +1127,18 @@
     iniBtn.setAttribute("aria-label", t("打开资料库"));
     iniBtn.onclick = () => openInitWizard(!!(RS.root && RS.notes && RS.notes.length));
     tools.appendChild(iniBtn);
+
+    /* ⑤b 学术台（证据体检 / 文献矩阵 / SM-2 闪卡 / 学术导出 / MCP 外部智能体任务单） */
+    const acadBtn = el("button", "rs-tool rs-acad-open", "🎓 " + t("学术台"));
+    acadBtn.title = t("打开学术台：证据体检、文献矩阵、复习闪卡、学术导出、全文检索、MCP 外部智能体任务模板");
+    acadBtn.onclick = () => {
+      if (window.MTResearchAcademicUI && typeof window.MTResearchAcademicUI.open === "function") {
+        window.MTResearchAcademicUI.open("audit");
+      } else {
+        toastSafe(t("学术台模块尚未加载"), "warn");
+      }
+    };
+    tools.appendChild(acadBtn);
 
     /* ⑥ 水滴（阅读纸色）/ ⑦ 刷新 */
     tools.appendChild(rsViewIcons());
@@ -1441,15 +1585,30 @@
     } catch (_) {}
   }
   /* 获取完成后把文献页刷成新状态（agent 落盘是异步的：先等一会儿，拿到全文就收工） */
+  const RS_WATCH_TIMERS = new Set();
+  function rsClearWatchTimers() {
+    for (const id of RS_WATCH_TIMERS) clearTimeout(id);
+    RS_WATCH_TIMERS.clear();
+  }
   function rsWatchFetchedLit(key, title) {
     let tries = 0;
+    const watchRoot = RS.root;
+    const schedule = (fn, ms) => {
+      const id = setTimeout(() => {
+        RS_WATCH_TIMERS.delete(id);
+        fn();
+      }, ms);
+      RS_WATCH_TIMERS.add(id);
+    };
     const step = async () => {
+      if (!RS.root || RS.root !== watchRoot) return;
       tries += 1;
       let doc = null;
       try {
         await rsLoadFolds();
         doc = key ? rsLitDocOf(key) : null;
       } catch (_) {}
+      if (!RS.root || RS.root !== watchRoot) return;
       if (doc) {
         try {
           renderLit();
@@ -1468,9 +1627,9 @@
         toastSafe(t("已获取文献：") + (title || key), "ok");
         return;
       }
-      if (tries < 20) setTimeout(step, 15000);
+      if (tries < 20) schedule(step, 15000);
     };
-    setTimeout(step, 15000);
+    schedule(step, 15000);
   }
   async function rsFetchLit(spec) {
     const s = spec || {};
@@ -3185,7 +3344,8 @@
   function rsBgPicker(anchor) {
     const open = document.querySelector(".rs-ask.rs-bgpick");
     if (open) {
-      open.remove();
+      if (typeof open._close === "function") open._close();
+      else open.remove();
       return;
     }
     /* 与字号菜单互斥：两块都挂在 body 上、同一处顶栏，叠起来会互相压住 */
@@ -3259,6 +3419,7 @@
       document.removeEventListener("keydown", onKey, true);
       box.remove();
     };
+    box._close = close;
     const onKey = (ev) => {
       if (ev.key === "Escape") {
         ev.stopPropagation();
@@ -3583,6 +3744,18 @@
       const syncPossible =
         syncPool.length > 1 || (syncPool.length === 1 && goldPaths.indexOf(syncPool[0].path) < 0);
       if (goldPaths.length && syncPossible) {
+        const diffBtn = el("button", "rs-tool rs-dv-diff", t("差异"));
+        diffBtn.title = t("查看金色修改版与基线 / 同组版本的逐行差异");
+        diffBtn.onclick = async () => {
+          const base = await rsSyncPickBase(goldPaths);
+          if (!base) return;
+          if (window.MTResearchAcademicUI && typeof window.MTResearchAcademicUI.openDiff === "function") {
+            await window.MTResearchAcademicUI.openDiff(base, goldPaths, syncPool);
+          } else {
+            toastSafe(t("差异视图模块尚未加载"), "warn");
+          }
+        };
+        host.appendChild(diffBtn);
         const syncBtn = el("button", "rs-dv-sync", "⟳ " + t("变体一致化"));
         syncBtn.title = t("按改动最大的那一版重新生成其它版本（会调用模型、消耗 Token，逐条串行跑）");
         syncBtn.onclick = async () => {
@@ -3708,13 +3881,37 @@
     const s = String(p == null ? "" : p).trim();
     return /^[a-zA-Z]:[\\/]/.test(s) || /^\\\\/.test(s) || s.charAt(0) === "/";
   }
+  /* 安全路径解析：禁止 .. 越界与 UNC，非绝对路径必须落在 RS.root 内 */
+  function rsSafeRelInRoot(rel) {
+    const raw = String(rel == null ? "" : rel).trim();
+    if (!raw || !RS.root) return "";
+    if (/^\\\\/.test(raw)) return "";
+    const normRoot = String(RS.root).replace(/\\/g, "/").replace(/\/+$/, "");
+    const normRaw = raw.replace(/\\/g, "/");
+    if (/^[a-zA-Z]:\//.test(normRaw) || normRaw.charAt(0) === "/") {
+      const lowerR = normRoot.toLowerCase();
+      const lowerP = normRaw.toLowerCase();
+      if (lowerP === lowerR || lowerP.indexOf(lowerR + "/") === 0) return raw;
+      return "";
+    }
+    const segs = [];
+    for (const part of normRaw.split("/")) {
+      if (!part || part === ".") continue;
+      if (part === "..") return "";
+      segs.push(part);
+    }
+    return segs.length ? joinP(RS.root, segs.join("/")) : "";
+  }
   /* 打开一份**原件**（只读）：.pdf 走应用内只读翻页浮层（window.openPdfPreview），
      其它类型交系统默认程序（api.shellOpenPath）。原件永远不改 —— 这条通路里没有编辑入口。 */
   async function rsOpenOriginal(rel) {
     const p = String(rel == null ? "" : rel).trim();
     if (!p) return;
-    if (!rsIsAbsPath(p) && !RS.root) return;
-    const abs = rsIsAbsPath(p) ? p : joinP(RS.root, p);
+    const abs = rsSafeRelInRoot(p);
+    if (!abs) {
+      toastSafe(t("已阻止越界路径：") + p, "warn");
+      return;
+    }
     const name = abs.slice(Math.max(abs.lastIndexOf("/"), abs.lastIndexOf("\\")) + 1);
     if (/\.pdf$/i.test(abs) && typeof window.openPdfPreview === "function") {
       window.openPdfPreview(abs, { title: name });
@@ -4251,6 +4448,7 @@
       ta.addEventListener("click", syncCursor);
       ta.addEventListener("select", syncCursor);
       ta.addEventListener("focus", syncCursor);
+      rsAttachAutocomplete(ta);
       const prev = el("div", "rs-rich rs-preview");
       prev.innerHTML = renderMarkdown(splitFm(RS.md).body);
       decorateCallouts(prev);
@@ -4736,7 +4934,32 @@
       const rel = text.slice(a, b).indexOf(snip);
       if (rel >= 0) return a + rel;
     }
-    return text.indexOf(snip);
+    const exact = text.indexOf(snip);
+    if (exact >= 0) return exact;
+    /* 跨行内公式时空白会变化：退到空白折叠匹配并映射回原字符偏移 */
+    const normSnip = snip.replace(/\s+/g, " ").trim();
+    if (normSnip.length >= 4) {
+      const map = [];
+      let normText = "";
+      let inWs = false;
+      for (let i = 0; i < text.length; i++) {
+        const ch = text[i];
+        if (/\s/.test(ch)) {
+          if (!inWs && normText.length) {
+            normText += " ";
+            map.push(i);
+          }
+          inWs = true;
+        } else {
+          normText += ch;
+          map.push(i);
+          inWs = false;
+        }
+      }
+      const ni = normText.indexOf(normSnip);
+      if (ni >= 0 && ni < map.length) return map[ni];
+    }
+    return -1;
   }
   function rsAnnoRectOf(node) {
     const r = node && node.getBoundingClientRect ? node.getBoundingClientRect() : null;
@@ -6146,8 +6369,14 @@
       toastSafe(t("正文里没有这段文字（跳过 frontmatter）"), "warn");
       return;
     }
-    /* 「替换」只动当前这一处：按命中序号对到正文里的同一处，序号对不上就退回首处 */
-    const picks = all ? occ : [occ[Math.max(0, Math.min(occ.length - 1, RSF.cur < 0 ? 0 : RSF.cur))]];
+    /* 「替换」只动当前这一处：若源码框当前有恰好匹配 q 的选区，优先替换该位置；否则按命中序号对到正文里的同一处 */
+    let pickIdx = Math.max(0, Math.min(occ.length - 1, RSF.cur < 0 ? 0 : RSF.cur));
+    if (RS.srcEl && typeof RS.srcEl.selectionStart === "number") {
+      const selRel = RS.srcEl.selectionStart - bodyStart;
+      const foundSel = occ.indexOf(selRel);
+      if (foundSel >= 0) pickIdx = foundSel;
+    }
+    const picks = all ? occ : [occ[pickIdx]];
     let out = "";
     let last = 0;
     for (const p of picks) {
@@ -6226,6 +6455,42 @@
   }
 
   /* Markdown → 富文本：复用 app-review.js 的同一套实现（公式 / 表格 / 图片往返口径一致）。 */
+  /* 轻量 HTML 消毒：移除危险标签、on* 事件属性及 javascript:/vbscript:/data:text/html 协议，保留 KaTeX / Pele SVG / data-rv-* */
+  function rsSanitizeHtml(html) {
+    if (!html || !/<[a-z]/i.test(html)) return html;
+    if (typeof DOMParser === "undefined") {
+      return String(html)
+        .replace(/<(script|iframe|object|embed|base|meta|link|form)\b[\s\S]*?(?:<\/\1\s*>|\/>|>)/gi, "")
+        .replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "")
+        .replace(/(href|src|xlink:href)\s*=\s*(["'])\s*(?:javascript:|vbscript:|data:\s*text\/html)[\s\S]*?\2/gi, "$1=$2#$2");
+    }
+    try {
+      const doc = new DOMParser().parseFromString("<div>" + html + "</div>", "text/html");
+      const wrap = doc.body.firstChild;
+      if (!wrap) return html;
+      wrap.querySelectorAll("script, iframe, object, embed, base, meta, link, form").forEach((n) => n.remove());
+      const all = wrap.querySelectorAll("*");
+      for (let i = 0; i < all.length; i++) {
+        const node = all[i];
+        const attrs = Array.prototype.slice.call(node.attributes || []);
+        for (let j = 0; j < attrs.length; j++) {
+          const name = String(attrs[j].name || "").toLowerCase();
+          const val = String(attrs[j].value || "").trim();
+          if (name.indexOf("on") === 0) {
+            node.removeAttribute(attrs[j].name);
+          } else if (
+            (name === "href" || name === "src" || name === "xlink:href" || name === "action" || name === "formaction") &&
+            /^(?:javascript:|vbscript:|data:\s*text\/html)/i.test(val)
+          ) {
+            node.removeAttribute(attrs[j].name);
+          }
+        }
+      }
+      return wrap.innerHTML;
+    } catch (_) {
+      return html;
+    }
+  }
   function renderMarkdown(md, opt) {
     const rawFences = !!(opt && opt.rawFences);
     let html = "";
@@ -6256,7 +6521,7 @@
         );
       } catch (_) {}
     }
-    return html;
+    return rsSanitizeHtml(html);
   }
   /* ── 图（```mermaid / ```pele 渲出来的 SVG）点一下开大图 */
   let rsPeleZoomBound = false;
@@ -6364,7 +6629,8 @@
       try {
         rel = decodeURIComponent(raw);
       } catch (_) {}
-      const abs = joinP(dir, rel);
+      const abs = rsSafeRelInRoot(joinP(dir, rel));
+      if (!abs) return;
       img.setAttribute("data-rv-src", raw);
       img.setAttribute("src", rsFileUrl(abs));
       if (fig) rsImgFigure(img, abs, raw);
@@ -8719,15 +8985,8 @@
       rsMissClose();
     };
     document.addEventListener("keydown", rsMissEsc, true);
-    /* 点外部就关：这块浮层是「点一下看一眼」的只读面板，不做 persistent */
-    rsMissDown = (ev) => {
-      if (rsMissEl !== box) return;
-      const tgt = ev.target;
-      if (box.contains(tgt)) return;
-      if (tgt && tgt.closest && tgt.closest(".rs-term, .rv-math, .rs-cite, .rs-wl")) return;
-      rsMissClose();
-    };
-    document.addEventListener("mousedown", rsMissDown, true);
+    /* 缺失条目面板含自定义输入框（.rs-miss-custom-ta），遵循 persistent 铁律：只走 ✕ / Esc 关闭 */
+    rsMissDown = null;
 
     /* 第一屏：列「可以补哪些内容」的方向按钮（点方向 → 确认 → 才调模型）。
        公式不再走这块面板 —— 公式用阅读器的 .rs-eqmodal，那一块挂的也是这一份方向区（rsEqExpand）。 */
@@ -9207,33 +9466,36 @@
         rsTermSay(t("没解析出候选：把 Agent 的话看一眼，或自己往「还能引申」里写 [[名字]]"), true);
         return;
       }
-      /* 写回页面：追加到「还能引申」段末（写成带种类与理由的一行，下一次读回来就有理由） */
-      const lines = got.map((c) => {
-        const k = (C().TERM_KINDS || {})[c.kind] || "术语";
-        return "- " + c.name + " | " + k + (c.why ? " | " + c.why : "");
-      });
-      await rsTermAppendNext(rec, got.map((c) => c.name));
+      /* 写回页面：追加到「还能引申」段末（保留种类与理由，下一次读回来就有上下文） */
+      await rsTermAppendNext(rec, got);
       rsTermSay(t("加了 ") + got.length + t(" 个候选（只列在「还能引申」里，还没建页）"));
       rsTermRender(rec, list);
-      void lines;
     } catch (e) {
       rsTermSay(t("找候选失败：") + String((e && e.message) || e), true);
     } finally {
       btn.disabled = false;
     }
   }
-  /* 往「还能引申」段末补 [[名字]]（已有就不重复写）；只动这一页，正文别处一个字节不改。 */
-  async function rsTermAppendNext(rec, names) {
+  /* 往「还能引申」段末补候选（已有就不重复写）；支持字符串或 {name, kind, why}。 */
+  async function rsTermAppendNext(rec, items) {
     const cur = (RS.notes || []).find((n) => n.path === rec.path);
     if (!cur) return;
     const md = String(cur.md || "");
-    const missing = (names || []).filter((n) => md.indexOf("[[" + n + "]]") < 0);
+    const missing = (items || []).filter((it) => {
+      const name = typeof it === "string" ? it : String((it && it.name) || "");
+      return name && md.indexOf("[[" + name + "]]") < 0;
+    });
     if (!missing.length) return;
     const lines = md.split(/\r?\n/);
     const i = lines.findIndex((l) => /^##\s*还能引申\s*$/.test(l));
     /* 候选写成普通列表行，不套 `> [!question] 待展开`：那个 callout 会进「问题清单」，
        而问题清单只放用户自己填的问题。 */
-    const add = missing.map((n) => "- [[" + n + "]]");
+    const add = missing.map((it) => {
+      if (typeof it === "string") return "- [[" + it + "]]";
+      const k = (C().TERM_KINDS || {})[it.kind] || it.kind || "术语";
+      const why = String(it.why || "").trim();
+      return "- [[" + it.name + "]] | " + k + (why ? " | " + why : "");
+    });
     if (i < 0) {
       lines.push("", "## 还能引申", "", ...add, "");
     } else {
@@ -9533,13 +9795,54 @@
       ["\\(", "\\)"],
       ["\\[", "\\]"],
     ];
+    /* 计算被点式子在同正文、同 tex 的所有 .rv-math 中是第几处（避免同名公式永远改到第一处） */
+    let targetOcc = 0;
+    try {
+      const scope = (hostEl && hostEl.closest && hostEl.closest(".rs-read, .rs-preview, .rs-idx-raw")) || null;
+      if (scope && hostEl) {
+        const allM = scope.querySelectorAll(".rv-math");
+        let idx = 0;
+        for (let i = 0; i < allM.length; i++) {
+          const elM = allM[i];
+          if (String(elM.getAttribute("data-rv-tex") || "").trim() === from) {
+            if (elM === hostEl) {
+              targetOcc = idx;
+              break;
+            }
+            idx++;
+          }
+        }
+      }
+    } catch (_) {}
     let next = "";
-    for (const pair of pairs) {
-      const re = new RegExp(escRe(pair[0]) + "\\s*" + escRe(from) + "\\s*" + escRe(pair[1]));
-      if (re.test(md)) {
-        next = md.replace(re, () => pair[0] + to + pair[1]);
+    const altRe = new RegExp(
+      pairs
+        .map((p) => "(?:" + escRe(p[0]) + "\\s*" + escRe(from) + "\\s*" + escRe(p[1]) + ")")
+        .join("|"),
+      "g",
+    );
+    let m;
+    let seenOcc = 0;
+    let chosen = null;
+    while ((m = altRe.exec(md)) !== null) {
+      if (seenOcc === targetOcc) {
+        chosen = { index: m.index, text: m[0] };
         break;
       }
+      if (!chosen) chosen = { index: m.index, text: m[0] };
+      seenOcc++;
+    }
+    if (chosen) {
+      let open = "$";
+      let close = "$";
+      for (const pair of pairs) {
+        if (chosen.text.startsWith(pair[0]) && chosen.text.endsWith(pair[1])) {
+          open = pair[0];
+          close = pair[1];
+          break;
+        }
+      }
+      next = md.slice(0, chosen.index) + open + to + close + md.slice(chosen.index + chosen.text.length);
     }
     if (!next || next === md) return false;
     try {
@@ -9582,6 +9885,222 @@
       /* 章节表换了 / 读到另一节：只刷面包屑末两级，整条不重建 */
       onActive: () => rsCrumbsTail(),
     });
+    rsBindReadSelBar(root);
+    rsRenderReadFoot(root);
+  }
+  /* ── 阅读态选区快捷条（轻浮条：复制 / [[双链]] / 批注 / 摘录为论断 / 问 Agent）── */
+  let rsSelBarEl = null;
+  let rsSelBarWired = false;
+  function rsHideSelBar() {
+    if (rsSelBarEl) rsSelBarEl.remove();
+    rsSelBarEl = null;
+  }
+  function rsBindReadSelBar(root) {
+    if (!root || rsSelBarWired) return;
+    rsSelBarWired = true;
+    document.addEventListener("mouseup", (ev) => {
+      if (RS.inlineOn || RS.mode !== "notes") return rsHideSelBar();
+      const selRoot = RS.selHost;
+      if (!selRoot || !selRoot.isConnected) return rsHideSelBar();
+      const sel = window.getSelection ? window.getSelection() : null;
+      if (!sel || sel.isCollapsed || !sel.rangeCount) {
+        if (!rsSelBarEl || !rsSelBarEl.contains(ev.target)) rsHideSelBar();
+        return;
+      }
+      const r = sel.getRangeAt(0);
+      if (!selRoot.contains(r.commonAncestorContainer)) return;
+      const txt = String(sel.toString() || "").trim();
+      if (txt.length < 2) return rsHideSelBar();
+      const rect = r.getBoundingClientRect();
+      rsHideSelBar();
+      const bar = el("div", "rs-selbar");
+      const add = (label, tip, fn) => {
+        const b = el("button", "", label);
+        b.type = "button";
+        b.title = tip;
+        b.onmousedown = (e) => e.preventDefault();
+        b.onclick = () => {
+          rsHideSelBar();
+          void fn(txt, rect);
+        };
+        bar.appendChild(b);
+      };
+      add(t("复制"), t("复制选中文字"), (s) => {
+        try {
+          if (typeof appClipboardCopy === "function") appClipboardCopy(s);
+        } catch (_) {}
+      });
+      if (txt.length <= 40 && !/\n/.test(txt)) {
+        add("[[双链]]", t("作为双链术语查找或建笔记"), (s, rc) => {
+          if (rsOpenLinkByName(s) === false) rsMissingOpen("term", s, rc);
+        });
+      }
+      add(t("批注"), t("给这段选区添加局部批注"), () => {
+        if (RS.annoLocalBtn && !RS.annoLocalBtn.disabled) RS.annoLocalBtn.click();
+        else toastSafe(t("请先展开批注栏添加批注"), "warn");
+      });
+      add(t("存论断"), t("把选区追加为本篇的 [!claim] 论断草稿"), async (s) => {
+        if (!RS.curPath) return;
+        const next = String(RS.md || "").replace(/\s*$/, "") + "\n\n> [!claim] " + t("待验证论断") + "\n> " + s.replace(/\n/g, "\n> ") + "\n> 状态：unverified\n";
+        const ok = await rsSaveCurrent(next);
+        if (ok !== false) {
+          RS.md = next;
+          renderEditor();
+          toastSafe(t("已追加为论断块（未验证）"));
+        }
+      });
+      add(t("问 Agent"), t("将选区发给当前绑定会话"), (s) => {
+        if (RS.chatCollapsed) toggleChat();
+        const ta = RS.chatEl && RS.chatEl.querySelector(".rs-chat-input");
+        if (ta) {
+          const quote = "> " + s.replace(/\n/g, "\n> ") + "\n\n";
+          ta.value = (RS.chatDraft ? RS.chatDraft + "\n" : "") + quote;
+          RS.chatDraft = ta.value;
+          ta.focus();
+        }
+      });
+      document.body.appendChild(bar);
+      const bw = bar.offsetWidth || 260;
+      bar.style.left = Math.max(8, Math.min(window.innerWidth - bw - 8, rect.left + rect.width / 2 - bw / 2)) + "px";
+      bar.style.top = Math.max(8, rect.top - 36) + "px";
+      rsSelBarEl = bar;
+    });
+    document.addEventListener("mousedown", (ev) => {
+      if (rsSelBarEl && !rsSelBarEl.contains(ev.target)) rsHideSelBar();
+    });
+  }
+  /* ── 源码编辑器 [[ / [@ 内联补全 ── */
+  let rsAcEl = null;
+  function rsCloseAc() {
+    if (rsAcEl) rsAcEl.remove();
+    rsAcEl = null;
+  }
+  function rsAttachAutocomplete(ta) {
+    if (!ta) return;
+    let items = [];
+    let selIdx = 0;
+    let trigger = null; // { kind: 'wiki'|'cite', start, end }
+    const apply = (it) => {
+      if (!trigger || !it) return;
+      const val = ta.value;
+      const insert = trigger.kind === "wiki" ? "[[" + it.value + "]]" : "[@" + it.value + "]";
+      ta.value = val.slice(0, trigger.start) + insert + val.slice(trigger.end);
+      const caret = trigger.start + insert.length;
+      ta.setSelectionRange(caret, caret);
+      ta.dispatchEvent(new Event("input", { bubbles: true }));
+      rsCloseAc();
+    };
+    const render = () => {
+      rsCloseAc();
+      if (!items.length || !trigger) return;
+      const pop = el("div", "rs-ac-pop");
+      items.forEach((it, idx) => {
+        const b = el("button", "rs-ac-item" + (idx === selIdx ? " on" : ""));
+        b.type = "button";
+        b.appendChild(el("span", "", it.label));
+        if (it.meta) b.appendChild(el("span", "rs-ac-meta", it.meta));
+        b.onmousedown = (ev) => {
+          ev.preventDefault();
+          apply(it);
+        };
+        pop.appendChild(b);
+      });
+      const r = ta.getBoundingClientRect();
+      pop.style.left = Math.max(8, Math.min(window.innerWidth - 360, r.left + 20)) + "px";
+      pop.style.top = Math.max(8, Math.min(window.innerHeight - 240, r.top + 48)) + "px";
+      document.body.appendChild(pop);
+      rsAcEl = pop;
+    };
+    const update = () => {
+      const pos = ta.selectionStart || 0;
+      const before = ta.value.slice(0, pos);
+      const mw = /\[\[([^\]\n|]{0,40})$/.exec(before);
+      const mc = /\[@([^\]\n;]{0,40})$/.exec(before);
+      if (mw) {
+        const kw = mw[1].toLowerCase();
+        trigger = { kind: "wiki", start: mw.index, end: pos };
+        items = (RS.notes || [])
+          .filter((n) => !kw || String(n.title || "").toLowerCase().indexOf(kw) >= 0 || String(n.path || "").toLowerCase().indexOf(kw) >= 0)
+          .slice(0, 12)
+          .map((n) => ({ value: n.title || n.path, label: n.title || n.path, meta: n.path }));
+        selIdx = 0;
+        render();
+      } else if (mc) {
+        const kw = mc[1].toLowerCase();
+        trigger = { kind: "cite", start: mc.index, end: pos };
+        items = (RS.lib || [])
+          .filter((it) => {
+            const k = it.citeKey || C().citeKeyOf(it);
+            const ti = C().itemTitle(it) || "";
+            return !kw || String(k).toLowerCase().indexOf(kw) >= 0 || ti.toLowerCase().indexOf(kw) >= 0;
+          })
+          .slice(0, 12)
+          .map((it) => {
+            const k = it.citeKey || C().citeKeyOf(it);
+            return { value: k, label: "@" + k, meta: C().itemTitle(it) || "" };
+          });
+        selIdx = 0;
+        render();
+      } else {
+        trigger = null;
+        items = [];
+        rsCloseAc();
+      }
+    };
+    ta.addEventListener("input", update);
+    ta.addEventListener("blur", () => setTimeout(rsCloseAc, 120));
+    ta.addEventListener("keydown", (ev) => {
+      if (!rsAcEl || !items.length) return;
+      if (ev.key === "ArrowDown") {
+        ev.preventDefault();
+        selIdx = (selIdx + 1) % items.length;
+        render();
+      } else if (ev.key === "ArrowUp") {
+        ev.preventDefault();
+        selIdx = (selIdx - 1 + items.length) % items.length;
+        render();
+      } else if (ev.key === "Enter" || ev.key === "Tab") {
+        ev.preventDefault();
+        apply(items[selIdx]);
+      } else if (ev.key === "Escape") {
+        ev.preventDefault();
+        rsCloseAc();
+      }
+    });
+  }
+  /* ── 阅读区底部：字数 / 预计阅读时长 / 引用数 / 反向链接 ── */
+  function rsRenderReadFoot(root) {
+    if (!root || !RS.curPath) return;
+    const old = root.querySelector(".rs-read-foot");
+    if (old) old.remove();
+    const body = splitFm(RS.md || "").body || "";
+    const cjk = (body.match(/[\u4e00-\u9fff]/g) || []).length;
+    const words = (body.replace(/[\u4e00-\u9fff]/g, " ").match(/[A-Za-z0-9]+/g) || []).length;
+    const totalW = cjk + words;
+    const mins = Math.max(1, Math.round(totalW / 320));
+    const citeN = (root.querySelectorAll(".rs-cite") || []).length;
+    const A = window.MTResearchAcademic;
+    const curNote = (RS.notes || []).find((n) => n.path === RS.curPath);
+    const backlinks = A && typeof A.backlinksOf === "function" ? A.backlinksOf(RS.notes || [], RS.curPath, curNote && curNote.title) : [];
+    const foot = el("div", "rs-read-foot");
+    const stats = el("div", "rs-read-stats");
+    stats.appendChild(el("span", "", t("字数 ") + totalW));
+    stats.appendChild(el("span", "", t("约 ") + mins + t(" 分钟")));
+    stats.appendChild(el("span", "", t("引用 ") + citeN));
+    stats.appendChild(el("span", "", t("反向链接 ") + backlinks.length));
+    foot.appendChild(stats);
+    if (backlinks.length) {
+      const blWrap = el("div", "rs-read-bl-list");
+      for (const bl of backlinks.slice(0, 24)) {
+        const b = el("button", "rs-read-bl-btn", "← " + (bl.title || bl.path));
+        b.type = "button";
+        b.title = bl.path + (bl.excerpt ? "\n" + bl.excerpt : "");
+        b.onclick = () => void rsOpenNote(bl.path);
+        blWrap.appendChild(b);
+      }
+      foot.appendChild(blWrap);
+    }
+    root.appendChild(foot);
   }
   /* 图谱右栏预览那一块的收尾：与阅读态同一批装饰器（`[!term]` / `[!claim]` 的抬头与术语卡、
       `[[双链]]` → 条目梗、`[@key]` → 引用梗、机器写的「一句一行」合回段落流）。不跑整份 decorate
@@ -10207,13 +10726,47 @@
   function renderChat() {
     const host = RS.chatEl;
     if (!host) return;
-    host.innerHTML = "";
     host.classList.toggle("collapsed", !!RS.chatCollapsed);
     const st = boundSession();
-    const head = el("div", "rs-chat-head");
-    if (RS.chatCollapsed) head.onclick = () => toggleChat();
-    const fold = el("button", "rs-chat-fold", RS.chatCollapsed ? "▸" : "▾");
-    fold.title = RS.chatCollapsed ? t("展开会话框") : t("收起会话框（只留标题栏，编辑区占满）");
+    if (RS.chatCollapsed) {
+      host.innerHTML = "";
+      const head = el("div", "rs-chat-head");
+      head.onclick = () => toggleChat();
+      const fold = el("button", "rs-chat-fold", "▸");
+      fold.title = t("展开会话框");
+      fold.onclick = (ev) => {
+        if (ev) ev.stopPropagation();
+        toggleChat();
+      };
+      head.appendChild(fold);
+      const title = el("span", "rs-chat-title", t("会话 · 与当前画布共用上下文"));
+      head.appendChild(title);
+      const focus = el("span", "rs-chat-focus");
+      focus.innerHTML = "◎ " + inlineHtml(focusLabel());
+      head.appendChild(focus);
+      head.appendChild(el("span", "rs-chat-who", st ? String(st.title || st.id).slice(0, 24) : t("还没有绑定会话，发送即新建")));
+      host.appendChild(head);
+      return;
+    }
+
+    /* 保留已存在的输入框节点，避免流式输出时重绘吃掉焦点与光标位置 */
+    let head = host.querySelector(":scope > .rs-chat-head");
+    let list = host.querySelector(":scope > .rs-chat-list");
+    let box = host.querySelector(":scope > .rs-chat-box");
+    const needShell = !head || !list || !box;
+    if (needShell) {
+      host.innerHTML = "";
+      head = el("div", "rs-chat-head");
+      list = el("div", "rs-chat-list");
+      box = el("div", "rs-chat-box");
+      host.appendChild(head);
+      host.appendChild(list);
+      host.appendChild(box);
+    }
+
+    head.innerHTML = "";
+    const fold = el("button", "rs-chat-fold", "▾");
+    fold.title = t("收起会话框（只留标题栏，编辑区占满）");
     fold.onclick = (ev) => {
       if (ev) ev.stopPropagation();
       toggleChat();
@@ -10226,12 +10779,10 @@
     focus.innerHTML = "◎ " + inlineHtml(focusLabel());
     focus.title = t("发送时会把这处焦点一并告诉 agent：只改这里，不动其它笔记 / 文献 / 图谱");
     head.appendChild(focus);
-    const who = el("span", "rs-chat-who", st ? String(st.title || st.id).slice(0, 24) : t("还没有绑定会话，发送即新建"));
-    head.appendChild(who);
-    host.appendChild(head);
-    if (RS.chatCollapsed) return;
+    head.appendChild(el("span", "rs-chat-who", st ? String(st.title || st.id).slice(0, 24) : t("还没有绑定会话，发送即新建")));
 
-    const list = el("div", "rs-chat-list");
+    const nearBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 60;
+    list.innerHTML = "";
     const msgs = (st && st.messages) || [];
     const tail = msgs.slice(-14);
     for (const m of tail) {
@@ -10249,10 +10800,9 @@
       list.appendChild(
         el("div", "rs-chat-empty", t("还没有对话。可以让 agent 解释这一段、找反例、把论断拆成子问题。")),
       );
-    host.appendChild(list);
-    list.scrollTop = list.scrollHeight;
+    if (needShell || nearBottom) list.scrollTop = list.scrollHeight;
 
-    const box = el("div", "rs-chat-box");
+    if (!needShell) return;
     const ta = el("textarea", "rs-chat-input");
     ta.rows = 2;
     /* 草稿留在 RS 上：会话整页重绘、或把会话框收起来，已经打了一半的话不能没 */
@@ -10470,6 +11020,11 @@
       noneLine.style.display = kw && !litN && !foldN ? "" : "none";
     };
     applySearch();
+    if (window.MTResearchAcademicUI && typeof window.MTResearchAcademicUI.decorateLitPanel === "function") {
+      try {
+        window.MTResearchAcademicUI.decorateLitPanel(host, tools, list, RS.lib);
+      } catch (_) {}
+    }
   }
   /* ── 「＋ 添加内容」：拖文件 / 填网址 / 写 agent 指示，收进同一只对话框 */
   const RS_ADD_ID = "rsAdd";
@@ -10800,6 +11355,7 @@
     pick.onclick = () => void rsAddPick(st, refresh);
 
     okBtn.onclick = async () => {
+      if (String(lineIn.value || "").trim()) addLines();
       const bundle = {
         files: st.files.map((f) => ({ path: f.path, role: f.role })),
         rows: st.rows.map((r) => ({ source: r.source, value: r.value, role: r.role, title: r.title })),
@@ -10969,7 +11525,16 @@
     RS.fs = 16;
     RS.bg = RS_BG_DEF;
     applyViewSkin();
-    /* 换画布 / 回闸门：候选面板是上一份研究的正文生成的，一并收掉 */
+    /* 换画布 / 回闸门：候选面板与挂在 body 上的临时浮层 / 定时器一并收掉 */
+    rsClearWatchTimers();
+    RS._changeLines = null;
+    RS._changeLinesRoot = "";
+    rsHideSelBar();
+    rsCloseAc();
+    document.querySelectorAll(".rs-bgpick, .rs-processed, .rs-term-pop").forEach((n) => {
+      if (typeof n._close === "function") n._close();
+      else n.remove();
+    });
     rsMissClose();
     /* 查找条同理：它搜的是上一份研究的正文，换画布后收起并清掉高亮 */
     rsFindClose();
@@ -11855,8 +12420,7 @@
   function rsFilmAbs(p) {
     const s = String(p || "").trim();
     if (!s) return "";
-    if (/^([a-z]:[\\/]|\\\\)/i.test(s)) return s;
-    return RS.root ? joinP(RS.root, s) : "";
+    return rsSafeRelInRoot(s);
   }
   /* 封面帧 URL：成片与 HTML 同目录（exports/<slug>/），封面帧叫 <slug>-cover.png */
   function rsFilmCoverUrl(deck) {
@@ -11887,7 +12451,8 @@
     const cands = [];
     const raw = String((deck && deck.narration) || "").trim();
     if (raw && !/^[a-z][a-z0-9+.-]*:/i.test(raw)) {
-      cands.push(/^([a-z]:[\\/]|\\\\)/i.test(raw) ? raw : joinP(RS.root, raw));
+      const safe = rsSafeRelInRoot(raw);
+      if (safe) cands.push(safe);
     }
     const mediaRel = rsMediaRelDir(slug);
     for (let i = 0; i < RS_NARRATION_EXT.length; i++) cands.push(joinP(RS.root, mediaRel + "/narration." + RS_NARRATION_EXT[i]));
@@ -12139,6 +12704,8 @@
     if (!state) return null;
     const api = window.api || {};
     if (html && typeof api.slidesPresenter === "function") {
+      /* 重开前先关旧演讲者窗，避免孤儿窗口残留 */
+      if (RS_PRESENTER.id) rsSlidesPresenterClose();
       let res = null;
       try {
         res = await api.slidesPresenter(String(html));
@@ -12150,6 +12717,12 @@
         return null;
       }
       RS_PRESENTER.id = String(res.id || "");
+      /* 开窗后立即推一次当前状态，避免首帧空白 */
+      if (RS_PRESENTER.id && typeof api.slidesPresenterPush === "function") {
+        try {
+          await api.slidesPresenterPush(RS_PRESENTER.id, state);
+        } catch (_) {}
+      }
       return res;
     }
     if (!RS_PRESENTER.id || typeof api.slidesPresenterPush !== "function") return null;
@@ -12446,9 +13019,13 @@
       onReset: () => {
         void (async () => {
           const slug = String(D.slug || "slides");
-          const brief = Ck.normalizeBrief(D.brief || Ck.briefOf(D.deck || {}));
+          const prev = D.deck || {};
+          const brief = Ck.normalizeBrief(D.brief || Ck.briefOf(prev));
           const payload = { ver: Number(Ck.VER) || 1, slug: slug, patch: null, theme: null, savedAt: Date.now() };
           if (!Ck.briefIsDefault(brief)) payload.brief = brief;
+          if (prev.tier) payload.tier = prev.tier;
+          if (prev.online) payload.online = prev.online;
+          if (prev.video) payload.video = prev.video;
           try {
             await window.api.fileWriteText(joinP(RS.root, Ck.fileOf(slug)), JSON.stringify(payload, null, 2));
           } catch (_) {}
@@ -12457,12 +13034,25 @@
           if (fresh && D.ctrl && typeof D.ctrl.setDeck === "function") D.ctrl.setDeck(fresh);
         })();
       },
-      /* 单页重新生成：按内存里最新的稿子重算（编辑器已经先丢了这一页的手改，
-         所以传回来的是「已经清干净」的 patch）；不读盘、不派会话，brief 原样带上 */
+      /* 单页重新生成：脚本稿优先走 buildFromScript，保留 author 编排；普通稿走 build */
       onRegeneratePage: (id, inf) => {
-        const fresh = Ck.build(
-          rsSlidesInput({ slug: D.slug, patch: (inf && inf.patch) || null, brief: Ck.normalizeBrief(D.brief || {}) }),
-        );
+        const nextPatch = (inf && inf.patch) || null;
+        const cur = D.deck || {};
+        let fresh = null;
+        if (cur.tier === "author" && cur.script && typeof Ck.buildFromScript === "function") {
+          fresh = Ck.buildFromScript(cur.script, {
+            slug: D.slug,
+            patch: nextPatch,
+            theme: cur.theme,
+            brief: Ck.normalizeBrief(D.brief || {}),
+            lib: RS.lib || [],
+            notes: RS.notes || [],
+          });
+        } else {
+          fresh = Ck.build(
+            rsSlidesInput({ slug: D.slug, patch: nextPatch, brief: Ck.normalizeBrief(D.brief || {}) }),
+          );
+        }
         D.deck = fresh;
         return { deck: fresh };
       },
@@ -13625,6 +14215,29 @@
     openNote: rsOpenNote,
     /* 撤销这次模型改写（读最近一份 pre-agent 快照回写 patch） */
     slidesUndoRewrite: rsSlidesUndoRewrite,
+    /* 学术台与 MCP 桥复用接口 */
+    saveLibrary: rsSaveLibrary,
+    loadLibrary: rsLoadLibrary,
+    loadNotes: rsLoadNotes,
+    saveCurrent: rsSaveCurrent,
+    logChange,
+    renderLit,
+    renderEditor,
+    renderSide,
+    rebuildGraph: (opts) => rsRebuildGraph(opts || { keepPositions: true, silent: true }),
+    litLookupDoi,
+    litSearchCrossref,
+    litSearchArxiv,
+    litSearchS2,
+    litSearchOpenAlex,
+    litSearchPubMed,
+    litLookupUnpaywall,
+    addToLib,
+    safePathInRoot: rsSafeRelInRoot,
+    joinP,
+    readText,
+    toast: toastSafe,
+    t,
   };
 
   /* Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y：研究视图里的撤销与重做。 */
@@ -13645,12 +14258,12 @@
         if (dlg && dlg.classList.contains("on")) return;
         const pop = qid("mtPop");
         if (pop && pop.classList.contains("on")) return;
-        /* 其它输入框（会话草稿 / 检索框…）里的撤销归浏览器，只接管正文源码框 */
+        /* 任意输入框（含源码编辑框 RS.srcEl）里的撤销归浏览器原生文本撤销 */
         const tgt = ev.target && ev.target.nodeType === 1 ? ev.target : null;
         const tag = String((tgt && tgt.tagName) || "").toLowerCase();
         const editable =
           tag === "input" || tag === "textarea" || tag === "select" || !!(tgt && tgt.isContentEditable);
-        if (editable && tgt !== RS.srcEl) return;
+        if (editable) return;
         ev.preventDefault();
         ev.stopPropagation();
         /* 研究视图还没装载好（闸门 / 引导页）：吃掉按键即可，别落到画布的撤销上 */

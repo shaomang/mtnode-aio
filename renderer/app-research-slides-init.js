@@ -550,6 +550,30 @@
     textField("场合", "occasion", CHIPS.occasion, "什么场合讲多久（周会 / 答辩 / 路演…）");
     listField("重点", "focus", CHIPS.focus, "要突出什么（关键词或章节名，逗号分隔）");
 
+    /* 学术场景快捷模板（不改 defaultBrief 12 键，只回填常用参数） */
+    const acadMod = typeof window !== "undefined" ? window.MTResearchAcademic : null;
+    if (acadMod && Array.isArray(acadMod.ACADEMIC_DECK_TEMPLATES) && acadMod.ACADEMIC_DECK_TEMPLATES.length) {
+      const tplRow = row("学术模板");
+      const tplWrap = el(D, "div", "rs-deck-init-chips");
+      for (const tp of acadMod.ACADEMIC_DECK_TEMPLATES) {
+        const b = el(D, "button", "rs-deck-init-chip", tp.label + " (" + tp.minutes + "m)");
+        b.type = "button";
+        b.title = (tp.brief && tp.brief.extra) || tp.label;
+        b.addEventListener("click", () => {
+          st.brief.durationSec = (Number(tp.minutes) || 0) * 60;
+          durIn.value = tp.minutes ? String(tp.minutes) : "";
+          st.brief.occasion = tp.label;
+          if (tp.brief && tp.brief.extra) {
+            st.brief.extra = tp.brief.extra;
+            extraIn.value = tp.brief.extra;
+          }
+          paintDur();
+        });
+        tplWrap.appendChild(b);
+      }
+      tplRow.fields.appendChild(tplWrap);
+    }
+
     /* 自由文本：与上面同级，最高优先级（内核 brief.extra） */
     const extraRow = row("自由指示");
     const extraIn = el(D, "textarea", "rs-deck-init-extra");

@@ -3589,6 +3589,7 @@
       /* 没有会话也按「对话视图」复原：不留残留的 hidden / 行内 display
          （#agentList 的复原由 applyViewChrome 的复原分支一并做掉）。 */
       applyViewChrome(false);
+      syncPollTimer();
       return;
     }
     tabs.hidden = false;
@@ -3615,6 +3616,7 @@
       syncViewport();
       render(sid);
     } else if (trace) renderRows();
+    syncPollTimer();
   }
 
   /* ── 「改动」主区（本次需求 · 会话改过哪些文件 + 逐笔 diff） */
@@ -3789,11 +3791,45 @@
      窗口出口 MTNodeTrajectory.resetZoom（轴上双击 / Esc 与它同一条路）。 */
 
 
-  /* 会话重画 / 切会话 / 运行推进都会走到这里：DOMContentLoaded 后低频轮询兜底
-     （主路径是 app-assist.js 的 renderAgentSession → MTNodeTrajectory.sync）。 */
+  /* 会话重画 / 切会话 / 运行推进都会走到这里：按需启用 1500ms 兜底轮询 ——
+     仅当处于「轨迹 / 改动」视图、页面可见、且聚焦或会话正在运行时才开启；
+     默认对话视图或后台闲置时完全停表（0 唤醒）。 */
+  let _syncPollTimer = null;
+  function shouldPollSync() {
+    if (typeof document !== "undefined" && document.hidden) return false;
+    const st = activeSession();
+    const sid = activeSessionId();
+    if (!st || !sid) return false;
+    const view = viewOf(st);
+    if (view !== "trace" && view !== "changes") return false;
+    const focused =
+      typeof document !== "undefined" && typeof document.hasFocus === "function"
+        ? document.hasFocus()
+        : true;
+    return focused || !!st.running;
+  }
+  function syncPollTimer() {
+    if (shouldPollSync()) {
+      if (!_syncPollTimer && typeof setInterval === "function") {
+        _syncPollTimer = setInterval(sync, 1500);
+      }
+    } else if (_syncPollTimer) {
+      clearInterval(_syncPollTimer);
+      _syncPollTimer = null;
+    }
+  }
   function boot() {
-    setInterval(sync, 1500);
     sync();
+    if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+      window.addEventListener("focus", sync);
+      window.addEventListener("blur", syncPollTimer);
+    }
+    if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
+      document.addEventListener("visibilitychange", () => {
+        if (!document.hidden) sync();
+        else syncPollTimer();
+      });
+    }
   }
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", boot);

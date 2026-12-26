@@ -3,7 +3,7 @@
 /**
  * 定向作用域代理（零外部依赖）
  * -----------------------------------------------------------------------------
- * 仅服务于显式允许的作用域（当前仅允许 ["suno"]），严禁修改全局 HTTP_PROXY /
+ * 仅服务于显式允许的作用域（当前允许 ["suno", "codex"]），严禁修改全局 HTTP_PROXY /
  * HTTPS_PROXY / ALL_PROXY 或 Electron session.defaultSession.setProxy(...)。
  *
  * 支持协议：
@@ -21,11 +21,11 @@ const zlib = require("zlib");
 const { Readable } = require("stream");
 const { execFileSync } = require("child_process");
 
-const ALLOWED_SCOPES = Object.freeze(["suno"]);
+const ALLOWED_SCOPES = Object.freeze(["suno", "codex"]);
 const DEFAULT_SCOPED_PROXY = Object.freeze({
   enabled: false,
   url: "",
-  scopes: ["suno"],
+  scopes: ["suno", "codex"],
 });
 
 const DEFAULT_TEST_URL = "https://www.google.com/generate_204";
@@ -114,9 +114,9 @@ function normalizeScopedProxyConfig(raw) {
       ),
     );
   } else {
-    scopes = ["suno"];
+    scopes = ["suno", "codex"];
   }
-  if (!scopes.length) scopes = ["suno"];
+  if (!scopes.length) scopes = ["suno", "codex"];
   return { enabled, url, scopes };
 }
 

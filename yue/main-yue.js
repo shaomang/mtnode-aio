@@ -1718,6 +1718,13 @@ function queryGpu() {
   });
 }
 
+let gpuExternalAlive = false;
+function syncGpuPolling() {
+  const winOpen = !!(consoleWin && !consoleWin.isDestroyed());
+  if (winOpen || gpuExternalAlive || backendRunning()) startGpuPolling();
+  else stopGpuPolling();
+}
+
 function startGpuPolling() {
   if (gpuTimer) return;
   gpuTimer = setInterval(async () => {
@@ -1845,6 +1852,8 @@ async function stopBackend() {
   /* Clear generate lock if backend died */
   clearLock();
   activeGenerate = null;
+  gpuExternalAlive = false;
+  syncGpuPolling();
   return { ok: true };
 }
 
@@ -1948,6 +1957,8 @@ async function startBackend(depRepairTried) {
       savePidMeta({ pid: 0, port, external: true, startedAt: Date.now() });
     }
     saveConfig({ wantRunning: true });
+    gpuExternalAlive = true;
+    syncGpuPolling();
     return { ok: true, reused: true, port };
   }
 
@@ -2053,8 +2064,18 @@ async function startBackend(depRepairTried) {
   fs.closeSync(outFd);
   child.unref();
   backendProc = child;
+  gpuExternalAlive = false;
+  child.once("exit", () => {
+    if (backendProc === child) backendProc = null;
+    syncGpuPolling();
+  });
+  child.once("close", () => {
+    if (backendProc === child) backendProc = null;
+    syncGpuPolling();
+  });
   savePidMeta({ pid: child.pid, port, startedAt: Date.now(), installDir });
   saveConfig({ wantRunning: true });
+  syncGpuPolling();
   appendConsole("backend spawned pid=" + child.pid);
 
   /* Wait until Gradio responds (model load may take long — wait up to 5 min) */
@@ -3473,8 +3494,9 @@ function openConsoleWindow() {
   consoleWin.on("closed", () => {
     consoleWin = null;
     notifyConsoleChanged(false);
+    syncGpuPolling();
   });
-  startGpuPolling();
+  syncGpuPolling();
   notifyConsoleChanged(true);
   return { ok: true, open: true };
 }
@@ -3585,12 +3607,13 @@ function registerYueIpc(opts) {
   ensureUiRuntime();
   refreshStaleLock();
   validatePackManifest();
-  startGpuPolling();
 
   // Re-attach to existing backend on startup
   (async () => {
     const port = backendPort();
     if (await probeGradio(port)) {
+      gpuExternalAlive = true;
+      syncGpuPolling();
       appendConsole("discovered running gradio on :" + port);
     }
   })();

@@ -242,7 +242,7 @@
     '{"overall":0.85,"identity":0.9,"hands":0.8,"promptMatch":0.88,"camera":0.85,"flicker":0.9,"textArtifact":false,"issues":["发现的问题简述"],"pass":true,"suggestion":"改进建议"}';
 
   const COPILOT_PROMPT_DEFAULT =
-    "你是 MTNode 导演台协作助手。请根据当前项目上下文回答导演需求，提出清晰可执行建议或提示词优化。";
+    "你是 MTNode 导演台协作助手。请根据当前项目上下文回答导演需求，提出清晰可执行建议或提示词优化。重要层级规则：1 个章节（Chapter）= 1 条完整独立的成片视频（如短剧 1 集，或单片正片/MV），独占 1 条 6 轨剪辑时间轴；切勿把单条视频内部的幕次/场景（如第一幕/第二幕、Act 1/2、开场/高潮）拆成多个章节，应放在同一章节的 shots 中并用 shot.sceneTag 标注幕次。";
 
   const TARGET_ADAPT_PROMPT_DEFAULT =
     "你是资深 AIGC 影视与音频提示词总监。请把给定的【结构化设定/片段与分镜拆解】精确改写为面向指定目标平台或模型的定制化提示词。\n" +
@@ -337,7 +337,7 @@
           `实体类型：${(C().ASSET_KINDS.find((k) => k.id === ent.kind) || {}).label || ent.kind || "素材"} @${ent.handle || ent.name}`,
           `名称：${ent.name || ""}`,
         ];
-    const usr = `${head.join("\n")}\n\n${body.join("\n")}\n\n${subShotLines ? `【分镜拆解】\n${subShotLines}\n\n` : isShot && ent.storyDesc ? `【片段描述】\n${ent.storyDesc}\n\n` : ""}【结构化补充】\n${specLines || ent.appearancePrompt || ent.promptText || "（暂未填写细项）"}\n\n请按品牌「${tgt.label || tgt.targetId}」的语法风格输出可直接用于生成的提示词正文（自动融合全局画风与铁律）：`;
+    const usr = `${head.join("\n")}\n\n${body.join("\n")}\n\n${subShotLines ? `【分镜拆解】\n${subShotLines}\n\n` : isShot && ent.storyDesc ? `【片段描述】\n${ent.storyDesc}\n\n` : ""}【结构化补充】\n${specLines || ent.appearancePrompt || ent.promptText || "（暂未填写细项）"}\n\n引用规范：视频参考素材按 @handle 或 @图N/@视频N/@音频N 明确说明参考对象与边界，严禁输出本地文件路径、推荐落盘路径或冗余资产设定说明。\n\n请按品牌「${tgt.label || tgt.targetId}」的语法风格输出可直接用于生成的提示词正文：`;
     const r = await callTextLlm(sys, usr);
     if (!r || !r.ok) return { ok: false, error: (r && r.error) || "本地 AI 生成提示词失败" };
     return { ok: true, prompt: String(r.text || "").trim(), targetId: tgt.targetId, label: tgt.label, model: r.model };
@@ -1383,7 +1383,7 @@
       : "auto";
     const negPrompt = String(vn.negativePrompt || (compiled && compiled.negative) || (activeTarget && activeTarget.negativePrompt) || (shot && shot.negativePrompt) || "").trim();
     const virtualNode = {
-      id: "dir_vid_" + (shot && shot.id ? shot.id : "s") + "_" + Date.now().toString(36),
+      id: "dir_vid_" + (shot && shot.id ? shot.id : "s") + "_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 6),
       kind: "proc_video",
       providerId: vn.providerId || "",
       model: vn.model || "",
@@ -1429,9 +1429,10 @@
           };
     const firstFrame = (compiled && compiled.firstFrame) || (shot && shot.continuity && shot.continuity.startFramePath) || "";
     const lastFrame = (compiled && compiled.lastFrame) || (shot && shot.continuity && shot.continuity.endFramePath) || "";
+    const isVirtualMediaUri = (p) => /^aligned:\/\//i.test(String(p || "").trim());
     const refImgs = (compiled && compiled.refImages) || [];
     const refVids = (compiled && compiled.refVideos) || [];
-    const refAuds = (compiled && compiled.refAudios) || [];
+    const refAuds = ((compiled && compiled.refAudios) || []).filter((p) => p && !isVirtualMediaUri(p));
     if (videoOpts.mediaMode === "first_last") {
       videoOpts.firstFrameUrl = firstFrame || refImgs[0] || "";
       videoOpts.lastFrameUrl = lastFrame || "";
@@ -1439,18 +1440,125 @@
     return { virtualNode, videoOpts, firstFrame, lastFrame, refImgs, refVids, refAuds, vn };
   }
 
-  async function generateShotVideoUnified({ work, chapter, shot, compiled, onProgress }) {
+  async function prepareAlignedAudioRef(work, chapter, shot) {
+    const a = api();
+    const core = C();
+    if (!core || typeof core.resolveShotAlignedAudio !== "function") {
+      return { ok: false, error: "导演台核心缺少 resolveShotAlignedAudio" };
+    }
+    const vn = (shot && shot.videoNode) || {};
+    const resolved = core.resolveShotAlignedAudio(chapter, shot, {
+      trackIds: Array.isArray(vn.alignedAudioTrackIds) ? vn.alignedAudioTrackIds : [],
+    });
+    if (!resolved || !Array.isArray(resolved.items) || !resolved.items.length) {
+      return { ok: true, hasAudio: false, path: "", durationSec: resolved ? resolved.shotDurationSec : 0, resolved };
+    }
+    if (!a.directorExtractAlignedAudio) {
+      return { ok: false, error: "主进程对轨音频截取接口未就绪", resolved };
+    }
+    const r = await safeCall(() =>
+      a.directorExtractAlignedAudio({
+        workId: (work && work.id) || "",
+        shotId: (shot && shot.id) || "",
+        shotCode: (shot && shot.code) || "",
+        shotDurationSec: resolved.shotDurationSec,
+        items: resolved.items,
+        signature: resolved.signature,
+      }),
+    );
+    if (!r || !r.ok || !r.path) {
+      return {
+        ok: false,
+        error: (r && r.error) || "对轨音频截取失败",
+        code: r && r.code,
+        resolved,
+      };
+    }
+    return {
+      ok: true,
+      hasAudio: true,
+      path: r.path,
+      durationSec: r.durationSec || resolved.shotDurationSec,
+      cached: !!r.cached,
+      resolved,
+    };
+  }
+
+  const RESUME_SUPPORTED_VIDEO_TYPES = new Set([
+    "video_happywan",
+    "video_bailian_mcp",
+    "video_kling_mcp",
+    "video_libtv_mcp",
+    "video_runninghub_mcp",
+    "video_vidu_mcp",
+    "video_jimeng_mcp",
+    "video_tapnow_mcp",
+    "video_updream_mcp",
+  ]);
+
+  function isResumeSupportedProviderType(pType) {
+    return RESUME_SUPPORTED_VIDEO_TYPES.has(String(pType || "").trim().toLowerCase());
+  }
+
+  async function listCloudVideoTasks(provider, opts) {
+    const a = api();
+    if (!a || typeof a.videoListTasks !== "function") {
+      return { ok: false, error: "主进程视频任务列表接口未就绪" };
+    }
+    if (!provider || !isResumeSupportedProviderType(provider.type)) {
+      return { ok: false, error: "当前服务商暂不支持断点续联（支持 HappyWan / 百炼 MCP / 可灵 / LibTV / RunningHub / Vidu / 即梦 / TapNow / Updream）" };
+    }
+    const o = opts && typeof opts === "object" ? opts : {};
+    const r = await safeCall(() =>
+      a.videoListTasks({
+        provider,
+        pageNo: Number(o.pageNo) || 1,
+        pageSize: Number(o.pageSize) || 20,
+      }),
+    );
+    return r || { ok: false, error: "读取云端任务列表失败" };
+  }
+
+  async function generateShotVideoUnified({ work, chapter, shot, compiled, onProgress, onTaskId, resumeTaskId, takeHint }) {
     const a = api();
     const prog = typeof onProgress === "function" ? onProgress : () => {};
+    const notifyTaskId = typeof onTaskId === "function" ? onTaskId : () => {};
+    const resumeId = String(resumeTaskId || "").trim();
     const { virtualNode, videoOpts, firstFrame, lastFrame, refImgs, refVids, refAuds, vn } = buildShotVideoRequest(shot, work, chapter, compiled);
     const canvasId = (typeof S !== "undefined" && S && S.wf && S.wf.id) || "";
-    const useCloudReal = !!(
+    const useCloudReal = !resumeId && !!(
       (vn.engineType === "cloud_compute" || vn.useCloudCompute) &&
       window.MTNodeCompute &&
       typeof window.MTNodeCompute.runNodeWithCloud === "function"
     );
 
-    if (vn.engineType === "local_h3" || useCloudReal) {
+    const isVirtualMediaUri = (p) => /^aligned:\/\//i.test(String(p || "").trim());
+    let activeCompiled = compiled;
+    let mergedRefAudios = (Array.isArray(refAuds) ? refAuds : []).filter((p) => p && !isVirtualMediaUri(p));
+    let alignedAudioPath = "";
+    if (!resumeId && vn.useAlignedAudioRef) {
+      prog("正在截取并混音对轨音频参考…", 8);
+      const prep = await prepareAlignedAudioRef(work, chapter, shot);
+      if (!prep || !prep.ok) {
+        return { ok: false, error: (prep && prep.error) || "对轨音频参考准备失败" };
+      }
+      if (prep.hasAudio && prep.path) {
+        alignedAudioPath = prep.path;
+        // 重编一次以确保 @音频1 严格对应对轨音频，其他参考音频顺延编号，并剔除任何虚拟 aligned:// 占位
+        activeCompiled = C().compileShotPrompt(shot, work, chapter, shot.promptFormat, { alignedAudioPath });
+        mergedRefAudios = [
+          prep.path,
+          ...((activeCompiled && Array.isArray(activeCompiled.refAudios) ? activeCompiled.refAudios : mergedRefAudios))
+            .filter((p) => p && p !== prep.path && !isVirtualMediaUri(p)),
+        ];
+      } else {
+        activeCompiled = C().compileShotPrompt(shot, work, chapter, shot.promptFormat, { alignedAudioPath: "", includeAlignedAudio: false });
+        mergedRefAudios = (activeCompiled && Array.isArray(activeCompiled.refAudios) ? activeCompiled.refAudios : mergedRefAudios)
+          .filter((p) => p && !isVirtualMediaUri(p));
+      }
+    }
+
+    if (!resumeId && (vn.engineType === "local_h3" || useCloudReal)) {
       if (!useCloudReal && !a.h3Generate) return { ok: false, error: "本地 MiniMax H3 插件未就绪" };
       const h3Mode = vn.h3Mode === "r2v" ? "r2v" : firstFrame || lastFrame ? "fl2va" : "r2v";
       const params = {
@@ -1458,12 +1566,12 @@
         customWorkflowId: String(vn.customWorkflowId || ""),
         canvasWorkflowId: canvasId,
         mode: h3Mode,
-        prompt: compiled.prompt,
+        prompt: activeCompiled.prompt,
         firstImage: h3Mode === "fl2va" ? firstFrame || refImgs[0] || "" : "",
         lastImage: h3Mode === "fl2va" ? lastFrame || "" : "",
         refImages: h3Mode === "r2v" ? refImgs.slice(0, 9) : [],
         refVideos: h3Mode === "r2v" ? refVids.slice(0, 3) : [],
-        refAudios: h3Mode === "r2v" ? refAuds.slice(0, 3) : [],
+        refAudios: h3Mode === "r2v" ? mergedRefAudios.slice(0, 3) : [],
         duration: Math.min(45, Math.max(2, Number(vn.duration || shot.durationSec) || 5)),
         fps: Number(vn.fps) || (work && work.look && work.look.fps) || 24,
         ratio: vn.ratio || (work.look && work.look.aspectRatio) || "16:9",
@@ -1480,7 +1588,7 @@
           })
         : await a.h3Generate(params);
       if (!r || !r.ok) return { ok: false, error: (r && (r.message || r.error)) || "H3 视频生成失败" };
-      return { ok: true, kind: "video", path: r.path || "", durationSec: r.durationSec || params.duration, nodeId: virtualNode.id, model: useCloudReal ? "云算力 · MiniMax H3" : "本地 · MiniMax H3" };
+      return { ok: true, kind: "video", path: r.path || "", durationSec: r.durationSec || params.duration, nodeId: virtualNode.id, alignedAudioPath, model: useCloudReal ? "云算力 · MiniMax H3" : "本地 · MiniMax H3" };
     }
 
     const cfg = (typeof S !== "undefined" && S && S.config) || {};
@@ -1491,24 +1599,74 @@
       provs.find((p) => p && String(p.type || "").toLowerCase().startsWith("video_") && provHasCred(p) && !(typeof providerDisabled === "function" && providerDisabled(p)));
     if (!prov) return { ok: false, error: "未找到可用视频服务商（请先在分镜配置或设置中添加视频 API）" };
     const model = vn.model || (Array.isArray(prov.models) && prov.models[0]) || prov.defaultModel || "";
-    const images = videoOpts.mediaMode === "first_last" ? [videoOpts.firstFrameUrl, videoOpts.lastFrameUrl].filter(Boolean) : refImgs.slice(0, 9);
-    prog(`正在提交至视频节点 ${prov.name} / ${model}…`, 18);
-    const r = await a.apiCall({
-      provider: prov,
-      kind: "video",
-      model,
-      prompt: compiled.prompt,
-      texts: [],
-      images,
-      videos: videoOpts.mediaMode === "first_last" ? [] : refVids.slice(0, 3),
-      audios: videoOpts.mediaMode === "first_last" ? [] : refAuds.slice(0, 3),
-      refImage: images[0] || "",
-      wfId: canvasId || "default",
-      nodeId: virtualNode.id,
-      outName: `${shot.code}_${Date.now().toString(36)}`,
-      videoOpts,
-    });
-    if (!r || !r.ok) return { ok: false, error: (r && r.error) || "云端视频节点生成失败" };
+    const pTypeLow = String(prov.type || "").toLowerCase();
+    const isHappyWanProv = pTypeLow === "video_happywan" || pTypeLow === "video_bailian_mcp";
+    const isMagi2Prov = pTypeLow === "video_magi2";
+    const maxImgs = isHappyWanProv ? 50 : isMagi2Prov ? 20 : 12;
+    const maxVids = isHappyWanProv ? 10 : isMagi2Prov ? 5 : 3;
+    const maxAuds = isHappyWanProv ? 10 : isMagi2Prov ? 5 : 3;
+    const images = resumeId
+      ? []
+      : (videoOpts.mediaMode === "first_last" ? [videoOpts.firstFrameUrl, videoOpts.lastFrameUrl].filter(Boolean) : refImgs.slice(0, maxImgs));
+
+    let capturedTaskId = resumeId;
+    if (resumeId) {
+      notifyTaskId(resumeId);
+      prog(`断点续联 · 接着轮询 ${resumeId}`, 15, { taskId: resumeId, stage: "poll" });
+    } else {
+      prog(`正在提交至视频节点 ${prov.name} / ${model}…`, 18);
+    }
+
+    let offProgress = null;
+    if (typeof a.onVideoProgress === "function") {
+      offProgress = a.onVideoProgress((d) => {
+        if (!d || String(d.nodeId || "") !== String(virtualNode.id)) return;
+        if (d.taskId) {
+          const tid = String(d.taskId).trim();
+          if (tid && tid !== capturedTaskId) {
+            capturedTaskId = tid;
+          }
+          if (tid) notifyTaskId(tid);
+        }
+        const msg = d.message || (d.stage === "download" ? "正在下载视频产物…" : d.stage === "upload" ? "上传参考素材…" : "正在生成中…");
+        const pct = d.stage === "download" ? 90 : d.stage === "upload" ? 15 : 50;
+        prog(msg, pct, d);
+      });
+    }
+
+    let r = null;
+    try {
+      r = await a.apiCall({
+        provider: prov,
+        kind: "video",
+        model,
+        prompt: resumeId ? "" : activeCompiled.prompt,
+        texts: [],
+        images,
+        videos: resumeId || videoOpts.mediaMode === "first_last" ? [] : refVids.slice(0, maxVids),
+        audios: resumeId || (videoOpts.mediaMode === "first_last" && !vn.useAlignedAudioRef) ? [] : mergedRefAudios.slice(0, maxAuds),
+        refImage: images[0] || "",
+        wfId: canvasId || "default",
+        nodeId: virtualNode.id,
+        outName: `${shot.code}${takeHint ? `_t${String(takeHint).replace(/[^a-z0-9_-]/gi, "")}` : ""}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
+        videoOpts,
+        resumeTaskId: resumeId || undefined,
+      });
+    } catch (err) {
+      const errTid = (err && err.taskId) ? String(err.taskId).trim() : capturedTaskId;
+      if (errTid) notifyTaskId(errTid);
+      return { ok: false, error: (err && err.message) || String(err), taskId: errTid || "" };
+    } finally {
+      if (typeof offProgress === "function") {
+        try { offProgress(); } catch (_) {}
+      }
+    }
+
+    const finalTaskId = String((r && r.taskId) || capturedTaskId || resumeId || "").trim();
+    if (finalTaskId) notifyTaskId(finalTaskId);
+    if (!r || !r.ok) {
+      return { ok: false, error: (r && r.error) || "云端视频节点生成失败", taskId: finalTaskId };
+    }
     return {
       ok: true,
       kind: "video",
@@ -1517,6 +1675,9 @@
       durationSec: r.duration || videoOpts.duration,
       lastFramePath: r.lastFramePath || "",
       nodeId: virtualNode.id,
+      alignedAudioPath,
+      taskId: finalTaskId,
+      resumed: !!resumeId,
       model: `${prov.name} · ${model}`,
     };
   }
@@ -1604,15 +1765,110 @@
     return { ok: true, wfId, name: wfData.name, nodeCount: nodes.length };
   }
 
-  async function runSingleVideoPost({ kind, sourcePath, options, onProgress }) {
+  /* ── 导演台后台任务登记表（挂载至左下角运行队列 window.MTNodeDirectorRuns）── */
+  const DIR_RUNS = typeof window !== "undefined"
+    ? (window.MTNodeDirectorRuns = window.MTNodeDirectorRuns || { rows: new Map() })
+    : { rows: new Map() };
+  let _lastRunQueuePokeAt = 0;
+  let _runQueuePokeTimer = null;
+
+  function pokeRunQueue(immediate) {
+    if (typeof window === "undefined" || typeof window.updateRunQueuePanel !== "function") return;
+    if (immediate) {
+      if (_runQueuePokeTimer) {
+        clearTimeout(_runQueuePokeTimer);
+        _runQueuePokeTimer = null;
+      }
+      _lastRunQueuePokeAt = Date.now();
+      try { window.updateRunQueuePanel(); } catch (_) {}
+      return;
+    }
+    const now = Date.now();
+    const wait = 250 - (now - _lastRunQueuePokeAt);
+    if (wait <= 0) {
+      _lastRunQueuePokeAt = now;
+      try { window.updateRunQueuePanel(); } catch (_) {}
+      return;
+    }
+    if (_runQueuePokeTimer) return;
+    _runQueuePokeTimer = setTimeout(() => {
+      _runQueuePokeTimer = null;
+      _lastRunQueuePokeAt = Date.now();
+      try { window.updateRunQueuePanel(); } catch (_) {}
+    }, wait);
+  }
+
+  function beginDirectorRun(opts) {
+    const o = opts && typeof opts === "object" ? opts : {};
+    const key = String(o.key || ("dr" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6)));
+    const row = {
+      key,
+      title: String(o.title || "视频后处理"),
+      kindLabel: String(o.kindLabel || "视频超分"),
+      sub: String(o.sub || "导演台"),
+      stateText: String(o.stateText || "准备中…"),
+      pct: Number.isFinite(Number(o.pct)) ? Number(o.pct) : 0,
+      modelName: String(o.modelName || ""),
+      useCloud: !!o.useCloud,
+      startedAt: Date.now(),
+      _aborted: false,
+      activeNodeId: String(o.activeNodeId || ""),
+      activeVirtualNode: o.activeVirtualNode || null,
+      stop: typeof o.stop === "function" ? o.stop : null,
+      onJump: typeof o.onJump === "function" ? o.onJump : null,
+    };
+    DIR_RUNS.rows.set(key, row);
+    pokeRunQueue(true);
+    return key;
+  }
+
+  function updateDirectorRun(key, patch) {
+    const row = DIR_RUNS.rows.get(String(key || ""));
+    if (!row || !patch || typeof patch !== "object") return false;
+    if (patch.title !== undefined) row.title = String(patch.title);
+    if (patch.kindLabel !== undefined) row.kindLabel = String(patch.kindLabel);
+    if (patch.sub !== undefined) row.sub = String(patch.sub);
+    if (patch.stateText !== undefined) row.stateText = String(patch.stateText);
+    if (patch.pct !== undefined && Number.isFinite(Number(patch.pct))) row.pct = Number(patch.pct);
+    if (patch.activeNodeId !== undefined) row.activeNodeId = String(patch.activeNodeId || "");
+    if (patch.activeVirtualNode !== undefined) row.activeVirtualNode = patch.activeVirtualNode || null;
+    if (patch.stop !== undefined) row.stop = typeof patch.stop === "function" ? patch.stop : null;
+    pokeRunQueue(false);
+    return true;
+  }
+
+  function endDirectorRun(key, opts) {
+    const k = String(key || "");
+    const row = DIR_RUNS.rows.get(k);
+    if (!row) return false;
+    if (opts && opts.aborted) row._aborted = true;
+    DIR_RUNS.rows.delete(k);
+    pokeRunQueue(true);
+    return true;
+  }
+
+  function cancelActivePostNode(nodeId, virtualNode, useCloud) {
+    if (virtualNode && typeof virtualNode === "object") virtualNode._aborted = true;
+    if (useCloud && typeof window !== "undefined" && window.MTNodeCompute && typeof window.MTNodeCompute.cancelCloudNodeJob === "function") {
+      try { window.MTNodeCompute.cancelCloudNodeJob(virtualNode || nodeId); } catch (_) {}
+      return;
+    }
+    const a = api();
+    if (nodeId && a && typeof a.h3CancelGenerate === "function") {
+      try { a.h3CancelGenerate(String(nodeId)); } catch (_) {}
+    }
+  }
+
+  async function runSingleVideoPost({ kind, sourcePath, options, onProgress, signal, onActiveChange }) {
     const o = options && typeof options === "object" ? options : {};
     const a = api();
     const isInterp = kind === "interp";
     const postModelId = isInterp ? "video-interp-local" : "video-upscale-local";
     const virtualNode = {
-      id: "dir_post_" + (isInterp ? "interp" : "upscale") + "_" + Date.now().toString(36),
+      id: "dir_post_" + (isInterp ? "interp" : "upscale") + "_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 5),
       kind: isInterp ? "video_interp" : "video_upscale",
       computeTarget: o.useCloud ? "cloud" : "local",
+      _aborted: false,
     };
     const hasCloud = !!(window.MTNodeCompute && typeof window.MTNodeCompute.runNodeWithCloud === "function");
     const useCloud = o.useCloud !== undefined
@@ -1621,6 +1877,9 @@
     if (!useCloud && !a.h3PostProcess) {
       return { ok: false, error: "本地 H3 视频后处理插件未就绪（可勾选「后处理走云算力」调用共享算力）" };
     }
+    if (signal && signal.aborted) {
+      return { ok: false, cancelled: true, error: "已取消" };
+    }
     let meta = { width: 0, height: 0, fps: 24, duration: 0 };
     if (typeof probeVideoSourceMeta === "function") {
       try { meta = Object.assign(meta, await probeVideoSourceMeta(sourcePath)); } catch (_) {}
@@ -1628,6 +1887,10 @@
     const upscaleModel = String(
       o.upscaleModel || (typeof videoUpscaleModelValue === "function" ? videoUpscaleModelValue("") : "RealESRGAN_x2plus.pth"),
     );
+    const shortModelName = isInterp
+      ? `RIFE ${Math.max(2, Math.min(4, Number(o.multiplier) || 2))}x`
+      : upscaleModel.replace(/\.pth$/i, "");
+    const fileBase = String(sourcePath || "").split(/[\\/]/).pop() || "";
     const params = {
       nodeId: virtualNode.id,
       kind: isInterp ? "interp" : "upscale",
@@ -1660,24 +1923,114 @@
         lowVram: o.lowVram !== false,
       },
     };
-    const prog = typeof onProgress === "function" ? onProgress : () => {};
-    prog(useCloud ? `正在提交云端${isInterp ? "补帧" : "超分"}…` : `正在本地${isInterp ? "补帧" : "超分"}…`, 15);
-    const r = useCloud
-      ? await window.MTNodeCompute.runNodeWithCloud(postModelId, virtualNode, params, (ev) => {
-          if (ev) prog(ev.message || ev.stage || (isInterp ? "云端补帧中…" : "云端超分中…"), Number(ev.pct) || 50);
-        })
-      : await a.h3PostProcess(params);
-    if (!r || !r.ok) {
-      return { ok: false, error: (r && (r.message || r.error)) || `${isInterp ? "补帧" : "超分"}失败` };
+
+    let cancelled = false;
+    const cancelThis = () => {
+      if (cancelled) return;
+      cancelled = true;
+      cancelActivePostNode(virtualNode.id, virtualNode, useCloud);
+    };
+    let signalOff = null;
+    if (signal) {
+      if (typeof signal.onAbort === "function") {
+        signalOff = signal.onAbort(cancelThis);
+      } else if (typeof signal.addEventListener === "function") {
+        signal.addEventListener("abort", cancelThis, { once: true });
+        signalOff = () => {
+          try { signal.removeEventListener("abort", cancelThis); } catch (_) {}
+        };
+      }
     }
-    const outPath = String(r.path || (Array.isArray(r.paths) && r.paths[0]) || "");
-    if (!outPath) return { ok: false, error: "后处理完成但未返回输出文件路径" };
-    return { ok: true, path: outPath, useCloud, kind: params.kind, params };
+
+    const shouldRegister = o.registerRunQueue !== false;
+    let runKey = "";
+    const emitProg = (msg, pct) => {
+      const m = String(msg || (isInterp ? "补帧中…" : "超分中…"));
+      const pVal = Number.isFinite(Number(pct)) ? Math.max(0, Math.min(100, Math.round(Number(pct)))) : null;
+      if (runKey) {
+        updateDirectorRun(runKey, {
+          stateText: `${shortModelName} · ${m}${pVal !== null ? ` (${pVal}%)` : ""}`,
+          pct: pVal !== null ? pVal : undefined,
+        });
+      }
+      if (typeof onProgress === "function") {
+        try { onProgress(m, pVal !== null ? pVal : 50); } catch (_) {}
+      }
+    };
+
+    if (shouldRegister) {
+      runKey = beginDirectorRun({
+        title: String(o.runTitle || ((isInterp ? "视频补帧" : "视频超分") + (fileBase ? ` · ${fileBase}` : ""))),
+        kindLabel: (useCloud ? "☁ " : "") + (isInterp ? "视频补帧" : "视频超分"),
+        sub: String(o.runSub || "导演台"),
+        stateText: `${shortModelName} · ${useCloud ? "正在提交云端…" : "正在启动后端…"}`,
+        pct: 5,
+        modelName: shortModelName,
+        useCloud,
+        activeNodeId: virtualNode.id,
+        activeVirtualNode: virtualNode,
+        stop: cancelThis,
+      });
+    }
+
+    if (typeof onActiveChange === "function") {
+      try {
+        onActiveChange({ nodeId: virtualNode.id, virtualNode, useCloud, modelName: shortModelName, cancel: cancelThis });
+      } catch (_) {}
+    }
+
+    let unsubH3 = null;
+    if (!useCloud && typeof a.onH3Progress === "function") {
+      try {
+        unsubH3 = a.onH3Progress((data) => {
+          if (!data || data.phase !== "post" || data.nodeId !== virtualNode.id) return;
+          if (data.cancelled) {
+            cancelled = true;
+            emitProg("已取消", 0);
+            return;
+          }
+          emitProg(data.message || (isInterp ? "补帧中…" : "超分中…"), data.pct);
+        });
+      } catch (_) {}
+    }
+
+    try {
+      emitProg(useCloud ? `正在提交云端${isInterp ? "补帧" : "超分"}…` : `正在本地${isInterp ? "补帧" : "超分"}…`, 5);
+      const r = useCloud
+        ? await window.MTNodeCompute.runNodeWithCloud(postModelId, virtualNode, params, (ev) => {
+            if (ev) emitProg(ev.message || ev.stage || (isInterp ? "云端补帧中…" : "云端超分中…"), Number(ev.pct) || 50);
+          })
+        : await a.h3PostProcess(params);
+      if (cancelled || virtualNode._aborted || (r && (r.cancelled || r.error === "cancelled" || r.error === "stopped"))) {
+        cancelled = true;
+        return { ok: false, cancelled: true, error: "已取消" };
+      }
+      if (!r || !r.ok) {
+        return { ok: false, error: (r && (r.message || r.error)) || `${isInterp ? "补帧" : "超分"}失败` };
+      }
+      const outPath = String(r.path || (Array.isArray(r.paths) && r.paths[0]) || "");
+      if (!outPath) return { ok: false, error: "后处理完成但未返回输出文件路径" };
+      return { ok: true, path: outPath, useCloud, kind: params.kind, params, sourceMeta: meta, modelName: shortModelName };
+    } finally {
+      if (typeof unsubH3 === "function") {
+        try { unsubH3(); } catch (_) {}
+      }
+      if (typeof signalOff === "function") {
+        try { signalOff(); } catch (_) {}
+      }
+      if (typeof onActiveChange === "function") {
+        try { onActiveChange(null); } catch (_) {}
+      }
+      if (runKey) {
+        endDirectorRun(runKey, { aborted: cancelled });
+      }
+    }
   }
 
   async function runTakePostProcess({ project, shot, take, opKind, options, onProgress }) {
     const src = String((take && take.path) || "").trim();
     if (!src) return { ok: false, error: "源 Take 缺少视频文件路径" };
+    const shotLabel = (shot && (shot.code || shot.title)) || "";
     const o = Object.assign(
       {
         scale: (shot && shot.postProcess && shot.postProcess.upscaleScale) || 2,
@@ -1687,14 +2040,25 @@
         useCloud: !!(shot && shot.postProcess && shot.postProcess.useCloudCompute),
         fps: (project && project.look && project.look.fps) || 24,
         durationSec: (take && take.durationSec) || (shot && shot.durationSec) || 0,
+        runSub: "导演台 · 候选 Takes",
       },
       options || {},
     );
     const mode = String(opKind || "upscale_and_interp");
     if (mode === "upscale_and_interp") {
-      const r1 = await runSingleVideoPost({ kind: "upscale", sourcePath: src, options: o, onProgress });
+      const r1 = await runSingleVideoPost({
+        kind: "upscale",
+        sourcePath: src,
+        options: Object.assign({}, o, { runTitle: `视频超分${shotLabel ? ` · ${shotLabel}` : ""} (1/2)` }),
+        onProgress,
+      });
       if (!r1.ok) return r1;
-      const r2 = await runSingleVideoPost({ kind: "interp", sourcePath: r1.path, options: o, onProgress });
+      const r2 = await runSingleVideoPost({
+        kind: "interp",
+        sourcePath: r1.path,
+        options: Object.assign({}, o, { runTitle: `视频补帧${shotLabel ? ` · ${shotLabel}` : ""} (2/2)` }),
+        onProgress,
+      });
       if (!r2.ok) return r2;
       return {
         ok: true,
@@ -1707,7 +2071,12 @@
       };
     }
     if (mode === "interp") {
-      const r = await runSingleVideoPost({ kind: "interp", sourcePath: src, options: o, onProgress });
+      const r = await runSingleVideoPost({
+        kind: "interp",
+        sourcePath: src,
+        options: Object.assign({}, o, { runTitle: `视频补帧${shotLabel ? ` · ${shotLabel}` : ""}` }),
+        onProgress,
+      });
       if (!r.ok) return r;
       return {
         ok: true,
@@ -1718,7 +2087,12 @@
         meta: { opKind: mode, multiplier: o.multiplier },
       };
     }
-    const r = await runSingleVideoPost({ kind: "upscale", sourcePath: src, options: o, onProgress });
+    const r = await runSingleVideoPost({
+      kind: "upscale",
+      sourcePath: src,
+      options: Object.assign({}, o, { runTitle: `视频超分${shotLabel ? ` · ${shotLabel}` : ""}` }),
+      onProgress,
+    });
     if (!r.ok) return r;
     return {
       ok: true,
@@ -1744,13 +2118,21 @@
     };
   }
 
-  async function sunoListLibrary({ query, mode } = {}) {
+  async function sunoListLibrary({ query, mode, limit, cursor } = {}) {
     const a = api();
     if (!a.sunoMcpLibrary) return { ok: false, error: "Suno 曲库接口不可用", tracks: [] };
-    return await a.sunoMcpLibrary({ query: String(query || ""), mode: String(mode || "recent") });
+    const q = String(query || "");
+    const payload = {
+      query: q,
+      mode: String(mode || (q ? "search" : "incremental")),
+    };
+    const lim = Number(limit);
+    if (Number.isFinite(lim) && lim > 0) payload.limit = lim;
+    if (cursor) payload.cursor = String(cursor);
+    return await a.sunoMcpLibrary(payload);
   }
 
-  async function sunoAdoptCandidate({ projectId, track, format } = {}) {
+  async function sunoAdoptCandidate({ projectId, track, format, confirm } = {}) {
     const a = api();
     if (!a.sunoMcpDownload || !track) return { ok: false, error: "Suno 下载接口不可用或缺少曲目信息" };
     const wfId = (typeof S !== "undefined" && S && S.wf && S.wf.id) || String(projectId || "director");
@@ -1763,7 +2145,7 @@
       audioUrl: track.audioUrl || track.streamUrl || "",
       title: track.title || "suno-track",
       format: fmt,
-      confirm: true,
+      confirm: confirm === undefined ? true : !!confirm,
     });
   }
 
@@ -1804,6 +2186,9 @@
     sunoExtendTrack,
     listH3Workflows,
     buildShotVideoRequest,
+    prepareAlignedAudioRef,
+    isResumeSupportedProviderType,
+    listCloudVideoTasks,
     generateShotVideoUnified,
     directorBreakdownScriptWithAi,
     polishShotPromptWithAi,
@@ -1816,7 +2201,12 @@
     generateBgmAudio,
     generateAssetAudio,
     runUpscale,
+    runSingleVideoPost,
     runTakePostProcess,
+    beginDirectorRun,
+    updateDirectorRun,
+    endDirectorRun,
+    cancelActivePostNode,
     runLipsync,
     syncAssetToMtLibrary,
     importFromMtLibrary,

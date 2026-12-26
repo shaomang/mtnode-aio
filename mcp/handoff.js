@@ -76,6 +76,8 @@ function createHandoffManager({
         canvas: String(o.params.canvas || "").trim(),
         sessionId: String(o.params.sessionId || "").trim(),
         title: String(o.params.title || "").trim(),
+        ...(String(o.params.provider || "").trim() ? { provider: String(o.params.provider).trim() } : {}),
+        ...(String(o.params.model || "").trim() ? { model: String(o.params.model).trim() } : {}),
       },
       Object.assign({}, metaR, { timeoutMs: toolTimeoutMs }),
     );

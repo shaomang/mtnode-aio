@@ -311,9 +311,9 @@ function waveToggle(el) {
   const eng = waveEngineEnsure();
   if (!st) return;
   if (st.playing && st.own === el && !eng.paused) {
-    try {
-      eng.pause();
-    } catch (_) {}
+    if (st.dockPreview) waveDockWantPlay = false;
+    st.pendingPlay = false;
+    wavePauseEngineIntentional(eng);
     waveSetPlaying(el, false);
     return;
   }
@@ -327,6 +327,71 @@ function waveToggle(el) {
 let waveEngineEl = null;
 /* 当前借用引擎的那只外壳（互斥唯一真源：换一只就换这个引用，别处一律以它判定） */
 let waveEngineOwner = null;
+/* 底栏播报槽保活意图：区分「用户/代码显式暂停」与「窗口失焦/隐藏触发的非预期 pause」 */
+let waveDockWantPlay = false;
+let waveEnginePauseExpected = false;
+let waveBlurGuardUntil = 0;
+let waveBlurResumeCount = 0;
+let waveBlurKeepAliveBound = false;
+
+function wavePauseEngineIntentional(eng) {
+  if (!eng) return;
+  waveEnginePauseExpected = true;
+  try {
+    if (!eng.paused) eng.pause();
+  } catch (_) {}
+  if (typeof queueMicrotask === "function") {
+    queueMicrotask(() => {
+      waveEnginePauseExpected = false;
+    });
+  } else {
+    waveEnginePauseExpected = false;
+  }
+}
+
+function waveAttachBlurKeepAlive() {
+  if (waveBlurKeepAliveBound) return;
+  waveBlurKeepAliveBound = true;
+  const guardResume = () => {
+    const host = waveEngineHostEl();
+    if (!host) return;
+    const st = wavePreviewState.get(host);
+    if (!st || !st.dockPreview || !waveDockWantPlay) return;
+    const eng = waveEngineEl;
+    if (!eng || eng.ended) return;
+    waveBlurGuardUntil = Date.now() + 800;
+    const tryResume = () => {
+      if (!waveDockWantPlay) return;
+      const h = waveEngineHostEl();
+      if (!h) return;
+      const hst = wavePreviewState.get(h);
+      if (!hst || !hst.dockPreview) return;
+      if (!eng.paused || eng.ended || waveBlurResumeCount >= 3) return;
+      waveBlurResumeCount++;
+      let p = null;
+      try {
+        p = eng.play();
+      } catch (_) {
+        p = null;
+      }
+      if (p && typeof p.then === "function") {
+        p.then(null, () => {});
+      }
+    };
+    if (typeof setTimeout === "function") {
+      setTimeout(tryResume, 0);
+      setTimeout(tryResume, 120);
+    }
+  };
+  if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+    window.addEventListener("blur", guardResume);
+  }
+  if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) guardResume();
+    });
+  }
+}
 
 function waveEngineEnsure() {
   if (waveEngineEl && waveEngineEl.isConnected) return waveEngineEl;
@@ -342,18 +407,20 @@ function waveEngineEnsure() {
     a.addEventListener(ev, () => {
       const host = waveEngineHostEl();
       if (!host) return;
+      const st = wavePreviewState.get(host);
       if (ev === "loadedmetadata") {
-        const st = wavePreviewState.get(host);
         if (st && !st.dur && isFinite(a.duration) && a.duration > 0) st.dur = a.duration;
         waveDraw(host);
+        if (st && st.dockPreview) waveNotifyDock(host);
         return;
       }
       if (ev === "timeupdate") {
         waveDraw(host);
+        if (st && st.dockPreview) waveNotifyDock(host);
         return;
       }
       if (ev === "error") {
-        const st = wavePreviewState.get(host);
+        waveDockWantPlay = false;
         if (st) {
           st.error = "media";
           if (!st.peaks) st.hint = I18n.t("无法播放该音频（本机播放器不支持该格式）");
@@ -361,6 +428,51 @@ function waveEngineEnsure() {
         wavePaintState(host);
         waveDraw(host);
         return;
+      }
+      if (ev === "play") {
+        if (st && st.dockPreview) {
+          waveDockWantPlay = true;
+          waveBlurResumeCount = 0;
+        }
+        waveSetPlaying(host, true);
+        return;
+      }
+      if (ev === "pause") {
+        const isUnfocusedOrHidden =
+          (typeof document !== "undefined" &&
+            (document.hidden === true ||
+              (typeof document.hasFocus === "function" && !document.hasFocus()))) ||
+          Date.now() < waveBlurGuardUntil;
+        if (
+          st &&
+          st.dockPreview &&
+          waveDockWantPlay &&
+          !waveEnginePauseExpected &&
+          !a.ended &&
+          waveBlurResumeCount < 3 &&
+          isUnfocusedOrHidden
+        ) {
+          waveBlurResumeCount++;
+          let p = null;
+          try {
+            p = a.play();
+          } catch (_) {
+            p = null;
+          }
+          if (p && typeof p.then === "function") {
+            p.then(null, () => {
+              waveDockWantPlay = false;
+              waveSetPlaying(host, false);
+            });
+          }
+          return;
+        }
+        waveDockWantPlay = false;
+        waveSetPlaying(host, false);
+        return;
+      }
+      if (ev === "ended") {
+        waveDockWantPlay = false;
       }
       waveSetPlaying(host, ev === "play");
     });
@@ -372,6 +484,7 @@ function waveEngineEnsure() {
     a.muted = false;
   } catch (_) {}
   waveAttachVolOutsideClose();
+  waveAttachBlurKeepAlive();
   return a;
 }
 
@@ -401,7 +514,34 @@ function waveAttachVolOutsideClose() {
   });
 }
 
-/** 当前宿主外壳（没有就 null；外壳暂时不在文档里也算 —— 重绘间隙要能回抛 UI） */
+/* 当前宿主外壳（没有就 null；外壳暂时不在文档里也算 —— 重绘间隙要能回抛 UI） */
+let wavePreviewDockApi = null;
+let waveDockHostEl = null;
+
+function waveNotifyDock(el) {
+  if (!wavePreviewDockApi || typeof wavePreviewDockApi.sync !== "function") return;
+  if (waveEngineOwner && waveDockHostEl && waveEngineOwner === waveDockHostEl && el !== waveDockHostEl) {
+    el = waveDockHostEl;
+  }
+  const st = el ? wavePreviewState.get(el) : null;
+  if (!st || !st.dockPreview) return;
+  const eng = waveEngineEl;
+  const mine = eng && st.own === el;
+  const total = st.dur || (mine && isFinite(eng.duration) ? eng.duration : 0);
+  try {
+    wavePreviewDockApi.sync({
+      active: true,
+      path: st.path || "",
+      bust: st.bust || "",
+      srcUrl: st.srcUrl || "",
+      playing: !!(st.playing && mine && eng && !eng.paused),
+      currentTime: mine ? Number(eng.currentTime) || 0 : 0,
+      duration: total,
+      peaks: st.peaks || null,
+    });
+  } catch (_) {}
+}
+
 function waveEngineHostEl() {
   const el = waveEngineOwner;
   if (!el) return null;
@@ -431,9 +571,10 @@ function waveEngineSetSource(el, url) {
     return;
   }
   if (!eng.paused) {
-    try {
-      eng.pause();
-    } catch (_) {}
+    if (!el || !(wavePreviewState.get(el) && wavePreviewState.get(el).dockPreview)) {
+      waveDockWantPlay = false;
+    }
+    wavePauseEngineIntentional(eng);
   }
   const prevHost = waveEngineOwner;
   waveEngineRelease();
@@ -451,12 +592,18 @@ function waveEngineSetSource(el, url) {
 /* 借用登记：同一时刻只有一只外壳持有引擎的 UI（互斥） */
 function waveEngineClaim(el) {
   const prev = waveEngineOwner;
+  const st = wavePreviewState.get(el);
   if (prev && prev !== el) {
     const ps = wavePreviewState.get(prev);
+    if (ps && ps.dockPreview && (!st || !st.dockPreview)) {
+      waveDockWantPlay = false;
+      if (wavePreviewDockApi && typeof wavePreviewDockApi.sync === "function") {
+        try { wavePreviewDockApi.sync({ playing: false, yieldedToCanvas: true }); } catch (_) {}
+      }
+    }
     if (ps) ps.own = null;
     if (ps && ps.playing) waveSetPlaying(prev, false);
   }
-  const st = wavePreviewState.get(el);
   if (!st) return;
   st.own = el;
   waveEngineOwner = el;
@@ -468,10 +615,16 @@ function waveEngineKick(el) {
   const st = wavePreviewState.get(el);
   const eng = waveEngineEnsure();
   if (!st || !eng || !st.path) return;
+  if (st.dockPreview) {
+    waveDockWantPlay = true;
+    waveBlurResumeCount = 0;
+  }
+  st.pendingPlay = true;
   const go = () => {
     if (wavePreviewState.get(el) !== st) return;
     if (st.own && st.own !== el) return;
     waveEngineClaim(el);
+    st.pendingPlay = false;
     let p = null;
     try {
       p = eng.play();
@@ -480,7 +633,10 @@ function waveEngineKick(el) {
     }
     if (p && typeof p.then === "function")
       p.then(null, (err) => {
-        if (String((err && err.name) || "") !== "AbortError") waveSetPlaying(el, false);
+        if (String((err && err.name) || "") !== "AbortError") {
+          if (st.dockPreview) waveDockWantPlay = false;
+          waveSetPlaying(el, false);
+        }
       });
   };
   const want = st.srcUrl || "";
@@ -509,10 +665,13 @@ function waveEngineKick(el) {
 
 /* 建播放器：返回 .n-wave 外壳。id 沿用调用方原有的「节点 id 派生 id」，
    既有同步逻辑（querySelector("#svaud-xx") 后设 .src / .dataset.path）零改动。 */
-function wavePreviewCreate(id) {
+function wavePreviewCreate(id, opts) {
+  const o = opts && typeof opts === "object" ? opts : {};
+  const dockPreview = !!o.dockPreview;
   const wrap = document.createElement("div");
   wrap.className = "n-wave";
   if (id) wrap.id = id;
+  if (dockPreview) wrap.dataset.mtnodePreviewDock = "1";
   wrap.setAttribute("role", "group");
   wrap.setAttribute("aria-label", I18n.t("音频预览"));
 
@@ -603,8 +762,10 @@ function wavePreviewCreate(id) {
     dur: 0,
     seekRatio: null, /* 点波形时总时长还没取到 → 记下点的比例，读完立刻补上（见 waveApplyPendingSeek） */
     playing: false,
+    pendingPlay: false,
     own: null,
     ver: 0,
+    dockPreview,
     /* 音量：值本身是全局的（waveVolume），这里放这只外壳的 UI 态与元素引用
        （引用存下来，UI 刷新就不必走选择器 —— 测试用的极简 DOM 没有 closest/matches） */
     vol: waveVolume,
@@ -803,12 +964,46 @@ function wavePreviewSetSource(el, path, bust, opts) {
   }
   const changed = st.srcUrl !== url;
   st.srcUrl = url;
+  /* 预览重开接回：若底栏播报槽正托管同一音源且是 dockPreview 外壳，无缝转回控制权（不断播、不回零） */
+  const eng = waveEngineEl;
+  if (
+    st.dockPreview &&
+    url &&
+    eng &&
+    waveDockHostEl &&
+    waveEngineOwner === waveDockHostEl &&
+    (eng.getAttribute("src") || "") === url
+  ) {
+    const dSt = wavePreviewState.get(waveDockHostEl);
+    if (dSt) {
+      if (dSt.peaks) st.peaks = dSt.peaks;
+      if (dSt.dur > 0) st.dur = dSt.dur;
+      if (st.peaks) st.hint = "";
+    }
+    waveEngineClaim(el);
+    waveSetPlaying(el, !eng.paused);
+    waveNotifyDock(el);
+    if (!st.peaks) waveLoadData(el);
+    return;
+  }
   /* 换源 / 清空之前先停住：正在播放时直接改 src，Chromium 会把未完成的
      play() 拒掉（未处理异常：media was removed / interrupted）。
-     同一个 URL 再设一次不算换源 —— 重绘时不能把正在播的那只打断。 */
+     同一个 URL 再设一次不算换源 —— 重绘时不能把正在播的那只打断。
+     同时，若另一只宿主（尤其底栏播报槽）正在播放中，被动挂载/刷新的波形外壳绝不抢占暂停它。 */
+  const activeOwner = waveEngineOwner;
+  const activeSt = activeOwner ? wavePreviewState.get(activeOwner) : null;
+  const keepActiveOther =
+    !!activeOwner &&
+    activeOwner !== el &&
+    (
+      (eng && eng.paused === false) ||
+      !!(activeSt && activeSt.dockPreview && !st.dockPreview && (activeSt.playing || activeSt.pendingPlay || waveDockWantPlay))
+    );
   if (changed) {
-    waveStopPlayback(el);
-    waveEngineSetSource(el, url);
+    if (!keepActiveOther) {
+      waveStopPlayback(el);
+      waveEngineSetSource(el, url);
+    }
   }
   if (opts && opts.lazy === true && !waveDecodeCached(st.path)) waveDecodeEnqueue(el);
   else waveLoadData(el);
@@ -1031,6 +1226,20 @@ async function waveLoadRun(el, ver) {
   }
   wavePaintState(el);
   waveDraw(el);
+  if (st.dockPreview) {
+    if (waveDockHostEl && waveDockHostEl !== el) {
+      const dSt = wavePreviewState.get(waveDockHostEl);
+      if (dSt && dSt.path === st.path) {
+        if (st.peaks) dSt.peaks = st.peaks;
+        if (st.dur > 0) dSt.dur = st.dur;
+        waveNotifyDock(waveDockHostEl);
+      } else {
+        waveNotifyDock(el);
+      }
+    } else {
+      waveNotifyDock(el);
+    }
+  }
   /* 读完再兑现「点波形时还没时长」的那次定位 / 起播（第一次点就有反应） */
   waveApplyPendingSeek(el);
 }
@@ -1068,36 +1277,42 @@ function waveStopPlayback(el) {
   if (!st) return;
   const eng = waveEngineEl;
   if (st.own && st.own !== el) return;
+  st.pendingPlay = false;
   if (eng && st.own === el) {
-    try {
-      if (!eng.paused) eng.pause();
-    } catch (_) {}
+    if (st.dockPreview) waveDockWantPlay = false;
+    wavePauseEngineIntentional(eng);
   }
   if (st.playing) waveSetPlaying(el, false);
 }
 
 /* 全局停播（画布重绘收尾 / 切画布 / 删掉宿主节点时调）：
-   只对「宿主外壳已不在文档里」的那些生效（force = 全停，切画布 / 卸载时用）。 */
+   只对「宿主外壳已不在文档里」的那些生效（force = 全停，切画布 / 卸载时用）。
+   底栏播报槽宿主不受切视图/重绘/素材库停音影响，仅由 dockClose 或切播新音频停止。 */
 function wavePreviewStopAll(force) {
   const eng = waveEngineEl;
   const owner = waveEngineOwner;
   if (owner) {
     const st = wavePreviewState.get(owner);
     const dead = !owner.isConnected;
-    if (force || dead) {
-      if (st) st.own = null;
-      waveEngineOwner = null;
-      if (eng) {
-        try {
-          if (!eng.paused) eng.pause();
-        } catch (_) {}
+    const isDockOwner = !!(st && st.dockPreview && owner === waveDockHostEl);
+    if (isDockOwner) {
+      /* 保持播报栏音频持续播放 */
+    } else if (st && st.dockPreview && dead && (st.playing || st.pendingPlay || (eng && eng.paused === false))) {
+      waveHandOffToDock(owner);
+    } else if (force || dead) {
+      if (st) {
+        st.own = null;
+        st.pendingPlay = false;
       }
+      waveEngineOwner = null;
+      if (eng) wavePauseEngineIntentional(eng);
       if (st && st.playing) waveSetPlaying(owner, false);
     }
   }
   /* 兜底：登记簿里还有别的「自认持有引擎」的外壳（状态错位时也能收干净） */
   wavePreviewEach((el, st) => {
     if (st.own !== el || el === waveEngineOwner) return;
+    if (st.dockPreview && el === waveDockHostEl) return;
     if (!force && el.isConnected) return;
     st.own = null;
     if (st.playing) waveSetPlaying(el, false);
@@ -1110,6 +1325,7 @@ function waveSetPlaying(el, playing) {
   st.playing = !!playing;
   wavePaintState(el);
   waveDraw(el);
+  if (st.dockPreview) waveNotifyDock(el);
 }
 
 /* 状态 → DOM（播放按钮图标 / 提示文字 / 总时长） */
@@ -1303,3 +1519,160 @@ function waveDraw(el) {
     });
   } catch (_) {}
 })();
+
+/* ── 仅面向预览窗的底栏播报槽接管桥（画布波形节点绝不参与此机制） ── */
+function waveHandOffToDock(previewEl) {
+  const st = previewEl ? wavePreviewState.get(previewEl) : null;
+  if (!st || !st.dockPreview) return false;
+  if (!wavePreviewDockApi || typeof wavePreviewDockApi.getHostEl !== "function") return false;
+  const dockEl = wavePreviewDockApi.getHostEl();
+  if (!dockEl) return false;
+  waveDockHostEl = dockEl;
+  let dSt = wavePreviewState.get(dockEl);
+  if (!dSt) {
+    dSt = {
+      path: "",
+      bust: "",
+      srcUrl: "",
+      peaks: null,
+      tooBig: false,
+      error: "",
+      hint: "",
+      dur: 0,
+      seekRatio: null,
+      playing: false,
+      pendingPlay: false,
+      own: null,
+      ver: 0,
+      dockPreview: true,
+    };
+    wavePreviewState.set(dockEl, dSt);
+    wavePreviewRegister(dockEl);
+  }
+  dSt.path = st.path || "";
+  dSt.bust = st.bust || "";
+  dSt.srcUrl = st.srcUrl || "";
+  dSt.peaks = st.peaks || null;
+  dSt.dur = st.dur || 0;
+  dSt.dockPreview = true;
+  const eng = waveEngineEl;
+  const activeOnPreview = waveEngineOwner === previewEl || !!st.pendingPlay;
+  if (activeOnPreview && eng) {
+    const wasPending = !!st.pendingPlay;
+    st.own = null;
+    st.pendingPlay = false;
+    dSt.own = dockEl;
+    dSt.pendingPlay = wasPending;
+    dSt.playing = !eng.paused || wasPending;
+    waveEngineOwner = dockEl;
+    if (wasPending) {
+      waveDockWantPlay = true;
+      waveBlurResumeCount = 0;
+      if (eng.paused) waveEngineKick(dockEl);
+    }
+    waveNotifyDock(dockEl);
+    return true;
+  }
+  dSt.own = null;
+  dSt.pendingPlay = false;
+  dSt.playing = false;
+  return false;
+}
+
+function waveDockActiveEl() {
+  if (waveEngineOwner) {
+    const os = wavePreviewState.get(waveEngineOwner);
+    if (os && os.dockPreview) return waveEngineOwner;
+  }
+  if (waveDockHostEl && wavePreviewState.has(waveDockHostEl)) return waveDockHostEl;
+  return null;
+}
+
+if (typeof window !== "undefined") {
+  window.MTWavePreview = {
+    setDock(apiObj) {
+      wavePreviewDockApi = apiObj || null;
+      if (apiObj && typeof apiObj.getHostEl === "function") {
+        const dEl = apiObj.getHostEl();
+        if (dEl) waveDockHostEl = dEl;
+      }
+    },
+    handOffToDock: waveHandOffToDock,
+    isPendingPlay(el) {
+      const st = el ? wavePreviewState.get(el) : null;
+      return !!(st && st.pendingPlay);
+    },
+    dockToggle() {
+      const target = waveDockActiveEl();
+      if (!target) return;
+      const st = wavePreviewState.get(target);
+      const eng = waveEngineEnsure();
+      if (!st || !eng || !st.path) return;
+      if (st.own !== target) {
+        waveEngineSetSource(target, st.srcUrl || "");
+        waveEngineClaim(target);
+      }
+      waveToggle(target);
+    },
+    dockSeekRatio(ratio) {
+      const target = waveDockActiveEl();
+      if (!target) return;
+      const st = wavePreviewState.get(target);
+      const eng = waveEngineEnsure();
+      if (!st || !eng || !st.path) return;
+      if (st.own !== target) {
+        waveEngineSetSource(target, st.srcUrl || "");
+        waveEngineClaim(target);
+      }
+      const total = st.dur || (isFinite(eng.duration) ? eng.duration : 0);
+      if (!(total > 0)) return;
+      const r = Math.max(0, Math.min(1, Number(ratio) || 0));
+      try { eng.currentTime = r * total; } catch (_) {}
+      waveNotifyDock(target);
+    },
+    dockClose() {
+      waveDockWantPlay = false;
+      waveBlurResumeCount = 0;
+      if (waveEngineOwner) {
+        const os = wavePreviewState.get(waveEngineOwner);
+        if (os && os.dockPreview) {
+          os.pendingPlay = false;
+          if (waveEngineEl) wavePauseEngineIntentional(waveEngineEl);
+          os.own = null;
+          os.playing = false;
+          waveEngineOwner = null;
+        }
+      }
+      if (waveDockHostEl) {
+        const ds = wavePreviewState.get(waveDockHostEl);
+        if (ds) {
+          ds.own = null;
+          ds.pendingPlay = false;
+          ds.playing = false;
+          ds.path = "";
+          ds.srcUrl = "";
+          ds.peaks = null;
+          ds.dur = 0;
+        }
+      }
+    },
+    async decodePeaks(filePath) {
+      const p = String(filePath || "").trim();
+      if (!p || !window.api || typeof window.api.fileReadAudio !== "function") return null;
+      let size = 0;
+      let mtime = 0;
+      let sizeHuman = "";
+      try {
+        if (typeof window.api.fileStat === "function") {
+          const meta = await window.api.fileStat(p);
+          if (meta) {
+            size = Number(meta.bytes || meta.size) || 0;
+            mtime = Number(meta.mtimeMs || meta.mtime) || 0;
+            sizeHuman = meta.sizeHuman || "";
+          }
+        }
+      } catch (_) {}
+      return await waveDecode(p, size, mtime, sizeHuman);
+    },
+  };
+}

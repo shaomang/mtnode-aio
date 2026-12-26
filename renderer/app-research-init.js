@@ -1744,6 +1744,7 @@
       return;
     }
     RI.busy = true;
+    RI.startInFlight = true;
     RI.err = "";
     RI.awaitIndex = false;
     RI.prepMsg = "";
@@ -1885,10 +1886,13 @@
           const pdfAbs = joinP(root, it.rel);
           const parsed = await window.api.fileParsePdf({ path: pdfAbs, figures: true });
           const text = String((parsed && (parsed.text || parsed.markdown)) || "");
-          /* 没有文本层（扫描件 / 图片版）：仍走原分支，不因为图元逻辑变成「转成了」 */
-          if (!text.trim()) {
-            it.note = "no-text";
-            if (hadMd) it.mdDone = true;
+          const isGarbled = !!(parsed && parsed.quality && parsed.quality.garbled);
+          const mostlyEmpty =
+            parsed && parsed.pages > 0 && (Number(parsed.emptyPages) || 0) / parsed.pages >= 0.5;
+          /* 没有文本层（扫描件 / 图片版）或文本层乱码（缺 ToUnicode）：不误标 mdDone */
+          if (!text.trim() || mostlyEmpty || isGarbled) {
+            it.note = isGarbled ? "garbled-text" : "no-text";
+            if (hadMd && !isGarbled) it.mdDone = true;
             continue;
           }
           /* 盘上已经有一份：只有「这份 PDF 里有公式、而盘上那份一个 LaTeX 都没有」才重转
@@ -1985,6 +1989,7 @@
         { ico: "🚀", key: "launch" },
       );
       const sess = await ignite(root, finalQ);
+      RI.startInFlight = false;
       RI.busy = false;
       /* 期间界面被关掉（换画布 / 回闸门）：队列与元信息已经落在原画布盘上，这里只收工，
          不再重开投料台、也不再回调 onDone（onDone 会把「当前这张新画布」的视图再刷一遍）。
@@ -2026,6 +2031,7 @@
       RI.err = String((e && e.message) || e) + t("（已复制进 research/ 的文件会留着，重试可继续）");
       initNote("⚠ " + t("初始化中断：") + String((e && e.message) || e), { ico: "⚠" });
       RI.prepMsg = "";
+      RI.startInFlight = false;
       RI.busy = false;
       render();
     }
@@ -2427,6 +2433,12 @@
     hit.fetch = hit.source && hit.source !== "file" ? "pending" : hit.fetch;
     q.phase = "queued";
     await persistQueue(q);
+    if (!RI.sessionId && typeof findInitSession === "function") {
+      try {
+        const s = findInitSession(rootOf());
+        if (s && s.id) RI.sessionId = s.id;
+      } catch (_) {}
+    }
     nudge("队列里的 `" + id + "` 已改回 pending，请按技能重跑这一项；做完把 phase 改成 done。");
     schedulePoll();
     render();
@@ -2505,7 +2517,7 @@
     if (opts.saveMeta != null) RI.saveMeta = typeof opts.saveMeta === "function" ? opts.saveMeta : null;
     RI.open = true;
     RI.err = "";
-    RI.busy = false;
+    if (!RI.startInFlight) RI.busy = false;
     RI.awaitIndex = false;
     RI.composer = null;
     RI.preview = null;

@@ -82,4 +82,34 @@ function reviewCanvas(args) {
   ].join("\n");
 }
 
-module.exports = { takeoverCanvas, buildWorkflow, reviewCanvas };
+function researchLitReview(args) {
+  const topic = String((args && args.topic) || "").trim() || "当前研究课题";
+  const canvas = String((args && args.canvas) || "").trim();
+  return [
+    "# 系统文献综述：" + topic,
+    "",
+    "通过 `mtnode_research` MCP 工具完成以下流程" + (canvas ? "（画布：" + canvas + "）" : "") + "：",
+    "1. `status` 查看课题目录与已有笔记/文献。",
+    "2. `search_academic` 检索 OpenAlex / Crossref / arXiv / PubMed / Semantic Scholar。",
+    "3. `add_literature` / `import_bibliography` 去重入库并补全摘要与 DOI。",
+    "4. `upsert_matrix` 建立文献对比矩阵（研究问题、方法、数据/样本、核心结论、局限性、启示/关联）。",
+    "5. `write_note` 产出带 `[@citeKey]` 引用的综述笔记，完成后调用 `audit_evidence` 自检。",
+  ].join("\n");
+}
+
+function researchRemotionVideo(args) {
+  const topic = String((args && args.topic) || "").trim() || "当前研究课题";
+  const slug = String((args && args.slug) || "research-video").trim();
+  const canvas = String((args && args.canvas) || "").trim();
+  return [
+    "# 定制 Remotion 学术视频：" + topic,
+    "",
+    "通过 `mtnode_research` MCP 工具直接使用 MTNode 本地 Remotion 渲染器导出 MP4" + (canvas ? "（画布：" + canvas + "）" : "") + "：",
+    "1. `remotion_status` 检查本地 Remotion 环境与允许导入列表。",
+    "2. `list_notes` / `read_note` / `get_slide_deck`（slug: `" + slug + "`）读取研究内容。",
+    "3. 编写自定义 React / Remotion / Three.js 工程树（`files: { \"Composition.tsx\": \"...\", ... }`，导出 `Main` 与 `inputs`，仅 import `react`, `react-dom`, `remotion`, `three`, `@remotion/three`, `@react-three/fiber` 或相对路径）。",
+    "4. 调用 `mtnode_research({ action: \"render_remotion_video\", slug: \"" + slug + "\", files, width: 1920, height: 1080, fps: 30, durationSeconds: 60 })` 渲染输出 MP4。",
+  ].join("\n");
+}
+
+module.exports = { takeoverCanvas, buildWorkflow, reviewCanvas, researchLitReview, researchRemotionVideo };

@@ -36,3 +36,14 @@ Click **Slides** on the top bar to compile your topic, manuscript, 3-Pass readin
 - Pick **Static deck**, **Video**, or **Both**, choose from 6 light/dark themes, and optionally note your audience or target length.
 - Refine slide order, layout, footer elements, and theme in the 3-pane slide editor — or click the star icon to let AI tighten speaker phrasing (strictly grounded in your notes, never inventing facts) with full undo.
 - Present full-screen, export a self-contained offline HTML deck (printable to PDF), or render an `.mp4` presentation video via the Remotion plugin.
+
+## 5. Academic Workbench & MCP-First External Agents
+
+Click **🎓 Academic** on the Research top bar for deterministic zero-dependency local academic tools and one-click task briefs for external Agents (Claude Code, Codex, Cursor, Antigravity, etc.):
+
+- **Evidence Audit**: Detects contradictions, ungrounded claims, missing `citeKey` citations, local in-degree/co-citations, dangling links, and orphan notes.
+- **Literature Matrix**: Persists `research/matrix.json` with inline editing, custom columns, Markdown export, and UTF-8 BOM CSV export.
+- **SM-2 Flashcards**: Extracts cards from `[!term]` / `[!theorem]` / `[!claim]` / `[!question]` blocks with SM-2 spaced repetition and Anki TSV / Quiz Markdown exports.
+- **Citations & Exports**: Supports GB/T 7714-2015, APA 7, IEEE, MLA 9, and Chicago 17; auto-detects and deduplicates BibTeX, RIS, EndNote/CNKI, and CSL-JSON; deterministically exports PDF, LaTeX + `.bib`, Word-compatible `.doc`/HTML, and citation-resolved Markdown.
+- **Fielded Search & Backlinks**: Press `Ctrl+Shift+F` for fielded search (`kind:`, `verify:`, `tag:`, `author:`, `year:`, `cite:`, `has:formula`); reading views show word count, reading time, citation count, and backlinks; source editor supports `[[` and `[@` autocomplete.
+- **Open `mtnode_research` MCP**: External Agents can read/write notes (logged to `changes.jsonl`), search OpenAlex/Crossref/arXiv/PubMed/Semantic Scholar, manage matrices/flashcards/scripts, and **submit custom Remotion `Composition.tsx` file trees** directly to MTNode's local Remotion renderer for MP4 output.

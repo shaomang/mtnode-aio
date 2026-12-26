@@ -82,12 +82,16 @@ function cachedirOf(p) {
   return path.dirname(p);
 }
 
-/** 是否落在应用目录内（数据不落应用文件夹：命中一律拒绝写） */
+/** 是否落在应用目录内（数据不落应用文件夹：命中一律拒绝写；Windows 忽略大小写） */
 function insideAppDir(target) {
   try {
     const { app } = require("electron");
-    const root = path.resolve(app.getAppPath() || "");
-    const t = path.resolve(String(target || ""));
+    const norm = (p) => {
+      const r = path.resolve(String(p || ""));
+      return process.platform === "win32" ? r.toLowerCase() : r;
+    };
+    const root = norm(app.getAppPath() || "");
+    const t = norm(target);
     if (!root || !t) return false;
     return t === root || t.startsWith(root + path.sep);
   } catch {
@@ -203,6 +207,7 @@ async function renderToPdf(o, text, outPath) {
     const landscape = !!o.landscape;
     const size = pdfPageSizeOf(o.pageSize);
     const margins = pdfMarginsOf(o.margin);
+    if (o.pageNumbers && margins.bottom < 0.45) margins.bottom = 0.45;
     const printOpts = {
       landscape: landscape,
       printBackground: true,

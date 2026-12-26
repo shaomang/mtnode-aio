@@ -386,14 +386,16 @@
     return out;
   }
 
-  /* 一行（引号已经剥掉）的元数据：qstatus / advice / fix；不是元数据行就 null */
+  /* 一行（引号已经剥掉）的元数据：qstatus / advice / fix；advice/fix 只认带 [[wikilink]] 的行，避免误删普通散文 */
   function qMetaOf(line) {
     const s = str(line);
     const st = RE_QSTATUS.exec(s);
     if (st) return { key: "qstatus", value: str(st[1]).toLowerCase(), links: [] };
     const ad = RE_QADVICE.exec(s);
     if (!ad) return null;
-    return { key: str(ad[1]).toLowerCase(), value: str(ad[2]).trim(), links: qLinkList(ad[2]) };
+    const links = qLinkList(ad[2]);
+    if (!links.length) return null;
+    return { key: str(ad[1]).toLowerCase(), value: str(ad[2]).trim(), links: links };
   }
 
   /* 续行判定（只对 advice / fix 有效） */
@@ -460,7 +462,20 @@
     const lines = linesOf(md);
     const out = [];
     let i = bodyStart(lines);
+    let fence = "";
     while (i < lines.length) {
+      const fm = /^\s*(`{3,}|~{3,})/.exec(lines[i]);
+      if (fm) {
+        const ch = fm[1].charAt(0);
+        if (!fence) fence = fm[1];
+        else if (fence.charAt(0) === ch && fm[1].length >= fence.length) fence = "";
+        i++;
+        continue;
+      }
+      if (fence) {
+        i++;
+        continue;
+      }
       const co = /^\s*>\s*\[!([^\]|]+)(?:\|([^\]]*))?\](.*)$/.exec(lines[i]);
       if (!co) {
         i++;
@@ -495,7 +510,16 @@
 
   function firstHeadingText(md) {
     const lines = linesOf(md);
+    let fence = "";
     for (let i = bodyStart(lines); i < lines.length; i++) {
+      const fm = /^\s*(`{3,}|~{3,})/.exec(lines[i]);
+      if (fm) {
+        const ch = fm[1].charAt(0);
+        if (!fence) fence = fm[1];
+        else if (fence.charAt(0) === ch && fm[1].length >= fence.length) fence = "";
+        continue;
+      }
+      if (fence) continue;
       const m = /^\s*#\s+(\S.*)$/.exec(lines[i]);
       if (m) return m[1].trim();
     }
@@ -947,7 +971,15 @@
        同一个概念写成两篇（terms/ 与 notes/ 各一份，或只是大小写 / 全半角括号不同）时
        **只出一张卡**：正本优先 terms/ > notes/，其余并进同一张（`alsoPaths` 记着它们，
        卡片标题的悬停提示里能看到「同题还有哪几篇」）。计数与卡片同一套归并，数字与列表对得上。 */
+    const KIND_MATCH = {
+      claim: ["claim"],
+      concept: ["concept", "term", "symbol", "theorem", "formula", "dataset"],
+      method: ["method"],
+    };
+    const kindCache = {};
     const kindNoteCards = (want) => {
+      if (kindCache[want]) return kindCache[want];
+      const allowed = KIND_MATCH[want] || [want];
       const byKey = new Map();
       const rank = (p) => (/^terms\//i.test(p) ? 0 : /^notes\//i.test(p) ? 1 : 2);
       for (const n of notes) {
@@ -955,8 +987,9 @@
         if (!p || (indexPath && p === indexPath)) continue;
         if (/^core\//i.test(p) || isVariant(p)) continue;
         const parsed = n.parsed || {};
-        if (str(parsed.note && parsed.note.kind) !== want) continue;
-        const card = Object.assign({ path: p, title: noteTitle(n), variants: 0, exists: true }, sourceBody(n, renderMd));
+        if (allowed.indexOf(str(parsed.note && parsed.note.kind)) < 0) continue;
+        const rawMd = previewMarkdown(n && n.md, PREVIEW_LINES);
+        const card = { path: p, title: noteTitle(n), variants: 0, exists: true, md: rawMd, html: "", headed: false };
         const k = keyOf(card.title) || p;
         const cur = byKey.get(k);
         if (!cur) {
@@ -970,6 +1003,7 @@
       }
       const out = [...byKey.values()];
       out.sort((a, b) => a.path.localeCompare(b.path, "zh-Hans-CN"));
+      kindCache[want] = out;
       return out;
     };
 
@@ -1120,6 +1154,7 @@
 
     function dataOf(opts) {
       const o = opts || {};
+      state.lastOpts = o;
       return {
         notes: o.notes || depOf(D.notes, []),
         groups: o.groups || depOf(D.groups, null),
@@ -1273,7 +1308,7 @@
       for (const k of [...state.sel]) if (!ids.has(k)) state.sel.delete(k);
 
       /* 建议 / 方案在块里存的是 wikilink **标题**：点开时按标题在笔记模型里找回那一篇的路径 */
-      const notesNow = depOf(D.notes, []);
+      const notesNow = (state.lastOpts && state.lastOpts.notes) || depOf(D.notes, []);
       const pathByTitle = new Map();
       for (const n of Array.isArray(notesNow) ? notesNow : []) {
         const p = normRel(n && n.path);
@@ -1371,7 +1406,7 @@
           return;
         }
         /* 新问题落在索引那一篇（全库问题清单的落点，与课题头卡的「＋ 新增问题」同一篇） */
-        const rel = normRel(depOf(D.indexPath, ""));
+        const rel = normRel((state.lastOpts && state.lastOpts.indexPath) || depOf(D.indexPath, ""));
         if (!rel) {
           if (typeof D.toast === "function") D.toast(t("还没有索引笔记：先建一篇再新增问题"), "warn");
           return;

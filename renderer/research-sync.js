@@ -57,11 +57,11 @@
       .replace(/\/{2,}/g, "/")
       .trim();
   }
-  /* 归一：只留字母 / 数字 / 汉字（标点、空白、符号全去掉） */
+  /* 归一：保留关键数学/逻辑符号，避免 p < 0.05 改 p > 0.05 或 a + b 改 a - b 被当成未改动 */
   function norm(s) {
     return str(s)
       .toLowerCase()
-      .replace(/[\s\p{P}\p{S}]+/gu, "");
+      .replace(/[^\p{L}\p{N}<>=+\-±≤≥≠≈≪≫]+/gu, "");
   }
   function clipText(s, n) {
     const t = str(s).replace(/\s+/g, " ").trim();
@@ -73,9 +73,9 @@
     let h = 0x811c9dc5;
     for (let i = 0; i < t.length; i++) {
       h ^= t.charCodeAt(i);
-      h = (h * 0x01000193) >>> 0;
+      h = Math.imul(h, 0x01000193);
     }
-    return h.toString(36);
+    return (h >>> 0).toString(36);
   }
 
   /* ── 段落切分（frontmatter 之后的空行分段；标题单独成段并打 heading 标记）── */
@@ -575,6 +575,8 @@
       SY.loading = readJson(syncPath())
         .then((m) => {
           SY.items = normalizeItems((m && m.items) || []);
+          /* 若上次崩溃遗留 running 项，启动时尝试自动接管轮询 */
+          if (SY.items.some((x) => x.status === "running")) startPoll();
           SY.loaded = true;
           SY.loading = null;
           return SY.items;
@@ -593,7 +595,10 @@
       if (!st.root || !rel) return;
       if (!/\.md$/i.test(rel)) return; /* 只记文本；library.json / pdf 二进制不扫 */
       if (str(before) === str(after)) return;
-      SY.pending.set(normRel(rel), { rel: normRel(rel), before: str(before), after: str(after) });
+      const key = normRel(rel);
+      const prev = SY.pending.get(key);
+      /* 700ms 内连续保存：保留首次 before，避免中间改动丢失 */
+      SY.pending.set(key, { rel: key, before: prev ? prev.before : str(before), after: str(after) });
       clearTimeout(SY.saveTimer);
       SY.saveTimer = setTimeout(() => {
         const batch = [...SY.pending.values()];
@@ -605,7 +610,7 @@
       const st = RS();
       if (!st.root || !batch.length) return;
       await ensureLoaded();
-      const docs = await collectDocs();
+      const docs = await collectDocs(true);
       for (const b of batch) {
         const hits = scan({ from: b.rel, before: b.before, after: b.after, docs });
         mergeHits(b.rel, hits, docs);
@@ -700,7 +705,7 @@
     }
     function openPanel(anchor) {
       ensureLoaded().then(() => {
-        if (!SY.panel) paint();
+        if (SY.panel) paint();
       });
       closePanel();
       const box = el("div", "rs-ask wide rs-sync");
@@ -838,11 +843,11 @@
     function findSession(rootDir) {
       const S = ctx.sessions || {};
       if (typeof S.list !== "function") return null;
-      const dir = str(rootDir).replace(/[\\/]+$/, "");
+      const dir = str(rootDir).replace(/[\\/]+$/, "").toLowerCase();
       const list = S.list() || [];
       for (const s of list) {
         if (!s || s.archived) continue;
-        if (str(s.workspace).replace(/[\\/]+$/, "") !== dir) continue;
+        if (str(s.workspace).replace(/[\\/]+$/, "").toLowerCase() !== dir) continue;
         if (str(s.title).indexOf(t("同步下游")) !== 0) continue;
         return s;
       }

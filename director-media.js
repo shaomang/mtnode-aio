@@ -228,29 +228,204 @@ function safeCategory(cat) {
     .slice(0, 40) || "misc";
 }
 
-function importMediaFile({ projectDir, srcPath, category }) {
+function sanitizeSegment(raw, fallback, maxLen = 40) {
+  const cleaned = String(raw == null ? "" : raw)
+    .trim()
+    .replace(/[<>:"/\\|?*\x00-\x1f]+/g, "_")
+    .replace(/\s+/g, "_")
+    .replace(/[^a-zA-Z0-9_\u4e00-\u9fa5.-]/g, "_")
+    .replace(/_+/g, "_")
+    .replace(/^[._-]+|[._-]+$/g, "")
+    .slice(0, maxLen)
+    .replace(/[._-]+$/g, "");
+  return cleaned || String(fallback || "file");
+}
+
+function isPureUidNoiseStem(stem) {
+  const s = String(stem || "").trim();
+  if (!s) return true;
+  // 如 qml0_l55 / 11tu_ngx / itmu3h252uthp1ru / dir_post_upscale_abc / post_upscale_123456
+  if (/^(?:dir_)?post_(?:upscale|interp)(?:_[a-z0-9]+)*$/i.test(s)) return true;
+  if (/^itm[a-z0-9]{8,}$/i.test(s)) return true;
+  if (/^[a-z0-9]{3,6}_[a-z0-9]{2,6}$/i.test(s) && !/^(?:seg|ep|ch|s)\d/i.test(s)) return true;
+  if (/^[0-9a-f]{12,}$/i.test(s)) return true;
+  if (/^\d{10,14}$/.test(s)) return true;
+  return false;
+}
+
+function stripUidNoise(rawStem) {
+  let s = String(rawStem || "").trim();
+  if (!s) return "";
+  // 去掉常见的随机尾巴：时间戳 / base36 id / 12位 hash / 3-4位随机尾码
+  for (let i = 0; i < 4; i++) {
+    const next = s
+      .replace(/[-_]\d{10,14}$/, "")
+      .replace(/[-_][0-9a-f]{12}$/i, "")
+      .replace(/[-_]my[a-z0-9]{5,8}$/i, "")
+      .replace(/[-_][a-z0-9]{3,4}$/i, (m, off) => {
+        // 保留 _v01 / _t1 / _2x / _4x / _raw / _end / _01 / _02 / _48fps 等有意义后缀
+        if (/^[-_](?:v\d+|t\d+|s\d+|[248]x|\d+fps|raw|end|alt|ref|sub|ch\d+|ep\d+|ok|\d{1,3})$/i.test(m)) return m;
+        // 仅在前缀已经够长且包含字母/数字组合时剥离
+        return off >= 6 && /[a-z]/i.test(m) && /\d/.test(m) ? "" : m;
+      })
+      .replace(/[-_]+$/, "");
+    if (next === s) break;
+    s = next;
+  }
+  s = sanitizeSegment(s, "", 56);
+  if (!s || isPureUidNoiseStem(s)) return "";
+  return s;
+}
+
+function assetKindBucket(kind) {
+  const k = String(kind || "").toLowerCase();
+  if (k === "character" || k === "characters") return "characters";
+  if (k === "scene" || k === "scenes") return "scenes";
+  if (k === "prop" || k === "props") return "props";
+  if (k === "audio" || k === "voice" || k === "bgm" || k === "sfx") return "audio";
+  if (k === "video") return "video";
+  return "other";
+}
+
+function formatChapterFolder(chapterIndex) {
+  const n = Math.max(1, Math.round(Number(chapterIndex) || 1));
+  return "ch" + String(n).padStart(2, "0");
+}
+
+function resolveReadableDestDir(projectDir, opts) {
+  const o = opts && typeof opts === "object" ? opts : {};
+  const mediaRoot = path.join(projectDir, "media");
+  if (o.subDir && typeof o.subDir === "string") {
+    const segs = o.subDir
+      .replace(/\\/g, "/")
+      .split("/")
+      .map((x) => x.trim())
+      .filter((x) => x && x !== "." && x !== "..")
+      .map((x) => sanitizeSegment(x, "dir", 40));
+    if (segs.length) return path.join(mediaRoot, ...segs);
+  }
+  const cat = safeCategory(o.category);
+  const segRaw = String(o.segCode || o.shotCode || "").trim();
+  if (segRaw) {
+    const chDir = formatChapterFolder(o.chapterIndex);
+    const segDir = sanitizeSegment(segRaw, "SEG", 40);
+    if (o.isPreviz || cat === "previz") {
+      return path.join(mediaRoot, "chapters", chDir, "segs", segDir, "previz");
+    }
+    return path.join(mediaRoot, "chapters", chDir, "segs", segDir);
+  }
+  if (cat === "cover") {
+    return path.join(mediaRoot, "cover");
+  }
+  const astName = String(o.assetName || "").trim();
+  if (astName) {
+    const safeAst = sanitizeSegment(astName, "asset", 40);
+    if (o.isChapter || (Number(o.chapterIndex) > 0 && cat === "chapter_assets")) {
+      return path.join(mediaRoot, "chapters", formatChapterFolder(o.chapterIndex), "assets", safeAst);
+    }
+    return path.join(mediaRoot, "assets", assetKindBucket(o.assetKind || (cat === "audio" ? "audio" : cat === "video" ? "video" : "")), safeAst);
+  }
+  if (cat === "audio" && Number(o.chapterIndex) > 0) {
+    return path.join(mediaRoot, "chapters", formatChapterFolder(o.chapterIndex), "audio");
+  }
+  if (cat === "timeline" && Number(o.chapterIndex) > 0) {
+    return path.join(mediaRoot, "chapters", formatChapterFolder(o.chapterIndex), "timeline");
+  }
+  if (cat === "global_assets") {
+    return path.join(mediaRoot, "assets", assetKindBucket(o.assetKind));
+  }
+  return path.join(mediaRoot, cat);
+}
+
+function filesAreIdenticalQuick(fileA, fileB) {
   try {
+    const sa = fs.statSync(fileA);
+    const sb = fs.statSync(fileB);
+    if (!sa.isFile() || !sb.isFile() || sa.size !== sb.size) return false;
+    const size = sa.size;
+    if (size === 0) return true;
+    const CHUNK = Math.min(64 * 1024, size);
+    const fdA = fs.openSync(fileA, "r");
+    const fdB = fs.openSync(fileB, "r");
+    try {
+      const bufA = Buffer.allocUnsafe(CHUNK);
+      const bufB = Buffer.allocUnsafe(CHUNK);
+      const checkAt = (pos) => {
+        const len = Math.min(CHUNK, size - pos);
+        if (len <= 0) return true;
+        const nA = fs.readSync(fdA, bufA, 0, len, pos);
+        const nB = fs.readSync(fdB, bufB, 0, len, pos);
+        return nA === nB && bufA.subarray(0, nA).equals(bufB.subarray(0, nB));
+      };
+      if (!checkAt(0)) return false;
+      if (size > CHUNK * 2 && !checkAt(Math.floor((size - CHUNK) / 2))) return false;
+      if (size > CHUNK && !checkAt(size - CHUNK)) return false;
+      return true;
+    } finally {
+      fs.closeSync(fdA);
+      fs.closeSync(fdB);
+    }
+  } catch (_) {
+    return false;
+  }
+}
+
+function uniqueReadableFilePath(destDir, rawStem, rawExt, srcPath, reservedLowerSet) {
+  const stem = sanitizeSegment(rawStem, "media", 56);
+  const ext = String(rawExt || ".bin").toLowerCase();
+  const resSet = reservedLowerSet instanceof Set ? reservedLowerSet : null;
+  for (let i = 1; i < 1000; i++) {
+    const name = i === 1 ? `${stem}${ext}` : `${stem}_${String(i).padStart(2, "0")}${ext}`;
+    const cand = path.join(destDir, name);
+    const candKey = process.platform === "win32" ? path.resolve(cand).toLowerCase() : path.resolve(cand);
+    if (resSet && resSet.has(candKey)) continue;
+    if (!fs.existsSync(cand)) {
+      if (resSet) resSet.add(candKey);
+      return { path: cand, name, reused: false };
+    }
+    if (srcPath && filesAreIdenticalQuick(srcPath, cand)) {
+      if (resSet) resSet.add(candKey);
+      return { path: cand, name, reused: true };
+    }
+  }
+  const fallbackName = `${stem}_${Date.now().toString(36)}${ext}`;
+  const fallbackPath = path.join(destDir, fallbackName);
+  return { path: fallbackPath, name: fallbackName, reused: false };
+}
+
+function importMediaFile(opts) {
+  try {
+    const o = opts && typeof opts === "object" ? opts : {};
+    const projectDir = o.projectDir;
     if (!projectDir) return { ok: false, error: "缺少项目目录" };
-    const src = String(srcPath || "").trim();
+    const src = String(o.srcPath || "").trim();
     if (!src || !exists(src)) return { ok: false, error: "源文件不存在：" + src };
-    const cat = safeCategory(category);
-    const destDir = path.join(projectDir, "media", cat);
+    const cat = safeCategory(o.category);
+    const destDir = resolveReadableDestDir(projectDir, o);
     fs.mkdirSync(destDir, { recursive: true });
-    const ext = path.extname(src) || ".bin";
-    const base = path
-      .basename(src, ext)
-      .replace(/[^a-zA-Z0-9_\u4e00-\u9fa5-]/g, "_")
-      .slice(0, 48);
-    const destName = base + "_" + Date.now().toString(36) + ext.toLowerCase();
-    const destPath = path.join(destDir, destName);
-    fs.copyFileSync(src, destPath);
-    const st = fs.statSync(destPath);
+    const ext = (path.extname(src) || ".bin").toLowerCase();
+    const rawSrcBase = path.basename(src, path.extname(src));
+    const cleanedSrc = stripUidNoise(rawSrcBase);
+    const explicitStem = o.readableName || o.nameHint || o.prefix || "";
+    const fallbackStem = o.segCode || o.shotCode
+      ? `${sanitizeSegment(o.segCode || o.shotCode, "SEG", 24)}_${cat === "previz" ? "previz" : "media"}`
+      : o.assetName
+        ? sanitizeSegment(o.assetName, "asset", 40)
+        : (cat === "cover" ? "cover" : cat);
+    const stem = sanitizeSegment(explicitStem || cleanedSrc || fallbackStem, fallbackStem, 56);
+    const picked = uniqueReadableFilePath(destDir, stem, ext, src);
+    if (!picked.reused) {
+      fs.copyFileSync(src, picked.path);
+    }
+    const st = fs.statSync(picked.path);
     return {
       ok: true,
-      path: destPath,
-      name: path.basename(src),
+      path: picked.path,
+      name: picked.name,
+      origName: path.basename(src),
+      reused: !!picked.reused,
       bytes: st.size,
-      ext: ext.toLowerCase(),
+      ext,
       category: cat,
     };
   } catch (e) {
@@ -370,13 +545,122 @@ function isImagePath(p) {
 }
 
 function buildAtempoChain(speed) {
-  let s = Math.max(0.25, Math.min(4.0, Number(speed) || 1));
+  let s = Math.max(0.1, Math.min(16.0, Number(speed) || 1));
   if (Math.abs(s - 1) < 0.01) return "";
   const parts = [];
   while (s > 2.0) { parts.push("atempo=2.0"); s /= 2.0; }
   while (s < 0.5) { parts.push("atempo=0.5"); s /= 0.5; }
   parts.push(`atempo=${s.toFixed(3)}`);
   return parts.join(",");
+}
+
+function buildVolumeFilterExpr(clipVol, trackVol, kfs, timeShiftSec) {
+  const tv = Number.isFinite(Number(trackVol)) ? Math.max(0, Number(trackVol)) : 1;
+  const cv = Number.isFinite(Number(clipVol)) ? Math.max(0, Number(clipVol)) : 1;
+  const shift = Number.isFinite(Number(timeShiftSec)) ? Number(timeShiftSec) : 0;
+  const validKfs = Array.isArray(kfs)
+    ? kfs
+        .filter((k) => k && Number.isFinite(Number(k.t)) && Number.isFinite(Number(k.v)) && Number(k.t) >= 0 && Number(k.v) >= 0)
+        .map((k) => ({ t: Number(k.t) - shift, v: Math.max(0, Math.min(2, Number(k.v))) }))
+        .sort((a, b) => a.t - b.t)
+    : [];
+  if (!validKfs.length) return `volume=${(cv * tv).toFixed(3)}`;
+  if (validKfs.length === 1) return `volume=${(validKfs[0].v * tv).toFixed(3)}`;
+  let expr = (validKfs[validKfs.length - 1].v * tv).toFixed(4);
+  for (let i = validKfs.length - 2; i >= 0; i--) {
+    const a = validKfs[i];
+    const b = validKfs[i + 1];
+    const dt = b.t - a.t;
+    const va = a.v * tv;
+    const vb = b.v * tv;
+    const seg = dt > 0.001
+      ? `(${va.toFixed(4)}+(${(vb - va).toFixed(4)})*(t-(${a.t.toFixed(3)}))/${dt.toFixed(3)})`
+      : vb.toFixed(4);
+    expr = `if(lt(t,${b.t.toFixed(3)}),${seg},${expr})`;
+  }
+  const first = validKfs[0];
+  expr = `if(lt(t,${first.t.toFixed(3)}),${(first.v * tv).toFixed(4)},${expr})`;
+  return `volume='${expr}':eval=frame`;
+}
+
+async function extractAlignedAudioRef({ dataDir, projectDir, shotId, shotCode, shotDurationSec, items, signature }) {
+  const rawList = Array.isArray(items) ? items : [];
+  const validItems = rawList.filter((it) => it && it.path && exists(String(it.path).trim()));
+  if (!validItems.length) {
+    return { ok: false, error: "无有效的对轨音频文件" };
+  }
+  const root = String(projectDir || "").trim();
+  if (!root) return { ok: false, error: "缺少作品目录 projectDir" };
+  const dur = Math.max(0.2, Number(shotDurationSec) || 5);
+  const safeCode = String(shotCode || shotId || "shot").replace(/[^a-zA-Z0-9_-]+/g, "_").slice(0, 32) || "shot";
+  const safeSig = String(signature || "0").replace(/[^a-zA-Z0-9_-]+/g, "").slice(0, 16) || "0";
+  const outDir = path.join(root, "cache", "aligned_audio");
+  fs.mkdirSync(outDir, { recursive: true });
+  const outMp3 = path.join(outDir, `${safeCode}_${safeSig}.mp3`);
+  const outWav = path.join(outDir, `${safeCode}_${safeSig}.wav`);
+  try {
+    if (exists(outMp3) && fs.statSync(outMp3).size > 128) {
+      return { ok: true, path: outMp3, durationSec: dur, itemCount: validItems.length, cached: true };
+    }
+    if (exists(outWav) && fs.statSync(outWav).size > 128) {
+      return { ok: true, path: outWav, durationSec: dur, itemCount: validItems.length, cached: true };
+    }
+  } catch (_) {}
+
+  const bins = resolveFfmpeg(dataDir);
+  if (!bins) return { ok: false, error: NOT_FOUND_HINT, code: "E_NO_FFMPEG" };
+
+  const inputs = ["-f", "lavfi", "-t", dur.toFixed(3), "-i", "anullsrc=r=48000:cl=stereo"];
+  const filters = ["[0:a]aresample=48000[base]"];
+  const mixLabels = ["[base]"];
+  validItems.forEach((it, i) => {
+    const idx = i + 1;
+    const fp = String(it.path).trim();
+    const sStart = Math.max(0, Number(it.sourceStartSec) || 0);
+    const sEnd = Math.max(sStart + 0.05, Number(it.sourceEndSec) || (sStart + Math.max(0.05, Number(it.durationSec) || dur)));
+    const speed = Math.max(0.1, Math.min(16, Number(it.speed) || 1));
+    const atempo = buildAtempoChain(speed);
+    const volFilter = buildVolumeFilterExpr(it.clipVol, it.trackVol, it.volumeKeyframes, Number(it.clipOffsetSec) || 0);
+    const delayMs = Math.max(0, Math.round((Number(it.offsetInShotSec) || 0) * 1000));
+    const lbl = `ar${idx}`;
+    inputs.push("-i", fp);
+    const chain = [
+      `atrim=start=${sStart.toFixed(3)}:end=${sEnd.toFixed(3)}`,
+      "asetpts=PTS-STARTPTS",
+      atempo,
+      volFilter,
+      delayMs > 0 ? `adelay=${delayMs}|${delayMs}` : "",
+      "aresample=48000",
+    ].filter(Boolean).join(",");
+    filters.push(`[${idx}:a]${chain}[${lbl}]`);
+    mixLabels.push(`[${lbl}]`);
+  });
+  filters.push(`${mixLabels.join("")}amix=inputs=${mixLabels.length}:duration=first:normalize=0,atrim=0:${dur.toFixed(3)}[aout]`);
+  const filterExpr = filters.join(";");
+
+  const mp3Args = ["-y", ...inputs, "-filter_complex", filterExpr, "-map", "[aout]", "-c:a", "libmp3lame", "-b:a", "192k", "-ar", "48000", "-ac", "2", outMp3];
+  const rMp3 = await runBin(bins.ffmpeg, mp3Args, 120000);
+  if (rMp3.ok && exists(outMp3)) {
+    try {
+      if (fs.statSync(outMp3).size > 128) {
+        return { ok: true, path: outMp3, durationSec: dur, itemCount: validItems.length, cached: false };
+      }
+    } catch (_) {}
+  }
+
+  const wavArgs = ["-y", ...inputs, "-filter_complex", filterExpr, "-map", "[aout]", "-c:a", "pcm_s16le", "-ar", "48000", "-ac", "2", outWav];
+  const rWav = await runBin(bins.ffmpeg, wavArgs, 120000);
+  if (rWav.ok && exists(outWav)) {
+    try {
+      if (fs.statSync(outWav).size > 128) {
+        return { ok: true, path: outWav, durationSec: dur, itemCount: validItems.length, cached: false };
+      }
+    } catch (_) {}
+  }
+  return {
+    ok: false,
+    error: "对轨音频截取混音失败：" + ((rWav && (rWav.error || rWav.stderr.slice(-200))) || (rMp3 && (rMp3.error || rMp3.stderr.slice(-200))) || "未知错误"),
+  };
 }
 
 async function renderMultiTrackTimeline({ dataDir, outputPath, timeline, resolution, srtText }) {
@@ -388,7 +672,7 @@ async function renderMultiTrackTimeline({ dataDir, outputPath, timeline, resolut
   if (!allClips.length) return { ok: false, error: "时间轴为空，没有可导出的片段" };
 
   const trackById = new Map(tracks.map((t) => [t.id, t]));
-  const isTrackActive = (tr) => !tr || (tr.visible !== false && !tr.muted);
+  const isVideoTrackVisible = (tr) => !tr || tr.visible !== false;
 
   const out = path.resolve(outputPath);
   fs.mkdirSync(path.dirname(out), { recursive: true });
@@ -398,15 +682,16 @@ async function renderMultiTrackTimeline({ dataDir, outputPath, timeline, resolut
   const comp = tl.compliance || {};
 
   const v1Clips = allClips
-    .filter((c) => c && c.trackId === "v1" && !c.muted && isTrackActive(trackById.get("v1")))
+    .filter((c) => c && c.trackId === "v1" && isVideoTrackVisible(trackById.get("v1")))
     .sort((a, b) => (Number(a.timelineStartSec) || 0) - (Number(b.timelineStartSec) || 0));
 
   let totalDur = 0;
   for (const c of allClips) {
     if (!c) continue;
     const tr = trackById.get(c.trackId);
-    if (tr && (tr.visible === false || (tr.kind === "audio" && tr.muted))) continue;
-    if (c.muted) continue;
+    if (tr && tr.kind === "video" && tr.visible === false) continue;
+    if (tr && tr.kind === "audio" && (tr.muted || c.muted)) continue;
+    if (tr && tr.kind === "text" && c.muted) continue;
     const end = (Number(c.timelineStartSec) || 0) + Math.max(0.1, Number(c.durationSec) || 0);
     if (end > totalDur) totalDur = end;
   }
@@ -434,7 +719,7 @@ async function renderMultiTrackTimeline({ dataDir, outputPath, timeline, resolut
       if (st > cursor + 0.04) await makeGap(st - cursor);
       const seg = path.join(tmpDir, `seg_${String(segIdx++).padStart(4, "0")}.mp4`);
       const src = String(c.path || "").trim();
-      const speed = Math.max(0.25, Math.min(4, Number(c.speed) || 1));
+      const speed = Math.max(0.1, Math.min(16, Number(c.speed) || 1));
       const srcIn = Math.max(0, Number(c.sourceInSec) || 0);
       const srcSpan = dur * speed;
       let args;
@@ -470,12 +755,19 @@ async function renderMultiTrackTimeline({ dataDir, outputPath, timeline, resolut
     const rCat = await runBin(bins.ffmpeg, ["-y", "-f", "concat", "-safe", "0", "-i", concatTxt, "-c", "copy", silentVideo], 180000);
     if (!rCat.ok || !exists(silentVideo)) return { ok: false, error: "视频主轨拼接失败：" + (rCat.error || rCat.stderr.slice(-200)) };
 
-    // 2. 收集全部有效音轨片段（a1/a2/a3...）
+    // 2. 收集全部有效音轨片段（a1/a2/a3...）以及未静音的视频原声
     const audioItems = [];
     for (const c of allClips) {
       if (!c || c.muted || !c.path || !exists(c.path)) continue;
       const tr = trackById.get(c.trackId);
-      if (!tr || tr.kind !== "audio" || tr.muted) continue;
+      if (!tr || tr.muted) continue;
+      if (tr.kind === "video") {
+        if (tr.visible === false || isImagePath(c.path)) continue;
+        const hasAud = await probeHasAudioStream(bins, c.path);
+        if (!hasAud) continue;
+      } else if (tr.kind !== "audio") {
+        continue;
+      }
       const trVol = Number.isFinite(Number(tr.volume)) ? Number(tr.volume) : 1;
       const clVol = Number.isFinite(Number(c.volume)) ? Number(c.volume) : 1;
       audioItems.push({
@@ -485,6 +777,9 @@ async function renderMultiTrackTimeline({ dataDir, outputPath, timeline, resolut
         sourceInSec: Math.max(0, Number(c.sourceInSec) || 0),
         sourceOutSec: Math.max(0.1, Number(c.sourceOutSec) || ((Number(c.sourceInSec) || 0) + (Number(c.durationSec) || 1) * (Number(c.speed) || 1))),
         speed: Number(c.speed) || 1,
+        clipVol: clVol,
+        trackVol: trVol,
+        volumeKeyframes: Array.isArray(c.volumeKeyframes) ? c.volumeKeyframes : [],
         vol: trVol * clVol,
         isDialogue: tr.id === "a1",
       });
@@ -512,7 +807,7 @@ async function renderMultiTrackTimeline({ dataDir, outputPath, timeline, resolut
           `atrim=start=${a.sourceInSec.toFixed(3)}:end=${a.sourceOutSec.toFixed(3)}`,
           "asetpts=PTS-STARTPTS",
           atempo,
-          `volume=${a.vol.toFixed(3)}`,
+          buildVolumeFilterExpr(a.clipVol, a.trackVol, a.volumeKeyframes),
           `adelay=${delayMs}|${delayMs}`,
           "aresample=48000",
         ].filter(Boolean).join(",");
@@ -843,16 +1138,63 @@ async function transcodeWebmToMp4({ dataDir, inputPath, outputPath, fps }) {
   return { ok: true, path: out, transcoded: true, format: "mp4" };
 }
 
+async function probeHasAudioStream(bins, filePath) {
+  if (!bins || !filePath || !exists(filePath)) return false;
+  if (bins.ffprobe) {
+    const r = await runBin(
+      bins.ffprobe,
+      ["-v", "error", "-select_streams", "a:0", "-show_entries", "stream=codec_type", "-of", "default=noprint_wrappers=1:nokey=1", filePath],
+      20000,
+    );
+    if (r.ok && String(r.stdout || "").trim().toLowerCase() === "audio") return true;
+    return false;
+  }
+  const r = await runBin(bins.ffmpeg, ["-hide_banner", "-i", filePath], 20000);
+  return /Stream\s+#\d+:\d+.*:\s+Audio:/i.test(String(r.stderr || ""));
+}
+
+async function extractAudioFromVideo({ dataDir, videoPath, outputPath }) {
+  const bins = resolveFfmpeg(dataDir);
+  if (!bins) return { ok: false, error: NOT_FOUND_HINT, code: "E_NO_FFMPEG" };
+  const src = String(videoPath || "").trim();
+  if (!src || !exists(src)) return { ok: false, error: "源视频文件不存在", code: "E_NOT_FOUND" };
+  const hasAud = await probeHasAudioStream(bins, src);
+  if (!hasAud) {
+    return { ok: false, error: "该视频文件不含音轨，无法分离音频", code: "E_NO_AUDIO_STREAM" };
+  }
+  const out = path.resolve(String(outputPath || ""));
+  fs.mkdirSync(path.dirname(out), { recursive: true });
+  const r = await runBin(
+    bins.ffmpeg,
+    ["-y", "-i", src, "-vn", "-acodec", "pcm_s16le", "-ar", "48000", "-ac", "2", out],
+    120000,
+  );
+  if (!r.ok || !exists(out)) {
+    return { ok: false, error: `音频分离失败：${r.error || String(r.stderr || "").slice(-200)}` };
+  }
+  const durationSec = await probeDurationSec(bins, out);
+  return { ok: true, path: out, durationSec: durationSec || 0 };
+}
+
 module.exports = {
   resolveFfmpeg,
   ffmpegStatus,
   probeDurationSec,
+  probeHasAudioStream,
+  extractAudioFromVideo,
   importMediaFile,
   saveBase64Media,
   extractLastFrame,
   buildContactSheet,
+  extractAlignedAudioRef,
   renderTimeline,
   exportNleBundle,
   transcodeWebmToMp4,
   sizeOfAspect,
+  sanitizeSegment,
+  stripUidNoise,
+  assetKindBucket,
+  formatChapterFolder,
+  resolveReadableDestDir,
+  uniqueReadableFilePath,
 };

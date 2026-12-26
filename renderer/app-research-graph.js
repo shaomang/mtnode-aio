@@ -274,6 +274,28 @@
     }
     bar.appendChild(verifyWrap);
 
+    const tagWrap = el("div", "rg-chips rg-tag-chips");
+    st.tagWrap = tagWrap;
+    bar.appendChild(tagWrap);
+
+    const hopSel = el("select", "rg-sel rg-hop-sel");
+    hopSel.title = t("聚焦邻域的跳数");
+    for (const h of [1, 2, 3]) {
+      const op = el("option", "", h + t(" 跳"));
+      op.value = String(h);
+      hopSel.appendChild(op);
+    }
+    hopSel.value = String(st.hops || 2);
+    hopSel.onchange = () => {
+      st.hops = Number(hopSel.value) || 2;
+      if (st.focus && st.focus.id) {
+        st.focus = { id: st.focus.id, dist: C().neighborhood(st.full, st.focus.id, st.hops) };
+        paint();
+        draw();
+      }
+    };
+    st.hopSel = hopSel;
+
     const focusBtn = el("button", "rg-btn", t("聚焦邻域"));
     focusBtn.title = t("选中节点后按 N 跳邻域收窄视野；再点一次退出聚焦");
     focusBtn.onclick = () => {
@@ -289,9 +311,11 @@
         } catch (_) {}
         return;
       }
+      paint();
       draw();
     };
     bar.appendChild(focusBtn);
+    bar.appendChild(hopSel);
 
     const fitBtn = el("button", "rg-btn", t("适应"));
     fitBtn.title = t("把当前所有节点装进可视区（滚轮缩放、空白处拖动平移）");
@@ -306,12 +330,15 @@
       st.verify = [];
       st.tags = [];
       st.focus = null;
+      st.hops = 2;
+      if (st.hopSel) st.hopSel.value = "2";
       st.pathSel = [];
       st.path = [];
       st.layout = "force";
       layoutSel.value = "force";
       for (const b of verifyWrap.children) b.classList.remove("on");
-      focusBtn.classList.remove("on");
+      if (st.tagWrap) for (const b of st.tagWrap.children) b.classList.remove("on");
+      dryFocusBtn(false);
       st.mode = "map";
       modeBtn.classList.remove("on");
       modeBtn.textContent = t("时间线");
@@ -390,9 +417,31 @@
         const p = worldPoint(ev);
         const n = st.positions.get(st.dragging);
         if (n) {
-          n.x = snapVal(p.x - st.dragOff.x);
-          n.y = snapVal(p.y - st.dragOff.y);
-          draw();
+          const nx = snapVal(p.x - st.dragOff.x);
+          const ny = snapVal(p.y - st.dragOff.y);
+          n.x = nx;
+          n.y = ny;
+          /* 拖拽中增量更新节点 transform 与关联边坐标，避免 60Hz 全量销毁重建 SVG DOM */
+          const nodeEl = st.svg.querySelector('.rg-node[data-nid="' + CSS.escape(st.dragging) + '"]');
+          if (nodeEl) {
+            nodeEl.setAttribute("transform", `translate(${nx} ${ny})`);
+            const gEdges = st.svg.querySelectorAll(".rg-edge");
+            const viewEdges = (st.view && st.view.edges) || [];
+            gEdges.forEach((elEdge, idx) => {
+              const e = viewEdges[idx];
+              if (!e) return;
+              if (e.from !== st.dragging && e.to !== st.dragging) return;
+              const pa = st.positions.get(e.from);
+              const pb = st.positions.get(e.to);
+              if (!pa || !pb) return;
+              elEdge.setAttribute("x1", String(pa.x));
+              elEdge.setAttribute("y1", String(pa.y));
+              elEdge.setAttribute("x2", String(pb.x));
+              elEdge.setAttribute("y2", String(pb.y));
+            });
+          } else {
+            draw();
+          }
         }
       }
     });
@@ -411,6 +460,7 @@
       } catch (_) {}
       if (press) {
         if (!dragged) pickNode(press.id, { ctrl: press.ctrl });
+        else draw();
       } else if (panning && !panning.moved && st.nodeSel) {
         /* 空白处点一下（没拖动）= 取消选中；拖动过就是平移，别顺手把选择清掉 */
         selectNode(null);
@@ -506,7 +556,35 @@
     st.view = g;
   }
 
+  function paintTagChips() {
+    if (!st || !st.tagWrap) return;
+    const counts = new Map();
+    for (const n of (st.full && st.full.nodes) || []) {
+      if (!Array.isArray(n.tags)) continue;
+      for (const raw of n.tags) {
+        const tag = String(raw || "").trim();
+        if (!tag) continue;
+        counts.set(tag, (counts.get(tag) || 0) + 1);
+      }
+    }
+    const top = [...counts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8);
+    st.tagWrap.innerHTML = "";
+    for (const [tag] of top) {
+      const b = el("button", "rg-chip rg-tag-chip" + (st.tags.includes(tag) ? " on" : ""), "#" + tag);
+      b.title = t("按标签筛选图谱节点（可多选）");
+      b.onclick = () => {
+        const i = st.tags.indexOf(tag);
+        if (i >= 0) st.tags.splice(i, 1);
+        else st.tags.push(tag);
+        b.classList.toggle("on", st.tags.includes(tag));
+        paint();
+        draw();
+      };
+      st.tagWrap.appendChild(b);
+    }
+  }
   function paint() {
+    paintTagChips();
     st.view = computeView();
     /* 视图换了（筛选 / 聚焦）就把位置补上：已有位置保留，新的按当前布局重排一次 */
     let missing = false;
@@ -775,7 +853,7 @@
       renderSide();
       draw();
     }
-    if (st.nodeSel && !o.noPan) ensureVisible(st.nodeSel);
+    if (st.nodeSel && !o.noPan && st.mode !== "timeline") ensureVisible(st.nodeSel);
     if (typeof st.onSelect === "function") {
       try {
         st.onSelect(api.selection());
@@ -925,7 +1003,16 @@
       return box;
     };
     if (text) {
-      const p = preview(bodyHtml(text.length > 4000 ? text.slice(0, 4000) + "…" : text));
+      let snippet = text;
+      if (snippet.length > 4000) {
+        snippet = snippet.slice(0, 4000);
+        const fc = (snippet.match(/```/g) || []).length;
+        if (fc % 2 === 1) snippet += "\n```";
+        const mc = (snippet.match(/\$\$/g) || []).length;
+        if (mc % 2 === 1) snippet += "\n$$";
+        snippet += "…";
+      }
+      const p = preview(bodyHtml(snippet));
       decorateBody(p);
       if (n.path) {
         p.classList.add("rg-side-click");
@@ -947,7 +1034,19 @@
             return;
           }
           const want = String(tgt.dataset.wl || tgt.textContent || "").trim();
-          const hit = (st.full.nodes || []).find((x) => String(x.label || "").trim() === want);
+          const wantKey = typeof C().nameKey === "function" ? C().nameKey(want) : want.toLowerCase();
+          const hit = (st.full.nodes || []).find((x) => {
+            const lbl = String(x.label || "").trim();
+            if (lbl === want) return true;
+            if (wantKey && typeof C().nameKey === "function" && C().nameKey(lbl) === wantKey) return true;
+            if (Array.isArray(x.aliases)) {
+              return x.aliases.some((al) => {
+                const a = String(al || "").trim();
+                return a === want || (wantKey && typeof C().nameKey === "function" && C().nameKey(a) === wantKey);
+              });
+            }
+            return false;
+          });
           if (hit) selectNode(hit.id);
           return;
         }
@@ -1079,9 +1178,15 @@
 
   /* 时间线：按日期一列排开，边退成虚线（关系仍在，只是不靠位置表达） */
   function drawTimeline(world) {
+    const view = st.view || computeView();
+    const viewIds = new Set((view.nodes || []).map((n) => n.id));
     const rows = C().timeline(st.full);
     const shown = rows.filter((r) => {
+      if (!viewIds.has(r.node.id)) return false;
       if (st.verify.length && r.node.kind === "claim" && !st.verify.includes(r.node.verify)) return false;
+      if (st.tags.length && (!Array.isArray(r.node.tags) || !st.tags.some((tg) => r.node.tags.includes(tg)))) return false;
+      if (st.focus && st.focus.dist && !st.focus.dist.has(r.node.id)) return false;
+      if (st.query && !hit(r.node)) return false;
       return true;
     });
     const colW = 210;
@@ -1110,7 +1215,7 @@
         transform: `translate(${p.x} ${p.y})`,
         "data-nid": r.node.id,
       });
-      const date = isNaN(r.t) ? t("未标日期") : new Date(r.t).toISOString().slice(0, 10);
+      const date = isNaN(r.t) ? (r.node.year ? String(r.node.year) : t("未标日期")) : new Date(r.t).toISOString().slice(0, 10);
       const dt = svgEl("text", { x: 0, y: -10, class: "rg-tl-date" });
       dt.textContent = date;
       const tlText = (C().NODE_KINDS[r.node.kind] || "") + " · " + clipLabel(String(r.node.label || ""), 18);
@@ -1252,8 +1357,11 @@
     },
     focusNode(id, hops) {
       if (!st || !id) return;
-      st.focus = { id, dist: C().neighborhood(st.full, id, hops || st.hops) };
+      st.hops = hops || st.hops || 2;
+      if (st.hopSel) st.hopSel.value = String(st.hops);
+      st.focus = { id, dist: C().neighborhood(st.full, id, st.hops) };
       st.nodeSel = id;
+      dryFocusBtn(true);
       paint();
       renderSide();
       draw();

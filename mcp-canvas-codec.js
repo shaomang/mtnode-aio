@@ -37,6 +37,7 @@ const CANVAS_RO_TOOLS = new Set([
   "mtnode_db",
   "mtnode_facts",
   "mtnode_manifest",
+  "mtnode_research",
   "mtnode_tools",
 ]);
 
@@ -62,7 +63,9 @@ const COMPACT_DESCRIPTIONS = {
   mtnode_manifest:
     "Manage project manifest.json assets, shots, dependency edges, and stale rebuild plans.",
   mtnode_director:
-    "Director Console (ms2308): works, docs/assets, chapters, shots, gen, NLE & export.",
+    "Director Console: works, docs/assets, chapters, shots, gen, NLE & export.",
+  mtnode_research:
+    "Research workbench: notes, cite, audit, matrix, cards, slides & Remotion TSX.",
   mtnode_facts:
     "Read/write per-canvas AI fact library (action: list|query|get|write|delete|pin).",
   mtnode_assets:
@@ -247,6 +250,24 @@ function compactDirectorSchema() {
   };
 }
 
+function compactResearchSchema() {
+  return {
+    type: "object",
+    additionalProperties: true,
+    properties: {
+      action: { type: "string" },
+      canvas: { type: "string" },
+      path: { type: "string" },
+      query: { type: "string" },
+      key: { type: "string" },
+      slug: { type: "string" },
+      files: { type: "object", additionalProperties: true },
+      data: { type: "object", additionalProperties: true },
+    },
+    required: ["action"],
+  };
+}
+
 /** 生成供 MCP tools/list 与 checkArgs 使用的精简 schema（补齐路由参数，不丢约束）。 */
 function mcpSchemaOf(rawTool) {
   const name = String((rawTool && rawTool.name) || "");
@@ -255,6 +276,7 @@ function mcpSchemaOf(rawTool) {
   if (name === "mtnode_canvas_get") out = compactGetSchema();
   else if (name === "mtnode_canvas_edit") out = compactEditSchema();
   else if (name === "mtnode_director") out = compactDirectorSchema();
+  else if (name === "mtnode_research") out = compactResearchSchema();
   else {
     const raw = (rawTool && rawTool.inputSchema) || { type: "object", properties: {} };
     const trimmed = trimPropertySpec(raw);

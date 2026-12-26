@@ -1389,6 +1389,12 @@ function fillAssistModelControls() {
     S.config.dsh.provider = pv;
     S.config.dsh.model = "";
     fillModels(pv);
+    const assistEffSel = $("#assistEffortSel");
+    if (assistEffSel && typeof syncEffortSelectForRoute === "function") {
+      const ef = syncEffortSelectForRoute(assistEffSel, pv, assistOpt("effort"));
+      assistOptSet("effort", ef);
+      S.config.dsh.effort = ef;
+    }
     persistAssistUi();
   };
   modelSel.onchange = () => {
@@ -1858,9 +1864,15 @@ function renderAssistPanel(opts) {
     presetSel.value = assistOpt("preset");
   const effortSel = $("#assistEffortSel");
   if (effortSel && document.activeElement !== effortSel) {
-    /* 白名单回显：词汇表内档位原样保留（不重置已存档位），未露出 UI 的档位仅显示回落档 */
-    const cur = normalizeAgentEffort(assistOpt("effort"));
-    effortSel.value = AGENT_EFFORT_UI_ORDER.includes(cur) ? cur : "high";
+    const assistProv = assistOpt("provider");
+    const cur =
+      typeof syncEffortSelectForRoute === "function"
+        ? syncEffortSelectForRoute(effortSel, assistProv, assistOpt("effort"))
+        : (() => {
+            const c = normalizeAgentEffort(assistOpt("effort"));
+            effortSel.value = AGENT_EFFORT_UI_ORDER.includes(c) ? c : "high";
+            return c;
+          })();
     if (S.assistEffort !== cur) assistOptSet("effort", cur);
   }
   /* 「上下文压缩」档位（本次需求 · 紧接在思考强度下一行）：清单按语言重建 + 回显生效值；
@@ -4518,6 +4530,7 @@ const DSH_TOOL_TITLE_RULES = [
   [/^mtnode_dev$/i, "开发态自验"],
   [/^mtnode_manifest$/i, "项目清单"],
   [/^mtnode_director$/i, "导演台"],
+  [/^mtnode_research$/i, "研究工作台"],
   [/^mtnode_generate$/i, "媒体生成"],
   [/^mtnode_run$/i, "运行画布"],
   [/^mtnode_tools$/i, "用户工具库"],
@@ -12143,6 +12156,11 @@ function renderAgentSessionRaw(opts) {
       st.model = first ? first.id : "";
       agentFlushSessionSaveQuiet();
       fillModels(provSel.value);
+      const effSel = $("#agentEffortSel");
+      if (effSel && typeof syncEffortSelectForRoute === "function") {
+        st.effort = syncEffortSelectForRoute(effSel, provSel.value, st.effort);
+        agentFlushSessionSaveQuiet();
+      }
       renderAgentSessionSidebar();
     };
     modelSel.onchange = () => {
@@ -12152,9 +12170,14 @@ function renderAgentSessionRaw(opts) {
   }
   const effortSel = $("#agentEffortSel");
   if (effortSel) {
-    /* 白名单回显：词汇表内档位原样保留（不重置已存档位） */
-    const cur = normalizeAgentEffort(st.effort);
-    effortSel.value = AGENT_EFFORT_UI_ORDER.includes(cur) ? cur : "high";
+    const cur =
+      typeof syncEffortSelectForRoute === "function"
+        ? syncEffortSelectForRoute(effortSel, st.provider, st.effort)
+        : (() => {
+            const c = normalizeAgentEffort(st.effort);
+            effortSel.value = AGENT_EFFORT_UI_ORDER.includes(c) ? c : "high";
+            return c;
+          })();
     if (st.effort !== cur) st.effort = cur;
   }
   /* 「上下文已用 X / Y tok」那行文字已随圆环一并移除（本次需求：与 Token 报告重复）——
@@ -15383,7 +15406,11 @@ async function agentSessionSend(text, opts) {
       provider: (opts.provider || st.provider || "deepseek-official"),
       model: (opts.model || st.model || undefined),
       /* 超频模式：思考档固定 Max（无视会话自身档位） */
-      effort: overclockOn ? "max" : st.effort || "high",
+      effort: overclockOn
+        ? "max"
+        : typeof normalizeAgentEffortForRoute === "function"
+          ? normalizeAgentEffortForRoute(st.effort, opts.provider || st.provider)
+          : st.effort || "high",
       /* 续跑轮（暂停后点「继续」）不再重复注人设：那份 system 已经落在被暂停的
          dsh 会话里，再下发一遍只会污染上下文 —— 与 dshRunTask 内部断点续跑同一口径。 */
       systemPrompt: resumeRound ? "" : systemPrompt,

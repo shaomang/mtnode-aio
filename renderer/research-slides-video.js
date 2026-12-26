@@ -1036,7 +1036,7 @@
       "      need += lines(Array.from(page.formula).length, fw / (fsz * 0.62)) * fsz * 1.42 + 72 * k;",
       "    }",
       "    if (page.quote) need += lines(Array.from(page.quote).length, textW / (l * 0.72)) * l * 0.72 * 1.5 + 26 * k;",
-      "    for (const b of page.bullets || []) need += lines(Array.from(String(b)).length, cpl) * l * 1.5 + 26 * k;",
+      "    for (const b of page.bullets || []) { const bt = typeof b === 'string' ? b : String((b && b.text) || ''); need += lines(Array.from(bt).length, cpl) * l * 1.5 + 26 * k; }",
       "    /* 实拍标定：这个估算系统性偏乐观约 25%（行首破折号、拉丁串、行内上标都会多折一行）——",
       "       乘上去宁可小半档，也不要让最后一行掉进字幕里。 */",
       "    return need * 1.26;",
@@ -1554,11 +1554,10 @@
       "    return n;",
       "  };",
       "  while (from < cur && lenOf(from, to) > MAXC) from++;",
-      "  /* 掐头不许掐在拉丁／数字串中间：起点必须是中文或开括号，否则再往后挪一块",
-      "     （否则会出现「logN；而独立系数…」这种半截残句）。",
-      "     ASCII 的 ( 写成 \\x28 —— audit 的括号平衡只是个「不认正则字面量」的粗扫，",
-      "     字符类里光着写一个 ( 会被它当成真的开括号，整份工程就被判「模板写坏了」。 */",
-      "  while (from < cur && !/^[\\u4e00-\\u9fff（\\x28《「“]/.test((captions[from].text || \"\").trim())) from++;",
+      "  /* 英文词按空白断，中文按汉字/开括号断，避免英文旁白被整句掐掉 */",
+      "  const isCjkCapt = /[\\u4e00-\\u9fff]/.test(shownTextForGuard(captions, from, to));",
+      "  function shownTextForGuard(arr: Caption[], a: number, b: number) { let s = \"\"; for (let i = a; i <= b; i++) s += arr[i].text || \"\"; return s; }",
+      "  while (isCjkCapt && from < cur && !/^[\\u4e00-\\u9fff（\\x28《「“]/.test((captions[from].text || \"\").trim())) from++;",
       "  const shown = captions.slice(from, to + 1);",
       "  const chars = lenOf(from, to);",
       "  return (",
@@ -1639,7 +1638,7 @@
       "  const src = narration ? (narration.indexOf(\"http\") === 0 ? narration : staticFile(narration)) : \"\";",
       "  return (",
       "    <AbsoluteFill style={{ backgroundColor: T.paper, color: T.ink, fontFamily: T.font }}>",
-      "      <Backdrop />",
+      "      <Backdrop depth={SEGMENTS.length ? 3 : 2} />",
       "      {SEGMENTS.map((seg) => {",
       "        const pg = PAGES_BY_ID[seg.id];",
       "        const ch = CHAPTERS_BY_ID[seg.id];",
@@ -2247,7 +2246,9 @@
     const hexes = [];
     const offenders = [];
     for (const name of names) {
-      const found = str(tree[name]).match(/#[0-9a-fA-F]{3,8}\b/g) || [];
+      /* data.ts 里文本可能包含编号如 #1234，跳过纯数字引用只校验真实颜色值 */
+      const scanSrc = name === "data.ts" ? str(tree[name]).replace(/#\d{3,6}\b/g, "") : str(tree[name]);
+      const found = scanSrc.match(/#[0-9a-fA-F]{3,8}\b/g) || [];
       for (const h of found) {
         if (hexes.indexOf(h) < 0) hexes.push(h);
         if (!allowed.has(h.toLowerCase())) offenders.push(name + ":" + h);

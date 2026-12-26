@@ -440,6 +440,7 @@ function disarmTimerNode(node, quiet) {
   node.running = false;
   node._aborted = true;
   refreshTimerStatus(node);
+  ensureTimerScheduler();
   if (!quiet) toast(I18n.t("已停止定时触发器：") + (node.title || ""), "warn");
   renderCanvas();
   renderStatus();
@@ -500,6 +501,7 @@ async function fireTimerNode(node, wf, opts) {
         node.timerArmed = false;
         node.running = false;
         node.timerNextAt = 0;
+        ensureTimerScheduler();
       } else if (node.timerArmed) {
         node.timerNextAt = computeTimerNextAt(node, node.timerLastAt);
         node.running = true;
@@ -527,11 +529,47 @@ async function fireTimerNode(node, wf, opts) {
   }
 }
 
+let _timerBgHold = false;
+function syncTimerBackgroundHold(armed) {
+  const want = !!armed;
+  if (want === _timerBgHold) return;
+  _timerBgHold = want;
+  try {
+    if (
+      typeof window !== "undefined" &&
+      window.api &&
+      typeof window.api.powerSetHold === "function"
+    ) {
+      Promise.resolve(window.api.powerSetHold("timer", want)).catch(() => {});
+    }
+  } catch (_) {}
+}
+
+function hasAnyArmedTimer() {
+  try {
+    for (const wf of allKnownWorkflows()) {
+      for (const node of wf.nodes || []) {
+        if (node && node.kind === "timer" && node.timerArmed) return true;
+      }
+    }
+  } catch (_) {}
+  return false;
+}
+
+function stopTimerScheduler() {
+  if (_timerSchedulerId != null) {
+    clearInterval(_timerSchedulerId);
+    _timerSchedulerId = null;
+  }
+}
+
 async function tickAllTimers() {
   const now = Date.now();
+  let armedCount = 0;
   for (const wf of allKnownWorkflows()) {
     for (const node of wf.nodes || []) {
       if (!node || node.kind !== "timer" || !node.timerArmed) continue;
+      armedCount++;
       normalizeTimerNode(node);
       if (!node.timerNextAt) {
         node.timerNextAt = computeTimerNextAt(node, now);
@@ -542,9 +580,19 @@ async function tickAllTimers() {
       await fireTimerNode(node, wf, { quiet: true });
     }
   }
+  if (armedCount === 0 || !hasAnyArmedTimer()) {
+    stopTimerScheduler();
+    syncTimerBackgroundHold(false);
+  }
 }
 
 function ensureTimerScheduler() {
+  if (!hasAnyArmedTimer()) {
+    stopTimerScheduler();
+    syncTimerBackgroundHold(false);
+    return;
+  }
+  syncTimerBackgroundHold(true);
   if (_timerSchedulerId != null) return;
   _timerSchedulerId = setInterval(() => {
     tickAllTimers().catch(() => {});
@@ -594,6 +642,7 @@ async function waitForTimerPulse(node, task) {
     node.timerArmed = false;
     node.running = false;
     node.timerNextAt = 0;
+    ensureTimerScheduler();
   } else {
     node.timerNextAt = computeTimerNextAt(node, node.timerLastAt);
     node.running = wasArmed;

@@ -167,6 +167,33 @@
     let frame = -1;
     let lastTip = "";
     let lastPainted = "";
+    let loopTimer = null;
+
+    function isPaused() {
+      if (typeof document !== "undefined" && document.hidden) return true;
+      const pw = typeof window !== "undefined" ? window.MTNodePower : null;
+      if (pw && typeof pw.isAnimPaused === "function") return !!pw.isAnimPaused();
+      if (typeof document !== "undefined" && typeof document.hasFocus === "function")
+        return !document.hasFocus() && !busy;
+      return false;
+    }
+
+    function clearLoop() {
+      if (loopTimer != null) {
+        clearTimeout(loopTimer);
+        loopTimer = null;
+      }
+    }
+
+    function scheduleNext() {
+      clearLoop();
+      if (isPaused() || typeof setTimeout !== "function") return;
+      const delay = pose === "busy" ? FRAME_MS.busy : pose === "sleep" ? FRAME_MS.sleep : FRAME_MS.idle;
+      loopTimer = setTimeout(() => {
+        loopTimer = null;
+        tick(false);
+      }, delay);
+    }
 
     /* 画布内容编辑 = pushHistory 那一拍（增删节点/连线/改参数/拖动后松手）。
        只挂一次；原函数照常执行，钩子里出任何错都不影响编辑本身。 */
@@ -187,12 +214,20 @@
       tick(true);
     }
 
-    function tick(fromActivity) {
+    function tick(fromActivity, busyHint) {
       const now = Date.now();
-      if (!fromActivity && typeof document !== "undefined" && document.hidden) return;
+      if (typeof busyHint === "boolean") {
+        if (busy && !busyHint) lastActivity = now;
+        busy = busyHint;
+        lastPoll = now;
+      }
+      if (!fromActivity && typeof busyHint !== "boolean" && isPaused()) {
+        clearLoop();
+        return;
+      }
 
       /* 忙碌状态每秒取一次：队列从「有」变「无」的那一拍就是一次活动（模型跑完） */
-      if (now - lastPoll >= BUSY_POLL_MS) {
+      if (typeof busyHint !== "boolean" && now - lastPoll >= BUSY_POLL_MS) {
         lastPoll = now;
         const next = readBusy();
         if (busy && !next) lastActivity = now;
@@ -220,9 +255,10 @@
         cv.title = tip;
         cv.setAttribute("aria-label", tip);
       }
+      scheduleNext();
     }
 
-    /* 第一帧立刻画出来（不等 250ms 后那一拍，避免启动瞬间是个空画布） */
+    /* 第一帧立刻画出来（不等下一拍，避免启动瞬间是个空画布） */
     pose = poseAt({ now: bootAt, busy, lastActivity, bootAt });
     poseAtMs = bootAt;
     frame = 0;
@@ -230,8 +266,36 @@
     cv.title = lastTip;
     cv.setAttribute("aria-label", lastTip);
 
-    if (typeof setInterval === "function") setInterval(() => tick(false), TICK_MS);
+    pokeImpl = (busyHint) => {
+      try {
+        tick(false, typeof busyHint === "boolean" ? busyHint : undefined);
+      } catch (_) {}
+    };
+
+    const wake = () => {
+      if (isPaused()) {
+        clearLoop();
+        return;
+      }
+      tick(false);
+    };
+    if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+      window.addEventListener("focus", wake);
+      window.addEventListener("blur", () => {
+        if (isPaused()) clearLoop();
+      });
+    }
+    if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
+      document.addEventListener("visibilitychange", wake);
+    }
+    if (typeof window !== "undefined" && window.MTNodePower && typeof window.MTNodePower.onChange === "function") {
+      window.MTNodePower.onChange(() => wake());
+    }
+
+    scheduleNext();
   }
+
+  let pokeImpl = null;
 
   /* 冒烟 / 排障用的只读探针（不改任何状态，也不依赖 DOM —— node 里也能跑）：
      poseAt / frameAt 是纯函数；paint 可以在假 ctx 上重画任意一帧（sheet 未加载
@@ -242,6 +306,9 @@
     paint,
     queueBusy,
     readBusy,
+    poke(busyHint) {
+      if (typeof pokeImpl === "function") pokeImpl(busyHint);
+    },
     size: { w: W, h: H },
     cell: { w: CELL_W, h: CELL_H },
     cols: COLS,

@@ -213,6 +213,43 @@
     };
   }
 
+  /* ── 漫画分镜预演（导演手绘分镜图）画风与数据工厂 ─────────────────────── */
+  const SKETCH_STYLES = [
+    {
+      id: "storyboard_bw",
+      label: "黑白导演线稿",
+      prompt: "black and white director storyboard sketch, clean expressive pencil and ink linework, loose hatching shadows, clear silhouette and framing, simple directional arrows optional, film production storyboard frame, rough paper texture, minimal background clutter, no text labels, no captions, no watermarks",
+    },
+    {
+      id: "manga_ink",
+      label: "漫画墨线网点",
+      prompt: "Japanese manga storyboard panel, crisp black ink dip-pen linework, screentone halftone shading, dramatic speed lines and high-contrast shadow shapes, dynamic cinematic framing, comic key art illustration, monochrome black and white, no speech bubbles, no text, no watermarks",
+    },
+    {
+      id: "marker_rough",
+      label: "马克笔分镜速写",
+      prompt: "film production storyboard illustration with black fine-liner ink and grey/warm-toned Copic marker wash shading, bold cinematic light-and-shadow blocking, clear character pose and depth planes, studio pre-visualization sketch on board paper, no text, no watermark",
+    },
+    {
+      id: "watercolor_board",
+      label: "淡彩氛围分镜",
+      prompt: "cinematic watercolor and ink concept storyboard illustration, loose hand-drawn outlines with muted atmospheric color washes, clear lighting mood and depth composition, film director visual development frame, painterly sketch aesthetic, no text, no watermark",
+    },
+  ];
+
+  function createDefaultSubShotSketch(over) {
+    const o = over && typeof over === "object" ? over : {};
+    const styleId = SKETCH_STYLES.some((s) => s.id === o.style) ? o.style : "storyboard_bw";
+    return {
+      path: String(o.path || ""),
+      style: styleId,
+      prompt: String(o.prompt || ""),
+      model: String(o.model || ""),
+      history: Array.isArray(o.history) ? clone(o.history) : [],
+      updatedAt: String(o.updatedAt || ""),
+    };
+  }
+
   function createDefaultSubShot(over, idx) {
     const o = over && typeof over === "object" ? over : {};
     const order = Math.max(1, Number(o.order) || (Number(idx) || 0) + 1);
@@ -229,6 +266,7 @@
       description: String(o.description == null ? "" : o.description),
       dialogue: String(o.dialogue == null ? "" : o.dialogue),
       previz: o.previz && typeof o.previz === "object" ? createDefaultPreviz(o.previz) : createDefaultPreviz({}),
+      sketch: o.sketch && typeof o.sketch === "object" ? createDefaultSubShotSketch(o.sketch) : createDefaultSubShotSketch({}),
     };
   }
 
@@ -535,11 +573,11 @@
   ];
 
   const PROJECT_TEMPLATES = [
-    { id: "blank", name: "空白作品", desc: "从零构建全局文档、素材库、章节与分镜（无假数据）", aspectRatio: "16:9", fps: 24, resolution: "720p" },
-    { id: "short_drama", name: "短剧 / 漫剧作品", desc: "预置全局文档骨架（总方案/铁律）与第 1 章", aspectRatio: "9:16", fps: 24, resolution: "720p" },
-    { id: "tvc_ad", name: "广告 TVC 作品", desc: "预置品牌规范文档骨架与第 1 章 3 镜", aspectRatio: "16:9", fps: 24, resolution: "1080p" },
-    { id: "mv", name: "音乐 MV 作品", desc: "预置视觉圣经骨架与第 1 章结构", aspectRatio: "16:9", fps: 24, resolution: "1080p" },
-    { id: "doc_film", name: "纪录 / 长片作品", desc: "适合多章节、强一致性管理的完整作品", aspectRatio: "16:9", fps: 24, resolution: "1080p" },
+    { id: "blank", name: "空白作品", desc: "从零构建全局文档、素材库、章节（每章 = 1 条完整成片/单集）与分镜", aspectRatio: "16:9", fps: 24, resolution: "720p" },
+    { id: "short_drama", name: "短剧 / 漫剧作品", desc: "预置全局文档骨架与「第 1 集」（每章 = 1 集完整成片）", aspectRatio: "9:16", fps: 24, resolution: "720p" },
+    { id: "tvc_ad", name: "广告 TVC 作品", desc: "预置品牌规范文档骨架与单片「正片」章节（1 条完整成片）", aspectRatio: "16:9", fps: 24, resolution: "1080p" },
+    { id: "mv", name: "音乐 MV 作品", desc: "预置视觉圣经骨架与单片「完整 MV」章节（1 条完整成片）", aspectRatio: "16:9", fps: 24, resolution: "1080p" },
+    { id: "doc_film", name: "纪录 / 长片作品", desc: "每集/单部完整成片对应 1 章，适合强一致性管理", aspectRatio: "16:9", fps: 24, resolution: "1080p" },
   ];
 
   /* ── 2. 基础工具函数 ───────────────────────────────────────────────────── */
@@ -1024,6 +1062,10 @@
       `- **规格**: ${w.look.aspectRatio} · ${w.look.fps}fps · ${w.look.resolution}`,
       `- **进度**: ${chapters.length} 章节 / ${totalShots} 分镜（已通过 ${approvedShots}） · ${sortedDocs.length} 全局文档（铁律 ${ironCount}） · ${assets.length} 全局素材`,
     );
+    if (w.look && w.look.defaultVideoBrand) {
+      const bm = brandMetaOf(w.look.defaultVideoBrand, "video");
+      lines.push(`- **目标视频模型**: ${bm.label} (\`${bm.id}\`)（单片段支持绑定多品牌）`);
+    }
     if (dash.coverPath) lines.push(`- **封面**: \`${dash.coverPath}\``);
     if (root) lines.push(`- **目录**: \`${root}\``);
     lines.push("", "## 全局关键信息（按首页网格布局顺序）", "");
@@ -1032,7 +1074,7 @@
     } else {
       for (const d of docItems) {
         const flags = [];
-        if (d.injectToPrompt) flags.push("自动注入分镜");
+        if (d.injectToPrompt) flags.push("引导 Agent");
         if (!d.showOnDashboard) flags.push("首页已隐藏");
         lines.push(`### ${d.title}（${d.categoryLabel}${flags.length ? " · " + flags.join(" / ") : ""}）`);
         lines.push(`- 文件: \`${d.relPath}\` (v${d.rev}, ${d.len} 字)`);
@@ -1044,7 +1086,7 @@
         lines.push("");
       }
     }
-    lines.push("## 章节目录", "");
+    lines.push("## 章节目录（每章 = 1 条完整独立成片视频 / 单集）", "");
     if (!chapters.length) {
       lines.push("_暂无章节_");
     } else {
@@ -1260,6 +1302,7 @@
       styleTags: String(o.styleTags || ""),
       negativeTags: String(o.negativeTags || ""),
       lyrics: String(o.lyrics || ""),
+      lyricsCues: Array.isArray(o.lyricsCues) ? normalizeLyricsCues(o.lyricsCues) : [],
       title: String(o.title || ""),
       bpm: Number.isFinite(Number(o.bpm)) ? Math.max(0, Math.round(Number(o.bpm))) : 0,
       instrumental: o.instrumental !== undefined ? !!o.instrumental : true,
@@ -1328,6 +1371,28 @@
     if (/luma|ray/.test(s)) return "luma";
     if (/midjourney|\bmj\b/.test(s)) return "midjourney";
     if (/gpt-?image|openai/.test(s)) return "openai";
+    return "generic";
+  }
+
+  function resolveWorkTargetVideoBrand(work) {
+    const lk = (work && work.look) || {};
+    const explicit = canonicalBrandId(lk.defaultVideoBrand, "video");
+    if (explicit) return explicit;
+    if (lk.defaultVideoModel || lk.defaultVideoProviderId) {
+      const inferred = brandOfModel(lk.defaultVideoModel, lk.defaultVideoProviderId, "video");
+      if (inferred && inferred !== "generic") return inferred;
+    }
+    return "";
+  }
+
+  function resolveShotDesiredBrand(shot, work) {
+    const vn = (shot && shot.videoNode) || {};
+    if (vn.model || vn.providerId) {
+      const fromShot = brandOfModel(vn.model, vn.providerId, "video");
+      if (fromShot && fromShot !== "generic") return fromShot;
+    }
+    const fromWork = resolveWorkTargetVideoBrand(work);
+    if (fromWork) return fromWork;
     return "generic";
   }
 
@@ -1415,7 +1480,7 @@
     const src = String(text || "");
     const lines = src.split("\n");
     const out = [];
-    const activeIds = new Set(((shot && shot.refs) || []).map((r) => r && r.assetId));
+    const assets = Array.isArray(effAssets) ? effAssets : [];
     lines.forEach((ln, li) => {
       if (/^\s*\/\//.test(ln)) {
         out.push({ type: "comment", text: ln });
@@ -1427,26 +1492,49 @@
           out.push({ type: "kw", text: kwM[2] + kwM[3] });
           rest = kwM[4];
         }
-        const re = /(@\d+(?:\.\d+)?s\s*[-~–—]\s*\d+(?:\.\d+)?s|\[[^\]]+\]|"[^"]*"|“[^”]*”|@[^\s@,，。；;、\]）)()【】<>|]+)/g;
-        let last = 0;
+        const hits = [];
+        const named = findNamedAssetRefSpans(rest, assets);
+        for (const sp of named) {
+          hits.push({ start: sp.start, end: sp.end, prio: 1, type: "ref", text: sp.text, refHit: sp });
+        }
+        const re = /(@\d+(?:\.\d+)?s\s*[-~–—]\s*\d+(?:\.\d+)?s|\[[^\]]+\]|"[^"]*"|“[^”]*”|@[^\s@,，。；;、\]）)()【】<>|]{1,64})/g;
         let m;
         while ((m = re.exec(rest))) {
-          if (m.index > last) out.push({ type: "text", text: rest.slice(last, m.index) });
+          if (!m[0]) break;
           const tok = m[0];
-          if (/^@\d/.test(tok)) out.push({ type: "time", text: tok });
-          else if (tok.startsWith("[")) out.push({ type: "camera", text: tok });
-          else if (tok.startsWith('"') || tok.startsWith("“")) out.push({ type: "str", text: tok });
-          else if (tok.startsWith("@")) {
-            const ast = findAssetByHandle(tok.slice(1), effAssets, shot);
+          if (/^@\d/.test(tok)) hits.push({ start: m.index, end: m.index + tok.length, prio: 2, type: "time", text: tok });
+          else if (tok.startsWith("[")) hits.push({ start: m.index, end: m.index + tok.length, prio: 2, type: "camera", text: tok });
+          else if (tok.startsWith('"') || tok.startsWith("“")) hits.push({ start: m.index, end: m.index + tok.length, prio: 2, type: "str", text: tok });
+          else if (tok.startsWith("@")) hits.push({ start: m.index, end: m.index + tok.length, prio: 3, type: "ref", text: tok });
+        }
+        hits.sort((a, b) => a.start - b.start || (b.end - b.start) - (a.end - a.start) || a.prio - b.prio);
+        let last = 0;
+        for (const h of hits) {
+          if (h.start < last) continue;
+          if (h.start > last) out.push({ type: "text", text: rest.slice(last, h.start) });
+          if (h.type === "ref") {
+            const rh = h.refHit || findAssetRefByToken(h.text.slice(1), assets, shot);
+            const ast = rh && rh.asset ? rh.asset : null;
+            const refId = rh && rh.refId ? rh.refId : "";
+            const variant = rh && rh.variant ? rh.variant : "";
+            const isSubRef = !!(rh && rh.isSubRef);
+            const isReferenced = ast
+              ? (isSubRef ? shotIsRefActive(shot, ast.id, refId || variant, ast) : shotIsRefActive(shot, ast.id))
+              : false;
             out.push({
               type: "ref",
-              text: tok,
+              text: h.text,
               assetId: ast ? ast.id : "",
+              refId,
+              variant,
+              isSubRef,
               resolved: !!ast,
-              referenced: ast ? activeIds.has(ast.id) : false,
+              referenced: isReferenced,
             });
-          } else out.push({ type: "text", text: tok });
-          last = m.index + tok.length;
+          } else {
+            out.push({ type: h.type, text: h.text });
+          }
+          last = h.end;
         }
         if (last < rest.length) out.push({ type: "text", text: rest.slice(last) });
       }
@@ -1710,13 +1798,19 @@
       if (seen.has(norm)) return;
       seen.add(norm);
       const base = p.split(/[\\/]/).pop() || p;
-      out.push({
+      const item = {
         id: String((entry && entry.id) || ("rg_" + out.length + "_" + norm.slice(-8).replace(/[^a-z0-9]/g, ""))),
         label: String((entry && entry.label) || base.replace(/\.[^.]+$/, "")).trim() || base,
         role: String((entry && entry.role) || defaultRole || inferRefRoleFromPath(p)),
         path: p,
         isPrimary: !!(entry && entry.isPrimary),
-      });
+      };
+      if (entry && entry.handle !== undefined && String(entry.handle).trim()) item.handle = String(entry.handle).trim().replace(/^@+/, "");
+      if (entry && entry.prompt !== undefined && String(entry.prompt).trim()) item.prompt = String(entry.prompt);
+      if (entry && entry.negativePrompt !== undefined && String(entry.negativePrompt).trim()) item.negativePrompt = String(entry.negativePrompt);
+      if (entry && entry.model !== undefined && String(entry.model).trim()) item.model = String(entry.model);
+      if (entry && entry.params !== undefined && String(entry.params).trim()) item.params = String(entry.params);
+      out.push(item);
     };
     if (Array.isArray(gallery)) gallery.forEach(push);
     if (mediaPath && mediaRe.test(mediaPath)) {
@@ -1841,6 +1935,9 @@
       variants: Array.isArray(o.variants) ? clone(o.variants) : [],
       audioProfile,
       videoRole: kind === "video" ? String(o.videoRole || "ref_clip") : undefined,
+      videoPostMeta: kind === "video" && o.videoPostMeta && typeof o.videoPostMeta === "object"
+        ? normalizeVideoPostMeta(o.videoPostMeta)
+        : (kind === "video" ? null : undefined),
       voiceBinding,
       consent: Object.assign({ required: false, portraitOk: true, voiceOk: true }, o.consent || {}),
       tags: Array.isArray(o.tags) ? o.tags.slice() : [],
@@ -1882,6 +1979,8 @@
         steps: 20,
         imageEngineId: "",
         useCloudCompute: false,
+        useAlignedAudioRef: false,
+        alignedAudioTrackIds: [],
       },
       o,
     );
@@ -1893,12 +1992,9 @@
       fps: Number(lk.fps) || 24,
       aspectRatio: lk.aspectRatio || "16:9",
       tracks: [
-        { id: "v1", kind: "video", name: "V1 主画面", muted: false, locked: false, visible: true, volume: 1.0 },
-        { id: "v2", kind: "video", name: "V2 叠加", muted: false, locked: false, visible: true, volume: 1.0 },
-        { id: "a1", kind: "audio", name: "A1 对白", muted: false, locked: false, visible: true, volume: 1.0 },
-        { id: "a2", kind: "audio", name: "A2 音效", muted: false, locked: false, visible: true, volume: 0.85 },
-        { id: "a3", kind: "audio", name: "A3 配乐", muted: false, locked: false, visible: true, volume: 0.6 },
-        { id: "t1", kind: "text", name: "T1 字幕", muted: false, locked: false, visible: true, volume: 1.0 },
+        { id: "t1", kind: "text", name: "注释轨", slim: true, muted: false, locked: false, visible: true, volume: 1.0 },
+        { id: "v1", kind: "video", name: "V1 视频", muted: false, locked: false, visible: true, volume: 1.0 },
+        { id: "a1", kind: "audio", name: "A1 音频", muted: false, locked: false, visible: true, volume: 1.0 },
       ],
       clips: [],
       audioMix: {
@@ -1919,6 +2015,136 @@
     };
   }
 
+  const SHOT_REVIEW_LEVELS = [
+    { level: 0, label: "通过", short: "0·通过", tone: "ok", autoCheck: false },
+    { level: 1, label: "微瑕可用", short: "1·微瑕", tone: "mu", autoCheck: false },
+    { level: 2, label: "可选重做", short: "2·可选", tone: "wa", autoCheck: false },
+    { level: 3, label: "建议重做", short: "3·建议", tone: "wa", autoCheck: true },
+    { level: 4, label: "高度建议", short: "4·高度", tone: "er", autoCheck: true },
+    { level: 5, label: "强烈建议", short: "5·强烈", tone: "er", autoCheck: true },
+  ];
+
+  function normalizeShotReview(raw) {
+    if (!raw || typeof raw !== "object") return null;
+    let lv;
+    if (raw.redoLevel !== undefined && raw.redoLevel !== null && raw.redoLevel !== "") {
+      const n = Math.round(Number(raw.redoLevel));
+      lv = Number.isFinite(n) ? Math.max(0, Math.min(5, n)) : 0;
+    } else if (raw.shouldRedo === true) {
+      lv = 3;
+    } else {
+      lv = 0;
+    }
+    return {
+      redoLevel: lv,
+      shouldRedo: lv > 0,
+      comment: String(raw.comment || "").trim(),
+      reason: String(raw.reason || "").trim(),
+      source: String(raw.source || "agent").trim() || "agent",
+      promptChanged: !!raw.promptChanged,
+      takeId: String(raw.takeId || "").trim(),
+      updatedAt: String(raw.updatedAt || nowIso()),
+    };
+  }
+
+  function shotReviewMetaOf(shot) {
+    const rev = shot && shot.review && typeof shot.review === "object"
+      ? normalizeShotReview(shot.review)
+      : null;
+    if (!rev) {
+      return {
+        reviewed: false,
+        redoLevel: -1,
+        shouldRedo: false,
+        autoSelectForBatch: false,
+        levelMeta: null,
+        comment: "",
+        reason: "",
+        source: "",
+        promptChanged: false,
+        takeId: "",
+        updatedAt: "",
+      };
+    }
+    const levelMeta = SHOT_REVIEW_LEVELS[rev.redoLevel] || SHOT_REVIEW_LEVELS[0];
+    return {
+      reviewed: true,
+      redoLevel: rev.redoLevel,
+      shouldRedo: rev.shouldRedo,
+      autoSelectForBatch: rev.redoLevel >= 3,
+      levelMeta,
+      comment: rev.comment,
+      reason: rev.reason,
+      source: rev.source,
+      promptChanged: rev.promptChanged,
+      takeId: rev.takeId,
+      updatedAt: rev.updatedAt,
+    };
+  }
+
+  function applyShotReview(shot, input) {
+    if (!shot || typeof shot !== "object") return null;
+    const inp = input && typeof input === "object" ? input : {};
+    if (!Array.isArray(shot.reviewHistory)) shot.reviewHistory = [];
+    if (inp.clear) {
+      if (shot.review && typeof shot.review === "object") {
+        shot.reviewHistory.push(clone(shot.review));
+        if (shot.reviewHistory.length > 20) shot.reviewHistory = shot.reviewHistory.slice(-20);
+      }
+      shot.review = null;
+      return null;
+    }
+    const prev = shot.review && typeof shot.review === "object" ? normalizeShotReview(shot.review) : null;
+    const next = normalizeShotReview({
+      redoLevel: inp.redoLevel !== undefined ? inp.redoLevel : (inp.shouldRedo === true ? 3 : (inp.shouldRedo === false ? 0 : (prev ? prev.redoLevel : 0))),
+      shouldRedo: inp.shouldRedo,
+      comment: inp.comment !== undefined ? inp.comment : (prev ? prev.comment : ""),
+      reason: inp.reason !== undefined ? inp.reason : (prev ? prev.reason : ""),
+      source: inp.source || "agent",
+      promptChanged: inp.promptChanged !== undefined ? !!inp.promptChanged : !!(prev && prev.promptChanged),
+      takeId: inp.takeId !== undefined ? inp.takeId : (shot.selectedTakeId || (prev ? prev.takeId : "")),
+      updatedAt: inp.updatedAt || nowIso(),
+    });
+    shot.reviewHistory.push(clone(next));
+    if (shot.reviewHistory.length > 20) shot.reviewHistory = shot.reviewHistory.slice(-20);
+    shot.review = next;
+    if (next.redoLevel === 0) {
+      shot.status = "approved";
+    } else if (next.redoLevel >= 3 && shot.status === "approved") {
+      shot.status = "review";
+    }
+    return next;
+  }
+
+  function markShotPromptModifiedForRedo(shot, opts) {
+    if (!shot || typeof shot !== "object") return { changed: false, review: null };
+    const o = opts && typeof opts === "object" ? opts : {};
+    const hasVideoTake = Array.isArray(shot.takes) && shot.takes.some((t) => t && t.kind === "video" && t.path);
+    if (!o.force && !hasVideoTake) {
+      return { changed: false, review: shot.review || null };
+    }
+    const prevRev = shot.review && typeof shot.review === "object" ? normalizeShotReview(shot.review) : null;
+    const prevLevel = prevRev ? Number(prevRev.redoLevel) || 0 : 0;
+    const nextLevel = Math.max(3, prevLevel);
+    const prevComment = prevRev ? String(prevRev.comment || "").trim() : "";
+    let comment = prevComment;
+    if (!comment) {
+      comment = "提示词已修改，建议重新生成视频";
+    } else if (!comment.includes("提示词已修改")) {
+      comment = `${comment}（提示词已修改，建议重新生成）`;
+    }
+    const next = applyShotReview(shot, {
+      redoLevel: nextLevel,
+      shouldRedo: true,
+      comment,
+      reason: "prompt_changed",
+      source: o.source || "prompt_changed",
+      promptChanged: true,
+      takeId: shot.selectedTakeId || "",
+    });
+    return { changed: true, review: next };
+  }
+
   function createEmptyShot(over, look) {
     const o = over && typeof over === "object" ? over : {};
     const visual = String(o.promptText !== undefined ? o.promptText : o.visualPrompt || "");
@@ -1934,6 +2160,32 @@
             variant: r.variant || "",
           }))
         : [];
+    const storyDescVal = o.storyDesc !== undefined
+      ? o.storyDesc
+      : (o.generalPlot !== undefined ? o.generalPlot : (o.plot !== undefined ? o.plot : ""));
+    const lookDefaultBrand = look && look.defaultVideoBrand ? canonicalBrandId(look.defaultVideoBrand, "video") : "";
+    let promptTargets = normalizePromptTargets(o.promptTargets);
+    let activePromptTargetId = String(o.activePromptTargetId || "");
+    if (o.promptTargets === undefined && lookDefaultBrand) {
+      const bm = brandMetaOf(lookDefaultBrand, "video");
+      promptTargets = [{
+        id: "pt_" + bm.id + "_" + uid("p").slice(-4),
+        targetId: bm.id,
+        label: bm.label,
+        category: "video",
+        prompt: visual,
+        negativePrompt: String(o.negativePrompt || ""),
+        params: "",
+        source: "manual",
+        updatedAt: nowIso(),
+      }];
+      if (!activePromptTargetId) activePromptTargetId = bm.id;
+    } else if (!activePromptTargetId && promptTargets.length) {
+      const preferred = lookDefaultBrand
+        ? promptTargets.find((t) => canonicalBrandId(t.targetId, t.category) === lookDefaultBrand)
+        : null;
+      activePromptTargetId = (preferred && preferred.targetId) || promptTargets[0].targetId || "";
+    }
     return {
       id: o.id || uid("shot"),
       code: String(o.code || "S01"),
@@ -1949,7 +2201,7 @@
       promptFormat: String(o.promptFormat || "auto"),
       promptText: visual,
       visualPrompt: visual, // 旧字段镜像，保持兼容
-      storyDesc: String(o.storyDesc == null ? "" : o.storyDesc),
+      storyDesc: String(storyDescVal == null ? "" : storyDescVal),
       previzStage: createDefaultPrevizStage(o.previzStage),
       subShots: Array.isArray(o.subShots) && o.subShots.length
         ? o.subShots.map((ss, idx) => createDefaultSubShot(ss, idx))
@@ -1963,15 +2215,15 @@
                 cameraAngle: String(o.cameraAngle || "平视"),
                 focalLength: String(o.focalLength || "50mm"),
                 lighting: String(o.lighting || "自然柔和日光"),
-                description: String(o.storyDesc == null ? "" : o.storyDesc),
+                description: String(storyDescVal == null ? "" : storyDescVal),
                 dialogue: o.dialogue && o.dialogue.text ? String(o.dialogue.text) : "",
               },
               0,
             ),
           ],
       spec: createDefaultSpecForShot(o, Array.isArray(o.spec) ? o.spec : null),
-      promptTargets: normalizePromptTargets(o.promptTargets),
-      activePromptTargetId: String(o.activePromptTargetId || ""),
+      promptTargets,
+      activePromptTargetId,
       negativePrompt: String(o.negativePrompt || ""),
       compiledPromptOverride: String(o.compiledPromptOverride || ""),
       videoPromptReview: o.videoPromptReview && typeof o.videoPromptReview === "object" ? clone(o.videoPromptReview) : null,
@@ -2016,6 +2268,8 @@
         o.postProcess || {},
       ),
       comments: Array.isArray(o.comments) ? clone(o.comments) : [],
+      review: o.review && typeof o.review === "object" ? normalizeShotReview(o.review) : null,
+      reviewHistory: Array.isArray(o.reviewHistory) ? clone(o.reviewHistory).slice(-20) : [],
       stale: !!o.stale,
       costSpent: Number(o.costSpent) || 0,
     };
@@ -2055,12 +2309,14 @@
     const ratio = o.aspectRatio || tpl.aspectRatio || "16:9";
     const fps = Number(o.fps || tpl.fps) || 24;
     const resolution = o.resolution || tpl.resolution || "720p";
+    const rawDefaultBrand = String(o.defaultVideoBrand || o.targetVideoBrand || "").trim();
     const look = {
       aspectRatio: ratio,
       resolution,
       fps,
       stylePrompt: String(o.stylePrompt || "电影级质感，自然光影，画面干净无文字水印"),
       negativePrompt: String(o.negativePrompt || "低清晰度，模糊，水印，文字乱码，肢体畸形，多余手指"),
+      defaultVideoBrand: rawDefaultBrand ? canonicalBrandId(rawDefaultBrand, "video") : "",
       defaultVideoEngineType: "cloud",
       defaultVideoProviderId: "",
       defaultVideoModel: "",
@@ -2115,7 +2371,12 @@
       ];
     }
 
-    const ch1 = createDefaultChapter(1, "第 1 章", {
+    const defaultChTitle = tpl.id === "tvc_ad"
+      ? "正片"
+      : tpl.id === "mv"
+        ? "完整 MV"
+        : "第 1 集";
+    const ch1 = createDefaultChapter(1, defaultChTitle, {
       look,
       scriptText: String(o.scriptText || ""),
       activatedGlobalDocIds: docs.map((d) => d.id),
@@ -2166,6 +2427,7 @@
         fps: 24,
         stylePrompt: "电影级质感，自然光影，画面干净无文字水印",
         negativePrompt: "低清晰度，模糊，水印，文字乱码，肢体畸形，多余手指",
+        defaultVideoBrand: "",
         defaultVideoEngineType: "cloud",
         defaultVideoProviderId: "",
         defaultVideoModel: "",
@@ -2173,6 +2435,7 @@
       },
       raw.look || {},
     );
+    look.defaultVideoBrand = look.defaultVideoBrand ? canonicalBrandId(look.defaultVideoBrand, "video") : "";
 
     if (Number(raw.schema) === 3 && raw.global && Array.isArray(raw.chapters)) {
       const w = clone(raw);
@@ -2339,10 +2602,31 @@
     return out;
   }
 
-  function shotIsRefActive(shot, assetId) {
+  function shotIsRefActive(shot, assetId, variantOrRefId, assetObj) {
     if (!shot || !assetId) return false;
     const refs = Array.isArray(shot.refs) ? shot.refs : [];
-    return refs.some((r) => r && r.assetId === assetId);
+    if (variantOrRefId === undefined) {
+      return refs.some((r) => r && r.assetId === assetId);
+    }
+    const wantRaw = String(variantOrRefId || "").trim();
+    if (assetObj && Array.isArray(assetObj.refGallery) && assetObj.refGallery.length) {
+      const wantResolved = resolveAssetRefItem(assetObj, wantRaw);
+      return refs.some((r) => {
+        if (!r || r.assetId !== assetId) return false;
+        const rResolved = resolveAssetRefItem(assetObj, r.refId || r.variant || "");
+        if (wantResolved.id && rResolved.id) return wantResolved.id === rResolved.id;
+        if (wantResolved.path && rResolved.path) {
+          return wantResolved.path.replace(/\\/g, "/").toLowerCase() === rResolved.path.replace(/\\/g, "/").toLowerCase();
+        }
+        return String(r.variant || "").trim().toLowerCase() === wantRaw.toLowerCase();
+      });
+    }
+    const wantLow = wantRaw.toLowerCase();
+    return refs.some((r) => {
+      if (!r || r.assetId !== assetId) return false;
+      if (!wantLow) return !r.refId && !String(r.variant || "").trim();
+      return String(r.refId || "").trim().toLowerCase() === wantLow || String(r.variant || "").trim().toLowerCase() === wantLow;
+    });
   }
 
   function assetThumbPathOf(asset) {
@@ -2669,10 +2953,10 @@
   const AUDIO_KW_RE =
     /(?:环境底声|硬质拟音|拟音|听觉真空|绝对静音|静音|抽真空|配乐|BGM|音效|呼吸|闷哼|衣袂|风声|雨声|脚步声|对白|台词|\b(?:ambient|foley|silence|SFX|BGM|dialogue|voiceover)\b)/gi;
   const RULE_KW_RE = /(?:严禁|禁止|绝不|不得|避免|铁律|\b(?:do not|no watermark|forbid|avoid|constraints?)\b)/gi;
-  const SECTION_TAG_RE = /(<\/?[A-Za-z0-9_\u4e00-\u9fa5·\s-]{1,20}>|【[^】\n]{1,36}】)/g;
+  const SECTION_TAG_RE = /(<\/?[A-Za-z0-9_\u4e00-\u9fa5·\s-]{1,20}>|【[^】\n]{1,36}】|(?<=^|\n)[ \t]*\[[^\]\n]{2,40}\](?=[ \t]*(?:\n|$)))/g;
   const TIME_SEG_RE =
     /(?:(?:镜头|Shot)\s*\d+\s*[·•:\-：|]\s*\d+(?:\.\d+)?\s*(?:s|sec|秒)(?:\s*[（(]\s*\d+\s*(?:f|帧)\s*[）)])?|\[\s*\d{1,2}:\d{2}(?:\.\d+)?\s*[-–~至到]\s*\d{1,2}:\d{2}(?:\.\d+)?\s*\]|\[\s*\d+(?:\.\d+)?\s*(?:s|sec|秒)?\s*[-–~至到]\s*\d+(?:\.\d+)?\s*(?:s|sec|秒)\s*\]|\[\s*\d+\s*(?:f|帧)?\s*[-–~至到]\s*\d+\s*(?:f|帧)\s*\])/gi;
-  const ASSET_REF_RE = /@([^\s@，。！？；：、“”‘’（）()\[\],.;:!?"'<>【】|]{1,32})/g;
+  const ASSET_REF_RE = /@([^\s@，。！？；：、“”‘’（）()\[\],.;:!?"'<>【】|]{1,64})/g;
 
   function findAssetByHandle(raw, assets, shot) {
     const q = String(raw || "").trim().replace(/^@+/, "");
@@ -2725,6 +3009,393 @@
     return null;
   }
 
+  /* ── 多参考图唯一子引用体系（@角色Handle/<subKey>）─────────────────────── */
+  function computeRefGallerySubKeys(asset) {
+    const map = new Map();
+    const gallery = (asset && Array.isArray(asset.refGallery)) ? asset.refGallery : [];
+    const used = new Map();
+    gallery.forEach((g, idx) => {
+      if (!g) return;
+      const baseFromPath = g.path ? String(g.path).split(/[\\/]/).pop().replace(/\.[^.]+$/, "") : "";
+      let raw = String(g.handle || "").trim().replace(/^@+/, "");
+      if (!raw) raw = String(g.label || "").trim();
+      if (!raw) raw = baseFromPath || `ref_${idx + 1}`;
+      const low = raw.toLowerCase();
+      const cnt = used.get(low) || 0;
+      let key = raw;
+      if (cnt > 0) {
+        let n = cnt + 1;
+        while (used.has(`${low}#${n}`)) n++;
+        key = `${raw}#${n}`;
+        used.set(`${low}#${n}`, 1);
+      }
+      used.set(low, cnt + 1);
+      const idKey = String(g.id || `__idx_${idx}`);
+      map.set(idKey, key);
+    });
+    return map;
+  }
+
+  function refGalleryItemSubKey(asset, item) {
+    if (!item || typeof item !== "object") return "";
+    const map = computeRefGallerySubKeys(asset);
+    const gallery = (asset && Array.isArray(asset.refGallery)) ? asset.refGallery : [];
+    if (item.id && map.has(String(item.id))) return map.get(String(item.id));
+    const idx = gallery.indexOf(item);
+    if (idx >= 0 && map.has(`__idx_${idx}`)) return map.get(`__idx_${idx}`);
+    const baseFromPath = item.path ? String(item.path).split(/[\\/]/).pop().replace(/\.[^.]+$/, "") : "";
+    return String(item.handle || item.label || baseFromPath || "ref").trim().replace(/^@+/, "");
+  }
+
+  function formatAssetRefToken(asset, refItemOrVariant, opts) {
+    if (!asset || typeof asset !== "object") return "";
+    const o = opts && typeof opts === "object" ? opts : {};
+    const base = String(asset.handle || asset.name || "").trim().replace(/^@+/, "");
+    if (!base) return "";
+    const gallery = Array.isArray(asset.refGallery) ? asset.refGallery : [];
+    let item = null;
+    if (refItemOrVariant && typeof refItemOrVariant === "object") {
+      item = refItemOrVariant;
+    } else if (refItemOrVariant !== undefined && refItemOrVariant !== null && String(refItemOrVariant).trim()) {
+      const r = resolveAssetRefItem(asset, String(refItemOrVariant));
+      if (r && r.item && r.matchedVariant) item = r.item;
+    }
+    if (!item) return `@${base}`;
+    const isPrim = !!item.isPrimary || (!gallery.some((g) => g && g.isPrimary) && gallery[0] === item);
+    if (isPrim && !o.forceSubRef) return `@${base}`;
+    const subKey = refGalleryItemSubKey(asset, item);
+    return subKey ? `@${base}/${subKey}` : `@${base}`;
+  }
+
+  function listAssetRefTokens(asset) {
+    if (!asset || typeof asset !== "object") return [];
+    const base = String(asset.handle || asset.name || "").trim().replace(/^@+/, "");
+    const gallery = Array.isArray(asset.refGallery) ? asset.refGallery.filter((g) => g && g.path) : [];
+    if (!gallery.length) {
+      const primary = assetThumbPathOf(asset);
+      return primary ? [{
+        item: null,
+        refId: "",
+        label: asset.name || base || "主图",
+        handle: "",
+        subKey: "主图",
+        role: "ref",
+        isPrimary: true,
+        path: primary,
+        token: base ? `@${base}` : "",
+        subToken: base ? `@${base}/主图` : "",
+      }] : [];
+    }
+    const keyMap = computeRefGallerySubKeys(asset);
+    const hasExplicitPrimary = gallery.some((g) => g.isPrimary);
+    return gallery.map((g, idx) => {
+      const refId = String(g.id || "");
+      const subKey = keyMap.get(refId || `__idx_${idx}`) || refGalleryItemSubKey(asset, g) || `ref_${idx + 1}`;
+      const isPrimary = hasExplicitPrimary ? !!g.isPrimary : idx === 0;
+      const subToken = base ? `@${base}/${subKey}` : "";
+      const token = isPrimary ? (base ? `@${base}` : subToken) : subToken;
+      return {
+        item: g,
+        refId,
+        label: String(g.label || subKey),
+        handle: String(g.handle || ""),
+        subKey,
+        role: String(g.role || "ref"),
+        isPrimary,
+        path: String(g.path || ""),
+        token,
+        subToken,
+      };
+    });
+  }
+
+  /* ── 精确解析引用图项（支持 refId / handle / subKey / label，未指定回退主图）── */
+  function resolveAssetRefItem(asset, variantOrRefId) {
+    if (!asset || typeof asset !== "object") {
+      return { item: null, id: "", path: "", label: "", handle: "", subKey: "", role: "", isPrimary: false, matchedVariant: false, refToken: "" };
+    }
+    const want = String(variantOrRefId || "").trim().replace(/^@+/, "");
+    const gallery = Array.isArray(asset.refGallery) ? asset.refGallery : [];
+    const keyMap = gallery.length ? computeRefGallerySubKeys(asset) : new Map();
+    const wrapItem = (g, matchedVariant) => {
+      if (!g) {
+        const primary = assetThumbPathOf(asset);
+        return {
+          item: null,
+          id: "",
+          path: primary ? String(primary).trim() : "",
+          label: "",
+          handle: "",
+          subKey: "",
+          role: "",
+          isPrimary: true,
+          matchedVariant: false,
+          refToken: formatAssetRefToken(asset, null),
+        };
+      }
+      const idx = gallery.indexOf(g);
+      const refId = String(g.id || "");
+      const subKey = keyMap.get(refId || `__idx_${idx}`) || refGalleryItemSubKey(asset, g);
+      const isPrim = !!g.isPrimary || (!gallery.some((x) => x && x.isPrimary) && idx === 0);
+      return {
+        item: g,
+        id: refId,
+        path: String(g.path || "").trim(),
+        label: String(g.label || ""),
+        handle: String(g.handle || ""),
+        subKey,
+        role: String(g.role || ""),
+        isPrimary: isPrim,
+        matchedVariant: !!matchedVariant,
+        refToken: formatAssetRefToken(asset, g),
+      };
+    };
+
+    if (want && gallery.length) {
+      const wantLow = want.toLowerCase();
+      // 1. 精确匹配 id
+      const byId = gallery.find((g) => g && g.path && String(g.id || "").trim() === want);
+      if (byId) return wrapItem(byId, true);
+      // 2. 精确匹配唯一 subKey
+      const bySub = gallery.find((g, idx) => {
+        if (!g || !g.path) return false;
+        const sk = keyMap.get(String(g.id || `__idx_${idx}`)) || "";
+        return sk && sk.toLowerCase() === wantLow;
+      });
+      if (bySub) return wrapItem(bySub, true);
+      // 3. 精确匹配 handle
+      const byHandle = gallery.find((g) => g && g.path && String(g.handle || "").trim().replace(/^@+/, "").toLowerCase() === wantLow);
+      if (byHandle) return wrapItem(byHandle, true);
+      // 4. 精确匹配 label
+      const byLabel = gallery.find((g) => g && g.path && String(g.label || "").trim().toLowerCase() === wantLow);
+      if (byLabel) return wrapItem(byLabel, true);
+      // 5. 模糊匹配 label 包含
+      const fuzzy = gallery.find((g) => g && g.path && String(g.label || "").trim().toLowerCase().includes(wantLow));
+      if (fuzzy) return wrapItem(fuzzy, true);
+    }
+    const prim = gallery.find((g) => g && g.isPrimary && g.path) || gallery.find((g) => g && g.path) || null;
+    return wrapItem(prim, false);
+  }
+
+  function resolveAssetImageForRef(asset, variant) {
+    const r = resolveAssetRefItem(asset, variant);
+    return {
+      path: r.path,
+      label: r.matchedVariant ? (r.label || r.subKey || String(variant || "")) : "",
+      role: r.role,
+      matchedVariant: r.matchedVariant,
+      refId: r.id,
+      subKey: r.subKey,
+      refToken: r.refToken,
+    };
+  }
+
+  function shotRefMatchKey(ref, asset) {
+    if (!ref || !ref.assetId) return "";
+    if (asset && Array.isArray(asset.refGallery) && asset.refGallery.length) {
+      const picked = resolveAssetRefItem(asset, ref.refId || ref.variant || "");
+      if (picked.id) return `${asset.id}::id:${picked.id}`;
+      if (picked.path) return `${asset.id}::p:${picked.path.replace(/\\/g, "/").toLowerCase()}`;
+    }
+    const key = String(ref.refId || ref.variant || "").trim().toLowerCase();
+    return `${ref.assetId}::v:${key}`;
+  }
+
+  function findAssetRefByToken(raw, assets, shot) {
+    const q = String(raw || "").trim().replace(/^@+/, "");
+    if (!q) return null;
+    const list = Array.isArray(assets) ? assets : [];
+
+    // 1. 尝试按 / 或 # 拆分角色 Handle 与子参考图标识（优先最长左侧资产名）
+    const sepPositions = [];
+    for (let i = 1; i < q.length - 1; i++) {
+      if (q[i] === "/" || q[i] === "#") sepPositions.push(i);
+    }
+    if (sepPositions.length) {
+      // 从左到右先尝试精确/长匹配，再允许内部带 / 的标签（如 @Gemini/拘谨工作制服（SEG01/SEG02））
+      const candidates = [];
+      for (const pos of sepPositions) {
+        const left = q.slice(0, pos).trim();
+        const right = q.slice(pos + 1).trim();
+        if (!left || !right) continue;
+        const ast = findAssetByHandle(left, list, shot);
+        if (!ast) continue;
+        const res = resolveAssetRefItem(ast, right);
+        if (res.matchedVariant || (res.subKey && res.subKey.toLowerCase() === right.toLowerCase()) || (res.id && res.id === right)) {
+          candidates.push({
+            score: left.length + (res.matchedVariant ? 100 : 0),
+            asset: ast,
+            refItem: res.item,
+            refId: res.id,
+            variant: res.label || res.subKey || right,
+            subKey: res.subKey,
+            isSubRef: true,
+            refToken: res.refToken,
+          });
+        }
+      }
+      if (candidates.length) {
+        candidates.sort((a, b) => b.score - a.score);
+        return candidates[0];
+      }
+    }
+
+    // 2. 检查是否唯一命中某张子参考图的自定义 handle
+    const ql = q.toLowerCase();
+    const handleHits = [];
+    for (const a of list) {
+      if (!a || !Array.isArray(a.refGallery)) continue;
+      for (const g of a.refGallery) {
+        if (!g || !g.handle || !g.path) continue;
+        if (String(g.handle).trim().replace(/^@+/, "").toLowerCase() === ql) {
+          handleHits.push({ asset: a, item: g });
+        }
+      }
+    }
+    if (handleHits.length === 1) {
+      const h = handleHits[0];
+      const res = resolveAssetRefItem(h.asset, h.item.id || h.item.handle);
+      return {
+        asset: h.asset,
+        refItem: h.item,
+        refId: res.id,
+        variant: res.label || res.subKey,
+        subKey: res.subKey,
+        isSubRef: true,
+        refToken: formatAssetRefToken(h.asset, h.item),
+      };
+    }
+
+    // 3. 回退到资产级查找
+    const ast = findAssetByHandle(q, list, shot);
+    if (!ast) return null;
+    const refsForAsset = (shot && Array.isArray(shot.refs) ? shot.refs : []).filter((r) => r && r.assetId === ast.id);
+    const singleRef = refsForAsset.length === 1 ? refsForAsset[0] : null;
+    const res = resolveAssetRefItem(ast, singleRef ? (singleRef.refId || singleRef.variant || "") : "");
+    return {
+      asset: ast,
+      refItem: res.item,
+      refId: singleRef ? (singleRef.refId || res.id || "") : res.id,
+      variant: singleRef ? (singleRef.variant || "") : "",
+      subKey: res.subKey,
+      isSubRef: false,
+      refToken: formatAssetRefToken(ast, res.item),
+    };
+  }
+
+  /* ── 最长匹配优先识别完整 @素材名 及 @角色/子图 引用区间 ─────────────────── */
+  function findNamedAssetRefSpans(text, assets) {
+    const src = String(text || "");
+    const list = Array.isArray(assets) ? assets : [];
+    if (!src || !list.length) return [];
+    const entries = [];
+    const seenKey = new Set();
+    const pushEntry = (rawKey, asset, extra) => {
+      const k = String(rawKey || "").trim().replace(/^@+/, "");
+      if (!k || k.length < 2) return;
+      const lk = k.toLowerCase();
+      if (seenKey.has(lk)) return;
+      seenKey.add(lk);
+      entries.push(Object.assign({ key: k, low: lk, asset, refItem: null, refId: "", variant: "", isSubRef: false }, extra || {}));
+    };
+
+    // 统计全局唯一的子图 custom handle
+    const subHandleCount = new Map();
+    for (const a of list) {
+      if (!a || !Array.isArray(a.refGallery)) continue;
+      for (const g of a.refGallery) {
+        if (!g || !g.handle || !g.path) continue;
+        const hl = String(g.handle).trim().replace(/^@+/, "").toLowerCase();
+        if (hl.length >= 2) subHandleCount.set(hl, (subHandleCount.get(hl) || 0) + 1);
+      }
+    }
+
+    for (const a of list) {
+      if (!a) continue;
+      const baseHandle = String(a.handle || "").trim().replace(/^@+/, "");
+      const baseName = String(a.name || "").trim().replace(/^@+/, "");
+      const gallery = Array.isArray(a.refGallery) ? a.refGallery : [];
+      if (gallery.length) {
+        const keyMap = computeRefGallerySubKeys(a);
+        gallery.forEach((g, idx) => {
+          if (!g || !g.path) return;
+          const refId = String(g.id || "");
+          const subKey = keyMap.get(refId || `__idx_${idx}`) || refGalleryItemSubKey(a, g);
+          const lbl = String(g.label || "").trim();
+          const hdl = String(g.handle || "").trim().replace(/^@+/, "");
+          const meta = { refItem: g, refId, variant: lbl || subKey, isSubRef: true };
+          const bases = [];
+          if (baseHandle) bases.push(baseHandle);
+          if (baseName && baseName !== baseHandle) bases.push(baseName);
+          for (const b of bases) {
+            if (subKey) {
+              pushEntry(`${b}/${subKey}`, a, meta);
+              pushEntry(`${b}#${subKey}`, a, meta);
+            }
+            if (lbl && lbl !== subKey) {
+              pushEntry(`${b}/${lbl}`, a, meta);
+              pushEntry(`${b}#${lbl}`, a, meta);
+            }
+            if (hdl && hdl !== subKey) {
+              pushEntry(`${b}/${hdl}`, a, meta);
+              pushEntry(`${b}#${hdl}`, a, meta);
+            }
+            if (refId) {
+              pushEntry(`${b}/${refId}`, a, meta);
+            }
+          }
+          if (hdl && subHandleCount.get(hdl.toLowerCase()) === 1) {
+            pushEntry(hdl, a, meta);
+          }
+        });
+      }
+      if (baseHandle) pushEntry(baseHandle, a);
+      if (baseName && baseName !== baseHandle) pushEntry(baseName, a);
+    }
+    if (!entries.length) return [];
+    entries.sort((a, b) => b.key.length - a.key.length);
+
+    const spans = [];
+    let pos = 0;
+    while (pos < src.length) {
+      const atIdx = src.indexOf("@", pos);
+      if (atIdx < 0) break;
+      const after = src.slice(atIdx + 1);
+      const afterLow = after.toLowerCase();
+      let matched = null;
+      for (const ent of entries) {
+        if (afterLow.startsWith(ent.low)) {
+          const nextCh = after.charAt(ent.key.length);
+          // 防止 @Gemini 误截断 @Gemini_logo、@GeminiHero 或 @Gemini/xxx
+          if (!ent.isSubRef && (nextCh === "/" || nextCh === "#")) continue;
+          if (nextCh && /[A-Za-z0-9_]/.test(ent.key.charAt(ent.key.length - 1)) && /[A-Za-z0-9_]/.test(nextCh)) {
+            continue;
+          }
+          matched = ent;
+          break;
+        }
+      }
+      if (matched) {
+        const end = atIdx + 1 + matched.key.length;
+        spans.push({
+          start: atIdx,
+          end,
+          text: src.slice(atIdx, end),
+          cap: matched.key,
+          asset: matched.asset,
+          refItem: matched.refItem,
+          refId: matched.refId,
+          variant: matched.variant,
+          isSubRef: matched.isSubRef,
+        });
+        pos = end;
+      } else {
+        pos = atIdx + 1;
+      }
+    }
+    return spans;
+  }
+
   function tokenizeStructuredPrompt(text, effectiveAssets, shot) {
     const src = String(text || "");
     const assets = Array.isArray(effectiveAssets) ? effectiveAssets : [];
@@ -2740,17 +3411,37 @@
       { type: "audio_kw", re: AUDIO_KW_RE },
     ];
 
-    // 收集所有命中并按优先级/起始位置做非重叠覆盖
+    // 收集所有命中：完整命名 @素材名/@角色/子图 与 @图N/@视频N/@音频N 优先参与最长非重叠匹配
     const matches = [];
+    for (const sp of findNamedAssetRefSpans(src, assets)) {
+      matches.push({
+        start: sp.start,
+        end: sp.end,
+        prio: 1,
+        type: "asset_ref",
+        text: sp.text,
+        cap: sp.cap,
+        assetObj: sp.asset,
+        refId: sp.refId || "",
+        variant: sp.variant || "",
+        isSubRef: !!sp.isSubRef,
+      });
+    }
+    const idxRefRe = /@((?:图|图片|image|img|参考图|视频|video|音频|audio)\s*\d+)/gi;
+    let im;
+    while ((im = idxRefRe.exec(src))) {
+      if (!im[0]) break;
+      matches.push({ start: im.index, end: im.index + im[0].length, prio: 1, type: "asset_ref", text: im[0], cap: im[1] });
+    }
     rules.forEach((rule, prio) => {
       const re = new RegExp(rule.re.source, rule.re.flags);
       let m;
       while ((m = re.exec(src))) {
         if (!m[0]) break;
-        matches.push({ start: m.index, end: m.index + m[0].length, prio, type: rule.type, text: m[0], cap: m[1] || "" });
+        matches.push({ start: m.index, end: m.index + m[0].length, prio: prio + 2, type: rule.type, text: m[0], cap: m[1] || "" });
       }
     });
-    matches.sort((a, b) => a.start - b.start || a.prio - b.prio || b.end - a.end);
+    matches.sort((a, b) => a.start - b.start || (b.end - b.start) - (a.end - a.start) || a.prio - b.prio);
 
     let cursor = 0;
     for (const hit of matches) {
@@ -2759,7 +3450,19 @@
         tokens.push({ type: "plain", text: src.slice(cursor, hit.start), start: cursor, end: hit.start });
       }
       if (hit.type === "asset_ref") {
-        const asset = findAssetByHandle(hit.cap, assets, shot);
+        let asset = hit.assetObj || null;
+        let refId = hit.refId || "";
+        let variant = hit.variant || "";
+        let isSubRef = !!hit.isSubRef;
+        if (!asset) {
+          const rh = findAssetRefByToken(hit.cap, assets, shot);
+          if (rh) {
+            asset = rh.asset;
+            refId = rh.refId || "";
+            variant = rh.variant || "";
+            isSubRef = !!rh.isSubRef;
+          }
+        }
         tokens.push({
           type: "asset_ref",
           text: hit.text,
@@ -2768,9 +3471,14 @@
           end: hit.end,
           resolved: !!asset,
           assetId: asset ? asset.id : "",
+          refId,
+          variant,
+          isSubRef,
           assetKind: asset ? asset.kind : "",
           source: asset ? asset._source || "global" : "",
-          referenced: asset ? shotIsRefActive(shot, asset.id) : false,
+          referenced: asset
+            ? (isSubRef ? shotIsRefActive(shot, asset.id, refId || variant, asset) : shotIsRefActive(shot, asset.id))
+            : false,
         });
       } else {
         tokens.push({ type: hit.type, text: hit.text, start: hit.start, end: hit.end });
@@ -2787,12 +3495,19 @@
   function parseAssetHandles(text, assets) {
     const list = Array.isArray(assets) ? assets : [];
     const src = String(text || "");
-    const re = new RegExp(ASSET_REF_RE.source, "g");
     const found = [];
     const seen = new Set();
+    for (const sp of findNamedAssetRefSpans(src, list)) {
+      if (sp.asset && !seen.has(sp.asset.id)) {
+        seen.add(sp.asset.id);
+        found.push(sp.asset);
+      }
+    }
+    const re = new RegExp(ASSET_REF_RE.source, "g");
     let m;
     while ((m = re.exec(src))) {
-      const asset = findAssetByHandle(m[1], list);
+      const rh = findAssetRefByToken(m[1], list);
+      const asset = rh ? rh.asset : findAssetByHandle(m[1], list);
       if (asset && !seen.has(asset.id)) {
         seen.add(asset.id);
         found.push(asset);
@@ -2813,18 +3528,32 @@
       if (!ref || !ref.assetId) continue;
       const a = list.find((x) => x && x.id === ref.assetId);
       if (a) {
-        map.set(a.id, {
-          asset: a,
-          variant: ref.variant || "",
-          role: ref.role || defaultRefRoleForAsset(a),
-          source: ref.source || a._source || "global",
-        });
+        const key = shotRefMatchKey(ref, a);
+        if (!map.has(key)) {
+          map.set(key, {
+            asset: a,
+            refId: ref.refId || "",
+            variant: ref.variant || "",
+            role: ref.role || defaultRefRoleForAsset(a),
+            source: ref.source || a._source || "global",
+          });
+        }
       }
     }
-    const inline = parseAssetHandles((shot && (shot.promptText || shot.visualPrompt)) || "", list);
-    for (const a of inline) {
-      if (!map.has(a.id)) {
-        map.set(a.id, { asset: a, variant: "", role: defaultRefRoleForAsset(a), source: a._source || "global" });
+    const text = (shot && (shot.promptText || shot.visualPrompt)) || "";
+    for (const sp of findNamedAssetRefSpans(text, list)) {
+      const a = sp.asset;
+      if (!a) continue;
+      const refLike = { assetId: a.id, refId: sp.refId || "", variant: sp.variant || "" };
+      const key = shotRefMatchKey(refLike, a);
+      if (!map.has(key)) {
+        map.set(key, {
+          asset: a,
+          refId: sp.refId || "",
+          variant: sp.variant || "",
+          role: defaultRefRoleForAsset(a),
+          source: a._source || "global",
+        });
       }
     }
     return Array.from(map.values());
@@ -2875,21 +3604,30 @@
       }
     };
     if (shot && shot.continuity && shot.continuity.startFramePath) push(shot.continuity.startFramePath);
-    for (const { asset, variant, role } of resolveShotAssets(shot, assets)) {
+    for (const { asset, refId, variant, role } of resolveShotAssets(shot, assets)) {
       if (role === "ref_video" || role === "ref_audio" || role === "doc") continue;
+      const picked = resolveAssetImageForRef(asset, refId || variant);
+      if (picked && picked.path && /\.(png|jpe?g|webp|bmp|gif|avif)$/i.test(picked.path)) {
+        push(picked.path);
+        continue;
+      }
       if (variant && Array.isArray(asset.variants)) {
         const v = asset.variants.find((x) => x && (x.name === variant || x.id === variant));
-        if (v && v.image) push(v.image);
+        if (v && v.image) { push(v.image); continue; }
       }
       const thumb = assetThumbPathOf(asset);
-      if (thumb && /\.(png|jpe?g|webp|bmp|gif)$/i.test(thumb)) push(thumb);
-      if (Array.isArray(asset.refImages)) asset.refImages.forEach(push);
+      if (thumb && /\.(png|jpe?g|webp|bmp|gif|avif)$/i.test(thumb)) push(thumb);
     }
     return out;
   }
 
-  // 支持旧签名 compileShotPrompt(shot, project, targetDialect) 及新签名 compileShotPrompt(shot, work, chapter, targetFormat)
-  function compileShotPrompt(shot, workOrProject, chapterOrDialect, maybeFormat) {
+  // 支持旧签名 compileShotPrompt(shot, project, targetDialect) 及新签名 compileShotPrompt(shot, work, chapter, targetFormat, opts)
+  // 严格遵循 HappyWan 视频生成 Prompt 指南：
+  //   1) 严禁把素材 appearancePrompt/description 或本地路径（如「推荐本地落盘：...」）展开进提示词正文；
+  //   2) 图片 / 视频 / 音频按实际传入 media 顺序各自独立从 1 计数，编译为 @图1/@图2、@视频1、@音频1；
+  //   3) 每个 ref 只取对应 variant 变体图（未指定变体则仅取主图），绝不将同角色全部无关服装图全塞入参考图列表。
+  function compileShotPrompt(shot, workOrProject, chapterOrDialect, maybeFormat, opts) {
+    const o = opts && typeof opts === "object" ? opts : {};
     const p = workOrProject || {};
     const look = p.look || {};
     let chapter = null;
@@ -2914,8 +3652,8 @@
 
     const sz = shotSizeInfo(shot && shot.shotSize);
     const mv = cameraMoveInfo(shot && shot.cameraMove);
-    const resolved = resolveShotAssets(shot, assets);
     const dialect = String(targetDialect || "generic").toLowerCase();
+    const isFirstLastMode = !!(shot && shot.videoNode && shot.videoNode.mediaMode === "first_last");
 
     const targets = Array.isArray(shot && shot.promptTargets) ? shot.promptTargets : [];
     const activeTarget = targets.find((t) => t && t.targetId === targetDialect && String(t.prompt || "").trim())
@@ -2926,6 +3664,7 @@
       ? String(activeTarget.prompt).trim()
       : rawFromShot || String((shot && shot.storyDesc) || "").trim();
     const override = String((shot && shot.compiledPromptOverride) || "").trim();
+
     const negParts = [];
     const seenNeg = new Set();
     const pushNeg = (v) => {
@@ -2937,69 +3676,363 @@
     if (shot && shot.negativePrompt) pushNeg(shot.negativePrompt);
     if (activeTarget && activeTarget.negativePrompt) pushNeg(activeTarget.negativePrompt);
 
-    let body = rawText;
-    const charDescs = [];
+    // 1. 收集有序参考项：先 shot.refs（按具体图项去重，允许同角色多张图共存！），再补全正文中显式出现的 @素材名 / @角色/子图
+    const resolvedMap = new Map();
+    const shotRefs = Array.isArray(shot && shot.refs)
+      ? shot.refs
+      : Array.isArray(shot && shot.assetRefs)
+        ? shot.assetRefs
+        : [];
+    for (const ref of shotRefs) {
+      if (!ref || !ref.assetId) continue;
+      const a = assets.find((x) => x && x.id === ref.assetId);
+      if (!a) continue;
+      const mKey = shotRefMatchKey(ref, a);
+      if (!resolvedMap.has(mKey)) {
+        resolvedMap.set(mKey, {
+          asset: a,
+          refId: ref.refId || "",
+          variant: ref.variant || "",
+          role: ref.role || defaultRefRoleForAsset(a),
+          source: ref.source || a._source || "global",
+        });
+      }
+    }
+    const namedSpansInRaw = findNamedAssetRefSpans(rawText, assets);
+    for (const sp of namedSpansInRaw) {
+      const a = sp.asset;
+      if (!a || !a.id) continue;
+      // 若是纯资产名（非子图）且该资产已有至少 1 条 shot.refs 绑定，不再重复塞入默认主图
+      if (!sp.isSubRef && Array.from(resolvedMap.values()).some((it) => it.asset.id === a.id)) continue;
+      const refLike = { assetId: a.id, refId: sp.refId || "", variant: sp.variant || "" };
+      const mKey = shotRefMatchKey(refLike, a);
+      if (!resolvedMap.has(mKey)) {
+        resolvedMap.set(mKey, {
+          asset: a,
+          refId: sp.refId || "",
+          variant: sp.variant || "",
+          role: defaultRefRoleForAsset(a),
+          source: a._source || "global",
+        });
+      }
+    }
+    const hInlineRe = new RegExp(ASSET_REF_RE.source, "g");
+    let ihm;
+    while ((ihm = hInlineRe.exec(rawText))) {
+      if (/^(?:图|图片|image|img|参考图|视频|video|音频|audio)\s*\d+$/i.test(ihm[1])) continue;
+      const hitStart = ihm.index;
+      const hitEnd = ihm.index + ihm[0].length;
+      if (namedSpansInRaw.some((sp) => hitStart >= sp.start && hitStart < sp.end)) continue;
+      const rh = findAssetRefByToken(ihm[1], assets, shot);
+      const a = rh ? rh.asset : null;
+      if (!a || !a.id) continue;
+      if (!(rh && rh.isSubRef) && Array.from(resolvedMap.values()).some((it) => it.asset.id === a.id)) continue;
+      const refLike = { assetId: a.id, refId: (rh && rh.refId) || "", variant: (rh && rh.variant) || "" };
+      const mKey = shotRefMatchKey(refLike, a);
+      if (!resolvedMap.has(mKey)) {
+        resolvedMap.set(mKey, {
+          asset: a,
+          refId: (rh && rh.refId) || "",
+          variant: (rh && rh.variant) || "",
+          role: defaultRefRoleForAsset(a),
+          source: a._source || "global",
+        });
+      }
+    }
+    const resolved = Array.from(resolvedMap.values());
+
+    // 2. 构建精确的多模态槽位绑定表（图片/视频/音频各自独立从 1 计数；支持同角色多张图各自占位）
     const refImages = [];
     const refVideos = [];
     const refAudios = [];
+    const refImageBindings = [];
+    const refVideoBindings = [];
+    const refAudioBindings = [];
+    const assetTagMap = new Map(); // asset.id -> primary/first binding
+    const variantTagMap = new Map(); // `${asset.id}::...` -> exact binding
+    const refTagMap = {}; // "@图1" / "@视频1" / "@音频1" -> binding
+
     let firstFrame = String((shot && shot.continuity && shot.continuity.startFramePath) || "");
     let lastFrame = String((shot && shot.continuity && shot.continuity.endFramePath) || "");
     const seenImg = new Set();
-    const pushImg = (fp) => {
-      const s = String(fp || "").trim();
-      if (s && !seenImg.has(s)) { seenImg.add(s); refImages.push(s); }
-    };
-    if (firstFrame) pushImg(firstFrame);
+    const seenVid = new Set();
+    const seenAud = new Set();
 
-    for (const item of resolved) {
-      const { asset, variant, role } = item;
-      const tag = "@" + (asset.handle || asset.name);
-      let desc = asset.appearancePrompt || asset.description || "";
-      if (variant && Array.isArray(asset.variants)) {
-        const v = asset.variants.find((x) => x && (x.name === variant || x.id === variant));
-        if (v && v.prompt) desc = [desc, "造型：" + v.prompt].filter(Boolean).join("，");
+    const registerBindingKeys = (asset, picked, b) => {
+      if (!asset || !asset.id || !b) return;
+      if (!assetTagMap.has(asset.id) || (picked && picked.isPrimary)) {
+        assetTagMap.set(asset.id, b);
       }
-      if (desc) {
-        charDescs.push(asset.name + "（" + desc + "）");
-        if (body.includes(tag)) body = body.split(tag).join(asset.name + "（" + desc + "）");
-        if (asset.name !== asset.handle && body.includes("@" + asset.name)) {
-          body = body.split("@" + asset.name).join(asset.name + "（" + desc + "）");
+      if (picked && picked.id) variantTagMap.set(`${asset.id}::id:${picked.id}`, b);
+      if (b.path) variantTagMap.set(`${asset.id}::p:${b.path.replace(/\\/g, "/").toLowerCase()}`, b);
+      if (picked && picked.subKey) variantTagMap.set(`${asset.id}::k:${picked.subKey.toLowerCase()}`, b);
+      if (picked && picked.label) variantTagMap.set(`${asset.id}::l:${picked.label.toLowerCase()}`, b);
+      if (picked && picked.handle) variantTagMap.set(`${asset.id}::h:${picked.handle.toLowerCase()}`, b);
+    };
+
+    const addImgBinding = (fp, meta) => {
+      const s = String(fp || "").trim();
+      if (!s) return null;
+      if (seenImg.has(s)) return refImageBindings.find((b) => b.path === s) || null;
+      seenImg.add(s);
+      const index = refImages.length + 1;
+      const tag = `@图${index}`;
+      refImages.push(s);
+      const b = {
+        index,
+        tag,
+        kind: "image",
+        path: s,
+        assetId: (meta && meta.assetId) || "",
+        refId: (meta && meta.refId) || "",
+        handle: (meta && meta.handle) || "",
+        name: (meta && meta.name) || "",
+        variant: (meta && meta.variant) || "",
+        subKey: (meta && meta.subKey) || "",
+        refToken: (meta && meta.refToken) || "",
+        role: (meta && meta.role) || "ref_image",
+      };
+      refImageBindings.push(b);
+      refTagMap[tag] = b;
+      return b;
+    };
+
+    const addVidBinding = (fp, meta) => {
+      const s = String(fp || "").trim();
+      if (!s) return null;
+      if (seenVid.has(s)) return refVideoBindings.find((b) => b.path === s) || null;
+      seenVid.add(s);
+      const index = refVideos.length + 1;
+      const tag = `@视频${index}`;
+      refVideos.push(s);
+      const b = {
+        index,
+        tag,
+        kind: "video",
+        path: s,
+        assetId: (meta && meta.assetId) || "",
+        handle: (meta && meta.handle) || "",
+        name: (meta && meta.name) || "",
+        role: (meta && meta.role) || "ref_video",
+      };
+      refVideoBindings.push(b);
+      refTagMap[tag] = b;
+      return b;
+    };
+
+    const addAudBinding = (fp, meta) => {
+      const s = String(fp || "").trim();
+      if (!s) return null;
+      if (seenAud.has(s)) return refAudioBindings.find((b) => b.path === s) || null;
+      seenAud.add(s);
+      const index = refAudios.length + 1;
+      const tag = `@音频${index}`;
+      refAudios.push(s);
+      const b = {
+        index,
+        tag,
+        kind: "audio",
+        path: s,
+        assetId: (meta && meta.assetId) || "",
+        handle: (meta && meta.handle) || "",
+        name: (meta && meta.name) || "",
+        role: (meta && meta.role) || "ref_audio",
+        isAlignedAudio: !!(meta && meta.isAlignedAudio),
+      };
+      refAudioBindings.push(b);
+      refTagMap[tag] = b;
+      return b;
+    };
+
+    // 若启用了对轨音频参考，对轨音频始终排在首位作为 @音频1（与 generateShotVideoUnified 提交顺序严格一致）
+    const explicitAlignedPath = String(o.alignedAudioPath || "").trim();
+    if (explicitAlignedPath) {
+      addAudBinding(explicitAlignedPath, { name: "剪辑台对轨音频", handle: "对轨音频", role: "aligned_audio", isAlignedAudio: true });
+    } else if (o.includeAlignedAudio !== false && (o.includeAlignedAudio || (shot && shot.videoNode && shot.videoNode.useAlignedAudioRef))) {
+      const al = chapter && typeof resolveShotAlignedAudio === "function"
+        ? resolveShotAlignedAudio(chapter, shot, { trackIds: shot && shot.videoNode ? shot.videoNode.alignedAudioTrackIds : [] })
+        : null;
+      if (al && Array.isArray(al.items) && al.items.length) {
+        addAudBinding(`aligned://${(shot && shot.id) || "shot"}`, {
+          name: `剪辑台对轨音频（${al.shotStartSec.toFixed(1)}–${al.shotEndSec.toFixed(1)}s）`,
+          handle: "对轨音频",
+          role: "aligned_audio",
+          isAlignedAudio: true,
+        });
+      }
+    }
+
+    if (firstFrame && !isFirstLastMode) {
+      addImgBinding(firstFrame, { name: "首帧参考", handle: "首帧", role: "first_frame" });
+    }
+
+    const charDescs = [];
+    const seenDescAsset = new Set();
+    for (const item of resolved) {
+      const { asset, refId, variant, role } = item;
+      if (!seenDescAsset.has(asset.id)) {
+        seenDescAsset.add(asset.id);
+        const desc = String(asset.appearancePrompt || asset.description || "").trim();
+        if (desc) charDescs.push(asset.name + "（" + desc.slice(0, 120) + "）");
+        if (Array.isArray(asset.negativeTags)) asset.negativeTags.forEach((nt) => { if (nt) negParts.push(nt); });
+      }
+
+      const picked = resolveAssetRefItem(asset, refId || variant);
+      const isVidAsset = role === "ref_video" || asset.kind === "video" || (asset.mediaPath && /\.(mp4|mov|webm|mkv|avi|m4v)$/i.test(asset.mediaPath));
+      const isAudAsset = role === "ref_audio" || asset.kind === "audio" || (asset.mediaPath && /\.(mp3|wav|m4a|ogg|flac|aac)$/i.test(asset.mediaPath));
+
+      if (role === "first_frame" && picked.path) {
+        firstFrame = picked.path;
+        if (!isFirstLastMode) {
+          const b = addImgBinding(picked.path, {
+            assetId: asset.id,
+            refId: picked.id || refId || "",
+            handle: asset.handle || asset.name,
+            name: asset.name,
+            variant: picked.label || variant,
+            subKey: picked.subKey || "",
+            refToken: picked.refToken || formatAssetRefToken(asset, picked.item),
+            role: "first_frame",
+          });
+          registerBindingKeys(asset, picked, b);
+        }
+      } else if (role === "last_frame" && picked.path) {
+        lastFrame = picked.path;
+      } else if (isVidAsset && asset.mediaPath) {
+        const b = addVidBinding(asset.mediaPath, { assetId: asset.id, handle: asset.handle || asset.name, name: asset.name, role: "ref_video" });
+        registerBindingKeys(asset, picked, b);
+      } else if (isAudAsset && (asset.mediaPath || (asset.voiceBinding && asset.voiceBinding.refAudio))) {
+        const ap = asset.mediaPath || asset.voiceBinding.refAudio;
+        const b = addAudBinding(ap, { assetId: asset.id, handle: asset.handle || asset.name, name: asset.name, role: "ref_audio" });
+        registerBindingKeys(asset, picked, b);
+      } else if (role !== "doc" && picked.path && /\.(png|jpe?g|webp|bmp|gif|avif)$/i.test(picked.path)) {
+        if (!isFirstLastMode) {
+          const b = addImgBinding(picked.path, {
+            assetId: asset.id,
+            refId: picked.id || refId || "",
+            handle: asset.handle || asset.name,
+            name: asset.name,
+            variant: picked.label || variant,
+            subKey: picked.subKey || "",
+            refToken: picked.refToken || formatAssetRefToken(asset, picked.item),
+            role: "ref_image",
+          });
+          registerBindingKeys(asset, picked, b);
         }
       }
-      if (Array.isArray(asset.negativeTags)) asset.negativeTags.forEach((nt) => { if (nt) negParts.push(nt); });
+    }
 
-      const thumb = assetThumbPathOf(asset);
-      if (role === "first_frame" && thumb) {
-        firstFrame = thumb;
-        pushImg(thumb);
-      } else if (role === "last_frame" && thumb) {
-        lastFrame = thumb;
-      } else if (role === "ref_video" && asset.mediaPath) {
-        if (!refVideos.includes(asset.mediaPath)) refVideos.push(asset.mediaPath);
-      } else if (role === "ref_audio" && (asset.mediaPath || (asset.voiceBinding && asset.voiceBinding.refAudio))) {
-        const ap = asset.mediaPath || asset.voiceBinding.refAudio;
-        if (!refAudios.includes(ap)) refAudios.push(ap);
-      } else if (role !== "doc") {
-        if (thumb && /\.(png|jpe?g|webp|bmp|gif)$/i.test(thumb)) pushImg(thumb);
-        if (Array.isArray(asset.refImages)) asset.refImages.forEach(pushImg);
+    // 3. 将正文中的 @素材名 / @角色/子图 / @handle / @前缀（最长匹配优先）编译为 HappyWan 官方引用 @图N / @视频N / @音频N
+    const lookupExactTag = (r) => {
+      const a = r.asset;
+      if (!a || !a.id) return null;
+      if (r.refId) {
+        const byId = variantTagMap.get(`${a.id}::id:${r.refId}`);
+        if (byId) return byId;
       }
-    }
+      if (r.refItem && r.refItem.path) {
+        const byP = variantTagMap.get(`${a.id}::p:${String(r.refItem.path).replace(/\\/g, "/").toLowerCase()}`);
+        if (byP) return byP;
+      }
+      if (r.variant) {
+        const vl = String(r.variant).trim().toLowerCase();
+        const byK = variantTagMap.get(`${a.id}::k:${vl}`);
+        if (byK) return byK;
+        const byL = variantTagMap.get(`${a.id}::l:${vl}`);
+        if (byL) return byL;
+        const byH = variantTagMap.get(`${a.id}::h:${vl}`);
+        if (byH) return byH;
+      }
+      return assetTagMap.get(a.id) || null;
+    };
 
-    const unresolvedHandles = [];
-    const hRe = new RegExp(ASSET_REF_RE.source, "g");
-    let hm;
-    while ((hm = hRe.exec(rawText))) {
-      if (!findAssetByHandle(hm[1], assets) && !unresolvedHandles.includes(hm[1])) unresolvedHandles.push(hm[1]);
-    }
+    const rewriteRefsToTags = (text) => {
+      const src = String(text || "");
+      if (!src) return { text: "", unresolved: [] };
+      const reps = [];
+      for (const sp of findNamedAssetRefSpans(src, assets)) {
+        reps.push({
+          start: sp.start,
+          end: sp.end,
+          text: sp.text,
+          cap: sp.cap,
+          asset: sp.asset,
+          refItem: sp.refItem || null,
+          refId: sp.refId || "",
+          variant: sp.variant || "",
+        });
+      }
+      const reInline = new RegExp(ASSET_REF_RE.source, "g");
+      let m;
+      while ((m = reInline.exec(src))) {
+        if (!m[0]) break;
+        const idxM = /^(?:图|图片|image|img|参考图)\s*(\d+)$/i.exec(m[1]);
+        if (idxM) {
+          reps.push({ start: m.index, end: m.index + m[0].length, text: m[0], cap: m[1], normalizedTag: `@图${idxM[1]}` });
+          continue;
+        }
+        const vidM = /^(?:视频|video)\s*(\d+)$/i.exec(m[1]);
+        if (vidM) {
+          reps.push({ start: m.index, end: m.index + m[0].length, text: m[0], cap: m[1], normalizedTag: `@视频${vidM[1]}` });
+          continue;
+        }
+        const audM = /^(?:音频|audio)\s*(\d+)$/i.exec(m[1]);
+        if (audM) {
+          reps.push({ start: m.index, end: m.index + m[0].length, text: m[0], cap: m[1], normalizedTag: `@音频${audM[1]}` });
+          continue;
+        }
+        const rh = findAssetRefByToken(m[1], assets, shot);
+        reps.push({
+          start: m.index,
+          end: m.index + m[0].length,
+          text: m[0],
+          cap: m[1],
+          asset: rh ? rh.asset : null,
+          refItem: rh ? rh.refItem : null,
+          refId: rh ? rh.refId : "",
+          variant: rh ? rh.variant : "",
+        });
+      }
+      reps.sort((a, b) => a.start - b.start || (b.end - b.start) - (a.end - a.start));
 
-    let prompt = override;
+      let out = "";
+      let cur = 0;
+      const unresolved = [];
+      for (const r of reps) {
+        if (r.start < cur) continue;
+        if (r.start > cur) out += src.slice(cur, r.start);
+        if (r.normalizedTag) {
+          out += r.normalizedTag;
+        } else if (r.asset && r.asset.id) {
+          const b = lookupExactTag(r);
+          if (b && b.tag) {
+            out += b.tag;
+          } else {
+            // 无媒体文件的纯设定资产：仅保留简洁名称，绝不展开 description/本地路径
+            out += r.asset.name || r.asset.handle || r.cap;
+          }
+        } else {
+          out += r.text;
+          if (!unresolved.includes(r.cap)) unresolved.push(r.cap);
+        }
+        cur = r.end;
+      }
+      if (cur < src.length) out += src.slice(cur);
+      return { text: out, unresolved };
+    };
+
+    const rewritten = rewriteRefsToTags(rawText);
+    const body = rewritten.text;
+    const unresolvedHandles = rewritten.unresolved;
+
+    let prompt = override ? rewriteRefsToTags(override).text : "";
     if (!prompt) {
-      const hasStructuredHeader = /<时长>|<画面内容>|镜头\s*\d+\s*·|\[\s*\d+(?:\.\d+)?\s*(?:s|秒|:)/i.test(body);
+      const hasStructuredHeader = /<时长>|<画面内容>|镜头\s*\d+\s*·|\[\s*\d+(?:\.\d+)?\s*(?:s|秒|:)|^\[[^\]\n]{2,28}\]/im.test(body);
       if (hasStructuredHeader) {
         prompt = body;
       } else {
         const parts = [];
-        if (dialect === "h3" || dialect === "kling45" || dialect === "kling" || dialect === "seedance") {
+        if (dialect === "h3" || dialect === "kling45" || dialect === "kling" || dialect === "seedance" || dialect === "happywan" || dialect === "wan") {
           parts.push(`[${sz.label} / ${(shot && shot.cameraAngle) || "平视"} / ${(shot && shot.focalLength) || "50mm"} / 运镜：${mv.label}]`);
           if (body) parts.push(body);
           if (shot && shot.lighting) parts.push(`光线：${shot.lighting}`);
@@ -3018,39 +4051,901 @@
         }
         prompt = parts.filter(Boolean).join("。").replace(/。。+/g, "。");
       }
-      if (ironDocs.length && !/铁律约束/.test(prompt)) {
-        const briefRules = ironDocs
-          .map((d) => String(d.content).replace(/\s+/g, " ").trim().slice(0, 180))
-          .filter(Boolean)
-          .join("；");
-        if (briefRules) prompt += `\n【铁律约束】${briefRules}`;
-      }
     }
+
+    // 4. 统计最终编译提示词中实际引用的 @图N / @视频N / @音频N 槽位，标出未引用项
+    const usedTagSet = new Set();
+    const usedTagRe = /@(图|视频|音频)\s*(\d+)/g;
+    let utm;
+    while ((utm = usedTagRe.exec(String(prompt || "")))) {
+      usedTagSet.add(`@${utm[1]}${utm[2]}`);
+    }
+    refImageBindings.forEach((b) => { b.usedInPrompt = usedTagSet.has(b.tag); });
+    refVideoBindings.forEach((b) => { b.usedInPrompt = usedTagSet.has(b.tag); });
+    refAudioBindings.forEach((b) => { b.usedInPrompt = usedTagSet.has(b.tag); });
+    const unusedRefImages = refImageBindings.filter((b) => !b.usedInPrompt);
+    const unusedRefTags = unusedRefImages.map((b) => b.tag);
 
     return {
       dialect,
+      rawPrompt: rawText,
       prompt,
       negative: Array.from(new Set(negParts.map((s) => String(s || "").trim()).filter(Boolean))).join("，"),
       refImages,
       refVideos,
       refAudios,
+      refImageBindings,
+      refVideoBindings,
+      refAudioBindings,
+      unusedRefImages,
+      unusedRefTags,
+      refTagMap,
       firstFrame,
       lastFrame,
-      resolvedAssets: resolved.map((r) => ({ id: r.asset.id, name: r.asset.name, kind: r.asset.kind, role: r.role, source: r.source, variant: r.variant })),
+      resolvedAssets: resolved.map((r) => ({ id: r.asset.id, name: r.asset.name, kind: r.asset.kind, role: r.role, source: r.source, refId: r.refId || "", variant: r.variant })),
       unresolvedHandles,
       activeIronRules: ironDocs.map((d) => ({ id: d.id, title: d.title })),
       charSummary: charDescs.join("；"),
     };
   }
 
+  /* ── 检测已绑定但未在提示词中引用的参考图（逐图精确判定，支持同角色多图）── */
+  function findUnusedShotRefs(shot, promptText, assets) {
+    if (!shot || typeof shot !== "object") return { totalBound: 0, usedKeys: [], unused: [] };
+    if (shot.videoNode && shot.videoNode.mediaMode === "first_last") {
+      return { totalBound: 0, usedKeys: [], unused: [] };
+    }
+    const list = Array.isArray(assets) ? assets : [];
+    const shotRefs = Array.isArray(shot.refs)
+      ? shot.refs
+      : Array.isArray(shot.assetRefs)
+        ? shot.assetRefs
+        : [];
+    const bound = [];
+    const seenKey = new Set();
+    const seenPath = new Set();
+    const sfPath = String((shot.continuity && shot.continuity.startFramePath) || "").trim();
+    if (sfPath) seenPath.add(sfPath.replace(/\\/g, "/").toLowerCase());
+    let slotOffset = sfPath ? 1 : 0;
+
+    for (const ref of shotRefs) {
+      if (!ref || !ref.assetId) continue;
+      const a = list.find((x) => x && x.id === ref.assetId);
+      if (!a) continue;
+      const role = ref.role || defaultRefRoleForAsset(a);
+      if (role === "doc" || role === "ref_video" || role === "ref_audio" || role === "last_frame") continue;
+      const isVidAsset = a.kind === "video" || (a.mediaPath && /\.(mp4|mov|webm|mkv|avi|m4v)$/i.test(a.mediaPath));
+      const isAudAsset = a.kind === "audio" || (a.mediaPath && /\.(mp3|wav|m4a|ogg|flac|aac)$/i.test(a.mediaPath));
+      if (isVidAsset || isAudAsset) continue;
+      const picked = resolveAssetRefItem(a, ref.refId || ref.variant || "");
+      if (!picked.path || !/\.(png|jpe?g|webp|bmp|gif|avif)$/i.test(picked.path)) continue;
+      const key = shotRefMatchKey(ref, a);
+      if (seenKey.has(key)) continue;
+      seenKey.add(key);
+      const normP = picked.path.replace(/\\/g, "/").toLowerCase();
+      let index;
+      if (sfPath && normP === sfPath.replace(/\\/g, "/").toLowerCase()) {
+        index = 1;
+      } else {
+        slotOffset += 1;
+        index = slotOffset;
+      }
+      seenPath.add(normP);
+      const refToken = picked.refToken || formatAssetRefToken(a, picked.item);
+      bound.push({
+        ref,
+        asset: a,
+        key,
+        index,
+        tag: `@图${index}`,
+        refId: picked.id || ref.refId || "",
+        variant: picked.label || ref.variant || "",
+        refToken,
+        label: picked.isPrimary ? `主图 · ${picked.label || a.name}` : (picked.label || picked.subKey || ref.variant || a.name),
+        path: picked.path,
+        isPrimary: !!picked.isPrimary,
+      });
+    }
+    if (!bound.length) return { totalBound: 0, usedKeys: [], unused: [] };
+
+    const usedKeys = new Set();
+    const tokens = tokenizeStructuredPrompt(String(promptText || ""), list, shot);
+    for (const tok of tokens) {
+      if (tok.type !== "asset_ref") continue;
+      const idxM = /^(?:图|图片|image|img|参考图)\s*(\d+)$/i.exec(String(tok.handle || tok.text || "").replace(/^@+/, ""));
+      if (idxM) {
+        const idx = Number(idxM[1]);
+        const hit = bound.find((b) => b.index === idx);
+        if (hit) usedKeys.add(hit.key);
+        continue;
+      }
+      if (!tok.assetId) continue;
+      const ast = list.find((x) => x && x.id === tok.assetId);
+      if (!ast) continue;
+      if (tok.isSubRef) {
+        const mKey = shotRefMatchKey({ assetId: ast.id, refId: tok.refId || "", variant: tok.variant || "" }, ast);
+        const hit = bound.find((b) => b.key === mKey);
+        if (hit) usedKeys.add(hit.key);
+      } else {
+        const matchesForAst = bound.filter((b) => b.asset.id === ast.id);
+        if (matchesForAst.length) {
+          const prim = matchesForAst.find((b) => b.isPrimary) || matchesForAst[0];
+          if (prim) usedKeys.add(prim.key);
+        }
+      }
+    }
+
+    const unused = bound.filter((b) => !usedKeys.has(b.key));
+    return { totalBound: bound.length, usedKeys: Array.from(usedKeys), unused };
+  }
+
+  /* ── 片段对轨音频解析（用于视频生成音频参考与预览试听）──────────────── */
+  function hashFnv1aHex(str) {
+    const s = String(str || "");
+    let h = 0x811c9dc5;
+    for (let i = 0; i < s.length; i++) {
+      h ^= s.charCodeAt(i);
+      h = Math.imul(h, 0x01000193);
+    }
+    return (h >>> 0).toString(16).padStart(8, "0");
+  }
+
+  function resolveShotAlignedAudio(chapter, shot, opts) {
+    const o = opts && typeof opts === "object" ? opts : {};
+    const ch = chapter && typeof chapter === "object" ? chapter : {};
+    const sh = shot && typeof shot === "object" ? shot : {};
+    const tl = ch.timeline && typeof ch.timeline === "object" ? ch.timeline : {};
+    const tracks = Array.isArray(tl.tracks) ? tl.tracks : [];
+    const clips = Array.isArray(tl.clips) ? tl.clips : [];
+
+    // 1. 解析当前片段在剪辑台时间轴上的时间区间
+    const shotId = String(sh.id || "").trim();
+    const linked = shotId
+      ? clips.filter((c) => c && c.fromShotId === shotId && c.kind !== "audio" && c.kind !== "text")
+      : [];
+    let onTimeline = false;
+    let spanSource = "estimated";
+    let shotStartSec = 0;
+    let shotEndSec = Math.max(0.5, Number(sh.durationSec) || 5);
+    if (linked.length) {
+      onTimeline = true;
+      spanSource = "timeline";
+      shotStartSec = Math.min(...linked.map((c) => Math.max(0, Number(c.timelineStartSec) || 0)));
+      shotEndSec = Math.max(...linked.map((c) => Math.max(0, Number(c.timelineStartSec) || 0) + Math.max(0.1, Number(c.durationSec) || 0)));
+    } else {
+      const shotList = Array.isArray(ch.shots) ? ch.shots : [];
+      let cursor = 0;
+      for (const s of shotList) {
+        if (!s) continue;
+        const sd = Math.max(0.5, Number(s.durationSec) || 5);
+        if (shotId && s.id === shotId) {
+          shotStartSec = cursor;
+          shotEndSec = cursor + sd;
+          break;
+        }
+        cursor += sd;
+      }
+      if (!shotList.some((s) => s && s.id === shotId)) {
+        shotStartSec = 0;
+        shotEndSec = Math.max(0.5, Number(sh.durationSec) || 5);
+      }
+    }
+    shotStartSec = round3(Math.max(0, shotStartSec));
+    shotEndSec = round3(Math.max(shotStartSec + 0.1, shotEndSec));
+    const shotDurationSec = round3(shotEndSec - shotStartSec);
+
+    // 2. 匹配所有有重叠的音频轨片段
+    const trackOrder = new Map(tracks.map((t, i) => [t && t.id, i]));
+    const trackById = new Map(tracks.map((t) => [t && t.id, t]));
+    const filterSet = new Set(
+      (Array.isArray(o.trackIds) ? o.trackIds : [])
+        .map((id) => String(id || "").trim())
+        .filter(Boolean),
+    );
+    const includeMuted = !!o.includeMuted;
+    const availMap = new Map();
+    const items = [];
+
+    for (const c of clips) {
+      if (!c) continue;
+      const tr = trackById.get(c.trackId);
+      if (!tr || tr.kind !== "audio") continue;
+      if (!includeMuted && (c.muted || tr.muted)) continue;
+      const fp = String(c.path || "").trim();
+      if (!fp) continue;
+      const cs = Math.max(0, Number(c.timelineStartSec) || 0);
+      const cd = Math.max(0.05, Number(c.durationSec) || 0);
+      const ce = cs + cd;
+      const ovStart = Math.max(shotStartSec, cs);
+      const ovEnd = Math.min(shotEndSec, ce);
+      if (ovEnd - ovStart <= 0.02) continue;
+
+      if (!availMap.has(tr.id)) {
+        availMap.set(tr.id, { id: tr.id, name: String(tr.name || tr.id), clipCount: 0, order: trackOrder.get(tr.id) ?? 99 });
+      }
+      availMap.get(tr.id).clipCount += 1;
+
+      if (filterSet.size && !filterSet.has(tr.id)) continue;
+
+      const speed = normalizeSpeed(c.speed);
+      const clipSrcIn = Math.max(0, Number(c.sourceInSec) || 0);
+      const clipOffsetSec = round3(ovStart - cs);
+      const offsetInShotSec = round3(ovStart - shotStartSec);
+      const durationSec = round3(ovEnd - ovStart);
+      const sourceStartSec = round3(clipSrcIn + (ovStart - cs) * speed);
+      const sourceEndSec = round3(clipSrcIn + (ovEnd - cs) * speed);
+      const clipVol = Number.isFinite(Number(c.volume)) ? Math.max(0, Number(c.volume)) : 1;
+      const trackVol = Number.isFinite(Number(tr.volume)) ? Math.max(0, Number(tr.volume)) : 1;
+      const kfs = Array.isArray(c.volumeKeyframes)
+        ? c.volumeKeyframes
+            .filter((k) => k && Number.isFinite(Number(k.t)) && Number.isFinite(Number(k.v)))
+            .map((k) => ({ t: round3(Number(k.t)), v: round3(Math.max(0, Math.min(2, Number(k.v)))) }))
+            .sort((a, b) => a.t - b.t)
+        : [];
+
+      items.push({
+        clipId: c.id || "",
+        trackId: tr.id,
+        trackName: String(tr.name || tr.id),
+        label: String(c.label || fp.split(/[\\/]/).pop() || "音频"),
+        path: fp,
+        isVocal: !!c.isVocal,
+        speed,
+        clipVol,
+        trackVol,
+        volumeKeyframes: kfs,
+        clipOffsetSec,
+        timelineOverlapStartSec: round3(ovStart),
+        timelineOverlapEndSec: round3(ovEnd),
+        offsetInShotSec,
+        durationSec,
+        sourceStartSec,
+        sourceEndSec,
+      });
+    }
+
+    const availableTracks = Array.from(availMap.values())
+      .sort((a, b) => a.order - b.order)
+      .map(({ id, name, clipCount }) => ({ id, name, clipCount }));
+
+    items.sort((a, b) => {
+      const oa = trackOrder.get(a.trackId) ?? 99;
+      const ob = trackOrder.get(b.trackId) ?? 99;
+      return oa !== ob ? oa - ob : a.offsetInShotSec - b.offsetInShotSec;
+    });
+
+    const sigRaw = JSON.stringify({
+      d: shotDurationSec,
+      items: items.map((it) => [
+        it.path,
+        it.sourceStartSec,
+        it.sourceEndSec,
+        it.offsetInShotSec,
+        it.speed,
+        it.clipVol,
+        it.trackVol,
+        it.volumeKeyframes,
+      ]),
+    });
+    const signature = hashFnv1aHex(sigRaw);
+
+    return {
+      ok: true,
+      onTimeline,
+      spanSource,
+      shotStartSec,
+      shotEndSec,
+      shotDurationSec,
+      availableTracks,
+      items,
+      signature,
+    };
+  }
+
   /* ── 10. 轻量级 NLE 时间轴纯内核（对齐 Bcut / OpenCut 模型）──────────────── */
+  const SPEED_MIN = 0.1;
+  const SPEED_MAX = 16;
+  const SPEED_TICKS = (() => {
+    const list = [];
+    for (let i = 1; i <= 20; i++) list.push(round2(i * 0.1)); // 0.1..2.0 step 0.1
+    for (let i = 5; i <= 8; i++) list.push(round2(i * 0.5)); // 2.5..4.0 step 0.5
+    for (let i = 5; i <= 8; i++) list.push(i); // 5..8 step 1
+    for (let i = 10; i <= 16; i += 2) list.push(i); // 10..16 step 2
+    return list;
+  })();
+
+  function normalizeSpeed(v) {
+    const n = Number(v);
+    if (!Number.isFinite(n) || n <= 0) return 1;
+    return round3(Math.max(SPEED_MIN, Math.min(SPEED_MAX, n)));
+  }
+
+  function speedToTickIndex(v) {
+    const s = normalizeSpeed(v);
+    let bestIdx = 0;
+    let bestDist = Infinity;
+    for (let i = 0; i < SPEED_TICKS.length; i++) {
+      const d = Math.abs(SPEED_TICKS[i] - s);
+      if (d < bestDist) { bestDist = d; bestIdx = i; }
+    }
+    return bestIdx;
+  }
+
+  function stepSpeed(v, dir) {
+    const s = normalizeSpeed(v);
+    if (dir > 0) {
+      for (const tk of SPEED_TICKS) {
+        if (tk > s + 0.001) return tk;
+      }
+      return SPEED_MAX;
+    }
+    for (let i = SPEED_TICKS.length - 1; i >= 0; i--) {
+      if (SPEED_TICKS[i] < s - 0.001) return SPEED_TICKS[i];
+    }
+    return SPEED_MIN;
+  }
+
+  function normalizeExcludeSet(excludeClipIdOrSet) {
+    const out = new Set();
+    if (!excludeClipIdOrSet) return out;
+    if (typeof excludeClipIdOrSet === "string") {
+      if (excludeClipIdOrSet) out.add(excludeClipIdOrSet);
+    } else if (excludeClipIdOrSet instanceof Set) {
+      for (const id of excludeClipIdOrSet) if (id) out.add(String(id));
+    } else if (Array.isArray(excludeClipIdOrSet)) {
+      for (const id of excludeClipIdOrSet) if (id) out.add(String(id));
+    }
+    return out;
+  }
+
+  function insertTrackOrdered(tracks, tr, position) {
+    const kind = tr.kind === "audio" ? "audio" : tr.kind === "text" ? "text" : "video";
+    if (kind === "text") {
+      // 注释轨始终放在顶部
+      if (position === "top") { tracks.unshift(tr); return tr; }
+      let lastText = -1;
+      for (let i = tracks.length - 1; i >= 0; i--) {
+        if (tracks[i] && tracks[i].kind === "text") { lastText = i; break; }
+      }
+      if (lastText >= 0) { tracks.splice(lastText + 1, 0, tr); return tr; }
+      tracks.unshift(tr);
+      return tr;
+    }
+    if (kind === "video") {
+      // 视频轨新建在视频组顶部（绝不插到顶端注释轨上方）
+      if (position === "top") {
+        const firstVid = tracks.findIndex((t) => t && t.kind === "video");
+        if (firstVid >= 0) { tracks.splice(firstVid, 0, tr); return tr; }
+        let lastText = -1;
+        for (let i = tracks.length - 1; i >= 0; i--) {
+          if (tracks[i] && tracks[i].kind === "text") { lastText = i; break; }
+        }
+        tracks.splice(lastText + 1, 0, tr);
+        return tr;
+      }
+      let lastVid = -1;
+      for (let i = tracks.length - 1; i >= 0; i--) {
+        if (tracks[i] && tracks[i].kind === "video") { lastVid = i; break; }
+      }
+      if (lastVid >= 0) { tracks.splice(lastVid + 1, 0, tr); return tr; }
+      const firstAud = tracks.findIndex((t) => t && t.kind === "audio");
+      if (firstAud >= 0) { tracks.splice(firstAud, 0, tr); return tr; }
+      tracks.push(tr);
+      return tr;
+    }
+    // audio
+    if (position === "top") {
+      const firstAud = tracks.findIndex((t) => t && t.kind === "audio");
+      if (firstAud >= 0) { tracks.splice(firstAud, 0, tr); return tr; }
+    }
+    let lastAud = -1;
+    for (let i = tracks.length - 1; i >= 0; i--) {
+      if (tracks[i] && tracks[i].kind === "audio") { lastAud = i; break; }
+    }
+    if (lastAud >= 0) { tracks.splice(lastAud + 1, 0, tr); return tr; }
+    tracks.push(tr);
+    return tr;
+  }
+
+  function nextTrackName(tracks, kind) {
+    if (kind === "text") {
+      const names = new Set(tracks.map((t) => String((t && t.name) || "")));
+      if (!names.has("注释轨")) return "注释轨";
+      let n = 2;
+      while (names.has(`注释轨 ${n}`)) n++;
+      return `注释轨 ${n}`;
+    }
+    const prefix = kind === "audio" ? "A" : "V";
+    const suffix = kind === "audio" ? "音频" : "视频";
+    let num = tracks.filter((t) => t && t.kind === kind).length + 1;
+    const names = new Set(tracks.map((t) => String((t && t.name) || "")));
+    while (names.has(`${prefix}${num} ${suffix}`)) num++;
+    return `${prefix}${num} ${suffix}`;
+  }
+
+  function ensureTrackExists(tl, trackId, kindHint, position) {
+    const tid = String(trackId || "").trim();
+    if (!tid) return null;
+    const found = tl.tracks.find((t) => t && t.id === tid);
+    if (found) return found;
+    let kind = kindHint === "audio" || kindHint === "text" || kindHint === "video" ? kindHint : "";
+    if (!kind) {
+      if (/^a\d/i.test(tid)) kind = "audio";
+      else if (/^t\d/i.test(tid)) kind = "text";
+      else kind = "video";
+    }
+    const defaultLabel = kind === "text"
+      ? (tid.toLowerCase() === "t1" ? "注释轨" : `注释轨 ${tid.replace(/^t/i, "") || ""}`.trim())
+      : (tid.toUpperCase() + (kind === "audio" ? " 音频" : " 视频"));
+    const tr = {
+      id: tid,
+      kind,
+      name: defaultLabel,
+      slim: kind === "text" ? true : undefined,
+      muted: false,
+      locked: false,
+      visible: true,
+      volume: kind === "audio" && tid === "a3" ? 0.6 : kind === "audio" && tid === "a2" ? 0.85 : 1.0,
+    };
+    const pos = position || (kind === "video" ? "top" : "bottom");
+    return insertTrackOrdered(tl.tracks, tr, pos);
+  }
+
+  function computeTrackGaps(timeline, trackId) {
+    const tl = timeline || {};
+    const list = (tl.clips || [])
+      .filter((c) => c && c.trackId === trackId)
+      .map((c) => ({
+        start: Math.max(0, Number(c.timelineStartSec) || 0),
+        end: Math.max(0, Number(c.timelineStartSec) || 0) + Math.max(0.05, Number(c.durationSec) || 0),
+      }))
+      .sort((a, b) => a.start - b.start);
+    const gaps = [];
+    let cursor = 0;
+    for (const seg of list) {
+      if (seg.start - cursor > 0.05) {
+        gaps.push({
+          trackId,
+          startSec: round3(cursor),
+          endSec: round3(seg.start),
+          durationSec: round3(seg.start - cursor),
+        });
+      }
+      if (seg.end > cursor) cursor = seg.end;
+    }
+    return gaps;
+  }
+
+  function findTrackGapAt(timeline, trackId, timeSec, tol) {
+    const t = Math.max(0, Number(timeSec) || 0);
+    const eps = Number.isFinite(Number(tol)) ? Math.max(0, Number(tol)) : 0.05;
+    const gaps = computeTrackGaps(timeline, trackId);
+    for (const g of gaps) {
+      if (t >= g.startSec - eps && t <= g.endSec + eps) return g;
+    }
+    return null;
+  }
+
+  function getNonOverlapBounds(timeline, trackId, clipStart, clipEnd, excludeIds) {
+    const ex = normalizeExcludeSet(excludeIds);
+    const st0 = Math.max(0, Number(clipStart) || 0);
+    const ed0 = Math.max(st0, Number(clipEnd) || st0);
+    let minStart = 0;
+    let maxEnd = Infinity;
+    for (const c of (timeline && timeline.clips) || []) {
+      if (!c || c.trackId !== trackId || ex.has(c.id)) continue;
+      const st = Math.max(0, Number(c.timelineStartSec) || 0);
+      const ed = st + Math.max(0.05, Number(c.durationSec) || 0);
+      if (ed <= st0 + 0.005) {
+        if (ed > minStart) minStart = ed;
+      } else if (st >= ed0 - 0.005) {
+        if (st < maxEnd) maxEnd = st;
+      }
+    }
+    return { minStart: round3(minStart), maxEnd: Number.isFinite(maxEnd) ? round3(maxEnd) : Infinity };
+  }
+
+  function findNonOverlappingStart(timeline, trackId, desiredStart, durationSec, excludeIds) {
+    const ex = normalizeExcludeSet(excludeIds);
+    const dur = Math.max(0.05, Number(durationSec) || 0.05);
+    const want = Math.max(0, Number(desiredStart) || 0);
+    const others = ((timeline && timeline.clips) || [])
+      .filter((c) => c && c.trackId === trackId && !ex.has(c.id))
+      .map((c) => ({
+        start: Math.max(0, Number(c.timelineStartSec) || 0),
+        end: Math.max(0, Number(c.timelineStartSec) || 0) + Math.max(0.05, Number(c.durationSec) || 0),
+      }))
+      .sort((a, b) => a.start - b.start);
+
+    const hasCollision = (s) => {
+      const e = s + dur;
+      for (const o of others) {
+        if (s < o.end - 0.005 && e > o.start + 0.005) return true;
+      }
+      return false;
+    };
+    if (!hasCollision(want)) return round3(want);
+
+    const candidates = [];
+    for (let i = 0; i < others.length; i++) {
+      const o = others[i];
+      // Before this clip (right-aligned to o.start)
+      const before = o.start - dur;
+      if (before >= -0.001 && !hasCollision(Math.max(0, before))) {
+        candidates.push(Math.max(0, before));
+      }
+      // After this clip (left-aligned to o.end)
+      if (!hasCollision(o.end)) {
+        candidates.push(o.end);
+      }
+    }
+    if (!hasCollision(0)) candidates.push(0);
+    if (!candidates.length) {
+      const maxEnd = others.reduce((m, o) => Math.max(m, o.end), 0);
+      return round3(maxEnd);
+    }
+    candidates.sort((a, b) => Math.abs(a - want) - Math.abs(b - want));
+    return round3(candidates[0]);
+  }
+
+  function clampTrackHeightPx(kind, h) {
+    const n = Number(h);
+    if (!Number.isFinite(n) || n <= 0) return 0;
+    const min = kind === "text" ? 24 : kind === "audio" ? 42 : 36;
+    const max = kind === "text" ? 80 : 220;
+    return Math.round(Math.max(min, Math.min(max, n)));
+  }
+
+  const LYRICS_CUE_SPEC = {
+    version: "1.0",
+    timebase: "source",
+    description: "字幕级严格对轨歌词规范：基于源音频文件 0.000s 坐标系，每条必须具备显式且合法的 startSec/endSec（单位秒，精度 1ms），严禁时间重叠，禁止用音频生成提示词的纯文本估算时间。",
+    fields: {
+      id: "string (可选，唯一标识)",
+      startSec: "number (必填，>= 0，源音频开始秒数)",
+      endSec: "number (必填，> startSec，且 <= sourceDurationSec)",
+      text: "string (必填，单句歌词正文)",
+      section: "string (可选，段落标记如 Verse / Chorus)",
+    },
+    acceptedFormats: ["json", "srt", "vtt", "paired_lrc"],
+    mcpReadAction: "timeline_lyrics_get",
+    mcpWriteAction: "timeline_lyrics_set",
+  };
+
+  function validateLyricsCues(cues, sourceDurationSec) {
+    if (!Array.isArray(cues)) {
+      return { ok: false, error: "lyricsCues 必须是数组", issues: [{ index: -1, message: "not_array" }] };
+    }
+    const maxDur = Number.isFinite(Number(sourceDurationSec)) && Number(sourceDurationSec) > 0 ? Number(sourceDurationSec) : Infinity;
+    const issues = [];
+    const cleaned = [];
+    for (let i = 0; i < cues.length; i++) {
+      const c = cues[i];
+      if (!c || typeof c !== "object") {
+        issues.push({ index: i, message: `第 ${i + 1} 条不是对象` });
+        continue;
+      }
+      const text = String(c.text == null ? "" : c.text).trim();
+      if (!text) {
+        issues.push({ index: i, message: `第 ${i + 1} 条歌词文本为空` });
+        continue;
+      }
+      const rawSt = c.startSec !== undefined ? c.startSec : c.start;
+      const rawEd = c.endSec !== undefined ? c.endSec : c.end;
+      if (rawSt === undefined || rawSt === null || rawSt === "") {
+        issues.push({ index: i, message: `第 ${i + 1} 条「${text.slice(0, 12)}」缺少 startSec` });
+        continue;
+      }
+      if (rawEd === undefined || rawEd === null || rawEd === "") {
+        issues.push({ index: i, message: `第 ${i + 1} 条「${text.slice(0, 12)}」缺少 endSec（不允许估算结束时间）` });
+        continue;
+      }
+      const st = Number(rawSt);
+      let ed = Number(rawEd);
+      if (!Number.isFinite(st) || !Number.isFinite(ed)) {
+        issues.push({ index: i, message: `第 ${i + 1} 条「${text.slice(0, 12)}」时间戳不是有效数字` });
+        continue;
+      }
+      if (st < 0) {
+        issues.push({ index: i, message: `第 ${i + 1} 条「${text.slice(0, 12)}」startSec 不能为负数 (${st})` });
+        continue;
+      }
+      if (ed <= st) {
+        issues.push({ index: i, message: `第 ${i + 1} 条「${text.slice(0, 12)}」endSec (${ed}) 必须大于 startSec (${st})` });
+        continue;
+      }
+      if (Number.isFinite(maxDur)) {
+        if (st >= maxDur + 0.05 || ed > maxDur + 0.05) {
+          issues.push({ index: i, message: `第 ${i + 1} 条「${text.slice(0, 12)}」超出音频总时长 ${round3(maxDur)}s` });
+          continue;
+        }
+        if (ed > maxDur) ed = maxDur;
+      }
+      if (ed <= st + 0.001) {
+        issues.push({ index: i, message: `第 ${i + 1} 条「${text.slice(0, 12)}」时长过短` });
+        continue;
+      }
+      const item = {
+        id: String(c.id || uid("lyr")),
+        startSec: round3(st),
+        endSec: round3(ed),
+        text,
+      };
+      if (c.section !== undefined && String(c.section || "").trim()) item.section = String(c.section).trim();
+      cleaned.push(item);
+    }
+    if (issues.length) {
+      return { ok: false, error: issues[0].message, issues };
+    }
+    cleaned.sort((a, b) => a.startSec - b.startSec || a.endSec - b.endSec);
+    for (let i = 1; i < cleaned.length; i++) {
+      const prev = cleaned[i - 1];
+      const cur = cleaned[i];
+      if (cur.startSec < prev.endSec - 0.001) {
+        const msg = `第 ${i} 条（${prev.startSec}-${prev.endSec}s）与第 ${i + 1} 条（${cur.startSec}-${cur.endSec}s）时间重叠`;
+        return { ok: false, error: msg, issues: [{ index: i, message: msg }] };
+      }
+    }
+    return { ok: true, cues: cleaned, issues: [] };
+  }
+
+  function normalizeLyricsCues(cues, maxDur) {
+    if (!Array.isArray(cues) || !cues.length) return [];
+    const cap = Number.isFinite(Number(maxDur)) && Number(maxDur) > 0 ? Number(maxDur) : Infinity;
+    const out = [];
+    for (let i = 0; i < cues.length; i++) {
+      const c = cues[i];
+      if (!c || typeof c !== "object") continue;
+      const text = String(c.text == null ? "" : c.text).trim();
+      if (!text) continue;
+      const rawSt = c.startSec !== undefined ? c.startSec : c.start;
+      const rawEd = c.endSec !== undefined ? c.endSec : c.end;
+      if (rawSt === undefined || rawSt === null || rawSt === "" || rawEd === undefined || rawEd === null || rawEd === "") continue;
+      let st = Number(rawSt);
+      let ed = Number(rawEd);
+      if (!Number.isFinite(st) || !Number.isFinite(ed) || st < 0 || ed <= st) continue;
+      if (st >= cap) continue;
+      if (Number.isFinite(cap)) ed = Math.min(cap, ed);
+      if (ed <= st + 0.001) continue;
+      const item = {
+        id: String(c.id || uid("lyr")),
+        startSec: round3(st),
+        endSec: round3(ed),
+        text,
+      };
+      if (c.section !== undefined && String(c.section || "").trim()) item.section = String(c.section).trim();
+      out.push(item);
+    }
+    out.sort((a, b) => a.startSec - b.startSec || a.endSec - b.endSec);
+    return out;
+  }
+
+  function formatLyricsCuesToSrt(cues) {
+    const list = normalizeLyricsCues(cues);
+    if (!list.length) return "";
+    return list.map((c, idx) => `${idx + 1}\n${fmtSrtTime(c.startSec)} --> ${fmtSrtTime(c.endSec)}\n${c.text}`).join("\n\n");
+  }
+
+  function parseLyricsTimestamp(raw) {
+    const s = String(raw || "").trim().replace(",", ".");
+    const m = s.match(/^(?:(\d+):)?(\d{1,2}):(\d{2}(?:\.\d+)?)$/);
+    if (!m) return NaN;
+    const h = m[1] ? Number(m[1]) : 0;
+    const min = Number(m[2]);
+    const sec = Number(m[3]);
+    if (!Number.isFinite(h) || !Number.isFinite(min) || !Number.isFinite(sec)) return NaN;
+    return h * 3600 + min * 60 + sec;
+  }
+
+  // 严格模式：仅解析包含显式起止时间戳的格式（JSON / SRT / VTT / 成对起止 LRC），禁止纯文本估算与无结束时间戳推断
+  function parseLyricsToCues(lyricsText, totalDurSec) {
+    const raw = String(lyricsText || "").replace(/\r\n?/g, "\n").trim();
+    if (!raw) return [];
+    const total = Number.isFinite(Number(totalDurSec)) && Number(totalDurSec) > 0 ? Number(totalDurSec) : undefined;
+
+    // 1) JSON cues 数组或 { cues: [...] }
+    if (raw.startsWith("[") || raw.startsWith("{")) {
+      try {
+        const parsed = JSON.parse(raw);
+        const arr = Array.isArray(parsed) ? parsed : (parsed && Array.isArray(parsed.cues) ? parsed.cues : null);
+        if (arr) {
+          const v = validateLyricsCues(arr, total);
+          return v.ok ? v.cues : [];
+        }
+      } catch (_) {}
+    }
+
+    // 2) SRT / WebVTT（显式 start --> end）
+    const srtMatches = [];
+    const srtRe = /(?:^|\n)\s*(?:\d+\s*\n)?(\d{1,2}:\d{2}(?::\d{2})?[.,]\d{1,3})\s*-->\s*(\d{1,2}:\d{2}(?::\d{2})?[.,]\d{1,3})[^\n]*\n([\s\S]*?)(?=\n\s*\n|\n\s*\d+\s*\n\d{1,2}:\d{2}|$)/g;
+    let sm;
+    while ((sm = srtRe.exec(raw)) !== null) {
+      const st = parseLyricsTimestamp(sm[1]);
+      const ed = parseLyricsTimestamp(sm[2]);
+      const txt = String(sm[3] || "").replace(/\s*\n\s*/g, " ").trim();
+      if (Number.isFinite(st) && Number.isFinite(ed) && ed > st && txt) {
+        srtMatches.push({ id: uid("lyr"), startSec: round3(st), endSec: round3(ed), text: txt });
+      }
+    }
+    if (srtMatches.length) {
+      const v = validateLyricsCues(srtMatches, total);
+      return v.ok ? v.cues : [];
+    }
+
+    // 3) 成对起止 LRC（[mm:ss.xx] text [mm:ss.xx] 或 [mm:ss.xx-mm:ss.xx] text）
+    const pairedItems = [];
+    const lines = raw.split("\n");
+    const rangeRe = /^\s*\[(\d{1,2}:\d{2}(?:\.\d{1,3})?)\s*[-–~]\s*(\d{1,2}:\d{2}(?:\.\d{1,3})?)\]\s*(.+?)\s*$/;
+    const bookendRe = /^\s*\[(\d{1,2}:\d{2}(?:\.\d{1,3})?)\]\s*(.+?)\s*\[(\d{1,2}:\d{2}(?:\.\d{1,3})?)\]\s*$/;
+    for (const line of lines) {
+      let m = line.match(rangeRe);
+      if (m) {
+        const st = parseLyricsTimestamp(m[1]);
+        const ed = parseLyricsTimestamp(m[2]);
+        if (Number.isFinite(st) && Number.isFinite(ed) && ed > st && m[3]) {
+          pairedItems.push({ id: uid("lyr"), startSec: round3(st), endSec: round3(ed), text: m[3].trim() });
+        }
+        continue;
+      }
+      m = line.match(bookendRe);
+      if (m) {
+        const st = parseLyricsTimestamp(m[1]);
+        const ed = parseLyricsTimestamp(m[3]);
+        if (Number.isFinite(st) && Number.isFinite(ed) && ed > st && m[2]) {
+          pairedItems.push({ id: uid("lyr"), startSec: round3(st), endSec: round3(ed), text: m[2].trim() });
+        }
+      }
+    }
+    if (pairedItems.length) {
+      const v = validateLyricsCues(pairedItems, total);
+      return v.ok ? v.cues : [];
+    }
+
+    // 纯文本提示词与无结束时间的单点 LRC 严禁估算
+    return [];
+  }
+
+  function projectClipLyricsToTimeline(clip, cues) {
+    if (!clip || !Array.isArray(cues) || !cues.length) return [];
+    const tlStart = Math.max(0, Number(clip.timelineStartSec) || 0);
+    const clipDur = Math.max(0.05, Number(clip.durationSec) || 0);
+    const srcIn = Math.max(0, Number(clip.sourceInSec) || 0);
+    const speed = normalizeSpeed(clip.speed);
+    const srcEnd = srcIn + clipDur * speed;
+    const out = [];
+    for (const cue of cues) {
+      if (!cue || !String(cue.text || "").trim()) continue;
+      const cs = Number(cue.startSec !== undefined ? cue.startSec : cue.start);
+      const ce = Number(cue.endSec !== undefined ? cue.endSec : cue.end);
+      if (!Number.isFinite(cs) || !Number.isFinite(ce) || ce <= cs) continue;
+      const visStart = Math.max(srcIn, cs);
+      const visEnd = Math.min(srcEnd, ce);
+      if (visEnd <= visStart + 0.02) continue;
+      const tStart = round3(tlStart + (visStart - srcIn) / speed);
+      const tEnd = round3(tlStart + (visEnd - srcIn) / speed);
+      out.push({
+        id: String(cue.id || uid("lyr")),
+        text: String(cue.text).trim(),
+        timelineStartSec: tStart,
+        timelineEndSec: tEnd,
+        durationSec: round3(tEnd - tStart),
+        srcStartSec: round3(visStart),
+        srcEndSec: round3(visEnd),
+      });
+    }
+    out.sort((a, b) => a.timelineStartSec - b.timelineStartSec);
+    return out;
+  }
+
   function normalizeTimeline(tl, look) {
     if (!tl || !Array.isArray(tl.tracks)) return createDefaultTimeline(look);
     const out = clone(tl);
+    out.tracks.forEach((tr) => {
+      if (!tr) return;
+      if (tr.height !== undefined) {
+        const clamped = clampTrackHeightPx(tr.kind, tr.height);
+        if (clamped > 0) tr.height = clamped;
+        else delete tr.height;
+      }
+      if (tr.showLyrics !== undefined) {
+        tr.showLyrics = tr.showLyrics !== false;
+      }
+      if (tr.kind !== "text") return;
+      tr.slim = true;
+      const nm = String(tr.name || "").trim();
+      if (!nm || /^(?:(?:T\d+\s*)?(?:字幕|字幕轨|文本|注释)|字幕轨?)$/i.test(nm)) {
+        const suffix = String(tr.id || "").toLowerCase() === "t1" ? "" : (" " + String(tr.id || "").replace(/^t/i, "")).trimEnd();
+        tr.name = "注释轨" + suffix;
+      }
+    });
     if (!Array.isArray(out.clips)) out.clips = [];
     if (!out.audioMix) out.audioMix = createDefaultTimeline(look).audioMix;
     if (!out.compliance) out.compliance = createDefaultTimeline(look).compliance;
     return out;
+  }
+
+  function extractTimelineNotes(chapter) {
+    if (!chapter || !chapter.timeline) return [];
+    const tl = normalizeTimeline(chapter.timeline);
+    const fps = Number(tl.fps) || 24;
+    const trackById = new Map((tl.tracks || []).map((t) => [t.id, t]));
+    const shotsById = new Map((Array.isArray(chapter.shots) ? chapter.shots : []).filter(Boolean).map((s) => [s.id, s]));
+    const videoClips = (tl.clips || []).filter((c) => {
+      if (!c) return false;
+      const tr = trackById.get(c.trackId);
+      return tr && tr.kind === "video";
+    });
+    const noteClips = (tl.clips || [])
+      .filter((c) => {
+        if (!c) return false;
+        const tr = trackById.get(c.trackId);
+        return c.kind === "text" || (tr && tr.kind === "text");
+      })
+      .sort((a, b) => (Number(a.timelineStartSec) || 0) - (Number(b.timelineStartSec) || 0));
+
+    return noteClips.map((c) => {
+      const tr = trackById.get(c.trackId);
+      const st = Math.max(0, Number(c.timelineStartSec) || 0);
+      const dur = Math.max(0.05, Number(c.durationSec) || 0);
+      const ed = st + dur;
+      const overlappingShots = [];
+      const seenShot = new Set();
+      for (const vc of videoClips) {
+        const vs = Math.max(0, Number(vc.timelineStartSec) || 0);
+        const vd = Math.max(0.05, Number(vc.durationSec) || 0);
+        const ve = vs + vd;
+        const ovStart = Math.max(st, vs);
+        const ovEnd = Math.min(ed, ve);
+        if (ovEnd <= ovStart + 0.005) continue;
+        const shot = vc.fromShotId ? shotsById.get(vc.fromShotId) : null;
+        const key = shot ? shot.id : vc.id;
+        if (seenShot.has(key)) continue;
+        seenShot.add(key);
+        const subHits = [];
+        if (shot && Array.isArray(shot.subShots) && shot.subShots.length) {
+          const spd = normalizeSpeed(vc.speed);
+          const subTl = computeSubShotTimeline(shot);
+          (subTl.spans || []).forEach((sp, idx) => {
+            const ss = shot.subShots[idx];
+            if (!ss || !sp) return;
+            const sAbs = vs + (Number(sp.startSec) || 0) / spd;
+            const eAbs = vs + (Number(sp.endSec) || 0) / spd;
+            if (Math.min(ed, eAbs) > Math.max(st, sAbs) + 0.005) {
+              subHits.push({
+                id: ss.id || "",
+                order: idx + 1,
+                title: ss.title || "",
+                startSec: round3(sAbs),
+                endSec: round3(eAbs),
+              });
+            }
+          });
+        }
+        overlappingShots.push({
+          clipId: vc.id,
+          shotId: shot ? shot.id : (vc.fromShotId || ""),
+          code: shot ? (shot.code || "") : "",
+          title: (shot && shot.title) || vc.label || "",
+          overlapStartSec: round3(ovStart),
+          overlapEndSec: round3(ovEnd),
+          subShots: subHits,
+        });
+      }
+      return {
+        id: c.id,
+        trackId: c.trackId,
+        trackName: (tr && tr.name) || "注释轨",
+        startSec: round3(st),
+        endSec: round3(ed),
+        durationSec: round3(dur),
+        timecode: `${fmtTc(st, fps)} ~ ${fmtTc(ed, fps)}`,
+        content: String(c.text || c.label || "").trim(),
+        showInPreview: c.showInPreview !== false,
+        posX: Number.isFinite(Number(c.posX)) ? Number(c.posX) : null,
+        posY: Number.isFinite(Number(c.posY)) ? Number(c.posY) : null,
+        overlappingShots,
+      };
+    });
   }
 
   function syncTimelineFromShots(chapter, work, mode) {
@@ -3061,7 +4956,7 @@
     const preserveCustom = mode === "append_missing";
 
     if (!preserveCustom) {
-      tl.clips = tl.clips.filter((c) => c && c.trackId !== "v1" && c.trackId !== "a1" && c.trackId !== "t1" && !c.fromShotId);
+      tl.clips = tl.clips.filter((c) => c && c.trackId !== "v1" && c.trackId !== "a1" && !c.fromShotId);
     }
     const existingShotIds = new Set(tl.clips.filter((c) => c && c.fromShotId && c.trackId === "v1").map((c) => c.fromShotId));
     let cursor = 0;
@@ -3075,7 +4970,9 @@
       if (!sh || (preserveCustom && existingShotIds.has(sh.id))) continue;
       const take = selectedTakeOf(sh);
       const mediaPath = (take && take.path) || (sh.continuity && sh.continuity.startFramePath) || "";
-      const dur = Math.max(0.5, Number(sh.durationSec) || 4);
+      const hasVideo = !!(take && take.path && !/\.(png|jpe?g|webp|bmp|gif)$/i.test(take.path));
+      const subTotal = !hasVideo ? computeSubShotTimeline(sh).totalDurationSec : 0;
+      const dur = Math.max(0.5, Number(hasVideo ? sh.durationSec : (subTotal || sh.durationSec)) || 4);
       const isImg = /\.(png|jpe?g|webp|bmp|gif)$/i.test(mediaPath);
       tl.clips.push({
         id: uid("clip"),
@@ -3114,30 +5011,180 @@
           muted: false,
         });
       }
-      if (String(dlg.text || "").trim()) {
-        const tDur = Math.min(dur, Math.max(0.8, Number(dlg.durationSec) || dur));
-        tl.clips.push({
-          id: uid("clip"),
-          trackId: "t1",
-          fromShotId: sh.id,
-          kind: "text",
-          label: String(dlg.text).slice(0, 24),
-          text: String(dlg.text),
-          path: "",
-          timelineStartSec: round3(cursor),
-          sourceInSec: 0,
-          sourceOutSec: round3(tDur),
-          durationSec: round3(tDur),
-          speed: 1,
-          volume: 1,
-          muted: false,
-        });
-      }
       cursor = round3(cursor + dur);
     }
 
     tl.clips.sort((a, b) => a.timelineStartSec - b.timelineStartSec);
     return tl;
+  }
+
+  function upsertShotVideoClipOnTimeline(chapter, shot, work, opts) {
+    const o = opts && typeof opts === "object" ? opts : {};
+    if (!chapter || !shot || !shot.id) {
+      return { ok: false, action: "skipped", reason: "invalid_args" };
+    }
+    const tk = o.take || selectedTakeOf(shot);
+    const vPath = String(o.videoPath || (tk && tk.path) || "").trim();
+    if (!vPath || /\.(png|jpe?g|webp|bmp|gif|avif|svg)$/i.test(vPath)) {
+      return { ok: false, action: "skipped", reason: "not_video" };
+    }
+    const actualDur = Math.max(0.1, round3(Number(o.durationSec) || Number(tk && tk.durationSec) || Number(shot.durationSec) || 4));
+    const tl = normalizeTimeline(chapter.timeline, work && work.look);
+    const targetTr = ensureTrackExists(tl, o.trackId || "v1", "video");
+    const defaultLabel = shot.title ? `${shot.code} · ${shot.title}` : (shot.code || "片段");
+
+    const linked = tl.clips
+      .filter((c) => c && c.fromShotId === shot.id && c.kind !== "audio" && c.kind !== "text")
+      .sort((a, b) => (Number(a.timelineStartSec) || 0) - (Number(b.timelineStartSec) || 0));
+
+    if (linked.length === 1) {
+      const c = linked[0];
+      const prevHadVideo = hasBoundedSourceMedia(c);
+      const prevSrcDur = Number(c.sourceDurationSec) || 0;
+      const spd = normalizeSpeed(c.speed);
+      const prevMaxDur = prevSrcDur > 0 ? (prevSrcDur - Math.max(0, Number(c.sourceInSec) || 0)) / spd : 0;
+      const wasUntrimmed = prevSrcDur > 0 && Math.abs((Number(c.durationSec) || 0) - prevMaxDur) <= 0.15;
+
+      const curStart = Number(c.timelineStartSec) || 0;
+      let nextStart = Infinity;
+      for (const other of tl.clips) {
+        if (!other || other.id === c.id || other.trackId !== c.trackId) continue;
+        const oStart = Number(other.timelineStartSec) || 0;
+        if (oStart >= curStart + 0.005 && oStart < nextStart) nextStart = oStart;
+      }
+      const maxGapDur = Number.isFinite(nextStart) ? Math.max(0.1, round3(nextStart - curStart)) : Infinity;
+
+      const prevPath = String(c.path || "");
+      c.kind = "video";
+      c.path = vPath;
+      c.sourceDurationSec = actualDur;
+      if (!c.label || c.label === shot.code) c.label = defaultLabel;
+      if (tk && tk.postProcess && typeof tk.postProcess === "object") {
+        if (!c.originalPath && prevHadVideo && prevPath && prevPath !== vPath) c.originalPath = prevPath;
+        if (Number(tk.postProcess.cumulativeUpscaleFactor) > 1) {
+          c.upscaleFactor = round2(Number(tk.postProcess.cumulativeUpscaleFactor));
+          c.upscaleCount = Math.max(1, Number(c.upscaleCount) || 1);
+        } else if (Number(tk.postProcess.scale) > 1 && tk.stage && String(tk.stage).includes("upscaled")) {
+          c.upscaleFactor = round2(Number(tk.postProcess.scale));
+          c.upscaleCount = Math.max(1, Number(c.upscaleCount) || 1);
+        }
+        if (Number(tk.postProcess.toFps) > 0) c.fps = Math.round(Number(tk.postProcess.toFps));
+        else if (Number(tk.postProcess.fps) > 0) c.fps = Math.round(Number(tk.postProcess.fps));
+      }
+
+      if (!prevHadVideo || wasUntrimmed) {
+        c.sourceInSec = 0;
+        const desiredDur = round3(Math.max(0.1, actualDur / spd));
+        c.durationSec = round3(Math.max(0.1, Math.min(desiredDur, maxGapDur)));
+        c.sourceOutSec = round3(Math.min(actualDur, c.sourceInSec + c.durationSec * spd));
+      } else {
+        c.sourceInSec = round3(Math.max(0, Math.min(Math.max(0, actualDur - 0.1), Number(c.sourceInSec) || 0)));
+        const maxBySrc = round3(Math.max(0.1, (actualDur - c.sourceInSec) / spd));
+        c.durationSec = round3(Math.max(0.1, Math.min(Number(c.durationSec) || maxBySrc, maxBySrc, maxGapDur)));
+        c.sourceOutSec = round3(Math.min(actualDur, c.sourceInSec + c.durationSec * spd));
+      }
+      chapter.timeline = tl;
+      return { ok: true, action: "updated", timeline: tl, clip: c, updatedCount: 1 };
+    }
+
+    if (linked.length > 1) {
+      for (const c of linked) {
+        const spd = normalizeSpeed(c.speed);
+        c.kind = "video";
+        c.path = vPath;
+        c.sourceDurationSec = actualDur;
+        c.sourceInSec = round3(Math.max(0, Math.min(Math.max(0, actualDur - 0.1), Number(c.sourceInSec) || 0)));
+        const maxBySrc = round3(Math.max(0.1, (actualDur - c.sourceInSec) / spd));
+        c.durationSec = round3(Math.max(0.1, Math.min(Number(c.durationSec) || maxBySrc, maxBySrc)));
+        c.sourceOutSec = round3(Math.min(actualDur, c.sourceInSec + c.durationSec * spd));
+      }
+      chapter.timeline = tl;
+      return { ok: true, action: "updated", timeline: tl, clip: linked[0], updatedCount: linked.length };
+    }
+
+    if (o.onlyUpdateIfPresent === true) {
+      return { ok: true, action: "skipped", timeline: tl, clip: null };
+    }
+
+    const plannedDur = (s) => Math.max(0.5, Number(s && s.durationSec) || (s && computeSubShotTimeline(s).totalDurationSec) || 4);
+    const hasAudioClips = tl.clips.some((c) => c && c.kind === "audio");
+    const placedByShot = new Map();
+    for (const c of tl.clips) {
+      if (!c || c.trackId !== targetTr.id || !c.fromShotId) continue;
+      const st = Math.max(0, Number(c.timelineStartSec) || 0);
+      const ed = st + Math.max(0.1, Number(c.durationSec) || 0);
+      const prev = placedByShot.get(c.fromShotId);
+      if (!prev) placedByShot.set(c.fromShotId, { start: st, end: ed });
+      else {
+        prev.start = Math.min(prev.start, st);
+        prev.end = Math.max(prev.end, ed);
+      }
+    }
+
+    const shots = Array.isArray(chapter.shots) ? chapter.shots : [];
+    const shotIdx = shots.findIndex((s) => s && s.id === shot.id);
+    let prevIdx = -1;
+    let nextIdx = -1;
+    if (shotIdx >= 0) {
+      for (let i = shotIdx - 1; i >= 0; i--) {
+        if (shots[i] && placedByShot.has(shots[i].id)) { prevIdx = i; break; }
+      }
+      for (let i = shotIdx + 1; i < shots.length; i++) {
+        if (shots[i] && placedByShot.has(shots[i].id)) { nextIdx = i; break; }
+      }
+    }
+
+    let desiredStart = 0;
+    if (prevIdx >= 0) {
+      let gapBetween = 0;
+      for (let k = prevIdx + 1; k < shotIdx; k++) gapBetween += plannedDur(shots[k]);
+      const prevEnd = placedByShot.get(shots[prevIdx].id).end;
+      desiredStart = (gapBetween === 0 || (!hasAudioClips && nextIdx < 0)) ? prevEnd : (prevEnd + gapBetween);
+    } else if (nextIdx >= 0) {
+      let gapAfter = 0;
+      for (let k = shotIdx + 1; k < nextIdx; k++) gapAfter += plannedDur(shots[k]);
+      const nextStart = placedByShot.get(shots[nextIdx].id).start;
+      desiredStart = Math.max(0, nextStart - gapAfter - actualDur);
+    } else {
+      let vMaxEnd = 0;
+      for (const c of tl.clips) {
+        if (!c || c.trackId !== targetTr.id) continue;
+        const ed = (Number(c.timelineStartSec) || 0) + Math.max(0.1, Number(c.durationSec) || 0);
+        if (ed > vMaxEnd) vMaxEnd = ed;
+      }
+      if (vMaxEnd > 0) {
+        desiredStart = vMaxEnd;
+      } else if (hasAudioClips && shotIdx > 0) {
+        let prefix = 0;
+        for (let k = 0; k < shotIdx; k++) prefix += plannedDur(shots[k]);
+        desiredStart = prefix;
+      } else {
+        desiredStart = 0;
+      }
+    }
+
+    const res = applyTimelineOp(tl, {
+      type: "add_clip",
+      trackId: targetTr.id,
+      fromShotId: shot.id,
+      kind: "video",
+      label: defaultLabel,
+      path: vPath,
+      timelineStartSec: round3(desiredStart),
+      sourceInSec: 0,
+      sourceOutSec: actualDur,
+      durationSec: actualDur,
+      sourceDurationSec: actualDur,
+      speed: 1,
+      volume: 1,
+      muted: false,
+    });
+    if (!res || !res.ok) {
+      return { ok: false, action: "skipped", error: (res && res.error) || "add_clip_failed" };
+    }
+    res.timeline.clips.sort((a, b) => (Number(a.timelineStartSec) || 0) - (Number(b.timelineStartSec) || 0));
+    chapter.timeline = res.timeline;
+    return { ok: true, action: "inserted", timeline: res.timeline, clip: res.clip };
   }
 
   function timelineDurationSec(timeline) {
@@ -3150,16 +5197,17 @@
     return round3(maxEnd);
   }
 
-  function computeSnapTime(timeline, rawSec, pxPerSec, excludeClipId, playheadSec, snapPx) {
+  function computeSnapTime(timeline, rawSec, pxPerSec, excludeClipIdOrSet, playheadSec, snapPx) {
     const raw = Math.max(0, Number(rawSec) || 0);
     const zoom = Math.max(0.2, Number(pxPerSec) || 60);
     const threshold = (Number(snapPx) > 0 ? Number(snapPx) : 8) / zoom;
+    const ex = normalizeExcludeSet(excludeClipIdOrSet);
     const candidates = [{ sec: 0, prio: 3 }];
     if (Number.isFinite(Number(playheadSec))) {
       candidates.push({ sec: Math.max(0, Number(playheadSec)), prio: 1 });
     }
     for (const c of (timeline && timeline.clips) || []) {
-      if (!c || c.id === excludeClipId) continue;
+      if (!c || ex.has(c.id)) continue;
       const st = Math.max(0, Number(c.timelineStartSec) || 0);
       const ed = st + Math.max(0.05, Number(c.durationSec) || 0);
       candidates.push({ sec: st, prio: 2 }, { sec: ed, prio: 2 });
@@ -3178,6 +5226,902 @@
     return { timeSec: round3(raw), snapped: false, guideSec: null };
   }
 
+  function hasBoundedSourceMedia(clip) {
+    if (!clip) return false;
+    if (clip.kind === "audio") return true;
+    if (clip.kind === "video") {
+      const p = String(clip.path || "").trim();
+      return !!p && !/\.(png|jpe?g|webp|bmp|gif|avif|svg)$/i.test(p);
+    }
+    return false;
+  }
+
+  function maxMediaDurationSec(clip) {
+    if (!hasBoundedSourceMedia(clip)) return Infinity;
+    const srcDur = Number(clip.sourceDurationSec);
+    if (!(srcDur > 0)) return Infinity;
+    const srcIn = Math.max(0, Number(clip.sourceInSec) || 0);
+    const spd = normalizeSpeed(clip.speed);
+    return round3(Math.max(0.1, (srcDur - srcIn) / spd));
+  }
+
+  function normalizeVolumeKeyframes(kfs, maxDur) {
+    if (!Array.isArray(kfs) || !kfs.length) return [];
+    const cap = Math.max(0.05, Number(maxDur) || 0.05);
+    const cleaned = [];
+    for (const k of kfs) {
+      if (!k || typeof k !== "object") continue;
+      const t = Number(k.t);
+      const v = Number(k.v);
+      if (!Number.isFinite(t) || !Number.isFinite(v)) continue;
+      cleaned.push({
+        id: String(k.id || uid("vkf")),
+        t: round3(Math.max(0, Math.min(cap, t))),
+        v: round2(Math.max(0, Math.min(2.0, v))),
+      });
+    }
+    cleaned.sort((a, b) => a.t - b.t);
+    const out = [];
+    for (const item of cleaned) {
+      if (out.length && Math.abs(item.t - out[out.length - 1].t) < 0.015) {
+        out[out.length - 1] = item;
+      } else {
+        out.push(item);
+      }
+    }
+    return out;
+  }
+
+  function evaluateClipVolumeAt(clip, localSec) {
+    const rawBase = Number(clip && clip.volume);
+    const base = Number.isFinite(rawBase) ? Math.max(0, Math.min(2.0, rawBase)) : 1;
+    const kfs = clip && Array.isArray(clip.volumeKeyframes) ? clip.volumeKeyframes : null;
+    if (!kfs || !kfs.length) return base;
+    const valid = kfs
+      .filter((k) => k && Number.isFinite(Number(k.t)) && Number.isFinite(Number(k.v)))
+      .map((k) => ({ t: Math.max(0, Number(k.t)), v: Math.max(0, Math.min(2.0, Number(k.v))) }))
+      .sort((a, b) => a.t - b.t);
+    if (!valid.length) return base;
+    const t = Math.max(0, Number(localSec) || 0);
+    if (valid.length === 1 || t <= valid[0].t) return valid[0].v;
+    const last = valid[valid.length - 1];
+    if (t >= last.t) return last.v;
+    for (let i = 0; i < valid.length - 1; i++) {
+      const a = valid[i];
+      const b = valid[i + 1];
+      if (t >= a.t && t <= b.t) {
+        const dt = b.t - a.t;
+        if (dt <= 0.0005) return b.v;
+        const frac = (t - a.t) / dt;
+        return Math.max(0, Math.min(2.0, a.v + (b.v - a.v) * frac));
+      }
+    }
+    return base;
+  }
+
+  function normalizeVideoPostMeta(raw) {
+    const r = raw && typeof raw === "object" ? raw : {};
+    const opK = String(r.opKind || "").toLowerCase();
+    const legacyScale = (Number(r.scale) > 1 && (!opK || opK.includes("upscale"))) ? Number(r.scale) : 0;
+    const legacyMult = (Number(r.multiplier) > 1 && (!opK || opK.includes("interp"))) ? Number(r.multiplier) : 0;
+    const upCntRaw = Math.max(0, Math.round(Number(r.upscaleCount) || 0));
+    const upFacRaw = Number(r.upscaleFactor) || Number(r.cumulativeUpscaleFactor) || legacyScale || 0;
+    const ipCntRaw = Math.max(0, Math.round(Number(r.interpCount) || 0));
+    const ipMulRaw = Number(r.interpMultiplier) || legacyMult || 0;
+    const fpsRaw = Number(r.fps) || Number(r.toFps) || 0;
+    const upscaleCount = upCntRaw > 0 ? upCntRaw : (upFacRaw > 1 ? 1 : 0);
+    const upscaleFactor = upFacRaw > 1 ? round2(upFacRaw) : (upscaleCount > 0 ? 2 : 1);
+    const interpCount = ipCntRaw > 0 ? ipCntRaw : (ipMulRaw > 1 ? 1 : 0);
+    const interpMultiplier = ipMulRaw > 1 ? round2(ipMulRaw) : (interpCount > 0 ? 2 : 1);
+    return {
+      originalPath: String(r.originalPath || "").trim(),
+      upscaleCount,
+      upscaleFactor,
+      interpCount,
+      interpMultiplier,
+      fps: fpsRaw > 0 ? Math.round(fpsRaw) : 0,
+      width: Number(r.width) > 0 ? Math.round(Number(r.width)) : 0,
+      height: Number(r.height) > 0 ? Math.round(Number(r.height)) : 0,
+      history: Array.isArray(r.history) ? clone(r.history).slice(-20) : [],
+    };
+  }
+
+  function computeVideoPostMeta(prevRaw, opKind, opts) {
+    const prev = normalizeVideoPostMeta(prevRaw);
+    const o = opts && typeof opts === "object" ? opts : {};
+    const mode = opKind === "interp" ? "interp" : "upscale";
+    const fromPath = String(o.fromPath || "").trim();
+    const outPath = String(o.outPath || o.toPath || fromPath).trim();
+    const next = clone(prev);
+    if (!next.originalPath && fromPath) next.originalPath = fromPath;
+    if (Number(o.width) > 0) next.width = Math.round(Number(o.width));
+    if (Number(o.height) > 0) next.height = Math.round(Number(o.height));
+    const entry = {
+      id: uid("vpp"),
+      opKind: mode,
+      at: nowIso(),
+      useCloud: !!o.useCloud,
+      fromPath,
+      toPath: outPath,
+      width: next.width,
+      height: next.height,
+    };
+    if (mode === "upscale") {
+      const stepScale = Number(o.scale) === 4 ? 4 : 2;
+      next.upscaleCount = prev.upscaleCount + 1;
+      next.upscaleFactor = round2((prev.upscaleFactor > 1 ? prev.upscaleFactor : 1) * stepScale);
+      entry.scale = stepScale;
+      entry.targetLongSide = Number(o.targetLongSide) || 0;
+      entry.upscaleModel = String(o.upscaleModel || "");
+      entry.cumulativeUpscaleFactor = next.upscaleFactor;
+    } else {
+      const mult = Math.max(2, Math.min(4, Math.round(Number(o.multiplier) || 2)));
+      const baseFps = prev.fps > 0
+        ? prev.fps
+        : (Number(o.srcFps) > 0 ? Number(o.srcFps) : (Number(o.defaultFps) > 0 ? Number(o.defaultFps) : 24));
+      const probedOut = Number(o.outFps) > 0 ? Number(o.outFps) : 0;
+      const nextFps = probedOut > baseFps * 1.1 ? Math.round(probedOut) : Math.round(baseFps * mult);
+      next.interpCount = prev.interpCount + 1;
+      next.interpMultiplier = round2((prev.interpMultiplier > 1 ? prev.interpMultiplier : 1) * mult);
+      next.fps = nextFps;
+      entry.multiplier = mult;
+      entry.fromFps = Math.round(baseFps);
+      entry.toFps = nextFps;
+    }
+    next.history = (Array.isArray(next.history) ? next.history : []).concat([entry]).slice(-20);
+    return next;
+  }
+
+  function videoPostMetaOfEntry(ent) {
+    if (!ent || typeof ent !== "object") return normalizeVideoPostMeta(null);
+    const a = ent.asset || {};
+    if (a.videoPostMeta && typeof a.videoPostMeta === "object") {
+      return normalizeVideoPostMeta(a.videoPostMeta);
+    }
+    if (ent.postProcess && typeof ent.postProcess === "object") {
+      return normalizeVideoPostMeta(ent.postProcess);
+    }
+    const stage = String(ent.takeStage || a.takeStage || "").toLowerCase();
+    const fallback = {
+      upscaleCount: stage.includes("upscaled") ? 1 : 0,
+      upscaleFactor: stage.includes("upscaled") ? 2 : 1,
+      interpCount: stage.includes("interp") ? 1 : 0,
+      interpMultiplier: stage.includes("interp") ? 2 : 1,
+    };
+    return normalizeVideoPostMeta(fallback);
+  }
+
+  function replaceVideoInWorkTimelines(work, opts) {
+    const o = opts && typeof opts === "object" ? opts : {};
+    const newPath = String(o.newPath || "").trim();
+    if (!work || !Array.isArray(work.chapters) || !newPath) {
+      return { replacedClipCount: 0, affectedChapterIds: [], clips: [] };
+    }
+    const normP = (p) => String(p || "").replace(/\\/g, "/").toLowerCase().trim();
+    const oldNorm = normP(o.oldPath);
+    const shotId = String(o.shotId || "").trim();
+    const pm = o.postMeta && typeof o.postMeta === "object" ? normalizeVideoPostMeta(o.postMeta) : null;
+    const dur = Number(o.durationSec) > 0 ? round3(Number(o.durationSec)) : 0;
+    let replacedClipCount = 0;
+    const affectedChapterIds = [];
+    const clipsOut = [];
+    for (const ch of work.chapters) {
+      if (!ch || !ch.timeline || !Array.isArray(ch.timeline.clips)) continue;
+      let chHit = false;
+      for (const c of ch.timeline.clips) {
+        if (!c || c.kind !== "video") continue;
+        const cNorm = normP(c.path);
+        const matchPath = !!(oldNorm && cNorm && cNorm === oldNorm);
+        const matchShot = !!(shotId && c.fromShotId === shotId && (!cNorm || cNorm === oldNorm));
+        if (!matchPath && !matchShot) continue;
+        const prevPath = String(c.path || "");
+        c.path = newPath;
+        if (!c.originalPath) c.originalPath = (pm && pm.originalPath) || prevPath || newPath;
+        if (dur > 0) {
+          c.sourceDurationSec = dur;
+          const spd = normalizeSpeed(c.speed);
+          const maxDur = Math.max(0.1, (dur - (Number(c.sourceInSec) || 0)) / spd);
+          c.sourceOutSec = round3(Math.min(dur, (Number(c.sourceInSec) || 0) + Math.min(Number(c.durationSec) || maxDur, maxDur) * spd));
+        }
+        if (pm) {
+          if (pm.upscaleFactor > 1) c.upscaleFactor = pm.upscaleFactor;
+          if (pm.upscaleCount > 0) c.upscaleCount = pm.upscaleCount;
+          if (pm.interpCount > 0) c.interpCount = pm.interpCount;
+          if (pm.interpMultiplier > 1) c.interpMultiplier = pm.interpMultiplier;
+          if (pm.fps > 0) c.fps = pm.fps;
+          if (pm.width > 0) c.width = pm.width;
+          if (pm.height > 0) c.height = pm.height;
+          if (Array.isArray(pm.history) && pm.history.length) {
+            c.postProcessHistory = clone(pm.history);
+          }
+        }
+        replacedClipCount++;
+        chHit = true;
+        clipsOut.push({ chapterId: ch.id, clipId: c.id, label: c.label || c.id });
+      }
+      if (chHit) affectedChapterIds.push(ch.id);
+    }
+    return { replacedClipCount, affectedChapterIds, clips: clipsOut };
+  }
+
+  function normVidVerPath(p) {
+    return String(p || "").replace(/\\/g, "/").toLowerCase().trim();
+  }
+
+  function buildVidVerLabel({ isOriginal, upscaleFactor, upscaleCount, fps, interpCount, suffix }) {
+    const parts = [];
+    if (upscaleCount > 0 || upscaleFactor > 1) {
+      const f = Number(upscaleFactor) > 1 ? Number(upscaleFactor) : 2;
+      parts.push(`超分 ${f}x`);
+    }
+    if (interpCount > 0) {
+      parts.push(Number(fps) > 0 ? `补帧 ${Math.round(Number(fps))}fps` : "补帧");
+    }
+    if (parts.length) {
+      if (Number(fps) > 0 && interpCount <= 0) parts.push(`${Math.round(Number(fps))}fps`);
+      return parts.join(" · ");
+    }
+    if (isOriginal) return suffix ? `原版 (${suffix})` : "原版";
+    return suffix ? `Take ${suffix}` : "原版";
+  }
+
+  function finalizeVideoVersionList(rawMap, preferredCurrentPath) {
+    const curNorm = normVidVerPath(preferredCurrentPath);
+    const items = Array.from(rawMap.values()).filter((v) => v && v.path);
+    items.sort((a, b) => {
+      if (a.isHd !== b.isHd) return a.isHd ? -1 : 1;
+      if (a.isHd && b.isHd) {
+        const sa = (Number(a.upscaleCount) || 0) + (Number(a.interpCount) || 0);
+        const sb = (Number(b.upscaleCount) || 0) + (Number(b.interpCount) || 0);
+        if (sa !== sb) return sb - sa;
+        if ((Number(a.upscaleFactor) || 1) !== (Number(b.upscaleFactor) || 1)) {
+          return (Number(b.upscaleFactor) || 1) - (Number(a.upscaleFactor) || 1);
+        }
+        if ((Number(a.fps) || 0) !== (Number(b.fps) || 0)) {
+          return (Number(b.fps) || 0) - (Number(a.fps) || 0);
+        }
+        return (Number(b._order) || 0) - (Number(a._order) || 0);
+      }
+      if (a.isOriginal !== b.isOriginal) return a.isOriginal ? 1 : -1;
+      return (Number(b._order) || 0) - (Number(a._order) || 0);
+    });
+    let markedLatestHd = false;
+    return items.map((it) => {
+      const isLatestHd = !!(it.isHd && !markedLatestHd);
+      if (isLatestHd) markedLatestHd = true;
+      const out = {
+        path: it.path,
+        label: buildVidVerLabel(it),
+        isHd: !!it.isHd,
+        isLatestHd,
+        isOriginal: !!it.isOriginal,
+        isCurrent: !!(curNorm && normVidVerPath(it.path) === curNorm),
+        takeId: it.takeId || "",
+        suffix: it.suffix || "",
+        stage: it.stage || "",
+        upscaleFactor: Number(it.upscaleFactor) || (it.isHd && it.upscaleCount > 0 ? 2 : 1),
+        upscaleCount: Number(it.upscaleCount) || 0,
+        interpCount: Number(it.interpCount) || 0,
+        interpMultiplier: Number(it.interpMultiplier) || 1,
+        fps: Number(it.fps) || 0,
+        width: Number(it.width) || 0,
+        height: Number(it.height) || 0,
+      };
+      return out;
+    });
+  }
+
+  function upsertVidVer(map, rawPath, info, seqRef) {
+    const p = String(rawPath || "").trim();
+    const key = normVidVerPath(p);
+    if (!key) return;
+    seqRef.n += 1;
+    const prev = map.get(key);
+    const stageStr = String((info && info.stage) || "").toLowerCase();
+    const upCount = Math.max(Number(info && info.upscaleCount) || 0, stageStr.includes("upscaled") ? 1 : 0);
+    const ipCount = Math.max(Number(info && info.interpCount) || 0, stageStr.includes("interp") ? 1 : 0);
+    const upFactor = Math.max(
+      Number(info && info.upscaleFactor) || 1,
+      stageStr.includes("4x") ? 4 : stageStr.includes("upscaled") ? 2 : 1,
+    );
+    const ipMult = Math.max(Number(info && info.interpMultiplier) || 1, stageStr.includes("interp") ? 2 : 1);
+    const isHd = upCount > 0 || ipCount > 0 || upFactor > 1 || stageStr.includes("upscaled") || stageStr.includes("interp");
+    const isOriginal = !isHd && !!(info && info.isOriginal);
+    if (!prev) {
+      map.set(key, {
+        path: p,
+        isHd,
+        isOriginal,
+        takeId: String((info && info.takeId) || ""),
+        suffix: String((info && info.suffix) || ""),
+        stage: String((info && info.stage) || ""),
+        upscaleFactor: upFactor,
+        upscaleCount: upCount,
+        interpCount: ipCount,
+        interpMultiplier: ipMult,
+        fps: Math.max(0, Math.round(Number(info && info.fps) || 0)),
+        width: Math.max(0, Math.round(Number(info && info.width) || 0)),
+        height: Math.max(0, Math.round(Number(info && info.height) || 0)),
+        _order: seqRef.n,
+      });
+      return;
+    }
+    prev.isHd = prev.isHd || isHd;
+    if (prev.isHd) prev.isOriginal = false;
+    else prev.isOriginal = prev.isOriginal || isOriginal;
+    if (!prev.takeId && info && info.takeId) prev.takeId = String(info.takeId);
+    if (!prev.suffix && info && info.suffix) prev.suffix = String(info.suffix);
+    if (!prev.stage && info && info.stage) prev.stage = String(info.stage);
+    prev.upscaleFactor = Math.max(prev.upscaleFactor, upFactor);
+    prev.upscaleCount = Math.max(prev.upscaleCount, upCount);
+    prev.interpCount = Math.max(prev.interpCount, ipCount);
+    prev.interpMultiplier = Math.max(prev.interpMultiplier, ipMult);
+    if (info && Number(info.fps) > 0) prev.fps = Math.max(prev.fps, Math.round(Number(info.fps)));
+    if (info && Number(info.width) > 0) prev.width = Math.max(prev.width, Math.round(Number(info.width)));
+    if (info && Number(info.height) > 0) prev.height = Math.max(prev.height, Math.round(Number(info.height)));
+    if (isHd) prev._order = Math.max(prev._order, seqRef.n);
+  }
+
+  function mergeHistoryIntoVidVerMap(map, hist, fallbackOrigPath, seqRef) {
+    if (fallbackOrigPath) {
+      upsertVidVer(map, fallbackOrigPath, { isOriginal: true, stage: "raw" }, seqRef);
+    }
+    const list = Array.isArray(hist) ? hist : [];
+    let cumUpCount = 0;
+    let cumUpFactor = 1;
+    let cumIpCount = 0;
+    let cumIpMult = 1;
+    for (let i = 0; i < list.length; i++) {
+      const h = list[i];
+      if (!h || typeof h !== "object") continue;
+      if (h.opKind === "interp") {
+        cumIpCount += 1;
+        cumIpMult = round2(cumIpMult * (Number(h.multiplier) || 2));
+      } else {
+        cumUpCount += 1;
+        cumUpFactor = round2(Number(h.cumulativeUpscaleFactor) || (cumUpFactor * (Number(h.scale) === 4 ? 4 : 2)));
+      }
+      if (h.fromPath && !fallbackOrigPath && i === 0) {
+        upsertVidVer(map, h.fromPath, { isOriginal: true, stage: "raw" }, seqRef);
+      }
+      const stepOut = h.outPath || h.toPath || "";
+      if (stepOut) {
+        upsertVidVer(map, stepOut, {
+          stage: h.opKind === "interp" ? "interpolated" : "upscaled",
+          upscaleFactor: cumUpFactor,
+          upscaleCount: cumUpCount,
+          interpCount: cumIpCount,
+          interpMultiplier: cumIpMult,
+          fps: Number(h.toFps) || 0,
+          width: Number(h.width) || 0,
+          height: Number(h.height) || 0,
+        }, seqRef);
+      }
+    }
+  }
+
+  function collectVideoVersionsForShot(shot, preferredTakeId) {
+    const map = new Map();
+    const seqRef = { n: 0 };
+    if (!shot || typeof shot !== "object") return [];
+    const takes = Array.isArray(shot.takes) ? shot.takes : [];
+    const isVidFp = (fp) => /\.(mp4|mov|webm|mkv|avi|m4v)$/i.test(String(fp || ""));
+    let curPath = "";
+    const prefId = String(preferredTakeId || shot.selectedTakeId || "");
+    for (const tk of takes) {
+      if (!tk || !tk.path) continue;
+      if (tk.kind !== "video" && !isVidFp(tk.path)) continue;
+      if (prefId && tk.id === prefId) curPath = tk.path;
+      const pp = tk.postProcess && typeof tk.postProcess === "object" ? tk.postProcess : null;
+      const stageStr = String(tk.stage || "").toLowerCase();
+      const isRaw = !stageStr || stageStr === "raw";
+      if (pp) {
+        mergeHistoryIntoVidVerMap(map, pp.history, pp.originalPath || "", seqRef);
+      }
+      upsertVidVer(map, tk.path, {
+        isOriginal: isRaw && !(pp && (Number(pp.upscaleCount) > 0 || Number(pp.interpCount) > 0)),
+        takeId: tk.id || "",
+        suffix: tk.suffix || "",
+        stage: tk.stage || (isRaw ? "raw" : ""),
+        upscaleFactor: pp ? (Number(pp.upscaleFactor) || Number(pp.cumulativeUpscaleFactor) || Number(pp.scale) || 1) : 1,
+        upscaleCount: pp ? (Number(pp.upscaleCount) || 0) : 0,
+        interpCount: pp ? (Number(pp.interpCount) || 0) : 0,
+        interpMultiplier: pp ? (Number(pp.interpMultiplier) || Number(pp.multiplier) || 1) : 1,
+        fps: pp ? (Number(pp.fps) || Number(pp.toFps) || 0) : 0,
+        width: pp ? (Number(pp.width) || 0) : 0,
+        height: pp ? (Number(pp.height) || 0) : 0,
+      }, seqRef);
+    }
+    return finalizeVideoVersionList(map, curPath);
+  }
+
+  function collectVideoVersionsForAsset(asset) {
+    const map = new Map();
+    const seqRef = { n: 0 };
+    if (!asset || typeof asset !== "object") return [];
+    const pm = asset.videoPostMeta && typeof asset.videoPostMeta === "object"
+      ? normalizeVideoPostMeta(asset.videoPostMeta)
+      : null;
+    if (pm) {
+      mergeHistoryIntoVidVerMap(map, pm.history, pm.originalPath || "", seqRef);
+    }
+    const gal = Array.isArray(asset.refGallery) ? asset.refGallery : [];
+    for (const g of gal) {
+      if (!g || !g.path) continue;
+      const role = String(g.role || "").toLowerCase();
+      const lbl = String(g.label || "");
+      const isUp = role.includes("upscaled") || /超分/.test(lbl);
+      const isIp = role.includes("interp") || /补帧/.test(lbl);
+      const isOrig = role === "original" || role === "raw" || /原片|原版/.test(lbl);
+      const fMatch = lbl.match(/(\d+(?:\.\d+)?)x/i);
+      const fpsMatch = lbl.match(/(\d+)\s*fps/i);
+      upsertVidVer(map, g.path, {
+        isOriginal: isOrig && !isUp && !isIp,
+        stage: isUp && isIp ? "upscaled_interp" : isUp ? "upscaled" : isIp ? "interpolated" : (isOrig ? "raw" : ""),
+        upscaleFactor: fMatch ? Number(fMatch[1]) : (isUp ? 2 : 1),
+        upscaleCount: isUp ? 1 : 0,
+        interpCount: isIp ? 1 : 0,
+        fps: fpsMatch ? Number(fpsMatch[1]) : 0,
+        suffix: isOrig ? "" : lbl,
+      }, seqRef);
+    }
+    const curPath = assetThumbPathOf(asset) || asset.mediaPath || "";
+    if (curPath) {
+      upsertVidVer(map, curPath, {
+        isOriginal: !(pm && (pm.upscaleCount > 0 || pm.interpCount > 0)) && !gal.some((g) => g && normVidVerPath(g.path) === normVidVerPath(curPath) && (String(g.role || "").includes("upscaled") || String(g.role || "").includes("interp"))),
+        stage: pm ? ((pm.upscaleCount > 0 && pm.interpCount > 0) ? "upscaled_interp" : pm.upscaleCount > 0 ? "upscaled" : pm.interpCount > 0 ? "interpolated" : "raw") : "",
+        upscaleFactor: pm ? pm.upscaleFactor : 1,
+        upscaleCount: pm ? pm.upscaleCount : 0,
+        interpCount: pm ? pm.interpCount : 0,
+        interpMultiplier: pm ? pm.interpMultiplier : 1,
+        fps: pm ? pm.fps : 0,
+        width: pm ? pm.width : 0,
+        height: pm ? pm.height : 0,
+      }, seqRef);
+    }
+    return finalizeVideoVersionList(map, curPath);
+  }
+
+  function mergeTimelineClipsIntoVidVerMap(map, work, matchShotId, seqRef) {
+    if (!work || typeof work !== "object") return;
+    const chapters = Array.isArray(work.chapters) ? work.chapters : [];
+    for (const ch of chapters) {
+      const clips = (ch && ch.timeline && Array.isArray(ch.timeline.clips)) ? ch.timeline.clips : [];
+      for (const c of clips) {
+        if (!c || c.kind !== "video" || !c.path) continue;
+        const cPathN = normVidVerPath(c.path);
+        const cOrigN = normVidVerPath(c.originalPath);
+        const hitShot = !!(matchShotId && c.fromShotId === matchShotId);
+        const hitPath = !!((cPathN && map.has(cPathN)) || (cOrigN && map.has(cOrigN)));
+        if (!hitShot && !hitPath) continue;
+        mergeHistoryIntoVidVerMap(map, c.postProcessHistory, c.originalPath || "", seqRef);
+        const cIsHd = (Number(c.upscaleCount) > 0) || (Number(c.upscaleFactor) > 1) || (Number(c.interpCount) > 0) || (Number(c.interpMultiplier) > 1);
+        upsertVidVer(map, c.path, {
+          isOriginal: !cIsHd && (!c.originalPath || normVidVerPath(c.originalPath) === cPathN),
+          stage: (Number(c.upscaleCount) > 0 && Number(c.interpCount) > 0) ? "upscaled_interp" : Number(c.upscaleCount) > 0 ? "upscaled" : Number(c.interpCount) > 0 ? "interpolated" : "",
+          upscaleFactor: Number(c.upscaleFactor) || 1,
+          upscaleCount: Number(c.upscaleCount) || 0,
+          interpCount: Number(c.interpCount) || 0,
+          interpMultiplier: Number(c.interpMultiplier) || 1,
+          fps: Number(c.fps) || 0,
+          width: Number(c.width) || 0,
+          height: Number(c.height) || 0,
+        }, seqRef);
+      }
+    }
+  }
+
+  function collectVideoVersionsForClip(clip, chapter, work) {
+    const map = new Map();
+    const seqRef = { n: 0 };
+    if (!clip || typeof clip !== "object") return [];
+    const cIsHd = (Number(clip.upscaleCount) > 0) || (Number(clip.upscaleFactor) > 1) || (Number(clip.interpCount) > 0) || (Number(clip.interpMultiplier) > 1);
+    mergeHistoryIntoVidVerMap(map, clip.postProcessHistory, clip.originalPath || "", seqRef);
+    if (clip.path) {
+      upsertVidVer(map, clip.path, {
+        isOriginal: !cIsHd && (!clip.originalPath || normVidVerPath(clip.originalPath) === normVidVerPath(clip.path)),
+        stage: (Number(clip.upscaleCount) > 0 && Number(clip.interpCount) > 0) ? "upscaled_interp" : Number(clip.upscaleCount) > 0 ? "upscaled" : Number(clip.interpCount) > 0 ? "interpolated" : "raw",
+        upscaleFactor: Number(clip.upscaleFactor) || 1,
+        upscaleCount: Number(clip.upscaleCount) || 0,
+        interpCount: Number(clip.interpCount) || 0,
+        interpMultiplier: Number(clip.interpMultiplier) || 1,
+        fps: Number(clip.fps) || 0,
+        width: Number(clip.width) || 0,
+        height: Number(clip.height) || 0,
+      }, seqRef);
+    }
+    if (clip.fromShotId) {
+      let sh = chapter && Array.isArray(chapter.shots) ? chapter.shots.find((s) => s && s.id === clip.fromShotId) : null;
+      if (!sh && work) {
+        const f = findShot(work, clip.fromShotId);
+        if (f && f.shot) sh = f.shot;
+      }
+      if (sh) {
+        for (const v of collectVideoVersionsForShot(sh)) {
+          upsertVidVer(map, v.path, v, seqRef);
+        }
+      }
+    }
+    return finalizeVideoVersionList(map, clip.path || "");
+  }
+
+  function collectVideoVersionsForEntry(work, ent) {
+    if (!ent || typeof ent !== "object") return [];
+    const map = new Map();
+    const seqRef = { n: 0 };
+    if (ent.scope === "generated" && ent.shotId && work) {
+      const found = findShot(work, ent.shotId);
+      if (found && found.shot) {
+        for (const v of collectVideoVersionsForShot(found.shot, ent.takeId)) {
+          upsertVidVer(map, v.path, v, seqRef);
+        }
+      }
+    } else if (ent.asset) {
+      for (const v of collectVideoVersionsForAsset(ent.asset)) {
+        upsertVidVer(map, v.path, v, seqRef);
+      }
+    }
+    if (ent.asset && ent.asset.mediaPath && !map.size) {
+      upsertVidVer(map, ent.asset.mediaPath, { isOriginal: true }, seqRef);
+    }
+    if (work) {
+      mergeTimelineClipsIntoVidVerMap(map, work, ent.shotId || "", seqRef);
+    }
+    const curPath = (ent.asset && (assetThumbPathOf(ent.asset) || ent.asset.mediaPath)) || "";
+    return finalizeVideoVersionList(map, curPath);
+  }
+
+  function aggregateVideoPostMetaForEntry(work, ent) {
+    const base = videoPostMetaOfEntry(ent);
+    const versions = collectVideoVersionsForEntry(work, ent);
+    let upscaleCount = base.upscaleCount;
+    let upscaleFactor = base.upscaleFactor;
+    let interpCount = base.interpCount;
+    let interpMultiplier = base.interpMultiplier;
+    let fps = base.fps;
+    let width = base.width;
+    let height = base.height;
+    let originalPath = base.originalPath;
+    for (const v of versions) {
+      if (!v) continue;
+      const st = String(v.stage || "").toLowerCase();
+      const vUp = (Number(v.upscaleCount) || 0) > 0 || (Number(v.upscaleFactor) || 1) > 1 || st.includes("upscaled");
+      const vIp = (Number(v.interpCount) || 0) > 0 || (Number(v.interpMultiplier) || 1) > 1 || st.includes("interp");
+      if (vUp) {
+        upscaleCount = Math.max(upscaleCount, Number(v.upscaleCount) || 1);
+        upscaleFactor = Math.max(upscaleFactor, Number(v.upscaleFactor) > 1 ? Number(v.upscaleFactor) : 2);
+      }
+      if (vIp) {
+        interpCount = Math.max(interpCount, Number(v.interpCount) || 1);
+        interpMultiplier = Math.max(interpMultiplier, Number(v.interpMultiplier) > 1 ? Number(v.interpMultiplier) : 2);
+      }
+      if (Number(v.fps) > 0) fps = Math.max(fps, Math.round(Number(v.fps)));
+      if (!originalPath && v.isOriginal && v.path) originalPath = v.path;
+    }
+    const topHd = versions.find((v) => v && v.isLatestHd) || versions[0] || null;
+    if (topHd) {
+      if (Number(topHd.width) > 0) width = Math.round(Number(topHd.width));
+      if (Number(topHd.height) > 0) height = Math.round(Number(topHd.height));
+    }
+    const bestPath = (topHd && topHd.path) || (ent && ent.asset && (assetThumbPathOf(ent.asset) || ent.asset.mediaPath)) || "";
+    const normalized = normalizeVideoPostMeta({
+      originalPath,
+      upscaleCount,
+      upscaleFactor,
+      interpCount,
+      interpMultiplier,
+      fps,
+      width,
+      height,
+      history: base.history,
+    });
+    return Object.assign({}, normalized, {
+      bestPath,
+      versionCount: versions.length,
+    });
+  }
+
+  function formatTakeVersionLabel(tk) {
+    if (!tk || typeof tk !== "object") return "原片";
+    const stage = String(tk.stage || "").toLowerCase();
+    const pm = normalizeVideoPostMeta(tk.postProcess);
+    const hasUp = stage.includes("upscaled") || pm.upscaleCount > 0 || pm.upscaleFactor > 1;
+    const hasIp = stage.includes("interp") || pm.interpCount > 0 || pm.interpMultiplier > 1;
+    const parts = [];
+    if (hasUp) {
+      const f = pm.upscaleFactor > 1
+        ? pm.upscaleFactor
+        : (String(tk.suffix || "").includes("4x") ? 4 : 2);
+      parts.push(`超分 ${f}x`);
+    }
+    if (hasIp) {
+      parts.push(pm.fps > 0 ? `补帧 ${pm.fps}fps` : `补帧 ${pm.interpMultiplier > 1 ? pm.interpMultiplier : 2}x`);
+    }
+    if (parts.length) {
+      if (pm.fps > 0 && !hasIp) parts.push(`${pm.fps}fps`);
+      return parts.join(" · ");
+    }
+    if (stage === "alt") return "备选";
+    if (stage === "final") return "终版";
+    return "原片";
+  }
+
+  function groupShotTakesIntoFamilies(takes, selectedTakeId) {
+    const list = Array.isArray(takes) ? takes.filter((t) => t && typeof t === "object") : [];
+    const byId = new Map();
+    const byPath = new Map();
+    const isVidTake = (tk) => {
+      if (!tk) return false;
+      if (tk.kind === "video") return true;
+      return /\.(mp4|mov|webm|mkv|avi|m4v)$/i.test(String(tk.path || ""));
+    };
+    const isDerivedTake = (tk) => {
+      if (!isVidTake(tk)) return false;
+      const st = String(tk.stage || "").toLowerCase();
+      if (st.includes("upscaled") || st.includes("interp")) return true;
+      const pm = normalizeVideoPostMeta(tk.postProcess);
+      return pm.upscaleCount > 0 || pm.upscaleFactor > 1 || pm.interpCount > 0 || pm.interpMultiplier > 1;
+    };
+    list.forEach((tk) => {
+      if (tk.id) byId.set(tk.id, tk);
+      const np = normVidVerPath(tk.path);
+      if (np && !isDerivedTake(tk) && !byPath.has(np)) byPath.set(np, tk);
+    });
+    const findRootKey = (tk, idx) => {
+      if (!isVidTake(tk) || !isDerivedTake(tk)) return tk.id || `tk_idx_${idx}`;
+      // 沿 parentTakeId 向上找原始 Take
+      const seen = new Set();
+      let cur = tk;
+      while (cur && cur.parentTakeId && !seen.has(cur.id)) {
+        seen.add(cur.id);
+        const par = byId.get(cur.parentTakeId);
+        if (!par || !isVidTake(par)) break;
+        cur = par;
+        if (!isDerivedTake(cur)) return cur.id || `tk_idx_${idx}`;
+      }
+      // 退路：按 postProcess.originalPath 匹配原 Take 路径
+      const pm = normalizeVideoPostMeta(tk.postProcess);
+      const origN = normVidVerPath(pm.originalPath);
+      if (origN && byPath.has(origN)) {
+        const hit = byPath.get(origN);
+        if (hit && hit.id) return hit.id;
+      }
+      if (cur && cur.id) return cur.id;
+      return tk.id || `tk_idx_${idx}`;
+    };
+
+    const famMap = new Map();
+    const order = [];
+    list.forEach((tk, idx) => {
+      const fKey = findRootKey(tk, idx);
+      if (!famMap.has(fKey)) {
+        famMap.set(fKey, { key: fKey, items: [] });
+        order.push(fKey);
+      }
+      famMap.get(fKey).items.push({ take: tk, idx });
+    });
+
+    return order.map((fKey) => {
+      const rawItems = famMap.get(fKey).items;
+      const vidFlag = rawItems.some((x) => isVidTake(x.take));
+      const versions = rawItems.map(({ take, idx }) => {
+        const pm = normalizeVideoPostMeta(take.postProcess);
+        const derived = isDerivedTake(take);
+        return {
+          take,
+          path: String(take.path || ""),
+          label: vidFlag ? formatTakeVersionLabel(take) : (take.stage === "final" ? "终版" : take.stage === "alt" ? "备选" : "原图"),
+          isHd: derived,
+          isOriginal: !derived,
+          upscaleFactor: pm.upscaleFactor,
+          upscaleCount: pm.upscaleCount,
+          interpCount: pm.interpCount,
+          interpMultiplier: pm.interpMultiplier,
+          fps: pm.fps,
+          width: pm.width,
+          height: pm.height,
+          _idx: idx,
+        };
+      });
+      versions.sort((a, b) => {
+        if (a.isHd !== b.isHd) return a.isHd ? -1 : 1;
+        if (a.isHd && b.isHd) {
+          const sa = a.upscaleCount + a.interpCount;
+          const sb = b.upscaleCount + b.interpCount;
+          if (sa !== sb) return sb - sa;
+          if (a.upscaleFactor !== b.upscaleFactor) return b.upscaleFactor - a.upscaleFactor;
+          if (a.fps !== b.fps) return b.fps - a.fps;
+          return b._idx - a._idx;
+        }
+        return b._idx - a._idx;
+      });
+      let markedHd = false;
+      const cleanVersions = versions.map((v) => {
+        const isLatestHd = !!(v.isHd && !markedHd);
+        if (isLatestHd) markedHd = true;
+        return {
+          take: v.take,
+          path: v.path,
+          label: v.label,
+          isHd: v.isHd,
+          isLatestHd,
+          isOriginal: v.isOriginal,
+          upscaleFactor: v.upscaleFactor,
+          upscaleCount: v.upscaleCount,
+          interpCount: v.interpCount,
+          interpMultiplier: v.interpMultiplier,
+          fps: v.fps,
+          width: v.width,
+          height: v.height,
+        };
+      });
+      const selHit = selectedTakeId ? cleanVersions.find((v) => v.take.id === selectedTakeId) : null;
+      const defaultVer = (selHit && selHit.isHd)
+        ? selHit
+        : (cleanVersions.find((v) => v.isHd) || selHit || cleanVersions[0]);
+      const rootVer = cleanVersions.find((v) => v.isOriginal) || cleanVersions[cleanVersions.length - 1];
+      return {
+        key: fKey,
+        isVideo: vidFlag,
+        rootTake: rootVer ? rootVer.take : cleanVersions[0].take,
+        defaultTake: defaultVer ? defaultVer.take : cleanVersions[0].take,
+        hasSelected: !!selHit,
+        hasHd: cleanVersions.some((v) => v.isHd),
+        versions: cleanVersions,
+      };
+    });
+  }
+
+  function computeClipPostProcessMeta(clip, opKind, opts) {
+    const c = clip && typeof clip === "object" ? clip : {};
+    const o = opts && typeof opts === "object" ? opts : {};
+    const mode = opKind === "interp" ? "interp" : "upscale";
+    const outPath = String(o.outPath || o.path || c.path || "").trim();
+    const originalPath = String(c.originalPath || c.path || "").trim();
+    const history = Array.isArray(c.postProcessHistory) ? clone(c.postProcessHistory) : [];
+    const patch = {
+      path: outPath,
+      originalPath,
+    };
+    const w = Number(o.width) || 0;
+    const h = Number(o.height) || 0;
+    if (w > 0) patch.width = Math.round(w);
+    if (h > 0) patch.height = Math.round(h);
+
+    if (mode === "upscale") {
+      const stepScale = Number(o.scale) === 4 ? 4 : 2;
+      const prevFactor = Number(c.upscaleFactor) > 1 ? Number(c.upscaleFactor) : 1;
+      const nextFactor = round2(prevFactor * stepScale);
+      const nextCount = (Number(c.upscaleCount) || 0) + 1;
+      patch.upscaleFactor = nextFactor;
+      patch.upscaleCount = nextCount;
+      if (Number(c.interpCount) > 0) patch.interpCount = Math.round(Number(c.interpCount));
+      if (Number(c.fps) > 0) patch.fps = Math.round(Number(c.fps));
+      else if (Number(o.srcFps) > 0) patch.fps = Math.round(Number(o.srcFps));
+      if (Number(c.interpMultiplier) > 1) patch.interpMultiplier = round2(Number(c.interpMultiplier));
+      history.push({
+        id: uid("pp"),
+        opKind: "upscale",
+        at: nowIso(),
+        useCloud: !!o.useCloud,
+        fromPath: String(c.path || ""),
+        toPath: outPath,
+        scale: stepScale,
+        targetLongSide: Number(o.targetLongSide) || 0,
+        upscaleModel: String(o.upscaleModel || ""),
+        cumulativeUpscaleFactor: nextFactor,
+        width: w > 0 ? Math.round(w) : (Number(c.width) || 0),
+        height: h > 0 ? Math.round(h) : (Number(c.height) || 0),
+      });
+    } else {
+      const mult = Math.max(2, Math.min(4, Math.round(Number(o.multiplier) || 2)));
+      const baseFps = Number(c.fps) > 0
+        ? Number(c.fps)
+        : (Number(o.srcFps) > 0 ? Number(o.srcFps) : (Number(o.defaultFps) > 0 ? Number(o.defaultFps) : 24));
+      const probedOut = Number(o.outFps) > 0 ? Number(o.outFps) : 0;
+      const nextFps = probedOut > baseFps * 1.1 ? Math.round(probedOut) : Math.round(baseFps * mult);
+      const prevMult = Number(c.interpMultiplier) > 1 ? Number(c.interpMultiplier) : 1;
+      patch.fps = nextFps;
+      patch.interpMultiplier = round2(prevMult * mult);
+      patch.interpCount = (Number(c.interpCount) || 0) + 1;
+      if (Number(c.upscaleFactor) > 1) patch.upscaleFactor = round2(Number(c.upscaleFactor));
+      if (Number(c.upscaleCount) > 0) patch.upscaleCount = Math.round(Number(c.upscaleCount));
+      history.push({
+        id: uid("pp"),
+        opKind: "interp",
+        at: nowIso(),
+        useCloud: !!o.useCloud,
+        fromPath: String(c.path || ""),
+        toPath: outPath,
+        multiplier: mult,
+        fromFps: Math.round(baseFps),
+        toFps: nextFps,
+        width: w > 0 ? Math.round(w) : (Number(c.width) || 0),
+        height: h > 0 ? Math.round(h) : (Number(c.height) || 0),
+      });
+    }
+    patch.postProcessHistory = history;
+    return patch;
+  }
+
+  function detachClipAudioOnTimeline(timeline, clipId, opts) {
+    const o = opts && typeof opts === "object" ? opts : {};
+    const tl = normalizeTimeline(timeline);
+    const vClip = (tl.clips || []).find((c) => c && c.id === clipId);
+    if (!vClip) return { ok: false, error: "视频片段不存在" };
+    if (vClip.kind !== "video") return { ok: false, error: "仅视频片段支持分离音频" };
+    const audioPath = String(o.audioPath || "").trim();
+    if (!audioPath) return { ok: false, error: "缺少分离后的音频路径" };
+
+    const start = round3(Math.max(0, Number(vClip.timelineStartSec) || 0));
+    const dur = round3(Math.max(0.1, Number(vClip.durationSec) || 1));
+    const end = round3(start + dur);
+    const spd = normalizeSpeed(vClip.speed);
+    const srcIn = round3(Math.max(0, Number(vClip.sourceInSec) || 0));
+    const srcDur = round3(Math.max(dur * spd, Number(o.audioDurationSec) || Number(vClip.sourceDurationSec) || dur));
+    const srcOut = round3(Math.min(srcDur, Number(vClip.sourceOutSec) || (srcIn + dur * spd)));
+
+    const isFree = (trId) => !(tl.clips || []).some((c) => {
+      if (!c || c.trackId !== trId) return false;
+      const cs = Math.max(0, Number(c.timelineStartSec) || 0);
+      const ce = cs + Math.max(0.05, Number(c.durationSec) || 0);
+      return start < ce - 0.005 && end > cs + 0.005;
+    });
+
+    const audioTracks = (tl.tracks || []).filter((t) => t && t.kind === "audio" && !t.locked);
+    let targetTr = null;
+    if (o.targetTrackId) {
+      const hint = audioTracks.find((t) => t.id === o.targetTrackId);
+      if (hint && isFree(hint.id)) targetTr = hint;
+    }
+    if (!targetTr) targetTr = audioTracks.find((t) => isFree(t.id)) || null;
+
+    let createdTrack = null;
+    if (!targetTr) {
+      const addRes = applyTimelineOp(tl, { type: "add_track", kind: "audio", position: "bottom" });
+      if (!addRes || !addRes.ok || !addRes.track) return { ok: false, error: "创建新音频轨失败" };
+      Object.assign(tl, addRes.timeline);
+      createdTrack = addRes.track;
+      targetTr = addRes.track;
+    }
+
+    const addClipRes = applyTimelineOp(tl, {
+      type: "add_clip",
+      trackId: targetTr.id,
+      fromShotId: vClip.fromShotId || "",
+      kind: "audio",
+      label: String(o.audioLabel || `${vClip.label || "视频"} · 音频`),
+      path: audioPath,
+      timelineStartSec: start,
+      sourceInSec: srcIn,
+      sourceOutSec: srcOut,
+      durationSec: dur,
+      sourceDurationSec: srcDur,
+      speed: spd,
+      volume: Number.isFinite(Number(vClip.volume)) ? Number(vClip.volume) : 1,
+      muted: false,
+      allowOverlap: true,
+      detachedFromClipId: vClip.id,
+    });
+    if (!addClipRes || !addClipRes.ok || !addClipRes.clip) {
+      return { ok: false, error: (addClipRes && addClipRes.error) || "添加分离音频片段失败" };
+    }
+    const nextTl = addClipRes.timeline;
+    const updV = nextTl.clips.find((c) => c && c.id === vClip.id);
+    if (updV) {
+      updV.muted = true;
+      updV.audioDetached = true;
+      updV.detachedAudioClipId = addClipRes.clip.id;
+    }
+    return {
+      ok: true,
+      timeline: nextTl,
+      videoClip: updV || vClip,
+      audioClip: addClipRes.clip,
+      createdTrack,
+    };
+  }
+
   function applyTimelineOp(timeline, op) {
     const tl = normalizeTimeline(timeline);
     const o = op && typeof op === "object" ? op : {};
@@ -3185,41 +6129,251 @@
     const clips = tl.clips;
 
     if (type === "add_clip") {
-      const dur = Math.max(0.1, Number(o.durationSec) || 3);
+      const kind = String(o.kind || "video");
+      const targetTr = ensureTrackExists(tl, o.trackId || (kind === "audio" ? "a1" : kind === "text" ? "t1" : "v1"), kind === "image" ? "video" : kind);
+      const spd = normalizeSpeed(o.speed);
+      let srcIn = round3(Math.max(0, Number(o.sourceInSec) || 0));
+      let dur = Math.max(0.1, Number(o.durationSec) || 3);
+      const rawSrcDur = Number(o.sourceDurationSec);
+      const bounded = hasBoundedSourceMedia({ kind, path: o.path });
+      let sourceDurationSec = rawSrcDur > 0 ? round3(rawSrcDur) : round3(Math.max(dur * spd, dur));
+      let srcOut = round3(Math.max(srcIn + 0.1, Number(o.sourceOutSec) || (srcIn + dur * spd)));
+      if (bounded && rawSrcDur > 0) {
+        srcIn = round3(Math.max(0, Math.min(Math.max(0, sourceDurationSec - 0.1), srcIn)));
+        const maxDurBySrc = Math.max(0.1, (sourceDurationSec - srcIn) / spd);
+        dur = Math.min(dur, maxDurBySrc);
+        srcOut = round3(Math.min(sourceDurationSec, srcIn + dur * spd));
+      }
+      const desiredStart = Math.max(0, Number(o.timelineStartSec) || 0);
+      let startSec = 0;
+      let rippledShiftSec = 0;
+      if (o.allowOverlap) {
+        startSec = round3(desiredStart);
+      } else if (o.rippleIntoGap) {
+        const gap = findTrackGapAt(tl, targetTr.id, desiredStart, 0.05);
+        if (gap) {
+          if (dur <= gap.durationSec + 0.005) {
+            startSec = round3(Math.max(gap.startSec, Math.min(gap.endSec - dur, desiredStart)));
+          } else {
+            startSec = round3(gap.startSec);
+            rippledShiftSec = round3((gap.startSec + dur) - gap.endSec);
+            if (rippledShiftSec > 0.005) {
+              for (const existing of clips) {
+                if (existing && existing.trackId === targetTr.id && (Number(existing.timelineStartSec) || 0) >= gap.endSec - 0.01) {
+                  existing.timelineStartSec = round3(Math.max(0, Number(existing.timelineStartSec) + rippledShiftSec));
+                }
+              }
+            }
+          }
+        } else {
+          startSec = findNonOverlappingStart(tl, targetTr.id, desiredStart, dur, null);
+        }
+      } else {
+        startSec = findNonOverlappingStart(tl, targetTr.id, desiredStart, dur, null);
+      }
+      const isText = kind === "text";
+      const noteText = isText ? String(o.text ?? o.content ?? o.label ?? "") : String(o.text || "");
       const c = {
         id: o.id || uid("clip"),
-        trackId: String(o.trackId || "v1"),
+        trackId: targetTr.id,
         fromShotId: String(o.fromShotId || ""),
-        kind: String(o.kind || "video"),
-        label: String(o.label || "片段"),
-        text: String(o.text || ""),
+        kind,
+        label: isText ? "" : String(o.label || "片段"),
+        text: noteText,
         path: String(o.path || ""),
-        timelineStartSec: round3(Math.max(0, Number(o.timelineStartSec) || 0)),
-        sourceInSec: round3(Math.max(0, Number(o.sourceInSec) || 0)),
-        sourceOutSec: round3(Math.max(0.1, Number(o.sourceOutSec) || dur)),
+        timelineStartSec: startSec,
+        sourceInSec: srcIn,
+        sourceOutSec: srcOut,
         durationSec: round3(dur),
-        sourceDurationSec: round3(Math.max(dur, Number(o.sourceDurationSec) || dur)),
-        speed: Math.max(0.25, Math.min(4, Number(o.speed) || 1)),
+        sourceDurationSec,
+        speed: spd,
         volume: Number.isFinite(Number(o.volume)) ? Math.max(0, Math.min(2, Number(o.volume))) : 1,
         muted: !!o.muted,
+        showInPreview: o.showInPreview !== undefined ? !!o.showInPreview : true,
       };
+      if (Array.isArray(o.volumeKeyframes) && o.volumeKeyframes.length) {
+        c.volumeKeyframes = normalizeVolumeKeyframes(o.volumeKeyframes, c.durationSec);
+      }
+      if (o.isVocal !== undefined) c.isVocal = !!o.isVocal;
+      if (o.lyricsText !== undefined) c.lyricsText = String(o.lyricsText || "");
+      if (Array.isArray(o.lyricsCues) && o.lyricsCues.length) {
+        const vLyr = validateLyricsCues(o.lyricsCues, rawSrcDur > 0 ? rawSrcDur : undefined);
+        if (!vLyr.ok) return { ok: false, error: "lyricsCues 校验失败：" + vLyr.error, issues: vLyr.issues };
+        c.lyricsCues = vLyr.cues;
+      }
+      if (o.lyricsAligned !== undefined) c.lyricsAligned = !!o.lyricsAligned;
+      if (o.posX !== undefined && o.posX !== null && Number.isFinite(Number(o.posX))) {
+        c.posX = round2(Math.max(0, Math.min(95, Number(o.posX))));
+      }
+      if (o.posY !== undefined && o.posY !== null && Number.isFinite(Number(o.posY))) {
+        c.posY = round2(Math.max(0, Math.min(92, Number(o.posY))));
+      }
+      if (o.originalPath) c.originalPath = String(o.originalPath);
+      if (Number(o.upscaleFactor) > 1) c.upscaleFactor = round2(Number(o.upscaleFactor));
+      if (Number(o.upscaleCount) > 0) c.upscaleCount = Math.round(Number(o.upscaleCount));
+      if (Number(o.interpCount) > 0) c.interpCount = Math.round(Number(o.interpCount));
+      if (Number(o.fps) > 0) c.fps = Math.round(Number(o.fps));
+      if (Number(o.interpMultiplier) > 1) c.interpMultiplier = round2(Number(o.interpMultiplier));
+      if (Number(o.width) > 0) c.width = Math.round(Number(o.width));
+      if (Number(o.height) > 0) c.height = Math.round(Number(o.height));
+      if (Array.isArray(o.postProcessHistory) && o.postProcessHistory.length) {
+        c.postProcessHistory = clone(o.postProcessHistory);
+      }
+      if (o.audioDetached) c.audioDetached = true;
+      if (o.detachedAudioClipId) c.detachedAudioClipId = String(o.detachedAudioClipId);
+      if (o.detachedFromClipId) c.detachedFromClipId = String(o.detachedFromClipId);
       clips.push(c);
-      return { ok: true, timeline: tl, clip: c };
+      return { ok: true, timeline: tl, clip: c, rippledShiftSec };
     }
 
     if (type === "update_clip") {
       const c = clips.find((x) => x && x.id === o.clipId);
       if (!c) return { ok: false, error: "片段不存在" };
-      if (o.label !== undefined) c.label = String(o.label);
-      if (o.text !== undefined) c.text = String(o.text);
+      if (o.label !== undefined && c.kind !== "text") c.label = String(o.label);
+      if (o.text !== undefined || (c.kind === "text" && o.content !== undefined)) {
+        c.text = String(o.text !== undefined ? o.text : o.content);
+        if (c.kind === "text") c.label = "";
+      }
       if (o.path !== undefined) c.path = String(o.path);
-      if (o.volume !== undefined) c.volume = Math.max(0, Math.min(2, Number(o.volume) || 0));
+      if (o.originalPath !== undefined) {
+        if (!o.originalPath) delete c.originalPath;
+        else c.originalPath = String(o.originalPath);
+      }
+      if (o.upscaleFactor !== undefined) {
+        const uf = Number(o.upscaleFactor);
+        if (!o.upscaleFactor || !Number.isFinite(uf) || uf <= 1) delete c.upscaleFactor;
+        else c.upscaleFactor = round2(uf);
+      }
+      if (o.upscaleCount !== undefined) {
+        const uc = Number(o.upscaleCount);
+        if (!o.upscaleCount || !Number.isFinite(uc) || uc <= 0) delete c.upscaleCount;
+        else c.upscaleCount = Math.round(uc);
+      }
+      if (o.interpCount !== undefined) {
+        const ic = Number(o.interpCount);
+        if (!o.interpCount || !Number.isFinite(ic) || ic <= 0) delete c.interpCount;
+        else c.interpCount = Math.round(ic);
+      }
+      if (o.fps !== undefined) {
+        const fv = Number(o.fps);
+        if (!o.fps || !Number.isFinite(fv) || fv <= 0) delete c.fps;
+        else c.fps = Math.round(fv);
+      }
+      if (o.interpMultiplier !== undefined) {
+        const im = Number(o.interpMultiplier);
+        if (!o.interpMultiplier || !Number.isFinite(im) || im <= 1) delete c.interpMultiplier;
+        else c.interpMultiplier = round2(im);
+      }
+      if (o.width !== undefined) {
+        const wv = Number(o.width);
+        if (!o.width || !Number.isFinite(wv) || wv <= 0) delete c.width;
+        else c.width = Math.round(wv);
+      }
+      if (o.height !== undefined) {
+        const hv = Number(o.height);
+        if (!o.height || !Number.isFinite(hv) || hv <= 0) delete c.height;
+        else c.height = Math.round(hv);
+      }
+      if (o.postProcessHistory !== undefined) {
+        if (Array.isArray(o.postProcessHistory) && o.postProcessHistory.length) {
+          c.postProcessHistory = clone(o.postProcessHistory);
+        } else {
+          delete c.postProcessHistory;
+        }
+      }
+      if (o.audioDetached !== undefined) {
+        if (o.audioDetached) c.audioDetached = true;
+        else delete c.audioDetached;
+      }
+      if (o.detachedAudioClipId !== undefined) {
+        if (o.detachedAudioClipId) c.detachedAudioClipId = String(o.detachedAudioClipId);
+        else delete c.detachedAudioClipId;
+      }
+      if (o.detachedFromClipId !== undefined) {
+        if (o.detachedFromClipId) c.detachedFromClipId = String(o.detachedFromClipId);
+        else delete c.detachedFromClipId;
+      }
+      if (o.volume !== undefined) {
+        const nv = Number(o.volume);
+        c.volume = Number.isFinite(nv) ? Math.max(0, Math.min(2, nv)) : 0;
+      }
+      if (o.volumeKeyframes !== undefined) {
+        if (Array.isArray(o.volumeKeyframes) && o.volumeKeyframes.length) {
+          c.volumeKeyframes = normalizeVolumeKeyframes(o.volumeKeyframes, c.durationSec);
+        } else {
+          delete c.volumeKeyframes;
+        }
+      }
+      if (o.isVocal !== undefined) c.isVocal = !!o.isVocal;
+      if (o.lyricsText !== undefined) c.lyricsText = String(o.lyricsText || "");
+      if (o.lyricsCues !== undefined) {
+        if (Array.isArray(o.lyricsCues) && o.lyricsCues.length) {
+          const vLyr = validateLyricsCues(o.lyricsCues, Number(c.sourceDurationSec) > 0 ? Number(c.sourceDurationSec) : undefined);
+          if (!vLyr.ok) return { ok: false, error: "lyricsCues 校验失败：" + vLyr.error, issues: vLyr.issues };
+          c.lyricsCues = vLyr.cues;
+        } else {
+          delete c.lyricsCues;
+        }
+      }
+      if (o.lyricsAligned !== undefined) c.lyricsAligned = !!o.lyricsAligned;
       if (o.muted !== undefined) c.muted = !!o.muted;
+      if (o.showInPreview !== undefined) c.showInPreview = !!o.showInPreview;
+      if (o.posX !== undefined) {
+        if (o.posX === null || o.posX === "") delete c.posX;
+        else if (Number.isFinite(Number(o.posX))) c.posX = round2(Math.max(0, Math.min(95, Number(o.posX))));
+      }
+      if (o.posY !== undefined) {
+        if (o.posY === null || o.posY === "") delete c.posY;
+        else if (Number.isFinite(Number(o.posY))) c.posY = round2(Math.max(0, Math.min(92, Number(o.posY))));
+      }
+      if (o.sourceDurationSec !== undefined && Number(o.sourceDurationSec) > 0) {
+        c.sourceDurationSec = round3(Number(o.sourceDurationSec));
+        if (hasBoundedSourceMedia(c)) {
+          const spd = normalizeSpeed(c.speed);
+          const maxSrcOut = c.sourceDurationSec;
+          if ((Number(c.sourceInSec) || 0) > maxSrcOut - 0.1) c.sourceInSec = round3(Math.max(0, maxSrcOut - 0.1));
+          if ((Number(c.sourceOutSec) || 0) > maxSrcOut) c.sourceOutSec = maxSrcOut;
+          const maxDur = maxMediaDurationSec(c);
+          if ((Number(c.durationSec) || 0) > maxDur) {
+            c.durationSec = maxDur;
+            c.sourceOutSec = round3(Math.min(maxSrcOut, (Number(c.sourceInSec) || 0) + maxDur * spd));
+          }
+        }
+      }
+      if (o.durationSec !== undefined && o.speed === undefined) {
+        const st = Number(c.timelineStartSec) || 0;
+        const ed = st + Math.max(0.1, Number(c.durationSec) || 0.1);
+        const bounds = getNonOverlapBounds(tl, c.trackId, st, ed, c.id);
+        const neighborMaxDur = Number.isFinite(bounds.maxEnd) ? Math.max(0.1, bounds.maxEnd - st) : Infinity;
+        const mediaMaxDur = maxMediaDurationSec(c);
+        const maxDur = Math.min(neighborMaxDur, mediaMaxDur);
+        const nextDur = round3(Math.max(0.1, Math.min(maxDur, Number(o.durationSec) || c.durationSec)));
+        const spd = normalizeSpeed(c.speed);
+        c.durationSec = nextDur;
+        const nextSrcOut = (Number(c.sourceInSec) || 0) + nextDur * spd;
+        c.sourceOutSec = round3(hasBoundedSourceMedia(c) && Number(c.sourceDurationSec) > 0 ? Math.min(Number(c.sourceDurationSec), nextSrcOut) : nextSrcOut);
+      }
       if (o.speed !== undefined) {
-        const nextSpeed = Math.max(0.25, Math.min(4, Number(o.speed) || 1));
-        const srcSpan = Math.max(0.1, (Number(c.sourceOutSec) || c.durationSec) - (Number(c.sourceInSec) || 0));
+        const nextSpeed = normalizeSpeed(o.speed);
+        const srcIn = Number(c.sourceInSec) || 0;
+        const prevDur = Math.max(0.1, Number(c.durationSec) || 0.1);
+        let srcOut = Number(c.sourceOutSec) || (srcIn + prevDur * normalizeSpeed(c.speed));
+        if (hasBoundedSourceMedia(c) && Number(c.sourceDurationSec) > 0) {
+          srcOut = Math.min(Number(c.sourceDurationSec), srcOut);
+        }
+        const srcSpan = Math.max(0.1, srcOut - srcIn);
+        const st = Number(c.timelineStartSec) || 0;
+        const bounds = getNonOverlapBounds(tl, c.trackId, st, st + prevDur, c.id);
+        const maxDur = Number.isFinite(bounds.maxEnd) ? Math.max(0.1, bounds.maxEnd - st) : Infinity;
+        const rawDur = srcSpan / nextSpeed;
         c.speed = nextSpeed;
-        c.durationSec = round3(srcSpan / nextSpeed);
+        if (rawDur > maxDur + 0.001) {
+          c.durationSec = round3(maxDur);
+          c.sourceOutSec = round3(srcIn + c.durationSec * nextSpeed);
+        } else {
+          c.durationSec = round3(Math.max(0.1, rawDur));
+          c.sourceOutSec = round3(srcOut);
+        }
       }
       return { ok: true, timeline: tl, clip: c };
     }
@@ -3227,18 +6381,75 @@
     if (type === "move_clip") {
       const c = clips.find((x) => x && x.id === o.clipId);
       if (!c) return { ok: false, error: "片段不存在" };
-      if (o.timelineStartSec !== undefined) c.timelineStartSec = round3(Math.max(0, Number(o.timelineStartSec) || 0));
+      let targetTrackId = c.trackId;
       if (o.trackId) {
-        const targetTrack = tl.tracks.find((t) => t.id === o.trackId);
-        if (targetTrack) c.trackId = targetTrack.id;
+        const kindHint = c.kind === "audio" ? "audio" : c.kind === "text" ? "text" : "video";
+        const targetTrack = ensureTrackExists(tl, o.trackId, kindHint);
+        if (targetTrack) targetTrackId = targetTrack.id;
       }
+      const desired = o.timelineStartSec !== undefined ? Math.max(0, Number(o.timelineStartSec) || 0) : Number(c.timelineStartSec) || 0;
+      const dur = Math.max(0.1, Number(c.durationSec) || 0.1);
+      c.timelineStartSec = o.allowOverlap ? round3(desired) : findNonOverlappingStart(tl, targetTrackId, desired, dur, c.id);
+      c.trackId = targetTrackId;
       return { ok: true, timeline: tl, clip: c };
+    }
+
+    if (type === "move_clips") {
+      const idSet = normalizeExcludeSet(o.clipIds);
+      if (!idSet.size) return { ok: false, error: "缺少 clipIds" };
+      const lockedTrackIds = new Set((tl.tracks || []).filter((t) => t && t.locked).map((t) => t.id));
+      const moving = clips.filter((x) => x && idSet.has(x.id) && !lockedTrackIds.has(x.trackId));
+      if (!moving.length) return { ok: false, error: "未找到可移动的片段" };
+      const movingIdSet = new Set(moving.map((m) => m.id));
+      const rawDelta = Number(o.deltaSec) || 0;
+      const sameTrack = moving.every((m) => m.trackId === moving[0].trackId);
+      let nextTrackId = null;
+      if (o.targetTrackId && sameTrack) {
+        const targetTr = tl.tracks.find((t) => t && t.id === o.targetTrackId);
+        const srcKind = moving[0].kind === "audio" ? "audio" : moving[0].kind === "text" ? "text" : "video";
+        if (targetTr && !targetTr.locked && targetTr.kind === srcKind) {
+          nextTrackId = targetTr.id;
+        }
+      }
+      let minDelta = -Infinity;
+      let maxDelta = Infinity;
+      for (const m of moving) {
+        const st = Math.max(0, Number(m.timelineStartSec) || 0);
+        const ed = st + Math.max(0.05, Number(m.durationSec) || 0);
+        if (-st > minDelta) minDelta = -st;
+        const trId = nextTrackId || m.trackId;
+        const bounds = getNonOverlapBounds(tl, trId, st, ed, movingIdSet);
+        if (bounds.minStart - st > minDelta) minDelta = bounds.minStart - st;
+        if (Number.isFinite(bounds.maxEnd) && bounds.maxEnd - ed < maxDelta) maxDelta = bounds.maxEnd - ed;
+      }
+      // If cross-track move collided directly with stationary clips on targetTrackId, stay on original track
+      if (nextTrackId && nextTrackId !== moving[0].trackId) {
+        const blocked = moving.some((m) => {
+          const st = Math.max(0, Number(m.timelineStartSec) || 0) + rawDelta;
+          const ed = st + Math.max(0.05, Number(m.durationSec) || 0);
+          return clips.some((other) => {
+            if (!other || movingIdSet.has(other.id) || other.trackId !== nextTrackId) return false;
+            const os = Math.max(0, Number(other.timelineStartSec) || 0);
+            const oe = os + Math.max(0.05, Number(other.durationSec) || 0);
+            return st < oe - 0.005 && ed > os + 0.005;
+          });
+        });
+        if (blocked) nextTrackId = null;
+      }
+      const delta = minDelta <= maxDelta
+        ? round3(Math.max(minDelta, Math.min(maxDelta, rawDelta)))
+        : 0;
+      for (const m of moving) {
+        m.timelineStartSec = round3(Math.max(0, (Number(m.timelineStartSec) || 0) + delta));
+        if (nextTrackId) m.trackId = nextTrackId;
+      }
+      return { ok: true, timeline: tl, deltaSec: delta, movedCount: moving.length };
     }
 
     if (type === "trim_clip") {
       const c = clips.find((x) => x && x.id === o.clipId);
       if (!c) return { ok: false, error: "片段不存在" };
-      const speed = Math.max(0.25, Number(c.speed) || 1);
+      const speed = normalizeSpeed(c.speed);
       const minDur = 0.2;
       const side = o.side === "left" ? "left" : "right";
       const curStart = Number(c.timelineStartSec) || 0;
@@ -3246,20 +6457,47 @@
       const curEnd = curStart + curDur;
       const srcIn = Number(c.sourceInSec) || 0;
       const srcOut = Number(c.sourceOutSec) || srcIn + curDur * speed;
+      const bounds = getNonOverlapBounds(tl, c.trackId, curStart, curEnd, c.id);
 
       if (side === "left") {
-        const targetStart = Math.max(0, Math.min(curEnd - minDur, Number(o.toSec)));
+        const floorStart = Math.max(0, bounds.minStart);
+        const targetStart = Math.max(floorStart, Math.min(curEnd - minDur, Number(o.toSec)));
         const deltaTl = targetStart - curStart;
         const nextSrcIn = Math.max(0, srcIn + deltaTl * speed);
         const realDelta = (nextSrcIn - srcIn) / speed;
-        c.timelineStartSec = round3(curStart + realDelta);
+        const prevKfs = Array.isArray(c.volumeKeyframes) && c.volumeKeyframes.length ? c.volumeKeyframes : null;
+        const nextStart = round3(Math.max(floorStart, curStart + realDelta));
+        const shift = nextStart - curStart;
+        const vAtNewStart = prevKfs ? round2(evaluateClipVolumeAt(c, Math.max(0, shift))) : null;
+        c.timelineStartSec = nextStart;
         c.sourceInSec = round3(nextSrcIn);
         c.durationSec = round3(Math.max(minDur, (srcOut - c.sourceInSec) / speed));
+        if (prevKfs) {
+          const hadTrimmed = prevKfs.some((k) => Number(k.t) < shift - 0.01);
+          const kept = prevKfs
+            .map((k) => ({ id: k.id, t: round3(Number(k.t) - shift), v: k.v }))
+            .filter((k) => k.t > 0.01 && k.t <= c.durationSec);
+          if (hadTrimmed || !kept.length) kept.unshift({ id: uid("vkf"), t: 0, v: vAtNewStart });
+          c.volumeKeyframes = normalizeVolumeKeyframes(kept, c.durationSec);
+        }
       } else {
-        const targetEnd = Math.max(curStart + minDur, Number(o.toSec));
-        const nextDur = targetEnd - curStart;
+        const prevKfs = Array.isArray(c.volumeKeyframes) && c.volumeKeyframes.length ? c.volumeKeyframes : null;
+        const neighborCeilEnd = Number.isFinite(bounds.maxEnd) ? Math.max(curStart + minDur, bounds.maxEnd) : Infinity;
+        const mediaMaxDur = maxMediaDurationSec(c);
+        const mediaCeilEnd = Number.isFinite(mediaMaxDur) ? curStart + Math.max(0.1, mediaMaxDur) : Infinity;
+        const ceilEnd = Math.min(neighborCeilEnd, mediaCeilEnd);
+        const targetEnd = Math.min(ceilEnd, Math.max(curStart + minDur, Number(o.toSec)));
+        const nextDur = Math.max(0.1, targetEnd - curStart);
+        const vAtNewEnd = prevKfs ? round2(evaluateClipVolumeAt(c, nextDur)) : null;
         c.durationSec = round3(nextDur);
-        c.sourceOutSec = round3(srcIn + nextDur * speed);
+        const rawSrcOut = srcIn + nextDur * speed;
+        c.sourceOutSec = round3(hasBoundedSourceMedia(c) && Number(c.sourceDurationSec) > 0 ? Math.min(Number(c.sourceDurationSec), rawSrcOut) : rawSrcOut);
+        if (prevKfs) {
+          const hadTrimmed = prevKfs.some((k) => Number(k.t) > c.durationSec + 0.01);
+          const kept = prevKfs.filter((k) => Number(k.t) < c.durationSec - 0.01).map((k) => ({ id: k.id, t: k.t, v: k.v }));
+          if (hadTrimmed || !kept.length) kept.push({ id: uid("vkf"), t: c.durationSec, v: vAtNewEnd });
+          c.volumeKeyframes = normalizeVolumeKeyframes(kept, c.durationSec);
+        }
       }
       return { ok: true, timeline: tl, clip: c };
     }
@@ -3275,10 +6513,12 @@
       if (!Number.isFinite(at) || at <= st + 0.1 || at >= ed - 0.1) {
         return { ok: false, error: "分割点必须位于片段内部（距两端至少 0.1s）" };
       }
-      const speed = Math.max(0.25, Number(c.speed) || 1);
+      const speed = normalizeSpeed(c.speed);
       const leftDur = round3(at - st);
       const rightDur = round3(ed - at);
       const cutSrc = round3((Number(c.sourceInSec) || 0) + leftDur * speed);
+      const prevKfs = Array.isArray(c.volumeKeyframes) && c.volumeKeyframes.length ? c.volumeKeyframes : null;
+      const vCut = prevKfs ? round2(evaluateClipVolumeAt(c, leftDur)) : null;
       const right = Object.assign(clone(c), {
         id: uid("clip"),
         timelineStartSec: round3(at),
@@ -3288,6 +6528,18 @@
       });
       c.durationSec = leftDur;
       c.sourceOutSec = cutSrc;
+      if (prevKfs) {
+        const leftKfs = prevKfs
+          .filter((k) => Number(k.t) < leftDur - 0.01)
+          .map((k) => ({ id: k.id, t: Number(k.t), v: Number(k.v) }));
+        leftKfs.push({ id: uid("vkf"), t: leftDur, v: vCut });
+        c.volumeKeyframes = normalizeVolumeKeyframes(leftKfs, leftDur);
+        const rightKfs = [{ id: uid("vkf"), t: 0, v: vCut }];
+        prevKfs
+          .filter((k) => Number(k.t) > leftDur + 0.01)
+          .forEach((k) => rightKfs.push({ id: k.id, t: round3(Number(k.t) - leftDur), v: Number(k.v) }));
+        right.volumeKeyframes = normalizeVolumeKeyframes(rightKfs, rightDur);
+      }
       clips.splice(idx + 1, 0, right);
       return { ok: true, timeline: tl, left: c, right };
     }
@@ -3308,21 +6560,82 @@
       return { ok: true, timeline: tl, removed };
     }
 
+    if (type === "delete_clips" || type === "ripple_delete_clips") {
+      const idSet = normalizeExcludeSet(o.clipIds);
+      if (!idSet.size) return { ok: false, error: "缺少 clipIds" };
+      const removedList = clips.filter((x) => x && idSet.has(x.id));
+      if (!removedList.length) return { ok: false, error: "未找到可删除的片段" };
+      if (type === "ripple_delete_clips") {
+        const byTrack = new Map();
+        for (const r of removedList) {
+          if (!byTrack.has(r.trackId)) byTrack.set(r.trackId, []);
+          byTrack.get(r.trackId).push(r);
+        }
+        for (const [, arr] of byTrack.entries()) {
+          arr.sort((a, b) => (Number(b.timelineStartSec) || 0) - (Number(a.timelineStartSec) || 0));
+          for (const rem of arr) {
+            const i = clips.findIndex((x) => x && x.id === rem.id);
+            if (i < 0) continue;
+            clips.splice(i, 1);
+            const gap = Math.max(0, Number(rem.durationSec) || 0);
+            const rStart = Number(rem.timelineStartSec) || 0;
+            for (const c of clips) {
+              if (c.trackId === rem.trackId && (Number(c.timelineStartSec) || 0) >= rStart + gap - 0.01) {
+                c.timelineStartSec = round3(Math.max(0, Number(c.timelineStartSec) - gap));
+              }
+            }
+          }
+        }
+      } else {
+        tl.clips = clips.filter((x) => !x || !idSet.has(x.id));
+      }
+      return { ok: true, timeline: tl, removedCount: removedList.length };
+    }
+
+    if (type === "delete_gap") {
+      const trId = String(o.trackId || "");
+      const startSec = Math.max(0, Number(o.startSec) || 0);
+      const endSec = Math.max(startSec, Number(o.endSec) || 0);
+      const gapDur = round3(endSec - startSec);
+      if (!trId || gapDur <= 0.01) return { ok: false, error: "空隙无效" };
+      let shifted = 0;
+      for (const c of clips) {
+        if (c && c.trackId === trId && (Number(c.timelineStartSec) || 0) >= endSec - 0.01) {
+          c.timelineStartSec = round3(Math.max(0, Number(c.timelineStartSec) - gapDur));
+          shifted++;
+        }
+      }
+      return { ok: true, timeline: tl, gapDur, shifted };
+    }
+
     if (type === "add_track") {
       const kind = o.kind === "audio" ? "audio" : o.kind === "text" ? "text" : "video";
       const prefix = kind === "audio" ? "a" : kind === "text" ? "t" : "v";
-      const num = tl.tracks.filter((t) => t.kind === kind).length + 1;
       const tr = {
-        id: o.id || `${prefix}${num}_${Date.now().toString(36).slice(-3)}`,
+        id: o.id || `${prefix}_${Date.now().toString(36)}_${Math.floor(Math.random() * 1000).toString(36)}`,
         kind,
-        name: String(o.name || `${prefix.toUpperCase()}${num}`),
+        name: String(o.name || nextTrackName(tl.tracks, kind)),
         muted: false,
         locked: false,
         visible: true,
         volume: 1.0,
       };
-      tl.tracks.push(tr);
+      const pos = o.position === "top" || o.position === "bottom"
+        ? o.position
+        : kind === "video" ? "top" : "bottom";
+      insertTrackOrdered(tl.tracks, tr, pos);
       return { ok: true, timeline: tl, track: tr };
+    }
+
+    if (type === "delete_track") {
+      const idx = tl.tracks.findIndex((t) => t && t.id === o.trackId);
+      if (idx < 0) return { ok: false, error: "轨道不存在" };
+      const tr = tl.tracks[idx];
+      const sameCount = tl.tracks.filter((t) => t && t.kind === tr.kind).length;
+      if (sameCount <= 1) return { ok: false, error: "每种类型至少保留一条轨道" };
+      tl.tracks.splice(idx, 1);
+      tl.clips = clips.filter((c) => !c || c.trackId !== tr.id);
+      return { ok: true, timeline: tl, removedTrack: tr };
     }
 
     if (type === "update_track") {
@@ -3333,7 +6646,61 @@
       if (o.locked !== undefined) tr.locked = !!o.locked;
       if (o.visible !== undefined) tr.visible = !!o.visible;
       if (o.volume !== undefined) tr.volume = Math.max(0, Math.min(2, Number(o.volume) || 0));
+      if (o.height !== undefined) {
+        if (o.height === null || Number(o.height) <= 0) delete tr.height;
+        else {
+          const clamped = clampTrackHeightPx(tr.kind, o.height);
+          if (clamped > 0) tr.height = clamped;
+        }
+      }
+      if (o.showLyrics !== undefined) tr.showLyrics = !!o.showLyrics;
       return { ok: true, timeline: tl, track: tr };
+    }
+
+    if (type === "reorder_tracks") {
+      let targetKind = o.kind === "audio" || o.kind === "video" || o.kind === "text" ? o.kind : "";
+      if (!targetKind && o.trackId) {
+        const ref = tl.tracks.find((t) => t && t.id === o.trackId);
+        if (!ref) return { ok: false, error: "轨道不存在" };
+        targetKind = ref.kind;
+      }
+      if (!targetKind) return { ok: false, error: "缺少轨道类型 kind 或 trackId" };
+      const textGroup = tl.tracks.filter((t) => t && t.kind === "text");
+      const videoGroup = tl.tracks.filter((t) => t && t.kind === "video");
+      const audioGroup = tl.tracks.filter((t) => t && t.kind === "audio");
+      const group = targetKind === "text" ? textGroup : targetKind === "audio" ? audioGroup : videoGroup;
+      let nextGroup = group.slice();
+
+      if (Array.isArray(o.orderedIds) && o.orderedIds.length) {
+        const byId = new Map(group.map((t) => [t.id, t]));
+        const picked = [];
+        const seen = new Set();
+        for (const id of o.orderedIds) {
+          if (byId.has(id) && !seen.has(id)) {
+            picked.push(byId.get(id));
+            seen.add(id);
+          }
+        }
+        for (const t of group) {
+          if (!seen.has(t.id)) picked.push(t);
+        }
+        nextGroup = picked;
+      } else if (o.trackId && o.targetIndex !== undefined) {
+        const fromIdx = nextGroup.findIndex((t) => t.id === o.trackId);
+        if (fromIdx < 0) return { ok: false, error: "轨道不在指定类型组内" };
+        const [item] = nextGroup.splice(fromIdx, 1);
+        const toIdx = Math.max(0, Math.min(nextGroup.length, Number(o.targetIndex) || 0));
+        nextGroup.splice(toIdx, 0, item);
+      } else {
+        return { ok: false, error: "需要提供 orderedIds 或 trackId + targetIndex" };
+      }
+
+      tl.tracks = targetKind === "text"
+        ? nextGroup.concat(videoGroup, audioGroup)
+        : targetKind === "video"
+          ? textGroup.concat(nextGroup, audioGroup)
+          : textGroup.concat(videoGroup, nextGroup);
+      return { ok: true, timeline: tl, tracks: tl.tracks };
     }
 
     if (type === "set_mix") {
@@ -3811,53 +7178,651 @@
     return String(s == null ? "" : s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
   }
 
+  function toLocalFileUri(filePath) {
+    const raw = String(filePath || "").trim();
+    if (!raw) return "";
+    if (/^file:\/\//i.test(raw)) return raw;
+    if (/^[a-z]+:\/\//i.test(raw)) return raw;
+    const norm = raw.replace(/\\/g, "/");
+    if (/^[A-Za-z]:\//.test(norm)) {
+      const drive = norm.slice(0, 2);
+      const rest = norm.slice(2).split("/").map((seg) => encodeURIComponent(seg)).join("/");
+      return `file:///${drive}${rest}`;
+    }
+    if (norm.startsWith("/")) {
+      return `file://${norm.split("/").map((seg) => encodeURIComponent(seg)).join("/")}`;
+    }
+    return norm;
+  }
+
+  function resolveTimelineDims(ar) {
+    const s = String(ar || "16:9");
+    if (s === "9:16") return { width: 1080, height: 1920 };
+    if (s === "1:1") return { width: 1080, height: 1080 };
+    if (s === "21:9") return { width: 2560, height: 1080 };
+    return { width: 1920, height: 1080 };
+  }
+
+  function fmtFcpxmlSec(sec) {
+    const n = Math.max(0, Number(sec) || 0);
+    return `${n.toFixed(3)}s`;
+  }
+
+  function volToFcpxmlDb(vol, muted) {
+    if (muted) return "-96dB";
+    const v = Number(vol);
+    if (!Number.isFinite(v) || v <= 0.0005) return "-96dB";
+    if (Math.abs(v - 1) < 0.005) return "";
+    const db = Math.max(-96, Math.min(12, 20 * Math.log10(v)));
+    return `${db.toFixed(1)}dB`;
+  }
+
   function buildFcpxmlFromTimeline(timeline, title) {
     const tl = timeline || {};
     const fps = Number(tl.fps) || 24;
-    const ar = tl.aspectRatio || "16:9";
-    const width = ar === "9:16" ? 1080 : ar === "1:1" ? 1080 : 1920;
-    const height = ar === "9:16" ? 1920 : 1080;
-    const vClips = (tl.clips || []).filter((c) => c && c.trackId === "v1").sort((a, b) => a.timelineStartSec - b.timelineStartSec);
-    const totalSec = timelineDurationSec(tl);
-    const resources = vClips
-      .map((c, i) => `<asset id="r${i + 2}" name="${xmlEsc(c.label)}" start="0s" duration="${(Number(c.sourceDurationSec) || Number(c.durationSec) || 1).toFixed(3)}s" hasVideo="1" format="r1"><media-rep kind="original-media" src="${xmlEsc(c.path || ("placeholder://" + c.label))}"/></asset>`)
-      .join("\n    ");
-    const spine = vClips
-      .map((c, i) => `<asset-clip name="${xmlEsc(c.label)}" ref="r${i + 2}" offset="${(Number(c.timelineStartSec) || 0).toFixed(3)}s" start="${(Number(c.sourceInSec) || 0).toFixed(3)}s" duration="${(Number(c.durationSec) || 1).toFixed(3)}s"/>`)
-      .join("\n            ");
-    return `<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE fcpxml>\n<fcpxml version="1.10">\n  <resources>\n    <format id="r1" name="MTNodeFormat" frameDuration="1/${fps}s" width="${width}" height="${height}"/>\n    ${resources}\n  </resources>\n  <library>\n    <event name="${xmlEsc(title || "MTNode")}">\n      <project name="${xmlEsc(title || "Timeline")}">\n        <sequence format="r1" duration="${totalSec.toFixed(3)}s">\n          <spine>\n            ${spine}\n          </spine>\n        </sequence>\n      </project>\n    </event>\n  </library>\n</fcpxml>\n`;
+    const { width, height } = resolveTimelineDims(tl.aspectRatio);
+    const tracks = Array.isArray(tl.tracks) ? tl.tracks : [];
+    const clips = Array.isArray(tl.clips) ? tl.clips : [];
+    const vTracks = tracks.filter((t) => t && t.kind === "video");
+    const aTracks = tracks.filter((t) => t && t.kind === "audio");
+    const tTracks = tracks.filter((t) => t && t.kind === "text");
+    const totalSec = Math.max(0.1, timelineDurationSec(tl));
+
+    const assetIdByKey = new Map();
+    const resLines = [];
+    let nextResId = 2;
+    const ensureRes = (c, isAudio) => {
+      const p = String((c && c.path) || "").trim();
+      const key = `${isAudio ? "a" : "v"}:${p || c.id || c.label || "placeholder"}`;
+      if (assetIdByKey.has(key)) return assetIdByKey.get(key);
+      const rid = `r${nextResId++}`;
+      assetIdByKey.set(key, rid);
+      const srcUri = p ? toLocalFileUri(p) : `placeholder://${encodeURIComponent(String(c.label || c.id || "clip"))}`;
+      const srcDur = Math.max(0.1, Number(c.sourceDurationSec) || Number(c.durationSec) || 1);
+      const isImg = !isAudio && (c.kind === "image" || /\.(png|jpe?g|webp|bmp|gif|avif)$/i.test(p));
+      if (isAudio) {
+        resLines.push(`<asset id="${rid}" name="${xmlEsc(c.label || c.id)}" start="0s" duration="${fmtFcpxmlSec(srcDur)}" hasAudio="1" audioSources="1" audioChannels="2"><media-rep kind="original-media" src="${xmlEsc(srcUri)}"/></asset>`);
+      } else if (isImg) {
+        resLines.push(`<asset id="${rid}" name="${xmlEsc(c.label || c.id)}" start="0s" duration="${fmtFcpxmlSec(srcDur)}" hasVideo="1" format="r1"><media-rep kind="original-media" src="${xmlEsc(srcUri)}"/></asset>`);
+      } else {
+        resLines.push(`<asset id="${rid}" name="${xmlEsc(c.label || c.id)}" start="0s" duration="${fmtFcpxmlSec(srcDur)}" hasVideo="1" hasAudio="1" format="r1"><media-rep kind="original-media" src="${xmlEsc(srcUri)}"/></asset>`);
+      }
+      return rid;
+    };
+
+    const primaryV = vTracks[0] || { id: "v1", kind: "video" };
+    const extraV = vTracks.slice(1);
+    const v1Clips = clips
+      .filter((c) => c && c.trackId === primaryV.id)
+      .sort((a, b) => (Number(a.timelineStartSec) || 0) - (Number(b.timelineStartSec) || 0));
+
+    // Connected clips (额外视频轨 lane=+1,+2...，音频轨 lane=-1,-2...，注释 marker)
+    const connectedItems = [];
+    extraV.forEach((tr, idx) => {
+      const lane = idx + 1;
+      clips
+        .filter((c) => c && c.trackId === tr.id)
+        .sort((a, b) => (Number(a.timelineStartSec) || 0) - (Number(b.timelineStartSec) || 0))
+        .forEach((c) => {
+          const rid = ensureRes(c, false);
+          connectedItems.push({
+            start: Math.max(0, Number(c.timelineStartSec) || 0),
+            xml: `<asset-clip name="${xmlEsc(c.label || c.id)}" ref="${rid}" lane="${lane}" offset="${fmtFcpxmlSec(c.timelineStartSec)}" start="${fmtFcpxmlSec(c.sourceInSec)}" duration="${fmtFcpxmlSec(Math.max(0.05, Number(c.durationSec) || 1))}"/>`,
+          });
+        });
+    });
+    aTracks.forEach((tr, idx) => {
+      const lane = -(idx + 1);
+      const trVol = Number.isFinite(Number(tr.volume)) ? Number(tr.volume) : 1;
+      clips
+        .filter((c) => c && c.trackId === tr.id)
+        .sort((a, b) => (Number(a.timelineStartSec) || 0) - (Number(b.timelineStartSec) || 0))
+        .forEach((c) => {
+          const rid = ensureRes(c, true);
+          const effVol = (Number.isFinite(Number(c.volume)) ? Number(c.volume) : 1) * trVol;
+          const db = volToFcpxmlDb(effVol, !!(tr.muted || c.muted));
+          const volXml = db ? `<adjust-volume amount="${db}"/>` : "";
+          const role = tr.name ? ` audioRole="dialogue.${xmlEsc(tr.id)}"` : "";
+          const xml = volXml
+            ? `<asset-clip name="${xmlEsc(c.label || c.id)}" ref="${rid}" lane="${lane}" offset="${fmtFcpxmlSec(c.timelineStartSec)}" start="${fmtFcpxmlSec(c.sourceInSec)}" duration="${fmtFcpxmlSec(Math.max(0.05, Number(c.durationSec) || 1))}"${role}>${volXml}</asset-clip>`
+            : `<asset-clip name="${xmlEsc(c.label || c.id)}" ref="${rid}" lane="${lane}" offset="${fmtFcpxmlSec(c.timelineStartSec)}" start="${fmtFcpxmlSec(c.sourceInSec)}" duration="${fmtFcpxmlSec(Math.max(0.05, Number(c.durationSec) || 1))}"${role}/>`;
+          connectedItems.push({
+            start: Math.max(0, Number(c.timelineStartSec) || 0),
+            xml,
+          });
+        });
+    });
+    const noteTrackIds = new Set(tTracks.map((t) => t.id));
+    const markerClips = clips
+      .filter((c) => c && (c.kind === "text" || noteTrackIds.has(c.trackId)))
+      .sort((a, b) => (Number(a.timelineStartSec) || 0) - (Number(b.timelineStartSec) || 0));
+    const markersXml = markerClips.map((c) => {
+      const txt = String(c.text || c.label || "注释").trim();
+      const shortVal = txt.replace(/\s+/g, " ").slice(0, 60);
+      return `<marker start="${fmtFcpxmlSec(c.timelineStartSec)}" duration="${fmtFcpxmlSec(Math.max(0.05, Number(c.durationSec) || 1))}" value="${xmlEsc(shortVal)}" note="${xmlEsc(txt)}"/>`;
+    });
+
+    // 主视频轨 Spine（显式插入 gap 保证时间轴绝对对齐，并挂载 connectedItems / markers）
+    const spineParts = [];
+    let cursor = 0;
+    v1Clips.forEach((c) => {
+      const st = Math.max(0, Number(c.timelineStartSec) || 0);
+      const dur = Math.max(0.05, Number(c.durationSec) || 1);
+      if (st - cursor > 0.01) {
+        spineParts.push(`<gap name="Gap" offset="${fmtFcpxmlSec(cursor)}" start="0s" duration="${fmtFcpxmlSec(st - cursor)}"/>`);
+      }
+      const rid = ensureRes(c, false);
+      spineParts.push(`<asset-clip name="${xmlEsc(c.label || c.id)}" ref="${rid}" offset="${fmtFcpxmlSec(st)}" start="${fmtFcpxmlSec(c.sourceInSec)}" duration="${fmtFcpxmlSec(dur)}"/>`);
+      cursor = Math.max(cursor, st + dur);
+    });
+    const tailGap = totalSec - cursor;
+    if (!spineParts.length || tailGap > 0.01) {
+      const gapDur = Math.max(0.1, spineParts.length ? tailGap : totalSec);
+      const gapOffset = spineParts.length ? cursor : 0;
+      const children = connectedItems.map((x) => x.xml).concat(markersXml).join("\n              ");
+      if (children) {
+        spineParts.push(`<gap name="BaseGap" offset="${fmtFcpxmlSec(gapOffset)}" start="0s" duration="${fmtFcpxmlSec(gapDur)}">\n              ${children}\n            </gap>`);
+      } else {
+        spineParts.push(`<gap name="Gap" offset="${fmtFcpxmlSec(gapOffset)}" start="0s" duration="${fmtFcpxmlSec(gapDur)}"/>`);
+      }
+    } else if (connectedItems.length || markersXml.length) {
+      // 把附加音视频轨与 marker 挂到首个 spine 节点内，保持 FCPXML offset 对齐
+      const children = connectedItems.map((x) => x.xml).concat(markersXml).join("\n              ");
+      spineParts[0] = spineParts[0].replace(/\/>$/, `>\n              ${children}\n            </asset-clip>`);
+    }
+
+    const resources = resLines.join("\n    ");
+    const spine = spineParts.join("\n            ");
+    return `<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE fcpxml>\n<fcpxml version="1.10">\n  <resources>\n    <format id="r1" name="MTNodeFormat" frameDuration="1/${fps}s" width="${width}" height="${height}"/>\n    ${resources}\n  </resources>\n  <library>\n    <event name="${xmlEsc(title || "MTNode")}">\n      <project name="${xmlEsc(title || "Timeline")}">\n        <sequence format="r1" duration="${fmtFcpxmlSec(totalSec)}" tcStart="0s" tcFormat="NDF">\n          <spine>\n            ${spine}\n          </spine>\n        </sequence>\n      </project>\n    </event>\n  </library>\n</fcpxml>\n`;
   }
 
   function buildOtioFromTimeline(timeline, title) {
     const tl = timeline || {};
     const fps = Number(tl.fps) || 24;
-    const tracks = (tl.tracks || []).map((tr) => ({
-      OTIO_SCHEMA: "Track.1",
-      name: tr.name || tr.id,
-      kind: tr.kind === "audio" ? "Audio" : "Video",
-      children: (tl.clips || [])
-        .filter((c) => c && c.trackId === tr.id && tr.kind !== "text")
-        .sort((a, b) => a.timelineStartSec - b.timelineStartSec)
-        .map((c) => ({
-          OTIO_SCHEMA: "Clip.1",
-          name: c.label || c.id,
-          media_reference: {
-            OTIO_SCHEMA: "ExternalReference.1",
-            target_url: c.path || "",
-            available_range: {
-              OTIO_SCHEMA: "TimeRange.1",
-              start_time: { OTIO_SCHEMA: "RationalTime.1", value: 0, rate: fps },
-              duration: { OTIO_SCHEMA: "RationalTime.1", value: Math.round((Number(c.sourceDurationSec) || Number(c.durationSec) || 1) * fps), rate: fps },
+    const rawTracks = Array.isArray(tl.tracks) ? tl.tracks : [];
+    const clips = Array.isArray(tl.clips) ? tl.clips : [];
+    const noteTrackIds = new Set(rawTracks.filter((t) => t && t.kind === "text").map((t) => t.id));
+    const tracks = rawTracks
+      .filter((tr) => tr && tr.kind !== "text")
+      .map((tr) => ({
+        OTIO_SCHEMA: "Track.1",
+        name: tr.name || tr.id,
+        kind: tr.kind === "audio" ? "Audio" : "Video",
+        children: clips
+          .filter((c) => c && c.trackId === tr.id)
+          .sort((a, b) => (Number(a.timelineStartSec) || 0) - (Number(b.timelineStartSec) || 0))
+          .map((c) => ({
+            OTIO_SCHEMA: "Clip.1",
+            name: c.label || c.id,
+            media_reference: {
+              OTIO_SCHEMA: "ExternalReference.1",
+              target_url: c.path ? toLocalFileUri(c.path) : "",
+              available_range: {
+                OTIO_SCHEMA: "TimeRange.1",
+                start_time: { OTIO_SCHEMA: "RationalTime.1", value: 0, rate: fps },
+                duration: { OTIO_SCHEMA: "RationalTime.1", value: Math.round((Number(c.sourceDurationSec) || Number(c.durationSec) || 1) * fps), rate: fps },
+              },
             },
-          },
-          source_range: {
-            OTIO_SCHEMA: "TimeRange.1",
-            start_time: { OTIO_SCHEMA: "RationalTime.1", value: Math.round((Number(c.sourceInSec) || 0) * fps), rate: fps },
-            duration: { OTIO_SCHEMA: "RationalTime.1", value: Math.round((Number(c.durationSec) || 1) * fps), rate: fps },
-          },
-        })),
-    }));
-    return JSON.stringify({ OTIO_SCHEMA: "Timeline.1", name: title || "MTNode Timeline", tracks: { OTIO_SCHEMA: "Stack.1", children: tracks } }, null, 2);
+            source_range: {
+              OTIO_SCHEMA: "TimeRange.1",
+              start_time: { OTIO_SCHEMA: "RationalTime.1", value: Math.round((Number(c.sourceInSec) || 0) * fps), rate: fps },
+              duration: { OTIO_SCHEMA: "RationalTime.1", value: Math.round((Number(c.durationSec) || 1) * fps), rate: fps },
+            },
+          })),
+      }));
+    const markers = clips
+      .filter((c) => c && (c.kind === "text" || noteTrackIds.has(c.trackId)))
+      .sort((a, b) => (Number(a.timelineStartSec) || 0) - (Number(b.timelineStartSec) || 0))
+      .map((c) => ({
+        OTIO_SCHEMA: "Marker.2",
+        name: String(c.text || c.label || "注释").trim().slice(0, 60),
+        color: "CYAN",
+        comment: String(c.text || c.label || "").trim(),
+        marked_range: {
+          OTIO_SCHEMA: "TimeRange.1",
+          start_time: { OTIO_SCHEMA: "RationalTime.1", value: Math.round((Number(c.timelineStartSec) || 0) * fps), rate: fps },
+          duration: { OTIO_SCHEMA: "RationalTime.1", value: Math.max(1, Math.round((Number(c.durationSec) || 1) * fps)), rate: fps },
+        },
+      }));
+    return JSON.stringify({
+      OTIO_SCHEMA: "Timeline.1",
+      name: title || "MTNode Timeline",
+      tracks: { OTIO_SCHEMA: "Stack.1", children: tracks, markers },
+    }, null, 2);
+  }
+
+  function buildDavinciResolvePythonScript() {
+    return [
+      "#!/usr/bin/env python3",
+      "# -*- coding: utf-8 -*-",
+      '"""Auto-generated by MTNode Director: create DaVinci Resolve project and import full timeline bundle."""',
+      "import json",
+      "import os",
+      "import sys",
+      "",
+      "",
+      "def load_dvr_module():",
+      "    candidates = []",
+      '    env_api = os.environ.get("RESOLVE_SCRIPT_API", "")',
+      "    if env_api:",
+      '        candidates.append(os.path.join(env_api, "Modules"))',
+      "    if sys.platform.startswith('win'):",
+      '        candidates.append(r"C:\\ProgramData\\Blackmagic Design\\DaVinci Resolve\\Support\\Developer\\Scripting\\Modules")',
+      '    elif sys.platform == "darwin":',
+      '        candidates.append("/Library/Application Support/Blackmagic Design/DaVinci Resolve/Developer/Scripting/Modules")',
+      "    else:",
+      '        candidates.append("/opt/resolve/Developer/Scripting/Modules")',
+      '        candidates.append("/home/resolve/Developer/Scripting/Modules")',
+      "    for mod_dir in candidates:",
+      "        if os.path.isdir(mod_dir) and mod_dir not in sys.path:",
+      "            sys.path.append(mod_dir)",
+      "    import DaVinciResolveScript as dvr",
+      "    return dvr",
+      "",
+      "",
+      "def unique_project_name(pm, base_name):",
+      "    existing = set(pm.GetProjectListInCurrentFolder() or [])",
+      "    if base_name not in existing:",
+      "        return base_name",
+      "    idx = 2",
+      '    while f"{base_name}_{idx}" in existing:',
+      "        idx += 1",
+      '    return f"{base_name}_{idx}"',
+      "",
+      "",
+      "def import_bin_files(media_pool, root_folder, bin_name, paths):",
+      "    valid = [p for p in paths if p and os.path.exists(p)]",
+      "    if not valid:",
+      "        return []",
+      "    folder = media_pool.AddSubFolder(root_folder, bin_name)",
+      "    if folder:",
+      "        media_pool.SetCurrentFolder(folder)",
+      "    items = media_pool.ImportMedia(valid) or []",
+      "    return items",
+      "",
+      "",
+      "def main():",
+      '    bundle_dir = os.path.dirname(os.path.abspath(__file__))',
+      '    manifest_path = os.path.join(bundle_dir, "manifest.json")',
+      '    fcpxml_path = os.path.join(bundle_dir, "timeline.fcpxml")',
+      '    otio_path = os.path.join(bundle_dir, "timeline.otio")',
+      '    with open(manifest_path, "r", encoding="utf-8") as f:',
+      "        manifest = json.load(f)",
+      "",
+      '    base_name = manifest.get("projectName") or "MTNode_DaVinci"',
+      '    drp_path = os.path.join(bundle_dir, manifest.get("drpFileName") or f"{base_name}.drp")',
+      "",
+      "    try:",
+      "        dvr = load_dvr_module()",
+      '        resolve = dvr.scriptapp("Resolve")',
+      "    except Exception as exc:",
+      "        print(json.dumps({",
+      '            "ok": False,',
+      '            "error": f"Failed to load DaVinciResolveScript: {exc}",',
+      '            "hint": "Ensure DaVinci Resolve Studio (or Resolve with external scripting enabled) is running.",',
+      '            "fcpxmlPath": fcpxml_path,',
+      '            "otioPath": otio_path,',
+      "        }, ensure_ascii=False))",
+      "        return 2",
+      "",
+      "    if not resolve:",
+      "        print(json.dumps({",
+      '            "ok": False,',
+      '            "error": "Cannot connect to running DaVinci Resolve instance.",',
+      '            "hint": "Launch DaVinci Resolve and enable Preferences -> System -> General -> External scripting using: Local.",',
+      '            "fcpxmlPath": fcpxml_path,',
+      '            "otioPath": otio_path,',
+      "        }, ensure_ascii=False))",
+      "        return 3",
+      "",
+      "    pm = resolve.GetProjectManager()",
+      "    project_name = unique_project_name(pm, base_name)",
+      "    proj = pm.CreateProject(project_name)",
+      "    if not proj:",
+      '        print(json.dumps({"ok": False, "error": f"CreateProject failed: {project_name}"}, ensure_ascii=False))',
+      "        return 4",
+      "",
+      '    fps = manifest.get("fps") or 24',
+      '    width = manifest.get("width") or 1920',
+      '    height = manifest.get("height") or 1080',
+      '    proj.SetSetting("timelineFrameRate", str(fps))',
+      '    proj.SetSetting("timelineResolutionWidth", str(width))',
+      '    proj.SetSetting("timelineResolutionHeight", str(height))',
+      "",
+      "    media_pool = proj.GetMediaPool()",
+      "    root_folder = media_pool.GetRootFolder()",
+      '    inv = manifest.get("mediaInventory") or {}',
+      "    imported_items = []",
+      '    imported_items.extend(import_bin_files(media_pool, root_folder, "01_Video", inv.get("videos") or []))',
+      '    imported_items.extend(import_bin_files(media_pool, root_folder, "02_Audio", inv.get("audios") or []))',
+      '    imported_items.extend(import_bin_files(media_pool, root_folder, "03_Images", inv.get("images") or []))',
+      '    imported_items.extend(import_bin_files(media_pool, root_folder, "04_Original_Takes", inv.get("originalsAndTakes") or []))',
+      "    media_pool.SetCurrentFolder(root_folder)",
+      "",
+      "    # Index imported items by normalized path for fallback timeline build",
+      "    item_by_path = {}",
+      "    for it in imported_items:",
+      "        try:",
+      '            fp = (it.GetClipProperty("File Path") or "").replace("\\\\", "/").lower()',
+      "            if fp:",
+      "                item_by_path[fp] = it",
+      "        except Exception:",
+      "            pass",
+      "",
+      "    timeline = None",
+      '    tl_opts = {"timelineName": project_name, "importSourceClips": True}',
+      "    if os.path.exists(fcpxml_path):",
+      "        try:",
+      "            timeline = media_pool.ImportTimelineFromFile(fcpxml_path, tl_opts)",
+      "        except Exception:",
+      "            timeline = None",
+      "    if not timeline and os.path.exists(otio_path):",
+      "        try:",
+      "            timeline = media_pool.ImportTimelineFromFile(otio_path, tl_opts)",
+      "        except Exception:",
+      "            timeline = None",
+      "",
+      "    if not timeline:",
+      "        timeline = media_pool.CreateEmptyTimeline(project_name)",
+      "        if timeline:",
+      "            clip_infos = []",
+      '            for cl in manifest.get("clips") or []:',
+      '                if cl.get("kind") == "text":',
+      "                    continue",
+      '                cp = (cl.get("path") or "").replace("\\\\", "/").lower()',
+      "                mpi = item_by_path.get(cp)",
+      "                if not mpi:",
+      "                    continue",
+      '                src_in = float(cl.get("sourceInSec") or 0)',
+      '                dur = float(cl.get("durationSec") or 1)',
+      '                spd = float(cl.get("speed") or 1)',
+      '                st = float(cl.get("timelineStartSec") or 0)',
+      "                clip_infos.append({",
+      '                    "mediaPoolItem": mpi,',
+      '                    "startFrame": int(round(src_in * fps)),',
+      '                    "endFrame": int(round((src_in + dur * spd) * fps)),',
+      '                    "recordFrame": int(round(st * fps)),',
+      '                    "mediaType": 2 if cl.get("kind") == "audio" else 1,',
+      "                })",
+      "            if clip_infos:",
+      "                try:",
+      "                    media_pool.AppendToTimeline(clip_infos)",
+      "                except Exception:",
+      "                    pass",
+      "",
+      "    marker_count = 0",
+      "    if timeline:",
+      "        proj.SetCurrentTimeline(timeline)",
+      '        for note in manifest.get("notes") or []:',
+      '            frame_id = int(round(float(note.get("startSec") or 0) * fps))',
+      '            dur_frames = max(1, int(round(float(note.get("durationSec") or 1) * fps)))',
+      '            txt = str(note.get("text") or "").strip()',
+      "            if txt:",
+      '                if timeline.AddMarker(frame_id, "Cyan", txt[:60], txt, dur_frames):',
+      "                    marker_count += 1",
+      '        for cl in manifest.get("clips") or []:',
+      '            if cl.get("kind") == "audio" and cl.get("lyricsCues"):',
+      '                cl_start = float(cl.get("timelineStartSec") or 0)',
+      '                cl_in = float(cl.get("sourceInSec") or 0)',
+      '                spd = float(cl.get("speed") or 1) or 1',
+      '                for cue in cl.get("lyricsCues") or []:',
+      '                    c_st = float(cue.get("startSec") or 0)',
+      '                    c_ed = float(cue.get("endSec") or c_st + 0.5)',
+      '                    t_pos = cl_start + max(0.0, c_st - cl_in) / spd',
+      '                    frame_id = int(round(t_pos * fps))',
+      '                    dur_f = max(1, int(round(max(0.1, c_ed - c_st) / spd * fps)))',
+      '                    l_txt = str(cue.get("text") or "").strip()',
+      "                    if l_txt:",
+      '                        if timeline.AddMarker(frame_id, "Green", l_txt[:60], l_txt, dur_f):',
+      "                            marker_count += 1",
+      "",
+      "    pm.SaveProject()",
+      "    exported = False",
+      "    try:",
+      "        exported = bool(pm.ExportProject(project_name, drp_path, False))",
+      "    except Exception:",
+      "        exported = False",
+      "",
+      "    print(json.dumps({",
+      '        "ok": True,',
+      '        "projectName": project_name,',
+      '        "drpPath": drp_path if exported else "",',
+      '        "drpExported": exported,',
+      '        "timelineName": timeline.GetName() if timeline else "",',
+      '        "importedMediaCount": len(imported_items),',
+      '        "markerCount": marker_count,',
+      '        "davinciDir": bundle_dir,',
+      "    }, ensure_ascii=False))",
+      "    return 0",
+      "",
+      "",
+      'if __name__ == "__main__":',
+      "    sys.exit(main())",
+      "",
+    ].join("\n");
+  }
+
+  function buildDavinciImportBundleFiles({ work, chapter, workDir, projectName, davinciDir, includeAllTakes } = {}) {
+    const w = work || {};
+    const ch = chapter || {};
+    const tl = normalizeTimeline(ch.timeline, w.look);
+    const fps = Number(tl.fps) || (w.look && Number(w.look.fps)) || 24;
+    const ar = tl.aspectRatio || (w.look && w.look.aspectRatio) || "16:9";
+    const { width, height } = resolveTimelineDims(ar);
+    const rawName = String(projectName || `${w.name || "MTNode"}_${ch.title || "Chapter"}`).trim();
+    const safeProjectName = rawName.replace(/[<>:"/\\|?*\x00-\x1f]/g, "_").replace(/\s+/g, "_").slice(0, 64) || "MTNode_DaVinci";
+    const targetDir = String(davinciDir || (workDir ? `${String(workDir).replace(/[\\/]+$/, "")}/davinci/${safeProjectName}` : `davinci/${safeProjectName}`));
+    const drpFileName = `${safeProjectName}.drp`;
+
+    const uniq = (arr) => {
+      const seen = new Set();
+      const out = [];
+      for (const item of arr) {
+        const p = String(item || "").trim();
+        if (!p) continue;
+        const k = p.replace(/\\/g, "/").toLowerCase();
+        if (seen.has(k)) continue;
+        seen.add(k);
+        out.push(p);
+      }
+      return out;
+    };
+
+    const clips = Array.isArray(tl.clips) ? tl.clips : [];
+    const videos = uniq(clips.filter((c) => c && c.kind === "video" && c.path).map((c) => c.path));
+    const audios = uniq(clips.filter((c) => c && c.kind === "audio" && c.path).map((c) => c.path));
+    const images = uniq(clips.filter((c) => c && c.kind === "image" && c.path).map((c) => c.path));
+    const usedSet = new Set(videos.concat(audios, images).map((p) => p.replace(/\\/g, "/").toLowerCase()));
+
+    const extraTakes = [];
+    if (includeAllTakes !== false) {
+      for (const c of clips) {
+        if (!c) continue;
+        if (c.originalPath) extraTakes.push(c.originalPath);
+        if (Array.isArray(c.postProcessHistory)) {
+          for (const h of c.postProcessHistory) {
+            if (!h) continue;
+            if (h.fromPath) extraTakes.push(h.fromPath);
+            if (h.toPath) extraTakes.push(h.toPath);
+          }
+        }
+      }
+      for (const sh of Array.isArray(ch.shots) ? ch.shots : []) {
+        if (!sh || !Array.isArray(sh.takes)) continue;
+        for (const tk of sh.takes) {
+          if (tk && tk.path) extraTakes.push(tk.path);
+        }
+      }
+    }
+    const originalsAndTakes = uniq(extraTakes).filter((p) => !usedSet.has(p.replace(/\\/g, "/").toLowerCase()));
+
+    const notes = extractTimelineNotes(ch);
+    const totalDur = round3(timelineDurationSec(tl));
+    const title = `${w.name || "MTNode"} - ${ch.title || "Timeline"}`;
+
+    const manifest = {
+      schemaVersion: "1.0",
+      workId: w.id || "",
+      workName: w.name || "",
+      chapterId: ch.id || "",
+      chapterTitle: ch.title || "",
+      workDir: workDir || "",
+      davinciDir: targetDir,
+      projectName: safeProjectName,
+      drpFileName,
+      fps,
+      aspectRatio: ar,
+      width,
+      height,
+      durationSec: totalDur,
+      tracks: (tl.tracks || []).map((t) => ({
+        id: t.id,
+        kind: t.kind,
+        name: t.name,
+        muted: !!t.muted,
+        locked: !!t.locked,
+        visible: t.visible !== false,
+        volume: Number.isFinite(Number(t.volume)) ? Number(t.volume) : 1,
+      })),
+      clips: clips.map((c) => ({
+        id: c.id,
+        trackId: c.trackId,
+        fromShotId: c.fromShotId || "",
+        kind: c.kind,
+        label: c.label || "",
+        text: c.text || "",
+        path: c.path || "",
+        originalPath: c.originalPath || "",
+        timelineStartSec: Number(c.timelineStartSec) || 0,
+        durationSec: Number(c.durationSec) || 0,
+        sourceInSec: Number(c.sourceInSec) || 0,
+        sourceOutSec: Number(c.sourceOutSec) || 0,
+        sourceDurationSec: Number(c.sourceDurationSec) || 0,
+        speed: normalizeSpeed(c.speed),
+        volume: Number.isFinite(Number(c.volume)) ? Number(c.volume) : 1,
+        volumeKeyframes: Array.isArray(c.volumeKeyframes) ? clone(c.volumeKeyframes) : [],
+        muted: !!c.muted,
+        upscaleFactor: Number(c.upscaleFactor) || 0,
+        fps: Number(c.fps) || 0,
+        showInPreview: c.showInPreview !== false,
+        posX: c.posX,
+        posY: c.posY,
+        lyricsCues: Array.isArray(c.lyricsCues) ? clone(c.lyricsCues) : [],
+      })),
+      notes,
+      mediaInventory: {
+        videos,
+        audios,
+        images,
+        originalsAndTakes,
+      },
+    };
+
+    const files = {
+      "manifest.json": JSON.stringify(manifest, null, 2),
+      "timeline.fcpxml": buildFcpxmlFromTimeline(tl, title),
+      "timeline.otio": buildOtioFromTimeline(tl, title),
+      "subtitles.srt": buildSrtFromTimeline(tl),
+      "import_to_resolve.py": buildDavinciResolvePythonScript(),
+    };
+
+    const stats = {
+      trackCount: (tl.tracks || []).length,
+      videoTrackCount: (tl.tracks || []).filter((t) => t && t.kind === "video").length,
+      audioTrackCount: (tl.tracks || []).filter((t) => t && t.kind === "audio").length,
+      videoClipCount: clips.filter((c) => c && c.kind === "video").length,
+      audioClipCount: clips.filter((c) => c && c.kind === "audio").length,
+      imageClipCount: clips.filter((c) => c && c.kind === "image").length,
+      noteCount: clips.filter((c) => c && c.kind === "text").length,
+      originalAndTakeCount: originalsAndTakes.length,
+      totalMediaCount: videos.length + audios.length + images.length + originalsAndTakes.length,
+      durationSec: totalDur,
+      fps,
+      aspectRatio: ar,
+      width,
+      height,
+    };
+
+    return {
+      projectName: safeProjectName,
+      davinciDir: targetDir,
+      drpFileName,
+      files,
+      mediaInventory: manifest.mediaInventory,
+      stats,
+    };
+  }
+
+  function buildDavinciResolveMcpPrompt({ work, chapter, workDir, projectName, davinciDir, includeAllTakes, bundleResult } = {}) {
+    const w = work || {};
+    const ch = chapter || {};
+    const tl = normalizeTimeline(ch.timeline, w.look);
+    const fps = Number(tl.fps) || (w.look && Number(w.look.fps)) || 24;
+    const ar = tl.aspectRatio || (w.look && w.look.aspectRatio) || "16:9";
+    const totalDur = round3(timelineDurationSec(tl));
+    const safeName = String((bundleResult && bundleResult.projectName) || projectName || `${w.name || "MTNode"}_${ch.title || "Chapter"}`)
+      .trim()
+      .replace(/[<>:"/\\|?*\x00-\x1f]/g, "_")
+      .replace(/\s+/g, "_")
+      .slice(0, 64) || "MTNode_DaVinci";
+    const dir = String((bundleResult && bundleResult.davinciDir) || davinciDir || (workDir ? `${String(workDir).replace(/[\\/]+$/, "")}/davinci/${safeName}` : `<项目目录>/davinci/${safeName}`));
+    const drpPath = `${dir.replace(/[\\/]+$/, "")}/${safeName}.drp`;
+    const scriptPath = `${dir.replace(/[\\/]+$/, "")}/import_to_resolve.py`;
+    const fcpxmlPath = `${dir.replace(/[\\/]+$/, "")}/timeline.fcpxml`;
+    const otioPath = `${dir.replace(/[\\/]+$/, "")}/timeline.otio`;
+    const vCnt = (tl.clips || []).filter((c) => c && c.kind === "video").length;
+    const aCnt = (tl.clips || []).filter((c) => c && c.kind === "audio").length;
+    const nCnt = (tl.clips || []).filter((c) => c && c.kind === "text").length;
+    const alreadyExported = !!(bundleResult && bundleResult.ok);
+
+    return [
+      "# MTNode 剪辑台 → DaVinci Resolve 一键建项导入任务",
+      "",
+      "请将当前 MTNode 剪辑台中的全部轨道、素材、音频、注释标记及关联历史 Take / 原片，导入到 **新建的 DaVinci Resolve 项目** 中，并将工程文件（`.drp`）保存到该作品项目文件夹内。",
+      "",
+      "## 1. 精确标识与规格",
+      `- workId: \`${w.id || ""}\`（${w.name || ""}）`,
+      `- chapterId: \`${ch.id || ""}\`（${ch.title || ""}）`,
+      `- 作品目录: \`${workDir || "<workDir>"}\``,
+      `- 达芬奇项目名称: \`${safeName}\``,
+      `- 目标项目文件夹: \`${dir}\``,
+      `- 预计 .drp 路径: \`${drpPath}\``,
+      `- 时间轴规格: ${ar} · ${fps}fps · 总时长 ${totalDur.toFixed(2)}s · ${tl.tracks.length} 条轨道 · 视频 ${vCnt} / 音频 ${aCnt} / 注释 ${nCnt}`,
+      `- 包含历史 Take 与原片: ${includeAllTakes !== false ? "是（归入 04_Original_Takes）" : "否"}`,
+      "",
+      "## 2. 执行步骤",
+      alreadyExported
+        ? `### Step 1 — 导入包已就绪（可直接跳过或按需重新导出）\n工程包已写入 \`${dir}\`，包含 \`manifest.json\`、\`timeline.fcpxml\`、\`timeline.otio\`、\`subtitles.srt\` 与 \`import_to_resolve.py\`。`
+        : [
+            "### Step 1 — 通过 MCP 导出完整达芬奇导入包",
+            "调用 `mtnode_director`：",
+            "```json",
+            JSON.stringify({
+              action: "export_davinci_bundle",
+              workId: w.id || "",
+              chapterId: ch.id || "",
+              options: {
+                projectName: safeName,
+                includeAllTakes: includeAllTakes !== false,
+              },
+            }, null, 2),
+            "```",
+          ].join("\n"),
+      "",
+      "### Step 2 — 启动 DaVinci Resolve 并执行自动建项导入脚本",
+      "1. 检查 DaVinci Resolve 是否正在运行；若未运行且本机已安装，请先启动它并等待主界面就绪。",
+      "2. 执行以下命令自动创建新项目、按媒体池分箱（`01_Video` / `02_Audio` / `03_Images` / `04_Original_Takes`）导入所有素材、载入多轨时间轴与注释/歌词标记，并导出 `.drp` 到目标项目文件夹：",
+      "```bash",
+      `python "${scriptPath}"`,
+      "```",
+      "",
+      "### Step 3 — 若 Resolve 免费版限制外部脚本时的回退方案",
+      `- 若脚本返回无法连接或外部脚本受限，请在 DaVinci Resolve 内打开脚本控制台或将 \`import_to_resolve.py\` 放入 Resolve \`Scripts/Utility\` 目录运行；`,
+      `- 或直接在 Resolve 中新建项目 \`${safeName}\`，通过 **File → Import → Timeline** 导入 \`${fcpxmlPath}\`（备用：\`${otioPath}\`），再将 \`manifest.json\` 中的 \`mediaInventory\` 全量导入对应媒体池分箱，最后 Export Project 至 \`${drpPath}\`。`,
+      "",
+      "## 3. 完成后汇报",
+      "请汇报：新建的达芬奇项目名称、`.drp` 保存路径、导入的媒体数量与时间轴轨道/标记统计，以及任何缺失文件或告警。",
+    ].join("\n");
   }
 
   function buildJianyingDraftFromTimeline(timeline, title) {
@@ -4003,6 +7968,222 @@
       sourceDurationSec: e.durationSec,
     }));
     return buildJianyingDraftFromTimeline(tl, `${(project && project.name) || "MTNode"}_${(episode && episode.title) || "CH"}`);
+  }
+
+  /* ── 漫画分镜生图提示词与 MCP 指令生成器 ─────────────────────────────── */
+  function sketchStyleMetaOf(styleId) {
+    return SKETCH_STYLES.find((s) => s.id === styleId) || SKETCH_STYLES[0];
+  }
+
+  function buildSubShotSketchPrompt(ctx) {
+    const o = ctx && typeof ctx === "object" ? ctx : {};
+    const custom = String(o.customPrompt || "").trim();
+    if (custom) return custom;
+    const work = o.work || {};
+    const chapter = o.chapter || null;
+    const shot = o.shot || {};
+    const ss = o.subShot || {};
+    const style = sketchStyleMetaOf(o.style || (ss.sketch && ss.sketch.style) || "storyboard_bw");
+    const sz = shotSizeInfo(ss.shotSize || shot.shotSize);
+    const mv = cameraMoveInfo(ss.cameraMove || shot.cameraMove);
+    const angle = String(ss.cameraAngle || shot.cameraAngle || "平视").trim();
+    const focal = String(ss.focalLength || shot.focalLength || "50mm").trim();
+    const light = String(ss.lighting || shot.lighting || "自然柔和日光").trim();
+    const desc = String(ss.description || shot.storyDesc || ss.title || shot.title || "").trim();
+    const dlg = String(ss.dialogue || "").trim();
+    const aspect = (work.look && work.look.aspectRatio) || "16:9";
+
+    const effAssets = Array.isArray(o.effAssets)
+      ? o.effAssets
+      : (chapter ? getChapterEffectiveAssets(work, chapter) : ((work.global && work.global.assets) || []));
+    const matchedAssets = [];
+    const seen = new Set();
+    const hRe = new RegExp(ASSET_REF_RE.source, "g");
+    let hm;
+    while ((hm = hRe.exec(desc))) {
+      const a = findAssetByHandle(hm[1], effAssets, shot);
+      if (a && a.id && !seen.has(a.id)) { seen.add(a.id); matchedAssets.push(a); }
+    }
+    if (!matchedAssets.length) {
+      for (const r of Array.isArray(shot.refs) ? shot.refs : []) {
+        if (!r || !r.assetId || seen.has(r.assetId)) continue;
+        const a = effAssets.find((x) => x && x.id === r.assetId);
+        if (a) { seen.add(a.id); matchedAssets.push(a); }
+        if (matchedAssets.length >= 4) break;
+      }
+    }
+    const cleanDesc = desc.replace(/@([^\s@，。！？；：、“”‘’（）()\[\],.;:!?"'<>【】|]{1,32})/g, (full, h) => {
+      const a = findAssetByHandle(h, effAssets, shot);
+      return a ? a.name : h;
+    });
+    const refNotes = matchedAssets.slice(0, 4).map((a) => {
+      const brief = String(a.appearancePrompt || a.description || "").replace(/\s+/g, " ").trim().slice(0, 72);
+      return brief ? `${a.name}（${brief}）` : a.name;
+    }).filter(Boolean);
+
+    const parts = [
+      style.prompt,
+      `aspect ratio ${aspect}`,
+      `Single storyboard panel, ${sz.label} (${sz.en}), ${angle}, ${focal} lens, camera move ${mv.label} (${mv.en}), lighting: ${light}.`,
+    ];
+    if (cleanDesc) parts.push(`Scene action: ${cleanDesc}.`);
+    if (refNotes.length) parts.push(`Subject/setting notes: ${refNotes.join("; ")}.`);
+    if (dlg) parts.push(`Moment beats (visual mood only, do NOT draw speech bubbles or text): ${dlg.slice(0, 60)}.`);
+    return parts.join(" ");
+  }
+
+  function buildSketchPrevizMcpPrompt(ctx) {
+    const o = ctx && typeof ctx === "object" ? ctx : {};
+    const work = o.work || {};
+    const chapter = o.chapter || null;
+    const shot = o.shot || {};
+    const targetSub = o.subShot || null;
+    const style = sketchStyleMetaOf(o.style || (targetSub && targetSub.sketch && targetSub.sketch.style) || "storyboard_bw");
+    const tl = computeSubShotTimeline(shot);
+    const spans = targetSub
+      ? tl.spans.filter((sp) => sp.subShot && sp.subShot.id === targetSub.id)
+      : tl.spans;
+    const effAssets = Array.isArray(o.effAssets)
+      ? o.effAssets
+      : (chapter ? getChapterEffectiveAssets(work, chapter) : ((work.global && work.global.assets) || []));
+
+    const listLines = spans.map((sp) => {
+      const ss = sp.subShot;
+      const d = String(ss.description || "").replace(/\s+/g, " ").trim().slice(0, 120);
+      return `- 分镜 #${sp.order} \`${ss.id}\` [${sp.startSec.toFixed(2)}s–${sp.endSec.toFixed(2)}s] | ${shotSizeInfo(ss.shotSize).label} / ${cameraMoveInfo(ss.cameraMove).label} / ${ss.cameraAngle || "平视"} / ${ss.focalLength || "50mm"} / ${ss.lighting || "自然柔和日光"} | ${ss.title || ""}${d ? "：" + d : ""}`;
+    });
+
+    const sampleSub = (spans[0] && spans[0].subShot) || targetSub || {};
+    const samplePrompt = buildSubShotSketchPrompt({ work, chapter, shot, subShot: sampleSub, effAssets, style: style.id });
+
+    return [
+      `# MTNode 漫画分镜预演任务（MCP: \`mtnode_director\`）`,
+      ``,
+      `请为下方指定的分镜生成 **${style.label}** 风格的导演手绘分镜图示，并写回 MTNode 导演台。`,
+      `**严禁直接手改 project.json；所有持久化与刷新必须通过 \`mtnode_director\` 完成。**`,
+      ``,
+      `## 1. 精确标识（原样透传）`,
+      `- workId: \`${work.id || ""}\`（${work.name || ""}）`,
+      `- chapterId: \`${(chapter && chapter.id) || ""}\`（${(chapter && chapter.title) || ""}）`,
+      `- shotId: \`${shot.id || ""}\`（片段 \`${shot.code || ""}\` · ${shot.title || ""}）`,
+      `- 画风: \`${style.id}\`（${style.label}）`,
+      ``,
+      `## 2. 待制作分镜（共 ${spans.length} 张）`,
+      ...listLines,
+      ``,
+      `## 3. 执行方式（任选其一）`,
+      `### 方式 A — 直接调用 MTNode 生图引擎`,
+      "```json",
+      JSON.stringify(spans.length === 1
+        ? {
+            action: "previz_sketch_generate",
+            workId: work.id || "",
+            chapterId: (chapter && chapter.id) || "",
+            shotId: shot.id || "",
+            data: { subShotId: sampleSub.id || "", style: style.id, prompt: samplePrompt, useRefs: true },
+          }
+        : {
+            action: "previz_sketch_batch_generate",
+            workId: work.id || "",
+            chapterId: (chapter && chapter.id) || "",
+            shotId: shot.id || "",
+            data: { subShotIds: spans.map((sp) => sp.subShot.id), style: style.id, useRefs: true, skipExisting: false },
+          }, null, 2),
+      "```",
+      ``,
+      `### 方式 B — 使用 Agent 自带生图工具出图后写回`,
+      "```json",
+      JSON.stringify({
+        action: "previz_sketch_upsert",
+        workId: work.id || "",
+        chapterId: (chapter && chapter.id) || "",
+        shotId: shot.id || "",
+        data: {
+          subShotId: sampleSub.id || "",
+          importSrcPath: "<生成图片的本机绝对路径（或改传 base64）>",
+          style: style.id,
+          prompt: samplePrompt,
+          model: "<模型名>",
+        },
+      }, null, 2),
+      "```",
+      ``,
+      `## 4. 完成后刷新界面`,
+      "```json",
+      JSON.stringify({
+        action: "refresh_ui",
+        workId: work.id || "",
+        chapterId: (chapter && chapter.id) || "",
+        shotId: shot.id || "",
+        data: { tab: "chapter", chapterSubTab: "storyboard" },
+      }, null, 2),
+      "```",
+    ].join("\n");
+  }
+
+  function buildBatchPrevizMcpPrompt(ctx) {
+    const o = ctx && typeof ctx === "object" ? ctx : {};
+    const mode = o.mode === "3d" ? "3d" : "sketch";
+    const work = o.work || {};
+    const chapter = o.chapter || null;
+    const targets = Array.isArray(o.targets) ? o.targets : [];
+    const style = sketchStyleMetaOf(o.style || "storyboard_bw");
+
+    if (mode === "3d") {
+      const lines = [
+        `# MTNode 批量 3D 白模预演任务（MCP: \`mtnode_director\`）`,
+        ``,
+        `请按顺序为以下 **${targets.length} 个片段** 分别创建统一的 Sculta 3D 白模舞台、配置机位关键帧并渲染白模参考图。`,
+        `**严禁直接手改 project.json；全部操作通过 \`mtnode_director\` 完成。**`,
+        ``,
+        `- workId: \`${work.id || ""}\`（${work.name || ""}）`,
+        `- chapterId: \`${(chapter && chapter.id) || ""}\`（${(chapter && chapter.title) || ""}）`,
+        ``,
+        `## 待制作片段清单`,
+      ];
+      targets.forEach((t, i) => {
+        const sh = t.shot || t;
+        const tl = computeSubShotTimeline(sh);
+        lines.push(`${i + 1}. \`${sh.id}\` · 片段 \`${sh.code || ""}\` ${sh.title || ""}（${tl.spans.length} 镜 · ${tl.totalDurationSec}s）`);
+        tl.spans.forEach((sp) => {
+          const ss = sp.subShot;
+          lines.push(`   - #${sp.order} [${sp.startSec.toFixed(1)}–${sp.endSec.toFixed(1)}s] ${shotSizeInfo(ss.shotSize).label}/${cameraMoveInfo(ss.cameraMove).label}/${ss.focalLength || "50mm"}: ${String(ss.description || ss.title || "").replace(/\s+/g, " ").trim().slice(0, 80)}`);
+        });
+      });
+      lines.push(``);
+      lines.push(`## 执行步骤`);
+      lines.push(`1. 先调用一次 \`{ "action": "sculta_spec", "data": { "dialect": "pipe" } }\` 查询建模语法。`);
+      lines.push(`2. 对上述每个片段依次执行：\`previz_build\`（\`scope: "segment"\`）→ \`previz_update\`（配置覆盖全部分镜的 \`cameraTrack\`，切点前帧 \`ease: "step"\`）→ \`previz_render\`（\`mode: "image", style: "clay"\`）。`);
+      lines.push(`3. 全部完成后调用 \`refresh_ui\`（\`workId: "${work.id || ""}"\`, \`chapterId: "${(chapter && chapter.id) || ""}"\`, \`data: { "tab": "chapter" }\`）。`);
+      return lines.join("\n");
+    }
+
+    const totalSubs = targets.reduce((acc, t) => acc + ((t.subShots && t.subShots.length) || 0), 0);
+    const lines = [
+      `# MTNode 批量漫画分镜预演任务（MCP: \`mtnode_director\`）`,
+      ``,
+      `请按顺序为以下 **${targets.length} 个片段 / 共 ${totalSubs} 张分镜** 制作 **${style.label}**（\`${style.id}\`）风格导演手绘分镜图并写回 MTNode。`,
+      `**严禁直接手改 project.json；全部操作通过 \`mtnode_director\` 完成。**`,
+      ``,
+      `- workId: \`${work.id || ""}\`（${work.name || ""}）`,
+      `- chapterId: \`${(chapter && chapter.id) || ""}\`（${(chapter && chapter.title) || ""}）`,
+      ``,
+      `## 待制作清单`,
+    ];
+    targets.forEach((t, i) => {
+      const sh = t.shot || t;
+      const subs = Array.isArray(t.subShots) ? t.subShots : [];
+      lines.push(`${i + 1}. \`${sh.id}\` · 片段 \`${sh.code || ""}\` ${sh.title || ""}（${subs.length} 张）`);
+      subs.forEach((ss) => {
+        lines.push(`   - 分镜 #${ss.order || 1} \`${ss.id}\` ${shotSizeInfo(ss.shotSize).label}/${cameraMoveInfo(ss.cameraMove).label}/${ss.cameraAngle || "平视"}/${ss.focalLength || "50mm"}: ${String(ss.description || ss.title || "").replace(/\s+/g, " ").trim().slice(0, 90)}`);
+      });
+    });
+    lines.push(``);
+    lines.push(`## 执行方式（任选其一）`);
+    lines.push(`- 方式 A：调用 \`previz_sketch_batch_generate\`（传 \`workId\`, \`chapterId\`, \`data: { shotIds: [...], style: "${style.id}", skipExisting: true, useRefs: true }\`）。`);
+    lines.push(`- 方式 B：用 Agent 自有生图工具出图后，逐张或批量调用 \`previz_sketch_upsert\`（传 \`importSrcPath\` 或 \`base64\`，可传 \`data.items\` 一次写入多张）。`);
+    lines.push(`- 完成后调用 \`refresh_ui\`（\`workId: "${work.id || ""}"\`, \`chapterId: "${(chapter && chapter.id) || ""}"\`, \`data: { "tab": "chapter" }\`）。`);
+    return lines.join("\n");
   }
 
   function buildPrevizMcpPrompt(ctx) {
@@ -4292,6 +8473,7 @@
               shotCode: sh.code || "",
               takeId: mx.takeId || "",
               takeSuffix: mx.takeSuffix || "",
+              takeStage: mx.takeStage || "",
               isSelectedTake: !!mx.isSelectedTake,
               genSubType: mx.genSubType || "other",
               asset: {
@@ -4306,6 +8488,12 @@
                 refGallery: [],
                 audioProfile: kind === "audio" ? createDefaultAudioProfile({ role: extraAudioRole || "sfx" }) : null,
                 videoRole: kind === "video" ? "generated" : undefined,
+                videoPostMeta: kind === "video" ? normalizeVideoPostMeta(mx.postProcess || (mx.takeStage && (mx.takeStage.includes("upscaled") || mx.takeStage.includes("interp")) ? {
+                  upscaleCount: mx.takeStage.includes("upscaled") ? 1 : 0,
+                  upscaleFactor: mx.takeStage.includes("upscaled") ? 2 : 1,
+                  interpCount: mx.takeStage.includes("interp") ? 1 : 0,
+                  interpMultiplier: mx.takeStage.includes("interp") ? 2 : 1,
+                } : null)) : undefined,
                 rev: 1,
                 spec: [],
                 promptTargets: [],
@@ -4329,6 +8517,8 @@
               {
                 takeId: String(tk.id || ""),
                 takeSuffix: String(tk.suffix || "1#"),
+                takeStage: String(tk.stage || ""),
+                postProcess: tk.postProcess && typeof tk.postProcess === "object" ? tk.postProcess : null,
                 isSelectedTake: !!(tk.id && tk.id === sh.selectedTakeId),
                 genSubType: "take",
               },
@@ -4395,20 +8585,47 @@
       buckets.get(gKey).members.push(ent);
     }
 
+    const isHdEntry = (e) => {
+      if (!e || e.mediaDomain !== "video") return false;
+      const st = String(e.takeStage || "").toLowerCase();
+      if (st.includes("upscaled") || st.includes("interp")) return true;
+      const pm = videoPostMetaOfEntry(e);
+      return pm.upscaleCount > 0 || pm.upscaleFactor > 1 || pm.interpCount > 0;
+    };
+
     const genRank = (e) => {
-      if (e.isSelectedTake) return 0;
-      if (e.genSubType === "take") return 1;
-      if (e.genSubType === "start_frame") return 2;
-      if (e.genSubType === "dialogue") return 2;
-      if (e.genSubType === "previz") return 3;
-      return 4;
+      const hd = isHdEntry(e);
+      if (e.isSelectedTake && hd) return 0;
+      if (hd) return 1;
+      if (e.isSelectedTake) return 2;
+      if (e.genSubType === "take") return 3;
+      if (e.genSubType === "start_frame") return 4;
+      if (e.genSubType === "dialogue") return 4;
+      if (e.genSubType === "previz") return 5;
+      return 6;
     };
 
     return order.map((gKey) => {
       const b = buckets.get(gKey);
       const members = b.members.slice();
       if (b.isGenGroup) {
-        members.sort((a, c) => genRank(a) - genRank(c));
+        const origIdx = new Map(members.map((m, idx) => [m, idx]));
+        members.sort((a, c) => {
+          const ra = genRank(a);
+          const rc = genRank(c);
+          if (ra !== rc) return ra - rc;
+          if (ra === 1 && rc === 1) {
+            const pma = videoPostMetaOfEntry(a);
+            const pmc = videoPostMetaOfEntry(c);
+            const sa = pma.upscaleCount + pma.interpCount;
+            const sc = pmc.upscaleCount + pmc.interpCount;
+            if (sa !== sc) return sc - sa;
+            if (pma.upscaleFactor !== pmc.upscaleFactor) return pmc.upscaleFactor - pma.upscaleFactor;
+            if (pma.fps !== pmc.fps) return pmc.fps - pma.fps;
+            return (origIdx.get(c) || 0) - (origIdx.get(a) || 0);
+          }
+          return (origIdx.get(a) || 0) - (origIdx.get(c) || 0);
+        });
       } else {
         members.sort((a, c) => {
           const sa = a.scope === "global" ? 0 : 1;
@@ -4491,21 +8708,38 @@
       const tl = computeSubShotTimeline(shot);
       lines.push(`- shotId: \`${shot.id || ""}\`（片段 \`${shot.code || ""}\` · ${shot.title || ""} · ${tl.totalDurationSec}s / ${tl.spans.length} 镜）`);
       lines.push(`- targetId / category: \`${targetId}\` / \`${category}\`（画幅 ${look.aspectRatio || "16:9"} · ${look.fps || 24}fps）`);
+      let secNo = 2;
+      const plotTxt = String(shot.storyDesc || "").trim();
+      if (plotTxt) {
+        lines.push(``);
+        lines.push(`## ${secNo}. 本片段通用分镜剧情（模型无关）`);
+        lines.push(plotTxt);
+        secNo++;
+      }
       lines.push(``);
-      lines.push(`## 2. 本片段分镜拆解（请严格覆盖全部时间段与镜头语言）`);
+      lines.push(`## ${secNo}. 本片段分镜拆解（请严格覆盖全部时间段与镜头语言）`);
       tl.spans.forEach((sp) => {
         const ss = sp.subShot;
         lines.push(`- 分镜 ${sp.order} [${sp.startSec.toFixed(2)}s – ${sp.endSec.toFixed(2)}s] (${sp.durationSec}s) | ${shotSizeInfo(ss.shotSize).label} / ${cameraMoveInfo(ss.cameraMove).label} / ${ss.cameraAngle || "平视"} / ${ss.focalLength || "50mm"} / ${ss.lighting || "自然柔和日光"} | ${ss.title || ""}${ss.description ? "：" + ss.description : ""}`);
       });
+      secNo++;
       const assetById = new Map(effAssets.filter((a) => a && a.id).map((a) => [a.id, a]));
       const refs = (shot.refs || []).map((r) => assetById.get(r.assetId)).filter(Boolean);
       if (refs.length) {
+        const compSlot = compileShotPrompt(shot, work, chapter, targetId);
+        const slotByAstId = new Map();
+        (compSlot.refImageBindings || []).forEach((b) => { if (b.assetId) slotByAstId.set(b.assetId, b.tag); });
+        (compSlot.refVideoBindings || []).forEach((b) => { if (b.assetId) slotByAstId.set(b.assetId, b.tag); });
+        (compSlot.refAudioBindings || []).forEach((b) => { if (b.assetId) slotByAstId.set(b.assetId, b.tag); });
         lines.push(``);
-        lines.push(`## 3. 引用资产（请保留 @handle 标记）`);
+        lines.push(`## ${secNo}. 引用资产（请按 HappyWan 规范用 @handle 或 @图N/@视频N/@音频N 指代参考用途，严禁粘贴素材说明/本地路径）`);
         refs.forEach((a) => {
-          const brief = String(a.appearancePrompt || a.description || "").replace(/\s+/g, " ").trim().slice(0, 100);
-          lines.push(`- \`@${a.handle || a.name}\` [${a.kind}] ${a.name}${brief ? " — " + brief : ""}`);
+          const slot = slotByAstId.get(a.id);
+          lines.push(`- \`@${a.handle || a.name}\`${slot ? ` → 编译为 \`${slot}\`` : ""} [${a.kind}] ${a.name}`);
         });
+        if (/happywan|wan/i.test(targetId) || /happywan|wan/i.test(targetLabel)) {
+          lines.push(`- **HappyWan 引用规则**：图片/视频/音频按上传顺序各自独立从 1 计数（\`@图1\`、\`@视频1\`、\`@音频1\`）；明确写出每个素材对应的主体/场景/动作/音色与忽略边界；主体 + 场景 + 动作/时间轴 + 运镜 + 声音；严禁写入本机文件路径或资产元数据。`);
+        }
       }
     } else if (asset) {
       lines.push(`- assetId: \`${asset.id || ""}\`（\`@${asset.handle || asset.name}\` · ${asset.name || ""} · ${asset.kind || ""}）`);
@@ -4609,6 +8843,11 @@
     getSubShotAtTime,
     resolveSegmentPreviz,
     buildPrevizMcpPrompt,
+    SKETCH_STYLES,
+    createDefaultSubShotSketch,
+    buildSubShotSketchPrompt,
+    buildSketchPrevizMcpPrompt,
+    buildBatchPrevizMcpPrompt,
     buildTargetPromptMcpPrompt,
     SHOT_STATUSES,
     GLOBAL_DOC_CATS,
@@ -4637,6 +8876,8 @@
     canonicalBrandId,
     brandMetaOf,
     brandOfModel,
+    resolveWorkTargetVideoBrand,
+    resolveShotDesiredBrand,
     resolvePromptForBrand,
     buildShotPseudoDescDraft,
     tokenizePseudoShotDesc,
@@ -4698,6 +8939,11 @@
     createDefaultChapter,
     createStarterWork,
     createStarterProject,
+    SHOT_REVIEW_LEVELS,
+    normalizeShotReview,
+    shotReviewMetaOf,
+    applyShotReview,
+    markShotPromptModifiedForRedo,
     normalizeWork,
     findChapter,
     findShot,
@@ -4711,17 +8957,64 @@
     buildPromptTemplate,
     parsePromptSegments,
     tokenizeStructuredPrompt,
+    computeRefGallerySubKeys,
+    refGalleryItemSubKey,
+    formatAssetRefToken,
+    listAssetRefTokens,
+    resolveAssetRefItem,
+    resolveAssetImageForRef,
+    shotRefMatchKey,
+    findAssetRefByToken,
+    findNamedAssetRefSpans,
     findAssetByHandle,
     parseAssetHandles,
     resolveShotAssets,
     checkConsentForShot,
     collectRefImages,
     compileShotPrompt,
+    findUnusedShotRefs,
+    resolveShotAlignedAudio,
     normalizeTimeline,
+    clampTrackHeightPx,
+    LYRICS_CUE_SPEC,
+    validateLyricsCues,
+    normalizeLyricsCues,
+    formatLyricsCuesToSrt,
+    parseLyricsToCues,
+    projectClipLyricsToTimeline,
+    extractTimelineNotes,
     syncTimelineFromShots,
+    upsertShotVideoClipOnTimeline,
     timelineDurationSec,
     computeSnapTime,
+    normalizeVolumeKeyframes,
+    evaluateClipVolumeAt,
+    normalizeVideoPostMeta,
+    computeVideoPostMeta,
+    videoPostMetaOfEntry,
+    replaceVideoInWorkTimelines,
+    collectVideoVersionsForShot,
+    collectVideoVersionsForAsset,
+    collectVideoVersionsForClip,
+    collectVideoVersionsForEntry,
+    aggregateVideoPostMetaForEntry,
+    formatTakeVersionLabel,
+    groupShotTakesIntoFamilies,
+    computeClipPostProcessMeta,
+    detachClipAudioOnTimeline,
     applyTimelineOp,
+    SPEED_MIN,
+    SPEED_MAX,
+    SPEED_TICKS,
+    normalizeSpeed,
+    speedToTickIndex,
+    stepSpeed,
+    computeTrackGaps,
+    findTrackGapAt,
+    getNonOverlapBounds,
+    findNonOverlappingStart,
+    hasBoundedSourceMedia,
+    maxMediaDurationSec,
     parseScriptLocal,
     computeShotDiff,
     applyShotDiffOps,
@@ -4736,6 +9029,8 @@
     buildEdlFromTimeline,
     buildFcpxmlFromTimeline,
     buildOtioFromTimeline,
+    buildDavinciImportBundleFiles,
+    buildDavinciResolveMcpPrompt,
     buildJianyingDraftFromTimeline,
     buildSrt,
     buildEdl,

@@ -22,10 +22,15 @@
   /* top / bottom 由 filePeekSyncBounds() 现量顶栏与状态栏后写成内联样式 */
   top: 52px;
   bottom: 26px;
-  z-index: 1180;
-  /* 低于 toast（1200）与各对话框（1300+ / 2450），只压住画布与会话列表 */
+  z-index: 9650;
+  /* 压住画布、#overlay 与导演台/算力/批处理等业务弹窗（9200–9520），仍低于底栏播报条（9997）、全局搜索（12000+）与询问窗（12600+） */
   display: none;
   max-width: calc(100vw - 24px);
+}
+
+/* 当 #filePeek 处于打开态时，确保其内部触发的确认对话框（如放弃未保存修改）仍能压在预览窗之上 */
+body:has(#filePeek.on) .mt-dialog.open {
+  z-index: 9750;
 }
 
 .fp-host.on {
@@ -455,6 +460,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
+  overflow: hidden;
   background: var(--bg2);
 }
 
@@ -462,14 +468,25 @@
   display: flex;
   align-items: center;
   justify-content: center;
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
   max-width: 100%;
   max-height: 100%;
+  min-width: 0;
+  min-height: 0;
   padding: 10px;
 }
 
 .fp-img {
+  display: block;
+  box-sizing: border-box;
+  width: auto;
+  height: auto;
   max-width: 100%;
   max-height: 100%;
+  min-width: 0;
+  min-height: 0;
   object-fit: contain;
   border: 1px solid var(--bd2);
   border-radius: 4px;
@@ -481,10 +498,77 @@
   display: flex;
   align-items: center;
   justify-content: center;
+  box-sizing: border-box;
   width: 100%;
+  height: 100%;
   max-width: 100%;
   max-height: 100%;
+  min-width: 0;
+  min-height: 0;
   padding: 10px;
+  container-type: size;
+}
+
+.fp-vidwrap.has-ver-bar {
+  flex-direction: column;
+  gap: 8px;
+}
+
+.fp-vidwrap.has-ver-bar .fp-vidbox {
+  flex: 1 1 auto;
+  width: 100%;
+}
+
+.fp-vidwrap.has-ver-bar .fp-video {
+  max-height: 100%;
+}
+
+.fp-ver-bar {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  max-width: 100%;
+  padding: 5px 8px;
+  background: var(--panel2);
+  border: 1px solid var(--bd2);
+  border-radius: 6px;
+}
+
+.fp-ver-lbl {
+  font-size: 11px;
+  color: var(--muted);
+  margin-right: 2px;
+}
+
+.fp-ver-chip {
+  padding: 3px 9px;
+  font-size: 11px;
+  line-height: 1.3;
+  color: var(--ink);
+  background: var(--panel);
+  border: 1px solid var(--bd2);
+  border-radius: 999px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.fp-ver-chip:hover {
+  border-color: var(--cyan);
+}
+
+.fp-ver-chip.is-hd {
+  color: var(--cyan);
+  border-color: color-mix(in srgb, var(--cyan) 55%, var(--bd2));
+}
+
+.fp-ver-chip.is-active {
+  color: #fff;
+  background: color-mix(in srgb, var(--orange) 88%, #000);
+  border-color: var(--orange);
+  font-weight: 600;
 }
 
 /* 视频外面那层「只裹住画面」的定位盒：循环按钮（.mv-loop-btn，见 components.css）
@@ -495,14 +579,20 @@
   align-items: center;
   justify-content: center;
   max-width: 100%;
+  max-height: 100%;
   min-width: 0;
+  min-height: 0;
 }
 
 .fp-video {
   display: block;
+  box-sizing: border-box;
   max-width: 100%;
   max-height: 100%;
+  max-width: 100cqw;
+  max-height: 100cqh;
   min-width: 0;
+  min-height: 0;
   background: #000;
   border: 1px solid var(--bd2);
   border-radius: 4px;
@@ -526,6 +616,78 @@
 /* 波形模块缺席时的退路：原生播放器撑满同一块容器 */
 .fp-audio {
   width: 100%;
+}
+
+/* ── 图片预览提示词抽屉 ───────────────────────────────────────────────────── */
+.fp-img-prompt {
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+  margin-top: 8px;
+  border: 1px solid var(--bd2);
+  border-radius: 6px;
+  background: var(--panel);
+  overflow: hidden;
+}
+
+.fp-img-prompt[hidden] {
+  display: none !important;
+}
+
+.fp-img-prompt-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 8px;
+  background: var(--bg2);
+}
+
+.fp-img-prompt-btn {
+  border: 1px solid var(--bd);
+  background: var(--panel2);
+  color: var(--ink);
+  border-radius: 4px;
+  padding: 2px 8px;
+  font-size: 11px;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.fp-img-prompt-btn:hover {
+  border-color: var(--orange);
+  color: var(--orange);
+}
+
+.fp-img-prompt-body {
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 220px;
+  overflow-y: auto;
+  border-top: 1px solid var(--bd);
+}
+
+.fp-img-prompt-pre {
+  margin: 0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--ink);
+  white-space: pre-wrap;
+  word-break: break-word;
+  user-select: text;
+}
+
+.fp-img-prompt-neg {
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--muted);
+  white-space: pre-wrap;
+  word-break: break-word;
 }
 
 /* ── PDF 预览（页面图走主进程 pdf:render，见 app-fileview.js renderFilePeekPdf：

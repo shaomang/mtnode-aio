@@ -644,7 +644,7 @@ async function pdfVisionParse(pdfPath, parse, ctl, opts) {
       denied: true,
     };
   }
-  const budget = consent.maxPages > 0 ? consent.maxPages : PDF_VISION_MAX_PAGES;
+  const budget = consent.maxPages > 0 ? consent.maxPages : 0;
   const got = await pdfCollectPageImages(pdfPath, parse, ctl, { maxPages: budget });
   const imgs = got.list;
   if (!imgs.length) {

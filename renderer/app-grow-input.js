@@ -36,7 +36,26 @@
   const els = new Set(); /* 已挂载的输入框（idle 同步要遍历） */
   const states = new Map(); /* el → state（仅内存，随元素一起回收） */
   let idleTimer = null;
+  let focused = true; /* 默认 true：兼容无 blur 事件的测试沙箱，真实失焦由 blur 置 false */
   let ro = null; /* 共享 ResizeObserver：尺寸 / 宿主变化时重排 */
+
+  function shouldRunIdle() {
+    if (!els.size || !focused) return false;
+    if (typeof document !== "undefined" && document.visibilityState === "hidden")
+      return false;
+    return true;
+  }
+
+  function syncIdleTimer() {
+    if (shouldRunIdle()) {
+      if (!idleTimer && typeof setInterval === "function") {
+        idleTimer = setInterval(idleTick, IDLE_MS);
+      }
+    } else if (idleTimer) {
+      clearInterval(idleTimer);
+      idleTimer = null;
+    }
+  }
 
   function T(s) {
     try {
@@ -400,7 +419,7 @@
       layout(el, st);
     });
     watch(el, st);
-    if (!idleTimer) idleTimer = setInterval(idleTick, IDLE_MS);
+    syncIdleTimer();
     return st;
   }
 
@@ -431,6 +450,15 @@
   }
 
   if (typeof window.addEventListener === "function") {
+    window.addEventListener("blur", () => {
+      focused = false;
+      syncIdleTimer();
+    });
+    window.addEventListener("focus", () => {
+      focused = true;
+      idleTick();
+      syncIdleTimer();
+    });
     window.addEventListener("resize", () => {
       for (const el of Array.from(els)) {
         const st = states.get(el);
@@ -441,6 +469,17 @@
       for (const el of Array.from(els)) {
         const st = states.get(el);
         if (st && el.isConnected) layout(el, st);
+      }
+    });
+  }
+
+  if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "hidden") {
+        syncIdleTimer();
+      } else {
+        idleTick();
+        syncIdleTimer();
       }
     });
   }

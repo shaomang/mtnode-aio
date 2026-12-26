@@ -8,12 +8,12 @@
 
 会话 · 画布 · 应用 · 扩展 —— 同一个本机 Agent 内核，服务四类核心场景
 
-[![Version](https://img.shields.io/badge/version-v1.8.10-ff8f2e?style=flat-square)](changelog/v1.8.10.md)
+[![Version](https://img.shields.io/badge/version-v1.9.1-ff8f2e?style=flat-square)](changelog/v1.9.1.md)
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-38d6ff?style=flat-square)](https://www.mt-agent.com/mtnode/)
 [![License](https://img.shields.io/badge/license-MIT-8dde71?style=flat-square)](LICENSE)
 [![QQ Group](https://img.shields.io/badge/官方%20QQ%20群-971061784-a48bff?style=flat-square)](#交流与反馈)
 
-[官网与交互演示](https://www.mt-agent.com/mtnode/) · [下载 Windows 安装包（v1.8.10）](https://www.mt-agent.com/mtnode/updates/MTNodeAIO-Setup-1.8.10.exe) · [更新日志](changelog/README.md) · [使用手册](guides/manual/) · [反馈讨论](https://github.com/shaomang/mtnode-aio/issues)
+[官网与交互演示](https://www.mt-agent.com/mtnode/) · [下载 Windows 安装包（v1.9.1）](https://www.mt-agent.com/mtnode/updates/MTNodeAIO-Setup-1.9.1.exe) · [更新日志](changelog/README.md) · [使用手册](guides/manual/) · [反馈讨论](https://github.com/shaomang/mtnode-aio/issues)
 
 </div>
 
@@ -31,12 +31,12 @@
 
 | 模块 | 面向人群 | 解决的痛点与核心能力 |
 | --- | --- | --- |
-| **01 · 会话（Session）** | `dsh` / Codex 使用者 | 开箱即用的 Agent 桌面执行台。支持工作区隔离、计划卡审批、逐工具调用轨迹与文件 diff、**运行中插话 / 暂停**、**白话简报模式**、「AI 工作中」进度台、输入补全、快捷会话（`F1`）与语音播报/听写。 |
-| **02 · 画布（Canvas）** | AI 内容创造者 | 无限节点画布统一编排文本、图像、语音、音乐、视频、音频分析与脚本。支持 `@` 直接引用与悬停预览、显式批量容器与结果工作台、视频提示词 AI 增强编辑器、**仅重跑修改分支**、整节点可点击按钮型节点（应用节点 / 执行节点）、顶栏右键隐藏与「显示全部」定制、节点层封装复用、素材库与社区展示区联动，以及一句话让画布助手搭出整条流程。 |
+| **01 · 会话（Session）** | `dsh` / Codex 使用者 | 开箱即用的 Agent 桌面执行台，支持 **DeepSeek Harness 与 OpenAI Codex CLI**（API Key / 本机 CLI 登录双模式）自由切换。支持工作区隔离、计划卡审批、逐工具调用轨迹与文件 diff、**运行中插话 / 暂停**、**白话简报模式**、「AI 工作中」进度台、输入补全、快捷会话（`F1`）与语音播报/听写。 |
+| **02 · 画布（Canvas）** | AI 内容创造者 | 无限节点画布统一编排文本、图像、语音、音乐、视频、音频分析与脚本。节点四边严格落在网格内并预留极窄对称空隙，支持 `@` 直接引用与悬停预览、显式批量容器与结果工作台、视频提示词 AI 增强编辑器、**仅重跑修改分支**、整节点可点击按钮型节点（应用节点 / 执行节点）、顶栏右键隐藏与「显示全部」定制、节点层封装复用、素材库与社区展示区联动，以及一句话让画布助手搭出整条流程。 |
 | **03 · 应用（Apps）** | 有具体工具需求的人 | 无需从零搭框架，在应用开发视图中用对话让 Agent 搭建专属小工具。内置实时热更新预览、diff 改动抽屉、**声明式能力注入**（顶栏、听写、图像生成、语音合成、画布读写、Agent 调用），可弹出独立窗口运行或嵌入画布。 |
 | **04 · 扩展（Extensions）** | 想低成本聚合能力的人 | 内置插件控制台，支持硬件门槛探测与一键安装自检（如 `llama.cpp`、Strata 分层推理、Qwen Image、FLUX 3 Klein、Krea 2、MOSS Image、4K 图像超分、Breeze / MOSS-TTS、MOSS-Music、ACE Music V1 Flash、ACE-Step 1.5、YuE2、音频分轨分离、Apollo 音质修复、MuScriptor 音频转 MIDI、MiniMax H3、Remotion、数字人、Blender 等），支持阿里云百炼 / 火山方舟 / MiniMax / 腾讯云官方 CLI 一键登录与统一入口；画布流程可一键存为工具供会话直接调用；同时支持 **MCP 服务端**、**微信 / QQ 通道**与 **Paseo 手机端远程接管会话**。 |
 
-此外，工作站还提供 **专家团（多角色协作与 AI 事实库）** 与 **研究视图（笔记 · 知识图谱 · 文献库 · 演示生成）**，界面完整支持**中 / 英文双语**与 13 套主题切换（含新拟真、液态玻璃、松烟纸墨、包豪斯粗野明暗双色及奇点棱镜主题）。
+此外，工作站还**全面开放「导演台」全链路创作工作台**（作品 12 列自由看板、三大媒体素材库、三层结构化分镜与 3D 白模预演、多引擎生图/生视频、音频处理台与 6 轨轻量 NLE 剪辑台，一键渲染 MP4 并导出剪映/达芬奇/FCPXML/OTIO/EDL/SRT）及 **研究视图**（笔记 · 知识图谱 · 证据引文审计 · 对比矩阵 · 闪卡 · 幻灯片与演示视频生成）。原「专家团」默认隐藏（暂不再维护，可右键顶栏「显示全部」重新启用）。界面完整支持**中 / 英文双语**与 13 套主题切换（含新拟真、液态玻璃、松烟纸墨、包豪斯粗野明暗双色及奇点棱镜主题），并内置后台窗口空闲节能控制。
 
 ---
 
@@ -45,7 +45,7 @@
 ### Windows 安装包（推荐）
 
 1. 前往 [官方下载页](https://www.mt-agent.com/mtnode/) 或直接下载最新版安装程序：
-   - **[MTNodeAIO-Setup-1.8.10.exe](https://www.mt-agent.com/mtnode/updates/MTNodeAIO-Setup-1.8.10.exe)**（Windows 10 / 11 · x64）
+   - **[MTNodeAIO-Setup-1.9.1.exe](https://www.mt-agent.com/mtnode/updates/MTNodeAIO-Setup-1.9.1.exe)**（Windows 10 / 11 · x64）
 2. 双击安装后直接启动，无需手动配置运行环境。
 3. 首次启动后进入 **设置 → 服务商与 API** 填入 API Key（仅保存在本机）即可开始使用。
 
@@ -75,7 +75,7 @@ npm test
 - **可控的 Agent 会话体验**：开跑前用一排开关对齐工作区、模型/思考强度、技能与工具权限；复杂任务先出计划再动手；执行中随时插话纠偏，并可在「原始 / 简报」视图间切换阅读进度。
 - **多模态创作流水线**：在同一张画布里串联文生文、图像生成与局部重绘（接入可灵 AI / 即梦 AI / Vidu / LibTV / RunningHub 等远程平台图像模型及本地 FLUX 3 Klein / Qwen Image / Krea 2 / MOSS Image）、4K 图像超分、语音合成/识别与云端语音生成（豆包语音 / 阿里云百炼 / MiniMax 海螺 / 腾讯云 / 科大讯飞 / 阶跃星辰及自定义语音 API）、音乐生成与原生本地音频处理（含本地 ACE Music V1 Flash / ACE-Step 1.5 / YuE2 / MOSS-Music、6 轨音频分轨分离、Apollo 音质修复、MuScriptor 音频转 MIDI，以及 Suno 官方远程创作，支持定向代理与先试听再采纳）、视频生成（含本地 MiniMax H3 无限流 V2 社区工作流，以及云端千问 HappyWan / 可灵 AI / 即梦 AI / Vidu / LibTV / RunningHub / MAGI-2）、显式批量容器与结果工作台；跑通后导出 `.mtnodes` 文件即可无损分享或上架创意工坊与顶部社区展示区。
 - **去中心化算力共享（算力中心）**：支持 MiniMax H3、Qwen Image 2.1、FLUX 3 Klein、Krea 2、MOSS Image、4K 图像超分、Breeze TTS 2、YuE2、InfiniteTalk、SoulX、MOSS-Music、视频超分与视频补帧全量 **13 款**本地模型端到端加密共享与远程执行。低显存电脑一键点亮节点「☁ 云」开关即可无限并发委托给自有台式机或社区闲置显卡；提供方支持多规则白名单定价、H3 `1080p` 与工作流逐项授权、自动释放显存、底栏收支统计与左下角云图标呼吸灯状态提示（提供方提示框支持最小化），NAT 打洞失败自动降级中转按往来流量计费（`0.5` 鲸圆币 / `10 MB`），详见 [`guides/manual/compute-sharing.md`](guides/manual/compute-sharing.md) 与 [`docs/compute-sharing/`](docs/compute-sharing/README.md)。
-- **对外开放 MCP 服务端**：支持 HTTP / stdio 接入，对外暴露 **19 个 MCP 工具**（涵盖画布读写、节点执行、多模态生成、应用控制、会话驱动、素材与事实库操作等），可让 Claude Code、Cursor 或自研 Agent 直接操控本机 MTNode。详见 [`guides/manual/mcp-server.md`](guides/manual/mcp-server.md) 与 [`guides/mcp-tools.md`](guides/mcp-tools.md)。
+- **对外开放 MCP 服务端**：支持 HTTP / stdio 接入，对外暴露 **21 个 MCP 工具**（涵盖画布读写、节点执行、多模态生成、**导演台全链路托管**、**研究工作台托管**、应用控制、会话驱动、素材与事实库操作等），可让 Claude Code、Cursor 或自研 Agent 直接操控本机 MTNode。详见 [`guides/manual/mcp-server.md`](guides/manual/mcp-server.md) 与 [`guides/mcp-tools.md`](guides/mcp-tools.md)。
 - **手机端远程接管（Paseo）**：配对后可在手机端查看并接管本机 Agent 会话，出门在外也能插话、审批与继续推进长任务。详见 [`guides/manual/paseo-bridge.md`](guides/manual/paseo-bridge.md)。
 
 ---
@@ -104,9 +104,9 @@ npm test
 
 ## 更新日志
 
-最新版本：**v1.8.10（2026-12-24）** —— 新增 7 套主题、云端语音生成与原生本地音乐/音频引擎家族，重构按钮型节点并支持顶栏右键定制。
+最新版本：**v1.9.1（2026-12-27）** —— 全面开放导演台全链路创作工作台，接入 OpenAI Codex CLI，升级研究学术能力并优化画布网格对齐与官网体验。
 
-- 完整版本索引见 [`changelog/README.md`](changelog/README.md)（已收录 78 个正式版本记录）
+- 完整版本索引见 [`changelog/README.md`](changelog/README.md)（已收录 79 个正式版本记录）
 - 也可在 [官网更新日志页](https://www.mt-agent.com/mtnode/#changelog) 按分类筛选或搜索历史改动
 
 ---

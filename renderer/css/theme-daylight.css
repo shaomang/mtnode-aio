@@ -972,8 +972,10 @@ body.ef-skin.theme-light .wf-node textarea.n-text {
 /* 镜面输入框恒定透明：由下层 .n-prompt-hl / .js-edit-hl 绘制高亮文字，仅插入符走 --ink */
 body.ef-skin.theme-light .wf-node textarea.n-text-layered,
 body.ef-skin.theme-light .wf-node textarea.js-edit-input,
+body.ef-skin.theme-light textarea.dr-pe-ta,
 body.ef-skin.theme-light .wf-node textarea.n-text-layered:focus,
-body.ef-skin.theme-light .wf-node textarea.js-edit-input:focus {
+body.ef-skin.theme-light .wf-node textarea.js-edit-input:focus,
+body.ef-skin.theme-light textarea.dr-pe-ta:focus {
   background-color: transparent;
   color: transparent;
   -webkit-text-fill-color: transparent;

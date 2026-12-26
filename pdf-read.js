@@ -188,40 +188,163 @@ function pdfErrorOf(err) {
 }
 
 /* ── 文本层 → Markdown ───────────────────────────────────────────────────── */
-/** 一页 textContent 的条目 → 重建行，返回行对象 [{ text, y }]。
-    换行判据用「x 回退」（下一个字串跳回左边 = 新的一行）而不是 y 跳变：数学论文的
-    上下标、分式分数线会让相邻条目的 y 抖动，按 y 切会把一个公式拆成一行一个符号。
-    x 回退 + 字距补空格能保住正文段落，同时让公式尽量待在同一行。
-    y 是这一行第一个条目的基线（PDF 用户空间，向上为正）：同页的位图要按 y 插到
-    「它上下相邻的两行」之间，所以行必须带着 y 一起返回，不能拼成一整串丢掉位置。 */
-function pageItemsToText(items) {
-  const lines = [];
+/** 一页 textContent 的条目 → 重建行，返回行对象 [{ text, y, x0, x1, h }]。
+    支持学术双栏自动检测与重排（顶通栏 → 左栏自上而下 → 右栏自上而下 → 底通栏），
+    以及英文行尾断词连字符还原（algo-\nrithm → algorithm）。 */
+function mergeLineRuns(runs) {
   let line = "";
   let lineY = null;
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let maxH = 0;
   let lastEndX = null;
-  const flush = () => {
-    const s = line.replace(/[ \t]+$/g, "");
-    if (s.trim()) lines.push({ text: s, y: lineY });
-    line = "";
-    lineY = null;
-    lastEndX = null;
-  };
-  for (const it of items) {
-    if (!it || typeof it.str !== "string") continue;
+  for (const it of runs) {
     const tr = Array.isArray(it.transform) ? it.transform : null;
     const x = tr ? Number(tr[4]) : null;
     const y = tr ? Number(tr[5]) : null;
     const h = Math.abs(it.height || (tr && tr[3]) || 10) || 10;
-    if (line && x != null && lastEndX != null) {
-      if (x < lastEndX - h * 0.5) flush();
-      else if (x - lastEndX > h * 0.22 && !/\s$/.test(line)) line += " ";
+    const w = Number(it.width) || 0;
+    if (line && x != null && lastEndX != null && x - lastEndX > h * 0.22 && !/\s$/.test(line)) {
+      line += " ";
     }
     if (lineY == null && Number.isFinite(y)) lineY = y;
+    if (x != null) {
+      if (x < minX) minX = x;
+      if (x + w > maxX) maxX = x + w;
+      lastEndX = x + w;
+    }
+    if (h > maxH) maxH = h;
     line += it.str;
+  }
+  const text = line.replace(/[ \t]+$/g, "");
+  if (!text.trim()) return null;
+  return {
+    text,
+    y: lineY,
+    x0: Number.isFinite(minX) ? minX : 0,
+    x1: Number.isFinite(maxX) ? maxX : 0,
+    h: maxH || 10,
+  };
+}
+function groupRunsIntoLines(items) {
+  const valid = (items || []).filter((it) => it && typeof it.str === "string" && it.str.length > 0);
+  if (!valid.length) return [];
+  const rawLines = [];
+  let cur = [];
+  let lastEndX = null;
+  let lastY = null;
+  const flush = () => {
+    if (!cur.length) return;
+    const ln = mergeLineRuns(cur);
+    if (ln) rawLines.push(ln);
+    cur = [];
+    lastEndX = null;
+    lastY = null;
+  };
+  for (const it of valid) {
+    const tr = Array.isArray(it.transform) ? it.transform : null;
+    const x = tr ? Number(tr[4]) : null;
+    const y = tr ? Number(tr[5]) : null;
+    const h = Math.abs(it.height || (tr && tr[3]) || 10) || 10;
+    if (cur.length && x != null && lastEndX != null) {
+      /* y 大幅变化（跨栏 / 跨段）或 x 显著回退 = 新行 */
+      const yJump = y != null && lastY != null && Math.abs(y - lastY) > h * 0.65;
+      if (x < lastEndX - h * 0.5 || yJump) flush();
+    }
+    cur.push(it);
     if (x != null) lastEndX = x + (Number(it.width) || 0);
+    if (y != null) lastY = y;
   }
   flush();
-  return lines;
+  return rawLines;
+}
+function reorderTwoColumns(lines, pageWidth) {
+  const pw = Number(pageWidth) || 0;
+  if (pw <= 100 || lines.length < 10) return lines;
+  const mid = pw * 0.5;
+  const left = [];
+  const right = [];
+  const wide = [];
+  for (const ln of lines) {
+    const w = ln.x1 - ln.x0;
+    /* 跨越页面中线且宽度显著的行视作通栏（标题 / 摘要 / 宽表 / 页眉页脚） */
+    if (w > pw * 0.56 || (ln.x0 < mid - pw * 0.08 && ln.x1 > mid + pw * 0.08)) wide.push(ln);
+    else if (ln.x1 <= mid + pw * 0.05) left.push(ln);
+    else if (ln.x0 >= mid - pw * 0.05) right.push(ln);
+    else wide.push(ln);
+  }
+  if (left.length < 4 || right.length < 4) return lines;
+  /* 判断左右栏在竖向上是否真有重叠（否则本来就是单栏） */
+  const lYs = left.map((l) => l.y).filter(Number.isFinite);
+  const rYs = right.map((l) => l.y).filter(Number.isFinite);
+  if (!lYs.length || !rYs.length) return lines;
+  const lMin = Math.min(...lYs), lMax = Math.max(...lYs);
+  const rMin = Math.min(...rYs), rMax = Math.max(...rYs);
+  const overlap = Math.min(lMax, rMax) - Math.max(lMin, rMin);
+  if (overlap < 40) return lines;
+  const colTop = Math.max(lMax, rMax) + 6;
+  const colBot = Math.min(lMin, rMin) - 6;
+  const topWide = wide.filter((l) => l.y != null && l.y > colTop).sort((a, b) => b.y - a.y);
+  const midWide = wide.filter((l) => l.y == null || (l.y <= colTop && l.y >= colBot)).sort((a, b) => (b.y || 0) - (a.y || 0));
+  const botWide = wide.filter((l) => l.y != null && l.y < colBot).sort((a, b) => b.y - a.y);
+  left.sort((a, b) => (b.y || 0) - (a.y || 0));
+  right.sort((a, b) => (b.y || 0) - (a.y || 0));
+  return topWide.concat(left, right, midWide, botWide);
+}
+function joinHyphenatedLines(lines) {
+  const out = [];
+  for (let i = 0; i < lines.length; i++) {
+    const cur = Object.assign({}, lines[i]);
+    if (
+      i + 1 < lines.length &&
+      /[A-Za-z]{2}-$/.test(cur.text) &&
+      /^[a-z]{2,}/.test(lines[i + 1].text)
+    ) {
+      cur.text = cur.text.slice(0, -1) + lines[i + 1].text;
+      i++;
+    }
+    out.push(cur);
+  }
+  return out;
+}
+function pageItemsToText(items, pageWidth) {
+  const raw = groupRunsIntoLines(items);
+  const ordered = reorderTwoColumns(raw, pageWidth);
+  return joinHyphenatedLines(ordered);
+}
+function stripRunningHeadersFooters(pageLinesArr) {
+  if (!Array.isArray(pageLinesArr) || pageLinesArr.length < 4) return pageLinesArr;
+  const edgeCounts = new Map();
+  const normEdge = (s) =>
+    String(s || "")
+      .trim()
+      .replace(/\b\d+\b/g, "#")
+      .replace(/\s+/g, " ")
+      .toLowerCase();
+  for (const lines of pageLinesArr) {
+    if (!lines || !lines.length) continue;
+    const seen = new Set();
+    const candidates = [lines[0], lines[lines.length - 1]];
+    for (const ln of candidates) {
+      if (!ln) continue;
+      const key = normEdge(ln.text);
+      if (!key || key.length > 90 || seen.has(key)) continue;
+      seen.add(key);
+      edgeCounts.set(key, (edgeCounts.get(key) || 0) + 1);
+    }
+  }
+  const threshold = Math.max(3, Math.floor(pageLinesArr.length * 0.5));
+  return pageLinesArr.map((lines) => {
+    if (!lines || lines.length < 2) return lines;
+    return lines.filter((ln, idx) => {
+      if (idx !== 0 && idx !== lines.length - 1) return true;
+      const txt = String(ln.text || "").trim();
+      /* 纯页码行（如 "12" / "- 12 -" / "Page 12 of 20"）在页首/页尾剔除 */
+      if (/^(?:[-–—\s]*\d{1,4}[-–—\s]*|page\s+\d+(?:\s+of\s+\d+)?|第\s*\d+\s*页)$/i.test(txt)) return false;
+      const key = normEdge(txt);
+      return !(key && (edgeCounts.get(key) || 0) >= threshold);
+    });
+  });
 }
 
 /** 行对象 → 整页文本：拼回去照样走 cleanPageText（与旧口径逐字节一致）。 */
@@ -254,7 +377,7 @@ function cleanLineText(text) {
 }
 
 /* 公式线索统计（只用于「公式多 → 建议识图」的提示，不做 LaTeX 还原） */
-const MATH_CHAR_RE = /[\u2200-\u22FF\u2A00-\u2AFF\u27C0-\u27EF\u2980-\u29FF\u2100-\u214F]/g;
+const MATH_CHAR_RE = /[\u0370-\u03FF\u2200-\u22FF\u2A00-\u2AFF\u27C0-\u27EF\u2980-\u29FF\u2100-\u214F\u{1D400}-\u{1D7FF}]/gu;
 function formulaSamples(pageTexts) {
   const out = [];
   const seen = new Set();
@@ -285,7 +408,12 @@ const COMMON_WORDS = new Set(
 );
 function looksGarbled(md) {
   const s = String(md || "");
-  const sample = s.slice(0, 6000);
+  /* 抽样前、中、后三段，避免封面正常而正文/附录乱码漏判 */
+  const len = s.length;
+  const sample =
+    len <= 9000
+      ? s
+      : s.slice(0, 3000) + "\n" + s.slice(Math.floor(len * 0.45), Math.floor(len * 0.45) + 3000) + "\n" + s.slice(len - 3000);
   const chars = Array.from(sample);
   if (!chars.length) return { garbled: false, reason: "empty", lettersRatio: 0, puaRatio: 0, commonHits: 0 };
   let letters = 0;
@@ -296,8 +424,8 @@ function looksGarbled(md) {
     if (/\s/.test(ch)) continue;
     total++;
     const c = ch.codePointAt(0);
-    if ((c >= 0x4e00 && c <= 0x9fff) || (c >= 0x3040 && c <= 0x30ff)) letters++;
-    else if ((c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (c >= 0x00c0 && c <= 0x024f)) letters++;
+    if ((c >= 0x4e00 && c <= 0x9fff) || (c >= 0x3040 && c <= 0x30ff) || (c >= 0xac00 && c <= 0xd7af)) letters++;
+    else if ((c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (c >= 0x00c0 && c <= 0x024f) || (c >= 0x0400 && c <= 0x04ff)) letters++;
     else if (c >= 0xe000 && c <= 0xf8ff) pua++;
     else if (c === 0xfffd || c < 0x20) broken++;
   }
@@ -675,7 +803,8 @@ async function extractPageFigures(page, budget) {
       continue;
     }
     if (op === OPS.transform) {
-      if (a && a.length >= 6) ctm = matMul(ctm, a);
+      /* matMul(m, n) 为行向量 m·n：后变换 a 必须左乘 ctm（matMul(a, ctm)），避免平移被错误放大 */
+      if (a && a.length >= 6) ctm = matMul(a, ctm);
       continue;
     }
     /* 顺带统计矢量覆盖面积：matplotlib / TikZ 这类图表是「路径画出来的」，没有位图
@@ -688,17 +817,17 @@ async function extractPageFigures(page, budget) {
       }
       continue;
     }
-    /* 表单 XObject：没有自己的坐标系变换，只是把它的 Matrix 接在 CTM 后面 */
+    /* 表单 XObject：先压栈保存外层 CTM，再叠乘 Form Matrix */
     if (op === OPS.paintFormXObjectBegin) {
-      if (a && isNumArray(a[0]) && a[0].length === 6) ctm = matMul(ctm, a[0]);
+      stack.push(ctm);
+      ctm = ctm.slice();
+      if (a && isNumArray(a[0]) && a[0].length === 6) ctm = matMul(a[0], ctm);
       const bbox = a && isNumArray(a[1]) && a[1].length === 4 ? a[1] : null;
       if (bbox) {
         const ratio = rectAreaRatio(ctm, bbox, pageArea);
         /* 有些导出器把整页内容包进一只 Form XObject：那是版面包装，不是图形 */
         if (ratio <= FIG_FORM_MAX_RATIO) out.vector.vectorRatio += ratio;
       }
-      stack.push(ctm);
-      ctm = ctm.slice();
       continue;
     }
     if (op === OPS.paintFormXObjectEnd) {
@@ -866,20 +995,24 @@ async function parsePdf(arg, opts) {
     let figuresTruncated = false;
     /* 「有显著矢量图形但无位图」的页：markdown 里是 {{PAGE:n}} 占位，由调用方单页出图 */
     const figurePages = [];
+    const rawPageLines = [];
+    const rawPagePlans = [];
     for (let n = 1; n <= total; n++) {
       let text = "";
       let lines = [];
       let page = null;
       try {
         page = await doc.getPage(n);
+        const view = isNumArray(page.view) && page.view.length === 4 ? page.view : [0, 0, 612, 792];
+        const pageW = Math.max(1, (Number(view[2]) || 612) - (Number(view[0]) || 0));
         const tc = await page.getTextContent({ includeMarkedContent: false, disableNormalization: false });
-        lines = pageItemsToText(tc.items || []);
+        lines = pageItemsToText(tc.items || [], pageW);
         text = pageLinesToText(lines);
       } catch (err) {
         warnings.push(I18n.t("第 {n} 页抽取失败：{e}").replace("{n}", String(n)).replace("{e}", String((err && err.message) || err)));
       }
       if (!text) emptyPages++;
-      let pageText = text;
+      let planItems = [];
       if (page && wantFigures) {
         try {
           /* 算子表要在 cleanup 之前读：cleanup 会把这一页的算子表与图像缓存丢掉 */
@@ -888,7 +1021,7 @@ async function parsePdf(arg, opts) {
           if (fe.truncated) figuresTruncated = true;
           const plan = pageFigurePlan(n, fe.figures, fe.vector);
           if (plan.items.length) {
-            pageText = assemblePageWithFigures(lines, plan.items);
+            planItems = plan.items;
             if (plan.figurePage) figurePages.push(n);
           }
         } catch (err) {
@@ -897,10 +1030,17 @@ async function parsePdf(arg, opts) {
           );
         }
       }
-      pageTexts.push(pageText);
+      rawPageLines.push(lines);
+      rawPagePlans.push(planItems);
       try {
         if (page) page.cleanup();
       } catch (_) {}
+    }
+    const cleanedPageLines = o.stripHeaders !== false ? stripRunningHeadersFooters(rawPageLines) : rawPageLines;
+    for (let i = 0; i < cleanedPageLines.length; i++) {
+      const lns = cleanedPageLines[i];
+      const planItems = rawPagePlans[i];
+      pageTexts.push(planItems && planItems.length ? assemblePageWithFigures(lns, planItems) : pageLinesToText(lns));
     }
     const markdown = pageTexts.filter((t) => t).join("\n\n---\n\n").trim();
     const formulas = formulaSamples(pageTexts);
@@ -1013,22 +1153,31 @@ async function renderPagesInner(arg, opts) {
   const scale = Math.max(0.5, Math.min(4, Number(o.scale) || 2));
   try {
     let win = await ensureRenderWindow(electron, template);
+    let stamp = "";
+    if (loaded.path) {
+      try {
+        const st = fs.statSync(loaded.path);
+        stamp = st.mtimeMs + ":" + st.size;
+      } catch (_) {}
+    }
     const payload = {
       mainPath: p.main,
       workerPath: p.worker,
+      cMapUrl: p.cMapUrl,
+      cMapPacked: true,
+      standardFontDataUrl: p.standardFontDataUrl,
+      wasmUrl: p.wasmUrl,
+      iccUrl: p.iccUrl,
       scale,
       password: o.password ? String(o.password) : "",
       pages: Array.isArray(o.pages) && o.pages.length ? o.pages : null,
       from: Number(o.from) || 0,
       to: Number(o.to) || 0,
       maxPages: Number(o.maxPages) || 0,
-      /* 像素上限（可选）：大版面图纸（CAD / 工程图可以上千像素宽）按它降采样后再渲染，
-         免得一张十几 MB 的 PNG base64 顶爆 IPC —— 应用内预览（renderer/app-pdfview.js）
-         就是靠这两个值把页面图压到「看得清且放得下」的档位。 */
       maxWidth: Number(o.maxWidth) || 0,
       maxHeight: Number(o.maxHeight) || 0,
-      /* 有 path 就让它自己读盘（大文件不必过 IPC），否则传字节的 base64 */
       path: loaded.path || "",
+      stamp,
       base64: loaded.path ? "" : loaded.buf.toString("base64"),
     };
     const timeoutMs = Number(o.timeoutMs) || 180000;
@@ -1118,4 +1267,6 @@ module.exports = {
   encodePngRgba,
   renderPages,
   looksGarbled,
+  pageItemsToText,
+  stripRunningHeadersFooters,
 };

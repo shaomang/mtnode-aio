@@ -177,15 +177,54 @@
         continue;
       }
       if (/^(subgraph|end|classDef|class|style|linkStyle|click)\b/.test(line)) continue;
-      /* 一条声明里可能串多个连线：A --> B --> C */
-      const parts = line.split(/\s*(-->|---|-\.->|==>|-->)\s*/);
+      /* 一条声明里可能串多个连线：A --> B --> C（跳过引号 / 括号内的箭头字符） */
+      const parts = [];
+      let buf = "";
+      let brk = 0;
+      let qch = "";
+      for (let k = 0; k < line.length; k++) {
+        const c = line[k];
+        if (qch) {
+          buf += c;
+          if (c === qch && line[k - 1] !== "\\") qch = "";
+          continue;
+        }
+        if (c === '"' || c === "'") {
+          qch = c;
+          buf += c;
+          continue;
+        }
+        if (c === "[" || c === "(" || c === "{") {
+          brk++;
+          buf += c;
+          continue;
+        }
+        if ((c === "]" || c === ")" || c === "}") && brk > 0) {
+          brk--;
+          buf += c;
+          continue;
+        }
+        if (brk === 0) {
+          const am = /^(-->|-\.->|==>|---|->)/.exec(line.slice(k));
+          if (am) {
+            parts.push(buf.trim());
+            parts.push(am[1]);
+            buf = "";
+            k += am[1].length - 1;
+            continue;
+          }
+        }
+        buf += c;
+      }
+      parts.push(buf.trim());
       if (parts.length === 1) {
         takeNode(line);
         continue;
       }
       for (let i = 0; i < parts.length; i += 2) {
         const seg = parts[i];
-        const arrow = parts[i + 1] || "";
+        /* 入边的箭头记号在 parts[i - 1]（之前错取成 parts[i + 1]，导致 --- 画箭头、-.-> 变实线） */
+        const inArrow = i > 0 ? parts[i - 1] || "" : "";
         if (!seg) continue;
         /* 带标签的边：A -->|是| B —— 标签落在箭头**后面**那一段的开头 */
         let label = "";
@@ -207,8 +246,8 @@
               from: prevId,
               to: nodeId,
               label,
-              dashed: /-\.->/.test(arrow),
-              arrow: !/^---$/.test(arrow),
+              dashed: /-\.->/.test(inArrow),
+              arrow: !/^---$/.test(inArrow),
             });
           }
         }
@@ -225,14 +264,20 @@
     const roots = g.nodes.filter((n) => !indeg.get(n.id)).map((n) => n.id);
     const q = (roots.length ? roots : [g.nodes[0] && g.nodes[0].id]).filter(Boolean);
     for (const r of q) level.set(r, 0);
+    /* 环路保护：限制最大层级为节点数 + 跳过回边，避免 A --> B --> A 跑满 5000 次把画布撑爆 */
+    const maxLevel = Math.max(0, g.nodes.length - 1);
+    const relaxCount = new Map();
     let guard = 0;
-    while (q.length && guard++ < 5000) {
+    while (q.length && guard++ < Math.max(64, g.nodes.length * 16)) {
       const cur = q.shift();
       for (const e of g.edges) {
-        if (e.from !== cur) continue;
-        const next = (level.get(cur) || 0) + 1;
+        if (e.from !== cur || e.to === cur) continue;
+        const next = Math.min(maxLevel, (level.get(cur) || 0) + 1);
+        const rc = relaxCount.get(e.to) || 0;
+        if (rc >= maxLevel + 1) continue;
         if (!level.has(e.to) || level.get(e.to) < next) {
           level.set(e.to, next);
+          relaxCount.set(e.to, rc + 1);
           q.push(e.to);
         }
       }
@@ -262,8 +307,10 @@
       arr.reduce((s, n) => s + (horizontal ? size.get(n.id).h : size.get(n.id).w), 0) + gapCross * Math.max(0, arr.length - 1);
     const maxCross = Math.max(...[...groups.values()].map(crossTotal), 0);
     const pos = new Map();
+    const reversed = g.dir === "RL" || g.dir === "BT";
+    const sortedGroups = [...groups.entries()].sort((a, b) => (reversed ? b[0] - a[0] : a[0] - b[0]));
     let mainCursor = pad;
-    for (const [l, arr] of [...groups.entries()].sort((a, b) => a[0] - b[0])) {
+    for (const [l, arr] of sortedGroups) {
       const mainSize = Math.max(...arr.map((n) => (horizontal ? size.get(n.id).w : size.get(n.id).h)));
       const total = crossTotal(arr);
       let start = pad + (maxCross - total) / 2;
@@ -302,10 +349,11 @@
     const rx = shape === "round" ? 18 : shape === "cylinder" ? 8 : 6;
     return { tag: "rect", attrs: { x: p.x, y: p.y, width: p.w, height: p.h, rx } };
   }
-  function renderFlow(g, th) {
+  function renderFlow(g, th, arrowId) {
     const lay = flowLayout(g);
     const out = [];
     const segs = [];
+    const aid = arrowId || "pele-arrow";
     for (const e of g.edges) {
       const a = lay.pos.get(e.from);
       const b = lay.pos.get(e.to);
@@ -336,7 +384,7 @@
       segs.push(
         `<path d="${d}" fill="none" stroke="${esc(th.edge)}" stroke-width="1.4"${
           e.dashed ? ' stroke-dasharray="5 4"' : ""
-        }${e.arrow ? ' marker-end="url(#pele-arrow)"' : ""}/>`,
+        }${e.arrow ? ` marker-end="url(#${aid})"` : ""}/>`,
       );
       if (e.label)
         segs.push(
@@ -381,10 +429,13 @@
   function parseSequence(code) {
     const lines = String(code || "").split(/\r?\n/).slice(1);
     const actors = [];
+    const labels = new Map();
     const msgs = [];
-    const addActor = (name) => {
+    const addActor = (name, alias) => {
       const n = String(name || "").trim();
-      if (n && !actors.includes(n)) actors.push(n);
+      if (!n) return "";
+      if (!actors.includes(n)) actors.push(n);
+      if (alias && String(alias).trim()) labels.set(n, cleanLabel(alias));
       return n;
     };
     for (let raw of lines) {
@@ -392,7 +443,8 @@
       if (!line || line.startsWith("%%")) continue;
       const pm = /^(participant|actor)\s+(.+)$/i.exec(line);
       if (pm) {
-        addActor(pm[2].split(/\s+as\s+/)[0]);
+        const segs = pm[2].split(/\s+as\s+/i);
+        addActor(segs[0], segs[1] || "");
         continue;
       }
       if (/^(Note|loop|alt|else|opt|end|activate|deactivate)\b/i.test(line)) continue;
@@ -403,15 +455,16 @@
       const dashed = /-->>|-->/.test(mm[2]);
       msgs.push({ from: a, to: b, text: mm[4], dashed, order: msgs.length });
     }
-    return { kind: "sequence", actors, msgs, warnings: actors.length ? [] : ["没有解析到参与者"] };
+    return { kind: "sequence", actors, labels, msgs, warnings: actors.length ? [] : ["没有解析到参与者"] };
   }
-  function renderSequence(g, th) {
+  function renderSequence(g, th, arrowId) {
+    const aid = arrowId || "pele-arrow";
     const pad = 30;
     const colW = 170;
     const headH = 40;
-    const rowH = 42;
-    const width = Math.max(320, pad * 2 + Math.max(1, g.actors.length) * colW);
-    const height = pad * 2 + headH + Math.max(1, g.msgs.length) * rowH + 20;
+    const rowH = 44;
+    const width = Math.max(320, pad * 2 + Math.max(1, g.actors.length) * colW + 40);
+    const height = pad * 2 + headH + Math.max(1, g.msgs.length) * rowH + 24;
     const xOf = (name) => {
       const i = Math.max(0, g.actors.indexOf(name));
       return pad + colW / 2 + i * colW;
@@ -419,13 +472,14 @@
     const out = [];
     for (const a of g.actors) {
       const x = xOf(a);
+      const disp = (g.labels && g.labels.get(a)) || a;
       out.push(
         `<rect x="${x - colW / 2 + 12}" y="${pad}" width="${colW - 24}" height="30" rx="6" fill="${esc(
           th.node,
         )}" stroke="${esc(th.nodeStroke)}"/>`,
         `<text x="${x}" y="${pad + 20}" font-size="13" text-anchor="middle" fill="${esc(
           th.ink,
-        )}">${esc(a)}</text>`,
+        )}">${esc(disp)}</text>`,
         `<line x1="${x}" y1="${pad + 34}" x2="${x}" y2="${height - pad}" stroke="${esc(
           th.nodeStroke,
         )}" stroke-dasharray="4 5"/>`,
@@ -435,16 +489,28 @@
       const y = pad + headH + 24 + i * rowH;
       const x1 = xOf(m.from);
       const x2 = xOf(m.to);
-      const dir = x2 >= x1 ? 1 : -1;
+      if (m.from === m.to) {
+        const loopW = 42;
+        const loopH = 22;
+        const d = `M${x1},${y - 4} L${x1 + loopW},${y - 4} L${x1 + loopW},${y + loopH - 4} L${x1},${y + loopH - 4}`;
+        out.push(
+          `<path d="${d}" fill="none" stroke="${esc(th.edge)}" stroke-width="1.4"${
+            m.dashed ? ' stroke-dasharray="5 4"' : ""
+          } marker-end="url(#${aid})"/>`,
+          `<text x="${x1 + loopW + 6}" y="${y + loopH / 2}" font-size="12" text-anchor="start" fill="${esc(
+            th.sub,
+          )}">${esc(m.text)}</text>`,
+        );
+        return;
+      }
       out.push(
         `<line x1="${x1}" y1="${y}" x2="${x2}" y2="${y}" stroke="${esc(th.edge)}" stroke-width="1.4"${
           m.dashed ? ' stroke-dasharray="5 4"' : ""
-        } marker-end="url(#pele-arrow)"/>`,
+        } marker-end="url(#${aid})"/>`,
         `<text x="${(x1 + x2) / 2}" y="${y - 7}" font-size="12" text-anchor="middle" fill="${esc(
           th.sub,
         )}">${esc(m.text)}</text>`,
       );
-      if (dir > 0) out.push(`<circle cx="${x2 - 6}" cy="${y}" r="0" fill="none"/>`);
     });
     return { body: out.join(""), width, height };
   }
@@ -480,60 +546,65 @@
     const colW = 190;
     let maxLevel = 0;
     let rows = 0;
-    const walk = (n, depth, cb) => {
+    const countLeaves = (n) =>
+      n.children && n.children.length ? n.children.reduce((s, c) => s + countLeaves(c), 0) : 1;
+    const walk = (n, depth) => {
       maxLevel = Math.max(maxLevel, depth);
-      cb(n, depth, rows++);
-      for (const c of n.children) walk(c, depth + 1, cb);
+      rows++;
+      for (const c of n.children) walk(c, depth + 1);
     };
-    for (const r of g.roots) walk(r, 0, () => {});
+    let totalSlots = 0;
+    for (const r of g.roots) {
+      walk(r, 0);
+      totalSlots += countLeaves(r);
+    }
     const width = Math.max(360, pad * 2 + (maxLevel + 1) * colW);
-    const height = Math.max(120, pad * 2 + Math.max(1, rows) * rowH);
+    const height = Math.max(120, pad * 2 + Math.max(1, totalSlots) * rowH);
     const out = [];
-    const draw = (n, depth, y, parentPt) => {
+    const h = 26;
+    const draw = (n, depth, yStart, parentPt) => {
+      const span = countLeaves(n) * rowH;
+      const y = Math.round(yStart + (span - h) / 2);
       const x = pad + depth * colW;
       const w = Math.max(80, Math.min(colW - 30, textWidth(n.text, 13) + 24));
-      const h = 26;
-      const pt = { x, y };
       if (parentPt) {
-        const mx = (parentPt.x + parentPt.y === 0 ? x : x) - 0;
         const px = parentPt.x + parentPt.w;
         const py = parentPt.y + h / 2;
-        const cx1 = px + (x - px) / 2;
-        const cy1 = py;
-        const cx2 = px + (x - px) / 2;
-        const cy2 = y + h / 2;
+        const cx = px + (x - px) / 2;
         out.push(
-          `<path d="M${px},${py} C${cx1},${cy1} ${cx2},${cy2} ${x},${y + h / 2}" fill="none" stroke="${esc(
+          `<path d="M${px},${py} C${cx},${py} ${cx},${y + h / 2} ${x},${y + h / 2}" fill="none" stroke="${esc(
             th.edge,
           )}" stroke-width="1.3"/>`,
         );
       }
       out.push(
         `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="13" fill="${esc(
-          depth === 0 ? th.node : th.node,
+          th.node,
         )}" stroke="${esc(depth === 0 ? th.accent : th.nodeStroke)}" stroke-width="1.3"/>`,
         `<text x="${x + w / 2}" y="${y + h / 2 + 4.5}" font-size="13" text-anchor="middle" fill="${esc(
           th.ink,
         )}">${esc(n.text)}</text>`,
       );
-      for (const c of n.children) draw(c, depth + 1, y, { x, y, w });
+      let cy = yStart;
+      for (const c of n.children) {
+        cy += draw(c, depth + 1, cy, { x, y, w });
+      }
+      return span;
     };
     let cursor = pad;
     for (const r of g.roots) {
-      const before = cursor;
-      const countRows = (n) => 1 + n.children.reduce((s, c) => s + countRows(c), 0);
-      const rh = countRows(r) * rowH;
-      draw(r, 0, before);
-      cursor += rh;
+      cursor += draw(r, 0, cursor, null);
     }
     return { body: out.join(""), width, height };
   }
 
-  function svgWrap(width, height, body, th) {
+  let _peleUid = 0;
+  function svgWrap(width, height, body, th, arrowId) {
+    const aid = arrowId || "pele-arrow";
     return (
       `<svg class="pele-svg" xmlns="${SVG_NS}" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" ` +
       `role="img" style="max-width:100%;height:auto">` +
-      `<defs><marker id="pele-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">` +
+      `<defs><marker id="${aid}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">` +
       `<path d="M0,0 L10,5 L0,10 z" fill="${esc(th.edge)}"/></marker></defs>` +
       body +
       `</svg>`
@@ -543,21 +614,22 @@
   function render(code, opts) {
     const th = themeOf(opts && opts.theme);
     const kind = kindOf(code);
+    const arrowId = "pele-arrow-" + (++_peleUid);
     try {
       if (kind === "sequence") {
         const g = parseSequence(code);
-        const r = renderSequence(g, th);
-        return { kind, svg: svgWrap(r.width, r.height, r.body, th), width: r.width, height: r.height, warnings: g.warnings };
+        const r = renderSequence(g, th, arrowId);
+        return { kind, svg: svgWrap(r.width, r.height, r.body, th, arrowId), width: r.width, height: r.height, warnings: g.warnings };
       }
       if (kind === "mindmap") {
         const g = parseMindmap(code);
         const r = renderMindmap(g, th);
-        return { kind, svg: svgWrap(r.width, r.height, r.body, th), width: r.width, height: r.height, warnings: g.warnings };
+        return { kind, svg: svgWrap(r.width, r.height, r.body, th, arrowId), width: r.width, height: r.height, warnings: g.warnings };
       }
       if (kind === "flowchart") {
         const g = parseFlow(code);
-        const r = renderFlow(g, th);
-        return { kind, svg: svgWrap(r.width, r.height, r.body, th), width: r.width, height: r.height, warnings: g.warnings };
+        const r = renderFlow(g, th, arrowId);
+        return { kind, svg: svgWrap(r.width, r.height, r.body, th, arrowId), width: r.width, height: r.height, warnings: g.warnings };
       }
       return {
         kind: "",

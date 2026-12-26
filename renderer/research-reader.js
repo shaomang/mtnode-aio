@@ -365,8 +365,14 @@
        `[@a; @b]` 是多篇同引，显示成 `@a; @b`，`data-cite` 留原始键表，后续要追溯时不用再解析一遍。
        **每一颗还带 data-line**（这一处 `[@…]` 在源码里的行号）：点开写笔记时「仅针对当前上下文」的
        唯一键 = 引用键 + 所在笔记 + 这一行，不靠猜、也不把同一篇文章的所有 @ 混成一条。 */
-    const CITE_RE = /\[@([^\]\n]{1,160})\]/g;
+    const CITE_RE = /\[(-?@[^\]\n]{1,240})\]/g;
     /* 源码里每一处 `[@…]` 的行号（围栏代码块里的不算，与渲染口径一致） */
+    function parseCiteKeys(inner) {
+      return String(inner || "")
+        .split(/[;,]/)
+        .map((k) => k.replace(/^\s*-?@+\s*/, "").trim().split(/[\s,]+/)[0] || "")
+        .filter((k) => /^[\p{L}\p{N}_:./-]+$/u.test(k));
+    }
     function citeEntriesOf(md) {
       const out = [];
       const lines = String(md == null ? "" : md).split(/\r?\n/);
@@ -384,24 +390,30 @@
         CITE_RE.lastIndex = 0;
         let m;
         while ((m = CITE_RE.exec(L))) {
-          const keys = String(m[1] || "")
-            .split(/[;,]/)
-            .map((k) => k.replace(/^[\s@]+/, "").trim())
-            .filter(Boolean);
+          const keys = parseCiteKeys(m[1]);
           if (!keys.length) continue;
           out.push({ line: i + 1, keys: keys, sig: keys.join(";") });
         }
       }
       return out;
     }
-    /* 这一颗引用梗对应源码里的哪一行：先按出现次序对号，次序对不上再按键找第一处同键 */
-    function citeEntryFor(rootEl, idx, keys) {
+    /* 这一颗引用梗对应源码里的哪一行：按出现次序对号，并记录 used Set 避免重复引用漂回第一处 */
+    function citeEntryFor(rootEl, idx, keys, used) {
       const list = (state.citeCtx && state.citeCtx.entries) || [];
       if (!list.length) return null;
       const sig = (keys || []).join(";");
       const hit = list[idx];
-      if (hit && hit.sig === sig) return hit;
-      for (let i = 0; i < list.length; i++) if (list[i].sig === sig) return list[i];
+      if (hit && hit.sig === sig && !(used && used.has(idx))) {
+        if (used) used.add(idx);
+        return hit;
+      }
+      for (let i = 0; i < list.length; i++) {
+        if (used && used.has(i)) continue;
+        if (list[i].sig === sig) {
+          if (used) used.add(i);
+          return list[i];
+        }
+      }
       return null;
     }
     function decorateCitations(rootEl) {
@@ -415,11 +427,13 @@
         if (!p || skipTag.has(p.tagName)) continue;
         if (inSvgTree(p)) continue;
         if (p.closest(".rv-math, .rs-wl, .rs-cite, .rs-term, .rs-callout-title, .rs-term-name")) continue;
-        if (String(tn.nodeValue || "").indexOf("[@") < 0) continue;
+        if (String(tn.nodeValue || "").indexOf("@") < 0) continue;
+        if (String(tn.nodeValue || "").indexOf("[") < 0) continue;
         jobs.push(tn);
       }
       /* 已经包好的引用梗会算进次序里：分栏预览二次装饰时行号仍然对得上 */
       let seq = rootEl.querySelectorAll(".rs-cite").length;
+      const usedIdx = new Set();
       for (const node of jobs) {
         const s = String(node.nodeValue || "");
         CITE_RE.lastIndex = 0;
@@ -427,18 +441,14 @@
         let pos = 0;
         let frag = null;
         while ((m = CITE_RE.exec(s))) {
-          const keys = String(m[1] || "")
-            .split(/[;,]/)
-            /* 先削空白再削 `@`：`[@a; @b]` 里第二段前面带空格，顺序反了会拼出 `@@b` */
-            .map((k) => k.replace(/^[\s@]+/, "").trim())
-            .filter(Boolean);
+          const keys = parseCiteKeys(m[1]);
           if (!keys.length) continue;
           if (!frag) frag = document.createDocumentFragment();
           if (m.index > pos) frag.appendChild(document.createTextNode(s.slice(pos, m.index)));
           const label = keys.map((k) => "@" + k).join("; ");
           const span = el("span", "rs-cite", label);
           span.dataset.cite = keys.join(";");
-          const hit = citeEntryFor(rootEl, seq, keys);
+          const hit = citeEntryFor(rootEl, seq, keys, usedIdx);
           if (hit) span.dataset.line = String(hit.line);
           seq += 1;
           span.title = hit ? label + " · " + t("第 ") + hit.line + t(" 行") : label;
@@ -455,9 +465,9 @@
        判据（本轮共识）：**只认行内含 `[@key]` 或 DOI / arXiv 编号**的列表行 —— 不按「参考文献」标题推断，
        也不认纯文本的「作者. 题名. 年份」。命中就给整行挂 data-ref-* 与 .rs-refline；
        点下去做什么（打开全文 / 派 agent 获取）由宿主的 openRef 决定。 */
-    const CITE_ONE_RE = /\[@([^\]\n]{1,160})\]/;
+    const CITE_ONE_RE = /\[(-?@[^\]\n]{1,240})\]/;
     const DOI_RE = /\b(10\.\d{4,9}\/[^\s，。；;)\]>"'）】]+)/;
-    const ARXIV_RE = /\barXiv:\s*(\d{4}\.\d{4,5})(?:v\d+)?\b/i;
+    const ARXIV_RE = /\barXiv:\s*((?:\d{4}\.\d{4,5}|[a-z-]+(?:\.[A-Z]{2})?\/\d{7}))(?:v\d+)?\b/i;
     function refLineInfo(li) {
       if (!li) return null;
       if (typeof li.closest === "function" && li.closest("pre, code, table")) return null;
@@ -1649,9 +1659,7 @@
           '<button class="rs-btn primary" data-a="save"></button>' +
           '<button class="rs-btn" data-a="cancel"></button></div></div>' +
           '<div class="rs-eqmodal-expand"></div></div>';
-        /* 出口三选一：窗内「关闭」、Esc、**点幕布（窗外面任意位置）**。
-           公式浮层是「点一下看一眼」的浮层，不做 persistent —— 点外面就收；
-           窗内（含 LaTeX 源码框、方向区）一律不关，滚动条与拖选也不误伤（只认 mousedown 在幕布本身）。 */
+        /* 出口：窗内「关闭」、Esc。公式浮层含 LaTeX 源码编辑框，遵循 persistent 铁律：不点幕布关闭。 */
         document.addEventListener(
           "keydown",
           (ev) => {
@@ -1661,16 +1669,19 @@
           },
           true,
         );
-        document.addEventListener(
-          "mousedown",
-          (ev) => {
-            if (!box.classList.contains("show")) return;
-            /* 只有落在幕布自己身上（= 窗外）才收：窗内点按 target 是盒子里的元素 */
-            if (ev.target !== box) return;
-            box.classList.remove("show");
-          },
-          true,
-        );
+        const eqTa = box.querySelector(".rs-eqmodal-ta");
+        const eqRender = box.querySelector(".rs-eqmodal-render");
+        if (eqTa && eqRender) {
+          eqTa.addEventListener("input", () => {
+            const v = String(eqTa.value || "").trim();
+            if (!v) return;
+            try {
+              const M = math();
+              const h = M && typeof M.latexToHtml === "function" ? M.latexToHtml(v, { display: true }) : "";
+              if (h) eqRender.innerHTML = h;
+            } catch (_) {}
+          });
+        }
         const close = box.querySelector('[data-a="close"]');
         close.textContent = t("关闭");
         close.onclick = () => box.classList.remove("show");

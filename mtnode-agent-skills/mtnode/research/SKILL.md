@@ -106,6 +106,11 @@ node mtnode-agent-skills/mtnode/research/scripts/research-lit.mjs search arxiv "
 # 按 DOI 取准元数据（写库前先取，不手抄）
 node mtnode-agent-skills/mtnode/research/scripts/research-lit.mjs doi 10.5555/3295222
 
+# OpenAlex / PubMed 检索与引文格式化
+node mtnode-agent-skills/mtnode/research/scripts/research-lit.mjs search openalex "sparse attention" 5
+node mtnode-agent-skills/mtnode/research/scripts/research-lit.mjs search pubmed "crispr" 5
+node mtnode-agent-skills/mtnode/research/scripts/research-lit.mjs cite <research目录> gbt7714
+
 # 初始化队列：看状态 / 取下一条 / 回写一条 / 追加入队 / 生成折叠骨架 / 体检（唯一允许写 init-queue.json 的入口）
 node mtnode-agent-skills/mtnode/research/scripts/research-queue.mjs status <research目录>
 node mtnode-agent-skills/mtnode/research/scripts/research-queue.mjs next   <research目录>
@@ -118,6 +123,22 @@ node mtnode-agent-skills/mtnode/research/scripts/research-queue.mjs doctor <rese
 ```
 
 **传 JSON 别跟引号较劲**：PowerShell / cmd 会把内联 JSON 的双引号吃掉（`{"a":1}` 到 node 变成 `{a:1}`）。长载荷一律走管道 `-`（stdin）或 `@路径.json`，`add` 与 `lib add` 都认这两种写法。
+
+## MCP 优先接口（`mtnode_research` · 全体用户可用）
+
+MTNode 将轻量、确定性的学术底座（笔记读写与 `changes.jsonl`、多源检索、BibTeX/RIS/EndNote/CNKI/CSL-JSON 导入、GB/T 7714-2015/APA/IEEE/MLA/Chicago 引文、证据体检、文献对比矩阵、SM-2 闪卡、零依赖 LaTeX/Word/PDF/MD 导出、演示脚本与本地 Remotion 渲染器）统一开放为 **`mtnode_research`** MCP 工具，方便外部 Agent（Claude Code / Codex / Cursor / Antigravity / OpenCode 等）直接编排与协同。
+
+- **只读资源**：`mtnode://research/overview` · `mtnode://research/library` · `mtnode://research/audit`
+- **提示词模板**：`research-lit-review` · `research-remotion-video`
+- **33 个 actions**：
+  - 工作区：`status`, `init_workspace`, `queue_get`, `queue_update`, `refresh_ui`
+  - 笔记与检索：`list_notes`, `read_note`, `write_note`, `delete_note`, `search_vault`（支持 `kind:`/`verify:`/`tag:`/`author:`/`year:`/`cite:`/`has:formula`）, `backlinks`
+  - 文献与引文：`list_library`, `add_literature`, `import_bibliography`, `update_literature`, `format_citations`, `export_bibliography`, `lookup_doi`, `search_academic`（`openalex`/`crossref`/`arxiv`/`pubmed`/`s2`/`doi`）
+  - 图谱与体检：`get_graph`, `audit_evidence`
+  - 文献矩阵与记忆卡：`get_matrix`, `upsert_matrix`, `get_flashcards`, `upsert_flashcards`
+  - 文档解析与导出：`parse_document`（`.pdf`/`.docx`/`.pptx`/`.xlsx`/`.tex`）, `export_document`（`pdf`/`latex`/`word`/`markdown`/`bibtex`/`ris`）
+  - 演示与开放 Remotion 渲染：`list_slides`, `get_slide_deck`, `save_slide_script`, `export_slides`, `remotion_status`, `render_remotion_video`
+- **外部 Agent 定制 Remotion 视频**：调用 `mtnode_research({ action: "render_remotion_video", slug, files: { "Composition.tsx": "...", ... }, width: 1920, height: 1080, fps: 30, durationSeconds: 60, props, narrationPath })`。入口文件为 `Composition.tsx`（若传 `index.tsx` 会自动别名），允许导入 `react`、`react-dom`、`remotion`、`three`、`@remotion/three`、`@react-three/fiber` 与相对路径，直接走 MTNode 本地 Remotion 渲染器输出 MP4。
 
 渲染层里对应的是 `window.MTResearch`（切笔记、落图、加批注、导入文献、撤上一步）与 `window.MTResearchGraph`（布局/聚焦/搜索）；抓网络必须走 `window.api.netFetch`（CSP 只放行 `'self'`，`fetch` 会被拦）。
 

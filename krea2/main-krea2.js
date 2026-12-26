@@ -17,6 +17,7 @@ const fs = require("fs");
 const http = require("http");
 const crypto = require("crypto");
 const { spawn, execFile } = require("child_process");
+const { gpuExecFile } = require("../gpu-poll.js");
 
 const lock = require("../media-gen-global-lock.js");
 const pluginErrors = require("../plugin-error-repair.js");
@@ -1144,7 +1145,7 @@ function queryGpu() {
   return new Promise((resolve) => {
     const done = (v) => resolve(v);
     try {
-      execFile(
+      gpuExecFile(
         "nvidia-smi",
         ["--query-gpu=name,memory.total,memory.used,utilization.gpu", "--format=csv,noheader,nounits"],
         { windowsHide: true, timeout: 8000 },
@@ -1677,6 +1678,7 @@ function openConsoleWindow(opts) {
   consoleWin.loadFile(path.join(__dirname, "ui", "index.html"));
   consoleWin.on("closed", () => {
     consoleWin = null;
+    if (!backendRunning()) stopGpuPolling();
   });
   return { ok: true };
 }
