@@ -1002,28 +1002,32 @@ async function validateTtsProviderKey(provider, apiKey, deps) {
   if (t === "tts_volc") {
     if (!String(p.ttsAppId || p.appId || "").trim()) return { ok: false, error: "请先填写火山引擎 AppID" };
     if (!key) return { ok: false, error: "请先填写 Access Token / API Key" };
-    return { ok: true, message: "火山引擎豆包语音凭据格式已就绪（AppID + Access Key）" };
+    return { ok: true, unsupported: true, message: "火山引擎豆包语音凭据格式已就绪（该服务商暂未提供无消耗在线 Key 校验接口，请以试听/实际合成为准）" };
   }
   if (t === "tts_tencent") {
     if (!String(p.ttsSecretId || p.secretId || "").trim()) return { ok: false, error: "请先填写腾讯云 SecretId" };
     if (!key) return { ok: false, error: "请先填写腾讯云 SecretKey" };
-    return { ok: true, message: "腾讯云语音合成凭据格式已就绪（TC3-HMAC-SHA256）" };
+    return { ok: true, unsupported: true, message: "腾讯云语音凭据格式已就绪（该服务商暂未提供无消耗在线 Key 校验接口，请以试听/实际合成为准）" };
   }
   if (t === "tts_iflytek") {
     if (!String(p.ttsAppId || p.appId || "").trim() || !String(p.ttsApiSecret || p.apiSecret || "").trim() || !key) {
       return { ok: false, error: "请填写完整的讯飞 AppID、API Key 与 API Secret" };
     }
-    return { ok: true, message: "科大讯飞星火超拟人语音凭据格式已就绪（HMAC-SHA256）" };
+    return { ok: true, unsupported: true, message: "科大讯飞凭据格式已就绪（该服务商暂未提供无消耗在线 Key 校验接口，请以试听/实际合成为准）" };
   }
   if (t === "tts_minimax_mcp") {
     const mcpUrl = String(p.mcpUrl || "").trim() ||
       (/^https?:\/\/.*\/mcp(\/|$|\?)/i.test(String(p.baseUrl || "")) ? String(p.baseUrl).trim() : "");
     if (!mcpUrl && !key) return { ok: false, error: "请填写 MiniMax API Key 或远程 MCP URL" };
-    return { ok: true, message: mcpUrl ? "MiniMax 远程 MCP 网关已配置" : "MiniMax API Key 已配置（自动兼容官方 t2a_v2）" };
+    return {
+      ok: true,
+      unsupported: true,
+      message: (mcpUrl ? "MiniMax 远程 MCP 网关已配置" : "MiniMax API Key 已配置") + "（暂未提供无消耗在线校验接口，请以试听/实际合成为准）",
+    };
   }
   if (!key) return { ok: false, error: "请先填写 API Key" };
   if (t === "tts_custom" && !String(p.baseUrl || "").trim()) return { ok: false, error: "请先填写自定义 TTS Base URL" };
-  return { ok: true, message: `${p.name || t} 凭据格式校验通过` };
+  return { ok: true, unsupported: true, message: `${p.name || t} 凭据格式校验通过（该语音服务商暂未提供无消耗在线校验接口，请以试听/实际合成为准）` };
 }
 
 function maskCredentialHint(val) {

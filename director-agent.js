@@ -27,6 +27,109 @@ function createDirectorAgent(opts) {
     } catch (_) {}
   }
 
+  function applyRefGalleryMutations(asset, addRefs, removeRefPaths, removeRefIds) {
+    if (!asset || (!addRefs && !removeRefPaths && !removeRefIds)) return;
+    let gal = core.normalizeRefGallery(asset.refGallery, asset.refImages, asset.turnaround, asset.mediaPath, asset.kind);
+    const isMediaAV = asset.kind === "audio" || asset.kind === "video";
+    const applyMetaFields = (target, rf) => {
+      if (rf.label !== undefined) target.label = String(rf.label);
+      if (rf.handle !== undefined) {
+        const h = String(rf.handle).trim().replace(/^@+/, "");
+        if (h) target.handle = h;
+        else delete target.handle;
+      }
+      if (rf.role !== undefined) target.role = String(rf.role);
+      if (rf.prompt !== undefined) target.prompt = String(rf.prompt);
+      if (rf.negativePrompt !== undefined) target.negativePrompt = String(rf.negativePrompt);
+      if (rf.model !== undefined) target.model = String(rf.model);
+      if (rf.params !== undefined) target.params = String(rf.params);
+    };
+    if (Array.isArray(addRefs)) {
+      for (const rf of addRefs) {
+        if (!rf || typeof rf !== "object") continue;
+        const rfPath = String(rf.path || "").trim();
+        const rfId = String(rf.id || "").trim();
+        const rfHandle = String(rf.handle || "").trim().replace(/^@+/, "").toLowerCase();
+        const rfLabel = String(rf.label || "").trim().toLowerCase();
+        const isPh = !rfPath && !isMediaAV && (rf.placeholder === true || !!(rfId || rfHandle || rfLabel || rf.prompt !== undefined));
+        if (!rfPath && !isPh) continue;
+
+        let hit = null;
+        if (rfId) hit = gal.find((g) => g && g.id === rfId) || null;
+        if (!hit && rfPath) {
+          const normP = rfPath.replace(/\\/g, "/").toLowerCase();
+          hit = gal.find((g) => g && g.path && g.path.replace(/\\/g, "/").toLowerCase() === normP) || null;
+        }
+        if (!hit && rfHandle) {
+          hit = gal.find((g) => g && String(g.handle || "").trim().replace(/^@+/, "").toLowerCase() === rfHandle) || null;
+        }
+        if (!hit && rfPath && rfLabel) {
+          hit = gal.find((g) => g && !g.path && String(g.label || "").trim().toLowerCase() === rfLabel) || null;
+        }
+        if (!hit && isPh && rfLabel) {
+          hit = gal.find((g) => g && !g.path && String(g.label || "").trim().toLowerCase() === rfLabel) || null;
+        }
+
+        if (hit) {
+          if (rfPath) {
+            hit.path = rfPath;
+            delete hit.placeholder;
+          }
+          applyMetaFields(hit, rf);
+          if (rf.isPrimary && hit.path) {
+            gal.forEach((g) => { g.isPrimary = false; });
+            hit.isPrimary = true;
+          }
+        } else {
+          if (rf.isPrimary && rfPath) gal.forEach((g) => { g.isPrimary = false; });
+          const defR = asset.kind === "audio" ? "master" : asset.kind === "video" ? "ref_clip" : (isPh ? "variant" : "ref");
+          const entry = {
+            id: rfId || core.uid("rg"),
+            label: String(rf.label || (rfPath ? path.basename(rfPath).replace(/\.[^.]+$/, "") : `待补图 ${gal.length + 1}`)),
+            role: String(rf.role || defR),
+            path: rfPath,
+            isPrimary: !!(rf.isPrimary && rfPath),
+          };
+          if (isPh) entry.placeholder = true;
+          applyMetaFields(entry, rf);
+          gal.push(entry);
+        }
+      }
+    }
+    if (Array.isArray(removeRefIds) && removeRefIds.length) {
+      const rmIds = new Set(removeRefIds.map((x) => String(x || "").trim()).filter(Boolean));
+      const removedPaths = new Set(
+        gal.filter((g) => g && rmIds.has(g.id) && g.path).map((g) => String(g.path).replace(/\\/g, "/").toLowerCase()),
+      );
+      gal = gal.filter((g) => g && !rmIds.has(g.id));
+      if (removedPaths.size) {
+        const isRm = (pStr) => !!pStr && removedPaths.has(String(pStr).replace(/\\/g, "/").toLowerCase());
+        if (isRm(asset.mediaPath)) asset.mediaPath = "";
+        if (asset.turnaround && typeof asset.turnaround === "object") {
+          if (isRm(asset.turnaround.front)) asset.turnaround.front = "";
+          if (isRm(asset.turnaround.side)) asset.turnaround.side = "";
+          if (isRm(asset.turnaround.back)) asset.turnaround.back = "";
+        }
+      }
+    }
+    if (Array.isArray(removeRefPaths) && removeRefPaths.length) {
+      const rm = new Set(removeRefPaths.map((x) => String(x).replace(/\\/g, "/").toLowerCase()));
+      const isRm = (pStr) => !!pStr && rm.has(String(pStr).replace(/\\/g, "/").toLowerCase());
+      gal = gal.filter((g) => !isRm(g.path));
+      if (!isMediaAV) {
+        asset.refImages = gal.map((g) => g.path).filter(Boolean);
+      }
+      if (isRm(asset.mediaPath)) asset.mediaPath = "";
+      if (asset.turnaround && typeof asset.turnaround === "object") {
+        if (isRm(asset.turnaround.front)) asset.turnaround.front = "";
+        if (isRm(asset.turnaround.side)) asset.turnaround.side = "";
+        if (isRm(asset.turnaround.back)) asset.turnaround.back = "";
+      }
+    }
+    asset.refGallery = gal;
+    core.syncAssetRefFields(asset);
+  }
+
   function loadWork(workId) {
     const got = store.getProject(workId);
     if (!got || !got.ok) return { error: got && got.error ? got.error : "找不到作品", code: (got && got.code) || "E_NOT_FOUND" };
@@ -366,8 +469,10 @@ function createDirectorAgent(opts) {
         }
         const addRefs = Array.isArray(item.addRefs) ? item.addRefs : null;
         const removeRefPaths = Array.isArray(item.removeRefPaths) ? item.removeRefPaths : null;
+        const removeRefIds = Array.isArray(item.removeRefIds) ? item.removeRefIds : null;
         delete item.addRefs;
         delete item.removeRefPaths;
+        delete item.removeRefIds;
         const existingGlobal = lw.work.global.assets.find((x) => x && ((item.id && x.id === item.id) || (!item.id && item.name && x.name === item.name))) || null;
         if (item.audioProfile && typeof item.audioProfile === "object") {
           item.audioProfile = core.createDefaultAudioProfile(
@@ -386,43 +491,8 @@ function createDirectorAgent(opts) {
           );
         }
         const res = upsertByIdOrKey(lw.work.global.assets, item, core.createDefaultAsset, (x, it) => !it.id && it.name && x.name === it.name);
-        if (addRefs || removeRefPaths) {
-          let gal = core.normalizeRefGallery(res.item.refGallery, res.item.refImages, res.item.turnaround, res.item.mediaPath, res.item.kind);
-          if (addRefs) {
-            for (const rf of addRefs) {
-              if (!rf || !rf.path) continue;
-              const normP = String(rf.path).replace(/\\/g, "/").toLowerCase();
-              const hit = gal.find((g) => g.path.replace(/\\/g, "/").toLowerCase() === normP);
-              if (hit) {
-                if (rf.label !== undefined) hit.label = String(rf.label);
-                if (rf.handle !== undefined) hit.handle = String(rf.handle).trim().replace(/^@+/, "");
-                if (rf.role !== undefined) hit.role = String(rf.role);
-                if (rf.isPrimary) { gal.forEach((g) => { g.isPrimary = false; }); hit.isPrimary = true; }
-              } else {
-                if (rf.isPrimary) gal.forEach((g) => { g.isPrimary = false; });
-                const defR = res.item.kind === "audio" ? "master" : res.item.kind === "video" ? "ref_clip" : "ref";
-                const entry = { id: core.uid("rg"), label: String(rf.label || path.basename(rf.path).replace(/\.[^.]+$/, "")), role: String(rf.role || defR), path: String(rf.path), isPrimary: !!rf.isPrimary };
-                if (rf.handle !== undefined && String(rf.handle).trim()) entry.handle = String(rf.handle).trim().replace(/^@+/, "");
-                gal.push(entry);
-              }
-            }
-          }
-          if (removeRefPaths && removeRefPaths.length) {
-            const rm = new Set(removeRefPaths.map((x) => String(x).replace(/\\/g, "/").toLowerCase()));
-            const isRm = (pStr) => !!pStr && rm.has(String(pStr).replace(/\\/g, "/").toLowerCase());
-            gal = gal.filter((g) => !isRm(g.path));
-            if (res.item.kind !== "audio" && res.item.kind !== "video") {
-              res.item.refImages = gal.map((g) => g.path);
-            }
-            if (isRm(res.item.mediaPath)) res.item.mediaPath = "";
-            if (res.item.turnaround && typeof res.item.turnaround === "object") {
-              if (isRm(res.item.turnaround.front)) res.item.turnaround.front = "";
-              if (isRm(res.item.turnaround.side)) res.item.turnaround.side = "";
-              if (isRm(res.item.turnaround.back)) res.item.turnaround.back = "";
-            }
-          }
-          res.item.refGallery = gal;
-          core.syncAssetRefFields(res.item);
+        if (addRefs || removeRefPaths || removeRefIds) {
+          applyRefGalleryMutations(res.item, addRefs, removeRefPaths, removeRefIds);
         }
         if (options.activateInChapters) {
           for (const ch of lw.work.chapters) {
@@ -532,8 +602,10 @@ function createDirectorAgent(opts) {
         }
         const addRefs = Array.isArray(item.addRefs) ? item.addRefs : null;
         const removeRefPaths = Array.isArray(item.removeRefPaths) ? item.removeRefPaths : null;
+        const removeRefIds = Array.isArray(item.removeRefIds) ? item.removeRefIds : null;
         delete item.addRefs;
         delete item.removeRefPaths;
+        delete item.removeRefIds;
         const existingCh = (ch.assets || []).find((x) => x && ((item.id && x.id === item.id) || (!item.id && item.name && x.name === item.name))) || null;
         if (item.audioProfile && typeof item.audioProfile === "object") {
           item.audioProfile = core.createDefaultAudioProfile(
@@ -552,43 +624,8 @@ function createDirectorAgent(opts) {
           );
         }
         const res = upsertByIdOrKey(ch.assets, item, core.createDefaultAsset, (x, it) => !it.id && it.name && x.name === it.name);
-        if (addRefs || removeRefPaths) {
-          let gal = core.normalizeRefGallery(res.item.refGallery, res.item.refImages, res.item.turnaround, res.item.mediaPath, res.item.kind);
-          if (addRefs) {
-            for (const rf of addRefs) {
-              if (!rf || !rf.path) continue;
-              const normP = String(rf.path).replace(/\\/g, "/").toLowerCase();
-              const hit = gal.find((g) => g.path.replace(/\\/g, "/").toLowerCase() === normP);
-              if (hit) {
-                if (rf.label !== undefined) hit.label = String(rf.label);
-                if (rf.handle !== undefined) hit.handle = String(rf.handle).trim().replace(/^@+/, "");
-                if (rf.role !== undefined) hit.role = String(rf.role);
-                if (rf.isPrimary) { gal.forEach((g) => { g.isPrimary = false; }); hit.isPrimary = true; }
-              } else {
-                if (rf.isPrimary) gal.forEach((g) => { g.isPrimary = false; });
-                const defR = res.item.kind === "audio" ? "master" : res.item.kind === "video" ? "ref_clip" : "ref";
-                const entry = { id: core.uid("rg"), label: String(rf.label || path.basename(rf.path).replace(/\.[^.]+$/, "")), role: String(rf.role || defR), path: String(rf.path), isPrimary: !!rf.isPrimary };
-                if (rf.handle !== undefined && String(rf.handle).trim()) entry.handle = String(rf.handle).trim().replace(/^@+/, "");
-                gal.push(entry);
-              }
-            }
-          }
-          if (removeRefPaths && removeRefPaths.length) {
-            const rm = new Set(removeRefPaths.map((x) => String(x).replace(/\\/g, "/").toLowerCase()));
-            const isRm = (pStr) => !!pStr && rm.has(String(pStr).replace(/\\/g, "/").toLowerCase());
-            gal = gal.filter((g) => !isRm(g.path));
-            if (res.item.kind !== "audio" && res.item.kind !== "video") {
-              res.item.refImages = gal.map((g) => g.path);
-            }
-            if (isRm(res.item.mediaPath)) res.item.mediaPath = "";
-            if (res.item.turnaround && typeof res.item.turnaround === "object") {
-              if (isRm(res.item.turnaround.front)) res.item.turnaround.front = "";
-              if (isRm(res.item.turnaround.side)) res.item.turnaround.side = "";
-              if (isRm(res.item.turnaround.back)) res.item.turnaround.back = "";
-            }
-          }
-          res.item.refGallery = gal;
-          core.syncAssetRefFields(res.item);
+        if (addRefs || removeRefPaths || removeRefIds) {
+          applyRefGalleryMutations(res.item, addRefs, removeRefPaths, removeRefIds);
         }
         const sv = saveWork(lw.work, act);
         return sv.ok ? { ok: true, asset: res.item, created: res.created, isPlaceholder: core.isAssetPlaceholder(res.item), staleShotIds: sv.staleShotIds } : sv;

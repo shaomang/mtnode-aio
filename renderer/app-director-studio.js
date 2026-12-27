@@ -906,11 +906,62 @@
     };
   }
 
-  function copyText(txt, okMsg, notify) {
+  let _copyTipEl = null;
+  let _copyTipTimer = 0;
+
+  function showCopyTooltip(anchorEl, msg) {
+    if (typeof document === "undefined" || !document.body) return;
+    if (_copyTipTimer) {
+      clearTimeout(_copyTipTimer);
+      _copyTipTimer = 0;
+    }
+    if (_copyTipEl && _copyTipEl.parentNode) {
+      _copyTipEl.parentNode.removeChild(_copyTipEl);
+    }
+    const tip = document.createElement("div");
+    tip.className = "dr-copy-tip";
+    tip.setAttribute("role", "status");
+    tip.textContent = String(msg || "✓ 已复制");
+    document.body.appendChild(tip);
+    _copyTipEl = tip;
+
+    const r = anchorEl && typeof anchorEl.getBoundingClientRect === "function"
+      ? anchorEl.getBoundingClientRect()
+      : null;
+    if (r && (r.width > 0 || r.height > 0)) {
+      const vw = window.innerWidth || 1280;
+      const vh = window.innerHeight || 720;
+      const tr = tip.getBoundingClientRect();
+      let left = r.left + r.width / 2 - tr.width / 2;
+      left = Math.max(8, Math.min(vw - tr.width - 8, left));
+      let top = r.top - tr.height - 8;
+      if (top < 8) {
+        top = Math.min(vh - tr.height - 8, r.bottom + 8);
+        tip.classList.add("is-below");
+      }
+      tip.style.left = `${Math.round(left)}px`;
+      tip.style.top = `${Math.round(top)}px`;
+    } else {
+      tip.classList.add("is-floating");
+    }
+    requestAnimationFrame(() => {
+      if (_copyTipEl === tip) tip.classList.add("is-on");
+    });
+    _copyTipTimer = setTimeout(() => {
+      tip.classList.remove("is-on");
+      setTimeout(() => {
+        if (tip.parentNode) tip.parentNode.removeChild(tip);
+        if (_copyTipEl === tip) _copyTipEl = null;
+      }, 180);
+    }, 1300);
+  }
+
+  function copyText(txt, okMsg, notify, anchorEl) {
     if (!txt) return;
     if (typeof appClipboardWrite === "function") {
       appClipboardWrite(String(txt));
-      notify && notify(okMsg || "已复制", "ok");
+      showCopyTooltip(anchorEl, okMsg ? `✓ ${okMsg}` : "✓ 已复制");
+      if (typeof notify === "function") notify(okMsg || "已复制", "copy");
     }
   }
 
@@ -2852,8 +2903,13 @@
       const rmB = el("button", "dr-btn xs bad", "删除模型");
       rmB.type = "button";
       rmB.onclick = () => onDelete && onDelete(active);
+      const copyPB = el("button", "dr-btn xs", "复制提示词");
+      copyPB.type = "button";
+      copyPB.disabled = !String(active.prompt || "").trim();
+      copyPB.title = "复制当前品牌模型的提示词";
+      copyPB.onclick = () => copyText(String(active.prompt || ""), "已复制提示词", notify, copyPB);
       const srcChip = el("span", "dr-chip", active.source === "local_ai" ? "本地AI" : active.source === "agent" ? "Agent" : "手动");
-      bar.append(srcChip, localB, mcpB, rmB);
+      bar.append(srcChip, copyPB, localB, mcpB, rmB);
       wrap.appendChild(bar);
     }
     return wrap;
@@ -5359,21 +5415,47 @@
         card.appendChild(hero);
 
         // 2. 多参考图缩略带
-        const refPaths = [];
+        const refSlots = [];
         const seenRef = new Set();
-        const pushRefPath = (p) => {
+        const pushRefPath = (p, matched) => {
           const s = String(p || "").trim();
           if (s && !seenRef.has(s) && /\.(png|jpe?g|webp|bmp|gif|avif|svg)$/i.test(s)) {
             seenRef.add(s);
-            refPaths.push(s);
+            refSlots.push({ path: s, ref: matched || null, isPh: false });
           }
         };
-        if (Array.isArray(a.refGallery)) a.refGallery.forEach((g) => pushRefPath(g && g.path));
-        if (Array.isArray(a.refImages)) a.refImages.forEach(pushRefPath);
-        if (refPaths.length > 1) {
+        let phCount = 0;
+        if (Array.isArray(a.refGallery)) {
+          a.refGallery.forEach((g) => {
+            if (!g) return;
+            if (g.path) pushRefPath(g.path, g);
+            else if (g.placeholder === true || g.label || g.prompt) {
+              phCount++;
+              refSlots.push({ path: "", ref: g, isPh: true });
+            }
+          });
+        }
+        if (Array.isArray(a.refImages)) a.refImages.forEach((p) => pushRefPath(p, null));
+        const realRefCount = refSlots.filter((x) => !x.isPh).length;
+        if (refSlots.length > 1 || phCount > 0) {
           const thumbs = el("div", "dr-entity-thumbs");
-          refPaths.slice(0, 4).forEach((rp) => {
-            const matchedRef = Array.isArray(a.refGallery) ? a.refGallery.find((g) => g && g.path === rp) : null;
+          refSlots.slice(0, 4).forEach((slotItem) => {
+            const matchedRef = slotItem.ref;
+            if (slotItem.isPh) {
+              const phLbl = (matchedRef && matchedRef.label) || "待补图";
+              const th = el("div", "dr-entity-thumb is-empty");
+              attachImageHoverName(th, `${phLbl}（待补图）`);
+              th.title = `${phLbl} · 占位子图（点击到右侧填写提示词或补图）`;
+              th.textContent = "空";
+              th.onclick = (ev) => {
+                ev.stopPropagation();
+                if (matchedRef && a.id) selectedRefByAsset.set(a.id, matchedRef.id);
+                selectAssetInPlace(ent, grp, { syncGalleryRefId: matchedRef && matchedRef.id });
+              };
+              thumbs.appendChild(th);
+              return;
+            }
+            const rp = slotItem.path;
             const refLabel = (matchedRef && matchedRef.label) || imageBaseNameOf(rp).replace(/\.[^.]+$/, "") || a.name || "参考图";
             const th = el("div", "dr-entity-thumb");
             th.dataset.drPeekTrigger = "1";
@@ -5388,7 +5470,7 @@
             };
             thumbs.appendChild(th);
           });
-          if (refPaths.length > 4) thumbs.appendChild(el("div", "dr-entity-thumb-more", `+${refPaths.length - 4}`));
+          if (refSlots.length > 4) thumbs.appendChild(el("div", "dr-entity-thumb-more", `+${refSlots.length - 4}`));
           card.appendChild(thumbs);
         }
 
@@ -5399,7 +5481,7 @@
         const hChip = el("button", "dr-entity-handle dr-mono", `@${a.handle || a.name}`);
         hChip.type = "button";
         hChip.title = "点击复制 @引用名";
-        hChip.onclick = (ev) => { ev.stopPropagation(); copyText(`@${a.handle || a.name}`, `已复制 @${a.handle || a.name}`, notify); };
+        hChip.onclick = (ev) => { ev.stopPropagation(); copyText(`@${a.handle || a.name}`, `已复制 @${a.handle || a.name}`, notify, hChip); };
         head.appendChild(hChip);
         body.appendChild(head);
 
@@ -5447,7 +5529,8 @@
         (Array.isArray(a.promptTargets) ? a.promptTargets : []).slice(0, 3).forEach((t) => {
           if (t && t.prompt) chips.appendChild(el("span", "dr-chip", t.label || t.targetId));
         });
-        if (refPaths.length) chips.appendChild(el("span", "dr-chip run", `🖼 ${refPaths.length}`));
+        if (realRefCount) chips.appendChild(el("span", "dr-chip run", `🖼 ${realRefCount}`));
+        if (phCount) chips.appendChild(el("span", "dr-chip warn", `待补图 ${phCount}`));
         foot.appendChild(chips);
         const usage = C().formatAssetUsageLine(grp.refCodes.length ? grp.refCodes : ent.refCodes, 2);
         const refLine = el("div", "dr-asset-refs", usage.text);
@@ -6092,8 +6175,79 @@
     const card = el("div", "dr-layer-card");
     const hd = el("div", "dr-layer-hd");
     const lt = el("div", "dr-row-nw");
-    lt.append(el("span", "dr-lbl", `多参考图画廊 (${asset.refGallery.length})`), el("span", "dr-mu", "点击图片可预览"));
+    const phTotal = asset.refGallery.filter((g) => !g.path).length;
+    lt.append(
+      el("span", "dr-lbl", `多参考图画廊 (${asset.refGallery.length}${phTotal ? ` · 待补图 ${phTotal}` : ""})`),
+      el("span", "dr-mu", "点击图片可预览，空槽位点击可补图"),
+    );
+    const isChAsset = !!(project && Array.isArray(project.chapters) && project.chapters.some((c) => Array.isArray(c.assets) && c.assets.some((a) => a && a.id === asset.id)));
+    const impCat = isChAsset ? "chapter_assets" : "global_assets";
+    const ownerChRef = isChAsset && project && Array.isArray(project.chapters)
+      ? project.chapters.find((c) => Array.isArray(c.assets) && c.assets.some((a) => a && a.id === asset.id))
+      : null;
+    const assetKey = asset.id || asset.handle || asset.name || "";
+
+    const fillPlaceholderSlot = async (slotItem) => {
+      if (!slotItem) return;
+      const pick = await api().directorPickFile({
+        title: `为「${slotItem.label || "占位子图"}」选择图片`,
+        multi: false,
+        filters: [{ name: "Images", extensions: ["png", "jpg", "jpeg", "webp", "bmp"] }],
+      });
+      if (!pick || pick.canceled) return;
+      const fp = pick.path || (Array.isArray(pick.paths) && pick.paths[0]) || "";
+      if (!fp) return;
+      const imp = await api().directorImportMedia({
+        projectId: project.id,
+        srcPath: fp,
+        category: impCat,
+        assetKind: asset.kind || "other",
+        assetName: asset.handle || asset.name || "",
+        chapterIndex: ownerChRef ? (Number(ownerChRef.index) || 1) : 0,
+        isChapter: isChAsset,
+      });
+      if (!imp || !imp.ok || !imp.path) {
+        notify((imp && imp.error) || "导入图片失败", "err");
+        return;
+      }
+      slotItem.path = imp.path;
+      delete slotItem.placeholder;
+      asset.placeholder = false;
+      C().syncAssetRefFields(asset);
+      saveProject();
+      if (assetKey) selectedRefByAsset.set(assetKey, slotItem.id);
+      rerender();
+      notify(`已为「${slotItem.label || "占位子图"}」补图（提示词已保留）`, "ok");
+    };
+
+    const rtBtns = el("div", "dr-row-nw");
+    const addPhB = el("button", "dr-btn xs", "+ 占位子图");
+    addPhB.type = "button";
+    addPhB.title = "在当前卡片内新增一张留空的子图槽位（可先写独立提示词，后续一键补图）";
+    addPhB.onclick = () => {
+      const nextNum = asset.refGallery.filter((g) => !g.path).length + 1;
+      const newSlot = {
+        id: "rg_ph_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 5),
+        label: `待补图 ${nextNum}`,
+        role: "variant",
+        path: "",
+        placeholder: true,
+        prompt: "",
+        negativePrompt: "",
+        model: "",
+        params: "",
+        isPrimary: false,
+      };
+      asset.refGallery.push(newSlot);
+      if (assetKey) selectedRefByAsset.set(assetKey, newSlot.id);
+      editingRefPromptIds.add(newSlot.id);
+      C().syncAssetRefFields(asset);
+      saveProject();
+      rerender();
+      notify("已新增占位子图槽位，可直接填写独立提示词或稍后补图", "ok");
+    };
     const addB = el("button", "dr-btn xs pri", "+ 添加参考图");
+    addB.type = "button";
     addB.onclick = async () => {
       const pick = await api().directorPickFile({
         title: "选择多张参考图",
@@ -6103,11 +6257,6 @@
       if (!pick || pick.canceled) return;
       const paths = Array.isArray(pick.paths) && pick.paths.length ? pick.paths : pick.path ? [pick.path] : [];
       if (!paths.length) return;
-      const isChAsset = !!(project && Array.isArray(project.chapters) && project.chapters.some((c) => Array.isArray(c.assets) && c.assets.some((a) => a && a.id === asset.id)));
-      const impCat = isChAsset ? "chapter_assets" : "global_assets";
-      const ownerChRef = isChAsset && project && Array.isArray(project.chapters)
-        ? project.chapters.find((c) => Array.isArray(c.assets) && c.assets.some((a) => a && a.id === asset.id))
-        : null;
       let added = 0;
       for (const fp of paths) {
         const imp = await api().directorImportMedia({
@@ -6125,13 +6274,13 @@
         }
         const savedPath = imp.path;
         const norm = String(savedPath).replace(/\\/g, "/").toLowerCase();
-        if (asset.refGallery.some((x) => x.path.replace(/\\/g, "/").toLowerCase() === norm)) continue;
+        if (asset.refGallery.some((x) => x.path && x.path.replace(/\\/g, "/").toLowerCase() === norm)) continue;
         asset.refGallery.push({
           id: "rg_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 5),
           label: fp.split(/[\\/]/).pop().replace(/\.[^.]+$/, ""),
           role: "ref",
           path: savedPath,
-          isPrimary: asset.refGallery.length === 0,
+          isPrimary: !asset.refGallery.some((x) => !!x.path),
         });
         added++;
       }
@@ -6142,7 +6291,8 @@
       rerender();
       notify(`已复制并添加 ${added} 张参考图`, "ok");
     };
-    hd.append(lt, addB);
+    rtBtns.append(addPhB, addB);
+    hd.append(lt, rtBtns);
     card.appendChild(hd);
 
     if (!asset.refGallery.length) {
@@ -6161,7 +6311,7 @@
         const fbRt = el("div", "dr-rg-prompt-rt");
         const fbCopy = el("button", "dr-btn xs", "复制提示词");
         fbCopy.type = "button";
-        fbCopy.onclick = () => copyText(fallbackInfo.prompt, "已复制提示词", notify);
+        fbCopy.onclick = () => copyText(fallbackInfo.prompt, "已复制提示词", notify, fbCopy);
         fbRt.appendChild(fbCopy);
         fbHd.append(fbLt, fbRt);
         fbBox.appendChild(fbHd);
@@ -6173,7 +6323,6 @@
       return card;
     }
 
-    const assetKey = asset.id || asset.handle || asset.name || "";
     const curSelId = selectedRefByAsset.get(assetKey) || "";
     const initialSelRef = asset.refGallery.find((x) => x.id === curSelId)
       || asset.refGallery.find((x) => x.isPrimary)
@@ -6197,23 +6346,34 @@
     };
 
     asset.refGallery.forEach((item) => {
-      const refName = String(item.label || "").trim() || imageBaseNameOf(item.path).replace(/\.[^.]+$/, "") || "参考图";
+      const isPh = !String(item.path || "").trim();
+      const refName = String(item.label || "").trim() || (isPh ? "待补图" : (imageBaseNameOf(item.path).replace(/\.[^.]+$/, "") || "参考图"));
       const isSelected = !!(initialSelRef && initialSelRef.id === item.id);
-      const it = el("div", "dr-rg-item" + (item.isPrimary ? " is-primary" : "") + (isSelected ? " is-selected" : ""));
+      const it = el("div", "dr-rg-item" + (item.isPrimary ? " is-primary" : "") + (isPh ? " is-placeholder" : "") + (isSelected ? " is-selected" : ""));
       itemEls.set(item.id, it);
       it.onclick = () => {
         selectRefInPlace(item);
       };
-      const th = el("div", "dr-rg-thumb");
-      attachImageHoverName(th, refName);
-      th.title = `${refName} · 点击放大预览与查看提示词`;
-      th.appendChild(createThumbImg(item.path, { edge: 320, container: th, fallbackText: item.label || "图" }));
-      th.onclick = (ev) => {
-        ev.stopPropagation();
-        selectRefInPlace(item);
-        if (typeof openFilePeek === "function") openFilePeek(item.path, { promptInfo: resolveAssetPromptInfo(asset, item) });
-        else if (typeof showToast === "function") showToast(item.path);
-      };
+      const th = el("div", "dr-rg-thumb" + (isPh ? " is-empty" : ""));
+      if (isPh) {
+        th.title = `${refName} · 点击选择图片填入此占位槽位`;
+        th.append(el("span", "dr-rg-ph-icon", "+"), el("span", "dr-rg-ph-txt", "待补图"));
+        th.onclick = (ev) => {
+          ev.stopPropagation();
+          selectRefInPlace(item);
+          fillPlaceholderSlot(item);
+        };
+      } else {
+        attachImageHoverName(th, refName);
+        th.title = `${refName} · 点击放大预览与查看提示词`;
+        th.appendChild(createThumbImg(item.path, { edge: 320, container: th, fallbackText: item.label || "图" }));
+        th.onclick = (ev) => {
+          ev.stopPropagation();
+          selectRefInPlace(item);
+          if (typeof openFilePeek === "function") openFilePeek(item.path, { promptInfo: resolveAssetPromptInfo(asset, item) });
+          else if (typeof showToast === "function") showToast(item.path);
+        };
+      }
 
       const meta = el("div", "dr-rg-meta");
       const rSel = el("select", "dr-select sm");
@@ -6228,28 +6388,39 @@
       rSel.onchange = () => { item.role = rSel.value; C().syncAssetRefFields(asset); saveProject(); };
 
       const btnR = el("div", "dr-row dr-between");
-      const pBtn = el("button", "dr-btn xs" + (item.isPrimary ? " pri" : ""), item.isPrimary ? "主图" : "设主图");
-      pBtn.style.cssText = "height:18px;font-size:9.5px;padding:0 4px;";
+      const pBtn = isPh
+        ? el("button", "dr-btn xs cyan", "补图")
+        : el("button", "dr-btn xs" + (item.isPrimary ? " pri" : ""), item.isPrimary ? "主图" : "设主图");
+      pBtn.type = "button";
+      pBtn.style.cssText = "height:18px;font-size:9.5px;padding:0 5px;";
       pBtn.onclick = (ev) => {
         ev.stopPropagation();
+        if (isPh) {
+          fillPlaceholderSlot(item);
+          return;
+        }
         asset.refGallery.forEach((g) => { g.isPrimary = g.id === item.id; });
         C().syncAssetRefFields(asset);
         saveProject();
         rerender();
       };
       const rmBtn = el("button", "dr-btn xs bad", "✕");
+      rmBtn.type = "button";
       rmBtn.style.cssText = "height:18px;font-size:9.5px;padding:0 4px;";
       const rmItem = () => {
-        const rmNorm = String(item.path || "").replace(/\\/g, "/").toLowerCase();
-        const isRm = (pStr) => !!pStr && String(pStr).replace(/\\/g, "/").toLowerCase() === rmNorm;
+        const rmNorm = String(item.path || "").trim().replace(/\\/g, "/").toLowerCase();
+        const isRm = (pStr) => !!rmNorm && !!pStr && String(pStr).replace(/\\/g, "/").toLowerCase() === rmNorm;
         asset.refGallery = asset.refGallery.filter((g) => g.id !== item.id);
-        asset.refImages = asset.refGallery.map((g) => g.path);
-        if (isRm(asset.mediaPath)) asset.mediaPath = "";
-        if (asset.turnaround && typeof asset.turnaround === "object") {
-          if (isRm(asset.turnaround.front)) asset.turnaround.front = "";
-          if (isRm(asset.turnaround.side)) asset.turnaround.side = "";
-          if (isRm(asset.turnaround.back)) asset.turnaround.back = "";
+        asset.refImages = asset.refGallery.map((g) => g.path).filter(Boolean);
+        if (rmNorm) {
+          if (isRm(asset.mediaPath)) asset.mediaPath = "";
+          if (asset.turnaround && typeof asset.turnaround === "object") {
+            if (isRm(asset.turnaround.front)) asset.turnaround.front = "";
+            if (isRm(asset.turnaround.side)) asset.turnaround.side = "";
+            if (isRm(asset.turnaround.back)) asset.turnaround.back = "";
+          }
         }
+        editingRefPromptIds.delete(item.id);
         C().syncAssetRefFields(asset);
         saveProject();
         rerender();
@@ -6260,8 +6431,9 @@
         : `@${asset.handle || asset.name}`;
       it.addEventListener("contextmenu", (ev) => {
         openContextMenu(ev, [
-          { header: refName },
-          { label: "预览图片与提示词", onClick: () => { if (typeof openFilePeek === "function") openFilePeek(item.path, { promptInfo: resolveAssetPromptInfo(asset, item) }); } },
+          { header: isPh ? `${refName}（占位子图）` : refName },
+          isPh ? { label: "补图（导入图片填入此槽位）", onClick: () => fillPlaceholderSlot(item) } : null,
+          !isPh ? { label: "预览图片与提示词", onClick: () => { if (typeof openFilePeek === "function") openFilePeek(item.path, { promptInfo: resolveAssetPromptInfo(asset, item) }); } } : null,
           { label: `复制 @引用（${refTok}）`, onClick: () => copyText(refTok, `已复制 ${refTok}`, notify) },
           typeof openModal === "function" ? {
             label: "设置 @子引用别名（handle）",
@@ -6291,7 +6463,7 @@
               onConfirm: (next) => { item.label = next; C().syncAssetRefFields(asset); saveProject(); rerender(); notify("已重命名参考图", "ok"); },
             }),
           } : null,
-          !item.isPrimary ? {
+          (!isPh && !item.isPrimary) ? {
             label: "设为主图",
             onClick: () => {
               asset.refGallery.forEach((g) => { g.isPrimary = g.id === item.id; });
@@ -6300,9 +6472,9 @@
               rerender();
             },
           } : null,
-          { label: "在资源管理器中显示", onClick: () => revealFileInExplorer(item.path, notify) },
+          !isPh ? { label: "在资源管理器中显示", onClick: () => revealFileInExplorer(item.path, notify) } : null,
           { sep: true },
-          { label: "移除参考图", danger: true, onClick: rmItem },
+          { label: isPh ? "移除占位子图" : "移除参考图", danger: true, onClick: rmItem },
         ], { anchorEl: it });
       });
       const nmEl = el("div", "dr-rg-name", refName);
@@ -6324,7 +6496,7 @@
       handleEl.title = `唯一 @引用字段：${refTok}\n点击复制，右键可设置简短别名`;
       handleEl.onclick = (ev) => {
         ev.stopPropagation();
-        copyText(refTok, `已复制 ${refTok}`, notify);
+        copyText(refTok, `已复制 ${refTok}`, notify, handleEl);
       };
       btnR.append(pBtn, rmBtn);
       meta.append(nmEl, handleEl, rSel, btnR);
@@ -6337,11 +6509,12 @@
     renderPromptHost = (selRef) => {
       promptHost.innerHTML = "";
       if (!selRef) return;
-      const selName = String(selRef.label || "").trim() || imageBaseNameOf(selRef.path).replace(/\.[^.]+$/, "") || "参考图";
+      const isPhSel = !String(selRef.path || "").trim();
+      const selName = String(selRef.label || "").trim() || (isPhSel ? "待补图" : (imageBaseNameOf(selRef.path).replace(/\.[^.]+$/, "") || "参考图"));
       const pBox = el("div", "dr-rg-prompt-box");
       const pHd = el("div", "dr-rg-prompt-hd");
       const pLt = el("div", "dr-rg-prompt-lt");
-      const pTitle = el("span", "dr-rg-prompt-title", `选中：${selName}`);
+      const pTitle = el("span", "dr-rg-prompt-title", isPhSel ? `占位子图：${selName}` : `选中：${selName}`);
       pTitle.title = selName;
       pLt.append(pTitle);
       const brandChip = el("span", "dr-chip", "检测中…");
@@ -6379,6 +6552,14 @@
           const curRaw = String(selRef.model || (info && info.model) || "").trim();
           const curCid = (C() && typeof C().canonicalBrandId === "function" && curRaw) ? C().canonicalBrandId(curRaw, "image") : "";
           const isPresetMatch = !!(curCid && presetIds.has(curCid) && curCid !== "custom");
+
+          const copyEditBtn = el("button", "dr-btn xs", "复制提示词");
+          copyEditBtn.type = "button";
+          const syncCopyEditState = () => {
+            copyEditBtn.disabled = !String(selRef.prompt || "").trim();
+          };
+          copyEditBtn.onclick = () => copyText(String(selRef.prompt || ""), "已复制提示词", notify, copyEditBtn);
+          pRt.insertBefore(copyEditBtn, editBtn);
 
           const brandRow = el("div", "dr-rg-edit-row");
           brandRow.appendChild(el("span", "dr-mu", "品牌"));
@@ -6428,27 +6609,28 @@
           const ta = document.createElement("textarea");
           ta.className = "dr-textarea sm dr-mono";
           ta.rows = 4;
-          ta.value = String(selRef.prompt || (info && info.prompt) || "");
-          ta.placeholder = "记录该参考图的生成提示词…";
-          ta.oninput = () => { selRef.prompt = ta.value; saveProject(true); };
-          ta.onchange = () => { selRef.prompt = ta.value; C().syncAssetRefFields(asset); saveProject(); };
+          ta.value = String(selRef.prompt || (isPhSel ? "" : (info && info.prompt)) || "");
+          ta.placeholder = isPhSel ? "填写该占位子图的独立生成提示词…" : "记录该参考图的生成提示词…";
+          ta.oninput = () => { selRef.prompt = ta.value; syncCopyEditState(); saveProject(true); };
+          ta.onchange = () => { selRef.prompt = ta.value; syncCopyEditState(); C().syncAssetRefFields(asset); saveProject(); };
           contentSlot.appendChild(ta);
 
           const negInp = el("input", "dr-input sm dr-mono");
-          negInp.value = String(selRef.negativePrompt || (info && info.negativePrompt) || "");
+          negInp.value = String(selRef.negativePrompt || (isPhSel ? "" : (info && info.negativePrompt)) || "");
           negInp.placeholder = "反向提示词（可选）";
           negInp.oninput = () => { selRef.negativePrompt = negInp.value; saveProject(true); };
           negInp.onchange = () => { selRef.negativePrompt = negInp.value; C().syncAssetRefFields(asset); saveProject(); };
           contentSlot.appendChild(negInp);
 
           const parInp = el("input", "dr-input sm dr-mono");
-          parInp.value = String(selRef.params || (info && info.params) || "");
+          parInp.value = String(selRef.params || (isPhSel ? "" : (info && info.params)) || "");
           parInp.placeholder = "参数（可选，如 --ar 16:9 --v 6.1）";
           parInp.oninput = () => { selRef.params = parInp.value; saveProject(true); };
           parInp.onchange = () => { selRef.params = parInp.value; C().syncAssetRefFields(asset); saveProject(); };
           contentSlot.appendChild(parInp);
 
           syncBrandChip();
+          syncCopyEditState();
           return;
         }
         if (info && info.prompt) {
@@ -6465,29 +6647,43 @@
           }
           const copyB = el("button", "dr-btn xs", "复制提示词");
           copyB.type = "button";
-          copyB.onclick = () => copyText(info.prompt, "已复制提示词", notify);
+          copyB.onclick = () => copyText(info.prompt, "已复制提示词", notify, copyB);
           pRt.insertBefore(copyB, editBtn);
         } else {
           brandChip.textContent = brandLabel || "未标注品牌";
           brandChip.className = brandLabel ? "dr-chip dr-rg-brand" : "dr-chip";
           brandChip.title = rawModel ? `原始模型：${rawModel}` : "暂无提示词";
-          contentSlot.appendChild(el("div", "dr-mu", "暂无提示词，点击「编辑」可填写提示词与品牌。"));
+          contentSlot.appendChild(el("div", "dr-mu", isPhSel ? "占位子图尚无独立提示词，点击「编辑」填写或点击「补图」导入图片。" : "暂无提示词，点击「编辑」可填写提示词与品牌。"));
         }
       };
 
-      const directRefInfo = selRef.prompt ? resolveAssetPromptInfo(asset, selRef, { includeBaseSpec: false }) : null;
-      if (directRefInfo) {
-        renderPromptContent(directRefInfo);
+      if (isPhSel) {
+        const phInfo = String(selRef.prompt || "").trim()
+          ? {
+              prompt: String(selRef.prompt).trim(),
+              negativePrompt: String(selRef.negativePrompt || "").trim(),
+              model: String(selRef.model || "").trim(),
+              brand: resolveImageBrandLabel(selRef.model || ""),
+              params: String(selRef.params || "").trim(),
+              source: "占位子图独立提示词",
+            }
+          : null;
+        renderPromptContent(phInfo);
       } else {
-        const cachedMeta = imagePromptCache.get(selRef.path);
-        if (cachedMeta) {
-          renderPromptContent(cachedMeta.hasPrompt ? cachedMeta : resolveAssetPromptInfo(asset, null, { includeBaseSpec: false }));
+        const directRefInfo = selRef.prompt ? resolveAssetPromptInfo(asset, selRef, { includeBaseSpec: false }) : null;
+        if (directRefInfo) {
+          renderPromptContent(directRefInfo);
         } else {
-          renderPromptContent(resolveAssetPromptInfo(asset, null, { includeBaseSpec: false }));
-          probeImagePrompt(selRef.path).then((metaRes) => {
-            if (!pBox.isConnected) return;
-            if (metaRes && metaRes.hasPrompt) renderPromptContent(metaRes);
-          });
+          const cachedMeta = imagePromptCache.get(selRef.path);
+          if (cachedMeta) {
+            renderPromptContent(cachedMeta.hasPrompt ? cachedMeta : resolveAssetPromptInfo(asset, null, { includeBaseSpec: false }));
+          } else {
+            renderPromptContent(resolveAssetPromptInfo(asset, null, { includeBaseSpec: false }));
+            probeImagePrompt(selRef.path).then((metaRes) => {
+              if (!pBox.isConnected) return;
+              if (metaRes && metaRes.hasPrompt) renderPromptContent(metaRes);
+            });
+          }
         }
       }
       promptHost.appendChild(pBox);
@@ -6528,6 +6724,7 @@
     openConfirmModal,
     openVideoLibBatchPostModal,
     revealFileInExplorer,
+    showCopyTooltip,
     showMcpPromptPopover,
     closeMcpPromptPopover,
   };

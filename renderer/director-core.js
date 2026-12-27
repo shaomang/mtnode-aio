@@ -1782,9 +1782,11 @@
 
   function normalizeRefGallery(gallery, refImages, turnaround, mediaPath, kind) {
     const out = [];
-    const seen = new Set();
+    const seenPaths = new Set();
+    const seenIds = new Set();
     const isAudAsset = kind === "audio";
     const isVidAsset = kind === "video";
+    const allowPlaceholder = !isAudAsset && !isVidAsset;
     const mediaRe = isAudAsset
       ? /\.(mp3|wav|ogg|flac|aac|m4a)$/i
       : isVidAsset
@@ -1792,29 +1794,60 @@
         : /\.(png|jpe?g|webp|bmp|gif)$/i;
     const defaultRole = isAudAsset ? "master" : isVidAsset ? "ref_clip" : "";
     const push = (entry) => {
-      const p = String((entry && entry.path) || "").trim();
-      if (!p) return;
+      if (!entry || typeof entry !== "object") return;
+      const p = String(entry.path || "").trim();
+      const rawId = String(entry.id || "").trim();
+      const hasMeta = !!(
+        entry.placeholder === true ||
+        String(entry.label || "").trim() ||
+        String(entry.prompt || "").trim() ||
+        String(entry.handle || "").trim() ||
+        rawId
+      );
+      if (!p) {
+        if (!allowPlaceholder || !hasMeta) return;
+        const pid = rawId || ("rg_ph_" + out.length + "_" + Math.random().toString(36).slice(2, 6));
+        if (seenIds.has(pid)) return;
+        seenIds.add(pid);
+        const item = {
+          id: pid,
+          label: String(entry.label || `待补图 ${out.length + 1}`).trim() || `待补图 ${out.length + 1}`,
+          role: String(entry.role || "variant"),
+          path: "",
+          placeholder: true,
+          isPrimary: false,
+        };
+        if (entry.handle !== undefined && String(entry.handle).trim()) item.handle = String(entry.handle).trim().replace(/^@+/, "");
+        if (entry.prompt !== undefined) item.prompt = String(entry.prompt);
+        if (entry.negativePrompt !== undefined && String(entry.negativePrompt).trim()) item.negativePrompt = String(entry.negativePrompt);
+        if (entry.model !== undefined && String(entry.model).trim()) item.model = String(entry.model);
+        if (entry.params !== undefined && String(entry.params).trim()) item.params = String(entry.params);
+        out.push(item);
+        return;
+      }
       const norm = p.replace(/\\/g, "/").toLowerCase();
-      if (seen.has(norm)) return;
-      seen.add(norm);
+      if (seenPaths.has(norm)) return;
+      seenPaths.add(norm);
       const base = p.split(/[\\/]/).pop() || p;
+      const itemId = rawId || ("rg_" + out.length + "_" + norm.slice(-8).replace(/[^a-z0-9]/g, ""));
+      seenIds.add(itemId);
       const item = {
-        id: String((entry && entry.id) || ("rg_" + out.length + "_" + norm.slice(-8).replace(/[^a-z0-9]/g, ""))),
-        label: String((entry && entry.label) || base.replace(/\.[^.]+$/, "")).trim() || base,
-        role: String((entry && entry.role) || defaultRole || inferRefRoleFromPath(p)),
+        id: itemId,
+        label: String(entry.label || base.replace(/\.[^.]+$/, "")).trim() || base,
+        role: String(entry.role || defaultRole || inferRefRoleFromPath(p)),
         path: p,
-        isPrimary: !!(entry && entry.isPrimary),
+        isPrimary: !!entry.isPrimary,
       };
-      if (entry && entry.handle !== undefined && String(entry.handle).trim()) item.handle = String(entry.handle).trim().replace(/^@+/, "");
-      if (entry && entry.prompt !== undefined && String(entry.prompt).trim()) item.prompt = String(entry.prompt);
-      if (entry && entry.negativePrompt !== undefined && String(entry.negativePrompt).trim()) item.negativePrompt = String(entry.negativePrompt);
-      if (entry && entry.model !== undefined && String(entry.model).trim()) item.model = String(entry.model);
-      if (entry && entry.params !== undefined && String(entry.params).trim()) item.params = String(entry.params);
+      if (entry.handle !== undefined && String(entry.handle).trim()) item.handle = String(entry.handle).trim().replace(/^@+/, "");
+      if (entry.prompt !== undefined && String(entry.prompt).trim()) item.prompt = String(entry.prompt);
+      if (entry.negativePrompt !== undefined && String(entry.negativePrompt).trim()) item.negativePrompt = String(entry.negativePrompt);
+      if (entry.model !== undefined && String(entry.model).trim()) item.model = String(entry.model);
+      if (entry.params !== undefined && String(entry.params).trim()) item.params = String(entry.params);
       out.push(item);
     };
     if (Array.isArray(gallery)) gallery.forEach(push);
     if (mediaPath && mediaRe.test(mediaPath)) {
-      push({ path: mediaPath, role: defaultRole || inferRefRoleFromPath(mediaPath), isPrimary: out.length === 0 });
+      push({ path: mediaPath, role: defaultRole || inferRefRoleFromPath(mediaPath), isPrimary: !out.some((x) => x.path) });
     }
     if (!isAudAsset && !isVidAsset) {
       if (turnaround && typeof turnaround === "object") {
@@ -1826,7 +1859,10 @@
         refImages.forEach((rp) => push({ path: rp, role: inferRefRoleFromPath(rp) }));
       }
     }
-    if (out.length && !out.some((x) => x.isPrimary)) out[0].isPrimary = true;
+    // Only non-empty images may be primary; clear accidental primary flag on placeholder slots
+    out.forEach((x) => { if (!x.path) x.isPrimary = false; });
+    const firstWithPath = out.find((x) => !!x.path);
+    if (firstWithPath && !out.some((x) => x.isPrimary && x.path)) firstWithPath.isPrimary = true;
     return out;
   }
 
@@ -1836,16 +1872,16 @@
     const gal = normalizeRefGallery(asset.refGallery, asset.refImages, asset.turnaround, asset.mediaPath, kind);
     asset.refGallery = gal;
     if (kind === "audio" || kind === "video") {
-      const prim = gal.find((x) => x.isPrimary) || gal[0] || null;
+      const prim = gal.find((x) => x.isPrimary && x.path) || gal.find((x) => x.path) || null;
       if (prim) asset.mediaPath = prim.path;
       return asset;
     }
-    asset.refImages = gal.map((x) => x.path);
-    const prim = gal.find((x) => x.isPrimary) || gal[0] || null;
+    asset.refImages = gal.map((x) => x.path).filter(Boolean);
+    const prim = gal.find((x) => x.isPrimary && x.path) || gal.find((x) => x.path) || null;
     if (prim && (!asset.mediaPath || /\.(png|jpe?g|webp|bmp|gif)$/i.test(asset.mediaPath))) {
       asset.mediaPath = prim.path;
     }
-    const ta = gal.find((x) => x.role === "turnaround") || prim;
+    const ta = gal.find((x) => x.role === "turnaround" && x.path) || prim;
     if (!asset.turnaround || typeof asset.turnaround !== "object") {
       asset.turnaround = { front: "", side: "", back: "" };
     }

@@ -1492,6 +1492,30 @@ button.pk-badge.pk-btn:hover {
   flex-wrap: wrap
 }
 
+/* API Key 验证内联结果提示（避免成功/不支持提示被静默吞掉） */
+.pf-key-test-msg {
+  margin-top: 4px;
+  font-size: 11px;
+  line-height: 1.4;
+  word-break: break-word;
+}
+
+.pf-key-test-msg.is-busy {
+  color: var(--muted);
+}
+
+.pf-key-test-msg.is-ok {
+  color: var(--green, #4ade80);
+}
+
+.pf-key-test-msg.is-warn {
+  color: var(--orange2, #fbbf24);
+}
+
+.pf-key-test-msg.is-err {
+  color: var(--red, #f87171);
+}
+
 /* 模型列表下方的识别提示行 */
 .mo-kind-hint {
   display: flex;

@@ -7050,11 +7050,17 @@ function addProviderDialog(opts) {
   keyTest.title = I18n.t("向服务商发起无 Token 消耗的校验请求");
   keyTest.onclick = async (ev) => {
     ev.preventDefault();
+    ev.stopPropagation();
     const p = catalogAddableProviders().find((x) => x.id === provSel.value);
     await validateProviderApiKey(
       {
+        id: (p && p.id) || "",
+        name: nameInp.value || (p && p.name) || "",
         type: (p && p.type) || "text_openai",
         baseUrl: (p && p.baseUrl) || "",
+        source: (p && p.source) || "",
+        videoChannel: (p && p.videoChannel) || "",
+        ttsChannel: (p && p.ttsChannel) || "",
         apiKey: keyInp.value,
       },
       keyTest,
@@ -7238,10 +7244,14 @@ function addProviderDialog(opts) {
   mKeyTest.title = I18n.t("向服务商发起无 Token 消耗的校验请求");
   mKeyTest.onclick = async (ev) => {
     ev.preventDefault();
+    ev.stopPropagation();
     await validateProviderApiKey(
       {
+        name: (typeof mNameInp !== "undefined" && mNameInp && mNameInp.value) || "",
         type: mTypeSel.value,
         baseUrl: mUrlInp.value,
+        videoChannel: (typeof mHwChannelSel !== "undefined" && mHwChannelSel && mHwChannelSel.value) || "",
+        videoCreatePath: (typeof mCvCreateInp !== "undefined" && mCvCreateInp && mCvCreateInp.value) || "",
         apiKey: mKeyInp.value,
       },
       mKeyTest,
@@ -8631,59 +8641,115 @@ async function fetchModelsToProvider(prov, btn) {
   host.focus();
 }
 
-/* 设置页：无 Token 消耗校验 API Key（主进程 GET /models 等） */
+/* 设置页：无 Token 消耗校验 API Key（内联状态提示 + 明确区分真校验与「无校验接口」） */
+function setKeyTestStatusEl(btn, kind, text) {
+  if (!btn || !btn.parentNode) return;
+  const host = btn.parentNode.parentNode || btn.parentNode;
+  if (!host || !host.appendChild) return;
+  let msgEl = host.querySelector(".pf-key-test-msg");
+  if (!text) {
+    if (msgEl && msgEl.parentNode) msgEl.parentNode.removeChild(msgEl);
+    return;
+  }
+  if (!msgEl) {
+    msgEl = document.createElement("div");
+    msgEl.className = "pf-key-test-msg";
+    host.appendChild(msgEl);
+  }
+  msgEl.className = "pf-key-test-msg" + (kind ? " is-" + kind : "");
+  msgEl.textContent = text;
+}
+
 async function validateProviderApiKey(prov, btn) {
-  const apiKey = String((prov && prov.apiKey) || "").trim();
-  const baseUrl = String((prov && prov.baseUrl) || "").trim();
-  /* HappyWan 走内置通道，地址空着也能验证（通道决定地址），不拿「未配置接口地址」挡人 */
-  const isHappywan = String((prov && prov.type) || "") === "video_happywan";
-  const isMcp = isMcpVideoType(String((prov && prov.type) || ""));
-  if (!apiKey && !isMcp) {
-    toast(I18n.t("请填写 API Key"), "warn");
+  const p = prov || {};
+  const pType = String(p.type || "text_openai");
+  const apiKey = String(p.apiKey || "").trim();
+  const baseUrl = String(p.baseUrl || "").trim();
+  const isHappywan = pType === "video_happywan";
+  const isMcp = isMcpVideoType(pType) || isMcpMusicType(pType);
+  const isTts = /^tts_/i.test(pType);
+  if (!apiKey && !isMcp && !isTts) {
+    const m = I18n.t("请填写 API Key");
+    setKeyTestStatusEl(btn, "warn", "ⓘ " + m);
+    toast(m, "warn");
     return false;
   }
-  if (!baseUrl && !isHappywan && !isMcp) {
-    toast(I18n.t("未配置接口地址（设置 · API/配置）"), "warn");
+  if (!baseUrl && !isHappywan && !isMcp && (!isTts || pType === "tts_custom")) {
+    const m = I18n.t("未配置接口地址（设置 · API/配置）");
+    setKeyTestStatusEl(btn, "warn", "ⓘ " + m);
+    toast(m, "warn");
     return false;
   }
-  const label = btn ? btn.textContent : "";
+  if (!window.api || typeof window.api.apiValidateKey !== "function") {
+    const m = I18n.t("当前环境不支持在线验证 API Key");
+    setKeyTestStatusEl(btn, "warn", "ⓘ " + m);
+    toast(m, "warn");
+    return false;
+  }
+  const origLabel = (btn && btn.dataset && btn.dataset.origLabel) || (btn ? btn.textContent : "") || I18n.t("验证");
   if (btn) {
+    if (btn.dataset) btn.dataset.origLabel = origLabel;
     btn.disabled = true;
     btn.textContent = I18n.t("验证中…");
   }
+  setKeyTestStatusEl(btn, "busy", I18n.t("正在验证 API Key…"));
+  let tempLabel = "";
   try {
     const r = await window.api.apiValidateKey({
-      id: (prov && prov.id) || "",
-      type: (prov && prov.type) || "text_openai",
+      id: p.id || "",
+      name: p.name || "",
+      source: p.source || "",
+      type: pType,
       baseUrl,
-      workspaceId: (prov && prov.workspaceId) || "",
-      videoRegion: (prov && prov.videoRegion) || "",
-      videoCreatePath: (prov && prov.videoCreatePath) || "",
-      videoChannel: (prov && prov.videoChannel) || "",
+      workspaceId: p.workspaceId || "",
+      videoRegion: p.videoRegion || "",
+      videoCreatePath: p.videoCreatePath || "",
+      videoChannel: p.videoChannel || "",
+      ttsAppId: p.ttsAppId || p.appId || "",
+      ttsSecretId: p.ttsSecretId || p.secretId || "",
+      ttsApiSecret: p.ttsApiSecret || p.apiSecret || "",
+      ttsChannel: p.ttsChannel || "",
+      mcpUrl: p.mcpUrl || "",
       apiKey,
     });
     if (r && r.ok) {
-      toast(I18n.t("API Key 验证成功（无 Token 消耗）"), "ok");
+      if (r.unsupported) {
+        const msg = String(r.message || I18n.t("该服务商暂未提供无消耗的 Key 校验功能，请以实际调用为准"));
+        setKeyTestStatusEl(btn, "warn", "ⓘ " + msg);
+        toast(msg, "warn");
+        tempLabel = I18n.t("无校验接口");
+        return true;
+      }
+      const msg = String(r.message || I18n.t("API Key 验证成功（无 Token 消耗）"));
+      setKeyTestStatusEl(btn, "ok", "✓ " + msg);
+      toast(msg, "copy");
+      tempLabel = I18n.t("✓ 已通过");
       return true;
     }
-    const detail = r && r.error ? String(r.error) : "";
-    toast(
+    const detail = r && r.error ? String(r.error) : I18n.t("服务商未返回明确原因");
+    const errText =
       detail.indexOf(I18n.t("API Key 验证失败")) === 0
         ? detail
-        : I18n.t("API Key 验证失败") + (detail ? "：" + detail : ""),
-      "err",
-    );
+        : I18n.t("API Key 验证失败") + (detail ? "：" + detail : "");
+    setKeyTestStatusEl(btn, "err", "✕ " + errText);
+    toast(errText, "err");
     return false;
   } catch (e) {
-    toast(
-      I18n.t("API Key 验证失败") + "：" + ((e && e.message) || String(e)),
-      "err",
-    );
+    const errText = I18n.t("API Key 验证失败") + "：" + ((e && e.message) || String(e));
+    setKeyTestStatusEl(btn, "err", "✕ " + errText);
+    toast(errText, "err");
     return false;
   } finally {
     if (btn) {
       btn.disabled = false;
-      btn.textContent = label || I18n.t("验证");
+      if (tempLabel) {
+        btn.textContent = tempLabel;
+        setTimeout(() => {
+          if (btn.textContent === tempLabel) btn.textContent = origLabel;
+        }, 2200);
+      } else {
+        btn.textContent = origLabel;
+      }
     }
   }
 }
@@ -10671,6 +10737,7 @@ function provCard(prov, i, onChange) {
     testBtn.type = "button";
     testBtn.onclick = (ev) => {
       ev.preventDefault();
+      ev.stopPropagation();
       validateProviderApiKey(prov, testBtn);
     };
     wrap.appendChild(inp);

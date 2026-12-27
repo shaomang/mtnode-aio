@@ -1897,11 +1897,18 @@ async function validateVideoProviderKey(provider, apiKey, deps) {
   if (got.status === 401 || got.status === 403) {
     return { ok: false, error: "API Key 验证失败" };
   }
-  /* 部分平台对 GET /v2/generations 或 /models 返回 400/404/405 但说明鉴权已通过 */
+  /* 部分平台对 GET /v2/generations 或 /models 返回 400/404/405/501 说明未提供无消耗校验接口 */
   if (got.status >= 500) {
     return { ok: false, error: "API Key 验证失败：" + formatApiError(got.status, got.j, got.text) };
   }
-  return { ok: true };
+  if (t !== "video_happywan" && (got.status === 400 || got.status === 404 || got.status === 405 || got.status === 501)) {
+    return {
+      ok: true,
+      unsupported: true,
+      message: "该视频接口未提供无消耗的 Key 校验端点（仅确认网络可达，HTTP " + got.status + "），请以实际生成为准",
+    };
+  }
+  return { ok: true, message: "API Key 验证成功（无 Token 消耗）" };
 }
 
 async function listVideoProviderModels(provider, apiKey, deps) {

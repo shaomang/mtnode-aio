@@ -8010,11 +8010,13 @@ async function apiCall({
   return await attempt();
 }
 
-/* 无 Token 消耗的 API Key 校验：OpenAI 兼容走 GET /models；
-   Stability 走账户信息；均不触发计费推理/生图。 */
+/* 无 Token 消耗的 API Key 校验：OpenAI 兼容多端点探测 GET /models；
+   Stability 走账户信息；Anthropic / Gemini 自动切换原生鉴权头；
+   服务端无免费校验端点（404/405/501）时返回 unsupported:true 明确提示。 */
 async function validateApiKey(provider) {
   checkProvider(provider);
-  if (String(provider.type || "") === "music_suno_mcp") {
+  const pType = String(provider.type || "");
+  if (pType === "music_suno_mcp") {
     const r = await getSunoMcp().listModels();
     if (!r || !r.ok) {
       return { ok: false, error: (r && r.error) || I18n.t("Suno MCP 验证失败") };
@@ -8028,44 +8030,99 @@ async function validateApiKey(provider) {
       }),
     };
   }
-  if (ttsApi.TTS_PROVIDER_TYPES.has(String(provider.type || ""))) {
+  if (ttsApi.TTS_PROVIDER_TYPES.has(pType)) {
     return await ttsApi.validateTtsProviderKey(provider, providerAuthKey(provider), { getCloudCliHub });
   }
-  if (videoApi.VIDEO_PROVIDER_TYPES.has(String(provider.type || ""))) {
+  if (videoApi.VIDEO_PROVIDER_TYPES.has(pType)) {
     return await videoApi.validateVideoProviderKey(provider, providerAuthKey(provider), {
-    getKlingMcp,
-    getAigcMcpHub,
-  });
+      getKlingMcp,
+      getAigcMcpHub,
+    });
   }
   const base = String(provider.baseUrl).trim().replace(/\/+$/, "");
+  const authKey = String(providerAuthKey(provider) || "").trim();
+  if (!authKey) {
+    return { ok: false, error: I18n.t("请先填写 API Key") };
+  }
+  const isAnthropic = /api\.anthropic\.com/i.test(base);
+  const isGemini = /generativelanguage\.googleapis\.com/i.test(base);
   const headers = {
-    /* 走 providerAuthKey：中转卡的凭据在卡上（老配置里还是占位串时由它兜底），
-       直取 provider.apiKey 会让老配置的「验证 Key」对中转卡恒失败。 */
-    Authorization: "Bearer " + providerAuthKey(provider),
     Accept: "application/json",
+    ...(isAnthropic
+      ? { "x-api-key": authKey, "anthropic-version": "2023-06-01" }
+      : isGemini
+        ? { "x-goog-api-key": authKey }
+        : { Authorization: "Bearer " + authKey }),
   };
-  let url = base + "/models";
-  if (provider.type === "image_stability") {
-    url = base + "/v1/user/account";
-  } else if (provider.type === "image_mj") {
+
+  let urls = [];
+  if (pType === "image_stability") {
+    urls = [base + "/v1/user/account"];
+  } else if (pType === "image_mj") {
     /* 自定义 MJ 网关多为单点 POST；用 GET 探测鉴权，不发起生图 */
-    url = base;
+    urls = [base];
+  } else if (isGemini) {
+    const clean = base.replace(/\/(v1beta|v1)\/?$/i, "");
+    urls = [clean + "/v1beta/models", clean + "/v1/models"];
+  } else {
+    urls = modelsEndpointsOf(base);
+    if (!urls.length) urls = [base + "/models"];
   }
-  const { status, j, text } = await fetchJson(
-    url,
-    { method: "GET", headers },
-    30000,
-  );
-  if (status === 401 || status === 403) {
-    return { ok: false, error: I18n.t("API Key 验证失败") };
-  }
-  if (status >= 400) {
+
+  let last = null;
+  let allUnsupported = true;
+  for (const url of urls) {
+    let got = null;
+    try {
+      got = await fetchJson(url, { method: "GET", headers }, 15000);
+    } catch (err) {
+      allUnsupported = false;
+      last = { status: 0, j: null, text: String((err && err.message) || err) };
+      continue;
+    }
+    last = got;
+    if (got.status === 401 || got.status === 403) {
+      return { ok: false, error: I18n.t("API Key 验证失败：密钥无效或无权限（HTTP {s}）", { s: String(got.status) }) };
+    }
+    if (got.status >= 200 && got.status < 300) {
+      if (pType === "image_mj" && !got.j) {
+        return {
+          ok: true,
+          unsupported: true,
+          message: I18n.t("Midjourney 自定义网关不提供无消耗的 Key 校验接口，仅确认地址可达，请以实际生图为准"),
+        };
+      }
+      return { ok: true, message: I18n.t("API Key 验证成功（无 Token 消耗）") };
+    }
+    if (got.status === 404 || got.status === 405 || got.status === 501) {
+      continue;
+    }
+    allUnsupported = false;
     return {
       ok: false,
-      error: I18n.t("API Key 验证失败") + "：" + apiErr(status, j, text),
+      error: I18n.t("API Key 验证失败") + "：" + apiErr(got.status, got.j, got.text),
     };
   }
-  return { ok: true };
+
+  if (allUnsupported && last && (last.status === 404 || last.status === 405 || last.status === 501)) {
+    return {
+      ok: true,
+      unsupported: true,
+      message:
+        pType === "image_mj"
+          ? I18n.t("Midjourney 自定义网关不提供无消耗的 Key 校验功能，仅确认接口可达，请以实际生图为准")
+          : I18n.t("该服务商未提供无消耗的 Key 校验接口（HTTP {s}），仅确认地址可达，请以实际调用为准", {
+              s: String(last.status),
+            }),
+    };
+  }
+  return {
+    ok: false,
+    error:
+      I18n.t("API Key 验证失败") +
+      "：" +
+      (last && last.status >= 400 ? apiErr(last.status, last.j, last.text) : (last && last.text) || I18n.t("无响应")),
+  };
 }
 
 /* 只取文档口径的模型 id：字符串直用；对象取 id / model / name（部分网关会

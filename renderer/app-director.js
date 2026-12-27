@@ -2741,10 +2741,13 @@
     const videoGenButtons = [
       {
         label: "复制提示词",
-        onClick: () => {
+        onClick: (ev) => {
           const toCopy = showRawSource ? rawRefPrompt : compiled.prompt;
           if (typeof appClipboardWrite === "function") appClipboardWrite(toCopy);
-          notify("已复制提示词", "ok");
+          if (ST() && typeof ST().showCopyTooltip === "function") {
+            ST().showCopyTooltip((ev && ev.currentTarget) || null, "✓ 已复制提示词");
+          }
+          notify("已复制提示词", "copy");
         },
       },
     ];
@@ -5567,6 +5570,7 @@
         ], { anchorEl });
       };
 
+      let dragFromIdx = -1;
       sh.subShots.forEach((ss, idx) => {
         ss.order = idx + 1;
         const span = subTimeline.spans[idx] || { startSec: 0, endSec: Number(ss.durationSec) || 2, durationSec: Number(ss.durationSec) || 2 };
@@ -5586,9 +5590,51 @@
         card.addEventListener("contextmenu", (ev) => {
           openSubShotCtx(ev, ss, idx, span, card);
         });
+        // 支持直接拖拽分镜卡片调换顺序（避开输入框/按钮区域以保留文字选区）
+        card.addEventListener("pointerdown", (ev) => {
+          const hitInput = ev.target && ev.target.closest && ev.target.closest("input,textarea,select,button,[contenteditable]");
+          card.draggable = !hitInput && sh.subShots.length > 1;
+        });
+        card.addEventListener("dragstart", (ev) => {
+          if (!card.draggable) { ev.preventDefault(); return; }
+          dragFromIdx = idx;
+          card.classList.add("is-dragging");
+          if (ev.dataTransfer) {
+            ev.dataTransfer.effectAllowed = "move";
+            try { ev.dataTransfer.setData("text/plain", String(idx)); } catch (_) {}
+          }
+        });
+        card.addEventListener("dragover", (ev) => {
+          if (dragFromIdx < 0 || dragFromIdx === idx) return;
+          ev.preventDefault();
+          if (ev.dataTransfer) ev.dataTransfer.dropEffect = "move";
+          card.classList.add("is-drop-target");
+        });
+        card.addEventListener("dragleave", () => {
+          card.classList.remove("is-drop-target");
+        });
+        card.addEventListener("drop", (ev) => {
+          card.classList.remove("is-drop-target");
+          if (dragFromIdx < 0 || dragFromIdx === idx) return;
+          ev.preventDefault();
+          const moved = sh.subShots.splice(dragFromIdx, 1)[0];
+          sh.subShots.splice(idx, 0, moved);
+          sh.subShots.forEach((item, i) => { item.order = i + 1; });
+          dragFromIdx = -1;
+          saveProject();
+          render();
+        });
+        card.addEventListener("dragend", () => {
+          dragFromIdx = -1;
+          card.draggable = false;
+          subCardRefs.forEach((c) => { c.classList.remove("is-dragging", "is-drop-target"); });
+        });
 
         const hd = el("div", "dr-subshot-hd");
-        hd.appendChild(el("span", "dr-chip run dr-mono", `#${idx + 1}`));
+        hd.title = sh.subShots.length > 1 ? "拖动卡片可调整分镜顺序（右键可复制/前移/后移）" : "";
+        const ordChip = el("span", "dr-chip run dr-mono", `#${idx + 1}`);
+        ordChip.title = sh.subShots.length > 1 ? "拖动卡片可调整分镜顺序" : "";
+        hd.appendChild(ordChip);
         const tcChip = el("span", "dr-chip dr-mono", `${span.startSec.toFixed(1)}–${span.endSec.toFixed(1)}s`);
         tcChip.title = "在片段内的累计时间区间";
         hd.appendChild(tcChip);
@@ -5598,7 +5644,7 @@
         stInp.value = ss.title || "";
         stInp.onchange = () => { ss.title = stInp.value; saveProject(); };
         const dInp = el("input", "dr-input sm dr-mono");
-        dInp.type = "number"; dInp.step = "0.5"; dInp.min = "0.5"; dInp.style.width = "52px";
+        dInp.type = "number"; dInp.step = "0.5"; dInp.min = "0.5"; dInp.style.cssText = "flex:0 0 50px;width:50px;";
         dInp.value = String(ss.durationSec || 2);
         dInp.onchange = () => { ss.durationSec = Math.max(0.5, Number(dInp.value) || 2); saveProject(); render(); };
 
@@ -5647,33 +5693,10 @@
             },
           });
         };
-        const jumpCamB = el("button", "dr-btn xs", "镜");
-        jumpCamB.type = "button";
-        jumpCamB.title = "打开 1:1 木质假人摄影棚相机参数可视化弹窗";
-        jumpCamB.onclick = openCamStudioModal;
-        const mvL = el("button", "dr-btn xs", "◀");
-        mvL.type = "button"; mvL.disabled = idx === 0; mvL.title = "前移";
-        mvL.onclick = () => {
-          const tmp = sh.subShots[idx - 1]; sh.subShots[idx - 1] = ss; sh.subShots[idx] = tmp;
-          saveProject(); render();
-        };
-        const mvR = el("button", "dr-btn xs", "▶");
-        mvR.type = "button"; mvR.disabled = idx === sh.subShots.length - 1; mvR.title = "后移";
-        mvR.onclick = () => {
-          const tmp = sh.subShots[idx + 1]; sh.subShots[idx + 1] = ss; sh.subShots[idx] = tmp;
-          saveProject(); render();
-        };
-        const dupB = el("button", "dr-btn xs", "复制");
-        dupB.type = "button";
-        dupB.onclick = () => {
-          const cp = C().createDefaultSubShot(Object.assign({}, C().clone(ss), { id: undefined, title: (ss.title || `分镜 ${idx + 1}`) + " 副本" }), sh.subShots.length);
-          sh.subShots.splice(idx + 1, 0, cp);
-          saveProject(); render();
-        };
         const rmB = el("button", "dr-btn xs bad", "✕");
         rmB.type = "button"; rmB.disabled = sh.subShots.length <= 1; rmB.title = "删除该分镜";
         rmB.onclick = () => { sh.subShots.splice(idx, 1); saveProject(); render(); };
-        hd.append(stInp, dInp, el("span", "dr-mu", "s"), jumpCamB, jumpPvB, jumpSkB, mvL, mvR, dupB, rmB);
+        hd.append(stInp, dInp, el("span", "dr-mu", "s"), jumpPvB, jumpSkB, rmB);
         card.appendChild(hd);
 
         // 分镜独立摄影参数（景别 / 运镜 / 视角 / 焦段 / 光影）
