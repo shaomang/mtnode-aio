@@ -200,6 +200,7 @@
             <option value="">全部类型</option>
             <option value="text">文本</option>
             <option value="image">图像</option>
+            <option value="video">视频</option>
           </select>
           <select id="fUsageModel" title="模型（当前上架清单 + 明细里出现过的）">
             <option value="">全部模型</option>
@@ -236,7 +237,7 @@
         <h2>模型列表（上架 / 通道 / 上游模型名 / 价目）</h2>
         <div class="hint">
           只有出现在这里的模型客户端才拉得到；取消勾选 = 立即下架。
-          价目：文本 = 元 / 百万 tokens（缓存命中 · 未命中 · 输出，高峰按倍率）；图像 = 元 / 张。
+          价目：文本 = 元 / 百万 tokens（缓存命中 · 未命中 · 输出，高峰按倍率）；图像 = 元 / 张；视频 = 元 / 秒（按 480P / 720P / 1080P 分档）。
         </div>
         <div class="table-wrap"><table id="tblRelayModels"></table></div>
         <div class="toolbar" style="margin-top:8px">

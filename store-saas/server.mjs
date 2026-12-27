@@ -280,6 +280,8 @@ function emptyDb() {
     adminSessions: [],
     // 中转站用量明细（自查接口与排查用；对账以 rechargeLedger 的 relay 流水为准）
     relayUsage: [],
+    // 中转站视频任务台账（持久化预扣 + 断点续联 + 幂等结算）
+    relayVideoTasks: [],
     // 中转站可热改配置（管理台「中转服务」页保存的那一份；不存在时 relay.mjs 用默认 + env 缺省）
     relayConfig: null,
     // 中转配置改动留痕（谁 / 何时 / 改了哪一项）
@@ -323,6 +325,7 @@ function loadDb() {
     if (!Array.isArray(d.rechargeLedger)) d.rechargeLedger = [];
     if (!Array.isArray(d.adminSessions)) d.adminSessions = [];
     if (!Array.isArray(d.relayUsage)) d.relayUsage = [];
+    if (!Array.isArray(d.relayVideoTasks)) d.relayVideoTasks = [];
     if (!Array.isArray(d.relayAudit)) d.relayAudit = [];
     if (!Array.isArray(d.contentAudit)) d.contentAudit = [];
     if (!Array.isArray(d.appDeletedLedger)) d.appDeletedLedger = [];
@@ -1271,6 +1274,7 @@ const relay = createRelay({
   readBody,
   issueSession: issueRelayTestKey,
   publicBase: RELAY_PUBLIC_BASE,
+  dataDir: DATA_DIR,
 });
 
 /** 谁能用钱包 / 下单：**所有已注册（已登录）账号**。

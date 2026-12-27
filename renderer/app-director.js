@@ -2318,12 +2318,15 @@
         || null;
       rawCfgProv = resolvedProv
         ? cfgProvs.find((x) => x && x.id === resolvedProv.id) || null
-        : cfgProvs.find((p) => p && p.id === targetProvId && String(p.type || "").toLowerCase().startsWith("video_")) || null;
+        : cfgProvs.find((p) => p && p.id === targetProvId && (typeof providerSupportsVideo === "function" ? providerSupportsVideo(S.config, p) : String(p.type || "").toLowerCase().startsWith("video_"))) || null;
     }
     const pType = String((resolvedProv && resolvedProv.type) || (rawCfgProv && rawCfgProv.type) || "").toLowerCase();
     const pChannel = String((rawCfgProv && (rawCfgProv.videoChannel || rawCfgProv.channel || rawCfgProv.jimengChannel)) || (resolvedProv && resolvedProv.channel) || "").toLowerCase();
     const isKlingMcp = pType === "video_kling_mcp";
-    const isHappyWan = pType === "video_happywan" || pType === "video_bailian_mcp";
+    const isHappyWan =
+      pType === "video_happywan" ||
+      pType === "video_bailian_mcp" ||
+      (typeof isHappywanLikeProvider === "function" && isHappywanLikeProvider(typeof S !== "undefined" && S ? S.config : null, rawCfgProv || resolvedProv, vn.model));
     const isMiniMaxMcp = pType === "video_minimax_mcp";
     const isMagi2 = pType === "video_magi2";
     const isJimengMcp = pType === "video_jimeng_mcp";
@@ -2992,12 +2995,17 @@
       const hit = cfgProvs.find((p) => p && p.id === targetProvId);
       if (hit) return hit;
     }
-    return cfgProvs.find((p) => p && String(p.type || "").toLowerCase().startsWith("video_")) || null;
+    return cfgProvs.find((p) => p && (typeof providerSupportsVideo === "function" ? providerSupportsVideo(S.config, p) : String(p.type || "").toLowerCase().startsWith("video_"))) || null;
   }
 
   function shotVideoResumeSupported(shot, work) {
     const prov = resolveShotVideoProvider(shot, work);
     if (!prov) return false;
+    if (String(prov.source || "") === "mtnode-relay") {
+      return typeof providerSupportsVideo === "function"
+        ? providerSupportsVideo(typeof S !== "undefined" && S ? S.config : null, prov)
+        : false;
+    }
     if (E() && typeof E().isResumeSupportedProviderType === "function") {
       return E().isResumeSupportedProviderType(prov.type);
     }
@@ -4525,7 +4533,10 @@
     const pChannel = String((rawCfgProv && (rawCfgProv.videoChannel || rawCfgProv.channel || rawCfgProv.jimengChannel)) || (curProv && curProv.channel) || "").toLowerCase();
 
     const isKlingMcp = pType === "video_kling_mcp";
-    const isHappyWan = pType === "video_happywan" || pType === "video_bailian_mcp";
+    const isHappyWan =
+      pType === "video_happywan" ||
+      pType === "video_bailian_mcp" ||
+      (typeof isHappywanLikeProvider === "function" && isHappywanLikeProvider(typeof S !== "undefined" && S ? S.config : null, rawCfgProv || curProv, vn.model));
     const isMiniMaxMcp = pType === "video_minimax_mcp";
     const isMagi2 = pType === "video_magi2";
     const isJimengMcp = pType === "video_jimeng_mcp";
@@ -4560,6 +4571,42 @@
     const hdr = el("div", "dr-row dr-between");
     hdr.appendChild(el("span", "dr-lbl", "视频生成配置"));
     const hdrBtns = el("div", "dr-row-nw");
+    if (
+      engineType === "cloud" &&
+      rawCfgProv &&
+      String(rawCfgProv.source || "") === "mtnode-relay" &&
+      typeof providerSupportsVideo === "function" &&
+      providerSupportsVideo(typeof S !== "undefined" && S ? S.config : null, rawCfgProv)
+    ) {
+      const rm = (rawCfgProv.relay) || {};
+      const totalYuan = Number(rm.totalYuan != null ? rm.totalYuan : rm.balanceYuan) || 0;
+      const coinPill = el("span", "dr-chip" + (rm.blocked ? " bad" : " ok"));
+      coinPill.style.cssText = "display:inline-flex;align-items:center;gap:4px;";
+      coinPill.appendChild(document.createTextNode("剩余 "));
+      if (window.MtCoin && typeof window.MtCoin.balanceEl === "function") {
+        const b = window.MtCoin.balanceEl(totalYuan);
+        b.style.fontSize = "inherit";
+        coinPill.appendChild(b);
+      } else {
+        coinPill.appendChild(document.createTextNode(String(Math.round(totalYuan / 0.02))));
+      }
+      coinPill.title = `剩余鲸圆币（¥${totalYuan.toFixed(4)}）`;
+      const refCoinBtn = el("button", "dr-btn xs", "↻");
+      refCoinBtn.type = "button";
+      refCoinBtn.title = "刷新鲸圆币余额";
+      refCoinBtn.onclick = async () => {
+        refCoinBtn.disabled = true;
+        try {
+          if (typeof MtRelay !== "undefined" && typeof MtRelay.sync === "function") {
+            await MtRelay.sync({ force: true });
+          }
+        } finally {
+          refCoinBtn.disabled = false;
+          render();
+        }
+      };
+      hdrBtns.append(coinPill, refCoinBtn);
+    }
     if (shotVideoResumeSupported(shot, o.work || state.project)) {
       const hasLastTid = !!(vn && vn.lastVideoTaskId);
       const resB = el("button", "dr-btn xs" + (hasLastTid ? " cyan" : ""), "断点续联…");

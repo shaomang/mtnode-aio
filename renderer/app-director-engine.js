@@ -46,6 +46,12 @@
 
   function provHasCred(p) {
     if (!p) return false;
+    if (String(p.source || "") === "mtnode-relay") {
+      if (p.relay && p.relay.blocked === true) return false;
+      if (p.relay && p.relay.authKey === true) return true;
+      const k = String(p.apiKey || "").trim();
+      return !!k && k !== "mtnode-account-token";
+    }
     const t = String(p.type || "").toLowerCase();
     if (t === "tts_tencent") return !!(String(p.ttsSecretId || p.secretId || "").trim() && String(p.apiKey || "").trim());
     if (t === "tts_iflytek") return !!(String(p.ttsAppId || p.appId || "").trim() && String(p.apiKey || "").trim() && String(p.ttsApiSecret || p.apiSecret || "").trim());
@@ -1307,7 +1313,11 @@
       if (!p || !p.id) continue;
       if (typeof providerDisabled === "function" && providerDisabled(p)) continue;
       const pType = String(p.type || "").toLowerCase();
-      if (!pType.startsWith("video_")) continue;
+      const supportsVid =
+        typeof providerSupportsVideo === "function"
+          ? providerSupportsVideo(cfg, p)
+          : pType.startsWith("video_");
+      if (!supportsVid) continue;
       const models =
         typeof modelsOfKind === "function"
           ? modelsOfKind(cfg, p, "video")
@@ -1317,10 +1327,13 @@
               ? [p.defaultModel]
               : [];
       const hasCred = provHasCred(p);
+      const isRelay = String(p.source || "") === "mtnode-relay";
       out.push({
         id: p.id,
         name: p.name || p.id,
         type: pType,
+        source: String(p.source || ""),
+        isRelay,
         channel: String(p.videoChannel || p.channel || p.jimengChannel || "").toLowerCase(),
         models: models.length ? models : [p.defaultModel || p.name || pType],
         stateText: hasCred ? "就绪" : typeof providerStateText === "function" ? providerStateText(p) : /_mcp$/.test(pType) ? "未登录" : "未配置凭据",
@@ -1505,8 +1518,9 @@
     if (!a || typeof a.videoListTasks !== "function") {
       return { ok: false, error: "主进程视频任务列表接口未就绪" };
     }
-    if (!provider || !isResumeSupportedProviderType(provider.type)) {
-      return { ok: false, error: "当前服务商暂不支持断点续联（支持 HappyWan / 百炼 MCP / 可灵 / LibTV / RunningHub / Vidu / 即梦 / TapNow / Updream）" };
+    const isRelayProv = !!(provider && String(provider.source || "") === "mtnode-relay");
+    if (!provider || (!isResumeSupportedProviderType(provider.type) && !isRelayProv)) {
+      return { ok: false, error: "当前服务商暂不支持断点续联（支持 HappyWan / MTNode 中转 / 百炼 MCP / 可灵 / LibTV / RunningHub / Vidu / 即梦 / TapNow / Updream）" };
     }
     const o = opts && typeof opts === "object" ? opts : {};
     const r = await safeCall(() =>
@@ -1594,13 +1608,21 @@
     const cfg = (typeof S !== "undefined" && S && S.config) || {};
     const provs = Array.isArray(cfg.providers) ? cfg.providers : [];
     const targetProvId = vn.providerId || (work.look && work.look.defaultVideoProviderId) || "";
+    const supportsVid = (p) =>
+      typeof providerSupportsVideo === "function"
+        ? providerSupportsVideo(cfg, p)
+        : String((p && p.type) || "").toLowerCase().startsWith("video_");
     const prov =
-      provs.find((p) => p && p.id === targetProvId && String(p.type || "").toLowerCase().startsWith("video_")) ||
-      provs.find((p) => p && String(p.type || "").toLowerCase().startsWith("video_") && provHasCred(p) && !(typeof providerDisabled === "function" && providerDisabled(p)));
+      provs.find((p) => p && p.id === targetProvId && supportsVid(p)) ||
+      provs.find((p) => p && supportsVid(p) && provHasCred(p) && !(typeof providerDisabled === "function" && providerDisabled(p)));
     if (!prov) return { ok: false, error: "未找到可用视频服务商（请先在分镜配置或设置中添加视频 API）" };
-    const model = vn.model || (Array.isArray(prov.models) && prov.models[0]) || prov.defaultModel || "";
+    const vidModels = typeof modelsOfKind === "function" ? modelsOfKind(cfg, prov, "video") : (Array.isArray(prov.models) ? prov.models : []);
+    const model = vn.model || vidModels[0] || (Array.isArray(prov.models) && prov.models[0]) || prov.defaultModel || "";
     const pTypeLow = String(prov.type || "").toLowerCase();
-    const isHappyWanProv = pTypeLow === "video_happywan" || pTypeLow === "video_bailian_mcp";
+    const isHappyWanProv =
+      pTypeLow === "video_happywan" ||
+      pTypeLow === "video_bailian_mcp" ||
+      (typeof isHappywanLikeProvider === "function" && isHappywanLikeProvider(cfg, prov, model));
     const isMagi2Prov = pTypeLow === "video_magi2";
     const maxImgs = isHappyWanProv ? 50 : isMagi2Prov ? 20 : 12;
     const maxVids = isHappyWanProv ? 10 : isMagi2Prov ? 5 : 3;
@@ -1659,6 +1681,14 @@
     } finally {
       if (typeof offProgress === "function") {
         try { offProgress(); } catch (_) {}
+      }
+      if (
+        prov &&
+        String(prov.source || "") === "mtnode-relay" &&
+        typeof MtRelay !== "undefined" &&
+        typeof MtRelay.sync === "function"
+      ) {
+        Promise.resolve(MtRelay.sync({ force: true })).catch(() => {});
       }
     }
 

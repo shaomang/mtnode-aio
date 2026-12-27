@@ -14,6 +14,7 @@ const path = require("path");
 const http = require("http");
 const https = require("https");
 const { fileURLToPath } = require("url");
+const { execFileSync } = require("child_process");
 
 /* 轻量通道常量内联导出，避免启动期强制加载远程 MCP 协议实现（真正执行时懒 require） */
 const KLING_MCP_CHANNELS = [
@@ -413,7 +414,31 @@ function resolveHappywanBaseUrl(provider) {
   return HAPPYWAN_DEFAULT_BASE_URL;
 }
 
+function isRelayHappywanProvider(provider, model) {
+  const p = provider || {};
+  if (String(p.source || "") !== "mtnode-relay") return false;
+  const m = String(model || "").trim().toLowerCase();
+  if (m) return m.includes("happywan");
+  const models = Array.isArray(p.models) ? p.models : [];
+  if (models.some((id) => String(id || "").toLowerCase().includes("happywan"))) return true;
+  const snap = p.relay && Array.isArray(p.relay.models) ? p.relay.models : [];
+  return snap.some((id) => String(id || "").toLowerCase().includes("happywan"));
+}
+
 function happywanEndpoints(provider) {
+  if (provider && String(provider.source || "") === "mtnode-relay") {
+    const apiRoot = String(provider.baseUrl || "").trim().replace(/\/+$/, "");
+    return {
+      base: apiRoot,
+      apiRoot,
+      createUrl: apiRoot + "/videos",
+      pollTemplate: apiRoot + "/videos/{task_id}",
+      listUrl: apiRoot + "/videos",
+      mediaUploadUrl: apiRoot + "/videos/media",
+      uploadUrl: apiRoot + "/videos/media",
+      isRelayV1: true,
+    };
+  }
   const base = resolveHappywanBaseUrl(provider);
   let createUrl;
   let apiRoot;
@@ -656,6 +681,49 @@ function downloadToFile(url, destPath, abKey, hops = 0) {
   });
 }
 
+function probeVideoDurationSec(filePath) {
+  try {
+    const abs = normalizeMediaSource(filePath);
+    if (!abs || !fs.existsSync(abs)) return 0;
+    const out = execFileSync(
+      "ffprobe",
+      ["-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", abs],
+      { timeout: 5000, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] },
+    );
+    const sec = Number(String(out || "").trim());
+    return Number.isFinite(sec) && sec > 0 ? Math.round(sec * 100) / 100 : 0;
+  } catch {
+    return 0;
+  }
+}
+
+async function uploadRelayVideoMedia(filePath, uploadUrl, apiKey, abKey) {
+  const abs = normalizeMediaSource(filePath);
+  if (!abs || !fs.existsSync(abs)) throw new Error("待上传文件不存在：" + abs);
+  const ext = (path.extname(abs).replace(/^\./, "") || "mp4").toLowerCase();
+  const mime = mimeFromPath(abs);
+  const buf = fs.readFileSync(abs);
+  const res = await httpJson(
+    uploadUrl,
+    {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer " + apiKey,
+        "Content-Type": mime,
+        "X-Media-Ext": ext,
+        Accept: "application/json",
+      },
+      body: buf,
+    },
+    abKey,
+    300000,
+  );
+  if (res.status >= 400 || !res.j || !res.j.url) {
+    throw new Error("上传参考媒体至中转站失败：" + formatApiError(res.status, res.j, res.text));
+  }
+  return String(res.j.url).trim();
+}
+
 async function uploadDashscopeOss(filePath, model, endpoints, apiKey, abKey) {
   const abs = normalizeMediaSource(filePath);
   if (!abs || !fs.existsSync(abs)) throw new Error("待上传文件不存在：" + abs);
@@ -847,9 +915,13 @@ function buildHappywanRequest(spec, resolvedMedia, endpoints, apiKey) {
   for (const u of resolvedMedia.refVideos) mediaArr.push({ type: "reference_video", url: u });
   for (const u of resolvedMedia.refAudios) mediaArr.push({ type: "reference_audio", url: u });
 
+  const isRelayV1 = !!(endpoints && endpoints.isRelayV1);
+  if (isRelayV1 && prompt.length > 25000) {
+    throw new Error("HappyWan 提示词长度不能超过 25000 个字符（当前 " + prompt.length + " 字符）");
+  }
   const input = {};
   if (prompt) input.prompt = prompt;
-  if (negPrompt) input.negative_prompt = negPrompt;
+  if (negPrompt && !isRelayV1) input.negative_prompt = negPrompt;
   if (mediaArr.length) input.media = mediaArr;
 
   const taskType = VALID_HAPPYWAN_TASKS.has(String(vo.taskType || ""))
@@ -858,12 +930,20 @@ function buildHappywanRequest(spec, resolvedMedia, endpoints, apiKey) {
   const resUpper = String(vo.resolution || "1080P").toUpperCase();
   const resolution = VALID_HAPPYWAN_RES.has(resUpper) ? resUpper : "1080P";
   const ratioRaw = String(vo.ratio || "adaptive").trim();
-  const ratio = VALID_HAPPYWAN_RATIOS.has(ratioRaw) ? ratioRaw : "adaptive";
+  let ratio = VALID_HAPPYWAN_RATIOS.has(ratioRaw) ? ratioRaw : "adaptive";
   const durRaw = vo.duration != null ? Math.round(Number(vo.duration)) : -1;
-  const duration =
+  let duration =
     durRaw === -1 || !Number.isFinite(durRaw)
       ? -1
       : Math.max(2, Math.min(45, durRaw));
+  if (isRelayV1) {
+    if (taskType === "edit") {
+      ratio = "adaptive";
+      duration = -1;
+    } else if (taskType === "extend") {
+      ratio = "adaptive";
+    }
+  }
   const fmtRaw = String(vo.outputFormat || "mp4").toLowerCase();
   const outputFormat = VALID_HAPPYWAN_FORMATS.has(fmtRaw) ? fmtRaw : "mp4";
 
@@ -877,19 +957,35 @@ function buildHappywanRequest(spec, resolvedMedia, endpoints, apiKey) {
     return_last_frame: !!vo.returnLastFrame,
     watermark: !!vo.watermark,
   };
-  const shot = String(vo.shotType || "").trim().toLowerCase();
-  if (shot === "single" || shot === "multi") {
-    parameters.shot_type = shot;
+  if (!isRelayV1) {
+    const shot = String(vo.shotType || "").trim().toLowerCase();
+    if (shot === "single" || shot === "multi") {
+      parameters.shot_type = shot;
+    }
   }
   /* 铁律：HappyWan 严禁下发 seed 与 prompt_extend（上游返回 HTTP 400） */
 
-  const headers = {
-    Authorization: "Bearer " + apiKey,
-    "Content-Type": "application/json",
-    "X-DashScope-Async": "enable",
-  };
-  if (mediaArr.some((m) => String(m.url || "").startsWith("oss://"))) {
+  const headers = isRelayV1
+    ? {
+        Authorization: "Bearer " + apiKey,
+        "Content-Type": "application/json",
+      }
+    : {
+        Authorization: "Bearer " + apiKey,
+        "Content-Type": "application/json",
+        "X-DashScope-Async": "enable",
+      };
+  if (!isRelayV1 && mediaArr.some((m) => String(m.url || "").startsWith("oss://"))) {
     headers["X-DashScope-OssResourceResolve"] = "enable";
+  }
+
+  const body = {
+    model: String((spec && spec.model) || "happywan").trim() || "happywan",
+    input,
+    parameters,
+  };
+  if (isRelayV1 && Number(resolvedMedia && resolvedMedia._inputVideoSec) > 0) {
+    body._mtnode = { inputVideoSec: Math.round(Number(resolvedMedia._inputVideoSec) * 100) / 100 };
   }
 
   return {
@@ -897,11 +993,7 @@ function buildHappywanRequest(spec, resolvedMedia, endpoints, apiKey) {
     url: endpoints.createUrl,
     pollTemplate: endpoints.pollTemplate,
     headers,
-    body: {
-      model: String((spec && spec.model) || "happywan").trim() || "happywan",
-      input,
-      parameters,
-    },
+    body,
   };
 }
 
@@ -1145,7 +1237,7 @@ function extractVideoResultFields(j) {
       "",
   ).trim();
   const actualPrompt = String(out.actual_prompt || j.actual_prompt || "").trim();
-  const duration = Number(out.duration || res.duration || j.duration || 0) || undefined;
+  const duration = Number(out.duration || res.duration || j.duration || j.seconds || 0) || undefined;
   const resolution = String(out.resolution || res.resolution || j.resolution || "").trim() || undefined;
   return {
     videoUrl,
@@ -1172,6 +1264,7 @@ function inferVideoExt(videoUrl, outputFormat) {
 function providerStrategyOf(provider, model) {
   const t = String((provider && provider.type) || "").toLowerCase();
   if (t === "video_happywan") return "happywan";
+  if (isRelayHappywanProvider(provider, model)) return "happywan";
   if (t === "video_kling_mcp") return "kling_mcp";
   if (AIGC_MCP_STRATEGY_BY_TYPE[t]) return AIGC_MCP_STRATEGY_BY_TYPE[t];
   if (t === "video_magi2") return "magi2";
@@ -1191,11 +1284,46 @@ async function resolveHappywanMedia(media, model, endpoints, apiKey, abKey, emit
     media.refAudios.length;
   let done = 0;
 
+  const isRelayV1 = !!(endpoints && endpoints.isRelayV1);
+  const totalImgCount =
+    (media.firstFrame ? 1 : 0) + (media.lastFrame ? 1 : 0) + media.refImages.length;
+  let inputVideoSec = 0;
+
   const resolveOne = async (src, kind) => {
     if (!src || isRemoteOrDataUrl(src)) return src;
     const abs = normalizeMediaSource(src);
     if (!fs.existsSync(abs)) throw new Error("参考媒体文件不存在：" + abs);
     const stat = fs.statSync(abs);
+    if (isRelayV1) {
+      if (kind === "video") {
+        inputVideoSec += probeVideoDurationSec(abs);
+        done++;
+        if (emitProgress) {
+          emitProgress({
+            nodeId,
+            stage: "upload",
+            message: `上传参考视频（${done}/${Math.max(done, total)}）…`,
+          });
+        }
+        return await uploadRelayVideoMedia(abs, endpoints.mediaUploadUrl, apiKey, abKey);
+      }
+      const maxInlineBytes = 4 * 1024 * 1024;
+      if (kind === "image" && stat.size <= maxInlineBytes && totalImgCount <= 8) {
+        return fileToDataUri(abs);
+      }
+      if (kind === "audio" && stat.size <= maxInlineBytes) {
+        return fileToDataUri(abs);
+      }
+      done++;
+      if (emitProgress) {
+        emitProgress({
+          nodeId,
+          stage: "upload",
+          message: `上传参考${kind === "audio" ? "音频" : "图片"}（${done}/${Math.max(done, total)}）…`,
+        });
+      }
+      return await uploadRelayVideoMedia(abs, endpoints.mediaUploadUrl, apiKey, abKey);
+    }
     if (kind === "image" && stat.size <= 10 * 1024 * 1024) {
       return fileToDataUri(abs);
     }
@@ -1223,6 +1351,7 @@ async function resolveHappywanMedia(media, model, endpoints, apiKey, abKey, emit
     refImages: await Promise.all(media.refImages.map((u) => resolveOne(u, "image"))),
     refVideos: await Promise.all(media.refVideos.map((u) => resolveOne(u, "video"))),
     refAudios: await Promise.all(media.refAudios.map((u) => resolveOne(u, "audio"))),
+    _inputVideoSec: inputVideoSec,
   };
 }
 
@@ -1365,7 +1494,9 @@ async function callVideoApi(spec, deps) {
         pollTemplate: endpoints.pollTemplate,
         headers: { Authorization: "Bearer " + apiKey, Accept: "application/json" },
       };
-      pollIntervalMs = Math.max(50, Number(provider.videoPollIntervalMs) || 8000);
+      pollIntervalMs = endpoints.isRelayV1
+        ? Math.max(5000, Number(provider.videoPollIntervalMs) || 10000)
+        : Math.max(50, Number(provider.videoPollIntervalMs) || 8000);
       taskId = resumeTaskId;
       recordVideoTask(deps, spec && spec.wfId, {
         phase: "resumed",
@@ -1397,7 +1528,9 @@ async function callVideoApi(spec, deps) {
           nodeId,
         );
         req = buildHappywanRequest(spec, resolved, endpoints, apiKey);
-        pollIntervalMs = Math.max(50, Number(provider.videoPollIntervalMs) || 8000);
+        pollIntervalMs = endpoints.isRelayV1
+          ? Math.max(5000, Number(provider.videoPollIntervalMs) || 10000)
+          : Math.max(50, Number(provider.videoPollIntervalMs) || 8000);
       } else if (strategy === "magi2") {
         validateMagi2MediaAndPrompt(media, spec && spec.prompt);
         const epMode = String(provider.videoEndpointMode || "auto").trim().toLowerCase();
@@ -1672,15 +1805,16 @@ function buildVideoPreview(spec, deps) {
   if (strategy === "happywan") {
     validateHappywanMedia(media);
     const endpoints = happywanEndpoints(provider);
+    const vidMode = endpoints.isRelayV1 ? "relay_media" : "oss";
     const resolved = {
-      firstFrame: markPreview(media.firstFrame, "first_frame", "base64_or_oss"),
-      lastFrame: markPreview(media.lastFrame, "last_frame", "base64_or_oss"),
-      refImages: media.refImages.map((u) => markPreview(u, "reference_image", "base64_or_oss")),
-      refVideos: media.refVideos.map((u) => markPreview(u, "reference_video", "oss")),
-      refAudios: media.refAudios.map((u) => markPreview(u, "reference_audio", "oss")),
+      firstFrame: markPreview(media.firstFrame, "first_frame", "base64_or_" + vidMode),
+      lastFrame: markPreview(media.lastFrame, "last_frame", "base64_or_" + vidMode),
+      refImages: media.refImages.map((u) => markPreview(u, "reference_image", "base64_or_" + vidMode)),
+      refVideos: media.refVideos.map((u) => markPreview(u, "reference_video", vidMode)),
+      refAudios: media.refAudios.map((u) => markPreview(u, "reference_audio", endpoints.isRelayV1 ? "base64_or_relay_media" : "oss")),
     };
     req = buildHappywanRequest(spec, resolved, endpoints, apiKey);
-    if (uploadPlan.some((u) => u.mode === "oss")) {
+    if (!endpoints.isRelayV1 && uploadPlan.some((u) => u.mode === "oss")) {
       req.headers["X-DashScope-OssResourceResolve"] = "enable";
     }
   } else if (strategy === "magi2") {
@@ -1859,7 +1993,8 @@ function happywanTaskListUrls(apiRoot, qs) {
 async function listHappywanTasks(provider, apiKey, opts) {
   const key = String(apiKey || "").trim();
   if (!key) throw new Error("未配置 API Key（请在「设置 · 提供商」中填写）");
-  if (String((provider && provider.type) || "") !== "video_happywan") {
+  const isRelay = isRelayHappywanProvider(provider);
+  if (String((provider && provider.type) || "") !== "video_happywan" && !isRelay) {
     throw new Error("断点续联目前只支持 HappyWan 服务商");
   }
   const o = opts || {};
@@ -1867,6 +2002,37 @@ async function listHappywanTasks(provider, apiKey, opts) {
   const pageNo = Math.max(1, Math.round(Number(o.pageNo) || 1));
   const pageSize = Math.min(50, Math.max(1, Math.round(Number(o.pageSize) || 20)));
   const qs = new URLSearchParams({ page_no: String(pageNo), page_size: String(pageSize) });
+  if (ep.isRelayV1) {
+    const url = ep.listUrl + "?" + qs.toString();
+    const headers = { Authorization: "Bearer " + key, Accept: "application/json" };
+    const r = await httpJson(url, { method: "GET", headers }, "", 30000);
+    if (r.status >= 400) {
+      throw new Error("获取任务列表失败：" + formatApiError(r.status, r.j, r.text) + "（接口 " + ep.listUrl + "）");
+    }
+    const j = r.j || {};
+    const rows = Array.isArray(j.tasks) ? j.tasks : (Array.isArray(j.data) ? j.data : []);
+    const tasks = rows
+      .map((row) => ({
+        taskId: String((row && (row.task_id || row.taskId || row.id)) || ""),
+        status: String((row && row.status) || ""),
+        model: String((row && (row.model || row.model_name)) || ""),
+        createdAt: Number((row && (row.created_at || row.gmt_create)) || 0),
+        startedAt: Number((row && row.start_time) || 0),
+        endedAt: Number((row && row.end_time) || 0),
+        key: "",
+      }))
+      .filter((t) => t.taskId)
+      .sort((a, b) => b.createdAt - a.createdAt);
+    return {
+      ok: true,
+      tasks,
+      total: Number(j.total) || tasks.length,
+      pageNo: Number(j.page_no) || pageNo,
+      pageSize: Number(j.page_size) || pageSize,
+      totalPage: Number(j.total_page) || 1,
+      endpoint: ep.listUrl,
+    };
+  }
   /* 时间窗按文档是 YYYYMMDDhhmmss（本地时间），最长 24 小时；都不传即最近 24 小时 */
   if (o.startTime) qs.set("start_time", String(o.startTime));
   if (o.endTime) qs.set("end_time", String(o.endTime));
@@ -2068,6 +2234,7 @@ module.exports = {
   normalizeHappywanBaseUrl,
   resolveHappywanBaseUrl,
   happywanEndpoints,
+  isRelayHappywanProvider,
   resolveMagi2BaseUrl,
   magi2Endpoints,
   customVideoEndpoints,

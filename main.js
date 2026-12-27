@@ -8334,9 +8334,11 @@ ipcMain.handle("video:tasks", async (e, p) => {
     if (mcpAdapter && typeof mcpAdapter.listTasks === "function") {
       return await mcpAdapter.listTasks(prov, p || {});
     }
-    if (pType !== "video_happywan") {
-      return { ok: false, error: "断点续联支持 HappyWan、可灵 AI、LibTV、RunningHub、Vidu、即梦 AI、TapNow 与 Updream 服务商" };
+    const isRelayProv = String(prov.source || "") === RELAY_PROVIDER_SOURCE;
+    if (pType !== "video_happywan" && !isRelayProv) {
+      return { ok: false, error: "断点续联支持 HappyWan、MTNode 中转服务、可灵 AI、LibTV、RunningHub、Vidu、即梦 AI、TapNow 与 Updream 服务商" };
     }
+    if (isRelayProv) await ensureRelayCredential({ provider: prov });
     checkProvider(prov);
     return await videoApi.listHappywanTasks(prov, providerAuthKey(prov), p || {});
   } catch (err) {
@@ -9020,6 +9022,9 @@ ipcMain.handle("api:callStream", async (e, spec) => {
 });
 ipcMain.handle("api:preview", async (e, spec) => {
   try {
+    if (spec && spec.provider && String(spec.provider.source || "") === RELAY_PROVIDER_SOURCE) {
+      await ensureRelayCredential({ provider: spec.provider });
+    }
     checkProvider(spec.provider);
     if (spec && spec.kind === "video") {
       return videoApi.buildVideoPreview(spec, { apiKeyOf: providerAuthKey });

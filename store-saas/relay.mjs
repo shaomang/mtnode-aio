@@ -43,6 +43,7 @@ import { hotAppendRows } from "./hot-store.mjs";
  */
 import crypto from "node:crypto";
 import fs from "node:fs";
+import path from "node:path";
 import { subCentsOf, totalCentsOf, round8, yuanOfCents, centsOfYuan } from "./wallet.mjs";
 
 /* ========================================================================== *
@@ -59,16 +60,21 @@ const DEFAULT_MODELS = [
   { id: "gpt-image-2.5-sunburst-vip", upstream: "image", upstreamId: "image" },
   { id: "gpt-image-2.5-flare-vip", upstream: "image", upstreamId: "image" },
   { id: "gpt-image-2-vip", upstream: "image", upstreamId: "image" },
+  { id: "happywan", upstream: "video", upstreamId: "happywan", allowUsers: ["ms2308"] },
+  { id: "happywan-prime", upstream: "video", upstreamId: "happywan", allowUsers: ["ms2308"] },
 ];
 
 /**
- * 默认价表（**元 / 百万 tokens** 与 **元 / 张**）—— 数字取自官方价目页，改价不必改代码：
+ * 默认价表（**元 / 百万 tokens**、**元 / 张** 与 **元 / 秒**）—— 数字取自官方价目页，改价不必改代码：
  *   · DeepSeek（https://api-docs.deepseek.com/zh-cn/quick_start/pricing）：
  *     deepseek-flash 缓存命中 0.02 / 未命中 1 / 输出 4；deepseek-v4-pro 0.15 / 4.5 / 13.5。
  *     高峰价为空闲价的 2 倍；高峰时段 = 北京时间周一至周五 9:00-12:00、14:00-18:00
  *     （中国法定节假日官方算空闲价，代码无法自行判断，用 MTNODE_RELAY_PEAK_OFF 列日期补上）。
  *   · gpt-image-2.5-vip 家族：上游报价 0.03 美元/张，按固定 1 美元 = 7 元折成 **0.21 元/张**
  *     （每次调用即计费，与尺寸无关）；界面与接口只出现元，不再出现美元与汇率。
+ *   · HappyWan 视频（APIYI 默认 98 折 = 阿里云官方每秒人民币价 × 0.98）：
+ *     happywan 480P 0.294 / 720P 0.588 / 1080P 1.176 元/秒；
+ *     happywan-prime 480P 0.441 / 720P 0.882 / 1080P 1.764 元/秒。
  */
 const LEGACY_USD_CNY = 7; // 只用于把旧配置里的 perImageUsd 读成元/张（一次性兼容），新配置不含美元
 const DEFAULT_PRICES = {
@@ -79,6 +85,8 @@ const DEFAULT_PRICES = {
   "gpt-image-2.5-sunburst-vip": { kind: "image", perImageYuan: 0.21 },
   "gpt-image-2.5-flare-vip": { kind: "image", perImageYuan: 0.21 },
   "gpt-image-2-vip": { kind: "image", perImageYuan: 0.21 },
+  "happywan": { kind: "video", perSec480p: 0.294, perSec720p: 0.588, perSec1080p: 1.176 },
+  "happywan-prime": { kind: "video", perSec480p: 0.441, perSec720p: 0.882, perSec1080p: 1.764 },
 };
 
 /** 默认上游列表（管理台可增删改；env 只作首次缺省与 Key 兜底，见 loadConfig）。 */
@@ -104,6 +112,16 @@ const DEFAULT_UPSTREAM_LIST = [
     keyEnv: "MTNODE_RELAY_IMAGE_KEY",
     baseEnv: "MTNODE_RELAY_IMAGE_BASE",
     timeoutMs: 600000,
+  },
+  {
+    id: "happywan",
+    name: "APIYI HappyWan（视频）",
+    kind: "video",
+    base: "https://api.apiyi.com/v1",
+    key: "",
+    keyEnv: "MTNODE_RELAY_VIDEO_KEY",
+    baseEnv: "MTNODE_RELAY_VIDEO_BASE",
+    timeoutMs: 300000,
   },
 ];
 
@@ -164,31 +182,70 @@ function keyTail(key) {
   return s ? s.slice(-4) : "";
 }
 
-/** 模型条目归一：字符串 = 模型名（按家族特征词判文字 / 图像）。 */
+/** 灰度白名单归一：接受数组或逗号/空白分隔字符串；空数组 = 全部用户可用。 */
+function normAllowUsers(raw) {
+  const arr = Array.isArray(raw)
+    ? raw
+    : typeof raw === "string"
+      ? raw.split(/[,，;\s]+/)
+      : [];
+  const seen = new Set();
+  const out = [];
+  for (const v of arr) {
+    const s = String(v == null ? "" : v).trim();
+    if (!s) continue;
+    const k = s.toLowerCase();
+    if (seen.has(k)) continue;
+    seen.add(k);
+    out.push(s);
+  }
+  return out;
+}
+
+/** 该模型是否对当前用户可见/可用（allowUsers 为空表示全量开放）。 */
+function modelAllowedForUser(m, user) {
+  const list = m && Array.isArray(m.allowUsers) ? m.allowUsers : [];
+  if (!list.length) return true;
+  if (!user) return false;
+  const uname = String(user.username || "").trim().toLowerCase();
+  const uid = String(user.id || "").trim().toLowerCase();
+  for (const raw of list) {
+    const want = String(raw || "").trim().toLowerCase();
+    if (!want) continue;
+    if ((uname && uname === want) || (uid && uid === want)) return true;
+  }
+  return false;
+}
+
+/** 模型条目归一：字符串 = 模型名（按家族特征词判文字 / 图像 / 视频）。 */
 function normModel(entry) {
   const o = typeof entry === "string" ? { id: entry } : entry && typeof entry === "object" ? entry : null;
   if (!o) return null;
   const id = String(o.id || o.model || "").trim();
   if (!id) return null;
-  const upstream = o.upstream === "image" || o.upstream === "text"
+  const upstream = o.upstream === "image" || o.upstream === "text" || o.upstream === "video"
     ? o.upstream
-    : /gpt-image|dall-e|dalle|flux|seedream|qwen-image/i.test(id) ? "image" : "text";
+    : /happywan|happyhorse|wan3|wan2\.|sora|veo|kling|seedance|magi-2/i.test(id)
+      ? "video"
+      : /gpt-image|dall-e|dalle|flux|seedream|qwen-image/i.test(id) ? "image" : "text";
+  const allowUsers = normAllowUsers(o.allowUsers != null ? o.allowUsers : o.allow_users);
   const out = {
     id,
     upstream,
     upstreamModel: String(o.upstreamModel || o.upstream_model || id).trim() || id,
     note: String(o.note || "").trim(),
     enabled: o.enabled === false || o.off === true ? false : true,
+    allowUsers,
   };
   const uid = slug(o.upstreamId || o.upstream_id, "");
   if (uid) out.upstreamId = uid;
   return out;
 }
 
-/** 价表条目归一：文本价 元/百万 token，图像价 **元/张**（不再有美元与汇率）。 */
+/** 价表条目归一：文本价 元/百万 token，图像价 **元/张**，视频价 **元/秒**（480P / 720P / 1080P）。 */
 function normPrice(entry, kind) {
   const o = entry && typeof entry === "object" ? entry : {};
-  const k = o.kind === "image" || o.kind === "text" ? o.kind : kind;
+  const k = o.kind === "image" || o.kind === "text" || o.kind === "video" ? o.kind : kind;
   const num = (v) => (Number.isFinite(Number(v)) && Number(v) >= 0 ? Number(v) : 0);
   if (k === "image") {
     /* 兼容旧配置：老字段 perImageUsd（美元/张）按 1 美元 = 7 元换算成元/张读入，
@@ -196,6 +253,13 @@ function normPrice(entry, kind) {
     const legacy = o.perImageUsd != null ? o.perImageUsd : o.per_image_usd;
     const yuan = o.perImageYuan != null ? o.perImageYuan : (o.per_image_yuan != null ? o.per_image_yuan : null);
     return { kind: "image", perImageYuan: yuan != null ? num(yuan) : round8(num(legacy) * LEGACY_USD_CNY) };
+  }
+  if (k === "video") {
+    const fallback = num(o.perSecYuan != null ? o.perSecYuan : o.per_sec_yuan);
+    const p480 = o.perSec480p != null ? o.perSec480p : (o.per_sec_480p != null ? o.per_sec_480p : fallback);
+    const p720 = o.perSec720p != null ? o.perSec720p : (o.per_sec_720p != null ? o.per_sec_720p : fallback);
+    const p1080 = o.perSec1080p != null ? o.perSec1080p : (o.per_sec_1080p != null ? o.per_sec_1080p : fallback);
+    return { kind: "video", perSec480p: num(p480), perSec720p: num(p720), perSec1080p: num(p1080) };
   }
   return {
     kind: "text",
@@ -214,7 +278,9 @@ function normUpstream(entry, cur) {
   const o = entry && typeof entry === "object" ? entry : {};
   const id = slug(o.id, "");
   if (!id) return null;
-  const kind = o.kind === "image" || o.kind === "text" ? o.kind : cur && cur.kind === "image" ? "image" : "text";
+  const kind = o.kind === "image" || o.kind === "text" || o.kind === "video"
+    ? o.kind
+    : cur && (cur.kind === "image" || cur.kind === "video") ? cur.kind : "text";
   const keyEnv = String(o.keyEnv || (cur && cur.keyEnv) || "").trim();
   const baseEnv = String(o.baseEnv || (cur && cur.baseEnv) || "").trim();
   const dbKey = String(o.key != null ? o.key : (cur && cur.key) || "").trim();
@@ -351,7 +417,10 @@ function applyConfigDoc(cfg, doc, opts) {
     for (const u of doc.upstreams) incoming.push(u);
   } else if (doc.upstreams && typeof doc.upstreams === "object") {
     for (const [k, u] of Object.entries(doc.upstreams)) {
-      if (u && typeof u === "object") incoming.push(Object.assign({ id: k, kind: k === "image" ? "image" : "text", name: u.label }, u));
+      if (u && typeof u === "object") {
+        const uk = k === "image" ? "image" : (k === "video" || k === "happywan") ? "video" : "text";
+        incoming.push(Object.assign({ id: k, kind: uk, name: u.label }, u));
+      }
     }
   }
   if (incoming.length) {
@@ -401,7 +470,7 @@ function applyConfigDoc(cfg, doc, opts) {
       const o = m && typeof m === "object" ? m : {};
       const id = String(o.id || o.model || "").trim();
       if (!id || !o.price || typeof o.price !== "object") continue;
-      const kind = o.upstream === "image" ? "image" : (cfg.models.find((x) => x.id === id) || {}).upstream || "text";
+      const kind = (o.upstream === "image" || o.upstream === "video") ? o.upstream : (cfg.models.find((x) => x.id === id) || {}).upstream || "text";
       cfg.prices[id] = normPrice(o.price, kind);
     }
   }
@@ -432,7 +501,7 @@ function validateConfigDoc(doc) {
     if (!String((u && u.key) || "").trim() && !String((u && u.keyEnv) || "").trim()) {
       errs.push(at + "（" + (id || "?") + "）：既没有 Key，也没有可兜底的环境变量名");
     }
-    if (u && u.kind !== "text" && u.kind !== "image") errs.push(at + "（" + (id || "?") + "）：通道只能是 text / image");
+    if (u && u.kind !== "text" && u.kind !== "image" && u.kind !== "video") errs.push(at + "（" + (id || "?") + "）：通道只能是 text / image / video");
   });
   const models = Array.isArray(doc.models) ? doc.models : [];
   const mids = new Set();
@@ -547,6 +616,50 @@ function imageCountOf(raw, isEdit) {
   }
 }
 
+/** 该模型在指定分辨率（480P / 720P / 1080P，缺省 1080P）下的每秒单价（元/秒）。 */
+function videoRateYuan(cfg, model, resolution) {
+  const price = cfg.prices[model] || normPrice({}, "video");
+  const r = String(resolution || "1080P").toUpperCase();
+  if (r === "480P") return round8(Number(price.perSec480p) || 0);
+  if (r === "720P") return round8(Number(price.perSec720p) || 0);
+  return round8(Number(price.perSec1080p) || 0);
+}
+
+/** 媒体文件扩展名 → MIME（只收白名单内的图/视频/音频格式）。 */
+const VIDEO_MEDIA_MIME = {
+  mp4: "video/mp4",
+  mov: "video/quicktime",
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  png: "image/png",
+  webp: "image/webp",
+  wav: "audio/wav",
+  mp3: "audio/mpeg",
+};
+
+function videoMediaExtFrom(extHeader, contentType) {
+  const h = String(extHeader || "").trim().toLowerCase().replace(/^\./, "");
+  if (VIDEO_MEDIA_MIME[h]) return h;
+  const ct = String(contentType || "").toLowerCase();
+  if (ct.includes("quicktime")) return "mov";
+  if (ct.includes("mp4")) return "mp4";
+  if (ct.includes("jpeg") || ct.includes("jpg")) return "jpg";
+  if (ct.includes("png")) return "png";
+  if (ct.includes("webp")) return "webp";
+  if (ct.includes("wav")) return "wav";
+  if (ct.includes("mpeg") || ct.includes("mp3")) return "mp3";
+  return "";
+}
+
+const VIDEO_HOLD_TTL_MS = 60 * 60 * 1000;
+const VIDEO_TASK_KEEP_MS = 48 * 60 * 60 * 1000;
+const VIDEO_TASK_KEEP_MAX = 2000;
+const VIDEO_MEDIA_TTL_MS = 2 * 60 * 60 * 1000;
+const VALID_VIDEO_RES = new Set(["480P", "720P", "1080P"]);
+const VALID_VIDEO_RATIO = new Set(["adaptive", "21:9", "16:9", "4:3", "1:1", "3:4", "9:16"]);
+const VALID_VIDEO_TASK_TYPES = new Set(["auto", "reference", "edit", "extend"]);
+const VALID_VIDEO_FORMATS = new Set(["mp4", "mov"]);
+
 /* ========================================================================== *
  * 四、中转站本体
  * ========================================================================== */
@@ -604,7 +717,21 @@ export function createRelay(deps) {
   const reserved = new Map(); // userId -> [{ id, cents, at }]
   const RESERVE_STALE_MS = 10 * 60 * 1000;
 
-  /** 该账号已预留的在途费用（分）。顺带清掉过期的（进程被强杀时兜底）。 */
+  function videoTaskList() {
+    if (!Array.isArray(db.relayVideoTasks)) db.relayVideoTasks = [];
+    return db.relayVideoTasks;
+  }
+
+  function pruneVideoTasks(atMs) {
+    const t = Number(atMs) || Date.now();
+    const list = videoTaskList();
+    let keep = list.filter((x) => x && t - (Number(x.createdAt) || 0) <= VIDEO_TASK_KEEP_MS);
+    if (keep.length > VIDEO_TASK_KEEP_MAX) keep = keep.slice(-VIDEO_TASK_KEEP_MAX);
+    if (keep.length !== list.length) db.relayVideoTasks = keep;
+    return keep;
+  }
+
+  /** 该账号已预留的在途费用（分）：内存图像/视频提交前暂存 + db.relayVideoTasks 中未结算的视频任务预扣。 */
   function reservedCentsOf(userId, atMs) {
     const t = Number(atMs) || Date.now();
     const arr = reserved.get(userId) || [];
@@ -612,6 +739,12 @@ export function createRelay(deps) {
     for (const r of arr) {
       if (t - (Number(r.at) || 0) > RESERVE_STALE_MS) continue; // 过期：视作已释放（下面顺手清）
       sum += Number(r.cents) || 0;
+    }
+    for (const vt of videoTaskList()) {
+      if (!vt || vt.settled || vt.userId !== userId) continue;
+      if (vt.status !== "queued" && vt.status !== "in_progress") continue;
+      if (t - (Number(vt.createdAt) || 0) > VIDEO_HOLD_TTL_MS) continue;
+      sum += Number(vt.holdCents) || 0;
     }
     return round8(sum);
   }
@@ -737,9 +870,10 @@ export function createRelay(deps) {
     });
     const models = (Array.isArray(doc.models) ? doc.models : []).map((m) => {
       const o = m && typeof m === "object" ? m : {};
-      const kind = o.upstream === "image" ? "image" : "text";
+      const kind = (o.upstream === "image" || o.upstream === "video") ? o.upstream : "text";
       const price = normPrice(o.price, kind);
-      return Object.assign({}, o, { id: String(o.id || "").trim(), upstream: kind, price: price, enabled: o.enabled !== false });
+      const allowUsers = normAllowUsers(o.allowUsers != null ? o.allowUsers : o.allow_users);
+      return Object.assign({}, o, { id: String(o.id || "").trim(), upstream: kind, price: price, enabled: o.enabled !== false, allowUsers: allowUsers });
     });
     const clean = {
       upstreams: upstreams,
@@ -762,7 +896,7 @@ export function createRelay(deps) {
   function summarizeConfig() {
     return {
       upstreams: (cfg.upstreams || []).map((u) => ({ id: u.id, name: u.name, kind: u.kind, base: u.base, enabled: u.enabled !== false, hasKey: !!u.key, keyFrom: u.keyFrom, timeoutMs: u.timeoutMs })),
-      models: (cfg.models || []).map((m) => ({ id: m.id, upstreamId: m.upstreamId, upstream: m.upstream, upstreamModel: m.upstreamModel, enabled: m.enabled !== false, price: cfg.prices[m.id] })),
+      models: (cfg.models || []).map((m) => ({ id: m.id, upstreamId: m.upstreamId, upstream: m.upstream, upstreamModel: m.upstreamModel, enabled: m.enabled !== false, allowUsers: m.allowUsers || [], price: cfg.prices[m.id] })),
       quota: cfg.quota,
       peaks: cfg.peaks,
     };
@@ -853,12 +987,12 @@ export function createRelay(deps) {
     const total = totalCentsOf(fresh);
     if (total <= 0) return [];
     return (cfg.models || [])
-      .filter((m) => m.enabled !== false && upstreamOf(m) && upstreamOf(m).enabled !== false)
+      .filter((m) => m.enabled !== false && modelAllowedForUser(m, fresh) && upstreamOf(m) && upstreamOf(m).enabled !== false)
       .map((m) => {
         const up = upstreamOf(m) || {};
         return {
           id: m.id,
-          kind: up.kind === "image" ? "image" : "text",
+          kind: up.kind === "video" ? "video" : up.kind === "image" ? "image" : "text",
           upstream: m.upstream,
           price: Object.assign({}, cfg.prices[m.id] || normPrice({}, m.upstream)),
         };
@@ -1049,6 +1183,9 @@ export function createRelay(deps) {
       upstreamModel: info.upstreamModel,
       endpoint: info.endpoint,
       images: info.kind === "image" ? (info.detail.images || 1) : 0,
+      videoSeconds: info.kind === "video" ? (Number(info.detail.videoSeconds) || 0) : 0,
+      resolution: info.kind === "video" ? String(info.detail.resolution || "") : "",
+      taskId: info.kind === "video" ? String(info.detail.taskId || "") : "",
       /* 三项 token（需求 2）：输入命中 / 输入未命中 / 输出。
          promptTokens 与 inputTokens 是同一份总量的两个名字（promptTokens 供旧读法兼容）。 */
       cacheHitTokens: info.detail.cacheHitTokens || 0,
@@ -1128,7 +1265,7 @@ export function createRelay(deps) {
   }
 
   /* ---------- 端点：模型清单 ---------- */
-  function handleModels(res) {
+  function handleModels(res, user) {
     const created = 1700000000;
     return sendJson(res, 200, {
       object: "list",
@@ -1142,7 +1279,7 @@ export function createRelay(deps) {
          与 door 的判据同源（见 minImageYuan）。0 = 没有可用的图像模型，不用拦。 */
       mtnode_min_image_yuan: minImageYuan(),
       data: cfg.models
-        .filter((m) => m.enabled !== false && upstreamOf(m) && upstreamOf(m).enabled !== false)
+        .filter((m) => m.enabled !== false && modelAllowedForUser(m, user) && upstreamOf(m) && upstreamOf(m).enabled !== false)
         .map((m) => ({
           id: m.id,
           object: "model",
@@ -1373,6 +1510,602 @@ export function createRelay(deps) {
     }
   }
 
+  /* ---------- 端点：视频临时媒体托管（供 APIYI /v1/videos 读取公网 URL） ---------- */
+  const videoMediaDir = deps.dataDir ? path.join(String(deps.dataDir), "relay-video-media") : "";
+  const mediaFiles = new Map(); // tok -> { tok, ext, filePath, contentType, size, expiresAt, userId }
+
+  function sweepVideoMedia(atMs) {
+    const t = Number(atMs) || Date.now();
+    for (const [key, item] of mediaFiles) {
+      if (item.expiresAt <= t) {
+        mediaFiles.delete(key);
+        try { if (item.filePath && fs.existsSync(item.filePath)) fs.unlinkSync(item.filePath); } catch {}
+      }
+    }
+    if (videoMediaDir && fs.existsSync(videoMediaDir)) {
+      try {
+        for (const name of fs.readdirSync(videoMediaDir)) {
+          const fp = path.join(videoMediaDir, name);
+          try {
+            const st = fs.statSync(fp);
+            if (st.isFile() && t - st.mtimeMs > VIDEO_MEDIA_TTL_MS) fs.unlinkSync(fp);
+          } catch {}
+        }
+      } catch {}
+    }
+  }
+  sweepVideoMedia();
+  const mediaSweepTimer = setInterval(() => sweepVideoMedia(), 10 * 60 * 1000);
+  if (mediaSweepTimer.unref) mediaSweepTimer.unref();
+
+  function videoPublicBaseUrl() {
+    const b = stripSlash(deps && deps.publicBase);
+    return b || "";
+  }
+
+  async function handleVideoMediaUpload(ctx) {
+    const hasVideoAccess = (cfg.models || []).some(
+      (m) => m.upstream === "video" && m.enabled !== false && modelAllowedForUser(m, ctx.user),
+    );
+    if (!hasVideoAccess) {
+      return sendError(ctx.res, 403, "视频中转功能当前仅面向内测账号开放", "model_access_denied", "permission_error");
+    }
+    if (!videoMediaDir) {
+      return sendError(ctx.res, 503, "中转站未配置临时媒体存储目录（dataDir）", "relay_not_configured", "api_error");
+    }
+    const ext = videoMediaExtFrom(ctx.req.headers["x-media-ext"], ctx.req.headers["content-type"]);
+    if (!ext || !VIDEO_MEDIA_MIME[ext]) {
+      return sendError(ctx.res, 400, "不支持的媒体格式（仅支持 mp4 / mov / jpg / jpeg / png / webp / wav / mp3）", "invalid_media_type");
+    }
+    let raw;
+    try {
+      raw = await readBody(ctx.req, RELAY_FILES_MAX_BODY);
+    } catch (e) {
+      const tooBig = Number(e && e.status) === 413;
+      return sendError(
+        ctx.res,
+        tooBig ? 413 : 400,
+        tooBig
+          ? "媒体文件太大：单次上传上限 " + Math.round(RELAY_FILES_MAX_BODY / 1024 / 1024) + "MB"
+          : "读取上传媒体失败：" + ((e && e.message) || e),
+        tooBig ? "file_too_large" : "invalid_request",
+      );
+    }
+    if (!raw || !raw.length) {
+      return sendError(ctx.res, 400, "上传媒体内容为空", "invalid_request");
+    }
+    const tok = crypto.randomBytes(24).toString("hex");
+    const fileName = tok + "." + ext;
+    fs.mkdirSync(videoMediaDir, { recursive: true });
+    const filePath = path.join(videoMediaDir, fileName);
+    fs.writeFileSync(filePath, raw);
+    const expiresAt = Date.now() + VIDEO_MEDIA_TTL_MS;
+    const contentType = VIDEO_MEDIA_MIME[ext];
+    mediaFiles.set(fileName, { tok, ext, filePath, contentType, size: raw.length, expiresAt, userId: ctx.user.id });
+    const base = videoPublicBaseUrl();
+    return sendJson(ctx.res, 200, {
+      ok: true,
+      url: base + "/videos/media/" + fileName,
+      expiresAt,
+      size: raw.length,
+    });
+  }
+
+  function handleVideoMediaGet(ctx, name) {
+    const m = /^([a-f0-9]{48})\.(mp4|mov|jpg|jpeg|png|webp|wav|mp3)$/i.exec(String(name || ""));
+    if (!m) return sendError(ctx.res, 404, "媒体文件不存在", "not_found");
+    const fileName = m[1].toLowerCase() + "." + m[2].toLowerCase();
+    const ext = m[2].toLowerCase();
+    const t = Date.now();
+    let item = mediaFiles.get(fileName);
+    if (!item && videoMediaDir) {
+      const fp = path.join(videoMediaDir, fileName);
+      try {
+        const st = fs.statSync(fp);
+        if (st.isFile() && t - st.mtimeMs <= VIDEO_MEDIA_TTL_MS) {
+          item = { tok: m[1].toLowerCase(), ext, filePath: fp, contentType: VIDEO_MEDIA_MIME[ext] || "application/octet-stream", size: st.size, expiresAt: st.mtimeMs + VIDEO_MEDIA_TTL_MS };
+        }
+      } catch {}
+    }
+    if (!item || item.expiresAt <= t || !fs.existsSync(item.filePath)) {
+      mediaFiles.delete(fileName);
+      return sendError(ctx.res, 404, "媒体文件不存在或已过期", "not_found");
+    }
+    let st;
+    try {
+      st = fs.statSync(item.filePath);
+    } catch {
+      return sendError(ctx.res, 404, "媒体文件不存在", "not_found");
+    }
+    const total = st.size;
+    const baseHeaders = Object.assign({
+      "Content-Type": item.contentType || "application/octet-stream",
+      "Accept-Ranges": "bytes",
+      "Cache-Control": "private, max-age=3600",
+      "X-Content-Type-Options": "nosniff",
+    }, corsHeaders());
+    const range = String(ctx.req.headers.range || "");
+    const rm = /^bytes=(\d*)-(\d*)$/i.exec(range);
+    if (rm) {
+      let start = rm[1] ? parseInt(rm[1], 10) : 0;
+      let end = rm[2] ? parseInt(rm[2], 10) : total - 1;
+      if (!rm[1] && rm[2]) {
+        const tail = parseInt(rm[2], 10);
+        start = Math.max(0, total - tail);
+        end = total - 1;
+      }
+      if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || start >= total || end < start) {
+        ctx.res.writeHead(416, Object.assign({ "Content-Range": "bytes */" + total }, baseHeaders));
+        return ctx.res.end();
+      }
+      end = Math.min(end, total - 1);
+      ctx.res.writeHead(206, Object.assign({
+        "Content-Range": "bytes " + start + "-" + end + "/" + total,
+        "Content-Length": end - start + 1,
+      }, baseHeaders));
+      return fs.createReadStream(item.filePath, { start, end }).pipe(ctx.res);
+    }
+    ctx.res.writeHead(200, Object.assign({ "Content-Length": total }, baseHeaders));
+    return fs.createReadStream(item.filePath).pipe(ctx.res);
+  }
+
+  /* ---------- 端点：视频（APIYI HappyWan /v1/videos 兼容 + 持久化预扣结算 + 任务找回） ---------- */
+
+  function sanitizeVideoPayload(body, upstreamModel) {
+    const inp = body && body.input && typeof body.input === "object" ? body.input : {};
+    const prm = body && body.parameters && typeof body.parameters === "object" ? body.parameters : {};
+    const prompt = inp.prompt != null ? String(inp.prompt) : (body && body.prompt != null ? String(body.prompt) : "");
+    if (prompt.length > 25000) {
+      return { error: "prompt 长度不能超过 25000 个字符（当前 " + prompt.length + " 字符）" };
+    }
+    const rawMedia = Array.isArray(inp.media) ? inp.media : [];
+    const media = [];
+    let hasFrames = false;
+    let hasRefs = false;
+    let hasRefVideo = false;
+    for (const item of rawMedia) {
+      if (!item || typeof item !== "object") continue;
+      const t = String(item.type || "").trim();
+      const u = String(item.url || "").trim();
+      if (!t || !u) continue;
+      if (t === "first_frame" || t === "last_frame") hasFrames = true;
+      else if (t === "reference_image" || t === "reference_video" || t === "reference_audio") {
+        hasRefs = true;
+        if (t === "reference_video") hasRefVideo = true;
+      } else {
+        return { error: "不支持的素材类型：" + t };
+      }
+      media.push({ type: t, url: u });
+    }
+    if (hasFrames && hasRefs) {
+      return { error: "first_frame / last_frame 不能与 reference_* 混用" };
+    }
+    if (!prompt.trim() && !media.length) {
+      return { error: "prompt 与 media 至少需要提供一项" };
+    }
+
+    const outInput = {};
+    if (prompt.trim()) outInput.prompt = prompt.trim();
+    if (media.length) outInput.media = media;
+
+    const rawTaskType = String(prm.reference_task_type || "auto").trim();
+    const taskType = VALID_VIDEO_TASK_TYPES.has(rawTaskType) ? rawTaskType : "auto";
+    const rawRes = String(prm.resolution || "1080P").trim().toUpperCase();
+    const resolution = VALID_VIDEO_RES.has(rawRes) ? rawRes : "1080P";
+    let ratio = String(prm.ratio || "adaptive").trim();
+    if (!VALID_VIDEO_RATIO.has(ratio)) ratio = "adaptive";
+    let duration = prm.duration != null ? Math.round(Number(prm.duration)) : -1;
+    if (!Number.isFinite(duration) || (duration !== -1 && (duration < 2 || duration > 45))) {
+      duration = -1;
+    }
+    if (taskType === "edit") {
+      ratio = "adaptive";
+      duration = -1;
+    } else if (taskType === "extend") {
+      ratio = "adaptive";
+    }
+    const fmt = String(prm.output_format || "mp4").trim().toLowerCase();
+    const outputFormat = VALID_VIDEO_FORMATS.has(fmt) ? fmt : "mp4";
+
+    const outParams = {
+      reference_task_type: taskType,
+      resolution,
+      ratio,
+      duration,
+      audio: prm.audio !== false,
+      return_last_frame: !!prm.return_last_frame,
+      output_format: outputFormat,
+      watermark: !!prm.watermark,
+    };
+    return {
+      payload: { model: upstreamModel, input: outInput, parameters: outParams },
+      resolution,
+      duration,
+      hasRefVideo,
+      promptHead: prompt.trim().slice(0, 120),
+    };
+  }
+
+  /** 幂等结算一条视频任务：failed 零扣费；completed 按实际输出秒数 + 参考视频秒数结算（上限 = 预扣 holdCents）。 */
+  async function settleVideoTask(task, upstreamJson, clientIp) {
+    if (!task || task.settled) return task;
+    const j = upstreamJson && typeof upstreamJson === "object" ? upstreamJson : {};
+    const st = String(j.status || "").trim().toLowerCase();
+    task.updatedAt = Date.now();
+    if (st === "queued" || st === "in_progress") {
+      task.status = st;
+      return task;
+    }
+    if (st === "failed" || st === "error" || st === "canceled" || st === "cancelled") {
+      task.status = "failed";
+      task.settled = true;
+      task.holdCents = 0;
+      task.chargedYuan = 0;
+      task.errorMsg = String((j.error && (j.error.message || j.error)) || j.message || "failed");
+      await saveDb();
+      return task;
+    }
+    if (st === "completed" || st === "succeeded") {
+      const outSec = Number(j.seconds) > 0
+        ? Number(j.seconds)
+        : (Number(task.reqDuration) > 0 ? Number(task.reqDuration) : 5);
+      const inSec = Math.max(0, Number(task.inputVideoSec) || 0);
+      const billedSec = Math.round((outSec + inSec) * 100) / 100;
+      const ratePerSec = Number(task.ratePerSec) || 0;
+      const costYuan = round8(billedSec * ratePerSec);
+      const videoUrl = String(j.video_url || j.url || "");
+      const lastFrameUrl = String(j.last_frame_url || "");
+      const expiresAt = Number(j.expires_at) || 0;
+      const capCents = Number(task.holdCents) > 0 ? Number(task.holdCents) : null;
+      task.status = "completed";
+      task.settled = true;
+      task.actualSeconds = billedSec;
+      task.videoUrl = videoUrl;
+      task.lastFrameUrl = lastFrameUrl;
+      task.expiresAt = expiresAt;
+      task.holdCents = 0;
+
+      const user = (db.users || []).find((u) => u.id === task.userId) || { id: task.userId, username: task.username || "" };
+      const rec = await settle(
+        { user, clientIp: clientIp || task.ip || "" },
+        {
+          kind: "video",
+          model: task.model,
+          upstreamModel: task.upstreamModel,
+          endpoint: "videos",
+          cost: costYuan,
+          detail: {
+            videoSeconds: billedSec,
+            outSeconds: outSec,
+            inputVideoSec: inSec,
+            resolution: task.resolution,
+            ratePerSec,
+            taskId: task.taskId,
+          },
+          ms: Math.max(0, Date.now() - (Number(task.createdAt) || Date.now())),
+          capCents,
+          note: "中转扣费 · " + task.model + " · " + task.resolution + " " + billedSec + "s · 计费 " + yuanText(costYuan) + " 元",
+        },
+      );
+      task.chargedYuan = yuanOfCents(rec && rec.chargedCents);
+      await saveDb();
+      return task;
+    }
+    return task;
+  }
+
+  function videoUpstreamForTask(task) {
+    const m = modelBy.get(task.model);
+    if (m) {
+      const up = upstreamOf(m);
+      if (up && up.key) return up;
+    }
+    const list = cfg.upstreams || [];
+    return (
+      list.find((u) => u.id === task.upstreamId && u.key) ||
+      list.find((u) => u.kind === "video" && u.enabled !== false && u.key) ||
+      null
+    );
+  }
+
+  async function pollOneVideoTask(task, timeoutMs) {
+    if (!task || task.settled) return null;
+    const up = videoUpstreamForTask(task);
+    if (!up || !up.key) return null;
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(new Error("poll timeout")), timeoutMs || 15000);
+    try {
+      const res = await fetch(stripSlash(up.base) + "/videos/" + encodeURIComponent(task.taskId), {
+        method: "GET",
+        headers: { Authorization: "Bearer " + up.key, Accept: "application/json" },
+        signal: ctrl.signal,
+      });
+      if (!res.ok) return null;
+      const j = parseJsonLoose(await res.text(), null);
+      if (!j || typeof j !== "object") return null;
+      await settleVideoTask(task, j, task.ip || "");
+      return j;
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  let videoPolling = false;
+  const videoPollTimer = setInterval(async () => {
+    if (videoPolling) return;
+    videoPolling = true;
+    try {
+      const now = Date.now();
+      const pending = videoTaskList().filter(
+        (vt) =>
+          vt &&
+          !vt.settled &&
+          (vt.status === "queued" || vt.status === "in_progress") &&
+          now - (Number(vt.createdAt) || 0) <= VIDEO_HOLD_TTL_MS &&
+          now - (Number(vt.updatedAt) || 0) >= 25000,
+      );
+      for (const vt of pending.slice(0, 5)) {
+        await pollOneVideoTask(vt, 15000);
+      }
+      // 超过 60 分钟仍未终态：自动释放预扣，避免永远冻结用户余额
+      let released = false;
+      for (const vt of videoTaskList()) {
+        if (
+          vt &&
+          !vt.settled &&
+          (vt.status === "queued" || vt.status === "in_progress") &&
+          now - (Number(vt.createdAt) || 0) > VIDEO_HOLD_TTL_MS
+        ) {
+          vt.holdCents = 0;
+          vt.updatedAt = now;
+          released = true;
+        }
+      }
+      if (released) await saveDb();
+    } catch {
+    } finally {
+      videoPolling = false;
+    }
+  }, 30000);
+  if (videoPollTimer.unref) videoPollTimer.unref();
+
+  async function handleVideoCreate(ctx) {
+    let raw;
+    try {
+      raw = await readBody(ctx.req, RELAY_FILES_MAX_BODY);
+    } catch (e) {
+      const tooBig = Number(e && e.status) === 413;
+      return sendError(
+        ctx.res,
+        tooBig ? 413 : 400,
+        tooBig ? "请求体过大（上限 " + Math.round(RELAY_FILES_MAX_BODY / 1024 / 1024) + "MB）" : "读取请求体失败",
+        tooBig ? "payload_too_large" : "invalid_request",
+      );
+    }
+    let body = null;
+    try {
+      body = raw.length ? JSON.parse(raw.toString("utf8")) : null;
+    } catch {
+      return sendError(ctx.res, 400, "请求体不是合法 JSON", "invalid_json");
+    }
+    if (!body || typeof body !== "object") return sendError(ctx.res, 400, "请求体为空", "invalid_request");
+
+    const model = String(body.model || "").trim();
+    const hit = pickModel(ctx, model, "video");
+    if (hit.error) return hit.error;
+    const up = hit.up;
+    if (!up.key) return notConfigured(ctx.res, hit.m, up);
+
+    const metaIn = body._mtnode && typeof body._mtnode === "object" ? body._mtnode : {};
+    const inputVideoSec = Math.max(0, Math.min(45, Number(metaIn.inputVideoSec) || 0));
+
+    const san = sanitizeVideoPayload(body, hit.m.upstreamModel);
+    if (san.error) return sendError(ctx.res, 400, san.error, "invalid_request");
+
+    const ratePerSec = videoRateYuan(cfg, hit.m.id, san.resolution);
+    const estOutSec = san.duration >= 2 && san.duration <= 45 ? san.duration : 45;
+    const estInSec = san.hasRefVideo ? (inputVideoSec > 0 ? Math.ceil(inputVideoSec) : 45) : 0;
+    const holdYuan = round8((estOutSec + estInSec) * ratePerSec);
+    const holdCents = centsOfYuan(holdYuan);
+
+    const hold = reserveImageCharge(ctx.user.id, holdCents);
+    if (!hold.ok) {
+      const availYuan = yuanOfCents(liveCentsOf(ctx.user));
+      const coinRate = COIN_YUAN > 0 ? COIN_YUAN : 0.02;
+      const availCoins = Math.round(availYuan / coinRate);
+      const holdCoins = Math.ceil(holdYuan / coinRate);
+      const durNote = san.duration === -1 ? "（duration=-1 按 45 秒上限预扣，完成后按实际秒数退差）" : "";
+      return sendError(
+        ctx.res,
+        402,
+        "账号鲸圆币余额不足（可用 " + availCoins + " 币 / " + yuanText(availYuan, 4) +
+          " 元，本次预扣需 " + holdCoins + " 币 / " + yuanText(holdYuan, 4) + " 元）" + durNote + "：请充值后再试",
+        "insufficient_quota",
+        "insufficient_quota",
+      );
+    }
+
+    try {
+      let upres;
+      try {
+        upres = await callUpstream(ctx, up, "/videos", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: "Bearer " + up.key,
+            Accept: "application/json",
+          },
+          body: Buffer.from(JSON.stringify(san.payload), "utf8"),
+        }, up.timeoutMs);
+      } catch (e) {
+        return sendError(ctx.res, 502, "上游请求失败：" + ((e && e.message) || e), "upstream_error", "api_error");
+      }
+      const { res: ur } = upres;
+      const buf = Buffer.from(await ur.arrayBuffer());
+      if (!ur.ok) {
+        const ct = ur.headers.get("content-type") || "application/json; charset=utf-8";
+        if (!ctx.res.headersSent && !ctx.res.destroyed) {
+          ctx.res.writeHead(ur.status, Object.assign({ "Content-Type": ct, "Content-Length": buf.length, "Cache-Control": "no-store" }, corsHeaders()));
+        }
+        return ctx.res.destroyed ? undefined : ctx.res.end(buf);
+      }
+      const j = parseJsonLoose(buf.toString("utf8"), null);
+      const taskId = String((j && (j.id || j.task_id)) || "").trim();
+      if (taskId) {
+        const now = Date.now();
+        pruneVideoTasks(now);
+        videoTaskList().push({
+          taskId,
+          userId: ctx.user.id,
+          username: ctx.user.username || "",
+          model: hit.m.id,
+          upstreamId: up.id,
+          upstreamModel: hit.m.upstreamModel,
+          resolution: san.resolution,
+          reqDuration: san.duration,
+          inputVideoSec,
+          ratePerSec,
+          holdCents: hold.cents,
+          status: String((j && j.status) || "queued").toLowerCase(),
+          settled: false,
+          videoUrl: "",
+          lastFrameUrl: "",
+          expiresAt: 0,
+          actualSeconds: 0,
+          chargedYuan: 0,
+          errorMsg: "",
+          promptHead: san.promptHead,
+          ip: ctx.clientIp || "",
+          createdAt: now,
+          updatedAt: now,
+        });
+        await saveDb();
+      }
+      const outObj = j && typeof j === "object" ? Object.assign({}, j) : { raw: buf.toString("utf8") };
+      const fresh = (db.users || []).find((u) => u.id === ctx.user.id) || ctx.user;
+      releaseReserve(ctx.user.id, hold.id);
+      outObj.mtnode_balance_yuan = yuanOfCents(liveCentsOf(fresh));
+      return sendJson(ctx.res, ur.status, outObj);
+    } finally {
+      releaseReserve(ctx.user.id, hold.id);
+    }
+  }
+
+  async function handleVideoGet(ctx, taskId) {
+    const id = decodeURIComponent(String(taskId || "")).trim();
+    if (!id) return sendError(ctx.res, 400, "缺少任务 id", "invalid_request");
+    const task = videoTaskList().find((x) => x && x.taskId === id);
+    if (!task) return sendError(ctx.res, 404, "未找到该视频任务：" + id, "task_not_found");
+    if (task.userId !== ctx.user.id) {
+      return sendError(ctx.res, 403, "无权访问他人的视频任务", "forbidden", "permission_error");
+    }
+    const fresh = (db.users || []).find((u) => u.id === ctx.user.id) || ctx.user;
+    const up = videoUpstreamForTask(task);
+    if (!up || !up.key) {
+      if (task.settled) {
+        return sendJson(ctx.res, 200, {
+          id: task.taskId,
+          object: "video",
+          model: task.model,
+          status: task.status,
+          video_url: task.videoUrl,
+          url: task.videoUrl,
+          last_frame_url: task.lastFrameUrl,
+          expires_at: task.expiresAt,
+          seconds: task.actualSeconds,
+          error: task.errorMsg ? { message: task.errorMsg } : undefined,
+          mtnode_balance_yuan: yuanOfCents(liveCentsOf(fresh)),
+          mtnode_charged_yuan: task.chargedYuan || 0,
+        });
+      }
+      return notConfigured(ctx.res, null, up);
+    }
+
+    let upres;
+    try {
+      upres = await callUpstream(ctx, up, "/videos/" + encodeURIComponent(id), {
+        method: "GET",
+        headers: { Authorization: "Bearer " + up.key, Accept: "application/json" },
+      }, 30000);
+    } catch (e) {
+      if (task.settled) {
+        return sendJson(ctx.res, 200, {
+          id: task.taskId,
+          object: "video",
+          model: task.model,
+          status: task.status,
+          video_url: task.videoUrl,
+          url: task.videoUrl,
+          last_frame_url: task.lastFrameUrl,
+          expires_at: task.expiresAt,
+          seconds: task.actualSeconds,
+          error: task.errorMsg ? { message: task.errorMsg } : undefined,
+          mtnode_balance_yuan: yuanOfCents(liveCentsOf(fresh)),
+          mtnode_charged_yuan: task.chargedYuan || 0,
+        });
+      }
+      return sendError(ctx.res, 502, "上游查询失败：" + ((e && e.message) || e), "upstream_error", "api_error");
+    }
+    const { res: ur } = upres;
+    const buf = Buffer.from(await ur.arrayBuffer());
+    if (!ur.ok) {
+      const ct = ur.headers.get("content-type") || "application/json; charset=utf-8";
+      if (!ctx.res.headersSent && !ctx.res.destroyed) {
+        ctx.res.writeHead(ur.status, Object.assign({ "Content-Type": ct, "Content-Length": buf.length, "Cache-Control": "no-store" }, corsHeaders()));
+      }
+      return ctx.res.destroyed ? undefined : ctx.res.end(buf);
+    }
+    const j = parseJsonLoose(buf.toString("utf8"), null) || {};
+    if (!task.settled) await settleVideoTask(task, j, ctx.clientIp);
+    const outObj = Object.assign({}, j, {
+      mtnode_balance_yuan: yuanOfCents(liveCentsOf(fresh)),
+      mtnode_charged_yuan: task.chargedYuan || 0,
+    });
+    return sendJson(ctx.res, 200, outObj);
+  }
+
+  async function handleVideoList(ctx) {
+    const q = ctx && ctx.url && ctx.url.searchParams ? ctx.url.searchParams : null;
+    const pageNo = Math.max(1, Math.round(Number(q && q.get("page_no")) || 1));
+    const pageSize = Math.min(50, Math.max(1, Math.round(Number(q && q.get("page_size")) || 20)));
+    const mine = videoTaskList()
+      .filter((x) => x && x.userId === ctx.user.id)
+      .sort((a, b) => (Number(b.createdAt) || 0) - (Number(a.createdAt) || 0));
+    const total = mine.length;
+    const totalPage = Math.max(1, Math.ceil(total / pageSize));
+    const slice = mine.slice((pageNo - 1) * pageSize, pageNo * pageSize);
+
+    // 顺手刷新本页最近 5 条未终态任务，让「断点续联」列表状态保持新鲜
+    const toRefresh = slice.filter((t) => !t.settled && (t.status === "queued" || t.status === "in_progress")).slice(0, 5);
+    await Promise.all(toRefresh.map((t) => pollOneVideoTask(t, 8000)));
+
+    const rows = slice.map((t) => ({
+      id: t.taskId,
+      task_id: t.taskId,
+      status: t.status,
+      model: t.model,
+      resolution: t.resolution,
+      created_at: t.createdAt,
+      gmt_create: t.createdAt,
+      video_url: t.videoUrl || "",
+      expires_at: t.expiresAt || 0,
+      prompt_head: t.promptHead || "",
+      charged_yuan: t.chargedYuan || 0,
+      actual_seconds: t.actualSeconds || 0,
+    }));
+    return sendJson(ctx.res, 200, {
+      ok: true,
+      data: rows,
+      tasks: rows,
+      total,
+      page_no: pageNo,
+      page_size: pageSize,
+      total_page: totalPage,
+    });
+  }
+
   /* ---------- 端点：文件（OpenAI Files 兼容：POST /files 上传、GET /files/{id} 取回） ----------
      为什么要有它：客户端把整份文件交给模型（对话附件 / 批量任务）时走的是 Files 接口，
      中转站不补这一层，用户就得自己去填一个能上传文件的 Key。
@@ -1474,6 +2207,9 @@ export function createRelay(deps) {
     const m = modelBy.get(model);
     if (!m) return { error: sendError(ctx.res, 404, "中转站未开放该模型：" + model, "model_not_found") };
     if (m.enabled === false) return { error: sendError(ctx.res, 404, "中转站已下架该模型：" + model, "model_not_found") };
+    if (!modelAllowedForUser(m, ctx.user)) {
+      return { error: sendError(ctx.res, 403, "模型 " + model + " 当前仅面向内测账号开放", "model_access_denied", "permission_error") };
+    }
     if (kind && m.upstream !== kind) {
       return { error: sendError(ctx.res, 400, "模型 " + model + " 属于「" + m.upstream + "」通道，端点不匹配", "invalid_request") };
     }
@@ -1497,6 +2233,11 @@ export function createRelay(deps) {
     if (method === "OPTIONS") {
       res.writeHead(204, corsHeaders());
       return res.end();
+    }
+    /* 视频临时参考媒体 GET 必须公开（APIYI/百炼服务器拉取 reference_video 不带 MTNode Bearer）；
+       安全性由 48 位十六进制随机 token + 2 小时自动过期保障。 */
+    if (method === "GET" && p.startsWith("/relay/v1/videos/media/")) {
+      return handleVideoMediaGet(ctx, p.slice("/relay/v1/videos/media/".length));
     }
     if (!user) {
       /* 两种情形分开说（旧文案把用户往「去提供商填 Key」推，而那张卡是只读的：
@@ -1527,7 +2268,9 @@ export function createRelay(deps) {
        「可用」一律扣掉在途预留（liveCentsOf）：并发时不会把已经许给别人的钱再许一次。 */
     const fresh = (db.users || []).find((u) => u.id === user.id) || user;
     const liveCents = liveCentsOf(fresh);
-    if (liveCents <= 0) {
+    /* 视频任务轮询 / 列表属于只读找回：即使预扣把可用余额压到 0，也必须放行以便结算与取回成片。 */
+    const isVideoRead = method === "GET" && (p === "/relay/v1/videos" || p.startsWith("/relay/v1/videos/"));
+    if (!isVideoRead && liveCents <= 0) {
       return sendError(res, 402, "账号余额不足（当前 " + yuanText(yuanOfCents(totalCentsOf(fresh)), 4) + " 元）：中转站只对余额 > 0 的账号开放", "insufficient_quota", "insufficient_quota");
     }
 
@@ -1544,11 +2287,15 @@ export function createRelay(deps) {
     }
     gates.forEach(commit);
 
-    if (method === "GET" && p === "/relay/v1/models") return handleModels(res);
+    if (method === "GET" && p === "/relay/v1/models") return handleModels(res, fresh);
     if (method === "GET" && p === "/relay/v1/usage") return handleUsage(res, fresh);
     if (method === "POST" && p === "/relay/v1/chat/completions") return handleChat(ctx);
     if (method === "POST" && p === "/relay/v1/images/generations") return handleImages(ctx, "generations");
     if (method === "POST" && p === "/relay/v1/images/edits") return handleImages(ctx, "edits");
+    if (method === "POST" && p === "/relay/v1/videos/media") return handleVideoMediaUpload(ctx);
+    if (method === "POST" && p === "/relay/v1/videos") return handleVideoCreate(ctx);
+    if (method === "GET" && p === "/relay/v1/videos") return handleVideoList(ctx);
+    if (method === "GET" && p.startsWith("/relay/v1/videos/")) return handleVideoGet(ctx, p.slice("/relay/v1/videos/".length));
     /* 文件（Files 兼容）：POST /relay/v1/files 上传（multipart 整包透传）、
        GET /relay/v1/files/{id} 取回 / 查状态。该路由体量上限放宽到 100MiB（RELAY_FILES_MAX_BODY）。 */
     if (method === "POST" && p === "/relay/v1/files") return handleFiles(ctx, "");
@@ -1559,7 +2306,7 @@ export function createRelay(deps) {
   /** 启动日志用：一眼看出上游凭据是否就位（不含任何 Key 材料）。 */
   function describe() {
     return {
-      endpoints: ["/relay/v1/models", "/relay/v1/usage", "/relay/v1/chat/completions", "/relay/v1/images/generations", "/relay/v1/images/edits", "/relay/v1/files", "/relay/v1/files/{id}"],
+      endpoints: ["/relay/v1/models", "/relay/v1/usage", "/relay/v1/chat/completions", "/relay/v1/images/generations", "/relay/v1/images/edits", "/relay/v1/videos", "/relay/v1/videos/{id}", "/relay/v1/videos/media", "/relay/v1/files", "/relay/v1/files/{id}"],
       upstreams: (cfg.upstreams || []).map((u) => ({
         id: u.id,
         label: u.name,
@@ -1597,12 +2344,14 @@ export function createRelay(deps) {
     let cacheMissTokens = 0;
     let outputTokens = 0;
     let images = 0;
+    let videoSeconds = 0;
     let chargedCents = 0;
     let costCents = 0;
     let shortfallCents = 0;
     let unbilled = 0;
     let textCalls = 0;
     let imageCalls = 0;
+    let videoCalls = 0;
     for (const r of rows) {
       const hit = Number(r.cacheHitTokens) || 0;
       const prompt = Number(r.promptTokens) || 0;
@@ -1612,10 +2361,12 @@ export function createRelay(deps) {
       promptTokens += prompt || hit + miss;
       outputTokens += Number(r.outputTokens) || 0;
       images += Number(r.images) || 0;
+      videoSeconds += Number(r.videoSeconds) || 0;
       chargedCents += Number(r.chargedCents) || 0;
       costCents += Number(r.costCents) || 0;
       shortfallCents += Number(r.shortfallCents) || 0;
       if (r.kind === "image") imageCalls += 1;
+      else if (r.kind === "video") videoCalls += 1;
       else textCalls += 1;
       if (!(Number(r.chargedCents) > 0)) unbilled += 1;
     }
@@ -1623,6 +2374,7 @@ export function createRelay(deps) {
       calls: rows.length,
       textCalls,
       imageCalls,
+      videoCalls,
       /* promptTokens = 命中 + 未命中（旧字段名保留，客户端与管理台老读法都能用） */
       promptTokens: promptTokens || cacheHitTokens + cacheMissTokens,
       inputTokens: cacheHitTokens + cacheMissTokens,
@@ -1630,6 +2382,7 @@ export function createRelay(deps) {
       cacheMissTokens,
       outputTokens,
       images,
+      videoSeconds: Math.round(videoSeconds * 100) / 100,
       unbilled,
       chargedYuan: yuanOfCents(chargedCents),
       costYuan: yuanOfCents(costCents),

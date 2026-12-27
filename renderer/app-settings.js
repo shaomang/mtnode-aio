@@ -9037,9 +9037,18 @@ function relayProvCard(prov, i, onChange) {
     return v;
   };
   ro(I18n.t("类型"), I18n.t("OpenAI 兼容（由 MTNode 账号下发）"), true);
+  const hasVideoKind =
+    (typeof relayVideoAllowedForClient !== "function" || relayVideoAllowedForClient()) &&
+    (typeof providerHasKind === "function"
+      ? providerHasKind(S.config, prov, "video")
+      : !!(meta.kinds && Object.values(meta.kinds).some((k) => k === "video")));
   ro(
     I18n.t("形态"),
-    I18n.t("文本 + 图像（同一端点混合，按模型区分）"),
+    I18n.t(
+      hasVideoKind
+        ? "文本 + 图像 + 视频（同一端点混合，按模型区分）"
+        : "文本 + 图像（同一端点混合，按模型区分）",
+    ),
     true,
   );
   ro(I18n.t("名称"), prov.name || I18n.t("MTNode 中转服务"));

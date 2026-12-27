@@ -6921,22 +6921,36 @@
         : !!p.mcpAuthed || !!(cachedMcp && cachedMcp.loggedIn && !cachedMcp.expired);
       const hasCred = !!String(p.apiKey || "").trim() || !!p.isRelay || mcpLoggedIn;
       const model = (Array.isArray(p.models) && p.models[0]) || p.defaultModel || p.name || t;
-      if (/^video_/.test(t)) {
+      const isRelayVid =
+        String(p.source || "") === "mtnode-relay" &&
+        (typeof relayVideoAllowedForClient !== "function" || relayVideoAllowedForClient()) &&
+        ((p.relay && p.relay.kinds && Object.values(p.relay.kinds).some((k) => String(k).toLowerCase() === "video")) ||
+          (Array.isArray(p.models) && p.models.some((m) => /happywan/i.test(String(m)))));
+      const relayVidModels = isRelayVid
+        ? (Array.isArray(p.models) ? p.models : []).filter((m) => {
+            const k = p.relay && p.relay.kinds ? String(p.relay.kinds[m] || "").toLowerCase() : "";
+            return k === "video" || /happywan/i.test(String(m));
+          })
+        : [];
+      if (/^video_/.test(t) || relayVidModels.length > 0) {
+        const vidList = /^video_/.test(t) ? (Array.isArray(p.models) ? p.models.slice() : [model]) : relayVidModels;
+        const vidModel = vidList[0] || model;
         matrix.push({
           id: "prov:" + p.id,
           providerId: p.id,
-          model,
-          models: Array.isArray(p.models) ? p.models.slice() : [model],
+          model: vidModel,
+          models: vidList,
           label: `${p.name || p.id}（云端）`,
           type: t,
           category: "video",
           local: false,
-          healthy: hasCred,
-          statusText: hasCred ? "就绪" : isMcp ? "未登录" : "未配置凭据",
+          healthy: hasCred && !(p.relay && p.relay.blocked),
+          statusText: hasCred && !(p.relay && p.relay.blocked) ? "就绪" : (p.relay && p.relay.blocked ? "余额不足" : isMcp ? "未登录" : "未配置凭据"),
           modes: ["t2v", "i2v_first", "fl2v", "r2v"],
-          maxDurationSec: t === "video_kling_mcp" || t === "video_happywan" ? 45 : 15,
+          maxDurationSec: t === "video_kling_mcp" || t === "video_happywan" || relayVidModels.some((m) => /happywan/i.test(String(m))) ? 45 : 15,
         });
-      } else if (t === "image_openai" || (t === "text_openai" && Array.isArray(p.models) && p.models.some((m) => /image|flux|dall|gpt-image/i.test(m)))) {
+      }
+      if (t === "image_openai" || (t === "text_openai" && Array.isArray(p.models) && p.models.some((m) => /image|flux|dall|gpt-image/i.test(m)))) {
         const imgModel = t === "image_openai" ? model : p.models.find((m) => /image|flux|dall|gpt-image/i.test(m)) || model;
         matrix.push({
           id: "prov:" + p.id,

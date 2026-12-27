@@ -32986,7 +32986,9 @@ function apiProvidersForKind(kind) {
     (p) =>
       !(typeof providerDisabled === "function" && providerDisabled(p)) &&
       (want === "video"
-        ? String((p && p.type) || "").toLowerCase().startsWith("video_")
+        ? (typeof providerSupportsVideo === "function"
+            ? providerSupportsVideo(S.config, p)
+            : String((p && p.type) || "").toLowerCase().startsWith("video_"))
         : want === "tts"
           ? String((p && p.type) || "").toLowerCase().startsWith("tts_")
           : providerHasKind(S.config, p, want)),

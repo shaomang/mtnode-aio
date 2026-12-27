@@ -3424,6 +3424,10 @@
     /* ── 模型形态识别（文本模型 / 图像生成模型，见 renderer/app-model-kind.js）── */
     "文本 + 图像（同一端点混合，按模型区分）":
       "Text + image (mixed on one endpoint, split by model)",
+    "文本 + 图像 + 视频（同一端点混合，按模型区分）":
+      "Text + image + video (mixed on one endpoint, split by model)",
+    "剩余鲸圆币": "Remaining Whale Coins",
+    "刷新余额": "Refresh balance",
     "图像生成": "Image generation",
     "按模型纠正类型": "Fix type from models",
     "服务商类型与模型形态不符：按模型列表把类型改为对应的文本 / 图像类型，改完图像或文本节点即可选到这些模型":

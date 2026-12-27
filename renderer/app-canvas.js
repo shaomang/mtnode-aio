@@ -3211,7 +3211,9 @@ function nsProviderModelFields(ctx, node) {
     /* 停用的服务商不进模型选择器（设置里仍可见、可编辑、可恢复） */
     !(typeof providerDisabled === "function" && providerDisabled(p)) &&
     (kind === "video"
-      ? String((p && p.type) || "").toLowerCase().startsWith("video_")
+      ? (typeof providerSupportsVideo === "function"
+          ? providerSupportsVideo(S.config, p)
+          : String((p && p.type) || "").toLowerCase().startsWith("video_"))
       : kind === "music"
         ? String((p && p.type) || "").toLowerCase().startsWith("music_")
         : kind === "tts"
@@ -3228,7 +3230,9 @@ function nsProviderModelFields(ctx, node) {
     typeof providerDisabled === "function" &&
     providerDisabled(bound) &&
     (kind === "video"
-      ? String((bound && bound.type) || "").toLowerCase().startsWith("video_")
+      ? (typeof providerSupportsVideo === "function"
+          ? providerSupportsVideo(S.config, bound)
+          : String((bound && bound.type) || "").toLowerCase().startsWith("video_"))
       : kind === "music"
         ? String((bound && bound.type) || "").toLowerCase().startsWith("music_")
         : kind === "tts"
@@ -3353,7 +3357,7 @@ function nsProviderModelFields(ctx, node) {
   }
   mod.addEventListener("change", () => {
     node.model = mod.value;
-    ctx.commit(kind === "tts" ? { history: true, rerender: true, rebuild: true } : { history: true });
+    ctx.commit(kind === "tts" || kind === "video" ? { history: true, rerender: true, rebuild: true } : { history: true });
   });
   ctx.field(
     I18n.t(
@@ -3768,7 +3772,31 @@ registerNodeSettingsForm("proc_video", {
       (p) => p.id === node.providerId,
     );
     const pType = String((prov && prov.type) || "").trim();
-    const isHappyWan = pType === "video_happywan";
+    const isRelayProv = !!(prov && String(prov.source || "") === "mtnode-relay");
+    const isHappyWan =
+      typeof isHappywanLikeProvider === "function"
+        ? isHappywanLikeProvider(S.config, prov, node.model)
+        : pType === "video_happywan";
+    if (isRelayProv) {
+      const m = (prov && prov.relay) || {};
+      const totalYuan = Number(m.totalYuan != null ? m.totalYuan : m.balanceYuan) || 0;
+      const coinTxt =
+        typeof MtCoin !== "undefined" && MtCoin.balanceTextOfYuan
+          ? MtCoin.balanceTextOfYuan(totalYuan)
+          : String(Math.round(totalYuan / 0.02));
+      const pInfo = m.prices && node.model ? m.prices[node.model] : null;
+      let rateTxt = "";
+      if (pInfo && pInfo.kind === "video" && typeof MtCoin !== "undefined" && MtCoin.coinCostText && MtCoin.coinsOfYuan) {
+        rateTxt =
+          " · 480P " + MtCoin.coinCostText(MtCoin.coinsOfYuan(pInfo.perSec480p)) +
+          " / 720P " + MtCoin.coinCostText(MtCoin.coinsOfYuan(pInfo.perSec720p)) +
+          " / 1080P " + MtCoin.coinCostText(MtCoin.coinsOfYuan(pInfo.perSec1080p)) + " /s";
+      }
+      ctx.hint(
+        I18n.t("剩余鲸圆币") + " " + coinTxt + rateTxt +
+        (m.blocked ? " · " + I18n.t("余额不足") : ""),
+      );
+    }
     const isKlingMcp = pType === "video_kling_mcp";
     const isMcpPlatform =
       pType === "video_libtv_mcp" ||
@@ -6006,8 +6034,13 @@ async function refreshSunoQuota(force) {
 
 /* ── 节点 Body 顶端平台额度条（所有支持查额度的 MCP 平台共用） ── */
 const _nodePlatQuotaInFlight = new Map();
-function platformSupportsNodeQuota(prov) {
+function platformSupportsNodeQuota(prov, node) {
   if (!prov || typeof prov !== "object") return false;
+  if (String(prov.source || "") === "mtnode-relay") {
+    if (node && node.kind !== "proc_video") return false;
+    return typeof providerSupportsVideo === "function" &&
+      providerSupportsVideo(typeof S === "object" && S ? S.config : null, prov);
+  }
   const t = String(prov.type || "").trim();
   const isMcp =
     typeof isMcpVideoType === "function"
@@ -6076,6 +6109,34 @@ function paintNodePlatformQuotaEl(el) {
   const prov = ((typeof S === "object" && S && S.config && S.config.providers) || []).find(
     (p) => p && String(p.id) === pid,
   );
+  if (prov && String(prov.source || "") === "mtnode-relay") {
+    const m =
+      typeof MtRelay !== "undefined" && MtRelay.meta
+        ? MtRelay.meta(prov)
+        : (prov.relay || {});
+    const totalYuan = Number(m.totalYuan != null ? m.totalYuan : m.balanceYuan) || 0;
+    el.textContent = "";
+    el.appendChild(document.createTextNode(I18n.t("剩余鲸圆币") + " "));
+    if (typeof MtCoin !== "undefined" && typeof MtCoin.balanceEl === "function") {
+      const b = MtCoin.balanceEl(totalYuan);
+      b.style.fontSize = "inherit";
+      b.style.verticalAlign = "baseline";
+      el.appendChild(b);
+    } else {
+      el.appendChild(document.createTextNode(String(Math.round(totalYuan / 0.02))));
+    }
+    if (m.blocked) {
+      el.appendChild(document.createTextNode(" · " + I18n.t("余额不足")));
+    }
+    const modelId = String((el.dataset && el.dataset.model) || "");
+    const pInfo = m.prices && modelId ? m.prices[modelId] : null;
+    let tip = I18n.t("剩余鲸圆币") + "（¥" + totalYuan.toFixed(4) + "）";
+    if (pInfo && pInfo.kind === "video") {
+      tip += "\n480P: ¥" + Number(pInfo.perSec480p || 0).toFixed(3) + "/s · 720P: ¥" + Number(pInfo.perSec720p || 0).toFixed(3) + "/s · 1080P: ¥" + Number(pInfo.perSec1080p || 0).toFixed(3) + "/s";
+    }
+    el.title = tip;
+    return;
+  }
   const cache = getSharedPlatformQuotaCache();
   const entry = cache.get(pid);
   const fallbackCache =
@@ -6084,8 +6145,49 @@ function paintNodePlatformQuotaEl(el) {
   el.textContent = formatted.text;
   el.title = formatted.title || formatted.text;
 }
+let _relayQuotaSubBound = false;
+function ensureRelayQuotaSub() {
+  if (_relayQuotaSubBound) return;
+  if (typeof MtRelay !== "undefined" && typeof MtRelay.onChange === "function") {
+    _relayQuotaSubBound = true;
+    MtRelay.onChange(() => {
+      try {
+        document.querySelectorAll(".n-plat-quota-text").forEach((el) => {
+          const pid = String((el.dataset && el.dataset.providerId) || "");
+          if (pid === "mtnode-relay") paintNodePlatformQuotaEl(el);
+        });
+      } catch {}
+    });
+  }
+}
 async function refreshNodePlatformQuota(prov, force) {
   if (!prov || !prov.id || !platformSupportsNodeQuota(prov)) return null;
+  if (String(prov.source || "") === "mtnode-relay") {
+    ensureRelayQuotaSub();
+    const cache = getSharedPlatformQuotaCache();
+    const cur = cache.get(prov.id);
+    if (!force && cur && Date.now() - cur.fetchedAt < 60000) return cur.st || null;
+    if (_nodePlatQuotaInFlight.has(prov.id)) return await _nodePlatQuotaInFlight.get(prov.id);
+    if (typeof MtRelay === "undefined" || typeof MtRelay.sync !== "function") return null;
+    const task = (async () => {
+      try {
+        const res = await MtRelay.sync({ force: true });
+        cache.set(prov.id, { st: res, fetchedAt: Date.now() });
+        return res;
+      } finally {
+        _nodePlatQuotaInFlight.delete(prov.id);
+        try {
+          document.querySelectorAll(".n-plat-quota-text").forEach((el) => {
+            if (String((el.dataset && el.dataset.providerId) || "") === String(prov.id)) {
+              paintNodePlatformQuotaEl(el);
+            }
+          });
+        } catch {}
+      }
+    })();
+    _nodePlatQuotaInFlight.set(prov.id, task);
+    return await task;
+  }
   const cache = getSharedPlatformQuotaCache();
   const cur = cache.get(prov.id);
   if (!force && cur && cur.st && Date.now() - cur.fetchedAt < 60000) return cur.st;
@@ -6167,18 +6269,19 @@ function buildNodePlatformQuotaBar(node) {
   const prov = ((typeof S === "object" && S && S.config && S.config.providers) || []).find(
     (p) => p && String(p.id) === String(node.providerId || ""),
   );
-  if (!platformSupportsNodeQuota(prov)) return null;
+  if (!platformSupportsNodeQuota(prov, node)) return null;
   const bar = document.createElement("div");
   bar.className = "n-plat-quota-bar";
   const txt = document.createElement("span");
   txt.className = "hint n-plat-quota-text";
   txt.dataset.providerId = String(prov.id);
+  if (node.model) txt.dataset.model = String(node.model);
   paintNodePlatformQuotaEl(txt);
   const refBtn = document.createElement("button");
   refBtn.type = "button";
   refBtn.className = "mini n-plat-quota-ref";
   refBtn.textContent = "↻";
-  refBtn.title = I18n.t("刷新平台额度");
+  refBtn.title = String(prov.source || "") === "mtnode-relay" ? I18n.t("刷新余额") : I18n.t("刷新平台额度");
   refBtn.addEventListener("mousedown", (ev) => ev.stopPropagation());
   refBtn.onclick = (ev) => {
     ev.stopPropagation();

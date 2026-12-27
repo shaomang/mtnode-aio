@@ -287,10 +287,19 @@ async function runVideoProcOnce(node, spec) {
       vst.textContent = "";
       vst.style.display = "none";
     }
+    if (
+      spec &&
+      spec.provider &&
+      String(spec.provider.source || "") === "mtnode-relay" &&
+      typeof MtRelay !== "undefined" &&
+      typeof MtRelay.sync === "function"
+    ) {
+      Promise.resolve(MtRelay.sync({ force: true })).catch(() => {});
+    }
   }
 }
 
-/* ═══════════ 断点续联（云端视频 · 目前只有 HappyWan） */
+/* ═══════════ 断点续联（云端视频 · HappyWan / MTNode 中转 / MCP 平台） */
 function videoResumeProviderOf(node) {
   const id = String((node && node.providerId) || "");
   const list = (S.config && S.config.providers) || [];
@@ -299,6 +308,9 @@ function videoResumeProviderOf(node) {
 
 function videoResumeSupported(node) {
   const p = videoResumeProviderOf(node);
+  if (typeof isHappywanLikeProvider === "function" && isHappywanLikeProvider(S.config, p, node && node.model)) {
+    return true;
+  }
   const t = String((p && p.type) || "");
   return (
     t === "video_happywan" ||
@@ -475,8 +487,9 @@ async function videoResumeDialog(node) {
       const pick = document.createElement("button");
       pick.type = "button";
       pick.className = "mini primary";
+      const stUp = String(t.status || "").toUpperCase();
       pick.textContent =
-        t.status === "SUCCEEDED" ? I18n.t("取回成片") : I18n.t("接着轮询");
+        stUp === "SUCCEEDED" || stUp === "COMPLETED" ? I18n.t("取回成片") : I18n.t("接着轮询");
       pick.onclick = () => {
         if (typeof closeOverlay === "function") closeOverlay();
         videoResumeRun(node, t.taskId);
@@ -19697,7 +19710,9 @@ function resolveApiProviderRef(token, kind, warnings) {
           if (kind === "proc_image")
             return String(p.type || "").startsWith("image_");
           if (kind === "proc_video")
-            return String(p.type || "").startsWith("video_");
+            return typeof providerSupportsVideo === "function"
+              ? providerSupportsVideo(S.config, p)
+              : String(p.type || "").startsWith("video_");
           return p.type === "text_openai";
         });
   const byId = list.find((p) => p.id === s);

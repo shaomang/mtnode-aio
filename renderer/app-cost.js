@@ -219,8 +219,17 @@ function relayPriceOf(provider, model) {
   const meta = relaySnapshotOf(provider);
   const fromCloud = meta && meta.prices && typeof meta.prices === "object" ? meta.prices[id] : null;
   if (fromCloud && typeof fromCloud === "object") {
-    const kind = String(fromCloud.kind || "") === "image" ? "image" : "text";
+    const kind = String(fromCloud.kind || "");
     if (kind === "image") return { kind: "image", perImageYuan: costNum(fromCloud.perImageYuan) };
+    if (kind === "video") {
+      return {
+        kind: "video",
+        perSec480p: costNum(fromCloud.perSec480p),
+        perSec720p: costNum(fromCloud.perSec720p),
+        perSec1080p: costNum(fromCloud.perSec1080p),
+        source: "cloud",
+      };
+    }
     return {
       kind: "text",
       cacheHit: costNum(fromCloud.cacheHit),

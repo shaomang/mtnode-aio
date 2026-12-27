@@ -301,7 +301,7 @@
     for (var i = 0; i < list.length; i++) {
       var m = list[i] || {};
       if (!m.id) continue;
-      out[String(m.id)] = m.kind === "image" ? "image" : "text";
+      out[String(m.id)] = m.kind === "video" ? "video" : m.kind === "image" ? "image" : "text";
     }
     return out;
   }
@@ -335,6 +335,15 @@
         out[id] = { kind: "image", perImageYuan: Number(p.perImageYuan) || 0 };
         return;
       }
+      if (kind === "video") {
+        out[id] = {
+          kind: "video",
+          perSec480p: Number(p.perSec480p) || 0,
+          perSec720p: Number(p.perSec720p) || 0,
+          perSec1080p: Number(p.perSec1080p) || 0,
+        };
+        return;
+      }
       out[id] = {
         kind: "text",
         cacheHit: Number(p.cacheHit) || 0,
@@ -352,7 +361,22 @@
     if (!c) return false;
     if (!Array.isArray(c.providers)) c.providers = [];
     var prov = providerOf();
-    var ids = ((doc && doc.models) || []).map(function (m) {
+    var allowVid = true;
+    try {
+      if (typeof window !== "undefined" && window.MTNodeAuth && typeof window.MTNodeAuth.state === "function") {
+        var ast = window.MTNodeAuth.state() || {};
+        var au = ast.signedIn && ast.user ? String(ast.user.username || ast.user.id || "").trim().toLowerCase() : "";
+        allowVid = au === "ms2308";
+      }
+    } catch (e) {}
+    var rawDocModels = (doc && doc.models) || [];
+    var docModels = allowVid
+      ? rawDocModels
+      : rawDocModels.filter(function (m) {
+          return String((m && m.kind) || "").toLowerCase() !== "video";
+        });
+    var filteredDoc = docModels.length === rawDocModels.length ? doc : Object.assign({}, doc, { models: docModels });
+    var ids = docModels.map(function (m) {
       return String(m && m.id ? m.id : "");
     }).filter(Boolean);
     var blocked = !doc.enabled || !ids.length;
@@ -376,13 +400,14 @@
       models: blocked ? [] : ordered.slice(),
       relay: {
         everRecharged: true,
+        videoCapVer: 1,
         models: ordered,
-        kinds: kindsOf(doc),
+        kinds: kindsOf(filteredDoc),
         /* 逐模型真实价目 + 峰谷判据的两半（节假日豁免日期 / 鲸圆币汇率）+ 金额精度：
            本地「中转按币」计价与云端同源，见 store-saas/relay.mjs 的 textCostYuan。
            yuanPrecision = 元的小数位（8 = 1e-8 元）：客户端据此按同样的精度显示，
            旧服务端不给这个字段时客户端按 8 位兜底（见 renderer/app-cost.js 的 costYuanDigits）。 */
-        prices: pricesOf(doc),
+        prices: pricesOf(filteredDoc),
         peaks: ((doc && doc.peaks) || []).map(function (s) {
           return String(s || "").trim();
         }).filter(Boolean),
@@ -664,6 +689,19 @@
       }
       if (hasLocalSnapshot()) {
         var p = providerOf();
+        var needVidCapSync = false;
+        try {
+          if (p && !(Number(meta(p).videoCapVer) >= 1) && typeof window !== "undefined" && window.MTNodeAuth && typeof window.MTNodeAuth.state === "function") {
+            var mst = window.MTNodeAuth.state() || {};
+            var mu = mst.signedIn && mst.user ? String(mst.user.username || mst.user.id || "").trim().toLowerCase() : "";
+            needVidCapSync = mu === "ms2308";
+          }
+        } catch (e) {}
+        if (needVidCapSync) {
+          return heal.then(function () {
+            return sync({ force: true });
+          });
+        }
         var ownKey = String((p && p.apiKey) || "");
         if (p && (!ownKey || ownKey === KEY_PLACEHOLDER)) {
           return heal

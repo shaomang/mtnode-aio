@@ -314,11 +314,14 @@
     b.addEventListener("click", () => showRelaySub(b.dataset.sub));
   }
 
-  const KINDS = [["text", "文本"], ["image", "图像"]];
+  const KINDS = [["text", "文本"], ["image", "图像"], ["video", "视频"]];
   const numOr0 = (v) => (Number.isFinite(Number(v)) ? Number(v) : 0);
   const priceText = (m) => {
     const p = (m && m.price) || {};
     if (m.upstream === "image") return "¥" + numOr0(p.perImageYuan).toFixed(4) + " / 张";
+    if (m.upstream === "video") {
+      return "480P ¥" + numOr0(p.perSec480p).toFixed(3) + " / 720P ¥" + numOr0(p.perSec720p).toFixed(3) + " / 1080P ¥" + numOr0(p.perSec1080p).toFixed(3) + " · 秒";
+    }
     return "命中 " + numOr0(p.cacheHit) + " / 未命中 " + numOr0(p.cacheMiss) + " / 出 " + numOr0(p.output) +
       (numOr0(p.peakMultiplier) > 1 ? "（高峰 ×" + numOr0(p.peakMultiplier) + "）" : "") + " 元·百万";
   };
@@ -436,7 +439,8 @@
       c.appendChild(el("div", "k", w.label + "（全站）"));
       c.appendChild(el("div", "v money", money(w.chargedYuan)));
       c.appendChild(el("div", "card-line", "调用 " + fmtNum(w.calls) + " 次 · 文本 " + fmtNum(w.textCalls) + " / 图像 " + fmtNum(w.imageCalls) +
-        (numOr0(w.images) ? "（" + fmtNum(w.images) + " 张）" : "")));
+        (numOr0(w.images) ? "（" + fmtNum(w.images) + " 张）" : "") +
+        (numOr0(w.videoCalls) ? " / 视频 " + fmtNum(w.videoCalls) + "（" + numOr0(w.videoSeconds) + "s）" : "")));
       c.appendChild(el("div", "card-line muted", "tokens " + tok3AggText(w, fmtTok)));
       c.appendChild(el("div", "card-line muted", "未计费 " + fmtNum(w.unbilled) + " 次" +
         (numOr0(w.shortfallYuan) > 0 ? " · 欠费未计 " + money(w.shortfallYuan) : "")));
@@ -460,7 +464,8 @@
       t += "（下面显示最近 " + fmtNum(shown) + " 条，上限 " + fmtNum(meta.limit) + " 条；" +
         (cur === "all" ? "请用类型 / 模型 / 账号筛选继续收窄" : "要更早的请收窄时间范围") + "）";
     }
-    t += " · 本次筛选合计 " + fmtNum(scope.calls) + " 次（文本 " + fmtNum(scope.textCalls) + " / 图像 " + fmtNum(scope.imageCalls) + "）" +
+    t += " · 本次筛选合计 " + fmtNum(scope.calls) + " 次（文本 " + fmtNum(scope.textCalls) + " / 图像 " + fmtNum(scope.imageCalls) +
+      (numOr0(scope.videoCalls) ? " / 视频 " + fmtNum(scope.videoCalls) + " · " + numOr0(scope.videoSeconds) + "s" : "") + "）" +
       " · 实扣 " + money(scope.chargedYuan) +
       " · tokens " + tok3AggText(scope, fmtNum) +
       (numOr0(scope.unbilled) ? " · 未计费 " + fmtNum(scope.unbilled) + " 次" : "") +
@@ -471,9 +476,9 @@
       { title: "时间", get: (r) => ts(r.at) },
       { title: "账号", get: (r) => whoLabel(r.nickname, r.userId) },
       { title: "模型", cls: "mono", get: (r) => r.model },
-      { title: "类型", render: (td, r) => td.appendChild(el("span", "badge", r.kind === "image" ? "图像 ×" + (r.images || 1) : "文本")) },
-      /* 三项 token 分开列（需求 2）：图像请求上游不返 usage，按张计费，这里如实给「—」。 */
-      { title: "入·命中 / 未命中 / 出", cls: "num", get: (r) => (r.kind === "image" ? "—" : tok3Text(r, fmtNum)) },
+      { title: "类型", render: (td, r) => td.appendChild(el("span", "badge", r.kind === "image" ? "图像 ×" + (r.images || 1) : (r.kind === "video" ? "视频 " + (numOr0(r.videoSeconds) || 0) + "s" : "文本"))) },
+      /* 三项 token 分开列（需求 2）：图像请求上游不返 usage，按张计费，这里如实给「—」；视频列分辨率与秒数。 */
+      { title: "入·命中 / 未命中 / 出", cls: "num", get: (r) => (r.kind === "image" ? "—" : (r.kind === "video" ? (r.resolution || "—") + " · " + (numOr0(r.videoSeconds) || 0) + "s" : tok3Text(r, fmtNum))) },
       { title: "应扣(元)", cls: "num", get: (r) => yuanFixed(r.costYuan) },
       {
         title: "实扣(元)",
@@ -512,7 +517,7 @@
       "配置来源 " + (c.source === "db" ? "管理台（db.json）" : "默认 + 环境变量") +
       " · 上游 " + c.upstreams.length + " 个（" + (unset.length ? unset.length + " 个缺 Key" : "全部已配 Key") + "）" +
       " · 上架模型 " + c.models.filter((m) => m.enabled !== false).length + " / " + c.models.length +
-      " · 计费单位 元（文本 元/百万 token · 图像 元/张）" +
+      " · 计费单位 元（文本 元/百万 token · 图像 元/张 · 视频 元/秒）" +
       " · 模型端点 " + location.origin + (API ? new URL(API, location.origin).pathname : "") + "/relay/v1";
 
     renderTable($("tblRelayUp"), [
@@ -553,7 +558,14 @@
         cb.addEventListener("change", () => { m.enabled = cb.checked; paintRelay(); });
         td.appendChild(cb);
       } },
-      { title: "模型 id", cls: "mono", get: (m) => m.id },
+      { title: "模型 id", cls: "mono", render: (td, m) => {
+        td.appendChild(el("span", "", m.id));
+        if (Array.isArray(m.allowUsers) && m.allowUsers.length) {
+          const b = el("span", "badge warn", "仅限: " + m.allowUsers.join(", "));
+          b.style.marginLeft = "6px";
+          td.appendChild(b);
+        }
+      } },
       { title: "通道", get: (m) => ((KINDS.find((k) => k[0] === m.upstream) || [])[1] || m.upstream) },
       { title: "绑定上游", get: (m) => upstreamLabel(m.upstreamId) },
       { title: "上游模型名", cls: "mono", get: (m) => m.upstreamModel },
@@ -584,7 +596,7 @@
     const keep = sel.value;
     sel.textContent = "";
     for (const m of c.models.filter((x) => x.enabled !== false)) {
-      const o = el("option", "", m.id + (m.upstream === "image" ? "（图像）" : ""));
+      const o = el("option", "", m.id + (m.upstream === "image" ? "（图像）" : m.upstream === "video" ? "（视频）" : ""));
       o.value = m.id;
       sel.appendChild(o);
     }
@@ -620,7 +632,7 @@
     kindSel.value = row.kind;
     kindLab.appendChild(kindSel);
     body.appendChild(kindLab);
-    const baseInp = fieldRow(body, "Base URL（不含 /chat/completions）", row.base, "https://api.deepseek.com");
+    const baseInp = fieldRow(body, "Base URL（不含 /chat/completions 或 /videos）", row.base, "https://api.deepseek.com");
     const keyInp = fieldRow(body, "API Key" + (row.keyFrom ? "（当前 " + (row.keyFrom === "db" ? "库内" : "env") + " · …" + (row.keyTail || "") + "，留空即不改）" : ""), "", "sk-…");
     const toInp = fieldRow(body, "超时（毫秒）", String(row.timeoutMs || 300000), "300000", "number");
     const note = el("div", "hint", "Key 明文不会回传页面：留空 = 保持不变，重填 = 覆盖成新 Key。");
@@ -688,6 +700,12 @@
     upLab.appendChild(upSel);
     body.appendChild(upLab);
     const upModelInp = fieldRow(body, "上游模型名（原样透传给上游）", row.upstreamModel, "deepseek-flash");
+    const allowInp = fieldRow(
+      body,
+      "可见账号白名单（逗号分隔用户名/UID，留空 = 全部用户）",
+      Array.isArray(row.allowUsers) ? row.allowUsers.join(", ") : "",
+      "留空表示全部用户可用；灰度测试可填 ms2308",
+    );
     const p = row.price || {};
     const priceBox = el("div", "hint", "");
     body.appendChild(priceBox);
@@ -695,14 +713,15 @@
     const paintPrice = () => {
       priceBox.textContent = "";
       const isImg = kindSel.value === "image";
+      const isVid = kindSel.value === "video";
       for (const k of Object.keys(priceInputs)) delete priceInputs[k];
       // 清掉上一次的价格行
       for (const n of Array.from(priceBox.parentNode.querySelectorAll("label.rl-price"))) n.remove();
-      const mk2 = (label, key, val) => {
+      const mk2 = (label, key, val, step) => {
         const lab = el("label", "rl-price", label);
         const inp = el("input");
         inp.type = "number";
-        inp.step = "0.0001";
+        inp.step = step || "0.0001";
         inp.value = String(val == null ? 0 : val);
         lab.appendChild(inp);
         priceBox.parentNode.insertBefore(lab, priceBox);
@@ -711,6 +730,11 @@
       if (isImg) {
         mk2("图像单价（元 / 张）", "perImageYuan", p.perImageYuan);
         priceBox.textContent = "图像按「张数 × 元/张」计费（每次调用即计费，与尺寸无关）；价目一律按元。";
+      } else if (isVid) {
+        mk2("480P 单价（元 / 秒）", "perSec480p", p.perSec480p, "0.001");
+        mk2("720P 单价（元 / 秒）", "perSec720p", p.perSec720p, "0.001");
+        mk2("1080P 单价（元 / 秒）", "perSec1080p", p.perSec1080p, "0.001");
+        priceBox.textContent = "视频按「(输出秒数 + 参考视频秒数) × 对应分辨率元/秒」计费；提交时预扣，完成后多退少补，失败零扣费。";
       } else {
         mk2("缓存命中（元 / 百万 tokens）", "cacheHit", p.cacheHit);
         mk2("缓存未命中（元 / 百万）", "cacheMiss", p.cacheMiss);
@@ -736,6 +760,7 @@
         upstreamId: upSel.value,
         upstreamModel: upModelInp.value.trim() || id,
         enabled: row.enabled !== false,
+        allowUsers: allowInp.value.split(/[,，;\s]+/).map((s) => s.trim()).filter(Boolean),
         price: price,
       };
       const list = RL.config.models;
@@ -789,7 +814,11 @@
           upstreamId: u.id,
           upstreamModel: b.value,
           enabled: false, // 先下架状态进列表：价目还没填，避免带着 0 价上线白送
-          price: u.kind === "image" ? { perImageYuan: 0 } : { cacheHit: 0, cacheMiss: 0, output: 0, peakMultiplier: 1 },
+          price: u.kind === "image"
+            ? { perImageYuan: 0 }
+            : u.kind === "video"
+              ? { perSec480p: 0, perSec720p: 0, perSec1080p: 0 }
+              : { cacheHit: 0, cacheMiss: 0, output: 0, peakMultiplier: 1 },
         });
       }
       closeDialog();
@@ -811,7 +840,9 @@
       }),
       models: RL.config.models.map((m) => ({
         id: m.id, upstream: m.upstream, upstreamId: m.upstreamId, upstreamModel: m.upstreamModel,
-        enabled: m.enabled !== false, price: m.price || {},
+        enabled: m.enabled !== false,
+        allowUsers: Array.isArray(m.allowUsers) ? m.allowUsers : [],
+        price: m.price || {},
       })),
       quota: RL.config.quota,
       peaks: RL.config.peaks,
@@ -846,6 +877,7 @@
     if (!modelId) return void toast("先在模型列表里上架一个模型", "err");
     const m = (RL.config.models || []).find((x) => x.id === modelId) || {};
     const isImg = m.upstream === "image";
+    const isVid = m.upstream === "video";
     btn.disabled = true;
     $("rlTestOut").textContent = "";
     $("rlTestStatus").textContent = "正在发测试 Key…";
@@ -853,10 +885,12 @@
     try {
       const k = await api("POST", "/api/admin/relay/test-key", {});
       const base = (API || "") + "/relay/v1";
-      const path = isImg ? "/images/generations" : "/chat/completions";
+      const path = isImg ? "/images/generations" : (isVid ? "/videos" : "/chat/completions");
       const body = isImg
         ? { model: modelId, prompt: prompt, size: "1024x1024" }
-        : { model: modelId, stream: stream, messages: [{ role: "user", content: prompt }] };
+        : isVid
+          ? { model: modelId, input: { prompt: prompt }, parameters: { resolution: "480P", ratio: "16:9", duration: 2, audio: true } }
+          : { model: modelId, stream: stream, messages: [{ role: "user", content: prompt }] };
       $("rlTestStatus").textContent = "测试 Key 就绪（" + Math.round(k.expiresInSec / 60) + " 分钟有效）· 正在请求 " + modelId + " …";
       const res = await fetch(base + path, {
         method: "POST",
@@ -867,8 +901,11 @@
       const ms = Date.now() - t0;
       $("rlTestOut").textContent = text.length > 6000 ? text.slice(0, 6000) + "\n…（已截断）" : text;
       let usage = null;
+      let vidId = "";
       try {
-        usage = (JSON.parse(text) || {}).usage || null;
+        const pj = JSON.parse(text) || {};
+        usage = pj.usage || null;
+        if (isVid && pj.id) vidId = String(pj.id);
       } catch {
         const hit = /"usage"\s*:\s*(\{[^}]*\})/.exec(text);
         if (hit) {
@@ -876,7 +913,8 @@
         }
       }
       $("rlTestStatus").textContent =
-        "HTTP " + res.status + " · " + ms + "ms · 模型 " + modelId + "（" + (isImg ? "图像" : "文本") + "）" +
+        "HTTP " + res.status + " · " + ms + "ms · 模型 " + modelId + "（" + (isImg ? "图像" : isVid ? "视频" : "文本") + "）" +
+        (vidId ? " · task_id=" + vidId + "（GET /relay/v1/videos/" + vidId + " 可轮询）" : "") +
         (usage ? " · usage " + JSON.stringify(usage) : "") +
         " · 按真实用量从管理员账号扣费，可在「调用流水」页里核对实扣";
       if (res.ok) toast("测试通过：" + modelId, "ok");

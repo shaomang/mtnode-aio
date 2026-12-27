@@ -749,6 +749,59 @@ function providerForRequest(cfg, prov, modelId) {
   return next ? Object.assign({}, prov, { type: next }) : prov;
 }
 
+/* 当前客户端登录用户名（小写）；无 auth 模块的纯 Node 单测环境下返回 null。 */
+function currentAuthUsernameLower() {
+  try {
+    if (typeof window === "undefined" || !window.MTNodeAuth || typeof window.MTNodeAuth.state !== "function") {
+      return null;
+    }
+    const st = window.MTNodeAuth.state() || {};
+    if (!st.signedIn || !st.user) return "";
+    return lower(st.user.username || st.user.id || "");
+  } catch {
+    return "";
+  }
+}
+
+/* 客户端双保险灰度门禁：中转视频（HappyWan）当前仅对 ms2308 可见。 */
+function relayVideoAllowedForClient() {
+  const u = currentAuthUsernameLower();
+  if (u === null) return true;
+  return u === "ms2308";
+}
+
+/* 服务商是否支持视频生成：显式 video_* 服务商，或 MTNode 中转服务中含视频模型（且客户端仅 ms2308 可见）。 */
+function providerSupportsVideo(cfg, prov) {
+  if (!prov || typeof prov !== "object") return false;
+  if (lower(prov.type).startsWith("video_")) return true;
+  if (String(prov.source || "") === "mtnode-relay") {
+    if (!relayVideoAllowedForClient()) return false;
+    if (providerHasKind(cfg, prov, KIND_VIDEO)) return true;
+    const snapKinds = (prov.relay && prov.relay.kinds) || null;
+    if (snapKinds && typeof snapKinds === "object") {
+      return Object.values(snapKinds).some((k) => lower(k) === KIND_VIDEO);
+    }
+  }
+  return false;
+}
+
+/* 该服务商 + 模型是否走 HappyWan 参数 / 参考上限 / 断点续联契约：
+   包含原生 video_happywan，以及 MTNode 中转服务里的 happywan / happywan-prime。 */
+function isHappywanLikeProvider(cfg, prov, modelId) {
+  if (!prov || typeof prov !== "object") return false;
+  if (lower(prov.type) === "video_happywan") return true;
+  if (String(prov.source || "") === "mtnode-relay") {
+    if (!relayVideoAllowedForClient()) return false;
+    const mid = lower(modelId);
+    if (mid) return mid.includes("happywan");
+    const vidModels = modelsOfKind(cfg, prov, KIND_VIDEO);
+    if (vidModels.some((m) => lower(m).includes("happywan"))) return true;
+    const snapModels = (prov.relay && Array.isArray(prov.relay.models)) ? prov.relay.models : [];
+    return snapModels.some((m) => lower(m).includes("happywan"));
+  }
+  return false;
+}
+
 if (typeof module !== "undefined" && module.exports) {
   module.exports = {
     KIND_TEXT,
@@ -765,6 +818,9 @@ if (typeof module !== "undefined" && module.exports) {
     isMcpVideoType,
     isMcpTtsType,
     isExplicitImageModel,
+    relayVideoAllowedForClient,
+    providerSupportsVideo,
+    isHappywanLikeProvider,
     TIMEOUT_DEFAULT_MS,
     inferModelKind,
     modelKindOverride,
