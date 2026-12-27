@@ -2145,6 +2145,7 @@ contextBridge.exposeInMainWorld('api', {
   directorScultaSpec: (opts) => ipcRenderer.invoke('director:scultaSpec', opts || {}),
   directorScultaBuild: (payload) => ipcRenderer.invoke('director:scultaBuild', payload || {}),
   directorReadBinary: (payload) => ipcRenderer.invoke('director:readBinary', payload || {}),
+  directorReadCameraStudioAsset: (payload) => ipcRenderer.invoke('director:readCameraStudioAsset', payload || {}),
   directorSavePrevizVideo: (payload) => ipcRenderer.invoke('director:savePrevizVideo', payload || {}),
   directorListProjects: () => ipcRenderer.invoke('director:listProjects'),
   directorGetProject: (id) => ipcRenderer.invoke('director:getProject', String(id || '')),

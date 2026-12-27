@@ -10060,6 +10060,30 @@ function registerDirectorIpc() {
     }),
   );
   ipcMain.handle(
+    "director:readCameraStudioAsset",
+    guard((p) => {
+      const o = p && typeof p === "object" ? p : { file: p };
+      const rel = String(o.file || "mannequin-studio.glb").replace(/\\/g, "/").replace(/^\/+/, "");
+      if (!rel || rel.includes("..") || !/^(?:mannequin-studio\.glb|refs\/[a-z0-9_.-]+\.(?:jpg|jpeg|png|json))$/i.test(rel)) {
+        return { ok: false, error: "非法的相机影棚资产路径", code: "E_FORBIDDEN_PATH" };
+      }
+      const assetRoot = path.join(__dirname, "renderer", "assets", "camera-studio");
+      const abs = path.resolve(assetRoot, rel);
+      const normRoot = path.resolve(assetRoot).toLowerCase() + path.sep;
+      if (!abs.toLowerCase().startsWith(normRoot)) {
+        return { ok: false, error: "禁止越界读取资产", code: "E_FORBIDDEN_PATH" };
+      }
+      if (!fs.existsSync(abs) || !fs.statSync(abs).isFile()) {
+        return { ok: false, error: "影棚资产不存在：" + rel };
+      }
+      if (/\.json$/i.test(rel)) {
+        return { ok: true, file: rel, json: JSON.parse(fs.readFileSync(abs, "utf8")) };
+      }
+      const buf = fs.readFileSync(abs);
+      return { ok: true, file: rel, bytes: new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength) };
+    }),
+  );
+  ipcMain.handle(
     "director:savePrevizVideo",
     guard(async (p) => {
       const o = p && typeof p === "object" ? p : {};

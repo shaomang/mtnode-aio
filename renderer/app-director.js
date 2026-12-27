@@ -5572,6 +5572,38 @@
         jumpSkB.type = "button";
         jumpSkB.title = "打开此分镜的漫画分镜预演（手绘图示）";
         jumpSkB.onclick = () => openSketchPrevizModal({ work: w, chapter: ch, shot: sh, effAssets, focusSubShotId: ss.id });
+        const openCamStudioModal = () => {
+          if (!window.MTDirectorCameraModal || typeof window.MTDirectorCameraModal.open !== "function") {
+            notify("相机可视化预览模块尚未就绪", "warn");
+            return;
+          }
+          window.MTDirectorCameraModal.open({
+            title: `${sh.code || ""} · ${ss.title || `分镜 ${idx + 1}`}`.trim(),
+            value: {
+              shotSize: ss.shotSize || "fs",
+              cameraMove: ss.cameraMove || "static",
+              cameraAngle: ss.cameraAngle || "平视",
+              focalLength: ss.focalLength || "35mm",
+              lighting: ss.lighting || "自然柔和日光",
+            },
+            prefs,
+            onApply: (next) => {
+              if (!next) return;
+              ss.shotSize = next.shotSize;
+              ss.cameraMove = next.cameraMove;
+              ss.cameraAngle = next.cameraAngle;
+              ss.focalLength = next.focalLength;
+              ss.lighting = next.lighting;
+              saveProject();
+              render();
+              notify(`已更新分镜 #${idx + 1} 相机参数`, "ok");
+            },
+          });
+        };
+        const jumpCamB = el("button", "dr-btn xs", "镜");
+        jumpCamB.type = "button";
+        jumpCamB.title = "打开 1:1 木质假人摄影棚相机参数可视化弹窗";
+        jumpCamB.onclick = openCamStudioModal;
         const mvL = el("button", "dr-btn xs", "◀");
         mvL.type = "button"; mvL.disabled = idx === 0; mvL.title = "前移";
         mvL.onclick = () => {
@@ -5594,7 +5626,7 @@
         const rmB = el("button", "dr-btn xs bad", "✕");
         rmB.type = "button"; rmB.disabled = sh.subShots.length <= 1; rmB.title = "删除该分镜";
         rmB.onclick = () => { sh.subShots.splice(idx, 1); saveProject(); render(); };
-        hd.append(stInp, dInp, el("span", "dr-mu", "s"), jumpPvB, jumpSkB, mvL, mvR, dupB, rmB);
+        hd.append(stInp, dInp, el("span", "dr-mu", "s"), jumpCamB, jumpPvB, jumpSkB, mvL, mvR, dupB, rmB);
         card.appendChild(hd);
 
         // 分镜独立摄影参数（景别 / 运镜 / 视角 / 焦段 / 光影）
@@ -5619,12 +5651,17 @@
         const ltSel = el("select", "dr-select sm");
         fillSelect(ltSel, prefs.lightingPresets, ss.lighting || "自然柔和日光");
         ltSel.onchange = () => { ss.lighting = ltSel.value; saveProject(); };
+        const camOpenBtn = el("button", "dr-btn xs dr-cam-open-btn", "相机可视化预览");
+        camOpenBtn.type = "button";
+        camOpenBtn.title = "在 1:1 木质假人摄影棚中可视化预览景别、视角、焦段、运镜与光影";
+        camOpenBtn.onclick = openCamStudioModal;
         attrs.append(
           mkAttr("景别", szSel),
           mkAttr("运镜", mvSel),
           mkAttr("视角", angSel),
           mkAttr("焦段", focSel),
           mkAttr("光影", ltSel),
+          camOpenBtn,
         );
         card.appendChild(attrs);
 

@@ -1,0 +1,231 @@
+{
+  "version": 1,
+  "blenderVersion": "5.2.3 LTS",
+  "mannequinHeightM": 1.75,
+  "items": [
+    {
+      "key": "els_24mm",
+      "title": "大远景 · 24mm",
+      "file": "els_24mm.jpg",
+      "params": {
+        "shotSize": "els",
+        "cameraAngle": "平视",
+        "focalLength": "24mm",
+        "lighting": "自然柔和日光"
+      },
+      "distanceM": 9.01,
+      "focalMm": 24.0,
+      "engine": "BLENDER_EEVEE"
+    },
+    {
+      "key": "ls_35mm",
+      "title": "远景 · 35mm",
+      "file": "ls_35mm.jpg",
+      "params": {
+        "shotSize": "ls",
+        "cameraAngle": "平视",
+        "focalLength": "35mm",
+        "lighting": "自然柔和日光"
+      },
+      "distanceM": 6.91,
+      "focalMm": 35.0,
+      "engine": "BLENDER_EEVEE"
+    },
+    {
+      "key": "fs_35mm",
+      "title": "全景 · 35mm",
+      "file": "fs_35mm.jpg",
+      "params": {
+        "shotSize": "fs",
+        "cameraAngle": "平视",
+        "focalLength": "35mm",
+        "lighting": "自然柔和日光"
+      },
+      "distanceM": 3.87,
+      "focalMm": 35.0,
+      "engine": "BLENDER_EEVEE"
+    },
+    {
+      "key": "ms_50mm",
+      "title": "中景 · 50mm",
+      "file": "ms_50mm.jpg",
+      "params": {
+        "shotSize": "ms",
+        "cameraAngle": "平视",
+        "focalLength": "50mm",
+        "lighting": "自然柔和日光"
+      },
+      "distanceM": 3.16,
+      "focalMm": 50.0,
+      "engine": "BLENDER_EEVEE"
+    },
+    {
+      "key": "mcu_85mm",
+      "title": "中近景 · 85mm",
+      "file": "mcu_85mm.jpg",
+      "params": {
+        "shotSize": "mcu",
+        "cameraAngle": "平视",
+        "focalLength": "85mm",
+        "lighting": "自然柔和日光"
+      },
+      "distanceM": 3.36,
+      "focalMm": 85.0,
+      "engine": "BLENDER_EEVEE"
+    },
+    {
+      "key": "cu_85mm",
+      "title": "近景 · 85mm",
+      "file": "cu_85mm.jpg",
+      "params": {
+        "shotSize": "cu",
+        "cameraAngle": "平视",
+        "focalLength": "85mm",
+        "lighting": "柔和影棚布光"
+      },
+      "distanceM": 2.18,
+      "focalMm": 85.0,
+      "engine": "BLENDER_EEVEE"
+    },
+    {
+      "key": "ecu_135mm",
+      "title": "特写 · 135mm",
+      "file": "ecu_135mm.jpg",
+      "params": {
+        "shotSize": "ecu",
+        "cameraAngle": "平视",
+        "focalLength": "135mm",
+        "lighting": "柔和影棚布光"
+      },
+      "distanceM": 1.93,
+      "focalMm": 135.0,
+      "engine": "BLENDER_EEVEE"
+    },
+    {
+      "key": "ots_50mm",
+      "title": "过肩 · 50mm",
+      "file": "ots_50mm.jpg",
+      "params": {
+        "shotSize": "ots",
+        "cameraAngle": "平视",
+        "focalLength": "50mm",
+        "lighting": "低照度伦勃朗光"
+      },
+      "distanceM": 2.22,
+      "focalMm": 50.0,
+      "engine": "BLENDER_EEVEE"
+    },
+    {
+      "key": "pov_24mm",
+      "title": "主观 · 24mm",
+      "file": "pov_24mm.jpg",
+      "params": {
+        "shotSize": "pov",
+        "cameraAngle": "平视",
+        "focalLength": "24mm",
+        "lighting": "自然柔和日光"
+      },
+      "distanceM": 3.28,
+      "focalMm": 24.0,
+      "engine": "BLENDER_EEVEE"
+    },
+    {
+      "key": "angle_low_24mm",
+      "title": "低机位仰拍 · 24mm",
+      "file": "angle_low_24mm.jpg",
+      "params": {
+        "shotSize": "fs",
+        "cameraAngle": "低机位仰拍",
+        "focalLength": "24mm",
+        "lighting": "自然柔和日光"
+      },
+      "distanceM": 2.65,
+      "focalMm": 24.0,
+      "engine": "BLENDER_EEVEE"
+    },
+    {
+      "key": "angle_high_35mm",
+      "title": "高机位俯拍 · 35mm",
+      "file": "angle_high_35mm.jpg",
+      "params": {
+        "shotSize": "fs",
+        "cameraAngle": "高机位俯拍",
+        "focalLength": "35mm",
+        "lighting": "自然柔和日光"
+      },
+      "distanceM": 3.87,
+      "focalMm": 35.0,
+      "engine": "BLENDER_EEVEE"
+    },
+    {
+      "key": "angle_birds_24mm",
+      "title": "鸟瞰 · 24mm",
+      "file": "angle_birds_24mm.jpg",
+      "params": {
+        "shotSize": "ls",
+        "cameraAngle": "鸟瞰",
+        "focalLength": "24mm",
+        "lighting": "柔和影棚布光"
+      },
+      "distanceM": 4.74,
+      "focalMm": 24.0,
+      "engine": "BLENDER_EEVEE"
+    },
+    {
+      "key": "angle_dutch_35mm",
+      "title": "荷兰角斜拍 · 35mm",
+      "file": "angle_dutch_35mm.jpg",
+      "params": {
+        "shotSize": "ms",
+        "cameraAngle": "荷兰角斜拍",
+        "focalLength": "35mm",
+        "lighting": "低照度伦勃朗光"
+      },
+      "distanceM": 2.21,
+      "focalMm": 35.0,
+      "engine": "BLENDER_EEVEE"
+    },
+    {
+      "key": "light_golden",
+      "title": "黄金时刻逆光",
+      "file": "light_golden.jpg",
+      "params": {
+        "shotSize": "ms",
+        "cameraAngle": "平视",
+        "focalLength": "50mm",
+        "lighting": "黄金时刻逆光"
+      },
+      "distanceM": 3.16,
+      "focalMm": 50.0,
+      "engine": "BLENDER_EEVEE"
+    },
+    {
+      "key": "light_neon",
+      "title": "霓虹侧光 · 冷暖对比",
+      "file": "light_neon.jpg",
+      "params": {
+        "shotSize": "mcu",
+        "cameraAngle": "平视",
+        "focalLength": "50mm",
+        "lighting": "霓虹侧光 · 冷暖对比"
+      },
+      "distanceM": 1.98,
+      "focalMm": 50.0,
+      "engine": "BLENDER_EEVEE"
+    },
+    {
+      "key": "light_top",
+      "title": "戏剧性顶光",
+      "file": "light_top.jpg",
+      "params": {
+        "shotSize": "mcu",
+        "cameraAngle": "平视",
+        "focalLength": "85mm",
+        "lighting": "戏剧性顶光"
+      },
+      "distanceM": 3.36,
+      "focalMm": 85.0,
+      "engine": "BLENDER_EEVEE"
+    }
+  ]
+}
