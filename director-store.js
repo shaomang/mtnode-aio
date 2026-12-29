@@ -698,6 +698,16 @@ function walkWorkMediaPaths(work, visitor) {
         }
       }
     }
+    if (Array.isArray(a.imageCandidates)) {
+      for (let ci = 0; ci < a.imageCandidates.length; ci++) {
+        const cand = a.imageCandidates[ci];
+        if (cand && typeof cand === "object") {
+          visit(cand, "path", "images", Object.assign({}, baseCtx, {
+            role: `cand${ci + 1}`,
+          }));
+        }
+      }
+    }
     if (a.audioProfile && typeof a.audioProfile === "object") {
       visit(a.audioProfile, "refAudioPath", "audio", Object.assign({}, baseCtx, { role: "ref_audio" }));
       visit(a.audioProfile, "sourceAudioPath", "audio", Object.assign({}, baseCtx, { role: "src_audio" }));

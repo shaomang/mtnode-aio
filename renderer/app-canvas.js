@@ -1127,6 +1127,10 @@ function canvasNodeSig(n) {
     n.error ? 1 : 0,
     n.expanded ? 1 : 0,
     open ? 1 : 0,
+    typeof attemptCount === "function" ? attemptCount(n) : Math.max(1, Number(n.attempts) || 1),
+    typeof attemptIdx === "function" ? attemptIdx(n) : Math.max(0, Number(n.attemptIdx) || 0),
+    Array.isArray(n.attemptOutputs) ? n.attemptOutputs.length : 0,
+    n.rolls != null ? Math.max(1, Number(n.rolls) || 1) : 1,
     /* 素材节点在浏览态：某个条目「输出端子被连」会让该条由一行标题展开出预览块 */
     browse && n.kind === "asset" ? assetBrowseOutMask(n) : "",
     /* 标题与描述：它们不止在节点头部，节点层折叠卡的 body 就是这两件 */
@@ -7817,7 +7821,7 @@ registerNodeSettingsForm("video_upscale", {
       ctx,
       I18n.t("抽卡次数"),
       attemptCount(node),
-      { min: 1, max: 10, step: 1, fallback: 1, title: I18n.t("连续处理次数（1–10）；多次时输出命名为 #1、#2 …") },
+      { min: 1, max: 10, step: 1, fallback: 1, title: I18n.t("连续处理次数（1–10）；多次时输出命名为 #1、#2 …"), commit: { rerender: true } },
       (v) => {
         node.attempts = attemptCount({ attempts: v });
       },
@@ -7898,7 +7902,7 @@ registerNodeSettingsForm("video_interp", {
       ctx,
       I18n.t("抽卡次数"),
       attemptCount(node),
-      { min: 1, max: 10, step: 1, fallback: 1, title: I18n.t("连续处理次数（1–10）；多次时输出命名为 #1、#2 …") },
+      { min: 1, max: 10, step: 1, fallback: 1, title: I18n.t("连续处理次数（1–10）；多次时输出命名为 #1、#2 …"), commit: { rerender: true } },
       (v) => {
         node.attempts = attemptCount({ attempts: v });
       },
@@ -11854,6 +11858,7 @@ registerNodeSettingsForm("breeze_gen", {
         step: 1,
         fallback: 1,
         title: I18n.t("连续生成次数（1–10）；多次时输出命名为 #1、#2 …"),
+        commit: { rerender: true },
       },
       (v) => {
         node.attempts = attemptCount({ attempts: v });

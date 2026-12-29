@@ -130,6 +130,47 @@ function createDirectorAgent(opts) {
     core.syncAssetRefFields(asset);
   }
 
+  function normalizeIncomingSpec(item, existingAsset) {
+    const hasIncoming = item.spec !== undefined && item.spec !== null;
+    if (!hasIncoming) return;
+    let incoming = [];
+    if (Array.isArray(item.spec)) {
+      incoming = core.normalizeSpecList(item.spec);
+    } else if (typeof item.spec === "object" && typeof core.specObjectToList === "function") {
+      incoming = core.specObjectToList(item.spec);
+    }
+    if (existingAsset && Array.isArray(existingAsset.spec) && item.replaceSpec !== true) {
+      const merged = core.normalizeSpecList(existingAsset.spec);
+      for (const row of incoming) {
+        const keyLow = String(row.key || "").trim().toLowerCase();
+        const lblLow = String(row.label || "").trim().toLowerCase();
+        const hit = merged.find((x) =>
+          (keyLow && String(x.key || "").trim().toLowerCase() === keyLow) ||
+          (lblLow && String(x.label || "").trim().toLowerCase() === lblLow)
+        );
+        if (hit) {
+          if (row.label) hit.label = row.label;
+          if (String(row.value || "").trim() !== "" || item.allowClearSpec === true) {
+            hit.value = String(row.value == null ? "" : row.value);
+            if (String(hit.value).trim() !== "") hit.standard = false;
+          }
+        } else {
+          merged.push(Object.assign({}, row, { standard: false }));
+        }
+      }
+      item.spec = typeof core.pruneEmptyStandardSpecs === "function" ? core.pruneEmptyStandardSpecs(merged) : merged;
+    } else {
+      item.spec = typeof core.pruneEmptyStandardSpecs === "function" ? core.pruneEmptyStandardSpecs(incoming) : incoming;
+    }
+    delete item.replaceSpec;
+    delete item.allowClearSpec;
+    const plain = core.specToPlainText(item.spec);
+    if (plain && item.appearancePrompt === undefined) {
+      item.appearancePrompt = plain;
+      if (item.description === undefined) item.description = plain;
+    }
+  }
+
   function loadWork(workId) {
     const got = store.getProject(workId);
     if (!got || !got.ok) return { error: got && got.error ? got.error : "找不到作品", code: (got && got.code) || "E_NOT_FOUND" };
@@ -474,6 +515,7 @@ function createDirectorAgent(opts) {
         delete item.removeRefPaths;
         delete item.removeRefIds;
         const existingGlobal = lw.work.global.assets.find((x) => x && ((item.id && x.id === item.id) || (!item.id && item.name && x.name === item.name))) || null;
+        normalizeIncomingSpec(item, existingGlobal);
         if (item.audioProfile && typeof item.audioProfile === "object") {
           item.audioProfile = core.createDefaultAudioProfile(
             Object.assign({}, (existingGlobal && existingGlobal.audioProfile) || {}, item.audioProfile),
@@ -491,6 +533,9 @@ function createDirectorAgent(opts) {
           );
         }
         const res = upsertByIdOrKey(lw.work.global.assets, item, core.createDefaultAsset, (x, it) => !it.id && it.name && x.name === it.name);
+        if (Array.isArray(res.item.spec) && typeof core.pruneEmptyStandardSpecs === "function") {
+          res.item.spec = core.pruneEmptyStandardSpecs(res.item.spec);
+        }
         if (addRefs || removeRefPaths || removeRefIds) {
           applyRefGalleryMutations(res.item, addRefs, removeRefPaths, removeRefIds);
         }
@@ -607,6 +652,7 @@ function createDirectorAgent(opts) {
         delete item.removeRefPaths;
         delete item.removeRefIds;
         const existingCh = (ch.assets || []).find((x) => x && ((item.id && x.id === item.id) || (!item.id && item.name && x.name === item.name))) || null;
+        normalizeIncomingSpec(item, existingCh);
         if (item.audioProfile && typeof item.audioProfile === "object") {
           item.audioProfile = core.createDefaultAudioProfile(
             Object.assign({}, (existingCh && existingCh.audioProfile) || {}, item.audioProfile),
@@ -624,6 +670,9 @@ function createDirectorAgent(opts) {
           );
         }
         const res = upsertByIdOrKey(ch.assets, item, core.createDefaultAsset, (x, it) => !it.id && it.name && x.name === it.name);
+        if (Array.isArray(res.item.spec) && typeof core.pruneEmptyStandardSpecs === "function") {
+          res.item.spec = core.pruneEmptyStandardSpecs(res.item.spec);
+        }
         if (addRefs || removeRefPaths || removeRefIds) {
           applyRefGalleryMutations(res.item, addRefs, removeRefPaths, removeRefIds);
         }

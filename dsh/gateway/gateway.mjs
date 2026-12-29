@@ -56,6 +56,12 @@ const RUNTIME_BIN = (() => {
 })()
 const GATEWAY_DIR = import.meta.dirname
 const GATEWAY_VERSION = '0.1.0'
+/* 仅在打包解包目录（含 .unpack-ok）写入 PID 标记，供 dsh-node.js 清理旧版本目录时避开存活网关 */
+try {
+  if (existsSync(path.join(GATEWAY_DIR, '.unpack-ok'))) {
+    writeFileSync(path.join(GATEWAY_DIR, '.gateway-pid'), JSON.stringify({ pid: process.pid, at: Date.now() }), 'utf8')
+  }
+} catch { /* best-effort */ }
 /* 池化上限：仅回收空闲 runtime。有在途 run 的永不踢掉，可短暂超过此数。 */
 const MAX_RUNTIMES = 6
 /* 空闲 runtime 回收：10 分钟无人使用且无在途 run / 无续跑候选 / 无活跃子代理即关闭进程，
@@ -1714,11 +1720,31 @@ async function attachImages(home, paths) {
   return out
 }
 
-/* SDK 握手：可重试的失败有两类 —— */
+/* 运行时崩溃分类器：区分 Electron 指纹拒绝、缺模块崩溃与瞬态进程/传输断开 */
+const RUNTIME_REJECT_RE = /unsupported Electron runtime fingerprint|node-addon-require-builtin unsupported|host preparation failed/i
+const RUNTIME_MODULE_CRASH_RE = /node:internal\/modules\/cjs\/loader|Cannot find module|MODULE_NOT_FOUND|ERR_MODULE_NOT_FOUND|Cannot find package/i
+const RUNTIME_DEAD_RE = /runtime is not running|runtime exited|runtime failed to start|JSON-RPC input closed|TransportClosed|Harness runtime closed|transport closed|EPIPE|EOF/i
+
+function isRuntimeModuleCrash(msg) {
+  return RUNTIME_MODULE_CRASH_RE.test(String(msg || ''))
+}
+
+function isRuntimeDeadError(err, msg) {
+  const s = String(msg !== undefined ? msg : ((err && err.message) || err || ''))
+  return (err && err.name) === 'TransportClosedError' || RUNTIME_DEAD_RE.test(s)
+}
+
+/* SDK 握手：可重试的失败有两类 —— 适配器竞态/超时，以及非缺模块/非指纹拒绝的瞬态断开 */
 function warmHandshakeRetryable(err) {
   const msg = String((err && err.message) || err || '')
   const name = (err && err.name) || ''
-  return /no adapter registered/.test(msg) || name === 'RequestTimeoutError' || /waiting for dsh profile/.test(msg)
+  if (/no adapter registered/.test(msg) || name === 'RequestTimeoutError' || /waiting for dsh profile/.test(msg)) {
+    return true
+  }
+  if (isRuntimeDeadError(err, msg) && !isRuntimeModuleCrash(msg) && !RUNTIME_REJECT_RE.test(msg)) {
+    return !RUNTIME_BIN || existsSync(RUNTIME_BIN)
+  }
+  return false
 }
 
 /* SDK 握手预热:运行时组合的 settings 文档由 chokidar 异步载入, */
@@ -1726,6 +1752,7 @@ async function warmStartHarness(harness) {
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
   let lastErr
   let timeoutRetries = 0
+  let crashRetries = 0
   for (let attempt = 0; attempt < 6; attempt++) {
     try {
       /* 0.2：握手参数（cwd / provider / model / maxTokens）改由构造函数接管，
@@ -1735,11 +1762,14 @@ async function warmStartHarness(harness) {
     } catch (err) {
       lastErr = err
       if (!warmHandshakeRetryable(err)) throw err
-      const isTimeout = (err && err.name) === 'RequestTimeoutError' || /waiting for dsh profile/.test(String((err && err.message) || ''))
-      /* 超时最多重试 2 次（合计最多 3 次握手）；适配器竞态照旧给满 6 次 */
+      const msg = String((err && err.message) || err)
+      const isTimeout = (err && err.name) === 'RequestTimeoutError' || /waiting for dsh profile/.test(msg)
+      const isDead = isRuntimeDeadError(err, msg)
+      /* 超时 / 瞬态崩溃各自最多重试 2 次（合计最多 3 次握手）；适配器竞态照旧给满 6 次 */
       if (isTimeout && ++timeoutRetries > 2) throw err
-      diag('harness 握手失败，重试 ' + (attempt + 1) + '/6（' + (isTimeout ? '超时' : '适配器未就绪') + '）：'
-        + String((err && err.message) || err).slice(0, 300))
+      if (!isTimeout && isDead && ++crashRetries > 2) throw err
+      diag('harness 握手失败，重试 ' + (attempt + 1) + '/6（' + (isTimeout ? '超时' : isDead ? '进程断开' : '适配器未就绪') + '）：'
+        + msg.slice(0, 600))
       await sleep(isTimeout ? 800 : 400)
     }
   }
@@ -2793,9 +2823,14 @@ async function handleRun(params) {
   const runCancelled = () => !!runIdKey && cancelledRuns.has(runIdKey)
   /* 失败报文收集:通知流里报过的 error(message,如 turn/end reason error 的 429/5xx) */
   let runErrorMsg = ''
+  /* 本轮是否已经向宿主发出过用户可见输出（文本 / 思考 / 工具调用）：决定瞬态断开时能否原地重发同一动作 */
+  let emittedVisibleOutput = false
   /* 本轮「运行时自己压过几次」（compaction/start 计数，只数根会话）。 */
   let compactionCycles = 0
   const emit = (type, data) => {
+    if (type === 'text' || type === 'reasoning' || type === 'tool-start' || type === 'tool-result') {
+      emittedVisibleOutput = true
+    }
     if (type === 'error' && data && typeof data.message === 'string' && data.message) {
       if (runPaused()) {
         diag(`pause-swallow-error reqId=${runIdKey} msg=${data.message.slice(0, 120)}`)
@@ -2817,9 +2852,9 @@ async function handleRun(params) {
   const runTag = tagOf(cancelTag)
   /* 本轮「真实轮」的 dsh session id:由网关铸造并显式传给 harness.run, */
   const resumeWanted = normSessionId(resumeSession)
-  const canResume = !!resumeWanted && resumeSessionExists(dshHome, resumeWanted)
-  const resumed = canResume
-  const runSession = canResume
+  let canResume = !!resumeWanted && resumeSessionExists(dshHome, resumeWanted)
+  let resumed = canResume
+  let runSession = canResume
     ? resumeWanted
     : 'session-' + crypto.randomUUID().replaceAll('-', '')
   /* done / session 事件对宿主报告的权威 id:默认就是本轮铸(或沿用)的 runSession,
@@ -3006,322 +3041,348 @@ async function handleRun(params) {
     else delete settings.envPatch.MTNODE_CHAT_ISOLATE
     if (chatBareFlag) settings.envPatch.MTNODE_CHAT_NO_TOOLS = '1'
     else delete settings.envPatch.MTNODE_CHAT_NO_TOOLS
-    const rt = await getRuntime(
-      workspace, model, maxTokens, route, apiKey, baseUrl, dshHome, settings.envPatch, runEffort,
-      webSearchApiKey, hostPersonaText, cancelTag, reqId, pureFlag, runSession, hostSessionId, toolsJson,
-      leanFlag, noCanvasFlag, hideTools, noBrowserFlag, appDebugFlag, devDebugFlag,
-    )
-    runKey = rt.key
-    /* 占用成功 = 本轮的 session 归属已经钉死,第一时间报给宿主。 */
-    emit('session', { sessionId: sessionOut, resumed })
-    /* 权威 id 同步进在途表:steer / pause 下发给运行时要按它点名会话(见 inFlightRuns) */
-    noteInFlightRun(reqId, { sessionId: sessionOut })
-    /* 引擎还在起机时用户就按了 ■：占到位后立刻自毁，不白烧一轮 token */
-    if (takeCancelWanted(runTag)) {
-      await closeRuntimeByKey(runKey)
-      throw new Error('已请求终止')
-    }
-    const harness = await rt.harness
-    if (takeCancelWanted(runTag)) {
-      await closeRuntimeByKey(runKey)
-      throw new Error('已请求终止')
-    }
-    /* 新 spawn 的运行时首轮预热:运行时刚起机时插件装载 / 指令基线 / 技能目录加载 */
-    if (rt.fresh) {
-      const warmSession = 'session-' + crypto.randomUUID().replaceAll('-', '')
-      noteWarmSession(runKey, reqId, warmSession)
+    let activeBlocks = blocks
+    for (let crashAttempt = 0; ; crashAttempt++) {
       try {
-        await Promise.race([
-          harness.run([{ type: 'text', text: 'ok' }], { sessionId: warmSession }),
-          new Promise((resolve) => setTimeout(resolve, WARMUP_TIMEOUT_MS)),
-        ])
-      } catch {
-        /* 预热失败不阻断:最坏情况等同没预热,真实消息照发 */
-      }
-      /* 用户在预热窗口内按了 ■:占位自毁(与上方取消检查同款写法) */
-      if (takeCancelWanted(runTag)) {
-        await closeRuntimeByKey(runKey)
-        throw new Error('已请求终止')
-      }
-    }
-    /* 跨进程真续跑（session/resume 桥 · 见 plugins/session-resume-server.mjs）：宿主 */
-    if (canResume && harness && harness.client) {
-      try {
-        const r = await harness.client.request(
-          'session/resume',
-          { sessionId: runSession },
-          RESUME_HANDSHAKE_TIMEOUT_MS,
+        runErrorMsg = ''
+        const rt = await getRuntime(
+          workspace, model, maxTokens, route, apiKey, baseUrl, dshHome, settings.envPatch, runEffort,
+          webSearchApiKey, hostPersonaText, cancelTag, reqId, pureFlag, runSession, hostSessionId, toolsJson,
+          leanFlag, noCanvasFlag, hideTools, noBrowserFlag, appDebugFlag, devDebugFlag,
         )
-        diag(
-          `resume-restored reqId=${reqId || '(无)'} sid=${runSession} ` +
-          `${r && r.resumed ? 'cross-process' : 'same-process'}`,
-        )
-      } catch (err) {
-        const raw = String((err && err.message) || err)
-        /* 不是「恢复失败」的情形：老运行时没有该方法、握手超时、runtime 将死 ——
-           跳过握手按原 create 语义跑（与接入前行为一致），绝不误报 RESUME_UNAVAILABLE */
-        if (/unknown .*method|timed out|is not running|transport closed|exit code|spawn error|stderr tail/i.test(raw)) {
-          diag(`resume-handshake skip reqId=${reqId || '(无)'} sid=${runSession} (${raw.slice(0, 140)})`)
-        } else {
-          /* 运行时明确拒绝恢复（日志损坏 / 格式版本不符 / 会话属别的 cwd / 已在 live）：
-             按 RESUME_UNAVAILABLE 契约收场，宿主据此退回整轮重发 */
-          const conv = resumeCollisionMessage(raw, resumeWanted)
-          const message = conv ||
-            `RESUME_UNAVAILABLE: 会话 ${resumeWanted} 无法在本机恢复（${raw.slice(0, 200)}），请改为整轮重发`
-          emit('error', { message: message.slice(0, 500) })
-          emit('done', {
-            finalResponse: '',
-            metrics: buildMetrics ? buildMetrics() : undefined,
-            sessionId: sessionOut,
-            resumed,
-            resumeUnavailable: true,
-          })
-          return
+        runKey = rt.key
+        /* 权威 id 同步进在途表:steer / pause 下发给运行时要按它点名会话(见 inFlightRuns) */
+        noteInFlightRun(reqId, { sessionId: sessionOut })
+        /* 引擎还在起机时用户就按了 ■：占到位后立刻自毁，不白烧一轮 token */
+        if (takeCancelWanted(runTag)) {
+          await closeRuntimeByKey(runKey)
+          throw new Error('已请求终止')
         }
-      }
-      /* 握手期间用户按了 ■：与其余取消检查同款占位自毁 */
-      if (takeCancelWanted(runTag)) {
-        await closeRuntimeByKey(runKey)
-        throw new Error('已请求终止')
-      }
-    }
-    emit('status', { state: 'running' })
-    /* 运行统计:与 dsh 客户端一致的信息表达(轮/步/时间/token/子代理/后台任务) */
-    /* 逐模型台账:一次运行内 request/context 可能改写路由(子代理 / 模型切换),
-       所以按 provider|model 分别累计输入/输出/缓存与时间 —— 客户端的 Token 报告要用 */
-    const stats = {
-      turns: 0, steps: 0, llmMs: 0, toolMs: 0, firstTokenMs: [],
-      inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0,
-      subagents: 0, jobs: 0, tools: [], contextWindow: 0,
-      startedAt: Date.now(), endedAt: 0, wallMs: 0,
-    }
-    const byModel = new Map()
-    let curProvider = String(route || '')
-    let curModel = String(model || '')
-    const modelBucket = () => {
-      const key = curProvider + '|' + curModel
-      let b = byModel.get(key)
-      if (!b) {
-        b = {
-          provider: curProvider, model: curModel,
-          inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0,
-          reasoningTokens: 0, calls: 0, steps: 0, llmMs: 0, toolMs: 0,
-          /* 逐模型性能样本(additive:老消费方忽略即可)—— TTFT 累计与样本数、
-             本次调用的计费输入(算预处理吞吐)、扣除 TTFT 后的纯生成时间 */
-          ttftMs: 0, ttftSamples: 0, prefillTokens: 0, genMs: 0,
+        const harness = await rt.harness
+        if (takeCancelWanted(runTag)) {
+          await closeRuntimeByKey(runKey)
+          throw new Error('已请求终止')
         }
-        byModel.set(key, b)
-      }
-      return b
-    }
-    let stepStart = 0
-    /* 本步首 Token 延迟:在首个增量处采样,等到该次调用的 usage 到达时
-       一并记进「同一次调用所属」的模型桶(与 llmMs 同桶,数额不会错配) */
-    let stepTtft = 0
-    let firstSeen = false
-    let toolStart = 0
-    let toolBucket = null
-    /* 一次运行的完整度量(含逐模型台账与墙钟);异常/终止也照记,累计报告不能漏账 */
-    buildMetrics = () => {
-      const ft2 = stats.firstTokenMs
-      stats.endedAt = Date.now()
-      stats.wallMs = stats.endedAt - stats.startedAt
-      const cacheTotal = stats.cacheReadTokens + stats.cacheWriteTokens
-      const billed = stats.inputTokens + cacheTotal
-      return {
-        turns: stats.turns,
-        steps: stats.steps,
-        llmMs: stats.llmMs,
-        toolMs: stats.toolMs,
-        firstTokenAvgMs: ft2.length ? ft2.reduce((a, b) => a + b, 0) / ft2.length : 0,
-        tokPerSec: stats.llmMs > 0 ? stats.outputTokens / (stats.llmMs / 1000) : 0,
-        cacheHitPct: billed > 0 ? (stats.cacheReadTokens / billed) * 100 : 0,
-        inputTokens: stats.inputTokens,
-        outputTokens: stats.outputTokens,
-        cacheReadTokens: stats.cacheReadTokens,
-        cacheWriteTokens: stats.cacheWriteTokens,
-        reasoningTokens: stats.reasoningTokens,
-        subagents: stats.subagents,
-        jobs: stats.jobs,
-        tools: stats.tools,
-        contextWindow: stats.contextWindow,
-        wallMs: stats.wallMs,
-        startedAt: stats.startedAt,
-        endedAt: stats.endedAt,
-        /* 逐模型:每个 provider|model 各自的 token 与时间,报告 Badge 展开按行显示。
-           性能字段为 additive:ttftAvgMs 由 ttftMs/ttftSamples 得出;端到端与吞吐
-           由既有 llmMs / calls / outputTokens / genMs 推出(不新增冗余口径) */
-        models: [...byModel.values()].map((b) => {
-          const bIn = b.inputTokens + b.cacheReadTokens + b.cacheWriteTokens
-          return Object.assign({}, b, {
-            cacheHitPct: bIn > 0 ? (b.cacheReadTokens / bIn) * 100 : 0,
-            ttftAvgMs: b.ttftSamples > 0 ? b.ttftMs / b.ttftSamples : 0,
-          })
-        }),
-      }
-    }
-    /* 本轮首条 session.event 之前 session 归属只靠网关铸的 runSession;
-       首条到达后以运行时给的为权威(见 rebindRunSession) */
-    let sessionBound = false
-    const result = await harness.run(blocks, {
-      /* 显式绑定本轮 session:交互桥帧(question / approval)按它判归属,
-         预热轮与上一轮遗留轮次的提问因此可被识别并 abort(见 onBridgeFrame) */
-      sessionId: runSession,
-      onNotification: (n) => {
-        /* 登记本轮会话树里出现过的 session id(真实轮 + 它派生的子代理 / 后台 job)。 */
-        const sid = n && n.params ? n.params.sessionId : ''
-        if (typeof sid === 'string' && sid) {
-          noteRunSession(runKey, reqId, sid)
-          /* 子代理帧要盖回宿主的哪条会话：dsh 会话 id → {宿主会话, runTag} */
-          noteSessionOwner(sid, hostSessionId, runTag)
-          if (!sessionBound && n.method === 'session.event') {
-            sessionBound = true
-            /* 权威 id 变了(运行时自行另铸 / 版本漂移)就把新 id 再报一次给宿主:
-               宿主存的就是续跑用的 id,口径不能停留在已被证伪的旧值上 */
-            const rebound = rebindRunSession(runKey, reqId, sid)
-            if (rebound && rebound !== sessionOut) {
-              sessionOut = rebound
-              emit('session', { sessionId: rebound, resumed })
-              /* 改判后的权威 id 同样回填在途表,steer / pause 才不会点到没人用的旧 id */
-              noteInFlightRun(reqId, { sessionId: rebound })
-            }
+        /* 运行时握手已成功 = 本轮的 session 归属真正钉死，此时再报给宿主（避免握手即崩却误记可续跑 id） */
+        emit('session', { sessionId: sessionOut, resumed })
+        /* 新 spawn 的运行时首轮预热:运行时刚起机时插件装载 / 指令基线 / 技能目录加载 */
+        if (rt.fresh) {
+          const warmSession = 'session-' + crypto.randomUUID().replaceAll('-', '')
+          noteWarmSession(runKey, reqId, warmSession)
+          try {
+            await Promise.race([
+              harness.run([{ type: 'text', text: 'ok' }], { sessionId: warmSession }),
+              new Promise((resolve) => setTimeout(resolve, WARMUP_TIMEOUT_MS)),
+            ])
+          } catch {
+            /* 预热失败不阻断:最坏情况等同没预热,真实消息照发 */
+          }
+          /* 用户在预热窗口内按了 ■:占位自毁(与上方取消检查同款写法) */
+          if (takeCancelWanted(runTag)) {
+            await closeRuntimeByKey(runKey)
+            throw new Error('已请求终止')
           }
         }
-        /* 子代理生命周期：帧由每台 runtime 的常驻长订阅统一发（见 watchSubagentLifecycle， */
-        if (n.method === 'subagent.started') stats.subagents++
-        mapNotification(n, emit, { resumed, sid: resumeWanted, host: hostSessionId })
-        if (n.method !== 'session.event' || !n.params || !n.params.event) return
-        const ev = n.params.event
-        const t = ev.time || Date.now()
-        const d = ev.data
-        switch (ev.type) {
-          case 'turn/start':
-            stats.turns++
-            break
-          case 'step/start':
-            stats.steps++
-            stepStart = t
-            stepTtft = 0
-            firstSeen = false
-            modelBucket().steps++
-            break
-          case 'assistant/chunk': {
-            const c = d && d.chunk
-            if (!c) break
-            if (!firstSeen && (c.type === 'reasoning-delta' || c.type === 'text-delta') && stepStart) {
-              stats.firstTokenMs.push(t - stepStart)
-              stepTtft = t - stepStart
-              firstSeen = true
+        /* 跨进程真续跑（session/resume 桥 · 见 plugins/session-resume-server.mjs）：宿主 */
+        if (canResume && harness && harness.client) {
+          try {
+            const r = await harness.client.request(
+              'session/resume',
+              { sessionId: runSession },
+              RESUME_HANDSHAKE_TIMEOUT_MS,
+            )
+            diag(
+              `resume-restored reqId=${reqId || '(无)'} sid=${runSession} ` +
+              `${r && r.resumed ? 'cross-process' : 'same-process'}`,
+            )
+          } catch (err) {
+            const raw = String((err && err.message) || err)
+            /* 不是「恢复失败」的情形：老运行时没有该方法、握手超时、runtime 将死 ——
+               跳过握手按原 create 语义跑（与接入前行为一致），绝不误报 RESUME_UNAVAILABLE */
+            if (/unknown .*method|timed out|is not running|transport closed|exit code|spawn error|stderr tail/i.test(raw)) {
+              diag(`resume-handshake skip reqId=${reqId || '(无)'} sid=${runSession} (${raw.slice(0, 140)})`)
+            } else {
+              /* 运行时明确拒绝恢复（日志损坏 / 格式版本不符 / 会话属别的 cwd / 已在 live）：
+                 按 RESUME_UNAVAILABLE 契约收场，宿主据此退回整轮重发 */
+              const conv = resumeCollisionMessage(raw, resumeWanted)
+              const message = conv ||
+                `RESUME_UNAVAILABLE: 会话 ${resumeWanted} 无法在本机恢复（${raw.slice(0, 200)}），请改为整轮重发`
+              emit('error', { message: message.slice(0, 500) })
+              emit('done', {
+                finalResponse: '',
+                metrics: buildMetrics ? buildMetrics() : undefined,
+                sessionId: sessionOut,
+                resumed,
+                resumeUnavailable: true,
+              })
+              return
             }
-            if (c.type === 'usage' && c.usage) {
-              const u = {
-                inputTokens: Number(c.usage.inputTokens) || 0,
-                outputTokens: Number(c.usage.outputTokens) || 0,
-                cacheReadTokens: Number(c.usage.cacheReadTokens) || 0,
-                cacheWriteTokens: Number(c.usage.cacheWriteTokens) || 0,
-                reasoningTokens: Number(c.usage.reasoningTokens) || 0,
+          }
+          /* 握手期间用户按了 ■：与其余取消检查同款占位自毁 */
+          if (takeCancelWanted(runTag)) {
+            await closeRuntimeByKey(runKey)
+            throw new Error('已请求终止')
+          }
+        }
+        emit('status', { state: 'running' })
+        /* 运行统计:与 dsh 客户端一致的信息表达(轮/步/时间/token/子代理/后台任务) */
+        /* 逐模型台账:一次运行内 request/context 可能改写路由(子代理 / 模型切换),
+           所以按 provider|model 分别累计输入/输出/缓存与时间 —— 客户端的 Token 报告要用 */
+        const stats = {
+          turns: 0, steps: 0, llmMs: 0, toolMs: 0, firstTokenMs: [],
+          inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0,
+          subagents: 0, jobs: 0, tools: [], contextWindow: 0,
+          startedAt: Date.now(), endedAt: 0, wallMs: 0,
+        }
+        const byModel = new Map()
+        let curProvider = String(route || '')
+        let curModel = String(model || '')
+        const modelBucket = () => {
+          const key = curProvider + '|' + curModel
+          let b = byModel.get(key)
+          if (!b) {
+            b = {
+              provider: curProvider, model: curModel,
+              inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0,
+              reasoningTokens: 0, calls: 0, steps: 0, llmMs: 0, toolMs: 0,
+              /* 逐模型性能样本(additive:老消费方忽略即可)—— TTFT 累计与样本数、
+                 本次调用的计费输入(算预处理吞吐)、扣除 TTFT 后的纯生成时间 */
+              ttftMs: 0, ttftSamples: 0, prefillTokens: 0, genMs: 0,
+            }
+            byModel.set(key, b)
+          }
+          return b
+        }
+        let stepStart = 0
+        /* 本步首 Token 延迟:在首个增量处采样,等到该次调用的 usage 到达时
+           一并记进「同一次调用所属」的模型桶(与 llmMs 同桶,数额不会错配) */
+        let stepTtft = 0
+        let firstSeen = false
+        let toolStart = 0
+        let toolBucket = null
+        /* 一次运行的完整度量(含逐模型台账与墙钟);异常/终止也照记,累计报告不能漏账 */
+        buildMetrics = () => {
+          const ft2 = stats.firstTokenMs
+          stats.endedAt = Date.now()
+          stats.wallMs = stats.endedAt - stats.startedAt
+          const cacheTotal = stats.cacheReadTokens + stats.cacheWriteTokens
+          const billed = stats.inputTokens + cacheTotal
+          return {
+            turns: stats.turns,
+            steps: stats.steps,
+            llmMs: stats.llmMs,
+            toolMs: stats.toolMs,
+            firstTokenAvgMs: ft2.length ? ft2.reduce((a, b) => a + b, 0) / ft2.length : 0,
+            tokPerSec: stats.llmMs > 0 ? stats.outputTokens / (stats.llmMs / 1000) : 0,
+            cacheHitPct: billed > 0 ? (stats.cacheReadTokens / billed) * 100 : 0,
+            inputTokens: stats.inputTokens,
+            outputTokens: stats.outputTokens,
+            cacheReadTokens: stats.cacheReadTokens,
+            cacheWriteTokens: stats.cacheWriteTokens,
+            reasoningTokens: stats.reasoningTokens,
+            subagents: stats.subagents,
+            jobs: stats.jobs,
+            tools: stats.tools,
+            contextWindow: stats.contextWindow,
+            wallMs: stats.wallMs,
+            startedAt: stats.startedAt,
+            endedAt: stats.endedAt,
+            /* 逐模型:每个 provider|model 各自的 token 与时间,报告 Badge 展开按行显示。
+               性能字段为 additive:ttftAvgMs 由 ttftMs/ttftSamples 得出;端到端与吞吐
+               由既有 llmMs / calls / outputTokens / genMs 推出(不新增冗余口径) */
+            models: [...byModel.values()].map((b) => {
+              const bIn = b.inputTokens + b.cacheReadTokens + b.cacheWriteTokens
+              return Object.assign({}, b, {
+                cacheHitPct: bIn > 0 ? (b.cacheReadTokens / bIn) * 100 : 0,
+                ttftAvgMs: b.ttftSamples > 0 ? b.ttftMs / b.ttftSamples : 0,
+              })
+            }),
+          }
+        }
+        /* 本轮首条 session.event 之前 session 归属只靠网关铸的 runSession;
+           首条到达后以运行时给的为权威(见 rebindRunSession) */
+        let sessionBound = false
+        const result = await harness.run(activeBlocks, {
+          /* 显式绑定本轮 session:交互桥帧(question / approval)按它判归属,
+             预热轮与上一轮遗留轮次的提问因此可被识别并 abort(见 onBridgeFrame) */
+          sessionId: runSession,
+          onNotification: (n) => {
+            /* 登记本轮会话树里出现过的 session id(真实轮 + 它派生的子代理 / 后台 job)。 */
+            const sid = n && n.params ? n.params.sessionId : ''
+            if (typeof sid === 'string' && sid) {
+              noteRunSession(runKey, reqId, sid)
+              /* 子代理帧要盖回宿主的哪条会话：dsh 会话 id → {宿主会话, runTag} */
+              noteSessionOwner(sid, hostSessionId, runTag)
+              if (!sessionBound && n.method === 'session.event') {
+                sessionBound = true
+                /* 权威 id 变了(运行时自行另铸 / 版本漂移)就把新 id 再报一次给宿主:
+                   宿主存的就是续跑用的 id,口径不能停留在已被证伪的旧值上 */
+                const rebound = rebindRunSession(runKey, reqId, sid)
+                if (rebound && rebound !== sessionOut) {
+                  sessionOut = rebound
+                  emit('session', { sessionId: rebound, resumed })
+                  /* 改判后的权威 id 同样回填在途表,steer / pause 才不会点到没人用的旧 id */
+                  noteInFlightRun(reqId, { sessionId: rebound })
+                }
               }
-              accountUsage({ stats, modelBucket, emit, stepStart, stepTtft }, u, t)
-              stepStart = 0
-              stepTtft = 0
             }
-            break
-          }
-          /* dsh 0.2 的用量真源：完整 assistant/message 上的 data.usage（0.2 不再发
-             assistant/chunk 增量帧，见文件头 synthesizeChunksFromStream 的说明）。
-             没有这一支 = 一个 token 都统计不到（会话 Token 报告全 0 的根因）。 */
-          case 'assistant/message': {
-            const ru = d && d.usage
-            if (!ru) break
-            const u = {
-              inputTokens: Number(ru.inputTokens) || 0,
-              outputTokens: Number(ru.outputTokens) || 0,
-              cacheReadTokens: Number(ru.cacheReadTokens) || 0,
-              cacheWriteTokens: Number(ru.cacheWriteTokens) || 0,
-              reasoningTokens: Number(ru.reasoningTokens) || 0,
+            /* 子代理生命周期：帧由每台 runtime 的常驻长订阅统一发（见 watchSubagentLifecycle， */
+            if (n.method === 'subagent.started') stats.subagents++
+            mapNotification(n, emit, { resumed, sid: resumeWanted, host: hostSessionId })
+            if (n.method !== 'session.event' || !n.params || !n.params.event) return
+            const ev = n.params.event
+            const t = ev.time || Date.now()
+            const d = ev.data
+            switch (ev.type) {
+              case 'turn/start':
+                stats.turns++
+                break
+              case 'step/start':
+                stats.steps++
+                stepStart = t
+                stepTtft = 0
+                firstSeen = false
+                modelBucket().steps++
+                break
+              case 'assistant/chunk': {
+                const c = d && d.chunk
+                if (!c) break
+                if (!firstSeen && (c.type === 'reasoning-delta' || c.type === 'text-delta') && stepStart) {
+                  stats.firstTokenMs.push(t - stepStart)
+                  stepTtft = t - stepStart
+                  firstSeen = true
+                }
+                if (c.type === 'usage' && c.usage) {
+                  const u = {
+                    inputTokens: Number(c.usage.inputTokens) || 0,
+                    outputTokens: Number(c.usage.outputTokens) || 0,
+                    cacheReadTokens: Number(c.usage.cacheReadTokens) || 0,
+                    cacheWriteTokens: Number(c.usage.cacheWriteTokens) || 0,
+                    reasoningTokens: Number(c.usage.reasoningTokens) || 0,
+                  }
+                  accountUsage({ stats, modelBucket, emit, stepStart, stepTtft }, u, t)
+                  stepStart = 0
+                  stepTtft = 0
+                }
+                break
+              }
+              /* dsh 0.2 的用量真源：完整 assistant/message 上的 data.usage（0.2 不再发
+                 assistant/chunk 增量帧，见文件头 synthesizeChunksFromStream 的说明）。
+                 没有这一支 = 一个 token 都统计不到（会话 Token 报告全 0 的根因）。 */
+              case 'assistant/message': {
+                const ru = d && d.usage
+                if (!ru) break
+                const u = {
+                  inputTokens: Number(ru.inputTokens) || 0,
+                  outputTokens: Number(ru.outputTokens) || 0,
+                  cacheReadTokens: Number(ru.cacheReadTokens) || 0,
+                  cacheWriteTokens: Number(ru.cacheWriteTokens) || 0,
+                  reasoningTokens: Number(ru.reasoningTokens) || 0,
+                }
+                /* 五个口径全 0 = 这次调用没有用量权威值（老适配器 / 非计费路径），不记账，
+                   免得凭空多一「次」调用把均值与轮次统计拉歪 */
+                if (
+                  !u.inputTokens && !u.outputTokens && !u.cacheReadTokens &&
+                  !u.cacheWriteTokens && !u.reasoningTokens
+                ) break
+                accountUsage({ stats, modelBucket, emit, stepStart, stepTtft }, u, t)
+                stepStart = 0
+                stepTtft = 0
+                break
+              }
+              case 'tool/call': {
+                const name = (d && (d.name || d.tool)) || ''
+                stats.tools.push({ name, at: t })
+                toolStart = t
+                toolBucket = modelBucket()
+                break
+              }
+              case 'tool/result': {
+                if (toolStart) {
+                  const ms = t - toolStart
+                  stats.toolMs += ms
+                  if (toolBucket) toolBucket.toolMs += ms
+                }
+                toolStart = 0
+                toolBucket = null
+                break
+              }
+              case 'request/context':
+                if (d && d.contextWindow) stats.contextWindow = Number(d.contextWindow) || 0
+                /* 路由被改写(换服务商 / 换模型):之后的 usage 记到新模型名下 */
+                if (d && d.provider) curProvider = String(d.provider)
+                if (d && d.model) curModel = String(d.model)
+                break
+              case 'compaction/start':
+                /* 自动压缩开始（压力触发或插件在溢出后触发，网关这侧看不出区别）。
+                   只数根会话：子代理那棵树也会压缩，记进来会把「本轮压过几次」说大。 */
+                if (String(sid || '') === String(sessionOut || '')) compactionCycles++
+                break
+              default:
+                /* 其余事件(含 steer 的插话回流:agent/inbox/spliced / steering 相关、 */
+                if (ev.type.startsWith('job/') && ev.type.endsWith('started')) stats.jobs++
             }
-            /* 五个口径全 0 = 这次调用没有用量权威值（老适配器 / 非计费路径），不记账，
-               免得凭空多一「次」调用把均值与轮次统计拉歪 */
-            if (
-              !u.inputTokens && !u.outputTokens && !u.cacheReadTokens &&
-              !u.cacheWriteTokens && !u.reasoningTokens
-            ) break
-            accountUsage({ stats, modelBucket, emit, stepStart, stepTtft }, u, t)
-            stepStart = 0
-            stepTtft = 0
-            break
-          }
-          case 'tool/call': {
-            const name = (d && (d.name || d.tool)) || ''
-            stats.tools.push({ name, at: t })
-            toolStart = t
-            toolBucket = modelBucket()
-            break
-          }
-          case 'tool/result': {
-            if (toolStart) {
-              const ms = t - toolStart
-              stats.toolMs += ms
-              if (toolBucket) toolBucket.toolMs += ms
-            }
-            toolStart = 0
-            toolBucket = null
-            break
-          }
-          case 'request/context':
-            if (d && d.contextWindow) stats.contextWindow = Number(d.contextWindow) || 0
-            /* 路由被改写(换服务商 / 换模型):之后的 usage 记到新模型名下 */
-            if (d && d.provider) curProvider = String(d.provider)
-            if (d && d.model) curModel = String(d.model)
-            break
-          case 'compaction/start':
-            /* 自动压缩开始（压力触发或插件在溢出后触发，网关这侧看不出区别）。
-               只数根会话：子代理那棵树也会压缩，记进来会把「本轮压过几次」说大。 */
-            if (String(sid || '') === String(sessionOut || '')) compactionCycles++
-            break
-          default:
-            /* 其余事件(含 steer 的插话回流:agent/inbox/spliced / steering 相关、 */
-            if (ev.type.startsWith('job/') && ev.type.endsWith('started')) stats.jobs++
+          },
+        })
+        /* 暂停收尾:pause 之后运行时让本轮以 aborted 收流,harness.run 照常 resolve
+           (只是再等不到新的 assistant 增量)。宿主据此把界面从「跑着」切回「已暂停」,
+           并且因为**没有 error 事件**,重发闸不会触发。 */
+        const pausedFinish = runPaused()
+        const cancelledFinish = !pausedFinish && runCancelled()
+        emit('done', {
+          finalResponse: result.finalResponse,
+          metrics: buildMetrics(),
+          /* done 也带上本轮权威 session id:宿主据此存档,崩溃/断线后才能点名续跑 */
+          sessionId: sessionOut,
+          resumed,
+          ...(pausedFinish ? { paused: true } : {}),
+          ...(cancelledFinish ? { cancelled: true } : {}),
+        })
+        /* harness.run 正常收流但通知里报过错(如 turn/end reason error 的 429/5xx): */
+        if (runErrorMsg && !cancelledFinish) failForResume = runErrorMsg
+        break
+      } catch (err) {
+        const rawErr = String((err && err.message) || err)
+        if (runKey && isRuntimeDeadError(err, rawErr)) evictDeadRuntime(runKey)
+        const canRecover =
+          crashAttempt < 1 &&
+          isRuntimeDeadError(err, rawErr) &&
+          !isRuntimeModuleCrash(rawErr) &&
+          !RUNTIME_REJECT_RE.test(rawErr) &&
+          (!RUNTIME_BIN || existsSync(RUNTIME_BIN)) &&
+          !runPaused() &&
+          !runCancelled() &&
+          !(runTag && cancelWanted.has(runTag))
+        if (!canRecover) throw err
+        let mode = ''
+        if (!emittedVisibleOutput) {
+          mode = 'replay'
+        } else if (resumeSessionExists(dshHome, sessionOut)) {
+          mode = 'resume-action'
+          canResume = true
+          resumed = true
+          runSession = sessionOut
+          activeBlocks = [{
+            type: 'text',
+            text: '【系统恢复】上一动作执行期间运行时进程意外断开，已自动重连。请在当前上下文基础上，仅继续完成刚才中断的这一个动作，不要重复已完成的部分或从头开始。',
+          }]
+        } else {
+          throw err
         }
-      },
-    })
-    /* 暂停收尾:pause 之后运行时让本轮以 aborted 收流,harness.run 照常 resolve
-       (只是再等不到新的 assistant 增量)。宿主据此把界面从「跑着」切回「已暂停」,
-       并且因为**没有 error 事件**,重发闸不会触发。 */
-    const pausedFinish = runPaused()
-    const cancelledFinish = !pausedFinish && runCancelled()
-    emit('done', {
-      finalResponse: result.finalResponse,
-      metrics: buildMetrics(),
-      /* done 也带上本轮权威 session id:宿主据此存档,崩溃/断线后才能点名续跑 */
-      sessionId: sessionOut,
-      resumed,
-      ...(pausedFinish ? { paused: true } : {}),
-      ...(cancelledFinish ? { cancelled: true } : {}),
-    })
-    /* harness.run 正常收流但通知里报过错(如 turn/end reason error 的 429/5xx): */
-    if (runErrorMsg && !cancelledFinish) failForResume = runErrorMsg
+        diag(`runtime-crash-recover attempt=${crashAttempt + 1} mode=${mode} reqId=${runIdKey || '(无)'} err=${rawErr.slice(0, 400)}`)
+        if (runKey) releaseClaim(runKey, reqId, runTag)
+        runKey = ''
+        await new Promise((r) => setTimeout(r, 400))
+        if (runPaused() || runCancelled() || takeCancelWanted(runTag)) throw err
+      }
+    }
   } catch (err) {
     const rawMessage = String((err && err.message) || err)
     const message = rawMessage.slice(0, 800)
     /* 运行时进程已死:清掉池里的僵尸 harness,下次 run 重新 spawn。
        这段排在最前:它与「本轮结局是什么」无关(进程真死了就得清),暂停轮也不例外。 */
-    if (
-      runKey &&
-      /runtime is not running|TransportClosed|Harness runtime closed|EPIPE|EOF/i.test(
-        message,
-      )
-    ) {
-      const dead = runtimes.get(runKey)
-      if (dead) {
-        runtimes.delete(runKey)
-        resumeCandidates.delete(runKey)
-        closeBridge(runKey)
-        forgetKey(runKey)
-        try {
-          void dead.harness.then((h) => h.close()).catch(() => {})
-        } catch {}
-      }
+    if (runKey && isRuntimeDeadError(err, rawMessage)) {
+      evictDeadRuntime(runKey)
     }
     /* 本轮被宿主暂停:pause 之后 harness.run 的收尾方式不唯一(多数是正常 resolve, */
     if (runPaused()) {
@@ -3346,6 +3407,8 @@ async function handleRun(params) {
       })
       return
     }
+    /* 记录完整错误与 stderr 尾巴到 dsh.log，避免界面截断后丢线索 */
+    diag(`run-error reqId=${runIdKey || '(无)'} err=${rawMessage.slice(0, 1500)}`)
     /* 续跑轮在 harness.run 期间撞运行时侧 id collision —— 走到这里说明会话/resume 握手 */
     if (resumed) {
       const conv = resumeCollisionMessage(rawMessage, resumeWanted)
@@ -3365,8 +3428,12 @@ async function handleRun(params) {
        (等待宿主 ~5s 后的续跑轮点名复用同进程;取消 / 配置 / 会话不可续跑等
        宿主不会重发的报文在 markResumeCandidate 里被滤掉) */
     failForResume = rawMessage
+    const moduleCrash = isRuntimeModuleCrash(rawMessage) || (!!RUNTIME_BIN && !existsSync(RUNTIME_BIN))
     /* 输入容量拒收（`user input too long, N tokens exceeds max M tokens` / */
-    emit('error', { message: capacityRejectMessageOf(message, provider, model, compactionCycles) })
+    emit('error', {
+      message: capacityRejectMessageOf(message, provider, model, compactionCycles),
+      ...(moduleCrash ? { runtimeRepairable: 'module_not_found' } : {}),
+    })
     /* 出错收场也要把本轮权威 session id 交出去:宿主正是靠这一轮失败后的 id 决定
        下轮能否点名续跑(拿不到就退化成整轮重发)。若这一轮在起 runtime 前就炸了,
        该 id 在磁盘上根本没有会话文件,下一次续跑会被判 RESUME_UNAVAILABLE 自动退回重发 */
@@ -3396,6 +3463,20 @@ async function handleRun(params) {
        宿主拿到 unsupported 自行回落成普通排队消息(与 cancel 后 tagToKey 清空同理)。 */
     clearInFlightRun(reqId)
   }
+}
+
+function evictDeadRuntime(k) {
+  if (!k) return false
+  const dead = runtimes.get(k)
+  if (!dead) return false
+  runtimes.delete(k)
+  resumeCandidates.delete(k)
+  closeBridge(k)
+  forgetKey(k)
+  try {
+    void dead.harness.then((h) => h.close()).catch(() => {})
+  } catch {}
+  return true
 }
 
 async function closeRuntimeByKey(k) {
@@ -4114,8 +4195,9 @@ function applySandboxWorkaround() {
   try {
     const text = readFileSync(CORDIS_PATH, 'utf8')
     const want = JSON.stringify(process.execPath)
-    /* 已注入且 execPath 一致(打包/开发环境切换后路径会变)→ 跳过 */
-    if (text.includes(want) && text.includes('noop-runner.cjs')) {
+    const wantRunner = JSON.stringify(path.join(import.meta.dirname, 'noop-runner.cjs'))
+    /* 已注入且 execPath 与 noop-runner.cjs 路径都一致(打包/升级/开发切换后路径会变)→ 跳过 */
+    if (text.includes(want) && text.includes(wantRunner)) {
       lastSandboxWorkaround = true
       return false
     }
@@ -4124,7 +4206,7 @@ function applySandboxWorkaround() {
       "  name: '@deepseek-ai/dsh-sandbox-local'\n" +
       "  config:\n" +
       "    # win32 console-flash workaround: noop runner (see gateway.mjs applySandboxWorkaround)\n" +
-      "    runnerCommand: [" + want + ", " + JSON.stringify(path.join(import.meta.dirname, 'noop-runner.cjs')) + "]\n" +
+      "    runnerCommand: [" + want + ", " + wantRunner + "]\n" +
       "    runnerFailureSignatures: ['noop-runner:']\n"
     /* 整体替换 sandbox 段(到 sandbox-policy 前),无论是否已有 config */
     const start = text.indexOf('- id: sandbox\n')
@@ -4203,6 +4285,13 @@ async function cancelRuntime(workspace, cancelTag) {
     for (const k of Array.from(set)) {
       /* 先优雅取消在途会话，让流式思考/日志落盘，再摘候选并关进程 */
       await gracefulCancelRuntimeKey(k)
+      /* 若仍有在途轮未被优雅取消（如老运行时无 session/cancel），记取消标避免瞬态恢复把取消的轮重新拉起 */
+      for (const e of inFlightRuns.values()) {
+        if (e && e.runKey === k) {
+          wantCancelTag(tag)
+          break
+        }
+      }
       /* 用户取消优先于保活窗口:这一轮不要了,续跑候选标记一并摘掉,
          closeRuntimeByKey 的候选豁免就不会挡住这次关闭 */
       clearResumeCandidate(k)
@@ -4213,6 +4302,9 @@ async function cancelRuntime(workspace, cancelTag) {
   let closed = false
   for (const k of Array.from(runtimes.keys())) {
     if (!k.startsWith(String(workspace || '') + '|')) continue
+    for (const e of inFlightRuns.values()) {
+      if (e && e.runKey === k && e.cancelTag) wantCancelTag(e.cancelTag)
+    }
     /* 同 workspace 兜底全关(旧语义 / 未登记 handle):同样先摘候选标记再关 */
     clearResumeCandidate(k)
     if (await closeRuntimeByKey(k)) closed = true

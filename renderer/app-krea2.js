@@ -1398,7 +1398,7 @@ if (typeof registerNodeSettingsForm === "function") {
         ctx,
         I18n.t("抽卡次数"),
         Number(node.rolls) || 1,
-        { min: 1, max: 10, step: 1, fallback: 1 },
+        { min: 1, max: 10, step: 1, fallback: 1, commit: { rerender: true } },
         (v) => { node.rolls = Math.max(1, Math.min(10, Math.round(v || 1))); },
       );
 

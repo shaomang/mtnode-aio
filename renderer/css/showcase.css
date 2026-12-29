@@ -1376,7 +1376,7 @@ html[data-theme-mode="light"] .tb-ctx-menu {
 .sc-modal-backdrop {
   position: fixed;
   inset: 0;
-  z-index: 120;
+  z-index: 9750;
   display: flex;
   align-items: center;
   justify-content: center;

@@ -4225,6 +4225,7 @@ function nsMediaGenParamFields(ctx, node) {
       step: 1,
       fallback: 1,
       title: I18n.t("连续生成次数（1–10）；多次时输出命名为 #1、#2 …"),
+      commit: { rerender: true },
     },
     (v) => {
       node.attempts = attemptCount({ attempts: v });
@@ -4612,6 +4613,7 @@ function nsYueGenParamFields(ctx, node) {
       step: 1,
       fallback: 1,
       title: I18n.t("连续生成次数（1–10）；多次时输出命名为 #1、#2 …"),
+      commit: { rerender: true },
     },
     (v) => {
       node.attempts = attemptCount({ attempts: v });

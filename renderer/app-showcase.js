@@ -2935,12 +2935,165 @@
     }
   });
 
+  function resolveShowcaseNodeForMedia({ mediaType, audioRole, model } = {}) {
+    const mt = String(mediaType || "image").toLowerCase();
+    const ar = String(audioRole || "").toLowerCase();
+    const ml = String(model || "").toLowerCase();
+
+    let category = "image";
+    let preferKinds = [];
+    if (mt === "video") {
+      category = "video";
+      if (/happywan|wan\b|通义万相/.test(ml)) preferKinds = ["cloud:happywan"];
+      else if (/kling|可灵/.test(ml)) preferKinds = ["cloud:kling"];
+      else if (/seedance|即梦|jimeng/.test(ml)) preferKinds = ["cloud:seedance"];
+      else if (/infinitetalk/.test(ml)) preferKinds = ["infinitetalk_gen"];
+      else if (/soulx/.test(ml)) preferKinds = ["soulxflashhead_gen"];
+      else if (/remotion/.test(ml)) preferKinds = ["remotion"];
+      else if (/minimax|h3|海螺/.test(ml)) preferKinds = ["cloud:minimax-h3", "video_gen"];
+      preferKinds.push("cloud:happywan", "video_gen");
+    } else if (mt === "audio") {
+      const isMusic = ar === "bgm" || ar === "music" || /yue|suno|udio|ace/.test(ml);
+      if (isMusic) {
+        category = "music";
+        preferKinds = ["yue_gen"];
+      } else {
+        category = "speech";
+        preferKinds = /deepseek/.test(ml) ? ["deepseek_tts", "breeze_gen"] : ["breeze_gen", "deepseek_tts"];
+      }
+    } else {
+      category = "image";
+      if (/qwen/.test(ml)) preferKinds = ["qwenimage_gen"];
+      else if (/flux/.test(ml)) preferKinds = ["flux3klein_gen"];
+      else if (/krea/.test(ml)) preferKinds = ["krea2_gen"];
+      else if (/moss/.test(ml)) preferKinds = ["mossimage_gen"];
+      else if (/midjourney|\bmj\b/.test(ml)) preferKinds = ["cloud:midjourney"];
+      else if (/nanobanana|nano\s*banana/.test(ml)) preferKinds = ["cloud:nanobanana"];
+      else if (/gpt[-_ ]?image|openai|dall/.test(ml)) preferKinds = ["cloud:gpt-image"];
+      preferKinds.push("cloud:nanobanana", "cloud:gpt-image", "qwenimage_gen");
+    }
+
+    const list = nodeList(category);
+    let picked = null;
+    for (const k of preferKinds) {
+      picked = list.find((n) => n && n.kind === k);
+      if (picked) break;
+    }
+    if (!picked) picked = list[0] || null;
+    return { category, nodeKind: picked ? picked.kind : "" };
+  }
+
+  /**
+   * 通用媒体一键上传展示区入口（供导演台图像 / 音频 / 视频直接调用）
+   * 仅携带标题、核心提示词与精简标量参数，自动暂存主文件与参考图（视频自动截封面）。
+   */
+  async function openPublishFromMedia(opts) {
+    const o = opts && typeof opts === "object" ? opts : {};
+    if (!isSignedIn()) {
+      if (window.MTNodeAuth && typeof window.MTNodeAuth.open === "function") {
+        window.MTNodeAuth.open();
+      } else {
+        toastSafe(T("请先登录账户"), "warn");
+      }
+      return { ok: false, reason: "auth_required" };
+    }
+    await ensureCatalog();
+
+    const filePath = String(o.filePath || "").trim();
+    if (!filePath) {
+      toastSafe(T("当前条目没有可上传的媒体文件"), "warn");
+      return { ok: false, reason: "no_file" };
+    }
+
+    const mapped = resolveShowcaseNodeForMedia({
+      mediaType: o.mediaType,
+      audioRole: o.audioRole,
+      model: o.model,
+    });
+
+    let outputFile = null;
+    let thumb = null;
+    if (window.api && typeof window.api.showcaseStageFiles === "function") {
+      try {
+        const staged = await window.api.showcaseStageFiles([{ path: filePath, role: "output" }]);
+        const f0 = staged && staged.files && staged.files[0];
+        if (f0 && f0.file) {
+          outputFile = { path: f0.file.localPath, name: f0.file.name, kind: f0.file.kind };
+          if (f0.thumbBase64) thumb = { thumbBase64: f0.thumbBase64, thumbMime: f0.thumbMime };
+          else if (f0.file.kind === "video") thumb = await captureVideoThumbBase64(f0.file.localPath);
+        }
+      } catch (_) {}
+    }
+    if (!outputFile) {
+      outputFile = {
+        path: filePath,
+        name: filePath.split(/[\\/]/).pop() || filePath,
+        kind: o.mediaType === "video" ? "video" : o.mediaType === "audio" ? "audio" : "image",
+      };
+    }
+
+    const refFiles = [];
+    if (Array.isArray(o.refPaths)) {
+      const seen = new Set([filePath.replace(/\\/g, "/").toLowerCase()]);
+      for (const rp of o.refPaths) {
+        const s = String(rp || "").trim();
+        if (!s) continue;
+        const k = s.replace(/\\/g, "/").toLowerCase();
+        if (seen.has(k)) continue;
+        seen.add(k);
+        refFiles.push({ path: s, role: "ref" });
+        if (refFiles.length >= 4) break;
+      }
+    }
+
+    // 精简关键参数（过滤本地路径、敏感字段与空值）
+    const cleanParams = {};
+    const addParam = (k, v) => {
+      if (v == null || v === "") return;
+      if (typeof v === "string") {
+        const s = v.trim();
+        if (!s || /^[A-Za-z]:[\\/]/.test(s) || /^file:\/\//i.test(s)) return;
+        cleanParams[k] = s.length > 1000 ? s.slice(0, 1000) : s;
+      } else if (typeof v === "number" && Number.isFinite(v)) {
+        cleanParams[k] = v;
+      } else if (typeof v === "boolean") {
+        cleanParams[k] = v;
+      }
+    };
+    if (o.model) addParam("model", String(o.model));
+    if (o.negativePrompt) addParam("negativePrompt", String(o.negativePrompt));
+    if (o.params && typeof o.params === "object") {
+      for (const [k, v] of Object.entries(o.params)) {
+        if (/(api[-_]?key|token|secret|password|auth|path|dir|workspace)/i.test(k)) continue;
+        addParam(k, v);
+      }
+    }
+
+    await openPublishModal({
+      mode: "create",
+      prefill: {
+        category: mapped.category,
+        nodeKind: mapped.nodeKind,
+        workflowKey: "",
+        title: String(o.title || outputFile.name.replace(/\.[^.]+$/, "")).slice(0, 60),
+        prompt: String(o.prompt || "").trim(),
+        params: cleanParams,
+        tags: Array.isArray(o.tags) ? o.tags : [],
+        outputFile,
+        refFiles,
+        thumb,
+      },
+    });
+    return { ok: true, category: mapped.category, nodeKind: mapped.nodeKind };
+  }
+
   window.MTShowcase = {
     open,
     close,
     toggle,
     restoreOnBoot,
     openPublishFromNode,
+    openPublishFromMedia,
     canPublishNodeKind,
     reproduceToCanvas,
     isOpen: () => !!(hubEl && !hubEl.hidden),
@@ -2950,6 +3103,7 @@
       mergeAutofillFields,
       canRemoveCachedFile,
       calcAuthorScore,
+      resolveShowcaseNodeForMedia,
       SHOWCASE_REMOVE_CACHE_MIN_BYTES,
       SHOWCASE_AUTOFILL_PROMPT_DEFAULT,
     },

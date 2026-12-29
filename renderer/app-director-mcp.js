@@ -618,39 +618,115 @@
           }
         }
         if (!asset) return { ok: false, error: "找不到目标素材" };
-        const probed = await eng.probeAllBackends();
-        const modelEntry = eng.resolveEngineById(probed.matrix, data.imageEngineId || lw.work.look.defaultImageEngineId, "image", "t2i");
+        let modelEntry = null;
+        if (typeof eng.listAllImageEngines === "function") {
+          const allImg = await eng.listAllImageEngines();
+          if (data.imageEngineId) {
+            modelEntry = allImg.find((m) => m && m.id === data.imageEngineId) || null;
+          }
+          if (!modelEntry && data.providerId) {
+            modelEntry = allImg.find((m) => m && m.providerId === data.providerId && (!data.model || m.model === data.model)) || null;
+          }
+          if (!modelEntry && lw.work.look && lw.work.look.defaultImageEngineId) {
+            modelEntry = allImg.find((m) => m && m.id === lw.work.look.defaultImageEngineId) || null;
+          }
+          if (!modelEntry) {
+            modelEntry = allImg.find((m) => m && m.healthy) || allImg[0] || null;
+          }
+        }
+        if (!modelEntry) {
+          const probed = await eng.probeAllBackends();
+          modelEntry = eng.resolveEngineById(probed.matrix, data.imageEngineId || lw.work.look.defaultImageEngineId, "image", "t2i");
+        }
         if (!modelEntry) return { ok: false, error: "无可用生图引擎" };
         const targets = Array.isArray(asset.promptTargets) ? asset.promptTargets : [];
         const tgt = (data.targetId ? targets.find((t) => t.targetId === data.targetId) : null)
           || (asset.activePromptTargetId ? targets.find((t) => t.targetId === asset.activePromptTargetId) : null)
           || null;
         const prompt = String(data.prompt || (tgt && tgt.prompt) || asset.appearancePrompt || C().specToPlainText(asset.spec) || asset.description || asset.name);
-        const negative = String(data.negative || (tgt && tgt.negativePrompt) || lw.work.look.negativePrompt || "");
-        const r = await eng.generateImage({
-          project: lw.work,
-          modelEntry,
+        const negative = String(data.negative || data.negativePrompt || (tgt && tgt.negativePrompt) || lw.work.look.negativePrompt || "");
+        const count = Math.max(1, Math.min(6, Math.round(Number(data.count) || 1)));
+        const size = String(data.size || "").trim() || "auto";
+        const useRefs = data.useRefs === true || (Array.isArray(data.refs) && data.refs.length > 0);
+        const refs = Array.isArray(data.refs)
+          ? data.refs.filter(Boolean)
+          : useRefs
+            ? (Array.isArray(asset.refImages) ? asset.refImages.filter(Boolean) : [])
+            : [];
+        const baseSeed = Number.isFinite(Number(data.seed)) ? Number(data.seed) : -1;
+        const targetRefId = String(data.targetRefId || "").trim();
+        const asCandidates = data.asCandidates === true || (count > 1 && data.registerMode !== "all");
+        const generated = [];
+        const errors = [];
+        for (let i = 0; i < count; i++) {
+          const r = await eng.generateImage({
+            project: lw.work,
+            modelEntry,
+            prompt,
+            negative,
+            refs,
+            seed: baseSeed >= 0 ? baseSeed + i : -1,
+            useCloud: !!data.useCloudCompute,
+            size,
+            imgQuality: data.imgQuality || "",
+            imgBackground: data.imgBackground || "",
+            steps: data.steps,
+            cfg: data.cfg,
+            prefix: asset.name,
+          });
+          if (r && r.ok && r.path) generated.push(r);
+          else errors.push((r && r.error) || "生图失败");
+        }
+        if (!generated.length) return { ok: false, error: errors[0] || "生图失败" };
+        const newCands = generated.map((g) => ({
+          id: C().uid("icand"),
+          path: g.path,
           prompt,
-          negative,
-          refs: asset.refImages || [],
-          seed: Number.isFinite(Number(data.seed)) ? Number(data.seed) : -1,
-          useCloud: !!data.useCloudCompute,
-          prefix: asset.name,
-        });
-        if (!r.ok) return r;
-        const nextAsset = Object.assign({}, asset, {
-          mediaPath: r.path,
-          placeholder: false,
-          turnaround: Object.assign({}, asset.turnaround || {}, { front: r.path }),
-          addRefs: [{ path: r.path, role: "concept", label: "AI 生成图", isPrimary: true, prompt, negativePrompt: negative, model: r.model || "" }],
-        });
+          negativePrompt: negative,
+          model: g.model || modelEntry.label || "",
+          engineId: modelEntry.id || "",
+          size: g.size || size,
+          seed: Number.isFinite(Number(g.seed)) ? Number(g.seed) : -1,
+          createdAt: C().nowIso(),
+          targetRefId,
+        }));
+        const nextAsset = Object.assign({}, asset);
+        if (asCandidates) {
+          nextAsset.imageCandidates = (Array.isArray(asset.imageCandidates) ? asset.imageCandidates.slice() : []).concat(newCands);
+        } else {
+          const first = generated[0];
+          nextAsset.mediaPath = first.path;
+          nextAsset.placeholder = false;
+          nextAsset.turnaround = Object.assign({}, asset.turnaround || {}, { front: first.path });
+          nextAsset.addRefs = generated.map((g, gi) => ({
+            id: gi === 0 && targetRefId ? targetRefId : undefined,
+            path: g.path,
+            role: "concept",
+            label: count > 1 ? `AI 生成图 ${gi + 1}` : "AI 生成图",
+            isPrimary: gi === 0 && !targetRefId,
+            prompt,
+            negativePrompt: negative,
+            model: g.model || modelEntry.label || "",
+          }));
+        }
         const saveRes = await op(scope === "chapter" ? "chapter_asset_upsert" : "global_asset_upsert", {
           workId: p.workId,
           chapterId: ch ? ch.id : p.chapterId,
           assetId: asset.id,
           data: nextAsset,
         });
-        return { ok: true, scope, path: r.path, model: r.model, asset: saveRes.asset || nextAsset, isPlaceholder: false };
+        return {
+          ok: true,
+          scope,
+          path: generated[0].path,
+          paths: generated.map((g) => g.path),
+          model: generated[0].model || modelEntry.label,
+          asCandidates,
+          candidates: newCands,
+          warnings: errors.length ? errors : undefined,
+          asset: saveRes.asset || nextAsset,
+          isPlaceholder: saveRes.isPlaceholder != null ? saveRes.isPlaceholder : !!asCandidates && C().isAssetPlaceholder(asset),
+        };
       }
 
       case "generate_shot_image": {

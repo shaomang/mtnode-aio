@@ -404,8 +404,89 @@
     return await a.qaProbe({ path: filePath });
   }
 
-  /* ── 真实图像生成（云端 base64 落盘 + 本地 FLUX3/Qwen/Krea2/MOSS + 云算力）── */
-  async function generateImage({ project, modelEntry, prompt, negative, refs, seed, useCloud, prefix, onProgress }) {
+  /* ── 汇总全部可用生图引擎（云端/MCP + 本地 FLUX3/Qwen/Krea2/MOSS + 云算力）── */
+  async function listAllImageEngines() {
+    const out = [];
+    const cloudProvs = listImageProvidersAndModels();
+    for (const p of cloudProvs) {
+      const models = Array.isArray(p.models) && p.models.length ? p.models : [p.defaultModel || p.name || p.type || "default"];
+      for (const model of models) {
+        const mdl = String(model || "").trim();
+        if (!mdl) continue;
+        out.push({
+          id: `img_cloud:${p.id}:${mdl}`,
+          category: "image",
+          providerId: p.id,
+          providerName: p.name || p.id,
+          providerType: p.type || "",
+          model: mdl,
+          label: `${p.name || p.id} · ${mdl}`,
+          local: false,
+          healthy: !!p.healthy,
+          isMcpPlatform: /_mcp$/i.test(String(p.type || "")),
+          capabilities: ["t2i", "i2i"],
+          stateText: p.healthy ? "就绪" : /_mcp$/i.test(String(p.type || "")) ? "未登录" : "未配置凭据",
+        });
+      }
+    }
+    let probed = null;
+    try { probed = await probeAllBackends(); } catch (_) {}
+    const matrix = probed && Array.isArray(probed.matrix) ? probed.matrix : [];
+    const localSeen = new Set();
+    for (const m of matrix) {
+      if (!m || m.category !== "image" || !m.local) continue;
+      if (localSeen.has(m.providerId)) continue;
+      localSeen.add(m.providerId);
+      out.push(Object.assign({}, m, {
+        stateText: m.healthy ? "本地就绪" : (m.cloudModelId ? "未启动（可选云算力）" : "未启动"),
+      }));
+    }
+    const fallbacks = [
+      { id: "local:flux3klein", providerId: "flux3klein", label: "FLUX 3 Klein（本地生图）", cloudModelId: "flux3-klein-local" },
+      { id: "local:qwenimage", providerId: "qwenimage", label: "Qwen Image 2.1（本地生图）", cloudModelId: "qwen-image-local" },
+      { id: "local:krea2", providerId: "krea2", label: "Krea 2（本地生图）", cloudModelId: "krea2-local" },
+      { id: "local:mossimage", providerId: "mossimage", label: "MOSS Image（本地生图）", cloudModelId: "moss-image-local" },
+    ];
+    for (const fb of fallbacks) {
+      if (localSeen.has(fb.providerId)) continue;
+      out.push({
+        id: fb.id,
+        category: "image",
+        providerId: fb.providerId,
+        providerName: fb.label,
+        model: fb.providerId,
+        label: fb.label,
+        local: true,
+        healthy: false,
+        cloudModelId: fb.cloudModelId,
+        capabilities: ["t2i", "i2i"],
+        stateText: "未启动（可选云算力）",
+      });
+    }
+    return out;
+  }
+
+  /* ── 真实图像生成（云端/MCP base64/path 落盘 + 本地 FLUX3/Qwen/Krea2/MOSS + 云算力）── */
+  async function generateImage({
+    project,
+    modelEntry,
+    prompt,
+    negative,
+    refs,
+    seed,
+    useCloud,
+    prefix,
+    size,
+    width,
+    height,
+    imgQuality,
+    imgBackground,
+    steps,
+    cfg,
+    precision,
+    workflowMode,
+    onProgress,
+  }) {
     const a = api();
     const m = modelEntry || {};
     const look = (project && project.look) || {};
@@ -414,39 +495,87 @@
     const nodeId = "dir_img_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 6);
     const prog = typeof onProgress === "function" ? onProgress : () => {};
     const useCloudReal = !!(useCloud && m.cloudModelId && window.MTNodeCompute && typeof window.MTNodeCompute.runNodeWithCloud === "function");
+    const refArr = Array.isArray(refs) ? refs.filter(Boolean) : [];
+    const usedSeed = Number.isFinite(Number(seed)) && Number(seed) >= 0 ? Math.floor(Number(seed)) : Math.floor(Math.random() * 1e9);
+
+    const localizeOut = async (rawPath) => {
+      const pStr = String(rawPath || "").trim();
+      if (!pStr || !project || !project.id || typeof a.directorImportMedia !== "function") return pStr;
+      try {
+        const imp = await a.directorImportMedia({
+          projectId: project.id,
+          srcPath: pStr,
+          category: "images",
+          assetName: prefix || "ai_img",
+        });
+        if (imp && imp.ok && imp.path) return String(imp.path);
+      } catch (_) {}
+      return pStr;
+    };
 
     if (m.local) {
-      const refArr = Array.isArray(refs) ? refs.filter(Boolean) : [];
+      let targetW = Number(width) > 0 ? Math.round(Number(width)) : 0;
+      let targetH = Number(height) > 0 ? Math.round(Number(height)) : 0;
+      if ((!targetW || !targetH) && size && /^\d+x\d+$/i.test(String(size).trim())) {
+        const parts = String(size).trim().toLowerCase().split("x");
+        targetW = Number(parts[0]) || 0;
+        targetH = Number(parts[1]) || 0;
+      }
+      if (!targetW || !targetH) {
+        targetW = dim.width;
+        targetH = dim.height;
+      }
       const base = {
         nodeId,
         canvasWorkflowId: canvasId,
         forceFresh: true,
         prompt: String(prompt || ""),
         negative: String(negative || ""),
-        width: dim.width,
-        height: dim.height,
-        seed: seed >= 0 ? seed : Math.floor(Math.random() * 1e9),
+        width: targetW,
+        height: targetH,
+        seed: usedSeed,
         refs: refArr,
         maskPath: "",
       };
       let params = base;
       let fn = null;
       if (m.providerId === "flux3klein") {
-        params = Object.assign({}, base, { steps: 16, cfg: 0, precision: "int8" });
+        params = Object.assign({}, base, {
+          steps: Number(steps) > 0 ? Math.round(Number(steps)) : 16,
+          cfg: Number.isFinite(Number(cfg)) ? Number(cfg) : 0,
+          precision: precision || "int8",
+        });
         fn = a.flux3kleinGenerate;
       } else if (m.providerId === "qwenimage") {
-        params = Object.assign({}, base, { steps: 30, cfg: 0, precision: "int8" });
+        params = Object.assign({}, base, {
+          steps: Number(steps) > 0 ? Math.round(Number(steps)) : 30,
+          cfg: Number.isFinite(Number(cfg)) ? Number(cfg) : 0,
+          precision: precision || "int8",
+        });
         fn = a.qwenimageGenerate;
       } else if (m.providerId === "krea2") {
-        params = Object.assign({}, base, { steps: 8, cfg: 1.0, precision: "turbo_int8", workflowMode: "turbo" });
+        params = Object.assign({}, base, {
+          steps: Number(steps) > 0 ? Math.round(Number(steps)) : 8,
+          cfg: Number.isFinite(Number(cfg)) ? Number(cfg) : 1.0,
+          precision: precision || "turbo_int8",
+          workflowMode: workflowMode || "turbo",
+        });
         fn = a.krea2Generate;
       } else if (m.providerId === "mossimage") {
-        params = Object.assign({}, base, { steps: 25, cfg: 2.5, precision: "sft_int8", workflowMode: "sft" });
+        params = Object.assign({}, base, {
+          steps: Number(steps) > 0 ? Math.round(Number(steps)) : 25,
+          cfg: Number.isFinite(Number(cfg)) ? Number(cfg) : 2.5,
+          precision: precision || "sft_int8",
+          workflowMode: workflowMode || "sft",
+        });
         fn = a.mossimageGenerate;
       } else {
         return { ok: false, error: "不支持的本地生图引擎：" + m.providerId };
       }
 
+      if (!useCloudReal && typeof fn !== "function") {
+        return { ok: false, error: `本地生图插件 ${m.providerId} 未就绪` };
+      }
       prog(useCloudReal ? "正在连接云端算力生图…" : `正在调用 ${m.label}…`, 20);
       const r = useCloudReal
         ? await window.MTNodeCompute.runNodeWithCloud(m.cloudModelId, { id: nodeId, kind: m.providerId + "_gen" }, params, (ev) => {
@@ -454,30 +583,39 @@
           })
         : await fn(params);
       if (!r || !r.ok) return { ok: false, error: (r && (r.message || r.error)) || "本地生图失败" };
-      const outPath = String(r.path || (Array.isArray(r.paths) && r.paths[0]) || "");
-      if (!outPath) return { ok: false, error: "生图返回缺少文件路径" };
-      return { ok: true, kind: "image", path: outPath, nodeId, model: m.label };
+      const outPathRaw = String(r.path || (Array.isArray(r.paths) && r.paths[0]) || "");
+      if (!outPathRaw) return { ok: false, error: "生图返回缺少文件路径" };
+      const outPath = await localizeOut(outPathRaw);
+      return { ok: true, kind: "image", path: outPath, nodeId, model: m.label, seed: usedSeed, size: `${targetW}x${targetH}` };
     }
 
-    // 云端 OpenAI 兼容图像 API（返回 base64，必须经 directorSaveBase64 落盘）
+    // 云端 / 中转 / MCP 图像 API（返回 base64 或本地 path，统一落盘到作品 media/images/）
     const provs = (typeof S !== "undefined" && S && S.config && S.config.providers) || [];
     const prov = provs.find((p) => p && p.id === m.providerId);
     if (!prov) return { ok: false, error: "找不到图像服务商：" + (m.providerId || "未选择") };
-    const sizeStr = `${dim.width}x${dim.height}`;
+    const sizeStr = size && String(size).trim() ? String(size).trim() : "auto";
     prog(`正在调用 ${m.label}…`, 30);
-    const r = await a.apiCall({
+    const reqSpec = {
       provider: prov,
       kind: "image",
       model: m.model,
       prompt: String(prompt || ""),
+      negativePrompt: String(negative || ""),
       texts: [],
-      images: Array.isArray(refs) ? refs.filter(Boolean).slice(0, 4) : [],
-      refImage: (Array.isArray(refs) && refs[0]) || "",
+      images: refArr.slice(0, 4),
+      refImage: refArr[0] || "",
       size: sizeStr,
       nodeId,
-    });
+    };
+    if (imgQuality) reqSpec.imgQuality = String(imgQuality).trim().toLowerCase();
+    if (imgBackground) reqSpec.imgBackground = String(imgBackground).trim().toLowerCase();
+    const r = await a.apiCall(reqSpec);
+    if (r && r.relayAuth && typeof mtRelayAuthNotice === "function") mtRelayAuthNotice();
     if (!r || !r.ok) return { ok: false, error: (r && r.error) || "云端生图失败" };
-    if (r.path) return { ok: true, kind: "image", path: r.path, nodeId, model: m.label };
+    if (r.path) {
+      const savedPath = await localizeOut(r.path);
+      return { ok: true, kind: "image", path: savedPath, nodeId, model: m.label, seed: usedSeed, size: sizeStr };
+    }
     if (!r.base64) return { ok: false, error: "云端生图未返回图像数据（无 base64/path）" };
     if (!a.directorSaveBase64) return { ok: false, error: "缺少 directorSaveBase64 落盘通道" };
     const saved = await a.directorSaveBase64({
@@ -485,10 +623,10 @@
       base64: r.base64,
       ext: r.ext || "png",
       category: "images",
-      prefix: prefix || "shot",
+      prefix: prefix || "ai_img",
     });
     if (!saved || !saved.ok) return { ok: false, error: "图像落盘失败：" + ((saved && saved.error) || "") };
-    return { ok: true, kind: "image", path: saved.path, nodeId, model: m.label };
+    return { ok: true, kind: "image", path: saved.path, nodeId, model: m.label, seed: usedSeed, size: sizeStr };
   }
 
   /* ── 真实视频生成（本地 H3 + 云算力 + 云端视频 API）──────────────────────── */
@@ -2206,6 +2344,7 @@
     findDefaultTextProvider,
     listVideoProvidersAndModels,
     listImageProvidersAndModels,
+    listAllImageEngines,
     listAudioProviders,
     listVoiceOptions,
     cloneVoiceViaCli,

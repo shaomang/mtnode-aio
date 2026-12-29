@@ -72,7 +72,7 @@
   name: '@deepseek-ai/dsh-sandbox-local'
   config:
     # win32 console-flash workaround: noop runner (see gateway.mjs applySandboxWorkaround)
-    runnerCommand: ["C:\\nvm4w\\nodejs\\node.exe", "E:\\dev\\tools\\pipeline-console\\dsh\\gateway\\noop-runner.cjs"]
+    runnerCommand: ["C:\\Users\\shaom\\AppData\\Roaming\\pipeline-console\\pipeline-console\\node-runtime\\node.exe", "E:\\dev\\tools\\pipeline-console\\dsh\\gateway\\noop-runner.cjs"]
     runnerFailureSignatures: ['noop-runner:']
 - id: sandbox-policy
   config:
@@ -785,3 +785,18 @@
 
 
 # ── user plugins (managed from MTNode settings) ──
+
+- id: user-mcp-mvjspa4i
+  name: '@deepseek-ai/dsh-mcp-client'
+  config:
+    serverName: 'mtnode-self'
+    transport: 'streamable-http'
+    url: 'http://127.0.0.1:54320/mcp?token=84586d0a3f94db0ccef86f2a8b34d4f34c2559aca6caaa5a'
+
+- id: user-mcp-mvk3qccq
+  name: '@deepseek-ai/dsh-mcp-client'
+  config:
+    serverName: 'blender'
+    transport: 'stdio'
+    command: 'E:\mtnode-isolated\newmachine-cancel\data\pipeline-console\blender\.uv\uvx.exe'
+    args: ['mcp-for-blender', '--host', '127.0.0.1', '--port', '9876']

@@ -6147,6 +6147,25 @@
             adoptChip,
           );
           if (tk.useCloud) r1.appendChild(el("span", "dr-chip or", "☁云"));
+          if (tk.path) {
+            const scTkB = el("button", "dr-btn xs", "↑");
+            scTkB.type = "button";
+            scTkB.style.cssText = "margin-left:auto;height:18px;padding:0 5px;font-size:10px;";
+            scTkB.title = "一键上传到展示区（携带关键提示词）";
+            scTkB.onclick = (ev) => {
+              ev.stopPropagation();
+              if (ST() && typeof ST().publishToShowcase === "function") {
+                ST().publishToShowcase({
+                  mediaType: tk.kind === "video" ? "video" : tk.kind === "audio" ? "audio" : "image",
+                  project: w,
+                  shot: sh,
+                  take: tk,
+                  filePath: tk.path,
+                }, notify);
+              }
+            };
+            r1.appendChild(scTkB);
+          }
 
           const stRow = el("div", "dr-row dr-between");
           stRow.style.marginTop = "4px";
@@ -6269,6 +6288,20 @@
                 },
               } : null,
               tk.path ? { sep: true } : null,
+              tk.path ? {
+                label: "↑ 上传到展示区…",
+                onClick: () => {
+                  if (ST() && typeof ST().publishToShowcase === "function") {
+                    ST().publishToShowcase({
+                      mediaType: tk.kind === "video" ? "video" : tk.kind === "audio" ? "audio" : "image",
+                      project: w,
+                      shot: sh,
+                      take: tk,
+                      filePath: tk.path,
+                    }, notify);
+                  }
+                },
+              } : null,
               tk.path ? { label: "在资源管理器中显示", onClick: () => ST().revealFileInExplorer(tk.path, notify) } : null,
               tk.path ? {
                 label: "复制文件路径",

@@ -778,6 +778,7 @@ if (typeof registerNodeSettingsForm === "function") {
           step: 1,
           fallback: 1,
           title: I18n.t("每次执行生成几张（每张各自一个种子）；开透明背景时是 2 倍张数"),
+          commit: { rerender: true },
         },
         (v) => {
           node.rolls = Math.max(1, Math.min(10, Math.round(v || 1)));

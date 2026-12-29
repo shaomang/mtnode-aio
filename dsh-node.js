@@ -410,6 +410,8 @@ const gatewayArchive = require('./dsh/gateway-archive.cjs')
 
 /** 数据目录下的解包根（与 node-runtime 并列） */
 const GATEWAY_RUNTIME_DIR = 'dsh-runtime'
+/** 解包目录内记录当前使用该目录的网关 PID（仅写入解包目录，绝不写入仓库/安装目录） */
+const GATEWAY_PID_FILE = '.gateway-pid'
 /** 进程内缓存：dataDir + resourcesDir → 解析结果（解包只做一次） */
 const gatewayRootCache = new Map()
 
@@ -419,14 +421,46 @@ function readJsonFile(p) {
   try { return JSON.parse(fs.readFileSync(p, 'utf8')) } catch { return null }
 }
 
-/** 解包目录可用吗：标记文件的 buildId 与随包索引一致，且 gateway.mjs 真在 */
+/** 判定 PID 是否仍存活（EPERM = 进程存在但无权限发信号，仍视为存活） */
+function isPidAlive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (e) {
+    return !!(e && e.code === 'EPERM')
+  }
+}
+
+/** 判定某解包目录是否正被另一存活网关进程使用 */
+function isGatewayDirInUse(dir) {
+  const info = readJsonFile(path.join(dir, GATEWAY_PID_FILE))
+  if (!info || !Number.isInteger(info.pid) || info.pid <= 0 || info.pid === process.pid) return false
+  return isPidAlive(info.pid)
+}
+
+/** 解包目录可用吗：标记文件的 buildId 与随包索引一致，且关键运行时文件真在 */
 function unpackedOk(dir, buildId) {
   const marker = readJsonFile(path.join(dir, gatewayArchive.MARKER_NAME))
   if (!marker || String(marker.buildId || '') !== String(buildId)) return false
-  return fs.existsSync(path.join(dir, 'gateway.mjs'))
+  if (!fs.existsSync(path.join(dir, 'gateway.mjs'))) return false
+  const hasNodeModules = fs.existsSync(path.join(dir, 'node_modules'))
+  const looksFullTree = hasNodeModules || (Number(marker.files) || 0) >= 50
+  if (looksFullTree) {
+    const required = [
+      'cordis.yml',
+      'noop-runner.cjs',
+      path.join('node_modules', '@deepseek-ai', 'dsh', 'lib', 'bin.js'),
+      path.join('node_modules', '@deepseek-ai', 'dsh-sdk-client', 'package.json'),
+    ]
+    for (const rel of required) {
+      if (!fs.existsSync(path.join(dir, rel))) return false
+    }
+  }
+  return true
 }
 
-/** 删掉除当前 buildId 以外的旧解包目录（升级后不留几十份 500MB 的树） */
+/** 删掉除当前 buildId 以外的旧解包目录（升级后不留几十份 500MB 的树；仍被存活网关占用的跳过） */
 function pruneOldRuntimes(root, current, log) {
   let entries = []
   try { entries = fs.readdirSync(root, { withFileTypes: true }) } catch { return }
@@ -434,6 +468,10 @@ function pruneOldRuntimes(root, current, log) {
     if (!e.isDirectory() || !e.name.startsWith('gateway-')) continue
     const full = path.join(root, e.name)
     if (full === current) continue
+    if (isGatewayDirInUse(full)) {
+      log('dsh gateway 旧解包目录仍在使用中，跳过清理：' + full)
+      continue
+    }
     try {
       fs.rmSync(full, { recursive: true, force: true })
     } catch (err) {
@@ -620,6 +658,52 @@ function ensureGatewayRoot(opts) {
   }
 }
 
+/** 清除网关目录解析缓存（修复重解前使用） */
+function resetGatewayRootCache() {
+  gatewayRootCache.clear()
+}
+
+/**
+ * 强制从随包归档重新解包修复网关目录（仅打包态且归档索引有效时生效）。
+ * 失败或非打包态回落 ensureGatewayRoot(opts)。
+ * @param {{dataDir?:string, log?:(m:string)=>void, packaged?:boolean,
+ *          resourcesDir?:string, repoDir?:string}} opts
+ */
+function repairGatewayRoot(opts) {
+  const o = opts || {}
+  const log = typeof o.log === 'function' ? o.log : () => {}
+  const packaged = o.packaged === undefined ? !!o.resourcesDir : !!o.packaged
+  resetGatewayRootCache()
+  if (!packaged) return ensureGatewayRoot(o)
+  const dshDir = String(o.resourcesDir
+    || (process.resourcesPath ? path.join(process.resourcesPath, 'dsh') : ''))
+  const dataDir = String(o.dataDir || '')
+  const info = dshDir ? gatewayArchive.readSidecar(dshDir) : null
+  if (!info || !dataDir) return ensureGatewayRoot(o)
+  const root = path.join(dataDir, GATEWAY_RUNTIME_DIR)
+  const finalDir = path.join(root, 'gateway-' + info.buildId)
+  const key = dshDir + '|' + dataDir
+  try {
+    const done = unpackGatewayArchive(info, root, info.buildId, log)
+    const r = {
+      ok: true,
+      dir: finalDir,
+      source: 'archive',
+      reused: false,
+      repaired: true,
+      buildId: info.buildId,
+      files: done.files,
+      bytes: done.bytes,
+      ms: done.ms,
+    }
+    gatewayRootCache.set(key, r)
+    return r
+  } catch (err) {
+    log('dsh gateway 归档强制重解失败：' + ((err && err.message) || String(err)))
+    return ensureGatewayRoot(o)
+  }
+}
+
 /* ── 报错翻译（截获 dsh 的原始报错，给出可执行的下一步） ────────────────── */
 
 const RUNTIME_REJECT = /unsupported Electron runtime fingerprint|node-addon-require-builtin unsupported|host preparation failed/i
@@ -663,5 +747,10 @@ module.exports = {
   versionAtLeast,
   /* 网关目录（打包态 = 随包归档解到数据目录，见本文件「网关目录」一节） */
   GATEWAY_RUNTIME_DIR,
+  GATEWAY_PID_FILE,
+  unpackedOk,
+  isGatewayDirInUse,
+  resetGatewayRootCache,
+  repairGatewayRoot,
   ensureGatewayRoot,
 }

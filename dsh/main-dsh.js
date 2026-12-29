@@ -19,12 +19,14 @@ const {
   getMtnodeAgentSkill,
 } = require('../mtnode-agent-skills-lib.js')
 const {
+  NODE_MIN_VERSION,
   resolveDshNode,
   resetDshNodeCache,
   managedNodeStatus,
   installManagedNode,
   translateRuntimeReject,
   ensureGatewayRoot,
+  repairGatewayRoot,
 } = require('../dsh-node.js')
 /* 国内镜像源单一真源（npm registry 等）：见仓库根 cn-mirrors.js */
 const mirrors = require('../cn-mirrors.js')
@@ -144,6 +146,8 @@ function createDshAdapter(opts) {
   let closed = false
   const pending = new Map()
   const activeRuns = new Set()
+  const activeRunMeta = new Map()
+  const replayingRuns = new Set()
   /* 本适配器见过「已要求暂停」的那一轮：reqId -> {at, cancelTag}。
      pause 是同步往返：宿主这一跳 30s 超时、或网关那 10s 没回音时，暂停很可能已经落地
      （运行时收到 pause 就在同一拍 abort 收尾，那一轮随之从网关在途表消失）。
@@ -203,6 +207,90 @@ function createDshAdapter(opts) {
         nodeRuntime.error = (e && e.message) || String(e)
         log('dsh node: 托管 Node 安装异常：' + nodeRuntime.error)
       })
+  }
+
+  const RUNTIME_REJECT_ERR_RE = /unsupported Electron runtime fingerprint|node-addon-require-builtin unsupported|host preparation failed/i
+  const RUNTIME_MODULE_CRASH_RE = /node:internal\/modules\/cjs\/loader|Cannot find module|MODULE_NOT_FOUND|ERR_MODULE_NOT_FOUND|Cannot find package/i
+
+  function isGatewayModuleCrashEvent(ev) {
+    if (!ev || ev.type !== 'error' || !ev.data) return false
+    const msg = String(ev.data.message || '')
+    if (RUNTIME_REJECT_ERR_RE.test(msg)) return false
+    if (ev.data.runtimeRepairable === 'module_not_found') return true
+    return /dsh profile "sdk"|JSON-RPC input closed/i.test(msg) && RUNTIME_MODULE_CRASH_RE.test(msg)
+  }
+
+  async function selfHealAndReplayRun(reqId, meta, origErrMsg) {
+    const packaged = opts.packaged !== undefined ? !!opts.packaged : app.isPackaged
+    log('[dsh-self-heal] 检测到运行时模块加载异常，尝试修复网关并重试当前动作 reqId=' + reqId)
+    let rep = null
+    try {
+      rep = repairGatewayRoot({
+        dataDir,
+        log,
+        packaged,
+        resourcesDir: opts.resourcesDir,
+      })
+    } catch (err) {
+      rep = { ok: false, error: (err && err.message) || String(err) }
+    }
+    if (!rep || !rep.ok) {
+      log('[dsh-self-heal] 网关修复失败 reqId=' + reqId + '：' + ((rep && rep.error) || 'unknown'))
+      replayingRuns.delete(reqId)
+      activeRunMeta.delete(reqId)
+      activeRuns.delete(reqId)
+      onEvent({ reqId, type: 'error', data: { message: origErrMsg } })
+      onEvent({ reqId, type: 'done', data: { finalResponse: '' } })
+      return
+    }
+    /* 回收旧网关进程（它仍绑定在旧解包目录/旧模块缓存上），然后用修复后的目录冷起并仅重发这一轮 */
+    const oldChild = child
+    booting = null
+    if (oldChild && !oldChild.killed && oldChild.exitCode === null) {
+      await new Promise((resolve) => {
+        let done = false
+        const finish = () => {
+          if (done) return
+          done = true
+          clearTimeout(timer)
+          resolve()
+        }
+        const timer = setTimeout(() => {
+          try { oldChild.kill() } catch {}
+          finish()
+        }, 1500)
+        oldChild.once('exit', finish)
+        try {
+          if (!out({ id: nextId++, method: 'shutdown' })) {
+            try { oldChild.kill() } catch {}
+            finish()
+          }
+        } catch {
+          try { oldChild.kill() } catch {}
+          finish()
+        }
+      })
+    }
+    const replayParams = Object.assign({}, meta.params)
+    if (meta.hadOutput && meta.sessionId) {
+      replayParams.resumeSession = meta.sessionId
+      replayParams.systemPrompt = ''
+      replayParams.input = '【系统恢复】上一动作执行期间运行时异常中断，已自动修复并重连。请在当前上下文基础上，仅继续完成刚才中断的这一个动作，不要重复已完成的部分或从头开始。'
+    }
+    meta.suppressing = false
+    try {
+      await request('run', replayParams, 30000)
+      replayingRuns.delete(reqId)
+      log('[dsh-self-heal] 已完成修复并重发当前动作 reqId=' + reqId)
+    } catch (err) {
+      replayingRuns.delete(reqId)
+      activeRunMeta.delete(reqId)
+      activeRuns.delete(reqId)
+      const why = (err && err.message) || String(err)
+      log('[dsh-self-heal] 重发当前动作失败 reqId=' + reqId + '：' + why)
+      onEvent({ reqId, type: 'error', data: { message: origErrMsg } })
+      onEvent({ reqId, type: 'done', data: { finalResponse: '' } })
+    }
   }
 
   /* 网关透传的运行时启动失败：命中原生插件拒绝 Electron 指纹时，换成用户能懂、能修的说明 */
@@ -343,12 +431,42 @@ function createDshAdapter(opts) {
       let msg
       try { msg = JSON.parse(trimmed) } catch { return }
       if (msg.event) {
+        const ev = msg.event
+        const rid = ev.reqId
+        if (ev.type === 'error' && ev.data && ev.data.message) {
+          log('dsh run error [' + (rid || '-') + ']: ' + String(ev.data.message).slice(0, 1200))
+        }
+        const meta = rid ? activeRunMeta.get(rid) : null
+        if (meta && meta.suppressing) {
+          if (ev.type === 'done') return
+          return
+        }
+        if (meta && ev.type === 'session' && ev.data && ev.data.sessionId) {
+          meta.sessionId = String(ev.data.sessionId)
+        }
+        if (meta && (ev.type === 'text' || ev.type === 'reasoning' || ev.type === 'tool-start' || ev.type === 'tool-result')) {
+          meta.hadOutput = true
+        }
+        if (meta && !meta.repaired && isGatewayModuleCrashEvent(ev)) {
+          const isPackaged = opts.packaged !== undefined ? !!opts.packaged : app.isPackaged
+          let gwMissing = false
+          try { gwMissing = !fs.existsSync(gatewayPath(dataDir, log)) } catch { gwMissing = true }
+          if (activeRuns.size <= 1 && (isPackaged || gwMissing)) {
+            meta.repaired = true
+            meta.suppressing = true
+            replayingRuns.add(rid)
+            void selfHealAndReplayRun(rid, meta, String(ev.data.message || ''))
+            return
+          }
+        }
         translateEvent(msg.event)
-        if (msg.event && msg.event.type === 'done' && msg.event.reqId) {
+        if (ev && ev.type === 'done' && rid) {
           activeRuns.delete(msg.event.reqId)
           pausedReqIds.delete(msg.event.reqId)
+          activeRunMeta.delete(rid)
+          replayingRuns.delete(rid)
         }
-        onEvent(msg.event)
+        onEvent(ev)
         return
       }
       if (msg.id !== undefined && pending.has(msg.id)) {
@@ -372,9 +490,11 @@ function createDshAdapter(opts) {
       log('dsh gateway exit code=' + code)
       if (errTail && code !== 0) errLog('dsh gateway exited ' + code + ': ' + errTail.slice(-1500))
       failPending('dsh 网关已退出(code=' + code + ')')
-      /* 网关消失：给所有在途 run 合成 error+done，避免渲染层永久等待 */
+      /* 网关消失：给所有在途 run 合成 error+done，避免渲染层永久等待（自愈重发中的轮次除外） */
       for (const reqId of Array.from(activeRuns)) {
+        if (replayingRuns.has(reqId)) continue
         activeRuns.delete(reqId)
+        activeRunMeta.delete(reqId)
         onEvent({ reqId, type: 'error', data: { message: '智能引擎已断开(code=' + code + ')，请重试' } })
         onEvent({ reqId, type: 'done', data: { finalResponse: '' } })
       }
@@ -401,7 +521,7 @@ function createDshAdapter(opts) {
     booting = booting || Promise.resolve().then(() => startGateway())
     return booting.then(() => {
       if (!child) {
-        return Promise.reject(new Error('dsh 网关未运行（本机需要 Node ≥' + dshNode.NODE_MIN_VERSION + '，正在自动准备），稍后重试'))
+        return Promise.reject(new Error('dsh 网关未运行（本机需要 Node ≥' + NODE_MIN_VERSION + '，正在自动准备），稍后重试'))
       }
       const id = nextId++
       return new Promise((resolve, reject) => {
@@ -521,7 +641,16 @@ function createDshAdapter(opts) {
       if (!params || !params.reqId) return Promise.reject(new Error('run 需要 reqId'))
       const withHome = Object.assign({}, params, { dshHome })
       return request('run', withHome, 30000).then((res) => {
-        if (res && res.accepted) activeRuns.add(params.reqId)
+        if (res && res.accepted) {
+          activeRuns.add(params.reqId)
+          activeRunMeta.set(params.reqId, {
+            params: withHome,
+            repaired: false,
+            hadOutput: false,
+            sessionId: '',
+            suppressing: false,
+          })
+        }
         return res
       })
     },

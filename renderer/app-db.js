@@ -2987,7 +2987,18 @@ function dshRunTask(input, opts) {
       }
       tries++;
       const delayMs = dshRetryDelayMs(tries); /* 首错 30s，第 2 次起 60s */
-      const brief = msg.length > 120 ? msg.slice(0, 120) + "…" : msg;
+      const _briefSrc = (() => {
+        const _s = String(msg || "");
+        if (/stderr tail:/i.test(_s)) {
+          const _m = _s.match(/(?:^|\r?\n)\s*((?:Syntax|Type|Reference|Range)?Error:\s*[^\r\n]+)/);
+          if (_m && _m[1]) {
+            const _head = _s.match(/^([^:\r\n]+:\s*)/);
+            return (_head ? _head[1] : "") + _m[1].trim();
+          }
+        }
+        return _s;
+      })();
+      const brief = _briefSrc.length > 120 ? _briefSrc.slice(0, 120) + "…" : _briefSrc;
       /* 优先续跑的判据：本轮登记过会话且配置指纹没变（dshResumableSession， */
       const sess = dshResumableSession(runKey);
       const next = sess ? { sid: sess.sid, err: msg } : null;

@@ -405,7 +405,7 @@ if (typeof registerNodeSettingsForm === "function") {
         ctx,
         I18n.t("抽卡次数"),
         node.attempts || 1,
-        { min: 1, max: 10, step: 1, fallback: 1 },
+        { min: 1, max: 10, step: 1, fallback: 1, commit: { rerender: true } },
         (v) => {
           node.attempts = Math.max(1, Math.min(10, Math.round(Number(v) || 1)));
         },

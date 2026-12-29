@@ -1561,20 +1561,91 @@
     return out;
   }
 
+  function pruneEmptyStandardSpecs(list) {
+    const norm = normalizeSpecList(list);
+    const hasFilled = norm.some((x) => String(x.value || "").trim() !== "");
+    if (!hasFilled) return norm;
+    return norm.filter((x) => !x.standard || String(x.value || "").trim() !== "");
+  }
+
+  function specObjectToList(obj) {
+    if (!obj || typeof obj !== "object" || Array.isArray(obj)) return [];
+    const out = [];
+    for (const [k, v] of Object.entries(obj)) {
+      const key = String(k || "").trim();
+      const val = v == null ? "" : String(v).trim();
+      if (!key || !val) continue;
+      out.push({
+        id: "sp_" + key.replace(/[^a-zA-Z0-9_-]/g, "_"),
+        key,
+        label: key,
+        value: val,
+        standard: false,
+      });
+    }
+    return out;
+  }
+
+  function parseSpecFromLegacyText(legacyText, kind, audioRole) {
+    const legacy = String(legacyText || "").trim();
+    if (!legacy) return [];
+    const k = String(kind || "");
+    const tpl = k === "audio"
+      ? (AUDIO_SPEC_TEMPLATES[String(audioRole || "voice")] || AUDIO_SPEC_TEMPLATES.voice)
+      : (ASSET_SPEC_TEMPLATES[k] || ASSET_SPEC_TEMPLATES.default);
+    const byLabel = new Map(tpl.map((f) => [f.label, f]));
+    const parts = legacy.split(/[；;\n]+/).map((s) => s.trim()).filter(Boolean);
+    const kvHits = [];
+    for (const seg of parts) {
+      const m = seg.match(/^([^：:]{1,16})[：:]\s*(.+)$/);
+      if (m) {
+        const lbl = m[1].trim();
+        const val = m[2].trim();
+        if (lbl && val) {
+          const hit = byLabel.get(lbl);
+          kvHits.push({
+            id: hit ? ("sp_" + hit.key) : ("sp_" + lbl.replace(/[^a-zA-Z0-9_-]/g, "_") + "_" + kvHits.length),
+            key: hit ? hit.key : lbl,
+            label: lbl,
+            value: val,
+            standard: false,
+          });
+        }
+      }
+    }
+    if (kvHits.length >= 2) return kvHits;
+    const primary = tpl.find((f) => f.key === "appearance" || f.key === "layout" || f.key === "form" || f.key === "art_style" || f.key === "timbre" || f.key === "genre" || f.key === "source_material" || f.key === "content" || f.key === "subject") || tpl[0];
+    if (!primary) return [{ id: "sp_appearance", key: "appearance", label: "特征描述", value: legacy, standard: false }];
+    return [{
+      id: "sp_" + primary.key,
+      key: primary.key,
+      label: primary.label,
+      value: legacy,
+      standard: true,
+    }];
+  }
+
   function createDefaultSpecForAsset(kind, existingSpec, legacyText, audioRole) {
     if (Array.isArray(existingSpec)) {
-      return normalizeSpecList(existingSpec);
+      return pruneEmptyStandardSpecs(existingSpec);
+    }
+    if (existingSpec && typeof existingSpec === "object") {
+      const converted = specObjectToList(existingSpec);
+      if (converted.length) return converted;
+    }
+    const legacy = String(legacyText || "").trim();
+    if (legacy) {
+      return parseSpecFromLegacyText(legacy, kind, audioRole);
     }
     const k = String(kind || "");
     const tpl = k === "audio"
       ? (AUDIO_SPEC_TEMPLATES[String(audioRole || "voice")] || AUDIO_SPEC_TEMPLATES.voice)
       : (ASSET_SPEC_TEMPLATES[k] || ASSET_SPEC_TEMPLATES.default);
-    const legacy = String(legacyText || "").trim();
-    return tpl.map((f, idx) => ({
+    return tpl.map((f) => ({
       id: "sp_" + f.key,
       key: f.key,
       label: f.label,
-      value: legacy && (f.key === "appearance" || f.key === "layout" || f.key === "form" || f.key === "art_style" || f.key === "timbre" || f.key === "genre" || f.key === "source_material" || f.key === "content" || (f.key === "subject" && idx === 0)) ? legacy : "",
+      value: "",
       standard: true,
     }));
   }
@@ -1946,7 +2017,7 @@
           o.voiceBinding || {},
         )
       : Object.assign({ engine: "breeze", presetId: "", refAudio: "" }, o.voiceBinding || {});
-    const spec = createDefaultSpecForAsset(kind, Array.isArray(o.spec) ? o.spec : null, legacyDesc, audioProfile ? audioProfile.role : "");
+    const spec = createDefaultSpecForAsset(kind, o.spec != null ? o.spec : null, legacyDesc, audioProfile ? audioProfile.role : "");
     const derivedDesc = legacyDesc || specToPlainText(spec);
     const promptTargets = normalizePromptTargets(o.promptTargets);
     const asset = {
@@ -1968,6 +2039,7 @@
         : null,
       placeholder: o.placeholder === true ? true : undefined,
       refGallery: Array.isArray(o.refGallery) ? clone(o.refGallery) : [],
+      imageCandidates: Array.isArray(o.imageCandidates) ? clone(o.imageCandidates) : [],
       variants: Array.isArray(o.variants) ? clone(o.variants) : [],
       audioProfile,
       videoRole: kind === "video" ? String(o.videoRole || "ref_clip") : undefined,
@@ -8963,6 +9035,8 @@
     moveGridCard,
     ensureDashboardGridLayout,
     normalizeSpecList,
+    pruneEmptyStandardSpecs,
+    specObjectToList,
     createDefaultSpecForAsset,
     createDefaultSpecForShot,
     specToPlainText,
