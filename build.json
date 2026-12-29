@@ -244,6 +244,8 @@
     "!dsh/README.md",
     "guides/**",
     "!guides/manual/_write.mjs",
+    /* 应用内「更新日志」弹窗读取 changelog/v*.md（单一真源）：漏进白名单 = 打包后读不到更新记录。 */
+    "changelog/**",
     /* 安装类技能随包：整目录同步到 DSH_HOME/skills，模型按名 skill 加载（见 dsh/main-dsh.js
        的 INSTALL_SKILL_SOURCES）。下一行是唯一的例外。 */
     "skills/**",

@@ -17454,6 +17454,20 @@
     "自定义路径": "Custom path",
     "系统 PATH": "System PATH",
     " · 自定义路径无效已回退": " · Invalid custom path (fell back)",
+    "更新日志": "Changelog",
+    "查看各版本更新内容": "View release notes for each version",
+    "搜索版本号或更新内容…": "Search version or changes…",
+    "改进": "Improved",
+    "正在加载更新日志…": "Loading changelog…",
+    "没有找到匹配的更新记录": "No matching changelog entries",
+    "匹配 ": "Matched ",
+    "共收录 ": "Total ",
+    "加载更新日志失败": "Failed to load changelog",
+    "暂无更新日志": "No changelog entries yet",
+    "经典 深色": "Classic Dark",
+    "经典 亮色": "Classic Light",
+    "暗色": "Dark",
+    "悬停预览 · 点击立即切换": "Hover to preview · Click to apply",
   });
 
   function listJoin(arr) {

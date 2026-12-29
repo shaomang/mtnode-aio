@@ -258,6 +258,7 @@ contextBridge.exposeInMainWorld('api', {
   docsSearch: (query, locale, scope) => ipcRenderer.invoke('docs:search', { query, locale, scope }),
   docsBundle: (locale) => ipcRenderer.invoke('docs:bundle', { locale }),
   docsContext: (query, pageId, locale) => ipcRenderer.invoke('docs:context', { query, pageId, locale }),
+  docsChangelog: () => ipcRenderer.invoke('docs:changelog'),
   fileWriteText: (p, c) => ipcRenderer.invoke('file:writeText', { path: p, content: c }),
   fileWriteBytes: (p, data) => ipcRenderer.invoke('file:writeBytes', { path: p, data }),
   captureRect: (rect) => ipcRenderer.invoke('view:captureRect', rect),

@@ -12428,6 +12428,7 @@ function openOverlay(title, opts) {
     box.classList.remove("tpl-store");
     box.classList.remove("g-ref-wide");
     box.classList.remove("author-box");
+    box.classList.remove("changelog-box");
     /* 每个弹窗都从样式表默认尺寸重新开始：作者小窗等曾用内联 cssText 改过这个
        共享的 .overlay-box，残留的 width/max-height 会被下一个窗（如设置）继承，
        变得又窄又高、超出视口后底部的关闭按钮够不着（见 openAuthorPopup） */
@@ -12443,7 +12444,7 @@ function openOverlay(title, opts) {
   /* 内联居中同理：作者窗曾写死 alignItems，清掉让后续弹窗走样式表 */
   $("#overlay").style.alignItems = "";
   const ovBody = $("#ovBody");
-  if (ovBody) ovBody.classList.remove("tpl-store-body", "g-ref-ov");
+  if (ovBody) ovBody.classList.remove("tpl-store-body", "g-ref-ov", "changelog-ov-body");
   $("#ovTitle").textContent = title;
   /* 标题栏偶发的「附加控件」（如 Breeze 角色窗标题处那颗组名下拉）随上一只弹窗一起作废：
      标题栏是共享宿主，不清就会被下一只窗继承。 */
@@ -12468,13 +12469,14 @@ function closeOverlay() {
     box.classList.remove("tpl-store");
     box.classList.remove("g-ref-wide");
     box.classList.remove("author-box");
+    box.classList.remove("changelog-box");
     box.style.cssText = "";
     if (box.dataset.ixConfirmId) delete box.dataset.ixConfirmId;
   }
   $("#overlay").style.alignItems = "";
   $("#overlay").style.pointerEvents = "";
   const body = $("#ovBody");
-  if (body) body.classList.remove("tpl-store-body", "g-ref-ov");
+  if (body) body.classList.remove("tpl-store-body", "g-ref-ov", "changelog-ov-body");
   document.querySelectorAll("#overlay > .plugin-pop").forEach((el) => el.remove());
   /* 标题栏的附加控件（Breeze 角色窗那颗组名下拉）关窗即撤，免得残留到别的窗 */
   document.querySelectorAll("#overlay .overlay-head .ov-title-extra").forEach((el) => el.remove());

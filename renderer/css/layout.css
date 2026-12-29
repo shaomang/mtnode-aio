@@ -725,6 +725,21 @@ button:disabled:active {
   color: var(--orange2)
 }
 
+.btn-theme-ico {
+  color: var(--cyan)
+}
+
+.btn-theme:hover,
+.btn-theme.on {
+  border-color: var(--cyan);
+  color: var(--ink)
+}
+
+.btn-theme:hover .btn-theme-ico,
+.btn-theme.on .btn-theme-ico {
+  color: var(--cyan2)
+}
+
 .topbar .btn-del-wf {
   color: var(--red)
 }
@@ -1853,6 +1868,10 @@ button:disabled:active {
   color: var(--muted);
   user-select: none;
   font-family: var(--mono)
+}
+
+.author-cl-btn {
+  min-width: 112px;
 }
 
 .author-link {

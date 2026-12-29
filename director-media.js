@@ -722,18 +722,24 @@ async function renderMultiTrackTimeline({ dataDir, outputPath, timeline, resolut
       const speed = Math.max(0.1, Math.min(16, Number(c.speed) || 1));
       const srcIn = Math.max(0, Number(c.sourceInSec) || 0);
       const srcSpan = dur * speed;
+      const fIn = Math.max(0, Math.min(dur, Number(c.fadeInSec) || 0));
+      const fOut = Math.max(0, Math.min(Math.max(0, dur - fIn), Number(c.fadeOutSec) || 0));
+      const fadeParts = [];
+      if (fIn > 0.01) fadeParts.push(`fade=t=in:st=0:d=${fIn.toFixed(3)}`);
+      if (fOut > 0.01) fadeParts.push(`fade=t=out:st=${Math.max(0, dur - fOut).toFixed(3)}:d=${fOut.toFixed(3)}`);
+      const fadeSuffix = fadeParts.length ? `,${fadeParts.join(",")}` : "";
       let args;
       if (src && exists(src) && !isImagePath(src)) {
         const ptsFilter = Math.abs(speed - 1) > 0.01 ? `setpts=PTS/${speed.toFixed(3)},` : "";
         args = [
           "-y", "-ss", srcIn.toFixed(3), "-i", src, "-t", srcSpan.toFixed(3),
-          "-vf", `${ptsFilter}scale=${W}:${H}:force_original_aspect_ratio=increase,crop=${W}:${H},fps=${fps},format=yuv420p`,
+          "-vf", `${ptsFilter}scale=${W}:${H}:force_original_aspect_ratio=increase,crop=${W}:${H},fps=${fps}${fadeSuffix},format=yuv420p`,
           "-t", dur.toFixed(3), "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "22", seg,
         ];
       } else if (src && exists(src) && isImagePath(src)) {
         args = [
           "-y", "-loop", "1", "-i", src, "-t", dur.toFixed(3),
-          "-vf", `scale=${W}:${H}:force_original_aspect_ratio=increase,crop=${W}:${H},fps=${fps},format=yuv420p`,
+          "-vf", `scale=${W}:${H}:force_original_aspect_ratio=increase,crop=${W}:${H},fps=${fps}${fadeSuffix},format=yuv420p`,
           "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "22", seg,
         ];
       } else {
@@ -777,6 +783,9 @@ async function renderMultiTrackTimeline({ dataDir, outputPath, timeline, resolut
         sourceInSec: Math.max(0, Number(c.sourceInSec) || 0),
         sourceOutSec: Math.max(0.1, Number(c.sourceOutSec) || ((Number(c.sourceInSec) || 0) + (Number(c.durationSec) || 1) * (Number(c.speed) || 1))),
         speed: Number(c.speed) || 1,
+        durationSec: Math.max(0.1, Number(c.durationSec) || 1),
+        fadeInSec: Math.max(0, Number(c.fadeInSec) || 0),
+        fadeOutSec: Math.max(0, Number(c.fadeOutSec) || 0),
         clipVol: clVol,
         trackVol: trVol,
         volumeKeyframes: Array.isArray(c.volumeKeyframes) ? c.volumeKeyframes : [],
@@ -803,11 +812,15 @@ async function renderMultiTrackTimeline({ dataDir, outputPath, timeline, resolut
         const delayMs = Math.max(0, Math.round(a.startSec * 1000));
         const atempo = buildAtempoChain(a.speed);
         const lbl = `a${idx}`;
+        const aFadeIn = Math.max(0, Math.min(a.durationSec, Number(a.fadeInSec) || 0));
+        const aFadeOut = Math.max(0, Math.min(Math.max(0, a.durationSec - aFadeIn), Number(a.fadeOutSec) || 0));
         const chain = [
           `atrim=start=${a.sourceInSec.toFixed(3)}:end=${a.sourceOutSec.toFixed(3)}`,
           "asetpts=PTS-STARTPTS",
           atempo,
           buildVolumeFilterExpr(a.clipVol, a.trackVol, a.volumeKeyframes),
+          aFadeIn > 0.01 ? `afade=t=in:st=0:d=${aFadeIn.toFixed(3)}` : "",
+          aFadeOut > 0.01 ? `afade=t=out:st=${Math.max(0, a.durationSec - aFadeOut).toFixed(3)}:d=${aFadeOut.toFixed(3)}` : "",
           `adelay=${delayMs}|${delayMs}`,
           "aresample=48000",
         ].filter(Boolean).join(",");

@@ -3925,15 +3925,287 @@
     });
     iSc.appendChild(roleSeg);
 
-    // 主音频播放器
+    // 主音频播放器（三频彩色交互波形 + 节拍器试听 + AB 循环 + 段落/标针/歌词点击跳转）
     const primaryAudioPath = C().assetThumbPathOf(ast) || ast.mediaPath || "";
     if (primaryAudioPath && /\.(mp3|wav|ogg|flac|aac|m4a)$/i.test(primaryAudioPath)) {
+      if (typeof window.__drStudioAudioCleanup === "function") {
+        try { window.__drStudioAudioCleanup(); } catch (_) {}
+        window.__drStudioAudioCleanup = null;
+      }
       const playerCard = el("div", "dr-audio-player-card");
       const audioEl = document.createElement("audio");
       audioEl.controls = true;
       audioEl.preload = "metadata";
       audioEl.className = "dr-audio-player";
       audioEl.src = mediaUrlOf(primaryAudioPath);
+
+      const waveWrap = el("div", "dr-audio-wave-wrap");
+      const waveCanvas = document.createElement("canvas");
+      waveCanvas.className = "dr-audio-wave-canvas";
+      waveWrap.appendChild(waveCanvas);
+
+      const sectionsList = C().normalizeAudioSections ? C().normalizeAudioSections(ap.sections) : [];
+      const markersList = C().normalizeAudioMarkers ? C().normalizeAudioMarkers(ap.markers) : [];
+      const lyricsList = C().normalizeLyricsCues ? C().normalizeLyricsCues(ap.lyricsCues) : [];
+      const beatCfgLocal = (Number(ap.bpm) > 0 || (Array.isArray(ap.beatGrid) && ap.beatGrid.length >= 2))
+        ? {
+            bpm: Number(ap.bpm) || 0,
+            beatOffsetSec: Number(ap.beatOffsetSec) || 0,
+            timeSignature: ap.timeSignature || { num: 4, den: 4 },
+            beatGrid: Array.isArray(ap.beatGrid) ? ap.beatGrid : [],
+          }
+        : null;
+
+      let waveEnv = null;
+      let bandFocus = "all";
+      let showEnergyLine = true;
+      let loopA = null;
+      let loopB = null;
+      let abLoopOn = false;
+      let metroOn = false;
+      let metroCtx = null;
+      let lastMetroBeatKey = "";
+      let rafId = 0;
+
+      const drawWave = () => {
+        if (!waveCanvas.isConnected) return;
+        const dpr = Math.max(1, Math.min(3, window.devicePixelRatio || 1));
+        const cssW = Math.max(120, waveWrap.clientWidth || 300);
+        const cssH = 68;
+        const W = Math.round(cssW * dpr);
+        const H = Math.round(cssH * dpr);
+        if (waveCanvas.width !== W) waveCanvas.width = W;
+        if (waveCanvas.height !== H) waveCanvas.height = H;
+        const g = waveCanvas.getContext("2d");
+        if (!g) return;
+        g.setTransform(1, 0, 0, 1, 0, 0);
+        g.clearRect(0, 0, W, H);
+        const dur = Math.max(0.1, (waveEnv && waveEnv.duration) || Number(audioEl.duration) || Number(ap.durationSec) || 30);
+
+        // 段落顶带
+        const secBarH = sectionsList.length ? Math.round(10 * dpr) : 0;
+        if (sectionsList.length) {
+          sectionsList.forEach((s) => {
+            const x0 = Math.round((s.startSec / dur) * W);
+            const x1 = Math.round((s.endSec / dur) * W);
+            g.fillStyle = s.color || "#38bdf8";
+            g.globalAlpha = 0.55;
+            g.fillRect(x0, 0, Math.max(1, x1 - x0), secBarH);
+          });
+          g.globalAlpha = 1;
+        }
+
+        // AB 循环遮罩
+        if (loopA !== null && loopB !== null && loopB > loopA) {
+          const ax = Math.round((loopA / dur) * W);
+          const bx = Math.round((loopB / dur) * W);
+          g.fillStyle = "rgba(34, 211, 238, 0.16)";
+          g.fillRect(ax, secBarH, Math.max(1, bx - ax), H - secBarH);
+          g.fillStyle = "#22d3ee";
+          g.fillRect(ax, 0, Math.max(1, Math.round(dpr)), H);
+          g.fillRect(bx, 0, Math.max(1, Math.round(dpr)), H);
+        }
+
+        // 分层三频段纯色堆叠波形 + 平滑 RMS 能量线（复用 NLE 渲染器）
+        const waveTop = secBarH + Math.round(2 * dpr);
+        const waveH = Math.max(12, H - waveTop - Math.round(2 * dpr));
+        const baseY = waveTop + waveH;
+        if (waveEnv && waveEnv.peaks && waveEnv.count > 0) {
+          const hasRgb = !!(waveEnv.low && waveEnv.mid && waveEnv.high);
+          const peakYs = new Float32Array(W);
+          const rmsYs = new Float32Array(W);
+          const lowVals = new Float32Array(W);
+          const midVals = new Float32Array(W);
+          const highVals = new Float32Array(W);
+          const fluxVals = waveEnv.flux ? new Float32Array(W) : null;
+          for (let x = 0; x < W; x++) {
+            const i0 = Math.floor((x / W) * waveEnv.count);
+            const i1 = Math.min(waveEnv.count - 1, Math.max(i0, Math.floor(((x + 1) / W) * waveEnv.count)));
+            let pk = 0; let rm = 0; let lv = 0; let mv = 0; let hv = 0; let fl = 0; let n = 0;
+            for (let k = i0; k <= i1; k++) {
+              if (waveEnv.peaks[k] > pk) pk = waveEnv.peaks[k];
+              if (waveEnv.rms[k] > rm) rm = waveEnv.rms[k];
+              if (hasRgb) { lv += waveEnv.low[k]; mv += waveEnv.mid[k]; hv += waveEnv.high[k]; }
+              if (fluxVals && waveEnv.flux[k] > fl) fl = waveEnv.flux[k];
+              n++;
+            }
+            peakYs[x] = baseY - Math.round((pk / 255) * waveH);
+            rmsYs[x] = baseY - Math.round((rm / 255) * waveH);
+            if (hasRgb && n > 0) {
+              lowVals[x] = lv / (n * 255);
+              midVals[x] = mv / (n * 255);
+              highVals[x] = hv / (n * 255);
+            }
+            if (fluxVals) fluxVals[x] = fl / 255;
+          }
+          const nlePainter = window.MTDirectorNLE && window.MTDirectorNLE.paintThreeBandColumns;
+          if (hasRgb && typeof nlePainter === "function") {
+            nlePainter(g, {
+              W,
+              baseY,
+              usableH: waveH,
+              dpr,
+              peakYs,
+              rmsYs,
+              lowVals,
+              midVals,
+              highVals,
+              fluxVals,
+              bandFocus,
+              showEnergyLine,
+            });
+          } else {
+            g.fillStyle = "#34d399";
+            g.globalAlpha = 0.72;
+            for (let x = 0; x < W; x++) {
+              if (rmsYs[x] < baseY) g.fillRect(x, rmsYs[x], 1, baseY - rmsYs[x]);
+            }
+            g.globalAlpha = 1;
+          }
+        } else {
+          g.fillStyle = "rgba(148,163,184,0.28)";
+          g.fillRect(0, Math.round(waveTop + waveH / 2), W, Math.max(1, Math.round(dpr)));
+        }
+
+        // 瞬态标针
+        if (markersList.length) {
+          const kindColor = new Map((C().AUDIO_MARKER_KINDS || []).map((k) => [k.id, k.color]));
+          markersList.forEach((m) => {
+            const mx = Math.round((m.timeSec / dur) * W);
+            g.fillStyle = kindColor.get(m.kind) || "#f87171";
+            g.globalAlpha = 0.85;
+            g.fillRect(mx, 0, Math.max(1, Math.round(dpr)), H);
+          });
+          g.globalAlpha = 1;
+        }
+
+        // 播放头
+        const curT = Number(audioEl.currentTime) || 0;
+        const px = Math.round(Math.max(0, Math.min(1, curT / dur)) * W);
+        g.fillStyle = "#ffffff";
+        g.fillRect(px, 0, Math.max(1, Math.round(1.5 * dpr)), H);
+      };
+
+      const playClick = (isDownbeat) => {
+        try {
+          if (!metroCtx) {
+            const AC = window.AudioContext || window.webkitAudioContext;
+            if (!AC) return;
+            metroCtx = new AC();
+          }
+          if (metroCtx.state === "suspended") void metroCtx.resume();
+          const now = metroCtx.currentTime;
+          const osc = metroCtx.createOscillator();
+          const gain = metroCtx.createGain();
+          osc.type = "triangle";
+          osc.frequency.setValueAtTime(isDownbeat ? 1200 : 800, now);
+          gain.gain.setValueAtTime(isDownbeat ? 0.24 : 0.14, now);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + 0.045);
+          osc.connect(gain);
+          gain.connect(metroCtx.destination);
+          osc.start(now);
+          osc.stop(now + 0.05);
+        } catch (_) {}
+      };
+
+      const tcReadout = el("span", "dr-mu dr-mono", "0.000s");
+      const updateLoop = () => {
+        if (!waveCanvas.isConnected) return;
+        const cur = Number(audioEl.currentTime) || 0;
+        if (abLoopOn && loopA !== null && loopB !== null && loopB > loopA && cur >= loopB) {
+          audioEl.currentTime = loopA;
+        }
+        const bb = beatCfgLocal && C().formatBarBeat ? C().formatBarBeat(cur, beatCfgLocal) : "";
+        tcReadout.textContent = `${cur.toFixed(3)}s${bb ? " · " + bb : ""}`;
+        if (metroOn && !audioEl.paused && beatCfgLocal && C().computeBeatTimesInRange) {
+          const near = C().computeBeatTimesInRange(beatCfgLocal, Math.max(0, cur - 0.04), cur + 0.015, 1);
+          if (near.length) {
+            const b = near[near.length - 1];
+            const key = `${b.bar}:${b.beat}:${b.timeSec}`;
+            if (key !== lastMetroBeatKey && Math.abs(cur - b.timeSec) <= 0.045) {
+              lastMetroBeatKey = key;
+              playClick(!!b.isDownbeat);
+            }
+          }
+        }
+        drawWave();
+        if (!audioEl.paused) rafId = requestAnimationFrame(updateLoop);
+        else rafId = 0;
+      };
+
+      const seekTo = (t, autoPlay) => {
+        const clamped = Math.max(0, Number(t) || 0);
+        try { audioEl.currentTime = clamped; } catch (_) {}
+        lastMetroBeatKey = "";
+        drawWave();
+        const bb = beatCfgLocal && C().formatBarBeat ? C().formatBarBeat(clamped, beatCfgLocal) : "";
+        tcReadout.textContent = `${clamped.toFixed(3)}s${bb ? " · " + bb : ""}`;
+        if (autoPlay && audioEl.paused) void audioEl.play().catch(() => {});
+      };
+
+      waveWrap.addEventListener("pointerdown", (ev) => {
+        const doScrub = (e2) => {
+          const rect = waveWrap.getBoundingClientRect();
+          const frac = Math.max(0, Math.min(1, (e2.clientX - rect.left) / Math.max(1, rect.width)));
+          const dur = Math.max(0.1, (waveEnv && waveEnv.duration) || Number(audioEl.duration) || Number(ap.durationSec) || 30);
+          seekTo(frac * dur, false);
+        };
+        doScrub(ev);
+        const onMove = (e2) => doScrub(e2);
+        const onUp = () => { window.removeEventListener("pointermove", onMove); window.removeEventListener("pointerup", onUp); };
+        window.addEventListener("pointermove", onMove);
+        window.addEventListener("pointerup", onUp);
+      });
+
+      audioEl.addEventListener("play", () => {
+        if (!rafId) rafId = requestAnimationFrame(updateLoop);
+      });
+      audioEl.addEventListener("pause", () => {
+        if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
+        drawWave();
+      });
+      audioEl.addEventListener("seeked", drawWave);
+      audioEl.addEventListener("loadedmetadata", drawWave);
+
+      window.__drStudioAudioCleanup = () => {
+        if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
+        try { audioEl.pause(); } catch (_) {}
+        if (metroCtx) { try { metroCtx.close(); } catch (_) {} metroCtx = null; }
+      };
+
+      const abRow = el("div", "dr-audio-ab-row");
+      const metroBtn = el("button", "dr-btn xs", "🥁 节拍器");
+      metroBtn.type = "button";
+      metroBtn.disabled = !beatCfgLocal;
+      metroBtn.title = beatCfgLocal ? `按 ${beatCfgLocal.bpm} BPM / t0=${beatCfgLocal.beatOffsetSec}s 叠加滴答声校验对齐` : "请先设置浮点 BPM 或由外部 MCP 写入";
+      metroBtn.onclick = () => {
+        metroOn = !metroOn;
+        lastMetroBeatKey = "";
+        metroBtn.classList.toggle("on", metroOn);
+        if (metroOn) playClick(true);
+      };
+      const setABtn = el("button", "dr-btn xs", "设A");
+      setABtn.type = "button";
+      setABtn.onclick = () => { loopA = Number(audioEl.currentTime) || 0; if (loopB !== null && loopB <= loopA) loopB = null; drawWave(); };
+      const setBBtn = el("button", "dr-btn xs", "设B");
+      setBBtn.type = "button";
+      setBBtn.onclick = () => {
+        const cur = Number(audioEl.currentTime) || 0;
+        if (loopA === null) loopA = 0;
+        if (cur > loopA + 0.05) { loopB = cur; abLoopOn = true; loopBtn.classList.add("on"); }
+        drawWave();
+      };
+      const loopBtn = el("button", "dr-btn xs", "🔁 AB");
+      loopBtn.type = "button";
+      loopBtn.onclick = () => {
+        abLoopOn = !abLoopOn;
+        loopBtn.classList.toggle("on", abLoopOn);
+      };
+      const clrAbBtn = el("button", "dr-btn xs", "清AB");
+      clrAbBtn.type = "button";
+      clrAbBtn.onclick = () => { loopA = null; loopB = null; abLoopOn = false; loopBtn.classList.remove("on"); drawWave(); };
+      abRow.append(tcReadout, el("div", "dr-spacer", ""), metroBtn, setABtn, setBBtn, loopBtn, clrAbBtn);
+
       const pMeta = el("div", "dr-row dr-between");
       const pvBtn = el("button", "dr-btn xs", "波形预览");
       pvBtn.type = "button";
@@ -3950,8 +4222,133 @@
         el("span", "dr-mu dr-mono dr-ellip", primaryAudioPath.split(/[\\/]/).pop()),
         audActs,
       );
-      playerCard.append(audioEl, pMeta);
+      const specLeg = el("div", "dr-audio-wave-legend");
+      const specChips = el("div", "dr-row-nw");
+      specChips.style.gap = "3px";
+      const specReadout = el("span", "dr-wave-readout dr-mono", "悬停查看频段占比");
+      const mkChip = (id, lbl, color) => {
+        const b = el("button", "dr-wave-chip" + (bandFocus === id ? " on" : ""));
+        b.type = "button";
+        b.dataset.band = id;
+        if (color) {
+          const d = el("span", "dr-wave-dot");
+          d.style.background = color;
+          b.appendChild(d);
+        }
+        b.appendChild(el("span", "", lbl));
+        b.onclick = () => {
+          bandFocus = (id !== "all" && bandFocus === id) ? "all" : id;
+          specChips.querySelectorAll(".dr-wave-chip[data-band]").forEach((x) => x.classList.toggle("on", x.dataset.band === bandFocus));
+          drawWave();
+        };
+        return b;
+      };
+      specChips.append(
+        mkChip("all", "全", ""),
+        mkChip("low", "低 鼓", "#f85149"),
+        mkChip("mid", "中 琴/人", "#f5b82e"),
+        mkChip("high", "高 镲/弦", "#22d3ee"),
+      );
+      const eChip = el("button", "dr-wave-chip on", "能量");
+      eChip.type = "button";
+      eChip.onclick = () => {
+        showEnergyLine = !showEnergyLine;
+        eChip.classList.toggle("on", showEnergyLine);
+        drawWave();
+      };
+      specChips.appendChild(eChip);
+      specLeg.append(specChips, specReadout);
+
+      waveWrap.addEventListener("pointermove", (ev) => {
+        if (!waveEnv || !window.MTDirectorNLE || typeof window.MTDirectorNLE.sampleWaveAtTime !== "function") return;
+        const rect = waveWrap.getBoundingClientRect();
+        const frac = Math.max(0, Math.min(1, (ev.clientX - rect.left) / Math.max(1, rect.width)));
+        const dur = Math.max(0.1, waveEnv.duration || Number(audioEl.duration) || Number(ap.durationSec) || 30);
+        const t = frac * dur;
+        const s = window.MTDirectorNLE.sampleWaveAtTime(waveEnv, t);
+        if (!s) return;
+        const tag = window.MTDirectorNLE.describeSpectralMoment(s);
+        specReadout.textContent = `${t.toFixed(2)}s · 低${s.lowPct}% 中${s.midPct}% 高${s.highPct}% · ${tag}`;
+      });
+      waveWrap.addEventListener("pointerleave", () => {
+        specReadout.textContent = "悬停查看频段占比";
+      });
+
+      playerCard.append(waveWrap, specLeg, audioEl, abRow, pMeta);
+
+      // 段落 / 标针 / 歌词点击跳转栏
+      if (sectionsList.length || markersList.length || lyricsList.length) {
+        let jTab = sectionsList.length ? "sections" : markersList.length ? "markers" : "lyrics";
+        const jTabs = el("div", "dr-audio-jump-tabs");
+        const jList = el("div", "dr-audio-jump-list");
+        const tabBtns = [];
+        const renderJumpList = () => {
+          jList.innerHTML = "";
+          tabBtns.forEach((tb) => tb.classList.toggle("on", tb.dataset.jtab === jTab));
+          if (jTab === "sections") {
+            sectionsList.forEach((s) => {
+              const row = el("button", "dr-audio-jump-item", "");
+              row.type = "button";
+              row.append(el("span", "dr-mu dr-mono", `${s.startSec.toFixed(2)}s`), el("span", "dr-ellip", s.label));
+              row.onclick = () => seekTo(s.startSec, true);
+              jList.appendChild(row);
+            });
+          } else if (jTab === "markers") {
+            const kMap = new Map((C().AUDIO_MARKER_KINDS || []).map((k) => [k.id, k]));
+            markersList.forEach((m) => {
+              const km = kMap.get(m.kind) || { label: m.kind, color: "#f87171" };
+              const row = el("button", "dr-audio-jump-item", "");
+              row.type = "button";
+              const dot = el("span", "dr-audio-mrk-dot", "");
+              dot.style.background = km.color;
+              row.append(dot, el("span", "dr-mu dr-mono", `${m.timeSec.toFixed(3)}s`), el("span", "dr-ellip", `${m.label}${m.instrument ? " · " + m.instrument : ""}`));
+              row.onclick = () => seekTo(m.timeSec, true);
+              jList.appendChild(row);
+            });
+          } else {
+            lyricsList.forEach((q) => {
+              const row = el("button", "dr-audio-jump-item", "");
+              row.type = "button";
+              row.append(el("span", "dr-mu dr-mono", `${q.startSec.toFixed(2)}s`), el("span", "dr-ellip", q.text));
+              row.onclick = () => seekTo(q.startSec, true);
+              jList.appendChild(row);
+            });
+          }
+        };
+        if (sectionsList.length) {
+          const b = el("button", "dr-btn xs", `段落 (${sectionsList.length})`); b.type = "button"; b.dataset.jtab = "sections";
+          b.onclick = () => { jTab = "sections"; renderJumpList(); };
+          tabBtns.push(b); jTabs.appendChild(b);
+        }
+        if (markersList.length) {
+          const b = el("button", "dr-btn xs", `标针 (${markersList.length})`); b.type = "button"; b.dataset.jtab = "markers";
+          b.onclick = () => { jTab = "markers"; renderJumpList(); };
+          tabBtns.push(b); jTabs.appendChild(b);
+        }
+        if (lyricsList.length) {
+          const b = el("button", "dr-btn xs", `歌词 (${lyricsList.length})`); b.type = "button"; b.dataset.jtab = "lyrics";
+          b.onclick = () => { jTab = "lyrics"; renderJumpList(); };
+          tabBtns.push(b); jTabs.appendChild(b);
+        }
+        renderJumpList();
+        playerCard.append(jTabs, jList);
+      }
+
       iSc.appendChild(playerCard);
+
+      // 异步复用 NLE 三频波形解码缓存绘制
+      const nleApi = window.MTDirectorNLE;
+      if (nleApi && typeof nleApi.loadAudioWaveData === "function") {
+        requestAnimationFrame(drawWave);
+        nleApi.loadAudioWaveData(primaryAudioPath).then((env) => {
+          if (env && waveCanvas.isConnected) {
+            waveEnv = env;
+            drawWave();
+          }
+        }).catch(() => {});
+      } else {
+        requestAnimationFrame(drawWave);
+      }
     }
 
     // 多音频版本画廊
@@ -4152,15 +4549,32 @@
       durInp.value = String(ap.durationSec || 30);
       durInp.onchange = () => { ap.durationSec = Math.max(5, Math.min(300, Number(durInp.value) || 30)); saveProject(); };
       const bpmInp = el("input", "dr-input sm dr-mono");
-      bpmInp.type = "number"; bpmInp.min = "0"; bpmInp.max = "260"; bpmInp.style.width = "62px";
+      bpmInp.type = "number"; bpmInp.min = "0"; bpmInp.max = "400"; bpmInp.step = "0.01"; bpmInp.style.width = "72px";
       bpmInp.value = String(ap.bpm || 0); bpmInp.placeholder = "BPM";
-      bpmInp.onchange = () => { ap.bpm = Math.max(0, Math.round(Number(bpmInp.value) || 0)); saveProject(); };
+      bpmInp.title = "支持 0.01 浮点精度（如 187.5），避免长曲目脱拍漂移";
+      bpmInp.onchange = () => { ap.bpm = C().normalizeBpm ? C().normalizeBpm(bpmInp.value) : Math.max(0, Math.round((Number(bpmInp.value) || 0) * 100) / 100); saveProject(); };
       const lpLbl = el("label", "dr-row-nw");
       const lpCb = document.createElement("input"); lpCb.type = "checkbox"; lpCb.checked = !!ap.loopable;
       lpCb.onchange = () => { ap.loopable = lpCb.checked; saveProject(); };
       lpLbl.append(lpCb, el("span", "dr-mu", "循环"));
       dbRow.append(durInp, el("span", "dr-mu", "s"), bpmInp, lpLbl);
       kv.appendChild(dbRow);
+
+      kv.appendChild(el("span", "dr-mu", "首拍 t0 / 拍号"));
+      const phaseRow = el("div", "dr-row-nw");
+      const t0Inp = el("input", "dr-input sm dr-mono");
+      t0Inp.type = "number"; t0Inp.min = "0"; t0Inp.step = "0.001"; t0Inp.style.width = "78px";
+      t0Inp.value = String(ap.beatOffsetSec || 0); t0Inp.title = "首拍相位偏移（秒，精度 1ms）";
+      t0Inp.onchange = () => { ap.beatOffsetSec = C().round3(Math.max(0, Number(t0Inp.value) || 0)); saveProject(); };
+      const tsSel = el("select", "dr-select sm");
+      const curTs = C().normalizeTimeSignature ? C().normalizeTimeSignature(ap.timeSignature) : { num: 4, den: 4 };
+      const curTsStr = `${curTs.num}/${curTs.den}`;
+      ["4/4", "3/4", "6/8", "2/4", "5/4", "7/8"].forEach((s) => {
+        const o = el("option", "", s); o.value = s; if (s === curTsStr) o.selected = true; tsSel.appendChild(o);
+      });
+      tsSel.onchange = () => { ap.timeSignature = C().normalizeTimeSignature(tsSel.value); saveProject(); };
+      phaseRow.append(t0Inp, el("span", "dr-mu", "s"), tsSel);
+      kv.appendChild(phaseRow);
 
       kv.appendChild(el("span", "dr-mu", "曲名 / 格式"));
       const tfRow = el("div", "dr-row-nw");

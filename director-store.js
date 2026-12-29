@@ -312,7 +312,7 @@ function projectWorkFiles(work, pDir) {
     });
     atomicWriteJson(path.join(chDir, "shots.json"), shotsLite);
 
-    const chNotes = typeof core.extractTimelineNotes === "function" ? core.extractTimelineNotes(ch) : [];
+    const chNotes = typeof core.extractTimelineNotes === "function" ? core.extractTimelineNotes(ch, work) : [];
     const chLines = [
       `# ${String(ch.index || idx + 1).padStart(2, "0")}. ${ch.title}`,
       "",
@@ -343,7 +343,7 @@ function projectWorkFiles(work, pDir) {
       chNotes.forEach((n) => {
         const codes = (n.overlappingShots || []).map((s) => s.code || s.title).filter(Boolean);
         const tag = codes.length ? ` [${codes.join(", ")}]` : "";
-        chLines.push(`- \`${n.timecode}\`${tag} ${n.content || "（空注释）"}`);
+        chLines.push(`- \`${n.timecode}\`${tag} ${n.expandedContent || n.content || "（空注释）"}`);
       });
       chLines.push("");
     }

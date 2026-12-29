@@ -26,7 +26,7 @@ const THEMES = {
     green: "#5fd68a", red: "#ff5f56",
   },
   industrial: {
-    name: "MTNode",
+    name: "经典 深色",
     mode: "dark",
     skin: "ef",
     windowBg: "#0d1016",
@@ -43,7 +43,7 @@ const THEMES = {
   },
   light: {
     /* 亮色：白底上的强调色按「白底 ≥4.5:1」各收深一档，别再往亮里调 */
-    name: "亮色",
+    name: "经典 亮色",
     mode: "light",
     skin: "ef",
     windowBg: "#e8ecf3",

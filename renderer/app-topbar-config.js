@@ -20,6 +20,7 @@
         { id: "btnDocs", label: "文档", defaultVisible: true },
         { id: "btnApprovals", label: "审批", defaultVisible: true },
         { id: "btnAccount", label: "账户 / 登录", defaultVisible: true },
+        { id: "btnTheme", label: "主题", defaultVisible: true },
       ],
     },
     {

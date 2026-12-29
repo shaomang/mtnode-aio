@@ -7194,6 +7194,170 @@
     const bd = el("div", "dr-scroll");
     bd.dataset.drScroll = "copilot-body";
     bd.appendChild(el("div", "dr-mu", "直接下达自然语言导演指令，将通过 MTNode 真实 Agent 会话调用 mtnode_director 完成作品/分镜/提示词/生成/剪辑/导出全流程。"));
+
+    // 模型选型（与主会话 #agentProvSel / #agentModelSel / #agentEffortSel / #agentPresetSel 双向同步）
+    const st = typeof agentSessionState === "function" ? agentSessionState() : null;
+    const modelCard = el("div", "dr-card");
+    modelCard.dataset.copilotModelBar = "1";
+    modelCard.style.marginTop = "8px";
+    const mKv = el("div", "dr-kv");
+    mKv.style.cssText = "grid-template-columns:64px minmax(0,1fr);gap:6px 8px;align-items:center;";
+
+    const provSel = el("select", "dr-select sm");
+    provSel.id = "drCopilotProvSel";
+    const modelSel = el("select", "dr-select sm");
+    modelSel.id = "drCopilotModelSel";
+    const effortSel = el("select", "dr-select sm");
+    effortSel.id = "drCopilotEffortSel";
+    const presetSel = el("select", "dr-select sm");
+    presetSel.id = "drCopilotPresetSel";
+
+    const mtnodeList = typeof mtnodePiProviders === "function" ? (mtnodePiProviders() || []) : [];
+    const getModelsForProv = (prov) => {
+      const catalog = (typeof S !== "undefined" && S && S.providerCatalog) || {
+        deepseek: [
+          { id: "deepseek-flash", name: "DeepSeek-V4.1-Flash", input: ["text", "image"] },
+          { id: "deepseek-v4-pro", name: "DeepSeek-V4-Pro", input: ["text"] },
+        ],
+        piai: [],
+      };
+      if (prov === "deepseek-official") {
+        const dpNow = typeof dshProvider === "function" ? dshProvider() : null;
+        if (dpNow && Array.isArray(dpNow.models) && dpNow.models.length) {
+          return dpNow.models.map((m) => ({ id: String(m), name: "" }));
+        }
+        return (catalog.deepseek || []).map((m) => ({ id: m.id, name: m.name }));
+      }
+      const mp = mtnodeList.find((x) => "mtnode_" + x.route === prov);
+      return ((mp && mp.models) || []).map((id) => ({ id, name: "" }));
+    };
+
+    const syncBackToSession = () => {
+      try {
+        if (typeof agentFlushSessionSaveQuiet === "function") agentFlushSessionSaveQuiet();
+      } catch (_) {}
+      try {
+        if (typeof renderAgentSessionSidebar === "function") renderAgentSessionSidebar();
+      } catch (_) {}
+      try {
+        const sProv = document.getElementById("agentProvSel");
+        const sMod = document.getElementById("agentModelSel");
+        const sEff = document.getElementById("agentEffortSel");
+        const sPre = document.getElementById("agentPresetSel");
+        if (st && sProv) sProv.value = st.provider || "";
+        if (st && sMod) sMod.value = st.model || "";
+        if (st && sEff) sEff.value = st.effort || "";
+        if (st && sPre) sPre.value = st.preset || "";
+        if (typeof renderAgentSession === "function") renderAgentSession();
+      } catch (_) {}
+    };
+
+    const addOpt = (sel, value, label) => {
+      const o = document.createElement("option");
+      o.value = value;
+      o.textContent = label;
+      sel.appendChild(o);
+    };
+
+    // 填充提供商
+    const dp = typeof dshProvider === "function" ? dshProvider() : null;
+    const dsOk = typeof deepseekRouteSelectable === "function"
+      ? deepseekRouteSelectable(typeof S !== "undefined" && S ? S.config : null)
+      : true;
+    if (dsOk) {
+      addOpt(provSel, "deepseek-official", (dp && dp.name) || "DeepSeek 官方");
+    }
+    for (const p of mtnodeList) {
+      addOpt(provSel, "mtnode_" + p.route, p.name);
+    }
+    let curProv = (st && st.provider) || (typeof preferredAgentProviderRoute === "function" ? preferredAgentProviderRoute() : "deepseek-official");
+    if (provSel.options.length && ![...provSel.options].some((o) => o.value === curProv)) {
+      curProv = typeof preferredAgentProviderRoute === "function"
+        ? preferredAgentProviderRoute()
+        : provSel.options[0].value;
+      if (st) st.provider = curProv;
+    }
+    provSel.value = curProv;
+
+    const fillCopilotModels = (prov) => {
+      const items = getModelsForProv(prov);
+      const list = items.slice();
+      const cur = (st && st.model) || (items[0] && items[0].id) || "deepseek-flash";
+      modelSel.innerHTML = "";
+      if (cur && !list.some((x) => x.id === cur)) list.unshift({ id: cur, name: "" });
+      const vis = new Set(
+        typeof visionModelsForProvider === "function"
+          ? (visionModelsForProvider(prov) || []).map((m) => m.id)
+          : [],
+      );
+      for (const m of list) {
+        const lbl = typeof modelLabel === "function" ? modelLabel(m, vis) : (m.name || m.id);
+        addOpt(modelSel, m.id, lbl);
+      }
+      modelSel.value = cur;
+      if (st && !st.model && cur) st.model = cur;
+    };
+
+    const fillCopilotEffort = (prov) => {
+      const want = (st && st.effort) || "high";
+      if (typeof syncEffortSelectForRoute === "function") {
+        const pick = syncEffortSelectForRoute(effortSel, prov, want);
+        if (st && st.effort !== pick) st.effort = pick;
+      } else {
+        effortSel.innerHTML = "";
+        ["off", "low", "high", "xhigh", "max"].forEach((v) => addOpt(effortSel, v, v));
+        effortSel.value = want;
+      }
+    };
+
+    // 填充预设
+    const defPreset = typeof AGENT_PRESET_DEFAULT === "string" ? AGENT_PRESET_DEFAULT : "minimal";
+    if (typeof syncAssistPresetOptions === "function") {
+      syncAssistPresetOptions(presetSel);
+    } else if (typeof AGENT_PRESETS !== "undefined" && Array.isArray(AGENT_PRESETS)) {
+      presetSel.innerHTML = "";
+      AGENT_PRESETS.forEach((p) => addOpt(presetSel, p.id, p.labelKey || p.id));
+    } else {
+      addOpt(presetSel, defPreset, defPreset);
+    }
+    presetSel.value = (st && st.preset) || defPreset;
+
+    fillCopilotModels(curProv);
+    fillCopilotEffort(curProv);
+
+    provSel.onchange = () => {
+      const pv = provSel.value;
+      if (st) {
+        st.provider = pv;
+        const first = getModelsForProv(pv)[0];
+        st.model = first ? first.id : "";
+      }
+      fillCopilotModels(pv);
+      fillCopilotEffort(pv);
+      syncBackToSession();
+    };
+    modelSel.onchange = () => {
+      if (st) st.model = modelSel.value;
+      syncBackToSession();
+    };
+    effortSel.onchange = () => {
+      if (st) st.effort = effortSel.value;
+      syncBackToSession();
+    };
+    presetSel.onchange = () => {
+      if (st) st.preset = presetSel.value;
+      syncBackToSession();
+    };
+
+    mKv.append(
+      el("span", "dr-mu", "提供商"), provSel,
+      el("span", "dr-mu", "模型"), modelSel,
+      el("span", "dr-mu", "思考强度"), effortSel,
+      el("span", "dr-mu", "预设"), presetSel,
+    );
+    modelCard.appendChild(mKv);
+    bd.appendChild(modelCard);
+
     const ta = el("textarea", "dr-textarea");
     ta.rows = 5;
     ta.style.marginTop = "8px";
@@ -7207,6 +7371,13 @@
     sendB.onclick = async () => {
       const text = ta.value.trim();
       if (!text) return;
+      if (st) {
+        if (provSel.value) st.provider = provSel.value;
+        if (modelSel.value) st.model = modelSel.value;
+        if (effortSel.value) st.effort = effortSel.value;
+        if (presetSel.value) st.preset = presetSel.value;
+        syncBackToSession();
+      }
       const w = state.project;
       const ch = curChapter();
       const ctxPrefix = w ? `[导演台上下文] workId=${w.id} (${w.name}), chapterId=${ch ? ch.id : ""} (${ch ? ch.title : ""}), 请使用 mtnode_director 工具操作。\n` : "";
@@ -7224,6 +7395,14 @@
       }
     };
     bd.appendChild(sendB);
+    const openSessB = el("button", "dr-btn sm", "打开完整会话");
+    openSessB.type = "button";
+    openSessB.style.cssText = "width:100%;margin-top:6px;";
+    openSessB.onclick = () => {
+      if (typeof setView === "function") setView("agent");
+      else notify("请在顶部切换到「会话」视图", "warn");
+    };
+    bd.appendChild(openSessB);
     dr.appendChild(bd);
     container.appendChild(dr);
   }

@@ -139,7 +139,8 @@ function createDirectorAgent(opts) {
     } else if (typeof item.spec === "object" && typeof core.specObjectToList === "function") {
       incoming = core.specObjectToList(item.spec);
     }
-    if (existingAsset && Array.isArray(existingAsset.spec) && item.replaceSpec !== true) {
+    const replaceMode = item.replaceSpec === true || String(item.specMode || "").trim().toLowerCase() === "replace";
+    if (existingAsset && Array.isArray(existingAsset.spec) && !replaceMode) {
       const merged = core.normalizeSpecList(existingAsset.spec);
       for (const row of incoming) {
         const keyLow = String(row.key || "").trim().toLowerCase();
@@ -163,6 +164,7 @@ function createDirectorAgent(opts) {
       item.spec = typeof core.pruneEmptyStandardSpecs === "function" ? core.pruneEmptyStandardSpecs(incoming) : incoming;
     }
     delete item.replaceSpec;
+    delete item.specMode;
     delete item.allowClearSpec;
     const plain = core.specToPlainText(item.spec);
     if (plain && item.appearancePrompt === undefined) {
@@ -276,7 +278,7 @@ function createDirectorAgent(opts) {
   const READ_ONLY_ACTIONS = new Set([
     "list_works", "get_work", "get_work_brief", "inspect_work_folder", "open_work_folder",
     "chapter_effective_context", "shot_validate_prompt", "timeline_get", "timeline_notes_get",
-    "timeline_lyrics_get", "prefs_get", "sculta_spec", "asset_library_list",
+    "timeline_lyrics_get", "audio_structure_get", "prefs_get", "sculta_spec", "asset_library_list",
     "audio_studio_get", "voice_list",
   ]);
 
@@ -719,7 +721,7 @@ function createDirectorAgent(opts) {
           chapterId: ch.id,
           docs: core.getChapterEffectiveDocs(lw.work, ch),
           assets: core.getChapterEffectiveAssets(lw.work, ch),
-          timelineNotes: core.extractTimelineNotes(ch),
+          timelineNotes: core.extractTimelineNotes(ch, lw.work),
           shotReviews: (ch.shots || []).map((sh) => ({
             shotId: sh.id,
             code: sh.code,
@@ -1130,7 +1132,12 @@ function createDirectorAgent(opts) {
           ent.storyDesc = String(data.storyDesc);
         }
         if (Array.isArray(data.spec)) {
-          ent.spec = core.normalizeSpecList(data.spec);
+          ent.spec = core.pruneEmptyStandardSpecs(data.spec);
+        } else if (data.spec && typeof data.spec === "object" && typeof core.specObjectToList === "function") {
+          const objList = core.specObjectToList(data.spec);
+          ent.spec = (data.replaceSpec === true || String(data.specMode || "").toLowerCase() === "replace")
+            ? objList
+            : core.pruneEmptyStandardSpecs(core.normalizeSpecList(ent.spec).concat(objList));
         } else if (Array.isArray(data.set) || Array.isArray(data.removeKeys)) {
           const list = core.normalizeSpecList(ent.spec);
           if (Array.isArray(data.set)) {
@@ -1544,7 +1551,7 @@ function createDirectorAgent(opts) {
           ok: true,
           timeline: ch.timeline,
           durationSec: core.timelineDurationSec(ch.timeline),
-          notes: core.extractTimelineNotes(ch),
+          notes: core.extractTimelineNotes(ch, lw.work),
         };
       }
       case "timeline_notes_get": {
@@ -1553,7 +1560,7 @@ function createDirectorAgent(opts) {
         if (p.chapterId) {
           const ch = core.findChapter(lw.work, p.chapterId);
           if (!ch) return { ok: false, error: "章节不存在" };
-          const notes = core.extractTimelineNotes(ch);
+          const notes = core.extractTimelineNotes(ch, lw.work);
           return {
             ok: true,
             workId: lw.work.id,
@@ -1567,7 +1574,7 @@ function createDirectorAgent(opts) {
         const flatNotes = [];
         for (const ch of lw.work.chapters || []) {
           if (!ch) continue;
-          const notes = core.extractTimelineNotes(ch);
+          const notes = core.extractTimelineNotes(ch, lw.work);
           chapters.push({ chapterId: ch.id, chapterTitle: ch.title || "", count: notes.length, notes });
           notes.forEach((n) => flatNotes.push(Object.assign({ chapterId: ch.id, chapterTitle: ch.title || "" }, n)));
         }
@@ -1710,10 +1717,22 @@ function createDirectorAgent(opts) {
             if (!c || typeof c !== "object") return c;
             const st = Number(c.startSec !== undefined ? c.startSec : c.start);
             const ed = Number(c.endSec !== undefined ? c.endSec : c.end);
-            return Object.assign({}, c, {
+            const shifted = Object.assign({}, c, {
               startSec: Number.isFinite(st) ? core.round3(srcIn + (st - tlStart) * spd) : c.startSec,
               endSec: Number.isFinite(ed) ? core.round3(srcIn + (ed - tlStart) * spd) : c.endSec,
             });
+            if (Array.isArray(c.words) && c.words.length) {
+              shifted.words = c.words.map((w) => {
+                if (!w || typeof w !== "object") return w;
+                const ws = Number(w.startSec !== undefined ? w.startSec : w.start);
+                const we = Number(w.endSec !== undefined ? w.endSec : w.end);
+                return Object.assign({}, w, {
+                  startSec: Number.isFinite(ws) ? core.round3(srcIn + (ws - tlStart) * spd) : w.startSec,
+                  endSec: Number.isFinite(we) ? core.round3(srcIn + (we - tlStart) * spd) : w.endSec,
+                });
+              });
+            }
+            return shifted;
           });
         }
 
@@ -1751,14 +1770,266 @@ function createDirectorAgent(opts) {
           srt: core.formatLyricsCuesToSrt(v.cues),
         };
       }
+      case "audio_structure_get": {
+        const lw = loadWork(p.workId);
+        if (lw.error) return { ok: false, error: lw.error, code: lw.code };
+        const ch = p.chapterId ? core.findChapter(lw.work, p.chapterId) : null;
+        const tl = ch ? core.normalizeTimeline(ch.timeline, lw.work.look) : null;
+        const pool = []
+          .concat(ch && Array.isArray(ch.assets) ? ch.assets : [])
+          .concat(lw.work.global && Array.isArray(lw.work.global.assets) ? lw.work.global.assets : [])
+          .filter((a) => a && a.kind === "audio");
+        const wantAssetId = String(p.assetId || data.assetId || "").trim();
+        const asset = wantAssetId ? pool.find((a) => a.id === wantAssetId) : null;
+        const ap = asset && asset.audioProfile ? core.createDefaultAudioProfile(asset.audioProfile, asset.voiceBinding) : null;
+        const beatCfg = tl ? core.resolveTimelineBeatConfig(tl, ch, lw.work) : null;
+        const projected = tl ? core.collectTimelineAudioStructure(tl, ch, lw.work) : { sections: [], markers: [] };
+        const refCat = tl ? core.collectTimelineAudioRefItems(tl, ch, lw.work) : { lyrics: [], instruments: [] };
+        return {
+          ok: true,
+          workId: lw.work.id,
+          chapterId: ch ? ch.id : "",
+          assetId: asset ? asset.id : "",
+          bpm: ap ? ap.bpm : (beatCfg ? beatCfg.bpm : 0),
+          beatOffsetSec: ap ? ap.beatOffsetSec : (beatCfg ? beatCfg.beatOffsetSec : 0),
+          timeSignature: ap ? ap.timeSignature : (beatCfg ? beatCfg.timeSignature : { num: 4, den: 4 }),
+          beatGrid: ap ? ap.beatGrid : (beatCfg ? beatCfg.beatGrid : []),
+          sections: ap ? ap.sections : projected.sections,
+          markers: ap ? ap.markers : projected.markers,
+          instrumentCues: ap ? (ap.instrumentCues || []) : refCat.instruments,
+          beatCfg,
+          timelineSections: projected.sections,
+          timelineMarkers: projected.markers,
+          timelineInstrumentCues: refCat.instruments,
+          lyricsCueCount: ap && Array.isArray(ap.lyricsCues) ? ap.lyricsCues.length : 0,
+          instrumentCueCount: ap && Array.isArray(ap.instrumentCues) ? ap.instrumentCues.length : refCat.instruments.length,
+        };
+      }
+      case "audio_structure_set": {
+        const lw = loadWork(p.workId);
+        if (lw.error) return { ok: false, error: lw.error, code: lw.code };
+        const ch = p.chapterId ? core.findChapter(lw.work, p.chapterId) : null;
+        const pool = []
+          .concat(ch && Array.isArray(ch.assets) ? ch.assets : [])
+          .concat(lw.work.global && Array.isArray(lw.work.global.assets) ? lw.work.global.assets : [])
+          .filter((a) => a && a.kind === "audio");
+        const wantAssetId = String(p.assetId || data.assetId || "").trim();
+        let asset = wantAssetId ? pool.find((a) => a.id === wantAssetId) : null;
+        const tl = ch ? core.normalizeTimeline(ch.timeline, lw.work.look) : null;
+        if (!asset && !wantAssetId && tl && data.target !== "timeline") {
+          const hitCfg = core.resolveTimelineBeatConfig(tl, ch, lw.work);
+          if (hitCfg && hitCfg.assetId) asset = pool.find((a) => a.id === hitCfg.assetId) || null;
+        }
+        const target = String(data.target || (asset && tl && data.syncTimeline ? "both" : asset ? "asset" : "timeline")).toLowerCase();
+        if (!asset && !ch) return { ok: false, error: "请提供有效的 audio assetId 或 chapterId" };
+        const mode = String(data.mode || "replace").toLowerCase();
+
+        const mergeSections = (base, incoming) => {
+          if (mode === "clear") return [];
+          const normIn = core.normalizeAudioSections(incoming);
+          if (mode === "merge") {
+            const out = core.normalizeAudioSections(base).slice();
+            for (const s of normIn) {
+              const idx = out.findIndex((x) => x.id === s.id);
+              if (idx >= 0) out[idx] = s;
+              else out.push(s);
+            }
+            return out.sort((a, b) => a.startSec - b.startSec);
+          }
+          return normIn;
+        };
+        const mergeMarkers = (base, incoming) => {
+          if (mode === "clear") return [];
+          const normIn = core.normalizeAudioMarkers(incoming);
+          if (mode === "merge") {
+            const out = core.normalizeAudioMarkers(base).slice();
+            for (const m of normIn) {
+              const idx = out.findIndex((x) => x.id === m.id);
+              if (idx >= 0) out[idx] = m;
+              else out.push(m);
+            }
+            return out.sort((a, b) => a.timeSec - b.timeSec);
+          }
+          return normIn;
+        };
+        const mergeInstrumentCues = (base, incoming) => {
+          if (mode === "clear") return [];
+          const normIn = core.normalizeInstrumentCues(incoming);
+          if (mode === "merge") {
+            const out = core.normalizeInstrumentCues(base).slice();
+            for (const ic of normIn) {
+              const idx = out.findIndex((x) => x.id === ic.id);
+              if (idx >= 0) out[idx] = ic;
+              else out.push(ic);
+            }
+            return out.sort((a, b) => a.startSec - b.startSec || a.endSec - b.endSec);
+          }
+          return normIn;
+        };
+
+        if ((target === "asset" || target === "both") && asset) {
+          asset.audioProfile = core.createDefaultAudioProfile(asset.audioProfile || {}, asset.voiceBinding);
+          const ap = asset.audioProfile;
+          if (data.bpm !== undefined) ap.bpm = core.normalizeBpm(data.bpm);
+          if (data.beatOffsetSec !== undefined) ap.beatOffsetSec = core.round3(Math.max(0, Number(data.beatOffsetSec) || 0));
+          if (data.timeSignature !== undefined) ap.timeSignature = core.normalizeTimeSignature(data.timeSignature);
+          if (data.beatGrid !== undefined) ap.beatGrid = core.normalizeBeatGrid(data.beatGrid);
+          if (data.sections !== undefined || mode === "clear") ap.sections = mergeSections(ap.sections, data.sections || []);
+          if (data.markers !== undefined || mode === "clear") ap.markers = mergeMarkers(ap.markers, data.markers || []);
+          if (data.instrumentCues !== undefined || mode === "clear") ap.instrumentCues = mergeInstrumentCues(ap.instrumentCues, data.instrumentCues || []);
+        }
+        let tlInstCount = 0;
+        if ((target === "timeline" || target === "both") && ch && tl) {
+          if (data.bpm !== undefined || data.beatOffsetSec !== undefined || data.timeSignature !== undefined || data.beatGrid !== undefined) {
+            const prev = tl.beatMap || {};
+            tl.beatMap = {
+              bpm: data.bpm !== undefined ? core.normalizeBpm(data.bpm) : core.normalizeBpm(prev.bpm),
+              beatOffsetSec: data.beatOffsetSec !== undefined ? core.round3(Math.max(0, Number(data.beatOffsetSec) || 0)) : (Number(prev.beatOffsetSec) || 0),
+              timeSignature: data.timeSignature !== undefined ? core.normalizeTimeSignature(data.timeSignature) : core.normalizeTimeSignature(prev.timeSignature),
+              beatGrid: data.beatGrid !== undefined ? core.normalizeBeatGrid(data.beatGrid) : core.normalizeBeatGrid(prev.beatGrid),
+            };
+          }
+          if (data.sections !== undefined || mode === "clear") tl.sections = mergeSections(tl.sections, data.sections || []);
+          if (data.markers !== undefined || mode === "clear") tl.markers = mergeMarkers(tl.markers, data.markers || []);
+          if (data.instrumentCues !== undefined || mode === "clear") {
+            const wantClipId = String(data.clipId || "").trim();
+            const audClips = (tl.clips || []).filter((c) => c && c.kind === "audio");
+            let matchClips = [];
+            if (wantClipId) matchClips = audClips.filter((c) => c.id === wantClipId);
+            else if (asset) {
+              const astKeys = new Set(
+                [asset.mediaPath]
+                  .concat(Array.isArray(asset.refGallery) ? asset.refGallery.map((g) => g && g.path) : [])
+                  .filter(Boolean)
+                  .map((fp) => String(fp).replace(/\\/g, "/").toLowerCase().trim()),
+              );
+              matchClips = audClips.filter((c) => c.path && astKeys.has(String(c.path).replace(/\\/g, "/").toLowerCase().trim()));
+            } else if (audClips.length) {
+              matchClips = [audClips[0]];
+            }
+            for (const mc of matchClips) {
+              mc.instrumentCues = mergeInstrumentCues(mc.instrumentCues, data.instrumentCues || []);
+              tlInstCount = Math.max(tlInstCount, mc.instrumentCues.length);
+              if (mc.instrumentCues.length) {
+                const trObj = (tl.tracks || []).find((t) => t && t.id === mc.trackId);
+                if (trObj) trObj.showInstruments = true;
+              }
+            }
+          }
+          ch.timeline = tl;
+        }
+        const sv = saveWork(lw.work, act);
+        if (!sv.ok) return sv;
+        const apOut = asset ? asset.audioProfile : null;
+        return {
+          ok: true,
+          target,
+          assetId: asset ? asset.id : "",
+          chapterId: ch ? ch.id : "",
+          bpm: apOut ? apOut.bpm : (tl && tl.beatMap ? tl.beatMap.bpm : 0),
+          beatOffsetSec: apOut ? apOut.beatOffsetSec : (tl && tl.beatMap ? tl.beatMap.beatOffsetSec : 0),
+          timeSignature: apOut ? apOut.timeSignature : (tl && tl.beatMap ? tl.beatMap.timeSignature : { num: 4, den: 4 }),
+          beatGridCount: apOut ? apOut.beatGrid.length : (tl && tl.beatMap ? tl.beatMap.beatGrid.length : 0),
+          sections: apOut ? apOut.sections : (tl ? tl.sections : []),
+          markers: apOut ? apOut.markers : (tl ? tl.markers : []),
+          instrumentCues: apOut ? (apOut.instrumentCues || []) : [],
+          instrumentCueCount: apOut ? (apOut.instrumentCues || []).length : tlInstCount,
+        };
+      }
+      case "audio_split_to_shots": {
+        const lw = loadWork(p.workId);
+        if (lw.error) return { ok: false, error: lw.error, code: lw.code };
+        const ch = core.findChapter(lw.work, p.chapterId);
+        if (!ch) return { ok: false, error: "章节不存在" };
+        const tl = core.normalizeTimeline(ch.timeline, lw.work.look);
+        const struct = core.collectTimelineAudioStructure(tl, ch, lw.work);
+        const source = String(data.source || "sections").toLowerCase();
+        const minDur = Math.max(0.2, Number(data.minDurationSec) || 0.5);
+        let intervals = [];
+        if (source === "intervals" && Array.isArray(data.intervals)) {
+          intervals = data.intervals;
+        } else if (source === "markers") {
+          const wantKinds = Array.isArray(data.markerKinds) && data.markerKinds.length ? new Set(data.markerKinds.map(String)) : null;
+          const pts = struct.markers.filter((m) => !wantKinds || wantKinds.has(m.kind));
+          const maxEnd = Math.max(core.timelineDurationSec(tl), pts.length ? pts[pts.length - 1].timeSec + 2 : 0);
+          const bounds = [0].concat(pts.map((m) => m.timeSec));
+          if (maxEnd > bounds[bounds.length - 1] + minDur) bounds.push(maxEnd);
+          for (let i = 0; i + 1 < bounds.length; i++) {
+            const st = bounds[i];
+            const ed = bounds[i + 1];
+            if (ed - st < minDur) continue;
+            const mrk = pts.find((m) => Math.abs(m.timeSec - st) < 0.02);
+            intervals.push({ startSec: st, endSec: ed, label: mrk ? mrk.label : `段 ${i + 1}` });
+          }
+        } else {
+          const wantIds = Array.isArray(data.sectionIds) && data.sectionIds.length ? new Set(data.sectionIds.map(String)) : null;
+          intervals = struct.sections
+            .filter((s) => !wantIds || wantIds.has(s.id))
+            .filter((s) => s.endSec - s.startSec >= minDur)
+            .map((s) => ({ startSec: s.startSec, endSec: s.endSec, label: s.label }));
+        }
+        if (!intervals.length) return { ok: false, error: "没有可用于拆分分镜的有效区间" };
+        if (data.replaceExisting) ch.shots = [];
+        const startIdx = Array.isArray(ch.shots) ? ch.shots.length + 1 : 1;
+        const built = core.buildShotsFromAudioIntervals({
+          intervals,
+          chapter: ch,
+          work: lw.work,
+          timeline: tl,
+          prefix: data.prefix || "OP_",
+          startIndex: startIdx,
+          useAlignedAudioRef: data.useAlignedAudioRef !== false,
+          alignedAudioTrackIds: Array.isArray(data.alignedAudioTrackIds) ? data.alignedAudioTrackIds : [],
+        });
+        built.forEach((b) => ch.shots.push(b.shot));
+        const createdClips = [];
+        if (data.syncTimeline !== false) {
+          const v1 = (tl.tracks || []).find((t) => t && t.kind === "video");
+          if (v1) {
+            if (data.replaceExisting) {
+              tl.clips = (tl.clips || []).filter((c) => c && c.trackId !== v1.id);
+            }
+            for (const b of built) {
+              const clip = {
+                id: core.uid("clp"),
+                trackId: v1.id,
+                kind: "video",
+                label: `${b.shot.code} ${b.shot.title}`.trim(),
+                fromShotId: b.shot.id,
+                path: "",
+                timelineStartSec: b.startSec,
+                durationSec: core.round3(Math.max(0.2, b.endSec - b.startSec)),
+                sourceInSec: 0,
+                sourceOutSec: core.round3(Math.max(0.2, b.endSec - b.startSec)),
+                speed: 1,
+                volume: 1,
+                muted: false,
+              };
+              tl.clips.push(clip);
+              createdClips.push(clip);
+            }
+            ch.timeline = tl;
+          }
+        }
+        const sv = saveWork(lw.work, act);
+        if (!sv.ok) return sv;
+        return {
+          ok: true,
+          count: built.length,
+          shots: built.map((b) => ({ id: b.shot.id, code: b.shot.code, title: b.shot.title, startSec: b.startSec, endSec: b.endSec, durationSec: b.shot.durationSec })),
+          clipCount: createdClips.length,
+        };
+      }
       case "timeline_sync_shots": {
         const lw = loadWork(p.workId);
         if (lw.error) return { ok: false, error: lw.error, code: lw.code };
         const ch = core.findChapter(lw.work, p.chapterId);
         if (!ch) return { ok: false, error: "章节不存在" };
-        ch.timeline = core.syncTimelineFromShots(ch, lw.work, options.mode || data.mode || "replace");
+        const beforeIds = new Set(((ch.timeline && ch.timeline.clips) || []).map((c) => c && c.id).filter(Boolean));
+        ch.timeline = core.syncTimelineFromShots(ch, lw.work, options.mode || data.mode || "upsert");
+        const addedCount = (ch.timeline.clips || []).filter((c) => c && !beforeIds.has(c.id)).length;
         const sv = saveWork(lw.work, act);
-        return sv.ok ? { ok: true, clipCount: ch.timeline.clips.length, durationSec: core.timelineDurationSec(ch.timeline), timeline: ch.timeline } : sv;
+        return sv.ok ? { ok: true, addedCount, clipCount: ch.timeline.clips.length, durationSec: core.timelineDurationSec(ch.timeline), timeline: ch.timeline } : sv;
       }
       case "timeline_edit": {
         const lw = loadWork(p.workId);
@@ -1786,7 +2057,11 @@ function createDirectorAgent(opts) {
           const r = core.applyTimelineOp(tl, nextOp);
           if (!r.ok) return { ok: false, error: r.error, failedOp: op };
           tl = r.timeline;
-          results.push({ type: op.type || op.op, ok: true, clipId: (r.clip && r.clip.id) || (r.left && r.left.id) || "", rightClipId: (r.right && r.right.id) || "" });
+          results.push(Object.assign(
+            { type: op.type || op.op, ok: true, clipId: (r.clip && r.clip.id) || (r.left && r.left.id) || "", rightClipId: (r.right && r.right.id) || "" },
+            r.updatedCount !== undefined ? { updatedCount: r.updatedCount, updatedClipIds: r.updatedClipIds || [] } : {},
+            r.skippedMoveCount !== undefined ? { skippedMoveCount: r.skippedMoveCount } : {},
+          ));
         }
         ch.timeline = tl;
         const sv = saveWork(lw.work, act);
@@ -1815,7 +2090,7 @@ function createDirectorAgent(opts) {
         const ch = core.findChapter(lw.work, p.chapterId);
         if (!ch) return { ok: false, error: "章节不存在" };
         if (!ch.timeline || !Array.isArray(ch.timeline.clips) || !ch.timeline.clips.length) {
-          ch.timeline = core.syncTimelineFromShots(ch, lw.work, "replace");
+          ch.timeline = core.syncTimelineFromShots(ch, lw.work, "upsert");
         }
         const safeName = String(ch.title || "chapter").replace(/[^a-zA-Z0-9_\u4e00-\u9fa5-]/g, "_");
         const outPath = options.outputPath || path.join(lw.workDir, "exports", `${safeName}_${Date.now().toString(36)}.mp4`);
@@ -2173,7 +2448,7 @@ function createDirectorAgent(opts) {
         const ch = core.findChapter(lw.work, p.chapterId);
         if (!ch) return { ok: false, error: "章节不存在" };
         if (!ch.timeline || !Array.isArray(ch.timeline.clips) || !ch.timeline.clips.length) {
-          ch.timeline = core.syncTimelineFromShots(ch, lw.work, "replace");
+          ch.timeline = core.syncTimelineFromShots(ch, lw.work, "upsert");
         }
         const fmts = options.formats || { jianying: true, fcpxml: true, otio: true, edl: true, srt: true };
         const title = `${lw.work.name}_${ch.title}`;
@@ -2197,7 +2472,7 @@ function createDirectorAgent(opts) {
         const ch = p.chapterId ? core.findChapter(lw.work, p.chapterId) : (lw.work.chapters && lw.work.chapters[0]);
         if (!ch) return { ok: false, error: "章节不存在" };
         if (!ch.timeline || !Array.isArray(ch.timeline.clips) || !ch.timeline.clips.length) {
-          ch.timeline = core.syncTimelineFromShots(ch, lw.work, "replace");
+          ch.timeline = core.syncTimelineFromShots(ch, lw.work, "upsert");
         }
         const rawName = String(options.projectName || data.projectName || `${lw.work.name}_${ch.title}`).trim();
         const safeFolder = rawName.replace(/[<>:"/\\|?*\x00-\x1f]/g, "_").replace(/\s+/g, "_").slice(0, 64) || "MTNode_DaVinci";

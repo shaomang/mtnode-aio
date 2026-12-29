@@ -1743,6 +1743,7 @@ async function init() {
   $("#btnImport").onclick = importWorkflowDialog;
   $("#btnDelWf").onclick = deleteWorkflowDialog;
   $("#btnSettings").onclick = openSettings;
+  if ($("#btnTheme") && typeof toggleThemePanel === "function") $("#btnTheme").onclick = toggleThemePanel;
   if ($("#btnPlugins")) $("#btnPlugins").onclick = openAppPluginsDialog;
   /* 顶栏「工具库」＝直达工具库对话框（只管理本机已保存的工具 / 函数）；
      新建工具节点 / 函数节点的入口在画布右键菜单的「其他节点」二级菜单里（app.js canvasCreateMenuGroups） */

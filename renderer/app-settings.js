@@ -238,6 +238,7 @@ function settingsTipBeside(anchor, text, label) {
 }
 
 function openSettings(opts) {
+  if (typeof closeThemePanel === "function") closeThemePanel();
   /* opts.section === "data"：打开设置并把「配置数据目录」那一节滚进视野
      （顶栏「数据不落应用文件夹」红色警示的点击入口，见 renderer/app-boot.js）。 */
   settingsFocusSection = typeof opts === "string" ? opts : (opts && opts.section) || "";
@@ -1661,76 +1662,7 @@ function openSettingsBody() {
   body.appendChild(busyRow);
   busySelEl = busySel;
 
-  /* 主题(工业 HUD 四档 + 新拟真暗/亮两档;默认 MTNode;选完立刻换肤并由 applyTheme 写盘) */
-  const themeRow = document.createElement("label");
-  themeRow.className = "n-field settings-theme-row";
-  themeRow.style.flexDirection = "row";
-  themeRow.style.alignItems = "center";
-  themeRow.appendChild(document.createTextNode(I18n.t("主题色：")));
-  const themeSel = document.createElement("select");
-  const themeEntries = Object.entries(THEMES);
-  const hasMultipleSkins = new Set(themeEntries.map(([, t]) => (t && t.skin) || "ef")).size > 1;
-  if (hasMultipleSkins) {
-    const groups = [
-      { skin: "skeuo", label: I18n.t("新拟真风格") },
-      { skin: "glass", label: I18n.t("液态玻璃风格") },
-      { skin: "ink", label: I18n.t("东方纸墨风格") },
-      { skin: "brutal", label: I18n.t("包豪斯粗野风格") },
-      { skin: "prism", label: I18n.t("实验前卫风格") },
-      { skin: "ef", label: I18n.t("工业 HUD 风格") },
-    ];
-    for (const g of groups) {
-      const items = themeEntries.filter(([, t]) => ((t && t.skin) || "ef") === g.skin);
-      if (!items.length) continue;
-      const og = document.createElement("optgroup");
-      og.label = g.label;
-      for (const [v, t] of items) {
-        const o = document.createElement("option");
-        o.value = v;
-        o.textContent = I18n.t(t.name);
-        og.appendChild(o);
-      }
-      themeSel.appendChild(og);
-    }
-  } else {
-    for (const [v, t] of themeEntries) {
-      const o = document.createElement("option");
-      o.value = v;
-      o.textContent = I18n.t(t.name);
-      themeSel.appendChild(o);
-    }
-  }
-  themeSel.value =
-    S.config && THEMES[S.config.theme] ? S.config.theme : "skeuo-dark";
-  const themeSwatches = document.createElement("span");
-  themeSwatches.className = "settings-theme-swatches";
-  const paintThemeSwatches = (key) => {
-    const t = THEMES[key] || THEMES["skeuo-dark"] || themeEntries[0]?.[1];
-    themeSwatches.innerHTML = "";
-    if (!t) return;
-    const colors =
-      Array.isArray(t.swatches) && t.swatches.length
-        ? t.swatches
-        : [t.windowBg, t.cyan, t.orange].filter(Boolean);
-    for (const hex of colors) {
-      const dot = document.createElement("i");
-      dot.className = "settings-theme-dot";
-      dot.style.background = hex;
-      themeSwatches.appendChild(dot);
-    }
-  };
-  paintThemeSwatches(themeSel.value);
-  /* applyTheme 内部会自己写盘（全局共用一条路径），这里只补状态行回显，
-     免得同一次换肤写出两份 config-backups 快照 */
-  themeSel.addEventListener("change", () => {
-    applyTheme(themeSel.value);
-    paintThemeSwatches(themeSel.value);
-    settingsStampSavedNow();
-  });
-  themeRow.appendChild(themeSel);
-  themeRow.appendChild(themeSwatches);
-  body.appendChild(themeRow);
-  const themeSelEl = themeSel;
+  /* 主题选择器已独立为顶栏 #btnTheme 按钮（位于「设置」左侧），支持悬停左侧预览。 */
 
   /* ── 顶栏按钮自定义（工具库默认隐藏；可勾选显示/隐藏除「设置」外所有按钮） ── */
   if (typeof window !== "undefined" && window.MTTopbarConfig) {
@@ -3551,7 +3483,7 @@ function openSettingsBody() {
     transcriptView: dshEls.transcriptView
       ? dshTranscriptViewNorm(dshEls.transcriptView.value) || DSH_TRANSCRIPT_DEFAULT
       : dshTranscriptViewGlobal(),
-    theme: themeSelEl ? themeSelEl.value : (S.config.dsh && S.config.dsh.theme) || "skeuo-dark",
+    theme: (S.config && S.config.theme) || (S.config.dsh && S.config.dsh.theme) || "skeuo-dark",
   });
 
   /* 提供商配置（模型服务）已挪到函数开头（设置项最前面），这里不再重复渲染 */
@@ -11747,6 +11679,226 @@ function authorUpdateBlockOf(upd) {
   return box;
 }
 
+function openChangelogModal(opts) {
+  opts = opts || {};
+  openOverlay(I18n.t("更新日志"));
+  const box = $("#overlay .overlay-box");
+  if (box) box.classList.add("changelog-box");
+  const body = $("#ovBody");
+  if (body) body.classList.add("changelog-ov-body");
+
+  const toolbar = document.createElement("div");
+  toolbar.className = "cl-toolbar";
+
+  const search = document.createElement("input");
+  search.type = "search";
+  search.className = "cl-search";
+  search.placeholder = I18n.t("搜索版本号或更新内容…");
+  toolbar.appendChild(search);
+
+  const filters = document.createElement("div");
+  filters.className = "cl-filters";
+  const FILTER_DEFS = [
+    { id: "all", label: I18n.t("全部") },
+    { id: "新增", label: I18n.t("新增") },
+    { id: "改进", label: I18n.t("改进") },
+    { id: "修复", label: I18n.t("修复") },
+  ];
+  let activeFilter = "all";
+  let entries = [];
+  let loaded = false;
+
+  const filterBtns = FILTER_DEFS.map((fd) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "cl-filter" + (fd.id === activeFilter ? " on" : "");
+    b.dataset.f = fd.id;
+    b.textContent = fd.label;
+    b.onclick = () => {
+      activeFilter = fd.id;
+      filterBtns.forEach((x) => x.classList.toggle("on", x === b));
+      renderList();
+    };
+    filters.appendChild(b);
+    return b;
+  });
+  toolbar.appendChild(filters);
+
+  const meta = document.createElement("div");
+  meta.className = "cl-meta";
+  meta.textContent = I18n.t("正在加载更新日志…");
+  toolbar.appendChild(meta);
+
+  const list = document.createElement("div");
+  list.className = "cl-list";
+  const loadingEl = document.createElement("div");
+  loadingEl.className = "cl-empty";
+  loadingEl.textContent = I18n.t("正在加载更新日志…");
+  list.appendChild(loadingEl);
+
+  body.appendChild(toolbar);
+  body.appendChild(list);
+
+  const foot = $("#ovFoot");
+  if (opts.backToAuthor) {
+    const back = document.createElement("button");
+    back.type = "button";
+    back.className = "mini";
+    back.textContent = I18n.t("返回");
+    back.onclick = () => openAuthorPopup();
+    foot.appendChild(back);
+  }
+  const ok = document.createElement("button");
+  ok.type = "button";
+  ok.className = "mini primary";
+  ok.textContent = I18n.t("关闭");
+  ok.onclick = closeOverlay;
+  foot.appendChild(ok);
+
+  const clEsc = (s) =>
+    String(s == null ? "" : s).replace(/[&<>"']/g, (m) => ({
+      "&": "&amp;",
+      "<": "&lt;",
+      ">": "&gt;",
+      '"': "&quot;",
+      "'": "&#39;",
+    }[m]));
+  const clFmt = (s) =>
+    clEsc(s)
+      .replace(/`([^`]+)`/g, "<code>$1</code>")
+      .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+  const secKind = (t) =>
+    /新增/.test(t) ? "新增" : /改进|优化/.test(t) ? "改进" : /修复/.test(t) ? "修复" : "其他";
+  const curVer = S.appVersion ? "v" + String(S.appVersion).trim() : "";
+
+  function renderList() {
+    if (!loaded || !list.isConnected) return;
+    const q = search.value.trim().toLowerCase();
+    const out = [];
+    for (let i = 0; i < entries.length; i++) {
+      const e = entries[i] || {};
+      const verStr = String(e.version || "");
+      const dispVer = String(e.displayVersion || verStr);
+      const sumStr = String(e.summary || "");
+      const dateStr = String(e.date || "");
+      const secs = (Array.isArray(e.sections) ? e.sections : [])
+        .map((sec) => {
+          const title = String((sec && sec.title) || "");
+          const kind = secKind(title);
+          if (activeFilter !== "all" && kind !== activeFilter) return null;
+          const items = (Array.isArray(sec && sec.items) ? sec.items : []).filter((it) => {
+            if (!q) return true;
+            return (
+              String(it).toLowerCase().includes(q) ||
+              verStr.toLowerCase().includes(q) ||
+              dispVer.toLowerCase().includes(q) ||
+              sumStr.toLowerCase().includes(q) ||
+              dateStr.toLowerCase().includes(q)
+            );
+          });
+          return items.length ? { title, kind, items } : null;
+        })
+        .filter(Boolean);
+      const matchHead =
+        !q ||
+        verStr.toLowerCase().includes(q) ||
+        dispVer.toLowerCase().includes(q) ||
+        sumStr.toLowerCase().includes(q) ||
+        dateStr.toLowerCase().includes(q);
+      if (activeFilter === "all" && !secs.length && !matchHead) continue;
+      if (activeFilter !== "all" && !secs.length) continue;
+
+      const isCur = curVer && verStr.toLowerCase() === curVer.toLowerCase();
+      const openAttr = q || activeFilter !== "all" || out.length < 3 ? " open" : "";
+      const summaryPreview = sumStr || (secs[0] && secs[0].items[0]) || "";
+      out.push(
+        '<details class="cl-ver' +
+          (i === 0 ? " latest" : "") +
+          (isCur ? " current" : "") +
+          '"' +
+          openAttr +
+          ">" +
+          '<summary class="cl-sum">' +
+          '<span class="cl-vnum">' +
+          clEsc(dispVer) +
+          "</span>" +
+          (isCur ? '<span class="cl-badge-cur">' + clEsc(I18n.t("当前")) + "</span>" : "") +
+          (dateStr ? '<span class="cl-vdate">' + clEsc(dateStr) + "</span>" : "") +
+          '<span class="cl-vsum">' +
+          clEsc(summaryPreview) +
+          "</span>" +
+          '<span class="cl-chev" aria-hidden="true">▸</span>' +
+          "</summary>" +
+          '<div class="cl-body">' +
+          (sumStr ? '<p class="cl-sum-full">' + clFmt(sumStr) + "</p>" : "") +
+          secs
+            .map(
+              (s) =>
+                '<div class="cl-sec" data-kind="' +
+                clEsc(s.kind) +
+                '">' +
+                "<h3>" +
+                clEsc(s.title) +
+                "</h3>" +
+                "<ul>" +
+                s.items.map((it) => "<li>" + clFmt(it) + "</li>").join("") +
+                "</ul>" +
+                "</div>",
+            )
+            .join("") +
+          "</div>" +
+          "</details>",
+      );
+    }
+    if (q || activeFilter !== "all") {
+      meta.textContent = I18n.t("匹配 ") + out.length + " / " + entries.length + I18n.t(" 个版本");
+    } else {
+      meta.textContent = I18n.t("共收录 ") + entries.length + I18n.t(" 个版本");
+    }
+    list.innerHTML = out.length
+      ? out.join("")
+      : '<div class="cl-empty">' + clEsc(I18n.t("没有找到匹配的更新记录")) + "</div>";
+  }
+
+  search.addEventListener("input", renderList);
+
+  (async () => {
+    try {
+      if (!window.api || typeof window.api.docsChangelog !== "function") {
+        throw new Error("no bridge");
+      }
+      const r = await window.api.docsChangelog();
+      if (!list.isConnected) return;
+      if (!r || !r.ok) {
+        meta.textContent = I18n.t("加载更新日志失败");
+        list.innerHTML =
+          '<div class="cl-empty">' +
+          clEsc(I18n.t("加载更新日志失败")) +
+          (r && r.error ? "：" + clEsc(r.error) : "") +
+          "</div>";
+        return;
+      }
+      entries = Array.isArray(r.entries) ? r.entries : [];
+      loaded = true;
+      if (!entries.length) {
+        meta.textContent = I18n.t("暂无更新日志");
+        list.innerHTML = '<div class="cl-empty">' + clEsc(I18n.t("暂无更新日志")) + "</div>";
+        return;
+      }
+      renderList();
+    } catch (e) {
+      if (!list.isConnected) return;
+      meta.textContent = I18n.t("加载更新日志失败");
+      list.innerHTML =
+        '<div class="cl-empty">' +
+        clEsc(I18n.t("加载更新日志失败")) +
+        (e && e.message ? "：" + clEsc(e.message) : "") +
+        "</div>";
+    }
+  })();
+}
+window.openChangelogModal = openChangelogModal;
+
 function openAuthorPopup() {
   openOverlay("");
   /* 尺寸 / 顶边色只走 .overlay-box.author-box 这个类：以前这里内联 cssText 改的是
@@ -11806,6 +11958,13 @@ function openAuthorPopup() {
   ver.className = "author-ver";
   ver.textContent = "v" + S.appVersion;
   pop.appendChild(ver);
+  const clBtn = document.createElement("button");
+  clBtn.type = "button";
+  clBtn.className = "mini author-cl-btn";
+  clBtn.textContent = I18n.t("更新日志");
+  clBtn.title = I18n.t("查看各版本更新内容");
+  clBtn.onclick = () => openChangelogModal({ backToAuthor: true });
+  pop.appendChild(clBtn);
   /* 版本号下方：有新版本才出现这一块（OSS 给按钮 / 商店版给提示与商店按钮） */
   const upd =
     typeof window.authorUpdateState === "function"
@@ -11849,4 +12008,368 @@ function renderAll() {
   renderStatus();
   renderAssistPanel();
 }
+
+/* ═══════════════ 独立顶栏「主题」面板（#btnTheme，位于「设置」左侧）═══════════════
+   strictly persistent：不挂点外部 / 点蒙层自动关闭，仅通过再点 #btnTheme、窗内 ✕、
+   Esc 或打开设置关闭。悬停 / 聚焦任一主题项时，在面板左侧弹出该主题的微缩界面预览卡。 */
+const THEME_PREVIEW_TOKENS = {
+  "skeuo-dark": {
+    bg: "#181b21", bg2: "#13161b", panel: "#20252e", panel2: "#272d38", code: "#12151a",
+    bd: "#323946", bd2: "#495368", ink: "#eef2f8", muted: "#98a4b8",
+    cyan: "#4cc3ff", orange: "#ff8b3d", green: "#4cd485", radius: "8px",
+  },
+  "skeuo-light": {
+    bg: "#dde2ea", bg2: "#d3d9e3", panel: "#e8ecf2", panel2: "#f1f4f8", code: "#d8dee8",
+    bd: "#bcc5d3", bd2: "#6d798d", ink: "#1b2433", muted: "#58657a",
+    cyan: "#1455ad", orange: "#9e410c", green: "#146c43", radius: "8px",
+  },
+  "glass-dark": {
+    bg: "#0b101d", bg2: "#080c17", panel: "#141d31", panel2: "#1b2742", code: "#0e1526",
+    bd: "#2b3b5c", bd2: "#4d6185", ink: "#f0f5ff", muted: "#9cb0cf",
+    cyan: "#5ce1ff", orange: "#ff8d63", green: "#4ee8a8", radius: "11px",
+  },
+  "glass-light": {
+    bg: "#e4ecf7", bg2: "#dae4f2", panel: "#f1f5fc", panel2: "#f8faff", code: "#e9eff9",
+    bd: "#bfd0e6", bd2: "#6c7f9e", ink: "#142136", muted: "#536580",
+    cyan: "#0a58ca", orange: "#b33d0e", green: "#0c6e46", radius: "11px",
+  },
+  "ink-dark": {
+    bg: "#171513", bg2: "#13110f", panel: "#201d1a", panel2: "#292521", code: "#141210",
+    bd: "#36302a", bd2: "#595046", ink: "#f0e9dd", muted: "#a89d8e",
+    cyan: "#66c9a8", orange: "#f27452", green: "#7ed17d", radius: "4px",
+  },
+  "ink-light": {
+    bg: "#f0e9dc", bg2: "#e7decb", panel: "#f8f3e9", panel2: "#fcf9f2", code: "#ece4d4",
+    bd: "#d4c9b6", bd2: "#786c5c", ink: "#241d15", muted: "#6c5f4e",
+    cyan: "#136657", orange: "#b5331d", green: "#1f6934", radius: "4px",
+  },
+  "brutal-dark": {
+    bg: "#111214", bg2: "#0d0e11", panel: "#1a1c20", panel2: "#23262c", code: "#0d0e11",
+    bd: "#3a3f4a", bd2: "#f7f7f2", ink: "#f7f7f2", muted: "#a8aeb8",
+    cyan: "#2ee6d6", orange: "#ff703d", green: "#a6f040", radius: "2px",
+  },
+  "brutal-light": {
+    bg: "#f3efe4", bg2: "#e7e1d1", panel: "#fffdf7", panel2: "#faf6eb", code: "#ece6d6",
+    bd: "#111111", bd2: "#111111", ink: "#111111", muted: "#4e4a40",
+    cyan: "#1548c7", orange: "#c2350a", green: "#0d6e3a", radius: "2px",
+  },
+  prism: {
+    bg: "#06070d", bg2: "#04050a", panel: "#0e1120", panel2: "#151931", code: "#090b16",
+    bd: "#2a3052", bd2: "#4d5685", ink: "#f2f5ff", muted: "#9da9cb",
+    cyan: "#3bf4ff", orange: "#ff5eb8", green: "#3ef2a8", radius: "9px",
+  },
+  industrial: {
+    bg: "#0d1016", bg2: "#12161f", panel: "#161b25", panel2: "#1b2230", code: "#0f131b",
+    bd: "#2a3342", bd2: "#39465c", ink: "#d8dee8", muted: "#7f8a9c",
+    cyan: "#38d6ff", orange: "#ff8f2e", green: "#5fd68a", radius: "3px",
+  },
+  light: {
+    bg: "#e8ecf3", bg2: "#e1e6ef", panel: "#f7f9fb", panel2: "#f0f4f9", code: "#e3e8f0",
+    bd: "#ccd4e0", bd2: "#98a4b8", ink: "#1c2330", muted: "#586578",
+    cyan: "#0a7489", orange: "#a94f08", green: "#0e5b33", radius: "3px",
+  },
+  dsh: {
+    bg: "#151517", bg2: "#1b1b1c", panel: "#1b1b1c", panel2: "#232324", code: "#151517",
+    bd: "#2a2a2d", bd2: "#3a3a3e", ink: "#ebedf2", muted: "#818590",
+    cyan: "#5686fe", orange: "#ff8f2e", green: "#5fd68a", radius: "3px",
+  },
+  endfield: {
+    bg: "#101010", bg2: "#141414", panel: "#1b1b1b", panel2: "#222222", code: "#141414",
+    bd: "#3b3b3b", bd2: "#565656", ink: "#e9e7e4", muted: "#9a9992",
+    cyan: "#e2dfd2", orange: "#fffa00", green: "#b6d94a", radius: "0px",
+  },
+};
+
+const THEME_GROUPS = [
+  { skin: "skeuo", label: "新拟真风格" },
+  { skin: "glass", label: "液态玻璃风格" },
+  { skin: "ink", label: "东方纸墨风格" },
+  { skin: "brutal", label: "包豪斯粗野风格" },
+  { skin: "prism", label: "实验前卫风格" },
+  { skin: "ef", label: "工业 HUD 风格" },
+];
+
+let _themePopEscBound = null;
+let _themePopResizeBound = null;
+
+function _themeSwatchesOf(key) {
+  const t = (typeof THEMES !== "undefined" && THEMES[key]) || null;
+  if (!t) return [];
+  return Array.isArray(t.swatches) && t.swatches.length
+    ? t.swatches
+    : [t.windowBg, t.cyan, t.orange].filter(Boolean);
+}
+
+function _positionThemePanel(pan) {
+  if (!pan) return;
+  const btn = document.getElementById("btnTheme");
+  const vw = window.innerWidth || 1280;
+  const vh = window.innerHeight || 800;
+  const pw = pan.offsetWidth || 268;
+  const rect = btn && btn.getBoundingClientRect ? btn.getBoundingClientRect() : null;
+  if (rect && rect.width > 0) {
+    const left = Math.max(10, Math.min(vw - pw - 10, rect.right - pw));
+    const top = Math.max(8, Math.min(vh - 120, rect.bottom + 8));
+    pan.style.left = left + "px";
+    pan.style.top = top + "px";
+    pan.style.maxHeight = Math.max(220, vh - top - 16) + "px";
+  } else {
+    pan.style.left = Math.max(10, vw - pw - 16) + "px";
+    pan.style.top = "52px";
+    pan.style.maxHeight = Math.max(220, vh - 68) + "px";
+  }
+}
+
+function _ensureThemePreviewCard() {
+  let card = document.getElementById("themePreviewCard");
+  if (card) return card;
+  card = document.createElement("div");
+  card.id = "themePreviewCard";
+  card.className = "theme-preview-card";
+  card.setAttribute("aria-hidden", "true");
+  card.innerHTML =
+    '<div class="tpv-stage">' +
+      '<div class="tpv-top">' +
+        '<span class="tpv-dots"><i></i><i></i><i></i></span>' +
+        '<span class="tpv-tab active"></span>' +
+        '<span class="tpv-tab"></span>' +
+        '<span class="tpv-cta"></span>' +
+      "</div>" +
+      '<div class="tpv-main">' +
+        '<div class="tpv-canvas">' +
+          '<svg class="tpv-wire" viewBox="0 0 180 100" preserveAspectRatio="none">' +
+            '<path d="M 68 32 C 92 32, 90 66, 112 66" fill="none" stroke="var(--pv-cyan)" stroke-width="2"/>' +
+          "</svg>" +
+          '<div class="tpv-node n1">' +
+            '<div class="tpv-node-h"><i></i><span></span></div>' +
+            '<div class="tpv-node-b"><b></b><b class="s"></b></div>' +
+          "</div>" +
+          '<div class="tpv-node n2">' +
+            '<div class="tpv-node-h ok"><i></i><span></span></div>' +
+            '<div class="tpv-node-b"><b></b><b class="s"></b></div>' +
+          "</div>" +
+        "</div>" +
+        '<div class="tpv-side">' +
+          '<div class="tpv-side-box hi"></div>' +
+          '<div class="tpv-side-box"></div>' +
+          '<div class="tpv-side-line"></div>' +
+          '<div class="tpv-side-line s"></div>' +
+        "</div>" +
+      "</div>" +
+    "</div>" +
+    '<div class="tpv-foot">' +
+      '<div class="tpv-foot-l">' +
+        '<span class="tpv-title"></span>' +
+        '<span class="tpv-badge"></span>' +
+      "</div>" +
+      '<span class="tpv-swatches"></span>' +
+    "</div>";
+  document.body.appendChild(card);
+  return card;
+}
+
+function _hideThemePreview() {
+  const card = document.getElementById("themePreviewCard");
+  if (card) card.classList.remove("on");
+}
+
+function _showThemePreview(key, itemEl) {
+  const pan = document.getElementById("themePickerPop");
+  if (!pan || !pan.classList.contains("on")) return;
+  const meta = (typeof THEMES !== "undefined" && THEMES[key]) || null;
+  if (!meta) return;
+  const tok = THEME_PREVIEW_TOKENS[key] || THEME_PREVIEW_TOKENS["skeuo-dark"];
+  const card = _ensureThemePreviewCard();
+  card.setAttribute("data-preview-skin", meta.skin || "ef");
+  card.setAttribute("data-preview-theme", key);
+  const st = card.style;
+  st.setProperty("--pv-bg", tok.bg);
+  st.setProperty("--pv-bg2", tok.bg2);
+  st.setProperty("--pv-panel", tok.panel);
+  st.setProperty("--pv-panel2", tok.panel2);
+  st.setProperty("--pv-code", tok.code);
+  st.setProperty("--pv-bd", tok.bd);
+  st.setProperty("--pv-bd2", tok.bd2);
+  st.setProperty("--pv-ink", tok.ink);
+  st.setProperty("--pv-muted", tok.muted);
+  st.setProperty("--pv-cyan", tok.cyan);
+  st.setProperty("--pv-orange", tok.orange);
+  st.setProperty("--pv-green", tok.green);
+  st.setProperty("--pv-radius", tok.radius);
+
+  const titleEl = card.querySelector(".tpv-title");
+  if (titleEl) titleEl.textContent = I18n.t(meta.name);
+  const badgeEl = card.querySelector(".tpv-badge");
+  if (badgeEl) {
+    const isLight = meta.mode === "light";
+    badgeEl.textContent = isLight ? I18n.t("亮色") : I18n.t("暗色");
+    badgeEl.classList.toggle("light", isLight);
+  }
+  const swEl = card.querySelector(".tpv-swatches");
+  if (swEl) {
+    swEl.innerHTML = "";
+    for (const hex of _themeSwatchesOf(key)) {
+      const dot = document.createElement("i");
+      dot.className = "tp-dot";
+      dot.style.background = hex;
+      swEl.appendChild(dot);
+    }
+  }
+
+  card.classList.add("on");
+  const panRect = pan.getBoundingClientRect();
+  const itemRect = itemEl && itemEl.getBoundingClientRect ? itemEl.getBoundingClientRect() : panRect;
+  const cw = card.offsetWidth || 292;
+  const ch = card.offsetHeight || 204;
+  const vw = window.innerWidth || 1280;
+  const vh = window.innerHeight || 800;
+  let left = panRect.left - cw - 10;
+  if (left < 12) left = Math.min(vw - cw - 12, panRect.right + 10);
+  if (left < 12) left = 12;
+  const idealTop = itemRect.top - Math.round(ch * 0.28);
+  const top = Math.max(8, Math.min(vh - ch - 8, idealTop));
+  card.style.left = left + "px";
+  card.style.top = top + "px";
+}
+
+function closeThemePanel() {
+  const pan = document.getElementById("themePickerPop");
+  if (pan) pan.classList.remove("on");
+  const btn = document.getElementById("btnTheme");
+  if (btn) btn.classList.remove("on");
+  _hideThemePreview();
+  if (_themePopEscBound) {
+    window.removeEventListener("keydown", _themePopEscBound);
+    _themePopEscBound = null;
+  }
+  if (_themePopResizeBound) {
+    window.removeEventListener("resize", _themePopResizeBound);
+    _themePopResizeBound = null;
+  }
+}
+
+function openThemePanel() {
+  let pan = document.getElementById("themePickerPop");
+  if (!pan) {
+    pan = document.createElement("div");
+    pan.id = "themePickerPop";
+    pan.className = "theme-picker-pop";
+    pan.setAttribute("role", "dialog");
+    pan.setAttribute("aria-label", I18n.t("主题"));
+    document.body.appendChild(pan);
+  }
+  const curKey = S && S.config && THEMES[S.config.theme] ? S.config.theme : "skeuo-dark";
+  pan.innerHTML = "";
+
+  const head = document.createElement("div");
+  head.className = "tp-head";
+  const headText = document.createElement("div");
+  headText.className = "tp-head-text";
+  const title = document.createElement("b");
+  title.textContent = I18n.t("主题");
+  const sub = document.createElement("span");
+  sub.className = "tp-sub";
+  sub.textContent = I18n.t("悬停预览 · 点击立即切换");
+  headText.appendChild(title);
+  headText.appendChild(sub);
+  const xBtn = document.createElement("button");
+  xBtn.type = "button";
+  xBtn.className = "tp-close";
+  xBtn.setAttribute("aria-label", I18n.t("关闭"));
+  xBtn.innerHTML =
+    '<svg viewBox="0 0 24 24" width="12" height="12" aria-hidden="true"><path fill="currentColor" d="M6.4 5.3 12 10.9l5.6-5.6 1.1 1.1L13.1 12l5.6 5.6-1.1 1.1L12 13.1l-5.6 5.6-1.1-1.1L10.9 12 5.3 6.4z"/></svg>';
+  xBtn.onclick = closeThemePanel;
+  head.appendChild(headText);
+  head.appendChild(xBtn);
+  pan.appendChild(head);
+
+  const list = document.createElement("div");
+  list.className = "tp-list";
+  const entries = Object.entries(THEMES);
+  const itemBtns = [];
+  const syncActive = (activeKey) => {
+    for (const pair of itemBtns) {
+      const on = pair.key === activeKey;
+      pair.el.classList.toggle("active", on);
+      pair.el.setAttribute("aria-pressed", on ? "true" : "false");
+    }
+  };
+
+  for (const g of THEME_GROUPS) {
+    const items = entries.filter(([, t]) => ((t && t.skin) || "ef") === g.skin);
+    if (!items.length) continue;
+    const grp = document.createElement("div");
+    grp.className = "tp-group";
+    const gt = document.createElement("div");
+    gt.className = "tp-group-title";
+    gt.textContent = I18n.t(g.label);
+    grp.appendChild(gt);
+    for (const [k, t] of items) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "tp-item" + (k === curKey ? " active" : "");
+      b.dataset.themeKey = k;
+      b.setAttribute("aria-pressed", k === curKey ? "true" : "false");
+      const sw = document.createElement("span");
+      sw.className = "tp-swatches";
+      for (const hex of _themeSwatchesOf(k)) {
+        const dot = document.createElement("i");
+        dot.className = "tp-dot";
+        dot.style.background = hex;
+        sw.appendChild(dot);
+      }
+      const nm = document.createElement("span");
+      nm.className = "tp-name";
+      nm.textContent = I18n.t(t.name);
+      const ck = document.createElement("span");
+      ck.className = "tp-check";
+      ck.setAttribute("aria-hidden", "true");
+      ck.textContent = "✓";
+      b.appendChild(sw);
+      b.appendChild(nm);
+      b.appendChild(ck);
+      b.addEventListener("mouseenter", () => _showThemePreview(k, b));
+      b.addEventListener("focus", () => _showThemePreview(k, b));
+      b.addEventListener("click", () => {
+        if (typeof applyTheme === "function") applyTheme(k);
+        syncActive(k);
+        _showThemePreview(k, b);
+      });
+      itemBtns.push({ key: k, el: b });
+      grp.appendChild(b);
+    }
+    list.appendChild(grp);
+  }
+  list.addEventListener("mouseleave", _hideThemePreview);
+  pan.appendChild(list);
+
+  pan.classList.add("on");
+  const btn = document.getElementById("btnTheme");
+  if (btn) btn.classList.add("on");
+  _positionThemePanel(pan);
+
+  if (!_themePopEscBound) {
+    _themePopEscBound = (ev) => {
+      if (ev.key === "Escape") closeThemePanel();
+    };
+    window.addEventListener("keydown", _themePopEscBound);
+  }
+  if (!_themePopResizeBound) {
+    _themePopResizeBound = () => {
+      const p = document.getElementById("themePickerPop");
+      if (p && p.classList.contains("on")) _positionThemePanel(p);
+    };
+    window.addEventListener("resize", _themePopResizeBound);
+  }
+}
+
+function toggleThemePanel() {
+  const pan = document.getElementById("themePickerPop");
+  if (pan && pan.classList.contains("on")) closeThemePanel();
+  else openThemePanel();
+}
+
+window.openThemePanel = openThemePanel;
+window.closeThemePanel = closeThemePanel;
+window.toggleThemePanel = toggleThemePanel;
 

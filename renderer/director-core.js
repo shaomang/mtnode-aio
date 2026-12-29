@@ -1276,6 +1276,174 @@
     return AUDIO_PROMPT_TARGETS.filter((t) => t.audioRole === r || t.audioRole === "all");
   }
 
+  const AUDIO_MARKER_KINDS = [
+    { id: "hit", label: "瞬态/重击", color: "#f87171" },
+    { id: "drop", label: "Drop/爆发", color: "#fb923c" },
+    { id: "fill", label: "过门/加花", color: "#fbbf24" },
+    { id: "silence", label: "静默/骤停", color: "#94a3b8" },
+    { id: "cut", label: "切镜点", color: "#22d3ee" },
+    { id: "flashcard", label: "闪卡/卡点", color: "#60a5fa" },
+  ];
+
+  const AUDIO_SECTION_COLORS = [
+    "#38bdf8", "#34d399", "#fbbf24", "#fb923c", "#f87171", "#22d3ee", "#a3e635", "#94a3b8",
+  ];
+
+  function normalizeBpm(val) {
+    const n = Number(val);
+    if (!Number.isFinite(n) || n <= 0) return 0;
+    return Math.round(Math.min(400, n) * 100) / 100;
+  }
+
+  function normalizeTimeSignature(raw) {
+    let num = 4;
+    let den = 4;
+    if (typeof raw === "string") {
+      const m = raw.trim().match(/^(\d{1,2})\s*\/\s*(\d{1,2})$/);
+      if (m) { num = Number(m[1]); den = Number(m[2]); }
+    } else if (Array.isArray(raw) && raw.length >= 2) {
+      num = Number(raw[0]);
+      den = Number(raw[1]);
+    } else if (raw && typeof raw === "object") {
+      num = Number(raw.num !== undefined ? raw.num : raw.numerator);
+      den = Number(raw.den !== undefined ? raw.den : raw.denominator);
+    }
+    num = Number.isFinite(num) ? Math.max(1, Math.min(16, Math.round(num))) : 4;
+    den = [2, 4, 8, 16].includes(Math.round(den)) ? Math.round(den) : 4;
+    return { num, den };
+  }
+
+  function normalizeBeatGrid(list, maxDur) {
+    if (!Array.isArray(list) || !list.length) return [];
+    const cap = Number.isFinite(Number(maxDur)) && Number(maxDur) > 0 ? Number(maxDur) + 0.05 : Infinity;
+    const nums = [];
+    for (const v of list) {
+      const n = Number(typeof v === "object" && v !== null ? (v.timeSec !== undefined ? v.timeSec : v.t) : v);
+      if (!Number.isFinite(n) || n < 0 || n > cap) continue;
+      nums.push(round3(n));
+    }
+    nums.sort((a, b) => a - b);
+    const out = [];
+    for (const n of nums) {
+      if (!out.length || n - out[out.length - 1] >= 0.01) out.push(n);
+    }
+    return out;
+  }
+
+  function normalizeAudioSections(list, maxDur) {
+    if (!Array.isArray(list) || !list.length) return [];
+    const cap = Number.isFinite(Number(maxDur)) && Number(maxDur) > 0 ? Number(maxDur) : Infinity;
+    const out = [];
+    for (let i = 0; i < list.length; i++) {
+      const s = list[i];
+      if (!s || typeof s !== "object") continue;
+      const rawSt = s.startSec !== undefined ? s.startSec : s.start;
+      const rawEd = s.endSec !== undefined ? s.endSec : s.end;
+      const st = Number(rawSt);
+      let ed = Number(rawEd);
+      if (!Number.isFinite(st) || !Number.isFinite(ed) || st < 0) continue;
+      if (st >= cap) continue;
+      if (Number.isFinite(cap)) ed = Math.min(cap, ed);
+      if (ed <= st + 0.02) continue;
+      const color = String(s.color || "").trim() || AUDIO_SECTION_COLORS[i % AUDIO_SECTION_COLORS.length];
+      const item = {
+        id: String(s.id || uid("sec")),
+        startSec: round3(st),
+        endSec: round3(ed),
+        label: String(s.label || s.name || `段落 ${i + 1}`).trim() || `段落 ${i + 1}`,
+        color,
+      };
+      if (s.energy !== undefined && Number.isFinite(Number(s.energy))) {
+        item.energy = round3(Math.max(0, Math.min(1, Number(s.energy))));
+      }
+      out.push(item);
+    }
+    out.sort((a, b) => a.startSec - b.startSec || a.endSec - b.endSec);
+    return out;
+  }
+
+  function normalizeAudioMarkers(list, maxDur) {
+    if (!Array.isArray(list) || !list.length) return [];
+    const cap = Number.isFinite(Number(maxDur)) && Number(maxDur) > 0 ? Number(maxDur) + 0.05 : Infinity;
+    const validKinds = new Set(AUDIO_MARKER_KINDS.map((k) => k.id));
+    const out = [];
+    for (let i = 0; i < list.length; i++) {
+      const m = list[i];
+      if (!m || typeof m !== "object") continue;
+      const rawT = m.timeSec !== undefined ? m.timeSec : (m.t !== undefined ? m.t : m.time);
+      const t = Number(rawT);
+      if (!Number.isFinite(t) || t < 0 || t > cap) continue;
+      const rawKind = String(m.kind || "hit").trim().toLowerCase();
+      const kind = validKinds.has(rawKind) ? rawKind : "hit";
+      const item = {
+        id: String(m.id || uid("mrk")),
+        timeSec: round3(t),
+        kind,
+        label: String(m.label || m.name || "").trim() || (AUDIO_MARKER_KINDS.find((k) => k.id === kind) || { label: "标针" }).label,
+      };
+      if (m.instrument !== undefined && String(m.instrument || "").trim()) {
+        item.instrument = String(m.instrument).trim();
+      }
+      out.push(item);
+    }
+    out.sort((a, b) => a.timeSec - b.timeSec);
+    return out;
+  }
+
+  const INSTRUMENT_PRESET_COLORS = [
+    { key: "钢琴", color: "#f5b82e", aliases: ["piano", "keys", "keyboard", "琴"] },
+    { key: "吉他", color: "#fb923c", aliases: ["guitar", "electric guitar", "acoustic"] },
+    { key: "弦乐", color: "#38bdf8", aliases: ["string", "violin", "cello", "viola", "提琴"] },
+    { key: "鼓", color: "#f85149", aliases: ["drum", "kick", "snare", "hihat", "percussion", "打击"] },
+    { key: "贝斯", color: "#4ade80", aliases: ["bass"] },
+    { key: "合成器", color: "#22d3ee", aliases: ["synth", "pad", "lead", "arp", "电音"] },
+    { key: "管乐", color: "#facc15", aliases: ["brass", "sax", "flute", "horn", "trumpet", "萨克斯", "长笛"] },
+    { key: "其他", color: "#94a3b8", aliases: [] },
+  ];
+
+  function defaultInstrumentColor(instrument) {
+    const s = String(instrument || "").trim().toLowerCase();
+    if (!s) return "#f5b82e";
+    for (const p of INSTRUMENT_PRESET_COLORS) {
+      if (p.key !== "其他" && s.includes(p.key)) return p.color;
+      if (Array.isArray(p.aliases) && p.aliases.some((a) => s.includes(a))) return p.color;
+    }
+    return "#f5b82e";
+  }
+
+  function normalizeInstrumentCues(list, sourceDurationSec) {
+    if (!Array.isArray(list) || !list.length) return [];
+    const cap = Number.isFinite(Number(sourceDurationSec)) && Number(sourceDurationSec) > 0
+      ? Number(sourceDurationSec)
+      : Infinity;
+    const out = [];
+    for (let i = 0; i < list.length; i++) {
+      const x = list[i];
+      if (!x || typeof x !== "object") continue;
+      const rs = Number(x.startSec !== undefined ? x.startSec : x.start);
+      const re = Number(x.endSec !== undefined ? x.endSec : x.end);
+      if (!Number.isFinite(rs) || !Number.isFinite(re)) continue;
+      const startSec = Math.max(0, Math.min(cap, rs));
+      const endSec = Math.max(0, Math.min(cap, re));
+      if (endSec <= startSec + 0.01) continue;
+      const instrument = String(x.instrument || "").trim();
+      const label = String(x.label || x.title || x.text || instrument || "乐器片段").trim();
+      const detail = String(x.detail || x.description || x.note || "").trim();
+      const item = {
+        id: String(x.id || uid("inst")),
+        startSec: round3(startSec),
+        endSec: round3(endSec),
+        instrument,
+        label,
+        color: String(x.color || defaultInstrumentColor(instrument || label)),
+      };
+      if (detail) item.detail = detail;
+      out.push(item);
+    }
+    out.sort((a, b) => a.startSec - b.startSec || a.endSec - b.endSec);
+    return out;
+  }
+
   function createDefaultAudioProfile(over, legacyVoiceBinding) {
     const o = over && typeof over === "object" ? over : {};
     const vb = legacyVoiceBinding && typeof legacyVoiceBinding === "object" ? legacyVoiceBinding : {};
@@ -1303,8 +1471,14 @@
       negativeTags: String(o.negativeTags || ""),
       lyrics: String(o.lyrics || ""),
       lyricsCues: Array.isArray(o.lyricsCues) ? normalizeLyricsCues(o.lyricsCues) : [],
+      instrumentCues: Array.isArray(o.instrumentCues) ? normalizeInstrumentCues(o.instrumentCues) : [],
       title: String(o.title || ""),
-      bpm: Number.isFinite(Number(o.bpm)) ? Math.max(0, Math.round(Number(o.bpm))) : 0,
+      bpm: normalizeBpm(o.bpm),
+      beatOffsetSec: Number.isFinite(Number(o.beatOffsetSec)) ? round3(Math.max(0, Number(o.beatOffsetSec))) : 0,
+      timeSignature: normalizeTimeSignature(o.timeSignature),
+      beatGrid: normalizeBeatGrid(o.beatGrid),
+      sections: normalizeAudioSections(o.sections),
+      markers: normalizeAudioMarkers(o.markers),
       instrumental: o.instrumental !== undefined ? !!o.instrumental : true,
       vocalGender: o.vocalGender === "m" || o.vocalGender === "f" ? o.vocalGender : "",
       format: o.format === "wav" ? "wav" : "mp3",
@@ -4705,20 +4879,89 @@
   }
 
   const LYRICS_CUE_SPEC = {
-    version: "1.0",
+    version: "1.1",
     timebase: "source",
-    description: "字幕级严格对轨歌词规范：基于源音频文件 0.000s 坐标系，每条必须具备显式且合法的 startSec/endSec（单位秒，精度 1ms），严禁时间重叠，禁止用音频生成提示词的纯文本估算时间。",
+    description: "字幕级严格对轨歌词规范：基于源音频文件 0.000s 坐标系，每条必须具备显式且合法的 startSec/endSec（单位秒，精度 1ms），严禁时间重叠，禁止用音频生成提示词的纯文本估算时间；可选 words 词级/字级时间（向后兼容 v1.0 句级）。",
     fields: {
       id: "string (可选，唯一标识)",
       startSec: "number (必填，>= 0，源音频开始秒数)",
       endSec: "number (必填，> startSec，且 <= sourceDurationSec)",
       text: "string (必填，单句歌词正文)",
       section: "string (可选，段落标记如 Verse / Chorus)",
+      words: "Array<{ text, startSec, endSec, accent?: boolean }> (可选，词级/字级精确时间戳)",
     },
     acceptedFormats: ["json", "srt", "vtt", "paired_lrc"],
     mcpReadAction: "timeline_lyrics_get",
     mcpWriteAction: "timeline_lyrics_set",
   };
+
+  function validateCueWords(words, cueStart, cueEnd) {
+    if (!Array.isArray(words) || !words.length) return { ok: true, words: [], issues: [] };
+    const issues = [];
+    const cleaned = [];
+    for (let i = 0; i < words.length; i++) {
+      const w = words[i];
+      if (!w || typeof w !== "object") {
+        issues.push({ index: i, message: `第 ${i + 1} 个词不是对象` });
+        continue;
+      }
+      const text = String(w.text == null ? "" : w.text);
+      if (!text.trim()) continue;
+      const rawSt = w.startSec !== undefined ? w.startSec : w.start;
+      const rawEd = w.endSec !== undefined ? w.endSec : w.end;
+      const st = Number(rawSt);
+      const ed = Number(rawEd);
+      if (!Number.isFinite(st) || !Number.isFinite(ed) || st < 0 || ed <= st) {
+        issues.push({ index: i, message: `词「${text.trim()}」时间戳无效 (${rawSt}-${rawEd})` });
+        continue;
+      }
+      if (Number.isFinite(cueStart) && st < cueStart - 0.05) {
+        issues.push({ index: i, message: `词「${text.trim()}」startSec (${st}) 早于所在句起点 (${cueStart})` });
+        continue;
+      }
+      if (Number.isFinite(cueEnd) && ed > cueEnd + 0.05) {
+        issues.push({ index: i, message: `词「${text.trim()}」endSec (${ed}) 晚于所在句终点 (${cueEnd})` });
+        continue;
+      }
+      const entry = {
+        text,
+        startSec: round3(st),
+        endSec: round3(ed),
+      };
+      if (w.accent) entry.accent = true;
+      cleaned.push(entry);
+    }
+    if (issues.length) return { ok: false, error: issues[0].message, issues, words: [] };
+    cleaned.sort((a, b) => a.startSec - b.startSec || a.endSec - b.endSec);
+    for (let i = 1; i < cleaned.length; i++) {
+      if (cleaned[i].startSec < cleaned[i - 1].endSec - 0.002) {
+        const msg = `词「${cleaned[i - 1].text.trim()}」与「${cleaned[i].text.trim()}」时间重叠`;
+        return { ok: false, error: msg, issues: [{ index: i, message: msg }], words: [] };
+      }
+    }
+    return { ok: true, words: cleaned, issues: [] };
+  }
+
+  function normalizeCueWords(words, cueStart, cueEnd) {
+    if (!Array.isArray(words) || !words.length) return [];
+    const out = [];
+    for (const w of words) {
+      if (!w || typeof w !== "object") continue;
+      const text = String(w.text == null ? "" : w.text);
+      if (!text.trim()) continue;
+      let st = Number(w.startSec !== undefined ? w.startSec : w.start);
+      let ed = Number(w.endSec !== undefined ? w.endSec : w.end);
+      if (!Number.isFinite(st) || !Number.isFinite(ed) || st < 0 || ed <= st) continue;
+      if (Number.isFinite(cueStart)) st = Math.max(cueStart - 0.05, st);
+      if (Number.isFinite(cueEnd)) ed = Math.min(cueEnd + 0.05, ed);
+      if (ed <= st + 0.001) continue;
+      const entry = { text, startSec: round3(st), endSec: round3(ed) };
+      if (w.accent) entry.accent = true;
+      out.push(entry);
+    }
+    out.sort((a, b) => a.startSec - b.startSec || a.endSec - b.endSec);
+    return out;
+  }
 
   function validateLyricsCues(cues, sourceDurationSec) {
     if (!Array.isArray(cues)) {
@@ -4780,6 +5023,14 @@
         text,
       };
       if (c.section !== undefined && String(c.section || "").trim()) item.section = String(c.section).trim();
+      if (Array.isArray(c.words) && c.words.length) {
+        const wRes = validateCueWords(c.words, item.startSec, item.endSec);
+        if (!wRes.ok) {
+          issues.push({ index: i, message: `第 ${i + 1} 条词级时间错误：${wRes.error}` });
+          continue;
+        }
+        if (wRes.words.length) item.words = wRes.words;
+      }
       cleaned.push(item);
     }
     if (issues.length) {
@@ -4822,6 +5073,10 @@
         text,
       };
       if (c.section !== undefined && String(c.section || "").trim()) item.section = String(c.section).trim();
+      if (Array.isArray(c.words) && c.words.length) {
+        const nw = normalizeCueWords(c.words, item.startSec, item.endSec);
+        if (nw.length) item.words = nw;
+      }
       out.push(item);
     }
     out.sort((a, b) => a.startSec - b.startSec || a.endSec - b.endSec);
@@ -4913,9 +5168,14 @@
     return [];
   }
 
+  function audioOverlayBaseSec(clip) {
+    if (!clip) return 0;
+    return (Number(clip.timelineStartSec) || 0) + (Number(clip.overlayOffsetSec) || 0);
+  }
+
   function projectClipLyricsToTimeline(clip, cues) {
     if (!clip || !Array.isArray(cues) || !cues.length) return [];
-    const tlStart = Math.max(0, Number(clip.timelineStartSec) || 0);
+    const projBase = audioOverlayBaseSec(clip);
     const clipDur = Math.max(0.05, Number(clip.durationSec) || 0);
     const srcIn = Math.max(0, Number(clip.sourceInSec) || 0);
     const speed = normalizeSpeed(clip.speed);
@@ -4929,9 +5189,12 @@
       const visStart = Math.max(srcIn, cs);
       const visEnd = Math.min(srcEnd, ce);
       if (visEnd <= visStart + 0.02) continue;
-      const tStart = round3(tlStart + (visStart - srcIn) / speed);
-      const tEnd = round3(tlStart + (visEnd - srcIn) / speed);
-      out.push({
+      const rawStart = projBase + (visStart - srcIn) / speed;
+      const rawEnd = projBase + (visEnd - srcIn) / speed;
+      if (rawEnd <= 0.01) continue;
+      const tStart = round3(Math.max(0, rawStart));
+      const tEnd = round3(Math.max(tStart + 0.01, rawEnd));
+      const item = {
         id: String(cue.id || uid("lyr")),
         text: String(cue.text).trim(),
         timelineStartSec: tStart,
@@ -4939,9 +5202,80 @@
         durationSec: round3(tEnd - tStart),
         srcStartSec: round3(visStart),
         srcEndSec: round3(visEnd),
-      });
+      };
+      if (Array.isArray(cue.words) && cue.words.length) {
+        const pWords = [];
+        for (const w of cue.words) {
+          if (!w || !String(w.text || "").trim()) continue;
+          const ws = Number(w.startSec !== undefined ? w.startSec : w.start);
+          const we = Number(w.endSec !== undefined ? w.endSec : w.end);
+          if (!Number.isFinite(ws) || !Number.isFinite(we) || we <= ws) continue;
+          const wvs = Math.max(srcIn, ws);
+          const wve = Math.min(srcEnd, we);
+          if (wve <= wvs + 0.002) continue;
+          const rawWs = projBase + (wvs - srcIn) / speed;
+          const rawWe = projBase + (wve - srcIn) / speed;
+          if (rawWe <= 0.01) continue;
+          const wts = round3(Math.max(0, rawWs));
+          const wte = round3(Math.max(wts + 0.002, rawWe));
+          const pw = {
+            text: String(w.text),
+            startSec: round3(ws),
+            endSec: round3(we),
+            timelineStartSec: wts,
+            timelineEndSec: wte,
+            durationSec: round3(wte - wts),
+          };
+          if (w.accent) pw.accent = true;
+          pWords.push(pw);
+        }
+        if (pWords.length) item.words = pWords;
+      }
+      out.push(item);
     }
     out.sort((a, b) => a.timelineStartSec - b.timelineStartSec);
+    return out;
+  }
+
+  function projectClipInstrumentsToTimeline(clip, cues) {
+    if (!clip || !Array.isArray(cues) || !cues.length) return [];
+    const projBase = audioOverlayBaseSec(clip);
+    const clipDur = Math.max(0.05, Number(clip.durationSec) || 0);
+    const srcIn = Math.max(0, Number(clip.sourceInSec) || 0);
+    const speed = normalizeSpeed(clip.speed);
+    const srcEnd = srcIn + clipDur * speed;
+    const out = [];
+    for (const cue of cues) {
+      if (!cue || typeof cue !== "object") continue;
+      const cs = Number(cue.startSec !== undefined ? cue.startSec : cue.start);
+      const ce = Number(cue.endSec !== undefined ? cue.endSec : cue.end);
+      if (!Number.isFinite(cs) || !Number.isFinite(ce) || ce <= cs) continue;
+      const visStart = Math.max(srcIn, cs);
+      const visEnd = Math.min(srcEnd, ce);
+      if (visEnd <= visStart + 0.01) continue;
+      const rawStart = projBase + (visStart - srcIn) / speed;
+      const rawEnd = projBase + (visEnd - srcIn) / speed;
+      if (rawEnd <= 0.01) continue;
+      const tStart = round3(Math.max(0, rawStart));
+      const tEnd = round3(Math.max(tStart + 0.01, rawEnd));
+      const instrument = String(cue.instrument || "").trim();
+      const label = String(cue.label || cue.title || cue.text || instrument || "乐器片段").trim();
+      out.push({
+        id: String(cue.id || uid("inst")),
+        clipId: clip.id,
+        instrument,
+        label,
+        detail: String(cue.detail || cue.description || cue.note || "").trim(),
+        color: String(cue.color || defaultInstrumentColor(instrument || label)),
+        timelineStartSec: tStart,
+        timelineEndSec: tEnd,
+        durationSec: round3(tEnd - tStart),
+        srcStartSec: round3(visStart),
+        srcEndSec: round3(visEnd),
+        audioPath: clip.path || "",
+      });
+    }
+    out.sort((a, b) => a.timelineStartSec - b.timelineStartSec || a.timelineEndSec - b.timelineEndSec);
     return out;
   }
 
@@ -4958,6 +5292,9 @@
       if (tr.showLyrics !== undefined) {
         tr.showLyrics = tr.showLyrics !== false;
       }
+      if (tr.showInstruments !== undefined) {
+        tr.showInstruments = !!tr.showInstruments;
+      }
       if (tr.kind !== "text") return;
       tr.slim = true;
       const nm = String(tr.name || "").trim();
@@ -4967,12 +5304,533 @@
       }
     });
     if (!Array.isArray(out.clips)) out.clips = [];
+    if (out.beatMap && typeof out.beatMap === "object") {
+      const bmBpm = normalizeBpm(out.beatMap.bpm);
+      const bmGrid = normalizeBeatGrid(out.beatMap.beatGrid);
+      if (bmBpm > 0 || bmGrid.length > 0) {
+        out.beatMap = {
+          bpm: bmBpm,
+          beatOffsetSec: Number.isFinite(Number(out.beatMap.beatOffsetSec)) ? round3(Math.max(0, Number(out.beatMap.beatOffsetSec))) : 0,
+          timeSignature: normalizeTimeSignature(out.beatMap.timeSignature),
+          beatGrid: bmGrid,
+        };
+      } else {
+        delete out.beatMap;
+      }
+    }
+    out.sections = normalizeAudioSections(out.sections);
+    out.markers = normalizeAudioMarkers(out.markers);
     if (!out.audioMix) out.audioMix = createDefaultTimeline(look).audioMix;
     if (!out.compliance) out.compliance = createDefaultTimeline(look).compliance;
     return out;
   }
 
-  function extractTimelineNotes(chapter) {
+  function normAudioPathKey(p) {
+    return String(p || "").replace(/\\/g, "/").trim().toLowerCase();
+  }
+
+  function findLinkedAudioAssetForClip(clip, chapter, work) {
+    if (!clip || !clip.path) return null;
+    const key = normAudioPathKey(clip.path);
+    if (!key) return null;
+    const pool = []
+      .concat(chapter && Array.isArray(chapter.assets) ? chapter.assets : [])
+      .concat(work && work.global && Array.isArray(work.global.assets) ? work.global.assets : [])
+      .filter(Boolean);
+    return pool.find((a) => {
+      if (a.kind !== "audio") return false;
+      if (normAudioPathKey(a.mediaPath) === key) return true;
+      return Array.isArray(a.refGallery) && a.refGallery.some((g) => g && normAudioPathKey(g.path) === key);
+    }) || null;
+  }
+
+  function resolveTimelineBeatConfig(timeline, chapter, work) {
+    const tl = timeline || (chapter && chapter.timeline);
+    if (!tl) return null;
+    if (tl.beatMap && typeof tl.beatMap === "object") {
+      const bmBpm = normalizeBpm(tl.beatMap.bpm);
+      const bmGrid = normalizeBeatGrid(tl.beatMap.beatGrid);
+      if (bmBpm > 0 || bmGrid.length >= 2) {
+        return {
+          bpm: bmBpm,
+          beatOffsetSec: Number.isFinite(Number(tl.beatMap.beatOffsetSec)) ? round3(Math.max(0, Number(tl.beatMap.beatOffsetSec))) : 0,
+          timeSignature: normalizeTimeSignature(tl.beatMap.timeSignature),
+          beatGrid: bmGrid,
+          source: "timeline",
+          clipId: "",
+          assetId: "",
+        };
+      }
+    }
+    const audioClips = (Array.isArray(tl.clips) ? tl.clips : []).filter((c) => c && c.kind === "audio" && c.path);
+    for (const c of audioClips) {
+      const ast = findLinkedAudioAssetForClip(c, chapter, work);
+      const ap = ast && ast.audioProfile;
+      if (!ap) continue;
+      const rawBpm = normalizeBpm(ap.bpm);
+      const rawGrid = normalizeBeatGrid(ap.beatGrid);
+      if (!(rawBpm > 0) && rawGrid.length < 2) continue;
+      const speed = normalizeSpeed(c.speed);
+      const projBase = audioOverlayBaseSec(c);
+      const srcIn = Math.max(0, Number(c.sourceInSec) || 0);
+      const rawOffset = Number.isFinite(Number(ap.beatOffsetSec)) ? Math.max(0, Number(ap.beatOffsetSec)) : 0;
+      const projOffset = projBase + (rawOffset - srcIn) / speed;
+      const projGrid = rawGrid.map((t) => round3(projBase + (t - srcIn) / speed)).filter((t) => t >= -0.001);
+      return {
+        bpm: rawBpm > 0 ? Math.round(rawBpm * speed * 100) / 100 : 0,
+        beatOffsetSec: round3(projOffset),
+        timeSignature: normalizeTimeSignature(ap.timeSignature),
+        beatGrid: projGrid,
+        source: "asset",
+        clipId: c.id || "",
+        assetId: ast.id || "",
+        clipStartSec: projBase,
+        sourceInSec: srcIn,
+        speed,
+      };
+    }
+    return null;
+  }
+
+  function computeBeatTimesInRange(beatCfg, startSec, endSec, subdiv) {
+    if (!beatCfg) return [];
+    const s = Math.max(0, Number(startSec) || 0);
+    const e = Math.max(s, Number(endSec) || s);
+    const div = Number(subdiv) === 2 ? 2 : 1;
+    const ts = normalizeTimeSignature(beatCfg.timeSignature);
+    const num = ts.num || 4;
+    const out = [];
+    if (Array.isArray(beatCfg.beatGrid) && beatCfg.beatGrid.length >= 2) {
+      const grid = beatCfg.beatGrid;
+      for (let i = 0; i < grid.length; i++) {
+        const t = grid[i];
+        if (t >= s - 0.001 && t <= e + 0.001) {
+          out.push({
+            timeSec: round3(t),
+            bar: Math.floor(i / num) + 1,
+            beat: (i % num) + 1,
+            sub: 0,
+            isDownbeat: i % num === 0,
+            isHalfBeat: false,
+          });
+        }
+        if (div === 2 && i + 1 < grid.length) {
+          const mid = (t + grid[i + 1]) / 2;
+          if (mid >= s - 0.001 && mid <= e + 0.001) {
+            out.push({
+              timeSec: round3(mid),
+              bar: Math.floor(i / num) + 1,
+              beat: (i % num) + 1,
+              sub: 0.5,
+              isDownbeat: false,
+              isHalfBeat: true,
+            });
+          }
+        }
+      }
+      return out;
+    }
+    const bpm = Number(beatCfg.bpm) || 0;
+    if (!(bpm > 0)) return [];
+    const period = 60 / bpm;
+    const t0 = Number(beatCfg.beatOffsetSec) || 0;
+    const kStart = Math.floor((s - t0) / period) - 1;
+    const kEnd = Math.ceil((e - t0) / period) + 1;
+    const maxCount = 4000;
+    let emitted = 0;
+    for (let k = kStart; k <= kEnd && emitted < maxCount; k++) {
+      const t = t0 + k * period;
+      if (t >= -0.001 && t >= s - 0.001 && t <= e + 0.001) {
+        const barIdx = Math.floor(k / num);
+        const beatInBar = ((k % num) + num) % num;
+        out.push({
+          timeSec: round3(Math.max(0, t)),
+          bar: Math.max(1, barIdx + 1),
+          beat: beatInBar + 1,
+          sub: 0,
+          isDownbeat: beatInBar === 0,
+          isHalfBeat: false,
+        });
+        emitted++;
+      }
+      if (div === 2) {
+        const th = t + period * 0.5;
+        if (th >= -0.001 && th >= s - 0.001 && th <= e + 0.001) {
+          const barIdx = Math.floor(k / num);
+          const beatInBar = ((k % num) + num) % num;
+          out.push({
+            timeSec: round3(Math.max(0, th)),
+            bar: Math.max(1, barIdx + 1),
+            beat: beatInBar + 1,
+            sub: 0.5,
+            isDownbeat: false,
+            isHalfBeat: true,
+          });
+          emitted++;
+        }
+      }
+    }
+    return out;
+  }
+
+  function formatBarBeat(sec, beatCfg) {
+    if (!beatCfg) return "";
+    const t = Math.max(0, Number(sec) || 0);
+    const ts = normalizeTimeSignature(beatCfg.timeSignature);
+    const num = ts.num || 4;
+    if (Array.isArray(beatCfg.beatGrid) && beatCfg.beatGrid.length >= 2) {
+      const grid = beatCfg.beatGrid;
+      let idx = 0;
+      for (let i = 0; i < grid.length; i++) {
+        if (grid[i] <= t + 0.005) idx = i;
+        else break;
+      }
+      const next = grid[idx + 1];
+      const half = next !== undefined && t >= (grid[idx] + next) / 2 ? ".5" : "";
+      return `${Math.floor(idx / num) + 1}:${(idx % num) + 1}${half}`;
+    }
+    const bpm = Number(beatCfg.bpm) || 0;
+    if (!(bpm > 0)) return "";
+    const period = 60 / bpm;
+    const t0 = Number(beatCfg.beatOffsetSec) || 0;
+    const rawBeats = (t - t0) / period;
+    const whole = Math.floor(rawBeats + 0.005);
+    if (whole < 0) return `0:1`;
+    const frac = rawBeats - whole;
+    const half = frac >= 0.45 ? ".5" : "";
+    return `${Math.floor(whole / num) + 1}:${(whole % num) + 1}${half}`;
+  }
+
+  function collectTimelineAudioStructure(timeline, chapter, work) {
+    const tl = timeline || (chapter && chapter.timeline);
+    const sections = [];
+    const markers = [];
+    const seenSec = new Set();
+    const seenMrk = new Set();
+    const pushSec = (s) => {
+      const key = `${round3(s.startSec)}:${round3(s.endSec)}:${s.label}`;
+      if (seenSec.has(key)) return;
+      seenSec.add(key);
+      sections.push(s);
+    };
+    const pushMrk = (m) => {
+      const key = `${round3(m.timeSec)}:${m.kind}:${m.label}`;
+      if (seenMrk.has(key)) return;
+      seenMrk.add(key);
+      markers.push(m);
+    };
+    if (tl) {
+      for (const s of normalizeAudioSections(tl.sections)) pushSec(Object.assign({}, s, { source: "timeline" }));
+      for (const m of normalizeAudioMarkers(tl.markers)) pushMrk(Object.assign({}, m, { source: "timeline" }));
+      const audioClips = (Array.isArray(tl.clips) ? tl.clips : []).filter((c) => c && c.kind === "audio" && c.path);
+      for (const c of audioClips) {
+        const ast = findLinkedAudioAssetForClip(c, chapter, work);
+        const ap = ast && ast.audioProfile;
+        if (!ap) continue;
+        const speed = normalizeSpeed(c.speed);
+        const projBase = audioOverlayBaseSec(c);
+        const clipDur = Math.max(0.05, Number(c.durationSec) || 0);
+        const srcIn = Math.max(0, Number(c.sourceInSec) || 0);
+        const srcEnd = srcIn + clipDur * speed;
+        for (const s of normalizeAudioSections(ap.sections)) {
+          const vs = Math.max(srcIn, s.startSec);
+          const ve = Math.min(srcEnd, s.endSec);
+          if (ve <= vs + 0.02) continue;
+          const rawS = projBase + (vs - srcIn) / speed;
+          const rawE = projBase + (ve - srcIn) / speed;
+          if (rawE <= 0.01) continue;
+          const cs = round3(Math.max(0, rawS));
+          const ce = round3(Math.max(cs + 0.01, rawE));
+          pushSec(Object.assign({}, s, {
+            startSec: cs,
+            endSec: ce,
+            source: "asset",
+            assetId: ast.id,
+            clipId: c.id,
+          }));
+        }
+        for (const m of normalizeAudioMarkers(ap.markers)) {
+          if (m.timeSec < srcIn - 0.005 || m.timeSec > srcEnd + 0.005) continue;
+          const rawT = projBase + (m.timeSec - srcIn) / speed;
+          if (rawT < -0.005) continue;
+          pushMrk(Object.assign({}, m, {
+            sourceTimeSec: m.timeSec,
+            timeSec: round3(Math.max(0, rawT)),
+            source: "asset",
+            assetId: ast.id,
+            clipId: c.id,
+          }));
+        }
+      }
+    }
+    sections.sort((a, b) => a.startSec - b.startSec || a.endSec - b.endSec);
+    markers.sort((a, b) => a.timeSec - b.timeSec);
+    return { sections, markers };
+  }
+
+  function buildShotsFromAudioIntervals({ intervals, chapter, work, timeline, prefix, startIndex, useAlignedAudioRef, alignedAudioTrackIds }) {
+    const tl = timeline || (chapter && chapter.timeline) || createDefaultTimeline(work && work.look);
+    const pfx = String(prefix || "S").trim() || "S";
+    const startIdx = Math.max(1, Math.round(Number(startIndex) || 1));
+    const struct = collectTimelineAudioStructure(tl, chapter, work);
+    const allLyrics = [];
+    for (const c of (Array.isArray(tl.clips) ? tl.clips : [])) {
+      if (!c || c.kind !== "audio") continue;
+      const ast = findLinkedAudioAssetForClip(c, chapter, work);
+      const cues = (Array.isArray(c.lyricsCues) && c.lyricsCues.length)
+        ? c.lyricsCues
+        : (ast && ast.audioProfile && Array.isArray(ast.audioProfile.lyricsCues) ? ast.audioProfile.lyricsCues : []);
+      if (cues.length) {
+        projectClipLyricsToTimeline(c, cues).forEach((q) => allLyrics.push(q));
+      }
+    }
+    const items = [];
+    const sorted = (Array.isArray(intervals) ? intervals : [])
+      .map((iv, i) => ({
+        startSec: Math.max(0, Number(iv && iv.startSec) || 0),
+        endSec: Math.max(0, Number(iv && iv.endSec) || 0),
+        label: String((iv && iv.label) || `段落 ${i + 1}`).trim(),
+      }))
+      .filter((iv) => iv.endSec > iv.startSec + 0.1)
+      .sort((a, b) => a.startSec - b.startSec);
+
+    sorted.forEach((iv, i) => {
+      const idx = startIdx + i;
+      const code = `${pfx}${String(idx).padStart(2, "0")}`;
+      const dur = round2(Math.max(0.5, iv.endSec - iv.startSec));
+      const ovMarkers = struct.markers.filter((m) => m.timeSec >= iv.startSec - 0.01 && m.timeSec <= iv.endSec + 0.01);
+      const ovLyrics = allLyrics.filter((q) => q.timelineEndSec > iv.startSec + 0.01 && q.timelineStartSec < iv.endSec - 0.01);
+      const descLines = [`[${round3(iv.startSec)}s – ${round3(iv.endSec)}s · ${dur}s] ${iv.label}`];
+      if (ovMarkers.length) {
+        descLines.push(`卡点标针：${ovMarkers.map((m) => `${m.timeSec}s ${m.label}`).join(" / ")}`);
+      }
+      if (ovLyrics.length) {
+        descLines.push(`对应歌词：${ovLyrics.map((q) => q.text).join(" / ")}`);
+      }
+      const sh = createEmptyShot({
+        code,
+        title: iv.label || code,
+        order: idx,
+        sceneTag: iv.label,
+        durationSec: dur,
+        storyDesc: descLines.join("\n"),
+        promptText: "",
+        videoNode: createDefaultVideoNode({
+          duration: dur,
+          useAlignedAudioRef: useAlignedAudioRef !== false,
+          alignedAudioTrackIds: Array.isArray(alignedAudioTrackIds) ? alignedAudioTrackIds.slice() : [],
+        }, work && work.look),
+      }, work && work.look);
+      items.push({ shot: sh, startSec: round3(iv.startSec), endSec: round3(iv.endSec), durationSec: round3(iv.endSec - iv.startSec) });
+    });
+    return items;
+  }
+
+  function formatAudioRefToken(refType, index, labelText) {
+    const prefix = refType === "instrument" ? "乐" : "词";
+    const clean = String(labelText || "").replace(/[\r\n「」]+/g, " ").trim().slice(0, 18) || (prefix === "乐" ? "乐器片段" : "歌词");
+    return `@${prefix}#${Math.max(1, Number(index) || 1)}「${clean}」`;
+  }
+
+  function collectTimelineAudioRefItems(timeline, chapter, work, range) {
+    const tl = timeline || (chapter && chapter.timeline);
+    const fps = (tl && Number(tl.fps)) || 24;
+    const lyrics = [];
+    const instruments = [];
+    if (!tl || !Array.isArray(tl.clips)) return { lyrics, instruments, all: [] };
+    const audioClips = tl.clips
+      .filter((c) => c && c.kind === "audio")
+      .slice()
+      .sort((a, b) => (Number(a.timelineStartSec) || 0) - (Number(b.timelineStartSec) || 0));
+
+    for (const c of audioClips) {
+      const ast = findLinkedAudioAssetForClip(c, chapter, work);
+      const ap = ast && ast.audioProfile;
+      const rawLyr = (Array.isArray(c.lyricsCues) && c.lyricsCues.length)
+        ? c.lyricsCues
+        : (ap && Array.isArray(ap.lyricsCues) ? ap.lyricsCues : []);
+      if (rawLyr.length) {
+        for (const qc of projectClipLyricsToTimeline(c, rawLyr)) {
+          lyrics.push({
+            refType: "lyric",
+            id: qc.id,
+            clipId: c.id,
+            instrument: "",
+            label: qc.text,
+            text: qc.text,
+            detail: "",
+            color: "#22d3ee",
+            timelineStartSec: qc.timelineStartSec,
+            timelineEndSec: qc.timelineEndSec,
+            durationSec: qc.durationSec,
+            timecode: `${fmtTc(qc.timelineStartSec, fps)} ~ ${fmtTc(qc.timelineEndSec, fps)}`,
+            srcStartSec: qc.srcStartSec,
+            srcEndSec: qc.srcEndSec,
+            audioPath: c.path || "",
+          });
+        }
+      }
+      const rawInst = (Array.isArray(c.instrumentCues) && c.instrumentCues.length)
+        ? c.instrumentCues
+        : (ap && Array.isArray(ap.instrumentCues) ? ap.instrumentCues : []);
+      if (rawInst.length) {
+        for (const ic of projectClipInstrumentsToTimeline(c, rawInst)) {
+          instruments.push({
+            refType: "instrument",
+            id: ic.id,
+            clipId: c.id,
+            instrument: ic.instrument,
+            label: ic.label,
+            text: ic.label,
+            detail: ic.detail,
+            color: ic.color,
+            timelineStartSec: ic.timelineStartSec,
+            timelineEndSec: ic.timelineEndSec,
+            durationSec: ic.durationSec,
+            timecode: `${fmtTc(ic.timelineStartSec, fps)} ~ ${fmtTc(ic.timelineEndSec, fps)}`,
+            srcStartSec: ic.srcStartSec,
+            srcEndSec: ic.srcEndSec,
+            audioPath: ic.audioPath || c.path || "",
+          });
+        }
+      }
+    }
+
+    lyrics.sort((a, b) => a.timelineStartSec - b.timelineStartSec || a.timelineEndSec - b.timelineEndSec);
+    instruments.sort((a, b) => a.timelineStartSec - b.timelineStartSec || a.timelineEndSec - b.timelineEndSec);
+    lyrics.forEach((it, i) => {
+      it.index = i + 1;
+      it.token = formatAudioRefToken("lyric", it.index, it.text);
+    });
+    instruments.forEach((it, i) => {
+      it.index = i + 1;
+      it.token = formatAudioRefToken("instrument", it.index, it.label);
+    });
+    const hasRange = range && Number.isFinite(Number(range.startSec)) && Number.isFinite(Number(range.endSec)) && Number(range.endSec) > Number(range.startSec);
+    if (hasRange) {
+      const rs = Number(range.startSec);
+      const re = Number(range.endSec);
+      const overlaps = (it) => (Number(it.timelineStartSec) || 0) < re - 0.005 && (Number(it.timelineEndSec) || 0) > rs + 0.005;
+      const fLyrics = lyrics.filter(overlaps);
+      const fInst = instruments.filter(overlaps);
+      return { lyrics: fLyrics, instruments: fInst, all: fLyrics.concat(fInst) };
+    }
+    return { lyrics, instruments, all: lyrics.concat(instruments) };
+  }
+
+  function resolveNoteAudioRefs(text, timeline, chapter, work, range) {
+    const src = String(text || "");
+    if (!src.includes("@")) return [];
+    const re = /@(词|歌词|乐|乐器)(?:#(\d+))?「([^」\n]+)」/g;
+    const hasRange = range && Number.isFinite(Number(range.startSec)) && Number.isFinite(Number(range.endSec)) && Number(range.endSec) > Number(range.startSec);
+    const cat = collectTimelineAudioRefItems(timeline, chapter, work, hasRange ? range : undefined);
+    const fullCat = hasRange ? collectTimelineAudioRefItems(timeline, chapter, work) : cat;
+    const out = [];
+    const matchInPool = (pool, idxNum, body, refType) => {
+      let hit = null;
+      if (idxNum > 0) {
+        const byIdx = pool.find((x) => x.index === idxNum);
+        if (byIdx && (byIdx.label.includes(body) || body.includes(byIdx.label.slice(0, 8)) || !body)) {
+          hit = byIdx;
+        }
+      }
+      if (!hit && body) {
+        hit = pool.find((x) => x.label === body || x.text === body)
+          || pool.find((x) => x.label.includes(body) || body.includes(x.label))
+          || (refType === "instrument" ? pool.find((x) => x.instrument && body.includes(x.instrument)) : null);
+      }
+      if (!hit && idxNum > 0) {
+        hit = pool.find((x) => x.index === idxNum) || null;
+      }
+      return hit;
+    };
+    let m;
+    while ((m = re.exec(src)) !== null) {
+      const token = m[0];
+      const prefix = m[1];
+      const idxNum = m[2] ? Number(m[2]) : 0;
+      const body = String(m[3] || "").trim();
+      const refType = (prefix === "乐" || prefix === "乐器") ? "instrument" : "lyric";
+      const pool = refType === "instrument" ? cat.instruments : cat.lyrics;
+      const hit = matchInPool(pool, idxNum, body, refType);
+      if (hit) {
+        out.push({
+          token,
+          startOffset: m.index,
+          endOffset: m.index + token.length,
+          refType,
+          index: hit.index,
+          id: hit.id,
+          clipId: hit.clipId,
+          instrument: hit.instrument || "",
+          label: hit.label,
+          text: hit.text,
+          detail: hit.detail || "",
+          timelineStartSec: hit.timelineStartSec,
+          timelineEndSec: hit.timelineEndSec,
+          durationSec: hit.durationSec,
+          timecode: hit.timecode,
+          srcStartSec: hit.srcStartSec,
+          srcEndSec: hit.srcEndSec,
+          audioPath: hit.audioPath || "",
+          color: hit.color,
+          resolved: true,
+        });
+      } else {
+        const fullPool = refType === "instrument" ? fullCat.instruments : fullCat.lyrics;
+        const outOfRange = hasRange && !!matchInPool(fullPool, idxNum, body, refType);
+        out.push({
+          token,
+          startOffset: m.index,
+          endOffset: m.index + token.length,
+          refType,
+          index: idxNum || 0,
+          id: "",
+          clipId: "",
+          instrument: "",
+          label: body,
+          text: body,
+          detail: "",
+          timelineStartSec: 0,
+          timelineEndSec: 0,
+          durationSec: 0,
+          timecode: "",
+          srcStartSec: 0,
+          srcEndSec: 0,
+          audioPath: "",
+          color: refType === "instrument" ? "#f5b82e" : "#22d3ee",
+          resolved: false,
+          outOfRange,
+        });
+      }
+    }
+    return out;
+  }
+
+  function expandNoteTextForAi(text, refs) {
+    const src = String(text || "");
+    const list = Array.isArray(refs) ? refs.filter((r) => r && r.resolved) : [];
+    if (!list.length) return src;
+    const sorted = list.slice().sort((a, b) => a.startOffset - b.startOffset);
+    let out = "";
+    let cursor = 0;
+    for (const r of sorted) {
+      if (r.startOffset < cursor) continue;
+      out += src.slice(cursor, r.startOffset);
+      const kindTag = r.refType === "instrument"
+        ? ("乐器" + (r.instrument ? "·" + r.instrument : ""))
+        : "歌词";
+      const fullDesc = r.refType === "instrument"
+        ? `${r.label}${r.detail ? " — " + r.detail : ""}`
+        : r.text;
+      out += `${r.token}[${kindTag} ${Number(r.timelineStartSec).toFixed(3)}s–${Number(r.timelineEndSec).toFixed(3)}s (${Number(r.durationSec).toFixed(2)}s): ${fullDesc}]`;
+      cursor = r.endOffset;
+    }
+    out += src.slice(cursor);
+    return out;
+  }
+
+  function extractTimelineNotes(chapter, work) {
     if (!chapter || !chapter.timeline) return [];
     const tl = normalizeTimeline(chapter.timeline);
     const fps = Number(tl.fps) || 24;
@@ -5039,6 +5897,9 @@
           subShots: subHits,
         });
       }
+      const contentStr = String(c.text || c.label || "").trim();
+      const audioRefs = resolveNoteAudioRefs(contentStr, tl, chapter, work, { startSec: st, endSec: ed });
+      const expandedContent = expandNoteTextForAi(contentStr, audioRefs);
       return {
         id: c.id,
         trackId: c.trackId,
@@ -5047,7 +5908,9 @@
         endSec: round3(ed),
         durationSec: round3(dur),
         timecode: `${fmtTc(st, fps)} ~ ${fmtTc(ed, fps)}`,
-        content: String(c.text || c.label || "").trim(),
+        content: contentStr,
+        expandedContent,
+        audioRefs,
         showInPreview: c.showInPreview !== false,
         posX: Number.isFinite(Number(c.posX)) ? Number(c.posX) : null,
         posY: Number.isFinite(Number(c.posY)) ? Number(c.posY) : null,
@@ -5056,26 +5919,56 @@
     });
   }
 
-  function syncTimelineFromShots(chapter, work, mode) {
+  function syncTimelineFromShots(chapter, work, _mode) {
     const ch = chapter || {};
     const look = (work && work.look) || {};
     const tl = normalizeTimeline(ch.timeline, look);
     const shots = Array.isArray(ch.shots) ? ch.shots : [];
-    const preserveCustom = mode === "append_missing";
 
-    if (!preserveCustom) {
-      tl.clips = tl.clips.filter((c) => c && c.trackId !== "v1" && c.trackId !== "a1" && !c.fromShotId);
-    }
-    const existingShotIds = new Set(tl.clips.filter((c) => c && c.fromShotId && c.trackId === "v1").map((c) => c.fromShotId));
+    // 严格非破坏性 upsert：永不删除音轨音乐/注释/自定义片段，也不修改已入轨镜头
+    const existingVideoShotIds = new Set(
+      tl.clips
+        .filter((c) => c && c.fromShotId && c.kind !== "audio" && c.kind !== "text")
+        .map((c) => c.fromShotId)
+    );
+    const existingAudioShotIds = new Set(
+      tl.clips
+        .filter((c) => c && c.fromShotId && c.kind === "audio")
+        .map((c) => c.fromShotId)
+    );
+
+    const targetVideoTr =
+      tl.tracks.find((t) => t && t.id === "v1") ||
+      tl.tracks.find((t) => t && t.kind === "video") ||
+      ensureTrackExists(tl, "v1", "video");
+
     let cursor = 0;
-    if (preserveCustom) {
-      for (const c of tl.clips) {
-        if (c.trackId === "v1") cursor = Math.max(cursor, (Number(c.timelineStartSec) || 0) + (Number(c.durationSec) || 0));
+    for (const c of tl.clips) {
+      if (c && c.trackId === targetVideoTr.id) {
+        cursor = Math.max(cursor, (Number(c.timelineStartSec) || 0) + (Number(c.durationSec) || 0));
       }
     }
 
+    const findOrCreateFreeAudioTrack = (startSec, endSec) => {
+      const isFree = (trId) => !tl.clips.some((c) => {
+        if (!c || c.trackId !== trId) return false;
+        const cs = Math.max(0, Number(c.timelineStartSec) || 0);
+        const ce = cs + Math.max(0.05, Number(c.durationSec) || 0);
+        return startSec < ce - 0.005 && endSec > cs + 0.005;
+      });
+      const audioTracks = tl.tracks.filter((t) => t && t.kind === "audio" && !t.locked);
+      const free = audioTracks.find((t) => isFree(t.id));
+      if (free) return free;
+      const addRes = applyTimelineOp(tl, { type: "add_track", kind: "audio", position: "bottom" });
+      if (addRes && addRes.ok && addRes.track) {
+        tl.tracks = addRes.timeline.tracks;
+        return addRes.track;
+      }
+      return ensureTrackExists(tl, "a1", "audio");
+    };
+
     for (const sh of shots) {
-      if (!sh || (preserveCustom && existingShotIds.has(sh.id))) continue;
+      if (!sh || !sh.id || existingVideoShotIds.has(sh.id)) continue;
       const take = selectedTakeOf(sh);
       const mediaPath = (take && take.path) || (sh.continuity && sh.continuity.startFramePath) || "";
       const hasVideo = !!(take && take.path && !/\.(png|jpe?g|webp|bmp|gif)$/i.test(take.path));
@@ -5084,7 +5977,7 @@
       const isImg = /\.(png|jpe?g|webp|bmp|gif)$/i.test(mediaPath);
       tl.clips.push({
         id: uid("clip"),
-        trackId: "v1",
+        trackId: targetVideoTr.id,
         fromShotId: sh.id,
         kind: isImg ? "image" : "video",
         label: sh.title ? `${sh.code} · ${sh.title}` : sh.code,
@@ -5098,13 +5991,15 @@
         volume: 1,
         muted: false,
       });
+      existingVideoShotIds.add(sh.id);
 
       const dlg = sh.dialogue || {};
-      if (dlg.audioPath) {
+      if (dlg.audioPath && !existingAudioShotIds.has(sh.id)) {
         const aDur = Math.min(dur, Math.max(0.5, Number(dlg.durationSec) || dur));
+        const aTr = findOrCreateFreeAudioTrack(cursor, cursor + aDur);
         tl.clips.push({
           id: uid("clip"),
-          trackId: "a1",
+          trackId: aTr.id,
           fromShotId: sh.id,
           kind: "audio",
           label: `${sh.code} 对白`,
@@ -5118,6 +6013,7 @@
           volume: 1,
           muted: false,
         });
+        existingAudioShotIds.add(sh.id);
       }
       cursor = round3(cursor + dur);
     }
@@ -5305,7 +6201,7 @@
     return round3(maxEnd);
   }
 
-  function computeSnapTime(timeline, rawSec, pxPerSec, excludeClipIdOrSet, playheadSec, snapPx) {
+  function computeSnapTime(timeline, rawSec, pxPerSec, excludeClipIdOrSet, playheadSec, snapPx, extraOpts) {
     const raw = Math.max(0, Number(rawSec) || 0);
     const zoom = Math.max(0.2, Number(pxPerSec) || 60);
     const threshold = (Number(snapPx) > 0 ? Number(snapPx) : 8) / zoom;
@@ -5319,6 +6215,25 @@
       const st = Math.max(0, Number(c.timelineStartSec) || 0);
       const ed = st + Math.max(0.05, Number(c.durationSec) || 0);
       candidates.push({ sec: st, prio: 2 }, { sec: ed, prio: 2 });
+    }
+    const eo = extraOpts && typeof extraOpts === "object" ? extraOpts : null;
+    if (eo) {
+      if (Array.isArray(eo.markers)) {
+        for (const m of eo.markers) {
+          if (m && Number.isFinite(Number(m.timeSec))) candidates.push({ sec: Math.max(0, Number(m.timeSec)), prio: 2.2 });
+        }
+      }
+      if (Array.isArray(eo.sections)) {
+        for (const s of eo.sections) {
+          if (!s) continue;
+          if (Number.isFinite(Number(s.startSec))) candidates.push({ sec: Math.max(0, Number(s.startSec)), prio: 2.2 });
+          if (Number.isFinite(Number(s.endSec))) candidates.push({ sec: Math.max(0, Number(s.endSec)), prio: 2.2 });
+        }
+      }
+      if (eo.beatSnap && eo.beatCfg) {
+        const beats = computeBeatTimesInRange(eo.beatCfg, Math.max(0, raw - threshold - 1), raw + threshold + 1, eo.beatSubdiv || 1);
+        for (const b of beats) candidates.push({ sec: b.timeSec, prio: b.isDownbeat ? 2.1 : 2.5 });
+      }
     }
 
     let best = null;
@@ -5378,6 +6293,38 @@
       }
     }
     return out;
+  }
+
+  function clampClipFades(c, rawIn, rawOut) {
+    if (!c) return;
+    const dur = Math.max(0.05, Number(c.durationSec) || 0.05);
+    let fIn = rawIn !== undefined ? Math.max(0, Number(rawIn) || 0) : Math.max(0, Number(c.fadeInSec) || 0);
+    let fOut = rawOut !== undefined ? Math.max(0, Number(rawOut) || 0) : Math.max(0, Number(c.fadeOutSec) || 0);
+    if (fIn + fOut > dur) {
+      const sum = fIn + fOut;
+      if (sum > 0) {
+        fIn = (fIn / sum) * dur;
+        fOut = (fOut / sum) * dur;
+      }
+    }
+    fIn = round2(Math.max(0, fIn));
+    fOut = round2(Math.max(0, fOut));
+    if (fIn > 0) c.fadeInSec = fIn;
+    else delete c.fadeInSec;
+    if (fOut > 0) c.fadeOutSec = fOut;
+    else delete c.fadeOutSec;
+  }
+
+  function evaluateClipFadeOpacity(clip, localSec) {
+    if (!clip) return 1;
+    const dur = Math.max(0.05, Number(clip.durationSec) || 0.05);
+    const fIn = Math.max(0, Math.min(dur, Number(clip.fadeInSec) || 0));
+    const fOut = Math.max(0, Math.min(dur, Number(clip.fadeOutSec) || 0));
+    if (fIn <= 0.005 && fOut <= 0.005) return 1;
+    const t = Math.max(0, Math.min(dur, Number(localSec) || 0));
+    const aIn = fIn > 0.005 ? Math.min(1, t / fIn) : 1;
+    const aOut = fOut > 0.005 ? Math.min(1, (dur - t) / fOut) : 1;
+    return Math.max(0, Math.min(1, Math.min(aIn, aOut)));
   }
 
   function evaluateClipVolumeAt(clip, localSec) {
@@ -6309,6 +7256,12 @@
         if (!vLyr.ok) return { ok: false, error: "lyricsCues 校验失败：" + vLyr.error, issues: vLyr.issues };
         c.lyricsCues = vLyr.cues;
       }
+      if (Array.isArray(o.instrumentCues) && o.instrumentCues.length) {
+        c.instrumentCues = normalizeInstrumentCues(o.instrumentCues, rawSrcDur > 0 ? rawSrcDur : undefined);
+      }
+      if (o.fadeInSec !== undefined || o.fadeOutSec !== undefined) {
+        clampClipFades(c, o.fadeInSec, o.fadeOutSec);
+      }
       if (o.lyricsAligned !== undefined) c.lyricsAligned = !!o.lyricsAligned;
       if (o.posX !== undefined && o.posX !== null && Number.isFinite(Number(o.posX))) {
         c.posX = round2(Math.max(0, Math.min(95, Number(o.posX))));
@@ -6330,6 +7283,9 @@
       if (o.audioDetached) c.audioDetached = true;
       if (o.detachedAudioClipId) c.detachedAudioClipId = String(o.detachedAudioClipId);
       if (o.detachedFromClipId) c.detachedFromClipId = String(o.detachedFromClipId);
+      if (o.overlayOffsetSec !== undefined && Number.isFinite(Number(o.overlayOffsetSec)) && Math.abs(Number(o.overlayOffsetSec)) > 1e-4) {
+        c.overlayOffsetSec = round3(Number(o.overlayOffsetSec));
+      }
       clips.push(c);
       return { ok: true, timeline: tl, clip: c, rippledShiftSec };
     }
@@ -6401,6 +7357,14 @@
         if (o.detachedFromClipId) c.detachedFromClipId = String(o.detachedFromClipId);
         else delete c.detachedFromClipId;
       }
+      if (o.overlayOffsetSec !== undefined) {
+        const ov = Number(o.overlayOffsetSec);
+        if (o.overlayOffsetSec !== null && o.overlayOffsetSec !== "" && Number.isFinite(ov) && Math.abs(ov) > 1e-4) {
+          c.overlayOffsetSec = round3(ov);
+        } else {
+          delete c.overlayOffsetSec;
+        }
+      }
       if (o.volume !== undefined) {
         const nv = Number(o.volume);
         c.volume = Number.isFinite(nv) ? Math.max(0, Math.min(2, nv)) : 0;
@@ -6421,6 +7385,13 @@
           c.lyricsCues = vLyr.cues;
         } else {
           delete c.lyricsCues;
+        }
+      }
+      if (o.instrumentCues !== undefined) {
+        if (Array.isArray(o.instrumentCues) && o.instrumentCues.length) {
+          c.instrumentCues = normalizeInstrumentCues(o.instrumentCues, Number(c.sourceDurationSec) > 0 ? Number(c.sourceDurationSec) : undefined);
+        } else {
+          delete c.instrumentCues;
         }
       }
       if (o.lyricsAligned !== undefined) c.lyricsAligned = !!o.lyricsAligned;
@@ -6483,6 +7454,11 @@
           c.sourceOutSec = round3(srcOut);
         }
       }
+      if (o.fadeInSec !== undefined || o.fadeOutSec !== undefined || o.durationSec !== undefined || o.speed !== undefined) {
+        if (o.fadeInSec !== undefined || o.fadeOutSec !== undefined || Number(c.fadeInSec) > 0 || Number(c.fadeOutSec) > 0) {
+          clampClipFades(c, o.fadeInSec, o.fadeOutSec);
+        }
+      }
       return { ok: true, timeline: tl, clip: c };
     }
 
@@ -6495,9 +7471,18 @@
         const targetTrack = ensureTrackExists(tl, o.trackId, kindHint);
         if (targetTrack) targetTrackId = targetTrack.id;
       }
-      const desired = o.timelineStartSec !== undefined ? Math.max(0, Number(o.timelineStartSec) || 0) : Number(c.timelineStartSec) || 0;
+      const oldStart = Number(c.timelineStartSec) || 0;
+      const desired = o.timelineStartSec !== undefined ? Math.max(0, Number(o.timelineStartSec) || 0) : oldStart;
       const dur = Math.max(0.1, Number(c.durationSec) || 0.1);
       c.timelineStartSec = o.allowOverlap ? round3(desired) : findNonOverlappingStart(tl, targetTrackId, desired, dur, c.id);
+      if (o.decoupleAudioOverlays && c.kind === "audio") {
+        const actualDelta = round3(c.timelineStartSec - oldStart);
+        if (Math.abs(actualDelta) > 1e-4) {
+          const nextOff = round3((Number(c.overlayOffsetSec) || 0) - actualDelta);
+          if (Math.abs(nextOff) > 1e-4) c.overlayOffsetSec = nextOff;
+          else delete c.overlayOffsetSec;
+        }
+      }
       c.trackId = targetTrackId;
       return { ok: true, timeline: tl, clip: c };
     }
@@ -6548,7 +7533,16 @@
         ? round3(Math.max(minDelta, Math.min(maxDelta, rawDelta)))
         : 0;
       for (const m of moving) {
-        m.timelineStartSec = round3(Math.max(0, (Number(m.timelineStartSec) || 0) + delta));
+        const oldStart = Number(m.timelineStartSec) || 0;
+        m.timelineStartSec = round3(Math.max(0, oldStart + delta));
+        if (o.decoupleAudioOverlays && m.kind === "audio") {
+          const actualDelta = round3(m.timelineStartSec - oldStart);
+          if (Math.abs(actualDelta) > 1e-4) {
+            const nextOff = round3((Number(m.overlayOffsetSec) || 0) - actualDelta);
+            if (Math.abs(nextOff) > 1e-4) m.overlayOffsetSec = nextOff;
+            else delete m.overlayOffsetSec;
+          }
+        }
         if (nextTrackId) m.trackId = nextTrackId;
       }
       return { ok: true, timeline: tl, deltaSec: delta, movedCount: moving.length };
@@ -6728,6 +7722,7 @@
         visible: true,
         volume: 1.0,
       };
+      if (kind === "text") tr.slim = true;
       const pos = o.position === "top" || o.position === "bottom"
         ? o.position
         : kind === "video" ? "top" : "bottom";
@@ -6762,7 +7757,170 @@
         }
       }
       if (o.showLyrics !== undefined) tr.showLyrics = !!o.showLyrics;
+      if (o.showInstruments !== undefined) tr.showInstruments = !!o.showInstruments;
+      if (o.clipShowInPreview !== undefined && tr.kind === "text") {
+        clips.forEach((c) => {
+          if (c && c.trackId === tr.id) c.showInPreview = !!o.clipShowInPreview;
+        });
+      }
       return { ok: true, timeline: tl, track: tr };
+    }
+
+    if (type === "batch_update_tracks") {
+      const wantKind = (o.kind === "audio" || o.kind === "video" || o.kind === "text") ? o.kind : "";
+      const wantIds = Array.isArray(o.trackIds) && o.trackIds.length ? new Set(o.trackIds.map(String)) : null;
+      const targets = tl.tracks.filter((t) => {
+        if (!t) return false;
+        if (wantIds && !wantIds.has(t.id)) return false;
+        if (wantKind && t.kind !== wantKind) return false;
+        return !!(wantIds || wantKind);
+      });
+      if (!targets.length) return { ok: false, error: "未匹配到可批量修改的轨道" };
+      const patch = (o.patch && typeof o.patch === "object") ? o.patch : o;
+      const targetIdSet = new Set(targets.map((t) => t.id));
+      for (const tr of targets) {
+        if (patch.muted !== undefined) tr.muted = !!patch.muted;
+        if (patch.visible !== undefined) tr.visible = !!patch.visible;
+        if (patch.locked !== undefined) tr.locked = !!patch.locked;
+        if (patch.volume !== undefined) tr.volume = Math.max(0, Math.min(2, Number(patch.volume) || 0));
+        if (patch.showLyrics !== undefined) tr.showLyrics = !!patch.showLyrics;
+        if (patch.showInstruments !== undefined) tr.showInstruments = !!patch.showInstruments;
+        if (patch.height !== undefined) {
+          if (patch.height === null || Number(patch.height) <= 0) delete tr.height;
+          else {
+            const clamped = clampTrackHeightPx(tr.kind, patch.height);
+            if (clamped > 0) tr.height = clamped;
+          }
+        }
+      }
+      let updatedClipCount = 0;
+      if (patch.clipShowInPreview !== undefined || patch.clipMuted !== undefined || patch.clipVolume !== undefined) {
+        for (const c of clips) {
+          if (!c || !targetIdSet.has(c.trackId)) continue;
+          if (patch.clipShowInPreview !== undefined && (c.kind === "text" || wantKind === "text")) {
+            c.showInPreview = !!patch.clipShowInPreview;
+          }
+          if (patch.clipMuted !== undefined) c.muted = !!patch.clipMuted;
+          if (patch.clipVolume !== undefined) c.volume = Math.max(0, Math.min(2, Number(patch.clipVolume) || 0));
+          updatedClipCount++;
+        }
+      }
+      return {
+        ok: true,
+        timeline: tl,
+        updatedTrackIds: Array.from(targetIdSet),
+        updatedCount: targets.length,
+        updatedClipCount,
+      };
+    }
+
+    if (type === "batch_update_clips") {
+      const wantIds = Array.isArray(o.clipIds) && o.clipIds.length ? new Set(o.clipIds.map(String)) : null;
+      const wantKind = (o.kind === "text" || o.kind === "video" || o.kind === "audio" || o.kind === "image") ? o.kind : "";
+      if (!wantIds) return { ok: false, error: "缺少 clipIds 列表" };
+      const targets = clips
+        .filter((c) => {
+          if (!c || !wantIds.has(c.id)) return false;
+          if (!wantKind) return true;
+          if (wantKind === "video") return c.kind === "video" || c.kind === "image";
+          return c.kind === wantKind;
+        })
+        .sort((a, b) => (Number(a.timelineStartSec) || 0) - (Number(b.timelineStartSec) || 0));
+      if (!targets.length) return { ok: false, error: "未匹配到可批量修改的片段" };
+      const patch = (o.patch && typeof o.patch === "object") ? o.patch : o;
+      const updatedClipIds = [];
+      let skippedMoveCount = 0;
+
+      for (const c of targets) {
+        if (c.kind === "text") {
+          if (patch.showInPreview !== undefined) {
+            c.showInPreview = !!patch.showInPreview;
+            if (c.showInPreview && patch.muted === undefined) c.muted = false;
+          }
+          if (patch.posX !== undefined) {
+            if (patch.posX === null || patch.posX === "") delete c.posX;
+            else if (Number.isFinite(Number(patch.posX))) c.posX = round2(Math.max(0, Math.min(95, Number(patch.posX))));
+          }
+          if (patch.posY !== undefined) {
+            if (patch.posY === null || patch.posY === "") delete c.posY;
+            else if (Number.isFinite(Number(patch.posY))) c.posY = round2(Math.max(0, Math.min(92, Number(patch.posY))));
+          }
+        }
+        if (patch.muted !== undefined) c.muted = !!patch.muted;
+        if (c.kind === "video" || c.kind === "audio") {
+          if (patch.volume !== undefined) {
+            const nv = Number(patch.volume);
+            c.volume = Number.isFinite(nv) ? Math.max(0, Math.min(2, nv)) : 0;
+          }
+          if (patch.isVocal !== undefined && c.kind === "audio") c.isVocal = !!patch.isVocal;
+        }
+        if ((c.kind === "video" || c.kind === "image") && (patch.fadeInSec !== undefined || patch.fadeOutSec !== undefined)) {
+          clampClipFades(c, patch.fadeInSec, patch.fadeOutSec);
+        }
+        if (patch.durationSec !== undefined && patch.speed === undefined) {
+          const st = Number(c.timelineStartSec) || 0;
+          const ed = st + Math.max(0.1, Number(c.durationSec) || 0.1);
+          const bounds = getNonOverlapBounds(tl, c.trackId, st, ed, c.id);
+          const neighborMaxDur = Number.isFinite(bounds.maxEnd) ? Math.max(0.1, bounds.maxEnd - st) : Infinity;
+          const mediaMaxDur = maxMediaDurationSec(c);
+          const maxDur = Math.min(neighborMaxDur, mediaMaxDur);
+          const nextDur = round3(Math.max(0.1, Math.min(maxDur, Number(patch.durationSec) || c.durationSec)));
+          const spd = normalizeSpeed(c.speed);
+          c.durationSec = nextDur;
+          const nextSrcOut = (Number(c.sourceInSec) || 0) + nextDur * spd;
+          c.sourceOutSec = round3(hasBoundedSourceMedia(c) && Number(c.sourceDurationSec) > 0 ? Math.min(Number(c.sourceDurationSec), nextSrcOut) : nextSrcOut);
+        }
+        if (patch.speed !== undefined && (c.kind === "video" || c.kind === "audio")) {
+          const nextSpeed = normalizeSpeed(patch.speed);
+          const srcIn = Number(c.sourceInSec) || 0;
+          const prevDur = Math.max(0.1, Number(c.durationSec) || 0.1);
+          let srcOut = Number(c.sourceOutSec) || (srcIn + prevDur * normalizeSpeed(c.speed));
+          if (hasBoundedSourceMedia(c) && Number(c.sourceDurationSec) > 0) {
+            srcOut = Math.min(Number(c.sourceDurationSec), srcOut);
+          }
+          const srcSpan = Math.max(0.1, srcOut - srcIn);
+          const st = Number(c.timelineStartSec) || 0;
+          const bounds = getNonOverlapBounds(tl, c.trackId, st, st + prevDur, c.id);
+          const maxDur = Number.isFinite(bounds.maxEnd) ? Math.max(0.1, bounds.maxEnd - st) : Infinity;
+          const rawDur = srcSpan / nextSpeed;
+          c.speed = nextSpeed;
+          if (rawDur > maxDur + 0.001) {
+            c.durationSec = round3(maxDur);
+            c.sourceOutSec = round3(srcIn + c.durationSec * nextSpeed);
+          } else {
+            c.durationSec = round3(Math.max(0.1, rawDur));
+            c.sourceOutSec = round3(srcOut);
+          }
+        }
+        if (patch.trackId !== undefined && patch.trackId !== c.trackId) {
+          const targetTr = tl.tracks.find((t) => t && t.id === patch.trackId);
+          const expectKind = c.kind === "text" ? "text" : c.kind === "audio" ? "audio" : "video";
+          if (targetTr && !targetTr.locked && targetTr.kind === expectKind) {
+            const st = Math.max(0, Number(c.timelineStartSec) || 0);
+            const ed = st + Math.max(0.05, Number(c.durationSec) || 0);
+            const conflict = clips.some((other) => {
+              if (!other || other.id === c.id || other.trackId !== targetTr.id) return false;
+              const os = Math.max(0, Number(other.timelineStartSec) || 0);
+              const oe = os + Math.max(0.05, Number(other.durationSec) || 0);
+              return st < oe - 0.005 && ed > os + 0.005;
+            });
+            if (!conflict) c.trackId = targetTr.id;
+            else skippedMoveCount++;
+          } else {
+            skippedMoveCount++;
+          }
+        }
+        updatedClipIds.push(c.id);
+      }
+
+      tl.clips.sort((a, b) => a.timelineStartSec - b.timelineStartSec);
+      return {
+        ok: true,
+        timeline: tl,
+        updatedClipIds,
+        updatedCount: updatedClipIds.length,
+        skippedMoveCount,
+      };
     }
 
     if (type === "reorder_tracks") {
@@ -9099,13 +10257,36 @@
     findUnusedShotRefs,
     resolveShotAlignedAudio,
     normalizeTimeline,
+    AUDIO_MARKER_KINDS,
+    AUDIO_SECTION_COLORS,
+    normalizeBpm,
+    normalizeTimeSignature,
+    normalizeBeatGrid,
+    normalizeAudioSections,
+    normalizeAudioMarkers,
+    resolveTimelineBeatConfig,
+    computeBeatTimesInRange,
+    formatBarBeat,
+    collectTimelineAudioStructure,
+    buildShotsFromAudioIntervals,
     clampTrackHeightPx,
     LYRICS_CUE_SPEC,
+    validateCueWords,
+    normalizeCueWords,
     validateLyricsCues,
     normalizeLyricsCues,
     formatLyricsCuesToSrt,
     parseLyricsToCues,
+    audioOverlayBaseSec,
     projectClipLyricsToTimeline,
+    INSTRUMENT_PRESET_COLORS,
+    defaultInstrumentColor,
+    normalizeInstrumentCues,
+    projectClipInstrumentsToTimeline,
+    formatAudioRefToken,
+    collectTimelineAudioRefItems,
+    resolveNoteAudioRefs,
+    expandNoteTextForAi,
     extractTimelineNotes,
     syncTimelineFromShots,
     upsertShotVideoClipOnTimeline,
@@ -9113,6 +10294,7 @@
     computeSnapTime,
     normalizeVolumeKeyframes,
     evaluateClipVolumeAt,
+    evaluateClipFadeOpacity,
     normalizeVideoPostMeta,
     computeVideoPostMeta,
     videoPostMetaOfEntry,
