@@ -274,11 +274,12 @@ function readArchiveHeader(archivePath) {
  * @param {string} archivePath
  * @param {string} destDir 目标目录（不存在则创建；已存在则覆盖同名文件）
  * @param {{log?:(m:string)=>void, onProgress?:(p:{files:number, total:number})=>void,
- *          progressEvery?:number}} [opts]
- * @returns {{files:number, bytes:number, dirs:number, buildId:string}}
+ *          progressEvery?:number, onlyMissing?:boolean}} [opts]
+ * @returns {{files:number, restored:number, bytes:number, dirs:number, buildId:string}}
  */
 function extractArchive(archivePath, destDir, opts) {
   const o = opts || {}
+  const onlyMissing = !!o.onlyMissing
   const log = typeof o.log === 'function' ? o.log : () => {}
   const header = readArchiveHeader(archivePath)
   const total = header.files.length
@@ -289,6 +290,7 @@ function extractArchive(archivePath, destDir, opts) {
   const srcFd = fs.openSync(archivePath, 'r')
   const buf = Buffer.allocUnsafe(CHUNK_BYTES)
   let bytes = 0
+  let restored = 0
   try {
     let i = 0
     for (const entry of header.files) {
@@ -297,6 +299,16 @@ function extractArchive(archivePath, destDir, opts) {
       const off = Number(entry[1]) || 0
       const size = Number(entry[2]) || 0
       const dst = joinUnder(destDir, rel)
+      if (onlyMissing) {
+        const st = fs.statSync(dst, { throwIfNoEntry: false })
+        if (st && st.isFile() && st.size === size) {
+          bytes += size
+          i++
+          if (o.onProgress) { try { o.onProgress({ files: i, total }) } catch { /* 进度不影响成败 */ } }
+          if (i % step === 0 && i < total) log('dsh gateway 解包进度 ' + i + '/' + total)
+          continue
+        }
+      }
       fs.mkdirSync(path.dirname(dst), { recursive: true })
       const dfd = fs.openSync(dst, 'w')
       try {
@@ -312,6 +324,7 @@ function extractArchive(archivePath, destDir, opts) {
       } finally {
         try { fs.closeSync(dfd) } catch { /* 已关 */ }
       }
+      restored++
       bytes += size
       i++
       if (o.onProgress) { try { o.onProgress({ files: i, total }) } catch { /* 进度不影响成败 */ } }
@@ -320,7 +333,7 @@ function extractArchive(archivePath, destDir, opts) {
   } finally {
     try { fs.closeSync(srcFd) } catch { /* 已关 */ }
   }
-  return { files: total, bytes, dirs: header.dirs.length, buildId: header.buildId }
+  return { files: total, restored, bytes, dirs: header.dirs.length, buildId: header.buildId }
 }
 
 /* ── 随包旁挂索引 ─────────────────────────────────────────────────────── */

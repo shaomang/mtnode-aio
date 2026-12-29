@@ -6,6 +6,7 @@
 ## 运行时硬约束
 
 * **常规开发禁止执行 `git` 命令**；仅在执行发版（Release）时，由发版脚本（`E:\dev\tools\release.js` / `scripts/release.mjs`）自动执行 `git add`、`git commit` 与 `git push` 同步 GitHub（不再跳过 `--no-git`）。
+* **原地更新 / 发版构建约定**：每次执行更新（含原地更新与发版）时，不再运行 smoke 测试，也不再编译 MSIX（调用 `E:\dev\tools\build.js` 时一律加 `--no-msix`）。
 * **不要修改以下路径**：
 
   * 依赖与产物：`node\_modules/`、`dist/`、`dist\_check/`、`.dsh-probe/`、`dsh/gateway/node\_modules/`、`dsh/gateway/pnpm-lock.yaml`

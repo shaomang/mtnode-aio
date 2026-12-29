@@ -510,14 +510,35 @@ function unpackGatewayArchive(info, root, buildId, log) {
     at: new Date().toISOString(),
   }, null, 2), 'utf8')
   /* rename 在 Windows 上不覆盖非空目录：上一次解包中途被杀留下的半棵树先清掉 */
-  fs.rmSync(finalDir, { recursive: true, force: true })
+  try {
+    fs.rmSync(finalDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 150 })
+  } catch { /* 文件可能仍被占用，转到下面 rename 失败时的原地补齐兜底 */ }
   try {
     fs.renameSync(tmp, finalDir)
   } catch (err) {
     fs.rmSync(tmp, { recursive: true, force: true })
     /* 另一个实例刚好解完同一个 buildId（rename 撞车）：它可用就直接复用 */
-    if (!unpackedOk(finalDir, buildId)) throw err
-    return { files: r.files, bytes: r.bytes, ms: Date.now() - t0 }
+    if (unpackedOk(finalDir, buildId)) return { files: r.files, bytes: r.bytes, ms: Date.now() - t0 }
+    /* 文件被占用导致无法整体替换时，回退原地补齐缺失/大小不符的文件 */
+    try {
+      const patched = gatewayArchive.extractArchive(info.archive, finalDir, {
+        onlyMissing: true,
+        log,
+        progressEvery: 4000,
+      })
+      fs.writeFileSync(path.join(finalDir, gatewayArchive.MARKER_NAME), JSON.stringify({
+        buildId,
+        files: patched.files,
+        bytes: patched.bytes,
+        at: new Date().toISOString(),
+      }, null, 2), 'utf8')
+      if (unpackedOk(finalDir, buildId)) {
+        log('dsh gateway 目录被占用，已原地补齐缺失文件：' + finalDir
+          + '（restored ' + patched.restored + ' / ' + patched.files + ' files）')
+        return { files: patched.files, bytes: patched.bytes, ms: Date.now() - t0 }
+      }
+    } catch { /* 补齐也失败则抛出原 rename 错误 */ }
+    throw err
   }
   const ms = Date.now() - t0
   log('dsh gateway 归档已解包：' + info.archive + ' → ' + finalDir
@@ -667,7 +688,7 @@ function resetGatewayRootCache() {
  * 强制从随包归档重新解包修复网关目录（仅打包态且归档索引有效时生效）。
  * 失败或非打包态回落 ensureGatewayRoot(opts)。
  * @param {{dataDir?:string, log?:(m:string)=>void, packaged?:boolean,
- *          resourcesDir?:string, repoDir?:string}} opts
+ *          resourcesDir?:string, repoDir?:string, inPlaceOnly?:boolean}} opts
  */
 function repairGatewayRoot(opts) {
   const o = opts || {}
@@ -683,6 +704,41 @@ function repairGatewayRoot(opts) {
   const root = path.join(dataDir, GATEWAY_RUNTIME_DIR)
   const finalDir = path.join(root, 'gateway-' + info.buildId)
   const key = dshDir + '|' + dataDir
+  if (o.inPlaceOnly && fs.existsSync(finalDir)) {
+    try {
+      const done = gatewayArchive.extractArchive(info.archive, finalDir, {
+        onlyMissing: true,
+        log,
+        progressEvery: 4000,
+      })
+      fs.writeFileSync(path.join(finalDir, gatewayArchive.MARKER_NAME), JSON.stringify({
+        buildId: info.buildId,
+        files: done.files,
+        bytes: done.bytes,
+        at: new Date().toISOString(),
+      }, null, 2), 'utf8')
+      if (unpackedOk(finalDir, info.buildId)) {
+        const r = {
+          ok: true,
+          dir: finalDir,
+          source: 'archive',
+          reused: true,
+          repaired: true,
+          inPlace: true,
+          buildId: info.buildId,
+          files: done.files,
+          restored: done.restored,
+          bytes: done.bytes,
+        }
+        gatewayRootCache.set(key, r)
+        log('dsh gateway 已原地补齐缺失文件：' + finalDir
+          + '（restored ' + done.restored + ' / ' + done.files + ' files）')
+        return r
+      }
+    } catch (err) {
+      log('dsh gateway 原地补齐失败：' + ((err && err.message) || String(err)))
+    }
+  }
   try {
     const done = unpackGatewayArchive(info, root, info.buildId, log)
     const r = {

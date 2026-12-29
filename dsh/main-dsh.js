@@ -220,9 +220,45 @@ function createDshAdapter(opts) {
     return /dsh profile "sdk"|JSON-RPC input closed/i.test(msg) && RUNTIME_MODULE_CRASH_RE.test(msg)
   }
 
-  async function selfHealAndReplayRun(reqId, meta, origErrMsg) {
+  async function selfHealAndReplayRun(reqId, meta, origErrMsg, healOpts) {
+    const inPlaceOnly = !!(healOpts && healOpts.inPlaceOnly)
     const packaged = opts.packaged !== undefined ? !!opts.packaged : app.isPackaged
-    log('[dsh-self-heal] 检测到运行时模块加载异常，尝试修复网关并重试当前动作 reqId=' + reqId)
+    log('[dsh-self-heal] 检测到运行时模块加载异常，尝试' + (inPlaceOnly ? '原地补齐' : '修复网关') + '并重试当前动作 reqId=' + reqId)
+    /* 先优雅关闭旧网关进程并等其退出，释放 Windows 文件句柄后再修复解包目录（避免 EBUSY/EPERM） */
+    if (!inPlaceOnly) {
+      const oldChild = child
+      booting = null
+      if (oldChild && !oldChild.killed && oldChild.exitCode === null) {
+        await new Promise((resolve) => {
+          let done = false
+          let killTimer = null
+          const finish = () => {
+            if (done) return
+            done = true
+            clearTimeout(shutdownTimer)
+            if (killTimer) clearTimeout(killTimer)
+            resolve()
+          }
+          const forceKillAndWait = () => {
+            if (done) return
+            if (oldChild.exitCode !== null) {
+              finish()
+              return
+            }
+            try { oldChild.kill() } catch {}
+            killTimer = setTimeout(finish, 1500)
+          }
+          const shutdownTimer = setTimeout(forceKillAndWait, 1500)
+          oldChild.once('exit', finish)
+          try {
+            if (!out({ id: nextId++, method: 'shutdown' })) forceKillAndWait()
+          } catch {
+            forceKillAndWait()
+          }
+        })
+        await new Promise((resolve) => setTimeout(resolve, 80))
+      }
+    }
     let rep = null
     try {
       rep = repairGatewayRoot({
@@ -230,6 +266,7 @@ function createDshAdapter(opts) {
         log,
         packaged,
         resourcesDir: opts.resourcesDir,
+        inPlaceOnly,
       })
     } catch (err) {
       rep = { ok: false, error: (err && err.message) || String(err) }
@@ -242,34 +279,6 @@ function createDshAdapter(opts) {
       onEvent({ reqId, type: 'error', data: { message: origErrMsg } })
       onEvent({ reqId, type: 'done', data: { finalResponse: '' } })
       return
-    }
-    /* 回收旧网关进程（它仍绑定在旧解包目录/旧模块缓存上），然后用修复后的目录冷起并仅重发这一轮 */
-    const oldChild = child
-    booting = null
-    if (oldChild && !oldChild.killed && oldChild.exitCode === null) {
-      await new Promise((resolve) => {
-        let done = false
-        const finish = () => {
-          if (done) return
-          done = true
-          clearTimeout(timer)
-          resolve()
-        }
-        const timer = setTimeout(() => {
-          try { oldChild.kill() } catch {}
-          finish()
-        }, 1500)
-        oldChild.once('exit', finish)
-        try {
-          if (!out({ id: nextId++, method: 'shutdown' })) {
-            try { oldChild.kill() } catch {}
-            finish()
-          }
-        } catch {
-          try { oldChild.kill() } catch {}
-          finish()
-        }
-      })
     }
     const replayParams = Object.assign({}, meta.params)
     if (meta.hadOutput && meta.sessionId) {
@@ -407,6 +416,7 @@ function createDshAdapter(opts) {
       env,
       windowsHide: true,
     })
+    const proc = child
     /* 新网关：重置「stdin 已断」记账 */
     stdinBrokenLogged = false
     /* 三条 stdio 流的 'error' 都必须有人接：网关半路死掉时已排队/在飞的写入会以
@@ -425,7 +435,8 @@ function createDshAdapter(opts) {
       log('dsh gateway stderr error: ' + ((err && err.message) || err))
     })
     rl = createInterface({ input: child.stdout, crlfDelay: Infinity })
-    rl.on('line', (line) => {
+    const procRl = rl
+    procRl.on('line', (line) => {
       const trimmed = line.trim()
       if (!trimmed) return
       let msg
@@ -451,11 +462,13 @@ function createDshAdapter(opts) {
           const isPackaged = opts.packaged !== undefined ? !!opts.packaged : app.isPackaged
           let gwMissing = false
           try { gwMissing = !fs.existsSync(gatewayPath(dataDir, log)) } catch { gwMissing = true }
-          if (activeRuns.size <= 1 && (isPackaged || gwMissing)) {
+          const canFullRepair = activeRuns.size <= 1 && (isPackaged || gwMissing)
+          const canInPlaceRepair = activeRuns.size > 1 && isPackaged
+          if (canFullRepair || canInPlaceRepair) {
             meta.repaired = true
             meta.suppressing = true
             replayingRuns.add(rid)
-            void selfHealAndReplayRun(rid, meta, String(ev.data.message || ''))
+            void selfHealAndReplayRun(rid, meta, String(ev.data.message || ''), { inPlaceOnly: canInPlaceRepair })
             return
           }
         }
@@ -486,9 +499,12 @@ function createDshAdapter(opts) {
       errLog('dsh gateway spawn error: ' + (err && err.message ? err.message : err))
       failPending('dsh 网关启动失败:' + (err && err.message ? err.message : err))
     })
-    child.on('exit', (code) => {
+    proc.on('exit', (code) => {
       log('dsh gateway exit code=' + code)
       if (errTail && code !== 0) errLog('dsh gateway exited ' + code + ': ' + errTail.slice(-1500))
+      if (procRl) { try { procRl.close() } catch {} }
+      /* 仅当退出的仍是当前活跃网关时才清理全局状态，避免旧进程晚退出误清已重启的新网关 */
+      if (child !== proc) return
       failPending('dsh 网关已退出(code=' + code + ')')
       /* 网关消失：给所有在途 run 合成 error+done，避免渲染层永久等待（自愈重发中的轮次除外） */
       for (const reqId of Array.from(activeRuns)) {
@@ -500,7 +516,6 @@ function createDshAdapter(opts) {
       }
       /* 引擎都没了，在途轮的暂停存根一并作废（重拉起后的轮次是全新 reqId） */
       pausedReqIds.clear()
-      if (rl) { try { rl.close() } catch {} }
       rl = null
       child = null
       /* 允许下次请求重新拉起网关(应用常驻期间引擎自愈) */
