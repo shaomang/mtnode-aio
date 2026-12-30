@@ -387,15 +387,9 @@
       }
     }
 
-    async function loadGlbFromDisk(workId, glbPath) {
+    async function loadGlbFromBytes(ab) {
       clearModel();
-      if (!glbPath) return { ok: true, empty: true };
-      const bin = await api().directorReadBinary({ workId, path: glbPath });
-      if (!bin || !bin.ok || !bin.bytes) {
-        return { ok: false, error: (bin && bin.error) || "读取 GLB 文件失败" };
-      }
-      const arr = bin.bytes instanceof Uint8Array ? bin.bytes : new Uint8Array(bin.bytes);
-      const ab = arr.buffer.slice(arr.byteOffset, arr.byteOffset + arr.byteLength);
+      if (!ab) return { ok: true, empty: true };
       const loader = new GLTFLoader();
       const gltf = await new Promise((resolve, reject) => {
         loader.parse(ab, "", resolve, reject);
@@ -425,6 +419,20 @@
         center: [r2(modelCenter.x), r2(modelCenter.y), r2(modelCenter.z)],
         radius: r2(modelRadius),
       };
+    }
+
+    async function loadGlbFromDisk(workId, glbPath) {
+      if (!glbPath) {
+        clearModel();
+        return { ok: true, empty: true };
+      }
+      const bin = await api().directorReadBinary({ workId, path: glbPath });
+      if (!bin || !bin.ok || !bin.bytes) {
+        return { ok: false, error: (bin && bin.error) || "读取 GLB 文件失败" };
+      }
+      const arr = bin.bytes instanceof Uint8Array ? bin.bytes : new Uint8Array(bin.bytes);
+      const ab = arr.buffer.slice(arr.byteOffset, arr.byteOffset + arr.byteLength);
+      return loadGlbFromBytes(ab);
     }
 
     function applyCameraState(camState) {
@@ -492,6 +500,7 @@
       controls,
       getCenter: () => modelCenter.clone(),
       getRadius: () => modelRadius,
+      loadGlbFromBytes,
       loadGlbFromDisk,
       applyShade,
       applyLighting,
@@ -1417,7 +1426,36 @@
             if (rn.path && window.MTDirectorStudio && window.MTDirectorStudio.createThumbImg) {
               cov.appendChild(window.MTDirectorStudio.createThumbImg(rn.path, { edge: 260, container: cov, fallbackText: rn.kind }));
             }
-            cov.onclick = () => { if (typeof openFilePeek === "function") openFilePeek(rn.path); };
+            const openRenderPreview = (targetRn) => {
+              const st = window.MTDirectorStudio;
+              const valid = list.filter((x) => x && x.path);
+              const items = valid.map((x) => ({
+                id: x.id || x.path,
+                path: x.path,
+                name: `${shot.code} · ${x.style || "clay"} · ${x.kind === "video" ? "视频" : "图"}`,
+                mediaType: x.kind === "video" ? "video" : "image",
+                isPrimary: !!(x.kind === "image" && shot.continuity && shot.continuity.startFramePath === x.path),
+                primaryLabel: x.kind === "image" ? "设为首帧" : "",
+                onSetPrimary: x.kind === "image" ? () => {
+                  shot.continuity = Object.assign({}, shot.continuity, { startFramePath: x.path });
+                  saveProject();
+                  notify("已设为当前片段首帧", "ok");
+                  return true;
+                } : null,
+                onDelete: () => {
+                  const di = pv.renders.indexOf(x);
+                  if (di >= 0) pv.renders.splice(di, 1);
+                  saveProject();
+                  renderSide();
+                  return true;
+                },
+                deleteLabel: "删除记录",
+              }));
+              const startIdx = Math.max(0, valid.indexOf(targetRn));
+              if (st && typeof st.openDirectorPreview === "function") st.openDirectorPreview({ items, index: startIdx, project: work, notify });
+              else if (typeof openFilePeek === "function") openFilePeek(targetRn.path);
+            };
+            cov.onclick = () => openRenderPreview(rn);
             const meta = el("div", "meta");
             meta.append(el("span", "dr-chip", `${rn.style || "clay"} · ${rn.kind === "video" ? "视频" : "图"}`));
             const acts = el("div", "dr-row");
@@ -1450,7 +1488,7 @@
               if (!st || typeof st.openContextMenu !== "function") return;
               st.openContextMenu(ev, [
                 { header: `${rn.style || "clay"} · ${rn.kind === "video" ? "视频" : "图"}` },
-                rn.path ? { label: "预览", onClick: () => { if (typeof openFilePeek === "function") openFilePeek(rn.path); } } : null,
+                rn.path ? { label: "预览", onClick: () => openRenderPreview(rn) } : null,
                 (rn.kind === "image" && rn.path) ? {
                   label: "设为当前片段首帧",
                   onClick: () => {
@@ -1552,9 +1590,190 @@
     obs.observe(document.body, { childList: true, subtree: true });
   }
 
+  function createLive3dPlayer(opts) {
+    const o = opts && typeof opts === "object" ? opts : {};
+    const canvas = o.canvas;
+    const glbBytesCache = new Map();
+    const MAX_CACHE = 20;
+    let curAspect = o.aspectRatio || "16:9";
+    let ctrl = null;
+    let ctrlPromise = null;
+    let loadedModelKey = "";
+    let loadingModelKey = "";
+    let appliedLookKey = "";
+    let loadSeq = 0;
+    let disposed = false;
+    let latestReq = null;
+
+    const getCachedBytes = async (workId, glbPath) => {
+      const ck = `${workId}|${glbPath}`;
+      if (glbBytesCache.has(ck)) return glbBytesCache.get(ck).slice(0);
+      const bin = await api().directorReadBinary({ workId, path: glbPath });
+      if (!bin || !bin.ok || !bin.bytes) return null;
+      const arr = bin.bytes instanceof Uint8Array ? bin.bytes : new Uint8Array(bin.bytes);
+      const ab = arr.buffer.slice(arr.byteOffset, arr.byteOffset + arr.byteLength);
+      if (glbBytesCache.size >= MAX_CACHE) {
+        const oldest = glbBytesCache.keys().next().value;
+        if (oldest !== undefined) glbBytesCache.delete(oldest);
+      }
+      glbBytesCache.set(ck, ab);
+      return ab.slice(0);
+    };
+
+    const ensureCtrl = async (ar) => {
+      if (ctrl) return ctrl;
+      if (ctrlPromise) return ctrlPromise;
+      const dims = aspectToDims(ar || curAspect, 720);
+      canvas.width = dims.width;
+      canvas.height = dims.height;
+      ctrlPromise = createStageController({
+        canvas,
+        width: dims.width,
+        height: dims.height,
+        pixelRatio: 1,
+        interactive: false,
+        shadeMode: "shaded",
+        bgColor: "#1a1d24",
+        showGrid: true,
+        focalLength: 50,
+      }).then((c) => {
+        if (disposed) { c.dispose(); return null; }
+        ctrl = c;
+        ctrlPromise = null;
+        return c;
+      }).catch((err) => {
+        ctrlPromise = null;
+        throw err;
+      });
+      return ctrlPromise;
+    };
+
+    const drawReqNow = (req) => {
+      if (!ctrl || !req || !req.shot) return;
+      const pv = C().resolveSegmentPreviz(req.shot);
+      const curInfo = C().getSubShotAtTime(req.shot, req.localSec);
+      const fbFoc = C().parseFocalMm(curInfo && curInfo.subShot && curInfo.subShot.focalLength, 50);
+      if (typeof ctrl.applyActorStates === "function") {
+        ctrl.applyActorStates(C().evaluateActorTracksAtTime(pv.actorTracks, req.localSec));
+      }
+      if (Array.isArray(pv.cameraTrack) && pv.cameraTrack.length > 0) {
+        const cam = C().evaluateCameraAtTime(pv.cameraTrack, req.localSec, fbFoc);
+        ctrl.applyCameraState(cam);
+      } else {
+        const ctr = ctrl.getCenter();
+        const rad = Math.max(1.2, ctrl.getRadius());
+        ctrl.applyCameraState({
+          pos: [ctr.x + rad * 1.45, ctr.y + rad * 0.72, ctr.z + rad * 1.65],
+          target: [ctr.x, ctr.y, ctr.z],
+          focalMm: fbFoc,
+          rollDeg: 0,
+        });
+      }
+      ctrl.renderFrame();
+    };
+
+    const setAspectRatio = (ar) => {
+      const nextAr = String(ar || "16:9");
+      if (nextAr === curAspect && ctrl) return;
+      curAspect = nextAr;
+      if (ctrl) {
+        const dims = aspectToDims(curAspect, 720);
+        ctrl.resize(dims.width, dims.height);
+        if (latestReq && loadedModelKey === latestReq.modelKey) drawReqNow(latestReq);
+      }
+    };
+
+    const normalizeShade = (mode) => (
+      mode === "shaded" || mode === "clay" || mode === "wire" || mode === "depth"
+        ? mode
+        : "shaded"
+    );
+
+    const applyLookToCtrl = (c, req, pv, effShade) => {
+      const firstInfo = C().getSubShotAtTime(req.shot, req.localSec || 0);
+      c.setShowGrid(pv.showGrid !== false);
+      c.applyLighting({
+        preset: pv.lightingPreset || (firstInfo && firstInfo.subShot && firstInfo.subShot.lighting),
+        azimuth: pv.lightAzimuth,
+        elevation: pv.lightElevation,
+        intensity: pv.lightIntensity,
+      });
+      c.applyShade(effShade);
+    };
+
+    const renderShotAt = (req) => {
+      if (disposed || !req || !req.shot) return { ready: false };
+      const pv = C().resolveSegmentPreviz(req.shot);
+      const glbPath = String(pv.glbPath || "").trim();
+      if (!glbPath) return { ready: false };
+      const effShade = normalizeShade(req.shadeMode);
+      const modelKey = [req.workId || "", req.shot.id || "", glbPath].join("|");
+      const lookKey = [
+        effShade,
+        pv.lightingPreset || "",
+        pv.lightAzimuth,
+        pv.lightElevation,
+        pv.lightIntensity,
+        pv.bgColor || "#1a1d24",
+        pv.showGrid !== false ? "1" : "0",
+      ].join("|");
+      latestReq = Object.assign({}, req, { modelKey, lookKey, effShade });
+      if (req.aspectRatio && req.aspectRatio !== curAspect) setAspectRatio(req.aspectRatio);
+
+      if (ctrl && loadedModelKey === modelKey) {
+        if (appliedLookKey !== lookKey) {
+          applyLookToCtrl(ctrl, latestReq, pv, effShade);
+          appliedLookKey = lookKey;
+        }
+        drawReqNow(latestReq);
+        return { ready: true };
+      }
+      if (loadingModelKey === modelKey) return { ready: false };
+      loadingModelKey = modelKey;
+      const mySeq = ++loadSeq;
+      (async () => {
+        try {
+          const [c, ab] = await Promise.all([
+            ensureCtrl(req.aspectRatio || curAspect),
+            getCachedBytes(req.workId, glbPath),
+          ]);
+          if (disposed || mySeq !== loadSeq || !c || !ab) return;
+          const loaded = await c.loadGlbFromBytes(ab);
+          if (disposed || mySeq !== loadSeq || !loaded || !loaded.ok) return;
+          loadedModelKey = modelKey;
+          loadingModelKey = "";
+          if (latestReq && latestReq.modelKey === modelKey) {
+            const latestPv = C().resolveSegmentPreviz(latestReq.shot);
+            applyLookToCtrl(c, latestReq, latestPv, latestReq.effShade);
+            appliedLookKey = latestReq.lookKey;
+            drawReqNow(latestReq);
+            if (typeof latestReq.onReady === "function") latestReq.onReady();
+          }
+        } catch (_) {
+          if (mySeq === loadSeq) loadingModelKey = "";
+        }
+      })();
+      return { ready: false };
+    };
+
+    const dispose = () => {
+      disposed = true;
+      loadSeq++;
+      glbBytesCache.clear();
+      if (ctrl) { try { ctrl.dispose(); } catch (_) {} ctrl = null; }
+      loadedModelKey = "";
+      loadingModelKey = "";
+      appliedLookKey = "";
+      latestReq = null;
+    };
+
+    return { renderShotAt, setAspectRatio, dispose };
+  }
+
   window.MTDirectorPreviz = {
     openPrevizModal,
     renderHeadless,
+    createLive3dPlayer,
     waitForThree,
   };
 })();

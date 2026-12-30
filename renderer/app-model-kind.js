@@ -252,6 +252,7 @@ function isExplicitImageModel(modelId) {
     id.includes("sora") ||
     id.includes("veo") ||
     id.includes("happywan") ||
+    id.includes("wan3.0") ||
     id.includes("magi-2") ||
     id.includes("hailuo") ||
     id.includes("runway")
@@ -267,6 +268,7 @@ function isExplicitImageModel(modelId) {
    在这里命中即判 "video"（不影响 wanx-v1 / wan2-image 之类老图像模型）。 */
 const VIDEO_MODEL_MARKERS = [
   "happywan",
+  "wan3.0",
   "magi-2",
   "magi2",
   "magi-",
@@ -378,7 +380,16 @@ function modelKindOverride(cfg, providerId, modelId) {
 /* 单个模型形态的唯一入口：手工/平台元数据覆盖 > music_* / video_* 服务商归类 > 自动识别 */
 function modelKindOf(cfg, providerId, modelId) {
   const ov = modelKindOverride(cfg, providerId, modelId);
-  if (ov) return ov;
+  if (ov) {
+    if (
+      String(providerId || "") === "mtnode-relay" &&
+      ov === KIND_TEXT &&
+      /happywan|wan3\.0/i.test(lower(modelId))
+    ) {
+      return KIND_VIDEO;
+    }
+    return ov;
+  }
   if (cfg && Array.isArray(cfg.providers) && providerId != null && providerId !== "") {
     const p = cfg.providers.find((x) => x && String(x.id) === String(providerId));
     if (p && lower(p.type).startsWith("music_")) return KIND_MUSIC;
@@ -763,41 +774,106 @@ function currentAuthUsernameLower() {
   }
 }
 
-/* 客户端双保险灰度门禁：中转视频（HappyWan）当前仅对 ms2308 可见。 */
+/* 客户端不再硬锁账号名单：可见性统一由服务端 allowUsers 过滤结果决定。 */
 function relayVideoAllowedForClient() {
-  const u = currentAuthUsernameLower();
-  if (u === null) return true;
-  return u === "ms2308";
+  return true;
 }
 
-/* 服务商是否支持视频生成：显式 video_* 服务商，或 MTNode 中转服务中含视频模型（且客户端仅 ms2308 可见）。 */
+/* 中转视频模型选择器状态（节点与导演台共用单一真源）：
+   1. 必须登录（未登录一律返回 null）；
+   2. 余额 > 0 时正常可选；余额 = 0 时仍返回模型列表并标记 zeroBalance: true（供 UI 置灰展示）；
+   3. 若用户手动停用了中转卡，返回 null。 */
+function relayVideoPickerState(cfg) {
+  let signedIn = false;
+  if (typeof window !== "undefined" && window.MTNodeAuth && typeof window.MTNodeAuth.state === "function") {
+    try {
+      signedIn = !!(window.MTNodeAuth.state() || {}).signedIn;
+    } catch {
+      signedIn = false;
+    }
+    if (!signedIn) return null;
+  }
+  const provs = (cfg && Array.isArray(cfg.providers)) ? cfg.providers : [];
+  let prov = provs.find((p) => p && String(p.source || "") === "mtnode-relay") || null;
+  if (prov && providerManuallyOff(prov)) return null;
+
+  let vidModels = [];
+  if (prov) {
+    vidModels = modelsOfKind(cfg, prov, KIND_VIDEO);
+    if (!vidModels.length) {
+      const rm = (prov.relay && typeof prov.relay === "object") ? prov.relay : {};
+      const snapModels = Array.isArray(rm.models) ? rm.models : [];
+      const snapKinds = rm.kinds && typeof rm.kinds === "object" ? rm.kinds : {};
+      const fallback = snapModels.filter((m) => {
+        const id = String(m || "");
+        if (!id) return false;
+        const k = lower(snapKinds[id] || "");
+        return k === KIND_VIDEO || modelKindOf(cfg, prov.id, id) === KIND_VIDEO;
+      });
+      vidModels = providerModelFilter(prov, fallback);
+    }
+  }
+
+  if ((!prov || !vidModels.length) && typeof MtRelay !== "undefined" && MtRelay && typeof MtRelay.videoCatalog === "function") {
+    const cat = MtRelay.videoCatalog();
+    if (cat && Array.isArray(cat.models) && cat.models.length) {
+      if (!prov) {
+        prov = {
+          id: "mtnode-relay",
+          name: (!cat.providerName || cat.providerName === "MTNode 中转服务" || cat.providerName === "MTNode 中转") ? "MTNode" : cat.providerName,
+          source: "mtnode-relay",
+          type: "text_openai",
+          baseUrl: cat.baseUrl || "",
+          models: [],
+          relay: {
+            blocked: true,
+            balanceYuan: Number(cat.balanceYuan) || 0,
+            totalYuan: Number(cat.totalYuan != null ? cat.totalYuan : cat.balanceYuan) || 0,
+            coinYuan: Number(cat.coinYuan) || 0,
+            models: cat.models.slice(),
+            kinds: Object.assign({}, cat.kinds || {}),
+            prices: Object.assign({}, cat.prices || {}),
+          },
+        };
+      }
+      if (!vidModels.length) vidModels = providerModelFilter(prov, cat.models);
+    }
+  }
+
+  if (!prov || !vidModels.length) return null;
+  const rm = (prov.relay && typeof prov.relay === "object") ? prov.relay : {};
+  const balanceYuan = Number(rm.totalYuan != null ? rm.totalYuan : rm.balanceYuan) || 0;
+  const zeroBalance = !(balanceYuan > 0) || rm.blocked === true;
+  return { prov, models: vidModels.slice(), balanceYuan, zeroBalance };
+}
+
+/* 服务商是否支持视频生成：显式 video_* 服务商，或 MTNode 中转服务中含视频模型。 */
 function providerSupportsVideo(cfg, prov) {
   if (!prov || typeof prov !== "object") return false;
   if (lower(prov.type).startsWith("video_")) return true;
   if (String(prov.source || "") === "mtnode-relay") {
-    if (!relayVideoAllowedForClient()) return false;
     if (providerHasKind(cfg, prov, KIND_VIDEO)) return true;
     const snapKinds = (prov.relay && prov.relay.kinds) || null;
     if (snapKinds && typeof snapKinds === "object") {
-      return Object.values(snapKinds).some((k) => lower(k) === KIND_VIDEO);
+      if (Object.values(snapKinds).some((k) => lower(k) === KIND_VIDEO)) return true;
     }
+    if (isHappywanLikeProvider(cfg, prov)) return true;
   }
   return false;
 }
 
-/* 该服务商 + 模型是否走 HappyWan 参数 / 参考上限 / 断点续联契约：
-   包含原生 video_happywan，以及 MTNode 中转服务里的 happywan / happywan-prime。 */
+/* 该服务商 + 模型是否走 HappyWan / Wan 3.0 参数 / 参考上限 / 断点续联契约：
+   包含原生 video_happywan，以及 MTNode 中转服务里的 happywan / happywan-prime / wan3.0 / wan3.0-prime。 */
 function isHappywanLikeProvider(cfg, prov, modelId) {
   if (!prov || typeof prov !== "object") return false;
   if (lower(prov.type) === "video_happywan") return true;
   if (String(prov.source || "") === "mtnode-relay") {
-    if (!relayVideoAllowedForClient()) return false;
     const mid = lower(modelId);
-    if (mid) return mid.includes("happywan");
+    if (mid) return /happywan|wan3\.0/.test(mid);
     const vidModels = modelsOfKind(cfg, prov, KIND_VIDEO);
-    if (vidModels.some((m) => lower(m).includes("happywan"))) return true;
+    if (vidModels.some((m) => /happywan|wan3\.0/.test(lower(m)))) return true;
     const snapModels = (prov.relay && Array.isArray(prov.relay.models)) ? prov.relay.models : [];
-    return snapModels.some((m) => lower(m).includes("happywan"));
+    return snapModels.some((m) => /happywan|wan3\.0/.test(lower(m)));
   }
   return false;
 }
@@ -819,6 +895,7 @@ if (typeof module !== "undefined" && module.exports) {
     isMcpTtsType,
     isExplicitImageModel,
     relayVideoAllowedForClient,
+    relayVideoPickerState,
     providerSupportsVideo,
     isHappywanLikeProvider,
     TIMEOUT_DEFAULT_MS,

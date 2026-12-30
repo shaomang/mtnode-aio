@@ -173,6 +173,7 @@ const directorMedia = {
   resolveFfmpeg: (...a) => directorMedia.get().resolveFfmpeg(...a),
   ffmpegStatus: (...a) => directorMedia.get().ffmpegStatus(...a),
   probeDurationSec: (...a) => directorMedia.get().probeDurationSec(...a),
+  probeVideoMeta: (...a) => directorMedia.get().probeVideoMeta(...a),
   importMediaFile: (...a) => directorMedia.get().importMediaFile(...a),
   saveBase64Media: (...a) => directorMedia.get().saveBase64Media(...a),
   extractLastFrame: (...a) => directorMedia.get().extractLastFrame(...a),
@@ -1330,12 +1331,42 @@ ipcMain.handle("i18n:setLocale", (e, locale) => {
   return { ok: true, locale: I18n.getLocale() };
 });
 
+function seedHappywanQwenImage35(cfg, fp) {
+  if (!cfg || typeof cfg !== "object" || !Array.isArray(cfg.providers)) return false;
+  let dirty = false;
+  for (const p of cfg.providers) {
+    if (!p || typeof p !== "object") continue;
+    if (String(p.type || "") !== "video_happywan") continue;
+    if (p._qwenImg35Seeded) continue;
+    p._qwenImg35Seeded = true;
+    dirty = true;
+    if (!Array.isArray(p.models)) p.models = [];
+    const has = p.models.some((m) => String((m && typeof m === "object" ? m.id : m) || "").trim().toLowerCase() === "qwen-image-3.5");
+    if (!has) p.models.push("qwen-image-3.5");
+  }
+  if (dirty && fp) {
+    queueCfgWrite(() => {
+      try {
+        const text = JSON.stringify(cfg, null, 2);
+        writeJson(fp, cfg);
+        rememberConfigWritten(fp, cfg, text);
+      } catch (e) {
+        errLog("[config] 自动补齐 qwen-image-3.5 失败：" + String((e && e.message) || e));
+      }
+    });
+  }
+  return dirty;
+}
+
 ipcMain.handle("config:load", () =>
   (async () => {
     const fp = join(DATA(), "config.json");
     /* 命中缓存 = 直接交出与磁盘上那一份同源的对象（IPC 会克隆给渲染层，不共享引用）； */
     const c = await loadConfigTextAsync(fp);
-    if (c) return c.obj;
+    if (c) {
+      seedHappywanQwenImage35(c.obj, fp);
+      return c.obj;
+    }
     return readJson(fp, {
       version: 1,
       snap: 24,
@@ -5205,7 +5236,25 @@ function relayModelKindsOf(doc) {
   for (const m of (doc && doc.models) || []) {
     const id = String((m && m.id) || "").trim();
     if (!id) continue;
-    out[id] = m.kind === "image" ? "image" : "text";
+    const k = String((m && m.kind) || "").toLowerCase();
+    out[id] =
+      k === "video" || /happywan|wan3\.0/i.test(id)
+        ? "video"
+        : k === "image"
+          ? "image"
+          : "text";
+  }
+  const cat = (doc && Array.isArray(doc.catalogModels)) ? doc.catalogModels : [];
+  for (const m of cat) {
+    const id = String((m && m.id) || "").trim();
+    if (!id || out[id]) continue;
+    const k = String((m && m.kind) || "").toLowerCase();
+    out[id] =
+      k === "video" || /happywan|wan3\.0/i.test(id)
+        ? "video"
+        : k === "image"
+          ? "image"
+          : "text";
   }
   return out;
 }
@@ -5428,7 +5477,10 @@ ipcMain.handle("relay:me", async () => {
     issuedRelayKey: !!String(doc.relayKey || "").trim(),
     doc: {
       baseUrl: String(doc.baseUrl || ""),
-      providerName: String(doc.providerName || "") || "MTNode 中转服务",
+      providerName: (() => {
+        const pn = String(doc.providerName || "").trim();
+        return !pn || pn === "MTNode 中转服务" || pn === "MTNode 中转" ? "MTNode" : pn;
+      })(),
       enabled: !!doc.enabled,
       everRecharged: !!doc.everRecharged,
       /* 余额一律按「元」（4 位小数）中转：服务端只下发 Yuan 字段，渲染层不接触「分」。 */
@@ -5436,10 +5488,28 @@ ipcMain.handle("relay:me", async () => {
       totalYuan: Number(doc.totalYuan) || 0,
       reason: String(doc.reason || ""),
       updatedAt: Number(doc.updatedAt) || Date.now(),
-      models: ((doc.models || []).map((m) => ({
-        id: String((m && m.id) || ""),
-        kind: m && m.kind === "image" ? "image" : "text",
-      }))).filter((m) => m.id),
+      models: ((doc.models || []).map((m) => {
+        const id = String((m && m.id) || "").trim();
+        if (!id) return null;
+        const k = String((m && m.kind) || "").toLowerCase();
+        const kind = k === "video" || /happywan|wan3\.0/i.test(id) ? "video" : k === "image" ? "image" : "text";
+        const item = { id, kind };
+        if (m && m.price && typeof m.price === "object") item.price = m.price;
+        return item;
+      })).filter(Boolean),
+      catalogModels: ((Array.isArray(doc.catalogModels) ? doc.catalogModels : []).map((m) => {
+        const id = String((m && m.id) || "").trim();
+        if (!id) return null;
+        const k = String((m && m.kind) || "").toLowerCase();
+        const kind = k === "video" || /happywan|wan3\.0/i.test(id) ? "video" : k === "image" ? "image" : "text";
+        const item = { id, kind };
+        if (m && m.price && typeof m.price === "object") item.price = m.price;
+        return item;
+      })).filter(Boolean),
+      minImageYuan: Number(doc.minImageYuan) || 0,
+      peaks: Array.isArray(doc.peaks) ? doc.peaks : [],
+      coinYuan: Number(doc.coinYuan) || 0,
+      yuanPrecision: Number(doc.yuanPrecision) || 0,
       modelKinds: relayModelKindsOf(doc),
     },
   };
@@ -7325,10 +7395,18 @@ function buildRequestSpec(
     };
   }
   if (reqType === "image_openai") {
-    let sz = GPT_IMAGE_SIZES.includes(size) ? size : "2048x1360";
+    const isQwenImg = /qwen-image/i.test(String(model || ""));
+    const rawSz = String(size || "").trim();
+    let sz = isQwenImg
+      ? (rawSz.toLowerCase() === "auto" || /^\d{2,5}x\d{2,5}$/i.test(rawSz) ? rawSz : "auto")
+      : (GPT_IMAGE_SIZES.includes(size) ? size : "2048x1360");
     /* 质量 / 背景：只在节点显式选过时才下发（空 = 不传，交给服务商默认 auto） */
     const quality = apiQualityOf(imgOpts && imgOpts.quality);
     const background = apiBackgroundOf(imgOpts && imgOpts.background);
+    const consistentEdit =
+      imgOpts && typeof imgOpts.consistentEdit === "boolean"
+        ? imgOpts.consistentEdit
+        : undefined;
     /* 蒙版局部重绘：必须先有原图（mask 只对第一张 image 生效） */
     const maskPath =
       images && images.length ? apiMaskPathOf(imgOpts && imgOpts.maskPath) : "";
@@ -7353,6 +7431,7 @@ function buildRequestSpec(
       if (background) form.background = background;
       /* background=transparent 必须配 png（服务端收到 jpeg 会 400） */
       if (background === "transparent") form.output_format = "png";
+      if (consistentEdit !== undefined) form.consistent_edit = String(consistentEdit);
       if (mask) form.mask = mask;
       return {
         method: "POST",
@@ -7374,6 +7453,7 @@ function buildRequestSpec(
     if (quality) gen.quality = quality;
     if (background) gen.background = background;
     if (background === "transparent") gen.output_format = "png";
+    if (consistentEdit !== undefined) gen.consistent_edit = consistentEdit;
     return {
       method: "POST",
       url: base + "/images/generations",
@@ -7664,14 +7744,14 @@ function checkProvider(provider) {
     const relay = provider.relay || {};
     if (relay.blocked === true)
       throw new Error(
-        I18n.t("MTNode 中转服务余额不足：请充值，到账后会自动恢复"),
+        I18n.t("MTNode 余额不足：请充值，到账后会自动恢复"),
       );
     /* 余额 > 0 但不够一张图：图像模型已被收起来（app-model-kind.js 的 relayImageShort），
        但 card 上绑着旧配置时仍可能走到这里 —— 由 checkRelayImageQuota 在**图像调用**前拦住
        （文本调用不受影响，见那里的注释）。这里只留通用的余额耗尽判据。 */
     if (!providerAuthKey(provider))
       throw new Error(
-        I18n.t("MTNode 中转服务需要登录账号：请先登录"),
+        I18n.t("MTNode 需要登录账号：请先登录"),
       );
     return;
   }
@@ -7704,10 +7784,144 @@ function checkRelayImageQuota(provider, kind) {
   if ((Number(relay.balanceYuan) || 0) >= min) return;
   const amount = min.toFixed(4).replace(/(\.\d*?)0+$/, "$1").replace(/\.$/, "");
   throw new Error(
-    I18n.t("MTNode 中转服务余额不足以出图（一张需 {amount} 元）：请充值，到账后会自动恢复", {
+    I18n.t("MTNode 余额不足以出图（一张需 {amount} 元）：请充值，到账后会自动恢复", {
       amount: amount,
     }),
   );
+}
+
+function isDashscopeImageCall(provider, model) {
+  if (!provider || typeof provider !== "object") return false;
+  if (String(provider.source || "") === "mtnode-relay" || String(provider.id || "") === "mtnode-relay") return false;
+  const pType = String(provider.type || "").trim().toLowerCase();
+  const base = String(provider.baseUrl || "").trim().toLowerCase();
+  const mdl = String(model || "").trim().toLowerCase();
+  if (pType === "video_happywan") return true;
+  if (
+    /qianwenaiapi\.com|dashscope[a-z0-9-]*\.aliyuncs\.com/.test(base) &&
+    !/compatible-mode/.test(base) &&
+    /qwen-image/.test(mdl)
+  ) {
+    return true;
+  }
+  return false;
+}
+
+async function callDashscopeImageApi(spec) {
+  const { provider, model, prompt, images, size, background, consistentEdit, abKey, seed } = spec || {};
+  const apiKey = providerAuthKey(provider);
+  if (!apiKey) throw new Error(I18n.t("缺少阿里云百炼 / 千问 API Key"));
+  let base = "";
+  if (videoApi && typeof videoApi.normalizeHappywanBaseUrl === "function") {
+    base = videoApi.normalizeHappywanBaseUrl(provider.baseUrl || "");
+  }
+  if (!base) {
+    base = String(provider.baseUrl || "https://maas.qianwenaiapi.com/api/v1").trim().replace(/\/+$/, "");
+    base = base.replace(/\/compatible-mode(\/v\d+)?$/i, "").replace(/\/+$/, "");
+    if (!/\/api\/v\d+$/i.test(base) && !/\/v\d+$/i.test(base)) base += "/api/v1";
+  }
+  const url = base + "/services/aigc/multimodal-generation/generation";
+  const headers = {
+    "Content-Type": "application/json",
+    Authorization: "Bearer " + apiKey,
+    Accept: "application/json",
+  };
+  const content = [];
+  const srcImgs = Array.isArray(images) ? images.filter(Boolean).slice(0, 10) : [];
+  for (const fp of srcImgs) {
+    const s = String(fp || "").trim();
+    if (!s) continue;
+    if (/^https?:\/\//i.test(s) || /^data:image\//i.test(s)) {
+      content.push({ image: s });
+      continue;
+    }
+    try {
+      const st = fs.statSync(s);
+      const isLarge = st.size > 8 * 1024 * 1024;
+      const { buf, ext } = shrinkImageForApi(s, !isLarge);
+      const mime = ext === "jpeg" ? "image/jpeg" : ext === "webp" ? "image/webp" : "image/png";
+      content.push({ image: "data:" + mime + ";base64," + buf.toString("base64") });
+    } catch (e) {
+      throw new Error(I18n.t("读取参考图失败：") + s + " (" + String((e && e.message) || e) + ")");
+    }
+  }
+  content.push({ text: String(prompt || "") });
+
+  const params = { prompt_extend: true };
+  const rawSz = String(size || "").trim();
+  if (rawSz && rawSz.toLowerCase() !== "auto") {
+    const dsSize = rawSz.replace(/[x×]/i, "*");
+    if (/^\d{2,5}\*\d{2,5}$/.test(dsSize)) params.size = dsSize;
+  }
+  const bgLow = String(background || "").trim().toLowerCase();
+  if (bgLow === "transparent") {
+    params.force_rgba = true;
+  } else if (srcImgs.length > 0 && consistentEdit !== false) {
+    params.consistent_edit = consistentEdit === undefined ? true : !!consistentEdit;
+  }
+  if (Number.isFinite(Number(seed)) && Number(seed) >= 0) {
+    params.seed = Math.floor(Number(seed));
+  }
+
+  const body = {
+    model: String(model || "qwen-image-3.5").trim() || "qwen-image-3.5",
+    input: { messages: [{ role: "user", content }] },
+    parameters: params,
+  };
+  let { status, j, text } = await fetchJson(
+    url,
+    { method: "POST", headers, body: JSON.stringify(body) },
+    0,
+    abKey,
+  );
+  if (status >= 400) {
+    throw new Error(apiErrUser(status, j, text, false));
+  }
+  const extractUrls = (payload) => {
+    const out = payload && payload.output && typeof payload.output === "object" ? payload.output : {};
+    const urls = [];
+    const choices = Array.isArray(out.choices) ? out.choices : [];
+    for (const ch of choices) {
+      const parts = ch && ch.message && Array.isArray(ch.message.content) ? ch.message.content : [];
+      for (const pt of parts) {
+        if (pt && typeof pt.image === "string" && pt.image.trim()) urls.push(pt.image.trim());
+      }
+    }
+    if (!urls.length && Array.isArray(out.results)) {
+      for (const rr of out.results) {
+        if (rr && typeof rr.url === "string" && rr.url.trim()) urls.push(rr.url.trim());
+      }
+    }
+    return urls;
+  };
+  let imgUrls = extractUrls(j);
+  const taskId = String((j && j.output && j.output.task_id) || (j && j.task_id) || "").trim();
+  if (!imgUrls.length && taskId) {
+    const pollUrl = base + "/tasks/" + encodeURIComponent(taskId);
+    for (let i = 0; i < 180; i++) {
+      await new Promise((r) => setTimeout(r, 2000));
+      const pr = await fetchJson(pollUrl, { method: "GET", headers: { Authorization: "Bearer " + apiKey, Accept: "application/json" } }, 60000, abKey);
+      if (pr.status >= 400) throw new Error(apiErrUser(pr.status, pr.j, pr.text, false));
+      const st = String((pr.j && pr.j.output && pr.j.output.task_status) || "").toUpperCase();
+      imgUrls = extractUrls(pr.j);
+      if (imgUrls.length || st === "SUCCEEDED" || st === "COMPLETED") break;
+      if (st === "FAILED" || st === "CANCELED" || st === "CANCELLED") {
+        throw new Error(String((pr.j && pr.j.output && pr.j.output.message) || "DashScope 图像任务失败"));
+      }
+    }
+  }
+  if (!imgUrls.length) throw new Error(I18n.t("响应无图像数据"));
+  const first = imgUrls[0];
+  let b64 = "";
+  if (/^data:image\//i.test(first)) {
+    b64 = first.split(",")[1] || "";
+  } else {
+    const dl = await fetchRaw(first, 0, abKey);
+    if (dl.status >= 400) throw new Error(I18n.t("下载图像失败 HTTP ") + dl.status);
+    b64 = dl.buf.toString("base64");
+  }
+  if (!b64) throw new Error(I18n.t("响应无图像数据"));
+  return { ok: true, base64: b64, ext: "png", taskId: taskId || undefined };
 }
 
 async function apiCall({
@@ -7733,6 +7947,8 @@ async function apiCall({
   quality,
   background,
   maskPath,
+  consistentEdit,
+  seed,
   timeoutConnect,
   timeoutHeader,
   timeoutChunk,
@@ -7827,6 +8043,19 @@ async function apiCall({
       },
     );
   }
+  if (kind === "image" && isDashscopeImageCall(provider, model)) {
+    return await callDashscopeImageApi({
+      provider,
+      model,
+      prompt,
+      images,
+      size,
+      background,
+      consistentEdit,
+      abKey,
+      seed,
+    });
+  }
   /* 本次请求要走的接口族（与 buildRequestSpec 同一判据，见 effectiveProviderType）：
      图像请求不被服务商级 type 拦住 —— text_openai 的混合端点照旧按 OpenAI 兼容图像端点发。 */
   const reqType = effectiveProviderType(provider, kind);
@@ -7847,8 +8076,8 @@ async function apiCall({
     size,
     chatMessages,
     effort,
-    /* gpt-image-2 图像参数：quality / background / mask 蒙版局部重绘 */
-    { quality, background, maskPath },
+    /* gpt-image-2 图像参数：quality / background / mask 蒙版局部重绘 / consistentEdit */
+    { quality, background, maskPath, consistentEdit },
   );
 
   if (kind === "text" || reqType === "image_mj") {
@@ -7965,7 +8194,12 @@ async function apiCall({
       if (relayAuth) { err.code = "RELAY_AUTH_FAILED"; err.relayAuth = true; }
       throw err;
     }
-    const b64 = normB64(j && j.data && j.data[0] && j.data[0].b64_json);
+    let b64 = normB64(j && j.data && j.data[0] && j.data[0].b64_json);
+    if (!b64 && j && j.data && j.data[0] && /^https?:\/\//i.test(String(j.data[0].url || ""))) {
+      const dl = await fetchRaw(String(j.data[0].url), 0, abKey);
+      if (dl.status >= 400) throw new Error(I18n.t("下载图像失败 HTTP ") + dl.status);
+      b64 = dl.buf.toString("base64");
+    }
     if (!b64) throw new Error(I18n.t("响应无图像数据"));
     return { ok: true, base64: b64, ext: "png" };
   }
@@ -8229,7 +8463,7 @@ async function listProviderModels(provider) {
       ok: false,
       error:
         String(p.source || "") === RELAY_PROVIDER_SOURCE
-          ? I18n.t("MTNode 中转服务需要登录账号：请先登录")
+          ? I18n.t("MTNode 需要登录账号：请先登录")
           : I18n.t("未配置 API Key（请在「设置 · API/配置」中填写）"),
     };
   }
@@ -8393,7 +8627,7 @@ ipcMain.handle("video:tasks", async (e, p) => {
     }
     const isRelayProv = String(prov.source || "") === RELAY_PROVIDER_SOURCE;
     if (pType !== "video_happywan" && !isRelayProv) {
-      return { ok: false, error: "断点续联支持 HappyWan、MTNode 中转服务、可灵 AI、LibTV、RunningHub、Vidu、即梦 AI、TapNow 与 Updream 服务商" };
+      return { ok: false, error: "断点续联支持 HappyWan、MTNode、可灵 AI、LibTV、RunningHub、Vidu、即梦 AI、TapNow 与 Updream 服务商" };
     }
     if (isRelayProv) await ensureRelayCredential({ provider: prov });
     checkProvider(prov);
@@ -10219,6 +10453,63 @@ function registerDirectorIpc() {
       const r = directorStore().importWorkFolder(Object.assign({}, arg || {}, { appRoot: __dirname }));
       markDirectorSelfWrite();
       return r;
+    }),
+  );
+  ipcMain.handle(
+    "director:exportWorkZip",
+    guard(async (arg) => {
+      const o = arg && typeof arg === "object" ? arg : {};
+      const workId = String(o.workId || o.id || "").trim();
+      if (!workId) return { ok: false, error: "缺少作品 ID" };
+      let outputPath = String(o.outputPath || "").trim();
+      if (!outputPath) {
+        const got = directorStore().getProject(workId);
+        if (!got || !got.ok || !got.project) return got || { ok: false, error: "作品不存在" };
+        const safeName = String(got.project.name || workId)
+          .replace(/[\\/:*?"<>|\u0000-\u001f]/g, "_")
+          .replace(/\s+/g, " ")
+          .trim()
+          .slice(0, 60) || workId;
+        const d = new Date();
+        const ymd = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, "0")}${String(d.getDate()).padStart(2, "0")}`;
+        const dlg = await dialog.showSaveDialog(mainWin || undefined, {
+          title: "导出导演台作品为 ZIP",
+          defaultPath: `${safeName}_${ymd}.zip`,
+          filters: [{ name: "MTNode 导演台作品包 (ZIP)", extensions: ["zip"] }],
+        });
+        if (dlg.canceled || !dlg.filePath) return { ok: true, canceled: true };
+        outputPath = dlg.filePath;
+      }
+      return await directorStore().exportWorkZip({
+        workId,
+        outputPath,
+        includeExports: !!o.includeExports,
+        appRoot: __dirname,
+      });
+    }),
+  );
+  ipcMain.handle(
+    "director:importWorkZip",
+    guard(async (arg) => {
+      const o = arg && typeof arg === "object" ? arg : {};
+      let zipPath = String(o.zipPath || "").trim();
+      if (!zipPath) {
+        const dlg = await dialog.showOpenDialog(mainWin || undefined, {
+          title: "从 ZIP 导入新建导演台作品",
+          properties: ["openFile"],
+          filters: [{ name: "ZIP 作品包", extensions: ["zip"] }],
+        });
+        if (dlg.canceled || !dlg.filePaths || !dlg.filePaths.length) return { ok: true, canceled: true };
+        zipPath = dlg.filePaths[0];
+      }
+      markDirectorSelfWrite();
+      const res = await directorStore().importWorkZip({
+        zipPath,
+        name: o.name,
+        appRoot: __dirname,
+      });
+      markDirectorSelfWrite();
+      return res;
     }),
   );
   ipcMain.handle(

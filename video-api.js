@@ -418,11 +418,11 @@ function isRelayHappywanProvider(provider, model) {
   const p = provider || {};
   if (String(p.source || "") !== "mtnode-relay") return false;
   const m = String(model || "").trim().toLowerCase();
-  if (m) return m.includes("happywan");
+  if (m) return /happywan|wan3\.0/.test(m);
   const models = Array.isArray(p.models) ? p.models : [];
-  if (models.some((id) => String(id || "").toLowerCase().includes("happywan"))) return true;
+  if (models.some((id) => /happywan|wan3\.0/.test(String(id || "").toLowerCase()))) return true;
   const snap = p.relay && Array.isArray(p.relay.models) ? p.relay.models : [];
-  return snap.some((id) => String(id || "").toLowerCase().includes("happywan"));
+  return snap.some((id) => /happywan|wan3\.0/.test(String(id || "").toLowerCase()));
 }
 
 function happywanEndpoints(provider) {
@@ -697,22 +697,24 @@ function probeVideoDurationSec(filePath) {
   }
 }
 
-async function uploadRelayVideoMedia(filePath, uploadUrl, apiKey, abKey) {
+async function uploadRelayVideoMedia(filePath, uploadUrl, apiKey, abKey, model) {
   const abs = normalizeMediaSource(filePath);
   if (!abs || !fs.existsSync(abs)) throw new Error("待上传文件不存在：" + abs);
   const ext = (path.extname(abs).replace(/^\./, "") || "mp4").toLowerCase();
   const mime = mimeFromPath(abs);
   const buf = fs.readFileSync(abs);
+  const headers = {
+    Authorization: "Bearer " + apiKey,
+    "Content-Type": mime,
+    "X-Media-Ext": ext,
+    Accept: "application/json",
+  };
+  if (model) headers["X-Media-Model"] = String(model).trim();
   const res = await httpJson(
     uploadUrl,
     {
       method: "POST",
-      headers: {
-        Authorization: "Bearer " + apiKey,
-        "Content-Type": mime,
-        "X-Media-Ext": ext,
-        Accept: "application/json",
-      },
+      headers,
       body: buf,
     },
     abKey,
@@ -921,9 +923,11 @@ function buildHappywanRequest(spec, resolvedMedia, endpoints, apiKey) {
   }
   const input = {};
   if (prompt) input.prompt = prompt;
-  if (negPrompt && !isRelayV1) input.negative_prompt = negPrompt;
+  if (negPrompt) input.negative_prompt = negPrompt;
   if (mediaArr.length) input.media = mediaArr;
 
+  const modelName = String((spec && spec.model) || "happywan").trim() || "happywan";
+  const maxDur = /wan3\.0/i.test(modelName) ? 30 : 45;
   const taskType = VALID_HAPPYWAN_TASKS.has(String(vo.taskType || ""))
     ? String(vo.taskType)
     : "auto";
@@ -935,7 +939,7 @@ function buildHappywanRequest(spec, resolvedMedia, endpoints, apiKey) {
   let duration =
     durRaw === -1 || !Number.isFinite(durRaw)
       ? -1
-      : Math.max(2, Math.min(45, durRaw));
+      : Math.max(2, Math.min(maxDur, durRaw));
   if (isRelayV1) {
     if (taskType === "edit") {
       ratio = "adaptive";
@@ -957,11 +961,9 @@ function buildHappywanRequest(spec, resolvedMedia, endpoints, apiKey) {
     return_last_frame: !!vo.returnLastFrame,
     watermark: !!vo.watermark,
   };
-  if (!isRelayV1) {
-    const shot = String(vo.shotType || "").trim().toLowerCase();
-    if (shot === "single" || shot === "multi") {
-      parameters.shot_type = shot;
-    }
+  const shot = String(vo.shotType || "").trim().toLowerCase();
+  if (shot === "single" || shot === "multi") {
+    parameters.shot_type = shot;
   }
   /* 铁律：HappyWan 严禁下发 seed 与 prompt_extend（上游返回 HTTP 400） */
 
@@ -1270,7 +1272,7 @@ function providerStrategyOf(provider, model) {
   if (t === "video_magi2") return "magi2";
   if (t === "video_custom") return "custom";
   const m = String(model || "").toLowerCase();
-  if (m.includes("happywan")) return "happywan";
+  if (/happywan|wan3\.0/.test(m)) return "happywan";
   if (m.includes("magi-2") || m.includes("magi2")) return "magi2";
   return "custom";
 }
@@ -1305,7 +1307,7 @@ async function resolveHappywanMedia(media, model, endpoints, apiKey, abKey, emit
             message: `上传参考视频（${done}/${Math.max(done, total)}）…`,
           });
         }
-        return await uploadRelayVideoMedia(abs, endpoints.mediaUploadUrl, apiKey, abKey);
+        return await uploadRelayVideoMedia(abs, endpoints.mediaUploadUrl, apiKey, abKey, model);
       }
       const maxInlineBytes = 4 * 1024 * 1024;
       if (kind === "image" && stat.size <= maxInlineBytes && totalImgCount <= 8) {
@@ -1322,7 +1324,7 @@ async function resolveHappywanMedia(media, model, endpoints, apiKey, abKey, emit
           message: `上传参考${kind === "audio" ? "音频" : "图片"}（${done}/${Math.max(done, total)}）…`,
         });
       }
-      return await uploadRelayVideoMedia(abs, endpoints.mediaUploadUrl, apiKey, abKey);
+      return await uploadRelayVideoMedia(abs, endpoints.mediaUploadUrl, apiKey, abKey, model);
     }
     if (kind === "image" && stat.size <= 10 * 1024 * 1024) {
       return fileToDataUri(abs);

@@ -12897,21 +12897,38 @@
     "请求失败（HTTP {code}）": "Request failed (HTTP {code})",
     /* 价格表（app-wallet.js 的 openPriceDialog：余额窗里「价格表」按钮打开的二级弹窗）。
        价目按鲸圆币显示（1 币 = ¥0.02）；「模型」「关闭」已在别处登记，这里不重复。 */
+    "扫码支付": "Scan to pay",
+    "支付宝扫码支付": "Alipay scan to pay",
+    "同步中…": "Syncing…",
+    "正在与云端同步…": "Syncing with cloud…",
+    "已与云端同步 {t}": "Synced with cloud {t}",
+    "云端同步失败，当前显示缓存价目": "Cloud sync failed — showing cached pricing",
     "价格表": "Pricing",
     "查看模型价格表": "View model pricing",
     "模型价格表": "Model pricing",
+    "文本模型": "Text models",
+    "图像模型": "Image models",
+    "视频模型": "Video models",
     "计费项": "Billed item",
     "单价": "Price",
     "百万 tokens": "1M tokens",
     "张": "image",
+    "秒": "sec",
     "输入 · 缓存命中": "Input · cache hit",
     "输入 · 缓存未命中": "Input · cache miss",
     "输出 token": "Output tokens",
     "出图（每张）": "Image generation (each)",
+    "出图 2K（每张）": "Image generation 2K (each)",
+    "参考图输入（每张）": "Reference image input (each)",
+    "高峰 ×{n}": "Peak ×{n}",
     "按 MTNode 中转服务的当前价目计费（1 币 = ¥0.02）；后台改价后这里自动跟着变。":
       "Billed at the MTNode relay's current pricing (1 W coin = ¥0.02); changes made on the server are reflected here automatically.",
+    "按 MTNode 中转服务的当前价目计费（1 币 = ¥0.02）；每次刷新自动与云端同步。":
+      "Billed at the MTNode relay's current pricing (1 W coin = ¥0.02); automatically synced with the cloud on every refresh.",
     "文本单价为标准时段；高峰时段（北京时间工作日 9:00–12:00 / 14:00–18:00）×{n}":
       "Text prices are for standard hours; peak hours (Beijing time, weekdays 9:00–12:00 / 14:00–18:00) are ×{n}",
+    "视频按实际输出秒数计费（含参考视频时叠加参考视频秒数），鲸圆币向上取整。":
+      "Video is billed per actual output second (plus reference video duration when provided), rounded up to whole W coins.",
   });
 
   /* ── 打赏（renderer/app-tips.js）与评论（renderer/app-comments.js） ──
@@ -15349,6 +15366,27 @@
         启用开关与本机优先级。未译即回退中文原文（不报错、不缺字）。 */
   Object.assign(EN, {
     "MTNode 中转服务": "MTNode relay service",
+    "MTNode": "MTNode",
+    "MTNode 余额不足：请充值，到账后会自动恢复":
+      "MTNode balance is insufficient: top up and it recovers automatically once the payment lands",
+    "MTNode 余额不足以出图（一张需 {amount} 元）：请充值，到账后会自动恢复":
+      "MTNode balance is too low to generate an image ({amount} CNY per image): top up and it recovers automatically once the payment lands",
+    "MTNode 余额不足以出图：请充值，到账后会自动恢复":
+      "MTNode balance is too low to generate an image: top up and it recovers automatically once the payment lands",
+    "MTNode 需要登录账号：请先登录":
+      "MTNode needs a signed-in account: sign in first",
+    "MTNode 需要登录账号：请先在 MTNode 中登录":
+      "MTNode needs a signed-in account: sign in to MTNode first",
+    "MTNode 余额不足：去「设置 · 提供商」充值，到账后本节点照原配置运行。":
+      "MTNode balance is insufficient: top up under Settings · Providers; this node then runs with its original settings again.",
+    "MTNode 余额为 0，请充值后再选择和使用该视频模型。":
+      "MTNode balance is 0. Please top up before selecting and using this video model.",
+    "按 MTNode 当前价目计费（1 币 = ¥0.02）；每次刷新自动与云端同步。":
+      "Billed at MTNode's current pricing (1 W coin = ¥0.02); automatically synced with the cloud on every refresh.",
+    "当前服务商「{name}」不走 DeepSeek 官方协议，声明这两条工具会被上游拒绝，所以这里不可用；换成 DeepSeek 官方或 MTNode 即恢复。":
+      "\"{name}\" does not speak the official DeepSeek protocol and would reject these two tool declarations, so this is unavailable here; switch back to DeepSeek official or MTNode to enable it.",
+    "关掉则一条都不声明（省 token、不再产生联网调用）。只对 DeepSeek 官方与 MTNode 生效。":
+      "When off, neither tool is declared (saves tokens and disables web calls). Applies only to DeepSeek official and MTNode.",
     "账号托管": "Account-managed",
     "接入信息由 MTNode 账号托管": "Connection details are managed by your MTNode account",
     /* 凭据那一行说明（"由账号登录态托管（只读）：…"、"; 有效期至 …"、"；凭据即将到期…"）

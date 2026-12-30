@@ -30,7 +30,7 @@
 ## 必须遵守的开发纪律
 
 1. **打包白名单（`build.json`）**：`files` 为显式白名单。根目录新增的 `\*.js`（含主进程模块与 `preload\*.js`）只要被 `require` 就必须加入 `files`，否则打包后直接报错缺模块；`main/\*\*`、`mcp/\*\*`、`apps/\*\*`、`h3/\*\*`、`renderer/\*\*`、`canvas-doc/\*\*`、`guides/\*\*` 已通配涵盖。
-2. **发版日志**：发版前补 `changelog/v<版本>.md`（面向用户、简洁明了、无技术黑话）并同步 `changelog/README.md`，`scripts/release.mjs` 会硬校验。
+2. **发版日志**：发版前补 `changelog/v<版本>.md`（面向用户、简洁明了、无技术黑话）并同步 `changelog/README.md`，`scripts/release.mjs` 会硬校验；余额、充值、价目、供应商名称等支付与运营相关改动属内部补丁不写入更新日志（MTNode 新增支持的模型除外）。
 3. **带输入或设置的浮层一律 persistent**：禁止「点外部 / 点蒙层自动关闭」，只能通过窗内按钮 / `✕` / `Esc` / 开关本身关闭；节点浮层走 `closeNodePopsExcept` 与 `repositionNodePops`（瞬时菜单与图片灯箱不算；回归 `test/smoke-dialog-persistence.js`）。
 4. **安装脚本纯 ASCII（无 BOM）**：`\*-pack/scripts/\*.ps1` 内禁止出现中文（含注释），中文文案放 `steps.json` 或 i18n；改后跑 `test/smoke-install-scripts.js`。
 5. **插件图标与安装自检**：`plugins/icons/<id>.png` 必须使用官方透明底 PNG（1:1、≥256×256）；走安装窗的插件必须在 `registerInstallTarget` 同处注册 `registerPluginSelfcheck`（回归 `test/smoke-install-window.js`）。

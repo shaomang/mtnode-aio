@@ -196,8 +196,10 @@ const RELAY_PUBLIC_BASE = String(process.env.MTNODE_RELAY_PUBLIC_BASE || "https:
 //   ③ 该账号绑定的微信 unionid ∈ MTNODE_ADMIN_WECHAT_UNIONIDS（可选 env 兜底）
 const ADMIN_EXTRA_USERS = splitSet(process.env.MTNODE_ADMIN_USERS, "ms2308");
 const ADMIN_WECHAT_UNIONIDS = splitSet(process.env.MTNODE_ADMIN_WECHAT_UNIONIDS, "");
-// 管理平台会话：独立短会话（8 小时、只对 /api/admin/* 生效、与客户端 Bearer 分开存 db.json）。
-const ADMIN_SESSION_MS = 8 * 3600 * 1000;
+// 管理平台会话：独立会话（默认 14 天，支持 MTNODE_ADMIN_SESSION_DAYS 配置且不少于 14 天；
+// 只对 /api/admin/* 生效、与客户端 Bearer 分开存 db.json，重新登录后签发新票并刷新有效期）。
+const ADMIN_SESSION_DAYS = Math.max(14, Number(process.env.MTNODE_ADMIN_SESSION_DAYS) || 14);
+const ADMIN_SESSION_MS = ADMIN_SESSION_DAYS * 24 * 3600 * 1000;
 // 频控（沿用短信那套「单 IP 每小时」口径）：登录发起 30 / 轮询 600 / 下单 60 / 查单刷新 120。
 const ADMIN_LOGIN_IP_HOURLY_MAX = 30;
 const ADMIN_POLL_IP_HOURLY_MAX = 600;
@@ -6233,7 +6235,7 @@ async function handle(req, res) {
     return send(res, 200, {
       ok: true,
       baseUrl: RELAY_PUBLIC_BASE,
-      providerName: "MTNode 中转服务",
+      providerName: "MTNode",
       enabled: models.length > 0,
       everRecharged,
       /* 余额按「元」下发（**中转计费精度 = 8 位小数 = 1e-8 元**，见 relay.mjs 的 YUAN_PRECISION；
@@ -6242,6 +6244,7 @@ async function handle(req, res) {
       balanceYuan: totalYuan,
       totalYuan: totalYuan,
       models: models,
+      catalogModels: typeof relay.admin.userCatalogModels === "function" ? relay.admin.userCatalogModels(user) : models,
       /* 一张图的最低门槛（元，见 relay.mjs 的 minImageYuan）：客户端据此在**发请求前**
          判断「余额 > 0 但不够一张图」，把图像模型置灰并提示充值（余额为 0 时清单本来就空）。
          0 = 没有可用的图像模型，客户端不用拦。 */
@@ -9417,7 +9420,7 @@ async function handle(req, res) {
     });
   }
 
-  // 扫码登录第 2 步：轮询 → 校验管理员资格 → 发 8 小时独立会话。**绝不新建账号**。
+  // 扫码登录第 2 步：轮询 → 校验管理员资格 → 发 14 天独立会话。**绝不新建账号**。
   if (method === "POST" && p === "/api/admin/login/wechat/poll") {
     if (!wechatConfigured()) {
       return send(res, 503, { ok: false, code: "WECHAT_UNAVAILABLE", error: "微信登录未配置" });

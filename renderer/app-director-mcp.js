@@ -19,12 +19,19 @@
     "voice_bind",
     "voice_clone",
     "voice_design",
+    "voice_design_batch",
+    "voice_batch_breeze",
+    "voice_emotion_derive",
+    "voice_generate_asset",
+    "voice_test_line",
     "music_suno_action",
     "generate_target_prompt",
     "generate_asset_image",
+    "refine_asset_image",
     "generate_asset_audio",
     "generate_shot_image",
     "generate_shot_video",
+    "video_fix_generate",
     "list_video_tasks",
     "postprocess_take",
     "batch_postprocess_videos",
@@ -123,6 +130,45 @@
         summary: `将调用云端音色设计接口生成新音色（前缀：${d.prefix || "dirdesign"}，模型：${d.model || "qwen-audio-3.1-tts-next"}）。`,
       };
     }
+    if (act === "voice_design_batch" || act === "voice_emotion_derive" || act === "voice_generate_asset" || (act === "voice_test_line" && String(d.mode || "generate").toLowerCase() === "generate")) {
+      let prov = String(d.provider || d.providerId || "").toLowerCase();
+      let useCloud = d.useCloud;
+      if (work && (p.assetId || d.assetId)) {
+        const aid = p.assetId || d.assetId;
+        let hit = ((work.global && work.global.assets) || []).find((a) => a && a.id === aid);
+        if (!hit) {
+          for (const c of work.chapters || []) {
+            hit = (c.assets || []).find((a) => a && a.id === aid);
+            if (hit) break;
+          }
+        }
+        if (hit && hit.audioProfile) {
+          if (!prov) prov = String(hit.audioProfile.provider || "auto").toLowerCase();
+          if (useCloud === undefined) useCloud = !!hit.audioProfile.useCloud;
+        }
+      }
+      if (!prov) prov = "auto";
+      if ((prov === "breeze" && !useCloud) || prov === "mosstts") return { paid: false };
+      if (prov === "auto" && !hasReadyCloudTtsProvider() && !useCloud) return { paid: false };
+      const titleMap = {
+        voice_design_batch: "MCP 批量音色设计确认",
+        voice_emotion_derive: "MCP 多情绪音色衍生确认",
+        voice_generate_asset: "MCP 生成语音音频素材确认",
+        voice_test_line: "MCP 角色台词测试确认",
+      };
+      return {
+        paid: true,
+        title: titleMap[act] || "MCP 语音生成确认",
+        costSource: prov === "deepseek_tts" ? "DeepSeek 官方语音 API" : prov.startsWith("tts:") ? `云端/共享 TTS (${prov.slice(4)})` : prov === "breeze" ? "共享云端算力 (Breeze)" : "默认语音引擎 / 云端 TTS",
+        summary: act === "voice_design_batch"
+          ? `将为角色 ${p.assetId || d.assetId || ""} 批量生成 ${Math.max(1, Math.min(5, Number(d.count) || 3))} 条音色设计候选语音。`
+          : act === "voice_emotion_derive"
+            ? `将基于标准参考音色为角色 ${p.assetId || d.assetId || ""} 衍生多情绪参考语音。`
+            : act === "voice_test_line"
+              ? `将使用角色 ${p.assetId || d.assetId || ""} 的标准参考音色生成台词测试试听音频（不计入参考音频数量）。`
+              : `将基于角色 ${p.assetId || d.assetId || ""} 的选定音色/情绪生成语音音频素材。`,
+      };
+    }
     if (act === "generate_target_prompt") {
       return {
         paid: true,
@@ -168,6 +214,37 @@
         summary: `将生成 ${cnt} 张手绘分镜图示，可能产生云端费用或算力消耗。`,
       };
     }
+    if (act === "voice_batch_breeze") {
+      if (!d.useCloud) return { paid: false };
+      return {
+        paid: true,
+        title: "MCP 批量 Breeze 2 配音确认",
+        costSource: "共享云端算力 (Breeze TTS 2)",
+        summary: `将批量为角色生成 Breeze 2 参考音色（每人 ${Math.max(1, Math.min(5, Math.round(Number(d.count) || 1)))} 条），可能消耗共享云端算力。`,
+      };
+    }
+    if (act === "refine_asset_image") {
+      if (String(d.resumeTaskId || "").trim() || d.autoResumed === true) return { paid: false };
+      const tgt = (work && C() && typeof C().resolveImageRefineTarget === "function")
+        ? C().resolveImageRefineTarget(work, {
+            imagePath: d.imagePath || d.sourceImagePath || "",
+            assetId: p.assetId || d.assetId || "",
+            scope: d.scope || "",
+            chapterId: p.chapterId || d.chapterId || "",
+          })
+        : null;
+      const engId = String(d.imageEngineId || d.model || (work && work.look && work.look.defaultImageEngineId) || "默认图生图模型");
+      const cnt = Math.max(1, Math.min(4, Math.round(Number(d.count) || 1)));
+      const srcImg = String(d.imagePath || d.sourceImagePath || (tgt && tgt.sourceImagePath) || "").trim();
+      const astLbl = (tgt && tgt.assetName) || p.assetId || d.assetId || "目标图像";
+      return {
+        paid: true,
+        title: "MCP 图像精修人工确认",
+        costSource: d.useCloudCompute ? "共享云端算力" : engId,
+        previewImagePath: srcImg,
+        summary: `将对「${astLbl}」执行图生图精修（生成 ${cnt} 张备选图），提示词：${String(d.prompt || "").slice(0, 120) || "（未填）"}。为避免浪费额度，需人工确认后执行。`,
+      };
+    }
     if (act === "generate_shot_image" || act === "generate_asset_image") {
       const engId = String(d.imageEngineId || (work && work.look && work.look.defaultImageEngineId) || "");
       const useCloud = !!d.useCloudCompute;
@@ -196,6 +273,34 @@
         title: "MCP 生成视频确认",
         costSource: useCloud ? "共享云端算力" : (vn.model || vn.providerId || "云端视频 API / MCP 平台"),
         summary: `将为片段 ${p.shotId || ""} 提交视频生成任务（${Number(vn.duration || d.duration || 5)}s），将消耗平台点数或 API 余额。`,
+      };
+    }
+    if (act === "video_fix_generate") {
+      if (String(d.resumeTaskId || "").trim()) return { paid: false };
+      let engType = String(d.engineType || "").toLowerCase();
+      let useCloud = !!(d.useCloudCompute || engType === "cloud_compute");
+      let modelLabel = String(d.model || d.providerId || "");
+      if (work && work.videoFixConfigs && C() && typeof C().resolveVideoFixTarget === "function") {
+        const tgt = C().resolveVideoFixTarget(work, {
+          shotId: p.shotId || d.shotId,
+          takeId: p.takeId || d.takeId,
+          assetId: p.assetId || d.assetId,
+          chapterId: p.chapterId || d.chapterId,
+          videoPath: d.videoPath,
+        });
+        const saved = tgt && work.videoFixConfigs[tgt.key];
+        if (saved) {
+          if (!engType) engType = String(saved.engineType || "").toLowerCase();
+          if (!useCloud && engType === "cloud_compute") useCloud = true;
+          if (!modelLabel) modelLabel = String(saved.model || saved.providerId || "");
+        }
+      }
+      if (engType === "local_h3" && !useCloud) return { paid: false };
+      return {
+        paid: true,
+        title: "MCP 视频修复生成确认",
+        costSource: useCloud ? "共享云端算力" : (modelLabel || "云端视频 API / MCP 平台"),
+        summary: `将基于源视频提交修复生成任务（产物保存为 fix 备选），将消耗平台点数或 API 余额。`,
       };
     }
     if (act === "generate_shot_tts") {
@@ -293,7 +398,21 @@
       const bd = document.createElement("div");
       bd.className = "dr-mcp-confirm-bd";
       const warn = document.createElement("div");
-      warn.textContent = "外部 Agent 或 MCP 正在请求执行可能产生费用、额度或共享算力消耗的操作，请确认是否放行：";
+      warn.textContent = "外部 Agent 或 MCP 正在请求执行可能产生费用、额度或算力消耗的操作，请人工确认是否放行：";
+      if (info && info.previewImagePath) {
+        const pvRow = document.createElement("div");
+        pvRow.style.cssText = "display:flex;align-items:center;gap:10px;padding:6px 8px;border:1px solid var(--bd);border-radius:6px;background:var(--bg2);";
+        const pvImg = document.createElement("img");
+        const normP = String(info.previewImagePath).replace(/\\/g, "/");
+        pvImg.src = /^file:\/\//i.test(normP) ? normP : `file:///${normP.replace(/^\/+/, "")}`;
+        pvImg.style.cssText = "width:64px;height:64px;object-fit:cover;border-radius:4px;flex-shrink:0;border:1px solid var(--bd);";
+        pvImg.onerror = () => { pvImg.style.display = "none"; };
+        const pvCap = document.createElement("span");
+        pvCap.style.cssText = "font-size:11.5px;color:var(--mu);word-break:break-all;";
+        pvCap.textContent = `源图：${String(info.previewImagePath).split(/[\\/]/).pop() || info.previewImagePath}`;
+        pvRow.append(pvImg, pvCap);
+        bd.appendChild(pvRow);
+      }
       const kv = document.createElement("div");
       kv.className = "dr-mcp-confirm-kv";
       const addRow = (k, v) => {
@@ -375,7 +494,7 @@
     // 对非界面手动触发（MCP / Agent 调用）且可能产生开销的动作进行严格持久化弹窗确认
     if (!fromUi) {
       let workForAssess = null;
-      if (p.workId && ["generate_shot_image", "generate_asset_image", "generate_shot_video", "generate_asset_audio", "previz_sketch_generate", "previz_sketch_batch_generate"].includes(act)) {
+      if (p.workId && ["generate_shot_image", "generate_asset_image", "refine_asset_image", "generate_shot_video", "video_fix_generate", "generate_asset_audio", "previz_sketch_generate", "previz_sketch_batch_generate"].includes(act)) {
         const lw0 = await loadFullWork(p.workId);
         if (!lw0.error) workForAssess = lw0.work;
       }
@@ -436,15 +555,26 @@
           workId: lw.work.id,
           chapterId: ch ? ch.id : "",
           audioProviders,
-          voiceAssets: voiceAssets.map(({ scope, chapterId, asset }) => ({
-            id: asset.id,
-            name: asset.name,
-            kind: asset.kind,
-            scope,
-            chapterId: chapterId || "",
-            audioProfile: asset.audioProfile || {},
-            mediaPath: asset.mediaPath || "",
-          })),
+          voiceAssets: voiceAssets.map(({ scope, chapterId, asset }) => {
+            const ap = C().createDefaultAudioProfile(asset.audioProfile, asset.voiceBinding);
+            return {
+              id: asset.id,
+              name: asset.name,
+              kind: asset.kind,
+              scope,
+              chapterId: chapterId || "",
+              audioProfile: ap,
+              standardReady: !!(ap.refAudioPath || ap.voicePresetId),
+              voiceSetting: ap.voiceSetting || "",
+              voiceDesignPrompt: ap.voiceDesignPrompt || "",
+              voiceDesignPromptTier: ap.voiceDesignPromptTier || "brief",
+              voiceDesignCount: ap.voiceDesignCount || 3,
+              voiceDesignCandidates: ap.voiceDesignCandidates || [],
+              voiceEmotions: ap.voiceEmotions || [],
+              mediaPath: asset.mediaPath || "",
+            };
+          }),
+          emotionPresets: C().VOICE_EMOTION_PRESETS || [],
           bgmAssets: bgmAssets.map(({ scope, chapterId, asset }) => ({
             id: asset.id,
             name: asset.name,
@@ -493,7 +623,42 @@
           voiceMode: data.voiceMode !== undefined ? String(data.voiceMode) : curAp.voiceMode,
           sampleLine: data.sampleLine !== undefined ? String(data.sampleLine) : curAp.sampleLine,
           useCloud: data.useCloud !== undefined ? !!data.useCloud : !!curAp.useCloud,
+          voiceSetting: data.voiceSetting !== undefined ? String(data.voiceSetting) : curAp.voiceSetting,
+          voiceDesignPrompt: data.voiceDesignPrompt !== undefined ? String(data.voiceDesignPrompt) : curAp.voiceDesignPrompt,
+          voiceDesignPromptTier: data.voiceDesignPromptTier === "detail" ? "detail" : data.voiceDesignPromptTier === "brief" ? "brief" : curAp.voiceDesignPromptTier,
+          voiceDesignLine: data.voiceDesignLine !== undefined ? String(data.voiceDesignLine) : curAp.voiceDesignLine,
+          voiceDesignCount: data.voiceDesignCount !== undefined ? Math.max(1, Math.min(5, Math.round(Number(data.voiceDesignCount) || 3))) : curAp.voiceDesignCount,
+          standardVoiceLabel: data.standardVoiceLabel !== undefined ? String(data.standardVoiceLabel) : curAp.standardVoiceLabel,
+          standardVoiceId: data.standardVoiceId !== undefined ? String(data.standardVoiceId) : curAp.standardVoiceId,
         });
+        if (data.adoptCandidateId) {
+          const hitCand = (Array.isArray(nextAp.voiceDesignCandidates) ? nextAp.voiceDesignCandidates : []).find((c) => c && c.id === String(data.adoptCandidateId));
+          if (!hitCand) return { ok: false, error: "找不到指定的候选参考语音：" + data.adoptCandidateId };
+          if (hitCand.path) nextAp.refAudioPath = hitCand.path;
+          if (hitCand.line) nextAp.refText = hitCand.line;
+          if (hitCand.voiceId) nextAp.voicePresetId = hitCand.voiceId;
+          nextAp.standardVoiceId = hitCand.id;
+          if (hitCand.prompt && !nextAp.voiceDesignPrompt) nextAp.voiceDesignPrompt = hitCand.prompt;
+        }
+        if (data.clearStandardRef === true) {
+          nextAp.refAudioPath = "";
+          nextAp.refText = "";
+          nextAp.voicePresetId = "";
+          nextAp.standardVoiceId = "";
+        }
+        if (data.clearCandidates === true) {
+          nextAp.voiceDesignCandidates = [];
+          if (!nextAp.refAudioPath) nextAp.standardVoiceId = "";
+        }
+        if (data.deleteCandidateId) {
+          const delId = String(data.deleteCandidateId);
+          nextAp.voiceDesignCandidates = (nextAp.voiceDesignCandidates || []).filter((c) => c && c.id !== delId);
+          if (nextAp.standardVoiceId === delId) nextAp.standardVoiceId = "";
+        }
+        if (data.deleteEmotionId) {
+          const delEid = String(data.deleteEmotionId);
+          nextAp.voiceEmotions = (nextAp.voiceEmotions || []).filter((e) => e && e.id !== delEid && e.emotion !== delEid);
+        }
         const nextVb = Object.assign({}, asset.voiceBinding || {}, {
           engine: nextAp.provider,
           presetId: nextAp.voicePresetId,
@@ -507,6 +672,940 @@
           data: nextAsset,
         });
         return { ok: true, scope, assetId: asset.id, audioProfile: nextAp, asset: saveRes && saveRes.asset ? saveRes.asset : nextAsset };
+      }
+
+      case "voice_design_batch": {
+        const lw = await loadFullWork(p.workId);
+        if (lw.error) return { ok: false, error: lw.error };
+        const wantId = p.assetId || data.assetId;
+        if (!wantId) return { ok: false, error: "缺少 assetId" };
+        let scope = data.scope === "chapter" && p.chapterId ? "chapter" : "global";
+        let ch = scope === "chapter" ? C().findChapter(lw.work, p.chapterId) : null;
+        let asset = scope === "chapter"
+          ? ((ch && ch.assets) || []).find((a) => a && a.id === wantId)
+          : (lw.work.global.assets || []).find((a) => a && a.id === wantId);
+        if (!asset) {
+          for (const c of lw.work.chapters || []) {
+            const hit = (c.assets || []).find((a) => a && a.id === wantId);
+            if (hit) { asset = hit; ch = c; scope = "chapter"; break; }
+          }
+        }
+        if (!asset) return { ok: false, error: "找不到目标角色或配音素材" };
+        if (typeof eng.generateVoiceDesignCandidate !== "function") {
+          return { ok: false, error: "generateVoiceDesignCandidate 执行器未就绪" };
+        }
+        const curAp = C().createDefaultAudioProfile(asset.audioProfile, asset.voiceBinding);
+        const count = Math.max(1, Math.min(5, Math.round(Number(data.count ?? curAp.voiceDesignCount) || 3)));
+        const setting = String(data.setting !== undefined ? data.setting : curAp.voiceSetting || "").trim();
+        const tier = data.tier === "detail" ? "detail" : (data.tier === "brief" ? "brief" : (curAp.voiceDesignPromptTier || "brief"));
+        let prompt = String(data.prompt !== undefined ? data.prompt : curAp.voiceDesignPrompt || "").trim();
+        if (!prompt && setting && data.autoOptimizePrompt !== false && typeof eng.optimizeVoiceDesignPrompt === "function") {
+          const opt = await eng.optimizeVoiceDesignPrompt({ name: asset.name, setting, tier });
+          if (opt && opt.ok && opt.instruction) prompt = String(opt.instruction).trim();
+        }
+        if (!prompt) prompt = setting || asset.description || asset.name || "";
+        if (!prompt) return { ok: false, error: "请提供音色设计描述（prompt 或 setting）" };
+
+        let lines = Array.isArray(data.lines) ? data.lines.map((x) => String(x || "").trim()).filter(Boolean) : [];
+        const baseLine = String(data.line !== undefined ? data.line : (curAp.voiceDesignLine || curAp.sampleLine || `你好，我是${asset.name || "角色"}，这是我的标准参考音色试听。`)).trim();
+        if (!lines.length && data.autoGenerateLines && typeof eng.generateVoiceDesignLines === "function") {
+          const lr = await eng.generateVoiceDesignLines({
+            name: asset.name,
+            setting: setting || prompt,
+            instruction: prompt,
+            count,
+          });
+          if (lr && lr.ok && Array.isArray(lr.lines) && lr.lines.length) {
+            lines = lr.lines.map((x) => String(x || "").trim()).filter(Boolean);
+          }
+        }
+        const prov = data.provider || data.providerId || curAp.provider || "auto";
+        const model = data.model !== undefined ? data.model : curAp.model;
+        const useCloud = data.useCloud !== undefined ? !!data.useCloud : !!curAp.useCloud;
+        const speed = data.speed !== undefined ? Number(data.speed) || 1.0 : (Number(curAp.speed) || 1.0);
+        const extVoiceCtx = meta && meta._voiceCtx ? meta._voiceCtx : null;
+        const voiceRun = (!extVoiceCtx && typeof eng.beginVoiceRun === "function")
+          ? eng.beginVoiceRun({
+              workId: p.workId,
+              assetId: asset.id,
+              assetName: asset.name,
+              preferEngine: prov,
+              useCloud,
+              stageMsg: `准备生成 ${count} 条参考音色…`,
+              total: count,
+              sub: "导演台 · 音色设计",
+            })
+          : null;
+
+        const created = [];
+        const errors = [];
+        let designAborted = false;
+        const importLocalAudio = async (srcPath, roleName) => {
+          if (!srcPath) return "";
+          if (api().directorImportMedia && lw.workDir) {
+            const normS = String(srcPath).replace(/\\/g, "/").toLowerCase();
+            const normD = String(lw.workDir).replace(/\\/g, "/").toLowerCase();
+            if (!normS.startsWith(normD)) {
+              const imp = await api().directorImportMedia({
+                projectId: p.workId,
+                srcPath,
+                category: "audio",
+                assetKind: "audio",
+                assetName: `${asset.handle || asset.name || "voice"}_${roleName}`,
+              });
+              if (imp && imp.ok && imp.path) return imp.path;
+            }
+          }
+          return srcPath;
+        };
+
+        try {
+          for (let i = 0; i < count; i++) {
+            if ((extVoiceCtx && extVoiceCtx.isAborted()) || (voiceRun && voiceRun.isAborted())) {
+              designAborted = true;
+              break;
+            }
+            const lineTxt = lines[i] || baseLine;
+            const nid = `dir_vd_${asset.id}_${Date.now().toString(36)}_${i}`;
+            const stageTxt = `正在生成候选 ${i + 1}/${count}…`;
+            if (extVoiceCtx) {
+              extVoiceCtx.setNodeId(nid);
+              extVoiceCtx.updateStage(stageTxt);
+            } else if (voiceRun) {
+              voiceRun.setNodeId(nid);
+              voiceRun.update({
+                current: i + 1,
+                stageMsg: stageTxt,
+                pct: Math.max(8, Math.min(95, Math.round((i / count) * 100))),
+              });
+            }
+            const r = await eng.generateVoiceDesignCandidate({
+              asset,
+              prompt,
+              line: lineTxt,
+              preferEngine: prov,
+              model,
+              useCloud,
+              speed,
+              prefix: data.prefix || "dirdesign",
+              language: data.language || "zh",
+              nodeId: nid,
+            });
+            if ((extVoiceCtx && extVoiceCtx.isAborted()) || (voiceRun && voiceRun.isAborted())) {
+              designAborted = true;
+              break;
+            }
+            if (!r || !r.ok || (!r.path && !r.voiceId)) {
+              errors.push({ index: i + 1, error: (r && r.error) || "音色候选生成失败" });
+              continue;
+            }
+            const finalPath = r.path ? await importLocalAudio(r.path, `cand${i + 1}`) : "";
+            created.push({
+              id: C().uid("vcand"),
+              path: finalPath,
+              prompt,
+              line: lineTxt,
+              engine: r.engine || "",
+              model: r.model || "",
+              voiceId: r.voiceId || "",
+              seed: Number(r.seed) || 0,
+              cfgScale: Number(r.cfgScale) || 0,
+              durationSec: Number(r.durationSec) || 0,
+              createdAt: C().nowIso(),
+            });
+          }
+        } finally {
+          if (voiceRun) voiceRun.end({ aborted: designAborted });
+        }
+        if (designAborted && !created.length) {
+          return { ok: false, aborted: true, error: "已中断音色设计生成", errors };
+        }
+        if (!created.length) {
+          return { ok: false, error: (errors[0] && errors[0].error) || "未能生成任何候选参考语音", errors };
+        }
+        const prevCands = data.replaceExisting ? [] : (Array.isArray(curAp.voiceDesignCandidates) ? curAp.voiceDesignCandidates : []);
+        const nextCands = prevCands.concat(created);
+        const nextAp = Object.assign({}, curAp, {
+          provider: (data.provider || data.providerId) ? prov : curAp.provider,
+          voiceSetting: setting,
+          voiceDesignPrompt: prompt,
+          voiceDesignPromptTier: tier,
+          voiceDesignLine: baseLine,
+          voiceDesignCount: count,
+          voiceDesignCandidates: nextCands,
+        });
+        let adopted = null;
+        if (Number.isInteger(Number(data.selectIndex)) && data.selectIndex !== undefined && data.selectIndex !== null) {
+          const si = Number(data.selectIndex);
+          if (si >= 0 && si < created.length) adopted = created[si];
+        } else if (data.autoAdoptFirst === true && !nextAp.refAudioPath && !nextAp.voicePresetId) {
+          adopted = created[0];
+        }
+        if (adopted) {
+          if (adopted.path) nextAp.refAudioPath = adopted.path;
+          if (adopted.line) nextAp.refText = adopted.line;
+          if (adopted.voiceId) nextAp.voicePresetId = adopted.voiceId;
+          nextAp.standardVoiceId = adopted.id;
+        }
+        const nextVb = Object.assign({}, asset.voiceBinding || {}, {
+          engine: nextAp.provider,
+          presetId: nextAp.voicePresetId,
+          refAudio: nextAp.refAudioPath,
+        });
+        const nextAsset = Object.assign({}, asset, { audioProfile: nextAp, voiceBinding: nextVb });
+        await op(scope === "chapter" ? "chapter_asset_upsert" : "global_asset_upsert", {
+          workId: p.workId,
+          chapterId: ch ? ch.id : p.chapterId,
+          assetId: asset.id,
+          data: nextAsset,
+        });
+        return {
+          ok: true,
+          scope,
+          assetId: asset.id,
+          candidates: created,
+          allCandidates: nextCands,
+          generatedCount: created.length,
+          standardRef: adopted ? { id: adopted.id, path: adopted.path, voiceId: adopted.voiceId, refText: adopted.line } : null,
+          errors,
+        };
+      }
+
+      case "voice_batch_breeze": {
+        const lw = await loadFullWork(p.workId);
+        if (lw.error) return { ok: false, error: lw.error };
+        const onlyUnconfigured = data.onlyUnconfigured !== false;
+        const count = Math.max(1, Math.min(5, Math.round(Number(data.count) || 1)));
+        const speed = Number.isFinite(Number(data.speed)) && Number(data.speed) > 0 ? Number(data.speed) : 1.0;
+        const tier = data.tier === "detail" ? "detail" : "brief";
+        const useCloud = !!data.useCloud;
+        const deriveEmotions = Array.isArray(data.deriveEmotions) ? data.deriveEmotions.filter(Boolean) : [];
+        const skipExistingEmotions = data.skipExistingEmotions !== false;
+        const overrides = (data.overrides && typeof data.overrides === "object") ? data.overrides : {};
+        const filterIds = Array.isArray(data.characterIds) && data.characterIds.length
+          ? new Set(data.characterIds.map((x) => String(x || "").trim()).filter(Boolean))
+          : null;
+
+        const allChars = [];
+        for (const a of (lw.work.global && lw.work.global.assets) || []) {
+          if (a && a.kind === "character") allChars.push({ scope: "global", chapterId: "", asset: a });
+        }
+        for (const c of lw.work.chapters || []) {
+          for (const a of (c && c.assets) || []) {
+            if (a && a.kind === "character") allChars.push({ scope: "chapter", chapterId: c.id, asset: a });
+          }
+        }
+        const targets = filterIds ? allChars.filter((it) => filterIds.has(it.asset.id)) : allChars;
+        if (!targets.length) {
+          return { ok: true, total: 0, succeeded: 0, skipped: 0, failed: 0, results: [] };
+        }
+
+        const jobId = "vgen_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 6);
+        const jobs = window.__drVoiceGenJobs || (window.__drVoiceGenJobs = new Map());
+        const engineLabel = useCloud ? "Breeze TTS 2（云算力）" : "Breeze TTS 2";
+        let aborted = false;
+        let runKey = "";
+        const job = {
+          jobId,
+          workId: p.workId,
+          assetId: "",
+          assetName: "",
+          engineLabel,
+          stageMsg: "准备批量配音…",
+          current: 0,
+          total: targets.length,
+          useCloud,
+          activeNodeId: "",
+          aborted: false,
+          startedAt: Date.now(),
+          cancel: null,
+        };
+        const emitVoiceGenState = (phase, extra) => {
+          try {
+            window.dispatchEvent(new CustomEvent("mtnode:director-voice-gen", {
+              detail: Object.assign({
+                phase,
+                jobId,
+                workId: p.workId,
+                assetId: job.assetId,
+                assetName: job.assetName,
+                engineLabel: job.engineLabel,
+                stageMsg: job.stageMsg,
+                current: job.current,
+                total: job.total,
+                aborted: job.aborted,
+                count: jobs.size,
+              }, extra || {}),
+            }));
+          } catch (_) {}
+        };
+        const stopBatch = () => {
+          if (aborted) {
+            if (typeof eng.cancelActiveVoiceNode === "function") {
+              eng.cancelActiveVoiceNode(job.activeNodeId, useCloud);
+            }
+            return;
+          }
+          aborted = true;
+          job.aborted = true;
+          job.stageMsg = `正在中断 ${engineLabel}…`;
+          if (typeof eng.cancelActiveVoiceNode === "function") {
+            eng.cancelActiveVoiceNode(job.activeNodeId, useCloud);
+          }
+          if (runKey && typeof eng.updateDirectorRun === "function") {
+            eng.updateDirectorRun(runKey, { stateText: job.stageMsg });
+          }
+          emitVoiceGenState("aborting");
+          try {
+            if (typeof window.toast === "function") {
+              window.toast(`已请求中断 ${engineLabel} 批量配音`, "warn");
+            }
+          } catch (_) {}
+        };
+        job.cancel = stopBatch;
+        jobs.set(jobId, job);
+        if (typeof eng.beginDirectorRun === "function") {
+          runKey = eng.beginDirectorRun({
+            key: jobId,
+            title: `Breeze 2 批量配音（共 ${targets.length} 位）`,
+            kindLabel: "Breeze 2 配音",
+            sub: "导演台 · 角色库",
+            modelName: engineLabel,
+            useCloud,
+            stateText: "准备批量配音…",
+            pct: 2,
+            expandQueue: true,
+            stop: stopBatch,
+            onJump: () => {
+              try {
+                if (window.MTDirector && typeof window.MTDirector.refreshUi === "function") {
+                  void window.MTDirector.refreshUi({
+                    workId: p.workId,
+                    data: { switchView: true, tab: "global", globalMode: "characters" },
+                  });
+                }
+              } catch (_) {}
+            },
+          });
+        }
+        job.runKey = runKey;
+        emitVoiceGenState("start");
+        const voiceCtx = {
+          isAborted: () => aborted,
+          setNodeId: (nid) => {
+            job.activeNodeId = String(nid || "");
+            if (runKey && typeof eng.updateDirectorRun === "function") {
+              eng.updateDirectorRun(runKey, { activeNodeId: job.activeNodeId });
+            }
+          },
+          updateStage: (msg) => {
+            if (aborted) return;
+            job.stageMsg = String(msg || "");
+            if (runKey && typeof eng.updateDirectorRun === "function") {
+              eng.updateDirectorRun(runKey, { stateText: job.stageMsg });
+            }
+            emitVoiceGenState("progress");
+          },
+        };
+
+        const results = [];
+        let succeeded = 0;
+        let skipped = 0;
+        let failed = 0;
+        try {
+          for (let idx = 0; idx < targets.length; idx++) {
+            if (aborted) break;
+            const it = targets[idx];
+            const ast = it.asset;
+            const ov = overrides[ast.id] && typeof overrides[ast.id] === "object" ? overrides[ast.id] : {};
+            const curAp = C().createDefaultAudioProfile(ast.audioProfile, ast.voiceBinding);
+            const hasStd = !!(String(curAp.refAudioPath || "").trim() || String(curAp.voicePresetId || "").trim());
+            const existingEmos = new Set(
+              (Array.isArray(curAp.voiceEmotions) ? curAp.voiceEmotions : [])
+                .filter((e) => e && e.path)
+                .map((e) => String(e.emotion || e.id || "").toLowerCase()),
+            );
+            const pendingEmos = deriveEmotions.filter((em) => {
+              const key = String((typeof em === "string" ? em : (em && (em.emotion || em.id || em.label))) || "").toLowerCase();
+              return key && (!skipExistingEmotions || !existingEmos.has(key));
+            });
+            if (onlyUnconfigured && hasStd && !pendingEmos.length) {
+              skipped++;
+              results.push({ assetId: ast.id, name: ast.name, status: "skipped", reason: "已有标准参考音色" });
+              continue;
+            }
+
+            job.assetId = ast.id;
+            job.assetName = ast.name || ast.handle || "角色";
+            job.current = idx + 1;
+            job.stageMsg = "正在生成参考音色…";
+            const basePct = Math.max(5, Math.min(95, Math.round((idx / targets.length) * 100)));
+            if (runKey && typeof eng.updateDirectorRun === "function") {
+              eng.updateDirectorRun(runKey, {
+                title: `Breeze 2 批量配音 · ${job.assetName} (${idx + 1}/${targets.length})`,
+                stateText: job.stageMsg,
+                pct: basePct,
+              });
+            }
+            emitVoiceGenState("item_start");
+
+            let itemOk = true;
+            let itemErr = "";
+            if (!hasStd || !onlyUnconfigured) {
+              const specTxt = C().specToPlainText ? String(C().specToPlainText(ast.spec) || "").trim() : "";
+              const defaultPrompt = String(
+                ov.prompt !== undefined ? ov.prompt : (
+                  curAp.voiceDesignPrompt ||
+                  curAp.voiceSetting ||
+                  ast.appearancePrompt ||
+                  ast.description ||
+                  specTxt.slice(0, 180) ||
+                  `${ast.name || "角色"}，自然清晰的角色配音，吐字准确，富有表现力。`
+                ),
+              ).trim();
+              const defaultLine = String(
+                ov.line !== undefined ? ov.line : (
+                  curAp.voiceDesignLine ||
+                  curAp.sampleLine ||
+                  `你好，我是${ast.name || "角色"}，这是我的标准参考音色试听。`
+                ),
+              ).trim();
+            const autoAdoptFirst = data.autoAdoptFirst === true;
+            const designData = {
+              scope: it.scope,
+              provider: "breeze",
+              count: Math.max(1, Math.min(5, Math.round(Number(ov.count || count)))),
+              speed,
+              tier,
+              useCloud,
+              prompt: defaultPrompt,
+              line: defaultLine,
+              autoAdoptFirst,
+            };
+            if (data.selectIndex !== undefined && data.selectIndex !== null && Number.isInteger(Number(data.selectIndex))) {
+              designData.selectIndex = Number(data.selectIndex);
+            }
+            const r1 = await execute("voice_design_batch", {
+              workId: p.workId,
+              chapterId: it.chapterId,
+              assetId: ast.id,
+              data: designData,
+            }, { fromUi: true, _voiceCtx: voiceCtx });
+              if (aborted) break;
+              if (!r1 || !r1.ok) {
+                itemOk = false;
+                itemErr = (r1 && r1.error) || "Breeze 2 配音生成失败";
+              }
+            }
+
+            if (itemOk && pendingEmos.length && !aborted && (hasStd || data.autoAdoptFirst === true)) {
+              job.stageMsg = "正在衍生情绪…";
+              if (runKey && typeof eng.updateDirectorRun === "function") {
+                eng.updateDirectorRun(runKey, {
+                  stateText: job.stageMsg,
+                  pct: Math.min(98, Math.round(((idx + 0.6) / targets.length) * 100)),
+                });
+              }
+              emitVoiceGenState("item_progress");
+              const r2 = await execute("voice_emotion_derive", {
+                workId: p.workId,
+                chapterId: it.chapterId,
+                assetId: ast.id,
+                data: {
+                  scope: it.scope,
+                  emotions: pendingEmos,
+                },
+              }, { fromUi: true, _voiceCtx: voiceCtx });
+              if (aborted) break;
+              if (!r2 || !r2.ok) {
+                itemOk = false;
+                itemErr = (r2 && r2.error) || "情绪衍生失败";
+              }
+            }
+
+            if (itemOk) {
+              succeeded++;
+              results.push({ assetId: ast.id, name: ast.name, status: "done" });
+            } else {
+              failed++;
+              results.push({ assetId: ast.id, name: ast.name, status: "failed", error: itemErr });
+            }
+            emitVoiceGenState("item_done", { assetId: ast.id, ok: itemOk, error: itemErr || undefined });
+          }
+          return {
+            ok: failed < targets.length || succeeded > 0 || skipped > 0,
+            aborted,
+            total: targets.length,
+            succeeded,
+            skipped,
+            failed,
+            results,
+          };
+        } finally {
+          jobs.delete(jobId);
+          if (runKey && typeof eng.endDirectorRun === "function") {
+            eng.endDirectorRun(runKey, { aborted });
+          }
+          emitVoiceGenState("end", { succeeded, skipped, failed, aborted });
+        }
+      }
+
+      case "voice_emotion_derive": {
+        const lw = await loadFullWork(p.workId);
+        if (lw.error) return { ok: false, error: lw.error };
+        const wantId = p.assetId || data.assetId;
+        if (!wantId) return { ok: false, error: "缺少 assetId" };
+        let scope = data.scope === "chapter" && p.chapterId ? "chapter" : "global";
+        let ch = scope === "chapter" ? C().findChapter(lw.work, p.chapterId) : null;
+        let asset = scope === "chapter"
+          ? ((ch && ch.assets) || []).find((a) => a && a.id === wantId)
+          : (lw.work.global.assets || []).find((a) => a && a.id === wantId);
+        if (!asset) {
+          for (const c of lw.work.chapters || []) {
+            const hit = (c.assets || []).find((a) => a && a.id === wantId);
+            if (hit) { asset = hit; ch = c; scope = "chapter"; break; }
+          }
+        }
+        if (!asset) return { ok: false, error: "找不到目标角色或配音素材" };
+        if (typeof eng.deriveVoiceEmotionRef !== "function") {
+          return { ok: false, error: "deriveVoiceEmotionRef 执行器未就绪" };
+        }
+        const rawEmos = Array.isArray(data.emotions) ? data.emotions : (data.emotion ? [data] : []);
+        if (!rawEmos.length) return { ok: false, error: "请指定要衍生的情绪列表（emotions）" };
+
+        const curAp = C().createDefaultAudioProfile(asset.audioProfile, asset.voiceBinding);
+        const hasStandardRef = !!(String(curAp.refAudioPath || "").trim() || String(curAp.voicePresetId || "").trim());
+        if (!hasStandardRef) {
+          return { ok: false, error: "该角色尚未设定标准参考音色，必须先通过 voice_design_batch 或 voice_bind 确立标准参考音色后再批量衍生情绪" };
+        }
+        const presets = C().VOICE_EMOTION_PRESETS || [];
+        const existingEmos = Array.isArray(curAp.voiceEmotions) ? curAp.voiceEmotions.slice() : [];
+        const errors = [];
+        const derived = [];
+        const extVoiceCtx = meta && meta._voiceCtx ? meta._voiceCtx : null;
+        const emoProv = data.provider || data.providerId || curAp.provider || "auto";
+        const emoCloud = data.useCloud !== undefined ? !!data.useCloud : !!curAp.useCloud;
+        const voiceRun = (!extVoiceCtx && typeof eng.beginVoiceRun === "function")
+          ? eng.beginVoiceRun({
+              workId: p.workId,
+              assetId: asset.id,
+              assetName: asset.name,
+              preferEngine: emoProv,
+              useCloud: emoCloud,
+              stageMsg: `准备衍生 ${rawEmos.length} 种情绪…`,
+              total: rawEmos.length,
+              sub: "导演台 · 情绪衍生",
+            })
+          : null;
+        let emoAborted = false;
+
+        const importLocalAudio = async (srcPath, roleName) => {
+          if (!srcPath) return "";
+          if (api().directorImportMedia && lw.workDir) {
+            const normS = String(srcPath).replace(/\\/g, "/").toLowerCase();
+            const normD = String(lw.workDir).replace(/\\/g, "/").toLowerCase();
+            if (!normS.startsWith(normD)) {
+              const imp = await api().directorImportMedia({
+                projectId: p.workId,
+                srcPath,
+                category: "audio",
+                assetKind: "audio",
+                assetName: `${asset.handle || asset.name || "voice"}_emo_${roleName}`,
+              });
+              if (imp && imp.ok && imp.path) return imp.path;
+            }
+          }
+          return srcPath;
+        };
+
+        try {
+          for (let ei = 0; ei < rawEmos.length; ei++) {
+            if ((extVoiceCtx && extVoiceCtx.isAborted()) || (voiceRun && voiceRun.isAborted())) {
+              emoAborted = true;
+              break;
+            }
+            const item = rawEmos[ei];
+            const obj = typeof item === "string" ? { emotion: item } : (item && typeof item === "object" ? item : null);
+            if (!obj) continue;
+            const key = String(obj.emotion || obj.id || obj.label || "").trim();
+            if (!key) continue;
+            const preset = presets.find((pr) => pr.id.toLowerCase() === key.toLowerCase() || pr.label.toLowerCase() === key.toLowerCase()) || null;
+            const emoId = preset ? preset.id : key;
+            const emoLabel = String(obj.label || (preset && preset.label) || key).trim();
+            const emoInst = String(obj.instruction || (preset && preset.instruction) || `情绪语气：${emoLabel}`).trim();
+            const emoLine = String(obj.sampleLine || obj.line || (preset && preset.sampleLine) || curAp.sampleLine || curAp.voiceDesignLine || `这是${emoLabel}情绪下的参考语音。`).trim();
+            const nid = `dir_vemo_${asset.id}_${Date.now().toString(36)}_${ei}`;
+            const stageTxt = `正在衍生情绪「${emoLabel}」(${ei + 1}/${rawEmos.length})…`;
+            if (extVoiceCtx) {
+              extVoiceCtx.setNodeId(nid);
+              extVoiceCtx.updateStage(stageTxt);
+            } else if (voiceRun) {
+              voiceRun.setNodeId(nid);
+              voiceRun.update({
+                current: ei + 1,
+                stageMsg: stageTxt,
+                pct: Math.max(8, Math.min(95, Math.round((ei / rawEmos.length) * 100))),
+              });
+            }
+            const r = await eng.deriveVoiceEmotionRef({
+              asset,
+              emotion: emoId,
+              label: emoLabel,
+              instruction: emoInst,
+              sampleLine: emoLine,
+              preferEngine: emoProv,
+              model: data.model !== undefined ? data.model : curAp.model,
+              useCloud: emoCloud,
+              speed: data.speed !== undefined ? Number(data.speed) || 1.0 : (Number(curAp.speed) || 1.0),
+              nodeId: nid,
+            });
+            if ((extVoiceCtx && extVoiceCtx.isAborted()) || (voiceRun && voiceRun.isAborted())) {
+              emoAborted = true;
+              break;
+            }
+            if (!r || !r.ok || !r.path) {
+              errors.push({ emotion: emoId, label: emoLabel, error: (r && r.error) || "衍生情绪失败" });
+              continue;
+            }
+            const finalPath = await importLocalAudio(r.path, emoId);
+            const idx = existingEmos.findIndex((e) => e && (e.emotion.toLowerCase() === emoId.toLowerCase() || (obj.id && e.id === obj.id)));
+            const rec = {
+              id: idx >= 0 ? existingEmos[idx].id : C().uid("vemo"),
+              emotion: emoId,
+              label: emoLabel,
+              instruction: emoInst,
+              sampleLine: emoLine,
+              audioPath: finalPath,
+              refText: emoLine,
+              engine: r.engine || "",
+              model: r.model || "",
+              seed: Number(r.seed) || 0,
+              cfgScale: Number(r.cfgScale) || 0,
+              durationSec: Number(r.durationSec) || 0,
+              createdAt: C().nowIso(),
+            };
+            if (idx >= 0) existingEmos[idx] = rec;
+            else existingEmos.push(rec);
+            derived.push(rec);
+          }
+        } finally {
+          if (voiceRun) voiceRun.end({ aborted: emoAborted });
+        }
+        if (emoAborted && !derived.length) {
+          return { ok: false, aborted: true, error: "已中断情绪衍生", errors };
+        }
+        if (!derived.length) {
+          return { ok: false, error: (errors[0] && errors[0].error) || "未能衍生任何情绪参考语音", errors };
+        }
+        const nextAp = Object.assign({}, curAp, { voiceEmotions: existingEmos });
+        const nextAsset = Object.assign({}, asset, { audioProfile: nextAp });
+        await op(scope === "chapter" ? "chapter_asset_upsert" : "global_asset_upsert", {
+          workId: p.workId,
+          chapterId: ch ? ch.id : p.chapterId,
+          assetId: asset.id,
+          data: nextAsset,
+        });
+        return { ok: true, scope, assetId: asset.id, derived, voiceEmotions: existingEmos, derivedCount: derived.length, errors };
+      }
+
+      case "voice_generate_asset": {
+        const lw = await loadFullWork(p.workId);
+        if (lw.error) return { ok: false, error: lw.error };
+        const wantId = p.assetId || data.assetId;
+        if (!wantId) return { ok: false, error: "缺少 assetId" };
+        let srcScope = "global";
+        let srcCh = null;
+        let charAsset = (lw.work.global.assets || []).find((a) => a && a.id === wantId) || null;
+        if (!charAsset) {
+          for (const c of lw.work.chapters || []) {
+            const hit = (c.assets || []).find((a) => a && a.id === wantId);
+            if (hit) { charAsset = hit; srcCh = c; srcScope = "chapter"; break; }
+          }
+        }
+        if (!charAsset) return { ok: false, error: "找不到目标角色或配音素材" };
+        if (typeof eng.synthesizeVoiceAudioFromVariant !== "function") {
+          return { ok: false, error: "synthesizeVoiceAudioFromVariant 执行器未就绪" };
+        }
+        const text = String(data.text || "").trim();
+        if (!text) return { ok: false, error: "请提供要合成的台词文本（data.text）" };
+        const variantIds = Array.isArray(data.variantIds) && data.variantIds.length
+          ? data.variantIds.map((x) => String(x || "standard").trim() || "standard")
+          : [String(data.variantId || "standard").trim() || "standard"];
+        const targetScope = data.scope === "chapter" && (p.chapterId || srcCh) ? "chapter" : "global";
+        const targetChId = targetScope === "chapter" ? (p.chapterId || (srcCh && srcCh.id) || "") : "";
+        const lineSnip = text.replace(/\s+/g, " ").slice(0, 12);
+        const createdAssets = [];
+        const errors = [];
+        const synProv = data.provider || data.providerId || (charAsset.audioProfile && charAsset.audioProfile.provider) || "auto";
+        const synCloud = data.useCloud !== undefined ? !!data.useCloud : !!(charAsset.audioProfile && charAsset.audioProfile.useCloud);
+        const voiceRun = typeof eng.beginVoiceRun === "function"
+          ? eng.beginVoiceRun({
+              workId: p.workId,
+              assetId: charAsset.id,
+              assetName: charAsset.name,
+              preferEngine: synProv,
+              useCloud: synCloud,
+              stageMsg: `正在合成语音素材 (${variantIds.length} 条)…`,
+              total: variantIds.length,
+              sub: "导演台 · 台词配音",
+            })
+          : null;
+        let synAborted = false;
+
+        try {
+          for (let vi = 0; vi < variantIds.length; vi++) {
+            if (voiceRun && voiceRun.isAborted()) { synAborted = true; break; }
+            const vid = variantIds[vi];
+            const nid = `dir_vsyn_${charAsset.id}_${Date.now().toString(36)}_${vi}`;
+            if (voiceRun) {
+              voiceRun.setNodeId(nid);
+              voiceRun.update({
+                current: vi + 1,
+                stageMsg: `正在合成语音素材 (${vi + 1}/${variantIds.length})…`,
+                pct: Math.max(8, Math.min(95, Math.round((vi / variantIds.length) * 100))),
+              });
+            }
+            const r = await eng.synthesizeVoiceAudioFromVariant({
+              asset: charAsset,
+              variantId: vid,
+              text,
+              extraInstruction: data.extraInstruction || "",
+              preferEngine: data.provider || data.providerId || undefined,
+              model: data.model,
+              useCloud: data.useCloud,
+              speed: data.speed,
+              nodeId: nid,
+            });
+            if (voiceRun && voiceRun.isAborted()) { synAborted = true; break; }
+            if (!r || !r.ok || !r.path) {
+              errors.push({ variantId: vid, error: (r && r.error) || "语音合成失败" });
+              continue;
+            }
+            let finalPath = r.path;
+            if (api().directorImportMedia && lw.workDir) {
+              const normS = String(finalPath).replace(/\\/g, "/").toLowerCase();
+              const normD = String(lw.workDir).replace(/\\/g, "/").toLowerCase();
+              if (!normS.startsWith(normD)) {
+                const imp = await api().directorImportMedia({
+                  projectId: p.workId,
+                  srcPath: finalPath,
+                  category: "audio",
+                  assetKind: "audio",
+                  assetName: `${charAsset.handle || charAsset.name || "voice"}_${r.emotion || vid}`,
+                });
+                if (imp && imp.ok && imp.path) finalPath = imp.path;
+              }
+            }
+            const baseName = String(data.name || "").trim();
+            const finalName = baseName
+              ? (variantIds.length > 1 ? `${baseName} · ${r.variantLabel}` : baseName)
+              : `${charAsset.name || "角色"} · ${r.variantLabel} · ${lineSnip}`;
+            const newAudioAsset = C().createDefaultAsset({
+              kind: "audio",
+              name: finalName,
+              description: `${charAsset.name || "角色"}（${r.variantLabel}）：${text}`,
+              mediaPath: finalPath,
+              placeholder: false,
+              audioProfile: {
+                role: "voice",
+                characterId: charAsset.id,
+                provider: data.provider || (charAsset.audioProfile && charAsset.audioProfile.provider) || "auto",
+                model: r.model || (charAsset.audioProfile && charAsset.audioProfile.model) || "",
+                voicePresetId: (charAsset.audioProfile && charAsset.audioProfile.voicePresetId) || "",
+                deepseekVoice: (charAsset.audioProfile && charAsset.audioProfile.deepseekVoice) || "stella",
+                refAudioPath: finalPath,
+                refText: text,
+                sampleLine: text,
+                instruction: String(data.extraInstruction || "").trim(),
+                durationSec: Number(r.durationSec) || 0,
+              },
+              refGallery: [{
+                id: C().uid("rg"),
+                label: `${r.variantLabel} · ${r.engine || "TTS"}`,
+                role: "master",
+                path: finalPath,
+                isPrimary: true,
+                prompt: text,
+              }],
+            });
+            const saved = await op(targetScope === "chapter" ? "chapter_asset_upsert" : "global_asset_upsert", {
+              workId: p.workId,
+              chapterId: targetChId || undefined,
+              data: newAudioAsset,
+            });
+            if (saved && saved.ok && saved.asset) {
+              createdAssets.push({
+                asset: saved.asset,
+                path: finalPath,
+                variantId: r.variantId,
+                variantLabel: r.variantLabel,
+                emotion: r.emotion,
+                engine: r.engine || "",
+                durationSec: Number(r.durationSec) || 0,
+              });
+              if (data.addToTimeline && (p.chapterId || targetChId)) {
+                await op("timeline_edit", {
+                  workId: p.workId,
+                  chapterId: p.chapterId || targetChId,
+                  ops: [{
+                    type: "add_clip",
+                    trackId: data.trackId || "a1",
+                    kind: "audio",
+                    label: saved.asset.name,
+                    path: finalPath,
+                    timelineStartSec: Number(data.startSec) || 0,
+                    durationSec: Math.max(1, Number(r.durationSec) || 4),
+                    sourceDurationSec: Number(r.durationSec) > 0 ? Number(r.durationSec) : undefined,
+                  }],
+                });
+              }
+            } else {
+              errors.push({ variantId: vid, error: (saved && saved.error) || "写入音频素材失败" });
+            }
+          }
+        } finally {
+          if (voiceRun) voiceRun.end({ aborted: synAborted });
+        }
+        if (synAborted && !createdAssets.length) {
+          return { ok: false, aborted: true, error: "已中断语音合成", errors };
+        }
+        if (!createdAssets.length) {
+          return { ok: false, error: (errors[0] && errors[0].error) || "未能生成任何语音音频素材", errors };
+        }
+        return { ok: true, scope: targetScope, assets: createdAssets, count: createdAssets.length, srcScope, errors };
+      }
+
+      case "voice_test_line": {
+        const lw = await loadFullWork(p.workId);
+        if (lw.error) return { ok: false, error: lw.error };
+        const wantId = p.assetId || data.assetId;
+        if (!wantId) return { ok: false, error: "缺少 assetId" };
+        let scope = data.scope === "chapter" && p.chapterId ? "chapter" : "global";
+        let ch = scope === "chapter" ? C().findChapter(lw.work, p.chapterId) : null;
+        let asset = scope === "chapter"
+          ? ((ch && ch.assets) || []).find((a) => a && a.id === wantId)
+          : (lw.work.global.assets || []).find((a) => a && a.id === wantId);
+        if (!asset) {
+          for (const c of lw.work.chapters || []) {
+            const hit = (c.assets || []).find((a) => a && a.id === wantId);
+            if (hit) { asset = hit; ch = c; scope = "chapter"; break; }
+          }
+        }
+        if (!asset) return { ok: false, error: "找不到目标角色或配音素材" };
+        const curAp = C().createDefaultAudioProfile(asset.audioProfile, asset.voiceBinding);
+        const curClips = Array.isArray(curAp.voiceTestClips) ? curAp.voiceTestClips.slice() : [];
+        const mode = String(data.mode || "generate").toLowerCase();
+        if (mode === "list") {
+          return { ok: true, scope, assetId: asset.id, clips: curClips };
+        }
+        if (mode === "delete") {
+          const cid = String(data.clipId || data.id || "").trim();
+          const nextClips = curClips.filter((x) => x && x.id !== cid);
+          const nextAp = Object.assign({}, curAp, { voiceTestClips: nextClips });
+          await op(scope === "chapter" ? "chapter_asset_upsert" : "global_asset_upsert", {
+            workId: p.workId,
+            chapterId: ch ? ch.id : p.chapterId,
+            assetId: asset.id,
+            data: Object.assign({}, asset, { audioProfile: nextAp }),
+          });
+          return { ok: true, scope, assetId: asset.id, clips: nextClips };
+        }
+        if (mode === "clear") {
+          const nextAp = Object.assign({}, curAp, { voiceTestClips: [] });
+          await op(scope === "chapter" ? "chapter_asset_upsert" : "global_asset_upsert", {
+            workId: p.workId,
+            chapterId: ch ? ch.id : p.chapterId,
+            assetId: asset.id,
+            data: Object.assign({}, asset, { audioProfile: nextAp }),
+          });
+          return { ok: true, scope, assetId: asset.id, clips: [] };
+        }
+        const hasStd = !!(String(curAp.refAudioPath || "").trim() || String(curAp.voicePresetId || "").trim() || (curAp.provider === "deepseek_tts" && curAp.deepseekVoice));
+        if (!hasStd) {
+          return { ok: false, error: "请先设置标准参考音色后使用台词测试" };
+        }
+        if (typeof eng.synthesizeVoiceAudioFromVariant !== "function") {
+          return { ok: false, error: "synthesizeVoiceAudioFromVariant 执行器未就绪" };
+        }
+        const text = String(data.text || "").trim();
+        if (!text) return { ok: false, error: "请提供要测试的台词文本（data.text）" };
+        const variantId = String(data.variantId || "standard").trim() || "standard";
+        const extraInstruction = String(data.extraInstruction || data.instruction || "").trim();
+        const prov = data.provider || data.providerId || curAp.provider || "auto";
+        const useCloud = data.useCloud !== undefined ? !!data.useCloud : !!curAp.useCloud;
+        const speed = Number.isFinite(Number(data.speed)) && Number(data.speed) > 0 ? Number(data.speed) : (Number(curAp.speed) || 1.0);
+        const nid = `dir_vtest_${asset.id}_${Date.now().toString(36)}`;
+        const voiceRun = typeof eng.beginVoiceRun === "function"
+          ? eng.beginVoiceRun({
+              workId: p.workId,
+              assetId: asset.id,
+              assetName: asset.name,
+              preferEngine: prov,
+              useCloud,
+              nodeId: nid,
+              stageMsg: "正在合成台词测试音频…",
+              sub: "导演台 · 台词测试",
+            })
+          : null;
+        let r;
+        let aborted = false;
+        try {
+          r = await eng.synthesizeVoiceAudioFromVariant({
+            asset,
+            variantId,
+            text,
+            extraInstruction,
+            preferEngine: prov,
+            model: data.model !== undefined ? data.model : curAp.model,
+            useCloud,
+            speed,
+            nodeId: nid,
+          });
+          if (voiceRun && voiceRun.isAborted()) {
+            aborted = true;
+            return { ok: false, aborted: true, error: "已中断台词测试合成" };
+          }
+        } finally {
+          if (voiceRun) voiceRun.end({ aborted });
+        }
+        if (!r || !r.ok || !r.path) return r || { ok: false, error: "台词测试合成失败" };
+        let finalPath = r.path;
+        if (api().directorImportMedia && lw.workDir) {
+          const normS = String(finalPath).replace(/\\/g, "/").toLowerCase();
+          const normD = String(lw.workDir).replace(/\\/g, "/").toLowerCase();
+          if (!normS.startsWith(normD)) {
+            const imp = await api().directorImportMedia({
+              projectId: p.workId,
+              srcPath: finalPath,
+              category: "audio",
+              assetKind: "audio",
+              assetName: `${asset.handle || asset.name || "voice"}_test`,
+            });
+            if (imp && imp.ok && imp.path) finalPath = imp.path;
+          }
+        }
+        const clip = {
+          id: C().uid("vtest"),
+          path: finalPath,
+          text,
+          instruction: extraInstruction,
+          variantId: r.variantId || variantId,
+          variantLabel: r.variantLabel || "标准参考音色",
+          engine: r.engine || "",
+          model: r.model || "",
+          speed,
+          durationSec: Number(r.durationSec) || 0,
+          createdAt: C().nowIso(),
+        };
+        const nextClips = [clip].concat(curClips);
+        const nextAp = Object.assign({}, curAp, { voiceTestClips: nextClips });
+        await op(scope === "chapter" ? "chapter_asset_upsert" : "global_asset_upsert", {
+          workId: p.workId,
+          chapterId: ch ? ch.id : p.chapterId,
+          assetId: asset.id,
+          data: Object.assign({}, asset, { audioProfile: nextAp }),
+        });
+        return { ok: true, scope, assetId: asset.id, clip, clips: nextClips };
       }
 
       case "voice_clone": {
@@ -729,6 +1828,245 @@
         };
       }
 
+      case "refine_asset_image": {
+        const lw = await loadFullWork(p.workId);
+        if (lw.error) return { ok: false, error: lw.error };
+        const srcImgPath = String(data.imagePath || data.sourceImagePath || "").trim();
+        const target = (C() && typeof C().resolveImageRefineTarget === "function")
+          ? C().resolveImageRefineTarget(lw.work, {
+              imagePath: srcImgPath,
+              assetId: p.assetId || data.assetId || "",
+              scope: data.scope || "",
+              chapterId: p.chapterId || data.chapterId || "",
+              refId: data.refId || "",
+            })
+          : null;
+        if (!target || !target.sourceImagePath) {
+          return { ok: false, error: "缺少待精修的源图像路径或找不到目标素材" };
+        }
+        const prompt = String(data.prompt || "").trim();
+        if (!prompt) return { ok: false, error: "请填写图像精修提示词" };
+
+        let modelEntry = null;
+        const allEngines = typeof eng.listAllImageEngines === "function" ? await eng.listAllImageEngines() : [];
+        const i2iEngines = typeof eng.listImageRefineEngines === "function"
+          ? await eng.listImageRefineEngines()
+          : allEngines.filter((m) => m && (!eng.imageEngineSupportsI2I || eng.imageEngineSupportsI2I(m)));
+        const wantEngId = String(data.imageEngineId || data.engineId || "").trim();
+        if (wantEngId) {
+          const anyHit = allEngines.find((m) => m && m.id === wantEngId) || null;
+          if (anyHit && typeof eng.imageEngineSupportsI2I === "function" && !eng.imageEngineSupportsI2I(anyHit)) {
+            return { ok: false, error: `所选模型「${anyHit.label}」不支持图生图（I2I），请选择支持图生图的图像模型` };
+          }
+          modelEntry = anyHit;
+        }
+        if (!modelEntry && data.providerId) {
+          const anyHit = allEngines.find((m) => m && m.providerId === data.providerId && (!data.model || m.model === data.model)) || null;
+          if (anyHit && typeof eng.imageEngineSupportsI2I === "function" && !eng.imageEngineSupportsI2I(anyHit)) {
+            return { ok: false, error: `所选模型「${anyHit.label}」不支持图生图（I2I），请选择支持图生图的图像模型` };
+          }
+          modelEntry = anyHit;
+        }
+        if (!modelEntry && data.model) {
+          modelEntry = i2iEngines.find((m) => m && m.model === data.model) || null;
+        }
+        if (!modelEntry) {
+          const defId = lw.work.look && lw.work.look.defaultImageEngineId;
+          if (defId) modelEntry = i2iEngines.find((m) => m && m.id === defId && m.healthy) || null;
+        }
+        if (!modelEntry) {
+          modelEntry = i2iEngines.find((m) => m && m.healthy) || i2iEngines[0] || null;
+        }
+        if (!modelEntry) return { ok: false, error: "无可用支持图生图（I2I）的图像模型" };
+        if (typeof eng.imageEngineSupportsI2I === "function" && !eng.imageEngineSupportsI2I(modelEntry)) {
+          return { ok: false, error: `模型「${modelEntry.label}」不支持图生图（I2I）` };
+        }
+
+        const count = Math.max(1, Math.min(4, Math.round(Number(data.count) || 1)));
+        const size = String(data.size || "auto").trim() || "auto";
+        const negative = String(data.negative || data.negativePrompt || "").trim();
+        const useCloud = !!data.useCloudCompute;
+        const consistentEdit = data.consistentEdit !== false;
+        const baseSeed = Number.isFinite(Number(data.seed)) ? Math.floor(Number(data.seed)) : -1;
+        const resumeTaskId = String(data.resumeTaskId || "").trim();
+        const jobId = "iref_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 6);
+        const jobs = window.__drImageRefineJobs || (window.__drImageRefineJobs = new Map());
+        const emitRefineState = (phase, extra) => {
+          try {
+            window.dispatchEvent(new CustomEvent("mtnode:director-image-refine", {
+              detail: Object.assign({
+                phase,
+                jobId,
+                workId: p.workId,
+                assetId: target.assetId || "",
+                scope: target.scope,
+                chapterId: target.chapterId || "",
+                sourceImagePath: target.sourceImagePath,
+                modelLabel: modelEntry.label || modelEntry.model || "",
+                count: jobs.size,
+              }, extra || {}),
+            }));
+          } catch (_) {}
+        };
+        const job = {
+          jobId,
+          workId: p.workId,
+          assetId: target.assetId || "",
+          scope: target.scope,
+          chapterId: target.chapterId || "",
+          sourceImagePath: target.sourceImagePath,
+          assetName: target.assetName || "图像",
+          modelLabel: modelEntry.label || modelEntry.model || "",
+          startedAt: Number(data.startedAt) || Date.now(),
+          stageMsg: "精修中…",
+          taskId: resumeTaskId,
+        };
+        jobs.set(jobId, job);
+        emitRefineState("start");
+
+        const resumeKey = String(data.resumeRecordId || resumeTaskId || jobId);
+        const resumeMode = resumeTaskId
+          ? "poll_remote"
+          : (modelEntry.local && !useCloud ? "local_restart" : "sync_confirm");
+        const upsertResumeRec = (tid, mode) => {
+          if (typeof api().cloudTasksUpsert !== "function") return;
+          Promise.resolve(api().cloudTasksUpsert({
+            id: data.resumeRecordId || undefined,
+            scope: "director",
+            kind: "image_refine",
+            taskId: String(tid || resumeKey),
+            providerId: modelEntry.providerId || "",
+            providerType: modelEntry.providerType || "",
+            model: modelEntry.model || "",
+            workId: p.workId,
+            chapterId: target.chapterId || "",
+            assetId: target.assetId || "",
+            assetScope: target.scope,
+            assetName: target.assetName || "图像",
+            sourceImagePath: target.sourceImagePath,
+            engineId: modelEntry.id || "",
+            prompt,
+            negative,
+            size,
+            count,
+            imgQuality: data.imgQuality || "",
+            imgBackground: data.imgBackground || "",
+            consistentEdit,
+            useCloudCompute: useCloud,
+            steps: data.steps,
+            cfg: data.cfg,
+            seed: baseSeed,
+            resumeMode: mode || resumeMode,
+            startedAt: job.startedAt,
+          })).catch(() => {});
+        };
+        upsertResumeRec(resumeTaskId || resumeKey, resumeMode);
+
+        let settledOk = false;
+        let settledErr = "";
+        try {
+          const generated = [];
+          const errors = [];
+          for (let i = 0; i < count; i++) {
+            job.stageMsg = count > 1 ? `精修中 ${i + 1}/${count}…` : "精修中…";
+            emitRefineState("progress", { index: i + 1, total: count });
+            const r = await eng.generateImage({
+              project: lw.work,
+              modelEntry,
+              prompt,
+              negative,
+              refs: [target.sourceImagePath],
+              seed: baseSeed >= 0 ? baseSeed + i : -1,
+              useCloud,
+              size,
+              imgQuality: data.imgQuality || "",
+              imgBackground: data.imgBackground || "",
+              consistentEdit,
+              steps: data.steps,
+              cfg: data.cfg,
+              prefix: `${target.assetName || "img"}_refine`,
+              resumeTaskId: i === 0 && resumeTaskId ? resumeTaskId : undefined,
+              onTaskId: (tid) => {
+                if (tid) {
+                  job.taskId = tid;
+                  upsertResumeRec(tid, "poll_remote");
+                }
+              },
+            });
+            if (r && r.ok && r.path) generated.push(r);
+            else errors.push((r && r.error) || "图像精修失败");
+          }
+          if (!generated.length) {
+            settledErr = errors[0] || "图像精修失败";
+            return { ok: false, error: settledErr };
+          }
+
+          // 将生成结果作为新备选图（isPrimary: false）追加到对应人物/物品/场景/素材
+          const addRefItems = generated.map((g, gi) => ({
+            path: g.path,
+            role: "refine",
+            label: count > 1 ? `精修 · ${modelEntry.model || modelEntry.label} #${gi + 1}` : `精修 · ${modelEntry.model || modelEntry.label}`,
+            isPrimary: false,
+            prompt,
+            negativePrompt: negative,
+            model: g.model || modelEntry.label || "",
+            sourceImagePath: target.sourceImagePath,
+          }));
+          const isChapter = target.scope === "chapter" && !!target.chapterId;
+          let saveRes = null;
+          if (!target.standalone && target.asset) {
+            const payload = Object.assign({}, target.asset, { addRefs: addRefItems });
+            saveRes = await op(isChapter ? "chapter_asset_upsert" : "global_asset_upsert", {
+              workId: p.workId,
+              chapterId: isChapter ? target.chapterId : undefined,
+              assetId: target.asset.id,
+              data: payload,
+            });
+          } else {
+            const first = generated[0];
+            saveRes = await op(isChapter ? "chapter_asset_upsert" : "global_asset_upsert", {
+              workId: p.workId,
+              chapterId: isChapter ? target.chapterId : undefined,
+              data: {
+                kind: "image",
+                name: `${target.assetName || "图像"} · 精修`,
+                mediaPath: first.path,
+                addRefs: addRefItems.map((it, idx) => Object.assign({}, it, { isPrimary: idx === 0 })),
+              },
+            });
+          }
+          settledOk = true;
+          return {
+            ok: true,
+            jobId,
+            scope: target.scope,
+            chapterId: target.chapterId || "",
+            assetId: (saveRes && saveRes.asset && saveRes.asset.id) || target.assetId || "",
+            assetName: target.assetName,
+            sourceImagePath: target.sourceImagePath,
+            paths: generated.map((g) => g.path),
+            path: generated[0].path,
+            addedRefs: addRefItems,
+            model: generated[0].model || modelEntry.label,
+            warnings: errors.length ? errors : undefined,
+            asset: saveRes && saveRes.asset,
+          };
+        } catch (err) {
+          settledErr = String((err && err.message) || err || "图像精修异常");
+          throw err;
+        } finally {
+          jobs.delete(jobId);
+          emitRefineState("end", { ok: settledOk, error: settledErr || undefined });
+          const isTransient = /fetch failed|econnreset|etimedout|enotfound|eai_again|socket hang up|network|timeout|502|503|504/i.test(settledErr);
+          if (typeof api().cloudTasksRemove === "function" && (settledOk || !isTransient)) {
+            if (data.resumeRecordId) {
+              Promise.resolve(api().cloudTasksRemove({ id: data.resumeRecordId })).catch(() => {});
+            }
+            Promise.resolve(api().cloudTasksRemove({ scope: "director", taskId: job.taskId || resumeKey })).catch(() => {});
+          }
+        }
+      }
+
       case "generate_shot_image": {
         const lw = await loadFullWork(p.workId);
         if (lw.error) return { ok: false, error: lw.error };
@@ -826,7 +2164,9 @@
         ).trim();
         const prov = targetProvId
           ? cfgProvs.find((x) => x && x.id === targetProvId)
-          : cfgProvs.find((x) => x && typeof eng.isResumeSupportedProviderType === "function" && eng.isResumeSupportedProviderType(x.type));
+          : cfgProvs.find((x) => x && (typeof eng.isResumeSupportedProvider === "function"
+              ? eng.isResumeSupportedProvider(x)
+              : ((typeof eng.isResumeSupportedProviderType === "function" && eng.isResumeSupportedProviderType(x.type)) || String(x.source || "") === "mtnode-relay")));
         if (!prov) return { ok: false, error: "未找到支持断点续联的视频服务商" };
         if (typeof eng.listCloudVideoTasks !== "function") {
           return { ok: false, error: "引擎缺少 listCloudVideoTasks" };
@@ -873,7 +2213,9 @@
         }
         for (const k of vnOverrideKeys) {
           if (data[k] !== undefined) {
-            sh.videoNode[k] = data[k];
+            sh.videoNode[k] = k === "extraParams" && typeof C().formatExtraParamsJson === "function"
+              ? C().formatExtraParamsJson(data[k])
+              : data[k];
             vnChanged = true;
           }
         }
@@ -898,7 +2240,41 @@
             sh.visualPrompt = br.target.prompt;
           }
         }
-        const compiled = C().compileShotPrompt(sh, lw.work, found.chapter, sh.promptFormat);
+        // 动态解析「上一镜尾帧作为本镜首帧」依赖（仅在 MCP 或提示词明确要求时触发，默认不接）
+        let resolvedPrevTailPath = "";
+        const prevDep = (data.ignorePrevTail !== true && typeof C().detectShotPrevTailDependency === "function")
+          ? C().detectShotPrevTailDependency(sh, found.chapter)
+          : null;
+        if (prevDep && prevDep.enabled) {
+          if (!prevDep.sourceShotId) {
+            return { ok: false, error: "当前片段无前序视频片段，无法提取上一镜尾帧作为首帧（请取消首帧参考或指定前序片段）" };
+          }
+          if (prevDep.needsSourceVideo) {
+            return { ok: false, error: `上一镜（${prevDep.sourceShotCode}）尚未生成视频，无法提取尾帧作为首帧；请先生成上一镜或取消首帧参考` };
+          }
+          resolvedPrevTailPath = prevDep.existingLastFramePath || "";
+          if (!resolvedPrevTailPath && prevDep.sourceVideoPath) {
+            const ex = await op("extract_last_frame", {
+              workId: p.workId,
+              shotId: prevDep.sourceShotId,
+              data: { videoPath: prevDep.sourceVideoPath },
+            });
+            if (!ex || !ex.ok || !ex.path) {
+              return { ok: false, error: `提取上一镜（${prevDep.sourceShotCode}）尾帧失败：${(ex && ex.error) || "未知错误"}` };
+            }
+            resolvedPrevTailPath = ex.path;
+          }
+          if (resolvedPrevTailPath) {
+            sh.continuity = Object.assign({}, sh.continuity, { startFramePath: resolvedPrevTailPath });
+          }
+        }
+        const compiled = C().compileShotPrompt(
+          sh,
+          lw.work,
+          found.chapter,
+          sh.promptFormat,
+          resolvedPrevTailPath ? { overrideFirstFrame: resolvedPrevTailPath } : undefined,
+        );
 
         const jobs = window.__drVideoGenJobs || (window.__drVideoGenJobs = new Map());
         const jobId = "vjob_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 6);
@@ -951,19 +2327,33 @@
           ? cfgProvsForResume.find((x) => x && x.id === targetProvIdForResume)
           : null;
         const provTypeForResume = String((provObjForResume && provObjForResume.type) || "").trim().toLowerCase();
-        const isTransientCloudErr = (msg) =>
-          /fetch failed|econnreset|etimedout|enotfound|eai_again|socket hang up|network|timeout|502|503|504|bad gateway|service unavailable|gateway timeout/i.test(String(msg || ""));
+        const isTransientCloudErr = (msg) => {
+          const s = String(msg || "");
+          if (/fetch failed|econnreset|etimedout|enotfound|eai_again|socket hang up|network|timeout|502|503|504|bad gateway|service unavailable|gateway timeout/i.test(s)) return true;
+          if (data.autoResumed && /请先登录 MTNode 账号|未找到可用视频服务商|不可用或未就绪/i.test(s)) return true;
+          return false;
+        };
 
         let persistedTaskId = String((sh.videoNode && sh.videoNode.lastVideoTaskId) || "").trim();
-        const persistTaskId = (tid) => {
+        let persistedProvId = String((sh.videoNode && sh.videoNode.lastVideoProviderId) || "").trim();
+        const persistTaskId = (tid, provMeta) => {
           const clean = String(tid || "").trim();
           if (!clean) return;
           job.taskId = clean;
           if (sh.videoNode) sh.videoNode.lastVideoTaskId = clean;
-          if (
-            typeof api().cloudTasksUpsert === "function" &&
-            (resumeTaskId || (typeof eng.isResumeSupportedProviderType === "function" && eng.isResumeSupportedProviderType(provTypeForResume)))
-          ) {
+          const actualProvId = String((provMeta && provMeta.providerId) || targetProvIdForResume || "").trim();
+          if (sh.videoNode && actualProvId) sh.videoNode.lastVideoProviderId = actualProvId;
+          const actualProvObj = actualProvId
+            ? (cfgProvsForResume.find((x) => x && x.id === actualProvId) || provObjForResume)
+            : provObjForResume;
+          const actualProvType = String((provMeta && provMeta.providerType) || (actualProvObj && actualProvObj.type) || provTypeForResume || "").trim().toLowerCase();
+          const resumeOk =
+            !!resumeTaskId ||
+            (typeof eng.isResumeSupportedProvider === "function"
+              ? eng.isResumeSupportedProvider(actualProvObj, sh.videoNode && sh.videoNode.model)
+              : (typeof eng.isResumeSupportedProviderType === "function" && eng.isResumeSupportedProviderType(actualProvType))) ||
+            actualProvId === "mtnode-relay";
+          if (typeof api().cloudTasksUpsert === "function" && resumeOk) {
             Promise.resolve(
               api().cloudTasksUpsert({
                 scope: "director",
@@ -973,21 +2363,29 @@
                 chapterId: found.chapter.id,
                 shotId: sh.id,
                 shotCode: sh.code || "",
-                providerId: targetProvIdForResume,
-                providerType: provTypeForResume,
+                providerId: actualProvId,
+                providerType: actualProvType,
                 model: (sh.videoNode && sh.videoNode.model) || "",
                 startedAt: job.startedAt,
               }),
             ).catch(() => {});
           }
-          if (clean === persistedTaskId) return;
+          if (clean === persistedTaskId && (!actualProvId || actualProvId === persistedProvId)) return;
           persistedTaskId = clean;
+          if (actualProvId) persistedProvId = actualProvId;
           Promise.resolve(
             op("shot_upsert", {
               workId: p.workId,
               chapterId: found.chapter.id,
               shotId: sh.id,
-              data: { videoNode: Object.assign({}, sh.videoNode, { lastVideoTaskId: clean }) },
+              data: {
+                videoNode: Object.assign(
+                  {},
+                  sh.videoNode,
+                  { lastVideoTaskId: clean },
+                  actualProvId ? { lastVideoProviderId: actualProvId } : {},
+                ),
+              },
             }),
           ).catch(() => {});
         };
@@ -1017,7 +2415,7 @@
             const m = eng.resolveEngineById(probed.matrix, data.videoEngineId, "video", "i2v_first");
             r = await eng.generateVideo({ project: lw.work, shot: sh, modelEntry: m, compiled, seed: sh.videoNode.seed, mode: sh.videoNode.h3Mode, useCloud: !!sh.videoNode.useCloudCompute });
           }
-          if (r && r.taskId) persistTaskId(r.taskId);
+          if (r && r.taskId) persistTaskId(r.taskId, { providerId: r.providerId, providerType: r.providerType });
           if (!r || !r.ok) {
             settledError = String((r && r.error) || "视频生成失败");
             return r || { ok: false, error: settledError };
@@ -1050,6 +2448,8 @@
             resumed: !!resumeTaskId,
             alignedAudioPath: r.alignedAudioPath || "",
             take: tk.take,
+            savedLastFrameAsset: (tk && tk.savedLastFrameAsset) || null,
+            resolvedPrevTailPath: resolvedPrevTailPath || "",
             timelineAction: (tk && tk.timelineAction) || "",
             timelineClip: (tk && tk.timelineClip) || null,
           };
@@ -1060,6 +2460,239 @@
           jobs.delete(jobId);
           emitVideoGenState("end");
           if (job.taskId && typeof api().cloudTasksRemove === "function" && (settledOk || !isTransientCloudErr(settledError))) {
+            Promise.resolve(api().cloudTasksRemove({ scope: "director", taskId: job.taskId })).catch(() => {});
+          }
+        }
+      }
+
+      case "video_fix_generate": {
+        const lw = await loadFullWork(p.workId);
+        if (lw.error) return { ok: false, error: lw.error };
+        const info = await op("video_fix_get", {
+          workId: p.workId,
+          chapterId: p.chapterId || data.chapterId || "",
+          shotId: p.shotId || data.shotId || "",
+          takeId: p.takeId || data.takeId || "",
+          assetId: p.assetId || data.assetId || "",
+          data: { videoPath: data.videoPath || options.videoPath || "" },
+        });
+        if (!info || !info.ok || !info.target) return { ok: false, error: (info && info.error) || "找不到修复目标视频" };
+        const target = info.target;
+        const resumeTaskId = String(data.resumeTaskId || "").trim();
+        const ctrlKeys = new Set(["saveConfig", "resumeTaskId", "startedAt", "videoPath", "shotId", "takeId", "assetId", "chapterId", "clipId", "config", "clear", "replace"]);
+        const overrideSrc = (data.config && typeof data.config === "object") ? data.config : data;
+        const patch = {};
+        for (const k of Object.keys(overrideSrc)) {
+          if (!ctrlKeys.has(k) && overrideSrc[k] !== undefined) patch[k] = overrideSrc[k];
+        }
+        let fixCfg = C().normalizeVideoFixConfig(Object.assign({}, info.config || {}, patch), lw.work.look);
+        if (Object.keys(patch).length > 0 && data.saveConfig !== false) {
+          const savedRes = await op("video_fix_set", {
+            workId: p.workId,
+            chapterId: target.chapterId,
+            shotId: target.shotId,
+            takeId: target.takeId,
+            assetId: target.assetId,
+            data: Object.assign({ videoPath: target.videoPath, clipId: target.clipId }, patch),
+          });
+          if (savedRes && savedRes.ok && savedRes.config) fixCfg = savedRes.config;
+        }
+
+        // Resolve output resolution: explicit > ffprobe/renderer meta > 720P
+        let resolvedResolution = "";
+        if (fixCfg.resolution && fixCfg.resolution !== "AUTO") {
+          resolvedResolution = String(fixCfg.resolution).toUpperCase();
+        } else {
+          let wPx = Number(info.videoMeta && info.videoMeta.width) || 0;
+          let hPx = Number(info.videoMeta && info.videoMeta.height) || 0;
+          if (!(wPx > 0 || hPx > 0) && typeof probeVideoSourceMeta === "function") {
+            try {
+              const pm = await probeVideoSourceMeta(target.videoPath);
+              wPx = Number(pm && pm.width) || 0;
+              hPx = Number(pm && pm.height) || 0;
+            } catch (_) {}
+          }
+          resolvedResolution = C().inferVideoResolutionTier(wPx, hPx);
+        }
+
+        const targetCh = target.chapterId
+          ? ((lw.work.chapters || []).find((c) => c && c.id === target.chapterId) || null)
+          : null;
+        const compiled = C().compileVideoFixPrompt(fixCfg, target.videoPath, lw.work, targetCh);
+        if (!resumeTaskId && !compiled.prompt) {
+          return { ok: false, error: "请先填写视频修复提示词" };
+        }
+
+        const jobs = window.__drVideoGenJobs || (window.__drVideoGenJobs = new Map());
+        const jobId = "vfix_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 6);
+        const emitFixState = (type) => {
+          try {
+            window.dispatchEvent(new CustomEvent("mtnode:director-video-gen", {
+              detail: {
+                type,
+                jobId,
+                shotId: target.shotId || "",
+                shotCode: target.label || "",
+                workId: p.workId,
+                isFix: true,
+                isResume: !!resumeTaskId,
+              },
+            }));
+          } catch (_) {}
+        };
+        const job = {
+          jobId,
+          shotId: target.shotId || "",
+          shotCode: target.label || "",
+          workId: p.workId,
+          chapterId: target.chapterId || "",
+          startedAt: Number(data.startedAt) > 0 ? Number(data.startedAt) : Date.now(),
+          stageMsg: resumeTaskId ? `视频修复续联 · ${resumeTaskId}` : "正在准备视频修复…",
+          pct: 0,
+          taskId: resumeTaskId,
+          isFix: true,
+          isResume: !!resumeTaskId,
+        };
+        jobs.set(jobId, job);
+        emitFixState("start");
+
+        const cfgProvs = (typeof S !== "undefined" && S && S.config && Array.isArray(S.config.providers)) ? S.config.providers : [];
+        const targetProvId = String(fixCfg.providerId || (lw.work.look && lw.work.look.defaultVideoProviderId) || "").trim();
+        const provObj = targetProvId ? cfgProvs.find((x) => x && x.id === targetProvId) : null;
+        const provType = String((provObj && provObj.type) || "").trim().toLowerCase();
+        const isTransientErr = (msg) => {
+          const s = String(msg || "");
+          if (/fetch failed|econnreset|etimedout|enotfound|eai_again|socket hang up|network|timeout|502|503|504|bad gateway|service unavailable|gateway timeout/i.test(s)) return true;
+          if (data.autoResumed && /请先登录 MTNode 账号|未找到可用视频服务商|不可用或未就绪/i.test(s)) return true;
+          return false;
+        };
+
+        let persistedTid = String(fixCfg.lastVideoTaskId || "").trim();
+        const persistTid = (tid, provMeta) => {
+          const clean = String(tid || "").trim();
+          if (!clean) return;
+          job.taskId = clean;
+          fixCfg.lastVideoTaskId = clean;
+          const actualProvId = String((provMeta && provMeta.providerId) || targetProvId || "").trim();
+          const actualProvObj = actualProvId
+            ? (cfgProvs.find((x) => x && x.id === actualProvId) || provObj)
+            : provObj;
+          const actualProvType = String((provMeta && provMeta.providerType) || (actualProvObj && actualProvObj.type) || provType || "").trim().toLowerCase();
+          const resumeOk =
+            !!resumeTaskId ||
+            (typeof eng.isResumeSupportedProvider === "function"
+              ? eng.isResumeSupportedProvider(actualProvObj, fixCfg.model)
+              : (typeof eng.isResumeSupportedProviderType === "function" && eng.isResumeSupportedProviderType(actualProvType))) ||
+            actualProvId === "mtnode-relay";
+          if (typeof api().cloudTasksUpsert === "function" && resumeOk) {
+            Promise.resolve(
+              api().cloudTasksUpsert({
+                scope: "director",
+                kind: "video_fix",
+                taskId: clean,
+                workId: p.workId,
+                chapterId: target.chapterId || "",
+                shotId: target.shotId || "",
+                shotCode: `${target.label || "fix"} (修复)`,
+                takeId: target.takeId || "",
+                assetId: target.assetId || "",
+                videoPath: target.videoPath || "",
+                clipId: target.clipId || "",
+                providerId: actualProvId,
+                providerType: actualProvType,
+                model: fixCfg.model || "",
+                startedAt: job.startedAt,
+              }),
+            ).catch(() => {});
+          }
+          if (clean === persistedTid) return;
+          persistedTid = clean;
+          Promise.resolve(
+            op("video_fix_set", {
+              workId: p.workId,
+              chapterId: target.chapterId,
+              shotId: target.shotId,
+              takeId: target.takeId,
+              assetId: target.assetId,
+              data: { videoPath: target.videoPath, clipId: target.clipId, lastVideoTaskId: clean },
+            }),
+          ).catch(() => {});
+        };
+        if (resumeTaskId) persistTid(resumeTaskId);
+
+        let r;
+        let settledOk = false;
+        let settledError = "";
+        try {
+          if (typeof eng.generateVideoFixUnified !== "function") {
+            return { ok: false, error: "视频修复执行器未就绪" };
+          }
+          r = await eng.generateVideoFixUnified({
+            work: lw.work,
+            chapter: targetCh,
+            target,
+            fixConfig: fixCfg,
+            compiled,
+            resolvedResolution,
+            resumeTaskId: resumeTaskId || undefined,
+            onTaskId: persistTid,
+            onProgress: (msg, pct) => {
+              if (msg) job.stageMsg = String(msg);
+              if (Number.isFinite(Number(pct))) job.pct = Number(pct);
+              emitFixState("progress");
+              if (typeof meta === "object" && meta && typeof meta.onProgress === "function") {
+                try { meta.onProgress(msg, pct); } catch (_) {}
+              }
+            },
+          });
+          if (r && r.taskId) persistTid(r.taskId, { providerId: r.providerId, providerType: r.providerType });
+          if (!r || !r.ok) {
+            settledError = String((r && r.error) || "视频修复生成失败");
+            return r || { ok: false, error: settledError };
+          }
+          settledOk = true;
+          const committed = await op("video_fix_commit", {
+            workId: p.workId,
+            chapterId: target.chapterId,
+            shotId: target.shotId,
+            takeId: target.takeId,
+            assetId: target.assetId,
+            data: {
+              videoPath: target.videoPath,
+              clipId: target.clipId,
+              path: r.path,
+              url: r.url || "",
+              model: r.model || "",
+              durationSec: r.durationSec || 0,
+              prompt: compiled.prompt,
+              negativePrompt: compiled.negative,
+            },
+          });
+          if (!committed || !committed.ok) {
+            return { ok: false, error: (committed && committed.error) || "保存修复备选失败" };
+          }
+          return {
+            ok: true,
+            jobId,
+            target: committed.target || target,
+            path: committed.path,
+            url: r.url || "",
+            model: r.model || "",
+            taskId: (r && r.taskId) || job.taskId || "",
+            resolution: resolvedResolution,
+            label: committed.label,
+            suffix: committed.suffix,
+            take: committed.take || null,
+            refItem: committed.refItem || null,
+            versions: committed.versions || [],
+          };
+        } catch (err) {
+          settledError = String((err && err.message) || err || "视频修复异常");
+          throw err;
+        } finally {
+          jobs.delete(jobId);
+          emitFixState("end");
+          if (job.taskId && typeof api().cloudTasksRemove === "function" && (settledOk || !isTransientErr(settledError))) {
             Promise.resolve(api().cloudTasksRemove({ scope: "director", taskId: job.taskId })).catch(() => {});
           }
         }
@@ -1588,16 +3221,60 @@
         if (data.text) sh.dialogue.text = String(data.text);
         if (data.emotion) sh.dialogue.emotion = String(data.emotion);
         const effAssets = C().getChapterEffectiveAssets(lw.work, found.chapter);
-        const chr = effAssets.find((a) => a.id === sh.dialogue.characterId || a.name === sh.dialogue.speakerName) || null;
-        const r = await eng.generateDialogueAudio({ shot: sh, asset: chr, preferEngine: data.engine || "" });
+        const wantAstId = String(data.assetId || sh.dialogue.characterId || "");
+        const chr = effAssets.find((a) => (wantAstId && a.id === wantAstId) || a.name === sh.dialogue.speakerName) || null;
+        const variantId = String(data.variantId || "").trim();
+        const ttsProv = data.engine || (chr && chr.audioProfile && chr.audioProfile.provider) || "auto";
+        const ttsCloud = data.useCloud !== undefined ? !!data.useCloud : !!(chr && chr.audioProfile && chr.audioProfile.useCloud);
+        const ttsNid = `dir_tts_${sh.id}_${Date.now().toString(36)}`;
+        const voiceRun = typeof eng.beginVoiceRun === "function"
+          ? eng.beginVoiceRun({
+              workId: p.workId,
+              assetId: chr ? chr.id : "",
+              assetName: (chr && chr.name) || sh.code || "片段对白",
+              preferEngine: ttsProv,
+              useCloud: ttsCloud,
+              nodeId: ttsNid,
+              stageMsg: `正在生成 ${sh.code || "片段"} 对白配音…`,
+              sub: "导演台 · 片段配音",
+              jumpTab: "chapters",
+            })
+          : null;
+        let r;
+        try {
+          r = (chr && variantId && typeof eng.synthesizeVoiceAudioFromVariant === "function")
+            ? await eng.synthesizeVoiceAudioFromVariant({
+                asset: chr,
+                variantId,
+                text: String(sh.dialogue.text || ""),
+                preferEngine: data.engine || undefined,
+                useCloud: data.useCloud,
+                nodeId: ttsNid,
+              })
+            : await eng.generateDialogueAudio({ shot: sh, asset: chr, preferEngine: data.engine || "", nodeId: ttsNid });
+          if (voiceRun && voiceRun.isAborted()) {
+            return { ok: false, aborted: true, error: "已中断片段配音" };
+          }
+        } finally {
+          if (voiceRun) voiceRun.end();
+        }
         if (!r.ok) return r;
+        let finalPath = r.path;
+        if (finalPath && api().directorImportMedia && lw.workDir) {
+          const normS = String(finalPath).replace(/\\/g, "/").toLowerCase();
+          const normD = String(lw.workDir).replace(/\\/g, "/").toLowerCase();
+          if (!normS.startsWith(normD)) {
+            const imp = await api().directorImportMedia({ projectId: p.workId, srcPath: finalPath, category: "audio", segCode: sh.code || "" });
+            if (imp && imp.ok && imp.path) finalPath = imp.path;
+          }
+        }
         await op("shot_upsert", {
           workId: p.workId,
           chapterId: found.chapter.id,
           shotId: sh.id,
-          data: { dialogue: Object.assign({}, sh.dialogue, { audioPath: r.path }) },
+          data: { dialogue: Object.assign({}, sh.dialogue, { audioPath: finalPath }) },
         });
-        return r;
+        return Object.assign({}, r, { path: finalPath });
       }
 
       case "generate_asset_audio": {
@@ -1617,7 +3294,30 @@
         }
         if (!asset) return { ok: false, error: "找不到目标音频素材" };
         if (typeof eng.generateAssetAudio !== "function") return { ok: false, error: "音频生成执行器未就绪" };
-        const r = await eng.generateAssetAudio({ work: lw.work, asset, options: data });
+        const gaRole = String(data.role || (asset.audioProfile && asset.audioProfile.role) || "").toLowerCase();
+        const gaProv = data.provider || data.preferEngine || (asset.audioProfile && asset.audioProfile.provider) || "auto";
+        const gaCloud = data.useCloud !== undefined ? !!data.useCloud : !!(asset.audioProfile && asset.audioProfile.useCloud);
+        const voiceRun = (gaRole === "voice" && typeof eng.beginVoiceRun === "function")
+          ? eng.beginVoiceRun({
+              workId: p.workId,
+              assetId: asset.id,
+              assetName: asset.name,
+              preferEngine: gaProv,
+              useCloud: gaCloud,
+              stageMsg: `正在生成配音「${asset.name || ""}」…`,
+              sub: "导演台 · 配音",
+              jumpGlobalMode: asset.kind === "character" ? "characters" : "audio",
+            })
+          : null;
+        let r;
+        try {
+          r = await eng.generateAssetAudio({ work: lw.work, asset, options: data });
+          if (voiceRun && voiceRun.isAborted()) {
+            return { ok: false, aborted: true, error: "已中断配音生成" };
+          }
+        } finally {
+          if (voiceRun) voiceRun.end();
+        }
         if (!r || !r.ok) return r || { ok: false, error: "音频生成失败" };
         if (r.stage === "preview" && !r.path) {
           return { ok: true, stage: "preview", scope, engine: r.engine || "", tracks: r.tracks || [], asset };

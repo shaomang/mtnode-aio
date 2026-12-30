@@ -165,6 +165,7 @@
   font-size: 14px;
   font-variant-numeric: tabular-nums;
   cursor: pointer;
+  transition: border-color .18s ease, background-color .18s ease, box-shadow .18s ease;
 }
 
 .wl-tier:hover {
@@ -173,34 +174,50 @@
 
 .wl-tier.on {
   border-color: var(--orange);
-  background: color-mix(in srgb, var(--orange) 16%, var(--panel2));
+  background: color-mix(in srgb, var(--orange) 18%, var(--panel2));
   color: var(--orange2);
   font-weight: 600;
+  animation: wlTierBreathe 1.9s ease-in-out infinite;
 }
 
-/* 支付宝付款按钮（#wlPay）：**按钮面就是支付宝官方方形 logo**（需求口径：把「去支付宝付款」
-   那句文字直接换成 logo），底色 / 边框仍按支付宝品牌画（白底 / 蓝边），不跟应用主色走 ——
-   它是要用户一眼认出「这里用支付宝付」的付款入口。
-   尺寸：48×44 = logo 20px + 上下各 12px 内边距，与左边档位按钮（8px 上下内边距 + 14px 行高）
-   基本齐高；flex:0 0 auto 让它不吃档位行的伸缩（窄窗时换行的是档位，按钮不缩成一条）。
+@keyframes wlTierBreathe {
+  0%, 100% {
+    border-color: var(--orange);
+    box-shadow: 0 0 0 1px color-mix(in srgb, var(--orange) 35%, transparent),
+                0 0 8px color-mix(in srgb, var(--orange) 22%, transparent);
+    background: color-mix(in srgb, var(--orange) 14%, var(--panel2));
+  }
+  50% {
+    border-color: var(--orange2);
+    box-shadow: 0 0 0 1px color-mix(in srgb, var(--orange2) 70%, transparent),
+                0 0 16px color-mix(in srgb, var(--orange) 52%, transparent);
+    background: color-mix(in srgb, var(--orange) 26%, var(--panel2));
+  }
+}
+
+/* 支付宝付款按钮（#wlPay）：支付宝官方方形 logo + 「扫码支付」文字，白底蓝边蓝字，
+   不跟应用主色走 —— 它是要用户一眼认出「这里用支付宝扫码付」的付款入口。
    **选择器必须写成 .wl-btn.wl-pay（两个类）**：按钮同时挂着 .wl-btn，而 .wl-btn 那条规则
-   在本文件里排得更靠后、权重又同为 (0,1,0) —— 后写的会把前面同权重的压回去（现场表现：
-   计算样式仍是 .wl-btn 的深灰底 / 8px 14px 内边距 / 7px 圆角，只有 logo 是蓝的）。 */
+   在本文件里排得更靠后、权重又同为 (0,1,0) —— 后写的会把前面同权重的压回去。 */
 .wl-btn.wl-pay {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  gap: 6px;
   flex: 0 0 auto;
-  padding: 12px;
+  min-height: 44px;
+  padding: 8px 14px;
   background: #fff;
   border: 1px solid #1677ff;
   border-radius: 8px;
+  color: #1677ff;
   cursor: pointer;
 }
 
 .wl-btn.wl-pay:hover:not(:disabled) {
   background: color-mix(in srgb, #1677ff 8%, #fff);
   border-color: #0f5fd8;
+  color: #0f5fd8;
 }
 
 .wl-btn.wl-pay:focus-visible {
@@ -223,12 +240,28 @@
   object-fit: contain;
 }
 
-/* 忙态那行文字（按钮面换成 logo 后只剩它在用）：按钮此时是纯文字，不要撑成 48px 方按钮 */
+/* 按钮文字（「扫码支付」与忙态「处理中…」）：显式锁定支付宝蓝，防止暗色主题继承浅色文字看不清 */
 .wl-btn.wl-pay .wl-pay-t {
   font-size: 13px;
   font-weight: 600;
   line-height: 1.2;
   white-space: nowrap;
+  color: #1677ff;
+}
+
+.wl-custom input.wl-custom-flash {
+  animation: wlCustomFlash .45s ease-out;
+}
+
+@keyframes wlCustomFlash {
+  0% {
+    border-color: var(--orange2);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--orange) 55%, transparent);
+  }
+  100% {
+    border-color: var(--bd2);
+    box-shadow: none;
+  }
 }
 
 .wl-custom {
@@ -572,7 +605,7 @@
    宿主复用 base.css 的 .mt-dialog 一套（fixed / 蒙层 / head / body / foot），
    这里只补宽度与表内细节；结构与交互见 app-wallet.js 的 openPriceDialog。 */
 .mt-dialog-box.wl-price-box {
-  width: min(560px, 94vw);
+  width: min(640px, 94vw);
 }
 
 .wl-price-head {
@@ -589,6 +622,10 @@
   white-space: nowrap;
 }
 
+.wl-price-refresh {
+  flex: none;
+}
+
 .wl-price-x {
   flex: none;
 }
@@ -596,6 +633,25 @@
 .wl-price-body {
   display: grid;
   gap: 10px;
+  max-height: min(68vh, 560px);
+  overflow-y: auto;
+}
+
+.wl-price-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px 12px;
+}
+
+.wl-price-status {
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+
+.wl-price-err {
+  color: var(--red);
 }
 
 .wl-price-note {
@@ -607,11 +663,27 @@
   text-align: right;
 }
 
-/* 模型列（rowSpan 合并同模型的三行）：靠上对齐 + 加粗，右侧一道细线把两个模型分开 */
+.wl-price-table tr.wl-price-sec td {
+  padding: 7px 8px 5px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--orange2);
+  background: color-mix(in srgb, var(--panel2) 85%, transparent);
+  letter-spacing: .3px;
+}
+
+/* 模型列（rowSpan 合并同模型的几行）：靠上对齐 + 加粗，右侧一道细线把模型分开 */
 .wl-price-table td.wl-price-model {
   vertical-align: top;
   font-weight: 600;
   border-right: 1px solid var(--bd);
+}
+
+.wl-price-model-sub {
+  margin-top: 3px;
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--muted);
 }
 
 .wl-price-table td {
@@ -623,7 +695,12 @@
   white-space: normal;
 }
 
-/* 单价单位（「/ 百万 tokens」「/ 张」）：跟在鲸圆币图标后面，弱化处理 */
+.wl-price-yuan {
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+/* 单价单位（「/ 百万 tokens」「/ 张」「/ 秒」）：跟在鲸圆币图标后面，弱化处理 */
 .wl-price-unit {
   color: var(--muted);
   font-size: 11.5px;

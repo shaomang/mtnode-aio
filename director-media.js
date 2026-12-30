@@ -9,6 +9,7 @@
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
+const crypto = require("crypto");
 const { spawn, spawnSync } = require("child_process");
 
 const EXE = process.platform === "win32" ? ".exe" : "";
@@ -222,6 +223,68 @@ async function probeDurationSec(bins, filePath) {
   return 0;
 }
 
+async function probeVideoMeta(bins, filePath) {
+  const out = { ok: false, width: 0, height: 0, fps: 0, durationSec: 0 };
+  if (!filePath || !exists(filePath)) return out;
+  const parseRate = (raw) => {
+    const s = String(raw || "").trim();
+    if (!s) return 0;
+    if (s.includes("/")) {
+      const [num, den] = s.split("/").map((x) => Number(x));
+      if (Number.isFinite(num) && Number.isFinite(den) && den > 0) return num / den;
+      return 0;
+    }
+    const n = Number(s);
+    return Number.isFinite(n) && n > 0 ? n : 0;
+  };
+  if (bins && bins.ffprobe) {
+    const r = await runBin(
+      bins.ffprobe,
+      [
+        "-v", "error",
+        "-select_streams", "v:0",
+        "-show_entries", "stream=width,height,r_frame_rate:format=duration",
+        "-of", "json",
+        filePath,
+      ],
+      30000,
+    );
+    if (r.ok && r.stdout) {
+      try {
+        const j = JSON.parse(r.stdout);
+        const st = Array.isArray(j.streams) && j.streams[0] ? j.streams[0] : {};
+        const fmt = j.format || {};
+        out.width = Math.max(0, Math.round(Number(st.width) || 0));
+        out.height = Math.max(0, Math.round(Number(st.height) || 0));
+        const fpsVal = parseRate(st.r_frame_rate);
+        out.fps = fpsVal > 0 ? Math.round(fpsVal * 100) / 100 : 0;
+        const durVal = parseFloat(String(fmt.duration || ""));
+        out.durationSec = Number.isFinite(durVal) && durVal > 0 ? Math.round(durVal * 1000) / 1000 : 0;
+        out.ok = out.width > 0 || out.height > 0 || out.durationSec > 0;
+        if (out.ok) return out;
+      } catch (_) {}
+    }
+  }
+  if (bins && bins.ffmpeg) {
+    const r = await runBin(bins.ffmpeg, ["-i", filePath], 15000);
+    const stderr = String(r.stderr || "");
+    const dm = stderr.match(/Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)/i);
+    if (dm) out.durationSec = Math.round((+dm[1] * 3600 + +dm[2] * 60 + +dm[3]) * 1000) / 1000;
+    const vm = stderr.match(/Video:.*?(\d{2,5})x(\d{2,5})(?:[\s,]|$)/i);
+    if (vm) {
+      out.width = Math.max(0, Number(vm[1]) || 0);
+      out.height = Math.max(0, Number(vm[2]) || 0);
+    }
+    const fm = stderr.match(/(\d+(?:\.\d+)?)\s*fps/i);
+    if (fm) {
+      const f = Number(fm[1]);
+      if (Number.isFinite(f) && f > 0) out.fps = Math.round(f * 100) / 100;
+    }
+    out.ok = out.width > 0 || out.height > 0 || out.durationSec > 0;
+  }
+  return out;
+}
+
 function safeCategory(cat) {
   return String(cat || "misc")
     .replace(/[^a-z0-9_-]/gi, "_")
@@ -283,6 +346,7 @@ function assetKindBucket(kind) {
   if (k === "scene" || k === "scenes") return "scenes";
   if (k === "prop" || k === "props") return "props";
   if (k === "audio" || k === "voice" || k === "bgm" || k === "sfx") return "audio";
+  if (k === "video_frame" || k === "first_frame" || k === "video_frames") return "video_frames";
   if (k === "video") return "video";
   return "other";
 }
@@ -321,6 +385,9 @@ function resolveReadableDestDir(projectDir, opts) {
   if (astName) {
     const safeAst = sanitizeSegment(astName, "asset", 40);
     if (o.isChapter || (Number(o.chapterIndex) > 0 && cat === "chapter_assets")) {
+      if (assetKindBucket(o.assetKind) === "video_frames") {
+        return path.join(mediaRoot, "chapters", formatChapterFolder(o.chapterIndex), "assets", "video_frames", safeAst);
+      }
       return path.join(mediaRoot, "chapters", formatChapterFolder(o.chapterIndex), "assets", safeAst);
     }
     return path.join(mediaRoot, "assets", assetKindBucket(o.assetKind || (cat === "audio" ? "audio" : cat === "video" ? "video" : "")), safeAst);
@@ -1117,6 +1184,340 @@ function exportNleBundle({ exportDir, files, stemPaths, copyStems }) {
   }
 }
 
+function detectJianyingDraftRoot() {
+  const candidates = [];
+  if (process.platform === "win32") {
+    const localAppData = process.env.LOCALAPPDATA || path.join(os.homedir(), "AppData", "Local");
+    candidates.push(path.join(localAppData, "JianyingPro", "User Data", "Projects", "com.lveditor.draft"));
+  } else if (process.platform === "darwin") {
+    candidates.push(path.join(os.homedir(), "Movies", "JianyingPro", "User Data", "Projects", "com.lveditor.draft"));
+  }
+  for (const c of candidates) {
+    try {
+      if (fs.existsSync(c) && fs.statSync(c).isDirectory()) return c;
+    } catch (_) {}
+  }
+  return "";
+}
+
+function sanitizeJianyingFolderName(name) {
+  let s = String(name || "MTNode_Timeline")
+    .trim()
+    .replace(/[\\/:*?"<>|\x00-\x1f]/g, "_")
+    .replace(/\s+/g, "_")
+    .replace(/\.+/g, "_")
+    .replace(/^_+|_+$/g, "")
+    .slice(0, 64);
+  if (!s || s === "." || s === "..") s = "MTNode_Timeline";
+  return s;
+}
+
+function computeFileMd5(filePath) {
+  return crypto.createHash("md5").update(fs.readFileSync(filePath)).digest("hex");
+}
+
+function copyDirRecursive(srcDir, dstDir) {
+  fs.mkdirSync(dstDir, { recursive: true });
+  const entries = fs.readdirSync(srcDir, { withFileTypes: true });
+  for (const ent of entries) {
+    const s = path.join(srcDir, ent.name);
+    const d = path.join(dstDir, ent.name);
+    if (ent.isDirectory()) copyDirRecursive(s, d);
+    else if (ent.isFile()) fs.copyFileSync(s, d);
+  }
+}
+
+function toForwardSlash(p) {
+  return String(p || "").replace(/\\/g, "/");
+}
+
+function formatJianyingGuidFromHex(hex32) {
+  const h = String(hex32 || "").replace(/[^0-9a-f]/gi, "").padEnd(32, "0").slice(0, 32).toUpperCase();
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20, 32)}`;
+}
+
+async function materializeJianyingDraft({
+  targetDir,
+  contentObj,
+  metaObj,
+  packedAssets,
+  dataDir,
+  installToJianying,
+  jianyingDraftRoot,
+  draftName,
+}) {
+  try {
+    const outDir = path.resolve(String(targetDir || "").trim());
+    if (!outDir) return { ok: false, error: "缺少剪映草稿输出目录" };
+    if (!contentObj || !metaObj) return { ok: false, error: "缺少剪映草稿数据对象" };
+    fs.mkdirSync(outDir, { recursive: true });
+
+    const bins = resolveFfmpeg(dataDir);
+    const canvasW = (contentObj.canvas_config && contentObj.canvas_config.width) || 1920;
+    const canvasH = (contentObj.canvas_config && contentObj.canvas_config.height) || 1080;
+    const nowSec = Math.floor(Date.now() / 1000);
+    const nowMs = Date.now();
+    const nowUs = nowMs * 1000;
+
+    const videosArr = (contentObj.materials && Array.isArray(contentObj.materials.videos)) ? contentObj.materials.videos : [];
+    const audiosArr = (contentObj.materials && Array.isArray(contentObj.materials.audios)) ? contentObj.materials.audios : [];
+    const matById = new Map();
+    for (const v of videosArr) if (v && v.id) matById.set(v.id, { kind: v.type === "photo" ? "photo" : "video", obj: v });
+    for (const a of audiosArr) if (a && a.id) matById.set(a.id, { kind: "audio", obj: a });
+
+    const missingAssets = [];
+    const metaValues = [];
+    let totalBytes = 0;
+    const assetsList = Array.isArray(packedAssets) ? packedAssets : [];
+
+    // 探测真实尺寸与时长、拷贝素材至 Resources/local/{video,audio,image}、计算 MD5
+    for (const asset of assetsList) {
+      if (!asset || !asset.srcPath) continue;
+      const src = path.resolve(String(asset.srcPath));
+      if (!exists(src)) {
+        missingAssets.push(src);
+        continue;
+      }
+      const bucket = asset.bucket === "audio" ? "audio" : (asset.bucket === "image" ? "image" : "video");
+      const dstDir = path.join(outDir, "Resources", "local", bucket);
+      fs.mkdirSync(dstDir, { recursive: true });
+      const dst = path.join(dstDir, asset.destName);
+      fs.copyFileSync(src, dst);
+      const stat = fs.statSync(dst);
+      totalBytes += stat.size;
+      const md5 = computeFileMd5(dst);
+
+      let probedDurUs = 0;
+      let probedW = canvasW;
+      let probedH = canvasH;
+      if (asset.metetype === "music") {
+        const durSec = await probeDurationSec(bins, dst);
+        if (durSec > 0) probedDurUs = Math.round(durSec * 1000000);
+        probedW = 0;
+        probedH = 0;
+      } else if (asset.metetype === "photo") {
+        const vm = await probeVideoMeta(bins, dst);
+        if (vm && vm.width > 0) probedW = vm.width;
+        if (vm && vm.height > 0) probedH = vm.height;
+        probedDurUs = 10800000000;
+      } else {
+        const vm = await probeVideoMeta(bins, dst);
+        if (vm && vm.durationSec > 0) probedDurUs = Math.round(vm.durationSec * 1000000);
+        else {
+          const ds = await probeDurationSec(bins, dst);
+          if (ds > 0) probedDurUs = Math.round(ds * 1000000);
+        }
+        if (vm && vm.width > 0) probedW = vm.width;
+        if (vm && vm.height > 0) probedH = vm.height;
+      }
+
+      const matIds = Array.isArray(asset.materialIds) ? asset.materialIds : [];
+      for (const mid of matIds) {
+        const rec = matById.get(mid);
+        if (!rec || !rec.obj) continue;
+        if (probedDurUs > 0) rec.obj.duration = probedDurUs;
+        if (rec.kind !== "audio") {
+          rec.obj.width = probedW;
+          rec.obj.height = probedH;
+        }
+      }
+
+      const metaId = crypto.createHash("md5").update(asset.relPath + "|" + md5).digest("hex").toUpperCase();
+      metaValues.push({
+        create_time: nowSec,
+        duration: probedDurUs > 0 ? probedDurUs : 5000000,
+        extra_info: asset.destName,
+        file_Path: asset.relPath,
+        height: probedH,
+        id: metaId,
+        import_time: nowSec,
+        import_time_ms: nowMs,
+        item_source: 1,
+        md5,
+        metetype: asset.metetype || "video",
+        roughcut_time_range: { duration: probedDurUs > 0 ? probedDurUs : 5000000, start: 0 },
+        sub_time_range: { duration: -1, start: -1 },
+        type: 0,
+        width: probedW,
+      });
+    }
+
+    // 严格边界钳制：确保视频/音频片段 source_timerange 不超过实测素材时长
+    let maxEndUs = 0;
+    const tracks = Array.isArray(contentObj.tracks) ? contentObj.tracks : [];
+    for (const tr of tracks) {
+      const segs = Array.isArray(tr && tr.segments) ? tr.segments : [];
+      for (const seg of segs) {
+        if (!seg || !seg.target_timerange) continue;
+        const rec = matById.get(seg.material_id);
+        if (rec && rec.kind !== "photo" && rec.obj && rec.obj.duration > 0 && seg.source_timerange) {
+          const matDur = Math.max(1, Math.round(rec.obj.duration));
+          const spd = Math.max(0.05, Number(seg.speed) || 1);
+          const sStart = Math.max(0, Math.min(Math.round(seg.source_timerange.start || 0), Math.max(0, matDur - 1)));
+          const maxSrcDur = Math.max(1, matDur - sStart);
+          const sDur = Math.max(1, Math.min(Math.round(seg.source_timerange.duration || maxSrcDur), maxSrcDur));
+          seg.source_timerange.start = sStart;
+          seg.source_timerange.duration = sDur;
+          const clampedTargetDur = Math.max(1, Math.round(sDur / spd));
+          if (seg.target_timerange.duration > clampedTargetDur) {
+            seg.target_timerange.duration = clampedTargetDur;
+          }
+        }
+        const ed = Math.max(0, Math.round(seg.target_timerange.start || 0)) + Math.max(0, Math.round(seg.target_timerange.duration || 0));
+        if (ed > maxEndUs) maxEndUs = ed;
+      }
+    }
+    contentObj.duration = Math.max(maxEndUs, Math.round(Number(contentObj.duration) || 0));
+    if (maxEndUs > 0) contentObj.duration = maxEndUs;
+
+    const finalDraftName = sanitizeJianyingFolderName(draftName || metaObj.draft_name || contentObj.name);
+    contentObj.name = finalDraftName;
+    metaObj.draft_name = finalDraftName;
+    metaObj.draft_fold_path = toForwardSlash(outDir);
+    metaObj.draft_root_path = toForwardSlash(path.dirname(outDir));
+    metaObj.tm_duration = contentObj.duration;
+    metaObj.tm_draft_create = nowMs;
+    metaObj.tm_draft_modified = nowMs;
+    metaObj.draft_timeline_materials_size_ = totalBytes;
+    if (Array.isArray(metaObj.draft_materials) && metaObj.draft_materials[0]) {
+      metaObj.draft_materials[0].value = metaValues;
+    }
+
+    const writeDraftFiles = (dir, nameForDir, rootForDir) => {
+      const cClone = { ...contentObj, name: nameForDir };
+      const mClone = {
+        ...metaObj,
+        draft_name: nameForDir,
+        draft_fold_path: toForwardSlash(dir),
+        draft_root_path: toForwardSlash(rootForDir),
+      };
+      const cStr = JSON.stringify(cClone, null, 2);
+      const mStr = JSON.stringify(mClone, null, 2);
+      fs.writeFileSync(path.join(dir, "draft_content.json"), cStr, "utf8");
+      fs.writeFileSync(path.join(dir, "draft_info.json"), cStr, "utf8");
+      fs.writeFileSync(path.join(dir, "draft_meta_info.json"), mStr, "utf8");
+      fs.writeFileSync(
+        path.join(dir, "draft_agency_config.json"),
+        JSON.stringify({ is_auto_agency_enabled: false, is_auto_agency_popup: false, is_single_agency_mode: false, marterials: null, use_converter: false, video_resolution: 720 }),
+        "utf8",
+      );
+      fs.writeFileSync(
+        path.join(dir, "draft_settings"),
+        `[General]\ndraft_create_time=${nowSec}\nenable10bit=false\ndraft_last_edit_time=${nowSec}\nreal_edit_seconds=0\nreal_edit_keys=0\n`,
+        "utf8",
+      );
+      return { contentPath: path.join(dir, "draft_content.json"), metaPath: path.join(dir, "draft_meta_info.json") };
+    };
+
+    writeDraftFiles(outDir, finalDraftName, path.dirname(outDir));
+
+    let installedDir = "";
+    let installedName = "";
+    let rootRegistered = false;
+    let rootRegisterError = "";
+    let resolvedRoot = "";
+
+    if (installToJianying) {
+      resolvedRoot = String(jianyingDraftRoot || "").trim() || detectJianyingDraftRoot();
+      if (!resolvedRoot || !fs.existsSync(resolvedRoot)) {
+        rootRegisterError = resolvedRoot ? `剪映草稿目录不存在：${resolvedRoot}` : "未检测到本机剪映专业版草稿目录";
+      } else {
+        const baseName = sanitizeJianyingFolderName(draftName || finalDraftName);
+        let candName = baseName;
+        let idx = 2;
+        while (fs.existsSync(path.join(resolvedRoot, candName))) {
+          candName = `${baseName}_${idx++}`;
+        }
+        installedName = candName;
+        installedDir = path.join(resolvedRoot, candName);
+        copyDirRecursive(outDir, installedDir);
+        writeDraftFiles(installedDir, installedName, resolvedRoot);
+
+        // 安全更新 root_meta_info.json（先备份一次，仅在头部追加新草稿条目）
+        const rootMetaPath = path.join(resolvedRoot, "root_meta_info.json");
+        try {
+          let rootMeta = { all_draft_store: [], draft_ids: 0, root_path: toForwardSlash(resolvedRoot) };
+          if (fs.existsSync(rootMetaPath)) {
+            const bakPath = rootMetaPath + ".mtnode.bak";
+            if (!fs.existsSync(bakPath)) {
+              fs.copyFileSync(rootMetaPath, bakPath);
+            }
+            const raw = fs.readFileSync(rootMetaPath, "utf8");
+            const parsed = JSON.parse(raw);
+            if (parsed && typeof parsed === "object") rootMeta = parsed;
+          }
+          if (!Array.isArray(rootMeta.all_draft_store)) rootMeta.all_draft_store = [];
+          const foldSlash = toForwardSlash(installedDir);
+          const entry = {
+            cloud_draft_cover: false,
+            cloud_draft_sync: false,
+            draft_cloud_last_action_download: false,
+            draft_cloud_purchase_info: "",
+            draft_cloud_template_id: "",
+            draft_cloud_tutorial_info: "",
+            draft_cloud_videocut_purchase_info: "",
+            draft_cover: `${foldSlash}\\draft_cover.jpg`,
+            draft_fold_path: foldSlash,
+            draft_id: formatJianyingGuidFromHex(contentObj.id),
+            draft_is_ai_shorts: false,
+            draft_is_cloud_temp_draft: false,
+            draft_is_infinite_canvas_draft: false,
+            draft_is_invisible: false,
+            draft_is_pippit_draft: false,
+            draft_is_web_article_video: false,
+            draft_json_file: `${foldSlash}\\draft_content.json`,
+            draft_name: installedName,
+            draft_new_version: "",
+            draft_root_path: toForwardSlash(resolvedRoot),
+            draft_timeline_materials_size: totalBytes,
+            draft_type: "",
+            draft_web_article_video_enter_from: "",
+            pippit_avatar_url: "",
+            pippit_extra_info: "",
+            pippit_id: "",
+            pippit_user_name: "",
+            streaming_edit_draft_ready: true,
+            tm_draft_cloud_completed: "",
+            tm_draft_cloud_entry_id: -1,
+            tm_draft_cloud_modified: 0,
+            tm_draft_cloud_parent_entry_id: -1,
+            tm_draft_cloud_space_id: -1,
+            tm_draft_cloud_user_id: -1,
+            tm_draft_create: nowUs,
+            tm_draft_modified: nowUs,
+            tm_draft_removed: 0,
+            tm_duration: contentObj.duration,
+          };
+          rootMeta.all_draft_store.unshift(entry);
+          rootMeta.draft_ids = Math.max(rootMeta.all_draft_store.length, (Number(rootMeta.draft_ids) || 0) + 1);
+          fs.writeFileSync(rootMetaPath, JSON.stringify(rootMeta), "utf8");
+          rootRegistered = true;
+        } catch (err) {
+          rootRegisterError = String((err && err.message) || err);
+        }
+      }
+    }
+
+    return {
+      ok: true,
+      jianyingDraftDir: outDir,
+      jianyingDraftName: finalDraftName,
+      jianyingDraftRoot: resolvedRoot,
+      jianyingInstalledDir: installedDir,
+      jianyingInstalledName: installedName,
+      jianyingRootRegistered: rootRegistered,
+      jianyingRootRegisterError: rootRegisterError,
+      packedCount: metaValues.length,
+      totalBytes,
+      durationSec: Math.round((contentObj.duration / 1000000) * 1000) / 1000,
+      missingAssets,
+      ffmpegAvailable: !!bins,
+    };
+  } catch (e) {
+    return { ok: false, error: String((e && e.message) || e) };
+  }
+}
+
 async function transcodeWebmToMp4({ dataDir, inputPath, outputPath, fps }) {
   const src = String(inputPath || "").trim();
   if (!src || !exists(src)) return { ok: false, error: "输入视频文件不存在：" + src };
@@ -1193,6 +1594,7 @@ module.exports = {
   resolveFfmpeg,
   ffmpegStatus,
   probeDurationSec,
+  probeVideoMeta,
   probeHasAudioStream,
   extractAudioFromVideo,
   importMediaFile,
@@ -1202,6 +1604,8 @@ module.exports = {
   extractAlignedAudioRef,
   renderTimeline,
   exportNleBundle,
+  detectJianyingDraftRoot,
+  materializeJianyingDraft,
   transcodeWebmToMp4,
   sizeOfAspect,
   sanitizeSegment,

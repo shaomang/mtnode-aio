@@ -2619,7 +2619,15 @@ async function playProcTtsNode(node, quiet) {
         fastVoiceType: String(node.ttsFastVoiceType || "").trim(),
         segmentRate: Number(node.ttsSegmentRate) || 0,
         dialogueEnhancement: String(node.ttsDialogueEnhancement || "off").trim(),
-        extraParams: String(node.ttsExtraParams || "").trim(),
+        extraParams: (() => {
+          const v = node.ttsExtraParams;
+          if (v == null || v === "") return "";
+          if (typeof v === "object") {
+            try { const s = JSON.stringify(v); return s === "{}" || s === "[]" ? "" : s; } catch (_) { return ""; }
+          }
+          const s = String(v).trim();
+          return /^\[object\s+[^\]]+\]$/i.test(s) ? "" : s;
+        })(),
       },
     });
     if (!r || !r.ok || (!r.path && !r.videoPath)) {
@@ -19193,8 +19201,15 @@ function applyNodePatch(node, patch, warnings) {
       node.videoEnhancePrompt = patch.videoEnhancePrompt;
     if (typeof patch.videoSeed === "number" && isFinite(patch.videoSeed))
       node.videoSeed = Math.round(patch.videoSeed);
-    if (patch.videoExtraParams != null)
-      node.videoExtraParams = String(patch.videoExtraParams);
+    if (patch.videoExtraParams != null) {
+      const v = patch.videoExtraParams;
+      if (typeof v === "object") {
+        try { const s = JSON.stringify(v); node.videoExtraParams = s === "{}" || s === "[]" ? "" : s; } catch (_) { node.videoExtraParams = ""; }
+      } else {
+        const s = String(v).trim();
+        node.videoExtraParams = /^\[object\s+[^\]]+\]$/i.test(s) ? "" : s;
+      }
+    }
   }
   if (typeof patch.x === "number" && isFinite(patch.x)) node.x = snap(patch.x);
   if (typeof patch.y === "number" && isFinite(patch.y)) node.y = snap(patch.y);

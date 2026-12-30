@@ -41,10 +41,11 @@
     prop: "道具参考",
     style: "风格参考",
     image: "图片素材",
+    video_frame: "视频首帧",
     video: "视频素材",
     audio: "音频素材",
   };
-  const REF_GROUP_ORDER = ["character", "scene", "prop", "style", "image", "video", "audio"];
+  const REF_GROUP_ORDER = ["character", "scene", "prop", "style", "image", "video_frame", "video", "audio"];
 
   const state = {
     entered: false,
@@ -672,7 +673,7 @@
     if (o.audioStudioTab && validAudioTabs.includes(String(o.audioStudioTab))) {
       state.audioStudioTab = String(o.audioStudioTab);
     }
-    const validModes = ["dashboard", "docs", "characters", "props", "scenes", "audio", "video", "settings"];
+    const validModes = ["dashboard", "docs", "characters", "props", "scenes", "video_frames", "audio", "video", "settings"];
     if (o.globalMode) {
       const gm = String(o.globalMode);
       if (gm === "assets") {
@@ -720,8 +721,29 @@
     };
   }
 
+  function freshVideoProviders() {
+    if (E() && typeof E().listVideoProvidersAndModels === "function") {
+      state.videoProviders = E().listVideoProvidersAndModels();
+    }
+    return state.videoProviders || [];
+  }
+
+  let _relaySubWired = false;
+  function ensureRelayVideoSub() {
+    if (_relaySubWired) return;
+    if (typeof MtRelay !== "undefined" && MtRelay && typeof MtRelay.onChange === "function") {
+      _relaySubWired = true;
+      MtRelay.onChange(() => {
+        if (!state.entered) return;
+        freshVideoProviders();
+        try { render(); } catch (_) {}
+      });
+    }
+  }
+
   async function refreshBackends() {
     if (!E()) return;
+    ensureRelayVideoSub();
     const res = await E().probeAllBackends();
     state.modelMatrix = res.matrix || [];
     state.breezePresets = res.breezePresets || [];
@@ -729,7 +751,7 @@
       ? E().listAudioProviders(res)
       : { voice: [], bgm: [], sfx: [], breezePresets: state.breezePresets };
     state.ffmpegStatus = res.ffmpeg || { available: false };
-    state.videoProviders = typeof E().listVideoProvidersAndModels === "function" ? E().listVideoProvidersAndModels() : [];
+    freshVideoProviders();
     state.h3Workflows = typeof E().listH3Workflows === "function" ? await E().listH3Workflows() : [];
     render();
   }
@@ -920,6 +942,7 @@
     state.modalOnClose = typeof o.onClose === "function" ? o.onClose : null;
     const mask = el("div", "dr-modal-mask");
     mask.dataset.drModalTitle = String(title || "");
+    if (o.zIndex) mask.style.zIndex = String(o.zIndex);
     const box = el("div", "dr-modal" + (o.wide ? " wide" : "") + (prevMax ? " is-max" : ""));
     if (o.width) box.style.width = String(o.width);
     else if (prevWidth) box.style.width = prevWidth;
@@ -948,9 +971,10 @@
       const cls = "dr-btn" + (b.primary ? " pri" : "") + (b.danger ? " bad" : "") + (b.className ? " " + b.className : "");
       const btn = el("button", cls, b.label);
       btn.type = "button";
+      if (b.disabled) btn.disabled = true;
       if (b.title) btn.title = b.title;
       if (b.style) btn.style.cssText = b.style;
-      btn.onclick = () => b.onClick && b.onClick();
+      btn.onclick = () => { if (b.disabled) return; b.onClick && b.onClick(); };
       ft.appendChild(btn);
     });
     box.append(hd, bd, ft);
@@ -1724,16 +1748,7 @@
       if (m) showAcPop(ta, m[1], effAssets, shot, commitStory);
       else hideAcPop();
     });
-    ta.addEventListener("blur", () => {
-      setTimeout(hideAcPop, 180);
-      if (ta.value !== origPromptText) {
-        const res = markShotPromptChangedInUi(shot, origPromptText, ta.value);
-        if (res && res.changed) {
-          saveProject(true);
-          syncShotReviewCardDom(shot);
-        }
-      }
-    });
+    ta.addEventListener("blur", () => { setTimeout(hideAcPop, 180); });
     ta.addEventListener("keydown", (e) => {
       handleAcPopKeydown(e, ta, shot, commitStory);
     });
@@ -1765,16 +1780,7 @@
       if (m) showAcPop(ta, m[1], effAssets, segShot, commitSub);
       else hideAcPop();
     });
-    ta.addEventListener("blur", () => {
-      setTimeout(hideAcPop, 180);
-      if (ta.value !== origPromptText) {
-        const res = markShotPromptChangedInUi(shot, origPromptText, ta.value);
-        if (res && res.changed) {
-          saveProject(true);
-          syncShotReviewCardDom(shot);
-        }
-      }
-    });
+    ta.addEventListener("blur", () => { setTimeout(hideAcPop, 180); });
     ta.addEventListener("keydown", (e) => {
       handleAcPopKeydown(e, ta, segShot, commitSub);
     });
@@ -1794,16 +1800,6 @@
         ? shot.promptTargets.find((t) => t.targetId === shot.activePromptTargetId && t.category === "video") || null
         : null);
     const hasVideoTarget = !!(activeTarget && activeTarget.category === "video");
-
-    const fmtSel = el("select", "dr-select sm");
-    C().PROMPT_FORMATS.forEach((f) => {
-      const o = el("option", "", f.label);
-      o.value = f.id;
-      if ((shot.promptFormat || "auto") === f.id) o.selected = true;
-      fmtSel.appendChild(o);
-    });
-    const effFmt = C().resolveEffectivePromptFormat(shot);
-    fmtSel.onchange = () => { shot.promptFormat = fmtSel.value; saveProject(); render(); };
 
     const covChip = el("span", "dr-chip", "");
     const unusedRefChip = el("span", "dr-chip wa", "");
@@ -1865,6 +1861,13 @@
             if (prefixM && prefixM[1].length >= 2) pushCand(prefixM[1], a);
             if (a.name && a.name !== h) pushCand(a.name, a);
           });
+          // 动态衔接候选：生成时自动提取上一镜视频尾帧作为本镜首帧（默认不自动接）
+          out.push({
+            id: "__prev_tail_dynamic__",
+            title: "上一镜尾帧",
+            kind: "input_image",
+            __isPrevTailDynamic: true,
+          });
           return out;
         };
         const hostAdapter = {
@@ -1873,6 +1876,21 @@
           resolveAtPreview: (tokenText) => {
             const key = String(tokenText || "").trim().replace(/^@+/, "");
             if (!key) return null;
+            if (typeof C().hasPrevTailPromptToken === "function" && C().hasPrevTailPromptToken("@" + key)) {
+              const dep = typeof C().detectShotPrevTailDependency === "function"
+                ? C().detectShotPrevTailDependency(shot, chapter)
+                : null;
+              return {
+                kind: "image",
+                kindLabel: "动态首帧衔接",
+                title: "@上一镜尾帧",
+                path: (dep && dep.existingLastFramePath) || "",
+                url: (dep && dep.existingLastFramePath) ? mediaUrlOf(dep.existingLastFramePath) : "",
+                excerpt: dep && dep.sourceShotCode
+                  ? `生成时自动取 ${dep.sourceShotCode} 的视频尾帧作为首帧。批量并发时将提示改为串行生成或取消首帧参考。`
+                  : "生成时自动提取上一镜视频尾帧作为首帧（默认不自动连接）。批量并发时将提示改为串行生成或取消首帧参考。",
+              };
+            }
             const rh = typeof C().findAssetRefByToken === "function" ? C().findAssetRefByToken(key, effAssets, shot) : null;
             const ast = (rh && rh.asset) || C().findAssetByHandle(key, effAssets, shot);
             if (!ast) return null;
@@ -1937,7 +1955,7 @@
     tagGenPreviewBtn(compBtn, "inline", shot, work, "打开视频生成只读预览");
     compBtn.onclick = () => openVideoGenPreviewModal(shot, work, chapter, effAssets);
 
-    tb.append(el("span", "dr-mu", "提示词格式"), fmtSel, el("span", "dr-chip run", effFmt), covChip, unusedRefChip, alignBtn, polishBtn, compBtn);
+    tb.append(covChip, unusedRefChip, alignBtn, polishBtn, compBtn);
     wrap.appendChild(tb);
 
     // 未引用参考图实时提醒条（仅存在已绑定但未在提示词中引用的参考图时显示）
@@ -1953,7 +1971,7 @@
     ta.spellcheck = false;
     ta.placeholder = "输入结构化分镜提示词：支持 <标签>、【块】、[0s-3s] / 镜头1 · 2.50秒（60帧）、@素材引用 与铁律高亮…";
     ta.value = hasVideoTarget ? String(activeTarget.prompt || "") : String(shot.promptText || "");
-    const origPromptText = ta.value;
+    let origPromptText = ta.value;
     hl.innerHTML = buildHighlightedHtml(ta.value, effAssets, shot);
     const commitPrompt = (v) => {
       if (hasVideoTarget) {
@@ -2059,6 +2077,7 @@
       setTimeout(hideAcPop, 180);
       if (ta.value !== origPromptText) {
         const res = markShotPromptChangedInUi(shot, origPromptText, ta.value);
+        origPromptText = ta.value;
         if (res && res.changed) {
           saveProject(true);
           syncShotReviewCardDom(shot);
@@ -2299,26 +2318,50 @@
       }
     }
 
-    const compiled = C().compileShotPrompt(shotCopy, w, ch, shotCopy.promptFormat, { includeAlignedAudio: !!vn.useAlignedAudioRef });
+    const previewPrevDep = typeof C().detectShotPrevTailDependency === "function"
+      ? C().detectShotPrevTailDependency(shotCopy, ch)
+      : null;
+    const previewOverrideFirstFrame = (
+      previewPrevDep &&
+      previewPrevDep.enabled &&
+      !String((shotCopy.continuity && shotCopy.continuity.startFramePath) || "").trim() &&
+      previewPrevDep.existingLastFramePath
+    )
+      ? previewPrevDep.existingLastFramePath
+      : "";
+    const compiled = C().compileShotPrompt(
+      shotCopy,
+      w,
+      ch,
+      shotCopy.promptFormat,
+      Object.assign(
+        { includeAlignedAudio: !!vn.useAlignedAudioRef },
+        previewOverrideFirstFrame ? { overrideFirstFrame: previewOverrideFirstFrame } : null,
+      ),
+    );
     const req = (E() && typeof E().buildShotVideoRequest === "function")
       ? E().buildShotVideoRequest(shotCopy, w, ch, compiled)
       : { videoOpts: {}, firstFrame: compiled.firstFrame || "", lastFrame: compiled.lastFrame || "", refImgs: compiled.refImages || [], refVids: compiled.refVideos || [], refAuds: compiled.refAudios || [], vn };
     const vo = req.videoOpts || {};
 
     const engineType = vn.engineType || "cloud";
-    const provs = state.videoProviders || [];
+    const provs = freshVideoProviders();
     const cfgProvs = (typeof S !== "undefined" && S && S.config && Array.isArray(S.config.providers)) ? S.config.providers : [];
     const targetProvId = vn.providerId || (w.look && w.look.defaultVideoProviderId) || "";
     let resolvedProv = null;
     let rawCfgProv = null;
     if (engineType === "cloud") {
-      resolvedProv = provs.find((p) => p && p.id === targetProvId)
-        || provs.find((p) => p && p.healthy)
-        || provs[0]
-        || null;
-      rawCfgProv = resolvedProv
-        ? cfgProvs.find((x) => x && x.id === resolvedProv.id) || null
-        : cfgProvs.find((p) => p && p.id === targetProvId && (typeof providerSupportsVideo === "function" ? providerSupportsVideo(S.config, p) : String(p.type || "").toLowerCase().startsWith("video_"))) || null;
+      if (targetProvId) {
+        resolvedProv = provs.find((p) => p && p.id === targetProvId) || null;
+        rawCfgProv = resolvedProv
+          ? cfgProvs.find((x) => x && x.id === resolvedProv.id) || resolvedProv._virtualProv || null
+          : cfgProvs.find((p) => p && p.id === targetProvId) || null;
+      } else {
+        resolvedProv = provs.find((p) => p && p.healthy) || provs[0] || null;
+        rawCfgProv = resolvedProv
+          ? cfgProvs.find((x) => x && x.id === resolvedProv.id) || resolvedProv._virtualProv || null
+          : null;
+      }
     }
     const pType = String((resolvedProv && resolvedProv.type) || (rawCfgProv && rawCfgProv.type) || "").toLowerCase();
     const pChannel = String((rawCfgProv && (rawCfgProv.videoChannel || rawCfgProv.channel || rawCfgProv.jimengChannel)) || (resolvedProv && resolvedProv.channel) || "").toLowerCase();
@@ -2401,6 +2444,12 @@
     const wrap = el("div", "dr-vgp-wrap");
     const activePreviewJobs = findActiveVideoGenJobs(shot.id, w.id);
     const previewNextTake = describeNextTakeForShot(shot, activePreviewJobs);
+    const isRelayZeroBlocked = !!(engineType === "cloud" && resolvedProv && resolvedProv.isRelay && resolvedProv.zeroBalance);
+    if (isRelayZeroBlocked) {
+      const zeroWarn = el("div", "dr-vgp-warn is-running");
+      zeroWarn.textContent = "⚠ MTNode 当前余额为 0，请充值后再生成视频。";
+      wrap.appendChild(zeroWarn);
+    }
     if (activePreviewJobs.length > 0) {
       const runningElapsed = formatGenElapsed(Date.now() - (Number(activePreviewJobs[0].startedAt) || Date.now()));
       const runWarn = el("div", "dr-vgp-warn is-running");
@@ -2430,7 +2479,7 @@
     if (engineType === "cloud") {
       const provText = resolvedProv
         ? `${resolvedProv.name}${resolvedProv.healthy ? "（就绪）" : `（${resolvedProv.stateText || "未就绪"}）`}`
-        : (rawCfgProv ? `${rawCfgProv.name || rawCfgProv.id}` : "未找到可用视频服务商");
+        : (targetProvId ? `指定服务商不可用（${targetProvId}）` : (rawCfgProv ? `${rawCfgProv.name || rawCfgProv.id}` : "未找到可用视频服务商"));
       addParam("服务商 / 通道", provText + (pChannel ? ` · ${pChannel}` : ""), !resolvedProv ? "is-warn" : "");
       const modelVal = vn.model || (resolvedProv && Array.isArray(resolvedProv.models) && resolvedProv.models[0]) || (rawCfgProv && rawCfgProv.defaultModel) || "（默认模型）";
       addParam("视频模型", modelVal, "dr-mono");
@@ -2456,7 +2505,27 @@
         ? `已启用（${alignedTrackNames} · ${alignedRes.shotStartSec.toFixed(1)}–${alignedRes.shotEndSec.toFixed(1)}s · ${alignedRes.items.length} 段${engineType !== "cloud" && (vn.h3Mode || "fl2va") !== "r2v" ? " · 需切 R2V" : ""}）`
         : "已启用（当前时段无对轨音频）";
     addParam("对轨音频参考", alignedParamTxt, vn.useAlignedAudioRef && !alignedRes.items.length ? "is-warn" : "");
-    addParam("Seed", Number(vn.seed) >= 0 ? String(vn.seed) : "-1（随机）", "dr-mono");
+    if (!isHappyWan) {
+      addParam("Seed", Number(vn.seed) >= 0 ? String(vn.seed) : "-1（随机）", "dr-mono");
+    }
+
+    if (engineType === "cloud" && rawCfgProv && String(rawCfgProv.source || "") === "mtnode-relay" && typeof window.costRelayVideoQuote === "function") {
+      const prevModelId = vn.model || (resolvedProv && Array.isArray(resolvedProv.models) && resolvedProv.models[0]) || "";
+      const rq = window.costRelayVideoQuote(rawCfgProv, prevModelId, vo.resolution || vn.resolution || "720P", durVal);
+      if (rq) {
+        addParam("中转费率（区分分辨率）", rq.tierLine, "dr-mono");
+        addParam(
+          "本次预计费用",
+          rq.estimateLine + (submitVids.length > 0 ? "（含参考视频秒数另计）" : ""),
+          rq.insufficient ? "is-warn dr-mono" : "dr-mono",
+        );
+        addParam(
+          "账户剩余余额",
+          `${rq.balCoins} 鲸圆币（等价 ¥${rq.totalYuan.toFixed(2)}）${rq.insufficient ? " · 余额不足" : ""}`,
+          rq.insufficient ? "is-warn dr-mono" : "dr-mono",
+        );
+      }
+    }
 
     if (engineType === "cloud") {
       if (isKlingMcp) {
@@ -2470,7 +2539,6 @@
         addParam("输出封装", String(vn.outputFormat || "mp4"), "dr-mono");
         addParam("返回尾帧图", vn.returnLastFrame !== false ? "已开启" : "未开启");
         addParam("添加 AI 水印", vn.watermark ? "已开启" : "未开启");
-        addParam("提示词增强", vn.enhancePrompt ? "已开启" : "未开启");
       } else if (isMagi2) {
         addParam("提示词增强", vn.enhancePrompt ? "已开启" : "未开启");
       } else if (isJimengMcp) {
@@ -2487,8 +2555,8 @@
         addParam("返回尾帧图", vn.returnLastFrame !== false ? "已开启" : "未开启");
         addParam("添加 AI 水印", vn.watermark ? "已开启" : "未开启");
         addParam("提示词增强", vn.enhancePrompt ? "已开启" : "未开启");
-      } else if (vn.extraParams && String(vn.extraParams).trim()) {
-        addParam("附加参数 JSON", String(vn.extraParams).trim(), "dr-mono");
+      } else if (C().formatExtraParamsJson(vn.extraParams)) {
+        addParam("附加参数 JSON", C().formatExtraParamsJson(vn.extraParams), "dr-mono");
       }
     }
     secCfg.appendChild(grid);
@@ -2546,6 +2614,18 @@
         refGrid.appendChild(card);
       });
       secRefs.appendChild(refGrid);
+    }
+    if (compiled && compiled.prevTailDependency && compiled.prevTailDependency.enabled && !req.firstFrame) {
+      const pDep = compiled.prevTailDependency;
+      secRefs.appendChild(el(
+        "div",
+        "dr-chip " + (pDep.needsSourceVideo ? "er" : "wa"),
+        pDep.sourceShotCode
+          ? (pDep.needsSourceVideo
+            ? `⚠ 引用上一镜尾帧，但 ${pDep.sourceShotCode} 尚无视频`
+            : `⏳ 生成时自动提取 ${pDep.sourceShotCode} 视频尾帧作为首帧`)
+          : "⚠ 引用上一镜尾帧，但当前无前序片段",
+      ));
     }
     if (vn.useAlignedAudioRef) {
       const aCard = el("div", "dr-vgp-audio-card");
@@ -2763,9 +2843,15 @@
     }
     videoGenButtons.push(
       {
-        label: activePreviewJobs.length > 0 ? `再次生成新 Take（预计 ${previewNextTake.nextLabel}）` : "确认并生成视频",
+        label: isRelayZeroBlocked
+          ? "中转余额为 0（请充值）"
+          : activePreviewJobs.length > 0
+            ? `再次生成新 Take（预计 ${previewNextTake.nextLabel}）`
+            : "确认并生成视频",
         primary: true,
+        disabled: isRelayZeroBlocked,
         onClick: () => {
+          if (isRelayZeroBlocked) return;
           closeModal();
           requestShotVideoGenWithDupCheck(shot, w, ch);
         },
@@ -2969,7 +3055,86 @@
   function ensureVideoGenListener() {
     if (_videoGenListenerWired) return;
     _videoGenListenerWired = true;
+    const syncAssetBreathingDom = () => {
+      const refJobs = window.__drImageRefineJobs;
+      const voiceJobs = window.__drVoiceGenJobs;
+      const refIds = new Set();
+      const voiceJobByAsset = new Map();
+      let anyVoice = false;
+      const curWorkId = (state.project && state.project.id) || "";
+      if (refJobs && typeof refJobs.values === "function") {
+        for (const j of refJobs.values()) {
+          if (j && j.assetId && (!curWorkId || !j.workId || j.workId === curWorkId)) refIds.add(String(j.assetId));
+        }
+      }
+      if (voiceJobs && typeof voiceJobs.values === "function") {
+        for (const j of voiceJobs.values()) {
+          if (!j || (curWorkId && j.workId && j.workId !== curWorkId)) continue;
+          anyVoice = true;
+          if (j.assetId) voiceJobByAsset.set(String(j.assetId), j);
+        }
+      }
+      document.querySelectorAll("[data-dr-refine-asset-id], [data-dr-voice-asset-id]").forEach((node) => {
+        const rid = node.dataset.drRefineAssetId || "";
+        const vid = node.dataset.drVoiceAssetId || "";
+        const isRef = !!(rid && refIds.has(rid));
+        const isVoice = !!(vid && voiceJobByAsset.has(vid));
+        node.classList.toggle("is-generating", isRef || isVoice);
+        node.classList.toggle("is-voice-generating", isVoice);
+      });
+      document.querySelectorAll("[data-dr-voice-bar-asset-id]").forEach((bar) => {
+        const vid = bar.dataset.drVoiceBarAssetId || "";
+        const job = vid ? voiceJobByAsset.get(vid) : null;
+        if (!job) return;
+        bar.innerHTML = "";
+        const chip = document.createElement("div");
+        chip.className = "dr-entity-voice-chip is-running";
+        chip.textContent = `◉ ${job.engineLabel || "Breeze TTS 2"} · ${job.stageMsg || "配音中…"}`;
+        bar.appendChild(chip);
+      });
+      document.querySelectorAll("[data-dr-voice-banner-slot]").forEach((slot) => {
+        const vid = slot.dataset.drVoiceBannerSlot || "";
+        const job = vid ? voiceJobByAsset.get(vid) : null;
+        slot.innerHTML = "";
+        if (!job) return;
+        const wrap = document.createElement("div");
+        wrap.className = "dr-voice-running-banner";
+        const main = document.createElement("div");
+        main.className = "dr-voice-running-banner-main";
+        const dot = document.createElement("span");
+        dot.className = "dr-voice-running-dot";
+        const txt = document.createElement("span");
+        txt.className = "dr-voice-running-text";
+        txt.textContent = `正在运行 ${job.engineLabel || "Breeze TTS 2"} · ${job.stageMsg || "配音生成中…"}`;
+        main.appendChild(dot);
+        main.appendChild(txt);
+        const hint = document.createElement("span");
+        hint.className = "dr-mu";
+        hint.textContent = "可在左下角中断";
+        wrap.appendChild(main);
+        wrap.appendChild(hint);
+        slot.appendChild(wrap);
+      });
+      const bBtn = document.getElementById("btnCharBatchBreeze");
+      if (bBtn) {
+        bBtn.classList.toggle("is-generating", anyVoice);
+        bBtn.textContent = anyVoice ? "🎙 批量配音中…" : "🎙 一键 Breeze 2 配音";
+      }
+    };
     window.addEventListener("mtnode:director-video-gen", syncVideoGenButtonsDom);
+    window.addEventListener("mtnode:director-image-refine", (ev) => {
+      syncAssetBreathingDom();
+      if (ev && ev.detail && ev.detail.phase === "end" && ev.detail.ok && state.project && ev.detail.workId === state.project.id) {
+        void reloadCurrentWork();
+      }
+    });
+    window.addEventListener("mtnode:director-voice-gen", (ev) => {
+      syncAssetBreathingDom();
+      const ph = ev && ev.detail && ev.detail.phase;
+      if ((ph === "item_done" || ph === "end") && state.project && ev.detail.workId === state.project.id) {
+        void reloadCurrentWork();
+      }
+    });
   }
 
   function tagGenPreviewBtn(btn, mode, shot, work, idleTitle, unusedCnt) {
@@ -2989,22 +3154,105 @@
   }
 
   /* ── 断点续联：解析服务商、任务列表与接回弹窗（与画布视频节点同源）──────── */
-  function resolveShotVideoProvider(shot, work) {
+  function resolveShotVideoProvider(shot, work, opts) {
     const vn = (shot && shot.videoNode) || {};
     if (vn.engineType && vn.engineType !== "cloud") return null;
-    const cfgProvs = (typeof S !== "undefined" && S && S.config && Array.isArray(S.config.providers)) ? S.config.providers : [];
-    const targetProvId = String(vn.providerId || (work && work.look && work.look.defaultVideoProviderId) || "").trim();
+    const cfgObj = (typeof S !== "undefined" && S && S.config) ? S.config : {};
+    const cfgProvs = Array.isArray(cfgObj.providers) ? cfgObj.providers : [];
+    const preferLast = !!(opts && opts.preferLastTaskProvider && vn.lastVideoProviderId);
+    const targetProvId = String(
+      (preferLast ? vn.lastVideoProviderId : "") ||
+      vn.providerId ||
+      (work && work.look && work.look.defaultVideoProviderId) ||
+      "",
+    ).trim();
     if (targetProvId) {
       const hit = cfgProvs.find((p) => p && p.id === targetProvId);
       if (hit) return hit;
+      if (targetProvId === "mtnode-relay" && typeof relayVideoPickerState === "function") {
+        const rv = relayVideoPickerState(cfgObj);
+        if (rv && rv.prov) return rv.prov;
+      }
+      // 明确指定了服务商但当前不可用：绝不静默回退到其他视频服务商（避免误走直连或错查任务）
+      return null;
     }
-    return cfgProvs.find((p) => p && (typeof providerSupportsVideo === "function" ? providerSupportsVideo(S.config, p) : String(p.type || "").toLowerCase().startsWith("video_"))) || null;
+    return cfgProvs.find((p) => p && (typeof providerSupportsVideo === "function" ? providerSupportsVideo(cfgObj, p) : String(p.type || "").toLowerCase().startsWith("video_"))) || null;
+  }
+
+  async function importShotVideosFromPaths(shot, work, chapter, rawPaths) {
+    if (!shot) return { ok: false, error: "未选中片段" };
+    const w = work || state.project;
+    const ch = chapter || curChapter();
+    if (!w || !ch) return { ok: false, error: "请先打开作品章节" };
+    const list = (Array.isArray(rawPaths) ? rawPaths : [rawPaths])
+      .map((x) => String(x || "").trim())
+      .filter(Boolean);
+    if (!list.length) return { ok: false, error: "未获取到视频文件路径" };
+    const validPaths = list.filter((fp) => /\.(mp4|mov|webm|mkv|avi|m4v)$/i.test(fp));
+    const skipped = list.length - validPaths.length;
+    if (!validPaths.length) {
+      notify("请导入 mp4 / mov / webm / mkv / avi / m4v 格式的视频文件", "warn");
+      return { ok: false, error: "不支持的文件格式" };
+    }
+    if (skipped > 0) {
+      notify(`已忽略 ${skipped} 个非视频文件，正在导入 ${validPaths.length} 段视频…`, "warn");
+    }
+    const r = await api().directorAgentOp({
+      action: "shot_add_take",
+      params: {
+        workId: w.id,
+        chapterId: ch.id,
+        shotId: shot.id,
+        data: {
+          kind: "video",
+          paths: validPaths,
+          imported: true,
+          source: "imported",
+          stage: "raw",
+          select: true,
+          addToTimeline: true,
+        },
+      },
+    });
+    if (!r || !r.ok) {
+      notify(`导入视频失败：${(r && r.error) || "未知错误"}`, "err");
+      return r || { ok: false, error: "导入视频失败" };
+    }
+    const cnt = Number(r.importedCount) || (Array.isArray(r.takes) ? r.takes.length : 1);
+    const tlMsg = r.timelineAction === "inserted" ? "，已自动入轨剪辑台" : r.timelineAction === "updated" ? "，已自动更新剪辑台片段" : "";
+    notify(`已为 ${shot.code} 导入 ${cnt} 段视频（已独立拷贝至作品目录）${tlMsg}`, "ok");
+    await reloadCurrentWork();
+    return r;
+  }
+
+  async function importShotVideosFromDisk(shot, work, chapter) {
+    if (!shot) return null;
+    if (!api() || typeof api().directorPickFile !== "function") {
+      notify("文件选择接口未就绪", "err");
+      return null;
+    }
+    const pick = await api().directorPickFile({
+      title: `为片段 ${shot.code} 导入视频`,
+      multi: true,
+      filters: [{ name: "视频文件", extensions: ["mp4", "mov", "webm", "mkv", "avi", "m4v"] }],
+    });
+    if (!pick || !pick.ok || pick.canceled) return null;
+    const picked = Array.isArray(pick.paths) && pick.paths.length ? pick.paths : (pick.path ? [pick.path] : []);
+    if (!picked.length) return null;
+    return await importShotVideosFromPaths(shot, work, chapter, picked);
   }
 
   function shotVideoResumeSupported(shot, work) {
     const prov = resolveShotVideoProvider(shot, work);
     if (!prov) return false;
+    const model = (shot && shot.videoNode && shot.videoNode.model) || "";
+    if (E() && typeof E().isResumeSupportedProvider === "function") {
+      return E().isResumeSupportedProvider(prov, model);
+    }
     if (String(prov.source || "") === "mtnode-relay") {
+      if (typeof isHappywanLikeProvider === "function" && isHappywanLikeProvider(typeof S !== "undefined" && S ? S.config : null, prov, model)) {
+        return true;
+      }
       return typeof providerSupportsVideo === "function"
         ? providerSupportsVideo(typeof S !== "undefined" && S ? S.config : null, prov)
         : false;
@@ -3063,6 +3311,15 @@
     };
 
     const lastId = String((shot.videoNode && shot.videoNode.lastVideoTaskId) || "").trim();
+    const lastProvId = String((shot.videoNode && shot.videoNode.lastVideoProviderId) || "").trim();
+    if (lastId && lastProvId && lastProvId !== prov.id) {
+      const cfgProvs = (typeof S !== "undefined" && S && S.config && Array.isArray(S.config.providers)) ? S.config.providers : [];
+      const origProv = cfgProvs.find((x) => x && x.id === lastProvId);
+      const warn = el("div", "dr-mu");
+      warn.style.cssText = "color:var(--dr-wa,#f59e0b);font-size:12px;";
+      warn.textContent = `⚠ 上次任务由「${(origProv && origProv.name) || lastProvId}」提交，与当前所选服务商「${prov.name || prov.id}」不同。如需接回上次任务，请切回原服务商。`;
+      wrap.appendChild(warn);
+    }
     if (lastId) {
       const lastCard = el("div", "dr-resume-last");
       const lab = el("div", "dr-col-xs");
@@ -3493,8 +3750,173 @@
     };
 
     const listEl = el("div", "dr-bvg-list");
+    const warnBar = el("div", "dr-bvg-warn-bar");
+    warnBar.style.display = "none";
+
+    let confirmBtnRef = null;
+    const syncConfirmBtnLabel = () => {
+      if (!confirmBtnRef) return;
+      confirmBtnRef.textContent = Number(concSel.value) === 1 ? "批量确认并串行生成" : "批量确认并并发生成";
+    };
+
+    const getBatchPrevTailConflict = () => (
+      typeof C().analyzeBatchPrevTailConflicts === "function"
+        ? C().analyzeBatchPrevTailConflicts(shots, selectedIds, ch)
+        : { hasDependency: false, hasConcurrencyConflict: false, dependentShots: [], conflictShots: [], missingSourceShots: [] }
+    );
+
+    const clearPrevTailForShots = async (targetShotIds) => {
+      const idSet = new Set(targetShotIds || []);
+      let cnt = 0;
+      for (const s of shots) {
+        if (!s || !idSet.has(s.id)) continue;
+        const r = C().clearShotPrevTailDependency(s);
+        if (r && r.changed) cnt++;
+      }
+      if (cnt > 0) {
+        saveProject();
+        await saveProjectNow();
+        notify(`已取消 ${cnt} 个片段的上一镜尾帧首帧参考`, "ok");
+      }
+      return cnt;
+    };
+
+    const refreshWarnBar = () => {
+      const cf = getBatchPrevTailConflict();
+      const isSerial = Number(concSel.value) === 1;
+      const showWarn = (cf.hasConcurrencyConflict && !isSerial) || cf.missingSourceShots.length > 0;
+      warnBar.innerHTML = "";
+      if (!showWarn) {
+        warnBar.style.display = "none";
+        return;
+      }
+      warnBar.style.display = "flex";
+      const txtWrap = el("div", "dr-bvg-warn-txt");
+      const parts = [];
+      if (cf.hasConcurrencyConflict && !isSerial) {
+        const names = cf.conflictShots.filter((x) => x.sourceInBatch).map((x) => `${x.shotCode}←${x.sourceShotCode || "?"}`);
+        if (names.length) parts.push(`并发冲突：${names.join("、")} 依赖本批前序视频尾帧，并发将无法提取首帧，请改为串行生成`);
+      }
+      if (cf.missingSourceShots.length) {
+        const miss = cf.missingSourceShots.map((x) => `${x.shotCode}(缺 ${x.sourceShotCode || "前序"})`);
+        parts.push(`缺失前序视频：${miss.join("、")}（即使串行也无法提取尾帧）`);
+      }
+      txtWrap.textContent = `⚠ ${parts.join("；")}`;
+      const actWrap = el("div", "dr-row-nw");
+      if (!isSerial && cf.conflictShots.some((x) => x.sourceInBatch)) {
+        const toSerialB = el("button", "dr-btn xs warn", "切换为串行生成");
+        toSerialB.type = "button";
+        toSerialB.onclick = () => {
+          concSel.value = "1";
+          syncConfirmBtnLabel();
+          refreshWarnBar();
+        };
+        actWrap.appendChild(toSerialB);
+      }
+      const clrB = el("button", "dr-btn xs", "一键取消首帧参考");
+      clrB.type = "button";
+      clrB.onclick = async () => {
+        if (running) return;
+        await clearPrevTailForShots(cf.dependentShots.map((x) => x.shotId));
+        drawList();
+      };
+      actWrap.appendChild(clrB);
+      warnBar.append(txtWrap, actWrap);
+    };
+
+    const showPrevTailConflictConfirm = (cf, isSerial) => new Promise((resolve) => {
+      const mask = el("div", "dr-mask");
+      mask.style.zIndex = "10020";
+      const box = el("div", "dr-modal");
+      box.style.width = "min(560px, 92vw)";
+      const hd = el("div", "dr-modal-hd");
+      hd.appendChild(el("span", "dr-modal-title", "检测到首帧衔接依赖（需串行生成）"));
+      const xB = el("button", "dr-btn xs", "✕");
+      xB.type = "button";
+      hd.appendChild(xB);
+
+      const bd = el("div", "dr-modal-bd dr-col");
+      bd.style.gap = "10px";
+      const reason = el("div", "", "以下片段通过 MCP 或提示词要求使用上一镜视频尾帧作为首帧。并发生成时前序视频尚未产出，将无法提取首帧：");
+      bd.appendChild(reason);
+      const ul = el("div", "dr-col");
+      ul.style.gap = "4px";
+      (cf.conflictShots.length ? cf.conflictShots : cf.dependentShots).forEach((item) => {
+        const tags = [];
+        if (item.byContinuity) tags.push("MCP衔接");
+        if (item.byPrompt) tags.push(item.matchedTokens.join("/"));
+        const stateTxt = !item.sourceShotId
+          ? "无前序片段"
+          : item.sourceInBatch
+            ? `依赖本批 ${item.sourceShotCode}`
+            : item.needsSourceVideo
+              ? `${item.sourceShotCode} 尚无视频`
+              : `依赖 ${item.sourceShotCode}`;
+        ul.appendChild(el("div", "dr-chip wa dr-mono", `${item.shotCode} · ${stateTxt}（${tags.join(" + ")}）`));
+      });
+      bd.appendChild(ul);
+      if (cf.missingSourceShots.length) {
+        bd.appendChild(el("div", "dr-mu", "注意：部分依赖的前序片段不在本批且尚无视频，建议先生成前序片段，或一键取消首帧参考。"));
+      }
+
+      const ft = el("div", "dr-modal-ft");
+      const cleanup = (ans) => {
+        document.removeEventListener("keydown", onKey, true);
+        if (mask.parentNode) mask.parentNode.removeChild(mask);
+        resolve(ans);
+      };
+      const onKey = (ev) => {
+        if (ev.key === "Escape") {
+          ev.stopPropagation();
+          cleanup("cancel");
+        }
+      };
+      document.addEventListener("keydown", onKey, true);
+      xB.onclick = () => cleanup("cancel");
+
+      const bCancel = el("button", "dr-btn", "返回调整");
+      bCancel.type = "button";
+      bCancel.onclick = () => cleanup("cancel");
+      const bClear = el("button", "dr-btn warn", "一键取消首帧参考并继续并发");
+      bClear.type = "button";
+      bClear.onclick = () => cleanup("clear_and_parallel");
+      const bSerial = el("button", "dr-btn pri", isSerial ? "仍按串行继续" : "改为串行生成（推荐）");
+      bSerial.type = "button";
+      bSerial.onclick = () => cleanup("serial");
+
+      ft.append(bCancel, bClear, bSerial);
+      box.append(hd, bd, ft);
+      mask.appendChild(box);
+      document.body.appendChild(mask);
+    });
+
     const refreshCount = () => {
-      countChip.textContent = `已选 ${selectedIds.size} / ${shots.length} 片段`;
+      let sumCoins = 0;
+      let sumYuan = 0;
+      let hasRelay = false;
+      const cfgProvs = (typeof S !== "undefined" && S && S.config && Array.isArray(S.config.providers)) ? S.config.providers : [];
+      const provs = freshVideoProviders();
+      if (typeof window.costRelayVideoQuote === "function") {
+        shots.forEach((s) => {
+          if (!s || !selectedIds.has(s.id)) return;
+          const vn = s.videoNode || {};
+          if ((vn.engineType || "cloud") !== "cloud") return;
+          const pid = vn.providerId || (w.look && w.look.defaultVideoProviderId);
+          const pvEntry = provs.find((p) => p && p.id === pid);
+          const pObj = cfgProvs.find((p) => p && p.id === pid) || (pvEntry && pvEntry._virtualProv) || null;
+          if (!pObj || String(pObj.source || "") !== "mtnode-relay") return;
+          const q = window.costRelayVideoQuote(pObj, vn.model, vn.resolution || "720P", vn.duration == null ? (s.durationSec || 5) : vn.duration);
+          if (q) {
+            hasRelay = true;
+            sumCoins += q.estCoins;
+            sumYuan += q.estYuan;
+          }
+        });
+      }
+      countChip.textContent = hasRelay
+        ? `已选 ${selectedIds.size} / ${shots.length} 片段 · 预计 ${sumCoins} 鲸圆币 (¥${sumYuan.toFixed(2)})`
+        : `已选 ${selectedIds.size} / ${shots.length} 片段`;
+      refreshWarnBar();
     };
 
     const drawList = () => {
@@ -3505,7 +3927,7 @@
         listEl.appendChild(el("div", "dr-mu", "当前章节暂无片段。"));
         return;
       }
-      const provs = state.videoProviders || [];
+      const provs = freshVideoProviders();
       shots.forEach((s) => {
         if (!s) return;
         const vn = s.videoNode || {};
@@ -3539,19 +3961,32 @@
         hdLt.style.flexWrap = "wrap";
         hdLt.appendChild(el("strong", "dr-mono", `${s.code}${s.title ? " · " + s.title : ""}`));
         const engType = vn.engineType || "cloud";
+        const wantedPid = vn.providerId || (w.look && w.look.defaultVideoProviderId) || "";
         const provObj = engType === "cloud"
-          ? (provs.find((p) => p && p.id === (vn.providerId || (w.look && w.look.defaultVideoProviderId))) || provs[0] || null)
+          ? (wantedPid ? (provs.find((p) => p && p.id === wantedPid) || null) : (provs[0] || null))
           : null;
         const modelLabel = engType === "local_h3"
           ? `本地 H3 (${vn.h3Mode || "fl2va"})`
           : engType === "cloud_compute"
             ? "云算力 H3"
-            : `${(provObj && provObj.name) || "云端"} · ${vn.model || "默认"}`;
+            : `${(provObj && provObj.name) || (wantedPid ? `不可用(${wantedPid})` : "云端")} · ${vn.model || "默认"}`;
         hdLt.append(
           el("span", "dr-chip", modelLabel),
           el("span", "dr-chip dr-mono", `${String(vn.resolution || "720P").toUpperCase()} · ${vn.ratio || (w.look && w.look.aspectRatio) || "16:9"} · ${vn.duration == null ? (s.durationSec || 5) : vn.duration}s`),
           el("span", "dr-chip", `图 ${(compiled.refImages || []).length}`),
         );
+        if (engType === "cloud" && typeof window.costRelayVideoQuote === "function") {
+          const cfgProvs = (typeof S !== "undefined" && S && S.config && Array.isArray(S.config.providers)) ? S.config.providers : [];
+          const pid = vn.providerId || (w.look && w.look.defaultVideoProviderId);
+          const pvEntry = provs.find((p) => p && p.id === pid);
+          const pObj = cfgProvs.find((p) => p && p.id === pid) || (pvEntry && pvEntry._virtualProv) || null;
+          const q = pObj ? window.costRelayVideoQuote(pObj, vn.model, vn.resolution || "720P", vn.duration == null ? (s.durationSec || 5) : vn.duration) : null;
+          if (q) {
+            const cChip = el("span", "dr-chip dr-mono" + (q.insufficient ? " wa" : " ok"), `${q.estCoins}币 / ¥${q.estYuan.toFixed(2)}`);
+            cChip.title = `${q.tierLine}\n${q.estimateLine}`;
+            hdLt.appendChild(cChip);
+          }
+        }
         const revMeta = C().shotReviewMetaOf(s);
         if (hasVideoTake(s)) hdLt.appendChild(el("span", "dr-chip ok", "已有 Take"));
         if (revMeta.reviewed) {
@@ -3561,6 +3996,10 @@
           hdLt.appendChild(el("span", "dr-chip wa", "⏳ 已有任务生成中"));
         }
         if (vn.useAlignedAudioRef) hdLt.appendChild(el("span", "dr-chip ok", "🎵 对轨音频"));
+        const ptDep = typeof C().detectShotPrevTailDependency === "function" ? C().detectShotPrevTailDependency(s, ch) : null;
+        if (ptDep && ptDep.enabled) {
+          hdLt.appendChild(el("span", "dr-chip " + (ptDep.needsSourceVideo ? "er" : "wa"), `🔗 接上镜尾帧（← ${ptDep.sourceShotCode || "无前序"}）`));
+        }
         const unusedCnt = Array.isArray(compiled.unusedRefImages) ? compiled.unusedRefImages.length : 0;
         if (unusedCnt > 0) hdLt.appendChild(el("span", "dr-chip wa", `⚠ ${unusedCnt} 未引用`));
 
@@ -3654,12 +4093,16 @@
     const rtInfo = el("div", "dr-row");
     rtInfo.append(concSel, statusTxt, abortBtn);
     topBar.append(selBtns, rtInfo);
-    wrap.append(topBar, listEl);
+    wrap.append(topBar, warnBar, listEl);
+    concSel.onchange = () => {
+      syncConfirmBtnLabel();
+      refreshWarnBar();
+    };
     drawList();
 
     openModal(`批量生成预览 · ${ch.title}（${shots.length} 片段）`, wrap, [
       {
-        label: "批量确认并并发生成",
+        label: Number(concSel.value) === 1 ? "批量确认并串行生成" : "批量确认并并发生成",
         primary: true,
         onClick: async () => {
           if (running) return;
@@ -3668,6 +4111,20 @@
           if (!window.MTDirectorMcp || typeof window.MTDirectorMcp.execute !== "function") {
             notify("导演台执行桥未就绪", "err");
             return;
+          }
+          const cf = getBatchPrevTailConflict();
+          const isSerialNow = Number(concSel.value) === 1;
+          if ((cf.hasConcurrencyConflict && !isSerialNow) || cf.missingSourceShots.length > 0) {
+            const choice = await showPrevTailConflictConfirm(cf, isSerialNow);
+            if (choice === "cancel") return;
+            if (choice === "serial") {
+              concSel.value = "1";
+              syncConfirmBtnLabel();
+              refreshWarnBar();
+            } else if (choice === "clear_and_parallel") {
+              await clearPrevTailForShots(cf.dependentShots.map((x) => x.shotId));
+              drawList();
+            }
           }
           running = true;
           aborted = false;
@@ -3716,7 +4173,8 @@
                 const tkTag = r.take && r.take.suffix ? ` · ${r.take.suffix}` : "";
                 const tlTag = r.timelineAction === "inserted" ? " · 已入轨" : r.timelineAction === "updated" ? " · 已更新轨道" : "";
                 rowStates.set(s.id, { status: "done", msg: `✓ 完成${tkTag}${tlTag}` });
-                void reloadCurrentWork();
+                if (maxWorkers === 1) await reloadCurrentWork();
+                else void reloadCurrentWork();
               } else {
                 failCnt += 1;
                 rowStates.set(s.id, { status: "error", msg: (r && r.error) || "生成失败" });
@@ -3751,9 +4209,14 @@
       },
       { label: "关闭", onClick: () => { closeModal(); } },
     ], { wide: true, width: "920px" });
+    if (state.modalEl) {
+      const btns = state.modalEl.querySelectorAll(".dr-modal-ft button");
+      if (btns.length) confirmBtnRef = btns[0];
+      syncConfirmBtnLabel();
+    }
   }
 
-  /* ── 批量参数更改弹窗（稀疏补丁：仅覆盖显式修改的字段）──────────────────── */
+  /* ── 批量参数更改弹窗（稀疏补丁：全部一致时直接显示该值，仅不一致时出现「保持原值不变」）──── */
   function openBatchVideoConfigModal(work, chapter) {
     const w = work || state.project;
     const ch = chapter || curChapter();
@@ -3762,7 +4225,9 @@
     const curSh = curShot();
     const hasVideoTake = (s) => Array.isArray(s && s.takes) && s.takes.some((t) => t && t.kind === "video" && t.path);
     const selectedIds = new Set(shots.map((s) => s && s.id).filter(Boolean));
-    const provs = state.videoProviders || [];
+    const provs = freshVideoProviders();
+    const KEEP_SENTINEL = "__KEEP__";
+    const dirtyFields = new Set();
 
     const wrap = el("div", "dr-col");
     wrap.style.minWidth = "min(720px, 84vw)";
@@ -3771,6 +4236,9 @@
     const scopeHd = el("div", "dr-row dr-between");
     const cntEl = el("span", "dr-chip ok dr-mono", "");
     const pillsWrap = el("div", "dr-bvc-shots");
+    const hintEl = el("div", "dr-mu", "");
+    let syncFormFromSelection = () => {};
+
     const drawPills = () => {
       cntEl.textContent = `作用于 ${selectedIds.size} / ${shots.length} 片段`;
       pillsWrap.innerHTML = "";
@@ -3786,10 +4254,12 @@
           else selectedIds.delete(s.id);
           pill.classList.toggle("is-on", cb.checked);
           cntEl.textContent = `作用于 ${selectedIds.size} / ${shots.length} 片段`;
+          syncFormFromSelection();
         };
         pill.append(cb, el("span", "dr-mono", s.code));
         pillsWrap.appendChild(pill);
       });
+      syncFormFromSelection();
     };
     const scopeBtns = el("div", "dr-row");
     const mkScopeB = (lbl, fn) => {
@@ -3806,122 +4276,358 @@
       mkScopeB("全不选", () => selectedIds.clear()),
     );
     scopeHd.append(scopeBtns, cntEl);
-    wrap.append(scopeHd, pillsWrap);
-    drawPills();
+    wrap.append(scopeHd, pillsWrap, hintEl);
 
-    wrap.appendChild(el("div", "dr-mu", "提示：所有项默认「保持原值不变」，只有显式选择的字段才会批量覆盖到已勾选片段。"));
+    const baseForm = el("div", "dr-bvc-grid");
+    const modelDivider = el("div", "dr-bvc-divider");
+    const modelDividerLbl = el("span", "", "模型专属参数");
+    modelDivider.appendChild(modelDividerLbl);
+    const modelForm = el("div", "dr-bvc-grid");
+    const fieldUpdaters = new Map();
+    const fieldPairs = new Map(); // key -> { lblEl, ctrlEl, isVisible }
 
-    const form = el("div", "dr-bvc-grid");
-    const mkKeepSelect = (label, opts) => {
-      form.appendChild(el("span", "dr-mu", label));
-      const sel = el("select", "dr-select sm");
-      const oKeep = el("option", "", "— 保持原值不变 —");
-      oKeep.value = "";
-      sel.appendChild(oKeep);
-      opts.forEach(([v, l]) => {
+    const syncSelect = (sel, baseOpts, st, emptyLabel) => {
+      const opts = Array.isArray(baseOpts) ? baseOpts.slice() : [];
+      sel.innerHTML = "";
+      if (!st || !st.uniform) {
+        const oKeep = el("option", "", "— 保持原值不变 —");
+        oKeep.value = KEEP_SENTINEL;
+        sel.appendChild(oKeep);
+        opts.forEach(([v, l, disabled]) => {
+          const o = el("option", "", l);
+          o.value = v;
+          if (disabled) { o.disabled = true; o.style.color = "var(--muted, #888)"; }
+          sel.appendChild(o);
+        });
+        sel.value = KEEP_SENTINEL;
+        return;
+      }
+      const valStr = st.selectValue !== undefined ? st.selectValue : String(st.value ?? "");
+      const hasVal = opts.some(([v]) => v === valStr);
+      if (!hasVal) {
+        if (valStr === "") {
+          const oEmpty = el("option", "", emptyLabel || "（未设置）");
+          oEmpty.value = "";
+          sel.appendChild(oEmpty);
+        } else {
+          opts.push([valStr, valStr, false]);
+        }
+      }
+      opts.forEach(([v, l, disabled]) => {
         const o = el("option", "", l);
         o.value = v;
+        if (disabled) { o.disabled = true; o.style.color = "var(--muted, #888)"; }
         sel.appendChild(o);
       });
-      form.appendChild(sel);
+      sel.value = valStr;
+    };
+
+    const syncNum = (inp, defaultPlaceholder, st) => {
+      if (st && st.uniform) {
+        inp.value = st.value !== null && st.value !== undefined ? String(st.value) : "";
+        inp.placeholder = defaultPlaceholder;
+      } else {
+        inp.value = "";
+        inp.placeholder = "存在不一致 · 保持原值不变（留空）";
+      }
+    };
+
+    const setFieldVisible = (key, show) => {
+      const pair = fieldPairs.get(key);
+      if (!pair) return;
+      pair.isVisible = !!show;
+      pair.lblEl.style.display = show ? "" : "none";
+      pair.ctrlEl.style.display = show ? "" : "none";
+    };
+    const isFieldVisible = (key) => {
+      const pair = fieldPairs.get(key);
+      return pair ? pair.isVisible !== false : true;
+    };
+
+    const mkKeepSelect = (host, fieldKey, label, opts, extraOpts) => {
+      const lblEl = el("span", "dr-mu", label);
+      host.appendChild(lblEl);
+      const sel = el("select", "dr-select sm");
+      sel.dataset.bvcField = fieldKey;
+      const emptyLabel = extraOpts && extraOpts.emptyLabel;
+      sel.addEventListener("change", () => {
+        if (sel.value === KEEP_SENTINEL) dirtyFields.delete(fieldKey);
+        else dirtyFields.add(fieldKey);
+      });
+      fieldUpdaters.set(fieldKey, (st) => syncSelect(sel, opts, st, emptyLabel));
+      fieldPairs.set(fieldKey, { lblEl, ctrlEl: sel, isVisible: true });
+      host.appendChild(sel);
       return sel;
     };
-    const mkKeepNum = (label, placeholder, min, max) => {
-      form.appendChild(el("span", "dr-mu", label));
+
+    const mkKeepNum = (host, fieldKey, label, defaultPlaceholder, min, max) => {
+      const lblEl = el("span", "dr-mu", label);
+      host.appendChild(lblEl);
       const inp = el("input", "dr-input sm dr-mono");
       inp.type = "number";
+      inp.dataset.bvcField = fieldKey;
       if (min != null) inp.min = String(min);
       if (max != null) inp.max = String(max);
-      inp.placeholder = placeholder || "留空表示不修改";
-      form.appendChild(inp);
+      inp.placeholder = defaultPlaceholder || "留空表示不修改";
+      inp.addEventListener("input", () => {
+        if (inp.value.trim() === "") dirtyFields.delete(fieldKey);
+        else dirtyFields.add(fieldKey);
+      });
+      fieldUpdaters.set(fieldKey, (st) => syncNum(inp, defaultPlaceholder, st));
+      fieldPairs.set(fieldKey, { lblEl, ctrlEl: inp, isVisible: true });
+      host.appendChild(inp);
       return inp;
     };
 
-    const engSel = mkKeepSelect("执行引擎", [
+    // ── 通用基础参数（上方） ──
+    const engSel = mkKeepSelect(baseForm, "engineType", "执行引擎", [
       ["cloud", "云端视频模型"],
       ["local_h3", "本地 MiniMax H3"],
       ["cloud_compute", "云算力 H3"],
     ]);
-    const provSel = mkKeepSelect(
-      "云端视频服务商",
-      provs.map((p) => [p.id, `${p.name}${p.healthy ? "" : "（未就绪）"}`]),
-    );
-    const modelSel = mkKeepSelect("视频模型", []);
-    const rebuildModelOpts = () => {
-      modelSel.innerHTML = "";
-      const oKeep = el("option", "", "— 保持原值不变 —");
-      oKeep.value = "";
-      modelSel.appendChild(oKeep);
-      const pv = provs.find((p) => p && p.id === provSel.value) || null;
-      const ms = pv && Array.isArray(pv.models) ? pv.models : [];
-      ms.forEach((m) => {
-        const o = el("option", "", m);
-        o.value = m;
-        modelSel.appendChild(o);
-      });
-    };
-    provSel.onchange = rebuildModelOpts;
-
-    const modeSel = mkKeepSelect("输入模式", [
-      ["auto", "auto（自动模式）"],
-      ["reference", "reference（多参考）"],
-      ["first_last", "first_last（首尾帧）"],
+    const provOpts = provs.map((p) => [
+      p.id,
+      p.isRelay && p.zeroBalance ? `${p.name}（余额为 0）` : `${p.name}${p.healthy ? "" : "（未就绪）"}`,
+      !!(p.isRelay && p.zeroBalance),
     ]);
-    const resSel = mkKeepSelect("分辨率", [["480P", "480P"], ["720P", "720P"], ["1080P", "1080P"]]);
-    const ratioSel = mkKeepSelect("画幅比例", [
+    const provSel = mkKeepSelect(baseForm, "providerId", "云端视频服务商", provOpts, { emptyLabel: "（默认/未指定）" });
+
+    const modelLblEl = el("span", "dr-mu", "视频模型");
+    baseForm.appendChild(modelLblEl);
+    const modelSel = el("select", "dr-select sm");
+    modelSel.dataset.bvcField = "model";
+    modelSel.addEventListener("change", () => {
+      if (modelSel.value === KEEP_SENTINEL) dirtyFields.delete("model");
+      else dirtyFields.add("model");
+    });
+    fieldPairs.set("model", { lblEl: modelLblEl, ctrlEl: modelSel, isVisible: true });
+    baseForm.appendChild(modelSel);
+
+    const rebuildModelOpts = (modelState) => {
+      const pv = provSel.value && provSel.value !== KEEP_SENTINEL
+        ? (provs.find((p) => p && p.id === provSel.value) || null)
+        : null;
+      const ms = pv && Array.isArray(pv.models) ? pv.models : [];
+      const isZero = !!(pv && pv.isRelay && pv.zeroBalance);
+      const mOpts = ms.map((m) => [m, m, isZero]);
+      if (modelState) {
+        syncSelect(modelSel, mOpts, modelState, "（默认/未指定）");
+      } else {
+        const curVal = modelSel.value;
+        syncSelect(modelSel, mOpts, { uniform: false, value: null }, "（默认/未指定）");
+        if (curVal && curVal !== KEEP_SENTINEL && mOpts.some(([v]) => v === curVal)) {
+          modelSel.value = curVal;
+        } else if (pv && ms.length && !isZero) {
+          modelSel.value = ms[0];
+          dirtyFields.add("model");
+        }
+      }
+    };
+    fieldUpdaters.set("model", (st) => rebuildModelOpts(st));
+
+    const resSel = mkKeepSelect(baseForm, "resolution", "分辨率", [["480P", "480P"], ["720P", "720P"], ["1080P", "1080P"]]);
+    const ratioSel = mkKeepSelect(baseForm, "ratio", "画幅比例", [
       ["adaptive", "adaptive（自适应）"], ["16:9", "16:9"], ["9:16", "9:16"],
       ["1:1", "1:1"], ["21:9", "21:9"], ["4:3", "4:3"], ["3:4", "3:4"],
     ]);
-    const durInp = mkKeepNum("统一时长（秒）", "留空不修改（-1 为模型自动）", -1, 45);
-    const audRefSel = mkKeepSelect("对轨音频参考", [["true", "开启"], ["false", "关闭"]]);
-    const h3ModeSel = mkKeepSelect("H3 模式", [["fl2va", "FL2VA 首末帧"], ["r2v", "R2V 多参考"]]);
-    const stepsInp = mkKeepNum("H3 步数 Steps", "留空不修改（1–60）", 1, 60);
-    const fpsInp = mkKeepNum("帧率 FPS", "留空不修改（8–60）", 8, 60);
-    const seedInp = mkKeepNum("Seed", "留空不修改（-1 随机）", -1, 4294967295);
-    const taskTypeSel = mkKeepSelect("参考任务类型", [
-      ["auto", "auto"], ["reference", "reference"], ["edit", "edit"], ["extend", "extend"],
-    ]);
-    const shotTypeSel = mkKeepSelect("镜头类型", [["single", "single（单镜头）"], ["multi", "multi（多镜头）"]]);
-    const fmtSel = mkKeepSelect("输出封装", [["mp4", "mp4"], ["mov", "mov"]]);
-    const lastFrameSel = mkKeepSelect("返回尾帧图", [["true", "开启"], ["false", "关闭"]]);
-    const wmSel = mkKeepSelect("添加 AI 水印", [["true", "开启"], ["false", "关闭"]]);
-    const enhSel = mkKeepSelect("提示词增强", [["true", "开启"], ["false", "关闭"]]);
-    const negModeSel = mkKeepSelect("反向提示词操作", [["replace", "覆盖替换"], ["append", "末尾追加"]]);
-    form.appendChild(el("span", "dr-mu", "反向提示词内容"));
+    const durInp = mkKeepNum(baseForm, "duration", "统一时长（秒）", "留空不修改（-1 为模型自动）", -1, 45);
+    const audRefSel = mkKeepSelect(baseForm, "useAlignedAudioRef", "对轨音频参考", [["true", "开启"], ["false", "关闭"]]);
+
+    baseForm.appendChild(el("span", "dr-mu", "反向提示词操作"));
+    const negModeSel = el("select", "dr-select sm");
+    [["keep", "— 保持原值不变 —"], ["replace", "覆盖替换"], ["append", "末尾追加"]].forEach(([v, l]) => {
+      const o = el("option", "", l);
+      o.value = v;
+      negModeSel.appendChild(o);
+    });
+    baseForm.appendChild(negModeSel);
+
+    baseForm.appendChild(el("span", "dr-mu", "反向提示词内容"));
     const negTa = ST() && ST().createAutoTextarea
       ? ST().createAutoTextarea("dr-textarea sm dr-auto-ta", { rows: 2, placeholder: "选择上方操作模式后生效…" })
       : el("textarea", "dr-textarea sm dr-auto-ta");
     negTa.rows = 2;
     negTa.placeholder = "选择上方操作模式后生效…";
-    form.appendChild(negTa);
-    wrap.appendChild(form);
+    baseForm.appendChild(negTa);
+
+    // ── 模型专属参数（分割线下方，按所选引擎/服务商/模型动态显隐） ──
+    const h3ModeSel = mkKeepSelect(modelForm, "h3Mode", "H3 模式", [["fl2va", "FL2VA 首末帧"], ["r2v", "R2V 多参考"]]);
+    const stepsInp = mkKeepNum(modelForm, "steps", "H3 步数 Steps", "留空不修改（1–60）", 1, 60);
+    const fpsInp = mkKeepNum(modelForm, "fps", "帧率 FPS", "留空不修改（8–60）", 8, 60);
+    const modeSel = mkKeepSelect(modelForm, "mediaMode", "输入模式", [
+      ["auto", "auto（自动模式）"],
+      ["reference", "reference（多参考）"],
+      ["first_last", "first_last（首尾帧）"],
+    ]);
+    const taskTypeSel = mkKeepSelect(modelForm, "taskType", "参考任务类型", [
+      ["auto", "auto"], ["reference", "reference"], ["edit", "edit"], ["extend", "extend"],
+    ]);
+    const shotTypeSel = mkKeepSelect(modelForm, "shotType", "镜头类型", [["single", "single（单镜头）"], ["multi", "multi（多镜头）"]], { emptyLabel: "（默认/未指定）" });
+    const fmtSel = mkKeepSelect(modelForm, "outputFormat", "输出封装", [["mp4", "mp4"], ["mov", "mov"]]);
+    const klingToolSel = mkKeepSelect(modelForm, "klingToolMode", "MCP 工具路由", [
+      ["auto", "auto（自动按素材选择）"],
+      ["text_to_video", "text_to_video（文生视频）"],
+      ["image_to_video", "image_to_video（图生·首尾帧）"],
+      ["omni_ref_video", "omni_ref_video（全能多模态参考）"],
+      ["motion_control", "motion_control（动作控制）"],
+    ]);
+    const klingHdrSel = mkKeepSelect(modelForm, "klingHdr", "动态范围 HDR", [
+      ["", "默认（SDR）"],
+      ["hdr", "hdr（高动态范围）"],
+    ], { emptyLabel: "默认（SDR）" });
+    const klingKeepSndSel = mkKeepSelect(modelForm, "klingKeepOriginalSound", "保留参考视频原声", [["true", "开启"], ["false", "关闭"]]);
+    const lastFrameSel = mkKeepSelect(modelForm, "returnLastFrame", "返回尾帧图", [["true", "开启"], ["false", "关闭"]]);
+    const wmSel = mkKeepSelect(modelForm, "watermark", "添加 AI 水印", [["true", "开启"], ["false", "关闭"]]);
+    const enhSel = mkKeepSelect(modelForm, "enhancePrompt", "提示词增强", [["true", "开启"], ["false", "关闭"]]);
+    const seedInp = mkKeepNum(modelForm, "seed", "Seed", "留空不修改（-1 随机）", -1, 4294967295);
+
+    wrap.append(baseForm, modelDivider, modelForm);
+
+    const resolveEffectiveTargetFlags = (targets) => {
+      const engVal = engSel.value;
+      const hasH3 = engVal === "local_h3" || engVal === "cloud_compute" ||
+        (engVal === KEEP_SENTINEL && targets.some((s) => ((s.videoNode && s.videoNode.engineType) || "cloud") !== "cloud"));
+      const hasCloud = engVal === "cloud" ||
+        (engVal === KEEP_SENTINEL && (!targets.length || targets.some((s) => ((s.videoNode && s.videoNode.engineType) || "cloud") === "cloud")));
+      const cfgProvs = (typeof S !== "undefined" && S && S.config && Array.isArray(S.config.providers)) ? S.config.providers : [];
+      const classifyCloud = (pid, mid) => {
+        const pv = provs.find((p) => p && p.id === pid) || null;
+        const rawP = cfgProvs.find((x) => x && x.id === pid) || (pv && pv._virtualProv) || null;
+        const pType = String((pv && pv.type) || (rawP && rawP.type) || "").toLowerCase();
+        if (pType === "video_kling_mcp") return "kling";
+        if (pType === "video_magi2") return "magi2";
+        if (
+          pType === "video_happywan" ||
+          pType === "video_bailian_mcp" ||
+          (typeof isHappywanLikeProvider === "function" && isHappywanLikeProvider(typeof S !== "undefined" && S ? S.config : null, rawP || pv, mid))
+        ) return "happywan";
+        return "generic";
+      };
+      const cloudKinds = new Set();
+      if (hasCloud) {
+        if (provSel.value && provSel.value !== KEEP_SENTINEL) {
+          const effM = modelSel.value && modelSel.value !== KEEP_SENTINEL ? modelSel.value : "";
+          cloudKinds.add(classifyCloud(provSel.value, effM));
+        } else {
+          const cShots = targets.filter((s) => ((s.videoNode && s.videoNode.engineType) || "cloud") === "cloud");
+          if (cShots.length) {
+            cShots.forEach((s) => {
+              const svn = s.videoNode || {};
+              cloudKinds.add(classifyCloud(svn.providerId || (w.look && w.look.defaultVideoProviderId) || "", svn.model || ""));
+            });
+          } else {
+            cloudKinds.add("generic");
+          }
+        }
+      }
+      return {
+        hasH3,
+        hasCloud,
+        isHappyWan: cloudKinds.has("happywan"),
+        isKling: cloudKinds.has("kling"),
+        isMagi2: cloudKinds.has("magi2"),
+        isGeneric: cloudKinds.has("generic"),
+        cloudKinds,
+      };
+    };
+
+    const syncModelSectionVisibility = () => {
+      const targets = shots.filter((s) => s && selectedIds.has(s.id));
+      const f = resolveEffectiveTargetFlags(targets);
+      setFieldVisible("providerId", f.hasCloud);
+      setFieldVisible("model", f.hasCloud);
+      // H3 专属参数仅在 MiniMax H3 选型时出现
+      setFieldVisible("h3Mode", f.hasH3);
+      setFieldVisible("steps", f.hasH3);
+      setFieldVisible("fps", f.hasH3);
+      // 云端专属参数
+      setFieldVisible("mediaMode", f.hasCloud);
+      setFieldVisible("taskType", f.isHappyWan);
+      setFieldVisible("outputFormat", f.isHappyWan);
+      setFieldVisible("shotType", f.isHappyWan || f.isKling);
+      setFieldVisible("klingToolMode", f.isKling);
+      setFieldVisible("klingHdr", f.isKling);
+      setFieldVisible("klingKeepOriginalSound", f.isKling);
+      setFieldVisible("returnLastFrame", f.isHappyWan || f.isGeneric);
+      setFieldVisible("watermark", f.isHappyWan || f.isGeneric);
+      // HappyWan 协议严禁传 seed 与 prompt_extend
+      setFieldVisible("enhancePrompt", f.isMagi2 || f.isGeneric);
+      setFieldVisible("seed", f.hasH3 || f.isKling || f.isMagi2 || f.isGeneric);
+
+      const tags = [];
+      if (f.hasH3) tags.push("MiniMax H3");
+      if (f.isHappyWan) tags.push("HappyWan / Wan 3.0");
+      if (f.isKling) tags.push("可灵 MCP");
+      if (f.isMagi2) tags.push("MAGI-2");
+      if (f.isGeneric) tags.push("云端模型");
+      modelDividerLbl.textContent = tags.length ? `${tags.join(" · ")} 专属参数` : "模型专属参数";
+      const anyVisible = Array.from(fieldPairs.entries()).some(([k, p]) => k !== "providerId" && k !== "model" && p.ctrlEl.parentNode === modelForm && p.isVisible);
+      modelDivider.style.display = anyVisible ? "flex" : "none";
+      modelForm.style.display = anyVisible ? "" : "none";
+    };
+
+    engSel.addEventListener("change", () => syncModelSectionVisibility());
+    provSel.addEventListener("change", () => {
+      dirtyFields.delete("model");
+      rebuildModelOpts(null);
+      syncModelSectionVisibility();
+    });
+    modelSel.addEventListener("change", () => syncModelSectionVisibility());
+
+    syncFormFromSelection = () => {
+      const targets = shots.filter((s) => s && selectedIds.has(s.id));
+      const cons = C().computeBatchVideoConfigConsensus(targets, w.look);
+      if (!targets.length) {
+        hintEl.textContent = "请先勾选至少 1 个片段。";
+      } else if (!cons.hasMixed) {
+        hintEl.textContent = "当前已选片段参数完全一致，已直接显示当前值；仅修改过的字段会被批量应用。";
+      } else {
+        hintEl.textContent = "当前已选片段部分参数不一致（仅不一致项显示「保持原值不变」），仅显式修改的字段会批量覆盖。";
+      }
+      fieldUpdaters.forEach((updateFn, fieldKey) => {
+        if (dirtyFields.has(fieldKey)) return;
+        updateFn(cons.fields[fieldKey]);
+      });
+      const negSt = cons.fields.negativePrompt;
+      if (negSt && negSt.uniform && negSt.value) {
+        negTa.placeholder = `当前一致：${String(negSt.value).slice(0, 80)}`;
+      } else {
+        negTa.placeholder = negSt && !negSt.uniform ? "存在不一致 · 选择操作模式后生效…" : "选择上方操作模式后生效…";
+      }
+      syncModelSectionVisibility();
+    };
+
+    drawPills();
 
     openModal(`批量参数更改 · ${ch.title}`, wrap, [
       {
         label: "应用到选中片段",
         primary: true,
-        onClick: () => {
+        onClick: async () => {
           const targets = shots.filter((s) => s && selectedIds.has(s.id));
           if (!targets.length) { notify("请先勾选至少 1 个片段", "warn"); return; }
           const patch = {};
-          if (engSel.value) patch.engineType = engSel.value;
-          if (provSel.value) patch.providerId = provSel.value;
-          if (modelSel.value) patch.model = modelSel.value;
-          if (modeSel.value) patch.mediaMode = modeSel.value;
-          if (resSel.value) patch.resolution = resSel.value;
-          if (ratioSel.value) patch.ratio = ratioSel.value;
-          if (durInp.value.trim() !== "" && Number.isFinite(Number(durInp.value))) patch.duration = Math.round(Number(durInp.value));
-          if (audRefSel.value !== "") patch.useAlignedAudioRef = audRefSel.value === "true";
-          if (h3ModeSel.value) patch.h3Mode = h3ModeSel.value;
-          if (stepsInp.value.trim() !== "" && Number.isFinite(Number(stepsInp.value))) patch.steps = Math.round(Number(stepsInp.value));
-          if (fpsInp.value.trim() !== "" && Number.isFinite(Number(fpsInp.value))) patch.fps = Math.round(Number(fpsInp.value));
-          if (seedInp.value.trim() !== "" && Number.isFinite(Number(seedInp.value))) patch.seed = Math.round(Number(seedInp.value));
-          if (taskTypeSel.value) patch.taskType = taskTypeSel.value;
-          if (shotTypeSel.value) patch.shotType = shotTypeSel.value;
-          if (fmtSel.value) patch.outputFormat = fmtSel.value;
-          if (lastFrameSel.value !== "") patch.returnLastFrame = lastFrameSel.value === "true";
-          if (wmSel.value !== "") patch.watermark = wmSel.value === "true";
-          if (enhSel.value !== "") patch.enhancePrompt = enhSel.value === "true";
+          if (dirtyFields.has("engineType") && engSel.value && engSel.value !== KEEP_SENTINEL) patch.engineType = engSel.value;
+          if (isFieldVisible("providerId") && dirtyFields.has("providerId") && provSel.value !== KEEP_SENTINEL) patch.providerId = provSel.value;
+          if (isFieldVisible("model") && dirtyFields.has("model") && modelSel.value !== KEEP_SENTINEL) patch.model = modelSel.value;
+          if (isFieldVisible("mediaMode") && dirtyFields.has("mediaMode") && modeSel.value && modeSel.value !== KEEP_SENTINEL) patch.mediaMode = modeSel.value;
+          if (dirtyFields.has("resolution") && resSel.value && resSel.value !== KEEP_SENTINEL) patch.resolution = resSel.value;
+          if (dirtyFields.has("ratio") && ratioSel.value && ratioSel.value !== KEEP_SENTINEL) patch.ratio = ratioSel.value;
+          if (dirtyFields.has("duration") && durInp.value.trim() !== "" && Number.isFinite(Number(durInp.value))) patch.duration = Math.round(Number(durInp.value));
+          if (dirtyFields.has("useAlignedAudioRef") && audRefSel.value !== "" && audRefSel.value !== KEEP_SENTINEL) patch.useAlignedAudioRef = audRefSel.value === "true";
+          if (isFieldVisible("h3Mode") && dirtyFields.has("h3Mode") && h3ModeSel.value && h3ModeSel.value !== KEEP_SENTINEL) patch.h3Mode = h3ModeSel.value;
+          if (isFieldVisible("steps") && dirtyFields.has("steps") && stepsInp.value.trim() !== "" && Number.isFinite(Number(stepsInp.value))) patch.steps = Math.round(Number(stepsInp.value));
+          if (isFieldVisible("fps") && dirtyFields.has("fps") && fpsInp.value.trim() !== "" && Number.isFinite(Number(fpsInp.value))) patch.fps = Math.round(Number(fpsInp.value));
+          if (isFieldVisible("seed") && dirtyFields.has("seed") && seedInp.value.trim() !== "" && Number.isFinite(Number(seedInp.value))) patch.seed = Math.round(Number(seedInp.value));
+          if (isFieldVisible("taskType") && dirtyFields.has("taskType") && taskTypeSel.value && taskTypeSel.value !== KEEP_SENTINEL) patch.taskType = taskTypeSel.value;
+          if (isFieldVisible("shotType") && dirtyFields.has("shotType") && shotTypeSel.value !== KEEP_SENTINEL) patch.shotType = shotTypeSel.value;
+          if (isFieldVisible("outputFormat") && dirtyFields.has("outputFormat") && fmtSel.value && fmtSel.value !== KEEP_SENTINEL) patch.outputFormat = fmtSel.value;
+          if (isFieldVisible("klingToolMode") && dirtyFields.has("klingToolMode") && klingToolSel.value && klingToolSel.value !== KEEP_SENTINEL) patch.klingToolMode = klingToolSel.value;
+          if (isFieldVisible("klingHdr") && dirtyFields.has("klingHdr") && klingHdrSel.value !== KEEP_SENTINEL) patch.klingHdr = klingHdrSel.value;
+          if (isFieldVisible("klingKeepOriginalSound") && dirtyFields.has("klingKeepOriginalSound") && klingKeepSndSel.value !== "" && klingKeepSndSel.value !== KEEP_SENTINEL) patch.klingKeepOriginalSound = klingKeepSndSel.value === "true";
+          if (isFieldVisible("returnLastFrame") && dirtyFields.has("returnLastFrame") && lastFrameSel.value !== "" && lastFrameSel.value !== KEEP_SENTINEL) patch.returnLastFrame = lastFrameSel.value === "true";
+          if (isFieldVisible("watermark") && dirtyFields.has("watermark") && wmSel.value !== "" && wmSel.value !== KEEP_SENTINEL) patch.watermark = wmSel.value === "true";
+          if (isFieldVisible("enhancePrompt") && dirtyFields.has("enhancePrompt") && enhSel.value !== "" && enhSel.value !== KEEP_SENTINEL) patch.enhancePrompt = enhSel.value === "true";
           const negMode = negModeSel.value || "keep";
           const negVal = negTa.value.trim();
           if (!Object.keys(patch).length && negMode === "keep") {
@@ -3950,7 +4656,7 @@
               if (activeVidT) activeVidT.negativePrompt = nextNeg;
             }
           });
-          saveProject();
+          await saveProjectNow();
           render();
           closeModal();
           notify(`已批量更新 ${targets.length} 个片段的视频生成参数`, "ok");
@@ -4186,9 +4892,37 @@
           const stMeta = styles.find((s) => s.id === sk.style);
           frame.appendChild(el("span", "dr-sketch-frame-badge", stMeta ? stMeta.label : "手绘分镜"));
           frame.onclick = () => {
-            const pInfo = sk.prompt ? { prompt: sk.prompt, model: sk.model || "", source: "漫画分镜预演" } : null;
-            if (ST() && typeof ST().peekMediaFile === "function") ST().peekMediaFile(sk.path, w, notify, { promptInfo: pInfo });
-            else if (typeof openFilePeek === "function") openFilePeek(sk.path, { promptInfo: pInfo });
+            const skSubs = (shot.subShots || []).filter((x) => x && x.sketch && x.sketch.path);
+            const skItems = skSubs.map((x) => {
+              const oi = (shot.subShots || []).indexOf(x) + 1;
+              return {
+                id: x.id,
+                path: x.sketch.path,
+                name: `${shot.code} · 分镜 #${oi}${x.title ? " · " + x.title : ""}`,
+                mediaType: "image",
+                isPrimary: !!(shot.continuity && shot.continuity.startFramePath === x.sketch.path),
+                primaryLabel: "设为首帧",
+                promptInfo: x.sketch.prompt ? { prompt: x.sketch.prompt, model: x.sketch.model || "", source: "漫画分镜预演" } : null,
+                onSetPrimary: () => {
+                  shot.continuity = Object.assign({}, shot.continuity, { startFramePath: x.sketch.path });
+                  saveProject();
+                  notify(`已将分镜 #${oi} 漫画预演设为首帧`, "ok");
+                  return true;
+                },
+                onDelete: () => {
+                  x.sketch.path = "";
+                  saveProject();
+                  renderAll();
+                  rerender();
+                  return true;
+                },
+                deleteLabel: "清除分镜图",
+              };
+            });
+            const sIdx = Math.max(0, skItems.findIndex((x) => x.id === ss.id));
+            if (ST() && typeof ST().openDirectorPreview === "function") ST().openDirectorPreview({ items: skItems, index: sIdx, project: w, notify });
+            else if (ST() && typeof ST().peekMediaFile === "function") ST().peekMediaFile(sk.path, w, notify, { items: skItems, index: sIdx });
+            else if (typeof openFilePeek === "function") openFilePeek(sk.path, { promptInfo: sk.prompt ? { prompt: sk.prompt, model: sk.model || "", source: "漫画分镜预演" } : null });
           };
         } else {
           const emp = el("div", "dr-sketch-empty");
@@ -4501,7 +5235,7 @@
               },
             });
             await reloadCurrentWork();
-            if (r && r.ok) notify(`批量漫画分镜完成：生成 ${r.generated} · 跳过 ${r.skipped} · 失败 ${r.failed}${r.aborted ? "（已中止）" : ""}`, r.failed ? "warn" : "ok");
+            if (r && r.ok) notify(`批量漫画分镜完成：生成 ${r.generated} · 跳过 ${r.skipped} · 失败 ${r.failed}${r.aborted ? "（已中止）" : ""}${r.generated > 0 ? "（可在剪辑台下方「漫画预演轨」查看）" : ""}`, r.failed ? "warn" : "ok");
             else notify((r && r.error) || "批量漫画分镜失败", "err");
           } finally {
             runningAbort = null;
@@ -4525,13 +5259,13 @@
     const cfgMain = el("div", "dr-vidgen-cfg-main");
 
     const engineType = vn.engineType || "cloud";
-    const provs = state.videoProviders || [];
+    const provs = freshVideoProviders();
     const curProv = engineType === "cloud"
       ? (provs.find((x) => x.id === vn.providerId) || null)
       : null;
     const rawCfgProv = curProv && typeof S !== "undefined" && S && S.config && Array.isArray(S.config.providers)
-      ? S.config.providers.find((x) => x && x.id === curProv.id)
-      : null;
+      ? (S.config.providers.find((x) => x && x.id === curProv.id) || curProv._virtualProv || null)
+      : (curProv && curProv._virtualProv) || null;
     const pType = String((curProv && curProv.type) || (rawCfgProv && rawCfgProv.type) || "").toLowerCase();
     const pChannel = String((rawCfgProv && (rawCfgProv.videoChannel || rawCfgProv.channel || rawCfgProv.jimengChannel)) || (curProv && curProv.channel) || "").toLowerCase();
 
@@ -4593,6 +5327,7 @@
       } else {
         coinPill.appendChild(document.createTextNode(String(Math.round(totalYuan / 0.02))));
       }
+      coinPill.appendChild(document.createTextNode(` (¥${totalYuan.toFixed(2)})`));
       coinPill.title = `剩余鲸圆币（¥${totalYuan.toFixed(4)}）`;
       const refCoinBtn = el("button", "dr-btn xs", "↻");
       refCoinBtn.type = "button";
@@ -4639,8 +5374,19 @@
       const pSel = el("select", "dr-select sm");
       const o0 = el("option", "", "（自动选择服务商）"); o0.value = ""; pSel.appendChild(o0);
       provs.forEach((p) => {
-        const o = el("option", "", `${p.name}${p.healthy ? "" : ` · ${p.stateText || "未就绪"}`}`);
+        const isZeroRelay = !!(p.isRelay && p.zeroBalance);
+        const o = el(
+          "option",
+          "",
+          isZeroRelay
+            ? `${p.name} · 余额为 0（请充值）`
+            : `${p.name}${p.healthy ? "" : ` · ${p.stateText || "未就绪"}`}`,
+        );
         o.value = p.id;
+        if (isZeroRelay) {
+          o.disabled = true;
+          o.style.color = "var(--muted, #888)";
+        }
         if (vn.providerId === p.id) o.selected = true;
         pSel.appendChild(o);
       });
@@ -4648,16 +5394,27 @@
         vn.providerId = pSel.value;
         const hit = provs.find((x) => x.id === vn.providerId);
         vn.model = (hit && hit.models && hit.models[0]) || "";
-        saveProject();
+        void saveProjectNow();
         render();
       };
       row.appendChild(pSel);
 
       const mSel = el("select", "dr-select sm");
       const ms = (curProv && curProv.models) || [];
+      const isCurZeroRelay = !!(curProv && curProv.isRelay && curProv.zeroBalance);
       if (!ms.length) { const om = el("option", "", "（默认模型）"); om.value = ""; mSel.appendChild(om); }
-      ms.forEach((m) => { const o = el("option", "", m); o.value = m; if (vn.model === m) o.selected = true; mSel.appendChild(o); });
-      mSel.onchange = () => { vn.model = mSel.value; saveProject(); render(); };
+      ms.forEach((m) => {
+        const o = el("option", "", m);
+        o.value = m;
+        if (isCurZeroRelay) {
+          o.disabled = true;
+          o.style.color = "var(--muted, #888)";
+        }
+        if (vn.model === m) o.selected = true;
+        mSel.appendChild(o);
+      });
+      if (isCurZeroRelay) mSel.style.opacity = "0.6";
+      mSel.onchange = () => { vn.model = mSel.value; void saveProjectNow(); render(); };
       row.appendChild(mSel);
 
       const modeSel = el("select", "dr-select sm");
@@ -4687,14 +5444,31 @@
       }
     }
 
+    const relayQuoteNow =
+      engineType === "cloud" && rawCfgProv && String(rawCfgProv.source || "") === "mtnode-relay" && typeof window.costRelayVideoQuote === "function"
+        ? window.costRelayVideoQuote(rawCfgProv, vn.model || ((curProv && curProv.models && curProv.models[0]) || ""), vn.resolution || "720P", vn.duration == null ? (shot.durationSec || 5) : vn.duration)
+        : null;
+
     const resSel = el("select", "dr-select sm");
     ["480P", "720P", "1080P"].forEach((r) => {
-      const o = el("option", "", r); o.value = r;
+      const lbl = relayQuoteNow ? relayQuoteNow.resOptionLabel(r) : r;
+      const o = el("option", "", lbl); o.value = r;
       if ((isMagi2 ? "1080P" : String(vn.resolution || "720P").toUpperCase()) === r) o.selected = true;
       resSel.appendChild(o);
     });
     if (isMagi2) { resSel.disabled = true; resSel.title = "MAGI-2 固定输出 1080P"; vn.resolution = "1080P"; }
-    resSel.onchange = () => { vn.resolution = resSel.value; saveProject(); };
+    const relayPriceLine = relayQuoteNow ? el("div", "dr-mu dr-mono") : null;
+    if (relayPriceLine) {
+      relayPriceLine.style.cssText = "font-size:11px;line-height:1.45;padding:3px 6px;border-radius:4px;background:rgba(56,214,255,0.06);border:1px solid var(--bd);margin-top:4px;";
+    }
+    const syncRelayPriceLine = () => {
+      if (!relayPriceLine || !rawCfgProv || typeof window.costRelayVideoQuote !== "function") return;
+      const q = window.costRelayVideoQuote(rawCfgProv, vn.model || ((curProv && curProv.models && curProv.models[0]) || ""), vn.resolution || "720P", vn.duration == null ? (shot.durationSec || 5) : vn.duration);
+      if (!q) return;
+      relayPriceLine.textContent = `中转定价：${q.tierLine} · 本次预计：${q.estimateLine}`;
+      relayPriceLine.style.color = q.insufficient ? "var(--orange2, #ffb066)" : "";
+    };
+    resSel.onchange = () => { vn.resolution = resSel.value; saveProject(); syncRelayPriceLine(); };
 
     const ratioSel = el("select", "dr-select sm");
     const ratios = isMagi2
@@ -4723,9 +5497,14 @@
       if (vn.duration > 0) shot.durationSec = vn.duration;
       durInpV.value = String(vn.duration);
       saveProject();
+      syncRelayPriceLine();
     };
     row.append(resSel, ratioSel, durInpV, el("span", "dr-mu", "s"));
     cfgMain.appendChild(row);
+    if (relayPriceLine) {
+      syncRelayPriceLine();
+      cfgMain.appendChild(relayPriceLine);
+    }
 
     // 对轨音频参考开关（将剪辑台对应时段的配乐/配音/音效截取混音作为音频参考）
     const curChForAud = o.chapter || curChapter();
@@ -4785,14 +5564,199 @@
     }
     cfgMain.appendChild(audRefRow);
 
+    // 上一片段尾帧衔接开关 + 尾帧实时预览（默认关闭，支持开关与提示词 @上一镜尾帧）
+    const ptWorkRef = o.work || state.project;
+    const allChShots = curChForAud && Array.isArray(curChForAud.shots) ? curChForAud.shots : [];
+    const curShotIdx = allChShots.findIndex((s) => s && s.id === shot.id);
+    const prevCandidates = curShotIdx > 0
+      ? allChShots.slice(0, curShotIdx).filter(Boolean)
+      : allChShots.filter((s) => s && s.id !== shot.id);
+    const defaultPrevShot = curShotIdx > 0 ? allChShots[curShotIdx - 1] : null;
+    const prevDep = typeof C().detectShotPrevTailDependency === "function"
+      ? C().detectShotPrevTailDependency(shot, curChForAud)
+      : null;
+    const prevEnabled = !!(prevDep && prevDep.enabled);
+
+    const ptWrap = el("div", "dr-vidgen-prevtail-ref" + (prevEnabled ? " is-on" : ""));
+    const ptHead = el("div", "dr-prevtail-head");
+    const ptLbl = el("label", "dr-row-nw");
+    ptLbl.style.cursor = (!prevCandidates.length && !prevEnabled) ? "not-allowed" : "pointer";
+    const ptCb = document.createElement("input");
+    ptCb.type = "checkbox";
+    ptCb.checked = prevEnabled;
+    ptCb.disabled = !prevCandidates.length && !prevEnabled;
+    ptCb.onchange = () => {
+      if (ptCb.checked) {
+        const curCont = shot.continuity && typeof shot.continuity === "object" ? shot.continuity : {};
+        const keepFrom = String(curCont.fromShotId || "").trim();
+        shot.continuity = Object.assign({}, curCont, {
+          mode: "prev_tail",
+          fromShotId: keepFrom || (defaultPrevShot ? String(defaultPrevShot.id || "") : ""),
+        });
+      } else if (typeof C().clearShotPrevTailDependency === "function") {
+        C().clearShotPrevTailDependency(shot);
+      } else {
+        shot.continuity = Object.assign({}, shot.continuity || {}, {
+          mode: "none",
+          fromShotId: "",
+          startFramePath: "",
+        });
+      }
+      saveProject();
+      render();
+    };
+    ptLbl.append(ptCb, el("span", "", "接入上一片段尾帧作为首帧"));
+    ptHead.appendChild(ptLbl);
+
+    if (prevEnabled) {
+      if (prevCandidates.length) {
+        const srcSel = el("select", "dr-select sm");
+        srcSel.title = "选择要衔接尾帧的前序片段";
+        const autoOpt = el("option", "", defaultPrevShot ? `自动（上一片段：${defaultPrevShot.code || defaultPrevShot.title || defaultPrevShot.id}）` : "自动（无上一片段）");
+        autoOpt.value = "";
+        const explicitFromId = String((shot.continuity && shot.continuity.fromShotId) || "").trim();
+        if (!explicitFromId) autoOpt.selected = true;
+        srcSel.appendChild(autoOpt);
+        prevCandidates.forEach((cand) => {
+          const opt = el("option", "", `${cand.code || cand.id}${cand.title ? " · " + cand.title : ""}`);
+          opt.value = String(cand.id || "");
+          if (explicitFromId && (explicitFromId === cand.id || explicitFromId === cand.code)) opt.selected = true;
+          srcSel.appendChild(opt);
+        });
+        srcSel.onchange = () => {
+          const curCont = shot.continuity && typeof shot.continuity === "object" ? shot.continuity : {};
+          shot.continuity = Object.assign({}, curCont, {
+            mode: "prev_tail",
+            fromShotId: srcSel.value || "",
+            startFramePath: "",
+          });
+          saveProject();
+          render();
+        };
+        ptHead.appendChild(srcSel);
+      }
+      if (prevDep && prevDep.byPrompt) {
+        ptHead.appendChild(el("span", "dr-chip", "提示词含 @上一镜尾帧"));
+      }
+      if (prevDep && prevDep.existingLastFramePath) {
+        ptHead.appendChild(el("span", "dr-chip ok", "尾帧已就绪"));
+      } else if (prevDep && prevDep.sourceVideoPath) {
+        ptHead.appendChild(el("span", "dr-chip wa", "待抽尾帧"));
+      } else {
+        ptHead.appendChild(el("span", "dr-chip er", "尚无视频"));
+      }
+    } else if (defaultPrevShot) {
+      ptHead.appendChild(el("span", "dr-mu", `默认关闭（勾选后可复用 ${defaultPrevShot.code || "上一片段"} 尾帧）`));
+    } else {
+      ptHead.appendChild(el("span", "dr-mu", "当前为首片段，无上一片段"));
+    }
+    ptWrap.appendChild(ptHead);
+
+    if (prevEnabled && prevDep) {
+      const pvCard = el("div", "dr-prevtail-preview");
+      const pvMeta = el("div", "dr-prevtail-meta");
+      const srcCode = prevDep.sourceShotCode || "上一片段";
+
+      const runExtractTail = async (btnEl, forceExtract) => {
+        if (!ptWorkRef || !prevDep.sourceShotId || !prevDep.sourceVideoPath) return;
+        const oldText = btnEl.textContent;
+        btnEl.disabled = true;
+        btnEl.textContent = "抽取中…";
+        try {
+          const r = await api().directorAgentOp({
+            action: "extract_last_frame",
+            params: {
+              workId: ptWorkRef.id,
+              shotId: prevDep.sourceShotId,
+              data: { videoPath: prevDep.sourceVideoPath, forceExtract: !!forceExtract },
+            },
+          });
+          if (!r || !r.ok) {
+            notify((r && r.error) || "抽取尾帧失败", "err");
+            return;
+          }
+          notify(`已抽取 ${srcCode} 尾帧并归档到视频首帧`, "ok");
+          await reloadCurrentWork();
+        } catch (err) {
+          notify(String((err && err.message) || err || "抽取尾帧失败"), "err");
+        } finally {
+          btnEl.disabled = false;
+          btnEl.textContent = oldText;
+        }
+      };
+
+      if (prevDep.existingLastFramePath) {
+        const thumbBox = el("div", "dr-prevtail-thumb");
+        thumbBox.title = `点击查看大图（来自 ${srcCode} 尾帧）`;
+        thumbBox.dataset.drPeekTrigger = "1";
+        thumbBox.appendChild(createThumbImg(prevDep.existingLastFramePath, { edge: 240, container: thumbBox, fallbackText: srcCode }));
+        thumbBox.appendChild(el("span", "dr-prevtail-badge", "首帧"));
+        thumbBox.onclick = () => {
+          if (ST() && typeof ST().peekMediaFile === "function") ST().peekMediaFile(prevDep.existingLastFramePath, ptWorkRef, notify);
+          else if (typeof openFilePeek === "function") openFilePeek(prevDep.existingLastFramePath);
+        };
+        const baseName = String(prevDep.existingLastFramePath).split(/[\\/]/).pop() || prevDep.existingLastFramePath;
+        const topLine = el("div", "dr-row-nw");
+        topLine.append(
+          el("span", "dr-lbl", `← ${srcCode} 尾帧`),
+          el("span", "dr-chip ok", "已就绪"),
+        );
+        const fileLine = el("div", "dr-mu dr-mono dr-ellip", baseName);
+        fileLine.title = prevDep.existingLastFramePath;
+        const tipLine = el("div", "dr-mu", "批量生成涉及该衔接时将提示切换为串行或取消首帧参考。");
+        pvMeta.append(topLine, fileLine, tipLine);
+        if (prevDep.sourceVideoPath) {
+          const reBtn = el("button", "dr-btn xs", "↻ 重新抽取尾帧");
+          reBtn.type = "button";
+          reBtn.onclick = () => { void runExtractTail(reBtn, true); };
+          const actRow = el("div", "dr-row-nw");
+          actRow.appendChild(reBtn);
+          pvMeta.appendChild(actRow);
+        }
+        pvCard.append(thumbBox, pvMeta);
+      } else if (prevDep.sourceVideoPath) {
+        const emptyBox = el("div", "dr-prevtail-thumb is-empty", "待抽取");
+        const topLine = el("div", "dr-row-nw");
+        topLine.append(
+          el("span", "dr-lbl", `← ${srcCode} 尾帧`),
+          el("span", "dr-chip wa", "尚未抽帧"),
+        );
+        const descLine = el("div", "dr-mu", `${srcCode} 已有成片视频，但尚未缓存尾帧图（生成时会自动抽取）。`);
+        const exBtn = el("button", "dr-btn xs cyan", "立即抽取并预览尾帧");
+        exBtn.type = "button";
+        exBtn.onclick = () => { void runExtractTail(exBtn, false); };
+        const actRow = el("div", "dr-row-nw");
+        actRow.appendChild(exBtn);
+        pvMeta.append(topLine, descLine, actRow);
+        pvCard.append(emptyBox, pvMeta);
+      } else {
+        const warnBox = el("div", "dr-prevtail-thumb is-warn", "无视频");
+        const topLine = el("div", "dr-row-nw");
+        topLine.append(
+          el("span", "dr-lbl", `← ${srcCode} 尾帧`),
+          el("span", "dr-chip er", "尚无视频"),
+        );
+        const warnLine = el("div", "dr-mu", prevDep.sourceShotId
+          ? `⚠ ${srcCode} 尚未生成视频，请先生成上一片段（或在批量生成时切换串行）。`
+          : "⚠ 当前无可用前序片段，请先新增前序片段或取消首帧衔接。");
+        pvMeta.append(topLine, warnLine);
+        pvCard.append(warnBox, pvMeta);
+      }
+      ptWrap.appendChild(pvCard);
+    }
+    cfgMain.appendChild(ptWrap);
+
     // 反向提示词（独立渲染函数；当嵌入统一视频生成卡片时由卡片在提示词下方统一渲染，避免重复）
     if (o.showNegative !== false) {
       cfgMain.appendChild(renderVideoNegativePromptField(shot));
     }
 
     if (state.showMoreVideoOpts) {
+      const cfgDivider = el("div", "dr-cfg-divider");
+      cfgDivider.appendChild(el("span", "", advTitle));
+      cfgMain.appendChild(cfgDivider);
       const adv = el("div", "dr-kv");
-      adv.style.marginTop = "8px";
+      adv.style.marginTop = "4px";
       let hasAdvRows = false;
 
       const addSeedField = () => {
@@ -4872,8 +5836,6 @@
         addSelectField("输出封装", [["mp4", "mp4"], ["mov", "mov"]], vn.outputFormat || "mp4", (v) => { vn.outputFormat = v; });
         addCheckField("返回尾帧图", vn.returnLastFrame !== false, (v) => { vn.returnLastFrame = v; render(); });
         addCheckField("添加 AI 水印", !!vn.watermark, (v) => { vn.watermark = v; render(); });
-        addCheckField("提示词增强", !!vn.enhancePrompt, (v) => { vn.enhancePrompt = v; render(); });
-        addSeedField();
       } else if (isMagi2) {
         addCheckField("提示词增强", !!vn.enhancePrompt, (v) => { vn.enhancePrompt = v; render(); });
         addSeedField();
@@ -4907,13 +5869,14 @@
         addSeedField();
         hasAdvRows = true;
         adv.appendChild(el("span", "dr-mu", "附加参数 JSON"));
+        const cleanExtra = C().formatExtraParamsJson(vn.extraParams);
         const ep = ST() && ST().createAutoTextarea
-          ? ST().createAutoTextarea("dr-textarea sm dr-mono dr-auto-ta", { rows: 2, value: vn.extraParams || "", placeholder: "可选，透传给自定义视频 API" })
+          ? ST().createAutoTextarea("dr-textarea sm dr-mono dr-auto-ta", { rows: 2, value: cleanExtra, placeholder: "可选，透传给自定义视频 API" })
           : el("textarea", "dr-textarea sm dr-mono dr-auto-ta");
         ep.rows = 2;
-        ep.value = vn.extraParams || "";
+        ep.value = cleanExtra;
         ep.placeholder = "可选，透传给自定义视频 API";
-        ep.onchange = () => { vn.extraParams = ep.value; saveProject(); };
+        ep.onchange = () => { vn.extraParams = C().formatExtraParamsJson(ep.value); ep.value = vn.extraParams; saveProject(); };
         adv.appendChild(ep);
       }
 
@@ -5230,6 +6193,10 @@
                   saveProject, rerender: render, notify, openModal, closeModal,
                 });
               },
+            },
+            {
+              label: "导入视频到该片段…",
+              onClick: () => { void importShotVideosFromDisk(s, w, ch); },
             },
             tp ? { label: "预览主 Take / 首帧", onClick: () => { if (typeof openFilePeek === "function") openFilePeek(tp); } } : null,
             { sep: true },
@@ -5744,9 +6711,35 @@
           skTb.dataset.imgName = `${sh.code} · 分镜 #${idx + 1} 漫画预演`;
           skTb.appendChild(createThumbImg(ss.sketch.path, { edge: 200, container: skTb, fallbackText: "漫" }));
           skTb.onclick = () => {
-            const pInfo = ss.sketch.prompt ? { prompt: ss.sketch.prompt, model: ss.sketch.model || "", source: "漫画分镜预演" } : null;
-            if (ST() && typeof ST().peekMediaFile === "function") ST().peekMediaFile(ss.sketch.path, w, notify, { promptInfo: pInfo });
-            else if (typeof openFilePeek === "function") openFilePeek(ss.sketch.path, { promptInfo: pInfo });
+            const skSubs = (sh.subShots || []).filter((x) => x && x.sketch && x.sketch.path);
+            const skItems = skSubs.map((x) => {
+              const oi = (sh.subShots || []).indexOf(x) + 1;
+              return {
+                id: x.id,
+                path: x.sketch.path,
+                name: `${sh.code} · 分镜 #${oi}${x.title ? " · " + x.title : ""}`,
+                mediaType: "image",
+                isPrimary: !!(sh.continuity && sh.continuity.startFramePath === x.sketch.path),
+                primaryLabel: "设为首帧",
+                promptInfo: x.sketch.prompt ? { prompt: x.sketch.prompt, model: x.sketch.model || "", source: "漫画分镜预演" } : null,
+                onSetPrimary: () => {
+                  sh.continuity = Object.assign({}, sh.continuity, { startFramePath: x.sketch.path });
+                  saveProject();
+                  notify(`已将分镜 #${oi} 漫画预演设为首帧`, "ok");
+                  return true;
+                },
+                onDelete: () => {
+                  x.sketch.path = "";
+                  saveProject();
+                  render();
+                  return true;
+                },
+                deleteLabel: "清除分镜图",
+              };
+            });
+            const sIdx = Math.max(0, skItems.findIndex((x) => x.id === ss.id));
+            if (ST() && typeof ST().peekMediaFile === "function") ST().peekMediaFile(ss.sketch.path, w, notify, { items: skItems, index: sIdx });
+            else if (typeof openFilePeek === "function") openFilePeek(ss.sketch.path, { promptInfo: ss.sketch.prompt ? { prompt: ss.sketch.prompt, model: ss.sketch.model || "", source: "漫画分镜预演" } : null });
           };
           const skInfo = el("div", "dr-row");
           skInfo.style.flex = "1";
@@ -5975,14 +6968,24 @@
         nta.value = activeShotTarget.negativePrompt || "";
         nta.placeholder = "反向提示词（可选）";
         nta.oninput = () => { activeShotTarget.negativePrompt = nta.value; saveProject(true); };
-        const parInp = ST() && ST().createAutoTextarea
-          ? ST().createAutoTextarea("dr-textarea sm dr-mono dr-auto-ta", { rows: 2, value: activeShotTarget.params || "", placeholder: "模型参数（如 --ar 16:9）" })
-          : el("textarea", "dr-textarea sm dr-mono dr-auto-ta");
-        parInp.rows = 2;
-        parInp.value = activeShotTarget.params || "";
-        parInp.placeholder = "模型参数（如 --ar 16:9）";
-        parInp.oninput = () => { activeShotTarget.params = parInp.value; saveProject(true); };
-        l2.append(imgPeWrap, nta, parInp);
+        l2.append(imgPeWrap, nta);
+        if (C().brandSupportsInlineParams(activeShotTarget.targetId, "image")) {
+          const cleanP = C().formatBrandParamsText(activeShotTarget.params, activeShotTarget.targetId);
+          if (cleanP !== activeShotTarget.params) activeShotTarget.params = cleanP;
+          const phTxt = /midjourney|\bmj\b/i.test(activeShotTarget.targetId)
+            ? "模型参数（如 --ar 16:9 --v 6.1）"
+            : /\bsd/i.test(activeShotTarget.targetId)
+              ? "模型参数（如 steps=30 cfg=7）"
+              : "自定义品牌参数（可选）";
+          const parInp = ST() && ST().createAutoTextarea
+            ? ST().createAutoTextarea("dr-textarea sm dr-mono dr-auto-ta", { rows: 2, value: cleanP, placeholder: phTxt })
+            : el("textarea", "dr-textarea sm dr-mono dr-auto-ta");
+          parInp.rows = 2;
+          parInp.value = cleanP;
+          parInp.placeholder = phTxt;
+          parInp.oninput = () => { activeShotTarget.params = parInp.value; saveProject(true); };
+          l2.appendChild(parInp);
+        }
       } else {
         if (!activeShotTarget) {
           l2.appendChild(el("div", "dr-mu", "点击上方「+ 添加视频生成模型」或绑定作品目标品牌；同一片段剧情支持同时绑定多个品牌提示词。"));
@@ -5991,13 +6994,15 @@
           const pe = renderPromptEditor(sh, w, ch, effAssets, activeShotTarget);
           l2.appendChild(pe);
           l2.appendChild(renderVideoNegativePromptField(sh, { marginTop: "4px" }));
-          if (activeShotTarget && activeShotTarget.category === "video") {
+          if (activeShotTarget && activeShotTarget.category === "video" && C().brandSupportsInlineParams(activeShotTarget.targetId, "video")) {
+            const cleanP = C().formatBrandParamsText(activeShotTarget.params, activeShotTarget.targetId);
+            if (cleanP !== activeShotTarget.params) activeShotTarget.params = cleanP;
             const parInp = ST() && ST().createAutoTextarea
-              ? ST().createAutoTextarea("dr-textarea sm dr-mono dr-auto-ta", { rows: 1, value: activeShotTarget.params || "", placeholder: "该品牌参数（可选，如 cfg / camera / duration）" })
+              ? ST().createAutoTextarea("dr-textarea sm dr-mono dr-auto-ta", { rows: 1, value: cleanP, placeholder: "自定义品牌参数（可选）" })
               : el("textarea", "dr-textarea sm dr-mono dr-auto-ta");
             parInp.rows = 1;
-            parInp.value = activeShotTarget.params || "";
-            parInp.placeholder = "该品牌参数（可选，如 cfg / camera / duration）";
+            parInp.value = cleanP;
+            parInp.placeholder = "自定义品牌参数（可选）";
             parInp.oninput = () => { activeShotTarget.params = parInp.value; saveProject(true); };
             l2.appendChild(parInp);
           }
@@ -6014,9 +7019,46 @@
         sh.postProcess = { upscaleScale: 2, upscaleTargetLongSide: 1920, upscaleModel: "", interpMultiplier: 2, useCloudCompute: false };
       }
 
+      const tkHdr = el("div", "dr-take-sec-hdr");
+      const tkTitle = el("div", "dr-lbl", "候选 Takes (0)");
+      const impVidB = el("button", "dr-btn xs cyan", "+ 导入视频");
+      impVidB.type = "button";
+      impVidB.title = "从本地导入其他渠道生成或现成的视频作为候选 Take（支持多选，自动独立拷贝至作品目录并入轨）";
+      impVidB.onclick = () => { void importShotVideosFromDisk(sh, w, ch); };
+      tkHdr.append(tkTitle, impVidB);
+      tkSec.appendChild(tkHdr);
+
+      tkSec.addEventListener("dragover", (e) => {
+        if (e.dataTransfer && e.dataTransfer.types && Array.from(e.dataTransfer.types).includes("Files")) {
+          e.preventDefault();
+          e.dataTransfer.dropEffect = "copy";
+          tkSec.classList.add("dr-drop-active");
+        }
+      });
+      tkSec.addEventListener("dragleave", (e) => {
+        if (!e.relatedTarget || !tkSec.contains(e.relatedTarget)) {
+          tkSec.classList.remove("dr-drop-active");
+        }
+      });
+      tkSec.addEventListener("drop", (e) => {
+        tkSec.classList.remove("dr-drop-active");
+        const files = e.dataTransfer && e.dataTransfer.files ? Array.from(e.dataTransfer.files) : [];
+        if (!files.length) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const paths = files
+          .map((f) => {
+            try {
+              if (api() && typeof api().getPathForFile === "function") return api().getPathForFile(f);
+            } catch (_) {}
+            return (f && f.path) || "";
+          })
+          .filter(Boolean);
+        void importShotVideosFromPaths(sh, w, ch, paths);
+      });
+
       if (!(sh.takes || []).length) {
-        tkSec.appendChild(el("div", "dr-lbl", "候选 Takes (0)"));
-        tkSec.appendChild(el("div", "dr-mu", "暂无生成结果，点击上方「生首帧图」或「生成视频」。"));
+        tkSec.appendChild(el("div", "dr-mu", "暂无生成结果，可点击上方「生首帧图」「生成视频」，点击右上角「+ 导入视频」，或直接拖入本地视频文件。"));
       } else {
         const strip = el("div", "dr-take-strip");
         strip.dataset.drScroll = "shot-takes";
@@ -6033,7 +7075,7 @@
               hasHd: false,
               versions: [{ take: t, path: t.path, label: "原片", isHd: false, isLatestHd: false, isOriginal: true }],
             }));
-        tkSec.appendChild(el("div", "dr-lbl", `候选 Takes (${families.length})`));
+        tkTitle.textContent = `候选 Takes (${families.length})`;
         const studioCtx = {
           state,
           project: w,
@@ -6112,13 +7154,63 @@
             med.dataset.drPeekTrigger = "1";
             med.dataset.imgName = tkName;
             med.style.cursor = "pointer";
-            med.title = `${tkName} · 点击打开右侧预览${peekVers ? "（可切换高清/原版）" : ""}`;
+            med.title = `${tkName} · 点击居中预览${peekVers ? "（可切换高清/原版）" : ""}`;
             med.appendChild(createThumbImg(tk.path, { edge: 360, container: med, fallbackText: tk.suffix || (isVid ? "视频" : "图") }));
             if (isVid) med.appendChild(el("span", "dr-take-play-badge", "▶"));
             const tkPrompt = String(tk.prompt || sh.promptText || "").trim();
             const tkPInfo = tkPrompt ? { prompt: tkPrompt, negativePrompt: String(sh.negativePrompt || "").trim(), model: String(tk.model || "").trim(), source: tk.prompt ? "Take 提示词" : "片段提示词" } : null;
+            const buildTakePreviewOpts = () => {
+              const takeItems = families.map((f2) => {
+                const pid2 = state.takeFamilyView[f2.key] || "";
+                const pv2 = pid2 ? f2.versions.find((v) => v.take && v.take.id === pid2) : null;
+                const av2 = pv2 || f2.versions.find((v) => v.take && v.take.id === (f2.defaultTake && f2.defaultTake.id)) || f2.versions[0];
+                const t2 = av2 && av2.take;
+                if (!t2 || !t2.path) return null;
+                const tp2 = String(t2.prompt || sh.promptText || "").trim();
+                return {
+                  id: t2.id,
+                  path: t2.path,
+                  name: `${sh.code} · ${av2.label}${t2.suffix ? " (" + t2.suffix + ")" : ""}`,
+                  mediaType: /\.(mp4|mov|webm|mkv|avi|m4v)$/i.test(t2.path) ? "video" : /\.(mp3|wav|ogg|flac|aac|m4a)$/i.test(t2.path) ? "audio" : "image",
+                  isPrimary: t2.id === sh.selectedTakeId || !!f2.hasSelected,
+                  primaryLabel: "设为采用",
+                  versions: f2.isVideo && f2.versions.length > 1 ? f2.versions : null,
+                  promptInfo: tp2 ? { prompt: tp2, negativePrompt: String(sh.negativePrompt || "").trim(), model: String(t2.model || "").trim(), source: t2.prompt ? "Take 提示词" : "片段提示词" } : null,
+                  onSetPrimary: () => {
+                    sh.selectedTakeId = t2.id;
+                    sh.takes.forEach((x) => { x.status = x.id === t2.id ? "selected" : "candidate"; });
+                    if (t2.kind === "video" && t2.path && !/\.(png|jpe?g|webp|bmp|gif|avif|svg)$/i.test(t2.path) && typeof C().upsertShotVideoClipOnTimeline === "function") {
+                      C().upsertShotVideoClipOnTimeline(ch, sh, w, { take: t2 });
+                    }
+                    saveProject();
+                    render();
+                    return true;
+                  },
+                  onPublish: () => {
+                    if (ST() && typeof ST().publishToShowcase === "function") {
+                      ST().publishToShowcase({
+                        mediaType: t2.kind === "video" ? "video" : t2.kind === "audio" ? "audio" : "image",
+                        project: w, shot: sh, take: t2, filePath: t2.path,
+                      }, notify);
+                    }
+                  },
+                  onDelete: () => {
+                    const rmIds = new Set((f2.versions || []).map((v) => v && v.take && v.take.id).filter(Boolean));
+                    if (!rmIds.size) rmIds.add(t2.id);
+                    sh.takes = (sh.takes || []).filter((x) => x && !rmIds.has(x.id));
+                    if (rmIds.has(sh.selectedTakeId)) sh.selectedTakeId = (sh.takes[0] && sh.takes[0].id) || "";
+                    saveProject();
+                    render();
+                    return true;
+                  },
+                  deleteLabel: "删除 Take",
+                };
+              }).filter(Boolean);
+              const tIdx = Math.max(0, takeItems.findIndex((x) => x.id === tk.id));
+              return Object.assign({}, tkPInfo ? { promptInfo: tkPInfo } : {}, peekVers ? { versions: peekVers } : {}, takeItems.length ? { items: takeItems, index: tIdx } : {});
+            };
             med.onclick = () => {
-              const pOpts = Object.assign({}, tkPInfo ? { promptInfo: tkPInfo } : {}, peekVers ? { versions: peekVers } : {});
+              const pOpts = buildTakePreviewOpts();
               if (ST() && typeof ST().peekMediaFile === "function") ST().peekMediaFile(tk.path, w, notify, pOpts);
               else if (typeof openFilePeek === "function") openFilePeek(tk.path, pOpts);
             };
@@ -6147,6 +7239,11 @@
             adoptChip,
           );
           if (tk.useCloud) r1.appendChild(el("span", "dr-chip or", "☁云"));
+          if (tk.source === "imported" || String(tk.model || "").startsWith("外部导入")) {
+            const impChip = el("span", "dr-chip", "导入");
+            impChip.title = tk.model || "外部导入视频";
+            r1.appendChild(impChip);
+          }
           if (tk.path) {
             const scTkB = el("button", "dr-btn xs", "↑");
             scTkB.type = "button";
@@ -6243,8 +7340,8 @@
               tk.path ? {
                 label: "预览",
                 onClick: () => {
-                  if (typeof openFilePeek !== "function") return;
-                  openFilePeek(tk.path, peekVers ? { versions: peekVers } : undefined);
+                  if (ST() && typeof ST().peekMediaFile === "function") ST().peekMediaFile(tk.path, w, notify, peekVers ? { versions: peekVers } : undefined);
+                  else if (typeof openFilePeek === "function") openFilePeek(tk.path, peekVers ? { versions: peekVers } : undefined);
                 },
               } : null,
               !isSel ? {
@@ -6349,18 +7446,6 @@
       el("span", sh && refCount ? "dr-chip run" : "dr-chip", sh ? `已引 ${refCount} / 共 ${effAssets.length}` : `${effAssets.length}`),
     );
     rPh.appendChild(rTitleWrap);
-    const actBtn = el("button", "dr-btn xs cyan", "激活全局");
-    actBtn.onclick = openActivateGlobalModal;
-    const addChAst = el("button", "dr-btn xs", "+ 本章");
-    addChAst.onclick = () => {
-      const a = C().createDefaultAsset({ kind: "image", name: `本章素材${(ch.assets || []).length + 1}` });
-      ch.assets.push(a);
-      saveProject();
-      openChapterAssetModal(ch, a);
-    };
-    const rBtns = el("div", "dr-row-nw");
-    rBtns.append(actBtn, addChAst);
-    rPh.appendChild(rBtns);
     right.appendChild(rPh);
 
     const fBar = el("div", "dr-bdb dr-ref-toolbar");
@@ -6408,7 +7493,7 @@
     };
 
     if (!effAssets.length) {
-      groupsWrap.appendChild(el("div", "dr-mu", "当前章节尚无激活的全局素材或章节素材。点击右上「激活全局」或「+ 本章」。"));
+      groupsWrap.appendChild(el("div", "dr-mu", "当前章节尚无可用的参考素材，可前往角色库、场景库、物品库或素材库维护并启用。"));
     } else {
       const filtered = effAssets
         .filter((a) => state.refKindFilter === "all" || a.kind === state.refKindFilter)
@@ -6854,12 +7939,22 @@
           };
           th.appendChild(chk);
         }
-        th.onclick = () => {
+        const openRefPickPreview = () => {
           if (!rt.path) return;
-          const pInfo = ST() && typeof ST().resolveAssetPromptInfo === "function" ? ST().resolveAssetPromptInfo(asset, rt.item) : null;
-          if (ST() && typeof ST().peekMediaFile === "function") ST().peekMediaFile(rt.path, work, notify, { promptInfo: pInfo });
-          else if (typeof openFilePeek === "function") openFilePeek(rt.path, { promptInfo: pInfo });
+          const validRefs = refTokens.filter((x) => x && x.path);
+          const rIdx = Math.max(0, validRefs.findIndex((x) => (x.refId && rt.refId) ? x.refId === rt.refId : x.path === rt.path));
+          const items = validRefs.map((x) => ({
+            id: x.refId || x.path,
+            path: x.path,
+            name: `${asset.name || ""} · ${x.label || x.subKey}`.replace(/^ · /, ""),
+            mediaType: "image",
+            isPrimary: !!x.isPrimary,
+            promptInfo: () => (ST() && typeof ST().resolveAssetPromptInfo === "function" ? ST().resolveAssetPromptInfo(asset, x.item) : null),
+          }));
+          if (ST() && typeof ST().peekMediaFile === "function") ST().peekMediaFile(rt.path, work, notify, { items, index: rIdx });
+          else if (typeof openFilePeek === "function") openFilePeek(rt.path);
         };
+        th.onclick = openRefPickPreview;
 
         const body = el("div", "dr-refpick-body");
         const nm = el("div", "dr-refpick-name", rt.label || rt.subKey);
@@ -6915,9 +8010,7 @@
         peekB.title = "放大预览图片";
         peekB.onclick = (ev) => {
           ev.stopPropagation();
-          const pInfo = ST() && typeof ST().resolveAssetPromptInfo === "function" ? ST().resolveAssetPromptInfo(asset, rt.item) : null;
-          if (ST() && typeof ST().peekMediaFile === "function") ST().peekMediaFile(rt.path, work, notify, { promptInfo: pInfo });
-          else if (typeof openFilePeek === "function") openFilePeek(rt.path, { promptInfo: pInfo });
+          openRefPickPreview();
         };
         acts.append(insB, ffB, peekB);
         body.append(nm, tokPill, acts);
@@ -7097,12 +8190,22 @@
             : el("textarea", "dr-textarea sm dr-auto-ta");
           nta.rows = 2; nta.value = activeT.negativePrompt || ""; nta.placeholder = "反向提示词（可选）";
           nta.oninput = () => { activeT.negativePrompt = nta.value; saveProject(true); };
-          const parInp = ST() && ST().createAutoTextarea
-            ? ST().createAutoTextarea("dr-textarea sm dr-mono dr-auto-ta", { rows: 2, value: activeT.params || "", placeholder: "模型参数（如 --ar 16:9）" })
-            : el("textarea", "dr-textarea sm dr-mono dr-auto-ta");
-          parInp.rows = 2; parInp.value = activeT.params || ""; parInp.placeholder = "模型参数（如 --ar 16:9）";
-          parInp.oninput = () => { activeT.params = parInp.value; saveProject(true); };
-          l2.append(pta, nta, parInp);
+          l2.append(pta, nta);
+          if (C().brandSupportsInlineParams(activeT.targetId, activeT.category || "image")) {
+            const cleanP = C().formatBrandParamsText(activeT.params, activeT.targetId);
+            if (cleanP !== activeT.params) activeT.params = cleanP;
+            const phTxt = /midjourney|\bmj\b/i.test(activeT.targetId)
+              ? "模型参数（如 --ar 16:9 --v 6.1）"
+              : /\bsd/i.test(activeT.targetId)
+                ? "模型参数（如 steps=30 cfg=7）"
+                : "自定义品牌参数（可选）";
+            const parInp = ST() && ST().createAutoTextarea
+              ? ST().createAutoTextarea("dr-textarea sm dr-mono dr-auto-ta", { rows: 2, value: cleanP, placeholder: phTxt })
+              : el("textarea", "dr-textarea sm dr-mono dr-auto-ta");
+            parInp.rows = 2; parInp.value = cleanP; parInp.placeholder = phTxt;
+            parInp.oninput = () => { activeT.params = parInp.value; saveProject(true); };
+            l2.appendChild(parInp);
+          }
         }
         bd.appendChild(l2);
       }
@@ -7411,6 +8514,7 @@
   function render() {
     const pane = qid("directorPane");
     if (!pane) return;
+    ensureVideoGenListener();
     if (ST() && typeof ST().closeContextMenu === "function") ST().closeContextMenu();
     if (ST() && typeof ST().stopCardAudio === "function") ST().stopCardAudio();
     if (!directorOwnerOk()) { pane.innerHTML = ""; return; }
@@ -7556,7 +8660,7 @@
     const infoBtn = el("button", "dr-btn sm" + (state.tab === "info" ? " on" : ""), "信息");
     infoBtn.id = "btnDirectorInfo";
     infoBtn.type = "button";
-    infoBtn.title = "画布同步、后端状态与 MCP 审计信息";
+    infoBtn.title = "作品打包导入/导出、画布同步、后端状态与 MCP 审计信息";
     infoBtn.onclick = () => {
       if (state.tab === "info") {
         state.tab = state.prevWorkTab && state.prevWorkTab !== "info" ? state.prevWorkTab : "global";
@@ -7595,7 +8699,7 @@
 
     // 主体区
     const body = el("div", "dr-body" + (state.project && state.tab === "chapter" ? " has-subtabs" : ""));
-    if (!state.project) {
+    if (!state.project && state.tab !== "info") {
       const ob = el("div", "dr-onboard");
       ob.appendChild(el("div", "", "创建你的第一部导演台作品"));
       ob.appendChild(el("div", "dr-mu", "以「作品」为顶层容器，统一管理全局文档（总方案/设定集/铁律）、素材库、多章节分镜、结构化提示词与轻量 NLE 剪辑。"));
@@ -7622,6 +8726,7 @@
         closeModal,
         sendTextToLocalAgent,
         refreshProjects,
+        loadProject,
         reloadCurrentWork,
         refreshBackends,
         refreshMcp,
@@ -7684,6 +8789,19 @@
     reload: reloadCurrentWork,
     refreshProjects,
     refreshUi,
+    getHostCtx: () => ({
+      project: state.project,
+      chapter: curChapter(),
+      saveProject,
+      saveProjectNow,
+      reloadCurrentWork,
+      rerender: render,
+      notify,
+      openModal,
+      closeModal,
+      freshVideoProviders,
+      h3Workflows: state.h3Workflows || [],
+    }),
     undo: undoDirector,
     redo: redoDirector,
     canUndo: canUndoDirector,

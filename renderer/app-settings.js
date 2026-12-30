@@ -643,7 +643,7 @@ function openSettingsBody() {
       webRow,
       "联网搜索（DeepSeek 服务端工具）",
       "开着时每一轮都随请求声明 deepseek_web_search / deepseek_read_url，由上游执行搜索与抓取；" +
-        "关掉则一条都不声明（省 token、不再产生联网调用）。只对 DeepSeek 官方与 MTNode 中转生效。",
+        "关掉则一条都不声明（省 token、不再产生联网调用）。只对 DeepSeek 官方与 MTNode 生效。",
     );
     /* 置灰口径 = 当前选中的服务商能不能吃这套协议（判据真源在 app-agent.js：
        providerSupportsServerWebTools，与会话下发用的是同一枚函数） */
@@ -662,7 +662,7 @@ function openSettingsBody() {
       }
       const g = defaultProviderGroups().filter((x) => x.id === route)[0];
       webNote.textContent = I18n.t(
-        "当前服务商「{name}」不走 DeepSeek 官方协议，声明这两条工具会被上游拒绝，所以这里不可用；换成 DeepSeek 官方或 MTNode 中转即恢复。",
+        "当前服务商「{name}」不走 DeepSeek 官方协议，声明这两条工具会被上游拒绝，所以这里不可用；换成 DeepSeek 官方或 MTNode 即恢复。",
         { name: (g && g.name) || route || I18n.t("（未选择）") },
       );
       webNote.style.display = "";
@@ -735,7 +735,7 @@ function openSettingsBody() {
       const line = document.createElement("div");
       line.className = "relay-sync" + (m.blocked || m.error ? " bad" : "");
       const name = document.createElement("b");
-      name.textContent = prov.name || I18n.t("MTNode 中转服务");
+      name.textContent = (prov.name && prov.name !== "MTNode 中转服务" && prov.name !== "MTNode 中转") ? prov.name : I18n.t("MTNode");
       line.appendChild(name);
       const bal = document.createElement("span");
       bal.textContent = " · " + I18n.t("可用余额 ");
@@ -3865,6 +3865,7 @@ const BUILTIN_VIDEO_PRESETS = [
     models: [
       { id: "happywan", api: "dashscope-video" },
       { id: "happywan-prime", api: "dashscope-video" },
+      { id: "qwen-image-3.5", api: "dashscope-image" },
     ],
   },
   {
@@ -3990,6 +3991,7 @@ const BUILTIN_VIDEO_PRESETS = [
       { id: "happywan", api: "bailian-cli" },
       { id: "happywan-prime", api: "bailian-cli" },
       { id: "wan3.0-video", api: "bailian-cli" },
+      { id: "qwen-image-3.5", api: "bailian-cli" },
       { id: "qwen-image-3.0", api: "bailian-cli" },
       { id: "qwen-audio-3.1-tts-flash", api: "bailian-cli" },
       { id: "qwen-audio-3.1-tts-plus", api: "bailian-cli" },
@@ -8908,22 +8910,65 @@ function relayPriceText(id, meta) {
   const coinYuan = Number((meta && meta.coinYuan) || 0) || 0.02; /* 1 币 = ¥0.02（云端汇率优先） */
   const per = 1 / coinYuan; /* 1 元 = 多少币 */
   const y = (v) => "¥" + (Number(v) || 0);
-  const c = (v) =>
-    (typeof costCoinText === "function"
-      ? costCoinText((Number(v) || 0) * per)
-      : String(Math.round((Number(v) || 0) * per * 100) / 100) +
-        (window.MtCoin && window.MtCoin.unitText ? window.MtCoin.unitText() : I18n.t(" 币")));
+  const coinLabel = (v) => {
+    const coins = (Number(v) || 0) * per;
+    const rounded = Math.round(coins * 100) / 100;
+    if (coins > 0 && rounded === 0) return "<0.01" + I18n.t("币");
+    return String(rounded) + I18n.t("币");
+  };
+  if (p.kind === "video") {
+    const ceilCoins = (y0) => {
+      const n = Number(y0);
+      return Number.isFinite(n) && n > 0 ? Math.ceil(n / coinYuan - 1e-9) : 0;
+    };
+    const tierTxt = (res, suf) => {
+      const ec = Number(p["coinsPerSec" + suf]);
+      const ry = Number(p["perSec" + suf]) || 0;
+      const by = Number(p["basePerSec" + suf]) || 0;
+      const cSec = ec > 0 ? Math.ceil(ec - 1e-9) : ceilCoins(ry);
+      const ySec = by > 0 || ec > 0 ? cSec * coinYuan : ry;
+      if (!(cSec > 0 || ySec > 0)) return "";
+      return res + " " + cSec + I18n.t("币") + "(¥" + ySec.toFixed(2) + ")/" + I18n.t("秒");
+    };
+    return [tierTxt("480P", "480p"), tierTxt("720P", "720p"), tierTxt("1080P", "1080p")]
+      .filter(Boolean)
+      .join(" · ");
+  }
   if (p.kind === "image") {
     const y0 = Number(p.perImageYuan) || 0;
-    return I18n.t("按张 ") + y(y0) + I18n.t("/张") + "（" + c(y0) + "）";
+    return y(y0) + I18n.t("/张") + "（" + coinLabel(y0) + I18n.t("/张") + "）";
   }
   const peak = Number(p.peakMultiplier) || 1;
   return (
-    I18n.t("入价 ") + y(p.cacheMiss) + I18n.t("/百万") +
-    I18n.t("（缓存命中 ") + y(p.cacheHit) + I18n.t("）· 出价 ") + y(p.output) + I18n.t("/百万") +
-    (peak > 1 ? I18n.t(" · 高峰 ×") + peak : "") +
-    "（" + c(p.cacheMiss) + I18n.t("起）")
+    I18n.t("入 ") + y(p.cacheMiss) + "(" + coinLabel(p.cacheMiss) + ")" +
+    I18n.t(" · 命中 ") + y(p.cacheHit) + "(" + coinLabel(p.cacheHit) + ")" +
+    I18n.t(" · 出 ") + y(p.output) + "(" + coinLabel(p.output) + ")" +
+    I18n.t("/百万") +
+    (peak > 1 ? I18n.t(" · 高峰 ×") + peak : "")
   );
+}
+
+function deepseekOfficialPriceText(modelId) {
+  if (typeof costPriceOf !== "function") return null;
+  const p = costPriceOf(modelId);
+  if (!p) return null;
+  const trimNum = (v) => String(Math.round(Number(v) * 10000) / 10000);
+  const ratio = typeof costOffPeakRatio === "function" ? costOffPeakRatio() : 0.5;
+  const text =
+    I18n.t("入 ¥") + trimNum(p.cacheMiss) +
+    I18n.t("（命中 ¥") + trimNum(p.cacheHit) +
+    I18n.t("）· 出 ¥") + trimNum(p.output) +
+    I18n.t("/百万 · 谷时半价") +
+    (p.estimated ? I18n.t("（估算）") : "");
+  const title =
+    I18n.t("DeepSeek 官方计价（每百万 token）") + "\n" +
+    I18n.t("高峰（工作日 9:00-12:00 / 14:00-18:00）：入 ¥") + trimNum(p.cacheMiss) +
+    I18n.t(" / 命中 ¥") + trimNum(p.cacheHit) +
+    I18n.t(" / 出 ¥") + trimNum(p.output) + "\n" +
+    I18n.t("空闲（其余时段与周末）：入 ¥") + trimNum(p.cacheMiss * ratio) +
+    I18n.t(" / 命中 ¥") + trimNum(p.cacheHit * ratio) +
+    I18n.t(" / 出 ¥") + trimNum(p.output * ratio);
+  return { text, title };
 }
 
 /* ── MTNode 中转服务的余额元件（鲸圆币）──────────────────────────────
@@ -8975,7 +9020,7 @@ function relayProvCard(prov, i, onChange) {
   head.appendChild(idx);
   const nameSpan = document.createElement("span");
   nameSpan.className = "prov-name" + (i === 0 ? " pri" : "");
-  nameSpan.textContent = prov.name || I18n.t("MTNode 中转服务");
+  nameSpan.textContent = (prov.name && prov.name !== "MTNode 中转服务" && prov.name !== "MTNode 中转") ? prov.name : I18n.t("MTNode");
   head.appendChild(nameSpan);
   const badge = document.createElement("span");
   badge.className = "relay-badge" + (state ? " bad" : "");
@@ -9049,7 +9094,7 @@ function relayProvCard(prov, i, onChange) {
     ),
     true,
   );
-  ro(I18n.t("名称"), prov.name || I18n.t("MTNode 中转服务"));
+  ro(I18n.t("名称"), (prov.name && prov.name !== "MTNode 中转服务" && prov.name !== "MTNode 中转") ? prov.name : I18n.t("MTNode"));
   ro(I18n.t("接口地址 Base URL"), prov.baseUrl || "", true);
   /* API Key：中转 Key 由账号托管，但**明文就在这张卡上**（主进程写进本机 config.json
      的那一串，见 docs/relay-admin.md）——这里显示完整值（等宽、可选中、长串换行）+ 复制按钮，
@@ -9194,14 +9239,14 @@ function relayProvCard(prov, i, onChange) {
     const kind = document.createElement("span");
     kind.className = "relay-kind";
     const k = (meta.kinds || {})[id];
-    kind.textContent = k === "image" ? I18n.t("图像") : I18n.t("文本");
+    kind.textContent = k === "video" ? I18n.t("视频") : k === "image" ? I18n.t("图像") : I18n.t("文本");
     row.appendChild(kind);
     const priceTxt = relayPriceText(id, meta);
     if (priceTxt) {
       const price = document.createElement("span");
       price.className = "relay-price";
       price.textContent = priceTxt;
-      price.title = I18n.t("本地计价用的价目（与中转站同一份）：文本按元/百万 token、图像按元/张");
+      price.title = I18n.t("本地计价用的价目（与中转站同一份）：文本按元/百万 token、图像按元/张、视频按鲸圆币/秒（按分辨率区分）");
       row.appendChild(price);
     }
     orderBox.appendChild(row);
@@ -9231,13 +9276,6 @@ function relayProvCard(prov, i, onChange) {
   stateLine.textContent =
     typeof MtRelay !== "undefined" ? MtRelay.stateText(prov) : "";
   card.appendChild(stateLine);
-
-  /* 中转服务警示（与充值窗同一份文案与样式，真源 = MtWallet.relayWarnEl）：
-     中转只供临时使用；LLM 模型不要轻信官方以外的中转站。MtWallet 缺席（老版渲染层）
-     时整块不出现，不影响这张卡原有信息。 */
-  if (window.MtWallet && window.MtWallet.relayWarnEl) {
-    card.appendChild(window.MtWallet.relayWarnEl());
-  }
 
   /* ── 启用开关（可改；手动停用后刷新不会自动恢复） ── */
   const offRow = document.createElement("label");
@@ -11317,6 +11355,17 @@ function provCard(prov, i, onChange) {
       row.appendChild(grip);
       row.appendChild(idxEl);
       row.appendChild(name);
+      if (typeof dsIsOfficialProvider === "function" && dsIsOfficialProvider(prov)) {
+        const dsPrice = deepseekOfficialPriceText(mid);
+        if (dsPrice) {
+          row.classList.add("has-model-price");
+          const priceEl = document.createElement("span");
+          priceEl.className = "mo-price";
+          priceEl.textContent = dsPrice.text;
+          priceEl.title = dsPrice.title;
+          row.appendChild(priceEl);
+        }
+      }
       /* llama.cpp 本地模型（插件托管那家）：状态徽标（未部署 / 加载中 / 运行中 / 加载失败）
          + 「部署 / 停止」两颗按钮 —— 状态由插件每次同步写进 prov.llamaModels（见
          llama/provider-sync.js 的 modelRows），这里只读它画；点按钮走 llama 宿主 IPC。 */

@@ -2567,6 +2567,32 @@ async function autoResumeInflightCloudTasks(opts) {
     const o = opts && typeof opts === "object" ? opts : {};
     const r = await window.api.cloudTasksList();
     if (!r || !r.ok || !Array.isArray(r.tasks) || !r.tasks.length) return;
+    const needsRelay = r.tasks.some((t) => t && String(t.providerId || "") === "mtnode-relay");
+    if (needsRelay && window.MtRelay && typeof window.MtRelay.flush === "function") {
+      try {
+        await window.MtRelay.flush();
+      } catch (_) {}
+    }
+    const cfgProvs = (typeof S !== "undefined" && S && S.config && Array.isArray(S.config.providers)) ? S.config.providers : [];
+    const hasRelayCard = cfgProvs.some((p) => p && (p.id === "mtnode-relay" || p.source === "mtnode-relay"));
+    if (needsRelay && !hasRelayCard && !window.__mtAutoResumeRelayHooked) {
+      window.__mtAutoResumeRelayHooked = true;
+      const retryLater = () => {
+        setTimeout(() => {
+          void autoResumeInflightCloudTasks({ fromRelayReady: true });
+        }, 300);
+      };
+      if (window.MtRelay && typeof window.MtRelay.onChange === "function") {
+        window.MtRelay.onChange((kind) => {
+          if (kind === "synced") retryLater();
+        });
+      }
+      if (window.MTNodeAuth && typeof window.MTNodeAuth.onChange === "function") {
+        window.MTNodeAuth.onChange((st) => {
+          if (st && st.signedIn) retryLater();
+        });
+      }
+    }
     const resumed = window.__mtAutoResumedTaskIds || (window.__mtAutoResumedTaskIds = new Set());
     const say = (msg, kind) => {
       try {
@@ -2581,29 +2607,48 @@ async function autoResumeInflightCloudTasks(opts) {
         window.MTDirector.isAllowed() &&
         window.MTDirectorMcp &&
         typeof window.MTDirectorMcp.execute === "function";
-      const dirTasks = canDir
-        ? r.tasks.filter((t) => t && t.scope === "director" && t.taskId && !resumed.has(t.taskId))
+      const dirVideoTasks = canDir
+        ? r.tasks.filter((t) => t && t.scope === "director" && t.kind !== "image_refine" && t.taskId && !resumed.has(t.taskId))
         : [];
-      if (dirTasks.length) {
+      const dirRefineTasks = canDir
+        ? r.tasks.filter((t) => t && t.scope === "director" && t.kind === "image_refine" && t.taskId && !resumed.has(t.taskId))
+        : [];
+      if (dirVideoTasks.length) {
         say(
-          I18n.t("检测到 ") + dirTasks.length + I18n.t(" 个重启前未完成的云端视频任务，正在自动续接（不重复计费）…"),
+          I18n.t("检测到 ") + dirVideoTasks.length + I18n.t(" 个重启前未完成的云端视频任务，正在自动续接（不重复计费）…"),
           "ok",
         );
-        dirTasks.forEach((t, idx) => {
+        dirVideoTasks.forEach((t, idx) => {
           resumed.add(t.taskId);
           setTimeout(async () => {
             try {
               if (typeof window.api.cloudTasksMarkAttempt === "function") {
                 Promise.resolve(window.api.cloudTasksMarkAttempt(t.id)).catch(() => {});
               }
+              const isFix = t.kind === "video_fix";
               const res = await window.MTDirectorMcp.execute(
-                "generate_shot_video",
-                {
-                  workId: t.workId,
-                  chapterId: t.chapterId,
-                  shotId: t.shotId,
-                  data: { resumeTaskId: t.taskId, startedAt: t.startedAt, autoResumed: true },
-                },
+                isFix ? "video_fix_generate" : "generate_shot_video",
+                isFix
+                  ? {
+                      workId: t.workId,
+                      chapterId: t.chapterId,
+                      shotId: t.shotId,
+                      takeId: t.takeId || "",
+                      assetId: t.assetId || "",
+                      data: {
+                        videoPath: t.videoPath || "",
+                        clipId: t.clipId || "",
+                        resumeTaskId: t.taskId,
+                        startedAt: t.startedAt,
+                        autoResumed: true,
+                      },
+                    }
+                  : {
+                      workId: t.workId,
+                      chapterId: t.chapterId,
+                      shotId: t.shotId,
+                      data: { resumeTaskId: t.taskId, startedAt: t.startedAt, autoResumed: true },
+                    },
                 { fromUi: true },
               );
               if (res && res.ok) {
@@ -2614,6 +2659,9 @@ async function autoResumeInflightCloudTasks(opts) {
                   void window.MTDirector.refreshUi({ workId: t.workId });
                 }
               } else if (res && res.error) {
+                if (/请先登录 MTNode 账号|未找到可用视频服务商|不可用或未就绪/i.test(String(res.error))) {
+                  resumed.delete(t.taskId);
+                }
                 if (/找不到目标分镜|作品不存在|找不到作品|E_NOT_FOUND/i.test(String(res.error)) && typeof window.api.cloudTasksRemove === "function") {
                   Promise.resolve(window.api.cloudTasksRemove({ id: t.id })).catch(() => {});
                 }
@@ -2624,6 +2672,143 @@ async function autoResumeInflightCloudTasks(opts) {
             }
           }, 120 * idx);
         });
+      }
+
+      if (dirRefineTasks.length) {
+        const runRefineResume = async (t) => {
+          if (typeof window.api.cloudTasksMarkAttempt === "function") {
+            Promise.resolve(window.api.cloudTasksMarkAttempt(t.id)).catch(() => {});
+          }
+          try {
+            const res = await window.MTDirectorMcp.execute(
+              "refine_asset_image",
+              {
+                workId: t.workId,
+                chapterId: t.chapterId || "",
+                assetId: t.assetId || "",
+                data: {
+                  scope: t.assetScope || (t.chapterId ? "chapter" : "global"),
+                  imagePath: t.sourceImagePath || "",
+                  imageEngineId: t.engineId || "",
+                  providerId: t.providerId || "",
+                  model: t.model || "",
+                  prompt: t.prompt || "",
+                  negative: t.negative || "",
+                  size: t.size || "auto",
+                  count: Number(t.count) || 1,
+                  imgQuality: t.imgQuality || "",
+                  imgBackground: t.imgBackground || "",
+                  consistentEdit: t.consistentEdit !== false,
+                  useCloudCompute: !!t.useCloudCompute,
+                  steps: t.steps,
+                  cfg: t.cfg,
+                  seed: t.seed,
+                  resumeTaskId: t.resumeMode === "poll_remote" ? t.taskId : "",
+                  resumeRecordId: t.id,
+                  startedAt: t.startedAt,
+                  autoResumed: true,
+                },
+              },
+              { fromUi: true },
+            );
+            if (res && res.ok) {
+              say(`已自动续接完成「${t.assetName || "图像"}」精修，并加入备选`, "ok");
+              if (window.MTDirector && typeof window.MTDirector.refreshUi === "function") {
+                void window.MTDirector.refreshUi({ workId: t.workId });
+              }
+            } else if (res && res.error) {
+              if (/请先登录 MTNode 账号|未找到|不可用或未就绪/i.test(String(res.error))) {
+                resumed.delete(t.taskId);
+              }
+              say(`图像精修续接 ${t.assetName || t.taskId} 失败：${res.error}`, "warn");
+            }
+          } catch (err) {
+            say(`图像精修续接异常：${(err && err.message) || err}`, "warn");
+          }
+        };
+
+        const autoRefines = dirRefineTasks.filter((t) => t.resumeMode === "poll_remote" || t.resumeMode === "local_restart");
+        const confirmRefines = dirRefineTasks.filter((t) => t.resumeMode !== "poll_remote" && t.resumeMode !== "local_restart");
+
+        if (autoRefines.length) {
+          say(`检测到 ${autoRefines.length} 个重启前未完成的图像精修任务，正在自动续接…`, "ok");
+          autoRefines.forEach((t, idx) => {
+            resumed.add(t.taskId);
+            setTimeout(() => { void runRefineResume(t); }, 180 * idx);
+          });
+        }
+
+        if (confirmRefines.length && typeof document !== "undefined" && document.body) {
+          confirmRefines.forEach((t) => resumed.add(t.taskId));
+          const mask = document.createElement("div");
+          mask.className = "dr-modal-mask dr-mcp-confirm-mask";
+          mask.setAttribute("role", "dialog");
+          mask.setAttribute("aria-modal", "true");
+          mask.dataset.drPersistent = "1";
+          const card = document.createElement("div");
+          card.className = "dr-mcp-confirm-card";
+          const hd = document.createElement("div");
+          hd.className = "dr-mcp-confirm-hd";
+          const hdTitle = document.createElement("span");
+          hdTitle.textContent = `↺ 恢复未完成的图像精修任务（${confirmRefines.length} 个）`;
+          const xBtn = document.createElement("button");
+          xBtn.type = "button";
+          xBtn.className = "dr-btn xs";
+          xBtn.textContent = "✕";
+          hd.append(hdTitle, xBtn);
+          const bd = document.createElement("div");
+          bd.className = "dr-mcp-confirm-bd";
+          const tip = document.createElement("div");
+          tip.textContent = "以下同步云端图像精修任务在重启前尚未收到结果，为避免重复计费，请确认是否继续续跑：";
+          bd.appendChild(tip);
+          confirmRefines.forEach((t) => {
+            const kv = document.createElement("div");
+            kv.className = "dr-mcp-confirm-kv";
+            const k1 = document.createElement("span"); k1.className = "k"; k1.textContent = "素材";
+            const v1 = document.createElement("span"); v1.textContent = `${t.assetName || t.sourceImagePath || "图像"}`;
+            const k2 = document.createElement("span"); k2.className = "k"; k2.textContent = "模型";
+            const v2 = document.createElement("span"); v2.textContent = `${t.model || t.engineId || "图像模型"}`;
+            const k3 = document.createElement("span"); k3.className = "k"; k3.textContent = "提示词";
+            const v3 = document.createElement("span"); v3.textContent = String(t.prompt || "").slice(0, 80);
+            kv.append(k1, v1, k2, v2, k3, v3);
+            bd.appendChild(kv);
+          });
+          const ft = document.createElement("div");
+          ft.className = "dr-mcp-confirm-ft";
+          const dropBtn = document.createElement("button");
+          dropBtn.type = "button";
+          dropBtn.className = "dr-btn sm";
+          dropBtn.textContent = "放弃并清理";
+          const goBtn = document.createElement("button");
+          goBtn.type = "button";
+          goBtn.className = "dr-btn sm pri";
+          goBtn.textContent = "立即续跑";
+          ft.append(dropBtn, goBtn);
+          card.append(hd, bd, ft);
+          mask.appendChild(card);
+          const close = () => {
+            document.removeEventListener("keydown", onKey, true);
+            if (mask.parentNode) mask.parentNode.removeChild(mask);
+          };
+          const onKey = (ev) => {
+            if (ev.key === "Escape") { ev.preventDefault(); ev.stopPropagation(); close(); }
+          };
+          xBtn.onclick = close;
+          dropBtn.onclick = () => {
+            confirmRefines.forEach((t) => {
+              if (typeof window.api.cloudTasksRemove === "function") {
+                Promise.resolve(window.api.cloudTasksRemove({ id: t.id })).catch(() => {});
+              }
+            });
+            close();
+          };
+          goBtn.onclick = () => {
+            close();
+            confirmRefines.forEach((t, idx) => setTimeout(() => { void runRefineResume(t); }, 150 * idx));
+          };
+          document.addEventListener("keydown", onKey, true);
+          document.body.appendChild(mask);
+        }
       }
     }
 

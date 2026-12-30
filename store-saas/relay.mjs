@@ -60,23 +60,53 @@ const DEFAULT_MODELS = [
   { id: "gpt-image-2.5-sunburst-vip", upstream: "image", upstreamId: "image" },
   { id: "gpt-image-2.5-flare-vip", upstream: "image", upstreamId: "image" },
   { id: "gpt-image-2-vip", upstream: "image", upstreamId: "image" },
+  { id: "qwen-image-3.5", upstream: "image", upstreamId: "happywan" },
   { id: "happywan", upstream: "video", upstreamId: "happywan", allowUsers: ["ms2308"] },
   { id: "happywan-prime", upstream: "video", upstreamId: "happywan", allowUsers: ["ms2308"] },
+  { id: "wan3.0", upstream: "video", upstreamId: "happywan", upstreamModel: "wan3.0-video", allowUsers: ["ms2308"] },
+  { id: "wan3.0-prime", upstream: "video", upstreamId: "happywan", upstreamModel: "wan3.0-video-prime", allowUsers: ["ms2308"] },
 ];
 
 /**
- * 默认价表（**元 / 百万 tokens**、**元 / 张** 与 **元 / 秒**）—— 数字取自官方价目页，改价不必改代码：
+ * 默认价表（**元 / 百万 tokens**、**元 / 张** 与 **鲸圆币 / 元 每秒**）—— 数字取自官方价目页，改价不必改代码：
  *   · DeepSeek（https://api-docs.deepseek.com/zh-cn/quick_start/pricing）：
  *     deepseek-flash 缓存命中 0.02 / 未命中 1 / 输出 4；deepseek-v4-pro 0.15 / 4.5 / 13.5。
  *     高峰价为空闲价的 2 倍；高峰时段 = 北京时间周一至周五 9:00-12:00、14:00-18:00
  *     （中国法定节假日官方算空闲价，代码无法自行判断，用 MTNODE_RELAY_PEAK_OFF 列日期补上）。
  *   · gpt-image-2.5-vip 家族：上游报价 0.03 美元/张，按固定 1 美元 = 7 元折成 **0.21 元/张**
  *     （每次调用即计费，与尺寸无关）；界面与接口只出现元，不再出现美元与汇率。
- *   · HappyWan 视频（APIYI 默认 98 折 = 阿里云官方每秒人民币价 × 0.98）：
- *     happywan 480P 0.294 / 720P 0.588 / 1080P 1.176 元/秒；
- *     happywan-prime 480P 0.441 / 720P 0.882 / 1080P 1.764 元/秒。
+ *   · 千问按量付费视频（1 鲸圆币 = ¥0.02，折后每秒鲸圆币向上取整 ceil，等价元 = coinsPerSec × 0.02）：
+ *     - happywan（官方 0.30/0.60/1.20，折扣 0.81）→ 13(¥0.26) / 25(¥0.50) / 49(¥0.98)
+ *     - happywan-prime（官方 0.45/0.90/1.80，折扣 0.91）→ 21(¥0.42) / 41(¥0.82) / 82(¥1.64)
+ *     - wan3.0（上游 wan3.0-video，官方 0.30/0.60/1.20，折扣 0.61）→ 10(¥0.20) / 19(¥0.38) / 37(¥0.74)
+ *     - wan3.0-prime（上游 wan3.0-video-prime，官方 0.45/0.90/1.80，折扣 0.71）→ 16(¥0.32) / 32(¥0.64) / 64(¥1.28)
  */
 const LEGACY_USD_CNY = 7; // 只用于把旧配置里的 perImageUsd 读成元/张（一次性兼容），新配置不含美元
+const COIN_YUAN_DEF = 0.02;
+function ceilCoinsOfYuan(yuan) {
+  const n = Number(yuan);
+  if (!Number.isFinite(n) || n <= 0) return 0;
+  return Math.ceil(n / COIN_YUAN_DEF - 1e-9);
+}
+function buildVideoPrice(discount, b480, b720, b1080) {
+  const d = Number.isFinite(Number(discount)) && Number(discount) > 0 ? Number(discount) : 1;
+  const c480 = ceilCoinsOfYuan(b480 * d);
+  const c720 = ceilCoinsOfYuan(b720 * d);
+  const c1080 = ceilCoinsOfYuan(b1080 * d);
+  return {
+    kind: "video",
+    discount: d,
+    basePerSec480p: round8(b480),
+    basePerSec720p: round8(b720),
+    basePerSec1080p: round8(b1080),
+    coinsPerSec480p: c480,
+    coinsPerSec720p: c720,
+    coinsPerSec1080p: c1080,
+    perSec480p: round8(c480 * COIN_YUAN_DEF),
+    perSec720p: round8(c720 * COIN_YUAN_DEF),
+    perSec1080p: round8(c1080 * COIN_YUAN_DEF),
+  };
+}
 const DEFAULT_PRICES = {
   "deepseek-flash": { kind: "text", cacheHit: 0.02, cacheMiss: 1, output: 4, peakMultiplier: 2 },
   "deepseek-v4-pro": { kind: "text", cacheHit: 0.15, cacheMiss: 4.5, output: 13.5, peakMultiplier: 2 },
@@ -85,8 +115,12 @@ const DEFAULT_PRICES = {
   "gpt-image-2.5-sunburst-vip": { kind: "image", perImageYuan: 0.21 },
   "gpt-image-2.5-flare-vip": { kind: "image", perImageYuan: 0.21 },
   "gpt-image-2-vip": { kind: "image", perImageYuan: 0.21 },
-  "happywan": { kind: "video", perSec480p: 0.294, perSec720p: 0.588, perSec1080p: 1.176 },
-  "happywan-prime": { kind: "video", perSec480p: 0.441, perSec720p: 0.882, perSec1080p: 1.764 },
+  // 千问官方定价（cn-beijing）：1K输入 ¥0.05/张，1K生成 ¥0.08/张，2K输入 ¥0.05/张，2K生成 ¥0.16/张
+  "qwen-image-3.5": { kind: "image", perImageYuan: 0.08, perImage2kYuan: 0.16, perInputImageYuan: 0.05 },
+  "happywan": buildVideoPrice(0.81, 0.30, 0.60, 1.20),
+  "happywan-prime": buildVideoPrice(0.91, 0.45, 0.90, 1.80),
+  "wan3.0": buildVideoPrice(0.61, 0.30, 0.60, 1.20),
+  "wan3.0-prime": buildVideoPrice(0.71, 0.45, 0.90, 1.80),
 };
 
 /** 默认上游列表（管理台可增删改；env 只作首次缺省与 Key 兜底，见 loadConfig）。 */
@@ -115,9 +149,9 @@ const DEFAULT_UPSTREAM_LIST = [
   },
   {
     id: "happywan",
-    name: "APIYI HappyWan（视频）",
+    name: "千问 · 按量付费（视频）",
     kind: "video",
-    base: "https://api.apiyi.com/v1",
+    base: "https://maas.qianwenaiapi.com/api/v1",
     key: "",
     keyEnv: "MTNODE_RELAY_VIDEO_KEY",
     baseEnv: "MTNODE_RELAY_VIDEO_BASE",
@@ -252,14 +286,43 @@ function normPrice(entry, kind) {
        之后一律只认 perImageYuan；界面与接口都不再出现美元。 */
     const legacy = o.perImageUsd != null ? o.perImageUsd : o.per_image_usd;
     const yuan = o.perImageYuan != null ? o.perImageYuan : (o.per_image_yuan != null ? o.per_image_yuan : null);
-    return { kind: "image", perImageYuan: yuan != null ? num(yuan) : round8(num(legacy) * LEGACY_USD_CNY) };
+    const outImg = { kind: "image", perImageYuan: yuan != null ? num(yuan) : round8(num(legacy) * LEGACY_USD_CNY) };
+    const y2k = num(o.perImage2kYuan != null ? o.perImage2kYuan : o.per_image_2k_yuan);
+    const yIn = num(o.perInputImageYuan != null ? o.perInputImageYuan : o.per_input_image_yuan);
+    if (y2k > 0) outImg.perImage2kYuan = y2k;
+    if (yIn > 0) outImg.perInputImageYuan = yIn;
+    return outImg;
   }
   if (k === "video") {
+    const b480 = num(o.basePerSec480p != null ? o.basePerSec480p : o.base_per_sec_480p);
+    const b720 = num(o.basePerSec720p != null ? o.basePerSec720p : o.base_per_sec_720p);
+    const b1080 = num(o.basePerSec1080p != null ? o.basePerSec1080p : o.base_per_sec_1080p);
+    const hasBase = b480 > 0 || b720 > 0 || b1080 > 0;
+    if (hasBase) {
+      const discount = num(o.discount) > 0 ? num(o.discount) : 1;
+      return buildVideoPrice(discount, b480, b720, b1080);
+    }
     const fallback = num(o.perSecYuan != null ? o.perSecYuan : o.per_sec_yuan);
-    const p480 = o.perSec480p != null ? o.perSec480p : (o.per_sec_480p != null ? o.per_sec_480p : fallback);
-    const p720 = o.perSec720p != null ? o.perSec720p : (o.per_sec_720p != null ? o.per_sec_720p : fallback);
-    const p1080 = o.perSec1080p != null ? o.perSec1080p : (o.per_sec_1080p != null ? o.per_sec_1080p : fallback);
-    return { kind: "video", perSec480p: num(p480), perSec720p: num(p720), perSec1080p: num(p1080) };
+    const p480 = num(o.perSec480p != null ? o.perSec480p : (o.per_sec_480p != null ? o.per_sec_480p : fallback));
+    const p720 = num(o.perSec720p != null ? o.perSec720p : (o.per_sec_720p != null ? o.per_sec_720p : fallback));
+    const p1080 = num(o.perSec1080p != null ? o.perSec1080p : (o.per_sec_1080p != null ? o.per_sec_1080p : fallback));
+    const c480 = ceilCoinsOfYuan(p480);
+    const c720 = ceilCoinsOfYuan(p720);
+    const c1080 = ceilCoinsOfYuan(p1080);
+    const d = num(o.discount) > 0 ? num(o.discount) : 1;
+    return {
+      kind: "video",
+      discount: d,
+      basePerSec480p: 0,
+      basePerSec720p: 0,
+      basePerSec1080p: 0,
+      coinsPerSec480p: c480,
+      coinsPerSec720p: c720,
+      coinsPerSec1080p: c1080,
+      perSec480p: p480,
+      perSec720p: p720,
+      perSec1080p: p1080,
+    };
   }
   return {
     kind: "text",
@@ -585,12 +648,103 @@ function textCostYuan(cfg, model, usage, atMs) {
   };
 }
 
-/** 图像费用：上游不返 usage，按「张数 × 元/张」计（每次调用即计费，失败不算）。 */
-function imageCostYuan(cfg, model, images) {
+/** 判断图像尺寸是否属于 2K 档（>1.8M 像素或最大边 >=1920 或显式含 2k）。 */
+function is2KImageSize(sizeStr, width, height) {
+  const s = String(sizeStr || "").trim().toLowerCase();
+  let w = Number(width) || 0;
+  let h = Number(height) || 0;
+  if (!(w > 0 && h > 0) && s) {
+    const m = /^(\d{2,5})\s*[x*×]\s*(\d{2,5})$/i.exec(s);
+    if (m) {
+      w = Number(m[1]) || 0;
+      h = Number(m[2]) || 0;
+    }
+  }
+  if (w > 0 && h > 0) {
+    return w * h > 1800000 || Math.max(w, h) >= 1920;
+  }
+  return /\b2k\b/i.test(s);
+}
+
+/** 图像费用：普通模型按「张数 × 元/张」；支持 2K 与输入图单价的模型（如 qwen-image-3.5）精确叠加输入图与档位价。 */
+function imageCostYuan(cfg, model, images, opts) {
   const price = cfg.prices[model] || normPrice({}, "image");
+  const o = opts && typeof opts === "object" ? opts : {};
   const n = Math.max(1, Math.floor(Number(images) || 1));
-  const yuan = n * (price.perImageYuan || 0);
-  return { yuan: round8(yuan), detail: { images: n, perImageYuan: round8(price.perImageYuan || 0) } };
+  const inputImages = Math.max(0, Math.floor(Number(o.inputImages) || 0));
+  const has2k = Number(price.perImage2kYuan) > 0;
+  const is2k = has2k && is2KImageSize(o.size, o.width, o.height);
+  const outUnit = is2k ? Number(price.perImage2kYuan) : (Number(price.perImageYuan) || 0);
+  const inUnit = Number(price.perInputImageYuan) > 0 ? Number(price.perInputImageYuan) : 0;
+  const yuan = n * outUnit + inputImages * inUnit;
+  const detail = { images: n, perImageYuan: round8(outUnit) };
+  if (has2k) detail.tier = is2k ? "2k" : "1k";
+  if (inputImages > 0 || inUnit > 0) {
+    detail.inputImages = inputImages;
+    detail.perInputImageYuan = round8(inUnit);
+  }
+  return { yuan: round8(yuan), detail };
+}
+
+/** 判断图像上游是否走千问 / 阿里云百炼 DashScope multimodal-generation 原生协议。 */
+function isDashscopeImageUpstream(up, m) {
+  if (isDashscopeVideoUpstream(up)) return true;
+  if (up && up.id === "happywan") return true;
+  if (m && /^qwen-image/i.test(String(m.upstreamModel || m.id || "")) && up && up.kind === "video") return true;
+  return false;
+}
+
+/** 纯 Node multipart/form-data 解析器：提取文本字段与二进制文件段（供 DashScope 图像编辑协议转换）。 */
+function parseMultipartFormData(rawBuf, contentType) {
+  const fields = {};
+  const files = [];
+  const ct = String(contentType || "");
+  const bm = /boundary=(?:"([^"]+)"|([^;\s]+))/i.exec(ct);
+  if (!bm || !Buffer.isBuffer(rawBuf) || !rawBuf.length) return { fields, files };
+  const boundary = "--" + (bm[1] || bm[2] || "").trim();
+  if (boundary.length <= 2) return { fields, files };
+  const sep = Buffer.from(boundary, "latin1");
+  let pos = 0;
+  const crlf = Buffer.from("\r\n\r\n", "latin1");
+  while (pos < rawBuf.length) {
+    const start = rawBuf.indexOf(sep, pos);
+    if (start < 0) break;
+    const afterSep = start + sep.length;
+    if (rawBuf[afterSep] === 45 && rawBuf[afterSep + 1] === 45) break; // --
+    let partStart = afterSep;
+    if (rawBuf[partStart] === 13 && rawBuf[partStart + 1] === 10) partStart += 2;
+    else if (rawBuf[partStart] === 10) partStart += 1;
+    const nextStart = rawBuf.indexOf(sep, partStart);
+    if (nextStart < 0) break;
+    let partEnd = nextStart;
+    if (rawBuf[partEnd - 2] === 13 && rawBuf[partEnd - 1] === 10) partEnd -= 2;
+    else if (rawBuf[partEnd - 1] === 10) partEnd -= 1;
+    pos = nextStart;
+
+    const hdrEnd = rawBuf.indexOf(crlf, partStart);
+    if (hdrEnd < 0 || hdrEnd > partEnd) continue;
+    const hdrText = rawBuf.slice(partStart, hdrEnd).toString("utf8");
+    const bodyBuf = rawBuf.slice(hdrEnd + 4, partEnd);
+    const nm = /name="([^"]+)"/i.exec(hdrText);
+    if (!nm) continue;
+    const name = nm[1];
+    const fnm = /filename="([^"]*)"/i.exec(hdrText);
+    if (fnm) {
+      const ctm = /content-type:\s*([^\r\n;]+)/i.exec(hdrText);
+      let mime = ctm ? ctm[1].trim().toLowerCase() : "";
+      if (!mime || mime === "application/octet-stream") {
+        const ext = (path.extname(fnm[1] || "").slice(1) || "png").toLowerCase();
+        mime = VIDEO_MEDIA_MIME[ext] || "image/png";
+      }
+      files.push({ name, filename: fnm[1] || "image.png", mime, buf: bodyBuf });
+    } else {
+      const val = bodyBuf.toString("utf8");
+      if (fields[name] === undefined) fields[name] = val;
+      else if (Array.isArray(fields[name])) fields[name].push(val);
+      else fields[name] = [fields[name], val];
+    }
+  }
+  return { fields, files };
 }
 
 /**
@@ -616,13 +770,76 @@ function imageCountOf(raw, isEdit) {
   }
 }
 
-/** 该模型在指定分辨率（480P / 720P / 1080P，缺省 1080P）下的每秒单价（元/秒）。 */
-function videoRateYuan(cfg, model, resolution) {
+/** 判断视频上游是否走千问 / 阿里云百炼 DashScope 原生异步协议。 */
+function isDashscopeVideoUpstream(up) {
+  const base = String((up && up.base) || "").trim();
+  return /maas\.qianwenaiapi\.com|aliyuncs\.com|\/api\/v\d+$/i.test(base);
+}
+
+/** 将 DashScope 原生响应归一成统一 /v1/videos 结构（兼容客户端与结算器）。 */
+function normalizeDashscopeVideoResp(rawJson, fallbackModel) {
+  const j = rawJson && typeof rawJson === "object" ? rawJson : {};
+  const out = j.output && typeof j.output === "object" ? j.output : {};
+  const usage = j.usage && typeof j.usage === "object" ? j.usage : {};
+  const rawSt = String(out.task_status || j.task_status || j.status || "").trim().toUpperCase();
+  let status = "queued";
+  if (rawSt === "PENDING" || rawSt === "QUEUED") status = "queued";
+  else if (rawSt === "RUNNING" || rawSt === "IN_PROGRESS") status = "in_progress";
+  else if (rawSt === "SUCCEEDED" || rawSt === "COMPLETED") status = "completed";
+  else if (rawSt === "FAILED" || rawSt === "CANCELED" || rawSt === "CANCELLED" || rawSt === "ERROR" || rawSt === "UNKNOWN") status = "failed";
+  else if (rawSt) status = rawSt.toLowerCase();
+
+  const taskId = String(out.task_id || j.task_id || j.id || "").trim();
+  const videoUrl = String(out.video_url || out.result_url || j.video_url || j.url || "").trim();
+  const lastFrameUrl = String(out.last_frame_url || j.last_frame_url || "").trim();
+  const outSec = Number(usage.output_video_duration || usage.video_duration || usage.duration || out.duration || j.seconds || 0) || 0;
+  const inSec = Number(usage.input_video_duration || 0) || 0;
+  const servedModel = String(usage.served_model || out.served_model || "").trim();
+  const errMsg = String(out.message || j.message || (j.error && (j.error.message || j.error)) || "").trim();
+  const res = {
+    id: taskId,
+    task_id: taskId,
+    object: "video",
+    model: fallbackModel || servedModel || "",
+    status,
+    video_url: videoUrl,
+    url: videoUrl,
+    last_frame_url: lastFrameUrl,
+    seconds: outSec,
+    input_seconds: inSec,
+    served_model: servedModel,
+    usage: j.usage || null,
+    output: out,
+    request_id: j.request_id || "",
+  };
+  if (status === "failed" && errMsg) res.error = { message: errMsg, code: out.code || j.code || "failed" };
+  return res;
+}
+
+/** 该模型在指定分辨率（480P / 720P / 1080P，缺省 1080P）下的计费信息（鲸圆币 ceil + 等价元）。 */
+function videoRateInfo(cfg, model, resolution) {
   const price = cfg.prices[model] || normPrice({}, "video");
   const r = String(resolution || "1080P").toUpperCase();
-  if (r === "480P") return round8(Number(price.perSec480p) || 0);
-  if (r === "720P") return round8(Number(price.perSec720p) || 0);
-  return round8(Number(price.perSec1080p) || 0);
+  const suffix = r === "480P" ? "480p" : r === "720P" ? "720p" : "1080p";
+  const basePerSec = round8(Number(price["basePerSec" + suffix]) || 0);
+  const rawPerSec = round8(Number(price["perSec" + suffix]) || 0);
+  const coinsPerSec = Number(price["coinsPerSec" + suffix]) > 0
+    ? Math.ceil(Number(price["coinsPerSec" + suffix]) - 1e-9)
+    : ceilCoinsOfYuan(rawPerSec);
+  const yuanPerSec = basePerSec > 0 || Number(price["coinsPerSec" + suffix]) > 0
+    ? round8(coinsPerSec * COIN_YUAN)
+    : rawPerSec;
+  return {
+    coinsPerSec,
+    yuanPerSec,
+    discount: Number(price.discount) > 0 ? Number(price.discount) : 1,
+    basePerSec,
+  };
+}
+
+/** 该模型在指定分辨率（480P / 720P / 1080P，缺省 1080P）下的每秒单价（元/秒）。 */
+function videoRateYuan(cfg, model, resolution) {
+  return videoRateInfo(cfg, model, resolution).yuanPerSec;
 }
 
 /** 媒体文件扩展名 → MIME（只收白名单内的图/视频/音频格式）。 */
@@ -794,10 +1011,9 @@ export function createRelay(deps) {
   }
 
   /** 图像调用的应付额（元）：张数 × 元/张（缺省 1 张）。为 0（没配价目）时不拦。 */
-  function imageReserveYuan(model, images) {
-    const price = cfg.prices[model] || normPrice({}, "image");
-    const n = Math.max(1, Math.floor(Number(images) || 1));
-    return round8(n * (Number(price.perImageYuan) || 0));
+  /** 图像调用前应付额估算（按张数、分辨率档位与输入参考图张数；仅用于原子余额预留）。 */
+  function imageReserveYuan(model, images, opts) {
+    return imageCostYuan(cfg, model, images, opts).yuan;
   }
 
   /** 余额不足的统一文案（余额 / 应付额都按元给，用户一眼知道还差多少）。 */
@@ -982,21 +1198,26 @@ export function createRelay(deps) {
    *  本地计价（Token 统计里的「中转按币」）与这里同源 —— 后台改价 / 改高峰倍率，
    *  客户端跟着变，不必发版。字段见 normPrice：文本 cacheHit / cacheMiss / output
    *  （元每百万 token）+ peakMultiplier（高峰倍率），图像 perImageYuan（元/张）。 */
-  function userModels(user) {
+  function userCatalogModels(user) {
     const fresh = (db.users || []).find((u) => u.id === (user && user.id)) || user;
-    const total = totalCentsOf(fresh);
-    if (total <= 0) return [];
     return (cfg.models || [])
       .filter((m) => m.enabled !== false && modelAllowedForUser(m, fresh) && upstreamOf(m) && upstreamOf(m).enabled !== false)
       .map((m) => {
         const up = upstreamOf(m) || {};
         return {
           id: m.id,
-          kind: up.kind === "video" ? "video" : up.kind === "image" ? "image" : "text",
+          kind: m.upstream === "video" ? "video" : m.upstream === "image" ? "image" : (up.kind === "video" ? "video" : up.kind === "image" ? "image" : "text"),
           upstream: m.upstream,
           price: Object.assign({}, cfg.prices[m.id] || normPrice({}, m.upstream)),
         };
       });
+  }
+
+  function userModels(user) {
+    const fresh = (db.users || []).find((u) => u.id === (user && user.id)) || user;
+    const total = totalCentsOf(fresh);
+    if (total <= 0) return [];
+    return userCatalogModels(fresh);
   }
 
   /** 该账号**一张图的最低门槛**（元）：可用余额 < 它 ⇒ 图像调用必然 402（文本不受影响）。
@@ -1119,11 +1340,23 @@ export function createRelay(deps) {
     const chargeCents = Math.max(0, centsOfYuan(costYuan));
     const payCents = Math.min(chargeCents, availCents);
     const shortfallCents = round8(chargeCents - payCents);
+    if (!(payCents > 0)) {
+      return {
+        ok: true,
+        skipped: true,
+        idempotent: false,
+        chargedYuan: 0,
+        shortfallYuan: yuanOfCents(shortfallCents),
+        balanceYuan: yuanOfCents(totalCentsOf(user)),
+        wholeYuan: 0,
+      };
+    }
     const out = await wallet.chargeRelayUsage({
       user,
       amountCents: payCents,
       note: shortfallCents > 0 ? note + "（余额不足，按本次上限扣减，欠 " + yuanText(yuanOfCents(shortfallCents)) + " 元未计）" : note,
       meta,
+      idempotencyKey: opt && opt.idempotencyKey ? String(opt.idempotencyKey) : "",
     });
     if (out && out.ok === false) {
       console.warn("[relay] 扣费失败 " + (out.code || "") + " " + (out.error || "") + " userId=" + userId);
@@ -1132,7 +1365,9 @@ export function createRelay(deps) {
     const afterCents = round8((Number(out.balanceCents) || 0) + (Number(out.subCents) || 0));
     return {
       ok: true,
-      chargedYuan: yuanOfCents(payCents),
+      skipped: !!out.skipped,
+      idempotent: !!out.idempotent,
+      chargedYuan: yuanOfCents(Number(out.chargedCents) || 0),
       shortfallYuan: yuanOfCents(shortfallCents),
       balanceYuan: yuanOfCents(afterCents),
       wholeYuan: yuanOfCents(Number(out.wholeCents) || 0),
@@ -1204,11 +1439,14 @@ export function createRelay(deps) {
       ip: ctx.clientIp || "",
     };
     try {
+      const chargeOpt = {};
+      if (info.capCents != null) chargeOpt.capCents = info.capCents;
+      if (info.idempotencyKey) chargeOpt.idempotencyKey = info.idempotencyKey;
       const r = await chargeYuan(user.id, cost, info.note, {
         model: info.model,
         endpoint: info.endpoint,
         costYuan: round8(cost),
-      }, info.capCents != null ? { capCents: info.capCents } : null);
+      }, Object.keys(chargeOpt).length ? chargeOpt : null);
       rec.chargedCents = centsOfYuan(r.chargedYuan);
       const afterCents = centsOfYuan(r.balanceYuan);
       rec.balanceCents = Math.floor(afterCents + 1e-9);
@@ -1219,6 +1457,11 @@ export function createRelay(deps) {
       const short = Number(r.shortfallYuan) || 0;
       rec.note = info.note + " · 实扣 " + yuanText(Number(r.chargedYuan) || 0) + " 元" + (short > 0 ? "（余额不足，欠 " + yuanText(short) + " 元未计）" : "");
       if (!r.ok) await saveDb();
+      if (r.ok && (r.idempotent || !(rec.chargedCents > 0))) {
+        rec.skipped = true;
+        rec.idempotent = !!r.idempotent;
+        return rec;
+      }
     } catch (e) {
       // 扣费失败不改变「上游已成功」的事实：接口照常回，账留痕等人工核。
       console.error("[relay] 扣费异常：" + ((e && e.message) || e) + " userId=" + user.id);
@@ -1430,18 +1673,20 @@ export function createRelay(deps) {
     return undefined;
   }
 
-  /* ---------- 端点：图像（generations 走 JSON；edits 走 multipart 整包转发） ---------- */
+  /* ---------- 端点：图像（generations 走 JSON；edits 走 multipart；DashScope 图像上游自动转换协议） ---------- */
   async function handleImages(ctx, kind) {
     const raw = await readBody(ctx.req);
     const isEdit = kind === "edits";
     let model = "";
+    let parsedJson = null;
+    let parsedMp = null;
     if (isEdit) {
-      // multipart 里取 model 字段（只为白名单校验，正文不解析、原样转发）
       const m = /name="model"\r?\n\r?\n([^\r\n]+)/.exec(raw.toString("latin1"));
       model = m ? m[1].trim() : "";
     } else {
       try {
-        model = String((JSON.parse(raw.toString("utf8") || "{}") || {}).model || "").trim();
+        parsedJson = JSON.parse(raw.toString("utf8") || "{}") || {};
+        model = String(parsedJson.model || "").trim();
       } catch {
         return sendError(ctx.res, 400, "请求体不是合法 JSON", "invalid_json");
       }
@@ -1451,9 +1696,112 @@ export function createRelay(deps) {
     const up = hit.up;
     if (!up.key) return notConfigured(ctx.res, hit.m, up);
 
-    /* 余额门禁（图像）：按**本次应付额**（张数 × 元/张）原子预留，不足即 402 且不转上游 ——
-       修正前只看「余额 > 0」，余额 0.10 也能出一张 0.21 的图（结算时按可用额夹紧，只归零不变负）。 */
-    const needYuan = imageReserveYuan(hit.m.id, imageCountOf(raw, isEdit));
+    const isDsImg = isDashscopeImageUpstream(up, hit.m);
+    let dsPayload = null;
+    let reserveOpts = {};
+    if (isDsImg) {
+      let prompt = "";
+      let size = "";
+      let reqN = 1;
+      let background = "";
+      let forceRgba = false;
+      let consistentEdit = undefined;
+      let promptExtend = true;
+      let seed = undefined;
+      const inputImgs = [];
+      const pushImgStr = (s) => {
+        const val = String(s || "").trim();
+        if (val && inputImgs.length < 10) inputImgs.push(val);
+      };
+      if (isEdit) {
+        parsedMp = parseMultipartFormData(raw, ctx.req.headers["content-type"]);
+        const f = parsedMp.fields || {};
+        prompt = String(Array.isArray(f.prompt) ? f.prompt[0] : (f.prompt || "")).trim();
+        size = String(Array.isArray(f.size) ? f.size[0] : (f.size || "")).trim();
+        reqN = Math.max(1, Math.min(4, Math.floor(Number(Array.isArray(f.n) ? f.n[0] : (f.n || f.count || 1)) || 1)));
+        background = String(Array.isArray(f.background) ? f.background[0] : (f.background || "")).trim().toLowerCase();
+        const fr = String(Array.isArray(f.force_rgba) ? f.force_rgba[0] : (f.force_rgba || "")).trim().toLowerCase();
+        if (fr === "true" || fr === "1" || background === "transparent") forceRgba = true;
+        const ce = String(Array.isArray(f.consistent_edit) ? f.consistent_edit[0] : (f.consistent_edit || "")).trim().toLowerCase();
+        if (ce === "true" || ce === "1") consistentEdit = true;
+        else if (ce === "false" || ce === "0") consistentEdit = false;
+        const pe = String(Array.isArray(f.prompt_extend) ? f.prompt_extend[0] : (f.prompt_extend || "")).trim().toLowerCase();
+        if (pe === "false" || pe === "0") promptExtend = false;
+        const sd = Number(Array.isArray(f.seed) ? f.seed[0] : f.seed);
+        if (Number.isFinite(sd) && sd >= 0) seed = Math.floor(sd);
+        for (const fl of parsedMp.files || []) {
+          if (/^image(\[\])?$/i.test(fl.name) && fl.buf && fl.buf.length && inputImgs.length < 10) {
+            inputImgs.push("data:" + (fl.mime || "image/png") + ";base64," + fl.buf.toString("base64"));
+          }
+        }
+        const imgField = f.image || f.images;
+        if (typeof imgField === "string") pushImgStr(imgField);
+        else if (Array.isArray(imgField)) imgField.forEach(pushImgStr);
+      } else {
+        const j = parsedJson || {};
+        prompt = String(j.prompt || "").trim();
+        size = String(j.size || "").trim();
+        reqN = Math.max(1, Math.min(4, Math.floor(Number(j.n != null ? j.n : (j.count != null ? j.count : 1)) || 1)));
+        background = String(j.background || "").trim().toLowerCase();
+        if (j.force_rgba === true || background === "transparent") forceRgba = true;
+        if (j.consistent_edit === true) consistentEdit = true;
+        else if (j.consistent_edit === false) consistentEdit = false;
+        if (j.prompt_extend === false) promptExtend = false;
+        if (Number.isFinite(Number(j.seed)) && Number(j.seed) >= 0) seed = Math.floor(Number(j.seed));
+        if (typeof j.image === "string") pushImgStr(j.image);
+        else if (Array.isArray(j.image)) j.image.forEach(pushImgStr);
+        if (Array.isArray(j.images)) j.images.forEach(pushImgStr);
+      }
+      if (!prompt) return sendError(ctx.res, 400, "缺少 prompt 参数", "invalid_request");
+      const content = [];
+      for (const imgVal of inputImgs) content.push({ image: imgVal });
+      content.push({ text: prompt });
+      const params = { prompt_extend: promptExtend };
+      if (reqN > 1) params.n = reqN;
+      if (size && size.toLowerCase() !== "auto") {
+        const dsSize = size.replace(/[x×]/i, "*");
+        if (/^\d{2,5}\*\d{2,5}$/.test(dsSize)) params.size = dsSize;
+      }
+      if (forceRgba) {
+        params.force_rgba = true;
+      } else if (inputImgs.length > 0 && consistentEdit !== false) {
+        params.consistent_edit = consistentEdit === undefined ? true : consistentEdit;
+      }
+      if (seed !== undefined) params.seed = seed;
+      dsPayload = {
+        model: hit.m.upstreamModel,
+        input: { messages: [{ role: "user", content }] },
+        parameters: params,
+      };
+      reserveOpts = { size: size || params.size || "", inputImages: inputImgs.length };
+    } else {
+      const mPrice = cfg.prices[hit.m.id] || {};
+      if (Number(mPrice.perImage2kYuan) > 0 || Number(mPrice.perInputImageYuan) > 0) {
+        if (isEdit) {
+          parsedMp = parseMultipartFormData(raw, ctx.req.headers["content-type"]);
+          const f = parsedMp.fields || {};
+          const szVal = String(Array.isArray(f.size) ? f.size[0] : (f.size || "")).trim();
+          let inCnt = (parsedMp.files || []).filter((fl) => /^image(\[\])?$/i.test(fl.name) && fl.buf && fl.buf.length).length;
+          const imgField = f.image || f.images;
+          if (typeof imgField === "string" && imgField.trim()) inCnt++;
+          else if (Array.isArray(imgField)) inCnt += imgField.filter(Boolean).length;
+          reserveOpts = { size: szVal, inputImages: inCnt };
+        } else if (parsedJson) {
+          let inCnt = 0;
+          if (typeof parsedJson.image === "string" && parsedJson.image.trim()) inCnt = 1;
+          else if (Array.isArray(parsedJson.image)) inCnt = parsedJson.image.filter(Boolean).length;
+          if (Array.isArray(parsedJson.images)) inCnt += parsedJson.images.filter(Boolean).length;
+          reserveOpts = { size: String(parsedJson.size || "").trim(), inputImages: inCnt };
+        }
+      }
+    }
+
+    /* 余额门禁（图像）：按**本次应付额**原子预留，不足即 402 且不转上游 */
+    const needYuan = imageReserveYuan(
+      hit.m.id,
+      isDsImg ? (Number(dsPayload.parameters && dsPayload.parameters.n) || 1) : imageCountOf(raw, isEdit),
+      reserveOpts,
+    );
     const hold = reserveImageCharge(ctx.user.id, centsOfYuan(needYuan));
     if (!hold.ok) {
       return sendError(
@@ -1469,27 +1817,106 @@ export function createRelay(deps) {
     try {
       let upres;
       try {
-        upres = await callUpstream(ctx, up, "/images/" + kind, {
-          method: "POST",
-          headers: {
-            "Content-Type": ctx.req.headers["content-type"] || (isEdit ? "multipart/form-data" : "application/json"),
-            Authorization: "Bearer " + up.key,
-            Accept: "application/json",
-          },
-          body: raw,
-        }, up.timeoutMs);
+        if (isDsImg) {
+          upres = await callUpstream(ctx, up, "/services/aigc/multimodal-generation/generation", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Authorization: "Bearer " + up.key,
+              Accept: "application/json",
+            },
+            body: Buffer.from(JSON.stringify(dsPayload), "utf8"),
+          }, up.timeoutMs);
+        } else {
+          upres = await callUpstream(ctx, up, "/images/" + kind, {
+            method: "POST",
+            headers: {
+              "Content-Type": ctx.req.headers["content-type"] || (isEdit ? "multipart/form-data" : "application/json"),
+              Authorization: "Bearer " + up.key,
+              Accept: "application/json",
+            },
+            body: raw,
+          }, up.timeoutMs);
+        }
       } catch (e) {
         return sendError(ctx.res, 502, "上游请求失败：" + ((e && e.message) || e), "upstream_error", "api_error");
       }
       const { res: ur } = upres;
       const buf = Buffer.from(await ur.arrayBuffer());
+      if (isDsImg) {
+        if (!ur.ok) {
+          const headers = Object.assign({ "Content-Type": ur.headers.get("content-type") || "application/json; charset=utf-8", "Content-Length": buf.length, "Cache-Control": "no-store" }, corsHeaders());
+          if (ctx.res.destroyed) return undefined;
+          if (!ctx.res.headersSent) ctx.res.writeHead(ur.status, headers);
+          return ctx.res.end(buf);
+        }
+        const rawJ = parseJsonLoose(buf.toString("utf8"), null);
+        const outObj = rawJ && rawJ.output && typeof rawJ.output === "object" ? rawJ.output : {};
+        const usageObj = rawJ && rawJ.usage && typeof rawJ.usage === "object" ? rawJ.usage : {};
+        const imgUrls = [];
+        const choices = Array.isArray(outObj.choices) ? outObj.choices : [];
+        for (const ch of choices) {
+          const parts = ch && ch.message && Array.isArray(ch.message.content) ? ch.message.content : [];
+          for (const pt of parts) {
+            if (pt && typeof pt.image === "string" && pt.image.trim()) imgUrls.push(pt.image.trim());
+          }
+        }
+        if (!imgUrls.length && Array.isArray(outObj.results)) {
+          for (const rr of outObj.results) {
+            if (rr && typeof rr.url === "string" && rr.url.trim()) imgUrls.push(rr.url.trim());
+          }
+        }
+        if (!imgUrls.length) {
+          return sendError(ctx.res, 502, "上游未返回图像内容", "upstream_error", "api_error");
+        }
+        const dataItems = [];
+        for (const u of imgUrls) {
+          if (/^data:image\//i.test(u)) {
+            const b64 = u.split(",")[1] || "";
+            dataItems.push({ b64_json: b64 });
+          } else {
+            let b64 = "";
+            try {
+              const dl = await fetch(u);
+              if (dl.ok) {
+                const db = Buffer.from(await dl.arrayBuffer());
+                if (db.length) b64 = db.toString("base64");
+              }
+            } catch { /* 拉取失败仍返回 url 给客户端兜底 */ }
+            const row = { url: u };
+            if (b64) row.b64_json = b64;
+            dataItems.push(row);
+          }
+        }
+        const costOpts = {
+          size: reserveOpts.size,
+          width: Number(usageObj.width) || 0,
+          height: Number(usageObj.height) || 0,
+          inputImages: reserveOpts.inputImages || 0,
+        };
+        const cost = imageCostYuan(cfg, hit.m.id, dataItems.length, costOpts);
+        const tierLabel = cost.detail.tier ? (" · " + cost.detail.tier.toUpperCase()) : "";
+        const inLabel = cost.detail.inputImages ? (" · 输入 " + cost.detail.inputImages + " 张") : "";
+        await settle(ctx, {
+          kind: "image", model: hit.m.id, upstreamModel: hit.m.upstreamModel, endpoint: "images/" + kind,
+          cost: cost.yuan, detail: cost.detail, ms: Date.now() - started,
+          capCents: hold.cents > 0 ? hold.cents : null,
+          note: "中转扣费 · " + hit.m.id + tierLabel + " · 出图 " + cost.detail.images + " 张" + inLabel + " · 计费 " + yuanText(cost.yuan) + " 元",
+        });
+        return sendJson(ctx.res, 200, {
+          created: Math.floor(Date.now() / 1000),
+          model: hit.m.id,
+          data: dataItems,
+          usage: usageObj,
+        });
+      }
       if (ur.ok) {
         let images = 1;
         try {
           const j = JSON.parse(buf.toString("utf8"));
           if (j && Array.isArray(j.data) && j.data.length) images = j.data.length;
         } catch { /* 非 JSON：按 1 张计 */ }
-        const cost = imageCostYuan(cfg, hit.m.id, images);
+        const cost = imageCostYuan(cfg, hit.m.id, images, reserveOpts);
         await settle(ctx, {
           kind: "image", model: hit.m.id, upstreamModel: hit.m.upstreamModel, endpoint: "images/" + kind,
           cost: cost.yuan, detail: cost.detail, ms: Date.now() - started,
@@ -1544,14 +1971,11 @@ export function createRelay(deps) {
   }
 
   async function handleVideoMediaUpload(ctx) {
-    const hasVideoAccess = (cfg.models || []).some(
+    const allowedVideoModels = (cfg.models || []).filter(
       (m) => m.upstream === "video" && m.enabled !== false && modelAllowedForUser(m, ctx.user),
     );
-    if (!hasVideoAccess) {
+    if (!allowedVideoModels.length) {
       return sendError(ctx.res, 403, "视频中转功能当前仅面向内测账号开放", "model_access_denied", "permission_error");
-    }
-    if (!videoMediaDir) {
-      return sendError(ctx.res, 503, "中转站未配置临时媒体存储目录（dataDir）", "relay_not_configured", "api_error");
     }
     const ext = videoMediaExtFrom(ctx.req.headers["x-media-ext"], ctx.req.headers["content-type"]);
     if (!ext || !VIDEO_MEDIA_MIME[ext]) {
@@ -1574,13 +1998,67 @@ export function createRelay(deps) {
     if (!raw || !raw.length) {
       return sendError(ctx.res, 400, "上传媒体内容为空", "invalid_request");
     }
+    const contentType = VIDEO_MEDIA_MIME[ext];
+    const reqModelId = String(ctx.req.headers["x-media-model"] || "").trim();
+    const targetModel = (reqModelId && allowedVideoModels.find((m) => m.id === reqModelId)) || allowedVideoModels[0];
+    const targetUp = targetModel ? upstreamOf(targetModel) : null;
+    if (targetUp && targetUp.key && isDashscopeVideoUpstream(targetUp)) {
+      const upModel = String(targetModel.upstreamModel || targetModel.id || "happywan").trim();
+      const policyUrl = stripSlash(targetUp.base) + "/uploads?action=getPolicy&model=" + encodeURIComponent(upModel);
+      let polRes;
+      try {
+        polRes = await fetch(policyUrl, {
+          method: "GET",
+          headers: { Authorization: "Bearer " + targetUp.key, "Content-Type": "application/json" },
+        });
+      } catch (e) {
+        return sendError(ctx.res, 502, "获取百炼 OSS 上传凭证失败：" + ((e && e.message) || e), "upstream_error", "api_error");
+      }
+      const polText = await polRes.text();
+      const polJson = parseJsonLoose(polText, null);
+      if (!polRes.ok || !polJson) {
+        return sendError(ctx.res, 502, "获取百炼 OSS 上传凭证失败：HTTP " + polRes.status, "upstream_error", "api_error");
+      }
+      const d = polJson.data || polJson;
+      if (!d || !d.upload_host || !d.upload_dir || !d.policy || !d.signature || !d.oss_access_key_id) {
+        return sendError(ctx.res, 502, "百炼 OSS 上传凭证缺少必要字段", "upstream_error", "api_error");
+      }
+      const safeName = ("media_" + crypto.randomBytes(6).toString("hex") + "." + ext);
+      const key = String(d.upload_dir).replace(/\/+$/, "") + "/" + Date.now() + "_" + safeName;
+      const fd = new FormData();
+      fd.append("OSSAccessKeyId", String(d.oss_access_key_id));
+      fd.append("Signature", String(d.signature));
+      fd.append("policy", String(d.policy));
+      if (d.x_oss_object_acl != null) fd.append("x-oss-object-acl", String(d.x_oss_object_acl));
+      if (d.x_oss_forbid_overwrite != null) fd.append("x-oss-forbid-overwrite", String(d.x_oss_forbid_overwrite));
+      fd.append("key", key);
+      fd.append("success_action_status", "200");
+      fd.append("file", new Blob([raw], { type: contentType }), safeName);
+      let ossRes;
+      try {
+        ossRes = await fetch(String(d.upload_host), { method: "POST", body: fd });
+      } catch (e) {
+        return sendError(ctx.res, 502, "上传媒体至百炼 OSS 失败：" + ((e && e.message) || e), "upstream_error", "api_error");
+      }
+      if (!ossRes.ok) {
+        return sendError(ctx.res, 502, "上传媒体至百炼 OSS 失败：HTTP " + ossRes.status, "upstream_error", "api_error");
+      }
+      return sendJson(ctx.res, 200, {
+        ok: true,
+        url: "oss://" + key,
+        expiresAt: Date.now() + VIDEO_MEDIA_TTL_MS,
+        size: raw.length,
+      });
+    }
+    if (!videoMediaDir) {
+      return sendError(ctx.res, 503, "中转站未配置临时媒体存储目录（dataDir）", "relay_not_configured", "api_error");
+    }
     const tok = crypto.randomBytes(24).toString("hex");
     const fileName = tok + "." + ext;
     fs.mkdirSync(videoMediaDir, { recursive: true });
     const filePath = path.join(videoMediaDir, fileName);
     fs.writeFileSync(filePath, raw);
     const expiresAt = Date.now() + VIDEO_MEDIA_TTL_MS;
-    const contentType = VIDEO_MEDIA_MIME[ext];
     mediaFiles.set(fileName, { tok, ext, filePath, contentType, size: raw.length, expiresAt, userId: ctx.user.id });
     const base = videoPublicBaseUrl();
     return sendJson(ctx.res, 200, {
@@ -1651,7 +2129,7 @@ export function createRelay(deps) {
 
   /* ---------- 端点：视频（APIYI HappyWan /v1/videos 兼容 + 持久化预扣结算 + 任务找回） ---------- */
 
-  function sanitizeVideoPayload(body, upstreamModel) {
+  function sanitizeVideoPayload(body, upstreamModel, isDashscope) {
     const inp = body && body.input && typeof body.input === "object" ? body.input : {};
     const prm = body && body.parameters && typeof body.parameters === "object" ? body.parameters : {};
     const prompt = inp.prompt != null ? String(inp.prompt) : (body && body.prompt != null ? String(body.prompt) : "");
@@ -1663,11 +2141,13 @@ export function createRelay(deps) {
     let hasFrames = false;
     let hasRefs = false;
     let hasRefVideo = false;
+    let hasOssMedia = false;
     for (const item of rawMedia) {
       if (!item || typeof item !== "object") continue;
       const t = String(item.type || "").trim();
       const u = String(item.url || "").trim();
       if (!t || !u) continue;
+      if (u.startsWith("oss://")) hasOssMedia = true;
       if (t === "first_frame" || t === "last_frame") hasFrames = true;
       else if (t === "reference_image" || t === "reference_video" || t === "reference_audio") {
         hasRefs = true;
@@ -1686,8 +2166,11 @@ export function createRelay(deps) {
 
     const outInput = {};
     if (prompt.trim()) outInput.prompt = prompt.trim();
+    const negPrompt = inp.negative_prompt != null ? String(inp.negative_prompt).trim() : "";
+    if (isDashscope && negPrompt) outInput.negative_prompt = negPrompt;
     if (media.length) outInput.media = media;
 
+    const maxDur = /wan3\.0/i.test(String(upstreamModel || "")) ? 30 : 45;
     const rawTaskType = String(prm.reference_task_type || "auto").trim();
     const taskType = VALID_VIDEO_TASK_TYPES.has(rawTaskType) ? rawTaskType : "auto";
     const rawRes = String(prm.resolution || "1080P").trim().toUpperCase();
@@ -1695,8 +2178,8 @@ export function createRelay(deps) {
     let ratio = String(prm.ratio || "adaptive").trim();
     if (!VALID_VIDEO_RATIO.has(ratio)) ratio = "adaptive";
     let duration = prm.duration != null ? Math.round(Number(prm.duration)) : -1;
-    if (!Number.isFinite(duration) || (duration !== -1 && (duration < 2 || duration > 45))) {
-      duration = -1;
+    if (!Number.isFinite(duration) || (duration !== -1 && (duration < 2 || duration > maxDur))) {
+      duration = duration > maxDur ? maxDur : -1;
     }
     if (taskType === "edit") {
       ratio = "adaptive";
@@ -1717,81 +2200,130 @@ export function createRelay(deps) {
       output_format: outputFormat,
       watermark: !!prm.watermark,
     };
+    if (isDashscope) {
+      const shotType = String(prm.shot_type || "").trim().toLowerCase();
+      if (shotType === "single" || shotType === "multi") outParams.shot_type = shotType;
+    }
     return {
       payload: { model: upstreamModel, input: outInput, parameters: outParams },
       resolution,
       duration,
+      maxDur,
       hasRefVideo,
+      hasOssMedia,
       promptHead: prompt.trim().slice(0, 120),
     };
   }
 
-  /** 幂等结算一条视频任务：failed 零扣费；completed 按实际输出秒数 + 参考视频秒数结算（上限 = 预扣 holdCents）。 */
+  const settlingVideoTasks = new Map();
+
+  /** 幂等结算一条视频任务：failed 零扣费；completed 按实际输出秒数 + 参考视频秒数按鲸圆币 ceil 结算（上限 = 预扣 holdCents）。 */
   async function settleVideoTask(task, upstreamJson, clientIp) {
     if (!task || task.settled) return task;
-    const j = upstreamJson && typeof upstreamJson === "object" ? upstreamJson : {};
-    const st = String(j.status || "").trim().toLowerCase();
-    task.updatedAt = Date.now();
-    if (st === "queued" || st === "in_progress") {
-      task.status = st;
-      return task;
+    const tid = String(task.taskId || "");
+    if (tid && settlingVideoTasks.has(tid)) {
+      return await settlingVideoTasks.get(tid);
     }
-    if (st === "failed" || st === "error" || st === "canceled" || st === "cancelled") {
-      task.status = "failed";
-      task.settled = true;
-      task.holdCents = 0;
-      task.chargedYuan = 0;
-      task.errorMsg = String((j.error && (j.error.message || j.error)) || j.message || "failed");
-      await saveDb();
-      return task;
-    }
-    if (st === "completed" || st === "succeeded") {
-      const outSec = Number(j.seconds) > 0
-        ? Number(j.seconds)
-        : (Number(task.reqDuration) > 0 ? Number(task.reqDuration) : 5);
-      const inSec = Math.max(0, Number(task.inputVideoSec) || 0);
-      const billedSec = Math.round((outSec + inSec) * 100) / 100;
-      const ratePerSec = Number(task.ratePerSec) || 0;
-      const costYuan = round8(billedSec * ratePerSec);
-      const videoUrl = String(j.video_url || j.url || "");
-      const lastFrameUrl = String(j.last_frame_url || "");
-      const expiresAt = Number(j.expires_at) || 0;
-      const capCents = Number(task.holdCents) > 0 ? Number(task.holdCents) : null;
-      task.status = "completed";
-      task.settled = true;
-      task.actualSeconds = billedSec;
-      task.videoUrl = videoUrl;
-      task.lastFrameUrl = lastFrameUrl;
-      task.expiresAt = expiresAt;
-      task.holdCents = 0;
+    const run = (async () => {
+      if (task.settled) return task;
+      const j = upstreamJson && typeof upstreamJson === "object" ? upstreamJson : {};
+      const st = String(j.status || "").trim().toLowerCase();
+      task.updatedAt = Date.now();
+      if (st === "queued" || st === "in_progress") {
+        task.status = st;
+        return task;
+      }
+      if (st === "failed" || st === "error" || st === "canceled" || st === "cancelled") {
+        task.status = "failed";
+        task.settled = true;
+        task.holdCents = 0;
+        task.chargedYuan = 0;
+        task.errorMsg = String((j.error && (j.error.message || j.error)) || j.message || "failed");
+        await saveDb();
+        console.log("[relay][video] settled taskId=" + task.taskId + " status=failed sec=0 chargedYuan=0");
+        return task;
+      }
+      if (st === "completed" || st === "succeeded") {
+        const outSec = Number(j.seconds) > 0
+          ? Number(j.seconds)
+          : (Number(task.reqDuration) > 0 ? Number(task.reqDuration) : 5);
+        const inSec = Number(j.input_seconds) > 0
+          ? Number(j.input_seconds)
+          : Math.max(0, Number(task.inputVideoSec) || 0);
+        const billedSec = Math.round((outSec + inSec) * 100) / 100;
 
-      const user = (db.users || []).find((u) => u.id === task.userId) || { id: task.userId, username: task.username || "" };
-      const rec = await settle(
-        { user, clientIp: clientIp || task.ip || "" },
-        {
-          kind: "video",
-          model: task.model,
-          upstreamModel: task.upstreamModel,
-          endpoint: "videos",
-          cost: costYuan,
-          detail: {
-            videoSeconds: billedSec,
-            outSeconds: outSec,
-            inputVideoSec: inSec,
-            resolution: task.resolution,
-            ratePerSec,
-            taskId: task.taskId,
+        // 若上游 Prime 自动降级为标准版，按实际 served_model 对应的标准版费率结算
+        let effectiveModel = task.model;
+        let rateInfo = {
+          coinsPerSec: Number(task.rateCoinsPerSec) || ceilCoinsOfYuan(Number(task.ratePerSec) || 0),
+          yuanPerSec: Number(task.ratePerSec) || 0,
+        };
+        const servedModel = String(j.served_model || "").trim().toLowerCase();
+        if (servedModel && /-prime$/i.test(String(task.upstreamModel || "")) && !/-prime$/i.test(servedModel)) {
+          const stdHit = (cfg.models || []).find(
+            (m) => m && m.upstream === "video" && String(m.upstreamModel || m.id).toLowerCase() === servedModel,
+          );
+          if (stdHit) {
+            effectiveModel = stdHit.id;
+            rateInfo = videoRateInfo(cfg, stdHit.id, task.resolution);
+          }
+        }
+        const billedCoins = rateInfo.coinsPerSec > 0
+          ? Math.ceil(billedSec * rateInfo.coinsPerSec - 1e-9)
+          : ceilCoinsOfYuan(billedSec * rateInfo.yuanPerSec);
+        const costYuan = rateInfo.coinsPerSec > 0
+          ? round8(billedCoins * COIN_YUAN)
+          : round8(billedSec * rateInfo.yuanPerSec);
+        const videoUrl = String(j.video_url || j.url || "");
+        const lastFrameUrl = String(j.last_frame_url || "");
+        const expiresAt = Number(j.expires_at) || 0;
+        const capCents = Number(task.holdCents) > 0 ? Number(task.holdCents) : null;
+        task.status = "completed";
+        task.settled = true;
+        task.actualSeconds = billedSec;
+        task.videoUrl = videoUrl;
+        task.lastFrameUrl = lastFrameUrl;
+        task.expiresAt = expiresAt;
+        task.holdCents = 0;
+
+        const user = (db.users || []).find((u) => u.id === task.userId) || { id: task.userId, username: task.username || "" };
+        const rec = await settle(
+          { user, clientIp: clientIp || task.ip || "" },
+          {
+            kind: "video",
+            model: effectiveModel,
+            upstreamModel: servedModel || task.upstreamModel,
+            endpoint: "videos",
+            cost: costYuan,
+            idempotencyKey: tid ? "relay_video:" + tid : "",
+            detail: {
+              videoSeconds: billedSec,
+              outSeconds: outSec,
+              inputVideoSec: inSec,
+              resolution: task.resolution,
+              ratePerSec: rateInfo.yuanPerSec,
+              rateCoinsPerSec: rateInfo.coinsPerSec,
+              billedCoins,
+              taskId: task.taskId,
+            },
+            ms: Math.max(0, Date.now() - (Number(task.createdAt) || Date.now())),
+            capCents,
+            note: "中转扣费 · " + effectiveModel + " · " + task.resolution + " " + billedSec + "s · " + billedCoins + " 币（" + yuanText(costYuan, 2) + " 元）",
           },
-          ms: Math.max(0, Date.now() - (Number(task.createdAt) || Date.now())),
-          capCents,
-          note: "中转扣费 · " + task.model + " · " + task.resolution + " " + billedSec + "s · 计费 " + yuanText(costYuan) + " 元",
-        },
-      );
-      task.chargedYuan = yuanOfCents(rec && rec.chargedCents);
-      await saveDb();
+        );
+        task.chargedYuan = yuanOfCents(rec && rec.chargedCents);
+        await saveDb();
+        console.log("[relay][video] settled taskId=" + task.taskId + " status=completed sec=" + billedSec + " chargedYuan=" + task.chargedYuan);
+        return task;
+      }
       return task;
+    })();
+    if (tid) settlingVideoTasks.set(tid, run);
+    try {
+      return await run;
+    } finally {
+      if (tid) settlingVideoTasks.delete(tid);
     }
-    return task;
   }
 
   function videoUpstreamForTask(task) {
@@ -1812,19 +2344,24 @@ export function createRelay(deps) {
     if (!task || task.settled) return null;
     const up = videoUpstreamForTask(task);
     if (!up || !up.key) return null;
+    const isDs = isDashscopeVideoUpstream(up);
+    const pollPath = isDs
+      ? "/tasks/" + encodeURIComponent(task.taskId)
+      : "/videos/" + encodeURIComponent(task.taskId);
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(new Error("poll timeout")), timeoutMs || 15000);
     try {
-      const res = await fetch(stripSlash(up.base) + "/videos/" + encodeURIComponent(task.taskId), {
+      const res = await fetch(stripSlash(up.base) + pollPath, {
         method: "GET",
         headers: { Authorization: "Bearer " + up.key, Accept: "application/json" },
         signal: ctrl.signal,
       });
       if (!res.ok) return null;
-      const j = parseJsonLoose(await res.text(), null);
-      if (!j || typeof j !== "object") return null;
-      await settleVideoTask(task, j, task.ip || "");
-      return j;
+      const raw = parseJsonLoose(await res.text(), null);
+      if (!raw || typeof raw !== "object") return null;
+      const norm = isDs ? normalizeDashscopeVideoResp(raw, task.model) : raw;
+      await settleVideoTask(task, norm, task.ip || "");
+      return norm;
     } catch {
       return null;
     } finally {
@@ -1901,13 +2438,19 @@ export function createRelay(deps) {
     const metaIn = body._mtnode && typeof body._mtnode === "object" ? body._mtnode : {};
     const inputVideoSec = Math.max(0, Math.min(45, Number(metaIn.inputVideoSec) || 0));
 
-    const san = sanitizeVideoPayload(body, hit.m.upstreamModel);
+    const isDs = isDashscopeVideoUpstream(up);
+    const san = sanitizeVideoPayload(body, hit.m.upstreamModel, isDs);
     if (san.error) return sendError(ctx.res, 400, san.error, "invalid_request");
 
-    const ratePerSec = videoRateYuan(cfg, hit.m.id, san.resolution);
-    const estOutSec = san.duration >= 2 && san.duration <= 45 ? san.duration : 45;
-    const estInSec = san.hasRefVideo ? (inputVideoSec > 0 ? Math.ceil(inputVideoSec) : 45) : 0;
-    const holdYuan = round8((estOutSec + estInSec) * ratePerSec);
+    const rateInfo = videoRateInfo(cfg, hit.m.id, san.resolution);
+    const estOutSec = san.duration >= 2 && san.duration <= san.maxDur ? san.duration : san.maxDur;
+    const estInSec = san.hasRefVideo ? (inputVideoSec > 0 ? Math.ceil(inputVideoSec) : san.maxDur) : 0;
+    const holdCoins = rateInfo.coinsPerSec > 0
+      ? Math.ceil((estOutSec + estInSec) * rateInfo.coinsPerSec - 1e-9)
+      : ceilCoinsOfYuan((estOutSec + estInSec) * rateInfo.yuanPerSec);
+    const holdYuan = rateInfo.coinsPerSec > 0
+      ? round8(holdCoins * COIN_YUAN)
+      : round8((estOutSec + estInSec) * rateInfo.yuanPerSec);
     const holdCents = centsOfYuan(holdYuan);
 
     const hold = reserveImageCharge(ctx.user.id, holdCents);
@@ -1915,8 +2458,7 @@ export function createRelay(deps) {
       const availYuan = yuanOfCents(liveCentsOf(ctx.user));
       const coinRate = COIN_YUAN > 0 ? COIN_YUAN : 0.02;
       const availCoins = Math.round(availYuan / coinRate);
-      const holdCoins = Math.ceil(holdYuan / coinRate);
-      const durNote = san.duration === -1 ? "（duration=-1 按 45 秒上限预扣，完成后按实际秒数退差）" : "";
+      const durNote = san.duration === -1 ? "（duration=-1 按 " + san.maxDur + " 秒上限预扣，完成后按实际秒数退差）" : "";
       return sendError(
         ctx.res,
         402,
@@ -1928,15 +2470,21 @@ export function createRelay(deps) {
     }
 
     try {
+      const createPath = isDs ? "/services/aigc/video-generation/video-synthesis" : "/videos";
+      const reqHeaders = {
+        "Content-Type": "application/json",
+        Authorization: "Bearer " + up.key,
+        Accept: "application/json",
+      };
+      if (isDs) {
+        reqHeaders["X-DashScope-Async"] = "enable";
+        if (san.hasOssMedia) reqHeaders["X-DashScope-OssResourceResolve"] = "enable";
+      }
       let upres;
       try {
-        upres = await callUpstream(ctx, up, "/videos", {
+        upres = await callUpstream(ctx, up, createPath, {
           method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: "Bearer " + up.key,
-            Accept: "application/json",
-          },
+          headers: reqHeaders,
           body: Buffer.from(JSON.stringify(san.payload), "utf8"),
         }, up.timeoutMs);
       } catch (e) {
@@ -1951,7 +2499,8 @@ export function createRelay(deps) {
         }
         return ctx.res.destroyed ? undefined : ctx.res.end(buf);
       }
-      const j = parseJsonLoose(buf.toString("utf8"), null);
+      const rawJ = parseJsonLoose(buf.toString("utf8"), null);
+      const j = isDs && rawJ ? normalizeDashscopeVideoResp(rawJ, hit.m.id) : rawJ;
       const taskId = String((j && (j.id || j.task_id)) || "").trim();
       if (taskId) {
         const now = Date.now();
@@ -1966,7 +2515,8 @@ export function createRelay(deps) {
           resolution: san.resolution,
           reqDuration: san.duration,
           inputVideoSec,
-          ratePerSec,
+          ratePerSec: rateInfo.yuanPerSec,
+          rateCoinsPerSec: rateInfo.coinsPerSec,
           holdCents: hold.cents,
           status: String((j && j.status) || "queued").toLowerCase(),
           settled: false,
@@ -1982,6 +2532,7 @@ export function createRelay(deps) {
           updatedAt: now,
         });
         await saveDb();
+        console.log("[relay][video] submitted user=" + (ctx.user.username || ctx.user.id) + " model=" + hit.m.id + " res=" + san.resolution + " taskId=" + taskId);
       }
       const outObj = j && typeof j === "object" ? Object.assign({}, j) : { raw: buf.toString("utf8") };
       const fresh = (db.users || []).find((u) => u.id === ctx.user.id) || ctx.user;
@@ -2023,9 +2574,13 @@ export function createRelay(deps) {
       return notConfigured(ctx.res, null, up);
     }
 
+    const isDs = isDashscopeVideoUpstream(up);
+    const pollPath = isDs
+      ? "/tasks/" + encodeURIComponent(id)
+      : "/videos/" + encodeURIComponent(id);
     let upres;
     try {
-      upres = await callUpstream(ctx, up, "/videos/" + encodeURIComponent(id), {
+      upres = await callUpstream(ctx, up, pollPath, {
         method: "GET",
         headers: { Authorization: "Bearer " + up.key, Accept: "application/json" },
       }, 30000);
@@ -2057,7 +2612,8 @@ export function createRelay(deps) {
       }
       return ctx.res.destroyed ? undefined : ctx.res.end(buf);
     }
-    const j = parseJsonLoose(buf.toString("utf8"), null) || {};
+    const rawJ = parseJsonLoose(buf.toString("utf8"), null) || {};
+    const j = isDs ? normalizeDashscopeVideoResp(rawJ, task.model) : rawJ;
     if (!task.settled) await settleVideoTask(task, j, ctx.clientIp);
     const outObj = Object.assign({}, j, {
       mtnode_balance_yuan: yuanOfCents(liveCentsOf(fresh)),
@@ -2463,6 +3019,7 @@ export function createRelay(deps) {
     listUpstreamModels: adminListUpstreamModels,
     issueTestKey: issueTestKey,
     userModels: userModels,
+    userCatalogModels: userCatalogModels,
     /* 峰谷判据的两半：客户端本地对账要用与云端**完全相同**的公式（见 textCostYuan），
        所以把「节假日豁免日期」与「鲸圆币汇率」也随快照一起给出去（只读、不含凭据）。
        yuanPrecision = 对外元的小数位（8 = 1e-8 元）：客户端按它决定显示精度，

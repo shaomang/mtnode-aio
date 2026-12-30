@@ -285,7 +285,22 @@
   let modalEl = null;
   let hostHudEl = null;
   let hostHudTimer = null;
-  let hostHudMinimized = false;
+  const HOST_HUD_MIN_LS_KEY = "mtnode.compute.hostHudMinimized";
+  let hostHudMinimized = (() => {
+    try {
+      return typeof localStorage !== "undefined" && localStorage.getItem(HOST_HUD_MIN_LS_KEY) === "1";
+    } catch {
+      return false;
+    }
+  })();
+  function setHostHudMinimized(val) {
+    hostHudMinimized = !!val;
+    try {
+      if (typeof localStorage !== "undefined") {
+        localStorage.setItem(HOST_HUD_MIN_LS_KEY, hostHudMinimized ? "1" : "0");
+      }
+    } catch {}
+  }
   let pickerEl = null;
   let pickerResolve = null;
   let pickerQueue = Promise.resolve();
@@ -314,6 +329,45 @@
       .replace(/</g, "&lt;")
       .replace(/>/g, "&gt;")
       .replace(/"/g, "&quot;");
+  }
+
+  function humanizeComputeError(raw) {
+    const s = String(raw == null ? "" : raw).trim();
+    if (!s) return "";
+    if (/\bECONNRESET\b|socket hang up|\bEPIPE\b/i.test(s)) {
+      return T("网络连接被重置（连接意外中断，请重试）");
+    }
+    if (/\bETIMEDOUT\b|http_timeout|relay_put_timeout|relay_get_timeout|ws_connect_timeout/i.test(s)) {
+      return T("网络连接超时（网络波动或对端响应过慢，请重试）");
+    }
+    if (/\bECONNREFUSED\b|EHOSTUNREACH/i.test(s)) {
+      return T("服务拒绝连接（本地模型后端或远端服务未就绪）");
+    }
+    if (/\bENOTFOUND\b|\bEAI_AGAIN\b/i.test(s)) {
+      return T("域名解析失败（请检查网络连接或 DNS）");
+    }
+    if (/502 Bad Gateway|503 Service Unavailable|504 Gateway Timeout|relay_.*_http_5\d\d/i.test(s)) {
+      return T("云端中转服务暂时不可用（服务器重启或网关波动，请稍后重试）");
+    }
+    if (/JOB_ALREADY_TERMINAL/i.test(s)) {
+      return T("任务已结束或已被结算/取消");
+    }
+    if (/timeout_waiting_OUTPUT_COMMIT/i.test(s)) {
+      return T("等待算力节点回传结果超时（网络中断或执行超时）");
+    }
+    if (/timeout_waiting_JOB_MATCHED/i.test(s)) {
+      return T("等待算力节点接单超时");
+    }
+    if (/receive_input_failed/i.test(s)) {
+      return T("接收加密输入数据失败（P2P 与中转通道均中断）");
+    }
+    if (/^gradio_error$/i.test(s)) {
+      return T("本地模型推理接口异常（Gradio 错误）");
+    }
+    if (/^cancelled$/i.test(s)) {
+      return T("任务已取消");
+    }
+    return s;
   }
 
   function numVal(v, fb) {
@@ -651,7 +705,7 @@
       btn.title = tip;
       btn.setAttribute("aria-label", T("展开提供算力提示框"));
       btn.onclick = () => {
-        hostHudMinimized = false;
+        setHostHudMinimized(false);
         paintHostHud();
       };
     } else {
@@ -680,7 +734,6 @@
     const shouldShow = !!(prov.running && (job || qLen > 0));
 
     if (!shouldShow) {
-      hostHudMinimized = false;
       if (hostHudEl) {
         hostHudEl.hidden = true;
         hostHudEl.innerHTML = "";
@@ -794,7 +847,7 @@
     if (hudMinBtn) {
       hudMinBtn.onclick = (ev) => {
         ev.stopPropagation();
-        hostHudMinimized = true;
+        setHostHudMinimized(true);
         paintHostHud();
       };
     }
@@ -1136,6 +1189,9 @@
                   : (coins > 0
                       ? `${isProvide ? "+" : "-"}${coinBadgeHtml(coins)}`
                       : `<span style="color:var(--green);font-weight:600">${escHtml(T("免费"))}</span>`) + relaySub;
+            const errRaw = String(it.error || "").trim();
+            const errDisp = humanizeComputeError(errRaw);
+            const errCopy = errDisp && errDisp !== errRaw ? `${errDisp}\n原始错误: ${errRaw}` : errRaw;
             return (
               `<tr>` +
               `  <td class="cmp-hist-mono">${escHtml(fmtHistTime(it.finishedAt || it.startedAt))}</td>` +
@@ -1150,8 +1206,8 @@
               `  <td style="white-space:nowrap">${coinCell}</td>` +
               `  <td class="cmp-hist-mono">${escHtml(fmtHistDuration(it.durationMs))}</td>` +
               `  <td>` +
-              `    <span class="cmp-pill ${stCls}${it.error ? " cmp-hist-copy" : ""}"${it.error ? ` data-err="${escHtml(it.error)}" title="${escHtml(T("点击复制完整报错") + "：" + it.error)}"` : ""}>${escHtml(stLabel)}</span>` +
-              (it.error ? `<div class="cmp-hist-err cmp-hist-copy" data-err="${escHtml(it.error)}" title="${escHtml(T("点击复制完整报错") + "：" + it.error)}">${escHtml(it.error)}</div>` : "") +
+              `    <span class="cmp-pill ${stCls}${errRaw ? " cmp-hist-copy" : ""}"${errRaw ? ` data-err="${escHtml(errCopy)}" title="${escHtml(T("点击复制完整报错") + "：" + errCopy)}"` : ""}>${escHtml(stLabel)}</span>` +
+              (errRaw ? `<div class="cmp-hist-err cmp-hist-copy" data-err="${escHtml(errCopy)}" title="${escHtml(T("点击复制完整报错") + "：" + errCopy)}">${escHtml(errDisp)}</div>` : "") +
               `  </td>` +
               `</tr>`
             );
@@ -4072,7 +4128,13 @@
               `  <td style="white-space:nowrap">` +
               `    ${coinDisplayHtml}` +
               `    <div style="margin-top:4px"><span class="cmp-pill ${stCls}">${escHtml(stLabel)}</span></div>` +
-              (it.error ? `<div class="cmp-hist-err" title="${escHtml(it.error)}">${escHtml(it.error)}</div>` : "") +
+              (() => {
+                const errRaw = String(it.error || "").trim();
+                if (!errRaw) return "";
+                const errDisp = humanizeComputeError(errRaw);
+                const errCopy = errDisp && errDisp !== errRaw ? `${errDisp}\n原始错误: ${errRaw}` : errRaw;
+                return `<div class="cmp-hist-err cmp-hist-copy" data-err="${escHtml(errCopy)}" title="${escHtml(T("点击复制完整报错") + "：" + errCopy)}">${escHtml(errDisp)}</div>`;
+              })() +
               `  </td>` +
               `</tr>`
             );
@@ -4207,6 +4269,19 @@
         const uid = btn.getAttribute("data-ledger-copy") || "";
         if (typeof appClipboardCopy === "function") {
           appClipboardCopy(uid, T("已复制 UID") + ": " + uid);
+        }
+      };
+    });
+    body.querySelectorAll(".cmp-hist-copy[data-err]").forEach((copyEl) => {
+      copyEl.onclick = async () => {
+        const text = copyEl.getAttribute("data-err") || "";
+        if (!text) return;
+        const okMsg = T("已复制完整报错日志");
+        if (typeof appClipboardCopy === "function") {
+          appClipboardCopy(text, okMsg);
+        } else if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+          try { await navigator.clipboard.writeText(text); } catch {}
+          if (typeof toast === "function") toast(okMsg, "ok");
         }
       };
     });

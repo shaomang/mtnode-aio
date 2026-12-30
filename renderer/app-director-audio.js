@@ -47,6 +47,29 @@
     workshopClone: { audioPath: "", prefix: "dirvoice", language: "zh", model: "cosyvoice-v3.5-flash" },
     workshopDesign: { prompt: "", previewText: "你好，我是这部作品的主角，很高兴认识你。", prefix: "dirdesign", language: "zh", model: "qwen-audio-3.1-tts-next" },
     previewAudioMap: new Map(),
+    showEngineConfig: false,
+    showDesignPanel: false,
+    showEmotionsPanel: false,
+    designCancelFlag: false,
+    designProgress: null,
+    activeBreezeNodeId: "",
+    activeVoiceJobId: "",
+    emotionSelectedPresets: new Set(["happy", "angry", "sad"]),
+    customEmotion: { label: "", instruction: "", sampleLine: "" },
+    emotionProgress: null,
+    emotionCancelFlag: false,
+    synthDraft: {
+      variantId: "standard",
+      multiVariantIds: new Set(["standard"]),
+      batchMode: false,
+      text: "",
+      name: "",
+      scope: "global",
+      extraInstruction: "",
+      previewPath: "",
+    },
+    lastSynthAssets: [],
+    shotVariantMap: new Map(),
     sunoQuotaState: null, // { status, quota, loading, fetchedAt }
     sunoQuotaAutoProbed: false,
     sunoCandidates: [],
@@ -178,10 +201,17 @@
   }
 
   function ensureVoiceProfile(asset) {
+    const def = C().createDefaultAudioProfile(asset.audioProfile, asset.voiceBinding);
     if (!asset.audioProfile || typeof asset.audioProfile !== "object") {
-      asset.audioProfile = C().createDefaultAudioProfile({ role: "voice" }, asset.voiceBinding);
+      asset.audioProfile = def;
+    } else {
+      Object.keys(def).forEach((k) => {
+        if (asset.audioProfile[k] === undefined) asset.audioProfile[k] = def[k];
+      });
     }
     if (!asset.audioProfile.role) asset.audioProfile.role = "voice";
+    if (!Array.isArray(asset.audioProfile.voiceDesignCandidates)) asset.audioProfile.voiceDesignCandidates = [];
+    if (!Array.isArray(asset.audioProfile.voiceEmotions)) asset.audioProfile.voiceEmotions = [];
     return asset.audioProfile;
   }
 
@@ -1260,6 +1290,1461 @@
     void syncIncremental(true);
   }
 
+  function findActiveVoiceJob(workId, assetId) {
+    const jobs = typeof window !== "undefined" ? window.__drVoiceGenJobs : null;
+    if (!jobs || typeof jobs.values !== "function" || !jobs.size) return null;
+    for (const j of jobs.values()) {
+      if (!j) continue;
+      if (workId && j.workId && j.workId !== workId) continue;
+      if (assetId && j.assetId !== assetId) continue;
+      return j;
+    }
+    return null;
+  }
+
+  function renderVoiceRunningBanner(slotEl, workId, assetId) {
+    if (!slotEl) return;
+    slotEl.innerHTML = "";
+    const job = findActiveVoiceJob(workId, assetId);
+    if (!job) return;
+    const bar = el("div", "dr-voice-running-banner");
+    const main = el("div", "dr-voice-running-banner-main");
+    main.appendChild(el("span", "dr-voice-running-dot", ""));
+    const txt = el("span", "dr-voice-running-text", `正在运行 ${job.engineLabel || "Breeze TTS 2"} · ${job.stageMsg || "配音生成中…"}`);
+    main.appendChild(txt);
+    const hint = el("span", "dr-mu", "可在左下角中断");
+    bar.append(main, hint);
+    slotEl.appendChild(bar);
+  }
+
+  /* ── 角色库共用：声线音频与音色设计完整面板（①标准参考 / ②批量语音设计 / ③批量衍生情绪）── */
+  function renderCharacterVoiceDesignPanel(host, selAsset, ctx, opts) {
+    if (!host || !selAsset) return;
+    const o = opts && typeof opts === "object" ? opts : {};
+    const w = ctx.project;
+    const ch = o.chapter || ctx.chapter || null;
+    const scope = o.scope === "chapter" && ch ? "chapter" : "global";
+    const ap = ctx.state.audioProviders || { voice: [], bgm: [], breezePresets: [] };
+    const voiceProviders = Array.isArray(ap.voice) ? ap.voice : [];
+    const prof = ensureVoiceProfile(selAsset);
+    const curProvObj = voiceProviders.find((p) => p.id === prof.provider) || voiceProviders[0] || { id: "auto", models: [] };
+    const cacheKey = `${prof.provider || "auto"}|${prof.model || ""}`;
+    const stdReady = !!(prof.refAudioPath || prof.voicePresetId);
+    const cands = Array.isArray(prof.voiceDesignCandidates) ? prof.voiceDesignCandidates : [];
+    const emotions = Array.isArray(prof.voiceEmotions) ? prof.voiceEmotions : [];
+    const presets = Array.isArray(C().VOICE_EMOTION_PRESETS) ? C().VOICE_EMOTION_PRESETS : [];
+    const designOpen = !!o.defaultOpenDesign || !!localState.showDesignPanel || (!stdReady && cands.length > 0) || !stdReady;
+    const emoOpen = !!o.defaultOpenEmotions || !!localState.showEmotionsPanel || emotions.length > 0;
+
+    const importAudioIntoWork = async (srcPath, nameTag) => {
+      if (!srcPath) return "";
+      if (api().directorImportMedia && w && w.id) {
+        const imp = await api().directorImportMedia({
+          projectId: w.id,
+          srcPath,
+          category: "audio",
+          assetKind: "audio",
+          assetName: `${selAsset.handle || selAsset.name || "voice"}_${nameTag || "ref"}`,
+        });
+        if (imp && imp.ok && imp.path) return imp.path;
+      }
+      return srcPath;
+    };
+
+    const normAudioKey = (p) => String(p || "").trim().replace(/^file:\/\/\/+/i, "").replace(/\\/g, "/").toLowerCase();
+
+    const ensureVoiceBindingSync = () => {
+      if (!selAsset.voiceBinding) selAsset.voiceBinding = {};
+      selAsset.voiceBinding.engine = prof.provider || "auto";
+      selAsset.voiceBinding.presetId = prof.voicePresetId || "";
+      selAsset.voiceBinding.refAudio = prof.refAudioPath || "";
+    };
+
+    const clearStandardVoiceRef = () => {
+      prof.refAudioPath = "";
+      prof.refText = "";
+      prof.voicePresetId = "";
+      prof.standardVoiceId = "";
+      ensureVoiceBindingSync();
+      localState.previewAudioMap.delete(selAsset.id);
+      if (ST() && typeof ST().stopCardAudio === "function") ST().stopCardAudio();
+    };
+
+    const adoptCandidateAsStandard = (cand) => {
+      if (!cand) return;
+      if (cand.path) prof.refAudioPath = cand.path;
+      if (cand.line) prof.refText = cand.line;
+      if (cand.voiceId) prof.voicePresetId = cand.voiceId;
+      if (cand.prompt && !prof.voiceDesignPrompt) prof.voiceDesignPrompt = cand.prompt;
+      prof.standardVoiceId = cand.id;
+      ensureVoiceBindingSync();
+      ctx.saveProject();
+      ctx.notify(`已设为「${selAsset.name}」的标准参考音色`, "ok");
+      ctx.rerender();
+    };
+
+    const wrap = el("div", "dr-col");
+    wrap.style.gap = "10px";
+
+    const bannerSlot = el("div", "dr-voice-banner-slot");
+    bannerSlot.dataset.drVoiceBannerSlot = selAsset.id || "";
+    bannerSlot.dataset.drVoiceBannerWorkId = (w && w.id) || "";
+    renderVoiceRunningBanner(bannerSlot, w && w.id, selAsset.id);
+    wrap.appendChild(bannerSlot);
+
+    // ── ① 标准参考音色 ──
+    const stdCard = el("div", "dr-voice-section dr-voice-std-card");
+    stdCard.id = "drVoiceStandardCard";
+    const stdHd = el("div", "dr-voice-sec-hd");
+    const stdTitle = el("div", "dr-voice-sec-title");
+    stdTitle.append(
+      el("span", "", `★ ${prof.standardVoiceLabel || "标准参考音色"}`),
+      el("span", stdReady ? "dr-chip ok" : "dr-chip wa", stdReady ? "已就绪" : "待设定"),
+    );
+    const stdBtns = el("div", "dr-row-nw");
+    stdBtns.style.cssText = "gap:4px;flex-wrap:wrap;";
+    const testClips = Array.isArray(prof.voiceTestClips) ? prof.voiceTestClips : [];
+    const testLineB = el(
+      "button",
+      "dr-btn xs" + (stdReady ? " cyan" : ""),
+      testClips.length ? `🎙 台词测试 (${testClips.length})` : "🎙 台词测试",
+    );
+    testLineB.id = "drVoiceLineTestBtn";
+    testLineB.type = "button";
+    testLineB.disabled = !stdReady;
+    testLineB.title = stdReady
+      ? "打开台词测试弹窗（持久化保存试听音频，不计入参考音频数量）"
+      : "请先设置标准参考音色后使用台词测试";
+    testLineB.onclick = () => openVoiceLineTestModal(selAsset, ctx, { scope, chapter: ch });
+    const probeB = el("button", "dr-btn xs", "↻ 探测引擎");
+    probeB.type = "button";
+    probeB.onclick = async () => {
+      if (typeof ctx.refreshBackends === "function") await ctx.refreshBackends();
+      ctx.notify("已刷新音频引擎状态", "ok");
+    };
+    const togDesignB = el("button", "dr-btn xs" + (designOpen ? " on" : ""), `✨ 音色设计${cands.length ? ` (${cands.length})` : ""}`);
+    togDesignB.type = "button";
+    togDesignB.onclick = () => { localState.showDesignPanel = !localState.showDesignPanel; ctx.rerender(); };
+    const togEmoB = el("button", "dr-btn xs" + (emoOpen ? " on" : ""), `🎭 衍生情绪 (${emotions.length})`);
+    togEmoB.type = "button";
+    togEmoB.onclick = () => { localState.showEmotionsPanel = !localState.showEmotionsPanel; ctx.rerender(); };
+    const togEngB = el("button", "dr-btn xs" + (localState.showEngineConfig ? " on" : ""), "⚙ 引擎");
+    togEngB.type = "button";
+    togEngB.onclick = () => { localState.showEngineConfig = !localState.showEngineConfig; ctx.rerender(); };
+    const mcpB = el("button", "dr-btn xs", "📋 MCP");
+    mcpB.type = "button";
+    mcpB.onclick = () => showMcpPop("配音 MCP 指令", buildVoiceMcpPrompt(ctx, selAsset), mcpB, ctx.notify);
+    const bindBtn = el("button", "dr-btn xs pri", "💾 保存绑定");
+    bindBtn.type = "button";
+    bindBtn.onclick = async () => {
+      if (window.MTDirectorMcp && typeof window.MTDirectorMcp.execute === "function") {
+        const r = await window.MTDirectorMcp.execute(
+          "voice_bind",
+          {
+            workId: w.id,
+            chapterId: scope === "chapter" && ch ? ch.id : undefined,
+            assetId: selAsset.id,
+            data: {
+              scope,
+              provider: prof.provider,
+              model: prof.model || "",
+              voicePresetId: prof.voicePresetId || "",
+              deepseekVoice: prof.deepseekVoice || "stella",
+              speed: Number(prof.speed) || 1.0,
+              instruction: prof.instruction || "",
+              refAudioPath: prof.refAudioPath || "",
+              refText: prof.refText || "",
+              voiceMode: prof.voiceMode || "auto",
+              sampleLine: prof.sampleLine || "",
+              useCloud: !!prof.useCloud,
+            },
+          },
+          { fromUi: true },
+        );
+        if (r && r.ok !== false) {
+          await ctx.reloadCurrentWork();
+          ctx.notify(`已保存「${selAsset.name}」音色绑定`, "ok");
+          return;
+        }
+      }
+      ctx.saveProject();
+      ctx.notify(`已保存「${selAsset.name}」音色绑定`, "ok");
+    };
+    stdBtns.append(testLineB, probeB, togDesignB, togEmoB, togEngB, mcpB, bindBtn);
+    stdHd.append(stdTitle, stdBtns);
+    stdCard.appendChild(stdHd);
+
+    if (prof.refAudioPath) {
+      stdCard.appendChild(createAudioEl(prof.refAudioPath));
+      const rtWrap = el("div", "dr-col-xs");
+      rtWrap.appendChild(el("div", "dr-mu", "参考台词（必须与上方参考音频逐字一致 · 对标 Breeze 克隆口径）"));
+      const rtInp = el("input", "dr-input sm");
+      rtInp.value = prof.refText || "";
+      rtInp.placeholder = "填写标准参考音频里说的原话…";
+      rtInp.oninput = () => { prof.refText = rtInp.value; ctx.saveProject(); };
+      rtWrap.appendChild(rtInp);
+      stdCard.appendChild(rtWrap);
+    } else if (prof.voicePresetId) {
+      const pInfoRow = el("div", "dr-row-nw");
+      pInfoRow.style.justifyContent = "space-between";
+      pInfoRow.appendChild(el("div", "dr-mu", `已绑定云端/预设音色 ID：${prof.voicePresetId}`));
+      const quickPvB = el("button", "dr-btn xs", localState.busyKey === "stdpv:" + selAsset.id ? "合成中…" : "试听标准音色");
+      quickPvB.type = "button";
+      quickPvB.disabled = localState.busyKey === "stdpv:" + selAsset.id;
+      quickPvB.onclick = async () => {
+        localState.busyKey = "stdpv:" + selAsset.id;
+        ctx.rerender();
+        try {
+          const r = await E().synthesizeVoiceAudioFromVariant({
+            asset: selAsset,
+            variantId: "standard",
+            text: prof.sampleLine || `你好，我是${selAsset.name || "角色"}。`,
+          });
+          if (!r || !r.ok || !r.path) { ctx.notify((r && r.error) || "试听失败", "err"); return; }
+          localState.previewAudioMap.set(selAsset.id, r.path);
+        } finally { localState.busyKey = ""; ctx.rerender(); }
+      };
+      pInfoRow.appendChild(quickPvB);
+      stdCard.appendChild(pInfoRow);
+      const pvP = localState.previewAudioMap.get(selAsset.id);
+      if (pvP) stdCard.appendChild(createAudioEl(pvP));
+    } else {
+      stdCard.appendChild(el("div", "dr-mu", "尚未设定标准参考音色。可在下方「音色设计」批量生成 1–5 条候选语音并选定一条，或直接导入本地参考音频。"));
+    }
+
+    const stdFoot = el("div", "dr-row-nw");
+    stdFoot.style.cssText = "gap:6px;flex-wrap:wrap;justify-content:space-between;";
+    const stdFootLt = el("div", "dr-row-nw");
+    stdFootLt.style.gap = "6px";
+    const stdPickB = el("button", "dr-btn xs", prof.refAudioPath ? "更换本地参考音频" : "选择本地参考音频");
+    stdPickB.type = "button";
+    stdPickB.onclick = async () => {
+      const pick = await api().directorPickFile({ title: "选择标准参考音频", filters: [{ name: "Audio", extensions: ["wav", "mp3", "m4a", "flac", "ogg"] }] });
+      if (!pick || pick.canceled || !pick.path) return;
+      const finalPath = await importAudioIntoWork(pick.path, "std_ref");
+      prof.refAudioPath = finalPath;
+      prof.standardVoiceId = "";
+      ensureVoiceBindingSync();
+      ctx.saveProject();
+      ctx.notify("已更新标准参考音频", "ok");
+      ctx.rerender();
+    };
+    stdFootLt.appendChild(stdPickB);
+    if (stdReady) {
+      const rmStdB = el("button", "dr-btn xs bad", "移除标准参考");
+      rmStdB.type = "button";
+      rmStdB.onclick = () => {
+        clearStandardVoiceRef();
+        ctx.saveProject();
+        ctx.notify("已移除当前标准参考音色（候选语音保留）", "ok");
+        ctx.rerender();
+      };
+      stdFootLt.appendChild(rmStdB);
+    }
+    const engChip = el("span", "dr-mu", `引擎：${(voiceProviders.find((p) => p.id === prof.provider) || {}).label || prof.provider || "自动"}`);
+    stdFoot.append(stdFootLt, engChip);
+    stdCard.appendChild(stdFoot);
+
+    if (localState.showEngineConfig) {
+      const engBox = el("div", "dr-audio-workshop");
+      const fRow = el("div", "dr-audio-form-grid");
+      const eWrap = el("div", "dr-col-xs");
+      eWrap.appendChild(el("div", "dr-lbl", "配音引擎"));
+      const eSel = el("select", "dr-select sm");
+      (voiceProviders.length ? voiceProviders : [{ id: "auto", label: "自动选择", healthy: true, statusText: "就绪" }]).forEach((p) => {
+        const o = el("option", "", `${p.healthy ? "● " : "○ "}${p.label}（${p.statusText || ""}）`);
+        o.value = p.id;
+        if (prof.provider === p.id) o.selected = true;
+        eSel.appendChild(o);
+      });
+      eSel.onchange = () => {
+        prof.provider = eSel.value;
+        const pObj = voiceProviders.find((x) => x.id === prof.provider);
+        if (pObj && Array.isArray(pObj.models) && pObj.models.length && !pObj.models.includes(prof.model)) prof.model = pObj.models[0];
+        else if (!pObj || !Array.isArray(pObj.models) || !pObj.models.length) prof.model = "";
+        ensureVoiceBindingSync();
+        ctx.saveProject();
+        ctx.rerender();
+      };
+      eWrap.appendChild(eSel);
+
+      const mWrap = el("div", "dr-col-xs");
+      mWrap.appendChild(el("div", "dr-lbl", "模型"));
+      const mSel = el("select", "dr-select sm");
+      const availModels = Array.isArray(curProvObj.models) ? curProvObj.models : [];
+      if (!availModels.length) {
+        const o = el("option", "", "（引擎默认）"); o.value = ""; mSel.appendChild(o); mSel.disabled = true;
+      } else {
+        availModels.forEach((mm) => {
+          const o = el("option", "", mm); o.value = mm;
+          if ((prof.model || availModels[0]) === mm) o.selected = true;
+          mSel.appendChild(o);
+        });
+        if (!prof.model) prof.model = availModels[0];
+        mSel.onchange = () => { prof.model = mSel.value; ctx.saveProject(); ctx.rerender(); };
+      }
+      mWrap.appendChild(mSel);
+      fRow.append(eWrap, mWrap);
+      engBox.appendChild(fRow);
+
+      const cached = localState.voiceCache.get(cacheKey);
+      const vHeader = el("div", "dr-row-nw");
+      vHeader.style.justifyContent = "space-between";
+      vHeader.appendChild(el("div", "dr-lbl", "绑定音色 ID / 预设"));
+      const refVoiceBtn = el("button", "dr-btn xs", cached && cached.loading ? "加载中…" : "↻ 刷新音色");
+      refVoiceBtn.type = "button";
+      refVoiceBtn.disabled = !!(cached && cached.loading);
+      refVoiceBtn.onclick = () => refreshVoicesFor(prof.provider, prof.model, ctx);
+      vHeader.appendChild(refVoiceBtn);
+      engBox.appendChild(vHeader);
+
+      const vRow = el("div", "dr-row-nw");
+      const vInp = el("input", "dr-input sm");
+      vInp.style.flex = "1";
+      vInp.placeholder = prof.provider === "deepseek_tts" ? "stella / tide" : "输入或从下拉选择音色 ID…";
+      vInp.value = prof.provider === "deepseek_tts" ? (prof.deepseekVoice || "stella") : (prof.voicePresetId || "");
+      vInp.oninput = () => {
+        if (prof.provider === "deepseek_tts") prof.deepseekVoice = vInp.value.trim() || "stella";
+        else prof.voicePresetId = vInp.value.trim();
+        ensureVoiceBindingSync();
+        ctx.saveProject();
+      };
+      vRow.appendChild(vInp);
+
+      const voiceList =
+        (cached && cached.voices && cached.voices.length)
+          ? cached.voices
+          : prof.provider === "breeze" && Array.isArray(ap.breezePresets)
+            ? ap.breezePresets.map((p) => ({ id: p.id || p.presetId || p.name, name: p.name || p.label || p.id }))
+            : prof.provider === "deepseek_tts"
+              ? [{ id: "stella", name: "Stella（女声）" }, { id: "tide", name: "Tide（男声）" }]
+              : [];
+      if (voiceList.length) {
+        const vSel = el("select", "dr-select sm");
+        vSel.style.maxWidth = "220px";
+        const ph = el("option", "", `选择音色 (${voiceList.length})…`); ph.value = ""; vSel.appendChild(ph);
+        voiceList.forEach((vv) => {
+          const o = el("option", "", `${vv.name || vv.id}${vv.isCustom ? " ★自定义" : ""}`); o.value = vv.id;
+          if ((prof.provider === "deepseek_tts" ? prof.deepseekVoice : prof.voicePresetId) === vv.id) o.selected = true;
+          vSel.appendChild(o);
+        });
+        vSel.onchange = () => {
+          if (!vSel.value) return;
+          if (prof.provider === "deepseek_tts") prof.deepseekVoice = vSel.value;
+          else prof.voicePresetId = vSel.value;
+          vInp.value = vSel.value;
+          ensureVoiceBindingSync();
+          ctx.saveProject();
+        };
+        vRow.appendChild(vSel);
+      }
+      engBox.appendChild(vRow);
+      if (cached && cached.error) engBox.appendChild(el("div", "dr-mu", `⚠ 音色加载提示：${cached.error}`));
+
+      const pRow = el("div", "dr-audio-form-grid");
+      const spWrap = el("div", "dr-col-xs");
+      spWrap.appendChild(el("div", "dr-lbl", `语速 (${Number(prof.speed || 1).toFixed(2)}×)`));
+      const spInp = document.createElement("input");
+      spInp.type = "range"; spInp.min = "0.5"; spInp.max = "2"; spInp.step = "0.05";
+      spInp.value = String(Number(prof.speed) || 1.0);
+      spInp.oninput = () => { prof.speed = Number(spInp.value) || 1.0; ctx.saveProject(); };
+      spWrap.appendChild(spInp);
+      const clWrap = el("label", "dr-row-nw");
+      clWrap.style.cssText = "align-items:center;gap:6px;padding-top:18px;font-size:12px;";
+      const clCb = document.createElement("input"); clCb.type = "checkbox"; clCb.checked = !!prof.useCloud;
+      clCb.onchange = () => { prof.useCloud = !!clCb.checked; ctx.saveProject(); };
+      clWrap.append(clCb, el("span", "", "Breeze 优先云算力"));
+      pRow.append(spWrap, clWrap);
+      engBox.appendChild(pRow);
+
+      engBox.appendChild(el("div", "dr-lbl", "默认表演语气指令"));
+      const instTa = ST() && ST().createAutoTextarea
+        ? ST().createAutoTextarea("dr-textarea sm dr-auto-ta", { rows: 2, value: prof.instruction || "", placeholder: "例如：压低声音、语速略缓、带着疲惫与克制的愤怒" })
+        : el("textarea", "dr-textarea sm dr-auto-ta");
+      instTa.value = prof.instruction || "";
+      instTa.oninput = () => { prof.instruction = instTa.value; ctx.saveProject(); };
+      engBox.appendChild(instTa);
+
+      const wsBar = el("div", "dr-row-nw");
+      wsBar.style.marginTop = "4px";
+      const wsLabel = el("span", "dr-mu", "百炼 CLI 定制：");
+      const cloneToggleB = el("button", "dr-btn xs" + (localState.workshopMode === "clone" ? " on" : ""), "🧬 声音复刻");
+      cloneToggleB.type = "button";
+      cloneToggleB.onclick = () => { localState.workshopMode = localState.workshopMode === "clone" ? "" : "clone"; ctx.rerender(); };
+      const designToggleB = el("button", "dr-btn xs" + (localState.workshopMode === "design" ? " on" : ""), "✨ 云端音色设计");
+      designToggleB.type = "button";
+      designToggleB.onclick = () => { localState.workshopMode = localState.workshopMode === "design" ? "" : "design"; ctx.rerender(); };
+      wsBar.append(wsLabel, cloneToggleB, designToggleB);
+      engBox.appendChild(wsBar);
+
+      if (localState.workshopMode === "clone") {
+        const box = el("div", "dr-col-xs");
+        const cfRow = el("div", "dr-row-nw");
+        const aInp = el("input", "dr-input sm"); aInp.style.flex = "1";
+        aInp.placeholder = "样本音频路径（wav/mp3，10–20s 最佳）…";
+        aInp.value = localState.workshopClone.audioPath;
+        aInp.oninput = () => { localState.workshopClone.audioPath = aInp.value.trim(); };
+        const aPick = el("button", "dr-btn xs", "选文件"); aPick.type = "button";
+        aPick.onclick = async () => {
+          const pick = await api().directorPickFile({ title: "选择复刻音频样本", filters: [{ name: "Audio", extensions: ["wav", "mp3", "m4a"] }] });
+          if (pick && !pick.canceled && pick.path) { localState.workshopClone.audioPath = pick.path; aInp.value = pick.path; }
+        };
+        cfRow.append(aInp, aPick);
+        box.appendChild(cfRow);
+        const cpRow = el("div", "dr-row-nw");
+        const pInp = el("input", "dr-input sm"); pInp.style.width = "140px"; pInp.placeholder = "前缀（英文字母）";
+        pInp.value = localState.workshopClone.prefix;
+        pInp.oninput = () => { localState.workshopClone.prefix = pInp.value.trim(); };
+        const runClone = el("button", "dr-btn xs pri", localState.busyKey === "clone" ? "复刻中…" : "开始复刻并绑定");
+        runClone.type = "button"; runClone.disabled = localState.busyKey === "clone";
+        runClone.onclick = async () => {
+          if (!localState.workshopClone.audioPath) { ctx.notify("请先选择音频样本", "warn"); return; }
+          localState.busyKey = "clone"; ctx.rerender();
+          try {
+            const r = await E().cloneVoiceViaCli({
+              providerId: prof.provider,
+              model: localState.workshopClone.model,
+              audioPath: localState.workshopClone.audioPath,
+              prefix: localState.workshopClone.prefix || "dirvoice",
+              language: localState.workshopClone.language,
+            });
+            if (!r || !r.ok) { ctx.notify((r && r.error) || "声音复刻失败", "err"); return; }
+            const vid = r.voiceId || r.id || (r.voice && (r.voice.voice_id || r.voice.id)) || "";
+            if (vid) { prof.voicePresetId = vid; ensureVoiceBindingSync(); ctx.saveProject(); ctx.notify(`复刻成功并已绑定音色：${vid}`, "ok"); }
+            else ctx.notify("复刻请求已提交，请刷新音色列表查看", "ok");
+            localState.voiceCache.delete(cacheKey);
+          } finally { localState.busyKey = ""; ctx.rerender(); }
+        };
+        cpRow.append(pInp, runClone);
+        box.appendChild(cpRow);
+        engBox.appendChild(box);
+      }
+
+      if (localState.workshopMode === "design") {
+        const box = el("div", "dr-col-xs");
+        const dTa = ST() && ST().createAutoTextarea
+          ? ST().createAutoTextarea("dr-textarea sm dr-auto-ta", { rows: 2, value: localState.workshopDesign.prompt, placeholder: "描述目标音色：例如 30岁沉稳男中音，略带磁性沙哑" })
+          : el("textarea", "dr-textarea sm dr-auto-ta");
+        dTa.value = localState.workshopDesign.prompt;
+        dTa.oninput = () => { localState.workshopDesign.prompt = dTa.value; };
+        box.appendChild(dTa);
+        const pvInp = el("input", "dr-input sm"); pvInp.placeholder = "试听文本…";
+        pvInp.value = localState.workshopDesign.previewText;
+        pvInp.oninput = () => { localState.workshopDesign.previewText = pvInp.value; };
+        box.appendChild(pvInp);
+        const dpRow = el("div", "dr-row-nw");
+        const pInp = el("input", "dr-input sm"); pInp.style.width = "140px"; pInp.placeholder = "前缀（英文字母）";
+        pInp.value = localState.workshopDesign.prefix;
+        pInp.oninput = () => { localState.workshopDesign.prefix = pInp.value.trim(); };
+        const runDesign = el("button", "dr-btn xs pri", localState.busyKey === "design" ? "设计中…" : "生成设计音色并绑定");
+        runDesign.type = "button"; runDesign.disabled = localState.busyKey === "design";
+        runDesign.onclick = async () => {
+          if (!localState.workshopDesign.prompt.trim()) { ctx.notify("请先填写音色描述", "warn"); return; }
+          localState.busyKey = "design"; ctx.rerender();
+          try {
+            const r = await E().designVoiceViaCli({
+              providerId: prof.provider,
+              model: localState.workshopDesign.model,
+              prompt: localState.workshopDesign.prompt,
+              previewText: localState.workshopDesign.previewText,
+              prefix: localState.workshopDesign.prefix || "dirdesign",
+              language: localState.workshopDesign.language,
+            });
+            if (!r || !r.ok) { ctx.notify((r && r.error) || "音色设计失败", "err"); return; }
+            const vid = r.voiceId || r.id || (r.voice && (r.voice.voice_id || r.voice.id)) || "";
+            if (vid) { prof.voicePresetId = vid; ensureVoiceBindingSync(); ctx.saveProject(); ctx.notify(`音色设计成功并已绑定：${vid}`, "ok"); }
+            else ctx.notify("音色设计已提交，请刷新音色列表查看", "ok");
+            if (r.previewAudioPath) localState.previewAudioMap.set(selAsset.id, r.previewAudioPath);
+            localState.voiceCache.delete(cacheKey);
+          } finally { localState.busyKey = ""; ctx.rerender(); }
+        };
+        dpRow.append(pInp, runDesign);
+        box.appendChild(dpRow);
+        engBox.appendChild(box);
+      }
+
+      stdCard.appendChild(engBox);
+    }
+    wrap.appendChild(stdCard);
+
+    // ── ② 批量语音设计：提示词 / 标准台词删改 + 增删候选参考 ──
+    if (designOpen) {
+      const dCard = el("div", "dr-voice-section");
+      dCard.id = "drVoiceDesignBatchCard";
+      const dHd = el("div", "dr-voice-sec-hd");
+      const dTit = el("div", "dr-voice-sec-title");
+      dTit.appendChild(el("span", "", "✨ 音色设计 · 批量生成候选参考语音（1–5 条）"));
+      if (localState.designProgress && localState.designProgress.assetId === selAsset.id) {
+        dTit.appendChild(el("span", "dr-chip run", `生成中 ${localState.designProgress.done}/${localState.designProgress.total}`));
+      }
+      dHd.appendChild(dTit);
+      if (cands.length > 0 && localState.busyKey !== "design_batch:" + selAsset.id) {
+        const clrB = el("button", "dr-btn xs bad", "清空候选");
+        clrB.type = "button";
+        clrB.onclick = () => {
+          const curStdNorm = normAudioKey(prof.refAudioPath || (selAsset.voiceBinding && selAsset.voiceBinding.refAudio) || "");
+          const hadStdInCands = cands.some((x) => {
+            if (!x) return false;
+            const xNorm = normAudioKey(x.path);
+            return (prof.standardVoiceId && prof.standardVoiceId === x.id)
+              || (curStdNorm && xNorm && xNorm === curStdNorm)
+              || (x.voiceId && prof.voicePresetId === x.voiceId);
+          });
+          prof.voiceDesignCandidates = [];
+          if (hadStdInCands) clearStandardVoiceRef();
+          else if (prof.standardVoiceId && !prof.refAudioPath) prof.standardVoiceId = "";
+          ctx.saveProject();
+          ctx.rerender();
+        };
+        dHd.appendChild(clrB);
+      }
+      dCard.appendChild(dHd);
+
+      dCard.appendChild(el("div", "dr-lbl", "声线设定（一句话描述 · 对标 Breeze）"));
+      const setTa = ST() && ST().createAutoTextarea
+        ? ST().createAutoTextarea("dr-textarea sm dr-auto-ta", { rows: 2, value: prof.voiceSetting || "", placeholder: "例如：25岁清冷女声，声线干净通透，略带疏离感，语速适中" })
+        : el("textarea", "dr-textarea sm dr-auto-ta");
+      setTa.value = prof.voiceSetting || "";
+      setTa.oninput = () => { prof.voiceSetting = setTa.value; ctx.saveProject(); };
+      dCard.appendChild(setTa);
+
+      const optBar = el("div", "dr-row-nw");
+      optBar.style.cssText = "gap:6px;flex-wrap:wrap;";
+      const optB = el("button", "dr-btn xs", localState.busyKey === "opt_prompt:" + selAsset.id ? "优化中…" : "✨ AI 优化提示词");
+      optB.type = "button";
+      optB.disabled = localState.busyKey === "opt_prompt:" + selAsset.id;
+      optB.onclick = async () => {
+        if (!String(prof.voiceSetting || "").trim()) { ctx.notify("请先填写一句声线设定", "warn"); return; }
+        localState.busyKey = "opt_prompt:" + selAsset.id;
+        ctx.rerender();
+        try {
+          const r = await E().optimizeVoiceDesignPrompt({
+            name: selAsset.name,
+            setting: prof.voiceSetting,
+            tier: prof.voiceDesignPromptTier || "brief",
+          });
+          if (!r || !r.ok || !r.instruction) { ctx.notify((r && (r.message || r.error)) || "提示词优化失败", "err"); return; }
+          prof.voiceDesignPrompt = r.instruction;
+          ctx.saveProject();
+          ctx.notify("已优化音色设计提示词", "ok");
+        } finally { localState.busyKey = ""; ctx.rerender(); }
+      };
+      const tierSeg = el("div", "dr-seg");
+      [["brief", "精简档"], ["detail", "详细四段"]].forEach(([tid, tlbl]) => {
+        const tb = el("button", (prof.voiceDesignPromptTier || "brief") === tid ? "on" : "", tlbl);
+        tb.type = "button";
+        tb.style.cssText = "padding:2px 6px;font-size:10.5px;";
+        tb.onclick = () => { prof.voiceDesignPromptTier = tid; ctx.saveProject(); ctx.rerender(); };
+        tierSeg.appendChild(tb);
+      });
+      optBar.append(optB, tierSeg);
+      dCard.appendChild(optBar);
+
+      const pLblRow = el("div", "dr-row-nw dr-between");
+      pLblRow.appendChild(el("div", "dr-lbl", "音色设计提示词（Breeze mode: design）"));
+      if (prof.voiceDesignPrompt) {
+        const clrPromptB = el("button", "dr-btn xs", "清空提示词");
+        clrPromptB.type = "button";
+        clrPromptB.onclick = () => { prof.voiceDesignPrompt = ""; ctx.saveProject(); ctx.rerender(); };
+        pLblRow.appendChild(clrPromptB);
+      }
+      dCard.appendChild(pLblRow);
+      const pTa = ST() && ST().createAutoTextarea
+        ? ST().createAutoTextarea("dr-textarea sm dr-auto-ta", { rows: 2, value: prof.voiceDesignPrompt || "", placeholder: "直接填写或点上方「AI 优化提示词」生成…" })
+        : el("textarea", "dr-textarea sm dr-auto-ta");
+      pTa.value = prof.voiceDesignPrompt || "";
+      pTa.oninput = () => { prof.voiceDesignPrompt = pTa.value; ctx.saveProject(); };
+      dCard.appendChild(pTa);
+
+      const defLine = prof.voiceDesignLine || prof.sampleLine || `你好，我是${selAsset.name || "角色"}，这是我的标准参考音色试听。`;
+      const lnLblRow = el("div", "dr-row-nw dr-between");
+      lnLblRow.appendChild(el("div", "dr-lbl", "默认标准试听台词"));
+      if (prof.voiceDesignLine) {
+        const clrLineB = el("button", "dr-btn xs", "清空台词");
+        clrLineB.type = "button";
+        clrLineB.onclick = () => { prof.voiceDesignLine = ""; ctx.saveProject(); ctx.rerender(); };
+        lnLblRow.appendChild(clrLineB);
+      }
+      dCard.appendChild(lnLblRow);
+      const lnInp = el("input", "dr-input sm");
+      lnInp.value = prof.voiceDesignLine || "";
+      lnInp.placeholder = defLine;
+      lnInp.oninput = () => { prof.voiceDesignLine = lnInp.value; ctx.saveProject(); };
+      dCard.appendChild(lnInp);
+
+      const ctlRow = el("div", "dr-row-nw");
+      ctlRow.style.cssText = "gap:6px;flex-wrap:wrap;";
+      const cntSel = el("select", "dr-select sm");
+      cntSel.id = "drVoiceDesignCountSel";
+      cntSel.style.width = "80px";
+      const curCnt = Math.max(1, Math.min(5, Math.round(Number(prof.voiceDesignCount) || 3)));
+      for (let k = 1; k <= 5; k++) {
+        const o = el("option", "", `${k} 条`);
+        o.value = String(k);
+        if (curCnt === k) o.selected = true;
+        cntSel.appendChild(o);
+      }
+      cntSel.onchange = () => {
+        prof.voiceDesignCount = Math.max(1, Math.min(5, Number(cntSel.value) || 3));
+        ctx.saveProject();
+        ctx.rerender();
+      };
+
+      const addCandB = el("button", "dr-btn xs", "+ 添加候选条");
+      addCandB.type = "button";
+      addCandB.onclick = () => {
+        prof.voiceDesignCandidates.push({
+          id: C().uid("vcand"),
+          path: "",
+          prompt: prof.voiceDesignPrompt || prof.voiceSetting || "",
+          line: prof.voiceDesignLine || defLine,
+          engine: "",
+          model: "",
+          voiceId: "",
+          seed: Math.floor(Math.random() * 2147483640) + 1,
+          cfgScale: 3.5,
+          durationSec: 0,
+          createdAt: C().nowIso(),
+        });
+        ctx.saveProject();
+        ctx.rerender();
+      };
+
+      const impCandB = el("button", "dr-btn xs", "+ 导入音频为候选");
+      impCandB.type = "button";
+      impCandB.onclick = async () => {
+        const pick = await api().directorPickFile({ title: "导入本地音频为候选参考", filters: [{ name: "Audio", extensions: ["wav", "mp3", "m4a", "flac", "ogg"] }] });
+        if (!pick || pick.canceled || !pick.path) return;
+        const finalPath = await importAudioIntoWork(pick.path, `cand_imp_${cands.length + 1}`);
+        prof.voiceDesignCandidates.push({
+          id: C().uid("vcand"),
+          path: finalPath,
+          prompt: prof.voiceDesignPrompt || "",
+          line: prof.voiceDesignLine || "",
+          engine: "local_import",
+          model: "",
+          voiceId: "",
+          seed: 0,
+          cfgScale: 0,
+          durationSec: 0,
+          createdAt: C().nowIso(),
+        });
+        ctx.saveProject();
+        ctx.notify("已导入音频到候选参考列表", "ok");
+        ctx.rerender();
+      };
+
+      const isBatchBusy = localState.busyKey === "design_batch:" + selAsset.id;
+      const batchBtn = el("button", "dr-btn sm pri", isBatchBusy ? "批量生成中…" : `✨ 批量生成 ${curCnt} 条候选`);
+      batchBtn.id = "drVoiceDesignBatchBtn";
+      batchBtn.type = "button";
+      batchBtn.disabled = isBatchBusy;
+      batchBtn.onclick = async () => {
+        const finalPrompt = String(prof.voiceDesignPrompt || prof.voiceSetting || "").trim();
+        if (!finalPrompt) { ctx.notify("请先填写声线设定或音色设计提示词", "warn"); return; }
+        const pendingDrafts = cands.filter((c) => c && !c.path && !c.voiceId && c.line);
+        const targets = pendingDrafts.length >= curCnt
+          ? pendingDrafts.slice(0, curCnt)
+          : pendingDrafts.concat(Array.from({ length: curCnt - pendingDrafts.length }, () => null));
+        const myBusyKey = "design_batch:" + selAsset.id;
+        localState.busyKey = myBusyKey;
+        localState.designCancelFlag = false;
+        const designProg = { done: 0, total: targets.length, assetId: selAsset.id };
+        localState.designProgress = designProg;
+        const vRun = (E() && typeof E().beginVoiceRun === "function")
+          ? E().beginVoiceRun({
+              workId: (ctx.project && ctx.project.id) || "",
+              assetId: selAsset.id,
+              assetName: selAsset.name,
+              preferEngine: prof.provider || "auto",
+              useCloud: !!prof.useCloud,
+              stageMsg: `正在生成候选 1/${targets.length}…`,
+              total: targets.length,
+              sub: "导演台 · 音色设计",
+              notify: ctx.notify,
+              onAbort: () => { localState.designCancelFlag = true; },
+            })
+          : null;
+        localState.activeVoiceJobId = vRun ? vRun.jobId : "";
+        ctx.rerender();
+        let okCnt = 0;
+        let wasAborted = false;
+        try {
+          for (let i = 0; i < targets.length; i++) {
+            if (localState.designCancelFlag || (vRun && vRun.isAborted())) { wasAborted = true; break; }
+            const draft = targets[i];
+            const lineTxt = (draft && draft.line) || prof.voiceDesignLine || defLine;
+            const nid = `dir_vd_${selAsset.id}_${Date.now().toString(36)}_${i}`;
+            localState.activeBreezeNodeId = nid;
+            if (vRun) {
+              vRun.setNodeId(nid);
+              vRun.update({
+                current: i + 1,
+                stageMsg: `正在生成候选 ${i + 1}/${targets.length}…`,
+                pct: Math.max(8, Math.min(95, Math.round((i / targets.length) * 100))),
+              });
+            }
+            const r = await E().generateVoiceDesignCandidate({
+              asset: selAsset,
+              prompt: finalPrompt,
+              line: lineTxt,
+              preferEngine: prof.provider || "auto",
+              model: prof.model || "",
+              useCloud: !!prof.useCloud,
+              speed: Number(prof.speed) || 1.0,
+              seed: draft && draft.seed > 0 ? draft.seed : 0,
+              cfgScale: draft && draft.cfgScale > 0 ? draft.cfgScale : 0,
+              nodeId: nid,
+            });
+            if (localState.designCancelFlag || (vRun && vRun.isAborted())) { wasAborted = true; break; }
+            designProg.done = i + 1;
+            if (r && r.ok && (r.path || r.voiceId)) {
+              const finalPath = r.path ? await importAudioIntoWork(r.path, `cand${i + 1}`) : "";
+              if (draft) {
+                draft.path = finalPath;
+                draft.prompt = finalPrompt;
+                draft.line = lineTxt;
+                draft.engine = r.engine || "";
+                draft.model = r.model || "";
+                draft.voiceId = r.voiceId || "";
+                draft.seed = Number(r.seed) || draft.seed;
+                draft.cfgScale = Number(r.cfgScale) || draft.cfgScale;
+                draft.durationSec = Number(r.durationSec) || 0;
+              } else {
+                prof.voiceDesignCandidates.push({
+                  id: C().uid("vcand"),
+                  path: finalPath,
+                  prompt: finalPrompt,
+                  line: lineTxt,
+                  engine: r.engine || "",
+                  model: r.model || "",
+                  voiceId: r.voiceId || "",
+                  seed: Number(r.seed) || 0,
+                  cfgScale: Number(r.cfgScale) || 0,
+                  durationSec: Number(r.durationSec) || 0,
+                  createdAt: C().nowIso(),
+                });
+              }
+              okCnt++;
+              ctx.saveProject();
+            } else {
+              ctx.notify(`第 ${i + 1} 条候选失败：${(r && r.error) || "未知错误"}`, "err");
+            }
+            ctx.rerender();
+          }
+          if (wasAborted) ctx.notify("已中断候选语音生成", "warn");
+          else if (okCnt > 0) ctx.notify(`已完成 ${okCnt}/${targets.length} 条候选参考语音，请试听并设为标准参考音色`, "ok");
+        } finally {
+          if (vRun) vRun.end({ aborted: wasAborted });
+          if (vRun && localState.activeVoiceJobId === vRun.jobId) localState.activeVoiceJobId = "";
+          if (localState.designProgress === designProg) localState.designProgress = null;
+          if (localState.busyKey === myBusyKey) {
+            localState.activeBreezeNodeId = "";
+            localState.busyKey = "";
+          }
+          ctx.rerender();
+        }
+      };
+
+      ctlRow.append(el("span", "dr-mu", "数量"), cntSel, batchBtn, addCandB, impCandB);
+      dCard.appendChild(ctlRow);
+
+      if (cands.length > 0) {
+        const cList = el("div", "dr-voice-cand-list");
+        cands.forEach((c, idx) => {
+          const isStd = (prof.standardVoiceId && prof.standardVoiceId === c.id) || (c.path && prof.refAudioPath === c.path);
+          const cc = el("div", "dr-voice-cand-card" + (isStd ? " is-standard" : ""));
+          const cHd = el("div", "dr-row-nw");
+          cHd.style.cssText = "justify-content:space-between;flex-wrap:wrap;gap:6px;";
+          const cLeft = el("div", "dr-row-nw");
+          cLeft.style.gap = "6px";
+          cLeft.appendChild(el("strong", "", `#${idx + 1}${c.durationSec ? ` · ${Number(c.durationSec).toFixed(1)}s` : ""}`));
+          if (isStd) cLeft.appendChild(el("span", "dr-chip ok", "★ 当前标准"));
+          else if (!c.path && !c.voiceId) cLeft.appendChild(el("span", "dr-chip", "待合成"));
+          const mp = el("div", "dr-voice-mini-params");
+          mp.appendChild(el("span", "", "seed"));
+          const sdInp = el("input", "dr-input xs dr-mono");
+          sdInp.type = "number"; sdInp.value = c.seed ? String(c.seed) : "";
+          sdInp.placeholder = "随机";
+          sdInp.onchange = () => { c.seed = Number(sdInp.value) || 0; ctx.saveProject(); };
+          mp.appendChild(sdInp);
+          mp.appendChild(el("span", "", "cfg"));
+          const cfInp = el("input", "dr-input xs dr-mono is-cfg");
+          cfInp.type = "number"; cfInp.step = "0.1"; cfInp.min = "1"; cfInp.max = "10";
+          cfInp.value = c.cfgScale ? String(c.cfgScale) : "";
+          cfInp.placeholder = "3-5";
+          cfInp.onchange = () => { c.cfgScale = Number(cfInp.value) || 0; ctx.saveProject(); };
+          mp.appendChild(cfInp);
+          cHd.append(cLeft, mp);
+          cc.appendChild(cHd);
+
+          const lineEdit = el("input", "dr-input sm");
+          lineEdit.value = c.line || "";
+          lineEdit.placeholder = "候选参考台词…";
+          lineEdit.oninput = () => { c.line = lineEdit.value; ctx.saveProject(); };
+          cc.appendChild(lineEdit);
+
+          if (c.path) cc.appendChild(createAudioEl(c.path));
+
+          const cOps = el("div", "dr-row-nw");
+          cOps.style.cssText = "gap:5px;flex-wrap:wrap;";
+          const isRerollBusy = localState.busyKey === "reroll:" + c.id;
+          const rerollB = el("button", "dr-btn xs", isRerollBusy ? "生成中…" : (c.path ? "↻ 重抽" : "合成此条"));
+          rerollB.type = "button";
+          rerollB.disabled = !!localState.busyKey;
+          rerollB.onclick = async () => {
+            const finalPrompt = String(prof.voiceDesignPrompt || c.prompt || prof.voiceSetting || "").trim();
+            const lineTxt = String(c.line || prof.voiceDesignLine || defLine).trim();
+            if (!finalPrompt) { ctx.notify("请先填写音色设计提示词", "warn"); return; }
+            const nid = `dir_vd_re_${selAsset.id}_${Date.now().toString(36)}`;
+            localState.busyKey = "reroll:" + c.id;
+            localState.activeBreezeNodeId = nid;
+            const vRun = (E() && typeof E().beginVoiceRun === "function")
+              ? E().beginVoiceRun({
+                  workId: (ctx.project && ctx.project.id) || "",
+                  assetId: selAsset.id,
+                  assetName: selAsset.name,
+                  preferEngine: prof.provider || "auto",
+                  useCloud: !!prof.useCloud,
+                  nodeId: nid,
+                  stageMsg: `正在合成候选 #${idx + 1}…`,
+                  sub: "导演台 · 音色设计",
+                  notify: ctx.notify,
+                })
+              : null;
+            localState.activeVoiceJobId = vRun ? vRun.jobId : "";
+            ctx.rerender();
+            let wasAborted = false;
+            try {
+              const r = await E().generateVoiceDesignCandidate({
+                asset: selAsset,
+                prompt: finalPrompt,
+                line: lineTxt,
+                preferEngine: prof.provider || "auto",
+                model: prof.model || "",
+                useCloud: !!prof.useCloud,
+                speed: Number(prof.speed) || 1.0,
+                seed: c.path ? 0 : c.seed,
+                cfgScale: c.path ? 0 : c.cfgScale,
+                nodeId: nid,
+              });
+              if (vRun && vRun.isAborted()) { wasAborted = true; ctx.notify(`已中断候选 #${idx + 1} 生成`, "warn"); return; }
+              if (!r || !r.ok || (!r.path && !r.voiceId)) { ctx.notify((r && r.error) || "合成失败", "err"); return; }
+              c.path = r.path ? await importAudioIntoWork(r.path, `cand${idx + 1}`) : "";
+              c.prompt = finalPrompt;
+              c.line = lineTxt;
+              c.engine = r.engine || "";
+              c.model = r.model || "";
+              c.voiceId = r.voiceId || "";
+              c.seed = Number(r.seed) || 0;
+              c.cfgScale = Number(r.cfgScale) || 0;
+              c.durationSec = Number(r.durationSec) || 0;
+              ctx.saveProject();
+              ctx.notify(`候选 #${idx + 1} 已更新`, "ok");
+            } finally {
+              if (vRun) vRun.end({ aborted: wasAborted });
+              localState.activeVoiceJobId = "";
+              localState.activeBreezeNodeId = "";
+              localState.busyKey = "";
+              ctx.rerender();
+            }
+          };
+          const setStdB = el("button", "dr-btn xs" + (isStd ? " on" : " pri"), isStd ? "★ 当前标准" : "✓ 设为标准参考音色");
+          setStdB.type = "button";
+          setStdB.disabled = (!c.path && !c.voiceId);
+          setStdB.onclick = () => adoptCandidateAsStandard(c);
+          const delCB = el("button", "dr-btn xs bad", "删除");
+          delCB.type = "button";
+          delCB.onclick = () => {
+            const cNorm = normAudioKey(c.path);
+            const isStdMatch = (prof.standardVoiceId && prof.standardVoiceId === c.id)
+              || (cNorm && normAudioKey(prof.refAudioPath) === cNorm)
+              || (cNorm && selAsset.voiceBinding && normAudioKey(selAsset.voiceBinding.refAudio) === cNorm)
+              || (c.voiceId && prof.voicePresetId === c.voiceId);
+            prof.voiceDesignCandidates = prof.voiceDesignCandidates.filter((x) => x && x.id !== c.id);
+            if (isStdMatch) clearStandardVoiceRef();
+            else if (ST() && typeof ST().stopCardAudio === "function") ST().stopCardAudio();
+            ctx.saveProject();
+            ctx.rerender();
+          };
+          cOps.append(rerollB, setStdB, delCB);
+          cc.appendChild(cOps);
+          cList.appendChild(cc);
+        });
+        dCard.appendChild(cList);
+      }
+      wrap.appendChild(dCard);
+    }
+
+    // ── ③ 批量设计衍生情绪（强制校验：必须先有标准参考）──
+    if (emoOpen) {
+      const eCard = el("div", "dr-voice-section");
+      eCard.id = "drVoiceEmotionCard";
+      const eHd = el("div", "dr-voice-sec-hd");
+      const eTit = el("div", "dr-voice-sec-title");
+      eTit.append(
+        el("span", "", `🎭 基于标准音色衍生多种情绪 (${emotions.length})`),
+        el("span", stdReady ? "dr-chip ok" : "dr-chip wa", stdReady ? "以标准音色为基准" : "需先有标准参考"),
+      );
+      if (localState.emotionProgress && localState.emotionProgress.assetId === selAsset.id) {
+        eTit.appendChild(el("span", "dr-chip run", `衍生中 ${localState.emotionProgress.done}/${localState.emotionProgress.total}`));
+      }
+      eHd.appendChild(eTit);
+      eCard.appendChild(eHd);
+
+      if (!stdReady) {
+        eCard.appendChild(el("div", "dr-voice-gate-warn", "⚠ 必须先在上方确立「标准参考音色」（生成候选并选定，或导入本地参考音频），才能批量设计衍生情绪。"));
+      }
+
+      if (stdReady) {
+        const qRow = el("div", "dr-row-nw");
+        qRow.style.gap = "5px";
+        const selMissingB = el("button", "dr-btn xs", "全选未生成");
+        selMissingB.type = "button";
+        selMissingB.onclick = () => {
+          localState.emotionSelectedPresets.clear();
+          presets.forEach((pr) => {
+            if (!emotions.some((x) => x && x.emotion === pr.id && x.audioPath)) localState.emotionSelectedPresets.add(pr.id);
+          });
+          ctx.rerender();
+        };
+        const selAllB = el("button", "dr-btn xs", "全选");
+        selAllB.type = "button";
+        selAllB.onclick = () => {
+          presets.forEach((pr) => localState.emotionSelectedPresets.add(pr.id));
+          ctx.rerender();
+        };
+        const clrSelB = el("button", "dr-btn xs", "清空选择");
+        clrSelB.type = "button";
+        clrSelB.onclick = () => {
+          localState.emotionSelectedPresets.clear();
+          ctx.rerender();
+        };
+        qRow.append(selMissingB, selAllB, clrSelB);
+        eCard.appendChild(qRow);
+      }
+
+      const chipWrap = el("div", "dr-voice-emo-chips");
+      presets.forEach((pr) => {
+        const isReady = emotions.some((x) => x && x.emotion === pr.id && x.audioPath);
+        const isSel = localState.emotionSelectedPresets.has(pr.id);
+        const cb = el("button", "dr-voice-emo-chip" + (isSel ? " on" : "") + (isReady ? " is-ready" : ""), "");
+        cb.type = "button";
+        cb.disabled = !stdReady;
+        cb.title = stdReady ? `${pr.instruction}\n参考台词：${pr.sampleLine}` : "需先确立标准参考音色";
+        if (isReady) cb.appendChild(el("span", "dr-emo-check", "✓"));
+        cb.appendChild(el("span", "", pr.label));
+        cb.onclick = () => {
+          if (!stdReady) return;
+          if (isSel) localState.emotionSelectedPresets.delete(pr.id);
+          else localState.emotionSelectedPresets.add(pr.id);
+          ctx.rerender();
+        };
+        chipWrap.appendChild(cb);
+      });
+      eCard.appendChild(chipWrap);
+
+      const deriveListRun = async (itemsToDerive) => {
+        if (!stdReady) { ctx.notify("必须先确立标准参考音色，才能批量衍生情绪", "warn"); return; }
+        if (!itemsToDerive.length) { ctx.notify("请先选择或添加至少一种情绪", "warn"); return; }
+        const myBusyKey = "emo_derive:" + selAsset.id;
+        localState.busyKey = myBusyKey;
+        localState.emotionCancelFlag = false;
+        const emoProg = { done: 0, total: itemsToDerive.length, assetId: selAsset.id };
+        localState.emotionProgress = emoProg;
+        const vRun = (E() && typeof E().beginVoiceRun === "function")
+          ? E().beginVoiceRun({
+              workId: (ctx.project && ctx.project.id) || "",
+              assetId: selAsset.id,
+              assetName: selAsset.name,
+              preferEngine: prof.provider || "auto",
+              useCloud: !!prof.useCloud,
+              stageMsg: `准备衍生 ${itemsToDerive.length} 种情绪…`,
+              total: itemsToDerive.length,
+              sub: "导演台 · 情绪衍生",
+              notify: ctx.notify,
+              onAbort: () => { localState.emotionCancelFlag = true; },
+            })
+          : null;
+        localState.activeVoiceJobId = vRun ? vRun.jobId : "";
+        ctx.rerender();
+        let okCnt = 0;
+        let wasAborted = false;
+        try {
+          for (let i = 0; i < itemsToDerive.length; i++) {
+            if (localState.emotionCancelFlag || (vRun && vRun.isAborted())) { wasAborted = true; break; }
+            const it = itemsToDerive[i];
+            const nid = `dir_vemo_${selAsset.id}_${Date.now().toString(36)}_${i}`;
+            localState.activeBreezeNodeId = nid;
+            if (vRun) {
+              vRun.setNodeId(nid);
+              vRun.update({
+                current: i + 1,
+                stageMsg: `正在衍生情绪「${it.label}」(${i + 1}/${itemsToDerive.length})…`,
+                pct: Math.max(8, Math.min(95, Math.round((i / itemsToDerive.length) * 100))),
+              });
+            }
+            const r = await E().deriveVoiceEmotionRef({
+              asset: selAsset,
+              emotion: it.emotion,
+              label: it.label,
+              instruction: it.instruction,
+              sampleLine: it.sampleLine,
+              preferEngine: prof.provider || "auto",
+              model: prof.model || "",
+              useCloud: !!prof.useCloud,
+              speed: Number(prof.speed) || 1.0,
+              nodeId: nid,
+            });
+            if (localState.emotionCancelFlag || (vRun && vRun.isAborted())) { wasAborted = true; break; }
+            emoProg.done = i + 1;
+            if (r && r.ok && r.path) {
+              const finalPath = await importAudioIntoWork(r.path, `emo_${it.emotion}`);
+              const idx = prof.voiceEmotions.findIndex((e) => e && e.emotion.toLowerCase() === String(it.emotion).toLowerCase());
+              const rec = {
+                id: idx >= 0 ? prof.voiceEmotions[idx].id : C().uid("vemo"),
+                emotion: it.emotion,
+                label: it.label,
+                instruction: r.instruction || it.instruction,
+                sampleLine: r.sampleLine || it.sampleLine,
+                audioPath: finalPath,
+                refText: r.sampleLine || it.sampleLine,
+                engine: r.engine || "",
+                model: r.model || "",
+                seed: Number(r.seed) || 0,
+                cfgScale: Number(r.cfgScale) || 0,
+                durationSec: Number(r.durationSec) || 0,
+                createdAt: C().nowIso(),
+              };
+              if (idx >= 0) prof.voiceEmotions[idx] = rec;
+              else prof.voiceEmotions.push(rec);
+              okCnt++;
+              ctx.saveProject();
+            } else {
+              ctx.notify(`情绪「${it.label}」衍生失败：${(r && r.error) || "未知错误"}`, "err");
+            }
+            ctx.rerender();
+          }
+          if (wasAborted) ctx.notify("已中断情绪衍生", "warn");
+          else if (okCnt > 0) ctx.notify(`已衍生 ${okCnt}/${itemsToDerive.length} 种情绪参考语音`, "ok");
+        } finally {
+          if (vRun) vRun.end({ aborted: wasAborted });
+          if (vRun && localState.activeVoiceJobId === vRun.jobId) localState.activeVoiceJobId = "";
+          if (localState.emotionProgress === emoProg) localState.emotionProgress = null;
+          if (localState.busyKey === myBusyKey) {
+            localState.activeBreezeNodeId = "";
+            localState.busyKey = "";
+          }
+          ctx.rerender();
+        }
+      };
+
+      const ceRow = el("div", "dr-row-nw");
+      ceRow.style.cssText = "gap:5px;flex-wrap:wrap;";
+      const ceLbl = el("input", "dr-input sm");
+      ceLbl.style.width = "100px";
+      ceLbl.placeholder = "自定义情绪名";
+      ceLbl.disabled = !stdReady;
+      ceLbl.value = localState.customEmotion.label;
+      ceLbl.oninput = () => { localState.customEmotion.label = ceLbl.value; };
+      const ceInst = el("input", "dr-input sm");
+      ceInst.style.flex = "1";
+      ceInst.placeholder = "语气指令（如：强忍笑意、压低气声）";
+      ceInst.disabled = !stdReady;
+      ceInst.value = localState.customEmotion.instruction;
+      ceInst.oninput = () => { localState.customEmotion.instruction = ceInst.value; };
+      const ceOpt = el("button", "dr-btn xs", "✨ AI 指令");
+      ceOpt.type = "button";
+      ceOpt.disabled = !stdReady;
+      ceOpt.onclick = async () => {
+        const sc = localState.customEmotion.label.trim();
+        if (!sc) { ctx.notify("请先输入自定义情绪名", "warn"); return; }
+        const r = await E().optimizeVoiceDesignPrompt({
+          name: selAsset.name,
+          setting: prof.voiceSetting || prof.voiceDesignPrompt || selAsset.description || selAsset.name,
+          scene: sc,
+          tier: "brief",
+        });
+        if (r && r.ok && r.instruction) {
+          localState.customEmotion.instruction = r.instruction;
+          ceInst.value = r.instruction;
+          ctx.notify("已生成情绪语气指令", "ok");
+        } else {
+          ctx.notify((r && (r.message || r.error)) || "指令优化失败", "err");
+        }
+      };
+      const ceAdd = el("button", "dr-btn xs", "+ 添加并衍生");
+      ceAdd.type = "button";
+      ceAdd.disabled = !stdReady || !!localState.busyKey;
+      ceAdd.onclick = () => {
+        const lb = localState.customEmotion.label.trim();
+        if (!lb) { ctx.notify("请先填写情绪名称", "warn"); return; }
+        void deriveListRun([{
+          emotion: lb,
+          label: lb,
+          instruction: localState.customEmotion.instruction.trim() || `情绪语气：${lb}`,
+          sampleLine: localState.customEmotion.sampleLine.trim() || prof.sampleLine || `这是${lb}情绪下的参考语音。`,
+        }]);
+        localState.customEmotion = { label: "", instruction: "", sampleLine: "" };
+      };
+      ceRow.append(ceLbl, ceInst, ceOpt, ceAdd);
+      eCard.appendChild(ceRow);
+
+      const ceLineInp = el("input", "dr-input sm");
+      ceLineInp.placeholder = "可选：自定义情绪试听台词（留空将使用预设台词或角色试听台词）";
+      ceLineInp.disabled = !stdReady;
+      ceLineInp.value = localState.customEmotion.sampleLine;
+      ceLineInp.oninput = () => { localState.customEmotion.sampleLine = ceLineInp.value; };
+      eCard.appendChild(ceLineInp);
+
+      const emoActRow = el("div", "dr-row-nw");
+      emoActRow.style.gap = "6px";
+      const isEmoBusy = localState.busyKey === "emo_derive:" + selAsset.id;
+      const deriveBtn = el("button", "dr-btn sm pri", isEmoBusy ? "衍生中…" : `🎭 批量衍生所选情绪 (${localState.emotionSelectedPresets.size})`);
+      deriveBtn.id = "drVoiceDeriveEmotionsBtn";
+      deriveBtn.type = "button";
+      deriveBtn.disabled = !stdReady || isEmoBusy || !localState.emotionSelectedPresets.size;
+      deriveBtn.onclick = () => {
+        const batch = presets
+          .filter((p) => localState.emotionSelectedPresets.has(p.id))
+          .map((p) => ({ emotion: p.id, label: p.label, instruction: p.instruction, sampleLine: p.sampleLine }));
+        void deriveListRun(batch);
+      };
+      emoActRow.appendChild(deriveBtn);
+      if (isEmoBusy) {
+        const stopEB = el("button", "dr-btn sm bad", "■ 停止");
+        stopEB.type = "button";
+        stopEB.onclick = () => {
+          localState.emotionCancelFlag = true;
+          if (localState.activeVoiceJobId && E() && typeof E().abortVoiceRun === "function") {
+            E().abortVoiceRun(localState.activeVoiceJobId);
+          } else if (api().breezeCancelGenerate) {
+            try { api().breezeCancelGenerate(localState.activeBreezeNodeId || ""); } catch (_) {}
+          }
+        };
+        emoActRow.appendChild(stopEB);
+      }
+      eCard.appendChild(emoActRow);
+
+      if (emotions.length > 0) {
+        const eList = el("div", "dr-voice-emo-list");
+        emotions.forEach((em) => {
+          const ec = el("div", "dr-voice-emo-card");
+          const eh = el("div", "dr-row-nw");
+          eh.style.cssText = "justify-content:space-between;gap:6px;flex-wrap:wrap;";
+          const elT = el("div", "dr-row-nw");
+          elT.style.gap = "6px";
+          elT.appendChild(el("span", "dr-chip ok", `🎭 ${em.label}`));
+          if (em.durationSec) elT.appendChild(el("span", "dr-mu dr-mono", `${Number(em.durationSec).toFixed(1)}s`));
+          if (em.seed) elT.appendChild(el("span", "dr-mu dr-mono", `seed ${em.seed}`));
+          eh.appendChild(elT);
+          ec.appendChild(eh);
+
+          const eInstInp = el("input", "dr-input sm");
+          eInstInp.value = em.instruction || "";
+          eInstInp.placeholder = "情绪语气指令…";
+          eInstInp.oninput = () => { em.instruction = eInstInp.value; ctx.saveProject(); };
+          ec.appendChild(eInstInp);
+
+          const eRefInp = el("input", "dr-input sm");
+          eRefInp.value = em.refText || em.sampleLine || "";
+          eRefInp.placeholder = "情绪参考台词…";
+          eRefInp.oninput = () => { em.refText = eRefInp.value; em.sampleLine = eRefInp.value; ctx.saveProject(); };
+          ec.appendChild(eRefInp);
+
+          if (em.audioPath) ec.appendChild(createAudioEl(em.audioPath));
+
+          const eOps = el("div", "dr-row-nw");
+          eOps.style.cssText = "gap:5px;flex-wrap:wrap;";
+          const regenEB = el("button", "dr-btn xs", "↻ 重生成");
+          regenEB.type = "button";
+          regenEB.disabled = !stdReady || !!localState.busyKey;
+          regenEB.onclick = () => void deriveListRun([{ emotion: em.emotion, label: em.label, instruction: em.instruction, sampleLine: em.sampleLine || em.refText }]);
+          const delEB = el("button", "dr-btn xs bad", "删除");
+          delEB.type = "button";
+          delEB.onclick = () => {
+            prof.voiceEmotions = prof.voiceEmotions.filter((x) => x && x.id !== em.id);
+            if (localState.synthDraft.variantId === em.id) localState.synthDraft.variantId = "standard";
+            localState.synthDraft.multiVariantIds.delete(em.id);
+            ctx.saveProject();
+            ctx.rerender();
+          };
+          eOps.append(regenEB, delEB);
+          ec.appendChild(eOps);
+          eList.appendChild(ec);
+        });
+        eCard.appendChild(eList);
+      }
+      wrap.appendChild(eCard);
+    }
+
+    host.appendChild(wrap);
+  }
+
+  function openVoiceLineTestModal(selAsset, ctx, opts) {
+    if (!selAsset || !ctx || typeof ctx.openModal !== "function") return;
+    const o = opts && typeof opts === "object" ? opts : {};
+    const w = ctx.project;
+    const prof = ensureVoiceProfile(selAsset);
+    const stdReady = !!(String(prof.refAudioPath || "").trim() || String(prof.voicePresetId || "").trim() || (prof.provider === "deepseek_tts" && prof.deepseekVoice));
+    if (!stdReady) {
+      ctx.notify && ctx.notify("请先设置标准参考音色后再使用台词测试", "warn");
+      return;
+    }
+    if (!Array.isArray(prof.voiceTestClips)) prof.voiceTestClips = [];
+
+    const emotions = Array.isArray(prof.voiceEmotions) ? prof.voiceEmotions : [];
+    const importTestAudio = async (srcPath) => {
+      if (!srcPath) return "";
+      if (api().directorImportMedia && w && w.id) {
+        const imp = await api().directorImportMedia({
+          projectId: w.id,
+          srcPath,
+          category: "audio",
+          assetKind: "audio",
+          assetName: `${selAsset.handle || selAsset.name || "voice"}_test`,
+        });
+        if (imp && imp.ok && imp.path) return imp.path;
+      }
+      return srcPath;
+    };
+
+    const persistNow = async () => {
+      if (typeof ctx.saveProjectNow === "function") await ctx.saveProjectNow();
+      else if (typeof ctx.saveProject === "function") ctx.saveProject();
+    };
+
+    const body = el("div", "dr-col");
+    body.style.gap = "10px";
+
+    const topMeta = el("div", "dr-row-nw");
+    topMeta.style.cssText = "gap:8px;flex-wrap:wrap;align-items:center;";
+    topMeta.append(
+      el("span", "dr-chip ok", `★ ${prof.standardVoiceLabel || "标准声线"}`),
+      el("span", "dr-mu", "试听音频将持久化保存在当前角色中，不计入参考音频数量统计"),
+    );
+    body.appendChild(topMeta);
+
+    const formRow = el("div", "dr-audio-form-grid");
+    const vWrap = el("div", "dr-col-xs");
+    vWrap.appendChild(el("div", "dr-lbl", "测试音色"));
+    const vSel = el("select", "dr-select sm");
+    const oStd = el("option", "", `★ ${prof.standardVoiceLabel || "标准参考音色"}`);
+    oStd.value = "standard";
+    vSel.appendChild(oStd);
+    emotions.forEach((em) => {
+      const opEl = el("option", "", `🎭 ${em.label || em.emotion}`);
+      opEl.value = em.id;
+      vSel.appendChild(opEl);
+    });
+    vWrap.appendChild(vSel);
+
+    const spWrap = el("div", "dr-col-xs");
+    spWrap.appendChild(el("div", "dr-lbl", "语速倍率"));
+    const spInp = document.createElement("input");
+    spInp.type = "number";
+    spInp.className = "dr-input sm dr-mono";
+    spInp.min = "0.5";
+    spInp.max = "2.0";
+    spInp.step = "0.05";
+    spInp.value = String(Number(prof.speed) || 1.0);
+    spWrap.appendChild(spInp);
+    formRow.append(vWrap, spWrap);
+    body.appendChild(formRow);
+
+    const instInp = el("input", "dr-input sm");
+    instInp.placeholder = "可选：额外语气/表演微调指令（如：语速稍慢、略带笑意）";
+    body.appendChild(instInp);
+
+    const textTa = ST() && ST().createAutoTextarea
+      ? ST().createAutoTextarea("dr-textarea sm dr-auto-ta", { rows: 3, value: prof.sampleLine || "", placeholder: "输入要测试的台词文本…（Ctrl+Enter 快速生成）" })
+      : el("textarea", "dr-textarea sm dr-auto-ta");
+    textTa.value = prof.sampleLine || "";
+    textTa.placeholder = "输入要测试的台词文本…（Ctrl+Enter 快速生成）";
+    body.appendChild(textTa);
+
+    const actRow = el("div", "dr-row-nw");
+    actRow.style.cssText = "gap:8px;align-items:center;justify-content:space-between;flex-wrap:wrap;";
+    const genBtn = el("button", "dr-btn sm pri", "🎙 生成试听音频");
+    genBtn.id = "drVoiceLineTestGenBtn";
+    genBtn.type = "button";
+    const statusTip = el("span", "dr-mu", "");
+    actRow.append(genBtn, statusTip);
+    body.appendChild(actRow);
+
+    const listHd = el("div", "dr-row-nw dr-between");
+    const listTitle = el("div", "dr-lbl", "");
+    const clrAllB = el("button", "dr-btn xs bad", "清空全部");
+    clrAllB.type = "button";
+    listHd.append(listTitle, clrAllB);
+    body.appendChild(listHd);
+
+    const listHost = el("div", "dr-vlt-list");
+    body.appendChild(listHost);
+
+    const renderClips = () => {
+      const clips = Array.isArray(prof.voiceTestClips) ? prof.voiceTestClips : [];
+      listTitle.textContent = `已保存的试听音频 (${clips.length})`;
+      clrAllB.style.display = clips.length ? "" : "none";
+      listHost.innerHTML = "";
+      if (!clips.length) {
+        listHost.appendChild(el("div", "dr-mu", "暂无试听音频。在上方输入台词点击「生成试听音频」，音频会持久保存于此（不计入参考音频数量）。"));
+        return;
+      }
+      clips.forEach((clip) => {
+        const card = el("div", "dr-vlt-clip-card");
+        const hd = el("div", "dr-vlt-clip-hd");
+        const hdLt = el("div", "dr-row-nw");
+        hdLt.style.cssText = "gap:6px;flex-wrap:wrap;min-width:0;";
+        hdLt.appendChild(el("span", "dr-chip ok", clip.variantLabel || "标准参考音色"));
+        const metaBits = [];
+        if (clip.engine) metaBits.push(clip.engine);
+        if (clip.durationSec > 0) metaBits.push(`${Number(clip.durationSec).toFixed(1)}s`);
+        if (clip.speed && clip.speed !== 1) metaBits.push(`${clip.speed}x`);
+        if (clip.createdAt) metaBits.push(String(clip.createdAt).slice(5, 16).replace("T", " "));
+        if (metaBits.length) hdLt.appendChild(el("span", "dr-mu dr-mono", metaBits.join(" · ")));
+
+        const hdRt = el("div", "dr-row-nw");
+        hdRt.style.gap = "4px";
+        const refillB = el("button", "dr-btn xs", "↻ 填入重测");
+        refillB.type = "button";
+        refillB.onclick = () => {
+          textTa.value = clip.text || "";
+          instInp.value = clip.instruction || "";
+          if (clip.variantId && Array.from(vSel.options).some((x) => x.value === clip.variantId)) {
+            vSel.value = clip.variantId;
+          }
+          if (clip.speed > 0) spInp.value = String(clip.speed);
+          textTa.focus();
+        };
+        const delB = el("button", "dr-btn xs bad", "🗑 删除");
+        delB.type = "button";
+        delB.onclick = async () => {
+          prof.voiceTestClips = (prof.voiceTestClips || []).filter((x) => x && x.id !== clip.id);
+          if (ST() && typeof ST().stopCardAudio === "function") ST().stopCardAudio();
+          await persistNow();
+          renderClips();
+          ctx.notify && ctx.notify("已删除试听音频", "ok");
+        };
+        hdRt.append(refillB, delB);
+        hd.append(hdLt, hdRt);
+        card.appendChild(hd);
+
+        if (clip.text) card.appendChild(el("div", "dr-vlt-clip-text", clip.text));
+        if (clip.instruction) card.appendChild(el("div", "dr-mu", `语气指令：${clip.instruction}`));
+        if (clip.path) card.appendChild(createAudioEl(clip.path));
+        listHost.appendChild(card);
+      });
+    };
+
+    clrAllB.onclick = async () => {
+      prof.voiceTestClips = [];
+      if (ST() && typeof ST().stopCardAudio === "function") ST().stopCardAudio();
+      await persistNow();
+      renderClips();
+      ctx.notify && ctx.notify("已清空全部试听音频", "ok");
+    };
+
+    let generating = false;
+    const runGenerateTestClip = async () => {
+      if (generating) return;
+      const text = String(textTa.value || "").trim();
+      if (!text) { ctx.notify && ctx.notify("请先输入要测试的台词文本", "warn"); textTa.focus(); return; }
+      const speedVal = Number(spInp.value);
+      const speed = Number.isFinite(speedVal) && speedVal >= 0.5 && speedVal <= 2.0 ? speedVal : (Number(prof.speed) || 1.0);
+      const variantId = vSel.value || "standard";
+      const extraInstruction = String(instInp.value || "").trim();
+      const nid = `dir_vtest_${selAsset.id}_${Date.now().toString(36)}`;
+      generating = true;
+      genBtn.disabled = true;
+      genBtn.textContent = "🎙 合成试听中…";
+      statusTip.textContent = "正在生成（可在左下角运行队列中断）…";
+      const vRun = (E() && typeof E().beginVoiceRun === "function")
+        ? E().beginVoiceRun({
+            workId: (w && w.id) || "",
+            assetId: selAsset.id,
+            assetName: selAsset.name,
+            preferEngine: prof.provider || "auto",
+            useCloud: !!prof.useCloud,
+            nodeId: nid,
+            stageMsg: "正在合成台词测试音频…",
+            sub: "导演台 · 台词测试",
+            jumpTab: o.scope === "chapter" ? "chapters" : "global",
+            notify: ctx.notify,
+          })
+        : null;
+      let wasAborted = false;
+      try {
+        const r = await E().synthesizeVoiceAudioFromVariant({
+          asset: selAsset,
+          variantId,
+          text,
+          extraInstruction,
+          speed,
+          preferEngine: prof.provider || "auto",
+          model: prof.model || "",
+          useCloud: !!prof.useCloud,
+          nodeId: nid,
+        });
+        if (vRun && vRun.isAborted()) {
+          wasAborted = true;
+          ctx.notify && ctx.notify("已中断台词测试合成", "warn");
+          return;
+        }
+        if (!r || !r.ok || !r.path) {
+          ctx.notify && ctx.notify((r && r.error) || "台词测试合成失败", "err");
+          return;
+        }
+        const finalPath = await importTestAudio(r.path);
+        const clip = {
+          id: C().uid("vtest"),
+          path: finalPath,
+          text,
+          instruction: extraInstruction,
+          variantId: r.variantId || variantId,
+          variantLabel: r.variantLabel || "标准参考音色",
+          engine: r.engine || "",
+          model: r.model || "",
+          speed,
+          durationSec: Number(r.durationSec) || 0,
+          createdAt: C().nowIso(),
+        };
+        prof.voiceTestClips = [clip].concat(Array.isArray(prof.voiceTestClips) ? prof.voiceTestClips : []);
+        await persistNow();
+        renderClips();
+        ctx.notify && ctx.notify("台词试听已生成并保存", "ok");
+      } catch (err) {
+        ctx.notify && ctx.notify("台词测试异常：" + ((err && err.message) || err), "err");
+      } finally {
+        if (vRun) vRun.end({ aborted: wasAborted });
+        generating = false;
+        genBtn.disabled = false;
+        genBtn.textContent = "🎙 生成试听音频";
+        statusTip.textContent = "";
+      }
+    };
+
+    genBtn.onclick = () => { void runGenerateTestClip(); };
+    textTa.addEventListener("keydown", (ev) => {
+      if ((ev.ctrlKey || ev.metaKey) && ev.key === "Enter") {
+        ev.preventDefault();
+        void runGenerateTestClip();
+      }
+    });
+
+    renderClips();
+    ctx.openModal(`🎙 台词测试 · ${selAsset.name || selAsset.handle || "角色"}`, body, [
+      {
+        label: "关闭",
+        primary: true,
+        onClick: () => {
+          if (ctx.closeModal) ctx.closeModal();
+          if (ctx.rerender) ctx.rerender();
+        },
+      },
+    ], { wide: true, width: "min(680px, 92vw)" });
+  }
+
   function renderVoiceStudio(host, ctx) {
     const w = ctx.project;
     const ch = ctx.chapter;
@@ -1302,70 +2787,63 @@
     } else {
       voiceAssets.forEach(({ asset, scope }) => {
         const prof = ensureVoiceProfile(asset);
-        const item = el("div", "dr-audio-item" + (asset.id === localState.selectedVoiceAssetId ? " on" : ""));
+        const stdAudioPath = String(prof.refAudioPath || "").trim();
+        const stdReady = !!(stdAudioPath || String(prof.voicePresetId || "").trim() || (prof.provider === "deepseek_tts" && prof.deepseekVoice));
+        const itemVoicing = !!findActiveVoiceJob(w && w.id, asset.id);
+        const item = el("div", "dr-audio-item" + (asset.id === localState.selectedVoiceAssetId ? " on" : "") + (itemVoicing ? " is-voice-generating" : ""));
+        item.dataset.drVoiceAssetId = asset.id || "";
         const top = el("div", "dr-row-nw");
         top.style.justifyContent = "space-between";
-        top.appendChild(el("strong", "", asset.name || "未命名"));
+        const titleWrap = el("div", "dr-entity-title-wrap");
+        if (window.MTDirectorStudio && typeof window.MTDirectorStudio.createVoiceAudioIconBtn === "function") {
+          titleWrap.appendChild(window.MTDirectorStudio.createVoiceAudioIconBtn(stdAudioPath, stdReady, ctx.notify));
+        }
+        titleWrap.appendChild(el("strong", "dr-ellip", asset.name || "未命名"));
+        top.appendChild(titleWrap);
         top.appendChild(el("span", "dr-chip", scope === "chapter" ? "本章节" : asset.kind === "character" ? "角色" : "全局"));
         item.appendChild(top);
+        const emoCount = (Array.isArray(prof.voiceEmotions) ? prof.voiceEmotions : []).length;
+        const badgeRow = el("div", "dr-row-nw");
+        badgeRow.style.cssText = "gap:4px;flex-wrap:wrap;";
+        badgeRow.appendChild(el("span", stdReady ? "dr-chip ok" : "dr-chip", stdReady ? "标准音色 ✓" : "无参考配音"));
+        if (stdReady && emoCount > 0) badgeRow.appendChild(el("span", "dr-chip", `+${emoCount} 情绪`));
+        item.appendChild(badgeRow);
         const engLabel = (voiceProviders.find((p) => p.id === prof.provider) || {}).label || prof.provider || "自动";
-        const sub = el("div", "dr-mu", `${engLabel}${prof.voicePresetId ? ` · ${prof.voicePresetId}` : " · 未绑音色"}`);
+        const sub = el("div", "dr-mu", stdReady ? `${engLabel}${prof.voicePresetId ? ` · ${prof.voicePresetId}` : " · 已绑参考音频"}` : "无参考配音");
         sub.style.fontSize = "11px";
         item.appendChild(sub);
-        item.onclick = () => { localState.selectedVoiceAssetId = asset.id; ctx.rerender(); };
+        item.onclick = () => {
+          localState.selectedVoiceAssetId = asset.id;
+          localState.synthDraft.variantId = "standard";
+          localState.synthDraft.multiVariantIds = new Set(["standard"]);
+          localState.synthDraft.previewPath = "";
+          ctx.rerender();
+        };
         attachAssetContextMenu(item, { asset, scope, ctx, isMusic: false });
         lSc.appendChild(item);
       });
     }
     left.appendChild(lSc);
 
-    // ── 中栏：音色绑定、复刻/设计工坊与试听 ──
+    // ── 中栏：精简声线速览 + 章节语音台词生成（声线设计已迁至角色库）──
     const mid = el("div", "dr-pn dr-bdr");
     const mPh = el("div", "dr-ph");
-    mPh.appendChild(el("span", "", selAsset ? `音色工坊 · ${selAsset.name}` : "音色工坊"));
+    mPh.appendChild(el("span", "", selAsset ? `台词配音 · ${selAsset.name}` : "台词配音"));
     if (selAsset) {
       const mActs = el("div", "dr-row-nw");
       const mcpB = el("button", "dr-btn xs", "📋 MCP 生成");
       mcpB.type = "button";
       mcpB.onclick = () => showMcpPop("配音 MCP 指令", buildVoiceMcpPrompt(ctx, selAsset), mcpB, ctx.notify);
-      const bindBtn = el("button", "dr-btn xs pri", "💾 保存音色绑定");
-      bindBtn.type = "button";
-      bindBtn.onclick = async () => {
-        const prof = ensureVoiceProfile(selAsset);
-        if (window.MTDirectorMcp && typeof window.MTDirectorMcp.execute === "function") {
-          const r = await window.MTDirectorMcp.execute(
-            "voice_bind",
-            {
-              workId: w.id,
-              chapterId: selEntry.scope === "chapter" && ch ? ch.id : undefined,
-              assetId: selAsset.id,
-              data: {
-                scope: selEntry.scope,
-                provider: prof.provider,
-                model: prof.model || "",
-                voicePresetId: prof.voicePresetId || "",
-                deepseekVoice: prof.deepseekVoice || "stella",
-                speed: Number(prof.speed) || 1.0,
-                instruction: prof.instruction || "",
-                refAudioPath: prof.refAudioPath || "",
-                refText: prof.refText || "",
-                voiceMode: prof.voiceMode || "auto",
-                sampleLine: prof.sampleLine || "",
-                useCloud: !!prof.useCloud,
-              },
-            },
-            { fromUi: true },
-          );
-          if (r && r.ok !== false) {
-            await ctx.reloadCurrentWork();
-            ctx.notify(`已保存「${selAsset.name}」音色绑定`, "ok");
-            return;
-          }
-        }
-        ctx.saveProject();
-        ctx.notify(`已保存「${selAsset.name}」音色绑定`, "ok");
+      const jumpCharB = el("button", "dr-btn xs cyan", "🎨 前往角色库设计声线 →");
+      jumpCharB.type = "button";
+      jumpCharB.onclick = () => {
+        ctx.state.tab = "global";
+        ctx.state.globalMode = selAsset.kind === "character" ? "characters" : "audio";
+        ctx.state.selectedGlobalAssetKey = `${selEntry.scope === "chapter" && ch ? ch.id : "global"}:${selAsset.id}`;
+        ctx.state.selectedGlobalAssetId = selAsset.id;
+        ctx.rerender();
       };
-      mActs.append(mcpB, bindBtn);
+      mActs.append(mcpB, jumpCharB);
       mPh.appendChild(mActs);
     }
     mid.appendChild(mPh);
@@ -1376,303 +2854,293 @@
       mSc.appendChild(el("div", "dr-mu", "请在左侧选择一个角色或配音资产。"));
     } else {
       const prof = ensureVoiceProfile(selAsset);
-      const curProvObj = voiceProviders.find((p) => p.id === prof.provider) || voiceProviders[0] || { id: "auto", models: [] };
+      const stdReady = !!(prof.refAudioPath || prof.voicePresetId);
+      const emotions = Array.isArray(prof.voiceEmotions) ? prof.voiceEmotions : [];
 
-      const fRow = el("div", "dr-audio-form-grid");
-      const eWrap = el("div", "dr-col-xs");
-      eWrap.appendChild(el("div", "dr-lbl", "配音引擎"));
-      const eSel = el("select", "dr-select sm");
-      (voiceProviders.length ? voiceProviders : [{ id: "auto", label: "自动选择", healthy: true, statusText: "就绪" }]).forEach((p) => {
-        const o = el("option", "", `${p.healthy ? "● " : "○ "}${p.label}（${p.statusText || ""}）`);
-        o.value = p.id;
-        if (prof.provider === p.id) o.selected = true;
-        eSel.appendChild(o);
-      });
-      eSel.onchange = () => {
-        prof.provider = eSel.value;
-        const pObj = voiceProviders.find((x) => x.id === prof.provider);
-        if (pObj && Array.isArray(pObj.models) && pObj.models.length && !pObj.models.includes(prof.model)) prof.model = pObj.models[0];
-        else if (!pObj || !Array.isArray(pObj.models) || !pObj.models.length) prof.model = "";
-        ctx.saveProject();
-        ctx.rerender();
-      };
-      eWrap.appendChild(eSel);
+      const midBannerSlot = el("div", "dr-voice-banner-slot");
+      midBannerSlot.dataset.drVoiceBannerSlot = selAsset.id || "";
+      midBannerSlot.dataset.drVoiceBannerWorkId = (w && w.id) || "";
+      renderVoiceRunningBanner(midBannerSlot, w && w.id, selAsset.id);
+      mSc.appendChild(midBannerSlot);
 
-      const mWrap = el("div", "dr-col-xs");
-      mWrap.appendChild(el("div", "dr-lbl", "模型"));
-      const mSel = el("select", "dr-select sm");
-      const availModels = Array.isArray(curProvObj.models) ? curProvObj.models : [];
-      if (!availModels.length) {
-        const o = el("option", "", "（引擎默认）"); o.value = ""; mSel.appendChild(o); mSel.disabled = true;
+      // 精简只读：角色声线速览卡
+      const sumCard = el("div", "dr-voice-section dr-voice-std-card");
+      sumCard.id = "drVoiceChapterSummaryCard";
+      const sumHd = el("div", "dr-voice-sec-hd");
+      const sumTit = el("div", "dr-voice-sec-title");
+      sumTit.append(
+        el("span", "", `★ ${prof.standardVoiceLabel || "标准参考音色"}`),
+        el("span", stdReady ? "dr-chip ok" : "dr-chip wa", stdReady ? "已就绪" : "未设定"),
+      );
+      if (emotions.length > 0) sumTit.appendChild(el("span", "dr-chip", `+${emotions.length} 情绪`));
+      sumHd.appendChild(sumTit);
+      const sumHdRt = el("div", "dr-row-nw");
+      sumHdRt.style.cssText = "gap:6px;align-items:center;flex-wrap:wrap;";
+      const chTestClips = Array.isArray(prof.voiceTestClips) ? prof.voiceTestClips : [];
+      const chTestLineB = el(
+        "button",
+        "dr-btn xs" + (stdReady ? " cyan" : ""),
+        chTestClips.length ? `🎙 台词测试 (${chTestClips.length})` : "🎙 台词测试",
+      );
+      chTestLineB.type = "button";
+      chTestLineB.disabled = !stdReady;
+      chTestLineB.title = stdReady
+        ? "打开台词测试弹窗（持久化保存试听音频，不计入参考音频数量）"
+        : "请先设置标准参考音色后使用台词测试";
+      chTestLineB.onclick = () => openVoiceLineTestModal(selAsset, ctx, { scope: selEntry.scope, chapter: ch });
+      sumHdRt.append(
+        chTestLineB,
+        el("span", "dr-mu", `引擎：${(voiceProviders.find((p) => p.id === prof.provider) || {}).label || prof.provider || "自动"}`),
+      );
+      sumHd.appendChild(sumHdRt);
+      sumCard.appendChild(sumHd);
+
+      if (!stdReady) {
+        sumCard.appendChild(el("div", "dr-voice-gate-warn", "当前角色尚未在角色库设定标准参考音色，可点击右上「前往角色库设计声线 →」批量生成候选参考并衍生情绪。"));
       } else {
-        availModels.forEach((mm) => {
-          const o = el("option", "", mm); o.value = mm;
-          if ((prof.model || availModels[0]) === mm) o.selected = true;
-          mSel.appendChild(o);
-        });
-        if (!prof.model) prof.model = availModels[0];
-        mSel.onchange = () => { prof.model = mSel.value; ctx.saveProject(); ctx.rerender(); };
+        const activeEmo = emotions.find((em) => em && em.id === localState.synthDraft.variantId) || null;
+        if (activeEmo && activeEmo.audioPath) {
+          sumCard.appendChild(el("div", "dr-mu", `当前预览情绪：🎭 ${activeEmo.label}${activeEmo.instruction ? " · " + activeEmo.instruction : ""}`));
+          sumCard.appendChild(createAudioEl(activeEmo.audioPath));
+        } else if (prof.refAudioPath) {
+          sumCard.appendChild(createAudioEl(prof.refAudioPath));
+        } else if (prof.voicePresetId) {
+          sumCard.appendChild(el("div", "dr-mu", `已绑定云端/预设音色 ID：${prof.voicePresetId}`));
+        }
+        if (emotions.length > 0) {
+          const pillBar = el("div", "dr-voice-std-pills");
+          const stdPill = el("button", "dr-voice-var-pill is-std" + (localState.synthDraft.variantId === "standard" ? " on" : ""), "★ 标准");
+          stdPill.type = "button";
+          stdPill.onclick = () => { localState.synthDraft.variantId = "standard"; ctx.rerender(); };
+          pillBar.appendChild(stdPill);
+          emotions.forEach((em) => {
+            const ep = el("button", "dr-voice-var-pill" + (localState.synthDraft.variantId === em.id ? " on" : ""), `🎭 ${em.label}`);
+            ep.type = "button";
+            ep.title = `切换台词合成音色为「${em.label}」`;
+            ep.onclick = () => { localState.synthDraft.variantId = em.id; ctx.rerender(); };
+            pillBar.appendChild(ep);
+          });
+          sumCard.appendChild(pillBar);
+        }
       }
-      mWrap.appendChild(mSel);
-      fRow.append(eWrap, mWrap);
-      mSc.appendChild(fRow);
+      mSc.appendChild(sumCard);
 
-      const cacheKey = `${prof.provider || "auto"}|${prof.model || ""}`;
-      const cached = localState.voiceCache.get(cacheKey);
-      const vHeader = el("div", "dr-row-nw");
-      vHeader.style.justifyContent = "space-between";
-      vHeader.appendChild(el("div", "dr-lbl", "绑定音色 ID / 预设"));
-      const refVoiceBtn = el("button", "dr-btn xs", cached && cached.loading ? "加载中…" : "↻ 刷新音色");
-      refVoiceBtn.type = "button";
-      refVoiceBtn.disabled = !!(cached && cached.loading);
-      refVoiceBtn.onclick = () => refreshVoicesFor(prof.provider, prof.model, ctx);
-      vHeader.appendChild(refVoiceBtn);
-      mSc.appendChild(vHeader);
+      // ── 基于标准或多种情绪生成语音台词音频素材 ──
+      const sCard = el("div", "dr-voice-section");
+      sCard.id = "drVoiceSynthAssetCard";
+      const sHd = el("div", "dr-voice-sec-hd");
+      sHd.appendChild(el("span", "dr-voice-sec-title", "🎙 基于标准 / 多种情绪生成语音音频素材"));
+      const modeSeg = el("div", "dr-seg");
+      [[false, "单选音色/情绪"], [true, "多情绪批量生成"]].forEach(([isMulti, lbl]) => {
+        const mb = el("button", (!!localState.synthDraft.batchMode === isMulti) ? "on" : "", lbl);
+        mb.type = "button";
+        mb.style.cssText = "padding:2px 6px;font-size:10.5px;";
+        mb.onclick = () => { localState.synthDraft.batchMode = isMulti; ctx.rerender(); };
+        modeSeg.appendChild(mb);
+      });
+      sHd.appendChild(modeSeg);
+      sCard.appendChild(sHd);
 
-      const vRow = el("div", "dr-row-nw");
-      const vInp = el("input", "dr-input sm");
-      vInp.style.flex = "1";
-      vInp.placeholder = prof.provider === "deepseek_tts" ? "stella / tide" : "输入或从下拉选择音色 ID…";
-      vInp.value = prof.provider === "deepseek_tts" ? (prof.deepseekVoice || "stella") : (prof.voicePresetId || "");
-      vInp.oninput = () => {
-        if (prof.provider === "deepseek_tts") prof.deepseekVoice = vInp.value.trim() || "stella";
-        else prof.voicePresetId = vInp.value.trim();
-        ctx.saveProject();
-      };
-      vRow.appendChild(vInp);
+      const allVariants = [{ id: "standard", label: `★ ${prof.standardVoiceLabel || "标准参考音色"}` }]
+        .concat(emotions.map((em) => ({ id: em.id, label: `🎭 ${em.label}${em.audioPath ? "" : "（指令驱动）"}` })));
 
-      const voiceList =
-        (cached && cached.voices && cached.voices.length)
-          ? cached.voices
-          : prof.provider === "breeze" && Array.isArray(ap.breezePresets)
-            ? ap.breezePresets.map((p) => ({ id: p.id || p.presetId || p.name, name: p.name || p.label || p.id }))
-            : prof.provider === "deepseek_tts"
-              ? [{ id: "stella", name: "Stella（女声）" }, { id: "tide", name: "Tide（男声）" }]
-              : [];
-      if (voiceList.length) {
+      if (!localState.synthDraft.batchMode) {
+        if (!allVariants.some((v) => v.id === localState.synthDraft.variantId)) localState.synthDraft.variantId = "standard";
         const vSel = el("select", "dr-select sm");
-        vSel.style.maxWidth = "220px";
-        const ph = el("option", "", `选择音色 (${voiceList.length})…`); ph.value = ""; vSel.appendChild(ph);
-        voiceList.forEach((vv) => {
-          const o = el("option", "", `${vv.name || vv.id}${vv.isCustom ? " ★自定义" : ""}`); o.value = vv.id;
-          if ((prof.provider === "deepseek_tts" ? prof.deepseekVoice : prof.voicePresetId) === vv.id) o.selected = true;
+        vSel.id = "drVoiceSynthVariantSel";
+        allVariants.forEach((v) => {
+          const o = el("option", "", v.label);
+          o.value = v.id;
+          if (localState.synthDraft.variantId === v.id) o.selected = true;
           vSel.appendChild(o);
         });
-        vSel.onchange = () => {
-          if (!vSel.value) return;
-          if (prof.provider === "deepseek_tts") prof.deepseekVoice = vSel.value;
-          else prof.voicePresetId = vSel.value;
-          vInp.value = vSel.value;
-          ctx.saveProject();
-        };
-        vRow.appendChild(vSel);
+        vSel.onchange = () => { localState.synthDraft.variantId = vSel.value || "standard"; };
+        sCard.appendChild(vSel);
+      } else {
+        const chkWrap = el("div", "dr-voice-synth-checks");
+        allVariants.forEach((v) => {
+          const lb = el("label", "dr-row-nw");
+          lb.style.cssText = "gap:4px;cursor:pointer;";
+          const cb = document.createElement("input");
+          cb.type = "checkbox";
+          cb.checked = localState.synthDraft.multiVariantIds.has(v.id);
+          cb.onchange = () => {
+            if (cb.checked) localState.synthDraft.multiVariantIds.add(v.id);
+            else localState.synthDraft.multiVariantIds.delete(v.id);
+          };
+          lb.append(cb, el("span", "", v.label));
+          chkWrap.appendChild(lb);
+        });
+        sCard.appendChild(chkWrap);
       }
-      mSc.appendChild(vRow);
-      if (cached && cached.error) mSc.appendChild(el("div", "dr-mu", `⚠ 音色加载提示：${cached.error}`));
 
-      const pRow = el("div", "dr-audio-form-grid");
-      const spWrap = el("div", "dr-col-xs");
-      spWrap.appendChild(el("div", "dr-lbl", `语速 (${Number(prof.speed || 1).toFixed(2)}×)`));
-      const spInp = document.createElement("input");
-      spInp.type = "range"; spInp.min = "0.5"; spInp.max = "2"; spInp.step = "0.05";
-      spInp.value = String(Number(prof.speed) || 1.0);
-      spInp.oninput = () => { prof.speed = Number(spInp.value) || 1.0; ctx.saveProject(); };
-      spWrap.appendChild(spInp);
-      const clWrap = el("label", "dr-row-nw");
-      clWrap.style.cssText = "align-items:center;gap:6px;padding-top:18px;font-size:12px;";
-      const clCb = document.createElement("input"); clCb.type = "checkbox"; clCb.checked = !!prof.useCloud;
-      clCb.onchange = () => { prof.useCloud = !!clCb.checked; ctx.saveProject(); };
-      clWrap.append(clCb, el("span", "", "Breeze 优先云算力"));
-      pRow.append(spWrap, clWrap);
-      mSc.appendChild(pRow);
-
-      mSc.appendChild(el("div", "dr-lbl", "情感 / 表演语气指令"));
-      const instTa = ST() && ST().createAutoTextarea
-        ? ST().createAutoTextarea("dr-textarea sm dr-auto-ta", { rows: 2, value: prof.instruction || "", placeholder: "例如：压低声音、语速略缓、带着疲惫与克制的愤怒" })
+      const sTa = ST() && ST().createAutoTextarea
+        ? ST().createAutoTextarea("dr-textarea sm dr-auto-ta", { rows: 3, value: localState.synthDraft.text || prof.sampleLine || "", placeholder: "输入要生成语音音频素材的台词文本…" })
         : el("textarea", "dr-textarea sm dr-auto-ta");
-      instTa.value = prof.instruction || "";
-      instTa.oninput = () => { prof.instruction = instTa.value; ctx.saveProject(); };
-      mSc.appendChild(instTa);
-
-      mSc.appendChild(el("div", "dr-lbl", "参考音频（Breeze 零样本克隆）"));
-      const refRow = el("div", "dr-row-nw");
-      const refInp = el("input", "dr-input sm");
-      refInp.style.flex = "1";
-      refInp.placeholder = "可选：选择 3–10s 干净人声 WAV/MP3…";
-      refInp.value = prof.refAudioPath || "";
-      refInp.oninput = () => { prof.refAudioPath = refInp.value.trim(); ctx.saveProject(); };
-      const pickRefB = el("button", "dr-btn xs", "选择文件");
-      pickRefB.type = "button";
-      pickRefB.onclick = async () => {
-        const pick = await api().directorPickFile({ title: "选择参考音频", filters: [{ name: "Audio", extensions: ["wav", "mp3", "m4a", "flac", "ogg"] }] });
-        if (!pick || pick.canceled || !pick.path) return;
-        let finalPath = pick.path;
-        if (api().directorImportMedia && ctx && ctx.project && ctx.project.id) {
-          const imp = await api().directorImportMedia({ projectId: ctx.project.id, srcPath: pick.path, category: "audio" });
-          if (!imp || !imp.ok || !imp.path) { ctx.notify((imp && imp.error) || "导入参考音频失败", "err"); return; }
-          finalPath = imp.path;
-        }
-        prof.refAudioPath = finalPath;
-        refInp.value = finalPath;
+      sTa.value = localState.synthDraft.text || prof.sampleLine || "";
+      sTa.oninput = () => {
+        localState.synthDraft.text = sTa.value;
+        prof.sampleLine = sTa.value;
         ctx.saveProject();
       };
-      refRow.append(refInp, pickRefB);
-      mSc.appendChild(refRow);
+      sCard.appendChild(sTa);
 
-      const wsBar = el("div", "dr-row-nw");
-      wsBar.style.marginTop = "4px";
-      const wsLabel = el("span", "dr-mu", "云端定制音色（百炼 CLI）：");
-      const cloneToggleB = el("button", "dr-btn xs" + (localState.workshopMode === "clone" ? " on" : ""), "🧬 声音复刻");
-      cloneToggleB.type = "button";
-      cloneToggleB.onclick = () => { localState.workshopMode = localState.workshopMode === "clone" ? "" : "clone"; ctx.rerender(); };
-      const designToggleB = el("button", "dr-btn xs" + (localState.workshopMode === "design" ? " on" : ""), "✨ 音色设计");
-      designToggleB.type = "button";
-      designToggleB.onclick = () => { localState.workshopMode = localState.workshopMode === "design" ? "" : "design"; ctx.rerender(); };
-      wsBar.append(wsLabel, cloneToggleB, designToggleB);
-      mSc.appendChild(wsBar);
+      const sMetaRow = el("div", "dr-audio-form-grid");
+      const nWrap = el("div", "dr-col-xs");
+      nWrap.appendChild(el("div", "dr-mu", "素材名称（可选）"));
+      const nInp = el("input", "dr-input sm");
+      nInp.placeholder = "留空则自动命名为 角色 · 情绪 · 台词摘要";
+      nInp.value = localState.synthDraft.name;
+      nInp.oninput = () => { localState.synthDraft.name = nInp.value; };
+      nWrap.appendChild(nInp);
 
-      if (localState.workshopMode === "clone") {
-        const box = el("div", "dr-audio-workshop");
-        const hd = el("div", "dr-row-nw");
-        hd.style.justifyContent = "space-between";
-        hd.appendChild(el("strong", "", "🧬 百炼声音复刻（持久化表单）"));
-        const closeB = el("button", "dr-btn xs", "收起");
-        closeB.type = "button";
-        closeB.onclick = () => { localState.workshopMode = ""; ctx.rerender(); };
-        hd.appendChild(closeB);
-        box.appendChild(hd);
-        const cfRow = el("div", "dr-row-nw");
-        const aInp = el("input", "dr-input sm"); aInp.style.flex = "1";
-        aInp.placeholder = "样本音频路径（wav/mp3，10–20s 最佳）…";
-        aInp.value = localState.workshopClone.audioPath;
-        aInp.oninput = () => { localState.workshopClone.audioPath = aInp.value.trim(); };
-        const aPick = el("button", "dr-btn xs", "选文件"); aPick.type = "button";
-        aPick.onclick = async () => {
-          const pick = await api().directorPickFile({ title: "选择复刻音频样本", filters: [{ name: "Audio", extensions: ["wav", "mp3", "m4a"] }] });
-          if (pick && !pick.canceled && pick.path) { localState.workshopClone.audioPath = pick.path; aInp.value = pick.path; }
-        };
-        cfRow.append(aInp, aPick);
-        box.appendChild(cfRow);
-        const cpRow = el("div", "dr-row-nw");
-        const pInp = el("input", "dr-input sm"); pInp.style.width = "140px"; pInp.placeholder = "前缀（英文字母）";
-        pInp.value = localState.workshopClone.prefix;
-        pInp.oninput = () => { localState.workshopClone.prefix = pInp.value.trim(); };
-        const runClone = el("button", "dr-btn xs pri", localState.busyKey === "clone" ? "复刻中…" : "开始复刻并绑定");
-        runClone.type = "button"; runClone.disabled = localState.busyKey === "clone";
-        runClone.onclick = async () => {
-          if (!localState.workshopClone.audioPath) { ctx.notify("请先选择音频样本", "warn"); return; }
-          localState.busyKey = "clone"; ctx.rerender();
-          try {
-            const r = await E().cloneVoiceViaCli({
-              providerId: prof.provider,
-              model: localState.workshopClone.model,
-              audioPath: localState.workshopClone.audioPath,
-              prefix: localState.workshopClone.prefix || "dirvoice",
-              language: localState.workshopClone.language,
-            });
-            if (!r || !r.ok) { ctx.notify((r && r.error) || "声音复刻失败", "err"); return; }
-            const vid = r.voiceId || r.id || (r.voice && (r.voice.voice_id || r.voice.id)) || "";
-            if (vid) { prof.voicePresetId = vid; ctx.saveProject(); ctx.notify(`复刻成功并已绑定音色：${vid}`, "ok"); }
-            else ctx.notify("复刻请求已提交，请刷新音色列表查看", "ok");
-            localState.voiceCache.delete(cacheKey);
-          } finally { localState.busyKey = ""; ctx.rerender(); }
-        };
-        cpRow.append(pInp, runClone);
-        box.appendChild(cpRow);
-        mSc.appendChild(box);
-      }
+      const scWrap = el("div", "dr-col-xs");
+      scWrap.appendChild(el("div", "dr-mu", "保存归属"));
+      const scSel = el("select", "dr-select sm");
+      [["global", "全局音频素材库"], ["chapter", ch ? `第${ch.index}章 · ${ch.title}` : "当前章节"]].forEach(([sid, slbl]) => {
+        const o = el("option", "", slbl);
+        o.value = sid;
+        if (sid === "chapter" && !ch) o.disabled = true;
+        if (localState.synthDraft.scope === sid) o.selected = true;
+        scSel.appendChild(o);
+      });
+      scSel.onchange = () => { localState.synthDraft.scope = scSel.value; };
+      scWrap.appendChild(scSel);
+      sMetaRow.append(nWrap, scWrap);
+      sCard.appendChild(sMetaRow);
 
-      if (localState.workshopMode === "design") {
-        const box = el("div", "dr-audio-workshop");
-        const hd = el("div", "dr-row-nw"); hd.style.justifyContent = "space-between";
-        hd.appendChild(el("strong", "", "✨ 百炼音色设计（持久化表单）"));
-        const closeB = el("button", "dr-btn xs", "收起"); closeB.type = "button";
-        closeB.onclick = () => { localState.workshopMode = ""; ctx.rerender(); };
-        hd.appendChild(closeB); box.appendChild(hd);
-        const dTa = ST() && ST().createAutoTextarea
-          ? ST().createAutoTextarea("dr-textarea sm dr-auto-ta", { rows: 2, value: localState.workshopDesign.prompt, placeholder: "描述目标音色：例如 30岁沉稳男中音，略带磁性沙哑" })
-          : el("textarea", "dr-textarea sm dr-auto-ta");
-        dTa.value = localState.workshopDesign.prompt;
-        dTa.oninput = () => { localState.workshopDesign.prompt = dTa.value; };
-        box.appendChild(dTa);
-        const pvInp = el("input", "dr-input sm"); pvInp.placeholder = "试听文本…";
-        pvInp.value = localState.workshopDesign.previewText;
-        pvInp.oninput = () => { localState.workshopDesign.previewText = pvInp.value; };
-        box.appendChild(pvInp);
-        const dpRow = el("div", "dr-row-nw");
-        const pInp = el("input", "dr-input sm"); pInp.style.width = "140px"; pInp.placeholder = "前缀（英文字母）";
-        pInp.value = localState.workshopDesign.prefix;
-        pInp.oninput = () => { localState.workshopDesign.prefix = pInp.value.trim(); };
-        const runDesign = el("button", "dr-btn xs pri", localState.busyKey === "design" ? "设计中…" : "生成设计音色并绑定");
-        runDesign.type = "button"; runDesign.disabled = localState.busyKey === "design";
-        runDesign.onclick = async () => {
-          if (!localState.workshopDesign.prompt.trim()) { ctx.notify("请先填写音色描述", "warn"); return; }
-          localState.busyKey = "design"; ctx.rerender();
-          try {
-            const r = await E().designVoiceViaCli({
-              providerId: prof.provider,
-              model: localState.workshopDesign.model,
-              prompt: localState.workshopDesign.prompt,
-              previewText: localState.workshopDesign.previewText,
-              prefix: localState.workshopDesign.prefix || "dirdesign",
-              language: localState.workshopDesign.language,
-            });
-            if (!r || !r.ok) { ctx.notify((r && r.error) || "音色设计失败", "err"); return; }
-            const vid = r.voiceId || r.id || (r.voice && (r.voice.voice_id || r.voice.id)) || "";
-            if (vid) { prof.voicePresetId = vid; ctx.saveProject(); ctx.notify(`音色设计成功并已绑定：${vid}`, "ok"); }
-            else ctx.notify("音色设计已提交，请刷新音色列表查看", "ok");
-            if (r.previewAudioPath) localState.previewAudioMap.set(selAsset.id, r.previewAudioPath);
-            localState.voiceCache.delete(cacheKey);
-          } finally { localState.busyKey = ""; ctx.rerender(); }
-        };
-        dpRow.append(pInp, runDesign);
-        box.appendChild(dpRow);
-        mSc.appendChild(box);
-      }
+      const extInp = el("input", "dr-input sm");
+      extInp.placeholder = "额外语气微调（可选，如：更轻柔、结尾稍作停顿）";
+      extInp.value = localState.synthDraft.extraInstruction;
+      extInp.oninput = () => { localState.synthDraft.extraInstruction = extInp.value; };
+      sCard.appendChild(extInp);
 
-      mSc.appendChild(el("div", "dr-lbl", "试听台词"));
-      const sTa = ST() && ST().createAutoTextarea
-        ? ST().createAutoTextarea("dr-textarea sm dr-auto-ta", { rows: 3, value: prof.sampleLine || "", placeholder: "输入用于试听的台词文本…" })
-        : el("textarea", "dr-textarea sm dr-auto-ta");
-      sTa.value = prof.sampleLine || "";
-      sTa.oninput = () => { prof.sampleLine = sTa.value; ctx.saveProject(); };
-      mSc.appendChild(sTa);
-
-      const actRow = el("div", "dr-row-nw");
-      const synthB = el("button", "dr-btn sm pri", localState.busyKey === "preview:" + selAsset.id ? "合成中…" : "🎙 合成试听");
-      synthB.type = "button";
-      synthB.disabled = localState.busyKey === "preview:" + selAsset.id;
-      synthB.onclick = async () => {
-        if (!String(prof.sampleLine || "").trim()) { ctx.notify("请先输入试听台词", "warn"); return; }
-        localState.busyKey = "preview:" + selAsset.id;
+      const sBtnRow = el("div", "dr-row-nw");
+      sBtnRow.style.gap = "6px";
+      const isSynthBusy = localState.busyKey === "synth_asset:" + selAsset.id;
+      const synthAssetB = el("button", "dr-btn sm pri", isSynthBusy ? "生成素材中…" : "🎙 生成语音音频素材");
+      synthAssetB.id = "drVoiceSynthAssetBtn";
+      synthAssetB.type = "button";
+      synthAssetB.disabled = isSynthBusy;
+      synthAssetB.onclick = async () => {
+        const txt = String(localState.synthDraft.text || prof.sampleLine || "").trim();
+        if (!txt) { ctx.notify("请先输入台词文本", "warn"); return; }
+        const vIds = localState.synthDraft.batchMode
+          ? Array.from(localState.synthDraft.multiVariantIds).filter((id) => allVariants.some((v) => v.id === id))
+          : [localState.synthDraft.variantId || "standard"];
+        if (!vIds.length) { ctx.notify("请至少勾选一种音色或情绪", "warn"); return; }
+        if (ctx.saveProjectNow) await ctx.saveProjectNow();
+        localState.busyKey = "synth_asset:" + selAsset.id;
         ctx.rerender();
         try {
-          const r = await E().generateDialogueAudio({
-            asset: selAsset,
-            preferEngine: prof.provider || "auto",
-            model: prof.model || "",
-            text: prof.sampleLine,
-            voiceId: prof.provider === "deepseek_tts" ? prof.deepseekVoice : prof.voicePresetId,
-            refAudio: prof.refAudioPath,
-            refText: prof.refText,
-            instruction: prof.instruction,
-            mode: prof.voiceMode,
-            speed: prof.speed,
-            useCloud: prof.useCloud,
-          });
-          if (!r || !r.ok || !r.path) { ctx.notify((r && r.error) || "合成试听失败", "err"); return; }
-          localState.previewAudioMap.set(selAsset.id, r.path);
-          ctx.notify(`试听已就绪（${r.engine || "TTS"}）`, "ok");
+          const r = await window.MTDirectorMcp.execute(
+            "voice_generate_asset",
+            {
+              workId: w.id,
+              chapterId: localState.synthDraft.scope === "chapter" && ch ? ch.id : undefined,
+              assetId: selAsset.id,
+              data: {
+                text: txt,
+                variantIds: vIds,
+                name: localState.synthDraft.name,
+                scope: localState.synthDraft.scope,
+                extraInstruction: localState.synthDraft.extraInstruction,
+                provider: prof.provider || undefined,
+                model: prof.model || undefined,
+                useCloud: !!prof.useCloud,
+                speed: Number(prof.speed) || 1.0,
+              },
+            },
+            { fromUi: true },
+          );
+          if (!r || !r.ok) { ctx.notify((r && r.error) || "生成语音音频素材失败", "err"); return; }
+          const items = Array.isArray(r.assets) ? r.assets : [];
+          localState.lastSynthAssets = items.concat(localState.lastSynthAssets).slice(0, 8);
+          await ctx.reloadCurrentWork();
+          ctx.notify(`已生成 ${items.length} 条语音音频素材并存入音频素材库`, "ok");
         } finally {
           localState.busyKey = "";
           ctx.rerender();
         }
       };
-      actRow.appendChild(synthB);
-      mSc.appendChild(actRow);
 
-      const pvPath = localState.previewAudioMap.get(selAsset.id) || selAsset.mediaPath || "";
-      if (pvPath) mSc.appendChild(createAudioEl(pvPath));
+      const pvOnlyB = el("button", "dr-btn sm", localState.busyKey === "preview:" + selAsset.id ? "试听中…" : "仅试听");
+      pvOnlyB.id = "drVoiceSynthPreviewBtn";
+      pvOnlyB.type = "button";
+      pvOnlyB.disabled = !!localState.busyKey;
+      pvOnlyB.onclick = async () => {
+        const txt = String(localState.synthDraft.text || prof.sampleLine || "").trim();
+        if (!txt) { ctx.notify("请先输入台词文本", "warn"); return; }
+        const nid = `dir_vpv_${selAsset.id}_${Date.now().toString(36)}`;
+        localState.busyKey = "preview:" + selAsset.id;
+        localState.activeBreezeNodeId = nid;
+        const vRun = (E() && typeof E().beginVoiceRun === "function")
+          ? E().beginVoiceRun({
+              workId: w.id,
+              assetId: selAsset.id,
+              assetName: selAsset.name,
+              preferEngine: prof.provider || "auto",
+              useCloud: !!prof.useCloud,
+              nodeId: nid,
+              stageMsg: "正在合成试听音频…",
+              sub: "导演台 · 试听",
+              jumpTab: "chapters",
+              notify: ctx.notify,
+            })
+          : null;
+        localState.activeVoiceJobId = vRun ? vRun.jobId : "";
+        ctx.rerender();
+        let wasAborted = false;
+        try {
+          const r = await E().synthesizeVoiceAudioFromVariant({
+            asset: selAsset,
+            variantId: localState.synthDraft.variantId || "standard",
+            text: txt,
+            extraInstruction: localState.synthDraft.extraInstruction,
+            nodeId: nid,
+          });
+          if (vRun && vRun.isAborted()) { wasAborted = true; ctx.notify("已中断试听合成", "warn"); return; }
+          if (!r || !r.ok || !r.path) { ctx.notify((r && r.error) || "合成试听失败", "err"); return; }
+          localState.synthDraft.previewPath = r.path;
+          ctx.notify(`试听已就绪（${r.variantLabel} · ${r.engine || "TTS"}）`, "ok");
+        } finally {
+          if (vRun) vRun.end({ aborted: wasAborted });
+          localState.activeVoiceJobId = "";
+          localState.activeBreezeNodeId = "";
+          localState.busyKey = "";
+          ctx.rerender();
+        }
+      };
+      sBtnRow.append(synthAssetB, pvOnlyB);
+      sCard.appendChild(sBtnRow);
+
+      if (localState.synthDraft.previewPath) {
+        sCard.appendChild(createAudioEl(localState.synthDraft.previewPath));
+      }
+
+      if (localState.lastSynthAssets.length > 0) {
+        const resWrap = el("div", "dr-voice-synth-res");
+        resWrap.appendChild(el("div", "dr-mu", "最近生成的语音音频素材："));
+        localState.lastSynthAssets.slice(0, 5).forEach((ra) => {
+          const row = el("div", "dr-voice-res-row");
+          const rTop = el("div", "dr-row-nw");
+          rTop.style.justifyContent = "space-between";
+          rTop.appendChild(el("strong", "", (ra.asset && ra.asset.name) || ra.variantLabel || "语音素材"));
+          const pushB = el("button", "dr-btn xs", "推入 A1");
+          pushB.type = "button";
+          pushB.onclick = () => pushAudioToNle(ctx, {
+            trackId: "a1",
+            label: (ra.asset && ra.asset.name) || ra.variantLabel || "语音",
+            path: ra.path,
+            durationSec: ra.durationSec || 4,
+          });
+          rTop.appendChild(pushB);
+          row.append(rTop, createAudioEl(ra.path));
+          resWrap.appendChild(row);
+        });
+        sCard.appendChild(resWrap);
+      }
+      mSc.appendChild(sCard);
     }
     mid.appendChild(mSc);
 
@@ -1703,6 +3171,34 @@
         const audPath = (sh.dialogue && sh.dialogue.audioPath) || "";
         if (audPath) card.appendChild(createAudioEl(audPath));
         const btnRow = el("div", "dr-row-nw");
+        btnRow.style.cssText = "gap:5px;flex-wrap:wrap;";
+        const speakerId = (sh.dialogue && sh.dialogue.characterId) || "";
+        const targetVoiceEntry = (speakerId && voiceAssets.find((x) => x.asset.id === speakerId))
+          || (speaker && voiceAssets.find((x) => x.asset.name === speaker))
+          || selEntry;
+        const tAsset = targetVoiceEntry ? targetVoiceEntry.asset : selAsset;
+        const tProf = tAsset ? ensureVoiceProfile(tAsset) : null;
+        const tEmos = (tProf && Array.isArray(tProf.voiceEmotions)) ? tProf.voiceEmotions : [];
+        let curShotVar = localState.shotVariantMap.get(sh.id) || "standard";
+        if (tEmos.length > 0 || tAsset) {
+          const svSel = el("select", "dr-select sm");
+          svSel.style.maxWidth = "128px";
+          const oStd = el("option", "", "★ 标准音色");
+          oStd.value = "standard";
+          if (curShotVar === "standard") oStd.selected = true;
+          svSel.appendChild(oStd);
+          tEmos.forEach((em) => {
+            const o = el("option", "", `🎭 ${em.label}`);
+            o.value = em.id;
+            if (curShotVar === em.id) o.selected = true;
+            svSel.appendChild(o);
+          });
+          svSel.onchange = () => {
+            curShotVar = svSel.value || "standard";
+            localState.shotVariantMap.set(sh.id, curShotVar);
+          };
+          btnRow.appendChild(svSel);
+        }
         const genB = el("button", "dr-btn xs pri", localState.busyKey === "shot:" + sh.id ? "配音中…" : "生成配音");
         genB.type = "button";
         genB.disabled = localState.busyKey === "shot:" + sh.id;
@@ -1716,7 +3212,12 @@
                 workId: w.id,
                 chapterId: ch.id,
                 shotId: sh.id,
-                data: { text: dlgText, engine: (selAsset && selAsset.audioProfile && selAsset.audioProfile.provider) || "auto" },
+                data: {
+                  text: dlgText,
+                  assetId: tAsset ? tAsset.id : undefined,
+                  variantId: localState.shotVariantMap.get(sh.id) || "standard",
+                  engine: (tProf && tProf.provider) || "auto",
+                },
               },
               { fromUi: true },
             );
@@ -2412,6 +3913,8 @@
 
   window.MTDirectorAudio = {
     renderAudioStudioView,
+    renderCharacterVoiceDesignPanel,
+    openVoiceLineTestModal,
     refreshVoicesFor,
     refreshSunoQuota,
     SUNO_QUICK_STYLES,

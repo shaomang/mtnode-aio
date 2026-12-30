@@ -285,6 +285,27 @@ export function createWallet(deps) {
     }
   }
 
+  /* 中转扣费 O(1) 幂等索引：防止同一视频 taskId / 同一结算请求重复入账 */
+  let relayLedgerIdemIndex = null;
+  function ensureRelayIdemIndex() {
+    if (relayLedgerIdemIndex) return relayLedgerIdemIndex;
+    relayLedgerIdemIndex = new Map();
+    for (const e of ledger()) {
+      indexRelayIdem(e);
+    }
+    return relayLedgerIdemIndex;
+  }
+  function indexRelayIdem(e) {
+    if (!relayLedgerIdemIndex || !e || e.type !== "relay" || !e.idempotencyKey) return;
+    const k = String(e.idempotencyKey);
+    if (!relayLedgerIdemIndex.has(k)) relayLedgerIdemIndex.set(k, e);
+  }
+  function unindexRelayIdem(e) {
+    if (!relayLedgerIdemIndex || !e || e.type !== "relay" || !e.idempotencyKey) return;
+    const k = String(e.idempotencyKey);
+    if (relayLedgerIdemIndex.get(k) === e) relayLedgerIdemIndex.delete(k);
+  }
+
   function orders() {
     if (!Array.isArray(db.rechargeOrders)) db.rechargeOrders = [];
     return db.rechargeOrders;
@@ -340,6 +361,7 @@ export function createWallet(deps) {
     );
     ledger().push(e);
     indexComputeEntry(e);
+    indexRelayIdem(e);
     /* 钱相关：这一条**当场落盘 + fsync**（不再等整笔结束时的 saveDb 全量重写 db.json） */
     e.__flushed = hotAppendRows("rechargeLedger", [e]) || null;
     hotMarkDirty("rechargeLedger");
@@ -361,6 +383,7 @@ export function createWallet(deps) {
        （追加文件本身只增不减，回滚靠重写一次 rotate 路径收敛，见 hot-store 的 rotate）。 */
     hotMarkDirty("rechargeLedger");
     unindexComputeEntry(entry);
+    unindexRelayIdem(entry);
     const arr = ledger();
     const i = arr.findIndex((x) => x.id === entry.id);
     if (i >= 0) arr.splice(i, 1);
@@ -435,69 +458,71 @@ export function createWallet(deps) {
     const o = typeof order === "string" ? getOrder(order) : order;
     if (!o) return { ok: false, code: "ORDER_NOT_FOUND", error: "订单不存在" };
 
-    // 幂等：已入账（含已退款 / 部分退款）直接返回当前状态，不再加钱。
-    if (o.status === "paid" || o.status === "partial_refunded" || o.status === "refunded") {
-      return { ok: true, duplicated: true, order: o, code: "ALREADY_CREDITED" };
-    }
+    return await withUserLocks([o.userId], async () => {
+      // 幂等：已入账（含已退款 / 部分退款）直接返回当前状态，不再加钱。
+      if (o.status === "paid" || o.status === "partial_refunded" || o.status === "refunded") {
+        return { ok: true, duplicated: true, order: o, code: "ALREADY_CREDITED" };
+      }
 
-    const paid = intCents(amountCents);
-    const trade = String(tradeNo || "");
-    const user = (db.users || []).find((u) => u.id === o.userId);
-    if (!user) return { ok: false, code: "USER_NOT_FOUND", error: "订单归属账号不存在" };
+      const paid = intCents(amountCents);
+      const trade = String(tradeNo || "");
+      const user = (db.users || []).find((u) => u.id === o.userId);
+      if (!user) return { ok: false, code: "USER_NOT_FOUND", error: "订单归属账号不存在" };
 
-    // 金额不符：留痕不入账，交人工处理（既不吞钱也不擅自改账）。
-    if (Number.isFinite(paid) && paid !== o.amountCents) {
-      o.status = "paid_mismatch";
-      o.tradeNo = trade || o.tradeNo;
-      o.paidAmountCents = Number.isFinite(paid) ? paid : 0;
-      o.paidAt = Number(paidAt) || now();
-      o.source = String(source || "");
-      o.buyerId = String(buyerId || o.buyerId || "");
+      // 金额不符：留痕不入账，交人工处理（既不吞钱也不擅自改账）。
+      if (Number.isFinite(paid) && paid !== o.amountCents) {
+        o.status = "paid_mismatch";
+        o.tradeNo = trade || o.tradeNo;
+        o.paidAmountCents = Number.isFinite(paid) ? paid : 0;
+        o.paidAt = Number(paidAt) || now();
+        o.source = String(source || "");
+        o.buyerId = String(buyerId || o.buyerId || "");
+        const entry = pushLedger({
+          userId: o.userId,
+          type: "mismatch",
+          deltaCents: 0,
+          balanceAfterCents: balanceOf(user),
+          orderId: o.id,
+          tradeNo: o.tradeNo,
+          note: "实付 " + o.paidAmountCents + " 分 ≠ 订单 " + o.amountCents + " 分，待人工处理",
+          operator: "",
+          source: String(source || ""),
+        });
+        await saveDb();
+        return { ok: true, order: o, ledger: entry, code: "AMOUNT_MISMATCH" };
+      }
+
+      const before = balanceOf(user);
+      const after = before + o.amountCents;
       const entry = pushLedger({
         userId: o.userId,
-        type: "mismatch",
-        deltaCents: 0,
-        balanceAfterCents: balanceOf(user),
+        type: "recharge",
+        deltaCents: o.amountCents,
+        balanceAfterCents: after,
         orderId: o.id,
-        tradeNo: o.tradeNo,
-        note: "实付 " + o.paidAmountCents + " 分 ≠ 订单 " + o.amountCents + " 分，待人工处理",
+        tradeNo: trade,
+        note: "充值入账",
         operator: "",
         source: String(source || ""),
       });
+      try {
+        await writeBalance(user, after);
+      } catch (e) {
+        popLedger(entry); // 回滚：绝不留「有流水没余额」或「有余额没流水」
+        throw e;
+      }
+
+      o.status = "paid";
+      o.tradeNo = trade || o.tradeNo;
+      o.paidAmountCents = o.amountCents;
+      o.paidAt = Number(paidAt) || now();
+      o.source = String(source || "");
+      o.buyerId = String(buyerId || o.buyerId || "");
+      // 过期后才收到成功结果：照常入账（不吞钱），但标记出来供对账。
+      o.latePaid = o.paidAt > o.expiresAt;
       await saveDb();
-      return { ok: true, order: o, ledger: entry, code: "AMOUNT_MISMATCH" };
-    }
-
-    const before = balanceOf(user);
-    const after = before + o.amountCents;
-    const entry = pushLedger({
-      userId: o.userId,
-      type: "recharge",
-      deltaCents: o.amountCents,
-      balanceAfterCents: after,
-      orderId: o.id,
-      tradeNo: trade,
-      note: "充值入账",
-      operator: "",
-      source: String(source || ""),
+      return { ok: true, order: o, ledger: entry, latePaid: o.latePaid };
     });
-    try {
-      await writeBalance(user, after);
-    } catch (e) {
-      popLedger(entry); // 回滚：绝不留「有流水没余额」或「有余额没流水」
-      throw e;
-    }
-
-    o.status = "paid";
-    o.tradeNo = trade || o.tradeNo;
-    o.paidAmountCents = o.amountCents;
-    o.paidAt = Number(paidAt) || now();
-    o.source = String(source || "");
-    o.buyerId = String(buyerId || o.buyerId || "");
-    // 过期后才收到成功结果：照常入账（不吞钱），但标记出来供对账。
-    o.latePaid = o.paidAt > o.expiresAt;
-    await saveDb();
-    return { ok: true, order: o, ledger: entry, latePaid: o.latePaid };
   }
 
   /* ---------- 过期 / 关单 ---------- */
@@ -534,61 +559,63 @@ export function createWallet(deps) {
   async function refundOrder({ orderId, amountCents, outRequestNo, tradeNo, note, operator, fundChange }) {
     const o = getOrder(orderId);
     if (!o) return { ok: false, code: "ORDER_NOT_FOUND", error: "订单不存在" };
-    if (o.status !== "paid" && o.status !== "partial_refunded") {
-      return { ok: false, code: "ORDER_NOT_REFUNDABLE", error: "订单当前状态（" + o.status + "）不可退款" };
-    }
-    const amt = intCents(amountCents);
-    if (!Number.isFinite(amt) || amt <= 0) return { ok: false, code: "INVALID_AMOUNT", error: "退款金额无效" };
-    const remain = o.amountCents - (o.refundedCents || 0);
-    if (amt > remain) {
-      return { ok: false, code: "REFUND_EXCEEDS", error: "退款金额超过可退余额（可退 " + remain + " 分）" };
-    }
-    const reqNo = String(outRequestNo || o.id + "_r" + ((o.refunds || []).length + 1));
-    if ((o.refunds || []).some((r) => r.outRequestNo === reqNo)) {
-      return { ok: false, code: "DUPLICATE_REQUEST_NO", error: "该退款请求号已使用（out_request_no 需唯一）" };
-    }
-    const user = (db.users || []).find((u) => u.id === o.userId);
-    if (!user) return { ok: false, code: "USER_NOT_FOUND", error: "订单归属账号不存在" };
-    const before = balanceOf(user);
-    const after = before - amt;
-    if (after < 0) {
-      return {
-        ok: false,
-        code: "BALANCE_INSUFFICIENT",
-        error: "账户余额不足（余额 " + before + " 分，需扣 " + amt + " 分），请先在管理平台调账",
-      };
-    }
-    const entry = pushLedger({
-      userId: o.userId,
-      type: "refund",
-      deltaCents: -amt,
-      balanceAfterCents: after,
-      orderId: o.id,
-      tradeNo: String(tradeNo || o.tradeNo || ""),
-      note: String(note || "订单退款"),
-      operator: String(operator || ""),
-      source: "refund",
+    return await withUserLocks([o.userId], async () => {
+      if (o.status !== "paid" && o.status !== "partial_refunded") {
+        return { ok: false, code: "ORDER_NOT_REFUNDABLE", error: "订单当前状态（" + o.status + "）不可退款" };
+      }
+      const amt = intCents(amountCents);
+      if (!Number.isFinite(amt) || amt <= 0) return { ok: false, code: "INVALID_AMOUNT", error: "退款金额无效" };
+      const remain = o.amountCents - (o.refundedCents || 0);
+      if (amt > remain) {
+        return { ok: false, code: "REFUND_EXCEEDS", error: "退款金额超过可退余额（可退 " + remain + " 分）" };
+      }
+      const reqNo = String(outRequestNo || o.id + "_r" + ((o.refunds || []).length + 1));
+      if ((o.refunds || []).some((r) => r.outRequestNo === reqNo)) {
+        return { ok: false, code: "DUPLICATE_REQUEST_NO", error: "该退款请求号已使用（out_request_no 需唯一）" };
+      }
+      const user = (db.users || []).find((u) => u.id === o.userId);
+      if (!user) return { ok: false, code: "USER_NOT_FOUND", error: "订单归属账号不存在" };
+      const before = balanceOf(user);
+      const after = before - amt;
+      if (after < 0) {
+        return {
+          ok: false,
+          code: "BALANCE_INSUFFICIENT",
+          error: "账户余额不足（余额 " + before + " 分，需扣 " + amt + " 分），请先在管理平台调账",
+        };
+      }
+      const entry = pushLedger({
+        userId: o.userId,
+        type: "refund",
+        deltaCents: -amt,
+        balanceAfterCents: after,
+        orderId: o.id,
+        tradeNo: String(tradeNo || o.tradeNo || ""),
+        note: String(note || "订单退款"),
+        operator: String(operator || ""),
+        source: "refund",
+      });
+      try {
+        await writeBalance(user, after);
+      } catch (e) {
+        popLedger(entry);
+        throw e;
+      }
+      if (!Array.isArray(o.refunds)) o.refunds = [];
+      o.refunds.push({
+        outRequestNo: reqNo,
+        amountCents: amt,
+        at: now(),
+        operator: String(operator || ""),
+        note: String(note || ""),
+        tradeNo: String(tradeNo || o.tradeNo || ""),
+        fundChange: String(fundChange || ""),
+      });
+      o.refundedCents = (o.refundedCents || 0) + amt;
+      o.status = o.refundedCents >= o.amountCents ? "refunded" : "partial_refunded";
+      await saveDb();
+      return { ok: true, order: o, ledger: entry };
     });
-    try {
-      await writeBalance(user, after);
-    } catch (e) {
-      popLedger(entry);
-      throw e;
-    }
-    if (!Array.isArray(o.refunds)) o.refunds = [];
-    o.refunds.push({
-      outRequestNo: reqNo,
-      amountCents: amt,
-      at: now(),
-      operator: String(operator || ""),
-      note: String(note || ""),
-      tradeNo: String(tradeNo || o.tradeNo || ""),
-      fundChange: String(fundChange || ""),
-    });
-    o.refundedCents = (o.refundedCents || 0) + amt;
-    o.status = o.refundedCents >= o.amountCents ? "refunded" : "partial_refunded";
-    await saveDb();
-    return { ok: true, order: o, ledger: entry };
   }
 
   /** 退款可行性预检（server.mjs 在调支付宝之前用，避免退出去却扣不到余额）。 */
@@ -637,36 +664,40 @@ export function createWallet(deps) {
     const text = String(note || "").trim();
     if (!text) return { ok: false, code: "NOTE_REQUIRED", error: "调账必须填写备注" };
     if (text.length > 200) return { ok: false, code: "NOTE_TOO_LONG", error: "备注不得超过 200 字" };
-    const before = balanceOf(user);
-    const after = before + delta;
-    if (after < 0) {
-      return { ok: false, code: "BALANCE_INSUFFICIENT", error: "扣减后余额为负（当前 " + before + " 分）" };
-    }
-    const wantType = String(type || "");
-    const entry = pushLedger(
-      Object.assign(
-        {
-          userId: user.id,
-          type: LEDGER_TYPES.includes(wantType) ? wantType : "adjust",
-          deltaCents: delta,
-          balanceAfterCents: after,
-          orderId: "",
-          tradeNo: "",
-          note: text,
-          operator: String(operator || ""),
-          source: String(source || "admin_adjust"),
-        },
-        meta && typeof meta === "object" ? meta : {},
-      ),
-    );
-    try {
-      await writeBalance(user, after);
-    } catch (e) {
-      popLedger(entry);
-      throw e;
-    }
-    await saveDb();
-    return { ok: true, user, ledger: entry, balanceCents: after };
+    return await withUserLocks([user.id], async () => {
+      const u = (db.users || []).find((x) => x.id === user.id) || user;
+      const before = balanceOf(u);
+      const after = before + delta;
+      if (after < 0) {
+        return { ok: false, code: "BALANCE_INSUFFICIENT", error: "扣减后余额为负（当前 " + before + " 分）" };
+      }
+      const wantType = String(type || "");
+      const entry = pushLedger(
+        Object.assign(
+          {
+            userId: u.id,
+            type: LEDGER_TYPES.includes(wantType) ? wantType : "adjust",
+            deltaCents: delta,
+            balanceAfterCents: after,
+            orderId: "",
+            tradeNo: "",
+            note: text,
+            operator: String(operator || ""),
+            source: String(source || "admin_adjust"),
+          },
+          meta && typeof meta === "object" ? meta : {},
+        ),
+      );
+      try {
+        await writeBalance(u, after);
+      } catch (e) {
+        popLedger(entry);
+        throw e;
+      }
+      if (u !== user) user.balanceCents = u.balanceCents;
+      await saveDb();
+      return { ok: true, user: u, ledger: entry, balanceCents: after };
+    });
   }
 
   /* ---------- 中转站按用量扣费（亚分精度） ---------- */
@@ -702,79 +733,117 @@ export function createWallet(deps) {
    * @returns {Promise<{ok:boolean, ledger?:object, chargedCents?:number, balanceCents?:number,
    *                    subCents?:number, wholeCents?:number, balanceAfterCents?:number}>}
    */
-  async function chargeRelayUsage({ user, amountCents, note, meta }) {
+  async function chargeRelayUsage({ user, amountCents, note, meta, idempotencyKey }) {
     if (!user || !user.id) return { ok: false, code: "USER_NOT_FOUND", error: "账号不存在" };
     const amt = round8(amountCents);
     if (!Number.isFinite(amt) || amt <= 0) return { ok: false, code: "INVALID_AMOUNT", error: "扣费金额必须 > 0" };
     const text = String(note || "").trim();
     if (!text) return { ok: false, code: "NOTE_REQUIRED", error: "扣费必须写备注" };
     if (text.length > 200) return { ok: false, code: "NOTE_TOO_LONG", error: "备注不得超过 200 字" };
+    const idemKey = String(idempotencyKey || "").trim();
 
-    const avail = totalCentsOf(user);
-    const pay = round8(Math.min(amt, avail)); // 本次实扣（分，含亚分），按可用额夹紧：不允许出现负余额
-    const rest = round8(avail - pay); // 扣完剩下的可用额（分）
-    const nextBalance = Math.floor(rest + 1e-9); // 剩下的整数分
-    const nextSub = clampSub(round8(rest - nextBalance)); // 剩下的亚分零头（0 ~ 0.99999999）
-    const before = balanceOf(user);
-    const whole = Math.max(0, before - nextBalance); // 本次扣掉的整数分
-    const afterTotal = round8(nextBalance + nextSub); // 变动后的可用总额（整数分 + 零头）
-    /* 先流水后余额（铁律①）：条目里同时留拆分痕迹 —— wholeCents = 整数分部分、
-       subCents = 账户行扣完后剩下的零头，排查 / 对账都不必再去翻账户行。 */
-    const entry = pushLedger(
-      Object.assign(
-        {
-          userId: user.id,
-          type: "relay",
-          deltaCents: -pay,
-          balanceAfterCents: afterTotal,
-          note: text,
-          source: "relay_usage",
-          wholeCents: whole,
-          subCents: nextSub,
-        },
-        meta && typeof meta === "object" ? meta : {},
-      ),
-    );
-    // 整数分不足 1（本次只啃掉不足 1 分的零头）：账户行只改 relaySubCents，流水已经写下了
-    if (whole < 1) {
-      const r = await writeRelaySub({ user, subCents: nextSub });
-      if (!r.ok) {
-        popLedger(entry);
-        return r;
+    return await withUserLocks([user.id], async () => {
+      const u = (db.users || []).find((x) => x.id === user.id) || user;
+      if (idemKey) {
+        const dup = ensureRelayIdemIndex().get(idemKey);
+        if (dup) {
+          return {
+            ok: true,
+            idempotent: true,
+            skipped: true,
+            ledger: dup,
+            chargedCents: 0,
+            balanceCents: balanceOf(u),
+            subCents: subCentsOf(u),
+            wholeCents: 0,
+            balanceAfterCents: totalCentsOf(u),
+          };
+        }
       }
+
+      const avail = totalCentsOf(u);
+      const pay = round8(Math.min(amt, avail)); // 本次实扣（分，含亚分），按可用额夹紧：不允许出现负余额
+      if (!(pay > 0)) {
+        return {
+          ok: true,
+          skipped: true,
+          chargedCents: 0,
+          balanceCents: balanceOf(u),
+          subCents: subCentsOf(u),
+          wholeCents: 0,
+          balanceAfterCents: avail,
+        };
+      }
+      const rest = round8(avail - pay); // 扣完剩下的可用额（分）
+      const nextBalance = Math.floor(rest + 1e-9); // 剩下的整数分
+      const nextSub = clampSub(round8(rest - nextBalance)); // 剩下的亚分零头（0 ~ 0.99999999）
+      const before = balanceOf(u);
+      const whole = Math.max(0, before - nextBalance); // 本次扣掉的整数分
+      const afterTotal = round8(nextBalance + nextSub); // 变动后的可用总额（整数分 + 零头）
+      /* 先流水后余额（铁律①）：条目里同时留拆分痕迹 —— wholeCents = 整数分部分、
+         subCents = 账户行扣完后剩下的零头，排查 / 对账都不必再去翻账户行。 */
+      const entry = pushLedger(
+        Object.assign(
+          {
+            userId: u.id,
+            type: "relay",
+            deltaCents: -pay,
+            balanceAfterCents: afterTotal,
+            note: text,
+            source: "relay_usage",
+            wholeCents: whole,
+            subCents: nextSub,
+          },
+          idemKey ? { idempotencyKey: idemKey } : {},
+          meta && typeof meta === "object" ? meta : {},
+        ),
+      );
+      // 整数分不足 1（本次只啃掉不足 1 分的零头）：账户行只改 relaySubCents，流水已经写下了
+      if (whole < 1) {
+        const r = await writeRelaySub({ user: u, subCents: nextSub });
+        if (!r.ok) {
+          popLedger(entry);
+          return r;
+        }
+        if (u !== user) user.relaySubCents = u.relaySubCents;
+        return {
+          ok: true,
+          ledger: entry,
+          chargedCents: pay,
+          balanceCents: before,
+          subCents: nextSub,
+          wholeCents: 0,
+          balanceAfterCents: afterTotal,
+        };
+      }
+      let updated = null;
+      try {
+        updated = await applyUserPatch(u.id, { balanceCents: nextBalance, relaySubCents: nextSub });
+      } catch (e) {
+        popLedger(entry);
+        throw e;
+      }
+      if (!updated) {
+        popLedger(entry);
+        throw new Error("余额写库失败（account-store 未返回更新后的账户）");
+      }
+      u.balanceCents = nextBalance;
+      u.relaySubCents = nextSub;
+      if (u !== user) {
+        user.balanceCents = nextBalance;
+        user.relaySubCents = nextSub;
+      }
+      await saveDb();
       return {
         ok: true,
         ledger: entry,
         chargedCents: pay,
-        balanceCents: before,
+        balanceCents: nextBalance,
         subCents: nextSub,
-        wholeCents: 0,
+        wholeCents: whole,
         balanceAfterCents: afterTotal,
       };
-    }
-    let updated = null;
-    try {
-      updated = await applyUserPatch(user.id, { balanceCents: nextBalance, relaySubCents: nextSub });
-    } catch (e) {
-      popLedger(entry);
-      throw e;
-    }
-    if (!updated) {
-      popLedger(entry);
-      throw new Error("余额写库失败（account-store 未返回更新后的账户）");
-    }
-    user.balanceCents = nextBalance;
-    user.relaySubCents = nextSub;
-    await saveDb();
-    return {
-      ok: true,
-      ledger: entry,
-      chargedCents: pay,
-      balanceCents: nextBalance,
-      subCents: nextSub,
-      wholeCents: whole,
-      balanceAfterCents: afterTotal,
-    };
+    });
   }
 
   /* ---------- 算力共享托管结算（闭环鲸圆币：冻结 → 原子结算 / 退款，先流水后余额） ---------- */

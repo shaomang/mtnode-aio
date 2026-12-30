@@ -227,6 +227,10 @@
     root: null,
     // 已经自动弹过浏览器收银台的订单号：每笔单只自动开一次（重绘 / 轮询不重复弹窗）。
     autoOpened: "",
+    priceCatalog: null,
+    priceSyncing: false,
+    priceSyncedAt: 0,
+    priceSyncErr: "",
   };
 
   function api(method, path, json) {
@@ -305,6 +309,7 @@
           if (ST.tiers.indexOf(ST.pickedYuan) < 0) ST.pickedYuan = ST.tiers[0];
           paintTiers();
           paintCustomRange();
+          if (ST.pickedYuan > 0) syncCustomInputFromTier(false);
           /* opened=false（服务端闸门未开）→ 当场把充值块换成说明块：
              用户不会点了才知道，也不会只拿到一句 403 红字（见 paintRecharge）。 */
           paintRecharge();
@@ -512,7 +517,18 @@
     inp.step = "1";
     inp.placeholder = T("自定义金额（币）");
     inp.addEventListener("input", function () {
-      ST.pickedYuan = 0;
+      var raw = String(inp.value || "").trim();
+      var v = raw ? Number(raw) : 0;
+      var matched = 0;
+      if (isFinite(v) && v > 0 && Math.floor(v) === v) {
+        for (var i = 0; i < ST.tiers.length; i++) {
+          if (Math.round(coinsOfYuan(ST.tiers[i])) === v) {
+            matched = ST.tiers[i];
+            break;
+          }
+        }
+      }
+      ST.pickedYuan = matched;
       paintTiers();
       setNotice("");
     });
@@ -546,7 +562,7 @@
     return img;
   }
 
-  /* 付款按钮画法（唯一一处）：常态 = 支付宝 logo 铺在按钮上（文案只留在 aria-label / title）；
+  /* 付款按钮画法（唯一一处）：常态 = 支付宝 logo + 「扫码支付」；
      忙 = 换成「处理中…」文字（这时候再摆 logo 会像是还能点）。 */
   function paintPayBtn(btn, busy) {
     if (!btn) return;
@@ -559,6 +575,20 @@
       return;
     }
     btn.appendChild(alipayLogoEl());
+    btn.appendChild(el("span", "wl-pay-t", T("扫码支付")));
+  }
+
+  /* 将当前选中的预设档位同步填入自定义金额输入框；flash=true 时触发一次短高亮反馈。 */
+  function syncCustomInputFromTier(flash) {
+    if (!dialogAlive() || !(ST.pickedYuan > 0)) return;
+    var inp = ST.root.querySelector("#wlCustom");
+    if (!inp) return;
+    inp.value = String(Math.round(coinsOfYuan(ST.pickedYuan)));
+    if (flash && inp.classList) {
+      inp.classList.remove("wl-custom-flash");
+      void inp.offsetWidth;
+      inp.classList.add("wl-custom-flash");
+    }
   }
 
   function paintTiers() {
@@ -575,9 +605,9 @@
       b.appendChild(el("span", "wl-tier-yuan", money(yuan)));
       b.onclick = function () {
         ST.pickedYuan = yuan;
-        var inp = ST.root.querySelector("#wlCustom");
-        if (inp) inp.value = "";
+        syncCustomInputFromTier(true);
         paintTiers();
+        setNotice("");
       };
       box.appendChild(b);
     });
@@ -587,7 +617,10 @@
       ST.pickedYuan = 0;
       paintTiers();
       var inp = ST.root.querySelector("#wlCustom");
-      if (inp) inp.focus();
+      if (inp) {
+        inp.focus();
+        if (typeof inp.select === "function") inp.select();
+      }
     };
     box.appendChild(custom);
   }
@@ -921,11 +954,10 @@
     }
   }
 
-  /** 付款按钮的文案（现在只用在 aria-label / title 上：按钮面已经换成 logo）：
-      page = 去浏览器收银台付款 · precreate = 窗内出二维码。 */
+  /** 付款按钮的可读文案：page = 支付宝扫码支付 · precreate = 生成支付宝付款码。 */
   function payLabel() {
     var ch = ST.cfg && ST.cfg.channel;
-    return ch === "alipay_f2f" ? T("生成支付宝付款码") : T("去支付宝付款");
+    return ch === "alipay_f2f" ? T("生成支付宝付款码") : T("支付宝扫码支付");
   }
 
   function setBusy(on) {
@@ -1151,26 +1183,32 @@
       });
   }
 
-  /* ---------- 价格表（余额窗里的按钮 → 二级弹窗） ----------
-     需求：余额界面里加一张价格表，按钮打开，展示 DeepSeek V4 Flash 与 GPT Image 2.5 的单价，
-     单位一律鲸圆币（GPT Image 2.5 = 10.5 币/张）。
-     · 价目真源 = 中转服务快照 `relay.prices`（与真正扣费的是同一份，后台改价客户端即跟随）；
-       快照缺席（未登录 / 还没同步过 / 老服务端不给价目）时退回本机兜底常量
-       （与 store-saas/relay.mjs 的 DEFAULT_PRICES 同值：flash 0.02 / 1 / 4 元、图 0.21 元/张）。
-     · 账目内部一律元，只在显示时按 MtCoin 的 1 币 = ¥0.02 换算（与全应用同一条口径）。
+  /* ---------- 价格表（余额窗里的按钮 → 二级弹窗，与云端实时同步） ----------
+     展示云端 GET /api/relay/me 下发的全部模型（文本 / 图像 / 视频）及其当前价目，
+     每次打开余额窗、点击「刷新」或打开价格表弹窗时自动与云端强制同步一次。
+     · 账目内部一律元，只在显示时按 MtCoin（或云端下发的 coinYuan）换算为鲸圆币；
+       视频模型按云端结算口径向上取整（ceil），并同时展示等价人民币。
+     · 若离线或尚未同步到云端清单，则退回内置默认价目（deepseek-v4-flash + gpt-image-2.5-all）。
      · 二级浮层挂在 #ovBody 里（position:fixed 仍按视口定位）：钱包窗一关 / 被别的窗顶掉，
        它随整棵子树消失，不会留一只孤儿窗；关闭只走窗内 ✕ / 「关闭」/ Esc —— 点蒙层不关。 */
   var PRICE_TEXT_ID = "deepseek-v4-flash";
-  var PRICE_TEXT_LABEL = "DeepSeek V4 Flash";
-  var PRICE_IMAGE_LABEL = "GPT Image 2.5";
   var PRICE_IMAGE_IDS = ["gpt-image-2.5-vip", "gpt-image-2.5-all"];
   /* 兜底价目（元）：文本 = 元/百万 token，图像 = 元/张 */
-  var PRICE_FALLBACK_TEXT = { cacheHit: 0.02, cacheMiss: 1, output: 4, peakMultiplier: 2 };
+  var PRICE_FALLBACK_TEXT = { kind: "text", cacheHit: 0.02, cacheMiss: 1, output: 4, peakMultiplier: 2 };
   var PRICE_FALLBACK_IMAGE_YUAN = 0.21;
 
   function priceNum(v) {
     var n = Number(v);
     return isFinite(n) && n > 0 ? n : 0;
+  }
+  function inferPriceModelKind(id, price, kinds) {
+    var pk = String((price && price.kind) || "").toLowerCase();
+    if (pk === "video" || pk === "image" || pk === "text") return pk;
+    var kk = String((kinds && kinds[id]) || "").toLowerCase();
+    if (kk === "video" || kk === "image" || kk === "text") return kk;
+    if (/happywan|happyhorse|wan3|wan2\.|sora|veo|kling|seedance|magi-2/i.test(id)) return "video";
+    if (/gpt-image|dall-e|dalle|flux|seedream|qwen-image/i.test(id)) return "image";
+    return "text";
   }
   /* 中转卡上的价目快照（app-relay.js 落的 relay 元数据）；取不到回 null */
   function relayPriceMeta() {
@@ -1181,8 +1219,120 @@
     } catch (e) {}
     return null;
   }
-  /* 在价目表里挑一个模型：先按首选 id 精确命中，再按正则找同类 ——
-     服务端换模型 id（gpt-image-2.5 那几个变体）时不至于整张表空掉。 */
+  /* 取最新的云端目录快照：优先 MtRelay.catalog()，其次卡片 relay 元数据，最后本窗直拉缓存 */
+  function relayCatalogSnapshot() {
+    try {
+      if (window.MtRelay && typeof window.MtRelay.catalog === "function") {
+        var cat = window.MtRelay.catalog();
+        if (cat && Array.isArray(cat.models) && cat.models.length) return cat;
+      }
+    } catch (e) {}
+    var meta = relayPriceMeta();
+    if (meta && ((Array.isArray(meta.models) && meta.models.length) || (meta.prices && Object.keys(meta.prices).length))) {
+      return {
+        models: Array.isArray(meta.models) ? meta.models.slice() : [],
+        kinds: meta.kinds && typeof meta.kinds === "object" ? meta.kinds : {},
+        prices: meta.prices && typeof meta.prices === "object" ? meta.prices : {},
+        coinYuan: Number(meta.coinYuan) || 0,
+        peaks: Array.isArray(meta.peaks) ? meta.peaks.slice() : [],
+        at: Number(meta.at) || 0,
+      };
+    }
+    return ST.priceCatalog || null;
+  }
+  /* 把 /api/relay/me 返回体归一成价格表快照（直拉兜底用） */
+  function catalogFromRelayDoc(doc) {
+    if (!doc || typeof doc !== "object") return null;
+    var src = Array.isArray(doc.catalogModels) && doc.catalogModels.length
+      ? doc.catalogModels
+      : Array.isArray(doc.models)
+        ? doc.models
+        : [];
+    var ids = [];
+    var kinds = {};
+    var prices = {};
+    src.forEach(function (m) {
+      if (!m || !m.id) return;
+      var id = String(m.id).trim();
+      if (!id) return;
+      if (ids.indexOf(id) < 0) ids.push(id);
+      var k = inferPriceModelKind(id, m.price, null);
+      if (m.kind === "video" || m.kind === "image" || m.kind === "text") k = m.kind;
+      kinds[id] = k;
+      if (m.price && typeof m.price === "object") prices[id] = Object.assign({ kind: k }, m.price);
+    });
+    if (!ids.length) return null;
+    return {
+      models: ids,
+      kinds: kinds,
+      prices: prices,
+      coinYuan: Number(doc.coinYuan) || 0,
+      peaks: Array.isArray(doc.peaks) ? doc.peaks.slice() : [],
+      at: Number(doc.updatedAt) || Date.now(),
+    };
+  }
+  var priceSyncPromise = null;
+  /* 从云端强制同步一次模型目录与价格表（并发去重，不打扰主流程） */
+  function syncCloudPrices() {
+    if (priceSyncPromise) return priceSyncPromise;
+    ST.priceSyncing = true;
+    ST.priceSyncErr = "";
+    repaintPriceDialog();
+    var p = Promise.resolve().then(function () {
+      if (window.MtRelay && typeof window.MtRelay.sync === "function") {
+        return window.MtRelay.sync({ force: true }).catch(function (e) {
+          return { ok: false, error: String((e && e.message) || e) };
+        });
+      }
+      return { ok: false, error: "relay-missing" };
+    }).then(function (r) {
+      var snap = relayCatalogSnapshot();
+      if (r && r.ok && snap && Array.isArray(snap.models) && snap.models.length) {
+        ST.priceSyncedAt = Date.now();
+        ST.priceSyncErr = "";
+        return true;
+      }
+      /* 兜底直拉：MtRelay 缺席 / config 未就绪 / 仍无模型清单时直接请求 /api/relay/me */
+      if (!window.api || !window.api.storeRequest) {
+        if (r && !r.ok) ST.priceSyncErr = String(r.error || T("云端同步失败，当前显示缓存价目"));
+        return false;
+      }
+      return api("GET", "/api/relay/me").then(function (res) {
+        if (!res || !res.ok || !res.data) {
+          ST.priceSyncErr = errText(res) || T("云端同步失败，当前显示缓存价目");
+          return false;
+        }
+        var cat = catalogFromRelayDoc(res.data);
+        if (cat) {
+          ST.priceCatalog = cat;
+          ST.priceSyncedAt = Date.now();
+          ST.priceSyncErr = "";
+          return true;
+        }
+        ST.priceSyncErr = "";
+        return false;
+      }, function (err) {
+        ST.priceSyncErr = errText(err) || T("云端同步失败，当前显示缓存价目");
+        return false;
+      });
+    }).catch(function (err) {
+      ST.priceSyncErr = errText(err) || T("云端同步失败，当前显示缓存价目");
+      return false;
+    }).then(function (ok) {
+      ST.priceSyncing = false;
+      priceSyncPromise = null;
+      repaintPriceDialog();
+      return ok;
+    }, function () {
+      ST.priceSyncing = false;
+      priceSyncPromise = null;
+      repaintPriceDialog();
+      return false;
+    });
+    priceSyncPromise = p;
+    return p;
+  }
+  /* 在价目表里挑一个模型：先按首选 id 精确命中，再按正则找同类 */
   function pickPrice(prices, preferIds, re, kind) {
     var i, k;
     for (i = 0; i < preferIds.length; i++) {
@@ -1192,19 +1342,55 @@
       if (!Object.prototype.hasOwnProperty.call(prices, k)) continue;
       var p = prices[k];
       if (!p || typeof p !== "object") continue;
-      var pkind = String(p.kind || "") === "image" ? "image" : "text";
+      var pkind = inferPriceModelKind(k, p, null);
       if (kind && pkind !== kind) continue;
       if (re.test(k)) return p;
     }
     return null;
   }
-  /* 价格表数据（纯读，不动状态也没有副作用）：文本三项 + 图像每张，单位都是元 */
+  /* 价格表数据（纯读，不动状态也没有副作用）：返回完整分组模型清单 + 兼容旧字段 text / imageYuan */
   function priceTableData() {
-    var meta = relayPriceMeta();
-    var prices = meta && meta.prices && typeof meta.prices === "object" ? meta.prices : {};
+    var snap = relayCatalogSnapshot();
+    var prices = snap && snap.prices && typeof snap.prices === "object" ? snap.prices : {};
+    var kinds = snap && snap.kinds && typeof snap.kinds === "object" ? snap.kinds : {};
+    var coinYuan = Number(snap && snap.coinYuan) > 0 ? Number(snap.coinYuan) : 0.02;
+    var orderedIds = [];
+    var seen = {};
+    var addId = function (raw) {
+      var id = String(raw || "").trim();
+      if (!id || seen[id]) return;
+      seen[id] = true;
+      orderedIds.push(id);
+    };
+    if (snap && Array.isArray(snap.models)) snap.models.forEach(addId);
+    Object.keys(prices).forEach(addId);
+
+    var textList = [];
+    var imageList = [];
+    var videoList = [];
+    orderedIds.forEach(function (id) {
+      var p = prices[id] && typeof prices[id] === "object" ? prices[id] : {};
+      var kind = inferPriceModelKind(id, p, kinds);
+      var entry = { id: id, kind: kind, price: p };
+      if (kind === "video") videoList.push(entry);
+      else if (kind === "image") imageList.push(entry);
+      else textList.push(entry);
+    });
+    var models = textList.concat(imageList, videoList);
+    var fromCloud = models.length > 0 && !!snap;
+    if (!models.length) {
+      models = [
+        { id: PRICE_TEXT_ID, kind: "text", price: Object.assign({}, PRICE_FALLBACK_TEXT) },
+        { id: PRICE_IMAGE_IDS[1], kind: "image", price: { kind: "image", perImageYuan: PRICE_FALLBACK_IMAGE_YUAN } },
+      ];
+    }
     var t = pickPrice(prices, [PRICE_TEXT_ID], /flash/i, "text") || PRICE_FALLBACK_TEXT;
     var img = pickPrice(prices, PRICE_IMAGE_IDS, /gpt-image/i, "image");
     return {
+      models: models,
+      coinYuan: coinYuan,
+      syncedAt: ST.priceSyncedAt || Number(snap && snap.at) || 0,
+      fromCloud: fromCloud,
       text: {
         cacheHit: priceNum(t.cacheHit),
         cacheMiss: priceNum(t.cacheMiss),
@@ -1215,14 +1401,23 @@
     };
   }
   /* 元 → 「币数 + 鲸圆币图标」元件：币数走 MtCoin.coinCostText（最多 2 位小数，10.5 / 1 / 200） */
-  function coinYuanEl(yuan) {
-    var c = coinsOfYuan(yuan);
-    /* 文案自己给（coinEl 默认会取整，10.5 会画成 11）；MtCoin 缺席时按同一口径手算 2 位小数 */
+  function coinYuanEl(yuan, coinYuan) {
+    var rate = Number(coinYuan) > 0 ? Number(coinYuan) : 0;
+    var c = rate > 0 ? Number(yuan || 0) / rate : coinsOfYuan(yuan);
     var txt =
       window.MtCoin && window.MtCoin.coinCostText
         ? window.MtCoin.coinCostText(c)
         : String(Math.round(c * 100) / 100);
     return coinEl(c, { text: txt, size: "sm" });
+  }
+  function videoCeilRate(price, suf, coinYuan) {
+    var rate = Number(coinYuan) > 0 ? Number(coinYuan) : 0.02;
+    var ec = Number(price && price["coinsPerSec" + suf]);
+    var ry = Number(price && price["perSec" + suf]) || 0;
+    var by = Number(price && price["basePerSec" + suf]) || 0;
+    var cSec = ec > 0 ? Math.ceil(ec - 1e-9) : (ry > 0 ? Math.ceil(ry / rate - 1e-9) : 0);
+    var ySec = by > 0 || ec > 0 ? cSec * rate : ry;
+    return { coins: cSec, yuan: ySec };
   }
 
   var priceHost = null;
@@ -1248,19 +1443,146 @@
     priceHost = null;
   }
   /* 一行单价：span>1 时由第一行带出「模型」格（rowSpan），同模型的其余行不再重复写模型名 */
-  function priceRow(model, item, yuan, unit, span) {
+  function priceRow(model, item, valNode, unit, span, modelSub) {
     var tr = el("tr");
     if (span) {
-      var mc = el("td", "wl-price-model", model);
+      var mc = el("td", "wl-price-model");
       mc.rowSpan = span;
+      mc.appendChild(el("div", "", model));
+      if (modelSub) mc.appendChild(el("div", "wl-price-model-sub", modelSub));
       tr.appendChild(mc);
     }
     tr.appendChild(el("td", "wl-price-item", item));
     var td = el("td", "num");
-    td.appendChild(coinYuanEl(yuan));
+    td.appendChild(valNode);
     td.appendChild(el("span", "wl-price-unit", " / " + unit));
     tr.appendChild(td);
     return tr;
+  }
+  function priceSecRow(title) {
+    var tr = el("tr", "wl-price-sec");
+    var td = el("td", "", title);
+    td.colSpan = 3;
+    tr.appendChild(td);
+    return tr;
+  }
+  function repaintPriceDialog() {
+    if (!priceHost || !priceHost.isConnected) return;
+    var rbtn = priceHost.querySelector("#wlPriceRefresh");
+    if (rbtn) {
+      rbtn.disabled = !!ST.priceSyncing;
+      rbtn.textContent = ST.priceSyncing ? T("同步中…") : T("刷新");
+    }
+    var body = priceHost.querySelector("#wlPriceBody");
+    if (!body) return;
+    body.textContent = "";
+
+    var data = priceTableData();
+    var top = el("div", "wl-price-top");
+    top.appendChild(
+      el(
+        "div",
+        "wl-price-note muted",
+        T("按 MTNode 当前价目计费（1 币 = ¥0.02）；每次刷新自动与云端同步。"),
+      ),
+    );
+    var statusText = "";
+    var statusCls = "wl-price-status muted";
+    if (ST.priceSyncing) {
+      statusText = T("正在与云端同步…");
+    } else if (ST.priceSyncErr) {
+      statusText = T("云端同步失败，当前显示缓存价目");
+      statusCls = "wl-price-status wl-price-err";
+    } else if (data.syncedAt) {
+      statusText = T("已与云端同步 {t}", { t: tsText(data.syncedAt).slice(11) });
+    }
+    if (statusText) top.appendChild(el("div", statusCls, statusText));
+    body.appendChild(top);
+
+    var table = el("table", "wl-table wl-price-table");
+    var thead = el("thead");
+    var htr = el("tr");
+    htr.appendChild(el("th", "", T("模型")));
+    htr.appendChild(el("th", "", T("计费项")));
+    htr.appendChild(el("th", "num", T("单价")));
+    thead.appendChild(htr);
+    table.appendChild(thead);
+    var tbody = el("tbody");
+
+    var groups = [
+      { key: "text", title: T("文本模型"), list: data.models.filter(function (m) { return m.kind === "text"; }) },
+      { key: "image", title: T("图像模型"), list: data.models.filter(function (m) { return m.kind === "image"; }) },
+      { key: "video", title: T("视频模型"), list: data.models.filter(function (m) { return m.kind === "video"; }) },
+    ];
+    var peakNoteMult = 1;
+    var hasVideo = false;
+    var perTokens = T("百万 tokens");
+    var perImage = T("张");
+    var perSec = T("秒");
+
+    groups.forEach(function (g) {
+      if (!g.list.length) return;
+      tbody.appendChild(priceSecRow(g.title));
+      g.list.forEach(function (m) {
+        var p = m.price || {};
+        if (g.key === "text") {
+          var peak = priceNum(p.peakMultiplier) || 1;
+          if (peak > peakNoteMult) peakNoteMult = peak;
+          var sub = peak > 1 ? T("高峰 ×{n}", { n: String(peak) }) : "";
+          tbody.appendChild(priceRow(m.id, T("输入 · 缓存命中"), coinYuanEl(priceNum(p.cacheHit), data.coinYuan), perTokens, 3, sub));
+          tbody.appendChild(priceRow("", T("输入 · 缓存未命中"), coinYuanEl(priceNum(p.cacheMiss), data.coinYuan), perTokens, 0));
+          tbody.appendChild(priceRow("", T("输出 token"), coinYuanEl(priceNum(p.output), data.coinYuan), perTokens, 0));
+          return;
+        }
+        if (g.key === "image") {
+          var items = [{ label: T("出图（每张）"), yuan: priceNum(p.perImageYuan) }];
+          if (priceNum(p.perImage2kYuan) > 0) items.push({ label: T("出图 2K（每张）"), yuan: priceNum(p.perImage2kYuan) });
+          if (priceNum(p.perInputImageYuan) > 0) items.push({ label: T("参考图输入（每张）"), yuan: priceNum(p.perInputImageYuan) });
+          items.forEach(function (it, idx) {
+            tbody.appendChild(priceRow(idx === 0 ? m.id : "", it.label, coinYuanEl(it.yuan, data.coinYuan), perImage, idx === 0 ? items.length : 0));
+          });
+          return;
+        }
+        if (g.key === "video") {
+          hasVideo = true;
+          var tiers = [
+            { label: "480P", rate: videoCeilRate(p, "480p", data.coinYuan) },
+            { label: "720P", rate: videoCeilRate(p, "720p", data.coinYuan) },
+            { label: "1080P", rate: videoCeilRate(p, "1080p", data.coinYuan) },
+          ].filter(function (t) { return t.rate.coins > 0 || t.rate.yuan > 0; });
+          if (!tiers.length) return;
+          tiers.forEach(function (t, idx) {
+            var val = el("span", "wl-price-vid-val");
+            val.appendChild(coinEl(t.rate.coins, { text: String(t.rate.coins), size: "sm" }));
+            val.appendChild(el("span", "wl-price-yuan", " (¥" + t.rate.yuan.toFixed(2) + ")"));
+            tbody.appendChild(priceRow(idx === 0 ? m.id : "", t.label, val, perSec, idx === 0 ? tiers.length : 0));
+          });
+        }
+      });
+    });
+
+    table.appendChild(tbody);
+    body.appendChild(table);
+    if (peakNoteMult !== 1) {
+      body.appendChild(
+        el(
+          "div",
+          "wl-price-note muted",
+          T("文本单价为标准时段；高峰时段（北京时间工作日 9:00–12:00 / 14:00–18:00）×{n}", {
+            n: String(peakNoteMult),
+          }),
+        ),
+      );
+    }
+    if (hasVideo) {
+      body.appendChild(
+        el(
+          "div",
+          "wl-price-note muted",
+          T("视频按实际输出秒数计费（含参考视频时叠加参考视频秒数），鲸圆币向上取整。"),
+        ),
+      );
+    }
   }
   function openPriceDialog() {
     if (priceHost) return; /* 已经开着：不叠第二只 */
@@ -1271,6 +1593,11 @@
 
     var head = el("div", "mt-dialog-head wl-price-head");
     head.appendChild(el("b", "", T("模型价格表")));
+    var ref = el("button", "wl-btn ghost sm wl-price-refresh", T("刷新"));
+    ref.id = "wlPriceRefresh";
+    ref.type = "button";
+    ref.onclick = function () { syncCloudPrices(); };
+    head.appendChild(ref);
     var x = el("button", "mini wl-price-x", "✕");
     x.type = "button";
     x.setAttribute("aria-label", T("关闭"));
@@ -1279,42 +1606,7 @@
     box.appendChild(head);
 
     var body = el("div", "mt-dialog-body wl-price-body");
-    body.appendChild(
-      el(
-        "div",
-        "wl-price-note muted",
-        T("按 MTNode 中转服务的当前价目计费（1 币 = ¥0.02）；后台改价后这里自动跟着变。"),
-      ),
-    );
-    var data = priceTableData();
-    var table = el("table", "wl-table wl-price-table");
-    var thead = el("thead");
-    var htr = el("tr");
-    htr.appendChild(el("th", "", T("模型")));
-    htr.appendChild(el("th", "", T("计费项")));
-    var hnum = el("th", "num", T("单价"));
-    htr.appendChild(hnum);
-    thead.appendChild(htr);
-    table.appendChild(thead);
-    var tbody = el("tbody");
-    var per = T("百万 tokens");
-    tbody.appendChild(priceRow(PRICE_TEXT_LABEL, T("输入 · 缓存命中"), data.text.cacheHit, per, 3));
-    tbody.appendChild(priceRow("", T("输入 · 缓存未命中"), data.text.cacheMiss, per, 0));
-    tbody.appendChild(priceRow("", T("输出 token"), data.text.output, per, 0));
-    tbody.appendChild(priceRow(PRICE_IMAGE_LABEL, T("出图（每张）"), data.imageYuan, T("张"), 1));
-    table.appendChild(tbody);
-    body.appendChild(table);
-    if (data.text.peakMultiplier !== 1) {
-      body.appendChild(
-        el(
-          "div",
-          "wl-price-note muted",
-          T("文本单价为标准时段；高峰时段（北京时间工作日 9:00–12:00 / 14:00–18:00）×{n}", {
-            n: String(data.text.peakMultiplier),
-          }),
-        ),
-      );
-    }
+    body.id = "wlPriceBody";
     box.appendChild(body);
 
     var foot = el("div", "mt-dialog-foot");
@@ -1330,6 +1622,8 @@
     mount.appendChild(host);
     priceHost = host;
     document.addEventListener("keydown", priceOnEsc, true);
+    repaintPriceDialog();
+    syncCloudPrices();
   }
 
   /* ---------- 打开对话框 ---------- */
@@ -1376,6 +1670,8 @@
         paintBalance();
         paintHistory();
       });
+      loadConfig();
+      syncCloudPrices();
       refreshUser();
     };
     /* 右端一组动作：价格表 + 刷新（价格表是本次需求：余额界面里按钮打开价目弹窗） */
@@ -1423,6 +1719,7 @@
     }
 
     paintTiers();
+    syncCustomInputFromTier(false);
     setBusy(false);
     loadConfig().then(function () {
       if (!dialogAlive()) return;
@@ -1431,6 +1728,7 @@
       }
       setBusy(false);
     });
+    syncCloudPrices();
     /* 摘要现拉（余额的唯一权威来源）：它同时把 ST.balanceFrom 置成 "wallet"，
        所以本机账号摘要缺 balanceYuan（老服务端）也不会把余额画成 0 —— 拉回来之前是「—」。
        打开窗时**无条件**真打一次（这条路径不吃 60s 缓存）：用户要的是「打开就看到当前余额」，

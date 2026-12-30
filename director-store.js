@@ -21,6 +21,74 @@ const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
 const core = require("./renderer/director-core.js");
+const directorZip = require("./main/director-zip");
+
+const WORK_ZIP_MANIFEST = "mtnode-director-package.json";
+const ZIP_SKIP_NAMES = new Set([".DS_Store", "Thumbs.db", "desktop.ini", "__MACOSX"]);
+const ZIP_SKIP_DIRS = new Set([".git", "node_modules", ".dsh-probe", "__pycache__", ".staging", ".zip-import-staging", "__MACOSX"]);
+
+function shouldSkipZipFileName(name) {
+  const n = String(name || "");
+  if (!n || ZIP_SKIP_NAMES.has(n)) return true;
+  if (/\.tmp(?:\.[^.]*)?$/i.test(n) || n.endsWith(".bak") || n.endsWith(".part")) return true;
+  return false;
+}
+
+function collectFilesForZip(baseDir, relPrefix, outMap, opts) {
+  const o = opts && typeof opts === "object" ? opts : {};
+  const includeExports = !!o.includeExports;
+  const skipAbsLower = o.skipAbsLower || "";
+  let ents = [];
+  try { ents = fs.readdirSync(baseDir, { withFileTypes: true }); } catch (_) { return; }
+  for (const ent of ents) {
+    const abs = path.join(baseDir, ent.name);
+    const rel = relPrefix ? `${relPrefix}/${ent.name}` : ent.name;
+    const relPosix = rel.replace(/\\/g, "/");
+    if (ent.isDirectory()) {
+      if (ZIP_SKIP_DIRS.has(ent.name)) continue;
+      if (!relPrefix && !includeExports && (ent.name === "exports" || ent.name === "davinci")) continue;
+      collectFilesForZip(abs, relPosix, outMap, o);
+    } else if (ent.isFile()) {
+      if (shouldSkipZipFileName(ent.name)) continue;
+      if (!relPrefix && (ent.name === PROJECT_FILE || ent.name === WORK_ZIP_MANIFEST)) continue;
+      if (skipAbsLower && normLocalPathKey(abs) === skipAbsLower) continue;
+      const key = relPosix.toLowerCase();
+      if (!outMap.has(key)) outMap.set(key, { name: relPosix, filePath: abs });
+    }
+  }
+}
+
+function copyExtractedDir(src, dst, counter) {
+  const cnt = counter || { importedFiles: 0, importedBytes: 0 };
+  fs.mkdirSync(dst, { recursive: true });
+  for (const ent of fs.readdirSync(src, { withFileTypes: true })) {
+    const s = path.join(src, ent.name);
+    const d = path.join(dst, ent.name);
+    if (ent.isDirectory()) {
+      if (ZIP_SKIP_DIRS.has(ent.name) || IMPORT_SKIP_DIRS.has(ent.name)) continue;
+      copyExtractedDir(s, d, cnt);
+    } else if (ent.isFile()) {
+      if (shouldSkipZipFileName(ent.name)) continue;
+      if (ent.name === PROJECT_FILE || ent.name === WORK_ZIP_MANIFEST) {
+        if (cnt._rootDir && path.resolve(src) === path.resolve(cnt._rootDir)) continue;
+      }
+      fs.copyFileSync(s, d);
+      cnt.importedFiles++;
+      try { cnt.importedBytes += fs.statSync(d).size || 0; } catch (_) {}
+    }
+  }
+  return cnt;
+}
+
+function hasWorkMarkerDir(dirPath) {
+  if (!dirPath || !fs.existsSync(dirPath)) return false;
+  return (
+    fs.existsSync(path.join(dirPath, PROJECT_FILE)) ||
+    fs.existsSync(path.join(dirPath, ".mtnode-director", PROJECT_FILE)) ||
+    fs.existsSync(path.join(dirPath, "work.index.json")) ||
+    fs.existsSync(path.join(dirPath, ".mtnode-director", "work.index.json"))
+  );
+}
 
 const INDEX_FILE = "index.json";
 const PROJECT_FILE = "project.json";
@@ -711,6 +779,22 @@ function walkWorkMediaPaths(work, visitor) {
     if (a.audioProfile && typeof a.audioProfile === "object") {
       visit(a.audioProfile, "refAudioPath", "audio", Object.assign({}, baseCtx, { role: "ref_audio" }));
       visit(a.audioProfile, "sourceAudioPath", "audio", Object.assign({}, baseCtx, { role: "src_audio" }));
+      if (Array.isArray(a.audioProfile.voiceDesignCandidates)) {
+        for (let ci = 0; ci < a.audioProfile.voiceDesignCandidates.length; ci++) {
+          const cand = a.audioProfile.voiceDesignCandidates[ci];
+          if (cand && typeof cand === "object") {
+            visit(cand, "path", "audio", Object.assign({}, baseCtx, { role: `voice_cand_${ci + 1}` }));
+          }
+        }
+      }
+      if (Array.isArray(a.audioProfile.voiceEmotions)) {
+        for (let ei = 0; ei < a.audioProfile.voiceEmotions.length; ei++) {
+          const emo = a.audioProfile.voiceEmotions[ei];
+          if (emo && typeof emo === "object") {
+            visit(emo, "audioPath", "audio", Object.assign({}, baseCtx, { role: `voice_emo_${emo.emotion || (ei + 1)}` }));
+          }
+        }
+      }
     }
     if (a.voiceBinding && typeof a.voiceBinding === "object") {
       visit(a.voiceBinding, "refAudio", "audio", Object.assign({}, baseCtx, { role: "voice_ref" }));
@@ -1711,6 +1795,272 @@ function createDirectorStore(opts) {
     }
   }
 
+  async function exportWorkZip(optsIn) {
+    const denied = guard();
+    if (denied) return denied;
+    try {
+      const o = optsIn && typeof optsIn === "object" ? optsIn : {};
+      const id = safeId(o.workId || o.id);
+      if (!id) return { ok: false, error: "非法作品 ID", code: "E_BAD_ID" };
+      const outRaw = String(o.outputPath || "").trim();
+      if (!outRaw) return { ok: false, error: "请指定导出 ZIP 文件路径", code: "E_BAD_PATH" };
+      const outZip = path.resolve(outRaw);
+      if (o.appRoot && isSubOrSamePath(o.appRoot, outZip)) {
+        return { ok: false, error: "严禁将作品包导出到应用安装目录内", code: "E_FORBIDDEN_PATH" };
+      }
+      const includeExports = !!o.includeExports;
+      const got = getProject(id);
+      if (!got || !got.ok || !got.project) return got || { ok: false, error: "作品不存在", code: "E_NOT_FOUND" };
+      const project = got.project;
+      const pDir = path.resolve(got.projectDir || projectDir(id));
+      const sourceWorkspaceDir = project.workspaceDir ? path.resolve(String(project.workspaceDir).trim()) : "";
+      try { projectWorkFiles(project, pDir); } catch (e) { log("[director] exportWorkZip projectWorkFiles err: " + ((e && e.message) || e)); }
+
+      const portable = clone(project);
+      portable.workspaceDir = "";
+
+      const entryMap = new Map();
+      const skipAbsLower = normLocalPathKey(outZip);
+      collectFilesForZip(pDir, "", entryMap, { includeExports, skipAbsLower });
+
+      const extSrcToRel = new Map();
+      const usedExtRels = new Set(Array.from(entryMap.keys()));
+      let bundledExternalFiles = 0;
+
+      const allocExtRel = (absPath, category) => {
+        const catSeg = safeMediaCategory(category || "misc");
+        const base = path.basename(absPath) || "media.bin";
+        const ext = path.extname(base);
+        const stem = path.basename(base, ext) || "media";
+        let idx = 1;
+        while (idx < 10000) {
+          const fname = idx === 1 ? `${stem}${ext}` : `${stem}_${idx}${ext}`;
+          const rel = `media/external/${catSeg}/${fname}`.replace(/\\/g, "/");
+          const low = rel.toLowerCase();
+          if (!usedExtRels.has(low)) {
+            usedExtRels.add(low);
+            return rel;
+          }
+          idx++;
+        }
+        const relFallback = `media/external/${catSeg}/${genId("ext")}${ext}`;
+        usedExtRels.add(relFallback.toLowerCase());
+        return relFallback;
+      };
+
+      walkWorkMediaPaths(portable, (rawPath, category, setter) => {
+        const trimmed = String(rawPath || "").trim();
+        if (!trimmed || /^(?:https?:|data:|blob:|mtnode-thumb:|aligned:|file:)/i.test(trimmed)) return;
+        let abs = "";
+        try { abs = path.resolve(trimmed); } catch (_) { return; }
+        if (isDirInside(pDir, abs)) {
+          const relPosix = path.relative(pDir, abs).replace(/\\/g, "/");
+          if (relPosix && !relPosix.startsWith("..")) {
+            setter(relPosix);
+            const low = relPosix.toLowerCase();
+            if (!entryMap.has(low) && normLocalPathKey(abs) !== skipAbsLower) {
+              try {
+                if (fs.existsSync(abs) && fs.statSync(abs).isFile()) {
+                  entryMap.set(low, { name: relPosix, filePath: abs });
+                }
+              } catch (_) {}
+            }
+          }
+          return;
+        }
+        const srcKey = normLocalPathKey(abs);
+        if (extSrcToRel.has(srcKey)) {
+          setter(extSrcToRel.get(srcKey));
+          return;
+        }
+        try {
+          if (fs.existsSync(abs) && fs.statSync(abs).isFile()) {
+            const rel = allocExtRel(abs, category);
+            extSrcToRel.set(srcKey, rel);
+            entryMap.set(rel.toLowerCase(), { name: rel, filePath: abs });
+            bundledExternalFiles++;
+            setter(rel);
+          }
+        } catch (_) {}
+      });
+
+      const manifestObj = {
+        format: "mtnode-director-work-zip",
+        schemaVersion: 1,
+        exportedAt: nowIso(),
+        sourceWorkId: id,
+        workName: project.name || id,
+        sourceProjectDir: pDir,
+        sourceWorkspaceDir,
+        includeExports,
+      };
+      const sortedEntries = Array.from(entryMap.values()).sort((a, b) => a.name.localeCompare(b.name));
+      const zipEntries = [
+        { name: PROJECT_FILE, buffer: Buffer.from(JSON.stringify(portable, null, 2), "utf8") },
+        { name: WORK_ZIP_MANIFEST, buffer: Buffer.from(JSON.stringify(manifestObj, null, 2), "utf8") },
+        ...sortedEntries,
+      ];
+      fs.mkdirSync(path.dirname(outZip), { recursive: true });
+      const zr = await directorZip.writeZipFromEntries(outZip, zipEntries);
+      return {
+        ok: true,
+        workId: id,
+        workName: project.name || id,
+        zipPath: zr.zipPath,
+        fileCount: zr.fileCount,
+        sizeBytes: zr.sizeBytes,
+        totalRawBytes: zr.totalRawBytes,
+        bundledExternalFiles,
+      };
+    } catch (e) {
+      return { ok: false, error: String((e && e.message) || e) };
+    }
+  }
+
+  async function importWorkZip(optsIn) {
+    const denied = guard();
+    if (denied) return denied;
+    const o = optsIn && typeof optsIn === "object" ? optsIn : {};
+    const zipRaw = String(o.zipPath || "").trim();
+    if (!zipRaw) return { ok: false, error: "请选择要导入的 ZIP 作品包", code: "E_BAD_PATH" };
+    const resolvedZip = path.resolve(zipRaw);
+    if (!fs.existsSync(resolvedZip) || !fs.statSync(resolvedZip).isFile()) {
+      return { ok: false, error: "ZIP 文件不存在：" + resolvedZip, code: "E_NOT_FOUND" };
+    }
+
+    let newId = genId("work");
+    while (fs.existsSync(projectDir(newId))) {
+      newId = genId("work");
+    }
+    const stagingDir = path.join(rootDir(), ".zip-import-staging", `${newId}_${Date.now().toString(36)}`);
+    const pDir = projectDir(newId);
+    let createdTargetDir = false;
+
+    try {
+      const ex = await directorZip.extractZipToDir(resolvedZip, stagingDir);
+      let workRoot = "";
+      if (hasWorkMarkerDir(stagingDir)) {
+        workRoot = stagingDir;
+      } else {
+        const topDirs = fs.readdirSync(stagingDir, { withFileTypes: true })
+          .filter((d) => d.isDirectory() && d.name !== "__MACOSX" && !ZIP_SKIP_DIRS.has(d.name));
+        const markerHit = topDirs.find((d) => hasWorkMarkerDir(path.join(stagingDir, d.name)));
+        if (markerHit) workRoot = path.join(stagingDir, markerHit.name);
+        else if (topDirs.length === 1) workRoot = path.join(stagingDir, topDirs[0].name);
+      }
+      if (!workRoot || !hasWorkMarkerDir(workRoot)) {
+        return { ok: false, error: "ZIP 包中未找到有效的导演台作品结构（缺少 project.json 或 work.index.json）" };
+      }
+
+      const manifest = readJsonSafe(path.join(workRoot, WORK_ZIP_MANIFEST), null)
+        || readJsonSafe(path.join(stagingDir, WORK_ZIP_MANIFEST), null)
+        || {};
+
+      let loaded = null;
+      const rootProj = path.join(workRoot, PROJECT_FILE);
+      const mirrorProj = path.join(workRoot, ".mtnode-director", PROJECT_FILE);
+      const mirrorIdx = path.join(workRoot, ".mtnode-director", "work.index.json");
+      const rootIdx = path.join(workRoot, "work.index.json");
+      if (fs.existsSync(rootProj)) loaded = readJsonSafe(rootProj, null);
+      else if (fs.existsSync(mirrorProj)) loaded = readJsonSafe(mirrorProj, null);
+      else if (fs.existsSync(mirrorIdx)) {
+        const idxObj = readJsonSafe(mirrorIdx, null);
+        if (idxObj) loaded = reconstructWorkFromIndex(workRoot, idxObj, core, o.name);
+      } else if (fs.existsSync(rootIdx)) {
+        const idxObj = readJsonSafe(rootIdx, null);
+        if (idxObj) loaded = reconstructWorkFromIndex(workRoot, idxObj, core, o.name);
+      }
+      if (!loaded || typeof loaded !== "object") {
+        return { ok: false, error: "未能从 ZIP 作品包读取有效作品数据" };
+      }
+
+      fs.mkdirSync(pDir, { recursive: true });
+      createdTargetDir = true;
+      const copyCounter = { importedFiles: 0, importedBytes: 0, _rootDir: workRoot };
+      copyExtractedDir(workRoot, pDir, copyCounter);
+
+      const oldRoots = [
+        manifest && manifest.sourceProjectDir,
+        manifest && manifest.sourceWorkspaceDir,
+        loaded.workspaceDir,
+      ].filter((r) => typeof r === "string" && r.trim());
+      let remappedPaths = 0;
+
+      walkWorkMediaPaths(loaded, (rawPath, _cat, setter) => {
+        const trimmed = String(rawPath || "").trim();
+        if (!trimmed || /^(?:https?:|data:|blob:|mtnode-thumb:|aligned:|file:)/i.test(trimmed)) return;
+        const isAbs = path.isAbsolute(trimmed) || /^[a-zA-Z]:[\\/]/.test(trimmed);
+        if (!isAbs) {
+          const relNorm = trimmed.replace(/\\/g, "/").replace(/^\.\//, "");
+          if (!relNorm || relNorm.split("/").some((s) => s === "..")) return;
+          const cand = path.resolve(pDir, ...relNorm.split("/"));
+          if (isDirInside(pDir, cand)) {
+            setter(cand);
+            remappedPaths++;
+          }
+          return;
+        }
+        const rewritten = rewriteSinglePath(trimmed, oldRoots, pDir);
+        if (rewritten !== trimmed) {
+          setter(rewritten);
+          remappedPaths++;
+          return;
+        }
+        const slashP = trimmed.replace(/\\/g, "/");
+        const m = slashP.match(/\/(media|exports|davinci)\/(.+)$/i);
+        if (m) {
+          const cand = path.resolve(pDir, m[1], ...m[2].split("/").filter((s) => s && s !== "." && s !== ".."));
+          if (isDirInside(pDir, cand) && fs.existsSync(cand)) {
+            setter(cand);
+            remappedPaths++;
+          }
+        }
+      });
+
+      const sourceWorkName = String(loaded.name || "").trim();
+      const customName = String(o.name || "").trim();
+      if (customName) {
+        loaded.name = customName;
+      } else if (sourceWorkName) {
+        const existingNames = new Set(readIndex().map((x) => x && String(x.name || "").trim()).filter(Boolean));
+        loaded.name = existingNames.has(sourceWorkName) ? `${sourceWorkName}（导入）` : sourceWorkName;
+      } else {
+        loaded.name = path.basename(resolvedZip, path.extname(resolvedZip)) || "导入作品";
+      }
+
+      loaded.id = newId;
+      loaded.workspaceDir = "";
+      if (!loaded.createdAt) loaded.createdAt = nowIso();
+      loaded.updatedAt = nowIso();
+
+      const cr = createProject(loaded);
+      if (!cr || !cr.ok) {
+        try { fs.rmSync(pDir, { recursive: true, force: true }); } catch (_) {}
+        return cr || { ok: false, error: "创建导入作品失败" };
+      }
+      createdTargetDir = false;
+      return {
+        ok: true,
+        workId: cr.project.id,
+        project: cr.project,
+        summary: cr.summary,
+        projectDir: cr.projectDir,
+        importedFiles: copyCounter.importedFiles,
+        extractedBytes: ex.extractedBytes,
+        skippedUnsafe: ex.skippedUnsafe || 0,
+        remappedPaths,
+        sourceWorkName,
+      };
+    } catch (e) {
+      if (createdTargetDir) {
+        try { fs.rmSync(pDir, { recursive: true, force: true }); } catch (_) {}
+      }
+      return { ok: false, error: String((e && e.message) || e) };
+    } finally {
+      try { fs.rmSync(stagingDir, { recursive: true, force: true }); } catch (_) {}
+    }
+  }
+
   return {
     listProjects,
     getProject,
@@ -1728,6 +2078,8 @@ function createDirectorStore(opts) {
       return inspectWorkFolder(dirPath);
     },
     importWorkFolder,
+    exportWorkZip,
+    importWorkZip,
     projectDir: (id) => {
       const denied = guard();
       if (denied) throw new Error(denied.error);

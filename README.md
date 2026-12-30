@@ -8,12 +8,12 @@
 
 会话 · 画布 · 应用 · 扩展 —— 同一个本机 Agent 内核，服务四类核心场景
 
-[![Version](https://img.shields.io/badge/version-v1.9.3-ff8f2e?style=flat-square)](changelog/v1.9.3.md)
+[![Version](https://img.shields.io/badge/version-v1.9.4-ff8f2e?style=flat-square)](changelog/v1.9.4.md)
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-38d6ff?style=flat-square)](https://www.mt-agent.com/mtnode/)
 [![License](https://img.shields.io/badge/license-MIT-8dde71?style=flat-square)](LICENSE)
 [![QQ Group](https://img.shields.io/badge/官方%20QQ%20群-971061784-a48bff?style=flat-square)](#交流与反馈)
 
-[官网与交互演示](https://www.mt-agent.com/mtnode/) · [下载 Windows 安装包（v1.9.3）](https://www.mt-agent.com/mtnode/updates/MTNodeAIO-Setup-1.9.3.exe) · [更新日志](changelog/README.md) · [使用手册](guides/manual/) · [反馈讨论](https://github.com/shaomang/mtnode-aio/issues)
+[官网与交互演示](https://www.mt-agent.com/mtnode/) · [下载 Windows 安装包（v1.9.4）](https://www.mt-agent.com/mtnode/updates/MTNodeAIO-Setup-1.9.4.exe) · [更新日志](changelog/README.md) · [使用手册](guides/manual/) · [反馈讨论](https://github.com/shaomang/mtnode-aio/issues)
 
 </div>
 
@@ -45,7 +45,7 @@
 ### Windows 安装包（推荐）
 
 1. 前往 [官方下载页](https://www.mt-agent.com/mtnode/) 或直接下载最新版安装程序：
-   - **[MTNodeAIO-Setup-1.9.3.exe](https://www.mt-agent.com/mtnode/updates/MTNodeAIO-Setup-1.9.3.exe)**（Windows 10 / 11 · x64）
+   - **[MTNodeAIO-Setup-1.9.4.exe](https://www.mt-agent.com/mtnode/updates/MTNodeAIO-Setup-1.9.4.exe)**（Windows 10 / 11 · x64）
 2. 双击安装后直接启动，无需手动配置运行环境。
 3. 首次启动后进入 **设置 → 服务商与 API** 填入 API Key（仅保存在本机）即可开始使用。
 
@@ -104,9 +104,9 @@ npm test
 
 ## 更新日志
 
-最新版本：**v1.9.3（2026-12-29）** —— 顶栏新增独立「主题」按钮与悬停样式预览，右下角版本号弹窗新增内置更新日志查看器，导演台剪辑台新增音频联动锁与多项编辑体验升级。
+最新版本：**v1.9.4（2026-12-30）** —— 导演台新增独立视频修复、剪辑成片回导素材库并大幅优化角色语音设计，MTNode 新增支持 HappyWan / Wan 3.0 系列视频模型，修复 Breeze 语音连续合成冲突。
 
-- 完整版本索引见 [`changelog/README.md`](changelog/README.md)（已收录 81 个正式版本记录）
+- 完整版本索引见 [`changelog/README.md`](changelog/README.md)（已收录 82 个正式版本记录）
 - 也可在 [官网更新日志页](https://www.mt-agent.com/mtnode/#changelog) 按分类筛选或搜索历史改动
 
 ---

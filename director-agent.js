@@ -42,7 +42,7 @@ function createDirectorAgent(opts) {
       if (rf.prompt !== undefined) target.prompt = String(rf.prompt);
       if (rf.negativePrompt !== undefined) target.negativePrompt = String(rf.negativePrompt);
       if (rf.model !== undefined) target.model = String(rf.model);
-      if (rf.params !== undefined) target.params = String(rf.params);
+      if (rf.params !== undefined) target.params = core.formatBrandParamsText(rf.params, rf.model || target.model);
     };
     if (Array.isArray(addRefs)) {
       for (const rf of addRefs) {
@@ -128,6 +128,102 @@ function createDirectorAgent(opts) {
     }
     asset.refGallery = gal;
     core.syncAssetRefFields(asset);
+  }
+
+  function upsertVideoFrameAssetForTake(work, workDir, chapter, shot, take, framePath) {
+    const src = String(framePath || "").trim();
+    if (!chapter || !shot || !src || !fs.existsSync(src)) return null;
+    if (!Array.isArray(chapter.assets)) chapter.assets = [];
+    const code = String(shot.code || shot.id || "SEG").trim();
+    const handle = `${code}_尾帧`;
+    const takeSuffix = (take && take.suffix) ? String(take.suffix) : "1#";
+    const takeId = (take && take.id) ? String(take.id) : "";
+
+    let storedPath = src;
+    if (media && typeof media.importMediaFile === "function" && workDir) {
+      const imp = media.importMediaFile({
+        projectDir: workDir,
+        srcPath: src,
+        category: "chapter_assets",
+        assetKind: "video_frame",
+        assetName: handle,
+        chapterIndex: Number(chapter.index) || 1,
+        isChapter: true,
+      });
+      if (imp && imp.ok && imp.path) storedPath = imp.path;
+    }
+
+    let asset = chapter.assets.find((a) =>
+      a && a.kind === "video_frame" && (a.sourceShotId === shot.id || a.handle === handle),
+    ) || null;
+    const normStored = storedPath.replace(/\\/g, "/").toLowerCase();
+    const label = `Take ${takeSuffix} 尾帧`;
+    if (asset) {
+      if (!Array.isArray(asset.refGallery)) asset.refGallery = [];
+      let hit = (takeId && asset.refGallery.find((g) => g && g.takeId === takeId))
+        || asset.refGallery.find((g) => g && g.path && g.path.replace(/\\/g, "/").toLowerCase() === normStored)
+        || null;
+      asset.refGallery.forEach((g) => { if (g) g.isPrimary = false; });
+      if (hit) {
+        hit.path = storedPath;
+        hit.label = label;
+        hit.role = "first_frame";
+        hit.takeId = takeId || hit.takeId || "";
+        hit.isPrimary = true;
+      } else {
+        asset.refGallery.push({
+          id: core.uid("rg"),
+          label,
+          role: "first_frame",
+          path: storedPath,
+          takeId,
+          isPrimary: true,
+        });
+      }
+      asset.mediaPath = storedPath;
+      asset.sourceShotId = shot.id;
+      asset.description = `来自片段 ${code}（Take ${takeSuffix}）视频尾帧，可作为后续片段首帧参考`;
+      asset.rev = (Number(asset.rev) || 1) + 1;
+      core.syncAssetRefFields(asset);
+    } else {
+      asset = core.createDefaultAsset({
+        kind: "video_frame",
+        name: `${code} · 视频首帧`,
+        handle,
+        sourceShotId: shot.id,
+        description: `来自片段 ${code}（Take ${takeSuffix}）视频尾帧，可作为后续片段首帧参考`,
+        mediaPath: storedPath,
+        refImages: [storedPath],
+        refGallery: [{
+          id: core.uid("rg"),
+          label,
+          role: "first_frame",
+          path: storedPath,
+          takeId,
+          isPrimary: true,
+        }],
+      });
+      asset.sourceShotId = shot.id;
+      chapter.assets.push(asset);
+    }
+    return { asset, path: storedPath };
+  }
+
+  function applyPrevTailShortcut(item, baseContinuity) {
+    const base = Object.assign({}, baseContinuity || {}, (item && item.continuity && typeof item.continuity === "object") ? item.continuity : {});
+    if (!item || typeof item !== "object") return base;
+    const flag = item.usePrevTail !== undefined ? item.usePrevTail : item.usePrevVideoFirstFrame;
+    if (flag === true) {
+      base.mode = "prev_tail";
+      if (item.prevShotId !== undefined || item.fromShotId !== undefined) {
+        base.fromShotId = String(item.prevShotId !== undefined ? item.prevShotId : item.fromShotId || "");
+      }
+    } else if (flag === false) {
+      base.mode = "none";
+      base.fromShotId = "";
+      if (baseContinuity && baseContinuity.mode === "prev_tail") base.startFramePath = "";
+    }
+    return base;
   }
 
   function normalizeIncomingSpec(item, existingAsset) {
@@ -432,6 +528,45 @@ function createDirectorAgent(opts) {
         });
         if (r && r.ok && r.workId) notify(r.workId, act);
         return r;
+      }
+      case "export_work_zip": {
+        if (typeof store.exportWorkZip !== "function") return { ok: false, error: "store 不支持 ZIP 导出" };
+        const lw = loadWork(p.workId);
+        if (lw.error) return { ok: false, error: lw.error, code: lw.code };
+        const safeName = String(lw.work.name || lw.work.id)
+          .replace(/[\\/:*?"<>|\u0000-\u001f]/g, "_")
+          .replace(/\s+/g, " ")
+          .trim()
+          .slice(0, 60) || lw.work.id;
+        const outputPath = String(data.outputPath || options.outputPath || p.outputPath || "").trim()
+          || path.join(lw.workDir, "exports", `${safeName}_${Date.now().toString(36)}.zip`);
+        return await store.exportWorkZip({
+          workId: lw.work.id,
+          outputPath,
+          includeExports: !!(data.includeExports || options.includeExports),
+          appRoot: appRoot || undefined,
+        });
+      }
+      case "import_work_zip": {
+        if (typeof store.importWorkZip !== "function") return { ok: false, error: "store 不支持 ZIP 导入" };
+        const r = await store.importWorkZip({
+          zipPath: String(data.zipPath || p.zipPath || "").trim(),
+          name: data.name || "",
+          appRoot: appRoot || undefined,
+        });
+        if (r && r.ok && r.workId) notify(r.workId, act);
+        if (!r || !r.ok) return r;
+        return {
+          ok: true,
+          workId: r.workId,
+          work: compactWork(r.project, "standard"),
+          projectDir: r.projectDir,
+          importedFiles: r.importedFiles,
+          extractedBytes: r.extractedBytes,
+          skippedUnsafe: r.skippedUnsafe || 0,
+          remappedPaths: r.remappedPaths,
+          sourceWorkName: r.sourceWorkName,
+        };
       }
       case "sync_work_files": {
         const lw = loadWork(p.workId);
@@ -1026,7 +1161,7 @@ function createDirectorAgent(opts) {
               id: prev.id,
               videoNode: Object.assign({}, prev.videoNode, item.videoNode || {}),
               dialogue: Object.assign({}, prev.dialogue, item.dialogue || {}),
-              continuity: Object.assign({}, prev.continuity, item.continuity || {}),
+              continuity: applyPrevTailShortcut(item, prev.continuity),
               takes: Array.isArray(item.takes) ? item.takes : prev.takes,
               refs: Array.isArray(item.refs) ? item.refs : prev.refs,
               subShots: Array.isArray(item.subShots) ? item.subShots : prev.subShots,
@@ -1044,6 +1179,7 @@ function createDirectorAgent(opts) {
         } else {
           shot = core.createEmptyShot(
             Object.assign({}, item, {
+              continuity: applyPrevTailShortcut(item, {}),
               code: item.code || "S" + String(ch.shots.length + 1).padStart(2, "0"),
               order: item.order || ch.shots.length + 1,
             }),
@@ -1091,6 +1227,7 @@ function createDirectorAgent(opts) {
                 id: prev.id,
                 videoNode: Object.assign({}, prev.videoNode, mergedRaw.videoNode || {}),
                 dialogue: Object.assign({}, prev.dialogue, mergedRaw.dialogue || {}),
+                continuity: applyPrevTailShortcut(mergedRaw, prev.continuity),
                 takes: Array.isArray(mergedRaw.takes) ? mergedRaw.takes : prev.takes,
                 refs: Array.isArray(mergedRaw.refs) ? mergedRaw.refs : prev.refs,
                 subShots: Array.isArray(mergedRaw.subShots) ? mergedRaw.subShots : prev.subShots,
@@ -1108,6 +1245,7 @@ function createDirectorAgent(opts) {
           } else {
             const created = core.createEmptyShot(
               Object.assign({}, mergedRaw, {
+                continuity: applyPrevTailShortcut(mergedRaw, {}),
                 code: mergedRaw.code || "S" + String(ch.shots.length + 1).padStart(2, "0"),
                 order: mergedRaw.order || ch.shots.length + 1,
               }),
@@ -1201,7 +1339,12 @@ function createDirectorAgent(opts) {
 
         let promptVal = data.prompt !== undefined ? String(data.prompt) : undefined;
         let negVal = data.negativePrompt !== undefined ? String(data.negativePrompt) : undefined;
-        let paramsVal = data.params !== undefined ? String(data.params) : undefined;
+        let paramsVal = data.params !== undefined ? core.formatBrandParamsText(data.params, canonId) : undefined;
+        let paramsWarning = "";
+        if (paramsVal && !core.brandSupportsInlineParams(canonId, category)) {
+          paramsWarning = `品牌 ${label} 不支持提示词级品牌参数（已忽略 params，请改用结构化视频/生图配置字段）`;
+          paramsVal = "";
+        }
 
         const idx = targets.findIndex((t) => t.targetId === targetId || (data.id && t.id === data.id));
         let item;
@@ -1251,7 +1394,7 @@ function createDirectorAgent(opts) {
           autoRedoMarked = !!(mark && mark.changed);
         }
         const sv = saveWork(lw.work, act);
-        return sv.ok ? { ok: true, entityType: res.entityType, target: item, promptTargets: targets, review: res.entityType === "shot" ? (ent.review || null) : undefined, autoRedoMarked } : sv;
+        return sv.ok ? { ok: true, entityType: res.entityType, target: item, promptTargets: targets, review: res.entityType === "shot" ? (ent.review || null) : undefined, autoRedoMarked, ...(paramsWarning ? { warning: paramsWarning } : {}) } : sv;
       }
       case "prompt_target_delete": {
         const lw = loadWork(p.workId);
@@ -1305,6 +1448,8 @@ function createDirectorAgent(opts) {
                 if (Number.isFinite(nv)) vn[k] = Math.round(nv);
               } else if (["useAlignedAudioRef", "returnLastFrame", "watermark", "enhancePrompt", "klingKeepOriginalSound"].includes(k)) {
                 vn[k] = !!patch[k];
+              } else if (k === "extraParams") {
+                vn.extraParams = core.formatExtraParamsJson(patch[k]);
               } else {
                 vn[k] = patch[k];
               }
@@ -1422,71 +1567,138 @@ function createDirectorAgent(opts) {
         const stage = String(data.stage || "raw");
         const autoBase = data.baseTag !== undefined
           ? String(data.baseTag)
-          : stage === "upscaled" ? "2x" : stage === "interpolated" ? "interp" : stage === "upscaled_interp" ? "2x_interp" : stage === "alt" ? "alt" : "";
-        const suffix = String(data.suffix || "").trim() || core.nextTakeSuffix(sh.takes, autoBase);
-        const take = core.normalizeTake(
-          Object.assign(
-            {
-              id: data.id || core.uid("take"),
-              kind: data.kind || "video",
-              path: String(data.path || ""),
-              url: String(data.url || ""),
-              model: String(data.model || ""),
-              durationSec: Number(data.durationSec) || sh.durationSec,
-              status: data.select !== false ? "selected" : "candidate",
-              createdAt: core.nowIso(),
-            },
-            data,
-            { stage, suffix },
-          ),
-          sh.takes.length,
-        );
-        if (
-          take.kind === "video" &&
-          take.path &&
-          !/\.(png|jpe?g|webp|bmp|gif|avif|svg)$/i.test(take.path) &&
-          fs.existsSync(take.path)
-        ) {
-          try {
-            const bins = media && typeof media.resolveFfmpeg === "function" ? media.resolveFfmpeg(getDataDir()) : null;
-            const probed = bins && typeof media.probeDurationSec === "function" ? await media.probeDurationSec(bins, take.path) : 0;
-            if (probed > 0) take.durationSec = core.round3(probed);
-          } catch (_) {}
+          : stage === "upscaled" ? "2x" : stage === "interpolated" ? "interp" : stage === "upscaled_interp" ? "2x_interp" : stage === "fix" ? "fix" : stage === "alt" ? "alt" : "";
+        const kindStr = String(data.kind || "video");
+        const isImportMode = data.imported === true || String(data.source || "").trim().toLowerCase() === "imported" || Array.isArray(data.paths);
+        const rawPathsList = Array.isArray(data.paths)
+          ? data.paths.map((x) => String(x || "").trim()).filter(Boolean)
+          : [String(data.path || "").trim()];
+        if (isImportMode) {
+          const validInputs = rawPathsList.filter(Boolean);
+          if (!validInputs.length) {
+            return { ok: false, error: "请提供要导入的视频文件路径" };
+          }
+          for (const fp of validInputs) {
+            if (!fs.existsSync(fp)) {
+              return { ok: false, error: "视频文件不存在：" + fp };
+            }
+            if (kindStr === "video" && !/\.(mp4|mov|webm|mkv|avi|m4v)$/i.test(fp)) {
+              return { ok: false, error: "不支持的视频格式：" + path.basename(fp) + "（支持 mp4/mov/webm/mkv/avi/m4v）" };
+            }
+          }
         }
-        sh.takes.push(take);
-        if (data.select !== false) {
-          sh.selectedTakeId = take.id;
-          sh.takes.forEach((t) => { t.status = t.id === take.id ? "selected" : "candidate"; });
+        const targetPaths = rawPathsList.length ? rawPathsList : [""];
+        const isBatch = targetPaths.length > 1;
+        const bins = media && typeof media.resolveFfmpeg === "function" ? media.resolveFfmpeg(getDataDir()) : null;
+        const addedTakes = [];
+        for (const fp of targetPaths) {
+          const suffix = (!isBatch && String(data.suffix || "").trim())
+            ? String(data.suffix).trim()
+            : core.nextTakeSuffix(sh.takes, autoBase);
+          const takeSource = data.source !== undefined ? String(data.source) : (isImportMode ? "imported" : "");
+          const takeModel = String(data.model || "").trim() || (isImportMode && fp ? ("外部导入 · " + path.basename(fp)) : "");
+          const takeObj = core.normalizeTake(
+            Object.assign(
+              {
+                id: (!isBatch && data.id) ? data.id : core.uid("take"),
+                kind: kindStr,
+                path: fp,
+                url: String(data.url || ""),
+                model: takeModel,
+                source: takeSource,
+                durationSec: Number(data.durationSec) || sh.durationSec,
+                status: "candidate",
+                createdAt: core.nowIso(),
+              },
+              data,
+              {
+                path: fp,
+                kind: kindStr,
+                model: takeModel,
+                source: takeSource,
+                stage,
+                suffix,
+                status: "candidate",
+              },
+            ),
+            sh.takes.length,
+          );
+          if (isBatch) {
+            delete takeObj.paths;
+            takeObj.id = core.uid("take");
+          }
+          if (
+            takeObj.kind === "video" &&
+            takeObj.path &&
+            !/\.(png|jpe?g|webp|bmp|gif|avif|svg)$/i.test(takeObj.path) &&
+            fs.existsSync(takeObj.path)
+          ) {
+            try {
+              const probed = bins && typeof media.probeDurationSec === "function" ? await media.probeDurationSec(bins, takeObj.path) : 0;
+              if (probed > 0) takeObj.durationSec = core.round3(probed);
+            } catch (_) {}
+          }
+          sh.takes.push(takeObj);
+          addedTakes.push(takeObj);
+        }
+        // 将视频尾帧图自动归档为独立「视频首帧」素材（绝不自动设为任何下一镜首帧）
+        let savedLastFrameAsset = null;
+        if (found.chapter && data.skipSaveLastFrameAsset !== true) {
+          for (const tk of addedTakes) {
+            if (!tk || tk.kind !== "video" || !tk.lastFramePath || !fs.existsSync(tk.lastFramePath)) continue;
+            const archived = upsertVideoFrameAssetForTake(lw.work, lw.workDir, found.chapter, sh, tk, tk.lastFramePath);
+            if (archived && archived.asset) {
+              tk.lastFramePath = archived.path;
+              savedLastFrameAsset = {
+                id: archived.asset.id,
+                name: archived.asset.name,
+                handle: archived.asset.handle,
+                path: archived.path,
+              };
+            }
+          }
+        }
+        const primaryTake = addedTakes[addedTakes.length - 1];
+        if (data.select !== false && primaryTake) {
+          sh.selectedTakeId = primaryTake.id;
+          sh.takes.forEach((t) => { t.status = t.id === primaryTake.id ? "selected" : "candidate"; });
           sh.status = data.status || "review";
           sh.stale = false;
-          if (take.kind === "video" && sh.review && (sh.review.promptChanged || (sh.review.takeId && sh.review.takeId !== take.id))) {
+          if (primaryTake.kind === "video" && sh.review && (sh.review.promptChanged || (sh.review.takeId && sh.review.takeId !== primaryTake.id))) {
             core.applyShotReview(sh, { clear: true });
           }
+        }
+        if (data.syncShotDuration === true && primaryTake && Number(primaryTake.durationSec) > 0) {
+          sh.durationSec = core.round3(Number(primaryTake.durationSec));
         }
         let tlSync = null;
         if (
           found.chapter &&
+          primaryTake &&
           data.addToTimeline !== false &&
           (data.select !== false || data.addToTimeline === true) &&
-          take.kind === "video" &&
-          take.path &&
-          !/\.(png|jpe?g|webp|bmp|gif|avif|svg)$/i.test(take.path) &&
+          primaryTake.kind === "video" &&
+          primaryTake.path &&
+          !/\.(png|jpe?g|webp|bmp|gif|avif|svg)$/i.test(primaryTake.path) &&
           typeof core.upsertShotVideoClipOnTimeline === "function"
         ) {
           tlSync = core.upsertShotVideoClipOnTimeline(found.chapter, sh, lw.work, {
-            take,
-            videoPath: take.path,
-            durationSec: take.durationSec,
+            take: primaryTake,
+            videoPath: primaryTake.path,
+            durationSec: primaryTake.durationSec,
             trackId: data.trackId || "v1",
           });
         }
         const sv = saveWork(lw.work, act);
         return sv.ok ? {
           ok: true,
-          take,
+          take: primaryTake,
+          takes: addedTakes,
+          importedCount: addedTakes.length,
           selectedTakeId: sh.selectedTakeId,
           timelineAction: (tlSync && tlSync.action) || "",
           timelineClip: (tlSync && tlSync.clip) || null,
+          savedLastFrameAsset,
         } : sv;
       }
       case "shot_update_take": {
@@ -1552,6 +1764,7 @@ function createDirectorAgent(opts) {
           timeline: ch.timeline,
           durationSec: core.timelineDurationSec(ch.timeline),
           notes: core.extractTimelineNotes(ch, lw.work),
+          previzTracks: core.collectTimelinePrevizTracks(ch, ch.timeline),
         };
       }
       case "timeline_notes_get": {
@@ -1978,7 +2191,7 @@ function createDirectorAgent(opts) {
           timeline: tl,
           prefix: data.prefix || "OP_",
           startIndex: startIdx,
-          useAlignedAudioRef: data.useAlignedAudioRef !== false,
+          useAlignedAudioRef: data.useAlignedAudioRef === true,
           alignedAudioTrackIds: Array.isArray(data.alignedAudioTrackIds) ? data.alignedAudioTrackIds : [],
         });
         built.forEach((b) => ch.shots.push(b.shot));
@@ -2061,6 +2274,7 @@ function createDirectorAgent(opts) {
             { type: op.type || op.op, ok: true, clipId: (r.clip && r.clip.id) || (r.left && r.left.id) || "", rightClipId: (r.right && r.right.id) || "" },
             r.updatedCount !== undefined ? { updatedCount: r.updatedCount, updatedClipIds: r.updatedClipIds || [] } : {},
             r.skippedMoveCount !== undefined ? { skippedMoveCount: r.skippedMoveCount } : {},
+            r.previzTracks ? { previzTracks: r.previzTracks } : {},
           ));
         }
         ch.timeline = tl;
@@ -2071,18 +2285,49 @@ function createDirectorAgent(opts) {
         const lw = loadWork(p.workId);
         if (lw.error) return { ok: false, error: lw.error, code: lw.code };
         const found = p.shotId ? core.findShot(lw.work, p.shotId) : null;
-        const videoPath = data.videoPath || (found && core.selectedTakeOf(found.shot) && core.selectedTakeOf(found.shot).path) || "";
-        if (!videoPath) return { ok: false, error: "缺少视频文件路径" };
-        const out = path.join(lw.workDir, "media", "frames", "tail_" + Date.now().toString(36) + ".png");
-        const r = await media.extractLastFrame({ dataDir: getDataDir(), videoPath, outputPath: out });
-        if (r.ok && data.applyToNextShotId) {
-          const nextFound = core.findShot(lw.work, data.applyToNextShotId);
-          if (nextFound) {
-            nextFound.shot.continuity = Object.assign({}, nextFound.shot.continuity, { mode: "prev_tail", startFramePath: r.path });
-            saveWork(lw.work, act);
+        const selTake = found ? core.selectedTakeOf(found.shot) : null;
+        const matchedTake = (found && data.videoPath && Array.isArray(found.shot.takes))
+          ? (found.shot.takes.find((t) => t && t.path === data.videoPath) || selTake)
+          : selTake;
+        const videoPath = data.videoPath || (matchedTake && matchedTake.path) || "";
+        const existingTail = (matchedTake && matchedTake.lastFramePath && fs.existsSync(matchedTake.lastFramePath))
+          ? matchedTake.lastFramePath
+          : "";
+        let r;
+        let reusedExisting = false;
+        if (existingTail && data.forceExtract !== true) {
+          r = { ok: true, path: existingTail, reused: true };
+          reusedExisting = true;
+        } else {
+          if (!videoPath) return { ok: false, error: "缺少视频文件路径" };
+          const out = path.join(lw.workDir, "media", "frames", "tail_" + Date.now().toString(36) + ".png");
+          r = await media.extractLastFrame({ dataDir: getDataDir(), videoPath, outputPath: out });
+        }
+        let savedLastFrameAsset = null;
+        let dirty = false;
+        if (r && r.ok && r.path && found && found.chapter && found.shot) {
+          const archived = upsertVideoFrameAssetForTake(lw.work, lw.workDir, found.chapter, found.shot, matchedTake || { suffix: "1#" }, r.path);
+          if (archived && archived.asset) {
+            r.path = archived.path;
+            if (matchedTake) matchedTake.lastFramePath = archived.path;
+            savedLastFrameAsset = {
+              id: archived.asset.id,
+              name: archived.asset.name,
+              handle: archived.asset.handle,
+              path: archived.path,
+            };
+            dirty = true;
           }
         }
-        return r;
+        if (r && r.ok && data.applyToNextShotId) {
+          const nextFound = core.findShot(lw.work, data.applyToNextShotId);
+          if (nextFound) {
+            nextFound.shot.continuity = Object.assign({}, nextFound.shot.continuity, { mode: "prev_tail", fromShotId: found && found.shot ? found.shot.id : "", startFramePath: r.path });
+            dirty = true;
+          }
+        }
+        if (dirty) saveWork(lw.work, act);
+        return Object.assign({}, r, { reused: reusedExisting, savedLastFrameAsset });
       }
       case "render_final": {
         const lw = loadWork(p.workId);
@@ -2092,17 +2337,518 @@ function createDirectorAgent(opts) {
         if (!ch.timeline || !Array.isArray(ch.timeline.clips) || !ch.timeline.clips.length) {
           ch.timeline = core.syncTimelineFromShots(ch, lw.work, "upsert");
         }
+        const rawStart = options.startSec !== undefined ? options.startSec : data.startSec;
+        const rawEnd = options.endSec !== undefined ? options.endSec : data.endSec;
+        const startSec = rawStart === undefined || rawStart === null || rawStart === "" ? NaN : Number(rawStart);
+        const endSec = rawEnd === undefined || rawEnd === null || rawEnd === "" ? NaN : Number(rawEnd);
+        const hasRange = (Number.isFinite(startSec) && startSec > 0) || (Number.isFinite(endSec) && endSec > 0);
+        const renderTl = hasRange
+          ? core.sliceTimelineRange(ch.timeline, Number.isFinite(startSec) ? startSec : 0, Number.isFinite(endSec) ? endSec : undefined)
+          : ch.timeline;
+        if (!renderTl.clips || !renderTl.clips.length) {
+          return { ok: false, error: hasRange ? "所选时间范围内没有可导出的片段" : "时间轴为空，没有可导出的片段" };
+        }
         const safeName = String(ch.title || "chapter").replace(/[^a-zA-Z0-9_\u4e00-\u9fa5-]/g, "_");
         const outPath = options.outputPath || path.join(lw.workDir, "exports", `${safeName}_${Date.now().toString(36)}.mp4`);
-        const srtText = core.buildSrtFromTimeline(ch.timeline);
+        const srtText = core.buildSrtFromTimeline(renderTl);
         const r = await media.renderTimeline({
           dataDir: getDataDir(),
           outputPath: outPath,
-          timeline: ch.timeline,
-          resolution: options.resolution || lw.work.look.resolution || "720p",
+          timeline: renderTl,
+          resolution: options.resolution || data.resolution || lw.work.look.resolution || "720p",
           srtText,
         });
         return r;
+      }
+      case "timeline_render_to_asset": {
+        const lw = loadWork(p.workId);
+        if (lw.error) return { ok: false, error: lw.error, code: lw.code };
+        const ch = p.chapterId ? core.findChapter(lw.work, p.chapterId) : null;
+        const scope = String(data.scope || options.scope || "chapter").toLowerCase() === "global" ? "global" : "chapter";
+        if (scope === "chapter" && !ch) return { ok: false, error: "章节不存在" };
+        const videoRole = String(data.videoRole || options.videoRole || "edited_cut").trim() || "edited_cut";
+        const activateInChapter = data.activateInChapter !== false && options.activateInChapter !== false;
+        const existingPath = String(data.existingPath || options.existingPath || "").trim();
+        const resolution = options.resolution || data.resolution || (lw.work.look && lw.work.look.resolution) || "720p";
+        const rawStart = options.startSec !== undefined ? options.startSec : data.startSec;
+        const rawEnd = options.endSec !== undefined ? options.endSec : data.endSec;
+        const startSec = rawStart === undefined || rawStart === null || rawStart === "" ? NaN : Number(rawStart);
+        const endSec = rawEnd === undefined || rawEnd === null || rawEnd === "" ? NaN : Number(rawEnd);
+        const hasRange = (Number.isFinite(startSec) && startSec > 0) || (Number.isFinite(endSec) && endSec > 0);
+        const rawName = String(data.name || options.name || "").trim();
+        const rawHandle = String(data.handle || options.handle || "").replace(/^@+/, "").trim();
+        const description = String(data.description || options.description || "").trim();
+
+        let srcPath = "";
+        let durationSec = 0;
+        let renderMeta = {};
+        if (existingPath) {
+          if (!fs.existsSync(existingPath)) return { ok: false, error: "指定的成片文件不存在：" + existingPath };
+          srcPath = existingPath;
+          try {
+            const bins = media.resolveFfmpeg(getDataDir());
+            if (bins) durationSec = Number(await media.probeDurationSec(bins, srcPath)) || 0;
+          } catch (_) {}
+          if (!(durationSec > 0)) durationSec = Number(data.durationSec || options.durationSec) || 0;
+        } else {
+          if (!ch) return { ok: false, error: "需要指定章节以渲染时间轴" };
+          if (!ch.timeline || !Array.isArray(ch.timeline.clips) || !ch.timeline.clips.length) {
+            ch.timeline = core.syncTimelineFromShots(ch, lw.work, "upsert");
+          }
+          if (!ch.timeline || !Array.isArray(ch.timeline.clips) || !ch.timeline.clips.length) {
+            return { ok: false, error: "时间轴为空，没有可渲染的片段" };
+          }
+          const renderTl = hasRange
+            ? core.sliceTimelineRange(ch.timeline, Number.isFinite(startSec) ? startSec : 0, Number.isFinite(endSec) ? endSec : undefined)
+            : ch.timeline;
+          if (!renderTl.clips || !renderTl.clips.length) {
+            return { ok: false, error: "所选时间范围内没有可渲染的片段" };
+          }
+          const safeCh = String(ch.title || "chapter").replace(/[^a-zA-Z0-9_\u4e00-\u9fa5-]/g, "_");
+          const outPath = options.outputPath || path.join(lw.workDir, "exports", `${safeCh}_cut_${Date.now().toString(36)}.mp4`);
+          const r = await media.renderTimeline({
+            dataDir: getDataDir(),
+            outputPath: outPath,
+            timeline: renderTl,
+            resolution,
+            srtText: "",
+          });
+          if (!r || !r.ok) return r || { ok: false, error: "成片渲染失败" };
+          srcPath = r.path;
+          durationSec = Number(r.durationSec) || 0;
+          renderMeta = { width: r.width, height: r.height, fps: r.fps, bytes: r.bytes };
+        }
+
+        const existingAssets = []
+          .concat(Array.isArray(lw.work.global && lw.work.global.assets) ? lw.work.global.assets : [])
+          .concat(ch && Array.isArray(ch.assets) ? ch.assets : []);
+        const usedHandles = new Set(existingAssets.map((a) => String((a && a.handle) || "").replace(/^@+/, "").trim().toLowerCase()).filter(Boolean));
+        const usedNames = new Set(existingAssets.map((a) => String((a && a.name) || "").trim()).filter(Boolean));
+
+        const baseName = rawName || `${(ch && ch.title) || lw.work.name || "成片"}_剪辑成片`;
+        const baseHandle = (rawHandle || baseName).replace(/\s+/g, "_");
+        let finalHandle = baseHandle;
+        let hi = 2;
+        while (usedHandles.has(finalHandle.toLowerCase())) {
+          finalHandle = `${baseHandle}_${hi++}`;
+        }
+        let finalName = baseName;
+        let ni = 2;
+        while (usedNames.has(finalName)) {
+          finalName = `${baseName}_${ni++}`;
+        }
+
+        const imp = media.importMediaFile({
+          projectDir: lw.workDir,
+          srcPath,
+          category: scope === "global" ? "global_assets" : "chapter_assets",
+          assetKind: "video",
+          assetName: finalHandle,
+          chapterIndex: ch ? ch.index : undefined,
+          isChapter: scope === "chapter",
+        });
+        if (!imp || !imp.ok) return { ok: false, error: (imp && imp.error) || "导入剪辑成片到素材目录失败" };
+
+        const rgEntry = {
+          id: "rg_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 6),
+          label: finalName,
+          role: videoRole,
+          path: imp.path,
+          isPrimary: true,
+        };
+        const asset = core.createDefaultAsset({
+          kind: "video",
+          videoRole,
+          name: finalName,
+          handle: finalHandle,
+          mediaPath: imp.path,
+          durationSec: durationSec > 0 ? Number(durationSec.toFixed(3)) : 0,
+          description: description || `由剪辑台渲染导入（${hasRange ? "选区片段" : "完整成片"}${durationSec > 0 ? `，${durationSec.toFixed(2)}s` : ""}）`,
+          tags: ["剪辑成片"],
+          refGallery: [rgEntry],
+        });
+        if (durationSec > 0) asset.durationSec = Number(durationSec.toFixed(3));
+
+        if (scope === "global") {
+          if (!Array.isArray(lw.work.global.assets)) lw.work.global.assets = [];
+          lw.work.global.assets.push(asset);
+          if (activateInChapter && ch) {
+            if (!Array.isArray(ch.activatedGlobalAssetIds)) ch.activatedGlobalAssetIds = [];
+            if (!ch.activatedGlobalAssetIds.includes(asset.id)) ch.activatedGlobalAssetIds.push(asset.id);
+          }
+        } else {
+          if (!Array.isArray(ch.assets)) ch.assets = [];
+          ch.assets.push(asset);
+        }
+
+        const sv = saveWork(lw.work, "timeline_render_to_asset");
+        if (!sv.ok) return sv;
+        return Object.assign(
+          {
+            ok: true,
+            scope,
+            chapterId: ch ? ch.id : "",
+            asset,
+            renderPath: srcPath,
+            mediaPath: imp.path,
+            durationSec,
+          },
+          renderMeta,
+        );
+      }
+      /* ── 视频修复（持久化编辑配置 + fix 备选入库） ──────────────────────── */
+      case "video_fix_get": {
+        const lw = loadWork(p.workId);
+        if (lw.error) return { ok: false, error: lw.error, code: lw.code };
+        const qVideoPath = String(data.videoPath || options.videoPath || "").trim();
+        const qShotId = p.shotId || data.shotId || "";
+        const qTakeId = p.takeId || data.takeId || "";
+        const qAssetId = p.assetId || data.assetId || "";
+        const qChapterId = p.chapterId || data.chapterId || "";
+        const qClipId = data.clipId || options.clipId || "";
+        if (!qShotId && !qTakeId && !qAssetId && !qClipId && !qVideoPath) {
+          return { ok: true, configs: lw.work.videoFixConfigs || {} };
+        }
+        const target = core.resolveVideoFixTarget(lw.work, {
+          shotId: qShotId,
+          takeId: qTakeId,
+          assetId: qAssetId,
+          chapterId: qChapterId,
+          clipId: qClipId,
+          videoPath: qVideoPath,
+        });
+        if (!target || !target.videoPath) return { ok: false, error: "找不到目标视频" };
+        const rawCfg = (lw.work.videoFixConfigs && lw.work.videoFixConfigs[target.key]) || null;
+        const config = core.normalizeVideoFixConfig(rawCfg, lw.work.look);
+        let meta = { ok: false, width: 0, height: 0, fps: 0, durationSec: 0 };
+        if (target.videoPath && fs.existsSync(target.videoPath)) {
+          try {
+            const bins = media && typeof media.resolveFfmpeg === "function" ? media.resolveFfmpeg(getDataDir()) : null;
+            if (bins && typeof media.probeVideoMeta === "function") {
+              meta = Object.assign(meta, await media.probeVideoMeta(bins, target.videoPath));
+            } else if (bins && typeof media.probeDurationSec === "function") {
+              const d = Number(await media.probeDurationSec(bins, target.videoPath)) || 0;
+              meta.durationSec = d;
+              meta.ok = d > 0;
+            }
+          } catch (_) {}
+        }
+        const resolutionTier = core.inferVideoResolutionTier(meta.width, meta.height);
+        let versions = [];
+        if (target.kind === "take" && target.shot) {
+          versions = core.collectVideoVersionsForShot(target.shot, target.takeId);
+        } else if (target.kind === "asset" && target.asset) {
+          versions = core.collectVideoVersionsForAsset(target.asset);
+        } else if (target.kind === "clip" && target.clip) {
+          versions = core.collectVideoVersionsForClip(target.clip, target.chapter, lw.work);
+        }
+        return {
+          ok: true,
+          target: {
+            kind: target.kind,
+            key: target.key,
+            scope: target.scope || "",
+            chapterId: target.chapterId || "",
+            chapterIndex: target.chapterIndex || 1,
+            shotId: target.shotId || "",
+            takeId: target.takeId || "",
+            rootTakeId: target.rootTakeId || "",
+            assetId: target.assetId || "",
+            clipId: target.clipId || "",
+            videoPath: target.videoPath,
+            label: target.label || "",
+          },
+          hasSavedConfig: !!rawCfg,
+          config,
+          videoMeta: Object.assign({}, meta, { resolutionTier }),
+          versions,
+        };
+      }
+      case "video_fix_set": {
+        const lw = loadWork(p.workId);
+        if (lw.error) return { ok: false, error: lw.error, code: lw.code };
+        const target = core.resolveVideoFixTarget(lw.work, {
+          shotId: p.shotId || data.shotId || "",
+          takeId: p.takeId || data.takeId || "",
+          assetId: p.assetId || data.assetId || "",
+          chapterId: p.chapterId || data.chapterId || "",
+          clipId: data.clipId || options.clipId || "",
+          videoPath: String(data.videoPath || options.videoPath || "").trim(),
+        });
+        if (!target || !target.videoPath) return { ok: false, error: "找不到目标视频" };
+        if (!lw.work.videoFixConfigs || typeof lw.work.videoFixConfigs !== "object") lw.work.videoFixConfigs = {};
+        if (data.clear === true) {
+          delete lw.work.videoFixConfigs[target.key];
+          const svDel = saveWork(lw.work, "video_fix_set");
+          return svDel.ok ? { ok: true, cleared: true, target: { kind: target.kind, key: target.key, label: target.label, videoPath: target.videoPath } } : svDel;
+        }
+        const incoming = data.config && typeof data.config === "object" ? Object.assign({}, data.config) : Object.assign({}, data);
+        delete incoming.videoPath;
+        delete incoming.shotId;
+        delete incoming.takeId;
+        delete incoming.assetId;
+        delete incoming.chapterId;
+        delete incoming.clipId;
+        delete incoming.clear;
+        delete incoming.replace;
+        delete incoming.config;
+        delete incoming.saveConfig;
+        delete incoming.resumeTaskId;
+        delete incoming.startedAt;
+
+        // Normalize refs: allow handle / name lookup when assetId is omitted
+        if (Array.isArray(incoming.refs)) {
+          const allAssets = []
+            .concat((lw.work.global && Array.isArray(lw.work.global.assets) ? lw.work.global.assets : []).map((a) => ({ asset: a, source: "global" })))
+            .concat(
+              (Array.isArray(lw.work.chapters) ? lw.work.chapters : []).reduce(
+                (acc, c) => acc.concat(((c && Array.isArray(c.assets)) ? c.assets : []).map((a) => ({ asset: a, source: "chapter" }))),
+                [],
+              ),
+            );
+          const findAssetByToken = (tok) => {
+            const clean = String(tok || "").replace(/^@+/, "").trim().toLowerCase();
+            if (!clean) return null;
+            return allAssets.find(({ asset: a }) => a && (
+              String(a.handle || "").replace(/^@+/, "").trim().toLowerCase() === clean ||
+              String(a.name || "").trim().toLowerCase() === clean
+            )) || null;
+          };
+          incoming.refs = incoming.refs
+            .filter((r) => r && typeof r === "object")
+            .map((r) => {
+              let assetId = String(r.assetId || "").trim();
+              let source = String(r.source || "").trim();
+              let role = String(r.role || "").trim();
+              let matched = assetId ? allAssets.find(({ asset: a }) => a && a.id === assetId) : null;
+              if (!matched && (r.handle || r.name)) {
+                matched = findAssetByToken(r.handle || r.name);
+                if (matched) assetId = matched.asset.id;
+              }
+              if (matched) {
+                if (!source) source = matched.source;
+                if (!role) {
+                  role = matched.asset.kind === "audio" ? "ref_audio" : matched.asset.kind === "video" ? "ref_video" : "ref_image";
+                }
+              }
+              return {
+                assetId,
+                refId: String(r.refId || "").trim(),
+                variant: String(r.variant || "").trim(),
+                role: role || "ref_image",
+                source: source || "global",
+                path: r.path ? String(r.path).trim() : "",
+              };
+            })
+            .filter((r) => r.assetId || r.path);
+        }
+
+        const prevCfg = (data.replace === true) ? {} : (lw.work.videoFixConfigs[target.key] || {});
+        const merged = core.normalizeVideoFixConfig(Object.assign({}, prevCfg, incoming), lw.work.look);
+        merged.updatedAt = core.nowIso();
+        lw.work.videoFixConfigs[target.key] = merged;
+        const sv = saveWork(lw.work, "video_fix_set");
+        if (!sv.ok) return sv;
+        return {
+          ok: true,
+          target: {
+            kind: target.kind,
+            key: target.key,
+            scope: target.scope || "",
+            chapterId: target.chapterId || "",
+            shotId: target.shotId || "",
+            takeId: target.takeId || "",
+            assetId: target.assetId || "",
+            clipId: target.clipId || "",
+            videoPath: target.videoPath,
+            label: target.label || "",
+          },
+          config: merged,
+        };
+      }
+      case "video_fix_commit": {
+        const lw = loadWork(p.workId);
+        if (lw.error) return { ok: false, error: lw.error, code: lw.code };
+        const target = core.resolveVideoFixTarget(lw.work, {
+          shotId: p.shotId || data.shotId || "",
+          takeId: p.takeId || data.takeId || "",
+          assetId: p.assetId || data.assetId || "",
+          chapterId: p.chapterId || data.chapterId || "",
+          clipId: data.clipId || options.clipId || "",
+          videoPath: String(data.videoPath || options.videoPath || "").trim(),
+        });
+        if (!target || !target.videoPath) return { ok: false, error: "找不到修复源视频目标" };
+        const srcOut = String(data.path || "").trim();
+        if (!srcOut || !fs.existsSync(srcOut)) return { ok: false, error: "生成的修复视频文件不存在：" + srcOut };
+
+        let outMeta = { width: 0, height: 0, fps: 0, durationSec: 0 };
+        try {
+          const bins = media && typeof media.resolveFfmpeg === "function" ? media.resolveFfmpeg(getDataDir()) : null;
+          if (bins && typeof media.probeVideoMeta === "function") {
+            outMeta = Object.assign(outMeta, await media.probeVideoMeta(bins, srcOut));
+          } else if (bins && typeof media.probeDurationSec === "function") {
+            outMeta.durationSec = Number(await media.probeDurationSec(bins, srcOut)) || 0;
+          }
+        } catch (_) {}
+        const durationSec = outMeta.durationSec > 0 ? outMeta.durationSec : (Number(data.durationSec) || 0);
+
+        let impPath = srcOut;
+        let label = "修复 (fix)";
+        let suffix = "fix";
+        let createdTake = null;
+        let createdRefItem = null;
+        let versions = [];
+
+        if (target.kind === "take" && target.shot) {
+          const ch = target.chapter;
+          const sh = target.shot;
+          const imp = media.importMediaFile({
+            projectDir: lw.workDir,
+            srcPath: srcOut,
+            category: "takes",
+            chapterIndex: ch ? (Number(ch.index) || 1) : 1,
+            segCode: String(sh.code || sh.id),
+            readableName: `${sh.code || sh.id}_fix`,
+          });
+          if (imp && imp.ok && imp.path) impPath = imp.path;
+          if (!Array.isArray(sh.takes)) sh.takes = [];
+          suffix = core.nextTakeSuffix(sh.takes, "fix");
+          label = suffix === "fix" ? "修复 (fix)" : `修复 (${suffix})`;
+          createdTake = core.normalizeTake(
+            {
+              id: core.uid("take"),
+              kind: "video",
+              path: impPath,
+              url: String(data.url || ""),
+              model: String(data.model || ""),
+              durationSec: durationSec || sh.durationSec || 0,
+              status: "candidate",
+              stage: "fix",
+              suffix,
+              parentTakeId: target.rootTakeId || target.takeId || "",
+              prompt: String(data.prompt || ""),
+              negativePrompt: String(data.negativePrompt || ""),
+              createdAt: core.nowIso(),
+            },
+            sh.takes.length,
+          );
+          sh.takes.push(createdTake);
+          // Do NOT change shot.selectedTakeId or timeline — remains a fix candidate (备选)
+          versions = core.collectVideoVersionsForShot(sh, sh.selectedTakeId);
+        } else if (target.kind === "asset" && target.asset) {
+          const ast = target.asset;
+          const ch = target.chapter;
+          const isCh = target.scope === "chapter";
+          const safeAssetName = ast.handle || ast.name || "video";
+          const imp = media.importMediaFile({
+            projectDir: lw.workDir,
+            srcPath: srcOut,
+            category: isCh ? "chapter_assets" : "global_assets",
+            assetKind: "video",
+            assetName: safeAssetName,
+            readableName: `${safeAssetName}_fix`,
+            chapterIndex: ch ? (Number(ch.index) || 1) : undefined,
+            isChapter: isCh,
+          });
+          if (imp && imp.ok && imp.path) impPath = imp.path;
+          if (!Array.isArray(ast.refGallery)) ast.refGallery = [];
+          // Ensure original asset.mediaPath stays in refGallery as primary
+          if (ast.mediaPath && !ast.refGallery.some((g) => g && String(g.path || "").replace(/\\/g, "/").toLowerCase() === String(ast.mediaPath).replace(/\\/g, "/").toLowerCase())) {
+            ast.refGallery.push({
+              id: core.uid("ref"),
+              path: ast.mediaPath,
+              role: "original",
+              label: "原版",
+              isPrimary: true,
+            });
+          } else if (!ast.refGallery.some((g) => g && g.isPrimary && g.path)) {
+            const firstOrig = ast.refGallery.find((g) => g && g.path);
+            if (firstOrig) firstOrig.isPrimary = true;
+          }
+          const fixCount = ast.refGallery.filter((g) => g && (String(g.role || "").toLowerCase() === "fix" || /修复|\bfix\b/i.test(String(g.label || "")))).length;
+          suffix = fixCount === 0 ? "fix" : `fix_${fixCount + 1}`;
+          label = fixCount === 0 ? "修复 (fix)" : `修复 (${suffix})`;
+          createdRefItem = {
+            id: core.uid("rg_fix"),
+            path: impPath,
+            role: "fix",
+            label,
+            isPrimary: false,
+            prompt: String(data.prompt || ""),
+            negativePrompt: String(data.negativePrompt || ""),
+            model: String(data.model || ""),
+          };
+          ast.refGallery.push(createdRefItem);
+          ast.rev = (Number(ast.rev) || 1) + 1;
+          core.syncAssetRefFields(ast);
+          // Do NOT overwrite ast.mediaPath — original remains default, fix is a 备选
+          versions = core.collectVideoVersionsForAsset(ast);
+        } else if (target.kind === "clip" && target.clip) {
+          const clip = target.clip;
+          const ch = target.chapter;
+          const imp = media.importMediaFile({
+            projectDir: lw.workDir,
+            srcPath: srcOut,
+            category: "timeline",
+            chapterIndex: ch ? (Number(ch.index) || 1) : 1,
+            readableName: `${clip.label || "clip"}_fix`,
+          });
+          if (imp && imp.ok && imp.path) impPath = imp.path;
+          if (!Array.isArray(clip.fixCandidates)) clip.fixCandidates = [];
+          const fixCount = clip.fixCandidates.length;
+          suffix = fixCount === 0 ? "fix" : `fix_${fixCount + 1}`;
+          label = fixCount === 0 ? "修复 (fix)" : `修复 (${suffix})`;
+          clip.fixCandidates.push({
+            id: core.uid("fix"),
+            path: impPath,
+            label,
+            suffix,
+            prompt: String(data.prompt || ""),
+            negativePrompt: String(data.negativePrompt || ""),
+            model: String(data.model || ""),
+            createdAt: core.nowIso(),
+          });
+          versions = core.collectVideoVersionsForClip(clip, ch, lw.work);
+        } else {
+          const imp = media.importMediaFile({
+            projectDir: lw.workDir,
+            srcPath: srcOut,
+            category: "video_fixes",
+            readableName: `${target.label || "video"}_fix`,
+          });
+          if (imp && imp.ok && imp.path) impPath = imp.path;
+          versions = [
+            { path: target.videoPath, label: "原版", isOriginal: true, isFix: false, isHd: false },
+            { path: impPath, label: "修复 (fix)", isOriginal: false, isFix: true, isHd: false },
+          ];
+        }
+
+        const sv = saveWork(lw.work, "video_fix_commit");
+        if (!sv.ok) return sv;
+        return {
+          ok: true,
+          target: {
+            kind: target.kind,
+            key: target.key,
+            scope: target.scope || "",
+            chapterId: target.chapterId || "",
+            shotId: target.shotId || "",
+            takeId: target.takeId || "",
+            assetId: target.assetId || "",
+            clipId: target.clipId || "",
+            videoPath: target.videoPath,
+            label: target.label || "",
+          },
+          path: impPath,
+          label,
+          suffix,
+          durationSec,
+          width: outMeta.width || 0,
+          height: outMeta.height || 0,
+          take: createdTake,
+          refItem: createdRefItem,
+          versions,
+        };
       }
       /* ── 与 MTNode 素材库双向同步 / 跨作品引入 ──────────────────────────── */
       case "asset_library_list": {
@@ -2161,8 +2907,11 @@ function createDirectorAgent(opts) {
         const baseCat = String(data.baseCategory || `导演台作品/${safeSeg(work.name, work.id)}`).replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
         const includeGenerated = !!data.includeGenerated;
         const includePlaceholders = data.includePlaceholders !== false;
+        const dryRun = data.dryRun === true;
+        const pruneMissing = data.pruneMissing === true;
         const scopeFilter = String(data.scope || "all");
         const filterIds = Array.isArray(data.assetIds) && data.assetIds.length ? new Set(data.assetIds.map(String)) : null;
+        const isFullWorkSync = scopeFilter === "all" && !filterIds;
 
         let entries = core.collectAllWorkAssets(work, { includeGenerated });
         if (scopeFilter === "global") entries = entries.filter((e) => e.scope === "global");
@@ -2177,9 +2926,143 @@ function createDirectorAgent(opts) {
         const libById = new Map(libAssets.map((a) => [String(a.id || ""), a]));
         const libByPath = new Map(libAssets.map((a) => [String(a.rel || "").toLowerCase(), a]));
 
+        const buildFileCandidates = (ast) => {
+          const fileCandidates = [];
+          const seenSrc = new Set();
+          const pushFile = (fp, title) => {
+            if (!fp || !fs.existsSync(fp)) return;
+            let st;
+            try { st = fs.statSync(fp); } catch (_) { return; }
+            if (!st.isFile()) return;
+            const nk = String(fp).replace(/\\/g, "/").toLowerCase();
+            if (seenSrc.has(nk)) return;
+            seenSrc.add(nk);
+            const ext = path.extname(fp).toLowerCase();
+            const type = /\.(png|jpe?g|webp|gif|bmp|svg|avif)$/i.test(ext)
+              ? "image"
+              : /\.(mp4|mov|webm|mkv|avi|m4v)$/i.test(ext)
+                ? "video"
+                : /\.(mp3|wav|ogg|flac|aac|m4a)$/i.test(ext)
+                  ? "audio"
+                  : "";
+            if (!type) return;
+            fileCandidates.push({ srcPath: fp, title: String(title || path.basename(fp, ext)), type, bytes: st.size });
+          };
+          if (Array.isArray(ast.refGallery)) {
+            ast.refGallery.forEach((g) => {
+              if (g && g.path) pushFile(g.path, g.label || g.role || path.basename(g.path));
+            });
+          }
+          if (ast.mediaPath) {
+            const primTitle = ast.kind === "audio" ? "主音频" : ast.kind === "video" ? "主视频" : "主图";
+            pushFile(ast.mediaPath, primTitle);
+          }
+          if (ast.turnaround && typeof ast.turnaround === "object") {
+            if (ast.turnaround.front) pushFile(ast.turnaround.front, "正视图");
+            if (ast.turnaround.side) pushFile(ast.turnaround.side, "侧视图");
+            if (ast.turnaround.back) pushFile(ast.turnaround.back, "背视图");
+          }
+          if (ast.audioProfile && typeof ast.audioProfile === "object") {
+            if (ast.audioProfile.refAudioPath) pushFile(ast.audioProfile.refAudioPath, "标准参考音色");
+            if (Array.isArray(ast.audioProfile.voiceEmotions)) {
+              ast.audioProfile.voiceEmotions.forEach((em) => {
+                if (em && em.path) pushFile(em.path, `情绪参考 · ${em.label || em.emotion || em.id || "情绪"}`);
+              });
+            }
+          }
+          return fileCandidates;
+        };
+
+        const resolvePlan = () => {
+          const matchedLibIds = new Set();
+          const toCreate = [];
+          const toUpdate = [];
+          const toDeleteItems = [];
+          const plans = [];
+          for (const ent of entries) {
+            const ast = ent.asset;
+            const kindLbl = ast.kind === "audio"
+              ? `音频/${core.audioRoleInfo(core.audioRoleOfAsset(ast)).short}`
+              : kindLabelOf(ast.kind);
+            const chSeg = ent.scope === "global"
+              ? "全局素材"
+              : `第${String(ent.chapterIndex || 1).padStart(2, "0")}章 ${safeSeg(ent.chapterTitle, "章节")}`;
+            const catRel = ent.scope === "generated"
+              ? `${baseCat}/${chSeg}/生成产物`
+              : `${baseCat}/${chSeg}/${kindLbl}`;
+            const dispName = safeSeg(ast.name || ast.handle || "未命名素材");
+
+            let libEntry = ast.libraryRef && ast.libraryRef.id ? libById.get(String(ast.libraryRef.id)) : null;
+            if (!libEntry) {
+              const guessRel = `${catRel}/${dispName}`.toLowerCase();
+              libEntry = libByPath.get(guessRel) || null;
+            }
+            const fileCandidates = buildFileCandidates(ast);
+            if (!libEntry) {
+              toCreate.push({ assetId: ast.id, name: dispName, catRel, fileCount: fileCandidates.length });
+            } else {
+              matchedLibIds.add(String(libEntry.id));
+              toUpdate.push({ assetId: ast.id, libraryId: String(libEntry.id), name: dispName, rel: String(libEntry.rel || ""), fileCount: fileCandidates.length });
+              if (isFullWorkSync) {
+                const existingItems = Array.isArray(libEntry.items) ? libEntry.items : [];
+                const candKeySet = new Set(fileCandidates.map((fc) => `${fc.type}::${fc.title}::${fc.bytes}`));
+                for (const it of existingItems) {
+                  if (!it || (it.type !== "image" && it.type !== "video" && it.type !== "audio")) continue;
+                  const itKey = `${it.type}::${String(it.title || "")}::${Number(it.bytes) || 0}`;
+                  if (!candKeySet.has(itKey)) {
+                    toDeleteItems.push({
+                      libraryId: String(libEntry.id),
+                      assetName: dispName,
+                      itemId: String(it.id || ""),
+                      title: String(it.title || it.file || "未命名文件"),
+                      type: it.type,
+                    });
+                  }
+                }
+              }
+            }
+            plans.push({ ent, ast, kindLbl, catRel, dispName, libEntry, fileCandidates });
+          }
+
+          const toDeleteAssets = [];
+          if (isFullWorkSync) {
+            const basePrefix = `${baseCat}/`.toLowerCase();
+            for (const la of libAssets) {
+              if (!la || !la.id) continue;
+              const relLow = String(la.rel || "").replace(/\\/g, "/").toLowerCase();
+              if (!relLow.startsWith(basePrefix)) continue;
+              if (matchedLibIds.has(String(la.id))) continue;
+              toDeleteAssets.push({
+                id: String(la.id),
+                name: String(la.displayName || path.basename(String(la.rel || "")) || la.id),
+                rel: String(la.rel || ""),
+              });
+            }
+          }
+          return { plans, toCreate, toUpdate, toDeleteAssets, toDeleteItems };
+        };
+
+        const plan = resolvePlan();
+        if (dryRun) {
+          return {
+            ok: true,
+            dryRun: true,
+            root: scanned.root || "",
+            baseCategory: baseCat,
+            toCreate: plan.toCreate,
+            toUpdate: plan.toUpdate,
+            toDeleteAssets: plan.toDeleteAssets,
+            toDeleteItems: plan.toDeleteItems,
+            hasDeletions: plan.toDeleteAssets.length > 0 || plan.toDeleteItems.length > 0,
+            total: entries.length,
+          };
+        }
+
         let created = 0;
         let updated = 0;
         let skipped = 0;
+        let deletedAssets = 0;
+        let deletedItems = 0;
         const syncedItems = [];
         const now = core.nowIso();
 
@@ -2194,24 +3077,9 @@ function createDirectorAgent(opts) {
           }
         };
 
-        for (const ent of entries) {
-          const ast = ent.asset;
-          const kindLbl = ast.kind === "audio"
-            ? `音频/${core.audioRoleInfo(core.audioRoleOfAsset(ast)).short}`
-            : kindLabelOf(ast.kind);
-          const chSeg = ent.scope === "global"
-            ? "全局素材"
-            : `第${String(ent.chapterIndex || 1).padStart(2, "0")}章 ${safeSeg(ent.chapterTitle, "章节")}`;
-          const catRel = ent.scope === "generated"
-            ? `${baseCat}/${chSeg}/生成产物`
-            : `${baseCat}/${chSeg}/${kindLbl}`;
-          const dispName = safeSeg(ast.name || ast.handle || "未命名素材");
-
-          let libEntry = ast.libraryRef && ast.libraryRef.id ? libById.get(String(ast.libraryRef.id)) : null;
-          if (!libEntry) {
-            const guessRel = `${catRel}/${dispName}`.toLowerCase();
-            libEntry = libByPath.get(guessRel) || null;
-          }
+        for (const pl of plan.plans) {
+          const { ent, ast, kindLbl, catRel, dispName, fileCandidates } = pl;
+          let libEntry = pl.libEntry;
           const descText = [
             ast.description || ast.appearancePrompt || "",
             ent.refCodes && ent.refCodes.length ? `引用片段: ${ent.refCodes.join(", ")}` : "",
@@ -2254,42 +3122,6 @@ function createDirectorAgent(opts) {
             await upsertTextItem(libEntry.id, existingItems, "模型提示词", ptBlocks.join("\n\n"));
           }
 
-          // 同步全部真实本地媒体文件（按 title + bytes 去重，幂等重同步不产生重复副本）
-          const fileCandidates = [];
-          const seenSrc = new Set();
-          const pushFile = (fp, title) => {
-            if (!fp || !fs.existsSync(fp)) return;
-            let st;
-            try { st = fs.statSync(fp); } catch (_) { return; }
-            if (!st.isFile()) return;
-            const nk = String(fp).replace(/\\/g, "/").toLowerCase();
-            if (seenSrc.has(nk)) return;
-            seenSrc.add(nk);
-            const ext = path.extname(fp).toLowerCase();
-            const type = /\.(png|jpe?g|webp|gif|bmp|svg|avif)$/i.test(ext)
-              ? "image"
-              : /\.(mp4|mov|webm|mkv|avi|m4v)$/i.test(ext)
-                ? "video"
-                : /\.(mp3|wav|ogg|flac|aac|m4a)$/i.test(ext)
-                  ? "audio"
-                  : "";
-            if (!type) return;
-            fileCandidates.push({ srcPath: fp, title: String(title || path.basename(fp, ext)), type, bytes: st.size });
-          };
-          if (Array.isArray(ast.refGallery)) {
-            ast.refGallery.forEach((g) => {
-              if (g && g.path) pushFile(g.path, g.label || g.role || path.basename(g.path));
-            });
-          }
-          if (ast.mediaPath) {
-            const primTitle = ast.kind === "audio" ? "主音频" : ast.kind === "video" ? "主视频" : "主图";
-            pushFile(ast.mediaPath, primTitle);
-          }
-          if (ast.turnaround && typeof ast.turnaround === "object") {
-            if (ast.turnaround.front) pushFile(ast.turnaround.front, "正视图");
-            if (ast.turnaround.side) pushFile(ast.turnaround.side, "侧视图");
-            if (ast.turnaround.back) pushFile(ast.turnaround.back, "背视图");
-          }
           for (const fc of fileCandidates) {
             const dup = existingItems.find((it) => it && it.type === fc.type && it.title === fc.title && Number(it.bytes) === fc.bytes);
             if (dup) continue;
@@ -2302,6 +3134,17 @@ function createDirectorAgent(opts) {
           syncedItems.push({ assetId: ast.id, name: ast.name, scope: ent.scope, libraryId: libEntry.id, libraryRel: libEntry.rel, created: isNew, fileCount: fileCandidates.length });
         }
 
+        if (pruneMissing && isFullWorkSync) {
+          for (const di of plan.toDeleteItems) {
+            const rm = await assetLib("removeItem", { id: di.libraryId, itemId: di.itemId });
+            if (rm && rm.ok) deletedItems++;
+          }
+          for (const da of plan.toDeleteAssets) {
+            const rm = await assetLib("deleteAsset", { id: da.id });
+            if (rm && rm.ok) deletedAssets++;
+          }
+        }
+
         const sv = saveWork(work, act);
         if (!sv.ok) return sv;
         return {
@@ -2311,6 +3154,11 @@ function createDirectorAgent(opts) {
           created,
           updated,
           skipped,
+          deletedAssets,
+          deletedItems,
+          staleAssetsCount: plan.toDeleteAssets.length,
+          staleItemsCount: plan.toDeleteItems.length,
+          pruneMissing,
           total: syncedItems.length,
           items: syncedItems,
         };
@@ -2452,19 +3300,91 @@ function createDirectorAgent(opts) {
         }
         const fmts = options.formats || { jianying: true, fcpxml: true, otio: true, edl: true, srt: true };
         const title = `${lw.work.name}_${ch.title}`;
+        const includeLyrics = options.includeLyrics !== false && data.includeLyrics !== false;
+        const includePrevizSketches = options.includePrevizSketches !== undefined
+          ? options.includePrevizSketches
+          : (data.includePrevizSketches !== undefined ? data.includePrevizSketches : "auto");
+        const extraVideos = Array.isArray(options.extraVideos)
+          ? options.extraVideos
+          : (Array.isArray(data.extraVideos) ? data.extraVideos : []);
+        const exportTl = typeof core.buildExportEnrichedTimeline === "function"
+          ? core.buildExportEnrichedTimeline(ch.timeline, {
+              chapter: ch,
+              includePrevizSketches,
+              extraVideos,
+            })
+          : ch.timeline;
+
         const files = {};
-        if (fmts.srt !== false) files["subtitles.srt"] = core.buildSrtFromTimeline(ch.timeline);
-        if (fmts.edl !== false) files["timeline.edl"] = core.buildEdlFromTimeline(ch.timeline, title);
-        if (fmts.fcpxml !== false) files["timeline.fcpxml"] = core.buildFcpxmlFromTimeline(ch.timeline, title);
-        if (fmts.otio !== false) files["timeline.otio"] = core.buildOtioFromTimeline(ch.timeline, title);
-        if (fmts.jianying !== false) {
-          const jy = core.buildJianyingDraftFromTimeline(ch.timeline, title);
-          files["jianying_draft/draft_content.json"] = jy.draft_content;
-          files["jianying_draft/draft_meta_info.json"] = jy.draft_meta_info;
-        }
-        const stems = (ch.timeline.clips || []).filter((c) => c && c.path).map((c) => ({ path: c.path, name: path.basename(c.path) }));
+        if (fmts.srt !== false) files["subtitles.srt"] = core.buildSrtFromTimeline(exportTl, { includeLyrics });
+        if (fmts.edl !== false) files["timeline.edl"] = core.buildEdlFromTimeline(exportTl, title);
+        if (fmts.fcpxml !== false) files["timeline.fcpxml"] = core.buildFcpxmlFromTimeline(exportTl, title);
+        if (fmts.otio !== false) files["timeline.otio"] = core.buildOtioFromTimeline(exportTl, title);
+
+        const stems = (exportTl.clips || []).filter((c) => c && c.path).map((c) => ({ path: c.path, name: path.basename(c.path) }));
         const exportDir = options.exportDir || path.join(lw.workDir, "exports", "nle_" + Date.now().toString(36));
-        return media.exportNleBundle({ exportDir, files, stemPaths: stems, copyStems: !!options.copyStems });
+        const bundleRes = media.exportNleBundle({ exportDir, files, stemPaths: stems, copyStems: !!options.copyStems });
+        if (!bundleRes || !bundleRes.ok) return bundleRes;
+
+        let jyRes = null;
+        let jyStats = null;
+        if (fmts.jianying !== false) {
+          const jyDraftName = String(options.draftName || data.draftName || title).trim();
+          const jy = core.buildJianyingDraftFromTimeline(exportTl, title, {
+            draftName: jyDraftName,
+            includeLyrics,
+            includeNotes: options.includeNotes !== false,
+          });
+          jyStats = jy.stats || null;
+          const jyDir = path.join(bundleRes.exportDir, "jianying_draft");
+          if (typeof media.materializeJianyingDraft === "function" && jy._contentObj && jy._metaObj) {
+            jyRes = await media.materializeJianyingDraft({
+              targetDir: jyDir,
+              contentObj: jy._contentObj,
+              metaObj: jy._metaObj,
+              packedAssets: jy.packedAssets || [],
+              dataDir: getDataDir(),
+              installToJianying: !!(options.installToJianying || data.installToJianying),
+              jianyingDraftRoot: options.jianyingDraftRoot || data.jianyingDraftRoot || "",
+              draftName: jyDraftName,
+            });
+            if (!jyRes || !jyRes.ok) {
+              return { ...bundleRes, ok: false, error: (jyRes && jyRes.error) || "生成剪映草稿包失败" };
+            }
+            bundleRes.written = (bundleRes.written || []).concat([
+              path.join(jyDir, "draft_content.json"),
+              path.join(jyDir, "draft_info.json"),
+              path.join(jyDir, "draft_meta_info.json"),
+            ]);
+          } else {
+            const jyFb = media.exportNleBundle({
+              exportDir: jyDir,
+              files: {
+                "draft_content.json": jy.draft_content,
+                "draft_info.json": jy.draft_info || jy.draft_content,
+                "draft_meta_info.json": jy.draft_meta_info,
+              },
+              stemPaths: [],
+              copyStems: false,
+            });
+            if (jyFb && jyFb.written) bundleRes.written = (bundleRes.written || []).concat(jyFb.written);
+          }
+        }
+
+        return {
+          ...bundleRes,
+          fcpxmlPath: fmts.fcpxml !== false ? path.join(bundleRes.exportDir, "timeline.fcpxml") : "",
+          srtPath: fmts.srt !== false ? path.join(bundleRes.exportDir, "subtitles.srt") : "",
+          jianyingDraftDir: jyRes ? jyRes.jianyingDraftDir : (fmts.jianying !== false ? path.join(bundleRes.exportDir, "jianying_draft") : ""),
+          jianyingInstalledDir: jyRes ? jyRes.jianyingInstalledDir : "",
+          jianyingInstalledName: jyRes ? jyRes.jianyingInstalledName : "",
+          jianyingRootRegistered: jyRes ? !!jyRes.jianyingRootRegistered : false,
+          jianyingRootRegisterError: jyRes ? (jyRes.jianyingRootRegisterError || "") : "",
+          jianyingMissingAssets: jyRes ? (jyRes.missingAssets || []) : [],
+          jianyingStats: jyStats,
+          jianyingPackedCount: jyRes ? jyRes.packedCount : 0,
+          jianyingTotalBytes: jyRes ? jyRes.totalBytes : 0,
+        };
       }
       case "export_davinci_bundle": {
         const lw = loadWork(p.workId);

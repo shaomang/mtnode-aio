@@ -88,6 +88,8 @@ let consoleWatchPos = 0;
 let dshEventHook = null;
 /** @type {import('child_process').ChildProcess|null} */
 let backendProc = null;
+let backendEpoch = 0;
+let stopBackendInFlight = null;
 /** @type {import('child_process').ChildProcess|null} */
 let trayProc = null;
 
@@ -581,6 +583,18 @@ function backendFailure(r) {
         " 无响应）：请点插件卡片的「启用」，或再执行一次（会用时自动拉起）",
     };
   }
+  if (/ECONNRESET|socket hang up|EPIPE|ERR_STREAM_PREMATURE_CLOSE/i.test(raw)) {
+    return {
+      code: "backend_conn_reset",
+      message: "Breeze 本地后端连接被重置（推理服务意外中断或正在重启），请稍后重试",
+    };
+  }
+  if (/ETIMEDOUT|http_timeout|^timeout$/i.test(raw)) {
+    return {
+      code: "backend_timeout",
+      message: "Breeze 本地后端响应超时，请稍后重试",
+    };
+  }
   const code = /^[A-Za-z0-9_.-]{1,40}$/.test(raw) ? raw : status ? "backend_http_" + status : "backend_failed";
   return { code, message: raw || "http_" + (status || "error") };
 }
@@ -606,9 +620,11 @@ const GEN_NO_REPORT = new Set([
   "instruction_required",
   "cancelled",
   "canceled",
+  "cancelled_by_user",
   "stopped",
   "user_cancel",
   "compute_cancel",
+  "busy_engine",
 ]);
 
 function reportGenerateFail(r, opts) {
@@ -934,6 +950,11 @@ async function startBackendInner(opts) {
     return { ok: false, error: "not_installed", project: sig };
   }
 
+  /* 避免上一轮 stopBackend 还在收尾时就探测/拉起新进程，导致新进程 PID 被旧 stop 误杀 */
+  if (stopBackendInFlight) {
+    await stopBackendInFlight.catch(() => {});
+  }
+
   const port = Number(cfg.port) || DEFAULT_PORT;
   /* 指纹要在 syncPackToInstall 之前算 */
   const packFp = packFingerprint();
@@ -1017,6 +1038,7 @@ async function startBackendInner(opts) {
 
   /* silentEnv：PYTHONPATH 最前挂 <installDir>/shims ⇒ 后端与它拉起的整条子树默认不弹控制台窗
      （机制与实测见 backend-python.js / docs/plugin-console-silence.md） */
+  backendEpoch += 1;
   const child = spawn(py, ["-m", "app", String(port)], {
     cwd: installDir,
     detached: true,
@@ -1084,8 +1106,16 @@ function ensureBackendForJob(opts) {
   if (backendEnsureInFlight) return backendEnsureInFlight;
   backendEnsureInFlight = (async () => {
     const port = Number(loadConfig().port) || DEFAULT_PORT;
-    if (await probeApi(port)) return { ok: true, port, reused: true };
-    appendConsole("[job] 后端没在跑（:" + port + " 无响应）→ 自动拉起");
+    if (await probeApi(port)) {
+      const packFp = packFingerprint();
+      const deployedFp = String((readJson(deployedCodePath(), {}) || {}).code || "");
+      if (!packFp || deployedFp === packFp || inflightSpeech.size > 0) {
+        return { ok: true, port, reused: true };
+      }
+      appendConsole("[job] 检测到插件代码已更新，先同步并重启 Breeze 后端");
+    } else {
+      appendConsole("[job] 后端没在跑（:" + port + " 无响应）→ 自动拉起");
+    }
     const r = await startBackend(opts);
     if (!r || !r.ok) {
       const code = String((r && r.error) || "backend_start_failed");
@@ -1101,71 +1131,98 @@ function ensureBackendForJob(opts) {
   return backendEnsureInFlight;
 }
 
-async function stopBackend() {
-  const cfg = loadConfig();
-  const port = Number(cfg.port) || DEFAULT_PORT;
-  const enginePort = Number(cfg.enginePort) || DEFAULT_ENGINE_PORT;
-  /* 先让管理服务自己把引擎停干净（它会 taskkill 引擎进程树并释放显存） */
-  try {
-    const key = readInstallApiKey(cfg.installDir);
-    if (key) {
-      await new Promise((resolve) => {
-        const data = JSON.stringify({});
-        const req = http.request(
-          {
-            hostname: "127.0.0.1",
-            port,
-            path: "/api/shutdown",
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-              Authorization: "Bearer " + key,
-              "Content-Length": Buffer.byteLength(data),
-            },
-            timeout: 20000,
-          },
-          () => resolve(),
-        );
-        req.on("error", () => resolve());
-        req.on("timeout", () => {
-          try {
-            req.destroy();
-          } catch {}
-          resolve();
-        });
-        req.write(data);
-        req.end();
-      });
-      await new Promise((r) => setTimeout(r, 1200));
+async function stopBackend(opts) {
+  const o = opts && typeof opts === "object" ? opts : {};
+  const skipGraceful = !!o.skipGraceful;
+  const myEpoch = ++backendEpoch;
+  const metaSnapshot = loadPidMeta();
+  const pidSnapshot = (metaSnapshot && metaSnapshot.pid) || (backendProc && backendProc.pid);
+  const superseded = () => backendEpoch !== myEpoch;
+
+  const p = (async () => {
+    const cfg = loadConfig();
+    const port = Number(cfg.port) || DEFAULT_PORT;
+    const enginePort = Number(cfg.enginePort) || DEFAULT_ENGINE_PORT;
+    /* 先让管理服务自己把引擎停干净（它会 taskkill 引擎进程树并释放显存）；硬释放模式可直接跳过以加速 */
+    if (!skipGraceful) {
+      try {
+        const key = readInstallApiKey(cfg.installDir);
+        if (key) {
+          const gracefulOk = await new Promise((resolve) => {
+            const data = JSON.stringify({});
+            const req = http.request(
+              {
+                hostname: "127.0.0.1",
+                port,
+                path: "/api/shutdown",
+                method: "POST",
+                headers: {
+                  "Content-Type": "application/json",
+                  Authorization: "Bearer " + key,
+                  "Content-Length": Buffer.byteLength(data),
+                },
+                timeout: 3000,
+              },
+              (res) => {
+                res.resume();
+                resolve(res.statusCode >= 200 && res.statusCode < 300);
+              },
+            );
+            req.on("error", () => resolve(false));
+            req.on("timeout", () => {
+              try {
+                req.destroy();
+              } catch {}
+              resolve(false);
+            });
+            req.write(data);
+            req.end();
+          });
+          if (gracefulOk && !superseded()) await new Promise((r) => setTimeout(r, 600));
+        }
+      } catch {}
     }
-  } catch {}
 
-  const meta = loadPidMeta();
-  const pid = (meta && meta.pid) || (backendProc && backendProc.pid);
-  appendConsole("stopping backend pid=" + pid);
-  if (backendProc) {
-    try {
-      backendProc.kill();
-    } catch {}
-    backendProc = null;
-  }
-  if (pid) await killPidTree(pid);
-  const orphan = await killPortListener(port);
-  if (orphan) appendConsole("killed manager port listener pid=" + orphan);
-  /* 引擎可能还挂着（管理服务被强杀时）：端口占用者一起清 */
-  const orphanEngine = await killPortListener(enginePort);
-  if (orphanEngine) appendConsole("killed engine port listener pid=" + orphanEngine);
-  clearPidMeta();
-  await stopTrayProcess();
-  saveConfig({ wantRunning: false });
+    if (superseded()) return { ok: true, stopped: false, superseded: true };
+    const pid = pidSnapshot;
+    appendConsole("stopping backend pid=" + pid);
+    if (backendProc && (!pid || backendProc.pid === pid)) {
+      try {
+        backendProc.kill();
+      } catch {}
+      backendProc = null;
+    }
+    if (pid) await killPidTree(pid);
+    if (superseded()) return { ok: true, stopped: false, superseded: true };
+    const orphan = await killPortListener(port);
+    if (orphan) appendConsole("killed manager port listener pid=" + orphan);
+    if (superseded()) return { ok: true, stopped: false, superseded: true };
+    /* 引擎可能还挂着（管理服务被强杀时）：端口占用者一起清 */
+    const orphanEngine = await killPortListener(enginePort);
+    if (orphanEngine) appendConsole("killed engine port listener pid=" + orphanEngine);
+    if (superseded()) return { ok: true, stopped: false, superseded: true };
+    clearPidMeta();
+    await stopTrayProcess();
+    if (superseded()) return { ok: true, stopped: false, superseded: true };
+    saveConfig({ wantRunning: false });
 
-  const deadline = Date.now() + 10000;
-  while (Date.now() < deadline) {
-    if (!(await probeApi(port))) break;
-    await killPortListener(port);
-    await new Promise((r) => setTimeout(r, 400));
+    const deadline = Date.now() + 4000;
+    while (Date.now() < deadline) {
+      if (superseded()) return { ok: true, stopped: false, superseded: true };
+      if (!(await probeApi(port))) break;
+      await killPortListener(port);
+      await new Promise((r) => setTimeout(r, 400));
+    }
+    if (superseded()) return { ok: true, stopped: false, superseded: true };
+    return { ok: true, stopped: !(await probeApi(port)) };
+  })();
+
+  stopBackendInFlight = p;
+  try {
+    return await p;
+  } finally {
+    if (stopBackendInFlight === p) stopBackendInFlight = null;
   }
-  return { ok: true, stopped: !(await probeApi(port)) };
 }
 
 function runPs(scriptPath, args, opts) {
@@ -1964,12 +2021,14 @@ function backendBinary(pathname, method, body) {
       if (data) headers["Content-Type"] = "application/json";
       if (key) headers.Authorization = "Bearer " + key;
       if (data) headers["Content-Length"] = Buffer.byteLength(data);
+      const trackSpeech = String(pathname || "").startsWith("/v1/audio/speech");
       const req = http.request(
         { hostname: "127.0.0.1", port, path: pathname, method: String(method || "POST").toUpperCase(), headers, timeout: 1800000 },
         (res) => {
           const chunks = [];
           res.on("data", (c) => chunks.push(Buffer.isBuffer(c) ? c : Buffer.from(c)));
           res.on("end", () => {
+            if (trackSpeech) inflightSpeech.delete(req);
             const buf = Buffer.concat(chunks);
             if (res.statusCode < 200 || res.statusCode >= 300) {
               resolve({ ok: false, status: res.statusCode, error: buf.toString("utf8").slice(0, 500) || "http_" + res.statusCode });
@@ -1988,7 +2047,14 @@ function backendBinary(pathname, method, body) {
           });
         },
       );
-      req.on("error", (err) => resolve({ ok: false, error: String(err.message || err) }));
+      if (trackSpeech) {
+        inflightSpeech.add(req);
+        req.on("close", () => inflightSpeech.delete(req));
+      }
+      req.on("error", (err) => {
+        if (trackSpeech) inflightSpeech.delete(req);
+        resolve({ ok: false, error: String(err.message || err) });
+      });
       if (data) req.write(data);
       req.end();
     });
@@ -2035,27 +2101,67 @@ async function backendMultipart(pathname, fields, file) {
   }
 }
 
-/**
- * 画布「Breeze 语音」节点：合成音频并写盘。
- * 走后端 OpenAI 兼容 /v1/audio/speech，音频字节由主进程直接写盘、回传绝对路径（渲染层不碰二进制）。
- * 外层只做一件事：记「正在合成」的在途计数 —— 显存释放编排器（local-model-vram.js）据此判断忙不忙。
- */
-function generateBreezeFile(params) {
+/** 宿主侧 FIFO 合成队列：避免画布节点、导演台批量配音、音色候选生成同时冲进后端 */
+const speechQueue = [];
+let speechQueueBusy = false;
+
+function drainSpeechQueue() {
+  if (speechQueueBusy) return;
+  const item = speechQueue.shift();
+  if (!item) return;
+  speechQueueBusy = true;
+  Promise.resolve()
+    .then(() => item.fn())
+    .then(
+      (res) => {
+        item.resolve(res);
+      },
+      (err) => {
+        item.reject(err);
+      },
+    )
+    .finally(() => {
+      activeSynthesis = Math.max(0, activeSynthesis - 1);
+      speechQueueBusy = false;
+      drainSpeechQueue();
+    });
+}
+
+function enqueueBreezeSpeech(fn) {
   activeSynthesis += 1;
-  return synthesizeBreezeFile(params).finally(() => {
-    activeSynthesis = Math.max(0, activeSynthesis - 1);
+  return new Promise((resolve, reject) => {
+    speechQueue.push({ fn, resolve, reject });
+    drainSpeechQueue();
   });
 }
 
 /**
- * 取消在途的语音合成：断掉客户端连接 + 停引擎进程。
+ * 画布「Breeze 语音」节点：合成音频并写盘。
+ * 走后端 OpenAI 兼容 /v1/audio/speech，音频字节由主进程直接写盘、回传绝对路径（渲染层不碰二进制）。
+ * 外层经由 FIFO 队列串行化，并维护「正在合成」的在途计数 —— 显存释放编排器（local-model-vram.js）据此判断忙不忙。
+ */
+function generateBreezeFile(params) {
+  return enqueueBreezeSpeech(() => synthesizeBreezeFile(params));
+}
+
+/**
+ * 取消在途的语音合成：先清空排队中的任务，再断掉客户端连接 + 停引擎进程。
  *
  * 为什么必须停引擎：引擎侧一次合成是「不可打断」的生成循环（没有 cancel 接口），客户端断开
  * 后它仍会算完整段。只有 taskkill 掉引擎才能让生成真的停下、显存立刻还回来 ——
  * 也就是画布节点 ■ 该有的语义（以前只有「界面作废」，引擎照跑，所以「关不掉」）。
  */
 async function cancelBreezeRuns(reason) {
-  const n = inflightSpeech.size;
+  let queuedCancelled = 0;
+  while (speechQueue.length) {
+    const item = speechQueue.shift();
+    queuedCancelled += 1;
+    activeSynthesis = Math.max(0, activeSynthesis - 1);
+    try {
+      item.resolve({ ok: false, error: "cancelled", message: "已取消", cancelled: true });
+    } catch {}
+  }
+  const n = inflightSpeech.size + queuedCancelled;
   for (const req of Array.from(inflightSpeech)) {
     try {
       req.destroy(new Error("cancelled_by_user"));
@@ -3429,24 +3535,31 @@ async function presetCandidateGenerate(payload) {
   if (!instruction) return { ok: false, error: "instruction_required" };
   const cfg = Math.max(3, Math.min(5, Number(src.cfg) || presetRandomCfg()));
   const seed = Number.isFinite(Number(src.seed)) && Number(src.seed) > 0 ? Math.round(Number(src.seed)) : presetRandomSeed();
-  /* 管理服务没在跑就别直接发请求：先按「启用」那条路拉起（失败给中文原因）。
-     否则向导里只会看到一句裸的 connect ECONNREFUSED 127.0.0.1:8772。 */
-  const ready = await ensureBackendForJob();
-  if (!ready.ok) return { ok: false, error: ready.error, message: ready.message };
-  const wav = await backendBinary("/v1/audio/speech", "POST", {
-    text,
-    instruction,
-    mode: "design",
-    cfg_scale: cfg,
-    seed,
-    response_format: "wav",
+  const wav = await enqueueBreezeSpeech(async () => {
+    /* 管理服务没在跑就别直接发请求：先按「启用」那条路拉起（失败给中文原因）。
+       否则向导里只会看到一句裸的 connect ECONNREFUSED 127.0.0.1:8772。 */
+    const ready = await ensureBackendForJob();
+    if (!ready.ok) return { ok: false, error: ready.error, message: ready.message };
+    return await backendBinary("/v1/audio/speech", "POST", {
+      text,
+      instruction,
+      mode: "design",
+      cfg_scale: cfg,
+      seed,
+      response_format: "wav",
+    });
   });
   if (!wav || !wav.ok) {
+    if (wav && wav.cancelled) {
+      return { ok: false, error: "cancelled", message: wav.message || "已取消", cancelled: true };
+    }
     const fail = backendFailure(wav);
-    reportErr(engineBusCode(fail.code), "Breeze 候选音色生成失败：" + fail.message, {
-      phase: "synth",
-      console: String(((consoleTail(16 * 1024) || {}).text) || "").slice(-3000),
-    });
+    if (!GEN_NO_REPORT.has(fail.code)) {
+      reportErr(engineBusCode(fail.code), "Breeze 候选音色生成失败：" + fail.message, {
+        phase: "synth",
+        console: String(((consoleTail(16 * 1024) || {}).text) || "").slice(-3000),
+      });
+    }
     return { ok: false, error: fail.code, message: fail.message };
   }
   const cid = presetUid("c");
@@ -3811,12 +3924,7 @@ function vramHooks() {
     },
     hard: async (reason) => {
       appendConsole("[vram] 结束 Breeze 管理服务与引擎进程树（" + String(reason || "release") + "）");
-      const cfg = loadConfig();
-      const orphan = await killPortListener(Number(cfg.port) || DEFAULT_PORT);
-      if (orphan) appendConsole("[vram] killed manager port listener pid=" + orphan);
-      const orphanEngine = await killPortListener(Number(cfg.enginePort) || DEFAULT_ENGINE_PORT);
-      if (orphanEngine) appendConsole("[vram] killed engine port listener pid=" + orphanEngine);
-      const r = await stopBackend();
+      const r = await stopBackend({ skipGraceful: true });
       return { ok: !!(r && r.ok), stopped: !!(r && r.stopped), mode: "kill_pid_tree" };
     },
   };

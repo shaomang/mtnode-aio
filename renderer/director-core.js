@@ -459,9 +459,223 @@
     { id: "prop", label: "道具" },
     { id: "style", label: "风格" },
     { id: "image", label: "图片" },
+    { id: "video_frame", label: "视频首帧" },
     { id: "video", label: "视频" },
     { id: "audio", label: "音频" },
   ];
+
+  const PREV_TAIL_PROMPT_RE = /@(?:上一镜尾帧|上镜尾帧|上一视频尾帧|上一镜首帧|上一视频首帧|前镜尾帧|prev_tail|prev_last_frame|prev_video_tail|prev_first_frame)(?=[\s，。、；：！？,.;:!?)）】\]"'\n]|$)/gi;
+
+  function extractPrevTailPromptTokens(text) {
+    const src = String(text || "");
+    if (!src) return [];
+    const out = [];
+    const re = new RegExp(PREV_TAIL_PROMPT_RE.source, "gi");
+    let m;
+    while ((m = re.exec(src))) {
+      if (!m[0]) break;
+      if (!out.includes(m[0])) out.push(m[0]);
+    }
+    return out;
+  }
+
+  function hasPrevTailPromptToken(text) {
+    return extractPrevTailPromptTokens(text).length > 0;
+  }
+
+  function stripPrevTailPromptTokens(text) {
+    const src = String(text || "");
+    if (!src) return "";
+    const re = new RegExp(PREV_TAIL_PROMPT_RE.source, "gi");
+    return src
+      .replace(re, "")
+      .replace(/[ \t]{2,}/g, " ")
+      .replace(/\s+([，。、；：！？,.;:!?])/g, "$1")
+      .trim();
+  }
+
+  function resolvePrevTailFrameFromShot(sourceShot, chapter) {
+    if (!sourceShot || typeof sourceShot !== "object") {
+      return { existingLastFramePath: "", sourceVideoPath: "", sourceTakeId: "" };
+    }
+    const takes = Array.isArray(sourceShot.takes) ? sourceShot.takes : [];
+    const selTake = selectedTakeOf(sourceShot);
+    let existingLastFramePath = "";
+    let sourceVideoPath = "";
+    let sourceTakeId = "";
+    if (selTake && selTake.kind === "video") {
+      sourceTakeId = String(selTake.id || "");
+      if (selTake.path) sourceVideoPath = String(selTake.path);
+      if (selTake.lastFramePath) existingLastFramePath = String(selTake.lastFramePath);
+    }
+    if (!sourceVideoPath) {
+      for (let i = takes.length - 1; i >= 0; i--) {
+        const tk = takes[i];
+        if (tk && tk.kind === "video" && tk.path) {
+          sourceVideoPath = String(tk.path);
+          if (!sourceTakeId) sourceTakeId = String(tk.id || "");
+          if (!existingLastFramePath && tk.lastFramePath) existingLastFramePath = String(tk.lastFramePath);
+          break;
+        }
+      }
+    }
+    if (!existingLastFramePath) {
+      for (let i = takes.length - 1; i >= 0; i--) {
+        const tk = takes[i];
+        if (tk && tk.lastFramePath) {
+          existingLastFramePath = String(tk.lastFramePath);
+          break;
+        }
+      }
+    }
+    if (!existingLastFramePath && chapter && Array.isArray(chapter.assets)) {
+      const codeHandle = `${sourceShot.code || ""}_尾帧`;
+      const vfAsset = chapter.assets.find((a) =>
+        a && a.kind === "video_frame" && (a.sourceShotId === sourceShot.id || (sourceShot.code && a.handle === codeHandle)),
+      );
+      if (vfAsset) {
+        const p = assetThumbPathOf(vfAsset) || String(vfAsset.mediaPath || "");
+        if (p) existingLastFramePath = p;
+      }
+    }
+    return { existingLastFramePath, sourceVideoPath, sourceTakeId };
+  }
+
+  function detectShotPrevTailDependency(shot, chapter) {
+    const empty = {
+      enabled: false,
+      byContinuity: false,
+      byPrompt: false,
+      matchedTokens: [],
+      sourceShotId: "",
+      sourceShotCode: "",
+      existingLastFramePath: "",
+      sourceVideoPath: "",
+      sourceTakeId: "",
+      needsSourceVideo: false,
+      ready: false,
+    };
+    if (!shot || typeof shot !== "object") return empty;
+    const cont = shot.continuity && typeof shot.continuity === "object" ? shot.continuity : {};
+    const byContinuity = String(cont.mode || "") === "prev_tail";
+
+    const tokens = [];
+    const addTokens = (txt) => {
+      for (const tk of extractPrevTailPromptTokens(txt)) {
+        if (!tokens.includes(tk)) tokens.push(tk);
+      }
+    };
+    addTokens(shot.promptText);
+    addTokens(shot.visualPrompt);
+    if (Array.isArray(shot.promptTargets)) {
+      for (const pt of shot.promptTargets) {
+        if (pt && (!pt.category || pt.category === "video")) addTokens(pt.prompt);
+      }
+    }
+    const byPrompt = tokens.length > 0;
+    const enabled = byContinuity || byPrompt;
+    if (!enabled) return empty;
+
+    const shots = chapter && Array.isArray(chapter.shots) ? chapter.shots : [];
+    let sourceShot = null;
+    const explicitFrom = String(cont.fromShotId || "").trim();
+    if (explicitFrom) {
+      sourceShot = shots.find((s) => s && (s.id === explicitFrom || s.code === explicitFrom)) || null;
+    }
+    if (!sourceShot && shots.length) {
+      const idx = shots.findIndex((s) => s && s.id === shot.id);
+      if (idx > 0) sourceShot = shots[idx - 1] || null;
+    }
+    const frameInfo = resolvePrevTailFrameFromShot(sourceShot, chapter);
+    const hasSrcFrame = !!frameInfo.existingLastFramePath;
+    const hasSrcVid = !!frameInfo.sourceVideoPath;
+    const needsSourceVideo = !sourceShot || (!hasSrcFrame && !hasSrcVid);
+    return {
+      enabled: true,
+      byContinuity,
+      byPrompt,
+      matchedTokens: tokens,
+      sourceShotId: sourceShot ? String(sourceShot.id || "") : "",
+      sourceShotCode: sourceShot ? String(sourceShot.code || sourceShot.id || "") : "",
+      existingLastFramePath: frameInfo.existingLastFramePath,
+      sourceVideoPath: frameInfo.sourceVideoPath,
+      sourceTakeId: frameInfo.sourceTakeId,
+      needsSourceVideo,
+      ready: !!(sourceShot && (hasSrcFrame || hasSrcVid)),
+    };
+  }
+
+  function clearShotPrevTailDependency(shot) {
+    if (!shot || typeof shot !== "object") return { changed: false, removedTokens: [] };
+    let changed = false;
+    const removedTokens = [];
+    const trackStrip = (val) => {
+      const found = extractPrevTailPromptTokens(val);
+      for (const tk of found) if (!removedTokens.includes(tk)) removedTokens.push(tk);
+      if (!found.length) return val;
+      changed = true;
+      return stripPrevTailPromptTokens(val);
+    };
+
+    if (shot.continuity && typeof shot.continuity === "object" && String(shot.continuity.mode || "") === "prev_tail") {
+      shot.continuity = Object.assign({}, shot.continuity, {
+        mode: "none",
+        fromShotId: "",
+        startFramePath: "",
+      });
+      changed = true;
+    }
+    if (typeof shot.promptText === "string") shot.promptText = trackStrip(shot.promptText);
+    if (typeof shot.visualPrompt === "string") shot.visualPrompt = trackStrip(shot.visualPrompt);
+    if (Array.isArray(shot.promptTargets)) {
+      shot.promptTargets = shot.promptTargets.map((pt) => {
+        if (!pt || (pt.category && pt.category !== "video") || typeof pt.prompt !== "string") return pt;
+        const nextP = trackStrip(pt.prompt);
+        return nextP !== pt.prompt ? Object.assign({}, pt, { prompt: nextP }) : pt;
+      });
+    }
+    return { changed, removedTokens };
+  }
+
+  function analyzeBatchPrevTailConflicts(shots, targetIds, chapter) {
+    const idSet = targetIds instanceof Set ? targetIds : new Set(Array.isArray(targetIds) ? targetIds : []);
+    const list = Array.isArray(shots) ? shots : [];
+    const dependentShots = [];
+    const conflictShots = [];
+    const missingSourceShots = [];
+    for (const s of list) {
+      if (!s || !idSet.has(s.id)) continue;
+      const dep = detectShotPrevTailDependency(s, chapter);
+      if (!dep.enabled) continue;
+      const sourceInBatch = !!(dep.sourceShotId && idSet.has(dep.sourceShotId));
+      const row = {
+        shotId: String(s.id || ""),
+        shotCode: String(s.code || s.id || ""),
+        sourceShotId: dep.sourceShotId,
+        sourceShotCode: dep.sourceShotCode,
+        byContinuity: dep.byContinuity,
+        byPrompt: dep.byPrompt,
+        matchedTokens: dep.matchedTokens,
+        needsSourceVideo: dep.needsSourceVideo,
+        sourceInBatch,
+        ready: dep.ready,
+      };
+      dependentShots.push(row);
+      if (sourceInBatch || dep.needsSourceVideo || !dep.sourceShotId) {
+        conflictShots.push(row);
+      }
+      if (!sourceInBatch && (dep.needsSourceVideo || !dep.sourceShotId)) {
+        missingSourceShots.push(row);
+      }
+    }
+    return {
+      hasDependency: dependentShots.length > 0,
+      hasConcurrencyConflict: conflictShots.some((r) => r.sourceInBatch || r.needsSourceVideo || !r.sourceShotId),
+      dependentShots,
+      conflictShots,
+      missingSourceShots,
+    };
+  }
 
   const REF_ROLES = [
     { id: "ref_image", label: "参考图" },
@@ -479,6 +693,7 @@
     { id: "face", label: "人脸参考" },
     { id: "outfit", label: "服装变体" },
     { id: "style", label: "风格锚点" },
+    { id: "refine", label: "精修备选" },
     { id: "ref", label: "参考图" },
   ];
 
@@ -511,11 +726,22 @@
     { id: "ref", label: "参考音频" },
   ];
 
+  const VOICE_EMOTION_PRESETS = [
+    { id: "happy", label: "开心 / 轻快", instruction: "语气明亮轻快、语调略微上扬，带着笑意与活力", sampleLine: "太好了！我就知道我们一定能做到！" },
+    { id: "angry", label: "愤怒 / 激动", instruction: "压抑不住怒火，声音绷紧有力、节奏急促，带着质问感", sampleLine: "够了！我早就警告过你，不要再碰我的底线！" },
+    { id: "sad", label: "悲伤 / 低落", instruction: "语速缓慢低沉、气息微弱克制，带着淡淡哽咽与失落感", sampleLine: "原来从一开始……你就没打算留下来。" },
+    { id: "fear", label: "恐惧 / 紧张", instruction: "呼吸急促、声线轻颤发紧，压低音量带着警觉与不安", sampleLine: "嘘……别出声，门外好像有什么东西在靠近。" },
+    { id: "gentle", label: "温柔 / 轻声", instruction: "语调柔软温暖、语速舒缓，带着包容与轻声安慰", sampleLine: "别怕，我就在这儿，一切都会过去的。" },
+    { id: "cold", label: "冷漠 / 嘲讽", instruction: "声线清冷平直、尾音微凉，不带温度且略含淡淡嘲讽", sampleLine: "就这点本事，也敢来和我谈条件？" },
+    { id: "surprise", label: "惊讶 / 震惊", instruction: "吸气停顿后音量骤提，语调急扬，充满难以置信的震撼", sampleLine: "什么？！你刚刚说的人……真的还活着？" },
+  ];
+
   const VIDEO_ROLES = [
     { id: "ref_clip", label: "参考视频" },
     { id: "motion_ref", label: "动作/运镜参考" },
     { id: "vfx_plate", label: "特效素材" },
     { id: "generated", label: "生成产物" },
+    { id: "edited_cut", label: "剪辑成片" },
   ];
 
   const AUDIO_SPEC_TEMPLATES = {
@@ -549,6 +775,7 @@
     { id: "upscaled", label: "超分 2x", tone: "run" },
     { id: "interpolated", label: "补帧 2x", tone: "run" },
     { id: "upscaled_interp", label: "超分+补帧", tone: "ok" },
+    { id: "fix", label: "修复", tone: "ok" },
     { id: "alt", label: "备选", tone: "wa" },
     { id: "final", label: "终版", tone: "ok" },
   ];
@@ -1194,18 +1421,18 @@
     { id: "elevenlabs_voice", label: "ElevenLabs 配音", category: "audio", audioRole: "voice", family: "tts_script", lang: "en/zh", aliases: ["eleven_voice"], hint: "自然对白脚本与节奏标点" },
     { id: "elevenlabs_sfx", label: "ElevenLabs 音效", category: "audio", audioRole: "sfx", family: "sfx_en", lang: "en", aliases: ["eleven_sfx"], hint: "英文声源材质、动作过程与空间混响描述" },
     { id: "stable_audio", label: "Stable Audio（音效/氛围）", category: "audio", audioRole: "sfx", family: "sfx_en", lang: "en", aliases: [], hint: "英文音效/环境音/BPM 与时长描述" },
-    { id: "custom_audio", label: "自定义音频品牌", category: "audio", audioRole: "all", family: "custom", lang: "any", aliases: [], hint: "自定义音频生成平台提示词" },
+    { id: "custom_audio", label: "自定义音频品牌", category: "audio", audioRole: "all", family: "custom", lang: "any", aliases: [], supportsParams: true, hint: "自定义音频生成平台提示词" },
   ];
 
   const IMAGE_PROMPT_TARGETS = [
-    { id: "midjourney", label: "Midjourney", category: "image", family: "mj_tag", lang: "en", aliases: ["mj"], hint: "英文标签 + 质感词 + --ar/--v 参数" },
+    { id: "midjourney", label: "Midjourney", category: "image", family: "mj_tag", lang: "en", aliases: ["mj"], supportsParams: true, hint: "英文标签 + 质感词 + --ar/--v 参数" },
     { id: "openai", label: "OpenAI（GPT Image）", category: "image", family: "nl_image", lang: "zh/en", aliases: ["gpt_image", "gpt", "dalle"], hint: "细致自然语言描述主体、服饰、光影与构图" },
     { id: "google", label: "Google（Gemini / Imagen）", category: "image", family: "nl_image", lang: "zh/en", aliases: ["nano_banana", "gemini", "imagen"], hint: "自然语言清晰交代主体一致性与参考约束" },
     { id: "flux", label: "FLUX", category: "image", family: "en_photoreal", lang: "en", aliases: ["flux3", "flux_dev"], hint: "英文写实自然句描述，避免堆砌权重词" },
     { id: "qwen", label: "通义千问（Qwen-Image）", category: "image", family: "cn_image", lang: "zh", aliases: ["qwen_image"], hint: "中文精确视觉描述，适合角色定妆与文字" },
     { id: "jimeng_img", label: "即梦生图", category: "image", family: "cn_image", lang: "zh", aliases: ["seedream"], hint: "中文视觉场景与光影描述" },
-    { id: "sd", label: "Stable Diffusion / ComfyUI", category: "image", family: "sd_tag", lang: "en", aliases: ["sdxl", "comfyui"], hint: "逗号分隔 tag 词组 + 反向提示词" },
-    { id: "custom", label: "自定义品牌", category: "image", family: "custom", lang: "any", aliases: [], hint: "用户自定义平台或模型品牌提示词" },
+    { id: "sd", label: "Stable Diffusion / ComfyUI", category: "image", family: "sd_tag", lang: "en", aliases: ["sdxl", "comfyui"], supportsParams: true, hint: "逗号分隔 tag 词组 + 反向提示词" },
+    { id: "custom", label: "自定义品牌", category: "image", family: "custom", lang: "any", aliases: [], supportsParams: true, hint: "用户自定义平台或模型品牌提示词" },
   ];
 
   const SHOT_PROMPT_TARGETS = [
@@ -1218,11 +1445,105 @@
     { id: "sora", label: "OpenAI Sora", category: "video", family: "en_cinematic", lang: "en", aliases: [], hint: "英文电影时间码，可与 Veo/Runway/Luma 共用" },
     { id: "runway", label: "Runway", category: "video", family: "en_cinematic", lang: "en", aliases: [], hint: "英文电影时间码，可与 Veo/Sora/Luma 共用" },
     { id: "luma", label: "Luma", category: "video", family: "en_cinematic", lang: "en", aliases: [], hint: "英文电影时间码，可与 Veo/Sora/Runway 共用" },
-    { id: "midjourney", label: "Midjourney 首帧", category: "image", family: "mj_tag", lang: "en", aliases: ["mj"], hint: "首帧概念图 MJ 英文提示词 + --ar" },
+    { id: "midjourney", label: "Midjourney 首帧", category: "image", family: "mj_tag", lang: "en", aliases: ["mj"], supportsParams: true, hint: "首帧概念图 MJ 英文提示词 + --ar" },
     { id: "openai", label: "OpenAI 首帧", category: "image", family: "nl_image", lang: "zh/en", aliases: ["gpt_image", "gpt"], hint: "首帧自然语言详述提示词" },
     { id: "generic", label: "通用视频", category: "video", family: "generic", lang: "zh", aliases: [], hint: "通用时间段与 @资产引用格式" },
-    { id: "custom", label: "自定义品牌", category: "video", family: "custom", lang: "any", aliases: [], hint: "用户自定义视频/图像品牌提示词" },
+    { id: "custom", label: "自定义品牌", category: "video", family: "custom", lang: "any", aliases: [], supportsParams: true, hint: "用户自定义视频/图像品牌提示词" },
   ];
+
+  const GARBAGE_OBJ_RE = /^(?:\[object\s+[^\]]+\]\s*,?\s*)+$/i;
+
+  function brandSupportsInlineParams(targetIdOrBrand, category) {
+    const raw = String(targetIdOrBrand || "").trim().toLowerCase();
+    if (!raw) return false;
+    const cat = category === "image" || category === "video" || category === "audio" ? category : undefined;
+    const list = allBrandCatalog(cat);
+    const canon = canonicalBrandId(raw, cat);
+    const hit = list.find((b) => b.id === canon || b.id === raw || (b.aliases || []).includes(raw));
+    if (hit) return !!hit.supportsParams;
+    if (cat) {
+      const all = allBrandCatalog();
+      const anyCanon = canonicalBrandId(raw);
+      const anyHit = all.find((b) => b.id === anyCanon || b.id === raw || (b.aliases || []).includes(raw));
+      if (anyHit) return !!anyHit.supportsParams;
+    }
+    return /(?:midjourney|\bmj\b|\bsdxl?\b|comfyui|stable.?diff|^custom)/i.test(raw);
+  }
+
+  function formatBrandParamsText(val, targetId) {
+    if (val === null || val === undefined) return "";
+    if (typeof val === "string") {
+      const s = val.trim();
+      if (!s || GARBAGE_OBJ_RE.test(s)) return "";
+      return s;
+    }
+    if (typeof val === "number" || typeof val === "boolean") {
+      return String(val);
+    }
+    if (Array.isArray(val)) {
+      return val.map((it) => formatBrandParamsText(it, targetId)).filter(Boolean).join(" ").trim();
+    }
+    if (typeof val === "object") {
+      const keys = Object.keys(val);
+      if (!keys.length) return "";
+      const isMj = /midjourney|\bmj\b/i.test(String(targetId || ""));
+      let hasNested = false;
+      const parts = [];
+      for (const k of keys) {
+        const v = val[k];
+        if (v === null || v === undefined || v === "") continue;
+        if (typeof v === "object") {
+          hasNested = true;
+          break;
+        }
+        const cleanKey = String(k).trim();
+        if (!cleanKey) continue;
+        if (isMj) {
+          const flag = cleanKey.startsWith("-") ? cleanKey : `--${cleanKey}`;
+          if (typeof v === "boolean") {
+            if (v) parts.push(flag);
+          } else {
+            parts.push(`${flag} ${v}`);
+          }
+        } else {
+          if (typeof v === "boolean") parts.push(`${cleanKey}=${v ? "true" : "false"}`);
+          else parts.push(`${cleanKey}=${v}`);
+        }
+      }
+      if (!hasNested) return parts.join(" ").trim();
+      try {
+        const js = JSON.stringify(val);
+        return js === "{}" || js === "[]" ? "" : js;
+      } catch (_) {
+        return "";
+      }
+    }
+    return "";
+  }
+
+  function formatExtraParamsJson(val) {
+    if (val === null || val === undefined) return "";
+    if (typeof val === "string") {
+      const s = val.trim();
+      if (!s || GARBAGE_OBJ_RE.test(s)) return "";
+      return s;
+    }
+    if (typeof val === "object") {
+      if (Array.isArray(val)) {
+        if (!val.length) return "";
+        try { return JSON.stringify(val); } catch (_) { return ""; }
+      }
+      if (!Object.keys(val).length) return "";
+      try {
+        const js = JSON.stringify(val);
+        return js === "{}" ? "" : js;
+      } catch (_) {
+        return "";
+      }
+    }
+    const s = String(val).trim();
+    return GARBAGE_OBJ_RE.test(s) ? "" : s;
+  }
 
   function allBrandCatalog(category) {
     if (category === "image") return IMAGE_PROMPT_TARGETS;
@@ -1444,12 +1765,169 @@
     return out;
   }
 
+  function normalizeVoiceDesignCandidates(list) {
+    if (!Array.isArray(list)) return [];
+    const out = [];
+    for (const raw of list) {
+      if (!raw || typeof raw !== "object") continue;
+      const p = String(raw.path || raw.audioPath || "").trim();
+      const vid = String(raw.voiceId || "").trim();
+      const line = String(raw.line || "").trim();
+      if (!p && !vid && !line) continue;
+      out.push({
+        id: String(raw.id || uid("vcand")),
+        path: p,
+        prompt: String(raw.prompt || raw.instruction || "").trim(),
+        line,
+        engine: String(raw.engine || "").trim(),
+        model: String(raw.model || "").trim(),
+        voiceId: vid,
+        seed: Number.isFinite(Number(raw.seed)) && Number(raw.seed) > 0 ? Math.round(Number(raw.seed)) : 0,
+        cfgScale: Number.isFinite(Number(raw.cfgScale ?? raw.cfg)) && Number(raw.cfgScale ?? raw.cfg) > 0
+          ? Math.round(Number(raw.cfgScale ?? raw.cfg) * 10) / 10
+          : 0,
+        durationSec: Number.isFinite(Number(raw.durationSec)) && Number(raw.durationSec) > 0 ? round3(Number(raw.durationSec)) : 0,
+        createdAt: String(raw.createdAt || ""),
+      });
+    }
+    return out;
+  }
+
+  function normalizeVoiceEmotions(list) {
+    if (!Array.isArray(list)) return [];
+    const out = [];
+    for (const raw of list) {
+      if (!raw || typeof raw !== "object") continue;
+      const emotion = String(raw.emotion || raw.id || "").trim();
+      const label = String(raw.label || emotion || "").trim();
+      if (!emotion && !label) continue;
+      const sampleLine = String(raw.sampleLine || raw.line || "").trim();
+      out.push({
+        id: String(raw.id || uid("vemo")),
+        emotion: emotion || label,
+        label: label || emotion,
+        instruction: String(raw.instruction || "").trim(),
+        sampleLine,
+        audioPath: String(raw.audioPath || raw.path || "").trim(),
+        refText: String(raw.refText || sampleLine || "").trim(),
+        engine: String(raw.engine || "").trim(),
+        model: String(raw.model || "").trim(),
+        seed: Number.isFinite(Number(raw.seed)) && Number(raw.seed) > 0 ? Math.round(Number(raw.seed)) : 0,
+        cfgScale: Number.isFinite(Number(raw.cfgScale ?? raw.cfg)) && Number(raw.cfgScale ?? raw.cfg) > 0
+          ? Math.round(Number(raw.cfgScale ?? raw.cfg) * 10) / 10
+          : 0,
+        durationSec: Number.isFinite(Number(raw.durationSec)) && Number(raw.durationSec) > 0 ? round3(Number(raw.durationSec)) : 0,
+        createdAt: String(raw.createdAt || ""),
+      });
+    }
+    return out;
+  }
+
+  function normalizeVoiceTestClips(arr) {
+    if (!Array.isArray(arr)) return [];
+    const out = [];
+    const seen = new Set();
+    for (const raw of arr) {
+      if (!raw || typeof raw !== "object") continue;
+      const p = String(raw.path || raw.audioPath || "").trim();
+      if (!p) continue;
+      const id = String(raw.id || uid("vtest")).trim();
+      if (seen.has(id)) continue;
+      seen.add(id);
+      out.push({
+        id,
+        path: p,
+        text: String(raw.text || "").trim(),
+        instruction: String(raw.instruction || "").trim(),
+        variantId: String(raw.variantId || "standard").trim() || "standard",
+        variantLabel: String(raw.variantLabel || "标准参考音色").trim() || "标准参考音色",
+        engine: String(raw.engine || "").trim(),
+        model: String(raw.model || "").trim(),
+        speed: Number.isFinite(Number(raw.speed)) && Number(raw.speed) > 0 ? Number(raw.speed) : 1.0,
+        durationSec: Number.isFinite(Number(raw.durationSec)) && Number(raw.durationSec) > 0 ? round3(Number(raw.durationSec)) : 0,
+        createdAt: String(raw.createdAt || ""),
+      });
+    }
+    return out;
+  }
+
+  function resolveVoiceVariantSource(asset, variantIdOrKey) {
+    const a = asset && typeof asset === "object" ? asset : {};
+    const ap = createDefaultAudioProfile(a.audioProfile, a.voiceBinding);
+    const keyRaw = String(variantIdOrKey || "").trim();
+    const keyLow = keyRaw.toLowerCase();
+    if (!keyRaw || keyLow === "standard" || keyLow === "default" || keyRaw === "标准" || keyRaw === "标准参考音色") {
+      return {
+        mode: "standard",
+        variantId: "standard",
+        emotion: "standard",
+        label: ap.standardVoiceLabel || "标准参考音色",
+        refAudioPath: ap.refAudioPath || "",
+        refText: ap.refText || "",
+        voicePresetId: ap.voicePresetId || "",
+        deepseekVoice: ap.deepseekVoice || "stella",
+        instruction: ap.instruction || "",
+        hasOwnAudio: !!ap.refAudioPath,
+      };
+    }
+    const emos = Array.isArray(ap.voiceEmotions) ? ap.voiceEmotions : [];
+    const hit = emos.find((e) => {
+      if (!e) return false;
+      return String(e.id || "").toLowerCase() === keyLow
+        || String(e.emotion || "").toLowerCase() === keyLow
+        || String(e.label || "").toLowerCase() === keyLow;
+    });
+    if (hit) {
+      return {
+        mode: "emotion",
+        variantId: hit.id,
+        emotion: hit.emotion || hit.id,
+        label: hit.label || hit.emotion,
+        refAudioPath: hit.audioPath || ap.refAudioPath || "",
+        refText: hit.audioPath ? (hit.refText || hit.sampleLine || ap.refText || "") : (ap.refText || ""),
+        voicePresetId: ap.voicePresetId || "",
+        deepseekVoice: ap.deepseekVoice || "stella",
+        instruction: hit.instruction || "",
+        hasOwnAudio: !!hit.audioPath,
+      };
+    }
+    const preset = VOICE_EMOTION_PRESETS.find((p) => p.id.toLowerCase() === keyLow || p.label.toLowerCase() === keyLow);
+    if (preset) {
+      return {
+        mode: "emotion",
+        variantId: preset.id,
+        emotion: preset.id,
+        label: preset.label,
+        refAudioPath: ap.refAudioPath || "",
+        refText: ap.refText || "",
+        voicePresetId: ap.voicePresetId || "",
+        deepseekVoice: ap.deepseekVoice || "stella",
+        instruction: preset.instruction || "",
+        hasOwnAudio: false,
+      };
+    }
+    return {
+      mode: "standard",
+      variantId: "standard",
+      emotion: "standard",
+      label: ap.standardVoiceLabel || "标准参考音色",
+      refAudioPath: ap.refAudioPath || "",
+      refText: ap.refText || "",
+      voicePresetId: ap.voicePresetId || "",
+      deepseekVoice: ap.deepseekVoice || "stella",
+      instruction: ap.instruction || "",
+      hasOwnAudio: !!ap.refAudioPath,
+    };
+  }
+
   function createDefaultAudioProfile(over, legacyVoiceBinding) {
     const o = over && typeof over === "object" ? over : {};
     const vb = legacyVoiceBinding && typeof legacyVoiceBinding === "object" ? legacyVoiceBinding : {};
     const rawRole = String(o.role || "").trim().toLowerCase();
     const role = (rawRole === "voice" || rawRole === "bgm" || rawRole === "sfx") ? rawRole : "voice";
     const defaultProvider = role === "bgm" ? "auto" : role === "voice" ? String(vb.engine || "auto") : "manual";
+    const rawCnt = Number(o.voiceDesignCount);
+    const voiceDesignCount = Number.isFinite(rawCnt) && rawCnt > 0 ? Math.max(1, Math.min(5, Math.round(rawCnt))) : 3;
     return {
       role,
       provider: String(o.provider || defaultProvider || "auto"),
@@ -1459,13 +1937,24 @@
       // 配音 / 音色（voice）
       characterId: String(o.characterId || ""),
       voicePresetId: String(o.voicePresetId !== undefined ? o.voicePresetId : (vb.presetId || "")),
-      voiceMode: String(o.voiceMode || "auto"), // auto | clone | design
+      voiceMode: String(o.voiceMode || "auto"), // auto | clone | design | direction
       refAudioPath: String(o.refAudioPath !== undefined ? o.refAudioPath : (vb.refAudio || "")),
       refText: String(o.refText || ""),
       instruction: String(o.instruction || ""),
       sampleLine: String(o.sampleLine || ""),
       speed: Number.isFinite(Number(o.speed)) && Number(o.speed) > 0 ? Number(o.speed) : 1.0,
       deepseekVoice: o.deepseekVoice === "tide" ? "tide" : "stella",
+      // 音色设计批量候选与多情绪衍生（对标 Breeze）
+      voiceSetting: String(o.voiceSetting || ""),
+      voiceDesignPrompt: String(o.voiceDesignPrompt || ""),
+      voiceDesignPromptTier: o.voiceDesignPromptTier === "detail" ? "detail" : "brief",
+      voiceDesignLine: String(o.voiceDesignLine || ""),
+      voiceDesignCount,
+      voiceDesignCandidates: normalizeVoiceDesignCandidates(o.voiceDesignCandidates),
+      standardVoiceLabel: String(o.standardVoiceLabel || "标准参考音色"),
+      standardVoiceId: String(o.standardVoiceId || ""),
+      voiceEmotions: normalizeVoiceEmotions(o.voiceEmotions),
+      voiceTestClips: normalizeVoiceTestClips(o.voiceTestClips),
       // 背景音乐 / 配乐（bgm）
       styleTags: String(o.styleTags || ""),
       negativeTags: String(o.negativeTags || ""),
@@ -1865,7 +2354,7 @@
         category: item.category === "image" ? "image" : item.category === "audio" ? "audio" : "video",
         prompt: String(item.prompt == null ? "" : item.prompt),
         negativePrompt: String(item.negativePrompt == null ? "" : item.negativePrompt),
-        params: String(item.params == null ? "" : item.params),
+        params: formatBrandParamsText(item.params, targetId),
         source: String(item.source || "manual"), // manual | draft | local_ai | agent
         updatedAt: item.updatedAt || nowIso(),
       });
@@ -2036,7 +2525,7 @@
       ? /\.(mp3|wav|ogg|flac|aac|m4a)$/i
       : isVidAsset
         ? /\.(mp4|mov|webm|mkv|avi|m4v)$/i
-        : /\.(png|jpe?g|webp|bmp|gif)$/i;
+        : /\.(png|jpe?g|webp|bmp|gif|avif|svg)$/i;
     const defaultRole = isAudAsset ? "master" : isVidAsset ? "ref_clip" : "";
     const push = (entry) => {
       if (!entry || typeof entry !== "object") return;
@@ -2066,7 +2555,10 @@
         if (entry.prompt !== undefined) item.prompt = String(entry.prompt);
         if (entry.negativePrompt !== undefined && String(entry.negativePrompt).trim()) item.negativePrompt = String(entry.negativePrompt);
         if (entry.model !== undefined && String(entry.model).trim()) item.model = String(entry.model);
-        if (entry.params !== undefined && String(entry.params).trim()) item.params = String(entry.params);
+        if (entry.params !== undefined) {
+        const fp = formatBrandParamsText(entry.params, entry.model);
+        if (fp) item.params = fp;
+      }
         out.push(item);
         return;
       }
@@ -2087,7 +2579,10 @@
       if (entry.prompt !== undefined && String(entry.prompt).trim()) item.prompt = String(entry.prompt);
       if (entry.negativePrompt !== undefined && String(entry.negativePrompt).trim()) item.negativePrompt = String(entry.negativePrompt);
       if (entry.model !== undefined && String(entry.model).trim()) item.model = String(entry.model);
-      if (entry.params !== undefined && String(entry.params).trim()) item.params = String(entry.params);
+      if (entry.params !== undefined) {
+        const fp = formatBrandParamsText(entry.params, entry.model);
+        if (fp) item.params = fp;
+      }
       out.push(item);
     };
     if (Array.isArray(gallery)) gallery.forEach(push);
@@ -2123,7 +2618,7 @@
     }
     asset.refImages = gal.map((x) => x.path).filter(Boolean);
     const prim = gal.find((x) => x.isPrimary && x.path) || gal.find((x) => x.path) || null;
-    if (prim && (!asset.mediaPath || /\.(png|jpe?g|webp|bmp|gif)$/i.test(asset.mediaPath))) {
+    if (prim && (!asset.mediaPath || /\.(png|jpe?g|webp|bmp|gif|avif|svg)$/i.test(asset.mediaPath))) {
       asset.mediaPath = prim.path;
     }
     const ta = gal.find((x) => x.role === "turnaround" && x.path) || prim;
@@ -2160,6 +2655,7 @@
         path: String(o.path || ""),
         url: String(o.url || ""),
         model: String(o.model || ""),
+        source: String(o.source || ""),
         durationSec: Number(o.durationSec) || 0,
         lastFramePath: String(o.lastFramePath || ""),
         status: String(o.status || "candidate"),
@@ -2182,10 +2678,10 @@
     const handle = String(o.handle || name).replace(/^@+/, "").trim() || name;
     const kind = String(o.kind || "character");
     const legacyDesc = String(o.appearancePrompt || o.description || "");
-    const audioProfile = kind === "audio"
+    const audioProfile = (kind === "audio" || (o.audioProfile && typeof o.audioProfile === "object"))
       ? createDefaultAudioProfile(o.audioProfile || (o.audioRole ? { role: o.audioRole } : null), o.voiceBinding)
       : null;
-    const voiceBinding = kind === "audio" && audioProfile
+    const voiceBinding = audioProfile
       ? Object.assign(
           { engine: audioProfile.provider || "breeze", presetId: audioProfile.voicePresetId || "", refAudio: audioProfile.refAudioPath || "" },
           o.voiceBinding || {},
@@ -2199,6 +2695,7 @@
       handle,
       kind,
       name,
+      ...(o.sourceShotId ? { sourceShotId: String(o.sourceShotId) } : {}),
       description: derivedDesc,
       appearancePrompt: derivedDesc,
       spec,
@@ -2229,10 +2726,611 @@
     return syncAssetRefFields(asset);
   }
 
+  function inferVideoResolutionTier(width, height) {
+    const w = Math.max(0, Number(width) || 0);
+    const h = Math.max(0, Number(height) || 0);
+    const shortSide = w > 0 && h > 0 ? Math.min(w, h) : Math.max(w, h);
+    if (shortSide <= 0) return "720P";
+    if (shortSide <= 560) return "480P";
+    if (shortSide <= 860) return "720P";
+    return "1080P";
+  }
+
+  function createDefaultVideoFixConfig(over, look) {
+    const lk = look || {};
+    const o = over && typeof over === "object" ? over : {};
+    const normRefList = (arr) => {
+      if (!Array.isArray(arr)) return [];
+      return arr
+        .filter((r) => r && typeof r === "object" && (r.assetId || r.handle || r.name || r.path))
+        .map((r) => ({
+          assetId: String(r.assetId || "").trim(),
+          refId: String(r.refId || "").trim(),
+          variant: String(r.variant || "").trim(),
+          role: String(r.role || "ref_image").trim() || "ref_image",
+          source: String(r.source || "global").trim() || "global",
+          path: r.path ? String(r.path).trim() : "",
+        }));
+    };
+    const normStrList = (arr) => Array.isArray(arr)
+      ? Array.from(new Set(arr.map((x) => String(x || "").trim()).filter(Boolean)))
+      : [];
+    const resRaw = String(o.resolution === undefined || o.resolution === null ? "" : o.resolution).trim().toUpperCase();
+    const resolution = resRaw === "480P" || resRaw === "720P" || resRaw === "1080P" ? resRaw : "";
+    const durNum = o.duration === undefined || o.duration === null || o.duration === "" ? -1 : Number(o.duration);
+    const duration = Number.isFinite(durNum) ? (durNum < 0 ? -1 : Math.max(2, Math.min(45, Math.round(durNum)))) : -1;
+    const engRaw = String(o.engineType || "cloud").trim();
+    const engineType = engRaw === "local_h3" || engRaw === "cloud_compute" ? engRaw : "cloud";
+    const mmRaw = String(o.mediaMode || "reference").trim();
+    const mediaMode = mmRaw === "auto" || mmRaw === "first_last" ? mmRaw : "reference";
+    const ttRaw = String(o.taskType || "edit").trim();
+    const taskType = ["auto", "reference", "edit", "extend"].includes(ttRaw) ? ttRaw : "edit";
+    const seedNum = o.seed === undefined || o.seed === null || o.seed === "" ? -1 : Number(o.seed);
+    const seed = Number.isFinite(seedNum) ? (seedNum < 0 ? -1 : Math.floor(seedNum)) : -1;
+    return {
+      prompt: String(o.prompt || ""),
+      negativePrompt: String(o.negativePrompt || ""),
+      refs: normRefList(o.refs),
+      extraRefImages: normStrList(o.extraRefImages),
+      extraRefAudios: normStrList(o.extraRefAudios),
+      extraRefVideos: normStrList(o.extraRefVideos),
+      engineType,
+      providerId: String(o.providerId || "").trim(),
+      model: String(o.model || "").trim(),
+      mediaMode,
+      taskType,
+      resolution,
+      ratio: String(o.ratio || "adaptive").trim() || "adaptive",
+      duration,
+      audio: o.audio !== false,
+      seed,
+      shotType: String(o.shotType || "").trim(),
+      outputFormat: String(o.outputFormat || "mp4").trim() || "mp4",
+      watermark: !!o.watermark,
+      returnLastFrame: !!o.returnLastFrame,
+      enhancePrompt: !!o.enhancePrompt,
+      klingToolMode: String(o.klingToolMode || "auto").trim() || "auto",
+      klingKeepOriginalSound: o.klingKeepOriginalSound !== false,
+      klingHdr: String(o.klingHdr || "").trim(),
+      h3Mode: String(o.h3Mode || "r2v").trim() === "fl2va" ? "fl2va" : "r2v",
+      customWorkflowId: String(o.customWorkflowId || "").trim(),
+      steps: Math.max(1, Number(o.steps) || 20),
+      fps: Math.max(1, Number(o.fps) || Number(lk.fps) || 24),
+      extraParams: formatExtraParamsJson(o.extraParams),
+      lastVideoTaskId: String(o.lastVideoTaskId || "").trim(),
+      updatedAt: String(o.updatedAt || ""),
+    };
+  }
+
+  function normalizeVideoFixConfig(raw, look) {
+    return createDefaultVideoFixConfig(raw && typeof raw === "object" ? raw : {}, look);
+  }
+
+  /* ── 图像精修：目标资产解析 & 持久化参数规范化 ── */
+  function normalizeImageRefineConfig(raw) {
+    const o = raw && typeof raw === "object" ? raw : {};
+    return {
+      engineId: String(o.engineId || "").trim(),
+      providerId: String(o.providerId || "").trim(),
+      model: String(o.model || "").trim(),
+      prompt: String(o.prompt || ""),
+      negative: String(o.negative || ""),
+      size: String(o.size || "auto").trim() || "auto",
+      count: Math.max(1, Math.min(4, Math.round(Number(o.count) || 1))),
+      imgQuality: String(o.imgQuality || "").trim(),
+      imgBackground: String(o.imgBackground || "").trim(),
+      consistentEdit: o.consistentEdit !== false,
+      steps: o.steps != null && String(o.steps).trim() !== "" && Number(o.steps) > 0 ? Math.round(Number(o.steps)) : "",
+      cfg: o.cfg != null && String(o.cfg).trim() !== "" && Number.isFinite(Number(o.cfg)) ? Number(o.cfg) : "",
+      seed: Number.isFinite(Number(o.seed)) ? Math.floor(Number(o.seed)) : -1,
+      useCloudCompute: !!o.useCloudCompute,
+      updatedAt: String(o.updatedAt || nowIso()),
+    };
+  }
+
+  function resolveImageRefineTarget(work, query) {
+    const q = query && typeof query === "object" ? query : {};
+    const w = work && typeof work === "object" ? work : {};
+    const chapters = Array.isArray(w.chapters) ? w.chapters : [];
+    const globalAssets = w.global && Array.isArray(w.global.assets) ? w.global.assets : [];
+    const rawPath = String(q.imagePath || q.path || "").trim();
+    const normQ = normVidVerPath(rawPath);
+    const wantAssetId = String(q.assetId || "").trim();
+    const wantScope = String(q.scope || "").trim();
+    const wantChapterId = String(q.chapterId || "").trim();
+    const wantRefId = String(q.refId || "").trim();
+
+    const assetMatchesPath = (ast) => {
+      if (!ast || !normQ) return null;
+      if (Array.isArray(ast.refGallery)) {
+        const hit = ast.refGallery.find((g) => g && g.path && normVidVerPath(g.path) === normQ);
+        if (hit) return { refId: String(hit.id || ""), label: String(hit.label || "") };
+      }
+      if (ast.mediaPath && normVidVerPath(ast.mediaPath) === normQ) return { refId: "", label: "主图" };
+      if (Array.isArray(ast.refImages) && ast.refImages.some((p) => p && normVidVerPath(p) === normQ)) return { refId: "", label: "参考图" };
+      if (ast.turnaround && typeof ast.turnaround === "object") {
+        for (const [k, v] of Object.entries(ast.turnaround)) {
+          if (v && normVidVerPath(v) === normQ) return { refId: "", label: k };
+        }
+      }
+      if (Array.isArray(ast.imageCandidates)) {
+        const hit = ast.imageCandidates.find((c) => c && c.path && normVidVerPath(c.path) === normQ);
+        if (hit) return { refId: "", label: "候选图" };
+      }
+      return null;
+    };
+
+    const buildHit = (ast, scope, chapterId, matchMeta) => {
+      const m = matchMeta || {};
+      const srcPath = rawPath || String(ast.mediaPath || "");
+      const refId = wantRefId || m.refId || "";
+      return {
+        key: `imgref:${scope}:${chapterId || "global"}:${ast.id}:${refId || normVidVerPath(srcPath).split("/").pop() || "main"}`,
+        scope,
+        chapterId: chapterId || "",
+        assetId: String(ast.id || ""),
+        assetName: String(ast.name || ast.handle || ast.id || "素材"),
+        assetKind: String(ast.kind || "image"),
+        sourceImagePath: srcPath,
+        sourceRefId: refId,
+        sourceLabel: String(m.label || ""),
+        asset: ast,
+        standalone: false,
+      };
+    };
+
+    if (wantAssetId) {
+      if (wantScope === "chapter" && wantChapterId) {
+        const ch = chapters.find((c) => c && c.id === wantChapterId);
+        const hit = ch && Array.isArray(ch.assets) ? ch.assets.find((a) => a && a.id === wantAssetId) : null;
+        if (hit) return buildHit(hit, "chapter", ch.id, assetMatchesPath(hit));
+      }
+      const gHit = globalAssets.find((a) => a && a.id === wantAssetId);
+      if (gHit) return buildHit(gHit, "global", "", assetMatchesPath(gHit));
+      for (const ch of chapters) {
+        const cHit = ch && Array.isArray(ch.assets) ? ch.assets.find((a) => a && a.id === wantAssetId) : null;
+        if (cHit) return buildHit(cHit, "chapter", ch.id, assetMatchesPath(cHit));
+      }
+    }
+
+    if (normQ) {
+      for (const ast of globalAssets) {
+        const m = assetMatchesPath(ast);
+        if (m) return buildHit(ast, "global", "", m);
+      }
+      for (const ch of chapters) {
+        for (const ast of (ch && Array.isArray(ch.assets) ? ch.assets : [])) {
+          const m = assetMatchesPath(ast);
+          if (m) return buildHit(ast, "chapter", ch.id, m);
+        }
+      }
+    }
+
+    if (!rawPath) return null;
+    const baseName = rawPath.split(/[\\/]/).pop() || "精修图像";
+    return {
+      key: `imgref:standalone:${wantChapterId || "global"}:${normQ.slice(-48)}`,
+      scope: wantChapterId ? "chapter" : "global",
+      chapterId: wantChapterId || "",
+      assetId: "",
+      assetName: baseName.replace(/\.[^.]+$/, "") || "精修图像",
+      assetKind: "image",
+      sourceImagePath: rawPath,
+      sourceRefId: "",
+      sourceLabel: "",
+      asset: null,
+      standalone: true,
+    };
+  }
+
+  function resolveVideoFixTarget(work, query) {
+    const q = query && typeof query === "object" ? query : {};
+    const w = work && typeof work === "object" ? work : {};
+    const chapters = Array.isArray(w.chapters) ? w.chapters : [];
+    const globalAssets = w.global && Array.isArray(w.global.assets) ? w.global.assets : [];
+    const rawPath = String(q.videoPath || "").trim();
+    const normQ = normVidVerPath(rawPath);
+
+    const findRootTakeId = (sh, tk) => {
+      if (!sh || !tk) return "";
+      const byId = new Map((sh.takes || []).filter(Boolean).map((x) => [x.id, x]));
+      const seen = new Set();
+      let cur = tk;
+      while (cur && cur.parentTakeId && !seen.has(cur.id)) {
+        seen.add(cur.id);
+        const par = byId.get(cur.parentTakeId);
+        if (!par) break;
+        cur = par;
+      }
+      return (cur && cur.id) || tk.id || "";
+    };
+
+    const takeResult = (ch, sh, tk, overridePath) => {
+      const vp = String(overridePath || (tk && tk.path) || rawPath || "").trim();
+      const rootTakeId = findRootTakeId(sh, tk);
+      return {
+        kind: "take",
+        key: `take:${sh.id}:${rootTakeId || (tk && tk.id) || "none"}`,
+        chapterId: ch ? ch.id : "",
+        chapterIndex: ch ? Number(ch.index) || 1 : 1,
+        shotId: sh.id,
+        takeId: tk ? tk.id : "",
+        rootTakeId,
+        chapter: ch,
+        shot: sh,
+        take: tk,
+        videoPath: vp,
+        label: `${sh.code || sh.title || "镜头"}${tk && tk.suffix ? ` · ${tk.suffix}` : ""}`,
+      };
+    };
+
+    const assetResult = (scope, ch, ast, overridePath) => {
+      const vp = String(overridePath || assetThumbPathOf(ast) || ast.mediaPath || rawPath || "").trim();
+      return {
+        kind: "asset",
+        key: `asset:${ast.id}`,
+        scope,
+        chapterId: ch ? ch.id : "",
+        chapterIndex: ch ? Number(ch.index) || 1 : 1,
+        assetId: ast.id,
+        chapter: ch || null,
+        asset: ast,
+        videoPath: vp,
+        label: ast.name || ast.handle || "视频素材",
+      };
+    };
+
+    // Priority 1: shotId
+    if (q.shotId) {
+      const found = findShot(w, q.shotId);
+      if (found && found.shot) {
+        const sh = found.shot;
+        const takes = Array.isArray(sh.takes) ? sh.takes.filter(Boolean) : [];
+        let tk = q.takeId ? takes.find((t) => t.id === q.takeId) || null : null;
+        if (!tk && normQ) {
+          tk = takes.find((t) => normVidVerPath(t.path) === normQ) || null;
+        }
+        if (!tk) tk = selectedTakeOf(sh) || takes.find((t) => t.kind === "video" || /\.(mp4|mov|webm|mkv|avi|m4v)$/i.test(String(t.path || ""))) || takes[0] || null;
+        if (tk) return takeResult(found.chapter, sh, tk, rawPath || tk.path);
+      }
+    }
+
+    // Priority 2: assetId
+    if (q.assetId) {
+      const ga = globalAssets.find((a) => a && a.id === q.assetId);
+      if (ga) return assetResult("global", null, ga, rawPath);
+      for (const ch of chapters) {
+        const ca = (ch && Array.isArray(ch.assets) ? ch.assets : []).find((a) => a && a.id === q.assetId);
+        if (ca) return assetResult("chapter", ch, ca, rawPath);
+      }
+    }
+
+    // Priority 3: videoPath match
+    if (normQ) {
+      // 3a) Shot takes (exact path, originalPath, or history outPath)
+      for (const ch of chapters) {
+        for (const sh of (ch && Array.isArray(ch.shots) ? ch.shots : [])) {
+          if (!sh) continue;
+          for (const tk of (Array.isArray(sh.takes) ? sh.takes : [])) {
+            if (!tk) continue;
+            if (normVidVerPath(tk.path) === normQ) return takeResult(ch, sh, tk, rawPath);
+            const pp = tk.postProcess && typeof tk.postProcess === "object" ? tk.postProcess : null;
+            if (pp) {
+              if (normVidVerPath(pp.originalPath) === normQ) return takeResult(ch, sh, tk, rawPath);
+              if (Array.isArray(pp.history) && pp.history.some((h) => h && (normVidVerPath(h.outPath) === normQ || normVidVerPath(h.toPath) === normQ))) {
+                return takeResult(ch, sh, tk, rawPath);
+              }
+            }
+          }
+        }
+      }
+
+      // 3b) Global & chapter assets
+      const matchAsset = (a) => {
+        if (!a) return false;
+        if (normVidVerPath(a.mediaPath) === normQ) return true;
+        if (Array.isArray(a.refGallery) && a.refGallery.some((g) => g && normVidVerPath(g.path) === normQ)) return true;
+        const pm = a.videoPostMeta && typeof a.videoPostMeta === "object" ? a.videoPostMeta : null;
+        if (pm) {
+          if (normVidVerPath(pm.originalPath) === normQ) return true;
+          if (Array.isArray(pm.history) && pm.history.some((h) => h && (normVidVerPath(h.outPath) === normQ || normVidVerPath(h.toPath) === normQ))) return true;
+        }
+        return false;
+      };
+      for (const ga of globalAssets) {
+        if (matchAsset(ga)) return assetResult("global", null, ga, rawPath);
+      }
+      for (const ch of chapters) {
+        for (const ca of (ch && Array.isArray(ch.assets) ? ch.assets : [])) {
+          if (matchAsset(ca)) return assetResult("chapter", ch, ca, rawPath);
+        }
+      }
+
+      // 3c) Timeline clips
+      for (const ch of chapters) {
+        const clips = (ch && ch.timeline && Array.isArray(ch.timeline.clips)) ? ch.timeline.clips : [];
+        for (const c of clips) {
+          if (!c || c.kind !== "video") continue;
+          const matchClip = normVidVerPath(c.path) === normQ
+            || normVidVerPath(c.originalPath) === normQ
+            || (Array.isArray(c.fixCandidates) && c.fixCandidates.some((fc) => fc && normVidVerPath(fc.path) === normQ));
+          if (!matchClip) continue;
+          if (c.fromShotId) {
+            const f = findShot(w, c.fromShotId);
+            if (f && f.shot) {
+              const takes = Array.isArray(f.shot.takes) ? f.shot.takes.filter(Boolean) : [];
+              const tk = takes.find((t) => normVidVerPath(t.path) === normQ) || selectedTakeOf(f.shot) || takes[0];
+              if (tk) return takeResult(f.chapter, f.shot, tk, rawPath);
+            }
+          }
+          return {
+            kind: "clip",
+            key: `clip:${ch.id}:${c.id}`,
+            chapterId: ch.id,
+            chapterIndex: Number(ch.index) || 1,
+            clipId: c.id,
+            chapter: ch,
+            clip: c,
+            videoPath: rawPath,
+            label: c.label || "剪辑片段",
+          };
+        }
+      }
+
+      // 3d) Fallback path target
+      const base = rawPath.split(/[\\/]/).pop() || rawPath;
+      return {
+        kind: "path",
+        key: `path:${normQ}`,
+        chapterId: String(q.chapterId || ""),
+        videoPath: rawPath,
+        label: base.replace(/\.[^.]+$/, "") || base,
+      };
+    }
+
+    return null;
+  }
+
+  function compileVideoFixPrompt(fixCfg, sourceVideoPath, work, chapter) {
+    const cfg = normalizeVideoFixConfig(fixCfg, work && work.look);
+    const w = work && typeof work === "object" ? work : {};
+    const ch = chapter && typeof chapter === "object" ? chapter : null;
+
+    // Collect deduplicated assets (chapter effective first, then other chapters if referenced by id)
+    const assetMap = new Map();
+    const pushAsset = (a, src) => {
+      if (!a || !a.id || assetMap.has(a.id)) return;
+      assetMap.set(a.id, a._source ? a : Object.assign({}, a, { _source: src || "global" }));
+    };
+    if (ch) {
+      getChapterEffectiveAssets(w, ch).forEach((a) => pushAsset(a, a && a._source));
+    }
+    ((w.global && Array.isArray(w.global.assets)) ? w.global.assets : []).forEach((a) => pushAsset(a, "global"));
+    (Array.isArray(w.chapters) ? w.chapters : []).forEach((c) => {
+      ((c && Array.isArray(c.assets)) ? c.assets : []).forEach((a) => pushAsset(a, "chapter"));
+    });
+    const assets = Array.from(assetMap.values());
+
+    const isFirstLastMode = cfg.mediaMode === "first_last";
+    const refImages = [];
+    const refVideos = [];
+    const refAudios = [];
+    const refImageBindings = [];
+    const refVideoBindings = [];
+    const refAudioBindings = [];
+    const seenImg = new Set();
+    const seenVid = new Set();
+    const seenAud = new Set();
+    const assetTagMap = new Map();
+    const variantTagMap = new Map();
+    let firstFrame = "";
+    let lastFrame = "";
+
+    const normFp = (fp) => String(fp || "").replace(/\\/g, "/").toLowerCase().trim();
+    const addImg = (fp, meta) => {
+      const s = String(fp || "").trim();
+      const k = normFp(s);
+      if (!s) return null;
+      if (seenImg.has(k)) return refImageBindings.find((b) => normFp(b.path) === k) || null;
+      seenImg.add(k);
+      const index = refImages.length + 1;
+      const tag = `@图${index}`;
+      refImages.push(s);
+      const b = Object.assign({ index, tag, kind: "image", path: s, role: "ref_image" }, meta || {});
+      refImageBindings.push(b);
+      return b;
+    };
+    const addVid = (fp, meta) => {
+      const s = String(fp || "").trim();
+      const k = normFp(s);
+      if (!s) return null;
+      if (seenVid.has(k)) return refVideoBindings.find((b) => normFp(b.path) === k) || null;
+      seenVid.add(k);
+      const index = refVideos.length + 1;
+      const tag = `@视频${index}`;
+      refVideos.push(s);
+      const b = Object.assign({ index, tag, kind: "video", path: s, role: "ref_video" }, meta || {});
+      refVideoBindings.push(b);
+      return b;
+    };
+    const addAud = (fp, meta) => {
+      const s = String(fp || "").trim();
+      const k = normFp(s);
+      if (!s) return null;
+      if (seenAud.has(k)) return refAudioBindings.find((b) => normFp(b.path) === k) || null;
+      seenAud.add(k);
+      const index = refAudios.length + 1;
+      const tag = `@音频${index}`;
+      refAudios.push(s);
+      const b = Object.assign({ index, tag, kind: "audio", path: s, role: "ref_audio" }, meta || {});
+      refAudioBindings.push(b);
+      return b;
+    };
+    const registerKeys = (asset, picked, b) => {
+      if (!b || !asset || !asset.id) return;
+      if (!assetTagMap.has(asset.id)) assetTagMap.set(asset.id, b);
+      if (picked) {
+        if (picked.id) variantTagMap.set(`${asset.id}::id:${picked.id}`, b);
+        if (picked.path) variantTagMap.set(`${asset.id}::p:${normFp(picked.path)}`, b);
+        if (picked.subKey) variantTagMap.set(`${asset.id}::k:${String(picked.subKey).trim().toLowerCase()}`, b);
+        if (picked.label) variantTagMap.set(`${asset.id}::l:${String(picked.label).trim().toLowerCase()}`, b);
+        if (picked.item && picked.item.handle) variantTagMap.set(`${asset.id}::h:${String(picked.item.handle).trim().toLowerCase()}`, b);
+      }
+    };
+
+    // Pin source video as @视频1 ALWAYS
+    if (sourceVideoPath && String(sourceVideoPath).trim()) {
+      addVid(sourceVideoPath, { name: "源视频", handle: "源视频", role: "source_video", isSource: true });
+    }
+
+    // Collect ordered refs from cfg.refs + inline @handle tokens in prompt
+    const orderedRefs = [];
+    const seenRefKey = new Set();
+    const pushRefObj = (r) => {
+      if (!r || !r.assetId) return;
+      const ast = assetMap.get(r.assetId);
+      if (!ast) return;
+      const k = shotRefMatchKey(r, ast);
+      if (seenRefKey.has(k)) return;
+      seenRefKey.add(k);
+      orderedRefs.push({
+        asset: ast,
+        refId: r.refId || "",
+        variant: r.variant || "",
+        role: r.role || defaultRefRoleForAsset(ast),
+      });
+    };
+    (cfg.refs || []).forEach((r) => {
+      let assetId = r.assetId;
+      if (!assetId && (r.handle || r.name)) {
+        const hit = findAssetRefByToken(r.handle || r.name, assets, null);
+        if (hit && hit.asset) assetId = hit.asset.id;
+      }
+      if (assetId) pushRefObj(Object.assign({}, r, { assetId }));
+    });
+
+    const rawPrompt = String(cfg.prompt || "");
+    const namedSpans = findNamedAssetRefSpans(rawPrompt, assets);
+    for (const sp of namedSpans) {
+      if (!sp.asset || !sp.asset.id) continue;
+      if (!sp.isSubRef && orderedRefs.some((it) => it.asset.id === sp.asset.id)) continue;
+      pushRefObj({ assetId: sp.asset.id, refId: sp.refId || "", variant: sp.variant || "", role: defaultRefRoleForAsset(sp.asset) });
+    }
+    const hRe = new RegExp(ASSET_REF_RE.source, "g");
+    let hm;
+    while ((hm = hRe.exec(rawPrompt))) {
+      if (/^(?:图|图片|image|img|参考图|视频|video|音频|audio)\s*\d+$/i.test(hm[1])) continue;
+      if (namedSpans.some((sp) => hm.index >= sp.start && hm.index < sp.end)) continue;
+      const rh = findAssetRefByToken(hm[1], assets, null);
+      if (!rh || !rh.asset || !rh.asset.id) continue;
+      if (!rh.isSubRef && orderedRefs.some((it) => it.asset.id === rh.asset.id)) continue;
+      pushRefObj({ assetId: rh.asset.id, refId: rh.refId || "", variant: rh.variant || "", role: defaultRefRoleForAsset(rh.asset) });
+    }
+
+    // Bind assets into media arrays
+    for (const item of orderedRefs) {
+      const { asset, refId, variant, role } = item;
+      const picked = resolveAssetRefItem(asset, refId || variant);
+      const isVidAsset = role === "ref_video" || asset.kind === "video" || (asset.mediaPath && /\.(mp4|mov|webm|mkv|avi|m4v)$/i.test(asset.mediaPath));
+      const isAudAsset = role === "ref_audio" || asset.kind === "audio" || (asset.mediaPath && /\.(mp3|wav|m4a|ogg|flac|aac)$/i.test(asset.mediaPath));
+
+      if (role === "first_frame" && picked.path) {
+        firstFrame = picked.path;
+        if (!isFirstLastMode) {
+          const b = addImg(picked.path, { assetId: asset.id, refId: picked.id || refId, handle: asset.handle || asset.name, name: asset.name, role: "first_frame" });
+          registerKeys(asset, picked, b);
+        }
+      } else if (role === "last_frame" && picked.path) {
+        lastFrame = picked.path;
+      } else if (isVidAsset && (picked.path || asset.mediaPath)) {
+        const b = addVid(picked.path || asset.mediaPath, { assetId: asset.id, handle: asset.handle || asset.name, name: asset.name, role: "ref_video" });
+        registerKeys(asset, picked, b);
+      } else if (isAudAsset && (picked.path || asset.mediaPath || (asset.voiceBinding && asset.voiceBinding.refAudio))) {
+        const ap = picked.path || asset.mediaPath || (asset.voiceBinding && asset.voiceBinding.refAudio);
+        const b = addAud(ap, { assetId: asset.id, handle: asset.handle || asset.name, name: asset.name, role: "ref_audio" });
+        registerKeys(asset, picked, b);
+      } else if (picked.path && /\.(png|jpe?g|webp|bmp|gif|avif)$/i.test(picked.path)) {
+        if (!isFirstLastMode) {
+          const b = addImg(picked.path, { assetId: asset.id, refId: picked.id || refId, handle: asset.handle || asset.name, name: asset.name, variant: picked.label || variant, role: "ref_image" });
+          registerKeys(asset, picked, b);
+        }
+      }
+    }
+
+    // Append extra raw media paths
+    (cfg.extraRefImages || []).forEach((fp) => { if (!isFirstLastMode) addImg(fp, { role: "ref_image" }); });
+    (cfg.extraRefVideos || []).forEach((fp) => addVid(fp, { role: "ref_video" }));
+    (cfg.extraRefAudios || []).forEach((fp) => addAud(fp, { role: "ref_audio" }));
+
+    // Rewrite @tokens in prompt
+    const lookupTag = (r) => {
+      const a = r.asset;
+      if (!a || !a.id) return null;
+      if (r.refId) {
+        const byId = variantTagMap.get(`${a.id}::id:${r.refId}`);
+        if (byId) return byId;
+      }
+      if (r.refItem && r.refItem.path) {
+        const byP = variantTagMap.get(`${a.id}::p:${normFp(r.refItem.path)}`);
+        if (byP) return byP;
+      }
+      if (r.variant) {
+        const vl = String(r.variant).trim().toLowerCase();
+        return variantTagMap.get(`${a.id}::k:${vl}`) || variantTagMap.get(`${a.id}::l:${vl}`) || variantTagMap.get(`${a.id}::h:${vl}`) || assetTagMap.get(a.id) || null;
+      }
+      return assetTagMap.get(a.id) || null;
+    };
+
+    const reps = [];
+    for (const sp of namedSpans) {
+      reps.push({ start: sp.start, end: sp.end, text: sp.text, cap: sp.cap, asset: sp.asset, refItem: sp.refItem || null, refId: sp.refId || "", variant: sp.variant || "" });
+    }
+    const reIn = new RegExp(ASSET_REF_RE.source, "g");
+    let m;
+    while ((m = reIn.exec(rawPrompt))) {
+      if (!m[0]) break;
+      const idxM = /^(?:图|图片|image|img|参考图)\s*(\d+)$/i.exec(m[1]);
+      if (idxM) { reps.push({ start: m.index, end: m.index + m[0].length, text: m[0], normalizedTag: `@图${idxM[1]}` }); continue; }
+      const vidM = /^(?:视频|video)\s*(\d+)$/i.exec(m[1]);
+      if (vidM) { reps.push({ start: m.index, end: m.index + m[0].length, text: m[0], normalizedTag: `@视频${vidM[1]}` }); continue; }
+      const audM = /^(?:音频|audio)\s*(\d+)$/i.exec(m[1]);
+      if (audM) { reps.push({ start: m.index, end: m.index + m[0].length, text: m[0], normalizedTag: `@音频${audM[1]}` }); continue; }
+      const rh = findAssetRefByToken(m[1], assets, null);
+      reps.push({ start: m.index, end: m.index + m[0].length, text: m[0], cap: m[1], asset: rh ? rh.asset : null, refItem: rh ? rh.refItem : null, refId: rh ? rh.refId : "", variant: rh ? rh.variant : "" });
+    }
+    reps.sort((a, b) => a.start - b.start || (b.end - b.start) - (a.end - a.start));
+    let compiledPrompt = "";
+    let cur = 0;
+    for (const r of reps) {
+      if (r.start < cur) continue;
+      if (r.start > cur) compiledPrompt += rawPrompt.slice(cur, r.start);
+      if (r.normalizedTag) compiledPrompt += r.normalizedTag;
+      else if (r.asset && r.asset.id) {
+        const b = lookupTag(r);
+        compiledPrompt += (b && b.tag) ? b.tag : (r.asset.name || r.asset.handle || r.cap);
+      } else compiledPrompt += r.text;
+      cur = r.end;
+    }
+    if (cur < rawPrompt.length) compiledPrompt += rawPrompt.slice(cur);
+
+    return {
+      prompt: compiledPrompt.trim(),
+      negative: String(cfg.negativePrompt || "").trim(),
+      refImages,
+      refVideos,
+      refAudios,
+      firstFrame,
+      lastFrame,
+      refImageBindings,
+      refVideoBindings,
+      refAudioBindings,
+    };
+  }
+
   function createDefaultVideoNode(over, look) {
     const lk = look || {};
     const o = over && typeof over === "object" ? over : {};
-    return Object.assign(
+    const merged = Object.assign(
       {
         engineType: "cloud", // "cloud" | "local_h3" | "cloud_compute"
         providerId: "",
@@ -2266,6 +3364,92 @@
       },
       o,
     );
+    merged.extraParams = formatExtraParamsJson(merged.extraParams);
+    return merged;
+  }
+
+  const BATCH_VIDEO_CONFIG_FIELDS = [
+    "engineType",
+    "providerId",
+    "model",
+    "mediaMode",
+    "resolution",
+    "ratio",
+    "duration",
+    "useAlignedAudioRef",
+    "h3Mode",
+    "steps",
+    "fps",
+    "seed",
+    "taskType",
+    "shotType",
+    "outputFormat",
+    "returnLastFrame",
+    "watermark",
+    "enhancePrompt",
+    "negativePrompt",
+  ];
+
+  function computeBatchVideoConfigConsensus(shots, look) {
+    const list = Array.isArray(shots) ? shots.filter(Boolean) : [];
+    const fields = {};
+    if (!list.length) {
+      for (const k of BATCH_VIDEO_CONFIG_FIELDS) {
+        fields[k] = { uniform: false, value: null, selectValue: "" };
+      }
+      return { count: 0, hasMixed: false, fields };
+    }
+    const normNodes = list.map((s) => {
+      const rawVn = s.videoNode && typeof s.videoNode === "object" ? s.videoNode : {};
+      const vn = createDefaultVideoNode(rawVn, look);
+      const rawDur = rawVn.duration;
+      vn.duration = Number.isFinite(Number(rawDur)) && Number(rawDur) !== 0
+        ? Math.round(Number(rawDur))
+        : (Number.isFinite(Number(s.durationSec)) && Number(s.durationSec) > 0 ? Math.round(Number(s.durationSec)) : 5);
+      vn.negativePrompt = String(rawVn.negativePrompt ?? s.negativePrompt ?? "").trim();
+      return vn;
+    });
+    let hasMixed = false;
+    for (const k of BATCH_VIDEO_CONFIG_FIELDS) {
+      const firstRaw = normNodes[0][k];
+      const normVal = (v) => {
+        if (typeof firstRaw === "boolean") return !!v;
+        if (typeof firstRaw === "number") return Number.isFinite(Number(v)) ? Number(v) : 0;
+        return String(v ?? "");
+      };
+      const base = normVal(firstRaw);
+      let same = true;
+      for (let i = 1; i < normNodes.length; i++) {
+        if (normVal(normNodes[i][k]) !== base) {
+          same = false;
+          break;
+        }
+      }
+      if (same) {
+        fields[k] = {
+          uniform: true,
+          value: base,
+          selectValue: typeof base === "boolean" ? (base ? "true" : "false") : String(base),
+        };
+      } else {
+        hasMixed = true;
+        fields[k] = { uniform: false, value: null, selectValue: "" };
+      }
+    }
+    return { count: list.length, hasMixed, fields };
+  }
+
+  const PREVIZ_3D_SHADE_MODES = ["shaded", "clay", "wire", "depth"];
+
+  function normalizePrevizTracksState(raw) {
+    const o = raw && typeof raw === "object" ? raw : {};
+    const show3d = o.show3d !== false;
+    const showSketch = o.showSketch !== false;
+    let activeMode = (o.activeMode === "3d" || o.activeMode === "sketch") ? o.activeMode : "none";
+    if (activeMode === "3d" && !show3d) activeMode = "none";
+    if (activeMode === "sketch" && !showSketch) activeMode = "none";
+    const shadeMode3d = PREVIZ_3D_SHADE_MODES.includes(o.shadeMode3d) ? o.shadeMode3d : "shaded";
+    return { activeMode, show3d, showSketch, shadeMode3d };
   }
 
   function createDefaultTimeline(look) {
@@ -2279,6 +3463,7 @@
         { id: "a1", kind: "audio", name: "A1 音频", muted: false, locked: false, visible: true, volume: 1.0 },
       ],
       clips: [],
+      previzTracks: normalizePrevizTracksState({}),
       audioMix: {
         ducking: true,
         duckDepthDb: -10,
@@ -2738,6 +3923,13 @@
       if (!Array.isArray(w.tasks)) w.tasks = [];
       if (!Array.isArray(w.auditLog)) w.auditLog = [];
       if (!w.cacheIndex || typeof w.cacheIndex !== "object") w.cacheIndex = {};
+      const rawFix = raw.videoFixConfigs && typeof raw.videoFixConfigs === "object" ? raw.videoFixConfigs : {};
+      w.videoFixConfigs = {};
+      for (const fk of Object.keys(rawFix)) {
+        if (rawFix[fk] && typeof rawFix[fk] === "object") {
+          w.videoFixConfigs[fk] = normalizeVideoFixConfig(rawFix[fk], look);
+        }
+      }
       return ensureDashboardGridLayout(w);
     }
 
@@ -4034,8 +5226,10 @@
     const variantTagMap = new Map(); // `${asset.id}::...` -> exact binding
     const refTagMap = {}; // "@图1" / "@视频1" / "@音频1" -> binding
 
-    let firstFrame = String((shot && shot.continuity && shot.continuity.startFramePath) || "");
+    const overrideFirstFrame = String(o.overrideFirstFrame || "").trim();
+    let firstFrame = overrideFirstFrame || String((shot && shot.continuity && shot.continuity.startFramePath) || "");
     let lastFrame = String((shot && shot.continuity && shot.continuity.endFramePath) || "");
+    const prevTailDependency = detectShotPrevTailDependency(shot, chapter);
     const seenImg = new Set();
     const seenVid = new Set();
     const seenAud = new Set();
@@ -4244,10 +5438,24 @@
           variant: sp.variant || "",
         });
       }
+      const rePrevTail = new RegExp(PREV_TAIL_PROMPT_RE.source, "gi");
+      let pm;
+      while ((pm = rePrevTail.exec(src))) {
+        if (!pm[0]) break;
+        const firstTag = !isFirstLastMode && firstFrame && refImageBindings[0] ? refImageBindings[0].tag : "";
+        reps.push({
+          start: pm.index,
+          end: pm.index + pm[0].length,
+          text: pm[0],
+          cap: pm[0].slice(1),
+          normalizedTag: firstTag || (isFirstLastMode && firstFrame ? "首帧画面" : pm[0]),
+        });
+      }
       const reInline = new RegExp(ASSET_REF_RE.source, "g");
       let m;
       while ((m = reInline.exec(src))) {
         if (!m[0]) break;
+        if (new RegExp("^" + PREV_TAIL_PROMPT_RE.source.slice(0) + "$", "i").test(m[0])) continue;
         const idxM = /^(?:图|图片|image|img|参考图)\s*(\d+)$/i.exec(m[1]);
         if (idxM) {
           reps.push({ start: m.index, end: m.index + m[0].length, text: m[0], cap: m[1], normalizedTag: `@图${idxM[1]}` });
@@ -4364,6 +5572,7 @@
       refTagMap,
       firstFrame,
       lastFrame,
+      prevTailDependency,
       resolvedAssets: resolved.map((r) => ({ id: r.asset.id, name: r.asset.name, kind: r.asset.kind, role: r.role, source: r.source, refId: r.refId || "", variant: r.variant })),
       unresolvedHandles,
       activeIronRules: ironDocs.map((d) => ({ id: d.id, title: d.title })),
@@ -5320,9 +6529,327 @@
     }
     out.sections = normalizeAudioSections(out.sections);
     out.markers = normalizeAudioMarkers(out.markers);
+    out.previzTracks = normalizePrevizTracksState(out.previzTracks);
     if (!out.audioMix) out.audioMix = createDefaultTimeline(look).audioMix;
     if (!out.compliance) out.compliance = createDefaultTimeline(look).compliance;
     return out;
+  }
+
+  function pickPrevizMedia(pv) {
+    if (!pv || typeof pv !== "object") return null;
+    const renders = Array.isArray(pv.renders) ? pv.renders : [];
+    const lastVid = String(pv.lastVideoPath || "").trim();
+    if (lastVid) return { mediaKind: "video", path: lastVid };
+    const rVid = renders.find((r) => r && r.kind === "video" && String(r.path || "").trim());
+    if (rVid) return { mediaKind: "video", path: String(rVid.path).trim() };
+    const lastImg = String(pv.lastImagePath || "").trim();
+    if (lastImg) return { mediaKind: "image", path: lastImg };
+    const rImg = renders.find((r) => r && r.kind !== "video" && String(r.path || "").trim());
+    if (rImg) return { mediaKind: "image", path: String(rImg.path).trim() };
+    const scPng = String(pv.scultaPngPath || "").trim();
+    if (scPng) return { mediaKind: "image", path: scPng };
+    if (String(pv.glbPath || "").trim() || (Array.isArray(pv.parts) && pv.parts.length > 0)) {
+      return { mediaKind: "model", path: "" };
+    }
+    return null;
+  }
+
+  function collectTimelinePrevizTracks(chapter, timeline) {
+    const ch = chapter && typeof chapter === "object" ? chapter : null;
+    const tl = timeline || (ch && ch.timeline) || null;
+    const state = normalizePrevizTracksState(tl && tl.previzTracks);
+    const shots = ch && Array.isArray(ch.shots) ? ch.shots : [];
+    const clips = tl && Array.isArray(tl.clips) ? tl.clips : [];
+    const videoTrackIds = new Set(
+      (tl && Array.isArray(tl.tracks) ? tl.tracks : [])
+        .filter((t) => t && t.kind === "video")
+        .map((t) => t.id),
+    );
+    const items3d = [];
+    const itemsSketch = [];
+    let fallbackCursor = 0;
+
+    for (let si = 0; si < shots.length; si++) {
+      const sh = shots[si];
+      if (!sh || !sh.id) continue;
+      const subTl = computeSubShotTimeline(sh);
+      const linkedClips = clips
+        .filter((c) => c && c.fromShotId === sh.id && (videoTrackIds.has(c.trackId) || c.kind === "video" || c.kind === "image"))
+        .slice()
+        .sort((a, b) => (Number(a.timelineStartSec) || 0) - (Number(b.timelineStartSec) || 0));
+
+      let windows;
+      if (linkedClips.length > 0) {
+        windows = linkedClips.map((c) => {
+          const startSec = round3(Math.max(0, Number(c.timelineStartSec) || 0));
+          const durationSec = round3(Math.max(0.05, Number(c.durationSec) || 0.5));
+          if (startSec + durationSec > fallbackCursor) fallbackCursor = round3(startSec + durationSec);
+          return {
+            startSec,
+            durationSec,
+            endSec: round3(startSec + durationSec),
+            sourceInSec: Math.max(0, Number(c.sourceInSec) || 0),
+            speed: normalizeSpeed(c.speed),
+            clipId: c.id || "",
+          };
+        });
+      } else {
+        const dur = round3(Math.max(0.5, Number(subTl.totalDurationSec) || Number(sh.durationSec) || 2));
+        const startSec = round3(fallbackCursor);
+        const endSec = round3(startSec + dur);
+        fallbackCursor = endSec;
+        windows = [{
+          startSec,
+          durationSec: dur,
+          endSec,
+          sourceInSec: 0,
+          speed: 1,
+          clipId: "",
+        }];
+      }
+
+      const shotCode = String(sh.code || `S${si + 1}`);
+      const shotTitle = String(sh.title || "");
+      // 只读拷贝 previzStage，兼容旧版存放在 subShots[].previz 的数据（不改写原 shot 对象）
+      const pvStage = createDefaultPrevizStage(sh.previzStage);
+      if (!pvStage.glbPath && Array.isArray(sh.subShots)) {
+        const legacy = sh.subShots.find((ss) => ss && ss.previz && (ss.previz.glbPath || ss.previz.scultaCode || (Array.isArray(ss.previz.cameraTrack) && ss.previz.cameraTrack.length) || (Array.isArray(ss.previz.renders) && ss.previz.renders.length)));
+        if (legacy && legacy.previz) {
+          const lv = legacy.previz;
+          if (!pvStage.glbPath && lv.glbPath) pvStage.glbPath = String(lv.glbPath);
+          if (!pvStage.scultaPngPath && lv.scultaPngPath) pvStage.scultaPngPath = String(lv.scultaPngPath);
+          if (!pvStage.lastImagePath && lv.lastImagePath) pvStage.lastImagePath = String(lv.lastImagePath);
+          if (!pvStage.lastVideoPath && lv.lastVideoPath) pvStage.lastVideoPath = String(lv.lastVideoPath);
+          if ((!pvStage.cameraTrack || !pvStage.cameraTrack.length) && Array.isArray(lv.cameraTrack) && lv.cameraTrack.length) pvStage.cameraTrack = clone(lv.cameraTrack);
+          if ((!pvStage.actorTracks || !Object.keys(pvStage.actorTracks).length) && lv.actorTracks && typeof lv.actorTracks === "object") pvStage.actorTracks = clone(lv.actorTracks);
+          if (!pvStage.renders.length && Array.isArray(lv.renders) && lv.renders.length) pvStage.renders = clone(lv.renders);
+          if (lv.shadeMode) pvStage.shadeMode = String(lv.shadeMode);
+        }
+      }
+      const stageVid = (String(pvStage.lastVideoPath || "").trim())
+        ? { mediaKind: "video", path: String(pvStage.lastVideoPath).trim() }
+        : (() => {
+            const rv = (pvStage.renders || []).find((r) => r && r.kind === "video" && String(r.path || "").trim());
+            return rv ? { mediaKind: "video", path: String(rv.path).trim() } : null;
+          })();
+      const subMediaList = subTl.spans.map((sp) => {
+        const ss = sp.subShot;
+        const m = pickPrevizMedia(ss && ss.previz);
+        return m ? { sp, media: m } : null;
+      }).filter(Boolean);
+      const hasSubVisual3d = subMediaList.some((x) => x.media.mediaKind === "video" || x.media.mediaKind === "image");
+      const stageFallback = pickPrevizMedia(pvStage);
+      const thumbPath = (stageFallback && stageFallback.mediaKind === "image" && stageFallback.path)
+        ? stageFallback.path
+        : (() => {
+            const rImg = (pvStage.renders || []).find((r) => r && r.kind !== "video" && String(r.path || "").trim());
+            if (rImg) return String(rImg.path).trim();
+            return String(pvStage.lastImagePath || pvStage.scultaPngPath || "").trim();
+          })();
+
+      for (const w of windows) {
+        const winSrcEnd = w.sourceInSec + w.durationSec * w.speed;
+        const projectSpan = (sp) => {
+          const vs = Math.max(w.sourceInSec, sp.startSec);
+          const ve = Math.min(winSrcEnd, sp.endSec);
+          if (ve <= vs + 0.02) return null;
+          const ts = round3(w.startSec + (vs - w.sourceInSec) / w.speed);
+          const te = round3(w.startSec + (ve - w.sourceInSec) / w.speed);
+          return { timelineStartSec: ts, timelineEndSec: te, durationSec: round3(Math.max(0.02, te - ts)) };
+        };
+
+        // 3D 预演投影（只读）：整段视频 > 实时 GLB 3D 动画(3d_live) > 分镜级视频/图 > 整段静图 > 已建模占位
+        if (stageVid) {
+          items3d.push({
+            id: `pv3d:${sh.id}:${w.clipId || w.startSec}`,
+            mode: "3d",
+            mediaKind: "video",
+            path: stageVid.path,
+            thumbPath,
+            glbPath: String(pvStage.glbPath || "").trim(),
+            sourceInSec: w.sourceInSec,
+            speed: w.speed,
+            style: pvStage.shadeMode || "clay",
+            prompt: "",
+            shotId: sh.id,
+            shotCode,
+            shotTitle,
+            subShotId: "",
+            subShotOrder: 0,
+            subShotTitle: "",
+            label: `${shotCode}${shotTitle ? " · " + shotTitle : ""}`,
+            timelineStartSec: w.startSec,
+            timelineEndSec: w.endSec,
+            durationSec: w.durationSec,
+            clipId: w.clipId,
+          });
+        } else if (String(pvStage.glbPath || "").trim()) {
+          items3d.push({
+            id: `pv3d:${sh.id}:${w.clipId || w.startSec}`,
+            mode: "3d",
+            mediaKind: "3d_live",
+            path: thumbPath,
+            glbPath: String(pvStage.glbPath).trim(),
+            sourceInSec: w.sourceInSec,
+            speed: w.speed,
+            hasCameraTrack: Array.isArray(pvStage.cameraTrack) && pvStage.cameraTrack.length > 0,
+            style: pvStage.shadeMode || "clay",
+            prompt: "",
+            shotId: sh.id,
+            shotCode,
+            shotTitle,
+            subShotId: "",
+            subShotOrder: 0,
+            subShotTitle: "",
+            label: `${shotCode}${shotTitle ? " · " + shotTitle : ""}`,
+            timelineStartSec: w.startSec,
+            timelineEndSec: w.endSec,
+            durationSec: w.durationSec,
+            clipId: w.clipId,
+          });
+        } else if (hasSubVisual3d) {
+          for (const { sp, media } of subMediaList) {
+            if (media.mediaKind === "model") continue;
+            const pr = projectSpan(sp);
+            if (!pr) continue;
+            const ss = sp.subShot;
+            items3d.push({
+              id: `pv3d:${sh.id}:${ss.id}:${w.clipId || w.startSec}`,
+              mode: "3d",
+              mediaKind: media.mediaKind,
+              path: media.path,
+              sourceInSec: w.sourceInSec,
+              speed: w.speed,
+              style: (ss.previz && ss.previz.shadeMode) || "clay",
+              prompt: "",
+              shotId: sh.id,
+              shotCode,
+              shotTitle,
+              subShotId: ss.id,
+              subShotOrder: sp.order,
+              subShotTitle: String(ss.title || ""),
+              label: `${shotCode} #${sp.order}${ss.title ? " · " + ss.title : ""}`,
+              timelineStartSec: pr.timelineStartSec,
+              timelineEndSec: pr.timelineEndSec,
+              durationSec: pr.durationSec,
+              clipId: w.clipId,
+            });
+          }
+        } else if (stageFallback) {
+          items3d.push({
+            id: `pv3d:${sh.id}:${w.clipId || w.startSec}`,
+            mode: "3d",
+            mediaKind: stageFallback.mediaKind,
+            path: stageFallback.path,
+            sourceInSec: w.sourceInSec,
+            speed: w.speed,
+            style: pvStage.shadeMode || "clay",
+            prompt: "",
+            shotId: sh.id,
+            shotCode,
+            shotTitle,
+            subShotId: "",
+            subShotOrder: 0,
+            subShotTitle: "",
+            label: stageFallback.mediaKind === "model"
+              ? `${shotCode} · 3D已建模(待出图)`
+              : `${shotCode}${shotTitle ? " · " + shotTitle : ""}`,
+            timelineStartSec: w.startSec,
+            timelineEndSec: w.endSec,
+            durationSec: w.durationSec,
+            clipId: w.clipId,
+          });
+        } else if (subMediaList.length) {
+          items3d.push({
+            id: `pv3d:${sh.id}:${w.clipId || w.startSec}`,
+            mode: "3d",
+            mediaKind: "model",
+            path: "",
+            style: pvStage.shadeMode || "clay",
+            prompt: "",
+            shotId: sh.id,
+            shotCode,
+            shotTitle,
+            subShotId: "",
+            subShotOrder: 0,
+            subShotTitle: "",
+            label: `${shotCode} · 3D已建模(待出图)`,
+            timelineStartSec: w.startSec,
+            timelineEndSec: w.endSec,
+            durationSec: w.durationSec,
+            clipId: w.clipId,
+          });
+        }
+
+        // 漫画分镜预演投影（逐分镜 sketch.path）
+        for (const sp of subTl.spans) {
+          const ss = sp.subShot;
+          const sk = ss && ss.sketch;
+          if (!sk || !String(sk.path || "").trim()) continue;
+          const pr = projectSpan(sp);
+          if (!pr) continue;
+          itemsSketch.push({
+            id: `pvsk:${sh.id}:${ss.id}:${w.clipId || w.startSec}`,
+            mode: "sketch",
+            mediaKind: "image",
+            path: String(sk.path).trim(),
+            style: String(sk.style || "storyboard_bw"),
+            prompt: String(sk.prompt || ""),
+            shotId: sh.id,
+            shotCode,
+            shotTitle,
+            subShotId: ss.id,
+            subShotOrder: sp.order,
+            subShotTitle: String(ss.title || ""),
+            label: `${shotCode} #${sp.order}${ss.title ? " · " + ss.title : ""}`,
+            timelineStartSec: pr.timelineStartSec,
+            timelineEndSec: pr.timelineEndSec,
+            durationSec: pr.durationSec,
+            clipId: w.clipId,
+          });
+        }
+      }
+    }
+
+    items3d.sort((a, b) => a.timelineStartSec - b.timelineStartSec || a.timelineEndSec - b.timelineEndSec);
+    itemsSketch.sort((a, b) => a.timelineStartSec - b.timelineStartSec || a.timelineEndSec - b.timelineEndSec);
+    const has3d = items3d.length > 0;
+    const hasSketch = itemsSketch.length > 0;
+    let effectiveActiveMode = "none";
+    if (state.activeMode === "3d" && has3d && state.show3d) effectiveActiveMode = "3d";
+    else if (state.activeMode === "sketch" && hasSketch && state.showSketch) effectiveActiveMode = "sketch";
+    let maxEndSec = 0;
+    for (const it of items3d) if (it.timelineEndSec > maxEndSec) maxEndSec = it.timelineEndSec;
+    for (const it of itemsSketch) if (it.timelineEndSec > maxEndSec) maxEndSec = it.timelineEndSec;
+    return {
+      has3d,
+      hasSketch,
+      items3d,
+      itemsSketch,
+      state,
+      effectiveActiveMode,
+      maxEndSec: round3(maxEndSec),
+    };
+  }
+
+  function resolvePrevizItemAt(previzData, mode, sec) {
+    if (!previzData || (mode !== "3d" && mode !== "sketch")) return null;
+    const list = mode === "3d" ? previzData.items3d : previzData.itemsSketch;
+    if (!Array.isArray(list) || !list.length) return null;
+    const t = Math.max(0, Number(sec) || 0);
+    for (let i = 0; i < list.length; i++) {
+      const it = list[i];
+      if (t >= it.timelineStartSec && t < it.timelineEndSec) return it;
+    }
+    if (t > 0) {
+      for (let i = list.length - 1; i >= 0; i--) {
+        const it = list[i];
+        if (t >= it.timelineStartSec && t <= it.timelineEndSec + 0.05 && Math.abs(t - it.timelineEndSec) <= 0.05) {
+          return it;
+        }
+      }
+    }
+    return null;
   }
 
   function normAudioPathKey(p) {
@@ -5617,7 +7144,7 @@
         promptText: "",
         videoNode: createDefaultVideoNode({
           duration: dur,
-          useAlignedAudioRef: useAlignedAudioRef !== false,
+          useAlignedAudioRef: useAlignedAudioRef === true,
           alignedAudioTrackIds: Array.isArray(alignedAudioTrackIds) ? alignedAudioTrackIds.slice() : [],
         }, work && work.look),
       }, work && work.look);
@@ -5970,16 +7497,15 @@
     for (const sh of shots) {
       if (!sh || !sh.id || existingVideoShotIds.has(sh.id)) continue;
       const take = selectedTakeOf(sh);
-      const mediaPath = (take && take.path) || (sh.continuity && sh.continuity.startFramePath) || "";
-      const hasVideo = !!(take && take.path && !/\.(png|jpe?g|webp|bmp|gif)$/i.test(take.path));
+      const hasVideo = !!(take && take.path && !/\.(png|jpe?g|webp|bmp|gif|avif|svg)$/i.test(take.path));
+      const mediaPath = hasVideo ? take.path : "";
       const subTotal = !hasVideo ? computeSubShotTimeline(sh).totalDurationSec : 0;
       const dur = Math.max(0.5, Number(hasVideo ? sh.durationSec : (subTotal || sh.durationSec)) || 4);
-      const isImg = /\.(png|jpe?g|webp|bmp|gif)$/i.test(mediaPath);
       tl.clips.push({
         id: uid("clip"),
         trackId: targetVideoTr.id,
         fromShotId: sh.id,
-        kind: isImg ? "image" : "video",
+        kind: "video",
         label: sh.title ? `${sh.code} · ${sh.title}` : sh.code,
         path: mediaPath,
         timelineStartSec: round3(cursor),
@@ -6199,6 +7725,49 @@
       if (end > maxEnd) maxEnd = end;
     }
     return round3(maxEnd);
+  }
+
+  function sliceTimelineRange(timeline, startSec, endSec) {
+    const tl = clone(timeline || { tracks: [], clips: [] });
+    if (!Array.isArray(tl.clips)) tl.clips = [];
+    const s = Math.max(0, Number(startSec) || 0);
+    const rawEnd = endSec === undefined || endSec === null || endSec === "" ? NaN : Number(endSec);
+    const hasEnd = Number.isFinite(rawEnd) && rawEnd > 0;
+    if (s <= 0 && !hasEnd) return tl;
+    const total = timelineDurationSec(tl);
+    const e = hasEnd ? rawEnd : Math.max(s, total);
+    if (e <= s) {
+      tl.clips = [];
+      return tl;
+    }
+    const nextClips = [];
+    for (const c of tl.clips) {
+      if (!c) continue;
+      const cs = Math.max(0, Number(c.timelineStartSec) || 0);
+      const cd = Math.max(0.05, Number(c.durationSec) || 0);
+      const ce = cs + cd;
+      const newStart = Math.max(cs, s);
+      const newEnd = Math.min(ce, e);
+      if (newEnd <= newStart + 0.001) continue;
+      const deltaIn = newStart - cs;
+      const deltaOut = ce - newEnd;
+      const speed = normalizeSpeed(c.speed);
+      const next = Object.assign({}, c);
+      next.timelineStartSec = round3(newStart - s);
+      next.durationSec = round3(Math.max(0.05, newEnd - newStart));
+      next.sourceInSec = round3((Number(c.sourceInSec) || 0) + deltaIn * speed);
+      const rawFi = Math.max(0, Number(c.fadeInSec) || 0);
+      const rawFo = Math.max(0, Number(c.fadeOutSec) || 0);
+      next.fadeInSec = deltaIn > 0.001 ? 0 : round3(Math.min(rawFi, next.durationSec));
+      next.fadeOutSec = deltaOut > 0.001 ? 0 : round3(Math.min(rawFo, next.durationSec));
+      if (next.fadeInSec + next.fadeOutSec > next.durationSec) {
+        next.fadeOutSec = round3(Math.max(0, next.durationSec - next.fadeInSec));
+      }
+      nextClips.push(next);
+    }
+    nextClips.sort((a, b) => (Number(a.timelineStartSec) || 0) - (Number(b.timelineStartSec) || 0));
+    tl.clips = nextClips;
+    return tl;
   }
 
   function computeSnapTime(timeline, rawSec, pxPerSec, excludeClipIdOrSet, playheadSec, snapPx, extraOpts) {
@@ -6503,7 +8072,7 @@
     return String(p || "").replace(/\\/g, "/").toLowerCase().trim();
   }
 
-  function buildVidVerLabel({ isOriginal, upscaleFactor, upscaleCount, fps, interpCount, suffix }) {
+  function buildVidVerLabel({ isOriginal, isFix, upscaleFactor, upscaleCount, fps, interpCount, suffix }) {
     const parts = [];
     if (upscaleCount > 0 || upscaleFactor > 1) {
       const f = Number(upscaleFactor) > 1 ? Number(upscaleFactor) : 2;
@@ -6515,6 +8084,10 @@
     if (parts.length) {
       if (Number(fps) > 0 && interpCount <= 0) parts.push(`${Math.round(Number(fps))}fps`);
       return parts.join(" · ");
+    }
+    if (isFix) {
+      const sx = String(suffix || "").trim();
+      return sx && sx !== "fix" && !/^修复/.test(sx) ? `修复 (${sx})` : (sx && /^修复/.test(sx) ? sx : "修复 (fix)");
     }
     if (isOriginal) return suffix ? `原版 (${suffix})` : "原版";
     return suffix ? `Take ${suffix}` : "原版";
@@ -6537,6 +8110,15 @@
         }
         return (Number(b._order) || 0) - (Number(a._order) || 0);
       }
+      const aCur = !!(curNorm && normVidVerPath(a.path) === curNorm);
+      const bCur = !!(curNorm && normVidVerPath(b.path) === curNorm);
+      // Keep original before un-adopted fix candidates; adopted fix floats above original
+      if (a.isFix !== b.isFix) {
+        if (a.isFix && aCur) return -1;
+        if (b.isFix && bCur) return 1;
+        return a.isFix ? 1 : -1;
+      }
+      if (a.isFix && b.isFix) return (Number(b._order) || 0) - (Number(a._order) || 0);
       if (a.isOriginal !== b.isOriginal) return a.isOriginal ? 1 : -1;
       return (Number(b._order) || 0) - (Number(a._order) || 0);
     });
@@ -6548,6 +8130,7 @@
         path: it.path,
         label: buildVidVerLabel(it),
         isHd: !!it.isHd,
+        isFix: !!it.isFix,
         isLatestHd,
         isOriginal: !!it.isOriginal,
         isCurrent: !!(curNorm && normVidVerPath(it.path) === curNorm),
@@ -6573,6 +8156,7 @@
     seqRef.n += 1;
     const prev = map.get(key);
     const stageStr = String((info && info.stage) || "").toLowerCase();
+    const suffixStr = String((info && info.suffix) || "").trim();
     const upCount = Math.max(Number(info && info.upscaleCount) || 0, stageStr.includes("upscaled") ? 1 : 0);
     const ipCount = Math.max(Number(info && info.interpCount) || 0, stageStr.includes("interp") ? 1 : 0);
     const upFactor = Math.max(
@@ -6581,14 +8165,16 @@
     );
     const ipMult = Math.max(Number(info && info.interpMultiplier) || 1, stageStr.includes("interp") ? 2 : 1);
     const isHd = upCount > 0 || ipCount > 0 || upFactor > 1 || stageStr.includes("upscaled") || stageStr.includes("interp");
-    const isOriginal = !isHd && !!(info && info.isOriginal);
+    const isFix = !isHd && (stageStr === "fix" || !!(info && info.isFix) || /^fix(?:_|$)/i.test(suffixStr));
+    const isOriginal = !isHd && !isFix && !!(info && info.isOriginal);
     if (!prev) {
       map.set(key, {
         path: p,
         isHd,
+        isFix,
         isOriginal,
         takeId: String((info && info.takeId) || ""),
-        suffix: String((info && info.suffix) || ""),
+        suffix: suffixStr,
         stage: String((info && info.stage) || ""),
         upscaleFactor: upFactor,
         upscaleCount: upCount,
@@ -6602,10 +8188,11 @@
       return;
     }
     prev.isHd = prev.isHd || isHd;
-    if (prev.isHd) prev.isOriginal = false;
+    prev.isFix = !prev.isHd && (prev.isFix || isFix);
+    if (prev.isHd || prev.isFix) prev.isOriginal = false;
     else prev.isOriginal = prev.isOriginal || isOriginal;
     if (!prev.takeId && info && info.takeId) prev.takeId = String(info.takeId);
-    if (!prev.suffix && info && info.suffix) prev.suffix = String(info.suffix);
+    if (!prev.suffix && suffixStr) prev.suffix = suffixStr;
     if (!prev.stage && info && info.stage) prev.stage = String(info.stage);
     prev.upscaleFactor = Math.max(prev.upscaleFactor, upFactor);
     prev.upscaleCount = Math.max(prev.upscaleCount, upCount);
@@ -6614,7 +8201,7 @@
     if (info && Number(info.fps) > 0) prev.fps = Math.max(prev.fps, Math.round(Number(info.fps)));
     if (info && Number(info.width) > 0) prev.width = Math.max(prev.width, Math.round(Number(info.width)));
     if (info && Number(info.height) > 0) prev.height = Math.max(prev.height, Math.round(Number(info.height)));
-    if (isHd) prev._order = Math.max(prev._order, seqRef.n);
+    if (isHd || isFix) prev._order = Math.max(prev._order, seqRef.n);
   }
 
   function mergeHistoryIntoVidVerMap(map, hist, fallbackOrigPath, seqRef) {
@@ -6707,12 +8294,14 @@
       const lbl = String(g.label || "");
       const isUp = role.includes("upscaled") || /超分/.test(lbl);
       const isIp = role.includes("interp") || /补帧/.test(lbl);
-      const isOrig = role === "original" || role === "raw" || /原片|原版/.test(lbl);
+      const isFix = !isUp && !isIp && (role === "fix" || /修复|\bfix\b/i.test(lbl));
+      const isOrig = !isFix && (role === "original" || role === "raw" || /原片|原版/.test(lbl));
       const fMatch = lbl.match(/(\d+(?:\.\d+)?)x/i);
       const fpsMatch = lbl.match(/(\d+)\s*fps/i);
       upsertVidVer(map, g.path, {
         isOriginal: isOrig && !isUp && !isIp,
-        stage: isUp && isIp ? "upscaled_interp" : isUp ? "upscaled" : isIp ? "interpolated" : (isOrig ? "raw" : ""),
+        isFix,
+        stage: isUp && isIp ? "upscaled_interp" : isUp ? "upscaled" : isIp ? "interpolated" : isFix ? "fix" : (isOrig ? "raw" : ""),
         upscaleFactor: fMatch ? Number(fMatch[1]) : (isUp ? 2 : 1),
         upscaleCount: isUp ? 1 : 0,
         interpCount: isIp ? 1 : 0,
@@ -6784,6 +8373,16 @@
         width: Number(clip.width) || 0,
         height: Number(clip.height) || 0,
       }, seqRef);
+    }
+    if (Array.isArray(clip.fixCandidates)) {
+      for (const fc of clip.fixCandidates) {
+        if (!fc || !fc.path) continue;
+        upsertVidVer(map, fc.path, {
+          isFix: true,
+          stage: "fix",
+          suffix: fc.suffix || fc.label || "fix",
+        }, seqRef);
+      }
     }
     if (clip.fromShotId) {
       let sh = chapter && Array.isArray(chapter.shots) ? chapter.shots.find((s) => s && s.id === clip.fromShotId) : null;
@@ -6896,6 +8495,10 @@
       if (pm.fps > 0 && !hasIp) parts.push(`${pm.fps}fps`);
       return parts.join(" · ");
     }
+    if (stage === "fix") {
+      const sx = String(tk.suffix || "").trim();
+      return sx && sx !== "fix" && !/^修复/.test(sx) ? `修复 (${sx})` : (sx && /^修复/.test(sx) ? sx : "修复 (fix)");
+    }
     if (stage === "alt") return "备选";
     if (stage === "final") return "终版";
     return "原片";
@@ -6910,13 +8513,15 @@
       if (tk.kind === "video") return true;
       return /\.(mp4|mov|webm|mkv|avi|m4v)$/i.test(String(tk.path || ""));
     };
-    const isDerivedTake = (tk) => {
+    const isHdTake = (tk) => {
       if (!isVidTake(tk)) return false;
       const st = String(tk.stage || "").toLowerCase();
       if (st.includes("upscaled") || st.includes("interp")) return true;
       const pm = normalizeVideoPostMeta(tk.postProcess);
       return pm.upscaleCount > 0 || pm.upscaleFactor > 1 || pm.interpCount > 0 || pm.interpMultiplier > 1;
     };
+    const isFixTake = (tk) => isVidTake(tk) && String(tk.stage || "").toLowerCase() === "fix";
+    const isDerivedTake = (tk) => isHdTake(tk) || isFixTake(tk);
     list.forEach((tk) => {
       if (tk.id) byId.set(tk.id, tk);
       const np = normVidVerPath(tk.path);
@@ -6961,13 +8566,15 @@
       const vidFlag = rawItems.some((x) => isVidTake(x.take));
       const versions = rawItems.map(({ take, idx }) => {
         const pm = normalizeVideoPostMeta(take.postProcess);
-        const derived = isDerivedTake(take);
+        const hdFlag = isHdTake(take);
+        const fixFlag = !hdFlag && isFixTake(take);
         return {
           take,
           path: String(take.path || ""),
           label: vidFlag ? formatTakeVersionLabel(take) : (take.stage === "final" ? "终版" : take.stage === "alt" ? "备选" : "原图"),
-          isHd: derived,
-          isOriginal: !derived,
+          isHd: hdFlag,
+          isFix: fixFlag,
+          isOriginal: !hdFlag && !fixFlag,
           upscaleFactor: pm.upscaleFactor,
           upscaleCount: pm.upscaleCount,
           interpCount: pm.interpCount,
@@ -6988,6 +8595,7 @@
           if (a.fps !== b.fps) return b.fps - a.fps;
           return b._idx - a._idx;
         }
+        if (a.isFix !== b.isFix) return a.isFix ? 1 : -1;
         return b._idx - a._idx;
       });
       let markedHd = false;
@@ -6999,6 +8607,7 @@
           path: v.path,
           label: v.label,
           isHd: v.isHd,
+          isFix: !!v.isFix,
           isLatestHd,
           isOriginal: v.isOriginal,
           upscaleFactor: v.upscaleFactor,
@@ -7185,7 +8794,12 @@
 
     if (type === "add_clip") {
       const kind = String(o.kind || "video");
-      const targetTr = ensureTrackExists(tl, o.trackId || (kind === "audio" ? "a1" : kind === "text" ? "t1" : "v1"), kind === "image" ? "video" : kind);
+      const clipPath = String(o.path || "").trim();
+      const isStaticImg = kind === "image" || (kind !== "audio" && kind !== "text" && /\.(png|jpe?g|webp|bmp|gif|avif|svg)$/i.test(clipPath));
+      if (isStaticImg) {
+        return { ok: false, error: "静态图像不允许加入视频剪辑轨道", timeline: tl };
+      }
+      const targetTr = ensureTrackExists(tl, o.trackId || (kind === "audio" ? "a1" : kind === "text" ? "t1" : "v1"), kind);
       const spd = normalizeSpeed(o.speed);
       let srcIn = round3(Math.max(0, Number(o.sourceInSec) || 0));
       let dur = Math.max(0.1, Number(o.durationSec) || 3);
@@ -7974,6 +9588,48 @@
       return { ok: true, timeline: tl };
     }
 
+    if (type === "set_previz_track") {
+      const cur = normalizePrevizTracksState(tl.previzTracks);
+      const next = {
+        activeMode: cur.activeMode,
+        show3d: cur.show3d,
+        showSketch: cur.showSketch,
+        shadeMode3d: cur.shadeMode3d,
+      };
+      if (o.shadeMode3d !== undefined && PREVIZ_3D_SHADE_MODES.includes(o.shadeMode3d)) {
+        next.shadeMode3d = o.shadeMode3d;
+      }
+      if (o.show3d !== undefined) {
+        next.show3d = !!o.show3d;
+        if (!next.show3d && next.activeMode === "3d") next.activeMode = "none";
+      }
+      if (o.showSketch !== undefined) {
+        next.showSketch = !!o.showSketch;
+        if (!next.showSketch && next.activeMode === "sketch") next.activeMode = "none";
+      }
+      if (o.toggleActive === "3d" || o.toggleActive === "sketch") {
+        if (cur.activeMode === o.toggleActive) {
+          next.activeMode = "none";
+        } else {
+          next.activeMode = o.toggleActive;
+          if (o.toggleActive === "3d") next.show3d = true;
+          else next.showSketch = true;
+        }
+      } else if (o.activeMode !== undefined) {
+        if (o.activeMode === "3d") {
+          next.activeMode = "3d";
+          next.show3d = true;
+        } else if (o.activeMode === "sketch") {
+          next.activeMode = "sketch";
+          next.showSketch = true;
+        } else {
+          next.activeMode = "none";
+        }
+      }
+      tl.previzTracks = normalizePrevizTracksState(next);
+      return { ok: true, timeline: tl, previzTracks: clone(tl.previzTracks) };
+    }
+
     return { ok: false, error: "不支持的时间轴操作：" + type };
   }
 
@@ -8187,15 +9843,27 @@
         : !!p.mcpAuthed || !!(cachedMcp && cachedMcp.loggedIn && !cachedMcp.expired);
       const hasCred = !!String(p.apiKey || "").trim() || !!p.isRelay || mcpLoggedIn;
       const model = (Array.isArray(p.models) && p.models[0]) || p.defaultModel || p.name || t;
+      const isRelaySrc = String(p.source || "") === "mtnode-relay";
+      const relaySignedIn =
+        typeof window !== "undefined" && window.MTNodeAuth && typeof window.MTNodeAuth.state === "function"
+          ? !!(window.MTNodeAuth.state() || {}).signedIn
+          : true;
+      const relayBal = Number(p.relay && (p.relay.totalYuan != null ? p.relay.totalYuan : p.relay.balanceYuan)) || 0;
+      const relayZero = isRelaySrc && (!(relayBal > 0) || !!(p.relay && p.relay.blocked));
+      const relaySrcPool =
+        isRelaySrc && Array.isArray(p.models) && p.models.length
+          ? p.models
+          : (isRelaySrc && p.relay && Array.isArray(p.relay.models) ? p.relay.models : []);
       const isRelayVid =
-        String(p.source || "") === "mtnode-relay" &&
+        isRelaySrc &&
+        relaySignedIn &&
         (typeof relayVideoAllowedForClient !== "function" || relayVideoAllowedForClient()) &&
         ((p.relay && p.relay.kinds && Object.values(p.relay.kinds).some((k) => String(k).toLowerCase() === "video")) ||
-          (Array.isArray(p.models) && p.models.some((m) => /happywan/i.test(String(m)))));
+          relaySrcPool.some((m) => /happywan|wan3\.0/i.test(String(m))));
       const relayVidModels = isRelayVid
-        ? (Array.isArray(p.models) ? p.models : []).filter((m) => {
+        ? relaySrcPool.filter((m) => {
             const k = p.relay && p.relay.kinds ? String(p.relay.kinds[m] || "").toLowerCase() : "";
-            return k === "video" || /happywan/i.test(String(m));
+            return k === "video" || /happywan|wan3\.0/i.test(String(m));
           })
         : [];
       if (/^video_/.test(t) || relayVidModels.length > 0) {
@@ -8210,8 +9878,12 @@
           type: t,
           category: "video",
           local: false,
-          healthy: hasCred && !(p.relay && p.relay.blocked),
-          statusText: hasCred && !(p.relay && p.relay.blocked) ? "就绪" : (p.relay && p.relay.blocked ? "余额不足" : isMcp ? "未登录" : "未配置凭据"),
+          healthy: hasCred && !relayZero && !(p.relay && p.relay.blocked),
+          statusText: hasCred && !relayZero && !(p.relay && p.relay.blocked)
+            ? "就绪"
+            : relayZero
+              ? "余额为 0"
+              : (p.relay && p.relay.blocked ? "余额不足" : isMcp ? "未登录" : "未配置凭据"),
           modes: ["t2v", "i2v_first", "fl2v", "r2v"],
           maxDurationSec: t === "video_kling_mcp" || t === "video_happywan" || relayVidModels.some((m) => /happywan/i.test(String(m))) ? 45 : 15,
         });
@@ -8423,17 +10095,127 @@
     return { entries, totalSec: cursor };
   }
 
-  function buildSrtFromTimeline(timeline) {
+  function buildExportEnrichedTimeline(timeline, opts) {
+    const o = opts && typeof opts === "object" ? opts : {};
+    const src = timeline && typeof timeline === "object" ? timeline : {};
+    const tracks = Array.isArray(src.tracks) ? src.tracks.map((t) => (t ? { ...t } : t)).filter(Boolean) : [];
+    const clips = Array.isArray(src.clips) ? src.clips.map((c) => (c ? { ...c } : c)).filter(Boolean) : [];
+    const out = { ...src, tracks, clips };
+
+    const extraVideos = Array.isArray(o.extraVideos) ? o.extraVideos.filter((v) => v && String(v.path || "").trim()) : [];
+    const hasVisualMedia = clips.some((c) => c && (c.kind === "video" || c.kind === "image") && String(c.path || "").trim());
+    const sketchMode = o.includePrevizSketches;
+    const shouldAddSketches = !!o.chapter && (sketchMode === true || (sketchMode === "auto" && !hasVisualMedia && extraVideos.length === 0));
+
+    if (shouldAddSketches) {
+      const pv = collectTimelinePrevizTracks(o.chapter, out);
+      const skItems = Array.isArray(pv && pv.itemsSketch) ? pv.itemsSketch.filter((it) => it && String(it.path || "").trim()) : [];
+      if (skItems.length) {
+        let skTrackId = "previz_sketch_export";
+        while (tracks.some((t) => t.id === skTrackId)) skTrackId += "_1";
+        tracks.push({
+          id: skTrackId,
+          kind: "image",
+          name: "漫画分镜预演",
+          muted: true,
+          locked: false,
+          visible: true,
+          volume: 0,
+        });
+        skItems.forEach((it, idx) => {
+          const st = Math.max(0, Number(it.timelineStartSec) || 0);
+          const dur = Math.max(0.05, Number(it.durationSec) || 1);
+          clips.push({
+            id: `pvsk_exp_${idx}_${it.subShotId || idx}`,
+            trackId: skTrackId,
+            kind: "image",
+            label: String(it.label || `分镜 ${idx + 1}`),
+            path: String(it.path).trim(),
+            timelineStartSec: round3(st),
+            sourceInSec: 0,
+            sourceOutSec: round3(dur),
+            durationSec: round3(dur),
+            sourceDurationSec: round3(dur),
+            speed: 1,
+            volume: 0,
+            muted: true,
+          });
+        });
+      }
+    }
+
+    if (extraVideos.length) {
+      let evTrackId = "v_extra_export";
+      while (tracks.some((t) => t.id === evTrackId)) evTrackId += "_1";
+      tracks.push({
+        id: evTrackId,
+        kind: "video",
+        name: "V_视频素材",
+        muted: extraVideos.every((v) => v.muted !== false),
+        locked: false,
+        visible: true,
+        volume: 1,
+      });
+      extraVideos.forEach((v, idx) => {
+        const st = Math.max(0, Number(v.startSec ?? v.timelineStartSec) || 0);
+        const dur = Math.max(0.05, Number(v.durationSec) || 1);
+        const srcIn = Math.max(0, Number(v.sourceInSec) || 0);
+        const srcDur = Math.max(dur, Number(v.sourceDurationSec) || srcIn + dur);
+        clips.push({
+          id: `vext_exp_${idx}`,
+          trackId: evTrackId,
+          kind: "video",
+          label: String(v.label || `视频 ${idx + 1}`),
+          path: String(v.path).trim(),
+          timelineStartSec: round3(st),
+          sourceInSec: round3(srcIn),
+          sourceOutSec: round3(srcIn + dur),
+          durationSec: round3(dur),
+          sourceDurationSec: round3(srcDur),
+          speed: normalizeSpeed(v.speed),
+          volume: v.muted ? 0 : (Number.isFinite(Number(v.volume)) ? Number(v.volume) : 0),
+          muted: !!v.muted,
+        });
+      });
+    }
+
+    return out;
+  }
+
+  function buildSrtFromTimeline(timeline, opts) {
     const tl = timeline || {};
-    const tClips = (tl.clips || [])
-      .filter((c) => c && (c.kind === "text" || c.trackId === "t1") && String(c.text || c.label || "").trim())
-      .sort((a, b) => a.timelineStartSec - b.timelineStartSec);
-    return tClips
-      .map((c, i) => {
+    const includeLyrics = !(opts && opts.includeLyrics === false);
+    const entries = [];
+    const seen = new Set();
+    const pushEntry = (st, ed, rawText) => {
+      const text = String(rawText || "").trim();
+      if (!text) return;
+      const s = Math.max(0, Number(st) || 0);
+      const e = Math.max(s + 0.1, Number(ed) || s + 1);
+      const key = `${Math.round(s * 100)}|${Math.round(e * 100)}|${text}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      entries.push({ start: s, end: e, text });
+    };
+
+    const noteTrackIds = new Set((tl.tracks || []).filter((t) => t && t.kind === "text").map((t) => t.id));
+    for (const c of tl.clips || []) {
+      if (!c) continue;
+      if ((c.kind === "text" || c.trackId === "t1" || noteTrackIds.has(c.trackId)) && String(c.text || c.label || "").trim()) {
         const st = Number(c.timelineStartSec) || 0;
         const ed = st + Math.max(0.3, Number(c.durationSec) || 1);
-        return `${i + 1}\n${fmtSrtTime(st)} --> ${fmtSrtTime(ed)}\n${String(c.text || c.label).trim()}\n`;
-      })
+        pushEntry(st, ed, c.text || c.label);
+      } else if (includeLyrics && c.kind === "audio" && Array.isArray(c.lyricsCues) && c.lyricsCues.length) {
+        const projected = projectClipLyricsToTimeline(c, c.lyricsCues);
+        for (const lyr of projected) {
+          pushEntry(lyr.timelineStartSec, lyr.timelineEndSec, lyr.text);
+        }
+      }
+    }
+
+    entries.sort((a, b) => a.start - b.start || a.end - b.end);
+    return entries
+      .map((item, i) => `${i + 1}\n${fmtSrtTime(item.start)} --> ${fmtSrtTime(item.end)}\n${item.text}\n`)
       .join("\n");
   }
 
@@ -8503,7 +10285,7 @@
     const { width, height } = resolveTimelineDims(tl.aspectRatio);
     const tracks = Array.isArray(tl.tracks) ? tl.tracks : [];
     const clips = Array.isArray(tl.clips) ? tl.clips : [];
-    const vTracks = tracks.filter((t) => t && t.kind === "video");
+    const vTracks = tracks.filter((t) => t && (t.kind === "video" || t.kind === "image"));
     const aTracks = tracks.filter((t) => t && t.kind === "audio");
     const tTracks = tracks.filter((t) => t && t.kind === "text");
     const totalSec = Math.max(0.1, timelineDurationSec(tl));
@@ -9105,52 +10887,547 @@
     ].join("\n");
   }
 
-  function buildJianyingDraftFromTimeline(timeline, title) {
+  const JY_PLACEHOLDER = "##_draftpath_placeholder_0E685133-18CE-45ED-8CB8-2904A212EC80_##";
+  const JY_PHOTO_DURATION_US = 10800000000;
+  const JY_MATERIAL_KEYS = [
+    "ai_generate_holders", "ai_text_effects", "ai_translates",
+    "audio_balances", "audio_effects", "audio_fades", "audio_pannings", "audio_pitch_shifts", "audio_track_indexes", "audios",
+    "beats", "canvases", "chromas", "color_curves", "common_mask",
+    "digital_human_model_dressing", "digital_humans", "drafts", "effects", "flowers", "green_screens",
+    "handwrites", "hsl", "hsl_curves", "images", "log_color_wheels", "loudnesses",
+    "manual_beautys", "manual_deformations", "material_animations", "material_colors", "multi_language_refs",
+    "placeholder_infos", "placeholders", "plugin_effects", "primary_color_wheels", "realtime_denoises",
+    "shapes", "smart_crops", "smart_relights", "sound_channel_mappings", "speeds", "stickers",
+    "tail_leaders", "text_templates", "texts", "time_marks", "transitions",
+    "video_effects", "video_radius", "video_shadows", "video_strokes", "video_trackings", "videos",
+    "vocal_beautifys", "vocal_separations",
+  ];
+
+  function createJianyingHexIdFactory() {
+    const used = new Set();
+    let seq = 1;
+    return () => {
+      for (let attempt = 0; attempt < 16; attempt++) {
+        let hex = "";
+        if (typeof crypto !== "undefined" && crypto && typeof crypto.getRandomValues === "function") {
+          const buf = new Uint8Array(16);
+          crypto.getRandomValues(buf);
+          hex = Array.from(buf, (b) => b.toString(16).padStart(2, "0")).join("").toUpperCase();
+        } else {
+          const raw = `${Date.now().toString(16)}${(seq++).toString(16)}${Math.random().toString(16).slice(2)}${Math.random().toString(16).slice(2)}`;
+          hex = raw.replace(/[^0-9a-f]/gi, "0").slice(0, 32).padEnd(32, "0").toUpperCase();
+        }
+        if (hex.length === 32 && !used.has(hex)) {
+          used.add(hex);
+          return hex;
+        }
+      }
+      const fallback = (`${Date.now().toString(16)}${(seq++).toString(16)}`).padStart(32, "0").slice(-32).toUpperCase();
+      used.add(fallback);
+      return fallback;
+    };
+  }
+
+  function sanitizeJianyingFileName(name, fallbackBase, ext) {
+    const clean = String(name || "")
+      .replace(/[<>:"/\\|?*\x00-\x1f]/g, "_")
+      .replace(/\s+/g, "_")
+      .replace(/^\.+|\.+$/g, "")
+      .slice(0, 80);
+    const e = String(ext || "");
+    if (!clean) return `${fallbackBase}${e}`;
+    if (e && !clean.toLowerCase().endsWith(e.toLowerCase())) return `${clean}${e}`;
+    return clean;
+  }
+
+  function buildJianyingDraftFromTimeline(timeline, title, opts) {
+    const o = opts && typeof opts === "object" ? opts : {};
     const tl = timeline || {};
     const ar = tl.aspectRatio || "16:9";
-    const width = ar === "9:16" ? 1080 : ar === "1:1" ? 1080 : 1920;
-    const height = ar === "9:16" ? 1920 : 1080;
-    const us = (s) => Math.round((Number(s) || 0) * 1000000);
-    const videos = [];
-    const audios = [];
-    const texts = [];
-    const tracksOut = [];
+    const { width, height } = resolveTimelineDims(ar);
+    const fps = Number(tl.fps) || 24.0;
+    const includeLyrics = o.includeLyrics !== false;
+    const includeNotes = o.includeNotes !== false;
+    const us = (s) => Math.max(0, Math.round((Number(s) || 0) * 1000000));
+    const genId = createJianyingHexIdFactory();
+    const draftId = genId();
+    const draftName = String(o.draftName || title || "MTNode_Timeline")
+      .trim()
+      .replace(/[<>:"/\\|?*\x00-\x1f]/g, "_")
+      .replace(/^\.+|\.+$/g, "") || "MTNode_Timeline";
 
-    for (const tr of tl.tracks || []) {
-      const tClips = (tl.clips || []).filter((c) => c && c.trackId === tr.id).sort((a, b) => a.timelineStartSec - b.timelineStartSec);
-      const segs = [];
-      tClips.forEach((c) => {
-        const matId = `mat_${c.id}`;
-        if (tr.kind === "video") {
-          videos.push({ id: matId, type: c.kind === "image" ? "photo" : "video", path: c.path || "", duration: us(c.sourceDurationSec || c.durationSec), width, height, material_name: c.label || c.id });
-          segs.push({ id: `seg_${c.id}`, material_id: matId, source_timerange: { start: us(c.sourceInSec), duration: us(c.durationSec * (c.speed || 1)) }, target_timerange: { start: us(c.timelineStartSec), duration: us(c.durationSec) }, speed: c.speed || 1, volume: c.muted ? 0 : (c.volume ?? 1) });
-        } else if (tr.kind === "audio") {
-          audios.push({ id: matId, type: "audio", path: c.path || "", duration: us(c.sourceDurationSec || c.durationSec), name: c.label || c.id });
-          segs.push({ id: `seg_${c.id}`, material_id: matId, source_timerange: { start: us(c.sourceInSec), duration: us(c.durationSec * (c.speed || 1)) }, target_timerange: { start: us(c.timelineStartSec), duration: us(c.durationSec) }, volume: c.muted ? 0 : (c.volume ?? 1) });
-        } else if (tr.kind === "text") {
-          texts.push({ id: matId, type: "subtitle", content: JSON.stringify({ text: c.text || c.label || "" }) });
-          segs.push({ id: `seg_${c.id}`, material_id: matId, target_timerange: { start: us(c.timelineStartSec), duration: us(c.durationSec) } });
-        }
-      });
-      tracksOut.push({ id: `track_${tr.id}`, type: tr.kind, segments: segs });
-    }
-    const content = {
-      id: uid("jy"),
-      name: title || "MTNode_Timeline",
-      duration: us(timelineDurationSec(tl)),
-      canvas_config: { width, height, ratio: ar },
-      materials: { videos, audios, texts },
-      tracks: tracksOut,
+    const materials = {};
+    for (const k of JY_MATERIAL_KEYS) materials[k] = [];
+    const videos = materials.videos;
+    const audios = materials.audios;
+    const texts = materials.texts;
+
+    // 打包清单去重：按 sourcePath + bucket 复用同一份素材文件
+    const packedByKey = new Map();
+    const usedDestByBucket = { video: new Set(), audio: new Set(), image: new Set() };
+    const packedAssets = [];
+
+    const registerPackedAsset = (srcPath, bucket, kind, fallbackExt, label) => {
+      const p = String(srcPath || "").trim();
+      if (!p) return { placeholderPath: "", relPath: "", destName: "", srcPath: "", metetype: kind === "audio" ? "music" : (kind === "photo" ? "photo" : "video") };
+      const normKey = `${bucket}:${p.replace(/\\/g, "/").toLowerCase()}`;
+      if (packedByKey.has(normKey)) return packedByKey.get(normKey);
+      const base = p.split(/[\\/]/).pop() || "";
+      const extMatch = base.match(/(\.[a-z0-9]{1,8})$/i);
+      const ext = extMatch ? extMatch[1].toLowerCase() : fallbackExt;
+      const stemRaw = extMatch ? base.slice(0, -ext.length) : (base || label || kind);
+      let candidate = sanitizeJianyingFileName(stemRaw, `${kind}_${packedAssets.length + 1}`, ext);
+      const usedSet = usedDestByBucket[bucket] || (usedDestByBucket[bucket] = new Set());
+      if (usedSet.has(candidate.toLowerCase())) {
+        const stemOnly = candidate.slice(0, -ext.length);
+        let idx = 1;
+        while (usedSet.has(`${stemOnly}_${idx}${ext}`.toLowerCase())) idx++;
+        candidate = `${stemOnly}_${idx}${ext}`;
+      }
+      usedSet.add(candidate.toLowerCase());
+      const relPath = `./Resources/local/${bucket}/${candidate}`;
+      const placeholderPath = `${JY_PLACEHOLDER}/Resources/local/${bucket}/${candidate}`;
+      const metetype = kind === "audio" ? "music" : (kind === "photo" ? "photo" : "video");
+      const entry = { srcPath: p, bucket, destName: candidate, relPath, placeholderPath, metetype, materialIds: [] };
+      packedByKey.set(normKey, entry);
+      packedAssets.push(entry);
+      return entry;
     };
+
+    const makeSegment = ({ matId, targetStartUs, targetDurUs, sourceStartUs, sourceDurUs, speed, volume, visible, transformY }) => ({
+      id: genId(),
+      material_id: matId,
+      target_timerange: { start: Math.max(0, Math.round(targetStartUs)), duration: Math.max(1, Math.round(targetDurUs)) },
+      source_timerange: { start: Math.max(0, Math.round(sourceStartUs)), duration: Math.max(1, Math.round(sourceDurUs)) },
+      speed: speed,
+      volume: volume,
+      last_nonzero_volume: volume > 0 ? volume : 1.0,
+      visible: visible !== false,
+      render_index: 2,
+      track_render_index: 0,
+      clip: {
+        alpha: 1.0,
+        flip: { horizontal: false, vertical: false },
+        rotation: 0.0,
+        scale: { x: 1.0, y: 1.0 },
+        transform: { x: 0.0, y: Number(transformY) || 0.0 },
+      },
+      uniform_scale: { on: true, value: 1.0 },
+      hdr_settings: { intensity: 1.0, mode: 1, nits: 1000 },
+      common_keyframes: [],
+      keyframe_refs: [],
+      extra_material_refs: [],
+      is_placeholder: false,
+      template_scene: "default",
+    });
+
+    const fontSize = width >= height ? 9.0 : 8.5;
+    const makeTextMaterial = (text, textType) => {
+      const str = String(text || "");
+      const matId = genId();
+      const contentObj = {
+        text: str,
+        styles: [{
+          fill: {
+            alpha: 1.0,
+            content: {
+              render_type: "solid",
+              solid: { alpha: 1.0, color: [1.0, 1.0, 1.0] },
+            },
+          },
+          font: { id: "", path: "" },
+          range: [0, str.length], // JS String.length is UTF-16 code units
+          size: fontSize,
+        }],
+      };
+      texts.push({
+        id: matId,
+        type: textType === "subtitle" ? "subtitle" : "text",
+        alignment: 1,
+        font_size: fontSize,
+        text_color: "#FFFFFF",
+        line_spacing: 0.02,
+        letter_spacing: 0.0,
+        check_flag: 15,
+        content: JSON.stringify(contentObj),
+      });
+      return matId;
+    };
+
+    const rawTracks = Array.isArray(tl.tracks) ? tl.tracks : [];
+    const rawClips = Array.isArray(tl.clips) ? tl.clips : [];
+
+    // 拆分成 5 个语义层级：audio < video < image(photo) < subtitle(lyrics) < text(notes)
+    const audioItemsByTrack = [];
+    const videoItemsByTrack = [];
+    const imageItemsByTrack = [];
+    const noteItemsByTrack = [];
+    const lyricItems = [];
+
+    for (const tr of rawTracks) {
+      if (!tr) continue;
+      const trClips = rawClips.filter((c) => c && c.trackId === tr.id);
+      if (!trClips.length) continue;
+
+      if (tr.kind === "audio") {
+        const list = [];
+        for (const c of trClips) {
+          const stUs = us(c.timelineStartSec);
+          const durUs = Math.max(1, us(c.durationSec));
+          const spd = normalizeSpeed(c.speed);
+          const srcInUs = us(c.sourceInSec);
+          const srcDurUs = Math.max(1, Math.round(durUs * spd));
+          const matSrcDurUs = Math.max(srcInUs + srcDurUs, us(c.sourceDurationSec || c.durationSec));
+          const muted = !!(tr.muted || c.muted);
+          const trVol = Number.isFinite(Number(tr.volume)) ? Number(tr.volume) : 1;
+          const clVol = Number.isFinite(Number(c.volume)) ? Number(c.volume) : 1;
+          const effVol = muted ? 0.0 : Math.max(0.0, Math.min(2.0, Math.round(trVol * clVol * 1000) / 1000));
+          const matId = genId();
+          const packed = registerPackedAsset(c.path, "audio", "audio", ".mp3", c.label || c.id);
+          if (packed.srcPath) packed.materialIds.push(matId);
+          audios.push({
+            id: matId,
+            type: "music",
+            path: packed.placeholderPath,
+            material_name: c.label || c.id,
+            name: c.label || c.id,
+            duration: matSrcDurUs,
+          });
+          list.push({
+            startUs: stUs,
+            endUs: stUs + durUs,
+            segment: makeSegment({
+              matId,
+              targetStartUs: stUs,
+              targetDurUs: durUs,
+              sourceStartUs: srcInUs,
+              sourceDurUs: srcDurUs,
+              speed: spd,
+              volume: effVol,
+              visible: tr.visible !== false,
+              transformY: 0.0,
+            }),
+          });
+          if (includeLyrics && Array.isArray(c.lyricsCues) && c.lyricsCues.length) {
+            const projected = projectClipLyricsToTimeline(c, c.lyricsCues);
+            for (const lyr of projected) {
+              const lText = String(lyr.text || "").trim();
+              if (!lText) continue;
+              const lSt = us(lyr.timelineStartSec);
+              const lDur = Math.max(1, us(lyr.durationSec));
+              const matIdL = makeTextMaterial(lText, "subtitle");
+              lyricItems.push({
+                startUs: lSt,
+                endUs: lSt + lDur,
+                segment: makeSegment({
+                  matId: matIdL,
+                  targetStartUs: lSt,
+                  targetDurUs: lDur,
+                  sourceStartUs: 0,
+                  sourceDurUs: lDur,
+                  speed: 1.0,
+                  volume: 1.0,
+                  visible: true,
+                  transformY: -0.78,
+                }),
+              });
+            }
+          }
+        }
+        if (list.length) audioItemsByTrack.push({ name: tr.name || "audio", type: "audio", items: list });
+      } else if (tr.kind === "video" || tr.kind === "image") {
+        const vList = [];
+        const imgList = [];
+        for (const c of trClips) {
+          const isPhoto = tr.kind === "image" || c.kind === "image" || /\.(png|jpe?g|webp|bmp|gif|avif)$/i.test(String(c.path || ""));
+          const stUs = us(c.timelineStartSec);
+          const durUs = Math.max(1, us(c.durationSec));
+          const spd = isPhoto ? 1.0 : normalizeSpeed(c.speed);
+          const srcInUs = isPhoto ? 0 : us(c.sourceInSec);
+          const srcDurUs = isPhoto ? durUs : Math.max(1, Math.round(durUs * spd));
+          const matDurUs = isPhoto ? JY_PHOTO_DURATION_US : Math.max(srcInUs + srcDurUs, us(c.sourceDurationSec || c.durationSec));
+          const muted = isPhoto ? true : !!(tr.muted || c.muted);
+          const effVol = muted ? 0.0 : Math.max(0.0, Math.min(2.0, Number.isFinite(Number(c.volume)) ? Number(c.volume) : 1.0));
+          const matId = genId();
+          const bucket = isPhoto ? (tr.kind === "image" ? "image" : "video") : "video";
+          const packed = registerPackedAsset(c.path, bucket, isPhoto ? "photo" : "video", isPhoto ? ".jpg" : ".mp4", c.label || c.id);
+          if (packed.srcPath) packed.materialIds.push(matId);
+          videos.push({
+            id: matId,
+            type: isPhoto ? "photo" : "video",
+            path: packed.placeholderPath,
+            material_name: c.label || c.id,
+            duration: matDurUs,
+            width,
+            height,
+          });
+          const item = {
+            startUs: stUs,
+            endUs: stUs + durUs,
+            segment: makeSegment({
+              matId,
+              targetStartUs: stUs,
+              targetDurUs: durUs,
+              sourceStartUs: srcInUs,
+              sourceDurUs: srcDurUs,
+              speed: spd,
+              volume: effVol,
+              visible: tr.visible !== false,
+              transformY: 0.0,
+            }),
+          };
+          if (isPhoto) imgList.push(item);
+          else vList.push(item);
+        }
+        if (vList.length) videoItemsByTrack.push({ name: tr.name || "video", type: "video", items: vList });
+        if (imgList.length) imageItemsByTrack.push({ name: tr.name || "image", type: "video", items: imgList });
+      } else if (tr.kind === "text" && includeNotes) {
+        const list = [];
+        for (const c of trClips) {
+          const tStr = String(c.text || c.label || "").trim();
+          if (!tStr) continue;
+          const stUs = us(c.timelineStartSec);
+          const durUs = Math.max(1, us(c.durationSec));
+          const matId = makeTextMaterial(tStr, "text");
+          list.push({
+            startUs: stUs,
+            endUs: stUs + durUs,
+            segment: makeSegment({
+              matId,
+              targetStartUs: stUs,
+              targetDurUs: durUs,
+              sourceStartUs: 0,
+              sourceDurUs: durUs,
+              speed: 1.0,
+              volume: 1.0,
+              visible: c.showInPreview !== false && tr.visible !== false,
+              transformY: 0.78,
+            }),
+          });
+        }
+        if (list.length) noteItemsByTrack.push({ name: tr.name || "text", type: "text", items: list });
+      }
+    }
+
+    // 半开区间无重叠自动分轨
+    const tracksOut = [];
+    const flagCountByType = { audio: 0, video: 0, text: 0 };
+    const usedTrackNames = new Set();
+    const allocTrackName = (base) => {
+      const clean = String(base || "track").trim() || "track";
+      if (!usedTrackNames.has(clean)) { usedTrackNames.add(clean); return clean; }
+      let idx = 1;
+      while (usedTrackNames.has(`${clean}-${idx}`)) idx++;
+      const nm = `${clean}-${idx}`;
+      usedTrackNames.add(nm);
+      return nm;
+    };
+
+    const emitNonOverlappingTracks = (baseName, jyType, items) => {
+      if (!items || !items.length) return;
+      const sorted = items.slice().sort((a, b) => a.startUs - b.startUs || a.endUs - b.endUs);
+      const lanes = [];
+      for (const it of sorted) {
+        let placed = false;
+        for (const lane of lanes) {
+          if (it.startUs >= lane.endUs) {
+            lane.segments.push(it.segment);
+            lane.endUs = it.endUs;
+            placed = true;
+            break;
+          }
+        }
+        if (!placed) {
+          lanes.push({ endUs: it.endUs, segments: [it.segment] });
+        }
+      }
+      for (const lane of lanes) {
+        const count = flagCountByType[jyType] || 0;
+        flagCountByType[jyType] = count + 1;
+        tracksOut.push({
+          attribute: 0,
+          flag: count === 0 ? 0 : 2,
+          id: genId(),
+          is_default_name: true,
+          name: allocTrackName(baseName),
+          segments: lane.segments,
+          type: jyType,
+        });
+      }
+    };
+
+    for (const g of audioItemsByTrack) emitNonOverlappingTracks(g.name, "audio", g.items);
+    for (const g of videoItemsByTrack) emitNonOverlappingTracks(g.name, "video", g.items);
+    for (const g of imageItemsByTrack) emitNonOverlappingTracks(g.name, "video", g.items);
+    if (lyricItems.length) emitNonOverlappingTracks("subtitle", "text", lyricItems);
+    for (const g of noteItemsByTrack) emitNonOverlappingTracks(g.name, "text", g.items);
+
+    let maxEndUs = us(timelineDurationSec(tl));
+    for (const tr of tracksOut) {
+      for (const seg of tr.segments) {
+        const ed = seg.target_timerange.start + seg.target_timerange.duration;
+        if (ed > maxEndUs) maxEndUs = ed;
+      }
+    }
+
+    const emptyPlatform = {
+      app_id: 3704,
+      app_source: "lv",
+      app_version: "5.9.5-beta1",
+      device_id: "",
+      hard_disk_id: "",
+      mac_address: "",
+      os: "windows",
+      os_version: "10.0",
+    };
+
+    const content = {
+      canvas_config: { background: null, width, height, ratio: "original" },
+      color_space: 0,
+      config: {
+        adjust_max_index: 1,
+        attachment_info: [],
+        combination_max_index: 1,
+        export_range: null,
+        extract_audio_last_index: 1,
+        hdr_vivid: false,
+        lyrics_recognition_id: "",
+        lyrics_sync: true,
+        lyrics_taskinfo: [],
+        maintrack_adsorb: true,
+        material_save_mode: 0,
+        multi_language_current: "none",
+        multi_language_list: [],
+        multi_language_main: "none",
+        multi_language_mode: "none",
+        original_sound_last_index: 1,
+        record_audio_last_index: 1,
+        sticker_max_index: 1,
+        subtitle_keywords_config: null,
+        subtitle_recognition_id: "",
+        subtitle_sync: true,
+        subtitle_taskinfo: [],
+        system_font_list: [],
+        use_float_render: false,
+        video_mute: false,
+        voice_change_sync: false,
+        zoom_info_params: null,
+      },
+      cover: null,
+      create_time: 0,
+      draft_type: "video",
+      duration: maxEndUs,
+      extra_info: null,
+      fps,
+      free_render_index_mode_on: false,
+      function_assistant_info: {
+        audio_noise_segid_list: [],
+        auto_adjust: false,
+        auto_adjust_fixed: false,
+        auto_adjust_fixed_value: 50.0,
+        auto_adjust_segid_list: [],
+        auto_caption: false,
+        auto_caption_segid_list: [],
+        auto_caption_template_id: "",
+        caption_opt: false,
+        caption_opt_segid_list: [],
+        color_correction: false,
+        color_correction_fixed: false,
+        color_correction_fixed_value: 50.0,
+        color_correction_segid_list: [],
+        deflicker_segid_list: [],
+        enhance_quality: false,
+        enhance_quality_fixed: false,
+        enhance_quality_segid_list: [],
+        enhance_voice_segid_list: [],
+        enhande_voice: false,
+        enhande_voice_fixed: false,
+        eye_correction: false,
+        eye_correction_segid_list: [],
+        fixed_rec_applied: false,
+        fps: { den: 1, num: 0 },
+        normalize_loudness: false,
+        normalize_loudness_audio_denoise_segid_list: [],
+        normalize_loudness_fixed: false,
+        normalize_loudness_segid_list: [],
+        retouch: false,
+        retouch_fixed: false,
+        retouch_segid_list: [],
+        smart_rec_applied: false,
+        smart_segid_list: [],
+        smooth_slow_motion: false,
+        smooth_slow_motion_fixed: false,
+        video_noise_segid_list: [],
+      },
+      group_container: null,
+      id: draftId,
+      is_drop_frame_timecode: false,
+      keyframe_graph_list: [],
+      keyframes: { adjusts: [], audios: [], effects: [], filters: [], handwrites: [], stickers: [], texts: [], videos: [] },
+      last_modified_platform: { ...emptyPlatform },
+      lyrics_effects: [],
+      materials,
+      mixed_track_mode_on: false,
+      mutable_config: null,
+      name: draftName,
+      new_version: "111.0.0",
+      path: "",
+      platform: { ...emptyPlatform },
+      relationships: [],
+      render_index_track_mode_on: false,
+      retouch_cover: null,
+      smart_ads_info: { draft_url: "", page_from: "", routine: "" },
+      source: "default",
+      static_cover_image_path: "",
+      time_marks: null,
+      tracks: tracksOut,
+      uneven_animation_template_info: { composition: "", content: "", order: "", sub_template_info_list: [] },
+      update_time: 0,
+      version: 360000,
+    };
+
+    const nowMs = Date.now();
     const meta = {
-      draft_name: content.name,
-      draft_timeline_materials_size_: videos.length + audios.length,
-      tm_duration: content.duration,
+      draft_id: draftId,
+      draft_name: draftName,
+      draft_fold_path: "",
+      draft_root_path: "",
+      tm_duration: maxEndUs,
+      tm_draft_create: nowMs,
+      tm_draft_modified: nowMs,
+      draft_timeline_materials_size_: 0,
+      draft_materials: [
+        { type: 0, value: [] },
+        { type: 1, value: [] },
+        { type: 2, value: [] },
+        { type: 3, value: [] },
+        { type: 6, value: [] },
+        { type: 7, value: [] },
+        { type: 8, value: [] },
+      ],
       source: "MTNode-Director",
     };
+
+    const contentStr = JSON.stringify(content, null, 2);
     return {
-      draft_content: JSON.stringify(content, null, 2),
+      draft_id: draftId,
+      draft_name: draftName,
+      draft_content: contentStr,
+      draft_info: contentStr,
       draft_meta_info: JSON.stringify(meta, null, 2),
+      packedAssets,
+      stats: {
+        trackCount: tracksOut.length,
+        videoMaterialCount: videos.filter((v) => v.type === "video").length,
+        photoMaterialCount: videos.filter((v) => v.type === "photo").length,
+        audioMaterialCount: audios.length,
+        subtitleCount: texts.filter((t) => t.type === "subtitle").length,
+        noteTextCount: texts.filter((t) => t.type === "text").length,
+        packedAssetCount: packedAssets.length,
+        durationSec: round3(maxEndUs / 1000000),
+      },
+      _contentObj: content,
+      _metaObj: meta,
     };
   }
 
@@ -10136,10 +12413,18 @@
     DASHBOARD_ROW_PX,
     DASHBOARD_GAP_PX,
     ASSET_KINDS,
+    PREV_TAIL_PROMPT_RE,
+    extractPrevTailPromptTokens,
+    hasPrevTailPromptToken,
+    stripPrevTailPromptTokens,
+    detectShotPrevTailDependency,
+    clearShotPrevTailDependency,
+    analyzeBatchPrevTailConflicts,
     ASSET_MEDIA_DOMAINS,
     AUDIO_ROLES,
     AUDIO_SFX_CATEGORIES,
     AUDIO_REF_ROLES,
+    VOICE_EMOTION_PRESETS,
     VIDEO_ROLES,
     AUDIO_SPEC_TEMPLATES,
     AUDIO_PROMPT_TARGETS,
@@ -10152,10 +12437,17 @@
     audioRoleInfo,
     audioRoleOfAsset,
     audioPromptTargetsForRole,
+    normalizeVoiceDesignCandidates,
+    normalizeVoiceEmotions,
+    normalizeVoiceTestClips,
+    resolveVoiceVariantSource,
     createDefaultAudioProfile,
     canonicalBrandId,
     brandMetaOf,
     brandOfModel,
+    brandSupportsInlineParams,
+    formatBrandParamsText,
+    formatExtraParamsJson,
     resolveWorkTargetVideoBrand,
     resolveShotDesiredBrand,
     resolvePromptForBrand,
@@ -10216,6 +12508,7 @@
     buildWorkBrief,
     createDefaultAsset,
     createDefaultVideoNode,
+    computeBatchVideoConfigConsensus,
     createDefaultTimeline,
     createEmptyShot,
     createDefaultChapter,
@@ -10257,6 +12550,9 @@
     findUnusedShotRefs,
     resolveShotAlignedAudio,
     normalizeTimeline,
+    normalizePrevizTracksState,
+    collectTimelinePrevizTracks,
+    resolvePrevizItemAt,
     AUDIO_MARKER_KINDS,
     AUDIO_SECTION_COLORS,
     normalizeBpm,
@@ -10291,6 +12587,14 @@
     syncTimelineFromShots,
     upsertShotVideoClipOnTimeline,
     timelineDurationSec,
+    sliceTimelineRange,
+    inferVideoResolutionTier,
+    createDefaultVideoFixConfig,
+    normalizeVideoFixConfig,
+    resolveVideoFixTarget,
+    normalizeImageRefineConfig,
+    resolveImageRefineTarget,
+    compileVideoFixPrompt,
     computeSnapTime,
     normalizeVolumeKeyframes,
     evaluateClipVolumeAt,
@@ -10331,6 +12635,7 @@
     fmtSrtTime,
     fmtTc,
     buildTimelineEntries,
+    buildExportEnrichedTimeline,
     buildSrtFromTimeline,
     buildEdlFromTimeline,
     buildFcpxmlFromTimeline,

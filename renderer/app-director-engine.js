@@ -404,29 +404,59 @@
     return await a.qaProbe({ path: filePath });
   }
 
+  /* ── 判断图像引擎是否支持图生图（I2I，用于图像精修能力过滤）── */
+  const PURE_T2I_MODEL_RE = /\b(dall-e-3|dalle-3|imagen-[1-4](?!.*edit)|cogview-3|sd-turbo|wanx-v1)\b/i;
+
+  function imageEngineSupportsI2I(entry) {
+    if (!entry || typeof entry !== "object") return false;
+    if (entry.local) {
+      return ["flux3klein", "qwenimage", "krea2", "mossimage"].includes(String(entry.providerId || "").toLowerCase());
+    }
+    const pType = String(entry.providerType || "").toLowerCase();
+    const model = String(entry.model || "").trim();
+    if (pType === "image_mj") return false;
+    if (model && PURE_T2I_MODEL_RE.test(model)) return false;
+    if (Array.isArray(entry.capabilities) && entry.capabilities.length) {
+      return entry.capabilities.includes("i2i");
+    }
+    return true;
+  }
+
   /* ── 汇总全部可用生图引擎（云端/MCP + 本地 FLUX3/Qwen/Krea2/MOSS + 云算力）── */
   async function listAllImageEngines() {
     const out = [];
+    const cfgAll = (typeof S !== "undefined" && S && S.config) || {};
+    const cfgProvs = Array.isArray(cfgAll.providers) ? cfgAll.providers : [];
     const cloudProvs = listImageProvidersAndModels();
     for (const p of cloudProvs) {
+      const rawProv = cfgProvs.find((x) => x && x.id === p.id) || null;
+      const isRelay = !!(rawProv && (String(rawProv.source || "") === "mtnode-relay" || rawProv.id === "mtnode-relay"));
       const models = Array.isArray(p.models) && p.models.length ? p.models : [p.defaultModel || p.name || p.type || "default"];
       for (const model of models) {
         const mdl = String(model || "").trim();
         if (!mdl) continue;
-        out.push({
+        const baseEntry = {
           id: `img_cloud:${p.id}:${mdl}`,
           category: "image",
           providerId: p.id,
           providerName: p.name || p.id,
           providerType: p.type || "",
+          isRelay,
           model: mdl,
           label: `${p.name || p.id} · ${mdl}`,
           local: false,
           healthy: !!p.healthy,
           isMcpPlatform: /_mcp$/i.test(String(p.type || "")),
-          capabilities: ["t2i", "i2i"],
           stateText: p.healthy ? "就绪" : /_mcp$/i.test(String(p.type || "")) ? "未登录" : "未配置凭据",
-        });
+        };
+        if (isRelay && typeof relayPriceOf === "function") {
+          const rp = relayPriceOf(rawProv, mdl);
+          if (rp && rp.kind === "image") baseEntry.relayPrice = rp;
+        }
+        const canI2I = imageEngineSupportsI2I(baseEntry);
+        baseEntry.supportsI2I = canI2I;
+        baseEntry.capabilities = canI2I ? ["t2i", "i2i"] : ["t2i"];
+        out.push(baseEntry);
       }
     }
     let probed = null;
@@ -437,7 +467,10 @@
       if (!m || m.category !== "image" || !m.local) continue;
       if (localSeen.has(m.providerId)) continue;
       localSeen.add(m.providerId);
+      const canI2I = imageEngineSupportsI2I(m);
       out.push(Object.assign({}, m, {
+        supportsI2I: canI2I,
+        capabilities: canI2I ? ["t2i", "i2i"] : ["t2i"],
         stateText: m.healthy ? "本地就绪" : (m.cloudModelId ? "未启动（可选云算力）" : "未启动"),
       }));
     }
@@ -459,11 +492,17 @@
         local: true,
         healthy: false,
         cloudModelId: fb.cloudModelId,
+        supportsI2I: true,
         capabilities: ["t2i", "i2i"],
         stateText: "未启动（可选云算力）",
       });
     }
     return out;
+  }
+
+  async function listImageRefineEngines() {
+    const all = await listAllImageEngines();
+    return all.filter((e) => e && e.supportsI2I === true);
   }
 
   /* ── 真实图像生成（云端/MCP base64/path 落盘 + 本地 FLUX3/Qwen/Krea2/MOSS + 云算力）── */
@@ -485,6 +524,9 @@
     cfg,
     precision,
     workflowMode,
+    consistentEdit,
+    onTaskId,
+    resumeTaskId,
     onProgress,
   }) {
     const a = api();
@@ -595,6 +637,7 @@
     if (!prov) return { ok: false, error: "找不到图像服务商：" + (m.providerId || "未选择") };
     const sizeStr = size && String(size).trim() ? String(size).trim() : "auto";
     prog(`正在调用 ${m.label}…`, 30);
+    const maxImgs = /qwen-image/i.test(String(m.model || "")) ? 10 : 4;
     const reqSpec = {
       provider: prov,
       kind: "image",
@@ -602,19 +645,25 @@
       prompt: String(prompt || ""),
       negativePrompt: String(negative || ""),
       texts: [],
-      images: refArr.slice(0, 4),
+      images: refArr.slice(0, maxImgs),
       refImage: refArr[0] || "",
       size: sizeStr,
       nodeId,
+      seed: usedSeed >= 0 ? usedSeed : undefined,
+      resumeTaskId: resumeTaskId || undefined,
     };
+    if (typeof consistentEdit === "boolean") reqSpec.consistentEdit = consistentEdit;
     if (imgQuality) reqSpec.imgQuality = String(imgQuality).trim().toLowerCase();
     if (imgBackground) reqSpec.imgBackground = String(imgBackground).trim().toLowerCase();
     const r = await a.apiCall(reqSpec);
+    if (r && r.taskId && typeof onTaskId === "function") {
+      try { onTaskId(r.taskId, { providerId: prov.id, providerType: prov.type || "" }); } catch (_) {}
+    }
     if (r && r.relayAuth && typeof mtRelayAuthNotice === "function") mtRelayAuthNotice();
-    if (!r || !r.ok) return { ok: false, error: (r && r.error) || "云端生图失败" };
+    if (!r || !r.ok) return { ok: false, error: (r && r.error) || "云端生图失败", taskId: (r && r.taskId) || undefined };
     if (r.path) {
       const savedPath = await localizeOut(r.path);
-      return { ok: true, kind: "image", path: savedPath, nodeId, model: m.label, seed: usedSeed, size: sizeStr };
+      return { ok: true, kind: "image", path: savedPath, nodeId, model: m.label, seed: usedSeed, size: sizeStr, taskId: r.taskId || undefined };
     }
     if (!r.base64) return { ok: false, error: "云端生图未返回图像数据（无 base64/path）" };
     if (!a.directorSaveBase64) return { ok: false, error: "缺少 directorSaveBase64 落盘通道" };
@@ -626,7 +675,7 @@
       prefix: prefix || "ai_img",
     });
     if (!saved || !saved.ok) return { ok: false, error: "图像落盘失败：" + ((saved && saved.error) || "") };
-    return { ok: true, kind: "image", path: saved.path, nodeId, model: m.label, seed: usedSeed, size: sizeStr };
+    return { ok: true, kind: "image", path: saved.path, nodeId, model: m.label, seed: usedSeed, size: sizeStr, taskId: r.taskId || undefined };
   }
 
   /* ── 真实视频生成（本地 H3 + 云算力 + 云端视频 API）──────────────────────── */
@@ -889,7 +938,7 @@
     });
   }
 
-  async function generateDialogueAudio({ shot, asset, preferEngine, model, ttsOpts, text, voiceId, refAudio, refText, instruction, mode, speed, useCloud }) {
+  async function generateDialogueAudio({ shot, asset, preferEngine, model, ttsOpts, text, voiceId, refAudio, refText, instruction, mode, speed, useCloud, cfgScale, seed, nodeId: nodeIdIn }) {
     const a = api();
     const ap = asset && asset.audioProfile ? asset.audioProfile : {};
     const vb = asset && asset.voiceBinding ? asset.voiceBinding : {};
@@ -899,7 +948,7 @@
     const engChoice = String(preferEngine || ap.provider || vb.engine || "auto").toLowerCase();
     const reqModel = String(model !== undefined ? model : (ap.model || "")).trim();
     const extraOpts = (ttsOpts && typeof ttsOpts === "object") ? ttsOpts : {};
-    const nodeId = "dir_tts_" + ((shot && shot.id) || (asset && asset.id) || "ast") + "_" + Date.now().toString(36);
+    const nodeId = String(nodeIdIn || ("dir_tts_" + ((shot && shot.id) || (asset && asset.id) || "ast") + "_" + Date.now().toString(36)));
     const presetId = String(voiceId !== undefined ? voiceId : (ap.voicePresetId || vb.presetId || dlg.voiceId || ""));
     const finalRefAudio = String(refAudio !== undefined ? refAudio : (ap.refAudioPath || vb.refAudio || ""));
     const finalRefText = String(refText !== undefined ? refText : (ap.refText || ""));
@@ -909,6 +958,8 @@
       ? Number(speed !== undefined ? speed : ap.speed)
       : undefined;
     const finalCloud = useCloud !== undefined ? !!useCloud : !!ap.useCloud;
+    const finalCfg = Number.isFinite(Number(cfgScale)) && Number(cfgScale) > 0 ? Math.max(1, Math.min(10, Number(cfgScale))) : undefined;
+    const finalSeed = Number.isFinite(Number(seed)) && Number(seed) >= 0 ? Math.round(Number(seed)) : undefined;
     const dsVoice = (ap.deepseekVoice === "tide" || voiceId === "tide") ? "tide" : "stella";
 
     const tryBreeze = async () => {
@@ -924,12 +975,21 @@
         instruction: finalInst,
         mode: finalMode,
         speed: finalSpeed,
+        cfgScale: finalCfg,
+        seed: finalSeed,
         response_format: "wav",
       };
       const r = (finalCloud && window.MTNodeCompute && typeof window.MTNodeCompute.runNodeWithCloud === "function")
         ? await window.MTNodeCompute.runNodeWithCloud("breeze-tts-local", { id: nodeId, title: "导演台配音" }, params)
         : await a.breezeGenerate(params);
-      if (r && r.ok && r.path) return { ok: true, path: r.path, engine: finalCloud ? "Breeze TTS 2（云算力）" : "Breeze TTS 2" };
+      if (r && r.ok && r.path) {
+        return {
+          ok: true,
+          path: r.path,
+          engine: finalCloud ? "Breeze TTS 2（云算力）" : "Breeze TTS 2",
+          durationSec: Number(r.durationSec) || 0,
+        };
+      }
       return { ok: false, error: (r && (r.message || r.error)) || "Breeze TTS 合成失败" };
     };
 
@@ -1016,6 +1076,283 @@
       if (r && r.error) errs.push(r.error);
     }
     return { ok: false, error: errs.length ? errs.join("；") : "未检测到可用配音引擎（请在「设置 → 语音模型」配置云端 TTS，或启动 Breeze / MOSS-TTS-Nano）" };
+  }
+
+  function randomVoiceDesignSeed() {
+    return Math.floor(Math.random() * 2147483640) + 1;
+  }
+
+  function randomVoiceDesignCfg() {
+    return Math.round((3 + Math.random() * 2) * 10) / 10;
+  }
+
+  async function optimizeVoiceDesignPrompt({ name, setting, scene, tier }) {
+    const a = api();
+    if (typeof a.breezePresetOptimize !== "function") {
+      return { ok: false, error: "Breeze 提示词优化接口未就绪" };
+    }
+    if (!String(setting || "").trim()) {
+      return { ok: false, error: "请先填写一句声线设定" };
+    }
+    return await a.breezePresetOptimize({
+      name: String(name || "角色").trim(),
+      setting: String(setting || "").trim(),
+      scene: String(scene || "").trim(),
+      tier: tier === "detail" ? "detail" : "brief",
+    });
+  }
+
+  async function generateVoiceDesignLines({ name, setting, instruction, scene, count, avoid, sample }) {
+    const a = api();
+    if (typeof a.breezePresetLines !== "function") {
+      return { ok: false, error: "Breeze 候选台词生成接口未就绪" };
+    }
+    return await a.breezePresetLines({
+      name: String(name || "角色").trim(),
+      setting: String(setting || "").trim(),
+      instruction: String(instruction || "").trim(),
+      scene: String(scene || "").trim(),
+      count: Math.max(1, Math.min(5, Math.round(Number(count) || 3))),
+      avoid: Array.isArray(avoid) ? avoid.filter(Boolean) : [],
+      sample: String(sample || "").trim(),
+    });
+  }
+
+  async function generateVoiceDesignCandidate({ asset, prompt, line, preferEngine, model, useCloud, speed, seed, cfgScale, prefix, language, nodeId: nodeIdIn }) {
+    const a = api();
+    const finalPrompt = String(prompt || "").trim();
+    const finalLine = String(line || "").trim();
+    if (!finalPrompt) return { ok: false, error: "请先填写音色设计提示词" };
+    if (!finalLine) return { ok: false, error: "请先填写参考试听台词" };
+
+    const engChoice = String(preferEngine || "auto").toLowerCase();
+    const finalSeed = Number.isFinite(Number(seed)) && Number(seed) > 0 ? Math.round(Number(seed)) : randomVoiceDesignSeed();
+    const finalCfg = Number.isFinite(Number(cfgScale)) && Number(cfgScale) > 0
+      ? Math.max(1, Math.min(10, Math.round(Number(cfgScale) * 10) / 10))
+      : randomVoiceDesignCfg();
+    const nodeId = String(nodeIdIn || `dir_vdesign_${(asset && asset.id) || "ast"}_${Date.now().toString(36)}`);
+    const finalSpeed = Number.isFinite(Number(speed)) && Number(speed) > 0 ? Number(speed) : undefined;
+    const isCloudProv = engChoice.startsWith("tts:");
+    const cfg = (typeof S !== "undefined" && S && S.config) || {};
+    const provObj = isCloudProv
+      ? (Array.isArray(cfg.providers) ? cfg.providers : []).find((x) => x && x.id === engChoice.slice(4))
+      : null;
+    const isBailianProv = !!(provObj && (provObj.type === "tts_bailian" || provObj.type === "video_bailian_mcp"));
+
+    const tryBailianDesign = async (provId) => {
+      if (typeof a.ttsCliVoiceDesign !== "function") return null;
+      const r = await designVoiceViaCli({
+        providerId: provId || "",
+        model: model || "qwen-audio-3.1-tts-next",
+        prompt: finalPrompt,
+        previewText: finalLine,
+        prefix: String(prefix || "dirdesign").replace(/[^a-zA-Z0-9]/g, "").slice(0, 16) || "dirdesign",
+        language: String(language || "zh"),
+      });
+      if (!r || !r.ok) return { ok: false, error: (r && r.error) || "百炼音色设计失败" };
+      const vid = r.voiceId || r.id || (r.voice && (r.voice.voice_id || r.voice.id)) || "";
+      let outPath = String(r.previewAudioPath || "").trim();
+      let dur = Number(r.durationSec) || 0;
+      if (!outPath && vid) {
+        const syn = await generateDialogueAudio({
+          asset,
+          preferEngine: provId ? ("tts:" + provId) : engChoice,
+          model,
+          voiceId: vid,
+          text: finalLine,
+          speed: finalSpeed,
+          nodeId,
+        });
+        if (syn && syn.ok && syn.path) {
+          outPath = syn.path;
+          dur = Number(syn.durationSec) || dur;
+        }
+      }
+      if (!outPath && !vid) return { ok: false, error: "百炼音色设计未返回预览音频或音色 ID" };
+      return {
+        ok: true,
+        path: outPath,
+        voiceId: vid,
+        engine: "阿里云百炼音色设计",
+        model: model || "qwen-audio-3.1-tts-next",
+        seed: finalSeed,
+        cfgScale: finalCfg,
+        durationSec: dur,
+      };
+    };
+
+    const tryBreezeDesign = async () => {
+      if (typeof a.breezeGenerate !== "function") return null;
+      const params = {
+        nodeId,
+        workflowId: (typeof S !== "undefined" && S && S.wf && S.wf.id) || "",
+        text: finalLine,
+        instruction: finalPrompt,
+        mode: "design",
+        cfgScale: finalCfg,
+        seed: finalSeed,
+        speed: finalSpeed,
+        response_format: "wav",
+        purpose: "voice_design",
+      };
+      const r = (useCloud && window.MTNodeCompute && typeof window.MTNodeCompute.runNodeWithCloud === "function")
+        ? await window.MTNodeCompute.runNodeWithCloud("breeze-tts-local", { id: nodeId, kind: "breeze_gen", useCloudCompute: true, title: "导演台音色设计" }, params)
+        : await a.breezeGenerate(params);
+      if (r && r.ok && r.path) {
+        return {
+          ok: true,
+          path: r.path,
+          voiceId: "",
+          engine: useCloud ? "Breeze TTS 2（云算力 · 音色设计）" : "Breeze TTS 2（音色设计）",
+          model: "breeze-tts-2",
+          seed: finalSeed,
+          cfgScale: finalCfg,
+          durationSec: Number(r.durationSec) || 0,
+        };
+      }
+      return { ok: false, error: (r && (r.message || r.error)) || "Breeze 音色设计失败" };
+    };
+
+    if (isBailianProv) {
+      const br = await tryBailianDesign(provObj.id);
+      if (br) return br;
+    }
+    if (engChoice === "breeze" || engChoice === "auto" || !engChoice) {
+      const bz = await tryBreezeDesign();
+      if (bz && bz.ok) return bz;
+      if (engChoice === "breeze") return bz || { ok: false, error: "Breeze TTS 2 插件未就绪" };
+      const errs = [];
+      if (bz && bz.error) errs.push(bz.error);
+      const bl = resolveSharedTtsProvById("");
+      if (bl) {
+        const blRes = await tryBailianDesign(bl.id);
+        if (blRes && blRes.ok) return blRes;
+        if (blRes && blRes.error) errs.push(blRes.error);
+      }
+      const fb = await generateDialogueAudio({
+        asset,
+        preferEngine: "auto",
+        model,
+        text: finalLine,
+        instruction: finalPrompt,
+        mode: "design",
+        speed: finalSpeed,
+        useCloud,
+        cfgScale: finalCfg,
+        seed: finalSeed,
+        nodeId,
+      });
+      if (fb && fb.ok) {
+        return Object.assign({}, fb, { voiceId: "", seed: finalSeed, cfgScale: finalCfg });
+      }
+      return { ok: false, error: errs.concat(fb && fb.error ? [fb.error] : []).join("；") || "音色设计失败" };
+    }
+    const other = await generateDialogueAudio({
+      asset,
+      preferEngine: engChoice,
+      model,
+      text: finalLine,
+      instruction: finalPrompt,
+      mode: "design",
+      speed: finalSpeed,
+      useCloud,
+      cfgScale: finalCfg,
+      seed: finalSeed,
+      nodeId,
+    });
+    if (!other || !other.ok) return other || { ok: false, error: "音色设计失败" };
+    return Object.assign({}, other, { voiceId: "", seed: finalSeed, cfgScale: finalCfg });
+  }
+
+  async function deriveVoiceEmotionRef({ asset, emotion, label, instruction, sampleLine, preferEngine, model, useCloud, speed, seed, cfgScale, nodeId: nodeIdIn }) {
+    if (!asset || typeof asset !== "object") return { ok: false, error: "角色资产不存在" };
+    const ap = C().createDefaultAudioProfile(asset.audioProfile, asset.voiceBinding);
+    const hasStd = !!(ap.refAudioPath || ap.voicePresetId || ap.provider === "deepseek_tts");
+    if (!hasStd) {
+      return { ok: false, error: "请先为该角色设定标准参考音色（批量生成候选并采纳，或选择本地参考音频 / 绑定云端音色）" };
+    }
+    const finalEmotion = String(emotion || label || "custom").trim();
+    const finalLabel = String(label || finalEmotion).trim();
+    const finalInst = String(instruction || "").trim() || `情绪语气：${finalLabel}`;
+    const finalLine = String(sampleLine || ap.sampleLine || ap.voiceDesignLine || `这是${finalLabel}情绪下的参考语音。`).trim();
+    const finalSeed = Number.isFinite(Number(seed)) && Number(seed) > 0 ? Math.round(Number(seed)) : randomVoiceDesignSeed();
+    const finalCfg = Number.isFinite(Number(cfgScale)) && Number(cfgScale) > 0
+      ? Math.max(1, Math.min(10, Math.round(Number(cfgScale) * 10) / 10))
+      : randomVoiceDesignCfg();
+    const prov = String(preferEngine || ap.provider || "auto");
+    const r = await generateDialogueAudio({
+      asset,
+      preferEngine: prov,
+      model: model !== undefined ? model : ap.model,
+      text: finalLine,
+      voiceId: prov === "deepseek_tts" ? ap.deepseekVoice : ap.voicePresetId,
+      refAudio: ap.refAudioPath || "",
+      refText: ap.refText || "",
+      instruction: finalInst,
+      mode: ap.refAudioPath ? "direction" : (ap.voiceMode || "auto"),
+      speed: speed !== undefined ? speed : ap.speed,
+      useCloud: useCloud !== undefined ? useCloud : ap.useCloud,
+      seed: finalSeed,
+      cfgScale: finalCfg,
+      nodeId: nodeIdIn || `dir_vemo_${asset.id}_${Date.now().toString(36)}`,
+    });
+    if (!r || !r.ok || !r.path) return r || { ok: false, error: `衍生情绪「${finalLabel}」失败` };
+    return {
+      ok: true,
+      path: r.path,
+      engine: r.engine || "",
+      model: r.model || "",
+      emotion: finalEmotion,
+      label: finalLabel,
+      instruction: finalInst,
+      sampleLine: finalLine,
+      seed: finalSeed,
+      cfgScale: finalCfg,
+      durationSec: Number(r.durationSec) || 0,
+    };
+  }
+
+  async function synthesizeVoiceAudioFromVariant({ asset, variantId, text, extraInstruction, preferEngine, model, useCloud, speed, seed, cfgScale, nodeId: nodeIdIn }) {
+    if (!asset || typeof asset !== "object") return { ok: false, error: "角色资产不存在" };
+    const ap = C().createDefaultAudioProfile(asset.audioProfile, asset.voiceBinding);
+    const finalText = String(text !== undefined ? text : (ap.sampleLine || "")).trim();
+    if (!finalText) return { ok: false, error: "请先输入待合成的台词文本" };
+    const src = C().resolveVoiceVariantSource(asset, variantId || "standard");
+    const extra = String(extraInstruction || "").trim();
+    const combinedInst = (src.mode === "emotion" && src.hasOwnAudio)
+      ? extra
+      : [src.instruction, extra].filter(Boolean).join("；");
+    const breezeMode = src.refAudioPath
+      ? (combinedInst ? "direction" : "clone")
+      : (ap.voiceMode || "auto");
+    const prov = String(preferEngine || ap.provider || "auto");
+    const r = await generateDialogueAudio({
+      asset,
+      preferEngine: prov,
+      model: model !== undefined ? model : ap.model,
+      text: finalText,
+      voiceId: prov === "deepseek_tts" ? src.deepseekVoice : src.voicePresetId,
+      refAudio: src.refAudioPath || "",
+      refText: src.refText || "",
+      instruction: combinedInst,
+      mode: breezeMode,
+      speed: speed !== undefined ? speed : ap.speed,
+      useCloud: useCloud !== undefined ? useCloud : ap.useCloud,
+      seed,
+      cfgScale,
+      nodeId: nodeIdIn || `dir_vsyn_${asset.id}_${Date.now().toString(36)}`,
+    });
+    if (!r || !r.ok || !r.path) return r || { ok: false, error: "语音合成失败" };
+    return {
+      ok: true,
+      path: r.path,
+      engine: r.engine || "",
+      model: r.model || "",
+      variantId: src.variantId,
+      variantLabel: src.label,
+      emotion: src.emotion,
+      durationSec: Number(r.durationSec) || 0,
+    };
   }
 
   async function generateBgmAudio({ prompt, style, lyrics, negativeTags, title, instrumental, vocalGender, durationSec, format, preferEngine, useCloud, projectId, model, sunoModel, weirdness, styleWeight, previewFirst, abc, steps, seed, lowVram, taskType, sourceAudioPath, think, cfgScale, repaintStart, repaintEnd, cot, odeSteps, temperature, topP, topK, repetitionPenalty, offload }) {
@@ -1449,6 +1786,7 @@
     const out = [];
     for (const p of allProvs) {
       if (!p || !p.id) continue;
+      if (String(p.source || "") === "mtnode-relay") continue;
       if (typeof providerDisabled === "function" && providerDisabled(p)) continue;
       const pType = String(p.type || "").toLowerCase();
       const supportsVid =
@@ -1465,18 +1803,40 @@
               ? [p.defaultModel]
               : [];
       const hasCred = provHasCred(p);
-      const isRelay = String(p.source || "") === "mtnode-relay";
       out.push({
         id: p.id,
         name: p.name || p.id,
         type: pType,
         source: String(p.source || ""),
-        isRelay,
+        isRelay: false,
+        zeroBalance: false,
         channel: String(p.videoChannel || p.channel || p.jimengChannel || "").toLowerCase(),
         models: models.length ? models : [p.defaultModel || p.name || pType],
         stateText: hasCred ? "就绪" : typeof providerStateText === "function" ? providerStateText(p) : /_mcp$/.test(pType) ? "未登录" : "未配置凭据",
         healthy: hasCred,
         isMcpPlatform: typeof isMcpVideoType === "function" ? isMcpVideoType(pType) : /_mcp$/.test(pType),
+      });
+    }
+    const relayVid =
+      typeof relayVideoPickerState === "function" ? relayVideoPickerState(cfg) : null;
+    if (relayVid && relayVid.prov && relayVid.models.length) {
+      const rp = relayVid.prov;
+      const hasCred = provHasCred(rp);
+      const zero = !!relayVid.zeroBalance;
+      out.push({
+        id: rp.id,
+        name: (!rp.name || rp.name === "MTNode 中转服务" || rp.name === "MTNode 中转") ? "MTNode" : rp.name,
+        type: String(rp.type || "text_openai").toLowerCase(),
+        source: "mtnode-relay",
+        isRelay: true,
+        zeroBalance: zero,
+        balanceYuan: Number(relayVid.balanceYuan) || 0,
+        channel: "",
+        models: relayVid.models.slice(),
+        stateText: zero ? "余额为 0" : hasCred ? "就绪" : "未就绪",
+        healthy: !zero && hasCred,
+        isMcpPlatform: false,
+        _virtualProv: rp,
       });
     }
     return out;
@@ -1651,14 +2011,27 @@
     return RESUME_SUPPORTED_VIDEO_TYPES.has(String(pType || "").trim().toLowerCase());
   }
 
+  function isResumeSupportedProvider(provider, model) {
+    if (!provider || typeof provider !== "object") return false;
+    if (isResumeSupportedProviderType(provider.type)) return true;
+    const isRelay = String(provider.source || "") === "mtnode-relay" || String(provider.id || "") === "mtnode-relay";
+    if (!isRelay) return false;
+    const m = String(model || "").trim();
+    if (!m) return true;
+    if (/happywan|wan3\.0/i.test(m)) return true;
+    const cfg = (typeof S !== "undefined" && S && S.config) || {};
+    if (typeof isHappywanLikeProvider === "function" && isHappywanLikeProvider(cfg, provider, m)) return true;
+    if (typeof providerSupportsVideo === "function" && providerSupportsVideo(cfg, provider)) return true;
+    return false;
+  }
+
   async function listCloudVideoTasks(provider, opts) {
     const a = api();
     if (!a || typeof a.videoListTasks !== "function") {
       return { ok: false, error: "主进程视频任务列表接口未就绪" };
     }
-    const isRelayProv = !!(provider && String(provider.source || "") === "mtnode-relay");
-    if (!provider || (!isResumeSupportedProviderType(provider.type) && !isRelayProv)) {
-      return { ok: false, error: "当前服务商暂不支持断点续联（支持 HappyWan / MTNode 中转 / 百炼 MCP / 可灵 / LibTV / RunningHub / Vidu / 即梦 / TapNow / Updream）" };
+    if (!isResumeSupportedProvider(provider)) {
+      return { ok: false, error: "当前服务商暂不支持断点续联（支持 HappyWan / MTNode / 百炼 MCP / 可灵 / LibTV / RunningHub / Vidu / 即梦 / TapNow / Updream）" };
     }
     const o = opts && typeof opts === "object" ? opts : {};
     const r = await safeCall(() =>
@@ -1750,10 +2123,31 @@
       typeof providerSupportsVideo === "function"
         ? providerSupportsVideo(cfg, p)
         : String((p && p.type) || "").toLowerCase().startsWith("video_");
-    const prov =
-      provs.find((p) => p && p.id === targetProvId && supportsVid(p)) ||
-      provs.find((p) => p && supportsVid(p) && provHasCred(p) && !(typeof providerDisabled === "function" && providerDisabled(p)));
+    const prov = targetProvId
+      ? (provs.find((p) => p && p.id === targetProvId && (supportsVid(p) || (resumeId && String(p.source || "") === "mtnode-relay"))) || null)
+      : (provs.find((p) => p && supportsVid(p) && provHasCred(p) && !(typeof providerDisabled === "function" && providerDisabled(p))) || null);
+    if (targetProvId && !prov) {
+      return { ok: false, error: `指定的视频服务商（${targetProvId}）不可用或未就绪，已阻止自动切换至其他服务商` };
+    }
+    if (targetProvId === "mtnode-relay" || (prov && String(prov.source || "") === "mtnode-relay")) {
+      const hasLocalRelayKey = !!(prov && String(prov.apiKey || "").trim() && String(prov.apiKey || "").trim() !== "mtnode-account-token");
+      const signedIn =
+        typeof window !== "undefined" && window.MTNodeAuth && typeof window.MTNodeAuth.state === "function"
+          ? !!(window.MTNodeAuth.state() || {}).signedIn
+          : true;
+      if (!resumeId) {
+        if (!signedIn) return { ok: false, error: "请先登录 MTNode 账号再使用中转视频模型" };
+        const rv = typeof relayVideoPickerState === "function" ? relayVideoPickerState(cfg) : null;
+        if (rv && rv.zeroBalance) return { ok: false, error: "MTNode 余额为 0，请先充值后再生成视频" };
+        if (prov && prov.relay && (prov.relay.blocked || !(Number(prov.relay.totalYuan != null ? prov.relay.totalYuan : prov.relay.balanceYuan) > 0))) {
+          return { ok: false, error: "MTNode 余额为 0，请先充值后再生成视频" };
+        }
+      } else if (!signedIn && !hasLocalRelayKey) {
+        return { ok: false, error: "请先登录 MTNode 账号再续联中转视频任务" };
+      }
+    }
     if (!prov) return { ok: false, error: "未找到可用视频服务商（请先在分镜配置或设置中添加视频 API）" };
+    const provMeta = { providerId: prov.id, providerType: prov.type || "", providerSource: prov.source || "" };
     const vidModels = typeof modelsOfKind === "function" ? modelsOfKind(cfg, prov, "video") : (Array.isArray(prov.models) ? prov.models : []);
     const model = vn.model || vidModels[0] || (Array.isArray(prov.models) && prov.models[0]) || prov.defaultModel || "";
     const pTypeLow = String(prov.type || "").toLowerCase();
@@ -1771,7 +2165,7 @@
 
     let capturedTaskId = resumeId;
     if (resumeId) {
-      notifyTaskId(resumeId);
+      notifyTaskId(resumeId, provMeta);
       prog(`断点续联 · 接着轮询 ${resumeId}`, 15, { taskId: resumeId, stage: "poll" });
     } else {
       prog(`正在提交至视频节点 ${prov.name} / ${model}…`, 18);
@@ -1786,7 +2180,7 @@
           if (tid && tid !== capturedTaskId) {
             capturedTaskId = tid;
           }
-          if (tid) notifyTaskId(tid);
+          if (tid) notifyTaskId(tid, provMeta);
         }
         const msg = d.message || (d.stage === "download" ? "正在下载视频产物…" : d.stage === "upload" ? "上传参考素材…" : "正在生成中…");
         const pct = d.stage === "download" ? 90 : d.stage === "upload" ? 15 : 50;
@@ -1814,8 +2208,8 @@
       });
     } catch (err) {
       const errTid = (err && err.taskId) ? String(err.taskId).trim() : capturedTaskId;
-      if (errTid) notifyTaskId(errTid);
-      return { ok: false, error: (err && err.message) || String(err), taskId: errTid || "" };
+      if (errTid) notifyTaskId(errTid, provMeta);
+      return { ok: false, error: (err && err.message) || String(err), taskId: errTid || "", providerId: prov.id, providerType: prov.type || "" };
     } finally {
       if (typeof offProgress === "function") {
         try { offProgress(); } catch (_) {}
@@ -1831,9 +2225,9 @@
     }
 
     const finalTaskId = String((r && r.taskId) || capturedTaskId || resumeId || "").trim();
-    if (finalTaskId) notifyTaskId(finalTaskId);
+    if (finalTaskId) notifyTaskId(finalTaskId, provMeta);
     if (!r || !r.ok) {
-      return { ok: false, error: (r && r.error) || "云端视频节点生成失败", taskId: finalTaskId };
+      return { ok: false, error: (r && r.error) || "云端视频节点生成失败", taskId: finalTaskId, providerId: prov.id, providerType: prov.type || "" };
     }
     return {
       ok: true,
@@ -1846,6 +2240,245 @@
       alignedAudioPath,
       taskId: finalTaskId,
       resumed: !!resumeId,
+      providerId: prov.id,
+      providerType: prov.type || "",
+      model: `${prov.name} · ${model}`,
+    };
+  }
+
+  async function generateVideoFixUnified({ work, chapter, target, fixConfig, compiled, resolvedResolution, onProgress, onTaskId, resumeTaskId }) {
+    const a = api();
+    const prog = typeof onProgress === "function" ? onProgress : () => {};
+    const notifyTaskId = typeof onTaskId === "function" ? onTaskId : () => {};
+    const resumeId = String(resumeTaskId || "").trim();
+    const fc = C().normalizeVideoFixConfig(fixConfig, work && work.look);
+    const resTier = String(resolvedResolution || fc.resolution || "720P").toUpperCase().replace(/^AUTO$/i, "720P");
+    const canvasId = (typeof S !== "undefined" && S && S.wf && S.wf.id) || "";
+    const labelBase = String((target && (target.shotId || target.assetId || target.clipId || target.label)) || "fix").replace(/[^a-z0-9_-]/gi, "").slice(0, 16) || "fix";
+    const virtualNode = {
+      id: "dir_vfix_" + labelBase + "_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 6),
+      kind: "proc_video",
+      providerId: fc.providerId || "",
+      model: fc.model || "",
+      videoMediaMode: fc.mediaMode || "reference",
+      videoDuration: fc.duration != null ? Number(fc.duration) : -1,
+      videoResolution: resTier,
+      videoRatio: fc.ratio || "adaptive",
+      videoAudio: fc.audio !== false,
+      videoOutputFormat: fc.outputFormat || "mp4",
+      videoWatermark: !!fc.watermark,
+      videoReturnLastFrame: !!fc.returnLastFrame,
+      videoTaskType: fc.taskType || "edit",
+      videoShotType: fc.shotType || "",
+      negativePrompt: String((compiled && compiled.negative) || fc.negativePrompt || "").trim(),
+      videoEnhancePrompt: !!fc.enhancePrompt,
+      videoSeed: Number.isFinite(Number(fc.seed)) ? Number(fc.seed) : -1,
+      videoExtraParams: fc.extraParams || "",
+      videoKlingTool: ["auto", "text_to_video", "image_to_video", "omni_ref_video", "motion_control"].includes(String(fc.klingToolMode || "auto"))
+        ? String(fc.klingToolMode || "auto")
+        : "auto",
+      videoKeepOriginalSound: fc.klingKeepOriginalSound !== false,
+      videoHdr: fc.klingHdr || "",
+    };
+    const videoOpts = typeof videoSpecOptsOf === "function"
+      ? videoSpecOptsOf(virtualNode)
+      : {
+          mediaMode: virtualNode.videoMediaMode,
+          duration: virtualNode.videoDuration,
+          resolution: virtualNode.videoResolution,
+          ratio: virtualNode.videoRatio,
+          audio: virtualNode.videoAudio,
+          outputFormat: virtualNode.videoOutputFormat,
+          watermark: virtualNode.videoWatermark,
+          returnLastFrame: virtualNode.videoReturnLastFrame,
+          taskType: virtualNode.videoTaskType,
+          shotType: virtualNode.videoShotType,
+          negativePrompt: virtualNode.negativePrompt,
+          enhancePrompt: virtualNode.videoEnhancePrompt,
+          seed: virtualNode.videoSeed,
+          extraParams: virtualNode.videoExtraParams,
+          klingToolMode: virtualNode.videoKlingTool,
+          klingKeepOriginalSound: virtualNode.videoKeepOriginalSound,
+          klingHdr: virtualNode.videoHdr,
+        };
+    const refImgs = (compiled && Array.isArray(compiled.refImages)) ? compiled.refImages : [];
+    const refVids = (compiled && Array.isArray(compiled.refVideos)) ? compiled.refVideos : [];
+    const refAuds = (compiled && Array.isArray(compiled.refAudios)) ? compiled.refAudios : [];
+    const firstFrame = (compiled && compiled.firstFrame) || "";
+    const lastFrame = (compiled && compiled.lastFrame) || "";
+    if (videoOpts.mediaMode === "first_last") {
+      videoOpts.firstFrameUrl = firstFrame || refImgs[0] || "";
+      videoOpts.lastFrameUrl = lastFrame || "";
+    }
+
+    const useCloudReal = !resumeId && !!(
+      fc.engineType === "cloud_compute" &&
+      window.MTNodeCompute &&
+      typeof window.MTNodeCompute.runNodeWithCloud === "function"
+    );
+    if (!resumeId && (fc.engineType === "local_h3" || useCloudReal)) {
+      if (!useCloudReal && !a.h3Generate) return { ok: false, error: "本地 MiniMax H3 插件未就绪" };
+      const h3Mode = fc.h3Mode === "fl2va" ? "fl2va" : "r2v";
+      const params = {
+        nodeId: virtualNode.id,
+        customWorkflowId: String(fc.customWorkflowId || ""),
+        canvasWorkflowId: canvasId,
+        mode: h3Mode,
+        prompt: (compiled && compiled.prompt) || fc.prompt || "",
+        firstImage: h3Mode === "fl2va" ? firstFrame || refImgs[0] || "" : "",
+        lastImage: h3Mode === "fl2va" ? lastFrame || "" : "",
+        refImages: h3Mode === "r2v" ? refImgs.slice(0, 9) : [],
+        refVideos: h3Mode === "r2v" ? refVids.slice(0, 3) : [],
+        refAudios: h3Mode === "r2v" ? refAuds.slice(0, 3) : [],
+        duration: Number(fc.duration) > 0 ? Math.min(45, Math.max(2, Number(fc.duration))) : 5,
+        fps: Number(fc.fps) || (work && work.look && work.look.fps) || 24,
+        ratio: fc.ratio && fc.ratio !== "adaptive" ? fc.ratio : ((work && work.look && work.look.aspectRatio) || "16:9"),
+        outputRes: resTier.toLowerCase(),
+        negative: videoOpts.negativePrompt || "",
+        negativePrompt: videoOpts.negativePrompt || "",
+        seed: Number(fc.seed) >= 0 ? Number(fc.seed) : Math.floor(Math.random() * 1e9),
+        steps: Math.max(1, Number(fc.steps) || 20),
+      };
+      prog(useCloudReal ? "正在连接云算力执行视频修复…" : "本地 H3 视频修复中…", 15);
+      const r = useCloudReal
+        ? await window.MTNodeCompute.runNodeWithCloud("minimax-h3", { id: virtualNode.id, kind: "video_gen" }, params, (ev) => {
+            if (ev) prog(ev.message || ev.stage || "云算力视频修复中…", Number(ev.pct) || 45);
+          })
+        : await a.h3Generate(params);
+      if (!r || !r.ok) return { ok: false, error: (r && (r.message || r.error)) || "H3 视频修复失败" };
+      return {
+        ok: true,
+        kind: "video",
+        path: r.path || "",
+        durationSec: r.durationSec || params.duration,
+        nodeId: virtualNode.id,
+        model: useCloudReal ? "云算力 · MiniMax H3" : "本地 · MiniMax H3",
+      };
+    }
+
+    const cfg = (typeof S !== "undefined" && S && S.config) || {};
+    const provs = Array.isArray(cfg.providers) ? cfg.providers : [];
+    const targetProvId = fc.providerId || (work && work.look && work.look.defaultVideoProviderId) || "";
+    const supportsVid = (p) =>
+      typeof providerSupportsVideo === "function"
+        ? providerSupportsVideo(cfg, p)
+        : String((p && p.type) || "").toLowerCase().startsWith("video_");
+    const prov = targetProvId
+      ? (provs.find((p) => p && p.id === targetProvId && (supportsVid(p) || (resumeId && String(p.source || "") === "mtnode-relay"))) || null)
+      : (provs.find((p) => p && supportsVid(p) && provHasCred(p) && !(typeof providerDisabled === "function" && providerDisabled(p))) || null);
+    if (targetProvId && !prov) {
+      return { ok: false, error: `指定的视频服务商（${targetProvId}）不可用或未就绪，已阻止自动切换至其他服务商` };
+    }
+    if (targetProvId === "mtnode-relay" || (prov && String(prov.source || "") === "mtnode-relay")) {
+      const hasLocalRelayKey = !!(prov && String(prov.apiKey || "").trim() && String(prov.apiKey || "").trim() !== "mtnode-account-token");
+      const signedIn =
+        typeof window !== "undefined" && window.MTNodeAuth && typeof window.MTNodeAuth.state === "function"
+          ? !!(window.MTNodeAuth.state() || {}).signedIn
+          : true;
+      if (!resumeId) {
+        if (!signedIn) return { ok: false, error: "请先登录 MTNode 账号再使用中转视频模型" };
+        const rv = typeof relayVideoPickerState === "function" ? relayVideoPickerState(cfg) : null;
+        if (rv && rv.zeroBalance) return { ok: false, error: "MTNode 余额为 0，请先充值后再进行视频修复" };
+        if (prov && prov.relay && (prov.relay.blocked || !(Number(prov.relay.totalYuan != null ? prov.relay.totalYuan : prov.relay.balanceYuan) > 0))) {
+          return { ok: false, error: "MTNode 余额为 0，请先充值后再进行视频修复" };
+        }
+      } else if (!signedIn && !hasLocalRelayKey) {
+        return { ok: false, error: "请先登录 MTNode 账号再续联中转视频修复任务" };
+      }
+    }
+    if (!prov) return { ok: false, error: "未找到可用视频服务商（请先选择支持视频生成的服务商或添加 API）" };
+    const provMeta = { providerId: prov.id, providerType: prov.type || "", providerSource: prov.source || "" };
+    const vidModels = typeof modelsOfKind === "function" ? modelsOfKind(cfg, prov, "video") : (Array.isArray(prov.models) ? prov.models : []);
+    const model = fc.model || vidModels[0] || (Array.isArray(prov.models) && prov.models[0]) || prov.defaultModel || "";
+    const pTypeLow = String(prov.type || "").toLowerCase();
+    const isHappyWanProv =
+      pTypeLow === "video_happywan" ||
+      pTypeLow === "video_bailian_mcp" ||
+      (typeof isHappywanLikeProvider === "function" && isHappywanLikeProvider(cfg, prov, model));
+    const isMagi2Prov = pTypeLow === "video_magi2";
+    const maxImgs = isHappyWanProv ? 50 : isMagi2Prov ? 20 : 12;
+    const maxVids = isHappyWanProv ? 10 : isMagi2Prov ? 5 : 3;
+    const maxAuds = isHappyWanProv ? 10 : isMagi2Prov ? 5 : 3;
+    const images = resumeId
+      ? []
+      : (videoOpts.mediaMode === "first_last" ? [videoOpts.firstFrameUrl, videoOpts.lastFrameUrl].filter(Boolean) : refImgs.slice(0, maxImgs));
+
+    let capturedTaskId = resumeId;
+    if (resumeId) {
+      notifyTaskId(resumeId, provMeta);
+      prog(`断点续联 · 接着轮询 ${resumeId}`, 15, { taskId: resumeId, stage: "poll" });
+    } else {
+      prog(`正在提交视频修复任务至 ${prov.name} / ${model}（${resTier}）…`, 18);
+    }
+
+    let offProgress = null;
+    if (typeof a.onVideoProgress === "function") {
+      offProgress = a.onVideoProgress((d) => {
+        if (!d || String(d.nodeId || "") !== String(virtualNode.id)) return;
+        if (d.taskId) {
+          const tid = String(d.taskId).trim();
+          if (tid && tid !== capturedTaskId) capturedTaskId = tid;
+          if (tid) notifyTaskId(tid, provMeta);
+        }
+        const msg = d.message || (d.stage === "download" ? "正在下载修复视频…" : d.stage === "upload" ? "上传源视频与参考素材…" : "正在修复生成中…");
+        const pct = d.stage === "download" ? 90 : d.stage === "upload" ? 15 : 50;
+        prog(msg, pct, d);
+      });
+    }
+
+    let r = null;
+    try {
+      r = await a.apiCall({
+        provider: prov,
+        kind: "video",
+        model,
+        prompt: resumeId ? "" : ((compiled && compiled.prompt) || fc.prompt || ""),
+        texts: [],
+        images,
+        videos: resumeId ? [] : refVids.slice(0, maxVids),
+        audios: resumeId ? [] : refAuds.slice(0, maxAuds),
+        refImage: images[0] || "",
+        wfId: canvasId || "default",
+        nodeId: virtualNode.id,
+        outName: `vfix_${labelBase}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
+        videoOpts,
+        resumeTaskId: resumeId || undefined,
+      });
+    } catch (err) {
+      const errTid = (err && err.taskId) ? String(err.taskId).trim() : capturedTaskId;
+      if (errTid) notifyTaskId(errTid, provMeta);
+      return { ok: false, error: (err && err.message) || String(err), taskId: errTid || "", providerId: prov.id, providerType: prov.type || "" };
+    } finally {
+      if (typeof offProgress === "function") {
+        try { offProgress(); } catch (_) {}
+      }
+      if (
+        prov &&
+        String(prov.source || "") === "mtnode-relay" &&
+        typeof MtRelay !== "undefined" &&
+        typeof MtRelay.sync === "function"
+      ) {
+        Promise.resolve(MtRelay.sync({ force: true })).catch(() => {});
+      }
+    }
+
+    const finalTaskId = String((r && r.taskId) || capturedTaskId || resumeId || "").trim();
+    if (finalTaskId) notifyTaskId(finalTaskId, provMeta);
+    if (!r || !r.ok) {
+      return { ok: false, error: (r && r.error) || "云端视频修复失败", taskId: finalTaskId, providerId: prov.id, providerType: prov.type || "" };
+    }
+    return {
+      ok: true,
+      kind: "video",
+      path: r.path || "",
+      url: r.url || "",
+      durationSec: r.duration || (Number(videoOpts.duration) > 0 ? Number(videoOpts.duration) : 0),
+      lastFramePath: r.lastFramePath || "",
+      nodeId: virtualNode.id,
+      taskId: finalTaskId,
+      resumed: !!resumeId,
+      providerId: prov.id,
+      providerType: prov.type || "",
       model: `${prov.name} · ${model}`,
     };
   }
@@ -1968,6 +2601,11 @@
 
   function beginDirectorRun(opts) {
     const o = opts && typeof opts === "object" ? opts : {};
+    if (o.expandQueue !== false) {
+      try {
+        if (typeof S !== "undefined" && S && S._rqCollapsed) S._rqCollapsed = false;
+      } catch (_) {}
+    }
     const key = String(o.key || ("dr" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6)));
     const row = {
       key,
@@ -2025,6 +2663,225 @@
     if (nodeId && a && typeof a.h3CancelGenerate === "function") {
       try { a.h3CancelGenerate(String(nodeId)); } catch (_) {}
     }
+  }
+
+  /* ── 统一配音 / Breeze TTS 2 后台运行状态、进度桥接与即时中断 ─────────────── */
+  let _breezeProgressBridgeWired = false;
+
+  function resolveVoiceEngineLabel(preferEngine, useCloud) {
+    const raw = String(preferEngine || "").trim().toLowerCase();
+    if (!raw || raw === "auto" || raw === "breeze") {
+      return useCloud ? "Breeze TTS 2（云算力）" : "Breeze TTS 2";
+    }
+    if (raw === "deepseek_tts") return "DeepSeek 语音";
+    if (raw === "mosstts") return "MOSS-TTS";
+    if (raw.startsWith("tts:")) return useCloud ? "云端 TTS（云算力）" : "云端 TTS";
+    return String(preferEngine || "Breeze TTS 2");
+  }
+
+  function cancelActiveVoiceNode(nodeId, useCloud) {
+    const nid = String(nodeId || "").trim();
+    if (useCloud && typeof window !== "undefined" && window.MTNodeCompute && typeof window.MTNodeCompute.cancelCloudNodeJob === "function") {
+      try { window.MTNodeCompute.cancelCloudNodeJob(nid || "director_voice"); } catch (_) {}
+    }
+    const a = api();
+    if (a && typeof a.breezeCancelGenerate === "function") {
+      try { a.breezeCancelGenerate(nid || "director_voice"); } catch (_) {}
+    }
+  }
+
+  function emitVoiceGenEvent(phase, job, extra) {
+    if (typeof window === "undefined") return;
+    const jobs = window.__drVoiceGenJobs;
+    try {
+      window.dispatchEvent(new CustomEvent("mtnode:director-voice-gen", {
+        detail: Object.assign({
+          phase,
+          jobId: job ? job.jobId : "",
+          workId: job ? job.workId : "",
+          assetId: job ? job.assetId : "",
+          assetName: job ? job.assetName : "",
+          engineLabel: job ? job.engineLabel : "Breeze TTS 2",
+          stageMsg: job ? job.stageMsg : "",
+          current: job ? job.current : 0,
+          total: job ? job.total : 0,
+          aborted: !!(job && job.aborted),
+          count: jobs && typeof jobs.size === "number" ? jobs.size : 0,
+        }, extra || {}),
+      }));
+    } catch (_) {}
+  }
+
+  function ensureBreezeProgressBridge() {
+    if (_breezeProgressBridgeWired) return;
+    const a = api();
+    if (!a || typeof a.onBreezeProgress !== "function") return;
+    _breezeProgressBridgeWired = true;
+    try {
+      a.onBreezeProgress((ev) => {
+        if (!ev || ev.phase === "install" || !ev.message) return;
+        const jobs = typeof window !== "undefined" ? window.__drVoiceGenJobs : null;
+        if (!jobs || typeof jobs.values !== "function" || !jobs.size) return;
+        const evNodeId = ev.nodeId ? String(ev.nodeId) : "";
+        const msg = String(ev.message || "").trim();
+        if (!msg) return;
+        const pctNum = Number(ev.pct);
+        for (const job of jobs.values()) {
+          if (!job || job.aborted || job.useCloud) continue;
+          if (evNodeId && job.activeNodeId && evNodeId !== job.activeNodeId) continue;
+          job.stageMsg = msg;
+          if (job.runKey) {
+            const patch = { stateText: msg };
+            if (Number.isFinite(pctNum) && pctNum >= 0 && pctNum <= 100) patch.pct = pctNum;
+            updateDirectorRun(job.runKey, patch);
+          }
+          emitVoiceGenEvent("progress", job);
+        }
+      });
+    } catch (_) {}
+  }
+
+  function abortVoiceRun(jobId) {
+    const jobs = typeof window !== "undefined" ? window.__drVoiceGenJobs : null;
+    if (!jobs || typeof jobs.get !== "function") return false;
+    const job = jobs.get(String(jobId || ""));
+    if (!job) return false;
+    if (job.aborted) {
+      cancelActiveVoiceNode(job.activeNodeId, job.useCloud);
+      return true;
+    }
+    job.aborted = true;
+    const engName = job.engineLabel || "Breeze TTS 2";
+    job.stageMsg = `正在中断 ${engName}…`;
+    if (job.runKey) updateDirectorRun(job.runKey, { stateText: job.stageMsg });
+    cancelActiveVoiceNode(job.activeNodeId, job.useCloud);
+    if (typeof job.onAbort === "function") {
+      try { job.onAbort(); } catch (_) {}
+    }
+    emitVoiceGenEvent("aborting", job);
+    try {
+      if (typeof window.toast === "function") {
+        window.toast(`已请求中断 ${engName}${job.assetName ? `（${job.assetName}）` : ""}`, "warn");
+      }
+    } catch (_) {}
+    return true;
+  }
+
+  function abortVoiceRunsForWork(workId, assetId) {
+    const jobs = typeof window !== "undefined" ? window.__drVoiceGenJobs : null;
+    if (!jobs || typeof jobs.values !== "function") return 0;
+    const wid = String(workId || "");
+    const aid = String(assetId || "");
+    let cnt = 0;
+    for (const job of Array.from(jobs.values())) {
+      if (!job) continue;
+      if (wid && job.workId && job.workId !== wid) continue;
+      if (aid && job.assetId !== aid) continue;
+      if (abortVoiceRun(job.jobId)) cnt++;
+    }
+    return cnt;
+  }
+
+  function beginVoiceRun(opts) {
+    const o = opts && typeof opts === "object" ? opts : {};
+    const jobId = String(o.key || ("vgen_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 6)));
+    const jobs = typeof window !== "undefined"
+      ? (window.__drVoiceGenJobs || (window.__drVoiceGenJobs = new Map()))
+      : new Map();
+    const engineLabel = String(o.engineLabel || resolveVoiceEngineLabel(o.preferEngine, !!o.useCloud));
+    const assetName = String(o.assetName || "").trim();
+    const workId = String(o.workId || "").trim();
+    const job = {
+      jobId,
+      workId,
+      assetId: String(o.assetId || "").trim(),
+      assetName,
+      engineLabel,
+      stageMsg: String(o.stageMsg || `正在运行 ${engineLabel}…`),
+      current: Number(o.current) || 0,
+      total: Number(o.total) || 1,
+      useCloud: !!o.useCloud,
+      activeNodeId: String(o.nodeId || "").trim(),
+      aborted: false,
+      runKey: "",
+      startedAt: Date.now(),
+      onAbort: typeof o.onAbort === "function" ? o.onAbort : null,
+      cancel: () => abortVoiceRun(jobId),
+    };
+    jobs.set(jobId, job);
+    ensureBreezeProgressBridge();
+    job.runKey = beginDirectorRun({
+      key: jobId,
+      title: String(o.title || `${engineLabel}${assetName ? ` · ${assetName}` : ""}`),
+      kindLabel: String(o.kindLabel || engineLabel),
+      sub: String(o.sub || "导演台 · 配音"),
+      modelName: engineLabel,
+      useCloud: !!o.useCloud,
+      stateText: job.stageMsg,
+      pct: Number.isFinite(Number(o.pct)) ? Number(o.pct) : 5,
+      expandQueue: true,
+      activeNodeId: job.activeNodeId,
+      stop: () => abortVoiceRun(jobId),
+      onJump: typeof o.onJump === "function" ? o.onJump : () => {
+        try {
+          if (window.MTDirector && typeof window.MTDirector.refreshUi === "function") {
+            void window.MTDirector.refreshUi({
+              workId,
+              data: {
+                switchView: true,
+                tab: o.jumpTab || "global",
+                globalMode: o.jumpGlobalMode || "characters",
+                selectedGlobalAssetId: job.assetId || undefined,
+              },
+            });
+          }
+        } catch (_) {}
+      },
+    });
+    emitVoiceGenEvent("start", job);
+    if (!o.silentToast) {
+      const notifyFn = typeof o.notify === "function"
+        ? o.notify
+        : (typeof window !== "undefined" && typeof window.toast === "function" ? window.toast : null);
+      if (notifyFn) {
+        try {
+          notifyFn(`正在运行 ${engineLabel}${assetName ? `（${assetName}）` : ""}：${job.stageMsg}（可在左下角运行队列中断）`, "ok");
+        } catch (_) {}
+      }
+    }
+    return {
+      jobId,
+      job,
+      isAborted: () => !!job.aborted,
+      setNodeId: (nid) => {
+        job.activeNodeId = String(nid || "").trim();
+        if (job.runKey) updateDirectorRun(job.runKey, { activeNodeId: job.activeNodeId });
+      },
+      update: (patch, phase) => {
+        if (!patch || typeof patch !== "object") return;
+        if (patch.assetId !== undefined) job.assetId = String(patch.assetId || "");
+        if (patch.assetName !== undefined) job.assetName = String(patch.assetName || "");
+        if (patch.engineLabel !== undefined) job.engineLabel = String(patch.engineLabel || engineLabel);
+        if (patch.stageMsg !== undefined) job.stageMsg = String(patch.stageMsg || "");
+        if (patch.current !== undefined) job.current = Number(patch.current) || 0;
+        if (patch.total !== undefined) job.total = Number(patch.total) || 0;
+        if (job.runKey) {
+          const rPatch = {};
+          if (patch.title !== undefined) rPatch.title = String(patch.title);
+          if (patch.stageMsg !== undefined) rPatch.stateText = String(patch.stageMsg);
+          if (patch.pct !== undefined && Number.isFinite(Number(patch.pct))) rPatch.pct = Number(patch.pct);
+          if (patch.kindLabel !== undefined) rPatch.kindLabel = String(patch.kindLabel);
+          updateDirectorRun(job.runKey, rPatch);
+        }
+        emitVoiceGenEvent(phase || "progress", job);
+      },
+      abort: () => abortVoiceRun(jobId),
+      end: (endOpts) => {
+        jobs.delete(jobId);
+        if (job.runKey) endDirectorRun(job.runKey, endOpts || { aborted: job.aborted });
+        emitVoiceGenEvent("end", job, endOpts || { aborted: job.aborted });
+      },
+    };
   }
 
   async function runSingleVideoPost({ kind, sourcePath, options, onProgress, signal, onActiveChange }) {
@@ -2345,6 +3202,8 @@
     listVideoProvidersAndModels,
     listImageProvidersAndModels,
     listAllImageEngines,
+    imageEngineSupportsI2I,
+    listImageRefineEngines,
     listAudioProviders,
     listVoiceOptions,
     cloneVoiceViaCli,
@@ -2357,8 +3216,10 @@
     buildShotVideoRequest,
     prepareAlignedAudioRef,
     isResumeSupportedProviderType,
+    isResumeSupportedProvider,
     listCloudVideoTasks,
     generateShotVideoUnified,
+    generateVideoFixUnified,
     directorBreakdownScriptWithAi,
     polishShotPromptWithAi,
     generateTargetPromptWithAi,
@@ -2367,6 +3228,11 @@
     generateImage,
     generateVideo,
     generateDialogueAudio,
+    optimizeVoiceDesignPrompt,
+    generateVoiceDesignLines,
+    generateVoiceDesignCandidate,
+    deriveVoiceEmotionRef,
+    synthesizeVoiceAudioFromVariant,
     generateBgmAudio,
     generateAssetAudio,
     runUpscale,
@@ -2376,6 +3242,11 @@
     updateDirectorRun,
     endDirectorRun,
     cancelActivePostNode,
+    resolveVoiceEngineLabel,
+    cancelActiveVoiceNode,
+    beginVoiceRun,
+    abortVoiceRun,
+    abortVoiceRunsForWork,
     runLipsync,
     syncAssetToMtLibrary,
     importFromMtLibrary,

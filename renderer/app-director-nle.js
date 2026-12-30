@@ -22,6 +22,16 @@
   const LS_BIN_W = "mtnode_dr_nle_bin_w";
   const LS_INSP_W = "mtnode_dr_nle_insp_w";
   const LS_HEADS_W = "mtnode_dr_nle_heads_w";
+  const LS_SHOW_MARKERS = "mtnode_dr_nle_show_markers";
+
+  function readStoredBool(key, fallback) {
+    try {
+      const v = localStorage.getItem(key);
+      if (v === "0" || v === "false") return false;
+      if (v === "1" || v === "true") return true;
+    } catch (_) {}
+    return fallback;
+  }
 
   const DEFAULT_TOP_RATIO = 0.46;
   const DEFAULT_BIN_W = 308;
@@ -51,10 +61,14 @@
     waveBandFocus: "all", // all | low | mid | high
     waveShowEnergyLine: true,
     markerKindFilter: "all",
+    showMarkers: readStoredBool(LS_SHOW_MARKERS, true),
     selectedSectionId: "",
     selectedMarkerKey: "",
     selectedInstCue: null,
     selectedLyricCue: null,
+    selectedPrevizItem: null,
+    live3dCanvas: null,
+    live3dPlayer: null,
     playStopAtSec: null,
     showPreviewLyrics: true,
     showPreviewNotes: true,
@@ -77,7 +91,8 @@
     selectedClipIds: new Set(),
     selectedSubShotId: "",
     selectedGap: null, // { trackId, startSec, endSec, durationSec }
-    binTab: "shots", // shots | assets | audio
+    binTab: "shots", // shots | assets | audio | export
+    binAssetCat: "all", // all | character | scene | prop | video
     binQuery: "",
     expandedBinKey: "",
     aspectOverride: "",
@@ -1338,6 +1353,7 @@
         nle.selectedGap = null;
         nle.selectedMarkerKey = "";
         nle.selectedLyricCue = null;
+        nle.selectedPrevizItem = null;
         nle.selectedInstCue = { clipId: clip.id, cueId: ic.id };
         nle.playheadSec = ic.timelineStartSec;
         syncMonitorAt(ic.timelineStartSec);
@@ -1516,6 +1532,12 @@
     return true;
   }
 
+  function setShowMarkers(next) {
+    nle.showMarkers = !!next;
+    try { localStorage.setItem(LS_SHOW_MARKERS, nle.showMarkers ? "1" : "0"); } catch (_) {}
+    if (!nle.showMarkers) nle.selectedMarkerKey = "";
+  }
+
   function quickAddMarkerAt(ctx, timeSec, kind, label) {
     const { project, chapter, saveProject, rerender, notify } = ctx;
     const tl = ensureTimeline(chapter, project);
@@ -1531,6 +1553,7 @@
     };
     tl.markers.push(newMrk);
     tl.markers = C().normalizeAudioMarkers ? C().normalizeAudioMarkers(tl.markers) : tl.markers;
+    if (!nle.showMarkers) setShowMarkers(true);
     setSingleSelection("");
     nle.selectedGap = null;
     nle.selectedSubShotId = "";
@@ -1655,6 +1678,7 @@
       nle.selectedMarkerKey = "";
       nle.selectedInstCue = null;
       nle.selectedLyricCue = null;
+      nle.selectedPrevizItem = null;
     } else {
       nle.selectedClipId = "";
     }
@@ -1895,6 +1919,13 @@
     syncPlayBtnUi();
   }
 
+  function effectiveTimelineTotalSec(tl, chapter) {
+    const base = Math.max(0, C().timelineDurationSec(tl));
+    if (!chapter || !C().collectTimelinePrevizTracks) return base;
+    const pv = C().collectTimelinePrevizTracks(chapter, tl);
+    return pv && (pv.has3d || pv.hasSketch) ? Math.max(base, Number(pv.maxEndSec) || 0) : base;
+  }
+
   function syncMonitorAt(sec, opts) {
     const ctx = nle.ctxRef;
     if (!ctx || !ctx.chapter) return;
@@ -1936,6 +1967,7 @@
     }
     const vidEl = document.getElementById("drNleVideo");
     const imgEl = document.getElementById("drNleImg");
+    const canvas3d = document.getElementById("drNle3dCanvas") || nle.live3dCanvas;
     const sbEl = document.getElementById("drNleSbOverlay");
     const emptyEl = document.getElementById("drNleEmpty");
     const subEl = document.getElementById("drNleSub");
@@ -1943,13 +1975,13 @@
     const phEl = document.getElementById("drNlePlayhead");
 
     if (tcEl) {
-      const total = Math.max(0, C().timelineDurationSec(tl));
+      const total = effectiveTimelineTotalSec(tl, ctx.chapter);
       tcEl.textContent = `${C().fmtTc(sec, tl.fps || 24)} / ${C().fmtTc(total, tl.fps || 24)}`;
     }
     const fsSeekEl = document.getElementById("drNleFsSeek");
     const fsTcEl = document.getElementById("drNleFsTc");
     if (fsSeekEl || fsTcEl) {
-      const total = Math.max(0, C().timelineDurationSec(tl));
+      const total = effectiveTimelineTotalSec(tl, ctx.chapter);
       if (fsTcEl) fsTcEl.textContent = `${C().fmtTc(sec, tl.fps || 24)} / ${C().fmtTc(total, tl.fps || 24)}`;
       if (fsSeekEl && document.activeElement !== fsSeekEl) {
         fsSeekEl.value = total > 0 ? String(Math.round(Math.max(0, Math.min(1, sec / total)) * 1000)) : "0";
@@ -1971,51 +2003,159 @@
       }
     }
 
-    const sbMode = vClip && isStoryboardClip(vClip, ctx.chapter);
-    if (vClip && vClip.path) {
+    const pvBadgeEl = document.getElementById("drNlePrevizBadge");
+    const pvDataMon = C().collectTimelinePrevizTracks ? C().collectTimelinePrevizTracks(ctx.chapter, tl) : null;
+    const pvActiveMode = pvDataMon ? pvDataMon.effectiveActiveMode : "none";
+    const pvHit = (pvActiveMode !== "none" && C().resolvePrevizItemAt)
+      ? C().resolvePrevizItemAt(pvDataMon, pvActiveMode, sec)
+      : null;
+
+    let sbMode = vClip && isStoryboardClip(vClip, ctx.chapter);
+    if (pvHit) {
+      const pvPrefix = pvHit.mode === "3d" ? "🧊 3D 预演" : "✎ 漫画预演";
+      if (pvBadgeEl) {
+        pvBadgeEl.style.display = "inline-flex";
+        pvBadgeEl.className = `dr-nle-previz-badge kind-${pvHit.mode}`;
+        pvBadgeEl.textContent = `${pvPrefix} · ${pvHit.label || pvHit.shotCode || ""}`;
+      }
       if (emptyEl) emptyEl.style.display = "none";
-      const isImg = vClip.kind === "image" || isImgPath(vClip.path);
-      const fadeLocalSec = Math.max(0, sec - (Number(vClip.timelineStartSec) || 0));
-      const fadeAlpha = C().evaluateClipFadeOpacity ? C().evaluateClipFadeOpacity(vClip, fadeLocalSec) : 1;
-      if (isImg) {
-        if (vidEl) { vidEl.style.display = "none"; vidEl.style.opacity = "1"; try { vidEl.pause(); } catch (_) {} }
-        if (imgEl) {
-          imgEl.style.display = "block";
-          imgEl.style.opacity = String(fadeAlpha);
-          const url = mediaUrlOf(vClip.path);
-          if (imgEl.dataset.src !== url) { imgEl.src = url; imgEl.dataset.src = url; }
-        }
-      } else {
+      if (pvHit.mediaKind === "video" && pvHit.path) {
+        if (canvas3d) canvas3d.style.display = "none";
         if (imgEl) { imgEl.style.display = "none"; imgEl.style.opacity = "1"; }
+        if (sbEl) { sbEl.style.display = "none"; sbEl.innerHTML = ""; }
         if (vidEl) {
           vidEl.style.display = "block";
-          vidEl.style.opacity = String(fadeAlpha);
-          const url = mediaUrlOf(vClip.path);
-          const speed = normSpeed(vClip.speed);
-          const rawTargetT = Math.max(0, (Number(vClip.sourceInSec) || 0) + (sec - (Number(vClip.timelineStartSec) || 0)) * speed);
-          const fps = Math.max(1, Number(tl.fps) || 24);
-          const srcOutCap = Number(vClip.sourceOutSec) > 0 ? Math.max(0, Number(vClip.sourceOutSec) - 1 / fps) : rawTargetT;
-          const targetT = holdAtEnd ? Math.min(rawTargetT, srcOutCap) : rawTargetT;
-          seekVideoSafely(vidEl, url, targetT, nle.playing);
-          vidEl.playbackRate = speed;
-          const vLocalSec = Math.max(0, sec - (Number(vClip.timelineStartSec) || 0));
-          const vTrVol = numOr(trackById.get(vClip.trackId)?.volume, 1);
-          const vClipVol = C().evaluateClipVolumeAt(vClip, vLocalSec);
-          const vEff = Math.max(0, Math.min(1, vClipVol * vTrVol));
-          vidEl.muted = !!trackById.get(vClip.trackId)?.muted || !!vClip.muted || vEff <= 0.0005;
-          vidEl.volume = vEff;
+          vidEl.style.opacity = "1";
+          const url = mediaUrlOf(pvHit.path);
+          const pvSpeed = normSpeed(pvHit.speed);
+          const pvTargetT = Math.max(0, (Number(pvHit.sourceInSec) || 0) + (sec - (Number(pvHit.timelineStartSec) || 0)) * pvSpeed);
+          seekVideoSafely(vidEl, url, pvTargetT, nle.playing);
+          vidEl.playbackRate = pvSpeed;
+          vidEl.muted = true;
           if (nle.playing && vidEl.paused && vidEl.readyState >= 1) vidEl.play().catch(() => {});
           if (!nle.playing && !vidEl.paused) vidEl.pause();
         }
+        sbMode = false;
+      } else if (pvHit.mediaKind === "3d_live" && pvHit.glbPath) {
+        const sh3d = (ctx.chapter && Array.isArray(ctx.chapter.shots))
+          ? ctx.chapter.shots.find((s) => s && s.id === pvHit.shotId)
+          : null;
+        const curShade3d = (pvDataMon && pvDataMon.state && pvDataMon.state.shadeMode3d) || "shaded";
+        const shadeLbl = curShade3d === "clay" ? "白模" : curShade3d === "wire" ? "线框" : curShade3d === "depth" ? "深度" : "原色";
+        const pvSpeed = normSpeed(pvHit.speed);
+        const localSec3d = Math.max(0, (Number(pvHit.sourceInSec) || 0) + (sec - (Number(pvHit.timelineStartSec) || 0)) * pvSpeed);
+        if (pvBadgeEl) {
+          const subHit = (sh3d && C().getSubShotAtTime) ? C().getSubShotAtTime(sh3d, localSec3d) : null;
+          pvBadgeEl.textContent = `🧊 3D 预演 · ${shadeLbl} · ${pvHit.shotCode || ""}${subHit && subHit.order ? ` #${subHit.order}` : ""}`;
+        }
+        if (vidEl) { vidEl.style.display = "none"; vidEl.style.opacity = "1"; try { vidEl.pause(); } catch (_) {} }
+        if (sbEl) { sbEl.style.display = "none"; sbEl.innerHTML = ""; }
+        const curAr = nle.aspectOverride || tl.aspectRatio || (ctx.project && ctx.project.look && ctx.project.look.aspectRatio) || "16:9";
+        let liveReady = false;
+        if (sh3d && canvas3d && window.MTDirectorPreviz && typeof window.MTDirectorPreviz.createLive3dPlayer === "function") {
+          if (!nle.live3dPlayer) {
+            nle.live3dPlayer = window.MTDirectorPreviz.createLive3dPlayer({ canvas: canvas3d, aspectRatio: curAr });
+          }
+          const r3d = nle.live3dPlayer.renderShotAt({
+            workId: ctx.project && ctx.project.id,
+            shot: sh3d,
+            localSec: localSec3d,
+            aspectRatio: curAr,
+            shadeMode: curShade3d,
+            onReady: () => {
+              if (nle.ctxRef === ctx) syncMonitorAt(nle.playheadSec, { fromClock: true });
+            },
+          });
+          liveReady = !!(r3d && r3d.ready);
+        }
+        if (liveReady && canvas3d) {
+          canvas3d.style.display = "block";
+          if (imgEl) { imgEl.style.display = "none"; imgEl.style.opacity = "1"; }
+        } else {
+          if (canvas3d) canvas3d.style.display = "none";
+          if (pvHit.path && imgEl) {
+            imgEl.style.display = "block";
+            imgEl.style.opacity = "1";
+            const url = mediaUrlOf(pvHit.path);
+            if (imgEl.dataset.src !== url) { imgEl.src = url; imgEl.dataset.src = url; }
+          } else if (imgEl) {
+            imgEl.style.display = "none"; imgEl.style.opacity = "1";
+          }
+        }
+        sbMode = false;
+      } else if (pvHit.mediaKind === "image" && pvHit.path) {
+        if (canvas3d) canvas3d.style.display = "none";
+        if (vidEl) { vidEl.style.display = "none"; vidEl.style.opacity = "1"; try { vidEl.pause(); } catch (_) {} }
+        if (sbEl) { sbEl.style.display = "none"; sbEl.innerHTML = ""; }
+        if (imgEl) {
+          imgEl.style.display = "block";
+          imgEl.style.opacity = "1";
+          const url = mediaUrlOf(pvHit.path);
+          if (imgEl.dataset.src !== url) { imgEl.src = url; imgEl.dataset.src = url; }
+        }
+        sbMode = false;
+      } else {
+        // 3D 已建模但尚未出图/视频
+        if (canvas3d) canvas3d.style.display = "none";
+        if (vidEl) { vidEl.style.display = "none"; vidEl.style.opacity = "1"; try { vidEl.pause(); } catch (_) {} }
+        if (imgEl) { imgEl.style.display = "none"; imgEl.style.opacity = "1"; }
+        if (sbEl) {
+          sbEl.innerHTML = "";
+          sbEl.style.display = "flex";
+          sbEl.appendChild(el("div", "dr-nle-sb-badge", `${pvPrefix} · ${pvHit.shotCode || ""}`));
+          sbEl.appendChild(el("div", "dr-nle-sb-title", "3D 白模已建模（尚未出图或渲染视频）"));
+          sbEl.appendChild(el("div", "dr-nle-sb-desc", "请在 3D 预演弹窗中出图/录制预演视频，此处将自动实时对轨播放。"));
+        }
+        sbMode = false;
       }
     } else {
-      if (vidEl) { vidEl.style.display = "none"; vidEl.style.opacity = "1"; try { vidEl.pause(); } catch (_) {} }
-      if (imgEl) { imgEl.style.display = "none"; imgEl.style.opacity = "1"; }
-      if (emptyEl) emptyEl.style.display = sbMode ? "none" : "flex";
+      if (canvas3d) canvas3d.style.display = "none";
+      if (pvBadgeEl) pvBadgeEl.style.display = "none";
+      if (vClip && vClip.path) {
+        if (emptyEl) emptyEl.style.display = "none";
+        const isImg = vClip.kind === "image" || isImgPath(vClip.path);
+        const fadeLocalSec = Math.max(0, sec - (Number(vClip.timelineStartSec) || 0));
+        const fadeAlpha = C().evaluateClipFadeOpacity ? C().evaluateClipFadeOpacity(vClip, fadeLocalSec) : 1;
+        if (isImg) {
+          if (vidEl) { vidEl.style.display = "none"; vidEl.style.opacity = "1"; try { vidEl.pause(); } catch (_) {} }
+          if (imgEl) {
+            imgEl.style.display = "block";
+            imgEl.style.opacity = String(fadeAlpha);
+            const url = mediaUrlOf(vClip.path);
+            if (imgEl.dataset.src !== url) { imgEl.src = url; imgEl.dataset.src = url; }
+          }
+        } else {
+          if (imgEl) { imgEl.style.display = "none"; imgEl.style.opacity = "1"; }
+          if (vidEl) {
+            vidEl.style.display = "block";
+            vidEl.style.opacity = String(fadeAlpha);
+            const url = mediaUrlOf(vClip.path);
+            const speed = normSpeed(vClip.speed);
+            const rawTargetT = Math.max(0, (Number(vClip.sourceInSec) || 0) + (sec - (Number(vClip.timelineStartSec) || 0)) * speed);
+            const fps = Math.max(1, Number(tl.fps) || 24);
+            const srcOutCap = Number(vClip.sourceOutSec) > 0 ? Math.max(0, Number(vClip.sourceOutSec) - 1 / fps) : rawTargetT;
+            const targetT = holdAtEnd ? Math.min(rawTargetT, srcOutCap) : rawTargetT;
+            seekVideoSafely(vidEl, url, targetT, nle.playing);
+            vidEl.playbackRate = speed;
+            const vLocalSec = Math.max(0, sec - (Number(vClip.timelineStartSec) || 0));
+            const vTrVol = numOr(trackById.get(vClip.trackId)?.volume, 1);
+            const vClipVol = C().evaluateClipVolumeAt(vClip, vLocalSec);
+            const vEff = Math.max(0, Math.min(1, vClipVol * vTrVol));
+            vidEl.muted = !!trackById.get(vClip.trackId)?.muted || !!vClip.muted || vEff <= 0.0005;
+            vidEl.volume = vEff;
+            if (nle.playing && vidEl.paused && vidEl.readyState >= 1) vidEl.play().catch(() => {});
+            if (!nle.playing && !vidEl.paused) vidEl.pause();
+          }
+        }
+      } else {
+        if (vidEl) { vidEl.style.display = "none"; vidEl.style.opacity = "1"; try { vidEl.pause(); } catch (_) {} }
+        if (imgEl) { imgEl.style.display = "none"; imgEl.style.opacity = "1"; }
+        if (emptyEl) emptyEl.style.display = sbMode ? "none" : "flex";
+      }
     }
 
     // 未生成视频段落：实时叠加当前激活分镜文字卡，方便对准音频调时
-    if (sbEl) {
+    if (sbEl && !pvHit) {
       if (sbMode) {
         const sh = findShotForClip(ctx.chapter, vClip);
         const speed = normSpeed(vClip.speed);
@@ -2235,7 +2375,7 @@
     const ctx = nle.ctxRef;
     if (!ctx || !ctx.chapter) return;
     const tl = ensureTimeline(ctx.chapter, ctx.project);
-    const total = C().timelineDurationSec(tl);
+    const total = effectiveTimelineTotalSec(tl, ctx.chapter);
     if (total <= 0) return;
     if (nle.playheadSec >= total - 0.05) nle.playheadSec = 0;
     nle.playing = true;
@@ -3412,20 +3552,24 @@
     return wrap;
   }
 
-  function buildMediaTile({ item, badge, durationSec, isAudio, mediaPath, onQuickAdd, onDoubleAdd, onClick, multiCount, isExpanded, isSelectedTake, extraDragPayload, ctx }) {
+  function buildMediaTile({ item, badge, durationSec, isAudio, mediaPath, onQuickAdd, onDoubleAdd, onClick, multiCount, isExpanded, isSelectedTake, extraDragPayload, allowTimelineAdd = true, ctx }) {
+    const canAdd = allowTimelineAdd !== false;
     const hasMulti = Number(multiCount) > 1;
     const tile = el(
       "div",
       "dr-nle-tile" +
+        (canAdd ? "" : " is-ref-only") +
         (hasMulti ? " has-multi-takes" : "") +
         (isExpanded ? " is-expanded" : "") +
         (isSelectedTake ? " is-selected-take" : ""),
     );
-    tile.draggable = true;
+    tile.draggable = canAdd;
     if (mediaPath) tile.dataset.mediaPath = mediaPath;
-    tile.title = hasMulti
-      ? `${item.label}\n共 ${multiCount} 个 Take · 点击展开选择并拖入下方轨道（拖入后自动收纳）`
-      : `${item.label}${mediaPath ? "\n拖入下方时间轴任意轨道 · 双击快速入轨" : "\n占位镜头（可先拖入时间轴调整分镜时长）"}`;
+    tile.title = !canAdd
+      ? `${item.label}\n参考图像（仅预览参考，不可拖入视频剪辑）`
+      : hasMulti
+        ? `${item.label}\n共 ${multiCount} 个 Take · 点击展开选择并拖入下方轨道（拖入后自动收纳）`
+        : `${item.label}${mediaPath ? "\n拖入下方时间轴任意轨道 · 双击快速入轨" : "\n占位镜头（可先拖入时间轴调整分镜时长）"}`;
 
     const thumb = el("div", "dr-nle-tile-thumb" + (isAudio ? " is-audio" : ""));
     if (isAudio) {
@@ -3450,18 +3594,24 @@
     }
 
     const acts = el("div", "dr-nle-tile-acts");
-    if (mediaPath && typeof window.openFilePeek === "function") {
+    if (mediaPath) {
       const pv = el("button", "dr-nle-tile-btn", "👁");
       pv.type = "button";
       pv.title = "预览文件";
-      pv.onclick = (e) => { e.stopPropagation(); window.openFilePeek(mediaPath); };
+      pv.onclick = (e) => {
+        e.stopPropagation();
+        if (ST() && typeof ST().peekMediaFile === "function") ST().peekMediaFile(mediaPath, ctx && ctx.project, ctx && ctx.notify, { name: item.label || "" });
+        else if (typeof window.openFilePeek === "function") window.openFilePeek(mediaPath);
+      };
       acts.appendChild(pv);
     }
-    const addB = el("button", "dr-nle-tile-btn pri", "+");
-    addB.type = "button";
-    addB.title = item.addTitle || "加入时间轴";
-    addB.onclick = (e) => { e.stopPropagation(); onQuickAdd && onQuickAdd(); };
-    acts.appendChild(addB);
+    if (canAdd) {
+      const addB = el("button", "dr-nle-tile-btn pri", "+");
+      addB.type = "button";
+      addB.title = item.addTitle || "加入时间轴";
+      addB.onclick = (e) => { e.stopPropagation(); onQuickAdd && onQuickAdd(); };
+      acts.appendChild(addB);
+    }
     thumb.appendChild(acts);
 
     const name = el("div", "dr-nle-tile-name", item.label || "未命名");
@@ -3473,15 +3623,27 @@
         onClick(e);
       });
     }
-    tile.addEventListener("dblclick", () => { onDoubleAdd ? onDoubleAdd() : (onQuickAdd && onQuickAdd()); });
+    tile.addEventListener("dblclick", () => {
+      if (!canAdd) {
+        if (mediaPath) {
+          if (ST() && typeof ST().peekMediaFile === "function") ST().peekMediaFile(mediaPath, ctx && ctx.project, ctx && ctx.notify, { name: item.label || "", promptInfo: item.promptInfo || null });
+          else if (typeof window.openFilePeek === "function") window.openFilePeek(mediaPath);
+        }
+        return;
+      }
+      onDoubleAdd ? onDoubleAdd() : (onQuickAdd && onQuickAdd());
+    });
     tile.addEventListener("contextmenu", (ev) => {
       if (!ST() || typeof ST().openContextMenu !== "function") return;
       ST().openContextMenu(ev, [
         { header: item.label || "素材" },
-        { label: "加入时间轴", onClick: () => (onQuickAdd && onQuickAdd()) },
-        (mediaPath && typeof window.openFilePeek === "function") ? {
+        canAdd ? { label: "加入时间轴", onClick: () => (onQuickAdd && onQuickAdd()) } : null,
+        mediaPath ? {
           label: "预览文件",
-          onClick: () => window.openFilePeek(mediaPath),
+          onClick: () => {
+            if (ST() && typeof ST().peekMediaFile === "function") ST().peekMediaFile(mediaPath, ctx && ctx.project, ctx && ctx.notify, { name: item.label || "", promptInfo: item.promptInfo || null });
+            else if (typeof window.openFilePeek === "function") window.openFilePeek(mediaPath);
+          },
         } : null,
         (item.fromShotId && ctx && ctx.state) ? {
           label: "跳转到片段编辑",
@@ -3499,13 +3661,18 @@
       ], { anchorEl: tile });
     });
     tile.addEventListener("dragstart", (e) => {
-      const liveDur = mediaPath ? (getKnownMediaDuration(mediaPath, null) || Number(durationSec) || 0) : (Number(durationSec) || 3);
+      if (!canAdd) {
+        e.preventDefault();
+        return;
+      }
+      const clipPath = extraDragPayload && extraDragPayload.clipPath !== undefined ? extraDragPayload.clipPath : (mediaPath || "");
+      const liveDur = clipPath ? (getKnownMediaDuration(clipPath, null) || Number(durationSec) || 0) : (Number(durationSec) || 3);
       nle.draggingBinItem = Object.assign({
         kind: item.kind,
-        path: mediaPath || "",
+        path: clipPath,
         label: item.label || "片段",
         durationSec: liveDur > 0 ? liveDur : 3,
-        sourceDurationSec: (isAudio || (item.kind === "video" && mediaPath && isVidPath(mediaPath))) && liveDur > 0 ? liveDur : 0,
+        sourceDurationSec: (isAudio || (item.kind === "video" && clipPath && isVidPath(clipPath))) && liveDur > 0 ? liveDur : 0,
         fromShotId: item.fromShotId || "",
         defaultTrackId: item.defaultTrackId || (isAudio ? "a1" : "v1"),
         isVocal: item.isVocal,
@@ -3672,7 +3839,12 @@
         sec.dataset.lyricInspector = "1";
         const hd = el("div", "dr-row dr-between");
         hd.style.marginBottom = "8px";
-        hd.append(el("span", "dr-lbl", "歌词句编辑"), el("span", "dr-mu dr-mono", catHit ? `#${catHit.index}` : "对轨歌词"));
+        const hdRt = el("div", "dr-row");
+        hdRt.style.gap = "6px";
+        const statusEl = el("span", "dr-mu", "自动保存");
+        statusEl.style.fontSize = "11px";
+        hdRt.append(statusEl, el("span", "dr-mu dr-mono", catHit ? `#${catHit.index}` : "对轨歌词"));
+        hd.append(el("span", "dr-lbl", "歌词句编辑"), hdRt);
         sec.appendChild(hd);
 
         const kv = el("div", "dr-kv");
@@ -3683,41 +3855,46 @@
 
         kv.appendChild(el("span", "dr-mu", "起始 (s)"));
         const sRow = el("div", "dr-row"); sRow.style.gap = "4px";
-        const sInp = el("input", "dr-input sm dr-mono"); sInp.type = "number"; sInp.step = "0.01"; sInp.min = "0"; sInp.style.flex = "1"; sInp.value = String(curTlSt);
+        const sInp = el("input", "dr-input sm dr-mono"); sInp.type = "number"; sInp.step = "0.05"; sInp.min = "0"; sInp.style.flex = "1"; sInp.value = String(curTlSt);
         const sPhB = el("button", "dr-btn xs", "播放头"); sPhB.type = "button"; sPhB.title = "设为当前播放头位置";
-        sPhB.onclick = () => { sInp.value = String(C().round3(nle.playheadSec)); updDurLbl(); };
         sRow.append(sInp, sPhB);
         kv.appendChild(sRow);
 
         kv.appendChild(el("span", "dr-mu", "终止 (s)"));
         const eRow = el("div", "dr-row"); eRow.style.gap = "4px";
-        const eInp = el("input", "dr-input sm dr-mono"); eInp.type = "number"; eInp.step = "0.01"; eInp.min = "0"; eInp.style.flex = "1"; eInp.value = String(curTlEd);
+        const eInp = el("input", "dr-input sm dr-mono"); eInp.type = "number"; eInp.step = "0.05"; eInp.min = "0"; eInp.style.flex = "1"; eInp.value = String(curTlEd);
         const ePhB = el("button", "dr-btn xs", "播放头"); ePhB.type = "button"; ePhB.title = "设为当前播放头位置";
-        ePhB.onclick = () => { eInp.value = String(C().round3(nle.playheadSec)); updDurLbl(); };
         eRow.append(eInp, ePhB);
         kv.appendChild(eRow);
 
         const durVal = el("span", "dr-mono", `${Math.max(0, curTlEd - curTlSt).toFixed(2)}s`);
         const updDurLbl = () => { durVal.textContent = `${Math.max(0, (Number(eInp.value) || 0) - (Number(sInp.value) || 0)).toFixed(2)}s`; };
-        sInp.oninput = updDurLbl;
-        eInp.oninput = updDurLbl;
-        kv.append(el("span", "dr-mu", "时长"), durVal);
-        kv.append(el("span", "dr-mu", "@引用"), el("span", "dr-mono", refTok));
-        sec.appendChild(kv);
 
-        const acts = el("div", "dr-row");
-        acts.style.cssText = "gap:6px;flex-wrap:wrap;margin-top:10px;";
-        const saveB = el("button", "dr-btn pri sm", "保存修改");
-        saveB.type = "button";
-        saveB.onclick = () => {
+        let undoPushed = false;
+        const commitLyricAutoSave = (opts) => {
+          const flush = !!(opts && opts.flush);
           const newText = txtTa.value.trim();
-          if (!newText) { notify("歌词内容不能为空", "warn"); return; }
-          const nTlSt = Math.max(0, Number(sInp.value) || 0);
-          const nTlEd = Number(eInp.value) || 0;
-          if (nTlEd <= nTlSt + 0.02) { notify("终止时间必须大于起始时间", "warn"); return; }
-          const nextSrcSt = toSrc(nTlSt);
-          const nextSrcEd = toSrc(nTlEd);
-          const nextCues = vInfo.cues.map((x) => {
+          const nTlSt = Number(sInp.value);
+          const nTlEd = Number(eInp.value);
+          if (!newText) { statusEl.textContent = "歌词不能为空"; return false; }
+          if (!Number.isFinite(nTlSt) || !Number.isFinite(nTlEd) || nTlSt < 0) {
+            statusEl.textContent = "请输入有效时间";
+            return false;
+          }
+          if (nTlEd <= nTlSt + 0.02) { statusEl.textContent = "终止须大于起始"; return false; }
+
+          const curTl = ensureTimeline(chapter, project);
+          const liveClip = (curTl.clips || []).find((c) => c && c.id === refClip.id);
+          const liveInfo = liveClip ? resolveClipVocalInfo(liveClip, project, chapter) : null;
+          if (!liveClip || !liveInfo || !Array.isArray(liveInfo.cues)) return false;
+
+          const liveSpd = normSpeed(liveClip.speed);
+          const liveBase = overlayBaseOf(liveClip);
+          const liveSrcIn = Number(liveClip.sourceInSec) || 0;
+          const liveToSrc = (tlSec) => C().round3(Math.max(0, liveSrcIn + (Number(tlSec) - liveBase) * liveSpd));
+          const nextSrcSt = liveToSrc(nTlSt);
+          const nextSrcEd = liveToSrc(nTlEd);
+          const nextCues = liveInfo.cues.map((x) => {
             if (!x || x.id !== rawCue.id) return x;
             const upd = Object.assign({}, x, { text: newText, startSec: nextSrcSt, endSec: nextSrcEd });
             // 若词级时间超出新范围则一并按比例映射
@@ -3731,19 +3908,50 @@
             }
             return upd;
           }).sort((a, b) => a.startSec - b.startSec);
-          const srcDur = Number(refClip.sourceDurationSec) > 0 ? Number(refClip.sourceDurationSec) : undefined;
+
+          const srcDur = Number(liveClip.sourceDurationSec) > 0 ? Number(liveClip.sourceDurationSec) : undefined;
           const vRes = C().validateLyricsCues ? C().validateLyricsCues(nextCues, srcDur) : { ok: true, cues: nextCues };
-          if (!vRes.ok) { notify("保存失败：" + vRes.error, "err"); return; }
-          const okRes = runOp({ type: "update_clip", clipId: refClip.id, isVocal: true, lyricsCues: vRes.cues, lyricsAligned: true });
-          if (okRes && okRes.ok && vInfo.asset) {
-            if (!vInfo.asset.audioProfile || typeof vInfo.asset.audioProfile !== "object") {
-              vInfo.asset.audioProfile = C().createDefaultAudioProfile({ role: "bgm", instrumental: false });
-            }
-            vInfo.asset.audioProfile.lyricsCues = C().clone(vRes.cues);
-            saveProject();
+          if (!vRes.ok) { statusEl.textContent = vRes.error || "校验未通过"; return false; }
+
+          if (!undoPushed) {
+            pushUndo(curTl);
+            undoPushed = true;
           }
-          if (okRes && okRes.ok) notify("已保存歌词句修改", "ok");
+          const okRes = applyLocalOp({ type: "update_clip", clipId: liveClip.id, isVocal: true, lyricsCues: vRes.cues, lyricsAligned: true });
+          if (!okRes || !okRes.ok) {
+            statusEl.textContent = (okRes && okRes.error) || "自动保存失败";
+            return false;
+          }
+          if (liveInfo.asset) {
+            if (!liveInfo.asset.audioProfile || typeof liveInfo.asset.audioProfile !== "object") {
+              liveInfo.asset.audioProfile = C().createDefaultAudioProfile({ role: "bgm", instrumental: false });
+            }
+            liveInfo.asset.audioProfile.lyricsCues = C().clone(vRes.cues);
+          }
+          saveProject(!flush);
+          if (nle.zoomRefs && typeof nle.zoomRefs.refreshTimelineInner === "function") {
+            nle.zoomRefs.refreshTimelineInner();
+          }
+          syncMonitorAt(nle.playheadSec);
+          statusEl.textContent = "已自动保存";
+          return true;
         };
+
+        sPhB.onclick = () => { sInp.value = String(C().round3(nle.playheadSec)); updDurLbl(); commitLyricAutoSave({ flush: true }); };
+        ePhB.onclick = () => { eInp.value = String(C().round3(nle.playheadSec)); updDurLbl(); commitLyricAutoSave({ flush: true }); };
+        sInp.oninput = () => { updDurLbl(); commitLyricAutoSave(); };
+        sInp.onchange = () => { updDurLbl(); commitLyricAutoSave({ flush: true }); };
+        eInp.oninput = () => { updDurLbl(); commitLyricAutoSave(); };
+        eInp.onchange = () => { updDurLbl(); commitLyricAutoSave({ flush: true }); };
+        txtTa.oninput = () => { commitLyricAutoSave(); };
+        txtTa.onchange = () => { commitLyricAutoSave({ flush: true }); };
+
+        kv.append(el("span", "dr-mu", "时长"), durVal);
+        kv.append(el("span", "dr-mu", "@引用"), el("span", "dr-mono", refTok));
+        sec.appendChild(kv);
+
+        const acts = el("div", "dr-row");
+        acts.style.cssText = "gap:6px;flex-wrap:wrap;margin-top:10px;";
         const playB = el("button", "dr-btn sm", "▶ 播放此句");
         playB.type = "button"; playB.onclick = () => playTimelineRange(Number(sInp.value) || curTlSt, Number(eInp.value) || curTlEd);
         const cpB = el("button", "dr-btn sm", "复制 @引用");
@@ -3751,16 +3959,21 @@
         const delB = el("button", "dr-btn sm bad", "删除");
         delB.type = "button";
         delB.onclick = () => {
-          const next = vInfo.cues.filter((x) => x && x.id !== rawCue.id);
+          const curTl = ensureTimeline(chapter, project);
+          const liveClip = (curTl.clips || []).find((c) => c && c.id === refClip.id);
+          const liveInfo = liveClip ? resolveClipVocalInfo(liveClip, project, chapter) : null;
+          const baseCues = (liveInfo && Array.isArray(liveInfo.cues)) ? liveInfo.cues : vInfo.cues;
+          const next = baseCues.filter((x) => x && x.id !== rawCue.id);
           runOp({ type: "update_clip", clipId: refClip.id, lyricsCues: next, lyricsAligned: next.length > 0 });
-          if (vInfo.asset && vInfo.asset.audioProfile) {
-            vInfo.asset.audioProfile.lyricsCues = C().clone(next);
+          const targetAsset = (liveInfo && liveInfo.asset) || vInfo.asset;
+          if (targetAsset && targetAsset.audioProfile) {
+            targetAsset.audioProfile.lyricsCues = C().clone(next);
             saveProject();
           }
           nle.selectedLyricCue = null;
           notify("已删除歌词句", "ok");
         };
-        acts.append(saveB, playB, cpB, delB);
+        acts.append(playB, cpB, delB);
         sec.appendChild(acts);
         inspBd.appendChild(sec);
         return;
@@ -3898,6 +4111,74 @@
         return;
       }
       nle.selectedInstCue = null;
+    }
+
+    if (nle.selectedPrevizItem && !ids.size && !nle.selectedGap && !nle.selectedMarkerKey && !nle.selectedLyricCue && !nle.selectedInstCue) {
+      const pvAll = C().collectTimelinePrevizTracks ? C().collectTimelinePrevizTracks(chapter, tl) : null;
+      const pvPool = pvAll ? (nle.selectedPrevizItem.mode === "3d" ? pvAll.items3d : pvAll.itemsSketch) : [];
+      const pvItem = pvPool.find((x) => x && x.id === nle.selectedPrevizItem.id);
+      if (pvItem && pvAll) {
+        const isActive = pvAll.effectiveActiveMode === pvItem.mode;
+        const sec = el("div", "dr-sec");
+        sec.dataset.previzInspector = "1";
+        const hd = el("div", "dr-row dr-between");
+        hd.style.marginBottom = "8px";
+        hd.append(
+          el("span", "dr-lbl", pvItem.mode === "3d" ? "🧊 3D 预演片段" : "✎ 漫画分镜预演"),
+          el("span", isActive ? "dr-chip ok" : "dr-chip", isActive ? "已激活" : "未激活"),
+        );
+        sec.appendChild(hd);
+        if (pvItem.path && pvItem.mediaKind === "image") {
+          const thumb = document.createElement("img");
+          thumb.src = mediaUrlOf(pvItem.path);
+          thumb.style.cssText = "width:100%;max-height:160px;object-fit:contain;border-radius:6px;background:#0a0b0e;margin-bottom:8px;cursor:pointer;";
+          thumb.onclick = () => {
+            if (ST() && typeof ST().peekMediaFile === "function") ST().peekMediaFile(pvItem.path, project, notify, { name: pvItem.label, promptInfo: pvItem.prompt ? { prompt: pvItem.prompt, source: "预演提示词" } : null });
+            else if (typeof openFilePeek === "function") openFilePeek(pvItem.path);
+          };
+          sec.appendChild(thumb);
+        }
+        const kv = el("div", "dr-kv");
+        kv.append(el("span", "dr-mu", "片段"), el("span", "", pvItem.label || pvItem.shotCode || "—"));
+        kv.append(el("span", "dr-mu", "区间"), el("span", "dr-mono", `${pvItem.timelineStartSec.toFixed(2)}s – ${pvItem.timelineEndSec.toFixed(2)}s (${pvItem.durationSec.toFixed(2)}s)`));
+        kv.append(el("span", "dr-mu", "类型"), el("span", "", pvItem.mediaKind === "video" ? "预演视频" : pvItem.mediaKind === "3d_live" ? "3D 实时动画预演" : pvItem.mediaKind === "image" ? "预演图像" : "3D 白模占位（未出图）"));
+        if (pvItem.prompt) {
+          kv.append(el("span", "dr-mu", "提示词"), el("span", "dr-mu", String(pvItem.prompt).slice(0, 260)));
+        }
+        sec.appendChild(kv);
+        const acts = el("div", "dr-row");
+        acts.style.cssText = "gap:6px;flex-wrap:wrap;margin-top:10px;";
+        const actB = el("button", "dr-btn sm " + (isActive ? "" : "pri"), isActive ? "关闭此预演" : `激活${pvItem.mode === "3d" ? " 3D " : "漫画"}预演`);
+        actB.type = "button";
+        actB.onclick = () => runOp({ type: "set_previz_track", toggleActive: pvItem.mode });
+        acts.appendChild(actB);
+        const playB = el("button", "dr-btn sm", "▶ 播放此段");
+        playB.type = "button";
+        playB.onclick = () => {
+          if (!isActive) runOp({ type: "set_previz_track", activeMode: pvItem.mode });
+          playTimelineRange(pvItem.timelineStartSec, pvItem.timelineEndSec);
+        };
+        acts.appendChild(playB);
+        if (pvItem.path) {
+          const pkB = el("button", "dr-btn sm", "预览大图");
+          pkB.type = "button";
+          pkB.onclick = () => {
+            if (ST() && typeof ST().peekMediaFile === "function") ST().peekMediaFile(pvItem.path, project, notify, { name: pvItem.label, promptInfo: pvItem.prompt ? { prompt: pvItem.prompt, source: "预演提示词" } : null });
+            else if (typeof openFilePeek === "function") openFilePeek(pvItem.path);
+          };
+          acts.appendChild(pkB);
+        }
+        if (pvItem.path && ST() && typeof ST().revealFileInExplorer === "function") {
+          const rvB = el("button", "dr-btn sm", "打开位置");
+          rvB.type = "button";
+          rvB.onclick = () => ST().revealFileInExplorer(pvItem.path, notify);
+          acts.appendChild(rvB);
+        }
+        sec.appendChild(acts);
+        inspBd.appendChild(sec);
+        return;
+      }
+      nle.selectedPrevizItem = null;
     }
 
     if (ids.size > 1) {
@@ -4771,12 +5052,15 @@
 
       const ppActs = el("div", "dr-row");
       ppActs.style.cssText = "gap:6px;margin-top:6px;flex-wrap:wrap;";
-      if (clipVers.length > 1 && typeof openFilePeek === "function") {
+      if (clipVers.length > 1) {
         const cmpBtn = el("button", "dr-btn sm pri", "👁 预览对比");
         cmpBtn.type = "button";
         cmpBtn.dataset.drPeekTrigger = "1";
-        cmpBtn.title = "默认打开最新高清版本，可在右侧预览顶部一键切换原版对比";
-        cmpBtn.onclick = () => openFilePeek(clipVers[0].path, { versions: clipVers });
+        cmpBtn.title = "默认打开最新高清版本，可在预览顶部一键切换原版对比";
+        cmpBtn.onclick = () => {
+          if (ST() && typeof ST().peekMediaFile === "function") ST().peekMediaFile(clipVers[0].path, project, notify, { name: selClip.label, versions: clipVers });
+          else if (typeof openFilePeek === "function") openFilePeek(clipVers[0].path, { versions: clipVers });
+        };
         ppActs.appendChild(cmpBtn);
       }
       if (ST() && typeof ST().revealFileInExplorer === "function") {
@@ -4992,27 +5276,31 @@
     searchInp.placeholder = "筛选名称 / 编号…";
     searchInp.value = nle.binQuery;
     const impMediaBtn = el("button", "dr-btn xs", "+ 导入");
-    impMediaBtn.title = "导入本地视频、图片或音频到本章素材库";
+    impMediaBtn.title = "导入本地视频或音频到本章素材库";
     impMediaBtn.onclick = async () => {
       const pick = await api().directorPickFile({
-        title: "导入媒体文件到素材箱",
-        filters: [{ name: "Media", extensions: ["mp4", "mov", "webm", "mkv", "png", "jpg", "jpeg", "webp", "wav", "mp3", "m4a", "flac", "ogg"] }],
+        title: "导入视频或音频到素材箱",
+        filters: [{ name: "Video / Audio", extensions: ["mp4", "mov", "webm", "mkv", "wav", "mp3", "m4a", "flac", "ogg"] }],
       });
       if (!pick || pick.canceled || !pick.path) return;
+      if (isImgPath(pick.path)) {
+        notify("静态图像不可加入视频剪辑素材箱，请在人物/场景/物品库中管理", "warn");
+        return;
+      }
       const isAud = isAudPath(pick.path);
-      const isImg = isImgPath(pick.path);
       const imp = await api().directorImportMedia({ projectId: project.id, srcPath: pick.path, category: isAud ? "audio" : "chapter_assets" });
       if (!imp || !imp.ok) { notify((imp && imp.error) || "导入失败", "err"); return; }
-      const realDur = (isAud || (!isImg && isVidPath(imp.path))) ? await probeMediaDuration(imp.path) : 0;
+      const realDur = (isAud || isVidPath(imp.path)) ? await probeMediaDuration(imp.path) : 0;
       if (!Array.isArray(chapter.assets)) chapter.assets = [];
       chapter.assets.push(C().createDefaultAsset({
-        kind: isAud ? "audio" : isImg ? "image" : "video",
+        kind: isAud ? "audio" : "video",
         name: imp.name || "导入素材",
         mediaPath: imp.path,
         durationSec: realDur || undefined,
       }));
       saveProject();
       nle.binTab = isAud ? "audio" : "assets";
+      if (!isAud) nle.binAssetCat = "video";
       notify("已导入至素材箱，可直接拖入时间轴", "ok");
       rerender();
     };
@@ -5027,6 +5315,7 @@
 
     const fillBinGrid = () => {
       grid.innerHTML = "";
+      grid.className = nle.binTab === "assets" ? "dr-nle-bin-groups" : "dr-nle-bin-grid";
       const kw = nle.binQuery.trim().toLowerCase();
       if (nle.binTab === "shots") {
         const shots = (chapter.shots || []).filter((sh) => !kw || `${sh.code} ${sh.title || ""}`.toLowerCase().includes(kw));
@@ -5040,9 +5329,9 @@
           const hasMulti = vidTakes.length > 1;
           const expKey = "shot:" + sh.id;
           const isExp = hasMulti && nle.expandedBinKey === expKey;
-          const mediaPath = (take && take.path) || (sh.continuity && sh.continuity.startFramePath) || "";
           const hasVid = !!(take && take.path && isVidPath(take.path));
-          const isImg = isImgPath(mediaPath);
+          const thumbPath = (take && take.path) || (sh.continuity && sh.continuity.startFramePath) || "";
+          const clipPath = hasVid ? take.path : "";
           const dur = hasVid
             ? (Number(sh.durationSec) || 4)
             : (C().computeSubShotTimeline(sh).totalDurationSec || Number(sh.durationSec) || 4);
@@ -5054,29 +5343,30 @@
               type: "add_clip",
               trackId: defTr,
               fromShotId: sh.id,
-              kind: isImg ? "image" : "video",
+              kind: "video",
               label: `${sh.code}${sh.title ? " · " + sh.title : ""}`,
-              path: mediaPath,
+              path: clipPath,
               timelineStartSec: end,
               durationSec: dur,
             });
           };
           grid.appendChild(buildMediaTile({
             item: {
-              kind: isImg ? "image" : "video",
+              kind: "video",
               label: `${sh.code}${sh.title ? " · " + sh.title : ""}`,
               fromShotId: sh.id,
               defaultTrackId: defTr,
-              placeholder: mediaPath ? sh.code : `分镜×${(sh.subShots || []).length || 1}`,
+              placeholder: clipPath ? sh.code : `分镜×${(sh.subShots || []).length || 1}`,
               addTitle: "追加至视频轨道末尾",
               isShot: true,
             },
             badge: sh.code,
             durationSec: dur,
             isAudio: false,
-            mediaPath,
+            mediaPath: thumbPath,
             multiCount: vidTakes.length,
             isExpanded: isExp,
+            extraDragPayload: { clipPath },
             onClick: hasMulti ? () => {
               nle.expandedBinKey = isExp ? "" : expKey;
               fillBinGrid();
@@ -5144,112 +5434,174 @@
           if (!kw) return true;
           return `${a.name || ""} ${a.handle || ""} ${a.kind || ""}`.toLowerCase().includes(kw);
         });
+        const catOfAsset = (a) => {
+          const pth = C().assetThumbPathOf(a) || a.mediaPath || "";
+          if (a.kind === "video" || (pth && isVidPath(pth))) return "video";
+          if (a.kind === "character") return "character";
+          if (a.kind === "scene") return "scene";
+          return "prop";
+        };
+        const CAT_META = [
+          ["character", "人物", "仅预览参考", false],
+          ["scene", "场景", "仅预览参考", false],
+          ["prop", "物品", "仅预览参考", false],
+          ["video", "视频", "可拖入时间轴", true],
+        ];
+        const catBar = el("div", "dr-nle-bin-cats");
+        [["all", "全部"], ["character", "人物"], ["scene", "场景"], ["prop", "物品"], ["video", "视频"]].forEach(([cid, clbl]) => {
+          const cb = el("button", "dr-nle-bin-cat-btn" + (nle.binAssetCat === cid ? " on" : ""), clbl);
+          cb.type = "button";
+          cb.onclick = () => {
+            nle.binAssetCat = cid;
+            fillBinGrid();
+          };
+          catBar.appendChild(cb);
+        });
+        grid.appendChild(catBar);
+
         if (!eff.length) {
-          grid.appendChild(el("div", "dr-mu", "暂无匹配视觉素材，可点击右上「+ 导入」或在「章节与片段」激活全局素材。"));
+          grid.appendChild(el("div", "dr-mu", "暂无匹配素材，可点击右上「+ 导入」视频/音频，或在「章节与片段」激活全局素材。"));
           return;
         }
+        const buckets = { character: [], scene: [], prop: [], video: [] };
         eff.forEach((a) => {
-          const pth = C().assetThumbPathOf(a) || a.mediaPath || "";
-          const vidGal = a.kind === "video" && Array.isArray(a.refGallery)
-            ? a.refGallery.filter((g) => g && g.path && isVidPath(g.path))
-            : [];
-          const hasMulti = vidGal.length > 1;
-          const expKey = "asset:" + a.id;
-          const isExp = hasMulti && nle.expandedBinKey === expKey;
-          const isAud = isAudPath(pth);
-          const isImg = isImgPath(pth);
-          const knownDur = isImg ? 3 : getKnownMediaDuration(pth, a);
-          const defTr = firstTrackIdOfKind(tl, isAud ? "audio" : "video");
-          const addAtPh = async () => {
-            if (isExp) nle.expandedBinKey = "";
-            const realDur = isImg ? 3 : (knownDur > 0 ? knownDur : (await probeMediaDuration(pth)) || 5);
-            if (!isImg && realDur > 0 && !a.durationSec) a.durationSec = realDur;
-            const vSeed = isAud ? vocalSeedFromAsset(a) : {};
-            runOp(Object.assign({
-              type: "add_clip",
-              trackId: defTr,
-              kind: isAud ? "audio" : isImg ? "image" : "video",
-              label: a.name || "素材",
-              path: pth,
-              timelineStartSec: nle.playheadSec,
-              durationSec: realDur,
-              sourceDurationSec: !isImg && realDur > 0 ? realDur : undefined,
-            }, vSeed));
-          };
-          grid.appendChild(buildMediaTile({
-            item: Object.assign({
-              kind: isAud ? "audio" : isImg ? "image" : "video",
-              label: a.name || "素材",
-              defaultTrackId: defTr,
-              placeholder: (C().ASSET_KINDS.find((k) => k.id === a.kind) || {}).label || "素材",
-              addTitle: "插入到播放头位置",
-            }, isAud ? vocalSeedFromAsset(a) : {}),
-            badge: a._source === "global" ? "全局" : "本章",
-            durationSec: pth ? knownDur : 0,
-            isAudio: isAud,
-            mediaPath: pth,
-            multiCount: vidGal.length,
-            isExpanded: isExp,
-            onClick: hasMulti ? () => {
-              nle.expandedBinKey = isExp ? "" : expKey;
-              fillBinGrid();
-            } : null,
-            onQuickAdd: addAtPh,
-            onDoubleAdd: addAtPh,
-            ctx,
-          }));
-          if (isExp) {
-            const drawer = el("div", "dr-nle-take-drawer");
-            const dHd = el("div", "dr-nle-take-drawer-hd");
-            dHd.appendChild(el("span", "dr-mu", `${a.name || "视频"} · 共 ${vidGal.length} 个版本（拖入下方轨道后自动收纳）`));
-            const closeD = el("button", "dr-btn xs", "收起 ✕");
-            closeD.type = "button";
-            closeD.onclick = () => { nle.expandedBinKey = ""; fillBinGrid(); };
-            dHd.appendChild(closeD);
-            const tGrid = el("div", "dr-nle-take-grid");
-            vidGal.forEach((g, gi) => {
-              const gDur = getKnownMediaDuration(g.path, null) || knownDur || 5;
-              const gLbl = g.label || `${gi + 1}#`;
-              const addVer = async () => {
-                nle.expandedBinKey = "";
-                const realDur = getKnownMediaDuration(g.path, null) || (await probeMediaDuration(g.path)) || 5;
-                runOp({
-                  type: "add_clip",
-                  trackId: defTr,
-                  kind: "video",
-                  label: `${a.name || "视频"} · ${gLbl}`,
-                  path: g.path,
-                  timelineStartSec: nle.playheadSec,
-                  durationSec: realDur,
-                  sourceDurationSec: realDur,
-                });
-              };
-              tGrid.appendChild(buildMediaTile({
-                item: {
-                  kind: "video",
-                  label: `${a.name || "视频"} · ${gLbl}`,
-                  defaultTrackId: defTr,
-                  placeholder: gLbl,
-                  addTitle: "插入到播放头并收纳",
-                },
-                badge: g.isPrimary ? `${gLbl} ✓` : gLbl,
-                durationSec: gDur,
-                isAudio: false,
-                mediaPath: g.path,
-                isSelectedTake: !!g.isPrimary,
-                extraDragPayload: { fromExpandedBin: true, takeId: g.id || "" },
-                onQuickAdd: addVer,
-                onDoubleAdd: addVer,
-                ctx,
-              }));
-            });
-            drawer.append(dHd, tGrid);
-            grid.appendChild(drawer);
-          }
+          const c = catOfAsset(a);
+          if (buckets[c]) buckets[c].push(a);
+          else buckets.prop.push(a);
         });
-        const needProbe = eff.map((a) => C().assetThumbPathOf(a) || a.mediaPath || "").filter((p) => p && !isImgPath(p));
+        const renderCatOrder = nle.binAssetCat === "all"
+          ? CAT_META.filter(([cid]) => buckets[cid] && buckets[cid].length > 0)
+          : CAT_META.filter(([cid]) => cid === nle.binAssetCat);
+
+        if (!renderCatOrder.length) {
+          grid.appendChild(el("div", "dr-mu", "当前筛选分类下暂无素材。"));
+          return;
+        }
+
+        renderCatOrder.forEach(([cid, clbl, tagTxt, allowAdd]) => {
+          const items = buckets[cid] || [];
+          const grpEl = el("div", "dr-nle-bin-group");
+          grpEl.dataset.binCat = cid;
+          const hdEl = el("div", "dr-nle-bin-group-hd");
+          hdEl.append(
+            el("span", "", `${clbl} (${items.length})`),
+            el("span", "dr-nle-bin-group-tag", tagTxt),
+          );
+          grpEl.appendChild(hdEl);
+          if (!items.length) {
+            grpEl.appendChild(el("div", "dr-mu", `暂无${clbl}素材。`));
+            grid.appendChild(grpEl);
+            return;
+          }
+          const subGrid = el("div", "dr-nle-bin-grid");
+          items.forEach((a) => {
+            const pth = C().assetThumbPathOf(a) || a.mediaPath || "";
+            const isVideoItem = cid === "video" || a.kind === "video" || (pth && isVidPath(pth));
+            const vidGal = isVideoItem && Array.isArray(a.refGallery)
+              ? a.refGallery.filter((g) => g && g.path && isVidPath(g.path))
+              : [];
+            const hasMulti = isVideoItem && vidGal.length > 1;
+            const expKey = "asset:" + a.id;
+            const isExp = hasMulti && nle.expandedBinKey === expKey;
+            const isStaticRef = !allowAdd || !isVideoItem;
+            const knownDur = isStaticRef ? 0 : getKnownMediaDuration(pth, a);
+            const defTr = firstTrackIdOfKind(tl, "video");
+            const pInfo = !isVideoItem && ST() && typeof ST().resolveAssetPromptInfo === "function"
+              ? ST().resolveAssetPromptInfo(a)
+              : null;
+            const addAtPh = isStaticRef ? null : async () => {
+              if (isExp) nle.expandedBinKey = "";
+              const realDur = knownDur > 0 ? knownDur : (await probeMediaDuration(pth)) || 5;
+              if (realDur > 0 && !a.durationSec) a.durationSec = realDur;
+              runOp({
+                type: "add_clip",
+                trackId: defTr,
+                kind: "video",
+                label: a.name || "视频",
+                path: pth,
+                timelineStartSec: nle.playheadSec,
+                durationSec: realDur,
+                sourceDurationSec: realDur > 0 ? realDur : undefined,
+              });
+            };
+            subGrid.appendChild(buildMediaTile({
+              item: {
+                kind: isStaticRef ? "image" : "video",
+                label: a.name || "素材",
+                defaultTrackId: defTr,
+                placeholder: clbl,
+                addTitle: "插入到播放头位置",
+                promptInfo: pInfo,
+              },
+              badge: a._source === "global" ? "全局" : "本章",
+              durationSec: isStaticRef ? 0 : (pth ? knownDur : 0),
+              isAudio: false,
+              mediaPath: pth,
+              multiCount: isStaticRef ? 0 : vidGal.length,
+              isExpanded: isExp,
+              allowTimelineAdd: !isStaticRef,
+              onClick: hasMulti
+                ? () => { nle.expandedBinKey = isExp ? "" : expKey; fillBinGrid(); }
+                : null,
+              onQuickAdd: addAtPh,
+              onDoubleAdd: addAtPh,
+              ctx,
+            }));
+            if (isExp) {
+              const drawer = el("div", "dr-nle-take-drawer");
+              const dHd = el("div", "dr-nle-take-drawer-hd");
+              dHd.appendChild(el("span", "dr-mu", `${a.name || "视频"} · 共 ${vidGal.length} 个版本（拖入下方轨道后自动收纳）`));
+              const closeD = el("button", "dr-btn xs", "收起 ✕");
+              closeD.type = "button";
+              closeD.onclick = () => { nle.expandedBinKey = ""; fillBinGrid(); };
+              dHd.appendChild(closeD);
+              const tGrid = el("div", "dr-nle-take-grid");
+              vidGal.forEach((g, gi) => {
+                const gDur = getKnownMediaDuration(g.path, null) || knownDur || 5;
+                const gLbl = g.label || `${gi + 1}#`;
+                const addVer = async () => {
+                  nle.expandedBinKey = "";
+                  const realDur = getKnownMediaDuration(g.path, null) || (await probeMediaDuration(g.path)) || 5;
+                  runOp({
+                    type: "add_clip",
+                    trackId: defTr,
+                    kind: "video",
+                    label: `${a.name || "视频"} · ${gLbl}`,
+                    path: g.path,
+                    timelineStartSec: nle.playheadSec,
+                    durationSec: realDur,
+                    sourceDurationSec: realDur,
+                  });
+                };
+                tGrid.appendChild(buildMediaTile({
+                  item: {
+                    kind: "video",
+                    label: `${a.name || "视频"} · ${gLbl}`,
+                    defaultTrackId: defTr,
+                    placeholder: gLbl,
+                    addTitle: "插入到播放头并收纳",
+                  },
+                  badge: g.isPrimary ? `${gLbl} ✓` : gLbl,
+                  durationSec: gDur,
+                  isAudio: false,
+                  mediaPath: g.path,
+                  isSelectedTake: !!g.isPrimary,
+                  extraDragPayload: { fromExpandedBin: true, takeId: g.id || "" },
+                  onQuickAdd: addVer,
+                  onDoubleAdd: addVer,
+                  ctx,
+                }));
+              });
+              drawer.append(dHd, tGrid);
+              subGrid.appendChild(drawer);
+            }
+          });
+          grpEl.appendChild(subGrid);
+          grid.appendChild(grpEl);
+        });
+        const needProbe = buckets.video.map((a) => C().assetThumbPathOf(a) || a.mediaPath || "").filter((p) => p && !isImgPath(p));
         probeMediaDurationsBatch(needProbe, () => {
-          eff.forEach((a) => {
+          buckets.video.forEach((a) => {
             const p = C().assetThumbPathOf(a) || a.mediaPath || "";
             const d = getKnownMediaDuration(p, null);
             if (d > 0) a.durationSec = d;
@@ -5369,6 +5721,15 @@
       bMp4.onclick = () => openExportModal(ctx, "mp4");
       cMp4.appendChild(bMp4);
 
+      const cToAsset = el("div", "dr-nle-export-card");
+      cToAsset.appendChild(el("div", "dr-lbl", "剪辑成片导入素材"));
+      cToAsset.appendChild(el("div", "dr-mu", "将当前完整时间轴或选中片段渲染后导入回视频素材库，供 HappyWan / Wan 3.0 作为 @视频1 进行参考修复。"));
+      const bToAsset = el("button", "dr-btn sm cyan", "渲染成片并导入素材");
+      bToAsset.id = "drNleImportCutAssetBtn";
+      bToAsset.type = "button";
+      bToAsset.onclick = () => openImportCutToAssetModal(ctx);
+      cToAsset.appendChild(bToAsset);
+
       const cNle = el("div", "dr-nle-export-card");
       cNle.appendChild(el("div", "dr-lbl", "剪辑工程包 (NLE)"));
       cNle.appendChild(el("div", "dr-mu", "导出剪映草稿、FCPXML、OTIO、EDL 与 SRT 字幕工程文件。"));
@@ -5386,7 +5747,7 @@
       bDvr.onclick = () => openDavinciImportModal(ctx);
       cDvr.appendChild(bDvr);
 
-      expPanel.append(cMp4, cNle, cDvr);
+      expPanel.append(cMp4, cToAsset, cNle, cDvr);
       binBody.appendChild(expPanel);
     } else {
       fillBinGrid();
@@ -5474,6 +5835,15 @@
     const img = document.createElement("img");
     img.id = "drNleImg";
     img.style.display = "none";
+    if (!nle.live3dCanvas) {
+      const c3d = document.createElement("canvas");
+      c3d.id = "drNle3dCanvas";
+      c3d.className = "dr-nle-3d-canvas";
+      c3d.style.display = "none";
+      nle.live3dCanvas = c3d;
+    }
+    const canvas3dEl = nle.live3dCanvas;
+    canvas3dEl.style.display = "none";
     const sbOverlay = el("div", "dr-nle-sb-overlay");
     sbOverlay.id = "drNleSbOverlay";
     sbOverlay.style.display = "none";
@@ -5486,7 +5856,10 @@
     const lyrOv = el("div", "dr-nle-lyrics-overlay");
     lyrOv.id = "drNleLyricsOverlay";
     lyrOv.style.display = "none";
-    mon.append(vid, img, sbOverlay, empty, sub, lyrOv);
+    const pvBadge = el("div", "dr-nle-previz-badge");
+    pvBadge.id = "drNlePrevizBadge";
+    pvBadge.style.display = "none";
+    mon.append(vid, img, canvas3dEl, sbOverlay, empty, pvBadge, sub, lyrOv);
     stage.appendChild(mon);
 
     const ctrl = el("div", "dr-row");
@@ -5514,6 +5887,9 @@
     arSel.onchange = () => {
       nle.aspectOverride = arSel.value;
       tl.aspectRatio = arSel.value;
+      if (nle.live3dPlayer && typeof nle.live3dPlayer.setAspectRatio === "function") {
+        nle.live3dPlayer.setAspectRatio(arSel.value);
+      }
       saveProject();
       if (nle.fullscreen) {
         mon.style.aspectRatio = arSel.value === "9:16" ? "9 / 16" : arSel.value === "1:1" ? "1 / 1" : arSel.value === "21:9" ? "21 / 9" : "16 / 9";
@@ -5670,8 +6046,20 @@
     const bMrk = el("button", "dr-btn sm", "+ 标针");
     bMrk.title = "在播放头位置添加瞬态/卡点标针";
     bMrk.onclick = () => openAddMarkerModal(ctx);
+    let bMrkToggle = null;
+    if (structTop.markers.length > 0 || !nle.showMarkers) {
+      bMrkToggle = el("button", "dr-btn sm" + (nle.showMarkers ? " on" : ""), nle.showMarkers ? "👁 标针" : "隐 标针");
+      bMrkToggle.id = "drNleToggleMarkersBtn";
+      bMrkToggle.title = nle.showMarkers
+        ? "点击隐藏时间轴上的全部标针（不影响已保存的标针数据）"
+        : "标针已隐藏，点击重新显示";
+      bMrkToggle.onclick = () => {
+        setShowMarkers(!nle.showMarkers);
+        rerender();
+      };
+    }
     let mrkFilterSel = null;
-    if (structTop.markers.length > 0) {
+    if (nle.showMarkers && structTop.markers.length > 0) {
       mrkFilterSel = el("select", "dr-select sm");
       mrkFilterSel.title = "按类型筛选瞬态标针";
       mrkFilterSel.style.maxWidth = "96px";
@@ -5701,10 +6089,27 @@
     const bSub = el("button", "dr-btn sm", "+ 注释");
     bSub.title = "在播放头位置新增注释（注释轨，Agent 可通过 MCP 读取）";
     bSub.onclick = () => addNoteAt(ctx, nle.playheadSec);
+    const pvBarData = C().collectTimelinePrevizTracks ? C().collectTimelinePrevizTracks(chapter, tl) : null;
     const bTracks = el("button", "dr-btn sm", "轨道 ▾");
     bTracks.title = "新建多条注释轨 / 视频轨 / 音频轨，或同类轨道批量设置参数";
     bTracks.onclick = (ev) => {
       if (!ST() || typeof ST().openContextMenu !== "function") return;
+      const pvMenuItems = [];
+      if (pvBarData && (pvBarData.has3d || pvBarData.hasSketch)) {
+        pvMenuItems.push({ sep: true }, { header: "下方预演轨显示" });
+        if (pvBarData.has3d) {
+          pvMenuItems.push({
+            label: pvBarData.state.show3d ? "隐藏 3D 预演轨" : "显示 3D 预演轨",
+            onClick: () => runOp({ type: "set_previz_track", show3d: !pvBarData.state.show3d }),
+          });
+        }
+        if (pvBarData.hasSketch) {
+          pvMenuItems.push({
+            label: pvBarData.state.showSketch ? "隐藏 漫画分镜预演轨" : "显示 漫画分镜预演轨",
+            onClick: () => runOp({ type: "set_previz_track", showSketch: !pvBarData.state.showSketch }),
+          });
+        }
+      }
       ST().openContextMenu(ev, [
         { header: "新建轨道（均支持多轨）" },
         {
@@ -5733,8 +6138,66 @@
           label: "批量设置音频轨参数…",
           onClick: () => openBatchTrackSettingsModal(ctx, "audio"),
         },
+        ...pvMenuItems,
       ], { anchorEl: bTracks });
     };
+    let bPrevizBar = null;
+    if (pvBarData && (pvBarData.has3d || pvBarData.hasSketch)) {
+      const pvModeLbl = pvBarData.effectiveActiveMode === "3d"
+        ? "🧊 预演: 3D"
+        : pvBarData.effectiveActiveMode === "sketch"
+          ? "✎ 预演: 漫画"
+          : "预演轨";
+      const allHidden = (!pvBarData.has3d || !pvBarData.state.show3d) && (!pvBarData.hasSketch || !pvBarData.state.showSketch);
+      bPrevizBar = el("button", "dr-btn sm" + (pvBarData.effectiveActiveMode !== "none" ? " on" : ""), pvModeLbl + (allHidden ? "(隐)" : "") + " ▾");
+      bPrevizBar.type = "button";
+      bPrevizBar.id = "drNlePrevizBarBtn";
+      bPrevizBar.title = "切换下方预演轨（3D 预演 / 漫画分镜预演互斥激活），或显示/隐藏预演轨";
+      bPrevizBar.onclick = (ev) => {
+        if (!ST() || typeof ST().openContextMenu !== "function") return;
+        const items = [{ header: "激活预览（每次仅激活一种）" }];
+        if (pvBarData.has3d) {
+          items.push({
+            label: `${pvBarData.effectiveActiveMode === "3d" ? "● " : "○ "}激活 3D 预演`,
+            onClick: () => runOp({ type: "set_previz_track", activeMode: "3d" }),
+          });
+        }
+        if (pvBarData.hasSketch) {
+          items.push({
+            label: `${pvBarData.effectiveActiveMode === "sketch" ? "● " : "○ "}激活 漫画分镜预演`,
+            onClick: () => runOp({ type: "set_previz_track", activeMode: "sketch" }),
+          });
+        }
+        items.push({
+          label: `${pvBarData.effectiveActiveMode === "none" ? "● " : "○ "}关闭预演（显示成片视频轨）`,
+          onClick: () => runOp({ type: "set_previz_track", activeMode: "none" }),
+        });
+        if (pvBarData.has3d) {
+          const curSh3d = pvBarData.state.shadeMode3d || "shaded";
+          items.push({ sep: true }, { header: "3D 着色模式（实时）" });
+          [["shaded", "原色"], ["clay", "白模"], ["wire", "线框"], ["depth", "深度"]].forEach(([sid, slbl]) => {
+            items.push({
+              label: `${curSh3d === sid ? "● " : "○ "}${slbl}`,
+              onClick: () => runOp({ type: "set_previz_track", shadeMode3d: sid }),
+            });
+          });
+        }
+        items.push({ sep: true }, { header: "轨道显示 / 隐藏" });
+        if (pvBarData.has3d) {
+          items.push({
+            label: pvBarData.state.show3d ? "👁 隐藏 3D 预演轨" : "隐 显示 3D 预演轨",
+            onClick: () => runOp({ type: "set_previz_track", show3d: !pvBarData.state.show3d }),
+          });
+        }
+        if (pvBarData.hasSketch) {
+          items.push({
+            label: pvBarData.state.showSketch ? "👁 隐藏 漫画分镜预演轨" : "隐 显示 漫画分镜预演轨",
+            onClick: () => runOp({ type: "set_previz_track", showSketch: !pvBarData.state.showSketch }),
+          });
+        }
+        ST().openContextMenu(ev, items, { anchorEl: bPrevizBar });
+      };
+    }
     const bAudioLock = el("button", "dr-btn sm dr-nle-lock-btn " + (nle.audioSyncLock ? "on is-locked" : "is-unlocked"));
     bAudioLock.type = "button";
     bAudioLock.id = "drNleAudioLockBtn";
@@ -5801,7 +6264,10 @@
     zFit.title = "缩放至总览整个短片 (Shift+Z)";
     zFit.onclick = zoomToFitAll;
 
-    bar.append(tSel, tRaz, bSpl, bDel, bRipple, bSnap, bRuler, bBeatSnap, bAudioLock, bWaveMode, bUndo, bRedo, bSub, bTracks, bMrk);
+    bar.append(tSel, tRaz, bSpl, bDel, bRipple, bSnap, bRuler, bBeatSnap, bAudioLock, bWaveMode, bUndo, bRedo, bSub, bTracks);
+    if (bPrevizBar) bar.appendChild(bPrevizBar);
+    bar.appendChild(bMrk);
+    if (bMrkToggle) bar.appendChild(bMrkToggle);
     if (mrkFilterSel) bar.appendChild(mrkFilterSel);
     bar.append(bDetach, sp, zOut, zInp, zIn, zLbl, zFit);
     tlWrap.appendChild(bar);
@@ -5897,12 +6363,47 @@
       nle.scrollLeft = Math.max(0, Math.round(nle.pendingScrollLeft));
       nle.pendingScrollLeft = null;
     }
-    lanesWrap.addEventListener("scroll", () => {
+    const syncHeadsScrollPad = () => {
+      const sbH = Math.max(0, Math.round(lanesWrap.offsetHeight - lanesWrap.clientHeight));
+      const padEl = heads.querySelector(".dr-nle-heads-sb-pad");
+      if (padEl) padEl.style.height = `${sbH}px`;
       heads.scrollTop = lanesWrap.scrollTop;
+    };
+    lanesWrap.addEventListener("scroll", () => {
+      syncHeadsScrollPad();
       nle.scrollLeft = lanesWrap.scrollLeft;
       nle.scrollTop = lanesWrap.scrollTop;
       scheduleWaveRepaint();
     });
+    heads.addEventListener("wheel", (e) => {
+      if (e.ctrlKey || e.metaKey) {
+        e.preventDefault();
+        const factor = e.deltaY < 0 ? 1.18 : 0.85;
+        applyLiveZoom(nle.pxPerSec * factor, null, null);
+        return;
+      }
+      if (e.shiftKey && Math.abs(e.deltaY) > 0) {
+        e.preventDefault();
+        lanesWrap.scrollLeft += e.deltaY;
+        nle.scrollLeft = lanesWrap.scrollLeft;
+        return;
+      }
+      if (Math.abs(e.deltaX) > Math.abs(e.deltaY) && Math.abs(e.deltaX) > 0) {
+        e.preventDefault();
+        lanesWrap.scrollLeft += e.deltaX;
+        nle.scrollLeft = lanesWrap.scrollLeft;
+        return;
+      }
+      syncHeadsScrollPad();
+      const maxTop = Math.max(0, lanesWrap.scrollHeight - lanesWrap.clientHeight);
+      if (maxTop > 0 && Math.abs(e.deltaY) > 0) {
+        e.preventDefault();
+        const nextTop = Math.max(0, Math.min(maxTop, lanesWrap.scrollTop + e.deltaY));
+        lanesWrap.scrollTop = nextTop;
+        heads.scrollTop = nextTop;
+        nle.scrollTop = nextTop;
+      }
+    }, { passive: false });
     lanesWrap.addEventListener("wheel", (e) => {
       if (e.ctrlKey || e.metaKey) {
         e.preventDefault();
@@ -6332,8 +6833,82 @@
       heads.appendChild(ih);
     }
 
+    const PREVIZ_3D_SHADES = [["shaded", "原色"], ["clay", "白模"], ["wire", "线框"], ["depth", "深度"]];
+
+    function renderPrevizHeadItem(kind, pvData) {
+      const is3d = kind === "3d";
+      const isActive = pvData.effectiveActiveMode === kind;
+      const isHidden = is3d ? !pvData.state.show3d : !pvData.state.showSketch;
+      const curShade3d = (pvData.state && pvData.state.shadeMode3d) || "shaded";
+      const count = (is3d ? pvData.items3d : pvData.itemsSketch).length;
+      const h = el("div", `dr-nle-previz-head kind-${kind}${isActive ? " is-active" : ""}${isHidden ? " is-hidden-track" : ""}`);
+      h.dataset.previzHead = kind;
+      h.title = `${is3d ? "3D 预演轨" : "漫画分镜预演轨"}（共 ${count} 段${isHidden ? " · 已隐藏" : ""}）· 每次仅可激活一种预演`;
+      const topRow = el("div", "dr-nle-previz-head-top");
+      const lbl = el("span", "dr-nle-previz-head-lbl", is3d ? "🧊 3D预演" : "✎ 漫画预演");
+      const btns = el("div", "dr-row-nw");
+      const actBtn = el("button", "dr-btn xs" + (isActive ? " on" : ""), isActive ? "● 已激活" : "激活");
+      actBtn.type = "button";
+      actBtn.dataset.previzActivate = kind;
+      actBtn.title = isActive ? "点击关闭预演（恢复成片视频轨预览）" : `激活${is3d ? " 3D " : "漫画分镜"}预演（互斥关闭另一种预演并自动取消隐藏）`;
+      actBtn.onclick = () => runOp({ type: "set_previz_track", toggleActive: kind });
+      const hideBtn = el("button", "dr-btn xs" + (isHidden ? " bad" : ""), isHidden ? "隐" : "👁");
+      hideBtn.type = "button";
+      hideBtn.dataset.previzHide = kind;
+      hideBtn.title = isHidden ? `取消隐藏${is3d ? " 3D " : "漫画分镜"}预演轨（恢复可见）` : `隐藏${is3d ? " 3D " : "漫画分镜"}预演轨（保留在时间轴，可随时再点恢复）`;
+      hideBtn.onclick = () => runOp({
+        type: "set_previz_track",
+        [is3d ? "show3d" : "showSketch"]: isHidden,
+      });
+      btns.append(actBtn, hideBtn);
+      topRow.append(lbl, btns);
+      h.appendChild(topRow);
+      if (is3d) {
+        const shadeRow = el("div", "dr-nle-previz-shades");
+        PREVIZ_3D_SHADES.forEach(([sid, slbl]) => {
+          const sb = el("button", "dr-btn xs" + (curShade3d === sid ? " on" : ""), slbl);
+          sb.type = "button";
+          sb.dataset.previzShade = sid;
+          sb.title = `切换 3D 实时预演为「${slbl}」着色模式`;
+          sb.onclick = () => runOp({ type: "set_previz_track", shadeMode3d: sid });
+          shadeRow.appendChild(sb);
+        });
+        h.appendChild(shadeRow);
+      }
+      h.addEventListener("contextmenu", (ev) => {
+        if (!ST() || typeof ST().openContextMenu !== "function") return;
+        const other = is3d ? "sketch" : "3d";
+        const hasOther = is3d ? pvData.hasSketch : pvData.has3d;
+        const shadeMenuItems = is3d
+          ? [{ sep: true }, { header: "3D 着色模式（实时）" }].concat(PREVIZ_3D_SHADES.map(([sid, slbl]) => ({
+              label: `${curShade3d === sid ? "● " : "○ "}${slbl}`,
+              onClick: () => runOp({ type: "set_previz_track", shadeMode3d: sid }),
+            })))
+          : [];
+        ST().openContextMenu(ev, [
+          { header: is3d ? "3D 预演轨" : "漫画分镜预演轨" },
+          {
+            label: isActive ? "关闭此预演（显示成片）" : `激活${is3d ? " 3D " : "漫画分镜"}预演`,
+            onClick: () => runOp({ type: "set_previz_track", toggleActive: kind }),
+          },
+          hasOther ? {
+            label: `切换为${other === "3d" ? " 3D " : "漫画分镜"}预演`,
+            onClick: () => runOp({ type: "set_previz_track", activeMode: other }),
+          } : null,
+          ...shadeMenuItems,
+          { sep: true },
+          {
+            label: isHidden ? `取消隐藏${is3d ? " 3D " : "漫画分镜"}预演轨` : `隐藏${is3d ? " 3D " : "漫画分镜"}预演轨`,
+            onClick: () => runOp({ type: "set_previz_track", [is3d ? "show3d" : "showSketch"]: isHidden }),
+          },
+        ], { anchorEl: h });
+      });
+      heads.appendChild(h);
+    }
+
     function renderHeads() {
       heads.innerHTML = "";
+      heads.appendChild(el("div", "dr-nle-heads-corner", "轨道"));
       const structCur = C().collectTimelineAudioStructure ? C().collectTimelineAudioStructure(tl, chapter, project) : { sections: [], markers: [] };
       if (structCur.sections.length > 0) {
         const sh = el("div", "dr-nle-head-section", "段落");
@@ -6354,12 +6929,18 @@
         }
         renderTrackHeadItem(tr);
       });
+      // 底部建轨边界占位始终与右侧 .dr-nle-edge-zone.bottom 一一对应
+      heads.appendChild(el("div", "dr-nle-head-edge", ""));
+      const pvDataH = C().collectTimelinePrevizTracks ? C().collectTimelinePrevizTracks(chapter, tl) : null;
+      if (pvDataH && pvDataH.has3d) renderPrevizHeadItem("3d", pvDataH);
+      if (pvDataH && pvDataH.hasSketch) renderPrevizHeadItem("sketch", pvDataH);
+      heads.appendChild(el("div", "dr-nle-heads-sb-pad", ""));
     }
 
     function refreshTimelineInner() {
       tl = ensureTimeline(chapter, project);
       const px = nle.pxPerSec;
-      const totalSec = Math.max(10, C().timelineDurationSec(tl) + 6);
+      const totalSec = Math.max(10, effectiveTimelineTotalSec(tl, chapter) + 6);
       const beatCfg = C().resolveTimelineBeatConfig ? C().resolveTimelineBeatConfig(tl, chapter, project) : null;
       const audioStruct = C().collectTimelineAudioStructure ? C().collectTimelineAudioStructure(tl, chapter, project) : { sections: [], markers: [] };
       const snapOpts = {
@@ -6449,6 +7030,10 @@
             label: `🎬 快速添加：切镜点 (${clickSec.toFixed(2)}s)`,
             onClick: () => quickAddMarkerAt(ctx, clickSec, "cut", "切镜"),
           },
+          (audioStruct.markers.length > 0 || !nle.showMarkers) ? {
+            label: nle.showMarkers ? "隐藏全部标针" : "显示全部标针",
+            onClick: () => { setShowMarkers(!nle.showMarkers); rerender(); },
+          } : null,
           { sep: true },
           {
             label: `跳转播放头至此 (${clickSec.toFixed(2)}s)`,
@@ -6493,7 +7078,7 @@
       }
 
       // 瞬态标针（markers）：钉在标尺底沿不遮挡时间刻度；悬停高亮、单击右侧看详情、拖动不阻挡移时间、右键删除
-      if (audioStruct.markers.length > 0) {
+      if (nle.showMarkers && audioStruct.markers.length > 0) {
         const kindMetaMap = new Map((C().AUDIO_MARKER_KINDS || []).map((k) => [k.id, k]));
         const visibleMrks = audioStruct.markers.filter((m) => nle.markerKindFilter === "all" || m.kind === nle.markerKindFilter);
         visibleMrks.forEach((m) => {
@@ -6568,6 +7153,10 @@
                 label: "跳转播放头至此",
                 onClick: () => { nle.playheadSec = m.timeSec; syncMonitorAt(m.timeSec); },
               },
+              {
+                label: "隐藏全部标针",
+                onClick: () => { setShowMarkers(false); rerender(); },
+              },
               { sep: true },
               {
                 label: "删除此标针",
@@ -6616,6 +7205,13 @@
         return null;
       };
 
+      const isBlockedStaticImagePayload = (payload) => {
+        if (!payload) return false;
+        if (payload.kind === "image") return true;
+        if (payload.kind !== "audio" && payload.kind !== "text" && payload.path && isImgPath(payload.path)) return true;
+        return false;
+      };
+
       const handleEdgeDrop = async (edgeKind, e) => {
         const payload = parseDragPayload(e);
         if (!payload) return;
@@ -6623,6 +7219,11 @@
         e.stopPropagation();
         clearDropPreview();
         inner.classList.remove("is-dragging");
+        if (isBlockedStaticImagePayload(payload)) {
+          nle.draggingBinItem = null;
+          notify("静态图像不可拖入视频剪辑轨道", "warn");
+          return;
+        }
         if (payload.fromExpandedBin || nle.expandedBinKey) nle.expandedBinKey = "";
         nle.draggingBinItem = null;
         const innerRect = inner.getBoundingClientRect();
@@ -6679,7 +7280,7 @@
 
       const previewDropOnTrack = (tr, e) => {
         const payload = parseDragPayload(e);
-        if (!payload) return;
+        if (!payload || isBlockedStaticImagePayload(payload)) return;
         const targetTr = resolveTargetTrack(tl, tr ? tr.id : "", payload.kind);
         if (!targetTr) return;
         e.preventDefault();
@@ -6737,6 +7338,13 @@
         if (!payload) return;
         e.preventDefault();
         e.stopPropagation();
+        if (isBlockedStaticImagePayload(payload)) {
+          clearDropPreview();
+          inner.classList.remove("is-dragging");
+          nle.draggingBinItem = null;
+          notify("静态图像不可拖入视频剪辑轨道", "warn");
+          return;
+        }
         const targetTr = resolveTargetTrack(tl, tr ? tr.id : "", payload.kind);
         clearDropPreview();
         inner.classList.remove("is-dragging");
@@ -6900,6 +7508,7 @@
             nle.selectedGap = null;
             nle.selectedMarkerKey = "";
             nle.selectedInstCue = null;
+            nle.selectedPrevizItem = null;
             nle.selectedLyricCue = qc && qc.id ? { clipId: c.id, cueId: qc.id } : null;
             nle.playheadSec = qc.timelineStartSec;
             syncMonitorAt(qc.timelineStartSec);
@@ -7931,9 +8540,12 @@
                   onClick: () => { void detachAudioForClips(ctx, detTargets); },
                 };
               })(),
-              (c.path && typeof window.openFilePeek === "function") ? {
+              c.path ? {
                 label: "预览源文件",
-                onClick: () => window.openFilePeek(c.path),
+                onClick: () => {
+                  if (ST() && typeof ST().peekMediaFile === "function") ST().peekMediaFile(c.path, project, notify, { name: c.label });
+                  else if (typeof window.openFilePeek === "function") window.openFilePeek(c.path);
+                },
               } : null,
               c.path ? {
                 label: "在资源管理器中显示",
@@ -7994,8 +8606,93 @@
         }
         renderTrackLane(tr);
       });
+      const renderPrevizLane = (kind, pvData) => {
+        const is3d = kind === "3d";
+        const isActive = pvData.effectiveActiveMode === kind;
+        const isHidden = is3d ? !pvData.state.show3d : !pvData.state.showSketch;
+        const items = is3d ? pvData.items3d : pvData.itemsSketch;
+        const lane = el("div", `dr-nle-previz-lane kind-${kind}${isActive ? " is-active" : " is-inactive"}${isHidden ? " is-hidden-track" : ""}`);
+        lane.dataset.previzLane = kind;
+        items.forEach((it) => {
+          const isSel = !!(nle.selectedPrevizItem && nle.selectedPrevizItem.mode === kind && nle.selectedPrevizItem.id === it.id);
+          const itemEl = el("div", `dr-nle-previz-item kind-${kind}${isSel ? " is-selected" : ""}${it.mediaKind === "model" ? " is-placeholder" : ""}`);
+          itemEl.style.left = `${it.timelineStartSec * px}px`;
+          itemEl.style.width = `${Math.max(8, it.durationSec * px)}px`;
+          itemEl.dataset.previzItemId = it.id;
+          itemEl.title = `${it.label} (${it.timelineStartSec.toFixed(2)}s – ${it.timelineEndSec.toFixed(2)}s)\n单击定位 · 双击激活并播放 · 右键操作`;
+          if (it.path && (it.mediaKind === "image" || it.mediaKind === "3d_live")) {
+            const img = document.createElement("img");
+            img.className = "dr-nle-previz-thumb";
+            img.src = mediaUrlOf(it.path);
+            img.draggable = false;
+            itemEl.appendChild(img);
+          } else {
+            itemEl.appendChild(el("span", "dr-nle-previz-ico", it.mediaKind === "video" ? "🎬" : (is3d ? "🧊" : "✎")));
+          }
+          itemEl.appendChild(el("span", "dr-nle-previz-lbl", it.label || it.shotCode));
+          itemEl.addEventListener("click", (ev) => {
+            ev.stopPropagation();
+            setSingleSelection("");
+            nle.selectedGap = null;
+            nle.selectedMarkerKey = "";
+            nle.selectedLyricCue = null;
+            nle.selectedInstCue = null;
+            nle.selectedPrevizItem = { mode: kind, id: it.id };
+            nle.playheadSec = it.timelineStartSec;
+            syncMonitorAt(it.timelineStartSec);
+            rerender();
+          });
+          itemEl.addEventListener("dblclick", (ev) => {
+            ev.stopPropagation();
+            if (!isActive) runOp({ type: "set_previz_track", activeMode: kind });
+            playTimelineRange(it.timelineStartSec, it.timelineEndSec);
+          });
+          itemEl.addEventListener("contextmenu", (ev) => {
+            if (!ST() || typeof ST().openContextMenu !== "function") return;
+            ev.preventDefault();
+            ev.stopPropagation();
+            ST().openContextMenu(ev, [
+              { header: `${is3d ? "3D 预演" : "漫画预演"} · ${it.label}` },
+              {
+                label: isActive ? "关闭此预演（显示成片）" : `激活${is3d ? " 3D " : "漫画分镜"}预演`,
+                onClick: () => runOp({ type: "set_previz_track", toggleActive: kind }),
+              },
+              {
+                label: "▶ 激活并播放此段",
+                onClick: () => {
+                  if (!isActive) runOp({ type: "set_previz_track", activeMode: kind });
+                  playTimelineRange(it.timelineStartSec, it.timelineEndSec);
+                },
+              },
+              it.path ? {
+                label: "预览大图 / 视频",
+                onClick: () => {
+                  if (ST() && typeof ST().peekMediaFile === "function") ST().peekMediaFile(it.path, project, notify, { name: it.label });
+                  else if (typeof openFilePeek === "function") openFilePeek(it.path);
+                },
+              } : null,
+              it.path && ST().revealFileInExplorer ? {
+                label: "在资源管理器中显示",
+                onClick: () => ST().revealFileInExplorer(it.path, notify),
+              } : null,
+              { sep: true },
+              {
+                label: isHidden ? `取消隐藏${is3d ? " 3D " : "漫画分镜"}预演轨` : `隐藏${is3d ? " 3D " : "漫画分镜"}预演轨`,
+                onClick: () => runOp({ type: "set_previz_track", [is3d ? "show3d" : "showSketch"]: isHidden }),
+              },
+            ], { anchorEl: itemEl });
+          });
+          lane.appendChild(itemEl);
+        });
+        inner.appendChild(lane);
+      };
+
       inner.appendChild(botEdge);
+      const pvDataL = C().collectTimelinePrevizTracks ? C().collectTimelinePrevizTracks(chapter, tl) : null;
+      if (pvDataL && pvDataL.has3d) renderPrevizLane("3d", pvDataL);
+      if (pvDataL && pvDataL.hasSketch) renderPrevizLane("sketch", pvDataL);
       inner.append(dropGhost, snapGuide, razorGhost, marquee, ph);
+      syncHeadsScrollPad();
       scheduleWaveRepaint();
     }
 
@@ -8032,11 +8729,11 @@
     requestAnimationFrame(() => {
       if (lanesWrap.clientWidth > 120) {
         nle.lastViewportW = lanesWrap.clientWidth;
-        const freshTotal = Math.max(10, C().timelineDurationSec(tl) + 6);
+        const freshTotal = Math.max(10, effectiveTimelineTotalSec(tl, chapter) + 6);
         const freshInnerW = Math.max(lanesWrap.clientWidth, Math.ceil(freshTotal * nle.pxPerSec) + 80);
         inner.style.width = `${freshInnerW}px`;
       }
-      heads.scrollTop = lanesWrap.scrollTop;
+      syncHeadsScrollPad();
       scheduleWaveRepaint();
     });
 
@@ -8228,8 +8925,167 @@
     ], { wide: true, width: "680px" });
   }
 
+  function openImportCutToAssetModal(ctx, opts) {
+    const { project, chapter, notify, openModal, closeModal, saveProjectNow, reloadCurrentWork, rerender } = ctx;
+    const o = opts && typeof opts === "object" ? opts : {};
+    const hasExisting = !!String(o.existingPath || "").trim();
+    const tl = ensureTimeline(chapter, project);
+    const totalDur = Math.max(0, Number(C().timelineDurationSec(tl)) || 0);
+    const selIds = getSelectedIds(tl);
+    const selClips = (tl.clips || []).filter((c) => c && selIds.has(c.id));
+    let selStart = Infinity;
+    let selEnd = 0;
+    selClips.forEach((c) => {
+      const cs = Math.max(0, Number(c.timelineStartSec) || 0);
+      const ce = cs + Math.max(0.05, Number(c.durationSec) || 0);
+      if (cs < selStart) selStart = cs;
+      if (ce > selEnd) selEnd = ce;
+    });
+    const hasSelRange = selClips.length > 0 && Number.isFinite(selStart) && selEnd > selStart;
+    const selDur = hasSelRange ? Math.max(0, selEnd - selStart) : 0;
+
+    const body = el("div", "dr-col");
+    body.style.gap = "8px";
+    body.appendChild(el("div", "dr-mu", hasExisting
+      ? "将已渲染的 MP4 成片导入为视频素材（剪辑成片），便于后续用 HappyWan / Wan 3.0 的 @视频1 进行参考修复。"
+      : "将当前时间轴（或选中片段范围）渲染为 MP4 并导入回视频素材库（类型：剪辑成片），可直接用于 HappyWan / Wan 3.0 视频参考修复。"));
+
+    const nameKv = el("div", "dr-kv");
+    nameKv.appendChild(el("span", "", "素材名称"));
+    const nameInp = document.createElement("input");
+    nameInp.type = "text";
+    nameInp.className = "dr-input";
+    nameInp.value = String(o.defaultName || `${chapter.title || "chapter"}_剪辑成片`);
+    nameInp.placeholder = "例如：第01集_初剪修复源";
+    nameKv.appendChild(nameInp);
+    body.appendChild(nameKv);
+
+    const scopeKv = el("div", "dr-kv");
+    scopeKv.appendChild(el("span", "", "导入位置"));
+    const scopeSel = el("select", "dr-select");
+    [["chapter", "本章节素材"], ["global", "全局素材（并激活到本章节）"]].forEach(([v, lbl]) => {
+      const opt = el("option", "", lbl);
+      opt.value = v;
+      if ((o.scope || "chapter") === v) opt.selected = true;
+      scopeSel.appendChild(opt);
+    });
+    scopeKv.appendChild(scopeSel);
+    body.appendChild(scopeKv);
+
+    let rangeSel = null;
+    let resSel = null;
+    const warnEl = el("div", "dr-mu");
+    warnEl.style.fontSize = "12px";
+
+    const updateDurWarn = (dur) => {
+      const d = Math.max(0, Number(dur) || 0);
+      if (d > 45) {
+        warnEl.style.color = "var(--dr-wa, #f59e0b)";
+        warnEl.textContent = `⚠ 当前时长 ${d.toFixed(1)}s，超过 HappyWan 上限（45s）与 Wan 3.0 上限（30s）。建议仅导出选中片段范围或拆分后再进行视频修复。`;
+      } else if (d > 30) {
+        warnEl.style.color = "var(--dr-wa, #f59e0b)";
+        warnEl.textContent = `提示：当前时长 ${d.toFixed(1)}s，可用于 HappyWan（上限 45s）；超过 Wan 3.0 参考视频上限（30s）。`;
+      } else {
+        warnEl.style.color = "";
+        warnEl.textContent = d > 0 ? `预计时长：${d.toFixed(1)}s（HappyWan 上限 45s / Wan 3.0 上限 30s）。` : "";
+      }
+    };
+
+    if (hasExisting) {
+      const pathRow = el("div", "dr-mu dr-mono", `源文件：${o.existingPath}`);
+      pathRow.style.wordBreak = "break-all";
+      body.appendChild(pathRow);
+      updateDurWarn(o.durationSec);
+    } else {
+      const rangeKv = el("div", "dr-kv");
+      rangeKv.appendChild(el("span", "", "导出范围"));
+      rangeSel = el("select", "dr-select");
+      const optAll = el("option", "", `完整时间轴（${totalDur.toFixed(1)}s）`);
+      optAll.value = "all";
+      const optSel = el("option", "", hasSelRange ? `仅选中片段范围（${selStart.toFixed(1)}s - ${selEnd.toFixed(1)}s，共 ${selDur.toFixed(1)}s）` : "仅选中片段范围（当前未选中片段）");
+      optSel.value = "selected";
+      optSel.disabled = !hasSelRange;
+      rangeSel.append(optAll, optSel);
+      rangeSel.onchange = () => updateDurWarn(rangeSel.value === "selected" && hasSelRange ? selDur : totalDur);
+      rangeKv.appendChild(rangeSel);
+      body.appendChild(rangeKv);
+
+      const resKv = el("div", "dr-kv");
+      resKv.appendChild(el("span", "", "分辨率"));
+      resSel = el("select", "dr-select");
+      ["480p", "720p", "1080p"].forEach((r) => {
+        const opt = el("option", "", r);
+        opt.value = r;
+        if (((project.look && project.look.resolution) || "720p") === r) opt.selected = true;
+        resSel.appendChild(opt);
+      });
+      resKv.appendChild(resSel);
+      body.appendChild(resKv);
+      updateDurWarn(totalDur);
+    }
+    body.appendChild(warnEl);
+
+    const outMsg = el("div", "dr-mu dr-mono");
+    body.appendChild(outMsg);
+
+    let busy = false;
+    openModal("剪辑成片导入素材", body, [
+      { label: "关闭", onClick: closeModal },
+      {
+        label: hasExisting ? "导入回素材库" : "渲染并导入素材",
+        primary: true,
+        onClick: async () => {
+          if (busy) return;
+          busy = true;
+          const nm = nameInp.value.trim() || `${chapter.title || "chapter"}_剪辑成片`;
+          outMsg.textContent = hasExisting ? "正在导入素材目录…" : "正在渲染成片并导入素材目录，请稍候…";
+          try {
+            if (typeof saveProjectNow === "function") await saveProjectNow();
+            const useSelected = !hasExisting && rangeSel && rangeSel.value === "selected" && hasSelRange;
+            const r = await api().directorAgentOp({
+              action: "timeline_render_to_asset",
+              params: {
+                workId: project.id,
+                chapterId: chapter.id,
+                data: Object.assign(
+                  {
+                    name: nm,
+                    scope: scopeSel.value,
+                    videoRole: "edited_cut",
+                    activateInChapter: true,
+                  },
+                  hasExisting ? { existingPath: o.existingPath, durationSec: Number(o.durationSec) || 0 } : {},
+                ),
+                options: hasExisting
+                  ? {}
+                  : Object.assign(
+                    { resolution: resSel ? resSel.value : "720p" },
+                    useSelected ? { startSec: selStart, endSec: selEnd } : {},
+                  ),
+              },
+            });
+            if (!r || !r.ok) {
+              outMsg.textContent = "失败：" + ((r && r.error) || "未知错误");
+              notify((r && r.error) || "导入失败", "err");
+              return;
+            }
+            if (typeof reloadCurrentWork === "function") await reloadCurrentWork();
+            nle.binTab = "assets";
+            nle.binAssetCat = "video";
+            closeModal();
+            if (typeof rerender === "function") rerender();
+            const hd = (r.asset && r.asset.handle) || nm;
+            notify(`已导入剪辑成片素材 @${hd}`, "ok");
+          } finally {
+            busy = false;
+          }
+        },
+      },
+    ]);
+  }
+
   function openExportModal(ctx, kind) {
-    const { project, chapter, notify, openModal, closeModal } = ctx;
+    const { project, chapter, notify, openModal, closeModal, saveProjectNow, reloadCurrentWork, rerender } = ctx;
     ensureTimeline(chapter, project);
     const body = el("div", "dr-col");
     if (kind === "mp4") {
@@ -8246,28 +9102,95 @@
       });
       kv.appendChild(resSel);
       body.appendChild(kv);
+
+      const impRow = el("div", "dr-row");
+      impRow.style.cssText = "margin-top:8px;align-items:center;gap:8px;flex-wrap:wrap;";
+      const impLbl = el("label", "dr-row");
+      impLbl.style.cssText = "gap:6px;align-items:center;cursor:pointer;";
+      const impChk = document.createElement("input");
+      impChk.type = "checkbox";
+      impChk.checked = false;
+      impLbl.append(impChk, el("span", "", "渲染后同步导入回素材库（剪辑成片）"));
+      const impScopeSel = el("select", "dr-select");
+      impScopeSel.style.cssText = "width:auto;min-width:110px;";
+      [["chapter", "本章节素材"], ["global", "全局素材"]].forEach(([v, lbl]) => {
+        const o = el("option", "", lbl);
+        o.value = v;
+        impScopeSel.appendChild(o);
+      });
+      impScopeSel.style.display = "none";
+      impChk.onchange = () => { impScopeSel.style.display = impChk.checked ? "" : "none"; };
+      impRow.append(impLbl, impScopeSel);
+      body.appendChild(impRow);
+
       const outMsg = el("div", "dr-mu dr-mono");
-      outMsg.style.marginTop = "8px";
+      outMsg.style.cssText = "margin-top:8px;white-space:pre-line;word-break:break-all;";
       body.appendChild(outMsg);
 
+      const afterWrap = el("div", "dr-row");
+      afterWrap.style.cssText = "margin-top:8px;display:none;";
+      body.appendChild(afterWrap);
+
+      let busy = false;
       openModal("导出成片 MP4", body, [
         { label: "关闭", onClick: closeModal },
         {
           label: "开始渲染 MP4",
           primary: true,
           onClick: async () => {
-            outMsg.textContent = "正在渲染中，请稍候…";
-            const r = await api().directorAgentOp({
-              action: "render_final",
-              params: { workId: project.id, chapterId: chapter.id, options: { resolution: resSel.value } },
-            });
-            if (!r || !r.ok) {
-              outMsg.textContent = "失败：" + ((r && r.error) || "未知错误");
-              notify((r && r.error) || "渲染失败", "err");
-              return;
+            if (busy) return;
+            busy = true;
+            afterWrap.style.display = "none";
+            afterWrap.innerHTML = "";
+            outMsg.textContent = impChk.checked ? "正在渲染并导入素材库，请稍候…" : "正在渲染中，请稍候…";
+            try {
+              if (typeof saveProjectNow === "function") await saveProjectNow();
+              if (impChk.checked) {
+                const r = await api().directorAgentOp({
+                  action: "timeline_render_to_asset",
+                  params: {
+                    workId: project.id,
+                    chapterId: chapter.id,
+                    data: { scope: impScopeSel.value, videoRole: "edited_cut", activateInChapter: true },
+                    options: { resolution: resSel.value },
+                  },
+                });
+                if (!r || !r.ok) {
+                  outMsg.textContent = "失败：" + ((r && r.error) || "未知错误");
+                  notify((r && r.error) || "渲染失败", "err");
+                  return;
+                }
+                if (typeof reloadCurrentWork === "function") await reloadCurrentWork();
+                nle.binTab = "assets";
+                nle.binAssetCat = "video";
+                if (typeof rerender === "function") rerender();
+                const hd = (r.asset && r.asset.handle) || "剪辑成片";
+                outMsg.textContent = `完成：${r.renderPath || r.mediaPath}\n已导入素材：@${hd}`;
+                notify(`成片渲染并已导入素材 @${hd}`, "ok");
+                return;
+              }
+              const r = await api().directorAgentOp({
+                action: "render_final",
+                params: { workId: project.id, chapterId: chapter.id, options: { resolution: resSel.value } },
+              });
+              if (!r || !r.ok) {
+                outMsg.textContent = "失败：" + ((r && r.error) || "未知错误");
+                notify((r && r.error) || "渲染失败", "err");
+                return;
+              }
+              outMsg.textContent = `完成：${r.path}`;
+              notify("成片渲染完成：" + r.path, "ok");
+              const impBtn = el("button", "dr-btn sm cyan", "导入此成片回素材库");
+              impBtn.type = "button";
+              impBtn.onclick = () => {
+                closeModal();
+                openImportCutToAssetModal(ctx, { existingPath: r.path, durationSec: r.durationSec });
+              };
+              afterWrap.appendChild(impBtn);
+              afterWrap.style.display = "flex";
+            } finally {
+              busy = false;
             }
-            outMsg.textContent = `完成：${r.path}`;
-            notify("成片渲染完成：" + r.path, "ok");
           },
         },
       ]);
@@ -8287,6 +9210,18 @@
       stC.onchange = () => { copyStems.on = stC.checked; };
       stL.append(stC, el("span", "", "同时复制媒体文件到 stems/ 目录"));
       body.appendChild(stL);
+      const jyInstall = { on: false };
+      const jyL = el("label", "dr-row");
+      const jyC = document.createElement("input"); jyC.type = "checkbox"; jyC.checked = false;
+      jyC.onchange = () => { jyInstall.on = jyC.checked; };
+      jyL.append(jyC, el("span", "", "同时写入本机剪映专业版草稿箱（新建草稿，不覆盖已有工程）"));
+      body.appendChild(jyL);
+      const skAuto = { on: true };
+      const skL = el("label", "dr-row");
+      const skC = document.createElement("input"); skC.type = "checkbox"; skC.checked = true;
+      skC.onchange = () => { skAuto.on = skC.checked; };
+      skL.append(skC, el("span", "", "无视频成片时自动带入漫画分镜预演轨"));
+      body.appendChild(skL);
       const outMsg = el("div", "dr-mu dr-mono");
       body.appendChild(outMsg);
 
@@ -8308,10 +9243,25 @@
             if (!pick || pick.canceled || !pick.path) return;
             const r = await api().directorAgentOp({
               action: "export_nle",
-              params: { workId: project.id, chapterId: chapter.id, options: { exportDir: pick.path, formats: fmts, copyStems: copyStems.on } },
+              params: {
+                workId: project.id,
+                chapterId: chapter.id,
+                options: {
+                  exportDir: pick.path,
+                  formats: fmts,
+                  copyStems: copyStems.on,
+                  installToJianying: jyInstall.on,
+                  includePrevizSketches: skAuto.on ? "auto" : false,
+                  includeLyrics: true,
+                },
+              },
             });
             if (!r || !r.ok) { notify((r && r.error) || "导出失败", "err"); return; }
-            outMsg.textContent = `已导出 ${(r.written || []).length} 个工程文件至 ${r.exportDir}`;
+            let msg = `已导出 ${(r.written || []).length} 个工程文件至 ${r.exportDir}`;
+            if (r.jianyingInstalledDir) {
+              msg += `\n已新建剪映草稿：${r.jianyingInstalledName || r.jianyingInstalledDir}${r.jianyingRootRegistered ? "（重启剪映即可见；12.1 也可直接导入 timeline.fcpxml + subtitles.srt）" : ""}`;
+            }
+            outMsg.textContent = msg;
             notify("NLE 工程包导出完成", "ok");
           },
         },
@@ -8364,6 +9314,7 @@
           };
           tl.markers.push(newMrk);
           tl.markers = C().normalizeAudioMarkers(tl.markers);
+          if (!nle.showMarkers) setShowMarkers(true);
           setSingleSelection("");
           nle.selectedGap = null;
           nle.selectedSubShotId = "";
@@ -8516,7 +9467,7 @@
     const syncChk = document.createElement("input"); syncChk.type = "checkbox"; syncChk.checked = true;
     syncLbl.append(syncChk, el("span", "dr-mu", "同步到时间轴精确对位"));
     const audLbl = el("label", "dr-row-nw");
-    const audChk = document.createElement("input"); audChk.type = "checkbox"; audChk.checked = true;
+    const audChk = document.createElement("input"); audChk.type = "checkbox"; audChk.checked = false;
     audLbl.append(audChk, el("span", "dr-mu", "勾选对轨音频参考"));
     optRow.append(syncLbl, audLbl);
     bd.append(kv, optRow);

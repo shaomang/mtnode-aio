@@ -22,6 +22,7 @@
 """
 from __future__ import annotations
 
+import asyncio
 import http.client
 import os
 import re
@@ -32,6 +33,8 @@ import traceback
 import urllib.error
 import urllib.request
 import uuid
+from collections import deque
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 # 允许 `python -m app <port>` 在安装目录里跑到同目录的包
@@ -174,6 +177,7 @@ def status_payload() -> dict:
             "weightsDir": str(wd),
         },
         "engine": eng,
+        "queue": {"active": bool(_synth_active), "waiting": len(_synth_waiters)},
         "gpu": query_gpu(),
         "ffmpeg": bool(config.ffmpeg_exe()),
         "formats": list(audio_mod.FORMATS),
@@ -735,8 +739,10 @@ def call_engine(req: dict, *, busy_retry_s: float = ENGINE_BUSY_RETRY_S) -> tupl
             except Exception:
                 detail = ""
             if e.code == 409 and time.time() < deadline:
-                config.log(f"[speech] 引擎忙（409），第 {attempt} 次重试…")
-                time.sleep(2.0)
+                wait_step = 0.25 if attempt == 1 else (0.5 if attempt == 2 else (1.0 if attempt == 3 else 2.0))
+                if attempt == 1 or attempt % 5 == 0:
+                    config.log(f"[speech] 引擎忙（409），第 {attempt} 次重试…")
+                time.sleep(wait_step)
                 continue
             if e.code == 409:
                 raise _err("busy_engine", "引擎正忙（同一时刻只跑一个合成请求），请稍后重试", 409)
@@ -921,6 +927,82 @@ def write_output(data: bytes, filename: str, fmt: str) -> Path:
     return p
 
 
+# ── 合成请求 FIFO 队列（引擎单并发，严禁多线程并发抢占与饿死） ───────────────
+_synth_loop: asyncio.AbstractEventLoop | None = None
+_synth_active: bool = False
+_synth_waiters: deque[asyncio.Future] = deque()
+
+
+def _ensure_synth_loop() -> asyncio.AbstractEventLoop:
+    global _synth_loop, _synth_active, _synth_waiters
+    loop = asyncio.get_running_loop()
+    if _synth_loop is not loop:
+        _synth_loop = loop
+        _synth_active = False
+        _synth_waiters = deque()
+    return loop
+
+
+def _release_synth_slot() -> None:
+    global _synth_active
+    while _synth_waiters:
+        fut = _synth_waiters.popleft()
+        if not fut.done() and not fut.cancelled():
+            fut.set_result(True)
+            _synth_active = True
+            return
+    _synth_active = False
+
+
+@asynccontextmanager
+async def _synth_slot(request: Request):
+    """严格 FIFO 串行化 /v1/audio/speech 与 /api/preview。
+
+    引擎（breeze_infer.api）是单并发的，并发进入只会互相撞 409 甚至导致先来的请求饿死超 180s；
+    这里在事件循环里按到达顺序排队，并支持等待期间客户端断开时立即出队释放。
+    """
+    global _synth_active
+    loop = _ensure_synth_loop()
+    if not _synth_active and not _synth_waiters:
+        _synth_active = True
+    else:
+        fut: asyncio.Future = loop.create_future()
+        _synth_waiters.append(fut)
+        config.log(f"[speech] 进入合成队列（前方有 {len(_synth_waiters)} 个任务，按 FIFO 顺序排队等待）")
+        released = False
+        try:
+            while not fut.done():
+                try:
+                    await asyncio.wait_for(asyncio.shield(fut), timeout=0.5)
+                except asyncio.TimeoutError:
+                    if await request.is_disconnected():
+                        if not fut.done():
+                            fut.cancel()
+                            try:
+                                _synth_waiters.remove(fut)
+                            except ValueError:
+                                pass
+                        else:
+                            released = True
+                            _release_synth_slot()
+                        config.log("[speech] 排队中的请求已断开，已移出合成队列")
+                        raise _err("cancelled", "请求已取消", 499)
+        except BaseException:
+            if not fut.done():
+                fut.cancel()
+                try:
+                    _synth_waiters.remove(fut)
+                except ValueError:
+                    pass
+            elif not fut.cancelled() and not released:
+                _release_synth_slot()
+            raise
+    try:
+        yield
+    finally:
+        _release_synth_slot()
+
+
 def _speech_body(params: dict) -> Response:
     """合成的同步主体（跑在工作线程里，见 speech 的注释）。"""
     tmp_dir = config.temp_root()
@@ -957,7 +1039,8 @@ async def speech(request: Request, authorization: str | None = Header(None), x_a
     # 合成（含引擎按需拉起）动辄几十秒到几分钟，必须放到工作线程里跑：
     # 以前它在事件循环里同步阻塞，加载期间连 /api/status 都回不了 ——
     # 控制台的徽章就永远刷不出「引擎加载中…」，用户只能看到「未加载」发呆。
-    return await run_in_threadpool(_speech_body, params)
+    async with _synth_slot(request):
+        return await run_in_threadpool(_speech_body, params)
 
 
 def _preview_body(params: dict) -> dict:
@@ -982,7 +1065,8 @@ async def api_preview(request: Request, authorization: str | None = Header(None)
     """控制台试听：合成并回 wav 的 base64（避免控制台再走一次二进制下载）。"""
     require_key(authorization, x_api_key)
     params = await _collect_speech_params(request)
-    return JSONResponse(await run_in_threadpool(_preview_body, params))
+    async with _synth_slot(request):
+        return JSONResponse(await run_in_threadpool(_preview_body, params))
 
 
 # ── 关停 ──────────────────────────────────────────────────────────────

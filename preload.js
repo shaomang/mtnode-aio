@@ -2157,6 +2157,8 @@ contextBridge.exposeInMainWorld('api', {
   directorResolveFile: (payload) => ipcRenderer.invoke('director:resolveFile', payload || {}),
   directorInspectFolder: (arg) => ipcRenderer.invoke('director:inspectFolder', (arg && typeof arg === 'object') ? arg : { dir: String(arg || '') }),
   directorImportFolder: (payload) => ipcRenderer.invoke('director:importFolder', payload || {}),
+  directorExportWorkZip: (payload) => ipcRenderer.invoke('director:exportWorkZip', payload || {}),
+  directorImportWorkZip: (payload) => ipcRenderer.invoke('director:importWorkZip', payload || {}),
   directorImportMedia: (payload) => ipcRenderer.invoke('director:importMedia', payload || {}),
   directorSaveBase64: (payload) => ipcRenderer.invoke('director:saveBase64', payload || {}),
   directorPickFile: (opts) => ipcRenderer.invoke('director:pickFile', opts || {}),

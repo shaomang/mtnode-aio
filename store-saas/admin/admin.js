@@ -1,7 +1,7 @@
 /* MTNode 管理平台（零依赖 · 独立界面 · 仅管理员微信扫码登录）
  *
  * 口径：
- *   · 所有接口都走 /api/admin/*，凭 `adm_` 前缀的 8 小时独立会话（与客户端 Bearer 完全分开）。
+ *   · 所有接口都走 /api/admin/*，凭 `adm_` 前缀的 14 天独立会话（与客户端 Bearer 完全分开）。
  *   · 登录只有一条路：微信扫码（iframe 内嵌 qrconnect，self_redirect=true 让跳转留在 iframe 里），
  *     页面按 deviceCode 轮询 /api/admin/login/wechat/poll；服务端拒绝一切非管理员账号。
  *     iframe 方案要求 index.html 的 frame-src 放行「微信域 + 本站回调域」两跳，否则扫码确认后
@@ -320,7 +320,14 @@
     const p = (m && m.price) || {};
     if (m.upstream === "image") return "¥" + numOr0(p.perImageYuan).toFixed(4) + " / 张";
     if (m.upstream === "video") {
-      return "480P ¥" + numOr0(p.perSec480p).toFixed(3) + " / 720P ¥" + numOr0(p.perSec720p).toFixed(3) + " / 1080P ¥" + numOr0(p.perSec1080p).toFixed(3) + " · 秒";
+      const c480 = Number(p.coinsPerSec480p) > 0 ? Math.ceil(Number(p.coinsPerSec480p) - 1e-9) : Math.ceil(numOr0(p.perSec480p) / 0.02 - 1e-9);
+      const c720 = Number(p.coinsPerSec720p) > 0 ? Math.ceil(Number(p.coinsPerSec720p) - 1e-9) : Math.ceil(numOr0(p.perSec720p) / 0.02 - 1e-9);
+      const c1080 = Number(p.coinsPerSec1080p) > 0 ? Math.ceil(Number(p.coinsPerSec1080p) - 1e-9) : Math.ceil(numOr0(p.perSec1080p) / 0.02 - 1e-9);
+      const disc = numOr0(p.discount) > 0 ? numOr0(p.discount) : 0;
+      return (disc ? "折扣 " + disc + " · " : "") +
+        "480P " + c480 + "币(¥" + (c480 * 0.02).toFixed(2) + ") / " +
+        "720P " + c720 + "币(¥" + (c720 * 0.02).toFixed(2) + ") / " +
+        "1080P " + c1080 + "币(¥" + (c1080 * 0.02).toFixed(2) + ") · 秒";
     }
     return "命中 " + numOr0(p.cacheHit) + " / 未命中 " + numOr0(p.cacheMiss) + " / 出 " + numOr0(p.output) +
       (numOr0(p.peakMultiplier) > 1 ? "（高峰 ×" + numOr0(p.peakMultiplier) + "）" : "") + " 元·百万";
@@ -731,10 +738,32 @@
         mk2("图像单价（元 / 张）", "perImageYuan", p.perImageYuan);
         priceBox.textContent = "图像按「张数 × 元/张」计费（每次调用即计费，与尺寸无关）；价目一律按元。";
       } else if (isVid) {
-        mk2("480P 单价（元 / 秒）", "perSec480p", p.perSec480p, "0.001");
-        mk2("720P 单价（元 / 秒）", "perSec720p", p.perSec720p, "0.001");
-        mk2("1080P 单价（元 / 秒）", "perSec1080p", p.perSec1080p, "0.001");
-        priceBox.textContent = "视频按「(输出秒数 + 参考视频秒数) × 对应分辨率元/秒」计费；提交时预扣，完成后多退少补，失败零扣费。";
+        const coinYuan = 0.02;
+        const ceilCoins = (y) => (y > 0 ? Math.ceil(y / coinYuan - 1e-9) : 0);
+        const initDisc = numOr0(p.discount) > 0 ? numOr0(p.discount) : 1;
+        const initB480 = numOr0(p.basePerSec480p) > 0 ? numOr0(p.basePerSec480p) : (numOr0(p.perSec480p) > 0 ? +(numOr0(p.perSec480p) / initDisc).toFixed(4) : 0.3);
+        const initB720 = numOr0(p.basePerSec720p) > 0 ? numOr0(p.basePerSec720p) : (numOr0(p.perSec720p) > 0 ? +(numOr0(p.perSec720p) / initDisc).toFixed(4) : 0.6);
+        const initB1080 = numOr0(p.basePerSec1080p) > 0 ? numOr0(p.basePerSec1080p) : (numOr0(p.perSec1080p) > 0 ? +(numOr0(p.perSec1080p) / initDisc).toFixed(4) : 1.2);
+        mk2("费率折扣（如 0.81 / 0.91 / 0.61 / 0.71）", "discount", initDisc, "0.01");
+        mk2("480P 官方原价（元 / 秒）", "basePerSec480p", initB480, "0.01");
+        mk2("720P 官方原价（元 / 秒）", "basePerSec720p", initB720, "0.01");
+        mk2("1080P 官方原价（元 / 秒）", "basePerSec1080p", initB1080, "0.01");
+        const syncVidPreview = () => {
+          const d = numOr0(priceInputs.discount.value) > 0 ? numOr0(priceInputs.discount.value) : 1;
+          const c480 = ceilCoins(numOr0(priceInputs.basePerSec480p.value) * d);
+          const c720 = ceilCoins(numOr0(priceInputs.basePerSec720p.value) * d);
+          const c1080 = ceilCoins(numOr0(priceInputs.basePerSec1080p.value) * d);
+          priceBox.textContent =
+            "折算预览（ceil 取整鲸圆币，1币=¥0.02）：" +
+            "480P " + c480 + " 币/s（¥" + (c480 * coinYuan).toFixed(2) + "） · " +
+            "720P " + c720 + " 币/s（¥" + (c720 * coinYuan).toFixed(2) + "） · " +
+            "1080P " + c1080 + " 币/s（¥" + (c1080 * coinYuan).toFixed(2) + "）。" +
+            "视频按「(输出秒数 + 参考视频秒数) × 对应分辨率鲸圆币/秒」计费；提交时预扣，完成后多退少补，失败零扣费。";
+        };
+        for (const key of ["discount", "basePerSec480p", "basePerSec720p", "basePerSec1080p"]) {
+          priceInputs[key].addEventListener("input", syncVidPreview);
+        }
+        syncVidPreview();
       } else {
         mk2("缓存命中（元 / 百万 tokens）", "cacheHit", p.cacheHit);
         mk2("缓存未命中（元 / 百万）", "cacheMiss", p.cacheMiss);
@@ -754,6 +783,20 @@
       if (!id) return void toast("模型 id 不能为空", "err");
       const price = {};
       for (const k of Object.keys(priceInputs)) price[k] = numOr0(priceInputs[k].value);
+      if (kindSel.value === "video") {
+        const d = numOr0(price.discount) > 0 ? numOr0(price.discount) : 1;
+        const c480 = Math.ceil(numOr0(price.basePerSec480p) * d / 0.02 - 1e-9);
+        const c720 = Math.ceil(numOr0(price.basePerSec720p) * d / 0.02 - 1e-9);
+        const c1080 = Math.ceil(numOr0(price.basePerSec1080p) * d / 0.02 - 1e-9);
+        price.kind = "video";
+        price.discount = d;
+        price.coinsPerSec480p = Math.max(0, c480);
+        price.coinsPerSec720p = Math.max(0, c720);
+        price.coinsPerSec1080p = Math.max(0, c1080);
+        price.perSec480p = +(price.coinsPerSec480p * 0.02).toFixed(4);
+        price.perSec720p = +(price.coinsPerSec720p * 0.02).toFixed(4);
+        price.perSec1080p = +(price.coinsPerSec1080p * 0.02).toFixed(4);
+      }
       const next = {
         id: id,
         upstream: kindSel.value,
@@ -817,7 +860,7 @@
           price: u.kind === "image"
             ? { perImageYuan: 0 }
             : u.kind === "video"
-              ? { perSec480p: 0, perSec720p: 0, perSec1080p: 0 }
+              ? { kind: "video", discount: 1, basePerSec480p: 0.3, basePerSec720p: 0.6, basePerSec1080p: 1.2, coinsPerSec480p: 15, coinsPerSec720p: 30, coinsPerSec1080p: 60, perSec480p: 0.3, perSec720p: 0.6, perSec1080p: 1.2 }
               : { cacheHit: 0, cacheMiss: 0, output: 0, peakMultiplier: 1 },
         });
       }
@@ -1041,18 +1084,20 @@
   let ME = null;
   let OV = null;
 
-  function enterApp(user, expiresIn) {
+  function enterApp(user, expiresIn, expiresAtMs) {
     ME = user || null;
     $("login").classList.add("hidden");
     $("app").classList.remove("hidden");
     $("whoName").textContent = ME ? whoLabel(ME.nickname, ME.id) : "";
-    refreshSessionLabel(expiresIn);
+    refreshSessionLabel(expiresIn, expiresAtMs);
     switchView("overview");
   }
 
-  function refreshSessionLabel(expiresInSec) {
-    if (expiresInSec) {
-      localStorage.setItem("mtnodeAdminExpire", String(Date.now() + expiresInSec * 1000));
+  function refreshSessionLabel(expiresInSec, expiresAtMs) {
+    if (expiresAtMs && Number(expiresAtMs) > 0) {
+      localStorage.setItem("mtnodeAdminExpire", String(Number(expiresAtMs)));
+    } else if (expiresInSec && Number(expiresInSec) > 0) {
+      localStorage.setItem("mtnodeAdminExpire", String(Date.now() + Number(expiresInSec) * 1000));
     }
     const exp = Number(localStorage.getItem("mtnodeAdminExpire") || 0);
     $("whoExpire").textContent = exp ? "会话至 " + ts(exp) : "";
@@ -2566,7 +2611,7 @@
     try {
       OV = await api("GET", "/api/admin/overview");
       // enterApp 内部已 switchView("overview") → loadOverview()，这里不要再调一次（会重复渲染）
-      enterApp(OV.admin, 0);
+      enterApp(OV.admin, 0, OV.sessionExpiresAt);
     } catch (e) {
       if (!(e instanceof ApiError && (e.code === "ADMIN_UNAUTHORIZED" || e.code === "ADMIN_FORBIDDEN"))) {
         toast((e && e.message) || "加载失败", "err");

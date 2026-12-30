@@ -3211,21 +3211,34 @@ function nsAgentWorkspaceField(ctx, node) {
 function nsProviderModelFields(ctx, node) {
   const kind = modelKindForNode(node);
   const allProvs = S.config.providers || [];
-  const hasKind = (p) =>
+  const relayVid =
+    kind === "video" && typeof relayVideoPickerState === "function"
+      ? relayVideoPickerState(S.config)
+      : null;
+  const hasKind = (p) => {
+    if (kind === "video" && String((p && p.source) || "") === "mtnode-relay") {
+      return !!relayVid;
+    }
     /* 停用的服务商不进模型选择器（设置里仍可见、可编辑、可恢复） */
-    !(typeof providerDisabled === "function" && providerDisabled(p)) &&
-    (kind === "video"
-      ? (typeof providerSupportsVideo === "function"
-          ? providerSupportsVideo(S.config, p)
-          : String((p && p.type) || "").toLowerCase().startsWith("video_"))
-      : kind === "music"
-        ? String((p && p.type) || "").toLowerCase().startsWith("music_")
-        : kind === "tts"
-          ? String((p && p.type) || "").toLowerCase().startsWith("tts_") ||
-            (String((p && p.type) || "").toLowerCase().startsWith("video_") &&
-              providerHasKind(S.config, p, "tts"))
-          : providerHasKind(S.config, p, kind));
+    return (
+      !(typeof providerDisabled === "function" && providerDisabled(p)) &&
+      (kind === "video"
+        ? (typeof providerSupportsVideo === "function"
+            ? providerSupportsVideo(S.config, p)
+            : String((p && p.type) || "").toLowerCase().startsWith("video_"))
+        : kind === "music"
+          ? String((p && p.type) || "").toLowerCase().startsWith("music_")
+          : kind === "tts"
+            ? String((p && p.type) || "").toLowerCase().startsWith("tts_") ||
+              (String((p && p.type) || "").toLowerCase().startsWith("video_") &&
+                providerHasKind(S.config, p, "tts"))
+            : providerHasKind(S.config, p, kind))
+    );
+  };
   const provs = allProvs.filter(hasKind);
+  if (relayVid && !provs.some((p) => p && p.id === relayVid.prov.id)) {
+    provs.push(relayVid.prov);
+  }
   /* 节点已经绑着这家、而用户把它停用了：不能因为「收起来」就静默把节点改到别家 ——
      把当前这家（标「已停用」）留在表里回显，用户在设置里取消勾选后原样生效。 */
   const bound = allProvs.find((p) => p.id === node.providerId);
@@ -3233,6 +3246,7 @@ function nsProviderModelFields(ctx, node) {
     bound &&
     typeof providerDisabled === "function" &&
     providerDisabled(bound) &&
+    !(kind === "video" && String((bound && bound.source) || "") === "mtnode-relay" && !relayVid) &&
     (kind === "video"
       ? (typeof providerSupportsVideo === "function"
           ? providerSupportsVideo(S.config, bound)
@@ -3248,9 +3262,10 @@ function nsProviderModelFields(ctx, node) {
   if (boundOff && !provs.some((p) => p.id === bound.id)) provs.unshift(bound);
   const switchedAway = !provs.some((p) => p.id === node.providerId);
   if (switchedAway) {
-    /* 现服务商一个该形态的模型都没有（老画布 / 配置改过）：退回第一家可用服务商，
+    /* 现服务商一个该形态的模型都没有（老画布 / 配置改过）：退回第一家可用服务商（优先非 0 余额），
        下面补一行提示说明原服务商为什么不在表里 —— 不静默换掉用户看不见。 */
-    node.providerId = provs.length ? provs[0].id : "";
+    const firstUsable = provs.find((p) => !(relayVid && p.id === relayVid.prov.id && relayVid.zeroBalance));
+    node.providerId = firstUsable ? firstUsable.id : (provs.length ? provs[0].id : "");
   }
   const provSel = document.createElement("select");
   {
@@ -3261,9 +3276,11 @@ function nsProviderModelFields(ctx, node) {
     for (const p of provs) {
       const o = document.createElement("option");
       o.value = p.id;
-      /* 状态后缀分两种叫法（已停用 / 余额不足）：与设置页角标同一口径 */
-      const st =
-        typeof providerStateText === "function" ? providerStateText(p) : "";
+      const isRelayZero = !!(relayVid && p.id === relayVid.prov.id && relayVid.zeroBalance);
+      /* 状态后缀分两种叫法（已停用 / 余额不足 / 余额为 0）：与设置页角标同一口径 */
+      const st = isRelayZero
+        ? I18n.t("余额为 0（请充值）")
+        : typeof providerStateText === "function" ? providerStateText(p) : "";
       const isMcpPlat =
         typeof isMcpVideoType === "function" && isMcpVideoType(String((p && p.type) || ""));
       o.textContent =
@@ -3286,6 +3303,10 @@ function nsProviderModelFields(ctx, node) {
                           : "文本模型",
                 )
               : "");
+      if (isRelayZero) {
+        o.disabled = true;
+        o.style.color = "var(--muted, #888)";
+      }
       if (p.id === node.providerId) o.selected = true;
       provSel.appendChild(o);
     }
@@ -3308,7 +3329,7 @@ function nsProviderModelFields(ctx, node) {
     ctx.hint(
       I18n.t(
         relayOut
-          ? "MTNode 中转服务余额不足：去「设置 · 提供商」充值，到账后本节点照原配置运行。"
+          ? "MTNode 余额不足：去「设置 · 提供商」充值，到账后本节点照原配置运行。"
           : "该服务商已被停用：不再出现在别处的模型选择里；设置 · 模型服务里取消「停用该服务商」即可恢复。本节点仍按原配置运行。",
       ),
     );
@@ -3331,10 +3352,15 @@ function nsProviderModelFields(ctx, node) {
     );
   }
   const prov = provs.find((p) => p.id === node.providerId);
+  const isRelayVidSel = !!(prov && String(prov.source || "") === "mtnode-relay" && relayVid);
+  const isRelayVidZero = !!(isRelayVidSel && relayVid.zeroBalance);
   const mod = document.createElement("select");
   {
     /* 只列该形态的模型；节点现存模型若不是这个形态（老画布 / 手工改过配置） */
-    const models = modelsOfKind(S.config, prov, kind);
+    let models = modelsOfKind(S.config, prov, kind);
+    if (!models.length && isRelayVidSel && Array.isArray(relayVid.models)) {
+      models = relayVid.models.slice();
+    }
     const cur = String(node.model || "").trim() || models[0] || "";
     if (cur && !models.includes(cur)) models.unshift(cur);
     if (!models.length) {
@@ -3344,20 +3370,28 @@ function nsProviderModelFields(ctx, node) {
       mod.appendChild(o);
     }
     const inProv = (m) =>
-      !!(prov && Array.isArray(prov.models) && prov.models.map(String).includes(String(m)));
+      !!(
+        (prov && Array.isArray(prov.models) && prov.models.map(String).includes(String(m))) ||
+        (isRelayVidSel && relayVid.models.map(String).includes(String(m)))
+      );
     for (const m of models) {
       const o = document.createElement("option");
       o.value = m;
       o.textContent =
         m +
         (inProv(m)
-          ? modelKindOf(S.config, prov && prov.id, m) === kind
+          ? modelKindOf(S.config, prov && prov.id, m) === kind || isRelayVidSel
             ? ""
             : " " + I18n.t("（形态不符）")
           : " " + I18n.t("（本机不存在）"));
+      if (isRelayVidZero) {
+        o.disabled = true;
+        o.style.color = "var(--muted, #888)";
+      }
       mod.appendChild(o);
     }
     mod.value = cur;
+    if (isRelayVidZero) mod.style.opacity = "0.65";
   }
   mod.addEventListener("change", () => {
     node.model = mod.value;
@@ -3375,6 +3409,9 @@ function nsProviderModelFields(ctx, node) {
     ),
     mod,
   );
+  if (isRelayVidZero) {
+    ctx.hint(I18n.t("MTNode 余额为 0，请充值后再选择和使用该视频模型。"));
+  }
 }
 
 /* 温度（proc_text / remotion） */
@@ -3772,35 +3809,49 @@ registerNodeSettingsForm("proc_video", {
   build: (ctx) => {
     const node = ctx.node;
     nsProviderModelFields(ctx, node);
-    const prov = ((S.config && S.config.providers) || []).find(
+    let prov = ((S.config && S.config.providers) || []).find(
       (p) => p.id === node.providerId,
     );
+    if (!prov && node.providerId === "mtnode-relay" && typeof relayVideoPickerState === "function") {
+      const rv = relayVideoPickerState(S.config);
+      if (rv && rv.prov) prov = rv.prov;
+    }
     const pType = String((prov && prov.type) || "").trim();
     const isRelayProv = !!(prov && String(prov.source || "") === "mtnode-relay");
     const isHappyWan =
       typeof isHappywanLikeProvider === "function"
         ? isHappywanLikeProvider(S.config, prov, node.model)
         : pType === "video_happywan";
-    if (isRelayProv) {
+    let relayPriceEl = null;
+    const updateRelayPriceUI = () => {
+      if (!isRelayProv || !relayPriceEl) return;
+      const q = typeof window.costRelayVideoQuote === "function"
+        ? window.costRelayVideoQuote(prov, node.model, node.videoResolution || "720P", node.videoDuration == null ? 5 : node.videoDuration)
+        : null;
       const m = (prov && prov.relay) || {};
       const totalYuan = Number(m.totalYuan != null ? m.totalYuan : m.balanceYuan) || 0;
       const coinTxt =
         typeof MtCoin !== "undefined" && MtCoin.balanceTextOfYuan
           ? MtCoin.balanceTextOfYuan(totalYuan)
           : String(Math.round(totalYuan / 0.02));
-      const pInfo = m.prices && node.model ? m.prices[node.model] : null;
-      let rateTxt = "";
-      if (pInfo && pInfo.kind === "video" && typeof MtCoin !== "undefined" && MtCoin.coinCostText && MtCoin.coinsOfYuan) {
-        rateTxt =
-          " · 480P " + MtCoin.coinCostText(MtCoin.coinsOfYuan(pInfo.perSec480p)) +
-          " / 720P " + MtCoin.coinCostText(MtCoin.coinsOfYuan(pInfo.perSec720p)) +
-          " / 1080P " + MtCoin.coinCostText(MtCoin.coinsOfYuan(pInfo.perSec1080p)) + " /s";
+      if (q) {
+        relayPriceEl.textContent =
+          I18n.t("剩余鲸圆币") + " " + coinTxt + "（¥" + totalYuan.toFixed(2) + "）" +
+          (m.blocked || q.insufficient ? " · " + I18n.t("余额不足") : "") +
+          "\n" + I18n.t("分辨率单价：") + q.tierLine +
+          "\n" + I18n.t("本次预计：") + q.estimateLine;
+        relayPriceEl.style.whiteSpace = "pre-line";
+      } else {
+        relayPriceEl.textContent =
+          I18n.t("剩余鲸圆币") + " " + coinTxt + "（¥" + totalYuan.toFixed(2) + "）" +
+          (m.blocked ? " · " + I18n.t("余额不足") : "");
       }
-      ctx.hint(
-        I18n.t("剩余鲸圆币") + " " + coinTxt + rateTxt +
-        (m.blocked ? " · " + I18n.t("余额不足") : ""),
-      );
-    }
+      if (typeof selRes !== "undefined" && selRes && q) {
+        Array.from(selRes.options).forEach((opt) => {
+          opt.textContent = q.resOptionLabel(opt.value);
+        });
+      }
+    };
     const isKlingMcp = pType === "video_kling_mcp";
     const isMcpPlatform =
       pType === "video_libtv_mcp" ||
@@ -3858,6 +3909,7 @@ registerNodeSettingsForm("proc_video", {
       const v = Number(durInp.value);
       node.videoDuration = isFinite(v) ? Math.round(v) : 5;
       durInp.value = String(node.videoDuration);
+      updateRelayPriceUI();
       ctx.commit();
     });
     ctx.field(
@@ -3888,6 +3940,7 @@ registerNodeSettingsForm("proc_video", {
     selRes.value = node.videoResolution || "720P";
     selRes.addEventListener("change", () => {
       node.videoResolution = selRes.value;
+      updateRelayPriceUI();
       ctx.commit();
     });
     ctx.field(
@@ -3895,6 +3948,12 @@ registerNodeSettingsForm("proc_video", {
       selRes,
     );
     if (isMagi2) selRes.disabled = true;
+    if (isRelayProv) {
+      relayPriceEl = ctx.hint("");
+      relayPriceEl.classList.add("n-relay-vid-price");
+      relayPriceEl.style.cssText = "line-height:1.55;padding:6px 8px;border:1px solid var(--bd);border-radius:5px;background:var(--panel2);margin:2px 0 4px;";
+      updateRelayPriceUI();
+    }
 
     /* 宽高比 ratio */
     const selRatio = document.createElement("select");
@@ -6133,10 +6192,27 @@ function paintNodePlatformQuotaEl(el) {
       el.appendChild(document.createTextNode(" · " + I18n.t("余额不足")));
     }
     const modelId = String((el.dataset && el.dataset.model) || "");
-    const pInfo = m.prices && modelId ? m.prices[modelId] : null;
+    const nodeRes = String((el.dataset && el.dataset.resolution) || "720P").toUpperCase();
+    const nodeDur = el.dataset && el.dataset.duration != null ? Number(el.dataset.duration) : 5;
+    const q = typeof window.costRelayVideoQuote === "function"
+      ? window.costRelayVideoQuote(prov, modelId, nodeRes, nodeDur)
+      : null;
+    if (q) {
+      el.appendChild(document.createTextNode(" (¥" + totalYuan.toFixed(2) + ") · " + q.selRes + " " + q.sel.coinsPerSec + "币/s(¥" + q.sel.yuanStr + ")"));
+      if (!q.isAuto) {
+        el.appendChild(document.createTextNode(" · 约" + q.estCoins + "币(¥" + q.estYuan.toFixed(2) + ")"));
+      }
+    } else {
+      el.appendChild(document.createTextNode(" (¥" + totalYuan.toFixed(2) + ")"));
+    }
     let tip = I18n.t("剩余鲸圆币") + "（¥" + totalYuan.toFixed(4) + "）";
-    if (pInfo && pInfo.kind === "video") {
-      tip += "\n480P: ¥" + Number(pInfo.perSec480p || 0).toFixed(3) + "/s · 720P: ¥" + Number(pInfo.perSec720p || 0).toFixed(3) + "/s · 1080P: ¥" + Number(pInfo.perSec1080p || 0).toFixed(3) + "/s";
+    if (q) {
+      tip += "\n" + q.tierLine + "\n" + q.estimateLine;
+    } else {
+      const pInfo = m.prices && modelId ? m.prices[modelId] : null;
+      if (pInfo && pInfo.kind === "video") {
+        tip += "\n480P: ¥" + Number(pInfo.perSec480p || 0).toFixed(3) + "/s · 720P: ¥" + Number(pInfo.perSec720p || 0).toFixed(3) + "/s · 1080P: ¥" + Number(pInfo.perSec1080p || 0).toFixed(3) + "/s";
+      }
     }
     el.title = tip;
     return;
@@ -6280,6 +6356,10 @@ function buildNodePlatformQuotaBar(node) {
   txt.className = "hint n-plat-quota-text";
   txt.dataset.providerId = String(prov.id);
   if (node.model) txt.dataset.model = String(node.model);
+  if (node.kind === "proc_video") {
+    txt.dataset.resolution = String(node.videoResolution || "720P");
+    txt.dataset.duration = String(node.videoDuration == null ? 5 : node.videoDuration);
+  }
   paintNodePlatformQuotaEl(txt);
   const refBtn = document.createElement("button");
   refBtn.type = "button";

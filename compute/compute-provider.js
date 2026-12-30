@@ -100,6 +100,8 @@ function createComputeProvider(opts) {
   let draining = false;
   let stopAfterCurrent = false;
   let activeJob = null; // { jobId, modelId, skuId, abortController, p2pSession, startedAt, stage, pct }
+  let postRunCleanup = null; // Promise<void> while post-job VRAM/backend cleanup is running
+  let offerInFlight = false;
   let lastGpu = null;
   let lastCaps = [];
   let queueInfo = { queueLength: 0, maxQueue: 3, queuedItems: [] };
@@ -346,7 +348,7 @@ function createComputeProvider(opts) {
       customWorkflowPolicy: cfg.customWorkflowPolicy || { allowL1SafeOp: true, allowL2Signed: true, allowL3Private: false },
       gpu,
       natType: "unknown",
-      state: draining ? "draining" : activeJob ? "busy" : "idle",
+      state: draining ? "draining" : activeJob || postRunCleanup || offerInFlight ? "busy" : "idle",
       activeJobId: activeJob ? activeJob.jobId : "",
       capabilities: caps,
     });
@@ -367,7 +369,7 @@ function createComputeProvider(opts) {
     const gpu = await probeGpu(opts);
     ws.sendJson({
       type: "PROVIDER_HEARTBEAT",
-      state: draining ? "draining" : activeJob ? "busy" : "idle",
+      state: draining ? "draining" : activeJob || postRunCleanup || offerInFlight ? "busy" : "idle",
       freeVramGb: gpu ? gpu.freeGb : 0,
       gpuUtilPct: gpu ? gpu.utilPct : 0,
       activeJobId: activeJob ? activeJob.jobId : "",
@@ -386,119 +388,129 @@ function createComputeProvider(opts) {
     };
 
     if (!running || draining) return decline("draining");
-    if (activeJob) return decline("busy");
+    if (activeJob || offerInFlight) return decline("busy");
 
-    const adapter = adapters.getAdapter(modelId);
-    if (!adapter) return decline("unsupported_model");
-    const curCfg = getConfig() || {};
-    const cap = await adapter.probeCapability(adapterDeps, curCfg);
-    if (!cap || !cap.installed) return decline("model_not_installed");
-    if (modelId === "minimax-h3" && skuId.startsWith("h3:1080p:") && !cap.allow1080p) {
-      return decline("h3_1080p_not_enabled");
-    }
-    if (
-      modelId === "krea2-local" &&
-      /:raw(?::|$)/.test(skuId) &&
-      !(Array.isArray(cap.supportedSkus) && cap.supportedSkus.some((s) => /:raw(?::|$)/.test(String(s || ""))))
-    ) {
-      return decline("krea2_raw_not_installed");
-    }
-    if (
-      modelId === "moss-image-local" &&
-      /:edit(?::|$)/.test(skuId) &&
-      !(Array.isArray(cap.supportedSkus) && cap.supportedSkus.some((s) => /:edit(?::|$)/.test(String(s || ""))))
-    ) {
-      return decline("mossimage_edit_lora_not_installed");
-    }
-    if (
-      modelId === "image-upscale-local" &&
-      /:7b(?::|$)/.test(skuId) &&
-      !(Array.isArray(cap.supportedSkus) && cap.supportedSkus.some((s) => /:7b(?::|$)/.test(String(s || ""))))
-    ) {
-      return decline("imageupscale_7b_not_installed");
-    }
-
-    /* 1. 抢占全局媒体锁（绝不打断本机正在跑的任务） */
+    offerInFlight = true;
     let lockAcquired = false;
-    if (mediaLock && typeof mediaLock.tryAcquireLock === "function") {
-      const acq = mediaLock.tryAcquireLock({
-        nodeId: "compute_" + jobId,
-        kind: adapter.nodeKind,
-        host: "compute-provider",
-      });
-      if (!acq || !acq.ok) return decline("busy_local_media_lock");
-      lockAcquired = true;
-    }
-
     const releaseLocalLock = () => {
       if (lockAcquired && mediaLock && typeof mediaLock.releaseLock === "function") {
         try { mediaLock.releaseLock("compute_" + jobId); } catch {}
         lockAcquired = false;
       }
     };
-
-    /* 2. 两阶段显存硬预检（H3 = 18 GB，YuE2 = 16 GB，Qwen 2.1 = 8/12 GB，Breeze = 8 GB）
-          先主动释放其他空闲的本地模型后端（严禁两套大模型同卡共存导致 96% 显存抖动/共享内存卡死），
-          再量空闲显存；即便目标模型处于 warm 热态，也保留安全余量（防外部进程突然吃光显存触发 CUDA OOM）。 */
     try {
-      const needGb = adapter.minFreeVramGb(skuId);
-      const effectiveNeed = effectiveVramThreshold(modelId, needGb, cap.warm === true);
-      await releaseOtherBackends(modelId, jobId);
-      let gpu = await probeGpu({ fresh: true });
-      if (gpu && gpu.totalGb > 0 && gpu.freeGb < effectiveNeed) {
-        releaseLocalLock();
-        return decline("insufficient_vram", `free=${gpu.freeGb}G < need=${effectiveNeed}G`);
+      if (postRunCleanup) {
+        await postRunCleanup.catch(() => {});
       }
-    } catch (e) {
-      releaseLocalLock();
-      return decline("vram_probe_error", String((e && e.message) || e));
+      if (!running || draining) return decline("draining");
+      if (activeJob) return decline("busy");
+
+      const adapter = adapters.getAdapter(modelId);
+      if (!adapter) return decline("unsupported_model");
+      const curCfg = getConfig() || {};
+      const cap = await adapter.probeCapability(adapterDeps, curCfg);
+      if (!cap || !cap.installed) return decline("model_not_installed");
+      if (modelId === "minimax-h3" && skuId.startsWith("h3:1080p:") && !cap.allow1080p) {
+        return decline("h3_1080p_not_enabled");
+      }
+      if (
+        modelId === "krea2-local" &&
+        /:raw(?::|$)/.test(skuId) &&
+        !(Array.isArray(cap.supportedSkus) && cap.supportedSkus.some((s) => /:raw(?::|$)/.test(String(s || ""))))
+      ) {
+        return decline("krea2_raw_not_installed");
+      }
+      if (
+        modelId === "moss-image-local" &&
+        /:edit(?::|$)/.test(skuId) &&
+        !(Array.isArray(cap.supportedSkus) && cap.supportedSkus.some((s) => /:edit(?::|$)/.test(String(s || ""))))
+      ) {
+        return decline("mossimage_edit_lora_not_installed");
+      }
+      if (
+        modelId === "image-upscale-local" &&
+        /:7b(?::|$)/.test(skuId) &&
+        !(Array.isArray(cap.supportedSkus) && cap.supportedSkus.some((s) => /:7b(?::|$)/.test(String(s || ""))))
+      ) {
+        return decline("imageupscale_7b_not_installed");
+      }
+
+      /* 1. 抢占全局媒体锁（绝不打断本机正在跑的任务） */
+      if (mediaLock && typeof mediaLock.tryAcquireLock === "function") {
+        const acq = mediaLock.tryAcquireLock({
+          nodeId: "compute_" + jobId,
+          kind: adapter.nodeKind,
+          host: "compute-provider",
+        });
+        if (!acq || !acq.ok) return decline("busy_local_media_lock");
+        lockAcquired = true;
+      }
+
+      /* 2. 两阶段显存硬预检（H3 = 18 GB，YuE2 = 16 GB，Qwen 2.1 = 8/12 GB，Breeze = 8 GB）
+            先主动释放其他空闲的本地模型后端（严禁两套大模型同卡共存导致 96% 显存抖动/共享内存卡死），
+            再量空闲显存；即便目标模型处于 warm 热态，也保留安全余量（防外部进程突然吃光显存触发 CUDA OOM）。 */
+      try {
+        const needGb = adapter.minFreeVramGb(skuId);
+        const effectiveNeed = effectiveVramThreshold(modelId, needGb, cap.warm === true);
+        await releaseOtherBackends(modelId, jobId);
+        let gpu = await probeGpu({ fresh: true });
+        if (gpu && gpu.totalGb > 0 && gpu.freeGb < effectiveNeed) {
+          releaseLocalLock();
+          return decline("insufficient_vram", `free=${gpu.freeGb}G < need=${effectiveNeed}G`);
+        }
+      } catch (e) {
+        releaseLocalLock();
+        return decline("vram_probe_error", String((e && e.message) || e));
+      }
+
+      /* 3. 协商临时 X25519 密钥对并回复 JOB_ACCEPT */
+      const kp = computeCrypto.generateKeyPair();
+      let sessionKeys;
+      try {
+        sessionKeys = computeCrypto.deriveSessionKeys(kp.privateKey, reqPubKey, jobId);
+      } catch (e) {
+        releaseLocalLock();
+        return decline("invalid_req_pubkey", String((e && e.message) || e));
+      }
+
+      const abortController = new AbortController();
+      activeJob = {
+        jobId,
+        modelId,
+        skuId,
+        units: Number(msg.units) || 0,
+        reqNickname: String(msg.reqNickname || ""),
+        reqUserId: String(msg.reqUserId || ""),
+        pricing: msg.pricing || null,
+        adapter,
+        sessionKeys,
+        abortController,
+        p2pSession: null,
+        p2pChannel: "",
+        pendingSignals: { in: [], out: [] },
+        waiters: new Map(),
+        startedAt: Date.now(),
+        stage: "handshake",
+        pct: 2,
+        cancelSource: "",
+        cancelMeta: null,
+        releaseLocalLock,
+      };
+      notifyUi();
+
+      ws.sendJson({
+        type: "JOB_ACCEPT",
+        jobId,
+        provPubKey: kp.publicKey,
+      });
+
+      /* 异步跑完单任务全生命周期 */
+      executeAcceptedJob(activeJob, msg).catch((err) => {
+        log(`[provider] job ${jobId} unhandled: ${String((err && err.message) || err)}`);
+      });
+    } finally {
+      offerInFlight = false;
     }
-
-    /* 3. 协商临时 X25519 密钥对并回复 JOB_ACCEPT */
-    const kp = computeCrypto.generateKeyPair();
-    let sessionKeys;
-    try {
-      sessionKeys = computeCrypto.deriveSessionKeys(kp.privateKey, reqPubKey, jobId);
-    } catch (e) {
-      releaseLocalLock();
-      return decline("invalid_req_pubkey", String((e && e.message) || e));
-    }
-
-    const abortController = new AbortController();
-    activeJob = {
-      jobId,
-      modelId,
-      skuId,
-      units: Number(msg.units) || 0,
-      reqNickname: String(msg.reqNickname || ""),
-      reqUserId: String(msg.reqUserId || ""),
-      pricing: msg.pricing || null,
-      adapter,
-      sessionKeys,
-      abortController,
-      p2pSession: null,
-      p2pChannel: "",
-      pendingSignals: { in: [], out: [] },
-      waiters: new Map(),
-      startedAt: Date.now(),
-      stage: "handshake",
-      pct: 2,
-      cancelSource: "",
-      cancelMeta: null,
-      releaseLocalLock,
-    };
-    notifyUi();
-
-    ws.sendJson({
-      type: "JOB_ACCEPT",
-      jobId,
-      provPubKey: kp.publicKey,
-    });
-
-    /* 异步跑完单任务全生命周期 */
-    executeAcceptedJob(activeJob, msg).catch((err) => {
-      log(`[provider] job ${jobId} unhandled: ${String((err && err.message) || err)}`);
-    });
   }
 
   function waitSignalEvent(job, eventType, timeoutMs) {
@@ -778,11 +790,15 @@ function createComputeProvider(opts) {
       }
 
       if (!p2pOutOk) {
-        const slotRes = await httpJson(`${serverBase}/api/compute/jobs/${encodeURIComponent(jobId)}/relay-slot`, {
-          method: "POST",
-          token,
-          body: { direction: "out", cipherSize: encInfo.cipherSize, hashCipher: encInfo.hashCipher },
-        });
+        const slotRes = await retryTransient(
+          () =>
+            httpJson(`${serverBase}/api/compute/jobs/${encodeURIComponent(jobId)}/relay-slot`, {
+              method: "POST",
+              token,
+              body: { direction: "out", cipherSize: encInfo.cipherSize, hashCipher: encInfo.hashCipher },
+            }),
+          { attempts: 3, baseDelayMs: 1000, signal: abortController.signal },
+        );
         if (!slotRes.ok || !slotRes.json || !slotRes.json.putUrl) {
           throw new Error("relay_out_slot_failed: " + (slotRes.text || slotRes.status));
         }
@@ -954,14 +970,22 @@ function createComputeProvider(opts) {
       if (job.p2pSession) {
         try { job.p2pSession.close(); } catch {}
       }
-      job.releaseLocalLock();
       /* 铁律：任务终态立即粉碎整个沙箱目录 */
       sandbox.destroyJobDir("prov_" + jobId);
       if (activeJob && activeJob.jobId === jobId) activeJob = null;
       /* 立刻通知渲染层清掉左下角运行浮层（不必等显存释放与心跳回包） */
       notifyUi();
-      /* 收尾释放/常驻排程：非 keepWarm 后端立刻归还显存，避免连跑跨模型时 OOM */
-      await releaseAfterJob(job.modelId, jobId).catch(() => {});
+      /* 收尾释放/常驻排程：保持全局媒体锁直到释放彻底结束，防止下一单与本单收尾并发踩踏 */
+      let resolveCleanup;
+      const cleanupP = new Promise((r) => { resolveCleanup = r; });
+      postRunCleanup = cleanupP;
+      try {
+        await releaseAfterJob(job.modelId, jobId).catch(() => {});
+      } finally {
+        job.releaseLocalLock();
+        if (postRunCleanup === cleanupP) postRunCleanup = null;
+        resolveCleanup();
+      }
       if (stopAfterCurrent) {
         /* 优雅停服收尾：当前任务完整走完结算且 0 失败记账后，再自动下线分发服务 */
         stop({ immediate: true });

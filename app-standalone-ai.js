@@ -77,10 +77,10 @@ function createStandaloneAi(opts) {
     if (s(provider.source) === RELAY_PROVIDER_SOURCE) {
       const relay = provider.relay || {};
       if (relay.blocked === true) {
-        throw new Error(t("MTNode 中转服务余额不足：请充值，到账后会自动恢复"));
+        throw new Error(t("MTNode 余额不足：请充值，到账后会自动恢复"));
       }
       if (!providerAuthKey(provider)) {
-        throw new Error(t("MTNode 中转服务需要登录账号：请先在 MTNode 中登录"));
+        throw new Error(t("MTNode 需要登录账号：请先在 MTNode 中登录"));
       }
       return;
     }
@@ -96,7 +96,7 @@ function createStandaloneAi(opts) {
     const min = Number(relay.imageShortYuan) || 0;
     if (!(min > 0)) return;
     if ((Number(relay.balanceYuan) || 0) >= min) return;
-    throw new Error(t("MTNode 中转服务余额不足以出图：请充值，到账后会自动恢复"));
+    throw new Error(t("MTNode 余额不足以出图：请充值，到账后会自动恢复"));
   }
 
   function effectiveProviderType(provider, kind) {

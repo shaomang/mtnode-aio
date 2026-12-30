@@ -63,6 +63,125 @@
   var retryTimer = null;
   /* 正在续期凭据（renewDue 命中时 sync({force:true}) 跑着）：只挡并发，不做失败节流 */
   var renewing = false;
+  /* 登录即可见的中转视频目录缓存（余额为 0 或未充值时也可置灰展示，退出登录清空） */
+  var videoCatalogCache = null;
+  /* 登录即可见的完整中转模型目录缓存（含文本 / 图像 / 视频及最新单价，供价格表同步） */
+  var catalogCache = null;
+
+  function isSignedIn() {
+    try {
+      if (typeof window !== "undefined" && window.MTNodeAuth && typeof window.MTNodeAuth.state === "function") {
+        return !!(window.MTNodeAuth.state() || {}).signedIn;
+      }
+    } catch (e) {}
+    return false;
+  }
+
+  function extractVideoCatalog(doc) {
+    if (!doc || typeof doc !== "object") return null;
+    var src = Array.isArray(doc.catalogModels) && doc.catalogModels.length
+      ? doc.catalogModels
+      : Array.isArray(doc.models)
+        ? doc.models
+        : [];
+    var vids = src.filter(function (m) {
+      return m && m.id && String(m.kind || "").toLowerCase() === "video";
+    });
+    if (!vids.length) return null;
+    var ids = vids.map(function (m) { return String(m.id); });
+    var kinds = kindsOf({ models: vids });
+    var prices = pricesOf({ models: vids });
+    var totalYuan = Number(doc.totalYuan != null ? doc.totalYuan : doc.balanceYuan) || 0;
+    var balanceYuan = Number(doc.balanceYuan != null ? doc.balanceYuan : totalYuan) || 0;
+    return {
+      providerName: normalizeProviderName(doc.providerName),
+      baseUrl: String(doc.baseUrl || ""),
+      balanceYuan: balanceYuan,
+      totalYuan: totalYuan,
+      coinYuan: Number(doc.coinYuan) || 0,
+      models: ids,
+      kinds: kinds,
+      prices: prices,
+      blocked: !doc.enabled || !(totalYuan > 0),
+    };
+  }
+
+  function extractCatalog(doc) {
+    if (!doc || typeof doc !== "object") return null;
+    var src = Array.isArray(doc.catalogModels) && doc.catalogModels.length
+      ? doc.catalogModels
+      : Array.isArray(doc.models)
+        ? doc.models
+        : [];
+    if (!src.length) return null;
+    var ids = src.map(function (m) {
+      return String((m && m.id) || "").trim();
+    }).filter(Boolean);
+    if (!ids.length) return null;
+    return {
+      models: ids,
+      kinds: kindsOf({ models: src }),
+      prices: pricesOf({ models: src }),
+      coinYuan: Number(doc.coinYuan) || 0,
+      peaks: Array.isArray(doc.peaks)
+        ? doc.peaks.map(function (s) { return String(s || "").trim(); }).filter(Boolean)
+        : [],
+      at: Number(doc.updatedAt) || Date.now(),
+    };
+  }
+
+  function catalogOf() {
+    if (!isSignedIn()) return null;
+    if (catalogCache && Array.isArray(catalogCache.models) && catalogCache.models.length) {
+      return catalogCache;
+    }
+    var prov = providerOf();
+    if (!prov) return null;
+    var m = meta(prov);
+    if (!Array.isArray(m.models) || !m.models.length) return null;
+    return {
+      models: m.models.slice(),
+      kinds: Object.assign({}, m.kinds || {}),
+      prices: Object.assign({}, m.prices || {}),
+      coinYuan: Number(m.coinYuan) || 0,
+      peaks: Array.isArray(m.peaks) ? m.peaks.slice() : [],
+      at: Number(m.at) || 0,
+    };
+  }
+
+  function videoCatalogOf() {
+    if (!isSignedIn()) return null;
+    if (videoCatalogCache && Array.isArray(videoCatalogCache.models) && videoCatalogCache.models.length) {
+      return videoCatalogCache;
+    }
+    var prov = providerOf();
+    if (!prov) return null;
+    var m = meta(prov);
+    var kinds = m.kinds && typeof m.kinds === "object" ? m.kinds : {};
+    var vids = (Array.isArray(m.models) ? m.models : []).filter(function (id) {
+      return String(kinds[id] || "").toLowerCase() === "video" || /happywan|wan3\.0/i.test(String(id));
+    });
+    if (!vids.length) return null;
+    var vKinds = {};
+    var vPrices = {};
+    var prices = m.prices && typeof m.prices === "object" ? m.prices : {};
+    vids.forEach(function (id) {
+      vKinds[id] = "video";
+      if (prices[id]) vPrices[id] = prices[id];
+    });
+    var totalYuan = Number(m.totalYuan != null ? m.totalYuan : m.balanceYuan) || 0;
+    return {
+      providerName: normalizeProviderName(prov.name),
+      baseUrl: String(prov.baseUrl || ""),
+      balanceYuan: Number(m.balanceYuan != null ? m.balanceYuan : totalYuan) || 0,
+      totalYuan: totalYuan,
+      coinYuan: Number(m.coinYuan) || 0,
+      models: vids.slice(),
+      kinds: vKinds,
+      prices: vPrices,
+      blocked: m.blocked === true || !(totalYuan > 0),
+    };
+  }
 
   function T(s, vars) {
     /* 与 app-settings.js 等模块同一口径：认全局 I18n（浏览器里它就是 window.I18n）。
@@ -83,12 +202,23 @@
     var c = cfg();
     return c && Array.isArray(c.providers) ? c.providers : [];
   }
+  function normalizeProviderName(raw) {
+    var s = String(raw || "").trim();
+    if (!s || s === "MTNode 中转服务" || s === "MTNode 中转") return "MTNode";
+    return s;
+  }
   function isRelay(p) {
     return !!p && String(p.source || "") === SOURCE;
   }
   function providerOf() {
     var list = providers();
-    for (var i = 0; i < list.length; i++) if (isRelay(list[i])) return list[i];
+    for (var i = 0; i < list.length; i++) {
+      if (isRelay(list[i])) {
+        var norm = normalizeProviderName(list[i].name);
+        if (list[i].name !== norm) list[i].name = norm;
+        return list[i];
+      }
+    }
     return null;
   }
   /* 卡上那份快照（relay 元数据）：模型清单 / 上次同步时间 / 余额 / 打码凭据都从这里读 */
@@ -300,8 +430,9 @@
     var list = (doc && doc.models) || [];
     for (var i = 0; i < list.length; i++) {
       var m = list[i] || {};
-      if (!m.id) continue;
-      out[String(m.id)] = m.kind === "video" ? "video" : m.kind === "image" ? "image" : "text";
+      var id = String(m.id || "").trim();
+      if (!id) continue;
+      out[id] = m.kind === "video" ? "video" : /happywan|wan3\.0/i.test(id) ? "video" : m.kind === "image" ? "image" : "text";
     }
     return out;
   }
@@ -311,6 +442,8 @@
      新账号脸上。 */
   function dropProvider() {
     var c = cfg();
+    videoCatalogCache = null;
+    catalogCache = null;
     if (!c || !Array.isArray(c.providers)) return false;
     var before = c.providers.length;
     resetKeyView();
@@ -332,12 +465,22 @@
       if (!id || !p || typeof p !== "object") return;
       var kind = String(p.kind || (m && m.kind) || "text");
       if (kind === "image") {
-        out[id] = { kind: "image", perImageYuan: Number(p.perImageYuan) || 0 };
+        var imgObj = { kind: "image", perImageYuan: Number(p.perImageYuan) || 0 };
+        if (Number(p.perImage2kYuan) > 0) imgObj.perImage2kYuan = Number(p.perImage2kYuan);
+        if (Number(p.perInputImageYuan) > 0) imgObj.perInputImageYuan = Number(p.perInputImageYuan);
+        out[id] = imgObj;
         return;
       }
       if (kind === "video") {
         out[id] = {
           kind: "video",
+          discount: Number(p.discount) > 0 ? Number(p.discount) : 1,
+          basePerSec480p: Number(p.basePerSec480p) || 0,
+          basePerSec720p: Number(p.basePerSec720p) || 0,
+          basePerSec1080p: Number(p.basePerSec1080p) || 0,
+          coinsPerSec480p: Number(p.coinsPerSec480p) || 0,
+          coinsPerSec720p: Number(p.coinsPerSec720p) || 0,
+          coinsPerSec1080p: Number(p.coinsPerSec1080p) || 0,
           perSec480p: Number(p.perSec480p) || 0,
           perSec720p: Number(p.perSec720p) || 0,
           perSec1080p: Number(p.perSec1080p) || 0,
@@ -361,34 +504,30 @@
     if (!c) return false;
     if (!Array.isArray(c.providers)) c.providers = [];
     var prov = providerOf();
-    var allowVid = true;
-    try {
-      if (typeof window !== "undefined" && window.MTNodeAuth && typeof window.MTNodeAuth.state === "function") {
-        var ast = window.MTNodeAuth.state() || {};
-        var au = ast.signedIn && ast.user ? String(ast.user.username || ast.user.id || "").trim().toLowerCase() : "";
-        allowVid = au === "ms2308";
-      }
-    } catch (e) {}
-    var rawDocModels = (doc && doc.models) || [];
-    var docModels = allowVid
-      ? rawDocModels
-      : rawDocModels.filter(function (m) {
-          return String((m && m.kind) || "").toLowerCase() !== "video";
-        });
-    var filteredDoc = docModels.length === rawDocModels.length ? doc : Object.assign({}, doc, { models: docModels });
-    var ids = docModels.map(function (m) {
-      return String(m && m.id ? m.id : "");
-    }).filter(Boolean);
-    var blocked = !doc.enabled || !ids.length;
-    var prevOrder = prov ? (meta(prov).models || prov.models || []) : [];
+    var docModels = (doc && doc.models) || [];
+    var prevMeta = prov ? meta(prov) : {};
+    var catalogDocs = (doc && Array.isArray(doc.catalogModels) && doc.catalogModels.length)
+      ? doc.catalogModels
+      : docModels;
+    var blocked = !doc.enabled || !docModels.length;
+    var preservePrev = blocked && !catalogDocs.length && Array.isArray(prevMeta.models) && prevMeta.models.length > 0;
+    var filteredDoc = { models: catalogDocs };
+    var ids = preservePrev
+      ? prevMeta.models.map(String).filter(Boolean)
+      : catalogDocs.map(function (m) {
+          return String(m && m.id ? m.id : "");
+        }).filter(Boolean);
+    var prevOrder = prov ? (prevMeta.models || prov.models || []) : [];
     var ordered = mergeOrder(prevOrder, ids);
+    var nextKinds = preservePrev ? Object.assign({}, prevMeta.kinds || {}) : kindsOf(filteredDoc);
+    var nextPrices = preservePrev ? Object.assign({}, prevMeta.prices || {}) : pricesOf(filteredDoc);
     /* 卡上那行 API Key 的口径：**明文真票**（主进程写盘的那一串，见 relay:keyInfo）；
        还没拿到票时退回占位标记（识别「这张卡还没拿到真票」，绝不下发）。
        取值优先级都收在 keyViewFor 里（见上）。 */
     var keyView = keyViewFor(prov);
     var next = {
       id: PROVIDER_ID,
-      name: String(doc.providerName || "") || T("MTNode 中转服务"),
+      name: normalizeProviderName(doc.providerName),
       source: SOURCE,
       type: "text_openai",
       baseUrl: String(doc.baseUrl || ""),
@@ -400,14 +539,14 @@
       models: blocked ? [] : ordered.slice(),
       relay: {
         everRecharged: true,
-        videoCapVer: 1,
+        videoCapVer: 4,
         models: ordered,
-        kinds: kindsOf(filteredDoc),
+        kinds: nextKinds,
         /* 逐模型真实价目 + 峰谷判据的两半（节假日豁免日期 / 鲸圆币汇率）+ 金额精度：
            本地「中转按币」计价与云端同源，见 store-saas/relay.mjs 的 textCostYuan。
            yuanPrecision = 元的小数位（8 = 1e-8 元）：客户端据此按同样的精度显示，
            旧服务端不给这个字段时客户端按 8 位兜底（见 renderer/app-cost.js 的 costYuanDigits）。 */
-        prices: pricesOf(filteredDoc),
+        prices: nextPrices,
         peaks: ((doc && doc.peaks) || []).map(function (s) {
           return String(s || "").trim();
         }).filter(Boolean),
@@ -494,9 +633,32 @@
      登录态刷新即自动恢复。返回 Promise<boolean>（是否真的改过）。 */
   function healType() {
     var prov = providerOf();
-    if (!prov || String(prov.type || "") === "text_openai")
-      return Promise.resolve(false);
-    prov.type = "text_openai";
+    if (!prov) return Promise.resolve(false);
+    var changed = false;
+    if (String(prov.type || "") !== "text_openai") {
+      prov.type = "text_openai";
+      changed = true;
+    }
+    var c = cfg();
+    var m = prov.relay && prov.relay.kinds && typeof prov.relay.kinds === "object" ? prov.relay.kinds : null;
+    if (m) {
+      Object.keys(m).forEach(function (id) {
+        if (/happywan|wan3\.0/i.test(String(id)) && String(m[id] || "").toLowerCase() === "text") {
+          m[id] = "video";
+          changed = true;
+        }
+      });
+    }
+    if (c && c.modelKinds && c.modelKinds[PROVIDER_ID] && typeof c.modelKinds[PROVIDER_ID] === "object") {
+      var mk = c.modelKinds[PROVIDER_ID];
+      Object.keys(mk).forEach(function (id) {
+        if (/happywan|wan3\.0/i.test(String(id)) && String(mk[id] || "").toLowerCase() === "text") {
+          mk[id] = "video";
+          changed = true;
+        }
+      });
+    }
+    if (!changed) return Promise.resolve(false);
     return saveConfig().then(
       function () {
         emit("synced");
@@ -607,12 +769,23 @@
             rotate: null,
           };
         }
+        var prevVidJson = JSON.stringify(videoCatalogCache || null);
+        var prevCatJson = JSON.stringify(catalogCache || null);
+        videoCatalogCache = extractVideoCatalog(doc);
+        catalogCache = extractCatalog(doc);
+        var vidChanged = prevVidJson !== JSON.stringify(videoCatalogCache || null);
+        var catChanged = prevCatJson !== JSON.stringify(catalogCache || null);
         if (!doc.everRecharged) {
-          /* 从没充过值：连卡都不该在（含退出登录 / 换到没充值的账号） */
+          /* 从没充过值：连卡都不该在（含退出登录 / 换到没充值的账号），但视频目录与完整价目缓存仍可在登录态使用 */
+          var keepVid = videoCatalogCache;
+          var keepCat = catalogCache;
           var removed = dropProvider();
+          videoCatalogCache = keepVid;
+          catalogCache = keepCat;
           return (removed ? saveConfig() : Promise.resolve(false)).then(function () {
             if (removed) emit("removed");
-            return { ok: true, everRecharged: false, changed: removed };
+            else if (vidChanged || catChanged) emit("synced");
+            return { ok: true, everRecharged: false, changed: removed || vidChanged || catChanged };
           });
         }
         var changed = applyDoc(doc, r.at);
@@ -691,10 +864,8 @@
         var p = providerOf();
         var needVidCapSync = false;
         try {
-          if (p && !(Number(meta(p).videoCapVer) >= 1) && typeof window !== "undefined" && window.MTNodeAuth && typeof window.MTNodeAuth.state === "function") {
-            var mst = window.MTNodeAuth.state() || {};
-            var mu = mst.signedIn && mst.user ? String(mst.user.username || mst.user.id || "").trim().toLowerCase() : "";
-            needVidCapSync = mu === "ms2308";
+          if (p && !(Number(meta(p).videoCapVer) >= 4) && isSignedIn()) {
+            needVidCapSync = true;
           }
         } catch (e) {}
         if (needVidCapSync) {
@@ -734,12 +905,16 @@
     var uid = user && user.id ? String(user.id) : "";
     if (!uid) {
       lastUserId = "";
+      var hadVidCat = !!videoCatalogCache || !!catalogCache;
+      videoCatalogCache = null;
+      catalogCache = null;
       if (providerOf()) {
         dropProvider();
         return saveConfig().then(function () {
           emit("logout");
         });
       }
+      if (hadVidCat) emit("logout");
       return Promise.resolve();
     }
     if (uid === lastUserId) return syncIfStale();
@@ -849,6 +1024,9 @@
     provider: providerOf,
     meta: meta,
     isBlocked: isBlocked,
+    isSignedIn: isSignedIn,
+    catalog: catalogOf,
+    videoCatalog: videoCatalogOf,
     /* 余额 > 0 但不够一张图（只影响图像模型可见性；文本照旧）。供设置页 / 回归读。 */
     imageShort: imageShort,
     sync: sync,

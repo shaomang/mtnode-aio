@@ -118,6 +118,7 @@ const COIN_YUAN_FALLBACK = 0.02; /* 1 币 = ¥0.02（固定汇率，不再读云
 const RELAY_PRICE = {
   "deepseek-v4-flash": { kind: "text", cacheHit: 0.02, cacheMiss: 1, output: 4, peakMultiplier: 2 },
   "gpt-image-2.5-all": { kind: "image", perImageYuan: 0.21 },
+  "qwen-image-3.5": { kind: "image", perImageYuan: 0.08, perImage2kYuan: 0.16, perInputImageYuan: 0.05 },
 };
 
 /* 峰谷：空闲时段单价 = 高峰 × 该比例（官方为空闲半价） */
@@ -220,7 +221,12 @@ function relayPriceOf(provider, model) {
   const fromCloud = meta && meta.prices && typeof meta.prices === "object" ? meta.prices[id] : null;
   if (fromCloud && typeof fromCloud === "object") {
     const kind = String(fromCloud.kind || "");
-    if (kind === "image") return { kind: "image", perImageYuan: costNum(fromCloud.perImageYuan) };
+    if (kind === "image") {
+      const imgP = { kind: "image", perImageYuan: costNum(fromCloud.perImageYuan) };
+      if (costNum(fromCloud.perImage2kYuan) > 0) imgP.perImage2kYuan = costNum(fromCloud.perImage2kYuan);
+      if (costNum(fromCloud.perInputImageYuan) > 0) imgP.perInputImageYuan = costNum(fromCloud.perInputImageYuan);
+      return imgP;
+    }
     if (kind === "video") {
       return {
         kind: "video",
@@ -347,19 +353,38 @@ function costCoinOfYuan(provider, yuan) {
   return Math.round(n * costCoinPerYuan(provider) * 1e4) / 1e4;
 }
 
-/* 中转图像模型：一次调用 = 一张（云端 imageCostYuan：张数 × 元/张，与尺寸无关）。
+function costIs2KImageSize(sizeStr) {
+  const s = String(sizeStr || "").trim().toLowerCase();
+  if (!s) return false;
+  const m = /^(\d{2,5})\s*[x*×]\s*(\d{2,5})$/i.exec(s);
+  if (m) {
+    const w = Number(m[1]) || 0;
+    const h = Number(m[2]) || 0;
+    return w * h > 1800000 || Math.max(w, h) >= 1920;
+  }
+  return /\b2k\b/i.test(s);
+}
+
+/* 中转图像模型：普通按「张数 × 元/张」；支持 2K 与输入图单价的模型（如 qwen-image-3.5）按可选 opts.size / opts.inputImages 计算。
  * 非中转 / 没价目 → null。张数由 Token 台账的 images 字段给出（图像出图后登记）。 */
-function costOfImages(provider, model, count) {
+function costOfImages(provider, model, count, opts) {
   if (!costIsRelay(provider)) return null;
   const p = relayPriceOf(provider, model);
   if (!p || String(p.kind || "") !== "image") return null;
+  const o = opts && typeof opts === "object" ? opts : {};
   const n = Math.max(1, Math.floor(Number(count) || 1));
-  const yuan = n * costNum(p.perImageYuan);
+  const inputImages = Math.max(0, Math.floor(Number(o.inputImages) || 0));
+  const is2k = costNum(p.perImage2kYuan) > 0 && costIs2KImageSize(o.size);
+  const outUnit = is2k ? costNum(p.perImage2kYuan) : costNum(p.perImageYuan);
+  const inUnit = costNum(p.perInputImageYuan);
+  const yuan = n * outUnit + inputImages * inUnit;
   return {
     currency: "COIN",
     amount: costCoinOfYuan(provider, yuan),
     yuan: yuan,
     images: n,
+    inputImages,
+    tier: costNum(p.perImage2kYuan) > 0 ? (is2k ? "2k" : "1k") : undefined,
     estimated: false,
   };
 }
@@ -930,4 +955,92 @@ function balanceLine() {
     () => renderBalance(el, "line"),
   );
   return el;
+}
+
+/* ── 中转视频（HappyWan / Wan 3.0）按分辨率鲸圆币 + 人民币等价报价 ──────────────
+ * 唯一计算口径：1 鲸圆币 = ¥0.02（或快照 coinYuan），折后每秒鲸圆币向上取整 ceil，
+ * 等价人民币 = coinsPerSec * coinYuan；480P / 720P / 1080P 分别返回并展示。 */
+function costRelayVideoQuote(prov, modelId, resolution, durationSec) {
+  if (!prov || String(prov.source || "") !== "mtnode-relay") return null;
+  const meta =
+    (typeof MtRelay !== "undefined" && MtRelay && typeof MtRelay.meta === "function"
+      ? MtRelay.meta(prov)
+      : (prov.relay || {})) || {};
+  const prices = meta.prices && typeof meta.prices === "object" ? meta.prices : {};
+  const mid = String(modelId || "").trim();
+  const pInfo = mid ? prices[mid] : null;
+  if (!pInfo || pInfo.kind !== "video") return null;
+
+  const coinYuan = Number(meta.coinYuan) > 0 ? Number(meta.coinYuan) : COIN_YUAN_FALLBACK;
+  const ceilCoins = (y) => {
+    const n = Number(y);
+    return Number.isFinite(n) && n > 0 ? Math.ceil(n / coinYuan - 1e-9) : 0;
+  };
+  const tierOf = (resKey) => {
+    const suf = resKey === "480P" ? "480p" : resKey === "720P" ? "720p" : "1080p";
+    const explicitCoins = Number(pInfo["coinsPerSec" + suf]);
+    const rawYuan = Number(pInfo["perSec" + suf]) || 0;
+    const baseYuan = Number(pInfo["basePerSec" + suf]) || 0;
+    const coinsPerSec = explicitCoins > 0 ? Math.ceil(explicitCoins - 1e-9) : ceilCoins(rawYuan);
+    const yuanPerSec = baseYuan > 0 || explicitCoins > 0 ? coinsPerSec * coinYuan : rawYuan;
+    return {
+      res: resKey,
+      coinsPerSec,
+      yuanPerSec,
+      yuanStr: yuanPerSec.toFixed(2),
+      label: resKey + " " + coinsPerSec + " 鲸圆币/秒（¥" + yuanPerSec.toFixed(2) + "/秒）",
+      shortLabel: resKey + " " + coinsPerSec + "币/s(¥" + yuanPerSec.toFixed(2) + ")",
+    };
+  };
+  const tiers = {
+    "480P": tierOf("480P"),
+    "720P": tierOf("720P"),
+    "1080P": tierOf("1080P"),
+  };
+  const resNorm = String(resolution || "720P").toUpperCase();
+  const selRes = tiers[resNorm] ? resNorm : "720P";
+  const sel = tiers[selRes];
+  const rawDur = durationSec == null || durationSec === "" ? 5 : Number(durationSec);
+  const maxDur = /wan3\.0/i.test(mid) ? 30 : 45;
+  const isAuto = !Number.isFinite(rawDur) || rawDur <= 0;
+  const dur = isAuto ? maxDur : Math.max(2, Math.min(maxDur, Math.round(rawDur)));
+  const estCoins = sel.coinsPerSec * dur;
+  const estYuan = estCoins * coinYuan;
+  const totalYuan = Number(meta.totalYuan != null ? meta.totalYuan : meta.balanceYuan) || 0;
+  const balCoins =
+    typeof MtCoin !== "undefined" && MtCoin && typeof MtCoin.balanceTextOfYuan === "function"
+      ? MtCoin.balanceTextOfYuan(totalYuan)
+      : String(Math.round(totalYuan / coinYuan));
+  const discount = Number(pInfo.discount) > 0 ? Number(pInfo.discount) : 1;
+  const tierLine = tiers["480P"].shortLabel + " · " + tiers["720P"].shortLabel + " · " + tiers["1080P"].shortLabel;
+  const estimateLine = isAuto
+    ? selRes + " 自动时长（按上限 " + maxDur + "s 预扣 " + estCoins + " 鲸圆币 / 等价 ¥" + estYuan.toFixed(2) + "，完结按实秒退差）"
+    : selRes + " × " + dur + "s = " + estCoins + " 鲸圆币（等价 ¥" + estYuan.toFixed(2) + "）";
+  return {
+    modelId: mid,
+    discount,
+    coinYuan,
+    tiers,
+    selRes,
+    sel,
+    durationSec: dur,
+    isAuto,
+    maxDur,
+    estCoins,
+    estYuan,
+    totalYuan,
+    balCoins,
+    insufficient: totalYuan + 1e-9 < estYuan,
+    blocked: !!meta.blocked,
+    tierLine,
+    selectedRateLine: sel.label,
+    estimateLine,
+    resOptionLabel: (r) => {
+      const t = tiers[String(r || "").toUpperCase()];
+      return t ? t.res + "（" + t.coinsPerSec + " 鲸圆币/秒 · ¥" + t.yuanStr + "/秒）" : String(r || "");
+    },
+  };
+}
+if (typeof window !== "undefined") {
+  window.costRelayVideoQuote = costRelayVideoQuote;
 }
