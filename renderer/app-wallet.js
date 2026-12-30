@@ -1652,11 +1652,6 @@
     ST.root = root;
     body.appendChild(root);
 
-    /* 中转服务警示：**窗口内容最顶端**（余额行之上）——打开余额窗第一眼就该看到
-       「不建议使用任何中转服务」以及官方充值网址与文档入口（见 relayWarnEl）。
-       设置 · 提供商里的中转卡仍挂同一份元件（真源只有这一个函数）。 */
-    root.appendChild(relayWarnEl());
-
     /* 余额（鲸圆币；零头显示「<1 币」，判定仍按真实元值） */
     var bal = el("div", "wl-balance");
     bal.appendChild(el("div", "wl-k", T("当前鲸圆币")));
