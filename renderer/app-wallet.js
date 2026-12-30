@@ -1574,15 +1574,6 @@
         ),
       );
     }
-    if (hasVideo) {
-      body.appendChild(
-        el(
-          "div",
-          "wl-price-note muted",
-          T("视频按实际输出秒数计费（含参考视频时叠加参考视频秒数），鲸圆币向上取整。"),
-        ),
-      );
-    }
   }
   function openPriceDialog() {
     if (priceHost) return; /* 已经开着：不叠第二只 */
