@@ -101,6 +101,13 @@
     snapGuideSec: null,
     razorHoverSec: null,
     activeVideoPath: "",
+    videoSlots: [],
+    activeVideoSlot: 0,
+    pendingVideoSlot: -1,
+    holdingVideoSlot: -1,
+    holdReleaseToken: 0,
+    pendingVideoOpacity: 1,
+    activeVideoKey: "",
     audioEls: new Map(),
     mediaDurCache: new Map(),
     mediaDurPending: new Map(),
@@ -1872,10 +1879,113 @@
     if (btn) btn.textContent = nle.playing ? "⏸ 暂停" : "▶ 播放";
   }
 
+  function getMonitorVideoSlots() {
+    const v0 = document.getElementById("drNleVideo");
+    const v1 = document.getElementById("drNleVideoB");
+    const out = [];
+    if (v0 && v0.isConnected) out.push(v0);
+    if (v1 && v1.isConnected) out.push(v1);
+    return out;
+  }
+
+  function setVideoSlotVisualState(vid, state, opacityVal) {
+    if (!vid) return;
+    vid.classList.add("dr-nle-vid-layer");
+    vid.classList.remove("is-front", "is-holding", "is-loading", "is-back");
+    const mode = state === "front" || state === "holding" || state === "loading" ? state : "back";
+    vid.classList.add(`is-${mode}`);
+    vid.style.display = "block";
+    if (mode === "front") {
+      vid.style.opacity = String(opacityVal == null ? 1 : opacityVal);
+    } else if (mode === "holding") {
+      vid.style.opacity = "1";
+    } else {
+      vid.style.opacity = "0";
+    }
+  }
+
+  function hideAllMonitorVideos() {
+    nle.holdReleaseToken++;
+    nle.pendingVideoSlot = -1;
+    nle.holdingVideoSlot = -1;
+    nle.activeVideoKey = "";
+    const slots = getMonitorVideoSlots();
+    for (const v of slots) {
+      v.dataset.wantPlay = "0";
+      v.dataset.slotRole = "idle";
+      v.muted = true;
+      try { v.pause(); } catch (_) {}
+      setVideoSlotVisualState(v, "back", 0);
+    }
+  }
+
+  function scheduleHoldSlotRelease(frontVid, holdSlotIdx) {
+    nle.holdingVideoSlot = holdSlotIdx;
+    const token = ++nle.holdReleaseToken;
+    let done = false;
+    const release = () => {
+      if (done) return;
+      done = true;
+      if (nle.holdReleaseToken !== token) return;
+      const slots = getMonitorVideoSlots();
+      const holdVid = slots[holdSlotIdx];
+      if (holdVid && holdSlotIdx !== nle.activeVideoSlot) {
+        holdVid.dataset.slotRole = "idle";
+        setVideoSlotVisualState(holdVid, "back", 0);
+      }
+      if (nle.holdingVideoSlot === holdSlotIdx) nle.holdingVideoSlot = -1;
+    };
+    if (nle.playing && frontVid && typeof frontVid.requestVideoFrameCallback === "function") {
+      try { frontVid.requestVideoFrameCallback(() => release()); } catch (_) {}
+      setTimeout(release, 120);
+    } else {
+      requestAnimationFrame(() => requestAnimationFrame(release));
+      setTimeout(release, 80);
+    }
+  }
+
+  function promotePendingVideoIfReady(triggerVid) {
+    const pIdx = nle.pendingVideoSlot;
+    if (pIdx < 0) return false;
+    const slots = getMonitorVideoSlots();
+    const pVid = slots[pIdx];
+    if (!pVid || (triggerVid && triggerVid !== pVid)) return false;
+    if (pVid.readyState < 2 || pVid.seeking) return false;
+    const oldIdx = nle.activeVideoSlot === pIdx ? -1 : nle.activeVideoSlot;
+    const fadeAlpha = nle.pendingVideoOpacity == null ? 1 : nle.pendingVideoOpacity;
+    nle.activeVideoSlot = pIdx;
+    nle.pendingVideoSlot = -1;
+    pVid.dataset.slotRole = "active";
+    pVid.dataset.preloadKey = "";
+    pVid.dataset.preloadClipKey = "";
+    setVideoSlotVisualState(pVid, "front", fadeAlpha);
+    if (nle.playing && pVid.dataset.wantPlay === "1" && pVid.paused) {
+      pVid.play().catch(() => {});
+    }
+    const oldVid = oldIdx >= 0 ? slots[oldIdx] : null;
+    if (oldVid) {
+      oldVid.dataset.wantPlay = "0";
+      oldVid.muted = true;
+      try { oldVid.pause(); } catch (_) {}
+      const oldHasFrame = fadeAlpha >= 0.999 && oldVid.dataset.src && oldVid.readyState >= 2 && oldVid.videoWidth > 0;
+      if (oldHasFrame) {
+        oldVid.dataset.slotRole = "holding";
+        setVideoSlotVisualState(oldVid, "holding", 1);
+        scheduleHoldSlotRelease(pVid, oldIdx);
+      } else {
+        oldVid.dataset.slotRole = "idle";
+        setVideoSlotVisualState(oldVid, "back", 0);
+        if (nle.holdingVideoSlot === oldIdx) nle.holdingVideoSlot = -1;
+      }
+    }
+    return true;
+  }
+
   function seekVideoSafely(vidEl, url, targetT, shouldPlay) {
     if (!vidEl || !url) return;
     const want = Math.max(0, Number(targetT) || 0);
     vidEl.dataset.pendingSeek = String(want);
+    vidEl.dataset.wantPlay = shouldPlay ? "1" : "0";
     if (!vidEl._onMetaSeekWired) {
       vidEl._onMetaSeekWired = true;
       vidEl.addEventListener("loadedmetadata", () => {
@@ -1883,12 +1993,28 @@
         if (Number.isFinite(raw)) {
           const maxT = Number.isFinite(vidEl.duration) && vidEl.duration > 0 ? Math.max(0, vidEl.duration - 0.02) : raw;
           const clamped = Math.max(0, Math.min(maxT, raw));
-          try { vidEl.currentTime = clamped; } catch (_) {}
+          if (Math.abs((vidEl.currentTime || 0) - clamped) > 0.015) {
+            vidEl.dataset.seekingTarget = String(clamped);
+            try { vidEl.currentTime = clamped; } catch (_) {}
+          }
         }
-        if (nle.playing && vidEl.paused) vidEl.play().catch(() => {});
+        if (nle.playing && vidEl.dataset.wantPlay === "1" && vidEl.dataset.slotRole === "active" && vidEl.paused) {
+          vidEl.play().catch(() => {});
+        }
       });
+      const onReady = (ev) => {
+        if (ev && ev.type === "seeked") vidEl.dataset.seekingTarget = "";
+        promotePendingVideoIfReady(vidEl);
+        if (nle.playing && vidEl.dataset.wantPlay === "1" && vidEl.dataset.slotRole === "active" && vidEl.paused && vidEl.readyState >= 2) {
+          vidEl.play().catch(() => {});
+        }
+      };
+      vidEl.addEventListener("loadeddata", onReady);
+      vidEl.addEventListener("canplay", onReady);
+      vidEl.addEventListener("seeked", onReady);
     }
     if (vidEl.dataset.src !== url) {
+      vidEl.dataset.seekingTarget = "";
       vidEl.src = url;
       vidEl.dataset.src = url;
       try { vidEl.load(); } catch (_) {}
@@ -1896,10 +2022,240 @@
       const maxT = Number.isFinite(vidEl.duration) && vidEl.duration > 0 ? Math.max(0, vidEl.duration - 0.02) : want;
       const clamped = Math.max(0, Math.min(maxT, want));
       const tol = shouldPlay ? 0.25 : 0.04;
+      if (vidEl.seeking) {
+        const prevTarget = Number(vidEl.dataset.seekingTarget);
+        if (Number.isFinite(prevTarget) && Math.abs(prevTarget - clamped) <= (shouldPlay ? 0.35 : 0.04)) {
+          return;
+        }
+      }
       if (Math.abs((vidEl.currentTime || 0) - clamped) > tol) {
+        vidEl.dataset.seekingTarget = String(clamped);
         try { vidEl.currentTime = clamped; } catch (_) {}
       }
     }
+  }
+
+  function presentMonitorVideo(opts) {
+    const slots = getMonitorVideoSlots();
+    if (!slots.length) return;
+    const { url, targetT, speed, muted, volume, fadeAlpha, shouldPlay, clipKey } = opts;
+    const effAlpha = fadeAlpha == null ? 1 : fadeAlpha;
+    const nextKey = clipKey || url;
+
+    if (slots.length === 1) {
+      const v0 = slots[0];
+      v0.dataset.slotRole = "active";
+      nle.activeVideoSlot = 0;
+      nle.pendingVideoSlot = -1;
+      nle.activeVideoKey = nextKey;
+      seekVideoSafely(v0, url, targetT, shouldPlay);
+      v0.playbackRate = speed;
+      v0.muted = !!muted;
+      v0.volume = Math.max(0, Math.min(1, Number(volume) || 0));
+      setVideoSlotVisualState(v0, "front", effAlpha);
+      if (shouldPlay && v0.paused && v0.readyState >= 1) v0.play().catch(() => {});
+      if (!shouldPlay && !v0.paused) { try { v0.pause(); } catch (_) {} }
+      return;
+    }
+
+    const curIdx = nle.activeVideoSlot === 1 ? 1 : 0;
+    const otherIdx = 1 - curIdx;
+    const curVid = slots[curIdx];
+    const otherVid = slots[otherIdx];
+    const isPreloadedJumpCut = otherVid.dataset.src === url
+      && otherVid.dataset.preloadClipKey === (clipKey || "")
+      && Math.abs((curVid.currentTime || 0) - targetT) > 0.35;
+
+    // Case A: 继续播放当前 slot 内的同一视频文件
+    if (curVid.dataset.src === url && !isPreloadedJumpCut) {
+      if (nle.pendingVideoSlot === otherIdx) {
+        nle.pendingVideoSlot = -1;
+        otherVid.dataset.wantPlay = "0";
+        otherVid.muted = true;
+        try { otherVid.pause(); } catch (_) {}
+        if (nle.holdingVideoSlot !== otherIdx) {
+          otherVid.dataset.slotRole = "idle";
+          setVideoSlotVisualState(otherVid, "back", 0);
+        }
+      }
+      if (nle.holdingVideoSlot === curIdx) {
+        nle.holdReleaseToken++;
+        nle.holdingVideoSlot = -1;
+      }
+      curVid.dataset.slotRole = "active";
+      nle.activeVideoKey = nextKey;
+      seekVideoSafely(curVid, url, targetT, shouldPlay);
+      curVid.playbackRate = speed;
+      curVid.muted = !!muted;
+      curVid.volume = Math.max(0, Math.min(1, Number(volume) || 0));
+      setVideoSlotVisualState(curVid, "front", effAlpha);
+      if (shouldPlay && curVid.paused && curVid.readyState >= 1) curVid.play().catch(() => {});
+      if (!shouldPlay && !curVid.paused) { try { curVid.pause(); } catch (_) {} }
+      return;
+    }
+
+    // Case B1: 首次加载（当前 slot 为空且备用 slot 未预加载目标文件）
+    if (!curVid.dataset.src && otherVid.dataset.src !== url) {
+      nle.activeVideoSlot = curIdx;
+      nle.pendingVideoSlot = -1;
+      nle.activeVideoKey = nextKey;
+      curVid.dataset.slotRole = "active";
+      seekVideoSafely(curVid, url, targetT, shouldPlay);
+      curVid.playbackRate = speed;
+      curVid.muted = !!muted;
+      curVid.volume = Math.max(0, Math.min(1, Number(volume) || 0));
+      setVideoSlotVisualState(curVid, "front", effAlpha);
+      if (shouldPlay && curVid.paused && curVid.readyState >= 1) curVid.play().catch(() => {});
+      if (!shouldPlay && !curVid.paused) { try { curVid.pause(); } catch (_) {} }
+      return;
+    }
+
+    const curHasFrame = !!(curVid.dataset.src && curVid.readyState >= 2 && curVid.videoWidth > 0 && effAlpha >= 0.999);
+    const hitTol = shouldPlay ? 0.35 : 0.06;
+
+    // Case B2: 预加载命中！立即切换并让旧帧短暂停留垫底 1 帧防闪黑
+    if (otherVid.dataset.src === url && otherVid.readyState >= 2 && !otherVid.seeking && Math.abs((otherVid.currentTime || 0) - targetT) <= hitTol) {
+      nle.holdReleaseToken++;
+      nle.activeVideoSlot = otherIdx;
+      nle.pendingVideoSlot = -1;
+      nle.activeVideoKey = nextKey;
+      otherVid.dataset.slotRole = "active";
+      otherVid.dataset.preloadKey = "";
+      otherVid.dataset.preloadClipKey = "";
+      otherVid.dataset.wantPlay = shouldPlay ? "1" : "0";
+      otherVid.dataset.pendingSeek = String(Math.max(0, Number(targetT) || 0));
+      otherVid.playbackRate = speed;
+      otherVid.muted = !!muted;
+      otherVid.volume = Math.max(0, Math.min(1, Number(volume) || 0));
+      setVideoSlotVisualState(otherVid, "front", effAlpha);
+      if (shouldPlay) otherVid.play().catch(() => {});
+      else if (!otherVid.paused) { try { otherVid.pause(); } catch (_) {} }
+
+      curVid.dataset.wantPlay = "0";
+      curVid.muted = true;
+      try { curVid.pause(); } catch (_) {}
+      if (curHasFrame) {
+        curVid.dataset.slotRole = "holding";
+        setVideoSlotVisualState(curVid, "holding", 1);
+        scheduleHoldSlotRelease(otherVid, curIdx);
+      } else {
+        curVid.dataset.slotRole = "idle";
+        setVideoSlotVisualState(curVid, "back", 0);
+        if (nle.holdingVideoSlot === curIdx) nle.holdingVideoSlot = -1;
+      }
+      return;
+    }
+
+    // Case B3: 未命中预加载或备用 slot 仍在解码——保留旧帧垫底，等新 slot readyState>=2 后再提升
+    curVid.dataset.wantPlay = "0";
+    curVid.muted = true;
+    try { curVid.pause(); } catch (_) {}
+    if (curHasFrame) {
+      curVid.dataset.slotRole = "holding";
+      setVideoSlotVisualState(curVid, "holding", 1);
+      nle.holdingVideoSlot = curIdx;
+    } else {
+      curVid.dataset.slotRole = "idle";
+      setVideoSlotVisualState(curVid, "back", 0);
+      if (nle.holdingVideoSlot === curIdx) nle.holdingVideoSlot = -1;
+    }
+
+    nle.pendingVideoSlot = otherIdx;
+    nle.pendingVideoOpacity = effAlpha;
+    nle.activeVideoKey = nextKey;
+    otherVid.dataset.slotRole = "pending";
+    otherVid.dataset.preloadKey = "";
+    otherVid.dataset.preloadClipKey = "";
+    otherVid.playbackRate = speed;
+    otherVid.muted = !!muted;
+    otherVid.volume = Math.max(0, Math.min(1, Number(volume) || 0));
+    setVideoSlotVisualState(otherVid, curHasFrame ? "loading" : "front", effAlpha);
+    seekVideoSafely(otherVid, url, targetT, shouldPlay);
+    promotePendingVideoIfReady(otherVid);
+  }
+
+  function findNextUpcomingVideo(tl, pvDataMon, pvActiveMode, sec, curClip, curEndSec) {
+    const LOOKAHEAD = 4.0;
+    const maxStart = sec + LOOKAHEAD;
+    if (pvActiveMode && pvActiveMode !== "none" && pvDataMon) {
+      const list = pvActiveMode === "3d" ? pvDataMon.items3d : pvDataMon.itemsSketch;
+      if (!Array.isArray(list) || !list.length) return null;
+      const minStart = curClip ? Math.max(0, (Number(curEndSec) || sec) - 0.05) : sec + 0.001;
+      let best = null;
+      for (const it of list) {
+        if (!it || it.mediaKind !== "video" || !it.path) continue;
+        if (curClip && it === curClip) continue;
+        const st = Number(it.timelineStartSec) || 0;
+        if (st < minStart || st > maxStart) continue;
+        if (!best || st < best.startSec) {
+          best = {
+            clipId: "pv:" + (it.shotId || it.path) + "@" + st.toFixed(3),
+            url: mediaUrlOf(it.path),
+            sourceInSec: Math.max(0, Number(it.sourceInSec) || 0),
+            startSec: st,
+          };
+        }
+      }
+      return best ? { clipId: best.clipId, url: best.url, sourceInSec: best.sourceInSec } : null;
+    }
+    if (!tl || !Array.isArray(tl.tracks) || !Array.isArray(tl.clips)) return null;
+    const vTrackOrder = new Map();
+    let orderIdx = 0;
+    for (const tr of tl.tracks) {
+      if (tr && tr.kind === "video" && tr.visible !== false) {
+        vTrackOrder.set(tr.id, orderIdx++);
+      }
+    }
+    if (!vTrackOrder.size) return null;
+    const minStart = curClip ? Math.max(0, (Number(curEndSec) || sec) - 0.05) : sec + 0.001;
+    let best = null;
+    for (const c of tl.clips) {
+      if (!c || !vTrackOrder.has(c.trackId) || !c.path) continue;
+      if (curClip && c.id === curClip.id) continue;
+      if (c.kind === "image" || isImgPath(c.path)) continue;
+      const st = Number(c.timelineStartSec) || 0;
+      if (st < minStart || st > maxStart) continue;
+      const trIdx = vTrackOrder.get(c.trackId);
+      if (!best || st < best.startSec - 0.0005 || (Math.abs(st - best.startSec) <= 0.0005 && trIdx < best.trIdx)) {
+        best = { clip: c, startSec: st, trIdx };
+      }
+    }
+    if (!best) return null;
+    const nextC = best.clip;
+    if (curClip && curClip.path && nextC.path === curClip.path) {
+      const curSpd = normSpeed(curClip.speed);
+      const nextSpd = normSpeed(nextC.speed);
+      const curDur = Math.max(0.05, Number(curClip.durationSec) || 0);
+      const curEndSrc = (Number(curClip.sourceInSec) || 0) + curDur * curSpd;
+      const nextSrcIn = Math.max(0, Number(nextC.sourceInSec) || 0);
+      if (Math.abs(curSpd - nextSpd) <= 0.001 && Math.abs(curEndSrc - nextSrcIn) <= 0.08) {
+        return null;
+      }
+    }
+    return {
+      clipId: nextC.id || "",
+      url: mediaUrlOf(nextC.path),
+      sourceInSec: Math.max(0, Number(nextC.sourceInSec) || 0),
+    };
+  }
+
+  function preloadUpcomingVideo(nextCand) {
+    if (!nextCand || !nextCand.url || nle.pendingVideoSlot >= 0 || nle.holdingVideoSlot >= 0) return;
+    const slots = getMonitorVideoSlots();
+    if (slots.length < 2) return;
+    const standbyIdx = nle.activeVideoSlot === 1 ? 0 : 1;
+    const standbyVid = slots[standbyIdx];
+    if (!standbyVid) return;
+    const key = `${nextCand.clipId || ""}|${nextCand.url}|${nextCand.sourceInSec.toFixed(3)}`;
+    if (standbyVid.dataset.preloadKey === key && standbyVid.dataset.src === nextCand.url) return;
+    standbyVid.dataset.preloadKey = key;
+    standbyVid.dataset.preloadClipKey = nextCand.clipId || "";
+    standbyVid.dataset.slotRole = "preload";
+    standbyVid.dataset.wantPlay = "0";
+    standbyVid.muted = true;
+    try { standbyVid.pause(); } catch (_) {}
+    setVideoSlotVisualState(standbyVid, "back", 0);
+    seekVideoSafely(standbyVid, nextCand.url, nextCand.sourceInSec, false);
   }
 
   function stopPlayback() {
@@ -1913,8 +2269,10 @@
       clearInterval(nle.bgTimerId);
       nle.bgTimerId = 0;
     }
-    const vid = document.getElementById("drNleVideo");
-    if (vid) { try { vid.pause(); } catch (_) {} }
+    for (const vid of getMonitorVideoSlots()) {
+      vid.dataset.wantPlay = "0";
+      try { vid.pause(); } catch (_) {}
+    }
     for (const a of nle.audioEls.values()) { try { a.pause(); } catch (_) {} }
     syncPlayBtnUi();
   }
@@ -2023,18 +2381,20 @@
         if (canvas3d) canvas3d.style.display = "none";
         if (imgEl) { imgEl.style.display = "none"; imgEl.style.opacity = "1"; }
         if (sbEl) { sbEl.style.display = "none"; sbEl.innerHTML = ""; }
-        if (vidEl) {
-          vidEl.style.display = "block";
-          vidEl.style.opacity = "1";
-          const url = mediaUrlOf(pvHit.path);
-          const pvSpeed = normSpeed(pvHit.speed);
-          const pvTargetT = Math.max(0, (Number(pvHit.sourceInSec) || 0) + (sec - (Number(pvHit.timelineStartSec) || 0)) * pvSpeed);
-          seekVideoSafely(vidEl, url, pvTargetT, nle.playing);
-          vidEl.playbackRate = pvSpeed;
-          vidEl.muted = true;
-          if (nle.playing && vidEl.paused && vidEl.readyState >= 1) vidEl.play().catch(() => {});
-          if (!nle.playing && !vidEl.paused) vidEl.pause();
-        }
+        const url = mediaUrlOf(pvHit.path);
+        const pvSpeed = normSpeed(pvHit.speed);
+        const pvTargetT = Math.max(0, (Number(pvHit.sourceInSec) || 0) + (sec - (Number(pvHit.timelineStartSec) || 0)) * pvSpeed);
+        presentMonitorVideo({
+          url,
+          targetT: pvTargetT,
+          speed: pvSpeed,
+          muted: true,
+          volume: 0,
+          fadeAlpha: 1,
+          shouldPlay: nle.playing,
+          clipKey: "pv:" + (pvHit.shotId || pvHit.path),
+        });
+        preloadUpcomingVideo(findNextUpcomingVideo(tl, pvDataMon, pvActiveMode, sec, pvHit, Number(pvHit.timelineEndSec) || sec));
         sbMode = false;
       } else if (pvHit.mediaKind === "3d_live" && pvHit.glbPath) {
         const sh3d = (ctx.chapter && Array.isArray(ctx.chapter.shots))
@@ -2048,7 +2408,7 @@
           const subHit = (sh3d && C().getSubShotAtTime) ? C().getSubShotAtTime(sh3d, localSec3d) : null;
           pvBadgeEl.textContent = `🧊 3D 预演 · ${shadeLbl} · ${pvHit.shotCode || ""}${subHit && subHit.order ? ` #${subHit.order}` : ""}`;
         }
-        if (vidEl) { vidEl.style.display = "none"; vidEl.style.opacity = "1"; try { vidEl.pause(); } catch (_) {} }
+        hideAllMonitorVideos();
         if (sbEl) { sbEl.style.display = "none"; sbEl.innerHTML = ""; }
         const curAr = nle.aspectOverride || tl.aspectRatio || (ctx.project && ctx.project.look && ctx.project.look.aspectRatio) || "16:9";
         let liveReady = false;
@@ -2085,7 +2445,7 @@
         sbMode = false;
       } else if (pvHit.mediaKind === "image" && pvHit.path) {
         if (canvas3d) canvas3d.style.display = "none";
-        if (vidEl) { vidEl.style.display = "none"; vidEl.style.opacity = "1"; try { vidEl.pause(); } catch (_) {} }
+        hideAllMonitorVideos();
         if (sbEl) { sbEl.style.display = "none"; sbEl.innerHTML = ""; }
         if (imgEl) {
           imgEl.style.display = "block";
@@ -2097,7 +2457,7 @@
       } else {
         // 3D 已建模但尚未出图/视频
         if (canvas3d) canvas3d.style.display = "none";
-        if (vidEl) { vidEl.style.display = "none"; vidEl.style.opacity = "1"; try { vidEl.pause(); } catch (_) {} }
+        hideAllMonitorVideos();
         if (imgEl) { imgEl.style.display = "none"; imgEl.style.opacity = "1"; }
         if (sbEl) {
           sbEl.innerHTML = "";
@@ -2117,7 +2477,7 @@
         const fadeLocalSec = Math.max(0, sec - (Number(vClip.timelineStartSec) || 0));
         const fadeAlpha = C().evaluateClipFadeOpacity ? C().evaluateClipFadeOpacity(vClip, fadeLocalSec) : 1;
         if (isImg) {
-          if (vidEl) { vidEl.style.display = "none"; vidEl.style.opacity = "1"; try { vidEl.pause(); } catch (_) {} }
+          hideAllMonitorVideos();
           if (imgEl) {
             imgEl.style.display = "block";
             imgEl.style.opacity = String(fadeAlpha);
@@ -2126,31 +2486,37 @@
           }
         } else {
           if (imgEl) { imgEl.style.display = "none"; imgEl.style.opacity = "1"; }
-          if (vidEl) {
-            vidEl.style.display = "block";
-            vidEl.style.opacity = String(fadeAlpha);
-            const url = mediaUrlOf(vClip.path);
-            const speed = normSpeed(vClip.speed);
-            const rawTargetT = Math.max(0, (Number(vClip.sourceInSec) || 0) + (sec - (Number(vClip.timelineStartSec) || 0)) * speed);
-            const fps = Math.max(1, Number(tl.fps) || 24);
-            const srcOutCap = Number(vClip.sourceOutSec) > 0 ? Math.max(0, Number(vClip.sourceOutSec) - 1 / fps) : rawTargetT;
-            const targetT = holdAtEnd ? Math.min(rawTargetT, srcOutCap) : rawTargetT;
-            seekVideoSafely(vidEl, url, targetT, nle.playing);
-            vidEl.playbackRate = speed;
-            const vLocalSec = Math.max(0, sec - (Number(vClip.timelineStartSec) || 0));
-            const vTrVol = numOr(trackById.get(vClip.trackId)?.volume, 1);
-            const vClipVol = C().evaluateClipVolumeAt(vClip, vLocalSec);
-            const vEff = Math.max(0, Math.min(1, vClipVol * vTrVol));
-            vidEl.muted = !!trackById.get(vClip.trackId)?.muted || !!vClip.muted || vEff <= 0.0005;
-            vidEl.volume = vEff;
-            if (nle.playing && vidEl.paused && vidEl.readyState >= 1) vidEl.play().catch(() => {});
-            if (!nle.playing && !vidEl.paused) vidEl.pause();
-          }
+          const url = mediaUrlOf(vClip.path);
+          const speed = normSpeed(vClip.speed);
+          const rawTargetT = Math.max(0, (Number(vClip.sourceInSec) || 0) + (sec - (Number(vClip.timelineStartSec) || 0)) * speed);
+          const fps = Math.max(1, Number(tl.fps) || 24);
+          const srcOutCap = Number(vClip.sourceOutSec) > 0 ? Math.max(0, Number(vClip.sourceOutSec) - 1 / fps) : rawTargetT;
+          const targetT = holdAtEnd ? Math.min(rawTargetT, srcOutCap) : rawTargetT;
+          const vLocalSec = Math.max(0, sec - (Number(vClip.timelineStartSec) || 0));
+          const vTrVol = numOr(trackById.get(vClip.trackId)?.volume, 1);
+          const vClipVol = C().evaluateClipVolumeAt(vClip, vLocalSec);
+          const vEff = Math.max(0, Math.min(1, vClipVol * vTrVol));
+          const vMuted = !!trackById.get(vClip.trackId)?.muted || !!vClip.muted || vEff <= 0.0005;
+          presentMonitorVideo({
+            url,
+            targetT,
+            speed,
+            muted: vMuted,
+            volume: vEff,
+            fadeAlpha,
+            shouldPlay: nle.playing,
+            clipKey: vClip.id || url,
+          });
+          const vClipEnd = (Number(vClip.timelineStartSec) || 0) + Math.max(0.05, Number(vClip.durationSec) || 0);
+          preloadUpcomingVideo(findNextUpcomingVideo(tl, pvDataMon, "none", sec, vClip, vClipEnd));
         }
       } else {
-        if (vidEl) { vidEl.style.display = "none"; vidEl.style.opacity = "1"; try { vidEl.pause(); } catch (_) {} }
+        hideAllMonitorVideos();
         if (imgEl) { imgEl.style.display = "none"; imgEl.style.opacity = "1"; }
         if (emptyEl) emptyEl.style.display = sbMode ? "none" : "flex";
+        if (pvActiveMode === "none") {
+          preloadUpcomingVideo(findNextUpcomingVideo(tl, pvDataMon, "none", sec, null, sec));
+        }
       }
     }
 
@@ -5215,6 +5581,15 @@
   }
 
   function renderNleView(host, ctx) {
+    if (Array.isArray(nle.videoSlots)) {
+      for (const oldV of nle.videoSlots) {
+        if (oldV) {
+          oldV.dataset.wantPlay = "0";
+          oldV.muted = true;
+          try { oldV.pause(); } catch (_) {}
+        }
+      }
+    }
     nle.ctxRef = ctx;
     bindKeys();
     bindFullscreenListener();
@@ -5829,9 +6204,18 @@
     });
     const vid = document.createElement("video");
     vid.id = "drNleVideo";
+    vid.className = "dr-nle-vid-layer is-back";
     vid.preload = "auto";
     vid.playsInline = true;
-    vid.style.display = "none";
+    vid.style.display = "block";
+    vid.style.opacity = "0";
+    const vidB = document.createElement("video");
+    vidB.id = "drNleVideoB";
+    vidB.className = "dr-nle-vid-layer is-back";
+    vidB.preload = "auto";
+    vidB.playsInline = true;
+    vidB.style.display = "block";
+    vidB.style.opacity = "0";
     const img = document.createElement("img");
     img.id = "drNleImg";
     img.style.display = "none";
@@ -5860,6 +6244,13 @@
     pvBadge.id = "drNlePrevizBadge";
     pvBadge.style.display = "none";
     mon.append(vid, img, canvas3dEl, sbOverlay, empty, pvBadge, sub, lyrOv);
+    mon.insertBefore(vidB, img);
+    nle.videoSlots = [vid, vidB];
+    nle.activeVideoSlot = 0;
+    nle.pendingVideoSlot = -1;
+    nle.holdingVideoSlot = -1;
+    nle.holdReleaseToken++;
+    nle.activeVideoKey = "";
     stage.appendChild(mon);
 
     const ctrl = el("div", "dr-row");

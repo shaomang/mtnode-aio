@@ -1169,6 +1169,37 @@
   object-fit: contain;
 }
 
+.dr-nle-monitor video.dr-nle-vid-layer {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  pointer-events: none;
+  background: transparent;
+  will-change: opacity;
+}
+
+.dr-nle-monitor video.dr-nle-vid-layer.is-front {
+  z-index: 2;
+  visibility: visible;
+}
+
+.dr-nle-monitor video.dr-nle-vid-layer.is-holding {
+  z-index: 1;
+  visibility: visible;
+}
+
+.dr-nle-monitor video.dr-nle-vid-layer.is-loading {
+  z-index: 2;
+  visibility: visible;
+}
+
+.dr-nle-monitor video.dr-nle-vid-layer.is-back {
+  z-index: 0;
+  visibility: visible;
+}
+
 .dr-nle-subtitle {
   position: absolute;
   inset: 0;
