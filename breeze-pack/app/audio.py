@@ -131,10 +131,112 @@ def duration_s(samples: np.ndarray, sample_rate: int) -> float:
     return float(len(samples)) / float(sample_rate)
 
 
-def normalize_ref_audio(src_path: str, dst_wav: str, target_rate: int = SAMPLE_RATE_DEFAULT) -> dict:
-    """把用户给的参考音频统一成 24kHz 单声道 wav（引擎最稳的输入）。"""
+def detect_tail_truncation(samples: np.ndarray, sample_rate: int) -> dict:
+    """检测生成音频末尾是否存在尾字被截断（硬切 EOF 或高能量陡降入零）。"""
+    sr = int(sample_rate or SAMPLE_RATE_DEFAULT)
+    a = np.asarray(samples, dtype=np.float32).reshape(-1)
+    n = int(a.size)
+    if sr <= 0 or n < int(sr * 0.4):
+        return {
+            "abrupt": False,
+            "kind": "short",
+            "severity": 0.0,
+            "zeroTailMs": 0.0,
+            "bodyRms": 0.0,
+            "pre40Rms": 0.0,
+            "pre15Rms": 0.0,
+            "tailRatio": 0.0,
+            "edgeRatio": 0.0,
+        }
+    abs_a = np.abs(a)
+    active = a[abs_a > 0.005]
+    body_rms = max(0.02, float(np.sqrt(np.mean(active * active)))) if active.size > 0 else 0.02
+    nz = np.flatnonzero(abs_a > 0.0015)
+    last_active = int(nz[-1]) if nz.size > 0 else 0
+    zero_tail_ms = float(n - 1 - last_active) / float(sr) * 1000.0
+
+    def _rms(start: int, end: int) -> float:
+        s = max(0, start)
+        e = min(n, end)
+        if e <= s:
+            return 0.0
+        seg = a[s:e]
+        return float(np.sqrt(np.mean(seg * seg)))
+
+    pre40_rms = _rms(last_active - int(round(sr * 0.04)), last_active)
+    pre15_rms = _rms(last_active - int(round(sr * 0.015)), last_active)
+    tail_ratio = pre40_rms / body_rms
+    edge_ratio = pre15_rms / body_rms
+    hard_eof = zero_tail_ms < 8.0 and pre40_rms > 0.035 and tail_ratio > 0.35
+    cliff = pre40_rms > 0.052 and tail_ratio > 0.45 and edge_ratio > 0.28
+    abrupt = bool(hard_eof or cliff)
+    kind = "hard_eof" if hard_eof else ("cliff" if cliff else "ok")
+    severity = float(edge_ratio * 0.6 + tail_ratio * 0.4 + (0.3 if zero_tail_ms < 8.0 else 0.0))
+    return {
+        "abrupt": abrupt,
+        "kind": kind,
+        "severity": severity,
+        "zeroTailMs": zero_tail_ms,
+        "bodyRms": body_rms,
+        "pre40Rms": pre40_rms,
+        "pre15Rms": pre15_rms,
+        "tailRatio": tail_ratio,
+        "edgeRatio": edge_ratio,
+    }
+
+
+def polish_tail_if_hard_cut(samples: np.ndarray, sample_rate: int) -> np.ndarray:
+    """仅当末尾带显著能量硬切时，做 8ms 余弦淡出并补 40ms 静音，消除爆音/咔哒声。"""
+    sr = int(sample_rate or SAMPLE_RATE_DEFAULT)
+    a = np.asarray(samples, dtype=np.float32).reshape(-1)
+    n = int(a.size)
+    if sr <= 0 or n == 0:
+        return a
+    abs_a = np.abs(a)
+    nz = np.flatnonzero(abs_a > 0.0015)
+    last_active = int(nz[-1]) if nz.size > 0 else 0
+    zero_tail_ms = float(n - 1 - last_active) / float(sr) * 1000.0
+    last5 = max(1, int(round(sr * 0.005)))
+    end_peak = float(np.max(abs_a[max(0, n - last5) :]))
+    if zero_tail_ms >= 5.0 or end_peak <= 0.015:
+        return a
+    out = a.copy()
+    fade_n = min(out.size, max(1, int(round(sr * 0.008))))
+    ramp = 0.5 * (1.0 + np.cos(np.linspace(0.0, np.pi, fade_n, dtype=np.float32)))
+    out[-fade_n:] *= ramp
+    pad_n = max(1, int(round(sr * 0.04)))
+    return np.concatenate([out, np.zeros(pad_n, dtype=np.float32)])
+
+
+def normalize_ref_audio(
+    src_path: str,
+    dst_wav: str,
+    target_rate: int = SAMPLE_RATE_DEFAULT,
+    pad_tail_ms: float = 0.0,
+) -> dict:
+    """把用户给的参考音频统一成 24kHz 单声道 wav（引擎最稳的输入）。
+
+    pad_tail_ms > 0 时确保末尾至少留出这么长的静音，防止参考音结尾过急被克隆模型学去。
+    """
     import soundfile as sf
 
     mono, rate = read_audio_mono(src_path, target_rate=target_rate)
+    pad_ms = float(pad_tail_ms or 0.0)
+    if pad_ms > 0.0 and mono.size > 0 and rate > 0:
+        abs_m = np.abs(mono)
+        nz = np.flatnonzero(abs_m > 0.004)
+        last_active = int(nz[-1]) if nz.size > 0 else -1
+        tail_sil_ms = float(mono.size - 1 - last_active) / float(rate) * 1000.0 if last_active >= 0 else pad_ms
+        if tail_sil_ms < pad_ms:
+            last5 = max(1, int(round(rate * 0.005)))
+            end_peak = float(np.max(abs_m[max(0, mono.size - last5) :]))
+            if end_peak > 0.02:
+                mono = mono.copy()
+                fade_n = min(mono.size, max(1, int(round(rate * 0.008))))
+                ramp = 0.5 * (1.0 + np.cos(np.linspace(0.0, np.pi, fade_n, dtype=np.float32)))
+                mono[-fade_n:] *= ramp
+            need = int(round((pad_ms - tail_sil_ms) * float(rate) / 1000.0))
+            if need > 0:
+                mono = np.concatenate([mono, np.zeros(need, dtype=np.float32)])
     sf.write(str(dst_wav), mono, int(rate), format="WAV", subtype="PCM_16")
     return {"path": str(dst_wav), "sampleRate": int(rate), "durationSec": duration_s(mono, int(rate))}

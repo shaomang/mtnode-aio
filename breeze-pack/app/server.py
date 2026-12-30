@@ -673,10 +673,10 @@ def call_engine(req: dict, *, busy_retry_s: float = ENGINE_BUSY_RETRY_S) -> tupl
         p = Path(req["refAudioPath"])
         if not p.is_file():
             raise _err("ref_audio_missing", f"参考音频文件不存在：{p}")
-        # 统一转成 24kHz 单声道 wav（引擎对 mp3/m4a 参考音频不一定稳）
+        # 统一转成 24kHz 单声道 wav（引擎对 mp3/m4a 参考音频不一定稳），并补齐至少 160ms 尾静音防急停传染
         norm = config.temp_root() / ("norm-" + uuid.uuid4().hex + ".wav")
         try:
-            audio_mod.normalize_ref_audio(str(p), str(norm))
+            audio_mod.normalize_ref_audio(str(p), str(norm), pad_tail_ms=160.0)
         except audio_mod.AudioError as exc:
             raise _err(exc.code, exc.message)
         data = norm.read_bytes()
@@ -873,21 +873,65 @@ def _is_length_error(exc: Exception) -> bool:
     return any(h in low for h in _LENGTH_ERROR_HINTS)
 
 
+try:
+    TAIL_RETRY_MAX = max(0, min(2, int(os.environ.get("BREEZE_TAIL_RETRY_MAX", "1"))))
+except Exception:
+    TAIL_RETRY_MAX = 1
+TAIL_RETRY_MAX_SEC = 35.0
+
+
+def _call_engine_with_tail_guard(req: dict) -> tuple:
+    """调引擎并检测末尾是否被截断；短音频命中截断时换 seed 自动重试，最终做硬切防爆音收尾。"""
+    pcm, rate = call_engine(req)
+    best_samples = audio_mod.pcm16_to_float(pcm)
+    best_rate = int(rate or audio_mod.SAMPLE_RATE_DEFAULT)
+    best_diag = audio_mod.detect_tail_truncation(best_samples, best_rate)
+    dur_s = audio_mod.duration_s(best_samples, best_rate)
+
+    if best_diag.get("abrupt") and TAIL_RETRY_MAX > 0 and dur_s <= TAIL_RETRY_MAX_SEC:
+        base_seed = int(req.get("seed") or 0)
+        for attempt in range(1, TAIL_RETRY_MAX + 1):
+            retry_seed = (base_seed + 7919 * attempt) & 0x7FFFFFFF
+            config.log(
+                f"[speech] 检测到尾音截断（{best_diag['kind']} zeroTail={best_diag['zeroTailMs']:.1f}ms "
+                f"tailR={best_diag['tailRatio']:.2f} edgeR={best_diag['edgeRatio']:.2f} "
+                f"sev={best_diag['severity']:.2f}），换 seed={retry_seed} 第 {attempt}/{TAIL_RETRY_MAX} 次重试"
+            )
+            sub = dict(req)
+            sub["seed"] = retry_seed
+            try:
+                r_pcm, r_rate = call_engine(sub)
+            except Exception as exc:  # noqa: BLE001
+                config.log(f"[speech] 尾音重试失败，沿用首版音频：{exc}")
+                break
+            r_samples = audio_mod.pcm16_to_float(r_pcm)
+            r_rate_i = int(r_rate or best_rate)
+            r_diag = audio_mod.detect_tail_truncation(r_samples, r_rate_i)
+            if (not r_diag.get("abrupt")) or float(r_diag.get("severity", 99.0)) < float(best_diag.get("severity", 99.0)):
+                best_samples, best_rate, best_diag = r_samples, r_rate_i, r_diag
+            if not best_diag.get("abrupt"):
+                config.log(
+                    f"[speech] 尾音重试成功（第 {attempt} 次，seed={retry_seed}，"
+                    f"zeroTail={best_diag['zeroTailMs']:.1f}ms）"
+                )
+                break
+
+    return audio_mod.polish_tail_if_hard_cut(best_samples, best_rate), best_rate
+
+
 def synthesize_segments(req: dict) -> tuple:
     """合成一条台词：**整段一次合成**（音色连贯），只有引擎因长度拒绝才分段兜底。"""
     import numpy as np
 
     try:
-        pcm, rate = call_engine(req)
-        return audio_mod.pcm16_to_float(pcm), rate
+        return _call_engine_with_tail_guard(req)
     except HTTPException as exc:
         if not _is_length_error(exc):
             raise
 
     segments = split_text_for_engine(req["text"], SEGMENT_MAX_CHARS)
     if len(segments) <= 1:
-        pcm, rate = call_engine(req)
-        return audio_mod.pcm16_to_float(pcm), rate
+        return _call_engine_with_tail_guard(req)
 
     config.log(
         f"[speech] 引擎一次装不下 {len(req['text'])} 字 → 兜底分 {len(segments)} 段连出"
@@ -901,8 +945,7 @@ def synthesize_segments(req: dict) -> tuple:
         sub = dict(req)
         sub["text"] = segment
         started = time.time()
-        pcm, seg_rate = call_engine(sub)
-        chunk = audio_mod.pcm16_to_float(pcm)
+        chunk, seg_rate = _call_engine_with_tail_guard(sub)
         if merged is None:
             rate = int(seg_rate or rate)
             gap = np.zeros(int(rate * SEGMENT_GAP_MS / 1000.0), dtype=np.float32)
