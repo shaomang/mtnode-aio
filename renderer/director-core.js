@@ -1155,6 +1155,134 @@
     return body.length > (maxLen || 160) ? body.slice(0, maxLen || 160) + "…" : body;
   }
 
+  function summarizeRefGalleryEntry(g) {
+    if (!g || typeof g !== "object") return null;
+    const out = {
+      id: g.id || "",
+      handle: g.handle || "",
+      label: g.label || "",
+      role: g.role || "",
+      path: g.path || "",
+    };
+    if (g.isPrimary) out.isPrimary = true;
+    if (g.placeholder) out.placeholder = true;
+    if (g.model) out.model = String(g.model);
+    const pLen = String(g.prompt || "").trim().length;
+    if (pLen > 0) out.promptLen = pLen;
+    return out;
+  }
+
+  function summarizeVoiceOrAudioBrief(a) {
+    if (!a || typeof a !== "object") return null;
+    const ap = a.audioProfile && typeof a.audioProfile === "object" ? a.audioProfile : null;
+    if (a.kind === "character") {
+      if (!ap) return null;
+      const stdPath = String(ap.refAudioPath || "").trim();
+      const candCnt = Array.isArray(ap.voiceDesignCandidates) ? ap.voiceDesignCandidates.length : 0;
+      const emoCnt = Array.isArray(ap.voiceEmotions) ? ap.voiceEmotions.length : 0;
+      const prov = String(ap.provider || "").trim();
+      const hasStd = !!(stdPath || String(ap.voicePresetId || "").trim() || (prov === "deepseek_tts" && ap.deepseekVoice));
+      if (!hasStd && !candCnt && !emoCnt) return null;
+      const out = {};
+      if (hasStd) out.hasStdRef = true;
+      if (stdPath) out.stdAudioPath = stdPath;
+      if (prov) out.provider = prov;
+      if (candCnt) out.candidateCount = candCnt;
+      if (emoCnt) out.emotionCount = emoCnt;
+      return out;
+    }
+    if (a.kind === "audio") {
+      const out = {};
+      const role = audioRoleOfAsset(a);
+      if (role) out.audioRole = role;
+      if (ap) {
+        if (Number(ap.bpm) > 0) out.bpm = Number(ap.bpm);
+        if (Number(ap.durationSec) > 0) out.durationSec = Number(ap.durationSec);
+        if (ap.isVocal !== undefined) out.isVocal = !!ap.isVocal;
+        if (Array.isArray(ap.lyricsCues) && ap.lyricsCues.length) out.lyricsCueCount = ap.lyricsCues.length;
+        if (Array.isArray(ap.sections) && ap.sections.length) out.sectionCount = ap.sections.length;
+        if (Array.isArray(ap.markers) && ap.markers.length) out.markerCount = ap.markers.length;
+        if (Array.isArray(ap.instrumentCues) && ap.instrumentCues.length) out.instrumentCueCount = ap.instrumentCues.length;
+      }
+      return Object.keys(out).length ? out : null;
+    }
+    return null;
+  }
+
+  function summarizeAssetForIndex(a, opts) {
+    const o = opts && typeof opts === "object" ? opts : {};
+    const mode = o.mode === "projection" ? "projection" : "index";
+    const includeRefs = o.includeRefs !== undefined ? !!o.includeRefs : mode === "projection";
+    const includeSpec = o.includeSpec !== undefined ? !!o.includeSpec : mode === "projection";
+    const specList = Array.isArray(a.spec) ? a.spec : [];
+    const specObj = {};
+    const specKeys = [];
+    for (const s of specList) {
+      if (s && s.value && String(s.value).trim()) {
+        const k = s.label || s.key;
+        if (k) {
+          specObj[k] = String(s.value).trim();
+          specKeys.push(k);
+        }
+      }
+    }
+    const rawRefs = Array.isArray(a.refGallery) ? a.refGallery : [];
+    const slimRefs = includeRefs ? rawRefs.map(summarizeRefGalleryEntry).filter(Boolean) : undefined;
+    const refHandles = rawRefs.map((g) => (g && (g.handle || g.label || g.id)) || "").filter(Boolean);
+    const refCount = rawRefs.length || (Array.isArray(a.refImages) ? a.refImages.length : 0);
+    const voiceSummary = summarizeVoiceOrAudioBrief(a);
+    const ptList = Array.isArray(a.promptTargets) ? a.promptTargets : [];
+    const audioRole = a.kind === "audio" ? audioRoleOfAsset(a) : "";
+
+    if (mode === "projection") {
+      const out = {
+        id: a.id,
+        handle: a.handle || a.name,
+        kind: a.kind,
+        name: a.name,
+        rev: a.rev || 1,
+        mediaDomain: mediaDomainOfAsset(a),
+        audioRole,
+        hasMedia: !!assetThumbPathOf(a),
+        mediaPath: assetThumbPathOf(a) || "",
+        refCount,
+        description: String(a.appearancePrompt || a.description || "").slice(0, 120),
+        spec: specObj,
+        promptTargets: ptList.map((t) => ({
+          targetId: t.targetId,
+          label: t.label,
+          category: t.category,
+          len: String(t.prompt || "").length,
+        })),
+      };
+      if (includeRefs) out.refGallery = slimRefs;
+      else out.refHandles = refHandles;
+      if (voiceSummary) out.audioBrief = voiceSummary;
+      return out;
+    }
+
+    const out = {
+      id: a.id,
+      handle: a.handle || a.name,
+      kind: a.kind,
+      name: a.name,
+      rev: a.rev || 1,
+      mediaDomain: mediaDomainOfAsset(a),
+      hasMedia: !!assetThumbPathOf(a),
+      mediaPath: assetThumbPathOf(a) || "",
+      refCount,
+      refHandles,
+      description: String(a.appearancePrompt || a.description || "").slice(0, 100),
+    };
+    if (audioRole) out.audioRole = audioRole;
+    if (specKeys.length) out.specKeys = specKeys;
+    if (ptList.length) out.promptTargetIds = ptList.map((t) => t.targetId).filter(Boolean);
+    if (includeRefs) out.refGallery = slimRefs;
+    if (includeSpec) out.spec = specObj;
+    if (voiceSummary) out.audioBrief = voiceSummary;
+    return out;
+  }
+
   function buildWorkBrief(work, workDir, opts) {
     const w = normalizeWork(work);
     const o = opts && typeof opts === "object" ? opts : {};
@@ -1191,33 +1319,11 @@
       })
       .filter((d) => !onlyDashboard || d.showOnDashboard);
 
-    const assets = ((w.global && w.global.assets) || []).map((a) => {
-      const specObj = {};
-      for (const s of Array.isArray(a.spec) ? a.spec : []) {
-        if (s && s.value && String(s.value).trim()) specObj[s.label || s.key] = String(s.value).trim();
-      }
-      return {
-        id: a.id,
-        handle: a.handle || a.name,
-        kind: a.kind,
-        name: a.name,
-        rev: a.rev || 1,
-        mediaDomain: mediaDomainOfAsset(a),
-        audioRole: a.kind === "audio" ? audioRoleOfAsset(a) : "",
-        hasMedia: !!assetThumbPathOf(a),
-        mediaPath: assetThumbPathOf(a) || "",
-        refCount: Array.isArray(a.refGallery) ? a.refGallery.length : (Array.isArray(a.refImages) ? a.refImages.length : 0),
-        refGallery: Array.isArray(a.refGallery) ? a.refGallery : [],
-        description: String(a.appearancePrompt || a.description || "").slice(0, 120),
-        spec: specObj,
-        promptTargets: (Array.isArray(a.promptTargets) ? a.promptTargets : []).map((t) => ({
-          targetId: t.targetId,
-          label: t.label,
-          category: t.category,
-          len: String(t.prompt || "").length,
-        })),
-      };
-    });
+    const rawAssets = (w.global && w.global.assets) || [];
+    const assetsProjection = rawAssets.map((a) => summarizeAssetForIndex(a, { mode: "projection" }));
+    const assets = o.includeAssetDetails
+      ? assetsProjection
+      : rawAssets.map((a) => summarizeAssetForIndex(a, { mode: "index" }));
 
     let totalShots = 0;
     let approvedShots = 0;
@@ -1325,13 +1431,15 @@
     if (!assets.length) {
       lines.push("_暂无全局素材_");
     } else {
-      lines.push(`详细清单见 \`global/assets.json\`（共 ${assets.length} 项）：`);
-      for (const a of assets.slice(0, 30)) {
-        lines.push(`- \`@${a.handle}\` (${a.kind}, v${a.rev})${a.description ? " — " + a.description : ""}`);
+      lines.push(`优先用 MCP \`mtnode_director\` 的 \`asset_list\`（按 kind/scope/query 筛选）与 \`asset_get\`（按 id/handle 精查单个素材完整设定与生图提示词），避免整份扫描 \`global/assets.json\`（共 ${assets.length} 项）：`);
+      for (const a of assets.slice(0, 80)) {
+        const desc = a.description ? String(a.description).slice(0, 60) : "";
+        lines.push(`- \`@${a.handle}\` (${a.kind}, \`${a.id}\`, ${a.refCount} refs)${desc ? " — " + desc : ""}`);
       }
+      if (assets.length > 80) lines.push(`- …其余 ${assets.length - 80} 项请用 \`asset_list\` 分页查询`);
     }
 
-    return { index, markdown: lines.join("\n").trim() + "\n" };
+    return { index, markdown: lines.join("\n").trim() + "\n", assetsProjection };
   }
 
   /* ── 分层结构化描述（Layer 1）与目标平台/模型提示词（Layer 2）───────────── */
@@ -2139,7 +2247,7 @@
     return lines.join("\n");
   }
 
-  function tokenizePseudoShotDesc(text, effAssets, shot) {
+  function tokenizePseudoShotDesc(text, effAssets, shot, chapter) {
     const src = String(text || "");
     const lines = src.split("\n");
     const out = [];
@@ -2176,22 +2284,39 @@
           if (h.start < last) continue;
           if (h.start > last) out.push({ type: "text", text: rest.slice(last, h.start) });
           if (h.type === "ref") {
-            const rh = h.refHit || findAssetRefByToken(h.text.slice(1), assets, shot);
+            const rh = h.refHit || findAssetRefByToken(h.text.slice(1), assets, shot, chapter);
             const ast = rh && rh.asset ? rh.asset : null;
             const refId = rh && rh.refId ? rh.refId : "";
             const variant = rh && rh.variant ? rh.variant : "";
             const isSubRef = !!(rh && rh.isSubRef);
-            const isReferenced = ast
-              ? (isSubRef ? shotIsRefActive(shot, ast.id, refId || variant, ast) : shotIsRefActive(shot, ast.id))
-              : false;
+            const isFirstFrame = !!(rh && rh.isFirstFrame);
+            const isAlignedAudio = !!(rh && rh.isAlignedAudio);
+            const isReferenced = (isFirstFrame || isAlignedAudio)
+              ? true
+              : ast
+                ? (isSubRef ? shotIsRefActive(shot, ast.id, refId || variant, ast) : shotIsRefActive(shot, ast.id))
+                : false;
             out.push({
               type: "ref",
               text: h.text,
+              handle: h.text.slice(1),
               assetId: ast ? ast.id : "",
               refId,
               variant,
               isSubRef,
-              resolved: !!ast,
+              slotTag: (rh && rh.slotTag) || "",
+              slotRole: (rh && rh.slotRole) || "",
+              isFirstFrame,
+              isPrevTail: !!(rh && rh.isPrevTail),
+              isAlignedAudio,
+              previewPath: (rh && rh.previewPath) || "",
+              previewName: (rh && rh.previewName) || "",
+              previewHandle: (rh && rh.previewHandle) || "",
+              sourceShotCode: (rh && rh.sourceShotCode) || "",
+              prevTailReady: !!(rh && rh.prevTailReady),
+              prevTailHasVideo: !!(rh && rh.prevTailHasVideo),
+              prevTailNeedsVideo: !!(rh && rh.prevTailNeedsVideo),
+              resolved: !!(ast || isFirstFrame || isAlignedAudio),
               referenced: isReferenced,
             });
           } else {
@@ -4432,7 +4557,185 @@
     /(?:(?:镜头|Shot)\s*\d+\s*[·•:\-：|]\s*\d+(?:\.\d+)?\s*(?:s|sec|秒)(?:\s*[（(]\s*\d+\s*(?:f|帧)\s*[）)])?|\[\s*\d{1,2}:\d{2}(?:\.\d+)?\s*[-–~至到]\s*\d{1,2}:\d{2}(?:\.\d+)?\s*\]|\[\s*\d+(?:\.\d+)?\s*(?:s|sec|秒)?\s*[-–~至到]\s*\d+(?:\.\d+)?\s*(?:s|sec|秒)\s*\]|\[\s*\d+\s*(?:f|帧)?\s*[-–~至到]\s*\d+\s*(?:f|帧)\s*\])/gi;
   const ASSET_REF_RE = /@([^\s@，。！？；：、“”‘’（）()\[\],.;:!?"'<>【】|]{1,64})/g;
 
-  function findAssetByHandle(raw, assets, shot) {
+  function resolveShotMediaSlotBindings(shot, assets, chapter, opts) {
+    const o = opts && typeof opts === "object" ? opts : {};
+    const list = Array.isArray(assets) ? assets : [];
+    const imageSlots = [];
+    const videoSlots = [];
+    const audioSlots = [];
+    const byTag = {};
+    const isFirstLastMode = !!(shot && shot.videoNode && shot.videoNode.mediaMode === "first_last");
+    const prevDep = detectShotPrevTailDependency(shot, chapter);
+    const explicitFirstFrame = String(
+      (o.overrideFirstFrame !== undefined ? o.overrideFirstFrame : "") ||
+      (shot && shot.continuity && shot.continuity.startFramePath) ||
+      "",
+    ).trim();
+    const effectiveFirstFramePath = explicitFirstFrame || (prevDep.enabled ? prevDep.existingLastFramePath : "");
+    const hasFirstFrameSlot = !isFirstLastMode && (!!effectiveFirstFramePath || !!prevDep.enabled);
+
+    const seenImgPaths = new Set();
+    const seenImgEmptyAssets = new Set();
+    const seenVidKeys = new Set();
+    const seenAudKeys = new Set();
+    const normPath = (fp) => String(fp || "").trim().replace(/\\/g, "/").toLowerCase();
+
+    if (hasFirstFrameSlot) {
+      const slot = {
+        index: 1,
+        tag: "@图1",
+        kind: "image",
+        role: "first_frame",
+        isFirstFrame: true,
+        isPrevTail: !!prevDep.enabled,
+        path: effectiveFirstFramePath,
+        sourceShotCode: prevDep.sourceShotCode || "",
+        sourceShotId: prevDep.sourceShotId || "",
+        ready: !!effectiveFirstFramePath,
+        hasSourceVideo: !!prevDep.sourceVideoPath,
+        needsSourceVideo: !effectiveFirstFramePath && !!prevDep.needsSourceVideo,
+        handle: prevDep.enabled ? (prevDep.sourceShotCode ? `${prevDep.sourceShotCode}_尾帧` : "上一镜尾帧") : "首帧",
+        name: prevDep.enabled ? (prevDep.sourceShotCode ? `← ${prevDep.sourceShotCode} 尾帧` : "上一片段尾帧") : "首帧参考",
+        asset: null,
+        assetId: "",
+        refId: "",
+        variant: "",
+      };
+      imageSlots.push(slot);
+      byTag[slot.tag] = slot;
+      if (effectiveFirstFramePath) seenImgPaths.add(normPath(effectiveFirstFramePath));
+    }
+
+    if (shot && shot.videoNode && shot.videoNode.useAlignedAudioRef && chapter && typeof resolveShotAlignedAudio === "function") {
+      const al = resolveShotAlignedAudio(chapter, shot, {
+        trackIds: Array.isArray(shot.videoNode.alignedAudioTrackIds) ? shot.videoNode.alignedAudioTrackIds : [],
+      });
+      if (al && Array.isArray(al.items) && al.items.length) {
+        const slot = {
+          index: 1,
+          tag: "@音频1",
+          kind: "audio",
+          role: "aligned_audio",
+          isAlignedAudio: true,
+          path: `aligned://${(shot && shot.id) || "shot"}`,
+          handle: "对轨音频",
+          name: `剪辑台对轨音频（${al.shotStartSec.toFixed(1)}–${al.shotEndSec.toFixed(1)}s）`,
+          asset: null,
+          assetId: "",
+          refId: "",
+          variant: "",
+        };
+        audioSlots.push(slot);
+        byTag[slot.tag] = slot;
+        seenAudKeys.add(slot.path.toLowerCase());
+      }
+    }
+
+    const shotRefs = shot
+      ? (Array.isArray(shot.refs) ? shot.refs : Array.isArray(shot.assetRefs) ? shot.assetRefs : [])
+      : [];
+    for (const ref of shotRefs) {
+      if (!ref || !ref.assetId) continue;
+      const a = list.find((x) => x && x.id === ref.assetId);
+      if (!a) continue;
+      const role = ref.role || defaultRefRoleForAsset(a);
+      if (role === "doc" || role === "last_frame") continue;
+      const picked = resolveAssetRefItem(a, ref.refId || ref.variant || "");
+      const isVidAsset = role === "ref_video" || a.kind === "video" || (a.mediaPath && /\.(mp4|mov|webm|mkv|avi|m4v)$/i.test(a.mediaPath));
+      const isAudAsset = role === "ref_audio" || a.kind === "audio" || (a.mediaPath && /\.(mp3|wav|m4a|ogg|flac|aac)$/i.test(a.mediaPath));
+      if (isVidAsset) {
+        const vp = String(a.mediaPath || picked.path || "").trim();
+        const vk = vp ? `p:${normPath(vp)}` : `a:${a.id}`;
+        if (seenVidKeys.has(vk)) continue;
+        seenVidKeys.add(vk);
+        const index = videoSlots.length + 1;
+        const slot = {
+          index,
+          tag: `@视频${index}`,
+          kind: "video",
+          role: "ref_video",
+          asset: a,
+          assetId: a.id,
+          ref,
+          refId: picked.id || ref.refId || "",
+          variant: picked.label || ref.variant || "",
+          subKey: picked.subKey || "",
+          refToken: picked.refToken || formatAssetRefToken(a, picked.item),
+          path: vp,
+          name: a.name || "",
+          handle: a.handle || a.name || "",
+        };
+        videoSlots.push(slot);
+        byTag[slot.tag] = slot;
+      } else if (isAudAsset) {
+        const ap = String(a.mediaPath || (a.voiceBinding && a.voiceBinding.refAudio) || "").trim();
+        const ak = ap ? `p:${normPath(ap)}` : `a:${a.id}`;
+        if (seenAudKeys.has(ak)) continue;
+        seenAudKeys.add(ak);
+        const index = audioSlots.length + 1;
+        const slot = {
+          index,
+          tag: `@音频${index}`,
+          kind: "audio",
+          role: "ref_audio",
+          asset: a,
+          assetId: a.id,
+          ref,
+          refId: picked.id || ref.refId || "",
+          variant: picked.label || ref.variant || "",
+          subKey: picked.subKey || "",
+          refToken: picked.refToken || formatAssetRefToken(a, picked.item),
+          path: ap,
+          name: a.name || "",
+          handle: a.handle || a.name || "",
+        };
+        audioSlots.push(slot);
+        byTag[slot.tag] = slot;
+      } else if (!isFirstLastMode && (!picked.path || /\.(png|jpe?g|webp|bmp|gif|avif)$/i.test(picked.path))) {
+        if (picked.path) {
+          const np = normPath(picked.path);
+          if (seenImgPaths.has(np)) continue;
+          seenImgPaths.add(np);
+        } else {
+          const ek = `${a.id}::${ref.refId || ref.variant || ""}`;
+          if (seenImgEmptyAssets.has(ek)) continue;
+          seenImgEmptyAssets.add(ek);
+        }
+        const index = imageSlots.length + 1;
+        const slot = {
+          index,
+          tag: `@图${index}`,
+          kind: "image",
+          role,
+          asset: a,
+          assetId: a.id,
+          ref,
+          refId: picked.id || ref.refId || "",
+          variant: picked.label || ref.variant || "",
+          subKey: picked.subKey || "",
+          refToken: picked.refToken || formatAssetRefToken(a, picked.item),
+          path: picked.path || "",
+          name: a.name || "",
+          handle: a.handle || a.name || "",
+        };
+        imageSlots.push(slot);
+        byTag[slot.tag] = slot;
+      }
+    }
+
+    return {
+      isFirstLastMode,
+      prevTailDependency: prevDep,
+      hasFirstFrameSlot,
+      effectiveFirstFramePath,
+      imageSlots,
+      videoSlots,
+      audioSlots,
+      byTag,
+    };
+  }
+
+  function findAssetByHandle(raw, assets, shot, chapter) {
     const q = String(raw || "").trim().replace(/^@+/, "");
     if (!q) return null;
     const ql = q.toLowerCase();
@@ -4451,17 +4754,20 @@
       return (h && h === ql) || (n && n === ql) || (id && id === ql);
     });
     if (exact) return exact;
-    // 2. 序号别名（图1 / 图片1 / Image1 / 参考1）
-    const idxM = /^(?:图|图片|image|img|参考|参考图)\s*(\d+)$/i.exec(q);
-    if (idxM) {
-      const idx = Number(idxM[1]) - 1;
+    // 2. 序号别名（图1 / 图片1 / Image1 / 参考1 / 视频1 / 音频1），与编译槽位严格对齐（含前置首帧/对轨音频）
+    const imgIdxM = /^(?:图|图片|image|img|参考|参考图)\s*(\d+)$/i.exec(q);
+    const vidIdxM = /^(?:视频|video)\s*(\d+)$/i.exec(q);
+    const audIdxM = /^(?:音频|audio)\s*(\d+)$/i.exec(q);
+    if (imgIdxM || vidIdxM || audIdxM) {
+      const idx = Number((imgIdxM || vidIdxM || audIdxM)[1]) - 1;
       if (idx >= 0) {
-        const refList = shot && (Array.isArray(shot.refs) ? shot.refs : Array.isArray(shot.assetRefs) ? shot.assetRefs : []);
-        if (refList && refList[idx] && refList[idx].assetId) {
-          const hitRef = list.find((a) => a && a.id === refList[idx].assetId);
-          if (hitRef) return hitRef;
+        if (shot) {
+          const slotsInfo = resolveShotMediaSlotBindings(shot, list, chapter);
+          const slots = imgIdxM ? slotsInfo.imageSlots : vidIdxM ? slotsInfo.videoSlots : slotsInfo.audioSlots;
+          if (slots[idx]) return slots[idx].asset || null;
+          if (slots.length > 0) return null;
         }
-        if (list[idx]) return list[idx];
+        if (imgIdxM && list[idx]) return list[idx];
       }
     }
     // 3. 编号前缀匹配（如 @S01 → S01_border_forest_calm、@P04C → P04C_camera_seg01_ref）
@@ -4675,10 +4981,115 @@
     return `${ref.assetId}::v:${key}`;
   }
 
-  function findAssetRefByToken(raw, assets, shot) {
+  function findAssetRefByToken(raw, assets, shot, chapter) {
     const q = String(raw || "").trim().replace(/^@+/, "");
     if (!q) return null;
     const list = Array.isArray(assets) ? assets : [];
+
+    // 0a. 动态上一镜尾帧口令（@上一镜尾帧 / @prev_tail 等）
+    if (hasPrevTailPromptToken("@" + q)) {
+      const prevDep = detectShotPrevTailDependency(shot, chapter);
+      const slotsInfo = shot ? resolveShotMediaSlotBindings(shot, list, chapter) : null;
+      const firstSlot = slotsInfo && slotsInfo.imageSlots[0] && slotsInfo.imageSlots[0].isFirstFrame ? slotsInfo.imageSlots[0] : null;
+      const srcCode = (firstSlot && firstSlot.sourceShotCode) || prevDep.sourceShotCode || "";
+      const previewPath = (firstSlot && firstSlot.path) || prevDep.existingLastFramePath || "";
+      return {
+        asset: null,
+        refItem: null,
+        refId: "",
+        variant: "",
+        subKey: "",
+        isSubRef: false,
+        refToken: "@" + q,
+        isFirstFrame: true,
+        isPrevTail: true,
+        slotTag: (firstSlot && firstSlot.tag) || "@图1",
+        slotRole: "first_frame",
+        previewPath,
+        previewName: (firstSlot && firstSlot.name) || (srcCode ? `← ${srcCode} 尾帧` : "上一片段尾帧"),
+        previewHandle: (firstSlot && firstSlot.handle) || (srcCode ? `${srcCode}_尾帧` : "上一镜尾帧"),
+        sourceShotCode: srcCode,
+        prevTailReady: !!previewPath,
+        prevTailHasVideo: !!(prevDep.sourceVideoPath || (firstSlot && firstSlot.hasSourceVideo)),
+        prevTailNeedsVideo: !previewPath && !!prevDep.needsSourceVideo,
+        resolved: true,
+        referenced: true,
+      };
+    }
+
+    // 0b. 序号槽位引用（@图N / @视频N / @音频N）严格对齐编译槽位表（含前置首帧/对轨音频）
+    const imgIdxM = /^(?:图|图片|image|img|参考图|参考)\s*(\d+)$/i.exec(q);
+    const vidIdxM = /^(?:视频|video)\s*(\d+)$/i.exec(q);
+    const audIdxM = /^(?:音频|audio)\s*(\d+)$/i.exec(q);
+    if ((imgIdxM || vidIdxM || audIdxM) && shot) {
+      const idx = Number((imgIdxM || vidIdxM || audIdxM)[1]) - 1;
+      const slotsInfo = resolveShotMediaSlotBindings(shot, list, chapter);
+      const slots = imgIdxM ? slotsInfo.imageSlots : vidIdxM ? slotsInfo.videoSlots : slotsInfo.audioSlots;
+      if (idx >= 0 && slots[idx]) {
+        const slot = slots[idx];
+        if (slot.isFirstFrame) {
+          return {
+            asset: null,
+            refItem: null,
+            refId: "",
+            variant: "",
+            subKey: "",
+            isSubRef: false,
+            refToken: slot.tag,
+            isFirstFrame: true,
+            isPrevTail: !!slot.isPrevTail,
+            slotTag: slot.tag,
+            slotRole: "first_frame",
+            previewPath: slot.path || "",
+            previewName: slot.name || "",
+            previewHandle: slot.handle || "",
+            sourceShotCode: slot.sourceShotCode || "",
+            prevTailReady: !!slot.ready,
+            prevTailHasVideo: !!slot.hasSourceVideo,
+            prevTailNeedsVideo: !!slot.needsSourceVideo,
+            resolved: true,
+            referenced: true,
+          };
+        }
+        if (slot.isAlignedAudio) {
+          return {
+            asset: null,
+            refItem: null,
+            refId: "",
+            variant: "",
+            subKey: "",
+            isSubRef: false,
+            refToken: slot.tag,
+            isAlignedAudio: true,
+            slotTag: slot.tag,
+            slotRole: "aligned_audio",
+            previewPath: "",
+            previewName: slot.name || "剪辑台对轨音频",
+            previewHandle: slot.handle || "对轨音频",
+            resolved: true,
+            referenced: true,
+          };
+        }
+        if (slot.asset) {
+          const picked = resolveAssetRefItem(slot.asset, slot.refId || slot.variant || "");
+          return {
+            asset: slot.asset,
+            refItem: picked.item,
+            refId: slot.refId || picked.id || "",
+            variant: slot.variant || picked.label || "",
+            subKey: slot.subKey || picked.subKey || "",
+            isSubRef: !!(slot.refId || slot.variant),
+            refToken: slot.refToken || picked.refToken || formatAssetRefToken(slot.asset, picked.item),
+            slotTag: slot.tag,
+            slotRole: slot.role,
+            previewPath: slot.path || picked.path || "",
+            resolved: true,
+            referenced: true,
+          };
+        }
+      }
+      if (slots.length > 0) return null;
+    }
 
     // 1. 尝试按 / 或 # 拆分角色 Handle 与子参考图标识（优先最长左侧资产名）
     const sepPositions = [];
@@ -4692,7 +5103,7 @@
         const left = q.slice(0, pos).trim();
         const right = q.slice(pos + 1).trim();
         if (!left || !right) continue;
-        const ast = findAssetByHandle(left, list, shot);
+        const ast = findAssetByHandle(left, list, shot, chapter);
         if (!ast) continue;
         const res = resolveAssetRefItem(ast, right);
         if (res.matchedVariant || (res.subKey && res.subKey.toLowerCase() === right.toLowerCase()) || (res.id && res.id === right)) {
@@ -4741,7 +5152,7 @@
     }
 
     // 3. 回退到资产级查找
-    const ast = findAssetByHandle(q, list, shot);
+    const ast = findAssetByHandle(q, list, shot, chapter);
     if (!ast) return null;
     const refsForAsset = (shot && Array.isArray(shot.refs) ? shot.refs : []).filter((r) => r && r.assetId === ast.id);
     const singleRef = refsForAsset.length === 1 ? refsForAsset[0] : null;
@@ -4870,7 +5281,7 @@
     return spans;
   }
 
-  function tokenizeStructuredPrompt(text, effectiveAssets, shot) {
+  function tokenizeStructuredPrompt(text, effectiveAssets, shot, chapter) {
     const src = String(text || "");
     const assets = Array.isArray(effectiveAssets) ? effectiveAssets : [];
     const tokens = [];
@@ -4885,7 +5296,7 @@
       { type: "audio_kw", re: AUDIO_KW_RE },
     ];
 
-    // 收集所有命中：完整命名 @素材名/@角色/子图 与 @图N/@视频N/@音频N 优先参与最长非重叠匹配
+    // 收集所有命中：完整命名 @素材名/@角色/子图、@上一镜尾帧 与 @图N/@视频N/@音频N 优先参与最长非重叠匹配
     const matches = [];
     for (const sp of findNamedAssetRefSpans(src, assets)) {
       matches.push({
@@ -4901,7 +5312,13 @@
         isSubRef: !!sp.isSubRef,
       });
     }
-    const idxRefRe = /@((?:图|图片|image|img|参考图|视频|video|音频|audio)\s*\d+)/gi;
+    const prevTailRe = new RegExp(PREV_TAIL_PROMPT_RE.source, "gi");
+    let ptm;
+    while ((ptm = prevTailRe.exec(src))) {
+      if (!ptm[0]) break;
+      matches.push({ start: ptm.index, end: ptm.index + ptm[0].length, prio: 1, type: "asset_ref", text: ptm[0], cap: ptm[0].slice(1) });
+    }
+    const idxRefRe = /@((?:图|图片|image|img|参考图|参考|视频|video|音频|audio)\s*\d+)/gi;
     let im;
     while ((im = idxRefRe.exec(src))) {
       if (!im[0]) break;
@@ -4928,32 +5345,57 @@
         let refId = hit.refId || "";
         let variant = hit.variant || "";
         let isSubRef = !!hit.isSubRef;
+        let rh = null;
         if (!asset) {
-          const rh = findAssetRefByToken(hit.cap, assets, shot);
+          rh = findAssetRefByToken(hit.cap, assets, shot, chapter);
           if (rh) {
-            asset = rh.asset;
+            asset = rh.asset || null;
             refId = rh.refId || "";
             variant = rh.variant || "";
             isSubRef = !!rh.isSubRef;
           }
         }
-        tokens.push({
+        const isFirstFrame = !!(rh && rh.isFirstFrame);
+        const isAlignedAudio = !!(rh && rh.isAlignedAudio);
+        const tok = {
           type: "asset_ref",
           text: hit.text,
           handle: hit.cap,
           start: hit.start,
           end: hit.end,
-          resolved: !!asset,
+          resolved: !!(asset || isFirstFrame || isAlignedAudio),
           assetId: asset ? asset.id : "",
           refId,
           variant,
           isSubRef,
-          assetKind: asset ? asset.kind : "",
+          assetKind: asset ? asset.kind : (isFirstFrame ? "video_frame" : isAlignedAudio ? "audio" : ""),
           source: asset ? asset._source || "global" : "",
-          referenced: asset
-            ? (isSubRef ? shotIsRefActive(shot, asset.id, refId || variant, asset) : shotIsRefActive(shot, asset.id))
-            : false,
-        });
+          referenced: (isFirstFrame || isAlignedAudio)
+            ? true
+            : asset
+              ? (isSubRef ? shotIsRefActive(shot, asset.id, refId || variant, asset) : shotIsRefActive(shot, asset.id))
+              : false,
+        };
+        if (rh && rh.slotTag) tok.slotTag = rh.slotTag;
+        if (rh && rh.slotRole) tok.slotRole = rh.slotRole;
+        if (isFirstFrame) {
+          tok.isFirstFrame = true;
+          tok.isPrevTail = !!rh.isPrevTail;
+          tok.previewPath = rh.previewPath || "";
+          tok.previewName = rh.previewName || "";
+          tok.previewHandle = rh.previewHandle || "";
+          tok.sourceShotCode = rh.sourceShotCode || "";
+          tok.prevTailReady = !!rh.prevTailReady;
+          tok.prevTailHasVideo = !!rh.prevTailHasVideo;
+          tok.prevTailNeedsVideo = !!rh.prevTailNeedsVideo;
+        } else if (isAlignedAudio) {
+          tok.isAlignedAudio = true;
+          tok.previewName = rh.previewName || "";
+          tok.previewHandle = rh.previewHandle || "";
+        } else if (rh && rh.previewPath) {
+          tok.previewPath = rh.previewPath;
+        }
+        tokens.push(tok);
       } else {
         tokens.push({ type: hit.type, text: hit.text, start: hit.start, end: hit.end });
       }
@@ -5227,9 +5669,12 @@
     const refTagMap = {}; // "@图1" / "@视频1" / "@音频1" -> binding
 
     const overrideFirstFrame = String(o.overrideFirstFrame || "").trim();
-    let firstFrame = overrideFirstFrame || String((shot && shot.continuity && shot.continuity.startFramePath) || "");
-    let lastFrame = String((shot && shot.continuity && shot.continuity.endFramePath) || "");
     const prevTailDependency = detectShotPrevTailDependency(shot, chapter);
+    let firstFrame =
+      overrideFirstFrame ||
+      String((shot && shot.continuity && shot.continuity.startFramePath) || "") ||
+      (prevTailDependency.enabled && prevTailDependency.existingLastFramePath ? prevTailDependency.existingLastFramePath : "");
+    let lastFrame = String((shot && shot.continuity && shot.continuity.endFramePath) || "");
     const seenImg = new Set();
     const seenVid = new Set();
     const seenAud = new Set();
@@ -5267,6 +5712,8 @@
         subKey: (meta && meta.subKey) || "",
         refToken: (meta && meta.refToken) || "",
         role: (meta && meta.role) || "ref_image",
+        isPrevTail: !!(meta && meta.isPrevTail),
+        sourceShotCode: (meta && meta.sourceShotCode) || "",
       };
       refImageBindings.push(b);
       refTagMap[tag] = b;
@@ -5339,7 +5786,19 @@
     }
 
     if (firstFrame && !isFirstLastMode) {
-      addImgBinding(firstFrame, { name: "首帧参考", handle: "首帧", role: "first_frame" });
+      const srcCode = (prevTailDependency && prevTailDependency.sourceShotCode) || "";
+      addImgBinding(
+        firstFrame,
+        prevTailDependency && prevTailDependency.enabled
+          ? {
+              name: srcCode ? `← ${srcCode} 尾帧` : "上一片段尾帧",
+              handle: srcCode ? `${srcCode}_尾帧` : "上一镜尾帧",
+              role: "first_frame",
+              isPrevTail: true,
+              sourceShotCode: srcCode,
+            }
+          : { name: "首帧参考", handle: "首帧", role: "first_frame" },
+      );
     }
 
     const charDescs = [];
@@ -5581,7 +6040,7 @@
   }
 
   /* ── 检测已绑定但未在提示词中引用的参考图（逐图精确判定，支持同角色多图）── */
-  function findUnusedShotRefs(shot, promptText, assets) {
+  function findUnusedShotRefs(shot, promptText, assets, chapter) {
     if (!shot || typeof shot !== "object") return { totalBound: 0, usedKeys: [], unused: [] };
     if (shot.videoNode && shot.videoNode.mediaMode === "first_last") {
       return { totalBound: 0, usedKeys: [], unused: [] };
@@ -5595,9 +6054,10 @@
     const bound = [];
     const seenKey = new Set();
     const seenPath = new Set();
-    const sfPath = String((shot.continuity && shot.continuity.startFramePath) || "").trim();
+    const prevDep = detectShotPrevTailDependency(shot, chapter);
+    const sfPath = String((shot.continuity && shot.continuity.startFramePath) || (prevDep.enabled ? prevDep.existingLastFramePath : "") || "").trim();
     if (sfPath) seenPath.add(sfPath.replace(/\\/g, "/").toLowerCase());
-    let slotOffset = sfPath ? 1 : 0;
+    let slotOffset = (sfPath || prevDep.enabled) ? 1 : 0;
 
     for (const ref of shotRefs) {
       if (!ref || !ref.assetId) continue;
@@ -5640,10 +6100,10 @@
     if (!bound.length) return { totalBound: 0, usedKeys: [], unused: [] };
 
     const usedKeys = new Set();
-    const tokens = tokenizeStructuredPrompt(String(promptText || ""), list, shot);
+    const tokens = tokenizeStructuredPrompt(String(promptText || ""), list, shot, chapter);
     for (const tok of tokens) {
       if (tok.type !== "asset_ref") continue;
-      const idxM = /^(?:图|图片|image|img|参考图)\s*(\d+)$/i.exec(String(tok.handle || tok.text || "").replace(/^@+/, ""));
+      const idxM = /^(?:图|图片|image|img|参考图|参考)\s*(\d+)$/i.exec(String(tok.handle || tok.text || "").replace(/^@+/, ""));
       if (idxM) {
         const idx = Number(idxM[1]);
         const hit = bound.find((b) => b.index === idx);
@@ -12505,6 +12965,8 @@
     globalDocRelPath,
     chapterDirRelPath,
     docSummaryOf,
+    summarizeRefGalleryEntry,
+    summarizeAssetForIndex,
     buildWorkBrief,
     createDefaultAsset,
     createDefaultVideoNode,
@@ -12539,6 +13001,7 @@
     resolveAssetRefItem,
     resolveAssetImageForRef,
     shotRefMatchKey,
+    resolveShotMediaSlotBindings,
     findAssetRefByToken,
     findNamedAssetRefSpans,
     findAssetByHandle,

@@ -1,0 +1,682 @@
+/* renderer/css/onboarding.css — Agent 优先 / MCP 驱动引导体系样式
+ * 全部配色取自 base.css 主题变量（兼容四套主题与 Daylight 亮色），不写死暗色或荧光色。 */
+
+/* ── 顶栏「引导」按钮 hover / 激活态 ─────────────────────────────────────── */
+.mt-guide-dlg .mt-guide-box {
+  width: min(860px, 94vw);
+  max-height: min(680px, 90vh);
+  display: flex;
+  flex-direction: column;
+  background: var(--app-panel, var(--panel));
+  color: var(--app-ink, var(--ink));
+  border: 1px solid var(--app-bd2, var(--bd2));
+  border-radius: 12px;
+  box-shadow: var(--shadow-pop);
+  overflow: hidden;
+}
+
+.mt-guide-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--app-bd, var(--bd));
+  background: var(--app-bg2, var(--bg2));
+}
+
+.mt-guide-head-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.mt-guide-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--app-cyan, var(--cyan));
+  background: color-mix(in srgb, var(--app-cyan, var(--cyan)) 14%, transparent);
+  border: 1px solid color-mix(in srgb, var(--app-cyan, var(--cyan)) 36%, transparent);
+  white-space: nowrap;
+}
+
+.mt-guide-head b {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--app-ink, var(--ink));
+}
+
+.mt-guide-x {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 6px;
+}
+
+/* ── 顶部核心定位条 ──────────────────────────────────────────────────────── */
+.mt-guide-hero {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px 18px;
+  background: color-mix(in srgb, var(--app-cyan, var(--cyan)) 8%, var(--app-panel2, var(--panel2)));
+  border-bottom: 1px solid var(--app-bd, var(--bd));
+}
+
+.mt-guide-hero-text {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.mt-guide-hero-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--app-ink, var(--ink));
+}
+
+.mt-guide-hero-desc {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--app-muted, var(--muted));
+}
+
+.mt-guide-hero-acts {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+/* ── 页签栏 ──────────────────────────────────────────────────────────────── */
+.mt-guide-tabs {
+  display: flex;
+  gap: 4px;
+  padding: 8px 16px 0;
+  border-bottom: 1px solid var(--app-bd, var(--bd));
+  background: var(--app-panel, var(--panel));
+}
+
+.mt-guide-tab {
+  appearance: none;
+  border: 1px solid transparent;
+  border-bottom: none;
+  background: transparent;
+  color: var(--app-muted, var(--muted));
+  font-size: 13px;
+  font-weight: 500;
+  padding: 8px 14px;
+  border-radius: 8px 8px 0 0;
+  cursor: pointer;
+  transition: color var(--dur-fast) var(--ease-out), background var(--dur-fast) var(--ease-out);
+}
+
+.mt-guide-tab:hover {
+  color: var(--app-ink, var(--ink));
+  background: color-mix(in srgb, var(--app-panel2, var(--panel2)) 70%, transparent);
+}
+
+.mt-guide-tab.on {
+  color: var(--app-cyan, var(--cyan));
+  background: var(--app-bg, var(--bg));
+  border-color: var(--app-bd, var(--bd));
+  margin-bottom: -1px;
+  padding-bottom: 9px;
+}
+
+/* ── 主体滚动区 ──────────────────────────────────────────────────────────── */
+.mt-guide-body {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  padding: 16px 18px 20px;
+  background: var(--app-bg, var(--bg));
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+/* ── 双轨接入卡 ──────────────────────────────────────────────────────────── */
+.mt-guide-tracks {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.mt-guide-track {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px;
+  border-radius: 10px;
+  border: 1px solid var(--app-bd, var(--bd));
+  background: var(--app-panel, var(--panel));
+}
+
+.mt-guide-track.is-primary {
+  border-color: color-mix(in srgb, var(--app-cyan, var(--cyan)) 48%, var(--app-bd, var(--bd)));
+  background: color-mix(in srgb, var(--app-cyan, var(--cyan)) 5%, var(--app-panel, var(--panel)));
+}
+
+.mt-guide-track-hd {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.mt-guide-track-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--app-ink, var(--ink));
+}
+
+.mt-guide-pill {
+  font-size: 11px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--app-bd2, var(--bd2));
+  color: var(--app-muted, var(--muted));
+  white-space: nowrap;
+}
+
+.mt-guide-pill.ok {
+  color: var(--green);
+  border-color: color-mix(in srgb, var(--green) 45%, transparent);
+  background: color-mix(in srgb, var(--green) 12%, transparent);
+}
+
+.mt-guide-pill.warn {
+  color: var(--orange2);
+  border-color: color-mix(in srgb, var(--orange) 45%, transparent);
+  background: color-mix(in srgb, var(--orange) 12%, transparent);
+}
+
+.mt-guide-track-desc {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--app-muted, var(--muted));
+}
+
+.mt-guide-track-meta {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--app-ink, var(--ink));
+  background: var(--app-panel2, var(--panel2));
+  border: 1px solid var(--app-bd, var(--bd));
+  border-radius: 6px;
+  padding: 4px 8px;
+  word-break: break-all;
+}
+
+.mt-guide-track-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: auto;
+  padding-top: 4px;
+}
+
+/* ── 上手进度清单 ────────────────────────────────────────────────────────── */
+.mt-guide-sec-hd {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.mt-guide-sec-hd b {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--app-ink, var(--ink));
+}
+
+.mt-guide-progress-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--app-muted, var(--muted));
+}
+
+.mt-guide-progress-bar {
+  width: 96px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--app-panel2, var(--panel2));
+  border: 1px solid var(--app-bd, var(--bd));
+  overflow: hidden;
+}
+
+.mt-guide-progress-fill {
+  height: 100%;
+  background: var(--app-cyan, var(--cyan));
+  transition: width .22s var(--ease-out);
+}
+
+.mt-guide-checklist {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.mt-guide-step {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 9px;
+  border: 1px solid var(--app-bd, var(--bd));
+  background: var(--app-panel, var(--panel));
+}
+
+.mt-guide-step.done {
+  border-color: color-mix(in srgb, var(--green) 40%, var(--app-bd, var(--bd)));
+}
+
+.mt-guide-check {
+  appearance: none;
+  width: 22px;
+  height: 22px;
+  flex-shrink: 0;
+  border-radius: 6px;
+  border: 1px solid var(--app-bd2, var(--bd2));
+  background: var(--app-panel2, var(--panel2));
+  color: var(--green);
+  font-size: 13px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.mt-guide-step.done .mt-guide-check {
+  border-color: color-mix(in srgb, var(--green) 55%, transparent);
+  background: color-mix(in srgb, var(--green) 14%, transparent);
+}
+
+.mt-guide-step-info {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.mt-guide-step-title {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--app-ink, var(--ink));
+}
+
+.mt-guide-step-desc {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--app-muted, var(--muted));
+}
+
+.mt-guide-step-btn {
+  flex-shrink: 0;
+}
+
+/* ── 指令示范卡 ──────────────────────────────────────────────────────────── */
+.mt-guide-prompts {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.mt-guide-prompt-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--app-bd, var(--bd));
+  background: var(--app-panel, var(--panel));
+}
+
+.mt-guide-prompt-hd {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.mt-guide-prompt-hd b {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--app-ink, var(--ink));
+}
+
+.mt-guide-prompt-tag {
+  font-size: 11px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  color: var(--app-muted, var(--muted));
+  background: var(--app-panel2, var(--panel2));
+  border: 1px solid var(--app-bd, var(--bd));
+}
+
+.mt-guide-prompt-txt {
+  margin: 0;
+  padding: 9px 11px;
+  border-radius: 7px;
+  background: var(--app-panel2, var(--panel2));
+  border: 1px solid var(--app-bd, var(--bd));
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--app-ink, var(--ink));
+  white-space: pre-wrap;
+}
+
+.mt-guide-prompt-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* ── 监督与微调卡片 + 快捷键速查 ─────────────────────────────────────────── */
+.mt-guide-grid-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.mt-guide-handle {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--app-bd, var(--bd));
+  background: var(--app-panel, var(--panel));
+}
+
+.mt-guide-handle b {
+  font-size: 13px;
+  color: var(--app-ink, var(--ink));
+}
+
+.mt-guide-handle p {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--app-muted, var(--muted));
+}
+
+.mt-guide-handle .mini {
+  align-self: flex-start;
+  margin-top: 2px;
+}
+
+.mt-guide-keys {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.mt-guide-key {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 7px;
+  border: 1px solid var(--app-bd, var(--bd));
+  background: var(--app-panel, var(--panel));
+  font-size: 12px;
+  color: var(--app-ink, var(--ink));
+}
+
+.mt-guide-kbd {
+  font-family: var(--mono);
+  font-size: 11px;
+  padding: 2px 6px;
+  border-radius: 5px;
+  border: 1px solid var(--app-bd2, var(--bd2));
+  background: var(--app-panel2, var(--panel2));
+  color: var(--app-cyan, var(--cyan));
+  white-space: nowrap;
+}
+
+.mt-guide-tip {
+  font-size: 12px;
+  color: var(--app-muted, var(--muted));
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: var(--app-panel2, var(--panel2));
+  border: 1px dashed var(--app-bd2, var(--bd2));
+}
+
+/* ── 底部操作栏 ──────────────────────────────────────────────────────────── */
+.mt-guide-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 16px;
+  border-top: 1px solid var(--app-bd, var(--bd));
+  background: var(--app-bg2, var(--bg2));
+}
+
+.mt-guide-foot-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+  color: var(--app-muted, var(--muted));
+}
+
+.mt-guide-foot-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  user-select: none;
+}
+
+/* ── 空画布「Agent 指挥起航卡」 ──────────────────────────────────────────── */
+.mt-empty-guide {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  z-index: 6;
+  padding: 24px;
+}
+
+.mt-empty-guide[hidden] {
+  display: none;
+}
+
+.mt-empty-card {
+  pointer-events: auto;
+  width: min(560px, 92%);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 20px 22px 16px;
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--app-panel, var(--panel)) 94%, transparent);
+  border: 1px solid var(--app-bd2, var(--bd2));
+  box-shadow: var(--shadow-pop);
+  backdrop-filter: blur(8px);
+}
+
+.mt-empty-eyebrow {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: .04em;
+  color: var(--app-cyan, var(--cyan));
+}
+
+.mt-empty-title {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+  color: var(--app-ink, var(--ink));
+}
+
+.mt-empty-desc {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--app-muted, var(--muted));
+}
+
+.mt-empty-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 2px;
+}
+
+.mt-empty-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--app-bd, var(--bd));
+  font-size: 11.5px;
+  color: var(--app-muted, var(--muted));
+}
+
+.mt-empty-links {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.mt-empty-link {
+  appearance: none;
+  border: none;
+  background: transparent;
+  padding: 0;
+  font-size: 11.5px;
+  color: var(--app-cyan, var(--cyan));
+  cursor: pointer;
+}
+
+.mt-empty-link:hover {
+  text-decoration: underline;
+}
+
+.mt-empty-link.muted {
+  color: var(--app-muted, var(--muted));
+}
+
+/* ── Spotlight 聚光灯交互导览 ────────────────────────────────────────────── */
+.mt-tour-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 9800;
+  pointer-events: auto;
+}
+
+.mt-tour-layer[hidden] {
+  display: none;
+}
+
+.mt-tour-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, .54);
+}
+
+.mt-tour-ring {
+  position: fixed;
+  border-radius: 10px;
+  border: 2px solid var(--app-cyan, var(--cyan));
+  box-shadow: 0 0 0 9999px rgba(0, 0, 0, .54), 0 0 0 4px color-mix(in srgb, var(--app-cyan, var(--cyan)) 28%, transparent);
+  pointer-events: none;
+  transition: top .2s var(--ease-out), left .2s var(--ease-out), width .2s var(--ease-out), height .2s var(--ease-out);
+}
+
+.mt-tour-card {
+  position: fixed;
+  width: min(340px, calc(100vw - 24px));
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px 16px;
+  border-radius: 12px;
+  background: var(--app-panel, var(--panel));
+  color: var(--app-ink, var(--ink));
+  border: 1px solid color-mix(in srgb, var(--app-cyan, var(--cyan)) 55%, var(--app-bd2, var(--bd2)));
+  box-shadow: var(--shadow-pop);
+  z-index: 9810;
+}
+
+.mt-tour-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  color: var(--app-cyan, var(--cyan));
+  font-weight: 600;
+}
+
+.mt-tour-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--app-ink, var(--ink));
+}
+
+.mt-tour-body {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--app-muted, var(--muted));
+}
+
+.mt-tour-acts {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 6px;
+}
+
+.mt-tour-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.mt-guide-btn-pri {
+  background: var(--app-cyan, var(--cyan));
+  color: #0b1116;
+  border-color: transparent;
+  font-weight: 600;
+}
+
+.mt-guide-btn-pri:hover {
+  filter: brightness(1.06);
+}
+
+@media (max-width: 720px) {
+  .mt-guide-hero {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  .mt-guide-tracks,
+  .mt-guide-grid-2,
+  .mt-guide-keys {
+    grid-template-columns: 1fr;
+  }
+}

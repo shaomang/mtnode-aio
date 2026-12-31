@@ -1230,6 +1230,100 @@ function applyLocale(locale, persist) {
   refreshAppDocsIfOpen();
 }
 
+/* ---------------- 应用 UI 缩放（等同 Windows 显示缩放，Electron setZoomFactor） ---------------- */
+const UI_SCALE_PRESETS = [0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2];
+function normalizeUiScaleValue(v) {
+  if (v === null || v === undefined || v === "") return 1;
+  let s = String(v).trim();
+  let isPercent = false;
+  if (s.endsWith("%")) {
+    isPercent = true;
+    s = s.slice(0, -1).trim();
+  }
+  const num = Number(s);
+  if (!Number.isFinite(num) || num <= 0) return 1;
+  let factor = isPercent || num > 10 ? num / 100 : num;
+  if (factor < 0.5) factor = 0.5;
+  if (factor > 2.5) factor = 2.5;
+  return Math.round(factor * 100) / 100;
+}
+function currentUiScaleValue() {
+  const fromCfg = S.config && S.config.window && S.config.window.uiScale;
+  if (fromCfg !== undefined && fromCfg !== null && fromCfg !== "") {
+    return normalizeUiScaleValue(fromCfg);
+  }
+  if (typeof window !== "undefined" && window.__MTNODE_BOOT_UI_SCALE__ !== undefined) {
+    return normalizeUiScaleValue(window.__MTNODE_BOOT_UI_SCALE__);
+  }
+  return 1;
+}
+function syncUiScaleSettingControls(scale) {
+  const sel = document.getElementById("setUiScaleSelect");
+  const resetBtn = document.getElementById("setUiScaleReset");
+  if (sel) {
+    const valStr = String(scale);
+    let found = false;
+    for (let i = 0; i < sel.options.length; i++) {
+      if (Number(sel.options[i].value) === scale) {
+        found = true;
+        sel.selectedIndex = i;
+        break;
+      }
+    }
+    if (!found) {
+      const opt = document.createElement("option");
+      opt.value = valStr;
+      opt.textContent = Math.round(scale * 100) + "%";
+      sel.appendChild(opt);
+      sel.value = valStr;
+    }
+  }
+  if (resetBtn) resetBtn.hidden = scale === 1;
+}
+async function applyUiScale(rawScale, persist) {
+  const scale = normalizeUiScaleValue(rawScale);
+  if (S.config) {
+    if (!S.config.window || typeof S.config.window !== "object") S.config.window = {};
+    S.config.window.uiScale = scale;
+  }
+  syncUiScaleSettingControls(scale);
+  if (persist !== false && window.api && typeof window.api.uiSetScale === "function") {
+    const res = await window.api.uiSetScale(scale);
+    if (res && res.ok === false) {
+      throw new Error((res && res.error) || I18n.t("设置界面缩放失败"));
+    }
+  }
+  if (typeof requestAnimationFrame === "function") {
+    requestAnimationFrame(() => {
+      try {
+        if (typeof repositionNodePops === "function") repositionNodePops();
+      } catch (_) {}
+      try {
+        if (typeof updateWires === "function") updateWires();
+      } catch (_) {}
+      try {
+        if (typeof updateGroupFrames === "function") updateGroupFrames();
+      } catch (_) {}
+    });
+  }
+  return { ok: true, scale, percent: Math.round(scale * 100) };
+}
+(function bindUiScaleResetHotkey() {
+  if (typeof document === "undefined" || window.__mtnodeUiScaleKeyBound) return;
+  window.__mtnodeUiScaleKeyBound = true;
+  document.addEventListener("keydown", (ev) => {
+    if (!(ev.ctrlKey || ev.metaKey) || ev.altKey || ev.shiftKey) return;
+    if (ev.key !== "0") return;
+    if (currentUiScaleValue() === 1) return;
+    ev.preventDefault();
+    applyUiScale(1, true)
+      .then(() => {
+        if (typeof toast === "function") toast(I18n.t("界面缩放已重置为 100%"), "ok");
+      })
+      .catch(() => {});
+  });
+})();
+
 /* ---------------- 启动首绘闸门（本次需求：修「打开应用后刷新两次（闪烁）」） ----------------
    根因：init() 里有两次整屏重绘 —— ① await ensureWorkflow() 之后那句 renderAll()；
    ② ensureProviderCatalog().then(...) 到达时的那次 renderCanvas() / renderAgentSession()。
@@ -1759,11 +1853,11 @@ async function init() {
      renderer/app-vram.js 的 vramRenderPanel）+ CPU / 内存 / GPU / 磁盘 / 网络明细。
      画布本地模型节点运行前后的释放钩子在 app-nodes.js 的 runMediaGenSerial 包装里。 */
   if ($("#btnPerf") && typeof openPerfPanel === "function") $("#btnPerf").onclick = () => openPerfPanel();
-  if ($("#btnDocs"))
-    $("#btnDocs").onclick = () => {
-      const host = document.getElementById("appDocsDlg");
-      if (host && host.classList.contains("on")) closeAppDocs();
-      else openAppDocs();
+  if ($("#btnGuide"))
+    $("#btnGuide").onclick = () => {
+      if (window.MTOnboarding && typeof window.MTOnboarding.toggleHub === "function") {
+        window.MTOnboarding.toggleHub();
+      }
     };
   $("#authorLink").onclick = openAuthorPopup;
   $("#btnToolWf").onclick = () => setView("workflow");
@@ -2548,6 +2642,11 @@ async function init() {
   try {
     if (window.MTTopbarConfig && typeof window.MTTopbarConfig.apply === "function") {
       window.MTTopbarConfig.apply();
+    }
+  } catch (_) {}
+  try {
+    if (window.MTOnboarding && typeof window.MTOnboarding.init === "function") {
+      window.MTOnboarding.init();
     }
   } catch (_) {}
   try {

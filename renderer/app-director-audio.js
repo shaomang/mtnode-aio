@@ -122,6 +122,13 @@
     return n;
   }
 
+  function bindFileDrag(node, pathOrGetter, ctx, extra) {
+    const eng = E();
+    if (!node || !eng || typeof eng.bindNativeFileDrag !== "function") return node;
+    const workId = (ctx && ctx.project && ctx.project.id) || "";
+    return eng.bindNativeFileDrag(node, pathOrGetter, Object.assign({ workId, source: "audio" }, extra || {}));
+  }
+
   function mediaUrlOf(p) {
     if (!p) return "";
     try { if (api().toFileUrl) return api().toFileUrl(p); } catch (_) {}
@@ -1395,6 +1402,7 @@
     // ── ① 标准参考音色 ──
     const stdCard = el("div", "dr-voice-section dr-voice-std-card");
     stdCard.id = "drVoiceStandardCard";
+    if (prof.refAudioPath) bindFileDrag(stdCard, () => prof.refAudioPath, ctx, { source: "voice-std" });
     const stdHd = el("div", "dr-voice-sec-hd");
     const stdTitle = el("div", "dr-voice-sec-title");
     stdTitle.append(
@@ -2054,6 +2062,7 @@
         cands.forEach((c, idx) => {
           const isStd = (prof.standardVoiceId && prof.standardVoiceId === c.id) || (c.path && prof.refAudioPath === c.path);
           const cc = el("div", "dr-voice-cand-card" + (isStd ? " is-standard" : ""));
+          if (c.path) bindFileDrag(cc, () => c.path, ctx, { source: "voice-cand" });
           const cHd = el("div", "dr-row-nw");
           cHd.style.cssText = "justify-content:space-between;flex-wrap:wrap;gap:6px;";
           const cLeft = el("div", "dr-row-nw");
@@ -2430,6 +2439,7 @@
         const eList = el("div", "dr-voice-emo-list");
         emotions.forEach((em) => {
           const ec = el("div", "dr-voice-emo-card");
+          if (em.audioPath) bindFileDrag(ec, () => em.audioPath, ctx, { source: "voice-emo" });
           const eh = el("div", "dr-row-nw");
           eh.style.cssText = "justify-content:space-between;gap:6px;flex-wrap:wrap;";
           const elT = el("div", "dr-row-nw");
@@ -2593,6 +2603,7 @@
       }
       clips.forEach((clip) => {
         const card = el("div", "dr-vlt-clip-card");
+        if (clip.path) bindFileDrag(card, () => clip.path, ctx, { source: "voice-test" });
         const hd = el("div", "dr-vlt-clip-hd");
         const hdLt = el("div", "dr-row-nw");
         hdLt.style.cssText = "gap:6px;flex-wrap:wrap;min-width:0;";
@@ -2866,6 +2877,7 @@
       // 精简只读：角色声线速览卡
       const sumCard = el("div", "dr-voice-section dr-voice-std-card");
       sumCard.id = "drVoiceChapterSummaryCard";
+      if (prof.refAudioPath) bindFileDrag(sumCard, () => prof.refAudioPath, ctx, { source: "voice-std-ch" });
       const sumHd = el("div", "dr-voice-sec-hd");
       const sumTit = el("div", "dr-voice-sec-title");
       sumTit.append(
@@ -3123,6 +3135,7 @@
         resWrap.appendChild(el("div", "dr-mu", "最近生成的语音音频素材："));
         localState.lastSynthAssets.slice(0, 5).forEach((ra) => {
           const row = el("div", "dr-voice-res-row");
+          if (ra.path) bindFileDrag(row, () => ra.path, ctx, { source: "voice-synth" });
           const rTop = el("div", "dr-row-nw");
           rTop.style.justifyContent = "space-between";
           rTop.appendChild(el("strong", "", (ra.asset && ra.asset.name) || ra.variantLabel || "语音素材"));
@@ -3169,7 +3182,10 @@
         const speaker = (sh.dialogue && sh.dialogue.speakerName) || "";
         card.appendChild(el("div", "dr-mu", `${speaker ? speaker + "：" : ""}${dlgText}`));
         const audPath = (sh.dialogue && sh.dialogue.audioPath) || "";
-        if (audPath) card.appendChild(createAudioEl(audPath));
+        if (audPath) {
+          card.appendChild(createAudioEl(audPath));
+          bindFileDrag(card, audPath, ctx, { source: "shot-dialogue" });
+        }
         const btnRow = el("div", "dr-row-nw");
         btnRow.style.cssText = "gap:5px;flex-wrap:wrap;";
         const speakerId = (sh.dialogue && sh.dialogue.characterId) || "";
@@ -3287,12 +3303,44 @@
 
     const lSc = el("div", "dr-scroll");
     lSc.dataset.drScroll = "audio-music-left";
+    if (E() && typeof E().bindExternalFileDropZone === "function") {
+      E().bindExternalFileDropZone(lSc, {
+        allowedKinds: ["audio"],
+        notify: ctx.notify,
+        onDropFiles: async (accepted, rejected) => {
+          if (!api().directorImportMedia) { ctx.notify && ctx.notify("导入接口未就绪", "err"); return; }
+          let added = 0;
+          let lastId = "";
+          for (const f of accepted) {
+            const imp = await api().directorImportMedia({ projectId: w.id, srcPath: f.path, category: "audio" });
+            if (!imp || !imp.ok || !imp.path) continue;
+            const stem = f.name.replace(/\.[^.]+$/, "") || "导入配乐";
+            const a = C().createDefaultAsset({
+              kind: "audio",
+              name: stem,
+              mediaPath: imp.path,
+              audioProfile: { role: "bgm", provider: "auto", durationSec: 30, instrumental: true },
+            });
+            w.global.assets.push(a);
+            lastId = a.id;
+            added++;
+          }
+          if (!added) { ctx.notify && ctx.notify("音频导入失败", "err"); return; }
+          localState.selectedMusicAssetId = lastId;
+          localState.lastMusicAssetId = "";
+          ctx.saveProject();
+          ctx.rerender();
+          ctx.notify && ctx.notify(`已拖入并导入 ${added} 个音频文件${rejected.length ? `（已忽略 ${rejected.length} 个不支持的文件）` : ""}`, rejected.length ? "warn" : "ok");
+        },
+      });
+    }
     if (!musicAssets.length) {
       lSc.appendChild(el("div", "dr-mu", "暂无配乐/音效资产，可直接点击「+ 新建」或在中间区自由生成。"));
     } else {
       musicAssets.forEach(({ asset, scope }) => {
         const prof = ensureMusicProfile(asset);
         const item = el("div", "dr-audio-item" + (asset.id === localState.selectedMusicAssetId ? " on" : ""));
+        if (asset.mediaPath) bindFileDrag(item, () => asset.mediaPath, ctx, { source: "music-item" });
         const top = el("div", "dr-row-nw");
         top.style.justifyContent = "space-between";
         top.appendChild(el("strong", "", asset.name || "未命名"));
@@ -3793,6 +3841,7 @@
       rSc.appendChild(el("div", "dr-lbl", `本地已落盘版本 (${localState.musicTakes.length})`));
       localState.musicTakes.forEach((tk, idx) => {
         const card = el("div", "dr-audio-shot-card");
+        if (tk.path) bindFileDrag(card, () => tk.path, ctx, { source: "music-take" });
         const hd = el("div", "dr-row-nw");
         hd.style.justifyContent = "space-between";
         hd.appendChild(el("strong", "", tk.label || `Take ${idx + 1}`));

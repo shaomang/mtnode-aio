@@ -1429,6 +1429,11 @@ function afterCanvasRender() {
       syncCanvasViewportCull(true);
     } catch (_) {}
   }
+  if (window.MTOnboarding && typeof window.MTOnboarding.syncEmptyCanvas === "function") {
+    try {
+      window.MTOnboarding.syncEmptyCanvas();
+    } catch (_) {}
+  }
 }
 
 /* 全屏进入态的「画布外框」两件东西：钉在画布左右边缘的端子层（app.js 的 */
@@ -15198,11 +15203,6 @@ function nodeElement(node) {
     S.selWire = null;
     renderCanvas();
     const items = [];
-    items.push(
-      ctxAction(I18n.t("节点指南"), () => openNodeGuide(node), "node_guide", {
-        iconCls: "guide",
-      }),
-    );
     if (canExplodeBatch(node)) {
       items.push(
         ctxAction(I18n.t("拆分批次"), () => explodeBatchNode(node), "split", {

@@ -73,7 +73,6 @@
     "chat-bubble",
     "dsh-tool-body",
     "dsh-think",
-    "app-docs-ask-msg",
     "mc-user",
     "mc-reply",
   ];

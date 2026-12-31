@@ -44,7 +44,7 @@
 <link rel="stylesheet" href="css/batch.css">
 <link rel="stylesheet" href="css/showcase.css">
 <link rel="stylesheet" href="css/director.css">
-<link rel="stylesheet" href="css/docs.css">
+<link rel="stylesheet" href="css/onboarding.css">
 <link rel="stylesheet" href="css/power-idle.css">
 </head>
 <body>
@@ -90,9 +90,9 @@
         <svg class="btn-stack-ico" viewBox="0 0 16 16" aria-hidden="true"><circle cx="4" cy="4.2" r="2" fill="none" stroke="currentColor" stroke-width="1.25"/><circle cx="12" cy="4.2" r="2" fill="none" stroke="currentColor" stroke-width="1.25"/><circle cx="8" cy="12" r="2" fill="none" stroke="currentColor" stroke-width="1.25"/><path d="M5.7 5.3l1.6 4.8M10.3 5.3l-1.6 4.8M6 4.2h4" fill="none" stroke="currentColor" stroke-width="1.15" stroke-linecap="round"/></svg>
         <span class="btn-stack-txt" data-i18n="算力">算力</span>
       </button>
-      <button type="button" id="btnDocs" class="corner mini btn-stack btn-docs" data-i18n-title="使用手册：界面说明与常见问题" title="使用手册：界面说明与常见问题">
-        <svg class="btn-stack-ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.4 2.6h7.4A1.4 1.4 0 0 1 12.2 4v9.2H4.6A1.2 1.2 0 0 1 3.4 12V2.6z" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linejoin="round"/><path d="M12.2 13.2h.8V4.4A1.4 1.4 0 0 0 11.6 3" fill="none" stroke="currentColor" stroke-width="1.15" stroke-linecap="round"/><path d="M5.6 5.2h4.2M5.6 7.4h4.2M5.6 9.6h2.6" fill="none" stroke="currentColor" stroke-width="1.15" stroke-linecap="round"/></svg>
-        <span class="btn-stack-txt" data-i18n="文档">文档</span>
+      <button type="button" id="btnGuide" class="corner mini btn-stack btn-guide" data-i18n-title="引导：用 Agent 与 MCP 指挥 MTNode" title="引导：用 Agent 与 MCP 指挥 MTNode" aria-label="引导">
+        <svg class="btn-stack-ico" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.8" fill="none" stroke="currentColor" stroke-width="1.25"/><polygon points="10.6,5.4 8.9,8.9 5.4,10.6 7.1,7.1" fill="none" stroke="currentColor" stroke-width="1.15" stroke-linejoin="round"/></svg>
+        <span class="btn-stack-txt" data-i18n="引导">引导</span>
       </button>
       <!-- 讨论区入口：**已隐藏**（讨论区后续可能废除，按钮与界面暂不再暴露）。 -->
       <button type="button" id="btnForum" class="corner mini btn-stack btn-forum" hidden data-i18n-title="MTNode 讨论区：登录后可浏览话题与回复、发话题、回帖并改状态（与创意工坊同一账户）" title="MTNode 讨论区：登录后可浏览话题与回复、发话题、回帖并改状态（与创意工坊同一账户）" aria-label="讨论区">
@@ -760,7 +760,7 @@
 <script src="canvas/popup-timer-nodes.js"></script>
 <script src="canvas/mtnodes-io.js"></script>
 <script src="canvas/take-recorder.js"></script>
-<script src="app-docs.js"></script>
+<script src="app-onboarding.js"></script>
 <script src="app-wf-io.js"></script>
 <!-- 模型形态识别（文本 / 图像生成）：纯函数段，设置页模型徽标、节点服务商 / 模型 -->
 <script src="app-model-kind.js"></script>

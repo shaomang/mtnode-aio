@@ -17,7 +17,7 @@
         { id: "btnShowcase", label: "展示区", defaultVisible: true },
         { id: "btnApps", label: "应用（登录后可见）", defaultVisible: true },
         { id: "btnCompute", label: "算力", defaultVisible: true },
-        { id: "btnDocs", label: "文档", defaultVisible: true },
+        { id: "btnGuide", label: "引导", defaultVisible: true },
         { id: "btnApprovals", label: "审批", defaultVisible: true },
         { id: "btnAccount", label: "账户 / 登录", defaultVisible: true },
         { id: "btnTheme", label: "主题", defaultVisible: true },

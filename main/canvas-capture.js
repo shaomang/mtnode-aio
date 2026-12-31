@@ -8,10 +8,14 @@ function registerCanvasCaptureIpc({ ipcMain, getMainWin, translate }) {
   ipcMain.handle("view:captureRect", async (_e, rect) => {
     const w = getMainWin();
     if (!w || w.isDestroyed()) return { ok: false, error: tr("未知错误") };
-    const x = Math.max(0, Math.round(Number(rect && rect.x) || 0));
-    const y = Math.max(0, Math.round(Number(rect && rect.y) || 0));
-    const width = Math.max(1, Math.round(Number(rect && rect.width) || 0));
-    const height = Math.max(1, Math.round(Number(rect && rect.height) || 0));
+    const zf =
+      w.webContents && typeof w.webContents.getZoomFactor === "function"
+        ? Number(w.webContents.getZoomFactor()) || 1
+        : 1;
+    const x = Math.max(0, Math.round((Number(rect && rect.x) || 0) * zf));
+    const y = Math.max(0, Math.round((Number(rect && rect.y) || 0) * zf));
+    const width = Math.max(1, Math.round((Number(rect && rect.width) || 0) * zf));
+    const height = Math.max(1, Math.round((Number(rect && rect.height) || 0) * zf));
     try {
       const image = await w.webContents.capturePage({ x, y, width, height });
       const size = image.getSize();

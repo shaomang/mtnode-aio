@@ -1085,16 +1085,16 @@ button:disabled:active {
   border-color: var(--orange)
 }
 
-.btn-docs:hover,
-.btn-docs.on {
+.btn-guide:hover,
+.btn-guide.on {
   color: var(--orange2);
   border-color: var(--orange)
 }
 
-/* 右上角「文档 / 讨论 / 审批 / 应用」：尺寸统一到第二排的图标按钮（.btn-ico 的 36×32、
+/* 右上角「引导 / 讨论 / 审批 / 应用」：尺寸统一到第二排的图标按钮（.btn-ico 的 36×32、
    14px 图标 + 9px 文字），此前走 .btn-stack 的 46px → 同风格却比第二排宽 10px。
    只作用于这四个；账户入口（.btn-account）有自己的宽度规则，保持不动。 */
-.topbar .btn-docs,
+.topbar .btn-guide,
 .topbar .btn-forum,
 .topbar .btn-approvals,
 .topbar .btn-apps {
@@ -1111,7 +1111,7 @@ button:disabled:active {
 }
 
 .topbar .btn-showcase .btn-stack-ico,
-.topbar .btn-docs .btn-stack-ico,
+.topbar .btn-guide .btn-stack-ico,
 .topbar .btn-forum .btn-stack-ico,
 .topbar .btn-approvals .btn-stack-ico,
 .topbar .btn-apps .btn-stack-ico {

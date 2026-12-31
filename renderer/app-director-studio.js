@@ -19,6 +19,18 @@
     return n;
   }
 
+  function bindFileDrag(node, pathOrGetter, extra) {
+    const eng = E();
+    if (!node || !eng || typeof eng.bindNativeFileDrag !== "function") return node;
+    return eng.bindNativeFileDrag(node, pathOrGetter, Object.assign({ source: "studio" }, extra || {}));
+  }
+
+  function bindDropZone(node, opts) {
+    const eng = E();
+    if (!node || !eng || typeof eng.bindExternalFileDropZone !== "function") return node;
+    return eng.bindExternalFileDropZone(node, opts);
+  }
+
   function autoFitTextarea(ta, maxH) {
     if (!ta) return;
     const cap = Number(maxH) > 0 ? Number(maxH) : 220;
@@ -623,6 +635,7 @@
 
     cands.forEach((cand) => {
       const card = el("div", "dr-img-cand-card");
+      if (cand.path) bindFileDrag(card, cand.path, { workId: project && project.id, source: "img-cand" });
       const th = el("div", "dr-img-cand-thumb");
       th.dataset.drPeekTrigger = "1";
       attachImageHoverName(th, `${cand.model || "AI"} · ${imageBaseNameOf(cand.path)}`);
@@ -796,6 +809,7 @@
   function createThumbImg(p, opts) {
     const o = opts && typeof opts === "object" ? opts : {};
     const img = document.createElement("img");
+    img.draggable = false;
     const cleanName = String(o.hoverName || imageBaseNameOf(p) || "").trim();
     if (cleanName) {
       img.alt = cleanName;
@@ -1439,6 +1453,7 @@
 
     let curIdx = Math.max(0, Math.min(items.length - 1, Number(o.index) || 0));
     let activeVerPath = "";
+    let curDragPath = "";
     let isFullscreen = false;
     let renderToken = 0;
 
@@ -1455,6 +1470,7 @@
     const hd = el("div", "dr-mpv-hd");
     const hdLt = el("div", "dr-mpv-hd-lt");
     const titleEl = el("span", "dr-mpv-title", "");
+    bindFileDrag(titleEl, () => curDragPath, { workId: project && project.id, source: "preview-title" });
     const countEl = el("span", "dr-mpv-count dr-mono", "");
     const priBadge = el("span", "dr-chip ok dr-mpv-pri-badge", "✓ 主素材");
     priBadge.style.display = "none";
@@ -1640,11 +1656,12 @@
       const it = items[curIdx];
       if (!it) { closeDirectorPreview(); return; }
       const showPath = activeVerPath || String(it.path || "").trim();
+      curDragPath = showPath;
       const mType = detectMediaTypeOf(showPath, activeVerPath ? "" : it.mediaType) || "image";
       const displayName = String(it.name || imageBaseNameOf(showPath) || "媒体预览");
 
       titleEl.textContent = displayName;
-      titleEl.title = showPath;
+      titleEl.title = showPath ? `${showPath}（可拖出到 Windows 文件夹或必剪/剪映）` : "";
       countEl.textContent = `${curIdx + 1} / ${items.length}`;
       priBadge.style.display = it.isPrimary ? "inline-flex" : "none";
       prevBtn.disabled = items.length <= 1;
@@ -1694,6 +1711,7 @@
         } else if (mType === "audio") {
           node = document.createElement("div");
           node.className = "dr-mpv-audio-card";
+          bindFileDrag(node, () => curDragPath, { workId: project && project.id, source: "preview-audio" });
           node.appendChild(el("div", "dr-mpv-audio-ico", "♪"));
           node.appendChild(el("div", "dr-mpv-audio-name", displayName));
           const aud = document.createElement("audio");
@@ -1709,7 +1727,7 @@
           node = document.createElement("img");
           node.src = url;
           node.alt = displayName;
-          node.draggable = false;
+          bindFileDrag(node, () => curDragPath, { workId: project && project.id, allowMediaTarget: true, source: "preview-image" });
           node.title = isFullscreen ? "点击退出全屏" : "点击全屏查看";
           node.onclick = (ev) => { ev.stopPropagation(); setFullscreen(!isFullscreen); };
           node.onload = () => requestAnimationFrame(syncPromptHeight);
@@ -3003,7 +3021,8 @@
   const VOICE_ICON_SPEAKER_SVG = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path><path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path></svg>';
   const VOICE_ICON_STOP_SVG = '<svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"></rect></svg>';
 
-  function stopCardAudio() {
+  function stopCardAudio(opts) {
+    const fromEnded = !!(opts && opts.fromEnded);
     if (_cardAudioBtn) {
       if (_cardAudioBtn._drAudioIdleHtml) {
         _cardAudioBtn.innerHTML = _cardAudioBtn._drAudioIdleHtml;
@@ -3017,11 +3036,13 @@
       _cardAudioBtn = null;
     }
     if (_cardAudioEl) {
-      try {
-        _cardAudioEl.pause();
-        _cardAudioEl.removeAttribute("src");
-        _cardAudioEl.load();
-      } catch (_) {}
+      if (!fromEnded) {
+        try {
+          _cardAudioEl.pause();
+          _cardAudioEl.removeAttribute("src");
+          _cardAudioEl.load();
+        } catch (_) {}
+      }
       _cardAudioEl = null;
     }
     _cardAudioPath = "";
@@ -3051,7 +3072,7 @@
       }
       btnEl.classList.add("is-playing");
     }
-    audio.addEventListener("ended", () => { if (_cardAudioEl === audio) stopCardAudio(); });
+    audio.addEventListener("ended", () => { if (_cardAudioEl === audio) stopCardAudio({ fromEnded: true }); });
     audio.addEventListener("error", () => {
       if (_cardAudioEl === audio) stopCardAudio();
       notify && notify("音频无法播放，请检查文件路径", "warn");
@@ -5016,6 +5037,34 @@
   function renderAudioRefGallery({ asset, project, saveProject, rerender, notify, openModal, closeModal, isChapterAsset }) {
     C().syncAssetRefFields(asset);
     const card = el("div", "dr-layer-card");
+    bindDropZone(card, {
+      allowedKinds: ["audio"],
+      notify,
+      onDropFiles: async (accepted, rejected) => {
+        if (!api().directorImportMedia) { notify("导入接口未就绪", "err"); return; }
+        let added = 0;
+        for (const f of accepted) {
+          const imp = await api().directorImportMedia({ projectId: project.id, srcPath: f.path, category: "audio" });
+          if (!imp || !imp.ok || !imp.path) continue;
+          const norm = String(imp.path).replace(/\\/g, "/").toLowerCase();
+          if (asset.refGallery.some((x) => x && x.path && x.path.replace(/\\/g, "/").toLowerCase() === norm)) continue;
+          asset.refGallery.push({
+            id: C().uid("rg"),
+            label: f.name.replace(/\.[^.]+$/, ""),
+            role: asset.refGallery.length === 0 ? "master" : "take",
+            path: imp.path,
+            isPrimary: asset.refGallery.length === 0,
+          });
+          added++;
+        }
+        if (!added) { notify("未新增音频版本（可能重复或导入失败）", "warn"); return; }
+        asset.placeholder = false;
+        C().syncAssetRefFields(asset);
+        saveProject();
+        rerender();
+        notify(`已拖入并添加 ${added} 个音频版本${rejected.length ? `（已忽略 ${rejected.length} 个不支持的文件）` : ""}`, rejected.length ? "warn" : "ok");
+      },
+    });
     const hd = el("div", "dr-layer-hd");
     const lt = el("div", "dr-row-nw");
     lt.append(el("span", "dr-lbl", `音频版本画廊 (${asset.refGallery.length})`), el("span", "dr-mu", "支持干声/混音/多版本"));
@@ -5066,6 +5115,7 @@
     const listEl = el("div", "dr-audio-ver-list");
     asset.refGallery.forEach((item) => {
       const row = el("div", "dr-audio-ver-row" + (item.isPrimary ? " is-primary" : ""));
+      if (item.path) bindFileDrag(row, item.path, { workId: project && project.id, source: "audio-ver" });
       const playB = el("button", "dr-btn xs dr-audio-play-btn", "▶");
       playB.type = "button";
       playB.title = "试听该版本";
@@ -6784,6 +6834,7 @@
     let curPath = (versions[0] && versions[0].path) || rawVidPath;
     if (curPath && /\.(mp4|mov|webm|mkv|avi|m4v)$/i.test(curPath)) {
       const vCard = el("div", "dr-audio-player-card");
+      bindFileDrag(vCard, () => curPath, { workId: project && project.id, source: "video-inspector" });
       const vid = document.createElement("video");
       vid.controls = true;
       vid.preload = "metadata";
@@ -7394,7 +7445,7 @@
     const srcList = Array.isArray(rawEntries) && rawEntries.length
       ? rawEntries
       : C().collectAllWorkAssets(project, { includeGenerated: true }).filter((e) => e && e.mediaDomain === "video");
-    const isSingleMode = !!mo.singleMode || srcList.length === 1;
+    const isSingleMode = !!mo.singleMode || (!mo.batchMode && srcList.length === 1);
 
     // 批量模式下先按同类组聚合（同一镜头的原片与超分 Take 合并为 1 项，防止出现未超分重复行）
     const candidateEntries = (!isSingleMode && typeof C().groupAssetLibraryEntries === "function")
@@ -7457,6 +7508,26 @@
 
     const body = el("div", "dr-col");
     body.style.gap = "10px";
+
+    if (!isSingleMode) {
+      const modeBar = el("div", "dr-row dr-between");
+      const modeSeg = el("div", "dr-seg");
+      [
+        ["upscale", "✨ 批量超分"],
+        ["interp", "🎞 批量补帧"],
+      ].forEach(([mKey, mLbl]) => {
+        const mb = el("button", opKind === mKey ? "on" : "", mLbl);
+        mb.type = "button";
+        mb.onclick = () => {
+          if (running || opKind === mKey) return;
+          closeModal();
+          openVideoLibBatchPostModal(ctx, mKey, rawEntries, modalOpts);
+        };
+        modeSeg.appendChild(mb);
+      });
+      modeBar.append(modeSeg, el("span", "dr-mu", "建议顺序：先超分，再补帧"));
+      body.appendChild(modeBar);
+    }
 
     const warnHost = el("div", "dr-col");
     warnHost.style.gap = "6px";
@@ -8051,7 +8122,9 @@
         ? (mo.titlePrefix
             ? (isInterp ? `🎞 视频补帧 · ${mo.titlePrefix}` : `✨ 视频超分 · ${mo.titlePrefix}`)
             : (isInterp ? "🎞 视频补帧配置" : "✨ 视频超分配置"))
-        : (isInterp ? "🎞 视频素材库 · 批量补帧" : "✨ 视频素材库 · 批量超分"),
+        : (mo.scopeLabel
+            ? `${isInterp ? "🎞" : "✨"} ${mo.scopeLabel} · ${isInterp ? "批量补帧" : "批量超分"}`
+            : (isInterp ? "🎞 视频素材库 · 批量补帧" : "✨ 视频素材库 · 批量超分")),
       body,
       [
         {
@@ -8779,7 +8852,12 @@
   function renderEntityLibraryMain(container, ctx, entityKind) {
     const { state, project, saveProject, rerender, notify } = ctx;
     const meta = ENTITY_LIB_META[entityKind] || ENTITY_LIB_META.character;
-    const scopeFilter = state.globalAssetScope || "all";
+    const validScopes = new Set(["all", "global", ...(project.chapters || []).map((c) => c.id)]);
+    let scopeFilter = state.globalAssetScope || "all";
+    if (!validScopes.has(scopeFilter)) {
+      scopeFilter = "all";
+      state.globalAssetScope = "all";
+    }
     const onlyPh = !!state.globalAssetPlaceholderOnly;
     const q = String(state.entityLibQuery || "").trim().toLowerCase();
 
@@ -8897,6 +8975,63 @@
 
     const sc = el("div", "dr-scroll");
     sc.dataset.drScroll = `entity-lib-${entityKind}`;
+    bindDropZone(sc, {
+      allowedKinds: ["image"],
+      notify,
+      onDropFiles: async (accepted, rejected) => {
+        if (!api().directorImportMedia) { notify("导入接口未就绪", "err"); return; }
+        const targetCh = (scopeFilter !== "all" && scopeFilter !== "global")
+          ? (project.chapters || []).find((c) => c.id === scopeFilter)
+          : null;
+        let added = 0;
+        let lastAst = null;
+        let lastKey = "";
+        for (const f of accepted) {
+          const stem = f.name.replace(/\.[^.]+$/, "") || `新${meta.singular}`;
+          const imp = await api().directorImportMedia({
+            projectId: project.id,
+            srcPath: f.path,
+            category: targetCh ? "chapter_assets" : "global_assets",
+            assetKind: entityKind,
+            assetName: stem,
+            chapterIndex: targetCh ? (Number(targetCh.index) || 1) : 0,
+            isChapter: !!targetCh,
+          });
+          if (!imp || !imp.ok || !imp.path) continue;
+          const ast = C().createDefaultAsset({
+            kind: entityKind,
+            name: stem,
+            mediaPath: imp.path,
+            placeholder: false,
+            refGallery: [{
+              id: C().uid("rg"),
+              label: stem,
+              role: "ref",
+              path: imp.path,
+              isPrimary: true,
+            }],
+          });
+          C().syncAssetRefFields(ast);
+          if (targetCh) {
+            targetCh.assets.push(ast);
+            lastKey = targetCh.id + ":" + ast.id;
+          } else {
+            project.global.assets.push(ast);
+            lastKey = "global:" + ast.id;
+          }
+          lastAst = ast;
+          added++;
+        }
+        if (!added) { notify("图片导入失败", "err"); return; }
+        if (lastAst) {
+          state.selectedGlobalAssetKey = lastKey;
+          state.selectedGlobalAssetId = lastAst.id;
+        }
+        saveProject();
+        rerender();
+        notify(`已拖入并创建 ${added} 个${meta.singular}资产${rejected.length ? `（已忽略 ${rejected.length} 个不支持的文件）` : ""}`, rejected.length ? "warn" : "ok");
+      },
+    });
     if (!groups.length) {
       sc.appendChild(el("div", "dr-mu", meta.emptyTip));
     } else {
@@ -8919,6 +9054,7 @@
           "div",
           "dr-entity-card" + (isSel ? " on" : "") + (refiningNow || voicingNow ? " is-generating" : "") + (voicingNow ? " is-voice-generating" : ""),
         );
+        if (tp) bindFileDrag(card, tp, { workId: project && project.id, source: "entity-card" });
         card.dataset.drRefineAssetId = a.id || "";
         if (entityKind === "character") card.dataset.drVoiceAssetId = a.id || "";
         cardRefs.push({ grp, ent, slot, card });
@@ -9241,7 +9377,12 @@
   function renderGlobalAssetsMain(container, ctx, fixedDomain) {
     const { state, project, saveProject, rerender, notify } = ctx;
     const domain = fixedDomain || state.globalAssetDomain || "audio"; // audio | video | image | all
-    const scopeFilter = state.globalAssetScope || "all";
+    const validScopes = new Set(["all", "global", "generated", ...(project.chapters || []).map((c) => c.id)]);
+    let scopeFilter = state.globalAssetScope || "all";
+    if (!validScopes.has(scopeFilter)) {
+      scopeFilter = "all";
+      state.globalAssetScope = "all";
+    }
     const kindFilter = state.globalAssetKind || "all";
     const audioRoleFilter = state.globalAudioRole || "all";
     const videoRoleFilter = state.globalVideoRole || "all";
@@ -9252,16 +9393,16 @@
     const audCount = allGroups.filter((g) => g.mediaDomain === "audio").length;
     const vidCount = allGroups.filter((g) => g.mediaDomain === "video").length;
 
-    const list = allEntries
-      .filter((e) => {
-        const dm = e.mediaDomain || C().mediaDomainOfAsset(e.asset);
-        return domain === "all" || dm === domain;
-      })
+    const domainEntries = allEntries.filter((e) => {
+      const dm = e.mediaDomain || C().mediaDomainOfAsset(e.asset);
+      return domain === "all" || dm === domain;
+    });
+    const list = domainEntries
       .filter((e) => {
         if (scopeFilter === "all") return true;
         if (scopeFilter === "global") return e.scope === "global";
         if (scopeFilter === "generated") return e.scope === "generated";
-        return e.chapterId === scopeFilter && e.scope === "chapter";
+        return e.chapterId === scopeFilter && (e.scope === "chapter" || e.scope === "generated");
       })
       .filter((e) => {
         if (domain === "audio") {
@@ -9315,7 +9456,17 @@
 
     const lPh = el("div", "dr-ph");
     const sSel = el("select", "dr-select sm");
-    [["all", "全部来源"], ["global", "全局通用"], ...(project.chapters || []).map((c) => [c.id, `第${c.index}章 · ${c.title}`]), ["generated", "生成产物 / 预演"]].forEach(([id, lbl]) => {
+    const countScopeGroups = (pred) => C().groupAssetLibraryEntries(domainEntries.filter(pred)).length;
+    const scopeOptions = [
+      ["all", `全部来源 (${countScopeGroups(() => true)})`],
+      ["global", `全局通用 (${countScopeGroups((e) => e.scope === "global")})`],
+      ...(project.chapters || []).map((c) => [
+        c.id,
+        `第${c.index}章 · ${c.title} (${countScopeGroups((e) => e.chapterId === c.id && (e.scope === "chapter" || e.scope === "generated"))})`,
+      ]),
+      ["generated", `生成产物 / 预演 (${countScopeGroups((e) => e.scope === "generated")})`],
+    ];
+    scopeOptions.forEach(([id, lbl]) => {
       const o = el("option", "", lbl); o.value = id; if (scopeFilter === id) o.selected = true; sSel.appendChild(o);
     });
     sSel.onchange = () => { state.globalAssetScope = sSel.value; rerender(); };
@@ -9397,6 +9548,72 @@
 
     const sc = el("div", "dr-scroll");
     sc.dataset.drScroll = "gassets-list";
+    const libAllowedKinds = domain === "video" ? ["video"] : domain === "audio" ? ["audio"] : domain === "image" ? ["image"] : ["image", "video", "audio"];
+    bindDropZone(sc, {
+      allowedKinds: libAllowedKinds,
+      notify,
+      onDropFiles: async (accepted, rejected) => {
+        if (!api().directorImportMedia) { notify("导入接口未就绪", "err"); return; }
+        const targetCh = (scopeFilter !== "all" && scopeFilter !== "global" && scopeFilter !== "generated")
+          ? (project.chapters || []).find((c) => c.id === scopeFilter)
+          : null;
+        let added = 0;
+        let lastAst = null;
+        let lastKey = "";
+        for (const f of accepted) {
+          const stem = f.name.replace(/\.[^.]+$/, "") || "导入素材";
+          const astKind = f.kind === "audio"
+            ? "audio"
+            : f.kind === "video"
+              ? "video"
+              : (kindFilter !== "all" && kindFilter !== "audio" && kindFilter !== "video" ? kindFilter : "prop");
+          const impCat = f.kind === "audio" ? "audio" : (targetCh ? "chapter_assets" : "global_assets");
+          const imp = await api().directorImportMedia({
+            projectId: project.id,
+            srcPath: f.path,
+            category: impCat,
+            assetKind: astKind,
+            assetName: stem,
+            chapterIndex: targetCh ? (Number(targetCh.index) || 1) : 0,
+            isChapter: !!targetCh,
+          });
+          if (!imp || !imp.ok || !imp.path) continue;
+          const ast = C().createDefaultAsset({
+            kind: astKind,
+            name: stem,
+            mediaPath: imp.path,
+            placeholder: false,
+            audioProfile: astKind === "audio" ? { role: audioRoleFilter !== "all" ? audioRoleFilter : "bgm" } : undefined,
+            videoRole: astKind === "video" ? (videoRoleFilter !== "all" ? videoRoleFilter : "ref_clip") : undefined,
+            refGallery: [{
+              id: C().uid("rg"),
+              label: stem,
+              role: astKind === "audio" ? "master" : astKind === "video" ? "ref_clip" : "ref",
+              path: imp.path,
+              isPrimary: true,
+            }],
+          });
+          C().syncAssetRefFields(ast);
+          if (targetCh) {
+            targetCh.assets.push(ast);
+            lastKey = targetCh.id + ":" + ast.id;
+          } else {
+            project.global.assets.push(ast);
+            lastKey = "global:" + ast.id;
+          }
+          lastAst = ast;
+          added++;
+        }
+        if (!added) { notify("素材导入失败", "err"); return; }
+        if (lastAst) {
+          state.selectedGlobalAssetKey = lastKey;
+          state.selectedGlobalAssetId = lastAst.id;
+        }
+        saveProject();
+        rerender();
+        notify(`已拖入并导入 ${added} 个素材${rejected.length ? `（已忽略 ${rejected.length} 个不支持的文件）` : ""}`, rejected.length ? "warn" : "ok");
+      },
+    });
     if (!list.length) {
       const emptyTip = domain === "audio"
         ? "音频素材库暂无内容，点击「+ 配音 / + 配乐 / + 音效」或「从素材库引入」。"
@@ -9458,6 +9675,7 @@
         ? C().collectVideoVersionsForEntry(project, ent)
         : [];
       const defaultVidPath = entDomain === "video" ? ((vidVersions[0] && vidVersions[0].path) || tp) : tp;
+      if (defaultVidPath) bindFileDrag(card, defaultVidPath, { workId: project && project.id, source: "asset-card" });
       const vidPeekOpts = vidVersions.length > 1 ? { versions: vidVersions } : undefined;
       const kindLabel = (C().ASSET_KINDS.find((k) => k.id === a.kind) || {}).label || a.kind;
 
@@ -10187,6 +10405,42 @@
     rtBtns.append(addPhB, addB);
     hd.append(lt, rtBtns);
     card.appendChild(hd);
+    bindDropZone(card, {
+      allowedKinds: ["image"],
+      notify,
+      onDropFiles: async (accepted, rejected) => {
+        if (!api().directorImportMedia) { notify("导入接口未就绪", "err"); return; }
+        let added = 0;
+        for (const f of accepted) {
+          const imp = await api().directorImportMedia({
+            projectId: project.id,
+            srcPath: f.path,
+            category: impCat,
+            assetKind: asset.kind || "other",
+            assetName: asset.handle || asset.name || "",
+            chapterIndex: ownerChRef ? (Number(ownerChRef.index) || 1) : 0,
+            isChapter: isChAsset,
+          });
+          if (!imp || !imp.ok || !imp.path) continue;
+          const norm = String(imp.path).replace(/\\/g, "/").toLowerCase();
+          if (asset.refGallery.some((x) => x.path && x.path.replace(/\\/g, "/").toLowerCase() === norm)) continue;
+          asset.refGallery.push({
+            id: "rg_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 5),
+            label: f.name.replace(/\.[^.]+$/, ""),
+            role: "ref",
+            path: imp.path,
+            isPrimary: !asset.refGallery.some((x) => !!x.path),
+          });
+          added++;
+        }
+        if (!added) { notify("未新增参考图（可能重复或导入失败）", "warn"); return; }
+        asset.placeholder = false;
+        C().syncAssetRefFields(asset);
+        saveProject();
+        rerender();
+        notify(`已拖入并添加 ${added} 张参考图${rejected.length ? `（已忽略 ${rejected.length} 个不支持的文件）` : ""}`, rejected.length ? "warn" : "ok");
+      },
+    });
 
     if (!asset.refGallery.length) {
       card.appendChild(el("div", "dr-mu", "暂无参考图，可添加概念图、三视图、Logo 修正图或人脸参考图。"));
@@ -10280,6 +10534,7 @@
       const refName = String(item.label || "").trim() || (isPh ? "待补图" : (imageBaseNameOf(item.path).replace(/\.[^.]+$/, "") || "参考图"));
       const isSelected = !!(initialSelRef && initialSelRef.id === item.id);
       const it = el("div", "dr-rg-item" + (item.isPrimary ? " is-primary" : "") + (isPh ? " is-placeholder" : "") + (isSelected ? " is-selected" : ""));
+      if (!isPh && item.path) bindFileDrag(it, item.path, { workId: project && project.id, source: "ref-gallery" });
       itemEls.set(item.id, it);
       it.onclick = () => {
         selectRefInPlace(item);

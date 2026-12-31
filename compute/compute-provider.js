@@ -302,6 +302,14 @@ function createComputeProvider(opts) {
       connected: !!(ws && ws.connected),
       draining,
       stopAfterCurrent,
+      state: !running
+        ? "stopped"
+        : draining
+          ? "draining"
+          : activeJob || postRunCleanup || offerInFlight
+            ? "busy"
+            : "idle",
+      cleaningUp: !!postRunCleanup,
       deviceId: String(cfg.deviceId || ""),
       deviceName: String(cfg.deviceName || os.hostname()),
       mode: String(cfg.providerMode || "private_only"),
@@ -409,6 +417,7 @@ function createComputeProvider(opts) {
       if (!adapter) return decline("unsupported_model");
       const curCfg = getConfig() || {};
       const cap = await adapter.probeCapability(adapterDeps, curCfg);
+      if (!running || draining) return decline("draining");
       if (!cap || !cap.installed) return decline("model_not_installed");
       if (modelId === "minimax-h3" && skuId.startsWith("h3:1080p:") && !cap.allow1080p) {
         return decline("h3_1080p_not_enabled");
@@ -463,7 +472,11 @@ function createComputeProvider(opts) {
         return decline("vram_probe_error", String((e && e.message) || e));
       }
 
-      /* 3. 协商临时 X25519 密钥对并回复 JOB_ACCEPT */
+      /* 3. 协商临时 X25519 密钥对并回复 JOB_ACCEPT（再次确认未进入优雅停止） */
+      if (!running || draining) {
+        releaseLocalLock();
+        return decline("draining");
+      }
       const kp = computeCrypto.generateKeyPair();
       let sessionKeys;
       try {
@@ -510,6 +523,12 @@ function createComputeProvider(opts) {
       });
     } finally {
       offerInFlight = false;
+      if (stopAfterCurrent && !activeJob && !postRunCleanup) {
+        stop({ immediate: true });
+        if (typeof o.onAutoStopped === "function") {
+          try { o.onAutoStopped(); } catch {}
+        }
+      }
     }
   }
 
@@ -1126,7 +1145,7 @@ function createComputeProvider(opts) {
   function stop(stopOpts) {
     const optsArg = stopOpts && typeof stopOpts === "object" ? stopOpts : {};
     const immediate = !!optsArg.immediate;
-    if (running && activeJob && !immediate) {
+    if (running && (activeJob || offerInFlight || postRunCleanup) && !immediate) {
       draining = true;
       stopAfterCurrent = true;
       sendHeartbeat({ fresh: true }).catch(() => {});

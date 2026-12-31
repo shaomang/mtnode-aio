@@ -12,15 +12,26 @@ const path = require("path");
 
 const STORE_FILE = "inflight-cloud-tasks.json";
 const TASK_TTL_MS = 24 * 60 * 60 * 1000;
-const MAX_RESUME_ATTEMPTS = 3;
+const MAX_RESUME_ATTEMPTS = 8;
 
 const TRANSIENT_ERR_RE =
-  /fetch failed|econnreset|etimedout|enotfound|eai_again|socket hang up|network|timeout|aborted by network|502|503|504|bad gateway|service unavailable|gateway timeout/i;
+  /fetch failed|econnreset|etimedout|enotfound|eai_again|socket hang up|other side closed|terminated|network|timeout|aborted by network|too many requests|throttl|rate limit|408|429|500|502|503|504|bad gateway|service unavailable|gateway timeout|超时|限流|过于频繁|系统繁忙|下载.*失败|文件为空/i;
+
+/* 仅当明确确认上游终态失败或本地不可恢复业务错误时才返回 true。
+   未知错误/网络抖动/限流/5xx/下载失败一律返回 false，确保未收回的 taskId 不被误删。 */
+const TERMINAL_FAILURE_RE =
+  /请求已中止|(?:任务失败|生成失败)[^）)]*?(?:FAILED|ERROR|CANCELED|CANCELLED)|\b(?:TASK_FAILED|TASK_CANCELED|TASK_CANCELLED)\b|task[_\s-]*not[_\s-]*found|任务不存在|任务已过期|HTTP\s*404\b|InvalidParameter|ContentViolation|内容安全|审核未通过|违规|敏感词|余额不足|HTTP\s*(?:400|402|403|422)\b|找不到目标分镜|找不到修复目标|作品不存在|E_NOT_FOUND/i;
 
 function isTransientResumeError(errMsg) {
   const s = String(errMsg || "").trim();
   if (!s) return false;
   return TRANSIENT_ERR_RE.test(s);
+}
+
+function isTerminalTaskFailure(errMsg) {
+  const s = String(errMsg || "").trim();
+  if (!s) return false;
+  return TERMINAL_FAILURE_RE.test(s);
 }
 
 function readJsonSafe(filePath, fallback) {
@@ -242,6 +253,7 @@ function createCloudTaskStore(opts) {
 module.exports = {
   createCloudTaskStore,
   isTransientResumeError,
+  isTerminalTaskFailure,
   TASK_TTL_MS,
   MAX_RESUME_ATTEMPTS,
   STORE_FILE,

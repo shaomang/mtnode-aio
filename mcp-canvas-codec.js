@@ -55,7 +55,7 @@ const COMPACT_DESCRIPTIONS = {
   mtnode_catalog:
     "Discover or expand MTNode's other tools (media/generate/run/vision/assets/db/gui/dev). Default brief; pass tool:\"...\" or detail:\"full\".",
   mtnode_app:
-    "App actions: status, list_workflows, rename_workflow, delete_workflow, select_nodes, undo, redo, export_canvas_png, list_dsh_plugins.",
+    "App actions: workflows, select, undo/redo, PNG, DSH plugins, proxy, UI scale.",
   mtnode_vision:
     "Inspect a local image file with a multimodal vision model (imagePath + question).",
   mtnode_db:

@@ -1255,8 +1255,7 @@ function bindOpenableContentClicks() {
         a.closest(".dsh-msg-body") ||
         a.closest(".dsh-tool-body") ||
         a.closest(".dsh-think") ||
-        a.closest(".chat-bubble") ||
-        a.closest(".app-docs-ask-msg");
+        a.closest(".chat-bubble");
       if (!inContent) return;
       const href = String(a.getAttribute("href") || "");
       if (!href || href.charAt(0) === "#") return;

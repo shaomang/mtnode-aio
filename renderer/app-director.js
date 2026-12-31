@@ -87,6 +87,7 @@
     ffmpegStatus: { available: false },
     mcpLive: { status: {}, audit: [], jobs: [] },
     activeRunText: "",
+    activeRunKind: "",
     copilotOpen: false,
     copilotDraft: "",
     saveTimer: 0,
@@ -152,6 +153,7 @@
   function createThumbImg(p, opts) {
     const o = opts && typeof opts === "object" ? opts : {};
     const img = document.createElement("img");
+    img.draggable = false;
     const isVid = /\.(mp4|mov|webm|mkv|avi|m4v)$/i.test(String(p || ""));
     const url = thumbUrlOf(p, o.edge || 320);
     const loadedSet = window.__drLoadedThumbUrls || (window.__drLoadedThumbUrls = new Set());
@@ -195,6 +197,13 @@
       }
     };
     return img;
+  }
+
+  function bindFileDrag(node, pathOrGetter, extra) {
+    const eng = E();
+    if (!node || !eng || typeof eng.bindNativeFileDrag !== "function") return node;
+    const workId = (state && state.project && state.project.id) || "";
+    return eng.bindNativeFileDrag(node, pathOrGetter, Object.assign({ workId, source: "director" }, extra || {}));
   }
 
   /* ── 管理员双重门禁 ─────────────────────────────────────────────────────── */
@@ -762,6 +771,58 @@
     render();
   }
 
+  function setRunPill(text, kind) {
+    const t = String(text || "").trim();
+    const k = t ? String(kind || "run") : "";
+    state.activeRunText = t;
+    state.activeRunKind = k;
+    const pill = qid("drRunPill");
+    if (!pill) return;
+    pill.textContent = t;
+    pill.style.display = t ? "inline-flex" : "none";
+    pill.classList.toggle("is-done", k === "done");
+    pill.classList.toggle("is-err", k === "err");
+    if (k === "done" || k === "err") {
+      pill.title = `${t}（点击隐藏）`;
+      pill.onclick = () => setRunPill("", "");
+    } else {
+      pill.title = t;
+      pill.onclick = null;
+    }
+  }
+
+  function findCanvasNodeTitle(nodeId) {
+    const id = String(nodeId || "").trim();
+    if (!id || typeof S === "undefined" || !S || !S.wf || !Array.isArray(S.wf.nodes)) return "";
+    const nd = S.wf.nodes.find((x) => x && x.id === id);
+    return String((nd && nd.title) || "").trim();
+  }
+
+  function formatJobDisplayLabel(job) {
+    if (!job) return "";
+    if (job.shotLabel) return String(job.shotLabel).trim();
+    const c = String(job.shotCode || "").trim();
+    const t = String(job.shotTitle || "").trim();
+    if (c && t && t !== c) return `${c} · ${t}`;
+    return c || t || "";
+  }
+
+  function matchDirectorVideoJobByNodeId(nodeId) {
+    const jobs = window.__drVideoGenJobs;
+    if (!jobs || typeof jobs.values !== "function" || !jobs.size) return null;
+    const nid = String(nodeId || "").trim();
+    if (nid.startsWith("dir_vid_")) {
+      for (const j of jobs.values()) {
+        if (j && j.shotId && nid.startsWith(`dir_vid_${j.shotId}_`)) return j;
+      }
+    } else if (nid.startsWith("dir_vfix_")) {
+      for (const j of jobs.values()) {
+        if (j && j.isFix) return j;
+      }
+    }
+    return jobs.values().next().value || null;
+  }
+
   async function enterDirector() {
     if (!directorSyncEntry()) {
       notify("仅测试管理员账号 ms2308 可进入导演台", "err");
@@ -773,13 +834,52 @@
       return false;
     }
     state.entered = true;
+    ensureVideoGenListener();
     if (!state.unsubProgress && E()) {
       state.unsubProgress = E().subscribeProgress((kind, d) => {
-        const msg = (d && (d.message || d.stage || d.status)) || "";
+        const nodeId = String((d && d.nodeId) || "").trim();
+        const stage = String((d && d.stage) || "").toLowerCase();
+        const msg = String((d && (d.message || d.stage || d.status)) || "").trim();
+        const isDirectorVidNode = /^dir_(?:vid|vfix)_/.test(nodeId);
+        const hasActiveDirVid = !!(window.__drVideoGenJobs && window.__drVideoGenJobs.size > 0);
+        if (stage === "done") {
+          if (isDirectorVidNode) {
+            if (state.activeRunKind !== "done" && !hasActiveDirVid && state.activeRunKind === "run") {
+              setRunPill("✓ 已完成视频下载", "done");
+            }
+            return;
+          }
+          const ndTitle = findCanvasNodeTitle(nodeId);
+          setRunPill(`✓ 已完成 ${ndTitle || "视频下载"}`, "done");
+          return;
+        }
+        if (isDirectorVidNode) {
+          if (!hasActiveDirVid) return;
+          const matched = matchDirectorVideoJobByNodeId(nodeId);
+          const lbl = formatJobDisplayLabel(matched);
+          if (msg) setRunPill(`[video] ${lbl ? lbl + " · " : ""}${msg}`, "run");
+          return;
+        }
+        if (kind === "h3") {
+          if (d && (d.done || stage === "done" || d.phase === "done")) {
+            if (!hasActiveDirVid && state.activeRunKind === "run" && state.activeRunText.startsWith("[h3]")) {
+              setRunPill("✓ 已完成视频生成", "done");
+            }
+            return;
+          }
+          if (d && (d.cancelled || d.error)) {
+            if (!hasActiveDirVid) {
+              if (d.cancelled) setRunPill("", "");
+              else setRunPill(`✗ ${String(d.error || "生成失败").slice(0, 60)}`, "err");
+            }
+            return;
+          }
+          if (msg) setRunPill(`[h3] ${msg}`, "run");
+          return;
+        }
         if (msg) {
-          state.activeRunText = `[${kind}] ${msg}`;
-          const pill = qid("drRunPill");
-          if (pill) { pill.textContent = state.activeRunText; pill.style.display = "inline-flex"; }
+          const ndTitle = findCanvasNodeTitle(nodeId);
+          setRunPill(`[${kind}] ${ndTitle ? ndTitle + " · " : ""}${msg}`, "run");
         }
       });
     }
@@ -1365,8 +1465,9 @@
     const head = el("div", "dr-hover-head");
     head.appendChild(el("span", "", o.badgeText ? `${o.badgeText} · @${asset.handle || asset.name}` : `@${asset.handle || asset.name}`));
     const tags = el("div", "dr-hover-head-tags");
-    tags.appendChild(el("span", "dr-chip", kindMeta.label || (dom === "video" ? "视频" : dom === "audio" ? "音频" : asset.kind || "素材")));
-    tags.appendChild(el("span", isReferenced ? "dr-chip ok" : "dr-chip wa", isReferenced ? "已引用" : "未引用"));
+    tags.appendChild(el("span", "dr-chip", o.kindLabel || kindMeta.label || (dom === "video" ? "视频" : dom === "audio" ? "音频" : asset.kind || "素材")));
+    const stCls = o.statusTone === "er" ? "dr-chip er" : o.statusTone === "wa" ? "dr-chip wa" : o.statusTone === "ok" ? "dr-chip ok" : (isReferenced ? "dr-chip ok" : "dr-chip wa");
+    tags.appendChild(el("span", stCls, o.statusText || (isReferenced ? "已引用" : "未引用")));
     head.appendChild(tags);
     card.appendChild(head);
 
@@ -1398,7 +1499,7 @@
       if (meta) card.appendChild(el("div", "dr-mu", meta));
     }
 
-    const scopeText = asset._source === "global" ? "全局素材" : "本章素材";
+    const scopeText = o.scopeText || (asset._source === "global" ? "全局素材" : "本章素材");
     const desc = String(asset.appearancePrompt || asset.description || "").trim();
     card.appendChild(el("div", "dr-mu", `${scopeText}${desc ? " · " + desc.slice(0, 140) + (desc.length > 140 ? "…" : "") : ""}`));
     if (tp) card.appendChild(el("div", "dr-hover-path", tp));
@@ -1416,11 +1517,12 @@
     if (!hl) return null;
     if (ta && typeof ta.scrollTop === "number" && hl.scrollTop !== ta.scrollTop) hl.scrollTop = ta.scrollTop;
     if (ta && typeof ta.scrollLeft === "number" && hl.scrollLeft !== ta.scrollLeft) hl.scrollLeft = ta.scrollLeft;
-    const spans = hl.querySelectorAll(".dr-tok-ref[data-asset-id]");
+    const spans = hl.querySelectorAll(".dr-tok-ref[data-asset-id], .dr-tok-ref[data-first-frame='1'], .dr-tok-ref[data-aligned='1']");
     let bestFuzzy = null;
     let bestDist = Infinity;
     for (const sp of spans) {
-      if (!sp || !sp.dataset || !sp.dataset.assetId) continue;
+      if (!sp || !sp.dataset) continue;
+      if (!sp.dataset.assetId && sp.dataset.firstFrame !== "1" && sp.dataset.aligned !== "1") continue;
       const rects = typeof sp.getClientRects === "function" ? Array.from(sp.getClientRects()) : [sp.getBoundingClientRect()];
       for (const r of rects) {
         if (!r || r.width <= 0 || r.height <= 0) continue;
@@ -1436,10 +1538,69 @@
     return bestFuzzy;
   }
 
-  function bindPromptRefHover(ta, hl, effAssets, shot) {
+  function bindPromptRefHover(ta, hl, effAssets, shot, chapter) {
     if (!ta || !hl) return;
     ta.addEventListener("mousemove", (e) => {
       const hit = hitRefSpan(hl, ta, e.clientX, e.clientY);
+      if (hit && hit.dataset.firstFrame === "1") {
+        const ds = hit.dataset;
+        const isPrevTail = ds.prevTail === "1";
+        const srcCode = ds.sourceShot || "";
+        const fp = ds.previewPath || "";
+        const slotTag = ds.slotTag || ("@" + (ds.handle || "图1"));
+        const hasVid = ds.prevHasVideo === "1";
+        const desc = isPrevTail
+          ? (fp
+              ? `生成时将使用 ${srcCode || "上一片段"} 的尾帧作为本片段首帧。`
+              : hasVid
+                ? `已衔接 ${srcCode || "上一片段"} 尾帧，生成时自动抽取该视频尾帧作为首帧。`
+                : `已勾选衔接上一片段尾帧，但${srcCode ? " " + srcCode : "前序片段"} 尚无视频/尾帧。`)
+          : (fp ? "本片段首帧参考图。" : "本片段首帧参考图尚未就绪。");
+        showHoverCard(
+          {
+            kind: "video_frame",
+            name: ds.previewName || (isPrevTail ? "上一片段尾帧" : "首帧参考"),
+            handle: ds.previewHandle || (isPrevTail ? "上一镜尾帧" : "首帧"),
+            mediaPath: fp,
+            description: desc,
+          },
+          e.clientX,
+          e.clientY,
+          true,
+          {
+            overridePath: fp,
+            badgeText: slotTag,
+            kindLabel: isPrevTail ? "首帧衔接" : "视频首帧",
+            statusText: fp ? (isPrevTail ? "尾帧已就绪" : "已就绪") : (hasVid ? "待抽尾帧" : "尚无视频"),
+            statusTone: fp ? "ok" : (hasVid ? "wa" : "er"),
+            scopeText: isPrevTail ? "前序片段尾帧" : "本片段首帧",
+          },
+        );
+        return;
+      }
+      if (hit && hit.dataset.aligned === "1") {
+        const ds = hit.dataset;
+        showHoverCard(
+          {
+            name: ds.previewName || "剪辑台对轨音频",
+            handle: ds.previewHandle || "对轨音频",
+            kind: "audio",
+            description: "将在提交生成时按当前片段时间区间精确截取混音传入。",
+            _source: "chapter",
+          },
+          e.clientX,
+          e.clientY,
+          true,
+          {
+            badgeText: ds.slotTag || "@音频1",
+            kindLabel: "对轨音频",
+            statusText: "已绑定",
+            statusTone: "ok",
+            scopeText: "剪辑台音频轨",
+          },
+        );
+        return;
+      }
       if (hit && hit.dataset.assetId) {
         const ast = (effAssets || []).find((a) => a && a.id === hit.dataset.assetId);
         if (ast) {
@@ -1456,13 +1617,15 @@
             }
             isRef = C().shotIsRefActive(shot, ast.id);
           }
-          const badgeText = picked && picked.refToken ? picked.refToken : (picked && (picked.label || picked.subKey)) || "";
+          const baseBadge = picked && picked.refToken ? picked.refToken : (picked && (picked.label || picked.subKey)) || "";
+          const slotTag = hit.dataset.slotTag || "";
+          const badgeText = slotTag ? (baseBadge ? `${slotTag} · ${baseBadge}` : slotTag) : baseBadge;
           showHoverCard(
             ast,
             e.clientX,
             e.clientY,
             isRef,
-            picked && picked.path ? { overridePath: picked.path, badgeText } : undefined,
+            picked && picked.path ? { overridePath: picked.path, badgeText } : (badgeText ? { badgeText } : undefined),
           );
           return;
         }
@@ -1687,9 +1850,29 @@
     render();
   }
 
+  function refTokenDataAttrs(tok) {
+    return (
+      ` data-handle="${escHtml(tok.handle || "")}"` +
+      ` data-asset-id="${escHtml(tok.assetId || "")}"` +
+      ` data-ref-id="${escHtml(tok.refId || "")}"` +
+      ` data-variant="${escHtml(tok.variant || "")}"` +
+      ` data-slot-tag="${escHtml(tok.slotTag || "")}"` +
+      ` data-slot-role="${escHtml(tok.slotRole || "")}"` +
+      ` data-first-frame="${tok.isFirstFrame ? "1" : ""}"` +
+      ` data-prev-tail="${tok.isPrevTail ? "1" : ""}"` +
+      ` data-aligned="${tok.isAlignedAudio ? "1" : ""}"` +
+      ` data-preview-path="${escHtml(tok.previewPath || "")}"` +
+      ` data-preview-name="${escHtml(tok.previewName || "")}"` +
+      ` data-preview-handle="${escHtml(tok.previewHandle || "")}"` +
+      ` data-source-shot="${escHtml(tok.sourceShotCode || "")}"` +
+      ` data-prev-ready="${tok.prevTailReady ? "1" : ""}"` +
+      ` data-prev-has-video="${tok.prevTailHasVideo ? "1" : ""}"`
+    );
+  }
+
   /* ── 结构化代码高亮分镜提示词编辑器 ───────────────────────────────────── */
-  function buildHighlightedHtml(text, effAssets, shot) {
-    const tokens = C().tokenizeStructuredPrompt(text, effAssets, shot);
+  function buildHighlightedHtml(text, effAssets, shot, chapter) {
+    const tokens = C().tokenizeStructuredPrompt(text, effAssets, shot, chapter);
     let html = "";
     for (const tok of tokens) {
       const txt = escHtml(tok.text);
@@ -1697,7 +1880,7 @@
       else if (tok.type === "time_seg") html += `<span class="dr-tok-time">${txt}</span>`;
       else if (tok.type === "asset_ref") {
         const cls = !tok.resolved ? "dr-tok-ref missing" : tok.referenced ? "dr-tok-ref" : "dr-tok-ref unlinked";
-        html += `<span class="${cls}" data-handle="${escHtml(tok.handle)}" data-asset-id="${escHtml(tok.assetId)}" data-ref-id="${escHtml(tok.refId || "")}" data-variant="${escHtml(tok.variant || "")}">${txt}</span>`;
+        html += `<span class="${cls}"${refTokenDataAttrs(tok)}>${txt}</span>`;
       } else if (tok.type === "camera_kw") html += `<span class="dr-tok-cam">${txt}</span>`;
       else if (tok.type === "audio_kw") html += `<span class="dr-tok-aud">${txt}</span>`;
       else if (tok.type === "rule_kw") html += `<span class="dr-tok-rule">${txt}</span>`;
@@ -1707,8 +1890,8 @@
     return html;
   }
 
-  function buildPseudoDescHtml(text, effAssets, shot) {
-    const tokens = C().tokenizePseudoShotDesc(text, effAssets, shot);
+  function buildPseudoDescHtml(text, effAssets, shot, chapter) {
+    const tokens = C().tokenizePseudoShotDesc(text, effAssets, shot, chapter);
     let html = "";
     for (const tk of tokens) {
       if (tk.type === "nl") html += "\n";
@@ -1719,13 +1902,13 @@
       else if (tk.type === "str") html += `<span class="dr-tok-str">${escHtml(tk.text)}</span>`;
       else if (tk.type === "ref") {
         const cls = tk.resolved ? (tk.referenced ? "dr-tok-ref" : "dr-tok-ref unlinked") : "dr-tok-ref broken";
-        html += `<span class="${cls}" data-asset-id="${escHtml(tk.assetId || "")}" data-ref-id="${escHtml(tk.refId || "")}" data-variant="${escHtml(tk.variant || "")}">${escHtml(tk.text)}</span>`;
+        html += `<span class="${cls}"${refTokenDataAttrs(tk)}>${escHtml(tk.text)}</span>`;
       } else html += escHtml(tk.text);
     }
     return html + "\n";
   }
 
-  function renderShotDescEditor(shot, _work, _chapter, effAssets) {
+  function renderShotDescEditor(shot, _work, chapter, effAssets) {
     const wrap = el("div", "dr-pe-wrap");
     const stage = el("div", "dr-pe-stage");
     stage.style.minHeight = "110px";
@@ -1735,13 +1918,13 @@
     ta.spellcheck = false;
     ta.placeholder = "编写与模型品牌无关的通用分镜剧情：交代本段起承转合、主体动作、情绪节拍与 @素材引用…";
     ta.value = shot.storyDesc || "";
-    hl.innerHTML = buildPseudoDescHtml(ta.value, effAssets, shot);
+    hl.innerHTML = buildPseudoDescHtml(ta.value, effAssets, shot, chapter);
     const commitStory = (v) => { shot.storyDesc = v; };
 
     ta.addEventListener("scroll", () => { hl.scrollTop = ta.scrollTop; hl.scrollLeft = ta.scrollLeft; hideAcPop(); });
     ta.addEventListener("input", () => {
       shot.storyDesc = ta.value;
-      hl.innerHTML = buildPseudoDescHtml(ta.value, effAssets, shot);
+      hl.innerHTML = buildPseudoDescHtml(ta.value, effAssets, shot, chapter);
       saveProject(true);
       const pos = ta.selectionStart || 0;
       const m = ta.value.slice(0, pos).match(/@([^\s@]{0,48})$/);
@@ -1752,13 +1935,13 @@
     ta.addEventListener("keydown", (e) => {
       handleAcPopKeydown(e, ta, shot, commitStory);
     });
-    bindPromptRefHover(ta, hl, effAssets, shot);
+    bindPromptRefHover(ta, hl, effAssets, shot, chapter);
     stage.append(hl, ta);
     wrap.appendChild(stage);
     return wrap;
   }
 
-  function renderSubShotCardEditor(subShot, segShot, _work, _chapter, effAssets) {
+  function renderSubShotCardEditor(subShot, segShot, _work, chapter, effAssets) {
     const wrap = el("div", "dr-pe-wrap dr-subshot-pe");
     const stage = el("div", "dr-pe-stage dr-subshot-stage");
     const hl = el("div", "dr-pe-hl");
@@ -1767,13 +1950,13 @@
     ta.spellcheck = false;
     ta.placeholder = "分镜画面动作、构图与 @引用…";
     ta.value = subShot.description || "";
-    hl.innerHTML = buildPseudoDescHtml(ta.value, effAssets, segShot);
+    hl.innerHTML = buildPseudoDescHtml(ta.value, effAssets, segShot, chapter);
     const commitSub = (v) => { subShot.description = v; };
 
     ta.addEventListener("scroll", () => { hl.scrollTop = ta.scrollTop; hl.scrollLeft = ta.scrollLeft; hideAcPop(); });
     ta.addEventListener("input", () => {
       subShot.description = ta.value;
-      hl.innerHTML = buildPseudoDescHtml(ta.value, effAssets, segShot);
+      hl.innerHTML = buildPseudoDescHtml(ta.value, effAssets, segShot, chapter);
       saveProject(true);
       const pos = ta.selectionStart || 0;
       const m = ta.value.slice(0, pos).match(/@([^\s@]{0,48})$/);
@@ -1784,7 +1967,7 @@
     ta.addEventListener("keydown", (e) => {
       handleAcPopKeydown(e, ta, segShot, commitSub);
     });
-    bindPromptRefHover(ta, hl, effAssets, segShot);
+    bindPromptRefHover(ta, hl, effAssets, segShot, chapter);
     stage.append(hl, ta);
     wrap.appendChild(stage);
     return wrap;
@@ -1891,8 +2074,38 @@
                   : "生成时自动提取上一镜视频尾帧作为首帧（默认不自动连接）。批量并发时将提示改为串行生成或取消首帧参考。",
               };
             }
-            const rh = typeof C().findAssetRefByToken === "function" ? C().findAssetRefByToken(key, effAssets, shot) : null;
-            const ast = (rh && rh.asset) || C().findAssetByHandle(key, effAssets, shot);
+            const rh = typeof C().findAssetRefByToken === "function" ? C().findAssetRefByToken(key, effAssets, shot, chapter) : null;
+            if (rh && rh.isFirstFrame) {
+              const fp = rh.previewPath || "";
+              const isPrevTail = !!rh.isPrevTail;
+              const srcCode = rh.sourceShotCode || "";
+              const slotTag = rh.slotTag || "@图1";
+              return {
+                kind: "image",
+                kindLabel: isPrevTail ? "首帧衔接" : "视频首帧",
+                title: `${slotTag} · ${rh.previewName || (isPrevTail ? "上一片段尾帧" : "首帧参考")}`,
+                path: fp,
+                url: fp ? mediaUrlOf(fp) : "",
+                excerpt: isPrevTail
+                  ? (fp
+                      ? `生成时将使用 ${srcCode || "上一片段"} 的尾帧作为本片段首帧。`
+                      : rh.prevTailHasVideo
+                        ? `已衔接 ${srcCode || "上一片段"} 尾帧，生成时自动抽取该视频尾帧作为首帧。`
+                        : `已勾选衔接上一片段尾帧，但${srcCode ? " " + srcCode : "前序片段"} 尚无视频/尾帧。`)
+                  : "本片段首帧参考图。",
+              };
+            }
+            if (rh && rh.isAlignedAudio) {
+              return {
+                kind: "audio",
+                kindLabel: "对轨音频",
+                title: `${rh.slotTag || "@音频1"} · ${rh.previewName || "剪辑台对轨音频"}`,
+                path: "",
+                url: "",
+                excerpt: "将在提交生成时按当前片段时间区间精确截取混音传入。",
+              };
+            }
+            const ast = (rh && rh.asset) || C().findAssetByHandle(key, effAssets, shot, chapter);
             if (!ast) return null;
             const picked = (rh && (rh.refId || rh.variant) && typeof C().resolveAssetRefItem === "function")
               ? C().resolveAssetRefItem(ast, rh.refId || rh.variant)
@@ -1950,9 +2163,9 @@
       render();
     };
 
-    const compBtn = el("button", "dr-btn xs cyan dr-gen-preview-btn", "生成预览");
+    const compBtn = el("button", "dr-btn xs cyan dr-gen-preview-btn", "生成视频");
     compBtn.type = "button";
-    tagGenPreviewBtn(compBtn, "inline", shot, work, "打开视频生成只读预览");
+    tagGenPreviewBtn(compBtn, "inline", shot, work, "预览本次视频生成的全部参数与提示词并确认生成");
     compBtn.onclick = () => openVideoGenPreviewModal(shot, work, chapter, effAssets);
 
     tb.append(covChip, unusedRefChip, alignBtn, polishBtn, compBtn);
@@ -1972,7 +2185,7 @@
     ta.placeholder = "输入结构化分镜提示词：支持 <标签>、【块】、[0s-3s] / 镜头1 · 2.50秒（60帧）、@素材引用 与铁律高亮…";
     ta.value = hasVideoTarget ? String(activeTarget.prompt || "") : String(shot.promptText || "");
     let origPromptText = ta.value;
-    hl.innerHTML = buildHighlightedHtml(ta.value, effAssets, shot);
+    hl.innerHTML = buildHighlightedHtml(ta.value, effAssets, shot, chapter);
     const commitPrompt = (v) => {
       if (hasVideoTarget) {
         activeTarget.prompt = v;
@@ -2014,7 +2227,7 @@
         unusedBar.style.display = "none";
         return;
       }
-      const rep = C().findUnusedShotRefs(shot, ta.value, effAssets);
+      const rep = C().findUnusedShotRefs(shot, ta.value, effAssets, chapter);
       const list = rep && Array.isArray(rep.unused) ? rep.unused : [];
       if (!list.length) {
         unusedRefChip.style.display = "none";
@@ -2040,7 +2253,7 @@
           const next = (cur && !/\s$/.test(cur) ? cur + " " : cur) + u.refToken + " ";
           ta.value = next;
           commitPrompt(next);
-          hl.innerHTML = buildHighlightedHtml(next, effAssets, shot);
+          hl.innerHTML = buildHighlightedHtml(next, effAssets, shot, chapter);
           updateCoverage();
           updateRefUsage();
           saveProject(true);
@@ -2064,7 +2277,7 @@
     ta.addEventListener("scroll", () => { hl.scrollTop = ta.scrollTop; hl.scrollLeft = ta.scrollLeft; hideAcPop(); });
     ta.addEventListener("input", () => {
       commitPrompt(ta.value);
-      hl.innerHTML = buildHighlightedHtml(ta.value, effAssets, shot);
+      hl.innerHTML = buildHighlightedHtml(ta.value, effAssets, shot, chapter);
       updateCoverage();
       updateRefUsage();
       saveProject(true);
@@ -2087,7 +2300,7 @@
     ta.addEventListener("keydown", (e) => {
       handleAcPopKeydown(e, ta, shot, commitPrompt);
     });
-    bindPromptRefHover(ta, hl, effAssets, shot);
+    bindPromptRefHover(ta, hl, effAssets, shot, chapter);
 
     stage.append(hl, ta);
     wrap.append(stage);
@@ -2142,7 +2355,7 @@
     const handle = String(rawHandle || "").trim().replace(/^@+/, "");
     // 1. 优先命中 HappyWan 编译槽位映射（@图N / @视频N / @音频N）
     if (refTagMap && typeof refTagMap === "object") {
-      const idxM = /^(?:图|图片|image|img|参考图)\s*(\d+)$/i.exec(handle);
+      const idxM = /^(?:图|图片|image|img|参考图|参考)\s*(\d+)$/i.exec(handle);
       const vidM = /^(?:视频|video)\s*(\d+)$/i.exec(handle);
       const audM = /^(?:音频|audio)\s*(\d+)$/i.exec(handle);
       const tagKey = idxM ? `@图${idxM[1]}` : vidM ? `@视频${vidM[1]}` : audM ? `@音频${audM[1]}` : "";
@@ -2159,6 +2372,7 @@
           name: b.name || (ast && ast.name) || handle,
           refImg: b.path && !/^aligned:\/\//i.test(b.path) ? b.path : (ast ? C().assetThumbPathOf(ast) || ast.mediaPath || "" : ""),
           isAlignedAudio: !!b.isAlignedAudio,
+          isFirstFrame: b.role === "first_frame",
         };
       }
     }
@@ -2194,7 +2408,7 @@
     if (!src) return "";
     const mkSpan = (rawText, info) => {
       const missingCls = !info.asset && !info.refImg && !info.isAlignedAudio ? " is-missing" : "";
-      return `<span class="dr-vgp-ref${missingCls}" data-handle="${escHtml(info.handle)}" data-badge="${escHtml(info.badgeText || "")}" data-asset-id="${escHtml(info.asset ? info.asset.id : "")}" data-ref-id="${escHtml(info.refId || "")}" data-variant="${escHtml(info.variant || "")}" data-ref-img="${escHtml(info.refImg || "")}" data-aligned="${info.isAlignedAudio ? "1" : ""}" data-ref-name="${escHtml(info.name || "")}">${escHtml(rawText)}</span>`;
+      return `<span class="dr-vgp-ref${missingCls}" data-handle="${escHtml(info.handle)}" data-badge="${escHtml(info.badgeText || "")}" data-asset-id="${escHtml(info.asset ? info.asset.id : "")}" data-ref-id="${escHtml(info.refId || "")}" data-variant="${escHtml(info.variant || "")}" data-ref-img="${escHtml(info.refImg || "")}" data-aligned="${info.isAlignedAudio ? "1" : ""}" data-first-frame="${info.isFirstFrame ? "1" : ""}" data-ref-name="${escHtml(info.name || "")}">${escHtml(rawText)}</span>`;
     };
     const wrapRefs = (chunk) => {
       const re = new RegExp(VGP_REF_RE.source, "g");
@@ -2239,7 +2453,7 @@
       const aid = ds.assetId || "";
       const handle = ds.handle || "";
       let ast = aid ? (allAssets || []).find((a) => a && a.id === aid) : null;
-      if (!ast && handle && !ds.aligned) ast = C().findAssetByHandle(handle, allAssets, shot) || null;
+      if (!ast && handle && !ds.aligned && ds.firstFrame !== "1") ast = C().findAssetByHandle(handle, allAssets, shot) || null;
       return {
         ast,
         handle,
@@ -2919,9 +3133,10 @@
       notify((r && r.error) || "视频生成失败", "err");
       return;
     }
+    const shotName = shot.title && shot.title !== shot.code ? `${shot.code} · ${shot.title}` : shot.code;
     const tkSuffix = r.take && r.take.suffix ? ` · Take ${r.take.suffix}` : "";
     const tlMsg = r.timelineAction === "inserted" ? "，已自动入轨剪辑台" : r.timelineAction === "updated" ? "，已自动更新剪辑台片段" : "";
-    notify(`${shot.code} 视频生成完成${tkSuffix}${tlMsg}`, "ok");
+    notify(`已完成 ${shotName}${tkSuffix}${tlMsg}`, "ok");
     await reloadCurrentWork();
   }
 
@@ -2991,11 +3206,11 @@
       btn.innerHTML = "";
       btn.append(
         el("span", "dr-preview-rail-ico", "▶"),
-        el("span", "dr-preview-rail-txt", "生成预览"),
+        el("span", "dr-preview-rail-txt", "生成视频"),
       );
       if (unusedCnt > 0) btn.appendChild(el("span", "dr-preview-rail-warn", `⚠${unusedCnt} 未引用`));
     } else {
-      btn.textContent = "生成预览";
+      btn.textContent = "生成视频";
     }
   }
 
@@ -3121,7 +3336,38 @@
         bBtn.textContent = anyVoice ? "🎙 批量配音中…" : "🎙 一键 Breeze 2 配音";
       }
     };
-    window.addEventListener("mtnode:director-video-gen", syncVideoGenButtonsDom);
+    window.addEventListener("mtnode:director-video-gen", (ev) => {
+      syncVideoGenButtonsDom();
+      const det = ev && ev.detail;
+      if (!det || !det.type) return;
+      const lbl = String(det.shotLabel || (det.shotCode && det.shotTitle && det.shotTitle !== det.shotCode ? `${det.shotCode} · ${det.shotTitle}` : (det.shotCode || det.shotTitle || ""))).trim();
+      const jobs = window.__drVideoGenJobs;
+      if (det.type === "start") {
+        setRunPill(`[video] ${lbl ? lbl + " · " : ""}${det.isResume ? "断点续联中…" : "正在生成…"}`, "run");
+      } else if (det.type === "progress") {
+        const job = jobs && typeof jobs.get === "function" ? jobs.get(det.jobId) : null;
+        if (job && job.stageMsg) {
+          setRunPill(`[video] ${lbl ? lbl + " · " : ""}${job.stageMsg}`, "run");
+        }
+      } else if (det.type === "end") {
+        const rem = Number.isFinite(Number(det.remainingCount))
+          ? Number(det.remainingCount)
+          : (jobs && typeof jobs.size === "number" ? jobs.size : 0);
+        if (det.ok) {
+          const tkPart = det.takeSuffix ? ` · Take ${det.takeSuffix}` : (det.fixLabel ? ` · ${det.fixLabel}` : "");
+          const remPart = rem > 0 ? `（另有 ${rem} 个生成中）` : "";
+          setRunPill(`✓ 已完成 ${lbl || "视频"}${tkPart}${remPart}`, "done");
+        } else if (rem > 0 && jobs && typeof jobs.values === "function") {
+          const nextJob = jobs.values().next().value || null;
+          const nextLbl = formatJobDisplayLabel(nextJob);
+          const nextMsg = (nextJob && nextJob.stageMsg) || "正在生成中…";
+          setRunPill(`[video] ${nextLbl ? nextLbl + " · " : ""}${nextMsg}`, "run");
+        } else {
+          const errShort = String(det.error || "").replace(/\s+/g, " ").trim().slice(0, 60);
+          setRunPill(`✗ ${lbl || "视频"} 失败${errShort ? "：" + errShort : ""}`, "err");
+        }
+      }
+    });
     window.addEventListener("mtnode:director-image-refine", (ev) => {
       syncAssetBreathingDom();
       if (ev && ev.detail && ev.detail.phase === "end" && ev.detail.ok && state.project && ev.detail.workId === state.project.id) {
@@ -3305,8 +3551,9 @@
         notify(`断点续联失败：${(r && r.error) || "未知错误"}`, "err");
         return;
       }
+      const shotName = shot.title && shot.title !== shot.code ? `${shot.code} · ${shot.title}` : shot.code;
       const tlMsg = r.timelineAction === "inserted" ? "，已自动入轨剪辑台" : r.timelineAction === "updated" ? "，已自动更新剪辑台片段" : "";
-      notify(`${shot.code} 已成功取回视频${tlMsg}`, "ok");
+      notify(`已完成 ${shotName}${tlMsg}`, "ok");
       await reloadCurrentWork();
     };
 
@@ -3721,9 +3968,21 @@
     );
     if (!selectedIds.size && shots.length) shots.forEach((s) => { if (s) selectedIds.add(s.id); });
 
-    const rowStates = new Map(); // shotId -> { status: idle|running|done|error, msg }
+    const rowStates = new Map(); // shotId -> { status: idle|running|done|error, msg, taskId, canResume }
     let running = false;
     let aborted = false;
+
+    const getRecoverableEntries = () => {
+      const out = [];
+      for (const s of shots) {
+        if (!s) continue;
+        const st = rowStates.get(s.id);
+        if (st && st.status === "error" && st.canResume && st.taskId) {
+          out.push({ shot: s, taskId: st.taskId });
+        }
+      }
+      return out;
+    };
 
     const wrap = el("div", "dr-col");
     wrap.style.minWidth = "min(860px, 88vw)";
@@ -3747,6 +4006,19 @@
       aborted = true;
       abortBtn.disabled = true;
       statusTxt.textContent = "已停止派发剩余任务（已提交任务继续在后台运行）…";
+    };
+
+    const resumeAllBtn = el("button", "dr-btn xs pri", "🔄 续连全部未收回");
+    resumeAllBtn.type = "button";
+    resumeAllBtn.style.display = "none";
+    const syncResumeAllBtn = () => {
+      const rec = getRecoverableEntries();
+      if (!running && rec.length > 0) {
+        resumeAllBtn.style.display = "";
+        resumeAllBtn.textContent = `🔄 续连全部未收回 (${rec.length})`;
+      } else {
+        resumeAllBtn.style.display = "none";
+      }
     };
 
     const listEl = el("div", "dr-bvg-list");
@@ -4010,6 +4282,14 @@
           const eChip = el("span", "dr-chip er", "✗ 失败");
           eChip.title = st.msg || "";
           hdRt.appendChild(eChip);
+          if (st.canResume && st.taskId) {
+            const rBtn = el("button", "dr-btn xs", "🔄 断点续连");
+            rBtn.type = "button";
+            rBtn.disabled = running;
+            rBtn.title = `不重新提交，直接断点续连拉回任务 ${st.taskId}`;
+            rBtn.onclick = () => { void resumeSingleShot(s, st.taskId); };
+            hdRt.appendChild(rBtn);
+          }
         }
         const lvSel = document.createElement("select");
         lvSel.className = "dr-select sm dr-bvg-lv-sel";
@@ -4048,12 +4328,113 @@
         }
         body.appendChild(pTxt);
         if (st.status === "error" && st.msg) {
-          body.appendChild(el("div", "dr-mu", `错误：${st.msg}`));
+          body.appendChild(el("div", "dr-mu", `错误：${st.msg}${st.taskId ? `（任务号：${st.taskId}）` : ""}`));
         }
         row.append(cb, body);
         listEl.appendChild(row);
       });
+      syncResumeAllBtn();
       if (prevScroll > 0) listEl.scrollTop = prevScroll;
+    };
+
+    const resumeSingleShot = async (s, taskId, opts) => {
+      const o = opts && typeof opts === "object" ? opts : {};
+      const tid = String(taskId || "").trim();
+      if (!s || !tid) return { ok: false, error: "缺少任务号" };
+      if (!window.MTDirectorMcp || typeof window.MTDirectorMcp.execute !== "function") {
+        notify("导演台执行桥未就绪", "err");
+        return { ok: false, error: "导演台执行桥未就绪" };
+      }
+      if (!o.batchMode && running) return { ok: false, error: "当前已有任务运行中" };
+      if (!o.batchMode) {
+        running = true;
+        concSel.disabled = true;
+      }
+      rowStates.set(s.id, { status: "running", msg: `断点续连中 · ${tid}`, taskId: tid, canResume: true });
+      drawList();
+      try {
+        const r = await window.MTDirectorMcp.execute(
+          "generate_shot_video",
+          { workId: w.id, chapterId: ch.id, shotId: s.id, data: { resumeTaskId: tid } },
+          { fromUi: true },
+        );
+        if (r && r.ok) {
+          const tkTag = r.take && r.take.suffix ? ` · ${r.take.suffix}` : "";
+          const tlTag = r.timelineAction === "inserted" ? " · 已入轨" : r.timelineAction === "updated" ? " · 已更新轨道" : "";
+          rowStates.set(s.id, { status: "done", msg: `✓ 已续连收回${tkTag}${tlTag}`, taskId: tid, canResume: false });
+          if (!o.batchMode) {
+            notify(`已成功断点续连收回 ${s.code || s.id}`, "ok");
+            await reloadCurrentWork();
+          }
+          return { ok: true };
+        }
+        const errMsg = (r && r.error) || "断点续连失败";
+        const nextTid = String((r && r.taskId) || tid).trim();
+        const stillCan = r && r.canResume === false ? false : !!nextTid;
+        rowStates.set(s.id, { status: "error", msg: errMsg, taskId: nextTid, canResume: stillCan });
+        if (!o.batchMode) notify(`${s.code || s.id} 断点续连失败：${errMsg}`, "warn");
+        return { ok: false, error: errMsg };
+      } catch (err) {
+        const errMsg = (err && err.message) || "断点续连异常";
+        const nextTid = String((err && err.taskId) || tid).trim();
+        rowStates.set(s.id, { status: "error", msg: errMsg, taskId: nextTid, canResume: !!nextTid });
+        if (!o.batchMode) notify(`${s.code || s.id} 断点续连异常：${errMsg}`, "warn");
+        return { ok: false, error: errMsg };
+      } finally {
+        if (!o.batchMode) {
+          running = false;
+          concSel.disabled = false;
+        }
+        drawList();
+      }
+    };
+
+    resumeAllBtn.onclick = async () => {
+      if (running) return;
+      const entries = getRecoverableEntries();
+      if (!entries.length) return;
+      running = true;
+      aborted = false;
+      concSel.disabled = true;
+      abortBtn.disabled = false;
+      abortBtn.style.display = "";
+      syncResumeAllBtn();
+      const limit = Number(concSel.value) || 0;
+      const maxWorkers = limit > 0 ? Math.min(limit, entries.length) : entries.length;
+      let nextIdx = 0;
+      let okCnt = 0;
+      let failCnt = 0;
+      let inFlight = 0;
+      const updateResumeStatus = () => {
+        statusTxt.textContent = `断点续连中：进行中 ${inFlight} · 收回 ${okCnt} · 仍失败 ${failCnt} / 共 ${entries.length}`;
+        drawList();
+      };
+      const workers = Array.from({ length: maxWorkers }, async () => {
+        while (!aborted) {
+          const idx = nextIdx++;
+          if (idx >= entries.length) break;
+          const item = entries[idx];
+          if (idx > 0 && idx < maxWorkers) {
+            await new Promise((res) => setTimeout(res, 350 * Math.min(idx, 12)));
+          }
+          if (aborted) break;
+          inFlight += 1;
+          updateResumeStatus();
+          const res = await resumeSingleShot(item.shot, item.taskId, { batchMode: true });
+          if (res && res.ok) okCnt += 1;
+          else failCnt += 1;
+          inFlight = Math.max(0, inFlight - 1);
+          updateResumeStatus();
+        }
+      });
+      await Promise.all(workers);
+      running = false;
+      concSel.disabled = false;
+      abortBtn.style.display = "none";
+      statusTxt.textContent = `续连完成：收回 ${okCnt} · 仍失败 ${failCnt}`;
+      notify(`断点续连结束：成功收回 ${okCnt} · 仍失败 ${failCnt}`, failCnt ? "warn" : "ok");
+      drawList();
+      await reloadCurrentWork();
     };
 
     const mkSelBtn = (lbl, fn) => {
@@ -4091,7 +4472,7 @@
       countChip,
     );
     const rtInfo = el("div", "dr-row");
-    rtInfo.append(concSel, statusTxt, abortBtn);
+    rtInfo.append(concSel, statusTxt, resumeAllBtn, abortBtn);
     topBar.append(selBtns, rtInfo);
     wrap.append(topBar, warnBar, listEl);
     concSel.onchange = () => {
@@ -4148,7 +4529,7 @@
           const runOne = async (s, idx) => {
             const isLocalH3 = ((s.videoNode && s.videoNode.engineType) || "cloud") === "local_h3";
             if (!isLocalH3 && idx > 0 && idx < maxWorkers) {
-              await new Promise((res) => setTimeout(res, 80 * Math.min(idx, 8)));
+              await new Promise((res) => setTimeout(res, 350 * Math.min(idx, 12)));
             }
             if (aborted) return;
             rowStates.set(s.id, { status: "running", msg: isLocalH3 ? "本地队列中…" : "并发生成中…" });
@@ -4177,11 +4558,14 @@
                 else void reloadCurrentWork();
               } else {
                 failCnt += 1;
-                rowStates.set(s.id, { status: "error", msg: (r && r.error) || "生成失败" });
+                const failedTid = String((r && r.taskId) || "").trim();
+                const canRes = !!(r && r.canResume && failedTid);
+                rowStates.set(s.id, { status: "error", msg: (r && r.error) || "生成失败", taskId: failedTid, canResume: canRes });
               }
             } catch (err) {
               failCnt += 1;
-              rowStates.set(s.id, { status: "error", msg: (err && err.message) || "生成异常" });
+              const failedTid = String((err && err.taskId) || "").trim();
+              rowStates.set(s.id, { status: "error", msg: (err && err.message) || "生成异常", taskId: failedTid, canResume: !!failedTid });
             } finally {
               inFlight = Math.max(0, inFlight - 1);
               updateStatus();
@@ -4887,6 +5271,7 @@
 
         const frame = el("div", "dr-sketch-frame");
         if (sk.path) {
+          bindFileDrag(frame, sk.path, { source: "sketch-modal" });
           frame.dataset.drPeekTrigger = "1";
           frame.appendChild(createThumbImg(sk.path, { edge: 480, container: frame, fallbackText: `#${idx + 1}` }));
           const stMeta = styles.find((s) => s.id === sk.style);
@@ -5687,7 +6072,8 @@
 
       if (prevDep.existingLastFramePath) {
         const thumbBox = el("div", "dr-prevtail-thumb");
-        thumbBox.title = `点击查看大图（来自 ${srcCode} 尾帧）`;
+        bindFileDrag(thumbBox, prevDep.existingLastFramePath, { source: "prev-tail" });
+        thumbBox.title = `点击查看大图（来自 ${srcCode} 尾帧，可拖出到文件夹）`;
         thumbBox.dataset.drPeekTrigger = "1";
         thumbBox.appendChild(createThumbImg(prevDep.existingLastFramePath, { edge: 240, container: thumbBox, fallbackText: srcCode }));
         thumbBox.appendChild(el("span", "dr-prevtail-badge", "首帧"));
@@ -5890,7 +6276,7 @@
         ? shot.promptTargets.find((t) => t && t.targetId === shot.activePromptTargetId && t.category === "video") || null
         : null;
       const pTxt = av && String(av.prompt || "").trim() ? String(av.prompt) : String(shot.promptText || "");
-      const r = typeof C().findUnusedShotRefs === "function" ? C().findUnusedShotRefs(shot, pTxt, o.effAssets) : null;
+      const r = typeof C().findUnusedShotRefs === "function" ? C().findUnusedShotRefs(shot, pTxt, o.effAssets, chRef) : null;
       return r && Array.isArray(r.unused) ? r.unused.length : 0;
     })();
     const previewRailBtn = el("button", "dr-preview-rail-btn");
@@ -6030,14 +6416,46 @@
       batchCfgB.onclick = () => openBatchVideoConfigModal(w, ch);
       batchVidBtns.append(batchGenPrevB, batchCfgB);
       lSc.appendChild(batchVidBtns);
+      const reviewPostBtns = el("div", "dr-row-nw");
+      reviewPostBtns.style.cssText = "gap:6px;margin-bottom:8px;";
       const redoNeedCnt = (ch.shots || []).filter((s) => C().shotReviewMetaOf(s).autoSelectForBatch).length;
       const revAllBtn = el("button", "dr-btn sm" + (redoNeedCnt > 0 ? " wa" : ""), redoNeedCnt > 0 ? `审片总览 · ${redoNeedCnt} 待重做` : "审片总览");
       revAllBtn.id = "drChapterReviewBtn";
       revAllBtn.type = "button";
-      revAllBtn.style.cssText = "width:100%;margin-bottom:8px;";
+      revAllBtn.style.cssText = "flex:1;min-width:0;";
       revAllBtn.title = "查看/修改本章全部片段的审片评价与 0–5 重做建议等级（≥3 级在批量生成时自动勾选）";
       revAllBtn.onclick = () => openChapterReviewModal(w, ch, effAssets);
-      lSc.appendChild(revAllBtn);
+      const batchPostBtn = el("button", "dr-btn sm", "批量超分补帧");
+      batchPostBtn.id = "drChapterBatchPostBtn";
+      batchPostBtn.type = "button";
+      batchPostBtn.style.cssText = "flex:1;min-width:0;";
+      batchPostBtn.title = "一键打开批量超分 / 批量补帧窗口（弹窗顶部可切换模式，自动替换剪辑台对应片段）";
+      batchPostBtn.onclick = () => {
+        if (!ST() || typeof ST().openVideoLibBatchPostModal !== "function") {
+          notify("批量超分补帧工具未就绪", "err");
+          return;
+        }
+        const allVids = C().collectAllWorkAssets(w, { includeGenerated: true }).filter((e) => e && e.mediaDomain === "video");
+        const chVids = allVids.filter((e) => e.chapterId === ch.id);
+        const targetEntries = chVids.length ? chVids : allVids;
+        const studioCtx = {
+          state,
+          project: w,
+          chapter: ch,
+          saveProject,
+          saveProjectNow,
+          rerender: render,
+          notify,
+          openModal,
+          closeModal,
+        };
+        ST().openVideoLibBatchPostModal(studioCtx, "upscale", targetEntries, {
+          batchMode: true,
+          scopeLabel: chVids.length ? (ch.title || "本章视频") : "视频素材库",
+        });
+      };
+      reviewPostBtns.append(revAllBtn, batchPostBtn);
+      lSc.appendChild(reviewPostBtns);
       (ch.shots || []).forEach((s, shotIdx) => {
         const take = C().selectedTakeOf(s);
         const tp = (take && take.path) || (s.continuity && s.continuity.startFramePath) || "";
@@ -6316,12 +6734,10 @@
         notify(`${sh.code} 首帧图生成完成`, "ok");
         await reloadCurrentWork();
       };
-      const prevVidB = el("button", "dr-btn sm cyan dr-gen-preview-btn", "生成预览");
+      const prevVidB = el("button", "dr-btn pri sm dr-gen-preview-btn", "生成视频");
       prevVidB.type = "button";
-      tagGenPreviewBtn(prevVidB, "inline", sh, w, "预览本次视频生成的全部配置参数、参考图与只读提示词");
+      tagGenPreviewBtn(prevVidB, "inline", sh, w, "预览本次视频生成的全部配置参数、参考图与只读提示词并确认生成");
       prevVidB.onclick = () => openVideoGenPreviewModal(sh, w, ch, effAssets);
-      const genVidB = el("button", "dr-btn pri sm", "生成视频");
-      genVidB.onclick = () => { requestShotVideoGenWithDupCheck(sh, w, ch); };
       const delShB = el("button", "dr-btn xs bad", "删");
       delShB.title = "删除该片段";
       delShB.onclick = () => {
@@ -6330,7 +6746,7 @@
         saveProject();
         render();
       };
-      mPh.append(codeInp, titleInp, durInp, el("span", "dr-mu", "s"), el("div", "dr-spacer", ""), stagePvB, sketchPvB, genImgB, prevVidB, genVidB, delShB);
+      mPh.append(codeInp, titleInp, durInp, el("span", "dr-mu", "s"), el("div", "dr-spacer", ""), stagePvB, sketchPvB, genImgB, prevVidB, delShB);
       mid.appendChild(mPh);
 
       const mSc = el("div", "dr-scroll");
@@ -6707,6 +7123,7 @@
         if (ss.sketch && ss.sketch.path) {
           const skStrip = el("div", "dr-subshot-sketch-strip");
           const skTb = el("div", "dr-subshot-sketch-thumb");
+          bindFileDrag(skTb, ss.sketch.path, { source: "subshot-sketch" });
           skTb.dataset.drPeekTrigger = "1";
           skTb.dataset.imgName = `${sh.code} · 分镜 #${idx + 1} 漫画预演`;
           skTb.appendChild(createThumbImg(ss.sketch.path, { edge: 200, container: skTb, fallbackText: "漫" }));
@@ -6942,12 +7359,12 @@
         pta.spellcheck = false;
         pta.value = activeShotTarget.prompt || "";
         pta.placeholder = `输入针对 ${activeShotTarget.label} 的首帧提示词（支持 @引用 高亮与预览）…`;
-        imgHl.innerHTML = buildHighlightedHtml(pta.value, effAssets, sh);
+        imgHl.innerHTML = buildHighlightedHtml(pta.value, effAssets, sh, ch);
         pta.addEventListener("scroll", () => { imgHl.scrollTop = pta.scrollTop; imgHl.scrollLeft = pta.scrollLeft; hideAcPop(); });
         const commitImgPrompt = (v) => { activeShotTarget.prompt = v; activeShotTarget.source = "manual"; activeShotTarget.updatedAt = C().nowIso(); };
         pta.addEventListener("input", () => {
           commitImgPrompt(pta.value);
-          imgHl.innerHTML = buildHighlightedHtml(pta.value, effAssets, sh);
+          imgHl.innerHTML = buildHighlightedHtml(pta.value, effAssets, sh, ch);
           saveProject(true);
           const pos = pta.selectionStart || 0;
           const m = pta.value.slice(0, pos).match(/@([^\s@]{0,48})$/);
@@ -6958,7 +7375,7 @@
         pta.addEventListener("keydown", (e) => {
           handleAcPopKeydown(e, pta, sh, commitImgPrompt);
         });
-        bindPromptRefHover(pta, imgHl, effAssets, sh);
+        bindPromptRefHover(pta, imgHl, effAssets, sh, ch);
         imgStage.append(imgHl, pta);
         imgPeWrap.appendChild(imgStage);
         const nta = ST() && ST().createAutoTextarea
@@ -7029,6 +7446,7 @@
       tkSec.appendChild(tkHdr);
 
       tkSec.addEventListener("dragover", (e) => {
+        if (E() && typeof E().isInternalFileDragActive === "function" && E().isInternalFileDragActive()) return;
         if (e.dataTransfer && e.dataTransfer.types && Array.from(e.dataTransfer.types).includes("Files")) {
           e.preventDefault();
           e.dataTransfer.dropEffect = "copy";
@@ -7042,6 +7460,7 @@
       });
       tkSec.addEventListener("drop", (e) => {
         tkSec.classList.remove("dr-drop-active");
+        if (E() && typeof E().isInternalFileDragActive === "function" && E().isInternalFileDragActive()) return;
         const files = e.dataTransfer && e.dataTransfer.files ? Array.from(e.dataTransfer.files) : [];
         if (!files.length) return;
         e.preventDefault();
@@ -7147,6 +7566,7 @@
               }))
             : null;
           const card = el("div", "dr-take-card" + (isSel || fam.hasSelected ? " selected" : ""));
+          if (tk.path) bindFileDrag(card, () => tk.path, { source: "take-card" });
           const med = el("div", "dr-take-media");
           if (tk.path) {
             const isVid = /\.(mp4|mov|webm|mkv|avi|m4v)$/i.test(tk.path);
@@ -7482,6 +7902,53 @@
 
     const rSc = el("div", "dr-scroll");
     rSc.dataset.drScroll = "ch-right";
+    if (E() && typeof E().bindExternalFileDropZone === "function") {
+      E().bindExternalFileDropZone(rSc, {
+        allowedKinds: ["image", "video", "audio"],
+        notify,
+        onDropFiles: async (accepted, rejected) => {
+          if (!ch || !api().directorImportMedia) { notify("导入接口未就绪", "err"); return; }
+          if (!Array.isArray(ch.assets)) ch.assets = [];
+          let added = 0;
+          for (const f of accepted) {
+            const impCat = f.kind === "audio" ? "audio" : "chapter_assets";
+            const kind = f.kind === "audio" ? "audio" : f.kind === "video" ? "video" : "prop";
+            const imp = await api().directorImportMedia({
+              projectId: w.id,
+              srcPath: f.path,
+              category: impCat,
+              assetKind: kind,
+              chapterIndex: Number(ch.index) || 1,
+              isChapter: true,
+            });
+            if (!imp || !imp.ok || !imp.path) continue;
+            const stem = f.name.replace(/\.[^.]+$/, "") || "导入素材";
+            const ast = C().createDefaultAsset({
+              kind,
+              name: stem,
+              mediaPath: imp.path,
+              placeholder: false,
+              audioProfile: kind === "audio" ? { role: "sfx" } : undefined,
+              videoRole: kind === "video" ? "ref_clip" : undefined,
+              refGallery: [{
+                id: C().uid("rg"),
+                label: stem,
+                role: kind === "audio" ? "master" : kind === "video" ? "ref_clip" : "ref",
+                path: imp.path,
+                isPrimary: true,
+              }],
+            });
+            C().syncAssetRefFields(ast);
+            ch.assets.push(ast);
+            added++;
+          }
+          if (!added) { notify("未成功导入任何文件", "err"); return; }
+          saveProject();
+          render();
+          notify(`已拖入并导入 ${added} 个章节素材${rejected.length ? `（已忽略 ${rejected.length} 个不支持的文件）` : ""}`, rejected.length ? "warn" : "ok");
+        },
+      });
+    }
     const groupsWrap = el("div", "dr-ref-groups");
     groupsWrap.style.setProperty("--ref-tile-w", `${state.refTileSize}px`);
     szSlider.oninput = () => {
@@ -7522,7 +7989,7 @@
           : String(sh.promptText || ""))
         : "";
       const unusedRefRep = (sh && typeof C().findUnusedShotRefs === "function")
-        ? C().findUnusedShotRefs(sh, activePromptForRefs, effAssets)
+        ? C().findUnusedShotRefs(sh, activePromptForRefs, effAssets, ch)
         : { unused: [] };
       const unusedRefKeys = new Set((unusedRefRep.unused || []).map((u) => u.key));
       const unusedByAssetId = new Map();
@@ -7557,6 +8024,7 @@
           const tile = el("div", "dr-ref-tile " + (isRef ? "is-referenced" : "is-unreferenced"));
           const th = el("div", "dr-ref-tile-thumb");
           const tp = C().assetThumbPathOf(a);
+          if (tp) bindFileDrag(tile, tp, { source: "ref-tile" });
           const kindShort = (C().ASSET_KINDS.find((k) => k.id === a.kind) || {}).label || a.kind;
           if (tp && /\.(png|jpe?g|webp|bmp|gif|avif|svg|mp4|mov|webm|mkv|avi|m4v)$/i.test(tp)) {
             th.dataset.imgName = a.name || a.handle || kindShort;
@@ -7705,6 +8173,7 @@
               const subTok = picked.refToken || C().formatAssetRefToken(a, picked.item);
               const subLbl = picked.isPrimary ? `主图 · ${picked.label || a.name}` : (picked.label || picked.subKey || mr.variant || "参考图");
               const chip = el("div", "dr-ref-sub-chip" + (isSubUnused ? " is-unused" : ""));
+              if (picked && picked.path) bindFileDrag(chip, picked.path, { source: "ref-sub-chip" });
               chip.title = `${subTok}\n${subLbl}${isSubUnused ? "\n⚠ 尚未在当前提示词中引用" : ""}`;
               chip.appendChild(el("span", "dr-ref-sub-chip-lbl", (isSubUnused ? "⚠ " : "") + subLbl));
               const atBtn = el("button", "dr-ref-sub-chip-btn", "@");
@@ -8647,9 +9116,15 @@
     }
 
     tb.appendChild(el("div", "dr-spacer", ""));
-    const pill = el("span", "dr-run-pill", state.activeRunText || "");
+    const pill = el("span", "dr-run-pill" + (state.activeRunKind === "done" ? " is-done" : state.activeRunKind === "err" ? " is-err" : ""), state.activeRunText || "");
     pill.id = "drRunPill";
     pill.style.display = state.activeRunText ? "inline-flex" : "none";
+    if (state.activeRunKind === "done" || state.activeRunKind === "err") {
+      pill.title = `${state.activeRunText}（点击隐藏）`;
+      pill.onclick = () => setRunPill("", "");
+    } else if (state.activeRunText) {
+      pill.title = state.activeRunText;
+    }
     const copBtn = el("button", "dr-btn sm" + (state.copilotOpen ? " on" : ""), "Agent 助手");
     copBtn.onclick = () => { state.copilotOpen = !state.copilotOpen; render(); };
     const vocabTopB = el("button", "dr-btn sm", "⚙ 词库");

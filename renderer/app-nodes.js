@@ -46,6 +46,18 @@ if (
     if (!info || !info.nodeId || !S.wf || !Array.isArray(S.wf.nodes)) return;
     const nd = S.wf.nodes.find((x) => x && x.id === info.nodeId);
     if (!nd) return;
+    if (String(info.stage || "").toLowerCase() === "done") {
+      nd._videoStatusText = "";
+      const doneEl =
+        typeof document !== "undefined"
+          ? document.querySelector("#vstat-" + nd.id)
+          : null;
+      if (doneEl) {
+        doneEl.textContent = "";
+        doneEl.style.display = "none";
+      }
+      return;
+    }
     const parts = [];
     if (info.message) parts.push(String(info.message));
     else if (info.stage) parts.push(String(info.stage));
@@ -13989,7 +14001,9 @@ async function applyAppOp(params, runWf, runKey) {
     action === "redo" ||
     action === "get_proxy" ||
     action === "set_proxy" ||
-    action === "test_proxy"
+    action === "test_proxy" ||
+    action === "get_ui_scale" ||
+    action === "set_ui_scale"
   ) {
     await ensureAgentTool("app_ops", undefined, runKey);
     if (action === "status" || action === "list_workflows")
@@ -14156,6 +14170,36 @@ async function applyAppOp(params, runWf, runKey) {
       targetUrl: params.targetUrl ? String(params.targetUrl).trim() : undefined,
     });
     return Object.assign({ action }, r || { ok: false, error: I18n.t("代理测试失败") });
+  }
+
+  if (action === "get_ui_scale") {
+    if (!window.api || !window.api.uiGetScale)
+      throw new Error(I18n.t("界面缩放接口不可用"));
+    const r = await window.api.uiGetScale();
+    if (!r || r.ok === false)
+      throw new Error((r && r.error) || I18n.t("界面缩放接口不可用"));
+    return {
+      ok: true,
+      action,
+      scale: r.scale,
+      percent: r.percent,
+      presets: r.presets || [0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2],
+    };
+  }
+
+  if (action === "set_ui_scale") {
+    if (params.scale === undefined || params.scale === null || params.scale === "")
+      throw new Error(I18n.t("设置界面缩放失败"));
+    if (typeof applyUiScale === "function") {
+      const r = await applyUiScale(params.scale, true);
+      return { ok: true, action, scale: r.scale, percent: r.percent };
+    }
+    if (!window.api || !window.api.uiSetScale)
+      throw new Error(I18n.t("界面缩放接口不可用"));
+    const r = await window.api.uiSetScale(params.scale);
+    if (!r || r.ok === false)
+      throw new Error((r && r.error) || I18n.t("设置界面缩放失败"));
+    return { ok: true, action, scale: r.scale, percent: r.percent };
   }
 
   if (action === "rename_workflow") {

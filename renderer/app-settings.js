@@ -2650,6 +2650,117 @@ function openSettingsBody() {
     body.appendChild(sec);
   }
 
+  /* ── 缩放和布局（等同 Windows 显示设置缩放，真源 = config.json 的 window.uiScale）── */
+  {
+    const sec = document.createElement("div");
+    sec.className = "settings-sec";
+    sec.id = "setScaleSec";
+    const secTitle = document.createElement("div");
+    secTitle.className = "settings-sec-title";
+    secTitle.textContent = I18n.t("缩放和布局");
+    sec.appendChild(secTitle);
+
+    const presets =
+      typeof UI_SCALE_PRESETS !== "undefined" && Array.isArray(UI_SCALE_PRESETS)
+        ? UI_SCALE_PRESETS
+        : [0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2];
+    const curScale =
+      typeof currentUiScaleValue === "function"
+        ? currentUiScaleValue()
+        : typeof normalizeUiScaleValue === "function"
+          ? normalizeUiScaleValue(S.config && S.config.window && S.config.window.uiScale)
+          : 1;
+
+    const card = document.createElement("div");
+    card.className = "ui-scale-card";
+
+    const left = document.createElement("div");
+    left.className = "ui-scale-left";
+    const icon = document.createElement("span");
+    icon.className = "ui-scale-icon";
+    icon.setAttribute("aria-hidden", "true");
+    icon.innerHTML =
+      '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">' +
+      '<path d="M3 8V5a2 2 0 0 1 2-2h3"/><path d="M16 3h3a2 2 0 0 1 2 2v3"/>' +
+      '<path d="M21 16v3a2 2 0 0 1-2 2h-3"/><path d="M8 21H5a2 2 0 0 1-2-2v-3"/>' +
+      '<rect x="7" y="10" width="7" height="7" rx="1.2"/></svg>';
+    const meta = document.createElement("div");
+    meta.className = "ui-scale-meta";
+    const titleEl = document.createElement("div");
+    titleEl.className = "ui-scale-title";
+    titleEl.textContent = I18n.t("缩放");
+    const descEl = document.createElement("div");
+    descEl.className = "ui-scale-desc";
+    descEl.textContent = I18n.t("更改文本、应用和其他项目的大小");
+    meta.appendChild(titleEl);
+    meta.appendChild(descEl);
+    left.appendChild(icon);
+    left.appendChild(meta);
+
+    const ctrl = document.createElement("div");
+    ctrl.className = "ui-scale-ctrl";
+    const sel = document.createElement("select");
+    sel.id = "setUiScaleSelect";
+    sel.className = "ui-scale-select";
+    const allOpts = presets.slice();
+    if (!allOpts.includes(curScale)) {
+      allOpts.push(curScale);
+      allOpts.sort((a, b) => a - b);
+    }
+    for (const v of allOpts) {
+      const opt = document.createElement("option");
+      opt.value = String(v);
+      opt.textContent = v === 1 ? I18n.t("100%（默认）") : Math.round(v * 100) + "%";
+      if (v === curScale) opt.selected = true;
+      sel.appendChild(opt);
+    }
+
+    const resetBtn = document.createElement("button");
+    resetBtn.type = "button";
+    resetBtn.id = "setUiScaleReset";
+    resetBtn.className = "mini ui-scale-reset";
+    resetBtn.textContent = I18n.t("重置");
+    resetBtn.hidden = curScale === 1;
+
+    const applyChoice = async (nextVal) => {
+      try {
+        if (typeof applyUiScale === "function") {
+          await applyUiScale(nextVal, true);
+        } else if (window.api && typeof window.api.uiSetScale === "function") {
+          const r = await window.api.uiSetScale(nextVal);
+          if (r && r.ok === false) throw new Error(r.error || I18n.t("设置界面缩放失败"));
+          if (!S.config.window) S.config.window = {};
+          S.config.window.uiScale = (r && r.scale) || Number(nextVal) || 1;
+          resetBtn.hidden = S.config.window.uiScale === 1;
+        }
+        settingsStampSavedNow();
+      } catch (err) {
+        toast(I18n.t("设置界面缩放失败") + (err && err.message ? "：" + err.message : ""), "err");
+      }
+    };
+
+    sel.onchange = () => {
+      applyChoice(sel.value);
+    };
+    resetBtn.onclick = () => {
+      sel.value = "1";
+      applyChoice(1);
+    };
+
+    ctrl.appendChild(sel);
+    ctrl.appendChild(resetBtn);
+    card.appendChild(left);
+    card.appendChild(ctrl);
+    sec.appendChild(card);
+
+    const hint = document.createElement("div");
+    hint.className = "n-hint";
+    hint.textContent = I18n.t("效果等同于 Windows 显示缩放，切换后立即生效；按 Ctrl+0 可随时恢复 100%");
+    sec.appendChild(hint);
+
+    body.appendChild(sec);
+  }
+
   /* ── 窗口（关闭主窗口时怎么办）──
      真源 = config.json 的 window.closeAction，**主进程**在 close 拦截里读它
      （main.js 的 closeActionFromDisk / setCloseActionOnDisk）。第一次点 ✕ 会问一次并把
@@ -11667,7 +11778,9 @@ function provCard(prov, i, onChange) {
 /* ============ 帮助 ============ */
 
 function openHelp() {
-  openAppDocs();
+  if (window.MTOnboarding && typeof window.MTOnboarding.openHub === "function") {
+    window.MTOnboarding.openHub();
+  }
 }
 
 /* 作者弹窗：居中小窗口。作者名 @ms2308 本身是 B 站主页链接，下方是「MTNode 主页」

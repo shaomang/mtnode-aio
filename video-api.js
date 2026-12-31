@@ -571,7 +571,43 @@ async function httpJson(url, opts, abKey, timeoutMs = 120000) {
    所以「解析出 taskId」的那一刻就写盘，不等成功；失败时再把 id 挂到错误对象上，
    一路传到节点上，下次谁看到这条 error 都能知道该去拉哪个任务。 */
 const NET_TRANSIENT_RE =
-  /fetch failed|ECONNRESET|ECONNREFUSED|ECONNABORTED|ETIMEDOUT|EAI_AGAIN|EPIPE|socket hang up|other side closed|network|terminated|请求超时/i;
+  /fetch failed|ECONNRESET|ECONNREFUSED|ECONNABORTED|ETIMEDOUT|EAI_AGAIN|EPIPE|socket hang up|other side closed|network|terminated|aborted|too many requests|throttl|rate limit|bad gateway|service unavailable|gateway timeout|限流|请求过于频繁|系统繁忙|请求超时|超时|下载的视频文件为空|HTTP\s*(?:408|429|500|502|503|504)\b/i;
+
+/* 可安全重试的瞬时 HTTP 状态码（限流 / 超时 / 网关波动 / 服务端瞬时错误） */
+function isRetryableHttpStatus(status) {
+  const s = Number(status) || 0;
+  return s === 408 || s === 429 || s === 500 || s === 502 || s === 503 || s === 504;
+}
+
+/* 解析 Retry-After 响应头（兼容 Fetch Headers 与普通对象），钳制在 [2, 60] 秒 */
+function retryAfterWaitSec(headers, fallbackSec) {
+  const fb = Math.max(2, Math.min(60, Math.round(Number(fallbackSec) || 5)));
+  if (!headers) return fb;
+  let raw = "";
+  try {
+    if (typeof headers.get === "function") raw = headers.get("retry-after") || "";
+    else if (typeof headers === "object") raw = headers["retry-after"] || headers["Retry-After"] || "";
+  } catch {}
+  const s = String(raw || "").trim();
+  if (!s) return fb;
+  if (/^\d+(?:\.\d+)?$/.test(s)) {
+    const n = Math.ceil(Number(s));
+    if (Number.isFinite(n) && n > 0) return Math.max(2, Math.min(60, n));
+  }
+  const ts = Date.parse(s);
+  if (Number.isFinite(ts)) {
+    const sec = Math.ceil((ts - Date.now()) / 1000);
+    if (sec > 0) return Math.max(2, Math.min(60, sec));
+  }
+  return fb;
+}
+
+/* 给轮询/退避间隔加随机抖动（0.85x–1.20x），消除并发任务锁步雪崩 */
+function jitterMs(baseMs) {
+  const n = Number(baseMs) || 0;
+  if (n <= 0) return 0;
+  return Math.max(100, Math.round(n * (0.85 + Math.random() * 0.35)));
+}
 
 /* 连接级抖动（不是业务错误，也不是用户点停止）：可以退避重试，不该判死任务 */
 function isTransientNetError(e) {
@@ -710,20 +746,37 @@ async function uploadRelayVideoMedia(filePath, uploadUrl, apiKey, abKey, model) 
     Accept: "application/json",
   };
   if (model) headers["X-Media-Model"] = String(model).trim();
-  const res = await httpJson(
-    uploadUrl,
-    {
-      method: "POST",
-      headers,
-      body: buf,
-    },
-    abKey,
-    300000,
-  );
-  if (res.status >= 400 || !res.j || !res.j.url) {
-    throw new Error("上传参考媒体至中转站失败：" + formatApiError(res.status, res.j, res.text));
+  const maxAttempts = 3;
+  let lastErr = null;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    checkAborted(abKey);
+    try {
+      const res = await httpJson(
+        uploadUrl,
+        {
+          method: "POST",
+          headers,
+          body: buf,
+        },
+        abKey,
+        300000,
+      );
+      if (isRetryableHttpStatus(res.status) && attempt < maxAttempts) {
+        const waitSec = retryAfterWaitSec(res.headers, 2 * attempt);
+        await sleepAbortable(jitterMs(waitSec * 1000), abKey);
+        continue;
+      }
+      if (res.status >= 400 || !res.j || !res.j.url) {
+        throw new Error("上传参考媒体至中转站失败：" + formatApiError(res.status, res.j, res.text));
+      }
+      return String(res.j.url).trim();
+    } catch (e) {
+      lastErr = e;
+      if (!isTransientNetError(e) || attempt >= maxAttempts) throw e;
+      await sleepAbortable(jitterMs(2000 * attempt), abKey);
+    }
   }
-  return String(res.j.url).trim();
+  throw lastErr || new Error("上传参考媒体至中转站失败");
 }
 
 async function uploadDashscopeOss(filePath, model, endpoints, apiKey, abKey) {
@@ -733,20 +786,36 @@ async function uploadDashscopeOss(filePath, model, endpoints, apiKey, abKey) {
     endpoints.uploadUrl +
     "?action=getPolicy&model=" +
     encodeURIComponent(model || "happywan");
-  const pol = await httpJson(
-    policyUrl,
-    {
-      method: "GET",
-      headers: {
-        Authorization: "Bearer " + apiKey,
-        "Content-Type": "application/json",
-      },
-    },
-    abKey,
-    60000,
-  );
-  if (pol.status >= 400 || !pol.j) {
-    throw new Error("获取百炼 OSS 上传凭证失败：" + formatApiError(pol.status, pol.j, pol.text));
+  const maxAttempts = 3;
+  let pol = null;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    checkAborted(abKey);
+    try {
+      pol = await httpJson(
+        policyUrl,
+        {
+          method: "GET",
+          headers: {
+            Authorization: "Bearer " + apiKey,
+            "Content-Type": "application/json",
+          },
+        },
+        abKey,
+        60000,
+      );
+      if (isRetryableHttpStatus(pol.status) && attempt < maxAttempts) {
+        const waitSec = retryAfterWaitSec(pol.headers, 2 * attempt);
+        await sleepAbortable(jitterMs(waitSec * 1000), abKey);
+        continue;
+      }
+      break;
+    } catch (e) {
+      if (!isTransientNetError(e) || attempt >= maxAttempts) throw e;
+      await sleepAbortable(jitterMs(2000 * attempt), abKey);
+    }
+  }
+  if (!pol || pol.status >= 400 || !pol.j) {
+    throw new Error("获取百炼 OSS 上传凭证失败：" + formatApiError(pol && pol.status, pol && pol.j, pol && pol.text));
   }
   const d = pol.j.data || pol.j;
   if (!d || !d.upload_host || !d.upload_dir || !d.policy || !d.signature || !d.oss_access_key_id) {
@@ -756,21 +825,36 @@ async function uploadDashscopeOss(filePath, model, endpoints, apiKey, abKey) {
   const key = String(d.upload_dir).replace(/\/+$/, "") + "/" + Date.now() + "_" + fileName;
   const buf = fs.readFileSync(abs);
   const mime = mimeFromPath(abs);
-  const fd = new FormData();
-  fd.append("OSSAccessKeyId", String(d.oss_access_key_id));
-  fd.append("Signature", String(d.signature));
-  fd.append("policy", String(d.policy));
-  if (d.x_oss_object_acl != null) fd.append("x-oss-object-acl", String(d.x_oss_object_acl));
-  if (d.x_oss_forbid_overwrite != null) {
-    fd.append("x-oss-forbid-overwrite", String(d.x_oss_forbid_overwrite));
-  }
-  fd.append("key", key);
-  fd.append("success_action_status", "200");
-  fd.append("file", new Blob([buf], { type: mime }), fileName);
 
-  const up = await httpJson(String(d.upload_host), { method: "POST", body: fd }, abKey, 300000);
-  if (up.status >= 400) {
-    throw new Error("上传媒体至百炼 OSS 失败：" + formatApiError(up.status, up.j, up.text));
+  let up = null;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    checkAborted(abKey);
+    const fd = new FormData();
+    fd.append("OSSAccessKeyId", String(d.oss_access_key_id));
+    fd.append("Signature", String(d.signature));
+    fd.append("policy", String(d.policy));
+    if (d.x_oss_object_acl != null) fd.append("x-oss-object-acl", String(d.x_oss_object_acl));
+    if (d.x_oss_forbid_overwrite != null) {
+      fd.append("x-oss-forbid-overwrite", String(d.x_oss_forbid_overwrite));
+    }
+    fd.append("key", key);
+    fd.append("success_action_status", "200");
+    fd.append("file", new Blob([buf], { type: mime }), fileName);
+    try {
+      up = await httpJson(String(d.upload_host), { method: "POST", body: fd }, abKey, 300000);
+      if (isRetryableHttpStatus(up.status) && attempt < maxAttempts) {
+        const waitSec = retryAfterWaitSec(up.headers, 2 * attempt);
+        await sleepAbortable(jitterMs(waitSec * 1000), abKey);
+        continue;
+      }
+      break;
+    } catch (e) {
+      if (!isTransientNetError(e) || attempt >= maxAttempts) throw e;
+      await sleepAbortable(jitterMs(2000 * attempt), abKey);
+    }
+  }
+  if (!up || up.status >= 400) {
+    throw new Error("上传媒体至百炼 OSS 失败：" + formatApiError(up && up.status, up && up.j, up && up.text));
   }
   return "oss://" + key;
 }
@@ -1573,23 +1657,41 @@ async function callVideoApi(spec, deps) {
         promptHead: String((spec && spec.prompt) || "").slice(0, 120),
       });
       let created;
-      try {
-        created = await httpJson(
-          req.url,
-          {
-            method: req.method,
-            headers: req.headers,
-            body: JSON.stringify(req.body),
-          },
-          abKey,
-          120000,
-        );
-      } catch (e) {
-        const err = e instanceof Error ? e : new Error(String(e));
-        err.submitUncertain = true;
-        err.hint =
-          "提交请求断在半路，服务端可能已经下单计费。稍后可用 _tools/happywan_recover.js 按账号认领这条成片，不要急着重跑。";
-        throw err;
+      const submitBackoffs = [2, 5, 10];
+      for (let subAttempt = 1; ; subAttempt++) {
+        try {
+          created = await httpJson(
+            req.url,
+            {
+              method: req.method,
+              headers: req.headers,
+              body: JSON.stringify(req.body),
+            },
+            abKey,
+            120000,
+          );
+        } catch (e) {
+          /* 提交阶段网络断线可能已经下单计费（submitUncertain），严禁自动重试提交 */
+          const err = e instanceof Error ? e : new Error(String(e));
+          err.submitUncertain = true;
+          err.hint =
+            "提交请求断在半路，服务端可能已经下单计费。稍后可用 _tools/happywan_recover.js 按账号认领这条成片，不要急着重跑。";
+          throw err;
+        }
+        /* 仅对服务端明确拒单（未建单）的可重试 HTTP 408/429/5xx 退避重试 */
+        if (isRetryableHttpStatus(created.status) && subAttempt <= submitBackoffs.length) {
+          const waitSec = retryAfterWaitSec(created.headers, submitBackoffs[subAttempt - 1]);
+          if (emitProgress) {
+            emitProgress({
+              nodeId,
+              stage: "submit",
+              message: `提交遇限流/繁忙(HTTP ${created.status})，${waitSec}s 后重试（${subAttempt}/${submitBackoffs.length}）…`,
+            });
+          }
+          await sleepAbortable(jitterMs(waitSec * 1000), abKey);
+          continue;
+        }
+        break;
       }
       if (created.status >= 400) {
         throw new Error(formatApiError(created.status, created.j, created.text));
@@ -1631,30 +1733,49 @@ async function callVideoApi(spec, deps) {
       const startedAt = Date.now();
       /* 视频生成不设轮询超时：上游任务已经计费，超时放弃等于把已花的钱丢掉。
          只有「用户点停止（checkAborted）」或任务真的失败/完成才收场。 */
+      const pollMaxRetries = 12;
       while (true) {
         checkAborted(abKey);
-        await sleepAbortable(pollIntervalMs, abKey);
-        /* 一次网络抖动不该判死一个已经计费、已经跑了二十分钟的任务：
-           连接级错误按退避重试（10 次，最长间隔 30s），只有「用户点停止」
-           或上游真的回 4xx/5xx 才收场。 */
+        const sleepStep = pollIntervalMs >= 500 ? jitterMs(pollIntervalMs) : pollIntervalMs;
+        await sleepAbortable(sleepStep, abKey);
+        /* 一次网络抖动或限流 429/5xx 不该判死一个已经计费的任务：
+           按退避 + 抖动重试（12 次，最长间隔 30s），只有「用户点停止」
+           或上游真的回终态 4xx 错误才收场。 */
         let pol = null;
         for (let netFails = 1; ; netFails++) {
           try {
             pol = await httpJson(pollUrl, { method: "GET", headers: pollHeaders }, abKey, 60000);
-            break;
           } catch (e) {
-            if (!isTransientNetError(e) || netFails >= 10) throw tagTaskId(e, taskId, pollUrl);
+            if (!isTransientNetError(e) || netFails >= pollMaxRetries) throw tagTaskId(e, taskId, pollUrl);
             const waitSec = Math.min(30, 3 * netFails);
             if (emitProgress) {
               emitProgress({
                 nodeId,
                 stage: "poll",
                 taskId,
-                message: `查询断线，${waitSec}s 后重试（${netFails}/10）· ${taskId}`,
+                message: `查询断线，${waitSec}s 后重试（${netFails}/${pollMaxRetries}）· ${taskId}`,
               });
             }
-            await sleepAbortable(waitSec * 1000, abKey);
+            await sleepAbortable(jitterMs(waitSec * 1000), abKey);
+            continue;
           }
+          if (isRetryableHttpStatus(pol.status)) {
+            if (netFails >= pollMaxRetries) {
+              throw tagTaskId(new Error(formatApiError(pol.status, pol.j, pol.text)), taskId, pollUrl);
+            }
+            const waitSec = retryAfterWaitSec(pol.headers, Math.min(30, 3 * netFails));
+            if (emitProgress) {
+              emitProgress({
+                nodeId,
+                stage: "poll",
+                taskId,
+                message: `查询遇限流/波动(HTTP ${pol.status})，${waitSec}s 后重试（${netFails}/${pollMaxRetries}）· ${taskId}`,
+              });
+            }
+            await sleepAbortable(jitterMs(waitSec * 1000), abKey);
+            continue;
+          }
+          break;
         }
         if (pol.status >= 400) {
           throw tagTaskId(new Error(formatApiError(pol.status, pol.j, pol.text)), taskId, pollUrl);
@@ -1712,15 +1833,15 @@ async function callVideoApi(spec, deps) {
       emitProgress({ nodeId, stage: "download", taskId, message: "正在下载视频产物…" });
     }
     if (extracted.videoUrl) {
-      /* 下载同样可能被网络掐断：重试 3 次；实在不行也要把 task_id 带出去 ——
+      /* 下载同样可能被网络掐断或遇瞬时限流：重试 5 次；实在不行也要把 task_id 带出去 ——
          让用户知道「片子还在云端，按 id 就能拉」，而不是以为这笔钱白花了。 */
       for (let tries = 1; ; tries++) {
         try {
           await downloadToFile(extracted.videoUrl, outPath, abKey);
           break;
         } catch (e) {
-          if (!isTransientNetError(e) || tries >= 3) throw tagTaskId(e, taskId);
-          await sleepAbortable(5000 * tries, abKey);
+          if (!isTransientNetError(e) || tries >= 5) throw tagTaskId(e, taskId);
+          await sleepAbortable(jitterMs(Math.min(20000, 4000 * tries)), abKey);
         }
       }
     } else if (extracted.videoBase64) {
@@ -1741,6 +1862,10 @@ async function callVideoApi(spec, deps) {
       } catch {
         lastFramePath = "";
       }
+    }
+
+    if (emitProgress) {
+      emitProgress({ nodeId, stage: "done", taskId, message: "视频下载完成" });
     }
 
     return {
@@ -2262,6 +2387,8 @@ module.exports = {
   validateVideoProviderKey,
   listVideoProviderModels,
   listHappywanTasks,
+  isTransientNetError,
+  isRetryableHttpStatus,
   KLING_MCP_CHANNELS,
   KLING_MCP_CHANNEL_CUSTOM,
   KLING_MCP_DEFAULT_CHANNEL,

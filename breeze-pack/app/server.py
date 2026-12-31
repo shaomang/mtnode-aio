@@ -877,6 +877,10 @@ try:
     TAIL_RETRY_MAX = max(0, min(2, int(os.environ.get("BREEZE_TAIL_RETRY_MAX", "1"))))
 except Exception:
     TAIL_RETRY_MAX = 1
+try:
+    TAIL_PAD_MS = max(0.0, min(1000.0, float(os.environ.get("BREEZE_TAIL_PAD_MS", "220"))))
+except Exception:
+    TAIL_PAD_MS = 220.0
 TAIL_RETRY_MAX_SEC = 35.0
 
 
@@ -916,7 +920,7 @@ def _call_engine_with_tail_guard(req: dict) -> tuple:
                 )
                 break
 
-    return audio_mod.polish_tail_if_hard_cut(best_samples, best_rate), best_rate
+    return audio_mod.polish_tail_if_hard_cut(best_samples, best_rate, min_tail_silence_ms=TAIL_PAD_MS), best_rate
 
 
 def synthesize_segments(req: dict) -> tuple:

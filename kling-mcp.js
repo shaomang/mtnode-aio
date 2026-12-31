@@ -1344,6 +1344,10 @@ function createKlingMcpClient(opts) {
         core.recordLocalTask(provider, { taskId, status: "SUCCEEDED", model: chosenModel });
       }
 
+      if (emitProgress) {
+        emitProgress({ nodeId, stage: "done", taskId, message: "视频下载完成" });
+      }
+
       return {
         ok: true,
         path: outPath,

@@ -34,13 +34,10 @@ const GS = {
   activeKey: "",
   flat: [],
   wfCache: new Map(), // wfId → { mtime, wf }
-  docCache: new Map(), // 手册页 id → markdown
-  guideCache: new Map(), // 节点指南 id → markdown
   bodyCache: new Map(), // 文本文件 absPath → { at, text }
   tplCache: new Map(), // 模板商店：查询串 → items
   tplOfflineAt: 0, // 模板商店上次失败时间（冷却期内不再重试）
   footNote: "", // 页脚补充提示（如模板商店离线）
-  docCatalog: null, // 手册目录缓存
   scan: null,
   scanAt: 0,
   debounce: 0,
@@ -60,7 +57,6 @@ const GS_CATS = [
   { id: "tool", label: "工具库" },
   { id: "skill", label: "技能" },
   { id: "tpl", label: "模板商店" },
-  { id: "doc", label: "手册文档" },
 ];
 
 /* ── 小工具 ── */
@@ -234,20 +230,14 @@ function gsEnsure() {
 }
 
 function gsPaintLabels() {
-  /* 切语言时清掉手册与节点指南的文本缓存，下次搜索按当前语言重新读取 */
   const loc = I18n.getLocale && I18n.getLocale() === "en" ? "en" : "zh";
-  if (GS._cacheLocale && GS._cacheLocale !== loc) {
-    GS.docCatalog = null;
-    GS.docCache.clear();
-    GS.guideCache.clear();
-  }
   GS._cacheLocale = loc;
   const layer = document.getElementById("gsLayer");
   if (!layer) return;
   const input = layer.querySelector("#gsInput");
   const closeBtn = layer.querySelector("#gsClose");
   const foot = layer.querySelector("#gsFootHint");
-  if (input) input.placeholder = I18n.t("搜索画布、会话、专家团、素材、工具、技能与文档…");
+  if (input) input.placeholder = I18n.t("搜索画布、会话、专家团、素材、工具与技能…");
   /* 键位只在脚注里讲一次（↑↓ 选择 · Enter 打开 · Esc 关闭），关闭键不再重复 */
   if (closeBtn) closeBtn.title = I18n.t("关闭");
   if (foot)
@@ -566,7 +556,6 @@ async function gsRun(keepShown) {
     gsCollectAssets(terms, push),
     gsCollectTools(terms, push),
     gsCollectSkills(terms, push),
-    gsCollectDocTitles(terms, push),
   ];
   /* 每一类落地就重绘一次：画布要逐张 wfLoad，先到的会话 / 工具 / 技能不必等它 */
   await Promise.all(
@@ -587,15 +576,14 @@ async function gsRun(keepShown) {
   gsSortItems();
   gsRender();
 
-  /* 第二波：手册 / 节点指南正文 + 模板商店（异步追加） */
-  GS.loading.doc = true;
+  /* 第二波：模板商店（异步追加） */
   GS.loading.tpl = true;
   if (GS.tplOfflineAt && Date.now() - GS.tplOfflineAt < 60000) {
     GS.loading.tpl = false;
     GS.note.tpl = "";
   }
   gsRender();
-  const wave2 = [gsCollectDocBodies(terms, out, token), gsCollectTpl(terms, out, token)];
+  const wave2 = [gsCollectTpl(terms, out, token)];
   for (const j of wave2) {
     try {
       await j;
@@ -609,7 +597,6 @@ async function gsRun(keepShown) {
   }
 
   /* 第三波：素材文本条目正文（用户指定：优先度最低，最后才搜） */
-  GS.loading.doc = false;
   GS.loading.tpl = false;
   GS.loading.asset = true;
   GS.note.asset = I18n.t("正在搜索文件内容…");
@@ -1125,132 +1112,6 @@ async function gsCollectSkills(terms, push) {
   } catch (_) {}
 }
 
-/* ── 收集：手册文档（标题在第一波、正文在第二波） ── */
-
-async function gsDocCatalog() {
-  if (GS.docCatalog) return GS.docCatalog;
-  if (!window.api || typeof window.api.docsCatalog !== "function") return null;
-  try {
-    const r = await window.api.docsCatalog();
-    GS.docCatalog = r && r.ok ? r.catalog || null : null;
-  } catch (_) {
-    GS.docCatalog = null;
-  }
-  return GS.docCatalog;
-}
-
-function gsDocSections(cat) {
-  const out = [];
-  const locale = I18n.getLocale && I18n.getLocale() === "en" ? "en" : "zh";
-  for (const sec of (cat && cat.sections) || []) {
-    const secTitle = (sec.title && (sec.title[locale] || sec.title.zh || sec.title.en)) || sec.id || "";
-    for (const page of sec.pages || []) {
-      if (!page || !page.id) continue;
-      const title = (page.title && (page.title[locale] || page.title.zh || page.title.en)) || page.id;
-      out.push({ id: page.id, title: title, section: secTitle });
-    }
-  }
-  return out;
-}
-
-const GS_GUIDES = [
-  "input_text", "input_image", "input_audio", "input_video", "input_any", "input_form", "input_file",
-  "asset", "db_table", "db_replica",
-  "proc_text", "proc_image", "proc_video", "agent_task", "appnode", "browser", "remotion",
-  "yue_gen", "breeze_gen", "moss_music", "audio_spectrum",
-  "deepseek_tts", "deepseek_asr", "video_gen", "video_upscale", "video_interp",
-  "infinitetalk_gen", "soulxflashhead_gen", "flux3_klein_gen", "qwen_image_gen",
-  "save", "save_text", "save_image", "save_pdf", "control", "judge",
-  /* 质检节点（五种各有自己的节点指南） */
-  "qa_text", "qa_image", "qa_video", "qa_audio", "qa_file",
-  "wait_file", "timer", "delayer", "sequencer", "gate", "splitter", "counter",
-  "mutex", "popup", "split", "merge", "super", "global", "execute",
-  "tool", "function", "net_recv", "net_send",
-];
-
-function gsGuideNode(id) {
-  return { kind: id };
-}
-
-async function gsCollectDocTitles(terms, push) {
-  const cat = await gsDocCatalog();
-  for (const page of gsDocSections(cat)) {
-    const head = page.section + " / " + page.title;
-    if (gsHit(head, terms) < 0) continue;
-    push({
-      cat: "doc",
-      uid: "d:" + page.id,
-      title: page.title,
-      sub: I18n.t("手册文档") + (page.section ? " · " + page.section : ""),
-      snippet: gsSnippet(head, terms),
-      score: gsHit(page.title, terms) >= 0 ? 3 : 2,
-      goto: { kind: "doc", pageId: page.id },
-    });
-  }
-}
-
-async function gsCollectDocBodies(terms, out, token) {
-  const cat = await gsDocCatalog();
-  const pages = gsDocSections(cat);
-  const locale = I18n.getLocale && I18n.getLocale() === "en" ? "en" : "zh";
-  for (const page of pages) {
-    if (token !== GS.token) return;
-    let md = GS.docCache.get(page.id);
-    if (md == null) {
-      md = "";
-      try {
-        if (window.api && typeof window.api.docsLoad === "function") {
-          const r = await window.api.docsLoad(page.id, locale);
-          if (r && r.ok) md = gsStr(r.markdown);
-        }
-      } catch (_) {}
-      GS.docCache.set(page.id, md);
-    }
-    if (!md || gsHit(md, terms) < 0) continue;
-    gsPush(out.doc, {
-      cat: "doc",
-      uid: "db:" + page.id,
-      title: page.title,
-      sub: I18n.t("手册文档") + (page.section ? " · " + page.section : ""),
-      snippet: gsSnippet(md, terms),
-      score: 1,
-      goto: { kind: "doc", pageId: page.id },
-    });
-    GS.items = gsFlatten(out);
-    gsSortItems();
-    gsRender();
-  }
-  /* 节点指南：逐个 id 读（带缓存），正文命中 */
-  for (const id of GS_GUIDES) {
-    if (token !== GS.token) return;
-    let md = GS.guideCache.get(id);
-    if (md == null) {
-      md = "";
-      try {
-        if (window.api && typeof window.api.guideLoad === "function") {
-          const r = await window.api.guideLoad(id, locale);
-          if (r && r.ok) md = gsStr(r.markdown);
-        }
-      } catch (_) {}
-      GS.guideCache.set(id, md);
-    }
-    if (!md || gsHit(md, terms) < 0) continue;
-    const label = gsStr(I18n.t(id)) === id ? id : I18n.t(id);
-    gsPush(out.doc, {
-      cat: "doc",
-      uid: "g:" + id,
-      title: I18n.t("节点指南") + " · " + label,
-      sub: I18n.t("手册文档"),
-      snippet: gsSnippet(md, terms),
-      score: 1,
-      goto: { kind: "guide", guideId: id, node: gsGuideNode(id) },
-    });
-    GS.items = gsFlatten(out);
-    gsSortItems();
-    gsRender();
-  }
-}
-
 /* ── 收集：模板商店（云端，查询级缓存；离线则跳过并提示） ── */
 
 async function gsCollectTpl(terms, out, token) {
@@ -1319,8 +1180,6 @@ async function gsOpenItem(it) {
     if (g.kind === "tool") return gsGotoTool(g);
     if (g.kind === "skill") return await gsGotoSkill(g);
     if (g.kind === "tpl") return gsGotoTpl(g);
-    if (g.kind === "doc") return gsGotoDoc(g);
-    if (g.kind === "guide") return gsGotoGuide(g);
   } catch (e) {
     toast(I18n.t("定位失败：") + ((e && e.message) || String(e)), "err");
   }
@@ -1341,8 +1200,9 @@ function gsDismissCoveringLayers() {
       closeExtManagerDialog();
   } catch (_) {}
   try {
-    const docs = document.getElementById("appDocsDlg");
-    if (docs && docs.classList.contains("on") && typeof closeAppDocs === "function") closeAppDocs();
+    if (window.MTOnboarding && typeof window.MTOnboarding.closeHub === "function") {
+      window.MTOnboarding.closeHub();
+    }
   } catch (_) {}
   /* #overlay 全应用独一份：设置 / 节点设置 / 工具库 / 创意工坊 / 技能正文都在里面 */
   try {
@@ -1531,14 +1391,6 @@ function gsGotoTpl(g) {
     TPL_ST.page = 1;
   }
   if (typeof openTemplateStore === "function") openTemplateStore();
-}
-
-function gsGotoDoc(g) {
-  if (typeof openAppDocs === "function") openAppDocs(g.pageId);
-}
-
-function gsGotoGuide(g) {
-  if (typeof openNodeGuide === "function") openNodeGuide(g.node || { kind: g.guideId });
 }
 
 /* ── 标签重绘（切语言时由 app-boot.js 调用） ── */

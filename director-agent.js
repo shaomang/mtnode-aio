@@ -373,6 +373,7 @@ function createDirectorAgent(opts) {
   const workWriteChains = new Map();
   const READ_ONLY_ACTIONS = new Set([
     "list_works", "get_work", "get_work_brief", "inspect_work_folder", "open_work_folder",
+    "asset_list", "asset_get",
     "chapter_effective_context", "shot_validate_prompt", "timeline_get", "timeline_notes_get",
     "timeline_lyrics_get", "audio_structure_get", "prefs_get", "sculta_spec", "asset_library_list",
     "audio_studio_get", "voice_list",
@@ -846,16 +847,245 @@ function createDirectorAgent(opts) {
           ? { ok: true, activatedGlobalDocIds: ch.activatedGlobalDocIds, activatedGlobalAssetIds: ch.activatedGlobalAssetIds }
           : sv;
       }
+      case "asset_list": {
+        const lw = loadWork(p.workId);
+        if (lw.error) return { ok: false, error: lw.error, code: lw.code };
+        const w = lw.work;
+        const scope = String(p.scope || data.scope || options.scope || "global").trim().toLowerCase();
+        const chId = String(p.chapterId || data.chapterId || options.chapterId || "").trim();
+        const rawKinds = p.kind !== undefined ? p.kind : (data.kind !== undefined ? data.kind : options.kind);
+        const kindSet = new Set(
+          (Array.isArray(rawKinds) ? rawKinds : (rawKinds ? [rawKinds] : []))
+            .map((k) => String(k || "").trim().toLowerCase())
+            .filter(Boolean),
+        );
+        const mediaDomain = String(p.mediaDomain || data.mediaDomain || options.mediaDomain || "").trim().toLowerCase();
+        const audioRole = String(p.audioRole || data.audioRole || options.audioRole || "").trim().toLowerCase();
+        const query = String(p.query || p.q || data.query || data.q || options.query || options.q || "").trim().toLowerCase();
+        const limitRaw = Number(p.limit ?? data.limit ?? options.limit);
+        const limit = Number.isFinite(limitRaw) && limitRaw > 0 ? Math.min(200, Math.floor(limitRaw)) : 50;
+        const offsetRaw = Number(p.offset ?? data.offset ?? options.offset);
+        const offset = Number.isFinite(offsetRaw) && offsetRaw > 0 ? Math.floor(offsetRaw) : 0;
+        const includeRefs = !!(p.includeRefs ?? data.includeRefs ?? options.includeRefs);
+        const includeSpec = !!(p.includeSpec ?? data.includeSpec ?? options.includeSpec);
+
+        const entries = [];
+        if (scope === "chapter") {
+          const ch = core.findChapter(w, chId);
+          if (!ch) return { ok: false, error: "章节不存在" };
+          for (const a of (ch.assets || [])) if (a) entries.push({ asset: a, scope: "chapter", chapterId: ch.id });
+        } else if (scope === "effective") {
+          const ch = core.findChapter(w, chId);
+          if (!ch) return { ok: false, error: "章节不存在" };
+          const chAstIds = new Set((ch.assets || []).map((x) => x && x.id).filter(Boolean));
+          for (const a of core.getChapterEffectiveAssets(w, ch)) {
+            if (!a) continue;
+            const isCh = chAstIds.has(a.id);
+            entries.push({ asset: a, scope: isCh ? "chapter" : "global", chapterId: isCh ? ch.id : undefined });
+          }
+        } else if (scope === "all") {
+          for (const a of ((w.global && w.global.assets) || [])) if (a) entries.push({ asset: a, scope: "global" });
+          for (const ch of (w.chapters || [])) {
+            if (chId && ch.id !== chId) continue;
+            for (const a of (ch.assets || [])) if (a) entries.push({ asset: a, scope: "chapter", chapterId: ch.id });
+          }
+        } else {
+          for (const a of ((w.global && w.global.assets) || [])) if (a) entries.push({ asset: a, scope: "global" });
+        }
+
+        const countsByKind = {};
+        for (const ent of entries) {
+          const k = String(ent.asset.kind || "unknown").toLowerCase();
+          countsByKind[k] = (countsByKind[k] || 0) + 1;
+        }
+
+        const filtered = entries.filter(({ asset: a }) => {
+          if (kindSet.size && !kindSet.has(String(a.kind || "").toLowerCase())) return false;
+          if (mediaDomain && String(core.mediaDomainOfAsset(a) || "").toLowerCase() !== mediaDomain) return false;
+          if (audioRole && (a.kind !== "audio" || String(core.audioRoleOfAsset(a) || "").toLowerCase() !== audioRole)) return false;
+          if (query) {
+            const hay = `${a.id || ""} ${a.name || ""} ${a.handle || ""} ${a.description || ""} ${a.appearancePrompt || ""}`.toLowerCase();
+            if (!hay.includes(query)) return false;
+          }
+          return true;
+        });
+
+        const page = filtered.slice(offset, offset + limit).map(({ asset: a, scope: sc, chapterId: cId }) => {
+          const row = core.summarizeAssetForIndex(a, { mode: "index", includeRefs, includeSpec });
+          row.scope = sc;
+          if (cId) row.chapterId = cId;
+          return row;
+        });
+
+        return {
+          ok: true,
+          workId: w.id,
+          scope,
+          total: filtered.length,
+          offset,
+          limit,
+          hasMore: offset + page.length < filtered.length,
+          countsByKind,
+          assets: page,
+        };
+      }
+      case "asset_get": {
+        const lw = loadWork(p.workId);
+        if (lw.error) return { ok: false, error: lw.error, code: lw.code };
+        const w = lw.work;
+        const collectKeys = (...vals) => {
+          const out = [];
+          for (const v of vals) {
+            if (Array.isArray(v)) {
+              for (const x of v) { const s = String(x || "").trim(); if (s) out.push(s); }
+            } else if (v !== undefined && v !== null) {
+              const s = String(v).trim();
+              if (s) out.push(s);
+            }
+          }
+          return Array.from(new Set(out));
+        };
+        const keys = collectKeys(
+          p.assetId, p.assetIds, p.handle, p.handles,
+          data.assetId, data.assetIds, data.id, data.ids,
+          data.handle, data.handles, data.name, data.names,
+        );
+        if (!keys.length) return { ok: false, error: "缺少 assetId / handle 参数（批量可传 assetIds / handles）" };
+        const singleMode = keys.length === 1 && !Array.isArray(p.assetIds) && !Array.isArray(data.assetIds) && !Array.isArray(p.handles) && !Array.isArray(data.handles) && !Array.isArray(data.ids) && !Array.isArray(data.names);
+
+        const scopeFilter = String(p.scope || data.scope || options.scope || "").trim().toLowerCase();
+        const chId = String(p.chapterId || data.chapterId || options.chapterId || "").trim();
+        const detail = String(p.detail || options.detail || data.detail || "standard").trim().toLowerCase();
+        const isFull = detail === "full";
+        const includeRefPrompts = isFull || options.includeRefPrompts === true || data.includeRefPrompts === true;
+        const includePromptTargets = isFull || (options.includePromptTargets !== false && data.includePromptTargets !== false);
+        const includeAudioProfile = options.includeAudioProfile !== undefined
+          ? options.includeAudioProfile
+          : (data.includeAudioProfile !== undefined ? data.includeAudioProfile : (isFull ? true : "summary"));
+
+        const pool = [];
+        if (scopeFilter !== "chapter") {
+          for (const a of ((w.global && w.global.assets) || [])) if (a) pool.push({ asset: a, scope: "global" });
+        }
+        if (scopeFilter !== "global") {
+          for (const ch of (w.chapters || [])) {
+            if (chId && ch.id !== chId) continue;
+            for (const a of (ch.assets || [])) if (a) pool.push({ asset: a, scope: "chapter", chapterId: ch.id });
+          }
+        }
+
+        const formatAssetForGet = (a, sc, cId) => {
+          if (isFull) {
+            const copy = JSON.parse(JSON.stringify(a));
+            copy._scope = sc;
+            if (cId) copy._chapterId = cId;
+            return copy;
+          }
+          const specList = Array.isArray(a.spec) ? a.spec : [];
+          const specMap = {};
+          for (const s of specList) {
+            if (s && s.value && String(s.value).trim()) specMap[s.label || s.key] = String(s.value).trim();
+          }
+          const rawRefs = Array.isArray(a.refGallery) ? a.refGallery : [];
+          const out = {
+            id: a.id,
+            handle: a.handle || a.name,
+            kind: a.kind,
+            name: a.name,
+            rev: a.rev || 1,
+            mediaDomain: core.mediaDomainOfAsset(a),
+            scope: sc,
+            mediaPath: core.assetThumbPathOf(a) || "",
+            description: a.description || "",
+            appearancePrompt: a.appearancePrompt || "",
+            spec: specList,
+            specMap,
+            refGallery: includeRefPrompts ? rawRefs : rawRefs.map(core.summarizeRefGalleryEntry).filter(Boolean),
+          };
+          if (cId) out.chapterId = cId;
+          if (a.kind === "audio") out.audioRole = core.audioRoleOfAsset(a);
+          const ptList = Array.isArray(a.promptTargets) ? a.promptTargets : [];
+          out.promptTargets = includePromptTargets
+            ? ptList
+            : ptList.map((t) => ({ targetId: t.targetId, label: t.label, category: t.category, len: String(t.prompt || "").length }));
+          if (includeAudioProfile === true && a.audioProfile) {
+            out.audioProfile = a.audioProfile;
+          } else if (includeAudioProfile === "summary" && a.audioProfile && typeof a.audioProfile === "object") {
+            const ap = a.audioProfile;
+            if (a.kind === "character") {
+              out.audioProfile = {
+                provider: ap.provider || "",
+                voicePresetId: ap.voicePresetId || "",
+                voiceSetting: ap.voiceSetting || "",
+                voiceDesignPrompt: ap.voiceDesignPrompt || "",
+                voiceDesignLine: ap.voiceDesignLine || "",
+                refAudioPath: ap.refAudioPath || "",
+                refText: ap.refText || "",
+                candidateCount: Array.isArray(ap.voiceDesignCandidates) ? ap.voiceDesignCandidates.length : 0,
+                emotionLabels: (Array.isArray(ap.voiceEmotions) ? ap.voiceEmotions : []).map((e) => e && (e.label || e.id)).filter(Boolean),
+              };
+            } else if (a.kind === "audio") {
+              out.audioProfile = {
+                audioRole: core.audioRoleOfAsset(a),
+                bpm: Number(ap.bpm) || 0,
+                beatOffsetSec: Number(ap.beatOffsetSec) || 0,
+                timeSignature: ap.timeSignature || null,
+                durationSec: Number(ap.durationSec) || 0,
+                isVocal: !!ap.isVocal,
+                lyricsCueCount: Array.isArray(ap.lyricsCues) ? ap.lyricsCues.length : 0,
+                sectionCount: Array.isArray(ap.sections) ? ap.sections.length : 0,
+                markerCount: Array.isArray(ap.markers) ? ap.markers.length : 0,
+                instrumentCueCount: Array.isArray(ap.instrumentCues) ? ap.instrumentCues.length : 0,
+                hint: "完整节拍/段落/标针请用 audio_structure_get，完整歌词请用 timeline_lyrics_get",
+              };
+            }
+          }
+          return out;
+        };
+
+        const found = [];
+        const missing = [];
+        const seenIds = new Set();
+        for (const rawKey of keys) {
+          const clean = rawKey.replace(/^@/, "");
+          const low = clean.toLowerCase();
+          const hit = pool.find((ent) => ent.asset.id === clean)
+            || pool.find((ent) => String(ent.asset.handle || "").toLowerCase() === low)
+            || pool.find((ent) => String(ent.asset.name || "").toLowerCase() === low);
+          if (!hit) {
+            missing.push(rawKey);
+            continue;
+          }
+          const dedup = `${hit.scope}:${hit.chapterId || ""}:${hit.asset.id}`;
+          if (seenIds.has(dedup)) continue;
+          seenIds.add(dedup);
+          found.push(formatAssetForGet(hit.asset, hit.scope, hit.chapterId));
+        }
+
+        if (singleMode && !found.length) {
+          return { ok: false, error: `找不到目标素材：${keys[0]}` };
+        }
+        const resp = { ok: true, workId: w.id, count: found.length, assets: found, missing };
+        if (singleMode) resp.asset = found[0] || null;
+        return resp;
+      }
       case "chapter_effective_context": {
         const lw = loadWork(p.workId);
         if (lw.error) return { ok: false, error: lw.error, code: lw.code };
         const ch = core.findChapter(lw.work, p.chapterId);
         if (!ch) return { ok: false, error: "章节不存在" };
+        const effDetail = String(p.detail || options.detail || data.detail || "summary").trim().toLowerCase();
+        const isFull = effDetail === "full";
+        const rawEffAssets = core.getChapterEffectiveAssets(lw.work, ch);
+        const effAssets = isFull
+          ? rawEffAssets
+          : rawEffAssets.map((a) => core.summarizeAssetForIndex(a, { mode: "projection", includeRefs: !!options.includeRefs }));
         return {
           ok: true,
           chapterId: ch.id,
+          assetsDetail: isFull ? "full" : "summary",
           docs: core.getChapterEffectiveDocs(lw.work, ch),
-          assets: core.getChapterEffectiveAssets(lw.work, ch),
+          assets: effAssets,
           timelineNotes: core.extractTimelineNotes(ch, lw.work),
           shotReviews: (ch.shots || []).map((sh) => ({
             shotId: sh.id,
@@ -1554,7 +1784,7 @@ function createDirectorAgent(opts) {
           warnings,
           unresolvedHandles: compiled.unresolvedHandles,
           activeIronRules: compiled.activeIronRules,
-          tokensCount: core.tokenizeStructuredPrompt(promptText, effAssets, sh).length,
+          tokensCount: core.tokenizeStructuredPrompt(promptText, effAssets, sh, found.chapter).length,
         };
       }
       case "shot_add_take": {
@@ -3384,6 +3614,147 @@ function createDirectorAgent(opts) {
           jianyingStats: jyStats,
           jianyingPackedCount: jyRes ? jyRes.packedCount : 0,
           jianyingTotalBytes: jyRes ? jyRes.totalBytes : 0,
+        };
+      }
+      case "export_raw_media": {
+        const lw = loadWork(p.workId);
+        if (lw.error) return { ok: false, error: lw.error, code: lw.code };
+        const exportDirRaw = String(options.exportDir || data.exportDir || "").trim();
+        if (!exportDirRaw) return { ok: false, error: "缺少目标导出文件夹 exportDir" };
+        const exportDir = path.resolve(exportDirRaw);
+        try {
+          fs.mkdirSync(exportDir, { recursive: true });
+        } catch (err) {
+          return { ok: false, error: `创建导出目录失败：${(err && err.message) || err}` };
+        }
+        const splitByKind = !!(options.splitByKind !== undefined ? options.splitByKind : data.splitByKind);
+        const prefixOrder = options.prefixOrder !== undefined
+          ? !!options.prefixOrder
+          : (data.prefixOrder !== undefined ? !!data.prefixOrder : true);
+        const vidExtRe = /\.(mp4|mov|webm|mkv|avi|m4v)$/i;
+        const audExtRe = /\.(mp3|wav|ogg|flac|aac|m4a)$/i;
+        const inferKind = (fp, hint) => {
+          const h = String(hint || "").trim().toLowerCase();
+          if (h === "video" || h === "audio") return h;
+          if (vidExtRe.test(fp)) return "video";
+          if (audExtRe.test(fp)) return "audio";
+          return "";
+        };
+        const rawItems = Array.isArray(options.items)
+          ? options.items
+          : (Array.isArray(data.items) ? data.items : null);
+        const collected = [];
+        if (rawItems) {
+          for (const it of rawItems) {
+            if (typeof it === "string") {
+              const fp = String(it || "").trim();
+              const k = inferKind(fp, "");
+              if (fp && k) collected.push({ path: fp, kind: k, name: "" });
+            } else if (it && typeof it === "object") {
+              const fp = String(it.path || "").trim();
+              const k = inferKind(fp, it.kind);
+              if (fp && k) collected.push({ path: fp, kind: k, name: String(it.name || it.label || "").trim() });
+            }
+          }
+        } else {
+          const ch = p.chapterId ? core.findChapter(lw.work, p.chapterId) : null;
+          if (ch) {
+            const tlClips = (ch.timeline && Array.isArray(ch.timeline.clips)) ? ch.timeline.clips : [];
+            for (const c of tlClips) {
+              if (!c || !c.path) continue;
+              const k = inferKind(c.path, c.kind);
+              if (k) collected.push({ path: c.path, kind: k, name: String(c.label || "").trim() });
+            }
+            for (const sh of Array.isArray(ch.shots) ? ch.shots : []) {
+              if (!sh) continue;
+              const selTk = typeof core.selectedTakeOf === "function" ? core.selectedTakeOf(sh) : null;
+              if (selTk && selTk.path) {
+                const k = inferKind(selTk.path, selTk.kind);
+                if (k) collected.push({ path: selTk.path, kind: k, name: `${sh.code || "shot"}${selTk.suffix ? "_" + selTk.suffix : ""}` });
+              }
+              if (sh.dialogue && sh.dialogue.audioPath) {
+                collected.push({ path: sh.dialogue.audioPath, kind: "audio", name: `${sh.code || "shot"}_dialogue` });
+              }
+            }
+          }
+          const allAsts = typeof core.collectAllWorkAssets === "function"
+            ? core.collectAllWorkAssets(lw.work, { includeGenerated: true })
+            : [];
+          for (const e of allAsts) {
+            if (!e || !e.asset) continue;
+            if (e.mediaDomain !== "video" && e.mediaDomain !== "audio") continue;
+            const fp = (typeof core.assetThumbPathOf === "function" && core.assetThumbPathOf(e.asset)) || e.asset.mediaPath || "";
+            if (!fp) continue;
+            const k = inferKind(fp, e.mediaDomain);
+            if (k) collected.push({ path: fp, kind: k, name: String(e.asset.name || "").trim() });
+          }
+        }
+
+        const seenSrc = new Set();
+        const usedDest = new Set();
+        const exported = [];
+        const skipped = [];
+        let videoCount = 0;
+        let audioCount = 0;
+        const sanitize = (s) =>
+          String(s || "")
+            .replace(/[<>:"/\\|?*\x00-\x1f]+/g, "_")
+            .replace(/\s+/g, "_")
+            .replace(/_+/g, "_")
+            .replace(/^[_\.]+|[_\.]+$/g, "")
+            .slice(0, 72);
+
+        let idx = 0;
+        for (const item of collected) {
+          const srcAbs = path.resolve(item.path);
+          const srcKey = process.platform === "win32" ? srcAbs.toLowerCase() : srcAbs;
+          if (seenSrc.has(srcKey)) continue;
+          seenSrc.add(srcKey);
+          let okFile = false;
+          try { okFile = fs.existsSync(srcAbs) && fs.statSync(srcAbs).isFile(); } catch (_) {}
+          if (!okFile) {
+            skipped.push({ path: item.path, kind: item.kind, reason: "源文件不存在" });
+            continue;
+          }
+          idx++;
+          const ext = path.extname(srcAbs) || (item.kind === "video" ? ".mp4" : ".wav");
+          const origStem = sanitize(path.basename(srcAbs, path.extname(srcAbs))) || "media";
+          const niceStem = sanitize(item.name) || origStem;
+          const baseStem = prefixOrder
+            ? `${String(idx).padStart(2, "0")}_${niceStem}`
+            : (niceStem || origStem);
+          const subDir = splitByKind ? path.join(exportDir, item.kind) : exportDir;
+          fs.mkdirSync(subDir, { recursive: true });
+          let destPath = path.join(subDir, `${baseStem}${ext}`);
+          let seq = 2;
+          while (
+            usedDest.has(process.platform === "win32" ? destPath.toLowerCase() : destPath) ||
+            (fs.existsSync(destPath) && !usedDest.has(process.platform === "win32" ? destPath.toLowerCase() : destPath))
+          ) {
+            destPath = path.join(subDir, `${baseStem}_${String(seq).padStart(2, "0")}${ext}`);
+            seq++;
+            if (seq > 999) break;
+          }
+          const destKey = process.platform === "win32" ? destPath.toLowerCase() : destPath;
+          usedDest.add(destKey);
+          try {
+            fs.copyFileSync(srcAbs, destPath);
+            if (item.kind === "video") videoCount++;
+            else audioCount++;
+            exported.push({ srcPath: srcAbs, destPath, kind: item.kind, name: path.basename(destPath) });
+          } catch (err) {
+            skipped.push({ path: srcAbs, kind: item.kind, reason: (err && err.message) || String(err) });
+          }
+        }
+
+        return {
+          ok: true,
+          exportDir,
+          exported,
+          exportedCount: exported.length,
+          videoCount,
+          audioCount,
+          skipped,
         };
       }
       case "export_davinci_bundle": {

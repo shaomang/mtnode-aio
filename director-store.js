@@ -296,7 +296,7 @@ function projectWorkFiles(work, pDir) {
       try { fs.rmSync(path.join(globalDir, name), { force: true }); } catch (_) {}
     }
   }
-  atomicWriteJson(path.join(globalDir, "assets.json"), brief.index.globalAssets);
+  atomicWriteJson(path.join(globalDir, "assets.json"), brief.assetsProjection || brief.index.globalAssets);
 
   // 章节目录投影（清理已删或改名残留的旧章节目录）
   const keepChapterDirs = new Set();

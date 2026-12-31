@@ -262,6 +262,7 @@ ENGINE_MAX_SEQ_LEN = 4096
 # 缓解上游 breeze-tts#38：尾音未收完时低概率 EOS 被 multinomial 提前抽中（少 1 帧 ≈ 80ms）。
 # 仅放行「EOS 已成为最高置信且概率 ≥ 阈值」的终止；连续边界期最多顺延 4 帧（320ms），绝不死循环。
 ENGINE_EOS_MIN_PROB = 0.65
+ENGINE_EOS_CONFIRM_FRAMES = 1
 ENGINE_EOS_MAX_DEFER = 4
 _ENGINE_BOOTSTRAP = (
     "import os as _os\n"
@@ -269,6 +270,7 @@ _ENGINE_BOOTSTRAP = (
     f"if hasattr(_api, 'MAX_NEW_TOKENS'):\n    _api.MAX_NEW_TOKENS = {ENGINE_MAX_NEW_TOKENS}\n"
     f"if hasattr(_api, 'MAX_SEQ_LEN'):\n    _api.MAX_SEQ_LEN = {ENGINE_MAX_SEQ_LEN}\n"
     f"_eos_min_prob = float(_os.environ.get('BREEZE_EOS_MIN_PROB', '{ENGINE_EOS_MIN_PROB}'))\n"
+    f"_eos_confirm = max(1, min(3, int(_os.environ.get('BREEZE_EOS_CONFIRM_FRAMES', '{ENGINE_EOS_CONFIRM_FRAMES}'))))\n"
     f"_eos_max_defer = int(_os.environ.get('BREEZE_EOS_MAX_DEFER', '{ENGINE_EOS_MAX_DEFER}'))\n"
     "if _eos_min_prob > 0:\n"
     "    try:\n"
@@ -278,11 +280,12 @@ _ENGINE_BOOTSTRAP = (
     "        import models.cudagraph.sampling as _sampling\n"
     "        _orig_sample_logits = _fs.sample_logits\n"
     "        _orig_apply_rep = getattr(_sampling, 'apply_repetition_penalty', None)\n"
-    "        _eos_state = {'defer': 0}\n"
+    "        _eos_state = {'defer': 0, 'confirm': 0}\n"
     "        def _guarded_sample_logits(logits, *args, **kwargs):\n"
     "            hist = kwargs.get('token_history')\n"
     "            if hist is None or int(hist.numel()) <= 1:\n"
     "                _eos_state['defer'] = 0\n"
+    "                _eos_state['confirm'] = 0\n"
     "                return _orig_sample_logits(logits, *args, **kwargs)\n"
     "            if logits.shape[-1] >= 2049:\n"
     "                _eos_id = int(logits.shape[-1]) - 1\n"
@@ -301,7 +304,14 @@ _ENGINE_BOOTSTRAP = (
     "                _top_id = int(_torch.argmax(_probs, dim=-1).view(-1)[0].item())\n"
     "                if _top_id == _eos_id and _eos_prob >= _eos_min_prob:\n"
     "                    _eos_state['defer'] = 0\n"
+    "                    _eos_state['confirm'] += 1\n"
+    "                    if _eos_state['confirm'] < _eos_confirm:\n"
+    "                        _sup = list(_stoks) if _stoks else []\n"
+    "                        if _eos_id not in _sup:\n"
+    "                            _sup.append(_eos_id)\n"
+    "                        kwargs['suppress_tokens'] = _sup\n"
     "                else:\n"
+    "                    _eos_state['confirm'] = 0\n"
     "                    if _eos_prob >= 0.20:\n"
     "                        _eos_state['defer'] += 1\n"
     "                    else:\n"
@@ -313,7 +323,7 @@ _ENGINE_BOOTSTRAP = (
     "                        kwargs['suppress_tokens'] = _sup\n"
     "            return _orig_sample_logits(logits, *args, **kwargs)\n"
     "        _fs.sample_logits = _guarded_sample_logits\n"
-    "        print(f'[breeze-eos-guard] enabled min_prob={_eos_min_prob} max_defer={_eos_max_defer}', flush=True)\n"
+    "        print(f'[breeze-eos-guard] enabled min_prob={_eos_min_prob} confirm={_eos_confirm} max_defer={_eos_max_defer}', flush=True)\n"
     "    except Exception as _eos_exc:\n"
     "        print(f'[breeze-eos-guard] skipped: {_eos_exc}', flush=True)\n"
     "_api.main()\n"

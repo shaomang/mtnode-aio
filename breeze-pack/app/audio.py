@@ -167,11 +167,11 @@ def detect_tail_truncation(samples: np.ndarray, sample_rate: int) -> dict:
     pre15_rms = _rms(last_active - int(round(sr * 0.015)), last_active)
     tail_ratio = pre40_rms / body_rms
     edge_ratio = pre15_rms / body_rms
-    hard_eof = zero_tail_ms < 8.0 and pre40_rms > 0.035 and tail_ratio > 0.35
-    cliff = pre40_rms > 0.052 and tail_ratio > 0.45 and edge_ratio > 0.28
+    hard_eof = zero_tail_ms < 12.0 and pre40_rms > 0.030 and tail_ratio > 0.32
+    cliff = pre40_rms > 0.040 and tail_ratio > 0.42 and edge_ratio > 0.25
     abrupt = bool(hard_eof or cliff)
     kind = "hard_eof" if hard_eof else ("cliff" if cliff else "ok")
-    severity = float(edge_ratio * 0.6 + tail_ratio * 0.4 + (0.3 if zero_tail_ms < 8.0 else 0.0))
+    severity = float(edge_ratio * 0.6 + tail_ratio * 0.4 + (0.3 if zero_tail_ms < 12.0 else 0.0))
     return {
         "abrupt": abrupt,
         "kind": kind,
@@ -185,8 +185,15 @@ def detect_tail_truncation(samples: np.ndarray, sample_rate: int) -> dict:
     }
 
 
-def polish_tail_if_hard_cut(samples: np.ndarray, sample_rate: int) -> np.ndarray:
-    """仅当末尾带显著能量硬切时，做 8ms 余弦淡出并补 40ms 静音，消除爆音/咔哒声。"""
+def polish_tail_if_hard_cut(
+    samples: np.ndarray,
+    sample_rate: int,
+    min_tail_silence_ms: float = 220.0,
+) -> np.ndarray:
+    """末尾带能量硬切时做 8ms 余弦淡出；并确保末尾至少留出 min_tail_silence_ms 静音，
+    防止 Windows WASAPI / 蓝牙 / 浏览器 <audio> EOF 缓冲截断尾字。"""
+    import math
+
     sr = int(sample_rate or SAMPLE_RATE_DEFAULT)
     a = np.asarray(samples, dtype=np.float32).reshape(-1)
     n = int(a.size)
@@ -194,18 +201,22 @@ def polish_tail_if_hard_cut(samples: np.ndarray, sample_rate: int) -> np.ndarray
         return a
     abs_a = np.abs(a)
     nz = np.flatnonzero(abs_a > 0.0015)
-    last_active = int(nz[-1]) if nz.size > 0 else 0
-    zero_tail_ms = float(n - 1 - last_active) / float(sr) * 1000.0
+    last_active = int(nz[-1]) if nz.size > 0 else -1
+    zero_tail_ms = float(n - 1 - last_active) / float(sr) * 1000.0 if last_active >= 0 else float(min_tail_silence_ms or 0.0)
     last5 = max(1, int(round(sr * 0.005)))
     end_peak = float(np.max(abs_a[max(0, n - last5) :]))
-    if zero_tail_ms >= 5.0 or end_peak <= 0.015:
-        return a
-    out = a.copy()
-    fade_n = min(out.size, max(1, int(round(sr * 0.008))))
-    ramp = 0.5 * (1.0 + np.cos(np.linspace(0.0, np.pi, fade_n, dtype=np.float32)))
-    out[-fade_n:] *= ramp
-    pad_n = max(1, int(round(sr * 0.04)))
-    return np.concatenate([out, np.zeros(pad_n, dtype=np.float32)])
+    out = a
+    if zero_tail_ms < 8.0 and end_peak > 0.015:
+        out = a.copy()
+        fade_n = min(out.size, max(1, int(round(sr * 0.008))))
+        ramp = 0.5 * (1.0 + np.cos(np.linspace(0.0, np.pi, fade_n, dtype=np.float32)))
+        out[-fade_n:] *= ramp
+    target_ms = float(min_tail_silence_ms or 0.0)
+    if target_ms > 0.0 and zero_tail_ms < target_ms:
+        need = int(math.ceil((target_ms - zero_tail_ms) * float(sr) / 1000.0))
+        if need > 0:
+            out = np.concatenate([out, np.zeros(need, dtype=np.float32)])
+    return out
 
 
 def normalize_ref_audio(

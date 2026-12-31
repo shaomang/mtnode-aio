@@ -982,7 +982,7 @@
      ② 三行说明：一句说清「这里有什么模型」，一句讲 LLM 走非官方中转的风险（换模型 /
         收集隐私 / 装恶意软件），最后一句把图像 / 视频 / 音频因输出内容受限、风险相对低说明白；
      ③ 下方给两个出口：DeepSeek 官方充值网址（走系统浏览器打开）与「申请 API Key 与设置方法」
-        文档入口（应用内手册《配置服务商与 API》，见 renderer/app.js 的 openAppDocs）。
+        向导入口（DeepSeek 5 步图文配置向导，见 dsOpenOnboardPoster）。
      官方网址与设置里那条「DeepSeek 官方充值通道」同一真源 URL（app-settings.js
      DEEPSEEK_TOPUP_URL），这里再写一份常量：本模块自带兜底样式 / 文案，不与设置模块互相 require。 */
   function warnLines() {
@@ -1008,13 +1008,15 @@
       window.open(u, "_blank");
     } catch (e2) { /* 忽略：链接点不动也不该影响余额窗其它部分 */ }
   }
-  /* 应用内手册《配置服务商与 API》（guides/manual/providers.md）：申请 Key 与填进 MTNode 的
-     方法都在那一页，这里只做入口，不再抄一份说明文字（手册是唯一真源）。
-     手册窗挂在 #overlay 之上；本窗是 persistent，点手册不会把余额窗关掉。 */
+  /* 打开官方 DeepSeek API Key 图文向导（原应用内手册已移除）。 */
   function openProvidersDoc() {
     try {
-      if (typeof openAppDocs === "function") {
-        openAppDocs("providers");
+      if (typeof dsOpenOnboardPoster === "function") {
+        dsOpenOnboardPoster();
+        return;
+      }
+      if (typeof dsOpenOnboard === "function") {
+        dsOpenOnboard();
         return;
       }
     } catch (e) { /* 落到下面的兜底 */ }
@@ -1039,12 +1041,12 @@
     };
     topupRow.appendChild(topupLink);
     rows.appendChild(topupRow);
-    /* ② 文档引导：申请 API Key 与设置方法 */
+    /* ② API Key 图文引导 */
     var docRow = el("div", "wl-warn-row");
     docRow.appendChild(el("span", "wl-warn-k", T("申请 API Key 与设置方法：")));
-    var docLink = el("a", "wl-warn-a", T("查看文档《配置服务商与 API》") + " →");
+    var docLink = el("a", "wl-warn-a", T("查看配置向导（5 步图文）") + " →");
     docLink.href = "#";
-    docLink.title = T("打开应用内文档，查看怎么申请 API Key 并填进 MTNode");
+    docLink.title = T("打开 DeepSeek API Key 获取与配置向导");
     docLink.onclick = function (ev) {
       ev.preventDefault();
       openProvidersDoc();

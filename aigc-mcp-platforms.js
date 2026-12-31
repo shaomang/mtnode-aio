@@ -34,6 +34,19 @@ const {
 
 const CLI_STATUS_SECRET_KEY_RE = /token|secret|apikey|api_key|password|cookie|authorization/i;
 
+/* 可安全重试的瞬时 HTTP 状态码（限流 / 超时 / 网关波动 / 服务端瞬时错误） */
+function isRetryablePollStatus(status) {
+  const s = Number(status) || 0;
+  return s === 408 || s === 429 || s === 500 || s === 502 || s === 503 || s === 504;
+}
+
+/* 给轮询/退避间隔加随机抖动（0.85x–1.20x），消除并发任务锁步齐发 */
+function jitterPollMs(ms) {
+  const n = Number(ms) || 0;
+  if (n < 500) return Math.max(0, n);
+  return Math.max(100, Math.round(n * (0.85 + Math.random() * 0.35)));
+}
+
 function resolveCliStatusCacheFile(dataDir, filename) {
   const base = typeof dataDir === "function" ? dataDir() : String(dataDir || "");
   if (!base || !filename) return "";
@@ -981,12 +994,15 @@ async function finalizeVideoDownload(spec, deps, helpers, taskId, videoUrl, extr
       await helpers.downloadToFile(videoUrl, outPath, abKey);
       break;
     } catch (e) {
-      if (!helpers.isTransientNetError(e) || tries >= 3) throw helpers.tagTaskId(e, taskId);
-      await helpers.sleepAbortable(5000 * tries, abKey);
+      if (!helpers.isTransientNetError(e) || tries >= 5) throw helpers.tagTaskId(e, taskId);
+      await helpers.sleepAbortable(jitterPollMs(Math.min(20000, 4000 * tries)), abKey);
     }
   }
   if (taskId && typeof recordFn === "function") {
     recordFn({ taskId, status: "SUCCEEDED", model: String((spec && spec.model) || "") });
+  }
+  if (emitProgress) {
+    emitProgress({ nodeId, stage: "done", taskId, message: "视频下载完成" });
   }
   return {
     ok: true,
@@ -2892,17 +2908,56 @@ function buildJimengAdapter(opts) {
 
     const pollIntervalMs = Math.max(100, Number(provider.videoPollIntervalMs) || 5000);
     const startedAt = Date.now();
+    const pollMaxRetries = 12;
     while (true) {
       helpers.checkAborted(abKey);
-      await helpers.sleepAbortable(pollIntervalMs, abKey);
+      await helpers.sleepAbortable(jitterPollMs(pollIntervalMs), abKey);
 
-      const qRes = await arkFetchJson(
-        base + "/contents/generations/tasks/" + encodeURIComponent(taskId),
-        { method: "GET", headers },
-        abKey,
-        helpers.ensureTaskEntry,
-        60000,
-      );
+      let qRes = null;
+      for (let netFails = 1; ; netFails++) {
+        try {
+          qRes = await arkFetchJson(
+            base + "/contents/generations/tasks/" + encodeURIComponent(taskId),
+            { method: "GET", headers },
+            abKey,
+            helpers.ensureTaskEntry,
+            60000,
+          );
+        } catch (e) {
+          if (!helpers.isTransientNetError(e) || netFails >= pollMaxRetries) throw helpers.tagTaskId(e, taskId);
+          const waitSec = Math.min(30, 3 * netFails);
+          if (emitProgress) {
+            emitProgress({
+              nodeId,
+              stage: "poll",
+              taskId,
+              message: `查询断线，${waitSec}s 后重试（${netFails}/${pollMaxRetries}）· ${taskId}`,
+            });
+          }
+          await helpers.sleepAbortable(jitterPollMs(waitSec * 1000), abKey);
+          continue;
+        }
+        if (isRetryablePollStatus(qRes.status)) {
+          if (netFails >= pollMaxRetries) {
+            throw helpers.tagTaskId(
+              new Error(`火山方舟轮询失败 HTTP ${qRes.status}：${String(qRes.text || "").slice(0, 300)}`),
+              taskId,
+            );
+          }
+          const waitSec = Math.min(30, 3 * netFails);
+          if (emitProgress) {
+            emitProgress({
+              nodeId,
+              stage: "poll",
+              taskId,
+              message: `查询遇限流/波动(HTTP ${qRes.status})，${waitSec}s 后重试（${netFails}/${pollMaxRetries}）· ${taskId}`,
+            });
+          }
+          await helpers.sleepAbortable(jitterPollMs(waitSec * 1000), abKey);
+          continue;
+        }
+        break;
+      }
       if (qRes.status >= 400) {
         throw helpers.tagTaskId(
           new Error(`火山方舟轮询失败 HTTP ${qRes.status}：${String(qRes.text || "").slice(0, 300)}`),
@@ -4623,9 +4678,10 @@ function buildViduAdapter(common) {
 
     const pollIntervalMs = Math.max(100, Number(provider.videoPollIntervalMs) || 5000);
     const startedAt = Date.now();
+    const pollMaxRetries = 12;
     while (true) {
       helpers.checkAborted(abKey);
-      await helpers.sleepAbortable(pollIntervalMs, abKey);
+      await helpers.sleepAbortable(jitterPollMs(pollIntervalMs), abKey);
 
       let qRes = null;
       for (let netFails = 1; ; netFails++) {
@@ -4637,11 +4693,40 @@ function buildViduAdapter(common) {
             helpers.ensureTaskEntry,
             30000,
           );
-          break;
         } catch (e) {
-          if (!helpers.isTransientNetError(e) || netFails >= 10) throw helpers.tagTaskId(e, taskId);
-          await helpers.sleepAbortable(Math.min(30000, 3000 * netFails), abKey);
+          if (!helpers.isTransientNetError(e) || netFails >= pollMaxRetries) throw helpers.tagTaskId(e, taskId);
+          const waitSec = Math.min(30, 3 * netFails);
+          if (emitProgress) {
+            emitProgress({
+              nodeId,
+              stage: "poll",
+              taskId,
+              message: `查询断线，${waitSec}s 后重试（${netFails}/${pollMaxRetries}）· ${taskId}`,
+            });
+          }
+          await helpers.sleepAbortable(jitterPollMs(waitSec * 1000), abKey);
+          continue;
         }
+        if (isRetryablePollStatus(qRes.status)) {
+          if (netFails >= pollMaxRetries) {
+            throw helpers.tagTaskId(
+              new Error(`Vidu 任务查询失败 HTTP ${qRes.status}：${String(qRes.text || "").slice(0, 200)}`),
+              taskId,
+            );
+          }
+          const waitSec = Math.min(30, 3 * netFails);
+          if (emitProgress) {
+            emitProgress({
+              nodeId,
+              stage: "poll",
+              taskId,
+              message: `查询遇限流/波动(HTTP ${qRes.status})，${waitSec}s 后重试（${netFails}/${pollMaxRetries}）· ${taskId}`,
+            });
+          }
+          await helpers.sleepAbortable(jitterPollMs(waitSec * 1000), abKey);
+          continue;
+        }
+        break;
       }
       if (qRes.status >= 400) {
         throw helpers.tagTaskId(

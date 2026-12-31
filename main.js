@@ -174,6 +174,8 @@ const directorMedia = {
   ffmpegStatus: (...a) => directorMedia.get().ffmpegStatus(...a),
   probeDurationSec: (...a) => directorMedia.get().probeDurationSec(...a),
   probeVideoMeta: (...a) => directorMedia.get().probeVideoMeta(...a),
+  probeHasAudioStream: (...a) => directorMedia.get().probeHasAudioStream(...a),
+  extractAudioFromVideo: (...a) => directorMedia.get().extractAudioFromVideo(...a),
   importMediaFile: (...a) => directorMedia.get().importMediaFile(...a),
   saveBase64Media: (...a) => directorMedia.get().saveBase64Media(...a),
   extractLastFrame: (...a) => directorMedia.get().extractLastFrame(...a),
@@ -181,8 +183,16 @@ const directorMedia = {
   extractAlignedAudioRef: (...a) => directorMedia.get().extractAlignedAudioRef(...a),
   renderTimeline: (...a) => directorMedia.get().renderTimeline(...a),
   exportNleBundle: (...a) => directorMedia.get().exportNleBundle(...a),
+  detectJianyingDraftRoot: (...a) => directorMedia.get().detectJianyingDraftRoot(...a),
+  materializeJianyingDraft: (...a) => directorMedia.get().materializeJianyingDraft(...a),
   transcodeWebmToMp4: (...a) => directorMedia.get().transcodeWebmToMp4(...a),
   sizeOfAspect: (...a) => directorMedia.get().sizeOfAspect(...a),
+  sanitizeSegment: (...a) => directorMedia.get().sanitizeSegment(...a),
+  stripUidNoise: (...a) => directorMedia.get().stripUidNoise(...a),
+  assetKindBucket: (...a) => directorMedia.get().assetKindBucket(...a),
+  formatChapterFolder: (...a) => directorMedia.get().formatChapterFolder(...a),
+  resolveReadableDestDir: (...a) => directorMedia.get().resolveReadableDestDir(...a),
+  uniqueReadableFilePath: (...a) => directorMedia.get().uniqueReadableFilePath(...a),
 };
 let miniChat = null;
 const trayNotify = createTrayNotify({
@@ -1094,6 +1104,56 @@ function setCloseActionOnDisk(v) {
   });
 }
 
+/* ── 应用 UI 缩放（config.json 的 window.uiScale，等同 Windows 显示缩放） */
+function uiScaleFromDisk() {
+  try {
+    const c = loadConfigText(join(DATA(), "config.json"));
+    const w = c && c.obj && c.obj.window;
+    return comfyTheme.normalizeUiScale(w && w.uiScale);
+  } catch {
+    return comfyTheme.UI_SCALE_DEFAULT;
+  }
+}
+function applyMainUiScale(rawScale) {
+  const s = comfyTheme.normalizeUiScale(rawScale);
+  try {
+    if (mainWin && !mainWin.isDestroyed() && mainWin.webContents && !mainWin.webContents.isDestroyed()) {
+      mainWin.webContents.setZoomFactor(s);
+    }
+  } catch {}
+  try {
+    comfyTheme.broadcastUiScale(s);
+  } catch {}
+  return s;
+}
+function setUiScaleOnDisk(rawScale) {
+  const want = comfyTheme.normalizeUiScale(rawScale);
+  return queueCfgWrite(() => {
+    const fp = join(DATA(), "config.json");
+    mutateConfigFile(fp, (next) => {
+      const prev = cfgPlainObj(next.window) ? next.window : {};
+      next.window = Object.assign({}, prev, { uiScale: want });
+    });
+    applyMainUiScale(want);
+    return {
+      ok: true,
+      scale: want,
+      percent: Math.round(want * 100),
+      presets: comfyTheme.UI_SCALE_PRESETS.slice(),
+    };
+  });
+}
+ipcMain.handle("ui:getScale", () => {
+  const s = uiScaleFromDisk();
+  return {
+    ok: true,
+    scale: s,
+    percent: Math.round(s * 100),
+    presets: comfyTheme.UI_SCALE_PRESETS.slice(),
+  };
+});
+ipcMain.handle("ui:setScale", (_e, scale) => setUiScaleOnDisk(scale));
+
 /* ── 会话转写（agentSessions）：从 config.json 拆到独立的 agent-sessions/ ──────
    背景与三条硬口径（懒加载 / 不写未加载的会话 / 写序先会话体后索引）写在
    agent-sessions-store.js 文件头。这里只负责把它接到 IPC 与启动链上。 */
@@ -1323,9 +1383,9 @@ ipcMain.handle("crash:openLogs", () => crashReport.openLogsFolder());
 ipcMain.handle("crash:logRenderer", (e, payload) =>
   crashReport.logRendererError(payload || {}),
 );
-const { createDocsService } = require("./main/docs-ipc.js");
-const docsService = createDocsService({ appRoot: __dirname, ipcMain });
-docsService.register();
+const { createChangelogService } = require("./main/changelog-ipc.js");
+const changelogService = createChangelogService({ appRoot: __dirname, ipcMain });
+changelogService.register();
 ipcMain.handle("i18n:setLocale", (e, locale) => {
   applyMainLocale(locale);
   return { ok: true, locale: I18n.getLocale() };
@@ -1483,6 +1543,12 @@ ipcMain.handle("config:save", (e, cfg) =>
   /* 主题同步到全部已打开的 ComfyUI 控制台窗 */
   try {
     comfyTheme.broadcastTheme(next && next.theme);
+  } catch {}
+  /* UI 缩放同步：仅在配置显式携带 window.uiScale 时应用 */
+  try {
+    if (next && next.window && next.window.uiScale !== undefined) {
+      applyMainUiScale(next.window.uiScale);
+    }
   } catch {}
   /* 子代理策略随配置一起落进 cordis.yml（不返回给渲染层，失败只进 dsh.log） */
   syncSubagentPolicy(next);
@@ -10624,6 +10690,134 @@ function registerDirectorIpc() {
       return { ok: false, error: "未找到文件：" + rawRef };
     }),
   );
+
+  // ── 导演台原生文件拖出（Windows OLE DoDragDrop 复制语义） ──────────────────
+  let _directorDragFallbackIcon = null;
+  function getDirectorDragFallbackIcon() {
+    if (_directorDragFallbackIcon && !_directorDragFallbackIcon.isEmpty()) {
+      return _directorDragFallbackIcon;
+    }
+    try {
+      const icoPath = path.join(__dirname, "build", "icon.png");
+      if (fs.existsSync(icoPath)) {
+        const img = nativeImage.createFromPath(icoPath);
+        if (img && !img.isEmpty()) {
+          _directorDragFallbackIcon = img.resize({ width: 40, height: 40 });
+          return _directorDragFallbackIcon;
+        }
+      }
+    } catch (_) {}
+    // 兜底：保证非空的 1x1 蓝色透明 PNG 内存图标，避免打包环境缺文件导致 startDrag 失败
+    const pngB64 =
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+    const fallback = nativeImage.createFromDataURL("data:image/png;base64," + pngB64);
+    _directorDragFallbackIcon = fallback.resize({ width: 32, height: 32 });
+    return _directorDragFallbackIcon;
+  }
+
+  function resolveDirectorDragFileSync(rawRef, workId) {
+    let ref = String(rawRef || "").trim();
+    if (!ref) return "";
+    ref = ref.replace(/^["'`]+|["'`]+$/g, "").trim();
+    if (/^(?:https?:|data:|blob:|mtnode-thumb:|aligned:)/i.test(ref)) return "";
+    if (/^file:\/\//i.test(ref)) {
+      try {
+        ref = fileURLToPath(ref);
+      } catch (_) {
+        ref = ref.replace(/^file:\/\/\/?/i, "");
+        try { ref = decodeURIComponent(ref); } catch (_) {}
+      }
+    }
+    ref = ref.split("#")[0].split("?")[0].trim();
+    if (!ref) return "";
+    const normRef = ref.replace(/\//g, path.sep);
+    const isFile = (pStr) => {
+      try { return !!pStr && fs.existsSync(pStr) && fs.statSync(pStr).isFile(); } catch (_) { return false; }
+    };
+    if (path.isAbsolute(normRef) && isFile(normRef)) {
+      return path.resolve(normRef);
+    }
+    if (workId) {
+      try {
+        const workDir = directorStore().projectDir(workId);
+        let wsDir = "";
+        const got = directorStore().getProject(workId);
+        if (got && got.ok && got.project) {
+          wsDir = String(got.project.workspaceDir || "").trim();
+        }
+        const candidates = [];
+        if (wsDir) candidates.push(path.join(wsDir, normRef));
+        if (workDir) candidates.push(path.join(workDir, normRef));
+        if (wsDir) candidates.push(path.join(wsDir, path.basename(normRef)));
+        if (workDir) candidates.push(path.join(workDir, path.basename(normRef)));
+        for (const c of candidates) {
+          if (isFile(c)) return path.resolve(c);
+        }
+      } catch (_) {}
+    }
+    return "";
+  }
+
+  function getDirectorDragIcon(filePath) {
+    try {
+      const ext = path.extname(String(filePath || "")).toLowerCase();
+      if (ext === ".png" || ext === ".jpg" || ext === ".jpeg" || ext === ".bmp") {
+        const st = fs.statSync(filePath);
+        if (st && st.isFile() && st.size <= 6 * 1024 * 1024) {
+          const img = nativeImage.createFromPath(filePath);
+          if (img && !img.isEmpty()) {
+            const sz = img.getSize();
+            const maxSide = 64;
+            if (sz.width > 0 && sz.height > 0) {
+              if (sz.width > maxSide || sz.height > maxSide) {
+                const scale = maxSide / Math.max(sz.width, sz.height);
+                return img.resize({
+                  width: Math.max(1, Math.round(sz.width * scale)),
+                  height: Math.max(1, Math.round(sz.height * scale)),
+                });
+              }
+              return img;
+            }
+          }
+        }
+      }
+    } catch (_) {}
+    return getDirectorDragFallbackIcon();
+  }
+
+  ipcMain.on("director:startDrag", (event, payload) => {
+    const p = payload && typeof payload === "object" ? payload : {};
+    const workId = String(p.workId || "").trim();
+    const rawList = [];
+    if (Array.isArray(p.files)) rawList.push(...p.files);
+    if (p.file) rawList.push(p.file);
+    const seen = new Set();
+    const validFiles = [];
+    for (const raw of rawList) {
+      const abs = resolveDirectorDragFileSync(raw, workId);
+      if (!abs) continue;
+      const key = process.platform === "win32" ? abs.toLowerCase() : abs;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      validFiles.push(abs);
+    }
+    if (!validFiles.length) {
+      try { event.sender.send("director:dragEnd", { ok: false, count: 0 }); } catch (_) {}
+      return;
+    }
+    const icon = getDirectorDragIcon(validFiles[0]);
+    try {
+      if (validFiles.length > 1) {
+        event.sender.startDrag({ files: validFiles, icon });
+      } else {
+        event.sender.startDrag({ file: validFiles[0], icon });
+      }
+    } catch (_) {
+    } finally {
+      try { event.sender.send("director:dragEnd", { ok: true, count: validFiles.length }); } catch (_) {}
+    }
+  });
+
   ipcMain.handle("director:ffmpegStatus", guard(() => directorMedia.ffmpegStatus(DATA())));
   ipcMain.handle(
     "director:importMedia",
@@ -10992,6 +11186,7 @@ app.whenReady().then(() => {
       return "skeuo-dark";
     }
   })();
+  const bootUiScale = uiScaleFromDisk();
   comfyTheme.initThemeBus({
     getTheme: () => {
       try {
@@ -11001,6 +11196,7 @@ app.whenReady().then(() => {
         return bootThemeName;
       }
     },
+    getUiScale: uiScaleFromDisk,
   });
   mainWin = new BrowserWindow({
     width: 1500,
@@ -11017,11 +11213,16 @@ app.whenReady().then(() => {
       sandbox: false,
       webviewTag: true,
       preload: join(__dirname, "preload.js"),
-      /* 首绘主题（见上面 bootThemeName；preload.js 与 renderer/theme-boot.js 认这个前缀） */
-      additionalArguments: ["--mtnode-theme=" + bootThemeName],
+      /* 首绘主题与 UI 缩放（见上面 bootThemeName / bootUiScale） */
+      additionalArguments: ["--mtnode-theme=" + bootThemeName, "--mtnode-ui-scale=" + bootUiScale],
       /* 主窗永不按「后台」对待：后台节流会把「任务跑完该响的那一拍」推迟到用户切回来。 */
       backgroundThrottling: false,
     },
+  });
+  mainWin.webContents.on("dom-ready", () => {
+    try {
+      mainWin.webContents.setZoomFactor(comfyTheme.currentUiScale());
+    } catch {}
   });
   mainWin.loadFile(join(__dirname, "renderer", "index.html"));
   /* 放行三类权限，都只认本机页面（file: / 自定义协议）： */
@@ -11931,6 +12132,9 @@ app.whenReady().then(() => {
      （before-quit → shutdownApps 再收一遍，幂等；见 apps-store.js 的 quitFromAppWindow） */
   setQuitHandler(() => app.quit());
   mainWin.webContents.once("did-finish-load", () => {
+    try {
+      mainWin.webContents.setZoomFactor(comfyTheme.currentUiScale());
+    } catch {}
     startBackgroundCheck(() => mainWin);
     setImmediate(() => {
       try { if (standaloneHostBridge) standaloneHostBridge.start().catch(() => {}); } catch {}

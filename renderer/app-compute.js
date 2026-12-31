@@ -690,6 +690,7 @@
       btn.classList.add("is-provide");
       btn.classList.remove("is-rent");
       let tip = "";
+      const isDrainingStop = !!(state.provider && state.provider.running && state.provider.draining && state.provider.stopAfterCurrent);
       if (job) {
         const meta = MODEL_META[job.modelId] || { shortName: job.modelId };
         const pct = Math.max(0, Math.min(100, Number(job.pct) || 0));
@@ -697,6 +698,9 @@
         if (qLen > 0) tip += ` · ${T("排队")} ${qLen}`;
       } else {
         tip = `${T("算力分发队列待命")} · ${T("排队")} ${qLen}`;
+      }
+      if (isDrainingStop) {
+        tip += `\n⏳ ${T("优雅停止中（本单结束后自动关闭）")}`;
       }
       if (isRenting) {
         tip += `\n${T("同时正在借用远端算力")} (${rentCount})`;
@@ -731,7 +735,8 @@
     const job = prov.activeJob || null;
     const qInfo = prov.queueInfo || { queueLength: 0, maxQueue: 0, queuedItems: [] };
     const qLen = Number(qInfo.queueLength) || 0;
-    const shouldShow = !!(prov.running && (job || qLen > 0));
+    const isDrainingStop = !!(prov.draining && prov.stopAfterCurrent);
+    const shouldShow = !!(prov.running && (job || qLen > 0 || isDrainingStop));
 
     if (!shouldShow) {
       if (hostHudEl) {
@@ -781,7 +786,6 @@
       `<button type="button" class="compute-hud-min-btn" id="computeHudMinBtn" title="${escHtml(T("最小化至左下角状态栏"))}" aria-label="${escHtml(T("最小化"))}">` +
       `<svg viewBox="0 0 24 24" width="12" height="12" aria-hidden="true"><path fill="currentColor" d="M5 11h14v2H5z"/></svg>` +
       `</button>`;
-    const isDrainingStop = !!(prov.draining && prov.stopAfterCurrent);
     const activeHtml = job
       ? (() => {
           const meta = MODEL_META[job.modelId] || { icon: "⚡", shortName: job.modelId };
@@ -791,7 +795,7 @@
           const coins = job.pricing && Number(job.pricing.totalCoins) > 0 ? job.pricing.totalCoins : 0;
           return (
             `<div class="compute-hud-hd">` +
-            `  <span class="compute-hud-title"><span class="compute-hud-pulse"></span>${escHtml(isDrainingStop ? T("收尾中 · 跑完本单自动停") : T("正在为远端提供算力"))}</span>` +
+            `  <span class="compute-hud-title"><span class="compute-hud-pulse"></span>${escHtml(isDrainingStop ? T("优雅停止中 · 本单结束后自动关闭") : T("正在为远端提供算力"))}</span>` +
             `  <span class="compute-hud-hd-right"><span class="cmp-pill cyan">${meta.icon} ${escHtml(meta.shortName)}</span>${minBtnHtml}</span>` +
             `</div>` +
             `<div class="compute-hud-meta">` +
@@ -807,15 +811,21 @@
             (isDrainingStop
               ? `  <button type="button" class="compute-hud-act-btn" id="computeHudResumeProvider">${escHtml(T("恢复接单"))}</button>` +
                 `  <button type="button" class="compute-hud-act-btn danger" id="computeHudStopProvider">${escHtml(T("立即强制停止"))}</button>`
-              : `  <button type="button" class="compute-hud-act-btn danger" id="computeHudCancelJob">${escHtml(T("主动取消任务"))}</button>` +
+              : `  <button type="button" class="compute-hud-act-btn warn" id="computeHudGracefulStop" title="${escHtml(T("拒接新单，等当前分发任务结束后自动关闭（不计失败）"))}">${escHtml(T("优雅停止"))}</button>` +
+                `  <button type="button" class="compute-hud-act-btn danger" id="computeHudCancelJob">${escHtml(T("取消任务"))}</button>` +
                 `  <button type="button" class="compute-hud-act-btn" id="computeHudStopProvider">${escHtml(T("停止分发"))}</button>`) +
             `</div>`
           );
         })()
-      : `<div class="compute-hud-hd">` +
-        `  <span class="compute-hud-title"><span class="compute-hud-pulse"></span>${escHtml(T("算力分发队列待命"))}</span>` +
-        `  <span class="compute-hud-hd-right">${minBtnHtml}</span>` +
-        `</div>`;
+      : isDrainingStop
+        ? `<div class="compute-hud-hd">` +
+          `  <span class="compute-hud-title"><span class="compute-hud-pulse"></span>${escHtml(T("优雅停止收尾中 · 即将自动关闭…"))}</span>` +
+          `  <span class="compute-hud-hd-right">${minBtnHtml}</span>` +
+          `</div>`
+        : `<div class="compute-hud-hd">` +
+          `  <span class="compute-hud-title"><span class="compute-hud-pulse"></span>${escHtml(T("算力分发队列待命"))}</span>` +
+          `  <span class="compute-hud-hd-right">${minBtnHtml}</span>` +
+          `</div>`;
 
     const qItems = Array.isArray(qInfo.queuedItems) ? qInfo.queuedItems : [];
     const queueHtml =
@@ -849,6 +859,13 @@
         ev.stopPropagation();
         setHostHudMinimized(true);
         paintHostHud();
+      };
+    }
+    const hudGracefulBtn = hostHudEl.querySelector("#computeHudGracefulStop");
+    if (hudGracefulBtn) {
+      hudGracefulBtn.onclick = async (ev) => {
+        ev.stopPropagation();
+        await gracefulStopProvider();
       };
     }
     const hudCancelBtn = hostHudEl.querySelector("#computeHudCancelJob");
@@ -916,15 +933,18 @@
     if (!hd) return;
     const prov = state.provider || {};
     const online = !!(prov.running && prov.connected);
-    const busy = online && prov.state === "busy";
-    const pillCls = busy ? "busy" : online ? "online" : "";
-    const pillText = busy
-      ? T("推理执行中")
-      : online
-        ? T("在线接单 · 空闲")
-        : prov.running
-          ? T("连接信令中…")
-          : T("未开启分发");
+    const drainingStop = !!(prov.running && prov.draining && prov.stopAfterCurrent);
+    const busy = online && (prov.state === "busy" || !!prov.activeJob);
+    const pillCls = drainingStop ? "draining" : busy ? "busy" : online ? "online" : "";
+    const pillText = drainingStop
+      ? T("优雅停止中 · 本单后关闭")
+      : busy
+        ? T("推理执行中")
+        : online
+          ? T("在线接单 · 空闲")
+          : prov.running
+            ? T("连接信令中…")
+            : T("未开启分发");
     const installedCount = (state.localServices || []).filter((s) => s.installed).length;
     const marketCount = (state.market.providers || []).length;
 
@@ -1071,8 +1091,9 @@
     }
     const pill = vramBox.querySelector(".cmp-pill");
     if (pill) {
-      pill.className = `cmp-pill ${prov.running ? "ok" : ""}`;
-      pill.textContent = prov.running ? T("分发中") : T("已停止");
+      const drainingStop = !!(prov.running && prov.draining && prov.stopAfterCurrent);
+      pill.className = `cmp-pill ${drainingStop ? "warn" : prov.running ? "ok" : ""}`;
+      pill.textContent = drainingStop ? T("优雅停止中") : prov.running ? T("分发中") : T("已停止");
     }
     return true;
   }
@@ -1642,7 +1663,7 @@
       `    <div class="cmp-card-soft cmp-vram-box">` +
       `      <div class="cmp-section-hd" style="margin-bottom:2px">` +
       `        <span class="cmp-section-title">⚡ ${escHtml(T("本机显卡与状态"))}</span>` +
-      `        <span class="cmp-pill ${running ? "ok" : ""}">${escHtml(running ? T("分发中") : T("已停止"))}</span>` +
+      `        <span class="cmp-pill ${running && prov.draining && prov.stopAfterCurrent ? "warn" : running ? "ok" : ""}">${escHtml(running && prov.draining && prov.stopAfterCurrent ? T("优雅停止中") : running ? T("分发中") : T("已停止"))}</span>` +
       `      </div>` +
       `      <div class="cmp-vram-gpu" title="${escHtml(gpu ? gpu.name : T("未检测到 NVIDIA GPU"))}">${escHtml(gpu ? gpu.name : T("未检测到 NVIDIA GPU"))}</div>` +
       `      <div class="cmp-vram-bar"><div class="cmp-vram-fill" style="width:${freePct}%"></div></div>` +
@@ -1702,13 +1723,18 @@
       `      <div style="margin-top:6px">` +
       (running && prov.draining && prov.stopAfterCurrent
         ? `        <div style="display:flex;flex-direction:column;gap:6px">` +
-          `          <div class="cmp-pill" style="justify-content:center;border-color:rgba(245,158,11,.5);color:#fbbf24">⏳ ${escHtml(T("已拒接新单 · 跑完当前任务后自动关闭"))}</div>` +
+          `          <div class="cmp-pill warn" style="justify-content:center">⏳ ${escHtml(T("优雅停止中 · 已拒接新单，当前任务结束后自动关闭"))}</div>` +
           `          <button type="button" class="cmp-btn primary" id="cmpResumeProvider" style="width:100%">${escHtml(T("恢复继续接单"))}</button>` +
           `          <button type="button" class="cmp-btn danger sm" id="cmpToggleProvider" style="width:100%">${escHtml(T("立即强制停止（计入 1 次失败）"))}</button>` +
           `        </div>`
-        : `        <button type="button" class="cmp-btn ${running ? "danger" : "primary"}" id="cmpToggleProvider" style="width:100%">` +
-          `          ${escHtml(running ? T("停止对外分发") : T("开启算力分发"))}` +
-          `        </button>`) +
+        : running && (prov.activeJob || prov.cleaningUp)
+          ? `        <div style="display:flex;flex-direction:column;gap:6px">` +
+            `          <button type="button" class="cmp-btn warn" id="cmpGracefulStopProvider" style="width:100%" title="${escHtml(T("拒接新单，等当前分发任务结束后自动关闭（不计失败）"))}">⏳ ${escHtml(T("优雅停止（当前任务结束后关闭）"))}</button>` +
+            `          <button type="button" class="cmp-btn danger sm" id="cmpToggleProvider" style="width:100%">${escHtml(T("停止对外分发"))}</button>` +
+            `        </div>`
+          : `        <button type="button" class="cmp-btn ${running ? "danger" : "primary"}" id="cmpToggleProvider" style="width:100%">` +
+            `          ${escHtml(running ? T("停止对外分发") : T("开启算力分发"))}` +
+            `        </button>`) +
       `      </div>` +
       (running && prov.activeJob
         ? `<div class="cmp-card-soft" style="margin-top:8px;padding:8px 10px;border-color:color-mix(in srgb,var(--cyan) 42%,var(--bd));display:flex;flex-direction:column;gap:6px">` +
@@ -1788,6 +1814,18 @@
           renderBody();
         } finally {
           toggleProvBtn.disabled = false;
+        }
+      };
+    }
+
+    const gracefulStopBtn = body.querySelector("#cmpGracefulStopProvider");
+    if (gracefulStopBtn) {
+      gracefulStopBtn.onclick = async () => {
+        gracefulStopBtn.disabled = true;
+        try {
+          await gracefulStopProvider();
+        } finally {
+          gracefulStopBtn.disabled = false;
         }
       };
     }
@@ -3197,7 +3235,7 @@
         `  <div class="compute-picker-ft" style="flex-wrap:wrap;gap:8px">` +
         `    <button type="button" class="cmp-btn ghost" id="cmpProvCancelKeep">${escHtml(T("继续执行"))}</button>` +
         (isStop && !alreadyDraining
-          ? `    <button type="button" class="cmp-btn primary" id="cmpProvDrainStop">${escHtml(T("跑完当前后停止（不计失败）"))}</button>` +
+          ? `    <button type="button" class="cmp-btn primary" id="cmpProvDrainStop">${escHtml(T("优雅停止（跑完当前后自动关闭，不计失败）"))}</button>` +
             `    <button type="button" class="cmp-btn danger" id="cmpProvCancelConfirm">${escHtml(T("立即强制停止（计 1 次失败）"))}</button>`
           : `    <button type="button" class="cmp-btn danger" id="cmpProvCancelConfirm">${escHtml(isStop ? T("确认立即停止（计 1 次失败）") : T("确认取消（计 1 次失败）"))}</button>`) +
         `  </div>` +
@@ -3244,13 +3282,33 @@
     return !!(r && r.ok);
   }
 
+  async function gracefulStopProvider() {
+    if (!window.api || !window.api.computeProviderStop) return false;
+    const r = await window.api.computeProviderStop({ immediate: false });
+    const nextProv = (r && r.provider) || null;
+    if (nextProv) state.provider = nextProv;
+    const isDraining = !!(nextProv && nextProv.running && nextProv.stopAfterCurrent);
+    if (typeof toast === "function") {
+      toast(
+        isDraining
+          ? T("已开启优雅停止：不再接新单，当前分发任务结束后将自动关闭")
+          : T("算力分发已关闭"),
+        "ok",
+      );
+    }
+    await refreshConfig();
+    paintHeader();
+    if (modalEl && !modalEl.hidden) renderBody();
+    return true;
+  }
+
   async function confirmAndProviderStop() {
     if (!window.api || !window.api.computeProviderStop) return false;
     const prov = state.provider || {};
     const job = prov.activeJob || null;
     const alreadyDraining = !!(prov.draining && prov.stopAfterCurrent);
     const qLen = Number((prov.queueInfo && prov.queueInfo.queueLength) || 0);
-    let immediate = !job;
+    let immediate = false;
     if (job) {
       const choice = await openProviderCancelConfirmModal({
         isStop: true,
@@ -4370,17 +4428,33 @@
       unsubStatus = onProvStatus((st) => {
         const prevRunning = !!(state.provider && state.provider.running);
         const prevActiveId = (state.provider && state.provider.activeJob && state.provider.activeJob.jobId) || "";
+        const prevDrainingStop = !!(state.provider && state.provider.running && state.provider.draining && state.provider.stopAfterCurrent);
+        const prevCleaningUp = !!(state.provider && state.provider.cleaningUp);
         state.provider = st;
+        const nextRunning = !!(st && st.running);
+        const nextActiveId = (st && st.activeJob && st.activeJob.jobId) || "";
+        const nextDrainingStop = !!(st && st.running && st.draining && st.stopAfterCurrent);
+        const nextCleaningUp = !!(st && st.cleaningUp);
+        if (prevDrainingStop && !nextRunning) {
+          if (typeof toast === "function") {
+            toast(T("当前分发任务已完成，算力分发已自动关闭"), "ok");
+          }
+          refreshHistory();
+        }
         paintTopbarBadge();
         if (modalEl && !modalEl.hidden) {
           paintHeader();
           /* 用户正在模态框输入框打字时，避免 15s 心跳重绘打断焦点；同结构态仅就地更新显存读数与胶囊，不重置滚动 */
           const ae = document.activeElement;
           const typingInModal = !!(ae && modalEl.contains(ae) && /^(INPUT|TEXTAREA|SELECT)$/i.test(ae.tagName));
-          const nextRunning = !!(st && st.running);
-          const nextActiveId = (st && st.activeJob && st.activeJob.jobId) || "";
           if (state.activeTab === "distribute" && !typingInModal) {
-            if (prevRunning === nextRunning && prevActiveId === nextActiveId && patchDistributeLiveStatus()) {
+            if (
+              prevRunning === nextRunning &&
+              prevActiveId === nextActiveId &&
+              prevDrainingStop === nextDrainingStop &&
+              prevCleaningUp === nextCleaningUp &&
+              patchDistributeLiveStatus()
+            ) {
               return;
             }
             renderBody();
@@ -4482,6 +4556,7 @@
     getActiveCloudJob,
     cancelCloudNodeJob,
     confirmAndProviderCancelJob,
+    gracefulStopProvider,
     confirmAndProviderStop,
   };
 

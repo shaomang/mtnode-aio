@@ -24,6 +24,7 @@ const ACTIONS = [
   'work_dashboard_update', 'sync_work_files',
   'prefs_get', 'prefs_update',
   'global_doc_upsert', 'global_doc_delete',
+  'asset_list', 'asset_get',
   'global_asset_upsert', 'global_asset_delete',
   'asset_library_list', 'sync_to_asset_library', 'import_from_asset_library',
   'chapter_create', 'chapter_update', 'chapter_delete',
@@ -36,26 +37,26 @@ const ACTIONS = [
   'spec_update', 'prompt_target_upsert', 'prompt_target_delete', 'generate_target_prompt',
   'timeline_get', 'timeline_notes_get', 'timeline_lyrics_get', 'timeline_lyrics_set', 'timeline_sync_shots', 'timeline_edit', 'postprocess_clip', 'detach_clip_audio',
   'audio_structure_get', 'audio_structure_set', 'audio_split_to_shots',
-  'extract_last_frame', 'render_final', 'timeline_render_to_asset', 'export_nle', 'export_davinci_bundle',
+  'extract_last_frame', 'render_final', 'timeline_render_to_asset', 'export_nle', 'export_raw_media', 'export_davinci_bundle',
   'list_engines', 'audio_studio_get', 'voice_list', 'voice_bind', 'voice_clone', 'voice_design', 'voice_design_batch', 'voice_batch_breeze', 'voice_emotion_derive', 'voice_generate_asset', 'voice_test_line', 'music_suno_action',
   'generate_asset_image', 'refine_asset_image', 'generate_asset_audio', 'generate_shot_image',
   'generate_shot_video', 'video_fix_get', 'video_fix_set', 'video_fix_generate', 'list_video_tasks', 'generate_shot_tts', 'generate_bgm',
   'qa_take', 'canvas_sync', 'refresh_ui',
 ]
 
-const DIRECTOR_DESC = `Full-lifecycle MTNode Director Console tool (Work → Dashboard/Global Docs/Assets → Chapter → Activation → Segments & Sub-Shots → 3D Clay Previz → Brand Prompts → Video/Image/Audio Gen → NLE Timeline → MP4/NLE Export).
-Tip: Start with get_work_brief (or resource mtnode://director/work/{workId}/brief / <workDir>/WORK.md) to read global info ordered by the Dashboard grid layout with minimal tokens.
+const DIRECTOR_DESC = `MTNode Director Console tool (Work → Docs/Assets → Chapter → Shots/Previz/Prompts → Gen → NLE → Export).
+Tip: Start with get_work_brief (or <workDir>/WORK.md); use asset_list/asset_get instead of scanning global/assets.json.
 
 Hierarchy:
 - Work (create_work / update_work / inspect_work_folder / import_work_folder / export_work_zip / import_work_zip / work_dashboard_update / sync_work_files / open_work_folder / delete_work): 12-col Dashboard, look.defaultVideoBrand, global.docs & global.assets.
   - import_work_folder copies source→target. export_work_zip/import_work_zip pack/restore .zip. delete_work (deleteFiles:true trashes files). open_work_folder opens <workDir>.
 - Cross-Work Vocab (prefs_get / prefs_update): shared cameraAngles, focalLengths, lightingPresets in prefs.json (arrays/patches/reset:true).
-- Chapter (chapter_create): **1 Chapter = 1 complete standalone deliverable video** (1 episode or full short/TVC/MV; own NLE & MP4). **NEVER split acts/scenes inside one video into chapters** — label via shot.sceneTag. Owns docs/assets & activatedGlobalDocIds/activatedGlobalAssetIds (chapter_activate_global).
+- Chapter (chapter_create): **1 Chapter = 1 complete standalone deliverable video** (own NLE & MP4). **NEVER split acts/scenes inside one video into chapters** — label via shot.sceneTag. Owns docs/assets & activated ids (chapter_activate_global; chapter_effective_context defaults slim, options.detail:"full" for raw).
 - Segments (片段) & Sub-Shots (分镜):
   - Each segment (shot_upsert / shot_batch_upsert) has 3 layers: (1) plot **storyDesc**, (2) **subShots** ([{id,order,title,durationSec,shotSize,cameraMove,cameraAngle,focalLength,lighting,description,dialogue,previz}]) + shared previzStage, and (3) multi-brand **promptTargets**.
   - Prompts by **brand** via prompt_target_upsert/delete / generate_target_prompt: video (kling,wan,minimax,jimeng,vidu,veo,sora,runway,luma,generic,custom), image (midjourney,openai,google,flux,qwen,jimeng_img,sd,custom). Same-family shares; incompatible regenerates. Author real prompts (no boilerplate).
 - 3D Clay Previz (Sculta WASM + Three.js): sculta_spec (topic?:deform|curves|uv|remesh|scene), previz_build (Sculta→GLB+PNG), previz_update (cameraTrack,actorTracks,shadeMode,lightingPreset,addRender), previz_render (mode:image|video,style:clay|shaded|depth|wire,timeSec). Sketch: previz_sketch_upsert, previz_sketch_generate, previz_sketch_batch_generate.
-- Assets & 3 Media Libraries (global_asset_upsert / chapter_asset_upsert / generate_asset_audio): **image** (character/scene/prop/style/image), **video_frame** (saved tail frames, isolated, never auto-linked), **audio** (voice|bgm|sfx), **video** (ref_clip|motion_ref|vfx_plate|generated).
+- Assets (asset_list/asset_get/global_asset_upsert/chapter_asset_upsert): image(char/scene/prop/style), video_frame(tail,no auto-link), audio(voice|bgm|sfx), video(ref|motion|vfx|gen).
   - External MCP rhythm (\`audio_structure_get\`/\`set\`/\`audio_split_to_shots\`): float \`bpm\`, \`beatOffsetSec\`, \`timeSignature\`, \`beatGrid\`, \`sections\`, \`markers\`, \`instrumentCues\`.
   - \`generate_asset_audio\`: voice/bgm gen. **Base Spec (\`data.spec\`)**: key-value; \`replaceSpec:true\` overwrites. **AI Image (\`generate_asset_image\`)**: \`imageEngineId/providerId/model/count(1-6)/size/imgQuality/useRefs/asCandidates/targetRefId\`. **Refine (\`refine_asset_image\`)**: I2I-only refine (manual confirm required), appends alt ref; \`imagePath,assetId?,scope?,chapterId?,imageEngineId/model,prompt,size?,count(1-4),consistentEdit?\`.
   - refGallery: \`addRefs/removeRefPaths/removeRefIds\`, placeholders, \`@Handle/<subKey>\`, \`shot_set_refs\`. Local media copies into \`media/\`.
@@ -66,7 +67,7 @@ Hierarchy:
 - Audio Studio: audio_studio_get / voice_list / voice_bind / voice_clone / voice_design / voice_design_batch(count:1-5) / voice_batch_breeze / voice_emotion_derive / voice_generate_asset / voice_test_line / music_suno_action / generate_asset_audio / generate_bgm. Paid confirms.
 - UI Sync (refresh_ui): reload & render; workId, chapterId, shotId, data.tab, data.chapterSubTab, data.audioStudioTab, data.globalMode (dashboard|docs|characters|props|scenes|video_frames|audio|video|settings), data.switchView, data.refreshBackends.
 
-Autonomous zero-human pipeline:
+Pipeline:
 1. list_engines → inspect available video/image/TTS/BGM backends & models.
 2. create_work → global_doc_upsert (master_plan + iron_rules) → global_asset_upsert (importSrcPath or generate_asset_image).
 3. chapter_create (activateAllGlobal:true) → shot_batch_upsert (segments with subShots) → shot_validate_prompt → shot_set_refs.
@@ -81,7 +82,7 @@ Autonomous zero-human pipeline:
    - Call timeline_notes_get (or timeline_get.notes / CHAPTER.md) for annotations, overlappingShots, and expanded \`@词\`/\`@乐\` \`audioRefs\` before editing plot/shots/prompts!
    - postprocess_clip: upscale(data.opKind:"upscale", scale:2|4, targetLongSide, upscaleModel) or interp("interp", multiplier:2|3|4) on NLE video clips (clipId|clipIds|allVideoClips; useCloud, lowVram). Preserves originalPath, replaces in-place, tracks cumulative upscaleFactor/fps.
    - detach_clip_audio: extracts audio from video clip(s) into WAV, adds aligned clip, mutes source. update_track: muted mutes audio only; visible:false hides picture.
-7. render_final (MP4+SRT; options.startSec/endSec), timeline_render_to_asset (cut/existingPath→edited_cut video asset for @视频1 repair; data:scope,name?,handle?,videoRole?,existingPath?; options:resolution?,startSec?,endSec?), export_nle (jianying/fcpxml/otio/edl/srt; installToJianying?,draftName?,includePrevizSketches?,includeLyrics?), export_davinci_bundle (FCPXML/OTIO/SRT/manifest+import_to_resolve.py; projectName?,exportDir?,includeAllTakes?,copyStems?).`
+7. render_final (MP4+SRT; startSec/endSec), timeline_render_to_asset (cut→edited_cut; scope,name?,handle?,videoRole?,existingPath?), export_nle (jianying/fcpxml/otio/edl/srt; installToJianying?,draftName?,includePrevizSketches?,includeLyrics?), export_raw_media (copy selected video/audio to dir; exportDir,items?,splitByKind?,prefixOrder?), export_davinci_bundle (FCPXML/OTIO/SRT+import_to_resolve.py; projectName?,exportDir?,includeAllTakes?,copyStems?).`
 
 export function apply(ctx) {
   if (isToolHidden('mtnode_director')) return

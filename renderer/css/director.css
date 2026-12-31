@@ -98,10 +98,24 @@
   background: color-mix(in srgb, var(--cyan) 14%, var(--panel));
   border: 1px solid color-mix(in srgb, var(--cyan) 40%, var(--bd));
   color: var(--cyan);
-  max-width: 240px;
+  max-width: 340px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.dr-run-pill.is-done {
+  background: color-mix(in srgb, var(--green) 14%, var(--panel));
+  border-color: color-mix(in srgb, var(--green) 42%, var(--bd));
+  color: var(--green);
+  cursor: pointer;
+}
+
+.dr-run-pill.is-err {
+  background: color-mix(in srgb, var(--red) 14%, var(--panel));
+  border-color: color-mix(in srgb, var(--red) 42%, var(--bd));
+  color: var(--red);
+  cursor: pointer;
 }
 
 /* ── 主体容器 ─────────────────────────────────────────────────────────────── */
@@ -258,6 +272,12 @@
 .dr-select:focus,
 .dr-textarea:focus {
   border-color: var(--orange);
+}
+
+#directorPane .dr-select option,
+.dr-modal .dr-select option {
+  background: var(--bg2);
+  color: var(--ink);
 }
 
 .dr-textarea {
@@ -10046,10 +10066,11 @@ html[data-theme-mode="light"] .dr-ctx-menu {
   margin-bottom: 0;
 }
 
-.dr-sec.dr-drop-active {
+.dr-sec.dr-drop-active,
+.dr-drop-zone.dr-drop-active {
   border-radius: 6px;
   outline: 1.5px dashed var(--cyan);
-  outline-offset: 4px;
+  outline-offset: -3px;
   background: color-mix(in srgb, var(--cyan) 8%, transparent);
 }
 
@@ -10402,6 +10423,104 @@ html[data-theme-mode="light"] .dr-ctx-menu {
   border-radius: 7px;
   border: 1px solid var(--bd);
   background: var(--bg2);
+}
+
+/* ── 原生文件拖出提示（支持拖到 Windows 文件夹 / 必剪 / 剪映） ─────────────── */
+.dr-file-draggable {
+  -webkit-user-drag: element;
+}
+
+.dr-file-draggable:active {
+  opacity: 0.92;
+}
+
+.dr-mpv-title.dr-file-draggable {
+  cursor: grab;
+}
+
+.dr-mpv-title.dr-file-draggable:active {
+  cursor: grabbing;
+}
+
+/* ── 导出原素材弹窗（视频 + 音频） ────────────────────────────────────────── */
+.dr-rawexp-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 360px;
+  overflow-y: auto;
+  padding: 6px;
+  border: 1px solid var(--bd);
+  border-radius: 7px;
+  background: var(--bg);
+}
+
+.dr-rawexp-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.dr-rawexp-group-hd {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--ink);
+  padding: 2px 4px;
+  border-bottom: 1px solid var(--bd);
+}
+
+.dr-rawexp-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--bd);
+  background: var(--panel);
+  cursor: pointer;
+}
+
+.dr-rawexp-row:hover {
+  border-color: var(--cyan);
+}
+
+.dr-rawexp-row.on {
+  border-color: color-mix(in srgb, var(--cyan) 50%, var(--bd));
+  background: color-mix(in srgb, var(--cyan) 8%, var(--panel));
+}
+
+.dr-rawexp-meta {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.dr-rawexp-name {
+  font-size: 12px;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dr-rawexp-sub {
+  font-size: 10.5px;
+  color: var(--mu);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dr-rawexp-tags {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
 }
 
 .dr-vlt-clip-hd {

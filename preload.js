@@ -1,5 +1,5 @@
 'use strict';
-const { contextBridge, ipcRenderer, webUtils } = require('electron');
+const { contextBridge, ipcRenderer, webUtils, webFrame } = require('electron');
 const { pathToFileURL } = require('url');
 const path = require('path');
 
@@ -48,6 +48,19 @@ ipcRenderer.on('dsh:event', dshEventDispatch);
 
 /* 首绘主题：主进程建主窗时用 additionalArguments 传 --mtnode-theme=<config.json 的 theme>， */
 const bootThemeArg = process.argv.find((a) => a.startsWith('--mtnode-theme='));
+/* 首绘 UI 缩放：主进程建主窗时用 additionalArguments 传 --mtnode-ui-scale=<0.5..2.5> */
+const bootUiScaleArg = process.argv.find((a) => a.startsWith('--mtnode-ui-scale='));
+const bootUiScale = (() => {
+  const n = Number(bootUiScaleArg ? bootUiScaleArg.slice('--mtnode-ui-scale='.length) : 1);
+  if (!Number.isFinite(n) || n <= 0) return 1;
+  return Math.round(Math.min(2.5, Math.max(0.5, n)) * 100) / 100;
+})();
+try {
+  if (webFrame && typeof webFrame.setZoomFactor === 'function') {
+    webFrame.setZoomFactor(bootUiScale);
+  }
+} catch (_) {}
+contextBridge.exposeInMainWorld('__MTNODE_BOOT_UI_SCALE__', bootUiScale);
 contextBridge.exposeInMainWorld(
   '__MTNODE_BOOT_THEME__',
   bootThemeArg ? bootThemeArg.slice('--mtnode-theme='.length) : ''
@@ -58,6 +71,8 @@ contextBridge.exposeInMainWorld('api', {
   getPathForFile: (f) => webUtils.getPathForFile(f),
 
   appVersion: () => ipcRenderer.invoke('app:version'),
+  uiGetScale: () => ipcRenderer.invoke('ui:getScale'),
+  uiSetScale: (scale) => ipcRenderer.invoke('ui:setScale', scale),
   /* 提醒音的主进程发声通道（soundAlert → sound:alert → sound-alert.js）已整体移除： */
   /* ── MOSS-TTS-Nano 内置语音（状态栏那枚 TTS 开关）：见 moss-tts/main-moss-tts.js。
         后端随包、首次启用自动下载，所以这里只有「状态 / 启停 / 合成 / 音色」四类入口。 ── */
@@ -251,13 +266,6 @@ contextBridge.exposeInMainWorld('api', {
   chatInputDeleteImages: (paths) => ipcRenderer.invoke('chat-input:deleteImages', { paths: paths || [] }),
 
   fileReadText: (p) => ipcRenderer.invoke('file:readText', p),
-  guideLoad: (id, locale) => ipcRenderer.invoke('guide:load', { id, locale }),
-  docsCatalog: () => ipcRenderer.invoke('docs:catalog'),
-  docsNodeCatalog: (locale) => ipcRenderer.invoke('docs:nodeCatalog', { locale }),
-  docsLoad: (id, locale) => ipcRenderer.invoke('docs:load', { id, locale }),
-  docsSearch: (query, locale, scope) => ipcRenderer.invoke('docs:search', { query, locale, scope }),
-  docsBundle: (locale) => ipcRenderer.invoke('docs:bundle', { locale }),
-  docsContext: (query, pageId, locale) => ipcRenderer.invoke('docs:context', { query, pageId, locale }),
   docsChangelog: () => ipcRenderer.invoke('docs:changelog'),
   fileWriteText: (p, c) => ipcRenderer.invoke('file:writeText', { path: p, content: c }),
   fileWriteBytes: (p, data) => ipcRenderer.invoke('file:writeBytes', { path: p, data }),
@@ -2155,6 +2163,12 @@ contextBridge.exposeInMainWorld('api', {
   directorDeleteProject: (arg) => ipcRenderer.invoke('director:deleteProject', (arg && typeof arg === 'object') ? arg : { id: String(arg || ''), deleteFiles: false }),
   directorOpenFolder: (arg) => ipcRenderer.invoke('director:openFolder', (arg && typeof arg === 'object') ? arg : { workId: String(arg || '') }),
   directorResolveFile: (payload) => ipcRenderer.invoke('director:resolveFile', payload || {}),
+  directorStartDrag: (payload) => ipcRenderer.send('director:startDrag', payload || {}),
+  onDirectorDragEnd: (cb) => {
+    const h = (_e, d) => { try { cb(d || {}); } catch (_) {} };
+    ipcRenderer.on('director:dragEnd', h);
+    return () => { try { ipcRenderer.removeListener('director:dragEnd', h); } catch (_) {} };
+  },
   directorInspectFolder: (arg) => ipcRenderer.invoke('director:inspectFolder', (arg && typeof arg === 'object') ? arg : { dir: String(arg || '') }),
   directorImportFolder: (payload) => ipcRenderer.invoke('director:importFolder', payload || {}),
   directorExportWorkZip: (payload) => ipcRenderer.invoke('director:exportWorkZip', payload || {}),

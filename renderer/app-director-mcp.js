@@ -53,6 +53,48 @@
     return s.startsWith("local:") || LOCAL_IMAGE_ENGINES.has(s) || s === "h3" || s === "local_h3";
   }
 
+  function formatDirectorShotLabel(code, title) {
+    const c = String(code || "").trim();
+    const t = String(title || "").trim();
+    if (c && t && t !== c) return `${c} · ${t}`;
+    return c || t || "视频";
+  }
+
+  function playDirectorVideoDoneSound() {
+    try {
+      const now = Date.now();
+      const lastAt = (typeof S !== "undefined" && S && Number(S._doneSoundAt)) || 0;
+      if (lastAt && now - lastAt < 450) return;
+      if (typeof playTaskDoneSound === "function") playTaskDoneSound();
+    } catch (_) {}
+  }
+
+  /* 仅在明确确认上游终态失败或本地不可恢复业务错误时返回 true，
+     与 main/cloud-task-resume.js 的 TERMINAL_FAILURE_RE 保持一致；
+     未知/网络/限流/5xx/下载失败一律返回 false，确保已计费 taskId 不被误删。 */
+  const TERMINAL_CLOUD_VIDEO_ERR_RE =
+    /请求已中止|(?:任务失败|生成失败)[^）)]*?(?:FAILED|ERROR|CANCELED|CANCELLED)|\b(?:TASK_FAILED|TASK_CANCELED|TASK_CANCELLED)\b|task[_\s-]*not[_\s-]*found|任务不存在|任务已过期|HTTP\s*404\b|InvalidParameter|ContentViolation|内容安全|审核未通过|违规|敏感词|余额不足|HTTP\s*(?:400|402|403|422)\b|找不到目标分镜|找不到修复目标|作品不存在|E_NOT_FOUND/i;
+  const AUTO_RESUME_BACKOFFS_MS = [4000, 8000, 15000];
+
+  function isTerminalCloudVideoErr(msg, opts) {
+    const s = String(msg || "").trim();
+    if (!s) return false;
+    if (opts && opts.autoResumed && /请先登录 MTNode 账号|未找到可用视频服务商|不可用或未就绪/i.test(s)) return false;
+    return TERMINAL_CLOUD_VIDEO_ERR_RE.test(s);
+  }
+
+  function canAutoResumeCloudTask(eng, provObj, provId, provType, model, hasResumeId) {
+    if (hasResumeId) return true;
+    const pid = String(provId || "").trim();
+    if (pid === "mtnode-relay") return true;
+    if (eng && typeof eng.isResumeSupportedProvider === "function") {
+      if (eng.isResumeSupportedProvider(provObj, model)) return true;
+    } else if (eng && typeof eng.isResumeSupportedProviderType === "function") {
+      if (eng.isResumeSupportedProviderType(String(provType || "").trim().toLowerCase())) return true;
+    }
+    return false;
+  }
+
   function hasReadyCloudTtsProvider() {
     try {
       const cfg = (typeof S !== "undefined" && S && S.config) || {};
@@ -2276,6 +2318,8 @@
           resolvedPrevTailPath ? { overrideFirstFrame: resolvedPrevTailPath } : undefined,
         );
 
+        const shotTitle = String(sh.title || "").trim();
+        const shotLabel = formatDirectorShotLabel(sh.code || "", shotTitle);
         const jobs = window.__drVideoGenJobs || (window.__drVideoGenJobs = new Map());
         const jobId = "vjob_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 6);
         let activeSameShotCnt = 0;
@@ -2284,19 +2328,21 @@
         }
         const plannedTakeIndex = (Array.isArray(sh.takes) ? sh.takes.length : 0) + activeSameShotCnt + 1;
         const plannedSuffix = `${plannedTakeIndex}#`;
-        const emitVideoGenState = (type) => {
+        const emitVideoGenState = (type, extra) => {
           try {
             window.dispatchEvent(new CustomEvent("mtnode:director-video-gen", {
-              detail: {
+              detail: Object.assign({
                 type,
                 jobId,
                 shotId: sh.id,
                 shotCode: sh.code || "",
+                shotTitle,
+                shotLabel,
                 workId: p.workId,
                 isResume: !!resumeTaskId,
                 plannedTakeIndex,
                 plannedSuffix,
-              },
+              }, extra || {}),
             }));
           } catch (_) {}
         };
@@ -2304,6 +2350,8 @@
           jobId,
           shotId: sh.id,
           shotCode: sh.code || "",
+          shotTitle,
+          shotLabel,
           workId: p.workId,
           chapterId: found.chapter.id,
           startedAt: Number(data.startedAt) > 0 ? Number(data.startedAt) : Date.now(),
@@ -2327,35 +2375,29 @@
           ? cfgProvsForResume.find((x) => x && x.id === targetProvIdForResume)
           : null;
         const provTypeForResume = String((provObjForResume && provObjForResume.type) || "").trim().toLowerCase();
-        const isTransientCloudErr = (msg) => {
-          const s = String(msg || "");
-          if (/fetch failed|econnreset|etimedout|enotfound|eai_again|socket hang up|network|timeout|502|503|504|bad gateway|service unavailable|gateway timeout/i.test(s)) return true;
-          if (data.autoResumed && /请先登录 MTNode 账号|未找到可用视频服务商|不可用或未就绪/i.test(s)) return true;
-          return false;
-        };
+        const isTerminalErr = (msg) => isTerminalCloudVideoErr(msg, { autoResumed: !!data.autoResumed });
 
         let persistedTaskId = String((sh.videoNode && sh.videoNode.lastVideoTaskId) || "").trim();
         let persistedProvId = String((sh.videoNode && sh.videoNode.lastVideoProviderId) || "").trim();
-        const persistTaskId = (tid, provMeta) => {
+        let lastProvIdForResume = targetProvIdForResume;
+        let lastProvTypeForResume = provTypeForResume;
+        const persistTaskId = (tid, provMeta, extraRec) => {
           const clean = String(tid || "").trim();
           if (!clean) return;
           job.taskId = clean;
           if (sh.videoNode) sh.videoNode.lastVideoTaskId = clean;
-          const actualProvId = String((provMeta && provMeta.providerId) || targetProvIdForResume || "").trim();
+          const actualProvId = String((provMeta && provMeta.providerId) || lastProvIdForResume || targetProvIdForResume || "").trim();
+          if (actualProvId) lastProvIdForResume = actualProvId;
           if (sh.videoNode && actualProvId) sh.videoNode.lastVideoProviderId = actualProvId;
           const actualProvObj = actualProvId
             ? (cfgProvsForResume.find((x) => x && x.id === actualProvId) || provObjForResume)
             : provObjForResume;
-          const actualProvType = String((provMeta && provMeta.providerType) || (actualProvObj && actualProvObj.type) || provTypeForResume || "").trim().toLowerCase();
-          const resumeOk =
-            !!resumeTaskId ||
-            (typeof eng.isResumeSupportedProvider === "function"
-              ? eng.isResumeSupportedProvider(actualProvObj, sh.videoNode && sh.videoNode.model)
-              : (typeof eng.isResumeSupportedProviderType === "function" && eng.isResumeSupportedProviderType(actualProvType))) ||
-            actualProvId === "mtnode-relay";
+          const actualProvType = String((provMeta && provMeta.providerType) || (actualProvObj && actualProvObj.type) || lastProvTypeForResume || provTypeForResume || "").trim().toLowerCase();
+          if (actualProvType) lastProvTypeForResume = actualProvType;
+          const resumeOk = canAutoResumeCloudTask(eng, actualProvObj, actualProvId, actualProvType, sh.videoNode && sh.videoNode.model, !!resumeTaskId);
           if (typeof api().cloudTasksUpsert === "function" && resumeOk) {
             Promise.resolve(
-              api().cloudTasksUpsert({
+              api().cloudTasksUpsert(Object.assign({
                 scope: "director",
                 kind: "video",
                 taskId: clean,
@@ -2367,7 +2409,7 @@
                 providerType: actualProvType,
                 model: (sh.videoNode && sh.videoNode.model) || "",
                 startedAt: job.startedAt,
-              }),
+              }, extraRec || {})),
             ).catch(() => {});
           }
           if (clean === persistedTaskId && (!actualProvId || actualProvId === persistedProvId)) return;
@@ -2394,14 +2436,15 @@
         let r;
         let settledOk = false;
         let settledError = "";
-        try {
+        let finalTakeSuffix = "";
+        const runOneShotAttempt = async (activeResumeId) => {
           if (typeof eng.generateShotVideoUnified === "function") {
-            r = await eng.generateShotVideoUnified({
+            return await eng.generateShotVideoUnified({
               work: lw.work,
               chapter: found.chapter,
               shot: sh,
               compiled,
-              resumeTaskId: resumeTaskId || undefined,
+              resumeTaskId: activeResumeId || undefined,
               takeHint: plannedTakeIndex,
               onTaskId: persistTaskId,
               onProgress: (msg, pct) => {
@@ -2410,17 +2453,65 @@
                 emitVideoGenState("progress");
               },
             });
-          } else {
-            const probed = await eng.probeAllBackends();
-            const m = eng.resolveEngineById(probed.matrix, data.videoEngineId, "video", "i2v_first");
-            r = await eng.generateVideo({ project: lw.work, shot: sh, modelEntry: m, compiled, seed: sh.videoNode.seed, mode: sh.videoNode.h3Mode, useCloud: !!sh.videoNode.useCloudCompute });
+          }
+          const probed = await eng.probeAllBackends();
+          const m = eng.resolveEngineById(probed.matrix, data.videoEngineId, "video", "i2v_first");
+          return await eng.generateVideo({ project: lw.work, shot: sh, modelEntry: m, compiled, seed: sh.videoNode.seed, mode: sh.videoNode.h3Mode, useCloud: !!sh.videoNode.useCloudCompute });
+        };
+        const currentCanAutoResume = () => {
+          const curProvObj = lastProvIdForResume
+            ? (cfgProvsForResume.find((x) => x && x.id === lastProvIdForResume) || provObjForResume)
+            : provObjForResume;
+          return canAutoResumeCloudTask(eng, curProvObj, lastProvIdForResume, lastProvTypeForResume, sh.videoNode && sh.videoNode.model, !!resumeTaskId);
+        };
+        try {
+          let lastThrown = null;
+          try {
+            r = await runOneShotAttempt(resumeTaskId);
+          } catch (firstErr) {
+            lastThrown = firstErr;
+            if (firstErr && firstErr.taskId) persistTaskId(firstErr.taskId);
+            r = { ok: false, error: String((firstErr && firstErr.message) || firstErr || "视频生成异常"), taskId: String((firstErr && firstErr.taskId) || job.taskId || "").trim() };
           }
           if (r && r.taskId) persistTaskId(r.taskId, { providerId: r.providerId, providerType: r.providerType });
+
+          // 已拿到 taskId 且非终态错误时，当前会话内自动退避续连（仅续轮询/下载，绝不重复提交）
+          for (let autoTry = 1; autoTry <= AUTO_RESUME_BACKOFFS_MS.length; autoTry++) {
+            if (r && r.ok) break;
+            const curTid = String((r && r.taskId) || job.taskId || "").trim();
+            const curErr = String((r && r.error) || "视频生成失败");
+            if (!curTid || !currentCanAutoResume() || isTerminalErr(curErr) || /请求已中止/.test(curErr)) break;
+            if (typeof eng.generateShotVideoUnified !== "function") break;
+            const waitMs = AUTO_RESUME_BACKOFFS_MS[autoTry - 1];
+            job.isResume = true;
+            job.stageMsg = `连接中断，${Math.round(waitMs / 1000)}s 后自动断点续连（${autoTry}/${AUTO_RESUME_BACKOFFS_MS.length}）· ${curTid}`;
+            persistTaskId(curTid, { providerId: lastProvIdForResume, providerType: lastProvTypeForResume }, { lastError: curErr });
+            emitVideoGenState("progress");
+            await new Promise((res) => setTimeout(res, waitMs));
+            lastThrown = null;
+            try {
+              r = await runOneShotAttempt(curTid);
+            } catch (retryErr) {
+              lastThrown = retryErr;
+              if (retryErr && retryErr.taskId) persistTaskId(retryErr.taskId);
+              r = { ok: false, error: String((retryErr && retryErr.message) || retryErr || "视频生成异常"), taskId: String((retryErr && retryErr.taskId) || curTid).trim() };
+            }
+            if (r && r.taskId) persistTaskId(r.taskId, { providerId: r.providerId, providerType: r.providerType });
+          }
+
           if (!r || !r.ok) {
             settledError = String((r && r.error) || "视频生成失败");
-            return r || { ok: false, error: settledError };
+            const finalTid = String((r && r.taskId) || job.taskId || "").trim();
+            if (lastThrown && !finalTid) throw lastThrown;
+            return {
+              ok: false,
+              error: settledError,
+              taskId: finalTid,
+              canResume: !!(finalTid && currentCanAutoResume() && !isTerminalErr(settledError)),
+              submitUncertain: !!(r && r.submitUncertain),
+              hint: (r && r.hint) || "",
+            };
           }
-          settledOk = true;
           const tk = await op("shot_add_take", {
             workId: p.workId,
             chapterId: found.chapter.id,
@@ -2438,6 +2529,12 @@
               addToTimeline: data.addToTimeline,
             },
           });
+          if (!tk || tk.ok === false) {
+            settledError = String((tk && tk.error) || "保存生成视频 Take 失败");
+            return { ok: false, error: settledError, taskId: String((r && r.taskId) || job.taskId || "").trim() };
+          }
+          settledOk = true;
+          finalTakeSuffix = String((tk && tk.take && tk.take.suffix) || "");
           return {
             ok: true,
             jobId,
@@ -2445,7 +2542,7 @@
             url: r.url || "",
             model: r.model || "",
             taskId: (r && r.taskId) || job.taskId || "",
-            resumed: !!resumeTaskId,
+            resumed: !!(resumeTaskId || job.isResume),
             alignedAudioPath: r.alignedAudioPath || "",
             take: tk.take,
             savedLastFrameAsset: (tk && tk.savedLastFrameAsset) || null,
@@ -2455,12 +2552,36 @@
           };
         } catch (err) {
           settledError = String((err && err.message) || err || "视频生成异常");
+          if (err && typeof err === "object" && job.taskId && !err.taskId) err.taskId = job.taskId;
           throw err;
         } finally {
           jobs.delete(jobId);
-          emitVideoGenState("end");
-          if (job.taskId && typeof api().cloudTasksRemove === "function" && (settledOk || !isTransientCloudErr(settledError))) {
-            Promise.resolve(api().cloudTasksRemove({ scope: "director", taskId: job.taskId })).catch(() => {});
+          emitVideoGenState("end", {
+            ok: settledOk,
+            error: settledError,
+            takeSuffix: finalTakeSuffix,
+            remainingCount: jobs.size,
+          });
+          if (settledOk) playDirectorVideoDoneSound();
+          if (job.taskId && typeof api().cloudTasksRemove === "function") {
+            if (settledOk || isTerminalErr(settledError)) {
+              Promise.resolve(api().cloudTasksRemove({ scope: "director", taskId: job.taskId })).catch(() => {});
+            } else if (typeof api().cloudTasksUpsert === "function" && currentCanAutoResume()) {
+              Promise.resolve(api().cloudTasksUpsert({
+                scope: "director",
+                kind: "video",
+                taskId: job.taskId,
+                workId: p.workId,
+                chapterId: found.chapter.id,
+                shotId: sh.id,
+                shotCode: sh.code || "",
+                providerId: lastProvIdForResume,
+                providerType: lastProvTypeForResume,
+                model: (sh.videoNode && sh.videoNode.model) || "",
+                startedAt: job.startedAt,
+                lastError: settledError,
+              })).catch(() => {});
+            }
           }
         }
       }
@@ -2523,20 +2644,23 @@
           return { ok: false, error: "请先填写视频修复提示词" };
         }
 
+        const fixLabelBase = String(target.label || "").trim() || "视频";
+        const shotLabel = `${fixLabelBase}（修复）`;
         const jobs = window.__drVideoGenJobs || (window.__drVideoGenJobs = new Map());
         const jobId = "vfix_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 6);
-        const emitFixState = (type) => {
+        const emitFixState = (type, extra) => {
           try {
             window.dispatchEvent(new CustomEvent("mtnode:director-video-gen", {
-              detail: {
+              detail: Object.assign({
                 type,
                 jobId,
                 shotId: target.shotId || "",
                 shotCode: target.label || "",
+                shotLabel,
                 workId: p.workId,
                 isFix: true,
                 isResume: !!resumeTaskId,
-              },
+              }, extra || {}),
             }));
           } catch (_) {}
         };
@@ -2544,6 +2668,7 @@
           jobId,
           shotId: target.shotId || "",
           shotCode: target.label || "",
+          shotLabel,
           workId: p.workId,
           chapterId: target.chapterId || "",
           startedAt: Number(data.startedAt) > 0 ? Number(data.startedAt) : Date.now(),
@@ -2560,33 +2685,27 @@
         const targetProvId = String(fixCfg.providerId || (lw.work.look && lw.work.look.defaultVideoProviderId) || "").trim();
         const provObj = targetProvId ? cfgProvs.find((x) => x && x.id === targetProvId) : null;
         const provType = String((provObj && provObj.type) || "").trim().toLowerCase();
-        const isTransientErr = (msg) => {
-          const s = String(msg || "");
-          if (/fetch failed|econnreset|etimedout|enotfound|eai_again|socket hang up|network|timeout|502|503|504|bad gateway|service unavailable|gateway timeout/i.test(s)) return true;
-          if (data.autoResumed && /请先登录 MTNode 账号|未找到可用视频服务商|不可用或未就绪/i.test(s)) return true;
-          return false;
-        };
+        const isTerminalErr = (msg) => isTerminalCloudVideoErr(msg, { autoResumed: !!data.autoResumed });
 
         let persistedTid = String(fixCfg.lastVideoTaskId || "").trim();
-        const persistTid = (tid, provMeta) => {
+        let lastProvIdForResume = targetProvId;
+        let lastProvTypeForResume = provType;
+        const persistTid = (tid, provMeta, extraRec) => {
           const clean = String(tid || "").trim();
           if (!clean) return;
           job.taskId = clean;
           fixCfg.lastVideoTaskId = clean;
-          const actualProvId = String((provMeta && provMeta.providerId) || targetProvId || "").trim();
+          const actualProvId = String((provMeta && provMeta.providerId) || lastProvIdForResume || targetProvId || "").trim();
+          if (actualProvId) lastProvIdForResume = actualProvId;
           const actualProvObj = actualProvId
             ? (cfgProvs.find((x) => x && x.id === actualProvId) || provObj)
             : provObj;
-          const actualProvType = String((provMeta && provMeta.providerType) || (actualProvObj && actualProvObj.type) || provType || "").trim().toLowerCase();
-          const resumeOk =
-            !!resumeTaskId ||
-            (typeof eng.isResumeSupportedProvider === "function"
-              ? eng.isResumeSupportedProvider(actualProvObj, fixCfg.model)
-              : (typeof eng.isResumeSupportedProviderType === "function" && eng.isResumeSupportedProviderType(actualProvType))) ||
-            actualProvId === "mtnode-relay";
+          const actualProvType = String((provMeta && provMeta.providerType) || (actualProvObj && actualProvObj.type) || lastProvTypeForResume || provType || "").trim().toLowerCase();
+          if (actualProvType) lastProvTypeForResume = actualProvType;
+          const resumeOk = canAutoResumeCloudTask(eng, actualProvObj, actualProvId, actualProvType, fixCfg.model, !!resumeTaskId);
           if (typeof api().cloudTasksUpsert === "function" && resumeOk) {
             Promise.resolve(
-              api().cloudTasksUpsert({
+              api().cloudTasksUpsert(Object.assign({
                 scope: "director",
                 kind: "video_fix",
                 taskId: clean,
@@ -2602,7 +2721,7 @@
                 providerType: actualProvType,
                 model: fixCfg.model || "",
                 startedAt: job.startedAt,
-              }),
+              }, extraRec || {})),
             ).catch(() => {});
           }
           if (clean === persistedTid) return;
@@ -2623,18 +2742,16 @@
         let r;
         let settledOk = false;
         let settledError = "";
-        try {
-          if (typeof eng.generateVideoFixUnified !== "function") {
-            return { ok: false, error: "视频修复执行器未就绪" };
-          }
-          r = await eng.generateVideoFixUnified({
+        let finalFixLabel = "";
+        const runOneFixAttempt = async (activeResumeId) => {
+          return await eng.generateVideoFixUnified({
             work: lw.work,
             chapter: targetCh,
             target,
             fixConfig: fixCfg,
             compiled,
             resolvedResolution,
-            resumeTaskId: resumeTaskId || undefined,
+            resumeTaskId: activeResumeId || undefined,
             onTaskId: persistTid,
             onProgress: (msg, pct) => {
               if (msg) job.stageMsg = String(msg);
@@ -2645,12 +2762,62 @@
               }
             },
           });
+        };
+        const currentCanAutoResume = () => {
+          const curProvObj = lastProvIdForResume
+            ? (cfgProvs.find((x) => x && x.id === lastProvIdForResume) || provObj)
+            : provObj;
+          return canAutoResumeCloudTask(eng, curProvObj, lastProvIdForResume, lastProvTypeForResume, fixCfg.model, !!resumeTaskId);
+        };
+        try {
+          if (typeof eng.generateVideoFixUnified !== "function") {
+            return { ok: false, error: "视频修复执行器未就绪" };
+          }
+          let lastThrown = null;
+          try {
+            r = await runOneFixAttempt(resumeTaskId);
+          } catch (firstErr) {
+            lastThrown = firstErr;
+            if (firstErr && firstErr.taskId) persistTid(firstErr.taskId);
+            r = { ok: false, error: String((firstErr && firstErr.message) || firstErr || "视频修复异常"), taskId: String((firstErr && firstErr.taskId) || job.taskId || "").trim() };
+          }
           if (r && r.taskId) persistTid(r.taskId, { providerId: r.providerId, providerType: r.providerType });
+
+          for (let autoTry = 1; autoTry <= AUTO_RESUME_BACKOFFS_MS.length; autoTry++) {
+            if (r && r.ok) break;
+            const curTid = String((r && r.taskId) || job.taskId || "").trim();
+            const curErr = String((r && r.error) || "视频修复生成失败");
+            if (!curTid || !currentCanAutoResume() || isTerminalErr(curErr) || /请求已中止/.test(curErr)) break;
+            const waitMs = AUTO_RESUME_BACKOFFS_MS[autoTry - 1];
+            job.isResume = true;
+            job.stageMsg = `连接中断，${Math.round(waitMs / 1000)}s 后自动断点续连（${autoTry}/${AUTO_RESUME_BACKOFFS_MS.length}）· ${curTid}`;
+            persistTid(curTid, { providerId: lastProvIdForResume, providerType: lastProvTypeForResume }, { lastError: curErr });
+            emitFixState("progress");
+            await new Promise((res) => setTimeout(res, waitMs));
+            lastThrown = null;
+            try {
+              r = await runOneFixAttempt(curTid);
+            } catch (retryErr) {
+              lastThrown = retryErr;
+              if (retryErr && retryErr.taskId) persistTid(retryErr.taskId);
+              r = { ok: false, error: String((retryErr && retryErr.message) || retryErr || "视频修复异常"), taskId: String((retryErr && retryErr.taskId) || curTid).trim() };
+            }
+            if (r && r.taskId) persistTid(r.taskId, { providerId: r.providerId, providerType: r.providerType });
+          }
+
           if (!r || !r.ok) {
             settledError = String((r && r.error) || "视频修复生成失败");
-            return r || { ok: false, error: settledError };
+            const finalTid = String((r && r.taskId) || job.taskId || "").trim();
+            if (lastThrown && !finalTid) throw lastThrown;
+            return {
+              ok: false,
+              error: settledError,
+              taskId: finalTid,
+              canResume: !!(finalTid && currentCanAutoResume() && !isTerminalErr(settledError)),
+              submitUncertain: !!(r && r.submitUncertain),
+              hint: (r && r.hint) || "",
+            };
           }
-          settledOk = true;
           const committed = await op("video_fix_commit", {
             workId: p.workId,
             chapterId: target.chapterId,
@@ -2669,8 +2836,11 @@
             },
           });
           if (!committed || !committed.ok) {
-            return { ok: false, error: (committed && committed.error) || "保存修复备选失败" };
+            settledError = String((committed && committed.error) || "保存修复备选失败");
+            return { ok: false, error: settledError, taskId: String((r && r.taskId) || job.taskId || "").trim() };
           }
+          settledOk = true;
+          finalFixLabel = String((committed && committed.label) || "");
           return {
             ok: true,
             jobId,
@@ -2679,6 +2849,7 @@
             url: r.url || "",
             model: r.model || "",
             taskId: (r && r.taskId) || job.taskId || "",
+            resumed: !!(resumeTaskId || job.isResume),
             resolution: resolvedResolution,
             label: committed.label,
             suffix: committed.suffix,
@@ -2688,12 +2859,40 @@
           };
         } catch (err) {
           settledError = String((err && err.message) || err || "视频修复异常");
+          if (err && typeof err === "object" && job.taskId && !err.taskId) err.taskId = job.taskId;
           throw err;
         } finally {
           jobs.delete(jobId);
-          emitFixState("end");
-          if (job.taskId && typeof api().cloudTasksRemove === "function" && (settledOk || !isTransientErr(settledError))) {
-            Promise.resolve(api().cloudTasksRemove({ scope: "director", taskId: job.taskId })).catch(() => {});
+          emitFixState("end", {
+            ok: settledOk,
+            error: settledError,
+            fixLabel: finalFixLabel,
+            remainingCount: jobs.size,
+          });
+          if (settledOk) playDirectorVideoDoneSound();
+          if (job.taskId && typeof api().cloudTasksRemove === "function") {
+            if (settledOk || isTerminalErr(settledError)) {
+              Promise.resolve(api().cloudTasksRemove({ scope: "director", taskId: job.taskId })).catch(() => {});
+            } else if (typeof api().cloudTasksUpsert === "function" && currentCanAutoResume()) {
+              Promise.resolve(api().cloudTasksUpsert({
+                scope: "director",
+                kind: "video_fix",
+                taskId: job.taskId,
+                workId: p.workId,
+                chapterId: target.chapterId || "",
+                shotId: target.shotId || "",
+                shotCode: `${target.label || "fix"} (修复)`,
+                takeId: target.takeId || "",
+                assetId: target.assetId || "",
+                videoPath: target.videoPath || "",
+                clipId: target.clipId || "",
+                providerId: lastProvIdForResume,
+                providerType: lastProvTypeForResume,
+                model: fixCfg.model || "",
+                startedAt: job.startedAt,
+                lastError: settledError,
+              })).catch(() => {});
+            }
           }
         }
       }

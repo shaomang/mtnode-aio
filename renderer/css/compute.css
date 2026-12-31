@@ -163,6 +163,16 @@
 .compute-live-pill.busy .dot {
   background: var(--yellow);
 }
+.compute-live-pill.draining {
+  color: var(--orange, #f59e0b);
+  border-color: color-mix(in srgb, var(--orange, #f59e0b) 50%, var(--bd));
+  background: color-mix(in srgb, var(--orange, #f59e0b) 12%, transparent);
+}
+.compute-live-pill.draining .dot {
+  background: var(--orange, #f59e0b);
+  box-shadow: 0 0 8px var(--orange, #f59e0b);
+  animation: cmpLedBreath 1.4s ease-in-out infinite;
+}
 
 /* 三段 Tab 切换器 */
 .compute-tabs {
@@ -312,6 +322,15 @@
 .cmp-btn.danger:hover:not(:disabled) {
   background: color-mix(in srgb, var(--red) 18%, var(--panel2));
   border-color: var(--red);
+}
+.cmp-btn.warn {
+  border-color: color-mix(in srgb, var(--orange, #f59e0b) 52%, var(--bd));
+  color: var(--orange, #f59e0b);
+  background: color-mix(in srgb, var(--orange, #f59e0b) 12%, var(--panel2));
+}
+.cmp-btn.warn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--orange, #f59e0b) 20%, var(--panel2));
+  border-color: var(--orange, #f59e0b);
 }
 .cmp-btn.ghost {
   background: transparent;
@@ -1506,6 +1525,15 @@
   border-color: #ef4444;
   background: color-mix(in srgb, #ef4444 20%, var(--bg));
 }
+.compute-hud-act-btn.warn {
+  border-color: color-mix(in srgb, var(--orange, #f59e0b) 50%, var(--bd2));
+  color: var(--orange, #f59e0b);
+  background: color-mix(in srgb, var(--orange, #f59e0b) 12%, var(--bg));
+}
+.compute-hud-act-btn.warn:hover {
+  border-color: var(--orange, #f59e0b);
+  background: color-mix(in srgb, var(--orange, #f59e0b) 22%, var(--bg));
+}
 /* 兼容二级确认浮层（如 P2P 打洞降级中转确认） */
 .cmp-overlay.cmp-sub-overlay {
   position: fixed;
@@ -1961,6 +1989,11 @@ body.ef-skin .compute-live-pill.busy .dot,
 body.ef-skin .compute-hud-pulse {
   background: var(--ef-signal, var(--cyan));
   animation: cmpLedBreath 1.6s ease-in-out infinite;
+}
+body.ef-skin .compute-live-pill.draining .dot {
+  background: var(--orange, #f59e0b);
+  box-shadow: 0 0 8px var(--orange, #f59e0b);
+  animation: cmpLedBreath 1.4s ease-in-out infinite;
 }
 
 body.ef-skin .compute-host-hud {

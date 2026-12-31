@@ -21591,7 +21591,7 @@ function rebaseCopiedNodesToCurrentLayer(pairs) {
 /* ── Ctrl+C / Ctrl+V 的归属判定（画布复制节点 vs 输入框里复制文字） */
 const SELECTABLE_TEXT_HOSTS =
   ".assist-list, .agent-list, .agent-body, .chat-list, .agent-conv, .n-out, " +
-  ".app-docs-article, .app-docs-box, .md, .dsh-msg-body, .overlay, .mt-dialog";
+  ".md, .dsh-msg-body, .overlay, .mt-dialog";
 /* 可编辑控件选择器（输入框 / 文本域 / 富文本）：输入框内选区判定与 Ctrl+C / Ctrl+V 的归属判定
    共用这一份，别再各写一遍 —— 少一处就退化成「在节点正文框里选中文字按 Ctrl+C 复制到的是节点」。
    判据同 keydown 里的 inField（tagName input / textarea / select 或 contenteditable）。 */

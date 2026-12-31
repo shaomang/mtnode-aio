@@ -1779,6 +1779,238 @@
     return () => offs.forEach((f) => { try { f && f(); } catch (_) {} });
   }
 
+  /* ── 原生文件拖出（Windows 资源管理器 / 必剪 / 剪映等外部软件） ──────────── */
+  const _dragEndListeners = new Set();
+  let _dragEndListenerWired = false;
+
+  function normalizeDragFilePaths(input) {
+    const arr = Array.isArray(input) ? input : [input];
+    const out = [];
+    const seen = new Set();
+    for (const raw of arr) {
+      const s = String(raw || "").trim();
+      if (!s) continue;
+      if (/^(?:https?:|data:|blob:|mtnode-thumb:|aligned:)/i.test(s)) continue;
+      const key = s.replace(/\\/g, "/").toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(s);
+    }
+    return out;
+  }
+
+  function ensureDragEndListener() {
+    if (_dragEndListenerWired) return;
+    const a = api();
+    if (!a || typeof a.onDirectorDragEnd !== "function") return;
+    _dragEndListenerWired = true;
+    try {
+      a.onDirectorDragEnd((info) => {
+        if (typeof window !== "undefined") window.__drInternalFileDrag = null;
+        for (const fn of Array.from(_dragEndListeners)) {
+          try { fn(info || {}); } catch (_) {}
+        }
+      });
+    } catch (_) {}
+  }
+
+  function onNativeFileDragEnd(cb) {
+    if (typeof cb !== "function") return () => {};
+    ensureDragEndListener();
+    _dragEndListeners.add(cb);
+    return () => { _dragEndListeners.delete(cb); };
+  }
+
+  function isInternalFileDragActive() {
+    return typeof window !== "undefined" && !!window.__drInternalFileDrag;
+  }
+
+  /* ── 外部文件拖入格式校验与统一绑定 ──────────────────────────────────────── */
+  const MEDIA_EXT_GROUPS = {
+    image: [".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif", ".avif", ".svg"],
+    video: [".mp4", ".mov", ".webm", ".mkv", ".avi", ".m4v"],
+    audio: [".mp3", ".wav", ".ogg", ".flac", ".aac", ".m4a"],
+  };
+  const MEDIA_KIND_LABELS = {
+    image: "图片（PNG/JPG/JPEG/WEBP/BMP/GIF/AVIF/SVG）",
+    video: "视频（MP4/MOV/WEBM/MKV/AVI/M4V）",
+    audio: "音频（MP3/WAV/OGG/FLAC/AAC/M4A）",
+  };
+
+  function classifyMediaFilePath(fp) {
+    const clean = String(fp || "").split("#")[0].split("?")[0].trim().toLowerCase();
+    const dot = clean.lastIndexOf(".");
+    if (dot < 0) return "";
+    const ext = clean.slice(dot);
+    if (MEDIA_EXT_GROUPS.image.includes(ext)) return "image";
+    if (MEDIA_EXT_GROUPS.video.includes(ext)) return "video";
+    if (MEDIA_EXT_GROUPS.audio.includes(ext)) return "audio";
+    return "";
+  }
+
+  function formatAllowedKindsHint(allowedKinds) {
+    const list = Array.isArray(allowedKinds) && allowedKinds.length ? allowedKinds : ["image", "video", "audio"];
+    return list.map((k) => MEDIA_KIND_LABELS[k] || k).join("、");
+  }
+
+  function extractDroppedFilePaths(ev) {
+    const files = ev && ev.dataTransfer && ev.dataTransfer.files ? Array.from(ev.dataTransfer.files) : [];
+    const out = [];
+    const seen = new Set();
+    const a = api();
+    for (const f of files) {
+      let fp = "";
+      try {
+        if (a && typeof a.getPathForFile === "function") fp = String(a.getPathForFile(f) || "").trim();
+      } catch (_) {}
+      if (!fp && f && f.path) fp = String(f.path).trim();
+      if (!fp) continue;
+      const key = fp.replace(/\\/g, "/").toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(fp);
+    }
+    return out;
+  }
+
+  function partitionDroppedFiles(paths, allowedKinds) {
+    const allow = new Set(Array.isArray(allowedKinds) && allowedKinds.length ? allowedKinds : ["image", "video", "audio"]);
+    const accepted = [];
+    const rejected = [];
+    for (const raw of Array.isArray(paths) ? paths : []) {
+      const fp = String(raw || "").trim();
+      if (!fp) continue;
+      const kind = classifyMediaFilePath(fp);
+      const name = fp.split(/[\\/]/).pop() || fp;
+      if (kind && allow.has(kind)) accepted.push({ path: fp, kind, name });
+      else rejected.push({ path: fp, kind, name });
+    }
+    return { accepted, rejected };
+  }
+
+  function hasExternalFileDrag(ev) {
+    if (isInternalFileDragActive()) return false;
+    const dt = ev && ev.dataTransfer;
+    if (!dt) return false;
+    const types = dt.types ? Array.from(dt.types) : [];
+    if (types.includes("application/x-mtnode-dr-clip")) return false;
+    try {
+      if (typeof window !== "undefined" && window.MTDirectorNle && typeof window.MTDirectorNle.isDragging === "function" && window.MTDirectorNle.isDragging()) {
+        return false;
+      }
+    } catch (_) {}
+    return types.includes("Files");
+  }
+
+  function bindExternalFileDropZone(node, opts) {
+    if (!node) return node;
+    const o = opts && typeof opts === "object" ? opts : {};
+    const allowedKinds = Array.isArray(o.allowedKinds) && o.allowedKinds.length ? o.allowedKinds : ["image", "video", "audio"];
+    const notifyFn = typeof o.notify === "function"
+      ? o.notify
+      : (typeof window !== "undefined" && typeof window.toast === "function" ? window.toast : () => {});
+    const hintText = String(o.acceptHint || formatAllowedKindsHint(allowedKinds));
+    if (node.classList) node.classList.add("dr-drop-zone");
+
+    node.addEventListener("dragover", (ev) => {
+      if (!hasExternalFileDrag(ev)) return;
+      if (typeof o.canAccept === "function" && !o.canAccept(ev)) return;
+      ev.preventDefault();
+      if (ev.dataTransfer) ev.dataTransfer.dropEffect = "copy";
+      if (node.classList) node.classList.add("dr-drop-active");
+    });
+    node.addEventListener("dragleave", (ev) => {
+      if (!ev.relatedTarget || !node.contains(ev.relatedTarget)) {
+        if (node.classList) node.classList.remove("dr-drop-active");
+      }
+    });
+    node.addEventListener("drop", async (ev) => {
+      if (node.classList) node.classList.remove("dr-drop-active");
+      if (!hasExternalFileDrag(ev)) return;
+      if (typeof o.canAccept === "function" && !o.canAccept(ev)) return;
+      const paths = extractDroppedFilePaths(ev);
+      if (!paths.length) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      const { accepted, rejected } = partitionDroppedFiles(paths, allowedKinds);
+      if (!accepted.length) {
+        const sample = rejected.slice(0, 3).map((x) => x.name).join("、");
+        const hasImgOnly = rejected.length > 0 && rejected.every((x) => x.kind === "image") && !allowedKinds.includes("image");
+        if (hasImgOnly) {
+          notifyFn(`静态图片不可拖入此处（${sample}）：仅支持 ${hintText}`, "warn");
+        } else {
+          notifyFn(`不支持的文件格式（${sample}${rejected.length > 3 ? " 等" : ""}）：仅支持 ${hintText}`, "warn");
+        }
+        return;
+      }
+      if (typeof o.onDropFiles === "function") {
+        await o.onDropFiles(accepted, rejected, ev);
+      }
+    });
+    return node;
+  }
+
+  function startNativeFileDrag(pathOrPaths, opts) {
+    const files = normalizeDragFilePaths(pathOrPaths);
+    if (!files.length) return false;
+    const a = api();
+    if (!a || typeof a.directorStartDrag !== "function") return false;
+    const o = opts && typeof opts === "object" ? opts : {};
+    ensureDragEndListener();
+    if (typeof window !== "undefined") {
+      window.__drInternalFileDrag = {
+        files,
+        source: String(o.source || "director"),
+        startedAt: Date.now(),
+      };
+    }
+    try {
+      a.directorStartDrag({
+        files,
+        file: files[0],
+        workId: String(o.workId || ""),
+      });
+      return true;
+    } catch (_) {
+      if (typeof window !== "undefined") window.__drInternalFileDrag = null;
+      return false;
+    }
+  }
+
+  function bindNativeFileDrag(el, pathOrGetter, opts) {
+    if (!el) return el;
+    const o = opts && typeof opts === "object" ? opts : {};
+    const isGetter = typeof pathOrGetter === "function";
+    const initialFiles = isGetter ? [] : normalizeDragFilePaths(pathOrGetter);
+    if (!isGetter && !initialFiles.length) return el;
+    el.draggable = true;
+    if (el.classList) el.classList.add("dr-file-draggable");
+    if (typeof el.querySelectorAll === "function") {
+      try {
+        el.querySelectorAll("img").forEach((img) => { img.draggable = false; });
+      } catch (_) {}
+    }
+    el.addEventListener("dragstart", (ev) => {
+      const tgt = ev && ev.target;
+      if (tgt && tgt !== el && typeof tgt.closest === "function") {
+        const blockSel = o.allowMediaTarget
+          ? "input, textarea, select, button, a, [contenteditable='true']"
+          : "input, textarea, select, button, a, audio, video, [contenteditable='true']";
+        if (tgt.closest(blockSel)) return;
+      }
+      const raw = isGetter ? pathOrGetter() : pathOrGetter;
+      const files = normalizeDragFilePaths(raw);
+      if (!files.length) {
+        ev.preventDefault();
+        return;
+      }
+      ev.preventDefault();
+      ev.stopPropagation();
+      startNativeFileDrag(files, o);
+    });
+    return el;
+  }
+
   /* ── 复用画布视频节点（proc_video / video_gen）的真实服务商、模型与参数契约 ── */
   function listVideoProvidersAndModels() {
     const cfg = (typeof S !== "undefined" && S && S.config) || {};
@@ -2182,8 +2414,8 @@
           }
           if (tid) notifyTaskId(tid, provMeta);
         }
-        const msg = d.message || (d.stage === "download" ? "正在下载视频产物…" : d.stage === "upload" ? "上传参考素材…" : "正在生成中…");
-        const pct = d.stage === "download" ? 90 : d.stage === "upload" ? 15 : 50;
+        const msg = d.message || (d.stage === "done" ? "视频下载完成" : d.stage === "download" ? "正在下载视频产物…" : d.stage === "upload" ? "上传参考素材…" : "正在生成中…");
+        const pct = d.stage === "done" ? 100 : d.stage === "download" ? 90 : d.stage === "upload" ? 15 : 50;
         prog(msg, pct, d);
       });
     }
@@ -2227,7 +2459,15 @@
     const finalTaskId = String((r && r.taskId) || capturedTaskId || resumeId || "").trim();
     if (finalTaskId) notifyTaskId(finalTaskId, provMeta);
     if (!r || !r.ok) {
-      return { ok: false, error: (r && r.error) || "云端视频节点生成失败", taskId: finalTaskId, providerId: prov.id, providerType: prov.type || "" };
+      return {
+        ok: false,
+        error: (r && r.error) || "云端视频节点生成失败",
+        taskId: finalTaskId,
+        providerId: prov.id,
+        providerType: prov.type || "",
+        submitUncertain: !!(r && r.submitUncertain),
+        hint: (r && r.hint) || "",
+      };
     }
     return {
       ok: true,
@@ -2420,8 +2660,8 @@
           if (tid && tid !== capturedTaskId) capturedTaskId = tid;
           if (tid) notifyTaskId(tid, provMeta);
         }
-        const msg = d.message || (d.stage === "download" ? "正在下载修复视频…" : d.stage === "upload" ? "上传源视频与参考素材…" : "正在修复生成中…");
-        const pct = d.stage === "download" ? 90 : d.stage === "upload" ? 15 : 50;
+        const msg = d.message || (d.stage === "done" ? "视频下载完成" : d.stage === "download" ? "正在下载修复视频…" : d.stage === "upload" ? "上传源视频与参考素材…" : "正在修复生成中…");
+        const pct = d.stage === "done" ? 100 : d.stage === "download" ? 90 : d.stage === "upload" ? 15 : 50;
         prog(msg, pct, d);
       });
     }
@@ -2465,7 +2705,15 @@
     const finalTaskId = String((r && r.taskId) || capturedTaskId || resumeId || "").trim();
     if (finalTaskId) notifyTaskId(finalTaskId, provMeta);
     if (!r || !r.ok) {
-      return { ok: false, error: (r && r.error) || "云端视频修复失败", taskId: finalTaskId, providerId: prov.id, providerType: prov.type || "" };
+      return {
+        ok: false,
+        error: (r && r.error) || "云端视频修复失败",
+        taskId: finalTaskId,
+        providerId: prov.id,
+        providerType: prov.type || "",
+        submitUncertain: !!(r && r.submitUncertain),
+        hint: (r && r.hint) || "",
+      };
     }
     return {
       ok: true,
@@ -3256,5 +3504,16 @@
     pushChapterToCanvas,
     readMcpLiveState,
     subscribeProgress,
+    startNativeFileDrag,
+    bindNativeFileDrag,
+    onNativeFileDragEnd,
+    isInternalFileDragActive,
+    MEDIA_EXT_GROUPS,
+    classifyMediaFilePath,
+    formatAllowedKindsHint,
+    extractDroppedFilePaths,
+    partitionDroppedFiles,
+    hasExternalFileDrag,
+    bindExternalFileDropZone,
   };
 })();

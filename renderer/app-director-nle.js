@@ -127,7 +127,30 @@
     scrollTop: 0,
     pendingScrollLeft: null,
     zoomRefs: null,
+    nativeDragEndBound: false,
+    lastRawExportDir: "",
   };
+
+  function clearNleDragUi() {
+    nle.draggingBinItem = null;
+    document.querySelectorAll(".dr-nle-tile.is-dragging").forEach((t) => t.classList.remove("is-dragging"));
+    document.querySelectorAll(".dr-nle-inner.is-dragging").forEach((n) => n.classList.remove("is-dragging"));
+    document.querySelectorAll(".dr-nle-drop-ghost").forEach((g) => { g.style.display = "none"; });
+    document.querySelectorAll(".dr-nle-snap-guide").forEach((g) => { g.style.display = "none"; });
+    document.querySelectorAll(".dr-nle-lane.drag-over").forEach((l) => l.classList.remove("drag-over"));
+    document.querySelectorAll(".dr-nle-edge-zone.active").forEach((z) => z.classList.remove("active"));
+    if (typeof window.__drFlushAfterNleDrag === "function") {
+      try { window.__drFlushAfterNleDrag(); } catch (_) {}
+    }
+  }
+
+  function ensureNativeDragEndHook() {
+    if (nle.nativeDragEndBound) return;
+    const eng = window.MTDirectorEngine;
+    if (!eng || typeof eng.onNativeFileDragEnd !== "function") return;
+    nle.nativeDragEndBound = true;
+    eng.onNativeFileDragEnd(clearNleDragUi);
+  }
 
   function el(tag, cls, txt) {
     const n = document.createElement(tag);
@@ -3929,7 +3952,7 @@
         (isExpanded ? " is-expanded" : "") +
         (isSelectedTake ? " is-selected-take" : ""),
     );
-    tile.draggable = canAdd;
+    tile.draggable = canAdd || !!mediaPath;
     if (mediaPath) tile.dataset.mediaPath = mediaPath;
     tile.title = !canAdd
       ? `${item.label}\n参考图像（仅预览参考，不可拖入视频剪辑）`
@@ -4027,7 +4050,16 @@
       ], { anchorEl: tile });
     });
     tile.addEventListener("dragstart", (e) => {
+      ensureNativeDragEndHook();
+      const eng = window.MTDirectorEngine;
+      const workId = (ctx && ctx.project && ctx.project.id) || "";
       if (!canAdd) {
+        if (mediaPath && eng && typeof eng.startNativeFileDrag === "function") {
+          e.preventDefault();
+          e.stopPropagation();
+          eng.startNativeFileDrag(mediaPath, { workId, source: "nle-ref" });
+          return;
+        }
         e.preventDefault();
         return;
       }
@@ -4046,6 +4078,15 @@
         lyricsCues: item.lyricsCues,
         lyricsAligned: item.lyricsAligned,
       }, extraDragPayload || {});
+      tile.classList.add("is-dragging");
+      document.querySelectorAll(".dr-nle-inner").forEach((n) => n.classList.add("is-dragging"));
+      if (clipPath && eng && typeof eng.startNativeFileDrag === "function") {
+        e.preventDefault();
+        e.stopPropagation();
+        if (eng.startNativeFileDrag(clipPath, { workId, source: "nle-bin" })) {
+          return;
+        }
+      }
       if (e.dataTransfer) {
         try {
           e.dataTransfer.effectAllowed = "copy";
@@ -4053,24 +4094,8 @@
           e.dataTransfer.setData("text/plain", item.label || "clip");
         } catch (_) {}
       }
-      requestAnimationFrame(() => {
-        if (!nle.draggingBinItem) return;
-        tile.classList.add("is-dragging");
-        document.querySelectorAll(".dr-nle-inner").forEach((n) => n.classList.add("is-dragging"));
-      });
     });
-    tile.addEventListener("dragend", () => {
-      tile.classList.remove("is-dragging");
-      nle.draggingBinItem = null;
-      document.querySelectorAll(".dr-nle-inner.is-dragging").forEach((n) => n.classList.remove("is-dragging"));
-      document.querySelectorAll(".dr-nle-drop-ghost").forEach((g) => { g.style.display = "none"; });
-      document.querySelectorAll(".dr-nle-snap-guide").forEach((g) => { g.style.display = "none"; });
-      document.querySelectorAll(".dr-nle-lane.drag-over").forEach((l) => l.classList.remove("drag-over"));
-      document.querySelectorAll(".dr-nle-edge-zone.active").forEach((z) => z.classList.remove("active"));
-      if (typeof window.__drFlushAfterNleDrag === "function") {
-        try { window.__drFlushAfterNleDrag(); } catch (_) {}
-      }
-    });
+    tile.addEventListener("dragend", clearNleDragUi);
 
     if (!mediaPath && ctx && item.isShot && !item.placeholder) {
       thumb.title = "尚未生成成片，可作为分镜段落拖入时间轴";
@@ -5685,6 +5710,48 @@
 
     const binBody = el("div", "dr-scroll dr-nle-bin-body");
     binBody.dataset.drScroll = "nle-bin";
+    if (window.MTDirectorEngine && typeof window.MTDirectorEngine.bindExternalFileDropZone === "function") {
+      window.MTDirectorEngine.bindExternalFileDropZone(binBody, {
+        allowedKinds: ["video", "audio"],
+        canAccept: () => nle.binTab !== "export",
+        notify,
+        onDropFiles: async (accepted, rejected) => {
+          if (!api().directorImportMedia) { notify("导入接口未就绪", "err"); return; }
+          if (!Array.isArray(chapter.assets)) chapter.assets = [];
+          let addedVid = 0;
+          let addedAud = 0;
+          for (const f of accepted) {
+            const isAud = f.kind === "audio";
+            const imp = await api().directorImportMedia({
+              projectId: project.id,
+              srcPath: f.path,
+              category: isAud ? "audio" : "chapter_assets",
+              chapterIndex: Number(chapter.index) || 1,
+              isChapter: true,
+            });
+            if (!imp || !imp.ok || !imp.path) continue;
+            const realDur = await probeMediaDuration(imp.path);
+            chapter.assets.push(C().createDefaultAsset({
+              kind: isAud ? "audio" : "video",
+              name: imp.name || f.name.replace(/\.[^.]+$/, "") || "导入素材",
+              mediaPath: imp.path,
+              durationSec: realDur || undefined,
+              audioProfile: isAud ? { role: "bgm" } : undefined,
+              videoRole: !isAud ? "ref_clip" : undefined,
+            }));
+            if (isAud) addedAud++;
+            else addedVid++;
+          }
+          const total = addedVid + addedAud;
+          if (!total) { notify("未成功导入任何音视频文件", "err"); return; }
+          saveProject();
+          nle.binTab = addedVid > 0 ? "assets" : "audio";
+          if (addedVid > 0) nle.binAssetCat = "video";
+          notify(`已拖入 ${total} 个素材至素材箱（视频 ${addedVid} · 音频 ${addedAud}${rejected.length ? ` · 忽略 ${rejected.length} 个不支持文件` : ""}）`, rejected.length ? "warn" : "ok");
+          rerender();
+        },
+      });
+    }
     const grid = el("div", "dr-nle-bin-grid");
     const q = nle.binQuery.trim().toLowerCase();
 
@@ -6096,6 +6163,15 @@
       bMp4.onclick = () => openExportModal(ctx, "mp4");
       cMp4.appendChild(bMp4);
 
+      const cRaw = el("div", "dr-nle-export-card");
+      cRaw.appendChild(el("div", "dr-lbl", "导出原素材（视频 / 音频）"));
+      cRaw.appendChild(el("div", "dr-mu", "勾选时间轴、分镜或素材库中的视频与音频原文件，批量拷贝到指定文件夹（不修改源文件）。"));
+      const bRaw = el("button", "dr-btn sm cyan", "导出原素材");
+      bRaw.id = "drNleExportRawBtn";
+      bRaw.type = "button";
+      bRaw.onclick = () => openExportRawMediaModal(ctx);
+      cRaw.appendChild(bRaw);
+
       const cToAsset = el("div", "dr-nle-export-card");
       cToAsset.appendChild(el("div", "dr-lbl", "剪辑成片导入素材"));
       cToAsset.appendChild(el("div", "dr-mu", "将当前完整时间轴或选中片段渲染后导入回视频素材库，供 HappyWan / Wan 3.0 作为 @视频1 进行参考修复。"));
@@ -6122,7 +6198,7 @@
       bDvr.onclick = () => openDavinciImportModal(ctx);
       cDvr.appendChild(bDvr);
 
-      expPanel.append(cMp4, cToAsset, cNle, cDvr);
+      expPanel.append(cMp4, cRaw, cToAsset, cNle, cDvr);
       binBody.appendChild(expPanel);
     } else {
       fillBinGrid();
@@ -7603,9 +7679,127 @@
         return false;
       };
 
+      const isExternalDrop = (e) => {
+        const eng = window.MTDirectorEngine;
+        return !!(eng && typeof eng.hasExternalFileDrag === "function" && eng.hasExternalFileDrag(e));
+      };
+
+      const importExternalFilesToTrack = async (targetTrInput, edgeKind, e) => {
+        const eng = window.MTDirectorEngine;
+        if (!eng || typeof eng.extractDroppedFilePaths !== "function") return;
+        const paths = eng.extractDroppedFilePaths(e);
+        if (!paths.length) return;
+        const { accepted, rejected } = eng.partitionDroppedFiles(paths, ["video", "audio"]);
+        if (!accepted.length) {
+          const sample = rejected.slice(0, 3).map((x) => x.name).join("、");
+          const onlyImg = rejected.length > 0 && rejected.every((x) => x.kind === "image");
+          const hint = eng.formatAllowedKindsHint(["video", "audio"]);
+          notify(
+            onlyImg
+              ? `静态图片不可拖入剪辑轨道（${sample}）：仅支持 ${hint}`
+              : `不支持的文件格式（${sample}${rejected.length > 3 ? " 等" : ""}）：仅支持 ${hint}`,
+            "warn",
+          );
+          return;
+        }
+        if (!api().directorImportMedia) { notify("导入接口未就绪", "err"); return; }
+        const innerRect = inner.getBoundingClientRect();
+        let cursorSec = Math.max(0, (e.clientX - innerRect.left) / px);
+        if (nle.snap) {
+          const sn = C().computeSnapTime(tl, cursorSec, px, "", nle.playheadSec, 8, snapOpts);
+          if (sn.snapped) cursorSec = sn.timeSec;
+        }
+        if (!Array.isArray(chapter.assets)) chapter.assets = [];
+        tl = ensureTimeline(chapter, project);
+        pushUndo(tl);
+        let addedCount = 0;
+        let lastClipId = "";
+        for (const f of accepted) {
+          const isAud = f.kind === "audio";
+          const imp = await api().directorImportMedia({
+            projectId: project.id,
+            srcPath: f.path,
+            category: isAud ? "audio" : "chapter_assets",
+            chapterIndex: Number(chapter.index) || 1,
+            isChapter: true,
+          });
+          if (!imp || !imp.ok || !imp.path) continue;
+          const realDur = (await probeMediaDuration(imp.path)) || 3;
+          const normImp = String(imp.path).replace(/\\/g, "/").toLowerCase();
+          if (!chapter.assets.some((a) => a && a.mediaPath && String(a.mediaPath).replace(/\\/g, "/").toLowerCase() === normImp)) {
+            chapter.assets.push(C().createDefaultAsset({
+              kind: isAud ? "audio" : "video",
+              name: imp.name || f.name.replace(/\.[^.]+$/, "") || "导入素材",
+              mediaPath: imp.path,
+              durationSec: realDur,
+              audioProfile: isAud ? { role: "bgm" } : undefined,
+              videoRole: !isAud ? "ref_clip" : undefined,
+            }));
+          }
+          let destTr = null;
+          if (edgeKind) {
+            const addTrRes = applyLocalOp({
+              type: "add_track",
+              kind: isAud ? "audio" : "video",
+              position: isAud ? "bottom" : "top",
+            });
+            if (addTrRes && addTrRes.ok) destTr = addTrRes.track;
+          } else {
+            destTr = resolveTargetTrack(tl, targetTrInput ? targetTrInput.id : "", isAud ? "audio" : "video");
+            if (!destTr) {
+              const addTrRes = applyLocalOp({
+                type: "add_track",
+                kind: isAud ? "audio" : "video",
+                position: isAud ? "bottom" : "top",
+              });
+              if (addTrRes && addTrRes.ok) destTr = addTrRes.track;
+            }
+          }
+          if (!destTr) continue;
+          const addClipRes = applyLocalOp({
+            type: "add_clip",
+            trackId: destTr.id,
+            kind: isAud ? "audio" : "video",
+            label: f.name.replace(/\.[^.]+$/, "") || "导入片段",
+            path: imp.path,
+            timelineStartSec: C().round3(cursorSec),
+            durationSec: realDur,
+            sourceDurationSec: realDur,
+            rippleIntoGap: false,
+            showInPreview: true,
+          });
+          if (addClipRes && addClipRes.clip) {
+            lastClipId = addClipRes.clip.id;
+            cursorSec = Number(addClipRes.clip.timelineStartSec || cursorSec) + Number(addClipRes.clip.durationSec || realDur);
+            addedCount++;
+          }
+        }
+        if (!addedCount) {
+          nle.undoStack.pop();
+          notify("未能将任何外部文件导入轨道", "err");
+          return;
+        }
+        if (lastClipId) setSingleSelection(lastClipId);
+        saveProject();
+        rerender();
+        notify(
+          `已拖入 ${addedCount} 个文件到时间轴${rejected.length ? `（已忽略 ${rejected.length} 个不支持的文件）` : ""}`,
+          rejected.length ? "warn" : "ok",
+        );
+      };
+
       const handleEdgeDrop = async (edgeKind, e) => {
         const payload = parseDragPayload(e);
-        if (!payload) return;
+        if (!payload) {
+          if (isExternalDrop(e)) {
+            e.preventDefault();
+            e.stopPropagation();
+            clearDropPreview();
+            inner.classList.remove("is-dragging");
+            await importExternalFilesToTrack(null, edgeKind, e);
+          }
+          return;
+        }
         e.preventDefault();
         e.stopPropagation();
         clearDropPreview();
@@ -7671,7 +7865,30 @@
 
       const previewDropOnTrack = (tr, e) => {
         const payload = parseDragPayload(e);
-        if (!payload || isBlockedStaticImagePayload(payload)) return;
+        if (!payload) {
+          if (!isExternalDrop(e)) return;
+          e.preventDefault();
+          e.stopPropagation();
+          if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
+          inner.classList.add("is-dragging");
+          const innerRect = inner.getBoundingClientRect();
+          const sec = Math.max(0, (e.clientX - innerRect.left) / px);
+          const laneEl = tr ? inner.querySelector(`.dr-nle-lane[data-track-id="${tr.id}"]`) : null;
+          inner.querySelectorAll(".dr-nle-lane.drag-over").forEach((ln) => ln.classList.remove("drag-over"));
+          if (laneEl) {
+            laneEl.classList.add("drag-over");
+            dropGhost.style.display = "flex";
+            dropGhost.style.left = `${sec * px}px`;
+            dropGhost.style.top = `${laneEl.offsetTop + 4}px`;
+            dropGhost.style.height = `${Math.max(24, laneEl.offsetHeight - 8)}px`;
+            dropGhost.style.width = `${Math.max(96, 3 * px)}px`;
+            dropGhost.textContent = "拖入视频 / 音频到此位置";
+          } else {
+            dropGhost.style.display = "none";
+          }
+          return;
+        }
+        if (isBlockedStaticImagePayload(payload)) return;
         const targetTr = resolveTargetTrack(tl, tr ? tr.id : "", payload.kind);
         if (!targetTr) return;
         e.preventDefault();
@@ -7726,7 +7943,16 @@
 
       const commitDropOnTrack = async (tr, e) => {
         const payload = parseDragPayload(e);
-        if (!payload) return;
+        if (!payload) {
+          if (isExternalDrop(e)) {
+            e.preventDefault();
+            e.stopPropagation();
+            clearDropPreview();
+            inner.classList.remove("is-dragging");
+            await importExternalFilesToTrack(tr, "", e);
+          }
+          return;
+        }
         e.preventDefault();
         e.stopPropagation();
         if (isBlockedStaticImagePayload(payload)) {
@@ -7800,7 +8026,7 @@
       tlDropApi.clear = clearDropPreview;
 
       topEdge.addEventListener("dragover", (e) => {
-        if (!parseDragPayload(e)) return;
+        if (!parseDragPayload(e) && !isExternalDrop(e)) return;
         e.preventDefault();
         e.stopPropagation();
         if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
@@ -7810,7 +8036,7 @@
       topEdge.addEventListener("drop", (e) => handleEdgeDrop("video", e));
 
       botEdge.addEventListener("dragover", (e) => {
-        if (!parseDragPayload(e)) return;
+        if (!parseDragPayload(e) && !isExternalDrop(e)) return;
         e.preventDefault();
         e.stopPropagation();
         if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
@@ -9473,6 +9699,327 @@
         },
       },
     ]);
+  }
+
+  function openExportRawMediaModal(ctx) {
+    const { project, chapter, notify, openModal, closeModal } = ctx;
+    const tl = ensureTimeline(chapter, project);
+    const normKey = (p) => String(p || "").replace(/\\/g, "/").toLowerCase().trim();
+    const seen = new Set();
+    const items = [];
+    const pushItem = (rec) => {
+      const fp = String((rec && rec.path) || "").trim();
+      if (!fp) return;
+      const isVid = rec.kind === "video" || isVidPath(fp);
+      const isAud = rec.kind === "audio" || isAudPath(fp);
+      const kind = isVid ? "video" : isAud ? "audio" : "";
+      if (!kind) return;
+      const k = normKey(fp);
+      if (seen.has(k)) return;
+      seen.add(k);
+      items.push({
+        key: k,
+        path: fp,
+        kind,
+        label: String(rec.label || fp.split(/[\\/]/).pop() || "素材").trim(),
+        fileName: fp.split(/[\\/]/).pop() || fp,
+        sourceTag: String(rec.sourceTag || ""),
+        onTimeline: !!rec.onTimeline,
+        isSelectedTake: !!rec.isSelectedTake,
+        extraTag: String(rec.extraTag || ""),
+        orderSec: Number.isFinite(Number(rec.orderSec)) ? Number(rec.orderSec) : 99999,
+      });
+    };
+
+    // 1. 时间轴在轨视频/音频片段（按时间顺序）
+    const tlClips = (Array.isArray(tl.clips) ? tl.clips : [])
+      .filter((c) => c && c.path && (c.kind === "video" || c.kind === "audio" || isVidPath(c.path) || isAudPath(c.path)))
+      .slice()
+      .sort((a, b) => (Number(a.timelineStartSec) || 0) - (Number(b.timelineStartSec) || 0));
+    tlClips.forEach((c) => {
+      pushItem({
+        path: c.path,
+        kind: (c.kind === "audio" || isAudPath(c.path)) ? "audio" : "video",
+        label: c.label || c.path.split(/[\\/]/).pop(),
+        sourceTag: "在轨",
+        onTimeline: true,
+        extraTag: c.upscaleFactor > 1 ? `超分${c.upscaleFactor}x` : "",
+        orderSec: Number(c.timelineStartSec) || 0,
+      });
+    });
+
+    // 2. 本章片段视频 Take 与对白音频
+    (Array.isArray(chapter && chapter.shots) ? chapter.shots : []).forEach((sh) => {
+      if (!sh) return;
+      (Array.isArray(sh.takes) ? sh.takes : []).forEach((tk) => {
+        if (!tk || !tk.path) return;
+        const isV = tk.kind === "video" || isVidPath(tk.path);
+        const isA = tk.kind === "audio" || isAudPath(tk.path);
+        if (!isV && !isA) return;
+        const sel = tk.id && tk.id === sh.selectedTakeId;
+        const stageTag = String(tk.stage || "").toLowerCase().includes("upscaled")
+          ? "高清"
+          : String(tk.stage || "").toLowerCase().includes("interp")
+            ? "补帧"
+            : "";
+        pushItem({
+          path: tk.path,
+          kind: isV ? "video" : "audio",
+          label: `${sh.code || "片段"} · Take ${tk.suffix || "1#"}${sh.title ? " · " + sh.title : ""}`,
+          sourceTag: sel ? "已采用" : "候选",
+          isSelectedTake: sel,
+          extraTag: stageTag,
+        });
+      });
+      if (sh.dialogue && sh.dialogue.audioPath) {
+        pushItem({
+          path: sh.dialogue.audioPath,
+          kind: "audio",
+          label: `${sh.code || "片段"} · 对白配音`,
+          sourceTag: "片段",
+          isSelectedTake: true,
+        });
+      }
+    });
+
+    // 3. 作品素材库中的视频与音频
+    const workAssets = C().collectAllWorkAssets(project, { includeGenerated: true })
+      .filter((e) => e && (e.mediaDomain === "video" || e.mediaDomain === "audio"));
+    workAssets.forEach((e) => {
+      const a = e.asset;
+      const fp = (a && (C().assetThumbPathOf(a) || a.mediaPath)) || "";
+      if (!fp) return;
+      pushItem({
+        path: fp,
+        kind: e.mediaDomain,
+        label: (a && a.name) || fp.split(/[\\/]/).pop(),
+        sourceTag: e.scope === "global" ? "全局" : e.scope === "generated" ? "产物" : `第${e.chapterIndex || 1}章`,
+      });
+    });
+
+    if (!items.length) {
+      notify("当前作品暂无可导出的视频或音频原素材", "warn");
+      return;
+    }
+
+    const hasTimelineItems = items.some((x) => x.onTimeline);
+    const selected = new Set();
+    items.forEach((it) => {
+      if (hasTimelineItems) {
+        if (it.onTimeline) selected.add(it.key);
+      } else if (it.kind === "audio" || it.isSelectedTake || it.sourceTag === "全局") {
+        selected.add(it.key);
+      }
+    });
+    if (!selected.size) items.forEach((it) => selected.add(it.key));
+
+    let exportDir = String(nle.lastRawExportDir || "").trim();
+    let splitByKind = false;
+    let prefixOrder = true;
+    let openAfter = true;
+    let exporting = false;
+
+    const body = el("div", "dr-col");
+    body.style.gap = "10px";
+
+    const dirRow = el("div", "dr-row-nw");
+    dirRow.style.gap = "6px";
+    const dirInp = document.createElement("input");
+    dirInp.type = "text";
+    dirInp.readOnly = true;
+    dirInp.className = "dr-input sm dr-mono";
+    dirInp.style.flex = "1";
+    dirInp.placeholder = "请选择导出目标文件夹…";
+    dirInp.value = exportDir;
+    const pickDirB = el("button", "dr-btn sm cyan", "选择文件夹…");
+    pickDirB.type = "button";
+    const doPickDir = async () => {
+      const pick = await api().directorPickDir({ title: "选择原素材导出文件夹" });
+      if (!pick || pick.canceled || !pick.path) return "";
+      exportDir = String(pick.path).trim();
+      nle.lastRawExportDir = exportDir;
+      dirInp.value = exportDir;
+      return exportDir;
+    };
+    pickDirB.onclick = () => { void doPickDir(); };
+    dirRow.append(el("span", "dr-mu", "目标目录"), dirInp, pickDirB);
+    body.appendChild(dirRow);
+
+    const optRow = el("div", "dr-row");
+    optRow.style.cssText = "gap:12px;flex-wrap:wrap;";
+    const mkChk = (lbl, init, onChange) => {
+      const l = el("label", "dr-row-nw");
+      l.style.cursor = "pointer";
+      const c = document.createElement("input");
+      c.type = "checkbox";
+      c.checked = !!init;
+      c.onchange = () => onChange(c.checked);
+      l.append(c, el("span", "", lbl));
+      return l;
+    };
+    optRow.append(
+      mkChk("按 video/ 与 audio/ 分目录", splitByKind, (v) => { splitByKind = v; }),
+      mkChk("保留序号与可读名称", prefixOrder, (v) => { prefixOrder = v; }),
+      mkChk("导出后打开文件夹", openAfter, (v) => { openAfter = v; }),
+    );
+    body.appendChild(optRow);
+
+    const toolBar = el("div", "dr-row dr-between");
+    toolBar.style.cssText = "flex-wrap:wrap;gap:6px;";
+    const qBtns = el("div", "dr-row-nw");
+    qBtns.style.cssText = "gap:4px;flex-wrap:wrap;";
+    const cntChip = el("span", "dr-chip ok dr-mono", "");
+    const listHost = el("div", "dr-rawexp-list");
+    const outMsg = el("div", "dr-mu dr-mono");
+    outMsg.style.whiteSpace = "pre-wrap";
+
+    let exportBtnRef = null;
+    const updateCount = () => {
+      let vCnt = 0;
+      let aCnt = 0;
+      items.forEach((it) => {
+        if (!selected.has(it.key)) return;
+        if (it.kind === "video") vCnt++;
+        else aCnt++;
+      });
+      const total = vCnt + aCnt;
+      cntChip.textContent = `已选 ${vCnt} 视频 · ${aCnt} 音频`;
+      if (exportBtnRef) {
+        exportBtnRef.disabled = exporting || total === 0;
+        exportBtnRef.textContent = exporting ? "导出中…" : `导出选中 (${total} 个)`;
+      }
+    };
+
+    const drawList = () => {
+      listHost.innerHTML = "";
+      [
+        ["video", "🎬 视频原素材"],
+        ["audio", "🎧 音频原素材"],
+      ].forEach(([k, heading]) => {
+        const groupItems = items.filter((x) => x.kind === k);
+        if (!groupItems.length) return;
+        const grp = el("div", "dr-rawexp-group");
+        const grpHd = el("div", "dr-rawexp-group-hd");
+        grpHd.append(el("span", "", `${heading} (${groupItems.length})`));
+        grp.appendChild(grpHd);
+        groupItems.forEach((it) => {
+          const row = el("label", "dr-rawexp-row" + (selected.has(it.key) ? " on" : ""));
+          const cb = document.createElement("input");
+          cb.type = "checkbox";
+          cb.checked = selected.has(it.key);
+          cb.onchange = () => {
+            if (cb.checked) selected.add(it.key);
+            else selected.delete(it.key);
+            row.classList.toggle("on", cb.checked);
+            updateCount();
+          };
+          const meta = el("div", "dr-rawexp-meta");
+          meta.append(
+            el("span", "dr-rawexp-name", it.label),
+            el("span", "dr-rawexp-sub dr-mono", it.fileName),
+          );
+          meta.title = it.path;
+          const tags = el("div", "dr-rawexp-tags");
+          if (it.sourceTag) {
+            tags.appendChild(el("span", it.onTimeline ? "dr-chip run" : it.isSelectedTake ? "dr-chip ok" : "dr-chip", it.sourceTag));
+          }
+          if (it.extraTag) tags.appendChild(el("span", "dr-chip or", it.extraTag));
+          row.append(cb, meta, tags);
+          grp.appendChild(row);
+        });
+        listHost.appendChild(grp);
+      });
+      updateCount();
+    };
+
+    const mkQuick = (lbl, fn) => {
+      const b = el("button", "dr-btn xs", lbl);
+      b.type = "button";
+      b.onclick = () => { fn(); drawList(); };
+      return b;
+    };
+    if (hasTimelineItems) {
+      qBtns.appendChild(mkQuick("仅在轨", () => {
+        selected.clear();
+        items.forEach((it) => { if (it.onTimeline) selected.add(it.key); });
+      }));
+    }
+    qBtns.append(
+      mkQuick("全选", () => { items.forEach((it) => selected.add(it.key)); }),
+      mkQuick("仅视频", () => {
+        selected.clear();
+        items.forEach((it) => { if (it.kind === "video") selected.add(it.key); });
+      }),
+      mkQuick("仅音频", () => {
+        selected.clear();
+        items.forEach((it) => { if (it.kind === "audio") selected.add(it.key); });
+      }),
+      mkQuick("全不选", () => { selected.clear(); }),
+    );
+    toolBar.append(qBtns, cntChip);
+    body.append(toolBar, listHost, outMsg);
+    drawList();
+
+    openModal("导出原素材（视频 / 音频）", body, [
+      { label: "关闭", onClick: closeModal },
+      {
+        label: `导出选中 (${selected.size} 个)`,
+        primary: true,
+        className: "dr-rawexp-go-btn",
+        onClick: async () => {
+          if (exporting) return;
+          const chosen = items.filter((it) => selected.has(it.key));
+          if (!chosen.length) {
+            notify("请至少勾选 1 个视频或音频文件", "warn");
+            return;
+          }
+          if (!exportDir) {
+            const picked = await doPickDir();
+            if (!picked) return;
+          }
+          exporting = true;
+          outMsg.textContent = `正在拷贝 ${chosen.length} 个文件至 ${exportDir}…`;
+          updateCount();
+          try {
+            const r = await api().directorAgentOp({
+              action: "export_raw_media",
+              params: {
+                workId: project.id,
+                chapterId: chapter && chapter.id,
+                options: {
+                  exportDir,
+                  splitByKind,
+                  prefixOrder,
+                  items: chosen.map((it) => ({ path: it.path, kind: it.kind, name: it.label })),
+                },
+              },
+            });
+            if (!r || !r.ok) {
+              const errMsg = (r && r.error) || "导出原素材失败";
+              outMsg.textContent = `导出失败：${errMsg}`;
+              notify(errMsg, "err");
+              return;
+            }
+            const skipCnt = Array.isArray(r.skipped) ? r.skipped.length : 0;
+            const summary = `已导出 ${r.exportedCount} 个原素材（视频 ${r.videoCount} · 音频 ${r.audioCount}${skipCnt ? ` · 跳过 ${skipCnt}` : ""}）\n目录：${r.exportDir}`;
+            outMsg.textContent = summary;
+            notify(`已导出 ${r.exportedCount} 个原素材至指定文件夹`, skipCnt ? "warn" : "ok");
+            if (openAfter && typeof api().shellOpenPath === "function") {
+              Promise.resolve(api().shellOpenPath(r.exportDir)).catch(() => {});
+            }
+          } catch (err) {
+            const errMsg = (err && err.message) || String(err);
+            outMsg.textContent = `导出异常：${errMsg}`;
+            notify(errMsg, "err");
+          } finally {
+            exporting = false;
+            updateCount();
+          }
+        },
+      },
+    ], { wide: true, width: "680px" });
+    exportBtnRef = document.querySelector(".dr-rawexp-go-btn");
+    updateCount();
   }
 
   function openExportModal(ctx, kind) {
