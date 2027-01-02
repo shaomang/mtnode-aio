@@ -91,6 +91,7 @@
     copilotOpen: false,
     copilotDraft: "",
     saveTimer: 0,
+    historyTimer: 0,
     changedTimer: 0,
     pendingChangedEvs: [],
     unsubProgress: null,
@@ -288,10 +289,16 @@
   }
 
   function syncUndoRedoButtons() {
+    const canU = canUndoDirector();
+    const canR = canRedoDirector();
     const ub = qid("btnDirectorUndo");
-    if (ub) ub.disabled = !canUndoDirector();
+    if (ub) ub.disabled = !canU;
     const rb = qid("btnDirectorRedo");
-    if (rb) rb.disabled = !canRedoDirector();
+    if (rb) rb.disabled = !canR;
+    const nub = qid("drNleUndoBtn");
+    if (nub) nub.disabled = !canU;
+    const nrb = qid("drNleRedoBtn");
+    if (nrb) nrb.disabled = !canR;
   }
 
   function recordHistoryIfChanged(debounce) {
@@ -321,9 +328,8 @@
 
   async function undoDirector() {
     if (!state.project || !directorOwnerOk()) return false;
-    if (state.saveTimer) {
-      clearTimeout(state.saveTimer);
-      state.saveTimer = 0;
+    if (state.saveTimer || state.historyTimer) {
+      clearDeferredSaveTimers();
       recordHistoryIfChanged(false);
     }
     const h = historyOf(state.project.id);
@@ -355,9 +361,8 @@
 
   async function redoDirector() {
     if (!state.project || !directorOwnerOk()) return false;
-    if (state.saveTimer) {
-      clearTimeout(state.saveTimer);
-      state.saveTimer = 0;
+    if (state.saveTimer || state.historyTimer) {
+      clearDeferredSaveTimers();
       recordHistoryIfChanged(false);
     }
     const h = historyOf(state.project.id);
@@ -464,9 +469,14 @@
     walk(rootObj);
   }
 
+  function clearDeferredSaveTimers() {
+    if (state.saveTimer) { clearTimeout(state.saveTimer); state.saveTimer = 0; }
+    if (state.historyTimer) { clearTimeout(state.historyTimer); state.historyTimer = 0; }
+  }
+
   async function saveProjectNow(opts) {
     if (!state.project || !directorOwnerOk()) return;
-    if (state.saveTimer) { clearTimeout(state.saveTimer); state.saveTimer = 0; }
+    clearDeferredSaveTimers();
     if (!(opts && opts.skipHistory)) recordHistoryIfChanged(false);
     const r = await api().directorSaveProject(state.project);
     if (r && r.ok) {
@@ -482,9 +492,20 @@
   }
 
   function saveProject(debounce) {
-    if (state.saveTimer) clearTimeout(state.saveTimer);
-    if (debounce) {
-      recordHistoryIfChanged(true);
+    clearDeferredSaveTimers();
+    if (debounce && typeof debounce === "object") {
+      const delayMs = Math.max(80, Number(debounce.delayMs) || 450);
+      const coalesceHistory = debounce.coalesceHistory !== undefined ? !!debounce.coalesceHistory : false;
+      state.historyTimer = setTimeout(() => {
+        state.historyTimer = 0;
+        recordHistoryIfChanged(coalesceHistory);
+      }, 40);
+      state.saveTimer = setTimeout(() => { saveProjectNow(); }, delayMs);
+    } else if (debounce) {
+      state.historyTimer = setTimeout(() => {
+        state.historyTimer = 0;
+        recordHistoryIfChanged(true);
+      }, 40);
       state.saveTimer = setTimeout(() => { saveProjectNow(); }, 350);
     } else {
       saveProjectNow();
@@ -612,9 +633,9 @@
     if (hitActive) {
       const hasNonExternal = evs.some((e) => !e || !e.external);
       if (hasNonExternal) {
-        if (state.saveTimer) { clearTimeout(state.saveTimer); state.saveTimer = 0; }
+        clearDeferredSaveTimers();
         await reloadCurrentWork();
-      } else if (!state.saveTimer) {
+      } else if (!state.saveTimer && !state.historyTimer) {
         await reloadCurrentWork();
       }
       return;
@@ -648,7 +669,7 @@
     const wantWorkId = String(o.workId || "").trim();
     if (wantWorkId && state.projects.some((x) => x.id === wantWorkId)) {
       if (!state.project || state.project.id !== wantWorkId) {
-        if (state.saveTimer) { clearTimeout(state.saveTimer); state.saveTimer = 0; }
+        clearDeferredSaveTimers();
         await loadProject(wantWorkId);
       } else {
         await reloadCurrentWork();
@@ -3963,10 +3984,63 @@
     const hasVideoTake = (s) => Array.isArray(s && s.takes) && s.takes.some((t) => t && t.kind === "video" && t.path);
     const shouldAutoRedo = (s) => C().shotReviewMetaOf(s).autoSelectForBatch;
 
+    // 每个片段的「生成前健康检查」：未解析 @引用 / 绑定资产无参考图 / 参考图本地文件缺失 / 上镜尾帧前序未就绪
+    const healthCache = new Map();
+    const missingFilePathSet = new Set();
+    let userTouchedSel = false;
+    const shotHealth = (s) => {
+      if (!s) return { unresolved: [], missingAssets: [], missingFiles: [], prevTailBlocked: false, prevTailSrc: "", refPaths: [], bad: false };
+      const cached = healthCache.get(s.id);
+      if (cached) return cached;
+      const vn0 = s.videoNode || {};
+      let compiled0 = null;
+      try {
+        const copy0 = C().clone(s);
+        if (typeof C().brandOfModel === "function" && typeof C().resolvePromptForBrand === "function") {
+          const br0 = C().resolvePromptForBrand(copy0, C().brandOfModel(vn0.model, vn0.providerId, "video"), "video");
+          if ((br0.status === "exact" || br0.status === "shared") && br0.target && br0.target.prompt) {
+            copy0.promptText = br0.target.prompt;
+            copy0.visualPrompt = br0.target.prompt;
+          }
+        }
+        compiled0 = C().compileShotPrompt(copy0, w, ch, copy0.promptFormat, { includeAlignedAudio: !!vn0.useAlignedAudioRef });
+      } catch (_) {}
+      let dep0 = null;
+      try { dep0 = C().detectShotPrevTailDependency(s, ch); } catch (_) {}
+      const refPaths = [];
+      if (compiled0) {
+        (compiled0.refImageBindings || []).forEach((b) => { if (b && b.path) refPaths.push({ path: b.path, name: b.name || b.handle || b.tag }); });
+        [compiled0.firstFrame, compiled0.lastFrame].forEach((fp) => { if (fp) refPaths.push({ path: fp, name: "首/尾帧" }); });
+      }
+      const h = {
+        unresolved: compiled0 && Array.isArray(compiled0.unresolvedHandles) ? compiled0.unresolvedHandles.slice() : [],
+        missingAssets: compiled0 && Array.isArray(compiled0.missingRefAssets) ? compiled0.missingRefAssets.map((m) => m.name) : [],
+        missingFiles: refPaths.filter((r) => missingFilePathSet.has(r.path)).map((r) => r.name),
+        prevTailBlocked: !!(dep0 && dep0.enabled && !dep0.ready),
+        prevTailSrc: dep0 && dep0.sourceShotCode ? dep0.sourceShotCode : "",
+        refPaths,
+      };
+      h.bad = !!(h.unresolved.length || h.missingAssets.length || h.missingFiles.length || h.prevTailBlocked);
+      healthCache.set(s.id, h);
+      return h;
+    };
+    const refIssueOf = (s) => {
+      const h = shotHealth(s);
+      const parts = [];
+      if (h.unresolved.length) parts.push(`未解析引用 ${h.unresolved.map((x) => "@" + x).join("、")}`);
+      if (h.missingAssets.length) parts.push(`缺参考图（${h.missingAssets.join("、")}）`);
+      if (h.missingFiles.length) parts.push(`参考图文件丢失（${h.missingFiles.join("、")}）`);
+      if (h.prevTailBlocked) parts.push(`上镜尾帧未就绪${h.prevTailSrc ? `（← ${h.prevTailSrc}）` : ""}`);
+      return parts;
+    };
+
     const selectedIds = new Set(
-      shots.filter((s) => s && (!hasVideoTake(s) || shouldAutoRedo(s))).map((s) => s.id),
+      shots.filter((s) => s && (!hasVideoTake(s) || shouldAutoRedo(s)) && !shotHealth(s).bad).map((s) => s.id),
     );
-    if (!selectedIds.size && shots.length) shots.forEach((s) => { if (s) selectedIds.add(s.id); });
+    const chapterHasPrevTail = shots.some((s) => {
+      try { return !!(s && C().detectShotPrevTailDependency(s, ch).enabled); } catch (_) { return false; }
+    });
+    const defaultConc = chapterHasPrevTail ? "1" : "0";
 
     const rowStates = new Map(); // shotId -> { status: idle|running|done|error, msg, taskId, canResume }
     let running = false;
@@ -3996,7 +4070,7 @@
     [["0", "全部并发"], ["4", "并发 4"], ["3", "并发 3"], ["2", "并发 2"], ["1", "串行 1"]].forEach(([v, lbl]) => {
       const opt = el("option", "", lbl);
       opt.value = v;
-      if (v === "0") opt.selected = true;
+      if (v === defaultConc) opt.selected = true;
       concSel.appendChild(opt);
     });
     const abortBtn = el("button", "dr-btn xs bad", "停止派发剩余");
@@ -4024,6 +4098,27 @@
     const listEl = el("div", "dr-bvg-list");
     const warnBar = el("div", "dr-bvg-warn-bar");
     warnBar.style.display = "none";
+    const refWarnBar = el("div", "dr-bvg-warn-bar");
+    refWarnBar.style.display = "none";
+    const refreshRefWarnBar = () => {
+      refWarnBar.innerHTML = "";
+      const badSel = shots.filter((s) => s && selectedIds.has(s.id) && shotHealth(s).bad);
+      if (!badSel.length) { refWarnBar.style.display = "none"; return; }
+      refWarnBar.style.display = "flex";
+      const txt = el("div", "dr-bvg-warn-txt");
+      txt.textContent = `⚠ 已勾选的 ${badSel.length} 个片段存在参考素材问题：` + badSel.slice(0, 4).map((s) => `${s.code || s.id}（${refIssueOf(s).join("；")}）`).join("、") + (badSel.length > 4 ? ` 等` : "");
+      const act = el("div", "dr-row-nw");
+      const skipB = el("button", "dr-btn xs warn", "取消勾选这些片段");
+      skipB.type = "button";
+      skipB.onclick = () => {
+        if (running) return;
+        userTouchedSel = true;
+        badSel.forEach((s) => selectedIds.delete(s.id));
+        drawList();
+      };
+      act.appendChild(skipB);
+      refWarnBar.append(txt, act);
+    };
 
     let confirmBtnRef = null;
     const syncConfirmBtnLabel = () => {
@@ -4128,7 +4223,7 @@
       });
       bd.appendChild(ul);
       if (cf.missingSourceShots.length) {
-        bd.appendChild(el("div", "dr-mu", "注意：部分依赖的前序片段不在本批且尚无视频，建议先生成前序片段，或一键取消首帧参考。"));
+        bd.appendChild(el("div", "dr-mu", "注意：部分依赖的前序片段不在本批且尚无视频，即使串行也无法提取尾帧，请先生成前序片段或一键取消首帧参考。"));
       }
 
       const ft = el("div", "dr-modal-ft");
@@ -4149,14 +4244,61 @@
       const bCancel = el("button", "dr-btn", "返回调整");
       bCancel.type = "button";
       bCancel.onclick = () => cleanup("cancel");
-      const bClear = el("button", "dr-btn warn", "一键取消首帧参考并继续并发");
+      const bClear = el("button", "dr-btn warn", cf.missingSourceShots.length || isSerial ? "一键取消首帧参考并继续" : "一键取消首帧参考并继续并发");
       bClear.type = "button";
       bClear.onclick = () => cleanup("clear_and_parallel");
       const bSerial = el("button", "dr-btn pri", isSerial ? "仍按串行继续" : "改为串行生成（推荐）");
       bSerial.type = "button";
       bSerial.onclick = () => cleanup("serial");
 
-      ft.append(bCancel, bClear, bSerial);
+      // 前序片段不在本批且尚无视频时，串行也无法提取首帧：不提供放行按钮
+      if (cf.missingSourceShots.length) ft.append(bCancel, bClear);
+      else ft.append(bCancel, bClear, bSerial);
+      box.append(hd, bd, ft);
+      mask.appendChild(box);
+      document.body.appendChild(mask);
+    });
+
+    const showRefHealthConfirm = (badList) => new Promise((resolve) => {
+      const mask = el("div", "dr-mask");
+      mask.style.zIndex = "10020";
+      const box = el("div", "dr-modal");
+      box.style.width = "min(600px, 92vw)";
+      const hd = el("div", "dr-modal-hd");
+      hd.appendChild(el("span", "dr-modal-title", "检测到参考素材缺失，仍要生成吗？"));
+      const xB = el("button", "dr-btn xs", "✕");
+      xB.type = "button";
+      hd.appendChild(xB);
+      const bd = el("div", "dr-modal-bd dr-col");
+      bd.style.gap = "8px";
+      bd.appendChild(el("div", "", "以下片段的提示词引用了不存在的素材、绑定素材没有参考图、参考图文件丢失，或上镜尾帧前序未就绪；直接生成可能浪费额度且结果与预期不符："));
+      const ul = el("div", "dr-col");
+      ul.style.cssText = "gap:4px;max-height:40vh;overflow-y:auto;";
+      badList.forEach((s) => {
+        ul.appendChild(el("div", "dr-chip wa", `${s.code || s.id}${s.title ? " · " + s.title : ""}：${refIssueOf(s).join("；")}`));
+      });
+      bd.appendChild(ul);
+      const ft = el("div", "dr-modal-ft");
+      const cleanup = (ans) => {
+        document.removeEventListener("keydown", onKey, true);
+        if (mask.parentNode) mask.parentNode.removeChild(mask);
+        resolve(ans);
+      };
+      const onKey = (ev) => {
+        if (ev.key === "Escape") { ev.stopPropagation(); cleanup("cancel"); }
+      };
+      document.addEventListener("keydown", onKey, true);
+      xB.onclick = () => cleanup("cancel");
+      const bCancel = el("button", "dr-btn", "返回调整");
+      bCancel.type = "button";
+      bCancel.onclick = () => cleanup("cancel");
+      const bForce = el("button", "dr-btn warn", "仍然生成全部");
+      bForce.type = "button";
+      bForce.onclick = () => cleanup("force");
+      const bSkip = el("button", "dr-btn pri", "跳过这些片段并继续");
+      bSkip.type = "button";
+      bSkip.onclick = () => cleanup("skip");
+      ft.append(bCancel, bForce, bSkip);
       box.append(hd, bd, ft);
       mask.appendChild(box);
       document.body.appendChild(mask);
@@ -4189,6 +4331,7 @@
         ? `已选 ${selectedIds.size} / ${shots.length} 片段 · 预计 ${sumCoins} 鲸圆币 (¥${sumYuan.toFixed(2)})`
         : `已选 ${selectedIds.size} / ${shots.length} 片段`;
       refreshWarnBar();
+      refreshRefWarnBar();
     };
 
     const drawList = () => {
@@ -4222,6 +4365,7 @@
         cb.disabled = running;
         cb.style.marginTop = "4px";
         cb.onchange = () => {
+          userTouchedSel = true;
           if (cb.checked) selectedIds.add(s.id);
           else selectedIds.delete(s.id);
           refreshCount();
@@ -4274,6 +4418,27 @@
         }
         const unusedCnt = Array.isArray(compiled.unusedRefImages) ? compiled.unusedRefImages.length : 0;
         if (unusedCnt > 0) hdLt.appendChild(el("span", "dr-chip wa", `⚠ ${unusedCnt} 未引用`));
+        const hh = shotHealth(s);
+        if (hh.unresolved.length) {
+          const c1 = el("span", "dr-chip er", `⚠ 未解析 ${hh.unresolved.map((x) => "@" + x).join(" ")}`);
+          c1.title = "提示词引用了不存在或未激活的 @素材";
+          hdLt.appendChild(c1);
+        }
+        if (hh.missingAssets.length) {
+          const c2 = el("span", "dr-chip er", `⚠ 缺参考图 ${hh.missingAssets.join("、")}`);
+          c2.title = "绑定/引用的素材没有可用的参考图像";
+          hdLt.appendChild(c2);
+        }
+        if (hh.missingFiles.length) {
+          const c3 = el("span", "dr-chip er", `⚠ 参考图文件丢失 ${hh.missingFiles.join("、")}`);
+          c3.title = "参考图的本地文件不存在或已被移动";
+          hdLt.appendChild(c3);
+        }
+        if (hh.prevTailBlocked) {
+          const c4 = el("span", "dr-chip wa", `⚠ 上镜尾帧未就绪${hh.prevTailSrc ? "（← " + hh.prevTailSrc + "）" : ""}`);
+          c4.title = "前序片段尚无视频，无法提取尾帧作为首帧";
+          hdLt.appendChild(c4);
+        }
 
         const hdRt = el("div", "dr-row-nw");
         if (st.status === "running") hdRt.appendChild(el("span", "dr-chip run", st.msg || "生成中…"));
@@ -4442,6 +4607,7 @@
       b.type = "button";
       b.onclick = () => {
         if (running) return;
+        userTouchedSel = true;
         fn();
         drawList();
       };
@@ -4474,7 +4640,7 @@
     const rtInfo = el("div", "dr-row");
     rtInfo.append(concSel, statusTxt, resumeAllBtn, abortBtn);
     topBar.append(selBtns, rtInfo);
-    wrap.append(topBar, warnBar, listEl);
+    wrap.append(topBar, warnBar, refWarnBar, listEl);
     concSel.onchange = () => {
       syncConfirmBtnLabel();
       refreshWarnBar();
@@ -4487,11 +4653,22 @@
         primary: true,
         onClick: async () => {
           if (running) return;
-          const targets = shots.filter((s) => s && selectedIds.has(s.id));
+          let targets = shots.filter((s) => s && selectedIds.has(s.id));
           if (!targets.length) { notify("请先勾选至少 1 个片段", "warn"); return; }
           if (!window.MTDirectorMcp || typeof window.MTDirectorMcp.execute !== "function") {
             notify("导演台执行桥未就绪", "err");
             return;
+          }
+          const badTargets = targets.filter((s) => shotHealth(s).bad);
+          if (badTargets.length) {
+            const rc = await showRefHealthConfirm(badTargets);
+            if (rc === "cancel") return;
+            if (rc === "skip") {
+              badTargets.forEach((s) => selectedIds.delete(s.id));
+              targets = targets.filter((s) => selectedIds.has(s.id));
+              drawList();
+              if (!targets.length) { notify("已跳过全部有问题的片段，没有可生成的片段", "warn"); return; }
+            }
           }
           const cf = getBatchPrevTailConflict();
           const isSerialNow = Number(concSel.value) === 1;
@@ -4499,6 +4676,7 @@
             const choice = await showPrevTailConflictConfirm(cf, isSerialNow);
             if (choice === "cancel") return;
             if (choice === "serial") {
+              if (cf.missingSourceShots.length > 0) { notify("前序片段尚无视频，串行也无法提取尾帧，请先生成前序片段", "warn"); return; }
               concSel.value = "1";
               syncConfirmBtnLabel();
               refreshWarnBar();
@@ -4598,6 +4776,34 @@
       if (btns.length) confirmBtnRef = btns[0];
       syncConfirmBtnLabel();
     }
+
+    // 异步校验参考图本地文件是否存在；发现缺失后自动取消勾选（用户已手动操作勾选则不再改动勾选）
+    (async () => {
+      const a = api();
+      if (!a || typeof a.directorResolveFile !== "function") return;
+      const uniq = new Set();
+      shots.forEach((s) => {
+        shotHealth(s).refPaths.forEach((r) => {
+          if (r.path && !/^(?:https?:|data:|blob:|mtnode-thumb:|aligned:)/i.test(r.path)) uniq.add(r.path);
+        });
+      });
+      if (!uniq.size) return;
+      const list = Array.from(uniq);
+      const res = await Promise.all(list.map(async (fp) => {
+        try {
+          const r = await a.directorResolveFile({ workId: w.id, ref: fp });
+          return !!(r && r.ok);
+        } catch (_) { return true; }
+      }));
+      let any = false;
+      list.forEach((fp, i) => { if (!res[i]) { missingFilePathSet.add(fp); any = true; } });
+      if (!any || !wrap.isConnected) return;
+      healthCache.clear();
+      if (!userTouchedSel && !running) {
+        shots.forEach((s) => { if (s && shotHealth(s).bad) selectedIds.delete(s.id); });
+      }
+      drawList();
+    })();
   }
 
   /* ── 批量参数更改弹窗（稀疏补丁：全部一致时直接显示该值，仅不一致时出现「保持原值不变」）──── */

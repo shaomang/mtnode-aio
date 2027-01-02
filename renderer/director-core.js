@@ -464,7 +464,7 @@
     { id: "audio", label: "音频" },
   ];
 
-  const PREV_TAIL_PROMPT_RE = /@(?:上一镜尾帧|上镜尾帧|上一视频尾帧|上一镜首帧|上一视频首帧|前镜尾帧|prev_tail|prev_last_frame|prev_video_tail|prev_first_frame)(?=[\s，。、；：！？,.;:!?)）】\]"'\n]|$)/gi;
+  const PREV_TAIL_PROMPT_RE = /@(?:上一镜尾帧|上镜尾帧|上一视频尾帧|上一镜首帧|上一视频首帧|前镜尾帧|prev_tail|prev_last_frame|prev_video_tail|prev_first_frame)(?=[\s，。、；：！？,.;:!?)）】\]"'\n（(]|$)/gi;
 
   function extractPrevTailPromptTokens(text) {
     const src = String(text || "");
@@ -1233,6 +1233,8 @@
     const voiceSummary = summarizeVoiceOrAudioBrief(a);
     const ptList = Array.isArray(a.promptTargets) ? a.promptTargets : [];
     const audioRole = a.kind === "audio" ? audioRoleOfAsset(a) : "";
+    const aliasKeys = assetAliasKeys(a);
+    const legacyIds = assetLegacyIdsOf(a);
 
     if (mode === "projection") {
       const out = {
@@ -1255,6 +1257,8 @@
           len: String(t.prompt || "").length,
         })),
       };
+      if (aliasKeys.length) out.aliases = aliasKeys;
+      if (legacyIds.length) out.legacyIds = legacyIds;
       if (includeRefs) out.refGallery = slimRefs;
       else out.refHandles = refHandles;
       if (voiceSummary) out.audioBrief = voiceSummary;
@@ -1274,6 +1278,8 @@
       refHandles,
       description: String(a.appearancePrompt || a.description || "").slice(0, 100),
     };
+    if (aliasKeys.length) out.aliases = aliasKeys;
+    if (legacyIds.length) out.legacyIds = legacyIds;
     if (audioRole) out.audioRole = audioRole;
     if (specKeys.length) out.specKeys = specKeys;
     if (ptList.length) out.promptTargetIds = ptList.map((t) => t.targetId).filter(Boolean);
@@ -1327,12 +1333,15 @@
 
     let totalShots = 0;
     let approvedShots = 0;
+    let totalChapterAssets = 0;
     const chapters = (w.chapters || []).map((ch, idx) => {
       const dirRel = chapterDirRelPath(ch, idx);
       const mdRel = `${dirRel}/CHAPTER.md`;
       const shotsRel = `${dirRel}/shots.json`;
       const shs = Array.isArray(ch.shots) ? ch.shots : [];
+      const chAsts = Array.isArray(ch.assets) ? ch.assets.filter((a) => a && typeof a === "object") : [];
       totalShots += shs.length;
+      totalChapterAssets += chAsts.length;
       const appCnt = shs.filter((s) => s && s.status === "approved").length;
       approvedShots += appCnt;
       return {
@@ -1344,6 +1353,8 @@
         approvedCount: appCnt,
         activatedGlobalDocCount: (ch.activatedGlobalDocIds || []).length,
         activatedGlobalAssetCount: (ch.activatedGlobalAssetIds || []).length,
+        assetCount: chAsts.length,
+        assets: chAsts.map((a) => summarizeAssetForIndex(a, { mode: "index" })),
         dirRelPath: dirRel,
         chapterMdRelPath: mdRel,
         chapterMdAbsPath: joinAbs(mdRel),
@@ -1378,6 +1389,7 @@
         globalDocCount: sortedDocs.length,
         ironRuleCount: ironCount,
         globalAssetCount: assets.length,
+        chapterAssetCount: totalChapterAssets,
       },
       files,
       globalDocs: docItems,
@@ -1424,7 +1436,8 @@
       lines.push("_暂无章节_");
     } else {
       for (const c of chapters) {
-        lines.push(`- **${String(c.index).padStart(2, "0")}. ${c.title}** — ${c.shotCount} 镜（已通过 ${c.approvedCount}） · \`${c.chapterMdRelPath}\` / \`${c.shotsJsonRelPath}\``);
+        const chAstSuffix = c.assetCount ? ` · ${c.assetCount} 章素材` : "";
+        lines.push(`- **${String(c.index).padStart(2, "0")}. ${c.title}** — ${c.shotCount} 镜（已通过 ${c.approvedCount}）${chAstSuffix} · \`${c.chapterMdRelPath}\` / \`${c.shotsJsonRelPath}\``);
       }
     }
     lines.push("", "## 全局素材索引", "");
@@ -1437,6 +1450,15 @@
         lines.push(`- \`@${a.handle}\` (${a.kind}, \`${a.id}\`, ${a.refCount} refs)${desc ? " — " + desc : ""}`);
       }
       if (assets.length > 80) lines.push(`- …其余 ${assets.length - 80} 项请用 \`asset_list\` 分页查询`);
+    }
+    const chapterAssetEntries = chapters.flatMap((c) => (c.assets || []).map((a) => ({ chapter: c, asset: a })));
+    if (chapterAssetEntries.length) {
+      lines.push("", "## 章节素材索引", "");
+      for (const { chapter: c, asset: a } of chapterAssetEntries.slice(0, 120)) {
+        const desc = a.description ? String(a.description).slice(0, 60) : "";
+        lines.push(`- [${String(c.index).padStart(2, "0")}. ${c.title}] \`@${a.handle}\` (${a.kind}, \`${a.id}\`, ${a.refCount} refs)${desc ? " — " + desc : ""}`);
+      }
+      if (chapterAssetEntries.length > 120) lines.push(`- …其余 ${chapterAssetEntries.length - 120} 项请用 \`asset_list\`（传 chapterId 或 scope:"all"）分页查询`);
     }
 
     return { index, markdown: lines.join("\n").trim() + "\n", assetsProjection };
@@ -2226,7 +2248,7 @@
     };
     const effAssets = getChapterEffectiveAssets(work, chapter);
     const refHandles = effAssets
-      .filter((a) => shotIsRefActive(s, a.id))
+      .filter((a) => shotIsRefActive(s, a.id, undefined, a))
       .map((a) => "@" + (a.handle || a.name));
     const sceneVal = getVal("scene") || s.sceneTag || "场景";
     const plotVal = getVal("plot") || s.title || "镜头核心动作";
@@ -2294,7 +2316,7 @@
             const isReferenced = (isFirstFrame || isAlignedAudio)
               ? true
               : ast
-                ? (isSubRef ? shotIsRefActive(shot, ast.id, refId || variant, ast) : shotIsRefActive(shot, ast.id))
+                ? (isSubRef ? shotIsRefActive(shot, ast.id, refId || variant, ast) : shotIsRefActive(shot, ast.id, undefined, ast))
                 : false;
             out.push({
               type: "ref",
@@ -2797,6 +2819,214 @@
     );
   }
 
+  const ASSET_ALIAS_INPUT_KEYS = [
+    "aliases",
+    "alias",
+    "legacyAliases",
+    "legacyIds",
+    "legacyHandles",
+    "previousIds",
+    "previousHandles",
+    "oldIds",
+    "oldHandles",
+  ];
+
+  function normalizeAssetAliasValues(v) {
+    const out = [];
+    const push = (x) => {
+      if (x === undefined || x === null) return;
+      if (Array.isArray(x)) {
+        x.forEach(push);
+        return;
+      }
+      const s = String(x).trim();
+      if (!s) return;
+      if (/[,，;；\n]/.test(s) && !/^https?:/i.test(s)) {
+        s.split(/[,，;；\n]+/).forEach(push);
+        return;
+      }
+      const clean = s.replace(/^@+/, "").trim();
+      if (clean) out.push(clean);
+    };
+    push(v);
+    return out;
+  }
+
+  function normalizeAssetAliasFields(o) {
+    const src = o && typeof o === "object" ? o : {};
+    const primary = new Set(
+      [src.id, src.handle, src.name]
+        .map((x) => String(x || "").trim().replace(/^@+/, "").toLowerCase())
+        .filter(Boolean),
+    );
+    const aliases = [];
+    const legacyIds = [];
+    const seen = new Set();
+    const legacyIdSeen = new Set();
+    const push = (raw, fromLegacyIdField) => {
+      const clean = String(raw || "").trim().replace(/^@+/, "").trim();
+      if (!clean) return;
+      const low = clean.toLowerCase();
+      if (primary.has(low)) return;
+      if (fromLegacyIdField || /^ast_/i.test(clean)) {
+        if (!legacyIdSeen.has(low)) {
+          legacyIdSeen.add(low);
+          legacyIds.push(clean);
+        }
+      }
+      if (seen.has(low)) return;
+      seen.add(low);
+      aliases.push(clean);
+    };
+    for (const key of ASSET_ALIAS_INPUT_KEYS) {
+      const fromLegacyIdField = /(?:legacy|previous|old)ids$/i.test(key);
+      for (const val of normalizeAssetAliasValues(src[key])) push(val, fromLegacyIdField);
+    }
+    return { aliases, legacyIds };
+  }
+
+  function assetAliasKeys(asset) {
+    if (!asset || typeof asset !== "object") return [];
+    const primary = new Set(
+      [asset.id, asset.handle, asset.name]
+        .map((x) => String(x || "").trim().replace(/^@+/, "").toLowerCase())
+        .filter(Boolean),
+    );
+    const out = [];
+    const seen = new Set();
+    for (const key of ASSET_ALIAS_INPUT_KEYS) {
+      for (const val of normalizeAssetAliasValues(asset[key])) {
+        const low = val.toLowerCase();
+        if (!low || primary.has(low) || seen.has(low)) continue;
+        seen.add(low);
+        out.push(val);
+      }
+    }
+    return out;
+  }
+
+  function assetLegacyIdsOf(asset) {
+    const out = [];
+    const seen = new Set();
+    const push = (raw) => {
+      const clean = String(raw || "").trim().replace(/^@+/, "").trim();
+      if (!clean) return;
+      const low = clean.toLowerCase();
+      if (seen.has(low)) return;
+      seen.add(low);
+      out.push(clean);
+    };
+    for (const key of ["legacyIds", "previousIds", "oldIds"]) {
+      for (const val of normalizeAssetAliasValues(asset && asset[key])) push(val);
+    }
+    for (const key of assetAliasKeys(asset)) {
+      if (/^ast_/i.test(key)) push(key);
+    }
+    return out;
+  }
+
+  function assetMatchesAlias(asset, rawKey) {
+    const q = String(rawKey || "").trim().replace(/^@+/, "").toLowerCase();
+    if (!q) return false;
+    return assetAliasKeys(asset).some((k) => k.toLowerCase() === q);
+  }
+
+  function findAssetByIdOrAlias(list, rawKey) {
+    const arr = Array.isArray(list) ? list : [];
+    const q = String(rawKey || "").trim().replace(/^@+/, "");
+    if (!q) return null;
+    const byId = arr.find((a) => a && String(a.id || "").trim() === q);
+    if (byId) return byId;
+    const hits = arr.filter((a) => a && assetMatchesAlias(a, q));
+    if (hits.length === 1) return hits[0];
+    return null;
+  }
+
+  function migrateLegacyAssetRefs(work, opts) {
+    const report = opts && opts.report && typeof opts.report === "object" ? opts.report : null;
+    if (report) {
+      report.remappedRefs = 0;
+      report.normalizedAssets = 0;
+      report.aliasCount = 0;
+    }
+    if (!work || typeof work !== "object") return work;
+    const assets = [];
+    const normalizeInPlace = (a) => {
+      if (!a || typeof a !== "object") return;
+      const info = normalizeAssetAliasFields(a);
+      if (info.aliases.length) a.aliases = info.aliases;
+      else if (a.aliases !== undefined) delete a.aliases;
+      if (info.legacyIds.length) a.legacyIds = info.legacyIds;
+      else if (a.legacyIds !== undefined) delete a.legacyIds;
+      for (const k of ["alias", "legacyAliases", "legacyHandles", "previousIds", "previousHandles", "oldIds", "oldHandles"]) {
+        if (a[k] !== undefined) delete a[k];
+      }
+      if (report && info.aliases.length) report.normalizedAssets++;
+      assets.push(a);
+    };
+    if (work.global && Array.isArray(work.global.assets)) {
+      for (const a of work.global.assets) normalizeInPlace(a);
+    }
+    for (const ch of (Array.isArray(work.chapters) ? work.chapters : [])) {
+      for (const a of (ch && Array.isArray(ch.assets) ? ch.assets : [])) normalizeInPlace(a);
+    }
+    if (!assets.length) return work;
+
+    const primaryKeys = new Set();
+    for (const a of assets) {
+      for (const v of [a.id, a.handle, a.name]) {
+        const low = String(v || "").trim().replace(/^@+/, "").toLowerCase();
+        if (low) primaryKeys.add(low);
+      }
+    }
+    const aliasMap = new Map();
+    for (const a of assets) {
+      const ownPrimary = new Set(
+        [a.id, a.handle, a.name]
+          .map((v) => String(v || "").trim().replace(/^@+/, "").toLowerCase())
+          .filter(Boolean),
+      );
+      for (const key of assetAliasKeys(a)) {
+        const low = key.toLowerCase();
+        if (!low || (primaryKeys.has(low) && !ownPrimary.has(low))) continue;
+        if (!aliasMap.has(low)) aliasMap.set(low, []);
+        const arr = aliasMap.get(low);
+        if (!arr.includes(a)) arr.push(a);
+      }
+    }
+    if (report) report.aliasCount = aliasMap.size;
+    if (!aliasMap.size) return work;
+
+    const resolveRef = (rawId) => {
+      const key = String(rawId || "").trim();
+      if (!key) return null;
+      const byId = assets.find((a) => String(a.id || "").trim() === key);
+      if (byId) return { asset: byId, remap: false };
+      const hits = aliasMap.get(key.toLowerCase()) || [];
+      if (hits.length === 1) return { asset: hits[0], remap: true };
+      return null;
+    };
+    for (const ch of (Array.isArray(work.chapters) ? work.chapters : [])) {
+      for (const sh of ((ch && Array.isArray(ch.shots)) ? ch.shots : [])) {
+        const refs = Array.isArray(sh && sh.refs)
+          ? sh.refs
+          : Array.isArray(sh && sh.assetRefs)
+            ? sh.assetRefs
+            : null;
+        if (!refs) continue;
+        for (const r of refs) {
+          if (!r || !r.assetId) continue;
+          const hit = resolveRef(r.assetId);
+          if (hit && hit.remap && hit.asset && hit.asset.id && r.assetId !== hit.asset.id) {
+            r.assetId = hit.asset.id;
+            if (report) report.remappedRefs++;
+          }
+        }
+      }
+    }
+    return work;
+  }
+
   function createDefaultAsset(over) {
     const o = over && typeof over === "object" ? over : {};
     const name = String(o.name || "未命名素材").trim() || "未命名素材";
@@ -2815,6 +3045,7 @@
     const spec = createDefaultSpecForAsset(kind, o.spec != null ? o.spec : null, legacyDesc, audioProfile ? audioProfile.role : "");
     const derivedDesc = legacyDesc || specToPlainText(spec);
     const promptTargets = normalizePromptTargets(o.promptTargets);
+    const aliasFields = normalizeAssetAliasFields(o);
     const asset = {
       id: o.id || uid("ast"),
       handle,
@@ -2838,6 +3069,8 @@
       imageCandidates: Array.isArray(o.imageCandidates) ? clone(o.imageCandidates) : [],
       variants: Array.isArray(o.variants) ? clone(o.variants) : [],
       audioProfile,
+      ...(aliasFields.aliases.length ? { aliases: aliasFields.aliases } : {}),
+      ...(aliasFields.legacyIds.length ? { legacyIds: aliasFields.legacyIds } : {}),
       videoRole: kind === "video" ? String(o.videoRole || "ref_clip") : undefined,
       videoPostMeta: kind === "video" && o.videoPostMeta && typeof o.videoPostMeta === "object"
         ? normalizeVideoPostMeta(o.videoPostMeta)
@@ -2849,6 +3082,240 @@
       updatedAt: o.updatedAt || nowIso(),
     };
     return syncAssetRefFields(asset);
+  }
+
+  function normalizeVoiceAssetHandleKey(raw) {
+    return String(raw || "").trim().replace(/^@+/, "").toLowerCase();
+  }
+
+  function normalizeVoiceAssetPathKey(raw) {
+    return String(raw || "").trim().replace(/\\/g, "/").toLowerCase();
+  }
+
+  function voiceAssetFileStem(filePath) {
+    const seg = String(filePath || "").trim().replace(/\\/g, "/").split("/").filter(Boolean).pop() || "";
+    return seg.replace(/\.[^.]+$/, "") || seg;
+  }
+
+  /**
+   * 将角色素材的 audioBrief.stdAudioPath（audioProfile.refAudioPath）自动登记为
+   * 可被 `@<角色>_标准音色参考` 解析的音频素材。幂等：已存在同 handle / 同角色 /
+   * 同源文件的音频素材时保持原样，不覆盖既有 OP 与音色素材。
+   * 纯内核实现；文件存在性由 opts.fileExists 注入（浏览器侧可省略则按非空路径处理）。
+   */
+  function syncCharacterVoiceAssets(work, opts) {
+    const o = opts && typeof opts === "object" ? opts : {};
+    const fileExists = typeof o.fileExists === "function"
+      ? o.fileExists
+      : (p) => !!String(p || "").trim();
+    const dryRun = !!o.dryRun;
+    const activateInChapters = o.activateInChapters !== false;
+    const result = {
+      ok: true,
+      dryRun,
+      created: [],
+      existing: [],
+      skipped: [],
+      activatedChapterIds: [],
+      createdCount: 0,
+      existingCount: 0,
+      skippedCount: 0,
+    };
+    if (!work || typeof work !== "object") {
+      return { ok: false, error: "无效作品数据" };
+    }
+    if (!work.global || typeof work.global !== "object") work.global = { docs: [], assets: [] };
+    if (!Array.isArray(work.global.assets)) work.global.assets = [];
+    const chapters = Array.isArray(work.chapters) ? work.chapters : [];
+
+    const handleIndex = new Map();
+    const audioByCharacterId = new Map();
+    const audioSourcePaths = new Set();
+    const noteExistingAsset = (asset) => {
+      if (!asset || typeof asset !== "object") return;
+      const hk = normalizeVoiceAssetHandleKey(asset.handle || asset.name);
+      if (hk && !handleIndex.has(hk)) handleIndex.set(hk, asset);
+      if (asset.kind !== "audio") return;
+      const charId = String((asset.audioProfile && asset.audioProfile.characterId) || "").trim();
+      if (charId && !audioByCharacterId.has(charId)) audioByCharacterId.set(charId, asset);
+      const paths = [
+        asset.mediaPath,
+        asset.voiceBinding && asset.voiceBinding.refAudio,
+        asset.audioProfile && asset.audioProfile.refAudioPath,
+      ];
+      for (const g of Array.isArray(asset.refGallery) ? asset.refGallery : []) {
+        if (g && g.path) paths.push(g.path);
+      }
+      for (const p of paths) {
+        const pk = normalizeVoiceAssetPathKey(p);
+        if (pk) audioSourcePaths.add(pk);
+      }
+    };
+    for (const a of work.global.assets) noteExistingAsset(a);
+    for (const ch of chapters) {
+      for (const a of (ch && Array.isArray(ch.assets) ? ch.assets : [])) noteExistingAsset(a);
+    }
+
+    const characters = [];
+    for (const a of work.global.assets) {
+      if (a && a.kind === "character") characters.push({ charAsset: a, chapter: null, scope: "global" });
+    }
+    for (const ch of chapters) {
+      for (const a of (ch && Array.isArray(ch.assets) ? ch.assets : [])) {
+        if (a && a.kind === "character") characters.push({ charAsset: a, chapter: ch, scope: "chapter" });
+      }
+    }
+
+    for (const { charAsset, chapter, scope } of characters) {
+      const ap = charAsset.audioProfile && typeof charAsset.audioProfile === "object" ? charAsset.audioProfile : null;
+      const stdPath = String((ap && ap.refAudioPath) || "").trim();
+      const charBase = String(charAsset.handle || charAsset.name || "").trim().replace(/^@+/, "");
+      const charId = String(charAsset.id || "").trim();
+      if (!charBase && !charId) continue;
+      const desiredHandle = charBase
+        ? (/_标准音色参考$/.test(charBase) ? charBase : `${charBase}_标准音色参考`)
+        : "";
+      const handleKey = normalizeVoiceAssetHandleKey(desiredHandle);
+      const existingByHandle = handleKey ? handleIndex.get(handleKey) || null : null;
+      const existingByChar = charId ? audioByCharacterId.get(charId) || null : null;
+      const stdPathKey = normalizeVoiceAssetPathKey(stdPath);
+      const existingByPath = !!(stdPathKey && audioSourcePaths.has(stdPathKey));
+
+      if (existingByHandle && existingByHandle.kind === "audio") {
+        result.existing.push({
+          characterId: charId,
+          characterHandle: charBase,
+          handle: existingByHandle.handle || existingByHandle.name || desiredHandle,
+          assetId: existingByHandle.id || "",
+          reason: "handle",
+        });
+        continue;
+      }
+      if (existingByChar) {
+        result.existing.push({
+          characterId: charId,
+          characterHandle: charBase,
+          handle: existingByChar.handle || existingByChar.name || desiredHandle,
+          assetId: existingByChar.id || "",
+          reason: "characterId",
+        });
+        continue;
+      }
+      if (existingByPath) {
+        result.existing.push({
+          characterId: charId,
+          characterHandle: charBase,
+          handle: desiredHandle,
+          assetId: "",
+          reason: "mediaPath",
+        });
+        continue;
+      }
+      if (existingByHandle && existingByHandle.kind !== "audio") {
+        result.skipped.push({
+          characterId: charId,
+          characterHandle: charBase,
+          handle: desiredHandle,
+          reason: "handle_conflict",
+        });
+        continue;
+      }
+      if (!ap || !stdPath) {
+        result.skipped.push({
+          characterId: charId,
+          characterHandle: charBase,
+          handle: desiredHandle,
+          reason: "no_std_audio",
+        });
+        continue;
+      }
+      if (!/\.wav$/i.test(stdPath)) {
+        result.skipped.push({
+          characterId: charId,
+          characterHandle: charBase,
+          handle: desiredHandle,
+          reason: "not_wav",
+        });
+        continue;
+      }
+      if (!fileExists(stdPath)) {
+        result.skipped.push({
+          characterId: charId,
+          characterHandle: charBase,
+          handle: desiredHandle,
+          reason: "missing_file",
+        });
+        continue;
+      }
+      if (!desiredHandle) {
+        result.skipped.push({
+          characterId: charId,
+          characterHandle: charBase,
+          handle: desiredHandle,
+          reason: "no_handle",
+        });
+        continue;
+      }
+
+      const charName = String(charAsset.name || charBase || "角色").trim() || "角色";
+      const created = createDefaultAsset({
+        kind: "audio",
+        handle: desiredHandle,
+        name: `${charName} · 标准参考音色`,
+        description: `角色 ${charName} 的标准参考音色（由角色素材 ${charBase || charId} 的 audioBrief.stdAudioPath 自动同步）`,
+        mediaPath: stdPath,
+        tags: ["voice", "标准音色参考", "自动同步"],
+        audioProfile: {
+          role: "voice",
+          characterId: charId,
+          provider: String(ap.provider || "auto"),
+          voicePresetId: String(ap.voicePresetId || ""),
+          refAudioPath: stdPath,
+          refText: String(ap.refText || ""),
+          format: "wav",
+        },
+        voiceBinding: {
+          engine: String(ap.provider || "auto"),
+          presetId: String(ap.voicePresetId || ""),
+          refAudio: stdPath,
+        },
+        refGallery: [{
+          id: uid("rg"),
+          label: voiceAssetFileStem(stdPath) || desiredHandle,
+          role: "master",
+          path: stdPath,
+          isPrimary: true,
+        }],
+      });
+
+      result.created.push(created);
+      if (handleKey) handleIndex.set(handleKey, created);
+      if (charId) audioByCharacterId.set(charId, created);
+      if (stdPathKey) audioSourcePaths.add(stdPathKey);
+      if (dryRun) continue;
+
+      if (scope === "chapter" && chapter) {
+        if (!Array.isArray(chapter.assets)) chapter.assets = [];
+        chapter.assets.push(created);
+      } else {
+        work.global.assets.push(created);
+        if (activateInChapters) {
+          for (const ch of chapters) {
+            if (!ch) continue;
+            if (!Array.isArray(ch.activatedGlobalAssetIds)) ch.activatedGlobalAssetIds = [];
+            if (!ch.activatedGlobalAssetIds.includes(created.id)) {
+              ch.activatedGlobalAssetIds.push(created.id);
+              if (ch.id && !result.activatedChapterIds.includes(ch.id)) result.activatedChapterIds.push(ch.id);
+            }
+          }
+        }
+      }
+    }
+
+    result.createdCount = result.created.length;
+    result.existingCount = result.existing.length;
+    result.skippedCount = result.skipped.length;
+    return result;
   }
 
   function inferVideoResolutionTier(width, height) {
@@ -3122,10 +3589,10 @@
 
     // Priority 2: assetId
     if (q.assetId) {
-      const ga = globalAssets.find((a) => a && a.id === q.assetId);
+      const ga = findAssetByIdOrAlias(globalAssets, q.assetId);
       if (ga) return assetResult("global", null, ga, rawPath);
       for (const ch of chapters) {
-        const ca = (ch && Array.isArray(ch.assets) ? ch.assets : []).find((a) => a && a.id === q.assetId);
+        const ca = findAssetByIdOrAlias(ch && Array.isArray(ch.assets) ? ch.assets : [], q.assetId);
         if (ca) return assetResult("chapter", ch, ca, rawPath);
       }
     }
@@ -4055,7 +4522,7 @@
           w.videoFixConfigs[fk] = normalizeVideoFixConfig(rawFix[fk], look);
         }
       }
-      return ensureDashboardGridLayout(w);
+      return ensureDashboardGridLayout(migrateLegacyAssetRefs(w));
     }
 
     // Migrate schema v1 / v2 (assets + episodes[].scenes[].shots) → v3
@@ -4119,7 +4586,7 @@
       createdAt: raw.createdAt || nowIso(),
       updatedAt: raw.updatedAt || nowIso(),
     };
-    return ensureDashboardGridLayout(migrated);
+    return ensureDashboardGridLayout(migrateLegacyAssetRefs(migrated));
   }
 
   /* ── 5. 定位与有效资产/文档视图 ────────────────────────────────────────── */
@@ -4204,14 +4671,19 @@
   function shotIsRefActive(shot, assetId, variantOrRefId, assetObj) {
     if (!shot || !assetId) return false;
     const refs = Array.isArray(shot.refs) ? shot.refs : [];
+    const refMatchesAsset = (r) => {
+      if (!r || !r.assetId) return false;
+      if (r.assetId === assetId) return true;
+      return !!(assetObj && assetMatchesAlias(assetObj, r.assetId));
+    };
     if (variantOrRefId === undefined) {
-      return refs.some((r) => r && r.assetId === assetId);
+      return refs.some((r) => refMatchesAsset(r));
     }
     const wantRaw = String(variantOrRefId || "").trim();
     if (assetObj && Array.isArray(assetObj.refGallery) && assetObj.refGallery.length) {
       const wantResolved = resolveAssetRefItem(assetObj, wantRaw);
       return refs.some((r) => {
-        if (!r || r.assetId !== assetId) return false;
+        if (!refMatchesAsset(r)) return false;
         const rResolved = resolveAssetRefItem(assetObj, r.refId || r.variant || "");
         if (wantResolved.id && rResolved.id) return wantResolved.id === rResolved.id;
         if (wantResolved.path && rResolved.path) {
@@ -4222,7 +4694,7 @@
     }
     const wantLow = wantRaw.toLowerCase();
     return refs.some((r) => {
-      if (!r || r.assetId !== assetId) return false;
+      if (!refMatchesAsset(r)) return false;
       if (!wantLow) return !r.refId && !String(r.variant || "").trim();
       return String(r.refId || "").trim().toLowerCase() === wantLow || String(r.variant || "").trim().toLowerCase() === wantLow;
     });
@@ -4270,7 +4742,7 @@
     const totalFrames = Math.round(dur * fps);
     const fmt = format && format !== "auto" ? format : resolveEffectivePromptFormat(s);
     const effAssets = getChapterEffectiveAssets(work, chapter);
-    const refAssets = effAssets.filter((a) => shotIsRefActive(s, a.id));
+    const refAssets = effAssets.filter((a) => shotIsRefActive(s, a.id, undefined, a));
     const refHandles = refAssets.map((a) => "@" + (a.handle || a.name)).join("、");
     const sz = shotSizeInfo(s.shotSize);
     const mv = cameraMoveInfo(s.cameraMove);
@@ -4636,7 +5108,7 @@
       : [];
     for (const ref of shotRefs) {
       if (!ref || !ref.assetId) continue;
-      const a = list.find((x) => x && x.id === ref.assetId);
+      const a = findAssetByIdOrAlias(list, ref.assetId);
       if (!a) continue;
       const role = ref.role || defaultRefRoleForAsset(a);
       if (role === "doc" || role === "last_frame") continue;
@@ -4754,6 +5226,14 @@
       return (h && h === ql) || (n && n === ql) || (id && id === ql);
     });
     if (exact) return exact;
+    // 1b. 旧记录 / 别名精确匹配（仅在无当前 id/handle/name 命中时启用；多义则不猜）
+    const aliasHits = list.filter((a) => a && assetMatchesAlias(a, q));
+    if (aliasHits.length === 1) return aliasHits[0];
+    if (aliasHits.length > 1) {
+      const activeAliasHits = aliasHits.filter((a) => activeIds.has(a.id));
+      if (activeAliasHits.length === 1) return activeAliasHits[0];
+      return null;
+    }
     // 2. 序号别名（图1 / 图片1 / Image1 / 参考1 / 视频1 / 音频1），与编译槽位严格对齐（含前置首帧/对轨音频）
     const imgIdxM = /^(?:图|图片|image|img|参考|参考图)\s*(\d+)$/i.exec(q);
     const vidIdxM = /^(?:视频|video)\s*(\d+)$/i.exec(q);
@@ -5154,7 +5634,7 @@
     // 3. 回退到资产级查找
     const ast = findAssetByHandle(q, list, shot, chapter);
     if (!ast) return null;
-    const refsForAsset = (shot && Array.isArray(shot.refs) ? shot.refs : []).filter((r) => r && r.assetId === ast.id);
+    const refsForAsset = (shot && Array.isArray(shot.refs) ? shot.refs : []).filter((r) => r && (r.assetId === ast.id || assetMatchesAlias(ast, r.assetId)));
     const singleRef = refsForAsset.length === 1 ? refsForAsset[0] : null;
     const res = resolveAssetRefItem(ast, singleRef ? (singleRef.refId || singleRef.variant || "") : "");
     return {
@@ -5175,6 +5655,23 @@
     if (!src || !list.length) return [];
     const entries = [];
     const seenKey = new Set();
+    const primaryRefKeySet = new Set();
+    for (const a of list) {
+      if (!a) continue;
+      const h = String(a.handle || "").trim().replace(/^@+/, "").toLowerCase();
+      const n = String(a.name || "").trim().replace(/^@+/, "").toLowerCase();
+      if (h) primaryRefKeySet.add(h);
+      if (n) primaryRefKeySet.add(n);
+    }
+    const aliasKeyCount = new Map();
+    for (const a of list) {
+      if (!a) continue;
+      for (const ak of assetAliasKeys(a)) {
+        const low = ak.toLowerCase();
+        if (low.length < 2 || primaryRefKeySet.has(low)) continue;
+        aliasKeyCount.set(low, (aliasKeyCount.get(low) || 0) + 1);
+      }
+    }
     const pushEntry = (rawKey, asset, extra) => {
       const k = String(rawKey || "").trim().replace(/^@+/, "");
       if (!k || k.length < 2) return;
@@ -5199,6 +5696,10 @@
       if (!a) continue;
       const baseHandle = String(a.handle || "").trim().replace(/^@+/, "");
       const baseName = String(a.name || "").trim().replace(/^@+/, "");
+      const aliasKeys = assetAliasKeys(a).filter((k) => {
+        const low = k.toLowerCase();
+        return k.length >= 2 && !primaryRefKeySet.has(low) && aliasKeyCount.get(low) === 1;
+      });
       const gallery = Array.isArray(a.refGallery) ? a.refGallery : [];
       if (gallery.length) {
         const keyMap = computeRefGallerySubKeys(a);
@@ -5212,6 +5713,9 @@
           const bases = [];
           if (baseHandle) bases.push(baseHandle);
           if (baseName && baseName !== baseHandle) bases.push(baseName);
+          for (const ak of aliasKeys) {
+            if (!bases.some((b) => b.toLowerCase() === ak.toLowerCase())) bases.push(ak);
+          }
           for (const b of bases) {
             if (subKey) {
               pushEntry(`${b}/${subKey}`, a, meta);
@@ -5236,6 +5740,7 @@
       }
       if (baseHandle) pushEntry(baseHandle, a);
       if (baseName && baseName !== baseHandle) pushEntry(baseName, a);
+      for (const ak of aliasKeys) pushEntry(ak, a);
     }
     if (!entries.length) return [];
     entries.sort((a, b) => b.key.length - a.key.length);
@@ -5373,7 +5878,7 @@
           referenced: (isFirstFrame || isAlignedAudio)
             ? true
             : asset
-              ? (isSubRef ? shotIsRefActive(shot, asset.id, refId || variant, asset) : shotIsRefActive(shot, asset.id))
+              ? (isSubRef ? shotIsRefActive(shot, asset.id, refId || variant, asset) : shotIsRefActive(shot, asset.id, undefined, asset))
               : false,
         };
         if (rh && rh.slotTag) tok.slotTag = rh.slotTag;
@@ -5442,7 +5947,7 @@
         : [];
     for (const ref of refs) {
       if (!ref || !ref.assetId) continue;
-      const a = list.find((x) => x && x.id === ref.assetId);
+      const a = findAssetByIdOrAlias(list, ref.assetId);
       if (a) {
         const key = shotRefMatchKey(ref, a);
         if (!map.has(key)) {
@@ -5601,7 +6106,7 @@
         : [];
     for (const ref of shotRefs) {
       if (!ref || !ref.assetId) continue;
-      const a = assets.find((x) => x && x.id === ref.assetId);
+      const a = findAssetByIdOrAlias(assets, ref.assetId);
       if (!a) continue;
       const mKey = shotRefMatchKey(ref, a);
       if (!resolvedMap.has(mKey)) {
@@ -5972,7 +6477,7 @@
 
     const rewritten = rewriteRefsToTags(rawText);
     const body = rewritten.text;
-    const unresolvedHandles = rewritten.unresolved;
+    const unresolvedHandles = rewritten.unresolved.filter((cap) => !extractPrevTailPromptTokens("@" + cap).length);
 
     let prompt = override ? rewriteRefsToTags(override).text : "";
     if (!prompt) {
@@ -6015,6 +6520,16 @@
     const unusedRefImages = refImageBindings.filter((b) => !b.usedInPrompt);
     const unusedRefTags = unusedRefImages.map((b) => b.tag);
 
+    // 缺失参考图：绑定/引用了需要图像的资产（角色/场景/道具/图片/视频首帧）却没有任何可用图像槽位
+    const NEED_IMG_KINDS = new Set(["character", "scene", "prop", "image", "video_frame"]);
+    const missingRefAssets = [];
+    for (const r of resolved) {
+      if (!r || !r.asset || !NEED_IMG_KINDS.has(r.asset.kind)) continue;
+      if (refImageBindings.some((b) => b.assetId === r.asset.id)) continue;
+      if (missingRefAssets.some((m) => m.id === r.asset.id)) continue;
+      missingRefAssets.push({ id: r.asset.id, name: r.asset.name || r.asset.handle || r.asset.id, kind: r.asset.kind });
+    }
+
     return {
       dialect,
       rawPrompt: rawText,
@@ -6034,6 +6549,7 @@
       prevTailDependency,
       resolvedAssets: resolved.map((r) => ({ id: r.asset.id, name: r.asset.name, kind: r.asset.kind, role: r.role, source: r.source, refId: r.refId || "", variant: r.variant })),
       unresolvedHandles,
+      missingRefAssets,
       activeIronRules: ironDocs.map((d) => ({ id: d.id, title: d.title })),
       charSummary: charDescs.join("；"),
     };
@@ -6061,7 +6577,7 @@
 
     for (const ref of shotRefs) {
       if (!ref || !ref.assetId) continue;
-      const a = list.find((x) => x && x.id === ref.assetId);
+      const a = findAssetByIdOrAlias(list, ref.assetId);
       if (!a) continue;
       const role = ref.role || defaultRefRoleForAsset(a);
       if (role === "doc" || role === "ref_video" || role === "ref_audio" || role === "last_frame") continue;
@@ -6111,7 +6627,7 @@
         continue;
       }
       if (!tok.assetId) continue;
-      const ast = list.find((x) => x && x.id === tok.assetId);
+      const ast = findAssetByIdOrAlias(list, tok.assetId);
       if (!ast) continue;
       if (tok.isSubRef) {
         const mKey = shotRefMatchKey({ assetId: ast.id, refId: tok.refId || "", variant: tok.variant || "" }, ast);
@@ -9246,6 +9762,383 @@
     };
   }
 
+  /* 插入点：落点压在已有片段内部时，吸附到更近的边缘（前半段→片段起点，后半段→片段终点）；
+     落在空白处则保持原位。返回 { startSec, overlapped }。 */
+  function findInsertPoint(timeline, trackId, desiredStart) {
+    const want = Math.max(0, Number(desiredStart) || 0);
+    for (const c of (timeline && timeline.clips) || []) {
+      if (!c || c.trackId !== trackId) continue;
+      const st = Math.max(0, Number(c.timelineStartSec) || 0);
+      const ed = st + Math.max(0.05, Number(c.durationSec) || 0);
+      if (want > st + 0.005 && want < ed - 0.005) {
+        const mid = (st + ed) / 2;
+        return { startSec: round3(want < mid ? st : ed), overlapped: true };
+      }
+    }
+    return { startSec: round3(want), overlapped: false };
+  }
+
+  /* 插入式右推：把指定轨道上起点 >= atSec 的片段整体后移 amountSec（保持相对间隙）。 */
+  function pushTrackClipsRight(timeline, trackId, atSec, amountSec, excludeIds) {
+    const ex = normalizeExcludeSet(excludeIds);
+    const amt = round3(Math.max(0, Number(amountSec) || 0));
+    if (amt <= 0.0005) return 0;
+    let n = 0;
+    for (const c of (timeline && timeline.clips) || []) {
+      if (!c || c.trackId !== trackId || ex.has(c.id)) continue;
+      if ((Number(c.timelineStartSec) || 0) >= atSec - 0.01) {
+        c.timelineStartSec = round3(Math.max(0, Number(c.timelineStartSec) + amt));
+        n++;
+      }
+    }
+    return n;
+  }
+
+  /* 拖拽波纹移动落点规划（纯计算，不修改 timeline）：
+     以落点 probeSec（缺省用目标块起点）在目标轨上定位空隙/片段边缘；
+     - 被移动块在源轨的位置按“波纹删”闭合：源块之后（start >= blockMax）的片段整体左移 blockSpan；
+     - 落点处按“波纹插入”放入：压缩后位于落点及之后的片段整体右移 blockSpan；
+     - 目标块最终落点：空隙内按吸附后的期望位置钳制（允许放入比块更短的间隙并与后段紧贴），
+       落点压在已有片段上时按片段中点决定插在其前/后。
+     这样同轨左右调换后，位于源与目标之后的片段净位移为 0（时间戳保持不变、不新增空白）。
+     多选块按 [最早起点, 最晚终点] 的刚性跨度计算；支持跨轨、排除锁定轨。
+     返回 deltaSec 为整组片段应平移的秒数，供交互层预览与 applyTimelineOp 共用。 */
+  function planTimelineMoveInsertion(timeline, opts) {
+    const tl = timeline || {};
+    const o = opts && typeof opts === "object" ? opts : {};
+    const rawIds = Array.isArray(o.clipIds) ? o.clipIds : (o.clipId ? [o.clipId] : []);
+    const idSet = normalizeExcludeSet(rawIds);
+    if (!idSet.size) return { ok: false, error: "缺少 clipIds" };
+    const lockedTrackIds = new Set((tl.tracks || []).filter((t) => t && t.locked).map((t) => t.id));
+    const moving = (tl.clips || []).filter((c) => c && idSet.has(c.id) && !lockedTrackIds.has(c.trackId));
+    if (!moving.length) return { ok: false, error: "未找到可移动的片段" };
+    const movingIdSet = new Set(moving.map((m) => m.id));
+    const sourceTrackIds = new Set(moving.map((m) => m.trackId));
+    const sourceSameTrack = sourceTrackIds.size === 1;
+    const lead = moving.find((m) => m.id === o.leadClipId) || null;
+    const primarySourceTrackId = lead ? lead.trackId : moving[0].trackId;
+    let crossTrackId = null;
+    if (o.targetTrackId && sourceSameTrack) {
+      const tar = (tl.tracks || []).find((t) => t && t.id === o.targetTrackId);
+      const srcKind = moving[0].kind === "audio" ? "audio" : moving[0].kind === "text" ? "text" : "video";
+      if (tar && !tar.locked && (tar.kind === srcKind || o.allowAnyKindTarget)) crossTrackId = tar.id;
+    }
+    const primaryTrackId = crossTrackId || primarySourceTrackId;
+    const primaryMoving = moving.filter((m) => m.trackId === primarySourceTrackId);
+    if (!primaryMoving.length) return { ok: false, error: "未找到可移动的片段" };
+    let blockMin = Infinity;
+    let blockMax = -Infinity;
+    for (const m of primaryMoving) {
+      const st = Math.max(0, Number(m.timelineStartSec) || 0);
+      const ed = st + Math.max(0.05, Number(m.durationSec) || 0);
+      if (st < blockMin) blockMin = st;
+      if (ed > blockMax) blockMax = ed;
+    }
+    const blockSpan = round3(Math.max(0.05, blockMax - blockMin));
+    const rawDelta = Number(o.deltaSec) || 0;
+    const desiredStart = round3(Math.max(0, blockMin + rawDelta));
+    const probeRaw = Number(o.probeSec !== undefined ? o.probeSec : o.insertAtSec);
+    const probe = round3(Number.isFinite(probeRaw) ? Math.max(0, probeRaw) : desiredStart);
+    const sameTrack = !crossTrackId;
+    const stat = (tl.clips || [])
+      .filter((c) => c && c.trackId === primaryTrackId && !movingIdSet.has(c.id))
+      .map((c) => {
+        const start = Math.max(0, Number(c.timelineStartSec) || 0);
+        const dur = Math.max(0.05, Number(c.durationSec) || 0);
+        return { start, end: start + dur };
+      })
+      .sort((a, b) => a.start - b.start);
+    const compShift = (start) => (sameTrack && start >= blockMax - 0.005 ? blockSpan : 0);
+    const compStart = (s) => round3(Math.max(0, s.start - compShift(s.start)));
+    const compEnd = (s) => round3(compStart(s) + (s.end - s.start));
+    let hit = null;
+    let prevS = null;
+    let nextS = null;
+    for (let i = 0; i < stat.length; i++) {
+      const s = stat[i];
+      if (probe > s.start + 0.005 && probe < s.end - 0.005) { hit = { s, i }; break; }
+    }
+    let insertBeforeHit = false;
+    if (hit) {
+      if (probe < (hit.s.start + hit.s.end) / 2) {
+        insertBeforeHit = true;
+      } else {
+        prevS = hit.s;
+        nextS = stat[hit.i + 1] || null;
+      }
+    } else {
+      for (const s of stat) {
+        if (s.end <= probe + 0.005) prevS = s;
+        else if (s.start >= probe - 0.005 && !nextS) nextS = s;
+      }
+    }
+    let desiredC = desiredStart;
+    if (sameTrack && desiredStart >= blockMax - 0.005) desiredC = desiredStart - blockSpan;
+    desiredC = round3(Math.max(0, desiredC));
+    let newStart = 0;
+    let gapStart = 0;
+    let gapEnd = Infinity;
+    let mode = "gap-fit";
+    if (insertBeforeHit) {
+      gapStart = compStart(hit.s);
+      gapEnd = gapStart;
+      newStart = round3(gapStart);
+      mode = "insert-before";
+    } else {
+      gapStart = prevS ? compEnd(prevS) : 0;
+      gapEnd = nextS ? compStart(nextS) : Infinity;
+      if (Number.isFinite(gapEnd) && gapEnd < gapStart) gapEnd = gapStart;
+      const gapLen = Number.isFinite(gapEnd) ? Math.max(0, gapEnd - gapStart) : Infinity;
+      const fits = blockSpan <= gapLen + 0.005;
+      const clamped = Math.max(gapStart, Number.isFinite(gapEnd) ? Math.min(gapEnd, desiredC) : desiredC);
+      newStart = round3(clamped);
+      if (hit) mode = fits ? "after-clip-fit" : "after-clip-push";
+      else mode = fits ? "gap-fit" : "gap-push";
+    }
+    const deltaSec = round3(newStart - blockMin);
+    return {
+      ok: true,
+      deltaSec,
+      rawDeltaSec: round3(rawDelta),
+      targetTrackId: crossTrackId,
+      primaryTrackId,
+      sourceTrackId: primarySourceTrackId,
+      sourceBlockMinSec: round3(blockMin),
+      sourceBlockMaxSec: round3(blockMax),
+      sourceBlockSpanSec: blockSpan,
+      insertionStartSec: round3(newStart),
+      gapStartSec: round3(gapStart),
+      gapEndSec: Number.isFinite(gapEnd) ? round3(gapEnd) : null,
+      betweenClips: Number.isFinite(gapEnd),
+      blockSpanSec: round3(blockSpan),
+      probeSec: round3(probe),
+      rippledShiftSec: blockSpan,
+      shiftFromSec: round3(newStart),
+      ripple: true,
+      inserted: true,
+      mode,
+      syncEligible: primaryMoving.some((m) => m && isMainSyncKind(m.kind)),
+      movingIds: Array.from(movingIdSet),
+    };
+  }
+
+  /* 把已移动的片段与同轨静止片段隔开：从首个碰撞的静止片段起整体右移最小所需量（保留彼此间隙）。 */
+  function pushStationariesClearOfMoved(timeline, trackId, movingIdSet, movedIntervals, collect) {
+    const clips = (timeline && timeline.clips) || [];
+    const intervals = (movedIntervals || []).slice().sort((a, b) => a.start - b.start || a.end - b.end);
+    if (!intervals.length) return 0;
+    const stat = clips
+      .filter((c) => c && c.trackId === trackId && !movingIdSet.has(c.id))
+      .map((c) => {
+        const start = Math.max(0, Number(c.timelineStartSec) || 0);
+        const dur = Math.max(0.05, Number(c.durationSec) || 0);
+        return { c, start, dur, end: start + dur };
+      })
+      .sort((a, b) => a.start - b.start || a.end - b.end);
+    if (!stat.length) return 0;
+    const overlaps = (s, e, m) => s < m.end - 0.005 && e > m.start + 0.005;
+    let cutIdx = -1;
+    for (let i = 0; i < stat.length; i++) {
+      if (intervals.some((m) => overlaps(stat[i].start, stat[i].end, m))) { cutIdx = i; break; }
+    }
+    if (cutIdx < 0) return 0;
+    let shift = 0;
+    for (let guard = 0; guard < 12; guard++) {
+      let changed = false;
+      for (let i = cutIdx; i < stat.length; i++) {
+        const s = stat[i];
+        const ns = s.start + shift;
+        const ne = ns + s.dur;
+        for (const m of intervals) {
+          if (overlaps(ns, ne, m)) {
+            const need = m.end - s.start;
+            if (need > shift + 0.0005) { shift = need; changed = true; }
+          }
+        }
+      }
+      if (!changed) break;
+    }
+    shift = round3(shift);
+    if (shift <= 0.0005) return 0;
+    for (let i = cutIdx; i < stat.length; i++) {
+      const c = stat[i].c;
+      c.timelineStartSec = round3(Math.max(0, stat[i].start + shift));
+      if (collect && Array.isArray(collect.ids)) {
+        collect.ids.push(c.id);
+        if (collect.trackIds) collect.trackIds.add(c.trackId);
+      }
+    }
+    return shift;
+  }
+
+  /* 将 planTimelineMoveInsertion 的计划落到 timeline：
+     1) 源块按波纹删闭合（源块之后片段左移 blockSpan）；
+     2) 落点处按波纹插入右移 blockSpan（压缩后位于落点及之后的片段）；
+     3) 同轨时两者叠加，源与目标之后的片段净位移为 0；跨轨时分别作用于源轨与目标轨；
+     4) syncLock 开启时对其它未锁定轨道套用同样的“源闭合 + 落点插入”组合；
+     5) 最后清除任何残留重叠并处理音频 overlayOffset。 */
+  function applyMoveInsertionPlan(timeline, plan, movingClips, movingIdSet, opts) {
+    const tl = timeline;
+    const o = opts && typeof opts === "object" ? opts : {};
+    const clips = tl.clips || [];
+    const shiftedIds = [];
+    const shiftedTrackIds = new Set();
+    const oldStarts = new Map(movingClips.map((m) => [m.id, Number(m.timelineStartSec) || 0]));
+    const sourceTrackIds = new Set(movingClips.map((m) => m.trackId));
+    const delta = round3(Number(plan.deltaSec) || 0);
+    const primarySourceTrackId = plan.sourceTrackId || plan.primaryTrackId || movingClips[0].trackId;
+    const crossTargetTrackId = plan.targetTrackId || null;
+    const primaryMoving = movingClips.filter((m) => m.trackId === primarySourceTrackId);
+    const blockMin = Number.isFinite(Number(plan.sourceBlockMinSec))
+      ? Number(plan.sourceBlockMinSec)
+      : (Number(oldStarts.get(movingClips[0].id)) || 0);
+    let computedMax = blockMin;
+    for (const m of (primaryMoving.length ? primaryMoving : movingClips)) {
+      const st = Math.max(0, Number(oldStarts.get(m.id)) || 0);
+      computedMax = Math.max(computedMax, st + Math.max(0.05, Number(m.durationSec) || 0));
+    }
+    const blockMax = Number.isFinite(Number(plan.sourceBlockMaxSec)) ? Number(plan.sourceBlockMaxSec) : computedMax;
+    const blockSpan = round3(Math.max(0.05, Number(plan.sourceBlockSpanSec) || (blockMax - blockMin) || 0.05));
+    const insStart = Number.isFinite(Number(plan.insertionStartSec)) ? Number(plan.insertionStartSec) : blockMin + delta;
+    const EPS = 0.005;
+    const setStationaryStart = (c, nextStart) => {
+      const ns = round3(Math.max(0, nextStart));
+      const prev = Number(c.timelineStartSec) || 0;
+      if (Math.abs(ns - prev) > 0.0005) {
+        c.timelineStartSec = ns;
+        shiftedIds.push(c.id);
+        shiftedTrackIds.add(c.trackId);
+      }
+    };
+    const rippleStationaryOnTrack = (trackId, mode) => {
+      for (const c of clips) {
+        if (!c || c.trackId !== trackId || movingIdSet.has(c.id)) continue;
+        const orig = Math.max(0, Number(c.timelineStartSec) || 0);
+        let s = orig;
+        if (mode === "same" || mode === "sync") {
+          if (orig >= blockMax - EPS) s = Math.max(0, s - blockSpan);
+          if (s >= insStart - EPS) s += blockSpan;
+        } else if (mode === "source") {
+          if (orig >= blockMax - EPS) s = Math.max(0, s - blockSpan);
+        } else if (mode === "target") {
+          if (orig >= insStart - EPS) s += blockSpan;
+        }
+        setStationaryStart(c, s);
+      }
+    };
+    if (!crossTargetTrackId) {
+      rippleStationaryOnTrack(primarySourceTrackId, "same");
+    } else {
+      rippleStationaryOnTrack(primarySourceTrackId, "source");
+      rippleStationaryOnTrack(crossTargetTrackId, "target");
+    }
+    // 多轨选区里非主源轨：各自按本轨移动块跨度做“源闭合 + 新位置插入”，共享同一 delta
+    for (const tid of sourceTrackIds) {
+      if (tid === primarySourceTrackId) continue;
+      const tm = movingClips.filter((m) => m.trackId === tid);
+      if (!tm.length) continue;
+      let tMin = Infinity;
+      let tMax = -Infinity;
+      for (const m of tm) {
+        const st = Math.max(0, Number(oldStarts.get(m.id)) || 0);
+        const ed = st + Math.max(0.05, Number(m.durationSec) || 0);
+        if (st < tMin) tMin = st;
+        if (ed > tMax) tMax = ed;
+      }
+      const tSpan = round3(Math.max(0.05, tMax - tMin));
+      const tIns = round3(Math.max(0, tMin + delta));
+      for (const c of clips) {
+        if (!c || c.trackId !== tid || movingIdSet.has(c.id)) continue;
+        const orig = Math.max(0, Number(c.timelineStartSec) || 0);
+        let s = orig;
+        if (orig >= tMax - EPS) s = Math.max(0, s - tSpan);
+        if (s >= tIns - EPS) s += tSpan;
+        setStationaryStart(c, s);
+      }
+    }
+    if (o.syncLock && plan.syncEligible && blockSpan > 0.0005) {
+      for (const tr of tl.tracks || []) {
+        if (!tr || tr.locked) continue;
+        if (sourceTrackIds.has(tr.id)) continue;
+        if (crossTargetTrackId && tr.id === crossTargetTrackId) continue;
+        rippleStationaryOnTrack(tr.id, "sync");
+      }
+    }
+    for (const m of movingClips) {
+      const orig = Number(oldStarts.get(m.id)) || 0;
+      m.timelineStartSec = round3(Math.max(0, orig + delta));
+      if (crossTargetTrackId) m.trackId = crossTargetTrackId;
+    }
+    const movedTracks = new Set(movingClips.map((m) => m.trackId));
+    for (const tid of movedTracks) {
+      const movedIntervals = movingClips
+        .filter((m) => m.trackId === tid)
+        .map((m) => {
+          const st = Number(m.timelineStartSec) || 0;
+          return { start: st, end: st + Math.max(0.05, Number(m.durationSec) || 0) };
+        });
+      pushStationariesClearOfMoved(tl, tid, movingIdSet, movedIntervals, { ids: shiftedIds, trackIds: shiftedTrackIds });
+    }
+    if (o.decoupleAudioOverlays) {
+      for (const m of movingClips) {
+        if (m.kind !== "audio") continue;
+        const oldStart = oldStarts.get(m.id) || 0;
+        const actualDelta = round3((Number(m.timelineStartSec) || 0) - oldStart);
+        if (Math.abs(actualDelta) > 1e-4) {
+          const nextOff = round3((Number(m.overlayOffsetSec) || 0) - actualDelta);
+          if (Math.abs(nextOff) > 1e-4) m.overlayOffsetSec = nextOff;
+          else delete m.overlayOffsetSec;
+        }
+      }
+    }
+    return {
+      shiftedClipIds: Array.from(new Set(shiftedIds)),
+      shiftedTrackIds: Array.from(shiftedTrackIds),
+    };
+  }
+
+  /* 同步锁：主轨（视频）插入/波纹删除后，其它未锁定轨道（音频/注释/其它视频）里位于
+     切点之后的片段随之整体平移，避免音画错位。
+     direction = +1 右推（插入），-1 左移（删除）。
+     左移时若会压到切点前方跨越的片段，则整轨放弃平移（全有或全无，不产生重叠）。 */
+  function syncShiftOtherTracks(timeline, originTrackId, cutStart, cutEnd, amountSec, direction, excludeIds, collect) {
+    const ex = normalizeExcludeSet(excludeIds);
+    const amt = round3(Math.max(0, Number(amountSec) || 0));
+    if (amt <= 0.0005) return 0;
+    let moved = 0;
+    for (const tr of (timeline && timeline.tracks) || []) {
+      if (!tr || tr.id === originTrackId || tr.locked) continue;
+      if (collect && collect.skipTrackIds && collect.skipTrackIds.has(tr.id)) continue;
+      const trClips = ((timeline && timeline.clips) || []).filter((c) => c && c.trackId === tr.id && !ex.has(c.id));
+      const threshold = direction > 0 ? cutStart - 0.01 : cutEnd - 0.01;
+      const after = trClips.filter((c) => (Number(c.timelineStartSec) || 0) >= threshold);
+      if (!after.length) continue;
+      if (direction < 0) {
+        const firstStart = Math.min(...after.map((c) => Number(c.timelineStartSec) || 0));
+        let prevEnd = 0;
+        for (const c of trClips) {
+          if (after.includes(c)) continue;
+          const st = Number(c.timelineStartSec) || 0;
+          if (st < threshold) prevEnd = Math.max(prevEnd, st + Math.max(0.05, Number(c.durationSec) || 0));
+        }
+        if (firstStart - amt < prevEnd - 0.005 || firstStart - amt < -0.005) continue;
+      }
+      for (const c of after) {
+        c.timelineStartSec = round3(Math.max(0, Number(c.timelineStartSec) + (direction > 0 ? amt : -amt)));
+        moved++;
+        if (collect && Array.isArray(collect.ids)) {
+          collect.ids.push(c.id);
+          if (collect.trackIds) collect.trackIds.add(c.trackId);
+        }
+      }
+    }
+    return moved;
+  }
+
+  function isMainSyncKind(kind) {
+    return kind === "video" || kind === "image";
+  }
+
   function applyTimelineOp(timeline, op) {
     const tl = normalizeTimeline(timeline);
     const o = op && typeof op === "object" ? op : {};
@@ -9292,7 +10185,23 @@
                   existing.timelineStartSec = round3(Math.max(0, Number(existing.timelineStartSec) + rippledShiftSec));
                 }
               }
+              if (o.syncLock && isMainSyncKind(kind)) {
+                syncShiftOtherTracks(tl, targetTr.id, gap.endSec, gap.endSec, rippledShiftSec, +1, null);
+              }
             }
+          }
+        } else if (o.insertPush) {
+          const ins = findInsertPoint(tl, targetTr.id, desiredStart);
+          startSec = ins.startSec;
+          if (ins.overlapped) {
+            // 落点压在已有片段上：插入并把后方内容整体挤向时间后方
+            rippledShiftSec = round3(dur);
+            pushTrackClipsRight(tl, targetTr.id, startSec, rippledShiftSec, null);
+            if (o.syncLock && isMainSyncKind(kind)) {
+              syncShiftOtherTracks(tl, targetTr.id, startSec, startSec, rippledShiftSec, +1, null);
+            }
+          } else {
+            startSec = findNonOverlappingStart(tl, targetTr.id, startSec, dur, null);
           }
         } else {
           startSec = findNonOverlappingStart(tl, targetTr.id, desiredStart, dur, null);
@@ -9539,6 +10448,43 @@
     if (type === "move_clip") {
       const c = clips.find((x) => x && x.id === o.clipId);
       if (!c) return { ok: false, error: "片段不存在" };
+      const useInsertMove = !o.allowOverlap && !!(o.rippleIntoGap || o.insertPush || o.insertMode);
+      if (useInsertMove) {
+        const srcTrack = (tl.tracks || []).find((t) => t && t.id === c.trackId);
+        if (srcTrack && srcTrack.locked) return { ok: false, error: "轨道已锁定，无法移动片段" };
+        let targetTrackId = c.trackId;
+        if (o.trackId) {
+          const kindHint = c.kind === "audio" ? "audio" : c.kind === "text" ? "text" : "video";
+          const existingTarget = (tl.tracks || []).find((t) => t && t.id === o.trackId);
+          if (existingTarget && existingTarget.locked) return { ok: false, error: "目标轨道已锁定" };
+          const targetTrack = ensureTrackExists(tl, o.trackId, kindHint);
+          if (targetTrack) targetTrackId = targetTrack.id;
+        }
+        const oldStart = Number(c.timelineStartSec) || 0;
+        const desired = o.timelineStartSec !== undefined ? Math.max(0, Number(o.timelineStartSec) || 0) : oldStart;
+        const plan = planTimelineMoveInsertion(tl, {
+          clipId: c.id,
+          targetTrackId: targetTrackId !== c.trackId ? targetTrackId : undefined,
+          deltaSec: desired - oldStart,
+          probeSec: o.insertAtSec,
+          leadClipId: c.id,
+          allowAnyKindTarget: true,
+        });
+        if (!plan.ok) return { ok: false, error: plan.error || "无法计算插入位置", timeline: tl };
+        const movingIdSet = new Set([c.id]);
+        const applied = applyMoveInsertionPlan(tl, plan, [c], movingIdSet, o);
+        return {
+          ok: true,
+          timeline: tl,
+          clip: c,
+          deltaSec: plan.deltaSec,
+          inserted: plan.inserted,
+          insertMode: plan.mode,
+          rippledShiftSec: plan.rippledShiftSec,
+          shiftedClipIds: applied.shiftedClipIds,
+          shiftedTrackIds: applied.shiftedTrackIds,
+        };
+      }
       let targetTrackId = c.trackId;
       if (o.trackId) {
         const kindHint = c.kind === "audio" ? "audio" : c.kind === "text" ? "text" : "video";
@@ -9577,6 +10523,29 @@
         if (targetTr && !targetTr.locked && targetTr.kind === srcKind) {
           nextTrackId = targetTr.id;
         }
+      }
+      const useInsertMove = !o.allowOverlap && !!(o.rippleIntoGap || o.insertPush || o.insertMode);
+      if (useInsertMove) {
+        const plan = planTimelineMoveInsertion(tl, {
+          clipIds: moving.map((m) => m.id),
+          targetTrackId: nextTrackId || undefined,
+          deltaSec: rawDelta,
+          probeSec: o.insertAtSec,
+          leadClipId: o.leadClipId,
+        });
+        if (!plan.ok) return { ok: false, error: plan.error || "无法计算插入位置", timeline: tl };
+        const applied = applyMoveInsertionPlan(tl, plan, moving, movingIdSet, o);
+        return {
+          ok: true,
+          timeline: tl,
+          deltaSec: plan.deltaSec,
+          movedCount: moving.length,
+          inserted: plan.inserted,
+          insertMode: plan.mode,
+          rippledShiftSec: plan.rippledShiftSec,
+          shiftedClipIds: applied.shiftedClipIds,
+          shiftedTrackIds: applied.shiftedTrackIds,
+        };
       }
       let minDelta = -Infinity;
       let maxDelta = Infinity;
@@ -9732,6 +10701,9 @@
             c.timelineStartSec = round3(Math.max(0, Number(c.timelineStartSec) - gap));
           }
         }
+        if (o.syncLock && isMainSyncKind(removed.kind)) {
+          syncShiftOtherTracks(tl, removed.trackId, rStart, rStart + gap, gap, -1, null);
+        }
       }
       return { ok: true, timeline: tl, removed };
     }
@@ -9747,19 +10719,20 @@
           if (!byTrack.has(r.trackId)) byTrack.set(r.trackId, []);
           byTrack.get(r.trackId).push(r);
         }
-        for (const [, arr] of byTrack.entries()) {
-          arr.sort((a, b) => (Number(b.timelineStartSec) || 0) - (Number(a.timelineStartSec) || 0));
-          for (const rem of arr) {
-            const i = clips.findIndex((x) => x && x.id === rem.id);
-            if (i < 0) continue;
-            clips.splice(i, 1);
-            const gap = Math.max(0, Number(rem.durationSec) || 0);
-            const rStart = Number(rem.timelineStartSec) || 0;
-            for (const c of clips) {
-              if (c.trackId === rem.trackId && (Number(c.timelineStartSec) || 0) >= rStart + gap - 0.01) {
-                c.timelineStartSec = round3(Math.max(0, Number(c.timelineStartSec) - gap));
-              }
+        // 先整体摘除，再按起点从后往前逐个波纹（前方坐标不受影响，同步轨不会被待删片段阻挡）
+        const orderedRem = removedList.slice().sort((a, b) => (Number(b.timelineStartSec) || 0) - (Number(a.timelineStartSec) || 0));
+        tl.clips = clips.filter((x) => !x || !idSet.has(x.id));
+        const liveClips = tl.clips;
+        for (const rem of orderedRem) {
+          const gap = Math.max(0, Number(rem.durationSec) || 0);
+          const rStart = Number(rem.timelineStartSec) || 0;
+          for (const c of liveClips) {
+            if (c && c.trackId === rem.trackId && (Number(c.timelineStartSec) || 0) >= rStart + gap - 0.01) {
+              c.timelineStartSec = round3(Math.max(0, Number(c.timelineStartSec) - gap));
             }
+          }
+          if (o.syncLock && isMainSyncKind(rem.kind)) {
+            syncShiftOtherTracks(tl, rem.trackId, rStart, rStart + gap, gap, -1, null);
           }
         }
       } else {
@@ -9780,6 +10753,10 @@
           c.timelineStartSec = round3(Math.max(0, Number(c.timelineStartSec) - gapDur));
           shifted++;
         }
+      }
+      const gapTrack = (tl.tracks || []).find((t) => t && t.id === trId);
+      if (o.syncLock && gapTrack && gapTrack.kind === "video") {
+        shifted += syncShiftOtherTracks(tl, trId, startSec, endSec, gapDur, -1, null);
       }
       return { ok: true, timeline: tl, gapDur, shifted };
     }
@@ -12024,7 +13001,7 @@
     if (!matchedAssets.length) {
       for (const r of Array.isArray(shot.refs) ? shot.refs : []) {
         if (!r || !r.assetId || seen.has(r.assetId)) continue;
-        const a = effAssets.find((x) => x && x.id === r.assetId);
+        const a = findAssetByIdOrAlias(effAssets, r.assetId);
         if (a) { seen.add(a.id); matchedAssets.push(a); }
         if (matchedAssets.length >= 4) break;
       }
@@ -12935,6 +13912,7 @@
     collectAssetUsageMap,
     formatAssetUsageLine,
     collectAllWorkAssets,
+    syncCharacterVoiceAssets,
     assetMergeStem,
     groupAssetLibraryEntries,
     normalizeGridRect,
@@ -13004,6 +13982,11 @@
     resolveShotMediaSlotBindings,
     findAssetRefByToken,
     findNamedAssetRefSpans,
+    assetAliasKeys,
+    assetLegacyIdsOf,
+    assetMatchesAlias,
+    findAssetByIdOrAlias,
+    migrateLegacyAssetRefs,
     findAssetByHandle,
     parseAssetHandles,
     resolveShotAssets,
@@ -13076,6 +14059,7 @@
     computeClipPostProcessMeta,
     detachClipAudioOnTimeline,
     applyTimelineOp,
+    planTimelineMoveInsertion,
     SPEED_MIN,
     SPEED_MAX,
     SPEED_TICKS,
@@ -13084,6 +14068,7 @@
     stepSpeed,
     computeTrackGaps,
     findTrackGapAt,
+  findInsertPoint,
     getNonOverlapBounds,
     findNonOverlappingStart,
     hasBoundedSourceMedia,

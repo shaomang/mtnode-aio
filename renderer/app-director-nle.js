@@ -127,6 +127,7 @@
     scrollTop: 0,
     pendingScrollLeft: null,
     zoomRefs: null,
+    viewRefs: null,
     nativeDragEndBound: false,
     lastRawExportDir: "",
   };
@@ -136,6 +137,8 @@
     document.querySelectorAll(".dr-nle-tile.is-dragging").forEach((t) => t.classList.remove("is-dragging"));
     document.querySelectorAll(".dr-nle-inner.is-dragging").forEach((n) => n.classList.remove("is-dragging"));
     document.querySelectorAll(".dr-nle-drop-ghost").forEach((g) => { g.style.display = "none"; });
+    document.querySelectorAll(".dr-nle-move-ghost").forEach((g) => { if (g.parentNode) g.parentNode.removeChild(g); });
+    document.querySelectorAll(".dr-nle-clip.is-dragging-src").forEach((c) => c.classList.remove("is-dragging-src"));
     document.querySelectorAll(".dr-nle-snap-guide").forEach((g) => { g.style.display = "none"; });
     document.querySelectorAll(".dr-nle-lane.drag-over").forEach((l) => l.classList.remove("drag-over"));
     document.querySelectorAll(".dr-nle-edge-zone.active").forEach((z) => z.classList.remove("active"));
@@ -172,6 +175,7 @@
     if (st && typeof st.createThumbImg === "function") return st.createThumbImg(p, opts);
     const o = opts && typeof opts === "object" ? opts : {};
     const img = document.createElement("img");
+    img.draggable = false;
     img.loading = "lazy";
     img.decoding = "async";
     const segs = String(p || "").replace(/\\/g, "/").split("/").filter(Boolean).map((s) => encodeURIComponent(s)).join("/");
@@ -608,6 +612,16 @@
   }
 
   // 视口虚拟化 1:1 物理像素波形 + Canvas 整数像素音量增益线（永不模糊）
+  function readWavePalette() {
+    const cs = getComputedStyle(document.documentElement);
+    return {
+      cGreen: (cs.getPropertyValue("--green") || "#34d399").trim(),
+      cMuted: (cs.getPropertyValue("--muted") || "#94a3b8").trim(),
+      cOrange: (cs.getPropertyValue("--orange") || "#fb923c").trim(),
+      cRed: (cs.getPropertyValue("--red") || "#f87171").trim(),
+    };
+  }
+
   function drawAudioClipWaveform(clipEl, entry, clip, tr, lanesWrap, opts) {
     if (!clipEl || !clip) return;
     const canvas = clipEl.querySelector(".dr-nle-clip-wave");
@@ -616,7 +630,7 @@
     const px = Math.max(0.1, Number(nle.pxPerSec) || 48);
     const clipLeft = (Number(clip.timelineStartSec) || 0) * px;
     const clipW = Math.max(6, (Number(clip.durationSec) || 0) * px);
-    const cssH = Math.max(20, clipEl.clientHeight || 46);
+    const cssH = Math.max(20, (opts && opts.clipHeightPx) || clipEl.clientHeight || 46);
 
     const scrollLeft = lanesWrap ? lanesWrap.scrollLeft : 0;
     const viewW = (lanesWrap && lanesWrap.clientWidth) ? lanesWrap.clientWidth : Math.max(clipW, 1200);
@@ -644,11 +658,8 @@
     g.setTransform(1, 0, 0, 1, 0, 0);
     g.clearRect(0, 0, W, H);
 
-    const cs = getComputedStyle(document.documentElement);
-    const cGreen = (cs.getPropertyValue("--green") || "#34d399").trim();
-    const cMuted = (cs.getPropertyValue("--muted") || "#94a3b8").trim();
-    const cOrange = (cs.getPropertyValue("--orange") || "#fb923c").trim();
-    const cRed = (cs.getPropertyValue("--red") || "#f87171").trim();
+    const pal = (opts && opts.palette) || readWavePalette();
+    const { cGreen, cMuted, cOrange, cRed } = pal;
 
     const isMuted = !!(clip.muted || (tr && tr.muted));
     const clipVol = Math.max(0, Math.min(2.0, numOr(clip.volume, 1)));
@@ -882,6 +893,25 @@
     return Math.max(0, Math.min(1, level));
   }
 
+  function paintAudioWavesNow(targetInner, targetLanesWrap, tl, clipHeightLookup) {
+    if (!targetInner || !tl) return;
+    const palette = readWavePalette();
+    const clipMap = new Map();
+    const trMap = new Map();
+    for (const c of (tl.clips || [])) if (c) clipMap.set(c.id, c);
+    for (const t of (tl.tracks || [])) if (t) trMap.set(t.id, t);
+    targetInner.querySelectorAll(".dr-nle-clip.kind-audio[data-clip-id]").forEach((clipEl) => {
+      const c = clipMap.get(clipEl.dataset.clipId);
+      if (!c) return;
+      const tr = trMap.get(c.trackId);
+      const entry = c.path ? nle.waveDataCache.get(c.path) : null;
+      if (!entry) return;
+      const activeGain = !!clipEl.querySelector(".dr-nle-vol-overlay.dragging, .dr-nle-vol-hit-path:hover, .dr-nle-vol-kf:hover, .dr-nle-vol-hit.dragging, .dr-nle-vol-hit:hover");
+      const clipHeightPx = clipHeightLookup ? clipHeightLookup(tr) : undefined;
+      drawAudioClipWaveform(clipEl, entry, c, tr, targetLanesWrap, { activeGain, palette, clipHeightPx });
+    });
+  }
+
   function scheduleWaveRepaint() {
     if (nle.waveRafId) return;
     nle.waveRafId = requestAnimationFrame(() => {
@@ -890,14 +920,7 @@
       const ctx = nle.ctxRef;
       if (!zr || !zr.inner || !zr.inner.isConnected || !ctx || !ctx.chapter) return;
       const tl = ensureTimeline(ctx.chapter, ctx.project);
-      zr.inner.querySelectorAll(".dr-nle-clip.kind-audio[data-clip-id]").forEach((clipEl) => {
-        const cid = clipEl.dataset.clipId;
-        const c = (tl.clips || []).find((x) => x && x.id === cid);
-        if (!c) return;
-        const tr = (tl.tracks || []).find((t) => t && t.id === c.trackId);
-        const activeGain = !!clipEl.querySelector(".dr-nle-vol-overlay.dragging, .dr-nle-vol-hit-path:hover, .dr-nle-vol-kf:hover, .dr-nle-vol-hit.dragging, .dr-nle-vol-hit:hover");
-        drawAudioClipWaveform(clipEl, c.path ? nle.waveDataCache.get(c.path) : null, c, tr, zr.lanesWrap, { activeGain });
-      });
+      paintAudioWavesNow(zr.inner, zr.lanesWrap, tl);
     });
   }
 
@@ -1289,6 +1312,8 @@
       qEl.style.width = `${cueW}px`;
       qEl.dataset.startSec = String(qc.timelineStartSec);
       qEl.dataset.endSec = String(qc.timelineEndSec);
+      qEl.dataset.clipId = clip.id;
+      qEl.dataset.cueId = qc.id || "";
       qEl.title = `${qc.text} (${qc.timelineStartSec.toFixed(3)}s – ${qc.timelineEndSec.toFixed(3)}s) · 单击右侧编辑 · 双击播放 · 右键复制 @引用`;
       if (hasWords) {
         qc.words.forEach((w) => {
@@ -1376,6 +1401,8 @@
       cEl.style.setProperty("--inst-color", ic.color || "#f5b82e");
       cEl.dataset.startSec = String(ic.timelineStartSec);
       cEl.dataset.endSec = String(ic.timelineEndSec);
+      cEl.dataset.clipId = clip.id;
+      cEl.dataset.cueId = ic.id || "";
       cEl.title = `${dispTxt} (${ic.timelineStartSec.toFixed(3)}s – ${ic.timelineEndSec.toFixed(3)}s)${ic.detail ? "\n" + ic.detail : ""}\n单击查看 · 双击播放 · 右键管理/复制 @引用`;
       cEl.addEventListener("click", (ev) => {
         ev.stopPropagation();
@@ -1387,7 +1414,7 @@
         nle.selectedInstCue = { clipId: clip.id, cueId: ic.id };
         nle.playheadSec = ic.timelineStartSec;
         syncMonitorAt(ic.timelineStartSec);
-        if (refCtx && refCtx.rerender) refCtx.rerender();
+        softRefreshCurrentNle({ selectionOnly: true });
       });
       cEl.addEventListener("dblclick", (ev) => {
         ev.stopPropagation();
@@ -1822,9 +1849,54 @@
   }
 
   function pushUndo(tl) {
+    // 全局 MTDirector.undo 接管撤销栈时跳过冗余整轨深拷贝，避免拖拽起手卡顿
+    if (window.MTDirector && typeof window.MTDirector.undo === "function") return;
     nle.undoStack.push(C().clone(tl));
     if (nle.undoStack.length > 50) nle.undoStack.shift();
     nle.redoStack = [];
+  }
+
+  // 拖拽 pointermove 合帧：每个 rAF 最多执行一次重活；松手前 flush 保证最终位置不丢
+  function makeRafBatcher(run) {
+    let pending = null;
+    let rafId = 0;
+    const flush = () => {
+      if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
+      if (pending == null) return;
+      const ev = pending;
+      pending = null;
+      run(ev);
+    };
+    const schedule = (ev) => {
+      pending = ev;
+      if (rafId) return;
+      rafId = requestAnimationFrame(() => {
+        rafId = 0;
+        if (pending == null) return;
+        const p = pending;
+        pending = null;
+        run(p);
+      });
+    };
+    return { schedule, flush };
+  }
+
+  function saveNleChange(ctx, immediate) {
+    const c = ctx || nle.ctxRef;
+    if (!c || typeof c.saveProject !== "function") return;
+    if (immediate) c.saveProject();
+    else c.saveProject({ debounce: true, coalesceHistory: false, delayMs: 450 });
+  }
+
+  function softRefreshCurrentNle(opts) {
+    const vr = nle.viewRefs;
+    if (vr && vr.root && vr.root.isConnected && typeof vr.softRefreshNle === "function") {
+      vr.softRefreshNle(opts);
+      return true;
+    }
+    const ctx = nle.ctxRef;
+    if (ctx && typeof ctx.rerender === "function") ctx.rerender();
+    return false;
   }
 
   function canUndoAny() {
@@ -1892,8 +1964,11 @@
     ctx.chapter.timeline = r.timeline;
     if (r.clip) setSingleSelection(r.clip.id, { keepSubShot: !!(opts && opts.keepSubShot) });
     else if (r.left) setSingleSelection(r.left.id);
-    ctx.saveProject();
-    if (!opts || !opts.skipRender) ctx.rerender();
+    saveNleChange(ctx, !!(opts && opts.immediateSave));
+    if (!opts || !opts.skipRender) {
+      if (opts && opts.fullRender) ctx.rerender();
+      else softRefreshCurrentNle();
+    }
     return r;
   }
 
@@ -2625,7 +2700,7 @@
               if (moved) {
                 runOp({ type: "update_clip", clipId: c.id, posX: C().round2(curX), posY: C().round2(curY) });
               } else {
-                ctx.rerender();
+                softRefreshCurrentNle({ selectionOnly: true });
               }
             };
             window.addEventListener("pointermove", onMove);
@@ -2929,7 +3004,7 @@
     const g = nle.selectedGap;
     if (!g) return false;
     nle.selectedGap = null;
-    return !!runOp({ type: "delete_gap", trackId: g.trackId, startSec: g.startSec, endSec: g.endSec });
+    return !!runOp({ type: "delete_gap", trackId: g.trackId, startSec: g.startSec, endSec: g.endSec, syncLock: !!nle.audioSyncLock });
   }
 
   function deleteSelected(ripple) {
@@ -2946,9 +3021,9 @@
     nle.selectedClipIds.clear();
     nle.selectedSubShotId = "";
     if (ids.length === 1) {
-      runOp({ type: ripple ? "ripple_delete" : "delete_clip", clipId: ids[0] });
+      runOp({ type: ripple ? "ripple_delete" : "delete_clip", clipId: ids[0], syncLock: !!nle.audioSyncLock });
     } else {
-      runOp({ type: ripple ? "ripple_delete_clips" : "delete_clips", clipIds: ids });
+      runOp({ type: ripple ? "ripple_delete_clips" : "delete_clips", clipIds: ids, syncLock: !!nle.audioSyncLock });
     }
   }
 
@@ -3832,7 +3907,7 @@
           e.preventDefault();
           setSingleSelection("");
           nle.selectedGap = null;
-          ctx.rerender();
+          softRefreshCurrentNle({ selectionOnly: true });
         }
       } else if ((e.key === "f" || e.key === "F") && !e.ctrlKey && !e.metaKey && !e.altKey) {
         if (hasBlockingOverlay()) return;
@@ -3840,10 +3915,10 @@
         setNleFullscreen(!nle.fullscreen);
       } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "d") {
         if (nle.selectedClipId) { e.preventDefault(); duplicateSelected(); }
-      } else if (e.key === "v" || e.key === "V") { nle.tool = "select"; ctx.rerender(); }
-      else if (e.key === "b" || e.key === "B") { nle.tool = "razor"; ctx.rerender(); }
+      } else if (e.key === "v" || e.key === "V") { nle.tool = "select"; softRefreshCurrentNle({ skipInspector: true, skipMonitor: true }); }
+      else if (e.key === "b" || e.key === "B") { nle.tool = "razor"; softRefreshCurrentNle({ skipInspector: true, skipMonitor: true }); }
       else if (e.key === "s" || e.key === "S") { e.preventDefault(); splitAtPlayhead(); }
-      else if (e.key === "n" || e.key === "N") { nle.snap = !nle.snap; ctx.rerender(); }
+      else if (e.key === "n" || e.key === "N") { nle.snap = !nle.snap; softRefreshCurrentNle({ skipTimeline: true, skipInspector: true, skipMonitor: true }); }
       else if (e.key === "Delete" || e.key === "Backspace") {
         if (nle.selectedClipIds.size || nle.selectedClipId || nle.selectedGap) {
           e.preventDefault();
@@ -6469,9 +6544,9 @@
     const bar = el("div", "dr-nle-tl-bar");
     const hasDelTarget = !!(nle.selectedClipIds.size || nle.selectedClipId || nle.selectedGap);
     const tSel = el("button", "dr-btn sm" + (nle.tool === "select" ? " on" : ""), "选择(V)");
-    tSel.onclick = () => { nle.tool = "select"; rerender(); };
+    tSel.onclick = () => { nle.tool = "select"; softRefreshCurrentNle({ skipInspector: true, skipMonitor: true }); };
     const tRaz = el("button", "dr-btn sm" + (nle.tool === "razor" ? " on" : ""), "剃刀(B)");
-    tRaz.onclick = () => { nle.tool = "razor"; rerender(); };
+    tRaz.onclick = () => { nle.tool = "razor"; softRefreshCurrentNle({ skipInspector: true, skipMonitor: true }); };
     const bSpl = el("button", "dr-btn sm", "分割(S)");
     bSpl.onclick = splitAtPlayhead;
     const bDel = el("button", "dr-btn sm bad", "删除");
@@ -6481,7 +6556,7 @@
     bRipple.disabled = !hasDelTarget;
     bRipple.onclick = () => deleteSelected(true);
     const bSnap = el("button", "dr-btn sm" + (nle.snap ? " on" : ""), "磁吸(N)");
-    bSnap.onclick = () => { nle.snap = !nle.snap; rerender(); };
+    bSnap.onclick = () => { nle.snap = !nle.snap; softRefreshCurrentNle({ skipTimeline: true, skipInspector: true, skipMonitor: true }); };
     const beatCfgTop = C().resolveTimelineBeatConfig ? C().resolveTimelineBeatConfig(tl, chapter, project) : null;
     const structTop = C().collectTimelineAudioStructure ? C().collectTimelineAudioStructure(tl, chapter, project) : { sections: [], markers: [] };
     const bRuler = el("button", "dr-btn sm" + (nle.rulerMode === "bars" ? " on" : ""), nle.rulerMode === "bars" ? "小节:拍" : "秒/帧");
@@ -6492,16 +6567,16 @@
         return;
       }
       nle.rulerMode = nle.rulerMode === "bars" ? "time" : "bars";
-      rerender();
+      softRefreshCurrentNle({ skipInspector: true, skipMonitor: true });
     };
     const bBeatSnap = el("button", "dr-btn sm" + (nle.beatSnap ? " on" : ""), nle.beatSubdiv === 2 ? "吸附半拍" : "吸附拍");
     bBeatSnap.title = "点击切换拍点吸附（有 BPM 时生效），右键切换 1拍 / 半拍";
-    bBeatSnap.onclick = () => { nle.beatSnap = !nle.beatSnap; rerender(); };
+    bBeatSnap.onclick = () => { nle.beatSnap = !nle.beatSnap; softRefreshCurrentNle({ skipInspector: true, skipMonitor: true }); };
     bBeatSnap.oncontextmenu = (ev) => {
       ev.preventDefault();
       nle.beatSubdiv = nle.beatSubdiv === 2 ? 1 : 2;
       nle.beatSnap = true;
-      rerender();
+      softRefreshCurrentNle({ skipInspector: true, skipMonitor: true });
     };
     const bWaveMode = el("button", "dr-btn sm" + (nle.waveColorMode === "rgb3" ? " on" : ""), nle.waveColorMode === "rgb3" ? "三频彩波" : "单色波形");
     bWaveMode.title = "切换分层三频段波形（低频红=鼓/贝斯 · 中频黄=人声/琴 · 高频青=镲/弦乐 + 能量线）与单色波形";
@@ -6548,9 +6623,11 @@
       };
     }
     const bUndo = el("button", "dr-btn sm", "撤销");
+    bUndo.id = "drNleUndoBtn";
     bUndo.disabled = !canUndoAny();
     bUndo.onclick = doUndo;
     const bRedo = el("button", "dr-btn sm", "重做");
+    bRedo.id = "drNleRedoBtn";
     bRedo.disabled = !canRedoAny();
     bRedo.onclick = doRedo;
     const bSub = el("button", "dr-btn sm", "+ 注释");
@@ -6668,16 +6745,20 @@
     const bAudioLock = el("button", "dr-btn sm dr-nle-lock-btn " + (nle.audioSyncLock ? "on is-locked" : "is-unlocked"));
     bAudioLock.type = "button";
     bAudioLock.id = "drNleAudioLockBtn";
-    bAudioLock.dataset.audioSyncLock = nle.audioSyncLock ? "1" : "0";
-    bAudioLock.title = nle.audioSyncLock
-      ? "音频联动已锁定：移动音频时，歌词轨、乐器轨、段落/标针与拍点网格将同步移动。点击解锁以单独移动音频对轨。"
-      : "音频联动已解锁：移动音频时仅移动音频片段本身，歌词/乐器/段落/标针/拍点保持原位不动，方便对轨。点击重新锁定。";
-    bAudioLock.innerHTML = nle.audioSyncLock
-      ? '<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="7" width="10" height="7" rx="1.6"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"/></svg><span>联动</span>'
-      : '<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="7" width="10" height="7" rx="1.6"/><path d="M5.5 7V5a2.5 2.5 0 0 1 4.8-1"/></svg><span>已解锁</span>';
+    const renderAudioLockBtnState = () => {
+      bAudioLock.className = "dr-btn sm dr-nle-lock-btn " + (nle.audioSyncLock ? "on is-locked" : "is-unlocked");
+      bAudioLock.dataset.audioSyncLock = nle.audioSyncLock ? "1" : "0";
+      bAudioLock.title = nle.audioSyncLock
+        ? "音频联动已锁定：移动音频时，歌词轨、乐器轨、段落/标针与拍点网格将同步移动。点击解锁以单独移动音频对轨。"
+        : "音频联动已解锁：移动音频时仅移动音频片段本身，歌词/乐器/段落/标针/拍点保持原位不动，方便对轨。点击重新锁定。";
+      bAudioLock.innerHTML = nle.audioSyncLock
+        ? '<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="7" width="10" height="7" rx="1.6"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"/></svg><span>联动</span>'
+        : '<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="7" width="10" height="7" rx="1.6"/><path d="M5.5 7V5a2.5 2.5 0 0 1 4.8-1"/></svg><span>已解锁</span>';
+    };
+    renderAudioLockBtnState();
     bAudioLock.onclick = () => {
       nle.audioSyncLock = !nle.audioSyncLock;
-      rerender();
+      softRefreshCurrentNle({ skipTimeline: true, skipInspector: true, skipMonitor: true });
       notify(
         nle.audioSyncLock
           ? "已锁定音频联动：移动音频时附属内容将保持当前偏移同步移动"
@@ -6885,6 +6966,12 @@
     }, { passive: false });
 
     const inner = el("div", "dr-nle-inner");
+    inner.addEventListener("dragstart", (e) => {
+      if (!nle.draggingBinItem) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    });
     lanesWrap.appendChild(inner);
     tlBody.appendChild(lanesWrap);
     tlWrap.appendChild(tlBody);
@@ -7404,7 +7491,11 @@
       heads.appendChild(el("div", "dr-nle-heads-sb-pad", ""));
     }
 
+    let laneRenderers = null;
+
     function refreshTimelineInner() {
+      let renderClipEl = null;
+      let renderGapsInto = null;
       tl = ensureTimeline(chapter, project);
       const px = nle.pxPerSec;
       const totalSec = Math.max(10, effectiveTimelineTotalSec(tl, chapter) + 6);
@@ -7592,7 +7683,7 @@
                 nle.selectedMarkerKey = mKey;
                 nle.playheadSec = m.timeSec;
                 syncMonitorAt(m.timeSec);
-                rerender();
+                softRefreshCurrentNle({ selectionOnly: true });
               }
             };
             window.addEventListener("pointermove", onMove);
@@ -7613,7 +7704,7 @@
                   nle.selectedMarkerKey = mKey;
                   nle.playheadSec = m.timeSec;
                   syncMonitorAt(m.timeSec);
-                  rerender();
+                  softRefreshCurrentNle({ selectionOnly: true });
                 },
               },
               {
@@ -7859,8 +7950,8 @@
           }
         }
         notify(`已新建轨道「${addTrRes.track.name}」并放入素材`, "ok");
-        saveProject();
-        rerender();
+        saveNleChange(ctx);
+        softRefreshCurrentNle();
       };
 
       const previewDropOnTrack = (tr, e) => {
@@ -7924,7 +8015,13 @@
             ghostTxt = `${payload.label || "素材"} → ${targetTr.name}（插入空隙，后段右移 +${(dur - gap.durationSec).toFixed(1)}s）`;
           }
         } else {
-          previewSec = C().findNonOverlappingStart(tl, targetTr.id, targetSec, dur, null);
+          const insPt = C().findInsertPoint ? C().findInsertPoint(tl, targetTr.id, targetSec) : null;
+          if (insPt && insPt.overlapped) {
+            previewSec = insPt.startSec;
+            ghostTxt = `${payload.label || "素材"} → ${targetTr.name}（插入，后方内容右移 +${dur.toFixed(1)}s）`;
+          } else {
+            previewSec = C().findNonOverlappingStart(tl, targetTr.id, targetSec, dur, null);
+          }
         }
         inner.querySelectorAll(".dr-nle-lane.drag-over").forEach((ln) => ln.classList.remove("drag-over"));
         topEdge.classList.remove("active");
@@ -7996,6 +8093,8 @@
           durationSec: dur,
           sourceDurationSec: probedDur > 0 ? probedDur : undefined,
           rippleIntoGap: true,
+          insertPush: true,
+          syncLock: !!nle.audioSyncLock,
           showInPreview: true,
         }, payload.isVocal !== undefined ? {
           isVocal: !!payload.isVocal,
@@ -8054,8 +8153,9 @@
         const additive = ev.shiftKey || ev.ctrlKey || ev.metaKey;
         const baseIds = additive ? new Set(getSelectedIds(tl)) : new Set();
         let moved = false;
+        let clipRectsCache = null;
 
-        const onMove = (e2) => {
+        const runMarqueeMove = (e2) => {
           const cx = e2.clientX - innerRect.left;
           const cy = e2.clientY - innerRect.top;
           if (!moved && (Math.abs(cx - sx) > 4 || Math.abs(cy - sy) > 4)) moved = true;
@@ -8069,35 +8169,54 @@
           marquee.style.top = `${y1}px`;
           marquee.style.width = `${x2 - x1}px`;
           marquee.style.height = `${y2 - y1}px`;
-          const mLeft = innerRect.left + x1;
-          const mRight = innerRect.left + x2;
-          const mTop = innerRect.top + y1;
-          const mBot = innerRect.top + y2;
+          if (!clipRectsCache) {
+            clipRectsCache = Array.from(inner.querySelectorAll(".dr-nle-clip[data-clip-id]")).map((node) => {
+              const nr = node.getBoundingClientRect();
+              return {
+                node,
+                id: node.dataset.clipId,
+                left: nr.left - innerRect.left,
+                right: nr.right - innerRect.left,
+                top: nr.top - innerRect.top,
+                bottom: nr.bottom - innerRect.top,
+              };
+            });
+          }
           const nextSet = new Set(baseIds);
-          inner.querySelectorAll(".dr-nle-clip[data-clip-id]").forEach((node) => {
-            const nr = node.getBoundingClientRect();
-            const hit = nr.left < mRight && nr.right > mLeft && nr.top < mBot && nr.bottom > mTop;
-            if (hit) nextSet.add(node.dataset.clipId);
-            node.classList.toggle("selected", nextSet.has(node.dataset.clipId));
-          });
+          for (const it of clipRectsCache) {
+            const hit = it.left < x2 && it.right > x1 && it.top < y2 && it.bottom > y1;
+            if (hit) nextSet.add(it.id);
+            it.node.classList.toggle("selected", nextSet.has(it.id));
+          }
           nle.selectedClipIds = nextSet;
           nle.selectedClipId = Array.from(nextSet).pop() || "";
         };
+        const marqueeBatch = makeRafBatcher(runMarqueeMove);
+        const onMove = (e2) => {
+          if (e2.buttons === 0) { onUp(); return; }
+          marqueeBatch.schedule(e2);
+        };
 
+        let marqueeEnded = false;
         const onUp = () => {
+          if (marqueeEnded) return;
+          marqueeBatch.flush();
+          marqueeEnded = true;
           marquee.style.display = "none";
           window.removeEventListener("pointermove", onMove);
           window.removeEventListener("pointerup", onUp);
+          window.removeEventListener("pointercancel", onUp);
+          window.removeEventListener("blur", onUp);
           if (moved) {
             nle.selectedGap = null;
             nle.selectedMarkerKey = "";
             nle.selectedSubShotId = "";
-            rerender();
+            softRefreshCurrentNle({ selectionOnly: true });
           } else if (clickedGap) {
             setSingleSelection("");
             nle.selectedMarkerKey = "";
             nle.selectedGap = clickedGap;
-            rerender();
+            softRefreshCurrentNle({ selectionOnly: true });
           } else {
             if (!additive) {
               setSingleSelection("");
@@ -8105,11 +8224,13 @@
               nle.selectedMarkerKey = "";
             }
             scrub(ev);
-            rerender();
+            softRefreshCurrentNle({ selectionOnly: true });
           }
         };
         window.addEventListener("pointermove", onMove);
         window.addEventListener("pointerup", onUp);
+        window.addEventListener("pointercancel", onUp);
+        window.addEventListener("blur", onUp);
       };
 
       const renderLyricsLane = (tr) => {
@@ -8129,14 +8250,14 @@
             nle.selectedLyricCue = qc && qc.id ? { clipId: c.id, cueId: qc.id } : null;
             nle.playheadSec = qc.timelineStartSec;
             syncMonitorAt(qc.timelineStartSec);
-            rerender();
+            softRefreshCurrentNle({ selectionOnly: true });
           }, { tl, project, chapter, notify });
           if (!vInfo.cues.length) {
-            spanEl.onclick = () => { setSingleSelection(c.id); rerender(); };
+            spanEl.onclick = () => { setSingleSelection(c.id); softRefreshCurrentNle({ selectionOnly: true }); };
           }
           lyrLane.appendChild(spanEl);
         });
-        inner.appendChild(lyrLane);
+        return lyrLane;
       };
 
       const renderInstrumentLane = (tr) => {
@@ -8179,7 +8300,7 @@
           paintInstrumentSpanCues(spanEl, c, iInfo.cues, px, nle.playheadSec, { tl, project, chapter, saveProject, rerender, notify, openModal: ctx.openModal, closeModal: ctx.closeModal });
           instLane.appendChild(spanEl);
         });
-        inner.appendChild(instLane);
+        return instLane;
       };
 
       const { textTracks, videoTracks, audioTracks } = getOrderedTracks();
@@ -8243,57 +8364,78 @@
         lane.addEventListener("drop", (e) => commitDropOnTrack(tr, e));
 
         // 渲染可选空隙阴影（删除空隙 = 波纹删）
-        const gaps = C().computeTrackGaps ? C().computeTrackGaps(tl, tr.id) : [];
-        gaps.forEach((g) => {
-          const gW = g.durationSec * px;
-          if (gW < 5) return;
-          const isSelGap = !!(
-            nle.selectedGap &&
-            nle.selectedGap.trackId === g.trackId &&
-            Math.abs(nle.selectedGap.startSec - g.startSec) < 0.02 &&
-            Math.abs(nle.selectedGap.endSec - g.endSec) < 0.02
-          );
-          const gEl = el("div", "dr-nle-gap" + (isSelGap ? " selected" : ""));
-          gEl.style.left = `${g.startSec * px}px`;
-          gEl.style.width = `${gW}px`;
-          gEl.title = `空隙 ${g.startSec.toFixed(2)}s ~ ${g.endSec.toFixed(2)}s（${g.durationSec.toFixed(2)}s）· 点击选中，Delete 删除（波纹前移）`;
-          gEl.addEventListener("pointerdown", (ev) => {
-            if (ev.button !== 0) return;
-            ev.stopPropagation();
-            startMarquee(ev, g);
+        renderGapsInto = (laneArg, trArg, opts) => {
+          const gaps = C().computeTrackGaps ? C().computeTrackGaps(tl, trArg.id) : [];
+          const reuse = !!(opts && opts.reuse);
+          const existingEls = reuse ? Array.from(laneArg.querySelectorAll(".dr-nle-gap")) : [];
+          let made = 0;
+          gaps.forEach((g, idx) => {
+            const gW = g.durationSec * px;
+            if (gW < 5) return;
+            const isSelGap = !!(
+              nle.selectedGap &&
+              nle.selectedGap.trackId === g.trackId &&
+              Math.abs(nle.selectedGap.startSec - g.startSec) < 0.02 &&
+              Math.abs(nle.selectedGap.endSec - g.endSec) < 0.02
+            );
+            const reusedEl = existingEls[made] || null;
+            const gEl = reusedEl || el("div", "dr-nle-gap");
+            made++;
+            const gapCls = "dr-nle-gap" + (isSelGap ? " selected" : "");
+            if (gEl.className !== gapCls) gEl.className = gapCls;
+            gEl.__gap = g;
+            const gapKey = `${g.trackId}:${g.startSec.toFixed(3)}:${g.endSec.toFixed(3)}`;
+            if (gEl.dataset.gapKey !== gapKey) gEl.dataset.gapKey = gapKey;
+            const gapLeft = `${g.startSec * px}px`;
+            const gapWpx = `${gW}px`;
+            if (gEl.style.left !== gapLeft) gEl.style.left = gapLeft;
+            if (gEl.style.width !== gapWpx) gEl.style.width = gapWpx;
+            const gapTitle = `空隙 ${g.startSec.toFixed(2)}s ~ ${g.endSec.toFixed(2)}s（${g.durationSec.toFixed(2)}s）· 点击选中，Delete 删除（波纹前移）`;
+            if (gEl.title !== gapTitle) gEl.title = gapTitle;
+            if (!reusedEl) gEl.addEventListener("pointerdown", (ev) => {
+              if (ev.button !== 0) return;
+              ev.stopPropagation();
+              startMarquee(ev, gEl.__gap || g);
+            });
+            if (!reusedEl) gEl.addEventListener("contextmenu", (ev) => {
+              if (!ST() || typeof ST().openContextMenu !== "function") return;
+              const rect = inner.getBoundingClientRect();
+              const clickSec = C().round3(Math.max(0, (ev.clientX - rect.left) / px));
+              setSingleSelection("");
+              nle.selectedMarkerKey = "";
+              const curG = gEl.__gap || g;
+              nle.selectedGap = curG;
+              ST().openContextMenu(ev, [
+                { header: `空隙 · ${curG.durationSec.toFixed(2)}s` },
+                {
+                  label: "删除空隙（波纹前移）",
+                  shortcut: "Del",
+                  danger: true,
+                  onClick: () => deleteSelectedGap(),
+                },
+                { sep: true },
+                {
+                  label: `✎ 在此处新建注释 (${clickSec.toFixed(2)}s)`,
+                  onClick: () => addNoteAt(ctx, clickSec, trArg.kind === "text" ? trArg.id : undefined),
+                },
+                {
+                  label: `📍 在此处添加标针 (${clickSec.toFixed(2)}s)…`,
+                  onClick: () => openAddMarkerModal(ctx, clickSec),
+                },
+              ], { anchorEl: gEl });
+            });
+            if (!reusedEl) laneArg.appendChild(gEl);
           });
-          gEl.addEventListener("contextmenu", (ev) => {
-            if (!ST() || typeof ST().openContextMenu !== "function") return;
-            const rect = inner.getBoundingClientRect();
-            const clickSec = C().round3(Math.max(0, (ev.clientX - rect.left) / px));
-            setSingleSelection("");
-            nle.selectedMarkerKey = "";
-            nle.selectedGap = g;
-            ST().openContextMenu(ev, [
-              { header: `空隙 · ${g.durationSec.toFixed(2)}s` },
-              {
-                label: "删除空隙（波纹前移）",
-                shortcut: "Del",
-                danger: true,
-                onClick: () => deleteSelectedGap(),
-              },
-              { sep: true },
-              {
-                label: `✎ 在此处新建注释 (${clickSec.toFixed(2)}s)`,
-                onClick: () => addNoteAt(ctx, clickSec, tr.kind === "text" ? tr.id : undefined),
-              },
-              {
-                label: `📍 在此处添加标针 (${clickSec.toFixed(2)}s)…`,
-                onClick: () => openAddMarkerModal(ctx, clickSec),
-              },
-            ], { anchorEl: gEl });
-          });
-          lane.appendChild(gEl);
-        });
+          for (let i = made; i < existingEls.length; i++) {
+            if (existingEls[i] && existingEls[i].parentNode) existingEls[i].parentNode.removeChild(existingEls[i]);
+          }
+        };
+        renderGapsInto(lane, tr);
 
-        // 渲染片段
+        // 渲染片段（构建函数暴露给局部刷新复用，提交后只重建受影响节点）
         const tClips = tl.clips.filter((c) => c && c.trackId === tr.id);
-        tClips.forEach((c) => {
+        renderClipEl = (c, trArg) => {
+          const tr = trArg;
           const wPx = Math.max(6, c.durationSec * px);
           const isSelected = nle.selectedClipIds.has(c.id) || c.id === nle.selectedClipId;
           const isSb = isStoryboardClip(c, chapter);
@@ -8333,6 +8475,7 @@
             subList.forEach((ss, idx) => {
               const frac = Math.max(0.05, (Number(ss.durationSec) || 0.2) / totalSub);
               const segEl = el("div", "dr-nle-subshot" + (isSelected && nle.selectedSubShotId === ss.id ? " on" : ""));
+              segEl.dataset.subshotId = ss.id || "";
               segEl.style.flex = `${frac} 1 0`;
               segEl.title = `段落 ${sh ? sh.code : ""}${sh && sh.title ? " · " + sh.title : ""}\n分镜 ${idx + 1} · ${ss.title || ss.description || ""} (${Number(ss.durationSec || 0).toFixed(2)}s)`;
               const segLbl = ss.title || ss.description || `#${idx + 1}`;
@@ -8347,10 +8490,12 @@
                   if (Math.abs(ue.clientX - sx) <= 3 && !ev.ctrlKey && !ev.metaKey && !ev.shiftKey) {
                     setSingleSelection(c.id, { keepSubShot: true });
                     nle.selectedSubShotId = ss.id;
-                    const spd = normSpeed(c.speed);
+                    const liveClip = (tl.clips || []).find((x) => x && x.id === c.id) || c;
+                    const spd = normSpeed(liveClip.speed);
                     const sp = subTl && subTl.spans[idx];
-                    if (sp) nle.playheadSec = C().round3(c.timelineStartSec + sp.startSec / spd);
-                    rerender();
+                    if (sp) nle.playheadSec = C().round3(liveClip.timelineStartSec + sp.startSec / spd);
+                    syncMonitorAt(nle.playheadSec);
+                    softRefreshCurrentNle({ selectionOnly: true });
                   }
                 };
                 window.addEventListener("pointerup", upFn);
@@ -8395,8 +8540,8 @@
                     recalcShotDurationFromSubShots(sh);
                     nle.selectedSubShotId = subList[idx].id;
                     setSingleSelection(c.id, { keepSubShot: true });
-                    saveProject();
-                    rerender();
+                    saveNleChange(ctx);
+                    softRefreshCurrentNle({ localRefresh: { clips: [c.id] } });
                   };
                   window.addEventListener("pointermove", onMove);
                   window.addEventListener("pointerup", onUp);
@@ -8578,7 +8723,7 @@
                   }
                 }
 
-                const onMove = (e2) => {
+                const runVolMove = (e2) => {
                   if (!moved && Math.abs(e2.clientY - startY) < 2) return;
                   if (!moved) {
                     moved = true;
@@ -8611,7 +8756,10 @@
                   drawAudioClipWaveform(clipEl, c.path ? nle.waveDataCache.get(c.path) : null, c, tr, lanesWrap, { activeGain: true });
                   syncMonitorAt(nle.playheadSec);
                 };
+                const volMoveBatch = makeRafBatcher(runVolMove);
+                const onMove = (e2) => { volMoveBatch.schedule(e2); };
                 const onUp = () => {
+                  volMoveBatch.flush();
                   window.removeEventListener("pointermove", onMove);
                   window.removeEventListener("pointerup", onUp);
                   overlay.classList.remove("dragging");
@@ -8628,8 +8776,8 @@
                     volume: c.volume,
                     volumeKeyframes: Array.isArray(c.volumeKeyframes) ? c.volumeKeyframes : [],
                   });
-                  saveProject();
-                  rerender();
+                  saveNleChange(ctx);
+                  softRefreshCurrentNle({ localRefresh: { clips: [c.id] } });
                 };
                 window.addEventListener("pointermove", onMove);
                 window.addEventListener("pointerup", onUp);
@@ -8666,7 +8814,7 @@
                   const startY = ev.clientY;
                   const preDragTl = C().clone(tl);
                   let moved = false;
-                  const onMove = (e2) => {
+                  const runKfMove = (e2) => {
                     if (!moved && Math.abs(e2.clientX - startX) < 2 && Math.abs(e2.clientY - startY) < 2) return;
                     if (!moved) {
                       moved = true;
@@ -8688,7 +8836,10 @@
                     drawAudioClipWaveform(clipEl, c.path ? nle.waveDataCache.get(c.path) : null, c, tr, lanesWrap, { activeGain: true });
                     syncMonitorAt(nle.playheadSec);
                   };
+                  const kfMoveBatch = makeRafBatcher(runKfMove);
+                  const onMove = (e2) => { kfMoveBatch.schedule(e2); };
                   const onUp = () => {
+                    kfMoveBatch.flush();
                     window.removeEventListener("pointermove", onMove);
                     window.removeEventListener("pointerup", onUp);
                     overlay.classList.remove("dragging");
@@ -8703,8 +8854,8 @@
                       volume: c.volume,
                       volumeKeyframes: Array.isArray(c.volumeKeyframes) ? c.volumeKeyframes : [],
                     });
-                    saveProject();
-                    rerender();
+                    saveNleChange(ctx);
+                    softRefreshCurrentNle({ localRefresh: { clips: [c.id] } });
                   };
                   window.addEventListener("pointermove", onMove);
                   window.addEventListener("pointerup", onUp);
@@ -8729,7 +8880,9 @@
                 const ct = el("span", "dr-nle-clip-thumb");
                 ct.style.width = maxTiles === 1 ? "100%" : `${tileW}px`;
                 ct.dataset.imgName = c.label || String(c.path).split(/[\\/]/).pop();
-                ct.appendChild(makeThumbImg(c.path, { edge: Math.max(160, trH * 2), container: ct, fallbackText: "" }));
+                const clipThumbImg = makeThumbImg(c.path, { edge: Math.max(160, trH * 2), container: ct, fallbackText: "" });
+                if (clipThumbImg) clipThumbImg.draggable = false;
+                ct.appendChild(clipThumbImg);
                 strip.appendChild(ct);
               }
               clipEl.appendChild(strip);
@@ -8774,17 +8927,24 @@
             const attachTrim = (handle, side) => {
               handle.addEventListener("pointerdown", (ev) => {
                 if (ev.button !== 0) return;
-                if (tr.locked) return;
+                const liveClip = (tl.clips || []).find((x) => x && x.id === c.id) || c;
+                const liveTr = (tl.tracks || []).find((t) => t && t.id === liveClip.trackId) || tr;
+                if (liveTr.locked) return;
+                ev.preventDefault();
                 ev.stopPropagation();
-                setSingleSelection(c.id, { keepSubShot: true });
+                setSingleSelection(liveClip.id, { keepSubShot: true });
                 pushUndo(tl);
                 const startX = ev.clientX;
-                const origSec = side === "left" ? c.timelineStartSec : c.timelineStartSec + c.durationSec;
-                const bounds = C().getNonOverlapBounds(tl, c.trackId, c.timelineStartSec, c.timelineStartSec + c.durationSec, c.id);
-                const onMove = (e2) => {
+                const origSec = side === "left" ? liveClip.timelineStartSec : liveClip.timelineStartSec + liveClip.durationSec;
+                const bounds = C().getNonOverlapBounds(tl, liveClip.trackId, liveClip.timelineStartSec, liveClip.timelineStartSec + liveClip.durationSec, liveClip.id);
+                const lyrSpanEl = liveClip.kind === "audio" ? inner.querySelector(`.dr-nle-lyrics-span[data-lyrics-clip-id="${liveClip.id}"]`) : null;
+                const instSpanEl = liveClip.kind === "audio" ? inner.querySelector(`.dr-nle-inst-span[data-inst-clip-id="${liveClip.id}"]`) : null;
+                let trimEnded = false;
+                let lastTrimTarget = null;
+                const runTrimMove = (e2) => {
                   let target = origSec + (e2.clientX - startX) / px;
                   if (nle.snap) {
-                    const sn = C().computeSnapTime(tl, target, px, c.id, nle.playheadSec, 8, snapOpts);
+                    const sn = C().computeSnapTime(tl, target, px, liveClip.id, nle.playheadSec, 8, snapOpts);
                     target = sn.timeSec;
                     if (sn.snapped) { snapGuide.style.display = "block"; snapGuide.style.left = `${sn.guideSec * px}px`; }
                     else snapGuide.style.display = "none";
@@ -8792,33 +8952,43 @@
                   if (side === "left") target = Math.max(bounds.minStart, target);
                   else {
                     if (Number.isFinite(bounds.maxEnd)) target = Math.min(bounds.maxEnd, target);
-                    const curClip = tl.clips.find((x) => x && x.id === c.id) || c;
+                    const curClip = tl.clips.find((x) => x && x.id === liveClip.id) || liveClip;
                     const maxMediaDur = C().maxMediaDurationSec ? C().maxMediaDurationSec(curClip) : Infinity;
                     if (Number.isFinite(maxMediaDur)) target = Math.min(curClip.timelineStartSec + maxMediaDur, target);
                   }
-                  const tRes = applyLocalOp({ type: "trim_clip", clipId: c.id, side, toSec: target });
-                  const updated = (tRes && tRes.clip) || c;
+                  if (lastTrimTarget !== null && Math.abs(target - lastTrimTarget) < 1e-4) return;
+                  lastTrimTarget = target;
+                  const tRes = applyLocalOp({ type: "trim_clip", clipId: liveClip.id, side, toSec: target });
+                  const updated = (tRes && tRes.clip) || liveClip;
                   clipEl.style.left = `${updated.timelineStartSec * px}px`;
                   clipEl.style.width = `${Math.max(6, updated.durationSec * px)}px`;
                   if (updated.kind === "audio") {
-                    const lyrSpan = inner.querySelector(`.dr-nle-lyrics-span[data-lyrics-clip-id="${updated.id}"]`);
-                    if (lyrSpan) {
+                    if (lyrSpanEl) {
                       const vInf = resolveClipVocalInfo(updated, project, chapter);
-                      paintLyricsSpanCues(lyrSpan, updated, vInf.cues, px, nle.playheadSec, null, { tl, project, chapter, notify });
+                      paintLyricsSpanCues(lyrSpanEl, updated, vInf.cues, px, nle.playheadSec, null, { tl, project, chapter, notify });
                     }
-                    const instSpan = inner.querySelector(`.dr-nle-inst-span[data-inst-clip-id="${updated.id}"]`);
-                    if (instSpan) {
+                    if (instSpanEl) {
                       const iInf = resolveClipInstrumentInfo(updated, project, chapter);
-                      paintInstrumentSpanCues(instSpan, updated, iInf.cues, px, nle.playheadSec, { tl, project, chapter, saveProject, rerender, notify, openModal: ctx.openModal, closeModal: ctx.closeModal });
+                      paintInstrumentSpanCues(instSpanEl, updated, iInf.cues, px, nle.playheadSec, { tl, project, chapter, saveProject, rerender, notify, openModal: ctx.openModal, closeModal: ctx.closeModal });
                     }
                   }
                 };
+                const trimMoveBatch = makeRafBatcher(runTrimMove);
+                const onMove = (e2) => {
+                  if (e2.buttons === 0) { onUp(); return; }
+                  trimMoveBatch.schedule(e2);
+                };
                 const onUp = () => {
+                  if (trimEnded) return;
+                  trimMoveBatch.flush();
+                  trimEnded = true;
                   snapGuide.style.display = "none";
                   window.removeEventListener("pointermove", onMove);
                   window.removeEventListener("pointerup", onUp);
-                  const latestClip = tl.clips.find((x) => x && x.id === c.id) || c;
-                  if (side === "right" && isSb) {
+                  window.removeEventListener("pointercancel", onUp);
+                  window.removeEventListener("blur", onUp);
+                  const latestClip = tl.clips.find((x) => x && x.id === liveClip.id) || liveClip;
+                  if (side === "right" && isStoryboardClip(latestClip, chapter)) {
                     const sh = findShotForClip(chapter, latestClip);
                     if (sh) {
                       const subList = ensureShotSubShots(sh);
@@ -8831,11 +9001,13 @@
                       latestClip.sourceOutSec = C().round3((Number(latestClip.sourceInSec) || 0) + realTotal);
                     }
                   }
-                  saveProject();
-                  rerender();
+                  saveNleChange(ctx);
+                  softRefreshCurrentNle({ localRefresh: { clips: [latestClip.id], tracks: [latestClip.trackId || liveTr.id] } });
                 };
                 window.addEventListener("pointermove", onMove);
                 window.addEventListener("pointerup", onUp);
+                window.addEventListener("pointercancel", onUp);
+                window.addEventListener("blur", onUp);
               });
             };
             attachTrim(hl, "left");
@@ -8844,23 +9016,31 @@
 
             clipEl.addEventListener("pointerdown", (ev) => {
               if (ev.button !== 0) return;
-              if (tr.locked || ev.target === hl || ev.target === hr) return;
+              const liveClip = (tl.clips || []).find((x) => x && x.id === c.id) || c;
+              const liveTr = (tl.tracks || []).find((t) => t && t.id === liveClip.trackId) || tr;
+              if (liveTr.locked || ev.target === hl || ev.target === hr) return;
               if (ev.target && ev.target.classList && ev.target.classList.contains("dr-nle-subshot-div")) return;
               if (ev.target && ev.target.closest && ev.target.closest(".dr-nle-vol-hit, .dr-nle-vol-hit-path, .dr-nle-vol-kf")) return;
+              ev.preventDefault();
               ev.stopPropagation();
+              inner.querySelectorAll(".dr-nle-move-ghost").forEach((g) => { if (g.parentNode) g.parentNode.removeChild(g); });
+              try {
+                const sel = window.getSelection && window.getSelection();
+                if (sel && sel.rangeCount) sel.removeAllRanges();
+              } catch (_) {}
 
               const multiKey = ev.ctrlKey || ev.metaKey || ev.shiftKey;
               if (multiKey) {
-                toggleSelection(c.id);
-                rerender();
+                toggleSelection(liveClip.id);
+                softRefreshCurrentNle({ selectionOnly: true });
                 return;
               }
 
               // 若点在未选中片段上则切为单选；若点在已群选片段上则保留群选以便整体拖动
-              if (!nle.selectedClipIds.has(c.id)) {
-                setSingleSelection(c.id);
+              if (!nle.selectedClipIds.has(liveClip.id)) {
+                setSingleSelection(liveClip.id);
               } else {
-                nle.selectedClipId = c.id;
+                nle.selectedClipId = liveClip.id;
                 nle.selectedGap = null;
               }
               const lockedTrackIds = new Set((tl.tracks || []).filter((t) => t && t.locked).map((t) => t.id));
@@ -8869,116 +9049,187 @@
               if (!movingClips.length) return;
               const groupIds = new Set(movingClips.map((m) => m.id));
               const origMap = new Map(movingClips.map((m) => [m.id, { start: m.timelineStartSec, trackId: m.trackId }]));
-              const sameTrackGroup = movingClips.every((m) => m.trackId === tr.id);
+              const sameTrackGroup = movingClips.every((m) => m.trackId === liveTr.id);
 
-              // 计算整组相对于所有未选中片段的允许偏移区间 [minDelta, maxDelta]
-              let minDelta = -Infinity;
-              let maxDelta = Infinity;
-              for (const m of movingClips) {
-                const st = Math.max(0, Number(m.timelineStartSec) || 0);
-                const ed = st + Math.max(0.05, Number(m.durationSec) || 0);
-                if (-st > minDelta) minDelta = -st;
-                const b = C().getNonOverlapBounds(tl, m.trackId, st, ed, groupIds);
-                if (b.minStart - st > minDelta) minDelta = b.minStart - st;
-                if (Number.isFinite(b.maxEnd) && b.maxEnd - ed < maxDelta) maxDelta = b.maxEnd - ed;
-              }
+              const minNegDelta = Math.max(...movingClips.map((m) => -(Number(origMap.get(m.id).start) || 0)));
 
               const startX = ev.clientX;
               const startY = ev.clientY;
-              let hoverTrackId = tr.id;
+              let hoverTrackId = liveTr.id;
               let edgeCreateKind = "";
               let lastDelta = 0;
+              let lastRawDelta = 0;
+              let lastProbeSec = 0;
+              let lastInsertPlan = null;
               let moved = false;
+              let dragGeomCache = null;
               const moveGhosts = new Map();
               const clearMoveGhosts = () => {
                 moveGhosts.forEach((g) => { if (g && g.parentNode) g.parentNode.removeChild(g); });
                 moveGhosts.clear();
-                inner.querySelectorAll(".dr-nle-clip.is-dragging-src").forEach((n) => n.classList.remove("is-dragging-src"));
+                if (dragGeomCache) {
+                  dragGeomCache.srcNodes.forEach((n) => n && n.classList.remove("is-dragging-src"));
+                } else {
+                  inner.querySelectorAll(".dr-nle-clip.is-dragging-src").forEach((n) => n.classList.remove("is-dragging-src"));
+                }
               };
 
               const clearDragOver = () => {
-                inner.querySelectorAll(".dr-nle-lane.drag-over").forEach((ln) => ln.classList.remove("drag-over"));
+                if (dragGeomCache) {
+                  dragGeomCache.laneRects.forEach((lr) => lr.el && lr.el.classList.remove("drag-over"));
+                } else {
+                  inner.querySelectorAll(".dr-nle-lane.drag-over").forEach((ln) => ln.classList.remove("drag-over"));
+                }
                 topEdge.classList.remove("active");
                 botEdge.classList.remove("active");
               };
 
-              const onMove = (e2) => {
+              const ensureDragGeomCache = () => {
+                if (dragGeomCache) return dragGeomCache;
+                const innerRect = inner.getBoundingClientRect();
+                const allLaneNodes = Array.from(inner.querySelectorAll(".dr-nle-lane[data-track-id]"));
+                const laneRects = allLaneNodes.map((ln) => {
+                  const r = ln.getBoundingClientRect();
+                  const tid = ln.dataset.trackId;
+                  return {
+                    el: ln,
+                    id: tid,
+                    kind: ln.dataset.trackKind || "",
+                    top: r.top,
+                    bottom: r.bottom,
+                    offsetTop: r.top - innerRect.top,
+                    offsetHeight: r.height || 40,
+                    candTr: tl.tracks.find((t) => t && t.id === tid) || null,
+                  };
+                });
+                const laneById = new Map(laneRects.map((x) => [x.id, x]));
+                const srcNodes = new Map();
+                const lyrSpans = new Map();
+                const instSpans = new Map();
+                movingClips.forEach((m) => {
+                  srcNodes.set(m.id, inner.querySelector(`.dr-nle-clip[data-clip-id="${m.id}"]`));
+                  if (nle.audioSyncLock) {
+                    lyrSpans.set(m.id, inner.querySelector(`.dr-nle-lyrics-span[data-lyrics-clip-id="${m.id}"]`));
+                    instSpans.set(m.id, inner.querySelector(`.dr-nle-inst-span[data-inst-clip-id="${m.id}"]`));
+                  }
+                });
+                const topEdgeRect = topEdge.getBoundingClientRect();
+                const botEdgeRect = botEdge.getBoundingClientRect();
+                dragGeomCache = {
+                  innerLeft: innerRect.left,
+                  laneRects,
+                  laneById,
+                  firstVidLane: laneRects.find((x) => x.kind === "video") || laneRects[0] || null,
+                  lastAudLane: [...laneRects].reverse().find((x) => x.kind === "audio") || laneRects[laneRects.length - 1] || null,
+                  firstTxtLane: laneRects.find((x) => x.kind === "text") || null,
+                  topEdgeGeom: { offsetTop: topEdgeRect.top - innerRect.top, offsetHeight: topEdgeRect.height || 22 },
+                  botEdgeGeom: { offsetTop: botEdgeRect.top - innerRect.top, offsetHeight: botEdgeRect.height || 22 },
+                  srcNodes,
+                  lyrSpans,
+                  instSpans,
+                };
+                return dragGeomCache;
+              };
+
+              const runDragMove = (e2) => {
                 const dx = e2.clientX - startX;
                 const dy = e2.clientY - startY;
                 if ((Math.abs(dx) > 3 || Math.abs(dy) > 3) && !moved) {
                   moved = true;
                   pushUndo(tl);
+                  ensureDragGeomCache();
                   inner.classList.add("is-dragging");
                 }
                 if (!moved) return;
+                const cache = ensureDragGeomCache();
 
                 let rawDelta = dx / px;
                 if (nle.snap) {
-                  const leadOrig = origMap.get(c.id).start;
+                  const leadOrig = origMap.get(liveClip.id).start;
                   const snStart = C().computeSnapTime(tl, Math.max(0, leadOrig + rawDelta), px, groupIds, nle.playheadSec, 8, snapOpts);
-                  const snEnd = C().computeSnapTime(tl, Math.max(0, leadOrig + c.durationSec + rawDelta), px, groupIds, nle.playheadSec, 8, snapOpts);
+                  const snEnd = C().computeSnapTime(tl, Math.max(0, leadOrig + liveClip.durationSec + rawDelta), px, groupIds, nle.playheadSec, 8, snapOpts);
                   if (snStart.snapped) {
                     rawDelta = snStart.timeSec - leadOrig;
                     snapGuide.style.display = "block"; snapGuide.style.left = `${snStart.guideSec * px}px`;
                   } else if (snEnd.snapped) {
-                    rawDelta = snEnd.timeSec - c.durationSec - leadOrig;
+                    rawDelta = snEnd.timeSec - liveClip.durationSec - leadOrig;
                     snapGuide.style.display = "block"; snapGuide.style.left = `${snEnd.guideSec * px}px`;
                   } else {
                     snapGuide.style.display = "none";
                   }
                 }
 
-                // 跨轨检测（同轨组支持）与上下边界建轨检测
+                // 跨轨检测（同轨组支持）与上下边界建轨检测（基于一次性缓存的几何信息，零强制回流）
                 clearDragOver();
-                hoverTrackId = tr.id;
+                hoverTrackId = liveTr.id;
                 edgeCreateKind = "";
-                const vidLanes = Array.from(inner.querySelectorAll('.dr-nle-lane[data-track-kind="video"]'));
-                const audLanes = Array.from(inner.querySelectorAll('.dr-nle-lane[data-track-kind="audio"]'));
-                const txtLanes = Array.from(inner.querySelectorAll('.dr-nle-lane[data-track-kind="text"]'));
-                const allLanes = Array.from(inner.querySelectorAll(".dr-nle-lane[data-track-id]"));
-                const firstVidLane = vidLanes[0] || allLanes[0];
-                const lastAudLane = audLanes[audLanes.length - 1] || allLanes[allLanes.length - 1];
-                const firstTxtLane = txtLanes[0] || null;
-                if (sameTrackGroup && tr.kind === "text" && firstTxtLane && e2.clientY < firstTxtLane.getBoundingClientRect().top + 4) {
+                if (sameTrackGroup && liveTr.kind === "text" && cache.firstTxtLane && e2.clientY < cache.firstTxtLane.top + 4) {
                   edgeCreateKind = "text";
                   topEdge.classList.add("active");
-                } else if (sameTrackGroup && tr.kind === "video" && firstVidLane && e2.clientY < firstVidLane.getBoundingClientRect().top + 6) {
+                } else if (sameTrackGroup && liveTr.kind === "video" && cache.firstVidLane && e2.clientY < cache.firstVidLane.top + 6) {
                   edgeCreateKind = "video";
                   topEdge.classList.add("active");
-                } else if (sameTrackGroup && tr.kind === "audio" && lastAudLane && e2.clientY > lastAudLane.getBoundingClientRect().bottom - 6) {
+                } else if (sameTrackGroup && liveTr.kind === "audio" && cache.lastAudLane && e2.clientY > cache.lastAudLane.bottom - 6) {
                   edgeCreateKind = "audio";
                   botEdge.classList.add("active");
                 } else if (sameTrackGroup) {
-                  for (const ln of allLanes) {
-                    const rect = ln.getBoundingClientRect();
-                    if (e2.clientY >= rect.top && e2.clientY <= rect.bottom) {
-                      const candTr = tl.tracks.find((t) => t.id === ln.dataset.trackId);
-                      if (candTr && !candTr.locked && candTr.kind === tr.kind) {
+                  for (const lr of cache.laneRects) {
+                    if (e2.clientY >= lr.top && e2.clientY <= lr.bottom) {
+                      const candTr = lr.candTr;
+                      if (candTr && !candTr.locked && candTr.kind === liveTr.kind) {
                         hoverTrackId = candTr.id;
-                        if (candTr.id !== tr.id) ln.classList.add("drag-over");
+                        if (candTr.id !== liveTr.id) lr.el.classList.add("drag-over");
                       }
                       break;
                     }
                   }
                 }
 
-                // 若悬停在同轨（未换轨未建轨），严格钳制 [minDelta, maxDelta] 防重叠
-                if (!edgeCreateKind && hoverTrackId === tr.id && minDelta <= maxDelta) {
-                  lastDelta = Math.max(minDelta, Math.min(maxDelta, rawDelta));
+                const probeSec = Math.max(0, (e2.clientX - (Number.isFinite(cache.innerLeft) ? cache.innerLeft : inner.getBoundingClientRect().left)) / px);
+                lastProbeSec = probeSec;
+                lastRawDelta = rawDelta;
+                if (edgeCreateKind) {
+                  lastInsertPlan = { ok: true, deltaSec: C().round3(Math.max(minNegDelta, rawDelta)), inserted: false, rippledShiftSec: 0, mode: "new-track", targetTrackId: "" };
+                  lastDelta = lastInsertPlan.deltaSec;
                 } else {
-                  const minNeg = Math.max(...movingClips.map((m) => -origMap.get(m.id).start));
-                  lastDelta = Math.max(minNeg, rawDelta);
+                  const targetTrackId = sameTrackGroup && hoverTrackId !== liveTr.id ? hoverTrackId : undefined;
+                  const planned = C().planTimelineMoveInsertion
+                    ? C().planTimelineMoveInsertion(tl, {
+                      clipIds: Array.from(groupIds),
+                      targetTrackId,
+                      deltaSec: rawDelta,
+                      probeSec,
+                      leadClipId: liveClip.id,
+                    })
+                    : null;
+                  if (planned && planned.ok) {
+                    lastInsertPlan = planned;
+                    lastDelta = planned.deltaSec;
+                  } else {
+                    // 兼容回退：规划失败时至少保证不压到左侧边界/锁定片段
+                    lastInsertPlan = {
+                      ok: true,
+                      deltaSec: C().round3(Math.max(minNegDelta, rawDelta)),
+                      inserted: false,
+                      rippledShiftSec: 0,
+                      mode: "fallback",
+                      targetTrackId: "",
+                    };
+                    lastDelta = lastInsertPlan.deltaSec;
+                  }
                 }
                 movingClips.forEach((m) => {
                   const nextSt = Math.max(0, origMap.get(m.id).start + lastDelta);
-                  const node = inner.querySelector(`.dr-nle-clip[data-clip-id="${m.id}"]`);
+                  const node = cache.srcNodes.get(m.id);
                   if (node) node.classList.add("is-dragging-src");
-                  let targetLaneEl = null;
-                  if (edgeCreateKind === "video" || edgeCreateKind === "text") targetLaneEl = topEdge;
-                  else if (edgeCreateKind === "audio") targetLaneEl = botEdge;
+                  let targetGeom = null;
+                  if (edgeCreateKind === "video" || edgeCreateKind === "text") targetGeom = cache.topEdgeGeom;
+                  else if (edgeCreateKind === "audio") targetGeom = cache.botEdgeGeom;
                   else {
-                    const dstTid = (sameTrackGroup && hoverTrackId !== tr.id) ? hoverTrackId : m.trackId;
-                    targetLaneEl = inner.querySelector(`.dr-nle-lane[data-track-id="${dstTid}"]`);
+                    const dstTid = (lastInsertPlan && lastInsertPlan.targetTrackId)
+                      ? lastInsertPlan.targetTrackId
+                      : ((sameTrackGroup && hoverTrackId !== liveTr.id) ? hoverTrackId : m.trackId);
+                    targetGeom = cache.laneById.get(dstTid) || null;
                   }
                   let ghost = moveGhosts.get(m.id);
                   if (!ghost) {
@@ -8988,31 +9239,52 @@
                   }
                   ghost.style.left = `${nextSt * px}px`;
                   ghost.style.width = `${Math.max(8, m.durationSec * px)}px`;
-                  if (targetLaneEl) {
-                    const topOff = targetLaneEl.offsetTop + 2;
-                    const hOff = Math.max(18, (targetLaneEl.offsetHeight || 40) - 4);
+                  if (targetGeom) {
+                    const topOff = targetGeom.offsetTop + 2;
+                    const hOff = Math.max(18, (targetGeom.offsetHeight || 40) - 4);
                     ghost.style.top = `${topOff}px`;
                     ghost.style.height = `${hOff}px`;
                   }
-                  ghost.textContent = `${nextSt.toFixed(2)}s – ${(nextSt + m.durationSec).toFixed(2)}s`;
+                  const isInsertPreview = !!(lastInsertPlan && lastInsertPlan.inserted && (lastInsertPlan.betweenClips || Number(lastInsertPlan.rippledShiftSec) > 0.0005));
+                  const isInsertPush = isInsertPreview && Number(lastInsertPlan.rippledShiftSec) > 0.0005;
+                  ghost.classList.toggle("is-insert-preview", isInsertPreview);
+                  ghost.classList.toggle("is-insert-push", isInsertPush);
+                  const baseLabel = `${nextSt.toFixed(2)}s – ${(nextSt + m.durationSec).toFixed(2)}s`;
+                  const insertSuffix = m.id === liveClip.id && isInsertPreview
+                    ? (isInsertPush ? ` · 波纹插入 +${Number(lastInsertPlan.rippledShiftSec).toFixed(1)}s` : " · 插入")
+                    : "";
+                  ghost.textContent = baseLabel + insertSuffix;
                   if (nle.audioSyncLock) {
                     const ovLeft = Math.max(0, nextSt + (Number(m.overlayOffsetSec) || 0)) * px;
-                    const lyrSpan = inner.querySelector(`.dr-nle-lyrics-span[data-lyrics-clip-id="${m.id}"]`);
+                    const lyrSpan = cache.lyrSpans.get(m.id);
                     if (lyrSpan) lyrSpan.style.left = `${ovLeft}px`;
-                    const instSpan = inner.querySelector(`.dr-nle-inst-span[data-inst-clip-id="${m.id}"]`);
+                    const instSpan = cache.instSpans.get(m.id);
                     if (instSpan) instSpan.style.left = `${ovLeft}px`;
                   }
                 });
               };
+              const dragMoveBatch = makeRafBatcher(runDragMove);
+              const onMove = (e2) => {
+                if (e2.buttons === 0) { onUp(); return; }
+                dragMoveBatch.schedule(e2);
+              };
 
+              let dragEnded = false;
               const onUp = () => {
+                if (dragEnded) return;
+                dragMoveBatch.flush();
+                dragEnded = true;
                 snapGuide.style.display = "none";
                 clearDragOver();
                 clearMoveGhosts();
                 inner.classList.remove("is-dragging");
                 window.removeEventListener("pointermove", onMove);
                 window.removeEventListener("pointerup", onUp);
+                window.removeEventListener("pointercancel", onUp);
+                window.removeEventListener("blur", onUp);
                 if (moved) {
+                  let localSpec = null;
+                  let moveRes = null;
                   if (edgeCreateKind) {
                     const addTrRes = applyLocalOp({
                       type: "add_track",
@@ -9020,7 +9292,7 @@
                       position: edgeCreateKind === "audio" ? "bottom" : "top",
                     });
                     if (addTrRes && addTrRes.ok && addTrRes.track) {
-                      applyLocalOp({
+                      moveRes = applyLocalOp({
                         type: "move_clips",
                         clipIds: Array.from(groupIds),
                         deltaSec: lastDelta,
@@ -9028,31 +9300,59 @@
                       });
                       notify(`已新建轨道「${addTrRes.track.name}」`, "ok");
                     }
-                  } else if (groupIds.size === 1 && hoverTrackId !== tr.id) {
-                    applyLocalOp({
+                  } else if (groupIds.size === 1 && hoverTrackId !== liveTr.id) {
+                    moveRes = applyLocalOp({
                       type: "move_clip",
-                      clipId: c.id,
-                      timelineStartSec: Math.max(0, origMap.get(c.id).start + lastDelta),
+                      clipId: liveClip.id,
+                      timelineStartSec: Math.max(0, origMap.get(liveClip.id).start + lastRawDelta),
                       trackId: hoverTrackId,
+                      rippleIntoGap: true,
+                      insertPush: true,
+                      insertAtSec: lastProbeSec,
+                      leadClipId: liveClip.id,
+                      syncLock: !!nle.audioSyncLock,
                       decoupleAudioOverlays: !nle.audioSyncLock,
                     });
                   } else {
-                    applyLocalOp({
+                    moveRes = applyLocalOp({
                       type: "move_clips",
                       clipIds: Array.from(groupIds),
-                      deltaSec: lastDelta,
-                      targetTrackId: sameTrackGroup && hoverTrackId !== tr.id ? hoverTrackId : undefined,
+                      deltaSec: lastRawDelta,
+                      targetTrackId: sameTrackGroup && hoverTrackId !== liveTr.id ? hoverTrackId : undefined,
+                      rippleIntoGap: true,
+                      insertPush: true,
+                      insertAtSec: lastProbeSec,
+                      leadClipId: liveClip.id,
+                      syncLock: !!nle.audioSyncLock,
                       decoupleAudioOverlays: !nle.audioSyncLock,
                     });
                   }
-                  saveProject();
-                  rerender();
-                } else if (!isSb) {
-                  rerender();
+                  if (!edgeCreateKind) {
+                    const affectedTracks = new Set();
+                    for (const m of movingClips) {
+                      const orig = origMap.get(m.id);
+                      if (orig && orig.trackId) affectedTracks.add(orig.trackId);
+                      const cur = (tl.clips || []).find((x) => x && x.id === m.id);
+                      if (cur && cur.trackId) affectedTracks.add(cur.trackId);
+                    }
+                    if (hoverTrackId) affectedTracks.add(hoverTrackId);
+                    const shiftedClipIds = moveRes && Array.isArray(moveRes.shiftedClipIds) ? moveRes.shiftedClipIds : [];
+                    const shiftedTrackIds = moveRes && Array.isArray(moveRes.shiftedTrackIds) ? moveRes.shiftedTrackIds : [];
+                    for (const tid of shiftedTrackIds) if (tid) affectedTracks.add(tid);
+                    const refreshClipIds = Array.from(new Set(Array.from(groupIds).concat(shiftedClipIds)));
+                    localSpec = { positionOnly: true, clips: refreshClipIds, tracks: Array.from(affectedTracks) };
+                  }
+                  saveNleChange(ctx);
+                  if (localSpec) softRefreshCurrentNle({ localRefresh: localSpec, deferInspector: !!localSpec.positionOnly });
+                  else softRefreshCurrentNle();
+                } else if (!isStoryboardClip(liveClip, chapter)) {
+                  softRefreshCurrentNle({ selectionOnly: true });
                 }
               };
               window.addEventListener("pointermove", onMove);
               window.addEventListener("pointerup", onUp);
+              window.addEventListener("pointercancel", onUp);
+              window.addEventListener("blur", onUp);
             });
           }
           clipEl.addEventListener("contextmenu", (ev) => {
@@ -9060,7 +9360,8 @@
             if (!nle.selectedClipIds.has(c.id)) setSingleSelection(c.id);
             const rect = inner.getBoundingClientRect();
             const clickSec = Math.max(0, (ev.clientX - rect.left) / px);
-            const canSplitHere = !tr.locked && clickSec >= c.timelineStartSec + 0.15 && clickSec <= c.timelineStartSec + c.durationSec - 0.15;
+            const liveClip = (tl.clips || []).find((x) => x && x.id === c.id) || c;
+            const canSplitHere = !tr.locked && clickSec >= liveClip.timelineStartSec + 0.15 && clickSec <= liveClip.timelineStartSec + liveClip.durationSec - 0.15;
             const isAv = c.kind === "video" || c.kind === "audio";
             const selCnt = getSelectedIds(tl).size;
             const selClips = selCnt > 1 ? tl.clips.filter((x) => x && getSelectedIds(tl).has(x.id)) : [];
@@ -9183,18 +9484,18 @@
               },
             ], { anchorEl: clipEl });
           });
-          lane.appendChild(clipEl);
           if (c.kind === "audio" && c.path) {
             clipEl.addEventListener("pointermove", (ev) => {
               const rEl = document.getElementById("drNleWaveReadout");
               if (!rEl) return;
-              const entry = nle.waveDataCache.get(c.path);
+              const liveClip = (tl.clips || []).find((x) => x && x.id === c.id) || c;
+              const entry = nle.waveDataCache.get(liveClip.path);
               if (!entry) { rEl.textContent = "波形解码中…"; return; }
               const rect = clipEl.getBoundingClientRect();
               const frac = Math.max(0, Math.min(1, (ev.clientX - rect.left) / Math.max(1, rect.width)));
-              const localSec = frac * (Number(c.durationSec) || 0);
-              const absSec = (Number(c.timelineStartSec) || 0) + localSec;
-              const srcSec = (Number(c.sourceInSec) || 0) + localSec * normSpeed(c.speed);
+              const localSec = frac * (Number(liveClip.durationSec) || 0);
+              const absSec = (Number(liveClip.timelineStartSec) || 0) + localSec;
+              const srcSec = (Number(liveClip.sourceInSec) || 0) + localSec * normSpeed(liveClip.speed);
               const s = sampleWaveAtTime(entry, srcSec);
               if (!s) return;
               const tag = describeSpectralMoment(s);
@@ -9205,7 +9506,9 @@
               if (rEl) rEl.textContent = WAVE_IDLE_HINT;
             });
           }
-        });
+          return clipEl;
+        };
+        tClips.forEach((c) => lane.appendChild(renderClipEl(c, tr)));
         attachTrackResizeHandle(lane, tr);
         inner.appendChild(lane);
       };
@@ -9216,10 +9519,10 @@
       videoTracks.forEach(renderTrackLane);
       audioTracks.forEach((tr) => {
         if (hasVocalClipsOnTrack(tr, tl, project, chapter) && tr.showLyrics !== false) {
-          renderLyricsLane(tr);
+          inner.appendChild(renderLyricsLane(tr));
         }
         if (shouldShowInstrumentLane(tr, tl, project, chapter)) {
-          renderInstrumentLane(tr);
+          inner.appendChild(renderInstrumentLane(tr));
         }
         renderTrackLane(tr);
       });
@@ -9257,7 +9560,7 @@
             nle.selectedPrevizItem = { mode: kind, id: it.id };
             nle.playheadSec = it.timelineStartSec;
             syncMonitorAt(it.timelineStartSec);
-            rerender();
+            softRefreshCurrentNle({ selectionOnly: true });
           });
           itemEl.addEventListener("dblclick", (ev) => {
             ev.stopPropagation();
@@ -9310,10 +9613,250 @@
       if (pvDataL && pvDataL.hasSketch) renderPrevizLane("sketch", pvDataL);
       inner.append(dropGhost, snapGuide, razorGhost, marquee, ph);
       syncHeadsScrollPad();
-      scheduleWaveRepaint();
+      // 对已缓存波形同步绘制当前视口，彻底消除刷新时 1 帧白闪
+      paintAudioWavesNow(inner, lanesWrap, tl, (trItem) => Math.max(20, getTrackHeightPx(trItem) - 6));
+      laneRenderers = { px, renderClipEl, renderGapsInto, renderTrackLane, renderLyricsLane, renderInstrumentLane };
     }
 
+    const syncToolbar = () => {
+      const curTl = ensureTimeline(chapter, project);
+      const hasSel = !!(nle.selectedClipIds.size || nle.selectedClipId || nle.selectedGap);
+      tSel.classList.toggle("on", nle.tool === "select");
+      tRaz.classList.toggle("on", nle.tool === "razor");
+      bDel.disabled = !hasSel;
+      bRipple.disabled = !hasSel;
+      bSnap.classList.toggle("on", !!nle.snap);
+      bRuler.classList.toggle("on", nle.rulerMode === "bars");
+      bRuler.textContent = nle.rulerMode === "bars" ? "小节:拍" : "秒/帧";
+      bBeatSnap.classList.toggle("on", !!nle.beatSnap);
+      bBeatSnap.textContent = nle.beatSubdiv === 2 ? "吸附半拍" : "吸附拍";
+      bWaveMode.classList.toggle("on", nle.waveColorMode === "rgb3");
+      bWaveMode.textContent = nle.waveColorMode === "rgb3" ? "三频彩波" : "单色波形";
+      bUndo.disabled = !canUndoAny();
+      bRedo.disabled = !canRedoAny();
+      renderAudioLockBtnState();
+      const postVids = getPostProcessableVideoClips(curTl);
+      const selSet = getSelectedIds(curTl);
+      const det = postVids.filter((c) => selSet.has(c.id));
+      bDetach.disabled = !det.length;
+      bDetach.title = det.length
+        ? `提取选中 ${det.length} 个视频片段的音轨至独立音频轨，并将原视频自动静音`
+        : "请先选中包含真实视频文件的片段";
+      bDetach.onclick = () => { void detachAudioForClips(ctx, det); };
+      if (bPrevizBar && C().collectTimelinePrevizTracks) {
+        const pvNow = C().collectTimelinePrevizTracks(chapter, curTl);
+        if (pvNow && (pvNow.has3d || pvNow.hasSketch)) {
+          const pvLbl = pvNow.effectiveActiveMode === "3d"
+            ? "🧊 预演: 3D"
+            : pvNow.effectiveActiveMode === "sketch"
+              ? "✎ 预演: 漫画"
+              : "预演轨";
+          const allHid = (!pvNow.has3d || !pvNow.state.show3d) && (!pvNow.hasSketch || !pvNow.state.showSketch);
+          bPrevizBar.classList.toggle("on", pvNow.effectiveActiveMode !== "none");
+          bPrevizBar.textContent = pvLbl + (allHid ? "(隐)" : "") + " ▾";
+        }
+      }
+      if (bMrkToggle) {
+        bMrkToggle.classList.toggle("on", !!nle.showMarkers);
+        bMrkToggle.textContent = nle.showMarkers ? "👁 标针" : "隐 标针";
+      }
+    };
+
+    let deferredInspRaf = 0;
+    const refreshInspector = () => {
+      if (deferredInspRaf) { cancelAnimationFrame(deferredInspRaf); deferredInspRaf = 0; }
+      const prevTop = inspBd.scrollTop;
+      inspBd.innerHTML = "";
+      renderInspector(inspBd, ensureTimeline(chapter, project), ctx);
+      if (prevTop > 0) inspBd.scrollTop = prevTop;
+    };
+    const scheduleRefreshInspector = () => {
+      if (deferredInspRaf) return;
+      deferredInspRaf = requestAnimationFrame(() => {
+        deferredInspRaf = 0;
+        if (root.isConnected) refreshInspector();
+      });
+    };
+
+    const syncSelectionDom = () => {
+      const curTl = ensureTimeline(chapter, project);
+      const selIds = getSelectedIds(curTl);
+      inner.querySelectorAll(".dr-nle-clip[data-clip-id]").forEach((node) => {
+        node.classList.toggle("selected", selIds.has(node.dataset.clipId));
+      });
+      inner.querySelectorAll(".dr-nle-subshot[data-subshot-id]").forEach((node) => {
+        const hostClip = node.closest(".dr-nle-clip[data-clip-id]");
+        const on = !!(hostClip && selIds.has(hostClip.dataset.clipId) && nle.selectedSubShotId && node.dataset.subshotId === nle.selectedSubShotId);
+        node.classList.toggle("on", on);
+      });
+      const gapKey = nle.selectedGap
+        ? `${nle.selectedGap.trackId}:${Number(nle.selectedGap.startSec).toFixed(3)}:${Number(nle.selectedGap.endSec).toFixed(3)}`
+        : "";
+      inner.querySelectorAll(".dr-nle-gap[data-gap-key]").forEach((node) => {
+        node.classList.toggle("selected", !!gapKey && node.dataset.gapKey === gapKey);
+      });
+      inner.querySelectorAll(".dr-nle-marker-pin[data-marker-key], .dr-nle-marker-line[data-marker-key]").forEach((node) => {
+        node.classList.toggle("is-selected", !!nle.selectedMarkerKey && node.dataset.markerKey === nle.selectedMarkerKey);
+      });
+      inner.querySelectorAll(".dr-nle-lyric-cue[data-cue-id]").forEach((node) => {
+        const on = !!(nle.selectedLyricCue && node.dataset.clipId === nle.selectedLyricCue.clipId && node.dataset.cueId === nle.selectedLyricCue.cueId);
+        node.classList.toggle("is-selected", on);
+      });
+      inner.querySelectorAll(".dr-nle-inst-cue[data-cue-id]").forEach((node) => {
+        const on = !!(nle.selectedInstCue && node.dataset.clipId === nle.selectedInstCue.clipId && node.dataset.cueId === nle.selectedInstCue.cueId);
+        node.classList.toggle("is-selected", on);
+      });
+      inner.querySelectorAll(".dr-nle-previz-item[data-previz-item-id]").forEach((node) => {
+        const laneEl = node.closest("[data-previz-lane]");
+        const on = !!(nle.selectedPrevizItem && laneEl && laneEl.dataset.previzLane === nle.selectedPrevizItem.mode && node.dataset.previzItemId === nle.selectedPrevizItem.id);
+        node.classList.toggle("is-selected", on);
+      });
+    };
+
+    // 局部刷新：只重建受影响片段/轨道的 DOM 节点，不整条时间轴重建
+    const applyLocalTimelinePatch = (spec) => {
+      if (!spec || typeof spec !== "object" || !laneRenderers ||
+        typeof laneRenderers.renderClipEl !== "function" ||
+        typeof laneRenderers.renderGapsInto !== "function" ||
+        typeof laneRenderers.renderTrackLane !== "function") return false;
+      if (laneRenderers.px !== nle.pxPerSec) return false;
+      const pxNow = nle.pxPerSec;
+      const clipIds = Array.isArray(spec.clips) ? spec.clips : [];
+      const trackIds = Array.isArray(spec.tracks) ? spec.tracks : [];
+      const rebuildTrackIds = Array.isArray(spec.rebuildTracks) ? spec.rebuildTracks : [];
+      const rebuildTrackSet = new Set(rebuildTrackIds);
+      const trackById = new Map((tl.tracks || []).filter((t) => t && t.id).map((t) => [t.id, t]));
+      const laneOf = (tid) => inner.querySelector(`.dr-nle-lane[data-track-id="${tid}"]`);
+      for (const tid of trackIds.concat(rebuildTrackIds)) {
+        if (!trackById.get(tid) || !laneOf(tid)) return false;
+      }
+      for (const cid of clipIds) {
+        const clip = (tl.clips || []).find((x) => x && x.id === cid);
+        if (!clip) continue;
+        const tr = trackById.get(clip.trackId);
+        if (!tr || !laneOf(tr.id)) return false;
+      }
+      const totalSec = Math.max(10, effectiveTimelineTotalSec(tl, chapter) + 6);
+      const wantW = Math.max(lanesWrap.clientWidth || nle.lastViewportW || 400, Math.ceil(totalSec * pxNow) + 80);
+      let paletteCache = null;
+      const updateClipNodeInPlace = (elNode, clip, tr) => {
+        const wPx = Math.max(6, (Number(clip.durationSec) || 0) * pxNow);
+        const leftPx = `${(Number(clip.timelineStartSec) || 0) * pxNow}px`;
+        const widthPx = `${wPx}px`;
+        const cur = nle.tool === "razor" ? "crosshair" : "grab";
+        if (elNode.style.left !== leftPx) elNode.style.left = leftPx;
+        if (elNode.style.width !== widthPx) elNode.style.width = widthPx;
+        if (elNode.style.cursor !== cur) elNode.style.cursor = cur;
+        const upMetaTxt = Number(clip.upscaleFactor) > 1 ? ` · 超分 ${clip.upscaleFactor}x` : "";
+        const fpsMetaTxt = Number(clip.fps) > 0 ? ` · ${Math.round(clip.fps)}fps` : "";
+        const isSb = isStoryboardClip(clip, chapter);
+        const title = `${clip.label || clip.text || "片段"} · ${fmtDurShort(clip.timelineStartSec)} ~ ${fmtDurShort(clip.timelineStartSec + clip.durationSec)} (${fmtDurShort(clip.durationSec)})${upMetaTxt}${fpsMetaTxt}${isSb ? " · 未生成视频（含分镜分段）" : ""}`;
+        if (elNode.title !== title) elNode.title = title;
+      };
+      const paintClipWave = (elNode, clip, tr, hPx) => {
+        if (!clip || clip.kind !== "audio" || !clip.path) return;
+        const entry = nle.waveDataCache.get(clip.path);
+        if (!entry) return;
+        if (!paletteCache) paletteCache = readWavePalette();
+        drawAudioClipWaveform(elNode, entry, clip, tr, lanesWrap, { clipHeightPx: hPx, palette: paletteCache });
+      };
+      const rebuildAuxLanes = (tr, mainLane) => {
+        const tid = tr.id;
+        inner.querySelectorAll(`.dr-nle-lyrics-lane[data-lyrics-for-track="${tid}"], .dr-nle-inst-lane[data-inst-for-track="${tid}"]`).forEach((n) => n.remove());
+        if (tr.kind !== "audio") return;
+        if (hasVocalClipsOnTrack(tr, tl, project, chapter) && tr.showLyrics !== false) {
+          mainLane.parentNode.insertBefore(laneRenderers.renderLyricsLane(tr), mainLane);
+        }
+        if (shouldShowInstrumentLane(tr, tl, project, chapter)) {
+          mainLane.parentNode.insertBefore(laneRenderers.renderInstrumentLane(tr), mainLane);
+        }
+      };
+      for (const tid of rebuildTrackIds) {
+        const tr = trackById.get(tid);
+        const oldLane = laneOf(tid);
+        const newLane = laneRenderers.renderTrackLane(tr);
+        oldLane.replaceWith(newLane);
+        rebuildAuxLanes(tr, newLane);
+        if (tr.kind === "audio") {
+          const hPx = Math.max(20, getTrackHeightPx(tr) - 6);
+          newLane.querySelectorAll(".dr-nle-clip.kind-audio[data-clip-id]").forEach((ce) => {
+            paintClipWave(ce, (tl.clips || []).find((x) => x && x.id === ce.dataset.clipId), tr, hPx);
+          });
+        }
+      }
+      for (const cid of clipIds) {
+        const clip = (tl.clips || []).find((x) => x && x.id === cid);
+        const oldEl = inner.querySelector(`.dr-nle-clip[data-clip-id="${cid}"]`);
+        if (!clip) { if (oldEl) oldEl.remove(); continue; }
+        if (rebuildTrackSet.has(clip.trackId)) continue;
+        const tr = trackById.get(clip.trackId);
+        const laneEl = laneOf(tr.id);
+        const sameKind = oldEl && oldEl.classList.contains(`kind-${clip.kind || "video"}`);
+        if (spec.positionOnly && oldEl && oldEl.parentNode === laneEl && sameKind) {
+          updateClipNodeInPlace(oldEl, clip, tr);
+          continue;
+        }
+        const newEl = laneRenderers.renderClipEl(clip, tr);
+        if (oldEl && oldEl.parentNode === laneEl) {
+          oldEl.replaceWith(newEl);
+        } else {
+          if (oldEl) oldEl.remove();
+          laneEl.appendChild(newEl);
+        }
+        paintClipWave(newEl, clip, tr, Math.max(20, getTrackHeightPx(tr) - 6));
+      }
+      for (const tid of trackIds) {
+        const tr = trackById.get(tid);
+        const laneEl = laneOf(tid);
+        if (spec.positionOnly) {
+          laneRenderers.renderGapsInto(laneEl, tr, { reuse: true });
+        } else {
+          laneEl.querySelectorAll(".dr-nle-gap").forEach((n) => n.remove());
+          laneRenderers.renderGapsInto(laneEl, tr);
+        }
+        rebuildAuxLanes(tr, laneEl);
+      }
+      if (Math.abs((parseFloat(inner.style.width) || 0) - wantW) > 1) inner.style.width = `${wantW}px`;
+      syncSelectionDom();
+      return true;
+    };
+
+    const softRefreshNle = (opts) => {
+      if (!root.isConnected || !inner.isConnected) {
+        rerender();
+        return;
+      }
+      const o = opts && typeof opts === "object" ? opts : {};
+      tl = ensureTimeline(chapter, project);
+      if (o.selectionOnly) {
+        syncSelectionDom();
+        if (o.skipInspector !== true) refreshInspector();
+        syncToolbar();
+        return;
+      }
+      const prevLeft = lanesWrap.scrollLeft;
+      const prevTop = lanesWrap.scrollTop;
+      if (o.skipTimeline !== true) {
+        const patched = !!(o.localRefresh && applyLocalTimelinePatch(o.localRefresh));
+        if (!patched) refreshTimelineInner();
+        const targetLeft = nle.pendingScrollLeft !== null ? nle.pendingScrollLeft : prevLeft;
+        nle.pendingScrollLeft = null;
+        lanesWrap.scrollLeft = targetLeft;
+        lanesWrap.scrollTop = prevTop;
+        heads.scrollTop = prevTop;
+        nle.scrollLeft = lanesWrap.scrollLeft;
+        nle.scrollTop = lanesWrap.scrollTop;
+      }
+      if (o.skipInspector !== true) {
+        if (o.deferInspector) scheduleRefreshInspector();
+        else refreshInspector();
+      }
+      syncToolbar();
+      if (o.skipMonitor !== true) syncMonitorAt(nle.playheadSec);
+    };
+
     nle.zoomRefs = { tlBody, lanesWrap, inner, heads, zInp, zLbl, refreshTimelineInner };
+    nle.viewRefs = { root, inspBd, lanesWrap, inner, heads, softRefreshNle, refreshInspector, syncSelectionDom, syncToolbar };
     refreshTimelineInner();
 
     // 兼容旧工程：异步探测已入轨音视频真实原长，自动修正 sourceDurationSec 并钳制超出原长的片段

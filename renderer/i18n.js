@@ -8891,6 +8891,22 @@
     "按住标题栏拖动面板": "Drag the title bar to move this panel",
     "用麦克风现场录一段：录完落成 record_yyyymmddhhmmss.mp3 并绑定本节点":
       "Record from the microphone: the take becomes record_yyyymmddhhmmss.mp3 and is bound to this node",
+    /* 内录（系统声音回环）*/
+    "内录": "Loopback",
+    "内录音频": "Record system audio",
+    "正在内录…": "Recording system audio…",
+    "录制系统正在播放的所有声音：录完落成 sysrec_yyyymmddhhmmss.mp3 并绑定本节点":
+      "Record everything the system is playing: the take becomes sysrec_yyyymmddhhmmss.mp3 and is bound to this node",
+    "内录：采集系统正在播放的所有声音（含本应用的声音）；Esc 等同「取消」（会再问一次）":
+      "Loopback: captures all sound the system is playing (including this app); Esc equals Cancel (it asks once more)",
+    "系统声音采集被拒绝或已取消": "System audio capture was denied or cancelled",
+    "没有可采集的系统声音输出设备": "No system audio output device available to capture",
+    "系统声音没能启动采集（检查 Windows 音频输出设备）":
+      "System audio capture could not start (check your Windows audio output device)",
+    "没能获取系统声音（请确认 Windows 音频输出设备正常）":
+      "Could not get system audio (make sure your Windows audio output device works)",
+    "系统声音采集中途停止，已保存已录到的内容":
+      "System audio capture stopped midway; what was recorded so far has been saved",
     "这一次录制还没结束": "This recording has not finished yet",
     "已经有一次录制在进行中": "A recording is already in progress",
     "录制前请先在顶栏设置工作目录：录好的文件会落在那里的 recordings/ 目录":

@@ -83,10 +83,11 @@ function recStamp(when) {
   );
 }
 
-/** record_{yyyymmddhhmmss}.mp3；seq > 1 时追加 _2 / _3…（同一秒里的第二次录制） */
-function recFileName(when, seq) {
+/** record_{yyyymmddhhmmss}.mp3；seq > 1 时追加 _2 / _3…（同一秒里的第二次录制）。
+ *  prefix 缺省 record_；内录用 sysrec_。 */
+function recFileName(when, seq, prefix) {
   const n = Math.max(1, Math.floor(Number(seq) || 1));
-  return "record_" + recStamp(when) + (n > 1 ? "_" + n : "") + ".mp3";
+  return (prefix || "record_") + recStamp(when) + (n > 1 ? "_" + n : "") + ".mp3";
 }
 
 /** 落点目录 = 画布工作目录下的 recordings/（工作目录未设置 → ""，调用方给提示） */
@@ -242,13 +243,74 @@ function recMicErrText(err) {
   return I18n.t("麦克风没能启动（检查系统输入设备与权限）");
 }
 
+/** 内录（系统声音）失败的人话 */
+function recSysErrText(err) {
+  const name = String((err && err.name) || "");
+  if (/NotAllowed|Security|Abort/i.test(name)) return I18n.t("系统声音采集被拒绝或已取消");
+  if (/NotFound|DevicesNotFound/i.test(name)) return I18n.t("没有可采集的系统声音输出设备");
+  return I18n.t("系统声音没能启动采集（检查 Windows 音频输出设备）");
+}
+
+/** 原生 WASAPI 回环（主进程起 powershell 现编 C#，按设备自己的混音格式开流）。
+ *  把主进程转来的单声道 float32 数据块排进一个 Web Audio 图，对外就是一条普通的 MediaStream，
+ *  后面的 MediaRecorder / 声波 / 编码 / 落盘一行都不用改。
+ *  返回 { stream, stop, onEnd }；onEnd 由调用方赋值（采集进程意外退出时调用）。 */
+async function recOpenNativeLoopback() {
+  const a = window.api;
+  const AC = window.AudioContext || window.webkitAudioContext;
+  if (!a || typeof a.sysAudioStart !== "function" || !AC) throw new Error("native_unavailable");
+  const r = await a.sysAudioStart();
+  if (!r || !r.ok) throw new Error((r && r.error) || "native_failed");
+  const rate = Number(r.sampleRate) || REC_SR;
+  const actx = new AC({ sampleRate: rate });
+  try {
+    await actx.resume();
+  } catch (_) {}
+  const dest = actx.createMediaStreamDestination();
+  const feed = { stream: dest.stream, stop: null, onEnd: null };
+  let nextAt = 0;
+  let closed = false;
+  const offData = a.onSysAudioData((m) => {
+    if (closed || !m || m.id !== r.id || !m.buf) return;
+    const u8 = m.buf instanceof Uint8Array ? m.buf : new Uint8Array(m.buf);
+    const copy = u8.slice(0, u8.length - (u8.length % 4));
+    if (!copy.length) return;
+    const f32 = new Float32Array(copy.buffer, 0, copy.length / 4);
+    const ab = actx.createBuffer(1, f32.length, rate);
+    ab.copyToChannel(f32, 0);
+    const src = actx.createBufferSource();
+    src.buffer = ab;
+    src.connect(dest);
+    const t = Math.max(actx.currentTime + 0.05, nextAt);
+    src.start(t);
+    nextAt = t + ab.duration;
+  });
+  const offEnd = a.onSysAudioEnd((m) => {
+    if (closed || !m || m.id !== r.id) return;
+    if (typeof feed.onEnd === "function") feed.onEnd(m.error || "");
+  });
+  feed.stop = () => {
+    if (closed) return;
+    closed = true;
+    try {
+      offData();
+      offEnd();
+    } catch (_) {}
+    try {
+      void a.sysAudioStop();
+    } catch (_) {}
+    recCloseCtx(actx);
+  };
+  return feed;
+}
+
 /** 这次录音要落的绝对路径：同秒重名时按 _2/_3… 往后找（磁盘与本次会话一起看）。
  *  written = 本次会话已经写过的绝对路径集合（同一秒里连着录两段也不会互相盖掉）。 */
-async function recPickFreePath(dir, when, written) {
+async function recPickFreePath(dir, when, written, prefix) {
   const joined = (name) =>
     typeof joinPath === "function" ? joinPath(dir, name) : dir.replace(/[\\/]+$/, "") + "/" + name;
   for (let seq = 1; seq <= REC_MAX_SEQ; seq++) {
-    const dest = joined(recFileName(when, seq));
+    const dest = joined(recFileName(when, seq, prefix));
     if (written && typeof written.has === "function" && written.has(dest)) continue;
     let exists = false;
     try {
@@ -259,7 +321,7 @@ async function recPickFreePath(dir, when, written) {
     } catch (_) {}
     if (!exists) return dest;
   }
-  return joined(recFileName(when, REC_MAX_SEQ + 1));
+  return joined(recFileName(when, REC_MAX_SEQ + 1, prefix));
 }
 
 /** 录完把节点指向新文件，并把**旧转录**清掉（旧文字是上一份录音的，留着会张冠李戴） */
@@ -330,7 +392,7 @@ function recPanelOpen(live) {
   live.timeEl.textContent = recFmtClock(0);
   live.stateEl = document.createElement("span");
   live.stateEl.className = "rec-state";
-  live.stateEl.textContent = I18n.t("正在录音…");
+  live.stateEl.textContent = I18n.t(live.source === "system" ? "正在内录…" : "正在录音…");
   meta.appendChild(live.dotEl);
   meta.appendChild(live.timeEl);
   meta.appendChild(live.stateEl);
@@ -343,7 +405,11 @@ function recPanelOpen(live) {
 
   const hint = document.createElement("div");
   hint.className = "rec-hint";
-  hint.textContent = I18n.t("用系统默认麦克风采集；Esc 等同「取消」（会再问一次）");
+  hint.textContent = I18n.t(
+    live.source === "system"
+      ? "内录：采集系统正在播放的所有声音（含本应用的声音）；Esc 等同「取消」（会再问一次）"
+      : "用系统默认麦克风采集；Esc 等同「取消」（会再问一次）",
+  );
   body.appendChild(hint);
 
   live.stopBtn = document.createElement("button");
@@ -532,6 +598,11 @@ async function recFinish(live) {
   if (recLive === live) recLive = null;
   recStopTimers(live);
   recStopStream(live.stream);
+  if (typeof live.sysStop === "function") {
+    try {
+      live.sysStop();
+    } catch (_) {}
+  }
   /* 画布上的「录制中」痕迹当场扫掉：renderCanvas 在签名没变时走复用快速通道（一个节点
      DOM 都不拆），徽标与「录制中…」的禁用按钮会一直留在屏上 —— 取消后节点还在录、
      再点录不了，就是这个坑。 */
@@ -573,7 +644,7 @@ async function recFinish(live) {
       );
       return;
     }
-    const dest = await recPickFreePath(live.dir, live.startedDate, recWrittenPaths);
+    const dest = await recPickFreePath(live.dir, live.startedDate, recWrittenPaths, live.source === "system" ? "sysrec_" : "record_");
     const wr = await window.api.fileWriteBytes(dest, bytes);
     recCloseCtx(live.actx);
     if (!wr || wr.ok === false) {
@@ -742,6 +813,26 @@ function recBadgePurge() {
     b.disabled = false;
     b.textContent = I18n.t("录制");
   }
+  /* 「内录」按钮同理复位 */
+  let sysBtns = [];
+  try {
+    sysBtns = Array.prototype.slice.call(document.querySelectorAll("[data-rec-sys-btn]"));
+  } catch (_) {
+    return;
+  }
+  for (const b of sysBtns) {
+    const id = b && b.dataset ? String(b.dataset.recSysBtn || "") : "";
+    if (!id || recActiveFor(id)) continue;
+    const node = typeof nodeById === "function" ? nodeById(id) : null;
+    if (node && typeof b.replaceWith === "function") {
+      try {
+        b.replaceWith(recSysOpsButton(node));
+        continue;
+      } catch (_) {}
+    }
+    b.disabled = false;
+    b.textContent = I18n.t("内录");
+  }
 }
 
 /** 这张节点现在正在录吗（按钮态与徽标都认它） */
@@ -769,6 +860,26 @@ function recOpsButton(node) {
   return b;
 }
 
+/** 音频节点操作行上那枚「内录」按钮：录制系统正在播放的所有声音（Windows 回环） */
+function recSysOpsButton(node) {
+  const b = document.createElement("button");
+  b.type = "button";
+  b.className = "mini n-rec-btn n-rec-sys-btn";
+  b.dataset.recSysBtn = String((node && node.id) || "");
+  if (recActiveFor(node && node.id)) {
+    b.textContent = I18n.t("录制中…");
+    b.disabled = true;
+    b.title = I18n.t("这一次录制还没结束");
+    return b;
+  }
+  b.textContent = I18n.t("内录");
+  b.title = I18n.t("录制系统正在播放的所有声音：录完落成 sysrec_yyyymmddhhmmss.mp3 并绑定本节点");
+  b.onclick = () => {
+    void recStartForNode(node, { source: "system" });
+  };
+  return b;
+}
+
 /** 录制中在节点 body 上叠一条计时徽标（由 recBadgeSync 按 250ms 更新文本） */
 function recAppendNodeBadge(node, body) {
   if (!node || !body || !recActiveFor(node.id)) return;
@@ -779,8 +890,9 @@ function recAppendNodeBadge(node, body) {
   body.appendChild(b);
 }
 
-/** 开始一次录制（node 必须是 input_audio） */
-async function recStartForNode(node) {
+/** 开始一次录制（node 必须是 input_audio；opts.source === "system" = 内录系统声音） */
+async function recStartForNode(node, opts) {
+  const isSystem = !!(opts && opts.source === "system");
   if (!node || node.kind !== "input_audio") return;
   if (recLive) {
     toast(I18n.t("已经有一次录制在进行中"), "warn");
@@ -808,18 +920,52 @@ async function recStartForNode(node) {
     return;
   }
   const md = typeof navigator !== "undefined" ? navigator.mediaDevices : null;
-  if (!md || !md.getUserMedia) {
+  if (!md || !(isSystem ? (md.getDisplayMedia || window.api.sysAudioStart) : md.getUserMedia)) {
     toast(I18n.t("本机不支持录音采集"), "err");
     return;
   }
   let stream = null;
-  try {
-    stream = await md.getUserMedia({
-      audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true },
-    });
-  } catch (err) {
-    toast(recMicErrText(err), "err");
-    return;
+  let sysFeed = null;
+  if (isSystem) {
+    /* 内录先走 Chromium 自带的回环（主进程 setDisplayMediaRequestHandler 只放行音频回环）；
+       部分声卡驱动上它会报 NotReadableError（混音格式不被接受），那就改走原生 WASAPI 回环。 */
+    let chromiumErr = null;
+    try {
+      const dm = await md.getDisplayMedia({ video: true, audio: true });
+      try {
+        dm.getVideoTracks().forEach((t) => t.stop());
+      } catch (_) {}
+      const audioTracks = dm.getAudioTracks ? dm.getAudioTracks() : [];
+      if (audioTracks.length) stream = new MediaStream(audioTracks);
+      else {
+        recStopStream(dm);
+        chromiumErr = new Error("no_audio_track");
+      }
+    } catch (err) {
+      chromiumErr = err;
+    }
+    if (!stream) {
+      try {
+        sysFeed = await recOpenNativeLoopback();
+        stream = sysFeed.stream;
+      } catch (err2) {
+        const detail = String((err2 && err2.message) || err2 || "").slice(0, 90);
+        try {
+          console.warn("[recaudio] 内录失败 chromium=", chromiumErr, " native=", err2);
+        } catch (_) {}
+        toast(recSysErrText(chromiumErr) + (detail ? "（" + detail + "）" : ""), "err");
+        return;
+      }
+    }
+  } else {
+    try {
+      stream = await md.getUserMedia({
+        audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true },
+      });
+    } catch (err) {
+      toast(recMicErrText(err), "err");
+      return;
+    }
   }
   const mime = recPickMime();
   let mr = null;
@@ -829,6 +975,7 @@ async function recStartForNode(node) {
       : new MediaRecorder(stream);
   } catch (err) {
     recStopStream(stream);
+    if (sysFeed) sysFeed.stop();
     toast(I18n.t("本机不支持录音采集"), "err");
     return;
   }
@@ -839,6 +986,8 @@ async function recStartForNode(node) {
     oldPath: String(node.mediaAsset || "").trim(),
     startedAt: Date.now(),
     startedDate: new Date(), /* 文件名里的时间 = 按下录制那一刻 */
+    source: isSystem ? "system" : "mic",
+    sysStop: sysFeed ? sysFeed.stop : null,
     dir,
     mime,
     chunks: [],
@@ -874,6 +1023,14 @@ async function recStartForNode(node) {
   }
 
   recLive = live;
+  if (sysFeed) {
+    /* 原生回环进程意外退出：把已录到的内容正常收尾保存，不让面板停在「录制中」 */
+    sysFeed.onEnd = () => {
+      if (recLive !== live || live.stopping || live.done) return;
+      toast(I18n.t("系统声音采集中途停止，已保存已录到的内容"), "warn");
+      recStopLive(live, false);
+    };
+  }
   mr.ondataavailable = (ev) => {
     if (ev && ev.data && ev.data.size) live.chunks.push(ev.data);
   };
@@ -885,13 +1042,13 @@ async function recStartForNode(node) {
   } catch (err) {
     recLive = null;
     recStopStream(stream);
+    if (sysFeed) sysFeed.stop();
     recCloseCtx(live.actx);
     toast(I18n.t("录音启动失败"), "err");
     return;
   }
-
   try {
-    openOverlay(I18n.t("录制音频"), { persistent: true, min: false });
+    openOverlay(I18n.t(isSystem ? "内录音频" : "录制音频"), { persistent: true, min: false });
     recPanelOpen(live);
   } catch (_) {}
   /* 画布重绘一次：节点上出现计时徽标与「录制中…」按钮态 */

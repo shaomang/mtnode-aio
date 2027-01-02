@@ -71,6 +71,19 @@ contextBridge.exposeInMainWorld('api', {
   getPathForFile: (f) => webUtils.getPathForFile(f),
 
   appVersion: () => ipcRenderer.invoke('app:version'),
+  /* 「内录」原生 WASAPI 回环兜底（main/sysaudio-loopback.js）：数据块按 id 区分会话 */
+  sysAudioStart: () => ipcRenderer.invoke('sysaudio:start'),
+  sysAudioStop: () => ipcRenderer.invoke('sysaudio:stop'),
+  onSysAudioData: (cb) => {
+    const h = (_e, m) => { try { cb(m || {}); } catch (_) {} };
+    ipcRenderer.on('sysaudio:data', h);
+    return () => { try { ipcRenderer.removeListener('sysaudio:data', h); } catch (_) {} };
+  },
+  onSysAudioEnd: (cb) => {
+    const h = (_e, m) => { try { cb(m || {}); } catch (_) {} };
+    ipcRenderer.on('sysaudio:end', h);
+    return () => { try { ipcRenderer.removeListener('sysaudio:end', h); } catch (_) {} };
+  },
   uiGetScale: () => ipcRenderer.invoke('ui:getScale'),
   uiSetScale: (scale) => ipcRenderer.invoke('ui:setScale', scale),
   /* 提醒音的主进程发声通道（soundAlert → sound:alert → sound-alert.js）已整体移除： */

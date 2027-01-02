@@ -277,6 +277,34 @@
         model: deepseek-v4-pro
         maxTokens: 256000
         retainTokens: 32768
+      - provider: mtnode_p1
+        model: deepseek-v4-flash
+        maxTokens: 32768
+        retainTokens: 32768
+      - provider: mtnode_p1
+        model: gpt-image-2.5-all
+        maxTokens: 32768
+        retainTokens: 32768
+      - provider: mtnode_p1
+        model: gpt-image-2.6-all
+        maxTokens: 32768
+        retainTokens: 32768
+      - provider: mtnode_p1
+        model: happywan
+        maxTokens: 32768
+        retainTokens: 32768
+      - provider: mtnode_p1
+        model: happywan-prime
+        maxTokens: 32768
+        retainTokens: 32768
+      - provider: mtnode_p1
+        model: wan3.0
+        maxTokens: 32768
+        retainTokens: 32768
+      - provider: mtnode_p1
+        model: wan3.0-prime
+        maxTokens: 32768
+        retainTokens: 32768
 
 # 工具呈现（PTC）：本行已被回滚，MTNode 现跑 dsh-tools 的默认 native。
 # 为什么不留在树上：实测 both 能生效（run_code 进工具负载 +2.1K 字符），但 run_code
@@ -786,13 +814,6 @@
 
 # ── user plugins (managed from MTNode settings) ──
 
-- id: user-mcp-mvjspa4i
-  name: '@deepseek-ai/dsh-mcp-client'
-  config:
-    serverName: 'mtnode-self'
-    transport: 'streamable-http'
-    url: 'http://127.0.0.1:54320/mcp?token=84586d0a3f94db0ccef86f2a8b34d4f34c2559aca6caaa5a'
-
 - id: user-mcp-mvk3qccq
   name: '@deepseek-ai/dsh-mcp-client'
   config:
@@ -800,3 +821,10 @@
     transport: 'stdio'
     command: 'E:\mtnode-isolated\newmachine-cancel\data\pipeline-console\blender\.uv\uvx.exe'
     args: ['mcp-for-blender', '--host', '127.0.0.1', '--port', '9876']
+
+- id: user-mcp-mydie9pk
+  name: '@deepseek-ai/dsh-mcp-client'
+  config:
+    serverName: 'mtnode-self'
+    transport: 'streamable-http'
+    url: 'http://127.0.0.1:63072/mcp?token=41937ec605ce3a9ab3127878e55dd9baf0af6f7bb402e948&surface=full'

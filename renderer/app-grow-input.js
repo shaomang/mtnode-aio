@@ -305,6 +305,9 @@
   function idleTick() {
     if (typeof document !== "undefined" && document.visibilityState === "hidden")
       return;
+    // 剪辑台拖拽期间跳过宽度签名读取，避免每拍强制同步回流
+    if (typeof document !== "undefined" && document.querySelector && document.querySelector(".dr-nle-inner.is-dragging"))
+      return;
     for (const el of Array.from(els)) {
       const st = states.get(el);
       if (!st) {

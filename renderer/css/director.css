@@ -1073,6 +1073,8 @@
   height: 100%;
   object-fit: cover;
   pointer-events: none;
+  user-select: none;
+  -webkit-user-drag: none;
 }
 
 .dr-nle-tile-badge {
@@ -1525,6 +1527,9 @@
   position: relative;
   min-width: 100%;
   min-height: 100%;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-user-drag: none;
 }
 
 .dr-nle-ruler {
@@ -1630,6 +1635,8 @@
   text-overflow: ellipsis;
   cursor: grab;
   user-select: none;
+  -webkit-user-select: none;
+  -webkit-user-drag: none;
   border: 1px solid var(--bd2);
   background: color-mix(in srgb, var(--cyan) 22%, var(--panel2));
 }
@@ -1660,6 +1667,8 @@
   align-items: stretch;
   overflow: hidden;
   pointer-events: none;
+  -webkit-user-drag: none;
+  user-select: none;
 }
 
 .dr-nle-clip-video-meta {
@@ -1701,6 +1710,9 @@
   width: 100%;
   height: 100%;
   object-fit: cover;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-drag: none;
 }
 
 .dr-nle-clip-lbl {
@@ -6045,6 +6057,81 @@ html[data-theme-mode="light"] .dr-ctx-menu {
   font-weight: 600;
 }
 
+.dr-mcp-confirm-card.is-wide {
+  width: min(720px, 94vw);
+  max-height: 88vh;
+}
+
+.dr-mcp-confirm-sum {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--orange);
+}
+
+.dr-mcp-confirm-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 46vh;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.dr-mcp-confirm-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--bd);
+  background: var(--bg2);
+  cursor: pointer;
+}
+
+.dr-mcp-confirm-item.is-off {
+  opacity: 0.5;
+}
+
+.dr-mcp-confirm-item input[type="checkbox"] {
+  margin-top: 3px;
+  flex-shrink: 0;
+}
+
+.dr-mcp-confirm-item-body {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.dr-mcp-confirm-item-title {
+  font-size: 12.5px;
+  font-weight: 700;
+  word-break: break-all;
+}
+
+.dr-mcp-confirm-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.dr-mcp-confirm-chip {
+  padding: 1px 7px;
+  border-radius: 10px;
+  border: 1px solid var(--bd);
+  background: var(--panel);
+  font-size: 11px;
+  color: var(--ink);
+}
+
+.dr-mcp-confirm-item-prompt {
+  font-size: 11px;
+  color: var(--muted);
+  word-break: break-all;
+}
+
 .dr-mcp-confirm-ft {
   display: flex;
   align-items: center;
@@ -9182,6 +9269,17 @@ html[data-theme-mode="light"] .dr-ctx-menu {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.dr-nle-move-ghost.is-insert-preview {
+  border-style: dashed;
+}
+
+.dr-nle-move-ghost.is-insert-push {
+  border-color: #fbbf24;
+  background: rgba(251, 191, 36, 0.28);
+  box-shadow: 0 0 12px rgba(251, 191, 36, 0.42);
+  color: #fef3c7;
 }
 
 .dr-nle-clip.is-dragging-src {

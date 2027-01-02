@@ -381,6 +381,7 @@ function projectWorkFiles(work, pDir) {
     atomicWriteJson(path.join(chDir, "shots.json"), shotsLite);
 
     const chNotes = typeof core.extractTimelineNotes === "function" ? core.extractTimelineNotes(ch, work) : [];
+    const chAssets = Array.isArray(ch.assets) ? ch.assets.filter((a) => a && typeof a === "object") : [];
     const chLines = [
       `# ${String(ch.index || idx + 1).padStart(2, "0")}. ${ch.title}`,
       "",
@@ -393,6 +394,9 @@ function projectWorkFiles(work, pDir) {
       "",
       "## 激活的全局素材",
       actAsts.length ? actAsts.map((a) => `- \`@${a.handle}\` (${a.kind})`).join("\n") : "_无_",
+      "",
+      "## 本章素材",
+      chAssets.length ? chAssets.slice(0, 120).map((a) => `- \`@${a.handle}\` (${a.kind}, \`${a.id}\`)`).join("\n") : "_无_",
       "",
       "## 片段速查",
       shotsLite.length
@@ -1092,19 +1096,19 @@ function buildReadableTargetForCtx(pDir, rawPath, category, ctx) {
 
 function localizeWorkMedia(work, pDir, opts) {
   const logFn = (opts && typeof opts.log === "function") ? opts.log : () => {};
+  const extraOwnedRoots = Array.isArray(opts && opts.ownedRoots)
+    ? opts.ownedRoots.map((r) => String(r || "").trim()).filter(Boolean).map((r) => path.resolve(r))
+    : [];
   const pathMap = {};
   let localizedCount = 0;
   if (!work || typeof work !== "object" || !pDir) {
     return { localizedCount, pathMap };
   }
-  const ownedRoots = [path.resolve(String(pDir))];
-  const ws = typeof work.workspaceDir === "string" ? work.workspaceDir.trim() : "";
-  if (ws) {
-    try {
-      const wsAbs = path.resolve(ws);
-      if (fs.existsSync(wsAbs)) ownedRoots.push(wsAbs);
-    } catch (_) {}
-  }
+  // 只有本项目媒体目录内的文件才视为已归属；workspaceDir 下的外部素材也需要
+  // 复制进项目 media/ 并回写路径，避免后续读取/迁移时被路径白名单遗漏。
+  // 调用方显式声明已归属的根目录（如 importWorkFolder 的目标目录）除外。
+  const ownedRootSet = new Set([path.resolve(String(pDir))].concat(extraOwnedRoots));
+  const ownedRoots = Array.from(ownedRootSet);
   const srcToDest = new Map();
   const reserved = new Set();
   // 先索引当前 work 已归属在 pDir/media/ 内的文件（按大小 + 快速指纹），同内容跨次保存自动去重复用
@@ -1165,6 +1169,28 @@ function localizeWorkMedia(work, pDir, opts) {
     }
   });
   return { localizedCount, pathMap };
+}
+
+function voiceRefFileExists(p) {
+  try {
+    return !!p && fs.statSync(p).isFile();
+  } catch (_) {
+    return false;
+  }
+}
+
+function syncVoiceRefAssetsInStore(work) {
+  if (!core || typeof core.syncCharacterVoiceAssets !== "function") {
+    return { ok: true, created: [], existing: [], skipped: [], activatedChapterIds: [] };
+  }
+  try {
+    return core.syncCharacterVoiceAssets(work, {
+      fileExists: voiceRefFileExists,
+      activateInChapters: true,
+    });
+  } catch (e) {
+    return { ok: false, created: [], existing: [], skipped: [], activatedChapterIds: [], error: String((e && e.message) || e) };
+  }
 }
 
 function moveFileSafeSync(src, dst) {
@@ -1539,7 +1565,9 @@ function createDirectorStore(opts) {
       const project = core.normalizeWork(raw);
       const pDir = projectDir(id);
       const loc = localizeWorkMedia(project, pDir, { log });
-      if (loc.localizedCount > 0) {
+      const voiceSync = syncVoiceRefAssetsInStore(project);
+      const voiceCreated = voiceSync && Array.isArray(voiceSync.created) ? voiceSync.created.length : 0;
+      if (loc.localizedCount > 0 || voiceCreated > 0) {
         try {
           atomicWriteJson(fp, project);
           projectWorkFiles(project, pDir);
@@ -1547,16 +1575,17 @@ function createDirectorStore(opts) {
           log("[director] getProject localize persist err: " + ((e && e.message) || e));
         }
       }
-      return { ok: true, project, projectDir: pDir, localizedCount: loc.localizedCount };
+      return { ok: true, project, projectDir: pDir, localizedCount: loc.localizedCount, voiceRefAssetsCreated: voiceCreated };
     } catch (e) {
       return { ok: false, error: String((e && e.message) || e) };
     }
   }
 
-  function createProject(payload) {
+  function createProject(payload, optsIn) {
     const denied = guard();
     if (denied) return denied;
     try {
+      const createOpts = optsIn && typeof optsIn === "object" ? optsIn : {};
       const project = defaultProjectShell(payload);
       if (fs.existsSync(projectPath(project.id))) {
         project.id = genId("work");
@@ -1564,7 +1593,8 @@ function createDirectorStore(opts) {
       const pDir = projectDir(project.id);
       fs.mkdirSync(path.join(pDir, "media"), { recursive: true });
       fs.mkdirSync(path.join(pDir, "exports"), { recursive: true });
-      localizeWorkMedia(project, pDir, { log });
+      syncVoiceRefAssetsInStore(project);
+      localizeWorkMedia(project, pDir, { log, ownedRoots: createOpts.ownedRoots });
       atomicWriteJson(projectPath(project.id), project);
       let files = null;
       try { files = projectWorkFiles(project, pDir); } catch (e) { log("[director] projectWorkFiles err: " + ((e && e.message) || e)); }
@@ -1602,6 +1632,7 @@ function createDirectorStore(opts) {
       if (!next.cacheIndex || typeof next.cacheIndex !== "object") next.cacheIndex = (prev && prev.cacheIndex) || {};
       if (!Array.isArray(next.auditLog)) next.auditLog = (prev && Array.isArray(prev.auditLog) ? prev.auditLog : []);
       next.auditLog = pruneAuditLog(next.auditLog);
+      syncVoiceRefAssetsInStore(next);
       const pDir = projectDir(id);
       const loc = localizeWorkMedia(next, pDir, { log });
       const prevForRev = (loc.localizedCount > 0 && prev) ? applyPathMapToWork(clone(prev), loc.pathMap) : prev;
@@ -1749,7 +1780,7 @@ function createDirectorStore(opts) {
         loaded.workspaceDir = targetDir;
         if (o.name && String(o.name).trim()) loaded.name = String(o.name).trim();
         rewriteWorkPaths(loaded, oldRoots, targetDir);
-        const cr = createProject(loaded);
+        const cr = createProject(loaded, { ownedRoots: [targetDir] });
         if (!cr.ok) return cr;
         return {
           ok: true,

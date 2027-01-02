@@ -111,6 +111,93 @@
     }
   }
 
+  /* 批量片段：允许 MCP 通过 data.shotIds / shotIds 一次性请求生成多个视频 */
+  function collectBatchShotIds(p) {
+    const d0 = p && p.data && typeof p.data === "object" ? p.data : {};
+    const raw = Array.isArray(d0.shotIds) ? d0.shotIds : (Array.isArray(p && p.shotIds) ? p.shotIds : []);
+    const out = [];
+    for (const x of raw) {
+      const s = String(x || "").trim();
+      if (s && !out.includes(s)) out.push(s);
+    }
+    return out;
+  }
+
+  /* 用户可读的片段 / 素材名称（确认弹窗不再只显示无信息量的内部 ID） */
+  function describeShot(work, shotId) {
+    const id = String(shotId || "").trim();
+    if (!id) return "（未指定片段）";
+    try {
+      const f = work && C() && typeof C().findShot === "function" ? C().findShot(work, id) : null;
+      if (f && f.shot) {
+        const s = f.shot;
+        const code = String(s.code || "").trim();
+        const t = String(s.title || "").trim();
+        const head = code && t && t !== code ? `${code} · ${t}` : (code || t || id);
+        const chT = f.chapter && f.chapter.title ? `（${f.chapter.title}）` : "";
+        return head + chT;
+      }
+    } catch (_) {}
+    return id;
+  }
+
+  function describeAsset(work, assetId) {
+    const id = String(assetId || "").trim();
+    if (!id) return "（未指定素材）";
+    try {
+      const pools = [];
+      if (work && work.global && Array.isArray(work.global.assets)) pools.push(work.global.assets);
+      if (work && Array.isArray(work.chapters)) work.chapters.forEach((c) => { if (c && Array.isArray(c.assets)) pools.push(c.assets); });
+      for (const pool of pools) {
+        const a = pool.find((x) => x && (x.id === id || x.handle === id));
+        if (a) return `${a.name || a.handle || id}${a.handle ? `（@${a.handle}）` : ""}`;
+      }
+    } catch (_) {}
+    return id;
+  }
+
+  /* 生成视频确认项：片段名称、服务商、模型、时长、分辨率、比例、预估费用、提示词摘要 */
+  function buildVideoConfirmItem(work, shotId, d) {
+    let vn = Object.assign({}, (d && d.videoNode && typeof d.videoNode === "object") ? d.videoNode : {});
+    let shot = null;
+    if (work && shotId && C() && typeof C().findShot === "function") {
+      const found = C().findShot(work, shotId);
+      if (found && found.shot) {
+        shot = found.shot;
+        if (found.shot.videoNode) vn = Object.assign({}, found.shot.videoNode, vn);
+      }
+    }
+    const engType = String(vn.engineType || "").toLowerCase();
+    const useCloud = !!(vn.useCloudCompute || (d && d.useCloudCompute) || engType === "cloud_compute");
+    const cfgProvs = (typeof S !== "undefined" && S && S.config && Array.isArray(S.config.providers)) ? S.config.providers : [];
+    const pid = String(vn.providerId || (work && work.look && work.look.defaultVideoProviderId) || "").trim();
+    const prov = pid ? (cfgProvs.find((x) => x && x.id === pid) || null) : null;
+    const durationSec = Number(vn.duration || (d && d.duration) || (shot && shot.durationSec) || 5);
+    const resolution = String(vn.resolution || "720P").toUpperCase();
+    const ratio = String(vn.ratio || (work && work.look && work.look.aspectRatio) || "16:9");
+    let cost = "";
+    try {
+      if (prov && typeof window.costRelayVideoQuote === "function" && String(prov.source || "") === "mtnode-relay") {
+        const q = window.costRelayVideoQuote(prov, vn.model, resolution, durationSec);
+        if (q) cost = `${q.estCoins}币 / ¥${Number(q.estYuan).toFixed(2)}`;
+      }
+    } catch (_) {}
+    const promptRaw = String((shot && (shot.promptText || shot.visualPrompt)) || "").replace(/\s+/g, " ").trim();
+    return {
+      id: String(shotId || ""),
+      shotLabel: describeShot(work, shotId),
+      provider: useCloud ? "共享云端算力" : (prov ? (prov.name || prov.id) : (pid || "默认视频服务商")),
+      model: String(vn.model || "默认模型"),
+      durationSec,
+      resolution,
+      ratio,
+      mediaMode: String(vn.mediaMode || "auto"),
+      cost,
+      promptHead: promptRaw.length > 72 ? promptRaw.slice(0, 72) + "…" : promptRaw,
+      checked: true,
+    };
+  }
+
   function hasSunoLoggedIn() {
     try {
       const cfg = (typeof S !== "undefined" && S && S.config) || {};
@@ -295,26 +382,36 @@
         paid: true,
         title: act === "generate_shot_image" ? "MCP 生成分镜首帧图确认" : "MCP 生成素材参考图确认",
         costSource: useCloud ? "共享云端算力" : (engId || "云端图像 API / 默认引擎"),
-        summary: `将为 ${act === "generate_shot_image" ? `片段 ${p.shotId || ""}` : `素材 ${p.assetId || d.assetId || ""}`} 调用生图服务，可能产生云端费用或算力消耗。`,
+        summary: `将为 ${act === "generate_shot_image" ? `片段「${describeShot(work, p.shotId)}」` : `素材「${describeAsset(work, p.assetId || d.assetId)}」`} 调用生图服务，可能产生云端费用或算力消耗。`,
       };
     }
     if (act === "generate_shot_video") {
       if (String(d.resumeTaskId || "").trim()) return { paid: false };
-      let vn = Object.assign({}, (d.videoNode && typeof d.videoNode === "object") ? d.videoNode : {});
-      if (work && p.shotId && C() && typeof C().findShot === "function") {
-        const found = C().findShot(work, p.shotId);
-        if (found && found.shot && found.shot.videoNode) {
-          vn = Object.assign({}, found.shot.videoNode, vn);
+      const batchIds = collectBatchShotIds(p);
+      const ids = batchIds.length ? batchIds : [String(p.shotId || "")];
+      const items = [];
+      for (const sid of ids) {
+        let vn0 = Object.assign({}, (d.videoNode && typeof d.videoNode === "object") ? d.videoNode : {});
+        if (work && sid && C() && typeof C().findShot === "function") {
+          const f0 = C().findShot(work, sid);
+          if (f0 && f0.shot && f0.shot.videoNode) vn0 = Object.assign({}, f0.shot.videoNode, vn0);
         }
+        const eng0 = String(vn0.engineType || "").toLowerCase();
+        const cloud0 = !!(vn0.useCloudCompute || d.useCloudCompute || eng0 === "cloud_compute");
+        if (eng0 === "local_h3" && !cloud0) continue;
+        items.push(buildVideoConfirmItem(work, sid, d));
       }
-      const engType = String(vn.engineType || "").toLowerCase();
-      const useCloud = !!(vn.useCloudCompute || d.useCloudCompute || engType === "cloud_compute");
-      if (engType === "local_h3" && !useCloud) return { paid: false };
+      if (!items.length) return { paid: false };
+      const totalSec = items.reduce((a, it) => a + (Number(it.durationSec) || 0), 0);
+      const provSet = Array.from(new Set(items.map((it) => it.provider)));
       return {
         paid: true,
-        title: "MCP 生成视频确认",
-        costSource: useCloud ? "共享云端算力" : (vn.model || vn.providerId || "云端视频 API / MCP 平台"),
-        summary: `将为片段 ${p.shotId || ""} 提交视频生成任务（${Number(vn.duration || d.duration || 5)}s），将消耗平台点数或 API 余额。`,
+        title: items.length > 1 ? `MCP 批量生成视频确认（${items.length} 个片段）` : "MCP 生成视频确认",
+        costSource: provSet.join("、") || "云端视频 API / MCP 平台",
+        summary: items.length > 1
+          ? `将提交 ${items.length} 个视频生成任务（合计约 ${Math.round(totalSec * 10) / 10}s），将消耗平台点数或 API 余额。`
+          : `将为片段「${items[0].shotLabel}」提交视频生成任务（${items[0].provider} · ${items[0].model} · ${items[0].durationSec}s · ${items[0].resolution}），将消耗平台点数或 API 余额。`,
+        items,
       };
     }
     if (act === "video_fix_generate") {
@@ -353,7 +450,7 @@
         paid: true,
         title: "MCP 云端配音合成确认",
         costSource: eng === "deepseek_tts" ? "DeepSeek 官方语音 API" : eng.startsWith("tts:") ? `云端/共享 TTS (${eng.slice(4)})` : eng === "breeze" ? "共享云端算力 (Breeze)" : "默认云端 TTS",
-        summary: `将为片段 ${p.shotId || ""} 合成对白配音，可能消耗云端语音额度。`,
+        summary: `将为片段「${describeShot(work, p.shotId)}」合成对白配音，可能消耗云端语音额度。`,
       };
     }
     if (act === "generate_asset_audio") {
@@ -412,9 +509,170 @@
     return { paid: false };
   }
 
+  /* 生成视频确认窗（列表形态）：每个视频都能看到片段名 / 服务商 / 模型 / 时长 / 分辨率 / 预估费用，
+     并可逐个取消勾选；弹窗打开期间新到达的 generate_shot_video 请求会自动合并追加到同一个列表。 */
+  let videoConfirmSession = null;
+
+  function confirmVideoGenBatch(info) {
+    return new Promise((resolve) => {
+      const entry = {
+        info,
+        resolve,
+        items: (Array.isArray(info.items) ? info.items : []).map((it) => Object.assign({}, it, { checked: true })),
+      };
+      if (videoConfirmSession && !videoConfirmSession.closed) {
+        videoConfirmSession.add(entry);
+        return;
+      }
+      videoConfirmSession = openVideoConfirmSession(entry);
+    });
+  }
+
+  function openVideoConfirmSession(first) {
+    const entries = [first];
+    const session = { closed: false, add: (e) => { entries.push(e); render(); } };
+
+    const mask = document.createElement("div");
+    mask.className = "dr-modal-mask dr-mcp-confirm-mask";
+    mask.setAttribute("role", "dialog");
+    mask.setAttribute("aria-modal", "true");
+    mask.dataset.drPersistent = "1";
+    const card = document.createElement("div");
+    card.className = "dr-mcp-confirm-card is-wide";
+
+    const hd = document.createElement("div");
+    hd.className = "dr-mcp-confirm-hd";
+    const hdTitle = document.createElement("span");
+    const xBtn = document.createElement("button");
+    xBtn.type = "button";
+    xBtn.className = "dr-btn xs";
+    xBtn.textContent = "✕";
+    hd.append(hdTitle, xBtn);
+
+    const bd = document.createElement("div");
+    bd.className = "dr-mcp-confirm-bd";
+    const warn = document.createElement("div");
+    warn.textContent = "外部 Agent 或 MCP 正在请求提交以下视频生成任务，将消耗平台点数或 API 余额。可逐个取消勾选，确认后放行勾选项：";
+    const sumEl = document.createElement("div");
+    sumEl.className = "dr-mcp-confirm-sum";
+    const listEl = document.createElement("div");
+    listEl.className = "dr-mcp-confirm-list";
+    bd.append(warn, sumEl, listEl);
+
+    const ft = document.createElement("div");
+    ft.className = "dr-mcp-confirm-ft";
+    const toggleBtn = document.createElement("button");
+    toggleBtn.type = "button";
+    toggleBtn.className = "dr-btn sm";
+    toggleBtn.textContent = "全选 / 全不选";
+    const spacer = document.createElement("span");
+    spacer.style.flex = "1";
+    const rejectBtn = document.createElement("button");
+    rejectBtn.type = "button";
+    rejectBtn.className = "dr-btn sm";
+    rejectBtn.textContent = "全部拒绝";
+    const allowBtn = document.createElement("button");
+    allowBtn.type = "button";
+    allowBtn.className = "dr-btn sm pri";
+    ft.append(toggleBtn, spacer, rejectBtn, allowBtn);
+    card.append(hd, bd, ft);
+    mask.appendChild(card);
+
+    const allItems = () => entries.reduce((acc, e) => acc.concat(e.items), []);
+
+    function render() {
+      const items = allItems();
+      const chosen = items.filter((it) => it.checked);
+      const totalSec = chosen.reduce((a, it) => a + (Number(it.durationSec) || 0), 0);
+      hdTitle.textContent = `⚠ MCP 生成视频确认（${items.length} 个片段）`;
+      const provs = Array.from(new Set(chosen.map((it) => it.provider))).join("、") || "—";
+      sumEl.textContent = `已选 ${chosen.length} / ${items.length} 个 · 合计约 ${Math.round(totalSec * 10) / 10}s · 服务商：${provs}`;
+      allowBtn.textContent = `允许执行选中 (${chosen.length})`;
+      allowBtn.disabled = chosen.length === 0;
+      const prevScroll = listEl.scrollTop;
+      listEl.innerHTML = "";
+      items.forEach((it, idx) => {
+        const row = document.createElement("label");
+        row.className = "dr-mcp-confirm-item" + (it.checked ? "" : " is-off");
+        const cb = document.createElement("input");
+        cb.type = "checkbox";
+        cb.checked = !!it.checked;
+        cb.onchange = () => { it.checked = cb.checked; render(); };
+        const body = document.createElement("div");
+        body.className = "dr-mcp-confirm-item-body";
+        const t = document.createElement("div");
+        t.className = "dr-mcp-confirm-item-title";
+        t.textContent = `${idx + 1}. ${it.shotLabel}`;
+        const chips = document.createElement("div");
+        chips.className = "dr-mcp-confirm-chips";
+        [
+          it.provider,
+          it.model,
+          `${it.durationSec}s`,
+          it.resolution,
+          it.ratio,
+          it.cost ? `预估 ${it.cost}` : "",
+        ].filter(Boolean).forEach((txt) => {
+          const c = document.createElement("span");
+          c.className = "dr-mcp-confirm-chip";
+          c.textContent = txt;
+          chips.appendChild(c);
+        });
+        body.append(t, chips);
+        if (it.promptHead) {
+          const pr = document.createElement("div");
+          pr.className = "dr-mcp-confirm-item-prompt";
+          pr.textContent = it.promptHead;
+          body.appendChild(pr);
+        }
+        row.append(cb, body);
+        listEl.appendChild(row);
+      });
+      listEl.scrollTop = prevScroll;
+    }
+
+    const finish = (ok) => {
+      if (session.closed) return;
+      session.closed = true;
+      document.removeEventListener("keydown", onKey, true);
+      if (mask.parentNode) mask.parentNode.removeChild(mask);
+      if (videoConfirmSession === session) videoConfirmSession = null;
+      for (const e of entries) {
+        if (!ok) { e.resolve(false); continue; }
+        const allowed = e.items.filter((it) => it.checked).map((it) => it.id);
+        e.info.allowedIds = allowed;
+        e.resolve(allowed.length > 0);
+      }
+    };
+    const onKey = (ev) => {
+      if (ev.key === "Escape") {
+        ev.preventDefault();
+        ev.stopPropagation();
+        finish(false);
+      }
+    };
+    toggleBtn.onclick = () => {
+      const items = allItems();
+      const anyOn = items.some((it) => it.checked);
+      items.forEach((it) => { it.checked = !anyOn; });
+      render();
+    };
+    xBtn.onclick = () => finish(false);
+    rejectBtn.onclick = () => finish(false);
+    allowBtn.onclick = () => finish(true);
+    document.addEventListener("keydown", onKey, true);
+    render();
+    document.body.appendChild(mask);
+    allowBtn.focus();
+    return session;
+  }
+
   function confirmPaidDirectorMcpAction(info) {
     if (typeof document === "undefined" || !document.body) {
       return Promise.resolve(false);
+    }
+    if (info && info.action === "generate_shot_video" && Array.isArray(info.items) && info.items.length) {
+      return confirmVideoGenBatch(info);
     }
     return new Promise((resolve) => {
       let settled = false;
@@ -519,6 +777,60 @@
     return { work: C().normalizeWork(r.work), workDir: r.workDir || "" };
   }
 
+  async function runBatchShotVideos(p, data, ids, allowed) {
+    const lw = await loadFullWork(p.workId);
+    const work = lw.error ? null : lw.work;
+    const allowSet = Array.isArray(allowed) ? new Set(allowed) : null;
+    const restData = Object.assign({}, data);
+    delete restData.shotIds;
+    delete restData.concurrency;
+    let anyDep = false;
+    if (work && C() && typeof C().detectShotPrevTailDependency === "function") {
+      for (const sid of ids) {
+        const f = C().findShot(work, sid);
+        if (f && f.shot) {
+          const dep = C().detectShotPrevTailDependency(f.shot, f.chapter);
+          if (dep && dep.enabled) { anyDep = true; break; }
+        }
+      }
+    }
+    // 含「上一镜尾帧」依赖时必须串行（并发会导致首帧无法提取）
+    const conc = anyDep ? 1 : Math.max(1, Math.min(6, Math.round(Number(data.concurrency) || 3)));
+    const results = new Array(ids.length);
+    let next = 0;
+    const worker = async () => {
+      while (true) {
+        const i = next++;
+        if (i >= ids.length) break;
+        const sid = ids[i];
+        const lbl = describeShot(work, sid);
+        if (allowSet && !allowSet.has(sid)) {
+          results[i] = { shotId: sid, shotLabel: lbl, ok: false, rejectedByUser: true, error: "用户在确认窗中取消了该片段" };
+          continue;
+        }
+        if (conc > 1 && i > 0 && i < conc) await new Promise((res) => setTimeout(res, 350 * i));
+        try {
+          const r = await execute("generate_shot_video", { workId: p.workId, chapterId: p.chapterId, shotId: sid, data: restData }, { fromUi: true });
+          results[i] = {
+            shotId: sid,
+            shotLabel: lbl,
+            ok: !!(r && r.ok),
+            error: (r && r.error) || "",
+            taskId: (r && r.taskId) || "",
+            canResume: !!(r && r.canResume),
+            path: (r && r.path) || "",
+            takeSuffix: (r && r.take && r.take.suffix) || "",
+          };
+        } catch (e) {
+          results[i] = { shotId: sid, shotLabel: lbl, ok: false, error: String((e && e.message) || e), taskId: (e && e.taskId) || "" };
+        }
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(conc, ids.length) }, worker));
+    const okCount = results.filter((r) => r && r.ok).length;
+    return { ok: okCount === ids.length, total: ids.length, okCount, failCount: ids.length - okCount, concurrency: conc, results };
+  }
+
   async function execute(action, rawParams, meta) {
     const act = String(action || "").trim();
     const p = rawParams && typeof rawParams === "object" ? rawParams : {};
@@ -534,17 +846,19 @@
     if (!eng) return { ok: false, error: "MTDirectorEngine 未加载" };
 
     // 对非界面手动触发（MCP / Agent 调用）且可能产生开销的动作进行严格持久化弹窗确认
+    let allowedVideoIds = null;
     if (!fromUi) {
       let workForAssess = null;
-      if (p.workId && ["generate_shot_image", "generate_asset_image", "refine_asset_image", "generate_shot_video", "video_fix_generate", "generate_asset_audio", "previz_sketch_generate", "previz_sketch_batch_generate"].includes(act)) {
+      if (p.workId && ["generate_shot_image", "generate_asset_image", "refine_asset_image", "generate_shot_video", "video_fix_generate", "generate_asset_audio", "generate_shot_tts", "previz_sketch_generate", "previz_sketch_batch_generate"].includes(act)) {
         const lw0 = await loadFullWork(p.workId);
         if (!lw0.error) workForAssess = lw0.work;
       }
       const risk = assessPaidDirectorOp(act, p, workForAssess);
       if (risk && risk.paid) {
+        const riskInfo = Object.assign({ action: act }, risk);
         const ok = (meta && meta.autoConfirmForTest === true)
           ? true
-          : await confirmPaidDirectorMcpAction(Object.assign({ action: act }, risk));
+          : await confirmPaidDirectorMcpAction(riskInfo);
         if (!ok) {
           return {
             ok: false,
@@ -552,7 +866,14 @@
             error: "用户拒绝了本次产生云端/算力开销的 MCP 操作",
           };
         }
+        if (Array.isArray(riskInfo.allowedIds)) allowedVideoIds = riskInfo.allowedIds;
       }
+    }
+
+    // MCP 批量生成视频：data.shotIds（已经过上方合并确认窗）
+    if (act === "generate_shot_video" && !String(data.resumeTaskId || "").trim()) {
+      const batchIds = collectBatchShotIds(p);
+      if (batchIds.length) return await runBatchShotVideos(p, data, batchIds, allowedVideoIds);
     }
 
     switch (act) {

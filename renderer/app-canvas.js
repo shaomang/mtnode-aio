@@ -20677,6 +20677,8 @@ function buildBody(node, body) {
     if (!isVid && !inheriting && typeof recOpsButton === "function") {
       try {
         ops.appendChild(recOpsButton(node));
+        /* 「内录」：录系统正在播放的所有声音（同一条录制链路，文件名 sysrec_*.mp3） */
+        if (typeof recSysOpsButton === "function") ops.appendChild(recSysOpsButton(node));
       } catch (e) {}
     }
     if (!inheriting) ops.appendChild(b2);

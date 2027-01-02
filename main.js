@@ -35,6 +35,7 @@ const {
   safeStorage,
   session,
   globalShortcut,
+  desktopCapturer,
 } = require("electron");
 const path = require("path");
 const fs = require("fs");
@@ -3306,6 +3307,11 @@ require("./main/canvas-capture.js").registerCanvasCaptureIpc({
   ipcMain,
   getMainWin: win,
   translate: (s) => I18n.t(s),
+});
+/* 「内录」原生兜底（Chromium 回环在部分声卡驱动上开不起来时用；见 main/sysaudio-loopback.js） */
+require("./main/sysaudio-loopback.js").register({
+  ipcMain,
+  log: (m) => errLog(String(m)),
 });
 /* ── 桌面 / 窗口截图（renderer/app-desktop-capture.js 的宿主；函数节点桥见 fnScreenCapture）──
    :list 列屏幕 / 列窗口（只读，给用户挑「拍哪个」），:shot 拍一张 PNG 落盘并回路径。 */
@@ -10410,6 +10416,14 @@ function registerDirectorIpc() {
           if (got && got.ok && got.project && got.project.workspaceDir) roots.push(got.project.workspaceDir);
           if (got && got.ok && got.projectDir) roots.push(got.projectDir);
         } catch (_) {}
+      } else {
+        // 未带 workId 时也允许读取已登记导演台作品的工作目录/项目目录内的媒体
+        try {
+          const listed = directorStore().listProjects();
+          for (const rec of ((listed && listed.ok && listed.projects) || [])) {
+            if (rec && rec.workspaceDir) roots.push(rec.workspaceDir);
+          }
+        } catch (_) {}
       }
       if (!roots.some((r) => isInside(r, abs))) {
         return { ok: false, error: "禁止读取项目目录外的二进制文件", code: "E_FORBIDDEN_PATH" };
@@ -11230,12 +11244,30 @@ app.whenReady().then(() => {
     const MEDIA_PERMISSIONS = new Set(["media", "audioCapture", "videoCapture"]);
     const CLIPBOARD_PERMISSIONS = new Set(["clipboard-sanitized-write"]);
     const FULLSCREEN_PERMISSIONS = new Set(["fullscreen"]);
+    /* 「内录」（renderer/app-recaudio.js）：getDisplayMedia 取系统回环声音；只认本机页面 */
+    const DISPLAY_PERMISSIONS = new Set(["display-capture"]);
     const isLocalPage = (url) => !/^https?:/i.test(String(url || ""));
     const permissionAllowed = (permission) =>
       MEDIA_PERMISSIONS.has(permission) ||
       CLIPBOARD_PERMISSIONS.has(permission) ||
-      FULLSCREEN_PERMISSIONS.has(permission);
+      FULLSCREEN_PERMISSIONS.has(permission) ||
+      DISPLAY_PERMISSIONS.has(permission);
     const ses = mainWin.webContents.session;
+    /* 只给「音频回环」：请求里没要音频就拒绝；画面轨在渲染层立刻被停掉、不落盘不外发 */
+    ses.setDisplayMediaRequestHandler(async (request, callback) => {
+      try {
+        const url = String((request && request.frame && request.frame.url) || "");
+        if (!isLocalPage(url) || !(request && request.audioRequested)) return callback({});
+        const sources = await desktopCapturer.getSources({
+          types: ["screen"],
+          thumbnailSize: { width: 0, height: 0 },
+        });
+        if (!sources || !sources.length) return callback({});
+        callback({ video: sources[0], audio: "loopback" });
+      } catch (_) {
+        try { callback({}); } catch {}
+      }
+    });
     ses.setPermissionRequestHandler((wc, permission, callback, details) => {
       const url = (details && details.requestingUrl) || (wc && wc.getURL && wc.getURL()) || "";
       callback(permissionAllowed(permission) && isLocalPage(url));

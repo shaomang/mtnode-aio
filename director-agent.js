@@ -27,6 +27,38 @@ function createDirectorAgent(opts) {
     } catch (_) {}
   }
 
+  function voiceRefFileExists(p) {
+    try {
+      return !!p && fs.statSync(p).isFile();
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function syncVoiceReferenceAssets(work, opts) {
+    if (!core || typeof core.syncCharacterVoiceAssets !== "function") {
+      return { ok: true, created: [], existing: [], skipped: [], activatedChapterIds: [], createdCount: 0, existingCount: 0, skippedCount: 0 };
+    }
+    return core.syncCharacterVoiceAssets(work, Object.assign({
+      fileExists: voiceRefFileExists,
+      activateInChapters: true,
+    }, opts && typeof opts === "object" ? opts : {}));
+  }
+
+  function summarizeVoiceSync(res) {
+    if (!res || !res.created || !res.created.length) return null;
+    return {
+      createdCount: res.created.length,
+      created: res.created.map((a) => ({
+        id: a && a.id,
+        handle: a && (a.handle || a.name),
+        name: a && a.name,
+        mediaPath: a && a.mediaPath,
+      })),
+      activatedChapterIds: Array.isArray(res.activatedChapterIds) ? res.activatedChapterIds.slice() : [],
+    };
+  }
+
   function applyRefGalleryMutations(asset, addRefs, removeRefPaths, removeRefIds) {
     if (!asset || (!addRefs && !removeRefPaths && !removeRefIds)) return;
     let gal = core.normalizeRefGallery(asset.refGallery, asset.refImages, asset.turnaround, asset.mediaPath, asset.kind);
@@ -341,13 +373,17 @@ function createDirectorAgent(opts) {
   function resolveLayeredEntity(work, p, data) {
     const et = String(data.entityType || p.entityType || "").trim();
     if (et === "global_asset" || (!et && p.assetId && !p.chapterId)) {
-      const a = (work.global.assets || []).find((x) => x && x.id === (p.assetId || data.assetId));
+      const a = core && typeof core.findAssetByIdOrAlias === "function"
+        ? core.findAssetByIdOrAlias(work.global.assets || [], p.assetId || data.assetId)
+        : (work.global.assets || []).find((x) => x && x.id === (p.assetId || data.assetId));
       return a ? { entityType: "global_asset", entity: a, chapter: null } : { error: "找不到目标全局素材" };
     }
     if (et === "chapter_asset" || (!et && p.assetId && p.chapterId)) {
       const ch = core.findChapter(work, p.chapterId);
       if (!ch) return { error: "找不到目标章节" };
-      const a = (ch.assets || []).find((x) => x && x.id === (p.assetId || data.assetId));
+      const a = core && typeof core.findAssetByIdOrAlias === "function"
+        ? core.findAssetByIdOrAlias(ch.assets || [], p.assetId || data.assetId)
+        : (ch.assets || []).find((x) => x && x.id === (p.assetId || data.assetId));
       return a ? { entityType: "chapter_asset", entity: a, chapter: ch } : { error: "找不到目标本章素材" };
     }
     if (et === "shot" || p.shotId || data.shotId) {
@@ -368,6 +404,94 @@ function createDirectorAgent(opts) {
     const created = factory(Object.assign({}, item, { id: item.id || undefined, updatedAt: core.nowIso() }));
     list.push(created);
     return { item: created, created: true };
+  }
+
+  function collectIncomingAssetAliasKeys(item) {
+    if (!item || typeof item !== "object") return [];
+    const keys = [];
+    if (core && typeof core.assetAliasKeys === "function") {
+      for (const k of core.assetAliasKeys(item)) keys.push(k);
+    } else {
+      for (const field of ["aliases", "alias", "legacyAliases", "legacyIds", "legacyHandles", "previousIds", "previousHandles", "oldIds", "oldHandles"]) {
+        const v = item[field];
+        if (Array.isArray(v)) v.forEach((x) => keys.push(String(x || "").replace(/^@+/, "").trim()));
+        else if (typeof v === "string") v.split(/[,，;；\n]+/).forEach((x) => keys.push(String(x || "").replace(/^@+/, "").trim()));
+      }
+    }
+    if (item.id) keys.push(String(item.id).trim());
+    return Array.from(new Set(keys.map((x) => String(x || "").trim()).filter(Boolean)));
+  }
+
+  function resolveAssetUpsertItem(list, item) {
+    if (!item || typeof item !== "object" || !Array.isArray(list)) return item;
+    if (item.id && list.some((x) => x && x.id === item.id)) return item;
+    const keys = collectIncomingAssetAliasKeys(item);
+    let hit = null;
+    for (const key of keys) {
+      const byKey = core && typeof core.findAssetByIdOrAlias === "function" ? core.findAssetByIdOrAlias(list, key) : null;
+      if (byKey && byKey.id) {
+        hit = byKey;
+        break;
+      }
+    }
+    if (!hit) return item;
+    const ownKeys = new Set(
+      [hit.id, hit.handle, hit.name]
+        .map((x) => String(x || "").trim().replace(/^@+/, "").toLowerCase())
+        .filter(Boolean),
+    );
+    const extra = keys.filter((k) => {
+      const low = String(k || "").trim().replace(/^@+/, "").toLowerCase();
+      return low && !ownKeys.has(low);
+    });
+    const existingAliases = Array.isArray(hit.aliases)
+      ? hit.aliases
+      : (core && typeof core.assetAliasKeys === "function" ? core.assetAliasKeys(hit) : []);
+    const mergedAliases = Array.from(new Set(existingAliases.concat(extra)));
+    const existingLegacyIds = Array.isArray(hit.legacyIds) ? hit.legacyIds : [];
+    const mergedLegacyIds = Array.from(new Set(existingLegacyIds.concat(extra.filter((k) => /^ast_/i.test(k)))));
+    return Object.assign({}, item, {
+      id: hit.id,
+      ...(mergedAliases.length ? { aliases: mergedAliases } : {}),
+      ...(mergedLegacyIds.length ? { legacyIds: mergedLegacyIds } : {}),
+    });
+  }
+
+  function matchAssetUpsertKey(x, it) {
+    if (!x || !it) return false;
+    if (it.id) return false;
+    const itHandle = String(it.handle || "").trim().replace(/^@+/, "").toLowerCase();
+    const xHandle = String(x.handle || "").trim().replace(/^@+/, "").toLowerCase();
+    if (it.name && x.name === it.name) return true;
+    if (itHandle && xHandle && xHandle === itHandle) return true;
+    if (itHandle && core && typeof core.assetMatchesAlias === "function" && core.assetMatchesAlias(x, itHandle)) return true;
+    return false;
+  }
+
+  function importAssetSrcIfPresent(item, importOpts) {
+    if (!item || typeof item !== "object") return { ok: true };
+    if (item.importSrcPath === undefined || item.importSrcPath === null || String(item.importSrcPath).trim() === "") {
+      delete item.importSrcPath;
+      return { ok: true };
+    }
+    const srcPath = String(item.importSrcPath).trim();
+    let isFile = false;
+    try {
+      isFile = fs.existsSync(srcPath) && fs.statSync(srcPath).isFile();
+    } catch (_) {
+      isFile = false;
+    }
+    if (!isFile) {
+      return { ok: false, error: "importSrcPath 文件不存在或不可读：" + srcPath, code: "E_MEDIA_SRC_NOT_FOUND" };
+    }
+    const imp = media && typeof media.importMediaFile === "function"
+      ? media.importMediaFile(Object.assign({}, importOpts || {}, { srcPath }))
+      : { ok: false, error: "当前环境不支持导入媒体文件" };
+    if (!imp || !imp.ok) {
+      return { ok: false, error: "导入素材文件失败：" + ((imp && imp.error) || srcPath), code: "E_MEDIA_IMPORT_FAILED" };
+    }
+    delete item.importSrcPath;
+    return { ok: true, imp };
   }
 
   const workWriteChains = new Map();
@@ -572,12 +696,24 @@ function createDirectorAgent(opts) {
       case "sync_work_files": {
         const lw = loadWork(p.workId);
         if (lw.error) return { ok: false, error: lw.error, code: lw.code };
-        const files = typeof store.projectWorkFiles === "function" ? store.projectWorkFiles(lw.work, lw.workDir) : null;
+        const vs = syncVoiceReferenceAssets(lw.work, { activateInChapters: true });
+        let files = null;
+        let voiceRefAssets = null;
+        if (vs && vs.created && vs.created.length) {
+          const sv = saveWork(lw.work, act);
+          if (!sv.ok) return sv;
+          files = sv.files || null;
+          voiceRefAssets = summarizeVoiceSync(vs);
+        } else {
+          files = typeof store.projectWorkFiles === "function" ? store.projectWorkFiles(lw.work, lw.workDir) : null;
+        }
         let mirror = null;
         if (options.mirrorWorkspace !== false && typeof store.syncWorkspaceMirror === "function") {
           mirror = store.syncWorkspaceMirror(lw.work, lw.workDir);
         }
-        return { ok: true, workId: lw.work.id, files, mirror };
+        return voiceRefAssets
+          ? { ok: true, workId: lw.work.id, files, mirror, voiceRefAssets }
+          : { ok: true, workId: lw.work.id, files, mirror };
       }
       case "update_work": {
         const lw = loadWork(p.workId);
@@ -627,24 +763,20 @@ function createDirectorAgent(opts) {
       case "global_asset_upsert": {
         const lw = loadWork(p.workId);
         if (lw.error) return { ok: false, error: lw.error, code: lw.code };
-        const item = Object.assign({}, data, p.assetId ? { id: p.assetId } : {});
-        if (item.importSrcPath && fs.existsSync(item.importSrcPath)) {
-          const imp = media.importMediaFile({
+        let item = Object.assign({}, data, p.assetId ? { id: p.assetId } : {});
+        const srcRes = importAssetSrcIfPresent(item, {
             projectDir: lw.workDir,
-            srcPath: item.importSrcPath,
             category: "global_assets",
             assetKind: item.kind || "other",
             assetName: item.handle || item.name || "",
-          });
-          if (imp.ok) {
-            if (/\.(png|jpe?g|webp|bmp|gif)$/i.test(imp.path)) {
-              item.mediaPath = imp.path;
-              if (!item.turnaround || !item.turnaround.front) item.turnaround = Object.assign({ front: imp.path, side: "", back: "" }, item.turnaround || {});
-            } else {
-              item.mediaPath = imp.path;
-            }
+        });
+        if (!srcRes.ok) return srcRes;
+        if (srcRes.imp) {
+          const imp = srcRes.imp;
+          item.mediaPath = imp.path;
+          if (/\.(png|jpe?g|webp|bmp|gif)$/i.test(imp.path) && (!item.turnaround || !item.turnaround.front)) {
+            item.turnaround = Object.assign({ front: imp.path, side: "", back: "" }, item.turnaround || {});
           }
-          delete item.importSrcPath;
         }
         const addRefs = Array.isArray(item.addRefs) ? item.addRefs : null;
         const removeRefPaths = Array.isArray(item.removeRefPaths) ? item.removeRefPaths : null;
@@ -652,7 +784,8 @@ function createDirectorAgent(opts) {
         delete item.addRefs;
         delete item.removeRefPaths;
         delete item.removeRefIds;
-        const existingGlobal = lw.work.global.assets.find((x) => x && ((item.id && x.id === item.id) || (!item.id && item.name && x.name === item.name))) || null;
+        item = resolveAssetUpsertItem(lw.work.global.assets, item);
+        const existingGlobal = lw.work.global.assets.find((x) => x && ((item.id && x.id === item.id) || matchAssetUpsertKey(x, item))) || null;
         normalizeIncomingSpec(item, existingGlobal);
         if (item.audioProfile && typeof item.audioProfile === "object") {
           item.audioProfile = core.createDefaultAudioProfile(
@@ -670,7 +803,7 @@ function createDirectorAgent(opts) {
             },
           );
         }
-        const res = upsertByIdOrKey(lw.work.global.assets, item, core.createDefaultAsset, (x, it) => !it.id && it.name && x.name === it.name);
+        const res = upsertByIdOrKey(lw.work.global.assets, item, core.createDefaultAsset, matchAssetUpsertKey);
         if (Array.isArray(res.item.spec) && typeof core.pruneEmptyStandardSpecs === "function") {
           res.item.spec = core.pruneEmptyStandardSpecs(res.item.spec);
         }
@@ -682,9 +815,17 @@ function createDirectorAgent(opts) {
             if (!ch.activatedGlobalAssetIds.includes(res.item.id)) ch.activatedGlobalAssetIds.push(res.item.id);
           }
         }
+        let voiceRefAssets = null;
+        if (res.item && res.item.kind === "character") {
+          const vs = syncVoiceReferenceAssets(lw.work, { activateInChapters: true });
+          voiceRefAssets = summarizeVoiceSync(vs);
+        }
+        if (core && typeof core.migrateLegacyAssetRefs === "function") core.migrateLegacyAssetRefs(lw.work);
         const sv = saveWork(lw.work, act);
         if (!sv.ok) return sv;
-        return { ok: true, asset: res.item, created: res.created, isPlaceholder: core.isAssetPlaceholder(res.item), staleShotIds: sv.staleShotIds };
+        const ret = { ok: true, asset: res.item, created: res.created, isPlaceholder: core.isAssetPlaceholder(res.item), staleShotIds: sv.staleShotIds };
+        if (voiceRefAssets) ret.voiceRefAssets = voiceRefAssets;
+        return ret;
       }
       case "global_asset_delete": {
         const lw = loadWork(p.workId);
@@ -715,13 +856,17 @@ function createDirectorAgent(opts) {
           activatedGlobalAssetIds: activateAll ? lw.work.global.assets.map((a) => a.id) : data.activatedGlobalAssetIds || [],
         });
         lw.work.chapters.push(ch);
+        const chapterVoiceSync = syncVoiceReferenceAssets(lw.work, { activateInChapters: true });
         const sv = saveWork(lw.work, act);
         if (!sv.ok) return sv;
         const ACT_TITLE_RE = /^(?:第\s*[一二三四五六七八九十百0-9]+\s*[幕场段节]|act\s*\d+|scene\s*\d+|part\s*\d+|序幕|开场|引子|高潮|尾声|结尾|片头|片尾)/i;
         const warning = (!data.allowActAsChapter && ACT_TITLE_RE.test(titleStr))
           ? `提示：「${titleStr}」看起来像单条视频内部的幕次/段落。在 MTNode 导演台中，1 个章节（Chapter）= 1 条完整独立成片视频（例如短剧 1 集、或单片完整正片），独占 1 条 6 轨剪辑时间轴。若它只是同一条成片内部的段落，请勿拆成多章，应合并入同一章节的 shots 并用 shot.sceneTag 标注幕次。`
           : "";
-        return warning ? { ok: true, chapter: ch, warning } : { ok: true, chapter: ch };
+        const voiceRefAssets = summarizeVoiceSync(chapterVoiceSync);
+        const createdChapter = voiceRefAssets ? { ok: true, chapter: ch, voiceRefAssets } : { ok: true, chapter: ch };
+        if (warning) createdChapter.warning = warning;
+        return createdChapter;
       }
       case "chapter_update": {
         const lw = loadWork(p.workId);
@@ -769,27 +914,25 @@ function createDirectorAgent(opts) {
         if (lw.error) return { ok: false, error: lw.error, code: lw.code };
         const ch = core.findChapter(lw.work, p.chapterId);
         if (!ch) return { ok: false, error: "章节不存在" };
-        const item = Object.assign({}, data, p.assetId ? { id: p.assetId } : {});
-        if (item.importSrcPath && fs.existsSync(item.importSrcPath)) {
-          const imp = media.importMediaFile({
+        let item = Object.assign({}, data, p.assetId ? { id: p.assetId } : {});
+        const srcRes = importAssetSrcIfPresent(item, {
             projectDir: lw.workDir,
-            srcPath: item.importSrcPath,
             category: "chapter_assets",
             assetKind: item.kind || "other",
             assetName: item.handle || item.name || "",
             chapterIndex: Number(ch.index) || 1,
             isChapter: true,
-          });
-          if (imp.ok) item.mediaPath = imp.path;
-          delete item.importSrcPath;
-        }
+        });
+        if (!srcRes.ok) return srcRes;
+        if (srcRes.imp) item.mediaPath = srcRes.imp.path;
         const addRefs = Array.isArray(item.addRefs) ? item.addRefs : null;
         const removeRefPaths = Array.isArray(item.removeRefPaths) ? item.removeRefPaths : null;
         const removeRefIds = Array.isArray(item.removeRefIds) ? item.removeRefIds : null;
         delete item.addRefs;
         delete item.removeRefPaths;
         delete item.removeRefIds;
-        const existingCh = (ch.assets || []).find((x) => x && ((item.id && x.id === item.id) || (!item.id && item.name && x.name === item.name))) || null;
+        item = resolveAssetUpsertItem(ch.assets || [], item);
+        const existingCh = (ch.assets || []).find((x) => x && ((item.id && x.id === item.id) || matchAssetUpsertKey(x, item))) || null;
         normalizeIncomingSpec(item, existingCh);
         if (item.audioProfile && typeof item.audioProfile === "object") {
           item.audioProfile = core.createDefaultAudioProfile(
@@ -807,15 +950,24 @@ function createDirectorAgent(opts) {
             },
           );
         }
-        const res = upsertByIdOrKey(ch.assets, item, core.createDefaultAsset, (x, it) => !it.id && it.name && x.name === it.name);
+        const res = upsertByIdOrKey(ch.assets, item, core.createDefaultAsset, matchAssetUpsertKey);
         if (Array.isArray(res.item.spec) && typeof core.pruneEmptyStandardSpecs === "function") {
           res.item.spec = core.pruneEmptyStandardSpecs(res.item.spec);
         }
         if (addRefs || removeRefPaths || removeRefIds) {
           applyRefGalleryMutations(res.item, addRefs, removeRefPaths, removeRefIds);
         }
+        let voiceRefAssets = null;
+        if (res.item && res.item.kind === "character") {
+          const vs = syncVoiceReferenceAssets(lw.work, { activateInChapters: true });
+          voiceRefAssets = summarizeVoiceSync(vs);
+        }
+        if (core && typeof core.migrateLegacyAssetRefs === "function") core.migrateLegacyAssetRefs(lw.work);
         const sv = saveWork(lw.work, act);
-        return sv.ok ? { ok: true, asset: res.item, created: res.created, isPlaceholder: core.isAssetPlaceholder(res.item), staleShotIds: sv.staleShotIds } : sv;
+        if (!sv.ok) return sv;
+        const ret = { ok: true, asset: res.item, created: res.created, isPlaceholder: core.isAssetPlaceholder(res.item), staleShotIds: sv.staleShotIds };
+        if (voiceRefAssets) ret.voiceRefAssets = voiceRefAssets;
+        return ret;
       }
       case "chapter_asset_delete": {
         const lw = loadWork(p.workId);
@@ -833,6 +985,11 @@ function createDirectorAgent(opts) {
         if (lw.error) return { ok: false, error: lw.error, code: lw.code };
         const ch = core.findChapter(lw.work, p.chapterId);
         if (!ch) return { ok: false, error: "章节不存在" };
+        let voiceRefAssets = null;
+        if (data.activateAll) {
+          const vs = syncVoiceReferenceAssets(lw.work, { activateInChapters: false });
+          voiceRefAssets = summarizeVoiceSync(vs);
+        }
         const validDocs = new Set(lw.work.global.docs.map((d) => d.id));
         const validAssets = new Set(lw.work.global.assets.map((a) => a.id));
         if (data.activateAll) {
@@ -843,16 +1000,20 @@ function createDirectorAgent(opts) {
           if (Array.isArray(data.assetIds)) ch.activatedGlobalAssetIds = data.assetIds.filter((id) => validAssets.has(id));
         }
         const sv = saveWork(lw.work, act);
-        return sv.ok
-          ? { ok: true, activatedGlobalDocIds: ch.activatedGlobalDocIds, activatedGlobalAssetIds: ch.activatedGlobalAssetIds }
-          : sv;
+        if (!sv.ok) return sv;
+        const ret = { ok: true, activatedGlobalDocIds: ch.activatedGlobalDocIds, activatedGlobalAssetIds: ch.activatedGlobalAssetIds };
+        if (voiceRefAssets) ret.voiceRefAssets = voiceRefAssets;
+        return ret;
       }
       case "asset_list": {
         const lw = loadWork(p.workId);
         if (lw.error) return { ok: false, error: lw.error, code: lw.code };
         const w = lw.work;
-        const scope = String(p.scope || data.scope || options.scope || "global").trim().toLowerCase();
         const chId = String(p.chapterId || data.chapterId || options.chapterId || "").trim();
+        const query = String(p.query || p.q || data.query || data.q || options.query || options.q || "").trim().toLowerCase();
+        const rawScope = p.scope !== undefined ? p.scope : (data.scope !== undefined ? data.scope : options.scope);
+        let scope = String(rawScope || "").trim().toLowerCase();
+        if (!scope) scope = chId ? "effective" : (query ? "all" : "global");
         const rawKinds = p.kind !== undefined ? p.kind : (data.kind !== undefined ? data.kind : options.kind);
         const kindSet = new Set(
           (Array.isArray(rawKinds) ? rawKinds : (rawKinds ? [rawKinds] : []))
@@ -861,13 +1022,13 @@ function createDirectorAgent(opts) {
         );
         const mediaDomain = String(p.mediaDomain || data.mediaDomain || options.mediaDomain || "").trim().toLowerCase();
         const audioRole = String(p.audioRole || data.audioRole || options.audioRole || "").trim().toLowerCase();
-        const query = String(p.query || p.q || data.query || data.q || options.query || options.q || "").trim().toLowerCase();
         const limitRaw = Number(p.limit ?? data.limit ?? options.limit);
         const limit = Number.isFinite(limitRaw) && limitRaw > 0 ? Math.min(200, Math.floor(limitRaw)) : 50;
         const offsetRaw = Number(p.offset ?? data.offset ?? options.offset);
         const offset = Number.isFinite(offsetRaw) && offsetRaw > 0 ? Math.floor(offsetRaw) : 0;
         const includeRefs = !!(p.includeRefs ?? data.includeRefs ?? options.includeRefs);
         const includeSpec = !!(p.includeSpec ?? data.includeSpec ?? options.includeSpec);
+        const includeDescription = !!(p.includeDescription ?? data.includeDescription ?? options.includeDescription);
 
         const entries = [];
         if (scope === "chapter") {
@@ -899,16 +1060,30 @@ function createDirectorAgent(opts) {
           countsByKind[k] = (countsByKind[k] || 0) + 1;
         }
 
-        const filtered = entries.filter(({ asset: a }) => {
+        const metaFiltered = entries.filter(({ asset: a }) => {
           if (kindSet.size && !kindSet.has(String(a.kind || "").toLowerCase())) return false;
           if (mediaDomain && String(core.mediaDomainOfAsset(a) || "").toLowerCase() !== mediaDomain) return false;
           if (audioRole && (a.kind !== "audio" || String(core.audioRoleOfAsset(a) || "").toLowerCase() !== audioRole)) return false;
-          if (query) {
-            const hay = `${a.id || ""} ${a.name || ""} ${a.handle || ""} ${a.description || ""} ${a.appearancePrompt || ""}`.toLowerCase();
-            if (!hay.includes(query)) return false;
-          }
           return true;
         });
+        let filtered = metaFiltered;
+        if (query) {
+          const primaryMatched = metaFiltered.filter(({ asset: a }) => {
+            const aliasKeys = core && typeof core.assetAliasKeys === "function" ? core.assetAliasKeys(a) : [];
+            const hay = `${a.id || ""} ${a.name || ""} ${a.handle || ""} ${aliasKeys.join(" ")}`.toLowerCase();
+            return hay.includes(query);
+          });
+          if (primaryMatched.length) {
+            filtered = primaryMatched;
+          } else if (includeDescription) {
+            filtered = metaFiltered.filter(({ asset: a }) => {
+              const hay = `${a.description || ""} ${a.appearancePrompt || ""}`.toLowerCase();
+              return hay.includes(query);
+            });
+          } else {
+            filtered = [];
+          }
+        }
 
         const page = filtered.slice(offset, offset + limit).map(({ asset: a, scope: sc, chapterId: cId }) => {
           const row = core.summarizeAssetForIndex(a, { mode: "index", includeRefs, includeSpec });
@@ -987,6 +1162,8 @@ function createDirectorAgent(opts) {
             if (s && s.value && String(s.value).trim()) specMap[s.label || s.key] = String(s.value).trim();
           }
           const rawRefs = Array.isArray(a.refGallery) ? a.refGallery : [];
+          const aliasKeys = core && typeof core.assetAliasKeys === "function" ? core.assetAliasKeys(a) : [];
+          const legacyIds = core && typeof core.assetLegacyIdsOf === "function" ? core.assetLegacyIdsOf(a) : [];
           const out = {
             id: a.id,
             handle: a.handle || a.name,
@@ -1002,6 +1179,8 @@ function createDirectorAgent(opts) {
             specMap,
             refGallery: includeRefPrompts ? rawRefs : rawRefs.map(core.summarizeRefGalleryEntry).filter(Boolean),
           };
+          if (aliasKeys.length) out.aliases = aliasKeys;
+          if (legacyIds.length) out.legacyIds = legacyIds;
           if (cId) out.chapterId = cId;
           if (a.kind === "audio") out.audioRole = core.audioRoleOfAsset(a);
           const ptList = Array.isArray(a.promptTargets) ? a.promptTargets : [];
@@ -1046,12 +1225,23 @@ function createDirectorAgent(opts) {
         const found = [];
         const missing = [];
         const seenIds = new Set();
-        for (const rawKey of keys) {
-          const clean = rawKey.replace(/^@/, "");
+        const findPoolEntry = (rawKey) => {
+          const clean = String(rawKey || "").replace(/^@/, "");
           const low = clean.toLowerCase();
-          const hit = pool.find((ent) => ent.asset.id === clean)
+          const direct = pool.find((ent) => String(ent.asset.id || "") === clean)
             || pool.find((ent) => String(ent.asset.handle || "").toLowerCase() === low)
             || pool.find((ent) => String(ent.asset.name || "").toLowerCase() === low);
+          if (direct) return direct;
+          const aliasHits = pool.filter((ent) => core && typeof core.assetMatchesAlias === "function" && core.assetMatchesAlias(ent.asset, clean));
+          if (!aliasHits.length) return null;
+          const unique = [];
+          for (const hit of aliasHits) {
+            if (!unique.some((x) => x.asset && hit.asset && x.asset.id === hit.asset.id)) unique.push(hit);
+          }
+          return unique.length === 1 ? unique[0] : null;
+        };
+        for (const rawKey of keys) {
+          const hit = findPoolEntry(rawKey);
           if (!hit) {
             missing.push(rawKey);
             continue;
@@ -1068,6 +1258,43 @@ function createDirectorAgent(opts) {
         const resp = { ok: true, workId: w.id, count: found.length, assets: found, missing };
         if (singleMode) resp.asset = found[0] || null;
         return resp;
+      }
+      case "sync_voice_ref_assets": {
+        const lw = loadWork(p.workId);
+        if (lw.error) return { ok: false, error: lw.error, code: lw.code };
+        const dryRun = data.dryRun === true || options.dryRun === true || p.dryRun === true;
+        const activateInChapters = data.activateInChapters !== false && options.activateInChapters !== false;
+        const res = syncVoiceReferenceAssets(lw.work, { dryRun, activateInChapters });
+        if (!res || res.ok === false) return res || { ok: false, error: "同步音色参考音频素材失败" };
+        if (dryRun || !res.created.length) {
+          return {
+            ok: true,
+            workId: lw.work.id,
+            dryRun,
+            created: res.created,
+            createdCount: res.created.length,
+            existing: res.existing,
+            existingCount: res.existing.length,
+            skipped: res.skipped,
+            skippedCount: res.skipped.length,
+            activatedChapterIds: res.activatedChapterIds || [],
+          };
+        }
+        const sv = saveWork(lw.work, act);
+        if (!sv.ok) return sv;
+        return {
+          ok: true,
+          workId: lw.work.id,
+          dryRun: false,
+          created: res.created,
+          createdCount: res.created.length,
+          existing: res.existing,
+          existingCount: res.existing.length,
+          skipped: res.skipped,
+          skippedCount: res.skipped.length,
+          activatedChapterIds: res.activatedChapterIds || [],
+          staleShotIds: sv.staleShotIds,
+        };
       }
       case "chapter_effective_context": {
         const lw = loadWork(p.workId);
@@ -1727,8 +1954,12 @@ function createDirectorAgent(opts) {
         const dedup = new Set();
         const normalized = [];
         for (const r of nextRefs) {
-          if (!r || !r.assetId || !effMap.has(r.assetId)) continue;
-          const a = effMap.get(r.assetId);
+          if (!r || !r.assetId) continue;
+          let a = effMap.get(r.assetId) || null;
+          if (!a && core && typeof core.findAssetByIdOrAlias === "function") {
+            a = core.findAssetByIdOrAlias(effAssets, r.assetId);
+          }
+          if (!a) continue;
           let refId = String(r.refId || "").trim();
           let variant = String(r.variant || "").trim();
           if (refId || variant) {
